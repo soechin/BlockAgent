@@ -100,6 +100,8 @@ public final class Observation {
 		return lastAttackedTick;
 	}
 	private boolean healthLowReported;
+	/** 血量掉到低於上限 4 點後待發一次 health_recovered，讓等回血的 wait_events 立刻醒來。 */
+	private boolean healthRecoveryPending;
 	private boolean nightReported;
 	/** 已經發過 danger_rising，降回 low 之前不重發(S9.1c)。 */
 	private boolean dangerReported;
@@ -122,6 +124,17 @@ public final class Observation {
 		if (nowFree > 0) return new InventoryFullCheck(false, false);
 		if (!reported && prevFree > 0) return new InventoryFullCheck(true, true);
 		return new InventoryFullCheck(false, reported);
+	}
+
+	/** 血量回滿事件的純狀態轉換：血量掉到 ≤ maxHp - 4 後，重新回到滿血時送一次 health_recovered。 */
+	record HealthRecoveryCheck(boolean fire, boolean pending) {
+	}
+
+	static HealthRecoveryCheck checkHealthRecovery(float hp, float maxHp, boolean pending) {
+		if (maxHp <= 0) return new HealthRecoveryCheck(false, false);
+		if (hp <= maxHp - 4.0f) return new HealthRecoveryCheck(false, true);
+		if (pending && hp >= maxHp - 0.1f) return new HealthRecoveryCheck(true, false);
+		return new HealthRecoveryCheck(false, pending);
 	}
 
 	Observation(Agent agent) {
@@ -731,6 +744,17 @@ public final class Observation {
 			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth()) + " | hint=eat, retreat or take shelter");
 		} else if (h > Reflexes.LOW_HEALTH + 4) {
 			healthLowReported = false;
+		}
+		if (firstOrResumed || changedDimension || p.getAbilities().invulnerable) {
+			healthRecoveryPending = !p.getAbilities().invulnerable && h <= p.getMaxHealth() - 4.0f;
+		} else {
+			HealthRecoveryCheck rec = checkHealthRecovery(h, p.getMaxHealth(), healthRecoveryPending);
+			healthRecoveryPending = rec.pending();
+			if (rec.fire()) {
+				agent.events.add("health_recovered", Event.Level.PROMPT,
+					Kv.of().put("hp", Math.round(h) + "/" + Math.round(p.getMaxHealth()))
+						.put("food", p.getFoodData().getFoodLevel() + "/20").toString());
+			}
 		}
 		lastHealth = h;
 

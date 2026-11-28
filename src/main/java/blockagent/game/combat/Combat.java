@@ -607,15 +607,21 @@ public final class Combat {
 
 	private void melee(Minecraft mc, double d, boolean los) {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
-		int others = meleeNear(mc);
+		List<CombatPolicy.MeleeThreat> others = meleeThreatsNear(mc);
 		List<LivingEntity> shooters = archersSeeingMe(mc);
 		if (los && target instanceof Enemy && Bow.canShoot(target) && (d > 6 || keepDrawing(mc.player, d, 3.5))
 			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false))
 			&& shoot(mc, "bow_first", 4.5)) return;
-		int melee = others + (target instanceof Enemy || !hunting ? 1 : 0);
-		double exposed = rangedPressure(mc, shooters, me, me.shield(), melee > 0);
-		if ((!hunting || me.hard()) && !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false)) {
-			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false), melee, exposed);
+		List<CombatPolicy.MeleeThreat> melee = others;
+		if (target instanceof Enemy || !hunting) {
+			melee = new ArrayList<>(others);
+			melee.add(CombatPolicy.meleeThreatOf(id(target)));
+		}
+		double exposed = rangedPressure(mc, shooters, me, me.shield(), !melee.isEmpty());
+		// 主動狩獵(hunting)滿血時照常開打；血量已降到回血線以下又打不贏時及時脫身，避免硬追高傷地獄怪陣亡
+		if ((!hunting || me.hard() || me.hp() <= CombatPolicy.RECOVERED_HP)
+			&& !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false)) {
+			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false), melee.size(), exposed);
 			startEscape("disengage_outmatched");
 			escape(mc);
 			return;
@@ -666,15 +672,17 @@ public final class Combat {
 	}
 
 	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
-	private int meleeNear(Minecraft mc) {
+	private List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.recentAttacker(mc, 100);
-		int n = 0;
+		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
 			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			if (e != target && e.distanceTo(p) <= 6 && k != Threats.Kind.RANGED && k != Threats.Kind.AVOID) n++;
+			if (e != target && e.distanceTo(p) <= 6 && k != Threats.Kind.RANGED && k != Threats.Kind.AVOID) {
+				out.add(CombatPolicy.meleeThreatOf(id(e)));
+			}
 		}
-		return n;
+		return out;
 	}
 
 	/** 背後(被擊退的方向)1 格是落差 4 格以上、岩漿或水：不要停在這裡挨打，往前挪(S9.1b 站位檢查)。 */
@@ -762,8 +770,8 @@ public final class Combat {
 	private void ranged(Minecraft mc, double d, boolean los) {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
 		List<LivingEntity> archers = archersSeeingMe(mc);
-		int melee = meleeNear(mc);
-		double exposed = rangedPressure(mc, archers, me, me.shield(), melee > 0);
+		List<CombatPolicy.MeleeThreat> melee = meleeThreatsNear(mc);
+		double exposed = rangedPressure(mc, archers, me, me.shield(), !melee.isEmpty());
 		double shooters = rangedPressure(mc, archers, me, false, false);
 		boolean canShoot = me.bow() && los && clearShot(mc.player);
 		CombatPolicy.RangedStance st = CombatPolicy.rangedStance(me, d, canShoot, noCloserTicks > STALL_TICKS, target.getHealth(),
@@ -784,7 +792,7 @@ public final class Combat {
 			return;
 		}
 		if (st == CombatPolicy.RangedStance.COVER) {
-			if (!outmatched) logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true), melee, exposed);
+			if (!outmatched) logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true), melee.size(), exposed);
 			startEscape("back_off");
 			escape(mc);
 			return;
@@ -1084,7 +1092,7 @@ public final class Combat {
 
 	private boolean worthShooting(Minecraft mc) {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
-		return CombatPolicy.worthShooting(me, target.getHealth(), meleeNear(mc), rangedPressure(mc, archersSeeingMe(mc), me, false, false));
+		return CombatPolicy.worthShooting(me, target.getHealth(), meleeThreatsNear(mc), rangedPressure(mc, archersSeeingMe(mc), me, false, false));
 	}
 
 	private static boolean keepDrawing(LocalPlayer player, double distance, double minimum) {

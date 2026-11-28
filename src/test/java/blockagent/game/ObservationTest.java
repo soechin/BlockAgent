@@ -76,4 +76,28 @@ class ObservationTest {
 		assertTrue(Observation.nightFallingHint(0).contains("keep working"));
 		assertTrue(Observation.nightFallingHint(1).contains("other players are online"));
 	}
+
+	@Test
+	void healthRecoveryFiresOnceAfterDropAndFullHeal() {
+		// 輕微扣 2 血不進入待通知狀態
+		var minor = Observation.checkHealthRecovery(18f, 20f, false);
+		assertFalse(minor.fire());
+		assertFalse(minor.pending());
+		// 掉到 16/20 以下進入待通知
+		var hurt = Observation.checkHealthRecovery(15f, 20f, false);
+		assertFalse(hurt.fire());
+		assertTrue(hurt.pending());
+		// 回血途中(18/20)先不發
+		var healing = Observation.checkHealthRecovery(18f, 20f, hurt.pending());
+		assertFalse(healing.fire());
+		assertTrue(healing.pending());
+		// 回到滿血(20/20)：發一次並清除 pending
+		var full = Observation.checkHealthRecovery(20f, 20f, healing.pending());
+		assertTrue(full.fire());
+		assertFalse(full.pending());
+		// 維持滿血不重發
+		var stillFull = Observation.checkHealthRecovery(20f, 20f, full.pending());
+		assertFalse(stillFull.fire());
+		assertFalse(stillFull.pending());
+	}
 }

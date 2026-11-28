@@ -89,6 +89,30 @@ public final class CombatPolicy {
 		}
 	}
 
+	/** 單隻近戰怪在普通難度的基礎單擊傷害，以及額外穿甲傷害(例如凋零骷髏的凋零效果)。 */
+	public record MeleeThreat(double baseHit, double armorPiercing) {
+	}
+
+	private static final MeleeThreat DEFAULT_MELEE = new MeleeThreat(BASE_MELEE_HIT, 0);
+
+	/** 依生物短 ID 估算普通難度的近戰威脅；未知或一般主世界怪沿用 {@link #BASE_MELEE_HIT}(3 點)。 */
+	public static MeleeThreat meleeThreatOf(String entityId) {
+		if (entityId == null) return DEFAULT_MELEE;
+		return switch (entityId) {
+			case "hoglin", "zoglin" -> new MeleeThreat(6, 0);
+			case "enderman" -> new MeleeThreat(7, 0);
+			case "piglin", "zombified_piglin" -> new MeleeThreat(8, 0);
+			case "wither_skeleton" -> new MeleeThreat(8, 4);
+			case "ravager" -> new MeleeThreat(12, 0);
+			case "piglin_brute", "vindicator" -> new MeleeThreat(13, 0);
+			default -> DEFAULT_MELEE;
+		};
+	}
+
+	private static List<MeleeThreat> meleeList(int count) {
+		return count <= 0 ? List.of() : java.util.Collections.nCopies(count, DEFAULT_MELEE);
+	}
+
 	/**
 	 * 預估打死這個目標會掉多少血：打死要幾秒 × 每秒會被打掉多少(扣掉護甲)。
 	 * 打死要幾秒 = ceil(目標血量 / 每下傷害) × 攻擊間隔，遠程怪每下至少隔 {@link #RANGED_REENGAGE_SECS}、再加上衝過去的時間。
@@ -98,25 +122,45 @@ public final class CombatPolicy {
 	 * @param rangedTarget  目標是遠程怪
 	 */
 	public static double expectedLoss(Fighter me, double targetHp, double distance, int meleeNear, double rangedExposed, boolean rangedTarget) {
+		return expectedLoss(me, targetHp, distance, meleeList(meleeNear), rangedExposed, rangedTarget);
+	}
+
+	public static double expectedLoss(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
+		double rangedExposed, boolean rangedTarget) {
 		double perHit = Math.max(0.5, me.weaponDamage() * (me.critWorthIt() ? CRIT_MULTIPLIER : 1));
 		double interval = rangedTarget ? Math.max(me.attackInterval(), RANGED_REENGAGE_SECS) : me.attackInterval();
 		double secs = Math.ceil(Math.max(1, targetHp) / perHit) * interval;
 		if (rangedTarget) secs += Math.max(0, distance - MELEE_REACH) / APPROACH_SPEED;
-		return secs * incomingDps(me, meleeNear, rangedExposed);
+		double flatPiercing = 0;
+		if (me.difficulty() != Difficulty.PEACEFUL) {
+			for (MeleeThreat m : meleeThreats) flatPiercing = Math.max(flatPiercing, m.armorPiercing());
+		}
+		return secs * incomingDps(me, meleeThreats, rangedExposed) + flatPiercing;
 	}
 
 	/** 滿弓算每箭 6 點，並留一點瞄準、箭飛行及換手的時間。拉弓期間無法用盾。 */
 	public static double expectedBowLoss(Fighter me, double targetHp, int meleeNear, double rangedShooters) {
-		double secs = Math.ceil(Math.max(1, targetHp) / 6.0) * 1.25;
-		return secs * incomingDps(me, meleeNear, rangedShooters);
+		return expectedBowLoss(me, targetHp, meleeList(meleeNear), rangedShooters);
 	}
 
-	private static double incomingDps(Fighter me, int meleeNear, double rangedExposed) {
+	public static double expectedBowLoss(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters) {
+		double secs = Math.ceil(Math.max(1, targetHp) / 6.0) * 1.25;
+		double flatPiercing = 0;
+		if (me.difficulty() != Difficulty.PEACEFUL) {
+			for (MeleeThreat m : meleeThreats) flatPiercing = Math.max(flatPiercing, m.armorPiercing());
+		}
+		return secs * incomingDps(me, meleeThreats, rangedShooters) + flatPiercing;
+	}
+
+	private static double incomingDps(Fighter me, List<MeleeThreat> meleeThreats, double rangedExposed) {
 		// 近戰考慮擊退空檔，每 2 秒算一擊。遠程已按射速和暴露程度換算成相同單位。
-		double meleeHit = me.difficulty().scaledHit(BASE_MELEE_HIT);
+		double meleeSum = 0;
+		for (MeleeThreat m : meleeThreats) {
+			double hit = me.difficulty().scaledHit(m.baseHit());
+			meleeSum += damageAfterArmor(hit, me.armor(), me.armorToughness());
+		}
 		double rangedHit = me.difficulty().scaledHit(BASE_RANGED_HIT);
-		return (meleeNear * damageAfterArmor(meleeHit, me.armor(), me.armorToughness())
-			+ rangedExposed * damageAfterArmor(rangedHit, me.armor(), me.armorToughness())) / 2;
+		return (meleeSum + rangedExposed * damageAfterArmor(rangedHit, me.armor(), me.armorToughness())) / 2;
 	}
 
 	private static double damageAfterArmor(double damage, int armor, double toughness) {
@@ -125,20 +169,61 @@ public final class CombatPolicy {
 	}
 
 	public static double hardRetreatHp(int armor, double toughness, int meleeNear, int shooters) {
-		double nextHits = Math.min(2, meleeNear) * damageAfterArmor(Difficulty.HARD.scaledHit(BASE_MELEE_HIT), armor, toughness)
-			+ Math.min(2, shooters) * damageAfterArmor(Difficulty.HARD.scaledHit(BASE_RANGED_HIT), armor, toughness);
+		return hardRetreatHp(armor, toughness, meleeList(meleeNear), shooters);
+	}
+
+	public static double hardRetreatHp(int armor, double toughness, List<MeleeThreat> meleeThreats, int shooters) {
+		double meleeHits = 0;
+		if (!meleeThreats.isEmpty()) {
+			List<MeleeThreat> sorted = new ArrayList<>(meleeThreats);
+			sorted.sort((a, b) -> Double.compare(b.baseHit() + b.armorPiercing(), a.baseHit() + a.armorPiercing()));
+			int limit = Math.min(2, sorted.size());
+			for (int i = 0; i < limit; i++) {
+				MeleeThreat m = sorted.get(i);
+				meleeHits += damageAfterArmor(Difficulty.HARD.scaledHit(m.baseHit()), armor, toughness) + m.armorPiercing() * 0.5;
+			}
+		}
+		double nextHits = meleeHits + Math.min(2, shooters) * damageAfterArmor(Difficulty.HARD.scaledHit(BASE_RANGED_HIT), armor, toughness);
 		return Math.min(HARD_RETREAT_MAX_HP, RETREAT_HP + nextHits);
 	}
 
-	private static double fightReserve(Fighter me, int meleeNear, double rangedExposed) {
+	/**
+	 * 普通難度遇到高傷近戰怪(凋零骷髏、終界使者、豬布林、豬布林獸、蠻兵等，基礎傷害 > 3)逼近時的提早撤退血線：
+	 * 保留承受一擊與部分穿甲傷害的餘裕，並嚴格低於 {@link #RECOVERED_HP}(上限 9.5)，避免觸發後下一 tick 立刻判定已回血。
+	 * 周圍只有一般主世界怪(傷害 ≤ 3)時維持預設 {@link #RETREAT_HP}(6)。
+	 */
+	public static double normalHeavyRetreatHp(int armor, double toughness, List<MeleeThreat> meleeThreats) {
+		double maxHit = 0;
+		for (MeleeThreat m : meleeThreats) {
+			if (m.baseHit() <= BASE_MELEE_HIT && m.armorPiercing() <= 0) continue;
+			double hit = damageAfterArmor(m.baseHit(), armor, toughness) + m.armorPiercing() * 0.5;
+			if (hit > maxHit) maxHit = hit;
+		}
+		if (maxHit <= 0) return RETREAT_HP;
+		return Math.min(RECOVERED_HP - 0.5, RETREAT_HP + maxHit);
+	}
+
+	private static double fightReserve(Fighter me, List<MeleeThreat> meleeThreats, double rangedExposed) {
 		if (!me.hard()) return RETREAT_HP;
 		// 撤離保留至少一擊的餘裕。高射速影響持續掉血，單擊餘裕依攻擊類型計算。
-		return hardRetreatHp(me.armor(), me.armorToughness(), meleeNear > 0 && rangedExposed == 0 ? 1 : 0, rangedExposed > 0 ? 1 : 0);
+		List<MeleeThreat> topMelee = List.of();
+		if (!meleeThreats.isEmpty() && rangedExposed == 0) {
+			MeleeThreat worst = meleeThreats.getFirst();
+			for (MeleeThreat m : meleeThreats) {
+				if (m.baseHit() + m.armorPiercing() > worst.baseHit() + worst.armorPiercing()) worst = m;
+			}
+			topMelee = List.of(worst);
+		}
+		return hardRetreatHp(me.armor(), me.armorToughness(), topMelee, rangedExposed > 0 ? 1 : 0);
 	}
 
 	public static boolean worthShooting(Fighter me, double targetHp, int meleeNear, double rangedShooters) {
-		return me.bow() && meleeNear == 0
-			&& me.hp() - expectedBowLoss(me, targetHp, meleeNear, rangedShooters) > fightReserve(me, meleeNear, rangedShooters);
+		return worthShooting(me, targetHp, meleeList(meleeNear), rangedShooters);
+	}
+
+	public static boolean worthShooting(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters) {
+		return me.bow() && meleeThreats.isEmpty()
+			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters) > fightReserve(me, meleeThreats, rangedShooters);
 	}
 
 	/** 跨過開始拉弓的門檻後，保留一段緩衝距離，或在安全時放出已經拉了一段的箭。 */
@@ -148,8 +233,13 @@ public final class CombatPolicy {
 
 	/** 勝算：打完血量還在撤退線以上才打。 */
 	public static boolean worthFighting(Fighter me, double targetHp, double distance, int meleeNear, double rangedExposed, boolean rangedTarget) {
-		return me.hp() - expectedLoss(me, targetHp, distance, meleeNear, rangedExposed, rangedTarget)
-			> fightReserve(me, meleeNear, rangedExposed);
+		return worthFighting(me, targetHp, distance, meleeList(meleeNear), rangedExposed, rangedTarget);
+	}
+
+	public static boolean worthFighting(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
+		double rangedExposed, boolean rangedTarget) {
+		return me.hp() - expectedLoss(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget)
+			> fightReserve(me, meleeThreats, rangedExposed);
 	}
 
 	public enum RangedStance {
@@ -180,11 +270,16 @@ public final class CombatPolicy {
 
 	public static RangedStance rangedStance(Fighter me, double distance, boolean clearShot, boolean stalled, double targetHp,
 		int meleeNear, double rangedExposed, double rangedShooters) {
+		return rangedStance(me, distance, clearShot, stalled, targetHp, meleeList(meleeNear), rangedExposed, rangedShooters);
+	}
+
+	public static RangedStance rangedStance(Fighter me, double distance, boolean clearShot, boolean stalled, double targetHp,
+		List<MeleeThreat> meleeThreats, double rangedExposed, double rangedShooters) {
 		boolean preferRange = distance > 8 || (distance > 5 && (stalled || me.weaponDamage() <= 1));
-		if (clearShot && preferRange && worthShooting(me, targetHp, meleeNear, rangedShooters)) {
+		if (clearShot && preferRange && worthShooting(me, targetHp, meleeThreats, rangedShooters)) {
 			return RangedStance.SHOOT;
 		}
-		if (worthFighting(me, targetHp, distance, meleeNear, rangedExposed, true)) {
+		if (worthFighting(me, targetHp, distance, meleeThreats, rangedExposed, true)) {
 			if (stalled) return RangedStance.AMBUSH;
 			return me.shield() ? RangedStance.GUARD_ADVANCE : RangedStance.CHARGE;
 		}
@@ -394,6 +489,47 @@ public final class CombatPolicy {
 
 	public static DrowningAction drowningAction(boolean openSurfaceAbove) {
 		return openSurfaceAbove ? DrowningAction.SWIM_UP : DrowningAction.PATH_TO_AIR;
+	}
+
+	// ---- 避岩漿(S9.1 lava_avoid) ----
+
+	/** 避岩漿目標逃離半徑：歐氏距離 5²=25 > 3²+3²=18，保證滿足 GoalRunAway 時切比雪夫距離 > 3，不會停在 3 格內發呆。 */
+	public static final int LAVA_ESCAPE_DISTANCE = 5;
+	/** 沒掉進岩漿時，Baritone 閒置這麼多 tick 視為已停止(抵達或無路，6 tick = 0.3 秒)。 */
+	public static final int LAVA_IDLE_TICKS = 6;
+	/** 真的掉進岩漿裡時，Baritone 閒置重算間隔(20 tick = 1 秒)。 */
+	public static final int LAVA_IN_LAVA_REPLAN_TICKS = 20;
+	/** Baritone 忙著卻原地不動超過這麼久視為停滯(60 tick = 3 秒)。 */
+	public static final int LAVA_STALL_TICKS = 60;
+	/** 不在岩漿裡時最多重規劃幾次，避免卡在岩漿海邊緣反覆無效尋路。 */
+	public static final int LAVA_MAX_REPLANS = 1;
+	/** 因無路可退提前收手後，相鄰岩漿觸發的冷卻時間(100 tick = 5 秒；真的掉進岩漿不在此限)。 */
+	public static final int LAVA_QUIET_TICKS = 100;
+
+	public enum LavaAvoidAction {
+		/** 繼續讓目前的尋路移動。 */
+		WAIT,
+		/** 以目前周圍的岩漿重新規劃逃離路線。 */
+		REPLAN,
+		/** 已離開相鄰岩漿(不在岩漿裡且 1 格內無岩漿)，無法再拉開到 3 格外時結束反射交還控制權。 */
+		MOVED_CLEAR,
+		/** 不在岩漿裡但無路可退，結束反射並暫時靜默相鄰觸發，把決定權交給 AI。 */
+		NO_PATH
+	}
+
+	/**
+	 * 避岩漿反射尚未滿足「3 格內無岩漿」時每 tick 的狀態決策：
+	 * 真的在岩漿裡永不提前放棄(持續重算)；不在岩漿裡卻尋路停止或停滯時，先重算一次，仍無解就依是否仍在岩漿旁回傳
+	 * {@link LavaAvoidAction#NO_PATH} 或 {@link LavaAvoidAction#MOVED_CLEAR}，避免原地發呆 30 秒。
+	 */
+	public static LavaAvoidAction lavaAvoidAction(boolean inLava, boolean lavaAdjacent, boolean pathBusy,
+		int idleTicks, int stallTicks, int replans) {
+		int idleLimit = inLava ? LAVA_IN_LAVA_REPLAN_TICKS : LAVA_IDLE_TICKS;
+		boolean stopped = (!pathBusy && idleTicks >= idleLimit) || stallTicks >= LAVA_STALL_TICKS;
+		if (!stopped) return LavaAvoidAction.WAIT;
+		if (inLava) return LavaAvoidAction.REPLAN;
+		if (replans < LAVA_MAX_REPLANS) return LavaAvoidAction.REPLAN;
+		return lavaAdjacent ? LavaAvoidAction.NO_PATH : LavaAvoidAction.MOVED_CLEAR;
 	}
 
 	/**

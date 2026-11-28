@@ -128,4 +128,20 @@ class InvPolicyTest {
 		// 同在低耐久層時，普通附魔工具優於鑽石附魔工具(優先保護鑽石)
 		assertTrue(Inv.compareDefaultMiningTools(ironEffLowDur, false, 10.0f, diaLowDur, true, 34.0f) < 0);
 	}
+
+	@Test
+	void shouldPullMainDefaultToolCoversMissingHotbarToolAndUpgrades() {
+		// 快捷列完全沒有合格工具時，主背包只要有合格工具就應該換上快捷列
+		assertTrue(Inv.shouldPullMainDefaultTool(false, 0, false, 0.0f, 0, false, 6.0f));
+		assertTrue(Inv.shouldPullMainDefaultTool(false, 0, false, 0.0f, 3, true, 25.0f));
+		// 快捷列只有石鎬(層 0，速度 4)，主背包有鐵鎬(層 0，速度 6)：應換出鐵鎬
+		assertTrue(Inv.shouldPullMainDefaultTool(true, 0, false, 4.0f, 0, false, 6.0f));
+		// 快捷列和主背包同為鐵鎬(層 0，速度 6)：不重複交換
+		assertFalse(Inv.shouldPullMainDefaultTool(true, 0, false, 6.0f, 0, false, 6.0f));
+		// 快捷列已有鐵鎬，主背包只有石鎬或附魔鑽石鎬：不換
+		assertFalse(Inv.shouldPullMainDefaultTool(true, 0, false, 6.0f, 0, false, 4.0f));
+		assertFalse(Inv.shouldPullMainDefaultTool(true, 0, false, 6.0f, 3, true, 25.0f));
+		// 快捷列只有附魔鑽石鎬(層 3)，主背包有無附魔鐵鎬(層 0)：應換出鐵鎬保護鑽石鎬
+		assertTrue(Inv.shouldPullMainDefaultTool(true, 3, true, 25.0f, 0, false, 6.0f));
+	}
 }

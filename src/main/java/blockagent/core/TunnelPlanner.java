@@ -105,6 +105,22 @@ public final class TunnelPlanner {
 		return length;
 	}
 
+	/**
+	 * 依玩家腳底實際高度換算所站立的通道高度(整數 Y)：
+	 * 踩在靈魂沙/泥巴(0.875)或耕地/草徑(0.9375)上時，{@code blockPosition().getY()} 會少 1 格；
+	 * 加 0.25 後取整可把這些微下陷方塊歸回通道格高度，同時不會把半磚(0.5)或低一格的地面誤算上去。
+	 */
+	public static int standY(double playerY) {
+		return (int) Math.floor(playerY + 0.25);
+	}
+
+	/** 玩家是否已走進下一步通道格 {@code (nextX, nextY, nextZ)} 的中心容許範圍內(支援靈魂沙等非滿高方塊)。 */
+	public static boolean arrivedAtStep(double playerX, double playerY, double playerZ, int nextX, int nextY, int nextZ) {
+		double dx = (nextX + 0.5) - playerX;
+		double dz = (nextZ + 0.5) - playerZ;
+		return Math.hypot(dx, dz) <= 0.38 && standY(playerY) == nextY && Math.abs(playerY - nextY) <= 0.25;
+	}
+
 	/** 下一步的立足點座標。 */
 	public static Pos nextStand(Pos current, Mode mode, Dir dir) {
 		int dy = switch (mode) {

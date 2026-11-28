@@ -92,13 +92,14 @@ class CoreLogicTest {
 		q.add("chat", Event.Level.BATCH, "system=\"Player 已完成進度 [石器時代]\"");
 		q.add("hostile_near", Event.Level.BATCH, "zombie id=1 dist=16");
 		q.add("reflex", Event.Level.BATCH, "reflex=unstuck result=done");
+		q.add("health_recovered", Event.Level.PROMPT, "hp=20/20 food=20/20");
 		c.advance(EventQueue.BATCH_INTERVAL_MS);
 		assertTrue(q.ready());
-		assertFalse(q.ready(EventQueue::wakesTaskWait), "進度、系統廣播、遠怪察覺與非緊急反射不應打斷進行中的任務");
+		assertFalse(q.ready(EventQueue::wakesTaskWait), "進度、系統廣播、遠怪察覺、非緊急反射與回血通知不應打斷進行中的任務");
 		q.add("damaged", Event.Level.BATCH, "受傷 -3 血");
 		assertTrue(q.ready(EventQueue::wakesTaskWait));
 		// 叫醒時佇列裡的事件一併送出
-		assertEquals(5, q.drainAll().size());
+		assertEquals(6, q.drainAll().size());
 		// 玩家聊天與緊急反射照常叫醒
 		q.add("chat", Event.Level.BATCH, "Ming=\"過來一下\"");
 		c.advance(EventQueue.BATCH_INTERVAL_MS);

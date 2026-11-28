@@ -11,6 +11,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
@@ -402,6 +403,64 @@ public class SecondWaveGameTest implements FabricClientGameTest {
 		k.setBlock(rack0, Blocks.AIR.defaultBlockState());
 		k.setBlock(rack1, Blocks.AIR.defaultBlockState());
 		k.setBlock(rack2, Blocks.AIR.defaultBlockState());
+
+		// 快捷列塞滿非挖掘物品、主背包才有鐵鎬與石鎬時，goto 破牆開路也應自動把鐵鎬換上快捷列使用
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.getInventory().setItem(0, new ItemStack(Items.IRON_BOOTS));
+			p.getInventory().setItem(1, new ItemStack(Items.COOKED_MUTTON, 2));
+			p.getInventory().setItem(2, new ItemStack(Items.IRON_SWORD));
+			p.getInventory().setItem(3, new ItemStack(Items.STONE_SWORD));
+			p.getInventory().setItem(4, new ItemStack(Items.SOUL_SOIL, 4));
+			p.getInventory().setItem(5, new ItemStack(Items.FISHING_ROD));
+			p.getInventory().setItem(6, new ItemStack(Items.COAL, 4));
+			p.getInventory().setItem(7, new ItemStack(Items.COOKED_SALMON, 2));
+			p.getInventory().setItem(8, new ItemStack(Items.OAK_PLANKS, 3));
+			p.getInventory().setItem(14, new ItemStack(Items.STONE_PICKAXE));
+			p.getInventory().setItem(15, new ItemStack(Items.IRON_PICKAXE));
+			p.getInventory().setSelectedSlot(1);
+		});
+		// 用基岩圍起北/南/西與屋頂，只留東側一層地獄岩牆，強迫 goto 透過 Baritone 破牆通行
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				k.setBlock(c.offset(dx, 2, dz), Blocks.BEDROCK.defaultBlockState());
+				if (dx == 0 && dz == 0) continue;
+				BlockState wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK.defaultBlockState() : Blocks.BEDROCK.defaultBlockState();
+				k.setBlock(c.offset(dx, 0, dz), wall);
+				k.setBlock(c.offset(dx, 1, dz), wall);
+			}
+		}
+		k.ctx.waitTicks(4);
+
+		BlockPos exitPos = c.east(3);
+		String gotoWall = finishTask(k, k.ai.call(k.ctx, "goto",
+			args("x", exitPos.getX(), "y", exitPos.getY(), "z", exitPos.getZ(), "range", 0)));
+		check(gotoWall.contains("arrived="), "T17(e) goto 應穿過地獄岩牆抵達目標：" + gotoWall);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int ironSlot = -1;
+			int ironDmg = -1;
+			int stoneDmg = -1;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE)) {
+					ironSlot = i;
+					ironDmg = st.getDamageValue();
+				} else if (st.is(Items.STONE_PICKAXE)) {
+					stoneDmg = st.getDamageValue();
+				}
+			}
+			return ironSlot >= 0 && ironSlot < 9 && ironDmg >= 2 && stoneDmg == 0;
+		}), "T17(e) goto 破牆開路應自動把主背包鐵鎬換上快捷列並使用(鐵鎬損耗 ≥ 2、石鎬無損)");
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				for (int dy = 0; dy <= 2; dy++) {
+					k.setBlock(c.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
 
 		System.out.println("[ok] T17(e) break_block 與 mine 的 tool_match(silk_touch / fortune) 與預設珍貴工具保護");
 	}

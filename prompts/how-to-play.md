@@ -47,7 +47,7 @@
 ## 一直玩下去，不要自己結束
 
 - 工作階段進行中不要結束回合：不是在做動作，就是在 `wait_events` 等事件，不要寫完總結就停下來。
-- 任務還沒結束(`WAIT task_running`)就繼續 `wait_events(task_only=true)`；等聊天、天亮或恢復用預設 `wait_events`。
+- 任務還沒結束(`WAIT task_running`)就繼續 `wait_events(task_only=true)`；沒有背景任務時，等回血、等朋友或等聊天用短秒數 `wait_events(max_wait_sec=10)`(血量回滿也會收到 `health_recovered`)，不必乾站長等。
 - 依 `[EVENTS]` 的事件型別處理：
   - `task_progress`：不必回應，繼續等。
   - `idle_reminder`：接著做計畫的目前步驟；沒有計畫或已完成時，有 `request_plan` 就不寫 `goal` 呼叫它，否則自己定下一個目標。

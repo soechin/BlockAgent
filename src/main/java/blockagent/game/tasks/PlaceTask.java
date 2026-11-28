@@ -127,7 +127,9 @@ public final class PlaceTask extends Task {
 				if (!r.consumesAction()) {
 					var blocked = agent.guard.blockedAfter(mark);
 					if (blocked != null) fail(blocked.code(), blocked.reason(), blocked.hint());
-					else fail(ErrorCode.INVALID_ARGUMENT, "could not place (that face does not accept it)");
+					else if (item instanceof net.minecraft.world.item.BlockItem bi && blockagent.game.Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
+						fail(ErrorCode.INVALID_ARGUMENT, "position is blocked by your body or another entity", "step back one block and retry");
+					} else fail(ErrorCode.INVALID_ARGUMENT, "could not place (that face does not accept it)");
 					return;
 				}
 				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);

@@ -160,6 +160,14 @@ public final class Reflexes {
 	private long retreatQuietFrom = Long.MIN_VALUE;
 	private long retreatQuietUntil = Long.MIN_VALUE;
 	private static final int RETREAT_QUIET_TICKS = 20 * 20;
+	/** lava_avoid：尋路狀態、停滯偵測與無路放棄後的短暫靜默(真的掉進岩漿不靜默)。 */
+	private static final int LAVA_SCAN_RADIUS = 4;
+	private static final int LAVA_MAX_COLUMNS = 24;
+	private int lavaIdleTicks;
+	private int lavaStallTicks;
+	private int lavaReplans;
+	private Vec3 lavaProgressPos;
+	private long lavaQuietUntil = Long.MIN_VALUE;
 	/** RECOVER 這麼久還回不了血(飢餓度不夠自然回血又沒東西吃)就放棄。 */
 	private static final int CANNOT_HEAL_TICKS = 10 * 20;
 	private static final double HARD_RECOVER_START_RANGE = 20;
@@ -361,6 +369,7 @@ public final class Reflexes {
 			}
 			case LAVA_AVOID -> {
 				if (p.isInLava()) return "in_lava";
+				if (agent.tick() < lavaQuietUntil) return null;
 				if (!lavaNear(mc, 1).isEmpty()) return "lava_adjacent";
 			}
 			case FALL -> {
@@ -371,8 +380,14 @@ public final class Reflexes {
 			case RETREAT -> {
 				if (active == Kind.RETREAT) return null;
 				boolean early = p.getHealth() > LOW_HEALTH;
+				String earlyWhy = null;
 				if (early) {
-					if (p.getHealth() > CombatPolicy.HARD_RETREAT_MAX_HP || !Combat.hardDifficulty(p) || !hardRetreatNeeded(mc)) return null;
+					if (Combat.hardDifficulty(p)) {
+						if (p.getHealth() <= CombatPolicy.HARD_RETREAT_MAX_HP && hardRetreatNeeded(mc)) earlyWhy = "hard_next_hits";
+					} else if (p.getHealth() < CombatPolicy.RECOVERED_HP && normalHeavyRetreatNeeded(mc)) {
+						earlyWhy = "heavy_melee_near";
+					}
+					if (earlyWhy == null) return null;
 				} else if (hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0) {
 					return null;
 				}
@@ -381,7 +396,7 @@ public final class Reflexes {
 				// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
 				long now = agent.tick();
 				if (now < retreatQuietUntil && agent.observation.lastAttackedTick() <= retreatQuietFrom) return null;
-				return "hp=" + Math.round(p.getHealth()) + (early ? " hard_next_hits" : " hostiles_near");
+				return "hp=" + Math.round(p.getHealth()) + (early ? " " + earlyWhy : " hostiles_near");
 			}
 			case SELF_DEFENSE -> {
 				Combat.Threat t = nextThreat(mc);
@@ -576,6 +591,10 @@ public final class Reflexes {
 		unstuckRunAwayAt = -1;
 		unstuckOriginPos = mc.player == null ? null : mc.player.position();
 		bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
+		lavaIdleTicks = 0;
+		lavaStallTicks = 0;
+		lavaReplans = 0;
+		lavaProgressPos = mc.player == null ? null : mc.player.position();
 		retreatPlannedAt = 0;
 		retreatPhase = RetreatPhase.RUN;
 		retreatClearTicks = 0;
@@ -613,10 +632,7 @@ public final class Reflexes {
 				if (!water.isEmpty()) path(new GoalBlock(water.getFirst()));
 				else path(new GoalRunAway(5, mc.player.blockPosition()));
 			}
-			case LAVA_AVOID -> {
-				List<BlockPos> lava = lavaNear(mc, 2);
-				path(new GoalRunAway(4, lava.isEmpty() ? new BlockPos[]{mc.player.blockPosition()} : lava.toArray(new BlockPos[0])));
-			}
+			case LAVA_AVOID -> planLavaAvoid(mc);
 			case RETREAT -> {
 				eatingFood = null;
 				retreatCover.clear();
@@ -822,6 +838,7 @@ public final class Reflexes {
 					mc.options.keyJump.setDown(true);
 				}
 			}
+			case LAVA_AVOID -> actLavaAvoid(mc);
 			case RETREAT -> retreat(mc);
 			case EAT -> UseKey.holdOff(mc);
 			case FALL -> {
@@ -936,6 +953,59 @@ public final class Reflexes {
 		}
 	}
 
+	private void planLavaAvoid(Minecraft mc) {
+		path(new GoalRunAway(CombatPolicy.LAVA_ESCAPE_DISTANCE, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
+	}
+
+	/** 收集周圍岩漿的水平座標(依 (x,z) 去重並取最近的 maxColumns 柱)，避免 GoalRunAway 在大岩漿海重複掃描同柱或過多格。 */
+	private BlockPos[] lavaEscapeTargets(Minecraft mc, int radius, int maxColumns) {
+		BlockPos f = mc.player.blockPosition();
+		Map<Long, BlockPos> byColumn = new HashMap<>();
+		for (BlockPos b : BlockPos.betweenClosed(f.offset(-radius, -1, -radius), f.offset(radius, 1, radius))) {
+			if (!mc.level.getFluidState(b).is(FluidTags.LAVA)) continue;
+			long key = (((long) b.getX()) << 32) ^ (b.getZ() & 0xffffffffL);
+			byColumn.putIfAbsent(key, new BlockPos(b.getX(), f.getY(), b.getZ()));
+		}
+		if (byColumn.isEmpty()) return new BlockPos[]{f};
+		List<BlockPos> cols = new ArrayList<>(byColumn.values());
+		cols.sort(java.util.Comparator.comparingDouble(pos -> pos.distSqr(f)));
+		if (cols.size() > maxColumns) cols = cols.subList(0, maxColumns);
+		return cols.toArray(new BlockPos[0]);
+	}
+
+	private void actLavaAvoid(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		boolean inLava = p.isInLava();
+		mc.options.keyJump.setDown(inLava);
+		boolean busy = Bari.busy();
+		if (busy) {
+			lavaIdleTicks = 0;
+			if (lavaProgressPos == null || p.position().distanceToSqr(lavaProgressPos) > 0.25) {
+				lavaProgressPos = p.position();
+				lavaStallTicks = 0;
+			} else {
+				lavaStallTicks++;
+			}
+		} else {
+			lavaIdleTicks++;
+		}
+		boolean lavaAdjacent = !lavaNear(mc, 1).isEmpty();
+		switch (CombatPolicy.lavaAvoidAction(inLava, lavaAdjacent, busy, lavaIdleTicks, lavaStallTicks, lavaReplans)) {
+			case WAIT -> {
+			}
+			case REPLAN -> {
+				if (busy) Bari.stopAll();
+				lavaIdleTicks = 0;
+				lavaStallTicks = 0;
+				lavaProgressPos = p.position();
+				lavaReplans++;
+				planLavaAvoid(mc);
+			}
+			case MOVED_CLEAR -> end(mc, "moved_clear");
+			case NO_PATH -> end(mc, "no_path");
+		}
+	}
+
 	private void startUnstuckRunAway(LocalPlayer p) {
 		unstuckRunAwayAt = activeTicks;
 		path(new GoalRunAway(3, unstuckStart != null ? unstuckStart : p.blockPosition()));
@@ -1023,16 +1093,33 @@ public final class Reflexes {
 	private boolean hardRetreatNeeded(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		Entity attacker = agent.observation.recentAttacker(mc, 100);
-		int melee = 0, shooters = 0;
+		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
+		int shooters = 0;
 		for (Entity threat : hostiles(mc, Combat.TRIGGER_RANGE)) {
 			double distance = player.distanceTo(threat);
 			if (distance > Combat.TRIGGER_RANGE || !player.hasLineOfSight(threat)) continue;
 			if (Threats.kind(threat, false, player, attacker) == Threats.Kind.RANGED) shooters++;
-			else if (distance <= 5) melee++;
+			else if (distance <= 5) melee.add(CombatPolicy.meleeThreatOf(blockagent.game.Fmt.entityId(threat)));
 		}
 		if (shooters == 0 && ShieldGuard.incomingProjectile(mc)) shooters = 1;
 		return player.getHealth() <= CombatPolicy.hardRetreatHp(Inv.wornArmor(player),
 			player.getAttributeValue(Attributes.ARMOR_TOUGHNESS), melee, shooters);
+	}
+
+	private boolean normalHeavyRetreatNeeded(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
+		for (Entity threat : hostiles(mc, 6)) {
+			double distance = player.distanceTo(threat);
+			if (distance > 6 || (distance > 4 && !player.hasLineOfSight(threat))) continue;
+			if (Threats.kind(threat, false, player, attacker) != Threats.Kind.RANGED) {
+				melee.add(CombatPolicy.meleeThreatOf(blockagent.game.Fmt.entityId(threat)));
+			}
+		}
+		if (melee.isEmpty()) return false;
+		return player.getHealth() <= CombatPolicy.normalHeavyRetreatHp(Inv.wornArmor(player),
+			player.getAttributeValue(Attributes.ARMOR_TOUGHNESS), melee);
 	}
 
 	private boolean hardRecoveryUnsafe(Minecraft mc, boolean entering) {
@@ -1121,6 +1208,10 @@ public final class Reflexes {
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + blockagent.mcp.Kv.quote(String.valueOf(activeReason))
 			+ " action=" + action + " result=" + how;
 		boolean cancelTask = k.cancelsTask;
+		if (k == Kind.LAVA_AVOID && (how.equals("no_path") || how.startsWith("gave_up"))) {
+			lavaQuietUntil = agent.tick() + CombatPolicy.LAVA_QUIET_TICKS;
+			text += " | hint=no path far from lava; move away with goto/dig_tunnel or place a block over the lava";
+		}
 		if (k == Kind.FALL && how.startsWith("gave_up") && suspendedTask) {
 			agent.tasks.interrupt("fall (could not confirm a safe landing)");
 			suspendedTask = false;
@@ -1210,6 +1301,11 @@ public final class Reflexes {
 		retreatTask = null;
 		retreatCount = 0;
 		retreatQuietUntil = Long.MIN_VALUE;
+		lavaIdleTicks = 0;
+		lavaStallTicks = 0;
+		lavaReplans = 0;
+		lavaProgressPos = null;
+		lavaQuietUntil = Long.MIN_VALUE;
 		preparedFor.clear();
 		history.clear();
 		defenseCooldown.clear();

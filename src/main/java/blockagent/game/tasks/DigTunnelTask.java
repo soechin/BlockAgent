@@ -114,9 +114,13 @@ public final class DigTunnelTask extends Task {
 		return phase == Phase.MOVE_NEXT || phase == Phase.RETURN_ANCHOR;
 	}
 
+	private static BlockPos standPos(net.minecraft.world.entity.player.Player p) {
+		return new BlockPos(p.getBlockX(), TunnelPlanner.standY(p.getY()), p.getBlockZ());
+	}
+
 	@Override
 	protected void start(Minecraft mc) {
-		startPos = mc.player.blockPosition().immutable();
+		startPos = standPos(mc.player);
 		anchor = startPos;
 		stepsSinceTorch = 0;
 		phase = Phase.PLAN_STEP;
@@ -134,12 +138,13 @@ public final class DigTunnelTask extends Task {
 	}
 
 	private void tickReturnAnchor(Minecraft mc) {
-		if (mc.player.blockPosition().distManhattan(anchor) <= 1 && !Bari.busy()) {
-			anchor = mc.player.blockPosition().immutable();
+		BlockPos cur = standPos(mc.player);
+		if (cur.distManhattan(anchor) <= 1 && !Bari.busy()) {
+			anchor = cur;
 			phase = Phase.PLAN_STEP;
 			return;
 		}
-		if (mc.player.blockPosition().equals(anchor)) {
+		if (cur.equals(anchor)) {
 			Bari.stopAll();
 			phase = Phase.PLAN_STEP;
 			return;
@@ -322,10 +327,8 @@ public final class DigTunnelTask extends Task {
 
 	private void tickMoveNext(Minecraft mc) {
 		Vec3 center = Vec3.atBottomCenterOf(nextStand);
-		double dx = center.x - mc.player.getX();
-		double dz = center.z - mc.player.getZ();
-		double horiz = Math.hypot(dx, dz);
-		if (mc.player.blockPosition().equals(nextStand) && horiz <= 0.38) {
+		if (TunnelPlanner.arrivedAtStep(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+			nextStand.getX(), nextStand.getY(), nextStand.getZ())) {
 			mc.options.keyUp.setDown(false);
 			mc.options.keyJump.setDown(false);
 			if (moveFallbackBari) Bari.stopAll();
@@ -354,7 +357,7 @@ public final class DigTunnelTask extends Task {
 			Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
 			mc.options.keySprint.setDown(false);
 			mc.options.keyUp.setDown(true);
-			boolean needJump = mode == Mode.STAIRS_UP && nextStand.getY() > mc.player.blockPosition().getY();
+			boolean needJump = mode == Mode.STAIRS_UP && nextStand.getY() > TunnelPlanner.standY(mc.player.getY());
 			mc.options.keyJump.setDown(needJump && mc.player.onGround());
 			if (moveTicks > 40) {
 				mc.options.keyUp.setDown(false);
@@ -485,7 +488,7 @@ public final class DigTunnelTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		breakingStarted = false;
-		if (anchor != null && mc.player.blockPosition().distManhattan(anchor) > 1) {
+		if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
 			moveTicks = 0;
 			phase = Phase.RETURN_ANCHOR;
 			path(new GoalBlock(anchor));

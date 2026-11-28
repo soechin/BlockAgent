@@ -95,6 +95,13 @@ public final class Tools {
 
 	/** 背景任務等多久(S4.3)：預設 30 秒，0 表示開始後立刻回傳。 */
 	static final int DEFAULT_WAIT_SEC = 30;
+	/** 執行中且無背景任務與反射時，wait_events 最多只等這麼久(秒)，避免等回血或等熔爐時呆站 60 秒。 */
+	static final int IDLE_MAX_WAIT_SEC = 10;
+
+	static int effectiveWaitSec(int requestedSec, boolean running, boolean hasTask, boolean hasReflex) {
+		if (running && !hasTask && !hasReflex) return Math.min(requestedSec, IDLE_MAX_WAIT_SEC);
+		return requestedSec;
+	}
 
 	// ---- 共用 ----
 
@@ -366,6 +373,14 @@ public final class Tools {
 		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(pos)), "position is unloaded or outside the world");
 	}
 
+	/** 放置失敗時檢查目標格(含門/床等雙格方塊的配對格)是否被玩家自己或其他實體碰撞箱擋住。 */
+	public static boolean entityBlocksPlacement(Minecraft mc, BlockPos pos, BlockState state) {
+		var box = new net.minecraft.world.phys.AABB(pos);
+		BlockPos companion = RuleGuard.companionCell(state, pos);
+		if (companion != null) box = box.minmax(new net.minecraft.world.phys.AABB(companion));
+		return !mc.level.getEntitiesOfClass(Entity.class, box, e -> e.isAlive() && e.blocksBuilding).isEmpty();
+	}
+
 	private static ToolResult missingItem(Item item, int have, int need) {
 		return missingItem(item, have, need, null);
 	}
@@ -473,12 +488,20 @@ public final class Tools {
 				.bool("task_only", null, false).def(false).build(),
 			args -> {
 				Args g = new Args(args);
-				int sec = g.integer("max_wait_sec", 30, 1, 120);
+				int requested = g.integer("max_wait_sec", 30, 1, 120);
 				boolean taskOnly = g.bool("task_only", false);
 				if (a.session.state() == blockagent.core.Session.State.ENDED && a.events.size() == 0) {
 					return ToolResult.error(ErrorCode.SESSION_ENDED, "session ended", "end your turn");
 				}
-				return ToolResult.ok(awaitTask(a, sec, taskOnly));
+				boolean running = a.session.state() == blockagent.core.Session.State.RUNNING;
+				boolean hasTask = a.tasks.current() != null;
+				boolean hasReflex = a.reflexes.active() != null;
+				int sec = effectiveWaitSec(requested, running, hasTask, hasReflex);
+				String res = awaitTask(a, sec, taskOnly);
+				if (sec < requested && res.startsWith("OK no_events")) {
+					res += " | hint=idle (no task running); check status or act";
+				}
+				return ToolResult.ok(res);
 			});
 
 		// ===== 發言(S6) =====
@@ -1488,6 +1511,10 @@ public final class Tools {
 		if (!r.consumesAction()) {
 			var blocked = a.guard.blockedAfter(mark);
 			if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), Kv.of().put("pos", Fmt.pos(p)), blocked.reason(), blocked.hint()));
+			if (entityBlocksPlacement(mc, p, bi.getBlock().defaultBlockState())) {
+				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)),
+					"position is blocked by your body or another entity", "step back one block and retry"));
+			}
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p))
 				.put("against", Fmt.pos(against)), "could not place (that face does not accept it)"));
 		}
@@ -2161,7 +2188,7 @@ public final class Tools {
 	private static ToolResult digTunnel(Agent a, Minecraft mc, TunnelPlanner.Mode mode, TunnelPlanner.Dir dir,
 										int length, Integer targetY, int torchEvery, Set<Block> stopOn,
 										ItemMatcher toolMatcher, boolean replace) {
-		int startY = mc.player.blockPosition().getY();
+		int startY = TunnelPlanner.standY(mc.player.getY());
 		String err = TunnelPlanner.validate(mode, length, targetY, startY, torchEvery);
 		if (err != null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT,

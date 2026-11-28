@@ -116,7 +116,7 @@ public final class EventQueue {
 	 * 跟著任務結束或下一次工具呼叫一起送出，免得打斷正在跑的動作或引發串接 BUSY。
 	 */
 	public static boolean wakesTaskWait(Event e) {
-		if (TASK_PROGRESS.equals(e.type())) return false;
+		if (TASK_PROGRESS.equals(e.type()) || "health_recovered".equals(e.type())) return false;
 		if (e.level() == Event.Level.BATCH) {
 			if ("hostile_near".equals(e.type()) || "reflex".equals(e.type())) return false;
 			if ("chat".equals(e.type()) && e.text() != null && e.text().startsWith("system=")) return false;

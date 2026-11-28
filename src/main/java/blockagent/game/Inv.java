@@ -180,6 +180,16 @@ public final class Inv {
 		return 0;
 	}
 
+	/**
+	 * 判斷是否應從主背包把 {@code main*} 工具換上快捷列：快捷列沒有合格工具({@code hasHotbar == false})時一律補上；
+	 * 已有合格工具時，主背包那把依 {@link #compareDefaultMiningTools} 嚴格更優先(保護層級更低，或同層更快，例如鐵鎬取代石鎬)才換。
+	 */
+	static boolean shouldPullMainDefaultTool(boolean hasHotbar, int hotbarTier, boolean hotbarPreciousMat, float hotbarSpeed,
+											 int mainTier, boolean mainPreciousMat, float mainSpeed) {
+		if (!hasHotbar) return true;
+		return compareDefaultMiningTools(mainTier, mainPreciousMat, mainSpeed, hotbarTier, hotbarPreciousMat, hotbarSpeed) < 0;
+	}
+
 	private record DefaultToolScore(int slot, int tier, boolean preciousMaterial, float speed) {}
 
 	private static DefaultToolScore scoreDefaultMiningTool(int slot, ItemStack s, BlockState state) {
@@ -225,7 +235,7 @@ public final class Inv {
 
 	/**
 	 * 依預設保護規則在前 {@code maxSlot} 格(9=僅快捷列、{@link #MAIN_SIZE}=全主背包)找最適合挖 {@code state} 的工具索引；
-	 * 找不到回傳 -1。可安全在 Baritone 尋路執行緒呼叫(僅讀取快捷列)。
+	 * 找不到回傳 -1。只讀取背包欄位不改動狀態，可安全在 Baritone 尋路執行緒呼叫。
 	 */
 	public static int findDefaultMiningTool(Player p, BlockState state, int maxSlot) {
 		DefaultToolScore best = findBestDefaultMiningToolInRange(p.getInventory(), state, 0, maxSlot);
@@ -256,19 +266,22 @@ public final class Inv {
 	}
 
 	/**
-	 * 快捷列目前挑到的是珍貴／附魔工具，但主背包裡有保護層級更低(更適合日常消耗，例如無附魔鐵鎬)的合格工具時，
-	 * 把主背包那把換上快捷列並回傳新槽位；不需要或不能換時回傳 -1(供 ToolSetMixin 在 client thread 呼叫)。
+	 * 快捷列沒有合格工具({@code hotbarSlot < 0})，或主背包裡有依預設保護規則更優先的合格工具(例如快捷列只有附魔鑽石鎬或石鎬、
+	 * 主背包有無附魔鐵鎬)時，把主背包那把換上快捷列並回傳新槽位；不需要或不能換時回傳 -1(供 ToolSetMixin 在 client thread 呼叫)。
 	 */
 	public static int pullBetterDefaultHotbarTool(Minecraft mc, BlockState state, int hotbarSlot, ItemMatcher protectMatcher) {
 		Player p = mc.player;
-		if (hotbarSlot < 0 || hotbarSlot >= 9 || p.containerMenu != p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) {
+		if (hotbarSlot >= 9 || p.containerMenu != p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) {
 			return -1;
 		}
 		Inventory inv = p.getInventory();
-		DefaultToolScore cur = scoreDefaultMiningTool(hotbarSlot, inv.getItem(hotbarSlot), state);
-		if (cur == null || cur.tier() == 0) return -1;
 		DefaultToolScore mainBest = findBestDefaultMiningToolInRange(inv, state, 9, MAIN_SIZE);
-		if (mainBest == null || mainBest.tier() >= cur.tier()) return -1;
+		if (mainBest == null) return -1;
+		DefaultToolScore cur = hotbarSlot >= 0 ? scoreDefaultMiningTool(hotbarSlot, inv.getItem(hotbarSlot), state) : null;
+		if (cur != null && !shouldPullMainDefaultTool(true, cur.tier(), cur.preciousMaterial(), cur.speed(),
+			mainBest.tier(), mainBest.preciousMaterial(), mainBest.speed())) {
+			return -1;
+		}
 		boolean[] occupied = new boolean[9];
 		boolean[] damageable = new boolean[9];
 		boolean hasProtect = protectMatcher != null && !protectMatcher.isAny();
@@ -279,7 +292,9 @@ public final class Inv {
 			damageable[i] = occupied[i] && s.isDamageableItem();
 			if (hasProtect && occupied[i] && protectMatcher.matches(infoOf(s))) protectedSlot[i] = true;
 		}
-		int fallback = hasProtect && protectedSlot[hotbarSlot] ? -1 : hotbarSlot;
+		int fallback = hasProtect
+			? (hotbarSlot >= 0 && !protectedSlot[hotbarSlot] ? hotbarSlot : -1)
+			: (hotbarSlot >= 0 ? hotbarSlot : inv.getSelectedSlot());
 		int targetSlot = chooseHotbarSwapSlot(occupied, damageable, protectedSlot, fallback);
 		if (targetSlot < 0) return -1;
 		click(mc, p.inventoryMenu, menuSlot(mainBest.slot()), targetSlot, ContainerInput.SWAP);

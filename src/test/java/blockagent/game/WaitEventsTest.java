@@ -106,4 +106,15 @@ class WaitEventsTest {
 		assertEquals("WAIT task_running task=goto",
 			Tools.waitRunningLine("goto", "-", -1, 0));
 	}
+
+	@Test
+	void effectiveWaitSecCapsOnlyWhenIdleAndRunning() {
+		// 執行中且無背景任務、無反射：上限縮至 IDLE_MAX_WAIT_SEC(10s)
+		assertEquals(Tools.IDLE_MAX_WAIT_SEC, Tools.effectiveWaitSec(60, true, false, false));
+		assertEquals(5, Tools.effectiveWaitSec(5, true, false, false));
+		// 有任務、有反射、或暫停/待命時：保留原本秒數
+		assertEquals(60, Tools.effectiveWaitSec(60, true, true, false));
+		assertEquals(60, Tools.effectiveWaitSec(60, true, false, true));
+		assertEquals(60, Tools.effectiveWaitSec(60, false, false, false));
+	}
 }

@@ -102,4 +102,21 @@ class TunnelPlannerTest {
 		assertTrue(TunnelPlanner.shouldPlaceTorch(8, 8, 7));
 		assertTrue(TunnelPlanner.shouldPlaceTorch(8, 8, 0));
 	}
+
+	@Test
+	void standYAndArrivedAtStepHandleSoulSandAndSubFullBlocks() {
+		// 滿高方塊(42.0)、靈魂沙/泥巴(41.875)、耕地/草徑(41.9375)都應歸回通道格 y=42
+		assertEquals(42, TunnelPlanner.standY(42.0));
+		assertEquals(42, TunnelPlanner.standY(41.875));
+		assertEquals(42, TunnelPlanner.standY(41.9375));
+		// 半磚(41.5)或低一格實心方塊(41.0)維持 y=41
+		assertEquals(41, TunnelPlanner.standY(41.5));
+		assertEquals(41, TunnelPlanner.standY(41.0));
+
+		assertTrue(TunnelPlanner.arrivedAtStep(48.5, 42.0, -18.5, 48, 42, -19));
+		assertTrue(TunnelPlanner.arrivedAtStep(48.5, 41.875, -18.5, 48, 42, -19), "踩在靈魂沙(41.875)應判定已到位");
+		assertFalse(TunnelPlanner.arrivedAtStep(48.5, 41.0, -18.5, 48, 42, -19), "低一整格不可算到位");
+		assertFalse(TunnelPlanner.arrivedAtStep(48.5, 42.6, -18.5, 48, 42, -19), "跳在半空中不可算到位");
+		assertFalse(TunnelPlanner.arrivedAtStep(47.9, 41.875, -18.5, 48, 42, -19), "水平距離過遠不可算到位");
+	}
 }

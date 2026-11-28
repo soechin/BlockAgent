@@ -333,4 +333,63 @@ class CombatPolicyTest {
 		assertEquals(CombatPolicy.DefenseLootAction.DONE,
 			CombatPolicy.defenseLootAction(CombatPolicy.DEFENSE_LOOT_TIMEOUT_TICKS, 10, true, true, true));
 	}
+
+	@Test
+	void lavaAvoidReplansAndExitsCleanlyInsteadOfFreezing() {
+		// 逃離半徑須大於 3×3 切比雪夫對角線(√18 ≈ 4.24)，避免 GoalRunAway 停在 (3,3) 仍滿足 lavaNear(3)
+		assertTrue(CombatPolicy.LAVA_ESCAPE_DISTANCE * CombatPolicy.LAVA_ESCAPE_DISTANCE > 3 * 3 + 3 * 3);
+
+		// Baritone 正常移動中、未停滯：繼續等待
+		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
+			CombatPolicy.lavaAvoidAction(false, true, true, 0, 10, 0));
+		// Baritone 剛停止未滿 6 tick：先等待
+		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
+			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS - 1, 0, 0));
+		// Baritone 停止滿 6 tick 且尚未重規劃：以目前周圍岩漿重規劃一次
+		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
+			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS, 0, 0));
+		// 已重規劃過且 Baritone 再次停止：若已離開相鄰格(dist 2–3)應回 MOVED_CLEAR，不發呆到 30 秒
+		assertEquals(CombatPolicy.LavaAvoidAction.MOVED_CLEAR,
+			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS, 0, CombatPolicy.LAVA_MAX_REPLANS));
+		// 已重規劃過但仍在岩漿旁無路可退：回 NO_PATH 交還控制權
+		assertEquals(CombatPolicy.LavaAvoidAction.NO_PATH,
+			CombatPolicy.lavaAvoidAction(false, true, false, CombatPolicy.LAVA_IDLE_TICKS, 0, CombatPolicy.LAVA_MAX_REPLANS));
+		// Baritone 雖標示忙碌但原地停滯 3 秒：先重算一次，仍停滯就收手
+		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
+			CombatPolicy.lavaAvoidAction(false, true, true, 0, CombatPolicy.LAVA_STALL_TICKS, 0));
+		assertEquals(CombatPolicy.LavaAvoidAction.NO_PATH,
+			CombatPolicy.lavaAvoidAction(false, true, true, 0, CombatPolicy.LAVA_STALL_TICKS, CombatPolicy.LAVA_MAX_REPLANS));
+		// 真的在岩漿裡：不因重規劃次數達上限就提前放棄，每 20 tick 持續重規劃
+		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
+			CombatPolicy.lavaAvoidAction(true, true, false, CombatPolicy.LAVA_IDLE_TICKS, 0, 5));
+		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
+			CombatPolicy.lavaAvoidAction(true, true, false, CombatPolicy.LAVA_IN_LAVA_REPLAN_TICKS, 0, 5));
+	}
+
+	@Test
+	void netherHighDamageMobsRaiseExpectedLossAndNormalRetreatLine() {
+		CombatPolicy.Fighter ironGeared = new CombatPolicy.Fighter(12, 6, 0.625, 15, true, false, true, true);
+		CombatPolicy.Fighter fullIron = new CombatPolicy.Fighter(20, 6, 0.625, 15, true, false, true, true);
+
+		double zombieLoss = CombatPolicy.expectedLoss(ironGeared, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false);
+		double witherLoss = CombatPolicy.expectedLoss(ironGeared, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")), 0, false);
+		double bruteLoss = CombatPolicy.expectedLoss(fullIron, 50, 2, java.util.List.of(CombatPolicy.meleeThreatOf("piglin_brute")), 0, false);
+		assertTrue(witherLoss > zombieLoss * 4, "凋零骷髏含凋零穿甲傷應遠高於殭屍：" + witherLoss + " vs " + zombieLoss);
+		// 12 HP 穿鐵甲對殭屍打得贏，對凋零骷髏應判定不划算而先脫身
+		assertTrue(CombatPolicy.worthFighting(ironGeared, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false));
+		assertFalse(CombatPolicy.worthFighting(ironGeared, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")), 0, false));
+		// 滿血鐵甲單挑凋零骷髏仍打得贏；但對豬布林蠻兵不划算
+		assertTrue(CombatPolicy.worthFighting(fullIron, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")), 0, false));
+		assertFalse(CombatPolicy.worthFighting(fullIron, 50, 2, java.util.List.of(CombatPolicy.meleeThreatOf("piglin_brute")), 0, false),
+			"鐵甲滿血對豬布林蠻兵預估損血過高：" + bruteLoss);
+
+		// 普通難度對一般殭屍維持 6 血撤退線；對終界使者/凋零骷髏拉高至 ~9.5(仍嚴格低於 RECOVERED_HP=10)
+		assertEquals(CombatPolicy.RETREAT_HP,
+			CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("zombie"))), 1e-9);
+		double endermanRetreat = CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("enderman")));
+		assertTrue(endermanRetreat > CombatPolicy.RETREAT_HP + 2 && endermanRetreat < CombatPolicy.RECOVERED_HP,
+			"終界使者撤退線應高於 8 且嚴格低於回血線 10：" + endermanRetreat);
+		double witherRetreat = CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")));
+		assertTrue(witherRetreat >= 9.0 && witherRetreat < CombatPolicy.RECOVERED_HP);
+	}
 }

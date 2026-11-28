@@ -33,6 +33,7 @@ public class NetherGameTest implements FabricClientGameTest {
 			netherRules(k);
 			dimensionChangeEndsTask(k, c);
 			overworldWartProtected(k, c);
+			lavaAvoidNeverZonesOut(k, c);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -157,5 +158,55 @@ public class NetherGameTest implements FabricClientGameTest {
 		k.expectError(k.ai.call(k.ctx, "break_block", args("x", wart.getX(), "y", wart.getY(), "z", wart.getZ())),
 			"RULE_PROTECTED_BLOCK", "T18(e) 主世界的地獄疙瘩不能拆");
 		System.out.println("[ok] T18(e) 主世界的地獄疙瘩受保護");
+	}
+
+	/** 避岩漿反射在無法拉開到 3 格外或完全無路可退時應迅速收手(不發呆 30 秒)並交還控制權。 */
+	private void lavaAvoidNeverZonesOut(TestKit k, BlockPos c) {
+		BlockPos base = c.offset(-6, 0, -6);
+		// 情境 1：1×4 窄廊兩端地板凹槽各有岩漿(dx=-4 與 dx=+1，dy=-1)，玩家從 dx=0 退到 dx=-2 後雖距岩漿仍 ≤ 3 格，但已非相鄰且無法再遠離，應迅速結束
+		for (int dx = -5; dx <= 2; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				k.setBlock(base.offset(dx, -2, dz), Blocks.BEDROCK.defaultBlockState());
+				k.setBlock(base.offset(dx, -1, dz), Blocks.BEDROCK.defaultBlockState());
+				k.setBlock(base.offset(dx, 2, dz), Blocks.BEDROCK.defaultBlockState());
+				if (dz != 0 || dx == -5 || dx == 2) {
+					k.setBlock(base.offset(dx, 0, dz), Blocks.BEDROCK.defaultBlockState());
+					k.setBlock(base.offset(dx, 1, dz), Blocks.BEDROCK.defaultBlockState());
+				} else {
+					k.setBlock(base.offset(dx, 0, dz), Blocks.AIR.defaultBlockState());
+					k.setBlock(base.offset(dx, 1, dz), Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
+		k.setBlock(base.offset(1, -1, 0), Blocks.LAVA.defaultBlockState());
+		k.setBlock(base.offset(-4, -1, 0), Blocks.LAVA.defaultBlockState());
+		k.agent().events.drainAll();
+		k.cmd("tp @p " + TestKit.pos(base));
+		String ev1 = k.eventsUntil("reflex=lava_avoid", 10);
+		check(ev1.contains("reflex=lava_avoid") && !ev1.contains("gave_up_after_30s"),
+			"避岩漿在無法拉開 3 格外的窄廊不應發呆到 30 秒：" + ev1);
+
+		// 情境 2：完全被基岩圍在 1×1 格且旁邊凹槽是岩漿，應迅速回 result=no_path 並進入靜默，不把 AI 卡在 BUSY
+		k.setBlock(base.offset(-1, 0, 0), Blocks.BEDROCK.defaultBlockState());
+		k.setBlock(base.offset(-1, 1, 0), Blocks.BEDROCK.defaultBlockState());
+		k.ctx.waitTicks(2);
+		k.agent().events.drainAll();
+		k.cmd("tp @p " + TestKit.pos(base));
+		String ev2 = k.eventsUntil("reflex=lava_avoid", 10);
+		check(ev2.contains("result=no_path"), "無路可退時避岩漿應以 result=no_path 迅速結束：" + ev2);
+		String self = k.ai.call(k.ctx, "get_self", args()).text();
+		check(!self.contains("active=lava_avoid"), "no_path 收手後靜默期內不應立刻重觸發把 AI 卡住：" + self);
+
+		// 清理場地並把玩家移回安全處
+		k.cmd("tp @p " + TestKit.pos(c));
+		for (int dx = -5; dx <= 2; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				for (int dy = 0; dy <= 2; dy++) {
+					k.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+				}
+				k.setBlock(base.offset(dx, -1, dz), Blocks.STONE.defaultBlockState());
+			}
+		}
+		System.out.println("[ok] 避岩漿反射在窄廊與受困時迅速結束，不會原地發呆 30 秒");
 	}
 }
