@@ -93,6 +93,19 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("blast_priority")) avoidCreeperWhileDisengaging(k, c);
 			if (TestKit.runCase("retarget")) continueDefenseAfterKill(k, c);
 			if (TestKit.runCase("ghast_far")) shootGhastFromAfar(k, c);
+			if (TestKit.runCase("ghast_no_bow")) shieldFromGhastWithoutBow(k, c);
+			if (TestKit.runCase("blaze_far")) meleeDistantBlazeWithoutBow(k, c);
+			if (TestKit.runCase("blaze_burst")) blazeNeverBurns(k, c);
+			if (TestKit.runCase("ghast_deflect")) deflectGhastFireball(k, c);
+			if (TestKit.runCase("breeze")) fightBreeze(k, c);
+			if (TestKit.runCase("shulker")) shulkerNoLevitation(k, c);
+			if (TestKit.runCase("axe")) vindicatorKeepsShield(k, c);
+			if (TestKit.runCase("ravager")) hitStunnedRavager(k, c);
+			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
+			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
+			if (TestKit.runCase("mixed_nether")) mixedNetherGroup(k, c);
+			if (TestKit.runCase("ground_fire")) fightAcrossGroundFire(k, c);
+			if (TestKit.runCase("flank_melee")) burningZombieFromBehind(k, c);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -816,6 +829,277 @@ public class CombatGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 有弓時回射遠處的地獄幽靈 " + summary);
 	}
 
+	/** 沒弓時被地獄幽靈攻擊：往遠處跑沒用，空地上沒掩體就停下舉盾(2026-11-29)。 */
+	private void shieldFromGhastWithoutBow(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.difficulty("normal");
+		giveArmor(k, "diamond");
+		k.give("minecraft:shield", 1);
+		int mark = mark(k);
+		k.cmd("execute as @p at @s run summon minecraft:ghast ~30 ~3 ~ {PersistenceRequired:1b}");
+		check(waitLog(k, mark, "shield_vs_ghast", 20 * 30), "沒弓被地獄幽靈攻擊時應舉盾：" + since(k, mark));
+		String log = since(k, mark);
+		var start = java.util.regex.Pattern.compile("ghast targeting_you dist=([0-9.]+)").matcher(log);
+		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就處理地獄幽靈：" + log);
+		check(!log.contains("flee_ghast"), "沒弓時不應往遠處跑：" + log);
+		k.cmd("kill @e[type=minecraft:ghast]");
+		k.difficulty("easy");
+		System.out.println("[ok] 沒弓時被地獄幽靈攻擊會舉盾，不亂跑");
+	}
+
+	/** 沒弓時遠處射火球的烈焰使者：走過去近戰(2026-11-29)。 */
+	private void meleeDistantBlazeWithoutBow(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.difficulty("normal");
+		giveArmor(k, "diamond");
+		k.give("minecraft:diamond_sword", 1);
+		k.give("minecraft:shield", 1);
+		int mark = mark(k);
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~24 ~1 ~ {PersistenceRequired:1b}");
+		check(waitFor(k, 20 * 45, () -> count(k, EntityTypes.BLAZE) == 0), "應走過去打死遠處的烈焰使者：" + since(k, mark));
+		check(waitLog(k, mark, "fight_summary", 40), "應留下統計：" + since(k, mark));
+		String log = since(k, mark);
+		var start = java.util.regex.Pattern.compile("blaze targeting_you dist=([0-9.]+)").matcher(log);
+		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就處理烈焰使者：" + log);
+		String summary = summaryOf(log, "blaze");
+		check(alive(k) && summary.matches(".* swings=[1-9][0-9]* .*"), "應近戰打死烈焰使者：" + summary);
+		k.difficulty("easy");
+		System.out.println("[ok] 沒弓時走過去打遠處的烈焰使者 " + summary);
+	}
+
+	/** 舉劍盾、穿鑽石套打附近的怪；回傳開戰前的紀錄位置。 */
+	private int gearUp(TestKit k, BlockPos c, boolean shield) throws Exception {
+		reset(k, c);
+		k.difficulty("normal");
+		giveArmor(k, "diamond");
+		k.give("minecraft:diamond_sword", 1);
+		if (shield) k.give("minecraft:shield", 1);
+		return mark(k);
+	}
+
+	/** 盯著自己身上有沒有著火，直到條件成立或逾時；回傳 {是否成立, 是否著過火}。 */
+	private static boolean[] watchFire(TestKit k, int maxTicks, java.util.function.BooleanSupplier done) {
+		boolean[] burned = {false};
+		boolean ok = waitFor(k, maxTicks, () -> {
+			if (k.ctx.computeOnClient(mc -> mc.player.isOnFire())) burned[0] = true;
+			return done.getAsBoolean();
+		});
+		return new boolean[]{ok, burned[0]};
+	}
+
+	/** 烈焰使者：照蓄力時間舉盾，其他時間砍，整場不著火(2026-11-29 試玩：每次都著火)。 */
+	private void blazeNeverBurns(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~ {PersistenceRequired:1b}");
+		boolean[] r = watchFire(k, 20 * 45, () -> count(k, EntityTypes.BLAZE) == 0);
+		String log = since(k, mark);
+		check(r[0] && alive(k), "應打死烈焰使者：" + log);
+		check(!r[1], "打烈焰使者整場不應著火：" + summaryOf(log, "blaze"));
+		System.out.println("[ok] 打烈焰使者不著火 " + summaryOf(log, "blaze"));
+	}
+
+	/** 沒弓時把地獄幽靈的火球打回去打死牠。 */
+	private void deflectGhastFireball(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:ghast ~20 ~1 ~ {PersistenceRequired:1b}");
+		check(waitFor(k, 20 * 60, () -> count(k, EntityTypes.GHAST) == 0), "應把火球打回去打死地獄幽靈：" + since(k, mark));
+		String log = since(k, mark);
+		check(alive(k) && log.contains("deflect_"), "應有打回火球的紀錄：" + log);
+		System.out.println("[ok] 把火球打回去打死地獄幽靈");
+	}
+
+	/** 旋風人：風彈打回去或擋掉，近戰打死。 */
+	private void fightBreeze(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:breeze ~8 ~ ~ {PersistenceRequired:1b}");
+		check(waitFor(k, 20 * 60, () -> count(k, EntityTypes.BREEZE) == 0), "應打死旋風人：" + since(k, mark));
+		String log = since(k, mark);
+		check(alive(k), "打旋風人不應陣亡：" + log);
+		System.out.println("[ok] 打死旋風人 deflect=" + log.contains("deflect_") + " " + summaryOf(log, "breeze"));
+	}
+
+	/** 界伏蚌：子彈打掉或用盾擋，不會飄起來；開殼時砍死。 */
+	private void shulkerNoLevitation(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:shulker ~5 ~ ~ {PersistenceRequired:1b}");
+		boolean[] lev = {false};
+		String[] at = {""};
+		boolean dead = waitFor(k, 20 * 60, () -> {
+			if (!lev[0] && k.ctx.computeOnClient(mc -> mc.player.hasEffect(net.minecraft.world.effect.MobEffects.LEVITATION))) {
+				lev[0] = true;
+				at[0] = since(k, mark);
+			}
+			return count(k, EntityTypes.SHULKER) == 0;
+		});
+		if (lev[0]) System.out.println("[shulker-levitated] log so far:\n" + at[0]);
+		String log = since(k, mark);
+		k.cmd("kill @e[type=minecraft:shulker]");
+		check(dead && alive(k), "應打死界伏蚌：" + log);
+		check(!lev[0], "界伏蚌子彈應打掉或擋下，不應飄起來：" + log);
+		System.out.println("[ok] 打界伏蚌不飄起來 " + summaryOf(log, "shulker"));
+	}
+
+	/** 衛道士拿斧頭：先用盾擋下一斧(盾會停用 5 秒)，趁牠冷卻砍死，掉血要少。 */
+	private void vindicatorKeepsShield(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:vindicator ~6 ~ ~ {PersistenceRequired:1b}");
+		// /summon 出來的衛道士手上是空的：補一把斧頭(林地府邸、突襲的衛道士都拿鐵斧)
+		k.cmd("item replace entity @e[type=minecraft:vindicator] weapon.mainhand with minecraft:iron_axe");
+		boolean[] disabled = {false};
+		boolean dead = waitFor(k, 20 * 45, () -> {
+			if (k.ctx.computeOnClient(mc -> mc.player.getCooldowns().isOnCooldown(mc.player.getOffhandItem()))) disabled[0] = true;
+			return count(k, EntityTypes.VINDICATOR) == 0;
+		});
+		waitLog(k, mark, "fight_summary", 40);
+		String log = since(k, mark);
+		check(dead && alive(k), "應打死衛道士：" + log);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		System.out.println("[axe-result] disabled=" + disabled[0] + " hp=" + hp + " " + summaryOf(log, "vindicator"));
+		check(hp >= 14, "打拿斧頭的衛道士掉血應該 ≤ 6(剩 " + hp + ")：" + log);
+		System.out.println("[ok] 先擋再砍打衛道士 hp=" + hp + " " + summaryOf(log, "vindicator"));
+	}
+
+	/** 劫毀獸：盾擋下讓牠暈眩，暈眩時猛砍。 */
+	private void hitStunnedRavager(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:ravager ~6 ~ ~ {PersistenceRequired:1b}");
+		// 劫毀獸 100 血，自衛會判斷打不贏而脫身；這裡用 hunt 測暈眩時的打法
+		var r = k.ai.call(k.ctx, "hunt", args("target", "ravager", "wait_sec", 0));
+		check(r.ok(), "hunt 應能開始：" + r.text());
+		boolean stunned = waitLog(k, mark, "hit_stunned", 20 * 40);
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:ravager]");
+		check(stunned && alive(k), "擋下劫毀獸讓牠暈眩後應猛砍：" + log);
+		System.out.println("[ok] 劫毀獸暈眩時猛砍");
+	}
+
+	/** 深海守衛瞄準自己時，躲到牆後切斷雷射。 */
+	private void breakGuardianLaser(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run fill ~5 ~-3 ~-2 ~9 ~-1 ~2 minecraft:water");
+		k.cmd("execute as @p at @s run fill ~2 ~0 ~1 ~2 ~1 ~4 minecraft:stone");
+		k.cmd("execute as @p at @s run summon minecraft:guardian ~7 ~-2 ~ {PersistenceRequired:1b}");
+		boolean hid = waitLog(k, mark, "break_laser_los", 20 * 20);
+		String log = since(k, mark);
+		k.cmd("kill @e[type=minecraft:guardian]");
+		k.cmd("execute as @p at @s run fill ~-8 ~-3 ~-8 ~12 ~-1 ~8 minecraft:stone replace minecraft:water");
+		k.cmd("execute as @p at @s run fill ~-8 ~0 ~-8 ~12 ~2 ~8 minecraft:air replace minecraft:stone");
+		check(hid && alive(k), "深海守衛瞄準時應躲到牆後：" + log);
+		System.out.println("[ok] 躲開深海守衛雷射");
+	}
+
+	/** 喚魔者施法時往側邊閃或退開。 */
+	private void dodgeEvokerFangs(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {PersistenceRequired:1b}");
+		boolean dodged = waitFor(k, 20 * 30, () -> {
+			String l = since(k, mark);
+			return l.contains("dodge_fangs") || l.contains("leave_fang_ring") || l.contains("hit_caster");
+		});
+		boolean dead = waitFor(k, 20 * 40, () -> count(k, EntityTypes.EVOKER) == 0);
+		String log = since(k, mark);
+		k.cmd("kill @e[type=minecraft:evoker]");
+		k.cmd("kill @e[type=minecraft:vex]");
+		check(dodged && alive(k), "喚魔者施法時應閃開：" + log);
+		System.out.println("[ok] 閃喚魔者尖牙 killed=" + dead);
+	}
+
+	/** 混戰：烈焰使者、骷髏、殭屍一起來，要活下來而且都打死；火球會在地上點火(跟實際遊戲一樣開 mob_griefing)。 */
+	private void mixedNetherGroup(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("gamerule mob_griefing true");
+		k.cmd("execute as @p at @s run fill ~-8 ~-1 ~-8 ~12 ~-1 ~8 minecraft:netherrack");
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~4 {PersistenceRequired:1b}");
+		k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~-3 {PersistenceRequired:1b}");
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~-1 {PersistenceRequired:1b}");
+		java.util.List<String> fires = new java.util.ArrayList<>();
+		boolean[] wasBurning = {false};
+		boolean done = waitFor(k, 20 * 90, () -> {
+			String why = k.ctx.computeOnClient(mc -> {
+				var p = mc.player;
+				if (!p.isOnFire()) return null;
+				var feet = p.blockPosition();
+				boolean fireAtFeet = mc.level.getBlockState(feet).is(net.minecraft.world.level.block.Blocks.FIRE);
+				var src = p.getLastDamageSource();
+				String blaze = mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Blaze.class, p.getBoundingBox().inflate(48)).stream()
+					.map(b -> "blaze(charged=" + b.isOnFire() + ",guard=" + blockagent.game.Agent.get().blazeWatch.shouldGuard(b, blockagent.game.Agent.get().tick())
+						+ ",d=" + Math.round(b.distanceTo(p)) + ")").reduce("", String::concat);
+				return "fire_at_feet=" + fireAtFeet + " last_damage=" + (src == null ? "?" : src.getMsgId()) + " using=" + p.isUsingItem() + " " + blaze;
+			});
+			if (why != null && !wasBurning[0]) fires.add(why + " | tactic_log_tail=" + tail(since(k, mark), 3));
+			wasBurning[0] = why != null;
+			return count(k, EntityTypes.BLAZE) + count(k, EntityTypes.SKELETON) + count(k, EntityTypes.ZOMBIE) == 0;
+		});
+		String log = since(k, mark);
+		k.cmd("kill @e[type=!minecraft:player]");
+		k.cmd("gamerule mob_griefing false");
+		k.cmd("execute as @p at @s run fill ~-12 ~0 ~-12 ~12 ~2 ~12 minecraft:air replace minecraft:fire");
+		for (String f : fires) System.out.println("[mixed-fire] " + f);
+		check(done && alive(k), "混戰應活下來並打死全部：" + log);
+		check(fires.isEmpty(), "混戰不應著火：" + fires);
+		System.out.println("[ok] 混戰全部打死、沒著火");
+	}
+
+	/** 地上已經有火(地獄岩上的火不會熄)：打怪時不能踩進火裡(2026-11-29 試玩：地上小火都不躲)。 */
+	private void fightAcrossGroundFire(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run fill ~-8 ~-1 ~-8 ~12 ~-1 ~8 minecraft:netherrack");
+		k.cmd("execute as @p at @s run fill ~2 ~0 ~-3 ~3 ~0 ~3 minecraft:fire");
+		k.cmd("execute as @p at @s run summon minecraft:zombie ~7 ~ ~ {PersistenceRequired:1b}");
+		java.util.List<String> fires = new java.util.ArrayList<>();
+		boolean[] was = {false};
+		boolean dead = waitFor(k, 20 * 40, () -> {
+			String why = k.ctx.computeOnClient(mc -> {
+				var p = mc.player;
+				if (!p.isOnFire()) return null;
+				var src = p.getLastDamageSource();
+				return "at=" + p.blockPosition().toShortString() + " fire_at_feet=" + mc.level.getBlockState(p.blockPosition()).is(net.minecraft.world.level.block.Blocks.FIRE)
+					+ " last_damage=" + (src == null ? "?" : src.getMsgId());
+			});
+			if (why != null && !was[0]) fires.add(why + " | " + tail(since(k, mark), 4));
+			was[0] = why != null;
+			return count(k, EntityTypes.ZOMBIE) == 0;
+		});
+		String log = since(k, mark);
+		k.cmd("kill @e[type=minecraft:zombie]");
+		k.cmd("execute as @p at @s run fill ~-12 ~0 ~-12 ~12 ~2 ~12 minecraft:air replace minecraft:fire");
+		for (String f : fires) System.out.println("[ground-fire] " + f);
+		check(dead && alive(k), "應打死殭屍：" + log);
+		check(fires.isEmpty(), "打怪時不應踩進地上的火：" + fires);
+		System.out.println("[ok] 打怪時不踩地上的火 " + summaryOf(log, "zombie"));
+	}
+
+	/** 舉盾對著骷髏時，身上著火的殭屍從背後貼上來：先轉身對付牠，整場不著火(2026-11-29 混戰)。 */
+	private void burningZombieFromBehind(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~ {PersistenceRequired:1b}");
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.cmd("execute as @p at @s run summon minecraft:zombie ~-4 ~ ~ {PersistenceRequired:1b,Fire:2000s}");
+		String[] first = {null};
+		boolean[] r = watchFire(k, 20 * 60, () -> {
+			if (first[0] == null) first[0] = k.ctx.computeOnClient(mc -> {
+				var p = mc.player;
+				if (!p.isOnFire()) return null;
+				var z = mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class, p.getBoundingBox().inflate(16)).stream().findFirst();
+				var look = p.getLookAngle();
+				return z.map(e -> {
+					var d = e.position().subtract(p.position()).multiply(1, 0, 1).normalize();
+					return "zombie d=" + fmtD(e.distanceTo(p)) + " dot_look=" + fmtD(d.dot(look.multiply(1, 0, 1).normalize())) + " zombie_burning=" + e.isOnFire();
+				}).orElse("no zombie") + " using=" + p.isUsingItem() + " dmg=" + (p.getLastDamageSource() == null ? "?" : p.getLastDamageSource().getMsgId());
+			});
+			if (first[0] != null && first[0].endsWith("]")) return true;
+			return count(k, EntityTypes.ZOMBIE) == 0 && count(k, EntityTypes.SKELETON) == 0;
+		});
+		String log = since(k, mark);
+		if (first[0] != null) System.out.println("[flank-fire] " + first[0] + " | " + tail(log, 6));
+		k.cmd("kill @e[type=!minecraft:player]");
+		check(r[0] && alive(k), "應打死骷髏和殭屍：" + log);
+		check(!r[1], "背後著火的殭屍不應打到自己讓自己著火：" + summaries(log));
+		System.out.println("[ok] 先對付背後貼上來的殭屍、不著火 flank=" + log.contains("flank") + " | " + summaries(log));
+	}
+
 	private void shootCreeperBeforeItSwells(TestKit k, BlockPos c) throws Exception {
 		reset(k, c);
 		k.give("minecraft:bow", 1);
@@ -1050,7 +1334,8 @@ public class CombatGameTest implements FabricClientGameTest {
 		boolean dead = waitFor(k, 20 * 30, () -> count(k, EntityTypes.BLAZE) == 0);
 		String log = since(k, mark);
 		check(dead && alive(k), "沒弓也應打死烈焰使者並活著：" + r.text() + "\n" + log);
-		check(log.contains("hunt_attack") && !log.contains("on_fire"), "應近戰命中，且著火不觸發反射：" + log);
+		// 烈焰使者一冒火就算衝著自己來，自衛可能比 hunt 先接手(2026-11-29)：兩者近戰命中都算
+		check((log.contains("hunt_attack") || log.contains("self_defense_attack")) && !log.contains("on_fire"), "應近戰命中，且著火不觸發反射：" + log);
 		k.difficulty("easy");
 		System.out.println("[ok] T18(f) 沒弓近戰打死烈焰使者");
 	}
@@ -1244,6 +1529,21 @@ public class CombatGameTest implements FabricClientGameTest {
 	/** 從上次 reset 到現在都沒死過：只看當下血量會漏掉「死了又自動重生」(重生後是滿血)。 */
 	private static boolean alive(TestKit k) {
 		return k.ctx.computeOnClient(mc -> mc.player.isAlive() && mc.player.getHealth() > 0) && !since(k, resetMark).contains("死在 ");
+	}
+
+	private static String fmtD(double d) {
+		return String.format(java.util.Locale.ROOT, "%.2f", d);
+	}
+
+	private static String tail(String log, int n) {
+		String[] lines = log.split("\n");
+		StringBuilder b = new StringBuilder();
+		for (int i = Math.max(0, lines.length - n); i < lines.length; i++) {
+			String l = lines[i];
+			int at = l.indexOf("\"result\":");
+			b.append(at >= 0 ? l.substring(at + 9, Math.min(l.length(), at + 90)) : l).append(" / ");
+		}
+		return b.toString();
 	}
 
 	private static int count(TestKit k, EntityType<?> type) {

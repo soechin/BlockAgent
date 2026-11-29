@@ -1,10 +1,12 @@
 package blockagent.game.combat;
 
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
@@ -19,6 +21,8 @@ import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.breeze.Breeze;
+import net.minecraft.world.entity.monster.illager.Evoker;
+import net.minecraft.world.entity.monster.illager.SpellcasterIllager;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinBrute;
@@ -58,6 +62,23 @@ public final class Threats {
 	private Threats() {
 	}
 
+	/** 一般怪物在這個距離內才打得到人(骷髏 15 格)；更遠的見 {@link #attackRange}。 */
+	public static final double DEFAULT_RANGE = 16;
+	/** 射程最遠的怪(地獄幽靈)。 */
+	public static final double MAX_RANGE = 64;
+
+	/**
+	 * 這隻怪在多遠就打得到人(26.3 原版數值)：地獄幽靈 64、烈焰使者 48(跟隨距離)、旋風人 24、界伏蚌 20，
+	 * 其他都在 16 格內(骷髏 15、女巫和溺屍 10、掠奪者 8)。
+	 */
+	public static double attackRange(Entity e) {
+		if (e instanceof Ghast) return 64;
+		if (e instanceof Blaze) return 48;
+		if (e instanceof Breeze) return 24;
+		if (e instanceof Shulker) return 20;
+		return DEFAULT_RANGE;
+	}
+
 	public static boolean isHostileType(Entity e) {
 		return e instanceof Enemy;
 	}
@@ -91,9 +112,10 @@ public final class Threats {
 		return false;
 	}
 
-	/** 會從遠處打人的生物：拿弓或弩、拿三叉戟的溺屍，以及女巫、烈焰使者、旋風人、界伏蚌、深海守衛。 */
+	/** 會從遠處打人的生物：拿弓或弩、拿三叉戟的溺屍，以及女巫、烈焰使者、旋風人、界伏蚌、深海守衛、喚魔者(尖牙)。 */
 	public static boolean ranged(Entity e) {
-		if (e instanceof Witch || e instanceof Blaze || e instanceof Breeze || e instanceof Shulker || e instanceof Guardian || e instanceof Ghast) {
+		if (e instanceof Witch || e instanceof Blaze || e instanceof Breeze || e instanceof Shulker || e instanceof Guardian || e instanceof Ghast
+			|| e instanceof Evoker) {
 			return true;
 		}
 		if (e instanceof Mob m) {
@@ -104,9 +126,21 @@ public final class Threats {
 		return false;
 	}
 
-	/** 這隻遠程怪的攻擊盾牌擋得住、而且 ShieldGuard 會偵測(女巫藥水、深海守衛雷射、界伏蚌飛彈除外)。 */
+	/**
+	 * 這隻遠程怪的攻擊盾牌擋得住、而且 ShieldGuard 會偵測。擋不住的：女巫藥水(效果照樣中)、
+	 * 深海守衛雷射和喚魔者尖牙(魔法傷害，原版 bypasses_shield)。界伏蚌子彈擋得住，擋下來也不會飄起來。
+	 */
 	public static boolean shieldBlocks(Entity e) {
-		return !(e instanceof Witch || e instanceof Guardian || e instanceof Shulker);
+		return !(e instanceof Witch || e instanceof Guardian || e instanceof Evoker);
+	}
+
+	/** 手上的武器打中盾牌會讓盾停用(原版斧頭 5 秒)：衛道士、豬布林獸這類拿斧頭的怪。 */
+	public static boolean disablesShield(Entity e) {
+		if (!(e instanceof LivingEntity le)) return false;
+		var hand = le.getMainHandItem();
+		if (hand.is(ItemTags.AXES)) return true;
+		var weapon = hand.get(DataComponents.WEAPON);
+		return weapon != null && weapon.disableBlockingForSeconds() > 0;
 	}
 
 	/** 會飛、走路追不到的：只在打得到時出手。 */
@@ -114,9 +148,16 @@ public final class Threats {
 		return e instanceof Phantom || e instanceof Vex || e instanceof Ghast || e instanceof Blaze;
 	}
 
-	/** 牠是不是已經衝著人來了：手臂舉起({@code isAggressive})、在拉弓、終界使者在尖叫、苦力怕在膨脹、地獄幽靈在蓄力。 */
+	/**
+	 * 牠是不是已經衝著人來了：手臂舉起({@code isAggressive})、在拉弓、終界使者在尖叫、苦力怕在膨脹、
+	 * 地獄幽靈在蓄力、烈焰使者身上冒火(蓄力)、旋風人在吸氣或射風彈、深海守衛在瞄準、喚魔者在施法。
+	 */
 	public static boolean angry(Entity e) {
 		if (e instanceof Ghast g && g.isCharging()) return true;
+		if (e instanceof Blaze b && b.isOnFire()) return true;
+		if (e instanceof Breeze && (e.hasPose(Pose.SHOOTING) || e.hasPose(Pose.INHALING))) return true;
+		if (e instanceof Guardian g && g.hasActiveAttackTarget()) return true;
+		if (e instanceof SpellcasterIllager s && s.isCastingSpell()) return true;
 		if (e instanceof Enderman en && en.isCreepy()) return true;
 		if (e instanceof Creeper c && c.getSwellDir() > 0) return true;
 		if (e instanceof Mob m && m.isAggressive()) return true;

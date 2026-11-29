@@ -72,7 +72,9 @@ public final class Agent {
 	public final Reflexes reflexes;
 	/** 尋路要繞開的怪物範圍，包含脫身時記下的位置(S9.1b)。 */
 	public final blockagent.game.combat.DangerZones danger = new blockagent.game.combat.DangerZones();
-	public final LavaEdges lavaEdges = new LavaEdges();
+	public final BurnEdges burnEdges = new BurnEdges();
+	public final blockagent.game.combat.BlazeWatch blazeWatch = new blockagent.game.combat.BlazeWatch();
+	public final blockagent.game.combat.MeleeWatch meleeWatch = new blockagent.game.combat.MeleeWatch();
 	public final Respawn respawn;
 	public final Hud hud;
 	public final Recipes recipes;
@@ -233,7 +235,9 @@ public final class Agent {
 		reflexes.resetEnabled();
 		observation.resetWorld();
 		danger.clear();
-		lavaEdges.clear();
+		burnEdges.clear();
+		blazeWatch.clear();
+		meleeWatch.clear();
 		chat.clear();
 		setStatusText("");
 		session.enterWorld();

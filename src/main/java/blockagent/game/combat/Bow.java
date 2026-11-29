@@ -31,8 +31,9 @@ public final class Bow {
 		return s.getItem() instanceof BowItem;
 	}
 
+	/** 終界使者會閃箭、旋風人會把箭反彈回來(原版 Breeze.deflection)：都不射。 */
 	public static boolean canShoot(Entity target) {
-		return !(target instanceof Enderman);
+		return !(target instanceof Enderman || target instanceof net.minecraft.world.entity.monster.breeze.Breeze);
 	}
 
 	/** 自動射擊只選已裝一支箭的弩，使用同一條投射物路線檢查。 */

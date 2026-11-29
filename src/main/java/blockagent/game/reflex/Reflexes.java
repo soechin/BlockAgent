@@ -279,13 +279,15 @@ public final class Reflexes {
 			unstuckAttempts = 0;
 			unstuckProgressCount = cur.progressCount();
 		}
+		agent.blazeWatch.tick(mc, agent.tick());
+		agent.meleeWatch.tick(mc, agent.tick());
 		history.addLast(p.position());
 		while (history.size() > 200) history.removeFirst();
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
 		if (agent.tick() % 10 == 0) {
 			agent.danger.refresh(mc, agent.observation.recentAttacker(mc, 100), agent.tick());
-			agent.lavaEdges.refresh(mc);
+			agent.burnEdges.refresh(mc);
 		}
 
 		Kind trig = null;
@@ -392,7 +394,7 @@ public final class Reflexes {
 						earlyWhy = "heavy_melee_near";
 					}
 					if (earlyWhy == null) return null;
-				} else if (hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0) {
+				} else if (hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
 					return null;
 				}
 				// 正在吃東西、3 格內又沒有怪：讓這一口吃完(R3：吃西瓜吃到一半被撤退打斷)
@@ -678,6 +680,7 @@ public final class Reflexes {
 				meleeClose = true;
 			}
 		}
+		for (Entity far : longRangeShooters(mc)) if (!shooters.contains(far)) shooters.add(far);
 		retreatPlannedAt = activeTicks;
 		BlockPos cover = meleeClose ? null : retreatCover.choose(mc, shooters, agent.tick());
 		path(cover != null && !player.blockPosition().equals(cover)
@@ -1022,6 +1025,13 @@ public final class Reflexes {
 	 */
 	private void retreat(Minecraft mc) {
 		LocalPlayer p = mc.player;
+		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
+		String deflected = blockagent.game.combat.Deflect.tryHit(mc);
+		if (deflected != null) {
+			Bari.stopAll();
+			agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
+			return;
+		}
 		boolean hard = Combat.hardDifficulty(p);
 		boolean unsafe = hard && hardRecoveryUnsafe(mc, retreatPhase == RetreatPhase.RUN);
 		if (hard) retreatClearTicks = CombatPolicy.hardRecoveryClearTicks(retreatClearTicks, unsafe);
@@ -1040,7 +1050,7 @@ public final class Reflexes {
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(mc);
 		if (retreatPhase == RetreatPhase.RUN) {
 			if (hard ? CombatPolicy.canRecoverOnHard(retreatClearTicks)
-				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16), hostiles(mc, 6).size())) {
+				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(), hostiles(mc, 6).size())) {
 				retreatPhase = RetreatPhase.RECOVER;
 				recoverSince = activeTicks;
 				Bari.stopAll();
@@ -1052,7 +1062,7 @@ public final class Reflexes {
 			return;
 		}
 		// RECOVER
-		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12), hostiles(mc, 4).size())) {
+		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(), hostiles(mc, 4).size())) {
 			stopEating(mc);
 			retreatPhase = RetreatPhase.RUN;
 			planRetreat(mc);
@@ -1144,6 +1154,22 @@ public final class Reflexes {
 		int n = 0;
 		for (Entity e : hostiles(mc, r)) if (e.distanceTo(mc.player) <= r && mc.player.hasLineOfSight(e)) n++;
 		return n;
+	}
+
+	/**
+	 * 16 格外、但還在牠射程內看得到自己而且正在攻擊(或打過自己)的怪：地獄幽靈、烈焰使者、旋風人、界伏蚌。
+	 * 撤退要躲牠們，回血也要等牠們看不到自己。
+	 */
+	private List<Entity> longRangeShooters(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		List<Entity> out = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
+			e -> e instanceof net.minecraft.world.entity.monster.Enemy && e.isAlive() && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
+			double d = e.distanceTo(p);
+			if (d > Combat.TRIGGER_RANGE && d <= Threats.attackRange(e) && (e == attacker || Threats.angry(e)) && p.hasLineOfSight(e)) out.add(e);
+		}
+		return out;
 	}
 
 	/** 這麼多格內看得到自己的遠程威脅數量(骷髏在 13–16 格就能射，撤退觸發不能漏掉)。 */

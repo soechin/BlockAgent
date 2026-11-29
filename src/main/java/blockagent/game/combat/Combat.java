@@ -17,6 +17,7 @@ import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -31,6 +32,10 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.Guardian;
+import net.minecraft.world.entity.monster.Ravager;
+import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.world.entity.monster.illager.Evoker;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
@@ -63,15 +68,23 @@ public final class Combat {
 	public record Threat(LivingEntity entity, int priority, String why) {
 	}
 
-	public static final double TRIGGER_RANGE = 16;
-	/** 有弓時地獄幽靈看多遠(牠在這個距離內就會射火球)。 */
-	public static final double GHAST_RANGE = 64;
+	public static final double TRIGGER_RANGE = Threats.DEFAULT_RANGE;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
 	private static final double MELEE_RANGE = 8;
 	/** 走不近：這麼多 tick 沒有更接近(砍中或擋箭時重算，R2)。 */
 	private static final int STALL_TICKS = 60;
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
 	private static final double BLAZE_UNDER = 2.0;
+	/** 近戰怪還要這麼多 tick 以上才能出手才放盾砍：砍一下、再舉盾要 5 tick 生效，再留伺服器延遲(7 tick 實測還會被打到)。 */
+	private static final int SWING_SAFE = 9;
+	/** 跳劈從起跳到落下砍到約 7–10 tick，再加舉盾 5 tick 生效(太保守的話殭屍剛揮完的空檔湊不出跳劈)。 */
+	private static final int SWING_SAFE_JUMP = 12;
+	/** 在近戰怪攻擊距離內等這麼久都沒看到牠揮手，就當成不會揮手(用身體撞的)。 */
+	private static final int SWING_GIVE_UP = 25;
+	/** 遠程攻擊還要這麼多 tick 才到，就先轉身對付側面貼上來的近戰怪。 */
+	private static final int FLANK_LEAD = 10;
+	/** 轉向側面的怪之後，這麼久內不再轉。 */
+	private static final int FLANK_COOLDOWN = 20;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -125,6 +138,11 @@ public final class Combat {
 	private boolean jumpedForCrit;
 	/** 打苦力怕前先按前進+衝刺一 tick，讓這一下帶衝刺擊退。 */
 	private boolean sprintWindup;
+	/** 這 tick 按著後退或側移鍵(拉開距離、閃尖牙)：下一 tick 先放開。 */
+	private boolean stepKeys;
+	/** 在目標攻擊距離內、還沒看到牠揮手已經等了幾 tick。 */
+	private int swingWaitTicks;
+	private long lastFlankTick = Long.MIN_VALUE / 2;
 	/** 在開放水域近戰或追擊水面目標時，由戰鬥邏輯按住空白鍵／前進鍵(與 sprintWindup 獨立清理)。 */
 	private boolean waterJumpHeld;
 	private boolean waterForwardHeld;
@@ -179,23 +197,31 @@ public final class Combat {
 		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(TRIGGER_RANGE),
 			e -> e instanceof LivingEntity && e.isAlive()
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
-		// 地獄幽靈從很遠的地方射火球：有弓時看到 64 格
-		if (bow) {
-			for (Ghast g : mc.level.getEntitiesOfClass(Ghast.class, p.getBoundingBox().inflate(GHAST_RANGE), Entity::isAlive)) {
-				if (!candidates.contains(g)) candidates.add(g);
-			}
+		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
+			e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && Threats.attackRange(e) > TRIGGER_RANGE)) {
+			if (!candidates.contains(e)) candidates.add(e);
+		}
+		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應
+		java.util.Set<Entity> shootingAtMe = new java.util.HashSet<>();
+		for (Entity pr : mc.level.getEntities(p, p.getBoundingBox().inflate(24), x -> x instanceof net.minecraft.world.entity.projectile.Projectile && x.isAlive())) {
+			Entity owner = ((net.minecraft.world.entity.projectile.Projectile) pr).getOwner();
+			if (owner == null || owner == p) continue;
+			if (pr instanceof net.minecraft.world.entity.projectile.ShulkerBullet
+				|| pr.getDeltaMovement().dot(p.position().subtract(pr.position())) > 0) shootingAtMe.add(owner);
 		}
 		for (Entity e : candidates) {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
-			if (d > reach(e, bow) || ignore.test(e)) continue;
+			if (d > Threats.attackRange(e) || ignore.test(e)) continue;
 			boolean hurtMe = e == attacker;
 			boolean los = p.hasLineOfSight(e);
 			Threats.Kind kind = Threats.kind(e, bow, p, attacker);
-			if (!los && kind != Threats.Kind.AVOID) continue;
+			// 要避開的通常不必看得到；地獄幽靈要看得到自己才打得到
+			if (!los && (kind != Threats.Kind.AVOID || e instanceof Ghast)) continue;
 			Vec3 moved = e.position().subtract(e.xo, e.yo, e.zo);
 			boolean approaching = moved.dot(p.position().subtract(e.position())) > 0 || e.getDeltaMovement().dot(p.position().subtract(e.position())) > 0;
-			boolean angry = Threats.angry(e);
+			boolean angry = Threats.angry(e) || shootingAtMe.contains(e);
 			String name = id(e);
 			Threat t = switch (kind) {
 				case EXPLODER -> {
@@ -203,7 +229,9 @@ public final class Combat {
 					yield d <= 3.5 || (d <= 6 && (angry || approaching || hurtMe))
 						? new Threat(le, swelling ? 0 : 1, name + (swelling ? " swelling" : " approaching") + " dist=" + fmt(d)) : null;
 				}
-				case AVOID -> new Threat(le, 1, name + " to_avoid dist=" + fmt(d));
+				// 沒弓時的地獄幽靈：牠在蓄力或打過自己才處理(躲起來或舉盾)，沒在打就不理
+				case AVOID -> e instanceof Ghast && !(hurtMe || angry) ? null
+					: new Threat(le, 1, name + (e instanceof Ghast ? " targeting_you" : " to_avoid") + " dist=" + fmt(d));
 				case RANGED -> hurtMe || angry
 					? new Threat(le, d <= 3 ? 2 : 3, name + (le.isUsingItem() ? " aiming_bow" : " targeting_you") + " dist=" + fmt(d)) : null;
 				case NEUTRAL -> (hurtMe || angry) && d <= 6 ? new Threat(le, d <= 3 ? 2 : 4, name + " angry dist=" + fmt(d)) : null;
@@ -244,6 +272,7 @@ public final class Combat {
 		targets.add(id(e));
 		closest = e.distanceTo(Minecraft.getInstance().player);
 		noCloserTicks = 0;
+		swingWaitTicks = 0;
 		lostSightTicks = 0;
 		coverRoute.clear();
 		backoff = 0;
@@ -308,11 +337,6 @@ public final class Combat {
 		return Threats.kind(target, bow, mc.player, agent.observation.recentAttacker(mc, 100));
 	}
 
-	/** 這隻怪多遠以內要處理：有弓時地獄幽靈是 64 格，其他 16 格。 */
-	static double reach(Entity e, boolean bow) {
-		return bow && e instanceof Ghast ? GHAST_RANGE : TRIGGER_RANGE;
-	}
-
 	/** 自衛反射什麼時候可以收手。 */
 	public boolean finished(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -320,6 +344,8 @@ public final class Combat {
 		double d = target.distanceTo(p);
 		boolean canShoot = readyToShoot(p);
 		Threats.Kind k = targetKind(mc, canShoot);
+		// 沒弓躲地獄幽靈：離開牠的射程，或 3 秒看不到牠就收手
+		if (k == Threats.Kind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + 2 || lostSightTicks > 60;
 		if (k == Threats.Kind.AVOID) return d > 24;
 		// 脫身要甩掉整群：最近的威脅超過 18 格，或超過 12 格而且 3 秒都沒有一隻看得到自己。
 		// 只看目標、躲到牆後就收手的話，牠們繞過來或追上來又觸發自衛(遊戲測試：被 2 隻殭屍追 30 秒觸發 8 次)
@@ -329,7 +355,7 @@ public final class Combat {
 			return nearest > TRIGGER_RANGE + 2 || (nearest > 12 && unseenTicks > 60);
 		}
 		int sightLimit = ambushing ? CombatPolicy.AMBUSH_LOST_SIGHT_TICKS : 60;
-		if (d > reach(target, canShoot) + 2 || lostSightTicks > sightLimit) return true;
+		if (d > Threats.attackRange(target) + 2 || lostSightTicks > sightLimit) return true;
 		return switch (k) {
 			case EXPLODER -> d > 10;
 			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == Threats.Kind.MELEE && canShoot && lostSightTicks == 0);
@@ -368,11 +394,23 @@ public final class Combat {
 		agent.danger.setIgnoredEntity(outmatched ? -1 : target.getId());
 		shooting = false;
 		drawStopReason = null;
+		releaseStepKeys(mc);
 		Creeper swelling = nearestSwellingCreeper(mc, 5);
 		if (swelling != null) {
 			avoidExplosion(mc, swelling);
 			return Outcome.CONTINUE;
 		}
+		// 站的那一格燒起來了(火球打在腳邊點火)：先離開，比擋和打都急
+		if (stepOutOfFire(mc)) return Outcome.CONTINUE;
+		// 混戰時先看全部威脅，不只看目標(S9.1b)：打得回去的投射物 → 盾擋不住的攻擊 → 盾擋得住的攻擊 → 目標的打法
+		String deflected = Deflect.tryHit(mc);
+		if (deflected != null) {
+			cancelDraw(mc, "deflect");
+			halt();
+			tactic("deflect_" + deflected);
+			return Outcome.CONTINUE;
+		}
+		if (dodgeUnblockable(mc)) return Outcome.CONTINUE;
 		if (!WaterFloat.needsSurfaceFloat(mc)) releaseWaterKeys(mc);
 		BlockPos targetPos = target.blockPosition();
 		Level targetLevel = target.level();
@@ -391,6 +429,65 @@ public final class Combat {
 		boolean panic = k == Threats.Kind.AVOID || (outmatched && nearestMelee(mc) <= 4);
 		guardActive = !panic && guard.update(mc, agent.tick())
 			&& (!outmatched || ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt()));
+		// 近戰怪從盾(或視線)對不到的方向貼上來(混戰：身上著火的殭屍從背後打中會讓人著火)
+		// 剛轉過去 20 tick 內不再轉；沒舉盾而目標本身已貼在面前時就專心打牠(兩隻一起貼上來時不來回換，以免原地打轉)
+		boolean busyUpClose = !guardActive && targetKind(mc, false) != Threats.Kind.RANGED && inMobReach(target, mc.player, 1.0);
+		LivingEntity flank = outmatched || busyUpClose || agent.tick() - lastFlankTick < FLANK_COOLDOWN ? null
+			: meleeFlank(mc, guardActive ? guard.faceAt() : null);
+		if (flank != null) {
+			int impact = guardActive ? guard.impactIn() : Integer.MAX_VALUE;
+			if (impact >= FLANK_LEAD) {
+				// 遠程那一下還有時間：先轉過去對付貼身的
+				if (flank != target) {
+					retargetFlank(flank);
+					return Outcome.CONTINUE;
+				}
+				guardActive = false;
+			} else {
+				List<Entity> both = new ArrayList<>(guard.sources());
+				both.add(flank);
+				// 盾擋得住左右各 90 度：兩邊夾角在 160 度內就面向中間，一起擋
+				List<Vec3> dirs = new ArrayList<>();
+				for (Entity e : both) {
+					Vec3 toward = e.position().subtract(mc.player.position()).multiply(1, 0, 1);
+					if (toward.lengthSqr() > 1e-4) dirs.add(toward.normalize());
+				}
+				Vec3 mid = ShieldGuard.bisector(dirs);
+				if (mid != null) {
+					halt();
+					Moves.lookAt(mc.player, mc.player.getEyePosition().add(mid.scale(4)));
+					raiseShield(mc);
+					tactic("shield_both_sides");
+					return Outcome.CONTINUE;
+				}
+				BlockPos spot = coverInTime(mc, both, impact);
+				if (spot != null) {
+					lowerShield(mc);
+					cancelDraw(mc, "crossfire");
+					tactic("cover_from_crossfire");
+					goTo(new GoalBlock(spot), spot);
+					return Outcome.CONTINUE;
+				}
+				// 來不及躲：盾對著烈焰使者(火球一定讓人著火)，沒有烈焰使者就對著貼身的
+				boolean blaze = guard.sources().stream().anyMatch(e -> e instanceof net.minecraft.world.entity.monster.Blaze);
+				halt();
+				Moves.lookAt(mc.player, blaze ? guard.faceAt() : flank.getBoundingBox().getCenter());
+				raiseShield(mc);
+				tactic(blaze ? "shield_vs_blaze_flanked" : "shield_vs_flank");
+				return Outcome.CONTINUE;
+			}
+		}
+		// 要擋的攻擊從相差太大的方向同時來，盾只擋得住一邊：來得及就躲到能擋住牠們的位置，來不及就照常舉盾
+		if (guardActive && !outmatched && guard.spread()) {
+			BlockPos spot = coverInTime(mc, guard.sources(), guard.impactIn());
+			if (spot != null) {
+				lowerShield(mc);
+				cancelDraw(mc, "crossfire");
+				tactic("cover_from_crossfire");
+				goTo(new GoalBlock(spot), spot);
+				return Outcome.CONTINUE;
+			}
+		}
 		if (guardActive && !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
 			if (!outmatched && drawingBow(p) && p.getTicksUsingItem() >= 15 && d > 3.5 && los
 				&& guard.canFireBeforeBlocking() && worthShooting(mc)) {
@@ -432,9 +529,19 @@ public final class Combat {
 			// 地獄幽靈飄在半空追不到：站著射，飛近再砍
 			case RANGED -> {
 				if (target instanceof Ghast) flyer(mc, d, los, bow);
-				else ranged(mc, d, los);
+				else if (target instanceof Shulker s && s.getClientPeekAmount(1f) < 0.05f && inReach(mc) && los) {
+					// 界伏蚌關殼時護甲很高：舉盾等牠開殼再砍
+					halt();
+					Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
+					raiseShield(mc);
+					tactic("wait_shulker_open");
+				} else ranged(mc, d, los);
 			}
 			case AVOID -> {
+				if (target instanceof Ghast) {
+					hideFromGhast(mc, los);
+					break;
+				}
 				if (hunting && hardDifficulty(p)) startEscape("flee_" + id(target));
 				lowerShield(mc);
 				tactic("flee_" + id(target));
@@ -472,7 +579,15 @@ public final class Combat {
 
 	/** 記下挨打次數和盾擋次數(盾牌耐久少了 = 擋下一次)。 */
 	private void trackDamage(LocalPlayer p) {
-		if (p.hurtTime > lastHurtTime) hitsTaken++;
+		if (p.hurtTime > lastHurtTime) {
+			hitsTaken++;
+			// 挨打的當下記一筆：誰打的、盾有沒有舉著、正在用什麼戰術(找「放盾被射」這類空檔用)
+			var src = p.getLastDamageSource();
+			Entity by = src == null ? null : src.getEntity();
+			agent.log.log(source, logPrefix + "_hurt", (src == null ? "?" : src.getMsgId()) + " by=" + (by == null ? "?" : id(by))
+				+ (by == null ? "" : " dist=" + fmt(by.distanceTo(p))) + " shield=" + (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND)
+				+ " tactic=" + tactic + " target=" + id(target));
+		}
 		lastHurtTime = p.hurtTime;
 		var off = p.getOffhandItem();
 		int dmg = off.has(DataComponents.BLOCKS_ATTACKS) ? off.getDamageValue() : -1;
@@ -563,9 +678,18 @@ public final class Combat {
 	private void releaseMoveKeys(Minecraft mc) {
 		if (mc == null || mc.options == null) return;
 		mc.options.keyUp.setDown(false);
+		releaseStepKeys(mc);
 		if (waterJumpHeld) mc.options.keyJump.setDown(false);
 		waterJumpHeld = false;
 		waterForwardHeld = false;
+	}
+
+	private void releaseStepKeys(Minecraft mc) {
+		if (!stepKeys || mc == null || mc.options == null) return;
+		mc.options.keyDown.setDown(false);
+		mc.options.keyLeft.setDown(false);
+		mc.options.keyRight.setDown(false);
+		stepKeys = false;
 	}
 
 	private void releaseWaterKeys(Minecraft mc) {
@@ -680,14 +804,204 @@ public final class Combat {
 		}
 		if (blocked != null) return;
 		if (CombatPolicy.shouldWaitInReach(inReach(mc), los) && !hazardBehind(mc)) {
-			// 等攻擊冷卻：舉盾(隔著牆看不到時不能停在這裡，要往下進 approach 繞過去，P3-H4)；
+			// 等攻擊冷卻：先拉開距離；快被打到才舉盾(隔著牆看不到時不能停在這裡，要往下進 approach 繞過去，P3-H4)；
 			// 正在為跳劈起跳時不舉盾，落下時要砍
+			if (spaceOut(mc, d)) return;
 			if (d < 4 && !jumpedForCrit) raiseShield(mc);
 			return;
 		}
+		// 會揮手的近戰怪正朝自己走來：不迎上去，停下舉盾等牠打在盾上，再趁冷卻砍(先擋再砍)
+		if (letItCome(mc, d, los)) return;
 		if (d >= 4) lowerShield(mc);
 		tactic("melee");
 		approach(mc);
+	}
+
+	private boolean letItCome(Minecraft mc, double d, boolean los) {
+		LocalPlayer p = mc.player;
+		if (!los || d > 6 || !hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob)
+			|| Threats.flying(target) || hazardBehind(mc)) return false;
+		Vec3 toMe = p.position().subtract(target.position()).multiply(1, 0, 1);
+		Vec3 moved = target.position().subtract(target.xo, target.yo, target.zo).multiply(1, 0, 1);
+		if (toMe.lengthSqr() < 1e-4 || moved.dot(toMe.normalize()) < 0.02) return false;
+		halt();
+		Moves.lookAt(p, target.getBoundingBox().getCenter());
+		raiseShield(mc);
+		tactic("let_it_come");
+		return true;
+	}
+
+	/**
+	 * 等冷卻時的站位(S9.1b)：劫毀獸被盾擋下暈眩時不舉盾、猛砍。其他近戰怪(包括拿斧頭的)交給盾和「先擋再砍」：
+	 * 拿斧頭的擋一下盾會停用 5 秒，但擋下的那一下沒傷害，牠 20 tick 冷卻內砍兩刀通常就打死(遊戲測試：往後退追不過衛道士，
+	 * 被斧頭砍兩下 20 → 9 血)。回傳 true 表示這 tick 已經決定好動作；false 交給呼叫的人舉盾。
+	 */
+	private boolean spaceOut(Minecraft mc, double d) {
+		if (target instanceof Ravager r && r.getStunnedTick() > 0) {
+			lowerShield(mc);
+			Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
+			tactic("hit_stunned");
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * 快打到自己的近戰怪：舉盾時(faceAt 是盾對著的位置)只算在盾 80 度以外的；沒舉盾時(faceAt 為 null)
+	 * 目標以外貼上來的都算。混戰時舉盾對著射手、或衝去打遠處的目標時用。苦力怕另外處理。
+	 */
+	private LivingEntity meleeFlank(Minecraft mc, Vec3 faceAt) {
+		LocalPlayer p = mc.player;
+		// 舉盾時只算盾擋不到的方向；沒舉盾時哪個方向貼上來都打得到自己
+		Vec3 face = faceAt == null ? null : faceAt.subtract(p.position()).multiply(1, 0, 1);
+		if (face != null) face = face.lengthSqr() < 1e-4 ? null : face.normalize();
+		if (faceAt != null && face == null) return null;
+		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		LivingEntity best = null;
+		double bestD = Double.MAX_VALUE;
+		for (Entity e : threats(mc, 5)) {
+			Threats.Kind k = Threats.kind(e, false, p, attacker);
+			if (!(e instanceof LivingEntity le) || k == Threats.Kind.RANGED || k == Threats.Kind.AVOID || k == Threats.Kind.EXPLODER) continue;
+			if (k == Threats.Kind.NEUTRAL && !(e == attacker || Threats.angry(e))) continue;
+			double d = e.distanceTo(p);
+			// 牠打得到的範圍再留 1 格反應時間
+			if (!inMobReach(e, p, 1.0)) continue;
+			if (face == null && e == target) continue;
+			Vec3 dir = e.position().subtract(p.position()).multiply(1, 0, 1);
+			if (face != null && dir.lengthSqr() > 1e-4 && dir.normalize().dot(face) >= 0.17) continue;
+			if (d < bestD) {
+				bestD = d;
+				best = le;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * 目標(近戰怪)還要幾 tick 能再出手；不適用回傳 -1。只在有盾、牠打得到自己、而且會揮手出招時算：
+	 * 拿斧頭的(擋一下盾就停用)、暈眩中的劫毀獸、會飛的、遠程的不算。還沒看過牠揮手就當成隨時會出手(0)，
+	 * 但在牠攻擊距離內等了 {@link #SWING_GIVE_UP} tick 都沒揮過手(史萊姆這類用身體撞的)就不再等。
+	 */
+	private int swingWindow(Minecraft mc, double margin) {
+		LocalPlayer p = mc.player;
+		if (!hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob)
+			|| Threats.flying(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
+		Threats.Kind k = targetKind(mc, false);
+		if (k != Threats.Kind.MELEE && k != Threats.Kind.NEUTRAL) return -1;
+		if (!inMobReach(target, p, margin)) {
+			if (margin <= 0.5) swingWaitTicks = 0;
+			return -1;
+		}
+		int ready = agent.meleeWatch.readyIn(target, agent.tick());
+		if (ready >= 0) {
+			if (margin <= 0.5) swingWaitTicks = 0;
+			return ready;
+		}
+		if (margin > 0.5) return swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
+		return ++swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
+	}
+
+	/** 腳下(或腳底那格)是火就走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
+	private boolean stepOutOfFire(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Level level = mc.level;
+		BlockPos feet = p.blockPosition();
+		if (!isFire(level, feet) && !isFire(level, feet.below())) return false;
+		BlockPos best = null;
+		double bestScore = -Double.MAX_VALUE;
+		for (Direction dir : Direction.Plane.HORIZONTAL) {
+			BlockPos c = feet.relative(dir);
+			if (isFire(level, c) || !level.getFluidState(c).isEmpty() || !level.getBlockState(c).getCollisionShape(level, c).isEmpty()
+				|| !level.getBlockState(c.above()).getCollisionShape(level, c.above()).isEmpty()
+				|| level.getBlockState(c.below()).getCollisionShape(level, c.below()).isEmpty()) continue;
+			double score = Vec3.atCenterOf(c).distanceToSqr(target.position());
+			if (score > bestScore) {
+				bestScore = score;
+				best = c;
+			}
+		}
+		if (best == null) return false;
+		tactic("step_out_of_fire");
+		goTo(new GoalBlock(best), best);
+		return true;
+	}
+
+	private static boolean isFire(Level level, BlockPos pos) {
+		return level.getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock;
+	}
+
+	/** 在攻擊打到之前走得到的掩體(走路每 tick 約 0.215 格，再留 2 tick)；來不及或沒有回傳 null。 */
+	private BlockPos coverInTime(Minecraft mc, List<? extends Entity> from, int impactTicks) {
+		BlockPos spot = coverRoute.choose(mc, from, agent.tick());
+		if (spot == null || mc.player.blockPosition().equals(spot)) return null;
+		if (impactTicks == Integer.MAX_VALUE) return spot;
+		double ticks = Math.sqrt(mc.player.blockPosition().distSqr(spot)) / 0.215 + 2;
+		return ticks <= impactTicks ? spot : null;
+	}
+
+	/**
+	 * 近戰怪打不打得到自己(原版 Mob.isWithinMeleeAttackRange)：牠的碰撞箱往水平方向各加 0.83 格，
+	 * 跟自己的碰撞箱重疊就打得到。是分軸比，所以斜角比正面遠(正面約 1.43 格，斜角約 2.0 格)。margin 是額外留的格數。
+	 */
+	static boolean inMobReach(Entity mob, Entity me, double margin) {
+		double reach = mob.getBbWidth() / 2 + 0.828 + me.getBbWidth() / 2 + margin;
+		return Math.abs(mob.getX() - me.getX()) <= reach && Math.abs(mob.getZ() - me.getZ()) <= reach
+			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
+	}
+
+	private void retargetFlank(LivingEntity flank) {
+		lastFlankTick = agent.tick();
+		engage(flank);
+		agent.log.log(source, logPrefix + "_retarget", id(flank) + " flank dist=" + fmt(flank.distanceTo(Minecraft.getInstance().player)));
+		tactic("face_flank_melee");
+	}
+
+	/**
+	 * 盾擋不住的攻擊(S9.1b)：深海守衛瞄準自己時躲到切斷視線的地方(雷射要瞄 80 tick 才打下來)；
+	 * 喚魔者施法時，離得遠就往側邊閃(尖牙沿直線過來)，貼太近就退開(尖牙圍著牠一圈)。
+	 */
+	private boolean dodgeUnblockable(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		List<LivingEntity> lasers = new ArrayList<>();
+		for (Guardian g : mc.level.getEntitiesOfClass(Guardian.class, p.getBoundingBox().inflate(TRIGGER_RANGE), Guardian::isAlive)) {
+			if (g.getActiveAttackTarget() == p && p.hasLineOfSight(g)) lasers.add(g);
+		}
+		if (!lasers.isEmpty()) {
+			BlockPos spot = coverRoute.choose(mc, lasers, agent.tick());
+			if (spot != null && !p.blockPosition().equals(spot)) {
+				lowerShield(mc);
+				cancelDraw(mc, "laser");
+				tactic("break_laser_los");
+				goTo(new GoalBlock(spot), spot);
+				return true;
+			}
+		}
+		for (Evoker ev : mc.level.getEntitiesOfClass(Evoker.class, p.getBoundingBox().inflate(TRIGGER_RANGE), Evoker::isAlive)) {
+			if (!ev.isCastingSpell() || !p.hasLineOfSight(ev)) continue;
+			lowerShield(mc);
+			cancelDraw(mc, "fangs");
+			if (ev.distanceTo(p) <= 3.2) {
+				if (ev == target && strike(mc)) {
+					tactic("hit_caster");
+					return true;
+				}
+				tactic("leave_fang_ring");
+				flee(ev, 5);
+				return true;
+			}
+			halt();
+			Moves.lookAt(p, ev.getBoundingBox().getCenter());
+			Vec3 look = p.getLookAngle().multiply(1, 0, 1).normalize();
+			Vec3 left = new Vec3(look.z, 0, -look.x);
+			boolean goLeft = (agent.tick() / 20) % 2 == 0;
+			if (hazardAt(mc, goLeft ? left : left.scale(-1))) goLeft = !goLeft;
+			mc.options.keyLeft.setDown(goLeft);
+			mc.options.keyRight.setDown(!goLeft);
+			stepKeys = true;
+			tactic("dodge_fangs");
+			return true;
+		}
+		return false;
 	}
 
 	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
@@ -706,12 +1020,18 @@ public final class Combat {
 
 	/** 背後(被擊退的方向)1 格是落差 4 格以上、岩漿或水：不要停在這裡挨打，往前挪(S9.1b 站位檢查)。 */
 	private boolean hazardBehind(Minecraft mc) {
+		return hazardAt(mc, mc.player.position().subtract(target.position()).multiply(1, 0, 1));
+	}
+
+	/** 往 direction 方向 1 格是落差 4 格以上、岩漿、水或火(被擊退進去會燒起來)。 */
+	private boolean hazardAt(Minecraft mc, Vec3 direction) {
 		LocalPlayer p = mc.player;
-		Vec3 away = p.position().subtract(target.position()).multiply(1, 0, 1);
+		Vec3 away = direction.multiply(1, 0, 1);
 		if (away.lengthSqr() < 1e-4) return false;
 		Vec3 at = p.position().add(away.normalize());
 		BlockPos b = BlockPos.containing(at.x, p.getY(), at.z);
 		Level level = mc.level;
+		if (mc.level.getBlockState(b).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock) return true;
 		for (int dy = 0; dy >= -4; dy--) {
 			BlockPos c = b.offset(0, dy, 0);
 			if (!level.getFluidState(c).isEmpty()) return true;
@@ -829,6 +1149,22 @@ public final class Combat {
 		lowerShield(mc);
 		tactic(st == CombatPolicy.RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
 		approach(mc);
+	}
+
+	/**
+	 * 沒弓時的地獄幽靈：往遠處跑沒用(射程 64 格)，躲起來也打不死牠。停下來面向牠舉盾，
+	 * 火球飛進攻擊距離時 {@link Deflect} 會放盾把它打回去(反彈的火球對牠是 1000 點傷害)；沒打到也有盾擋爆炸。
+	 */
+	private void hideFromGhast(Minecraft mc, boolean los) {
+		halt();
+		if (!los) {
+			lowerShield(mc);
+			tactic("wait_for_ghast");
+			return;
+		}
+		Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
+		raiseShield(mc);
+		tactic("shield_vs_ghast");
 	}
 
 	/** 會飛的(幻翼、惱鬼)：追不到，等牠飛近再打，有弓就射。 */
@@ -985,11 +1321,13 @@ public final class Combat {
 		return false;
 	}
 
-	/** 16 格內看得到自己的遠程怪。 */
+	/** 在射程內看得到自己的遠程怪；16 格外的(烈焰使者等)要正在攻擊或打過自己才算。 */
 	private List<LivingEntity> archersSeeingMe(Minecraft mc) {
 		List<LivingEntity> out = new ArrayList<>();
 		Entity attacker = agent.observation.recentAttacker(mc, 100);
-		for (Entity e : threats(mc, TRIGGER_RANGE)) {
+		for (Entity e : threats(mc, Threats.MAX_RANGE)) {
+			double d = e.distanceTo(mc.player);
+			if (d > Threats.attackRange(e) || (d > TRIGGER_RANGE && e != target && e != attacker && !Threats.angry(e))) continue;
 			if (e instanceof LivingEntity le && Threats.kind(e, true, mc.player, attacker) == Threats.Kind.RANGED
 				&& mc.player.hasLineOfSight(e)) out.add(le);
 		}
@@ -1048,13 +1386,24 @@ public final class Combat {
 		Inv.Weapon weapon = selectMeleeWeapon(mc);
 		float cd = p.getAttackStrengthScale(0);
 		boolean crit = false;
+		// 先擋再砍：牠快能出手時舉盾等這一下打在盾上，剛揮完才放盾砍
+		int swingIn = swingWindow(mc, 0.5);
+		// 跳劈約 10 tick 才落下：起跳前要看牠這段時間會不會走進攻擊距離(殭屍 10 tick 約走 1 格，多算 1.2 格)
+		int swingJump = swingWindow(mc, 1.2);
+		if (swingIn >= 0 && swingIn < SWING_SAFE && !(jumpedForCrit && !p.onGround())) {
+			jumpedForCrit = false;
+			raiseShield(mc);
+			tactic("block_then_hit");
+			return false;
+		}
 		if (jumpedForCrit && !p.onGround()) {
 			if (!CombatPolicy.critReady(false, p.getDeltaMovement().y, cd)) return false;
 			crit = true;
 		} else {
 			jumpedForCrit = false;
 			// 苦力怕要的是擊退，不跳；擋箭空檔直接平砍，不放盾起跳
-			if (!(target instanceof Creeper) && CombatPolicy.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
+			if (!(target instanceof Creeper) && (swingJump < 0 || swingJump >= SWING_SAFE_JUMP)
+				&& CombatPolicy.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
 				headroom(mc), weapon.interval(), cd, guardActive)) {
 				lowerShield(mc);
 				p.jumpFromGround();
@@ -1079,7 +1428,9 @@ public final class Combat {
 		lowerShield(mc);
 		// 原版暴擊不能在衝刺中
 		if (crit && p.isSprinting()) p.setSprinting(false);
-		agent.log.log(source, logPrefix + "_attack", id(target) + " 距離 " + fmt(target.distanceTo(p)) + (crit ? " crit" : ""));
+		int swingNow = agent.meleeWatch.readyIn(target, agent.tick());
+		agent.log.log(source, logPrefix + "_attack", id(target) + " 距離 " + fmt(target.distanceTo(p)) + (crit ? " crit" : "")
+			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
 		mc.gameMode.attack(p, target);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;

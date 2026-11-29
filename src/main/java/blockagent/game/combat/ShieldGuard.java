@@ -8,9 +8,11 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
 import net.minecraft.world.phys.AABB;
@@ -23,16 +25,19 @@ import java.util.List;
  * 盾牌守備(docs/SPEC.md S9.1b、docs/REVIEW.md R1)：每 tick 看有沒有遠程怪在拉弓、有沒有箭或火球正飛過來，
  * 決定這 tick 要不要舉盾、該面向哪裡。
  * <ul>
- *   <li>16 格內看得到自己的遠程怪拉弓 12 tick 以上才開始擋(骷髏 20 tick 放箭、盾要舉 5 tick 生效；太早停步在多隻射手錯開射擊時會完全走不近)。</li>
+ *   <li>16 格內看得到自己的遠程怪拉弓 10 tick 以上才開始擋(骷髏 20 tick 放箭、盾要舉 5 tick 生效，再留伺服器延遲；太早停步在多隻射手錯開射擊時會完全走不近)。</li>
  *   <li>放箭之後盾牌照樣舉著，直到箭飛到({@link CombatPolicy#shieldHoldTicks})；不會在箭還在空中時收盾。</li>
- *   <li>24 格內有不是自己射的箭、三叉戟或火球，預測 10 tick 內會進到自己的碰撞箱，也要擋。</li>
+ *   <li>24 格內有不是自己射的箭、三叉戟、火球或界伏蚌子彈，預測 10 tick 內會進到自己的碰撞箱，也要擋。</li>
+ *   <li>看得到自己的烈焰使者快要射或正在射({@link BlazeWatch})：第一發前 8 tick 舉起，舉到熄火。</li>
+ *   <li>盾擋得住視線左右各 90 度(原版 horizontal_blocking_angle)。要擋的方向都在 160 度內就面向它們中間({@link #faceAt()})；
+ *   相差超過 160 度({@link #spread()})擋不住兩邊，交給呼叫的人找掩體。</li>
  * </ul>
  * 只做判斷和舉盾；停下移動交給呼叫的人(Baritone 走路時會轉視角，盾就沒對著射手了)。
  */
 public final class ShieldGuard {
 	private static final double DRAW_RANGE = 16;
 	private static final double PROJECTILE_RANGE = 24;
-	private static final int DRAW_TICKS = 12;
+	private static final int DRAW_TICKS = 10;
 	private static final int PREDICT_TICKS = 10;
 
 	private long holdUntil = Long.MIN_VALUE;
@@ -40,11 +45,21 @@ public final class ShieldGuard {
 	/** 最快會到的那支箭還要幾 tick；沒有來箭是 Integer.MAX_VALUE。 */
 	private int arrowEta = Integer.MAX_VALUE;
 	private String source = "";
+	/** 有烈焰使者正在連射或快射了：這段時間不能放盾去砍。 */
+	private boolean burst;
+	/** 這 tick 要擋的攻擊來自哪些生物、從哪個方向來(給掩體和夾擊判斷)。 */
+	private final List<Entity> sources = new ArrayList<>();
+	private final List<Vec3> directions = new ArrayList<>();
+	private Vec3 lastEye;
 
 	/** 這 tick 要不要擋。沒有盾牌時一律 false。 */
 	public boolean update(Minecraft mc, long now) {
 		LocalPlayer p = mc.player;
 		arrowEta = Integer.MAX_VALUE;
+		burst = false;
+		sources.clear();
+		directions.clear();
+		lastEye = p.getEyePosition();
 		if (!hasShield(p)) {
 			holdUntil = Long.MIN_VALUE;
 			return false;
@@ -55,6 +70,9 @@ public final class ShieldGuard {
 			double d = e.distanceTo(p);
 			if (d > DRAW_RANGE || le.getTicksUsingItem() < DRAW_TICKS || !p.hasLineOfSight(e)) continue;
 			holdUntil = Math.max(holdUntil, now + CombatPolicy.shieldHoldTicks(d));
+			note(e, e.position().subtract(p.position()));
+			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
+			arrowEta = Math.min(arrowEta, Math.max(0, 20 - le.getTicksUsingItem()));
 			if (d < bestDraw) {
 				bestDraw = d;
 				faceAt = le.getEyePosition();
@@ -67,6 +85,8 @@ public final class ShieldGuard {
 			int eta = eta(e, me);
 			if (eta < 0) continue;
 			holdUntil = Math.max(holdUntil, now + eta + 3);
+			Entity owner = ((Projectile) e).getOwner();
+			note(owner instanceof LivingEntity ? owner : null, e.getDeltaMovement().scale(-1));
 			if (eta < arrowEta) {
 				arrowEta = eta;
 				// 面向箭飛來的方向(反著速度往回看)，比面向射手更準：射手可能已經換位置了
@@ -74,22 +94,95 @@ public final class ShieldGuard {
 				source = Combat.id(e) + "_incoming";
 			}
 		}
+		var agent = blockagent.game.Agent.get();
+		if (agent != null) {
+			int soonest = Integer.MAX_VALUE;
+			for (Blaze b : mc.level.getEntitiesOfClass(Blaze.class, p.getBoundingBox().inflate(BlazeWatch.RANGE), Blaze::isAlive)) {
+				if (!agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
+				holdUntil = Math.max(holdUntil, now + 2);
+				burst = true;
+				note(b, b.position().subtract(p.position()));
+				int next = agent.blazeWatch.nextShotIn(b, now);
+				if (next >= 0) arrowEta = Math.min(arrowEta, next);
+				// 烈焰使者連射時盾優先對著牠：火球一定讓人著火，比箭傷得多
+				if (next >= 0 && next < soonest) {
+					soonest = next;
+					faceAt = b.getEyePosition();
+					source = "blaze_burst";
+				}
+			}
+		}
 		return now < holdUntil;
 	}
 
-	/** 目前要對準的位置(射手的眼睛或箭的來向)。 */
+	private void note(Entity from, Vec3 direction) {
+		if (from != null && !sources.contains(from)) sources.add(from);
+		Vec3 flat = new Vec3(direction.x, 0, direction.z);
+		if (flat.lengthSqr() > 1e-4) directions.add(flat.normalize());
+	}
+
+	/** 這 tick 要擋的攻擊來自哪些生物。 */
+	public List<Entity> sources() {
+		return sources;
+	}
+
+	/** 要擋的方向相差超過 160 度：盾(左右各 90 度)擋不住兩邊。 */
+	public boolean spread() {
+		return directions.size() >= 2 && bisector(directions) == null;
+	}
+
+	/**
+	 * 能同時擋住這些方向的面向：每個方向離它都不超過 80 度(盾是 90 度，留 10 度)。找不到回傳 null。
+	 * 方向是水平單位向量(從自己指向攻擊來源)。
+	 */
+	public static Vec3 bisector(List<Vec3> dirs) {
+		if (dirs.isEmpty()) return null;
+		Vec3 best = null;
+		double bestWorst = -2;
+		// 候選：每一對方向的中線，以及每個方向本身
+		List<Vec3> candidates = new ArrayList<>(dirs);
+		for (int i = 0; i < dirs.size(); i++) {
+			for (int j = i + 1; j < dirs.size(); j++) {
+				Vec3 sum = dirs.get(i).add(dirs.get(j));
+				if (sum.lengthSqr() > 1e-6) candidates.add(sum.normalize());
+			}
+		}
+		for (Vec3 c : candidates) {
+			double worst = 2;
+			for (Vec3 d : dirs) worst = Math.min(worst, c.dot(d));
+			if (worst > bestWorst) {
+				bestWorst = worst;
+				best = c;
+			}
+		}
+		return bestWorst >= 0.17 ? best : null;
+	}
+
+	/** 目前要對準的位置：要擋的方向不只一個而且都擋得住時，對準它們中間；否則是最急的那一個(射手的眼睛或箭的來向)。 */
 	public Vec3 faceAt() {
+		if (directions.size() >= 2 && lastEye != null) {
+			Vec3 mid = bisector(directions);
+			if (mid != null) return lastEye.add(mid.scale(4));
+		}
 		return faceAt;
 	}
 
-	/** 最快的那支箭 3 tick 內就到：不能放盾去砍。 */
+	/** 要擋的攻擊最快還要幾 tick 打到(箭、火球、拉弓推算、烈焰使者下一發)；沒有回傳 Integer.MAX_VALUE。 */
+	public int impactIn() {
+		return arrowEta;
+	}
+
+	/**
+	 * 最快的那一下 6 tick 內就到(箭、拉弓推算、火球)，或烈焰使者正在連射：不能放盾去砍。
+	 * 砍完再舉盾要 5 tick 才生效，再留 1 tick 延遲(2026-11-29：骷髏 3 格內拉弓時放盾砍一下，盾還沒生效就中箭)。
+	 */
 	public boolean arrowImminent() {
-		return arrowEta <= 3;
+		return arrowEta <= 6 || burst;
 	}
 
 	/** 若要先放箭，至少保留盾牌的 5 tick 預熱時間。 */
 	public boolean canFireBeforeBlocking() {
-		return arrowEta > 5;
+		return arrowEta > 5 && !burst;
 	}
 
 	/** 給紀錄看的原因，例如 {@code skeleton_drawing}、{@code arrow_incoming}。 */
@@ -119,14 +212,17 @@ public final class ShieldGuard {
 			&& le.isUsingItem() && Threats.ranged(e);
 	}
 
-	/** 盾牌擋得住的投射物：箭、三叉戟、火球、風彈。 */
+	/** 盾牌擋得住的投射物：箭、三叉戟、火球、風彈，以及飛得慢的界伏蚌子彈。 */
 	private static boolean blockable(Entity e) {
-		return e.isAlive() && (e instanceof AbstractArrow || e instanceof AbstractHurtingProjectile)
-			&& e.getDeltaMovement().lengthSqr() > 0.09;
+		if (!e.isAlive()) return false;
+		if (e instanceof ShulkerBullet) return true;
+		return (e instanceof AbstractArrow || e instanceof AbstractHurtingProjectile) && e.getDeltaMovement().lengthSqr() > 0.09;
 	}
 
 	/** 預測幾 tick 後會碰到自己；不會碰到回傳 -1。箭有重力和阻力，火球直線飛。 */
 	private static int eta(Entity e, AABB me) {
+		// 界伏蚌子彈會轉彎追人，直線預測不準：4 格內就當成馬上到
+		if (e instanceof ShulkerBullet) return me.getCenter().distanceTo(e.position()) < 4 ? 1 : -1;
 		Vec3 pos = e.position();
 		Vec3 v = e.getDeltaMovement();
 		boolean gravity = e instanceof AbstractArrow;
