@@ -87,6 +87,8 @@ public final class Combat {
 	private static final int CRIT_SAFE = 10;
 	/** 近戰站位的範圍：目標在這個距離內、看得到時用 {@link Footwork} 一步一步走，更遠才交給 Baritone 走過去。 */
 	private static final double FOOTWORK_RANGE = 6;
+	/** 近戰怪地面速度到這裡就逃不掉(玩家衝刺 0.28 的 90%)。 */
+	private static final double OUTRUN_SPEED = 0.25;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -445,8 +447,8 @@ public final class Combat {
 		}
 		// 被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵
 		// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近(S9.1b)
-		boolean closeIn = los && !Threats.flying(target)
-			&& (k == Threats.Kind.MELEE || k == Threats.Kind.NEUTRAL || k == Threats.Kind.RANGED && !outmatched);
+		boolean closeIn = los && !Threats.flying(target) && !outmatched
+			&& (k == Threats.Kind.MELEE || k == Threats.Kind.NEUTRAL || k == Threats.Kind.RANGED);
 		plan = p.isInWater() || p.isInLava() ? Footwork.Plan.NONE : footwork.plan(mc, foes(mc), target, cooldownTicks(p), (int) Math.ceil(p.getCurrentItemAttackStrengthDelay()), closeIn);
 		// 盾牌守備優先(R1)：身旁有苦力怕在膨脹、要避開的、脫身時近戰怪貼身(或停步會露背給其他射手)時照樣跑；
 		// 攻擊冷卻滿了而且箭還沒到時可以先平砍(但不跳劈)
@@ -454,8 +456,8 @@ public final class Combat {
 		guardActive = !panic && guard.update(mc, agent.tick())
 			&& (!outmatched || ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt()));
 		// 箭是瞄準放箭當下的位置(S9.1b 閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
-		// 能先砍一刀就照常砍
-		if (guardActive && !outmatched && guard.dodgeable() && (plan.shotClear() || !guard.threatNow()) && !plan.cornered()
+		// 能先砍一刀就照常砍。脫身時也一樣：停下來舉盾近戰怪會追上、其他射手接著射
+		if (guardActive && guard.dodgeable() && (plan.shotClear() || !guard.threatNow()) && !plan.cornered()
 			&& !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
 			if (drawingBow(p) && p.getTicksUsingItem() >= 15 && los && d > 3.5 && worthShooting(mc)) releaseArrow(mc, "bow_before_dodge");
 			else if (hasBowDraw(p)) cancelDraw(mc, "dodge");
@@ -473,7 +475,9 @@ public final class Combat {
 				if (toward.lengthSqr() > 1e-4) dirs.add(toward.normalize());
 			}
 			Vec3 mid = ShieldGuard.bisector(dirs);
-			if (mid != null && !canStrikeNow(mc, los)) {
+			// 跟下面一樣：攻擊冷卻滿了而且 6 tick 內沒有箭或火球會到才放盾砍(2026-11-30 遊戲測試：放盾砍殭屍，
+			// 重新舉盾還沒生效就被烈焰使者的火球打中)
+			if (mid != null && !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
 				halt();
 				releaseStepKeys(mc);
 				Moves.lookAt(p, p.getEyePosition().add(mid.scale(4)));
@@ -776,7 +780,7 @@ public final class Combat {
 		}
 		double exposed = rangedPressure(mc, shooters, me, me.shield(), !melee.isEmpty());
 		// 主動狩獵(hunting)滿血時照常開打；血量已降到回血線以下又打不贏時及時脫身，避免硬追高傷地獄怪陣亡
-		if ((!hunting || me.hard() || me.hp() <= CombatPolicy.RECOVERED_HP)
+		if ((!hunting || me.hard() || me.hp() <= CombatPolicy.RECOVERED_HP) && !cannotOutrun(mc)
 			&& !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false)) {
 			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false), melee.size(), exposed);
 			startEscape("disengage_outmatched");
@@ -1320,6 +1324,22 @@ public final class Combat {
 		}
 		tactic(escapeTactic);
 		fleeAll(mc, hardDifficulty(p) ? 24 : TRIGGER_RANGE + 6);
+	}
+
+	/**
+	 * 8 格內有近戰怪跑得跟自己衝刺差不多快(地面速度 ≥ 衝刺 0.28 的 90%：衛道士、豬布林、掠奪者、小殭屍…)：
+	 * 逃不掉，逃只會背對牠挨打(遊戲測試：困難模式逃離衛道士 30 秒，20 → 12 血)，不脫身、照站位和盾打。
+	 */
+	private boolean cannotOutrun(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		for (Entity e : threats(mc, 8)) {
+			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
+			Threats.Kind k = Threats.kind(e, false, p, attacker);
+			if (k == Threats.Kind.RANGED || k == Threats.Kind.AVOID) continue;
+			if (Footwork.groundSpeed(le) >= OUTRUN_SPEED) return true;
+		}
+		return false;
 	}
 
 	/** 往遠離 24 格內所有威脅的方向跑(節流重規劃：4 格內有怪半秒一次、否則 1.5 秒一次)。 */

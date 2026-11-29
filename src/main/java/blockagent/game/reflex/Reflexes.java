@@ -14,6 +14,7 @@ import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
+import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
 import blockagent.game.tasks.BreakTask;
@@ -174,6 +175,8 @@ public final class Reflexes {
 	private static final double HARD_RECOVER_VISIBLE_RANGE = 18;
 	private static final double HARD_RECOVER_CLOSE_RANGE = 10;
 	private final ShieldGuard retreatGuard = new ShieldGuard();
+	private final Dodge retreatDodge = new Dodge();
+	private long lastRetreatDodgeLog = Long.MIN_VALUE;
 	/** 已經為哪些怪物自動備戰過(穿甲、換盾)，同一隻只做一次。 */
 	private final java.util.Set<Integer> preparedFor = new HashSet<>();
 	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
@@ -1039,7 +1042,21 @@ public final class Reflexes {
 		if (hard) retreatClearTicks = CombatPolicy.hardRecoveryClearTicks(retreatClearTicks, unsafe);
 		boolean meleeClose = false;
 		for (Entity e : hostiles(mc, hard ? 6 : 4)) meleeClose |= Threats.kind(e, false, p, agent.observation.recentAttacker(mc, 100)) != Threats.Kind.RANGED;
-		if (!meleeClose && retreatGuard.update(mc, agent.tick())
+		retreatDodge.release(mc);
+		boolean guarding = retreatGuard.update(mc, agent.tick());
+		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
+		if (guarding && retreatGuard.dodgeable() && retreatDodge.tryDodge(mc, agent)) {
+			stopEating(mc);
+			if (hard) retreatPhase = RetreatPhase.RUN;
+			Bari.stopAll();
+			retreatPlannedAt = -1000;
+			if (agent.tick() - lastRetreatDodgeLog >= 20) {
+				lastRetreatDodgeLog = agent.tick();
+				agent.log.log(ActionLog.Source.reflex, "retreat_dodge", retreatGuard.source());
+			}
+			return;
+		}
+		if (!meleeClose && guarding
 			&& ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), retreatGuard.faceAt())) {
 			stopEating(mc);
 			if (hard) retreatPhase = RetreatPhase.RUN;
@@ -1192,6 +1209,7 @@ public final class Reflexes {
 			UseKey.release(mc);
 		}
 		if (k == Kind.RETREAT && mc.player != null && mc.gameMode != null) ShieldGuard.lower(mc);
+		if (k == Kind.RETREAT) retreatDodge.release(mc);
 		if (k == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 		unstuckShore.stop(mc);
 		unstuckStart = null;

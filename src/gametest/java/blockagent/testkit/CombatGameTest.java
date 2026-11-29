@@ -963,7 +963,7 @@ public class CombatGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 先擋再砍打衛道士 hp=" + hp + " " + summaryOf(log, "vindicator"));
 	}
 
-	/** 劫毀獸：盾擋下讓牠暈眩，暈眩時猛砍。 */
+	/** 劫毀獸：盾擋下讓牠暈眩，暈眩時猛砍。困難模式打不贏，要安全撤退。 */
 	private void hitStunnedRavager(TestKit k, BlockPos c) throws Exception {
 		int mark = gearUp(k, c, true);
 		k.cmd("execute as @p at @s run summon minecraft:ravager ~6 ~ ~ {PersistenceRequired:1b}");
@@ -971,6 +971,22 @@ public class CombatGameTest implements FabricClientGameTest {
 		// 真的被逼近時擋下牠有一半機率暈眩，暈眩時猛砍(hit_stunned)
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ravager", "wait_sec", 0));
 		check(r.ok(), "hunt 應能開始：" + r.text());
+		if (k.difficulty() == Difficulty.HARD) {
+			// 困難模式傷害 1.5 倍，勝算不夠：hunt 應該撤退。劫毀獸地面速度約 0.2 格/tick，比自己衝刺 0.28 慢，逃得掉
+			boolean withdrew = waitLog(k, mark, "ravager：disengage_outmatched", 20 * 5);
+			float[] lowest = {20};
+			waitFor(k, 20 * 15, () -> {
+				lowest[0] = Math.min(lowest[0], k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+				return false;
+			});
+			String log = since(k, mark);
+			k.ai.call(k.ctx, "stop", args());
+			k.cmd("kill @e[type=minecraft:ravager]");
+			check(withdrew, "困難模式打不贏劫毀獸，hunt 應該撤退：" + log);
+			check(alive(k) && lowest[0] >= 14, "撤退時不應該被劫毀獸追上(最低血量 " + lowest[0] + ")：" + summaries(log));
+			System.out.println("[ok] 困難模式劫毀獸：撤退，最低血量 " + lowest[0] + " | " + summaries(log));
+			return;
+		}
 		boolean dead = waitFor(k, 20 * 40, () -> k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(
 			net.minecraft.world.entity.monster.Ravager.class, mc.player.getBoundingBox().inflate(32)).isEmpty()));
 		String log = since(k, mark);

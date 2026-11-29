@@ -14,6 +14,7 @@ import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.hurtingprojectile.SmallFireball;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.phys.AABB;
@@ -40,6 +41,8 @@ public final class ShieldGuard {
 	private static final double PROJECTILE_RANGE = 24;
 	private static final int DRAW_TICKS = 10;
 	private static final int PREDICT_TICKS = 10;
+	/** 烈焰使者在這個距離內連射時來不及看火球的線閃，只能舉盾。 */
+	private static final double DODGE_BLAZE_RANGE = 6;
 
 	private long holdUntil = Long.MIN_VALUE;
 	private Vec3 faceAt;
@@ -49,7 +52,7 @@ public final class ShieldGuard {
 	/** 有烈焰使者正在連射或快射了：這段時間不能放盾去砍。 */
 	private boolean burst;
 	/**
-	 * 這次要擋的都是骷髏一類拉弓或已經射出的箭(瞄準當下位置、不抓提前量，跑得開)。這 tick 沒看到新的攻擊、
+	 * 這次要擋的都是骷髏一類拉弓、已經射出的箭或小火球(直線飛、不追人，跑得開)，烈焰使者連射也在 6 格外。這 tick 沒看到新的攻擊、
 	 * 只是還在 holdUntil 裡時沿用上一次的判斷。
 	 */
 	private boolean dodgeable = true;
@@ -94,7 +97,7 @@ public final class ShieldGuard {
 			int eta = eta(e, me);
 			if (eta < 0) continue;
 			holdUntil = Math.max(holdUntil, now + eta + 3);
-			if (!(e instanceof AbstractArrow)) onlyArrows = false;
+			if (!(e instanceof AbstractArrow || e instanceof SmallFireball)) onlyArrows = false;
 			Entity owner = ((Projectile) e).getOwner();
 			note(owner instanceof LivingEntity ? owner : null, e.getDeltaMovement().scale(-1));
 			if (eta < arrowEta) {
@@ -111,7 +114,8 @@ public final class ShieldGuard {
 				if (!agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
 				holdUntil = Math.max(holdUntil, now + 2);
 				burst = true;
-				onlyArrows = false;
+				// 小火球一開始飛得慢(每 tick 加速 0.1、阻力 0.95，6 格約 11 tick 才到)，飛出來再閃來得及；太近才只能擋
+				if (b.distanceTo(p) < DODGE_BLAZE_RANGE) onlyArrows = false;
 				note(b, b.position().subtract(p.position()));
 				int next = agent.blazeWatch.nextShotIn(b, now);
 				if (next >= 0) arrowEta = Math.min(arrowEta, next);

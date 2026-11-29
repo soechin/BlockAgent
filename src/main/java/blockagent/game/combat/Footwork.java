@@ -122,6 +122,12 @@ final class Footwork {
 		lastDir = null;
 	}
 
+	/** 由移動速度屬性估計地面追人的速度(格/tick，AI 倍率 1)。 */
+	static double groundSpeed(LivingEntity e) {
+		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
+		return attr * attr / 0.454;
+	}
+
 	/** 由屬性估計這隻怪在地面追人的速度(格/tick)，和實際移動取大的，再多算 20%。 */
 	static double speedOf(LivingEntity e) {
 		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
