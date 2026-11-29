@@ -49,7 +49,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		ming.place(copper, Blocks.COPPER_BLOCK.waxed().unaffected().defaultBlockState());
 		BlockPos campfire = c.offset(1, 0, -1);
 		ming.place(campfire, Blocks.CAMPFIRE.defaultBlockState());
-		int[] wolfId = new int[1], villagerId = new int[1];
+		int[] wolfId = new int[1], villagerId = new int[1], camelId = new int[1], huskId = new int[1];
 		k.onServer(s -> {
 			var lvl = s.overworld();
 			Wolf w = EntityTypes.WOLF.spawn(lvl, c.offset(0, 0, -2), EntitySpawnReason.COMMAND);
@@ -59,6 +59,13 @@ public class RulesGameTest implements FabricClientGameTest {
 			Villager v = EntityTypes.VILLAGER.spawn(lvl, c.offset(-2, 0, -2), EntitySpawnReason.COMMAND);
 			v.setNoAi(true);
 			villagerId[0] = v.getId();
+			// 原版駱駝的 isTamed() 永遠是 true：一般駱駝算寵物，怪物類的駱駝屍殼不算(不然枯骸騎著牠時會一直停手、改拿斧頭)
+			var camel = EntityTypes.CAMEL.spawn(lvl, c.offset(4, 0, 4), EntitySpawnReason.COMMAND);
+			camel.setNoAi(true);
+			camelId[0] = camel.getId();
+			var husk = EntityTypes.CAMEL_HUSK.spawn(lvl, c.offset(-4, 0, 4), EntitySpawnReason.COMMAND);
+			husk.setNoAi(true);
+			huskId[0] = husk.getId();
 		});
 		k.give("minecraft:stone_pickaxe", 1);
 		k.give("minecraft:stone_axe", 1);
@@ -66,6 +73,9 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.give("minecraft:dirt", 1);
 		k.ctx.waitTicks(10);
 		k.start();
+
+		check(k.ctx.computeOnClient(mc -> blockagent.game.RuleGuard.isProtectedEntity(mc.level.getEntity(camelId[0]))), "T1 駱駝算寵物");
+		check(k.ctx.computeOnClient(mc -> !blockagent.game.RuleGuard.isProtectedEntity(mc.level.getEntity(huskId[0]))), "T1 駱駝屍殼不算寵物");
 
 		// 從 AI 端呼叫違規動作
 		k.expectError(k.ai.call(k.ctx, "attack", args("target", String.valueOf(ming.id()))), "RULE_PROTECTED_ENTITY", "T1 打玩家");

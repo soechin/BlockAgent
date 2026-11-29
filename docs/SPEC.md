@@ -644,7 +644,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 
 - **S7.7** 以下生物不能攻擊，也不能做會改變牠們狀態的互動：[M5.1]
   - 所有玩家(`Player`，包括同隊的)。
-  - 寵物：`OwnableEntity` 而且 `getOwnerReference()` 不為空(例如狼、貓、鸚鵡；主人 UUID 有同步到客戶端，已用 javap 確認 `TamableAnimal.DATA_OWNERUUID_ID`)，以及已馴服的 `AbstractHorse`(`isTamed()`)。自己的寵物也算。
+  - 寵物：`OwnableEntity` 而且 `getOwnerReference()` 不為空(例如狼、貓、鸚鵡；主人 UUID 有同步到客戶端，已用 javap 確認 `TamableAnimal.DATA_OWNERUUID_ID`)，以及已馴服的 `AbstractHorse`(`isTamed()`；怪物類的駱駝屍殼、殭屍馬沒有主人就不算，原版駱駝的 `isTamed()` 永遠是 true，枯骸騎的駱駝屍殼也是)。自己的寵物也算。
   - 村民：`Villager` 和 `WanderingTrader`(流浪商人歸在村民類，偏保守)。
   - 攻擊前用射線檢查：攻擊路徑上(含揮砍範圍)有受保護的生物時也不攻擊(S9.1 自衛反射也用同一個判斷)。
   - 射箭、丟三叉戟、發射弩之前做拋物線檢查：照目前的視角和初速一 tick 一 tick 模擬(阻力 0.99、重力 0.05)，到撞上方塊或第一隻生物為止；先碰到受保護的生物(碰撞箱放寬 0.6 格)就不發射。最後防線在 `MultiPlayerGameMode.releaseUsingItem`(弓、三叉戟：取消並換一格快捷列，讓伺服器停止拉弓)和 `useItem`(上好箭的弩)。

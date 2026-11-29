@@ -10,6 +10,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.npc.villager.AbstractVillager;
@@ -276,7 +277,8 @@ public final class RuleGuard {
 	public static boolean isProtectedEntity(Entity e) {
 		if (e instanceof Player) return true;
 		if (e instanceof OwnableEntity o && o.getOwnerReference() != null) return true;
-		if (e instanceof AbstractHorse h && h.isTamed()) return true;
+		// 原版駱駝的 isTamed() 永遠是 true，連枯骸騎的駱駝屍殼也是；怪物類(駱駝屍殼、殭屍馬)沒有主人就不算寵物
+		if (e instanceof AbstractHorse h && h.isTamed() && e.getType().getCategory() != MobCategory.MONSTER) return true;
 		return e instanceof AbstractVillager;
 	}
 
