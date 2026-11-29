@@ -283,7 +283,10 @@ public final class Reflexes {
 		while (history.size() > 200) history.removeFirst();
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
-		if (agent.tick() % 10 == 0) agent.danger.refresh(mc, agent.observation.recentAttacker(mc, 100), agent.tick());
+		if (agent.tick() % 10 == 0) {
+			agent.danger.refresh(mc, agent.observation.recentAttacker(mc, 100), agent.tick());
+			agent.lavaEdges.refresh(mc);
+		}
 
 		Kind trig = null;
 		String why = null;

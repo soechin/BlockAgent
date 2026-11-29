@@ -63,6 +63,8 @@ public abstract class AvoidanceMixin {
 					out.add(ctor.newInstance(z.center(), CombatPolicy.AVOID_COEFFICIENT, z.radius()));
 				}
 			}
+			// 貼著岩漿的落腳格(半徑 0 只算那一格)：保命反射逃離岩漿時也照樣套用
+			for (BlockPos edge : a.lavaEdges.snapshot()) out.add(ctor.newInstance(edge, blockagent.game.LavaEdges.COEFFICIENT, 0));
 			cir.setReturnValue(out);
 		} catch (ReflectiveOperationException | RuntimeException e) {
 			// 拿不到就用 Baritone 原本的避怪；記一次，免得又默默失效

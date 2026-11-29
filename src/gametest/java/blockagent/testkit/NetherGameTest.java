@@ -226,5 +226,33 @@ public class NetherGameTest implements FabricClientGameTest {
 		}
 		k.cmd("tp @p " + TestKit.pos(c));
 		System.out.println("[ok] 任務在跑時走過岩漿旁不觸發避岩漿");
+
+		// 情境 4：路中間有一根 2 格高的岩漿柱(像岩漿瀑布)，旁邊有空間時繞開一格，不貼著走(2026-11-29 試玩)
+		BlockPos pillar = c.offset(0, 0, 6);
+		k.cmd("tick freeze");
+		k.setBlock(pillar, Blocks.LAVA.defaultBlockState());
+		k.setBlock(pillar.above(), Blocks.LAVA.defaultBlockState());
+		k.cmd("tp @p " + TestKit.pos(pillar.offset(-4, 0, 0)));
+		k.ctx.waitTicks(20);
+		k.agent().events.drainAll();
+		java.util.Set<BlockPos> beside = java.util.Set.of(pillar.west(), pillar.east(), pillar.north(), pillar.south());
+		java.util.Set<String> touched = new java.util.LinkedHashSet<>();
+		BlockPos past = pillar.offset(4, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", past.getX(), "y", past.getY(), "z", past.getZ(), "wait_sec", 0));
+		check(go.ok(), "goto 應能開始：" + go.text());
+		k.waitUntil(20 * 15, mc -> {
+			BlockPos at = mc.player.blockPosition();
+			if (beside.contains(at)) touched.add(at.toShortString());
+			return !k.agent().tasks.hasActiveTask();
+		});
+		String end = k.ctx.computeOnClient(mc -> mc.player.blockPosition().toShortString());
+		boolean arrived = k.ctx.computeOnClient(mc -> mc.player.blockPosition().distManhattan(past) <= 1);
+		String goEvents = k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 1)).text();
+		k.setBlock(pillar, Blocks.AIR.defaultBlockState());
+		k.setBlock(pillar.above(), Blocks.AIR.defaultBlockState());
+		k.cmd("tick unfreeze");
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(arrived && touched.isEmpty(), "旁邊有路時不應貼著岩漿走：end=" + end + " touched=" + touched + "\n" + goEvents);
+		System.out.println("[ok] 旁邊有路時繞開岩漿一格");
 	}
 }
