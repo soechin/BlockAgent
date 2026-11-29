@@ -30,6 +30,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
@@ -63,6 +64,8 @@ public final class Combat {
 	}
 
 	public static final double TRIGGER_RANGE = 16;
+	/** 有弓時地獄幽靈看多遠(牠在這個距離內就會射火球)。 */
+	public static final double GHAST_RANGE = 64;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
 	private static final double MELEE_RANGE = 8;
 	/** 走不近：這麼多 tick 沒有更接近(砍中或擋箭時重算，R2)。 */
@@ -173,12 +176,19 @@ public final class Combat {
 		boolean bow = Bow.ready(p);
 		Threat best = null;
 		double bestD = Double.MAX_VALUE;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(TRIGGER_RANGE),
+		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(TRIGGER_RANGE),
 			e -> e instanceof LivingEntity && e.isAlive()
-				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e))))) {
+				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
+		// 地獄幽靈從很遠的地方射火球：有弓時看到 64 格
+		if (bow) {
+			for (Ghast g : mc.level.getEntitiesOfClass(Ghast.class, p.getBoundingBox().inflate(GHAST_RANGE), Entity::isAlive)) {
+				if (!candidates.contains(g)) candidates.add(g);
+			}
+		}
+		for (Entity e : candidates) {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
-			if (d > TRIGGER_RANGE || ignore.test(e)) continue;
+			if (d > reach(e, bow) || ignore.test(e)) continue;
 			boolean hurtMe = e == attacker;
 			boolean los = p.hasLineOfSight(e);
 			Threats.Kind kind = Threats.kind(e, bow, p, attacker);
@@ -298,6 +308,11 @@ public final class Combat {
 		return Threats.kind(target, bow, mc.player, agent.observation.recentAttacker(mc, 100));
 	}
 
+	/** 這隻怪多遠以內要處理：有弓時地獄幽靈是 64 格，其他 16 格。 */
+	static double reach(Entity e, boolean bow) {
+		return bow && e instanceof Ghast ? GHAST_RANGE : TRIGGER_RANGE;
+	}
+
 	/** 自衛反射什麼時候可以收手。 */
 	public boolean finished(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -314,7 +329,7 @@ public final class Combat {
 			return nearest > TRIGGER_RANGE + 2 || (nearest > 12 && unseenTicks > 60);
 		}
 		int sightLimit = ambushing ? CombatPolicy.AMBUSH_LOST_SIGHT_TICKS : 60;
-		if (d > TRIGGER_RANGE + 2 || lostSightTicks > sightLimit) return true;
+		if (d > reach(target, canShoot) + 2 || lostSightTicks > sightLimit) return true;
 		return switch (k) {
 			case EXPLODER -> d > 10;
 			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == Threats.Kind.MELEE && canShoot && lostSightTicks == 0);
@@ -414,7 +429,11 @@ public final class Combat {
 		submergedMisses = 0;
 		switch (k) {
 			case EXPLODER -> creeper(mc, (Creeper) target, d, los, bow);
-			case RANGED -> ranged(mc, d, los);
+			// 地獄幽靈飄在半空追不到：站著射，飛近再砍
+			case RANGED -> {
+				if (target instanceof Ghast) flyer(mc, d, los, bow);
+				else ranged(mc, d, los);
+			}
 			case AVOID -> {
 				if (hunting && hardDifficulty(p)) startEscape("flee_" + id(target));
 				lowerShield(mc);

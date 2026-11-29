@@ -114,8 +114,9 @@ public final class Threats {
 		return e instanceof Phantom || e instanceof Vex || e instanceof Ghast || e instanceof Blaze;
 	}
 
-	/** 牠是不是已經衝著人來了：手臂舉起({@code isAggressive})、在拉弓、終界使者在尖叫、苦力怕在膨脹。 */
+	/** 牠是不是已經衝著人來了：手臂舉起({@code isAggressive})、在拉弓、終界使者在尖叫、苦力怕在膨脹、地獄幽靈在蓄力。 */
 	public static boolean angry(Entity e) {
+		if (e instanceof Ghast g && g.isCharging()) return true;
 		if (e instanceof Enderman en && en.isCreepy()) return true;
 		if (e instanceof Creeper c && c.getSwellDir() > 0) return true;
 		if (e instanceof Mob m && m.isAggressive()) return true;

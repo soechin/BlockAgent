@@ -92,6 +92,7 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("shallow_water")) canHuntInShallowWater(k, c);
 			if (TestKit.runCase("blast_priority")) avoidCreeperWhileDisengaging(k, c);
 			if (TestKit.runCase("retarget")) continueDefenseAfterKill(k, c);
+			if (TestKit.runCase("ghast_far")) shootGhastFromAfar(k, c);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -792,6 +793,27 @@ public class CombatGameTest implements FabricClientGameTest {
 		check(summary.matches(".*shield_blocks=[1-9][0-9]*.*"), "對射時盾應擋到至少一箭：" + summary);
 		k.difficulty("easy");
 		System.out.println("[ok] R17 R19 弓盾對射 " + summary);
+	}
+
+	/** 有弓時，16 格外射火球的地獄幽靈也要回射(2026-11-29 試玩：從來不打地獄幽靈)。 */
+	private void shootGhastFromAfar(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.difficulty("normal");
+		giveArmor(k, "diamond");
+		k.give("minecraft:bow", 1);
+		k.give("minecraft:arrow", 32);
+		int mark = mark(k);
+		k.cmd("execute as @p at @s run summon minecraft:ghast ~30 ~3 ~ {PersistenceRequired:1b}");
+		// 地獄幽靈會到處飄，不一定射得死：只看 16 格外有沒有觸發、有沒有用弓回射
+		check(waitLog(k, mark, "fight_summary", 20 * 45), "遠處的地獄幽靈應觸發自衛：" + since(k, mark));
+		String log = since(k, mark);
+		String summary = summaryOf(log, "ghast");
+		var start = java.util.regex.Pattern.compile("ghast targeting_you dist=([0-9.]+)").matcher(log);
+		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就對地獄幽靈出手：" + log);
+		check(alive(k) && summary.matches(".* shots=[1-9][0-9]* .*"), "應用弓回射地獄幽靈：" + summary);
+		k.cmd("kill @e[type=minecraft:ghast]");
+		k.difficulty("easy");
+		System.out.println("[ok] 有弓時回射遠處的地獄幽靈 " + summary);
 	}
 
 	private void shootCreeperBeforeItSwells(TestKit k, BlockPos c) throws Exception {
