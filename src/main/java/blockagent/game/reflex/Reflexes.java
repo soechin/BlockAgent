@@ -881,7 +881,9 @@ public final class Reflexes {
 				// 每半秒重新看一次：更危險的(例如苦力怕摸過來)就先處理
 				if (activeTicks % 10 == 0) {
 					Combat.Threat t = nextThreat(mc);
-					if (t != null && t.entity() != combat.target()
+					// 目標是快打到自己的近戰怪時，只有膨脹的苦力怕、要避開的才換(S9.1b 站位)
+					boolean hold = combat.holdingFront() && t != null && t.priority() > 1;
+					if (t != null && !hold && t.entity() != combat.target()
 						&& (combat.target() == null || !combat.target().isAlive() || t.priority() < engagedPriority)) {
 						retarget(t);
 					}

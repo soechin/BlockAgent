@@ -300,10 +300,14 @@ public class CombatGameTest implements FabricClientGameTest {
 		int shieldDamage = k.ctx.computeOnClient(mc -> mc.player.getOffhandItem().getDamageValue());
 		check(dead, "全副武裝應該打死骷髏：" + log);
 		check(alive(k), "全副武裝打骷髏不應該死");
-		check(log.contains("shield_vs_bow"), "骷髏拉弓時應該舉盾：" + log);
-		check(shieldDamage > 0 || log.matches("(?s).*shield_blocks=[1-9].*"), "盾牌應該至少擋下一箭(耐久沒變)：" + log);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		// 箭瞄準放箭當下的位置：閃得開就側移，閃不開才舉盾(S9.1b)
+		boolean blocked = shieldDamage > 0 || log.matches("(?s).*shield_blocks=[1-9].*");
+		check(blocked || log.contains("dodge_arrow"), "骷髏拉弓時應該閃開或舉盾擋下：" + log);
+		check(hp >= 14, "全副武裝打一隻骷髏不應該掉太多血(剩 " + hp + ")：" + log);
 		k.difficulty("easy");
-		System.out.println("[ok] R1 盾牌擋箭(耐久 -" + shieldDamage + ")、自動備戰、打死骷髏");
+		System.out.println("[ok] R1 閃箭或擋箭(盾耐久 -" + shieldDamage + "、閃箭 " + log.contains("dodge_arrow") + ")、自動備戰、打死骷髏，血量 " + hp
+			+ " | " + summaryOf(log, "skeleton"));
 	}
 
 	/** 苦力怕：拿石劍打了就退(出手前衝刺擊退)，在牠炸之前打死，自己沒被炸到。 */
@@ -800,10 +804,10 @@ public class CombatGameTest implements FabricClientGameTest {
 		String summary = summaryOf(log, "skeleton");
 		int shots = log.split("\"action\":\"self_defense_shoot\"", -1).length - 1;
 		int arrows = k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.ARROW));
-		check(alive(k) && log.contains("shield_vs_bow") && log.contains("bow_duel"), "應交替射擊與舉盾：" + log);
+		check(alive(k) && (log.contains("shield_vs_bow") || log.contains("dodge_arrow")) && log.contains("bow_duel"), "應交替射擊與閃箭或舉盾：" + log);
 		check(shots > 0 && shots == 24 - arrows && summary.contains(" shots=" + shots + " "),
 			"射擊紀錄、伺服器箭數和統計應一致：剩箭=" + arrows + " " + summary);
-		check(summary.matches(".*shield_blocks=[1-9][0-9]*.*"), "對射時盾應擋到至少一箭：" + summary);
+		check(summary.matches(".*shield_blocks=[1-9][0-9]*.*") || summary.contains("dodge_arrow"), "對射時應閃開或用盾擋到至少一箭：" + summary);
 		k.difficulty("easy");
 		System.out.println("[ok] R17 R19 弓盾對射 " + summary);
 	}
@@ -963,15 +967,19 @@ public class CombatGameTest implements FabricClientGameTest {
 	private void hitStunnedRavager(TestKit k, BlockPos c) throws Exception {
 		int mark = gearUp(k, c, true);
 		k.cmd("execute as @p at @s run summon minecraft:ravager ~6 ~ ~ {PersistenceRequired:1b}");
-		// 劫毀獸 100 血，自衛會判斷打不贏而脫身；這裡用 hunt 測暈眩時的打法
+		// 劫毀獸 100 血，自衛會判斷打不贏而脫身；這裡用 hunt 測打法。站位讓牠碰不到自己最好(2026-11-30)；
+		// 真的被逼近時擋下牠有一半機率暈眩，暈眩時猛砍(hit_stunned)
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ravager", "wait_sec", 0));
 		check(r.ok(), "hunt 應能開始：" + r.text());
-		boolean stunned = waitLog(k, mark, "hit_stunned", 20 * 40);
+		boolean dead = waitFor(k, 20 * 40, () -> k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(
+			net.minecraft.world.entity.monster.Ravager.class, mc.player.getBoundingBox().inflate(32)).isEmpty()));
 		String log = since(k, mark);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 		k.ai.call(k.ctx, "stop", args());
 		k.cmd("kill @e[type=minecraft:ravager]");
-		check(stunned && alive(k), "擋下劫毀獸讓牠暈眩後應猛砍：" + log);
-		System.out.println("[ok] 劫毀獸暈眩時猛砍");
+		check(dead && alive(k), "40 秒內應打死劫毀獸：" + log);
+		check(hp >= 14, "打劫毀獸掉血應該 ≤ 6(剩 " + hp + ")：" + summaries(log));
+		System.out.println("[ok] 劫毀獸 hp=" + hp + " stunned=" + log.contains("hit_stunned") + " | " + summaries(log));
 	}
 
 	/** 深海守衛瞄準自己時，躲到牆後切斷雷射。 */

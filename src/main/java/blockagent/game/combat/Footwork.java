@@ -1,0 +1,375 @@
+package blockagent.game.combat;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseFireBlock;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 站位(docs/SPEC.md S9.1b)：近戰時每 tick 在身邊(原地和 8 個方向各一步)挑下一步站哪裡。安全靠站位，
+ * 盾是站不到安全位置時才用的保險。
+ * <p>
+ * 原版數值(26.3)：
+ * <ul>
+ *   <li>近戰怪打得到的距離：牠的碰撞箱水平各加 0.828 格、分軸比({@link Combat#inMobReach})，殭屍正面約 1.43 格；
+ *   玩家攻擊距離 3 格(量到對方碰撞箱)，所以中間有約 1.5 格是「我打得到、牠打不到」。</li>
+ *   <li>地面移動：每 tick 加速度 = 速度²(速度 = 移動速度屬性 × AI 給的倍率)，地面摩擦 0.546，
+ *   最後的速度約 速度² / 0.454 格/tick：玩家走路 0.216、殭屍(0.23)0.117、骷髏(0.25)0.138、蜘蛛(0.3)0.198、
+ *   衛道士和豬布林(0.35)0.27(比玩家走路快，退不開)。移動速度屬性有同步到客戶端；AI 的倍率看不到，
+ *   取「實際速度」和「倍率 1 的估計」比較大的那個，再多算 20%。</li>
+ * </ul>
+ * 每一格的扣分(越低越好)：
+ * <ol>
+ *   <li>近戰怪：每隻走到打得到這格要多久(牠還在近戰冷卻就取冷卻)，比「自己下一刀能出手 + 6 tick」短的部分平方扣分。</li>
+ *   <li>多隻時：所有怪要在前方 160 度內(盾擋得到、不會被夾在中間)，超過的角度扣分。</li>
+ *   <li>多隻時：最先到的兩隻近戰怪，到的時間差比自己一刀的冷卻短就扣分(怪之間要有距離差，打退一隻、下一隻還沒到；
+ *   往側邊走會讓一隻變近、一隻變遠)。</li>
+ *   <li>遠程怪看得到這格：扣分(能斷視線就斷)。</li>
+ *   <li>旁邊有岩漿或火、或被擊退的方向(背對最近的近戰怪)有岩漿、火、落差：扣分；腳下是岩漿或火、站不住的格子不考慮。</li>
+ *   <li>冷卻快好時離目標超過自己的攻擊距離：扣分(往前補位)。</li>
+ *   <li>箭(拉弓的骷髏、已經飛過來的箭)會打到這個方向：扣分(側移閃箭，見下)。</li>
+ * </ol>
+ * 閃箭(原版 26.3)：骷髏一類拉弓 20 tick 放箭，瞄準的是放箭當下自己的位置(不抓提前量)，箭速 1.6 格/tick；
+ * 隨機偏差每軸最多 0.0172275 ×(14 − 4 × 難度)(簡單 10、普通 6、困難 2)。所以放箭後還在往側邊跑就打不中。
+ * 每個方向假設自己照這個方向衝刺(0.28 格/tick；沒在往這邊動要先加速約 2 tick)，算箭到的時候離箭的線多遠，
+ * 要大於半個身體 0.3 + 0.3 + 偏差上限的一半 × 距離。舉盾時只能用 20% 速度走(原版 use_effects)，追不近邊退邊射的骷髏，
+ * 所以閃得開就閃，閃不開(太近、沒地方跑)才舉盾。
+ */
+final class Footwork {
+	/** 一步看幾 tick 後的位置(走路 4 tick 約 0.86 格)。 */
+	static final int STEP_TICKS = 4;
+	private static final double STEP = 0.216 * STEP_TICKS;
+	/** 近戰怪打到自己之前至少要留的 tick：盾舉起 5 tick 才生效，再留伺服器延遲。 */
+	static final int MARGIN = 6;
+	/** 冷卻還要這麼多 tick 以內才往前補位；冷卻中不往前。 */
+	private static final int CLOSE_IN_TICKS = 8;
+	/** 盾擋得住左右各 90 度，每個方向留 10 度：所有怪要在 160 度內才擋得到(同 {@link ShieldGuard#bisector})。 */
+	private static final double FRONT_ARC = 160;
+	private static final double W_EXPOSED = 30;
+	private static final double W_EXPOSED_ANGRY = 60;
+	private static final double W_SPREAD = 3;
+	private static final double W_HAZARD = 60;
+	private static final double W_CLOSE_IN = 8;
+	/** 兩隻近戰怪到的時間差每少 1 tick 扣的分。 */
+	private static final double W_BUNCH = 2;
+	/** 第二隻還要這麼久以上才到就不算擠在一起。 */
+	private static final int BUNCH_HORIZON = 40;
+	private static final double W_MOVE = 1;
+	/** 跟上一步同方向的優惠，免得在分數差不多的方向之間來回抖。 */
+	private static final double KEEP_DIR = 0.5;
+	private static final double W_SHOT = 40;
+	/** 骷髏拉滿幾 tick 放箭(RangedBowAttackGoal)。 */
+	private static final int BOW_DRAW = 20;
+	/** 還要這麼多 tick 以內會放箭才算進來，再早的下一 tick 重算。 */
+	private static final int DRAW_LOOKAHEAD = 12;
+	private static final double DRAW_RANGE = 16;
+	private static final double ARROW_RANGE = 24;
+	private static final int ARROW_LOOKAHEAD = 15;
+	/** 箭的水平速度(1.6，每 tick 阻力 0.99)。 */
+	private static final double ARROW_SPEED = 1.55;
+	/** 箭的線離身體中心至少要這麼遠：半個身體 0.3 + 估計誤差 0.3。 */
+	private static final double BODY = 0.6;
+	private static final double SPREAD = 0.0172275;
+	private static final double FIREBALL_SPEED = 1.5;
+	private static final double SPRINT = 0.28;
+	private static final double WALK = 0.216;
+	/** 沒在往這個方向動時要先加速的 tick。 */
+	private static final int LAG = 2;
+
+	/** 一隻怪：melee 是會走過來打的(苦力怕也算，打得到的距離是膨脹的 3 格)；不是 melee 的是遠程。 */
+	record Foe(LivingEntity e, boolean melee, double speed, int readyIn) {
+	}
+
+	/**
+	 * @param step     往哪個方向走一步(水平單位向量)；null 是原地不動
+	 * @param front    最快能打到自己的近戰怪；沒有是 null
+	 * @param safeNow  站在原地，最快幾 tick 會被近戰怪打到(沒有近戰怪是 Integer.MAX_VALUE)
+	 * @param safeNext 走這一步之後最快幾 tick 會被打到
+	 * @param cornered 不管往哪走，{@link #MARGIN} tick 內都會被近戰怪打到(被逼到牆角、或怪比自己快)
+	 * @param shotClear 有箭會飛過來，而且這一步(或原地)閃得開全部
+	 * @param why      這一步主要是為了什麼(給戰術紀錄)
+	 */
+	record Plan(Vec3 step, LivingEntity front, int safeNow, int safeNext, boolean cornered, boolean shotClear, String why) {
+		static final Plan NONE = new Plan(null, null, Integer.MAX_VALUE, Integer.MAX_VALUE, false, false, "hold_ground");
+	}
+
+	/**
+	 * 會飛過來的一箭。shooter 不是 null：還在拉弓，releaseIn tick 後朝那時的自己放；line 不是 null：已經射出，
+	 * from 是箭的位置、line 是水平方向。hitIn 是大約幾 tick 後到；need 是箭的線至少要離身體中心多遠。
+	 */
+	record Shot(LivingEntity shooter, Vec3 from, Vec3 line, int releaseIn, int hitIn, double need) {
+	}
+
+	private Vec3 lastDir;
+
+	void clear() {
+		lastDir = null;
+	}
+
+	/** 由屬性估計這隻怪在地面追人的速度(格/tick)，和實際移動取大的，再多算 20%。 */
+	static double speedOf(LivingEntity e) {
+		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
+		double est = attr * attr / 0.454;
+		double seen = Math.hypot(e.getX() - e.xo, e.getZ() - e.zo);
+		return Math.max(0.05, Math.max(est, seen) * 1.2);
+	}
+
+	/**
+	 * 挑下一步。
+	 *
+	 * @param cooldown  自己還要幾 tick 才能全力出手
+	 * @param swing     自己一刀的冷卻(tick)
+	 * @param target    目前的目標
+	 * @param closeIn   要不要往目標補位(目標是近戰怪、在視線內)
+	 */
+	Plan plan(Minecraft mc, List<Foe> foes, LivingEntity target, int cooldown, int swing, boolean closeIn) {
+		LocalPlayer p = mc.player;
+		List<Shot> shots = shots(mc, p);
+		if (foes.isEmpty() && shots.isEmpty()) return Plan.NONE;
+		int need = cooldown + MARGIN;
+		Vec3 here = p.position();
+		Eval stay = eval(mc, foes, shots, here, null, target, cooldown, swing, need, closeIn);
+		Eval best = stay;
+		for (int i = 0; i < 8; i++) {
+			double a = Math.PI / 4 * i;
+			Vec3 dir = new Vec3(Math.cos(a), 0, Math.sin(a));
+			Vec3 q = here.add(dir.scale(STEP));
+			if (!walkable(mc.level, p, here.add(dir.scale(STEP / 2))) || !walkable(mc.level, p, q)) continue;
+			Eval e = eval(mc, foes, shots, q, dir, target, cooldown, swing, need, closeIn);
+			if (e.score < best.score) best = e;
+		}
+		lastDir = best.dir;
+		String why = best.dir == null ? "hold_ground" : reason(stay, best);
+		return new Plan(best.dir, stay.front, stay.arrive, best.arrive, best.arrive < MARGIN, !shots.isEmpty() && best.shot == 0, why);
+	}
+
+	private static String reason(Eval stay, Eval best) {
+		double melee = stay.melee - best.melee, spread = stay.spread - best.spread, exposed = stay.exposed - best.exposed;
+		double hazard = stay.hazard - best.hazard, close = stay.close - best.close, shot = stay.shot - best.shot;
+		double top = Math.max(Math.max(Math.max(melee, spread), shot), Math.max(Math.max(exposed, hazard), close));
+		if (top == hazard && hazard > 0) return "step_off_hazard";
+		if (top == shot && shot > 0) return "dodge_arrow";
+		if (top == exposed && exposed > 0) return "break_los";
+		if (top == spread && spread > 0) return "keep_in_front";
+		if (top == close && close > 0) return "close_in";
+		return "keep_distance";
+	}
+
+	private record Eval(Vec3 dir, double score, double melee, double spread, double exposed, double hazard, double close,
+		double shot, int arrive, LivingEntity front) {
+	}
+
+	private Eval eval(Minecraft mc, List<Foe> foes, List<Shot> shots, Vec3 q, Vec3 dir, LivingEntity target, int cooldown, int swing, int need,
+		boolean closeIn) {
+		LocalPlayer p = mc.player;
+		double melee = 0, exposed = 0, spread, hazard = 0, close = 0;
+		int arrive = Integer.MAX_VALUE, second = Integer.MAX_VALUE;
+		LivingEntity front = null;
+		Foe nearestMelee = null;
+		double nearestD = Double.MAX_VALUE;
+		List<Vec3> dirs = new ArrayList<>();
+		for (Foe f : foes) {
+			LivingEntity e = f.e();
+			Vec3 to = new Vec3(e.getX() - q.x, 0, e.getZ() - q.z);
+			if (f.melee()) {
+				if (Math.abs(e.getY() - p.getY()) > 3) continue;
+				int t = arriveTicks(f, q, p);
+				if (t < arrive) {
+					second = arrive;
+					arrive = t;
+					front = e;
+				} else if (t < second) {
+					second = t;
+				}
+				if (t < need) melee += (double) (need - t) * (need - t);
+				double d = to.length();
+				if (d < nearestD) {
+					nearestD = d;
+					nearestMelee = f;
+				}
+				if (d <= 10 && to.lengthSqr() > 1e-4) dirs.add(to.normalize());
+			} else if (e.distanceTo(p) <= Threats.attackRange(e) && sees(mc, e, q, p)) {
+				exposed += Threats.angry(e) ? W_EXPOSED_ANGRY : W_EXPOSED;
+				if (to.lengthSqr() > 1e-4) dirs.add(to.normalize());
+			}
+		}
+		spread = dirs.size() < 2 ? 0 : Math.max(0, arc(dirs) - FRONT_ARC) / 10 * W_SPREAD;
+		if (second < BUNCH_HORIZON && second - arrive < swing) spread += (swing - (second - arrive)) * W_BUNCH;
+		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
+		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
+		if (nearestMelee != null) {
+			Vec3 away = new Vec3(q.x - nearestMelee.e().getX(), 0, q.z - nearestMelee.e().getZ());
+			if (away.lengthSqr() > 1e-4) {
+				Vec3 back = q.add(away.normalize());
+				if (dangerousLanding(mc.level, BlockPos.containing(back.x, p.getY() + 0.1, back.z))) hazard += W_HAZARD;
+			}
+		}
+		if (closeIn && target != null && cooldown <= CLOSE_IN_TICKS) {
+			double reach = target.getBbWidth() / 2 + p.entityInteractionRange() - 0.2;
+			double d = Math.hypot(target.getX() - q.x, target.getZ() - q.z);
+			if (d > reach) close = (d - reach) * W_CLOSE_IN;
+		}
+		double shot = shotRisk(mc, p, shots, dir);
+		double move = dir == null ? 0 : W_MOVE - (lastDir != null && dir.dot(lastDir) > 0.99 ? KEEP_DIR : 0);
+		double score = melee + spread + exposed + hazard + close + shot + move;
+		return new Eval(dir, score, melee, spread, exposed, hazard, close, shot, arrive, front);
+	}
+
+	/** 照 dir 衝刺(null 是原地不動)，每支箭到的時候離箭的線不夠遠的部分扣分。 */
+	private static double shotRisk(Minecraft mc, LocalPlayer p, List<Shot> shots, Vec3 dir) {
+		if (shots.isEmpty()) return 0;
+		Vec3 here = p.position();
+		double run = p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK;
+		Vec3 v = p.getDeltaMovement();
+		int lag = dir != null && v.x * dir.x + v.z * dir.z > 0.1 ? 0 : LAG;
+		double risk = 0;
+		for (Shot s : shots) {
+			Vec3 at = at(here, dir, s.hitIn(), run, lag);
+			Vec3 line = s.line();
+			if (line == null) {
+				Vec3 aim = at(here, dir, s.releaseIn(), run, lag);
+				// 放箭時看不到自己就不會放(原版要看得到才放)
+				if (!sees(mc, s.shooter(), aim, p)) continue;
+				line = new Vec3(aim.x - s.from().x, 0, aim.z - s.from().z);
+				if (line.lengthSqr() < 1e-4) continue;
+				line = line.normalize();
+			}
+			double miss = offLine(at, s.from(), line);
+			if (miss < s.need()) risk += W_SHOT * (s.need() - miss) / s.need();
+		}
+		return risk;
+	}
+
+	private static Vec3 at(Vec3 here, Vec3 dir, int ticks, double run, int lag) {
+		return dir == null ? here : here.add(dir.scale(run * Math.max(0, ticks - lag)));
+	}
+
+	/** 點離水平線(過 from、方向 line，單位向量)的距離。 */
+	static double offLine(Vec3 pt, Vec3 from, Vec3 line) {
+		double rx = pt.x - from.x, rz = pt.z - from.z;
+		return Math.abs(rx * line.z - rz * line.x);
+	}
+
+	/**
+	 * 會打到自己的箭：16 格內看得到自己、快放箭的骷髏一類(拿弓拉著)，24 格內正朝自己飛的箭、三叉戟和火球。
+	 * 火球也是直線飛，閃箭時不能跑進它的線(遊戲測試：側移閃箭跑進烈焰使者火球的路線，著火)；
+	 * 火球一開始飛得慢、會加速到約 1.9 格/tick，用至少 1.5 算到的時間。
+	 */
+	static List<Shot> shots(Minecraft mc, LocalPlayer p) {
+		List<Shot> out = new ArrayList<>();
+		double spread = SPREAD * Math.max(0, 14 - 4 * mc.level.getDifficulty().getId());
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(DRAW_RANGE), Footwork::drawingBow)) {
+			LivingEntity le = (LivingEntity) e;
+			double d = e.distanceTo(p);
+			int release = Math.max(0, BOW_DRAW - le.getTicksUsingItem());
+			if (d > DRAW_RANGE || release > DRAW_LOOKAHEAD || !p.hasLineOfSight(e)) continue;
+			out.add(new Shot(le, le.getEyePosition(), null, release, release + (int) Math.ceil(d / ARROW_SPEED), BODY + spread * d / 2));
+		}
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(ARROW_RANGE),
+			x -> (x instanceof AbstractArrow || x instanceof AbstractHurtingProjectile) && x.isAlive())) {
+			if (((Projectile) e).getOwner() == p) continue;
+			boolean fireball = e instanceof AbstractHurtingProjectile;
+			Vec3 v = new Vec3(e.getDeltaMovement().x, 0, e.getDeltaMovement().z);
+			double speed = v.length();
+			if (speed < (fireball ? 0.05 : 0.3)) continue;
+			double along = ((p.getX() - e.getX()) * v.x + (p.getZ() - e.getZ()) * v.z) / speed;
+			if (along <= 0) continue;
+			int t = (int) Math.ceil(along / (fireball ? Math.max(speed, FIREBALL_SPEED) : speed));
+			if (t <= ARROW_LOOKAHEAD) out.add(new Shot(null, e.position(), v.scale(1 / speed), 0, t, BODY + (fireball ? e.getBbWidth() / 2 : 0)));
+		}
+		return out;
+	}
+
+	private static boolean drawingBow(Entity e) {
+		return e instanceof LivingEntity le && e instanceof Enemy && le.isAlive() && le.isUsingItem() && le.getUseItem().getItem() instanceof BowItem;
+	}
+
+	/** 這隻近戰怪最快幾 tick 打得到站在 q 的自己：走到打得到的距離要多久，牠還在冷卻就取冷卻。 */
+	static int arriveTicks(Foe f, Vec3 q, LocalPlayer p) {
+		LivingEntity e = f.e();
+		double gap;
+		if (e instanceof Creeper) {
+			// 苦力怕離 3 格內開始膨脹(SwellGoal)：用直線距離
+			gap = Math.hypot(e.getX() - q.x, e.getZ() - q.z) - 3.0;
+		} else {
+			double reach = e.getBbWidth() / 2 + 0.828 + p.getBbWidth() / 2;
+			gap = Math.max(Math.abs(e.getX() - q.x), Math.abs(e.getZ() - q.z)) - reach;
+		}
+		int walk = gap <= 0 ? 0 : (int) Math.ceil(gap / f.speed());
+		return Math.max(walk, Math.max(0, f.readyIn()));
+	}
+
+	/** 所有方向都在多大的角度內(度)：360 減掉相鄰方向間最大的空隙。 */
+	static double arc(List<Vec3> dirs) {
+		List<Double> angles = new ArrayList<>();
+		for (Vec3 d : dirs) angles.add(Math.toDegrees(Math.atan2(d.z, d.x)));
+		angles.sort(Double::compare);
+		double gap = 360 - (angles.getLast() - angles.getFirst());
+		for (int i = 1; i < angles.size(); i++) gap = Math.max(gap, angles.get(i) - angles.get(i - 1));
+		return 360 - gap;
+	}
+
+	private static boolean sees(Minecraft mc, LivingEntity shooter, Vec3 q, LocalPlayer p) {
+		Vec3 eyes = q.add(0, p.getEyeHeight(), 0);
+		return mc.level.clip(new ClipContext(shooter.getEyePosition(), eyes, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter))
+			.getType() == HitResult.Type.MISS;
+	}
+
+	/** 走得過去、站得住：腳和頭那格空著、沒有液體或火，腳下(或往下一格)有地板。 */
+	static boolean walkable(Level level, LocalPlayer p, Vec3 q) {
+		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
+		if (!level.isLoaded(feet) || !open(level, feet) || !open(level, feet.above())) return false;
+		return solid(level, feet.below()) || open(level, feet.below()) && solid(level, feet.below(2));
+	}
+
+	private static boolean open(Level level, BlockPos b) {
+		var s = level.getBlockState(b);
+		return s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty() && !(s.getBlock() instanceof BaseFireBlock);
+	}
+
+	private static boolean solid(Level level, BlockPos b) {
+		var s = level.getBlockState(b);
+		return !s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty();
+	}
+
+	/** 這格或旁邊 4 格(腳和腳下)有岩漿或火。 */
+	private static boolean burnsNear(Level level, BlockPos feet) {
+		for (BlockPos b : new BlockPos[]{feet, feet.north(), feet.south(), feet.east(), feet.west()}) {
+			if (burns(level, b) || burns(level, b.below())) return true;
+		}
+		return false;
+	}
+
+	private static boolean burns(Level level, BlockPos b) {
+		var s = level.getBlockState(b);
+		return s.getBlock() instanceof BaseFireBlock || s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
+	}
+
+	/** 被擊退到這格會出事：有岩漿或火，或往下 4 格都沒有地板。 */
+	private static boolean dangerousLanding(Level level, BlockPos b) {
+		if (burns(level, b)) return true;
+		for (int dy = 1; dy <= 4; dy++) {
+			BlockPos c = b.below(dy);
+			if (burns(level, c)) return true;
+			if (!level.getFluidState(c).isEmpty()) return false;
+			if (!level.getBlockState(c).getCollisionShape(level, c).isEmpty()) return false;
+		}
+		return true;
+	}
+}

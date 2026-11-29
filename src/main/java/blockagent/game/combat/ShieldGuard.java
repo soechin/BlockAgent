@@ -15,6 +15,7 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
+import net.minecraft.world.item.BowItem;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -47,6 +48,12 @@ public final class ShieldGuard {
 	private String source = "";
 	/** 有烈焰使者正在連射或快射了：這段時間不能放盾去砍。 */
 	private boolean burst;
+	/**
+	 * 這次要擋的都是骷髏一類拉弓或已經射出的箭(瞄準當下位置、不抓提前量，跑得開)。這 tick 沒看到新的攻擊、
+	 * 只是還在 holdUntil 裡時沿用上一次的判斷。
+	 */
+	private boolean dodgeable = true;
+	private boolean onlyArrows;
 	/** 這 tick 要擋的攻擊來自哪些生物、從哪個方向來(給掩體和夾擊判斷)。 */
 	private final List<Entity> sources = new ArrayList<>();
 	private final List<Vec3> directions = new ArrayList<>();
@@ -57,6 +64,7 @@ public final class ShieldGuard {
 		LocalPlayer p = mc.player;
 		arrowEta = Integer.MAX_VALUE;
 		burst = false;
+		onlyArrows = true;
 		sources.clear();
 		directions.clear();
 		lastEye = p.getEyePosition();
@@ -70,6 +78,7 @@ public final class ShieldGuard {
 			double d = e.distanceTo(p);
 			if (d > DRAW_RANGE || le.getTicksUsingItem() < DRAW_TICKS || !p.hasLineOfSight(e)) continue;
 			holdUntil = Math.max(holdUntil, now + CombatPolicy.shieldHoldTicks(d));
+			if (!(le.getUseItem().getItem() instanceof BowItem)) onlyArrows = false;
 			note(e, e.position().subtract(p.position()));
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
 			arrowEta = Math.min(arrowEta, Math.max(0, 20 - le.getTicksUsingItem()));
@@ -85,6 +94,7 @@ public final class ShieldGuard {
 			int eta = eta(e, me);
 			if (eta < 0) continue;
 			holdUntil = Math.max(holdUntil, now + eta + 3);
+			if (!(e instanceof AbstractArrow)) onlyArrows = false;
 			Entity owner = ((Projectile) e).getOwner();
 			note(owner instanceof LivingEntity ? owner : null, e.getDeltaMovement().scale(-1));
 			if (eta < arrowEta) {
@@ -101,6 +111,7 @@ public final class ShieldGuard {
 				if (!agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
 				holdUntil = Math.max(holdUntil, now + 2);
 				burst = true;
+				onlyArrows = false;
 				note(b, b.position().subtract(p.position()));
 				int next = agent.blazeWatch.nextShotIn(b, now);
 				if (next >= 0) arrowEta = Math.min(arrowEta, next);
@@ -112,6 +123,8 @@ public final class ShieldGuard {
 				}
 			}
 		}
+		if (!directions.isEmpty()) dodgeable = onlyArrows;
+		else if (now >= holdUntil) dodgeable = true;
 		return now < holdUntil;
 	}
 
@@ -119,6 +132,16 @@ public final class ShieldGuard {
 		if (from != null && !sources.contains(from)) sources.add(from);
 		Vec3 flat = new Vec3(direction.x, 0, direction.z);
 		if (flat.lengthSqr() > 1e-4) directions.add(flat.normalize());
+	}
+
+	/** 要擋的都是拉弓或已經射出的箭：可以改成側移閃開({@link Footwork})。 */
+	public boolean dodgeable() {
+		return dodgeable;
+	}
+
+	/** 這 tick 有看到要擋的攻擊(不是只靠 holdUntil 撐著)。 */
+	public boolean threatNow() {
+		return !directions.isEmpty();
 	}
 
 	/** 這 tick 要擋的攻擊來自哪些生物。 */

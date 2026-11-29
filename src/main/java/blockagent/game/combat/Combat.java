@@ -77,14 +77,16 @@ public final class Combat {
 	private static final double BLAZE_UNDER = 2.0;
 	/** 近戰怪還要這麼多 tick 以上才能出手才放盾砍：砍一下、再舉盾要 5 tick 生效，再留伺服器延遲(7 tick 實測還會被打到)。 */
 	private static final int SWING_SAFE = 9;
-	/** 跳劈從起跳到落下砍到約 7–10 tick，再加舉盾 5 tick 生效(太保守的話殭屍剛揮完的空檔湊不出跳劈)。 */
-	private static final int SWING_SAFE_JUMP = 12;
 	/** 在近戰怪攻擊距離內等這麼久都沒看到牠揮手，就當成不會揮手(用身體撞的)。 */
 	private static final int SWING_GIVE_UP = 25;
-	/** 遠程攻擊還要這麼多 tick 才到，就先轉身對付側面貼上來的近戰怪。 */
-	private static final int FLANK_LEAD = 10;
-	/** 轉向側面的怪之後，這麼久內不再轉。 */
-	private static final int FLANK_COOLDOWN = 20;
+	/** 換成最先到的近戰怪之後，這麼久內不再換。 */
+	private static final int FRONT_COOLDOWN = 20;
+	/** 舉盾 5 tick 才生效，再擋一下：舉起後至少這麼久才因為站位放下。 */
+	private static final int SHIELD_MIN_HOLD = 12;
+	/** 跳劈從起跳到落下砍到約 7–10 tick：最快的近戰怪要這麼久以後才打得到自己才跳。 */
+	private static final int CRIT_SAFE = 10;
+	/** 近戰站位的範圍：目標在這個距離內、看得到時用 {@link Footwork} 一步一步走，更遠才交給 Baritone 走過去。 */
+	private static final double FOOTWORK_RANGE = 6;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -121,6 +123,14 @@ public final class Combat {
 	private float crossbowAimYaw;
 	private float crossbowAimPitch;
 	private final ShieldGuard guard = new ShieldGuard();
+	private final Footwork footwork = new Footwork();
+	/** 這 tick 的站位判斷(S9.1b)。 */
+	private Footwork.Plan plan = Footwork.Plan.NONE;
+	/** 這 tick 站位按了前進鍵：下一 tick 先放開(跟苦力怕的衝刺、水裡的前進分開)。 */
+	private boolean footUp;
+	/** 這 tick 在 strike() 裡舉盾等目標出手(先擋再砍)：站位不要再放下盾。 */
+	private boolean blockingSwing;
+	private long shieldRaisedAt = Long.MIN_VALUE / 2;
 	/** 這個 tick 有遠程攻擊需要戒備(擋箭空檔可平砍但不跳劈)。 */
 	private boolean guardActive;
 	/** 正在掩體後埋伏等遠程怪繞過來(容許較長的失去視線時間)。 */
@@ -142,7 +152,7 @@ public final class Combat {
 	private boolean stepKeys;
 	/** 在目標攻擊距離內、還沒看到牠揮手已經等了幾 tick。 */
 	private int swingWaitTicks;
-	private long lastFlankTick = Long.MIN_VALUE / 2;
+	private long lastFrontTick = Long.MIN_VALUE / 2;
 	/** 在開放水域近戰或追擊水面目標時，由戰鬥邏輯按住空白鍵／前進鍵(與 sprintWindup 獨立清理)。 */
 	private boolean waterJumpHeld;
 	private boolean waterForwardHeld;
@@ -253,6 +263,13 @@ public final class Combat {
 		return target;
 	}
 
+	/** 目前的目標是會在自己下一刀前後打到自己的近戰怪(站位算的)：這時不換去打遠處的怪，免得轉身被牠從背後打(S9.1b)。 */
+	public boolean holdingFront() {
+		LocalPlayer p = Minecraft.getInstance().player;
+		return p != null && plan.front() != null && plan.front() == target
+			&& plan.safeNow() < cooldownTicks(p) + 2 * Footwork.MARGIN;
+	}
+
 	/** 換目標(或第一次指定)。 */
 	public void engage(LivingEntity e) {
 		if (e == target) return;
@@ -279,6 +296,7 @@ public final class Combat {
 		jumpedForCrit = false;
 		sprintWindup = false;
 		ambushing = false;
+		footwork.clear();
 		agent.danger.setIgnoredEntity(outmatched ? -1 : e.getId());
 	}
 
@@ -394,6 +412,7 @@ public final class Combat {
 		agent.danger.setIgnoredEntity(outmatched ? -1 : target.getId());
 		shooting = false;
 		drawStopReason = null;
+		blockingSwing = false;
 		releaseStepKeys(mc);
 		Creeper swelling = nearestSwellingCreeper(mc, 5);
 		if (swelling != null) {
@@ -424,58 +443,51 @@ public final class Combat {
 			if (hunting) return Outcome.SUBMERGED_TARGET;
 			startEscape("leave_deep_water");
 		}
+		// 被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵
+		// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近(S9.1b)
+		boolean closeIn = los && !Threats.flying(target)
+			&& (k == Threats.Kind.MELEE || k == Threats.Kind.NEUTRAL || k == Threats.Kind.RANGED && !outmatched);
+		plan = p.isInWater() || p.isInLava() ? Footwork.Plan.NONE : footwork.plan(mc, foes(mc), target, cooldownTicks(p), (int) Math.ceil(p.getCurrentItemAttackStrengthDelay()), closeIn);
 		// 盾牌守備優先(R1)：身旁有苦力怕在膨脹、要避開的、脫身時近戰怪貼身(或停步會露背給其他射手)時照樣跑；
 		// 攻擊冷卻滿了而且箭還沒到時可以先平砍(但不跳劈)
 		boolean panic = k == Threats.Kind.AVOID || (outmatched && nearestMelee(mc) <= 4);
 		guardActive = !panic && guard.update(mc, agent.tick())
 			&& (!outmatched || ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt()));
-		// 近戰怪從盾(或視線)對不到的方向貼上來(混戰：身上著火的殭屍從背後打中會讓人著火)
-		// 剛轉過去 20 tick 內不再轉；沒舉盾而目標本身已貼在面前時就專心打牠(兩隻一起貼上來時不來回換，以免原地打轉)
-		boolean busyUpClose = !guardActive && targetKind(mc, false) != Threats.Kind.RANGED && inMobReach(target, mc.player, 1.0);
-		LivingEntity flank = outmatched || busyUpClose || agent.tick() - lastFlankTick < FLANK_COOLDOWN ? null
-			: meleeFlank(mc, guardActive ? guard.faceAt() : null);
-		if (flank != null) {
-			int impact = guardActive ? guard.impactIn() : Integer.MAX_VALUE;
-			if (impact >= FLANK_LEAD) {
-				// 遠程那一下還有時間：先轉過去對付貼身的
-				if (flank != target) {
-					retargetFlank(flank);
-					return Outcome.CONTINUE;
-				}
-				guardActive = false;
-			} else {
-				List<Entity> both = new ArrayList<>(guard.sources());
-				both.add(flank);
-				// 盾擋得住左右各 90 度：兩邊夾角在 160 度內就面向中間，一起擋
-				List<Vec3> dirs = new ArrayList<>();
-				for (Entity e : both) {
-					Vec3 toward = e.position().subtract(mc.player.position()).multiply(1, 0, 1);
-					if (toward.lengthSqr() > 1e-4) dirs.add(toward.normalize());
-				}
-				Vec3 mid = ShieldGuard.bisector(dirs);
-				if (mid != null) {
-					halt();
-					Moves.lookAt(mc.player, mc.player.getEyePosition().add(mid.scale(4)));
-					raiseShield(mc);
-					tactic("shield_both_sides");
-					return Outcome.CONTINUE;
-				}
-				BlockPos spot = coverInTime(mc, both, impact);
-				if (spot != null) {
-					lowerShield(mc);
-					cancelDraw(mc, "crossfire");
-					tactic("cover_from_crossfire");
-					goTo(new GoalBlock(spot), spot);
-					return Outcome.CONTINUE;
-				}
-				// 來不及躲：盾對著烈焰使者(火球一定讓人著火)，沒有烈焰使者就對著貼身的
-				boolean blaze = guard.sources().stream().anyMatch(e -> e instanceof net.minecraft.world.entity.monster.Blaze);
+		// 箭是瞄準放箭當下的位置(S9.1b 閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
+		// 能先砍一刀就照常砍
+		if (guardActive && !outmatched && guard.dodgeable() && (plan.shotClear() || !guard.threatNow()) && !plan.cornered()
+			&& !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
+			if (drawingBow(p) && p.getTicksUsingItem() >= 15 && los && d > 3.5 && worthShooting(mc)) releaseArrow(mc, "bow_before_dodge");
+			else if (hasBowDraw(p)) cancelDraw(mc, "dodge");
+			dodge(mc);
+			return Outcome.CONTINUE;
+		}
+		// 近戰怪會比遠程那一下先打到自己(S9.1b 站位)：攻擊都在盾的前方 180 度內就面向中間一起擋，否則先照站位處理近戰怪
+		LivingEntity front = plan.front();
+		if (guardActive && front != null && plan.safeNow() <= guard.impactIn() + Footwork.MARGIN) {
+			List<Vec3> dirs = new ArrayList<>();
+			List<Entity> both = new ArrayList<>(guard.sources());
+			both.add(front);
+			for (Entity e : both) {
+				Vec3 toward = e.position().subtract(p.position()).multiply(1, 0, 1);
+				if (toward.lengthSqr() > 1e-4) dirs.add(toward.normalize());
+			}
+			Vec3 mid = ShieldGuard.bisector(dirs);
+			if (mid != null && !canStrikeNow(mc, los)) {
 				halt();
-				Moves.lookAt(mc.player, blaze ? guard.faceAt() : flank.getBoundingBox().getCenter());
+				releaseStepKeys(mc);
+				Moves.lookAt(p, p.getEyePosition().add(mid.scale(4)));
 				raiseShield(mc);
-				tactic(blaze ? "shield_vs_blaze_flanked" : "shield_vs_flank");
+				tactic("shield_both_sides");
 				return Outcome.CONTINUE;
 			}
+			guardActive = false;
+		}
+		// 最先打得到自己的近戰怪先處理(多隻時拉開距離差，一次只接一隻)
+		if (!outmatched && front != null && front != target && plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN
+			&& agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
+			retargetFront(front);
+			return Outcome.CONTINUE;
 		}
 		// 要擋的攻擊從相差太大的方向同時來，盾只擋得住一邊：來得及就躲到能擋住牠們的位置，來不及就照常舉盾
 		if (guardActive && !outmatched && guard.spread()) {
@@ -689,6 +701,8 @@ public final class Combat {
 		mc.options.keyDown.setDown(false);
 		mc.options.keyLeft.setDown(false);
 		mc.options.keyRight.setDown(false);
+		if (footUp) mc.options.keyUp.setDown(false);
+		footUp = false;
 		stepKeys = false;
 	}
 
@@ -802,33 +816,118 @@ public final class Combat {
 			tactic("melee");
 			return;
 		}
-		if (blocked != null) return;
-		if (CombatPolicy.shouldWaitInReach(inReach(mc), los) && !hazardBehind(mc)) {
-			// 等攻擊冷卻：先拉開距離；快被打到才舉盾(隔著牆看不到時不能停在這裡，要往下進 approach 繞過去，P3-H4)；
-			// 正在為跳劈起跳時不舉盾，落下時要砍
-			if (spaceOut(mc, d)) return;
-			if (d < 4 && !jumpedForCrit) raiseShield(mc);
+		if (blocked != null || blockingSwing) return;
+		if (spaceOut(mc, d)) return;
+		// 遠一點或看不到：交給 Baritone 走過去(隔著牆要繞，P3-H4)
+		if (plan == Footwork.Plan.NONE || d > FOOTWORK_RANGE || !los) {
+			if (jumpedForCrit && !mc.player.onGround()) return;
+			if (d >= 4) lowerShield(mc);
+			tactic("melee");
+			approach(mc);
 			return;
 		}
-		// 會揮手的近戰怪正朝自己走來：不迎上去，停下舉盾等牠打在盾上，再趁冷卻砍(先擋再砍)
-		if (letItCome(mc, d, los)) return;
-		if (d >= 4) lowerShield(mc);
-		tactic("melee");
-		approach(mc);
+		footwork(mc);
 	}
 
-	private boolean letItCome(Minecraft mc, double d, boolean los) {
+	/**
+	 * 照 {@link Footwork} 的判斷走一步(S9.1b)：面向目標，直接按方向鍵(倒退、側移)，不交給 Baritone(走路會轉視角)。
+	 * 每一步都退不到安全的地方(被逼到牆角、比自己快的怪)才舉盾。跳劈在空中時不動。
+	 */
+	private void footwork(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (!los || d > 6 || !hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob)
-			|| Threats.flying(target) || hazardBehind(mc)) return false;
-		Vec3 toMe = p.position().subtract(target.position()).multiply(1, 0, 1);
-		Vec3 moved = target.position().subtract(target.xo, target.yo, target.zo).multiply(1, 0, 1);
-		if (toMe.lengthSqr() < 1e-4 || moved.dot(toMe.normalize()) < 0.02) return false;
-		halt();
+		if (jumpedForCrit && !p.onGround()) return;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		raiseShield(mc);
-		tactic("let_it_come");
-		return true;
+		if (!p.onGround()) return;
+		if (plan.cornered() && hasShield(mc)) {
+			halt();
+			if (plan.front() != null) Moves.lookAt(p, plan.front().getBoundingBox().getCenter());
+			raiseShield(mc);
+			tactic("cornered_shield");
+			if (plan.step() != null) press(mc, plan.step());
+			return;
+		}
+		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)
+		List<LivingEntity> seeing = archersSeeingMe(mc);
+		if (!seeing.isEmpty() && plan.safeNow() > 2 * Footwork.MARGIN) {
+			BlockPos spot = coverInTime(mc, seeing, plan.safeNow() - Footwork.MARGIN);
+			if (spot != null) {
+				relaxShield(mc);
+				tactic("fight_from_cover");
+				goTo(new GoalBlock(spot), spot);
+				return;
+			}
+		}
+		// 一步一步走不近(目標站在高一格、中間有坑)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去
+		if (plan.step() == null && !inReach(mc) && noCloserTicks > 20 && plan.safeNow() >= 2 * Footwork.MARGIN) {
+			relaxShield(mc);
+			tactic("melee");
+			approach(mc);
+			return;
+		}
+		halt();
+		relaxShield(mc);
+		if (plan.step() != null) press(mc, plan.step());
+		tactic(plan.why());
+	}
+
+	/**
+	 * 閃箭：面向站位挑的方向衝刺(側移比倒退快，衝刺 0.28 格/tick)，放下盾；站位說原地就閃得開就停著。
+	 * 方向鍵下一 tick 開頭放開。
+	 */
+	private void dodge(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		halt();
+		lowerShield(mc);
+		jumpedForCrit = false;
+		sprintWindup = false;
+		tactic("dodge_arrow");
+		Vec3 dir = plan.step();
+		if (dir == null) {
+			Moves.lookAt(p, target.getBoundingBox().getCenter());
+			return;
+		}
+		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));
+		mc.options.keyUp.setDown(true);
+		footUp = true;
+		stepKeys = true;
+		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
+	}
+
+	/** 按方向鍵往 dir(水平)走：依目前的視角拆成前後、左右。下一 tick 開頭放開。 */
+	private void press(Minecraft mc, Vec3 dir) {
+		LocalPlayer p = mc.player;
+		double yaw = Math.toRadians(p.getYRot());
+		double forward = dir.x * -Math.sin(yaw) + dir.z * Math.cos(yaw);
+		double left = dir.x * Math.cos(yaw) + dir.z * Math.sin(yaw);
+		mc.options.keyUp.setDown(forward > 0.38);
+		mc.options.keyDown.setDown(forward < -0.38);
+		mc.options.keyLeft.setDown(left > 0.38);
+		mc.options.keyRight.setDown(left < -0.38);
+		if (forward > 0.38 && p.isSprinting()) p.setSprinting(false);
+		footUp = forward > 0.38;
+		stepKeys = true;
+	}
+
+	/** 自己還要幾 tick 才能全力出手(冷卻到 0.9)。 */
+	private static int cooldownTicks(LocalPlayer p) {
+		float s = p.getAttackStrengthScale(0);
+		if (s >= 0.9f) return 0;
+		return (int) Math.ceil((0.9f - s) * p.getCurrentItemAttackStrengthDelay());
+	}
+
+	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
+	private List<Footwork.Foe> foes(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		List<Footwork.Foe> out = new ArrayList<>();
+		for (Entity e : threats(mc, TRIGGER_RANGE)) {
+			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker)) continue;
+			Threats.Kind k = Threats.kind(e, false, p, attacker);
+			boolean melee = k != Threats.Kind.RANGED && k != Threats.Kind.AVOID;
+			if (k == Threats.Kind.AVOID || melee && Threats.flying(e)) continue;
+			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.meleeWatch.readyIn(le, agent.tick()) : -1));
+		}
+		return out;
 	}
 
 	/**
@@ -847,57 +946,25 @@ public final class Combat {
 	}
 
 	/**
-	 * 快打到自己的近戰怪：舉盾時(faceAt 是盾對著的位置)只算在盾 80 度以外的；沒舉盾時(faceAt 為 null)
-	 * 目標以外貼上來的都算。混戰時舉盾對著射手、或衝去打遠處的目標時用。苦力怕另外處理。
-	 */
-	private LivingEntity meleeFlank(Minecraft mc, Vec3 faceAt) {
-		LocalPlayer p = mc.player;
-		// 舉盾時只算盾擋不到的方向；沒舉盾時哪個方向貼上來都打得到自己
-		Vec3 face = faceAt == null ? null : faceAt.subtract(p.position()).multiply(1, 0, 1);
-		if (face != null) face = face.lengthSqr() < 1e-4 ? null : face.normalize();
-		if (faceAt != null && face == null) return null;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
-		LivingEntity best = null;
-		double bestD = Double.MAX_VALUE;
-		for (Entity e : threats(mc, 5)) {
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			if (!(e instanceof LivingEntity le) || k == Threats.Kind.RANGED || k == Threats.Kind.AVOID || k == Threats.Kind.EXPLODER) continue;
-			if (k == Threats.Kind.NEUTRAL && !(e == attacker || Threats.angry(e))) continue;
-			double d = e.distanceTo(p);
-			// 牠打得到的範圍再留 1 格反應時間
-			if (!inMobReach(e, p, 1.0)) continue;
-			if (face == null && e == target) continue;
-			Vec3 dir = e.position().subtract(p.position()).multiply(1, 0, 1);
-			if (face != null && dir.lengthSqr() > 1e-4 && dir.normalize().dot(face) >= 0.17) continue;
-			if (d < bestD) {
-				bestD = d;
-				best = le;
-			}
-		}
-		return best;
-	}
-
-	/**
 	 * 目標(近戰怪)還要幾 tick 能再出手；不適用回傳 -1。只在有盾、牠打得到自己、而且會揮手出招時算：
 	 * 拿斧頭的(擋一下盾就停用)、暈眩中的劫毀獸、會飛的、遠程的不算。還沒看過牠揮手就當成隨時會出手(0)，
 	 * 但在牠攻擊距離內等了 {@link #SWING_GIVE_UP} tick 都沒揮過手(史萊姆這類用身體撞的)就不再等。
 	 */
-	private int swingWindow(Minecraft mc, double margin) {
+	private int swingWindow(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob)
 			|| Threats.flying(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
 		Threats.Kind k = targetKind(mc, false);
 		if (k != Threats.Kind.MELEE && k != Threats.Kind.NEUTRAL) return -1;
-		if (!inMobReach(target, p, margin)) {
-			if (margin <= 0.5) swingWaitTicks = 0;
+		if (!inMobReach(target, p, 0.5)) {
+			swingWaitTicks = 0;
 			return -1;
 		}
 		int ready = agent.meleeWatch.readyIn(target, agent.tick());
 		if (ready >= 0) {
-			if (margin <= 0.5) swingWaitTicks = 0;
+			swingWaitTicks = 0;
 			return ready;
 		}
-		if (margin > 0.5) return swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
 		return ++swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
 	}
 
@@ -949,11 +1016,11 @@ public final class Combat {
 			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
 	}
 
-	private void retargetFlank(LivingEntity flank) {
-		lastFlankTick = agent.tick();
-		engage(flank);
-		agent.log.log(source, logPrefix + "_retarget", id(flank) + " flank dist=" + fmt(flank.distanceTo(Minecraft.getInstance().player)));
-		tactic("face_flank_melee");
+	private void retargetFront(LivingEntity front) {
+		lastFrontTick = agent.tick();
+		engage(front);
+		agent.log.log(source, logPrefix + "_retarget", id(front) + " front_runner dist=" + fmt(front.distanceTo(Minecraft.getInstance().player)));
+		tactic("front_runner");
 	}
 
 	/**
@@ -1016,11 +1083,6 @@ public final class Combat {
 			}
 		}
 		return out;
-	}
-
-	/** 背後(被擊退的方向)1 格是落差 4 格以上、岩漿或水：不要停在這裡挨打，往前挪(S9.1b 站位檢查)。 */
-	private boolean hazardBehind(Minecraft mc) {
-		return hazardAt(mc, mc.player.position().subtract(target.position()).multiply(1, 0, 1));
 	}
 
 	/** 往 direction 方向 1 格是落差 4 格以上、岩漿、水或火(被擊退進去會燒起來)。 */
@@ -1387,12 +1449,11 @@ public final class Combat {
 		float cd = p.getAttackStrengthScale(0);
 		boolean crit = false;
 		// 先擋再砍：牠快能出手時舉盾等這一下打在盾上，剛揮完才放盾砍
-		int swingIn = swingWindow(mc, 0.5);
-		// 跳劈約 10 tick 才落下：起跳前要看牠這段時間會不會走進攻擊距離(殭屍 10 tick 約走 1 格，多算 1.2 格)
-		int swingJump = swingWindow(mc, 1.2);
+		int swingIn = swingWindow(mc);
 		if (swingIn >= 0 && swingIn < SWING_SAFE && !(jumpedForCrit && !p.onGround())) {
 			jumpedForCrit = false;
 			raiseShield(mc);
+			blockingSwing = true;
 			tactic("block_then_hit");
 			return false;
 		}
@@ -1402,7 +1463,8 @@ public final class Combat {
 		} else {
 			jumpedForCrit = false;
 			// 苦力怕要的是擊退，不跳；擋箭空檔直接平砍，不放盾起跳
-			if (!(target instanceof Creeper) && (swingJump < 0 || swingJump >= SWING_SAFE_JUMP)
+			// 跳劈約 10 tick 才落下：起跳前最快的近戰怪要在這之後才打得到自己(站位算的，S9.1b)
+			if (!(target instanceof Creeper) && plan.safeNow() >= CRIT_SAFE
 				&& CombatPolicy.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
 				headroom(mc), weapon.interval(), cd, guardActive)) {
 				lowerShield(mc);
@@ -1625,6 +1687,7 @@ public final class Combat {
 	}
 
 	private void raiseShield(Minecraft mc) {
+		if (!mc.player.isUsingItem()) shieldRaisedAt = agent.tick();
 		if (hasBowDraw(mc.player)) {
 			shooting = false;
 			if (ShieldGuard.hasShield(mc.player)) {
@@ -1636,6 +1699,16 @@ public final class Combat {
 
 	private void lowerShield(Minecraft mc) {
 		ShieldGuard.lower(mc);
+	}
+
+	/**
+	 * 站位時不需要盾就放下，但剛舉起的盾至少舉 {@link #SHIELD_MIN_HOLD} tick：盾舉起 5 tick 才生效，
+	 * 每 tick 判斷換來換去時半途放下等於沒舉(遊戲測試：舉盾 2 tick 就被殭屍打中)。
+	 */
+	private void relaxShield(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && agent.tick() - shieldRaisedAt < SHIELD_MIN_HOLD) return;
+		lowerShield(mc);
 	}
 
 	private boolean inReach(Minecraft mc) {
