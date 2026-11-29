@@ -34,6 +34,12 @@ public final class TaskRunner {
 		return current != null;
 	}
 
+	/** 是否有正在執行(未被反射暫停)的任務。 */
+	public boolean hasRunningTask() {
+		Task t = current;
+		return t != null && !t.suspended;
+	}
+
 	/** 是否有正在執行(未被反射暫停)且會控制移動的任務。 */
 	public boolean hasRunningMovingTask() {
 		Task t = current;

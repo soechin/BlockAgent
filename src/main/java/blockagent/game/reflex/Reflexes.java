@@ -370,7 +370,8 @@ public final class Reflexes {
 			case LAVA_AVOID -> {
 				if (p.isInLava()) return "in_lava";
 				if (agent.tick() < lavaQuietUntil) return null;
-				if (!lavaNear(mc, 1).isEmpty()) return "lava_adjacent";
+				// 任務在跑時由 Baritone 尋路避開岩漿，只有真的掉進去才觸發；沒任務、或任務被反射(例如自衛)暫停時才看相鄰岩漿
+				if (!agent.tasks.hasRunningTask() && !lavaNear(mc, 1).isEmpty()) return "lava_adjacent";
 			}
 			case FALL -> {
 				if (waterWorks(mc) && !p.onGround() && p.fallDistance > 4 && p.getDeltaMovement().y < -0.5 && Inv.count(p, Items.WATER_BUCKET) > 0) {

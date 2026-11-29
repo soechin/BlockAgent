@@ -208,5 +208,23 @@ public class NetherGameTest implements FabricClientGameTest {
 			}
 		}
 		System.out.println("[ok] 避岩漿反射在窄廊與受困時迅速結束，不會原地發呆 30 秒");
+
+		// 情境 3：走過兩側地板是岩漿的步道，任務在跑時相鄰岩漿不觸發、goto 走完(2026-11-29)
+		for (int dx = -4; dx <= 1; dx++) {
+			k.setBlock(base.offset(dx, -1, 1), Blocks.LAVA.defaultBlockState());
+			k.setBlock(base.offset(dx, -1, -1), Blocks.LAVA.defaultBlockState());
+		}
+		k.cmd("tp @p " + TestKit.pos(base.offset(-6, 0, 0)));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		BlockPos to = base.offset(3, 0, 0);
+		String walk = finish(k, k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 15)), 25);
+		check(walk.contains("task_done:") && !walk.contains("lava_avoid"), "任務在跑時走過岩漿旁不應觸發避岩漿：" + walk);
+		for (int dx = -4; dx <= 1; dx++) {
+			k.setBlock(base.offset(dx, -1, 1), Blocks.STONE.defaultBlockState());
+			k.setBlock(base.offset(dx, -1, -1), Blocks.STONE.defaultBlockState());
+		}
+		k.cmd("tp @p " + TestKit.pos(c));
+		System.out.println("[ok] 任務在跑時走過岩漿旁不觸發避岩漿");
 	}
 }
