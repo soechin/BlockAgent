@@ -21,6 +21,7 @@ import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.breeze.Breeze;
+import net.minecraft.world.entity.monster.creaking.Creaking;
 import net.minecraft.world.entity.monster.illager.Evoker;
 import net.minecraft.world.entity.monster.illager.SpellcasterIllager;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
@@ -49,7 +50,7 @@ public final class Threats {
 		MELEE("melee"),
 		/** 不惹牠就不會攻擊：牠沒生氣、也沒打過自己就不動手。 */
 		NEUTRAL("neutral"),
-		/** 打不過或不該打：往遠處跑。 */
+		/** 打不過、打不死或不該打：往遠處跑。 */
 		AVOID("avoid");
 
 		public final String label;
@@ -92,6 +93,8 @@ public final class Threats {
 		if (e instanceof Creeper) return Kind.EXPLODER;
 		// 鐵傀儡不是敵對生物，但被惹毛時打不過，跟凋零、伏守者一樣避開(M14)
 		if (e instanceof Warden || e instanceof WitherBoss || e instanceof EnderDragon || e instanceof IronGolem) return Kind.AVOID;
+		// 綁著嘎枝之心的嘎枝打不死(原版只有破壞心臟才會死)；沒綁心臟的(生怪蛋、指令)1 血，照近戰打
+		if (heartBound(e)) return Kind.AVOID;
 		if (e instanceof Ghast) return haveBow ? Kind.RANGED : Kind.AVOID;
 		if (e instanceof Piglin piglin && (e == attacker || angry(e)
 			|| player != null && !piglin.isBaby() && !hasPiglinSafeArmor(player))) {
@@ -103,6 +106,11 @@ public final class Threats {
 		}
 		if (ranged(e)) return Kind.RANGED;
 		return Kind.MELEE;
+	}
+
+	/** 綁著嘎枝之心的嘎枝(心臟位置有同步到客戶端)。 */
+	public static boolean heartBound(Entity e) {
+		return e instanceof Creaking c && c.isHeartBound();
 	}
 
 	private static boolean hasPiglinSafeArmor(Player player) {
@@ -182,6 +190,7 @@ public final class Threats {
 	/** 給 AI 看的狀態，例如「正在膨脹」；沒有特別的狀態回傳空字串。 */
 	public static String state(Entity e) {
 		if (e instanceof Creeper c && c.getSwellDir() > 0) return "swelling";
+		if (heartBound(e)) return "heart_bound";
 		if (e instanceof Enderman en && en.isCreepy()) return "angry";
 		if (e instanceof LivingEntity le && le.isUsingItem() && ranged(e)) return "drawing_bow";
 		if (kind(e) == Kind.NEUTRAL && angry(e)) return "angry";

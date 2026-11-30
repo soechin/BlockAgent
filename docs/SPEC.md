@@ -765,7 +765,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
   | 遠程 | 拿弓或弩的生物(skeleton、stray、bogged、pillager、敵對弩手 piglin…)、拿三叉戟的 drowned、witch、blaze、breeze、shulker、guardian、evoker；有弓時的 ghast | 16 格內看得到自己，而且在拉弓、盯上自己(`isAggressive`)或打過自己；射程更遠的怪在牠的射程內(見 `self_defense`)；ghast 蓄力(`isCharging`)、blaze 身上冒火(蓄力)、breeze 吸氣或射風彈也算盯上自己(2026-11-29) | ghast 飄在半空追不到，不走近：站著用弓射，飛近再砍(同會飛的近戰怪)；要走近浮在半空(比自己高 1.5 格以上)的 blaze 時，走到牠正下方 2 格內舉盾等牠降下來再砍，不往空中的座標走(2026-11-28)；有弓、有安全彈道、勝算夠且無近戰怪貼近，超過 8 格時對射；只有弓可用或 3 秒走不近時，超過 5 格即可對射；走近近戰的勝算夠時：有盾牌就往前衝、牠快放箭時往斜前方閃開(`dodge_arrow`)，閃不開才舉盾擋(`shield_advance`)，沒盾牌就直接衝(`charge`)，3 秒走不近就躲到掩體後埋伏(`ambush_from_cover`，牠繞過來走進攻擊距離就砍；附近沒掩體就重新往前推)；勝算不夠(例如空手)就脫身(見下方)。「走不近」在砍中或擋箭時重算 |
   | 近戰 | 其他敵對生物(zombie 類、cave_spider、vindicator、slime、wither_skeleton、piglin_brute、敵對近戰 piglin…)；會飛的 phantom、vex | 打過自己；6 格內盯上自己而且看得到；或 3.5 格內朝自己走來 | 走近，冷卻滿才打，等冷卻時舉盾；會飛的不追，等牠飛近再打，有弓就射。自衛時勝算不夠就脫身(`disengage_outmatched`，見下方)；`hunt` 照打 |
   | 中立 | enderman、zombified_piglin、對自己無敵意且穿金甲時的普通 piglin、spider | 只在打過自己或生氣了(終界使者 `isCreepy`、`isAggressive`、在拉弩)而且 6 格內 | 跟近戰一樣 |
-  | 避開 | warden、wither、ender_dragon；沒有弓時的 ghast | 16 格內；沒弓的 ghast 是 64 格內看得到自己而且在蓄力或打過自己 | 不打，往 24 格外跑。沒弓的 ghast 射程 64 格，跑沒用：停下面向牠舉盾(`shield_vs_ghast`)，火球飛進攻擊距離時打回去(見下方「每 tick 先看全部威脅」)；超出射程或 3 秒看不到牠就收手(2026-11-29) |
+  | 避開 | warden、wither、ender_dragon；沒有弓時的 ghast；綁著嘎枝之心的 creaking(原版只有破壞心臟才會死，打牠沒用；觀察的 `states` 標 `heart_bound`，要清掉牠由 AI 自己找 `creaking_heart` 挖掉。沒綁心臟的只有 1 血，照近戰打，2026-11-30) | 16 格內；沒弓的 ghast 是 64 格內看得到自己而且在蓄力或打過自己 | 不打，往 24 格外跑。沒弓的 ghast 射程 64 格，跑沒用：停下面向牠舉盾(`shield_vs_ghast`)，火球飛進攻擊距離時打回去(見下方「每 tick 先看全部威脅」)；超出射程或 3 秒看不到牠就收手(2026-11-29) |
 
   - **每 tick 先看全部威脅**(2026-11-29，混戰也適用)：自衛和狩獵每 tick 依序處理，前面的成立就不做後面的。機制都照 26.3 原版：
     1. 膨脹中的苦力怕(見上表)。

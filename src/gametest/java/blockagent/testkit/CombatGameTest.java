@@ -18,11 +18,13 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.creaking.Creaking;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.entity.projectile.EvokerFangs;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.CreakingHeartBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Files;
@@ -107,6 +109,7 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("shulker")) shulkerNoLevitation(k, c);
 			if (TestKit.runCase("axe")) vindicatorKeepsShield(k, c);
 			if (TestKit.runCase("ravager")) hitStunnedRavager(k, c);
+			if (TestKit.runCase("creaking")) avoidHeartBoundCreaking(k, c);
 			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
 			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
 			if (TestKit.runCase("evoker_pursuit")) evokerPursuit(k, c);
@@ -1005,6 +1008,50 @@ public class CombatGameTest implements FabricClientGameTest {
 		check(dead && alive(k), "40 秒內應打死劫毀獸：" + log);
 		check(hp >= 14, "打劫毀獸掉血應該 ≤ 6(剩 " + hp + ")：" + summaries(log));
 		System.out.println("[ok] 劫毀獸 hp=" + hp + " stunned=" + log.contains("hit_stunned") + " | " + summaries(log));
+	}
+
+	/** 綁著嘎枝之心的嘎枝打不死(原版只有破壞心臟才死)：自衛只跑開、不砍；沒綁心臟的只有 1 血，hunt 照砍(2026-11-30)。 */
+	private void avoidHeartBoundCreaking(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		BlockPos heart = c.offset(12, 1, 0);
+		k.cmd("setblock " + TestKit.pos(heart.below()) + " minecraft:pale_oak_log[axis=y]");
+		k.cmd("setblock " + TestKit.pos(heart) + " minecraft:creaking_heart[axis=y,creaking_heart_state=awake]");
+		k.cmd("setblock " + TestKit.pos(heart.above()) + " minecraft:pale_oak_log[axis=y]");
+		k.cmd("summon minecraft:creaking " + TestKit.pos(c.offset(6, 0, 0)));
+		// 跟心臟自己生出來的一樣綁起來(原版 CreakingHeartBlockEntity.spawnProtector)
+		k.onServer(s -> s.overworld().getEntities(EntityTypes.CREAKING, Entity::isAlive).forEach(cr -> {
+			cr.setTransient(heart);
+			if (s.overworld().getBlockEntity(heart) instanceof CreakingHeartBlockEntity be) be.setCreakingInfo(cr);
+		}));
+		boolean bound = waitFor(k, 40, () -> k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(Creaking.class,
+			mc.player.getBoundingBox().inflate(32)).stream().anyMatch(Creaking::isHeartBound)));
+		boolean fled = waitLog(k, mark, "creaking：flee_creaking", 20 * 10);
+		float[] lowest = {20};
+		waitFor(k, 20 * 15, () -> {
+			lowest[0] = Math.min(lowest[0], k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+			return false;
+		});
+		String log = since(k, mark);
+		List<String> fought = log.lines().filter(l -> l.contains("creaking：") && !l.contains("flee_creaking")).toList();
+		boolean survived = count(k, EntityTypes.CREAKING) == 1;
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:creaking]");
+		for (BlockPos b : new BlockPos[]{heart.above(), heart, heart.below()}) k.cmd("setblock " + TestKit.pos(b) + " minecraft:air");
+		check(bound, "客戶端應看得到嘎枝綁著心臟");
+		check(fled && fought.isEmpty(), "綁著心臟的嘎枝應該只跑開、不打：" + fought + " | " + summaries(log));
+		check(survived && alive(k) && lowest[0] >= 14, "跑開時不應該被嘎枝追上(最低血量 " + lowest[0] + ")：" + summaries(log));
+		System.out.println("[ok] 綁心臟的嘎枝：跑開，最低血量 " + lowest[0] + " | " + summaries(log));
+
+		mark = gearUp(k, c, true);
+		k.cmd("summon minecraft:creaking " + TestKit.pos(c.offset(5, 0, 0)) + " {PersistenceRequired:1b}");
+		var r = k.ai.call(k.ctx, "hunt", args("target", "creaking", "wait_sec", 0));
+		check(r.ok(), "hunt 應能開始：" + r.text());
+		boolean dead = waitFor(k, 20 * 15, () -> count(k, EntityTypes.CREAKING) == 0);
+		log = since(k, mark);
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:creaking]");
+		check(dead && alive(k), "沒綁心臟的嘎枝只有 1 血，hunt 應該打死：" + summaries(log));
+		System.out.println("[ok] 沒綁心臟的嘎枝：hunt 打死 | " + summaries(log));
 	}
 
 	/** 深海守衛瞄準自己時，躲到牆後切斷雷射。 */
