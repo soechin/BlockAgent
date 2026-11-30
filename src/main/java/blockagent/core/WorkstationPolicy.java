@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 工作站任務(附魔台、鐵砧、砂輪與熔爐燃料)的純邏輯判斷(docs/SPEC.md S4.2e–S4.2h)，
+ * 工作站任務(附魔台、鐵砧、砂輪、熔爐燃料與釀造台)的純邏輯判斷(docs/SPEC.md S4.2e–S4.2h、S4.2l)，
  * 不依賴 Minecraft 客戶端類別，便於單元測試。
  */
 public final class WorkstationPolicy {
@@ -80,5 +80,51 @@ public final class WorkstationPolicy {
 	 */
 	public static boolean canUseInputAsFallbackFuel(boolean inputIsFuel, int haveInput, int smeltCount, int fuelNeeded) {
 		return inputIsFuel && fuelNeeded > 0 && haveInput - smeltCount >= fuelNeeded;
+	}
+
+	/** 候選釀造台(S4.2l)：{@code hasBottles} 取自方塊狀態的三個瓶子格。 */
+	public record StandCandidate<T>(T target, boolean hasBottles, boolean owned, double distSq) {
+	}
+
+	/** {@code brew} 自動找台：只挑瓶子格全空的台，自有優先，同層取最近；全都放著瓶子時回 null。 */
+	public static <T> T selectBrewingStand(List<StandCandidate<T>> candidates) {
+		StandCandidate<T> best = null;
+		for (StandCandidate<T> c : candidates) {
+			if (c.hasBottles()) continue;
+			if (best == null || (c.owned() && !best.owned())
+				|| (c.owned() == best.owned() && c.distSq() < best.distSq())) {
+				best = c;
+			}
+		}
+		return best == null ? null : best.target();
+	}
+
+	/** 釀造等待中的判斷結果。 */
+	public enum BrewState {WAITING, DONE, NOT_STARTED, INTERRUPTED}
+
+	/** 放完瓶子和藥材後最多等多少 tick 讓釀造台開始釀(伺服器下一 tick 就會開始，留同步餘裕)。 */
+	public static final int BREW_START_TICKS = 40;
+
+	/**
+	 * 判斷釀造進度(S4.2l)。
+	 *
+	 * @param brewTicks      釀造台剩餘的釀造 tick(0 表示沒在釀)
+	 * @param seenBrewing    放好之後是否看過 {@code brewTicks > 0}
+	 * @param bottlesPresent 放進去的瓶子格都還有東西
+	 * @param bottlesChanged 放進去的瓶子都已變成別的藥水
+	 * @param waited         放好之後等了幾 tick
+	 */
+	public static BrewState brewState(int brewTicks, boolean seenBrewing, boolean bottlesPresent, boolean bottlesChanged, int waited) {
+		if (!bottlesPresent) return BrewState.INTERRUPTED;
+		if (bottlesChanged) return BrewState.DONE;
+		if (brewTicks > 0) return BrewState.WAITING;
+		if (seenBrewing) return BrewState.INTERRUPTED;
+		return waited > BREW_START_TICKS ? BrewState.NOT_STARTED : BrewState.WAITING;
+	}
+
+	/** 釀造進度百分比；沒在釀時為 0。 */
+	public static int brewProgressPercent(int brewTicks, int totalTicks) {
+		if (brewTicks <= 0 || totalTicks <= 0) return 0;
+		return Math.max(0, Math.min(100, Math.round((totalTicks - brewTicks) * 100f / totalTicks)));
 	}
 }

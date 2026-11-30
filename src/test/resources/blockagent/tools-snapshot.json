@@ -2064,5 +2064,67 @@
       "idempotentHint": false,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "brew",
+    "description": "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one from inventory). action\u003dbrew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew (water bottle + nether_wart \u003d awkward; awkward + magma_cream \u003d fire_resistance) plus the ingredient, waits about 20s and takes the potions. action\u003dlist shows bottles, ingredient, fuel and progress; action\u003dtake collects the bottles.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "brew (default), list or take",
+          "enum": [
+            "brew",
+            "list",
+            "take"
+          ],
+          "default": "brew"
+        },
+        "ingredient": {
+          "type": "string",
+          "description": "Ingredient item id, e.g. nether_wart, magma_cream, golden_carrot; required for brew"
+        },
+        "match": {
+          "type": "string",
+          "description": "Optional filter for the bottles, e.g. water, awkward"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Bottles to brew; default all brewable up to 3",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "x": {
+          "type": "integer",
+          "description": "Optional stand x"
+        },
+        "y": {
+          "type": "integer",
+          "description": "Optional stand y"
+        },
+        "z": {
+          "type": "integer",
+          "description": "Optional stand z"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
   }
 ]

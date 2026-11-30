@@ -172,4 +172,23 @@ class RecipesTest {
 			java.util.List.of(otherFurnace, ownSmoker), ironKinds));
 		assertNull(Recipes.selectPreferredFurnace(java.util.List.of(ownSmoker), ironKinds));
 	}
+
+	@Test
+	void loadsBrewingRecipesForFireResistanceAndNightVision() {
+		assertTrue(recipes.brewingRecipeCount() > 250, "應該載入原版釀造配方：" + recipes.brewingRecipeCount());
+		assertTrue(recipes.isBrewingReagent("nether_wart"));
+		assertTrue(recipes.isBrewingReagent("minecraft:magma_cream"));
+		assertFalse(recipes.isBrewingReagent("diamond"));
+		var awkward = recipes.brewingFor("potion", "water", "nether_wart");
+		assertNotNull(awkward);
+		assertEquals("potion[awkward]", awkward.outputLabel());
+		assertEquals("potion[water]", awkward.inputLabel());
+		assertEquals("potion[fire_resistance]", recipes.brewingFor("minecraft:potion", "awkward", "magma_cream").outputLabel());
+		assertEquals("potion[night_vision]", recipes.brewingFor("potion", "awkward", "golden_carrot").outputLabel());
+		assertEquals("splash_potion[fire_resistance]", recipes.brewingFor("potion", "fire_resistance", "gunpowder").outputLabel());
+		// 水瓶直接加熔岩球只會變成平凡藥水，地獄疙瘩不能釀已經是 awkward 的瓶子
+		assertEquals("potion[mundane]", recipes.brewingFor("potion", "water", "magma_cream").outputLabel());
+		assertNull(recipes.brewingFor("potion", "awkward", "nether_wart"));
+		assertNull(recipes.brewingFor("glass_bottle", null, "nether_wart"));
+	}
 }

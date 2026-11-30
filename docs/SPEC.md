@@ -315,6 +315,7 @@ flowchart TD
 | `enchant(action, item, match?, option?, x?,y?,z?)` | 使用附魔台(S4.2f)：`preview` 放入物品讀取 3 格附魔提示、最低等級與青金石需求後收包關閉；`apply` 放青金石並點選 `option=1\|2\|3` 執行附魔。省略座標時找 32 格內最近附魔台(優先自有) | 附近有附魔台；背包(含副手)有目標物品；`apply` 時有足夠青金石(非創造)與主背包空格 | M2.2, M2.8, M2.9, M5.3 |
 | `anvil(action, item, match?, second_item?, second_match?, rename?, x?,y?,z?)` | 使用鐵砧(S4.2g)：`preview` 檢視合併/修補/改名結果與經驗花費(`cost`、`too_expensive`)後收包關閉；`apply` 執行並取出產物(含命名牌改名)。省略座標時找 32 格內最近鐵砧(優先自有，允許使用他人鐵砧) | 附近有鐵砧；`second_item` 與 `rename` 至少提供一項；背包(含副手)有足夠輸入物與空格 | M2.2, M2.8, M2.9, M5.3 |
 | `grindstone(item, match?, second_item?, second_match?, x?,y?,z?)` | 使用砂輪(S4.2h)：拆除非詛咒附魔換取經驗，或將兩件同種裝備合修並清除非詛咒附魔。省略座標時找 32 格內最近砂輪(優先自有) | 附近有砂輪；背包(含副手)有目標物品(合修時兩件)與空格 | M2.2, M2.8, M2.9, M5.3 |
+| `brew(action="brew", ingredient?, match?, count?, x?,y?,z?)` | 使用釀造台(S4.2l)：`action="brew"`(預設)需要時補烈焰粉、放入最多 3 瓶這個藥材能釀的瓶子(`match` 篩選基底藥水)與 1 個藥材，等釀好(約 20 秒)取出藥水；省略座標時用 32 格內瓶子格全空的釀造台(優先自有)，沒有就從背包放一座。`action="list"` 回報瓶子格、藥材格、燃料與釀造進度；`action="take"` 取出瓶子格 | `brew`：藥材是否能釀、背包(含副手)有能釀的瓶子與藥材、附近有空的釀造台或背包有釀造台；`list`/`take`：目標是釀造台 | M2.2, M2.8, M2.9, M5.3 |
 
 **記憶**(S4.8)：`memory_read()`、`memory_write(key, value)`、`memory_delete(key)`。
 
@@ -413,6 +414,14 @@ flowchart TD
   - **enter**：`x,y,z` 是傳送門的任一格(往下找到那一欄最底下站得進去的格子)，省略時找 16 格內最近的亮著的傳送門。有傳送門冷卻回 `INVALID_ARGUMENT`(附 `portal_cooldown`)；找不到回 `NOT_FOUND`。
     - 只有這個任務期間 Baritone 准許穿過傳送門方塊(S1.4 `blocksToAvoid`)。走進門格後放開所有按鍵站著；被推出門外就再走回去；站了 15 秒還沒換維度回 `TIMEOUT`。
     - 換到另一個維度時結束：`from=<原維度> dim=<新維度> arrived=<抵達點> left=<出發點> linked_xz=<抵達點在原維度的對應 x,z>`(地獄乘 8、主世界除以 8)，附提示把兩邊的門連同維度記進記憶、先走出門再做下一件事。
+- **S4.2l 釀造台(`brew`)**(2026-11-30，生存進程釀造階段)：[M2.2, M2.8, M2.9, M5.3]
+  - 繼承 `ContainerTask`，接受 `BrewingStandMenu`(已用 `javap` 確認建構順序：槽位 `0`–`2`=瓶子、`3`=藥材、`4`=燃料；`getBrewingTicks()`=剩餘釀造 tick、`getFuel()`=剩餘燃料次數)。26.3 的釀造改成資料配方(`minecraft:brewing`，jar 內建 280 條：`input` 瓶子+藥水、`reagent` 藥材、`output` 產物)，`Recipes` 一併解析，事前檢查與預告產物都照配方算；燃料是帶 `BREWING_FUEL` 組件的物品(原版只有烈焰粉，一份 20 次)。客戶端會同步 `BREWING_INPUTS`、`BREWING_REAGENTS` 屬性集，格子的 `mayPlace` 在客戶端可用。
+  - **`action="brew"`(預設)**：`ingredient` 必填，不是任何配方的藥材回 `INVALID_ARGUMENT`。能釀的瓶子是背包(含副手)裡照配方能被這個藥材釀成別的東西、且符合 `match`(S4.2d，例如 `water`、`awkward`)的瓶子；一瓶都沒有回 `MISSING_MATERIALS`，提示這個藥材能釀哪些基底(要水瓶時加上「用 `use_item` 拿玻璃瓶對水源裝水」)。`count`(1–3)省略時用全部能釀的瓶子、最多 3 瓶；不夠回 `MISSING_MATERIALS`。缺藥材回 `MISSING_MATERIALS`。
+    - 找台：給 `x,y,z` 時驗證為釀造台；省略時掃 32 格內的釀造台，只挑方塊狀態三個瓶子格都空的(`WorkstationPolicy.selectBrewingStand`：自有優先，同層取最近)；都放著瓶子時，背包有釀造台就放一座(同 `smelt` 放熔爐)，沒有就回 `NO_STATION`(附 `busy=`，提示先 `take`)；附近一座都沒有且背包沒有回 `NO_STATION`(提示用烈焰棒+3 圓石合成)。
+    - 開啟後依序：(1) 瓶子格有東西、正在釀或藥材格放著別的藥材時，關閉並回 `NO_STATION`(附當下狀態)，不動別人的東西；(2) 剩餘燃料為 0 且燃料格空時放 1 個烈焰粉，背包沒有回 `MISSING_MATERIALS`；(3) 放入 `count` 瓶；(4) 藥材格空時放 1 個藥材(已經是同一種藥材就不再放)；(5) 等待，由純邏輯 `WorkstationPolicy.brewState` 判斷：放進去的瓶子都變了就算完成，瓶子被拿走或釀到一半停了回 `INTERRUPTED`(提示 `take`)，40 tick 內沒開始釀就收回瓶子與藥材回 `INVALID_ARGUMENT`。完成後把瓶子格移回背包，回報 `stand=`、`brewed=`(每瓶產物)、`fuel=`(剩餘次數)，自己放的台另附 `placed_stand=`，背包滿取不完時附 `note=`。開工回覆附 `bottles=` 與 `expect=`(照配方預告的產物)。
+    - 釀造期間介面一直開著；被反射打斷時照 `ContainerTask` 重新走回、開啟、同步後繼續等(回來時瓶子已經變了也算完成)。
+  - **`action="list"` 與 `action="take"`**：給 `x,y,z` 時驗證為釀造台，省略時用 32 格內最近的(自有優先)。`list` 回報 `bottles=`(三格)、`ingredient=`、`fuel_item=`、`fuel=`、`brewing=`，釀造中另附 `progress=` 與 `left_sec=`；`take` 把瓶子格移回背包，回報 `took=` 與取完後的狀態，背包滿時附 `note=`。
+  - 釀造是多步配方鏈：例如抗火要先「水瓶+地獄疙瘩=粗製藥水」，再「粗製藥水+熔岩球=抗火」，每一步各呼叫一次 `brew`；不自動展開配方鏈(S4.1)。
 - **S4.2a** 工具整併(使用者決定，2026-11-23，`docs/REVIEW.md` A7)：`preview_build` 併入 `build_wall`/`build_house`/`build_blueprint` 的 `dry_run`(唯讀、暫停時也能用，阻擋明細用 `offset` 分頁)；`chest_put`、`chest_take` 併成 `chest(action=list|put|take)`。`memory_*` 和 `list_reflexes`/`set_reflex` 保持獨立：依 `action` 改變必填參數的工具容易讓模型填錯，這兩組又不是重複的 schema。區域工具的兩個端點一律叫 `from`/`to`(`"x,y,z"`)；舊藍圖記下的 `corner1`/`corner2` 照樣讀得懂。
 - **S4.2** 工具清單裡**沒有**：自動跟隨、自動幫忙、連線伺服器、切換世界、離開世界、執行指令、Baritone 指令轉送。`follow` 只在 AI 自己呼叫時才跟，不會因為看到朋友就自己開始。[M2.5, M2.6]
 - 尋路避開怪物：Baritone `avoidance=true`，8 格內有敵對生物的路線成本較高(Baritone 內建排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛)。
@@ -632,9 +641,10 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 
 ### 7.5 容器與熔爐
 
-- **S7.5** 所有容器與工作站都可以正常使用，不分是誰的：箱子、木桶、界伏盒、漏斗、熔爐類、工作台、附魔台、鐵砧(含受損鐵砧，優先自有亦允許使用他人鐵砧，使用者決定 2026-11-27)、砂輪，包括朋友的和世界自然生成的(使用者決定，2026-11-22：伺服器裡只有朋友)。[M5.3]
+- **S7.5** 所有容器與工作站都可以正常使用，不分是誰的：箱子、木桶、界伏盒、漏斗、熔爐類、工作台、附魔台、鐵砧(含受損鐵砧，優先自有亦允許使用他人鐵砧，使用者決定 2026-11-27)、砂輪、釀造台，包括朋友的和世界自然生成的(使用者決定，2026-11-22：伺服器裡只有朋友)。[M5.3]
   - `handleContainerInput` 只擋創造模式的複製(`ContainerInput.CLONE`，錯誤碼 `INVALID_ARGUMENT`)，其他操作照原版。
   - `smelt` 優先用空的熔爐；原料格或產物格被別的東西佔住時，改找別的熔爐。不再區分東西是誰的。
+  - `brew` 只用瓶子格空著的釀造台；台上留著瓶子時不拿來釀，要先 `brew(action=take)` 取走(S4.2l)。
 
 ### 7.6 掉落物
 
@@ -1076,6 +1086,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 | M1.2、M2.1、M2.2(底層體檢與日常擴充，S3.2a、S4.2b–S4.2e) | T16(單元測試 + 遊戲測試)：(a) 單元測試：`ItemMatcher` 解析/比對/耐久排序、`Recipes` 載入 `blasting`/`smoking` 與爐種優先順序、`inventory_full` 觸發去重、`ToolsSnapshotTest` 同步更新 `tools-snapshot.json`；(b) `eat` 喝抗火藥水(`match=fire_resistance`)與牛奶桶(清除中毒效果)，確認 `effects=` 回報與不影響食物自動選擇；(c) `equip(item="none", slot=head/offhand)` 純卸裝、`chest` 用 `id[屬性]` 精準取放附魔書/藥水/高耐久工具、副手持有材料時的 `smelt`/`drop`/`chest(put)`/`place_block`；(d) `inspect_area` 與 `get_surroundings` 讀出雙面告示牌文字與非空物品展示框，`use_block` 讀書台並確認自動關閉介面，`use_item` 讀背包成書分頁且不開書本 GUI；(e) `smelt` 優先用高爐燒鐵礦、煙燻爐烤肉，以及 `action=list`/`take` 查看與取出既有成品；(f) `place_block` 設 `half=top` 放上半磚/倒置樓梯，設 `sneak=true` 貼著箱子放漏斗與火把，並驗證放完後放開 `keyShift` 且無法蹲下覆蓋或疊合他人半磚(S7.3b) |
 | M2.1、M2.2、M2.8、M2.9、M5.2、M5.3(中盤挖礦與附魔修裝，S4.2f–S4.2j) | T17 `SecondWaveGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`TunnelPlanner` 階梯/水平切片座標、安全前瞻(岩漿/水流/深坑/受保護方塊/`stop_on`)、`torch_every=0` 限 12 格規則、附魔預覽格式化、鐵砧輸入預檢、`smelt` 同料剩餘自動選燃料與 `ToolsSnapshotTest` 同步更新 `tools-snapshot.json`；(b) `enchant`：無書架與 15 書架附魔台 `preview` 驗證 `max_level=30` 且收包不掉物，`apply` 消耗等級與青金石成功附魔，等級或青金石不足回 `MISSING_MATERIALS`；(c) `anvil`：`preview` 與 `apply` 合併附魔書到鑽石鎬、用鐵錠修補裝備、幫 `name_tag` 改名、經驗不足回 `MISSING_MATERIALS` 與 `Too Expensive` 回 `INVALID_ARGUMENT`，並驗證允許使用他人鐵砧(優先自有)；(d) `grindstone`：單件拆附魔回經驗與兩件同種裝備合修；(e) `tool_match`：`break_block` 與 `mine` 指定 `silk_touch` 挖玻璃/礦石保留原塊、`fortune` 挖鑽石礦且開路普通石頭不誤用時運鎬，缺少指定附魔工具回 `MISSING_TOOL`；(f) `dig_tunnel`：`stairs_down` 下挖 1×3 階梯、`stairs_up` 上挖 1×3 階梯與 `flat` 1×2 水平礦道自動插火把並回報沿途 `ores=`；遇岩漿、深坑、他人方塊(`RULE_PROTECTED_BLOCK`)與 `stop_on=diamond_ore` 在動鎬前安全停下；`torch_every=8` 缺火把擋下並提示燒木炭，`torch_every=0` 超過 12 格拒跑、12 格內完成並回報 `unlit=` |
 | M2.1、M2.2、M2.8、M2.9、M5.2、M7.1(生存進程地獄階段，S4.2k、S4.3、S7.3a、S9.1) | T18 `NetherGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`PortalPlanner` 框架/角落/門裡格子與 8:1 對應座標、`BlockClassifier` 依維度判斷地獄疙瘩、`ToolsSnapshotTest` 同步更新；遊戲測試 `nether_portal build` 只有 9 個黑曜石回 `MISSING_MATERIALS`，補齊後蓋框、墊圓石角、點火，門裡是傳送門方塊；(b) `goto` 直線穿過傳送門時繞過去不換維度；`goto` 進行中被傳回主世界，任務以 `INTERRUPTED`(`another dimension`)結束；(c) `nether_portal enter` 走進門到地獄，結果有 `dim=the_nether`、`from=overworld`、`linked_xz=`；(d) 地獄生成的出口門框 `break_block` 回 `RULE_PROTECTED_BLOCK`；(e) 地獄暗處站 5 秒不發 `low_light`，`mine nether_wart` 採到地獄疙瘩，主世界的地獄疙瘩 `break_block` 回 `RULE_PROTECTED_BLOCK`；(f) `CombatGameTest`(`-PtestCase=blaze_melee`)：沒弓拿劍 `hunt` 浮空的烈焰使者，走到牠底下等牠靠近再砍，被火球點燃也不觸發 `on_fire` |
+| M2.2、M2.8、M2.9、M5.3(生存進程釀造階段，S4.2l) | T19 `BrewingGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`Recipes` 載入釀造配方(水瓶+地獄疙瘩=粗製、粗製+熔岩球=抗火、粗製+金胡蘿蔔=夜視、抗火+火藥=噴濺)、`WorkstationPolicy` 的釀造台挑選(只挑空台、自有優先)、釀造狀態判斷與進度百分比、`ToolsSnapshotTest` 同步更新；(b) 遊戲測試從背包裡的釀造台、玻璃瓶、地獄疙瘩、熔岩球與烈焰粉開始：沒有水瓶時 `brew` 回 `MISSING_MATERIALS` 並提示裝水，藥材不對回 `INVALID_ARGUMENT`；`use_item` 對水源裝 3 瓶水；`brew(ingredient=nether_wart)` 放台、補烈焰粉、釀出 3 瓶粗製藥水；`brew(ingredient=magma_cream, match=awkward)` 用同一座台釀出 3 瓶抗火藥水；`brew(action=list)` 回報空瓶子格、`fuel=18`、`brewing=false`；台上留著瓶子且背包沒有台時 `brew` 回 `NO_STATION`，`brew(action=take)` 取回瓶子 |
 
 ---
 
@@ -1115,14 +1126,14 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 | M1.6 | S3.6、S4.5 | T1、T11 |
 | M1.7 | S3.1、S3.2、S3.2a | 12.3 ObservationTest、T16 |
 | M2.1 | S4.2、S4.2c、S4.2d、S4.2i、S4.2j、S4.2k | T11、T2、T16、T17、T18 |
-| M2.2 | S4.2、S4.2b、S4.2d、S4.2e、S4.2f–S4.2h、S4.2k、S4.8b、S4.8c | T2、T15、T16、T17、T18 |
+| M2.2 | S4.2、S4.2b、S4.2d、S4.2e、S4.2f–S4.2h、S4.2k、S4.2l、S4.8b、S4.8c | T2、T15、T16、T17、T18、T19 |
 | M2.3 | S4.8、S4.8c | 12.3 MemoryTest、T15 |
 | M2.4 | S4.6a–S4.6e、S4.5a、S6.3、S7.2、S9.1a | T1、T4、T12、T14 |
 | M2.5 | S3.5a、S4.2、S4.7、S9.1 | T3 |
 | M2.6 | S4.2、S8.1、S8.7 | T7 |
 | M2.7 | S4.3 | T11、T5、T18 |
-| M2.8 | S4.1、S4.2、S4.2f–S4.2k、S4.4b、S4.5a、S4.8b、S4.8c | T11、T13、T14、T15、T17、T18 |
-| M2.9 | S4.4、S4.2f–S4.2k、S4.4c、S4.8b、S4.8c | T11、T14、T15、T17、T18 |
+| M2.8 | S4.1、S4.2、S4.2f–S4.2l、S4.4b、S4.5a、S4.8b、S4.8c | T11、T13、T14、T15、T17、T18、T19 |
+| M2.9 | S4.4、S4.2f–S4.2l、S4.4c、S4.8b、S4.8c | T11、T14、T15、T17、T18、T19 |
 | M2.10 | S4.3、S4.5 | T11 |
 | M3.1 | S3.3、S5.1、S5.2、S5.4 | T3、T7、T10 |
 | M3.2 | S5.1、S5.3 | 12.3 單元測試 |
@@ -1134,7 +1145,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 | M4.5 | S6.5 | T4 |
 | M5.1 | S7.2、S7.7 | T1 |
 | M5.2 | S7.3、S7.3a、S7.3b、S7.3c、S7.4、S1.5、S4.2j、S4.2k | T1、T17、T18 |
-| M5.3 | S7.3c、S7.5、S7.6、S4.2f–S4.2h | T2、T17 |
+| M5.3 | S7.3c、S7.5、S7.6、S4.2f–S4.2h、S4.2l | T2、T17、T19 |
 | M5.4 | S7.1、S7.2 | T1、T1b |
 | M6.1 | S8.2、S2.2 | T5、T11(d) |
 | M6.2 | S8.3 | 12.3 截圖比對 |

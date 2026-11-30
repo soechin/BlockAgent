@@ -56,4 +56,36 @@ class WorkstationPolicyTest {
 		assertFalse(WorkstationPolicy.canUseInputAsFallbackFuel(false, 20, 4, 1));
 		assertFalse(WorkstationPolicy.canUseInputAsFallbackFuel(true, 10, 4, 0));
 	}
+
+	@Test
+	void brewingStandPrefersEmptyOwnThenNearest() {
+		var ownBusy = new WorkstationPolicy.StandCandidate<>("own_busy", true, true, 1);
+		var otherNear = new WorkstationPolicy.StandCandidate<>("other_near", false, false, 4);
+		var ownFar = new WorkstationPolicy.StandCandidate<>("own_far", false, true, 100);
+		var otherFar = new WorkstationPolicy.StandCandidate<>("other_far", false, false, 50);
+		assertEquals("own_far", WorkstationPolicy.selectBrewingStand(java.util.List.of(ownBusy, otherNear, ownFar)));
+		assertEquals("other_near", WorkstationPolicy.selectBrewingStand(java.util.List.of(otherFar, ownBusy, otherNear)));
+		assertNull(WorkstationPolicy.selectBrewingStand(java.util.List.of(ownBusy)));
+	}
+
+	@Test
+	void brewStateWaitsFinishesAndDetectsStalls() {
+		assertEquals(WorkstationPolicy.BrewState.WAITING, WorkstationPolicy.brewState(0, false, true, false, 5));
+		assertEquals(WorkstationPolicy.BrewState.WAITING, WorkstationPolicy.brewState(300, true, true, false, 100));
+		assertEquals(WorkstationPolicy.BrewState.DONE, WorkstationPolicy.brewState(0, true, true, true, 401));
+		// 反射暫停回來時可能沒看到釀造中，瓶子已經變了也算完成
+		assertEquals(WorkstationPolicy.BrewState.DONE, WorkstationPolicy.brewState(0, false, true, true, 3));
+		assertEquals(WorkstationPolicy.BrewState.NOT_STARTED,
+			WorkstationPolicy.brewState(0, false, true, false, WorkstationPolicy.BREW_START_TICKS + 1));
+		assertEquals(WorkstationPolicy.BrewState.INTERRUPTED, WorkstationPolicy.brewState(0, true, true, false, 200));
+		assertEquals(WorkstationPolicy.BrewState.INTERRUPTED, WorkstationPolicy.brewState(200, true, false, false, 200));
+	}
+
+	@Test
+	void brewProgressPercentCountsDown() {
+		assertEquals(0, WorkstationPolicy.brewProgressPercent(0, 400));
+		assertEquals(25, WorkstationPolicy.brewProgressPercent(300, 400));
+		assertEquals(100, WorkstationPolicy.brewProgressPercent(1, 400));
+		assertEquals(0, WorkstationPolicy.brewProgressPercent(10, 0));
+	}
 }

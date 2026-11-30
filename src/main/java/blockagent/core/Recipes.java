@@ -47,6 +47,21 @@ public final class Recipes {
 		}
 	}
 
+	/**
+	 * 一條釀造配方(S4.2l)：{@code input}+{@code inputPotion}(null 表示不限藥水)的瓶子加上 {@code reagent}，
+	 * 釀成 {@code output}+{@code outputPotion}。藥水 id 都不含 {@code minecraft:}。
+	 */
+	public record BrewRecipe(String input, String inputPotion, String reagent, String output, String outputPotion) {
+		/** 產物的簡短寫法，例如 {@code potion[fire_resistance]}、{@code splash_potion[awkward]}。 */
+		public String outputLabel() {
+			return shortId(output) + (outputPotion == null ? "" : "[" + outputPotion + "]");
+		}
+
+		public String inputLabel() {
+			return shortId(input) + (inputPotion == null ? "" : "[" + inputPotion + "]");
+		}
+	}
+
 	/** 要做的一步合成。 */
 	public record Step(Recipe recipe, int crafts, Map<String, Integer> consumes) {
 	}
@@ -64,6 +79,8 @@ public final class Recipes {
 	private final Map<String, Recipe> blastingByInput = new HashMap<>();
 	private final Map<String, List<Recipe>> smokingByResult = new HashMap<>();
 	private final Map<String, Recipe> smokingByInput = new HashMap<>();
+	/** 釀造配方：藥材 id → 這個藥材能釀的配方。 */
+	private final Map<String, List<BrewRecipe>> brewingByReagent = new LinkedHashMap<>();
 
 	/** tag(不含 #，例如 minecraft:planks)→ 物品 id 清單。 */
 	private final Function<String, Collection<String>> tagResolver;
@@ -116,6 +133,19 @@ public final class Recipes {
 				smokingByResult.computeIfAbsent(r.result(), k -> new ArrayList<>()).add(r);
 				for (String in : r.grid().getFirst().options()) smokingByInput.putIfAbsent(in, r);
 			}
+			case "minecraft:brewing" -> {
+				JsonObject in = o.getAsJsonObject("input");
+				JsonObject out = o.getAsJsonObject("output");
+				String inPotion = null;
+				if (in.has("potion_contents")) inPotion = potionId(in.getAsJsonObject("potion_contents").get("potions"));
+				String outPotion = null;
+				if (out.has("components") && out.getAsJsonObject("components").has("minecraft:potion_contents")) {
+					outPotion = potionId(out.getAsJsonObject("components").getAsJsonObject("minecraft:potion_contents").get("potion"));
+				}
+				String reagent = norm(o.getAsJsonObject("reagent").get("item").getAsString());
+				brewingByReagent.computeIfAbsent(reagent, k -> new ArrayList<>())
+					.add(new BrewRecipe(norm(in.get("item").getAsString()), inPotion, reagent, norm(out.get("id").getAsString()), outPotion));
+			}
 			default -> {
 				// 其他種類(切石機、鍛造台、特殊配方)不支援
 			}
@@ -124,6 +154,12 @@ public final class Recipes {
 
 	private void add(Recipe r) {
 		byResult.computeIfAbsent(r.result(), k -> new ArrayList<>()).add(r);
+	}
+
+	private static String potionId(JsonElement e) {
+		if (e == null || !e.isJsonPrimitive()) return null;
+		String s = e.getAsString();
+		return s.startsWith("minecraft:") ? s.substring(10) : s;
 	}
 
 	private static String resultId(JsonObject o) {
@@ -219,6 +255,29 @@ public final class Recipes {
 			out.addAll(smokingByResult.getOrDefault(k, List.of()));
 		}
 		return out;
+	}
+
+	/** 這個物品能不能放進釀造台的藥材格。 */
+	public boolean isBrewingReagent(String item) {
+		return brewingByReagent.containsKey(norm(item));
+	}
+
+	/** 這個藥材能釀的所有配方(列提示用)。 */
+	public List<BrewRecipe> brewingRecipesFor(String reagent) {
+		return brewingByReagent.getOrDefault(norm(reagent), List.of());
+	}
+
+	/** 瓶子({@code item}+{@code potion}，potion 可為 null)加上 {@code reagent} 會釀成什麼；不能釀時回 null。 */
+	public BrewRecipe brewingFor(String item, String potion, String reagent) {
+		String it = norm(item);
+		for (BrewRecipe r : brewingByReagent.getOrDefault(norm(reagent), List.of())) {
+			if (r.input().equals(it) && (r.inputPotion() == null || r.inputPotion().equals(potion))) return r;
+		}
+		return null;
+	}
+
+	public int brewingRecipeCount() {
+		return brewingByReagent.values().stream().mapToInt(List::size).sum();
 	}
 
 	/** 這個原料支援哪些爐種(S4.2e：高爐/煙燻爐優先列出)。 */

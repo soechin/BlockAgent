@@ -24,6 +24,7 @@ import blockagent.game.tasks.FarmTask;
 import blockagent.game.tasks.FishTask;
 import blockagent.game.tasks.FollowTask;
 import blockagent.game.tasks.GotoTask;
+import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
 import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.LecternReadTask;
@@ -1364,6 +1365,32 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				return act(a, "grindstone", args, mc -> grindstone(a, mc, item, matcher, secondItem, secondMatcher, target, replace));
 			});
+		taskTool(t, a, "brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
+				+ "from inventory). action=brew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew "
+				+ "(water bottle + nether_wart = awkward; awkward + magma_cream = fire_resistance) plus the ingredient, waits about "
+				+ "20s and takes the potions. action=list shows bottles, ingredient, fuel and progress; action=take collects the bottles.",
+			Hints.ACTION, Schema.object()
+				.enumString("action", "brew (default), list or take", false, "brew", "list", "take").def("brew")
+				.string("ingredient", "Ingredient item id, e.g. nether_wart, magma_cream, golden_carrot; required for brew", false)
+				.string("match", "Optional filter for the bottles, e.g. water, awkward", false)
+				.integer("count", "Bottles to brew; default all brewable up to 3", false).range(1, 3)
+				.integer("x", "Optional stand x", false).integer("y", "Optional stand y", false).integer("z", "Optional stand z", false),
+			args -> {
+				Args g = new Args(args);
+				String action = g.str("action", "brew");
+				BlockPos target = optionalPos(g);
+				boolean replace = g.bool("replace", false);
+				if (action.equals("list") || action.equals("take")) {
+					BrewTask.Mode mode = action.equals("list") ? BrewTask.Mode.LIST : BrewTask.Mode.TAKE;
+					return act(a, "brew", args, mc -> brewInspectOrTake(a, mc, mode, target, replace));
+				}
+				if (!action.equals("brew")) throw new Args.BadArgument("action must be brew, list or take");
+				if (!g.has("ingredient")) throw new Args.BadArgument("action=brew requires ingredient");
+				Item reagent = parseItem(g.str("ingredient"));
+				ItemMatcher matcher = parseMatch(g);
+				int count = g.has("count") ? g.integer("count", 3, 1, 3) : 0;
+				return act(a, "brew", args, mc -> brew(a, mc, reagent, matcher, count, target, replace));
+			});
 	}
 
 	// ---- 實作細節 ----
@@ -2151,6 +2178,102 @@ public final class Tools {
 		}
 		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
 		return a.tasks.start(new GrindstoneTask(a, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
+	}
+
+	private static ToolResult brewInspectOrTake(Agent a, Minecraft mc, BrewTask.Mode mode, BlockPos target, boolean replace) {
+		BlockPos station = target;
+		if (station != null) {
+			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			BlockState st = mc.level.getBlockState(station);
+			if (!st.is(Blocks.BREWING_STAND)) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
+					"not a brewing_stand", "find_blocks type=brewing_stand");
+			}
+		} else {
+			station = findWorkstation(a, mc, List.of(Blocks.BREWING_STAND), 32);
+			if (station == null) {
+				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32), "no brewing_stand within 32 blocks");
+			}
+		}
+		return a.tasks.start(new BrewTask(a, mode, station), replace,
+			Kv.of().put("stand", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station))).toString());
+	}
+
+	private static ToolResult brew(Agent a, Minecraft mc, Item reagent, ItemMatcher matcher, int count, BlockPos target, boolean replace) {
+		String rid = BuiltInRegistries.ITEM.getKey(reagent).toString();
+		if (!a.recipes.isBrewingReagent(rid)) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("ingredient", Inv.id(reagent)), "not a brewing ingredient",
+				"e.g. nether_wart, magma_cream, golden_carrot, sugar, redstone, glowstone_dust, gunpowder");
+		}
+		java.util.function.Predicate<ItemStack> brewable = s -> !s.isEmpty() && (matcher.isAny() || matcher.matches(Inv.infoOf(s)))
+			&& a.recipes.brewingFor(BuiltInRegistries.ITEM.getKey(s.getItem()).toString(), Inv.infoOf(s).potion(), rid) != null;
+		int haveBottles = Inv.countWithOffhand(mc.player, brewable);
+		if (haveBottles < 1) {
+			java.util.Set<String> bases = new java.util.LinkedHashSet<>();
+			for (Recipes.BrewRecipe r : a.recipes.brewingRecipesFor(rid)) bases.add(r.inputLabel());
+			Kv kv = Kv.of().put("ingredient", Inv.id(reagent)).put("have", 0);
+			if (!matcher.isAny()) kv.put("match", matcher.raw());
+			String hint = Inv.id(reagent) + " brews " + String.join(", ", bases)
+				+ (bases.contains("potion[water]") ? "; fill a glass_bottle at water with use_item" : "");
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, kv, "no bottle in inventory that this ingredient can brew", hint);
+		}
+		int want = count > 0 ? count : Math.min(3, haveBottles);
+		if (haveBottles < want) {
+			Kv kv = Kv.of().put("item", "brewable_bottles").put("have", haveBottles).put("need", want);
+			if (!matcher.isAny()) kv.put("match", matcher.raw());
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, kv, "not enough bottles this ingredient can brew");
+		}
+		int haveReagent = Inv.countWithOffhand(mc.player, reagent);
+		if (haveReagent < 1) return missingItem(reagent, 0, 1);
+
+		BlockPos station = target;
+		if (station != null) {
+			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			BlockState st = mc.level.getBlockState(station);
+			if (!st.is(Blocks.BREWING_STAND)) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
+					"not a brewing_stand", "find_blocks type=brewing_stand");
+			}
+		} else {
+			List<BlockPos> found = Moves.scan(mc, List.of(Blocks.BREWING_STAND), 32, 24, null);
+			BlockPos me = mc.player.blockPosition();
+			List<WorkstationPolicy.StandCandidate<BlockPos>> cands = new ArrayList<>(found.size());
+			for (BlockPos p : found) {
+				cands.add(new WorkstationPolicy.StandCandidate<>(p, BrewTask.hasBottles(mc.level.getBlockState(p)), a.guard.isOwned(p), p.distSqr(me)));
+			}
+			station = WorkstationPolicy.selectBrewingStand(cands);
+			if (station == null && Inv.count(mc.player, Items.BREWING_STAND) < 1) {
+				if (found.isEmpty()) {
+					return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
+						"no brewing_stand within 32 blocks or in inventory", "craft brewing_stand (blaze_rod + 3 cobblestone)");
+				}
+				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("busy", found.stream().map(Fmt::pos).collect(java.util.stream.Collectors.joining(","))),
+					"nearby brewing stands hold bottles and none in inventory", "brew action=take x,y,z to collect them");
+			}
+		}
+
+		java.util.function.Predicate<ItemStack> keep = s -> brewable.test(s) || s.is(reagent) || s.is(Items.BLAZE_POWDER);
+		java.util.function.Predicate<ItemStack> pullOffhandKeep = null;
+		boolean needsOffhand = Inv.count(mc.player, brewable) < want || Inv.count(mc.player, reagent) < 1
+			|| (Inv.count(mc.player, Items.BLAZE_POWDER) < 1 && mc.player.getOffhandItem().is(Items.BLAZE_POWDER));
+		if (needsOffhand) {
+			if (Inv.findOffhandPullSlot(mc.player, keep) < 0) {
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
+					"a needed item is in the offhand and the main inventory is full", "drop or store one item, then brew again");
+			}
+			pullOffhandKeep = keep;
+		}
+		java.util.Set<String> expect = new java.util.LinkedHashSet<>();
+		for (int i = 0; i <= Inv.MAIN_SIZE; i++) {
+			ItemStack s = i < Inv.MAIN_SIZE ? mc.player.getInventory().getItem(i) : mc.player.getOffhandItem();
+			if (!brewable.test(s)) continue;
+			Recipes.BrewRecipe r = a.recipes.brewingFor(BuiltInRegistries.ITEM.getKey(s.getItem()).toString(), Inv.infoOf(s).potion(), rid);
+			if (r != null) expect.add(r.outputLabel());
+		}
+		Kv pre = Kv.of().put("bottles", want).put("expect", String.join(",", expect));
+		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		else pre.put("place_stand", true);
+		return a.tasks.start(new BrewTask(a, station, reagent, brewable, want, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static final java.util.function.Predicate<ItemStack> OFFHAND_FULL_SENTINEL = _ -> false;
