@@ -235,14 +235,16 @@ public class NetherGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(pillar.offset(-4, 0, 0)));
 		k.ctx.waitTicks(20);
 		k.agent().events.drainAll();
-		java.util.Set<BlockPos> beside = java.util.Set.of(pillar.west(), pillar.east(), pillar.north(), pillar.south());
-		java.util.Set<String> touched = new java.util.LinkedHashSet<>();
+		// 量身體(碰撞箱)和岩漿柱的水平距離：經過正旁邊或斜角那格只剩 0.2–0.3 格，繞開一格約 1 格
+		double[] closest = {Double.POSITIVE_INFINITY};
 		BlockPos past = pillar.offset(4, 0, 0);
 		var go = k.ai.call(k.ctx, "goto", args("x", past.getX(), "y", past.getY(), "z", past.getZ(), "wait_sec", 0));
 		check(go.ok(), "goto 應能開始：" + go.text());
 		k.waitUntil(20 * 15, mc -> {
-			BlockPos at = mc.player.blockPosition();
-			if (beside.contains(at)) touched.add(at.toShortString());
+			var bb = mc.player.getBoundingBox();
+			double gx = Math.max(0, Math.max(pillar.getX() - bb.maxX, bb.minX - (pillar.getX() + 1)));
+			double gz = Math.max(0, Math.max(pillar.getZ() - bb.maxZ, bb.minZ - (pillar.getZ() + 1)));
+			closest[0] = Math.min(closest[0], Math.sqrt(gx * gx + gz * gz));
 			return !k.agent().tasks.hasActiveTask();
 		});
 		String end = k.ctx.computeOnClient(mc -> mc.player.blockPosition().toShortString());
@@ -252,7 +254,8 @@ public class NetherGameTest implements FabricClientGameTest {
 		k.setBlock(pillar.above(), Blocks.AIR.defaultBlockState());
 		k.cmd("tick unfreeze");
 		k.cmd("tp @p " + TestKit.pos(c));
-		check(arrived && touched.isEmpty(), "旁邊有路時不應貼著岩漿走：end=" + end + " touched=" + touched + "\n" + goEvents);
-		System.out.println("[ok] 旁邊有路時繞開岩漿一格");
+		check(arrived && closest[0] > 0.5, "旁邊有路時不應貼著岩漿走：end=" + end
+			+ " closest=" + String.format("%.2f", closest[0]) + "\n" + goEvents);
+		System.out.println("[ok] 旁邊有路時繞開岩漿一格(最近 " + String.format("%.2f", closest[0]) + " 格)");
 	}
 }

@@ -75,7 +75,7 @@
 
   創造模式拆鷹架(S4.5a)的期間設 `allowPlace=false`、`allowBreak=false`、`maxFallHeightNoWater=64`，拆完改回來。不關 `allowBreak` 的話，走去拆鷹架的路上會挖穿剛蓋好的牆；不放寬往下跳的高度，站在牆頂就下不去(T14(c) 實測發現)。
 
-- **S1.5** Baritone 的路徑規劃另外掛兩個 Mixin，把守門員的判斷提早到規劃階段，讓路線一開始就避開別人的東西：`baritone.pathing.movement.CalculationContext#breakCostMultiplierAt` 和 `#costOfPlacingAt`。建造時 Baritone 用的是子類別 `BuilderProcess$BuilderCalculationContext`，它覆寫了 `breakCostMultiplierAt`、不會呼叫父類別，所以同一個 Mixin 也要掛在它上面。守門員判定不可破壞或不可放置時回傳 `ActionCosts.COST_INF`。另外尋路不貼著岩漿或火走(2026-11-29 試玩：沿岩漿瀑布旁邊走被燒傷、打怪時踩到地上的火)：前後左右在腳或頭的高度是岩漿或火的落腳格，走到那裡的成本乘 10(`BurnEdges`；Baritone 對上一條路線的格子打五折，乘 4 會被抵掉，主執行緒每 10 tick 掃玩家周圍 24 格、上下 6 格，經 `Avoidance` 套用)；旁邊有離岩漿遠一點的路就走那條，只有貼著才過得去時才貼著。這只是「先避開」，真正擋下動作的是 S7.2 的最後防線。[M5.2, M5.4, M7.6]
+- **S1.5** Baritone 的路徑規劃另外掛兩個 Mixin，把守門員的判斷提早到規劃階段，讓路線一開始就避開別人的東西：`baritone.pathing.movement.CalculationContext#breakCostMultiplierAt` 和 `#costOfPlacingAt`。建造時 Baritone 用的是子類別 `BuilderProcess$BuilderCalculationContext`，它覆寫了 `breakCostMultiplierAt`、不會呼叫父類別，所以同一個 Mixin 也要掛在它上面。守門員判定不可破壞或不可放置時回傳 `ActionCosts.COST_INF`。另外尋路不貼著岩漿或火走(2026-11-29 試玩：沿岩漿瀑布旁邊走被燒傷、打怪時踩到地上的火)：周圍 8 格(前後左右和斜角)在腳或頭的高度有岩漿或火的落腳格，走到那裡的成本乘 10(`BurnEdges`；Baritone 對上一條路線的格子打五折，乘 4 會被抵掉，主執行緒每 10 tick 掃玩家周圍 24 格、上下 6 格，經 `Avoidance` 套用)；旁邊有離岩漿遠一點的路就走那條，只有貼著才過得去時才貼著。這只是「先避開」，真正擋下動作的是 S7.2 的最後防線。[M5.2, M5.4, M7.6]
 - **S1.6** 本模組不使用任何需要伺服器端安裝的東西：不送自訂封包，也不需要朋友那邊裝東西。[限制條件 7]
 
 ---
