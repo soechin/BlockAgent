@@ -113,6 +113,7 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("creaking")) avoidHeartBoundCreaking(k, c);
 			if (TestKit.runCase("iron_golem")) ironGolemDefense(k, c);
 			if (TestKit.runCase("iron_golem_hunt")) ironGolemHunt(k, c);
+			if (TestKit.runCase("spider")) spiderFirstBite(k, c);
 			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
 			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
 			if (TestKit.runCase("evoker_pursuit")) evokerPursuit(k, c);
@@ -1098,6 +1099,33 @@ public class CombatGameTest implements FabricClientGameTest {
 		check(ended && alive(k), "hunt 鐵傀儡 60 秒內應打死或在打不贏時脫身：" + summaries(log));
 		check(killed || low[0] <= CombatPolicy.RECOVERED_HP + 0.5, "滿血 hunt 不應該一開始就脫身(最低血量 " + low[0] + ")：" + summaries(log));
 		System.out.println("[ok] 鐵傀儡 hunt：" + (killed ? "打死" : "打不贏脫身") + "，最低血量 " + low[0] + " | " + summaries(log));
+	}
+
+	/** 蜘蛛會在 2–4 格內撲過來：穿甲有盾、晚上從遠處走過來的蜘蛛，第一口也應該擋下或閃掉(2026-11-30 試玩常先被咬)。 */
+	private void spiderFirstBite(TestKit k, BlockPos c) throws Exception {
+		// 撲不撲是隨機的(在範圍內每 tick 1/5)，連打幾隻
+		int bitten = 0;
+		StringBuilder all = new StringBuilder();
+		for (int round = 0; round < 5; round++) {
+			int mark = gearUp(k, c, true);
+			wearDiamond(k);
+			k.cmd("summon minecraft:spider " + TestKit.pos(c.offset(10, 0, round % 2 == 0 ? 0 : 3)) + " {PersistenceRequired:1b}");
+			float[] lowest = {20};
+			boolean dead = waitFor(k, 20 * 30, () -> {
+				lowest[0] = Math.min(lowest[0], k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+				return count(k, EntityTypes.SPIDER) == 0;
+			});
+			waitLog(k, mark, "fight_summary", 40);
+			String log = since(k, mark);
+			k.ai.call(k.ctx, "stop", args());
+			k.cmd("kill @e[type=minecraft:spider]");
+			System.out.println("[spider-result] round=" + round + " dead=" + dead + " lowest=" + lowest[0] + " | " + summaries(log));
+			check(dead && alive(k), "應打死蜘蛛：" + summaries(log));
+			if (lowest[0] < 20) bitten++;
+			all.append(" | ").append(summaries(log));
+		}
+		check(bitten == 0, "有盾時蜘蛛不應該咬到(5 隻裡被咬 " + bitten + " 次)：" + all);
+		System.out.println("[ok] 蜘蛛：5 隻都沒被咬到");
 	}
 
 	/** 平常就穿著鑽石甲(鐵傀儡沒穿甲一下最多 21.5，等戰前換裝來不及)。 */
