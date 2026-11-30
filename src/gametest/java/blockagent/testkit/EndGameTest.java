@@ -34,6 +34,8 @@ import static blockagent.testkit.TestKit.check;
 @SuppressWarnings("UnstableApiUsage")
 public class EndGameTest implements FabricClientGameTest {
 	private static final String SEED = "blockagent-end-1";
+	/** T20(b) 丟眼起點離要塞的距離，比照實際遊玩。 */
+	private static final int EYE_TEST_DIST = 1800;
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
@@ -94,13 +96,24 @@ public class EndGameTest implements FabricClientGameTest {
 	private void throwEyes(TestKit k, BlockPos spawn) {
 		BlockPos far = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, spawn, 100, false));
 		check(far != null, "T20 測試世界應有要塞");
-		// 出生點附近離第一圈的三座要塞差不多遠，走一段眼睛就可能改指另一座；從離這座要塞 600 格的地方開始丟
-		double dx = spawn.getX() - far.getX(), dz = spawn.getZ() - far.getZ(), len = Math.hypot(dx, dz);
-		BlockPos c = surface(k, (int) Math.round(far.getX() + dx / len * 600), (int) Math.round(far.getZ() + dz / len * 600));
+		// 實際遊玩時要塞常在 1500–2500 格外(2026-11-30 試玩約 1850 格，舊的 5° 門檻交叉不出來)，從約 1800 格外開始丟。
+		// 起點和 side 都要指向同一座要塞，不然測的是換要塞；沿著要塞四周找一個這樣的起點
+		BlockPos c = null;
+		for (int i = 0; i < 16 && c == null; i++) {
+			double ang = Math.toRadians(i * 22.5);
+			int cx = (int) Math.round(far.getX() + Math.sin(ang) * EYE_TEST_DIST), cz = (int) Math.round(far.getZ() - Math.cos(ang) * EYE_TEST_DIST);
+			int[] sd = EyeTrack.side(new EyeTrack.Throw(cx, cz, EyeTrack.bearing(cx, cz, far.getX(), far.getZ())), EyeTrack.SIDE_DIST);
+			boolean same = k.server.computeOnServer(s -> far.equals(s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, new BlockPos(cx, 64, cz), 100, false))
+				&& far.equals(s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, new BlockPos(sd[0], 64, sd[1]), 100, false)));
+			if (same) c = surface(k, cx, cz);
+		}
+		check(c != null, "T20 找不到起點和 side 都指向同一座要塞的地方：要塞=" + far.toShortString());
+		BlockPos start = c;
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(40);
 		k.flatArena(c, 14);
-		BlockPos stronghold = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, c, 100, false));
+		BlockPos stronghold = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, start, 100, false));
+		double dist = Math.hypot(stronghold.getX() - c.getX(), stronghold.getZ() - c.getZ());
 		k.clearInventory();
 		k.give("minecraft:ender_eye", 4);
 		String r = finish(k, k.ai.call(k.ctx, "use_item", args("item", "ender_eye")), 30);
@@ -124,8 +137,9 @@ public class EndGameTest implements FabricClientGameTest {
 		check(est != null && field(r2, "est_nether") != null && r2.contains("memory_write"), "T20(b) 第二次應交叉出 est：" + r2);
 		String[] e = est.split(",");
 		double off = Math.hypot(Integer.parseInt(e[0]) - stronghold.getX(), Integer.parseInt(e[1]) - stronghold.getZ());
-		check(off <= 24, "T20(b) est 應落在要塞附近：est=" + est + " 要塞=" + stronghold.toShortString() + " 差 " + Math.round(off));
-		System.out.println("[ok] T20(b) 兩次交叉估出要塞，誤差 " + Math.round(off) + " 格");
+		System.out.println("[data] T20(b) 距離 " + Math.round(dist) + " 格，est=" + est + " 要塞=" + stronghold.toShortString() + " 差 " + Math.round(off) + " 格");
+		check(off <= dist * 0.05, "T20(b) est 應落在要塞附近(距離的 5% 內)：est=" + est + " 要塞=" + stronghold.toShortString() + " 差 " + Math.round(off));
+		System.out.println("[ok] T20(b) 兩次交叉估出要塞，距離 " + Math.round(dist) + " 格，誤差 " + Math.round(off) + " 格");
 		k.cmd("tp @p " + TestKit.pos(spawn));
 		k.ctx.waitTicks(40);
 	}

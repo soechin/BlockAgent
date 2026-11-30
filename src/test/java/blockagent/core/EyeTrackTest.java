@@ -55,6 +55,27 @@ class EyeTrackTest {
 	}
 
 	@Test
+	void farStrongholdStillMeets() {
+		// 2026-11-30 試玩：要塞約 1850 格外，側移 150 格只差 4.6°，舊的 5° 門檻擋掉了
+		int sx = 160 + 1150, sz = -500 - 1450;
+		Throw a = new Throw(160, -500, EyeTrack.bearing(160, -500, sx, sz));
+		int[] side = EyeTrack.side(a, EyeTrack.SIDE_DIST);
+		Throw b = new Throw(side[0], side[1], EyeTrack.bearing(side[0], side[1], sx, sz));
+		assertTrue(Math.abs(a.bearing() - b.bearing()) < 5);
+		int[] est = EyeTrack.intersect(a, b);
+		assertNotNull(est, "夾角不到 5° 也要交叉出 est");
+		assertEquals(sx, est[0], 2);
+		assertEquals(sz, est[1], 2);
+	}
+
+	@Test
+	void underOneDegreeGivesNoEstimate() {
+		Throw a = new Throw(0, 0, 0);
+		Throw b = new Throw(150, 0, 359.5);
+		assertNull(EyeTrack.intersect(a, b), "夾角 0.5° 不交叉");
+	}
+
+	@Test
 	void sameLineGivesNoEstimate() {
 		Throw a = new Throw(0, 0, 45);
 		Throw b = new Throw(200, -200, 45);

@@ -11,8 +11,11 @@ public final class EyeTrack {
 	public static final int SIDE_DIST = 150;
 	/** 兩次丟擲的起點至少要相隔這麼遠才拿來交叉。 */
 	public static final double MIN_BASELINE = 64;
-	/** 兩條方向線的夾角至少要這麼大才拿來交叉(度)。 */
-	public static final double MIN_ANGLE_DEG = 5;
+	/**
+	 * 兩條方向線的夾角至少要這麼大才拿來交叉(度)。往旁邊走 {@link #SIDE_DIST} 格時，夾角約 atan(150 / 要塞距離)，
+	 * 1° 對應約 8600 格，第一圈要塞(離原點 1280–2816 格)一定交叉得出來。夾角越小估計越不準，靠走到 est 再丟一次修正。
+	 */
+	public static final double MIN_ANGLE_DEG = 1;
 	/** 水平移動不到這麼遠時方向不可靠(眼睛幾乎直直往下鑽)。 */
 	public static final double MIN_TRAVEL = 0.5;
 
