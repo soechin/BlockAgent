@@ -5,6 +5,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -38,22 +40,46 @@ public final class BurnEdges {
 		}
 		Level level = mc.level;
 		BlockPos f = mc.player.blockPosition();
+		// 每格只讀一次方塊狀態，記下三件事，再用陣列判斷落腳格；掃描範圍外擴一格，才看得到邊緣格子的鄰居、腳下和頭頂
+		int w = 2 * RANGE + 3;
+		int h = 2 * HEIGHT + 3;
+		int x0 = f.getX() - RANGE - 1;
+		int y0 = f.getY() - HEIGHT - 1;
+		int z0 = f.getZ() - RANGE - 1;
+		boolean[] burn = new boolean[w * h * w];
+		boolean[] noFluid = new boolean[w * h * w];
+		boolean[] solid = new boolean[w * h * w];
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				for (int z = 0; z < w; z++) {
+					int i = (y * w + x) * w + z;
+					BlockState state = level.getBlockState(m.set(x0 + x, y0 + y, z0 + z));
+					FluidState fluid = state.getFluidState();
+					burn[i] = fluid.is(FluidTags.LAVA) || state.getBlock() instanceof BaseFireBlock;
+					noFluid[i] = fluid.isEmpty();
+					solid[i] = !state.getCollisionShape(level, m).isEmpty();
+				}
+			}
+		}
 		Set<BlockPos> out = new HashSet<>();
-		for (BlockPos p : BlockPos.betweenClosed(f.offset(-RANGE, -HEIGHT, -RANGE), f.offset(RANGE, HEIGHT, RANGE))) {
-			if (!level.getFluidState(p).isEmpty()) continue;
-			BlockPos below = p.below();
-			if (level.getBlockState(below).getCollisionShape(level, below).isEmpty()) continue;
-			if (burnBeside(level, p) || burnBeside(level, p.above())) out.add(p.immutable());
+		for (int y = 1; y < h - 1; y++) {
+			for (int x = 1; x < w - 1; x++) {
+				for (int z = 1; z < w - 1; z++) {
+					int i = (y * w + x) * w + z;
+					if (!noFluid[i] || !solid[i - w * w]) continue;
+					if (burnAround(burn, w, i) || burnAround(burn, w, i + w * w)) out.add(new BlockPos(x0 + x, y0 + y, z0 + z));
+				}
+			}
 		}
 		if (!out.equals(snapshot)) snapshot = Set.copyOf(out);
 	}
 
-	private static boolean burnBeside(Level level, BlockPos p) {
+	/** 同一層周圍 8 格有沒有岩漿或火；{@code i} 是陣列索引，x 一格差 {@code w}、z 一格差 1。 */
+	private static boolean burnAround(boolean[] burn, int w, int i) {
 		for (int dx = -1; dx <= 1; dx++) {
 			for (int dz = -1; dz <= 1; dz++) {
-				if (dx == 0 && dz == 0) continue;
-				BlockPos n = p.offset(dx, 0, dz);
-				if (level.getFluidState(n).is(FluidTags.LAVA) || level.getBlockState(n).getBlock() instanceof BaseFireBlock) return true;
+				if ((dx != 0 || dz != 0) && burn[i + dx * w + dz]) return true;
 			}
 		}
 		return false;
