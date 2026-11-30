@@ -10,6 +10,7 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
+import blockagent.game.Projectiles;
 import blockagent.game.RuleGuard;
 import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
@@ -141,6 +142,12 @@ public final class Combat {
 	private float crossbowAimPitch;
 	private final ShieldGuard guard = new ShieldGuard();
 	private final Footwork footwork = new Footwork();
+	/** 兩箭之間換位(kite_reposition)到哪個 tick；-1 是沒在換位。 */
+	private long kiteUntil = -1;
+	private static final int KITE_TICKS = 20;
+	private static final double KITE_START = 6, KITE_END = 8;
+	/** 換位衝刺往前檢查站不站得住的距離(衝刺 0.28 格/tick，放開按鍵還會滑約 0.3–0.6 格)。 */
+	private static final double KITE_PROBE = 1.5;
 	/** 這 tick 的站位判斷(S9.1b)。 */
 	private Footwork.Plan plan = Footwork.Plan.NONE;
 	/** 這 tick 站位按了前進鍵：下一 tick 先放開(跟苦力怕的衝刺、水裡的前進分開)。 */
@@ -340,6 +347,7 @@ public final class Combat {
 		jumpedForCrit = false;
 		sprintWindup = false;
 		ambushing = false;
+		kiteUntil = -1;
 		footwork.clear();
 		agent.danger.setIgnoredEntity(outmatched ? -1 : e.getId());
 	}
@@ -815,6 +823,7 @@ public final class Combat {
 	// ---- 戰術 ----
 
 	private void melee(Minecraft mc, double d, boolean los) {
+		if (kiteReposition(mc)) return;
 		CombatPolicy.Fighter me = assessSelf(mc.player);
 		List<CombatPolicy.MeleeThreat> others = meleeThreatsNear(mc);
 		List<LivingEntity> shooters = archersSeeingMe(mc);
@@ -1717,12 +1726,12 @@ public final class Combat {
 		return findLoadedCrossbow(p) >= 0 || Bow.bowAndAmmo(p);
 	}
 
-	private double shotSpeed(LocalPlayer p) {
-		return findLoadedCrossbow(p) >= 0 ? Bow.CROSSBOW_SPEED : Ballistics.FULL_BOW_SPEED;
+	private Ballistics.Model shotModel(LocalPlayer p) {
+		return Bow.model(!drawingBow(p) && findLoadedCrossbow(p) >= 0);
 	}
 
 	private boolean clearShot(LocalPlayer p) {
-		return Bow.canShoot(target) && Bow.hasClearShot(p, target, drawingBow(p) ? Ballistics.FULL_BOW_SPEED : shotSpeed(p));
+		return Bow.canShoot(target) && Bow.hasClearShot(p, target, shotModel(p));
 	}
 
 	/** 用已裝填的弩，或拉弓到滿弓／安全距離下限。失去射線時由呼叫端切回近戰或掩護。 */
@@ -1733,12 +1742,12 @@ public final class Combat {
 			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= 14 && target.distanceTo(p) <= releaseDistance) {
 				return releaseArrow(mc, label);
 			}
-			if (!clearShot(p) || !Bow.aim(p, target, Ballistics.FULL_BOW_SPEED)) {
+			if (!clearShot(p) || !Bow.aim(p, target, Ballistics.ARROW)) {
 				drawStopReason = "trajectory_blocked";
 				return false;
 			}
 			halt();
-			tactic(label);
+			tactic(kiteWhileDrawing(mc) ? "kite_draw" : label);
 			shooting = true;
 			return true;
 		}
@@ -1746,8 +1755,8 @@ public final class Combat {
 		int crossbowSlot = findLoadedCrossbow(p);
 		boolean crossbow = crossbowSlot >= 0;
 		if (!crossbow && !Bow.bowAndAmmo(p)) return false;
-		double speed = crossbow ? Bow.CROSSBOW_SPEED : Ballistics.FULL_BOW_SPEED;
-		if (!Bow.hasClearShot(p, target, speed) || !Bow.aim(p, target, speed)) return false;
+		Ballistics.Model model = Bow.model(crossbow);
+		if (!Bow.hasClearShot(p, target, model) || !Bow.aim(p, target, model)) return false;
 		if (p.isUsingItem()) {
 			if (p.getUsedItemHand() != InteractionHand.OFF_HAND) return false;
 			lowerShield(mc);
@@ -1764,7 +1773,7 @@ public final class Combat {
 		tactic(label);
 		if (crossbow) {
 			if (!crossbowAimSettled(p)) return true;
-			if (RuleGuard.protectedOnProjectilePath(p, speed) != null) {
+			if (!agent.guard.canShoot(p, model, p.getMainHandItem()).allowed()) {
 				tactic("hold_fire_protected_in_line");
 				return false;
 			}
@@ -1772,6 +1781,7 @@ public final class Combat {
 			firedCrossbowSlot = p.getInventory().getSelectedSlot();
 			crossbowFiredAt = agent.tick();
 			recordShot(p, "crossbow", 0);
+			startKite(mc);
 			return true;
 		}
 		bowDrawSlot = p.getInventory().getSelectedSlot();
@@ -1810,17 +1820,17 @@ public final class Combat {
 
 	private boolean releaseArrow(Minecraft mc, String label) {
 		LocalPlayer p = mc.player;
-		double speed = Bow.releaseSpeed(p);
+		Ballistics.Model model = Projectiles.releaseModel(p);
 		if (!Bow.bowAndAmmo(p)) {
 			drawStopReason = "no_ammo";
 			return false;
 		}
-		if (!Bow.canShoot(target) || speed < 0.3 || !Bow.hasClearShot(p, target, speed) || !Bow.aim(p, target, speed)) {
+		if (!Bow.canShoot(target) || model == null || model.speed() < 0.3 || !Bow.hasClearShot(p, target, model) || !Bow.aim(p, target, model)) {
 			drawStopReason = "trajectory_blocked";
 			return false;
 		}
 		halt();
-		if (RuleGuard.protectedOnProjectilePath(p, speed) != null) {
+		if (!agent.guard.canShoot(p, model, p.getUseItem()).allowed()) {
 			tactic("hold_fire_protected_in_line");
 			drawStopReason = "protected_in_line";
 			return false;
@@ -1832,7 +1842,58 @@ public final class Combat {
 		UseKey.release(mc);
 		bowDrawSlot = -1;
 		recordShot(p, "bow", drawTicks);
+		startKite(mc);
 		shooting = true;
+		return true;
+	}
+
+	/**
+	 * 邊拉弓邊走(S9.1b kite_draw)：拉弓時只能用 0.2 倍速走(約 0.043 格/tick)，閃不開箭，只用來拉開跟近戰怪的距離。
+	 * 有近戰怪會在放箭前趕到、或站的格子起火時，照站位挑的方向按方向鍵(不跳、不轉頭，視角留給瞄準)。
+	 */
+	private boolean kiteWhileDrawing(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (!p.onGround() || p.isInWater()) return false;
+		int left = Math.max(0, Bow.FULL_DRAW - p.getTicksUsingItem());
+		// 臉對著目標瞄準，只能按方向鍵走：只考慮相對臉的 8 個方向
+		Footwork.Plan k = footwork.kite(mc, foes(mc), left, Footwork.DRAW_WALK, Footwork.STEP, p.getYRot());
+		if (k.step() == null || k.front() == null && !"step_off_hazard".equals(k.why())) return false;
+		press(mc, k.step());
+		return true;
+	}
+
+	/**
+	 * 兩箭之間換位(S9.1b kite_reposition)：放箭後近戰怪在 6 格內、而且追不上衝刺的自己，就往遠離牠的方向衝刺，
+	 * 到 8 格外或跑滿 20 tick 再拉下一弓。
+	 */
+	private void startKite(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (p.getFoodData().getFoodLevel() <= 6 && !p.getAbilities().mayfly || nearestMelee(mc) > KITE_START || cannotOutrun(mc)) return;
+		kiteUntil = agent.tick() + KITE_TICKS;
+	}
+
+	private boolean kiteReposition(Minecraft mc) {
+		if (kiteUntil < 0) return false;
+		LocalPlayer p = mc.player;
+		if (agent.tick() >= kiteUntil || nearestMelee(mc) > KITE_END || !readyToShoot(p) || p.isInWater()) {
+			kiteUntil = -1;
+			return false;
+		}
+		// 轉身面向要跑的方向衝刺；衝刺有慣性，往前查 1.5 格
+		Footwork.Plan k = footwork.kite(mc, foes(mc), KITE_TICKS, Footwork.SPRINT, KITE_PROBE, Float.NaN);
+		if (k.step() == null || k.cornered()) {
+			kiteUntil = -1;
+			return false;
+		}
+		halt();
+		lowerShield(mc);
+		if (hasBowDraw(p)) cancelDraw(mc, "kite_reposition");
+		Moves.lookAt(p, p.getEyePosition().add(k.step().scale(4)));
+		mc.options.keyUp.setDown(true);
+		footUp = true;
+		stepKeys = true;
+		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
+		tactic("kite_reposition");
 		return true;
 	}
 

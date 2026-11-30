@@ -85,6 +85,8 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("bow_duel")) bowAndShieldDuel(k, c);
 			if (TestKit.runCase("bow_creeper")) shootCreeperBeforeItSwells(k, c);
 			if (TestKit.runCase("bow_distance")) finishDrawAcrossDistanceThreshold(k, c);
+			if (TestKit.runCase("bow_kite")) kiteZombieWithBow(k, c, false);
+			if (TestKit.runCase("bow_kite_lava")) kiteZombieWithBow(k, c, true);
 			if (TestKit.runCase("bow_cancel_close")) logDrawCancelWhenTargetCloses(k, c);
 			if (TestKit.runCase("bow_cancel_blocked")) logDrawCancelWhenTrajectoryCloses(k, c);
 			if (TestKit.runCase("bow_cancel_shield")) logDrawCancelForShield(k, c);
@@ -1393,6 +1395,43 @@ public class CombatGameTest implements FabricClientGameTest {
 			"蓄力越過門檻後應真正耗用一支箭");
 		check(!since(k, mark).contains("hunt_attack"), "射擊前不應換成近戰：" + since(k, mark));
 		System.out.println("[ok] R16 目標跨進六格仍射完當前這箭");
+	}
+
+	/**
+	 * 邊拉弓邊走(S9.1b kite_draw、kite_reposition)：會走的 80 血殭屍從 7 格外走來，hunt 拿弓時拉弓期間往後退、
+	 * 兩箭之間衝刺拉開距離，而且射得中。後方 3 格是 4 格深的溝(lava=false)或一排岩漿(lava=true)：都不能踩進去，
+	 * 也不能著火。
+	 */
+	private void kiteZombieWithBow(TestKit k, BlockPos c, boolean lava) throws Exception {
+		reset(k, c);
+		k.give("minecraft:bow", 1);
+		k.give("minecraft:arrow", 32);
+		BlockPos from = c.offset(-3, -1, -6), to = c.offset(-3, lava ? -1 : -4, 6);
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + (lava ? " minecraft:lava" : " minecraft:air"));
+		try {
+			int mark = mark(k);
+			// 80 血、7 格外：幾箭打不死，會追到 6 格內，才輪得到邊退邊射
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(7, 0, 0))
+				+ " {PersistenceRequired:1b,Health:80f,attributes:[{id:\"minecraft:max_health\",base:80d}]}");
+			k.ai.call(k.ctx, "hunt", args("target", "zombie", "wait_sec", 0));
+			boolean[] hurt = {false};
+			boolean dead = waitFor(k, 20 * 60, () -> {
+				hurt[0] |= k.server.computeOnServer(s -> k.me(s).getY() < c.getY() - 0.5 || k.me(s).isInLava() || k.me(s).isOnFire());
+				return count(k, EntityTypes.ZOMBIE) == 0;
+			});
+			String state = k.ctx.computeOnClient(mc -> "me=" + mc.player.position() + " task="
+				+ (k.agent().tasks.current() == null ? "none" : k.agent().tasks.current().progress()));
+			String log = since(k, mark);
+			check(log.contains("kite_"), "被殭屍追時應邊拉弓邊退或兩箭之間換位：" + state + "\n" + log);
+			check(!hurt[0], (lava ? "後退不應踩進岩漿或著火" : "後退不應掉進溝裡") + "：" + state + "\n" + log);
+			check(log.contains("hunt_shot_result") && log.contains("shooter_speed="), "應射出箭並記錄 shooter_speed：" + log);
+			check(dead, "應該用弓打死殭屍：" + log);
+			check(alive(k), "打殭屍時不應該死掉");
+			System.out.println("[ok] S9.1b 拿弓被殭屍追時邊拉邊退、換位後再射，後方" + (lava ? "岩漿" : "深溝") + "沒踩進去");
+		} finally {
+			k.cmd("fill " + TestKit.pos(c.offset(-3, -4, -6)) + " " + TestKit.pos(c.offset(-3, -2, 6)) + " minecraft:stone");
+			k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(c.offset(-3, -1, 6)) + " minecraft:stone");
+		}
 	}
 
 	private void logDrawCancelWhenTargetCloses(TestKit k, BlockPos c) throws Exception {

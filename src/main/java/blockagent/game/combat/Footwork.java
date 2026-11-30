@@ -55,7 +55,7 @@ import java.util.List;
 final class Footwork {
 	/** 一步看幾 tick 後的位置(走路 4 tick 約 0.86 格)。 */
 	static final int STEP_TICKS = 4;
-	private static final double STEP = 0.216 * STEP_TICKS;
+	static final double STEP = 0.216 * STEP_TICKS;
 	/** 近戰怪打到自己之前至少要留的 tick：盾舉起 5 tick 才生效，再留伺服器延遲。 */
 	static final int MARGIN = 6;
 	/** 冷卻還要這麼多 tick 以內才往前補位；冷卻中不往前。 */
@@ -88,8 +88,10 @@ final class Footwork {
 	private static final double BODY = 0.6;
 	private static final double SPREAD = 0.0172275;
 	private static final double FIREBALL_SPEED = 1.5;
-	private static final double SPRINT = 0.28;
+	static final double SPRINT = 0.28;
 	private static final double WALK = 0.216;
+	/** 拉弓、弩上弦時移動輸入乘 0.2(原版 UseEffects 預設，弓弩沒另外設)：走路約 0.043 格/tick。 */
+	static final double DRAW_WALK = WALK * 0.2;
 	/** 沒在往這個方向動時要先加速的 tick。 */
 	private static final int LAG = 2;
 
@@ -156,24 +158,73 @@ final class Footwork {
 	 * @param closeIn   要不要往目標補位(目標是近戰怪、在視線內)
 	 */
 	Plan plan(Minecraft mc, List<Foe> foes, LivingEntity target, int cooldown, int swing, boolean closeIn) {
+		return plan(mc, foes, target, cooldown, swing, closeIn, STEP, -1, STEP, Float.NaN, false);
+	}
+
+	/**
+	 * 邊拉弓邊走、兩箭之間換位(S9.1b)：不往目標補位，近戰怪走到打得到自己的時間要比 ticksLeft(放箭前剩下的 tick，
+	 * 換位時是想拉開的時間)多。speed 是自己實際能走的速度(拉弓時 0.2 倍走路約 0.043，衝刺 0.28)。
+	 * <ul>
+	 *   <li>faceYaw：拉弓時臉要對著目標，只能按方向鍵走，實際只走得出相對臉的 8 個方向，所以只考慮這 8 個方向
+	 *   (檢查過的就是實際會走的)；NaN 表示可以轉身面向要走的方向(換位衝刺)，用世界的 8 個方向。</li>
+	 *   <li>probe：往前檢查站不站得住的距離(檢查一半和全部兩個點)；衝刺有慣性，放開按鍵後還會滑約 0.3–0.6 格，要查遠一點。</li>
+	 *   <li>旁邊有岩漿或火的格子直接不走(一般走位只扣分)。</li>
+	 * </ul>
+	 */
+	Plan kite(Minecraft mc, List<Foe> foes, int ticksLeft, double speed, double probe, float faceYaw) {
+		return plan(mc, foes, null, ticksLeft, 0, false, speed * STEP_TICKS, speed, probe, faceYaw, true);
+	}
+
+	/** 相對臉朝 faceYaw(原版 yaw)、按方向鍵走得出的 8 個方向；跟 {@code Combat.press} 的拆法一致。 */
+	static Vec3[] keyDirections(float faceYaw) {
+		double y = Math.toRadians(faceYaw);
+		Vec3 forward = new Vec3(-Math.sin(y), 0, Math.cos(y)), left = new Vec3(Math.cos(y), 0, Math.sin(y));
+		Vec3[] out = new Vec3[8];
+		int n = 0;
+		for (int f = -1; f <= 1; f++) {
+			for (int l = -1; l <= 1; l++) {
+				if (f != 0 || l != 0) out[n++] = forward.scale(f).add(left.scale(l)).normalize();
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * step：一步評估走多遠；run：閃箭時假設的速度(負的照飢餓度用衝刺或走路)；probe：往前檢查站不站得住的距離；
+	 * faceYaw：只能按方向鍵走時的臉朝方向(NaN 用世界的 8 個方向)；avoidBurning：旁邊有岩漿或火的格子不走。
+	 */
+	private Plan plan(Minecraft mc, List<Foe> foes, LivingEntity target, int cooldown, int swing, boolean closeIn, double step, double run,
+		double probe, float faceYaw, boolean avoidBurning) {
 		LocalPlayer p = mc.player;
 		List<Shot> shots = shots(mc, p);
 		if (foes.isEmpty() && shots.isEmpty()) return Plan.NONE;
 		int need = cooldown + MARGIN;
 		Vec3 here = p.position();
-		Eval stay = eval(mc, foes, shots, here, null, target, cooldown, swing, need, closeIn);
+		double look = Math.max(probe, step);
+		Eval stay = eval(mc, foes, shots, here, null, target, cooldown, swing, need, closeIn, run);
 		Eval best = stay;
-		for (int i = 0; i < 8; i++) {
-			double a = Math.PI / 4 * i;
-			Vec3 dir = new Vec3(Math.cos(a), 0, Math.sin(a));
-			Vec3 q = here.add(dir.scale(STEP));
-			if (!walkable(mc.level, p, here.add(dir.scale(STEP / 2))) || !walkable(mc.level, p, q)) continue;
-			Eval e = eval(mc, foes, shots, q, dir, target, cooldown, swing, need, closeIn);
+		Vec3[] dirs = Float.isNaN(faceYaw) ? worldDirections() : keyDirections(faceYaw);
+		for (Vec3 dir : dirs) {
+			Vec3 q = here.add(dir.scale(step));
+			Vec3 mid = here.add(dir.scale(look / 2)), far = here.add(dir.scale(look));
+			if (!walkable(mc.level, p, mid) || !walkable(mc.level, p, far)) continue;
+			if (avoidBurning && (burnsNear(mc.level, feet(p, mid)) || burnsNear(mc.level, feet(p, far)))) continue;
+			Eval e = eval(mc, foes, shots, q, dir, target, cooldown, swing, need, closeIn, run);
 			if (e.score < best.score) best = e;
 		}
 		lastDir = best.dir;
 		String why = best.dir == null ? "hold_ground" : reason(stay, best);
 		return new Plan(best.dir, stay.front, stay.arrive, best.arrive, best.arrive < MARGIN, !shots.isEmpty() && best.shot == 0, why);
+	}
+
+	private static Vec3[] worldDirections() {
+		Vec3[] out = new Vec3[8];
+		for (int i = 0; i < 8; i++) out[i] = new Vec3(Math.cos(Math.PI / 4 * i), 0, Math.sin(Math.PI / 4 * i));
+		return out;
+	}
+
+	private static BlockPos feet(LocalPlayer p, Vec3 q) {
+		return BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 	}
 
 	private static String reason(Eval stay, Eval best) {
@@ -193,7 +244,7 @@ final class Footwork {
 	}
 
 	private Eval eval(Minecraft mc, List<Foe> foes, List<Shot> shots, Vec3 q, Vec3 dir, LivingEntity target, int cooldown, int swing, int need,
-		boolean closeIn) {
+		boolean closeIn, double run) {
 		LocalPlayer p = mc.player;
 		double melee = 0, exposed = 0, spread, hazard = 0, close = 0;
 		int arrive = Integer.MAX_VALUE, second = Integer.MAX_VALUE;
@@ -242,17 +293,17 @@ final class Footwork {
 			double d = Math.hypot(target.getX() - q.x, target.getZ() - q.z);
 			if (d > reach) close = (d - reach) * W_CLOSE_IN;
 		}
-		double shot = shotRisk(mc, p, shots, dir);
+		double shot = shotRisk(mc, p, shots, dir, run);
 		double move = dir == null ? 0 : W_MOVE - (lastDir != null && dir.dot(lastDir) > 0.99 ? KEEP_DIR : 0);
 		double score = melee + spread + exposed + hazard + close + shot + move;
 		return new Eval(dir, score, melee, spread, exposed, hazard, close, shot, arrive, front);
 	}
 
 	/** 照 dir 衝刺(null 是原地不動)，每支箭到的時候離箭的線不夠遠的部分扣分。 */
-	private static double shotRisk(Minecraft mc, LocalPlayer p, List<Shot> shots, Vec3 dir) {
+	private static double shotRisk(Minecraft mc, LocalPlayer p, List<Shot> shots, Vec3 dir, double speed) {
 		if (shots.isEmpty()) return 0;
 		Vec3 here = p.position();
-		double run = p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK;
+		double run = speed >= 0 ? speed : p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK;
 		Vec3 v = p.getDeltaMovement();
 		int lag = dir != null && v.x * dir.x + v.z * dir.z > 0.1 ? 0 : LAG;
 		double risk = 0;

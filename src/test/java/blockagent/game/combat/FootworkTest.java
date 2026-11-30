@@ -36,4 +36,21 @@ class FootworkTest {
 		Vec3 diag = new Vec3(1, 0, 1).normalize();
 		assertEquals(Math.sqrt(2), Footwork.offLine(new Vec3(2, 0, 0), Vec3.ZERO, diag), 1e-6);
 	}
+
+	/** 拉弓時只能按方向鍵走：考慮的 8 個方向照 Combat.press 的拆法，都剛好按得出來(前後、左右分量是 0 或超過 0.38 門檻)。 */
+	@Test
+	void keyDirectionsAreExactlyWhatTheKeysWalk() {
+		for (float yaw : new float[]{0, 17.5f, -73f, 133.3f}) {
+			double y = Math.toRadians(yaw);
+			for (Vec3 d : Footwork.keyDirections(yaw)) {
+				double forward = d.x * -Math.sin(y) + d.z * Math.cos(y);
+				double left = d.x * Math.cos(y) + d.z * Math.sin(y);
+				for (double c : new double[]{forward, left}) {
+					double a = Math.abs(c);
+					org.junit.jupiter.api.Assertions.assertTrue(a < 1e-9 || a > 0.7, "yaw=" + yaw + " 分量 " + c + " 按不出來");
+				}
+				assertEquals(1, d.length(), 1e-9);
+			}
+		}
+	}
 }

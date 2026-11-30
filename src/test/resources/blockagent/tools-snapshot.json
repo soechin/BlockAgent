@@ -1738,7 +1738,7 @@
   },
   {
     "name": "use_item",
-    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction.",
+    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. To throw snowballs, pearls, potions or tridents use shoot.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1764,6 +1764,53 @@
           "description": "Start page (1-based) when reading a book without x,y,z",
           "minimum": 1,
           "maximum": 100
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "shoot",
+    "description": "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile\u0027s real arc (lobs over walls when needed); does not move you. Refuses shots that would hit players, pets or villagers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "string",
+          "description": "e.g. bow, crossbow, snowball, ender_pearl, splash_potion"
+        },
+        "target": {
+          "type": "string",
+          "description": "Entity id or type (nearest within 64), e.g. end_crystal; or give x,y,z instead"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "match": {
+          "type": "string",
+          "description": "Attribute filter for the item: ench\u003d, potion\u003d, name\u003d, best_dur, low_dur, or shorthand"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Shots, stops early when the target dies",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 1
         }
       },
       "additionalProperties": false,

@@ -45,7 +45,8 @@ public final class ArcheryLog {
 			player.getEyePosition(), player.getViewVector(1.0f), now, resolved);
 		awaitingSpawn.addLast(shot);
 		log.log(source, action + "_shoot", Combat.id(target) + " 距離 " + Combat.fmt(target.distanceTo(player))
-			+ keys(shot) + " weapon=" + weapon + " draw_ticks=" + drawTicks);
+			+ keys(shot) + " weapon=" + weapon + " draw_ticks=" + drawTicks
+			+ " shooter_speed=" + Combat.fmt(Math.hypot(player.getX() - player.xo, player.getZ() - player.zo)));
 	}
 
 	public void onEntityLoad(Entity entity, long now) {

@@ -28,6 +28,7 @@ import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
 import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.EyeThrowTask;
+import blockagent.game.tasks.ShootTask;
 import blockagent.game.tasks.LecternReadTask;
 import blockagent.game.tasks.MineTask;
 import blockagent.game.tasks.MountTask;
@@ -1203,7 +1204,8 @@ public final class Tools {
 			args -> act(a, "dismount", args, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
 				+ "bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
-				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction.",
+				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
+				+ "To throw snowballs, pearls, potions or tridents use shoot.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. water_bucket, bucket, flint_and_steel, bone_meal, written_book", true)
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.string("match", "Attribute filter: ench=, stored=, potion=, name=, best_dur, low_dur, or shorthand", false)
@@ -1217,12 +1219,52 @@ public final class Tools {
 				if (page != null && (p != null || (item != Items.WRITTEN_BOOK && item != Items.WRITABLE_BOOK))) {
 					throw new Args.BadArgument("page is only for reading written_book or writable_book without x,y,z");
 				}
+				if (p == null && (Projectiles.isThrowable(item) || item instanceof net.minecraft.world.item.TridentItem)) {
+					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "use shoot to throw this",
+						"shoot item=" + Inv.id(item) + " with a target or x,y,z (aims along the real arc and checks the line of fire)");
+				}
 				if (p == null && item == Items.ENDER_EYE) {
 					ToolResult r = act(a, "use_item", args, mc -> throwEye(a, mc, matcher));
 					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 20, true));
 					return r;
 				}
 				return act(a, "use_item", args, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
+			});
+		t.register("shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
+				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
+				+ "when needed); does not move you. Refuses shots that would hit players, pets or villagers.",
+			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. bow, crossbow, snowball, ender_pearl, splash_potion", true)
+				.string("target", "Entity id or type (nearest within 64), e.g. end_crystal; or give x,y,z instead", false)
+				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
+				.string("match", "Attribute filter for the item: ench=, potion=, name=, best_dur, low_dur, or shorthand", false)
+				.integer("count", "Shots, stops early when the target dies", false).range(1, 16).def(1).build(),
+			args -> {
+				Args g = new Args(args);
+				Item item = parseItem(g.str("item"));
+				if (!ShootTask.supports(item)) {
+					throw new Args.BadArgument("item must be bow, crossbow, trident, snowball, egg, ender_pearl, splash_potion, lingering_potion or experience_bottle");
+				}
+				String target = g.has("target") ? g.strOrInt("target") : null;
+				BlockPos p = g.has("x") ? pos(g, "") : null;
+				if ((target == null) == (p == null)) throw new Args.BadArgument("give either target or x,y,z (exactly one)");
+				int count = g.integer("count", 1, 1, 16);
+				ItemMatcher matcher = parseMatch(g);
+				ToolResult r = act(a, "shoot", args, mc -> {
+					Entity e = null;
+					if (target != null) {
+						e = resolveEntity(mc, target, ShootTask.RANGE, x -> x != mc.player
+							&& (x instanceof LivingEntity || x instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal));
+						if (e == null) return entityNotFound(target, (int) ShootTask.RANGE);
+					} else if (!mc.level.isLoaded(p)) {
+						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)), "that block is not loaded", "move closer");
+					}
+					Kv plan = Kv.of();
+					ToolResult err = ShootTask.check(a, mc, item, matcher, e, p, count, plan);
+					if (err != null) return err;
+					return a.tasks.start(new ShootTask(a, item, matcher, e, p, count), false, plan.toString());
+				});
+				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 30, true));
+				return r;
 			});
 		taskTool(t, a, "fish", "Fish at water within 16 blocks until count catches or time is up. Needs a fishing rod.",
 			Hints.ACTION, Schema.object().integer("count", "Catches", false).range(1, 16).def(1)

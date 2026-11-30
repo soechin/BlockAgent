@@ -184,12 +184,12 @@ public abstract class MultiPlayerGameModeMixin {
 		Minecraft mc = Minecraft.getInstance();
 		if (a == null || mc.level == null || !a.guard.active()) return;
 		ItemStack stack = player.getItemInHand(hand);
-		double fire = blockagent.game.combat.Bow.fireSpeed(stack);
-		if (fire > 0) {
-			Entity friend = RuleGuard.protectedOnProjectilePath(player, fire);
-			if (friend != null) {
-				a.guard.reportBlocked("crossbow", new RuleGuard.Verdict(false, blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
-					"protected " + RuleGuard.describe(friend) + " is in the bolt's path"));
+		// 上好箭的弩和丟擲物按一下就飛出去(S7.7)：路線上先碰到不能打的就不發射
+		var model = blockagent.game.Projectiles.useModel(stack);
+		if (model != null) {
+			RuleGuard.Verdict v = a.guard.canShoot(player, model, stack);
+			if (!v.allowed()) {
+				a.guard.reportBlocked(stack.getItem() instanceof net.minecraft.world.item.CrossbowItem ? "crossbow" : "throw", v);
 				cir.setReturnValue(InteractionResult.FAIL);
 			}
 			return;
@@ -224,7 +224,7 @@ public abstract class MultiPlayerGameModeMixin {
 	}
 
 	/**
-	 * 放開拉滿的弓、丟三叉戟前做拋物線檢查(S7.7)：路線上有玩家、寵物或村民就不射，
+	 * 放開拉滿的弓、丟三叉戟前做拋物線檢查(S7.7)：路線上有玩家、寵物、村民(或盔甲座、展示框、畫)就不射，
 	 * 取消拉弓(不會射出去，UseKey.cancelUse)。
 	 */
 	@Inject(method = "releaseUsingItem", at = @At("HEAD"), cancellable = true)
@@ -232,12 +232,11 @@ public abstract class MultiPlayerGameModeMixin {
 		Agent a = Agent.get();
 		Minecraft mc = Minecraft.getInstance();
 		if (a == null || mc.level == null || !a.guard.active()) return;
-		double speed = blockagent.game.combat.Bow.releaseSpeed(player);
-		if (speed < 0.3) return;
-		Entity friend = RuleGuard.protectedOnProjectilePath(player, speed);
-		if (friend == null) return;
-		a.guard.reportBlocked("bow", new RuleGuard.Verdict(false, blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
-			"protected " + RuleGuard.describe(friend) + " is in the arrow's path"));
+		var model = blockagent.game.Projectiles.releaseModel(player);
+		if (model == null || model.speed() < 0.3) return;
+		RuleGuard.Verdict v = a.guard.canShoot(player, model, player.getUseItem());
+		if (v.allowed()) return;
+		a.guard.reportBlocked(player.getUseItem().getItem() instanceof net.minecraft.world.item.TridentItem ? "trident" : "bow", v);
 		// 收弓不射：主手換格讓伺服器停止拉弓，客戶端也停下，免得原版下一 tick 又來放開(H8)
 		blockagent.game.UseKey.cancelUse(mc);
 		ci.cancel();

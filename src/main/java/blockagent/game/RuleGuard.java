@@ -286,6 +286,8 @@ public final class RuleGuard {
 		String name = e.getName().getString();
 		if (e instanceof Player) return "player " + name;
 		if (e instanceof AbstractVillager) return "villager " + name;
+		// 盔甲座、物品展示框、畫(投射物路線檢查，S7.7)
+		if (!isProtectedEntity(e)) return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 		return "pet " + name;
 	}
 
@@ -331,36 +333,61 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 射箭、丟三叉戟前的拋物線檢查(S7.7)：照目前的視角和初速，一 tick 一 tick 模擬箭的路線
-	 * (阻力 0.99、重力 0.05)，直到撞到方塊或第一隻生物。路線上先碰到玩家、寵物或村民就回傳牠
-	 * (受保護生物的碰撞箱多放寬 0.6 格)；先碰到別的生物或方塊就回傳 null。
+	 * 射出去之前的拋物線檢查(S7.7)：照目前的視角、這種投射物的彈道與自己的移動速度一步一步模擬。
+	 * 第一個碰到的是受保護的生物(碰撞箱放寬 0.6 格)，或會被打壞的盔甲座、物品展示框、畫，回 {@code RULE_PROTECTED_ENTITY}；
+	 * 第一個碰到的方塊會被打破或點燃而且是別人的，回 {@code RULE_PROTECTED_BLOCK}。weapon 是弓、弩、三叉戟或丟擲物本身；
+	 * 沒有有害效果的藥水砸到人不算傷到。
 	 */
-	public static Entity protectedOnProjectilePath(Player p, double speed) {
-		Level level = p.level();
-		Vec3 pos = p.getEyePosition().subtract(0, 0.1, 0);
-		Vec3 v = p.getLookAngle().scale(speed);
-		for (int t = 0; t < 100; t++) {
-			Vec3 next = pos.add(v);
-			var blockHit = level.clip(new net.minecraft.world.level.ClipContext(pos, next,
-				net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, p));
-			boolean hitBlock = blockHit.getType() != net.minecraft.world.phys.HitResult.Type.MISS;
-			if (hitBlock) next = blockHit.getLocation();
-			Entity first = null;
-			double best = Double.MAX_VALUE;
-			for (Entity e : level.getEntities(p, new AABB(pos, next).inflate(1.5),
-				e -> e instanceof net.minecraft.world.entity.LivingEntity && e.isAlive() && !e.isSpectator())) {
-				var hit = e.getBoundingBox().inflate(isProtectedEntity(e) ? 0.6 : 0.3).clip(pos, next);
-				if (hit.isPresent() && hit.get().distanceToSqr(pos) < best) {
-					best = hit.get().distanceToSqr(pos);
-					first = e;
-				}
-			}
-			if (first != null) return isProtectedEntity(first) ? first : null;
-			if (hitBlock) return null;
-			pos = next;
-			v = v.scale(0.99).subtract(0, 0.05, 0);
+	public Verdict canShoot(Player p, blockagent.core.Ballistics.Model m, ItemStack weapon) {
+		var hit = Projectiles.trace(p, m, p.getYRot(), p.getXRot(), Projectiles.shooterVel(p));
+		if (hit.entity() != null && blocksShot(hit.entity()) && !harmlessPotion(weapon)) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(hit.entity()) + " is in the projectile's path",
+				"move so the line of fire is clear");
 		}
-		return null;
+		if (hit.block() == null) return Verdict.ALLOW;
+		return canProjectileHit(p.level(), hit.block(), weapon.getItem() instanceof net.minecraft.world.item.TridentItem, hasFlame(weapon));
+	}
+
+	/** 沒有有害效果的噴濺/滯留藥水(治療、再生…)：砸到朋友只會幫他補，不算傷到(S4.2n)。 */
+	public static boolean harmlessPotion(ItemStack s) {
+		if (!(s.getItem() instanceof net.minecraft.world.item.ThrowablePotionItem)) return false;
+		var pc = s.get(DataComponents.POTION_CONTENTS);
+		if (pc == null) return true;
+		for (var e : pc.getAllEffects()) {
+			if (e.getEffect().value().getCategory() == net.minecraft.world.effect.MobEffectCategory.HARMFUL) return false;
+		}
+		return true;
+	}
+
+	private static boolean hasFlame(ItemStack weapon) {
+		for (var e : weapon.getEnchantments().keySet()) {
+			if (e.is(net.minecraft.world.item.enchantment.Enchantments.FLAME)) return true;
+		}
+		return false;
+	}
+
+	/** 投射物不能打的實體：受保護的生物，以及會被打壞或打掉東西的盔甲座、物品展示框、畫。 */
+	public static boolean blocksShot(Entity e) {
+		return isProtectedEntity(e) || e instanceof net.minecraft.world.entity.decoration.ArmorStand
+			|| e instanceof net.minecraft.world.entity.decoration.HangingEntity;
+	}
+
+	/**
+	 * 投射物打到這格會不會改變別人的方塊(S7.7)：飾紋陶罐、紫頌花會被打破，三叉戟會打斷滴水石尖，照破壞判斷；
+	 * 著火的箭點燃 TNT、營火、蠟燭，照 S7.3c 的點燃。其他方塊(鐘、垂滴葉、標靶、按鈕)照原版放行。
+	 */
+	public Verdict canProjectileHit(Level level, BlockPos pos, boolean trident, boolean flaming) {
+		BlockState st = level.getBlockState(pos);
+		Block b = st.getBlock();
+		boolean breaks = b instanceof net.minecraft.world.level.block.DecoratedPotBlock || b instanceof net.minecraft.world.level.block.ChorusFlowerBlock
+			|| trident && b instanceof net.minecraft.world.level.block.SpeleothemBlock;
+		boolean ignites = flaming && (b instanceof net.minecraft.world.level.block.TntBlock || b instanceof CampfireBlock
+			|| b instanceof net.minecraft.world.level.block.AbstractCandleBlock);
+		if (!breaks && !ignites) return Verdict.ALLOW;
+		Verdict v = canBreak(level, pos);
+		if (v.allowed()) return v;
+		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "the shot would " + (breaks ? "break" : "ignite") + " someone else's "
+			+ shortId(st) + " at " + pos.toShortString(), "aim somewhere else or move so the shot does not hit it");
 	}
 
 	/**
