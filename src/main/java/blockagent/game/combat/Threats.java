@@ -7,7 +7,6 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Blaze;
@@ -91,8 +90,8 @@ public final class Threats {
 
 	public static Kind kind(Entity e, boolean haveBow, Player player, Entity attacker) {
 		if (e instanceof Creeper) return Kind.EXPLODER;
-		// 鐵傀儡不是敵對生物，但被惹毛時打不過，跟凋零、伏守者一樣避開(M14)
-		if (e instanceof Warden || e instanceof WitherBoss || e instanceof EnderDragon || e instanceof IronGolem) return Kind.AVOID;
+		// 鐵傀儡被惹毛時照近戰打，打不打得過交給勝算(CombatPolicy.meleeThreatOf)，跟劫毀獸一樣
+		if (e instanceof Warden || e instanceof WitherBoss || e instanceof EnderDragon) return Kind.AVOID;
 		// 綁著嘎枝之心的嘎枝打不死(原版只有破壞心臟才會死)；沒綁心臟的(生怪蛋、指令)1 血，照近戰打
 		if (heartBound(e)) return Kind.AVOID;
 		if (e instanceof Ghast) return haveBow ? Kind.RANGED : Kind.AVOID;

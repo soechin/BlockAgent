@@ -27,6 +27,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -96,6 +97,8 @@ public final class Combat {
 	private static final double FOOTWORK_RANGE = 6;
 	/** 近戰怪地面速度到這裡就逃不掉(玩家衝刺 0.28 的 90%)。 */
 	private static final double OUTRUN_SPEED = 0.25;
+	/** 鐵傀儡在這個距離內算跑不贏(牠攻擊距離約 3 格，打中會擊飛)。 */
+	private static final double GOLEM_LAUNCH_RANGE = 4;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -208,13 +211,13 @@ public final class Combat {
 	/**
 	 * 16 格內最該處理的怪物；沒有回傳 null。只看自己和怪物，不看其他玩家(S4.7)。
 	 * 除了要避開的，都要看得到才算(H8：隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
-	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外(M14)。
+	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。
 	 *
 	 * @param ignore 剛收手、還在冷卻的怪物
 	 */
 	public static Threat pickThreat(Minecraft mc, Agent a, java.util.function.Predicate<Entity> ignore) {
 		LocalPlayer p = mc.player;
-		Entity attacker = a.observation.recentAttacker(mc, 100);
+		Entity attacker = a.observation.attacker(mc);
 		boolean bow = Bow.ready(p);
 		Threat best = null;
 		double bestD = Double.MAX_VALUE;
@@ -297,7 +300,7 @@ public final class Combat {
 		if (outmatched || target == null || (rangedObjective == null && targetKind(mc, readyToShoot(mc.player)) != Threats.Kind.RANGED)) {
 			return false;
 		}
-		Threats.Kind kind = Threats.kind(candidate, false, mc.player, agent.observation.recentAttacker(mc, 100));
+		Threats.Kind kind = Threats.kind(candidate, false, mc.player, agent.observation.attacker(mc));
 		return kind == Threats.Kind.MELEE || kind == Threats.Kind.NEUTRAL;
 	}
 
@@ -393,7 +396,7 @@ public final class Combat {
 	}
 
 	private Threats.Kind targetKind(Minecraft mc, boolean bow) {
-		return Threats.kind(target, bow, mc.player, agent.observation.recentAttacker(mc, 100));
+		return Threats.kind(target, bow, mc.player, agent.observation.attacker(mc));
 	}
 
 	/** 自衛反射什麼時候可以收手。 */
@@ -505,7 +508,7 @@ public final class Combat {
 			return Outcome.CONTINUE;
 		}
 		if (guardActive && outmatched) {
-			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt());
+			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), guard.faceAt());
 		}
 		// 近戰怪會比遠程那一下先打到自己(S9.1b 站位)：攻擊都在盾的前方 180 度內就面向中間一起擋，否則先照站位處理近戰怪
 		LivingEntity front = plan.front();
@@ -819,7 +822,8 @@ public final class Combat {
 			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false))
 			&& shoot(mc, "bow_first", 4.5)) return;
 		List<CombatPolicy.MeleeThreat> melee = others;
-		if (target instanceof Enemy || !hunting) {
+		// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
+		if (target instanceof Enemy || !hunting || Threats.angry(target)) {
 			melee = new ArrayList<>(others);
 			melee.add(CombatPolicy.meleeThreatOf(id(target)));
 		}
@@ -967,10 +971,10 @@ public final class Combat {
 	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
 	private List<Footwork.Foe> foes(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<Footwork.Foe> out = new ArrayList<>();
 		for (Entity e : threats(mc, TRIGGER_RANGE)) {
-			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker)) continue;
+			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker || Threats.angry(e))) continue;
 			Threats.Kind k = Threats.kind(e, false, p, attacker);
 			boolean melee = k != Threats.Kind.RANGED && k != Threats.Kind.AVOID;
 			if (k == Threats.Kind.AVOID || melee && Threats.flying(e)) continue;
@@ -1132,7 +1136,7 @@ public final class Combat {
 			}
 		}
 		if (!hasShield(mc) || !inMobReach(approaching, p, 0.5)
-			|| !ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), approaching.position())) return false;
+			|| !ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), approaching.position())) return false;
 		halt();
 		Moves.lookAt(p, approaching.getBoundingBox().getCenter());
 		raiseShield(mc);
@@ -1222,7 +1226,7 @@ public final class Combat {
 	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
 	private List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
 			Threats.Kind k = Threats.kind(e, false, p, attacker);
@@ -1461,15 +1465,18 @@ public final class Combat {
 	/**
 	 * 8 格內有近戰怪跑得跟自己衝刺差不多快(地面速度 ≥ 衝刺 0.28 的 90%：衛道士、豬布林、掠奪者、小殭屍…)：
 	 * 逃不掉，逃只會背對牠挨打(遊戲測試：困難模式逃離衛道士 30 秒，20 → 12 血)，不脫身、照站位和盾打。
+	 * 鐵傀儡走得慢，但打中會把人往上擊飛(擋下就不會)，貼身時跑不掉：4 格內也算(遊戲測試：貼身脫身 2.5 秒被打死，
+	 * 用盾正面打只掉 3 血，2026-11-30)。
 	 */
 	private boolean cannotOutrun(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		for (Entity e : threats(mc, 8)) {
 			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
 			Threats.Kind k = Threats.kind(e, false, p, attacker);
 			if (k == Threats.Kind.RANGED || k == Threats.Kind.AVOID) continue;
 			if (Footwork.groundSpeed(le) >= OUTRUN_SPEED) return true;
+			if (e instanceof IronGolem && e.distanceTo(p) <= GOLEM_LAUNCH_RANGE) return true;
 		}
 		return false;
 	}
@@ -1492,7 +1499,7 @@ public final class Combat {
 	/** range 格內的威脅(包含目標)。 */
 	private List<Entity> threats(Minecraft mc, double range) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<Entity> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(range), e -> e == target || Threats.isThreat(e, p, attacker))) {
 			if (e.isAlive() && e.distanceTo(p) <= range) out.add(e);
@@ -1508,7 +1515,7 @@ public final class Combat {
 
 	private double nearestMelee(Minecraft mc) {
 		double best = Double.MAX_VALUE;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		for (Entity e : threats(mc, 8)) {
 			if (Threats.kind(e, false, mc.player, attacker) != Threats.Kind.RANGED) best = Math.min(best, e.distanceTo(mc.player));
 		}
@@ -1538,7 +1545,7 @@ public final class Combat {
 	/** 在射程內看得到自己的遠程怪；16 格外的(烈焰使者等)要正在攻擊或打過自己才算。 */
 	private List<LivingEntity> archersSeeingMe(Minecraft mc) {
 		List<LivingEntity> out = new ArrayList<>();
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		for (Entity e : threats(mc, Threats.MAX_RANGE)) {
 			double d = e.distanceTo(mc.player);
 			if (d > Threats.attackRange(e) || (d > TRIGGER_RANGE && e != target && e != attacker && !Threats.angry(e))) continue;

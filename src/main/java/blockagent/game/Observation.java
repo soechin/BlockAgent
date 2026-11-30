@@ -91,6 +91,17 @@ public final class Observation {
 		return mc.level.getEntity(lastAttackerId);
 	}
 
+	/**
+	 * 算威脅用的攻擊者：5 秒內打過自己的；或最後打自己的非敵對生物(鐵傀儡、狼、蜜蜂)還在生氣。
+	 * 不然牠追著自己跑超過 5 秒就不算威脅，撤退會停下來回血被追上(2026-11-30 遊戲測試：鐵傀儡 14 → 2 血)。
+	 */
+	public Entity attacker(Minecraft mc) {
+		Entity recent = recentAttacker(mc, 100);
+		if (recent != null || lastAttackerId < 0 || mc.level == null) return recent;
+		Entity last = mc.level.getEntity(lastAttackerId);
+		return last != null && last.isAlive() && !(last instanceof Enemy) && Threats.angry(last) ? last : null;
+	}
+
 	/** 最近一次被打的攻擊者 id(無則 -1)與 tick(供自衛反射冷卻比對是否為收手後的新攻擊，P3-M2)。 */
 	public int lastAttackerId() {
 		return lastAttackerId;
@@ -196,7 +207,7 @@ public final class Observation {
 
 	private CombatPolicy.Danger danger(Minecraft mc, CombatPolicy.Readiness r, LocalLight light) {
 		LocalPlayer p = mc.player;
-		Entity attacker = recentAttacker(mc, 100);
+		Entity attacker = attacker(mc);
 		int hostiles = 0;
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(24), e -> Threats.isThreat(e, p, attacker))) {
 			if (e.distanceTo(p) <= 24) hostiles++;
@@ -518,7 +529,7 @@ public final class Observation {
 		Map<String, List<ItemEntity>> drops = new LinkedHashMap<>();
 		List<ItemFrame> frames = new ArrayList<>();
 		AABB box = p.getBoundingBox().inflate(radius);
-		Entity attacker = recentAttacker(mc, 100);
+		Entity attacker = attacker(mc);
 		for (Entity e : mc.level.getEntities(p, box, e -> !(e instanceof AbstractClientPlayer) && e.isAlive())) {
 			if (e instanceof ItemFrame frame) {
 				if (!frame.getItem().isEmpty()) frames.add(frame);
@@ -824,7 +835,7 @@ public final class Observation {
 		tickDanger(mc, t, firstOrResumed || changedDimension);
 		if (t % 20 == 0) {
 			Set<Integer> now = new HashSet<>();
-			Entity attacker = recentAttacker(mc, 100);
+			Entity attacker = attacker(mc);
 			for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(16), e -> Threats.isThreat(e, p, attacker))) {
 				now.add(e.getId());
 				if (!reportedHostiles.contains(e.getId())) {

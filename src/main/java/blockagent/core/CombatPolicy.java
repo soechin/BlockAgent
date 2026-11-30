@@ -117,6 +117,8 @@ public final class CombatPolicy {
 			case "piglin", "zombified_piglin" -> new MeleeThreat(8, 0);
 			case "wither_skeleton" -> new MeleeThreat(8, 4);
 			case "ravager" -> new MeleeThreat(12, 0);
+			// 原版 26.3：攻擊力 15，每下 7.5 + 0..14，平均 14.5
+			case "iron_golem" -> new MeleeThreat(14.5, 0);
 			case "piglin_brute", "vindicator" -> new MeleeThreat(13, 0);
 			default -> DEFAULT_MELEE;
 		};

@@ -1694,7 +1694,7 @@ public final class Tools {
 	 * 目的地被怪物圍住(在遠程怪射程或近戰怪 8 格內)：尋路會盡量繞開，但目的地本身繞不開，先告訴 AI(S9.1b)。
 	 */
 	static void warnHostileDestination(Agent a, Minecraft mc, int x, Integer y, int z) {
-		String near = a.danger.nearDestination(mc, a.observation.recentAttacker(mc, 100), x, y, z, a.tick());
+		String near = a.danger.nearDestination(mc, a.observation.attacker(mc), x, y, z, a.tick());
 		if (near.isEmpty()) return;
 		a.events.add("destination_hostile", blockagent.core.Event.Level.PROMPT, Kv.of().put("target", x + "," + (y == null ? "~" : y) + "," + z)
 			.put("hostiles", near) + " | hint=hostiles are around the destination; wait for daylight, clear them with good gear, or go somewhere else");

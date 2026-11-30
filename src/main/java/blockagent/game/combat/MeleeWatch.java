@@ -4,13 +4,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.monster.Enemy;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 記住每隻近戰怪上一次揮手的時間(docs/SPEC.md S9.1b)。原版 26.3 的近戰攻擊(MeleeAttackGoal)是
+ * 記住每隻生物上一次揮手的時間(敵對生物，加上鐵傀儡、狼這類被惹毛會打人的)(docs/SPEC.md S9.1b)。原版 26.3 的近戰攻擊(MeleeAttackGoal)是
  * 揮手、打、把冷卻設成 20 tick，所以牠揮完之後 20 tick 內不會再出手：這段時間放盾去砍最安全。
  * 客戶端看得到揮手(isSwinging 從 false 變 true)。只在 client thread 使用。
  */
@@ -27,7 +26,7 @@ public final class MeleeWatch {
 			return;
 		}
 		Map<Integer, Boolean> seen = new HashMap<>();
-		for (Mob m : mc.level.getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(RANGE), m -> m.isAlive() && m instanceof Enemy)) {
+		for (Mob m : mc.level.getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(RANGE), Mob::isAlive)) {
 			boolean s = m.isSwinging();
 			if (s && !swinging.getOrDefault(m.getId(), false)) lastSwing.put(m.getId(), now);
 			seen.put(m.getId(), s);

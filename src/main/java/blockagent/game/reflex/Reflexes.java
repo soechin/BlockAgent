@@ -289,7 +289,7 @@ public final class Reflexes {
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
 		if (agent.tick() % 10 == 0) {
-			agent.danger.refresh(mc, agent.observation.recentAttacker(mc, 100), agent.tick());
+			agent.danger.refresh(mc, agent.observation.attacker(mc), agent.tick());
 			agent.burnEdges.refresh(mc);
 		}
 
@@ -339,7 +339,7 @@ public final class Reflexes {
 	/** 威脅：敵對生物，加上生氣了或剛打過自己的中立生物(S9.1b)。 */
 	private List<Entity> hostiles(Minecraft mc, double r) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		return mc.level.getEntities(p, p.getBoundingBox().inflate(r), e -> Threats.isThreat(e, p, attacker));
 	}
 
@@ -676,7 +676,7 @@ public final class Reflexes {
 		if (threats.isEmpty()) return;
 		List<BlockPos> from = new ArrayList<>();
 		List<Entity> groundPursuers = new ArrayList<>();
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		boolean tooCloseForCover = false;
 		for (Entity threat : threats) {
 			from.add(threat.blockPosition());
@@ -1067,7 +1067,7 @@ public final class Reflexes {
 		boolean unsafe = hard && hardRecoveryUnsafe(mc, retreatPhase == RetreatPhase.RUN);
 		if (hard) retreatClearTicks = CombatPolicy.hardRecoveryClearTicks(retreatClearTicks, unsafe);
 		boolean meleeClose = false;
-		for (Entity e : hostiles(mc, hard ? 6 : 4)) meleeClose |= Threats.kind(e, false, p, agent.observation.recentAttacker(mc, 100)) != Threats.Kind.RANGED;
+		for (Entity e : hostiles(mc, hard ? 6 : 4)) meleeClose |= Threats.kind(e, false, p, agent.observation.attacker(mc)) != Threats.Kind.RANGED;
 		retreatDodge.release(mc);
 		boolean guarding = retreatGuard.update(mc, agent.tick());
 		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
@@ -1083,7 +1083,7 @@ public final class Reflexes {
 			return;
 		}
 		if (!meleeClose && guarding
-			&& ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), retreatGuard.faceAt())) {
+			&& ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), retreatGuard.faceAt())) {
 			stopEating(mc);
 			if (hard) retreatPhase = RetreatPhase.RUN;
 			Bari.stopAll();
@@ -1151,7 +1151,7 @@ public final class Reflexes {
 
 	private boolean hardRetreatNeeded(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
 		int shooters = 0;
 		for (Entity threat : hostiles(mc, Combat.TRIGGER_RANGE)) {
@@ -1167,7 +1167,7 @@ public final class Reflexes {
 
 	private boolean normalHeavyRetreatNeeded(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
 		for (Entity threat : hostiles(mc, 6)) {
 			double distance = player.distanceTo(threat);
@@ -1207,7 +1207,7 @@ public final class Reflexes {
 	 */
 	private List<Entity> longRangeShooters(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<Entity> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
 			e -> e instanceof net.minecraft.world.entity.monster.Enemy && e.isAlive() && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
@@ -1221,7 +1221,7 @@ public final class Reflexes {
 	private int visibleRangedThreats(Minecraft mc, double r) {
 		int n = 0;
 		for (Entity e : hostiles(mc, r)) {
-			if (e.distanceTo(mc.player) <= r && Threats.kind(e, false, mc.player, agent.observation.recentAttacker(mc, 100)) == Threats.Kind.RANGED && mc.player.hasLineOfSight(e)) n++;
+			if (e.distanceTo(mc.player) <= r && Threats.kind(e, false, mc.player, agent.observation.attacker(mc)) == Threats.Kind.RANGED && mc.player.hasLineOfSight(e)) n++;
 		}
 		return n;
 	}
@@ -1255,7 +1255,7 @@ public final class Reflexes {
 		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開(S9.1b)
 		boolean fled = (k == Kind.SELF_DEFENSE && combat != null && combat.outmatched()) || k == Kind.RETREAT;
 		if (fled && mc.player != null && mc.level != null) {
-			Entity attacker = agent.observation.recentAttacker(mc, 100);
+			Entity attacker = agent.observation.attacker(mc);
 			agent.danger.remember(mc, attacker, 32, agent.tick());
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
 			agent.danger.refresh(mc, attacker, agent.tick());

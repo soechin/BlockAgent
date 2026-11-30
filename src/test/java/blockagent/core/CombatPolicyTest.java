@@ -404,4 +404,15 @@ class CombatPolicyTest {
 		double witherRetreat = CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")));
 		assertTrue(witherRetreat >= 9.0 && witherRetreat < CombatPolicy.RECOVERED_HP);
 	}
+
+	@Test
+	void ironGolemIsJudgedByOddsLikeRavager() {
+		// 鐵傀儡普通難度平均 14.5，跟劫毀獸(12)同級；勝算不算盾牌，滿血鑽石甲自衛時也判定不划算
+		CombatPolicy.MeleeThreat golem = CombatPolicy.meleeThreatOf("iron_golem");
+		assertTrue(golem.baseHit() > CombatPolicy.meleeThreatOf("ravager").baseHit());
+		CombatPolicy.Fighter diamond = new CombatPolicy.Fighter(20, 7, 0.625, 20, true, false, true, true);
+		assertFalse(CombatPolicy.worthFighting(diamond, 100, 2, java.util.List.of(golem), 0, false));
+		// 打殘的鐵傀儡就划算了
+		assertTrue(CombatPolicy.worthFighting(diamond, 7, 2, java.util.List.of(golem), 0, false));
+	}
 }

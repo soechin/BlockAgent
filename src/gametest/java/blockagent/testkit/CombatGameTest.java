@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.core.CombatPolicy;
 import blockagent.game.Bari;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
@@ -110,6 +111,8 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("axe")) vindicatorKeepsShield(k, c);
 			if (TestKit.runCase("ravager")) hitStunnedRavager(k, c);
 			if (TestKit.runCase("creaking")) avoidHeartBoundCreaking(k, c);
+			if (TestKit.runCase("iron_golem")) ironGolemDefense(k, c);
+			if (TestKit.runCase("iron_golem_hunt")) ironGolemHunt(k, c);
 			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
 			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
 			if (TestKit.runCase("evoker_pursuit")) evokerPursuit(k, c);
@@ -1052,6 +1055,66 @@ public class CombatGameTest implements FabricClientGameTest {
 		k.cmd("kill @e[type=minecraft:creaking]");
 		check(dead && alive(k), "沒綁心臟的嘎枝只有 1 血，hunt 應該打死：" + summaries(log));
 		System.out.println("[ok] 沒綁心臟的嘎枝：hunt 打死 | " + summaries(log));
+	}
+
+	/**
+	 * 被惹毛的鐵傀儡(2026-11-30)：貼身時跑不掉(打中會擊飛)，自衛不脫身、用盾正面打，不當避開類 flee；
+	 * hunt 滿血照打。
+	 */
+	private void ironGolemDefense(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		wearDiamond(k);
+		k.cmd("summon minecraft:iron_golem " + TestKit.pos(c.offset(4, 0, 0)) + " {PersistenceRequired:1b}");
+		angerGolems(k);
+		float[] lowest = {20};
+		boolean dead = waitFor(k, 20 * 45, () -> {
+			lowest[0] = Math.min(lowest[0], k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+			return count(k, EntityTypes.IRON_GOLEM) == 0;
+		});
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:iron_golem]");
+		check(!log.contains("iron_golem：disengage_outmatched") && !log.contains("flee_iron_golem"), "貼身的鐵傀儡不應該脫身：" + summaries(log));
+		// 鐵傀儡不是敵對生物，打到第一下才算威脅(鑽石甲一下約 5–9)，之後用盾擋
+		check(dead && alive(k) && lowest[0] >= 8, "應用盾正面打死鐵傀儡(最低血量 " + lowest[0] + ")：" + summaries(log));
+		System.out.println("[ok] 鐵傀儡自衛：正面打死，最低血量 " + lowest[0] + " | " + summaries(log));
+	}
+
+	private void ironGolemHunt(TestKit k, BlockPos c) throws Exception {
+		int huntMark = gearUp(k, c, true);
+		wearDiamond(k);
+		k.cmd("summon minecraft:iron_golem " + TestKit.pos(c.offset(5, 0, 0)) + " {PersistenceRequired:1b}");
+		var r = k.ai.call(k.ctx, "hunt", args("target", "iron_golem", "wait_sec", 0));
+		check(r.ok(), "hunt 應能開始：" + r.text());
+		float[] low = {20};
+		boolean ended = waitFor(k, 20 * 60, () -> {
+			low[0] = Math.min(low[0], k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+			return count(k, EntityTypes.IRON_GOLEM) == 0 || since(k, huntMark).contains("iron_golem：disengage_outmatched");
+		});
+		String log = since(k, huntMark);
+		boolean killed = count(k, EntityTypes.IRON_GOLEM) == 0;
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:iron_golem]");
+		check(ended && alive(k), "hunt 鐵傀儡 60 秒內應打死或在打不贏時脫身：" + summaries(log));
+		check(killed || low[0] <= CombatPolicy.RECOVERED_HP + 0.5, "滿血 hunt 不應該一開始就脫身(最低血量 " + low[0] + ")：" + summaries(log));
+		System.out.println("[ok] 鐵傀儡 hunt：" + (killed ? "打死" : "打不贏脫身") + "，最低血量 " + low[0] + " | " + summaries(log));
+	}
+
+	/** 平常就穿著鑽石甲(鐵傀儡沒穿甲一下最多 21.5，等戰前換裝來不及)。 */
+	private static void wearDiamond(TestKit k) {
+		for (String[] slot : new String[][]{{"head", "helmet"}, {"chest", "chestplate"}, {"legs", "leggings"}, {"feet", "boots"}}) {
+			k.cmd("item replace entity @p armor." + slot[0] + " with minecraft:diamond_" + slot[1]);
+		}
+		k.ctx.waitTicks(4);
+	}
+
+	/** 讓鐵傀儡對自己生氣(原版 NeutralMob 的憤怒目標)，牠就會來打自己。 */
+	private static void angerGolems(TestKit k) {
+		k.onServer(s -> s.overworld().getEntities(EntityTypes.IRON_GOLEM, Entity::isAlive).forEach(g -> {
+			g.setPersistentAngerTarget(net.minecraft.world.entity.EntityReference.of(k.me(s)));
+			g.startPersistentAngerTimer();
+			g.setTarget(k.me(s));
+		}));
 	}
 
 	/** 深海守衛瞄準自己時，躲到牆後切斷雷射。 */

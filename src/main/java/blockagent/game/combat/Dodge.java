@@ -45,7 +45,7 @@ public final class Dodge {
 
 	private static List<Footwork.Foe> foes(Minecraft mc, Agent agent) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.recentAttacker(mc, 100);
+		Entity attacker = agent.observation.attacker(mc);
 		List<Footwork.Foe> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE), x -> Threats.isThreat(x, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || !e.isAlive()) continue;
