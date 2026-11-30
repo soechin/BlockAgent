@@ -14,6 +14,7 @@ import blockagent.game.RuleGuard;
 import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.tasks.Moves;
+import blockagent.mixin.SpellcasterIllagerAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -35,11 +36,14 @@ import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Guardian;
 import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.illager.Evoker;
+import net.minecraft.world.entity.projectile.EvokerFangs;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -85,6 +89,9 @@ public final class Combat {
 	private static final int SHIELD_MIN_HOLD = 12;
 	/** 跳劈從起跳到落下砍到約 7–10 tick：最快的近戰怪要這麼久以後才打得到自己才跳。 */
 	private static final int CRIT_SAFE = 10;
+	/** 原版 SpellcasterIllager 的客戶端同步法術 ID。 */
+	private static final byte SUMMON_VEX = 1;
+	private static final byte FANGS = 2;
 	/** 近戰站位的範圍：目標在這個距離內、看得到時用 {@link Footwork} 一步一步走，更遠才交給 Baritone 走過去。 */
 	private static final double FOOTWORK_RANGE = 6;
 	/** 近戰怪地面速度到這裡就逃不掉(玩家衝刺 0.28 的 90%)。 */
@@ -98,6 +105,11 @@ public final class Combat {
 	private final boolean hunting;
 
 	private LivingEntity target;
+	/** 正面處理持續貼身的怪時，保留原本要追的遠程目標。 */
+	private LivingEntity rangedObjective;
+	private LivingEntity pursuer;
+	private long pressureSince;
+	private int pursuerReachIn = Integer.MAX_VALUE;
 	private String tactic;
 	private final Set<String> used = new LinkedHashSet<>();
 	private int backoff;
@@ -275,6 +287,33 @@ public final class Combat {
 	/** 換目標(或第一次指定)。 */
 	public void engage(LivingEntity e) {
 		if (e == target) return;
+		rangedObjective = null;
+		pursuer = null;
+		engageTarget(e);
+	}
+
+	/** 近戰壓力由戰鬥每 tick 自己判斷，避免反射只依距離換掉遠程目標。 */
+	public boolean handlesPursuer(Minecraft mc, LivingEntity candidate) {
+		if (outmatched || target == null || (rangedObjective == null && targetKind(mc, readyToShoot(mc.player)) != Threats.Kind.RANGED)) {
+			return false;
+		}
+		Threats.Kind kind = Threats.kind(candidate, false, mc.player, agent.observation.recentAttacker(mc, 100));
+		return kind == Threats.Kind.MELEE || kind == Threats.Kind.NEUTRAL;
+	}
+
+	public boolean resumeRangedPursuit(Minecraft mc) {
+		if (outmatched || rangedObjective == null) return false;
+		LivingEntity ranged = rangedObjective;
+		rangedObjective = null;
+		if (!ranged.isAlive() || mc.level.getEntity(ranged.getId()) != ranged
+			|| ranged.distanceTo(mc.player) > Threats.attackRange(ranged)) return false;
+		pursuer = null;
+		engageTarget(ranged);
+		agent.log.log(source, logPrefix + "_retarget", id(ranged) + " resume_ranged");
+		return true;
+	}
+
+	private void engageTarget(LivingEntity e) {
 		if (target != null) {
 			boolean died = targetDied();
 			if (died && recentlyAttackedTarget()) kills++;
@@ -415,6 +454,7 @@ public final class Combat {
 		shooting = false;
 		drawStopReason = null;
 		blockingSwing = false;
+		pursuerReachIn = Integer.MAX_VALUE;
 		releaseStepKeys(mc);
 		Creeper swelling = nearestSwellingCreeper(mc, 5);
 		if (swelling != null) {
@@ -490,9 +530,10 @@ public final class Combat {
 			}
 			guardActive = false;
 		}
-		// 最先打得到自己的近戰怪先處理(多隻時拉開距離差，一次只接一隻)
-		if (!hunting && !outmatched && front != null && front != target && plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN
-			&& agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
+		boolean rangedPursuit = rangedObjective != null || k == Threats.Kind.RANGED;
+		// 其他近戰交手沿用最快接觸的目標，遠程追擊另外判斷是否值得停下。
+		if (!hunting && !outmatched && !rangedPursuit && front != null && front != target
+			&& plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN && agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
 			retargetFront(front);
 			return Outcome.CONTINUE;
 		}
@@ -515,6 +556,7 @@ public final class Combat {
 			holdGuard(mc);
 			return Outcome.CONTINUE;
 		}
+		if (!hunting && !outmatched && rangedPursuit && handlePursuitPressure(mc, bow, los)) return Outcome.CONTINUE;
 		// 走不近的判斷(R2)：擋箭的 tick 不算；砍中時在 strike() 重算
 		if (d < closest - 0.5) {
 			closest = d;
@@ -1023,17 +1065,89 @@ public final class Combat {
 			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
 	}
 
+	private boolean handlePursuitPressure(Minecraft mc, boolean bow, boolean los) {
+		LocalPlayer p = mc.player;
+		LivingEntity ranged = rangedObjective != null ? rangedObjective : target;
+		double travelSpeed = Footwork.travelSpeed(p);
+		double neededDistance = bow && los ? 0 : Math.max(0,
+			Math.sqrt(ranged.getBoundingBox().distanceToSqr(p.getEyePosition())) - p.entityInteractionRange());
+		int window = CombatPolicy.pursuitWindow(cooldownTicks(p), (int) Math.ceil(neededDistance / travelSpeed), Footwork.MARGIN);
+		Footwork.Foe nearest = null;
+		int reachIn = Integer.MAX_VALUE;
+		for (Entity e : threats(mc, 6)) {
+			if (!(e instanceof LivingEntity mob) || e == ranged || e instanceof Creeper || !handlesPursuer(mc, mob)
+				|| !p.hasLineOfSight(e) || Math.abs(e.getY() - p.getY()) > 3) continue;
+			boolean flying = Threats.flying(e);
+			if (e instanceof Vex vex && !vex.isCharging() && !inMobReach(e, p, 0.5)) continue;
+			double speed = flying ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
+			var foe = new Footwork.Foe(mob, true, speed, agent.meleeWatch.readyIn(mob, agent.tick()));
+			int arrival = Footwork.arriveTicks(foe, p.position(), p);
+			if (arrival < reachIn || (arrival == reachIn && nearest != null && speed > nearest.speed())) {
+				nearest = foe;
+				reachIn = arrival;
+			}
+		}
+		pursuerReachIn = reachIn;
+		if (rangedObjective != null) {
+			if (agent.tick() - lastFrontTick < FRONT_COOLDOWN || reachIn < window) return false;
+			return resumeRangedPursuit(mc);
+		}
+		if (nearest == null || reachIn >= window) {
+			pursuer = null;
+			return false;
+		}
+		LivingEntity approaching = nearest.e();
+		if (pursuer != approaching) {
+			pursuer = approaching;
+			pressureSince = agent.tick();
+		}
+		int safeStepIn = reachIn;
+		if (plan.step() != null) {
+			Vec3 next = p.position().add(plan.step().scale(travelSpeed * Footwork.STEP_TICKS));
+			safeStepIn = Footwork.arriveTicks(nearest, next, p);
+		}
+		if (CombatPolicy.shouldFightPursuer(reachIn, safeStepIn, window, (int) (agent.tick() - pressureSince),
+			nearest.speed(), travelSpeed, Footwork.MARGIN, !Threats.flying(approaching))) {
+			rangedObjective = ranged;
+			retargetFront(approaching);
+			BlockPos cover = coverInTime(mc, List.of(ranged), reachIn);
+			if (cover != null) goTo(new GoalBlock(cover), cover);
+			return true;
+		}
+		if (reachIn > Footwork.MARGIN || (reachIn > 2 && canStrikeNow(mc, los))) return false;
+		return checkPursuer(mc, approaching);
+	}
+
+	private boolean checkPursuer(Minecraft mc, LivingEntity approaching) {
+		LocalPlayer p = mc.player;
+		if (p.isWithinEntityInteractionRange(approaching, 0) && p.getAttackStrengthScale(0) >= 0.9f) {
+			cancelDraw(mc, "melee_pressure");
+			selectMeleeWeapon(mc, approaching);
+			if (p.getAttackStrengthScale(0) >= 0.9f && agent.guard.canAttack(approaching).allowed()) {
+				halt();
+				Moves.lookAt(p, approaching.getBoundingBox().getCenter());
+				attackTarget(mc, approaching, false);
+				tactic("check_pursuer");
+				return true;
+			}
+		}
+		if (!hasShield(mc) || !inMobReach(approaching, p, 0.5)
+			|| !ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), approaching.position())) return false;
+		halt();
+		Moves.lookAt(p, approaching.getBoundingBox().getCenter());
+		raiseShield(mc);
+		tactic("guard_pursuer");
+		return true;
+	}
+
 	private void retargetFront(LivingEntity front) {
 		lastFrontTick = agent.tick();
-		engage(front);
+		engageTarget(front);
 		agent.log.log(source, logPrefix + "_retarget", id(front) + " front_runner dist=" + fmt(front.distanceTo(Minecraft.getInstance().player)));
 		tactic("front_runner");
 	}
 
-	/**
-	 * 盾擋不住的攻擊(S9.1b)：深海守衛瞄準自己時躲到切斷視線的地方(雷射要瞄 80 tick 才打下來)；
-	 * 喚魔者施法時，離得遠就往側邊閃(尖牙沿直線過來)，貼太近就退開(尖牙圍著牠一圈)。
-	 */
+	/** 深海守衛瞄準自己時找掩體，尖牙則避開實際會咬到的落點。 */
 	private boolean dodgeUnblockable(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		List<LivingEntity> lasers = new ArrayList<>();
@@ -1050,32 +1164,59 @@ public final class Combat {
 				return true;
 			}
 		}
-		for (Evoker ev : mc.level.getEntitiesOfClass(Evoker.class, p.getBoundingBox().inflate(TRIGGER_RANGE), Evoker::isAlive)) {
-			if (!ev.isCastingSpell() || !p.hasLineOfSight(ev)) continue;
-			lowerShield(mc);
-			cancelDraw(mc, "fangs");
-			if (ev.distanceTo(p) <= 3.2) {
-				if (ev == target && strike(mc)) {
-					tactic("hit_caster");
-					return true;
-				}
-				tactic("leave_fang_ring");
-				flee(ev, 5);
-				return true;
+		return dodgeFangs(mc);
+	}
+
+	private boolean dodgeFangs(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		// 尖牙在開始動畫後約 8 tick 咬一次。同步剛到或動畫過半以前都視為有風險。
+		AABB body = p.getBoundingBox();
+		Vec3 velocity = p.getDeltaMovement().multiply(1, 0, 1);
+		List<EvokerFangs> fangs = mc.level.getEntitiesOfClass(EvokerFangs.class, body.inflate(4),
+			fang -> fang.getAnimationProgress(0f) < 0.5f);
+		// 近距離尖牙會在施法者 1.5／2.5 格形成兩圈，生成前先為自己留出空間。
+		Evoker caster = fangs.isEmpty() ? mc.level.getEntitiesOfClass(Evoker.class, body.inflate(3.2),
+			ev -> ev.isAlive() && ev.distanceTo(p) < 3.2 && p.hasLineOfSight(ev) && evokerSpell(ev) == FANGS)
+			.stream().min(java.util.Comparator.comparingDouble(p::distanceToSqr)).orElse(null) : null;
+		if (caster == null && !fangsHit(fangs, body.inflate(0.2, 0, 0.2).expandTowards(velocity.scale(3)))) return false;
+
+		Vec3 forward = target.position().subtract(p.position()).multiply(1, 0, 1).normalize();
+		Vec3 move = null;
+		double best = -Double.MAX_VALUE;
+		for (int i = 0; i < 8; i++) {
+			double angle = i * Math.PI / 4;
+			Vec3 dir = new Vec3(Math.cos(angle), 0, Math.sin(angle));
+			Vec3 step = dir.scale(0.85);
+			if (!Footwork.walkable(mc.level, p, p.position().add(step.scale(0.5)))
+				|| !Footwork.walkable(mc.level, p, p.position().add(step)) || fangsHit(fangs, body.move(step))) continue;
+			double score = (outmatched ? -1 : 1) * dir.dot(forward) + 0.25 * dir.dot(velocity.normalize());
+			if (caster != null) score = p.position().add(step).distanceToSqr(caster.position());
+			if (score > best) {
+				best = score;
+				move = dir;
 			}
-			halt();
-			Moves.lookAt(p, ev.getBoundingBox().getCenter());
-			Vec3 look = p.getLookAngle().multiply(1, 0, 1).normalize();
-			Vec3 left = new Vec3(look.z, 0, -look.x);
-			boolean goLeft = (agent.tick() / 20) % 2 == 0;
-			if (hazardAt(mc, goLeft ? left : left.scale(-1))) goLeft = !goLeft;
-			mc.options.keyLeft.setDown(goLeft);
-			mc.options.keyRight.setDown(!goLeft);
-			stepKeys = true;
-			tactic("dodge_fangs");
-			return true;
 		}
-		return false;
+		lowerShield(mc);
+		cancelDraw(mc, "fangs");
+		halt();
+		releaseWaterKeys(mc);
+		if (move != null) {
+			Moves.lookAt(p, p.getEyePosition().add(move));
+			mc.options.keyUp.setDown(true);
+			footUp = true;
+			stepKeys = true;
+			if (p.getFoodData().getFoodLevel() > 6) p.setSprinting(true);
+		}
+		tactic("dodge_fangs");
+		return true;
+	}
+
+	private static byte evokerSpell(Evoker evoker) {
+		return evoker.getEntityData().get(SpellcasterIllagerAccessor.blockagent$spellCastingId());
+	}
+
+	private static boolean fangsHit(List<EvokerFangs> fangs, AABB body) {
+		return fangs.stream().anyMatch(fang -> fang.getBoundingBox().inflate(0.2, 0, 0.2).intersects(body));
 	}
 
 	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
@@ -1090,23 +1231,6 @@ public final class Combat {
 			}
 		}
 		return out;
-	}
-
-	/** 往 direction 方向 1 格是落差 4 格以上、岩漿、水或火(被擊退進去會燒起來)。 */
-	private boolean hazardAt(Minecraft mc, Vec3 direction) {
-		LocalPlayer p = mc.player;
-		Vec3 away = direction.multiply(1, 0, 1);
-		if (away.lengthSqr() < 1e-4) return false;
-		Vec3 at = p.position().add(away.normalize());
-		BlockPos b = BlockPos.containing(at.x, p.getY(), at.z);
-		Level level = mc.level;
-		if (mc.level.getBlockState(b).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock) return true;
-		for (int dy = 0; dy >= -4; dy--) {
-			BlockPos c = b.offset(0, dy, 0);
-			if (!level.getFluidState(c).isEmpty()) return true;
-			if (dy < 0 && !level.getBlockState(c).getCollisionShape(level, c).isEmpty()) return false;
-		}
-		return true;
 	}
 
 	/** 引爆比持續追擊、舉盾擋箭或走向原本的掩體更急迫。 */
@@ -1152,7 +1276,7 @@ public final class Combat {
 		// 衝刺擊退：出手前一 tick 先切好近戰武器，再按住前進並開衝刺，避免下一 tick 換武器重設冷卻
 		if (!sprintWindup && los && inReach(mc) && !mc.player.isSprinting() && mc.player.getFoodData().getFoodLevel() > 6
 			&& mc.player.onGround()) {
-			selectMeleeWeapon(mc);
+			selectMeleeWeapon(mc, target);
 			if (mc.player.getAttackStrengthScale(0) >= 0.9f) {
 				halt();
 				lowerShield(mc);
@@ -1189,6 +1313,10 @@ public final class Combat {
 		if (hunting && !me.hard() && st == CombatPolicy.RangedStance.COVER) {
 			st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
 		}
+		boolean summoning = target instanceof Evoker ev && los && me.hp() > CombatPolicy.RECOVERED_HP
+			&& evokerSpell(ev) == SUMMON_VEX
+			&& st != CombatPolicy.RangedStance.SHOOT && st != CombatPolicy.RangedStance.COVER;
+		if (summoning) st = CombatPolicy.RangedStance.CHARGE;
 		if (st != CombatPolicy.RangedStance.AMBUSH) ambushing = false;
 		if (st == CombatPolicy.RangedStance.SHOOT) {
 			if (shoot(mc, "bow_duel", 5)) return;
@@ -1206,7 +1334,7 @@ public final class Combat {
 			return;
 		}
 		if (strike(mc)) {
-			tactic("charge");
+			tactic(summoning ? "press_during_summon" : "charge");
 			return;
 		}
 		if (blocked != null) return;
@@ -1216,7 +1344,8 @@ public final class Combat {
 		}
 		// 兩輪射擊之間：放下盾牌往前衝(牠再拉弓時 ShieldGuard 會先擋)
 		lowerShield(mc);
-		tactic(st == CombatPolicy.RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
+		if (summoning) tactic("press_during_summon");
+		else tactic(st == CombatPolicy.RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
 		approach(mc);
 	}
 
@@ -1443,9 +1572,9 @@ public final class Combat {
 	// ---- 動作 ----
 
 	/** 依身旁有沒有受保護生物挑近戰武器並切到主手，回傳實際使用的武器數值。 */
-	private Inv.Weapon selectMeleeWeapon(Minecraft mc) {
+	private Inv.Weapon selectMeleeWeapon(Minecraft mc, LivingEntity opponent) {
 		LocalPlayer p = mc.player;
-		if (RuleGuard.protectedNearTarget(p, target) != null) {
+		if (RuleGuard.protectedNearTarget(p, opponent) != null) {
 			if (!Inv.selectBestWeapon(mc, s -> s.is(ItemTags.AXES))) Inv.selectInHand(mc, s -> !s.is(ItemTags.SWORDS));
 			return Inv.bestWeapon(p, s -> s.is(ItemTags.AXES));
 		}
@@ -1468,7 +1597,7 @@ public final class Combat {
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		// 先換武器再看冷卻：換手上的東西會重設冷卻。
 		// 目標旁邊有玩家、寵物或村民時不用劍：劍的橫掃會打到牠們(M14)，改用斧頭或其他東西
-		Inv.Weapon weapon = selectMeleeWeapon(mc);
+		Inv.Weapon weapon = selectMeleeWeapon(mc, target);
 		float cd = p.getAttackStrengthScale(0);
 		boolean crit = false;
 		// 先擋再砍：牠快能出手時舉盾等這一下打在盾上，剛揮完才放盾砍
@@ -1487,7 +1616,7 @@ public final class Combat {
 			jumpedForCrit = false;
 			// 苦力怕要的是擊退，不跳；擋箭空檔直接平砍，不放盾起跳
 			// 跳劈約 10 tick 才落下：起跳前最快的近戰怪要在這之後才打得到自己(站位算的，S9.1b)
-			if (!(target instanceof Creeper) && plan.safeNow() >= CRIT_SAFE
+			if (!(target instanceof Creeper) && Math.min(plan.safeNow(), pursuerReachIn) >= CRIT_SAFE
 				&& CombatPolicy.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
 				headroom(mc), weapon.interval(), cd, guardActive)) {
 				lowerShield(mc);
@@ -1510,25 +1639,34 @@ public final class Combat {
 			}
 			return false;
 		}
+		attackTarget(mc, target, crit);
+		return true;
+	}
+
+	private void attackTarget(Minecraft mc, LivingEntity opponent, boolean crit) {
+		LocalPlayer p = mc.player;
 		lowerShield(mc);
 		// 原版暴擊不能在衝刺中
 		if (crit && p.isSprinting()) p.setSprinting(false);
-		int swingNow = agent.meleeWatch.readyIn(target, agent.tick());
-		agent.log.log(source, logPrefix + "_attack", id(target) + " 距離 " + fmt(target.distanceTo(p)) + (crit ? " crit" : "")
+		int swingNow = agent.meleeWatch.readyIn(opponent, agent.tick());
+		agent.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
-		mc.gameMode.attack(p, target);
+		mc.gameMode.attack(p, opponent);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;
-		lastHitId = target.getId();
-		lastHitTick = agent.tick();
 		swings++;
 		if (crit) crits++;
 		jumpedForCrit = false;
-		ambushing = false;
-		// 打中會把目標擊退：從這裡重新算「走不近」(R2)
-		closest = target.distanceTo(p);
-		noCloserTicks = 0;
-		return true;
+		if (opponent == target) {
+			lastHitId = target.getId();
+			lastHitTick = agent.tick();
+			ambushing = false;
+			// 打中會把目標擊退：從這裡重新算「走不近」(R2)
+			closest = target.distanceTo(p);
+			noCloserTicks = 0;
+		} else {
+			targets.add(id(opponent));
+		}
 	}
 
 	/** 頭上兩格內沒有方塊，跳得起來。 */

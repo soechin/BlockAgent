@@ -7,6 +7,18 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 戰鬥與反射純邏輯決策測試(P3-H4、P3-H5、P3-M2、P3-M13)。 */
 class CombatPolicyTest {
 	@Test
+	void pursueRangedUntilMeleePressureClosesTheAttackWindow() {
+		int window = CombatPolicy.pursuitWindow(4, 12, 6);
+		assertEquals(18, window);
+		assertFalse(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.14, 0.28, 6, true));
+		assertTrue(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.30, 0.28, 6, true));
+		assertTrue(CombatPolicy.shouldFightPursuer(8, 10, window, 14, 0.14, 0.28, 6, true));
+		assertFalse(CombatPolicy.shouldFightPursuer(4, 20, window, 14, 0.30, 0.28, 6, true));
+		assertFalse(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.35, 0.28, 6, false));
+		assertTrue(CombatPolicy.shouldFightPursuer(4, 9, window, 14, 0.35, 0.28, 6, false));
+	}
+
+	@Test
 	void doesNotWaitInReachWithoutLineOfSight() {
 		assertTrue(CombatPolicy.shouldWaitInReach(true, true));
 		assertFalse(CombatPolicy.shouldWaitInReach(true, false), "隔牆看不到時不可停在 inReach，必須走過去");

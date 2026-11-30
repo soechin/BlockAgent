@@ -16,6 +16,19 @@ public final class CombatPolicy {
 
 	/** 撤退線：血量到這裡就撤退；勝算也以「打完還在這條線以上」為準。 */
 	public static final float RETREAT_HP = 6f;
+	private static final int PURSUER_PRESSURE_TICKS = 14;
+
+	/** 半秒左右的安全空檔足以出手或推進一段路；過遠的目標按路段重新評估。 */
+	public static int pursuitWindow(int cooldown, int approachTicks, int margin) {
+		return Math.min(24, Math.max(cooldown, approachTicks) + margin);
+	}
+
+	/** 快怪已貼近，或同一隻怪持續封住進攻方向，就正面處理。 */
+	public static boolean shouldFightPursuer(int reachIn, int safeStepIn, int attackWindow, int pressureTicks,
+		double pursuerSpeed, double travelSpeed, int margin, boolean sustainedSpeed) {
+		return reachIn < attackWindow && safeStepIn < attackWindow
+			&& ((sustainedSpeed && reachIn <= margin && pursuerSpeed >= travelSpeed * 0.9) || pressureTicks >= PURSUER_PRESSURE_TICKS);
+	}
 	/** 撤退回血到這裡才算回來了。 */
 	public static final float RECOVERED_HP = 10f;
 	/** 普通難度的估算基準：殭屍一擊 3 點，骷髏每箭以 4 點估算。 */

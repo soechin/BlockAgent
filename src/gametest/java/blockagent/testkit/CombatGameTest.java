@@ -19,6 +19,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
+import net.minecraft.world.entity.projectile.EvokerFangs;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -108,6 +109,9 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("ravager")) hitStunnedRavager(k, c);
 			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
 			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
+			if (TestKit.runCase("evoker_pursuit")) evokerPursuit(k, c);
+			if (TestKit.runCase("ranged_pursuit")) rangedPursuit(k, c);
+			if (TestKit.runCase("retreat_corner")) retreatAroundCorner(k, c);
 			if (TestKit.runCase("mixed_nether")) mixedNetherGroup(k, c);
 			if (TestKit.runCase("ground_fire")) fightAcrossGroundFire(k, c);
 			if (TestKit.runCase("flank_melee")) burningZombieFromBehind(k, c);
@@ -1018,20 +1022,107 @@ public class CombatGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 躲開深海守衛雷射");
 	}
 
-	/** 喚魔者施法時往側邊閃或退開。 */
+	/** 固定在交戰時生成尖牙，驗證有閃開且沒有被咬。 */
 	private void dodgeEvokerFangs(TestKit k, BlockPos c) throws Exception {
 		int mark = gearUp(k, c, true);
-		k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {PersistenceRequired:1b}");
-		boolean dodged = waitFor(k, 20 * 30, () -> {
-			String l = since(k, mark);
-			return l.contains("dodge_fangs") || l.contains("leave_fang_ring") || l.contains("hit_caster");
+		k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
+		k.onServer(s -> {
+			k.me(s).getFoodData().setFoodLevel(17);
+			k.me(s).getFoodData().setSaturation(0);
 		});
-		boolean dead = waitFor(k, 20 * 40, () -> count(k, EntityTypes.EVOKER) == 0);
-		String log = since(k, mark);
+		k.cmd("damage @p 1 minecraft:mob_attack by @e[type=minecraft:evoker,limit=1]");
+		check(waitLog(k, mark, "self_defense_start", 50), "應先進入自衛");
+		float hp = k.server.computeOnServer(s -> k.me(s).getHealth());
+		k.onServer(s -> {
+			var player = k.me(s);
+			player.level().addFreshEntity(new EvokerFangs(player.level(), player.getX(), player.getY(),
+				player.getZ(), 0, 3, null));
+		});
+		boolean dodged = waitLog(k, mark, "dodge_fangs", 30);
+		k.ctx.waitTicks(20);
+		float after = k.server.computeOnServer(s -> k.me(s).getHealth());
 		k.cmd("kill @e[type=minecraft:evoker]");
-		k.cmd("kill @e[type=minecraft:vex]");
-		check(dodged && alive(k), "喚魔者施法時應閃開：" + log);
-		System.out.println("[ok] 閃喚魔者尖牙 killed=" + dead);
+		check(dodged && after == hp && alive(k), "尖牙生成後應閃開且不掉血(" + hp + "→" + after + ")：" + since(k, mark));
+		System.out.println("[ok] 閃開尖牙，維持 " + after + " HP");
+	}
+
+	private void evokerPursuit(TestKit k, BlockPos c) throws Exception {
+		int kills = 0;
+		int survived = 0;
+		int hitsOnCaster = 0;
+		for (int run = 0; run < 3; run++) {
+			int mark = gearUp(k, c, true);
+			k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {PersistenceRequired:1b}");
+			float lowest = 20;
+			int firstHit = -1;
+			boolean dead = false;
+			for (int elapsed = 0; elapsed <= 800; elapsed += 10) {
+				lowest = Math.min(lowest, k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+				if (firstHit < 0 && since(k, mark).contains("self_defense_attack\",\"result\":\"evoker")) firstHit = elapsed;
+				if (count(k, EntityTypes.EVOKER) == 0) {
+					dead = true;
+					break;
+				}
+				if (!alive(k)) break;
+				k.ctx.waitTicks(10);
+			}
+			boolean alive = alive(k);
+			if (firstHit >= 0) hitsOnCaster++;
+			if (dead) kills++;
+			if (alive) survived++;
+			System.out.println("[pursuit] evoker run=" + (run + 1) + " killed=" + dead + " alive=" + alive
+				+ " first_hit_tick=" + firstHit + " lowest_hp=" + lowest + " " + summaries(since(k, mark)));
+		}
+		check(hitsOnCaster == 3 && kills >= 2 && survived == 3,
+			"喚魔者交手應打到本體、至少擊殺兩場並全部存活：hits=" + hitsOnCaster + " kills=" + kills + " survived=" + survived);
+	}
+
+	private void rangedPursuit(TestKit k, BlockPos c) throws Exception {
+		for (boolean fast : new boolean[]{false, true}) {
+			int mark = gearUp(k, c, true);
+			k.onServer(server -> spawnStationaryArcher(k.me(server), c.east(10)));
+			check(waitLog(k, mark, "self_defense_start", 50), "應先追骷髏");
+			k.onServer(server -> {
+				var p = k.me(server);
+				var zombie = EntityTypes.ZOMBIE.create(p.level(), EntitySpawnReason.COMMAND);
+				check(zombie != null, "應能生成殭屍");
+				zombie.setBaby(fast);
+				zombie.setPos(p.getX() - (fast ? 2 : 5.5), p.getY(), p.getZ());
+				zombie.setTarget(p);
+				zombie.setHealth(6f);
+				zombie.setPersistenceRequired();
+				p.level().addFreshEntity(zombie);
+			});
+			boolean finished = waitFor(k, 360, () -> count(k, EntityTypes.SKELETON) == 0);
+			String log = since(k, mark);
+			int hitZombie = log.indexOf("self_defense_attack\",\"result\":\"zombie");
+			int hitArcher = log.indexOf("self_defense_attack\",\"result\":\"skeleton");
+			boolean resumed = log.contains("skeleton resume_ranged");
+			System.out.println("[pursuit] fast=" + fast + " archer_killed=" + finished + " resumed=" + resumed
+				+ " melee_first=" + (hitZombie >= 0 && hitZombie < hitArcher) + " " + summaries(log));
+			check(alive(k) && finished && hitArcher >= 0, "兩種追擊都應活著打倒射手：" + log);
+			if (fast) check(hitZombie >= 0 && hitZombie < hitArcher && resumed, "快殭屍貼身時先處理，之後回到射手：" + log);
+			else check(hitZombie < 0 || hitArcher < hitZombie, "慢殭屍來不及時先打射手：" + log);
+		}
+	}
+
+	private void retreatAroundCorner(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		BlockPos wall = c.west(2);
+		k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:stone");
+		try {
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {IsBaby:1b,NoAI:1b,PersistenceRequired:1b}");
+			k.ctx.waitTicks(5);
+			lowHealth(k);
+			boolean coverGoal = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT
+				&& Bari.b().getPathingBehavior().getGoal() instanceof baritone.api.pathing.goals.GoalBlock);
+			boolean escaped = k.waitUntil(140, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class,
+				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty());
+			System.out.println("[pursuit] retreat_corner cover_goal=" + coverGoal + " escaped=" + escaped + " " + summaries(since(k, mark)));
+			check(coverGoal && escaped && alive(k), "近戰追兵附近應選能拉遠距離並切斷視線的轉角");
+		} finally {
+			k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:air");
+		}
 	}
 
 	/** 混戰：烈焰使者、骷髏、殭屍一起來，要活下來而且都打死；火球會在地上點火(跟實際遊戲一樣開 mob_griefing)。 */

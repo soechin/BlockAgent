@@ -8,6 +8,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
@@ -126,6 +127,16 @@ final class Footwork {
 	static double groundSpeed(LivingEntity e) {
 		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
 		return attr * attr / 0.454;
+	}
+
+	static double travelSpeed(LocalPlayer p) {
+		double multiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? 0.13 : 0.1);
+		return Math.max(0.05, multiplier * (p.isInWater() ? 0.1 : p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK));
+	}
+
+	static double flyingPursuitSpeed(LivingEntity e) {
+		double seen = e.position().distanceTo(new Vec3(e.xo, e.yo, e.zo));
+		return Math.max(seen, e instanceof Vex vex && vex.isCharging() ? 0.35 : 0.18);
 	}
 
 	/** 由屬性估計這隻怪在地面追人的速度(格/tick)，和實際移動取大的，再多算 20%。 */
@@ -310,7 +321,10 @@ final class Footwork {
 	static int arriveTicks(Foe f, Vec3 q, LocalPlayer p) {
 		LivingEntity e = f.e();
 		double gap;
-		if (e instanceof Creeper) {
+		if (Threats.flying(e)) {
+			Vec3 center = q.add(0, p.getBbHeight() / 2, 0);
+			gap = e.getBoundingBox().getCenter().distanceTo(center) - 1;
+		} else if (e instanceof Creeper) {
 			// 苦力怕離 3 格內開始膨脹(SwellGoal)：用直線距離
 			gap = Math.hypot(e.getX() - q.x, e.getZ() - q.z) - 3.0;
 		} else {

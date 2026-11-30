@@ -675,21 +675,25 @@ public final class Reflexes {
 		}
 		if (threats.isEmpty()) return;
 		List<BlockPos> from = new ArrayList<>();
+		List<Entity> groundPursuers = new ArrayList<>();
 		Entity attacker = agent.observation.recentAttacker(mc, 100);
-		boolean meleeClose = false;
+		boolean tooCloseForCover = false;
 		for (Entity threat : threats) {
 			from.add(threat.blockPosition());
 			double distance = player.distanceTo(threat);
 			if (Threats.kind(threat, true, player, attacker) == Threats.Kind.RANGED) {
 				if (distance <= 16 && player.hasLineOfSight(threat)) shooters.add(threat);
 			} else if (distance <= (hard ? 6 : 4)) {
-				meleeClose = true;
+				if (distance <= 2 || Threats.flying(threat) || !player.hasLineOfSight(threat)) tooCloseForCover = true;
+				else groundPursuers.add(threat);
 			}
 		}
 		retreatPlannedAt = activeTicks;
 		BlockPos here = player.blockPosition();
-		BlockPos cover = meleeClose ? null : retreatCover.choose(mc, shooters, agent.tick());
-		if (cover != null && !here.equals(cover)) {
+		List<Entity> coverThreats = new ArrayList<>(shooters);
+		coverThreats.addAll(groundPursuers);
+		BlockPos cover = tooCloseForCover ? null : retreatCover.choose(mc, coverThreats, agent.tick());
+		if (cover != null && !here.equals(cover) && coverGainsDistance(player, cover, groundPursuers)) {
 			path(new GoalBlock(cover));
 			return;
 		}
@@ -698,6 +702,17 @@ public final class Reflexes {
 		double distance = hard ? 24 : 20;
 		if (nearest >= distance) distance = nearest + 4;
 		path(new GoalRunAway(distance, from.toArray(new BlockPos[0])));
+	}
+
+	/** 有近戰追兵時只採用短程且能和每隻追兵拉遠的掩體。 */
+	private static boolean coverGainsDistance(LocalPlayer player, BlockPos cover, List<Entity> pursuers) {
+		if (pursuers.isEmpty()) return true;
+		Vec3 spot = Vec3.atBottomCenterOf(cover);
+		if (player.position().distanceToSqr(spot) > 36) return false;
+		for (Entity pursuer : pursuers) {
+			if (spot.distanceTo(pursuer.position()) < player.distanceTo(pursuer) + 1) return false;
+		}
+		return true;
 	}
 
 	private void path(Goal g) {
@@ -809,6 +824,7 @@ public final class Reflexes {
 					if (combat.engaged() && combat.target() != null) {
 						recordDefenseKill(combat.target().position(), agent.tick());
 					}
+					if (combat.resumeRangedPursuit(mc)) yield false;
 					Combat.Threat next = nextThreat(mc);
 					if (next != null) {
 						retarget(next);
@@ -821,7 +837,7 @@ public final class Reflexes {
 						startDefenseLoot(mc);
 						yield false;
 					}
-				}
+				} else if (combat.resumeRangedPursuit(mc)) yield false;
 				yield true;
 			}
 			case EAT -> {
@@ -896,7 +912,7 @@ public final class Reflexes {
 					Combat.Threat t = nextThreat(mc);
 					// 目標是快打到自己的近戰怪時，只有膨脹的苦力怕、要避開的才換(S9.1b 站位)
 					boolean hold = combat.holdingFront() && t != null && t.priority() > 1;
-					if (t != null && !hold && t.entity() != combat.target()
+					if (t != null && !hold && t.entity() != combat.target() && !combat.handlesPursuer(mc, t.entity())
 						&& (combat.target() == null || !combat.target().isAlive() || t.priority() < engagedPriority)) {
 						retarget(t);
 					}
