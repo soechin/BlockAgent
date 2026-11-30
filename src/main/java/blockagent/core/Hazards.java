@@ -1,0 +1,275 @@
+package blockagent.core;
+
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 地形與危險的唯一出處(docs/ARCHITECTURE.md §4)：這格能不能站、碰不碰到危險、要走去的格子離危險夠不夠遠、
+ * 走到哪裡才算離開，以及尋路成本。任務、反射、打龍都問這裡，用同一組數值。
+ * <p>
+ * 每種危險有三個距離：<b>碰到</b>(會受傷，要馬上離開)、<b>挑落腳點</b>(要走去的格子至少離這麼遠)、
+ * <b>算離開</b>(走到這裡反射才結束)。算離開比碰到遠，中間的差是緩衝，免得在邊上進進出出。
+ * <p>
+ * 純邏輯，不碰 Minecraft 類別；讀世界由呼叫端做，只把結果(數值、或一格一格查的函式)傳進來。
+ */
+public final class Hazards {
+	private Hazards() {
+	}
+
+	// ---- 4.1 這格能不能站 ----
+
+	/** 查方塊：區塊載入沒有、有沒有碰撞、有沒有液體。 */
+	public interface Terrain {
+		boolean loaded(int x, int y, int z);
+
+		/** 碰撞形狀不是空的(半磚、柵欄也算)。 */
+		boolean solid(int x, int y, int z);
+
+		boolean fluid(int x, int y, int z);
+	}
+
+	/** 腳在 (x,y,z) 站不站得住：腳那格和頭那格沒有碰撞、沒有液體；腳下那格有碰撞；區塊已載入。 */
+	public static boolean standable(Terrain t, int x, int y, int z) {
+		return t.loaded(x, y, z)
+			&& !t.solid(x, y, z) && !t.fluid(x, y, z)
+			&& !t.solid(x, y + 1, z) && !t.fluid(x, y + 1, z)
+			&& t.solid(x, y - 1, z);
+	}
+
+	// ---- 龍息雲 ----
+
+	/**
+	 * 挑落腳點：要走去的格子離雲邊至少 1.5 格。龍火球的雲(26.3 javap DragonFireball.onHit)半徑 3、持續 600 tick、
+	 * 每 tick 變大 (7 − 3) / 600 = 0.0067 格(每秒 0.133 格)：停在離邊 1.5 格約 11 秒後被追上，離邊 1 格約 7.5 秒。
+	 */
+	public static final double BREATH_FOOTHOLD = 1.5;
+	/** 算離開：離雲邊至少 1 格反射才結束(碰到是離雲邊 &lt; 0，中間留 1 格緩衝)。 */
+	public static final double BREATH_CLEAR = 1.0;
+
+	/**
+	 * 腳在 (x,y,z) 離這朵雲的邊多遠(水平)：到雲中心的水平距離 − 雲半徑；負的表示在雲裡。
+	 * 身體(高 1.8，26.3 Avatar.STANDING_DIMENSIONS 0.6 × 1.8)碰不到雲的高度(0.5 格，AreaEffectCloud.getDimensions)時不算，
+	 * 回傳正無限大；雲的 y 是 NaN(預測的噴火)時不看高度。
+	 * 雲半徑會隨時間變大，用呼叫當下的半徑。
+	 */
+	public static double breathEdge(double x, double y, double z, DragonPolicy.Cloud c) {
+		if (!Double.isNaN(c.y()) && !(y < c.y() + DragonPolicy.CLOUD_HEIGHT && y + 1.8 > c.y())) {
+			return Double.POSITIVE_INFINITY;
+		}
+		return Math.hypot(x - c.x(), z - c.z()) - c.radius();
+	}
+
+	/** 離所有雲(包含預測的噴火)最近的雲邊多遠；沒有雲是正無限大。 */
+	public static double breathEdge(double x, double y, double z, Iterable<DragonPolicy.Cloud> clouds) {
+		double min = Double.POSITIVE_INFINITY;
+		for (DragonPolicy.Cloud c : clouds) min = Math.min(min, breathEdge(x, y, z, c));
+		return min;
+	}
+
+	/** 碰到：在雲裡(水平距離 &lt; 半徑，身體碰到雲的高度)。 */
+	public static boolean breathTouches(double x, double y, double z, Iterable<DragonPolicy.Cloud> clouds) {
+		return breathEdge(x, y, z, clouds) < 0;
+	}
+
+	/** 可以當落腳點：離雲邊 ≥ 1.5。 */
+	public static boolean breathFoothold(double x, double y, double z, Iterable<DragonPolicy.Cloud> clouds) {
+		return breathEdge(x, y, z, clouds) >= BREATH_FOOTHOLD;
+	}
+
+	/** 算離開：離雲邊 ≥ 1。 */
+	public static boolean breathClear(double x, double y, double z, Iterable<DragonPolicy.Cloud> clouds) {
+		return breathEdge(x, y, z, clouds) >= BREATH_CLEAR;
+	}
+
+	// ---- 預測噴火、龍頭、翅膀 ----
+
+	/**
+	 * 龍在吼叫或噴火時，預測會噴出的龍息：頭往前 2.5 格、半徑 5 的雲(只看水平)。
+	 * 其他階段沒有。回傳的雲和真的雲一起丟給 {@link #breathEdge}，挑落腳點、算離開都跟龍息雲一樣。
+	 */
+	public static Optional<DragonPolicy.Cloud> predictedFlame(int phase, double headX, double headZ, double bodyX, double bodyZ) {
+		if (!DragonPolicy.flameSoon(phase)) return Optional.empty();
+		double[] c = DragonPolicy.flameCenter(headX, headZ, bodyX, bodyZ);
+		return Optional.of(new DragonPolicy.Cloud(c[0], Double.NaN, c[1], DragonPolicy.FLAME_RADIUS));
+	}
+
+	/**
+	 * 腳在 (x,y,z) 會不會被龍頭、脖子咬到(碰撞箱往外 1 格，一下 10 點)，或龍在飛時被翅膀甩飛
+	 * (翅膀碰撞箱水平擴 4、上下擴 2、往下移 2；5 點並甩飛)。挑落腳點、算離開都是「不碰到」。
+	 */
+	public static boolean dragonTouches(double x, double y, double z, DragonPolicy.Parts parts, boolean flying) {
+		return DragonPolicy.touches(x, y, z, parts, flying);
+	}
+
+	// ---- 會燒的方塊(岩漿、火) ----
+
+	/** 碰到：在裡面，或相鄰 1 格(含斜角)。 */
+	public static final int BURN_TOUCH = 1;
+	/** 算離開：3 格內都沒有。 */
+	public static final int BURN_CLEAR = 3;
+	/** 挑落腳點：5 格外(4 格內都沒有)。 */
+	public static final int BURN_FOOTHOLD = 5;
+
+	/** 查方塊：這格是不是岩漿或火。 */
+	public interface Burning {
+		boolean at(int x, int y, int z);
+	}
+
+	/**
+	 * 腳在 (x,y,z) 離最近的岩漿或火幾格：水平取 x、z 差較大的那個(斜角也算 1 格)，
+	 * 高度看腳下一層、腳、頭三層。在腳或頭那格(或正下方)是 0；{@code range} 格內都沒有就回傳 {@code range + 1}。
+	 */
+	public static int burnDistance(Burning b, int x, int y, int z, int range) {
+		for (int r = 0; r <= range; r++) {
+			for (int dx = -r; dx <= r; dx++) {
+				for (int dz = -r; dz <= r; dz++) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+					for (int dy = -1; dy <= 1; dy++) {
+						if (b.at(x + dx, y + dy, z + dz)) return r;
+					}
+				}
+			}
+		}
+		return range + 1;
+	}
+
+	/** 碰到：在岩漿或火裡，或相鄰 1 格(含斜角)。 */
+	public static boolean burnTouches(Burning b, int x, int y, int z) {
+		return burnDistance(b, x, y, z, BURN_TOUCH) <= BURN_TOUCH;
+	}
+
+	/** 可以當落腳點：5 格外(4 格內都沒有)。 */
+	public static boolean burnFoothold(Burning b, int x, int y, int z) {
+		return burnDistance(b, x, y, z, BURN_FOOTHOLD - 1) >= BURN_FOOTHOLD;
+	}
+
+	/** 算離開：3 格內都沒有。 */
+	public static boolean burnClear(Burning b, int x, int y, int z) {
+		return burnDistance(b, x, y, z, BURN_CLEAR) > BURN_CLEAR;
+	}
+
+	// ---- 碰到才會傷人的方塊 ----
+
+	/**
+	 * 站在裡面會受傷的方塊(腳或頭那格)。26.3 javap：
+	 * <ul>
+	 *   <li>甜莓叢：在裡面移動時每次 1(SweetBerryBushBlock.entityInside，還會減速)。</li>
+	 *   <li>凋零玫瑰：在裡面就給凋零 40 tick(WitherRoseBlock，每 40 tick 扣 1)。</li>
+	 *   <li>營火 1、靈魂營火 2(CampfireBlock.fireDamage，站上去腳那格就是營火)。</li>
+	 *   <li>細雪：在裡面 140 tick 凍滿後每 40 tick 扣 1(LivingEntity.aiStep、Entity.getTicksRequiredToFreeze)。</li>
+	 * </ul>
+	 * 熄滅的營火不傷人，這裡不分(偏安全)。岩漿、火、靈魂火照 {@link #burnTouches}。
+	 */
+	public static final Set<String> HURT_INSIDE = Set.of("sweet_berry_bush", "wither_rose", "campfire", "soul_campfire", "powder_snow");
+	/** 踩在上面會受傷：岩漿塊扣 1(MagmaBlock.stepOn；蹲著走不會)。 */
+	public static final Set<String> HURT_ON = Set.of("magma_block");
+	/** 撞到側面會受傷：仙人掌 1(CactusBlock.entityInside)。站在旁邊那格中間碰不到，被擊退或走偏就會撞上，所以旁邊 4 格也算碰到。 */
+	public static final String CACTUS = "cactus";
+
+	/** 查方塊：這格的方塊 ID(不含命名空間)。 */
+	public interface Blocks {
+		String id(int x, int y, int z);
+	}
+
+	/**
+	 * 腳在 (x,y,z) 會不會被方塊傷到：腳或頭那格是 {@link #HURT_INSIDE}，腳下是 {@link #HURT_ON}，
+	 * 或腳、頭高度的前後左右有仙人掌。挑落腳點和算離開都是「不碰到」：這些方塊不會擴散，離開那格就不再受傷。
+	 */
+	public static boolean contactTouches(Blocks b, int x, int y, int z) {
+		if (HURT_INSIDE.contains(b.id(x, y, z)) || HURT_INSIDE.contains(b.id(x, y + 1, z))) return true;
+		if (HURT_ON.contains(b.id(x, y - 1, z))) return true;
+		for (int dy = 0; dy <= 1; dy++) {
+			if (CACTUS.equals(b.id(x + 1, y + dy, z)) || CACTUS.equals(b.id(x - 1, y + dy, z))
+				|| CACTUS.equals(b.id(x, y + dy, z + 1)) || CACTUS.equals(b.id(x, y + dy, z - 1))) return true;
+		}
+		return false;
+	}
+
+	// ---- 摔落 ----
+
+	/** 摔這麼高(格)以內不扣血(26.3 javap：Attributes.SAFE_FALL_DISTANCE 預設 3)。 */
+	public static final double SAFE_FALL = 3;
+	/** 落地時不會摔傷的方塊：水(落水就把摔落距離歸零)，以及 fall_damage_resetting 標籤和細雪(卡住就歸零)。 */
+	public static final Set<String> NO_FALL_DAMAGE = Set.of("water", "ladder", "vine", "scaffolding", "weeping_vines",
+		"weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant", "sweet_berry_bush",
+		"cobweb", "powder_snow");
+
+	/**
+	 * 從 fallDistance 格高摔到 landing 方塊上扣多少(不扣護甲、不隨難度變；摔落保護、保護附魔這裡不算)。26.3 javap：
+	 * LivingEntity.calculateFallDamage = floor((距離 + 1e-6 − 3) × 倍數)；Block.fallOn 倍數 1，
+	 * 乾草塊、蜂蜜塊 0.2，黏液塊 0(沒蹲著時)，往上的鐘乳石(石筍)距離 +2.5、倍數 2。
+	 * 例：摔 4 格扣 1，摔 23 格扣 20(滿血摔死)，摔進水裡 0。
+	 */
+	public static double fallDamage(double fallDistance, String landing) {
+		if (landing != null && NO_FALL_DAMAGE.contains(landing)) return 0;
+		double distance = fallDistance, multiplier = 1;
+		if ("hay_block".equals(landing) || "honey_block".equals(landing)) multiplier = 0.2;
+		else if ("slime_block".equals(landing)) multiplier = 0;
+		else if ("pointed_dripstone".equals(landing)) {
+			distance += 2.5;
+			multiplier = 2;
+		}
+		return Math.max(0, Math.floor((distance + 1e-6 - SAFE_FALL) * multiplier));
+	}
+
+	// ---- 爆炸 ----
+
+	/** 苦力怕爆炸威力 3，充能的 ×2(Creeper.explodeCreeper)；點燃的 TNT 4(PrimedTnt)；地獄幽靈火球 1(LargeFireball)。 */
+	public static final double CREEPER_POWER = 3, CHARGED_CREEPER_POWER = 6, TNT_POWER = 4, GHAST_FIREBALL_POWER = 1;
+	/** 苦力怕：目標 3 格內開始膨脹，7 格外才停下來(SwellGoal)，膨脹滿 30 tick 就炸(Creeper.maxSwell)。 */
+	public static final double CREEPER_SWELL_START = 3, CREEPER_SWELL_STOP = 7;
+	public static final int CREEPER_FUSE_TICKS = 30;
+
+	/**
+	 * 爆炸傷害(難度調整前；scaling 是 always，會扣護甲)。26.3 javap ServerExplosion.hurtEntities 與
+	 * ExplosionDamageCalculator.getEntityDamageAmount：直徑 = 威力 × 2，d = 腳到爆炸中心的距離 / 直徑，d &gt; 1 不受傷；
+	 * e = (1 − d) × 看得到的比例，傷害 = (e² + e) / 2 × 7 × 直徑 + 1。
+	 *
+	 * @param exposure 身體看得到爆炸中心的比例 0–1(Explosion.getSeenPercent)；不知道就給 1
+	 */
+	public static double explosionDamage(double power, double distance, double exposure) {
+		double diameter = power * 2;
+		double d = distance / diameter;
+		if (d > 1) return 0;
+		double e = (1 - d) * exposure;
+		return (e * e + e) / 2 * 7 * diameter + 1;
+	}
+
+	/** 碰到：在爆炸範圍內(距離 ≤ 威力 × 2)。挑落腳點和算離開都是範圍外：苦力怕 6 格、充能苦力怕 12 格、TNT 8 格。 */
+	public static boolean explosionTouches(double power, double distance) {
+		return distance <= power * 2;
+	}
+
+	// ---- 虛空邊緣 ----
+
+	/** 離虛空邊緣 24 格內開始扣分。 */
+	public static final double VOID_MARGIN = DragonPolicy.VOID_MARGIN;
+
+	/** 按鍵走位挑一步時的虛空扣分 0–1：24 格外 0，越近越多(平方)；近戰、閃箭、打龍都用。 */
+	public static double voidPenalty(double distanceToVoid) {
+		return DragonPolicy.voidPenalty(distanceToVoid);
+	}
+
+	/** 每一欄離最近的虛空欄多遠(見 {@link DragonPolicy#voidDistances})。 */
+	public static double[] voidDistances(boolean[] voids, int w, int h) {
+		return DragonPolicy.voidDistances(voids, w, h);
+	}
+
+	// ---- 尋路成本 ----
+
+	/** 不能走的成本，和 Baritone {@code ActionCosts.COST_INF} 同值(baritone-api-fabric 1.20.0 javap：1000000.0)。 */
+	public static final double COST_INF = 1_000_000;
+	/** 會燒的方塊旁邊的落腳格成本倍數：有離遠一點的路就走那條，只有貼著才過得去時才貼著。 */
+	public static final double BURN_COST = 10;
+
+	/**
+	 * 走到一格落腳格的成本倍數。
+	 *
+	 * @param inBreath 這格在龍息雲裡({@link #breathTouches})：不能走，雲最多 30 秒就散，擋路時繞路或等一下
+	 * @param burning  這格碰到岩漿或火({@link #burnTouches})：×10。地獄到處是岩漿，完全禁止會讓很多路走不通
+	 */
+	public static double pathCost(boolean inBreath, boolean burning) {
+		if (inBreath) return COST_INF;
+		return burning ? BURN_COST : 1;
+	}
+}

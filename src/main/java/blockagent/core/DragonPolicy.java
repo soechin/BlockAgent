@@ -23,11 +23,12 @@ public final class DragonPolicy {
 	public static final double WING_H = 4, WING_V = 2, WING_DOWN = 2;
 	/** 停著噴的龍息：頭往外 2.5 格、半徑 5(DragonSittingFlamingPhase)。 */
 	public static final double FLAME_AHEAD = 2.5, FLAME_RADIUS = 5;
-	/** 龍息範圍多算的距離(站位估計誤差)。 */
+	/** 龍息範圍多算的距離(站位估計誤差)。待移到 {@link Hazards}(ARCHITECTURE §4.2 的龍息距離)。 */
 	public static final double BREATH_MARGIN = 0.5;
 	/**
 	 * 走位時離龍息雲邊多留的距離：只留剛好出雲的一步，回頭走向目的地又會踩回去
 	 * (實測：閃完火球走回等待區，一分鐘內踩進同一朵雲 15 次)。
+	 * 待移到 {@link Hazards#BREATH_CLEAR}、{@link Hazards#BREATH_FOOTHOLD}。
 	 */
 	public static final double KEEP_OFF = 1.0;
 	/** 龍息雲的高度(AreaEffectCloud 碰撞箱 0.5 格)。 */
@@ -36,7 +37,7 @@ public final class DragonPolicy {
 	public static final double VOID_MARGIN = 24;
 	/** 等待區：噴泉中心水平 8–20 格。 */
 	public static final double WAIT_MIN = 8, WAIT_MAX = 20;
-	/** 血量 ≤ 10 停手回血，回到 ≥ 16 再打。 */
+	/** 血量 ≤ 10 停手回血，回到 ≥ 16 再打。待移到 {@link Survival#stopHp}、{@link Survival#recoverHp}。 */
 	public static final float PAUSE_HP = 10, RESUME_HP = 16;
 	/** 飛行中正朝自己飛來、頭在這麼近就當成衝過來。 */
 	public static final double STRAFE_DODGE_RANGE = 24;
@@ -130,7 +131,7 @@ public final class DragonPolicy {
 	public record Cloud(double x, double y, double z, double radius) {
 	}
 
-	/** 站在 (x,y,z)(腳)會不會碰到這朵雲：水平距離 < 半徑，身體碰到雲的高度；各多算 margin。 */
+	/** 站在 (x,y,z)(腳)會不會碰到這朵雲：水平距離 < 半徑，身體碰到雲的高度；各多算 margin。待移到 {@link Hazards#breathEdge}。 */
 	public static boolean inCloud(double x, double y, double z, Cloud c, double margin) {
 		double dx = x - c.x(), dz = z - c.z(), r = c.radius() + margin;
 		if (dx * dx + dz * dz >= r * r) return false;
@@ -219,7 +220,7 @@ public final class DragonPolicy {
 		return Math.max(0, horizontalDistanceFromCenter - WAIT_MAX);
 	}
 
-	/** 血量門檻：沒在休息時 ≤ 10 開始休息；休息中回到 ≥ 16 才再打。 */
+	/** 血量門檻：沒在休息時 ≤ 10 開始休息；休息中回到 ≥ 16 才再打。待移到 {@link Survival#resting}。 */
 	public static boolean resting(boolean wasResting, float hp) {
 		return wasResting ? hp < RESUME_HP : hp <= PAUSE_HP;
 	}

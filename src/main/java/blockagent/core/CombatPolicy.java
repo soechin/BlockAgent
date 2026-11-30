@@ -14,7 +14,7 @@ public final class CombatPolicy {
 
 	// ---- 可調常數(docs/SPEC.md S9.1b；試玩的 fight_summary 指出問題時只改這裡) ----
 
-	/** 撤退線：血量到這裡就撤退；勝算也以「打完還在這條線以上」為準。 */
+	/** 撤退線：血量到這裡就撤退；勝算也以「打完還在這條線以上」為準。待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1)。 */
 	public static final float RETREAT_HP = 6f;
 	private static final int PURSUER_PRESSURE_TICKS = 14;
 
@@ -29,9 +29,9 @@ public final class CombatPolicy {
 		return reachIn < attackWindow && safeStepIn < attackWindow
 			&& ((sustainedSpeed && reachIn <= margin && pursuerSpeed >= travelSpeed * 0.9) || pressureTicks >= PURSUER_PRESSURE_TICKS);
 	}
-	/** 撤退回血到這裡才算回來了。 */
+	/** 撤退回血到這裡才算回來了。待移到 {@link Survival#recoverHp}(ARCHITECTURE §5.1)。 */
 	public static final float RECOVERED_HP = 10f;
-	/** 普通難度的估算基準：殭屍一擊 3 點，骷髏每箭以 4 點估算。 */
+	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
 	private static final double BASE_RANGED_HIT = 4;
 	public static final float HARD_RETREAT_MAX_HP = 14f;
@@ -108,20 +108,13 @@ public final class CombatPolicy {
 
 	private static final MeleeThreat DEFAULT_MELEE = new MeleeThreat(BASE_MELEE_HIT, 0);
 
-	/** 依生物短 ID 估算普通難度的近戰威脅；未知或一般主世界怪沿用 {@link #BASE_MELEE_HIT}(3 點)。 */
+	/**
+	 * 依生物短 ID 估算普通難度的近戰威脅。單擊傷害只寫在 {@link Survival#melee}(推導在那裡)，這裡不另抄一份；
+	 * 凋零骷髏另加凋零 {@link Survival#WITHER_SKELETON_WITHER}。待移到 {@link Survival}。
+	 */
 	public static MeleeThreat meleeThreatOf(String entityId) {
-		if (entityId == null) return DEFAULT_MELEE;
-		return switch (entityId) {
-			case "hoglin", "zoglin" -> new MeleeThreat(6, 0);
-			case "enderman" -> new MeleeThreat(7, 0);
-			case "piglin", "zombified_piglin" -> new MeleeThreat(8, 0);
-			case "wither_skeleton" -> new MeleeThreat(8, 4);
-			case "ravager" -> new MeleeThreat(12, 0);
-			// 原版 26.3：攻擊力 15，每下 7.5 + 0..14，平均 14.5
-			case "iron_golem" -> new MeleeThreat(14.5, 0);
-			case "piglin_brute", "vindicator" -> new MeleeThreat(13, 0);
-			default -> DEFAULT_MELEE;
-		};
+		double piercing = "wither_skeleton".equals(entityId) ? Survival.WITHER_SKELETON_WITHER : 0;
+		return new MeleeThreat(Survival.melee(entityId).armored(), piercing);
 	}
 
 	private static List<MeleeThreat> meleeList(int count) {
@@ -178,11 +171,16 @@ public final class CombatPolicy {
 		return (meleeSum + rangedExposed * damageAfterArmor(rangedHit, me.armor(), me.armorToughness())) / 2;
 	}
 
-	private static double damageAfterArmor(double damage, int armor, double toughness) {
+	/**
+	 * 扣掉護甲後的傷害；{@link Survival} 也用這一份。26.3 javap CombatRules.getDamageAfterAbsorb：
+	 * clamp(護甲 − 傷害 / (2 + 韌性 / 4), 護甲 × 0.2, 20) / 25 的比例被擋掉(武器的破甲附魔另計，怪物武器沒有)。
+	 */
+	static double damageAfterArmor(double damage, int armor, double toughness) {
 		double effectiveArmor = Math.clamp(armor - damage / (2 + toughness / 4), Math.min(20, armor * 0.2), 20);
 		return damage * (1 - effectiveArmor / 25);
 	}
 
+	/** 困難難度的撤退線。待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1，不分難度)。 */
 	public static double hardRetreatHp(int armor, double toughness, int meleeNear, int shooters) {
 		return hardRetreatHp(armor, toughness, meleeList(meleeNear), shooters);
 	}
@@ -206,6 +204,7 @@ public final class CombatPolicy {
 	 * 普通難度遇到高傷近戰怪(凋零骷髏、終界使者、豬布林、豬布林獸、蠻兵等，基礎傷害 > 3)逼近時的提早撤退血線：
 	 * 保留承受一擊與部分穿甲傷害的餘裕，並嚴格低於 {@link #RECOVERED_HP}(上限 9.5)，避免觸發後下一 tick 立刻判定已回血。
 	 * 周圍只有一般主世界怪(傷害 ≤ 3)時維持預設 {@link #RETREAT_HP}(6)。
+	 * 待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1：上限改 14，不分難度)。
 	 */
 	public static double normalHeavyRetreatHp(int armor, double toughness, List<MeleeThreat> meleeThreats) {
 		double maxHit = 0;
@@ -508,7 +507,7 @@ public final class CombatPolicy {
 
 	// ---- 避岩漿(S9.1 lava_avoid) ----
 
-	/** 避岩漿目標逃離半徑：歐氏距離 5²=25 > 3²+3²=18，保證滿足 GoalRunAway 時切比雪夫距離 > 3，不會停在 3 格內發呆。 */
+	/** 避岩漿目標逃離半徑：歐氏距離 5²=25 > 3²+3²=18，保證滿足 GoalRunAway 時切比雪夫距離 > 3，不會停在 3 格內發呆。待移到 {@link Hazards#BURN_FOOTHOLD}。 */
 	public static final int LAVA_ESCAPE_DISTANCE = 5;
 	/** 沒掉進岩漿時，Baritone 閒置這麼多 tick 視為已停止(抵達或無路，6 tick = 0.3 秒)。 */
 	public static final int LAVA_IDLE_TICKS = 6;
