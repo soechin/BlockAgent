@@ -371,3 +371,150 @@
     3. 其他紀錄缺口(例如工具呼叫成功只記 `ok`，非背景任務工具的結果內容查不到)。
   - **進度(2026-11-30)**：已讀 S4.2j–S4.2o(挖隧道、傳送門、釀造、終界之眼、射擊、龍戰)，尚未整理結論；其餘章節、遊戲測試與紀錄缺口未開始。
   - **交付方式**：整理成清單，每項寫出失敗情況、影響與建議，由使用者決定改不改、先改哪個；檢查完成前不改程式。
+
+---
+
+## 2026-11-30 正式環境試玩審查(Prism Launcher，終界龍)
+
+來源：Prism Launcher 正式試玩 `sp-Live_2026_11_29-45efba4e`(`20261130-212436.jsonl`，`blockagent 2026.11.30-2124`，即 `73d11fb` 之後)與遊玩 AI 的 Codex 紀錄(`~/.blockagent/codex-home/sessions/2026/11/30/rollout-2026-11-30T21-25-03-*.jsonl`)，與 `Anne201624` 雙人打龍。
+局況摘要：`21:40–21:59` 打龍，死亡 1 次(終界使者)、兩次被打到 1–5 血由使用者接手；AI 自己打掉的龍血約 64 點(190 → 126)，其餘是使用者接手(119 → 80)與朋友打的(80 → 0，期間 AI `hits=0`)。
+
+### High(功能失效)
+
+- [ ] **R44. 龍息反射一出雲就結束，人停在雲邊被變大的雲反覆罩住**
+  - **位置**：`src/main/java/blockagent/game/reflex/Reflexes.java`(`inBreath`、`leaveBreath`、`done()` 的 `BREATH_AVOID`)、`src/main/java/blockagent/game/combat/DragonFight.java`(停著時 `keepOff = BREATH_MARGIN`)
+  - **證據**：`breath_avoid_start` → 0.1–0.3 秒後 `breath_avoid_end done` → 0.3–0.6 秒後又 `start`，三段共循環數十次：
+    | 時間 | 當時 | 血量 | Codex 收到的 `attacked by=ender_dragon` |
+    |---|---|---|---|
+    | 21:41:15–21:41:20 | `goto` 墊柱失敗後沒有任務 | 20 → 12 | `lost=5` ×2 以上 |
+    | 21:52:15–21:52:26 | 剛 `shoot` 完水晶、還沒下一個任務 | 20 → 7 | 6 秒內 `lost=5` ×4 |
+    | 21:55:25–21:55:35 | `hunt` 中龍停著噴火(`sitting_flaming`) | 13 → 1 | 10 秒內 `lost=3` ×4 |
+  - **問題**：
+    - 觸發和結束都用邊距 0(`inBreath(mc, 0)`)：剛好出雲就結束並 `Bari.stopAll()`，人停在雲邊。龍火球的雲 600 tick 內半徑 3 → 7(每秒約 +0.13 格，已用 `javap` 確認 `DragonFireball`)，停在邊上幾秒內就又被罩住；雲對同一個人每 20 tick 打一次，所以每次重新進去都可能挨一下。
+    - `73d11fb` 已經為同一個問題給 `hunt` 加了 `KEEP_OFF = 1` 和進出緩衝(註解：「一分鐘內踩進同一朵雲 15 次」)，但只改了 `DragonFight`，反射沒改；反射會打斷 `hunt`，所以 `hunt` 在跑時也一樣中招。龍停著時 `hunt` 的 `keepOff` 也只有 0.5。
+    - 反射的註解寫「比照著火離開火」：火是固定方塊，走出來就安全；龍息雲會變大，這個比喻不成立。
+  - **方向**：「離雲多遠才安全、多遠才算閃完」只寫在 `DragonPolicy` 一處，反射與 `hunt` 共用同一組數值(結束要離雲邊 ≥ `KEEP_OFF`，目標格再多留，並算進雲變大的速度)。
+
+- [ ] **R45. 撤退反射去逃終界使者，邊跑邊被從背後打死**
+  - **位置**：`src/main/java/blockagent/game/reflex/Reflexes.java`(`RETREAT` 觸發的 `normalHeavyRetreatNeeded`、`retreat()`)
+  - **證據**：`21:43:08` 血 7，`retreat_start hp=7 heavy_melee_near` 打斷正在打終界使者的自衛(`preempted_by_retreat`)；之後 11 秒內被同一隻終界使者(`id=4279`)連打 `lost=2` ×4，7 → 5 → 4 → 2 → 0，`21:43:19` 死在 `22,66,27`，死因是終界使者。背包有 `cooked_beef:5`，一口都沒吃。
+  - **問題**：
+    - 自衛的「脫身」已有規則(SPEC S9.1b)：8 格內有跑得跟自己衝刺差不多快的近戰怪時不逃，照站位和盾打。撤退反射沒有同樣的判斷；終界使者移速 0.3 而且會瞬移，跑不掉，逃只會背對牠挨打。
+    - 撤退只在 `RECOVER` 階段吃東西，追兵一直在 4 格內就一直待在 `RUN`，到死都不吃。
+    - 主島上沒有掩體，終界使者又多(這場自衛 19 次大多是終界使者)。
+  - **方向**：撤退和脫身用同一條「跑不掉就不逃」的規則；跑不掉時原地打或舉盾。
+
+### Medium(AI 判斷與提示)
+
+- [ ] **R46. 水晶還在就近戰打龍，打掉的血全被補回去**
+  - **位置**：`prompts/how-to-play.md`(打龍段落)、`hunt(target=ender_dragon)` 的啟動回應
+  - **證據**：
+    - `21:40:28` 第一次 `hunt` 時 `crystals_left=9`，AI 沒箭(家裡箱子有 `arrow:3`，第一趟沒拿)；墊柱 `goto 38,75,-25` 一次 `PATH_BLOCKED` 就放棄，改成近戰。
+    - `21:42:08–21:42:13` 龍停著時砍 8 刀、`perch_damage=49`，任務結束時龍 `dragon_hp=200/200`，自己的血從 20 掉到 10。
+    - 血剩 5、4、2 時，AI 一直呼叫 `wait_events task_only=true`，沒有停任務或吃東西(撤退反射在跑時能不能吃還沒確認)。
+  - **問題**：`hunt` 的 hint 有寫「先清水晶」，但 AI 沒照做；回應沒講清楚後果(水晶每 10 tick 補 1 血，32 格內有水晶時近戰打的幾乎都會被補回去)。
+  - **方向**：提示詞與 `hunt` 回應用數字講後果；沒箭時先回去拿箭。
+
+### 待辦(測試要用真實環境)
+
+- [ ] **R47. 遊戲測試要照實際遊玩的環境設定，不能挑容易過的條件**
+  - **起因**：R44、R45 的情況在 `DragonGameTest` 裡全部通過，因為測試避開了出事的條件。使用者要求：測試要用真實環境。
+  - **這次的落差**：
+    | 測試 | 測試的設定 | 實際遊玩 |
+    |---|---|---|
+    | `breath` | 手放一朵半徑固定 3、不會變大的雲；走出 3.3 格一次就算過 | 龍火球的雲會從 3 變大到 7；出雲後還要站在附近繼續做事 |
+    | `fullFight` | `spawn_mobs false`(沒有終界使者) | 主島上一直有終界使者 |
+    | `fullFight` | 戴 `carved_pumpkin` | AI 沒有南瓜，看到終界使者就惹到 |
+    | `fullFight` | 開打前 `kill @e[type=end_crystal]`，給 192 支箭、可選金蘋果 | 9–10 顆水晶，箭 0–3 支，只有熟牛肉 |
+    | `fullFight` | 全程只叫 `hunt`，不會有沒任務的空檔 | AI 在 `goto`、`shoot` 之間有空檔，這時只靠反射閃龍息 |
+  - **原則**：
+    1. 環境照實際遊玩：生怪、晝夜、難度、原版生成的地形和結構維持原樣；用原版機制產生的東西(真的龍火球、真的水晶)，不要手放簡化版。
+    2. 裝備和物資照實際會帶的量，不多給。
+    3. 流程照 AI 實際會怎麼呼叫，包括任務之間的空檔。
+    4. 檢查結果不只看「做到一次」，也看之後一段時間有沒有再出事、掉了多少血。
+    5. 真的需要簡化(例如跑太久)時，在測試裡寫明簡化了什麼、實際遊玩可能會怎樣失敗。
+  - **全部遊戲測試的共同底子**(2026-11-30 查)：
+    - Fabric `ctx.worldBuilder()` 預設 `useConsistentSettings=true`(`TestWorldBuilderImpl.setConsistentSettings`)：主世界是超平坦(`WorldPresets.FLAT`)、不生成結構、時間與天氣不動、不生怪。15 個測試檔裡 13 個用這個預設。
+    - 只有 `NaturalCombatGameTest`、`EndGameTest` 改成 `WorldPresets.NORMAL`；`EndGameTest` 還是先 `flatArena` 鋪平、`difficulty peaceful`。
+    - `TestKit` 建構時一律 `difficulty easy`、`spawn_monsters false`、`spawn_mobs false`、時間停在白天；實際遊玩是 `normal`、會生怪、有晝夜。
+    - `flatArena` 把周圍清成空氣、底下鋪一層石頭：沒有高低差、樹、水、洞穴，尋路和走位都比實際簡單。
+    - `DragonGameTest` 主世界超平坦，終界本身是原版生成(主島、柱子、水晶)，但不生怪，所以沒有終界使者。
+  - **與 R43 的關係**：R43 第 2 項(比實際簡單的設定)照這幾條原則檢查。
+
+### 架構(待定案)
+
+- [ ] **R48. 走路、反射、狩獵各寫一套移動與判斷，交接時看法不一致**
+  - **起因**：R44 不是單一 bug。反射和打龍各寫了一份「離開龍息」，修了一份漏了另一份；反射打斷任務、任務再接回來時，兩邊對「哪裡安全」的看法不同，人就卡在中間挨打。使用者指出機制太多種，走路本身也是。
+  - **現況**(2026-11-30 查 `src/main`)：
+    - 移動角色的方式有兩種，分散在很多地方：
+      - 直接按移動鍵：9 個檔案(`Combat`、`Dodge`、`DragonFight`、`HuntTask`、`ShootTask`、`DigTunnelTask`、`EndPortalTask`、`ShoreExit`、`UseEntityTask`)。
+      - 叫 Baritone 尋路：15 個檔案(`Reflexes`、`Combat`、`DragonFight` 與大部分任務)。`DragonFight` 兩種都用：遠的叫 Baritone，近的自己按鍵。
+    - 同一種危險各算各的，標準不同：
+      | 危險 | 判斷的地方 | 標準 |
+      |---|---|---|
+      | 龍息雲 | `BurnEdges`(尋路成本) | 雲內(邊距 0)的落腳格成本 ×10，不是不能走 |
+      | 龍息雲 | `Reflexes`(`breath_avoid`) | 進雲(邊距 0)觸發；出雲(邊距 0)就結束；目標格離雲邊 0.5 |
+      | 龍息雲 | `DragonFight`(`hunt`) | 飛行時離雲邊 1(進 1、出 1.5 的緩衝)；龍停著時 0.5 |
+      | 岩漿、火 | `Reflexes`、`Combat`、`Dodge`、`CoverRoute`、`BurnEdges` | 各自掃描；例如岩漿反射是相鄰 1 格觸發、3 格內沒有才結束(有緩衝，龍息反射沒有) |
+    - 反射結束時一律 `Bari.stopAll()`，任務接回來再重新決定往哪走；一次交接裡前後兩方各用自己的標準。
+    - **走路本身也是好幾套**：
+      - 自己做路線搜尋或逐步走位的：`Footwork`(近戰 8 方向挑一步)、`DragonFight.step`(打龍 8 方向挑一步，另一套評分)、`Dodge`(撤退閃箭，共用 `Footwork`)、`CoverRoute`(找掩體，自己估步行成本再交給 Baritone)、`ShoreExit`(淺水 BFS 最多 8 步，按方向鍵上岸)、`DigTunnelTask`(`TunnelPlanner` 逐格)、`EndPortalTask`(按鍵走進門)、`HuntTask`、`ShootTask`(風箏)。
+      - 「這格站不站得住、走不走得過」至少 4 份，條件不同：`Reflexes.standable`(腳和頭沒碰撞、腳那格沒液體、下面有碰撞)、`DragonFight.standable`(再加頭那格沒液體、區塊已載入)、`CoverRoute.canStand`/`passable`、`Footwork.walkable`。
+      - 「卡住、沒進展」各有門檻：`UNSTUCK` 反射 200 tick(破塊中 400)、`FollowTask` 160、`BuildTask` 600、`Combat` 60、`CoverRoute` 20、岩漿反射 60，`GotoTask` 另有上岸 160 tick ×3 次、脫困重新規劃 ×2 次。
+      - 尋路目標 6 種(`GoalNear` 22 處、`GoalBlock` 19、`GoalGetToBlock` 8、`GoalRunAway` 7、`GoalNearXZ` 2、`GoalComposite` 1)，`path()` 有 5 份包裝(`Task`、`Reflexes` ×2、`HuntTask`、`DragonTask`，另有 `Combat` 的介面)。
+      - Baritone 設定是全域的，任務會改：`ClearAreaTask`(不准挖、不准放)、`NetherPortalTask`(放寬墜落高度)、`MineTask`(往外探索)。每個任務都要自己記得在被反射暫停時還原、恢復時再套用；以前已經漏過(H10、M14)。
+    - **打怪也是好幾套**：
+      - 出手的入口 6 個：AI 的 `attack` 工具(`Tools`，揮一下)、`hunt` 一般怪(`HuntTask` + `Combat`)、`hunt` 龍(`DragonFight`，自己的近戰、射箭、走位、吃東西)、自衛反射(`Reflexes` + `Combat`)、撤退反射(`Reflexes.retreat`，自己的閃箭、舉盾、吃東西)、`shoot` 工具(`ShootTask`，自己的拉弓與風箏)。另有 `Deflect` 打掉飛來的火球。已經共用的：`ShieldGuard`(舉盾)、`Threats`(怪的種類)、`Bow`/`Ballistics`(瞄準)。
+      - 「要打還是要逃、什麼時候停下回血」各自決定：
+        | 地方 | 規則 |
+        |---|---|
+        | 自衛(`Combat`) | 照勝算脫身；8 格內有跑得跟自己差不多快的近戰怪就不逃(S9.1b) |
+        | 撤退反射 | 血 ≤ 6 有怪就撤；normal 依護甲與近戰怪算門檻(`heavy_melee_near`)，hard 血 ≤ 14；血 > 10 才結束；**沒有**「跑不掉就不逃」(R45) |
+        | 打龍(`DragonPolicy`) | 血 ≤ 10 停手回血，≥ 16 再打 |
+        | 給 AI 的事件 | `health_low` 在血 ≤ 6 時發 |
+      - 吃東西挑食物 3 份，規則不同：進食反射 `bestFood`(飢餓 ≤ 14、8 格內沒怪；飢餓 ≤ 6 時連腐肉都吃)、撤退 `retreatFood`(血 ≤ 6 而且沒在回血時金蘋果優先)、打龍 `pickFood`(沒在回血就金蘋果優先，不看血量)；另有 AI 的 `eat` 工具(`EatTask`)。不吃的食物清單 `BAD_FOOD` 在 `Reflexes` 和 `DragonFight` 各抄一份。
+      - 反射之間互相打斷(`preempted_by_retreat`、`preempted_by_breath_avoid`)：R45 是撤退打斷自衛，21:55 是龍息打斷自衛又被終界使者打斷。誰優先已集中在 `Reflexes.Kind` 的排列順序(S9.2)；但「什麼時候觸發、結束後停在哪裡」各反射自己決定，所以交接後的狀態不一致。
+    - **其他也是好幾套**：
+      - **挖方塊**：自己按著挖的 6 處(`BreakTask`、`BuildTask`、`ClearAreaTask`、`DigTunnelTask`、`FarmTask`、`UNSTUCK` 反射)，加上交給 Baritone 挖的(`MineTask`、`BuildTask`，以及 `goto` 尋路時順手挖)。「挖不動、挖到一半被打斷」各自處理(`stopDestroyBlock` 散在 8 個檔案)。挑工具大多已集中在 `Inv`，但有 5 種變體(`findDefaultMiningTool`、`findBestMiningTool`、`findHotbarMiningTool`、`ensureHotbarTool` ×2、`pullBetterDefaultHotbarTool`)。
+      - **放方塊**：`PlaceTask`、`Moves`、`DoorPlacer` 自己放，`BuildTask` 和 `goto` 墊高交給 Baritone 放。
+      - **轉頭**：22 個檔案直接設定視角(`Moves.lookAt`、`setYRot`)，Baritone 走路時又會依 `freeLook` 轉視角。R1(舉盾時被 Baritone 搶視角)就是兩邊搶同一個視角。
+      - **掃周圍**：14 個檔案各自用 `BlockPos.betweenClosed` 或 `Moves.scan` 掃方塊，半徑和條件各不相同；同一個「附近有沒有岩漿」在不同地方掃出來可能不一樣。
+      - **危險等級**：給 AI 的 `danger_rising`(`Observation`，看怪數、光線、裝備)、自衛的勝算(`Combat.assess`)、記住怪群位置繞路(`DangerZones`)各算各的。`danger_rising` 的 hint 叫 AI「找掩體或拉開距離」，但反射也在做同一件事，AI 和反射可能同時在決定要不要逃。
+    - **已經集中、不算重複的**：守規矩的檢查(`RuleGuard`：能不能挖、放、射)、怪的種類(`Threats`)、舉盾(`ShieldGuard`)、彈道(`Ballistics`)、挑工具的主邏輯(`Inv`)。
+  - **影響**：
+    - 改一個地方的標準，其他地方不會跟著改(R44 就是這樣)。
+    - 測試要涵蓋「每種移動方式 × 每種危險 × 每種交接時機」，組合太多，R47 的真實環境測試也很難全部蓋到。
+  - **方向**：
+    1. **先統一「這格能不能站、危不危險」**：站得住、走得過，加上岩漿、火、龍息、虛空邊緣、龍翅膀與龍頭，都在同一處判斷「這格能不能站、危不危險、離多遠才算安全、多遠才算離開」，用同一組數值(含進出緩衝)。尋路成本、反射、近戰走位、打龍、找掩體、上岸都問這一處，不再各算各的。規則只有一份，好解釋，改一次全部生效。
+    2. **統一「要打、要逃、要停下回血、吃什麼」**：自衛、撤退、打龍、給 AI 的血量事件用同一套判斷(含「跑不掉就不逃」)，挑食物只有一份規則。
+    3. **再看走路方式能不能收斂**：自己逐步走位的幾套(`Footwork`、`DragonFight.step`、`ShoreExit`…)能不能合成一套；「卡住」的判斷與門檻能不能共用；Baritone 設定改成跟著任務走、暫停時自動還原，不靠每個任務自己記得。
+    4. **「誰在動角色」是否統一成一層**(含反射之間誰優先、交接後誰接手，以及視角由誰控制)，牽動的範圍最大，等前面做完，看交接問題還剩多少再決定。
+    5. **AI 和模組的分工**：危險時要不要逃，是反射決定還是 AI 決定，要講清楚，不要兩邊都做(規矩簡單好解釋)。
+  - **提示詞與模組**(2026-11-30 查 `prompts/how-to-play.md`、`prompts/planner.md`、工具說明與事件 hint)：
+    - 給 AI 的指示有 4 個來源，各寫各的：`how-to-play.md`、`planner.md`(規劃模型)、工具說明(`Tools` 註冊時的描述)、事件和回應裡的 `hint`(`Observation`、各任務)。
+    - **矛盾：叫 AI 做，但反射在跑時做不了**。
+      - `health_low` 的 hint 是「eat, retreat or take shelter」。
+      - 但只要有反射在跑(除了 `UNSTUCK`)，所有工具都回 `BUSY`(`TaskRunner.claim`)。
+      - R45 死前 AI 收到 `health_low hp=5`，就算想吃也會被擋；真正該吃的撤退反射又不吃。
+    - **矛盾：要 AI 等，事件卻要它動**。
+      - `how-to-play.md` 終界段寫「一場常打十幾分鐘，用 `wait_events task_only=true` 等結果」，第 52 行也說任務沒結束就繼續等。
+      - 同時 `health_low`、`danger_rising` 的 hint 要它處理。R45 死前 AI 照第一條一直等，到死都沒動。
+    - **矛盾：規劃模型不知道模組怎麼打龍**。
+      - `planner.md` 沒有任何打龍或水晶的資訊，只拿到工具清單。
+      - 這場的計畫是「立即和朋友會合開打，不回去補箭；請朋友遠射水晶，你負責近戰」，第 3 步還自己規定打法(「從側面用鑽石劍打頭；龍起飛就撤開補食」)。
+      - 這跟 `how-to-play.md`(帶大量箭、水晶清完才 `hunt`)、`hunt` 的 hint(先清水晶)都相反。AI 照計畫走，導致 R46。
+    - **重複：要不要逃，AI 和反射都在決定**。
+      - `how-to-play.md` 第 43 行要 AI 判斷路段能不能通行、利用掩體或改道。
+      - `danger_rising` 的 hint 是「find cover or gain distance」。
+      - 第 44 行又說臨場自衛、撤退由模組接手。
+      - 模組的反射和 `DangerZones` 繞路也在做同樣的事(同第 5 步)。
+    - **建議了模組不會用的準備**。
+      - 第 45 行說獵終界使者要備水桶或 2 格高掩體。
+      - `hunt` 和自衛(`Combat`)沒有任何終界使者的特別處理，不會站在 2 格高的掩體下，也不會用水桶。
+    - **說明跟實際不符**。
+      - 終界段說 `hunt` 會「閃開衝撞與龍息，血少時退開吃東西」。
+      - 實際上閃龍息和撤退有一部分是反射在做，而且血量門檻不同(打龍 ≤ 10 停手；撤退 ≤ 6，normal 依護甲另算)。
+    - **規矩寫兩份**：`how-to-play.md` 的「規矩」和 `planner.md` 的「模組硬限制」各寫一份，措辭不同。
+  - **方向補充**：第 5 步(AI 和模組的分工)要連同提示詞一起定：同一件事只由一方負責，提示詞、規劃、工具說明、hint 只描述那一方實際會做的事；模組做不到的準備不要建議。
+  - **交付方式**：先列出每一項目前在哪幾處、各用什麼條件與數值，由使用者決定統一後的做法；定案前不改程式。R44 的修正等這一項定案後一起做，避免又只修一處。
+  - **進度(2026-11-30)**：分工、危險距離、血量門檻、逃或打、吃什麼、卡住、Baritone 設定、視角已由使用者定案，寫在 `docs/ARCHITECTURE.md` 第 1–8 節；SPEC(S1.4、S1.5、S2、S4.2c、S4.2o、S5.2、S8、S9.1、S9.1b)改成引用它，DEV_RULES 加「同一種判斷只寫一處」「Baritone 設定只能由任務宣告」「遊戲測試用真實環境」。提示詞與程式尚未改。
