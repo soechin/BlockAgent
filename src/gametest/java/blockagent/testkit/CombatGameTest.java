@@ -118,6 +118,7 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("iron_golem")) ironGolemDefense(k, c);
 			if (TestKit.runCase("iron_golem_hunt")) ironGolemHunt(k, c);
 			if (TestKit.runCase("spider")) spiderFirstBite(k, c);
+			if (TestKit.runCase("magma_cube")) magmaCubeWithoutShield(k, c);
 			if (TestKit.runCase("guardian")) breakGuardianLaser(k, c);
 			if (TestKit.runCase("evoker")) dodgeEvokerFangs(k, c);
 			if (TestKit.runCase("evoker_pursuit")) evokerPursuit(k, c);
@@ -1130,6 +1131,37 @@ public class CombatGameTest implements FabricClientGameTest {
 		}
 		check(bitten == 0, "有盾時蜘蛛不應該咬到(5 隻裡被咬 " + bitten + " 次)：" + all);
 		System.out.println("[ok] 蜘蛛：5 隻都沒被咬到");
+	}
+
+	/**
+	 * 岩漿怪用身體撞人、沒有出手冷卻，盾擋一下扣 7 耐久也換不到砍的空檔(Threats.bodySlams)：整場不舉盾擋牠，
+	 * 照站位退開、冷卻好了就砍，連分裂出來的小隻一起打死(2026-11-30 試玩：一場擋 14 下、只砍 5 刀，盾快壞了)。
+	 * 鑽石甲下大岩漿怪一下約 1.6 血，剩不到 12 血表示被撞了 5 下以上，站位沒有在退開。
+	 */
+	private void magmaCubeWithoutShield(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		k.cmd("execute as @p at @s run summon minecraft:magma_cube ~5 ~ ~ {Size:3,PersistenceRequired:1b}");
+		boolean dead = waitFor(k, 20 * 60, () -> count(k, EntityTypes.MAGMA_CUBE) == 0);
+		waitLog(k, mark, "fight_summary", 40);
+		String log = since(k, mark);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		int worn = k.ctx.computeOnClient(mc -> {
+			if (mc.player.getOffhandItem().is(Items.SHIELD)) return mc.player.getOffhandItem().getDamageValue();
+			var inv = mc.player.getInventory();
+			for (int i = 0; i < inv.getContainerSize(); i++) {
+				if (inv.getItem(i).is(Items.SHIELD)) return inv.getItem(i).getDamageValue();
+			}
+			return -1;
+		});
+		k.ai.call(k.ctx, "stop", args());
+		k.cmd("kill @e[type=minecraft:magma_cube]");
+		System.out.println("[magma-result] dead=" + dead + " hp=" + hp + " shield_damage=" + worn + " | " + summaries(log));
+		check(dead && alive(k), "60 秒內應打死岩漿怪(含分裂的)：" + summaries(log));
+		check(worn == 0, "打岩漿怪不應該用盾擋(盾扣了 " + worn + " 耐久)：" + summaries(log));
+		check(!log.contains("magma_cube：block_then_hit") && !log.contains("magma_cube：cornered_shield"),
+			"打岩漿怪不應該舉盾等牠：" + summaries(log));
+		check(hp >= 12, "打岩漿怪掉血應該 ≤ 8(剩 " + hp + ")：" + summaries(log));
+		System.out.println("[ok] 岩漿怪不舉盾 hp=" + hp + " | " + summaries(log));
 	}
 
 	/** 平常就穿著鑽石甲(鐵傀儡沒穿甲一下最多 21.5，等戰前換裝來不及)。 */

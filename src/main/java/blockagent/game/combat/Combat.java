@@ -864,7 +864,7 @@ public final class Combat {
 			if (CombatPolicy.shouldWaitInReach(inReach(mc), los)) {
 				Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
 				holdWaterKeys(mc, false);
-				if (target instanceof Enemy && d < 4 && !jumpedForCrit) raiseShield(mc);
+				if (target instanceof Enemy && !Threats.bodySlams(target) && d < 4 && !jumpedForCrit) raiseShield(mc);
 				tactic("melee");
 				return;
 			}
@@ -901,7 +901,8 @@ public final class Combat {
 		if (jumpedForCrit && !p.onGround()) return;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		if (!p.onGround()) return;
-		if (plan.cornered() && hasShield(mc)) {
+		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
+		if (plan.cornered() && hasShield(mc) && !Threats.bodySlams(plan.front())) {
 			halt();
 			// 站位的方向是相對面向目標算的：轉向別的怪擋時就不照它走(按鍵拆出來的方向會偏)
 			boolean faceOther = plan.front() != null && plan.front() != target;
@@ -1012,13 +1013,13 @@ public final class Combat {
 
 	/**
 	 * 目標(近戰怪)還要幾 tick 能再出手；不適用回傳 -1。只在有盾、牠打得到自己、而且會揮手出招時算：
-	 * 拿斧頭的(擋一下盾就停用)、暈眩中的劫毀獸、會飛的、遠程的不算。還沒看過牠揮手就當成隨時會出手(0)，
-	 * 但在牠攻擊距離內等了 {@link #SWING_GIVE_UP} tick 都沒揮過手(史萊姆這類用身體撞的)就不再等。
+	 * 暈眩中的劫毀獸、會飛的、遠程的、用身體撞的史萊姆和岩漿怪({@link Threats#bodySlams})不算。還沒看過牠揮手就當成隨時會出手(0)，
+	 * 但在牠攻擊距離內等了 {@link #SWING_GIVE_UP} tick 都沒揮過手就不再等。
 	 */
 	private int swingWindow(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (!hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob)
-			|| Threats.flying(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
+		if (!hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob) || Threats.flying(target)
+			|| Threats.bodySlams(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
 		Threats.Kind k = targetKind(mc, false);
 		if (k != Threats.Kind.MELEE && k != Threats.Kind.NEUTRAL) return -1;
 		if (!inMobReach(target, p, 0.5)) {
@@ -1147,7 +1148,7 @@ public final class Combat {
 				return true;
 			}
 		}
-		if (!hasShield(mc) || !inMobReach(approaching, p, 0.5)
+		if (!hasShield(mc) || Threats.bodySlams(approaching) || !inMobReach(approaching, p, 0.5)
 			|| !ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), approaching.position())) return false;
 		halt();
 		Moves.lookAt(p, approaching.getBoundingBox().getCenter());

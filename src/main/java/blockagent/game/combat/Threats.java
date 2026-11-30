@@ -21,6 +21,8 @@ import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.breeze.Breeze;
 import net.minecraft.world.entity.monster.creaking.Creaking;
+import net.minecraft.world.entity.monster.cubemob.MagmaCube;
+import net.minecraft.world.entity.monster.cubemob.Slime;
 import net.minecraft.world.entity.monster.illager.Evoker;
 import net.minecraft.world.entity.monster.illager.SpellcasterIllager;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
@@ -153,6 +155,16 @@ public final class Threats {
 	/** 會飛、走路追不到的：只在打得到時出手。 */
 	public static boolean flying(Entity e) {
 		return e instanceof Phantom || e instanceof Vex || e instanceof Ghast || e instanceof Blaze;
+	}
+
+	/**
+	 * 用身體撞人的方塊怪(史萊姆、岩漿怪)。原版 26.3 {@code AbstractCubeMob.playerTouch}：碰到就打，不揮手、沒有出手冷卻，
+	 * 貼著時每次無敵時間(10 tick)一過就再撞一下。盾擋下傷害 3 以上的一下扣 1 + 傷害 的耐久(盾的 item_damage)：
+	 * 大岩漿怪一下 6 扣 7，盾 336 耐久擋約 48 下(貼著撞約 24 秒)就壞；擋下時牠被彈開又跳回來，也等不到「剛揮完」的空檔砍。
+	 * 對牠們不舉盾，靠站位退開、冷卻好了再砍。
+	 */
+	public static boolean bodySlams(Entity e) {
+		return e instanceof Slime || e instanceof MagmaCube;
 	}
 
 	/**
