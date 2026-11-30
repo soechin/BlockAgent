@@ -87,6 +87,8 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("bow_distance")) finishDrawAcrossDistanceThreshold(k, c);
 			if (TestKit.runCase("bow_kite")) kiteZombieWithBow(k, c, false);
 			if (TestKit.runCase("bow_kite_lava")) kiteZombieWithBow(k, c, true);
+			if (TestKit.runCase("melee_lava")) meleeNextToLava(k, c, false);
+			if (TestKit.runCase("melee_lava_spots")) meleeNextToLava(k, c, true);
 			if (TestKit.runCase("bow_cancel_close")) logDrawCancelWhenTargetCloses(k, c);
 			if (TestKit.runCase("bow_cancel_blocked")) logDrawCancelWhenTrajectoryCloses(k, c);
 			if (TestKit.runCase("bow_cancel_shield")) logDrawCancelForShield(k, c);
@@ -1431,6 +1433,42 @@ public class CombatGameTest implements FabricClientGameTest {
 		} finally {
 			k.cmd("fill " + TestKit.pos(c.offset(-3, -4, -6)) + " " + TestKit.pos(c.offset(-3, -2, 6)) + " minecraft:stone");
 			k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(c.offset(-3, -1, 6)) + " minecraft:stone");
+		}
+	}
+
+	/**
+	 * 近戰走位(S9.1b)：拿石劍打 80 血殭屍，身後有岩漿：spots=false 是後方 2 格一排岩漿；spots=true 是身後斜角上零星的 3 格單格岩漿
+	 * (前後左右四格看不到斜角的岩漿)。退開、側移都不能踩進岩漿或著火。
+	 */
+	private void meleeNextToLava(TestKit k, BlockPos c, boolean spots) throws Exception {
+		reset(k, c);
+		k.give("minecraft:stone_sword", 1);
+		List<BlockPos> lava = new java.util.ArrayList<>();
+		if (spots) {
+			// 身後零星 3 格：往西退時會從斜角靠近它們，中間留出可以走的空地
+			lava.add(c.offset(-2, -1, -2));
+			lava.add(c.offset(-2, -1, 2));
+			lava.add(c.offset(-5, -1, 0));
+		} else {
+			for (int z = -6; z <= 6; z++) lava.add(c.offset(-2, -1, z));
+		}
+		for (BlockPos b : lava) k.setBlock(b, Blocks.LAVA.defaultBlockState());
+		try {
+			int mark = mark(k);
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(4, 0, 0))
+				+ " {PersistenceRequired:1b,Health:80f,attributes:[{id:\"minecraft:max_health\",base:80d}]}");
+			k.ai.call(k.ctx, "hunt", args("target", "zombie", "wait_sec", 0));
+			boolean[] hurt = {false};
+			boolean dead = waitFor(k, 20 * 60, () -> {
+				hurt[0] |= k.server.computeOnServer(s -> k.me(s).isInLava() || k.me(s).isOnFire());
+				return count(k, EntityTypes.ZOMBIE) == 0;
+			});
+			String log = since(k, mark);
+			check(!hurt[0], "近戰走位不應踩進岩漿或著火：" + log);
+			check(dead && alive(k), "應該打死殭屍而且沒死：" + log);
+			System.out.println("[ok] S9.1b 近戰走位避開" + (spots ? "斜角的零星岩漿 " : "身後的岩漿 ") + summaries(log));
+		} finally {
+			for (BlockPos b : lava) k.setBlock(b, Blocks.STONE.defaultBlockState());
 		}
 	}
 

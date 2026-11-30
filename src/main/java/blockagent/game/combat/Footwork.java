@@ -24,7 +24,8 @@ import java.util.List;
 
 /**
  * 站位(docs/SPEC.md S9.1b)：近戰時每 tick 在身邊(原地和 8 個方向各一步)挑下一步站哪裡。安全靠站位，
- * 盾是站不到安全位置時才用的保險。
+ * 盾是站不到安全位置時才用的保險。面向目標只能按方向鍵走，實際只走得出相對臉的 8 個方向(前後左右與斜角)，
+ * 所以只考慮這 8 個方向，檢查過的就是實際會走的({@link #keyDirections})。
  * <p>
  * 原版數值(26.3)：
  * <ul>
@@ -42,7 +43,8 @@ import java.util.List;
  *   <li>多隻時：最先到的兩隻近戰怪，到的時間差比自己一刀的冷卻短就扣分(怪之間要有距離差，打退一隻、下一隻還沒到；
  *   往側邊走會讓一隻變近、一隻變遠)。</li>
  *   <li>遠程怪看得到這格：扣分(能斷視線就斷)。</li>
- *   <li>旁邊有岩漿或火、或被擊退的方向(背對最近的近戰怪)有岩漿、火、落差：扣分；腳下是岩漿或火、站不住的格子不考慮。</li>
+ *   <li>站著的格子旁邊(含斜對角)有岩漿或火，或被擊退的方向(背對最近的近戰怪)有岩漿、火、落差：扣分。
+ *   要走去的格子腳下或旁邊(含斜對角)是岩漿或火、站不住的，不考慮。</li>
  *   <li>冷卻快好時離目標超過自己的攻擊距離：扣分(往前補位)。</li>
  *   <li>箭(拉弓的骷髏、已經飛過來的箭)會打到這個方向：扣分(側移閃箭，見下)。</li>
  * </ol>
@@ -158,7 +160,15 @@ final class Footwork {
 	 * @param closeIn   要不要往目標補位(目標是近戰怪、在視線內)
 	 */
 	Plan plan(Minecraft mc, List<Foe> foes, LivingEntity target, int cooldown, int swing, boolean closeIn) {
-		return plan(mc, foes, target, cooldown, swing, closeIn, STEP, -1, STEP, Float.NaN, false);
+		// 近戰走位面向目標按方向鍵(Combat.footwork)：只考慮相對「面向目標」的 8 個方向；閃箭轉身衝刺時任何方向都走得出來
+		LocalPlayer p = mc.player;
+		float face = target == null ? p.getYRot() : faceToward(p.position(), target.position());
+		return plan(mc, foes, target, cooldown, swing, closeIn, STEP, -1, STEP, face);
+	}
+
+	/** 從 from 面向 to 的原版 yaw。 */
+	static float faceToward(Vec3 from, Vec3 to) {
+		return (float) Math.toDegrees(Math.atan2(to.z - from.z, to.x - from.x)) - 90f;
 	}
 
 	/**
@@ -168,11 +178,10 @@ final class Footwork {
 	 *   <li>faceYaw：拉弓時臉要對著目標，只能按方向鍵走，實際只走得出相對臉的 8 個方向，所以只考慮這 8 個方向
 	 *   (檢查過的就是實際會走的)；NaN 表示可以轉身面向要走的方向(換位衝刺)，用世界的 8 個方向。</li>
 	 *   <li>probe：往前檢查站不站得住的距離(檢查一半和全部兩個點)；衝刺有慣性，放開按鍵後還會滑約 0.3–0.6 格，要查遠一點。</li>
-	 *   <li>旁邊有岩漿或火的格子直接不走(一般走位只扣分)。</li>
 	 * </ul>
 	 */
 	Plan kite(Minecraft mc, List<Foe> foes, int ticksLeft, double speed, double probe, float faceYaw) {
-		return plan(mc, foes, null, ticksLeft, 0, false, speed * STEP_TICKS, speed, probe, faceYaw, true);
+		return plan(mc, foes, null, ticksLeft, 0, false, speed * STEP_TICKS, speed, probe, faceYaw);
 	}
 
 	/** 相對臉朝 faceYaw(原版 yaw)、按方向鍵走得出的 8 個方向；跟 {@code Combat.press} 的拆法一致。 */
@@ -191,10 +200,10 @@ final class Footwork {
 
 	/**
 	 * step：一步評估走多遠；run：閃箭時假設的速度(負的照飢餓度用衝刺或走路)；probe：往前檢查站不站得住的距離；
-	 * faceYaw：只能按方向鍵走時的臉朝方向(NaN 用世界的 8 個方向)；avoidBurning：旁邊有岩漿或火的格子不走。
+	 * faceYaw：只能按方向鍵走時的臉朝方向(NaN 用世界的 8 個方向)。旁邊有岩漿或火的格子不走。
 	 */
 	private Plan plan(Minecraft mc, List<Foe> foes, LivingEntity target, int cooldown, int swing, boolean closeIn, double step, double run,
-		double probe, float faceYaw, boolean avoidBurning) {
+		double probe, float faceYaw) {
 		LocalPlayer p = mc.player;
 		List<Shot> shots = shots(mc, p);
 		if (foes.isEmpty() && shots.isEmpty()) return Plan.NONE;
@@ -208,7 +217,7 @@ final class Footwork {
 			Vec3 q = here.add(dir.scale(step));
 			Vec3 mid = here.add(dir.scale(look / 2)), far = here.add(dir.scale(look));
 			if (!walkable(mc.level, p, mid) || !walkable(mc.level, p, far)) continue;
-			if (avoidBurning && (burnsNear(mc.level, feet(p, mid)) || burnsNear(mc.level, feet(p, far)))) continue;
+			if (burnsNear(mc.level, feet(p, mid)) || burnsNear(mc.level, feet(p, far))) continue;
 			Eval e = eval(mc, foes, shots, q, dir, target, cooldown, swing, need, closeIn, run);
 			if (e.score < best.score) best = e;
 		}
@@ -419,10 +428,13 @@ final class Footwork {
 		return !s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty();
 	}
 
-	/** 這格或旁邊 4 格(腳和腳下)有岩漿或火。 */
+	/** 這格或旁邊 8 格(含斜對角；腳和腳下)有岩漿或火。斜角也要看：孤立的一格岩漿從斜角靠近時，前後左右四格看不到它。 */
 	private static boolean burnsNear(Level level, BlockPos feet) {
-		for (BlockPos b : new BlockPos[]{feet, feet.north(), feet.south(), feet.east(), feet.west()}) {
-			if (burns(level, b) || burns(level, b.below())) return true;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				BlockPos b = feet.offset(dx, 0, dz);
+				if (burns(level, b) || burns(level, b.below())) return true;
+			}
 		}
 		return false;
 	}

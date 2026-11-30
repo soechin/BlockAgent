@@ -902,10 +902,12 @@ public final class Combat {
 		if (!p.onGround()) return;
 		if (plan.cornered() && hasShield(mc)) {
 			halt();
-			if (plan.front() != null) Moves.lookAt(p, plan.front().getBoundingBox().getCenter());
+			// 站位的方向是相對面向目標算的：轉向別的怪擋時就不照它走(按鍵拆出來的方向會偏)
+			boolean faceOther = plan.front() != null && plan.front() != target;
+			if (faceOther) Moves.lookAt(p, plan.front().getBoundingBox().getCenter());
 			raiseShield(mc);
 			tactic("cornered_shield");
-			if (plan.step() != null) press(mc, plan.step());
+			if (plan.step() != null && !faceOther) press(mc, plan.step());
 			return;
 		}
 		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)

@@ -53,4 +53,17 @@ class FootworkTest {
 			}
 		}
 	}
+
+	/** 面向目標的 yaw：原版 yaw 0 朝 +z(南)、90 朝 -x(西)，前方向量要指向目標。 */
+	@Test
+	void faceTowardPointsTheForwardVectorAtTheTarget() {
+		Vec3 from = new Vec3(3, 64, -2);
+		for (Vec3 to : new Vec3[]{new Vec3(3, 64, 5), new Vec3(-4, 64, -2), new Vec3(8, 70, 9)}) {
+			double y = Math.toRadians(Footwork.faceToward(from, to));
+			Vec3 forward = new Vec3(-Math.sin(y), 0, Math.cos(y));
+			Vec3 want = new Vec3(to.x - from.x, 0, to.z - from.z).normalize();
+			assertEquals(1, forward.dot(want), 1e-6);
+		}
+	}
 }
+
