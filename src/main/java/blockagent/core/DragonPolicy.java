@@ -25,6 +25,11 @@ public final class DragonPolicy {
 	public static final double FLAME_AHEAD = 2.5, FLAME_RADIUS = 5;
 	/** 龍息範圍多算的距離(站位估計誤差)。 */
 	public static final double BREATH_MARGIN = 0.5;
+	/**
+	 * 走位時離龍息雲邊多留的距離：只留剛好出雲的一步，回頭走向目的地又會踩回去
+	 * (實測：閃完火球走回等待區，一分鐘內踩進同一朵雲 15 次)。
+	 */
+	public static final double KEEP_OFF = 1.0;
 	/** 龍息雲的高度(AreaEffectCloud 碰撞箱 0.5 格)。 */
 	public static final double CLOUD_HEIGHT = 0.5;
 	/** 離虛空邊緣這麼近就開始扣分。 */
@@ -135,6 +140,14 @@ public final class DragonPolicy {
 	public static boolean inAnyCloud(double x, double y, double z, Iterable<Cloud> clouds, double margin) {
 		for (Cloud c : clouds) if (inCloud(x, y, z, c, margin)) return true;
 		return false;
+	}
+
+	/** 從 (ax,az) 直走到 (bx,bz) 會不會穿過這朵雲(只看水平；多算 margin)。 */
+	public static boolean crossesCloud(double ax, double az, double bx, double bz, Cloud c, double margin) {
+		double dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+		double t = len2 < 1e-9 ? 0 : Math.max(0, Math.min(1, ((c.x() - ax) * dx + (c.z() - az) * dz) / len2));
+		double px = ax + dx * t - c.x(), pz = az + dz * t - c.z(), r = c.radius() + margin;
+		return px * px + pz * pz < r * r;
 	}
 
 	/** 近戰站的格子(龍停著時)：打得到、咬不到、不在龍息裡(多算 0.5 格)。龍停著時翅膀推不動玩家，不必避開。 */

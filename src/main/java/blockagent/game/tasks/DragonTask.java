@@ -28,7 +28,11 @@ public final class DragonTask extends Task {
 	/** 折躍門在主島中心外約 96 格；往外找幾個區塊。 */
 	private static final int GATEWAY_CHUNKS = 7;
 
-	private final EnderDragon dragon;
+	/** 龍飛出視野後最多等多久(盤旋一圈飛遠，客戶端可能暫時看不到牠)。 */
+	private static final int OUT_OF_VIEW_TICKS = 20 * 60;
+
+	private EnderDragon dragon;
+	private long missingSince = -1;
 	private final DragonFight fight;
 	private long killedTick = -1;
 	private float lastHp;
@@ -51,10 +55,6 @@ public final class DragonTask extends Task {
 			}
 		});
 		this.lastHp = dragon.getHealth();
-	}
-
-	public EnderDragon dragon() {
-		return dragon;
 	}
 
 	@Override
@@ -83,16 +83,31 @@ public final class DragonTask extends Task {
 			waitForPortal(mc);
 			return;
 		}
-		boolean gone = mc.level.getEntity(dragon.getId()) != dragon;
-		int phase = DragonFight.phase(dragon);
-		if (gone || dragon.isDeadOrDying() || phase == DragonPolicy.DYING) {
-			if (gone && dragon.getHealth() > 0 && phase != DragonPolicy.DYING) {
-				fail(ErrorCode.NOT_FOUND, "the dragon left view", "get_surroundings in the End to find it; it circles the pillars and comes back");
+		// 龍飛遠會暫時離開客戶端的追蹤範圍，回來時是新的物件(同一個 id)：跟著換；不見了就站著等牠飛回來
+		EnderDragon seen = mc.level.getEntity(dragon.getId()) instanceof EnderDragon d ? d : DragonFight.findDragon(mc.level);
+		int lastSeenPhase = DragonFight.phase(dragon);
+		if (seen == null) {
+			if (dragon.isDeadOrDying() || lastSeenPhase == DragonPolicy.DYING) {
+				killed(mc);
 				return;
 			}
-			killedTick = agent.tick();
-			fight.release(mc);
+			if (missingSince < 0) missingSince = agent.tick();
+			fight.waitOutOfView(mc);
 			markProgress();
+			if (agent.tick() - missingSince > OUT_OF_VIEW_TICKS) {
+				fail(ErrorCode.NOT_FOUND, "the dragon has been out of view for 60s",
+					"get_surroundings in the End to find it; stand near the main island so it comes back");
+			}
+			return;
+		}
+		missingSince = -1;
+		if (seen != dragon) {
+			dragon = seen;
+			fight.retarget(seen);
+		}
+		int phase = DragonFight.phase(dragon);
+		if (dragon.isDeadOrDying() || phase == DragonPolicy.DYING) {
+			killed(mc);
 			return;
 		}
 		if (dragon.getHealth() != lastHp || phase != lastPhase || lastPos == null || mc.player.position().distanceTo(lastPos) > 1) {
@@ -111,6 +126,12 @@ public final class DragonTask extends Task {
 			case CONTINUE -> {
 			}
 		}
+	}
+
+	private void killed(Minecraft mc) {
+		killedTick = agent.tick();
+		fight.release(mc);
+		markProgress();
 	}
 
 	private void waitForPortal(Minecraft mc) {

@@ -87,6 +87,11 @@ class DragonPolicyTest {
 		assertTrue(DragonPolicy.inCloud(2.5, 64, 0, cloud, 0));
 		assertFalse(DragonPolicy.inCloud(3.2, 64, 0, cloud, 0));
 		assertTrue(DragonPolicy.inCloud(3.2, 64, 0, cloud, DragonPolicy.BREATH_MARGIN), "多算 0.5 格");
+		// 直走會不會穿過雲：從雲的一邊走到另一邊會；平行走過、離雲邊超過 1 格不會；終點在雲外但線段擦過也算
+		assertTrue(DragonPolicy.crossesCloud(-10, 0, 10, 0, cloud, 0));
+		assertFalse(DragonPolicy.crossesCloud(-10, 4.5, 10, 4.5, cloud, DragonPolicy.KEEP_OFF));
+		assertTrue(DragonPolicy.crossesCloud(-10, 3.5, 10, 3.5, cloud, DragonPolicy.KEEP_OFF));
+		assertFalse(DragonPolicy.crossesCloud(-10, 0, -6, 0, cloud, DragonPolicy.KEEP_OFF), "還沒走到雲");
 		// 站在雲上面 1 格(例如墊高)碰不到；站在雲下面、頭碰到雲的高度算碰到
 		assertFalse(DragonPolicy.inCloud(0, 65.2, 0, cloud, 0));
 		assertTrue(DragonPolicy.inCloud(0, 63, 0, cloud, 0));

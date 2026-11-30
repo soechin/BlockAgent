@@ -28,7 +28,8 @@ import static blockagent.testkit.TestKit.check;
  * 停在場地上(SITTING_SCANNING)時拿劍走過去砍頭、沒被翅膀甩出場地，而且龍在旁邊時不觸發自衛；
  * 站進龍息雲時 breath_avoid 走出雲外；龍懸停在半空(HOVERING，不是停著的階段，箭打得痛)時拿弓射；
  * 清籠子的前提：帶 y 的 goto 會墊方塊往上。
- * full(只在 -PtestCase=full 時跑)：到主島跟原版的龍打一整場(水晶先用指令清掉)，打到龍死、回報出口門。
+ * full(只在 -PtestCase=full 時跑)：到主島跟原版的龍打一整場(水晶先用指令清掉)，打到龍死、回報出口門；
+ * full_iron 一樣，但穿鐵裝、只帶牛排不帶金蘋果；full_diamond 穿鑽石裝、只帶牛排。
  * 只跑這個：{@code ./gradlew runClientGameTest -PtestOnly=DragonGameTest}(-PtestCase=perch,breath,bow,pillar 只跑其中幾個)
  */
 @SuppressWarnings("UnstableApiUsage")
@@ -52,7 +53,9 @@ public class DragonGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("bow")) bow(k, c);
 			if (TestKit.runCase("pillar")) pillar(k, c);
 			// 完整龍戰要十幾分鐘：只在 -PtestCase 明講 full 時才跑
-			if (explicitCase("full")) fullFight(k);
+			if (explicitCase("full")) fullFight(k, "diamond", true);
+			if (explicitCase("full_iron")) fullFight(k, "iron", false);
+			if (explicitCase("full_diamond")) fullFight(k, "diamond", false);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -187,23 +190,23 @@ public class DragonGameTest implements FabricClientGameTest {
 		return cases != null && java.util.Arrays.asList(cases.split(",")).contains(name);
 	}
 
-	/** 主島上原版的龍戰：鑽石裝(頭戴南瓜)、弓箭、金蘋果、食物，水晶用指令清掉，hunt 打到龍死。 */
-	private void fullFight(TestKit k) throws Exception {
+	/** 主島上原版的龍戰：armor 裝(頭戴南瓜)、弓箭、食物(apples 時加 8 顆金蘋果)，水晶用指令清掉，hunt 打到龍死。 */
+	private void fullFight(TestKit k, String armor, boolean apples) throws Exception {
 		k.ai.call(k.ctx, "stop");
 		k.clearInventory();
 		k.cmd("effect clear @p");
 		k.cmd("difficulty normal");
 		k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
 		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
-		k.cmd("item replace entity @p armor.chest with minecraft:diamond_chestplate");
-		k.cmd("item replace entity @p armor.legs with minecraft:diamond_leggings");
-		k.cmd("item replace entity @p armor.feet with minecraft:diamond_boots");
-		k.give("diamond_sword", 1);
+		k.cmd("item replace entity @p armor.chest with minecraft:" + armor + "_chestplate");
+		k.cmd("item replace entity @p armor.legs with minecraft:" + armor + "_leggings");
+		k.cmd("item replace entity @p armor.feet with minecraft:" + armor + "_boots");
+		k.give(armor + "_sword", 1);
 		k.give("bow", 1);
 		k.give("arrow", 64);
 		k.give("arrow", 64);
 		k.give("arrow", 64);
-		k.give("golden_apple", 8);
+		if (apples) k.give("golden_apple", 8);
 		k.give("cooked_beef", 32);
 		k.give("cobblestone", 64);
 		BlockPos stand = k.server.computeOnServer(s -> {
@@ -215,6 +218,12 @@ public class DragonGameTest implements FabricClientGameTest {
 		boolean dragon = false;
 		for (int i = 0; i < 60 && !dragon; i++) {
 			k.ctx.waitTicks(20);
+			dragon = k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty());
+		}
+		if (!dragon && k.server.computeOnServer(s -> s.getLevel(Level.END).getDragonFight() != null
+			&& s.getLevel(Level.END).getDragonFight().hasPreviouslyKilledDragon())) {
+			// 同一個世界前一場已經打倒龍(例如 full_iron 之後跑 full_diamond)：自己生一隻在主島上空盤旋
+			spawnDragon(k, BlockPos.ZERO, new Vec3(0.5, 100, 0.5), 0, EnderDragonPhase.HOLDING_PATTERN);
 			dragon = k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty());
 		}
 		check(dragon, "T22 full：主島應生出終界龍");
@@ -247,9 +256,12 @@ public class DragonGameTest implements FabricClientGameTest {
 		String log = since(k, mark);
 		System.out.println("[full] events:\n" + events);
 		int attacks = log.split("hunt_attack", -1).length - 1, shots = log.split("hunt_shoot", -1).length - 1;
-		System.out.println("[full] attacks=" + attacks + " shots=" + shots);
+		System.out.println("[full] " + armor + " attacks=" + attacks + " shots=" + shots);
+		for (String line : log.split("\n")) {
+			if (line.contains("hunt_eat") || line.contains("_start\"")) System.out.println("[full] " + line);
+		}
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "T22 full：應打倒終界龍：" + events);
-		System.out.println("[ok] T22 full 主島龍戰打倒終界龍");
+		System.out.println("[ok] T22 full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
 	}
 
 	private static int mark(TestKit k) throws Exception {
