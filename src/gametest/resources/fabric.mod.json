@@ -17,7 +17,8 @@
       "blockagent.testkit.FirstWaveGameTest",
       "blockagent.testkit.SecondWaveGameTest",
       "blockagent.testkit.NetherGameTest",
-      "blockagent.testkit.BrewingGameTest"
+      "blockagent.testkit.BrewingGameTest",
+      "blockagent.testkit.EndGameTest"
     ]
   },
   "depends": {

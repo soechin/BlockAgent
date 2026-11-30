@@ -65,7 +65,7 @@
   | `freeLook` | 平常 `false`；使用者 3 秒內用滑鼠轉過視角時 `true` | 平常鏡頭跟著 AI 的前進方向；使用者在看別的地方時，Baritone 只改移動方向、不轉鏡頭(S8.2a)。這個值每個 tick 由 `Control` 同步，不在 20 tick 的檢查裡 |
   | `chatDebug`, `desktopNotifications` | `false` | 不在聊天框或系統通知顯示除錯訊息 |
   | `useSwordToMine` | `false` | 不拿劍挖方塊，白白耗損耐久 |
-  | `blocksToAvoid` | 平常 `[nether_portal]`；`nether_portal(action=enter)` 期間清空 | Baritone 把傳送門方塊當空氣，一般走路會誤穿傳送門換到另一個維度(S4.2k)。由目前任務的 `crossesDimensions()` 決定，20 tick 的檢查也照這個判斷 |
+  | `blocksToAvoid` | 平常 `[nether_portal]`；`portal(action=enter)` 期間清空 | Baritone 把傳送門方塊當空氣，一般走路會誤穿傳送門換到另一個維度(S4.2k)。由目前任務的 `crossesDimensions()` 決定，20 tick 的檢查也照這個判斷 |
   | `allowBreak`, `allowPlace` | 平常 `true`；清空區域(S4.8c)、建造時拆鷹架的期間 `false` | 由目前任務決定(`Task.adjustBaritone`)，20 tick 的檢查重設時也照任務的需要，不會在拆鷹架途中被改回 `true`；任務被反射暫停時照平常的設定 |
 
   - 啟動時確認 Baritone 的內部類別存在(`CalculationContext`、`BuilderProcess`、`ToolSet`)。找不到表示裝的是混淆版(`baritone-standalone-fabric`)，S1.5 的 Mixin 會靜默失效：記錄錯誤，並在進入世界時於聊天欄(只顯示在自己的畫面)用紅字提醒改裝 unoptimized 版(docs/REVIEW.md H10)。
@@ -185,7 +185,7 @@ flowchart TD
 | 工具 | 內容 | 需求 |
 |---|---|---|
 | `get_self` | 位置、所在維度、傳送門冷卻剩餘 tick(`portal_cooldown`，冷卻中需先停在門外)、生態域、面朝方向(`face=`，八方位)；遊戲模式(創造模式另外提醒「挖掉的方塊不會掉落，要材料用 creative_take」，飛行中也會標出)；血量、飢餓度、飽和度、氧氣；經驗等級；狀態效果(`effects=poison:1:12s,...`，等級和剩餘秒數)；手上和副手物品、盔甲(耐久、附魔、藥水內容、書名、自訂名稱，S3.0b 的物品寫法)；背包(同種物品合併計數，標出可吃、可當燃料的物品；附魔書、藥水這類同 id 也不同的物品另外列在 `special=`)；目前任務與暫停狀態；啟用中的反射 | M1.1 |
-| `get_surroundings(radius=16, detail=false)` | 腳下方塊與光線；地形概要(地表、洞穴、水邊、高度落差)、面朝方向與周圍已載入生態域方向；**重要方塊**依種類分組，列出最近的位置和數量(礦石、原木、水、岩漿、工作台、熔爐、箱子、床、門、黑曜石、傳送門，堡壘線索 `nether_bricks`(地獄磚、地獄磚柵欄與樓梯)、生怪磚 `spawner`、地獄疙瘩，以及有寫字的告示牌 `sign`，附文字摘要)，每組標出所有權(`own`/`other`/`nat`)；危險(岩漿、懸崖、火)；生物依 `hostile`、`neutral`、`protected`、`passive` 分組，每種列出數量與最近個體的 id 和方向(`detail=true` 展開多隻)；**物品展示框**(`frame`，非空展示框的物品、位置與貼附方向，S3.2a)；**載具**(船、礦車：id、位置、誰在上面，`mount` 用)；**地上的掉落物**(依物品 id 合併計數，列最近那一堆的位置)；主世界的時間與天氣 | M1.2 |
+| `get_surroundings(radius=16, detail=false)` | 腳下方塊與光線；地形概要(地表、洞穴、水邊、高度落差)、面朝方向與周圍已載入生態域方向；**重要方塊**依種類分組，列出最近的位置和數量(礦石、原木、水、岩漿、工作台、熔爐、箱子、床、門、黑曜石、傳送門、要塞的終界門框 `end_portal_frame`(附這一圈嵌了幾顆眼睛 `eyes=N/12`)與終界門 `end_portal`，堡壘線索 `nether_bricks`(地獄磚、地獄磚柵欄與樓梯)、生怪磚 `spawner`、地獄疙瘩，以及有寫字的告示牌 `sign`，附文字摘要)，每組標出所有權(`own`/`other`/`nat`)；危險(岩漿、懸崖、火)；生物依 `hostile`、`neutral`、`protected`、`passive` 分組，每種列出數量與最近個體的 id 和方向(`detail=true` 展開多隻)；**物品展示框**(`frame`，非空展示框的物品、位置與貼附方向，S3.2a)；**載具**(船、礦車：id、位置、誰在上面，`mount` 用)；**地上的掉落物**(依物品 id 合併計數，列最近那一堆的位置)；主世界的時間與天氣 | M1.2 |
 | `inspect_area(from, to, mode=auto, type?, offset=0, limit=32)` | 讀取目前維度的長方體(含兩端，最多 32,768 格)。小範圍或指定方塊時預設列出座標、狀態與所有權(遇到告示牌時附上非空的正面/背面文字，S3.2a)，其他範圍預設統計方塊種類。分開標示空氣、未載入及超出世界範圍。 | M1.2, M1.7 |
 | `find_blocks(type, radius=48, max=10, min_y?, max_y?, source_only=false)` | 在已載入的區塊中找指定方塊，回傳最近的 N 個位置與所有權標記。`type` 可用逗號列出最多 8 種，各自回報。高度是含端點的範圍，`source_only` 只保留流體來源。篩選後才取各類最近的結果，全部找不到才回傳 `NOT_FOUND` | M1.2 |
 | `get_players` | 附近其他玩家：名稱、座標(`pos=`，可以直接拿去 `goto`)、距離方向、手上物品、盔甲、最近的行為(S3.4) | M1.3, M1.4 |
@@ -283,7 +283,7 @@ flowchart TD
 | `equip(item, slot="mainhand", match?)` | 換手上或身上的裝備；`item="none"` 搭配 `slot=offhand\|head\|chest\|legs\|feet` 可純卸下裝備回主背包；`match` 依屬性挑選同 id 物品(S4.2d) | M2.1 |
 | `eat(item?, match?)` | 進食或飲用：不指定 `item` 時挑營養最高的安全食物；指定 `item` 時支援所有具 `CONSUMABLE` 的食物與飲品(藥水、牛奶桶、蜂蜜瓶)，可用 `match` 指定藥水效果(S4.2c) | M2.1 |
 | `attack(target)` | 攻擊某個生物一下(entity id 或種類+最近)。`attack`、`hunt`、`use_on_entity`、`mount` 的 `target` 都接受字串或整數 id；給 id 時也要在該工具的範圍內、是該工具能選的實體，否則 `NOT_FOUND` | M2.1 |
-| `use_item(item, x?,y?,z?, match?, page?)` | 使用手上的物品：給座標就對那格用(水桶倒水或撈水、打火石、骨粉)，沒反應時改成直接使用；不給座標且為成書/書與羽毛筆時直接讀出文字內容而不開書本畫面(S3.2a)。支援副手與 `match`(S4.2d)。倒水、點火的位置比照放方塊，撈水比照破壞，點燃或催熟別人的方塊比照用工具改變方塊(S7.3) | M2.2 |
+| `use_item(item, x?,y?,z?, match?, page?)` | 使用手上的物品：給座標就對那格用(水桶倒水或撈水、打火石、骨粉、終界之眼嵌進門框並回報 `eyes=N/12`)；不給座標的 `ender_eye` 丟出去並回報飛向(S4.2m)；沒反應時改成直接使用；不給座標且為成書/書與羽毛筆時直接讀出文字內容而不開書本畫面(S3.2a)。支援副手與 `match`(S4.2d)。倒水、點火的位置比照放方塊，撈水比照破壞，點燃或催熟別人的方塊比照用工具改變方塊(S7.3) | M2.2 |
 | `dismount()` | 從載具下來：按住蹲下鍵(很短的任務) | M2.1 |
 | `drop(item, count, toward?, match?)` | 丟出物品(含副手)，可以指定朝向某個位置與屬性篩選 `match`(S4.2d) | M2.2 |
 | `creative_take(item, count=1)` | **只在創造模式**：從創造物品欄拿東西放進背包(S4.6c) | M2.4 |
@@ -308,7 +308,7 @@ flowchart TD
 | `sleep(x?,y?,z?)` | 走到床邊睡。可以指定床；不指定就用附近 32 格最近、沒人在睡的(別人的也可以) | 目前時段和位置的床規則是否允許睡覺(主世界為晚上或雷雨)，會引爆的床直接拒絕；指定的格子是不是 32 格內的床、有沒有人在睡，或附近有沒有空床 | M2.2, M5.3 |
 | `follow(player, distance=3, max_sec=60)` | 跟著一位玩家走，保持距離並檢查高度差(最多 600 秒)。反覆找不到路或無進展時提早回報 `PATH_BLOCKED`，附雙方座標和高度差。時間到、對方不見、stop、暫停或接手就停 | 附近有沒有這位玩家 | M2.1, M2.5 |
 | `use_on_entity(target, item?)` | 走到生物旁邊，拿著物品按右鍵(剪羊毛、餵食繁殖、拴繩、擠奶)，省略 item 就空手；撿起互動後掉在旁邊的東西。村民和流浪商人一律不能互動(不做交易，S7.7、A3) | 背包有這個物品；目標是否受保護(S7.7 的 `interact`) | M2.2, M5.1 |
-| `nether_portal(action, x?, y?, z?, axis?)` | 蓋好並點燃地獄傳送門(`build`)，或走進傳送門站到換維度(`enter`)(S4.2k) | build：打火石或火焰彈、10 個黑曜石、4 個墊角方塊、格子沒被擋；enter：附近有亮著的傳送門、沒有傳送門冷卻 | M2.1、M2.2、M2.8、M2.9 |
+| `portal(action, x?, y?, z?, axis?)` | 傳送門(S4.2k)：`build` 蓋好並點燃地獄傳送門，`fill` 把終界之眼嵌進附近一圈終界門框，`enter` 走進地獄門或終界門到換維度 | build：打火石或火焰彈、10 個黑曜石、4 個墊角方塊、格子沒被擋、16 格內沒有終界門框；fill：16 格內有完整一圈門框、終界之眼夠填空門框；enter：附近有亮著的傳送門、沒有傳送門冷卻 | M2.1、M2.2、M2.8、M2.9 |
 | `mount(target)` | 走過去坐上船、礦車等載具。不會自己開船；乘坐中不能開始走路的任務，要先 `dismount` | 目標是否受保護(馴服的馬算寵物，不分主人，自己的也擋；村民和流浪商人一律擋下) | M2.1 |
 | `fish(count=1, max_sec=120)` | 走到 16 格內的水邊拋竿，浮標被咬住就收竿，釣到 count 次或時間到 | 背包有釣竿；附近有沒有上方是空氣的水源 | M2.1, M2.8 |
 | `chest(action, x,y,z, items?)` | 走到箱子、木桶、界伏盒或終界箱前：`list` 看內容，`put` 放東西(含副手)，`take` 拿東西(別人的和自然生成的也可以)。`items` 鍵支援純 id 或 `id[屬性]` 篩選語法(S4.2d)。結果都附上關上前的內容(`contents=id:數量,... free=空格數`，附魔書等另外列在 `special=`) | `put` 時背包(含副手)有符合條件的東西；目標是不是箱子 | M2.2, M5.3 |
@@ -403,17 +403,22 @@ flowchart TD
     - 通過檢查後，以原版挖掘操作(同 `BreakTask`，走守門員最後防線)逐格挖除並走進新節點(短距離移動／對齊)，順手撿起掉落物；若 `torch_every > 0` 且距上次插火把已達 `torch_every` 格、且該格方塊光照(`LightLayer.BLOCK`)≤ 7，在腳下或側牆自動放置 1 根 `torch`(經守門員與所有權記帳)。
     - **沿途礦脈回報**：不論是否指定 `stop_on`，每步皆記錄隧道周圍 1 格露出的所有礦石(`#*_ores`)，任務結束時於結果附上 `ores=<種類>:<數量>@<最近座標>;...`(無則省略)，搭配 `dug=<步數>/<目標>`、`pos=`、`torches_placed=` 與 `stopped=` 原因。
     - 反射暫停後恢復：回到最後完成的節點座標重檢並續挖；計時器照 S4.3 扣除暫停期間。
-- **S4.2k 地獄傳送門(`nether_portal`)**(2026-11-28，生存進程地獄階段)：[M2.1, M2.2, M2.8, M2.9, M5.2]
-  - 參數：`action` 必填(`build` 或 `enter`)；`x,y,z` 可省略；`axis`(`x` 或 `z`)只給 `build`。
+- **S4.2k 傳送門(`portal`)**(2026-11-28 地獄門，生存進程地獄階段；2026-11-30 改名並加終界門，生存進程終界階段)：[M2.1, M2.2, M2.8, M2.9, M5.2]
+  - 參數：`action` 必填(`build`、`fill` 或 `enter`)；`x,y,z` 可省略；`axis`(`x` 或 `z`)只給 `build`。原本叫 `nether_portal`；使用者決定(2026-11-30)地獄門、終界門合成一個工具，動作明講，不讓模組依現場猜門的種類，不留舊名。
   - **build**：框架寬 4 高 5，`x,y,z` 是左下角(底框那一層)，沿 `axis` 往正方向展開；省略時放在面前 3 格、正對自己，`axis` 依面向。格子配置由純邏輯 `blockagent.core.PortalPlanner` 算：10 格黑曜石(不含四角)、四角、門裡 2×3。
     - 四角原版不在乎是什麼，但施工要有地方貼著放(S4.4c 懸空檢查)，所以空著的角落用背包裡的一般方塊墊上(圓石、深板岩圓石、地獄石、黑石、石頭、深板岩、泥土、木板依序挑)；都沒有時用多出來的黑曜石。已經是實心方塊的角落不動。
-    - 事前檢查：在終界回 `INVALID_ARGUMENT`(終界點不了地獄門)；沒有打火石或火焰彈回 `MISSING_TOOL`；墊角方塊或黑曜石不夠回 `MISSING_MATERIALS`(附 `missing=`)；有格子被擋或懸空回 `PATH_BLOCKED`(附 `skipped_at=`)。門已經亮著時直接 `OK done note="already lit"`。
+    - 事前檢查：在終界回 `INVALID_ARGUMENT`(終界點不了地獄門)；防呆：給的座標是終界門框，或 16 格內有終界門框時不蓋，回 `INVALID_ARGUMENT` 並提示改用 `fill`(避免想開終界門卻蓋了地獄門、白白用掉黑曜石)；沒有打火石或火焰彈回 `MISSING_TOOL`；墊角方塊或黑曜石不夠回 `MISSING_MATERIALS`(附 `missing=`)；有格子被擋或懸空回 `PATH_BLOCKED`(附 `skipped_at=`)。門已經亮著時直接 `OK done note="already lit"`。
     - 蓋框用和藍圖相同的施工(`BuildTask`；創造模式有指令權限時用 `CommandBuildTask`)，門裡的天然方塊先清掉，設計裡的格子不拿來墊腳；規矩和 Baritone mixin 透過 `TaskRunner.build()` 看到這個內含的施工任務。蓋好後拿打火石(沒有就用火焰彈)點構得到的框塊朝門裡的那一面(原版門框裡任何一格起火都會亮；底框朝上優先，站在框頂時點頂框朝下)，構不到就走近；最多試 3 次、每次等 2 秒門亮起來。點火照 S7.3d 檢查。點火和下框架期間，框架和墊角不准尋路、脫困拆掉(`RULE_PROTECTED_BLOCK kept by the portal being lit`)。
     - 門亮了但自己站在框頂(高於底框 1.5 格以上)：暫時把 Baritone 的 `maxFallHeightNoWater` 放寬到 6 走下來，結束或被打斷時還原；2 秒走不了就照樣完成，附 `note="still on top of the frame; goto the ground nearby"`。
     - 結果：`portal=<門裡最下面那格> axis=<x|z> lit=true`。點了沒亮回 `INVALID_ARGUMENT`(門裡要空、10 格黑曜石要齊)。
-  - **enter**：`x,y,z` 是傳送門的任一格(往下找到那一欄最底下站得進去的格子)，省略時找 16 格內最近的亮著的傳送門。有傳送門冷卻回 `INVALID_ARGUMENT`(附 `portal_cooldown`)；找不到回 `NOT_FOUND`。
+  - **enter**：`x,y,z` 是傳送門的任一格(地獄門往下找到那一欄最底下站得進去的格子)，省略時找 16 格內最近的亮著的地獄門或終界門。有傳送門冷卻回 `INVALID_ARGUMENT`(附 `portal_cooldown`)；找不到回 `NOT_FOUND`。
     - 只有這個任務期間 Baritone 准許穿過傳送門方塊(S1.4 `blocksToAvoid`)。走進門格後放開所有按鍵站著；被推出門外就再走回去；站了 15 秒還沒換維度回 `TIMEOUT`。
     - 換到另一個維度時結束：`from=<原維度> dim=<新維度> arrived=<抵達點> left=<出發點> linked_xz=<抵達點在原維度的對應 x,z>`(地獄乘 8、主世界除以 8)，附提示把兩邊的門連同維度記進記憶、先走出門再做下一件事。
+  - **fill(終界門)**：`x,y,z` 是門框附近任一格(找它 4 格內的門框)，省略時找自己 16 格內的門框。純邏輯 `blockagent.core.EndPortalPlanner` 從門框位置與朝向(原版門框朝內，已用 `javap` 確認 `StrongholdPieces$PortalRoom` 套用方位翻轉後四排都朝門心)找出最完整的一圈 5×5 去四角、門心與空門框。
+    - 事前檢查：找不到門框回 `NOT_FOUND`(提示 `find_blocks type=end_portal_frame` 後走近)；門已經亮著直接 `OK done lit=true note="already lit"`；圈上缺門框回 `INVALID_ARGUMENT`(附 `frames=N/12 missing_at=`)；終界之眼少於空門框數回 `MISSING_MATERIALS`(附 `missing=ender_eye:N`，創造模式有 1 顆就夠)。
+    - 執行：每次挑最近的空門框，構不到就讓 Baritone 走到 2 格內；拿終界之眼點門框頂面(原版 `EnderEyeItem.useOn` 只對 `eye=false` 的門框生效，伺服器嵌滿 12 顆時把 3×3 換成 `end_portal`)，等 10 tick 伺服器確認，每格最多 3 次。嵌滿後等 2 秒門亮起來，結果 `portal=<門心> eyes=12/12 filled=<這次嵌的> lit=true`，附提示把門的位置記進記憶。嵌滿了門卻沒亮回 `INVALID_ARGUMENT`(門框要朝內)。
+    - 規矩：終界之眼不是方塊物品、也不在 S7.3c 的工具清單裡，所以嵌進別人或要塞的門框照原版放行(S7.3c)。
+  - **enter(終界門)**：Baritone 1.20.0 把 `end_portal` 當成走不進去的方塊(`MovementHelper.canWalkThroughBlockState` 回 NO、`avoidWalkingInto` 也列著，已用 `javap` 確認)，所以先讓 Baritone 走到門心 3 格內，水平 3.6 格內、高低差 1.5 格內時停下 Baritone，自己面向門心按住前進加跳(從地上跳上 13/16 高的門框，再往前掉進門裡)。換到終界結束：`from= dim=the_end arrived= left=`，附提示「回家只能靠打倒終界龍後出現的門」；按了 5 秒沒換維度回 `TIMEOUT`。被反射打斷時放開按鍵，恢復後重新走近。
 - **S4.2l 釀造台(`brew`)**(2026-11-30，生存進程釀造階段)：[M2.2, M2.8, M2.9, M5.3]
   - 繼承 `ContainerTask`，接受 `BrewingStandMenu`(已用 `javap` 確認建構順序：槽位 `0`–`2`=瓶子、`3`=藥材、`4`=燃料；`getBrewingTicks()`=剩餘釀造 tick、`getFuel()`=剩餘燃料次數)。26.3 的釀造改成資料配方(`minecraft:brewing`，jar 內建 280 條：`input` 瓶子+藥水、`reagent` 藥材、`output` 產物)，`Recipes` 一併解析，事前檢查與預告產物都照配方算；燃料是帶 `BREWING_FUEL` 組件的物品(原版只有烈焰粉，一份 20 次)。客戶端會同步 `BREWING_INPUTS`、`BREWING_REAGENTS` 屬性集，格子的 `mayPlace` 在客戶端可用。
   - **`action="brew"`(預設)**：`ingredient` 必填，不是任何配方的藥材回 `INVALID_ARGUMENT`。能釀的瓶子是背包(含副手)裡照配方能被這個藥材釀成別的東西、且符合 `match`(S4.2d，例如 `water`、`awkward`)的瓶子；一瓶都沒有回 `MISSING_MATERIALS`，提示這個藥材能釀哪些基底(要水瓶時加上「用 `use_item` 拿玻璃瓶對水源裝水」)。`count`(1–3)省略時用全部能釀的瓶子、最多 3 瓶；不夠回 `MISSING_MATERIALS`。缺藥材回 `MISSING_MATERIALS`。
@@ -422,6 +427,15 @@ flowchart TD
     - 釀造期間介面一直開著；被反射打斷時照 `ContainerTask` 重新走回、開啟、同步後繼續等(回來時瓶子已經變了也算完成)。
   - **`action="list"` 與 `action="take"`**：給 `x,y,z` 時驗證為釀造台，省略時用 32 格內最近的(自有優先)。`list` 回報 `bottles=`(三格)、`ingredient=`、`fuel_item=`、`fuel=`、`brewing=`，釀造中另附 `progress=` 與 `left_sec=`；`take` 把瓶子格移回背包，回報 `took=` 與取完後的狀態，背包滿時附 `note=`。
   - 釀造是多步配方鏈：例如抗火要先「水瓶+地獄疙瘩=粗製藥水」，再「粗製藥水+熔岩球=抗火」，每一步各呼叫一次 `brew`；不自動展開配方鏈(S4.1)。
+- **S4.2m 丟終界之眼找要塞(`use_item(item=ender_eye)` 不給座標)**(2026-11-30，生存進程終界階段)：[M2.1, M2.2, M1.2]
+  - 已用 `javap` 確認原版行為：`EnderEyeItem.use` 視線正對 `end_portal_frame` 時回 PASS 不丟；否則伺服器 `findNearestMapStructure(EYE_OF_ENDER_LOCATED, 玩家位置, 100, false)`，找不到(地獄、終界、沒有要塞的世界)回 CONSUME，**不丟也不扣眼睛**，客戶端卻一律回成功。找到才在玩家 `(x, y+0.5, z)` 生成 `EyeOfEnder`：水平距離 >12 格時目標是「往要塞方向 12 格、上升 8 格」，≤12 格直接飛向要塞定位點(往下鑽)；初速 0、水平速度一直指向目標，所以**水平路徑是直線，方向精確，跟玩家看哪裡無關**(不需要「瞄準投擲」)。飛 80 tick 消失，`nextInt(5) > 0` 時(80%)掉成物品，否則碎掉。要塞定位點是起始區塊，不是門框房。
+  - 不新增工具也不加參數：比照 `use_block` 讀書台，開短任務 `EyeThrowTask`(工具最多等 20 秒，跟 `use_block` 一樣不帶 `replace`/`wait_sec`，有任務在跑回 `BUSY`)。丟出後 20 tick 內自己旁邊沒出現新的眼睛，回 `NOT_FOUND`(提示到主世界丟)。之後每 tick 記眼睛位置直到消失；消失後 10 tick 內原地出現終界之眼掉落物算 `dropped`，否則 `shattered`；掉落物落地後在水平 16 格、高低差 4 格內就走過去撿(最多 10 秒)，撿到算 `picked_up`。
+  - 結果：`item=ender_eye from=<生成點> end=<最後位置> dir=<八方位> bearing=<度數，0=北、順時針> dove=<true|false> outcome=<picked_up|dropped|shattered>`，再加：
+    - `dove=true`(終點比起點低，到了)：提示 `find_blocks type=end_portal_frame` 後走過去。
+    - 還沒有估計位置：`side=x,z`，從起點往飛行方向右手邊偏 150 格的點，讓 AI 直接 `goto` 過去丟第二次(沿同一條線再丟交叉不出來)。
+    - 跟這個世界上一次丟擲交叉(純邏輯 `blockagent.core.EyeTrack`：兩次起點相隔 ≥64 格、夾角 ≥5°、交點在兩個起點前方。出生點附近離第一圈的三座要塞差不多遠(從原點看彼此相隔約 120°)，走一段眼睛可能改指另一座，交叉出的 `est` 就不準；不另外判斷，AI 照提示走到 `est` 再丟一次，沒有 `dove=true` 就跟這一次交叉出新的 `est`(使用者決定，2026-11-30：規則簡單，靠第三次丟確認)。模組只記上一次丟擲，每次都拿最新的兩次交叉，更早那次(可能指向另一座)自然不用；眼睛永遠指向最近的一座，只有在離兩座差不多遠的分界線附近才會換來換去，AI 往 `est` 走會離開分界線，連續兩次就會指向同一座，最多多走一趟)：`est=x,z`(要塞估計位置)與 `est_nether=x,z`(地獄對應座標，x、z 各除以 8)，提示 AI 用 `memory_write` 記下來、很遠可以走地獄。模組不自動寫記憶(記憶全由 AI 管)。上一次丟擲只記在記憶體，換世界才清；去地獄來回不清。
+  - 典型流程 3 次：第 1 次看方向 → 走到 `side` 丟第 2 次得 `est` → 走到 `est` 附近丟第 3 次確認 `dove=true`；每次約 80% 撿得回來。
+  - 已知限制：`goto` 單次上限 10 分鐘(S4.3)，很遠時要多呼叫幾次；AI 不會開船，跨海可能 `PATH_BLOCKED`；要塞的磚牆是 `owner=other` 不能拆(S7.3)，只能走走廊、木門與門框房入口的鐵柵欄空洞(`SmallDoorType.GRATES`，中間 1×2 是空的)，鐵門要自己 `use_block` 按按鈕。
 - **S4.2a** 工具整併(使用者決定，2026-11-23，`docs/REVIEW.md` A7)：`preview_build` 併入 `build_wall`/`build_house`/`build_blueprint` 的 `dry_run`(唯讀、暫停時也能用，阻擋明細用 `offset` 分頁)；`chest_put`、`chest_take` 併成 `chest(action=list|put|take)`。`memory_*` 和 `list_reflexes`/`set_reflex` 保持獨立：依 `action` 改變必填參數的工具容易讓模型填錯，這兩組又不是重複的 schema。區域工具的兩個端點一律叫 `from`/`to`(`"x,y,z"`)；舊藍圖記下的 `corner1`/`corner2` 照樣讀得懂。
 - **S4.2** 工具清單裡**沒有**：自動跟隨、自動幫忙、連線伺服器、切換世界、離開世界、執行指令、Baritone 指令轉送。`follow` 只在 AI 自己呼叫時才跟，不會因為看到朋友就自己開始。[M2.5, M2.6]
 - 尋路避開怪物：Baritone `avoidance=true`，8 格內有敵對生物的路線成本較高(Baritone 內建排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛)。
@@ -437,7 +451,7 @@ flowchart TD
   - 反射(脫困以外)正在接手時不開始新任務，回 `BUSY reflex=<名稱>`、`hint=wait_events a few seconds until the reflex event, then try again`，免得跟反射搶 Baritone 和按鍵(docs/REVIEW.md H7)。換掉任務時，舊任務的脫困反射也一起結束。
   - 被反射暫停(自衛、進食)的期間不算進任務的時間上限和「多久沒進展」。恢復時每個任務自己接著做：重新打開熔爐、工作台、箱子(關掉畫面時合成格已清空，這一批重來；熔爐回到原本的階段)，重新拿起工具或食物，被帶離原處的先走回去；釣魚站不到岸邊就先走回去再拋竿。暫停、恢復出錯時任務以 `INTERNAL` 結束。
   - 任務狀態：`running` → `done` / `failed` / `cancelled`。結束時發出事件 `task_done`、`task_failed` 或 `task_cancelled`，內容包含：哪個任務、**做到哪裡**(例如 `mined=4/10`、`blocks=18/30`)、結果，最後附上自己的血量、飢餓度、位置和精簡時間(`hp=15/20 food=13/20 pos=x,y,z time=day`；2 分鐘內要換階段時再加倒數，例如 `time=day dusk_in=90s`)，AI 不必為此再呼叫 `get_self`。失敗和停止的事件照 S3.0d 接上 `| <原因> | hint=<下一步>`，錯誤碼寫在 `code=`。
-  - 任務記下開始時的維度。中途換了維度(誤穿傳送門、被傳送)，原本的座標和目標都不適用了，除了 `nether_portal(action=enter)` 以外的任務一律以 `INTERRUPTED` 結束，原因寫 `moved to another dimension (<維度>)`。
+  - 任務記下開始時的維度。中途換了維度(誤穿傳送門、被傳送)，原本的座標和目標都不適用了，除了 `portal(action=enter)` 以外的任務一律以 `INTERRUPTED` 結束，原因寫 `moved to another dimension (<維度>)`。
   - 每個任務有時間上限，預設 10 分鐘(`search=true` 的 mine 也算在內)，超過就是 `TIMEOUT`。
   - 每 15 秒發一次 `task_progress`，屬於合併類事件(S5.2)。任務結束時，還沒送出的 `task_progress` 會被移除，因為結果事件已經附上最後的進度。
 
@@ -614,7 +628,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
   - 流體：水、岩漿。
   - **算人造**(不在白名單)：木板、玻璃、磚塊、羊毛、床、門、火把、作物(小麥、胡蘿蔔、馬鈴薯、甜菜，這些是有人種的)、耕地、圓石(通常是玩家放的)、各種台座與容器。
   - 只在某個維度才算天然的方塊(`natural_in_dimension`)：地獄裡長的地獄疙瘩(`nether_wart`)是堡壘花圃生成的，算天然；主世界的是有人種的，照作物算人造(使用者決定，2026-11-28：規則簡單好解釋，代價是朋友在地獄種的疙瘩田分不出來)。
-  - 傳送門框：六面任一面貼著 `nether_portal` 的黑曜石不算天然，不是自己放的就不能拆；尋路和脫困連自己放的也不拆(`RuleGuard.canPathBreak`)，免得回程的門被拆掉。自己蓋的門要拆，用 `break_block`。
+  - 傳送門框：六面任一面貼著地獄傳送門方塊(`nether_portal`)的黑曜石不算天然，不是自己放的就不能拆；尋路和脫困連自己放的也不拆(`RuleGuard.canPathBreak`)，免得回程的門被拆掉。自己蓋的門要拆，用 `break_block`。
   - 已知漏洞(需求已列)：別人用天然方塊蓋的東西分辨不出來。
 - **S7.3b** 能不能放置：目標格是空氣或可替換方塊(草、雪層、水)→ 可以。會覆蓋其他方塊的放置，比照「破壞」判斷；被別人的方塊擋住時，訊息寫「x,y,z 已經有別人的 X，放不下去」。蹲下時也一樣(例如蹲下拿半磚點別人的半磚會疊成雙層，要擋)。門、床、高植物會連帶占用另一格(門和高植物的上半格、床頭)，那一格也要能放。
 - **S7.3c** 用工具改變方塊比照「破壞」判斷：別人的方塊(不是天然、也不是自己的)不能用下列物品按右鍵(`RuleGuard.toolWouldChange`)：
@@ -623,6 +637,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
   - 蜂巢上蠟(銅、告示牌)；染料、墨囊、螢光墨囊塗告示牌。
   - 剪刀、玻璃瓶採滿蜜的蜂箱；剪刀刻南瓜。
   - 桶子、瓶子對煉藥鍋裝取或倒入。
+  - 不在清單裡的：終界之眼嵌進門框(只會加不會拆，是開終界門唯一的方式，要塞和朋友的門框都放行，S4.2k)。
   - 沒蹲下時對門、箱子、床、工作台這類方塊按右鍵是「使用」，照原版會先執行方塊本身的動作，所以不受手上的工具影響(2026-11-22 試玩發現拿著斧頭開不了朋友的門)。
   - 用工具轉換後的方塊(例如耕地、草徑、削皮原木)，只有原本是天然或自己的才記成自己的。
 - **S7.3d** 生火(使用者決定，2026-11-23；docs/REVIEW.md H2)：打火石、火焰彈點出火，或倒出岩漿時，火(岩漿)出現的那一格比照放置(S7.3b)，而且那一格周圍 2 格內(5×5×5)不能有別人的可燃方塊(木板、羊毛這類會被岩漿點燃的方塊，`BlockState.ignitedByLava()`)，因為原版的火會往旁邊和上方蔓延。錯誤碼 `RULE_PROTECTED_BLOCK`，附 `hint=start fires at least 3 blocks away from others' builds`。點燃營火、蠟燭、TNT 是改變那一格本身，照 S7.3c。
@@ -1087,6 +1102,7 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 | M2.1、M2.2、M2.8、M2.9、M5.2、M5.3(中盤挖礦與附魔修裝，S4.2f–S4.2j) | T17 `SecondWaveGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`TunnelPlanner` 階梯/水平切片座標、安全前瞻(岩漿/水流/深坑/受保護方塊/`stop_on`)、`torch_every=0` 限 12 格規則、附魔預覽格式化、鐵砧輸入預檢、`smelt` 同料剩餘自動選燃料與 `ToolsSnapshotTest` 同步更新 `tools-snapshot.json`；(b) `enchant`：無書架與 15 書架附魔台 `preview` 驗證 `max_level=30` 且收包不掉物，`apply` 消耗等級與青金石成功附魔，等級或青金石不足回 `MISSING_MATERIALS`；(c) `anvil`：`preview` 與 `apply` 合併附魔書到鑽石鎬、用鐵錠修補裝備、幫 `name_tag` 改名、經驗不足回 `MISSING_MATERIALS` 與 `Too Expensive` 回 `INVALID_ARGUMENT`，並驗證允許使用他人鐵砧(優先自有)；(d) `grindstone`：單件拆附魔回經驗與兩件同種裝備合修；(e) `tool_match`：`break_block` 與 `mine` 指定 `silk_touch` 挖玻璃/礦石保留原塊、`fortune` 挖鑽石礦且開路普通石頭不誤用時運鎬，缺少指定附魔工具回 `MISSING_TOOL`；(f) `dig_tunnel`：`stairs_down` 下挖 1×3 階梯、`stairs_up` 上挖 1×3 階梯與 `flat` 1×2 水平礦道自動插火把並回報沿途 `ores=`；遇岩漿、深坑、他人方塊(`RULE_PROTECTED_BLOCK`)與 `stop_on=diamond_ore` 在動鎬前安全停下；`torch_every=8` 缺火把擋下並提示燒木炭，`torch_every=0` 超過 12 格拒跑、12 格內完成並回報 `unlit=` |
 | M2.1、M2.2、M2.8、M2.9、M5.2、M7.1(生存進程地獄階段，S4.2k、S4.3、S7.3a、S9.1) | T18 `NetherGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`PortalPlanner` 框架/角落/門裡格子與 8:1 對應座標、`BlockClassifier` 依維度判斷地獄疙瘩、`ToolsSnapshotTest` 同步更新；遊戲測試 `nether_portal build` 只有 9 個黑曜石回 `MISSING_MATERIALS`，補齊後蓋框、墊圓石角、點火，門裡是傳送門方塊；(b) `goto` 直線穿過傳送門時繞過去不換維度；`goto` 進行中被傳回主世界，任務以 `INTERRUPTED`(`another dimension`)結束；(c) `nether_portal enter` 走進門到地獄，結果有 `dim=the_nether`、`from=overworld`、`linked_xz=`；(d) 地獄生成的出口門框 `break_block` 回 `RULE_PROTECTED_BLOCK`；(e) 地獄暗處站 5 秒不發 `low_light`，`mine nether_wart` 採到地獄疙瘩，主世界的地獄疙瘩 `break_block` 回 `RULE_PROTECTED_BLOCK`；(f) `CombatGameTest`(`-PtestCase=blaze_melee`)：沒弓拿劍 `hunt` 浮空的烈焰使者，走到牠底下等牠靠近再砍，被火球點燃也不觸發 `on_fire` |
 | M2.2、M2.8、M2.9、M5.3(生存進程釀造階段，S4.2l) | T19 `BrewingGameTest`(單元測試 + 遊戲測試)：(a) 單元測試：`Recipes` 載入釀造配方(水瓶+地獄疙瘩=粗製、粗製+熔岩球=抗火、粗製+金胡蘿蔔=夜視、抗火+火藥=噴濺)、`WorkstationPolicy` 的釀造台挑選(只挑空台、自有優先)、釀造狀態判斷與進度百分比、`ToolsSnapshotTest` 同步更新；(b) 遊戲測試從背包裡的釀造台、玻璃瓶、地獄疙瘩、熔岩球與烈焰粉開始：沒有水瓶時 `brew` 回 `MISSING_MATERIALS` 並提示裝水，藥材不對回 `INVALID_ARGUMENT`；`use_item` 對水源裝 3 瓶水；`brew(ingredient=nether_wart)` 放台、補烈焰粉、釀出 3 瓶粗製藥水；`brew(ingredient=magma_cream, match=awkward)` 用同一座台釀出 3 瓶抗火藥水；`brew(action=list)` 回報空瓶子格、`fuel=18`、`brewing=false`；台上留著瓶子且背包沒有台時 `brew` 回 `NO_STATION`，`brew(action=take)` 取回瓶子 |
+| M1.2、M2.1、M2.2、M2.8、M2.9(生存進程終界階段，S4.2k、S4.2m) | T20 `EndGameTest`(單元測試 + 遊戲測試，原版地形世界)：(a) 單元測試：`EyeTrack` 方位角、八方位、往下鑽判斷、`side` 垂直偏移、兩次丟擲交叉(同一條線、起點太近、交點在背後都不給)；`EndPortalPlanner` 找門心、缺門框、空門框；`ToolsSnapshotTest` 同步 `portal`。(b) 遊戲測試：丟眼的方向與伺服器的要塞定位相差 3° 內；走到 `side` 再丟交叉出的 `est` 離要塞 24 格內；地獄裡丟回 `NOT_FOUND` 且不扣眼睛；門框旁 `portal build` 回 `INVALID_ARGUMENT`；9 個空門框只有 8 顆眼睛回 `MISSING_MATERIALS`；`fill` 嵌滿亮門、`get_surroundings` 列出 `eyes=12/12`；`enter` 進終界 |
 
 ---
 
@@ -1125,15 +1141,15 @@ MCP 是「AI 呼叫工具，模組回應」的模式，模組沒辦法主動叫�
 | M1.5 | S3.5、S3.5a | T3 |
 | M1.6 | S3.6、S4.5 | T1、T11 |
 | M1.7 | S3.1、S3.2、S3.2a | 12.3 ObservationTest、T16 |
-| M2.1 | S4.2、S4.2c、S4.2d、S4.2i、S4.2j、S4.2k | T11、T2、T16、T17、T18 |
-| M2.2 | S4.2、S4.2b、S4.2d、S4.2e、S4.2f–S4.2h、S4.2k、S4.2l、S4.8b、S4.8c | T2、T15、T16、T17、T18、T19 |
+| M2.1 | S4.2、S4.2c、S4.2d、S4.2i、S4.2j、S4.2k、S4.2m | T11、T2、T16、T17、T18、T20 |
+| M2.2 | S4.2、S4.2b、S4.2d、S4.2e、S4.2f–S4.2h、S4.2k、S4.2l、S4.2m、S4.8b、S4.8c | T2、T15、T16、T17、T18、T19、T20 |
 | M2.3 | S4.8、S4.8c | 12.3 MemoryTest、T15 |
 | M2.4 | S4.6a–S4.6e、S4.5a、S6.3、S7.2、S9.1a | T1、T4、T12、T14 |
 | M2.5 | S3.5a、S4.2、S4.7、S9.1 | T3 |
 | M2.6 | S4.2、S8.1、S8.7 | T7 |
 | M2.7 | S4.3 | T11、T5、T18 |
-| M2.8 | S4.1、S4.2、S4.2f–S4.2l、S4.4b、S4.5a、S4.8b、S4.8c | T11、T13、T14、T15、T17、T18、T19 |
-| M2.9 | S4.4、S4.2f–S4.2l、S4.4c、S4.8b、S4.8c | T11、T14、T15、T17、T18、T19 |
+| M2.8 | S4.1、S4.2、S4.2f–S4.2l、S4.4b、S4.5a、S4.8b、S4.8c | T11、T13、T14、T15、T17、T18、T19、T20 |
+| M2.9 | S4.4、S4.2f–S4.2l、S4.4c、S4.8b、S4.8c | T11、T14、T15、T17、T18、T19、T20 |
 | M2.10 | S4.3、S4.5 | T11 |
 | M3.1 | S3.3、S5.1、S5.2、S5.4 | T3、T7、T10 |
 | M3.2 | S5.1、S5.3 | 12.3 單元測試 |

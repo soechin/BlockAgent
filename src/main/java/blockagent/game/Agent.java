@@ -88,6 +88,8 @@ public final class Agent {
 	private long worldEpoch;   // client thread only
 
 	private volatile String worldKey;
+	/** 這個世界上一次丟終界之眼的起點與方向(S4.2m)，跟下一次交叉估計要塞位置；換世界清掉。client thread only。 */
+	public blockagent.core.EyeTrack.Throw lastEyeThrow;
 	/** AI 用 set_status 寫在 HUD 第二行的一句話(S8.3)。 */
 	private volatile String statusText = "";
 	private volatile long tick;
@@ -223,6 +225,7 @@ public final class Agent {
 		tracker.reset();
 		respawn.reset();
 		guard.clearCache();
+		lastEyeThrow = null;
 		Path dir = dataDir.resolve("worlds").resolve(worldKey);
 		memory.load(dir.resolve("memory.json"));
 		loadLedger(dir.resolve("ownership.json"));

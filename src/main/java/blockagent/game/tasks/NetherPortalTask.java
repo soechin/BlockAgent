@@ -63,7 +63,7 @@ public final class NetherPortalTask extends Task {
 
 	private NetherPortalTask(Agent agent, boolean entering, Task inner, BlockPos base, BlockPos inside, String axis,
 							 java.util.Set<BlockPos> keep, java.util.List<Ignite> ignites) {
-		super(agent, "nether_portal");
+		super(agent, "portal");
 		this.entering = entering;
 		this.inner = inner;
 		this.base = base;

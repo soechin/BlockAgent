@@ -1,9 +1,11 @@
 package blockagent.game;
 
 import blockagent.core.ItemMatcher;
+import blockagent.core.EndPortalPlanner;
 import blockagent.core.PortalPlanner;
 import blockagent.game.tasks.BuildTask;
 import blockagent.game.tasks.CommandBuildTask;
+import blockagent.game.tasks.EndPortalTask;
 import blockagent.game.tasks.NetherPortalTask;
 import blockagent.game.tasks.Task;
 import blockagent.mcp.ErrorCode;
@@ -17,6 +19,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -25,8 +28,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** nether_portal 工具(docs/SPEC.md S4.2k)：事前檢查，通過後交給 {@link NetherPortalTask}。 */
-final class NetherPortals {
+/**
+ * portal 工具(docs/SPEC.md S4.2k)：事前檢查，通過後交給 {@link NetherPortalTask}(地獄門)或 {@link EndPortalTask}(終界門)。
+ * build 只蓋地獄門、fill 只嵌終界之眼，不讓模組猜門的種類；enter 兩種門都能進。
+ */
+final class Portals {
 	/** enter 沒給座標時找傳送門的範圍。 */
 	static final int SEARCH_RADIUS = 16;
 	/** 四個角落墊腳用的方塊，依序挑背包裡有的(原版不在乎角落是什麼)。 */
@@ -34,7 +40,7 @@ final class NetherPortals {
 		Items.BLACKSTONE, Items.STONE, Items.DEEPSLATE, Items.DIRT, Items.OAK_PLANKS, Items.SPRUCE_PLANKS, Items.BIRCH_PLANKS);
 	private static final BuildTarget OBSIDIAN = new BuildTarget(Blocks.OBSIDIAN.defaultBlockState(), Set.of());
 
-	private NetherPortals() {
+	private Portals() {
 	}
 
 	/**
@@ -45,6 +51,12 @@ final class NetherPortals {
 		LocalPlayer p = mc.player;
 		if (mc.level.dimension().equals(Level.END)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("dim", "the_end"), "nether portals do not light in the End");
+		}
+		// 防呆：想開終界門卻蓋了地獄門(使用者決定，2026-11-30)
+		BlockPos endFrame = origin != null && mc.level.getBlockState(origin).is(Blocks.END_PORTAL_FRAME) ? origin : nearestBlock(mc, Blocks.END_PORTAL_FRAME);
+		if (endFrame != null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("end_portal_frame", Fmt.pos(endFrame)),
+				"end portal frames nearby; build only makes nether portals", "use action=fill to insert ender eyes");
 		}
 		Direction facing = p.getDirection();
 		boolean alongX = axis == null ? facing.getAxis() == Direction.Axis.Z : axis.equals("x");
@@ -62,7 +74,7 @@ final class NetherPortals {
 				"craft flint_and_steel (iron_ingot + flint)");
 		}
 		if (mc.level.getBlockState(base.above()).is(Blocks.NETHER_PORTAL)) {
-			return ToolResult.ok(Kv.of("OK done").put("task", "nether_portal").put("portal", Fmt.pos(base.above()))
+			return ToolResult.ok(Kv.of("OK done").put("task", "portal").put("portal", Fmt.pos(base.above()))
 				.put("axis", axisName).put("note", "already lit"));
 		}
 		Map<BlockPos, BuildTarget> cells = new LinkedHashMap<>();
@@ -101,8 +113,8 @@ final class NetherPortals {
 		Task frame = null;
 		if (!check.nothingToDo()) {
 			frame = check.commands()
-				? new CommandBuildTask(a, mc.level, "nether_portal", "傳送門框", check.targets(), check.previous(), true, check.doors())
-				: new BuildTask(a, "nether_portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
+				? new CommandBuildTask(a, mc.level, "portal", "傳送門框", check.targets(), check.previous(), true, check.doors())
+				: new BuildTask(a, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
 		String scaffolds = frame instanceof BuildTask ? BuildTask.scaffoldPlan(mc) : null;
@@ -113,21 +125,97 @@ final class NetherPortals {
 			at.raw(check.work()).put("igniter", Inv.id(igniter)).raw(scaffolds).toString());
 	}
 
-	/** @param target 指定的傳送門格；null 時找 {@link #SEARCH_RADIUS} 格內最近的 */
+	/** @param target 指定的傳送門格；null 時找 {@link #SEARCH_RADIUS} 格內最近的地獄門或終界門 */
 	static ToolResult enter(Agent a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
 		if (p.isOnPortalCooldown()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("portal_cooldown", p.getPortalCooldown()),
 				"portal cooldown is active; the portal will not send you yet", "stay outside the portal until portal_cooldown in get_self is 0");
 		}
-		BlockPos portal = target != null ? floorOf(mc.level, target) : nearest(mc);
+		BlockPos portal;
+		if (target != null) {
+			portal = mc.level.getBlockState(target).is(Blocks.END_PORTAL) ? target : floorOf(mc.level, target);
+		} else {
+			BlockPos nether = nearest(mc);
+			BlockPos end = nearestBlock(mc, Blocks.END_PORTAL);
+			BlockPos me = p.blockPosition();
+			portal = nether == null ? end : end == null || nether.distSqr(me) <= end.distSqr(me) ? nether : end;
+		}
+		if (portal != null && mc.level.getBlockState(portal).is(Blocks.END_PORTAL)) {
+			BlockPos center = endPortalCenter(mc.level, portal);
+			return a.tasks.start(EndPortalTask.enter(a, center), replace, Kv.of().put("portal", Fmt.pos(center)).put("kind", "end").toString());
+		}
 		if (portal == null || !mc.level.getBlockState(portal).is(Blocks.NETHER_PORTAL)) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("radius", SEARCH_RADIUS)
 					.put("target", target == null ? null : Fmt.pos(target)),
-				target == null ? "no lit nether portal within " + SEARCH_RADIUS + " blocks" : "no lit nether portal at " + Fmt.pos(target),
-				"nether_portal action=build first, or goto a known portal");
+				target == null ? "no lit portal within " + SEARCH_RADIUS + " blocks" : "no lit portal at " + Fmt.pos(target),
+				"portal action=build (nether) or action=fill (end) first, or goto a known portal");
 		}
-		return a.tasks.start(NetherPortalTask.enter(a, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).toString());
+		return a.tasks.start(NetherPortalTask.enter(a, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).put("kind", "nether").toString());
+	}
+
+	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來(S4.2k)。 */
+	static ToolResult fill(Agent a, Minecraft mc, BlockPos target, boolean replace) {
+		LocalPlayer p = mc.player;
+		List<EndPortalPlanner.Frame> frames = target != null ? frames(mc.level, target, 4) : frames(mc.level, p.blockPosition(), SEARCH_RADIUS);
+		EndPortalPlanner.Ring ring = EndPortalPlanner.find(frames);
+		if (ring == null) {
+			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("radius", SEARCH_RADIUS).put("target", target == null ? null : Fmt.pos(target)),
+				"no end_portal_frame nearby", "find_blocks type=end_portal_frame, then goto within " + SEARCH_RADIUS + " blocks of the frames");
+		}
+		BlockPos center = new BlockPos(ring.center().x(), ring.center().y(), ring.center().z());
+		Kv at = Kv.of().put("portal", Fmt.pos(center)).put("eyes", ring.eyes() + "/" + EndPortalPlanner.FRAMES);
+		if (mc.level.getBlockState(center).is(Blocks.END_PORTAL)) {
+			return ToolResult.ok(Kv.of("OK done").put("task", "portal").add(at).put("lit", true).put("note", "already lit"));
+		}
+		if (!ring.complete()) {
+			var m = ring.missing().getFirst();
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("frames", ring.frames().size() + "/" + EndPortalPlanner.FRAMES)
+					.put("missing_at", m.x() + "," + m.y() + "," + m.z()),
+				"the frame ring is incomplete; the portal cannot light");
+		}
+		int need = ring.empty().size();
+		int have = Inv.countWithOffhand(p, Items.ENDER_EYE);
+		if (have < (Creative.isCreative(mc) ? 1 : need)) {
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", "ender_eye:" + (need - have)),
+				"not enough ender eyes for the empty frames", "craft ender_eye (ender_pearl + blaze_powder)");
+		}
+		return a.tasks.start(EndPortalTask.fill(a, center), replace, at.put("to_fill", need).toString());
+	}
+
+	/** use_item 嵌一顆後附上的門框狀態：eyes=N/12(剛嵌的算進去；伺服器確認前客戶端還沒變)。 */
+	static String frameStatus(Level level, BlockPos frame, boolean justInserted) {
+		EndPortalPlanner.Ring ring = EndPortalPlanner.find(frames(level, frame, 4));
+		if (ring == null || !ring.complete()) return "";
+		int eyes = ring.eyes() + (justInserted && !level.getBlockState(frame).getValue(EndPortalFrameBlock.HAS_EYE) ? 1 : 0);
+		Kv kv = Kv.of().put("eyes", Math.min(eyes, EndPortalPlanner.FRAMES) + "/" + EndPortalPlanner.FRAMES);
+		if (justInserted && eyes >= EndPortalPlanner.FRAMES) kv.quoted("hint", "all frames filled; the portal lights now (portal action=enter)");
+		return kv.toString();
+	}
+
+	/** center 周圍 r 格內(同高 ±1)的終界門框。 */
+	static List<EndPortalPlanner.Frame> frames(Level level, BlockPos center, int r) {
+		List<EndPortalPlanner.Frame> out = new ArrayList<>();
+		for (BlockPos q : BlockPos.betweenClosed(center.offset(-r, -r, -r), center.offset(r, r, r))) {
+			BlockState st = level.getBlockState(q);
+			if (!st.is(Blocks.END_PORTAL_FRAME)) continue;
+			Direction f = st.getValue(EndPortalFrameBlock.FACING);
+			out.add(new EndPortalPlanner.Frame(q.getX(), q.getY(), q.getZ(), f.getStepX(), f.getStepZ(), st.getValue(EndPortalFrameBlock.HAS_EYE)));
+		}
+		return out;
+	}
+
+	/** 終界門 3×3 的中間那格：附近 2 格內門格的平均位置。 */
+	static BlockPos endPortalCenter(Level level, BlockPos any) {
+		long sx = 0, sz = 0;
+		int n = 0;
+		for (BlockPos q : BlockPos.betweenClosed(any.offset(-2, 0, -2), any.offset(2, 0, 2))) {
+			if (!level.getBlockState(q).is(Blocks.END_PORTAL)) continue;
+			sx += q.getX();
+			sz += q.getZ();
+			n++;
+		}
+		return n == 0 ? any : new BlockPos(Math.round((float) sx / n), any.getY(), Math.round((float) sz / n));
 	}
 
 	/** 每格框塊朝門裡的那一面：底框朝上、頂框朝下、側框朝內。底框排前面(站在地上最好點)。 */
@@ -176,6 +264,23 @@ final class NetherPortals {
 		for (BlockPos q : BlockPos.betweenClosed(me.offset(-SEARCH_RADIUS, -SEARCH_RADIUS, -SEARCH_RADIUS),
 			me.offset(SEARCH_RADIUS, SEARCH_RADIUS, SEARCH_RADIUS))) {
 			if (!mc.level.getBlockState(q).is(Blocks.NETHER_PORTAL) || mc.level.getBlockState(q.below()).is(Blocks.NETHER_PORTAL)) continue;
+			double d = q.distSqr(me);
+			if (d < bestDist) {
+				bestDist = d;
+				best = q.immutable();
+			}
+		}
+		return best;
+	}
+
+	/** {@link #SEARCH_RADIUS} 格內最近的某種方塊；沒有回傳 null。 */
+	private static BlockPos nearestBlock(Minecraft mc, net.minecraft.world.level.block.Block block) {
+		BlockPos me = mc.player.blockPosition();
+		BlockPos best = null;
+		double bestDist = Double.MAX_VALUE;
+		for (BlockPos q : BlockPos.betweenClosed(me.offset(-SEARCH_RADIUS, -SEARCH_RADIUS, -SEARCH_RADIUS),
+			me.offset(SEARCH_RADIUS, SEARCH_RADIUS, SEARCH_RADIUS))) {
+			if (!mc.level.getBlockState(q).is(block)) continue;
 			double d = q.distSqr(me);
 			if (d < bestDist) {
 				bestDist = d;

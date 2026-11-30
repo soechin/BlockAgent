@@ -352,6 +352,9 @@ public final class Observation {
 			new Group("sign", tagged(BlockTags.ALL_SIGNS)),
 			new Group("obsidian", List.of(Blocks.OBSIDIAN)),
 			new Group("nether_portal", List.of(Blocks.NETHER_PORTAL)),
+			// 要塞門框房(S4.2k)：門框附上這一圈嵌了幾顆眼睛
+			new Group("end_portal_frame", List.of(Blocks.END_PORTAL_FRAME)),
+			new Group("end_portal", List.of(Blocks.END_PORTAL)),
 			// 自有且已成熟的農作物(R39)：只列 FarmTask.harvestable 可採收者
 			new Group("ripe_crops", List.of(Blocks.WHEAT, Blocks.CARROTS, Blocks.POTATOES, Blocks.BEETROOTS, Blocks.MELON, Blocks.PUMPKIN)),
 			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
@@ -517,6 +520,7 @@ public final class Observation {
 				.put("pos", Fmt.pos(n));
 			Fmt.rel(line, eye, Vec3.atCenterOf(n)).put("owner", ownerLabel(n, st));
 			if (owners.size() > 1) line.put("owners", Kv.counts(owners));
+			if ("end_portal_frame".equals(g.label())) line.raw(Portals.frameStatus(mc.level, n, false));
 			sb.append("\n- ").append(line);
 			groupsShown++;
 		}

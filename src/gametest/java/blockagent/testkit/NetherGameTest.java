@@ -63,9 +63,9 @@ public class NetherGameTest implements FabricClientGameTest {
 		k.give("minecraft:flint_and_steel", 1);
 		BlockPos origin = c.offset(3, 0, -1);
 		var build = args("action", "build", "x", origin.getX(), "y", origin.getY(), "z", origin.getZ(), "axis", "z", "wait_sec", 60);
-		k.expectError(k.ai.call(k.ctx, "nether_portal", build), "MISSING_MATERIALS", "T18(a) 只有 9 個黑曜石");
+		k.expectError(k.ai.call(k.ctx, "portal", build), "MISSING_MATERIALS", "T18(a) 只有 9 個黑曜石");
 		k.give("minecraft:obsidian", 1);
-		String r = finish(k, k.ai.call(k.ctx, "nether_portal", build), 90);
+		String r = finish(k, k.ai.call(k.ctx, "portal", build), 90);
 		check(r.contains("lit=true"), "T18(a) 應蓋好並點燃傳送門：" + r);
 		check(blockIs(k, origin.offset(0, 1, 1), Blocks.NETHER_PORTAL) && blockIs(k, origin.offset(0, 3, 2), Blocks.NETHER_PORTAL),
 			"T18(a) 門裡應是傳送門方塊");
@@ -86,9 +86,9 @@ public class NetherGameTest implements FabricClientGameTest {
 		System.out.println("[ok] T18(b) 一般走路不穿過傳送門");
 	}
 
-	/** T18(c)：nether_portal enter 走進門、站到換維度，結果帶抵達點與對應座標。 */
+	/** T18(c)：portal enter 走進門、站到換維度，結果帶抵達點與對應座標。 */
 	private void enterPortal(TestKit k) {
-		String r = finish(k, k.ai.call(k.ctx, "nether_portal", args("action", "enter", "wait_sec", 40)), 60);
+		String r = finish(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 40)), 60);
 		check(r.contains("dim=the_nether") && r.contains("linked_xz=") && r.contains("from=overworld"),
 			"T18(c) 應進入地獄並回報對應座標：" + r);
 		check(k.waitUntil(40, mc -> mc.level.dimension().equals(Level.NETHER)), "T18(c) 客戶端應在地獄");

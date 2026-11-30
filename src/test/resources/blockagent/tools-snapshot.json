@@ -1657,8 +1657,8 @@
     }
   },
   {
-    "name": "nether_portal",
-    "description": "Build and light a nether portal, or walk into one and wait to change dimension. build: needs 10 obsidian, 4 plain blocks for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z \u003d lower-left frame corner at ground level (default: 3 blocks ahead, facing you), axis \u003d direction the frame extends. enter: the portal at x,y,z or the nearest within 16 blocks; the result has the arrival pos and linked_xz (the matching x,z in the other dimension). Other walking never passes through portals.",
+    "name": "portal",
+    "description": "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z \u003d lower-left frame corner at ground level (default: 3 blocks ahead, facing you), axis \u003d direction the frame extends. fill: insert ender eyes into the empty end_portal_frame ring within 16 blocks (or at x,y,z) and wait for the end portal to light. enter: walk into the lit nether or end portal at x,y,z or the nearest within 16 blocks; nether results have linked_xz (the matching x,z in the other dimension). Other walking never passes through portals.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1666,6 +1666,7 @@
           "type": "string",
           "enum": [
             "build",
+            "fill",
             "enter"
           ]
         },
@@ -1737,7 +1738,7 @@
   },
   {
     "name": "use_item",
-    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI.",
+    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction.",
     "inputSchema": {
       "type": "object",
       "properties": {

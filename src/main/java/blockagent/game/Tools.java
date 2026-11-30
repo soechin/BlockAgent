@@ -27,6 +27,7 @@ import blockagent.game.tasks.GotoTask;
 import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
 import blockagent.game.tasks.HuntTask;
+import blockagent.game.tasks.EyeThrowTask;
 import blockagent.game.tasks.LecternReadTask;
 import blockagent.game.tasks.MineTask;
 import blockagent.game.tasks.MountTask;
@@ -1171,12 +1172,13 @@ public final class Tools {
 					return a.tasks.start(new MountTask(a, e), g.bool("replace", false), null);
 				});
 			});
-		taskTool(t, a, "nether_portal", "Build and light a nether portal, or walk into one and wait to change dimension. "
-				+ "build: needs 10 obsidian, 4 plain blocks for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; "
-				+ "x,y,z = lower-left frame corner at ground level (default: 3 blocks ahead, facing you), axis = direction the frame "
-				+ "extends. enter: the portal at x,y,z or the nearest within 16 blocks; the result has the arrival pos and linked_xz "
-				+ "(the matching x,z in the other dimension). Other walking never passes through portals.",
-			Hints.ACTION, Schema.object().enumString("action", null, true, "build", "enter")
+		taskTool(t, a, "portal", "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks "
+				+ "for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z = lower-left frame corner at ground level "
+				+ "(default: 3 blocks ahead, facing you), axis = direction the frame extends. fill: insert ender eyes into the empty "
+				+ "end_portal_frame ring within 16 blocks (or at x,y,z) and wait for the end portal to light. enter: walk into the lit "
+				+ "nether or end portal at x,y,z or the nearest within 16 blocks; nether results have linked_xz (the matching x,z in the "
+				+ "other dimension). Other walking never passes through portals.",
+			Hints.ACTION, Schema.object().enumString("action", null, true, "build", "fill", "enter")
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.enumString("axis", "build only; default from your facing", false, "x", "z"),
 			args -> {
@@ -1185,23 +1187,23 @@ public final class Tools {
 				boolean hasPos = g.has("x") || g.has("y") || g.has("z");
 				BlockPos p = hasPos ? pos(g, "") : null;
 				boolean replace = g.bool("replace", false);
+				if (!action.equals("build") && g.has("axis")) throw new Args.BadArgument("axis is only for action=build");
 				return switch (action) {
 					case "build" -> {
 						String axis = g.has("axis") ? g.str("axis") : null;
 						if (axis != null && !axis.equals("x") && !axis.equals("z")) throw new Args.BadArgument("axis must be x or z");
-						yield act(a, "nether_portal", args, mc -> NetherPortals.build(a, mc, p, axis, replace));
+						yield act(a, "portal", args, mc -> Portals.build(a, mc, p, axis, replace));
 					}
-					case "enter" -> {
-						if (g.has("axis")) throw new Args.BadArgument("axis is only for action=build");
-						yield act(a, "nether_portal", args, mc -> NetherPortals.enter(a, mc, p, replace));
-					}
-					default -> throw new Args.BadArgument("action must be build or enter");
+					case "fill" -> act(a, "portal", args, mc -> Portals.fill(a, mc, p, replace));
+					case "enter" -> act(a, "portal", args, mc -> Portals.enter(a, mc, p, replace));
+					default -> throw new Args.BadArgument("action must be build, fill or enter");
 				};
 			});
 		taskTool(t, a, "dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
 			args -> act(a, "dismount", args, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
-				+ "bone_meal), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI.",
+				+ "bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
+				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. water_bucket, bucket, flint_and_steel, bone_meal, written_book", true)
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.string("match", "Attribute filter: ench=, stored=, potion=, name=, best_dur, low_dur, or shorthand", false)
@@ -1214,6 +1216,11 @@ public final class Tools {
 				Integer page = g.has("page") ? g.integer("page", 1, 1, 100) : null;
 				if (page != null && (p != null || (item != Items.WRITTEN_BOOK && item != Items.WRITABLE_BOOK))) {
 					throw new Args.BadArgument("page is only for reading written_book or writable_book without x,y,z");
+				}
+				if (p == null && item == Items.ENDER_EYE) {
+					ToolResult r = act(a, "use_item", args, mc -> throwEye(a, mc, matcher));
+					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 20, true));
+					return r;
 				}
 				return act(a, "use_item", args, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
 			});
@@ -1634,6 +1641,17 @@ public final class Tools {
 			"omit half");
 	}
 
+	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向(S4.2m)。 */
+	private static ToolResult throwEye(Agent a, Minecraft mc, ItemMatcher matcher) {
+		LocalPlayer p = mc.player;
+		if (Inv.countWithOffhand(p, Items.ENDER_EYE, matcher) == 0) return missingItem(Items.ENDER_EYE, 0, 1, matcher);
+		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+		if (!Inv.selectBestInHand(mc, Items.ENDER_EYE, matcher)) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", "ender_eye"), "could not take the item into the hand");
+		}
+		return a.tasks.start(new EyeThrowTask(a), false, null);
+	}
+
 	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容(S3.2a)；其餘對方塊用或直接使用(支援副手與 match，S4.2d)。 */
 	static ToolResult useItem(Agent a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
 		LocalPlayer p = mc.player;
@@ -1675,7 +1693,9 @@ public final class Tools {
 		if (!r.consumesAction()) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "using the item had no effect");
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		String change = Inv.diff(before, Inv.summaryWithOffhand(p));
-		return ToolResult.ok(Kv.of("OK used").add(at).putIf(!change.isEmpty(), "inv_change", change));
+		Kv ok = Kv.of("OK used").add(at).putIf(!change.isEmpty(), "inv_change", change);
+		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(Portals.frameStatus(mc.level, pos, true));
+		return ToolResult.ok(ok);
 	}
 
 	/** eat：未指定 item 挑營養最高的安全食物；指定 item 支援所有帶 CONSUMABLE 的食物與飲品(S4.2c)。 */
