@@ -352,6 +352,7 @@
             "lava_avoid",
             "on_fire",
             "fall",
+            "breath_avoid",
             "retreat",
             "self_defense",
             "eat",
@@ -770,7 +771,7 @@
   },
   {
     "name": "hunt",
-    "description": "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex (hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows).",
+    "description": "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex (hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). target\u003dender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches.",
     "inputSchema": {
       "type": "object",
       "properties": {

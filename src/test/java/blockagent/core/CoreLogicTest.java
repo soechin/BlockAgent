@@ -308,6 +308,8 @@ class CoreLogicTest {
 		assertTrue(c.isNatural("minecraft:nether_wart", Set.of(), "minecraft:the_nether"));
 		assertFalse(c.isNatural("minecraft:nether_wart", Set.of(), "minecraft:overworld"));
 		assertFalse(c.isNatural("minecraft:nether_wart", Set.of()));
+		assertTrue(c.isNatural("minecraft:iron_bars", Set.of(), "minecraft:the_end"));
+		assertFalse(c.isNatural("minecraft:iron_bars", Set.of(), "minecraft:overworld"));
 		assertFalse(c.isNatural("minecraft:nether_bricks", Set.of(), "minecraft:the_nether"), "堡壘的地獄磚仍是人造");
 		assertTrue(c.isNatural("minecraft:netherrack", Set.of("minecraft:base_stone_nether"), "minecraft:overworld"));
 	}

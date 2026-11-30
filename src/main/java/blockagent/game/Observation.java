@@ -54,6 +54,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import blockagent.game.combat.DragonFight;
+import blockagent.core.DragonPolicy;
 
 /**
  * 交給 AI 的摘要(docs/SPEC.md S3)，以及受傷、天黑、怪物靠近等事件(S5.2)。
@@ -548,7 +551,8 @@ public final class Observation {
 				vehicles.computeIfAbsent(Fmt.entityId(e), k -> new ArrayList<>()).add(e);
 				continue;
 			}
-			if (!(e instanceof LivingEntity)) continue;
+			// 終界龍另外列在 dragon 那一行(S4.2o)
+			if (!(e instanceof LivingEntity) || e instanceof EnderDragon) continue;
 			// 中立生物(終界使者、殭屍化豬布林…)沒生氣時單獨列出，別去惹(S9.1b)
 			String kind = Threats.isThreat(e, p, attacker) ? "hostile"
 				: e instanceof Enemy ? "neutral"
@@ -608,6 +612,7 @@ public final class Observation {
 			}
 		}
 		if (!anyMob) sb.append(" none");
+		if (mc.level.dimension().equals(Level.END)) endFight(mc, sb, eye);
 		// 物品展示框(S3.2a)：只列非空展示框的物品、座標、貼附方向與相對方位
 		frames.sort(Comparator.comparingDouble(f -> f.distanceToSqr(p)));
 		int maxFrames = detail ? 20 : 8;
@@ -644,6 +649,23 @@ public final class Observation {
 		int others = mc.level.players().size() - 1;
 		if (others > 0) sb.append('\n').append(Kv.of().put("players", others).put("hint", "get_players"));
 		return truncate(sb, hidden, "detail=true lists more; a smaller radius is shorter");
+	}
+
+	/**
+	 * 終界(S4.2o)：龍的血量與階段，以及每顆終界水晶(位置、有沒有被籠子圍住)。不限 radius，看得到就列：
+	 * 水晶的追蹤距離是 16 個區塊，主島附近看得到整圈柱子。
+	 */
+	private static void endFight(Minecraft mc, StringBuilder sb, Vec3 eye) {
+		EnderDragon dragon = DragonFight.findDragon(mc.level);
+		if (dragon != null) {
+			Kv line = Kv.of("dragon").put("id", dragon.getId()).put("hp", Math.round(dragon.getHealth()) + "/" + Math.round(dragon.getMaxHealth()))
+				.put("phase", DragonPolicy.phaseName(DragonFight.phase(dragon))).put("pos", Fmt.pos(dragon.blockPosition()));
+			sb.append("\n- ").append(Fmt.rel(line, eye, dragon.position()));
+		}
+		for (DragonFight.Crystal c : DragonFight.crystals(mc)) {
+			Kv line = Kv.of("end_crystal").put("id", c.entity().getId()).put("pos", Fmt.pos(c.entity().blockPosition())).put("caged", c.caged());
+			sb.append("\n- ").append(Fmt.rel(line, eye, c.entity().position()));
+		}
 	}
 
 	// ---- get_players(S3.2、M1.3、M1.4、A4) ----

@@ -30,6 +30,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
@@ -218,7 +219,7 @@ public final class Combat {
 	/**
 	 * 16 格內最該處理的怪物；沒有回傳 null。只看自己和怪物，不看其他玩家(S4.7)。
 	 * 除了要避開的，都要看得到才算(H8：隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
-	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。
+	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(S4.2o：只由 hunt(target=ender_dragon) 處理)。
 	 *
 	 * @param ignore 剛收手、還在冷卻的怪物
 	 */
@@ -229,11 +230,11 @@ public final class Combat {
 		Threat best = null;
 		double bestD = Double.MAX_VALUE;
 		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(TRIGGER_RANGE),
-			e -> e instanceof LivingEntity && e.isAlive()
+			e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
 		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
-			e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && Threats.attackRange(e) > TRIGGER_RANGE)) {
+			e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > TRIGGER_RANGE)) {
 			if (!candidates.contains(e)) candidates.add(e);
 		}
 		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應

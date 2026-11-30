@@ -19,7 +19,8 @@
       "blockagent.testkit.NetherGameTest",
       "blockagent.testkit.BrewingGameTest",
       "blockagent.testkit.EndGameTest",
-      "blockagent.testkit.ShootGameTest"
+      "blockagent.testkit.ShootGameTest",
+      "blockagent.testkit.DragonGameTest"
     ]
   },
   "depends": {

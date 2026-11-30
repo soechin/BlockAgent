@@ -9,6 +9,8 @@ import blockagent.core.Recipes;
 import blockagent.core.TunnelPlanner;
 import blockagent.core.WorkstationPolicy;
 import blockagent.game.reflex.Reflexes;
+import blockagent.game.combat.Bow;
+import blockagent.game.combat.DragonFight;
 import blockagent.game.tasks.AnvilTask;
 import blockagent.game.tasks.BreakTask;
 import blockagent.game.tasks.BuildTask;
@@ -18,6 +20,7 @@ import blockagent.game.tasks.CommandBuildTask;
 import blockagent.game.tasks.CraftTask;
 import blockagent.game.tasks.DigTunnelTask;
 import blockagent.game.tasks.DismountTask;
+import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.EatTask;
 import blockagent.game.tasks.EnchantTask;
 import blockagent.game.tasks.FarmTask;
@@ -60,6 +63,8 @@ import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -332,6 +337,38 @@ public final class Tools {
 			}
 		}
 		return best;
+	}
+
+	/** 終界龍飛得遠：找整個已載入範圍。 */
+	private static final double DRAGON_RANGE = 512;
+
+	/** hunt(target=ender_dragon)(S4.2o)：開工前的檢查與提醒。 */
+	private static ToolResult startDragon(Agent a, Minecraft mc, EnderDragon dragon, String target, boolean replace) {
+		LocalPlayer p = mc.player;
+		if (!mc.level.dimension().equals(Level.END)) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", target), "the ender dragon is only fought in the End",
+				"find a stronghold and go through the end portal first");
+		}
+		if (dragon == null || !dragon.isAlive()) {
+			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("target", target), "no ender dragon loaded",
+				"the dragon may already be dead; the exit portal is in the middle of the main island");
+		}
+		if (Inv.find(p, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES)) < 0 && !Bow.ready(p)) {
+			return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("target", target), "need a sword or axe, or a bow with arrows",
+				"craft a sword, or a bow and arrows");
+		}
+		List<DragonFight.Crystal> crystals = DragonFight.crystals(mc);
+		int caged = (int) crystals.stream().filter(DragonFight.Crystal::caged).count();
+		Kv pre = Kv.of().put("target", "ender_dragon").put("id", dragon.getId()).put("dragon_hp", Math.round(dragon.getHealth()))
+			.put("crystals_left", crystals.size()).putIf(caged > 0, "caged", caged);
+		List<String> hints = new ArrayList<>();
+		if (!crystals.isEmpty()) hints.add("the dragon heals from end crystals; destroy them first (get_surroundings lists end_crystal)");
+		if (!p.getItemBySlot(EquipmentSlot.HEAD).is(Items.CARVED_PUMPKIN)
+			&& !mc.level.getEntitiesOfClass(Enderman.class, p.getBoundingBox().inflate(32), Entity::isAlive).isEmpty()) {
+			hints.add("wear a carved_pumpkin (equip slot=head) so looking at endermen does not anger them");
+		}
+		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
+		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
 	}
 
 	private static ToolResult entityNotFound(String target, int range) {
@@ -797,13 +834,17 @@ public final class Tools {
 				return act(a, "attack", args, mc -> attack(a, mc, target));
 			});
 		taskTool(t, a, "hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
-				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows).",
+				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). "
+				+ "target=ender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches.",
 			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id or type (nearest within 48), e.g. sheep", true),
 			args -> {
 				Args g = new Args(args);
 				String target = g.strOrInt("target");
 				boolean replace = g.bool("replace", false);
 				return act(a, "hunt", args, mc -> {
+					// 終界龍(S4.2o)：AI 明講要打的是龍，改用龍戰打法，不受 48 格限制
+					Entity dragon = resolveEntity(mc, target, DRAGON_RANGE, x -> x instanceof EnderDragon);
+					if (dragon != null || norm(target).equals("minecraft:ender_dragon")) return startDragon(a, mc, (EnderDragon) dragon, target, replace);
 					Entity e = resolveEntity(mc, target, 48, x -> x instanceof LivingEntity && x != mc.player);
 					if (!(e instanceof LivingEntity mob) || !mob.isAlive()) return entityNotFound(target, 48);
 					var verdict = a.guard.canAttack(mob);

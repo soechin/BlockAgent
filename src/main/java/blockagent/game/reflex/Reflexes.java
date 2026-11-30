@@ -5,6 +5,7 @@ import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.CombatPolicy;
+import blockagent.core.DragonPolicy;
 import blockagent.core.Event;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
@@ -14,6 +15,7 @@ import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
+import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
@@ -66,6 +68,8 @@ public final class Reflexes {
 	 */
 	public enum Kind {
 		DROWNING("survival", true), LAVA_AVOID("survival", true), ON_FIRE("survival", true), FALL("survival", false),
+		// 龍息(S4.2o)：走出雲外就接著做任務
+		BREATH_AVOID("survival", false),
 		// 撤退暫停任務，回血後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false), EAT("eat", false), UNSTUCK("unstuck", false);
 
@@ -381,6 +385,9 @@ public final class Reflexes {
 				// 任務在跑時由 Baritone 尋路避開岩漿，只有真的掉進去才觸發；沒任務、或任務被反射(例如自衛)暫停時才看相鄰岩漿
 				if (!agent.tasks.hasRunningTask() && !lavaNear(mc, 1).isEmpty()) return "lava_adjacent";
 			}
+			case BREATH_AVOID -> {
+				if (inBreath(mc, 0)) return "in_dragon_breath";
+			}
 			case FALL -> {
 				if (waterWorks(mc) && !p.onGround() && p.fallDistance > 4 && p.getDeltaMovement().y < -0.5 && Inv.count(p, Items.WATER_BUCKET) > 0) {
 					return "falling=" + Math.round(p.fallDistance);
@@ -642,6 +649,7 @@ public final class Reflexes {
 				else path(new GoalRunAway(5, mc.player.blockPosition()));
 			}
 			case LAVA_AVOID -> planLavaAvoid(mc);
+			case BREATH_AVOID -> leaveBreath(mc);
 			case RETREAT -> {
 				eatingFood = null;
 				retreatCover.clear();
@@ -786,6 +794,35 @@ public final class Reflexes {
 		return null;
 	}
 
+	/** 站在龍息雲裡(S4.2o)：粒子是 DRAGON_BREATH、已生效，水平距離 < 半徑，身體碰到雲的高度。 */
+	private static boolean inBreath(Minecraft mc, double margin) {
+		LocalPlayer p = mc.player;
+		return DragonPolicy.inAnyCloud(p.getX(), p.getY(), p.getZ(), DragonFight.breathClouds(mc.level, p.getBoundingBox().inflate(10)), margin);
+	}
+
+	/** 往最近的雲外格走(比照著火離開火)：周圍 10 格內站得住、離雲多 0.5 格的格子；找不到就往外跑。 */
+	private void leaveBreath(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		var clouds = DragonFight.breathClouds(mc.level, p.getBoundingBox().inflate(20));
+		BlockPos feet = p.blockPosition(), best = null;
+		double bestD = Double.MAX_VALUE;
+		for (BlockPos b : BlockPos.betweenClosed(feet.offset(-10, -2, -10), feet.offset(10, 2, 10))) {
+			double d = b.distSqr(feet);
+			if (d >= bestD || !standable(mc, b)) continue;
+			if (DragonPolicy.inAnyCloud(b.getX() + 0.5, b.getY(), b.getZ() + 0.5, clouds, DragonPolicy.BREATH_MARGIN)) continue;
+			best = b.immutable();
+			bestD = d;
+		}
+		path(best != null ? new GoalBlock(best) : new GoalRunAway(8, feet));
+	}
+
+	private static boolean standable(Minecraft mc, BlockPos b) {
+		var level = mc.level;
+		return level.getBlockState(b).getCollisionShape(level, b).isEmpty() && level.getFluidState(b).isEmpty()
+			&& level.getBlockState(b.above()).getCollisionShape(level, b.above()).isEmpty()
+			&& !level.getBlockState(b.below()).getCollisionShape(level, b.below()).isEmpty();
+	}
+
 	private static boolean isFire(BlockState st) {
 		return st.is(Blocks.FIRE) || st.is(Blocks.SOUL_FIRE);
 	}
@@ -797,6 +834,7 @@ public final class Reflexes {
 			case DROWNING -> p.getAirSupply() >= p.getMaxAirSupply();
 			case ON_FIRE -> fireReason(mc) == null;
 			case LAVA_AVOID -> !p.isInLava() && lavaNear(mc, 3).isEmpty();
+			case BREATH_AVOID -> !inBreath(mc, 0);
 			// 放了水就要舀回來(身上本來有幾桶水就回到幾桶)；落地 2 秒還舀不回來就算了(M14)
 			case FALL -> p.onGround() && (!bucketPlaced || Inv.count(p, Items.WATER_BUCKET) >= bucketsBefore
 				|| (landedAt >= 0 && activeTicks - landedAt > 40));
@@ -875,6 +913,9 @@ public final class Reflexes {
 				}
 			}
 			case LAVA_AVOID -> actLavaAvoid(mc);
+			case BREATH_AVOID -> {
+				if (!Bari.busy() && activeTicks % 10 == 0) leaveBreath(mc);
+			}
 			case RETREAT -> retreat(mc);
 			case EAT -> UseKey.holdOff(mc);
 			case FALL -> {
@@ -1344,6 +1385,7 @@ public final class Reflexes {
 		return switch (k) {
 			case DROWNING -> "swim_to_air";
 			case ON_FIRE -> "seek_water_or_leave_fire";
+			case BREATH_AVOID -> "leave_dragon_breath";
 			case LAVA_AVOID -> "move_away_from_lava";
 			case FALL -> "water_bucket_landing";
 			case RETREAT -> "retreat_from_hostiles";

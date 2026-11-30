@@ -174,11 +174,12 @@ public final class Threats {
 	/**
 	 * 算不算威脅(撤退、進食、hostile_near、尋路避怪都用這個)：敵對生物都算；中立生物要生氣了或剛打過自己才算；
 	 * 剛打過自己的非敵對生物(鐵傀儡、狼、蜜蜂等，受保護生物除外)也算，免得被打殘不會撤退(P3-M3)。
+	 * 終界龍不算：會飛、會衝，跑也沒用，只由 {@code hunt(target=ender_dragon)} 處理(S4.2o)。
 	 *
 	 * @param attacker 最近打過自己的生物，可以是 null
 	 */
 	public static boolean isThreat(Entity e, Player player, Entity attacker) {
-		if (!e.isAlive()) return false;
+		if (!e.isAlive() || e instanceof EnderDragon) return false;
 		if (!(e instanceof Enemy)) {
 			return e == attacker && e instanceof LivingEntity && !blockagent.game.RuleGuard.isProtectedEntity(e);
 		}

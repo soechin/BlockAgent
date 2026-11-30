@@ -1,5 +1,7 @@
 package blockagent.game;
 
+import blockagent.core.DragonPolicy;
+import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
@@ -16,6 +18,7 @@ import java.util.Set;
  * Baritone 走到那裡的成本乘 {@link #COEFFICIENT}，有離遠一點的路就走那條，只有貼著才過得去時才貼著。
  * Baritone 只避開岩漿和火那一格本身，貼著走時身體稍微偏一點、切角或被擊退就會碰到燒起來；
  * 斜角也要算，站在斜角格中央時身體的角離岩漿只有約 0.28 格，跟正旁邊的 0.2 格差不多近。
+ * 龍息雲(S4.2o)範圍內的落腳格也算進來。
  * 主執行緒每 10 tick 掃一次玩家周圍，Baritone 在背景執行緒只讀快照(AvoidanceMixin)。
  */
 public final class BurnEdges {
@@ -69,6 +72,22 @@ public final class BurnEdges {
 					int i = (y * w + x) * w + z;
 					if (!noFluid[i] || !solid[i - w * w]) continue;
 					if (burnAround(burn, w, i) || burnAround(burn, w, i + w * w)) out.add(new BlockPos(x0 + x, y0 + y, z0 + z));
+				}
+			}
+		}
+		// 龍息雲裡的落腳格也一樣乘 10(S4.2o breath_avoid)
+		for (DragonPolicy.Cloud c : DragonFight.breathClouds(level, mc.player.getBoundingBox().inflate(RANGE))) {
+			int r = (int) Math.ceil(c.radius());
+			int cx = (int) Math.floor(c.x()), cy = (int) Math.floor(c.y()), cz = (int) Math.floor(c.z());
+			for (int dx = -r; dx <= r; dx++) {
+				for (int dz = -r; dz <= r; dz++) {
+					for (int dy = -1; dy <= 0; dy++) {
+						int x = cx + dx - x0, y = cy + dy - y0, z = cz + dz - z0;
+						if (x < 0 || z < 0 || y < 1 || x >= w || z >= w || y >= h) continue;
+						int i = (y * w + x) * w + z;
+						if (!noFluid[i] || solid[i] || !solid[i - w * w]) continue;
+						if (DragonPolicy.inCloud(cx + dx + 0.5, cy + dy, cz + dz + 0.5, c, 0)) out.add(new BlockPos(cx + dx, cy + dy, cz + dz));
+					}
 				}
 			}
 		}
