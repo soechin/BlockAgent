@@ -190,19 +190,23 @@ public final class TaskRunner {
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
 		agent.events.removeType(EventQueue.TASK_PROGRESS);
+		// 紀錄寫的就是給 AI 的結果(不含計畫附註)，事後查得到當時 AI 收到什麼(S9.6；2026-11-30 試玩只記了進度，丟眼的 est 查不到)
 		switch (t.status) {
 			case DONE -> {
-				if (notify) agent.events.add("task_done", Event.Level.PROMPT, doneKv(mc, t) + agent.planSuffix());
-				agent.log.log(ActionLog.Source.ai, "task_done", t.name() + " " + t.progress());
+				String line = doneKv(mc, t).toString();
+				if (notify) agent.events.add("task_done", Event.Level.PROMPT, line + agent.planSuffix());
+				agent.log.log(ActionLog.Source.ai, "task_done", line);
 			}
 			case FAILED -> {
-				if (notify) agent.events.add("task_failed", Event.Level.PROMPT, endLine(mc, t, t.failCode) + agent.planSuffix());
+				String line = endLine(mc, t, t.failCode);
+				if (notify) agent.events.add("task_failed", Event.Level.PROMPT, line + agent.planSuffix());
 				agent.noteProblem("task_failed " + t.name() + " " + t.failCode + " " + t.failReason);
-				agent.log.log(ActionLog.Source.ai, "task_failed", t.name() + " " + t.failCode + " " + t.failReason + " " + t.progress());
+				agent.log.log(ActionLog.Source.ai, "task_failed", line);
 			}
 			case CANCELLED -> {
-				if (notify) agent.events.add("task_cancelled", Event.Level.PROMPT, endLine(mc, t, null) + agent.planSuffix());
-				agent.log.log(ActionLog.Source.ai, "task_cancelled", t.name() + " " + t.failReason + " " + t.progress());
+				String line = endLine(mc, t, null);
+				if (notify) agent.events.add("task_cancelled", Event.Level.PROMPT, line + agent.planSuffix());
+				agent.log.log(ActionLog.Source.ai, "task_cancelled", line);
 			}
 			default -> {
 			}
