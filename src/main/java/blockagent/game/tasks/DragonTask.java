@@ -78,6 +78,8 @@ public final class DragonTask extends Task {
 	@Override
 	protected void tick(Minecraft mc) {
 		if (killedTick >= 0) {
+			// 站著等出口門亮起來是刻意的，不算卡住
+			markProgress();
 			waitForPortal(mc);
 			return;
 		}
@@ -99,7 +101,10 @@ public final class DragonTask extends Task {
 			lastPos = mc.player.position();
 			markProgress();
 		}
-		switch (fight.tick(mc)) {
+		DragonFight.Outcome outcome = fight.tick(mc);
+		// 站著等龍飛近、拉弓、吃東西是刻意的，不要讓脫困反射當成卡住(實測：盤旋時等 10 秒就觸發 unstuck)
+		if (fight.holding()) markProgress();
+		switch (outcome) {
 			case NO_FOOD -> fail(ErrorCode.INTERRUPTED, "low health and nothing to eat (dragon_hp=" + Math.round(dragon.getHealth()) + ")",
 				"get away from the dragon and recover, bring food or golden apples, then hunt ender_dragon again");
 			case BLOCKED -> fail(fight.blocked().code(), fight.blocked().reason(), fight.blocked().hint());

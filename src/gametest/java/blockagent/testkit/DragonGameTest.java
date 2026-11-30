@@ -28,6 +28,7 @@ import static blockagent.testkit.TestKit.check;
  * 停在場地上(SITTING_SCANNING)時拿劍走過去砍頭、沒被翅膀甩出場地，而且龍在旁邊時不觸發自衛；
  * 站進龍息雲時 breath_avoid 走出雲外；龍懸停在半空(HOVERING，不是停著的階段，箭打得痛)時拿弓射；
  * 清籠子的前提：帶 y 的 goto 會墊方塊往上。
+ * full(只在 -PtestCase=full 時跑)：到主島跟原版的龍打一整場(水晶先用指令清掉)，打到龍死、回報出口門。
  * 只跑這個：{@code ./gradlew runClientGameTest -PtestOnly=DragonGameTest}(-PtestCase=perch,breath,bow,pillar 只跑其中幾個)
  */
 @SuppressWarnings("UnstableApiUsage")
@@ -50,6 +51,8 @@ public class DragonGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("breath")) breath(k, c);
 			if (TestKit.runCase("bow")) bow(k, c);
 			if (TestKit.runCase("pillar")) pillar(k, c);
+			// 完整龍戰要十幾分鐘：只在 -PtestCase 明講 full 時才跑
+			if (explicitCase("full")) fullFight(k);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -177,6 +180,76 @@ public class DragonGameTest implements FabricClientGameTest {
 		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
 		check(me.getY() >= top.getY() - 1, "T22 帶 y 的 goto 應墊方塊上去，實際 " + me + "：" + out);
 		System.out.println("[ok] T22 goto 帶 y 會墊高(" + me + ")");
+	}
+
+	private static boolean explicitCase(String name) {
+		String cases = System.getProperty("blockagent.test.case");
+		return cases != null && java.util.Arrays.asList(cases.split(",")).contains(name);
+	}
+
+	/** 主島上原版的龍戰：鑽石裝(頭戴南瓜)、弓箭、金蘋果、食物，水晶用指令清掉，hunt 打到龍死。 */
+	private void fullFight(TestKit k) throws Exception {
+		k.ai.call(k.ctx, "stop");
+		k.clearInventory();
+		k.cmd("effect clear @p");
+		k.cmd("difficulty normal");
+		k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
+		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
+		k.cmd("item replace entity @p armor.chest with minecraft:diamond_chestplate");
+		k.cmd("item replace entity @p armor.legs with minecraft:diamond_leggings");
+		k.cmd("item replace entity @p armor.feet with minecraft:diamond_boots");
+		k.give("diamond_sword", 1);
+		k.give("bow", 1);
+		k.give("arrow", 64);
+		k.give("arrow", 64);
+		k.give("arrow", 64);
+		k.give("golden_apple", 8);
+		k.give("cooked_beef", 32);
+		k.give("cobblestone", 64);
+		BlockPos stand = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			end.getChunk(0, 1);
+			return new BlockPos(0, end.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 25), 25);
+		});
+		end(k, "tp @p " + stand.getX() + ".5 " + stand.getY() + " " + stand.getZ() + ".5");
+		boolean dragon = false;
+		for (int i = 0; i < 60 && !dragon; i++) {
+			k.ctx.waitTicks(20);
+			dragon = k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty());
+		}
+		check(dragon, "T22 full：主島應生出終界龍");
+		k.ctx.waitTicks(40);
+		end(k, "kill @e[type=minecraft:end_crystal]");
+		k.ctx.waitTicks(20);
+		int mark = mark(k);
+		var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
+		check(r.ok(), "T22 full：hunt 應開始：" + r.text());
+		System.out.println("[full] " + r.text());
+		StringBuilder events = new StringBuilder();
+		long deadline = System.currentTimeMillis() + 22 * 60 * 1000L;
+		long nextReport = 0;
+		while (System.currentTimeMillis() < deadline) {
+			events.append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 5)).text()).append('\n');
+			if (events.indexOf("task_done") >= 0 || events.indexOf("task_failed") >= 0 || events.indexOf("task_cancelled") >= 0) break;
+			if (System.currentTimeMillis() >= nextReport) {
+				nextReport = System.currentTimeMillis() + 30_000;
+				String status = k.server.computeOnServer(s -> {
+					var me = k.me(s);
+					var d = s.getLevel(Level.END).getDragons();
+					String dragonText = d.isEmpty() ? "none" : Math.round(d.getFirst().getHealth()) + " phase="
+						+ d.getFirst().getPhaseManager().getCurrentPhase().getPhase();
+					return "me hp=" + Math.round(me.getHealth()) + " food=" + me.getFoodData().getFoodLevel() + " pos=" + me.blockPosition()
+						+ " dim=" + me.level().dimension().identifier() + " dragon=" + dragonText;
+				});
+				System.out.println("[full] " + status);
+			}
+		}
+		String log = since(k, mark);
+		System.out.println("[full] events:\n" + events);
+		int attacks = log.split("hunt_attack", -1).length - 1, shots = log.split("hunt_shoot", -1).length - 1;
+		System.out.println("[full] attacks=" + attacks + " shots=" + shots);
+		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "T22 full：應打倒終界龍：" + events);
+		System.out.println("[ok] T22 full 主島龍戰打倒終界龍");
 	}
 
 	private static int mark(TestKit k) throws Exception {

@@ -83,6 +83,8 @@ public final class DragonFight {
 	private Item eatingFood;
 	private int eatStartCount;
 	private boolean stepKeys;
+	/** 這一 tick 有沒有在走(尋路或按方向鍵)；沒在走就是刻意站著等、拉弓或砍。 */
+	private boolean moving;
 	private BlockPos pathKey;
 	private long lastPathTick;
 	private RuleGuard.Verdict blocked;
@@ -159,8 +161,9 @@ public final class DragonFight {
 
 	// ---- 狀態 ----
 
-	public int hits() {
-		return hits;
+	/** 這一 tick 沒在走：刻意站著等龍、拉弓、砍或吃東西，不算卡住。 */
+	public boolean holding() {
+		return !moving;
 	}
 
 	public RuleGuard.Verdict blocked() {
@@ -187,6 +190,7 @@ public final class DragonFight {
 		LocalPlayer p = mc.player;
 		releaseStepKeys(mc);
 		blocked = null;
+		moving = false;
 		int phase = phase(dragon);
 		DragonPolicy.Stance stance = DragonPolicy.stance(phase);
 		if (stance == DragonPolicy.Stance.PERCHED) {
@@ -451,6 +455,7 @@ public final class DragonFight {
 	/** 往 goal 走：遠的交給 Baritone，近的自己挑方向按鍵(避開龍息、翅膀、虛空邊緣)。 */
 	private void moveTo(Minecraft mc, Vec3 goal, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		LocalPlayer p = mc.player;
+		moving = true;
 		if (Math.hypot(goal.x - p.getX(), goal.z - p.getZ()) > PATH_FAR) {
 			BlockPos key = BlockPos.containing(goal);
 			long now = agent.tick();
@@ -471,6 +476,7 @@ public final class DragonFight {
 	 */
 	private void step(Minecraft mc, Vec3 goal, Vec3 away, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts, boolean sprint) {
 		LocalPlayer p = mc.player;
+		moving = true;
 		Vec3 here = p.position();
 		Vec3 best = null;
 		double bestScore = score(here, goal, zones, parts) - awayBonus(here, away);
@@ -510,6 +516,7 @@ public final class DragonFight {
 	private void dodgeLine(Minecraft mc, Vec3 from, Vec3 velocity, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts, double need) {
 		LocalPlayer p = mc.player;
 		halt();
+		moving = true;
 		Vec3 line = new Vec3(velocity.x, 0, velocity.z);
 		if (line.lengthSqr() < 1e-6) line = new Vec3(p.getX() - from.x, 0, p.getZ() - from.z);
 		if (line.lengthSqr() < 1e-6) return;
