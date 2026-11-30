@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalXZ;
+import baritone.api.pathing.path.IPathExecutor;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -12,6 +13,7 @@ import net.minecraft.core.BlockPos;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 /** 走到某處(Baritone CustomGoalProcess)。 */
 public final class GotoTask extends Task {
@@ -20,7 +22,8 @@ public final class GotoTask extends Task {
 	private static final int ESCAPE_WATCH_TICKS = 20 * 30;
 	private static final int ESCAPE_REPLAN_INTERVAL = 20;
 	private static final int ESCAPE_REPLAN_LIMIT = 2;
-	private static final int ESCAPE_LOOKAHEAD = 12;
+	private static final int REPLAN_LOOKAHEAD = 12;
+	private static final int BURN_REPLAN_INTERVAL = 10;
 	/** 只比對水平座標的目標(省略 y 時用，沿地表走，避免山地猜錯海拔)。 */
 	public record GoalNearXZ(int x, int z, int range) implements Goal {
 		@Override
@@ -55,6 +58,8 @@ public final class GotoTask extends Task {
 	private long nextThreatCheck;
 	private int escapeReplans;
 	private List<DangerZones.Zone> routeThreats = List.of();
+	private Set<BlockPos> routeBurnEdges = Set.of();
+	private long nextBurnCheck;
 
 	public GotoTask(Agent agent, String name, Goal goal, String where, BlockPos target) {
 		this(agent, name, goal, where, target.getX(), target.getY(), target.getZ());
@@ -100,7 +105,12 @@ public final class GotoTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		bestHeuristic = goal.heuristic(mc.player.blockPosition());
-		Bari.b().getCustomGoalProcess().setGoalAndPath(goal);
+		startPath();
+	}
+
+	private void startPath() {
+		routeBurnEdges = agent.burnEdges.snapshot();
+		path(goal);
 	}
 
 	@Override
@@ -113,7 +123,7 @@ public final class GotoTask extends Task {
 			walkToShore(mc);
 			return;
 		}
-		if (replanIfThreatMoved(mc)) return;
+		if (replanIfBurnEdgeAppeared(mc) || replanIfThreatMoved(mc)) return;
 		double h = goal.heuristic(mc.player.blockPosition());
 		if (h + 4.0 < bestHeuristic) {
 			bestHeuristic = h;
@@ -138,6 +148,49 @@ public final class GotoTask extends Task {
 		escapeReplans = 0;
 	}
 
+	private boolean replanIfBurnEdgeAppeared(Minecraft mc) {
+		long now = agent.tick();
+		if (now < nextBurnCheck || !mc.player.onGround()) return false;
+		Set<BlockPos> edges = agent.burnEdges.snapshot();
+		if (edges.isEmpty() || edges == routeBurnEdges) return false;
+		var executor = Bari.b().getPathingBehavior().getCurrent();
+		if (executor == null) return false;
+		var positions = executor.getPath().positions();
+		int first = executor.getPosition() + 1;
+		int limit = Math.min(first + REPLAN_LOOKAHEAD, positions.size());
+		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
+		for (int i = first; i < limit; i++) {
+			BlockPos node = positions.get(i);
+			// Baritone 的 BetterBlockPos 有自己的 hashCode，轉成快照使用的 BlockPos 再查。
+			BlockPos pos = new BlockPos(node.getX(), node.getY(), node.getZ());
+			if (!edges.contains(pos) || routeBurnEdges.contains(pos)) continue;
+			if (!safeToReplan(executor)) {
+				nextBurnCheck = now + 1;
+				return false;
+			}
+			if (restartPath()) {
+				agent.log.log(ActionLog.Source.ai, "goto_replan", "burn edge at=" + pos.toShortString());
+			} else {
+				nextBurnCheck = now + 1;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private static boolean safeToReplan(IPathExecutor executor) {
+		var movements = executor.getPath().movements();
+		return executor.getPosition() < movements.size() && movements.get(executor.getPosition()).safeToCancel();
+	}
+
+	private boolean restartPath() {
+		boolean cancelled = Bari.b().getPathingBehavior().cancelEverything();
+		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
+		if (cancelled) startPath();
+		else path(goal);
+		return cancelled;
+	}
+
 	private boolean replanIfThreatMoved(Minecraft mc) {
 		long now = agent.tick();
 		if (now >= escapeWatchUntil || now < nextThreatCheck || escapeReplans >= ESCAPE_REPLAN_LIMIT
@@ -148,7 +201,7 @@ public final class GotoTask extends Task {
 		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
 		var positions = executor.getPath().positions();
 		int first = executor.getPosition() + 1;
-		int limit = Math.min(first + ESCAPE_LOOKAHEAD, positions.size());
+		int limit = Math.min(first + REPLAN_LOOKAHEAD, positions.size());
 		BlockPos here = mc.player.blockPosition();
 		for (DangerZones.Zone zone : agent.danger.snapshot()) {
 			// 位置沒實質改變的怪或已離開視野的記憶，原路徑已經考慮過。
@@ -157,15 +210,11 @@ public final class GotoTask extends Task {
 			double maxDistance = Math.min(here.distSqr(zone.center()), (double) zone.radius() * zone.radius());
 			for (int i = first; i < limit; i++) {
 				if (positions.get(i).distSqr(zone.center()) >= maxDistance) continue;
-				var movements = executor.getPath().movements();
-				if (executor.getPosition() >= movements.size() || !movements.get(executor.getPosition()).safeToCancel()) {
+				if (!safeToReplan(executor)) {
 					nextThreatCheck = now + 1;
 					return false;
 				}
-				boolean cancelled = pathing.cancelEverything();
-				// Baritone 可能只取消流程而保留目前動作，此時同樣要把原本的目標交還給它。
-				Bari.b().getCustomGoalProcess().setGoalAndPath(goal);
-				if (cancelled) {
+				if (restartPath()) {
 					escapeReplans++;
 					routeThreats = agent.danger.snapshot();
 					agent.log.log(ActionLog.Source.ai, "goto_replan", "moving threat=" + zone.what()
@@ -198,7 +247,7 @@ public final class GotoTask extends Task {
 			case ARRIVED -> {
 				idleTicks = 0;
 				markProgress();
-				Bari.b().getCustomGoalProcess().setGoalAndPath(goal);
+				startPath();
 			}
 			case FAILED -> failShoreExit();
 			case WALKING -> {
@@ -233,6 +282,6 @@ public final class GotoTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		if (agent.tick() < escapeWatchUntil) routeThreats = agent.danger.snapshot();
-		Bari.b().getCustomGoalProcess().setGoalAndPath(goal);
+		startPath();
 	}
 }

@@ -1,7 +1,10 @@
 package blockagent.testkit;
 
 import blockagent.game.Bari;
+import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
+import blockagent.game.combat.Deflect;
+import blockagent.game.combat.ShieldGuard;
 import blockagent.game.reflex.Reflexes;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -19,6 +22,7 @@ import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Files;
 import java.util.List;
@@ -50,6 +54,7 @@ public class CombatGameTest implements FabricClientGameTest {
 			// 情境名稱給 -PtestCase= 用，例如 -PtestCase=route,group_geared 只跑這兩個
 			if (TestKit.runCase("danger")) darknessIsAdvisory(k, c);
 			k.cmd("time set 18000");
+			if (TestKit.runCase("safety_regressions")) safetyRegressions(k, c);
 			if (TestKit.runCase("difficulty_safety")) difficultyRetreat(k, c);
 			if (TestKit.runCase("hard_hunt") && k.difficulty() == Difficulty.HARD) hardHuntWithdraws(k, c);
 			if (TestKit.runCase("unarmed_skeleton")) unarmedDoesNotChargeSkeleton(k, c);
@@ -1470,6 +1475,205 @@ public class CombatGameTest implements FabricClientGameTest {
 			&& log.contains("self_defense_retarget") && log.split("\"action\":\"self_defense_start\"", -1).length == 2,
 			"擊殺後應在同一次自衛內換目標：" + log);
 		System.out.println("[ok] R32 混戰換目標維持同一次自衛 " + summaries(log));
+	}
+
+	@FunctionalInterface
+	private interface SafetyCase {
+		void run(TestKit k, BlockPos c) throws Exception;
+	}
+
+	private void safetyRegressions(TestKit k, BlockPos c) throws Exception {
+		AssertionError failures = new AssertionError("戰鬥與避火回歸測試失敗");
+		List<SafetyCase> cases = List.of(this::retreatFromFarGhast, this::deflectBesideVillager,
+			this::huntKeepsRequestedTarget, this::dodgeWhileExposedOnBothSides,
+			(kit, center) -> walkPastNewBurnEdge(kit, center, false),
+			(kit, center) -> walkPastNewBurnEdge(kit, center, true));
+		for (SafetyCase test : cases) {
+			try {
+				test.run(k, c);
+			} catch (AssertionError failure) {
+				System.out.println("[regression-failed] " + failure.getMessage());
+				failures.addSuppressed(failure);
+			}
+		}
+		if (failures.getSuppressed().length > 0) throw failures;
+	}
+
+	private void retreatFromFarGhast(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.difficulty("hard");
+		BlockPos wall = c.offset(-4, 0, 0);
+		k.cmd("fill " + TestKit.pos(wall.north(2)) + " " + TestKit.pos(wall.south(2).above(2)) + " minecraft:stone");
+		try {
+			k.give("minecraft:bread", 4);
+			int mark = mark(k);
+			k.cmd("summon minecraft:ghast " + TestKit.pos(c.east(30).above(2)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.onServer(s -> {
+				var p = k.me(s);
+				p.setHealth(6);
+				p.getFoodData().setFoodLevel(12);
+				p.getFoodData().setSaturation(0);
+			});
+			k.cmd("damage @p 1 minecraft:mob_attack by @e[type=minecraft:ghast,limit=1]");
+			check(waitLog(k, mark, "retreat_start", 40), "遠距撤退未觸發");
+			Vec3 start = k.ctx.computeOnClient(mc -> mc.player.position());
+			boolean recovered = waitLog(k, mark, "retreat_recover", 180);
+			double moved = k.ctx.computeOnClient(mc -> mc.player.position().distanceTo(start));
+			boolean exposed = k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Ghast.class,
+				mc.player.getBoundingBox().inflate(64), mc.player::hasLineOfSight).size() != 0);
+			String result = "遠距撤退移動 " + fmtD(moved) + " 格，進入回血=" + recovered + "，仍在射線上=" + exposed;
+			System.out.println("[comparison] " + result);
+			check(moved >= 3 && recovered && !exposed, result);
+		} finally {
+			k.cmd("fill " + TestKit.pos(wall.north(2)) + " " + TestKit.pos(wall.south(2).above(2)) + " minecraft:air");
+			k.difficulty("easy");
+		}
+	}
+
+	private void deflectBesideVillager(TestKit k, BlockPos c) {
+		reset(k, c);
+		k.cmd("item replace entity @p weapon.mainhand with minecraft:iron_sword");
+		k.give("minecraft:iron_axe", 1);
+		k.ctx.waitTicks(25);
+		k.onServer(s -> {
+			var p = k.me(s);
+			var villager = EntityTypes.VILLAGER.create(s.overworld(), EntitySpawnReason.COMMAND);
+			villager.setNoAi(true);
+			villager.setPos(p.getX() + 2, p.getY(), p.getZ() + 1.15);
+			s.overworld().addFreshEntity(villager);
+			var bullet = EntityTypes.SHULKER_BULLET.create(s.overworld(), EntitySpawnReason.COMMAND);
+			bullet.setNoGravity(true);
+			bullet.setPos(p.getX() + 2, p.getY() + 0.8, p.getZ());
+			s.overworld().addFreshEntity(bullet);
+		});
+		check(k.waitUntil(40, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.projectile.ShulkerBullet.class,
+			mc.player.getBoundingBox().inflate(4)).size() == 1), "界伏蚌子彈未同步");
+		String hit = k.ctx.computeOnClient(Deflect::tryHit);
+		boolean destroyed = waitFor(k, 30, () -> count(k, EntityTypes.SHULKER_BULLET) == 0);
+		float hp = k.server.computeOnServer(s -> s.overworld().getEntities(EntityTypes.VILLAGER, Entity::isAlive)
+			.stream().findFirst().orElseThrow().getHealth());
+		String result = "擊落界伏蚌子彈=" + destroyed + "，出手=" + hit + "，村民血量=" + hp;
+		System.out.println("[comparison] " + result);
+		check("shulker_bullet".equals(hit) && destroyed && hp == 20, result);
+	}
+
+	private void huntKeepsRequestedTarget(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, false));
+		try {
+			k.give("minecraft:diamond_sword", 1);
+			k.cmd("summon minecraft:cow " + TestKit.pos(c.east(2)) + " {NoAI:1b,Health:2.0f}");
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.west(1)) + " {NoAI:1b,Health:2.0f,PersistenceRequired:1b}");
+			k.ctx.waitTicks(10);
+			check(k.ai.call(k.ctx, "hunt", args("target", "cow", "wait_sec", 0)).ok(), "hunt 未啟動");
+			boolean finished = k.waitUntil(160, mc -> !k.agent().tasks.hasActiveTask());
+			int cows = count(k, EntityTypes.COW);
+			int zombies = count(k, EntityTypes.ZOMBIE);
+			String result = "hunt 結束=" + finished + "，指定牛剩餘=" + cows + "，旁邊殭屍剩餘=" + zombies;
+			System.out.println("[comparison] " + result);
+			check(finished && cows == 0 && zombies == 1, result);
+		} finally {
+			k.ai.call(k.ctx, "stop");
+			k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, true));
+		}
+	}
+
+	private void dodgeWhileExposedOnBothSides(TestKit k, BlockPos c) throws Exception {
+		reset(k, c);
+		k.onServer(s -> {
+			k.me(s).getFoodData().setFoodLevel(17);
+			k.me(s).getFoodData().setSaturation(0);
+		});
+		k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, false));
+		try {
+			k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
+			k.cmd("summon minecraft:skeleton " + TestKit.pos(c.east(12)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.cmd("summon minecraft:skeleton " + TestKit.pos(c.west(12)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+			k.ctx.waitTicks(10);
+			Combat combat = k.ctx.computeOnClient(mc -> {
+				var testFight = new Combat(k.agent(), blockagent.game.ActionLog.Source.reflex, "test_escape", new Combat.Mover() {
+					@Override
+					public void path(baritone.api.pathing.goals.Goal goal) {}
+					@Override
+					public void stop() {}
+				}, false);
+				testFight.engage(mc.level.getEntitiesOfClass(Skeleton.class, mc.player.getBoundingBox().inflate(16),
+					e -> e.getX() > mc.player.getX()).getFirst());
+				testFight.tick(mc);
+				testFight.tick(mc);
+				return testFight;
+			});
+			try {
+				check(combat.outmatched(), "閃箭測試未進入脫身");
+				int mark = mark(k);
+				k.cmd("execute at @p run summon minecraft:arrow ~8 ~1 ~ {Motion:[-1.0d,0.0d,0.0d],NoGravity:1b}");
+				check(k.waitUntil(30, ShieldGuard::incomingProjectile), "閃箭測試的箭未朝玩家飛行");
+				double startZ = k.ctx.computeOnClient(mc -> mc.player.getZ());
+				float startHp = k.server.computeOnServer(s -> k.me(s).getHealth());
+				boolean stepped = false;
+				for (int tick = 0; tick < 12; tick++) {
+					stepped |= k.ctx.computeOnClient(mc -> {
+						combat.tick(mc);
+						return mc.options.keyUp.isDown();
+					});
+					k.ctx.waitTick();
+				}
+				double sidestep = Math.abs(k.ctx.computeOnClient(mc -> mc.player.getZ()) - startZ);
+				float hp = k.server.computeOnServer(s -> k.me(s).getHealth());
+				boolean dodged = since(k, mark).contains("dodge_arrow");
+				String result = "兩側射手脫身時閃箭=" + dodged + "，側移 " + fmtD(sidestep) + " 格，血量=" + hp;
+				System.out.println("[comparison] " + result);
+				check(stepped && dodged && sidestep > 0.6 && hp == startHp, result);
+			} finally {
+				k.ctx.runOnClient(combat::release);
+			}
+		} finally {
+			k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, true));
+		}
+	}
+
+	private void walkPastNewBurnEdge(TestKit k, BlockPos c, boolean outsideScan) throws Exception {
+		reset(k, c);
+		BlockPos edge = c.east(outsideScan ? 26 : 16);
+		BlockPos source = edge.south();
+		BlockPos to = c.east(29);
+		int mark = mark(k);
+		k.cmd("tick freeze");
+		try {
+			if (outsideScan) {
+				k.setBlock(source, Blocks.LAVA.defaultBlockState());
+				k.ctx.waitTicks(12);
+			}
+			check(k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "range", 0, "wait_sec", 0)).ok(),
+				"避火 goto 未啟動");
+			check(k.waitUntil(50, mc -> {
+				var path = Bari.b().getPathingBehavior().getCurrent();
+				return path != null && path.getPath().positions().contains(edge);
+			}), "原始路線未經過待測落腳點");
+			if (!outsideScan) {
+				k.setBlock(source.below(), Blocks.NETHERRACK.defaultBlockState());
+				k.setBlock(source, Blocks.FIRE.defaultBlockState());
+			}
+			boolean[] touched = {false};
+			boolean[] burned = {false};
+			boolean arrived = k.waitUntil(220, mc -> {
+				BlockPos at = mc.player.blockPosition();
+				touched[0] |= at.equals(edge);
+				burned[0] |= mc.player.isOnFire();
+				return at.equals(to);
+			});
+			long replans = since(k, mark).lines().filter(line -> line.contains("burn edge")).count();
+			String result = (outsideScan ? "遠距岩漿" : "途中起火") + " 到達=" + arrived + "，經過危險落腳點=" + touched[0]
+				+ "，著火=" + burned[0] + "，重算次數=" + replans;
+			System.out.println("[comparison] " + result);
+			check(arrived && !touched[0] && !burned[0] && replans <= 1, result);
+		} finally {
+			k.ai.call(k.ctx, "stop");
+			k.setBlock(source, Blocks.AIR.defaultBlockState());
+			k.setBlock(source.below(), Blocks.STONE.defaultBlockState());
+			k.cmd("tick unfreeze");
+		}
 	}
 
 	private static void giveIronArmor(TestKit k) {

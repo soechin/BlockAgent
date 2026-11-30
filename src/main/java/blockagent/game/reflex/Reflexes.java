@@ -668,26 +668,36 @@ public final class Reflexes {
 	private void planRetreat(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		boolean hard = Combat.hardDifficulty(player);
-		List<Entity> threats = hostiles(mc, hard ? 24 : 16);
+		List<Entity> shooters = longRangeShooters(mc);
+		List<Entity> threats = new ArrayList<>(hostiles(mc, hard ? 24 : 16));
+		for (Entity shooter : shooters) {
+			if (!threats.contains(shooter)) threats.add(shooter);
+		}
 		if (threats.isEmpty()) return;
-		List<Entity> shooters = new ArrayList<>();
 		List<BlockPos> from = new ArrayList<>();
 		Entity attacker = agent.observation.recentAttacker(mc, 100);
 		boolean meleeClose = false;
 		for (Entity threat : threats) {
 			from.add(threat.blockPosition());
 			double distance = player.distanceTo(threat);
-			if (Threats.kind(threat, false, player, attacker) == Threats.Kind.RANGED) {
+			if (Threats.kind(threat, true, player, attacker) == Threats.Kind.RANGED) {
 				if (distance <= 16 && player.hasLineOfSight(threat)) shooters.add(threat);
 			} else if (distance <= (hard ? 6 : 4)) {
 				meleeClose = true;
 			}
 		}
-		for (Entity far : longRangeShooters(mc)) if (!shooters.contains(far)) shooters.add(far);
 		retreatPlannedAt = activeTicks;
+		BlockPos here = player.blockPosition();
 		BlockPos cover = meleeClose ? null : retreatCover.choose(mc, shooters, agent.tick());
-		path(cover != null && !player.blockPosition().equals(cover)
-			? new GoalBlock(cover) : new GoalRunAway(hard ? 24 : 20, from.toArray(new BlockPos[0])));
+		if (cover != null && !here.equals(cover)) {
+			path(new GoalBlock(cover));
+			return;
+		}
+		double nearest = from.stream().mapToDouble(pos -> Math.hypot(here.getX() - pos.getX(), here.getZ() - pos.getZ())).min().orElseThrow();
+		// 射手可能早已在基本逃跑半徑外，每次重算仍要能繼續拉開距離。
+		double distance = hard ? 24 : 20;
+		if (nearest >= distance) distance = nearest + 4;
+		path(new GoalRunAway(distance, from.toArray(new BlockPos[0])));
 	}
 
 	private void path(Goal g) {
@@ -1157,7 +1167,7 @@ public final class Reflexes {
 
 	private boolean hardRecoveryUnsafe(Minecraft mc, boolean entering) {
 		LocalPlayer player = mc.player;
-		if (player.hurtTime > 0 || ShieldGuard.incomingProjectile(mc)) return true;
+		if (player.hurtTime > 0 || ShieldGuard.incomingProjectile(mc) || !longRangeShooters(mc).isEmpty()) return true;
 		// 先跑出追兵射程才停下，避免追兵剛跨出去就馬上跟進、一直打斷進食。
 		double scan = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_VISIBLE_RANGE;
 		double close = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_CLOSE_RANGE;

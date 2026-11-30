@@ -7,8 +7,8 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 尋路別貼著岩漿或火走(docs/SPEC.md S1.5)：旁邊(前後左右，腳或頭的高度)是岩漿或火的落腳格，
@@ -21,31 +21,32 @@ public final class BurnEdges {
 	static final int RANGE = 24;
 	static final int HEIGHT = 6;
 	private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
-	private volatile List<BlockPos> snapshot = List.of();
+	/** 供客戶端與 Baritone 背景執行緒讀取。 */
+	private volatile Set<BlockPos> snapshot = Set.of();
 
-	public List<BlockPos> snapshot() {
+	public Set<BlockPos> snapshot() {
 		return snapshot;
 	}
 
 	public void clear() {
-		snapshot = List.of();
+		snapshot = Set.of();
 	}
 
 	public void refresh(Minecraft mc) {
 		if (mc.player == null || mc.level == null) {
-			snapshot = List.of();
+			clear();
 			return;
 		}
 		Level level = mc.level;
 		BlockPos f = mc.player.blockPosition();
-		List<BlockPos> out = new ArrayList<>();
+		Set<BlockPos> out = new HashSet<>();
 		for (BlockPos p : BlockPos.betweenClosed(f.offset(-RANGE, -HEIGHT, -RANGE), f.offset(RANGE, HEIGHT, RANGE))) {
 			if (!level.getFluidState(p).isEmpty()) continue;
 			BlockPos below = p.below();
 			if (level.getBlockState(below).getCollisionShape(level, below).isEmpty()) continue;
 			if (burnBeside(level, p) || burnBeside(level, p.above())) out.add(p.immutable());
 		}
-		snapshot = List.copyOf(out);
+		if (!out.equals(snapshot)) snapshot = Set.copyOf(out);
 	}
 
 	private static boolean burnBeside(Level level, BlockPos p) {

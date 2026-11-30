@@ -453,16 +453,19 @@ public final class Combat {
 		// 盾牌守備優先(R1)：身旁有苦力怕在膨脹、要避開的、脫身時近戰怪貼身(或停步會露背給其他射手)時照樣跑；
 		// 攻擊冷卻滿了而且箭還沒到時可以先平砍(但不跳劈)
 		boolean panic = k == Threats.Kind.AVOID || (outmatched && nearestMelee(mc) <= 4);
-		guardActive = !panic && guard.update(mc, agent.tick())
-			&& (!outmatched || ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt()));
+		guardActive = !panic && guard.update(mc, agent.tick());
 		// 箭是瞄準放箭當下的位置(S9.1b 閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
 		// 能先砍一刀就照常砍。脫身時也一樣：停下來舉盾近戰怪會追上、其他射手接著射
-		if (guardActive && guard.dodgeable() && (plan.shotClear() || !guard.threatNow()) && !plan.cornered()
+		boolean canDodge = outmatched ? plan.shotClear() && plan.step() != null : plan.shotClear() || !guard.threatNow();
+		if (guardActive && guard.dodgeable() && canDodge && !plan.cornered()
 			&& !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
 			if (drawingBow(p) && p.getTicksUsingItem() >= 15 && los && d > 3.5 && worthShooting(mc)) releaseArrow(mc, "bow_before_dodge");
 			else if (hasBowDraw(p)) cancelDraw(mc, "dodge");
 			dodge(mc);
 			return Outcome.CONTINUE;
+		}
+		if (guardActive && outmatched) {
+			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.recentAttacker(mc, 100), guard.faceAt());
 		}
 		// 近戰怪會比遠程那一下先打到自己(S9.1b 站位)：攻擊都在盾的前方 180 度內就面向中間一起擋，否則先照站位處理近戰怪
 		LivingEntity front = plan.front();
@@ -488,7 +491,7 @@ public final class Combat {
 			guardActive = false;
 		}
 		// 最先打得到自己的近戰怪先處理(多隻時拉開距離差，一次只接一隻)
-		if (!outmatched && front != null && front != target && plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN
+		if (!hunting && !outmatched && front != null && front != target && plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN
 			&& agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
 			retargetFront(front);
 			return Outcome.CONTINUE;
@@ -821,7 +824,7 @@ public final class Combat {
 			return;
 		}
 		if (blocked != null || blockingSwing) return;
-		if (spaceOut(mc, d)) return;
+		if (spaceOut(mc)) return;
 		// 遠一點或看不到：交給 Baritone 走過去(隔著牆要繞，P3-H4)
 		if (plan == Footwork.Plan.NONE || d > FOOTWORK_RANGE || !los) {
 			if (jumpedForCrit && !mc.player.onGround()) return;
@@ -939,7 +942,7 @@ public final class Combat {
 	 * 拿斧頭的擋一下盾會停用 5 秒，但擋下的那一下沒傷害，牠 20 tick 冷卻內砍兩刀通常就打死(遊戲測試：往後退追不過衛道士，
 	 * 被斧頭砍兩下 20 → 9 血)。回傳 true 表示這 tick 已經決定好動作；false 交給呼叫的人舉盾。
 	 */
-	private boolean spaceOut(Minecraft mc, double d) {
+	private boolean spaceOut(Minecraft mc) {
 		if (target instanceof Ravager r && r.getStunnedTick() > 0) {
 			lowerShield(mc);
 			Moves.lookAt(mc.player, target.getBoundingBox().getCenter());

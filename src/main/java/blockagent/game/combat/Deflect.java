@@ -1,10 +1,14 @@
 package blockagent.game.combat;
 
+import blockagent.game.Agent;
+import blockagent.game.Inv;
+import blockagent.game.RuleGuard;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.EntityTypeTags;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.entity.Entity;
@@ -31,6 +35,9 @@ public final class Deflect {
 	public static String tryHit(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p == null || mc.level == null || mc.gameMode == null || mc.getConnection() == null) return null;
+		Agent agent = Agent.get();
+		if (agent == null) return null;
+		RuleGuard guard = agent.guard;
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), Deflect::hittable)) {
@@ -38,7 +45,10 @@ public final class Deflect {
 			Vec3 toMe = p.getEyePosition().subtract(e.position());
 			if (!(e instanceof ShulkerBullet) && e.getDeltaMovement().dot(toMe) <= 0) continue;
 			// 比攻擊距離少一點，免得伺服器判定打不到
-			if (!p.isWithinEntityInteractionRange(e, -0.3)) continue;
+			if (!p.isWithinEntityInteractionRange(e, -0.3) || !p.hasLineOfSight(e) || guard.protectedEntityOnLine(e) != null) continue;
+			Entity owner = ((Projectile) e).getOwner();
+			if (e.is(EntityTypeTags.REDIRECTABLE_PROJECTILE) && owner != null && owner.isAlive()
+				&& (RuleGuard.isProtectedEntity(owner) || guard.protectedEntityOnLine(owner) != null)) continue;
 			double d = e.distanceToSqr(p);
 			if (d < bestD) {
 				bestD = d;
@@ -48,6 +58,10 @@ public final class Deflect {
 		if (best == null) return null;
 		Entity owner = ((Projectile) best).getOwner();
 		boolean redirect = best.is(EntityTypeTags.REDIRECTABLE_PROJECTILE);
+		if (best instanceof ShulkerBullet && p.getMainHandItem().is(ItemTags.SWORDS)
+			&& RuleGuard.protectedNearTarget(p, best) != null
+			&& !Inv.selectBestWeapon(mc, stack -> stack.is(ItemTags.AXES))) return null;
+		if (!guard.canAttack(best).allowed()) return null;
 		// 打回去的方向是伺服器收到攻擊時玩家的視角：朝向丟的人，並先把視角送給伺服器
 		Vec3 aim = redirect && owner != null && owner.isAlive() ? owner.getBoundingBox().getCenter() : best.getBoundingBox().getCenter();
 		Moves.lookAt(p, aim);
