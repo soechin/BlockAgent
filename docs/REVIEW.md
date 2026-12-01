@@ -381,7 +381,7 @@
 
 ### High(功能失效)
 
-- [ ] **R44. 龍息反射一出雲就結束，人停在雲邊被變大的雲反覆罩住**
+- [x] **R44. 龍息反射一出雲就結束，人停在雲邊被變大的雲反覆罩住**
   - **位置**：`src/main/java/blockagent/game/reflex/Reflexes.java`(`inBreath`、`leaveBreath`、`done()` 的 `BREATH_AVOID`)、`src/main/java/blockagent/game/combat/DragonFight.java`(停著時 `keepOff = BREATH_MARGIN`)
   - **證據**：`breath_avoid_start` → 0.1–0.3 秒後 `breath_avoid_end done` → 0.3–0.6 秒後又 `start`，三段共循環數十次：
     | 時間 | 當時 | 血量 | Codex 收到的 `attacked by=ender_dragon` |
@@ -394,8 +394,9 @@
     - `73d11fb` 已經為同一個問題給 `hunt` 加了 `KEEP_OFF = 1` 和進出緩衝(註解：「一分鐘內踩進同一朵雲 15 次」)，但只改了 `DragonFight`，反射沒改；反射會打斷 `hunt`，所以 `hunt` 在跑時也一樣中招。龍停著時 `hunt` 的 `keepOff` 也只有 0.5。
     - 反射的註解寫「比照著火離開火」：火是固定方塊，走出來就安全；龍息雲會變大，這個比喻不成立。
   - **方向**：「離雲多遠才安全、多遠才算閃完」只寫在 `DragonPolicy` 一處，反射與 `hunt` 共用同一組數值(結束要離雲邊 ≥ `KEEP_OFF`，目標格再多留，並算進雲變大的速度)。
+  - **修正(2026-12-01)**：反射、`hunt`(`DragonFight`)、尋路成本都改用 `Hazards`(ARCHITECTURE §4.2)：碰到才觸發、離雲邊 ≥ 1 才結束、落腳點離雲邊 ≥ 1.5，半徑每次用當下的值，走向的落腳點被變大的雲追上時重挑；`hunt` 龍飛著、停著都是 1 / 1.5；龍息格尋路不能走(`COST_INF`)。遊戲測試另外抓到兩個原因：客戶端的龍火球雲落地後同步成等待中(20 tick)，只看生效的雲會立刻收手、站在雲中央等它生效；Baritone 起步跳一下時腳高過雲(0.5 格)，算成離開雲而收手。兩個都改了(等待中的雲也算；在空中用落地的高度)。`DragonGameTest breath` 改成真的龍火球(懸停的龍射出、雲 3 → 7)、沒有任務的空檔、全鑽普通、沒有抗性：35 秒內觸發 2 次、在雲裡共 18 tick、挨 1 下(20 → 14)。完整龍戰(`full`)還沒重跑。
 
-- [ ] **R45. 撤退反射去逃終界使者，邊跑邊被從背後打死**
+- [x] **R45. 撤退反射去逃終界使者，邊跑邊被從背後打死**
   - **位置**：`src/main/java/blockagent/game/reflex/Reflexes.java`(`RETREAT` 觸發的 `normalHeavyRetreatNeeded`、`retreat()`)
   - **證據**：`21:43:08` 血 7，`retreat_start hp=7 heavy_melee_near` 打斷正在打終界使者的自衛(`preempted_by_retreat`)；之後 11 秒內被同一隻終界使者(`id=4279`)連打 `lost=2` ×4，7 → 5 → 4 → 2 → 0，`21:43:19` 死在 `22,66,27`，死因是終界使者。背包有 `cooked_beef:5`，一口都沒吃。
   - **問題**：
@@ -403,6 +404,7 @@
     - 撤退只在 `RECOVER` 階段吃東西，追兵一直在 4 格內就一直待在 `RUN`，到死都不吃。
     - 主島上沒有掩體，終界使者又多(這場自衛 19 次大多是終界使者)。
   - **方向**：撤退和脫身用同一條「跑不掉就不逃」的規則；跑不掉時原地打或舉盾。
+  - **修正(2026-12-01)**：撤退觸發改用 `Survival` 的停手線、回到回來線(+6)才結束；跑不掉(`Survival.cannotOutrun`，含終界使者)時不觸發，跑到一半變成跑不掉就結束(`cannot_outrun`)交給自衛；自衛和 `hunt` 的 `Combat` 血到停手線時邊打邊找空檔吃(剛砍中、3.5 格內沒近戰怪、沒有箭快到；等 2 秒還沒空檔也吃)。`DragonGameTest enderman`：全鑽、普通、照常生怪、熟牛肉 5 塊，血 9 開始被惹毛的終界使者打：沒撤退，血 7.1(停手線 7.9)時吃，最低 5.2，打死後回到 15.7。
 
 ### Medium(AI 判斷與提示)
 
@@ -524,16 +526,16 @@
 - [ ] **R49. 共用規則還沒涵蓋的情況**
   - **起因**：2026-12-01 把 `Hazards`、`Survival`(ARCHITECTURE §4、§5)補到涵蓋主世界、地獄、終界平常會遇到的怪、環境、狀態與食物，數值都用 26.3 `javap` 證明。下面是還沒做到的，或要讀世界、改反射或任務才做得到的。
   - **要讀世界或裝備，第 2 階段(接上反射、任務時)做**：
-    | 情況 | 為什麼現在沒做 |
-    |---|---|
-    | 拿武器、穿盔甲的怪(殭屍拿鐵劍或鏟子、附魔弓的骷髏、穿甲的殭屍) | 傷害表用生成時的預設裝備；實際拿什麼要讀實體裝備，呼叫端可改傳實際傷害 |
-    | 史萊姆、岩漿怪的實際大小 | 表裡取自然生成最大的 4(史萊姆 4、岩漿怪 6)，偏安全；讀實體大小就能算準 |
-    | 怪在近戰還是遠程(溺屍有沒有三叉戟、豬布林拿劍還是弩) | `Foe.ranged` 由呼叫端依手上武器填，`Threats` 已有分類，接的時候要對齊 |
-    | 爆炸時身體露出多少(`getSeenPercent`) | 要對爆炸中心做射線檢查；沒有時給 1(最壞情況) |
-    | 苦力怕膨脹、點燃的 TNT、床或重生錨在地獄或終界爆炸 | `Hazards.explosionDamage`／`explosionTouches` 已有，偵測「快炸了」要讀實體狀態；反射要照 6 格(充能 12、TNT 8)躲開 |
-    | 熄滅的營火 | `contactTouches` 一律當會燒(偏安全)；要讀方塊狀態才分得出來 |
-    | Baritone 會不會走進甜莓叢、岩漿塊、細雪、仙人掌旁 | 尋路成本現在只管龍息和會燒的方塊(§4.2)；要查 Baritone 設定或在 `BurnEdges` 加上碰到才傷人的方塊，需要使用者決定成本 |
-    | 往下走的落差 | `Hazards.fallDamage` 已有；按鍵走位要掃落點高度與方塊，第 2 階段接到 `Footwork`、`DragonFight.step` |
+    | 情況 | 為什麼現在沒做 | 進度(2026-12-01) |
+    |---|---|---|
+    | 拿武器、穿盔甲的怪(殭屍拿鐵劍或鏟子、附魔弓的骷髏、穿甲的殭屍) | 傷害表用生成時的預設裝備；實際拿什麼要讀實體裝備，呼叫端可改傳實際傷害 | ✅ 武器：`Survival.armedBase`(殭屍類 3、豬布林 5、蠻兵 7、衛道士 5、凋零骷髏 4、惱鬼 4、骷髏 2，javap)+ 主手武器的攻擊加成(`SurvivalScan.meleeHit`)，停手線和勝算都用。鋒利附魔、附魔弓沒算；怪穿的盔甲只影響打死牠要多久(勝算)，沒算 |
+    | 史萊姆、岩漿怪的實際大小 | 表裡取自然生成最大的 4(史萊姆 4、岩漿怪 6)，偏安全；讀實體大小就能算準 | ✅ `Survival.cubeHit`：史萊姆 = 大小、大小 1 不傷人；岩漿怪 = 大小 + 2(javap Slime.setSize、MagmaCube.getAttackDamage、AbstractCubeMob.canDealDamage) |
+    | 怪在近戰還是遠程(溺屍有沒有三叉戟、豬布林拿劍還是弩) | `Foe.ranged` 由呼叫端依手上武器填，`Threats` 已有分類，接的時候要對齊 | ✅ `SurvivalScan.foes` 用 `Threats.ranged`(看手上的弓、弩、三叉戟) |
+    | 爆炸時身體露出多少(`getSeenPercent`) | 要對爆炸中心做射線檢查；沒有時給 1(最壞情況) | 沒做：停手線不算苦力怕，`explosionDamage` 現在沒有地方拿來做決定；要用時再做 |
+    | 苦力怕膨脹、點燃的 TNT、床或重生錨在地獄或終界爆炸 | `Hazards.explosionDamage`／`explosionTouches` 已有，偵測「快炸了」要讀實體狀態；反射要照 6 格(充能 12、TNT 8)躲開 | ✅ 膨脹的苦力怕改照 `explosionTouches`(一般 6、充能 12)偵測，跑到爆炸範圍 + 2 格外；點燃的 TNT 新增 `blast_avoid` 反射(8 格內觸發、跑到 10 格外，遊戲測試 `lit_tnt`：goto 途中旁邊 2 格點燃，爆炸時離 15 格、沒受傷、接著走到)；床、重生錨不做：只有自己使用才會炸，`sleep` 已經不用會爆炸的床，沒有工具會充能重生錨(2026-12-01 使用者同意) |
+    | 熄滅的營火 | `contactTouches` 一律當會燒(偏安全)；要讀方塊狀態才分得出來 | ✅ `HazardScan.blocks` 把熄滅的營火當成 `campfire_unlit` |
+    | Baritone 會不會走進甜莓叢、岩漿塊、細雪、仙人掌旁 | 尋路成本現在只管龍息和會燒的方塊(§4.2)；要查 Baritone 設定或在 `BurnEdges` 加上碰到才傷人的方塊，需要使用者決定成本 | ✅ Baritone 1.20.0 本來就不穿過甜莓叢、細雪，不走進岩漿塊、仙人掌、火(javap `MovementHelper`)；沒擋的凋零玫瑰、點著的營火(相鄰 1 格)和仙人掌旁 ×10，同岩漿(`Hazards.pathContact`，遊戲測試 `contact_path`；2026-12-01 使用者同意)。按鍵走位(`Footwork`)和找掩體(`CoverRoute`)不踩(`contactTouches`) |
+    | 往下走的落差 | `Hazards.fallDamage` 已有；按鍵走位要掃落點高度與方塊，第 2 階段接到 `Footwork`、`DragonFight.step` | ✅ `Footwork.walkable`(打龍的 `step` 也用)最多往下走 1 格；被擊退的落點改用 `HazardScan.fallDamage`(會扣血才算危險，落水、細雪、藤蔓不算，24 格內沒地板也算) |
   - **改變自己能力的效果與附魔，還沒算**：
     | 情況 | 為什麼現在沒做 |
     |---|---|

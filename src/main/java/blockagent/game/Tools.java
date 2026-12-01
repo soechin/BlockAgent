@@ -440,9 +440,6 @@ public final class Tools {
 		}
 	}
 
-	private static final Set<Item> BAD_FOOD =
-		Set.of(Items.ROTTEN_FLESH, Items.SPIDER_EYE, Items.POISONOUS_POTATO, Items.PUFFERFISH, Items.CHORUS_FRUIT, Items.SUSPICIOUS_STEW);
-
 	// ---- 註冊 ----
 
 	public static void registerAll(Agent a) {
@@ -1781,29 +1778,32 @@ public final class Tools {
 		return ToolResult.ok(ok);
 	}
 
-	/** eat：未指定 item 挑營養最高的安全食物；指定 item 支援所有帶 CONSUMABLE 的食物與飲品(S4.2c)。 */
+	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品(S4.2c)。 */
 	private static ToolResult startEat(Agent a, Minecraft mc, Item item, ItemMatcher matcher, boolean replace) {
 		LocalPlayer p = mc.player;
 		Item chosenItem = item;
 		ItemStack chosenStack = ItemStack.EMPTY;
 		if (chosenItem == null) {
-			int best = -1;
+			List<blockagent.core.Survival.Food> foods = new ArrayList<>();
+			List<ItemStack> stacks = new ArrayList<>();
+			boolean anyFood = false;
 			for (int i = 0; i < Inv.MAIN_SIZE + 1; i++) {
 				ItemStack s = i < Inv.MAIN_SIZE ? p.getInventory().getItem(i) : p.getOffhandItem();
-				if (s.isEmpty() || BAD_FOOD.contains(s.getItem())) continue;
-				var fp = s.get(DataComponents.FOOD);
-				if (fp == null) continue;
-				if (!matcher.isAny() && !matcher.matches(Inv.infoOf(s))) continue;
-				if (fp.nutrition() > best) {
-					best = fp.nutrition();
-					chosenItem = s.getItem();
-					chosenStack = s;
-				}
+				var f = SurvivalScan.food(s);
+				if (f == null || (!matcher.isAny() && !matcher.matches(Inv.infoOf(s)))) continue;
+				foods.add(f);
+				stacks.add(s);
+				anyFood |= s.has(DataComponents.FOOD) && !blockagent.core.Survival.BAD_FOOD.contains(f.id());
 			}
-			if (chosenItem == null) {
+			var pick = blockagent.core.Survival.pickFood(foods, SurvivalScan.hp(p), SurvivalScan.stopHp(mc, a),
+				p.getFoodData().getFoodLevel(), SurvivalScan.status(p));
+			if (pick == null) {
 				Kv kv = Kv.of().putIf(!matcher.isAny(), "match", matcher.raw());
+				if (anyFood) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, kv, "cannot consume right now (food bar is full)");
 				return ToolResult.error(ErrorCode.MISSING_MATERIALS, kv, "no food in inventory", "hunt, fish, or harvest crops");
 			}
+			chosenStack = stacks.get(foods.indexOf(pick));
+			chosenItem = chosenStack.getItem();
 		} else {
 			int idx = Inv.findBestWithOffhand(p, chosenItem, matcher);
 			if (idx < 0) return missingItem(chosenItem, 0, 1, matcher);

@@ -6,12 +6,15 @@ import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.Ballistics;
 import blockagent.core.CombatPolicy;
+import blockagent.core.Hazards;
+import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.Projectiles;
 import blockagent.game.RuleGuard;
+import blockagent.game.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.tasks.Moves;
@@ -28,7 +31,6 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
@@ -97,10 +99,6 @@ public final class Combat {
 	private static final byte FANGS = 2;
 	/** 近戰站位的範圍：目標在這個距離內、看得到時用 {@link Footwork} 一步一步走，更遠才交給 Baritone 走過去。 */
 	private static final double FOOTWORK_RANGE = 6;
-	/** 近戰怪地面速度到這裡就逃不掉(玩家衝刺 0.28 的 90%)。 */
-	private static final double OUTRUN_SPEED = 0.25;
-	/** 鐵傀儡在這個距離內算跑不贏(牠攻擊距離約 3 格，打中會擊飛)。 */
-	private static final double GOLEM_LAUNCH_RANGE = 4;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -201,6 +199,13 @@ public final class Combat {
 	/** 最後一次打中(揮劍或放箭)的目標和 tick：目標死了是不是自己打死的。 */
 	private int lastHitId = -1;
 	private long lastHitTick = -1000;
+	/** 停手回血中(ARCHITECTURE §5.1：血到停手線開始，回到回來線結束)。 */
+	private boolean resting;
+	/** 正在吃的食物；從哪個 tick 開始等空檔。 */
+	private net.minecraft.world.item.Item eatingFood;
+	private long eatWaitFrom = -1;
+	/** 等空檔最多這麼久(tick)：怪一直貼著也要吃，挨打不會打斷吃東西。 */
+	private static final int EAT_WAIT_TICKS = 40;
 	/** 打中後這麼多 tick 內死掉算自己打死的(箭還在飛、死亡動畫)。 */
 	private static final int KILL_CREDIT_TICKS = 40;
 	private static final int SUBMERGED_MISS_LIMIT = 3;
@@ -357,16 +362,16 @@ public final class Combat {
 	 * 自己現在的戰力(R7)：最佳近戰武器、護甲、盾牌(副手或開戰能換上去的未冷卻盾)、弓箭、食物，
 	 * 以及能不能跳劈。戰前評估(S9.1c)也用這個。
 	 */
+	/** 備戰程度用(不看周圍的怪：停手線用底線 6)。 */
 	public static CombatPolicy.Fighter assess(LocalPlayer p) {
+		return assess(p, Survival.BASE_STOP_HP);
+	}
+
+	/** 勝算用：stopHp 是現在的停手線({@link SurvivalScan#stopHp})，打完要留這麼多血。 */
+	public static CombatPolicy.Fighter assess(LocalPlayer p, double stopHp) {
 		Inv.Weapon w = Inv.bestWeapon(p, s -> true);
-		CombatPolicy.Difficulty difficulty = switch (p.level().getLevelData().getDifficulty()) {
-			case PEACEFUL -> CombatPolicy.Difficulty.PEACEFUL;
-			case EASY -> CombatPolicy.Difficulty.EASY;
-			case NORMAL -> CombatPolicy.Difficulty.NORMAL;
-			case HARD -> CombatPolicy.Difficulty.HARD;
-		};
-		return new CombatPolicy.Fighter(p.getHealth(), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
-			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), difficulty, p.getAttributeValue(Attributes.ARMOR_TOUGHNESS));
+		return new CombatPolicy.Fighter((float) SurvivalScan.hp(p), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
+			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), SurvivalScan.difficulty(p), p.getAttributeValue(Attributes.ARMOR_TOUGHNESS), stopHp);
 	}
 
 	public static boolean hardDifficulty(LocalPlayer player) {
@@ -468,13 +473,15 @@ public final class Combat {
 		blockingSwing = false;
 		pursuerReachIn = Integer.MAX_VALUE;
 		releaseStepKeys(mc);
-		Creeper swelling = nearestSwellingCreeper(mc, 5);
+		Creeper swelling = nearestSwellingCreeper(mc);
 		if (swelling != null) {
 			avoidExplosion(mc, swelling);
 			return Outcome.CONTINUE;
 		}
 		// 站的那一格燒起來了(火球打在腳邊點火)：先離開，比擋和打都急
 		if (stepOutOfFire(mc)) return Outcome.CONTINUE;
+		// 血到停手線：跑得掉時撤退反射會接手，還在這裡就是跑不掉，原地邊打邊找空檔吃(ARCHITECTURE §2、§5.2，R45)
+		if (eatInGap(mc)) return Outcome.CONTINUE;
 		// 混戰時先看全部威脅，不只看目標(S9.1b)：打得回去的投射物 → 盾擋不住的攻擊 → 盾擋得住的攻擊 → 目標的打法
 		String deflected = Deflect.tryHit(mc);
 		if (deflected != null) {
@@ -835,11 +842,11 @@ public final class Combat {
 		// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
 		if (target instanceof Enemy || !hunting || Threats.angry(target)) {
 			melee = new ArrayList<>(others);
-			melee.add(CombatPolicy.meleeThreatOf(id(target)));
+			melee.add(CombatPolicy.meleeThreatOf(id(target), SurvivalScan.meleeHit(target, id(target))));
 		}
 		double exposed = rangedPressure(mc, shooters, me, me.shield(), !melee.isEmpty());
 		// 主動狩獵(hunting)滿血時照常開打；血量已降到回血線以下又打不贏時及時脫身，避免硬追高傷地獄怪陣亡
-		if ((!hunting || me.hard() || me.hp() <= CombatPolicy.RECOVERED_HP) && !cannotOutrun(mc)
+		if ((!hunting || me.hard() || me.hp() < Survival.recoverHp(me.stopHp())) && !cannotOutrun(mc)
 			&& !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false)) {
 			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false), melee.size(), exposed);
 			startEscape("disengage_outmatched");
@@ -1034,6 +1041,48 @@ public final class Combat {
 		return ++swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
 	}
 
+	/**
+	 * 邊打邊吃(ARCHITECTURE §2、§5)：血到停手線就停手回血，回到回來線(停手線 + 6)才不吃。吃什麼照 {@link Survival#pickFood}。
+	 * 空檔：剛砍中(怪被擊退)、3.5 格內沒有近戰怪，而且沒有箭或火球快到；等了 2 秒還沒有空檔也吃(挨打不會打斷吃東西，一口 32 tick)。
+	 * 開始吃之後吃完這一口才回去打。
+	 */
+	private boolean eatInGap(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (eatingFood != null) {
+			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
+				halt();
+				releaseMoveKeys(mc);
+				UseKey.holdOff(mc);
+				return true;
+			}
+			eatingFood = null;
+			eatWaitFrom = agent.tick();
+		}
+		double stop = SurvivalScan.stopHp(mc, agent);
+		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
+		if (!resting) {
+			eatWaitFrom = -1;
+			return false;
+		}
+		if (eatWaitFrom < 0) eatWaitFrom = agent.tick();
+		net.minecraft.world.item.Item food = SurvivalScan.pickFood(p, stop);
+		if (food == null) return false;
+		boolean waited = agent.tick() - eatWaitFrom >= EAT_WAIT_TICKS;
+		boolean gap = (agent.tick() - lastHitTick <= 3 || nearestMelee(mc) > 3.5) && !guard.arrowImminent();
+		if (!gap && !waited) return false;
+		cancelDraw(mc, "eat");
+		lowerShield(mc);
+		halt();
+		releaseMoveKeys(mc);
+		if (!Inv.selectInHand(mc, s -> s.getItem() == food)) return false;
+		eatingFood = food;
+		UseKey.startEating(mc);
+		tactic("eat_in_gap");
+		agent.log.log(source, logPrefix + "_eat", Inv.id(food) + " hp=" + fmt(SurvivalScan.hp(p)) + " stop=" + fmt(stop)
+			+ (gap ? "" : " no_gap"));
+		return true;
+	}
+
 	/** 腳下(或腳底那格)是火就走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
 	private boolean stepOutOfFire(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -1044,9 +1093,7 @@ public final class Combat {
 		double bestScore = -Double.MAX_VALUE;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
 			BlockPos c = feet.relative(dir);
-			if (isFire(level, c) || !level.getFluidState(c).isEmpty() || !level.getBlockState(c).getCollisionShape(level, c).isEmpty()
-				|| !level.getBlockState(c.above()).getCollisionShape(level, c.above()).isEmpty()
-				|| level.getBlockState(c.below()).getCollisionShape(level, c.below()).isEmpty()) continue;
+			if (isFire(level, c) || !blockagent.game.HazardScan.standable(level, c)) continue;
 			double score = Vec3.atCenterOf(c).distanceToSqr(target.position());
 			if (score > bestScore) {
 				bestScore = score;
@@ -1244,7 +1291,7 @@ public final class Combat {
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
 			Threats.Kind k = Threats.kind(e, false, p, attacker);
 			if (e != target && e.distanceTo(p) <= 6 && k != Threats.Kind.RANGED && k != Threats.Kind.AVOID) {
-				out.add(CombatPolicy.meleeThreatOf(id(e)));
+				out.add(CombatPolicy.meleeThreatOf(id(e), SurvivalScan.meleeHit(e, id(e))));
 			}
 		}
 		return out;
@@ -1269,7 +1316,8 @@ public final class Combat {
 				lastPathTick = -1000;
 			}
 			tactic("creeper_run");
-			flee(creeper, 8);
+			// 跑出爆炸範圍(ARCHITECTURE §4.2：威力 × 2，苦力怕 6、充能 12)再多 2 格
+			flee(creeper, (int) Math.ceil(explosionRange(creeper)) + 2);
 		}
 	}
 
@@ -1330,7 +1378,7 @@ public final class Combat {
 		if (hunting && !me.hard() && st == CombatPolicy.RangedStance.COVER) {
 			st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
 		}
-		boolean summoning = target instanceof Evoker ev && los && me.hp() > CombatPolicy.RECOVERED_HP
+		boolean summoning = target instanceof Evoker ev && los && me.hp() >= Survival.recoverHp(me.stopHp())
 			&& evokerSpell(ev) == SUMMON_VEX
 			&& st != CombatPolicy.RangedStance.SHOOT && st != CombatPolicy.RangedStance.COVER;
 		if (summoning) st = CombatPolicy.RangedStance.CHARGE;
@@ -1476,22 +1524,11 @@ public final class Combat {
 	}
 
 	/**
-	 * 8 格內有近戰怪跑得跟自己衝刺差不多快(地面速度 ≥ 衝刺 0.28 的 90%：衛道士、豬布林、掠奪者、小殭屍…)：
-	 * 逃不掉，逃只會背對牠挨打(遊戲測試：困難模式逃離衛道士 30 秒，20 → 12 血)，不脫身、照站位和盾打。
-	 * 鐵傀儡走得慢，但打中會把人往上擊飛(擋下就不會)，貼身時跑不掉：4 格內也算(遊戲測試：貼身脫身 2.5 秒被打死，
-	 * 用盾正面打只掉 3 血，2026-11-30)。
+	 * 跑不掉(ARCHITECTURE §5.2，{@link SurvivalScan#cannotOutrun})：8 格內有跑得跟自己差不多快的近戰怪(衛道士、豬布林、掠奪者、小殭屍…)
+	 * 或終界使者，逃只會背對牠挨打(遊戲測試：困難模式逃離衛道士 30 秒，20 → 12 血)：不脫身、照站位和盾打，邊打邊找空檔吃。
 	 */
 	private boolean cannotOutrun(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
-		for (Entity e : threats(mc, 8)) {
-			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			if (k == Threats.Kind.RANGED || k == Threats.Kind.AVOID) continue;
-			if (Footwork.groundSpeed(le) >= OUTRUN_SPEED) return true;
-			if (e instanceof IronGolem && e.distanceTo(p) <= GOLEM_LAUNCH_RANGE) return true;
-		}
-		return false;
+		return SurvivalScan.cannotOutrun(mc, agent);
 	}
 
 	/** 往遠離 24 格內所有威脅的方向跑(節流重規劃：4 格內有怪半秒一次、否則 1.5 秒一次)。 */
@@ -1535,16 +1572,23 @@ public final class Combat {
 		return best;
 	}
 
-	private static Creeper nearestSwellingCreeper(Minecraft mc, double range) {
+	/** 苦力怕的爆炸範圍(威力 × 2)：一般 6、充能 12(Hazards，26.3 javap Creeper.explodeCreeper)。 */
+	private static double explosionRange(Creeper c) {
+		return 2 * (c.isPowered() ? Hazards.CHARGED_CREEPER_POWER : Hazards.CREEPER_POWER);
+	}
+
+	/** 正在膨脹、自己在牠爆炸範圍內({@link Hazards#explosionTouches})的最近一隻苦力怕。 */
+	private static Creeper nearestSwellingCreeper(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		Creeper nearest = null;
-		double best = range;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(range), x -> x instanceof Creeper c
+		double best = Double.MAX_VALUE;
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(2 * Hazards.CHARGED_CREEPER_POWER), x -> x instanceof Creeper c
 			&& c.isAlive() && c.getSwellDir() > 0)) {
+			Creeper c = (Creeper) e;
 			double distance = e.distanceTo(p);
-			if (distance <= best) {
+			if (Hazards.explosionTouches(c.isPowered() ? Hazards.CHARGED_CREEPER_POWER : Hazards.CREEPER_POWER, distance) && distance < best) {
 				best = distance;
-				nearest = (Creeper) e;
+				nearest = c;
 			}
 		}
 		return nearest;
@@ -1696,11 +1740,8 @@ public final class Combat {
 	}
 
 	private CombatPolicy.Fighter assessSelf(LocalPlayer p) {
-		CombatPolicy.Fighter me = assess(p);
-		return me.bow() && !readyToShoot(p)
-			? new CombatPolicy.Fighter(me.hp(), me.weaponDamage(), me.attackInterval(), me.armor(), me.shield(), false, me.food(), me.canCrit(),
-				me.difficulty(), me.armorToughness())
-			: me;
+		CombatPolicy.Fighter me = assess(p, SurvivalScan.stopHp(Minecraft.getInstance(), agent));
+		return me.bow() && !readyToShoot(p) ? me.withBow(false) : me;
 	}
 
 	private boolean worthShooting(Minecraft mc) {
@@ -1999,7 +2040,7 @@ public final class Combat {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 	}
 
-	static String fmt(double d) {
+	public static String fmt(double d) {
 		return String.format(Locale.ROOT, "%.1f", d);
 	}
 }

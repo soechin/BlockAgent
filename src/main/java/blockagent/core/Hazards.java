@@ -158,13 +158,38 @@ public final class Hazards {
 	 *   <li>營火 1、靈魂營火 2(CampfireBlock.fireDamage，站上去腳那格就是營火)。</li>
 	 *   <li>細雪：在裡面 140 tick 凍滿後每 40 tick 扣 1(LivingEntity.aiStep、Entity.getTicksRequiredToFreeze)。</li>
 	 * </ul>
-	 * 熄滅的營火不傷人，這裡不分(偏安全)。岩漿、火、靈魂火照 {@link #burnTouches}。
+	 * 熄滅的營火不傷人，查方塊時給 {@code campfire_unlit}，不在這裡面。岩漿、火、靈魂火照 {@link #burnTouches}。
 	 */
 	public static final Set<String> HURT_INSIDE = Set.of("sweet_berry_bush", "wither_rose", "campfire", "soul_campfire", "powder_snow");
 	/** 踩在上面會受傷：岩漿塊扣 1(MagmaBlock.stepOn；蹲著走不會)。 */
 	public static final Set<String> HURT_ON = Set.of("magma_block");
 	/** 撞到側面會受傷：仙人掌 1(CactusBlock.entityInside)。站在旁邊那格中間碰不到，被擊退或走偏就會撞上，所以旁邊 4 格也算碰到。 */
 	public static final String CACTUS = "cactus";
+
+	/**
+	 * 碰到才傷人的方塊裡，Baritone 尋路沒擋的(baritone-unoptimized-fabric 1.20.0 javap MovementHelper：
+	 * canWalkThroughBlockState 對甜莓叢、細雪回 NO；avoidWalkingInto 擋岩漿塊(allowWalkOnMagmaBlocks 預設 false)、仙人掌、甜莓叢、火)：
+	 * 凋零玫瑰、點著的營火。
+	 */
+	public static final Set<String> PATH_UNGUARDED = Set.of("wither_rose", "campfire", "soul_campfire");
+
+	/**
+	 * 尋路成本用：腳在 (x,y,z) 時，腳或頭那層的周圍 8 格(含自己、斜角)有 {@link #PATH_UNGUARDED}，或前後左右有仙人掌。
+	 * 只算那一格不夠：Baritone 繞過一排凋零玫瑰的排尾時切角，腳在旁邊那格、身體(寬 0.6)擦進玫瑰那格就被凋零(遊戲測試 contact_path)，
+	 * 跟岩漿、火一樣要算到相鄰 1 格。仙人掌照 {@link #contactTouches}：Baritone 只擋走進仙人掌那格，不擋貼著走。
+	 */
+	public static boolean pathContact(Blocks b, int x, int y, int z) {
+		for (int dy = 0; dy <= 1; dy++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (PATH_UNGUARDED.contains(b.id(x + dx, y + dy, z + dz))) return true;
+				}
+			}
+			if (CACTUS.equals(b.id(x + 1, y + dy, z)) || CACTUS.equals(b.id(x - 1, y + dy, z))
+				|| CACTUS.equals(b.id(x, y + dy, z + 1)) || CACTUS.equals(b.id(x, y + dy, z - 1))) return true;
+		}
+		return false;
+	}
 
 	/** 查方塊：這格的方塊 ID(不含命名空間)。 */
 	public interface Blocks {
@@ -243,17 +268,45 @@ public final class Hazards {
 	// ---- 虛空邊緣 ----
 
 	/** 離虛空邊緣 24 格內開始扣分。 */
-	public static final double VOID_MARGIN = DragonPolicy.VOID_MARGIN;
+	public static final double VOID_MARGIN = 24;
 
-	/** 按鍵走位挑一步時的虛空扣分 0–1：24 格外 0，越近越多(平方)；近戰、閃箭、打龍都用。 */
+	/** 按鍵走位挑一步時的虛空扣分 0–1(離虛空邊緣，也就是往下沒有方塊的那一欄)：24 格外 0，越近越多(平方)。 */
 	public static double voidPenalty(double distanceToVoid) {
-		return DragonPolicy.voidPenalty(distanceToVoid);
+		if (distanceToVoid >= VOID_MARGIN) return 0;
+		double t = (VOID_MARGIN - Math.max(0, distanceToVoid)) / VOID_MARGIN;
+		return t * t;
 	}
 
-	/** 每一欄離最近的虛空欄多遠(見 {@link DragonPolicy#voidDistances})。 */
+	/**
+	 * 每一欄離最近的虛空欄多遠(水平，兩趟掃描的倒角距離：直走 1、斜走 √2，誤差幾個百分比)。
+	 * voids 是 w × h 的格子(索引 x * h + z)；格子裡都沒有虛空時全是 {@link #VOID_MARGIN}。
+	 */
 	public static double[] voidDistances(boolean[] voids, int w, int h) {
-		return DragonPolicy.voidDistances(voids, w, h);
+		double[] d = new double[w * h];
+		double far = VOID_MARGIN;
+		for (int i = 0; i < d.length; i++) d[i] = voids[i] ? 0 : far;
+		double diag = Math.sqrt(2);
+		for (int x = 0; x < w; x++) {
+			for (int z = 0; z < h; z++) {
+				int i = x * h + z;
+				if (x > 0) d[i] = Math.min(d[i], d[i - h] + 1);
+				if (z > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+				if (x > 0 && z > 0) d[i] = Math.min(d[i], d[i - h - 1] + diag);
+				if (x > 0 && z < h - 1) d[i] = Math.min(d[i], d[i - h + 1] + diag);
+			}
+		}
+		for (int x = w - 1; x >= 0; x--) {
+			for (int z = h - 1; z >= 0; z--) {
+				int i = x * h + z;
+				if (x < w - 1) d[i] = Math.min(d[i], d[i + h] + 1);
+				if (z < h - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+				if (x < w - 1 && z < h - 1) d[i] = Math.min(d[i], d[i + h + 1] + diag);
+				if (x < w - 1 && z > 0) d[i] = Math.min(d[i], d[i + h - 1] + diag);
+			}
+		}
+		return d;
 	}
+
 
 	// ---- 尋路成本 ----
 
@@ -267,9 +320,10 @@ public final class Hazards {
 	 *
 	 * @param inBreath 這格在龍息雲裡({@link #breathTouches})：不能走，雲最多 30 秒就散，擋路時繞路或等一下
 	 * @param burning  這格碰到岩漿或火({@link #burnTouches})：×10。地獄到處是岩漿，完全禁止會讓很多路走不通
+	 * @param contact  碰到 Baritone 沒擋的碰到才傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌旁)：跟岩漿、火一樣 ×10
 	 */
-	public static double pathCost(boolean inBreath, boolean burning) {
+	public static double pathCost(boolean inBreath, boolean burning, boolean contact) {
 		if (inBreath) return COST_INF;
-		return burning ? BURN_COST : 1;
+		return burning || contact ? BURN_COST : 1;
 	}
 }

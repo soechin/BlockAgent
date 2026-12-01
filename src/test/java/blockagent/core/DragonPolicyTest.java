@@ -58,10 +58,12 @@ class DragonPolicyTest {
 		assertTrue(DragonPolicy.touches(0, 64, 9, d, true));
 		assertFalse(DragonPolicy.touches(0, 64, 12, d, true));
 		assertFalse(DragonPolicy.touches(0, 64, 9, d, false));
-		// 停著吼叫時預測的噴火圓蓋住頭前方，脖子側面還是打得到
+		// 停著吼叫時預測的噴火圓蓋住頭前方，脖子側面還是打得到：(3,64,4) 離預測中心 (9,0) 7.21，離雲邊 2.21 ≥ 1.5(挑落腳點)
 		double[] c = DragonPolicy.flameCenter(6.5, 0, 0, 0);
 		var flame = List.of(new DragonPolicy.Cloud(c[0], Double.NaN, c[1], DragonPolicy.FLAME_RADIUS));
-		assertTrue(DragonPolicy.meleeSpot(4.5, 64, 3.5, d, flame));
+		assertTrue(DragonPolicy.meleeSpot(3, 64, 4, d, flame));
+		// (4.5,64,3.5) 離雲邊只有 0.70：以前多算 0.5 格就站，現在照 ARCHITECTURE §4.2 要 1.5 格才站(R44)
+		assertFalse(DragonPolicy.meleeSpot(4.5, 64, 3.5, d, flame));
 	}
 
 	@Test
@@ -73,8 +75,9 @@ class DragonPolicyTest {
 		var flame = new DragonPolicy.Cloud(c[0], Double.NaN, c[1], DragonPolicy.FLAME_RADIUS);
 		// 頭正前方的格子在預測噴火裡，不站
 		assertFalse(DragonPolicy.meleeSpot(9.5, 64, 0, d, List.of(flame)));
-		// 脖子側面離預測中心夠遠：(5,64,4.8) 離 (9,0) 約 6.2 > 5.5
-		assertFalse(DragonPolicy.inCloud(5, 64, 4.8, flame, DragonPolicy.BREATH_MARGIN));
+		// (5,64,4.8) 離 (9,0) 約 6.25：離雲邊 1.25，算離開(≥ 1)但不能當落腳點(< 1.5)
+		assertTrue(Hazards.breathClear(5, 64, 4.8, List.of(flame)));
+		assertFalse(Hazards.breathFoothold(5, 64, 4.8, List.of(flame)));
 		// 頭在身體正上方(水平方向是 0)：中心就在頭底下
 		double[] same = DragonPolicy.flameCenter(1, 2, 1, 2);
 		assertEquals(1, same[0], 1e-9);
@@ -83,19 +86,13 @@ class DragonPolicyTest {
 
 	@Test
 	void breathCloud() {
+		// 碰不碰到雲、離雲邊多遠在 HazardsTest；這裡只測直走會不會穿過雲：
+		// 從雲的一邊走到另一邊會；平行走過、離雲邊超過 1 格不會；終點在雲外但線段擦過也算
 		var cloud = new DragonPolicy.Cloud(0, 64, 0, 3);
-		assertTrue(DragonPolicy.inCloud(2.5, 64, 0, cloud, 0));
-		assertFalse(DragonPolicy.inCloud(3.2, 64, 0, cloud, 0));
-		assertTrue(DragonPolicy.inCloud(3.2, 64, 0, cloud, DragonPolicy.BREATH_MARGIN), "多算 0.5 格");
-		// 直走會不會穿過雲：從雲的一邊走到另一邊會；平行走過、離雲邊超過 1 格不會；終點在雲外但線段擦過也算
 		assertTrue(DragonPolicy.crossesCloud(-10, 0, 10, 0, cloud, 0));
-		assertFalse(DragonPolicy.crossesCloud(-10, 4.5, 10, 4.5, cloud, DragonPolicy.KEEP_OFF));
-		assertTrue(DragonPolicy.crossesCloud(-10, 3.5, 10, 3.5, cloud, DragonPolicy.KEEP_OFF));
-		assertFalse(DragonPolicy.crossesCloud(-10, 0, -6, 0, cloud, DragonPolicy.KEEP_OFF), "還沒走到雲");
-		// 站在雲上面 1 格(例如墊高)碰不到；站在雲下面、頭碰到雲的高度算碰到
-		assertFalse(DragonPolicy.inCloud(0, 65.2, 0, cloud, 0));
-		assertTrue(DragonPolicy.inCloud(0, 63, 0, cloud, 0));
-		assertFalse(DragonPolicy.inCloud(0, 62, 0, cloud, 0));
+		assertFalse(DragonPolicy.crossesCloud(-10, 4.5, 10, 4.5, cloud, Hazards.BREATH_CLEAR));
+		assertTrue(DragonPolicy.crossesCloud(-10, 3.5, 10, 3.5, cloud, Hazards.BREATH_CLEAR));
+		assertFalse(DragonPolicy.crossesCloud(-10, 0, -6, 0, cloud, Hazards.BREATH_CLEAR), "還沒走到雲");
 	}
 
 	@Test
@@ -123,27 +120,19 @@ class DragonPolicyTest {
 
 	@Test
 	void voidAndRing() {
-		assertEquals(0, DragonPolicy.voidPenalty(24), 1e-9);
-		assertEquals(1, DragonPolicy.voidPenalty(0), 1e-9);
-		assertTrue(DragonPolicy.voidPenalty(4) > DragonPolicy.voidPenalty(12), "越近扣越多");
+		assertEquals(0, Hazards.voidPenalty(24), 1e-9);
+		assertEquals(1, Hazards.voidPenalty(0), 1e-9);
+		assertTrue(Hazards.voidPenalty(4) > Hazards.voidPenalty(12), "越近扣越多");
 		// 5×5 的格子，只有 x=0 那一排是虛空：距離就是 x
 		boolean[] voids = new boolean[25];
 		for (int z = 0; z < 5; z++) voids[z] = true;
-		double[] d = DragonPolicy.voidDistances(voids, 5, 5);
+		double[] d = Hazards.voidDistances(voids, 5, 5);
 		assertEquals(0, d[2], 1e-9);
 		assertEquals(3, d[3 * 5 + 2], 1e-9);
-		assertEquals(DragonPolicy.VOID_MARGIN, DragonPolicy.voidDistances(new boolean[4], 2, 2)[3], 1e-9, "沒有虛空");
+		assertEquals(Hazards.VOID_MARGIN, Hazards.voidDistances(new boolean[4], 2, 2)[3], 1e-9, "沒有虛空");
 		assertEquals(3, DragonPolicy.outsideWaitRing(5), 1e-9);
 		assertEquals(0, DragonPolicy.outsideWaitRing(14), 1e-9);
 		assertEquals(5, DragonPolicy.outsideWaitRing(25), 1e-9);
-	}
-
-	@Test
-	void restingGate() {
-		assertFalse(DragonPolicy.resting(false, 11));
-		assertTrue(DragonPolicy.resting(false, 10));
-		assertTrue(DragonPolicy.resting(true, 15));
-		assertFalse(DragonPolicy.resting(true, 16));
 	}
 
 	@Test

@@ -7,9 +7,12 @@ import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.CombatPolicy;
 import blockagent.core.DragonPolicy;
 import blockagent.core.Event;
+import blockagent.core.Hazards;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.HazardScan;
+import blockagent.game.SurvivalScan;
 import blockagent.game.Inv;
 import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
@@ -36,6 +39,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -60,17 +64,17 @@ import java.util.Set;
  * 所有動作都經過守門員(MultiPlayerGameMode 的 Mixin)；暫停時完全不執行(S9.3a)。
  */
 public final class Reflexes {
-	public static final float LOW_HEALTH = CombatPolicy.RETREAT_HP;
-
 	/**
 	 * 依優先順序排列(S9.2)：保命 > 撤退 > 自衛 > 進食 > 脫困。岩漿排在著火前面：碰到岩漿一定也著火，
 	 * 著火反射只會原地找水，留在岩漿裡會燒死(docs/REVIEW.md C4)。
 	 */
 	public enum Kind {
 		DROWNING("survival", true), LAVA_AVOID("survival", true), ON_FIRE("survival", true), FALL("survival", false),
-		// 龍息(S4.2o)：走出雲外就接著做任務
+		// 爆炸(ARCHITECTURE §4.2)：點燃的 TNT 範圍內(威力 × 2 = 8 格)才觸發，跑到範圍外 2 格才結束，接著做任務
+		BLAST_AVOID("survival", false),
+		// 龍息(S4.2o)：碰到雲才觸發，離雲邊 ≥ 1 才結束(ARCHITECTURE §4.2)，接著做任務
 		BREATH_AVOID("survival", false),
-		// 撤退暫停任務，回血後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
+		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false), EAT("eat", false), UNSTUCK("unstuck", false);
 
 		final String type;
@@ -102,9 +106,6 @@ public final class Reflexes {
 			return type.equals("survival") || type.equals("retreat");
 		}
 	}
-
-	private static final Set<net.minecraft.world.item.Item> BAD_FOOD =
-		Set.of(Items.ROTTEN_FLESH, Items.SPIDER_EYE, Items.POISONOUS_POTATO, Items.PUFFERFISH, Items.CHORUS_FRUIT, Items.SUSPICIOUS_STEW);
 
 	private final Agent agent;
 	private final Map<Kind, Boolean> enabled = new EnumMap<>(Kind.class);
@@ -168,6 +169,10 @@ public final class Reflexes {
 	/** lava_avoid：尋路狀態、停滯偵測與無路放棄後的短暫靜默(真的掉進岩漿不靜默)。 */
 	private static final int LAVA_SCAN_RADIUS = 4;
 	private static final int LAVA_MAX_COLUMNS = 24;
+	/** 找岩漿落腳點的範圍(水平)。 */
+	private static final int LAVA_FOOTHOLD_SCAN = 8;
+	/** breath_avoid：正在走去的落腳點(雲變大時重挑)。 */
+	private BlockPos breathTarget;
 	private int lavaIdleTicks;
 	private int lavaStallTicks;
 	private int lavaReplans;
@@ -347,13 +352,15 @@ public final class Reflexes {
 		return mc.level.getEntities(p, p.getBoundingBox().inflate(r), e -> Threats.isThreat(e, p, attacker));
 	}
 
-	private List<BlockPos> lavaNear(Minecraft mc, int r) {
-		List<BlockPos> out = new ArrayList<>();
+	/** 腳那格碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角)。 */
+	private static boolean burnTouches(Minecraft mc) {
+		return HazardScan.burnTouches(mc.level, mc.player.blockPosition());
+	}
+
+	/** 腳那格離岩漿或火夠遠，算離開(3 格內都沒有)。 */
+	private static boolean burnClear(Minecraft mc) {
 		BlockPos f = mc.player.blockPosition();
-		for (BlockPos b : BlockPos.betweenClosed(f.offset(-r, -1, -r), f.offset(r, 1, r))) {
-			if (mc.level.getFluidState(b).is(FluidTags.LAVA)) out.add(b.immutable());
-		}
-		return out;
+		return Hazards.burnClear(HazardScan.burning(mc.level), f.getX(), f.getY(), f.getZ());
 	}
 
 	/** 創造(或旁觀)模式不會受傷也不會餓：只留脫困，其他反射都不觸發(S9.1a)。 */
@@ -382,11 +389,15 @@ public final class Reflexes {
 			case LAVA_AVOID -> {
 				if (p.isInLava()) return "in_lava";
 				if (agent.tick() < lavaQuietUntil) return null;
-				// 任務在跑時由 Baritone 尋路避開岩漿，只有真的掉進去才觸發；沒任務、或任務被反射(例如自衛)暫停時才看相鄰岩漿
-				if (!agent.tasks.hasRunningTask() && !lavaNear(mc, 1).isEmpty()) return "lava_adjacent";
+				// 任務在跑時由 Baritone 尋路避開岩漿和火，只有真的掉進去才觸發；沒任務、或任務被反射(例如自衛)暫停時才看碰不碰到
+				if (!agent.tasks.hasRunningTask() && burnTouches(mc)) return "burn_adjacent";
+			}
+			case BLAST_AVOID -> {
+				double d = nearestLitTnt(mc, null);
+				if (Hazards.explosionTouches(Hazards.TNT_POWER, d)) return "lit_tnt dist=" + Combat.fmt(d);
 			}
 			case BREATH_AVOID -> {
-				if (inBreath(mc, 0)) return "in_dragon_breath";
+				if (breathEdge(mc) < 0) return "in_dragon_breath";
 			}
 			case FALL -> {
 				if (waterWorks(mc) && !p.onGround() && p.fallDistance > 4 && p.getDeltaMovement().y < -0.5 && Inv.count(p, Items.WATER_BUCKET) > 0) {
@@ -395,24 +406,20 @@ public final class Reflexes {
 			}
 			case RETREAT -> {
 				if (active == Kind.RETREAT) return null;
-				boolean early = p.getHealth() > LOW_HEALTH;
-				String earlyWhy = null;
-				if (early) {
-					if (Combat.hardDifficulty(p)) {
-						if (p.getHealth() <= CombatPolicy.HARD_RETREAT_MAX_HP && hardRetreatNeeded(mc)) earlyWhy = "hard_next_hits";
-					} else if (p.getHealth() < CombatPolicy.RECOVERED_HP && normalHeavyRetreatNeeded(mc)) {
-						earlyWhy = "heavy_melee_near";
-					}
-					if (earlyWhy == null) return null;
-				} else if (hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
+				// 停手線(ARCHITECTURE §5.1)：6 + 接下來會挨的幾下，上限 14，不分難度
+				double stop = SurvivalScan.stopHp(mc, agent);
+				if (SurvivalScan.hp(p) > stop) return null;
+				if (hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
 					return null;
 				}
+				// 跑不掉(§5.2：8 格內有跟自己差不多快的近戰怪，或終界使者)：不逃，交給自衛原地打、邊打邊吃(R45)
+				if (SurvivalScan.cannotOutrun(mc, agent)) return null;
 				// 正在吃東西、3 格內又沒有怪：讓這一口吃完(R3：吃西瓜吃到一半被撤退打斷)
 				if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD) && hostiles(mc, 3).isEmpty()) return null;
 				// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
 				long now = agent.tick();
 				if (now < retreatQuietUntil && agent.observation.lastAttackedTick() <= retreatQuietFrom) return null;
-				return "hp=" + Math.round(p.getHealth()) + (early ? " " + earlyWhy : " hostiles_near");
+				return "hp=" + Math.round(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop);
 			}
 			case SELF_DEFENSE -> {
 				Combat.Threat t = nextThreat(mc);
@@ -422,8 +429,15 @@ public final class Reflexes {
 				}
 			}
 			case EAT -> {
+				// 餓了(≤ 14)、血到停手線、或中毒(蜂蜜瓶)時吃；吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
 				int food = p.getFoodData().getFoodLevel();
-				if (food <= 14 && hostiles(mc, 8).isEmpty() && bestFood(p, food) != null && !p.isUsingItem()) return "food=" + food;
+				if (p.isUsingItem() || !hostiles(mc, 8).isEmpty()) return null;
+				double stop = SurvivalScan.stopHp(mc, agent);
+				// hunt(打怪、打龍)自己會停手吃(Combat、DragonFight 用同一條停手線)，血少時不插進來搶著吃
+				boolean low = SurvivalScan.hp(p) <= stop && !(agent.tasks.current() instanceof blockagent.game.tasks.HuntTask
+					|| agent.tasks.current() instanceof blockagent.game.tasks.DragonTask);
+				if (food > 14 && !low && !p.hasEffect(MobEffects.POISON)) return null;
+				if (SurvivalScan.pickFood(p, stop) != null) return (low ? "hp=" + Math.round(SurvivalScan.hp(p)) + " " : "") + "food=" + food;
 			}
 			case UNSTUCK -> {
 				Task t = agent.tasks.current();
@@ -436,22 +450,6 @@ public final class Reflexes {
 			}
 		}
 		return null;
-	}
-
-	private ItemStack bestFood(LocalPlayer p, int food) {
-		ItemStack best = null;
-		int bestN = -1;
-		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			FoodProperties fp = s.get(DataComponents.FOOD);
-			if (fp == null) continue;
-			if (BAD_FOOD.contains(s.getItem()) && food > 6) continue;
-			if (fp.nutrition() > bestN) {
-				bestN = fp.nutrition();
-				best = s;
-			}
-		}
-		return best;
 	}
 
 	/** 剛收手、還在冷卻的怪物；只有在冷卻開始之後又打了自己的才提早解除(H8、P3-M2)。 */
@@ -649,6 +647,7 @@ public final class Reflexes {
 				else path(new GoalRunAway(5, mc.player.blockPosition()));
 			}
 			case LAVA_AVOID -> planLavaAvoid(mc);
+			case BLAST_AVOID -> fleeBlast(mc);
 			case BREATH_AVOID -> leaveBreath(mc);
 			case RETREAT -> {
 				eatingFood = null;
@@ -656,10 +655,9 @@ public final class Reflexes {
 				planRetreat(mc);
 			}
 			case EAT -> {
-				ItemStack food = bestFood(mc.player, mc.player.getFoodData().getFoodLevel());
-				eatingFood = food == null ? null : food.getItem();
-				eatStartCount = food == null ? 0 : Inv.count(mc.player, food.getItem());
-				if (food != null && Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) {
+				eatingFood = SurvivalScan.pickFood(mc, agent);
+				eatStartCount = eatingFood == null ? 0 : Inv.count(mc.player, eatingFood);
+				if (eatingFood != null && Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) {
 					UseKey.startEating(mc);
 				}
 			}
@@ -771,10 +769,11 @@ public final class Reflexes {
 		LocalPlayer p = mc.player;
 		boolean hard = Combat.hardDifficulty(p);
 		if (hard && retreatPhase != RetreatPhase.RECOVER) return null;
-		if (p.getHealth() > CombatPolicy.RECOVERED_HP) return hard && hardRecoveryUnsafe(mc, false) ? null : "recovered";
+		// 回到回來線(停手線 + 6，ARCHITECTURE §5.1)才交回任務
+		if (SurvivalScan.hp(p) >= SurvivalScan.recoverHp(mc, agent)) return hard && hardRecoveryUnsafe(mc, false) ? null : "recovered";
 		// RECOVER 10 秒還回不了血：飢餓度不夠自然回血(< 18)，又沒東西吃
 		if (retreatPhase == RetreatPhase.RECOVER && activeTicks - recoverSince > CANNOT_HEAL_TICKS && !p.isUsingItem()
-			&& p.getFoodData().getFoodLevel() < 18 && bestFood(p, p.getFoodData().getFoodLevel()) == null
+			&& p.getFoodData().getFoodLevel() < 18 && SurvivalScan.pickFood(mc, agent) == null
 			&& (!hard || !hardRecoveryUnsafe(mc, false))) {
 			return "cannot_heal";
 		}
@@ -794,33 +793,73 @@ public final class Reflexes {
 		return null;
 	}
 
-	/** 站在龍息雲裡(S4.2o)：粒子是 DRAGON_BREATH、已生效，水平距離 < 半徑，身體碰到雲的高度。 */
-	private static boolean inBreath(Minecraft mc, double margin) {
-		LocalPlayer p = mc.player;
-		return DragonPolicy.inAnyCloud(p.getX(), p.getY(), p.getZ(), DragonFight.breathClouds(mc.level, p.getBoundingBox().inflate(10)), margin);
+	/** 看龍息雲的範圍：雲最大半徑 7，預測的噴火離龍頭 2.5 格、半徑 5。 */
+	private static final double BREATH_SCAN = 24;
+
+	/** 腳離最近的龍息雲邊多遠(包含預測的噴火；負的是在雲裡)。雲會變大，每次都用當下的半徑。 */
+	/** 跑開的距離：爆炸範圍(威力 × 2，TNT 8 格)外再多 2 格，同躲膨脹的苦力怕(Combat.avoidExplosion)。 */
+	private static double blastFlee() {
+		return Math.ceil(2 * Hazards.TNT_POWER) + 2;
 	}
 
-	/** 往最近的雲外格走(比照著火離開火)：周圍 10 格內站得住、離雲多 0.5 格的格子；找不到就往外跑。 */
+	/**
+	 * 點燃的 TNT(PrimedTnt；威力是伺服器的欄位，客戶端看不到，照原版預設 4)離腳最近多遠，跑開距離內沒有回傳正無限大。
+	 * at 不是 null 時把跑開距離內的 TNT 位置放進去。
+	 */
+	private static double nearestLitTnt(Minecraft mc, List<BlockPos> at) {
+		LocalPlayer p = mc.player;
+		double best = Double.POSITIVE_INFINITY, range = blastFlee();
+		for (PrimedTnt t : mc.level.getEntitiesOfClass(PrimedTnt.class, p.getBoundingBox().inflate(range), Entity::isAlive)) {
+			double d = t.position().distanceTo(p.position());
+			if (d > range) continue;
+			best = Math.min(best, d);
+			if (at != null) at.add(t.blockPosition());
+		}
+		return best;
+	}
+
+	/** 往遠離所有點燃的 TNT 的方向跑到範圍外 2 格。 */
+	private void fleeBlast(Minecraft mc) {
+		List<BlockPos> from = new ArrayList<>();
+		nearestLitTnt(mc, from);
+		if (from.isEmpty()) return;
+		path(new GoalRunAway(blastFlee(), from.toArray(new BlockPos[0])));
+	}
+
+	private static double breathEdge(Minecraft mc) {
+		return HazardScan.breathEdge(HazardScan.standingPos(mc.player), HazardScan.clouds(mc, BREATH_SCAN));
+	}
+
+	/**
+	 * 離開龍息雲(ARCHITECTURE §4.2)：走去周圍 10 格內站得住、離雲邊 ≥ 1.5、不碰到岩漿或火的最近一格；找不到就往遠離雲心的方向跑。
+	 * 龍火球的雲會從半徑 3 變大到 7(每秒 0.133 格)，所以只出雲一步不夠(R44)：離邊 1.5 格約 11 秒後才會被追上。
+	 */
 	private void leaveBreath(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		var clouds = DragonFight.breathClouds(mc.level, p.getBoundingBox().inflate(20));
+		var clouds = HazardScan.clouds(mc, BREATH_SCAN);
 		BlockPos feet = p.blockPosition(), best = null;
 		double bestD = Double.MAX_VALUE;
 		for (BlockPos b : BlockPos.betweenClosed(feet.offset(-10, -2, -10), feet.offset(10, 2, 10))) {
 			double d = b.distSqr(feet);
-			if (d >= bestD || !standable(mc, b)) continue;
-			if (DragonPolicy.inAnyCloud(b.getX() + 0.5, b.getY(), b.getZ() + 0.5, clouds, DragonPolicy.BREATH_MARGIN)) continue;
+			if (d >= bestD || !HazardScan.standable(mc.level, b)) continue;
+			if (HazardScan.breathEdge(b, clouds) < Hazards.BREATH_FOOTHOLD || HazardScan.burnTouches(mc.level, b)) continue;
 			best = b.immutable();
 			bestD = d;
 		}
-		path(best != null ? new GoalBlock(best) : new GoalRunAway(8, feet));
-	}
-
-	private static boolean standable(Minecraft mc, BlockPos b) {
-		var level = mc.level;
-		return level.getBlockState(b).getCollisionShape(level, b).isEmpty() && level.getFluidState(b).isEmpty()
-			&& level.getBlockState(b.above()).getCollisionShape(level, b.above()).isEmpty()
-			&& !level.getBlockState(b.below()).getCollisionShape(level, b.below()).isEmpty();
+		breathTarget = best;
+		if (best != null) {
+			path(new GoalBlock(best));
+			return;
+		}
+		List<BlockPos> from = new ArrayList<>();
+		double far = 8;
+		for (DragonPolicy.Cloud c : clouds) {
+			Vec3 at = HazardScan.standingPos(p);
+			if (Hazards.breathEdge(at.x, at.y, at.z, c) >= Hazards.BREATH_FOOTHOLD) continue;
+			from.add(BlockPos.containing(c.x(), p.getY(), c.z()));
+			far = Math.max(far, c.radius() + Hazards.BREATH_FOOTHOLD);
+		}
+		path(new GoalRunAway(Math.ceil(far), from.isEmpty() ? new BlockPos[]{feet} : from.toArray(new BlockPos[0])));
 	}
 
 	private static boolean isFire(BlockState st) {
@@ -833,8 +872,17 @@ public final class Reflexes {
 			// 頭一露出水面就結束的話，浮浮沉沉會一直重新觸發：等氧氣回滿(M14)
 			case DROWNING -> p.getAirSupply() >= p.getMaxAirSupply();
 			case ON_FIRE -> fireReason(mc) == null;
-			case LAVA_AVOID -> !p.isInLava() && lavaNear(mc, 3).isEmpty();
-			case BREATH_AVOID -> !inBreath(mc, 0);
+			case LAVA_AVOID -> !p.isInLava() && burnClear(mc);
+			// 離雲邊 ≥ 1 才算離開；還在走向落腳點(離邊 1.5)時走到再結束，免得停在雲邊又被變大的雲罩住(R44)
+			// 範圍外才算離開；還在跑時跑到範圍外 2 格(同躲膨脹的苦力怕)再結束
+			case BLAST_AVOID -> {
+				double d = nearestLitTnt(mc, null);
+				yield !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !Bari.busy());
+			}
+			case BREATH_AVOID -> {
+				double edge = breathEdge(mc);
+				yield edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !Bari.busy());
+			}
 			// 放了水就要舀回來(身上本來有幾桶水就回到幾桶)；落地 2 秒還舀不回來就算了(M14)
 			case FALL -> p.onGround() && (!bucketPlaced || Inv.count(p, Items.WATER_BUCKET) >= bucketsBefore
 				|| (landedAt >= 0 && activeTicks - landedAt > 40));
@@ -913,8 +961,13 @@ public final class Reflexes {
 				}
 			}
 			case LAVA_AVOID -> actLavaAvoid(mc);
+			case BLAST_AVOID -> {
+				if (!Bari.busy() && activeTicks % 10 == 0) fleeBlast(mc);
+			}
 			case BREATH_AVOID -> {
-				if (!Bari.busy() && activeTicks % 10 == 0) leaveBreath(mc);
+				// 雲在變大：走向的落腳點離雲邊不到 1.5 了，或沒在走，就用當下的半徑重挑
+				boolean stale = breathTarget != null && HazardScan.breathEdge(breathTarget, HazardScan.clouds(mc, BREATH_SCAN)) < Hazards.BREATH_FOOTHOLD;
+				if ((!Bari.busy() || stale) && activeTicks % 10 == 0) leaveBreath(mc);
 			}
 			case RETREAT -> retreat(mc);
 			case EAT -> UseKey.holdOff(mc);
@@ -1032,8 +1085,22 @@ public final class Reflexes {
 		}
 	}
 
+	/**
+	 * 離開岩漿或火(ARCHITECTURE §4.2 會燒的方塊：碰到 1、算離開 3、挑落腳點 5)：走去周圍 8 格內站得住、5 格外(4 格內都沒有)的最近一格；
+	 * 找不到(例如岩漿海旁)就往遠離周圍岩漿柱的方向跑 5 格。
+	 */
 	private void planLavaAvoid(Minecraft mc) {
-		path(new GoalRunAway(CombatPolicy.LAVA_ESCAPE_DISTANCE, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
+		BlockPos feet = mc.player.blockPosition(), best = null;
+		double bestD = Double.MAX_VALUE;
+		Hazards.Burning burning = HazardScan.burning(mc.level);
+		for (BlockPos b : BlockPos.betweenClosed(feet.offset(-LAVA_FOOTHOLD_SCAN, -2, -LAVA_FOOTHOLD_SCAN), feet.offset(LAVA_FOOTHOLD_SCAN, 2, LAVA_FOOTHOLD_SCAN))) {
+			double d = b.distSqr(feet);
+			if (d >= bestD || !HazardScan.standable(mc.level, b) || !Hazards.burnFoothold(burning, b.getX(), b.getY(), b.getZ())) continue;
+			best = b.immutable();
+			bestD = d;
+		}
+		if (best != null) path(new GoalBlock(best));
+		else path(new GoalRunAway(Hazards.BURN_FOOTHOLD, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
 	}
 
 	/** 收集周圍岩漿的水平座標(依 (x,z) 去重並取最近的 maxColumns 柱)，避免 GoalRunAway 在大岩漿海重複掃描同柱或過多格。 */
@@ -1041,7 +1108,7 @@ public final class Reflexes {
 		BlockPos f = mc.player.blockPosition();
 		Map<Long, BlockPos> byColumn = new HashMap<>();
 		for (BlockPos b : BlockPos.betweenClosed(f.offset(-radius, -1, -radius), f.offset(radius, 1, radius))) {
-			if (!mc.level.getFluidState(b).is(FluidTags.LAVA)) continue;
+			if (!HazardScan.burns(mc.level.getBlockState(b))) continue;
 			long key = (((long) b.getX()) << 32) ^ (b.getZ() & 0xffffffffL);
 			byColumn.putIfAbsent(key, new BlockPos(b.getX(), f.getY(), b.getZ()));
 		}
@@ -1068,7 +1135,7 @@ public final class Reflexes {
 		} else {
 			lavaIdleTicks++;
 		}
-		boolean lavaAdjacent = !lavaNear(mc, 1).isEmpty();
+		boolean lavaAdjacent = burnTouches(mc);
 		switch (CombatPolicy.lavaAvoidAction(inLava, lavaAdjacent, busy, lavaIdleTicks, lavaStallTicks, lavaReplans)) {
 			case WAIT -> {
 			}
@@ -1097,6 +1164,11 @@ public final class Reflexes {
 	 */
 	private void retreat(Minecraft mc) {
 		LocalPlayer p = mc.player;
+		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
+		if (SurvivalScan.cannotOutrun(mc, agent)) {
+			end(mc, "cannot_outrun");
+			return;
+		}
 		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
 		String deflected = blockagent.game.combat.Deflect.tryHit(mc);
 		if (deflected != null) {
@@ -1161,65 +1233,17 @@ public final class Reflexes {
 			}
 			stopEating(mc);
 		}
-		int food = p.getFoodData().getFoodLevel();
-		ItemStack pick = retreatFood(p, food);
-		if (pick == null) return;
-		eatingFood = pick.getItem();
+		eatingFood = SurvivalScan.pickFood(mc, agent);
+		if (eatingFood == null) return;
 		eatStartCount = Inv.count(p, eatingFood);
 		if (Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
 		else eatingFood = null;
-	}
-
-	/**
-	 * 回血時吃什麼：血量 ≤ 6 而且還沒有回復效果時金蘋果優先(金蘋果飽了也能吃；已經在回血就別再浪費一顆)；
-	 * 其他食物要飢餓度 < 20 才吃得下。
-	 */
-	private ItemStack retreatFood(LocalPlayer p, int food) {
-		if (p.getHealth() <= LOW_HEALTH && !p.hasEffect(MobEffects.REGENERATION)) {
-			for (net.minecraft.world.item.Item apple : List.of(Items.ENCHANTED_GOLDEN_APPLE, Items.GOLDEN_APPLE)) {
-				int idx = Inv.find(p, s -> s.is(apple));
-				if (idx >= 0) return p.getInventory().getItem(idx);
-			}
-		}
-		return food < 20 ? bestFood(p, food) : null;
 	}
 
 	private void stopEating(Minecraft mc) {
 		if (eatingFood == null) return;
 		UseKey.release(mc);
 		eatingFood = null;
-	}
-
-	private boolean hardRetreatNeeded(Minecraft mc) {
-		LocalPlayer player = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
-		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
-		int shooters = 0;
-		for (Entity threat : hostiles(mc, Combat.TRIGGER_RANGE)) {
-			double distance = player.distanceTo(threat);
-			if (distance > Combat.TRIGGER_RANGE || !player.hasLineOfSight(threat)) continue;
-			if (Threats.kind(threat, false, player, attacker) == Threats.Kind.RANGED) shooters++;
-			else if (distance <= 5) melee.add(CombatPolicy.meleeThreatOf(blockagent.game.Fmt.entityId(threat)));
-		}
-		if (shooters == 0 && ShieldGuard.incomingProjectile(mc)) shooters = 1;
-		return player.getHealth() <= CombatPolicy.hardRetreatHp(Inv.wornArmor(player),
-			player.getAttributeValue(Attributes.ARMOR_TOUGHNESS), melee, shooters);
-	}
-
-	private boolean normalHeavyRetreatNeeded(Minecraft mc) {
-		LocalPlayer player = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
-		List<CombatPolicy.MeleeThreat> melee = new ArrayList<>();
-		for (Entity threat : hostiles(mc, 6)) {
-			double distance = player.distanceTo(threat);
-			if (distance > 6 || (distance > 4 && !player.hasLineOfSight(threat))) continue;
-			if (Threats.kind(threat, false, player, attacker) != Threats.Kind.RANGED) {
-				melee.add(CombatPolicy.meleeThreatOf(blockagent.game.Fmt.entityId(threat)));
-			}
-		}
-		if (melee.isEmpty()) return false;
-		return player.getHealth() <= CombatPolicy.normalHeavyRetreatHp(Inv.wornArmor(player),
-			player.getAttributeValue(Attributes.ARMOR_TOUGHNESS), melee);
 	}
 
 	private boolean hardRecoveryUnsafe(Minecraft mc, boolean entering) {
@@ -1385,6 +1409,7 @@ public final class Reflexes {
 		return switch (k) {
 			case DROWNING -> "swim_to_air";
 			case ON_FIRE -> "seek_water_or_leave_fire";
+			case BLAST_AVOID -> "run_from_lit_tnt";
 			case BREATH_AVOID -> "leave_dragon_breath";
 			case LAVA_AVOID -> "move_away_from_lava";
 			case FALL -> "water_bucket_landing";

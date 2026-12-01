@@ -3,11 +3,15 @@ package blockagent.game.combat;
 import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.Ballistics;
 import blockagent.core.DragonPolicy;
+import blockagent.core.Hazards;
+import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
+import blockagent.game.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.Projectiles;
 import blockagent.game.RuleGuard;
+import blockagent.game.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.tasks.GotoTask;
 import blockagent.game.tasks.Moves;
@@ -69,10 +73,6 @@ public final class DragonFight {
 	/** 等待區的半徑(噴泉中心水平 8–20 格的中間)。 */
 	private static final double WAIT_RADIUS = 14;
 	private static final double W_HAZARD = 100, W_VOID = 60, W_GOAL = 3, W_LINE = 12;
-	/** 虛空距離場的範圍(玩家周圍)。 */
-	private static final int VOID_GRID = 40;
-	private static final Set<Item> BAD_FOOD = Set.of(Items.ROTTEN_FLESH, Items.SPIDER_EYE, Items.POISONOUS_POTATO, Items.PUFFERFISH,
-		Items.CHORUS_FRUIT, Items.SUSPICIOUS_STEW);
 
 	private final Agent agent;
 	private EnderDragon dragon;
@@ -89,9 +89,10 @@ public final class DragonFight {
 	private boolean stepKeys;
 	/** 這一 tick 有沒有在走(尋路或按方向鍵)；沒在走就是刻意站著等、拉弓或砍。 */
 	private boolean moving;
-	/** 走位時離雲邊留多少：龍停著時跟近戰站位一樣 0.5，其他時候 {@link DragonPolicy#KEEP_OFF}。 */
-	private double keepOff = DragonPolicy.KEEP_OFF;
-	/** 正在離開雲邊：走到多出 0.5 格才停，免得在邊界上每 tick 換來換去。 */
+	/**
+	 * 正在離開雲邊(ARCHITECTURE §4.2)：離雲邊不到 1(算離開)就走開，走到 1.5(挑落腳點)以外才停，
+	 * 中間的差是緩衝，免得在邊界上每 tick 換來換去；龍飛著、停著都一樣(R44)。
+	 */
 	private boolean keepingOff;
 	private BlockPos pathKey;
 	private long lastPathTick;
@@ -99,9 +100,6 @@ public final class DragonFight {
 	/** 噴泉中心(龍上次停下來的地方；還沒看過龍停就用 0,0，centerKnown 是 false)。 */
 	private double centerX, centerZ;
 	private boolean centerKnown;
-	private double[] voidField;
-	private int voidX0, voidZ0;
-	private long voidAt = Long.MIN_VALUE;
 
 	public DragonFight(Agent agent, EnderDragon dragon, Combat.Mover mover) {
 		this.agent = agent;
@@ -138,16 +136,6 @@ public final class DragonFight {
 
 	public static int phase(EnderDragon d) {
 		return d.getPhaseManager().getCurrentPhase().getPhase().getId();
-	}
-
-	/** 龍息雲(粒子是 DRAGON_BREATH、已經生效的)。 */
-	public static List<DragonPolicy.Cloud> breathClouds(Level level, AABB area) {
-		List<DragonPolicy.Cloud> out = new ArrayList<>();
-		for (AreaEffectCloud c : level.getEntitiesOfClass(AreaEffectCloud.class, area,
-			c -> c.isAlive() && !c.isWaiting() && c.getParticle().getType() == ParticleTypes.DRAGON_BREATH)) {
-			out.add(new DragonPolicy.Cloud(c.getX(), c.getY(), c.getZ(), c.getRadius()));
-		}
-		return out;
 	}
 
 	static DragonPolicy.Box box(AABB b) {
@@ -215,7 +203,6 @@ public final class DragonFight {
 		moving = false;
 		int phase = phase(dragon);
 		DragonPolicy.Stance stance = DragonPolicy.stance(phase);
-		keepOff = stance == DragonPolicy.Stance.PERCHED ? DragonPolicy.BREATH_MARGIN : DragonPolicy.KEEP_OFF;
 		if (stance == DragonPolicy.Stance.PERCHED) {
 			centerX = dragon.getX();
 			centerZ = dragon.getZ();
@@ -225,16 +212,13 @@ public final class DragonFight {
 			perchDamage += currentPerchDamage();
 			perchStartHp = -1;
 		}
-		refreshVoid(mc);
 		DragonPolicy.Parts parts = parts(dragon);
-		List<DragonPolicy.Cloud> zones = breathClouds(mc.level, p.getBoundingBox().inflate(CLOUD_RANGE));
-		if (stance == DragonPolicy.Stance.PERCHED && DragonPolicy.flameSoon(phase)) {
-			double[] c = DragonPolicy.flameCenter(dragon.head.getX(), dragon.head.getZ(), dragon.getX(), dragon.getZ());
-			zones.add(new DragonPolicy.Cloud(c[0], Double.NaN, c[1], DragonPolicy.FLAME_RADIUS));
-		}
+		// 龍息雲(半徑用當下的值)加上龍在吼叫或噴火時預測噴出的範圍
+		List<DragonPolicy.Cloud> zones = HazardScan.clouds(mc, CLOUD_RANGE);
 
-		// 站的地方會被龍息、翅膀或龍頭碰到：先走開，別的都等一下
-		if (hazard(p.getX(), p.getY(), p.getZ(), zones, parts)) {
+		// 站的地方會被龍息、翅膀或龍頭碰到：先走開，別的都等一下(龍息用落地的高度看，跳起來不算離開)
+		Vec3 feet = HazardScan.standingPos(p);
+		if (hazard(p.getX(), p.getY(), p.getZ(), zones, parts) || Hazards.breathTouches(feet.x, feet.y, feet.z, zones)) {
 			cancelDraw(mc);
 			stopEating(mc);
 			halt();
@@ -242,10 +226,12 @@ public final class DragonFight {
 			tactic("step_off_dragon_hazard");
 			return Outcome.CONTINUE;
 		}
-		resting = DragonPolicy.resting(resting, p.getHealth());
+		// 停手線(ARCHITECTURE §5.1)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
+		double stop = SurvivalScan.stopHp(mc, agent);
+		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
 		if (resting) {
 			cancelDraw(mc);
-			return rest(mc, zones, parts);
+			return rest(mc, zones, parts, stop);
 		}
 		stopEating(mc);
 		if (stance != DragonPolicy.Stance.PERCHED) {
@@ -279,8 +265,8 @@ public final class DragonFight {
 		// 還不知道噴泉在哪(沒看過龍停下來，也不在主島上)：不走去等待區，原地射
 		double ring = centerKnown(p) ? DragonPolicy.outsideWaitRing(Math.hypot(p.getX() - centerX, p.getZ() - centerZ)) : 0;
 		boolean bow = Bow.bowAndAmmo(p);
-		// 離雲邊不到 1 格就先走開(雲會落在附近、龍火球的雲還會慢慢變大)，免得站著拉弓時被雲蓋到
-		keepingOff = nearCloud(p, zones, keepingOff ? 0.5 : 0);
+		// 離雲邊不到 1 格就先走開(雲會落在附近、龍火球的雲還會慢慢變大)，走到 1.5 格外才停，免得站著拉弓時被雲蓋到
+		keepingOff = keepOffBreath(p, zones);
 		if (keepingOff) {
 			cancelDraw(mc);
 			halt();
@@ -395,11 +381,11 @@ public final class DragonFight {
 			for (int dz = -SPOT_RANGE; dz <= SPOT_RANGE; dz++) {
 				for (int y = y0; y <= y1; y++) {
 					m.set(head.getX() + dx, y, head.getZ() + dz);
-					if (!standable(mc.level, m)) continue;
+					if (!HazardScan.standable(mc.level, m)) continue;
 					double x = m.getX() + 0.5, z = m.getZ() + 0.5;
 					if (!DragonPolicy.meleeSpot(x, y, z, parts, zones)) continue;
 					double cost = Math.hypot(x - p.getX(), z - p.getZ()) + Math.abs(y - p.getY()) * 2
-						+ W_VOID / 2 * DragonPolicy.voidPenalty(voidDistance(x, z));
+						+ W_VOID / 2 * Hazards.voidPenalty(voidDistance(x, z));
 					if (cost < bestCost) {
 						bestCost = cost;
 						best = m.immutable();
@@ -411,10 +397,11 @@ public final class DragonFight {
 	}
 
 	/** 血少：退到等待區遠離龍的那一邊吃東西；沒得吃又不會自然回血時回 NO_FOOD。 */
-	private Outcome rest(Minecraft mc, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
+	private Outcome rest(Minecraft mc, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts, double stop) {
 		LocalPlayer p = mc.player;
 		tactic("rest_and_eat");
-		if (nearCloud(p, zones, 0) && !p.isUsingItem()) {
+		keepingOff = keepOffBreath(p, zones);
+		if (keepingOff && !p.isUsingItem()) {
 			halt();
 			step(mc, null, hazardSource(p, zones), zones, parts, false);
 			return Outcome.CONTINUE;
@@ -435,12 +422,12 @@ public final class DragonFight {
 				return Outcome.CONTINUE;
 			}
 		}
-		ItemStack food = pickFood(p);
-		if (food == null) {
+		// 吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
+		Item item = SurvivalScan.pickFood(p, stop);
+		if (item == null) {
 			// 飽食度高的話會自己回血；不然就打不下去了
 			return p.getFoodData().getFoodLevel() >= 18 ? Outcome.CONTINUE : Outcome.NO_FOOD;
 		}
-		Item item = food.getItem();
 		if (Inv.selectInHand(mc, s -> s.getItem() == item)) {
 			eatingFood = item;
 			eatStartCount = Inv.count(p, item);
@@ -448,29 +435,6 @@ public final class DragonFight {
 			agent.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 		}
 		return Outcome.CONTINUE;
-	}
-
-	/** 金蘋果優先(還沒在回血時；飽了也能吃)，其次一般食物(飢餓度 < 20 才吃得下)；歌萊果會亂傳送，不吃。 */
-	private static ItemStack pickFood(LocalPlayer p) {
-		if (!p.hasEffect(MobEffects.REGENERATION)) {
-			for (Item apple : List.of(Items.ENCHANTED_GOLDEN_APPLE, Items.GOLDEN_APPLE)) {
-				int idx = Inv.find(p, s -> s.is(apple));
-				if (idx >= 0) return p.getInventory().getItem(idx);
-			}
-		}
-		if (p.getFoodData().getFoodLevel() >= 20) return null;
-		ItemStack best = null;
-		int bestN = -1;
-		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			FoodProperties fp = s.get(DataComponents.FOOD);
-			if (fp == null || BAD_FOOD.contains(s.getItem())) continue;
-			if (fp.nutrition() > bestN) {
-				bestN = fp.nutrition();
-				best = s;
-			}
-		}
-		return best;
 	}
 
 	/** 30 tick 內會從身邊 4.5 格內飛過的龍火球。 */
@@ -498,14 +462,14 @@ public final class DragonFight {
 		double far = Math.hypot(goal.x - p.getX(), goal.z - p.getZ());
 		// 直走會穿過龍息時自己一步一步繞(按鍵走位會避開雲)，不交給 Baritone 直直穿過去
 		boolean throughCloud = far <= LOCAL_DETOUR && zones.stream()
-			.anyMatch(c -> DragonPolicy.crossesCloud(p.getX(), p.getZ(), goal.x, goal.z, c, keepOff));
+			.anyMatch(c -> DragonPolicy.crossesCloud(p.getX(), p.getZ(), goal.x, goal.z, c, Hazards.BREATH_FOOTHOLD));
 		if (far > PATH_FAR && !throughCloud) {
 			BlockPos key = BlockPos.containing(goal);
 			long now = agent.tick();
 			if (now - lastPathTick < 5 || key.equals(pathKey) && now - lastPathTick < 20) return;
 			pathKey = key;
 			lastPathTick = now;
-			mover.path(key.getY() > mc.level.getMinY() && standable(mc.level, key) ? new GoalBlock(key)
+			mover.path(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? new GoalBlock(key)
 				: new GotoTask.GoalNearXZ(key.getX(), key.getZ(), 2));
 			return;
 		}
@@ -540,17 +504,19 @@ public final class DragonFight {
 		return away == null ? 0 : W_GOAL * Math.hypot(q.x - away.x, q.z - away.z);
 	}
 
-	/** 自己站在哪個危險範圍裡：龍息雲就離雲的中心遠一點，不然(翅膀、龍頭)離龍的身體遠一點。 */
+	/** 自己站在哪個危險範圍裡：離雲邊不到 1.5 就離那朵雲的中心遠一點，不然(翅膀、龍頭)離龍的身體遠一點。 */
 	private Vec3 hazardSource(LocalPlayer p, List<DragonPolicy.Cloud> zones) {
+		Vec3 feet = HazardScan.standingPos(p);
 		for (DragonPolicy.Cloud c : zones) {
-			if (DragonPolicy.inCloud(p.getX(), p.getY(), p.getZ(), c, keepOff + 0.5)) return new Vec3(c.x(), p.getY(), c.z());
+			if (Hazards.breathEdge(feet.x, feet.y, feet.z, c) < Hazards.BREATH_FOOTHOLD) return new Vec3(c.x(), p.getY(), c.z());
 		}
 		return dragon.position();
 	}
 
+	/** 一步走到 q 的分數：碰到危險、或離雲邊不到 1.5(挑落腳點)扣大分，離虛空越近扣越多，再看離 goal 多遠。 */
 	private double score(Vec3 q, Vec3 goal, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
-		double s = hazard(q.x, q.y, q.z, zones, parts) || DragonPolicy.inAnyCloud(q.x, q.y, q.z, zones, keepOff) ? W_HAZARD : 0;
-		s += W_VOID * DragonPolicy.voidPenalty(voidDistance(q.x, q.z));
+		double s = hazard(q.x, q.y, q.z, zones, parts) || !Hazards.breathFoothold(q.x, q.y, q.z, zones) ? W_HAZARD : 0;
+		s += W_VOID * Hazards.voidPenalty(voidDistance(q.x, q.z));
 		if (goal != null) s += W_GOAL * Math.hypot(goal.x - q.x, goal.z - q.z);
 		return s;
 	}
@@ -584,13 +550,17 @@ public final class DragonFight {
 		}
 	}
 
+	/** 碰到(ARCHITECTURE §4.2)：在龍息雲或預測的噴火裡，或會被龍頭咬到、被翅膀甩飛。 */
 	private boolean hazard(double x, double y, double z, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
-		return DragonPolicy.inAnyCloud(x, y, z, zones, 0)
-			|| DragonPolicy.touches(x, y, z, parts, !dragon.getPhaseManager().getCurrentPhase().isSitting());
+		return Hazards.breathTouches(x, y, z, zones)
+			|| Hazards.dragonTouches(x, y, z, parts, !dragon.getPhaseManager().getCurrentPhase().isSitting());
 	}
 
-	private boolean nearCloud(LocalPlayer p, List<DragonPolicy.Cloud> zones, double extra) {
-		return DragonPolicy.inAnyCloud(p.getX(), p.getY(), p.getZ(), zones, keepOff + extra);
+	/** 要不要走開：沒在走開時離雲邊 &lt; 1(算離開)就走開；走開中要到 ≥ 1.5(挑落腳點)才停。 */
+	private boolean keepOffBreath(LocalPlayer p, List<DragonPolicy.Cloud> zones) {
+		Vec3 feet = HazardScan.standingPos(p);
+		double edge = Hazards.breathEdge(feet.x, feet.y, feet.z, zones);
+		return keepingOff ? edge < Hazards.BREATH_FOOTHOLD : edge < Hazards.BREATH_CLEAR;
 	}
 
 	/** 知道噴泉在哪：看過龍停下來，或自己就在主島上(用 0,0)。 */
@@ -600,7 +570,7 @@ public final class DragonFight {
 
 	/**
 	 * 等待區上的一點：從噴泉中心往 from 的方向(away 不是 null 時改成背對 away)走 14 格。那裡有龍息或下面是虛空時，
-	 * 沿著圈往兩邊找(每次轉 20 度，也試半徑 11、17)，挑第一個離雲邊 2 格以上、有地面的點。
+	 * 沿著圈往兩邊找(每次轉 20 度，也試半徑 11、17)，挑第一個離雲邊 1.5 格以上(挑落腳點)、有地面的點。
 	 */
 	private Vec3 ringPoint(Minecraft mc, Vec3 from, Vec3 away, List<DragonPolicy.Cloud> zones) {
 		double dx = (away == null ? from.x : 2 * centerX - away.x) - centerX, dz = (away == null ? from.z : 2 * centerZ - away.z) - centerZ;
@@ -611,47 +581,15 @@ public final class DragonFight {
 				double x = centerX + Math.cos(angle) * r, z = centerZ + Math.sin(angle) * r;
 				int top = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(x), (int) Math.floor(z));
 				if (top <= mc.level.getMinY()) continue;
-				if (DragonPolicy.inAnyCloud(x, top, z, zones, 2)) continue;
+				if (!Hazards.breathFoothold(x, top, z, zones)) continue;
 				return new Vec3(x, top, z);
 			}
 		}
 		return new Vec3(centerX + Math.cos(base) * WAIT_RADIUS, from.y, centerZ + Math.sin(base) * WAIT_RADIUS);
 	}
 
-	private static boolean standable(Level level, BlockPos feet) {
-		if (!level.isLoaded(feet)) return false;
-		var at = level.getBlockState(feet);
-		var above = level.getBlockState(feet.above());
-		var below = level.getBlockState(feet.below());
-		return at.getCollisionShape(level, feet).isEmpty() && at.getFluidState().isEmpty()
-			&& above.getCollisionShape(level, feet.above()).isEmpty() && above.getFluidState().isEmpty()
-			&& !below.getCollisionShape(level, feet.below()).isEmpty();
-	}
-
-	/** 每 20 tick 用高度圖找出玩家周圍往下沒有方塊的欄(虛空)，算出每一欄離虛空多遠。 */
-	private void refreshVoid(Minecraft mc) {
-		if (agent.tick() - voidAt < 20) return;
-		voidAt = agent.tick();
-		LocalPlayer p = mc.player;
-		int w = 2 * VOID_GRID + 1;
-		voidX0 = p.getBlockX() - VOID_GRID;
-		voidZ0 = p.getBlockZ() - VOID_GRID;
-		boolean[] voids = new boolean[w * w];
-		int floor = mc.level.getMinY();
-		for (int x = 0; x < w; x++) {
-			for (int z = 0; z < w; z++) {
-				voids[x * w + z] = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, voidX0 + x, voidZ0 + z) <= floor;
-			}
-		}
-		voidField = DragonPolicy.voidDistances(voids, w, w);
-	}
-
-	private double voidDistance(double x, double z) {
-		if (voidField == null) return DragonPolicy.VOID_MARGIN;
-		int w = 2 * VOID_GRID + 1;
-		int ix = (int) Math.floor(x) - voidX0, iz = (int) Math.floor(z) - voidZ0;
-		if (ix < 0 || iz < 0 || ix >= w || iz >= w) return DragonPolicy.VOID_MARGIN;
-		return voidField[ix * w + iz];
+	private static double voidDistance(double x, double z) {
+		return HazardScan.voidDistance(Minecraft.getInstance().player, x, z);
 	}
 
 	/** 按方向鍵往 dir(水平)走：依目前的視角拆成前後、左右。下一 tick 開頭放開。 */

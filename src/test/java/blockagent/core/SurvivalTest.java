@@ -165,6 +165,29 @@ class SurvivalTest {
 	}
 
 	@Test
+	void actualWeaponAndCubeSize() {
+		// 殭屍拿鐵劍(+5)：3 + 5 = 8；全鐵普通 6 + 8 × (1 − 11/25) = 10.48
+		Foe swordZombie = new Foe("zombie", 2, false, true, Survival.armedBase("zombie") + 5);
+		assertEquals(10.48, stop(NORMAL, IRON, IRON_T, List.of(swordZombie)), 0.01);
+		// 衛道士沒拿斧頭：5；豬布林拿弩近身時沒有劍：5
+		assertEquals(5, Survival.armedBase("vindicator"), 1e-9);
+		assertEquals(5, Survival.armedBase("piglin"), 1e-9);
+		assertEquals(4, Survival.armedBase("wither_skeleton"), 1e-9);
+		assertEquals(2, Survival.armedBase("skeleton"), 1e-9);
+		assertTrue(Double.isNaN(Survival.armedBase("enderman")));
+		// 史萊姆大小 4 / 2 / 1：4、2、0；岩漿怪 6、4、3
+		assertEquals(4, Survival.cubeHit("slime", 4), 1e-9);
+		assertEquals(2, Survival.cubeHit("slime", 2), 1e-9);
+		assertEquals(0, Survival.cubeHit("slime", 1), 1e-9);
+		assertEquals(6, Survival.cubeHit("magma_cube", 4), 1e-9);
+		assertEquals(3, Survival.cubeHit("magma_cube", 1), 1e-9);
+		// 小史萊姆不傷人：停手線維持 6
+		assertEquals(6, stop(NORMAL, IRON, IRON_T, List.of(new Foe("slime", 1, false, true, 0))), 1e-9);
+		// 沒讀到實際值(NaN)照表
+		assertEquals(Survival.melee("zombie"), Foe.melee("zombie", 2).hit());
+	}
+
+	@Test
 	void meleeCountsWithinSixBlocks() {
 		assertEquals(6.69, stop(NORMAL, DIAMOND, DIAMOND_T, List.of(Foe.melee("zombie", 6.0))), 0.01);
 		assertEquals(6, stop(NORMAL, DIAMOND, DIAMOND_T, List.of(Foe.melee("zombie", 6.1))), 1e-9);

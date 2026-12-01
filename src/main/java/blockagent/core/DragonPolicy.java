@@ -23,22 +23,10 @@ public final class DragonPolicy {
 	public static final double WING_H = 4, WING_V = 2, WING_DOWN = 2;
 	/** 停著噴的龍息：頭往外 2.5 格、半徑 5(DragonSittingFlamingPhase)。 */
 	public static final double FLAME_AHEAD = 2.5, FLAME_RADIUS = 5;
-	/** 龍息範圍多算的距離(站位估計誤差)。待移到 {@link Hazards}(ARCHITECTURE §4.2 的龍息距離)。 */
-	public static final double BREATH_MARGIN = 0.5;
-	/**
-	 * 走位時離龍息雲邊多留的距離：只留剛好出雲的一步，回頭走向目的地又會踩回去
-	 * (實測：閃完火球走回等待區，一分鐘內踩進同一朵雲 15 次)。
-	 * 待移到 {@link Hazards#BREATH_CLEAR}、{@link Hazards#BREATH_FOOTHOLD}。
-	 */
-	public static final double KEEP_OFF = 1.0;
 	/** 龍息雲的高度(AreaEffectCloud 碰撞箱 0.5 格)。 */
 	public static final double CLOUD_HEIGHT = 0.5;
-	/** 離虛空邊緣這麼近就開始扣分。 */
-	public static final double VOID_MARGIN = 24;
 	/** 等待區：噴泉中心水平 8–20 格。 */
 	public static final double WAIT_MIN = 8, WAIT_MAX = 20;
-	/** 血量 ≤ 10 停手回血，回到 ≥ 16 再打。待移到 {@link Survival#stopHp}、{@link Survival#recoverHp}。 */
-	public static final float PAUSE_HP = 10, RESUME_HP = 16;
 	/** 飛行中正朝自己飛來、頭在這麼近就當成衝過來。 */
 	public static final double STRAFE_DODGE_RANGE = 24;
 
@@ -131,18 +119,6 @@ public final class DragonPolicy {
 	public record Cloud(double x, double y, double z, double radius) {
 	}
 
-	/** 站在 (x,y,z)(腳)會不會碰到這朵雲：水平距離 < 半徑，身體碰到雲的高度；各多算 margin。待移到 {@link Hazards#breathEdge}。 */
-	public static boolean inCloud(double x, double y, double z, Cloud c, double margin) {
-		double dx = x - c.x(), dz = z - c.z(), r = c.radius() + margin;
-		if (dx * dx + dz * dz >= r * r) return false;
-		return Double.isNaN(c.y()) || y < c.y() + CLOUD_HEIGHT + margin && y + 1.8 > c.y() - margin;
-	}
-
-	public static boolean inAnyCloud(double x, double y, double z, Iterable<Cloud> clouds, double margin) {
-		for (Cloud c : clouds) if (inCloud(x, y, z, c, margin)) return true;
-		return false;
-	}
-
 	/** 從 (ax,az) 直走到 (bx,bz) 會不會穿過這朵雲(只看水平；多算 margin)。 */
 	public static boolean crossesCloud(double ax, double az, double bx, double bz, Cloud c, double margin) {
 		double dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
@@ -151,9 +127,12 @@ public final class DragonPolicy {
 		return px * px + pz * pz < r * r;
 	}
 
-	/** 近戰站的格子(龍停著時)：打得到、咬不到、不在龍息裡(多算 0.5 格)。龍停著時翅膀推不動玩家，不必避開。 */
+	/**
+	 * 近戰站的格子(龍停著時)：打得到、咬不到、離龍息雲(含預測的噴火)邊 ≥ 1.5({@link Hazards#breathFoothold}，挑落腳點)。
+	 * 龍停著時翅膀推不動玩家，不必避開。
+	 */
 	public static boolean meleeSpot(double x, double y, double z, Parts d, Iterable<Cloud> clouds) {
-		return canHit(x, y, z, d) && !touches(x, y, z, d, false) && !inAnyCloud(x, y, z, clouds, BREATH_MARGIN);
+		return canHit(x, y, z, d) && !touches(x, y, z, d, false) && Hazards.breathFoothold(x, y, z, clouds);
 	}
 
 	/** 查方塊：這一格是不是鐵柵欄。 */
@@ -177,52 +156,10 @@ public final class DragonPolicy {
 		return false;
 	}
 
-	/** 離虛空邊緣(往下沒有方塊的那一欄)的扣分 0–1：24 格外 0，越近越多(平方)。 */
-	public static double voidPenalty(double distanceToVoid) {
-		if (distanceToVoid >= VOID_MARGIN) return 0;
-		double t = (VOID_MARGIN - Math.max(0, distanceToVoid)) / VOID_MARGIN;
-		return t * t;
-	}
-
-	/**
-	 * 每一欄離最近的虛空欄多遠(水平，兩趟掃描的倒角距離：直走 1、斜走 √2，誤差幾個百分比)。
-	 * voids 是 w × h 的格子(索引 x * h + z)；格子裡都沒有虛空時全是 {@link #VOID_MARGIN}。
-	 */
-	public static double[] voidDistances(boolean[] voids, int w, int h) {
-		double[] d = new double[w * h];
-		double far = VOID_MARGIN;
-		for (int i = 0; i < d.length; i++) d[i] = voids[i] ? 0 : far;
-		double diag = Math.sqrt(2);
-		for (int x = 0; x < w; x++) {
-			for (int z = 0; z < h; z++) {
-				int i = x * h + z;
-				if (x > 0) d[i] = Math.min(d[i], d[i - h] + 1);
-				if (z > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
-				if (x > 0 && z > 0) d[i] = Math.min(d[i], d[i - h - 1] + diag);
-				if (x > 0 && z < h - 1) d[i] = Math.min(d[i], d[i - h + 1] + diag);
-			}
-		}
-		for (int x = w - 1; x >= 0; x--) {
-			for (int z = h - 1; z >= 0; z--) {
-				int i = x * h + z;
-				if (x < w - 1) d[i] = Math.min(d[i], d[i + h] + 1);
-				if (z < h - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
-				if (x < w - 1 && z < h - 1) d[i] = Math.min(d[i], d[i + h + 1] + diag);
-				if (x < w - 1 && z > 0) d[i] = Math.min(d[i], d[i + h - 1] + diag);
-			}
-		}
-		return d;
-	}
-
 	/** 離等待區(噴泉中心水平 8–20 格)多遠；在裡面是 0。 */
 	public static double outsideWaitRing(double horizontalDistanceFromCenter) {
 		if (horizontalDistanceFromCenter < WAIT_MIN) return WAIT_MIN - horizontalDistanceFromCenter;
 		return Math.max(0, horizontalDistanceFromCenter - WAIT_MAX);
-	}
-
-	/** 血量門檻：沒在休息時 ≤ 10 開始休息；休息中回到 ≥ 16 才再打。待移到 {@link Survival#resting}。 */
-	public static boolean resting(boolean wasResting, float hp) {
-		return wasResting ? hp < RESUME_HP : hp <= PAUSE_HP;
 	}
 
 	/** 點離水平線(過 (fx,fz)、方向 (lx,lz) 單位向量)的距離。 */

@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.HazardScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -125,26 +126,27 @@ public final class CoverRoute {
 		return null;
 	}
 
+	/**
+	 * 站得住(ARCHITECTURE §4.1，{@link HazardScan#standable})、腳和頭那格走得過去、地板是完整的面而且不是液體，
+	 * 也不碰到碰到才傷人的方塊(§4.2：甜莓叢、細雪、岩漿塊、仙人掌旁…)。
+	 */
 	private static boolean canStand(Level level, BlockPos pos) {
-		if (!level.isLoaded(pos) || !passable(level, pos) || !passable(level, pos.above())) return false;
+		if (!HazardScan.standable(level, pos) || !passable(level, pos) || !passable(level, pos.above())) return false;
 		BlockPos below = pos.below();
 		var floor = level.getBlockState(below);
-		return floor.getFluidState().isEmpty() && !floor.is(Blocks.MAGMA_BLOCK)
-			&& floor.isFaceSturdy(level, below, Direction.UP);
+		return floor.getFluidState().isEmpty() && floor.isFaceSturdy(level, below, Direction.UP) && !HazardScan.contactTouches(level, pos);
 	}
 
+	/** 走得過去：沒有液體、沒有碰撞、不是蜘蛛網(會卡住)、不是火。 */
 	private static boolean passable(Level level, BlockPos pos) {
 		var state = level.getBlockState(pos);
 		return state.getFluidState().isEmpty() && state.getCollisionShape(level, pos).isEmpty()
-			&& !state.is(Blocks.POWDER_SNOW) && !state.is(Blocks.SWEET_BERRY_BUSH) && !state.is(Blocks.COBWEB)
-			&& !state.is(Blocks.FIRE) && !state.is(Blocks.SOUL_FIRE);
+			&& !state.is(Blocks.COBWEB) && !HazardScan.burns(state);
 	}
 
+	/** 掩體不選碰到岩漿或火的格子(§4.2：在裡面或相鄰 1 格)。 */
 	private static boolean lavaNearby(Level level, BlockPos pos) {
-		for (BlockPos near : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 0, 1))) {
-			if (level.getFluidState(near).is(FluidTags.LAVA)) return true;
-		}
-		return false;
+		return HazardScan.burnTouches(level, pos);
 	}
 
 	private static double nearestShooter(BlockPos pos, List<? extends Entity> shooters) {

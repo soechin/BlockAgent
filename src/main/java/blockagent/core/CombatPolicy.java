@@ -14,8 +14,6 @@ public final class CombatPolicy {
 
 	// ---- 可調常數(docs/SPEC.md S9.1b；試玩的 fight_summary 指出問題時只改這裡) ----
 
-	/** 撤退線：血量到這裡就撤退；勝算也以「打完還在這條線以上」為準。待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1)。 */
-	public static final float RETREAT_HP = 6f;
 	private static final int PURSUER_PRESSURE_TICKS = 14;
 
 	/** 半秒左右的安全空檔足以出手或推進一段路；過遠的目標按路段重新評估。 */
@@ -29,12 +27,9 @@ public final class CombatPolicy {
 		return reachIn < attackWindow && safeStepIn < attackWindow
 			&& ((sustainedSpeed && reachIn <= margin && pursuerSpeed >= travelSpeed * 0.9) || pressureTicks >= PURSUER_PRESSURE_TICKS);
 	}
-	/** 撤退回血到這裡才算回來了。待移到 {@link Survival#recoverHp}(ARCHITECTURE §5.1)。 */
-	public static final float RECOVERED_HP = 10f;
 	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
-	private static final double BASE_RANGED_HIT = 4;
-	public static final float HARD_RETREAT_MAX_HP = 14f;
+	private static final double BASE_RANGED_HIT = Survival.ARROW_HIT;
 	private static final int HARD_RECOVERY_CLEAR_TICKS = 40;
 	/** 跳劈暴擊的傷害倍數。 */
 	public static final double CRIT_MULTIPLIER = 1.5;
@@ -84,12 +79,23 @@ public final class CombatPolicy {
 	/**
 	 * 自己的戰力：血量、最佳近戰武器的傷害和攻擊間隔(秒)、護甲值、有沒有盾牌、弓箭、可吃的食物，
 	 * 以及這一場能不能跳劈(不在水裡、不在梯子上)。
+	 * stopHp 是現在的停手線({@link Survival#stopHp}，呼叫端照周圍的怪算好)：勝算以「打完還在這條線以上」為準。
 	 */
 	public record Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
-		boolean food, boolean canCrit, Difficulty difficulty, double armorToughness) {
+		boolean food, boolean canCrit, Difficulty difficulty, double armorToughness, double stopHp) {
 		public Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
 			boolean food, boolean canCrit) {
 			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, Difficulty.NORMAL, 0);
+		}
+
+		/** 停手線用沒有怪時的底線 6。 */
+		public Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
+			boolean food, boolean canCrit, Difficulty difficulty, double armorToughness) {
+			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, Survival.BASE_STOP_HP);
+		}
+
+		public Fighter withBow(boolean bow) {
+			return new Fighter(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, stopHp);
 		}
 
 		public boolean hard() {
@@ -110,11 +116,16 @@ public final class CombatPolicy {
 
 	/**
 	 * 依生物短 ID 估算普通難度的近戰威脅。單擊傷害只寫在 {@link Survival#melee}(推導在那裡)，這裡不另抄一份；
-	 * 凋零骷髏另加凋零 {@link Survival#WITHER_SKELETON_WITHER}。待移到 {@link Survival}。
+	 * 凋零骷髏另加凋零 {@link Survival#WITHER_SKELETON_WITHER}。
 	 */
 	public static MeleeThreat meleeThreatOf(String entityId) {
+		return meleeThreatOf(entityId, Double.NaN);
+	}
+
+	/** 同上，但用讀到的實際一下({@link Survival.Foe#meleeHit}：手上的武器、史萊姆大小)；NaN 照表。 */
+	public static MeleeThreat meleeThreatOf(String entityId, double meleeHit) {
 		double piercing = "wither_skeleton".equals(entityId) ? Survival.WITHER_SKELETON_WITHER : 0;
-		return new MeleeThreat(Survival.melee(entityId).armored(), piercing);
+		return new MeleeThreat(new Survival.Foe(entityId, 0, false, true, meleeHit).hit().armored(), piercing);
 	}
 
 	private static List<MeleeThreat> meleeList(int count) {
@@ -180,55 +191,9 @@ public final class CombatPolicy {
 		return damage * (1 - effectiveArmor / 25);
 	}
 
-	/** 困難難度的撤退線。待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1，不分難度)。 */
-	public static double hardRetreatHp(int armor, double toughness, int meleeNear, int shooters) {
-		return hardRetreatHp(armor, toughness, meleeList(meleeNear), shooters);
-	}
-
-	public static double hardRetreatHp(int armor, double toughness, List<MeleeThreat> meleeThreats, int shooters) {
-		double meleeHits = 0;
-		if (!meleeThreats.isEmpty()) {
-			List<MeleeThreat> sorted = new ArrayList<>(meleeThreats);
-			sorted.sort((a, b) -> Double.compare(b.baseHit() + b.armorPiercing(), a.baseHit() + a.armorPiercing()));
-			int limit = Math.min(2, sorted.size());
-			for (int i = 0; i < limit; i++) {
-				MeleeThreat m = sorted.get(i);
-				meleeHits += damageAfterArmor(Difficulty.HARD.scaledHit(m.baseHit()), armor, toughness) + m.armorPiercing() * 0.5;
-			}
-		}
-		double nextHits = meleeHits + Math.min(2, shooters) * damageAfterArmor(Difficulty.HARD.scaledHit(BASE_RANGED_HIT), armor, toughness);
-		return Math.min(HARD_RETREAT_MAX_HP, RETREAT_HP + nextHits);
-	}
-
-	/**
-	 * 普通難度遇到高傷近戰怪(凋零骷髏、終界使者、豬布林、豬布林獸、蠻兵等，基礎傷害 > 3)逼近時的提早撤退血線：
-	 * 保留承受一擊與部分穿甲傷害的餘裕，並嚴格低於 {@link #RECOVERED_HP}(上限 9.5)，避免觸發後下一 tick 立刻判定已回血。
-	 * 周圍只有一般主世界怪(傷害 ≤ 3)時維持預設 {@link #RETREAT_HP}(6)。
-	 * 待移到 {@link Survival#stopHp}(ARCHITECTURE §5.1：上限改 14，不分難度)。
-	 */
-	public static double normalHeavyRetreatHp(int armor, double toughness, List<MeleeThreat> meleeThreats) {
-		double maxHit = 0;
-		for (MeleeThreat m : meleeThreats) {
-			if (m.baseHit() <= BASE_MELEE_HIT && m.armorPiercing() <= 0) continue;
-			double hit = damageAfterArmor(m.baseHit(), armor, toughness) + m.armorPiercing() * 0.5;
-			if (hit > maxHit) maxHit = hit;
-		}
-		if (maxHit <= 0) return RETREAT_HP;
-		return Math.min(RECOVERED_HP - 0.5, RETREAT_HP + maxHit);
-	}
-
-	private static double fightReserve(Fighter me, List<MeleeThreat> meleeThreats, double rangedExposed) {
-		if (!me.hard()) return RETREAT_HP;
-		// 撤離保留至少一擊的餘裕。高射速影響持續掉血，單擊餘裕依攻擊類型計算。
-		List<MeleeThreat> topMelee = List.of();
-		if (!meleeThreats.isEmpty() && rangedExposed == 0) {
-			MeleeThreat worst = meleeThreats.getFirst();
-			for (MeleeThreat m : meleeThreats) {
-				if (m.baseHit() + m.armorPiercing() > worst.baseHit() + worst.armorPiercing()) worst = m;
-			}
-			topMelee = List.of(worst);
-		}
-		return hardRetreatHp(me.armor(), me.armorToughness(), topMelee, rangedExposed > 0 ? 1 : 0);
+	/** 打完要留的血：停手線(ARCHITECTURE §5.1，不分難度；難度只改每一下的傷害)。 */
+	private static double fightReserve(Fighter me) {
+		return me.stopHp();
 	}
 
 	public static boolean worthShooting(Fighter me, double targetHp, int meleeNear, double rangedShooters) {
@@ -237,7 +202,7 @@ public final class CombatPolicy {
 
 	public static boolean worthShooting(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters) {
 		return me.bow() && meleeThreats.isEmpty()
-			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters) > fightReserve(me, meleeThreats, rangedShooters);
+			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters) > fightReserve(me);
 	}
 
 	/** 跨過開始拉弓的門檻後，保留一段緩衝距離，或在安全時放出已經拉了一段的箭。 */
@@ -245,7 +210,7 @@ public final class CombatPolicy {
 		return distance > preferredMinimum || (distance > MELEE_REACH + 0.5 && drawTicks >= 14);
 	}
 
-	/** 勝算：打完血量還在撤退線以上才打。 */
+	/** 勝算：打完血量還在停手線以上才打。 */
 	public static boolean worthFighting(Fighter me, double targetHp, double distance, int meleeNear, double rangedExposed, boolean rangedTarget) {
 		return worthFighting(me, targetHp, distance, meleeList(meleeNear), rangedExposed, rangedTarget);
 	}
@@ -253,7 +218,7 @@ public final class CombatPolicy {
 	public static boolean worthFighting(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
 		double rangedExposed, boolean rangedTarget) {
 		return me.hp() - expectedLoss(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget)
-			> fightReserve(me, meleeThreats, rangedExposed);
+			> fightReserve(me);
 	}
 
 	public enum RangedStance {
@@ -398,16 +363,17 @@ public final class CombatPolicy {
 	 * @param dark     目前位置缺少照明
 	 * @param outdoors 頭上看得到天空
 	 * @param hostiles 24 格內的威脅數量
+	 * @param hpLow    血還沒回到回來線({@link Survival#recoverHp})
 	 */
-	public static Danger danger(boolean dark, boolean outdoors, int hostiles, float hp, Gear gear) {
+	public static Danger danger(boolean dark, boolean outdoors, int hostiles, boolean hpLow, Gear gear) {
 		List<String> reasons = new ArrayList<>();
 		if (dark) reasons.add("dark");
 		if (outdoors) reasons.add("outdoors");
 		if (hostiles > 0) reasons.add("hostiles:" + hostiles);
 		if (gear == Gear.WEAK) reasons.add("gear_weak");
-		if (hp <= RECOVERED_HP) reasons.add("hp_low");
+		if (hpLow) reasons.add("hp_low");
 		DangerLevel level;
-		if (hostiles >= 3 || (hp <= RECOVERED_HP && hostiles >= 1)) level = DangerLevel.HIGH;
+		if (hostiles >= 3 || (hpLow && hostiles >= 1)) level = DangerLevel.HIGH;
 		else if (dark || hostiles >= 1) level = DangerLevel.MEDIUM;
 		else level = DangerLevel.LOW;
 		return new Danger(level, List.copyOf(reasons));
@@ -507,8 +473,6 @@ public final class CombatPolicy {
 
 	// ---- 避岩漿(S9.1 lava_avoid) ----
 
-	/** 避岩漿目標逃離半徑：歐氏距離 5²=25 > 3²+3²=18，保證滿足 GoalRunAway 時切比雪夫距離 > 3，不會停在 3 格內發呆。待移到 {@link Hazards#BURN_FOOTHOLD}。 */
-	public static final int LAVA_ESCAPE_DISTANCE = 5;
 	/** 沒掉進岩漿時，Baritone 閒置這麼多 tick 視為已停止(抵達或無路，6 tick = 0.3 秒)。 */
 	public static final int LAVA_IDLE_TICKS = 6;
 	/** 真的掉進岩漿裡時，Baritone 閒置重算間隔(20 tick = 1 秒)。 */

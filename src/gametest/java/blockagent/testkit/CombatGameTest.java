@@ -127,6 +127,8 @@ public class CombatGameTest implements FabricClientGameTest {
 			if (TestKit.runCase("mixed_nether")) mixedNetherGroup(k, c);
 			if (TestKit.runCase("ground_fire")) fightAcrossGroundFire(k, c);
 			if (TestKit.runCase("flank_melee")) burningZombieFromBehind(k, c);
+			if (TestKit.runCase("lit_tnt")) runFromLitTnt(k, c);
+			if (TestKit.runCase("contact_path")) pathAroundContactBlocks(k, c);
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		}
@@ -211,13 +213,19 @@ public class CombatGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(24);
 		String started = since(k, mark);
-		check(started.contains("retreat_start") == hard, "10 HP 遇到射手時只有困難會提早撤退：" + started);
+		// 停手線不分難度(ARCHITECTURE §5.1)：沒穿甲、看得到自己的骷髏一箭 → 簡單 6 + 3 = 9、普通 6 + 4 = 10、困難 6 + 6 = 12
+		double stop = blockagent.core.Survival.stopHp(k.ctx.computeOnClient(mc -> blockagent.game.SurvivalScan.difficulty(mc.player)), 0, 0,
+			java.util.List.of(blockagent.core.Survival.Foe.shooter("skeleton", 10)), false, java.util.List.of());
+		boolean expectRetreat = 10 <= stop;
+		check(started.contains("retreat_start") == expectRetreat, "10 HP 遇到射手：停手線 " + stop + "，" + (expectRetreat ? "應" : "不應") + "撤退：" + started);
 		k.cmd("kill @e[type=minecraft:skeleton]");
-		if (hard) {
-			k.ctx.waitTicks(20);
-			check(!since(k, mark).contains("\"action\":\"retreat_recover\""), "射手消失後仍應留出兩秒安全時間：" + since(k, mark));
+		if (expectRetreat) {
+			if (hard) {
+				k.ctx.waitTicks(20);
+				check(!since(k, mark).contains("\"action\":\"retreat_recover\""), "射手消失後仍應留出兩秒安全時間：" + since(k, mark));
+			}
 			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", 50), "安全後應進入回血：" + since(k, mark));
-			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回血後應結束撤退：" + since(k, mark));
+			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回到回來線後應結束撤退：" + since(k, mark));
 		}
 		k.difficulty("easy");
 		System.out.println("[ok] 難度 " + difficulty.getSerializedName() + " 的撤退門檻與回血");
@@ -1102,7 +1110,11 @@ public class CombatGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop", args());
 		k.cmd("kill @e[type=minecraft:iron_golem]");
 		check(ended && alive(k), "hunt 鐵傀儡 60 秒內應打死或在打不贏時脫身：" + summaries(log));
-		check(killed || low[0] <= CombatPolicy.RECOVERED_HP + 0.5, "滿血 hunt 不應該一開始就脫身(最低血量 " + low[0] + ")：" + summaries(log));
+		// hunt 只在血沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)時才會因為打不贏脫身；全鑽、鐵傀儡貼身時的回來線
+		double recover = k.ctx.computeOnClient(mc -> blockagent.core.Survival.recoverHp(blockagent.core.Survival.stopHp(
+			blockagent.game.SurvivalScan.difficulty(mc.player), 20, 8, java.util.List.of(blockagent.core.Survival.Foe.melee("iron_golem", 2)),
+			false, java.util.List.of())));
+		check(killed || low[0] < recover + 0.5, "滿血 hunt 不應該一開始就脫身(最低血量 " + low[0] + "，回來線 " + recover + ")：" + summaries(log));
 		System.out.println("[ok] 鐵傀儡 hunt：" + (killed ? "打死" : "打不贏脫身") + "，最低血量 " + low[0] + " | " + summaries(log));
 	}
 
@@ -1285,7 +1297,8 @@ public class CombatGameTest implements FabricClientGameTest {
 		BlockPos wall = c.west(2);
 		k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:stone");
 		try {
-			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {IsBaby:1b,NoAI:1b,PersistenceRequired:1b}");
+			// 大殭屍(地面 0.117 格/tick)跑得掉才會撤退；小殭屍 0.262 ≥ 0.2525 算跑不掉(ARCHITECTURE §5.2)，改由自衛原地打
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
 			k.ctx.waitTicks(5);
 			lowHealth(k);
 			boolean coverGoal = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT
@@ -2041,6 +2054,97 @@ public class CombatGameTest implements FabricClientGameTest {
 	private static int resetMark;
 
 	/** 清掉怪物、等反射結束、補滿血和飢餓、清空背包、回到場地中央。 */
+	/**
+	 * 點燃的 TNT(ARCHITECTURE §4.2：爆炸範圍 = 威力 4 × 2 = 8 格)：goto 走到一半，旁邊 2 格用紅石方塊點燃 TNT(原版 TntBlock.onPlace，引信 80 tick)。
+	 * blast_avoid 反射跑到範圍外，爆炸時離 TNT 超過 8 格、完全沒受傷，之後接著做 goto 走到。普通難度、沒有護甲(站在旁邊炸到會死)。
+	 * 簡化：場地是平的石頭(沙漠神殿的陷阱是踩壓力板，TNT 在腳下)。
+	 */
+	private void runFromLitTnt(TestKit k, BlockPos c) throws Exception {
+		reset(k, c.offset(-12, 0, 0));
+		k.difficulty("normal");
+		int mark = mark(k);
+		BlockPos to = c.offset(12, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		check(go.ok(), "goto 應能開始：" + go.text());
+		k.ctx.waitTicks(20);
+		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
+		BlockPos tnt = me.offset(0, 0, 2);
+		k.setBlock(tnt.offset(0, 0, 1), Blocks.REDSTONE_BLOCK.defaultBlockState());
+		k.setBlock(tnt, Blocks.TNT.defaultBlockState());
+		double[] lastD = {Double.NaN};
+		boolean exploded = false;
+		for (int i = 0; i < 20 * 8 && !exploded; i++) {
+			k.ctx.waitTick();
+			var d = k.server.computeOnServer(s -> {
+				var list = s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class, new net.minecraft.world.phys.AABB(tnt).inflate(4));
+				return list.isEmpty() ? null : list.getFirst().position().distanceTo(k.me(s).position());
+			});
+			if (d != null) lastD[0] = d;
+			else exploded = i > 5;
+		}
+		boolean arrived = k.waitUntil(20 * 20, mc -> mc.player.blockPosition().distManhattan(to) <= 1 && !k.agent().tasks.hasActiveTask());
+		k.ctx.waitTicks(20 * 5);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop");
+		k.flatArena(c, 30);
+		System.out.println("[lit_tnt] 爆炸前離 TNT " + String.format("%.2f", lastD[0]) + " 格，血量 " + hp + "：" + log.lines()
+			.filter(l -> l.contains("_start") || l.contains("_end") || l.contains("task_")).toList());
+		check(log.contains("blast_avoid_start"), "點燃的 TNT 在 8 格內應觸發躲爆炸：" + log);
+		check(exploded && lastD[0] > 8, "爆炸時應在 8 格外(實際 " + lastD[0] + ")：" + log);
+		check(hp >= 20, "不該被炸到(血量 " + hp + ")：" + log);
+		check(arrived, "躲完應接著做 goto 走到：" + log);
+		System.out.println("[ok] 點燃的 TNT：跑到 " + String.format("%.2f", lastD[0]) + " 格外、沒受傷，接著走到目的地");
+	}
+
+	/**
+	 * 尋路避開 Baritone 沒擋的碰到才傷人方塊(Hazards.PATH_UNGUARDED)：直線上橫著一排 5 格，凋零玫瑰和點著的營火交錯，
+	 * 兩端繞過去只多走幾格。goto 走過去，腳不踩進那排、沒被凋零、沒被燒、走到。照常生怪(晚上)。
+	 */
+	private void pathAroundContactBlocks(TestKit k, BlockPos c) throws Exception {
+		reset(k, c.offset(-8, 0, 0));
+		k.difficulty("normal");
+		List<BlockPos> row = new java.util.ArrayList<>();
+		for (int dz = -2; dz <= 2; dz++) {
+			BlockPos b = c.offset(0, 0, dz);
+			row.add(b);
+			if (dz % 2 == 0) {
+				k.setBlock(b.below(), Blocks.DIRT.defaultBlockState());
+				k.setBlock(b, Blocks.WITHER_ROSE.defaultBlockState());
+			} else {
+				k.setBlock(b, Blocks.CAMPFIRE.defaultBlockState());
+			}
+		}
+		k.ctx.waitTicks(5);
+		check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(c).is(Blocks.WITHER_ROSE)), "凋零玫瑰應放得上去");
+		int mark = mark(k);
+		BlockPos to = c.offset(8, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		check(go.ok(), "goto 應能開始：" + go.text());
+		boolean[] stepped = {false}, hurt = {false};
+		StringBuilder why = new StringBuilder();
+		boolean arrived = k.waitUntil(20 * 20, mc -> {
+			BlockPos f = mc.player.blockPosition();
+			stepped[0] |= row.contains(f);
+			boolean w = mc.player.hasEffect(net.minecraft.world.effect.MobEffects.WITHER), fire = mc.player.isOnFire(), low = mc.player.getHealth() < 20;
+			if ((w || fire || low) && !hurt[0]) why.append("wither=").append(w).append(" fire=").append(fire).append(" hp=").append(mc.player.getHealth())
+				.append(" at=").append(String.format("%.2f,%.2f", mc.player.getX(), mc.player.getZ())).append(' ');
+			hurt[0] |= w || fire || low;
+			return f.distManhattan(to) <= 1 && !k.agent().tasks.hasActiveTask();
+		});
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop");
+		for (BlockPos b : row) {
+			k.setBlock(b, Blocks.AIR.defaultBlockState());
+			k.setBlock(b.below(), Blocks.STONE.defaultBlockState());
+		}
+		check(arrived, "應走到目的地：" + log);
+		System.out.println("[contact_path] " + why);
+		check(!stepped[0], "不該踩進凋零玫瑰或營火那排：" + log);
+		check(!hurt[0], "不該被凋零或燒到(" + why + ")：" + log);
+		System.out.println("[ok] 尋路繞開凋零玫瑰和點著的營火");
+	}
+
 	private static void reset(TestKit k, BlockPos c) {
 		k.cmd("kill @e[type=!minecraft:player]");
 		k.ai.call(k.ctx, "stop");

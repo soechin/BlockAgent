@@ -352,6 +352,7 @@
             "lava_avoid",
             "on_fire",
             "fall",
+            "blast_avoid",
             "breath_avoid",
             "retreat",
             "self_defense",

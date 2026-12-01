@@ -88,15 +88,14 @@ class CombatPolicyTest {
 
 	@Test
 	void hardDifficultyAccountsForHitSizeAndSkeletonCadence() {
-		var hardUnarmed = new CombatPolicy.Fighter(20, 1, 0.25, 0, false, false, true, true, CombatPolicy.Difficulty.HARD, 0);
+		// 打完要留停手線(Survival.stopHp)：困難沒穿甲、一隻殭屍貼身 6 + 4.5 = 10.5
+		double stop = Survival.stopHp(CombatPolicy.Difficulty.HARD, 0, 0, java.util.List.of(Survival.Foe.melee("zombie", 2)), false, java.util.List.of());
+		assertEquals(10.5, stop, 1e-9);
+		var hardUnarmed = new CombatPolicy.Fighter(20, 1, 0.25, 0, false, false, true, true, CombatPolicy.Difficulty.HARD, 0, stop);
 		assertEquals(11.25, CombatPolicy.expectedLoss(hardUnarmed, 20, 2, 1, 0, false), 1e-9);
-		assertFalse(CombatPolicy.worthFighting(hardUnarmed, 20, 2, 1, 0, false));
+		assertFalse(CombatPolicy.worthFighting(hardUnarmed, 20, 2, 1, 0, false), "20 − 11.25 = 8.75 低於停手線 10.5");
 		double otherShooter = CombatPolicy.expectedBowLoss(hardUnarmed, 20, 0, 1);
 		assertEquals(otherShooter * 2, CombatPolicy.expectedBowLoss(hardUnarmed, 20, 0, CombatPolicy.Difficulty.HARD.skeletonRate()), 1e-9);
-		assertEquals(12, CombatPolicy.hardRetreatHp(0, 0, 0, 1), 1e-9);
-		assertEquals(11.325, CombatPolicy.hardRetreatHp(15, 0, 1, 1), 1e-9);
-		assertTrue(CombatPolicy.hardRetreatHp(15, 8, 1, 1) < CombatPolicy.hardRetreatHp(15, 0, 1, 1));
-		assertEquals(6, CombatPolicy.hardRetreatHp(0, 0, 0, 0), 1e-9);
 	}
 
 	@Test
@@ -211,13 +210,13 @@ class CombatPolicyTest {
 
 	@Test
 	void dangerLevels() {
-		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, true, 0, 20, CombatPolicy.Gear.WEAK).level());
-		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, true, 0, 20, CombatPolicy.Gear.STRONG).level());
-		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, false, 0, 20, CombatPolicy.Gear.WEAK).level());
-		assertEquals(CombatPolicy.DangerLevel.LOW, CombatPolicy.danger(false, true, 0, 20, CombatPolicy.Gear.WEAK).level());
-		assertEquals(CombatPolicy.DangerLevel.HIGH, CombatPolicy.danger(false, true, 1, 10, CombatPolicy.Gear.STRONG).level());
-		assertEquals(CombatPolicy.DangerLevel.HIGH, CombatPolicy.danger(false, false, 3, 20, CombatPolicy.Gear.STRONG).level());
-		assertEquals(java.util.List.of("dark", "outdoors", "gear_weak"), CombatPolicy.danger(true, true, 0, 20, CombatPolicy.Gear.WEAK).reasons());
+		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, true, 0, false, CombatPolicy.Gear.WEAK).level());
+		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, true, 0, false, CombatPolicy.Gear.STRONG).level());
+		assertEquals(CombatPolicy.DangerLevel.MEDIUM, CombatPolicy.danger(true, false, 0, false, CombatPolicy.Gear.WEAK).level());
+		assertEquals(CombatPolicy.DangerLevel.LOW, CombatPolicy.danger(false, true, 0, false, CombatPolicy.Gear.WEAK).level());
+		assertEquals(CombatPolicy.DangerLevel.HIGH, CombatPolicy.danger(false, true, 1, true, CombatPolicy.Gear.STRONG).level());
+		assertEquals(CombatPolicy.DangerLevel.HIGH, CombatPolicy.danger(false, false, 3, false, CombatPolicy.Gear.STRONG).level());
+		assertEquals(java.util.List.of("dark", "outdoors", "gear_weak"), CombatPolicy.danger(true, true, 0, false, CombatPolicy.Gear.WEAK).reasons());
 	}
 
 	// ---- 撤退(R3) ----
@@ -348,8 +347,8 @@ class CombatPolicyTest {
 
 	@Test
 	void lavaAvoidReplansAndExitsCleanlyInsteadOfFreezing() {
-		// 逃離半徑須大於 3×3 切比雪夫對角線(√18 ≈ 4.24)，避免 GoalRunAway 停在 (3,3) 仍滿足 lavaNear(3)
-		assertTrue(CombatPolicy.LAVA_ESCAPE_DISTANCE * CombatPolicy.LAVA_ESCAPE_DISTANCE > 3 * 3 + 3 * 3);
+		// 找不到落腳點時的逃離半徑(Hazards.BURN_FOOTHOLD)須大於 3×3 切比雪夫對角線(√18 ≈ 4.24)，GoalRunAway 才不會停在 3 格內
+		assertTrue(Hazards.BURN_FOOTHOLD * Hazards.BURN_FOOTHOLD > Hazards.BURN_CLEAR * Hazards.BURN_CLEAR * 2);
 
 		// Baritone 正常移動中、未停滯：繼續等待
 		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
@@ -394,15 +393,9 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.worthFighting(fullIron, 20, 2, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")), 0, false));
 		assertFalse(CombatPolicy.worthFighting(fullIron, 50, 2, java.util.List.of(CombatPolicy.meleeThreatOf("piglin_brute")), 0, false),
 			"鐵甲滿血對豬布林蠻兵預估損血過高：" + bruteLoss);
-
-		// 普通難度對一般殭屍維持 6 血撤退線；對終界使者/凋零骷髏拉高至 ~9.5(仍嚴格低於 RECOVERED_HP=10)
-		assertEquals(CombatPolicy.RETREAT_HP,
-			CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("zombie"))), 1e-9);
-		double endermanRetreat = CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("enderman")));
-		assertTrue(endermanRetreat > CombatPolicy.RETREAT_HP + 2 && endermanRetreat < CombatPolicy.RECOVERED_HP,
-			"終界使者撤退線應高於 8 且嚴格低於回血線 10：" + endermanRetreat);
-		double witherRetreat = CombatPolicy.normalHeavyRetreatHp(15, 0, java.util.List.of(CombatPolicy.meleeThreatOf("wither_skeleton")));
-		assertTrue(witherRetreat >= 9.0 && witherRetreat < CombatPolicy.RECOVERED_HP);
+		// 撤退線(停手線)改由 Survival.stopHp 算，見 SurvivalTest；拿鐵劍的殭屍照實際的一下算(3 + 5)
+		assertEquals(8, CombatPolicy.meleeThreatOf("zombie", 8).baseHit(), 1e-9);
+		assertEquals(3, CombatPolicy.meleeThreatOf("zombie", Double.NaN).baseHit(), 1e-9);
 	}
 
 	@Test

@@ -14,6 +14,8 @@ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.level.ClipContext;
+import blockagent.core.Hazards;
+import blockagent.game.HazardScan;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.phys.HitResult;
@@ -68,6 +70,8 @@ final class Footwork {
 	private static final double W_EXPOSED_ANGRY = 60;
 	private static final double W_SPREAD = 3;
 	private static final double W_HAZARD = 60;
+	/** 離虛空邊緣越近扣越多({@link Hazards#voidPenalty} 0–1 乘這個)，和打龍的走位同一個權重。 */
+	private static final double W_VOID = 60;
 	private static final double W_CLOSE_IN = 8;
 	/** 兩隻近戰怪到的時間差每少 1 tick 扣的分。 */
 	private static final double W_BUNCH = 2;
@@ -127,10 +131,8 @@ final class Footwork {
 		lastDir = null;
 	}
 
-	/** 由移動速度屬性估計地面追人的速度(格/tick，AI 倍率 1)。 */
 	static double groundSpeed(LivingEntity e) {
-		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
-		return attr * attr / 0.454;
+		return blockagent.game.SurvivalScan.groundSpeed(e);
 	}
 
 	static double travelSpeed(LocalPlayer p) {
@@ -290,6 +292,7 @@ final class Footwork {
 		if (second < BUNCH_HORIZON && second - arrive < swing) spread += (swing - (second - arrive)) * W_BUNCH;
 		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
+		hazard += W_VOID * Hazards.voidPenalty(HazardScan.voidDistance(p, q.x, q.z));
 		if (nearestMelee != null) {
 			Vec3 away = new Vec3(q.x - nearestMelee.e().getX(), 0, q.z - nearestMelee.e().getZ());
 			if (away.lengthSqr() > 1e-4) {
@@ -411,11 +414,16 @@ final class Footwork {
 			.getType() == HitResult.Type.MISS;
 	}
 
-	/** 走得過去、站得住：腳和頭那格空著、沒有液體或火，腳下(或往下一格)有地板。 */
+	/**
+	 * 走得過去、站得住：腳和頭那格空著、沒有液體或火，腳下(或往下一格)有地板，
+	 * 而且不碰到碰到才傷人的方塊(甜莓叢、凋零玫瑰、點著的營火、細雪、岩漿塊、仙人掌旁；ARCHITECTURE §4.2)。
+	 * 最多往下走一格(摔 1 格不扣血，Hazards.SAFE_FALL)。
+	 */
 	static boolean walkable(Level level, LocalPlayer p, Vec3 q) {
 		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 		if (!level.isLoaded(feet) || !open(level, feet) || !open(level, feet.above())) return false;
-		return solid(level, feet.below()) || open(level, feet.below()) && solid(level, feet.below(2));
+		if (solid(level, feet.below())) return !HazardScan.contactTouches(level, feet);
+		return open(level, feet.below()) && solid(level, feet.below(2)) && !HazardScan.contactTouches(level, feet.below());
 	}
 
 	private static boolean open(Level level, BlockPos b) {
@@ -428,31 +436,24 @@ final class Footwork {
 		return !s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty();
 	}
 
-	/** 這格或旁邊 8 格(含斜對角；腳和腳下)有岩漿或火。斜角也要看：孤立的一格岩漿從斜角靠近時，前後左右四格看不到它。 */
+	/** 碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角；腳下、腳、頭三層)。 */
 	private static boolean burnsNear(Level level, BlockPos feet) {
-		for (int dx = -1; dx <= 1; dx++) {
-			for (int dz = -1; dz <= 1; dz++) {
-				BlockPos b = feet.offset(dx, 0, dz);
-				if (burns(level, b) || burns(level, b.below())) return true;
-			}
-		}
-		return false;
+		return HazardScan.burnTouches(level, feet);
 	}
 
-	private static boolean burns(Level level, BlockPos b) {
-		var s = level.getBlockState(b);
-		return s.getBlock() instanceof BaseFireBlock || s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
-	}
+	/** 被擊退時摔落最多看這麼深。 */
+	private static final int LANDING_SCAN = 24;
 
-	/** 被擊退到這格會出事：有岩漿或火，或往下 4 格都沒有地板。 */
+	/**
+	 * 被擊退到這格會出事：碰到岩漿或火，或從這格掉下去會扣血(Hazards.fallDamage：落差 &gt; 3、落點不是水或細雪、藤蔓這些；
+	 * 24 格內都沒有地板也算)。
+	 */
 	private static boolean dangerousLanding(Level level, BlockPos b) {
-		if (burns(level, b)) return true;
-		for (int dy = 1; dy <= 4; dy++) {
-			BlockPos c = b.below(dy);
-			if (burns(level, c)) return true;
-			if (!level.getFluidState(c).isEmpty()) return false;
-			if (!level.getBlockState(c).getCollisionShape(level, c).isEmpty()) return false;
-		}
-		return true;
+		if (HazardScan.burns(level.getBlockState(b))) return true;
+		if (!open(level, b) || !open(level, b.above())) return false;
+		BlockPos land = b;
+		while (land.getY() > level.getMinY() && b.getY() - land.getY() < LANDING_SCAN && open(level, land.below())) land = land.below();
+		if (HazardScan.burns(level.getBlockState(land.below())) || HazardScan.burns(level.getBlockState(land))) return true;
+		return HazardScan.fallDamage(level, b, LANDING_SCAN) > 0;
 	}
 }

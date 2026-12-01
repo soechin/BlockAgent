@@ -1,0 +1,219 @@
+package blockagent.game;
+
+import blockagent.core.CombatPolicy;
+import blockagent.core.Survival;
+import blockagent.game.combat.DragonFight;
+import blockagent.game.combat.Threats;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.animal.golem.IronGolem;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.monster.Enderman;
+import net.minecraft.world.entity.monster.cubemob.AbstractCubeMob;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 讀世界給 {@link Survival} 用的唯一一處(docs/ARCHITECTURE.md §3、§5)：周圍的怪、身上正在扣血的、護甲、背包裡的食物。
+ * 停手線、回來線、跑不跑得掉、吃什麼，自衛、撤退、進食、打龍、{@code health_low} 都從這裡拿。
+ * 每 tick 只掃一次周圍的怪(同一 tick 內重複呼叫用快取)。
+ */
+public final class SurvivalScan {
+	private SurvivalScan() {
+	}
+
+	/**
+	 * 龍在這麼近內(水平)才把龍算進停手線(龍火球、俯衝都打得到)。龍繞圈的路徑點分三圈，離噴泉 60、40、20 格
+	 * (26.3 javap EnderDragon.findClosestNode)：最外圈 60 再多 4 格，站在噴泉附近時龍繞到哪裡都算。
+	 */
+	public static final double DRAGON_RANGE = 64;
+	/** 鐵傀儡在這個距離內算跑不掉：牠走得慢，但打中會把人往上擊飛(遊戲測試：貼身脫身 2.5 秒被打死，2026-11-30)。 */
+	private static final double GOLEM_LAUNCH_RANGE = 4;
+
+	private static long cachedTick = Long.MIN_VALUE;
+	private static Entity cachedPlayer;
+	private static double cachedStop;
+	private static Boolean cachedOutrun;
+
+	public static CombatPolicy.Difficulty difficulty(LocalPlayer p) {
+		return switch (p.level().getLevelData().getDifficulty()) {
+			case PEACEFUL -> CombatPolicy.Difficulty.PEACEFUL;
+			case EASY -> CombatPolicy.Difficulty.EASY;
+			case NORMAL -> CombatPolicy.Difficulty.NORMAL;
+			case HARD -> CombatPolicy.Difficulty.HARD;
+		};
+	}
+
+	/** 血量，含吸收的黃心(§5.1)。 */
+	public static double hp(LocalPlayer p) {
+		return p.getHealth() + p.getAbsorptionAmount();
+	}
+
+	private static void refresh(Minecraft mc, Agent agent) {
+		long now = agent.tick();
+		if (now == cachedTick && cachedPlayer == mc.player) return;
+		cachedTick = now;
+		cachedPlayer = mc.player;
+		cachedOutrun = null;
+		LocalPlayer p = mc.player;
+		cachedStop = Survival.stopHp(difficulty(p), Inv.wornArmor(p), p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),
+			foes(mc, agent.observation.attacker(mc)), dragonNear(mc), dots(p));
+	}
+
+	/** 停手線(§5.1)：6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。 */
+	public static double stopHp(Minecraft mc, Agent agent) {
+		refresh(mc, agent);
+		return cachedStop;
+	}
+
+	/** 回來線 = 停手線 + 6(最多 20)。 */
+	public static double recoverHp(Minecraft mc, Agent agent) {
+		return Survival.recoverHp(stopHp(mc, agent));
+	}
+
+	/** 血到停手線了嗎。 */
+	public static boolean atStopLine(Minecraft mc, Agent agent) {
+		return hp(mc.player) <= stopHp(mc, agent);
+	}
+
+	/** 活著、在 {@link #DRAGON_RANGE} 格內的終界龍：算一隻近戰怪。 */
+	public static boolean dragonNear(Minecraft mc) {
+		EnderDragon d = DragonFight.findDragon(mc.level);
+		return d != null && Math.hypot(d.getX() - mc.player.getX(), d.getZ() - mc.player.getZ()) <= DRAGON_RANGE;
+	}
+
+	/**
+	 * 周圍的怪(威脅，{@link Threats#isThreat})：近戰的照手上的武器或身體大小算實際一下(R49)，遠程的看牠打不打得到、看不看得到自己。
+	 * 遠程或近戰照 {@link Threats#ranged}(手上拿弓、弩、三叉戟，或本來就只會遠程)。
+	 */
+	public static List<Survival.Foe> foes(Minecraft mc, Entity attacker) {
+		LocalPlayer p = mc.player;
+		List<Survival.Foe> out = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE), e -> Threats.isThreat(e, p, attacker))) {
+			String id = Fmt.entityId(e);
+			double d = e.distanceTo(p);
+			if (Threats.ranged(e)) {
+				if (d > Threats.attackRange(e)) continue;
+				out.add(new Survival.Foe(id, d, true, p.hasLineOfSight(e)));
+			} else if (d <= Survival.MELEE_RANGE) {
+				out.add(new Survival.Foe(id, d, false, true, meleeHit(e, id)));
+			}
+		}
+		return out;
+	}
+
+	/** 實際近戰一下(難度調整前)：拿武器的怪 = 攻擊屬性 + 主手武器加成；史萊姆、岩漿怪照大小；其他 NaN(照表)。 */
+	public static double meleeHit(Entity e, String id) {
+		if (e instanceof AbstractCubeMob cube) return Survival.cubeHit(id, cube.getSize());
+		double base = Survival.armedBase(id);
+		if (Double.isNaN(base) || !(e instanceof LivingEntity le)) return Double.NaN;
+		ItemStack hand = le.getItemBySlot(EquipmentSlot.MAINHAND);
+		return hand.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY)
+			.compute(Attributes.ATTACK_DAMAGE, base, EquipmentSlot.MAINHAND);
+	}
+
+	/** 身上正在扣血的(§5.1)：中毒、凋零、著火、溺水、凍傷、餓。 */
+	public static List<Survival.Dot> dots(LocalPlayer p) {
+		List<Survival.Dot> out = new ArrayList<>();
+		MobEffectInstance poison = p.getEffect(MobEffects.POISON), wither = p.getEffect(MobEffects.WITHER);
+		if (poison != null) out.add(new Survival.Dot(Survival.Bleed.POISON, poison.getAmplifier()));
+		if (wither != null) out.add(new Survival.Dot(Survival.Bleed.WITHER, wither.getAmplifier()));
+		if (p.isOnFire() && !p.hasEffect(MobEffects.FIRE_RESISTANCE)) out.add(new Survival.Dot(Survival.Bleed.ON_FIRE, 0));
+		if (p.getAirSupply() <= 0 && p.isEyeInFluid(FluidTags.WATER)) out.add(new Survival.Dot(Survival.Bleed.DROWNING, 0));
+		if (p.isFullyFrozen()) out.add(new Survival.Dot(Survival.Bleed.FREEZING, 0));
+		if (p.getFoodData().getFoodLevel() <= 0) out.add(new Survival.Dot(Survival.Bleed.STARVING, 0));
+		return out;
+	}
+
+	/**
+	 * 怪在地面追人的速度(格/tick，AI 倍率 1)。26.3 javap：Mob.setSpeed 同時把前進輸入設成速度，
+	 * 地面加速 = 速度 × 輸入 = 屬性²，每 tick 速度乘 0.6 × 0.91，穩定後 屬性² / (1 − 0.546)。
+	 * 殭屍 0.23 → 0.117、終界使者 0.3 → 0.198(終界使者另照會瞬移算跑不掉)。
+	 */
+	public static double groundSpeed(LivingEntity e) {
+		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
+		return attr * attr / (1 - 0.6 * 0.91);
+	}
+
+	/**
+	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(能衝刺 0.2525、飢餓 ≤ 6 時 0.1943 格/tick)，或終界使者(會瞬移)。
+	 * 會飛的、遠程的、要避開的不算(跑開才對)。鐵傀儡 4 格內也算(打中會擊飛)。
+	 */
+	public static boolean cannotOutrun(Minecraft mc, Agent agent) {
+		refresh(mc, agent);
+		if (cachedOutrun != null) return cachedOutrun;
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<Survival.Chaser> chasers = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.OUTRUN_RANGE), e -> Threats.isThreat(e, p, attacker))) {
+			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
+			Threats.Kind k = Threats.kind(e, false, p, attacker);
+			if (k == Threats.Kind.RANGED || k == Threats.Kind.AVOID || k == Threats.Kind.EXPLODER) continue;
+			double d = e.distanceTo(p);
+			double speed = e instanceof IronGolem && d <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(le);
+			chasers.add(new Survival.Chaser(d, speed, e instanceof Enderman));
+		}
+		boolean canSprint = Survival.canSprint(p.getFoodData().getFoodLevel()) || p.getAbilities().mayfly;
+		cachedOutrun = Survival.cannotOutrun(chasers, canSprint);
+		return cachedOutrun;
+	}
+
+	// ---- 吃什麼(§5.3) ----
+
+	/** 身上跟吃東西有關的效果。 */
+	public static Set<Survival.Status> status(LocalPlayer p) {
+		Set<Survival.Status> s = EnumSet.noneOf(Survival.Status.class);
+		if (p.hasEffect(MobEffects.REGENERATION)) s.add(Survival.Status.REGENERATING);
+		if (p.hasEffect(MobEffects.POISON)) s.add(Survival.Status.POISONED);
+		if (p.hasEffect(MobEffects.WITHER)) s.add(Survival.Status.WITHERED);
+		return s;
+	}
+
+	/** 主背包裡的食物和牛奶(反射換到主手吃，副手的不算)。 */
+	public static List<Survival.Food> foods(LocalPlayer p) {
+		List<Survival.Food> out = new ArrayList<>();
+		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+			Survival.Food f = food(p.getInventory().getItem(i));
+			if (f != null) out.add(f);
+		}
+		return out;
+	}
+
+	/** 一格物品當食物看：有營養值的食物，或牛奶(營養 0)；其他回傳 null。 */
+	public static Survival.Food food(ItemStack s) {
+		if (s.isEmpty()) return null;
+		FoodProperties fp = s.get(DataComponents.FOOD);
+		if (fp != null) return new Survival.Food(Inv.id(s.getItem()), fp.nutrition());
+		return s.is(Items.MILK_BUCKET) ? new Survival.Food(Inv.id(s.getItem()), 0) : null;
+	}
+
+	/** 照 {@link Survival#pickFood} 挑要吃的，回傳背包裡那一格的物品；沒得吃是 null。 */
+	public static net.minecraft.world.item.Item pickFood(LocalPlayer p, double stopHp) {
+		Survival.Food f = Survival.pickFood(foods(p), hp(p), stopHp, p.getFoodData().getFoodLevel(), status(p));
+		if (f == null) return null;
+		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+			ItemStack s = p.getInventory().getItem(i);
+			if (!s.isEmpty() && Inv.id(s.getItem()).equals(f.id())) return s.getItem();
+		}
+		return null;
+	}
+
+	public static net.minecraft.world.item.Item pickFood(Minecraft mc, Agent agent) {
+		return pickFood(mc.player, stopHp(mc, agent));
+	}
+}

@@ -104,6 +104,35 @@ public final class Survival {
 	}
 
 	/**
+	 * 會拿武器的怪沒拿武器時的攻擊屬性；實際一下 = 這個 + 主手武器的攻擊加成(26.3 javap：Mob.doHurtTarget 用 ATTACK_DAMAGE 屬性，
+	 * 主手武器的屬性加成算在裡面；鋒利附魔另加，這裡不算)。{@link #melee} 表裡的數字就是這個 + 生成時的預設武器：
+	 * 殭屍類 3(殭屍、屍殼、殭屍村民、溺屍；有的生成時拿鐵劍 +5 或鐵鏟)、豬布林與殭屍化豬布林 5、豬布林蠻兵 7、衛道士 5、
+	 * 凋零骷髏 4(finalizeSpawn)、惱鬼 4、骷髏類 2(手上不是弓時才近戰)。不拿武器的怪回傳 NaN。
+	 */
+	public static double armedBase(String id) {
+		if (id == null) return Double.NaN;
+		return switch (id) {
+			case "zombie", "husk", "zombie_villager", "drowned" -> 3;
+			case "piglin", "zombified_piglin", "vindicator" -> 5;
+			case "piglin_brute" -> 7;
+			case "wither_skeleton", "vex" -> 4;
+			case "skeleton", "stray", "bogged" -> 2;
+			default -> Double.NaN;
+		};
+	}
+
+	/**
+	 * 史萊姆、岩漿怪照實際大小的一下(26.3 javap)：Slime.setSize 把攻擊設成大小，大小 1 的(isTiny)不傷人(AbstractCubeMob.canDealDamage)；
+	 * 岩漿怪 MagmaCube.getAttackDamage 再 +2，大小 1 也傷人。例：大史萊姆(4)4、中(2)2、小 0；岩漿怪 6 / 4 / 3。
+	 * 不是這兩種回傳 NaN。
+	 */
+	public static double cubeHit(String id, int size) {
+		if ("slime".equals(id)) return size <= 1 ? 0 : size;
+		if ("magma_cube".equals(id)) return size + 2;
+		return Double.NaN;
+	}
+
+	/**
 	 * 凋零骷髏每下給的凋零：200 tick、每 40 tick 扣 1(WitherMobEffect)、第一下立刻扣，共 5 點；
 	 * 凋零傷害不扣護甲，沒有造成者所以不隨難度變。停手線只算「一下」本身，凋零上身後照 {@link Dot} 算。
 	 */
@@ -143,8 +172,19 @@ public final class Survival {
 	/**
 	 * 周圍的一隻怪：生物 ID(不含命名空間)、離自己多遠、這時是不是在遠程攻擊(拿弓、弩、三叉戟，或本來就只會遠程)、看不看得到自己。
 	 * 遠程的看得到自己就算一發；近戰的 6 格內才算一下。
+	 * {@code meleeHit} 是讀到的實際近戰一下(難度調整前，扣護甲的部分；照手上武器 {@link #armedBase} 或大小 {@link #cubeHit} 算)，
+	 * NaN 表示照 {@link #melee} 的表。
 	 */
-	public record Foe(String id, double distance, boolean ranged, boolean seesMe) {
+	public record Foe(String id, double distance, boolean ranged, boolean seesMe, double meleeHit) {
+		public Foe(String id, double distance, boolean ranged, boolean seesMe) {
+			this(id, distance, ranged, seesMe, Double.NaN);
+		}
+
+		/** 近戰這一下：讀到的實際值，沒有就照表。 */
+		public Hit hit() {
+			return Double.isNaN(meleeHit) ? Survival.melee(id) : new Hit(meleeHit, 0);
+		}
+
 		public static Foe melee(String id, double distance) {
 			return new Foe(id, distance, false, true);
 		}
@@ -208,7 +248,7 @@ public final class Survival {
 			if (f.ranged()) {
 				if (f.seesMe()) ranged.add(taken(difficulty, ranged(f.id(), difficulty), armor, toughness));
 			} else if (f.distance() <= MELEE_RANGE) {
-				melee.add(taken(difficulty, melee(f.id()), armor, toughness));
+				melee.add(taken(difficulty, f.hit(), armor, toughness));
 			}
 		}
 		if (dragon) melee.add(Math.max(taken(difficulty, new Hit(DRAGON_BITE, 0), armor, toughness), difficulty.scaledHit(BREATH_HIT)));

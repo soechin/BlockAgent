@@ -295,9 +295,22 @@ class HazardsTest {
 
 	@Test
 	void pathCost() {
-		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, false));
-		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, true));
-		assertEquals(10, Hazards.pathCost(false, true));
-		assertEquals(1, Hazards.pathCost(false, false));
+		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, false, false));
+		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, true, true));
+		assertEquals(10, Hazards.pathCost(false, true, false));
+		assertEquals(10, Hazards.pathCost(false, false, true));
+		assertEquals(1, Hazards.pathCost(false, false, false));
+		// Baritone 沒擋的：凋零玫瑰、點著的營火相鄰 1 格(含斜角、頭那層)，仙人掌前後左右；甜莓叢 Baritone 本來就不穿過，熄滅的營火不傷人
+		java.util.Map<String, String> ids = java.util.Map.of("0,0,0", "wither_rose", "10,1,10", "soul_campfire", "20,0,20", "cactus",
+			"30,0,30", "sweet_berry_bush", "40,0,40", "campfire_unlit");
+		Hazards.Blocks b = (x, y, z) -> ids.getOrDefault(x + "," + y + "," + z, "air");
+		assertTrue(Hazards.pathContact(b, 0, 0, 0));
+		assertTrue(Hazards.pathContact(b, 1, 0, 1), "斜角");
+		assertFalse(Hazards.pathContact(b, 2, 0, 0), "隔一格");
+		assertTrue(Hazards.pathContact(b, 9, 0, 10), "頭那層旁邊");
+		assertTrue(Hazards.pathContact(b, 21, 0, 20), "仙人掌旁");
+		assertFalse(Hazards.pathContact(b, 21, 0, 21), "仙人掌斜角");
+		assertFalse(Hazards.pathContact(b, 30, 0, 30));
+		assertFalse(Hazards.pathContact(b, 40, 0, 40));
 	}
 }

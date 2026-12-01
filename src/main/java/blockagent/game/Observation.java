@@ -5,7 +5,6 @@ import blockagent.core.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.mcp.Kv;
-import blockagent.game.reflex.Reflexes;
 import blockagent.game.tasks.FarmTask;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
@@ -215,7 +214,9 @@ public final class Observation {
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(24), e -> Threats.isThreat(e, p, attacker))) {
 			if (e.distanceTo(p) <= 24) hostiles++;
 		}
-		return CombatPolicy.danger(light.dark(), light.outdoors(), hostiles, p.getHealth(), r.gear());
+		// 血還沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)就算 hp_low
+		boolean hpLow = SurvivalScan.hp(p) < SurvivalScan.recoverHp(mc, agent);
+		return CombatPolicy.danger(light.dark(), light.outdoors(), hostiles, hpLow, r.gear());
 	}
 
 	private Kv dangerKv(Minecraft mc) {
@@ -776,10 +777,12 @@ public final class Observation {
 					"damaged", System.currentTimeMillis()));
 			}
 		}
-		if (h <= Reflexes.LOW_HEALTH && !healthLowReported) {
+		// health_low：血到停手線時發，回到回來線(停手線 + 6)才解除(ARCHITECTURE §5.1)
+		double hpWithAbsorption = SurvivalScan.hp(p);
+		if (hpWithAbsorption <= SurvivalScan.stopHp(mc, agent) && !healthLowReported) {
 			healthLowReported = true;
 			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth()) + " | hint=eat, retreat or take shelter");
-		} else if (h > Reflexes.LOW_HEALTH + 4) {
+		} else if (hpWithAbsorption >= SurvivalScan.recoverHp(mc, agent)) {
 			healthLowReported = false;
 		}
 		if (firstOrResumed || changedDimension || p.getAbilities().invulnerable) {
