@@ -20,7 +20,6 @@ import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
-import java.nio.file.Files;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
@@ -43,7 +42,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("drink_and_eat", (k, c) -> testConsumables(k));
 			arena.test("equip_chest_offhand", this::testEquipChestOffhand);
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
-			arena.test("equip_armor_swap", this::equipArmorSwap);
+			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
 			arena.test("hoe_with_shield_offhand", this::hoeWithShieldOffhand);
 			arena.test("craft_in_batches", (k, c) -> craftInBatches(k));
@@ -60,7 +59,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		suite.finish();
 	}
 
-	/** 喝抗火藥水(match)與牛奶桶清除中毒、確認 effects= 回報與食物自動選擇不受影響。 */
+	/**
+	 * 喝抗火藥水(match)與牛奶桶清除中毒、確認 effects= 回報與食物自動選擇不受影響。
+	 * 簡化：藥水、牛奶、麵包由伺服器直接塞進背包；飢餓度和中毒用指令直接設。
+	 */
 	private void testConsumables(TestKit k) {
 		k.clearInventory();
 		k.onServer(s -> {
@@ -99,7 +101,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 喝藥水、牛奶解毒、effects= 回報與自動食物選擇");
 	}
 
-	/** 純卸裝、chest 依屬性精準取放、副手持有材料時的 smelt/drop/chest(put)/place_block。 */
+	/**
+	 * 純卸裝、chest 依屬性精準取放、副手持有材料時的 smelt/drop/chest(put)/place_block。
+	 * 簡化：箱子用指令放在身邊；附魔書、藥水、工具耐久由伺服器直接設好再放進去。
+	 */
 	private void testEquipChestOffhand(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -213,7 +218,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 純卸裝、屬性取放與副手一致化");
 	}
 
-	/** smelt 優先用高爐燒鐵礦、煙燻爐烤肉，以及 action=list/take。 */
+	/**
+	 * smelt 優先用高爐燒鐵礦、煙燻爐烤肉，以及 action=list/take。
+	 * 簡化：熔爐、高爐、煙燻爐用指令放在身邊；list/take 用的產物直接塞進熔爐。
+	 */
 	private void testSmeltFastAndListTake(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -264,8 +272,11 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 高爐/煙燻爐優先與 smelt list/take");
 	}
 
-	/** equip 換護甲：伺服器上穿新的，舊的回背包。 */
-	private void equipArmorSwap(TestKit k, BlockPos c) {
+	/**
+	 * equip 換護甲：伺服器上穿新的，舊的回背包。
+	 * 簡化：護甲用指令給。
+	 */
+	private void equipArmorSwap(TestKit k) {
 		k.clearInventory();
 		k.cmd("item replace entity @p armor.chest with minecraft:iron_chestplate");
 		k.give("minecraft:diamond_chestplate", 1);
@@ -279,7 +290,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 護甲互換");
 	}
 
-	/** use_block 開關門、拉拉桿，回報方塊狀態。 */
+	/**
+	 * use_block 開關門、拉拉桿，回報方塊狀態。
+	 * 簡化：門和拉桿用指令放在身邊。
+	 */
 	private void useDoorLever(TestKit k, BlockPos c) {
 		BlockPos door = c.south(2), lever = c.west(2);
 		k.cmd("setblock " + TestKit.pos(door) + " minecraft:oak_door[facing=north,half=lower,open=false]");
@@ -300,7 +314,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		return k.ai.call(k.ctx, "use_block", args("x", p.getX(), "y", p.getY(), "z", p.getZ()));
 	}
 
-	/** 副手拿盾牌時，use_item(石鋤) 與 till_and_plant 都能鋤地，盾牌留在副手。 */
+	/**
+	 * 副手拿盾牌時，use_item(石鋤) 與 till_and_plant 都能鋤地，盾牌留在副手。
+	 * 簡化：草方塊只有兩格，用指令放。
+	 */
 	private void hoeWithShieldOffhand(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.cmd("tp @p " + TestKit.pos(c.offset(5, 0, 0)));
@@ -336,7 +353,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 副手拿盾牌時 use_item(鋤頭) 與 till_and_plant 都能鋤地，盾牌留在副手");
 	}
 
-	/** 雪塊要 4 顆雪球、雪球一疊只有 16 顆：做 20 個要分批，不能一次塞 20 顆。 */
+	/**
+	 * 雪塊要 4 顆雪球、雪球一疊只有 16 顆：做 20 個要分批，不能一次塞 20 顆。
+	 * 簡化：80 顆雪球直接給，背包裡沒有別的東西。
+	 */
 	private void craftInBatches(TestKit k) {
 		k.clearInventory();
 		k.give("minecraft:snowball", 80);
@@ -350,7 +370,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 雪塊分批做好 20 個");
 	}
 
-	/** 用木鏟(一疊 1 個)當燃料燒 2 個粗鐵要分兩次補燃料；燒到一半被暫停(關掉熔爐畫面)，恢復後自己重新打開接著燒。 */
+	/**
+	 * 用木鏟(一疊 1 個)當燃料燒 2 個粗鐵要分兩次補燃料；燒到一半被暫停(關掉熔爐畫面)，恢復後自己重新打開接著燒。
+	 * 簡化：「被暫停」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射。
+	 */
 	private void smeltResumeAfterPause(TestKit k) {
 		k.clearInventory();
 		k.give("minecraft:raw_iron", 2);
@@ -375,7 +398,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 木鏟分兩次補燃料，暫停後重新打開熔爐，燒出 2 個鐵錠");
 	}
 
-	/** 材料在副手時 craft 會換回主背包來合成；equip(mainhand) 能直接換到主手。 */
+	/**
+	 * 材料在副手時 craft 會換回主背包來合成；equip(mainhand) 能直接換到主手。
+	 * 簡化：原木直接給，背包裡沒有別的東西。
+	 */
 	private void offhandCraftAndEquip(TestKit k) {
 		k.clearInventory();
 		k.give("minecraft:jungle_log", 4);
@@ -401,7 +427,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 副手材料合成與 equip(mainhand) 驗證通過");
 	}
 
-	/** smelt 開工時預告的熔爐(自己的)就是實際用的那座。 */
+	/**
+	 * smelt 開工時預告的熔爐(自己的)就是實際用的那座。
+	 * 簡化：兩座熔爐用指令放；「自己的」那座用 markOwned 直接標記，不是自己放的。
+	 */
 	private void smeltUsesAnnouncedFurnace(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -422,7 +451,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 開工預報與實際使用同一熔爐");
 	}
 
-	/** 附魔台 preview(無書架 vs 15 書架 max_level=30)、收包不掉物、等級/青金石不足與 apply 附魔。 */
+	/**
+	 * 附魔台 preview(無書架 vs 15 書架 max_level=30)、收包不掉物、等級/青金石不足與 apply 附魔。
+	 * 簡化：附魔台和 15 座書架用指令擺；等級和青金石用指令給。
+	 */
 	private void testEnchant(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -495,7 +527,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 附魔台預覽(30級書架)、缺料/缺等級與執行附魔");
 	}
 
-	/** 鐵砧預覽/合書/修補/命名牌改名、等級不足與 Too Expensive，且允許使用他人鐵砧。 */
+	/**
+	 * 鐵砧預覽/合書/修補/命名牌改名、等級不足與 Too Expensive，且允許使用他人鐵砧。
+	 * 簡化：鐵砧是伺服器直接放的(算別人的)，碎掉就再放一座；附魔書、工具耐久直接設好給。
+	 */
 	private void testAnvil(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -589,7 +624,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 鐵砧預覽、合書、修補、命名牌改名、他人鐵砧與 Too Expensive");
 	}
 
-	/** 砂輪單件拆附魔回經驗與兩件同種裝備合修。 */
+	/**
+	 * 砂輪單件拆附魔回經驗與兩件同種裝備合修。
+	 * 簡化：砂輪用指令放；附魔和耐久直接設好給。
+	 */
 	private void testGrindstone(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -647,7 +685,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 砂輪拆附魔回經驗與兩件合修");
 	}
 
-	/** 只帶原木燒木炭：剩下的原木自動當燃料。 */
+	/**
+	 * 只帶原木燒木炭：剩下的原木自動當燃料。
+	 * 簡化：熔爐用指令放在身邊；背包只有 6 個原木。
+	 */
 	private void smeltFuelFallback(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -679,6 +720,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		});
 	}
 
+	/**
+	 * 從零釀抗火藥水：玻璃瓶裝水、放下釀造台補烈焰粉、釀粗製藥水再釀抗火藥水；action=list 回報內部狀態、take 取回瓶子。
+	 * 簡化：材料直接給(不用去地獄拿)；水源只有一格，在身邊。
+	 */
 	private void testBrewFireResistanceFromScratch(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -756,7 +801,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 從零釀出抗火藥水、list 內部狀態與 take 取瓶");
 	}
 
-	/** 晚上外面有怪時，在避難屋裡原地放工作台合成；開始時的進度從 0 算起。 */
+	/**
+	 * 晚上外面有怪時，在避難屋裡原地放工作台合成；開始時的進度從 0 算起。
+	 * 簡化：「避難屋」只是頭上 2 格的一片 5×5 木板屋頂，沒有牆；殭屍沒有 AI、站在 10 格外；晚上是用 /time set 直接跳。
+	 */
 	private void craftInShelter(TestKit k, BlockPos c) throws Exception {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("time set 18000");

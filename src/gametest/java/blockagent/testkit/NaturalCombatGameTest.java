@@ -31,6 +31,7 @@ import static blockagent.testkit.TestKit.check;
 /**
  * 自然地形夜間實戰壓測：不用 flatArena，直接用原版 WorldPresets.NORMAL 生成真實世界，
  * 透過 {@code findClosestBiome3d} 自動跳到三種典型地形(開闊地、密林、陡坡山地)，在午夜 normal 難度＋自然生怪下實測。
+ * 共同的簡化：用 tp 直接傳到找到的地形；時間直接跳到午夜；mob_griefing 關掉(苦力怕炸不壞地形)；每個情境從滿血、滿飽食度開始，先清掉身邊的怪。
  * <p>
  * 預設跳過(不隨 build／一般 runClientGameTest 執行)；手動跑：
  * <ul>
@@ -108,7 +109,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 情境 1：開闊地(plains/savanna)無樹幹掩體，前期無甲石劍夜行 70 格＋2 組巡邏怪。 */
+	/**
+	 * 情境 1：開闊地(plains/savanna)無樹幹掩體，前期無甲石劍夜行 70 格＋2 組巡邏怪。
+	 * 簡化：2 組巡邏怪用指令生在路線旁的固定位置；其他同 NaturalCombat 的共同簡化。
+	 */
 	private void openEarlyTrek(TestKit k, String seed, BlockPos start) throws Exception {
 		reset(k, start);
 		k.give("minecraft:stone_sword", 1);
@@ -121,7 +125,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		runTrek(k, "[" + seed + "] 開闊地前期夜行(" + biomeAt(k, start) + ")", start, dest, 75);
 	}
 
-	/** 情境 2：密林(forest/dark_forest/taiga)樹幹與低枝環境，全套含弓箭遭遇 2 骷髏＋1 苦力怕＋2 殭屍。 */
+	/**
+	 * 情境 2：密林(forest/dark_forest/taiga)樹幹與低枝環境，全套含弓箭遭遇 2 骷髏＋1 苦力怕＋2 殭屍。
+	 * 簡化：5 隻怪用指令一次生在身邊；其他同 NaturalCombat 的共同簡化。
+	 */
 	private void forestGearedAmbush(TestKit k, String seed, BlockPos site) throws Exception {
 		reset(k, site);
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword", "bow")) {
@@ -140,7 +147,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		runAmbush(k, "[" + seed + "] 密林全套遭遇戰(" + biomeAt(k, site) + ")", site, mark, 75, true);
 	}
 
-	/** 情境 3：陡坡山地(windswept_hills/stony_peaks)大高低差，中期鐵套＋盾＋石劍夜行 80 格＋3 組巡邏怪。 */
+	/**
+	 * 情境 3：陡坡山地(windswept_hills/stony_peaks)大高低差，中期鐵套＋盾＋石劍夜行 80 格＋3 組巡邏怪。
+	 * 簡化：3 組巡邏怪用指令生在路線旁的固定位置；其他同 NaturalCombat 的共同簡化。
+	 */
 	private void hillsGearedTrek(TestKit k, String seed, BlockPos start) throws Exception {
 		reset(k, start);
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword")) {
@@ -156,7 +166,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		runTrek(k, "[" + seed + "] 山地鐵套夜行(" + biomeAt(k, start) + ")", start, dest, 95);
 	}
 
-	/** 情境 4：陡坡山地弱裝遭遇戰(只有石劍＋麵包、無甲無盾)，面對 2 殭屍＋1 骷髏驗證脫身與撤退保命。 */
+	/**
+	 * 情境 4：陡坡山地弱裝遭遇戰(只有石劍＋麵包、無甲無盾)，面對 2 殭屍＋1 骷髏驗證脫身與撤退保命。
+	 * 簡化：3 隻怪用指令一次生在身邊；起點挑旁邊的乾地；其他同 NaturalCombat 的共同簡化。
+	 */
 	private void hillsEarlyAmbush(TestKit k, String seed, BlockPos site) throws Exception {
 		reset(k, site);
 		k.give("minecraft:stone_sword", 1);

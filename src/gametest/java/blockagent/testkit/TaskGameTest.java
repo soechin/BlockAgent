@@ -20,7 +20,6 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
 import static blockagent.testkit.TestKit.gotoArgs;
-import static blockagent.testkit.TestKit.untilDone;
 
 /**
  * 工作類工具：goto、mine、follow、clear_area、build_blueprint、build_wall、place_block、種田收成、dig_tunnel，以及挑工具。
@@ -64,7 +63,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		suite.finish();
 	}
 
-	/** clear_area 清一層薄雪(snow[layers=1])：射線要打得到。 */
+	/**
+	 * clear_area 清一層薄雪(snow[layers=1])：射線要打得到。
+	 * 簡化：只有兩格薄雪，鋪在指令放的石頭上，就在身邊。
+	 */
 	private void clearThinSnow(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(5);
@@ -86,7 +88,10 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	}
 
-	/** build_blueprint 蓋在一層薄雪上：先清掉雪再放。 */
+	/**
+	 * build_blueprint 蓋在一層薄雪上：先清掉雪再放。
+	 * 簡化：藍圖只有兩格圓石，底下的雪也只有兩格。
+	 */
 	private void blueprintOverSnow(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(5);
@@ -114,7 +119,10 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	}
 
-	/** mine 開工時把主背包裡的鐵鎬換上快捷列，不拿快捷列的木鎬挖鐵礦。 */
+	/**
+	 * mine 開工時把主背包裡的鐵鎬換上快捷列，不拿快捷列的木鎬挖鐵礦。
+	 * 簡化：鐵礦只有兩塊、就在 2 格外；快捷列用泥土塞滿。
+	 */
 	private void mineBringsToolToHotbar(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(5);
@@ -155,6 +163,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	/**
 	 * place_block 的 facing。樓梯朝視線方向、熔爐背對玩家、原木看點哪一面，規則各不相同，
 	 * 以伺服器上的方塊狀態為準驗證；沒有朝向的方塊、放不出那個方向時回 INVALID_ARGUMENT。
+	 * 簡化：平地，每個位置都在伸手可及的範圍；支撐用的石頭和工作台用指令放。
 	 */
 	private void placeFacing(TestKit k, BlockPos c) {
 		k.give("minecraft:oak_stairs", 1);
@@ -167,27 +176,27 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(table, Blocks.CRAFTING_TABLE.defaultBlockState());
 		k.ctx.waitTicks(5);
 		var h = k.ai.call(k.ctx, "place_block", args("item", "hopper", "x", hopper.getX(), "y", hopper.getY(), "z", hopper.getZ(), "facing", "west"));
-		k.expectError(h, "INVALID_ARGUMENT", "A6 只有工作台能給出的朝向");
-		check(h.text().contains("possible=down"), "A6 不該點工作台，應該只剩 down：" + h.text());
-		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "A6 不應該打開工作台介面");
+		k.expectError(h, "INVALID_ARGUMENT", "只有工作台能給出的朝向");
+		check(h.text().contains("possible=down"), "不該點工作台，應該只剩 down：" + h.text());
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "不應該打開工作台介面");
 		k.setBlock(table, Blocks.AIR.defaultBlockState());
 
 		var r = k.ai.call(k.ctx, "place_block", args("item", "oak_stairs", "x", stairs.getX(), "y", stairs.getY(), "z", stairs.getZ(), "facing", "east"));
-		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 樓梯應該放好：" + r.text());
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "樓梯應該放好：" + r.text());
 		r = k.ai.call(k.ctx, "place_block", args("item", "furnace", "x", furnace.getX(), "y", furnace.getY(), "z", furnace.getZ(), "facing", "north"));
-		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 熔爐應該放好：" + r.text());
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "熔爐應該放好：" + r.text());
 
 		// 原木的朝向是軸：只有地板可以貼時放不出 east(x 軸)，要先在旁邊有方塊
 		r = k.ai.call(k.ctx, "place_block", args("item", "oak_log", "x", log.getX(), "y", log.getY(), "z", log.getZ(), "facing", "east"));
-		k.expectError(r, "INVALID_ARGUMENT", "A6 沒有側面支撐時原木放不出 x 軸");
-		check(r.text().contains("possible=axis_y"), "A6 應該列出放得出的朝向：" + r.text());
+		k.expectError(r, "INVALID_ARGUMENT", "沒有側面支撐時原木放不出 x 軸");
+		check(r.text().contains("possible=axis_y"), "應該列出放得出的朝向：" + r.text());
 		k.setBlock(stone, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
 		k.ctx.waitTicks(5);
 		r = k.ai.call(k.ctx, "place_block", args("item", "oak_log", "x", log.getX(), "y", log.getY(), "z", log.getZ(), "facing", "east"));
-		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 原木應該放好：" + r.text());
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "原木應該放好：" + r.text());
 
 		k.expectError(k.ai.call(k.ctx, "place_block", args("item", "stone", "x", c.getX() + 1, "y", c.getY(), "z", c.getZ() + 3, "facing", "north")),
-			"INVALID_ARGUMENT", "A6 沒有朝向的方塊");
+			"INVALID_ARGUMENT", "沒有朝向的方塊");
 
 		check(k.server.computeOnServer(s -> {
 			var lvl = s.overworld();
@@ -197,12 +206,15 @@ public class TaskGameTest implements FabricClientGameTest {
 			return st.is(Blocks.OAK_STAIRS) && st.getValue(net.minecraft.world.level.block.StairBlock.FACING) == Direction.EAST
 				&& fu.is(Blocks.FURNACE) && fu.getValue(net.minecraft.world.level.block.FurnaceBlock.FACING) == Direction.NORTH
 				&& lg.is(Blocks.OAK_LOG) && lg.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS) == Direction.Axis.X;
-		}), "A6 伺服器上的朝向不對");
-		System.out.println("[ok] A6 place_block facing：樓梯朝東、熔爐朝北、原木 x 軸，沒有朝向的方塊回 INVALID_ARGUMENT");
+		}), "伺服器上的朝向不對");
+		System.out.println("[ok] place_block facing：樓梯朝東、熔爐朝北、原木 x 軸，沒有朝向的方塊回 INVALID_ARGUMENT");
 		for (BlockPos p : new BlockPos[]{stairs, furnace, log, stone}) k.setBlock(p, Blocks.AIR.defaultBlockState());
 	}
 
-	/** place_block 的 half=top、sneak=true 貼放漏斗/火把、放完放開 keyShift。 */
+	/**
+	 * place_block 的 half=top、sneak=true 貼放漏斗/火把、放完放開 keyShift。
+	 * 簡化：支撐的石柱、箱子、工作台用指令放在身邊。
+	 */
 	private void testPlaceHalfSneakAndGuard(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -263,7 +275,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] half=top、sneak=true 貼放、放開 keyShift");
 	}
 
-	/** 種西瓜(記成自己的)，藤蔓結果後收成：收果實、留藤蔓。 */
+	/**
+	 * 種西瓜(記成自己的)，藤蔓結果後收成：收果實、留藤蔓。
+	 * 簡化：水源只有一格；西瓜和結了果的藤蔓用指令直接放，不等它長。
+	 */
 	private void farmMelon(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos ground = c.north(2).below(), stem = ground.above(), fruit = stem.west();
@@ -286,7 +301,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 種西瓜、收果實");
 	}
 
-	/** 沒有斧頭也能挖原木，但先提醒。 */
+	/**
+	 * 沒有斧頭也能挖原木，但先提醒。
+	 * 簡化：只有一塊原木，不是一棵樹(沒有樹葉、沒有其他原木)。
+	 */
 	private void mineLogWithoutAxe(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos log = c.east(3);
@@ -299,6 +317,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 徒手挖原木提示缺斧");
 	}
 
+	/**
+	 * build_wall 的建材只在主背包(快捷列塞滿)：自動補到快捷列，蓋完整道牆。
+	 * 簡化：平地上一道 4 格長的牆；快捷列用木棍塞滿。
+	 */
 	private void buildWallFromMainInventory(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -323,7 +345,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] build_wall 建材在主背包可自動補料並完成");
 	}
 
-	/** break_block 與 mine 的 tool_match(silk_touch、fortune)；沒指定時不用珍貴的工具。 */
+	/**
+	 * break_block 與 mine 的 tool_match(silk_touch、fortune)；沒指定時不用珍貴的工具。
+	 * 簡化：附魔工具由伺服器直接給；冰磚、礦、石頭、地獄岩、黑曜石用指令放在 2–3 格外。
+	 */
 	private void toolMatch(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -458,7 +483,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] break_block 與 mine 的 tool_match(silk_touch / fortune) 與預設珍貴工具保護");
 	}
 
-	/** 快捷列塞滿不能挖的東西、主背包才有鎬：goto 要破牆時把鐵鎬換上快捷列來挖。 */
+	/**
+	 * 快捷列塞滿不能挖的東西、主背包才有鎬：goto 要破牆時把鐵鎬換上快捷列來挖。
+	 * 簡化：三面和屋頂是基岩，只剩一面地獄岩牆可以破；快捷列用不能挖的東西塞滿。
+	 */
 	private void gotoBreaksWallWithTool(TestKit k, BlockPos c) {
 		// 快捷列塞滿非挖掘物品、主背包才有鐵鎬與石鎬時，goto 破牆開路也應自動把鐵鎬換上快捷列使用
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -521,7 +549,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] goto 破牆時把主背包的鐵鎬換上快捷列");
 	}
 
-	/** dig_tunnel：缺火把、無火把太長、沿途礦脈、插火把、遇礦停、遇岩漿停、遇別人的方塊停、階梯下挖。 */
+	/**
+	 * dig_tunnel：缺火把、無火把太長、沿途礦脈、插火把、遇礦停、遇岩漿停、遇別人的方塊停、階梯下挖。
+	 * 簡化：山是在平地上用石頭堆出來的長方體；礦、岩漿、別人的木板放在隧道正前方的固定格數，別人的木板是伺服器直接放的。
+	 */
 	private void digTunnel(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -628,7 +659,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] smelt 原木燒木炭與 dig_tunnel 全場景");
 	}
 
-	/** 走過兩側地板是岩漿的步道：走到，途中沒碰到岩漿、沒著火。 */
+	/**
+	 * 走過兩側地板是岩漿的步道：走到，途中沒碰到岩漿、沒著火。
+	 * 簡化：岩漿是平地地板上兩排各 6 格的源頭，四周是石頭，不會流；用 tp 放到起點。
+	 */
 	private void gotoPastLava(TestKit k, BlockPos c) {
 		BlockPos base = c.offset(-6, 0, -6);
 		for (int dx = -4; dx <= 1; dx++) {
@@ -648,7 +682,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 走過岩漿步道，沒碰到岩漿、沒著火");
 	}
 
-	/** 路中間有一根 2 格高的岩漿柱(像岩漿瀑布)：走到，途中沒碰到岩漿、沒著火。 */
+	/**
+	 * 路中間有一根 2 格高的岩漿柱(像岩漿瀑布)：走到，途中沒碰到岩漿、沒著火。
+	 * 簡化：岩漿柱是兩格岩漿源，用 tick freeze 凍住不流(真的岩漿瀑布會一直往下流、往旁邊漫)；用 tp 放到起點。
+	 */
 	private void gotoAroundLavaColumn(TestKit k, BlockPos c) {
 		BlockPos pillar = c.offset(0, 0, 6);
 		k.cmd("tick freeze");
@@ -686,7 +723,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		return bad.toString();
 	}
 
-	/** 跟隨到不了的樓層：回報 PATH_BLOCKED 和高度差。 */
+	/**
+	 * 跟隨到不了的樓層：回報 PATH_BLOCKED 和高度差。
+	 * 簡化：朋友是浮在 4 格高空中、沒有重力的假玩家，下面沒有方塊，不是真的樓層。
+	 */
 	private void followUnreachableFloor(TestKit k, BlockPos c) {
 		TestKit.Friend friend = friend(k, c);
 		k.onServer(s -> friend.player.setNoGravity(true));
@@ -699,7 +739,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 跟隨到不了的樓層回報高度差");
 	}
 
-	/** 戶外淺水裡 goto 上岸：從水源中央、水流中、低窪水窪都上得了岸，中途可停；有屋頂的起點照舊尋路。 */
+	/**
+	 * 戶外淺水裡 goto 上岸：從水源中央、水流中、低窪水窪都上得了岸，中途可停；有屋頂的起點照舊尋路。
+	 * 簡化：水是平地上一格水源流出來的淺水；水窪是挖出來的 5×5 凹槽；「屋頂」只是頭上 3 格的一塊石頭；用 tp 放進水裡。
+	 */
 	private void outdoorWaterGoto(TestKit k, BlockPos c) {
 		k.flatArena(c, 24);
 		k.cmd("time set 1000");

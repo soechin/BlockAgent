@@ -49,6 +49,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			k.start();
 			return CENTER;
 		})) {
+			// 主世界 hunt 龍被拒。簡化：只看工具的回應
 			arena.test("hunt_outside_end", (k, c) -> {
 				k.give("iron_sword", 1);
 				k.expectError(k.ai.call(k.ctx, "hunt", args("target", "ender_dragon")), "INVALID_ARGUMENT", "不在終界不打龍");
@@ -143,7 +144,10 @@ public class DragonGameTest implements FabricClientGameTest {
 			.map(EnderDragon::getHealth).findFirst().orElse(-1f));
 	}
 
-	/** 龍停在場地上：旁邊站 2 秒不觸發自衛；hunt 拿劍砍頭，龍掉血、自己沒被甩出場地。 */
+	/**
+	 * 龍停在場地上：旁邊站 2 秒不觸發自衛；hunt 拿劍砍頭，龍掉血、自己沒被甩出場地。
+	 * 簡化：場地是離主島 1000 格、平的終界石(沒有柱子、水晶)，龍是自己生的、固定在停著的階段；玩家有抗性 V(幾乎不受傷)；只帶鐵劍。
+	 */
 	private void perched(TestKit k, BlockPos c) throws Exception {
 		reset(k, c.offset(-14, 0, 0));
 		k.give("iron_sword", 1);
@@ -189,7 +193,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 進雲次數：反射要離雲邊至少 {@link Hazards#BREATH_CLEAR} 格才結束，雲要再長這麼多(150 tick)才罩回來，
 	 * 600 tick 裡第一次之後最多再 3 次，所以最多 4 次；超過表示停得比這還靠近雲邊。
 	 * 被雲傷到的次數不超過進雲次數：每次進雲在 20 tick 內出來就最多被作用一次。
-	 * 簡化：場地是平的終界石(主島有高低差和柱子)，龍只懸停不飛；沒有終界使者(另見 enderman)。
+	 * 簡化：場地是平的終界石(主島有高低差和柱子)，龍是自己生的、只懸停不飛，火球是伺服器直接生在腳邊；沒有終界使者(另見 enderman)。
 	 */
 	private void breath(TestKit k, BlockPos c) throws Exception {
 		reset(k, c);
@@ -234,7 +238,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	/**
 	 * 全套鑽石甲、普通難度，被終界使者追。終界使者會瞬移，跑不掉(ARCHITECTURE §5.2)：撤退不能觸發，
 	 * 自衛原地打，血到停手線(終界使者一下 7，全鑽普通 6 + 1.89 = 7.9)時邊打邊吃熟牛肉。照常生怪。
-	 * 簡化：從血 9、飢餓 16 開始(試玩時撤退開始時血 7)，省掉先被打到這裡的時間；場地是平的終界石。
+	 * 簡化：從血 9、飢餓 16 開始，省掉先被打到這裡的時間；只有一隻終界使者，一開始就盯上玩家；場地是平的終界石。
 	 */
 	private void enderman(TestKit k, BlockPos c) throws Exception {
 		reset(k, c);
@@ -287,7 +291,10 @@ public class DragonGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 被終界使者追時不撤退、邊打邊吃(最低血量 " + low[0] + ")");
 	}
 
-	/** 龍懸停在 14 格高、24 格外：hunt 拿弓射，射中掉血。 */
+	/**
+	 * 龍懸停在 14 格高、24 格外：hunt 拿弓射，射中掉血。
+	 * 簡化：龍是自己生的、固定懸停不飛；玩家有抗性 V；場地是平的終界石。
+	 */
 	private void bow(TestKit k, BlockPos c) throws Exception {
 		reset(k, c);
 		k.give("bow", 1);
@@ -308,7 +315,10 @@ public class DragonGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 飛行時拿弓射(hp=" + dragonHp(k, c) + ")");
 	}
 
-	/** 清籠子的做法(S4.2o)：goto 到 6 格高的半空，Baritone 用身上的圓石墊上去。 */
+	/**
+	 * 清籠子的做法(S4.2o)：goto 到 6 格高的半空，Baritone 用身上的圓石墊上去。
+	 * 簡化：平的終界石，旁邊沒有龍和怪；玩家有抗性 V；圓石直接給。
+	 */
 	private void pillar(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("cobblestone", 32);
@@ -325,7 +335,10 @@ public class DragonGameTest implements FabricClientGameTest {
 		return cases != null && java.util.Arrays.asList(cases.split(",")).contains(name);
 	}
 
-	/** 主島上原版的龍戰：armor 裝(頭戴南瓜)、弓箭、食物(apples 時加 8 顆金蘋果)，水晶用指令清掉，hunt 打到龍死。 */
+	/**
+	 * 主島上原版的龍戰：armor 裝(頭戴南瓜)、弓箭、食物(apples 時加 8 顆金蘋果)，水晶用指令清掉，hunt 打到龍死。
+	 * 簡化：水晶用指令清掉，不用自己射；直接 tp 到主島；頭戴南瓜，終界使者不會被看一眼惹毛。
+	 */
 	private void fullFight(TestKit k, String armor, boolean apples) throws Exception {
 		k.ai.call(k.ctx, "stop");
 		k.clearInventory();

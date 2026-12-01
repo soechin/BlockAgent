@@ -24,6 +24,15 @@ import java.util.function.Consumer;
 
 /**
  * 只在開發環境存在的測試功能(docs/SPEC.md S10.1、M8.1)。全部在伺服器端執行，不是 MCP 工具。
+ * <p>
+ * 所有遊戲測試共同的簡化(各情境的「簡化：」只寫自己另外的)：
+ * <ul>
+ *   <li>世界是 Fabric 預設的超平坦世界(另外指定原版地形的除外)；難度簡單、固定白天、晴天、不自然生怪也不生動物。</li>
+ *   <li>場地是 {@link #flatArena}：一片石頭地板，上面清空 7 格高；方塊、怪、物品多半用指令直接放或直接給。</li>
+ *   <li>AI 由 {@link McpTestClient} 直接打 MCP，不經過模型；按鍵和滑鼠由測試 API 送。</li>
+ *   <li>朋友是伺服器的假玩家，不會自己動；方塊用伺服器直接放的，模組看來就是「別人的」。</li>
+ *   <li>每個情境結束時收拾場地(見 {@link #cleanUp})，下一個情境從乾淨的場地開始。</li>
+ * </ul>
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class TestKit {
@@ -467,7 +476,7 @@ public final class TestKit {
 		});
 		ctx.waitTicks(10);
 		boolean seen = ctx.computeOnClient(mc -> mc.level.players().stream().anyMatch(p -> p.getName().getString().equals(name)));
-		check(seen, "客戶端看不到假玩家 " + name + "(S13 風險 #3)");
+		check(seen, "客戶端看不到假玩家 " + name);
 		return f;
 	}
 }

@@ -1,7 +1,6 @@
 package blockagent.testkit;
 
 import baritone.api.BaritoneAPI;
-import blockagent.core.Session;
 import blockagent.game.ActionLog;
 import blockagent.game.Bari;
 import blockagent.testkit.mixin.WindowInvoker;
@@ -60,7 +59,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		suite.finish();
 	}
 
-	/** 暫停鍵和游標鍵的預設值不跟原版按鍵衝突。 */
+	/**
+	 * 暫停鍵和游標鍵的預設值不跟原版按鍵衝突。
+	 * 簡化：只比對預設按鍵，沒看使用者改過鍵或裝了其他模組的情況。
+	 */
 	private void keysNoConflict(TestKit k) {
 		// 預設鍵不能和原版按鍵衝突
 		boolean conflict = k.ctx.computeOnClient(mc -> {
@@ -73,7 +75,10 @@ public class SessionGameTest implements FabricClientGameTest {
 
 	}
 
-	/** 交棒給 AI 時放開游標；點遊戲畫面抓回游標不算接手也不算攻擊；轉視角不暫停、Baritone 不轉鏡頭；游標鍵放開和抓回。 */
+	/**
+	 * 交棒給 AI 時放開游標；點遊戲畫面抓回游標不算接手也不算攻擊；轉視角不暫停、Baritone 不轉鏡頭；游標鍵放開和抓回。
+	 * 簡化：滑鼠和按鍵由測試 API 送，不是真的滑鼠；視窗焦點不受作業系統干擾。
+	 */
 	private void mouseAndCursor(TestKit k, BlockPos c) {
 		k.ctx.runOnClient(mc -> mc.mouseHandler.grabMouse());
 		check(k.ctx.computeOnClient(mc -> mc.mouseHandler.isMouseGrabbed()), "交棒前應可用滑鼠轉視角");
@@ -118,7 +123,10 @@ public class SessionGameTest implements FabricClientGameTest {
 
 	}
 
-	/** AI 走路時鏡頭朝前進方向；按暫停鍵 1 秒內停下、不再送操作、取消任務、恢復滑鼠，並發出事件。 */
+	/**
+	 * AI 走路時鏡頭朝前進方向；按暫停鍵 1 秒內停下、不再送操作、取消任務、恢復滑鼠，並發出事件。
+	 * 簡化：鐵礦用指令放在平地的地板上，排成一列；暫停鍵由測試 API 送。
+	 */
 	private void pauseStops(TestKit k, BlockPos c) {
 		k.start();
 		// 遠處放礦，開始挖
@@ -158,7 +166,10 @@ public class SessionGameTest implements FabricClientGameTest {
 
 	}
 
-	/** 在遊戲畫面按下右鍵、介面打開後才放開：放開要清掉按著的狀態，恢復後不會馬上又被判成接手。 */
+	/**
+	 * 在遊戲畫面按下右鍵、介面打開後才放開：放開要清掉按著的狀態，恢復後不會馬上又被判成接手。
+	 * 簡化：介面是背包，按鍵和滑鼠由測試 API 送；關介面直接呼叫 closeContainer。
+	 */
 	private void rightClickRelease(TestKit k) {
 		if (k.agent().session.state() != blockagent.core.Session.State.PAUSED) {
 			k.start();
@@ -183,7 +194,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> !mc.mouseHandler.isMouseGrabbed()), "恢復 AI 時應再次釋放游標");
 	}
 
-	/** 暫停時反射不動(不吃東西、不滅火)。 */
+	/**
+	 * 暫停時反射不動(不吃東西、不滅火)。
+	 * 簡化：飢餓度和著火用指令直接設，旁邊沒有真的火。
+	 */
 	private void pausedNoReflex(TestKit k) throws Exception {
 		k.pressToggle(); // 暫停
 		k.eventsUntil("user_paused:", 3);
@@ -210,7 +224,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 暫停時反射沒有動作");
 	}
 
-	/** set_status 的文字顯示在 HUD 第二行。 */
+	/**
+	 * set_status 的文字顯示在 HUD 第二行。
+	 * 簡化：只看 HUD 要畫的文字，沒看畫面上真的畫出來的樣子。
+	 */
 	private void hudStatus(TestKit k) {
 		k.start();
 		var status = k.ai.call(k.ctx, "set_status", McpTestClient.args("text", "屋外有苦力怕，在避難屋等天亮"));
@@ -220,7 +237,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		System.out.println("[ok] HUD 顯示 set_status");
 	}
 
-	/** 失焦 1.5 秒：沒有暫停選單、遊戲沒暫停、goto 繼續走、不改使用者的 pauseOnLostFocus。 */
+	/**
+	 * 失焦 1.5 秒：沒有暫停選單、遊戲沒暫停、goto 繼續走、不改使用者的 pauseOnLostFocus。
+	 * 簡化：失焦是直接改視窗的焦點旗標，不是真的切到別的程式。
+	 */
 	private void t6(TestKit k, BlockPos c) {
 		BlockPos target = c.offset(-18, 0, 0);
 		var r = k.ai.call(k.ctx, "goto", args("x", target.getX(), "y", target.getY(), "z", target.getZ(), "wait_sec", 0));
@@ -242,7 +262,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 	}
 
-	/** 對照組：工作階段結束後 Mixin 不再介入，同樣的失焦會跳出暫停選單(不然失焦不暫停證明不了什麼)。 */
+	/**
+	 * 對照組：工作階段結束後 Mixin 不再介入，同樣的失焦會跳出暫停選單(不然失焦不暫停證明不了什麼)。
+	 * 簡化：同 unfocused_keeps_running，失焦是直接改視窗的焦點旗標。
+	 */
 	private void t6Control(TestKit k) {
 		check(!k.agent().session.inWorldSession(), "對照組要在工作階段結束後執行");
 		try {
@@ -271,7 +294,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(everUnfocused, "視窗的焦點狀態沒有變成 false，模擬失焦無效");
 	}
 
-	/** 結束工作階段後：停止接受動作，也不再放開使用者按住的移動鍵。 */
+	/**
+	 * 結束工作階段後：停止接受動作，也不再放開使用者按住的移動鍵。
+	 * 簡化：直接呼叫 session.end 結束工作階段，不是真的離開世界。
+	 */
 	private void endSessionAndVerifyHandback(TestKit k) {
 		k.ctx.runOnClient(_ -> k.agent().session.end(blockagent.core.Session.EndReason.LEFT_WORLD));
 		k.ctx.waitTicks(2);
@@ -283,7 +309,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(moved > 2.0, "結束後使用者按住前進鍵 1 秒只移動了 " + moved + " 格(按鍵被放開了？)");
 	}
 
-	/** 離開世界：等待中的 wait_events 在 2 秒內返回 left_world，之後不接受動作。 */
+	/**
+	 * 離開世界：等待中的 wait_events 在 2 秒內返回 left_world，之後不接受動作。
+	 * 簡化：離開的是單人世界，不是專用伺服器斷線(那個在 ServerAndCreativeGameTest)。
+	 */
 	private void t7LeftWorld(ClientGameTestContext ctx) throws Exception {
 		McpTestClient ai;
 		CompletableFuture<McpTestClient.Result> wait;

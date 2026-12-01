@@ -51,22 +51,25 @@ public class ObserveGameTest implements FabricClientGameTest {
 			k.start();
 			return c;
 		}).afterEach((k, c) -> k.cleanUp(c, 16))) {
-			arena.test("surroundings_groups", this::surroundingsGroups);
+			arena.test("surroundings_groups", (k, c) -> surroundingsGroups(k));
 			arena.test("find_blocks_groups", this::findBlocksGroups);
-			arena.test("item_id_hint", this::itemIdHint);
+			arena.test("item_id_hint", (k, c) -> itemIdHint(k));
 			arena.test("inspect_area_limit", this::inspectAreaLimit);
 			arena.test("flowing_water_hint", this::flowingWaterHint);
 			arena.test("read_signs_books", this::testSignsFramesAndBooks);
 			arena.test("ripe_crops", this::ripeCrops);
 			arena.test("find_blocks_height", this::findBlocksHeight);
 			arena.test("friend_sleeping_event", this::friendSleepingEvent);
-			arena.test("daybreak_event", this::daybreakEvent);
+			arena.test("daybreak_event", (k, c) -> daybreakEvent(k));
 		}
 		suite.finish();
 	}
 
-	/** get_surroundings 合併掃描後各組分得開(火算危險)，近處生物列座標與幼體，時間格式。 */
-	private void surroundingsGroups(TestKit k, BlockPos c) {
+	/**
+	 * get_surroundings 合併掃描後各組分得開(火算危險)，近處生物列座標與幼體，時間格式。
+	 * 簡化：方塊和雞用指令放在身邊幾格內，雞沒有 AI；火是靈魂沙上的靈魂火(不會熄、不會延燒)；周圍沒有別的東西。
+	 */
+	private void surroundingsGroups(TestKit k) {
 		// 合併掃描後各組還要分得開；火是危險。靈魂火放在靈魂沙上不會熄
 		k.cmd("execute as @p at @s run setblock ~3 ~-1 ~ soul_sand");
 		k.cmd("execute as @p at @s run setblock ~3 ~ ~ soul_fire");
@@ -89,7 +92,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] get_surroundings 分組、生物、時間格式");
 	}
 
-	/** find_blocks 的群組名稱：short_grass,tall_grass 找得到高草(掃描不出錯)、stairs 找得到樓梯。 */
+	/**
+	 * find_blocks 的群組名稱：short_grass,tall_grass 找得到高草(掃描不出錯)、stairs 找得到樓梯。
+	 * 簡化：範圍內只有一叢高草和一個樓梯。
+	 */
 	private void findBlocksGroups(TestKit k, BlockPos c) {
 		// 場地是石頭地，高草要長在草方塊上
 		k.cmd("execute as @p at @s run setblock ~2 ~-1 ~2 grass_block");
@@ -108,14 +114,20 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] find_blocks 群組名稱");
 	}
 
-	/** find_blocks 傳物品 ID 時報錯並提示那是物品。 */
-	private void itemIdHint(TestKit k, BlockPos c) {
+	/**
+	 * find_blocks 傳物品 ID 時報錯並提示那是物品。
+	 * 簡化：只看工具的回應。
+	 */
+	private void itemIdHint(TestKit k) {
 		var itemAsBlock = k.ai.call(k.ctx, "find_blocks", args("type", "wheat_seeds"));
 		k.expectError(itemAsBlock, "INVALID_ARGUMENT", "傳入物品 ID 應報錯");
 		check(itemAsBlock.reason().contains("this is an item id, not a block id"), "應該提示這是物品 ID：" + itemAsBlock.text());
 	}
 
-	/** inspect_area 的 limit 可以給到 80。 */
+	/**
+	 * inspect_area 的 limit 可以給到 80。
+	 * 簡化：只看 limit=80 被接受，範圍只有 3×2×3 的空地。
+	 */
 	private void inspectAreaLimit(TestKit k, BlockPos c) {
 		var area = k.ai.call(k.ctx, "inspect_area", args(
 			"from", (c.getX() - 1) + "," + c.getY() + "," + (c.getZ() - 1),
@@ -125,7 +137,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 
 	}
 
-	/** find_blocks(source_only) 濾掉流動水；空桶撈流動水報錯並附註 flowing 與 level。 */
+	/**
+	 * find_blocks(source_only) 濾掉流動水；空桶撈流動水報錯並附註 flowing 與 level。
+	 * 簡化：只有一格水源和它流出來的一格水。
+	 */
 	private void flowingWaterHint(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.cmd("tp @p " + TestKit.pos(c.offset(5, 0, 0)));
@@ -150,7 +165,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 流動水提示");
 	}
 
-	/** 雙面告示牌、非空物品展示框、書台讀取(自動關介面)與背包成書分頁讀取(不開 GUI)。 */
+	/**
+	 * 雙面告示牌、非空物品展示框、書台讀取(自動關介面)與背包成書分頁讀取(不開 GUI)。
+	 * 簡化：告示牌文字和書的內容由伺服器直接寫入，成書直接塞進背包。
+	 */
 	private void testSignsFramesAndBooks(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -243,7 +261,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 告示牌、展示框、書台與背包成書分頁讀取");
 	}
 
-	/** get_surroundings 只列自己的成熟作物(含自己的藤蔓結的西瓜)，排除沒熟的和別人的。 */
+	/**
+	 * get_surroundings 只列自己的成熟作物(含自己的藤蔓結的西瓜)，排除沒熟的和別人的。
+	 * 簡化：作物用指令放、成熟度直接設；「自己的」用 markOwned 直接標記，不是自己種的；「別人的」只是沒標記，沒有朋友在場。
+	 */
 	private void ripeCrops(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos ground = c.north(2).below(), stem = ground.above(), fruit = stem.west();
@@ -280,7 +301,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 觀察摘要只列自己的成熟作物");
 	}
 
-	/** find_blocks 先套高度篩選再取 max 個。 */
+	/**
+	 * find_blocks 先套高度篩選再取 max 個。
+	 * 簡化：範圍內只有兩塊金礦。
+	 */
 	private void findBlocksHeight(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos near = c.east(2), high = c.east(5).above(3);
@@ -295,7 +319,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] find_blocks 高度篩選");
 	}
 
-	/** 隊友睡覺時喚醒 wait_events(player_sleeping)，get_players 顯示 sleeping。 */
+	/**
+	 * 隊友睡覺時喚醒 wait_events(player_sleeping)，get_players 顯示 sleeping。
+	 * 簡化：假玩家不能真的上床：直接設睡姿和床的座標；時間直接跳到晚上。
+	 */
 	private void friendSleepingEvent(TestKit k, BlockPos c) {
 		TestKit.Friend friend = friend(k, c);
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -331,8 +358,11 @@ public class ObserveGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 隊友睡覺喚醒等待");
 	}
 
-	/** 過完夜晚跨進白天發 daybreak。 */
-	private void daybreakEvent(TestKit k, BlockPos c) {
+	/**
+	 * 過完夜晚跨進白天發 daybreak。
+	 * 簡化：時間用 /time set 直接跳，不是真的過一夜。
+	 */
+	private void daybreakEvent(TestKit k) {
 		// 過完夜晚跨進白天要發 daybreak
 		k.cmd("time set 13000");
 		k.ctx.waitTicks(5);

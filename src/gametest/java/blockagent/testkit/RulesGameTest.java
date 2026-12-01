@@ -79,6 +79,10 @@ public class RulesGameTest implements FabricClientGameTest {
 		suite.finish();
 	}
 
+	/**
+	 * 打玩家、寵物、村民，和村民交易、騎村民，拆、放、改別人的方塊都擋下；工具和最後防線都要擋。
+	 * 簡化：朋友是站著不動的假玩家；「朋友的方塊」是伺服器直接放的(對模組來說就是不是自己放的)；村民和駱駝沒有 AI、狼坐著；最後防線用直接呼叫遊戲介面模擬。
+	 */
 	private void t1(TestKit k, BlockPos c, TestKit.Friend ming) {
 		BlockPos planks = c.offset(0, 0, 2);
 		ming.place(planks, Blocks.OAK_PLANKS.defaultBlockState());
@@ -171,6 +175,7 @@ public class RulesGameTest implements FabricClientGameTest {
 	/**
 	 * 安全與所有權：蹲下放方塊不能疊到別人的半磚上(直接點和 place_block 都不行)、鋤頭不能鋤別人的草徑、
 	 * 別人的木板旁邊不能點火、自己放的門上半格也算自己的。
+	 * 簡化：「朋友的方塊」是伺服器直接放的；蹲下用按鍵狀態模擬，再直接呼叫 useItemOn。
 	 */
 	private void ownership(TestKit k, BlockPos c, TestKit.Friend ming) {
 		BlockPos slab = c.offset(-1, 0, 3), path = c.offset(3, -1, 1), fireFloor = c.offset(1, -1, 2), door = c.offset(-3, 0, -1);
@@ -283,7 +288,10 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.setBlock(ownCopper, Blocks.AIR.defaultBlockState());
 	}
 
-	/** Baritone 挖礦遇到朋友的木板包住唯一的礦：回報到不了，而且牆沒被拆(CalculationContextMixin)。 */
+	/**
+	 * Baritone 挖礦遇到朋友的木板包住唯一的礦：回報到不了，而且牆沒被拆(CalculationContextMixin)。
+	 * 簡化：礦只有一塊，被伺服器直接放的木板整個包住；範圍內沒有別的礦。
+	 */
 	private void protectedMine(TestKit k, BlockPos c, TestKit.Friend ming) {
 		BlockPos ore = c.offset(-10, 1, 10);
 		for (BlockPos p : BlockPos.betweenClosed(ore.offset(-1, -1, -1), ore.offset(1, 1, 1))) {
@@ -310,7 +318,10 @@ public class RulesGameTest implements FabricClientGameTest {
 		System.out.println("[ok] Baritone 挖礦被朋友的牆擋下，木板完好：" + text.lines().filter(l -> l.contains("task_failed") || l.startsWith("ERR")).findFirst().orElse(text));
 	}
 
-	/** 自己放的木板牆：goto 要繞過去不能拆，break_block 還是能拆。 */
+	/**
+	 * 自己放的木板牆：goto 要繞過去不能拆，break_block 還是能拆。
+	 * 簡化：牆只有 3×2，旁邊是空地，直接繞得過去。
+	 */
 	private void pathKeepsOwnWall(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.agent().events.drainAll();
@@ -355,7 +366,10 @@ public class RulesGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 尋路不拆自己的牆，break_block 還能拆");
 	}
 
-	/** 朋友公開說話：AI 收到原文、模組不自己做事；三種私訊都不交給 AI。 */
+	/**
+	 * 朋友公開說話：AI 收到原文、模組不自己做事；三種私訊都不交給 AI。
+	 * 簡化：朋友是假玩家，聊天和私訊由伺服器直接送給玩家；外掛的私訊用一行系統訊息模擬。
+	 */
 	private void t3(TestKit k, TestKit.Friend ming) {
 		// (a) 朋友公開說話：AI 收到原文
 		int before = TestKit.ACTIONS.get();
@@ -385,7 +399,10 @@ public class RulesGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 沒有自動行為，三種私訊都沒有交給 AI");
 	}
 
-	/** say 加 [AI] 前綴、擋指令；AI 發言時不加前綴或送指令，最後防線丟掉。 */
+	/**
+	 * say 加 [AI] 前綴、擋指令；AI 發言時不加前綴或送指令，最後防線丟掉。
+	 * 簡化：發言間隔設成 0；最後防線用直接呼叫連線的 sendChat、sendCommand 模擬。
+	 */
 	private void aiChatGuard(TestKit k) {
 		var a = k.agent();
 		a.chatPolicy.setMinIntervalMs(0);
@@ -410,7 +427,10 @@ public class RulesGameTest implements FabricClientGameTest {
 
 	}
 
-	/** AI 控制中，其他來源的聊天和指令一律擋下；使用者自己從聊天畫面打的放行。 */
+	/**
+	 * AI 控制中，其他來源的聊天和指令一律擋下；使用者自己從聊天畫面打的放行。
+	 * 簡化：使用者自己打字用 ChatScreen.handleChatInput 模擬，不是真的開聊天畫面打字。
+	 */
 	private void chatDefaultBlock(TestKit k) {
 		// AI 在控制時預設要檢查，沒有包 withAiFlag 的聊天和指令(含點連結的 sendUnattendedCommand)也一樣
 		SERVER_SAY.clear();

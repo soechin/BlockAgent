@@ -12,7 +12,6 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
@@ -98,7 +97,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 進出地獄送維度事件；地獄的 get_self 有傳送門冷卻、沒有天色；Baritone 不用水桶跳落，地獄墜落不倒水。 */
+	/**
+	 * 進出地獄送維度事件；地獄的 get_self 有傳送門冷卻、沒有天色；Baritone 不用水桶跳落，地獄墜落不倒水。
+	 * 簡化：用 tp 進出地獄，不是走門；地獄裡的落腳處是伺服器在 y=87 鋪的石頭平台；墜落是 tp 到 10 格高。
+	 */
 	private void dimensionEvents(TestKit k, BlockPos returnTo) throws Exception {
 		check(!baritone.api.BaritoneAPI.getSettings().allowWaterBucketFall.value, "應關閉 Baritone 水桶跳落");
 		k.onServer(s -> {
@@ -131,7 +133,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 維度切換、地獄床保護與水桶反射停用");
 	}
 
-	/** 地獄的床不能睡(會爆炸)。 */
+	/**
+	 * 地獄的床不能睡(會爆炸)。
+	 * 簡化：用 tp 去地獄；平台和床由伺服器直接放。
+	 */
 	private void netherBedRefused(TestKit k, BlockPos returnTo) {
 		k.onServer(s -> {
 			var nether = s.getLevel(Level.NETHER);
@@ -157,7 +162,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		return k.ctx.computeOnClient(mc -> mc.level.getBlockState(p).is(b));
 	}
 
-	/** 缺黑曜石回 MISSING_MATERIALS；補齊後蓋好 10 格框、墊 4 角、點火，門亮起來。 */
+	/**
+	 * 缺黑曜石回 MISSING_MATERIALS；補齊後蓋好 10 格框、墊 4 角、點火，門亮起來。
+	 * 簡化：平地；材料剛好夠，用指令給。
+	 */
 	private void buildPortal(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.give("minecraft:obsidian", 9);
@@ -177,7 +185,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 蓋門、墊角、點火");
 	}
 
-	/** 一般 goto 的直線剛好穿過傳送門，Baritone 要繞過去，不能誤傳到地獄。 */
+	/**
+	 * 一般 goto 的直線剛好穿過傳送門，Baritone 要繞過去，不能誤傳到地獄。
+	 * 簡化：平地，門就擋在直線上，兩側是空地。
+	 */
 	private void walkAroundPortal(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, 1)));
 		k.ctx.waitTicks(5);
@@ -188,7 +199,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 一般走路不穿過傳送門");
 	}
 
-	/** portal enter 走進門、站到換維度，結果帶抵達點與對應座標。 */
+	/**
+	 * portal enter 走進門、站到換維度，結果帶抵達點與對應座標。
+	 * 簡化：門就是剛蓋好、在身邊的那座，平地。
+	 */
 	private void enterPortal(TestKit k) {
 		String r = untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 40)), 60);
 		check(r.contains("dim=the_nether") && r.contains("linked_xz=") && r.contains("from=overworld"),
@@ -197,7 +211,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 走進傳送門到地獄");
 	}
 
-	/** 地獄出口門框不能拆；地獄裡不報黑暗；地獄疙瘩算天然、mine 採得到。 */
+	/**
+	 * 地獄出口門框不能拆；地獄裡不報黑暗；地獄疙瘩算天然、mine 採得到。
+	 * 簡化：平台是伺服器在地獄蓋的地獄岩盒子，地獄疙瘩直接放成熟的。
+	 */
 	private void netherRules(TestKit k) {
 		k.ctx.waitTicks(10);
 		BlockPos frame = k.ctx.computeOnClient(mc -> {
@@ -239,7 +256,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 門框保護、地獄不報黑暗、採到地獄疙瘩");
 	}
 
-	/** 任務進行中被傳到別的維度，任務結束並說明原因。 */
+	/**
+	 * 任務進行中被傳到別的維度，任務結束並說明原因。
+	 * 簡化：換維度是 /tp 直接傳回主世界，不是走門。
+	 */
 	private void dimensionChangeEndsTask(TestKit k, BlockPos c) {
 		k.agent().events.drainAll();
 		var r = k.ai.call(k.ctx, "goto", args("x", 60, "y", 88, "z", 0, "wait_sec", 0));
@@ -251,7 +271,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 跨維度結束任務");
 	}
 
-	/** 主世界的地獄疙瘩是別人種的，不能拆。 */
+	/**
+	 * 主世界的地獄疙瘩是別人種的，不能拆。
+	 * 簡化：地獄疙瘩和靈魂沙是伺服器直接放的(算別人的)。
+	 */
 	private void overworldWartProtected(TestKit k, BlockPos c) {
 		if (k.ctx.computeOnClient(mc -> !mc.level.dimension().equals(Level.OVERWORLD))) {
 			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
@@ -283,7 +306,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		return k.ctx.computeOnClient(mc -> mc.player.getInventory().countItem(Items.ENDER_EYE));
 	}
 
-	/** 方向和伺服器的要塞定位一致；第二次在 side 丟，交叉出的 est 落在要塞附近。 */
+	/**
+	 * 方向和伺服器的要塞定位一致；第二次在 side 丟，交叉出的 est 落在要塞附近。
+	 * 簡化：難度和平(沒有怪)；起點用 tp 傳到要塞約 1800 格外，再把周圍 14 格整平；第二次也是 tp 到 side，不是走過去。
+	 */
 	private void throwEyes(TestKit k, BlockPos spawn) {
 		BlockPos far = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, spawn, 100, false));
 		check(far != null, "測試世界應有要塞");
@@ -342,7 +368,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(40);
 	}
 
-	/** 地獄沒有要塞，原版不丟也不扣眼睛，回 NOT_FOUND。 */
+	/**
+	 * 地獄沒有要塞，原版不丟也不扣眼睛，回 NOT_FOUND。
+	 * 簡化：用 tp 去地獄；平台是伺服器蓋的地獄岩盒子。
+	 */
 	private void netherEye(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.give("minecraft:ender_eye", 1);
@@ -365,7 +394,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		check(k.waitUntil(100, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "應回主世界");
 	}
 
-	/** 門框旁 build 拒絕；缺眼睛回缺料；fill 嵌滿亮門；enter 進終界。 */
+	/**
+	 * 門框旁 build 拒絕；缺眼睛回缺料；fill 嵌滿亮門；enter 進終界。
+	 * 簡化：終界門框用指令放在身邊的平地上，不是要塞裡生成的門框；眼睛直接給。
+	 */
 	private void fillAndEnter(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(20);

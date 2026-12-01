@@ -5,7 +5,6 @@ import blockagent.game.Agent;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
-import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 
 /**
@@ -29,6 +28,7 @@ public class SmokeGameTest implements FabricClientGameTest {
 		throw new AssertionError("找不到專案根目錄(settings.gradle)");
 	}
 
+	/** 簡化：進的是超平坦單人世界；MCP 由測試用戶端直接打 HTTP，不經過模型；按鍵用測試 API 送，不是真的鍵盤。 */
 	private void loads(ClientGameTestContext ctx) throws Exception {
 		Agent a = Agent.get();
 		check(a != null, "Agent 沒有建立");

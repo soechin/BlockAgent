@@ -1,6 +1,5 @@
 package blockagent.testkit;
 
-import blockagent.game.ActionLog;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -52,6 +51,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 	/**
 	 * 進食反射：飢餓度 10、身上有 1 塊腐肉和 10 根胡蘿蔔時吃胡蘿蔔，
 	 * 不會因為結束條件改看腐肉的數量而每 2 tick 開始又中止。
+	 * 簡化：飢餓度用指令直接設成 10；沒有怪、沒有任務在跑，只有進食反射自己。
 	 */
 	private void eatReflex(TestKit k) throws Exception {
 		k.clearInventory();
@@ -78,7 +78,10 @@ public class ReflexGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 進食反射吃了 " + (10 - carrots) + " 根胡蘿蔔，開始 " + starts + " 次");
 	}
 
-	/** 跟隨中從高處掉下：水桶反射接住，落地後原本的跟隨任務還在。 */
+	/**
+	 * 跟隨中從高處掉下：水桶反射接住，落地後原本的跟隨任務還在。
+	 * 簡化：朋友是不動、沒有重力的假玩家；用 tp 把玩家放到 11 格高，不是走著掉下去；落點是平的石頭地。
+	 */
 	private void fallKeepsTask(TestKit k, BlockPos c) {
 		TestKit.Friend friend = friend(k, c);
 		k.onServer(s -> {
@@ -104,7 +107,10 @@ public class ReflexGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 落地後保留原本的跟隨任務");
 	}
 
-	/** 自衛打死近處的骷髏後，順手撿起牠掉的骨頭才結束反射。 */
+	/**
+	 * 自衛打死近處的骷髏後，順手撿起牠掉的骨頭才結束反射。
+	 * 簡化：骷髏沒有 AI(不走、不射箭)、只有 6 血，挨打是用 /damage 指令假造的；穿全套鐵甲拿鐵劍；骨頭一定會掉。
+	 */
 	private void selfDefenseCollectsNearbyDrops(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("time set 1000");
@@ -137,7 +143,10 @@ public class ReflexGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 自衛擊殺後安全順手撿取戰利品");
 	}
 
-	/** 窄廊兩端地板凹槽都是岩漿、拉不開 3 格：避岩漿要很快收手，不原地等 30 秒。 */
+	/**
+	 * 窄廊兩端地板凹槽都是岩漿、拉不開 3 格：避岩漿要很快收手，不原地等 30 秒。
+	 * 簡化：窄廊是基岩蓋的、岩漿只有兩格，用 tp 直接放進去，不是走進去；沒有任務在跑。
+	 */
 	private void lavaAvoidGivesUp(TestKit k, BlockPos c) {
 		BlockPos base = c.offset(-6, 0, -6);
 		// 情境 1：1×4 窄廊兩端地板凹槽各有岩漿(dx=-4 與 dx=+1，dy=-1)，玩家從 dx=0 退到 dx=-2 後雖距岩漿仍 ≤ 3 格，但已非相鄰且無法再遠離，應迅速結束
@@ -176,10 +185,13 @@ public class ReflexGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 避岩漿反射在窄廊迅速結束，不會原地發呆 30 秒");
 	}
 
-	/** 被基岩圍在 1×1 格、旁邊凹槽是岩漿：避岩漿回 result=no_path 收手，之後不立刻再觸發。 */
+	/**
+	 * 被基岩圍在 1×1 格、旁邊凹槽是岩漿：避岩漿回 result=no_path 收手，之後不立刻再觸發。
+	 * 簡化：同 lava_avoid_gives_up 的窄廊，再用基岩封成 1×1；用 tp 直接放進去。
+	 */
 	private void lavaAvoidNoPath(TestKit k, BlockPos c) {
 		BlockPos base = c.offset(-6, 0, -6);
-		// 情境 1：1×4 窄廊兩端地板凹槽各有岩漿(dx=-4 與 dx=+1，dy=-1)，玩家從 dx=0 退到 dx=-2 後雖距岩漿仍 ≤ 3 格，但已非相鄰且無法再遠離，應迅速結束
+		// 先蓋跟 lava_avoid_gives_up 一樣的窄廊
 		for (int dx = -5; dx <= 2; dx++) {
 			for (int dz = -1; dz <= 1; dz++) {
 				k.setBlock(base.offset(dx, -2, dz), Blocks.BEDROCK.defaultBlockState());
@@ -196,7 +208,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		}
 		k.setBlock(base.offset(1, -1, 0), Blocks.LAVA.defaultBlockState());
 		k.setBlock(base.offset(-4, -1, 0), Blocks.LAVA.defaultBlockState());
-		// 情境 2：完全被基岩圍在 1×1 格且旁邊凹槽是岩漿，應迅速回 result=no_path 並進入靜默，不把 AI 卡在 BUSY
+		// 再封成 1×1 格，旁邊凹槽是岩漿：應迅速回 result=no_path 並進入靜默，不把 AI 卡在 BUSY
 		k.setBlock(base.offset(-1, 0, 0), Blocks.BEDROCK.defaultBlockState());
 		k.setBlock(base.offset(-1, 1, 0), Blocks.BEDROCK.defaultBlockState());
 		k.ctx.waitTicks(2);

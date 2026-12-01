@@ -69,7 +69,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		return k.server.computeOnServer(s -> k.me(s).getInventory().countItem(item));
 	}
 
-	/** 弓射 12 格外牆上的木按鈕(沒有碰撞箱，箭穿過去撞牆時按下)。 */
+	/**
+	 * 弓射 12 格外牆上的木按鈕(沒有碰撞箱，箭穿過去撞牆時按下)。
+	 * 簡化：平地、按鈕不動、12 格直線上沒有東西擋；沒有怪。
+	 */
 	private void bowPressesButton(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("bow", 1);
@@ -85,7 +88,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 弓射木按鈕");
 	}
 
-	/** 殭屍只有 4 血：count=3 射中一發就死，提早結束。 */
+	/**
+	 * 殭屍只有 4 血：count=3 射中一發就死，提早結束。
+	 * 簡化：殭屍沒有 AI(站著不動)、只有 4 血，在 15 格外的平地上。
+	 */
 	private void bowStopsWhenTargetDies(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("bow", 1);
@@ -98,7 +104,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 弓射殭屍、打死就停");
 	}
 
-	/** 珍珠丟到 10 格外的地板：傳送過去、扣 5 血；落點是岩漿時不丟、珍珠不少。 */
+	/**
+	 * 珍珠丟到 10 格外的地板：傳送過去、扣 5 血；落點是岩漿時不丟、珍珠不少。
+	 * 簡化：落點是 10 格外的平地；岩漿只有一格；沒有怪。
+	 */
 	private void pearlTeleportsAndRefusesLava(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("ender_pearl", 2);
@@ -118,7 +127,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 珍珠傳送與岩漿落點");
 	}
 
-	/** 玻璃屋頂下，朋友站在丟向殭屍的線上：高弧線被屋頂擋，低弧線先碰到朋友，不丟。 */
+	/**
+	 * 玻璃屋頂下，朋友站在丟向殭屍的線上：高弧線被屋頂擋，低弧線先碰到朋友，不丟。
+	 * 簡化：殭屍沒有 AI、朋友是站著不動的假玩家；屋頂是一整片玻璃。
+	 */
 	private void friendInLineBlocksTheThrow(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("snowball", 4);
@@ -138,7 +150,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 虛弱噴濺藥水：目標旁邊有村民時不丟；治療藥水丟到朋友腳下可以。 */
+	/**
+	 * 虛弱噴濺藥水：目標旁邊有村民時不丟；治療藥水丟到朋友腳下可以。
+	 * 簡化：殭屍和村民都沒有 AI(不動)；朋友是站著不動的假玩家。
+	 */
 	private void harmfulPotionNearVillagerRefused(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
@@ -159,6 +174,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		}
 	}
 
+	/** 簡化：只看工具的回應，場上沒有目標。 */
 	private void useItemPointsToShoot(TestKit k, BlockPos c) {
 		reset(k, c);
 		k.give("snowball", 1);
@@ -168,7 +184,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		check(count(k, Items.SNOWBALL) == 1, "雪球不該被丟出去");
 	}
 
-	/** 終界水晶 8 格內不射；退到 14 格外射爆。換一塊空地，免得爆炸影響其他情境。 */
+	/**
+	 * 終界水晶 8 格內不射；退到 14 格外射爆。換一塊空地，免得爆炸影響其他情境。
+	 * 簡化：水晶放在平地上(不在黑曜石柱頂、沒有籠子、沒有龍)；用 tp 退到 14 格外，不是自己走開。
+	 */
 	private void crystalTooCloseThenShot(TestKit k, BlockPos c) {
 		BlockPos c2 = c.offset(60, 0, 0);
 		k.flatArena(c2, 18);
