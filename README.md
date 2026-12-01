@@ -1,6 +1,6 @@
 # BlockAgent
 
-讓 AI(Claude Code 或 Codex)以一般玩家的身分玩 Minecraft Java 26.3。需求見 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，遊玩能力全圖鑑與完整度見 [docs/GAMEPLAY.md](docs/GAMEPLAY.md)，分工與共用規則(誰負責什麼、危險距離、血量門檻)見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，技術規格見 [docs/SPEC.md](docs/SPEC.md)。
+讓 AI(Claude Code 或 Codex)以一般玩家的身分玩 Minecraft Java 26.3。遊玩能力全圖鑑見 [docs/GAMEPLAY.md](docs/GAMEPLAY.md)，定位與架構見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全紅線、共用規則與系統契約見 [docs/SPEC.md](docs/SPEC.md)，開發護欄見 [docs/DEV_RULES.md](docs/DEV_RULES.md)，目前待辦見 [docs/REVIEW.md](docs/REVIEW.md)。
 
 ```mermaid
 flowchart LR
@@ -8,13 +8,13 @@ flowchart LR
     Mod --> World["遊戲世界"]
 ```
 
-AI 啟動時會帶上「怎麼玩」的提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)(方向見需求 6.2 節)。啟動後自動送出的開場白在 [prompts/kickoff.md](prompts/kickoff.md)。
+AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)，並自動送出開場白 [prompts/kickoff.md](prompts/kickoff.md)。
 
 ## 需要的東西
 
 - Minecraft Java 26.3、Java 25
 - Fabric Loader 0.20.1 以上、Fabric API `0.166.2+26.3`
-- Baritone `baritone-unoptimized-fabric-1.20.0.jar`([官方 release](https://github.com/cabaletta/baritone/releases/tag/v1.20.0)；要用 unoptimized 版)
+- Baritone `baritone-unoptimized-fabric-1.20.0.jar`([官方 release](https://github.com/cabaletta/baritone/releases/tag/v1.20.0)；必須使用 unoptimized 版)
 - Claude Code 2.1.331 或 codex-cli 0.172.0(其他版本啟動時會警告)
 
 ## 建置與安裝
@@ -23,12 +23,12 @@ AI 啟動時會帶上「怎麼玩」的提示詞 [prompts/how-to-play.md](prompt
 ./gradlew build
 ```
 
-把 `build/libs/blockagent-<版本>.jar`(版本號是建置時的日期加時間，例如 `blockagent-2026.11.22-1853.jar`)、Fabric API、Baritone 三個 jar 放進 `.minecraft/mods/`。
+把 `build/libs/blockagent-<版本>.jar`(版本號為建置時的日期與時間，例如 `blockagent-2026.11.22-1853.jar`)、Fabric API、Baritone 三個 jar 放進 `.minecraft/mods/`。
 
 ## 使用
 
 1. 開 Minecraft、進入世界。左上角會顯示「○ 待命 按 ` 開始」。
-2. 在終端機啟動 AI 端(互動視窗，你可以直接看輸出、跟它說話)。啟動後會自動送出一句開場白讓 AI 開始，想指定目標就直接在視窗裡跟它說：
+2. 在終端機啟動 AI 端(互動視窗，你可以直接看輸出、跟它說話)。啟動後會自動送出開場白讓 AI 開始，想指定目標就直接在視窗裡跟它說：
 
 ```bash
 bin/blockagent-claude
@@ -42,53 +42,46 @@ bin/blockagent-codex --login
 bin/blockagent-codex
 ```
 
-(Codex 第一次用要先 `--login`，它用的是專用的設定目錄 `~/.blockagent/codex-home`，不碰你的 `~/.codex`。)
+(Codex 第一次用要先 `--login`，它使用專用的設定目錄 `~/.blockagent/codex-home`，不碰 `~/.codex`。)
 
-腳本會自己找執行中的遊戲：正式版的連線資訊在 `~/.blockagent/runtime.json`，開發版(`./gradlew runClient`)的在專案的 `build/blockagent-home/runtime.json`。接上開發版時會印出「(接上開發版遊戲：…)」。
+腳本會自動尋找執行中的遊戲：正式版連線資訊在 `~/.blockagent/runtime.json`，開發版(`./gradlew runClient`)在專案的 `build/blockagent-home/runtime.json`。
 
-要指定 Claude 的模型，加上環境變數，例如 `BLOCKAGENT_CLAUDE_MODEL=haiku bin/blockagent-claude`(Codex 用 `BLOCKAGENT_CODEX_MODEL`)。
+### 模型與背景規劃
 
-Codex 預設用 `gpt-6.1-terra` 遊玩，定計畫或接到大目標時找 `gpt-6.2-sol` 幫忙規劃(`request_plan`)。規劃在背景跑，AI 不用停下來等；模組會自動附上 AI 的狀態、背包、記憶和最近的失敗，結果送回遊戲後成為「目前計畫」，每個任務結束時提醒 AI 下一步(docs/SPEC.md S5.6、S11.7)。規劃需要 Python 3.11 以上，沿用 BlockAgent 專用的 Codex 登入。要換規劃模型用 `BLOCKAGENT_PLANNER_MODEL`，設成空的就不開規劃、只用一個模型玩：
+- Claude Code 預設使用 `claude-haiku-5-5` 遊玩、`claude-sonnet-5-5` 背景規劃(`BLOCKAGENT_CLAUDE_MODEL` 可換遊玩模型)。
+- Codex 預設使用 `gpt-6.1-terra` 遊玩、`gpt-6.2-sol` 背景規劃(`BLOCKAGENT_CODEX_MODEL` 可換遊玩模型)。
+- 規劃服務(`request_plan`)在背景執行，需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §5、§9)。用 `BLOCKAGENT_PLANNER_MODEL` 換規劃模型，設成空字串即關閉規劃：
 
 ```bash
 BLOCKAGENT_PLANNER_MODEL= bin/blockagent-codex
 ```
 
-規劃呼叫的耗時、結果與 token 用量記在專用 Codex 目錄的 `blockagent-planner-usage.jsonl`。
+### 遊戲內操作
 
-3. 在遊戲裡按 `` ` `` 讓 AI 開始；再按一次立刻暫停。`\` 收起或展開左上角的 AI 面板。按鍵可以在控制設定裡改。
+3. 在遊戲裡按 `` ` `` 讓 AI 開始，再按一次立刻暫停；按 `\` 收起或展開左上角的 AI 面板(按鍵可在控制設定裡改)。
 
-AI 面板依序顯示目前動作、目標和 AI 回報的想法摘要。長期和短期目標同列，以「/」分隔。
+左上角面板最多 2 行：第一行由模組顯示狀態、反射標籤、目前任務與進度；第二行顯示 AI 用 `set_status` 寫的一句話。
 
-交給 AI 時會自動放開游標，可以直接移到另一個視窗。想看看周圍時在遊戲畫面點一下抓回游標(這一下不算攻擊，AI 也不會停)，轉視角時鏡頭交給你，停 3 秒後再跟著 AI 走；按左 Alt 放開或抓回游標。暫停或接手時恢復滑鼠轉視角。預設按下移動、跳躍、蹲下、攻擊或使用鍵時會接手。
+交給 AI 時會自動放開游標，方便切到其他視窗。想看看周圍時點一下遊戲畫面抓回游標(不算攻擊，AI 也不會停)，轉視角時鏡頭交給你，停 3 秒後恢復跟隨；按左 Alt 可切換放開或抓回游標。預設在遊戲畫面無介面時按下移動、跳躍、蹲下、攻擊或使用鍵即接手。
 
-生存和創造模式都能玩。創造模式下 AI 會從創造物品欄拿東西(`creative_take`)，不會飛；你讓它飛著的時候，它一開始移動就會先落地。
+生存和創造模式都能玩。創造模式下 AI 用 `creative_take` 拿材料、不會飛，飛著時一開始移動會先落地。
 
-AI 端只能用模組的工具：碰不到你電腦上的其他檔案和程式，也不能上網(docs/SPEC.md S11)。
+AI 端只能使用模組工具，碰不到本機其他檔案與程式，也不能上網([docs/SPEC.md](docs/SPEC.md) §9)。
 
-設定檔在 `.minecraft/config/blockagent.json`(發言間隔、閒置提醒、要鎖定開啟的反射等)。AI 改不了它。
-每個世界的記憶、目前計畫、所有權帳本和紀錄在 `.minecraft/blockagent/`。
+- 設定檔：`.minecraft/config/blockagent.json`(發言間隔、閒置提醒、鎖定反射等，AI 改不了)。
+- 各世界資料：`.minecraft/blockagent/`(記憶、目前計畫、所有權帳本、藍圖與紀錄)。
 
-## 測試(都不呼叫 AI)
+## 測試(皆不呼叫 AI)
 
 ```bash
 ./gradlew test
-```
-
-```bash
 ./gradlew cliTest
-```
-
-```bash
 ./gradlew runClientGameTest
 ```
 
-- `test`：單元測試(MCP 伺服器、規則、帳本、配方、彈道)。
-- `cliTest`：T8、T9。用本機的假模型伺服器啟動 Claude Code 和 Codex，確認它們只看得到模組的工具、越權的呼叫全部失敗。需要本機裝有兩個 CLI。
-- `runClientGameTest`：核心安全底線與 Mixin 整合測試(`SmokeGameTest`、`ChatGameTest`、`RulesGameTest`、`SessionGameTest`、`ServerAndCreativeGameTest`)。會開一個 Minecraft 視窗自動跑完，可加 `-PtestOnly=ChatGameTest,RulesGameTest` 只跑幾個。
-  `ServerAndCreativeGameTest` 會啟動專用伺服器驗證創造模式移動、`/fill` 權限與斷線收尾；執行時需加上 `-Peula=true` 表示同意 Minecraft EULA(`./gradlew runClientGameTest -Peula=true`)。
-  戰鬥測試可指定整場難度，例如 `./gradlew runClientGameTest -PtestOnly=ReflexGameTest,MeleeGameTest -PtestDifficulty=hard -PtestCase=difficulty_safety,hard_hunt,mixed,group_geared,group_cover`。
-
-### 規劃服務測試
-
-規劃服務的測試跟著 `./gradlew test` 一起跑(`pythonTest`)。規劃服務要 Python 3.11 以上(用到 `tomllib`)，`bin/python311` 會依序找 `python3.15`…`python3.11`、`python3`，也可以用 `BLOCKAGENT_PYTHON` 指定執行檔；macOS 內建的 `/usr/bin/python3`(3.9)不能用。
+- `test`：JUnit 單元測試(MCP、規則、帳本、配方、彈道、共用危險與生存決策)與規劃服務的 `pythonTest`(需要 Python 3.11 以上，`bin/python311` 會依序尋找 `python3.15`–`python3.11` 與 `python3`，亦可用 `BLOCKAGENT_PYTHON` 指定)。
+- `cliTest`：以本機假模型伺服器啟動 Claude Code 與 Codex，驗證兩者僅看得到模組工具且越權呼叫全部失敗(需要本機裝有兩個 CLI)。
+- `runClientGameTest`：無頭啟動 Minecraft 客戶端跑整合測試(依功能分為 `Smoke`、`Rules`、`Session`、`Reflex`、`Melee`、`Ranged`、`Task`、`Item`、`Observe`、`NetherEnd`、`Dragon`、`ServerAndCreative`、`NaturalCombat`、`Report` 等測試檔)。
+  - 只跑指定檔案或案例：`-PtestOnly=RulesGameTest,SessionGameTest`、`-PtestCase=pearl,brew`。
+  - 驗證專用伺服器(`ServerAndCreativeGameTest`)需加上 `-Peula=true` 表示同意 Minecraft EULA。
+  - 戰鬥測試可指定難度，例如 `./gradlew runClientGameTest -PtestOnly=ReflexGameTest,MeleeGameTest -PtestDifficulty=hard -PtestCase=difficulty_safety,hard_hunt,mixed,group_geared,group_cover`。

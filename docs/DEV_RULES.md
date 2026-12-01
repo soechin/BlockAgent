@@ -1,6 +1,6 @@
 # BlockAgent 開發與審查護欄
 
-> 整理自 `docs/REVIEW.md` 三輪複查與實玩經驗。凡是修改 `src/main`、`src/gametest`、`bin/` 或 `prompts/`，開發者與 AI 助理皆須遵守以下規則，避免修舊問題時引入同類回歸。
+> 凡是修改 `src/main`、`src/gametest`、`bin/` 或 `prompts/`，開發者與 AI 助理皆須遵守以下規則，避免修舊問題時引入同類回歸。
 
 ---
 
@@ -9,8 +9,8 @@
 - **變更回傳條件或前置假設必 grep 所有呼叫端**：例如在 `Combat.strike()` 加 `!hasLineOfSight` 時，必須逐一檢查 `melee`/`creeper`/`ranged` 的 `if (inReach) return;` 是否因此跳過 `approach()`；變更 `BuildPreflight` 的材料計數規則時，必須同步檢查 `Tools.build` 的錯誤回報公式。
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
-- **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §3)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事(REVIEW R44：反射和打龍各寫一份「離開龍息」，修了一份漏了另一份)。新的數值寫進出處與 ARCHITECTURE.md，SPEC 引用，不另寫。
-- **Baritone 設定只能由任務宣告**：任務要的設定一律寫在 `Task.adjustBaritone`，由 `Bari` 套用與還原(ARCHITECTURE §6)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
+- **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事。新的數值寫進出處與 `docs/SPEC.md`，不在其他地方另寫。
+- **Baritone 設定只能由任務宣告**：任務要的設定一律寫在 `Task.adjustBaritone`，由 `Bari` 套用與還原(`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---
 
@@ -41,7 +41,7 @@
 
 - **把高風險狀態決策抽成純邏輯**：涉及冷卻時間、戰術切換條件、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯，優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，並於 `src/test` 補毫秒級 JUnit 測試。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
-- **遊戲測試用真實環境**(REVIEW R47)：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的東西(真的龍火球、真的水晶)，物資照實際會帶的量，流程照 AI 實際的呼叫方式(含任務之間的空檔)；檢查也要看之後一段時間有沒有再出事。真的要簡化時，在測試裡寫明簡化了什麼、實際遊玩可能怎樣失敗。仍然只跑跟改動有關的測試。
+- **遊戲測試用真實環境**：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的東西(真的龍火球、真的水晶)，物資照實際會帶的量，流程照 AI 實際的呼叫方式(含任務之間的空檔)；檢查也要看之後一段時間有沒有再出事。真的要簡化時，在測試裡寫明簡化了什麼、實際遊玩可能怎樣失敗。仍然只跑跟改動有關的測試。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與 `./gradlew runClientGameTest`。
 
 ---
@@ -52,8 +52,8 @@
 
 - **標準中文標點保留全形**：`，。、：；「」…—？`。
 - **括號與運算/分隔符號一律半形(不額外加空白)**：`()`、`/`、`=`、`+`(例：`設定檔(時間上限)`、`開啟/恢復`、`0=不限時`、`單人+專用伺服器`)；程式碼內的運算子仍照語言慣例留白。
-- **數值與編號範圍用 en-dash**：`–`(例：`S5.1–S5.4`、`範圍 3–8`)，不用全形波浪號。
-- **遊戲內 HUD 用顏色和空白分段**(例：`● 挖 鐵礦 4/10 · 剩 42 分`)；計數和剩餘時間之間用 `·`。
+- **數值與編號範圍用 en-dash**：`–`(例：`§4–§6`、`範圍 3–8`)，不用全形波浪號。
+- **遊戲內 HUD 用顏色和空白分段**(例：`● 挖 鐵礦 4/10`)。
 - **文件圖表用 Mermaid**：架構圖、流程圖、狀態機一律使用 `mermaid` 區塊(`flowchart` / `stateDiagram-v2`)，不用 ASCII 框線繪圖。
 
 ---
@@ -95,6 +95,6 @@ Java 由工具把關，`./gradlew build` 任一項不過就失敗：
 - **改之前的樣子**：舊數值、舊做法、前後比較。
 - **待辦**：待確認、之後再定、要改成什麼。
 - **某次的經過**：事故分析、某次試玩或測試的結果(「第一次跑時…」)。
-- **重複的推導**：數值的依據(例如 `javap` 出處)寫在數值出處的註解，寫一次就好；文件只寫規則和數值，不重抄推導和一長串算例。
+- **重複的推導與程式碼翻譯**：數值的原版依據(例如 `javap` 出處)寫在程式碼註解，工具參數與錯誤碼明細以 `Tools.java`、`tools-snapshot.json`、`ErrorCode.java` 為準，測試細節寫在測試檔；文件只寫分工、契約、規則和數值，不重抄推導、算例或實作步驟。
 
-這些各有地方放：問題、待辦、事故分析寫進 `docs/REVIEW.md`；改了什麼、為什麼改寫在 commit 訊息；工作進度與交接寫在會話筆記(不進 repo)。
+這些各有地方放：問題、待辦、未定案設計與事故分析寫進 `docs/REVIEW.md`(修畢即清除，歷史留存於 git)；改了什麼、為什麼改寫在 commit 訊息；工作進度與交接寫在會話筆記(不進 repo)。
