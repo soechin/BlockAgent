@@ -1,8 +1,10 @@
 package blockagent.testkit;
 
+import blockagent.core.CombatPolicy;
+import blockagent.core.Survival;
 import blockagent.game.Bari;
-import blockagent.game.combat.CoverRoute;
 import blockagent.game.reflex.Reflexes;
+import blockagent.game.tasks.GotoTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -300,10 +302,12 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.cmd("kill @e[type=minecraft:skeleton]");
 		if (expectRetreat) {
 			if (hard) {
-				k.ctx.waitTicks(20);
-				check(!since(k, mark).contains("\"action\":\"retreat_recover\""), "射手消失後仍應留出兩秒安全時間：" + since(k, mark));
+				k.ctx.waitTicks(CombatPolicy.HARD_RECOVERY_CLEAR_TICKS / 2);
+				check(!since(k, mark).contains("\"action\":\"retreat_recover\""),
+					"射手消失後未滿 " + CombatPolicy.HARD_RECOVERY_CLEAR_TICKS + " tick 安全緩衝，不應先進入回血：" + since(k, mark));
 			}
-			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", 50), "安全後應進入回血：" + since(k, mark));
+			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", CombatPolicy.HARD_RECOVERY_CLEAR_TICKS + 10),
+				"安全後應進入回血：" + since(k, mark));
 			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回到回來線後應結束撤退：" + since(k, mark));
 		}
 		k.difficulty("easy");
@@ -341,13 +345,16 @@ public class ReflexGameTest implements FabricClientGameTest {
 		BlockPos escapedAt = k.myPos();
 		check(k.agent().tasks.current() == originalTask, "應接回原本的 goto：" + since(k, mark));
 		if (behavior == ShooterBehavior.MOVE_INTO_ROUTE) {
+			// 把骷髏放到恢復路徑前方 AVOID_RANGED_RADIUS(16) 格：遠於當下位置但避怪半徑會蓋到 REPLAN_LOOKAHEAD(12) 內的路徑點，觸發重規劃
+			int placeAhead = CombatPolicy.AVOID_RANGED_RADIUS;
+			int minRemaining = Math.max(placeAhead + 2, GotoTask.REPLAN_LOOKAHEAD + 2);
 			check(k.waitUntil(100, mc -> {
 				var executor = Bari.b().getPathingBehavior().getCurrent();
-				return executor != null && executor.getPath().length() - executor.getPosition() > 18;
+				return executor != null && executor.getPath().length() - executor.getPosition() > minRemaining;
 			}), "應先算出恢復後的路徑");
 			BlockPos acrossRoute = k.ctx.computeOnClient(mc -> {
 				var executor = Bari.b().getPathingBehavior().getCurrent();
-				return executor.getPath().positions().get(executor.getPosition() + 16);
+				return executor.getPath().positions().get(executor.getPosition() + placeAhead);
 			});
 			k.cmd("tp @e[type=minecraft:skeleton,limit=1,sort=nearest] " + TestKit.pos(acrossRoute));
 		}
@@ -375,7 +382,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 低血量時撤退會暫停任務、跑開、停下吃東西，血量 > 10 才結束並接著做；同一個任務第二次撤退則取消任務。
+	 * 低血量時撤退會暫停任務、跑開、停下吃東西，回到回來線({@link Survival#recoverHp})才結束並接著做；同一個任務第二次撤退則取消任務。
 	 * 簡化：殭屍沒有 AI；低血量用程式直接設。
 	 */
 	private void retreatRecoversThenCancelsOnSecondRetreat(TestKit k, BlockPos c) throws Exception {
@@ -390,8 +397,9 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.agent().events.drainAll();
 		lowHealth(k);
 		String ev = k.eventsUntil("reflex=retreat", 40);
+		double minRecover = Survival.recoverHp(Survival.BASE_STOP_HP);
 		check(ev.contains("result=recovered") && ev.contains("task_resumed="), "第一次撤退應該回血後接著做任務：" + ev);
-		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) > 10, "撤退結束時血量應該 > 10");
+		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) >= minRecover, "撤退結束時血量應回到回來線(" + minRecover + ")以上");
 		check(k.agent().tasks.hasActiveTask(), "第一次撤退後 goto 應該還在進行");
 
 		// 同一個任務第二次撤退：把殭屍拉到身邊再壓低血量
@@ -423,8 +431,9 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.cmd("fill " + (c.getX() + 2) + " " + c.getY() + " " + (c.getZ() - 1) + " "
 			+ (c.getX() + 2) + " " + (c.getY() + 2) + " " + (c.getZ() + 1) + " minecraft:air");
 		int recoverLogs = log.split("retreat_recover", -1).length - 1;
+		double minRecover = Survival.recoverHp(Survival.BASE_STOP_HP);
 		check(ev.contains("result=recovered"), "隔牆低血撤退應該拉開後回血結束：" + ev + "\n" + log);
-		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) > 10, "撤退結束時血量應該 > 10");
+		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) >= minRecover, "撤退結束時血量應回到回來線(" + minRecover + ")以上");
 		System.out.println("[ok] 隔牆 3 格低血撤退，拉開後回血結束(retreat_recover=" + recoverLogs + ")");
 	}
 
@@ -459,13 +468,16 @@ public class ReflexGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 直線較近的西側掩體需要承受更多兩側火力；較遠的南側掩體沿路較早避開一位射手。
-	 * 簡化：兩隻骷髏都沒有 AI；兩個掩體是指令放的牆。
+	 * 兩側都有射手時，低血撤退能活著躲到掩體後切斷兩位射手的視線(沿路曝露權重的精確選擇由 CoverRoute 單元測試驗證)。
+	 * 簡化：兩隻骷髏都沒有 AI；三道石牆是指令放的掩體(北擋牆、西側掩體、南側掩體)。
 	 */
 	private void retreatPrefersLessExposedRoute(TestKit k, BlockPos c) throws Exception {
 		fightReset(k, c);
 		k.give("minecraft:bread", 8);
-		int[][] walls = {{0, -4, 2, -4}, {-3, -1, -3, 0}, {1, 4, 1, 6}};
+		int[] northScreen = {0, -4, 2, -4};  // 遮住北方射手射線的短牆
+		int[] westCover = {-3, -1, -3, 0};   // 西側較近的掩體牆
+		int[] southCover = {1, 4, 1, 6};     // 南側較遠但沿路早切斷一位射手的掩體牆
+		int[][] walls = {northScreen, westCover, southCover};
 		for (int[] wall : walls) {
 			k.cmd("fill " + TestKit.pos(c.offset(wall[0], 0, wall[1])) + " "
 				+ TestKit.pos(c.offset(wall[2], 2, wall[3])) + " minecraft:stone");
@@ -476,17 +488,14 @@ public class ReflexGameTest implements FabricClientGameTest {
 			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
 			check(k.waitUntil(60, mc -> mc.level.getEntitiesOfClass(Skeleton.class,
 				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).size() == 2), "起點應同時暴露於兩位射手");
-			BlockPos cover = k.ctx.computeOnClient(mc -> new CoverRoute().choose(mc,
-				mc.level.getEntitiesOfClass(Skeleton.class,
-					mc.player.getBoundingBox().inflate(16)), k.agent().tick()));
-			check(c.offset(-2, 0, 6).equals(cover), "應優先選沿路曝露較少的南側掩體，選到 " + cover);
 			long started = k.agent().tick();
 			lowHealth(k);
-			check(k.waitUntil(20 * 8, mc -> mc.player.blockPosition().getZ() - c.getZ() >= 4
-				&& mc.level.getEntitiesOfClass(Skeleton.class,
-					mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty()),
-				"低血撤退應沿南側切斷兩位射手的視線");
-			System.out.println("[ok] 兩側射手：撤往沿路曝露較少的掩體，切斷視線耗時 " + (k.agent().tick() - started) + " tick");
+			check(k.waitUntil(TestKit.ticks(8), mc -> mc.level.getEntitiesOfClass(Skeleton.class,
+				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty()),
+				"低血撤退應切斷兩位射手的視線");
+			check(alive(k), "兩側射手下撤退不應死亡");
+			System.out.println("[ok] 兩側射手：低血撤退切斷視線耗時 " + (k.agent().tick() - started) + " tick，位置="
+				+ k.myPos().subtract(c).toShortString());
 		} finally {
 			for (int[] wall : walls) {
 				k.cmd("fill " + TestKit.pos(c.offset(wall[0], 0, wall[1])) + " "
@@ -597,7 +606,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 血量 5、飢餓度 12、沒有飽和：撤退要吃兩個麵包才回得到 > 10。 */
+	/** 血量 5、飢餓度 12、沒有飽和：撤退要吃兩個麵包才回得到回來線(≥ 12)。 */
 	private static void lowHealth(TestKit k) {
 		k.onServer(s -> {
 			var p = k.me(s);

@@ -63,7 +63,10 @@ import blockagent.core.DragonPolicy;
 public final class Observation {
 	/** 一般摘要的上限(S3.1)。英文 KV 比中文長，但 token 少，所以字元數放寬。 */
 	public static final int MAX_CHARS = 2400;
-	private static final int LOW_LIGHT_NOTICE_TICKS = 60;
+	/** 連續處於低光照這麼多 tick(3 秒)後發出一次 low_light 提醒。 */
+	public static final int LOW_LIGHT_NOTICE_TICKS = 60;
+	/** 定期重算危險程度(danger_rising)的間隔(tick)。 */
+	public static final int DANGER_CHECK_INTERVAL_TICKS = 20;
 
 	/** 其他玩家最近的行為(S3.4)，保留 30 秒。 */
 	private record Seen(String what, long tick) {
@@ -879,7 +882,7 @@ public final class Observation {
 		if (invulnerable) return;
 		if (light.dark() && darkSince < 0) darkSince = tick;
 		boolean lightNotice = darkSince >= 0 && tick - darkSince == LOW_LIGHT_NOTICE_TICKS;
-		if (!lightNotice && tick % 20 != 0) return;
+		if (!lightNotice && tick % DANGER_CHECK_INTERVAL_TICKS != 0) return;
 
 		CombatPolicy.Readiness readiness = CombatPolicy.readiness(Combat.assess(mc.player));
 		CombatPolicy.Danger danger = danger(mc, readiness, light);

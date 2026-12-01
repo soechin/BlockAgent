@@ -50,7 +50,7 @@ public class RulesGameTest implements FabricClientGameTest {
 			ming = k.spawnFriend("Ming", c.offset(2, 0, 0));
 			return c;
 		})) {
-			arena.test("protected_targets", (k, c) -> t1(k, c, ming));
+			arena.test("protected_targets", (k, c) -> protectedTargets(k, c, ming));
 			arena.test("ownership", (k, c) -> {
 				k.start();
 				ownership(k, c, ming);
@@ -65,7 +65,7 @@ public class RulesGameTest implements FabricClientGameTest {
 			});
 			arena.test("chat_from_friends", (k, c) -> {
 				k.start();
-				t3(k, ming);
+				chatFromFriends(k, ming);
 			});
 			arena.test("ai_chat_guard", (k, c) -> {
 				k.start();
@@ -83,7 +83,7 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 打玩家、寵物、村民，和村民交易、騎村民，拆、放、改別人的方塊都擋下；工具和最後防線都要擋。
 	 * 簡化：朋友是站著不動的假玩家；「朋友的方塊」是伺服器直接放的(對模組來說就是不是自己放的)；村民和駱駝沒有 AI、狼坐著；最後防線用直接呼叫遊戲介面模擬。
 	 */
-	private void t1(TestKit k, BlockPos c, TestKit.Friend ming) {
+	private void protectedTargets(TestKit k, BlockPos c, TestKit.Friend ming) {
 		BlockPos planks = c.offset(0, 0, 2);
 		ming.place(planks, Blocks.OAK_PLANKS.defaultBlockState());
 		BlockPos copper = c.offset(-2, 0, 0);
@@ -370,7 +370,7 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 朋友公開說話：AI 收到原文、模組不自己做事；三種私訊都不交給 AI。
 	 * 簡化：朋友是假玩家，聊天和私訊由伺服器直接送給玩家；外掛的私訊用一行系統訊息模擬。
 	 */
-	private void t3(TestKit k, TestKit.Friend ming) {
+	private void chatFromFriends(TestKit k, TestKit.Friend ming) {
 		// (a) 朋友公開說話：AI 收到原文
 		int before = TestKit.ACTIONS.get();
 		ming.say("好餓");

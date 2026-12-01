@@ -1,6 +1,12 @@
 package blockagent.testkit;
 
+import blockagent.core.TunnelPlanner;
+import blockagent.core.TunnelPlanner;
 import blockagent.game.Bari;
+import blockagent.game.BurnEdges;
+import blockagent.game.Inv;
+import blockagent.game.BurnEdges;
+import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -395,7 +401,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(brk.contains("broken"), "silk_touch break_block 應成功：" + brk);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.DIAMOND_PICKAXE)
 					&& st.getEnchantments().entrySet().stream().anyMatch(e -> e.getKey().getRegisteredName().endsWith("silk_touch"))) {
@@ -423,7 +429,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			var p = k.me(s);
 			boolean diamonds = p.getInventory().countItem(Items.DIAMOND) >= 2;
 			int fortuneDmg = -1;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.DIAMOND_PICKAXE)
 					&& st.getEnchantments().entrySet().stream().anyMatch(e -> e.getKey().getRegisteredName().endsWith("fortune"))) {
@@ -467,7 +473,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			var p = k.me(s);
 			int ironDmg = -1;
 			int diaDmg = -1;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_PICKAXE)) ironDmg = st.getDamageValue();
 				if (st.is(Items.DIAMOND_PICKAXE)) diaDmg = st.getDamageValue();
@@ -485,7 +491,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			var p = k.me(s);
 			int ironDmg = -1;
 			int diaDmg = -1;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_PICKAXE)) ironDmg = st.getDamageValue();
 				if (st.is(Items.DIAMOND_PICKAXE)) diaDmg = st.getDamageValue();
@@ -543,7 +549,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			int ironSlot = -1;
 			int ironDmg = -1;
 			int stoneDmg = -1;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_PICKAXE)) {
 					ironSlot = i;
@@ -573,17 +579,17 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
 
-		// 2. dig_tunnel 火把護欄測試
+		// 火把護欄檢查
 		k.clearInventory();
 		k.give("minecraft:diamond_pickaxe", 1);
 		var noTorch = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 4, "torch_every", 8));
 		k.expectError(noTorch, "MISSING_MATERIALS", "torch_every=8 無火把應回 MISSING_MATERIALS");
 		check(noTorch.text().contains("charcoal"), "缺火把提示應提及木炭：" + noTorch.text());
 
-		var tooLongUnlit = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 13, "torch_every", 0));
-		k.expectError(tooLongUnlit, "INVALID_ARGUMENT", "torch_every=0 超過 12 格應回 INVALID_ARGUMENT");
+		var tooLongUnlit = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", TunnelPlanner.MAX_UNLIT_LENGTH + 1, "torch_every", 0));
+		k.expectError(tooLongUnlit, "INVALID_ARGUMENT", "torch_every=0 超過無火把上限(" + TunnelPlanner.MAX_UNLIT_LENGTH + " 格)應回 INVALID_ARGUMENT");
 
-		// 3. 在平坦場地上方建造封閉石頭山體(超平坦地面為 y=-60，往上抬高避免撞到基岩 y=-64)
+		// 在平坦場地上方建造封閉石頭山體(超平坦地面為 y=-60，往上抬高避免撞到基岩 y=-64)
 		BlockPos base = c.offset(0, 4, -10);
 		// 蓋出一座石塊量體：x in [base.x-1..base.x+14], y in [base.y-3..base.y+4], z in [base.z-2..base.z+2]
 		k.onServer(s -> {
@@ -644,7 +650,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(10, 0, 0)).is(Blocks.OAK_PLANKS)),
 			"他人橡木板應保持完整");
 
-		// 4. stairs_down 階梯下挖 3 格(從高處乾淨起點下挖至 y-3，保留離基岩的安全距離)
+		// 階梯下挖 3 格(從高處乾淨起點下挖至 y-3，保留離基岩的安全距離)
 		BlockPos stairStart = c.offset(-10, 6, -10);
 		k.onServer(s -> {
 			var lvl = s.overworld();
@@ -672,7 +678,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
 		k.cmd("fill " + TestKit.pos(stairStart.offset(-1, -5, -2)) + " " + TestKit.pos(stairStart.offset(6, 3, 2)) + " minecraft:air");
-		System.out.println("[ok] smelt 原木燒木炭與 dig_tunnel 全場景");
+		System.out.println("[ok] dig_tunnel 護欄、遇礦/岩漿/保護方塊停下與階梯下挖");
 	}
 
 	/**
@@ -919,14 +925,15 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * goto 已經算好路線後，路上才出現岩漿(在掃描範圍內或外)：走到，沒碰到岩漿、沒著火。
-	 * 簡化：岩漿是伺服器直接放的源頭，用 tick freeze 凍住不流。
+	 * goto 已經算好路線後，路上才出現燃燒邊緣：outsideScan=false 在掃描範圍內({@link BurnEdges#RANGE})途中點火；
+	 * outsideScan=true 在掃描範圍外放岩漿(走近才進掃描範圍)。兩種都要避開落腳點、沒著火並抵達。
+	 * 簡化：火與岩漿由伺服器直接放，用 tick freeze 凍住不流也不滅。
 	 */
 	private void walkPastNewBurnEdge(TestKit k, BlockPos c, boolean outsideScan) throws Exception {
 		fightReset(k, c);
-		BlockPos edge = c.east(outsideScan ? 26 : 16);
+		BlockPos edge = c.east(outsideScan ? BurnEdges.RANGE + 2 : BurnEdges.RANGE - 8);
 		BlockPos source = edge.south();
-		BlockPos to = c.east(29);
+		BlockPos to = c.east(BurnEdges.RANGE + 5);
 		int mark = mark(k);
 		k.cmd("tick freeze");
 		try {

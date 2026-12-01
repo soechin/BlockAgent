@@ -1,5 +1,7 @@
 package blockagent.testkit;
 
+import blockagent.game.Observation;
+import blockagent.game.Observation;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -399,7 +401,9 @@ public class ObserveGameTest implements FabricClientGameTest {
 		k.agent().events.drainAll();
 
 		k.cmd("tp @p " + TestKit.pos(dark));
-		k.ctx.waitTicks(25);
+		int halfNotice = Observation.LOW_LIGHT_NOTICE_TICKS / 2;
+		int beforeNotice = Observation.LOW_LIGHT_NOTICE_TICKS - 20;
+		k.ctx.waitTicks(halfNotice);
 		String brief = k.ai.call(k.ctx, "get_self").text();
 		check(brief.contains("danger=medium reasons=dark,gear_weak")
 			&& brief.contains("block_light=0 sky_light=0 sky_visible=false"), "白天的暗處應是中度風險：" + brief);
@@ -408,17 +412,17 @@ public class ObserveGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(10);
 		k.cmd("tp @p " + TestKit.pos(dark));
-		k.ctx.waitTicks(40);
+		k.ctx.waitTicks(beforeNotice);
 		String early = k.ai.call(k.ctx, "get_self").text();
 		check(!early.contains("low_light:"), "回到亮處後應重新計算昏暗時間：" + early);
-		k.ctx.waitTicks(25);
+		k.ctx.waitTicks(Observation.LOW_LIGHT_NOTICE_TICKS - beforeNotice + 5);
 		String sustained = k.ai.call(k.ctx, "get_self").text();
 		check(sustained.lines().anyMatch(line -> line.contains("low_light: danger=medium")
 				&& line.contains("pos=" + TestKit.pos(dark).replace(' ', ','))
 				&& line.contains("block_light=0 sky_light=0 sky_visible=false"))
 			&& !sustained.contains("danger_rising:"),
 			"持續昏暗應送出附光照與座標的提醒：" + sustained);
-		k.ctx.waitTicks(25);
+		k.ctx.waitTicks(Observation.DANGER_CHECK_INTERVAL_TICKS + 5);
 		String repeated = k.ai.call(k.ctx, "get_self").text();
 		check(!repeated.contains("low_light:"), "同一段昏暗只提醒一次：" + repeated);
 		k.setBlock(dark, Blocks.TORCH.defaultBlockState());
@@ -438,7 +442,8 @@ public class ObserveGameTest implements FabricClientGameTest {
 		for (int z = 0; z < 3; z++) {
 			k.cmd("execute at @p run summon minecraft:zombie ~20 ~ ~" + z + " {NoAI:1b,PersistenceRequired:1b}");
 		}
-		k.ctx.waitTicks(22);
+		// 跨越一次危險檢查週期(DANGER_CHECK_INTERVAL_TICKS)以觸發 danger_rising
+		k.ctx.waitTicks(Observation.DANGER_CHECK_INTERVAL_TICKS + 2);
 		String high = k.ai.call(k.ctx, "get_self").text();
 		check(high.contains("danger_rising: danger=high") && high.contains("hostiles:3")
 			&& !high.contains("low_light:"), "遇到怪群應直接告警：" + high);

@@ -79,7 +79,9 @@ public final class Combat {
 
 	public static final double TRIGGER_RANGE = Threats.DEFAULT_RANGE;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
-	private static final double MELEE_RANGE = 8;
+	public static final double MELEE_RANGE = 8;
+	/** 對近戰敵對怪起手拉弓的最低距離(格)。 */
+	public static final double BOW_START_MIN_DIST = 6;
 	/** 走不近：這麼多 tick 沒有更接近(砍中或擋箭時重算，R2)。 */
 	private static final int STALL_TICKS = 60;
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
@@ -835,7 +837,7 @@ public final class Combat {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
 		List<CombatPolicy.MeleeThreat> others = meleeThreatsNear(mc);
 		List<LivingEntity> shooters = archersSeeingMe(mc);
-		if (los && target instanceof Enemy && Bow.canShoot(target) && (d > 6 || keepDrawing(mc.player, d, 3.5))
+		if (los && target instanceof Enemy && Bow.canShoot(target) && (d > BOW_START_MIN_DIST || keepDrawing(mc.player, d, CombatPolicy.BOW_CONTINUE_MIN_DIST))
 			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false))
 			&& shoot(mc, "bow_first", 4.5)) return;
 		List<CombatPolicy.MeleeThreat> melee = others;

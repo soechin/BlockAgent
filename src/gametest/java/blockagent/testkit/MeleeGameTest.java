@@ -3,6 +3,7 @@ package blockagent.testkit;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.Deflect;
 import blockagent.game.combat.ShieldGuard;
+import blockagent.game.combat.Threats;
 import blockagent.game.reflex.Reflexes;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -27,6 +28,7 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.anyReflex;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.disableNaturalRegen;
 import static blockagent.testkit.TestKit.fightReset;
 import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gearUp;
@@ -446,7 +448,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 豬布林弩手：穿金甲時是中立的，不先動手；換成鐵頭盔後認得牠是威脅，在 6 格外就開始自衛、對弩舉盾。
+	 * 豬布林弩手：穿金甲時是中立的，不先動手；換成鐵頭盔後認得牠是遠程威脅，在近戰範圍({@link Combat#MELEE_RANGE})外就開始自衛並對弩舉盾。
 	 * 簡化：豬布林用指令給弩、不會殭屍化；裝備直接放進格子。
 	 */
 	private void respondToPiglinCrossbow(TestKit k, BlockPos c) throws Exception {
@@ -455,7 +457,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 		k.cmd("item replace entity @p armor.head with minecraft:golden_helmet");
 		k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
 		int mark = mark(k);
-		k.cmd("execute as @p at @s run summon minecraft:piglin ~9 ~ ~ {IsImmuneToZombification:1b,PersistenceRequired:1b}");
+		k.cmd("execute as @p at @s run summon minecraft:piglin ~11 ~ ~ {IsImmuneToZombification:1b,PersistenceRequired:1b}");
 		k.cmd("item replace entity @e[type=minecraft:piglin] weapon.mainhand with minecraft:crossbow");
 		k.ctx.waitTicks(40);
 		check(mobCount(k, EntityTypes.PIGLIN) == 1 && !since(k, mark).contains("self_defense_start"),
@@ -465,9 +467,10 @@ public class MeleeGameTest implements FabricClientGameTest {
 		check(waitLog(k, mark, "shield_vs_bow", 20 * 8), "應對豬布林的弩舉盾：" + since(k, mark));
 		String log = since(k, mark);
 		var start = Pattern.compile("self_defense_start[^\n]*piglin[^\n]*dist=([0-9]+\\.[0-9]+)").matcher(log);
-		check(start.find() && Double.parseDouble(start.group(1)) > 6, "應在舊有六格範圍外觸發自衛：" + log);
+		check(start.find() && Double.parseDouble(start.group(1)) > Combat.MELEE_RANGE,
+			"遠程豬布林弩手應在近戰範圍(" + Combat.MELEE_RANGE + " 格)外即觸發自衛：" + log);
 		k.difficulty("easy");
-		System.out.println("[ok] 金甲中立、無金甲時在六格外對弩手舉盾");
+		System.out.println("[ok] 金甲中立、無金甲時在近戰範圍外即對弩手舉盾");
 	}
 
 	/**
@@ -492,7 +495,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 		// 烈焰使者一冒火就算衝著自己來，自衛可能比 hunt 先接手：兩者近戰命中都算
 		check((log.contains("hunt_attack") || log.contains("self_defense_attack")) && !log.contains("on_fire"), "應近戰命中，且著火不觸發反射：" + log);
 		k.difficulty("easy");
-		System.out.println("[ok] T18(f) 沒弓近戰打死烈焰使者");
+		System.out.println("[ok] 沒弓近戰打死烈焰使者");
 	}
 
 	/**
@@ -612,7 +615,8 @@ public class MeleeGameTest implements FabricClientGameTest {
 		check(waitLog(k, mark, "shield_vs_ghast", 20 * 30), "沒弓被地獄幽靈攻擊時應舉盾：" + since(k, mark));
 		String log = since(k, mark);
 		var start = java.util.regex.Pattern.compile("ghast targeting_you dist=([0-9.]+)").matcher(log);
-		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就處理地獄幽靈：" + log);
+		check(start.find() && Double.parseDouble(start.group(1)) > Threats.DEFAULT_RANGE,
+			"應在一般射程(" + Threats.DEFAULT_RANGE + " 格)外就處理地獄幽靈：" + log);
 		check(!log.contains("flee_ghast"), "沒弓時不應往遠處跑：" + log);
 		k.cmd("kill @e[type=minecraft:ghast]");
 		k.difficulty("easy");
@@ -635,7 +639,8 @@ public class MeleeGameTest implements FabricClientGameTest {
 		check(waitLog(k, mark, "fight_summary", 40), "應留下統計：" + since(k, mark));
 		String log = since(k, mark);
 		var start = java.util.regex.Pattern.compile("blaze targeting_you dist=([0-9.]+)").matcher(log);
-		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就處理烈焰使者：" + log);
+		check(start.find() && Double.parseDouble(start.group(1)) > Threats.DEFAULT_RANGE,
+			"應在一般射程(" + Threats.DEFAULT_RANGE + " 格)外就處理烈焰使者：" + log);
 		String summary = summaryOf(log, "blaze");
 		check(alive(k) && summary.matches(".* swings=[1-9][0-9]* .*"), "應近戰打死烈焰使者：" + summary);
 		k.difficulty("easy");
@@ -707,7 +712,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 衛道士拿斧頭：先用盾擋下一斧(盾會停用 5 秒)，趁牠冷卻砍死，掉血要少。
+	 * 衛道士拿斧頭(會停用盾牌 5 秒)：存活並打死衛道士；盾停用狀態與剩餘血量印出供觀察。
 	 * 簡化：衛道士用指令生、手上補一把鐵斧。
 	 */
 	private void vindicatorKeepsShield(TestKit k, BlockPos c) throws Exception {
@@ -863,6 +868,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 		double recover = k.ctx.computeOnClient(mc -> blockagent.core.Survival.recoverHp(blockagent.core.Survival.stopHp(
 			blockagent.game.SurvivalScan.difficulty(mc.player), 20, 8, java.util.List.of(blockagent.core.Survival.Foe.melee("iron_golem", 2)),
 			false, java.util.List.of())));
+		// +0.5 容差：waitFor 每 10 tick 取樣一次，最低血量可能略高於實際瞬時低點
 		check(killed || low[0] < recover + 0.5, "滿血 hunt 不應該一開始就脫身(最低血量 " + low[0] + "，回來線 " + recover + ")：" + summaries(log));
 		System.out.println("[ok] 鐵傀儡 hunt：" + (killed ? "打死" : "打不贏脫身") + "，最低血量 " + low[0] + " | " + summaries(log));
 	}
@@ -952,15 +958,13 @@ public class MeleeGameTest implements FabricClientGameTest {
 	private void dodgeEvokerFangs(TestKit k, BlockPos c) throws Exception {
 		int mark = gearUp(k, c, true);
 		k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
-		k.onServer(s -> {
-			k.me(s).getFoodData().setFoodLevel(17);
-			k.me(s).getFoodData().setSaturation(0);
-		});
+		disableNaturalRegen(k);
 		k.cmd("damage @p 1 minecraft:mob_attack by @e[type=minecraft:evoker,limit=1]");
 		check(waitLog(k, mark, "self_defense_start", 50), "應先進入自衛");
 		float hp = k.server.computeOnServer(s -> k.me(s).getHealth());
 		k.onServer(s -> {
 			var player = k.me(s);
+			// warmupDelayTicks=3：讓尖牙很快冒出來，測即時閃避
 			player.level().addFreshEntity(new EvokerFangs(player.level(), player.getX(), player.getY(),
 				player.getZ(), 0, 3, null));
 		});
@@ -1022,7 +1026,9 @@ public class MeleeGameTest implements FabricClientGameTest {
 				var zombie = EntityTypes.ZOMBIE.create(p.level(), EntitySpawnReason.COMMAND);
 				check(zombie != null, "應能生成殭屍");
 				zombie.setBaby(fast);
-				zombie.setPos(p.getX() - (fast ? 2 : 5.5), p.getY(), p.getZ());
+				// 小殭屍速度快、貼身(2 格)會先打斷追擊；一般殭屍速度慢、5.5 格外追不上，應先解決射手(規則見 CombatPolicy.shouldFightPursuer)
+				double behind = fast ? 2.0 : 5.5;
+				zombie.setPos(p.getX() - behind, p.getY(), p.getZ());
 				zombie.setTarget(p);
 				zombie.setHealth(6f);
 				zombie.setPersistenceRequired();
@@ -1134,7 +1140,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 					return "zombie d=" + fmtD(e.distanceTo(p)) + " dot_look=" + fmtD(d.dot(look.multiply(1, 0, 1).normalize())) + " zombie_burning=" + e.isOnFire();
 				}).orElse("no zombie") + " using=" + p.isUsingItem() + " dmg=" + (p.getLastDamageSource() == null ? "?" : p.getLastDamageSource().getMsgId());
 			});
-			if (first[0] != null && first[0].endsWith("]")) return true;
 			return mobCount(k, EntityTypes.ZOMBIE) == 0 && mobCount(k, EntityTypes.SKELETON) == 0;
 		});
 		String log = since(k, mark);
@@ -1146,18 +1151,20 @@ public class MeleeGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 界伏蚌子彈飛過來、旁邊站著村民：用劍打掉子彈，不打到村民。
+	 * 界伏蚌子彈飛過來、旁邊站著村民(落在原版劍橫掃範圍 inflate(1, 0.25, 1) 內)：自動改用背包裡的斧頭打掉子彈，不傷到村民。
 	 * 簡化：子彈和村民用程式直接生在身邊(沒有界伏蚌)；村民沒有 AI；直接呼叫打擊的判斷，不是自衛接手。
 	 */
 	private void deflectBesideVillager(TestKit k, BlockPos c) {
 		fightReset(k, c);
 		k.cmd("item replace entity @p weapon.mainhand with minecraft:iron_sword");
+		// 背包放鐵斧：原版劍橫掃會波及子彈旁 1 格內的村民，Deflect 須改換斧頭才安全
 		k.give("minecraft:iron_axe", 1);
-		k.ctx.waitTicks(25);
+		k.ctx.waitTicks(25); // 等攻擊冷卻回滿(劍滿蓄才觸發橫掃)
 		k.onServer(s -> {
 			var p = k.me(s);
 			var villager = EntityTypes.VILLAGER.create(s.overworld(), EntitySpawnReason.COMMAND);
 			villager.setNoAi(true);
+			// 偏 z+1.15：不在瞄準線(z=0)上，但落在子彈碰撞箱往外擴 1 格的劍橫掃區內
 			villager.setPos(p.getX() + 2, p.getY(), p.getZ() + 1.15);
 			s.overworld().addFreshEntity(villager);
 			var bullet = EntityTypes.SHULKER_BULLET.create(s.overworld(), EntitySpawnReason.COMMAND);
@@ -1207,10 +1214,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 */
 	private void dodgeWhileExposedOnBothSides(TestKit k, BlockPos c) throws Exception {
 		fightReset(k, c);
-		k.onServer(s -> {
-			k.me(s).getFoodData().setFoodLevel(17);
-			k.me(s).getFoodData().setSaturation(0);
-		});
+		disableNaturalRegen(k);
 		k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, false));
 		try {
 			k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
@@ -1234,6 +1238,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			try {
 				check(combat.outmatched(), "閃箭測試未進入脫身");
 				int mark = mark(k);
+				// 距離 8 格、水平速度 1 格/tick(8 tick 飛到，落在 Footwork 來箭前瞻 15 tick 內)，跑 12 tick 確保已飛過玩家
 				k.cmd("execute at @p run summon minecraft:arrow ~8 ~1 ~ {Motion:[-1.0d,0.0d,0.0d],NoGravity:1b}");
 				check(k.waitUntil(30, ShieldGuard::incomingProjectile), "閃箭測試的箭未朝玩家飛行");
 				double startZ = k.ctx.computeOnClient(mc -> mc.player.getZ());

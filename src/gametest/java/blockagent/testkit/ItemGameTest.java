@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -170,7 +171,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> {
 			var inv = k.me(s).getInventory();
 			boolean hasMending = false, hasFirePot = false, hasFreshPick = false;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = inv.getItem(i);
 				if (st.is(Items.ENCHANTED_BOOK)) {
 					var stored = st.get(DataComponents.STORED_ENCHANTMENTS);
@@ -509,7 +510,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			boolean hasEnch = false;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.DIAMOND_PICKAXE) && !st.getEnchantments().isEmpty()) hasEnch = true;
 			}
@@ -578,7 +579,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(repaired.contains("result=") && repaired.contains("iron_pickaxe"), "鐵砧修補應成功：" + repaired);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_PICKAXE) && st.getDamageValue() < 120) return true;
 			}
@@ -594,7 +595,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(renamed.contains("Lucky"), "鐵砧改名命名牌應回報 Lucky：" + renamed);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				var name = st.get(DataComponents.CUSTOM_NAME);
 				if (st.is(Items.NAME_TAG) && name != null && "Lucky".equals(name.getString())) return true;
@@ -657,7 +658,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			boolean cleanSword = false;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_SWORD) && st.getEnchantments().isEmpty()) cleanSword = true;
 			}
@@ -671,7 +672,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			var p = k.me(s);
 			int count = 0;
 			boolean repaired = false;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
 				if (st.is(Items.IRON_PICKAXE)) {
 					count++;
@@ -711,7 +712,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		return k.server.computeOnServer(s -> {
 			var inv = k.me(s).getInventory();
 			int n = 0;
-			for (int i = 0; i < 36; i++) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = inv.getItem(i);
 				PotionContents pc = st.get(DataComponents.POTION_CONTENTS);
 				if (st.is(Items.POTION) && pc != null && pc.is(potion)) n += st.getCount();

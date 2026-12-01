@@ -12,6 +12,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
@@ -107,7 +108,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			var nether = s.getLevel(Level.NETHER);
 			nether.getChunk(0, 0);
 			for (BlockPos p : BlockPos.betweenClosed(-2, 87, -2, 3, 100, 3)) {
-				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3, 512);
+				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 			}
 			placeRedBed(nether, new BlockPos(0, 88, 1));
 		});
@@ -142,7 +143,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			var nether = s.getLevel(Level.NETHER);
 			nether.getChunk(0, 0);
 			for (BlockPos p : BlockPos.betweenClosed(-2, 87, -2, 3, 100, 3)) {
-				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3, 512);
+				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 			}
 			placeRedBed(nether, new BlockPos(0, 88, 1));
 		});
@@ -239,10 +240,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			nether.getChunk(0, 0);
 			for (BlockPos p : BlockPos.betweenClosed(-4, 86, -4, 4, 92, 4)) {
 				boolean shell = Math.abs(p.getX()) == 4 || Math.abs(p.getZ()) == 4 || p.getY() == 86 || p.getY() == 92;
-				nether.setBlock(p, (shell || p.getY() == 87 ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), 3, 512);
+				nether.setBlock(p, (shell || p.getY() == 87 ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 			}
-			nether.setBlock(new BlockPos(2, 87, 0), Blocks.SOUL_SAND.defaultBlockState(), 3, 512);
-			nether.setBlock(new BlockPos(2, 88, 0), Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, 3), 3, 512);
+			nether.setBlock(new BlockPos(2, 87, 0), Blocks.SOUL_SAND.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+			nether.setBlock(new BlockPos(2, 88, 0), Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, 3), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 		});
 		k.cmd("execute in minecraft:the_nether run tp @p -1.5 88 0.5");
 		k.ctx.waitTicks(10);
@@ -379,7 +380,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			var nether = s.getLevel(Level.NETHER);
 			for (BlockPos p : BlockPos.betweenClosed(-3, 86, -3, 3, 91, 3)) {
 				boolean shell = Math.abs(p.getX()) == 3 || Math.abs(p.getZ()) == 3 || p.getY() == 86 || p.getY() == 91;
-				nether.setBlock(p, (shell ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), 3, 512);
+				nether.setBlock(p, (shell ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 			}
 		});
 		k.cmd("execute in minecraft:the_nether run tp @p 0.5 87 0.5");

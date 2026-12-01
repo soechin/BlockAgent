@@ -30,7 +30,8 @@ public final class CombatPolicy {
 	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
 	private static final double BASE_RANGED_HIT = Survival.ARROW_HIT;
-	private static final int HARD_RECOVERY_CLEAR_TICKS = 40;
+	/** 困難模式撤退進入回血前，必須連續保持安全的 tick 數(2 秒)。 */
+	public static final int HARD_RECOVERY_CLEAR_TICKS = 40;
 	/** 跳劈暴擊的傷害倍數。 */
 	public static final double CRIT_MULTIPLIER = 1.5;
 	/** 攻擊間隔短於這個(秒)時不跳劈：跳一次的時間比冷卻還長(空手 0.25 秒)，反而打得慢。 */
@@ -205,9 +206,12 @@ public final class CombatPolicy {
 			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters) > fightReserve(me);
 	}
 
+	/** 拉弓中途目標貼近時，仍允許把已拉一段的箭放完的最低距離(近戰攻擊距離外再留半格緩衝)。 */
+	public static final double BOW_CONTINUE_MIN_DIST = MELEE_REACH + 0.5;
+
 	/** 跨過開始拉弓的門檻後，保留一段緩衝距離，或在安全時放出已經拉了一段的箭。 */
 	public static boolean canContinueDraw(double distance, double preferredMinimum, int drawTicks) {
-		return distance > preferredMinimum || (distance > MELEE_REACH + 0.5 && drawTicks >= 14);
+		return distance > preferredMinimum || (distance > BOW_CONTINUE_MIN_DIST && drawTicks >= 14);
 	}
 
 	/** 勝算：打完血量還在停手線以上才打。 */

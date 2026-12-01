@@ -18,6 +18,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
+import java.util.function.ToIntFunction;
 
 /** 估計鄰近掩體的步行成本與沿路曝露，實際移動交由 Baritone。 */
 public final class CoverRoute {
@@ -85,11 +89,21 @@ public final class CoverRoute {
 		BlockPos origin = resolveOrigin(start, canStand(level, start), mc.player.onGround(),
 			mc.player.isInWater(), canStand(level, start.below()));
 		if (origin == null) return null;
-		double minGap = nearestShooter(origin, shooters) + 1;
+		return search(origin, rejected, nearestShooter(origin, shooters) + 1,
+			(pos, dir) -> adjacentStep(level, pos, dir),
+			pos -> exposure(mc, pos, shooters),
+			pos -> nearestShooter(pos, shooters),
+			pos -> lavaNearby(level, pos));
+	}
+
+	/** 依步行步數、高低差與沿路曝露成本搜尋最近的安全掩體(純邏輯，供單元測試直接驗證)。 */
+	static BlockPos search(BlockPos origin, Set<BlockPos> rejected, double minGap,
+		BiFunction<BlockPos, Direction, BlockPos> step, ToIntFunction<BlockPos> exposure,
+		ToDoubleFunction<BlockPos> nearestShooter, Predicate<BlockPos> hazard) {
 		PriorityQueue<Step> open = new PriorityQueue<>(Comparator.comparingInt(Step::cost));
 		Map<BlockPos, Integer> costs = new HashMap<>();
 		Map<BlockPos, Integer> visibility = new HashMap<>();
-		open.add(new Step(origin, 0, exposure(mc, origin, shooters)));
+		open.add(new Step(origin, 0, exposure.applyAsInt(origin)));
 		costs.put(origin, 0);
 		int expanded = 0;
 		while (!open.isEmpty() && expanded < SEARCH_LIMIT) {
@@ -97,15 +111,15 @@ public final class CoverRoute {
 			if (current.cost() != costs.get(current.pos())) continue;
 			expanded++;
 			if (current.exposed() == 0 && !current.pos().equals(origin) && !rejected.contains(current.pos())
-				&& nearestShooter(current.pos(), shooters) >= minGap && !lavaNearby(level, current.pos())) {
+				&& nearestShooter.applyAsDouble(current.pos()) >= minGap && !hazard.test(current.pos())) {
 				return current.pos();
 			}
 			for (Direction direction : Direction.Plane.HORIZONTAL) {
-				BlockPos next = adjacentStep(level, current.pos(), direction);
+				BlockPos next = step.apply(current.pos(), direction);
 				if (next == null || Math.abs(next.getX() - origin.getX()) > SEARCH_RADIUS
 					|| Math.abs(next.getY() - origin.getY()) > SEARCH_HEIGHT
 					|| Math.abs(next.getZ() - origin.getZ()) > SEARCH_RADIUS) continue;
-				int exposed = visibility.computeIfAbsent(next, b -> exposure(mc, b, shooters));
+				int exposed = visibility.computeIfAbsent(next, exposure::applyAsInt);
 				int cost = current.cost() + 1 + Math.abs(next.getY() - current.pos().getY())
 					+ EXPOSURE_COST * exposed;
 				if (cost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;

@@ -12,6 +12,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
@@ -27,27 +28,33 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 
 /**
- * 共用一台專用伺服器驗證所有伺服器端相容與權限底線：
- * (1) T12 創造模式：creative_take、飛行落地走路與挖掘、伺服器移動檢查不拉回(0 次 correction)。
- * (2) T14 權限切換：無 op 走 Baritone(拒絕懸空)、有 op 走 /fill 並保護既有方塊、未授權原始 /fill 被 Mixin 擋下。
- * (3) T7(c) 伺服器踢人斷線：立刻結束工作階段並通知 AI。
+ * 共用一台專用伺服器驗證伺服器端相容與權限底線：
+ * 創造模式(creative_take、飛行落地走路與挖掘、0 次位置拉回)、權限切換(無 op 走 Baritone、有 op 走 /fill 並保護既有方塊、
+ * 未授權原始 /fill 被 Mixin 擋下)，以及伺服器踢人斷線立刻結束工作階段。
+ * 共同的簡化：專用伺服器設為創造模式、關掉生怪與 spawn-protection，場地為指令鋪出的 40×40 石頭平地；AI 由 {@link McpTestClient} 直接打 MCP。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ServerAndCreativeGameTest implements FabricClientGameTest {
 	public static final AtomicInteger CORRECTIONS = new AtomicInteger();
 
-	/** 走路(含疾跑跳)每 tick 的水平位移上限。 */
+	/** 走路(含疾跑跳)每 tick 的水平位移上限：原版平地衝刺約 0.28 格/tick({@link blockagent.core.Survival#SPRINT_SPEED})，起跳瞬速約 0.5–0.6，高於 0.7 表示仍在飛行或異常瞬移。 */
 	static final double WALK_MAX_PER_TICK = 0.7;
+	/** 單位立方體中心到頂點距離(√3 / 2 ≈ 0.866)：原版 blockInteractionRange 量到方塊表面，測試量到方塊中心。 */
+	private static final double BLOCK_CENTER_TO_CORNER = Math.sqrt(3) / 2;
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
-		if (TestKit.skip("ServerAndCreativeGameTest")) return;
+		TestKit.Suite suite = new TestKit.Suite(ctx, "ServerAndCreativeGameTest");
+		if (!suite.willRunAny("creative_take", "creative_movement_mining", "creative_build_permissions", "disconnected_by_kick")) {
+			suite.finish();
+			return;
+		}
 		Properties props = new Properties();
 		props.setProperty("gamemode", "creative");
 		props.setProperty("spawn-protection", "0");
 		props.setProperty("spawn-monsters", "false");
 
-		boolean kicked = false;
+		boolean[] kicked = {false};
 		try (TestDedicatedServerContext server = ctx.worldBuilder().createServer(props)) {
 			TestDedicatedServerConnection conn = server.connect();
 			try {
@@ -70,45 +77,56 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 				check(Agent.get().session.isRunning(), "應該是 RUNNING");
 				Agent.get().events.drainAll();
 
-				creativeTake(ctx, ai, server);
-				creativeMovementAndMining(ctx, ai, server, c);
-				creativeBuildPermissions(ctx, ai, server, c);
-
-				// T7(c)：伺服器主動踢掉玩家
-				kicked = true;
-				disconnectedByKick(ctx, ai, server);
+				suite.run("creative_take", () -> creativeTake(ctx, ai, server));
+				suite.run("creative_movement_mining", () -> creativeMovementAndMining(ctx, ai, server, c));
+				suite.run("creative_build_permissions", () -> creativeBuildPermissions(ctx, ai, server, c));
+				suite.run("disconnected_by_kick", () -> {
+					kicked[0] = true;
+					disconnectedByKick(ctx, ai, server);
+				});
 			} finally {
-				if (kicked) {
+				if (kicked[0]) {
 					ctx.setScreen(() -> null);
 				} else {
 					conn.close();
 				}
 			}
 		} catch (Exception e) {
-			throw new RuntimeException(e);
+			suite.run("dedicated_server_setup", () -> {
+				throw e;
+			});
 		}
+		suite.finish();
 	}
 
+	/**
+	 * 創造模式 get_self 回報 mode=creative 與 creative_take，可拿一般物品(70 個同步到伺服器)，拒絕管理員物品。
+	 * 簡化：背包開頭清空，只驗證單一物品與管理員物品。
+	 */
 	private void creativeTake(ClientGameTestContext ctx, McpTestClient ai, TestServerContext server) {
 		String self = ai.call(ctx, "get_self", args()).text();
-		check(self.contains("mode=creative") && self.contains("creative_take"), "T12(a) get_self 應該寫出創造模式：" + self);
+		check(self.contains("mode=creative") && self.contains("creative_take"), "get_self 應該寫出創造模式：" + self);
 
 		server.runCommand("clear @a");
 		ctx.waitTicks(2);
 		var r = ai.call(ctx, "creative_take", args("item", "oak_log", "count", 70));
-		check(r.ok(), "T12(b) creative_take 應該成功：" + r.text());
+		check(r.ok(), "creative_take 應該成功：" + r.text());
 		ctx.waitTicks(5);
 		int client = ctx.computeOnClient(mc -> Inv.count(mc.player, Items.OAK_LOG));
 		int srv = server.computeOnServer(s -> s.getPlayerList().getPlayers().getFirst().getInventory().countItem(Items.OAK_LOG));
-		check(client == 70 && srv == 70, "T12(b) 客戶端和伺服器都應該有 70 個 oak_log：client=" + client + " server=" + srv);
+		check(client == 70 && srv == 70, "客戶端和伺服器都應該有 70 個 oak_log：client=" + client + " server=" + srv);
 
 		var admin = ai.call(ctx, "creative_take", args("item", "command_block"));
-		check(!admin.ok() && "INVALID_ARGUMENT".equals(admin.code()), "T12(b) 管理員物品應該被拒：" + admin.text());
+		check(!admin.ok() && "INVALID_ARGUMENT".equals(admin.code()), "管理員物品應該被拒：" + admin.text());
 		server.runCommand("clear @a");
 		ctx.waitTicks(2);
-		System.out.println("[ok] T12(a)(b) creative_take 與管理員物品限制");
+		System.out.println("[ok] creative_take 與管理員物品限制");
 	}
 
+	/**
+	 * 創造模式飛行中接到移動任務先落地、每 tick 步幅與挖掘距離正常、專用伺服器 0 次位置拉回。
+	 * 簡化：先用指令傳到 4 格高開啟飛行，原木柱由伺服器直接放在平地上。
+	 */
 	private void creativeMovementAndMining(ClientGameTestContext ctx, McpTestClient ai, TestServerContext server, BlockPos c) {
 		Run move = flyThenGoto(ctx, ai, server, c.offset(14, 0, 0));
 		Run dig = mineLogs(ctx, ai, server, c.offset(-6, 0, 6));
@@ -116,11 +134,15 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		int corrections = CORRECTIONS.get();
 		Vec3 cp = ctx.computeOnClient(mc -> mc.player.position());
 		Vec3 sp = server.computeOnServer(s -> s.getPlayerList().getPlayers().getFirst().position());
-		check(corrections == 0, "T12(e) 伺服器把玩家拉回了 " + corrections + " 次(移動不正常)");
-		check(cp.distanceTo(sp) < 0.5, "T12(e) 伺服器和客戶端的位置不一致：client=" + cp + " server=" + sp);
-		System.out.println("[ok] T12(c)-(e) 專服移動：" + move + "；挖掘：" + dig + "；伺服器拉回 0 次");
+		check(corrections == 0, "伺服器把玩家拉回了 " + corrections + " 次(移動不正常)");
+		check(cp.distanceTo(sp) < 0.5, "伺服器和客戶端的位置不一致：client=" + cp + " server=" + sp);
+		System.out.println("[ok] 專服移動：" + move + "；挖掘：" + dig + "；伺服器拉回 0 次");
 	}
 
+	/**
+	 * 專用伺服器權限切換：無 op 走 Baritone(拒絕懸空、創造模式 1 個材料即可 dry_run)；有 op 改用 /fill 蓋懸空牆、保留既有方塊，且未授權原始 /fill 仍被 Mixin 擋下。
+	 * 簡化：玻璃由伺服器直接放(算別人的)，權限透過 /op @a 切換。
+	 */
 	private void creativeBuildPermissions(ClientGameTestContext ctx, McpTestClient ai, TestServerContext server, BlockPos c) {
 		BlockPos from = c.offset(4, 14, 4);
 		BlockPos to = from.east(3);
@@ -132,7 +154,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		var denied = ai.call(ctx, "build_wall", wallArgs);
 		check(!denied.ok() && "INVALID_ARGUMENT".equals(denied.code()) && denied.text().contains(":unsupported"), "無權限時應走 Baritone：" + denied.text());
 
-		// 創造模式不用指令時，每種材料有 1 個就夠(M9)
+		// 創造模式不用指令時，每種材料有 1 個就夠
 		server.runCommand("give @a oak_planks 1");
 		for (int i = 0; i < 20 && ctx.computeOnClient(mc -> Inv.count(mc.player, Items.OAK_PLANKS)) == 0; i++) ctx.waitTick();
 		BlockPos ground = c.offset(-5, 0, -5);
@@ -147,7 +169,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		for (int i = 0; i < 40 && !ctx.computeOnClient(BuildCommands::available); i++) ctx.waitTick();
 		check(ctx.computeOnClient(BuildCommands::available), "op 後應取得建造權限");
 
-		server.runOnServer(s -> s.overworld().setBlock(protectedBlock, Blocks.GLASS.defaultBlockState(), 3, 512));
+		server.runOnServer(s -> s.overworld().setBlock(protectedBlock, Blocks.GLASS.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT));
 		for (int i = 0; i < 20 && !ctx.computeOnClient(mc -> mc.level.getBlockState(protectedBlock).is(Blocks.GLASS)); i++) ctx.waitTick();
 
 		var started = ai.call(ctx, "build_wall", wallArgs);
@@ -178,21 +200,25 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		for (int i = 0; i < 40 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
 		check(server.computeOnServer(s -> s.overworld().getBlockState(from).isAir()) && !ctx.computeOnClient(mc -> Agent.get().guard.isOwned(from)),
 			"拆除自己的方塊後應為空氣並移除所有權");
-		System.out.println("[ok] T14(d)(e) 專用伺服器 /fill 權限切換、方塊保護與所有權驗證通過");
+		System.out.println("[ok] 專用伺服器 /fill 權限切換、方塊保護與所有權驗證通過");
 	}
 
+	/**
+	 * 伺服器踢掉玩家後，等待中的 wait_events 立刻返回 disconnected，之後不接受動作。
+	 * 簡化：用專用伺服器的 /kick 指令模擬斷線。
+	 */
 	private void disconnectedByKick(ClientGameTestContext ctx, McpTestClient ai, TestServerContext server) {
 		Agent.get().events.drainAll();
 		CompletableFuture<McpTestClient.Result> wait = ai.callAsync("wait_events", args("max_wait_sec", 60));
 		ctx.waitTicks(5);
 		server.runCommand("kick @a 測試：伺服器把玩家踢掉");
 		for (int i = 0; i < 100 && !wait.isDone(); i++) ctx.waitTick();
-		check(wait.isDone(), "T7(c) 斷線後 wait_events 沒有返回");
+		check(wait.isDone(), "斷線後 wait_events 沒有返回");
 		String text = wait.join().text();
-		check(text.contains("disconnected"), "T7(c) 應該收到 disconnected：" + text);
+		check(text.contains("disconnected"), "應該收到 disconnected：" + text);
 		var r = ai.call(ctx, "goto", args("x", 0, "y", 0, "z", 0));
-		check(!r.ok() && "SESSION_ENDED".equals(r.code()), "T7(c) 斷線後不接受動作：" + r.text());
-		System.out.println("[ok] T7(c) 斷線：" + text.strip());
+		check(!r.ok() && "SESSION_ENDED".equals(r.code()), "斷線後不接受動作：" + r.text());
+		System.out.println("[ok] 斷線：" + text.strip());
 	}
 
 	record Run(int ticks, double maxStep, int flyingTicks, double maxReach, int broken) {
@@ -240,14 +266,14 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		});
 		ctx.waitTicks(10);
 		CORRECTIONS.set(0);
-		check(ctx.computeOnClient(mc -> mc.player.getAbilities().flying), "T12(c) 測試前應該在飛");
+		check(ctx.computeOnClient(mc -> mc.player.getAbilities().flying), "測試前應該在飛");
 		// wait_sec=0：開始後馬上回來，一個 tick 一個 tick 取樣移動
 		var r = ai.call(ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "range", 0, "wait_sec", 0));
-		check(r.ok(), "T12(c) goto 應該開始：" + r.text());
-		Run run = sample(ctx, List.of(), 600);
-		check(run.flyingTicks() <= 2, "T12(c) 開始移動後應該馬上落地，實際還飛了 " + run.flyingTicks() + " tick");
-		check(run.maxStep() <= WALK_MAX_PER_TICK, "T12(c) 每 tick 的位移超過走路範圍：" + run);
-		check(ctx.computeOnClient(mc -> mc.player.blockPosition().distManhattan(to)) <= 1, "T12(c) 應該走到 " + to.toShortString());
+		check(r.ok(), "goto 應該開始：" + r.text());
+		Run run = sample(ctx, List.of(), TestKit.ticks(30));
+		check(run.flyingTicks() <= 2, "開始移動後應該馬上落地，實際還飛了 " + run.flyingTicks() + " tick");
+		check(run.maxStep() <= WALK_MAX_PER_TICK, "每 tick 的位移超過走路範圍：" + run);
+		check(ctx.computeOnClient(mc -> mc.player.blockPosition().distManhattan(to)) <= 1, "應該走到 " + to.toShortString());
 		return run;
 	}
 
@@ -258,17 +284,18 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 			logs.add(base.offset(3, i, 2));
 		}
 		server.runOnServer(s -> {
-			for (BlockPos p : logs) s.overworld().setBlock(p, Blocks.OAK_LOG.defaultBlockState(), 3, 512);
+			for (BlockPos p : logs) s.overworld().setBlock(p, Blocks.OAK_LOG.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 		});
 		ctx.waitTicks(10);
 		double range = ctx.computeOnClient(mc -> mc.player.blockInteractionRange());
 		var r = ai.call(ctx, "mine", args("block", "oak_log", "count", 6, "radius", 24, "wait_sec", 0));
-		check(r.ok(), "T12(d) mine 應該開始：" + r.text());
-		check(r.text().contains("creative: broken blocks do not drop"), "T12(d) 事前檢查應該提醒創造模式不會掉落：" + r.text());
-		Run run = sample(ctx, logs, 900);
-		check(run.broken() == 6, "T12(d) 應該挖掉 6 格：" + run);
-		check(run.maxReach() <= range + 0.87, "T12(d) 挖的時候離方塊太遠(" + run.maxReach() + " > " + range + "+0.87)：" + run);
-		check(run.maxStep() <= WALK_MAX_PER_TICK, "T12(d) 每 tick 的位移超過走路範圍：" + run);
+		check(r.ok(), "mine 應該開始：" + r.text());
+		check(r.text().contains("creative: broken blocks do not drop"), "事前檢查應該提醒創造模式不會掉落：" + r.text());
+		Run run = sample(ctx, logs, TestKit.ticks(45));
+		check(run.broken() == 6, "應該挖掉 6 格：" + run);
+		check(run.maxReach() <= range + BLOCK_CENTER_TO_CORNER,
+			"挖的時候離方塊太遠(" + run.maxReach() + " > " + range + "+" + String.format("%.3f", BLOCK_CENTER_TO_CORNER) + ")：" + run);
+		check(run.maxStep() <= WALK_MAX_PER_TICK, "每 tick 的位移超過走路範圍：" + run);
 		return run;
 	}
 

@@ -28,7 +28,7 @@ import java.util.Set;
  * 主執行緒每 10 tick 掃一次玩家周圍，Baritone 在背景執行緒只讀快照(AvoidanceMixin)。
  */
 public final class BurnEdges {
-	static final int RANGE = 24;
+	public static final int RANGE = 24;
 	static final int HEIGHT = 6;
 	/** 供客戶端與 Baritone 背景執行緒讀取：落腳格 → 成本倍數。 */
 	private volatile Map<BlockPos, Double> costs = Map.of();

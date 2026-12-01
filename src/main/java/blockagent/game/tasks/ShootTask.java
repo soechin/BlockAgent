@@ -66,9 +66,11 @@ public final class ShootTask extends Task {
 	/** 弩上弦前後、發射前視角要穩定幾 tick(原版弩用伺服器上一 tick 的朝向)。 */
 	private static final int CROSSBOW_SETTLE = 2;
 	/** 終界水晶 6 級爆炸：傷害半徑 12、空氣中爆炸射線最遠約 10.4 格；爆炸抗性 ≥ 26 的方塊炸不壞。 */
-	static final double CRYSTAL_HURT_RADIUS = 12, CRYSTAL_BLOCK_RADIUS = 10, CRYSTAL_UNBREAKABLE = 26;
+	public static final double CRYSTAL_HURT_RADIUS = 12;
+	static final double CRYSTAL_BLOCK_RADIUS = 10, CRYSTAL_UNBREAKABLE = 26;
 	/** 噴濺藥水的範圍(原版 ThrownSplashPotion：碰撞箱往外 4×2×4、距離 4 格內)；滯留雲半徑 3 多算 1 格。 */
-	static final double SPLASH_RADIUS = 4, LINGER_RADIUS = 4;
+	public static final double SPLASH_RADIUS = 4;
+	static final double LINGER_RADIUS = 4;
 
 	enum Kind {BOW, CROSSBOW, TRIDENT, THROW}
 

@@ -26,7 +26,7 @@ public final class Control {
 	/** 使用者最後一次用滑鼠轉視角的時間(毫秒)。 */
 	private volatile long lastUserTurnMs = Long.MIN_VALUE / 2;
 	/** 使用者轉視角後，這段時間內鏡頭不跟著 AI 走(S8.2a)。 */
-	static final long LOOK_AROUND_MS = 3000;
+	public static final long LOOK_AROUND_MS = 3000;
 
 	Control(Agent agent) {
 		this.agent = agent;

@@ -3,6 +3,7 @@ package blockagent.testkit;
 import baritone.api.BaritoneAPI;
 import blockagent.game.ActionLog;
 import blockagent.game.Bari;
+import blockagent.game.Control;
 import blockagent.testkit.mixin.WindowInvoker;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -46,16 +47,16 @@ public class SessionGameTest implements FabricClientGameTest {
 			arena.test("hud_status", (k, c) -> hudStatus(k));
 			arena.test("unfocused_keeps_running", (k, c) -> {
 				k.start();
-				t6(k, c);
+				unfocusedKeepsRunning(k, c);
 			});
 			// 結束工作階段後這個世界就不能再跑別的情境，放最後
 			arena.test("end_session_handback", (k, c) -> {
 				k.start();
 				endSessionAndVerifyHandback(k);
-				t6Control(k);
+				unfocusedPausesAfterSessionEnd(k);
 			});
 		}
-		suite.test("left_world", this::t7LeftWorld);
+		suite.test("left_world", this::leftWorldEndsSession);
 		suite.finish();
 	}
 
@@ -134,8 +135,9 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_pickaxe", 1);		var r = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 10, "wait_sec", 0));
 		check(r.ok(), "mine 失敗：" + r.text());
 		check(k.waitUntil(100, mc -> Bari.busy() && mc.player.getDeltaMovement().horizontalDistanceSqr() > 0.001), "Baritone 沒有開始移動");
-		// 使用者停止轉視角 3 秒後，鏡頭跟著前進方向
-		check(k.waitUntil(120, mc -> {
+		// 使用者停止轉視角超過 Control.LOOK_AROUND_MS(3 秒)後，鏡頭跟著前進方向(視線與速度夾角小於約 37 度，cos > 0.8)
+		int waitLookTicks = (int) (Control.LOOK_AROUND_MS / 50) + TestKit.ticks(3);
+		check(k.waitUntil(waitLookTicks, mc -> {
 			if (k.agent().control.userLooking() || BaritoneAPI.getSettings().freeLook.value) return false;
 			var v = mc.player.getDeltaMovement();
 			double len = Math.sqrt(v.x * v.x + v.z * v.z);
@@ -241,7 +243,7 @@ public class SessionGameTest implements FabricClientGameTest {
 	 * 失焦 1.5 秒：沒有暫停選單、遊戲沒暫停、goto 繼續走、不改使用者的 pauseOnLostFocus。
 	 * 簡化：失焦是直接改視窗的焦點旗標，不是真的切到別的程式。
 	 */
-	private void t6(TestKit k, BlockPos c) {
+	private void unfocusedKeepsRunning(TestKit k, BlockPos c) {
 		BlockPos target = c.offset(-18, 0, 0);
 		var r = k.ai.call(k.ctx, "goto", args("x", target.getX(), "y", target.getY(), "z", target.getZ(), "wait_sec", 0));
 		check(r.ok(), "goto 失敗：" + r.text());
@@ -266,7 +268,7 @@ public class SessionGameTest implements FabricClientGameTest {
 	 * 對照組：工作階段結束後 Mixin 不再介入，同樣的失焦會跳出暫停選單(不然失焦不暫停證明不了什麼)。
 	 * 簡化：同 unfocused_keeps_running，失焦是直接改視窗的焦點旗標。
 	 */
-	private void t6Control(TestKit k) {
+	private void unfocusedPausesAfterSessionEnd(TestKit k) {
 		check(!k.agent().session.inWorldSession(), "對照組要在工作階段結束後執行");
 		try {
 			unfocusFor(k, 1000);
@@ -313,7 +315,7 @@ public class SessionGameTest implements FabricClientGameTest {
 	 * 離開世界：等待中的 wait_events 在 2 秒內返回 left_world，之後不接受動作。
 	 * 簡化：離開的是單人世界，不是專用伺服器斷線(那個在 ServerAndCreativeGameTest)。
 	 */
-	private void t7LeftWorld(ClientGameTestContext ctx) throws Exception {
+	private void leftWorldEndsSession(ClientGameTestContext ctx) throws Exception {
 		McpTestClient ai;
 		CompletableFuture<McpTestClient.Result> wait;
 		try (TestSingleplayerContext sp = ctx.worldBuilder().create()) {

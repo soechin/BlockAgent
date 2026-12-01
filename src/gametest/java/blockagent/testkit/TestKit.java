@@ -23,6 +23,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.nio.charset.StandardCharsets;
@@ -113,6 +114,11 @@ public final class TestKit {
 		void run(ClientGameTestContext ctx) throws Exception;
 	}
 
+	/** 由外部管理世界或專用伺服器生命週期的單一情境。 */
+	public interface Step {
+		void run() throws Exception;
+	}
+
 	/** 這次執行所有類別失敗的情境，由 {@link ReportGameTest} 最後報。 */
 	static final List<String> FAILURES = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -150,15 +156,32 @@ public final class TestKit {
 			return new Arena(world, setup, true);
 		}
 
-		public void test(String caseName, WorldCase body) {
+		public boolean willRun(String caseName) {
+			return !skipped && runCase(caseName);
+		}
+
+		public boolean willRunAny(String... caseNames) {
+			if (skipped) return false;
+			String only = System.getProperty("blockagent.test.case");
+			if (only == null || only.isBlank()) return true;
+			var wanted = java.util.Arrays.asList(only.split(","));
+			for (String c : caseNames) if (wanted.contains(c)) return true;
+			return false;
+		}
+
+		public void run(String caseName, Step body) {
 			if (skipped || !runCase(caseName)) return;
 			System.out.println("[case] " + caseName);
 			try {
-				body.run(ctx);
+				body.run();
 				System.out.println("[pass] " + caseName);
 			} catch (AssertionError | Exception e) {
 				fail(caseName, e);
 			}
+		}
+
+		public void test(String caseName, WorldCase body) {
+			run(caseName, () -> body.run(ctx));
 		}
 
 		private void fail(String caseName, Throwable e) {
@@ -298,6 +321,20 @@ public final class TestKit {
 		return out;
 	}
 
+	public static final int TICKS_PER_SEC = 20;
+
+	public static int ticks(int seconds) {
+		return seconds * TICKS_PER_SEC;
+	}
+
+	/** 設飢餓度 17、飽和度 0：低於原版自然回血門檻(18)且高於進食反射門檻(14)，方便用血量差直接確認是否受傷。 */
+	static void disableNaturalRegen(TestKit k) {
+		k.onServer(s -> {
+			k.me(s).getFoodData().setFoodLevel(17);
+			k.me(s).getFoodData().setSaturation(0);
+		});
+	}
+
 	public static void check(boolean cond, String msg) {
 		if (!cond) throw new AssertionError(msg);
 	}
@@ -337,7 +374,7 @@ public final class TestKit {
 	}
 
 	public void setBlock(BlockPos p, BlockState st) {
-		onServer(s -> s.overworld().setBlock(p, st, 3, 512));
+		onServer(s -> s.overworld().setBlock(p, st, Block.UPDATE_ALL, Block.UPDATE_LIMIT));
 	}
 
 	public void give(String item, int count) {

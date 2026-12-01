@@ -1,5 +1,9 @@
 package blockagent.testkit;
 
+import blockagent.core.CombatPolicy;
+import blockagent.game.combat.Combat;
+import blockagent.game.combat.Threats;
+import blockagent.game.tasks.ShootTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -197,7 +201,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:healing\"}]", 1);
-		// 藥水初速只有 0.5，平地丟不到 5 格：瞄殭屍腳下的地板(自己在 4 格範圍外)
+		// 藥水初速只有 0.5，平地丟不到 5 格：瞄殭屍腳下的地板(自己在 ShootTask.SPLASH_RADIUS=4 格範圍外，村民在範圍內)
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(5, 0, 0)) + " {NoAI:1b,PersistenceRequired:1b}");
 		k.cmd("summon minecraft:villager " + TestKit.pos(c.offset(6, 0, 1)) + " {NoAI:1b,PersistenceRequired:1b}");
 		k.ctx.waitTicks(5);
@@ -224,8 +228,8 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 終界水晶 8 格內不射；退到 14 格外射爆。換一塊空地，免得爆炸影響其他情境。
-	 * 簡化：水晶放在平地上(不在黑曜石柱頂、沒有籠子、沒有龍)；用 tp 退到 14 格外，不是自己走開。
+	 * 終界水晶在傷害半徑({@link ShootTask#CRYSTAL_HURT_RADIUS} = 12 格)內不射；退到範圍外射爆。換一塊空地，免得爆炸影響其他情境。
+	 * 簡化：水晶放在平地上(不在黑曜石柱頂、沒有籠子、沒有龍)；用 tp 退到範圍外，不是自己走開。
 	 */
 	private void crystalTooCloseThenShot(TestKit k, BlockPos c) {
 		BlockPos c2 = c.offset(60, 0, 0);
@@ -233,11 +237,13 @@ public class RangedGameTest implements FabricClientGameTest {
 		reset(k, c2);
 		k.give("bow", 1);
 		k.give("arrow", 8);
-		k.cmd("summon minecraft:end_crystal " + TestKit.pos(c2.offset(8, 0, 0)) + " {ShowBottom:0b}");
+		int tooClose = (int) ShootTask.CRYSTAL_HURT_RADIUS - 4; // 8 格 < 12 格爆炸傷害半徑
+		int safeBack = 6; // 退 6 格後總距離 14 格 > 12 格
+		k.cmd("summon minecraft:end_crystal " + TestKit.pos(c2.offset(tooClose, 0, 0)) + " {ShowBottom:0b}");
 		k.ctx.waitTicks(5);
 		var near = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal"));
 		k.expectError(near, "INVALID_ARGUMENT", "水晶太近");
-		k.cmd("tp @p " + TestKit.pos(c2.offset(-6, 0, 0)) + " -90 0");
+		k.cmd("tp @p " + TestKit.pos(c2.offset(-safeBack, 0, 0)) + " -90 0");
 		k.ctx.waitTicks(5);
 		String out = finish(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal")));
 		check(out.contains("hits=1"), "退遠後應射中水晶：" + out);
@@ -316,7 +322,8 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 拉弓到一半目標走進 6 格內，照樣射完這一箭、真的用掉一支箭。
+	 * 拉弓到一半目標跨進起拉門檻({@link Combat#BOW_START_MIN_DIST} = 6 格)但仍在續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)外，
+	 * 照樣射完這一箭、真的用掉一支箭。
 	 * 簡化：殭屍沒有 AI，用 tp 直接從 10 格移到 5 格。
 	 */
 	private void finishDrawAcrossDistanceThreshold(TestKit k, BlockPos c) throws Exception {
@@ -328,8 +335,10 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "hunt", args("target", "zombie", "wait_sec", 0));
 		check(k.waitUntil(100, mc -> mc.player.getUseItem().is(Items.BOW) && mc.player.getTicksUsingItem() >= 8),
 			"應在殭屍進入門檻前先蓄力：" + since(k, mark));
-		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(5, 0, 0)));
-		check(waitLog(k, mark, "hunt_shoot", 30), "移進六格門檻後仍應放完這箭：" + since(k, mark));
+		int insideStartOutsideContinue = (int) Math.ceil(CombatPolicy.BOW_CONTINUE_MIN_DIST) + 1; // 5 格：介於 3.5 與 6 之間
+		check(insideStartOutsideContinue < Combat.BOW_START_MIN_DIST, "測試距離應小於起拉門檻");
+		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(insideStartOutsideContinue, 0, 0)));
+		check(waitLog(k, mark, "hunt_shoot", 30), "移進起拉門檻後仍應放完這箭：" + since(k, mark));
 		check(waitFor(k, 20, () -> k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.ARROW)) == 15),
 			"蓄力越過門檻後應真正耗用一支箭");
 		check(!since(k, mark).contains("hunt_attack"), "射擊前不應換成近戰：" + since(k, mark));
@@ -375,12 +384,13 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 拉弓時目標貼到 2 格內：收弓並記下原因，不算一次射擊。
+	 * 拉弓時目標貼進續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)內：收弓並記下原因，不算一次射擊。
 	 * 簡化：殭屍沒有 AI，用 tp 直接貼過來。
 	 */
 	private void logDrawCancelWhenTargetCloses(TestKit k, BlockPos c) throws Exception {
 		int mark = startDrawingAtZombie(k, c, false);
-		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(2, 0, 0)));
+		int tooClose = (int) Math.floor(CombatPolicy.BOW_CONTINUE_MIN_DIST) - 1; // 2 格 < 3.5 格
+		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(tooClose, 0, 0)));
 		check(waitLog(k, mark, "reason=target_too_close", 40), "目標貼近應留下收弓原因：" + since(k, mark));
 		check(!since(k, mark).contains("hunt_shoot"), "貼近而收弓時不應計一次射擊：" + since(k, mark));
 		k.ai.call(k.ctx, "stop");
@@ -582,7 +592,8 @@ public class RangedGameTest implements FabricClientGameTest {
 		String log = since(k, mark);
 		String summary = summaryOf(log, "ghast");
 		var start = java.util.regex.Pattern.compile("ghast targeting_you dist=([0-9.]+)").matcher(log);
-		check(start.find() && Double.parseDouble(start.group(1)) > 16, "應在 16 格外就對地獄幽靈出手：" + log);
+		check(start.find() && Double.parseDouble(start.group(1)) > Threats.DEFAULT_RANGE,
+			"應在一般射程(" + Threats.DEFAULT_RANGE + " 格)外就對地獄幽靈出手：" + log);
 		check(alive(k) && summary.matches(".* shots=[1-9][0-9]* .*"), "應用弓回射地獄幽靈：" + summary);
 		k.cmd("kill @e[type=minecraft:ghast]");
 		k.difficulty("easy");

@@ -22,7 +22,7 @@ public final class GotoTask extends Task {
 	private static final int ESCAPE_WATCH_TICKS = 20 * 30;
 	private static final int ESCAPE_REPLAN_INTERVAL = 20;
 	private static final int ESCAPE_REPLAN_LIMIT = 2;
-	private static final int REPLAN_LOOKAHEAD = 12;
+	public static final int REPLAN_LOOKAHEAD = 12;
 	private static final int BURN_REPLAN_INTERVAL = 10;
 	/** 只比對水平座標的目標(省略 y 時用，沿地表走，避免山地猜錯海拔)。 */
 	public record GoalNearXZ(int x, int z, int range) implements Goal {

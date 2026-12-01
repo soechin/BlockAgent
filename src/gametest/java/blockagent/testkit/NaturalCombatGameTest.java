@@ -46,17 +46,49 @@ import static blockagent.testkit.TestKit.since;
 @SuppressWarnings("UnstableApiUsage")
 public class NaturalCombatGameTest implements FabricClientGameTest {
 	private static final String DEFAULT_SEED = "blockagent-combat-1";
+	/** 壓測迴圈每 10 tick(0.5 秒)取樣一次血量與位置。 */
+	private static final int SAMPLE_TICKS = 10;
+	private static final int SAMPLES_PER_SEC = TestKit.TICKS_PER_SEC / SAMPLE_TICKS;
+	/** 遭遇戰提前結算的最小等候秒數：清光 16 格內怪至少等 3 秒；若只看不到怪，至少等 10 秒且連續 6 秒安全才結算。 */
+	private static final int AMBUSH_MIN_CLEAR_SECS = 3;
+	private static final int AMBUSH_MIN_CALM_WAIT_SECS = 10;
+	private static final int AMBUSH_CALM_CONFIRM_SECS = 6;
 	private static final Set<String> OPEN_BIOMES = Set.of("plains", "sunflower_plains", "savanna", "meadow", "desert");
 	private static final Set<String> FOREST_BIOMES = Set.of("forest", "dark_forest", "birch_forest", "old_growth_birch_forest", "taiga", "snowy_taiga", "jungle");
 	private static final Set<String> HILL_BIOMES = Set.of("windswept_hills", "windswept_gravelly_hills", "windswept_forest", "stony_peaks", "jagged_peaks", "snowy_slopes", "savanna_plateau", "badlands");
 
+	private record RunStat(boolean trek, boolean survived, boolean arrived, long secs, float minHp, int hitsTaken, int kills) {
+	}
+
+	private final List<RunStat> stats = new ArrayList<>();
+
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
+		stats.clear();
 		TestKit.Suite suite = new TestKit.Suite(ctx, "NaturalCombatGameTest");
 		for (String seed : resolveSeeds()) {
 			runOneWorld(suite, seed);
 		}
+		printSummary();
 		suite.finish();
+	}
+
+	private void printSummary() {
+		if (stats.isEmpty()) return;
+		int total = stats.size();
+		long survived = stats.stream().filter(RunStat::survived).count();
+		long treks = stats.stream().filter(RunStat::trek).count();
+		long arrived = stats.stream().filter(s -> s.trek() && s.arrived()).count();
+		double avgMinHp = stats.stream().mapToDouble(RunStat::minHp).average().orElse(0);
+		double avgSecs = stats.stream().mapToLong(RunStat::secs).average().orElse(0);
+		double avgHits = stats.stream().mapToInt(RunStat::hitsTaken).average().orElse(0);
+		int kills = stats.stream().mapToInt(RunStat::kills).sum();
+		System.out.println("[natural-summary] 場次=" + total + " 存活=" + survived + "/" + total
+			+ (treks > 0 ? " 夜行抵達=" + arrived + "/" + treks : "")
+			+ " 平均最低HP=" + String.format(java.util.Locale.ROOT, "%.1f", avgMinHp)
+			+ " 平均耗時=" + String.format(java.util.Locale.ROOT, "%.1fs", avgSecs)
+			+ " 平均挨打=" + String.format(java.util.Locale.ROOT, "%.1f", avgHits)
+			+ " 總擊殺=" + kills);
 	}
 
 	private static List<String> resolveSeeds() {
@@ -198,8 +230,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		boolean arrived = false;
 		boolean taskStopped = false;
 
-		for (int i = 0; i < maxSecs * 2; i++) {
-			k.ctx.waitTicks(10);
+		for (int i = 0; i < maxSecs * SAMPLES_PER_SEC; i++) {
+			k.ctx.waitTicks(SAMPLE_TICKS);
 			var pos = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
 			float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 			minHp = Math.min(minHp, hp);
@@ -252,6 +284,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
+		stats.add(new RunStat(true, alive(k), arrived, secs, minHp, totalHits, kills));
 		check(alive(k), label + " 在自然地形夜行時死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
 		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
 	}
@@ -262,8 +295,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		int minY = site.getY(), maxY = site.getY();
 		int calmSteps = 0;
 		boolean engaged = false;
-		for (int i = 0; i < maxSecs * 2; i++) {
-			k.ctx.waitTicks(10);
+		for (int i = 0; i < maxSecs * SAMPLES_PER_SEC; i++) {
+			k.ctx.waitTicks(SAMPLE_TICKS);
 			var pos = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
 			float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 			minHp = Math.min(minHp, hp);
@@ -274,8 +307,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			boolean calm = reflex == null && visibleHostiles(k, 16) == 0;
 			calmSteps = calm ? calmSteps + 1 : 0;
 			// 怪還在繞過樹或山坡時，沒有射線不代表交戰已結束。
-			if ((!expectFight || engaged)
-				&& ((nearbyHostiles(k, 16) == 0 && reflex == null && i >= 6) || (i >= 20 && calmSteps >= 12))) break;
+			boolean cleared = nearbyHostiles(k, 16) == 0 && reflex == null && i >= AMBUSH_MIN_CLEAR_SECS * SAMPLES_PER_SEC;
+			boolean stayedCalm = i >= AMBUSH_MIN_CALM_WAIT_SECS * SAMPLES_PER_SEC && calmSteps >= AMBUSH_CALM_CONFIRM_SECS * SAMPLES_PER_SEC;
+			if ((!expectFight || engaged) && (cleared || stayedCalm)) break;
 		}
 		long secs = (k.agent().tick() - t0) / 20;
 		float endHp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
@@ -308,6 +342,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
+		stats.add(new RunStat(false, alive(k), false, secs, minHp, totalHits, kills));
 		check(alive(k), label + " 死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
 		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
 	}
