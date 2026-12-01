@@ -19,14 +19,16 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.mark;
+import static blockagent.testkit.TestKit.since;
 
 /**
  * 自然地形夜間實戰壓測：不用 flatArena，直接用原版 WorldPresets.NORMAL 生成真實世界，
@@ -47,7 +49,6 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	private static final Set<String> OPEN_BIOMES = Set.of("plains", "sunflower_plains", "savanna", "meadow", "desert");
 	private static final Set<String> FOREST_BIOMES = Set.of("forest", "dark_forest", "birch_forest", "old_growth_birch_forest", "taiga", "snowy_taiga", "jungle");
 	private static final Set<String> HILL_BIOMES = Set.of("windswept_hills", "windswept_gravelly_hills", "windswept_forest", "stony_peaks", "jagged_peaks", "snowy_slopes", "savanna_plateau", "badlands");
-	private static int resetMark;
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
@@ -422,35 +423,14 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		// 跨生態域長距離傳送後留時間讓客戶端區塊與 Baritone 快取同步
 		k.ctx.waitTicks(30);
 		k.agent().events.drainAll();
-		resetMark = mark(k);
+		TestKit.markReset(k);
 	}
 
 	private static double horizDist(BlockPos a, BlockPos b) {
 		return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
 	}
 
-	private static boolean alive(TestKit k) {
-		return k.ctx.computeOnClient(mc -> mc.player.isAlive() && mc.player.getHealth() > 0) && !since(k, resetMark).contains("死在 ");
-	}
-
 	private static int countOccurrences(String text, String needle) {
 		return text.split(java.util.regex.Pattern.quote(needle), -1).length - 1;
-	}
-
-	private static int mark(TestKit k) throws Exception {
-		var f = k.agent().log.file();
-		return f != null && Files.exists(f) ? Files.readAllLines(f).size() : 0;
-	}
-
-	private static String since(TestKit k, int mark) {
-		try {
-			var f = k.agent().log.file();
-			if (f == null || !Files.exists(f)) return "";
-			List<String> lines = Files.readAllLines(f);
-			return String.join("\n", lines.subList(Math.min(mark, lines.size()), lines.size()))
-				.replace("\\u003d", "=").replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&").replace("\\u0027", "'");
-		} catch (Exception e) {
-			return "(log unreadable: " + e + ")";
-		}
 	}
 }

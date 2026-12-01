@@ -524,11 +524,12 @@ public final class TestKit {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(10);
 		k.agent().events.drainAll();
-		try {
-			resetMark = mark(k);
-		} catch (Exception e) {
-			throw new RuntimeException(e);
-		}
+		markReset(k);
+	}
+
+	/** 記下現在 ActionLog 的行數，{@link #alive} 從這裡開始找有沒有死過。 */
+	static void markReset(TestKit k) {
+		resetMark = mark(k);
 	}
 
 	/** 在測試執行緒上每 10 tick 檢查一次(條件可以查伺服器)。 */
@@ -563,13 +564,21 @@ public final class TestKit {
 		return k.server.computeOnServer(s -> s.overworld().getEntities(type, e -> e.isAlive()).size());
 	}
 
-	static int mark(TestKit k) throws Exception {
-		return Files.readAllLines(k.agent().log.file()).size();
+	/** ActionLog 現在有幾行(檔案還沒建立時是 0)，給 {@link #since} 當起點。 */
+	static int mark(TestKit k) {
+		try {
+			var f = k.agent().log.file();
+			return f != null && Files.exists(f) ? Files.readAllLines(f).size() : 0;
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
 	}
 
 	static String since(TestKit k, int mark) {
 		try {
-			List<String> lines = Files.readAllLines(k.agent().log.file());
+			var f = k.agent().log.file();
+			if (f == null || !Files.exists(f)) return "";
+			List<String> lines = Files.readAllLines(f);
 			// ActionLog 是 Gson 寫的 JSON：= < > & ' 會被跳脫
 			return String.join("\n", lines.subList(Math.min(mark, lines.size()), lines.size()))
 				.replace("\\u003d", "=").replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&").replace("\\u0027", "'");

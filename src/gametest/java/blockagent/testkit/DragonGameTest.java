@@ -15,11 +15,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.nio.file.Files;
 import java.util.List;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.mark;
+import static blockagent.testkit.TestKit.since;
 
 /**
  * 終界龍戰(docs/SPEC.md S4.2o)。主世界 hunt ender_dragon 回 INVALID_ARGUMENT；之後在終界 1000,1000
@@ -410,18 +411,5 @@ public class DragonGameTest implements FabricClientGameTest {
 		}
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "full：應打倒終界龍：" + events);
 		System.out.println("[ok] full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
-	}
-
-	private static int mark(TestKit k) throws Exception {
-		return Files.readAllLines(k.agent().log.file()).size();
-	}
-
-	private static String since(TestKit k, int mark) {
-		try {
-			List<String> lines = Files.readAllLines(k.agent().log.file());
-			return String.join("\n", lines.subList(Math.min(mark, lines.size()), lines.size())).replace("\\u003d", "=");
-		} catch (Exception e) {
-			throw new RuntimeException(e);
-		}
 	}
 }
