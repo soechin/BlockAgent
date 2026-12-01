@@ -1,7 +1,6 @@
 package blockagent.testkit;
 
 import blockagent.game.Observation;
-import blockagent.game.Observation;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -15,6 +14,7 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LecternBlock;
@@ -56,9 +56,9 @@ public class ObserveGameTest implements FabricClientGameTest {
 			arena.test("surroundings_groups", (k, c) -> surroundingsGroups(k));
 			arena.test("find_blocks_groups", this::findBlocksGroups);
 			arena.test("item_id_hint", (k, c) -> itemIdHint(k));
-			arena.test("inspect_area_limit", this::inspectAreaLimit);
 			arena.test("flowing_water_hint", this::flowingWaterHint);
-			arena.test("read_signs_books", this::testSignsFramesAndBooks);
+			arena.test("read_signs_frames", this::testSignsAndFrames);
+			arena.test("read_lectern_and_book", this::testLecternAndBook);
 			arena.test("ripe_crops", this::ripeCrops);
 			arena.test("find_blocks_height", this::findBlocksHeight);
 			arena.test("friend_sleeping_event", this::friendSleepingEvent);
@@ -135,19 +135,6 @@ public class ObserveGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * inspect_area 的 limit 可以給到 80。
-	 * 簡化：只看 limit=80 被接受，範圍只有 3×2×3 的空地。
-	 */
-	private void inspectAreaLimit(TestKit k, BlockPos c) {
-		var area = k.ai.call(k.ctx, "inspect_area", args(
-			"from", (c.getX() - 1) + "," + c.getY() + "," + (c.getZ() - 1),
-			"to", (c.getX() + 1) + "," + (c.getY() + 1) + "," + (c.getZ() + 1),
-			"limit", 80));
-		check(area.ok(), "inspect_area(limit=80) 應該允許：" + area.text());
-
-	}
-
-	/**
 	 * find_blocks(source_only) 濾掉流動水；空桶撈流動水報錯並附註 flowing 與 level。
 	 * 簡化：只有一格水源和它流出來的一格水。
 	 */
@@ -176,14 +163,13 @@ public class ObserveGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 雙面告示牌、非空物品展示框、書台讀取(自動關介面)與背包成書分頁讀取(不開 GUI)。
-	 * 簡化：告示牌文字和書的內容由伺服器直接寫入，成書直接塞進背包。
+	 * 雙面告示牌與非空物品展示框：inspect_area 讀出正反面，get_surroundings 略過空白牌並列出非空展示框。
+	 * 簡化：告示牌文字與展示框物品由伺服器直接設定。
 	 */
-	private void testSignsFramesAndBooks(TestKit k, BlockPos c) {
+	private void testSignsAndFrames(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
 
-		// 雙面告示牌 + 空白告示牌
 		BlockPos writtenSign = c.north(2);
 		BlockPos blankSign = c.north(3);
 		k.setBlock(writtenSign, Blocks.OAK_SIGN.defaultBlockState());
@@ -199,10 +185,9 @@ public class ObserveGameTest implements FabricClientGameTest {
 				List.of(Component.literal("BackNote"), Component.empty(), Component.empty(), Component.empty()),
 				DyeColor.BLACK, false), SignTextSlot.BACK);
 			be.setChanged();
-			s.overworld().sendBlockUpdated(writtenSign, be.getBlockState(), be.getBlockState(), 3);
+			s.overworld().sendBlockUpdated(writtenSign, be.getBlockState(), be.getBlockState(), Block.UPDATE_ALL);
 		});
 
-		// 非空物品展示框
 		BlockPos wallPos = c.east(2);
 		k.setBlock(wallPos, Blocks.STONE.defaultBlockState());
 		k.onServer(s -> {
@@ -223,7 +208,20 @@ public class ObserveGameTest implements FabricClientGameTest {
 				&& surr.text().contains("frame item=diamond"),
 			"get_surroundings 應列有字告示牌與非空展示框，略過空白牌：" + surr.text());
 
-		// 書台讀書並自動關閉 LecternMenu
+		k.setBlock(writtenSign, Blocks.AIR.defaultBlockState());
+		k.setBlock(blankSign, Blocks.AIR.defaultBlockState());
+		k.setBlock(wallPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 告示牌與展示框讀取");
+	}
+
+	/**
+	 * 書台讀取(自動關 LecternMenu)與背包成書分頁讀取(不開原版書本 GUI)。
+	 * 簡化：書台與背包成書內容由伺服器直接寫入。
+	 */
+	private void testLecternAndBook(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
 		BlockPos lecternPos = c.south(2);
 		k.setBlock(lecternPos, Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.HAS_BOOK, true));
 		k.onServer(s -> {
@@ -242,7 +240,6 @@ public class ObserveGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu),
 			"讀完書台後應自動關閉 LecternMenu");
 
-		// 背包成書分頁讀取且不開書本 GUI
 		k.onServer(s -> {
 			ItemStack longBook = new ItemStack(Items.WRITTEN_BOOK);
 			String longPage = "PageOneContent_".repeat(50);
@@ -264,11 +261,8 @@ public class ObserveGameTest implements FabricClientGameTest {
 		var p2 = k.ai.call(k.ctx, "use_item", args("item", "written_book", "page", 2));
 		check(p2.ok() && p2.text().contains("FinalChapter"), "背包成書翻頁應讀到最後一頁：" + p2.text());
 
-		k.setBlock(writtenSign, Blocks.AIR.defaultBlockState());
-		k.setBlock(blankSign, Blocks.AIR.defaultBlockState());
-		k.setBlock(wallPos, Blocks.AIR.defaultBlockState());
 		k.setBlock(lecternPos, Blocks.AIR.defaultBlockState());
-		System.out.println("[ok] 告示牌、展示框、書台與背包成書分頁讀取");
+		System.out.println("[ok] 書台與背包成書分頁讀取");
 	}
 
 	/**

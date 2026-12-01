@@ -108,7 +108,7 @@ public final class BuildTask extends Task {
 
 	/** Baritone 可以拿來墊腳的物品(acceptableThrowawayItems)。 */
 	static List<Item> throwawayItems() {
-		return baritone.api.BaritoneAPI.getSettings().acceptableThrowawayItems.value;
+		return Bari.throwawayItems();
 	}
 
 	/** 快捷列或副手有沒有 Baritone 能墊腳的方塊(Baritone 只從這裡拿，不翻背包)。 */
@@ -401,18 +401,13 @@ public final class BuildTask extends Task {
 
 	private void startBuilder() {
 		building = true;
-		// 一層一層由下往上蓋：不然屋頂可能先封起來，角落的柱子就放不進去了
-		var s = baritone.api.BaritoneAPI.getSettings();
-		s.buildInLayers.value = true;
-		s.layerOrder.value = false;
+		Bari.applySettings();
 		Bari.b().getBuilderProcess().build("blockagent-" + name, schematic(), origin);
 	}
 
 	@Override
 	protected void start(Minecraft mc) {
 		level = mc.level;
-		// 在真正啟動(舊任務已 onStop 還原完畢)後才記下 layerOrder，避免 replace=true 連續建造漏還原(P3-H9)
-		savedLayerOrder = baritone.api.BaritoneAPI.getSettings().layerOrder.value;
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		if (Creative.isCreative(mc)) {
@@ -541,7 +536,7 @@ public final class BuildTask extends Task {
 		cleanStart = agent.tick();
 		cleanWait = 0;
 		cleanTarget = null;
-		noPlace(true);
+		Bari.applySettings();
 		markProgress();
 	}
 
@@ -562,27 +557,6 @@ public final class BuildTask extends Task {
 		if (endCode == null && !missing && onComplete != null && notCleared.isEmpty() && doors.failed().isEmpty()) onComplete.run();
 		if (endCode == null) done((endText + note).strip());
 		else fail(endCode, endText + note);
-	}
-
-	private static Integer savedFall;
-	/** 開始前的 layerOrder(於 start() 擷取，蓋完要還原，H10、P3-H9)。 */
-	private boolean savedLayerOrder = true;
-
-	/**
-	 * 拆鷹架時不准 Baritone 放或挖任何方塊：只用走的，免得走過去的路上又墊新的、或挖穿剛蓋好的牆。
-	 * 只用走的就下不了高處(Baritone 預設最多跳下 3 格)，而創造模式不會摔傷，所以這段時間放寬往下跳的高度。
-	 */
-	private static void noPlace(boolean on) {
-		var s = baritone.api.BaritoneAPI.getSettings();
-		s.allowPlace.value = !on;
-		s.allowBreak.value = !on;
-		if (on && savedFall == null && Creative.isCreative(Minecraft.getInstance())) {
-			savedFall = s.maxFallHeightNoWater.value;
-			s.maxFallHeightNoWater.value = 64;
-		} else if (!on && savedFall != null) {
-			s.maxFallHeightNoWater.value = savedFall;
-			savedFall = null;
-		}
 	}
 
 	/** 還是自己墊的鷹架嗎(別人拆掉或換掉了就不管)。 */
@@ -608,7 +582,7 @@ public final class BuildTask extends Task {
 			for (BlockPos b : scaffold) scaffoldLeft.add(blockagent.game.Fmt.pos(b));
 			scaffold.clear();
 			cleaning = false;
-			noPlace(false);
+			Bari.applySettings();
 			Bari.stopAll();
 			end();
 			return;
@@ -680,6 +654,7 @@ public final class BuildTask extends Task {
 			if (building) {
 				Bari.b().getBuilderProcess().onLostControl();
 				building = false;
+				Bari.applySettings();
 			}
 			if (!doors.tick(mc, this::path)) return;
 			finish(null, "result=" + verb + summary());
@@ -718,26 +693,28 @@ public final class BuildTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		try {
-			stopDigging(mc);
-			stopScaffoldDig(mc);
-			Bari.stopAll();
-			Bari.b().getBuilderProcess().onLostControl();
-		} finally {
-			// 不管上面有沒有出錯，Baritone 的設定都要還原(H10)
-			var s = baritone.api.BaritoneAPI.getSettings();
-			s.buildInLayers.value = false;
-			s.layerOrder.value = savedLayerOrder;
-			noPlace(false);
-		}
+		stopDigging(mc);
+		stopScaffoldDig(mc);
+		Bari.stopAll();
+		Bari.b().getBuilderProcess().onLostControl();
 	}
 
-	/** 拆鷹架期間 Bari.applySettings 重設設定後，照樣不准挖和放(H10)。 */
+	/**
+	 * 蓋建期間一層一層由下往上蓋；拆鷹架期間不准 Baritone 挖或放(創造模式同時放寬墜落高度以便從高處走下來)。
+	 * 由 {@link Bari#applySettings()} 統一套用，暫停或結束時自動還原。
+	 */
 	@Override
 	public void adjustBaritone(baritone.api.Settings s) {
-		if (cleaning && !suspended) {
+		if (building) {
+			s.buildInLayers.value = true;
+			s.layerOrder.value = false;
+		}
+		if (cleaning) {
 			s.allowPlace.value = false;
 			s.allowBreak.value = false;
+			if (Creative.isCreative(Minecraft.getInstance())) {
+				s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, 64);
+			}
 		}
 	}
 
@@ -749,7 +726,6 @@ public final class BuildTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		if (cleaning) {
-			noPlace(true);
 			cleanTarget = null; // 重新規劃路線
 		} else if (building) startBuilder();
 		else {

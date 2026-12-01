@@ -1,6 +1,6 @@
 # BlockAgent 待辦與已知問題
 
-> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目；已修畢項目(含 R1–R25、R27–R42、R44–R45 與更早批次)皆已移除，歷史留存於 git。
+> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目；已修畢項目(含 R1–R25、R27–R42、R44–R45、R52–R53 與更早批次)皆已移除，歷史留存於 git。
 > 依 [DEV_RULES.md](DEV_RULES.md) §8，問題、事故分析、未定案設計與待辦統一記在這裡，不散落到其他文件。
 
 ---
@@ -32,11 +32,10 @@
 ## 架構收斂與覆蓋範圍
 
 - [ ] **R48. 剩餘的重複控制與交接收斂**
-  - **已完成**：地形與危險(`core/Hazards`、`game/HazardScan`)、生存決策(`core/Survival`、`game/SurvivalScan`)、提示詞與事件 hint 已集中。
+  - **已完成**：地形與危險(`core/Hazards`、`game/HazardScan`)、生存決策(`core/Survival`、`game/SurvivalScan`)、提示詞與事件 hint、Baritone 設定全面改由 `Task.adjustBaritone` 宣告並由 `Bari`/`TaskRunner` 統一套用與還原。
   - **尚未實作**(規則已定案見 [ARCHITECTURE.md](ARCHITECTURE.md) §5)：
-    1. **Baritone 設定全改宣告**：`MineTask`(`exploreForBlocks`)、`NetherPortalTask`(`maxFallHeightNoWater`)、`ClearAreaTask`、`BuildTask` 改為只透過 `Task.adjustBaritone` 宣告，不再直接改寫 `BaritoneAPI.getSettings()`。
-    2. **卡住偵測統一**：目前 7 種門檻(`UNSTUCK`、`FollowTask`、`BuildTask`、`Combat`、`CoverRoute`、岩漿反射、`GotoTask`)收斂為唯一出處與三種門檻(戰鬥、走路、施工挖掘)，累計 3 次取消。
-    3. **視角控制通則**：對準動作(舉盾、瞄準、射擊、放/挖方塊、打怪)先停下 Baritone 走路再轉頭，落實到目前分散於 22 處的視角設定。
+    1. **卡住偵測統一**：目前 7 種門檻(`UNSTUCK`、`FollowTask`、`BuildTask`、`Combat`、`CoverRoute`、岩漿反射、`GotoTask`)收斂為唯一出處與三種門檻(戰鬥、走路、施工挖掘)，累計 3 次取消。
+    2. **視角控制通則**：對準動作(舉盾、瞄準、射擊、放/挖方塊、打怪)先停下 Baritone 走路再轉頭，落實到目前分散於 22 處的視角設定。
   - **尚未決定**(等上面收斂後看交接問題剩多少再定)：
     - 自己逐步走位的幾套(`Footwork`、`DragonFight.step`、`ShoreExit`…)要不要合併。
     - 直接按鍵與叫 Baritone 尋路(「誰在動角色」)要不要統一成一層。
@@ -57,7 +56,7 @@
 ## 測試與全面體檢
 
 - [ ] **R47. 遊戲測試改用接近真實遊玩的環境**
-  - **問題**：14 個遊戲測試檔中大多數仍沿用 Fabric 預設超平坦、停晝夜、不生怪、`difficulty easy` 與手鋪平地，容易漏掉實際遊玩才會出現的交接與地形問題。
+  - **問題**：15 個遊戲測試檔中大多數仍沿用 Fabric 預設超平坦、停晝夜、不生怪、`difficulty easy` 與手鋪平地，容易漏掉實際遊玩才會出現的交接與地形問題。
   - **方向**：新測試與關鍵回歸改用原版地形、`normal`、照常生怪、有晝夜與原版機制產生的物件，流程涵蓋任務間空檔並觀察一段時間是否再出事；不得不簡化時註記於案例中。
 
 - [ ] **R43. 全面檢查規格門檻與紀錄缺口**

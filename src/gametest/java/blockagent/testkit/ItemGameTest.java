@@ -41,7 +41,9 @@ public class ItemGameTest implements FabricClientGameTest {
 			return c;
 		}).afterEach((k, c) -> k.cleanUp(c, 18))) {
 			arena.test("drink_and_eat", (k, c) -> testConsumables(k));
-			arena.test("equip_chest_offhand", this::testEquipChestOffhand);
+			arena.test("unequip_slot", this::testUnequipSlot);
+			arena.test("chest_take_by_attr", this::testChestTakeByAttr);
+			arena.test("offhand_materials", this::testOffhandMaterials);
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
 			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
@@ -103,10 +105,10 @@ public class ItemGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 純卸裝、chest 依屬性精準取放、副手持有材料時的 smelt/drop/chest(put)/place_block。
-	 * 簡化：箱子用指令放在身邊；附魔書、藥水、工具耐久由伺服器直接設好再放進去。
+	 * equip(item=none) 純卸裝：頭盔與副手回到主背包，空欄重複卸下回 already_empty。
+	 * 簡化：頭盔與盾牌由指令直接裝備。
 	 */
-	private void testEquipChestOffhand(TestKit k, BlockPos c) {
+	private void testUnequipSlot(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
 		k.cmd("item replace entity @p armor.head with minecraft:diamond_helmet");
@@ -125,8 +127,15 @@ public class ItemGameTest implements FabricClientGameTest {
 			&& k.me(s).getInventory().countItem(Items.DIAMOND_HELMET) == 1
 			&& k.me(s).getInventory().countItem(Items.SHIELD) == 1),
 			"卸下的頭盔和盾牌應回到主背包");
+		System.out.println("[ok] 純卸裝");
+	}
 
-		// chest 用 id[屬性] 精準取出附魔書、藥水、高耐久鎬
+	/**
+	 * chest(action=take) 依 id[屬性] 精準取出附魔書、藥水、高耐久鎬。
+	 * 簡化：箱子用指令放在身邊；附魔書、藥水、工具耐久由伺服器直接設好再放進去。
+	 */
+	private void testChestTakeByAttr(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos chestPos = c.east(2);
 		k.setBlock(chestPos, Blocks.CHEST.defaultBlockState());
 		k.clearInventory();
@@ -187,8 +196,18 @@ public class ItemGameTest implements FabricClientGameTest {
 			}
 			return hasMending && hasFirePot && hasFreshPick;
 		}), "應精準拿到修補書、抗火藥水與高耐久鑽石鎬");
+		k.setBlock(chestPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 箱子依屬性取物");
+	}
 
-		// 副手持有材料：chest(put)、drop、place_block、smelt
+	/**
+	 * 副手持有材料時的 chest(put)、drop、place_block、smelt 一致性。
+	 * 簡化：箱子與熔爐用指令放在身邊；材料用指令放到副手。
+	 */
+	private void testOffhandMaterials(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos chestPos = c.east(2);
+		k.setBlock(chestPos, Blocks.CHEST.defaultBlockState());
 		k.clearInventory();
 		k.cmd("item replace entity @p weapon.offhand with minecraft:cobblestone 4");
 		k.ctx.waitTicks(4);
@@ -216,7 +235,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(smeltOff.ok() && smeltOff.text().contains("task_done"), "副手原料 smelt 應成功：" + smeltOff.text());
 		k.setBlock(furnPos, Blocks.AIR.defaultBlockState());
 		k.setBlock(chestPos, Blocks.AIR.defaultBlockState());
-		System.out.println("[ok] 純卸裝、屬性取放與副手一致化");
+		System.out.println("[ok] 副手材料一致化");
 	}
 
 	/**

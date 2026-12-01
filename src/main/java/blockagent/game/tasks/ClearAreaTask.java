@@ -1,6 +1,5 @@
 package blockagent.game.tasks;
 
-import baritone.api.BaritoneAPI;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
@@ -42,9 +41,6 @@ public final class ClearAreaTask extends Task {
 	private BlockPos walkingFrom;
 	private boolean digging;
 	private boolean authorizingBreak;
-	// 還沒開始就被停下時也不會把 Baritone 改成不准挖和放(M14：預設值原本是 false)
-	private boolean oldAllowBreak = true;
-	private boolean oldAllowPlace = true;
 	private BlockState predicted;
 	private BlockState confirmed;
 	private int cleared;
@@ -89,11 +85,6 @@ public final class ClearAreaTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
-		var settings = BaritoneAPI.getSettings();
-		oldAllowBreak = settings.allowBreak.value;
-		oldAllowPlace = settings.allowPlace.value;
-		settings.allowBreak.value = false;
-		settings.allowPlace.value = false;
 		Bari.stopAll();
 	}
 
@@ -287,10 +278,9 @@ public final class ClearAreaTask extends Task {
 		return true;
 	}
 
-	/** 清空區域期間 Baritone 不准自己挖和放；被反射暫停時不算(H10、M14)。 */
+	/** 清空區域期間 Baritone 不准自己挖和放(由 Bari.applySettings 統一套用，暫停或結束時還原)。 */
 	@Override
 	public void adjustBaritone(baritone.api.Settings s) {
-		if (suspended) return;
 		s.allowBreak.value = false;
 		s.allowPlace.value = false;
 	}
@@ -298,27 +288,16 @@ public final class ClearAreaTask extends Task {
 	@Override
 	protected void onSuspend(Minecraft mc) {
 		stopMovingAndDigging(mc);
-		// 反射(自衛、進食)接手時照原本的設定走路，不然逃不開也追不到
-		var settings = BaritoneAPI.getSettings();
-		settings.allowBreak.value = oldAllowBreak;
-		settings.allowPlace.value = oldAllowPlace;
 	}
 
 	@Override
 	protected void onResume(Minecraft mc) {
-		adjustBaritone(BaritoneAPI.getSettings());
 		deadline = agent.tick() + (predicted == null ? ATTEMPT_TICKS : CONFIRM_TICKS);
 	}
 
 	@Override
 	protected void onStop(Minecraft mc) {
 		countConfirmation();
-		try {
-			stopMovingAndDigging(mc);
-		} finally {
-			var settings = BaritoneAPI.getSettings();
-			settings.allowBreak.value = oldAllowBreak;
-			settings.allowPlace.value = oldAllowPlace;
-		}
+		stopMovingAndDigging(mc);
 	}
 }

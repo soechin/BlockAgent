@@ -66,12 +66,16 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("farm_melon", this::farmMelon);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
-			arena.test("tool_match", this::toolMatch);
+			arena.test("tool_match_break", this::toolMatchBreak);
+			arena.test("tool_match_mine", this::toolMatchMine);
+			arena.test("precious_tool_protection", this::preciousToolProtection);
 			arena.test("goto_breaks_wall_with_tool", this::gotoBreaksWallWithTool);
 			arena.test("goto_past_lava", this::gotoPastLava);
 			arena.test("goto_around_lava_column", this::gotoAroundLavaColumn);
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
-			arena.test("dig_tunnel", this::digTunnel);
+			arena.test("dig_tunnel_guards", this::digTunnelGuards);
+			arena.test("dig_tunnel_flat", this::digTunnelFlat);
+			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
@@ -368,10 +372,10 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * break_block 與 mine 的 tool_match(silk_touch、fortune)；沒指定時不用珍貴的工具。
-	 * 簡化：附魔工具由伺服器直接給；冰磚、礦、石頭、地獄岩、黑曜石用指令放在 2–3 格外。
+	 * break_block 的 tool_match：缺指定附魔回 MISSING_TOOL，指定 silk_touch 時用絲綢鎬。
+	 * 簡化：附魔工具由伺服器直接給；冰磚用指令放在 2 格外。
 	 */
-	private void toolMatch(TestKit k, BlockPos c) {
+	private void toolMatchBreak(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
 		BlockPos icePos = c.east(2);
@@ -382,20 +386,15 @@ public class TaskGameTest implements FabricClientGameTest {
 			ItemStack plain = new ItemStack(Items.DIAMOND_PICKAXE);
 			ItemStack silk = new ItemStack(Items.DIAMOND_PICKAXE);
 			silk.enchant(enchReg.getOrThrow(Enchantments.SILK_TOUCH), 1);
-			ItemStack fortune = new ItemStack(Items.DIAMOND_PICKAXE);
-			fortune.enchant(enchReg.getOrThrow(Enchantments.FORTUNE), 3);
 			p.getInventory().add(plain);
 			p.getInventory().add(silk);
-			p.getInventory().add(fortune);
 		});
 		k.ctx.waitTicks(4);
 
-		// 缺少指定附魔工具回 MISSING_TOOL
 		var noMending = k.ai.call(k.ctx, "break_block",
 			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "mending"));
 		k.expectError(noMending, "MISSING_TOOL", "沒有修補工具應回 MISSING_TOOL");
 
-		// silk_touch 挖藍冰/冰磚(天然方塊)：應使用絲綢鎬(耐久損 1)
 		String brk = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
 			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "silk_touch")));
 		check(brk.contains("broken"), "silk_touch break_block 應成功：" + brk);
@@ -410,8 +409,25 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			return false;
 		}), "應使用絲綢之觸鎬挖除冰磚");
+		System.out.println("[ok] break_block tool_match(MISSING_TOOL / silk_touch)");
+	}
 
-		// mine 指定 fortune 挖鑽石礦：前方放石頭，驗證時運鎬只消耗在目標鑽石礦上(最多 2 點耐久)
+	/**
+	 * mine 指定 fortune 挖鑽石礦：前方石頭用普通鎬開路，時運鎬只消耗在目標鑽石礦上(最多 2 點耐久)。
+	 * 簡化：附魔工具由伺服器直接給；石頭與鑽石礦用指令放在 2–3 格外。
+	 */
+	private void toolMatchMine(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			ItemStack plain = new ItemStack(Items.DIAMOND_PICKAXE);
+			ItemStack fortune = new ItemStack(Items.DIAMOND_PICKAXE);
+			fortune.enchant(enchReg.getOrThrow(Enchantments.FORTUNE), 3);
+			p.getInventory().add(plain);
+			p.getInventory().add(fortune);
+		});
 		BlockPos stone1 = c.west(2);
 		BlockPos stone2 = c.west(2).above();
 		BlockPos dia1 = c.west(3);
@@ -443,8 +459,14 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(stone2, Blocks.AIR.defaultBlockState());
 		k.setBlock(dia1, Blocks.AIR.defaultBlockState());
 		k.setBlock(dia2, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] mine tool_match(fortune)");
+	}
 
-		// 預設保護珍貴工具：快捷列有附魔鑽石鎬、主背包有普通鐵鎬時，未指定 tool_match 挖地獄岩應改用鐵鎬，挖黑曜石才用鑽石鎬
+	/**
+	 * 預設保護珍貴工具：快捷列有附魔鑽石鎬、主背包有普通鐵鎬時，未指定 tool_match 挖地獄岩改用鐵鎬，挖黑曜石才用鑽石鎬。
+	 * 簡化：附魔鑽石鎬與鐵鎬由伺服器直接放進背包；地獄岩與黑曜石用指令放在 2 格外。
+	 */
+	private void preciousToolProtection(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
 		k.onServer(s -> {
@@ -501,8 +523,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(rack0, Blocks.AIR.defaultBlockState());
 		k.setBlock(rack1, Blocks.AIR.defaultBlockState());
 		k.setBlock(rack2, Blocks.AIR.defaultBlockState());
-
-		System.out.println("[ok] break_block 與 mine 的 tool_match(silk_touch / fortune) 與預設珍貴工具保護");
+		System.out.println("[ok] 預設珍貴工具保護");
 	}
 
 	/**
@@ -572,14 +593,11 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * dig_tunnel：缺火把、無火把太長、沿途礦脈、插火把、遇礦停、遇岩漿停、遇別人的方塊停、階梯下挖。
-	 * 簡化：山是在平地上用石頭堆出來的長方體；礦、岩漿、別人的木板放在隧道正前方的固定格數，別人的木板是伺服器直接放的。
+	 * dig_tunnel 護欄：缺火把回 MISSING_MATERIALS(提示木炭)、無火把超過上限回 INVALID_ARGUMENT。
+	 * 簡化：只給鑽石鎬、不放地形，檢查前置拒絕條件。
 	 */
-	private void digTunnel(TestKit k, BlockPos c) {
+	private void digTunnelGuards(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
-
-		// 火把護欄檢查
 		k.clearInventory();
 		k.give("minecraft:diamond_pickaxe", 1);
 		var noTorch = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 4, "torch_every", 8));
@@ -588,10 +606,20 @@ public class TaskGameTest implements FabricClientGameTest {
 
 		var tooLongUnlit = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", TunnelPlanner.MAX_UNLIT_LENGTH + 1, "torch_every", 0));
 		k.expectError(tooLongUnlit, "INVALID_ARGUMENT", "torch_every=0 超過無火把上限(" + TunnelPlanner.MAX_UNLIT_LENGTH + " 格)應回 INVALID_ARGUMENT");
+		System.out.println("[ok] dig_tunnel 火把與長度護欄");
+	}
+
+	/**
+	 * dig_tunnel 水平礦道：短距無火把回報沿途礦脈、自動插火把、遇 stop_on 礦脈/岩漿/他人方塊停下。
+	 * 簡化：山是在平地上用石頭堆出來的長方體；礦、岩漿、別人的木板放在隧道正前方的固定格數，別人的木板是伺服器直接放的。
+	 */
+	private void digTunnelFlat(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:diamond_pickaxe", 1);
 
 		// 在平坦場地上方建造封閉石頭山體(超平坦地面為 y=-60，往上抬高避免撞到基岩 y=-64)
 		BlockPos base = c.offset(0, 4, -10);
-		// 蓋出一座石塊量體：x in [base.x-1..base.x+14], y in [base.y-3..base.y+4], z in [base.z-2..base.z+2]
 		k.onServer(s -> {
 			var lvl = s.overworld();
 			for (int dx = -1; dx <= 14; dx++) {
@@ -601,10 +629,9 @@ public class TaskGameTest implements FabricClientGameTest {
 					}
 				}
 			}
-			// 清出起點站立室 (base, base.above)
 			lvl.setBlockAndUpdate(base, Blocks.AIR.defaultBlockState());
 			lvl.setBlockAndUpdate(base.above(), Blocks.AIR.defaultBlockState());
-			// 在第 2 格北牆放鐵礦(測 ores=)，在第 6 格正前方放鑽石礦(讓第 4 格挖完插火把，第 5 格前瞻遇鑽石停下)，第 8 格放岩漿，第 10 格放他人木板
+			// 第 2 格北牆放鐵礦(測 ores=)、第 6 格放鑽石礦(第 4 格插火把後遇鑽石停下)、第 8 格放岩漿、第 10 格放他人木板
 			lvl.setBlockAndUpdate(base.offset(2, 0, -1), Blocks.IRON_ORE.defaultBlockState());
 			lvl.setBlockAndUpdate(base.offset(6, 0, 0), Blocks.DIAMOND_ORE.defaultBlockState());
 			lvl.setBlockAndUpdate(base.offset(8, 0, 0), Blocks.LAVA.defaultBlockState());
@@ -613,13 +640,11 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + base.getX() + " " + base.getY() + " " + base.getZ());
 		k.ctx.waitTicks(6);
 
-		// 3a. 無火把短距 3 格：應挖完 3 格並回報 unlit= 與沿途 ores=iron_ore
 		String unlit = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
 			args("mode", "flat", "direction", "east", "length", 3, "torch_every", 0)));
 		check(unlit.contains("dug=3/3") && unlit.contains("unlit=") && unlit.contains("iron_ore"),
 			"無火把短距 3 格應回報 dug=3/3、unlit= 與 iron_ore：" + unlit);
 
-		// 3b. 給火把，往前挖並設 stop_on=diamond_ore：應先挖到第 4 格並插火把，接著在第 6 格鑽石礦前停下(stopped=ore)
 		k.give("minecraft:torch", 8);
 		k.ctx.waitTicks(4);
 		String stopOre = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
@@ -631,7 +656,6 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(4, 0, 0)).is(Blocks.TORCH)),
 			"封閉暗礦道應在第 4 格自動插下火把：" + stopOre);
 
-		// 3c. 把鑽石礦改成石頭，繼續往岩漿方向挖：應在岩漿前安全停下(stopped=hazard hazard=lava)
 		k.setBlock(base.offset(6, 0, 0), Blocks.STONE.defaultBlockState());
 		k.ctx.waitTicks(4);
 		String stopLava = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
@@ -639,7 +663,6 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(stopLava.contains("stopped=hazard") && stopLava.contains("hazard=lava"),
 			"遇岩漿應事前安全停下：" + stopLava);
 
-		// 3d. 把岩漿改成石頭，繼續往他人橡木板方向挖：應回 RULE_PROTECTED_BLOCK 且木板保留
 		k.setBlock(base.offset(8, 0, 0), Blocks.STONE.defaultBlockState());
 		k.ctx.waitTicks(4);
 		var hitPlanks = k.ai.call(k.ctx, "dig_tunnel",
@@ -650,7 +673,21 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(10, 0, 0)).is(Blocks.OAK_PLANKS)),
 			"他人橡木板應保持完整");
 
-		// 階梯下挖 3 格(從高處乾淨起點下挖至 y-3，保留離基岩的安全距離)
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
+		System.out.println("[ok] dig_tunnel 水平礦道與遇礦/岩漿/保護方塊停下");
+	}
+
+	/**
+	 * dig_tunnel 階梯下挖至 target_y：精準挖 3 步後停在目標座標。
+	 * 簡化：石頭山體在平地上方用指令堆出，保留離基岩的安全距離。
+	 */
+	private void digTunnelStairs(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:diamond_pickaxe", 1);
+		k.give("minecraft:torch", 8);
+
 		BlockPos stairStart = c.offset(-10, 6, -10);
 		k.onServer(s -> {
 			var lvl = s.overworld();
@@ -674,11 +711,10 @@ public class TaskGameTest implements FabricClientGameTest {
 			"階梯下挖應精準挖 3 步到達 target_y：" + stairs);
 		check(k.server.computeOnServer(s -> k.me(s).blockPosition().equals(stairStart.offset(3, -3, 0))),
 			"玩家應位於階梯終點座標");
-		// 清掉這裡蓋的兩塊石頭量體(比 flatArena 清的高度還高，會遮住後面情境的天空)
+
 		k.cmd("tp @p " + TestKit.pos(c));
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
 		k.cmd("fill " + TestKit.pos(stairStart.offset(-1, -5, -2)) + " " + TestKit.pos(stairStart.offset(6, 3, 2)) + " minecraft:air");
-		System.out.println("[ok] dig_tunnel 護欄、遇礦/岩漿/保護方塊停下與階梯下挖");
+		System.out.println("[ok] dig_tunnel 階梯下挖");
 	}
 
 	/**

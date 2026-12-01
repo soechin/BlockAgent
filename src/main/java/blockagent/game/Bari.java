@@ -32,24 +32,33 @@ public final class Bari {
 		s.desktopNotifications.value = false;
 		s.allowBreak.value = true;
 		s.allowPlace.value = true;
+		s.exploreForBlocks.reset();
+		s.maxFallHeightNoWater.reset();
+		s.buildInLayers.reset();
+		s.layerOrder.reset();
 		// 蓋建時不挖掉已經蓋好的方塊(預設只是成本乘 10，必要時還是會挖)
 		s.breakCorrectBlockPenaltyMultiplier.value = 1_000_000d;
 		// 提高破塊尋路代價(預設 2.0，穿 1×2 石牆只比走路貴 ~5 格)；設 16.0 讓有路時優先走礦道，且低於放方塊代價(20.0)避免亂搭橋
 		s.blockBreakAdditionalPenalty.value = 16.0d;
-		// 不拿劍挖方塊(2026-11-22 試玩：拿鐵劍砍樹、挖石頭，白白耗損耐久)
+		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
 		s.avoidance.value = true;
-		// 任務自己要的設定(清空區域、拆鷹架時不准挖和放；docs/REVIEW.md H10：重設時不能把它們改回去)
-		var task = agent == null ? null : agent.tasks.current();
+		// 任務宣告的 Baritone 選項由這裡統一套用，暫停或結束時還原為基準值(docs/ARCHITECTURE.md §5)
+		var task = runningTask();
 		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以(S4.2k)
 		s.blocksToAvoid.value = avoidPortal(task) ? List.of(Blocks.NETHER_PORTAL) : List.of();
 		if (task != null) task.adjustBaritone(s);
 	}
 
-	private static blockagent.game.tasks.Task currentTask() {
+	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */
+	public static List<net.minecraft.world.item.Item> throwawayItems() {
+		return BaritoneAPI.getSettings().acceptableThrowawayItems.value;
+	}
+
+	private static blockagent.game.tasks.Task runningTask() {
 		Agent agent = Agent.get();
-		return agent == null ? null : agent.tasks.current();
+		return agent == null ? null : agent.tasks.runningTask();
 	}
 
 	private static boolean avoidPortal(blockagent.game.tasks.Task task) {
@@ -63,7 +72,7 @@ public final class Bari {
 		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
 			|| !s.buildIgnoreExisting.value || s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
 			|| s.breakCorrectBlockPenaltyMultiplier.value < 1_000_000d || s.blockBreakAdditionalPenalty.value != 16.0d
-			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(currentTask())
+			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(runningTask())
 			|| s.chatDebug.value || s.desktopNotifications.value || s.useSwordToMine.value) {
 			applySettings();
 		}

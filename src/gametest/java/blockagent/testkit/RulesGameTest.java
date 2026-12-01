@@ -51,9 +51,17 @@ public class RulesGameTest implements FabricClientGameTest {
 			return c;
 		})) {
 			arena.test("protected_targets", (k, c) -> protectedTargets(k, c, ming));
-			arena.test("ownership", (k, c) -> {
+			arena.test("protect_others_blocks", (k, c) -> {
 				k.start();
-				ownership(k, c, ming);
+				protectOthersBlocks(k, c, ming);
+			});
+			arena.test("protect_fire_near_others", (k, c) -> {
+				k.start();
+				protectFireNearOthers(k, c, ming);
+			});
+			arena.test("own_block_lifecycle", (k, c) -> {
+				k.start();
+				ownBlockLifecycle(k, c);
 			});
 			arena.test("mine_respects_friend_wall", (k, c) -> {
 				k.start();
@@ -173,18 +181,19 @@ public class RulesGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 安全與所有權：蹲下放方塊不能疊到別人的半磚上(直接點和 place_block 都不行)、鋤頭不能鋤別人的草徑、
-	 * 別人的木板旁邊不能點火、自己放的門上半格也算自己的。
+	 * 保護他人方塊：蹲下放半磚不能疊合(直接點與 place_block 都不行)、鋤頭不能鋤別人的草徑、細雪桶不能倒進別人的煉藥鍋。
 	 * 簡化：「朋友的方塊」是伺服器直接放的；蹲下用按鍵狀態模擬，再直接呼叫 useItemOn。
 	 */
-	private void ownership(TestKit k, BlockPos c, TestKit.Friend ming) {
-		BlockPos slab = c.offset(-1, 0, 3), path = c.offset(3, -1, 1), fireFloor = c.offset(1, -1, 2), door = c.offset(-3, 0, -1);
+	private void protectOthersBlocks(TestKit k, BlockPos c, TestKit.Friend ming) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos slab = c.offset(-1, 0, 3), path = c.offset(3, -1, 1), cauldron = c.offset(-2, 0, -2);
 		ming.place(slab, Blocks.OAK_SLAB.defaultBlockState());
 		ming.place(path, Blocks.DIRT_PATH.defaultBlockState());
-		k.give("minecraft:oak_slab", 1);
+		ming.place(cauldron, Blocks.CAULDRON.defaultBlockState());
+		k.give("minecraft:oak_slab", 2);
 		k.give("minecraft:stone_hoe", 1);
-		k.give("minecraft:flint_and_steel", 1);
-		k.give("minecraft:oak_door", 1);
+		k.give("minecraft:powder_snow_bucket", 1);
 		k.ctx.waitTicks(5);
 
 		// 蹲下拿半磚點別人的半磚(會合成雙層半磚)
@@ -197,58 +206,55 @@ public class RulesGameTest implements FabricClientGameTest {
 			new BlockHitResult(Vec3.atCenterOf(slab), Direction.UP, slab, false)));
 		k.ctx.runOnClient(mc -> mc.options.keyShift.setDown(false));
 		check(sneaking, "測試沒有真的蹲下");
-		// 鋤頭對別人的草徑、打火石點在別人的木板旁邊
+
+		// 鋤頭對別人的草徑、細雪桶(SolidBucketItem extends BlockItem)倒進朋友的煉藥鍋
 		useWith(k, "stone_hoe", path);
-		useWith(k, "flint_and_steel", fireFloor);
+		useWith(k, "powder_snow_bucket", cauldron);
 		k.ctx.waitTicks(10);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(slab).getValue(net.minecraft.world.level.block.SlabBlock.TYPE)
 			== net.minecraft.world.level.block.state.properties.SlabType.BOTTOM), "蹲下放半磚疊到朋友的半磚上了");
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(path).is(Blocks.DIRT_PATH)), "朋友的草徑被鋤成耕地了");
 		check(!k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(path)), "朋友的草徑不能記成自己的");
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(fireFloor.above()).isAir()), "朋友的木板旁邊點起火了");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(cauldron).is(Blocks.CAULDRON)),
+			"朋友的煉藥鍋被細雪桶填滿了");
 
 		// place_block 用 sneak=true 疊不是自己放的半磚：工具直接拒絕，半磚不變
 		BlockPos otherSlab = c.west(2);
 		k.setBlock(otherSlab, Blocks.OAK_SLAB.defaultBlockState());
-		k.give("minecraft:oak_slab", 1);
 		k.ctx.waitTicks(4);
 		var stack = k.ai.call(k.ctx, "place_block", args("item", "oak_slab", "x", otherSlab.getX(), "y", otherSlab.getY(), "z", otherSlab.getZ(), "sneak", true));
 		k.expectError(stack, "RULE_PROTECTED_BLOCK", "place_block 不可蹲下疊合別人的半磚");
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(otherSlab).getValue(net.minecraft.world.level.block.SlabBlock.TYPE)
 			== net.minecraft.world.level.block.state.properties.SlabType.BOTTOM), "伺服器端別人的半磚應保持 bottom 不變");
+
 		k.setBlock(otherSlab, Blocks.AIR.defaultBlockState());
+		k.setBlock(slab, Blocks.AIR.defaultBlockState());
+		k.setBlock(path, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(cauldron, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 保護他人半磚、草徑與煉藥鍋");
+	}
 
-		// 自己放的門，上半格也是自己的，可以單獨拆
-		var placed = k.ai.call(k.ctx, "place_block", args("item", "oak_door", "x", door.getX(), "y", door.getY(), "z", door.getZ()));
-		check(placed.ok(), "門應該放好：" + placed.text());
-		k.ctx.waitTicks(5);
-		check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(door) && k.agent().guard.isOwned(door.above())), "門的兩格都要記成自己的");
-		var broke = k.ai.call(k.ctx, "break_block", args("x", door.getX(), "y", door.getY() + 1, "z", door.getZ()));
-		String brokeText = broke.text().contains("task_done:") ? broke.text() : broke.text() + "\n" + k.eventsUntil("task_", 20);
-		check(broke.ok() && brokeText.contains("task_done: task=break_block"), "應該可以拆自己的門上半格：" + brokeText);
-		k.ctx.waitTicks(5);
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(door).isAir() && s.overworld().getBlockState(door.above()).isAir()),
-			"門應該被拆掉");
-
-		// 細雪桶(SolidBucketItem extends BlockItem)不能倒進朋友的煉藥鍋
-		BlockPos cauldron = c.offset(-2, 0, -2);
-		ming.place(cauldron, Blocks.CAULDRON.defaultBlockState());
-		k.give("minecraft:powder_snow_bucket", 1);
-		k.ctx.waitTicks(5);
-		useWith(k, "powder_snow_bucket", cauldron);
-		k.ctx.waitTicks(10);
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(cauldron).is(Blocks.CAULDRON)),
-			"朋友的煉藥鍋被細雪桶填滿了");
-
-		// 對可替換方塊(短草)東面點火，實際火源在草東邊 1 格；若那格距離朋友木板 <= 2 格必須擋下
-		BlockPos grass = c.offset(-1, 0, -3);
-		BlockPos planks3 = grass.east(3);
+	/**
+	 * 生火保護：朋友木板 2 格內不可生火(直接點地、點可替換草側面、對未滿堆肥桶不蹲下點火皆擋下)。
+	 * 簡化：木板由伺服器直接放；透過直接呼叫 useItemOn 測試最後防線。
+	 */
+	private void protectFireNearOthers(TestKit k, BlockPos c, TestKit.Friend ming) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos planks = c.offset(0, 0, 2), fireFloor = c.offset(1, -1, 2);
+		BlockPos grass = c.offset(-1, 0, -3), planks3 = grass.east(3);
+		ming.place(planks, Blocks.OAK_PLANKS.defaultBlockState());
+		ming.place(planks3, Blocks.OAK_PLANKS.defaultBlockState());
 		k.setBlock(grass, Blocks.SHORT_GRASS.defaultBlockState());
 		k.setBlock(grass.east(), Blocks.AIR.defaultBlockState());
-		ming.place(planks3, Blocks.OAK_PLANKS.defaultBlockState());
+		k.give("minecraft:flint_and_steel", 1);
 		k.ctx.waitTicks(5);
-		var eqFlint = k.ai.call(k.ctx, "equip", args("item", "flint_and_steel"));
-		check(eqFlint.ok(), "換上打火石失敗：" + eqFlint.text());
+
+		useWith(k, "flint_and_steel", fireFloor);
+		k.ctx.waitTicks(10);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(fireFloor.above()).isAir()), "朋友的木板旁邊點起火了");
+
+		// 對可替換方塊(短草)東面點火，實際火源在草東邊 1 格；距離朋友木板 <= 2 格必須擋下
 		k.ctx.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
 			new BlockHitResult(Vec3.atCenterOf(grass), Direction.EAST, grass, false)));
 		k.ctx.waitTicks(10);
@@ -264,11 +270,36 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(grass.east()).isAir()),
 			"堆肥桶不蹲下點火不該繞過 2 格生火保護");
 
-		// 用蜂巢幫自己放的銅方塊上蠟後，所有權必須保留，之後還能自己拆掉
-		BlockPos ownCopper = c.offset(-3, 0, -2);
+		k.setBlock(planks, Blocks.AIR.defaultBlockState());
+		k.setBlock(grass, Blocks.AIR.defaultBlockState());
+		k.setBlock(planks3, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 朋友木板旁生火保護(地面、短草側面與堆肥桶)");
+	}
+
+	/**
+	 * 自有方塊所有權生命週期：自己放的門上半格一併入帳且可拆；自己放的銅方塊上蠟後保留所有權。
+	 * 簡化：方塊材料由指令給予。
+	 */
+	private void ownBlockLifecycle(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos door = c.offset(-3, 0, -1), ownCopper = c.offset(-3, 0, -2);
+		k.give("minecraft:oak_door", 1);
 		k.give("minecraft:copper_block", 1);
 		k.give("minecraft:honeycomb", 1);
 		k.ctx.waitTicks(5);
+
+		var placed = k.ai.call(k.ctx, "place_block", args("item", "oak_door", "x", door.getX(), "y", door.getY(), "z", door.getZ()));
+		check(placed.ok(), "門應該放好：" + placed.text());
+		k.ctx.waitTicks(5);
+		check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(door) && k.agent().guard.isOwned(door.above())), "門的兩格都要記成自己的");
+		var broke = k.ai.call(k.ctx, "break_block", args("x", door.getX(), "y", door.getY() + 1, "z", door.getZ()));
+		String brokeText = broke.text().contains("task_done:") ? broke.text() : broke.text() + "\n" + k.eventsUntil("task_", 20);
+		check(broke.ok() && brokeText.contains("task_done: task=break_block"), "應該可以拆自己的門上半格：" + brokeText);
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(door).isAir() && s.overworld().getBlockState(door.above()).isAir()),
+			"門應該被拆掉");
+
 		var placedCopper = k.ai.call(k.ctx, "place_block", args("item", "copper_block", "x", ownCopper.getX(), "y", ownCopper.getY(), "z", ownCopper.getZ()));
 		check(placedCopper.ok(), "銅方塊應該放好：" + placedCopper.text());
 		k.ctx.waitTicks(5);
@@ -279,13 +310,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(ownCopper)),
 			"自己的銅方塊上蠟後不該失去所有權");
 
-		System.out.println("[ok] 蹲下放置、鋤頭、細雪桶煉藥鍋、草面點火、上蠟保所有權與門雙格皆驗證通過");
-		k.setBlock(slab, Blocks.AIR.defaultBlockState());
-		k.setBlock(path, Blocks.GRASS_BLOCK.defaultBlockState());
-		k.setBlock(cauldron, Blocks.AIR.defaultBlockState());
-		k.setBlock(grass, Blocks.AIR.defaultBlockState());
-		k.setBlock(planks3, Blocks.AIR.defaultBlockState());
 		k.setBlock(ownCopper, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 自有方塊所有權(門雙格與銅方塊上蠟)");
 	}
 
 	/**

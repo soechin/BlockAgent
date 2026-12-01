@@ -582,6 +582,28 @@ public final class TestKit {
 		return String.join(" ; ", TestKit.fightSummaries(log));
 	}
 
+	/** 取 ActionLog 最後 n 行的 result 欄位摘要，方便失敗時印出。 */
+	static String logTail(String log, int n) {
+		String[] lines = log.split("\n");
+		StringBuilder b = new StringBuilder();
+		for (int i = Math.max(0, lines.length - n); i < lines.length; i++) {
+			String l = lines[i];
+			int at = l.indexOf("\"result\":");
+			b.append(at >= 0 ? l.substring(at + 9, Math.min(l.length(), at + 90)) : l).append(" / ");
+		}
+		return b.toString();
+	}
+
+	/** 盯著自己身上有沒有著火，直到條件成立或逾時；回傳 {是否成立, 是否著過火}。 */
+	static boolean[] watchFire(TestKit k, int maxTicks, java.util.function.BooleanSupplier done) {
+		boolean[] burned = {false};
+		boolean ok = waitFor(k, maxTicks, () -> {
+			if (k.ctx.computeOnClient(mc -> mc.player.isOnFire())) burned[0] = true;
+			return done.getAsBoolean();
+		});
+		return new boolean[]{ok, burned[0]};
+	}
+
 	/** 打這種怪的 fight_summary(沒有回傳空字串)。 */
 	static String summaryOf(String log, String target) {
 		for (String part : summaries(log).split(" ; ")) if (part.contains("targets=" + target) || part.contains("," + target)) return part;

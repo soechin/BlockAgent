@@ -59,6 +59,8 @@ public final class ShootTask extends Task {
 	private static final int SPAWN_TICKS = 20;
 	/** 投射物最多追幾 tick(藥水、高弧線飛得久)。 */
 	private static final int FLIGHT_TICKS = 200;
+	/** 投射物移除封包可能比目標受傷/移除封包早到，最多再等幾 tick 確認命中。 */
+	static final int IMPACT_SYNC_TICKS = 3;
 	/** 珍珠消失後等傳送的 tick。 */
 	private static final int TELEPORT_TICKS = 20;
 	/** 有忠誠的三叉戟飛回來最多等幾 tick。 */
@@ -94,6 +96,7 @@ public final class ShootTask extends Task {
 	private Projectile flying;
 	private Vec3 flyingLast, flyingVel;
 	private int stillTicks;
+	private int goneTicks;
 	private final Set<Integer> before = new HashSet<>();
 	private int targetHurt;
 	private Vec3 pearlFrom;
@@ -551,6 +554,7 @@ public final class ShootTask extends Task {
 		flyingLast = Projectiles.origin(p);
 		flyingVel = null;
 		stillTicks = 0;
+		goneTicks = 0;
 		markProgress();
 		enter(Phase.TRACK);
 	}
@@ -578,13 +582,29 @@ public final class ShootTask extends Task {
 			flyingLast = now;
 		}
 		boolean stuck = stillTicks >= 3;
-		if (!gone && !stuck && agent.tick() - phaseTick <= FLIGHT_TICKS) return;
+		boolean timedOut = agent.tick() - phaseTick > FLIGHT_TICKS;
+		if (shouldWaitImpactSync(gone, stuck, timedOut, target != null, targetHit(), goneTicks)) {
+			if (gone) goneTicks++;
+			return;
+		}
 		resolve(mc, p, stuck);
+	}
+
+	/** 追蹤階段是否繼續等待：仍在飛行時持續追蹤；有目標且投射物剛消失但目標狀態尚未同步時，給封包最多 IMPACT_SYNC_TICKS 的緩衝。 */
+	static boolean shouldWaitImpactSync(boolean gone, boolean stuck, boolean timedOut, boolean hasTarget, boolean targetHit, int goneTicks) {
+		if (!gone && !stuck && !timedOut) return true;
+		return gone && hasTarget && !targetHit && !timedOut && goneTicks < IMPACT_SYNC_TICKS;
+	}
+
+	private boolean targetHit() {
+		if (target == null) return false;
+		if (target instanceof LivingEntity le) return targetHurt == 99 || !le.isAlive() || le.isRemoved();
+		return target instanceof EndCrystal && target.isRemoved();
 	}
 
 	/** 看這一發打到什麼。 */
 	private void resolve(Minecraft mc, LocalPlayer p, boolean stuck) {
-		boolean hitTarget = target != null && (targetHurt == 99 || target.isRemoved() && target instanceof EndCrystal);
+		boolean hitTarget = targetHit();
 		Entity hitOther = null;
 		if (!hitTarget) {
 			for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(1.5))) {

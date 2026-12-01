@@ -119,6 +119,24 @@ class TaskPolicyTest {
 	}
 
 	@Test
+	void shootTrackWaitsBrieflyForTargetImpactSync() {
+		// 飛行中尚未消失也未卡住：持續等待
+		assertTrue(ShootTask.shouldWaitImpactSync(false, false, false, true, false, 0));
+		// 無指定目標(例如射方塊或丟珍珠)且投射物消失：直接結算不額外等待
+		assertFalse(ShootTask.shouldWaitImpactSync(true, false, false, false, false, 0));
+		// 有目標且已確認命中：直接結算
+		assertFalse(ShootTask.shouldWaitImpactSync(true, false, false, true, true, 0));
+		// 有目標、投射物先消失但目標移除/受傷封包尚未到：在同步視窗內等待，超限即結算
+		for (int t = 0; t < ShootTask.IMPACT_SYNC_TICKS; t++) {
+			assertTrue(ShootTask.shouldWaitImpactSync(true, false, false, true, false, t), "goneTicks=" + t);
+		}
+		assertFalse(ShootTask.shouldWaitImpactSync(true, false, false, true, false, ShootTask.IMPACT_SYNC_TICKS));
+		// 投射物已超時或卡在方塊上：直接結算
+		assertFalse(ShootTask.shouldWaitImpactSync(true, false, true, true, false, 0));
+		assertFalse(ShootTask.shouldWaitImpactSync(false, true, false, true, false, 0));
+	}
+
+	@Test
 	void eatEffectsChangedIgnoresNaturalCountdown() {
 		var before = java.util.Map.of("minecraft:poison", new int[]{0, 200});
 		assertFalse(EatTask.effectsChanged(before, java.util.Map.of("minecraft:poison", new int[]{0, 160})), "自然倒數不算效果變化");

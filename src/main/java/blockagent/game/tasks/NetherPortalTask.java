@@ -50,7 +50,6 @@ public final class NetherPortalTask extends Task {
 	/** 框架和墊角的格子：點火、下框架期間尋路和脫困不能拆。 */
 	private final java.util.Set<BlockPos> keep;
 	private final java.util.List<Ignite> ignites;
-	private Integer savedFall;
 	// Baritone 尋路執行緒會透過 keeps()、inner() 讀(DEV_RULES §3)
 	private volatile Phase phase;
 	private int innerProgress;
@@ -152,6 +151,7 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		phase = Phase.BUILD;
+		Bari.applySettings();
 		inner.startTick = agent.tick();
 		inner.lastProgressTick = inner.startTick;
 		inner.startDim = fromDim;
@@ -206,7 +206,7 @@ public final class NetherPortalTask extends Task {
 				phase = Phase.DESCEND;
 				idleTicks = 0;
 				markProgress();
-				setFall(true);
+				Bari.applySettings();
 				path(new GoalNear(base, 3));
 				return;
 			}
@@ -272,14 +272,12 @@ public final class NetherPortalTask extends Task {
 	private void descend(Minecraft mc) {
 		var p = mc.player;
 		if (p.onGround() && p.getY() <= base.getY() + 1.5) {
-			setFall(false);
 			finishLit("");
 			return;
 		}
 		var b = Bari.b();
 		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
 			if (++idleTicks > IDLE_TICKS) {
-				setFall(false);
 				finishLit(" note=\"still on top of the frame; goto the ground nearby\"");
 				return;
 			}
@@ -291,18 +289,6 @@ public final class NetherPortalTask extends Task {
 
 	private void finishLit(String note) {
 		done("portal=" + Fmt.pos(inside) + " axis=" + axis + " lit=true" + note);
-	}
-
-	/** 下框架時暫時放寬 Baritone 不帶水的墜落高度，結束時還原。 */
-	private void setFall(boolean on) {
-		var s = baritone.api.BaritoneAPI.getSettings();
-		if (on && savedFall == null) {
-			savedFall = s.maxFallHeightNoWater.value;
-			s.maxFallHeightNoWater.value = Math.max(savedFall, DESCEND_FALL);
-		} else if (!on && savedFall != null) {
-			s.maxFallHeightNoWater.value = savedFall;
-			savedFall = null;
-		}
 	}
 
 	private void walkIn(Minecraft mc) {
@@ -349,7 +335,6 @@ public final class NetherPortalTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		setFall(false);
 		if (phase == Phase.BUILD && inner != null) inner.onStop(mc);
 		else Bari.stopAll();
 	}
@@ -361,7 +346,6 @@ public final class NetherPortalTask extends Task {
 			inner.suspendedAt = agent.tick();
 			inner.onSuspend(mc);
 		} else {
-			setFall(false);
 			Bari.stopAll();
 		}
 	}
@@ -374,7 +358,6 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		if (phase == Phase.STAND) phase = Phase.WALK_IN;
-		if (phase == Phase.DESCEND) setFall(true);
 		super.onResume(mc);
 	}
 
@@ -392,6 +375,7 @@ public final class NetherPortalTask extends Task {
 	@Override
 	public void adjustBaritone(baritone.api.Settings s) {
 		if (phase == Phase.BUILD && inner != null) inner.adjustBaritone(s);
+		else if (phase == Phase.DESCEND) s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, DESCEND_FALL);
 	}
 
 	@Override

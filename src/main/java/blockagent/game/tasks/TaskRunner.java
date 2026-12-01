@@ -4,6 +4,7 @@ import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
+import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
 import blockagent.mcp.ToolResult;
@@ -48,6 +49,12 @@ public final class TaskRunner {
 
 	public Task current() {
 		return current;
+	}
+
+	/** 目前正在執行(未被反射暫停)的任務；無任務或已暫停時為 null。 */
+	public Task runningTask() {
+		Task t = current;
+		return t != null && !t.suspended ? t : null;
 	}
 
 	/**
@@ -115,6 +122,7 @@ public final class TaskRunner {
 		t.startDim = mc.level == null ? null : mc.level.dimension();
 		current = t;
 		pendingResult = t;
+		Bari.applySettings();
 		try {
 			t.start(mc);
 		} catch (RuntimeException e) {
@@ -186,6 +194,8 @@ public final class TaskRunner {
 			t.onStop(mc);
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
+		} finally {
+			Bari.applySettings();
 		}
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
@@ -265,6 +275,7 @@ public final class TaskRunner {
 		if (t == null || t.suspended) return false;
 		t.suspended = true;
 		t.suspendedAt = agent.tick();
+		Bari.applySettings();
 		try {
 			t.onSuspend(Minecraft.getInstance());
 		} catch (RuntimeException e) {
@@ -282,6 +293,7 @@ public final class TaskRunner {
 		t.startTick += paused;
 		t.lastProgressTick += paused;
 		t.onShiftTimers(paused);
+		Bari.applySettings();
 		Minecraft mc = Minecraft.getInstance();
 		if (t.running()) {
 			try {

@@ -1,6 +1,5 @@
 package blockagent.game.tasks;
 
-import baritone.api.BaritoneAPI;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
@@ -30,7 +29,6 @@ public final class MineTask extends Task {
 	private volatile BlockPos origin;
 	private int mined;
 	private int idleTicks;
-	private boolean savedExplore;
 	/** 挖到數量後去撿最後的掉落物(L6)：開始撿的 tick(-1 表示還在挖)和最後挖掉的位置。 */
 	private long finishing = -1;
 	private boolean sawFinalDrop;
@@ -165,15 +163,17 @@ public final class MineTask extends Task {
 	}
 
 	@Override
+	public void adjustBaritone(baritone.api.Settings s) {
+		s.exploreForBlocks.value = search;
+	}
+
+	@Override
 	protected void start(Minecraft mc) {
-		var s = BaritoneAPI.getSettings();
-		savedExplore = s.exploreForBlocks.value;
 		origin = mc.player.blockPosition().immutable();
 		trappedTicks = 0;
 		trappedAnchor = null;
 		trappedMined = mined;
 		if (!ensureTool(mc)) return;
-		s.exploreForBlocks.value = search;
 		Bari.b().getMineProcess().mine(blocks.toArray(new Block[0]));
 	}
 
@@ -271,11 +271,7 @@ public final class MineTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		try {
-			Bari.stopAll();
-		} finally {
-			BaritoneAPI.getSettings().exploreForBlocks.value = savedExplore;
-		}
+		Bari.stopAll();
 	}
 
 	@Override
@@ -285,8 +281,6 @@ public final class MineTask extends Task {
 
 	@Override
 	protected void onResume(Minecraft mc) {
-		// onSuspend(= onStop)把探索設定還原了，要重新套用(H10)
-		BaritoneAPI.getSettings().exploreForBlocks.value = search;
 		trappedTicks = 0;
 		trappedAnchor = null;
 		trappedMined = mined;

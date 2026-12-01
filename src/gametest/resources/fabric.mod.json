@@ -19,6 +19,7 @@
       "blockagent.testkit.ServerAndCreativeGameTest",
       "blockagent.testkit.NaturalCombatGameTest",
       "blockagent.testkit.MeleeGameTest",
+      "blockagent.testkit.MobCombatGameTest",
       "blockagent.testkit.ReportGameTest"
     ]
   },
