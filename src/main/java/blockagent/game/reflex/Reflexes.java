@@ -18,7 +18,6 @@ import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
-import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
@@ -37,11 +36,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
-import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -57,7 +53,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 反射(docs/SPEC.md S9)：只看自己的狀態和環境，不看其他玩家(玩家只出現在「不要攻擊」的判斷)。

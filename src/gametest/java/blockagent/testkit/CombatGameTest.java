@@ -1,6 +1,5 @@
 package blockagent.testkit;
 
-import blockagent.core.CombatPolicy;
 import blockagent.game.Bari;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
