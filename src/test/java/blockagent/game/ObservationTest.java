@@ -65,16 +65,9 @@ class ObservationTest {
 
 	@Test
 	void sleepEventsAdaptWhenOtherPlayersAreOnline() {
-		String soloCanSleep = Observation.canSleepEventText("time=night", 0);
-		assertEquals("time=night | hint=you can sleep in a bed now", soloCanSleep);
-
-		String multiCanSleep = Observation.canSleepEventText("time=night", 2);
-		assertTrue(multiCanSleep.contains("other_players=2"));
-		assertTrue(multiCanSleep.contains("player_sleeping"));
-		assertFalse(multiCanSleep.contains("you can sleep in a bed now"));
-
-		assertTrue(Observation.nightFallingHint(0).contains("keep working"));
-		assertTrue(Observation.nightFallingHint(1).contains("other players are online"));
+		// 只給事實，不教玩法(ARCHITECTURE §1.3)
+		assertEquals("time=night", Observation.canSleepEventText("time=night", 0));
+		assertEquals("time=night other_players=2", Observation.canSleepEventText("time=night", 2));
 	}
 
 	@Test

@@ -64,7 +64,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -362,11 +361,8 @@ public final class Tools {
 		Kv pre = Kv.of().put("target", "ender_dragon").put("id", dragon.getId()).put("dragon_hp", Math.round(dragon.getHealth()))
 			.put("crystals_left", crystals.size()).putIf(caged > 0, "caged", caged);
 		List<String> hints = new ArrayList<>();
-		if (!crystals.isEmpty()) hints.add("the dragon heals from end crystals; destroy them first (get_surroundings lists end_crystal)");
-		if (!p.getItemBySlot(EquipmentSlot.HEAD).is(Items.CARVED_PUMPKIN)
-			&& !mc.level.getEntitiesOfClass(Enderman.class, p.getBoundingBox().inflate(32), Entity::isAlive).isEmpty()) {
-			hints.add("wear a carved_pumpkin (equip slot=head) so looking at endermen does not anger them");
-		}
+		// hunt 不會射水晶，要 AI 先用 shoot 清(R46)
+		if (!crystals.isEmpty()) hints.add("hunt does not shoot end crystals; clear them first with shoot (get_surroundings lists end_crystal)");
 		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
 		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
 	}
@@ -823,8 +819,7 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				return act(a, "eat", args, mc -> startEat(a, mc, item, matcher, replace));
 			});
-		t.register("attack", "Hit a mob once within reach (entity id, or type = nearest within 16). Players, pets and villagers "
-				+ "are protected. To fight until it dies, use hunt.",
+		t.register("attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt.",
 			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id (e.g. \"1538\") or type (e.g. zombie)", true).build(),
 			args -> {
 				String target = new Args(args).strOrInt("target");
@@ -1827,7 +1822,7 @@ public final class Tools {
 		String near = a.danger.nearDestination(mc, a.observation.attacker(mc), x, y, z, a.tick());
 		if (near.isEmpty()) return;
 		a.events.add("destination_hostile", blockagent.core.Event.Level.PROMPT, Kv.of().put("target", x + "," + (y == null ? "~" : y) + "," + z)
-			.put("hostiles", near) + " | hint=hostiles are around the destination; wait for daylight, clear them with good gear, or go somewhere else");
+			.put("hostiles", near).toString());
 	}
 
 	static ToolResult unequip(Minecraft mc, String slot) {

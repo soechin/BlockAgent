@@ -749,7 +749,7 @@
   },
   {
     "name": "attack",
-    "description": "Hit a mob once within reach (entity id, or type \u003d nearest within 16). Players, pets and villagers are protected. To fight until it dies, use hunt.",
+    "description": "Hit a mob once within reach (entity id, or type \u003d nearest within 16). To fight until it dies, use hunt.",
     "inputSchema": {
       "type": "object",
       "properties": {

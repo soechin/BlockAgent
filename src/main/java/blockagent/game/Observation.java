@@ -304,18 +304,9 @@ public final class Observation {
 		return mc.level == null ? 0 : Math.max(0, mc.level.players().size() - 1);
 	}
 
-	static String nightFallingHint(int otherPlayers) {
-		return otherPlayers > 0
-			? "other players are online; keep working safely indoors or in lit mines instead of waiting in bed"
-			: "head to shelter, a bed, or keep working in a safe lit area";
-	}
-
+	/** 事件只給事實，不教玩法(ARCHITECTURE §1.3)：有別人在線時附上人數，睡不睡由 AI 自己決定。 */
 	static String canSleepEventText(String timeText, int otherPlayers) {
-		if (otherPlayers > 0) {
-			return timeText + " other_players=" + otherPlayers
-				+ " | hint=other players are online; sleeping alone will not skip night, wait for player_sleeping or keep working";
-		}
-		return timeText + " | hint=you can sleep in a bed now";
+		return otherPlayers > 0 ? timeText + " other_players=" + otherPlayers : timeText;
 	}
 
 	// ---- get_surroundings(S3.2、M1.2、A1) ----
@@ -778,10 +769,12 @@ public final class Observation {
 			}
 		}
 		// health_low：血到停手線時發，回到回來線(停手線 + 6)才解除(ARCHITECTURE §5.1)
+		// hint 只給事前事後的判斷：當下吃東西、撤退是反射和 hunt 的事(ARCHITECTURE §2)
 		double hpWithAbsorption = SurvivalScan.hp(p);
 		if (hpWithAbsorption <= SurvivalScan.stopHp(mc, agent) && !healthLowReported) {
 			healthLowReported = true;
-			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth()) + " | hint=eat, retreat or take shelter");
+			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth())
+				+ " | hint=reflexes handle it now; this is for deciding what to do afterwards");
 		} else if (hpWithAbsorption >= SurvivalScan.recoverHp(mc, agent)) {
 			healthLowReported = false;
 		}
@@ -818,8 +811,7 @@ public final class Observation {
 			sleepingNow.add(other.getUUID());
 			if (!sleepingPlayers.contains(other.getUUID())) {
 				agent.events.add("player_sleeping", Event.Level.PROMPT, Kv.of()
-					.put("player", other.getName().getString()).put("pos", Fmt.pos(other.blockPosition()))
-					+ " | hint=another player is sleeping; sleep in a bed if you want to skip the night together");
+					.put("player", other.getName().getString()).put("pos", Fmt.pos(other.blockPosition())).toString());
 			}
 		}
 		sleepingPlayers.retainAll(sleepingNow);
@@ -840,7 +832,7 @@ public final class Observation {
 				agent.events.add("night_falling", Event.Level.BATCH,
 					DayClock.describe(clock) + (sleepIn != null ? " " + sleepIn : "") + " " + Kv.of().put("gear", r.label())
 						.put("missing", r.missing().isEmpty() ? "none" : String.join(",", r.missing()))
-						+ " | hint=" + nightFallingHint(others));
+						.putIf(others > 0, "other_players", others));
 			} else if (phase.equals("day")) {
 				nightReported = false;
 			}
@@ -856,8 +848,7 @@ public final class Observation {
 				// 剛過完夜晚：叫醒等天亮的 wait_events；下雨時不死系不會自燃
 				sawDark = false;
 				String w = weather(mc);
-				agent.events.add("daybreak", Event.Level.PROMPT, "time=day weather=" + w + " | hint="
-					+ (w.equals("clear") ? "undead burn in sunlight; safe to go out" : "undead do not burn in rain; stay careful"));
+				agent.events.add("daybreak", Event.Level.PROMPT, "time=day weather=" + w);
 			}
 		}
 
@@ -903,16 +894,16 @@ public final class Observation {
 			if (dangerReported) return;
 			dangerReported = true;
 			type = "danger_rising";
-			hint = "respond to nearby threats first; find cover or gain distance as needed";
+			hint = "reflexes handle it now; this is for deciding what to do afterwards";
 		} else if (lightNotice) {
 			type = "low_light";
-			hint = "use the next lit stretch if passing through; light the area and keep a clear exit if staying";
+			hint = null;
 		} else {
 			return;
 		}
 		String details = dangerKv(danger, readiness, light).put("pos", Fmt.pos(light.pos())).toString();
 		agent.log.log(ActionLog.Source.system, type, details);
-		agent.events.add(type, Event.Level.PROMPT, details + " | hint=" + hint);
+		agent.events.add(type, Event.Level.PROMPT, hint == null ? details : details + " | hint=" + hint);
 	}
 
 	/** 原版床的使用規則以床頭的位置為準，草床和普通床也各有自己的規則。 */

@@ -64,7 +64,7 @@ public final class Respawn {
 		if (deadSince >= 0) {
 			if (lastRequest >= 0) {
 				agent.events.add("respawned", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("pos", Fmt.pos(p.blockPosition())).put("death_pos", Fmt.pos(deathPos))
-					+ " | dropped items despawn about 5 min after death | hint=go back for them if it is safe");
+					.toString());
 			}
 			deadSince = -1;
 			lastRequest = -1;

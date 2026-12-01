@@ -4,10 +4,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.particles.PowerParticleOption;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
@@ -213,6 +210,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			level.addFreshEntity(e);
 			e.setTarget(me);
 		});
+		k.agent().events.drainAll();
 		int mark = mark(k);
 		float[] low = {20};
 		boolean ended = false;
@@ -240,6 +238,11 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(!log.contains("retreat_start"), "R45 終界使者跑不掉，不該撤退：" + log);
 		check(log.contains("self_defense_start"), "R45 應由自衛原地打：" + log);
 		check(log.contains("self_defense_eat") || log.contains("eat_start"), "R45 血到停手線應邊打邊吃：" + log);
+		// health_low 只給事後判斷用(ARCHITECTURE §2)，不叫 AI 自己吃或逃
+		List<String> lowHp = k.agent().events.drainAll().stream().filter(e -> e.type().equals("health_low")).map(e -> e.text()).toList();
+		System.out.println("[R45] health_low " + lowHp);
+		check(!lowHp.isEmpty() && lowHp.stream().allMatch(t -> t.contains("for deciding what to do afterwards") && !t.contains("eat,")),
+			"R45 health_low 的 hint 只給事後判斷：" + lowHp);
 		System.out.println("[ok] R45 被終界使者追時不撤退、邊打邊吃(最低血量 " + low[0] + ")");
 	}
 
