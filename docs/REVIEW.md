@@ -568,3 +568,18 @@
     - `shield_both_sides` 只在所有攻擊方向都落在 180° 內時才擋得到。超出時只照顧正前方的近戰怪，其他方向的攻擊整個露出來。以前的做法是想辦法讓所有怪都在前方。
     - 火球被判斷成「閃得開」時，會放下盾側移；實際沒閃開，正面挨了火球。
   - **方向**：擋不住全部時，換站位讓攻擊方向收進 180° 內，或擋最痛的那個方向；閃火球要先確定來得及，否則保持舉盾。驗證：`mixed_nether` 6 次至少 5 次通過，再加跑 `shield`、`ghast_no_bow`、`blaze_burst`。
+
+### 待辦(沒有任務在跑時的終界龍)
+
+- [ ] **R51. 在終界閒置被龍攻擊，只會躲龍息，龍頭咬、翅膀撞都不躲**
+  - **位置**：`src/main/java/blockagent/game/reflex/Reflexes.java`(`BREATH_AVOID` 只看 `breathEdge`)、`src/main/java/blockagent/game/combat/Threats.java`(`isThreat` 不算終界龍)、`src/main/java/blockagent/game/combat/Deflect.java`(只擋可反彈的投射物和界伏蚌子彈)
+  - **證據**：讀程式推演，沒有試玩或遊戲測試。AI 沒叫 `hunt(target=ender_dragon)`、角色在終界閒置時：
+    | 龍的攻擊 | 現在 |
+    |---|---|
+    | 龍息雲 | 會躲(`breath_avoid`) |
+    | 龍火球 | 落地變成雲後才躲；飛行中的火球只有 `DragonFight.incomingFireball` 會閃，閒置時不閃 |
+    | 龍頭、脖子咬(一下 10) | 不躲 |
+    | 翅膀撞(5 點並甩飛) | 不躲；被甩向虛空沒有處理 |
+    | 血到停手線 | 停手線會因 64 格內有龍而提高，但撤退只看 `hostiles`(不含龍)，只有龍時不撤退；8 格內沒有其他怪時會吃東西 |
+  - **問題**：不打龍是刻意的(S4.2o，只由 `hunt` 處理)，但躲龍身上的危險也一起只放在 `DragonFight` 裡。龍頭、翅膀的碰撞範圍已有 `Hazards.dragonTouches`，只有 `DragonFight` 在用，反射沒用。
+  - **方向**：`breath_avoid` 擴大成躲龍的所有危險：碰到龍息雲或 `dragonTouches` 就離開，離開時照 §4.2 避開虛空邊緣；算離開、挑落腳點用同一份判斷(ARCHITECTURE §2、§4)。飛行中的龍火球要不要也由反射閃，一起決定。驗證：終界閒置的遊戲測試，龍照原版機制衝過來、不叫 `hunt`，看之後一段時間有沒有被咬、被甩出島。
