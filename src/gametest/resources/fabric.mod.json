@@ -7,20 +7,19 @@
   "entrypoints": {
     "fabric-client-gametest": [
       "blockagent.testkit.SmokeGameTest",
-      "blockagent.testkit.ChatGameTest",
+      "blockagent.testkit.ReflexGameTest",
+      "blockagent.testkit.RangedGameTest",
+      "blockagent.testkit.TaskGameTest",
+      "blockagent.testkit.ItemGameTest",
+      "blockagent.testkit.ObserveGameTest",
       "blockagent.testkit.RulesGameTest",
       "blockagent.testkit.SessionGameTest",
+      "blockagent.testkit.NetherEndGameTest",
+      "blockagent.testkit.DragonGameTest",
       "blockagent.testkit.ServerAndCreativeGameTest",
-      "blockagent.testkit.CombatGameTest",
       "blockagent.testkit.NaturalCombatGameTest",
-      "blockagent.testkit.ReviewToolsGameTest",
-      "blockagent.testkit.FirstWaveGameTest",
-      "blockagent.testkit.SecondWaveGameTest",
-      "blockagent.testkit.NetherGameTest",
-      "blockagent.testkit.BrewingGameTest",
-      "blockagent.testkit.EndGameTest",
-      "blockagent.testkit.ShootGameTest",
-      "blockagent.testkit.DragonGameTest"
+      "blockagent.testkit.CombatGameTest",
+      "blockagent.testkit.ReportGameTest"
     ]
   },
   "depends": {

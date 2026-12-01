@@ -103,7 +103,7 @@ public final class McpTestClient {
 
 	/**
 	 * 從第一行「ERR CODE k=v | reason | hint=...」(docs/SPEC.md S3.0d)解析出錯誤碼、鍵值、原因和 hint。
-	 * 鍵值段的值可能是含 | 的引號字串(例如 missing="cobblestone|#stone_tool_materials:3"，P2-4)，
+	 * 鍵值段的值可能是含 | 的引號字串(例如 missing="cobblestone|#stone_tool_materials:3")，
 	 * 所以鍵值段結束的「 | 」要跳過引號找；後面的原因是自由文字，hint 是最後一個「 | hint=」之後。
 	 */
 	static JsonObject parseError(String text) {

@@ -60,19 +60,6 @@ public final class TestKit {
 		return skip;
 	}
 
-	/**
-	 * 耗時測試預設跳過(避免每次建置都跑)：只在顯式指定 -PtestOnly=name、-PtestCase=... 或 -PcombatTest=true 時才執行。
-	 */
-	public static boolean skipOptIn(String name) {
-		String only = System.getProperty("blockagent.test.only");
-		if (only != null && !only.isBlank()) return skip(name);
-		String cases = System.getProperty("blockagent.test.case");
-		if (cases != null && !cases.isBlank()) return false;
-		if ("true".equalsIgnoreCase(System.getProperty("blockagent.test.combat"))) return false;
-		System.out.println("[skip] " + name + " (pass -PtestOnly=" + name + ", -PtestCase=... or -PcombatTest=true to run)");
-		return true;
-	}
-
 	/** -Dblockagent.test.case=a,b 時，類別裡只跑列出的情境；沒給就全部跑。 */
 	public static boolean runCase(String name) {
 		String only = System.getProperty("blockagent.test.case");
@@ -80,6 +67,194 @@ public final class TestKit {
 		boolean run = java.util.Arrays.asList(only.split(",")).contains(name);
 		if (!run) System.out.println("[skip] case " + name);
 		return run;
+	}
+
+	/** 耗時的情境要明講才跑：-PtestOnly 列了這個類別、給了 -PtestCase，或 -PcombatTest=true。 */
+	static boolean optedIn() {
+		String only = System.getProperty("blockagent.test.only");
+		String cases = System.getProperty("blockagent.test.case");
+		return only != null && !only.isBlank() || cases != null && !cases.isBlank()
+			|| "true".equalsIgnoreCase(System.getProperty("blockagent.test.combat"));
+	}
+
+	public interface WorldFactory {
+		TestSingleplayerContext create(ClientGameTestContext ctx);
+	}
+
+	/** 開好世界後的場地設定，回傳場地中心。 */
+	public interface Setup {
+		BlockPos open(TestKit k) throws Exception;
+	}
+
+	public interface Case {
+		void run(TestKit k, BlockPos c) throws Exception;
+	}
+
+	/** 自己開關世界的情境。 */
+	public interface WorldCase {
+		void run(ClientGameTestContext ctx) throws Exception;
+	}
+
+	/** 這次執行所有類別失敗的情境，由 {@link ReportGameTest} 最後報。 */
+	static final List<String> FAILURES = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+	/**
+	 * 一個測試類別的情境：照順序跑，失敗就記下來、後面照跑，最後一起報。
+	 * 情境名稱給 -PtestCase 用，所有類別裡不重複。
+	 */
+	public static final class Suite {
+		private final ClientGameTestContext ctx;
+		private final String name;
+		private final boolean skipped;
+		private final List<String> failures = new java.util.ArrayList<>();
+
+		public Suite(ClientGameTestContext ctx, String name) {
+			this.ctx = ctx;
+			this.name = name;
+			this.skipped = skip(name);
+		}
+
+		/** 一般的超平坦世界。 */
+		public Arena arena(Setup setup) {
+			return new Arena(w -> w.worldBuilder().create(), setup, false);
+		}
+
+		public Arena arena(WorldFactory world, Setup setup) {
+			return new Arena(world, setup, false);
+		}
+
+		/** 耗時的場地：要明講才跑(見 {@link #optedIn})。 */
+		public Arena optInArena(Setup setup) {
+			return new Arena(w -> w.worldBuilder().create(), setup, true);
+		}
+
+		public Arena optInArena(WorldFactory world, Setup setup) {
+			return new Arena(world, setup, true);
+		}
+
+		public void test(String caseName, WorldCase body) {
+			if (skipped || !runCase(caseName)) return;
+			System.out.println("[case] " + caseName);
+			try {
+				body.run(ctx);
+				System.out.println("[pass] " + caseName);
+			} catch (AssertionError | Exception e) {
+				fail(caseName, e);
+			}
+		}
+
+		private void fail(String caseName, Throwable e) {
+			failures.add(caseName + "：" + e);
+			System.out.println("[FAIL] " + caseName + "：" + e);
+			e.printStackTrace(System.out);
+		}
+
+		/**
+		 * 印出這個類別的結果，失敗記到 {@link #FAILURES}。不在這裡丟錯：丟錯會中止整個 runClientGameTest，後面的類別就不跑了；
+		 * 最後由 {@link ReportGameTest} 一起報。
+		 */
+		public void finish() {
+			if (failures.isEmpty()) return;
+			System.out.println("[FAIL] " + name + " 有 " + failures.size() + " 個情境失敗");
+			for (String f : failures) FAILURES.add(name + "/" + f);
+		}
+
+		/**
+		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才開世界；情境失敗後關掉世界，下一個情境重開，不受失敗留下的狀態影響。
+		 */
+		public final class Arena implements AutoCloseable {
+			private final WorldFactory world;
+			private final Setup setup;
+			private final boolean optIn;
+			private boolean optInNoted;
+			private Case after;
+			private TestSingleplayerContext sp;
+			private TestKit k;
+			private BlockPos c;
+
+			Arena(WorldFactory world, Setup setup, boolean optIn) {
+				this.world = world;
+				this.setup = setup;
+				this.optIn = optIn;
+			}
+
+			/** 每個情境通過後的收拾(失敗的情境會關掉世界，下一個重開)。 */
+			public Arena afterEach(Case after) {
+				this.after = after;
+				return this;
+			}
+
+			public void test(String caseName, Case body) {
+				if (skipped || !runCase(caseName)) return;
+				if (optIn && !optedIn()) {
+					if (!optInNoted) System.out.println("[skip] " + name + " 的耗時情境(加 -PtestOnly=" + name + "、-PtestCase=... 或 -PcombatTest=true 才跑)");
+					optInNoted = true;
+					return;
+				}
+				System.out.println("[case] " + caseName);
+				try {
+					if (k == null) {
+						sp = world.create(ctx);
+						k = new TestKit(ctx, sp);
+						c = setup.open(k);
+					}
+					body.run(k, c);
+					System.out.println("[pass] " + caseName);
+					if (after != null) after.run(k, c);
+				} catch (AssertionError | Exception e) {
+					fail(caseName, e);
+					close();
+				}
+			}
+
+			@Override
+			public void close() {
+				if (sp == null) return;
+				try {
+					sp.close();
+				} catch (Exception e) {
+					System.out.println("[warn] 關閉世界失敗：" + e);
+				}
+				sp = null;
+				k = null;
+			}
+		}
+	}
+
+	/** 背景任務還在跑(WAIT task_running)時，再等到 task_done。 */
+	public static String finishTask(TestKit k, int maxSec, McpTestClient.Result r) {
+		check(r.ok(), "任務啟動失敗：" + r.text());
+		if (r.text().contains("WAIT task_running")) {
+			return r.text() + "\n" + k.eventsUntil("task_done:", maxSec);
+		}
+		return r.text();
+	}
+
+	/** 任務開始後一直讀事件到結束(task_done 或 task_failed)，回傳全部文字。 */
+	public static String untilDone(TestKit k, McpTestClient.Result r, int maxSec) {
+		check(r.ok(), "任務啟動失敗：" + r.text());
+		StringBuilder all = new StringBuilder(r.text());
+		if (!r.text().contains("WAIT task_running")) return all.toString();
+		long deadline = System.currentTimeMillis() + maxSec * 1000L;
+		while (System.currentTimeMillis() < deadline && all.indexOf("task_done:") < 0 && all.indexOf("task_failed:") < 0) {
+			all.append('\n').append(k.ai.call(k.ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text());
+		}
+		return all.toString();
+	}
+
+	public static com.google.gson.JsonObject gotoArgs(BlockPos pos, int waitSeconds) {
+		return McpTestClient.args("x", pos.getX(), "y", pos.getY(), "z", pos.getZ(), "range", 0, "wait_sec", waitSeconds);
+	}
+
+	/** 床尾在 foot、床頭朝東。 */
+	public static void placeRedBed(net.minecraft.world.level.Level level, BlockPos foot) {
+		var bed = net.minecraft.world.level.block.Blocks.BED.red().defaultBlockState()
+			.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.EAST);
+		int flags = net.minecraft.world.level.block.Block.UPDATE_CLIENTS | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE;
+		level.setBlock(foot, bed.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART,
+			net.minecraft.world.level.block.state.properties.BedPart.FOOT), flags);
+		level.setBlock(foot.east(), bed.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART,
+			net.minecraft.world.level.block.state.properties.BedPart.HEAD), flags);
 	}
 
 	public static int sumFightMetric(String log, String prefix) {
@@ -200,6 +375,16 @@ public final class TestKit {
 	public void pressToggle() {
 		ctx.getInput().pressKey(agent().control.toggleKey);
 		ctx.waitTicks(1);
+	}
+
+	/** 情境結束的收拾：停掉任務、清掉玩家以外的實體、清背包、重鋪場地、回到白天。 */
+	public void cleanUp(BlockPos center, int r) {
+		ai.call(ctx, "stop");
+		cmd("kill @e[type=!minecraft:player]");
+		clearInventory();
+		cmd("time set 1000");
+		flatArena(center, r);
+		agent().events.drainAll();
 	}
 
 	/** 一個平坦的測試場地：清空周圍、鋪石頭地面。 */

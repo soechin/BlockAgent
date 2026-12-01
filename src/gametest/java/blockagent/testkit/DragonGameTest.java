@@ -1,8 +1,8 @@
 package blockagent.testkit;
 
+import blockagent.core.Hazards;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -22,45 +22,79 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 
 /**
- * T22：終界龍戰(docs/SPEC.md S4.2o)。主世界 hunt ender_dragon 回 INVALID_ARGUMENT；之後在終界 1000,1000
+ * 終界龍戰(docs/SPEC.md S4.2o)。主世界 hunt ender_dragon 回 INVALID_ARGUMENT；之後在終界 1000,1000
  * (離主島 0,0 夠遠，原版的龍戰不會開始)鋪一片終界石，自己生成龍、把 fightOrigin 設在場地中心：
  * 停在場地上(SITTING_SCANNING)時拿劍走過去砍頭、沒被翅膀甩出場地，而且龍在旁邊時不觸發自衛；
- * 真的龍火球打在腳邊、雲會變大時，breath_avoid 不停在雲邊被反覆罩住(R44)；全套鑽石甲、普通難度被終界使者追時不撤退，
- * 原地打、邊打邊吃(R45)；龍懸停在半空(HOVERING，不是停著的階段，箭打得痛)時拿弓射；
+ * 真的龍火球打在腳邊、雲會變大時，breath_avoid 不停在雲邊被反覆罩住；全套鑽石甲、普通難度被終界使者追時不撤退，
+ * 原地打、邊打邊吃；龍懸停在半空(HOVERING，不是停著的階段，箭打得痛)時拿弓射；
  * 清籠子的前提：帶 y 的 goto 會墊方塊往上。
  * full(只在 -PtestCase=full 時跑)：到主島跟原版的龍打一整場(水晶先用指令清掉)，打到龍死、回報出口門；
  * full_iron 一樣，但穿鐵裝、只帶牛排不帶金蘋果；full_diamond 穿鑽石裝、只帶牛排。
- * 只跑這個：{@code ./gradlew runClientGameTest -PtestOnly=DragonGameTest}(-PtestCase=perch,breath,enderman,void_edge,bow,pillar 只跑其中幾個)
+ * 只跑這個：{@code ./gradlew runClientGameTest -PtestOnly=DragonGameTest}(-PtestCase=perch,breath,enderman,bow,pillar 只跑其中幾個)
  */
 @SuppressWarnings("UnstableApiUsage")
 public class DragonGameTest implements FabricClientGameTest {
 	private static final int R = 24;
+	private static final BlockPos CENTER = new BlockPos(1000, 64, 1000);
+	/** 這個世界的終界場地鋪好了沒(換世界時重來)。 */
+	private boolean endReady;
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
-		if (TestKit.skip("DragonGameTest")) return;
-		try (TestSingleplayerContext sp = ctx.worldBuilder().create()) {
-			TestKit k = new TestKit(ctx, sp);
+		TestKit.Suite suite = new TestKit.Suite(ctx, "DragonGameTest");
+		try (var arena = suite.arena(k -> {
+			endReady = false;
 			k.cmd("difficulty easy");
 			k.cmd("gamerule mob_griefing false");
 			k.start();
-			k.give("iron_sword", 1);
-			k.expectError(k.ai.call(k.ctx, "hunt", args("target", "ender_dragon")), "INVALID_ARGUMENT", "T22 不在終界不打龍");
-			BlockPos c = new BlockPos(1000, 64, 1000);
-			endArena(k, c);
-			if (TestKit.runCase("perch")) perched(k, c);
-			if (TestKit.runCase("breath")) breath(k, c);
-			if (TestKit.runCase("enderman")) enderman(k, c);
-			if (TestKit.runCase("void_edge")) voidEdge(k, c);
-			if (TestKit.runCase("bow")) bow(k, c);
-			if (TestKit.runCase("pillar")) pillar(k, c);
-			// 完整龍戰要十幾分鐘：只在 -PtestCase 明講 full 時才跑
-			if (explicitCase("full")) fullFight(k, "diamond", true);
-			if (explicitCase("full_iron")) fullFight(k, "iron", false);
-			if (explicitCase("full_diamond")) fullFight(k, "diamond", false);
-		} catch (Exception e) {
-			throw new RuntimeException(e);
+			return CENTER;
+		})) {
+			arena.test("hunt_outside_end", (k, c) -> {
+				k.give("iron_sword", 1);
+				k.expectError(k.ai.call(k.ctx, "hunt", args("target", "ender_dragon")), "INVALID_ARGUMENT", "不在終界不打龍");
+			});
+			arena.test("perch", (k, c) -> {
+				inEnd(k, c);
+				perched(k, c);
+			});
+			arena.test("breath", (k, c) -> {
+				inEnd(k, c);
+				breath(k, c);
+			});
+			arena.test("enderman", (k, c) -> {
+				inEnd(k, c);
+				enderman(k, c);
+			});
+			arena.test("bow", (k, c) -> {
+				inEnd(k, c);
+				bow(k, c);
+			});
+			arena.test("pillar", (k, c) -> {
+				inEnd(k, c);
+				pillar(k, c);
+			});
+			// 完整龍戰要十幾分鐘：只在 -PtestCase 明講時才跑
+			if (explicitCase("full")) arena.test("full", (k, c) -> {
+				inEnd(k, c);
+				fullFight(k, "diamond", true);
+			});
+			if (explicitCase("full_iron")) arena.test("full_iron", (k, c) -> {
+				inEnd(k, c);
+				fullFight(k, "iron", false);
+			});
+			if (explicitCase("full_diamond")) arena.test("full_diamond", (k, c) -> {
+				inEnd(k, c);
+				fullFight(k, "diamond", false);
+			});
 		}
+		suite.finish();
+	}
+
+	/** 終界場地每個世界只鋪一次。 */
+	private void inEnd(TestKit k, BlockPos c) {
+		if (endReady) return;
+		endArena(k, c);
+		endReady = true;
 	}
 
 	private static void end(TestKit k, String command) {
@@ -78,7 +112,7 @@ public class DragonGameTest implements FabricClientGameTest {
 				+ " minecraft:air");
 		}
 		end(k, "tp @p " + TestKit.pos(c));
-		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.END)), "T22 客戶端應到終界");
+		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.END)), "客戶端應到終界");
 		k.ctx.waitTicks(20);
 	}
 
@@ -117,9 +151,9 @@ public class DragonGameTest implements FabricClientGameTest {
 		spawnDragon(k, c, Vec3.atBottomCenterOf(c), 90f, EnderDragonPhase.SITTING_SCANNING);
 		int mark = mark(k);
 		k.ctx.waitTicks(40);
-		check(!since(k, mark).contains("self_defense_start"), "T22 龍不該觸發自衛：" + since(k, mark));
+		check(!since(k, mark).contains("self_defense_start"), "龍不該觸發自衛：" + since(k, mark));
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
-		check(r.ok() && r.text().contains("target=ender_dragon"), "T22 hunt ender_dragon 應開始：" + r.text());
+		check(r.ok() && r.text().contains("target=ender_dragon"), "hunt ender_dragon 應開始：" + r.text());
 		boolean hit = false;
 		for (int i = 0; i < 40 && !hit; i++) {
 			k.ctx.waitTicks(20);
@@ -128,13 +162,13 @@ public class DragonGameTest implements FabricClientGameTest {
 		String log = since(k, mark);
 		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
 		k.ai.call(k.ctx, "stop");
-		check(hit, "T22 應走過去砍到龍(hp=" + dragonHp(k, c) + ")：" + log);
+		check(hit, "應走過去砍到龍(hp=" + dragonHp(k, c) + ")：" + log);
 		check(me.getY() >= c.getY() - 1 && Math.abs(me.getX() - c.getX()) <= R && Math.abs(me.getZ() - c.getZ()) <= R,
-			"T22 不該被翅膀甩出場地，位置 " + me);
-		System.out.println("[ok] T22 龍停著時近戰砍頭(hp=" + dragonHp(k, c) + ")");
+			"不該被翅膀甩出場地，位置 " + me);
+		System.out.println("[ok] 龍停著時近戰砍頭(hp=" + dragonHp(k, c) + ")");
 	}
 
-	/** 照實際會帶的裝備：全套鑽石甲、鑽石劍、弓和 3 支箭、熟牛肉(R47：試玩時箭 0–3 支、只有熟牛肉)。普通難度，沒有抗性效果。 */
+	/** 照實際會帶的裝備：全套鑽石甲、鑽石劍、弓和 3 支箭、熟牛肉。普通難度，沒有抗性效果。 */
 	private static void realGear(TestKit k, int beef) {
 		k.cmd("effect clear @p");
 		k.cmd("difficulty normal");
@@ -149,9 +183,12 @@ public class DragonGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * R44：真的龍火球打在腳邊(由懸停的龍射出)，雲從半徑 3 變大到 7(600 tick)。沒有任務(像 shoot 完水晶、還沒下一個任務的空檔)時只靠反射：
-	 * 離開時要走到離雲邊 1.5 格以外才停，不能停在雲邊被變大的雲一直罩住。看 35 秒(雲整個生命期)：
-	 * 試玩時 5 秒內進出雲 10 次以上；照 ARCHITECTURE §4.2，離邊 1.5 格約 11 秒後才會被追上，所以整段最多重新碰到幾次。
+	 * 真的龍火球打在腳邊(由懸停的龍射出)。沒有任務(像 shoot 完水晶、還沒下一個任務的空檔)時只靠反射離開，不能停在雲邊被變大的雲一直罩住。
+	 * 原版(26.3 javap DragonFireball.onHit、AreaEffectCloud)：雲移到 4 格內的生物身上，半徑 3、600 tick 長到 7(每 tick (7 − 3) / 600 格)，
+	 * 同一個生物每 20 tick(reapplicationDelay)最多被作用一次。看 35 秒(雲整個生命期再多 5 秒)，判斷：
+	 * 進雲次數：反射要離雲邊至少 {@link Hazards#BREATH_CLEAR} 格才結束，雲要再長這麼多(150 tick)才罩回來，
+	 * 600 tick 裡第一次之後最多再 3 次，所以最多 4 次；超過表示停得比這還靠近雲邊。
+	 * 被雲傷到的次數不超過進雲次數：每次進雲在 20 tick 內出來就最多被作用一次。
 	 * 簡化：場地是平的終界石(主島有高低差和柱子)，龍只懸停不飛；沒有終界使者(另見 enderman)。
 	 */
 	private void breath(TestKit k, BlockPos c) throws Exception {
@@ -167,31 +204,35 @@ public class DragonGameTest implements FabricClientGameTest {
 			ball.snapTo(me.getX() + 1.5, me.getY() + 6, me.getZ(), 0, 0);
 			level.addFreshEntity(ball);
 		});
-		int[] inside = {0};
+		int[] hits = {0}, lastHurt = {0};
 		float[] low = {20};
 		double[] maxRadius = {0};
 		k.waitUntil(20 * 35, mc -> {
 			var clouds = blockagent.game.HazardScan.breathClouds(mc.level, mc.player.getBoundingBox().inflate(24));
 			for (var cl : clouds) maxRadius[0] = Math.max(maxRadius[0], cl.radius());
-			if (blockagent.game.HazardScan.breathEdge(blockagent.game.HazardScan.standingPos(mc.player), clouds) < 0) inside[0]++;
+			// 受傷時 hurtTime 跳回 hurtDuration 再往下數：往上跳一次算被打一下(這裡沒有別的傷害來源)
+			int hurt = mc.player.hurtTime;
+			if (hurt > lastHurt[0]) hits[0]++;
+			lastHurt[0] = hurt;
 			low[0] = Math.min(low[0], mc.player.getHealth());
 			return mc.player.isDeadOrDying();
 		});
 		String log = since(k, mark);
 		int starts = log.split("breath_avoid_start", -1).length - 1;
 		boolean alive = k.ctx.computeOnClient(mc -> !mc.player.isDeadOrDying());
-		System.out.println("[R44] breath_avoid_start=" + starts + " 在雲裡 " + inside[0] + " tick，最低血量 " + low[0] + "，雲最大半徑 "
-			+ Math.round(maxRadius[0] * 10) / 10.0);
-		check(maxRadius[0] > 5, "R44 應該是會變大的龍火球雲(最大半徑 " + maxRadius[0] + ")");
-		check(starts >= 1, "R44 站進龍息應觸發 breath_avoid：" + log);
-		check(alive, "R44 不該被龍息打死：" + log);
-		check(starts <= 4, "R44 35 秒內 breath_avoid 觸發 " + starts + " 次：停在雲邊被變大的雲反覆罩住：" + log);
-		check(inside[0] <= 20 * starts, "R44 每次碰到雲應在 1 秒內離開(在雲裡共 " + inside[0] + " tick)：" + log);
-		System.out.println("[ok] R44 真的龍火球雲變大時 breath_avoid 不停在雲邊(觸發 " + starts + " 次)");
+		int maxStarts = 1 + (int) ((600 - 1) / (Hazards.BREATH_CLEAR / ((7.0 - 3.0) / 600)));
+		System.out.println("[breath] breath_avoid_start=" + starts + "(上限 " + maxStarts + ") 被雲傷到 " + hits[0] + " 次，最低血量 " + low[0]
+			+ "，雲最大半徑 " + Math.round(maxRadius[0] * 10) / 10.0);
+		check(maxRadius[0] > 5, "應該是會變大的龍火球雲(最大半徑 " + maxRadius[0] + ")");
+		check(starts >= 1, "站進龍息應觸發 breath_avoid：" + log);
+		check(alive, "不該被龍息打死：" + log);
+		check(starts <= maxStarts, "進雲 " + starts + " 次，超過 " + maxStarts + " 次：停得比離雲邊 " + Hazards.BREATH_CLEAR + " 格還近：" + log);
+		check(hits[0] <= starts, "被雲傷到 " + hits[0] + " 次，比進雲 " + starts + " 次多：有一次在雲裡待超過 20 tick：" + log);
+		System.out.println("[ok] 龍火球雲變大時離開不停在雲邊(進雲 " + starts + " 次、被傷 " + hits[0] + " 次)");
 	}
 
 	/**
-	 * R45：全套鑽石甲、普通難度，被終界使者追。終界使者會瞬移，跑不掉(ARCHITECTURE §5.2)：撤退不能觸發，
+	 * 全套鑽石甲、普通難度，被終界使者追。終界使者會瞬移，跑不掉(ARCHITECTURE §5.2)：撤退不能觸發，
 	 * 自衛原地打，血到停手線(終界使者一下 7，全鑽普通 6 + 1.89 = 7.9)時邊打邊吃熟牛肉。照常生怪。
 	 * 簡化：從血 9、飢餓 16 開始(試玩時撤退開始時血 7)，省掉先被打到這裡的時間；場地是平的終界石。
 	 */
@@ -221,7 +262,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			ended = k.server.computeOnServer(s -> s.getLevel(Level.END)
 				.getEntitiesOfClass(Enderman.class, new AABB(c).inflate(32), Enderman::isCreepy).isEmpty());
 		}
-		// 之後再看 20 秒有沒有再出事(R47)
+		// 之後再看 20 秒有沒有再出事
 		k.waitUntil(20 * 20, mc -> {
 			low[0] = Math.min(low[0], mc.player.getHealth());
 			return mc.player.isDeadOrDying();
@@ -231,59 +272,19 @@ public class DragonGameTest implements FabricClientGameTest {
 		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 		k.cmd("gamerule spawn_monsters false");
 		end(k, "kill @e[type=minecraft:enderman]");
-		System.out.println("[R45] 最低血量 " + low[0] + "，結束血量 " + hp + "：" + log.lines().filter(l -> l.contains("_start") || l.contains("_eat")
+		System.out.println("[enderman] 最低血量 " + low[0] + "，結束血量 " + hp + "：" + log.lines().filter(l -> l.contains("_start") || l.contains("_eat")
 			|| l.contains("_end")).toList());
-		check(alive, "R45 不該被終界使者打死(最低血量 " + low[0] + ")：" + log);
-		check(ended, "R45 60 秒內應打死惹毛的終界使者：" + log);
-		check(!log.contains("retreat_start"), "R45 終界使者跑不掉，不該撤退：" + log);
-		check(log.contains("self_defense_start"), "R45 應由自衛原地打：" + log);
-		check(log.contains("self_defense_eat") || log.contains("eat_start"), "R45 血到停手線應邊打邊吃：" + log);
+		check(alive, "不該被終界使者打死(最低血量 " + low[0] + ")：" + log);
+		check(ended, "60 秒內應打死惹毛的終界使者：" + log);
+		check(!log.contains("retreat_start"), "終界使者跑不掉，不該撤退：" + log);
+		check(log.contains("self_defense_start"), "應由自衛原地打：" + log);
+		check(log.contains("self_defense_eat") || log.contains("eat_start"), "血到停手線應邊打邊吃：" + log);
 		// health_low 只給事後判斷用(ARCHITECTURE §2)，不叫 AI 自己吃或逃
 		List<String> lowHp = k.agent().events.drainAll().stream().filter(e -> e.type().equals("health_low")).map(e -> e.text()).toList();
-		System.out.println("[R45] health_low " + lowHp);
+		System.out.println("[enderman] health_low " + lowHp);
 		check(!lowHp.isEmpty() && lowHp.stream().allMatch(t -> t.contains("for deciding what to do afterwards") && !t.contains("eat,")),
-			"R45 health_low 的 hint 只給事後判斷：" + lowHp);
-		System.out.println("[ok] R45 被終界使者追時不撤退、邊打邊吃(最低血量 " + low[0] + ")");
-	}
-
-	/**
-	 * 近戰走位的虛空扣分(ARCHITECTURE §4.2：所有按鍵走位離虛空邊緣 24 格內開始扣分)：場地外面就是虛空，人站在離邊 4 格，
-	 * 3 隻殭屍從場地內側過來，hunt 拿劍打。走位拉開距離、被擊退都是往外，不該掉下去。照常生怪，打完再看 20 秒。
-	 * 簡化：場地是平的終界石方塊(外圍島邊緣有高低差)。
-	 */
-	private void voidEdge(TestKit k, BlockPos c) throws Exception {
-		BlockPos at = c.offset(R - 3, 0, 0);
-		reset(k, at);
-		realGear(k, 5);
-		k.cmd("gamerule spawn_monsters true");
-		for (int dz : new int[]{-2, 0, 2}) end(k, "summon minecraft:zombie " + TestKit.pos(c.offset(R - 9, 0, dz)));
-		int mark = mark(k);
-		var r = k.ai.call(k.ctx, "hunt", args("target", "zombie", "wait_sec", 0));
-		check(r.ok(), "虛空邊緣 hunt 應開始：" + r.text());
-		double[] nearest = {Double.MAX_VALUE};
-		boolean fell = false, cleared = false;
-		for (int i = 0; i < 20 * 80 && !fell; i++) {
-			k.ctx.waitTick();
-			Vec3 me = k.server.computeOnServer(s -> k.me(s).position());
-			// 離虛空那一欄多遠：場地是 c ± R，再往外一格就是虛空
-			double edge = Math.min(Math.min(c.getX() + R + 1 - me.x, me.x - (c.getX() - R)), Math.min(c.getZ() + R + 1 - me.z, me.z - (c.getZ() - R)));
-			nearest[0] = Math.min(nearest[0], edge);
-			fell = me.y < c.getY() - 1;
-			if (i % 20 == 0 && !cleared) {
-				cleared = k.server.computeOnServer(s -> s.getLevel(Level.END)
-					.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class, new AABB(c).inflate(40)).isEmpty());
-				if (cleared) i = 20 * 60; // 打完再看 20 秒
-			}
-		}
-		String log = since(k, mark);
-		k.ai.call(k.ctx, "stop");
-		k.cmd("gamerule spawn_monsters false");
-		end(k, "kill @e[type=!minecraft:player]");
-		System.out.println("[void_edge] 離虛空最近 " + String.format("%.2f", nearest[0]) + " 格：" + log.lines()
-			.filter(l -> l.contains("tactic") || l.contains("_start") || l.contains("_end")).limit(30).toList());
-		check(!fell, "不該掉進虛空(離邊最近 " + nearest[0] + ")：" + log);
-		check(cleared, "80 秒內應打完 3 隻殭屍：" + log);
-		System.out.println("[ok] 虛空邊緣打殭屍沒掉下去(離邊最近 " + String.format("%.2f", nearest[0]) + " 格)");
+			"health_low 的 hint 只給事後判斷：" + lowHp);
+		System.out.println("[ok] 被終界使者追時不撤退、邊打邊吃(最低血量 " + low[0] + ")");
 	}
 
 	/** 龍懸停在 14 格高、24 格外：hunt 拿弓射，射中掉血。 */
@@ -294,7 +295,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		spawnDragon(k, c, Vec3.atBottomCenterOf(c.offset(0, 14, 24)), 180f, EnderDragonPhase.HOVERING);
 		int mark = mark(k);
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
-		check(r.ok(), "T22 hunt 應開始：" + r.text());
+		check(r.ok(), "hunt 應開始：" + r.text());
 		boolean hurt = false;
 		for (int i = 0; i < 20 && !hurt; i++) {
 			k.ctx.waitTicks(20);
@@ -302,9 +303,9 @@ public class DragonGameTest implements FabricClientGameTest {
 		}
 		String log = since(k, mark);
 		k.ai.call(k.ctx, "stop");
-		check(log.contains("hunt_shoot"), "T22 飛行中應拿弓射：" + log);
-		check(hurt, "T22 箭應射中龍：" + log);
-		System.out.println("[ok] T22 飛行時拿弓射(hp=" + dragonHp(k, c) + ")");
+		check(log.contains("hunt_shoot"), "飛行中應拿弓射：" + log);
+		check(hurt, "箭應射中龍：" + log);
+		System.out.println("[ok] 飛行時拿弓射(hp=" + dragonHp(k, c) + ")");
 	}
 
 	/** 清籠子的做法(S4.2o)：goto 到 6 格高的半空，Baritone 用身上的圓石墊上去。 */
@@ -315,8 +316,8 @@ public class DragonGameTest implements FabricClientGameTest {
 		var r = k.ai.call(k.ctx, "goto", args("x", top.getX(), "y", top.getY(), "z", top.getZ(), "range", 0, "wait_sec", 60));
 		String out = r.text().contains("WAIT task_running") ? r.text() + "\n" + k.eventsUntil("task_", 30) : r.text();
 		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
-		check(me.getY() >= top.getY() - 1, "T22 帶 y 的 goto 應墊方塊上去，實際 " + me + "：" + out);
-		System.out.println("[ok] T22 goto 帶 y 會墊高(" + me + ")");
+		check(me.getY() >= top.getY() - 1, "帶 y 的 goto 應墊方塊上去，實際 " + me + "：" + out);
+		System.out.println("[ok] goto 帶 y 會墊高(" + me + ")");
 	}
 
 	private static boolean explicitCase(String name) {
@@ -360,13 +361,13 @@ public class DragonGameTest implements FabricClientGameTest {
 			spawnDragon(k, BlockPos.ZERO, new Vec3(0.5, 100, 0.5), 0, EnderDragonPhase.HOLDING_PATTERN);
 			dragon = k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty());
 		}
-		check(dragon, "T22 full：主島應生出終界龍");
+		check(dragon, "full：主島應生出終界龍");
 		k.ctx.waitTicks(40);
 		end(k, "kill @e[type=minecraft:end_crystal]");
 		k.ctx.waitTicks(20);
 		int mark = mark(k);
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
-		check(r.ok(), "T22 full：hunt 應開始：" + r.text());
+		check(r.ok(), "full：hunt 應開始：" + r.text());
 		System.out.println("[full] " + r.text());
 		StringBuilder events = new StringBuilder();
 		long deadline = System.currentTimeMillis() + 22 * 60 * 1000L;
@@ -394,8 +395,8 @@ public class DragonGameTest implements FabricClientGameTest {
 		for (String line : log.split("\n")) {
 			if (line.contains("hunt_eat") || line.contains("_start\"")) System.out.println("[full] " + line);
 		}
-		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "T22 full：應打倒終界龍：" + events);
-		System.out.println("[ok] T22 full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
+		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "full：應打倒終界龍：" + events);
+		System.out.println("[ok] full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
 	}
 
 	private static int mark(TestKit k) throws Exception {

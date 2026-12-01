@@ -1,0 +1,787 @@
+package blockagent.testkit;
+
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+import java.nio.file.Files;
+
+import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.finishTask;
+
+/**
+ * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、釀造台、門和拉桿。
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class ItemGameTest implements FabricClientGameTest {
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		TestKit.Suite suite = new TestKit.Suite(ctx, "ItemGameTest");
+		try (var arena = suite.arena(k -> {
+			BlockPos c = k.myPos();
+			k.flatArena(c, 18);
+			k.start();
+			return c;
+		}).afterEach((k, c) -> k.cleanUp(c, 18))) {
+			arena.test("drink_and_eat", (k, c) -> testConsumables(k));
+			arena.test("equip_chest_offhand", this::testEquipChestOffhand);
+			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
+			arena.test("equip_armor_swap", this::equipArmorSwap);
+			arena.test("use_door_lever", this::useDoorLever);
+			arena.test("hoe_with_shield_offhand", this::hoeWithShieldOffhand);
+			arena.test("craft_in_batches", (k, c) -> craftInBatches(k));
+			arena.test("smelt_resume_after_pause", (k, c) -> smeltResumeAfterPause(k));
+			arena.test("offhand_craft_equip", (k, c) -> offhandCraftAndEquip(k));
+			arena.test("smelt_announced_furnace", this::smeltUsesAnnouncedFurnace);
+			arena.test("enchant", this::testEnchant);
+			arena.test("anvil", this::testAnvil);
+			arena.test("grindstone", this::testGrindstone);
+			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
+			arena.test("brew", this::testBrewFireResistanceFromScratch);
+			arena.test("craft_in_place", this::craftInShelter);
+		}
+		suite.finish();
+	}
+
+	/** 喝抗火藥水(match)與牛奶桶清除中毒、確認 effects= 回報與食物自動選擇不受影響。 */
+	private void testConsumables(TestKit k) {
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.getInventory().add(PotionContents.createItemStack(Items.POTION, Potions.NIGHT_VISION));
+			p.getInventory().add(PotionContents.createItemStack(Items.POTION, Potions.FIRE_RESISTANCE));
+			p.getInventory().add(new ItemStack(Items.MILK_BUCKET));
+			p.getInventory().add(new ItemStack(Items.BREAD, 2));
+			p.getFoodData().setFoodLevel(20);
+		});
+		k.ctx.waitTicks(4);
+
+		// 滿飽食度吃一般食物直接回 INVALID_ARGUMENT
+		var fullBread = k.ai.call(k.ctx, "eat", args("item", "bread"));
+		k.expectError(fullBread, "INVALID_ARGUMENT", "滿飽食度吃麵包應直接拒絕");
+
+		// 滿飽食度喝指定抗火藥水：應成功並回報 effects= 含 fire_resistance
+		String drinkFire = finishTask(k, 15, k.ai.call(k.ctx, "eat", args("item", "potion", "match", "fire_resistance")));
+		check(drinkFire.contains("fire_resistance") && drinkFire.contains("effects="),
+			"喝抗火藥水應回報 fire_resistance 效果：" + drinkFire);
+		check(k.server.computeOnServer(s -> k.me(s).hasEffect(MobEffects.FIRE_RESISTANCE)),
+			"伺服器端玩家應獲得抗火效果");
+
+		// 給予中毒效果，喝牛奶桶清除並回報 effects=none
+		k.onServer(s -> k.me(s).addEffect(new MobEffectInstance(MobEffects.POISON, 600, 0)));
+		k.ctx.waitTicks(4);
+		String milk = finishTask(k, 15, k.ai.call(k.ctx, "eat", args("item", "milk_bucket")));
+		check(milk.contains("effects=none"), "喝牛奶應清除所有效果並回報 effects=none：" + milk);
+		check(k.server.computeOnServer(s -> !k.me(s).hasEffect(MobEffects.POISON)), "伺服器端應已清除中毒");
+
+		// 飢餓但未觸發 EAT 反射(<=14)時省略 item：自動挑安全食物(麵包)，不喝剩餘的夜視藥水
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(16));
+		k.ctx.waitTicks(4);
+		String autoEat = finishTask(k, 15, k.ai.call(k.ctx, "eat", args()));
+		check(autoEat.contains("ate=bread"), "自動進食應挑麵包而非藥水：" + autoEat);
+		System.out.println("[ok] 喝藥水、牛奶解毒、effects= 回報與自動食物選擇");
+	}
+
+	/** 純卸裝、chest 依屬性精準取放、副手持有材料時的 smelt/drop/chest(put)/place_block。 */
+	private void testEquipChestOffhand(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.cmd("item replace entity @p armor.head with minecraft:diamond_helmet");
+		k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
+		k.ctx.waitTicks(4);
+
+		var unHead = k.ai.call(k.ctx, "equip", args("item", "none", "slot", "head"));
+		check(unHead.ok() && unHead.text().contains("OK unequipped"), "應可純卸頭盔：" + unHead.text());
+		var unHeadAgain = k.ai.call(k.ctx, "equip", args("item", "none", "slot", "head"));
+		check(unHeadAgain.ok() && unHeadAgain.text().contains("OK already_empty"), "空裝備欄卸下應回 already_empty：" + unHeadAgain.text());
+		var unOff = k.ai.call(k.ctx, "equip", args("item", "none", "slot", "offhand"));
+		check(unOff.ok() && unOff.text().contains("OK unequipped"), "應可純卸副手：" + unOff.text());
+		k.ctx.waitTicks(4);
+		check(k.server.computeOnServer(s -> k.me(s).getItemBySlot(EquipmentSlot.HEAD).isEmpty()
+			&& k.me(s).getOffhandItem().isEmpty()
+			&& k.me(s).getInventory().countItem(Items.DIAMOND_HELMET) == 1
+			&& k.me(s).getInventory().countItem(Items.SHIELD) == 1),
+			"卸下的頭盔和盾牌應回到主背包");
+
+		// chest 用 id[屬性] 精準取出附魔書、藥水、高耐久鎬
+		BlockPos chestPos = c.east(2);
+		k.setBlock(chestPos, Blocks.CHEST.defaultBlockState());
+		k.clearInventory();
+		k.onServer(s -> {
+			var reg = s.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+			ChestBlockEntity be = (ChestBlockEntity) s.overworld().getBlockEntity(chestPos);
+			// 附魔書使用 STORED_ENCHANTMENTS
+			ItemStack mendingBook = new ItemStack(Items.ENCHANTED_BOOK);
+			var storedMending = new net.minecraft.world.item.enchantment.ItemEnchantments.Mutable(
+				net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY);
+			storedMending.set(reg.getOrThrow(Enchantments.MENDING), 1);
+			mendingBook.set(DataComponents.STORED_ENCHANTMENTS, storedMending.toImmutable());
+
+			ItemStack sharpBook = new ItemStack(Items.ENCHANTED_BOOK);
+			var storedSharp = new net.minecraft.world.item.enchantment.ItemEnchantments.Mutable(
+				net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY);
+			storedSharp.set(reg.getOrThrow(Enchantments.SHARPNESS), 3);
+			sharpBook.set(DataComponents.STORED_ENCHANTMENTS, storedSharp.toImmutable());
+
+			ItemStack wornPick = new ItemStack(Items.DIAMOND_PICKAXE);
+			wornPick.setDamageValue(1400);
+			ItemStack freshPick = new ItemStack(Items.DIAMOND_PICKAXE);
+			freshPick.setDamageValue(20);
+
+			be.setItem(0, sharpBook);
+			be.setItem(1, mendingBook);
+			be.setItem(2, PotionContents.createItemStack(Items.POTION, Potions.NIGHT_VISION));
+			be.setItem(3, PotionContents.createItemStack(Items.POTION, Potions.FIRE_RESISTANCE));
+			be.setItem(4, wornPick);
+			be.setItem(5, freshPick);
+			be.setChanged();
+		});
+		k.ctx.waitTicks(4);
+
+		var takeItems = new com.google.gson.JsonObject();
+		takeItems.addProperty("enchanted_book[mending]", 1);
+		takeItems.addProperty("potion[fire_resistance]", 1);
+		takeItems.addProperty("diamond_pickaxe[best_dur]", 1);
+		var taken = k.ai.call(k.ctx, "chest", args("action", "take", "x", chestPos.getX(), "y", chestPos.getY(), "z", chestPos.getZ(), "items", takeItems));
+		check(taken.ok() && taken.text().contains("task_done"), "依屬性取物應成功：" + taken.text());
+		k.ctx.waitTicks(4);
+		check(k.server.computeOnServer(s -> {
+			var inv = k.me(s).getInventory();
+			boolean hasMending = false, hasFirePot = false, hasFreshPick = false;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = inv.getItem(i);
+				if (st.is(Items.ENCHANTED_BOOK)) {
+					var stored = st.get(DataComponents.STORED_ENCHANTMENTS);
+					if (stored != null && stored.entrySet().stream().anyMatch(e -> e.getKey().getRegisteredName().endsWith("mending"))) {
+						hasMending = true;
+					}
+				}
+				if (st.is(Items.POTION)) {
+					var pc = st.get(DataComponents.POTION_CONTENTS);
+					if (pc != null && pc.is(Potions.FIRE_RESISTANCE)) hasFirePot = true;
+				}
+				if (st.is(Items.DIAMOND_PICKAXE) && st.getDamageValue() == 20) hasFreshPick = true;
+			}
+			return hasMending && hasFirePot && hasFreshPick;
+		}), "應精準拿到修補書、抗火藥水與高耐久鑽石鎬");
+
+		// 副手持有材料：chest(put)、drop、place_block、smelt
+		k.clearInventory();
+		k.cmd("item replace entity @p weapon.offhand with minecraft:cobblestone 4");
+		k.ctx.waitTicks(4);
+		var putItems = new com.google.gson.JsonObject();
+		putItems.addProperty("cobblestone", 2);
+		var putRes = k.ai.call(k.ctx, "chest", args("action", "put", "x", chestPos.getX(), "y", chestPos.getY(), "z", chestPos.getZ(), "items", putItems));
+		check(putRes.ok() && putRes.text().contains("task_done"), "副手材料 chest(put) 應成功：" + putRes.text());
+
+		k.clearInventory();
+		k.cmd("item replace entity @p weapon.offhand with minecraft:dirt 2");
+		k.ctx.waitTicks(4);
+		var dropRes = k.ai.call(k.ctx, "drop", args("item", "dirt", "count", 1));
+		check(dropRes.ok() && dropRes.text().contains("count=1"), "副手材料 drop 應成功：" + dropRes.text());
+		BlockPos placePos = c.west(2);
+		var placeRes = k.ai.call(k.ctx, "place_block", args("item", "dirt", "x", placePos.getX(), "y", placePos.getY(), "z", placePos.getZ()));
+		check(placeRes.ok() && placeRes.text().contains("OK placed"), "副手材料 place_block 應成功：" + placeRes.text());
+		k.setBlock(placePos, Blocks.AIR.defaultBlockState());
+
+		BlockPos furnPos = c.north(2);
+		k.setBlock(furnPos, Blocks.FURNACE.defaultBlockState());
+		k.clearInventory();
+		k.cmd("item replace entity @p weapon.offhand with minecraft:raw_iron 1");
+		k.give("minecraft:coal", 1);
+		var smeltOff = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 1, "fuel", "coal"));
+		check(smeltOff.ok() && smeltOff.text().contains("task_done"), "副手原料 smelt 應成功：" + smeltOff.text());
+		k.setBlock(furnPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(chestPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 純卸裝、屬性取放與副手一致化");
+	}
+
+	/** smelt 優先用高爐燒鐵礦、煙燻爐烤肉，以及 action=list/take。 */
+	private void testSmeltFastAndListTake(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
+		BlockPos regular = c.east(2);
+		BlockPos blast = c.north(3);
+		BlockPos smoker = c.south(3);
+		k.setBlock(regular, Blocks.FURNACE.defaultBlockState());
+		k.setBlock(blast, Blocks.BLAST_FURNACE.defaultBlockState());
+		k.setBlock(smoker, Blocks.SMOKER.defaultBlockState());
+		k.ctx.waitTicks(5);
+
+		k.give("minecraft:raw_iron", 1);
+		k.give("minecraft:coal", 1);
+		var ironSmelt = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 1, "fuel", "coal"));
+		check(ironSmelt.ok() && ironSmelt.text().contains("blast_furnace") && ironSmelt.text().contains("task_done"),
+			"燒鐵礦應優先使用高爐：" + ironSmelt.text());
+
+		k.give("minecraft:beef", 1);
+		k.give("minecraft:coal", 1);
+		var beefSmelt = k.ai.call(k.ctx, "smelt", args("item", "beef", "count", 1, "fuel", "coal"));
+		check(beefSmelt.ok() && beefSmelt.text().contains("smoker") && beefSmelt.text().contains("task_done"),
+			"烤牛肉應優先使用煙燻爐：" + beefSmelt.text());
+
+		// 預先在普通熔爐放入產物，測試 action=list 與 action=take
+		k.clearInventory();
+		k.onServer(s -> {
+			AbstractFurnaceBlockEntity fbe = (AbstractFurnaceBlockEntity) s.overworld().getBlockEntity(regular);
+			fbe.setItem(0, new ItemStack(Items.COBBLESTONE, 3));
+			fbe.setItem(2, new ItemStack(Items.STONE, 5));
+			fbe.setChanged();
+		});
+		k.ctx.waitTicks(4);
+
+		var listed = k.ai.call(k.ctx, "smelt", args("action", "list", "x", regular.getX(), "y", regular.getY(), "z", regular.getZ()));
+		check(listed.ok() && listed.text().contains("in=cobblestone:3") && listed.text().contains("out=stone:5") && listed.text().contains("progress="),
+			"smelt list 應回報爐內內容與進度：" + listed.text());
+
+		var took = k.ai.call(k.ctx, "smelt", args("action", "take", "x", regular.getX(), "y", regular.getY(), "z", regular.getZ()));
+		check(took.ok() && took.text().contains("took=stone:5"), "smelt take 應取出既有產物：" + took.text());
+		k.ctx.waitTicks(4);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.STONE) == 5),
+			"伺服器端背包應有 5 個石頭");
+
+		k.setBlock(regular, Blocks.AIR.defaultBlockState());
+		k.setBlock(blast, Blocks.AIR.defaultBlockState());
+		k.setBlock(smoker, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 高爐/煙燻爐優先與 smelt list/take");
+	}
+
+	/** equip 換護甲：伺服器上穿新的，舊的回背包。 */
+	private void equipArmorSwap(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("item replace entity @p armor.chest with minecraft:iron_chestplate");
+		k.give("minecraft:diamond_chestplate", 1);
+		var armor = k.ai.call(k.ctx, "equip", args("item", "diamond_chestplate", "slot", "armor"));
+		check(armor.ok(), "護甲無法換裝：" + armor.text());
+		k.ctx.waitTicks(8);
+		String equipped = k.server.computeOnServer(s -> k.me(s).getItemBySlot(EquipmentSlot.CHEST).getItem()
+			+ " old=" + k.me(s).getInventory().countItem(Items.IRON_CHESTPLATE));
+		check(equipped.contains("diamond_chestplate") && equipped.contains("old=1"), "伺服器應穿新甲，舊甲回背包：" + equipped);
+
+		System.out.println("[ok] 護甲互換");
+	}
+
+	/** use_block 開關門、拉拉桿，回報方塊狀態。 */
+	private void useDoorLever(TestKit k, BlockPos c) {
+		BlockPos door = c.south(2), lever = c.west(2);
+		k.cmd("setblock " + TestKit.pos(door) + " minecraft:oak_door[facing=north,half=lower,open=false]");
+		k.cmd("setblock " + TestKit.pos(door.above()) + " minecraft:oak_door[facing=north,half=upper,open=false]");
+		k.cmd("setblock " + TestKit.pos(lever) + " minecraft:lever[face=floor]");
+		k.ctx.waitTicks(5);
+		check(useBlock(k, door).text().contains("open=true"), "門應回報 open=true");
+		check(useBlock(k, door).text().contains("open=false"), "門應回報 open=false");
+		var pulled = useBlock(k, lever);
+		check(pulled.ok() && pulled.text().contains("powered=true"), "拉桿應回報 powered=true：" + pulled.text());
+		k.setBlock(door.above(), Blocks.AIR.defaultBlockState());
+		k.setBlock(door, Blocks.AIR.defaultBlockState());
+		k.setBlock(lever, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 門和拉桿狀態");
+	}
+
+	private static McpTestClient.Result useBlock(TestKit k, BlockPos p) {
+		return k.ai.call(k.ctx, "use_block", args("x", p.getX(), "y", p.getY(), "z", p.getZ()));
+	}
+
+	/** 副手拿盾牌時，use_item(石鋤) 與 till_and_plant 都能鋤地，盾牌留在副手。 */
+	private void hoeWithShieldOffhand(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c.offset(5, 0, 0)));
+		k.ctx.waitTicks(5);
+		BlockPos grass1 = c.offset(6, -1, 3), grass2 = c.offset(7, -1, 3);
+		k.setBlock(grass1, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(grass2, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(grass1.above(), Blocks.AIR.defaultBlockState());
+		k.setBlock(grass2.above(), Blocks.AIR.defaultBlockState());
+		k.give("minecraft:shield", 1);
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 2);
+		k.ctx.waitTicks(5);
+		check(k.ai.call(k.ctx, "equip", args("item", "shield", "slot", "offhand")).ok(), "裝備盾牌到副手失敗");
+		var hoe = k.ai.call(k.ctx, "use_item", args("item", "stone_hoe", "x", grass1.getX(), "y", grass1.getY(), "z", grass1.getZ()));
+		check(hoe.ok(), "副手拿盾牌時 use_item(stone_hoe) 應該成功：" + hoe.text());
+		var farm = k.ai.call(k.ctx, "till_and_plant", args(
+			"from", grass2.getX() + "," + grass2.getY() + "," + grass2.getZ(),
+			"to", grass2.getX() + "," + grass2.getY() + "," + grass2.getZ(),
+			"seed", "wheat_seeds"));
+		String farmText = farm.text().contains("task_done:") ? farm.text() : farm.text() + "\n" + k.eventsUntil("task_", 20);
+		check(farm.ok() && farmText.contains("task_done: task=till_and_plant"), "副手拿盾牌時 till_and_plant 應該成功：" + farmText);
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(grass1).is(Blocks.FARMLAND)
+			&& s.overworld().getBlockState(grass2).is(Blocks.FARMLAND)
+			&& s.overworld().getBlockState(grass2.above()).is(Blocks.WHEAT)), "伺服器端應變成耕地與小麥");
+		check(k.ctx.computeOnClient(mc -> mc.player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD)), "鋤地後盾牌應留在副手");
+
+		k.setBlock(grass1, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(grass2, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(grass2.above(), Blocks.AIR.defaultBlockState());
+		k.clearInventory();
+		System.out.println("[ok] 副手拿盾牌時 use_item(鋤頭) 與 till_and_plant 都能鋤地，盾牌留在副手");
+	}
+
+	/** 雪塊要 4 顆雪球、雪球一疊只有 16 顆：做 20 個要分批，不能一次塞 20 顆。 */
+	private void craftInBatches(TestKit k) {
+		k.clearInventory();
+		k.give("minecraft:snowball", 80);
+		k.ctx.waitTicks(5);
+		var craft = k.ai.call(k.ctx, "craft", args("item", "snow_block", "count", 20));
+		String craftText = craft.text().contains("task_done:") || craft.text().contains("task_failed:") ? craft.text()
+			: craft.text() + "\n" + k.eventsUntil("task_done:", 30);
+		check(craftText.contains("task_done: task=craft"), "雪塊應該做好：" + craftText);
+		int snow = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.SNOW_BLOCK));
+		check(snow == 20, "應該做出 20 個雪塊，實際 " + snow);
+		System.out.println("[ok] 雪塊分批做好 20 個");
+	}
+
+	/** 用木鏟(一疊 1 個)當燃料燒 2 個粗鐵要分兩次補燃料；燒到一半被暫停(關掉熔爐畫面)，恢復後自己重新打開接著燒。 */
+	private void smeltResumeAfterPause(TestKit k) {
+		k.clearInventory();
+		k.give("minecraft:raw_iron", 2);
+		k.give("minecraft:wooden_shovel", 2);
+		k.give("minecraft:furnace", 1);
+		k.ctx.waitTicks(5);
+		var smelt = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 2, "fuel", "wooden_shovel", "wait_sec", 0));
+		check(smelt.ok(), "smelt 開始失敗：" + smelt.text());
+		check(k.waitUntil(200, mc -> mc.player.containerMenu instanceof net.minecraft.world.inventory.FurnaceMenu
+			&& !mc.player.containerMenu.getSlot(0).getItem().isEmpty()), "熔爐沒有開始燒");
+		// 模擬反射接手：暫停任務(關掉熔爐畫面)，過一下再恢復
+		k.ctx.runOnClient(mc -> k.agent().tasks.suspend());
+		k.ctx.waitTicks(10);
+		check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu), "暫停時應該關掉熔爐畫面");
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String ev = k.eventsUntil("task_done: task=smelt", 60);
+		check(ev.contains("task_done: task=smelt"), "熔煉應該完成：" + ev);
+		int ingots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.IRON_INGOT));
+		check(ingots == 2, "應該燒出 2 個鐵錠，實際 " + ingots);
+		k.clearInventory();
+		k.agent().events.drainAll();
+		System.out.println("[ok] 木鏟分兩次補燃料，暫停後重新打開熔爐，燒出 2 個鐵錠");
+	}
+
+	/** 材料在副手時 craft 會換回主背包來合成；equip(mainhand) 能直接換到主手。 */
+	private void offhandCraftAndEquip(TestKit k) {
+		k.clearInventory();
+		k.give("minecraft:jungle_log", 4);
+		k.ctx.waitTicks(5);
+		check(k.ai.call(k.ctx, "equip", args("item", "jungle_log", "slot", "offhand")).ok(), "放原木到副手失敗");
+		var craft = k.ai.call(k.ctx, "craft", args("item", "jungle_planks", "count", 4));
+		String craftText = craft.text().contains("task_done:") || craft.text().contains("task_failed:") ? craft.text()
+			: craft.text() + "\n" + k.eventsUntil("task_done:", 20);
+		check(craft.ok() && craftText.contains("task_done: task=craft"), "副手有原木時應能合成木板：" + craftText);
+		int planks = k.ctx.computeOnClient(mc -> blockagent.game.Inv.countWithOffhand(mc.player, net.minecraft.world.item.Items.JUNGLE_PLANKS));
+		check(planks >= 4, "應該做出至少 4 個叢林木板，實際 " + planks);
+
+		k.clearInventory();
+		k.give("minecraft:oak_log", 2);
+		k.ctx.waitTicks(5);
+		check(k.ai.call(k.ctx, "equip", args("item", "oak_log", "slot", "offhand")).ok(), "放橡木原木到副手失敗");
+		var eqMain = k.ai.call(k.ctx, "equip", args("item", "oak_log", "slot", "mainhand"));
+		check(eqMain.ok(), "equip(mainhand) 應該找得到副手物品：" + eqMain.text());
+		check(k.ctx.computeOnClient(mc -> mc.player.getMainHandItem().is(net.minecraft.world.item.Items.OAK_LOG)), "橡木原木應該換到主手");
+
+		k.clearInventory();
+		k.agent().events.drainAll();
+		System.out.println("[ok] 副手材料合成與 equip(mainhand) 驗證通過");
+	}
+
+	/** smelt 開工時預告的熔爐(自己的)就是實際用的那座。 */
+	private void smeltUsesAnnouncedFurnace(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos other = c.south(), owned = c.north(3);
+		k.setBlock(other, Blocks.FURNACE.defaultBlockState());
+		k.setBlock(owned, Blocks.FURNACE.defaultBlockState());
+		k.ctx.waitTicks(5);
+		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(owned, mc.level.getBlockState(owned)));
+		k.give("minecraft:raw_iron", 1);
+		k.give("minecraft:coal", 1);
+		var smelt = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 1, "fuel", "coal", "wait_sec", 0));
+		check(smelt.ok() && smelt.text().contains("furnace=" + blockagent.game.Fmt.pos(owned)), "應預報自有熔爐：" + smelt.text());
+		check(k.waitUntil(120, mc -> mc.level.getBlockState(owned).getValue(BlockStateProperties.LIT)
+			&& !mc.level.getBlockState(other).getValue(BlockStateProperties.LIT)), "實際應用預報的熔爐");
+		k.ai.call(k.ctx, "stop");
+		k.setBlock(other, Blocks.AIR.defaultBlockState());
+		k.setBlock(owned, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 開工預報與實際使用同一熔爐");
+	}
+
+	/** 附魔台 preview(無書架 vs 15 書架 max_level=30)、收包不掉物、等級/青金石不足與 apply 附魔。 */
+	private void testEnchant(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos table = c.east(3);
+		k.setBlock(table, Blocks.ENCHANTING_TABLE.defaultBlockState());
+		k.cmd("xp set @p 0 levels");
+		k.cmd("xp set @p 0 points");
+		k.onServer(s -> k.me(s).getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE)));
+		k.ctx.waitTicks(4);
+
+		// 無書架預覽：應回 offers= 與 max_level(<30)，並把物品收進背包
+		String preNoBooks = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")));
+		check(preNoBooks.contains("offers=") && preNoBooks.contains("max_level=") && !preNoBooks.contains("max_level=30"),
+			"無書架附魔台預覽應低於 30 級：" + preNoBooks);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.DIAMOND_PICKAXE) == 1),
+			"預覽結束後鑽石鎬應收回背包");
+
+		// 擺出 15 座書架(5×5 外框留空 1 格，y 與 y+1 層)
+		int placed = 0;
+		for (int dy = 0; dy <= 1 && placed < 15; dy++) {
+			for (int dx = -2; dx <= 2 && placed < 15; dx++) {
+				for (int dz = -2; dz <= 2 && placed < 15; dz++) {
+					if (Math.abs(dx) != 2 && Math.abs(dz) != 2) continue;
+					if (dx == -2 && dz == 0) continue; // 留出西側入口讓玩家走近
+					k.setBlock(table.offset(dx, dy, dz), Blocks.BOOKSHELF.defaultBlockState());
+					placed++;
+				}
+			}
+		}
+		k.ctx.waitTicks(4);
+
+		String pre30 = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")));
+		check(pre30.contains("max_level=30"), "15 書架附魔台預覽應達 max_level=30：" + pre30);
+
+		// 缺青金石：事前檢查回 MISSING_MATERIALS
+		var noLapis = k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3));
+		k.expectError(noLapis, "MISSING_MATERIALS", "沒有青金石應回 MISSING_MATERIALS");
+
+		// 有青金石但 0 級：任務中檢查等級不足回 MISSING_MATERIALS
+		k.give("minecraft:lapis_lazuli", 6);
+		var lowLv = k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3));
+		String lowLvText = lowLv.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : lowLv.text();
+		check(lowLvText.contains("MISSING_MATERIALS") && lowLvText.contains("need_level="),
+			"等級不足應以 MISSING_MATERIALS 失敗：" + lowLvText);
+
+		// 給 30 級執行 option=3 附魔
+		k.cmd("xp set @p 30 levels");
+		k.ctx.waitTicks(4);
+		String applied = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3)));
+		check(applied.contains("result=") && applied.contains("diamond_pickaxe") && applied.contains("ench="),
+			"附魔成功應回報含附魔的 result=：" + applied);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			boolean hasEnch = false;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.DIAMOND_PICKAXE) && !st.getEnchantments().isEmpty()) hasEnch = true;
+			}
+			return hasEnch && p.experienceLevel < 30 && p.getInventory().countItem(Items.LAPIS_LAZULI) == 3;
+		}), "伺服器端應有附魔鑽石鎬且消耗等級與 3 個青金石");
+
+		// 清理場地
+		for (int dy = 0; dy <= 1; dy++) {
+			for (int dx = -2; dx <= 2; dx++) {
+				for (int dz = -2; dz <= 2; dz++) {
+					k.setBlock(table.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
+		System.out.println("[ok] 附魔台預覽(30級書架)、缺料/缺等級與執行附魔");
+	}
+
+	/** 鐵砧預覽/合書/修補/命名牌改名、等級不足與 Too Expensive，且允許使用他人鐵砧。 */
+	private void testAnvil(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos anvilPos = c.north(3);
+		// 直接由伺服器放置(owner=other)，驗證允許使用他人鐵砧
+		k.setBlock(anvilPos, Blocks.ANVIL.defaultBlockState());
+		k.cmd("xp set @p 20 levels");
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			p.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+			ItemStack book = new ItemStack(Items.ENCHANTED_BOOK);
+			ItemEnchantments.Mutable mut = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+			mut.set(enchReg.getOrThrow(Enchantments.EFFICIENCY), 3);
+			book.set(DataComponents.STORED_ENCHANTMENTS, mut.toImmutable());
+			p.getInventory().add(book);
+
+			ItemStack damagedIron = new ItemStack(Items.IRON_PICKAXE);
+			damagedIron.setDamageValue(120);
+			p.getInventory().add(damagedIron);
+			p.getInventory().add(new ItemStack(Items.IRON_INGOT, 4));
+			p.getInventory().add(new ItemStack(Items.NAME_TAG, 1));
+		});
+		k.ctx.waitTicks(4);
+
+		// 預覽合書
+		String pre = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
+			args("action", "preview", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")));
+		check(pre.contains("owner=other") && pre.contains("cost=") && pre.contains("too_expensive=false"),
+			"鐵砧預覽應回報 owner=other、cost 與 too_expensive=false：" + pre);
+
+		// 執行合書
+		String merged = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")));
+		check(merged.contains("result=") && merged.contains("diamond_pickaxe") && merged.contains("efficiency:3"),
+			"鐵砧合書應產出效率 III 鑽石鎬：" + merged);
+
+		// 確保鐵砧還在(萬一 12% 碎掉先補一座供後續驗證)
+		k.setBlock(anvilPos, Blocks.ANVIL.defaultBlockState());
+		k.ctx.waitTicks(2);
+
+		// 用鐵錠修補殘血鐵鎬
+		String repaired = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "iron_pickaxe", "second_item", "iron_ingot")));
+		check(repaired.contains("result=") && repaired.contains("iron_pickaxe"), "鐵砧修補應成功：" + repaired);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE) && st.getDamageValue() < 120) return true;
+			}
+			return false;
+		}), "伺服器端鐵鎬耐久應回復");
+
+		k.setBlock(anvilPos, Blocks.ANVIL.defaultBlockState());
+		k.ctx.waitTicks(2);
+
+		// 幫命名牌改名
+		String renamed = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "name_tag", "rename", "Lucky")));
+		check(renamed.contains("Lucky"), "鐵砧改名命名牌應回報 Lucky：" + renamed);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				var name = st.get(DataComponents.CUSTOM_NAME);
+				if (st.is(Items.NAME_TAG) && name != null && "Lucky".equals(name.getString())) return true;
+			}
+			return false;
+		}), "伺服器端命名牌應已改名為 Lucky");
+
+		// Too Expensive 驗證(純改名在原版會封頂 39 級，須搭配修補或合併才會 >= 40)
+		k.setBlock(anvilPos, Blocks.ANVIL.defaultBlockState());
+		k.cmd("xp set @p 50 levels");
+		k.onServer(s -> {
+			var p = k.me(s);
+			ItemStack expSword = new ItemStack(Items.GOLDEN_SWORD);
+			expSword.setDamageValue(20);
+			expSword.set(DataComponents.REPAIR_COST, 40);
+			p.getInventory().add(expSword);
+			p.getInventory().add(new ItemStack(Items.GOLD_INGOT, 1));
+		});
+		k.ctx.waitTicks(4);
+		var tooExp = k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "golden_sword", "second_item", "gold_ingot"));
+		String tooExpText = tooExp.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : tooExp.text();
+		check(tooExpText.contains("INVALID_ARGUMENT") && tooExpText.contains("too expensive"),
+			"超過 39 級應以 too expensive 拒絕：" + tooExpText);
+
+		k.setBlock(anvilPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 鐵砧預覽、合書、修補、命名牌改名、他人鐵砧與 Too Expensive");
+	}
+
+	/** 砂輪單件拆附魔回經驗與兩件同種裝備合修。 */
+	private void testGrindstone(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos gs = c.south(3);
+		k.setBlock(gs, Blocks.GRINDSTONE.defaultBlockState());
+		k.cmd("xp set @p 0 levels");
+		k.cmd("xp set @p 0 points");
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			ItemStack sword = new ItemStack(Items.IRON_SWORD);
+			sword.enchant(enchReg.getOrThrow(Enchantments.SHARPNESS), 3);
+			p.getInventory().add(sword);
+
+			ItemStack p1 = new ItemStack(Items.IRON_PICKAXE);
+			p1.setDamageValue(180);
+			ItemStack p2 = new ItemStack(Items.IRON_PICKAXE);
+			p2.setDamageValue(180);
+			p.getInventory().add(p1);
+			p.getInventory().add(p2);
+		});
+		k.ctx.waitTicks(4);
+
+		String disench = finishTask(k, 25, k.ai.call(k.ctx, "grindstone", args("item", "iron_sword", "match", "sharpness")));
+		check(disench.contains("result=") && disench.contains("iron_sword") && !disench.contains("sharpness"),
+			"砂輪拆附魔應回報無附魔的鐵劍：" + disench);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			boolean cleanSword = false;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_SWORD) && st.getEnchantments().isEmpty()) cleanSword = true;
+			}
+			return cleanSword && (p.totalExperience > 0 || p.experienceLevel > 0 || p.experienceProgress > 0f);
+		}), "伺服器端應移除附魔並吸收經驗");
+
+		String combine = finishTask(k, 25, k.ai.call(k.ctx, "grindstone",
+			args("item", "iron_pickaxe", "second_item", "iron_pickaxe")));
+		check(combine.contains("result=") && combine.contains("iron_pickaxe"), "砂輪合修兩把鐵鎬應成功：" + combine);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int count = 0;
+			boolean repaired = false;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE)) {
+					count++;
+					if (st.getDamageValue() < 150) repaired = true;
+				}
+			}
+			return count == 1 && repaired;
+		}), "合修後應只剩 1 把且耐久顯著提升");
+
+		k.setBlock(gs, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 砂輪拆附魔回經驗與兩件合修");
+	}
+
+	/** 只帶原木燒木炭：剩下的原木自動當燃料。 */
+	private void smeltFuelFallback(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
+		// 1. smelt 同料剩餘自動燃料：只帶 6 個橡木原木(無木板/煤炭)燒 2 個木炭
+		BlockPos fur = c.north(2);
+		k.setBlock(fur, Blocks.FURNACE.defaultBlockState());
+		k.give("minecraft:oak_log", 6);
+		k.ctx.waitTicks(4);
+		String charcoal = finishTask(k, 25, k.ai.call(k.ctx, "smelt", args("item", "charcoal", "count", 2)));
+		check(charcoal.contains("got=2/2"), "只帶原木燒木炭應自動以剩餘原木為燃料：" + charcoal);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.CHARCOAL) == 2),
+			"伺服器端應取得 2 個木炭");
+		k.setBlock(fur, Blocks.AIR.defaultBlockState());
+
+		System.out.println("[ok] 原木燒木炭自動以剩餘原木為燃料");
+	}
+
+	private static int countPotion(TestKit k, net.minecraft.core.Holder<net.minecraft.world.item.alchemy.Potion> potion) {
+		return k.server.computeOnServer(s -> {
+			var inv = k.me(s).getInventory();
+			int n = 0;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = inv.getItem(i);
+				PotionContents pc = st.get(DataComponents.POTION_CONTENTS);
+				if (st.is(Items.POTION) && pc != null && pc.is(potion)) n += st.getCount();
+			}
+			return n;
+		});
+	}
+
+	private void testBrewFireResistanceFromScratch(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos water = c.east(2).below();
+		k.setBlock(water.below(), Blocks.STONE.defaultBlockState());
+		k.setBlock(water, Blocks.WATER.defaultBlockState());
+		k.give("glass_bottle", 3);
+		k.give("nether_wart", 1);
+		k.give("magma_cream", 1);
+		k.give("blaze_powder", 1);
+		k.give("brewing_stand", 1);
+		k.ctx.waitTicks(4);
+
+		// 沒有能釀的瓶子：提示去裝水
+		var noBottle = k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart"));
+		k.expectError(noBottle, "MISSING_MATERIALS", "沒有水瓶時 brew");
+		check(noBottle.text().contains("potion[water]") && noBottle.text().contains("glass_bottle"),
+			"缺瓶子時應提示地獄疙瘩要用水瓶、可用玻璃瓶裝水：" + noBottle.text());
+		k.expectError(k.ai.call(k.ctx, "brew", args("ingredient", "diamond")), "INVALID_ARGUMENT", "不是藥材的 ingredient");
+
+		for (int i = 0; i < 3; i++) {
+			var fill = k.ai.call(k.ctx, "use_item", args("item", "glass_bottle", "x", water.getX(), "y", water.getY(), "z", water.getZ()));
+			check(fill.ok(), "第 " + (i + 1) + " 次裝水失敗：" + fill.text());
+			k.ctx.waitTicks(4);
+		}
+		check(countPotion(k, Potions.WATER) == 3, "應裝好 3 瓶水，實際 " + countPotion(k, Potions.WATER));
+
+		// 第一步：背包裡的釀造台放下來，補烈焰粉，水瓶 + 地獄疙瘩 → 粗製藥水
+		String awkward = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart")));
+		check(awkward.contains("place_stand=true") && awkward.contains("expect=potion[awkward]"),
+			"第一次 brew 應從背包放台並預告粗製藥水：" + awkward);
+		check(awkward.contains("placed_stand=") && awkward.contains("brewed=") && awkward.contains("awkward"),
+			"應回報釀好的粗製藥水：" + awkward);
+		check(countPotion(k, Potions.AWKWARD) == 3, "背包應有 3 瓶粗製藥水，實際 " + countPotion(k, Potions.AWKWARD));
+		BlockPos stand = k.server.computeOnServer(s -> {
+			BlockPos me = k.me(s).blockPosition();
+			for (BlockPos p : BlockPos.betweenClosed(me.offset(-4, -2, -4), me.offset(4, 2, 4))) {
+				if (s.overworld().getBlockState(p).is(Blocks.BREWING_STAND)) return p.immutable();
+			}
+			return null;
+		});
+		check(stand != null, "附近應有放好的釀造台");
+
+		// 第二步：自動找到剛才放的空台，粗製藥水 + 熔岩球 → 抗火藥水
+		String fire = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("ingredient", "magma_cream", "match", "awkward")));
+		check(fire.contains("stand=" + stand.getX() + "," + stand.getY() + "," + stand.getZ()) && fire.contains("fire_resistance"),
+			"第二次 brew 應用同一座台釀出抗火藥水：" + fire);
+		check(countPotion(k, Potions.FIRE_RESISTANCE) == 3, "背包應有 3 瓶抗火藥水，實際 " + countPotion(k, Potions.FIRE_RESISTANCE));
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.BLAZE_POWDER) == 0
+				&& k.me(s).getInventory().countItem(Items.MAGMA_CREAM) == 0 && k.me(s).getInventory().countItem(Items.NETHER_WART) == 0),
+			"烈焰粉、地獄疙瘩與熔岩球都應用掉");
+
+		// 內部狀態：瓶子格空、燃料剩 18 次(一份烈焰粉 20 次，釀了 2 次)、沒在釀
+		String list = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("action", "list")));
+		check(list.contains("bottles=none,none,none") && list.contains("fuel=18") && list.contains("brewing=false"),
+			"list 應回報空瓶子格、剩餘燃料與沒在釀：" + list);
+
+		// 台上留著瓶子時：take 取回，自動找台的 brew 不會用這座
+		k.onServer(s -> {
+			if (s.overworld().getBlockEntity(stand) instanceof BrewingStandBlockEntity be) {
+				be.setItem(1, PotionContents.createItemStack(Items.POTION, Potions.WATER));
+			}
+		});
+		k.ctx.waitTicks(4);
+		k.give("nether_wart", 1);
+		k.onServer(s -> k.me(s).getInventory().add(PotionContents.createItemStack(Items.POTION, Potions.WATER)));
+		k.ctx.waitTicks(4);
+		var busy = k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart"));
+		k.expectError(busy, "NO_STATION", "唯一的台上有瓶子且背包沒有台");
+		String take = finishTask(k, 60, k.ai.call(k.ctx, "brew",
+			args("action", "take", "x", stand.getX(), "y", stand.getY(), "z", stand.getZ())));
+		check(take.contains("took=") && take.contains("potion=water") && take.contains("bottles=none,none,none"),
+			"take 應取出台上的水瓶：" + take);
+		check(countPotion(k, Potions.WATER) == 2, "背包應有 2 瓶水，實際 " + countPotion(k, Potions.WATER));
+		System.out.println("[ok] 從零釀出抗火藥水、list 內部狀態與 take 取瓶");
+	}
+
+	/** 晚上外面有怪時，在避難屋裡原地放工作台合成；開始時的進度從 0 算起。 */
+	private void craftInShelter(TestKit k, BlockPos c) throws Exception {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("time set 18000");
+		k.clearInventory();
+		k.give("minecraft:crafting_table", 1);
+		k.give("minecraft:oak_planks", 8);
+		k.give("minecraft:chest", 3);
+		for (BlockPos p : BlockPos.betweenClosed(c.offset(-2, 2, -2), c.offset(2, 2, 2))) {
+			k.setBlock(p.immutable(), Blocks.OAK_PLANKS.defaultBlockState());
+		}
+		k.setBlock(c.east(6), Blocks.CRAFTING_TABLE.defaultBlockState());
+		k.cmd("execute at @p run summon minecraft:zombie ~10 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
+		k.cmd("execute at @p run summon minecraft:zombie ~10 ~ ~1 {NoAI:1b,PersistenceRequired:1b}");
+		k.cmd("execute at @p run summon minecraft:zombie ~10 ~ ~2 {NoAI:1b,PersistenceRequired:1b}");
+		k.ctx.waitTicks(10);
+		var craft = k.ai.call(k.ctx, "craft", args("item", "chest"));
+		check(craft.ok() && craft.text().contains("uses=new_table")
+			&& k.waitUntil(100, mc -> mc.player.getInventory().countItem(Items.CHEST) == 4),
+			"高危險時應在室內放工作台並完成合成：" + craft.text());
+		check(k.myPos().distSqr(c) <= 1, "應在原地合成");
+		check(java.nio.file.Files.readAllLines(k.agent().log.file()).stream()
+			.map(line -> com.google.gson.JsonParser.parseString(line).getAsJsonObject())
+			.anyMatch(entry -> entry.get("action").getAsString().equals("task_start")
+				&& entry.get("result").getAsString().startsWith("craft item=chest made=0/1")),
+			"開始合成的 made 應從 0 起算");
+		System.out.println("[ok] 高危險時原地合成、起始進度正確");
+	}
+}

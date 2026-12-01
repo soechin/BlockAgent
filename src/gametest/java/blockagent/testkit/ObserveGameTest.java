@@ -1,0 +1,347 @@
+package blockagent.testkit;
+
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.network.Filterable;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignText;
+import net.minecraft.world.level.block.entity.SignTextSlot;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+import java.util.List;
+
+import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.placeRedBed;
+
+/**
+ * 觀察類工具與事件：get_surroundings、find_blocks、inspect_area、讀告示牌和書、成熟作物、隊友睡覺、天亮。
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class ObserveGameTest implements FabricClientGameTest {
+	/** 這個世界的朋友(要用到才生出來；換世界時清掉)。 */
+	private TestKit.Friend friend;
+
+	private TestKit.Friend friend(TestKit k, BlockPos c) {
+		if (friend == null) friend = k.spawnFriend("Ming", c.east(2));
+		return friend;
+	}
+
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		TestKit.Suite suite = new TestKit.Suite(ctx, "ObserveGameTest");
+		try (var arena = suite.arena(k -> {
+			friend = null;
+			BlockPos c = k.myPos();
+			k.flatArena(c, 16);
+			k.start();
+			return c;
+		}).afterEach((k, c) -> k.cleanUp(c, 16))) {
+			arena.test("surroundings_groups", this::surroundingsGroups);
+			arena.test("find_blocks_groups", this::findBlocksGroups);
+			arena.test("item_id_hint", this::itemIdHint);
+			arena.test("inspect_area_limit", this::inspectAreaLimit);
+			arena.test("flowing_water_hint", this::flowingWaterHint);
+			arena.test("read_signs_books", this::testSignsFramesAndBooks);
+			arena.test("ripe_crops", this::ripeCrops);
+			arena.test("find_blocks_height", this::findBlocksHeight);
+			arena.test("friend_sleeping_event", this::friendSleepingEvent);
+			arena.test("daybreak_event", this::daybreakEvent);
+		}
+		suite.finish();
+	}
+
+	/** get_surroundings 合併掃描後各組分得開(火算危險)，近處生物列座標與幼體，時間格式。 */
+	private void surroundingsGroups(TestKit k, BlockPos c) {
+		// 合併掃描後各組還要分得開；火是危險。靈魂火放在靈魂沙上不會熄
+		k.cmd("execute as @p at @s run setblock ~3 ~-1 ~ soul_sand");
+		k.cmd("execute as @p at @s run setblock ~3 ~ ~ soul_fire");
+		k.cmd("execute as @p at @s run setblock ~-3 ~ ~ crafting_table");
+		// 驗證 tall_grass 掃描不會觸發 Baritone NPE，以及近處生物列出座標與幼體數
+		k.cmd("execute as @p at @s run setblock ~2 ~ ~2 tall_grass[half=lower]");
+		k.cmd("execute as @p at @s run setblock ~2 ~1 ~2 tall_grass[half=upper]");
+		k.cmd("execute as @p at @s run summon minecraft:chicken ~2 ~ ~-2 {NoAI:1b}");
+		k.cmd("execute as @p at @s run summon minecraft:chicken ~3 ~ ~-2 {NoAI:1b,Age:-24000}");
+		k.ctx.waitTicks(5);
+		var sur = k.ai.call(k.ctx, "get_surroundings", McpTestClient.args("radius", 16, "detail", true));
+		check(sur.ok(), "get_surroundings 失敗：" + sur.text());
+		check(sur.text().contains("- fire n=") && sur.text().contains("- crafting_table n="),
+			"get_surroundings 應該分別列出火和工作台：" + sur.text());
+		check(sur.text().contains("chicken") && sur.text().contains("babies=1")
+			&& sur.text().contains("at=") && sur.text().contains(":baby"),
+			"get_surroundings 近處應列出生物座標與幼體狀態：" + sur.text());
+		check(sur.text().matches("(?s).*time=(day|dusk|night|dawn) (dusk|night|day)_in=\\d+(s|min) weather=.*"), "時間格式不對：" + sur.text());
+
+		System.out.println("[ok] get_surroundings 分組、生物、時間格式");
+	}
+
+	/** find_blocks 的群組名稱：short_grass,tall_grass 找得到高草(掃描不出錯)、stairs 找得到樓梯。 */
+	private void findBlocksGroups(TestKit k, BlockPos c) {
+		// 場地是石頭地，高草要長在草方塊上
+		k.cmd("execute as @p at @s run setblock ~2 ~-1 ~2 grass_block");
+		k.cmd("execute as @p at @s run setblock ~2 ~ ~2 tall_grass[half=lower]");
+		k.cmd("execute as @p at @s run setblock ~2 ~1 ~2 tall_grass[half=upper]");
+		k.ctx.waitTicks(5);
+		var grass = k.ai.call(k.ctx, "find_blocks", McpTestClient.args("type", "short_grass,tall_grass", "radius", 16));
+		check(grass.ok() && grass.text().contains("tall_grass"), "find_blocks 應該找到 tall_grass 且無異常：" + grass.text());
+
+		BlockPos stair = c.offset(5, 0, 5);
+		k.setBlock(stair, Blocks.OAK_STAIRS.defaultBlockState());
+		k.ctx.waitTicks(3);
+		var foundStairs = k.ai.call(k.ctx, "find_blocks", args("type", "stairs", "radius", 16));
+		check(foundStairs.ok() && foundStairs.text().contains("oak_stairs"), "find_blocks(stairs) 應該找得到樓梯：" + foundStairs.text());
+		k.setBlock(stair, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] find_blocks 群組名稱");
+	}
+
+	/** find_blocks 傳物品 ID 時報錯並提示那是物品。 */
+	private void itemIdHint(TestKit k, BlockPos c) {
+		var itemAsBlock = k.ai.call(k.ctx, "find_blocks", args("type", "wheat_seeds"));
+		k.expectError(itemAsBlock, "INVALID_ARGUMENT", "傳入物品 ID 應報錯");
+		check(itemAsBlock.reason().contains("this is an item id, not a block id"), "應該提示這是物品 ID：" + itemAsBlock.text());
+	}
+
+	/** inspect_area 的 limit 可以給到 80。 */
+	private void inspectAreaLimit(TestKit k, BlockPos c) {
+		var area = k.ai.call(k.ctx, "inspect_area", args(
+			"from", (c.getX() - 1) + "," + c.getY() + "," + (c.getZ() - 1),
+			"to", (c.getX() + 1) + "," + (c.getY() + 1) + "," + (c.getZ() + 1),
+			"limit", 80));
+		check(area.ok(), "inspect_area(limit=80) 應該允許：" + area.text());
+
+	}
+
+	/** find_blocks(source_only) 濾掉流動水；空桶撈流動水報錯並附註 flowing 與 level。 */
+	private void flowingWaterHint(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c.offset(5, 0, 0)));
+		k.ctx.waitTicks(5);
+		// 放一格水源在旁邊，讓 flowWater 自然變成穩定流動水(不會 3 tick 就蒸發成 air)
+		BlockPos sourceWater = c.offset(5, 0, 1);
+		BlockPos flowWater = c.offset(6, 0, 1);
+		k.setBlock(sourceWater, Blocks.WATER.defaultBlockState());
+		k.give("minecraft:bucket", 1);
+		check(k.waitUntil(20, mc -> mc.level.getBlockState(flowWater).is(Blocks.WATER)
+			&& !mc.level.getBlockState(flowWater).getFluidState().isSource()), "測試用的流動水沒有流過來");
+		var sources = k.ai.call(k.ctx, "find_blocks", args("type", "water", "radius", 16, "source_only", true));
+		check(sources.ok() && sources.text().contains("pos=" + blockagent.game.Fmt.pos(sourceWater))
+			&& !sources.text().contains("pos=" + blockagent.game.Fmt.pos(flowWater)), "source_only 應濾掉流動水：" + sources.text());
+		var bucket = k.ai.call(k.ctx, "use_item", args("item", "bucket", "x", flowWater.getX(), "y", flowWater.getY(), "z", flowWater.getZ()));
+		k.expectError(bucket, "INVALID_ARGUMENT", "空桶撈流動水應報錯並提示");
+		check(bucket.text().contains("flowing") && bucket.text().contains("level="), "應附註流動水與 level：" + bucket.text());
+
+		k.setBlock(sourceWater, Blocks.AIR.defaultBlockState());
+		k.setBlock(flowWater, Blocks.AIR.defaultBlockState());
+		k.clearInventory();
+		System.out.println("[ok] 流動水提示");
+	}
+
+	/** 雙面告示牌、非空物品展示框、書台讀取(自動關介面)與背包成書分頁讀取(不開 GUI)。 */
+	private void testSignsFramesAndBooks(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
+		// 雙面告示牌 + 空白告示牌
+		BlockPos writtenSign = c.north(2);
+		BlockPos blankSign = c.north(3);
+		k.setBlock(writtenSign, Blocks.OAK_SIGN.defaultBlockState());
+		k.setBlock(blankSign, Blocks.OAK_SIGN.defaultBlockState());
+		k.onServer(s -> {
+			SignBlockEntity be = (SignBlockEntity) s.overworld().getBlockEntity(writtenSign);
+			be.setText(new SignText(
+				List.of(Component.literal("Warehouse"), Component.literal("Iron"), Component.empty(), Component.empty()),
+				List.of(Component.literal("Warehouse"), Component.literal("Iron"), Component.empty(), Component.empty()),
+				DyeColor.BLACK, false), SignTextSlot.FRONT);
+			be.setText(new SignText(
+				List.of(Component.literal("BackNote"), Component.empty(), Component.empty(), Component.empty()),
+				List.of(Component.literal("BackNote"), Component.empty(), Component.empty(), Component.empty()),
+				DyeColor.BLACK, false), SignTextSlot.BACK);
+			be.setChanged();
+			s.overworld().sendBlockUpdated(writtenSign, be.getBlockState(), be.getBlockState(), 3);
+		});
+
+		// 非空物品展示框
+		BlockPos wallPos = c.east(2);
+		k.setBlock(wallPos, Blocks.STONE.defaultBlockState());
+		k.onServer(s -> {
+			ItemFrame frame = new ItemFrame(s.overworld(), wallPos.west(), Direction.WEST);
+			frame.setItem(new ItemStack(Items.DIAMOND));
+			s.overworld().addFreshEntity(frame);
+		});
+		k.ctx.waitTicks(6);
+
+		String signCoord = blockagent.game.Fmt.pos(writtenSign);
+		var area = k.ai.call(k.ctx, "inspect_area", args("from", signCoord, "to", signCoord, "mode", "blocks"));
+		check(area.ok() && area.text().contains("front=\"Warehouse/Iron\"") && area.text().contains("back=\"BackNote\""),
+			"inspect_area 應讀出告示牌正反面文字：" + area.text());
+
+		var surr = k.ai.call(k.ctx, "get_surroundings", args("radius", 8));
+		check(surr.ok() && surr.text().contains("Warehouse/Iron") && surr.text().contains("BackNote")
+				&& !surr.text().contains(blockagent.game.Fmt.pos(blankSign))
+				&& surr.text().contains("frame item=diamond"),
+			"get_surroundings 應列有字告示牌與非空展示框，略過空白牌：" + surr.text());
+
+		// 書台讀書並自動關閉 LecternMenu
+		BlockPos lecternPos = c.south(2);
+		k.setBlock(lecternPos, Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.HAS_BOOK, true));
+		k.onServer(s -> {
+			LecternBlockEntity lbe = (LecternBlockEntity) s.overworld().getBlockEntity(lecternPos);
+			ItemStack lecternBook = new ItemStack(Items.WRITTEN_BOOK);
+			lecternBook.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(
+				Filterable.passThrough("Town Rules"), "Ming", 0,
+				List.of(Filterable.passThrough(Component.literal("No griefing."))), true));
+			lbe.setBook(lecternBook);
+			lbe.setChanged();
+		});
+		k.ctx.waitTicks(5);
+		var readLectern = k.ai.call(k.ctx, "use_block", args("x", lecternPos.getX(), "y", lecternPos.getY(), "z", lecternPos.getZ()));
+		check(readLectern.ok() && readLectern.text().contains("Town Rules") && readLectern.text().contains("No griefing."),
+			"use_block 應讀出書台內容：" + readLectern.text());
+		check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu),
+			"讀完書台後應自動關閉 LecternMenu");
+
+		// 背包成書分頁讀取且不開書本 GUI
+		k.onServer(s -> {
+			ItemStack longBook = new ItemStack(Items.WRITTEN_BOOK);
+			String longPage = "PageOneContent_".repeat(50);
+			longBook.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(
+				Filterable.passThrough("Field Log"), "Amy", 0,
+				List.of(
+					Filterable.passThrough(Component.literal(longPage)),
+					Filterable.passThrough(Component.literal(longPage)),
+					Filterable.passThrough(Component.literal("FinalChapter"))),
+				true));
+			k.me(s).getInventory().add(longBook);
+		});
+		k.ctx.waitTicks(4);
+		var p1 = k.ai.call(k.ctx, "use_item", args("item", "written_book", "match", "name=Field"));
+		check(p1.ok() && p1.text().contains("Field Log") && p1.text().contains("truncated=true") && p1.text().contains("next_page=2"),
+			"背包成書第 1 頁應回報 truncated 與 next_page=2：" + p1.text());
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "讀背包成書不應打開原版書本 GUI");
+
+		var p2 = k.ai.call(k.ctx, "use_item", args("item", "written_book", "page", 2));
+		check(p2.ok() && p2.text().contains("FinalChapter"), "背包成書翻頁應讀到最後一頁：" + p2.text());
+
+		k.setBlock(writtenSign, Blocks.AIR.defaultBlockState());
+		k.setBlock(blankSign, Blocks.AIR.defaultBlockState());
+		k.setBlock(wallPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(lecternPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 告示牌、展示框、書台與背包成書分頁讀取");
+	}
+
+	/** get_surroundings 只列自己的成熟作物(含自己的藤蔓結的西瓜)，排除沒熟的和別人的。 */
+	private void ripeCrops(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos ground = c.north(2).below(), stem = ground.above(), fruit = stem.west();
+		// 藤蔓要長在耕地上
+		k.setBlock(ground, Blocks.FARMLAND.defaultBlockState());
+		k.setBlock(fruit.below(), Blocks.DIRT.defaultBlockState());
+		k.setBlock(fruit, Blocks.MELON.defaultBlockState());
+		k.setBlock(stem, Blocks.ATTACHED_MELON_STEM.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+		k.ctx.waitTicks(5);
+		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(stem, mc.level.getBlockState(stem)));
+		BlockPos ownRipe = c.north(3), ownUnripe = c.north(3).east(), otherRipe = c.north(3).east(2);
+		for (BlockPos p : new BlockPos[]{ownRipe, ownUnripe, otherRipe}) {
+			k.setBlock(p.below(), Blocks.FARMLAND.defaultBlockState());
+		}
+		k.setBlock(ownRipe, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, CropBlock.MAX_AGE));
+		k.setBlock(ownUnripe, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 3));
+		k.setBlock(otherRipe, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, CropBlock.MAX_AGE));
+		k.ctx.waitTicks(5);
+		k.ctx.runOnClient(mc -> {
+			k.agent().tracker.markOwned(ownRipe, mc.level.getBlockState(ownRipe));
+			k.agent().tracker.markOwned(ownUnripe, mc.level.getBlockState(ownUnripe));
+		});
+		var around = k.ai.call(k.ctx, "get_surroundings", args("radius", 12));
+		check(around.ok() && around.text().contains("ripe_crops n=2 ")
+			&& around.text().contains("kinds=melon:1,wheat:1") && around.text().contains("owner=own"),
+			"應只列出自有成熟作物(含自有藤蔓西瓜)，排除未成熟與他人作物：" + around.text());
+		for (BlockPos p : new BlockPos[]{ownRipe, ownUnripe, otherRipe}) {
+			k.setBlock(p, Blocks.AIR.defaultBlockState());
+			k.setBlock(p.below(), Blocks.STONE.defaultBlockState());
+		}
+		for (BlockPos p : new BlockPos[]{ground, fruit.below(), fruit, stem}) k.setBlock(p, Blocks.AIR.defaultBlockState());
+		k.setBlock(ground, Blocks.STONE.defaultBlockState());
+		k.setBlock(fruit.below(), Blocks.STONE.defaultBlockState());
+		System.out.println("[ok] 觀察摘要只列自己的成熟作物");
+	}
+
+	/** find_blocks 先套高度篩選再取 max 個。 */
+	private void findBlocksHeight(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos near = c.east(2), high = c.east(5).above(3);
+		k.setBlock(near, Blocks.GOLD_ORE.defaultBlockState());
+		k.setBlock(high, Blocks.GOLD_ORE.defaultBlockState());
+		k.ctx.waitTicks(5);
+		var found = k.ai.call(k.ctx, "find_blocks", args("type", "gold_ore", "radius", 16, "max", 1,
+			"min_y", high.getY(), "max_y", high.getY()));
+		check(found.ok() && found.text().contains("pos=" + blockagent.game.Fmt.pos(high)), "高度篩選應先於 max：" + found.text());
+		k.setBlock(near, Blocks.AIR.defaultBlockState());
+		k.setBlock(high, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] find_blocks 高度篩選");
+	}
+
+	/** 隊友睡覺時喚醒 wait_events(player_sleeping)，get_players 顯示 sleeping。 */
+	private void friendSleepingEvent(TestKit k, BlockPos c) {
+		TestKit.Friend friend = friend(k, c);
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos bed = c.east(2);
+		k.onServer(s -> placeRedBed(s.overworld(), bed));
+		k.cmd("time set 18000");
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		var waiting = k.ai.callAsync("wait_events", args("max_wait_sec", 8));
+		k.ctx.waitTicks(5);
+		// FakePlayer 刻意拒絕 startSleeping；透過正常 entity data 同步姿勢和睡眠座標。
+		k.onServer(s -> {
+			friend.player.snapTo(bed.getX() + 1.5, bed.getY() + 0.56, bed.getZ() + 0.5);
+			friend.player.setPose(Pose.SLEEPING);
+			friend.player.setSleepingPos(bed.east());
+		});
+		check(k.waitUntil(30, mc -> mc.level.players().stream().anyMatch(p -> p.getName().getString().equals(friend.name) && p.isSleeping())),
+			"未收到測試隊友的睡眠同步");
+		for (int i = 0; i < 160 && !waiting.isDone(); i++) k.ctx.waitTick();
+		String wake = waiting.join().text();
+		check(wake.contains("player_sleeping:") && wake.contains(friend.name), "隊友入睡應喚醒等待：" + wake);
+		var players = k.ai.call(k.ctx, "get_players");
+		check(players.text().contains("activity=sleeping"), "隊友應顯示 sleeping：" + players.text());
+
+		k.onServer(s -> {
+			friend.player.clearSleepingPos();
+			friend.player.setPose(Pose.STANDING);
+			friend.player.snapTo(c.getX() + 2.5, c.getY(), c.getZ() + 0.5);
+		});
+		k.setBlock(bed, Blocks.AIR.defaultBlockState());
+		k.setBlock(bed.east(), Blocks.AIR.defaultBlockState());
+		k.cmd("time set 1000");
+		System.out.println("[ok] 隊友睡覺喚醒等待");
+	}
+
+	/** 過完夜晚跨進白天發 daybreak。 */
+	private void daybreakEvent(TestKit k, BlockPos c) {
+		// 過完夜晚跨進白天要發 daybreak
+		k.cmd("time set 13000");
+		k.ctx.waitTicks(5);
+		k.cmd("time set 23500");
+		k.ctx.waitTicks(5);
+		var dawn = k.ai.call(k.ctx, "wait_events", McpTestClient.args("max_wait_sec", 5));
+		check(dawn.text().contains("daybreak: time=day weather="), "應該收到 daybreak 事件：" + dawn.text());
+
+		k.cmd("time set 1000");
+		System.out.println("[ok] daybreak 事件");
+	}
+}

@@ -1,0 +1,754 @@
+package blockagent.testkit;
+
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
+
+import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.finishTask;
+import static blockagent.testkit.TestKit.gotoArgs;
+import static blockagent.testkit.TestKit.untilDone;
+
+/**
+ * 工作類工具：goto、mine、follow、clear_area、build_blueprint、build_wall、place_block、種田收成、dig_tunnel，以及挑工具。
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class TaskGameTest implements FabricClientGameTest {
+	/** 這個世界的朋友(要用到才生出來；換世界時清掉)。 */
+	private TestKit.Friend friend;
+
+	private TestKit.Friend friend(TestKit k, BlockPos c) {
+		if (friend == null) friend = k.spawnFriend("Ming", c.east(2));
+		return friend;
+	}
+
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		TestKit.Suite suite = new TestKit.Suite(ctx, "TaskGameTest");
+		try (var arena = suite.arena(k -> {
+			friend = null;
+			BlockPos c = k.myPos();
+			k.flatArena(c, 18);
+			k.start();
+			return c;
+		}).afterEach((k, c) -> k.cleanUp(c, 18))) {
+			arena.test("clear_thin_snow", this::clearThinSnow);
+			arena.test("blueprint_over_snow", this::blueprintOverSnow);
+			arena.test("mine_brings_tool_to_hotbar", this::mineBringsToolToHotbar);
+			arena.test("place_facing", this::placeFacing);
+			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
+			arena.test("farm_melon", this::farmMelon);
+			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
+			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
+			arena.test("tool_match", this::toolMatch);
+			arena.test("goto_breaks_wall_with_tool", this::gotoBreaksWallWithTool);
+			arena.test("goto_past_lava", this::gotoPastLava);
+			arena.test("goto_around_lava_column", this::gotoAroundLavaColumn);
+			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
+			arena.test("dig_tunnel", this::digTunnel);
+			arena.test("goto_out_of_water", this::outdoorWaterGoto);
+		}
+		suite.finish();
+	}
+
+	/** clear_area 清一層薄雪(snow[layers=1])：射線要打得到。 */
+	private void clearThinSnow(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+		// 驗證一層薄雪(snow[layers=1])：clear_area 射線要打得到、build_blueprint 要能覆蓋成功
+		var base = k.myPos();
+		int bx = base.getX(), by = base.getY(), bz = base.getZ();
+		k.cmd("fill " + (bx - 2) + " " + (by - 1) + " " + (bz + 2) + " " + (bx - 1) + " " + (by - 1) + " " + (bz + 3) + " minecraft:stone");
+		k.cmd("fill " + (bx - 2) + " " + by + " " + (bz + 2) + " " + (bx - 1) + " " + (by + 1) + " " + (bz + 3) + " minecraft:air");
+		k.cmd("setblock " + (bx - 2) + " " + by + " " + (bz + 2) + " minecraft:snow[layers=1]");
+		k.cmd("setblock " + (bx - 1) + " " + by + " " + (bz + 2) + " minecraft:snow[layers=1]");
+		k.ctx.waitTicks(5);
+		var cleared = k.ai.call(k.ctx, "clear_area", McpTestClient.args(
+			"block", "snow",
+			"from", (bx - 2) + "," + by + "," + (bz + 2),
+			"to", (bx - 1) + "," + by + "," + (bz + 2),
+			"wait_sec", 30));
+		check(cleared.ok() && cleared.text().contains("cleared=2") && cleared.text().contains("unreachable=0"),
+			"clear_area 應該清掉兩格一層雪：" + cleared.text());
+
+	}
+
+	/** build_blueprint 蓋在一層薄雪上：先清掉雪再放。 */
+	private void blueprintOverSnow(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+		// 驗證一層薄雪(snow[layers=1])：clear_area 射線要打得到、build_blueprint 要能覆蓋成功
+		var base = k.myPos();
+		int bx = base.getX(), by = base.getY(), bz = base.getZ();
+		k.cmd("fill " + (bx - 2) + " " + (by - 1) + " " + (bz + 2) + " " + (bx - 1) + " " + (by - 1) + " " + (bz + 3) + " minecraft:stone");
+		k.cmd("fill " + (bx - 2) + " " + by + " " + (bz + 2) + " " + (bx - 1) + " " + (by + 1) + " " + (bz + 3) + " minecraft:air");
+		k.cmd("setblock " + (bx - 2) + " " + by + " " + (bz + 3) + " minecraft:snow[layers=1]");
+		k.cmd("setblock " + (bx - 1) + " " + by + " " + (bz + 3) + " minecraft:snow[layers=1]");
+		k.cmd("give @p minecraft:cobblestone 8");
+		k.ctx.waitTicks(5);
+		var parts = new com.google.gson.JsonArray();
+		var part = new com.google.gson.JsonObject();
+		part.addProperty("from", "0,0,0");
+		part.addProperty("to", "1,0,0");
+		part.addProperty("block", "cobblestone");
+		parts.add(part);
+		var bpArgs = McpTestClient.args("action", "create", "name", "雪地矮牆",
+			"origin", (bx - 2) + "," + by + "," + (bz + 3), "wait_sec", 30);
+		bpArgs.add("parts", parts);
+		var built = k.ai.call(k.ctx, "build_blueprint", bpArgs);
+		check(built.ok() && built.text().contains("result=built"),
+			"build_blueprint 應該清掉一層雪並完成放置：" + built.text());
+
+	}
+
+	/** mine 開工時把主背包裡的鐵鎬換上快捷列，不拿快捷列的木鎬挖鐵礦。 */
+	private void mineBringsToolToHotbar(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+		var base = k.myPos();
+		int bx = base.getX(), by = base.getY(), bz = base.getZ();
+		// 驗證 mine 開工自動把主背包裡的鐵鎬換上快捷列，不拿快捷列的木鎬挖爆鐵礦
+		k.cmd("clear @p");
+		k.cmd("item replace entity @p hotbar.0 with minecraft:wooden_pickaxe");
+		for (int slot = 1; slot < 9; slot++) {
+			k.cmd("item replace entity @p hotbar." + slot + " with minecraft:dirt");
+		}
+		k.cmd("item replace entity @p inventory.6 with minecraft:iron_pickaxe");
+		k.cmd("setblock " + (bx + 2) + " " + by + " " + bz + " minecraft:iron_ore");
+		k.cmd("setblock " + (bx + 2) + " " + (by + 1) + " " + bz + " minecraft:iron_ore");
+		k.ctx.waitTicks(5);
+		var mined = k.ai.call(k.ctx, "mine", McpTestClient.args("block", "iron_ore", "count", 2, "radius", 8, "wait_sec", 30));
+		check(mined.ok() && mined.text().contains("task_done: task=mine") && mined.text().contains("mined=2/2"),
+			"mine 應該成功挖完 2 塊鐵礦：" + mined.text());
+		int rawIron = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.RAW_IRON));
+		boolean ironInHotbar = k.ctx.computeOnClient(mc -> {
+			for (int i = 0; i < 9; i++) {
+				if (mc.player.getInventory().getItem(i).is(net.minecraft.world.item.Items.IRON_PICKAXE)) return true;
+			}
+			return false;
+		});
+		int woodDamage = k.ctx.computeOnClient(mc -> {
+			for (int i = 0; i < blockagent.game.Inv.MAIN_SIZE; i++) {
+				var s = mc.player.getInventory().getItem(i);
+				if (s.is(net.minecraft.world.item.Items.WOODEN_PICKAXE)) return s.getDamageValue();
+			}
+			return -1;
+		});
+		check(ironInHotbar && rawIron >= 2 && woodDamage == 0,
+			"鐵鎬應該已換進快捷列、取得 2 個粗鐵且木鎬無損(inHotbar=" + ironInHotbar + ", rawIron=" + rawIron + ", woodDamage=" + woodDamage + ")");
+
+	}
+
+	/**
+	 * place_block 的 facing。樓梯朝視線方向、熔爐背對玩家、原木看點哪一面，規則各不相同，
+	 * 以伺服器上的方塊狀態為準驗證；沒有朝向的方塊、放不出那個方向時回 INVALID_ARGUMENT。
+	 */
+	private void placeFacing(TestKit k, BlockPos c) {
+		k.give("minecraft:oak_stairs", 1);
+		k.give("minecraft:furnace", 1);
+		k.give("minecraft:oak_log", 1);
+		k.give("minecraft:hopper", 1);
+		BlockPos stairs = c.offset(2, 0, -2), furnace = c.offset(2, 0, 2), log = c.offset(-2, 0, 2), stone = log.west();
+		// 漏斗朝西只能點西邊鄰格的東面；那格是工作台時不能點(會打開介面)，只剩地板給得出 down
+		BlockPos hopper = c.offset(1, 0, -3), table = hopper.west();
+		k.setBlock(table, Blocks.CRAFTING_TABLE.defaultBlockState());
+		k.ctx.waitTicks(5);
+		var h = k.ai.call(k.ctx, "place_block", args("item", "hopper", "x", hopper.getX(), "y", hopper.getY(), "z", hopper.getZ(), "facing", "west"));
+		k.expectError(h, "INVALID_ARGUMENT", "A6 只有工作台能給出的朝向");
+		check(h.text().contains("possible=down"), "A6 不該點工作台，應該只剩 down：" + h.text());
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "A6 不應該打開工作台介面");
+		k.setBlock(table, Blocks.AIR.defaultBlockState());
+
+		var r = k.ai.call(k.ctx, "place_block", args("item", "oak_stairs", "x", stairs.getX(), "y", stairs.getY(), "z", stairs.getZ(), "facing", "east"));
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 樓梯應該放好：" + r.text());
+		r = k.ai.call(k.ctx, "place_block", args("item", "furnace", "x", furnace.getX(), "y", furnace.getY(), "z", furnace.getZ(), "facing", "north"));
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 熔爐應該放好：" + r.text());
+
+		// 原木的朝向是軸：只有地板可以貼時放不出 east(x 軸)，要先在旁邊有方塊
+		r = k.ai.call(k.ctx, "place_block", args("item", "oak_log", "x", log.getX(), "y", log.getY(), "z", log.getZ(), "facing", "east"));
+		k.expectError(r, "INVALID_ARGUMENT", "A6 沒有側面支撐時原木放不出 x 軸");
+		check(r.text().contains("possible=axis_y"), "A6 應該列出放得出的朝向：" + r.text());
+		k.setBlock(stone, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+		k.ctx.waitTicks(5);
+		r = k.ai.call(k.ctx, "place_block", args("item", "oak_log", "x", log.getX(), "y", log.getY(), "z", log.getZ(), "facing", "east"));
+		check(r.ok() && r.text().contains("task_done: task=place_block"), "A6 原木應該放好：" + r.text());
+
+		k.expectError(k.ai.call(k.ctx, "place_block", args("item", "stone", "x", c.getX() + 1, "y", c.getY(), "z", c.getZ() + 3, "facing", "north")),
+			"INVALID_ARGUMENT", "A6 沒有朝向的方塊");
+
+		check(k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			var st = lvl.getBlockState(stairs);
+			var fu = lvl.getBlockState(furnace);
+			var lg = lvl.getBlockState(log);
+			return st.is(Blocks.OAK_STAIRS) && st.getValue(net.minecraft.world.level.block.StairBlock.FACING) == Direction.EAST
+				&& fu.is(Blocks.FURNACE) && fu.getValue(net.minecraft.world.level.block.FurnaceBlock.FACING) == Direction.NORTH
+				&& lg.is(Blocks.OAK_LOG) && lg.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS) == Direction.Axis.X;
+		}), "A6 伺服器上的朝向不對");
+		System.out.println("[ok] A6 place_block facing：樓梯朝東、熔爐朝北、原木 x 軸，沒有朝向的方塊回 INVALID_ARGUMENT");
+		for (BlockPos p : new BlockPos[]{stairs, furnace, log, stone}) k.setBlock(p, Blocks.AIR.defaultBlockState());
+	}
+
+	/** place_block 的 half=top、sneak=true 貼放漏斗/火把、放完放開 keyShift。 */
+	private void testPlaceHalfSneakAndGuard(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
+		// 無 half 屬性應回 INVALID_ARGUMENT
+		var badHalf = k.ai.call(k.ctx, "place_block", args("item", "stone", "x", c.getX() + 2, "y", c.getY(), "z", c.getZ(), "half", "top"));
+		k.expectError(badHalf, "INVALID_ARGUMENT", "stone 沒有 half 屬性應回 INVALID_ARGUMENT");
+
+		// 放上半磚與倒置樓梯(旁邊立一根石柱作為側面支撐)
+		BlockPos pillar = c.east(2);
+		BlockPos slabPos = pillar.north();
+		BlockPos stairPos = pillar.south();
+		k.setBlock(pillar, Blocks.STONE.defaultBlockState());
+		k.give("minecraft:oak_slab", 1);
+		k.give("minecraft:oak_stairs", 1);
+
+		var topSlab = k.ai.call(k.ctx, "place_block", args("item", "oak_slab", "x", slabPos.getX(), "y", slabPos.getY(), "z", slabPos.getZ(), "half", "top"));
+		check(topSlab.ok() && topSlab.text().contains("type=top"), "應放下上半磚：" + topSlab.text());
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(slabPos).getValue(SlabBlock.TYPE) == SlabType.TOP),
+			"伺服器端應為上半磚");
+
+		var invStair = k.ai.call(k.ctx, "place_block", args("item", "oak_stairs", "x", stairPos.getX(), "y", stairPos.getY(), "z", stairPos.getZ(), "facing", "east", "half", "top"));
+		check(invStair.ok() && invStair.text().contains("half=top"), "應放下倒置樓梯：" + invStair.text());
+		check(k.server.computeOnServer(s -> {
+			BlockState st = s.overworld().getBlockState(stairPos);
+			return st.getValue(BlockStateProperties.HALF) == Half.TOP && st.getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.EAST;
+		}), "伺服器端應為朝東倒置樓梯");
+
+		// sneak=true 貼著箱子放漏斗、貼著工作台插火把
+		BlockPos chestPos = c.north(2);
+		BlockPos hopperPos = chestPos.above();
+		BlockPos tablePos = c.south(2);
+		BlockPos torchPos = tablePos.north();
+		k.setBlock(chestPos, Blocks.CHEST.defaultBlockState());
+		k.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState());
+		k.give("minecraft:hopper", 1);
+		k.give("minecraft:torch", 1);
+
+		var hopper = k.ai.call(k.ctx, "place_block", args("item", "hopper", "x", hopperPos.getX(), "y", hopperPos.getY(), "z", hopperPos.getZ(), "facing", "down", "sneak", true));
+		check(hopper.ok() && hopper.text().contains("hopper"), "sneak=true 應可對箱子放漏斗：" + hopper.text());
+		check(k.ctx.computeOnClient(mc -> !mc.options.keyShift.isDown() && mc.player.containerMenu == mc.player.inventoryMenu),
+			"放完漏斗後應放開 keyShift 且不可打開箱子");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(hopperPos).is(Blocks.HOPPER)),
+			"伺服器端箱子上方應為漏斗");
+
+		var torch = k.ai.call(k.ctx, "place_block", args("item", "torch", "x", torchPos.getX(), "y", torchPos.getY(), "z", torchPos.getZ(), "facing", "north", "sneak", true));
+		check(torch.ok() && torch.text().contains("wall_torch"), "sneak=true 應可對工作台側邊插火把：" + torch.text());
+		check(k.ctx.computeOnClient(mc -> !mc.options.keyShift.isDown() && mc.player.containerMenu == mc.player.inventoryMenu),
+			"放完火把後應放開 keyShift 且不可打開工作台");
+
+		k.setBlock(pillar, Blocks.AIR.defaultBlockState());
+		k.setBlock(slabPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(stairPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(hopperPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(chestPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(torchPos, Blocks.AIR.defaultBlockState());
+		k.setBlock(tablePos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] half=top、sneak=true 貼放、放開 keyShift");
+	}
+
+	/** 種西瓜(記成自己的)，藤蔓結果後收成：收果實、留藤蔓。 */
+	private void farmMelon(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos ground = c.north(2).below(), stem = ground.above(), fruit = stem.west();
+		k.setBlock(ground, Blocks.DIRT.defaultBlockState());
+		k.setBlock(fruit.below(), Blocks.DIRT.defaultBlockState());
+		k.setBlock(c.offset(-3, -1, -2), Blocks.WATER.defaultBlockState());
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:melon_seeds", 1);
+		String soil = blockagent.game.Fmt.pos(ground);
+		var farm = k.ai.call(k.ctx, "till_and_plant", args("from", soil, "to", soil, "seed", "melon_seeds"));
+		check(farm.ok() && k.waitUntil(30, mc -> mc.level.getBlockState(stem).is(Blocks.MELON_STEM) && k.agent().guard.isOwned(stem)),
+			"西瓜種子應種下並記入所有權：" + farm.text());
+		k.ctx.waitTicks(45);
+		k.setBlock(fruit, Blocks.MELON.defaultBlockState());
+		k.setBlock(stem, Blocks.ATTACHED_MELON_STEM.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+		String at = blockagent.game.Fmt.pos(fruit);
+		var harvest = k.ai.call(k.ctx, "harvest", args("from", at, "to", at));
+		check(harvest.ok() && k.waitUntil(100, mc -> mc.level.getBlockState(fruit).isAir() && mc.level.getBlockState(stem).is(Blocks.MELON_STEM)),
+			"應收果實並保留藤蔓：" + harvest.text());
+		System.out.println("[ok] 種西瓜、收果實");
+	}
+
+	/** 沒有斧頭也能挖原木，但先提醒。 */
+	private void mineLogWithoutAxe(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos log = c.east(3);
+		k.setBlock(log, Blocks.OAK_LOG.defaultBlockState());
+		k.ctx.waitTicks(3);
+		var mine = k.ai.call(k.ctx, "mine", args("block", "oak_log", "count", 1, "radius", 8, "wait_sec", 0));
+		check(mine.ok() && mine.text().contains("no axe in inventory"), "無斧頭可挖原木，但先提醒：" + mine.text());
+		k.ai.call(k.ctx, "stop");
+		k.setBlock(log, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 徒手挖原木提示缺斧");
+	}
+
+	private void buildWallFromMainInventory(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		// 佔滿快捷列 0–8，將建材放在主背包 slot 9(inventory.0)，驗證 build_wall 會自動補料到快捷列
+		for (int i = 0; i < 9; i++) k.cmd("item replace entity @p hotbar." + i + " with minecraft:stick 1");
+		k.cmd("item replace entity @p inventory.0 with minecraft:oak_fence 5");
+		k.ctx.waitTicks(5);
+		BlockPos from = c.north(4), to = from.east(3);
+		var wall = k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from),
+			"to", blockagent.game.Fmt.pos(to), "height", 1, "material", "oak_fence", "wait_sec", 20));
+		boolean built = k.ctx.computeOnClient(mc -> {
+			for (int x = from.getX(); x <= to.getX(); x++) {
+				if (!mc.level.getBlockState(new BlockPos(x, from.getY(), from.getZ())).is(Blocks.OAK_FENCE)) return false;
+			}
+			return true;
+		});
+		check(wall.ok() && wall.text().contains("task_done: task=build_wall") && built,
+			"建材在主背包時 build_wall 應自動換上快捷列並蓋完：" + wall.text());
+		for (int x = from.getX(); x <= to.getX(); x++) {
+			k.setBlock(new BlockPos(x, from.getY(), from.getZ()), Blocks.AIR.defaultBlockState());
+		}
+		System.out.println("[ok] build_wall 建材在主背包可自動補料並完成");
+	}
+
+	/** break_block 與 mine 的 tool_match(silk_touch、fortune)；沒指定時不用珍貴的工具。 */
+	private void toolMatch(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos icePos = c.east(2);
+		k.setBlock(icePos, Blocks.PACKED_ICE.defaultBlockState());
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			ItemStack plain = new ItemStack(Items.DIAMOND_PICKAXE);
+			ItemStack silk = new ItemStack(Items.DIAMOND_PICKAXE);
+			silk.enchant(enchReg.getOrThrow(Enchantments.SILK_TOUCH), 1);
+			ItemStack fortune = new ItemStack(Items.DIAMOND_PICKAXE);
+			fortune.enchant(enchReg.getOrThrow(Enchantments.FORTUNE), 3);
+			p.getInventory().add(plain);
+			p.getInventory().add(silk);
+			p.getInventory().add(fortune);
+		});
+		k.ctx.waitTicks(4);
+
+		// 缺少指定附魔工具回 MISSING_TOOL
+		var noMending = k.ai.call(k.ctx, "break_block",
+			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "mending"));
+		k.expectError(noMending, "MISSING_TOOL", "沒有修補工具應回 MISSING_TOOL");
+
+		// silk_touch 挖藍冰/冰磚(天然方塊)：應使用絲綢鎬(耐久損 1)
+		String brk = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
+			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "silk_touch")));
+		check(brk.contains("broken"), "silk_touch break_block 應成功：" + brk);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.DIAMOND_PICKAXE)
+					&& st.getEnchantments().entrySet().stream().anyMatch(e -> e.getKey().getRegisteredName().endsWith("silk_touch"))) {
+					return st.getDamageValue() == 1;
+				}
+			}
+			return false;
+		}), "應使用絲綢之觸鎬挖除冰磚");
+
+		// mine 指定 fortune 挖鑽石礦：前方放石頭，驗證時運鎬只消耗在目標鑽石礦上(最多 2 點耐久)
+		BlockPos stone1 = c.west(2);
+		BlockPos stone2 = c.west(2).above();
+		BlockPos dia1 = c.west(3);
+		BlockPos dia2 = c.west(3).above();
+		k.setBlock(stone1, Blocks.STONE.defaultBlockState());
+		k.setBlock(stone2, Blocks.STONE.defaultBlockState());
+		k.setBlock(dia1, Blocks.DIAMOND_ORE.defaultBlockState());
+		k.setBlock(dia2, Blocks.DIAMOND_ORE.defaultBlockState());
+		k.ctx.waitTicks(4);
+
+		String mined = finishTask(k, 25, k.ai.call(k.ctx, "mine",
+			args("block", "diamond_ore", "count", 2, "radius", 16, "tool_match", "fortune")));
+		check(mined.contains("mined=2/2"), "mine(fortune) 應挖完 2 格鑽石礦：" + mined);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			boolean diamonds = p.getInventory().countItem(Items.DIAMOND) >= 2;
+			int fortuneDmg = -1;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.DIAMOND_PICKAXE)
+					&& st.getEnchantments().entrySet().stream().anyMatch(e -> e.getKey().getRegisteredName().endsWith("fortune"))) {
+					fortuneDmg = st.getDamageValue();
+				}
+			}
+			return diamonds && fortuneDmg > 0 && fortuneDmg <= 2;
+		}), "時運鎬應只用在鑽石礦(耐久損耗 1–2)且取得鑽石");
+
+		k.setBlock(stone1, Blocks.AIR.defaultBlockState());
+		k.setBlock(stone2, Blocks.AIR.defaultBlockState());
+		k.setBlock(dia1, Blocks.AIR.defaultBlockState());
+		k.setBlock(dia2, Blocks.AIR.defaultBlockState());
+
+		// 預設保護珍貴工具：快捷列有附魔鑽石鎬、主背包有普通鐵鎬時，未指定 tool_match 挖地獄岩應改用鐵鎬，挖黑曜石才用鑽石鎬
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			ItemStack enchDia = new ItemStack(Items.DIAMOND_PICKAXE);
+			enchDia.enchant(enchReg.getOrThrow(Enchantments.EFFICIENCY), 4);
+			p.getInventory().setItem(0, enchDia);
+			p.getInventory().setItem(15, new ItemStack(Items.IRON_PICKAXE));
+		});
+		BlockPos rack0 = c.east(2);
+		BlockPos rack1 = c.west(2);
+		BlockPos rack2 = c.west(2).above();
+		k.setBlock(rack0, Blocks.NETHERRACK.defaultBlockState());
+		k.setBlock(rack1, Blocks.NETHERRACK.defaultBlockState());
+		k.setBlock(rack2, Blocks.NETHERRACK.defaultBlockState());
+		k.ctx.waitTicks(4);
+
+		String brkRack = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
+			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())));
+		check(brkRack.contains("broken"), "預設挖地獄岩應成功：" + brkRack);
+		String mineRack = finishTask(k, 25, k.ai.call(k.ctx, "mine",
+			args("block", "netherrack", "count", 2, "radius", 16)));
+		check(mineRack.contains("mined=2/2"), "預設 mine 地獄岩應成功：" + mineRack);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int ironDmg = -1;
+			int diaDmg = -1;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE)) ironDmg = st.getDamageValue();
+				if (st.is(Items.DIAMOND_PICKAXE)) diaDmg = st.getDamageValue();
+			}
+			return ironDmg == 3 && diaDmg == 0;
+		}), "挖地獄岩應優先用鐵鎬並讓附魔鑽石鎬無損");
+
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.setBlock(rack0, Blocks.OBSIDIAN.defaultBlockState());
+		k.ctx.waitTicks(4);
+		String brkObs = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
+			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())));
+		check(brkObs.contains("broken"), "挖黑曜石應自動改用鑽石鎬：" + brkObs);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int ironDmg = -1;
+			int diaDmg = -1;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE)) ironDmg = st.getDamageValue();
+				if (st.is(Items.DIAMOND_PICKAXE)) diaDmg = st.getDamageValue();
+			}
+			return ironDmg == 3 && diaDmg == 1;
+		}), "挖黑曜石應使用附魔鑽石鎬(損耗 1)且不再耗損鐵鎬");
+		k.setBlock(rack0, Blocks.AIR.defaultBlockState());
+		k.setBlock(rack1, Blocks.AIR.defaultBlockState());
+		k.setBlock(rack2, Blocks.AIR.defaultBlockState());
+
+		System.out.println("[ok] break_block 與 mine 的 tool_match(silk_touch / fortune) 與預設珍貴工具保護");
+	}
+
+	/** 快捷列塞滿不能挖的東西、主背包才有鎬：goto 要破牆時把鐵鎬換上快捷列來挖。 */
+	private void gotoBreaksWallWithTool(TestKit k, BlockPos c) {
+		// 快捷列塞滿非挖掘物品、主背包才有鐵鎬與石鎬時，goto 破牆開路也應自動把鐵鎬換上快捷列使用
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.getInventory().setItem(0, new ItemStack(Items.IRON_BOOTS));
+			p.getInventory().setItem(1, new ItemStack(Items.COOKED_MUTTON, 2));
+			p.getInventory().setItem(2, new ItemStack(Items.IRON_SWORD));
+			p.getInventory().setItem(3, new ItemStack(Items.STONE_SWORD));
+			p.getInventory().setItem(4, new ItemStack(Items.SOUL_SOIL, 4));
+			p.getInventory().setItem(5, new ItemStack(Items.FISHING_ROD));
+			p.getInventory().setItem(6, new ItemStack(Items.COAL, 4));
+			p.getInventory().setItem(7, new ItemStack(Items.COOKED_SALMON, 2));
+			p.getInventory().setItem(8, new ItemStack(Items.OAK_PLANKS, 3));
+			p.getInventory().setItem(14, new ItemStack(Items.STONE_PICKAXE));
+			p.getInventory().setItem(15, new ItemStack(Items.IRON_PICKAXE));
+			p.getInventory().setSelectedSlot(1);
+		});
+		// 用基岩圍起北/南/西與屋頂，只留東側一層地獄岩牆，強迫 goto 透過 Baritone 破牆通行
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				k.setBlock(c.offset(dx, 2, dz), Blocks.BEDROCK.defaultBlockState());
+				if (dx == 0 && dz == 0) continue;
+				BlockState wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK.defaultBlockState() : Blocks.BEDROCK.defaultBlockState();
+				k.setBlock(c.offset(dx, 0, dz), wall);
+				k.setBlock(c.offset(dx, 1, dz), wall);
+			}
+		}
+		k.ctx.waitTicks(4);
+
+		BlockPos exitPos = c.east(3);
+		String gotoWall = finishTask(k, 25, k.ai.call(k.ctx, "goto",
+			args("x", exitPos.getX(), "y", exitPos.getY(), "z", exitPos.getZ(), "range", 0)));
+		check(gotoWall.contains("arrived="), "goto 應穿過地獄岩牆抵達目標：" + gotoWall);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int ironSlot = -1;
+			int ironDmg = -1;
+			int stoneDmg = -1;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.IRON_PICKAXE)) {
+					ironSlot = i;
+					ironDmg = st.getDamageValue();
+				} else if (st.is(Items.STONE_PICKAXE)) {
+					stoneDmg = st.getDamageValue();
+				}
+			}
+			return ironSlot >= 0 && ironSlot < 9 && ironDmg >= 2 && stoneDmg == 0;
+		}), "goto 破牆開路應自動把主背包鐵鎬換上快捷列並使用(鐵鎬損耗 ≥ 2、石鎬無損)");
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				for (int dy = 0; dy <= 2; dy++) {
+					k.setBlock(c.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
+
+		System.out.println("[ok] goto 破牆時把主背包的鐵鎬換上快捷列");
+	}
+
+	/** dig_tunnel：缺火把、無火把太長、沿途礦脈、插火把、遇礦停、遇岩漿停、遇別人的方塊停、階梯下挖。 */
+	private void digTunnel(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+
+		// 2. dig_tunnel 火把護欄測試
+		k.clearInventory();
+		k.give("minecraft:diamond_pickaxe", 1);
+		var noTorch = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 4, "torch_every", 8));
+		k.expectError(noTorch, "MISSING_MATERIALS", "torch_every=8 無火把應回 MISSING_MATERIALS");
+		check(noTorch.text().contains("charcoal"), "缺火把提示應提及木炭：" + noTorch.text());
+
+		var tooLongUnlit = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 13, "torch_every", 0));
+		k.expectError(tooLongUnlit, "INVALID_ARGUMENT", "torch_every=0 超過 12 格應回 INVALID_ARGUMENT");
+
+		// 3. 在平坦場地上方建造封閉石頭山體(超平坦地面為 y=-60，往上抬高避免撞到基岩 y=-64)
+		BlockPos base = c.offset(0, 4, -10);
+		// 蓋出一座石塊量體：x in [base.x-1..base.x+14], y in [base.y-3..base.y+4], z in [base.z-2..base.z+2]
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (int dx = -1; dx <= 14; dx++) {
+				for (int dy = -3; dy <= 4; dy++) {
+					for (int dz = -2; dz <= 2; dz++) {
+						lvl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
+					}
+				}
+			}
+			// 清出起點站立室 (base, base.above)
+			lvl.setBlockAndUpdate(base, Blocks.AIR.defaultBlockState());
+			lvl.setBlockAndUpdate(base.above(), Blocks.AIR.defaultBlockState());
+			// 在第 2 格北牆放鐵礦(測 ores=)，在第 6 格正前方放鑽石礦(讓第 4 格挖完插火把，第 5 格前瞻遇鑽石停下)，第 8 格放岩漿，第 10 格放他人木板
+			lvl.setBlockAndUpdate(base.offset(2, 0, -1), Blocks.IRON_ORE.defaultBlockState());
+			lvl.setBlockAndUpdate(base.offset(6, 0, 0), Blocks.DIAMOND_ORE.defaultBlockState());
+			lvl.setBlockAndUpdate(base.offset(8, 0, 0), Blocks.LAVA.defaultBlockState());
+			lvl.setBlockAndUpdate(base.offset(10, 0, 0), Blocks.OAK_PLANKS.defaultBlockState());
+		});
+		k.cmd("tp @p " + base.getX() + " " + base.getY() + " " + base.getZ());
+		k.ctx.waitTicks(6);
+
+		// 3a. 無火把短距 3 格：應挖完 3 格並回報 unlit= 與沿途 ores=iron_ore
+		String unlit = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 3, "torch_every", 0)));
+		check(unlit.contains("dug=3/3") && unlit.contains("unlit=") && unlit.contains("iron_ore"),
+			"無火把短距 3 格應回報 dug=3/3、unlit= 與 iron_ore：" + unlit);
+
+		// 3b. 給火把，往前挖並設 stop_on=diamond_ore：應先挖到第 4 格並插火把，接著在第 6 格鑽石礦前停下(stopped=ore)
+		k.give("minecraft:torch", 8);
+		k.ctx.waitTicks(4);
+		String stopOre = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 1, "stop_on", "diamond_ore")));
+		check(stopOre.contains("stopped=ore") && stopOre.contains("diamond_ore"),
+			"stop_on=diamond_ore 應在動鎬前停下：" + stopOre);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(6, 0, 0)).is(Blocks.DIAMOND_ORE)),
+			"鑽石礦應完整保留未被盲挖");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(4, 0, 0)).is(Blocks.TORCH)),
+			"封閉暗礦道應在第 4 格自動插下火把：" + stopOre);
+
+		// 3c. 把鑽石礦改成石頭，繼續往岩漿方向挖：應在岩漿前安全停下(stopped=hazard hazard=lava)
+		k.setBlock(base.offset(6, 0, 0), Blocks.STONE.defaultBlockState());
+		k.ctx.waitTicks(4);
+		String stopLava = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4)));
+		check(stopLava.contains("stopped=hazard") && stopLava.contains("hazard=lava"),
+			"遇岩漿應事前安全停下：" + stopLava);
+
+		// 3d. 把岩漿改成石頭，繼續往他人橡木板方向挖：應回 RULE_PROTECTED_BLOCK 且木板保留
+		k.setBlock(base.offset(8, 0, 0), Blocks.STONE.defaultBlockState());
+		k.ctx.waitTicks(4);
+		var hitPlanks = k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4));
+		String plankText = hitPlanks.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 20) : hitPlanks.text();
+		check(plankText.contains("RULE_PROTECTED_BLOCK"),
+			"遇他人方塊應以 RULE_PROTECTED_BLOCK 停下：" + plankText);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(10, 0, 0)).is(Blocks.OAK_PLANKS)),
+			"他人橡木板應保持完整");
+
+		// 4. stairs_down 階梯下挖 3 格(從高處乾淨起點下挖至 y-3，保留離基岩的安全距離)
+		BlockPos stairStart = c.offset(-10, 6, -10);
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (int dx = -1; dx <= 6; dx++) {
+				for (int dy = -5; dy <= 3; dy++) {
+					for (int dz = -2; dz <= 2; dz++) {
+						lvl.setBlockAndUpdate(stairStart.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
+					}
+				}
+			}
+			lvl.setBlockAndUpdate(stairStart, Blocks.AIR.defaultBlockState());
+			lvl.setBlockAndUpdate(stairStart.above(), Blocks.AIR.defaultBlockState());
+		});
+		k.cmd("tp @p " + stairStart.getX() + " " + stairStart.getY() + " " + stairStart.getZ());
+		k.ctx.waitTicks(6);
+
+		int targetY = stairStart.getY() - 3;
+		String stairs = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "stairs_down", "direction", "east", "length", 10, "target_y", targetY, "torch_every", 2)));
+		check(stairs.contains("dug=3/3") && stairs.contains("stopped=completed"),
+			"階梯下挖應精準挖 3 步到達 target_y：" + stairs);
+		check(k.server.computeOnServer(s -> k.me(s).blockPosition().equals(stairStart.offset(3, -3, 0))),
+			"玩家應位於階梯終點座標");
+		// 清掉這裡蓋的兩塊石頭量體(比 flatArena 清的高度還高，會遮住後面情境的天空)
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
+		k.cmd("fill " + TestKit.pos(stairStart.offset(-1, -5, -2)) + " " + TestKit.pos(stairStart.offset(6, 3, 2)) + " minecraft:air");
+		System.out.println("[ok] smelt 原木燒木炭與 dig_tunnel 全場景");
+	}
+
+	/** 走過兩側地板是岩漿的步道：走到，途中沒碰到岩漿、沒著火。 */
+	private void gotoPastLava(TestKit k, BlockPos c) {
+		BlockPos base = c.offset(-6, 0, -6);
+		for (int dx = -4; dx <= 1; dx++) {
+			k.setBlock(base.offset(dx, -1, 1), Blocks.LAVA.defaultBlockState());
+			k.setBlock(base.offset(dx, -1, -1), Blocks.LAVA.defaultBlockState());
+		}
+		k.cmd("tp @p " + TestKit.pos(base.offset(-6, 0, 0)));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		String walk = walkUnburnt(k, base.offset(3, 0, 0), 25);
+		for (int dx = -4; dx <= 1; dx++) {
+			k.setBlock(base.offset(dx, -1, 1), Blocks.STONE.defaultBlockState());
+			k.setBlock(base.offset(dx, -1, -1), Blocks.STONE.defaultBlockState());
+		}
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(walk.isEmpty(), "走過岩漿步道：" + walk);
+		System.out.println("[ok] 走過岩漿步道，沒碰到岩漿、沒著火");
+	}
+
+	/** 路中間有一根 2 格高的岩漿柱(像岩漿瀑布)：走到，途中沒碰到岩漿、沒著火。 */
+	private void gotoAroundLavaColumn(TestKit k, BlockPos c) {
+		BlockPos pillar = c.offset(0, 0, 6);
+		k.cmd("tick freeze");
+		k.setBlock(pillar, Blocks.LAVA.defaultBlockState());
+		k.setBlock(pillar.above(), Blocks.LAVA.defaultBlockState());
+		k.cmd("tp @p " + TestKit.pos(pillar.offset(-4, 0, 0)));
+		k.ctx.waitTicks(20);
+		k.agent().events.drainAll();
+		String walk = walkUnburnt(k, pillar.offset(4, 0, 0), 15);
+		k.setBlock(pillar, Blocks.AIR.defaultBlockState());
+		k.setBlock(pillar.above(), Blocks.AIR.defaultBlockState());
+		k.cmd("tick unfreeze");
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(walk.isEmpty(), "繞過岩漿柱：" + walk);
+		System.out.println("[ok] 繞過岩漿柱，沒碰到岩漿、沒著火");
+	}
+
+	/** goto 到 to，每 tick 看有沒有碰到岩漿或著火；全部做到回傳空字串，否則回傳哪裡不對。 */
+	private String walkUnburnt(TestKit k, BlockPos to, int maxSec) {
+		var go = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		if (!go.ok()) return "goto 沒能開始：" + go.text();
+		boolean[] lava = {false}, fire = {false};
+		k.waitUntil(20 * maxSec, mc -> {
+			lava[0] |= mc.player.isInLava();
+			fire[0] |= mc.player.isOnFire();
+			return !k.agent().tasks.hasActiveTask();
+		});
+		String end = k.ctx.computeOnClient(mc -> mc.player.blockPosition().toShortString());
+		boolean arrived = k.ctx.computeOnClient(mc -> mc.player.blockPosition().distManhattan(to) <= 1);
+		StringBuilder bad = new StringBuilder();
+		if (!arrived) bad.append("沒走到(停在 ").append(end).append(")；");
+		if (lava[0]) bad.append("碰到岩漿；");
+		if (fire[0]) bad.append("著火；");
+		if (bad.length() > 0) bad.append('\n').append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 1)).text());
+		return bad.toString();
+	}
+
+	/** 跟隨到不了的樓層：回報 PATH_BLOCKED 和高度差。 */
+	private void followUnreachableFloor(TestKit k, BlockPos c) {
+		TestKit.Friend friend = friend(k, c);
+		k.onServer(s -> friend.player.setNoGravity(true));
+		k.onServer(s -> friend.player.snapTo(c.getX() + 0.5, c.getY() + 4, c.getZ() + 0.5));
+		k.ctx.waitTicks(5);
+		k.clearInventory();
+		var follow = k.ai.call(k.ctx, "follow", args("player", friend.name, "distance", 2, "max_sec", 15));
+		String text = follow.text().contains("task_failed:") ? follow.text() : follow.text() + k.eventsUntil("task_failed:", 18);
+		check(text.contains("code=PATH_BLOCKED") && text.contains("delta_y="), "不可達的樓層應回報高度差：" + text);
+		System.out.println("[ok] 跟隨到不了的樓層回報高度差");
+	}
+
+	/** 戶外淺水裡 goto 上岸：從水源中央、水流中、低窪水窪都上得了岸，中途可停；有屋頂的起點照舊尋路。 */
+	private void outdoorWaterGoto(TestKit k, BlockPos c) {
+		k.flatArena(c, 24);
+		k.cmd("time set 1000");
+		BlockPos source = c.south(14);
+		k.setBlock(source, Blocks.WATER.defaultBlockState());
+		check(k.waitUntil(180, mc -> mc.level.getFluidState(source.east(7)).is(FluidTags.WATER)),
+			"測試場地的水還未流到岸邊");
+
+		BlockPos destination = source.east(10);
+		teleport(k, source);
+		var started = k.ai.call(k.ctx, "goto", gotoArgs(destination, 0));
+		check(started.ok() && k.waitUntil(100, mc -> mc.options.keyUp.isDown()),
+			"站在水源中央應啟動上岸流程：" + started.text());
+		check(k.ai.call(k.ctx, "stop").ok(), "應可中斷上岸");
+		check(k.ctx.computeOnClient(mc -> !mc.options.keyUp.isDown() && !mc.options.keyJump.isDown()),
+			"停止後要放開移動鍵");
+
+		assertGotoFrom(k, source, destination);
+		assertGotoFrom(k, source.east(2), destination);
+		assertGotoFrom(k, source.east(7), destination);
+
+		// 低一格的淺水窪，水流格四周有高一格的岸。
+		BlockPos dip = c.north(12);
+		k.cmd("fill " + TestKit.pos(dip.offset(-6, 0, -6)) + " " + TestKit.pos(dip.offset(6, 0, 6)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(dip.offset(-2, 0, -2)) + " " + TestKit.pos(dip.offset(2, 0, 2)) + " minecraft:air");
+		k.setBlock(dip, Blocks.WATER.defaultBlockState());
+		check(k.waitUntil(100, mc -> mc.level.getFluidState(dip.east(2)).is(FluidTags.WATER)), "水窪尚未形成");
+		assertGotoFrom(k, dip, dip.east(5).above());
+
+		// 屋內積水留在原有範圍外；這裡用遮蔽起點驗證不搶走原本的失敗行為。
+		k.setBlock(source.above(3), Blocks.STONE.defaultBlockState());
+		teleport(k, source);
+		check(k.waitUntil(20, mc -> !mc.level.canSeeSky(source.above())), "測試起點應被遮蔽");
+		var covered = k.ai.call(k.ctx, "goto", gotoArgs(destination, 15));
+		check(covered.text().contains("code=PATH_BLOCKED") && !covered.text().contains("could not reach dry ground"),
+			"有屋頂的起點沿用正常尋路：" + covered.text());
+		System.out.println("[ok] 室外淺水可從水源中央、水流中與較高的岸上岸，停止後放開按鍵");
+	}
+
+	private static void assertGotoFrom(TestKit k, BlockPos start, BlockPos end) {
+		teleport(k, start);
+		var arrived = k.ai.call(k.ctx, "goto", gotoArgs(end, 15));
+		check(arrived.ok() && arrived.text().contains("task_done: task=goto") && k.myPos().equals(end),
+			"goto 應抵達乾地(" + TestKit.pos(start) + " → " + TestKit.pos(end) + ")：" + arrived.text());
+	}
+
+	private static void teleport(TestKit k, BlockPos pos) {
+		k.cmd("tp @p " + TestKit.pos(pos));
+		check(k.waitUntil(30, mc -> mc.player.blockPosition().equals(pos)), "測試起點不同：" + k.myPos());
+		k.agent().events.drainAll();
+	}
+}

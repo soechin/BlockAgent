@@ -1,0 +1,404 @@
+package blockagent.testkit;
+
+import blockagent.core.EndPortalPlanner;
+import blockagent.core.EyeTrack;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.StructureTags;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EndPortalFrameBlock;
+import net.minecraft.world.level.block.NetherWartBlock;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.placeRedBed;
+import static blockagent.testkit.TestKit.untilDone;
+
+/**
+ * 地獄門、維度切換、終界之眼與終界門。
+ * 地獄那組在超平坦世界：蓋門點火 → 一般走路不穿門 → 走進門到地獄 → 地獄的規矩 → 跨維度結束任務。
+ * 終界那組在原版地形世界(要有要塞，超平坦沒有)：丟眼找要塞、地獄裡丟不出去、填門進終界。
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class NetherEndGameTest implements FabricClientGameTest {
+	private static final String SEED = "blockagent-end-1";
+	private static final int EYE_TEST_DIST = 1800;
+
+	/** 這個世界的地獄之旅做到第幾步(換世界時歸零)。 */
+	private int portalStep;
+
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		TestKit.Suite suite = new TestKit.Suite(ctx, "NetherEndGameTest");
+		try (var arena = suite.arena(k -> {
+			portalStep = 0;
+			BlockPos c = k.myPos();
+			k.flatArena(c, 12);
+			k.start();
+			return c;
+		})) {
+			arena.test("dimension_events", this::dimensionEvents);
+			arena.test("nether_bed_refused", this::netherBedRefused);
+			arena.test("build_portal", (k, c) -> portalTrip(k, c, 1));
+			arena.test("walk_around_portal", (k, c) -> portalTrip(k, c, 2));
+			arena.test("enter_portal", (k, c) -> portalTrip(k, c, 3));
+			arena.test("nether_rules", (k, c) -> portalTrip(k, c, 4));
+			arena.test("dimension_change_ends_task", (k, c) -> portalTrip(k, c, 5));
+			arena.test("overworld_wart_protected", this::overworldWartProtected);
+		}
+		try (var arena = suite.arena(w -> w.worldBuilder()
+				.adjustSettings(creator -> {
+				Holder<WorldPreset> normal = creator.getSettings().worldgenLoadContext()
+					.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL);
+				creator.setWorldType(new WorldCreationUiState.WorldTypeEntry(normal));
+				creator.setSeed(SEED);
+				// Fabric 的測試世界預設關掉結構生成(TestWorldBuilderImpl 呼叫 setGenerateStructures(false))，沒有要塞眼睛丟不出去
+				creator.setGenerateStructures(true);
+			})
+			.create(), k -> {
+			k.cmd("difficulty peaceful");
+			BlockPos c = surface(k, k.myPos().getX(), k.myPos().getZ());
+			k.flatArena(c, 14);
+			k.start();
+			return c;
+		})) {
+			arena.test("eye_bearing", this::throwEyes);
+			arena.test("nether_eye", this::netherEye);
+			arena.test("end_portal", this::fillAndEnter);
+		}
+		suite.finish();
+	}
+
+	/** 地獄之旅的第 step 步；單跑後面的步驟時，先把前面的步驟做完。 */
+	private void portalTrip(TestKit k, BlockPos c, int step) throws Exception {
+		while (portalStep < step) {
+			portalStep++;
+			switch (portalStep) {
+				case 1 -> buildPortal(k, c);
+				case 2 -> walkAroundPortal(k, c);
+				case 3 -> enterPortal(k);
+				case 4 -> netherRules(k);
+				case 5 -> dimensionChangeEndsTask(k, c);
+				default -> throw new AssertionError("沒有第 " + portalStep + " 步");
+			}
+		}
+	}
+
+	/** 進出地獄送維度事件；地獄的 get_self 有傳送門冷卻、沒有天色；Baritone 不用水桶跳落，地獄墜落不倒水。 */
+	private void dimensionEvents(TestKit k, BlockPos returnTo) throws Exception {
+		check(!baritone.api.BaritoneAPI.getSettings().allowWaterBucketFall.value, "應關閉 Baritone 水桶跳落");
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			nether.getChunk(0, 0);
+			for (BlockPos p : BlockPos.betweenClosed(-2, 87, -2, 3, 100, 3)) {
+				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3, 512);
+			}
+			placeRedBed(nether, new BlockPos(0, 88, 1));
+		});
+		k.agent().events.drainAll();
+		k.cmd("execute in minecraft:the_nether run tp @p 0.5 88 0.5");
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
+		String events = k.eventsUntil("dimension_changed:", 6);
+		check(events.contains("dim=minecraft:the_nether"), "應送出維度事件：" + events);
+		var self = k.ai.call(k.ctx, "get_self");
+		check(self.text().contains("portal_cooldown=") && !self.text().contains("time="), "地獄應顯示冷卻並省略天色：" + self.text());
+		k.give("minecraft:water_bucket", 1);
+		int mark = java.nio.file.Files.readAllLines(k.agent().log.file()).size();
+		k.cmd("execute in minecraft:the_nether run tp @p 0.5 98 0.5");
+		check(k.waitUntil(60, mc -> mc.player.getY() > 92)
+			&& k.waitUntil(100, mc -> mc.level.dimension().equals(Level.NETHER) && mc.player.getY() < 89 && mc.player.onGround()),
+			"地獄測試角色應留在地獄並完成墜落");
+		check(java.nio.file.Files.readAllLines(k.agent().log.file()).stream().skip(mark).noneMatch(line -> line.contains("fall_start"))
+			&& k.ctx.computeOnClient(mc -> mc.player.getInventory().countItem(Items.WATER_BUCKET) == 1),
+			"地獄墜落時應保留水桶，並且不觸發倒水反射");
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
+		check(k.eventsUntil("dimension_changed:", 6).contains("dim=minecraft:overworld"), "應送出返回主世界的維度事件");
+		System.out.println("[ok] 維度切換、地獄床保護與水桶反射停用");
+	}
+
+	/** 地獄的床不能睡(會爆炸)。 */
+	private void netherBedRefused(TestKit k, BlockPos returnTo) {
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			nether.getChunk(0, 0);
+			for (BlockPos p : BlockPos.betweenClosed(-2, 87, -2, 3, 100, 3)) {
+				nether.setBlock(p, (p.getY() == 87 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3, 512);
+			}
+			placeRedBed(nether, new BlockPos(0, 88, 1));
+		});
+		k.agent().events.drainAll();
+		k.cmd("execute in minecraft:the_nether run tp @p 0.5 88 0.5");
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
+		check(k.waitUntil(100, mc -> mc.level.getBlockState(new BlockPos(0, 88, 1)).is(net.minecraft.tags.BlockTags.BEDS)), "客戶端沒載入地獄的床");
+		var sleep = k.ai.call(k.ctx, "sleep", args("x", 0, "y", 88, "z", 1));
+		k.expectError(sleep, "INVALID_ARGUMENT", "地獄的床不能使用");
+		check(sleep.reason().contains("safely"), "應為維度規則拒絕：" + sleep.text());
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
+		System.out.println("[ok] 地獄的床拒絕使用");
+	}
+
+	private static boolean blockIs(TestKit k, BlockPos p, net.minecraft.world.level.block.Block b) {
+		return k.ctx.computeOnClient(mc -> mc.level.getBlockState(p).is(b));
+	}
+
+	/** 缺黑曜石回 MISSING_MATERIALS；補齊後蓋好 10 格框、墊 4 角、點火，門亮起來。 */
+	private void buildPortal(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.give("minecraft:obsidian", 9);
+		k.give("minecraft:cobblestone", 4);
+		k.give("minecraft:flint_and_steel", 1);
+		BlockPos origin = c.offset(3, 0, -1);
+		var build = args("action", "build", "x", origin.getX(), "y", origin.getY(), "z", origin.getZ(), "axis", "z", "wait_sec", 60);
+		k.expectError(k.ai.call(k.ctx, "portal", build), "MISSING_MATERIALS", "只有 9 個黑曜石");
+		k.give("minecraft:obsidian", 1);
+		String r = untilDone(k, k.ai.call(k.ctx, "portal", build), 90);
+		check(r.contains("lit=true"), "應蓋好並點燃傳送門：" + r);
+		check(blockIs(k, origin.offset(0, 1, 1), Blocks.NETHER_PORTAL) && blockIs(k, origin.offset(0, 3, 2), Blocks.NETHER_PORTAL),
+			"門裡應是傳送門方塊");
+		check(blockIs(k, origin, Blocks.COBBLESTONE) && blockIs(k, origin.offset(0, 4, 3), Blocks.COBBLESTONE),
+			"角落應墊圓石");
+		check(k.ctx.computeOnClient(mc -> mc.player.getInventory().countItem(Items.OBSIDIAN) == 0), "10 個黑曜石都用在框上");
+		System.out.println("[ok] 蓋門、墊角、點火");
+	}
+
+	/** 一般 goto 的直線剛好穿過傳送門，Baritone 要繞過去，不能誤傳到地獄。 */
+	private void walkAroundPortal(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, 1)));
+		k.ctx.waitTicks(5);
+		BlockPos target = c.offset(7, 0, 1);
+		String r = untilDone(k, k.ai.call(k.ctx, "goto", args("x", target.getX(), "y", target.getY(), "z", target.getZ(), "wait_sec", 30)), 40);
+		check(r.contains("arrived=") && k.ctx.computeOnClient(mc -> mc.level.dimension().equals(Level.OVERWORLD)),
+			"goto 應繞過傳送門走到另一邊：" + r);
+		System.out.println("[ok] 一般走路不穿過傳送門");
+	}
+
+	/** portal enter 走進門、站到換維度，結果帶抵達點與對應座標。 */
+	private void enterPortal(TestKit k) {
+		String r = untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 40)), 60);
+		check(r.contains("dim=the_nether") && r.contains("linked_xz=") && r.contains("from=overworld"),
+			"應進入地獄並回報對應座標：" + r);
+		check(k.waitUntil(40, mc -> mc.level.dimension().equals(Level.NETHER)), "客戶端應在地獄");
+		System.out.println("[ok] 走進傳送門到地獄");
+	}
+
+	/** 地獄出口門框不能拆；地獄裡不報黑暗；地獄疙瘩算天然、mine 採得到。 */
+	private void netherRules(TestKit k) {
+		k.ctx.waitTicks(10);
+		BlockPos frame = k.ctx.computeOnClient(mc -> {
+			BlockPos me = mc.player.blockPosition();
+			BlockPos best = null;
+			for (BlockPos p : BlockPos.betweenClosed(me.offset(-4, -3, -4), me.offset(4, 4, 4))) {
+				if (!mc.level.getBlockState(p).is(Blocks.OBSIDIAN)) continue;
+				boolean nextToPortal = false;
+				for (Direction d : Direction.values()) nextToPortal |= mc.level.getBlockState(p.relative(d)).is(Blocks.NETHER_PORTAL);
+				if (nextToPortal && mc.player.isWithinBlockInteractionRange(p, 0.0)) best = p.immutable();
+			}
+			return best;
+		});
+		check(frame != null, "地獄出口附近應找得到門框黑曜石");
+		k.give("minecraft:diamond_pickaxe", 1);
+		k.expectError(k.ai.call(k.ctx, "break_block", args("x", frame.getX(), "y", frame.getY(), "z", frame.getZ())),
+			"RULE_PROTECTED_BLOCK", "地獄生成的門框不能拆");
+
+		// 封閉平台：暗處、有地獄疙瘩(成熟)長在靈魂沙上
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			nether.getChunk(0, 0);
+			for (BlockPos p : BlockPos.betweenClosed(-4, 86, -4, 4, 92, 4)) {
+				boolean shell = Math.abs(p.getX()) == 4 || Math.abs(p.getZ()) == 4 || p.getY() == 86 || p.getY() == 92;
+				nether.setBlock(p, (shell || p.getY() == 87 ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), 3, 512);
+			}
+			nether.setBlock(new BlockPos(2, 87, 0), Blocks.SOUL_SAND.defaultBlockState(), 3, 512);
+			nether.setBlock(new BlockPos(2, 88, 0), Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, 3), 3, 512);
+		});
+		k.cmd("execute in minecraft:the_nether run tp @p -1.5 88 0.5");
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		k.ctx.waitTicks(100);
+		String events = k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 1)).text();
+		check(!events.contains("low_light"), "地獄沒有天空光，不該報黑暗：" + events);
+		String r = untilDone(k, k.ai.call(k.ctx, "mine", args("block", "nether_wart", "count", 1, "radius", 8, "wait_sec", 30)), 40);
+		check(k.ctx.computeOnClient(mc -> mc.player.getInventory().countItem(Items.NETHER_WART) >= 1),
+			"地獄裡的地獄疙瘩應採得到：" + r);
+		System.out.println("[ok] 門框保護、地獄不報黑暗、採到地獄疙瘩");
+	}
+
+	/** 任務進行中被傳到別的維度，任務結束並說明原因。 */
+	private void dimensionChangeEndsTask(TestKit k, BlockPos c) {
+		k.agent().events.drainAll();
+		var r = k.ai.call(k.ctx, "goto", args("x", 60, "y", 88, "z", 0, "wait_sec", 0));
+		check(r.ok(), "goto 應能開始：" + r.text());
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
+		check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
+		String events = k.eventsUntil("task_failed:", 8);
+		check(events.contains("another dimension"), "跨維度應結束任務：" + events);
+		System.out.println("[ok] 跨維度結束任務");
+	}
+
+	/** 主世界的地獄疙瘩是別人種的，不能拆。 */
+	private void overworldWartProtected(TestKit k, BlockPos c) {
+		if (k.ctx.computeOnClient(mc -> !mc.level.dimension().equals(Level.OVERWORLD))) {
+			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
+			check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "沒回到主世界");
+		}
+		BlockPos wart = c.offset(-2, 0, 0);
+		k.setBlock(wart.below(), Blocks.SOUL_SAND.defaultBlockState());
+		k.setBlock(wart, Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, 3));
+		k.ctx.waitTicks(5);
+		k.expectError(k.ai.call(k.ctx, "break_block", args("x", wart.getX(), "y", wart.getY(), "z", wart.getZ())),
+			"RULE_PROTECTED_BLOCK", "主世界的地獄疙瘩不能拆");
+		System.out.println("[ok] 主世界的地獄疙瘩受保護");
+	}
+
+	private static BlockPos surface(TestKit k, int x, int z) {
+		// 還沒生成的區塊 getHeight 會回最低高度，先把區塊生成出來
+		return k.server.computeOnServer(s -> {
+			s.overworld().getChunk(x >> 4, z >> 4);
+			return new BlockPos(x, s.overworld().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+		});
+	}
+
+	private static String field(String text, String key) {
+		Matcher m = Pattern.compile("\\b" + key + "=([^ \\n]+)").matcher(text);
+		return m.find() ? m.group(1) : null;
+	}
+
+	private static int eyes(TestKit k) {
+		return k.ctx.computeOnClient(mc -> mc.player.getInventory().countItem(Items.ENDER_EYE));
+	}
+
+	/** 方向和伺服器的要塞定位一致；第二次在 side 丟，交叉出的 est 落在要塞附近。 */
+	private void throwEyes(TestKit k, BlockPos spawn) {
+		BlockPos far = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, spawn, 100, false));
+		check(far != null, "測試世界應有要塞");
+		// 實際遊玩時要塞常在 1500–2500 格外，從約 1800 格外開始丟。
+		// 起點和 side 都要指向同一座要塞，不然測的是換要塞；沿著要塞四周找一個這樣的起點
+		BlockPos c = null;
+		for (int i = 0; i < 16 && c == null; i++) {
+			double ang = Math.toRadians(i * 22.5);
+			int cx = (int) Math.round(far.getX() + Math.sin(ang) * EYE_TEST_DIST), cz = (int) Math.round(far.getZ() - Math.cos(ang) * EYE_TEST_DIST);
+			int[] sd = EyeTrack.side(new EyeTrack.Throw(cx, cz, EyeTrack.bearing(cx, cz, far.getX(), far.getZ())), EyeTrack.SIDE_DIST);
+			boolean same = k.server.computeOnServer(s -> far.equals(s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, new BlockPos(cx, 64, cz), 100, false))
+				&& far.equals(s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, new BlockPos(sd[0], 64, sd[1]), 100, false)));
+			if (same) c = surface(k, cx, cz);
+		}
+		check(c != null, "找不到起點和 side 都指向同一座要塞的地方：要塞=" + far.toShortString());
+		BlockPos start = c;
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(40);
+		k.flatArena(c, 14);
+		BlockPos stronghold = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, start, 100, false));
+		double dist = Math.hypot(stronghold.getX() - c.getX(), stronghold.getZ() - c.getZ());
+		k.clearInventory();
+		k.give("minecraft:ender_eye", 4);
+		String r = untilDone(k, k.ai.call(k.ctx, "use_item", args("item", "ender_eye")), 30);
+		check(r.contains("task_done:") && r.contains("outcome="), "丟出去應回報結果：" + r);
+		String bearing = field(r, "bearing");
+		String side = field(r, "side");
+		check(bearing != null && side != null && r.contains("dove=false"), "應有方向與 side：" + r);
+		double expected = EyeTrack.bearing(c.getX(), c.getZ(), stronghold.getX(), stronghold.getZ());
+		double diff = Math.abs(((Integer.parseInt(bearing) - expected) % 360 + 540) % 360 - 180);
+		// 原版(26.3 javap EnderEyeItem、EyeOfEnder.signalTo/updateDeltaMovement)：眼睛從玩家的 x/z 出發，
+		// 水平速度每 tick 都指向要塞的 BlockPos，所以水平路線是指向要塞的直線。誤差只來自模組把方位角四捨五入成整數(0.5°)，
+		// 和起點：玩家站在 c 那格中央，離 c 的角落 0.71 格，這裡放寬成 1 格在這個距離下的角度。
+		double tol = 0.5 + Math.toDegrees(Math.atan2(1, dist));
+		check(diff <= tol, "方向應指向要塞：bearing=" + bearing + " 應約 " + String.format("%.2f", expected)
+			+ " 差 " + String.format("%.2f", diff) + "° > " + String.format("%.2f", tol) + "° " + r);
+		System.out.println("[ok] 丟眼回報方向 " + bearing + "°，outcome=" + field(r, "outcome"));
+
+		String[] xz = side.split(",");
+		BlockPos s2 = surface(k, Integer.parseInt(xz[0]), Integer.parseInt(xz[1]));
+		k.cmd("tp @p " + TestKit.pos(s2));
+		k.ctx.waitTicks(40);
+		k.flatArena(s2, 14);
+		k.ctx.waitTicks(20);
+		String r2 = untilDone(k, k.ai.call(k.ctx, "use_item", args("item", "ender_eye")), 30);
+		String est = field(r2, "est");
+		check(est != null && field(r2, "est_nether") != null && r2.contains("memory_write"), "第二次應交叉出 est：" + r2);
+		String[] e = est.split(",");
+		double off = Math.hypot(Integer.parseInt(e[0]) - stronghold.getX(), Integer.parseInt(e[1]) - stronghold.getZ());
+		System.out.println("[data] 距離 " + Math.round(dist) + " 格，est=" + est + " 要塞=" + stronghold.toShortString() + " 差 " + Math.round(off) + " 格");
+		// 原版 EyeOfEnder.signalTo：離要塞水平 12 格內，眼睛直接飛向要塞(往下鑽)。est 在 12 格內，走到 est 再丟就會往下鑽；
+		// 超過 12 格，到 est 丟出去只會再指一個方向，要再交叉一次
+		check(off <= 12, "est 應在要塞 12 格內：est=" + est + " 要塞=" + stronghold.toShortString() + " 差 " + Math.round(off));
+		System.out.println("[ok] 兩次交叉估出要塞，距離 " + Math.round(dist) + " 格，誤差 " + Math.round(off) + " 格");
+		k.cmd("tp @p " + TestKit.pos(spawn));
+		k.ctx.waitTicks(40);
+	}
+
+	/** 地獄沒有要塞，原版不丟也不扣眼睛，回 NOT_FOUND。 */
+	private void netherEye(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.give("minecraft:ender_eye", 1);
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			for (BlockPos p : BlockPos.betweenClosed(-3, 86, -3, 3, 91, 3)) {
+				boolean shell = Math.abs(p.getX()) == 3 || Math.abs(p.getZ()) == 3 || p.getY() == 86 || p.getY() == 91;
+				nether.setBlock(p, (shell ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), 3, 512);
+			}
+		});
+		k.cmd("execute in minecraft:the_nether run tp @p 0.5 87 0.5");
+		check(k.waitUntil(100, mc -> mc.level.dimension().equals(Level.NETHER)), "應到地獄");
+		k.ctx.waitTicks(10);
+		String r = untilDone(k, k.ai.call(k.ctx, "use_item", args("item", "ender_eye")), 15);
+		check(r.contains("task_failed:") && r.contains("NOT_FOUND"), "地獄丟眼睛應 NOT_FOUND：" + r);
+		k.ctx.waitTicks(10);
+		check(eyes(k) == 1, "眼睛不該被扣");
+		System.out.println("[ok] 地獄丟不出去、不扣眼睛");
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
+		check(k.waitUntil(100, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "應回主世界");
+	}
+
+	/** 門框旁 build 拒絕；缺眼睛回缺料；fill 嵌滿亮門；enter 進終界。 */
+	private void fillAndEnter(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(20);
+		BlockPos center = c.offset(5, 0, 0);
+		// 原版門框朝內：北排朝南、南排朝北、西排朝東、東排朝西；先放 3 顆眼睛
+		int i = 0;
+		for (var cell : EndPortalPlanner.ring(center.getX(), center.getY(), center.getZ())) {
+			BlockPos p = new BlockPos(cell.x(), cell.y(), cell.z());
+			Direction f = cell.z() == center.getZ() - 2 ? Direction.SOUTH : cell.z() == center.getZ() + 2 ? Direction.NORTH
+				: cell.x() == center.getX() - 2 ? Direction.EAST : Direction.WEST;
+			k.setBlock(p, Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(EndPortalFrameBlock.FACING, f)
+				.setValue(EndPortalFrameBlock.HAS_EYE, i++ < 3));
+		}
+		k.ctx.waitTicks(5);
+		k.clearInventory();
+		k.give("minecraft:obsidian", 10);
+		k.give("minecraft:cobblestone", 4);
+		k.give("minecraft:flint_and_steel", 1);
+		k.expectError(k.ai.call(k.ctx, "portal", args("action", "build")), "INVALID_ARGUMENT", "門框旁 build 不該蓋地獄門");
+		k.give("minecraft:ender_eye", 8);
+		k.expectError(k.ai.call(k.ctx, "portal", args("action", "fill")), "MISSING_MATERIALS", "9 個空門框只有 8 顆眼睛");
+		k.give("minecraft:ender_eye", 1);
+		String r = untilDone(k, k.ai.call(k.ctx, "portal", args("action", "fill", "wait_sec", 60)), 90);
+		check(r.contains("lit=true") && r.contains("eyes=12/12"), "應嵌滿並亮門：" + r);
+		check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(center).is(Blocks.END_PORTAL)), "門心應是終界門");
+		check(eyes(k) == 0, "9 顆眼睛都用掉");
+		String s = k.ai.call(k.ctx, "get_surroundings", args()).text();
+		check(s.contains("end_portal_frame") && s.contains("eyes=12/12"), "周圍環境應列出門框與眼睛數：" + s);
+		System.out.println("[ok] build 防呆、缺眼缺料、fill 亮門");
+
+		String e = untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 40)), 60);
+		check(e.contains("dim=the_end") && e.contains("from=overworld"), "應進入終界：" + e);
+		check(k.waitUntil(100, mc -> mc.level.dimension().equals(Level.END)), "客戶端應在終界");
+		System.out.println("[ok] 走進終界門到終界");
+	}
+}
