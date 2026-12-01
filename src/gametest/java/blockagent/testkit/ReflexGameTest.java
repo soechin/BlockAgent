@@ -1,23 +1,42 @@
 package blockagent.testkit;
 
+import blockagent.game.Bari;
+import blockagent.game.combat.CoverRoute;
+import blockagent.game.reflex.Reflexes;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Files;
+import java.util.List;
 
 import static blockagent.testkit.McpTestClient.args;
+import static blockagent.testkit.TestKit.alive;
+import static blockagent.testkit.TestKit.anyReflex;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.fightReset;
+import static blockagent.testkit.TestKit.fmtD;
+import static blockagent.testkit.TestKit.gearUp;
 import static blockagent.testkit.TestKit.gotoArgs;
+import static blockagent.testkit.TestKit.mark;
+import static blockagent.testkit.TestKit.nearestGroupMob;
+import static blockagent.testkit.TestKit.since;
+import static blockagent.testkit.TestKit.summaries;
+import static blockagent.testkit.TestKit.waitFor;
+import static blockagent.testkit.TestKit.waitLog;
 
 /**
- * 反射：進食、墜落、自衛、避岩漿。在超平坦平地上製造狀況，從遊戲狀態、事件和 ActionLog 驗證。
+ * 反射：進食、墜落、自衛、避岩漿；戰鬥場地裡的撤退(依難度、隔牆、轉角、掩體、遠距)、脫身後接回任務、躲點燃的 TNT。
+ * 在超平坦平地上製造狀況，從遊戲狀態、事件和 ActionLog 驗證。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ReflexGameTest implements FabricClientGameTest {
@@ -44,6 +63,20 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
 			arena.test("lava_avoid_no_path", this::lavaAvoidNoPath);
+		}
+		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
+		try (var arena = suite.optInArena(TestKit::fightArena)) {
+			arena.test("difficulty_safety", (k, c) -> difficultyRetreat(k, c));
+			arena.test("resume_home", (k, c) -> resumeHomeAfterEscaping(k, c, ShooterBehavior.STILL));
+			arena.test("resume_home_pursuit", (k, c) -> resumeHomeAfterEscaping(k, c, ShooterBehavior.PURSUE));
+			arena.test("resume_home_moved", (k, c) -> resumeHomeAfterEscaping(k, c, ShooterBehavior.MOVE_INTO_ROUTE));
+			arena.test("retreat", (k, c) -> retreatRecoversThenCancelsOnSecondRetreat(k, c));
+			arena.test("retreat_wall", (k, c) -> retreatBehindWallDoesNotOscillate(k, c));
+			arena.test("terrain_high", (k, c) -> elevatedArcherAndUnreachableCover(k, c));
+			arena.test("cover_route", (k, c) -> retreatPrefersLessExposedRoute(k, c));
+			arena.test("retreat_corner", (k, c) -> retreatAroundCorner(k, c));
+			arena.test("lit_tnt", (k, c) -> runFromLitTnt(k, c));
+			arena.test("ghast_far_retreat", (k, c) -> retreatFromFarGhast(k, c));
 		}
 		suite.finish();
 	}
@@ -230,5 +263,348 @@ public class ReflexGameTest implements FabricClientGameTest {
 			}
 		}
 		System.out.println("[ok] 避岩漿反射在受困時迅速結束");
+	}
+
+	// ---- 戰鬥場地的情境 ----
+
+	private enum ShooterBehavior { STILL, PURSUE, MOVE_INTO_ROUTE }
+
+	/**
+	 * 撤退門檻照伺服器難度算：血掉到停手線就撤退，吃東西回到回來線才結束。
+	 * 簡化：骷髏沒有 AI；血量和飢餓度用程式直接設。
+	 */
+	private void difficultyRetreat(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.difficulty("normal");
+		Difficulty difficulty = k.difficulty();
+		boolean hard = difficulty == Difficulty.HARD;
+		String self = k.ai.call(k.ctx, "get_self").text();
+		check(self.contains("difficulty=" + difficulty.getSerializedName()), "應回報伺服器的難度：" + self);
+		k.give("minecraft:bread", 8);
+		int mark = mark(k);
+		k.cmd("summon minecraft:skeleton " + TestKit.pos(c.east(10)) + " {NoAI:1b,PersistenceRequired:1b}");
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.onServer(s -> {
+			var player = k.me(s);
+			player.setHealth(10);
+			player.getFoodData().setFoodLevel(12);
+			player.getFoodData().setSaturation(0);
+		});
+		k.ctx.waitTicks(24);
+		String started = since(k, mark);
+		// 停手線不分難度(ARCHITECTURE §5.1)：沒穿甲、看得到自己的骷髏一箭 → 簡單 6 + 3 = 9、普通 6 + 4 = 10、困難 6 + 6 = 12
+		double stop = blockagent.core.Survival.stopHp(k.ctx.computeOnClient(mc -> blockagent.game.SurvivalScan.difficulty(mc.player)), 0, 0,
+			java.util.List.of(blockagent.core.Survival.Foe.shooter("skeleton", 10)), false, java.util.List.of());
+		boolean expectRetreat = 10 <= stop;
+		check(started.contains("retreat_start") == expectRetreat, "10 HP 遇到射手：停手線 " + stop + "，" + (expectRetreat ? "應" : "不應") + "撤退：" + started);
+		k.cmd("kill @e[type=minecraft:skeleton]");
+		if (expectRetreat) {
+			if (hard) {
+				k.ctx.waitTicks(20);
+				check(!since(k, mark).contains("\"action\":\"retreat_recover\""), "射手消失後仍應留出兩秒安全時間：" + since(k, mark));
+			}
+			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", 50), "安全後應進入回血：" + since(k, mark));
+			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回到回來線後應結束撤退：" + since(k, mark));
+		}
+		k.difficulty("easy");
+		System.out.println("[ok] 難度 " + difficulty.getSerializedName() + " 的撤退門檻與回血");
+	}
+
+	/**
+	 * 在回家途中遇到射手，實測脫身後接回同一個 goto，量測回程與重啟自衛。
+	 * 簡化：骷髏用指令生在固定位置(只有 PURSUE 有 AI)；MOVE_INTO_ROUTE 是用 tp 把骷髏放到新路線上。
+	 */
+	private void resumeHomeAfterEscaping(TestKit k, BlockPos c, ShooterBehavior behavior) throws Exception {
+		fightReset(k, c);
+		k.ctx.runOnClient(mc -> k.agent().danger.clear());
+		k.difficulty("normal");
+		k.give("minecraft:bread", 8);
+		BlockPos home = c.offset(0, 0, 42);
+		BlockPos west = c.offset(-9, 0, 13);
+		BlockPos east = c.offset(8, 0, 14);
+		int mark = mark(k);
+		var go = k.ai.call(k.ctx, "goto", args("x", home.getX(), "y", home.getY(), "z", home.getZ(), "wait_sec", 0));
+		check(go.ok(), "回家 goto 失敗：" + go.text());
+		var originalTask = k.agent().tasks.current();
+		check(k.waitUntil(80, mc -> mc.player.blockPosition().getZ() >= c.getZ() + 3), "應先開始走回家");
+		for (BlockPos archer : List.of(west, east)) {
+			k.cmd("summon minecraft:skeleton " + TestKit.pos(archer) + " {NoAI:1b,PersistenceRequired:1b}");
+		}
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.onServer(server -> server.overworld().getEntities(EntityTypes.SKELETON, mob -> mob.isAlive()).forEach(mob -> {
+			mob.setAggressive(true);
+			mob.setNoAi(behavior != ShooterBehavior.PURSUE);
+		}));
+		check(waitLog(k, mark, "self_defense_start", 100), "應在回家途中進入自衛：" + since(k, mark));
+		check(waitFor(k, 20 * 20, () -> since(k, mark).contains("self_defense_end")),
+			"應有脫身結算：" + since(k, mark));
+		BlockPos escapedAt = k.myPos();
+		check(k.agent().tasks.current() == originalTask, "應接回原本的 goto：" + since(k, mark));
+		if (behavior == ShooterBehavior.MOVE_INTO_ROUTE) {
+			check(k.waitUntil(100, mc -> {
+				var executor = Bari.b().getPathingBehavior().getCurrent();
+				return executor != null && executor.getPath().length() - executor.getPosition() > 18;
+			}), "應先算出恢復後的路徑");
+			BlockPos acrossRoute = k.ctx.computeOnClient(mc -> {
+				var executor = Bari.b().getPathingBehavior().getCurrent();
+				return executor.getPath().positions().get(executor.getPosition() + 16);
+			});
+			k.cmd("tp @e[type=minecraft:skeleton,limit=1,sort=nearest] " + TestKit.pos(acrossRoute));
+		}
+		double closestToEncounter = Double.MAX_VALUE;
+		double closestToLiveShooter = Double.MAX_VALUE;
+		for (int t = 0; t < 20 * 30 && k.agent().tasks.hasActiveTask(); t++) {
+			BlockPos at = k.myPos();
+			closestToEncounter = Math.min(closestToEncounter, Math.sqrt(Math.min(at.distSqr(west), at.distSqr(east))));
+			closestToLiveShooter = Math.min(closestToLiveShooter, nearestGroupMob(k));
+			k.ctx.waitTick();
+		}
+		String log = since(k, mark);
+		int starts = log.split("\"action\":\"self_defense_start\"", -1).length - 1;
+		boolean arrived = k.myPos().distManhattan(home) <= 3;
+		int replans = log.split("\"action\":\"goto_replan\"", -1).length - 1;
+		System.out.println("[data] 脫身後回家 behavior=" + behavior + " escaped=" + escapedAt.toShortString() + " end="
+			+ k.myPos().toShortString() + " arrived=" + arrived + " starts=" + starts + " replans=" + replans
+			+ " closestToEncounter=" + closestToEncounter + " closestToLiveShooter=" + closestToLiveShooter
+			+ " | " + summaries(log));
+		check(alive(k) && arrived, "應保有原目標並成功回家：" + log);
+		if (behavior != ShooterBehavior.PURSUE) check(starts == 1, "射手不追時，脫身後回家路上不該再觸發自衛：" + log);
+		k.ai.call(k.ctx, "stop");
+		k.ctx.runOnClient(mc -> k.agent().danger.clear());
+		k.difficulty("easy");
+	}
+
+	/**
+	 * 低血量時撤退會暫停任務、跑開、停下吃東西，血量 > 10 才結束並接著做；同一個任務第二次撤退則取消任務。
+	 * 簡化：殭屍沒有 AI；低血量用程式直接設。
+	 */
+	private void retreatRecoversThenCancelsOnSecondRetreat(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.give("minecraft:bread", 8);
+		k.cmd("execute as @p at @s run summon minecraft:zombie ~7 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
+		k.ctx.waitTicks(5);
+		// 往跟殭屍垂直的方向走一段，撤退時要暫停這個任務
+		var go = k.ai.call(k.ctx, "goto", args("x", c.getX(), "y", c.getY(), "z", c.getZ() + 26, "wait_sec", 0));
+		check(go.ok(), "goto 失敗：" + go.text());
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		lowHealth(k);
+		String ev = k.eventsUntil("reflex=retreat", 40);
+		check(ev.contains("result=recovered") && ev.contains("task_resumed="), "第一次撤退應該回血後接著做任務：" + ev);
+		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) > 10, "撤退結束時血量應該 > 10");
+		check(k.agent().tasks.hasActiveTask(), "第一次撤退後 goto 應該還在進行");
+
+		// 同一個任務第二次撤退：把殭屍拉到身邊再壓低血量
+		k.cmd("execute as @p at @s run tp @e[type=minecraft:zombie,limit=1] ~5 ~ ~");
+		lowHealth(k);
+		ev = k.eventsUntil("reflex=retreat", 40);
+		check(ev.contains("outcome=retreated_twice") && ev.contains("task_cancelled="), "同一個任務第二次撤退應該取消任務：" + ev);
+		check(!k.agent().tasks.hasActiveTask(), "第二次撤退後任務應該被取消");
+		System.out.println("[ok] 撤退：回血後接著做；同一任務第二次撤退就取消");
+	}
+
+	/**
+	 * 4 格內有怪但隔一道牆看不到，低血撤退要拉開後回血結束(在跑開和回血之間來回切換的話東西吃不完，回不了血)。
+	 * 簡化：牆是指令放的 3×3 石牆；殭屍沒有 AI；低血量用程式直接設。
+	 */
+	private void retreatBehindWallDoesNotOscillate(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.give("minecraft:bread", 8);
+		// 在玩家東側 2 格蓋一道 3×3 石牆，牆後 1 格放不動的殭屍(距離 3 格、視線被牆完全擋住)
+		k.cmd("fill " + (c.getX() + 2) + " " + c.getY() + " " + (c.getZ() - 1) + " "
+			+ (c.getX() + 2) + " " + (c.getY() + 2) + " " + (c.getZ() + 1) + " minecraft:stone");
+		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(3, 0, 0)) + " {NoAI:1b,PersistenceRequired:1b}");
+		k.ctx.waitTicks(5);
+		int mark = mark(k);
+		k.agent().events.drainAll();
+		lowHealth(k);
+		String ev = k.eventsUntil("reflex=retreat", 40);
+		String log = since(k, mark);
+		k.cmd("fill " + (c.getX() + 2) + " " + c.getY() + " " + (c.getZ() - 1) + " "
+			+ (c.getX() + 2) + " " + (c.getY() + 2) + " " + (c.getZ() + 1) + " minecraft:air");
+		int recoverLogs = log.split("retreat_recover", -1).length - 1;
+		check(ev.contains("result=recovered"), "隔牆低血撤退應該拉開後回血結束：" + ev + "\n" + log);
+		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) > 10, "撤退結束時血量應該 > 10");
+		System.out.println("[ok] 隔牆 3 格低血撤退，拉開後回血結束(retreat_recover=" + recoverLogs + ")");
+	}
+
+	/**
+	 * 高台上的骷髏往下射、旁邊放一個看得到但四周封死走不進去的假掩體格；空手脫身不能卡在假掩體前挨射，必須退回逃跑脫身。
+	 * 簡化：高台和假掩體是指令放的方塊。
+	 */
+	private void elevatedArcherAndUnreachableCover(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.difficulty("normal");
+		k.give("minecraft:bread", 8);
+		// 東側 10 格蓋 3 格高台放骷髏
+		k.cmd("fill " + (c.getX() + 9) + " " + c.getY() + " " + (c.getZ() - 1) + " "
+			+ (c.getX() + 11) + " " + (c.getY() + 2) + " " + (c.getZ() + 1) + " minecraft:stone");
+		// 西側 4 格蓋一個四周 3 格高封閉的 1×1 空心石框(內部符合 findCover 的隱藏條件但完全走不進去)
+		k.cmd("fill " + (c.getX() - 5) + " " + c.getY() + " " + (c.getZ() - 1) + " "
+			+ (c.getX() - 3) + " " + (c.getY() + 2) + " " + (c.getZ() + 1) + " minecraft:stone");
+		k.cmd("fill " + (c.getX() - 4) + " " + c.getY() + " " + c.getZ() + " "
+			+ (c.getX() - 4) + " " + (c.getY() + 1) + " " + c.getZ() + " minecraft:air");
+		int mark = mark(k);
+		k.cmd("summon minecraft:skeleton " + TestKit.pos(c.offset(10, 3, 0)) + " {PersistenceRequired:1b}");
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		boolean escaped = waitFor(k, 20 * 35, () -> nearestGroupMob(k) > 16 && !anyReflex(k));
+		String log = since(k, mark);
+		double nearest = nearestGroupMob(k);
+		k.difficulty("easy");
+		k.cmd("fill " + (c.getX() - 6) + " " + c.getY() + " " + (c.getZ() - 2) + " "
+			+ (c.getX() + 12) + " " + (c.getY() + 4) + " " + (c.getZ() + 2) + " minecraft:air");
+		check(alive(k), "高台骷髏＋不可達掩體脫身不該死亡：" + summaries(log));
+		check(escaped, "應略過不可達掩體並跑出高台骷髏射程(目前最近 " + Math.round(nearest) + " 格)：" + summaries(log));
+		System.out.println("[ok] 地形高台＋不可達掩體：成功脫身(距離 " + Math.round(nearest) + " 格)");
+	}
+
+	/**
+	 * 直線較近的西側掩體需要承受更多兩側火力；較遠的南側掩體沿路較早避開一位射手。
+	 * 簡化：兩隻骷髏都沒有 AI；兩個掩體是指令放的牆。
+	 */
+	private void retreatPrefersLessExposedRoute(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.give("minecraft:bread", 8);
+		int[][] walls = {{0, -4, 2, -4}, {-3, -1, -3, 0}, {1, 4, 1, 6}};
+		for (int[] wall : walls) {
+			k.cmd("fill " + TestKit.pos(c.offset(wall[0], 0, wall[1])) + " "
+				+ TestKit.pos(c.offset(wall[2], 2, wall[3])) + " minecraft:stone");
+		}
+		try {
+			k.cmd("summon minecraft:skeleton " + TestKit.pos(c.offset(9, 0, -4)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.cmd("summon minecraft:skeleton " + TestKit.pos(c.offset(9, 0, 5)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+			check(k.waitUntil(60, mc -> mc.level.getEntitiesOfClass(Skeleton.class,
+				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).size() == 2), "起點應同時暴露於兩位射手");
+			BlockPos cover = k.ctx.computeOnClient(mc -> new CoverRoute().choose(mc,
+				mc.level.getEntitiesOfClass(Skeleton.class,
+					mc.player.getBoundingBox().inflate(16)), k.agent().tick()));
+			check(c.offset(-2, 0, 6).equals(cover), "應優先選沿路曝露較少的南側掩體，選到 " + cover);
+			long started = k.agent().tick();
+			lowHealth(k);
+			check(k.waitUntil(20 * 8, mc -> mc.player.blockPosition().getZ() - c.getZ() >= 4
+				&& mc.level.getEntitiesOfClass(Skeleton.class,
+					mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty()),
+				"低血撤退應沿南側切斷兩位射手的視線");
+			System.out.println("[ok] 兩側射手：撤往沿路曝露較少的掩體，切斷視線耗時 " + (k.agent().tick() - started) + " tick");
+		} finally {
+			for (int[] wall : walls) {
+				k.cmd("fill " + TestKit.pos(c.offset(wall[0], 0, wall[1])) + " "
+					+ TestKit.pos(c.offset(wall[2], 2, wall[3])) + " minecraft:air");
+			}
+		}
+	}
+
+	/**
+	 * 低血被近戰怪追時，往能切斷視線的轉角撤退，最後看不到殭屍、自己沒死。
+	 * 簡化：殭屍沒有 AI；轉角是指令放的一道牆；低血量用程式直接設。
+	 */
+	private void retreatAroundCorner(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, c, true);
+		BlockPos wall = c.west(2);
+		k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:stone");
+		try {
+			// 大殭屍(地面 0.117 格/tick)跑得掉才會撤退；小殭屍 0.262 ≥ 0.2525 算跑不掉(ARCHITECTURE §5.2)，改由自衛原地打
+			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.ctx.waitTicks(5);
+			lowHealth(k);
+			boolean coverGoal = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT
+				&& Bari.b().getPathingBehavior().getGoal() instanceof baritone.api.pathing.goals.GoalBlock);
+			boolean escaped = k.waitUntil(140, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class,
+				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty());
+			System.out.println("[pursuit] retreat_corner cover_goal=" + coverGoal + " escaped=" + escaped + " " + summaries(since(k, mark)));
+			check(coverGoal && escaped && alive(k), "近戰追兵附近應選能拉遠距離並切斷視線的轉角");
+		} finally {
+			k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:air");
+		}
+	}
+
+	/**
+	 * 點燃的 TNT(ARCHITECTURE §4.2：爆炸範圍 = 威力 4 × 2 = 8 格)：goto 走到一半，旁邊 2 格用紅石方塊點燃 TNT(原版 TntBlock.onPlace，引信 80 tick)。
+	 * blast_avoid 反射跑到範圍外，爆炸時離 TNT 超過 8 格、完全沒受傷，之後接著做 goto 走到。普通難度、沒有護甲(站在旁邊炸到會死)。
+	 * 簡化：場地是平的石頭(沙漠神殿的陷阱是踩壓力板，TNT 在腳下)。
+	 */
+	private void runFromLitTnt(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c.offset(-12, 0, 0));
+		k.difficulty("normal");
+		int mark = mark(k);
+		BlockPos to = c.offset(12, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		check(go.ok(), "goto 應能開始：" + go.text());
+		k.ctx.waitTicks(20);
+		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
+		BlockPos tnt = me.offset(0, 0, 2);
+		k.setBlock(tnt.offset(0, 0, 1), Blocks.REDSTONE_BLOCK.defaultBlockState());
+		k.setBlock(tnt, Blocks.TNT.defaultBlockState());
+		double[] lastD = {Double.NaN};
+		boolean exploded = false;
+		for (int i = 0; i < 20 * 8 && !exploded; i++) {
+			k.ctx.waitTick();
+			var d = k.server.computeOnServer(s -> {
+				var list = s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class, new net.minecraft.world.phys.AABB(tnt).inflate(4));
+				return list.isEmpty() ? null : list.getFirst().position().distanceTo(k.me(s).position());
+			});
+			if (d != null) lastD[0] = d;
+			else exploded = i > 5;
+		}
+		boolean arrived = k.waitUntil(20 * 20, mc -> mc.player.blockPosition().distManhattan(to) <= 1 && !k.agent().tasks.hasActiveTask());
+		k.ctx.waitTicks(20 * 5);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop");
+		k.flatArena(c, 30);
+		System.out.println("[lit_tnt] 爆炸前離 TNT " + String.format("%.2f", lastD[0]) + " 格，血量 " + hp + "：" + log.lines()
+			.filter(l -> l.contains("_start") || l.contains("_end") || l.contains("task_")).toList());
+		check(log.contains("blast_avoid_start"), "點燃的 TNT 在 8 格內應觸發躲爆炸：" + log);
+		check(exploded && lastD[0] > 8, "爆炸時應在 8 格外(實際 " + lastD[0] + ")：" + log);
+		check(hp >= 20, "不該被炸到(血量 " + hp + ")：" + log);
+		check(arrived, "躲完應接著做 goto 走到：" + log);
+		System.out.println("[ok] 點燃的 TNT：跑到 " + String.format("%.2f", lastD[0]) + " 格外、沒受傷，接著走到目的地");
+	}
+
+	/**
+	 * 困難模式低血被遠處的地獄幽靈打：撤退到牆後、看不到牠，進入回血；移動多遠只印出來。
+	 * 簡化：地獄幽靈沒有 AI、生在主世界 30 格外；血量用程式設成 6，用 /damage 讓牠先打到自己。
+	 */
+	private void retreatFromFarGhast(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		k.difficulty("hard");
+		BlockPos wall = c.offset(-4, 0, 0);
+		k.cmd("fill " + TestKit.pos(wall.north(2)) + " " + TestKit.pos(wall.south(2).above(2)) + " minecraft:stone");
+		try {
+			k.give("minecraft:bread", 4);
+			int mark = mark(k);
+			k.cmd("summon minecraft:ghast " + TestKit.pos(c.east(30).above(2)) + " {NoAI:1b,PersistenceRequired:1b}");
+			k.onServer(s -> {
+				var p = k.me(s);
+				p.setHealth(6);
+				p.getFoodData().setFoodLevel(12);
+				p.getFoodData().setSaturation(0);
+			});
+			k.cmd("damage @p 1 minecraft:mob_attack by @e[type=minecraft:ghast,limit=1]");
+			check(waitLog(k, mark, "retreat_start", 40), "遠距撤退未觸發");
+			Vec3 start = k.ctx.computeOnClient(mc -> mc.player.position());
+			boolean recovered = waitLog(k, mark, "retreat_recover", 180);
+			double moved = k.ctx.computeOnClient(mc -> mc.player.position().distanceTo(start));
+			boolean exposed = k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Ghast.class,
+				mc.player.getBoundingBox().inflate(64), mc.player::hasLineOfSight).size() != 0);
+			String result = "遠距撤退移動 " + fmtD(moved) + " 格，進入回血=" + recovered + "，仍在射線上=" + exposed;
+			System.out.println("[comparison] " + result);
+			check(recovered && !exposed, result);
+		} finally {
+			k.cmd("fill " + TestKit.pos(wall.north(2)) + " " + TestKit.pos(wall.south(2).above(2)) + " minecraft:air");
+			k.difficulty("easy");
+		}
+	}
+
+	/** 血量 5、飢餓度 12、沒有飽和：撤退要吃兩個麵包才回得到 > 10。 */
+	private static void lowHealth(TestKit k) {
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setHealth(5);
+			p.getFoodData().setFoodLevel(12);
+			p.getFoodData().setSaturation(0);
+		});
+		k.ctx.waitTicks(2);
 	}
 }

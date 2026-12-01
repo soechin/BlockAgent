@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.game.Bari;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -16,13 +17,20 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
+import java.util.List;
+
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.fightReset;
 import static blockagent.testkit.TestKit.finishTask;
+import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gotoArgs;
+import static blockagent.testkit.TestKit.mark;
+import static blockagent.testkit.TestKit.since;
 
 /**
- * 工作類工具：goto、mine、follow、clear_area、build_blueprint、build_wall、place_block、種田收成、dig_tunnel，以及挑工具。
+ * 工作類工具：goto、mine、follow、clear_area、build_blueprint、build_wall、place_block、種田收成、dig_tunnel，以及挑工具；
+ * 戰鬥場地裡 goto 繞開怪、目的地被怪圍住、繞開碰到才傷人的方塊、路上新出現的岩漿。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class TaskGameTest implements FabricClientGameTest {
@@ -59,6 +67,14 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
 			arena.test("dig_tunnel", this::digTunnel);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
+		}
+		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
+		try (var arena = suite.optInArena(TestKit::fightArena)) {
+			arena.test("route", (k, c) -> routeHomeAvoidsGroup(k, c));
+			arena.test("surrounded", (k, c) -> surroundedDestinationIsReported(k, c));
+			arena.test("contact_path", (k, c) -> pathAroundContactBlocks(k, c));
+			arena.test("goto_new_fire_edge", (k, c) -> walkPastNewBurnEdge(k, c, false));
+			arena.test("goto_fire_edge_outside_scan", (k, c) -> walkPastNewBurnEdge(k, c, true));
 		}
 		suite.finish();
 	}
@@ -793,5 +809,180 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(pos));
 		check(k.waitUntil(30, mc -> mc.player.blockPosition().equals(pos)), "測試起點不同：" + k.myPos());
 		k.agent().events.drainAll();
+	}
+
+	// ---- 戰鬥場地的情境 ----
+
+	/** 骷髏的射程(26.3 javap AbstractSkeleton：RangedBowAttackGoal 攻擊半徑 15)。 */
+	private static final double SKELETON_RANGE = 15;
+
+	/**
+	 * 回家的直線旁邊有怪(不動的骷髏和殭屍)：走到家，一路都在骷髏射程外。
+	 * 回程時骷髏已經不在了(移走)，但脫身時記下了牠的位置：照樣在射程外。離殭屍多遠只印出來(沒有原版依據的距離)。
+	 * 簡化：骷髏和殭屍都沒有 AI；「看不到了」是用 tp 把骷髏移到 300 格外，記憶是程式直接記下的。
+	 */
+	private void routeHomeAvoidsGroup(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		BlockPos home = c.offset(0, 0, 40);
+		BlockPos skel = c.offset(5, 0, 20), zomb = c.offset(4, 0, 6);
+		k.cmd("summon minecraft:skeleton " + TestKit.pos(skel) + " {NoAI:1b,PersistenceRequired:1b}");
+		k.cmd("summon minecraft:zombie " + TestKit.pos(zomb) + " {NoAI:1b,PersistenceRequired:1b}");
+		// 帶 NBT 叫出來的骷髏不會自動拿弓；沒弓的骷髏是近戰怪(只繞 8 格)
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.ctx.waitTicks(10);
+		double[] min = walk(k, home, List.of(skel, zomb));
+		System.out.println("[data] 去程：離骷髏最近 " + Math.round(min[0]) + " 格、離殭屍最近 " + Math.round(min[1]) + " 格、到家=" + (min[2] > 0));
+		check(min[2] > 0, "應該走到家");
+		check(min[0] >= SKELETON_RANGE, "回家應該繞開骷髏到射程外(最近 " + fmtD(min[0]) + " 格)");
+
+		// 記住剛才那群怪的位置，再把骷髏移走(看不到了)、殭屍清掉：回程照樣繞開骷髏原本的位置
+		k.ctx.runOnClient(mc -> k.agent().danger.remember(mc, null, 64, k.agent().tick()));
+		k.cmd("tp @e[type=minecraft:skeleton] " + c.getX() + " " + c.getY() + " " + (c.getZ() - 300));
+		k.cmd("kill @e[type=minecraft:zombie]");
+		k.ctx.waitTicks(20);
+		double[] back = walk(k, c, List.of(skel));
+		System.out.println("[data] 回程(骷髏已移走、靠記憶)：離原位置最近 " + Math.round(back[0]) + " 格、到達=" + (back[2] > 0));
+		check(back[2] > 0, "回程應該走到");
+		check(back[0] >= SKELETON_RANGE, "回程應該照記憶繞開骷髏原本的位置(最近 " + fmtD(back[0]) + " 格)");
+		k.ctx.runOnClient(mc -> k.agent().danger.clear());
+		System.out.println("[ok] 回家繞開怪：骷髏 " + Math.round(min[0]) + " 格、殭屍 " + Math.round(min[1]) + " 格、靠記憶 " + Math.round(back[0]) + " 格");
+	}
+
+	/**
+	 * 目的地被怪圍住：goto 不卡住，回報 destination_hostile 給 AI。
+	 * 簡化：圍住目的地的怪都沒有 AI。
+	 */
+	private void surroundedDestinationIsReported(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c);
+		BlockPos home = c.offset(0, 0, -25);
+		for (int[] o : new int[][]{{3, 0}, {-3, 0}, {0, 3}}) {
+			k.cmd("summon minecraft:zombie " + TestKit.pos(home.offset(o[0], 0, o[1])) + " {NoAI:1b,PersistenceRequired:1b}");
+		}
+		k.cmd("summon minecraft:skeleton " + TestKit.pos(home.offset(0, 0, -5)) + " {NoAI:1b,PersistenceRequired:1b}");
+		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+		k.ctx.waitTicks(10);
+		var r = k.ai.call(k.ctx, "goto", args("x", home.getX(), "y", home.getY(), "z", home.getZ(), "wait_sec", 0));
+		k.ai.call(k.ctx, "stop");
+		check(r.ok(), "goto 不應該失敗：" + r.text());
+		check(r.text().contains("destination_hostile") && r.text().contains("zombie:3") && r.text().contains("skeleton:1"),
+			"目的地被怪圍住應該回報 destination_hostile：" + r.text());
+		System.out.println("[ok] 目的地被怪圍住：回報 destination_hostile");
+	}
+
+	/**
+	 * 尋路避開 Baritone 沒擋的碰到才傷人方塊(Hazards.PATH_UNGUARDED)：直線上橫著一排 5 格，凋零玫瑰和點著的營火交錯，
+	 * 兩端繞過去只多走幾格。goto 走過去，腳不踩進那排、沒被凋零、沒被燒、走到。照常生怪(晚上)。
+	 * 簡化：凋零玫瑰和營火是指令放的一排。
+	 */
+	private void pathAroundContactBlocks(TestKit k, BlockPos c) throws Exception {
+		fightReset(k, c.offset(-8, 0, 0));
+		k.difficulty("normal");
+		List<BlockPos> row = new java.util.ArrayList<>();
+		for (int dz = -2; dz <= 2; dz++) {
+			BlockPos b = c.offset(0, 0, dz);
+			row.add(b);
+			if (dz % 2 == 0) {
+				k.setBlock(b.below(), Blocks.DIRT.defaultBlockState());
+				k.setBlock(b, Blocks.WITHER_ROSE.defaultBlockState());
+			} else {
+				k.setBlock(b, Blocks.CAMPFIRE.defaultBlockState());
+			}
+		}
+		k.ctx.waitTicks(5);
+		check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(c).is(Blocks.WITHER_ROSE)), "凋零玫瑰應放得上去");
+		int mark = mark(k);
+		BlockPos to = c.offset(8, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		check(go.ok(), "goto 應能開始：" + go.text());
+		boolean[] stepped = {false}, hurt = {false};
+		StringBuilder why = new StringBuilder();
+		boolean arrived = k.waitUntil(20 * 20, mc -> {
+			BlockPos f = mc.player.blockPosition();
+			stepped[0] |= row.contains(f);
+			boolean w = mc.player.hasEffect(net.minecraft.world.effect.MobEffects.WITHER), fire = mc.player.isOnFire(), low = mc.player.getHealth() < 20;
+			if ((w || fire || low) && !hurt[0]) why.append("wither=").append(w).append(" fire=").append(fire).append(" hp=").append(mc.player.getHealth())
+				.append(" at=").append(String.format("%.2f,%.2f", mc.player.getX(), mc.player.getZ())).append(' ');
+			hurt[0] |= w || fire || low;
+			return f.distManhattan(to) <= 1 && !k.agent().tasks.hasActiveTask();
+		});
+		String log = since(k, mark);
+		k.ai.call(k.ctx, "stop");
+		for (BlockPos b : row) {
+			k.setBlock(b, Blocks.AIR.defaultBlockState());
+			k.setBlock(b.below(), Blocks.STONE.defaultBlockState());
+		}
+		check(arrived, "應走到目的地：" + log);
+		System.out.println("[contact_path] " + why);
+		check(!stepped[0], "不該踩進凋零玫瑰或營火那排：" + log);
+		check(!hurt[0], "不該被凋零或燒到(" + why + ")：" + log);
+		System.out.println("[ok] 尋路繞開凋零玫瑰和點著的營火");
+	}
+
+	/**
+	 * goto 已經算好路線後，路上才出現岩漿(在掃描範圍內或外)：走到，沒碰到岩漿、沒著火。
+	 * 簡化：岩漿是伺服器直接放的源頭，用 tick freeze 凍住不流。
+	 */
+	private void walkPastNewBurnEdge(TestKit k, BlockPos c, boolean outsideScan) throws Exception {
+		fightReset(k, c);
+		BlockPos edge = c.east(outsideScan ? 26 : 16);
+		BlockPos source = edge.south();
+		BlockPos to = c.east(29);
+		int mark = mark(k);
+		k.cmd("tick freeze");
+		try {
+			if (outsideScan) {
+				k.setBlock(source, Blocks.LAVA.defaultBlockState());
+				k.ctx.waitTicks(12);
+			}
+			check(k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "range", 0, "wait_sec", 0)).ok(),
+				"避火 goto 未啟動");
+			check(k.waitUntil(50, mc -> {
+				var path = Bari.b().getPathingBehavior().getCurrent();
+				return path != null && path.getPath().positions().contains(edge);
+			}), "原始路線未經過待測落腳點");
+			if (!outsideScan) {
+				k.setBlock(source.below(), Blocks.NETHERRACK.defaultBlockState());
+				k.setBlock(source, Blocks.FIRE.defaultBlockState());
+			}
+			boolean[] touched = {false};
+			boolean[] burned = {false};
+			boolean arrived = k.waitUntil(220, mc -> {
+				BlockPos at = mc.player.blockPosition();
+				touched[0] |= at.equals(edge);
+				burned[0] |= mc.player.isOnFire();
+				return at.equals(to);
+			});
+			long replans = since(k, mark).lines().filter(line -> line.contains("burn edge")).count();
+			String result = (outsideScan ? "遠距岩漿" : "途中起火") + " 到達=" + arrived + "，經過危險落腳點=" + touched[0]
+				+ "，著火=" + burned[0] + "，重算次數=" + replans;
+			System.out.println("[comparison] " + result);
+			check(arrived && !touched[0] && !burned[0], result);
+		} finally {
+			k.ai.call(k.ctx, "stop");
+			k.setBlock(source, Blocks.AIR.defaultBlockState());
+			k.setBlock(source.below(), Blocks.STONE.defaultBlockState());
+			k.cmd("tick unfreeze");
+		}
+	}
+
+	/** goto 到 to，每 tick 記下離各點的最近水平距離；回傳 [離第 1 點, 離第 2 點, 到了沒(1/0)]。 */
+	private static double[] walk(TestKit k, BlockPos to, List<BlockPos> points) {
+		var r = k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "wait_sec", 0));
+		check(r.ok(), "goto 失敗：" + r.text());
+		double[] min = {1e9, 1e9, 0};
+		for (int t = 0; t < 20 * 45; t++) {
+			var pos = k.ctx.computeOnClient(mc -> mc.player.position());
+			for (int i = 0; i < points.size() && i < 2; i++) {
+				var pt = points.get(i);
+				double dx = pos.x - (pt.getX() + 0.5), dz = pos.z - (pt.getZ() + 0.5);
+				min[i] = Math.min(min[i], Math.sqrt(dx * dx + dz * dz));
+			}
+			if (!k.agent().tasks.hasActiveTask()) break;
+			k.ctx.waitTick();
+		}
+		var end = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
+		min[2] = end.distManhattan(to) <= 3 ? 1 : 0;
+		k.ai.call(k.ctx, "stop");
+		return min;
 	}
 }

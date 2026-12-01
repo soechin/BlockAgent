@@ -29,7 +29,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.placeRedBed;
 
 /**
- * 觀察類工具與事件：get_surroundings、find_blocks、inspect_area、讀告示牌和書、成熟作物、隊友睡覺、天亮。
+ * 觀察類工具與事件：get_surroundings、find_blocks、inspect_area、讀告示牌和書、成熟作物、隊友睡覺、天亮、昏暗與怪群的危險提醒。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ObserveGameTest implements FabricClientGameTest {
@@ -61,6 +61,14 @@ public class ObserveGameTest implements FabricClientGameTest {
 			arena.test("find_blocks_height", this::findBlocksHeight);
 			arena.test("friend_sleeping_event", this::friendSleepingEvent);
 			arena.test("daybreak_event", (k, c) -> daybreakEvent(k));
+		}
+		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
+		try (var arena = suite.optInArena(TestKit::fightArena)) {
+			arena.test("danger", (k, c) -> {
+				// 白天的暗處開始；其他情境在晚上
+				k.cmd("time set 1000");
+				darknessIsAdvisory(k, c);
+			});
 		}
 		suite.finish();
 	}
@@ -373,5 +381,68 @@ public class ObserveGameTest implements FabricClientGameTest {
 
 		k.cmd("time set 1000");
 		System.out.println("[ok] daybreak 事件");
+	}
+
+	// ---- 戰鬥場地的情境 ----
+
+	/**
+	 * 短暫進出暗處、持續昏暗、補光，以及黑暗中遇到威脅的事件。
+	 * 簡化：暗處是指令蓋的 3×3 石頭小屋；白天、晚上用 time set 直接跳；怪群是 3 隻沒有 AI 的殭屍。
+	 */
+	private void darknessIsAdvisory(TestKit k, BlockPos c) {
+		k.clearInventory();
+		BlockPos dark = c.east(12);
+		String bounds = TestKit.pos(dark.offset(-1, 0, -1)) + " " + TestKit.pos(dark.offset(1, 2, 1));
+		k.cmd("fill " + bounds + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(dark) + " " + TestKit.pos(dark.above()) + " minecraft:air");
+		k.ctx.waitTicks(20);
+		k.agent().events.drainAll();
+
+		k.cmd("tp @p " + TestKit.pos(dark));
+		k.ctx.waitTicks(25);
+		String brief = k.ai.call(k.ctx, "get_self").text();
+		check(brief.contains("danger=medium reasons=dark,gear_weak")
+			&& brief.contains("block_light=0 sky_light=0 sky_visible=false"), "白天的暗處應是中度風險：" + brief);
+		check(!brief.contains("low_light:") && !brief.contains("danger_rising:"), "短暫昏暗不應發出告警：" + brief);
+
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(10);
+		k.cmd("tp @p " + TestKit.pos(dark));
+		k.ctx.waitTicks(40);
+		String early = k.ai.call(k.ctx, "get_self").text();
+		check(!early.contains("low_light:"), "回到亮處後應重新計算昏暗時間：" + early);
+		k.ctx.waitTicks(25);
+		String sustained = k.ai.call(k.ctx, "get_self").text();
+		check(sustained.lines().anyMatch(line -> line.contains("low_light: danger=medium")
+				&& line.contains("pos=" + TestKit.pos(dark).replace(' ', ','))
+				&& line.contains("block_light=0 sky_light=0 sky_visible=false"))
+			&& !sustained.contains("danger_rising:"),
+			"持續昏暗應送出附光照與座標的提醒：" + sustained);
+		k.ctx.waitTicks(25);
+		String repeated = k.ai.call(k.ctx, "get_self").text();
+		check(!repeated.contains("low_light:"), "同一段昏暗只提醒一次：" + repeated);
+		k.setBlock(dark, Blocks.TORCH.defaultBlockState());
+		k.ctx.waitTicks(15);
+		String lit = k.ai.call(k.ctx, "get_self").text();
+		check(lit.contains("danger=low"), "補光後應回到低度風險：" + lit);
+
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + bounds + " minecraft:air");
+		k.cmd("time set 18000");
+		k.setBlock(c.east(), Blocks.TORCH.defaultBlockState());
+		k.ctx.waitTicks(15);
+		String outdoorLit = k.ai.call(k.ctx, "get_self").text();
+		check(outdoorLit.contains("danger=low reasons=outdoors,gear_weak"), "夜間露天的火把應照亮腳下：" + outdoorLit);
+
+		k.setBlock(c.east(), Blocks.AIR.defaultBlockState());
+		for (int z = 0; z < 3; z++) {
+			k.cmd("execute at @p run summon minecraft:zombie ~20 ~ ~" + z + " {NoAI:1b,PersistenceRequired:1b}");
+		}
+		k.ctx.waitTicks(22);
+		String high = k.ai.call(k.ctx, "get_self").text();
+		check(high.contains("danger_rising: danger=high") && high.contains("hostiles:3")
+			&& !high.contains("low_light:"), "遇到怪群應直接告警：" + high);
+		k.cmd("kill @e[type=minecraft:zombie]");
+		System.out.println("[ok] 短暫昏暗、持續提醒、補光與怪群告警");
 	}
 }

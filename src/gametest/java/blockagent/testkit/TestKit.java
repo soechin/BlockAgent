@@ -1,6 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.game.Agent;
+import blockagent.game.reflex.Reflexes;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -15,9 +16,17 @@ import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.skeleton.Skeleton;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -478,5 +487,148 @@ public final class TestKit {
 		boolean seen = ctx.computeOnClient(mc -> mc.level.players().stream().anyMatch(p -> p.getName().getString().equals(name)));
 		check(seen, "客戶端看不到假玩家 " + name);
 		return f;
+	}
+
+	// ---- 戰鬥情境共用 ----
+
+	/**
+	 * 戰鬥場地：30 格石頭平地、晚上、怪不破壞方塊(苦力怕炸了也不破壞場地)。
+	 * 戰鬥情境共同的簡化：時間固定在 18000 不會天亮；怪用指令或程式生在固定位置，一生出來就在附近；
+	 * 裝備直接給；每個情境開頭用 {@link #fightReset} 清掉所有怪、補滿血和飢餓、清空背包、回到中央。
+	 */
+	public static BlockPos fightArena(TestKit k) {
+		BlockPos c = k.myPos();
+		k.flatArena(c, 30);
+		k.cmd("gamerule mob_griefing false");
+		k.start();
+		k.cmd("time set 18000");
+		return c;
+	}
+
+	/** 上次 {@link #fightReset} 時 ActionLog 的行數，{@link #alive} 從這裡找有沒有死過。 */
+	private static int resetMark;
+
+	/** 清掉怪物、等反射結束、補滿血和飢餓、清空背包、回到場地中央。 */
+	static void fightReset(TestKit k, BlockPos c) {
+		k.cmd("kill @e[type=!minecraft:player]");
+		k.ai.call(k.ctx, "stop");
+		k.waitUntil(20 * 10, mc -> k.agent().reflexes.active() != Reflexes.Kind.RETREAT
+			&& k.agent().reflexes.active() != Reflexes.Kind.SELF_DEFENSE);
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setHealth(p.getMaxHealth());
+			p.getFoodData().setFoodLevel(20);
+			p.getFoodData().setSaturation(5);
+		});
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		try {
+			resetMark = mark(k);
+		} catch (Exception e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	/** 在測試執行緒上每 10 tick 檢查一次(條件可以查伺服器)。 */
+	static boolean waitFor(TestKit k, int maxTicks, java.util.function.BooleanSupplier cond) {
+		for (int i = 0; i < maxTicks; i += 10) {
+			if (cond.getAsBoolean()) return true;
+			k.ctx.waitTicks(10);
+		}
+		return cond.getAsBoolean();
+	}
+
+	static String summaries(String log) {
+		return String.join(" ; ", TestKit.fightSummaries(log));
+	}
+
+	/** 打這種怪的 fight_summary(沒有回傳空字串)。 */
+	static String summaryOf(String log, String target) {
+		for (String part : summaries(log).split(" ; ")) if (part.contains("targets=" + target) || part.contains("," + target)) return part;
+		return "";
+	}
+
+	/** 從上次 reset 到現在都沒死過：只看當下血量會漏掉「死了又自動重生」(重生後是滿血)。 */
+	static boolean alive(TestKit k) {
+		return k.ctx.computeOnClient(mc -> mc.player.isAlive() && mc.player.getHealth() > 0) && !since(k, resetMark).contains("死在 ");
+	}
+
+	static String fmtD(double d) {
+		return String.format(java.util.Locale.ROOT, "%.2f", d);
+	}
+
+	static int mobCount(TestKit k, EntityType<?> type) {
+		return k.server.computeOnServer(s -> s.overworld().getEntities(type, e -> e.isAlive()).size());
+	}
+
+	static int mark(TestKit k) throws Exception {
+		return Files.readAllLines(k.agent().log.file()).size();
+	}
+
+	static String since(TestKit k, int mark) {
+		try {
+			List<String> lines = Files.readAllLines(k.agent().log.file());
+			// ActionLog 是 Gson 寫的 JSON：= < > & ' 會被跳脫
+			return String.join("\n", lines.subList(Math.min(mark, lines.size()), lines.size()))
+				.replace("\\u003d", "=").replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&").replace("\\u0027", "'");
+		} catch (Exception e) {
+			return "(log unreadable: " + e + ")";
+		}
+	}
+
+	static boolean waitLog(TestKit k, int mark, String needle, int maxTicks) {
+		for (int i = 0; i < maxTicks; i += 10) {
+			if (since(k, mark).contains(needle)) return true;
+			k.ctx.waitTicks(10);
+		}
+		return since(k, mark).contains(needle);
+	}
+
+	static void giveIronArmor(TestKit k) {
+		giveArmor(k, "iron");
+	}
+
+	static void giveArmor(TestKit k, String material) {
+		for (String part : List.of("helmet", "chestplate", "leggings", "boots")) {
+			k.give("minecraft:" + material + "_" + part, 1);
+		}
+	}
+
+	static boolean anyReflex(TestKit k) {
+		return k.agent().reflexes.active() != null;
+	}
+
+	/** 離自己最近的骷髏或殭屍有幾格(沒有了回傳很大的數)。 */
+	static double nearestGroupMob(TestKit k) {
+		var me = k.ctx.computeOnClient(mc -> mc.player.position());
+		return k.server.computeOnServer(s -> {
+			double best = 1e9;
+			for (var e : s.overworld().getEntities(EntityTypes.SKELETON, x -> x.isAlive())) best = Math.min(best, e.position().distanceTo(me));
+			for (var e : s.overworld().getEntities(EntityTypes.ZOMBIE, x -> x.isAlive())) best = Math.min(best, e.position().distanceTo(me));
+			return best;
+		});
+	}
+
+	/** 舉劍盾、穿鑽石套打附近的怪；回傳開戰前的紀錄位置。 */
+	static int gearUp(TestKit k, BlockPos c, boolean shield) throws Exception {
+		fightReset(k, c);
+		k.difficulty("normal");
+		giveArmor(k, "diamond");
+		k.give("minecraft:diamond_sword", 1);
+		if (shield) k.give("minecraft:shield", 1);
+		return mark(k);
+	}
+
+	static void spawnStationaryArcher(ServerPlayer player, BlockPos pos) {
+		var level = player.level();
+		Skeleton archer = EntityTypes.SKELETON.create(level, EntitySpawnReason.COMMAND);
+		check(archer != null, "應能生成骷髏射手");
+		archer.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+		archer.setNoAi(true);
+		archer.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+		archer.setAggressive(true);
+		level.addFreshEntity(archer);
 	}
 }
