@@ -4,6 +4,7 @@ import baritone.api.pathing.goals.GoalNear;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
+import blockagent.game.OwnershipTracker;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * 種田：till_and_plant(鋤地+播種)與 harvest(收成自己種的作物並補種)。
@@ -72,6 +74,12 @@ public final class FarmTask extends Task {
 	private int waitTicks;
 	private Block harvestedCrop;
 	private boolean pickingUp;
+	/**
+	 * 鋤地後等伺服器回送耕地上方那格才播種。原版 ServerGamePacketListenerImpl.handleUseItemOn 處理完點擊，
+	 * 會立刻回送點擊格與 clickedPos.relative(face) 兩格的方塊更新；若照客戶端預測的耕地搶先播種，
+	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢(S7.4)。
+	 */
+	private CompletableFuture<OwnershipTracker.Confirmation> tillEcho;
 	private final java.util.List<String> skipped = new java.util.ArrayList<>();
 
 	public FarmTask(Agent agent, Mode mode, List<BlockPos> targets, Item seed, boolean replant) {
@@ -139,12 +147,15 @@ public final class FarmTask extends Task {
 			case ACT -> {
 				if (mode == Mode.TILL_AND_PLANT) {
 					BlockState st = mc.level.getBlockState(cur());
+					tillEcho = null;
 					if (!st.is(Blocks.FARMLAND)) {
 						if (!Inv.selectInHand(mc, s -> s.is(ItemTags.HOES))) {
 							fail(ErrorCode.MISSING_TOOL, "hoe is gone");
 							return;
 						}
-						Moves.useOnWithShieldBypass(mc, cur(), Direction.UP);
+						if (Moves.useOnWithShieldBypass(mc, cur(), Direction.UP).consumesAction()) {
+							tillEcho = agent.tracker.confirmBlockUpdate(mc.level, cur().above());
+						}
 					}
 					phase = Phase.WAIT;
 				} else {
@@ -171,6 +182,9 @@ public final class FarmTask extends Task {
 				waitTicks++;
 				if (mode == Mode.TILL_AND_PLANT) {
 					if (mc.level.getBlockState(cur()).is(Blocks.FARMLAND)) {
+						// 伺服器沒回時由 OwnershipTracker 在 CONFIRM_TICKS 後以 timeout 結束，不會卡住
+						if (tillEcho != null && !tillEcho.isDone()) return;
+						tillEcho = null;
 						if (!Inv.selectInHand(mc, s -> s.getItem() == seed)) {
 							fail(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(seed));
 							return;
