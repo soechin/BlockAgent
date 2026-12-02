@@ -72,6 +72,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
 			arena.test("dig_tunnel_guards", this::digTunnelGuards);
 			arena.test("dig_tunnel_flat", this::digTunnelFlat);
+			arena.test("fish_reachable_shore", this::fishReachableShore);
+			arena.test("tunnel_missed_torch", this::tunnelMissedTorch);
 			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 		}
@@ -1025,4 +1027,46 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop");
 		return min;
 	}
+	/** 平地上的定距水池；近池架高、下池與地面相接。拋竿和咬鉤皆使用原版。 */
+	private void fishReachableShore(TestKit k, BlockPos c) {
+		BlockPos suspended = c.offset(0, 6, -2), accessible = c.offset(11, -1, 0);
+		k.give("fishing_rod", 1);
+		k.onServer(s -> {
+			var level = s.overworld();
+			for (BlockPos b : BlockPos.betweenClosed(suspended.offset(-2, -1, -2), suspended.offset(2, 0, 2))) {
+				boolean pool = b.getY() == suspended.getY() && Math.abs(b.getX() - suspended.getX()) <= 1
+					&& Math.abs(b.getZ() - suspended.getZ()) <= 1;
+				level.setBlockAndUpdate(b, pool ? Blocks.WATER.defaultBlockState() : Blocks.STONE.defaultBlockState());
+			}
+			for (BlockPos b : BlockPos.betweenClosed(accessible.offset(-1, 0, -2), accessible.offset(2, 0, 2))) {
+				level.setBlockAndUpdate(b, Blocks.WATER.defaultBlockState());
+			}
+		});
+		k.ctx.waitTicks(10);
+		var reply = k.ai.call(k.ctx, "fish", args("count", 16, "max_sec", 60, "wait_sec", 0));
+		check(reply.ok(), "應開始尋找可達岸位：" + reply.text());
+		check(k.waitUntil(240, mc -> mc.player.fishing != null
+			&& mc.player.fishing.blockPosition().distManhattan(accessible) <= 5), "應到可達的下層水池拋竿：" + k.myPos());
+		String result = k.eventsUntil("stopped=time_up", 70);
+		check(result.contains("task_done") && result.contains("stopped=time_up") && result.contains("inv_change="),
+			"指定 16 尾而時限到時應回傳已收取的部分漁獲：" + result);
+	}
+
+	/** 雪層提供可站立的地板但頂面無完整支撐。首個缺位保留回報，後一步補插成功。 */
+	private void tunnelMissedTorch(TestKit k, BlockPos c) {
+		BlockPos unlit = c.east(), next = c.east(2);
+		k.give("diamond_pickaxe", 1);
+		k.give("torch", 4);
+		var snow = Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 7);
+		k.setBlock(unlit.below(2), Blocks.STONE.defaultBlockState());
+		k.setBlock(unlit.below(), snow);
+		k.ctx.waitTicks(6);
+		var start = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 2, "torch_every", 1, "wait_sec", 0));
+		check(start.ok() && start.text().contains("torch_est_dark=2"), "開工應回報全暗火把估算：" + start.text());
+		String result = k.eventsUntil("task_done", 15);
+		check(result.contains("torch_missing=" + blockagent.game.Fmt.pos(unlit)) && result.contains("torches_placed=1"),
+			"首個未插位置應可查，後一步應補插：" + result);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(next).is(Blocks.TORCH)), "後一步應有火把");
+	}
+
 }

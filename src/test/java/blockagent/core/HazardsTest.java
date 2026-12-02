@@ -295,11 +295,9 @@ class HazardsTest {
 
 	@Test
 	void pathCost() {
-		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, false, false));
-		assertEquals(Hazards.COST_INF, Hazards.pathCost(true, true, true));
-		assertEquals(10, Hazards.pathCost(false, true, false));
-		assertEquals(10, Hazards.pathCost(false, false, true));
-		assertEquals(1, Hazards.pathCost(false, false, false));
+		assertEquals(10, Hazards.pathCost(true, false));
+		assertEquals(10, Hazards.pathCost(false, true));
+		assertEquals(1, Hazards.pathCost(false, false));
 		// Baritone 沒擋的：凋零玫瑰、點著的營火相鄰 1 格(含斜角、頭那層)，仙人掌前後左右；甜莓叢 Baritone 本來就不穿過，熄滅的營火不傷人
 		java.util.Map<String, String> ids = java.util.Map.of("0,0,0", "wither_rose", "10,1,10", "soul_campfire", "20,0,20", "cactus",
 			"30,0,30", "sweet_berry_bush", "40,0,40", "campfire_unlit");
@@ -373,4 +371,18 @@ class HazardsTest {
 		double partial = Hazards.seenPercent(4.5, 65.5, 0.5, player, (ax, ay, az, bx, by, bz) -> ay >= 65.0);
 		assertTrue(partial > 0.2 && partial < 0.8, "半身掩體露出應在 0.2–0.8，實際=" + partial);
 	}
+	@Test
+	void breathPathAllowsOnlyEgressFromTheCloudItStartedIn() {
+		var first = new DragonPolicy.Cloud(0, 64, 0, 1);
+		var second = new DragonPolicy.Cloud(4, 64, 0, 1);
+		var both = java.util.List.of(first, second);
+		assertTrue(Hazards.breathPathBlocked(-2, 64, 0, 0, 64, 0, both, false));
+		assertTrue(Hazards.breathPathBlocked(-2, 64, 0, 2, 64, 0, both, true));
+		assertFalse(Hazards.breathPathBlocked(0, 64, 0, 2, 64, 0, both, true));
+		assertTrue(Hazards.breathPathBlocked(0, 64, 0, 4, 64, 0, both, true));
+		assertFalse(Hazards.breathPathBlocked(-2, 66, 0, 2, 66, 0, both, false));
+		assertTrue(Hazards.breathPathBlocked(-2, 66, 0, 2, 62, 0, both, false));
+		assertFalse(Hazards.breathPathBlocked(-2, 64, 1, 2, 64, 1, both, false));
+	}
+
 }

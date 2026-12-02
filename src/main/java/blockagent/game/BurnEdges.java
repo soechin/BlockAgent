@@ -21,11 +21,8 @@ import java.util.Set;
  *       切角或被擊退就會碰到燒起來。</li>
  *   <li>碰到 Baritone 沒擋的碰到才傷人方塊({@link Hazards#pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌前後左右)×10，跟岩漿、火一樣。
  *       甜莓叢、細雪、岩漿塊、走進仙人掌 Baritone 本來就不走。</li>
- *   <li>龍息雲裡的落腳格(格子中央碰到雲，{@link Hazards#breathTouches})不能走({@link Hazards#COST_INF})：雲最多 30 秒就散，擋路時繞路或等。
- *       Baritone 先檢查動作成本是不是 COST_INF 再乘這個倍數(baritone 1.20.0 javap AStarPathFinder.calculate0)，
- *       所以乘上去後一步至少 10⁶，有別的路一定走別的路；完全沒有別的路時 Baritone 仍可能算出穿過去的路線，由 breath_avoid 反射兜底。</li>
  * </ul>
- * 主執行緒每 10 tick 掃一次玩家周圍，Baritone 在背景執行緒只讀快照(AvoidanceMixin)。
+ * 主執行緒每 10 tick 掃描地形，每 tick 更新龍息。Baritone 在背景執行緒讀取不可變快照。
  */
 public final class BurnEdges {
 	public static final int RANGE = 24;
@@ -33,6 +30,16 @@ public final class BurnEdges {
 	/** 供客戶端與 Baritone 背景執行緒讀取：落腳格 → 成本倍數。 */
 	private volatile Map<BlockPos, Double> costs = Map.of();
 	private volatile Set<BlockPos> snapshot = Set.of();
+	/** 供 Baritone 背景執行緒評估移動的龍息快照。 */
+	private volatile List<DragonPolicy.Cloud> clouds = List.of();
+
+	public List<DragonPolicy.Cloud> clouds() {
+		return clouds;
+	}
+
+	public void refreshBreath(Minecraft mc) {
+		clouds = List.copyOf(HazardScan.clouds(mc, RANGE));
+	}
 
 	/** 成本不是 1 的落腳格(換新快照時是新的物件，可以用 == 比較有沒有變)。 */
 	public Set<BlockPos> snapshot() {
@@ -47,6 +54,7 @@ public final class BurnEdges {
 	public void clear() {
 		costs = Map.of();
 		snapshot = Set.of();
+		clouds = List.of();
 	}
 
 	public void refresh(Minecraft mc) {
@@ -84,7 +92,6 @@ public final class BurnEdges {
 			return ix >= 0 && iy >= 0 && iz >= 0 && ix < w && iy < h && iz < w && burn[(iy * w + ix) * w + iz];
 		};
 		Hazards.Blocks ids = HazardScan.blocks(level);
-		List<DragonPolicy.Cloud> clouds = HazardScan.breathClouds(level, mc.player.getBoundingBox().inflate(RANGE));
 		Map<BlockPos, Double> out = new HashMap<>();
 		for (int y = 1; y < h - 1; y++) {
 			for (int x = 1; x < w - 1; x++) {
@@ -92,8 +99,7 @@ public final class BurnEdges {
 					int i = (y * w + x) * w + z;
 					if (!noFluid[i] || !solid[i - w * w]) continue;
 					int bx = x0 + x, by = y0 + y, bz = z0 + z;
-					boolean inBreath = !clouds.isEmpty() && !solid[i] && Hazards.breathTouches(bx + 0.5, by, bz + 0.5, clouds);
-					double cost = Hazards.pathCost(inBreath, Hazards.burnTouches(burning, bx, by, bz), Hazards.pathContact(ids, bx, by, bz));
+					double cost = Hazards.pathCost(Hazards.burnTouches(burning, bx, by, bz), Hazards.pathContact(ids, bx, by, bz));
 					if (cost != 1) out.put(new BlockPos(bx, by, bz), cost);
 				}
 			}

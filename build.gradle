@@ -74,8 +74,8 @@ dependencies {
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	// Baritone：編譯只用 API；開發環境執行用未混淆版(內部類別名稱不變，Mixin 才掛得上)
-	compileOnly "cabaletta:baritone-api-fabric:${project.baritone_version}"
+	// Baritone：尋路 Mixin 使用未混淆版的內部類別，正式版由外部提供同一個 jar。
+	compileOnly "cabaletta:baritone-unoptimized-fabric:${project.baritone_version}"
 	runtimeOnly "cabaletta:baritone-unoptimized-fabric:${project.baritone_version}"
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"

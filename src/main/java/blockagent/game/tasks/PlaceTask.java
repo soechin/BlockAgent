@@ -26,7 +26,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class PlaceTask extends Task {
 	private static final int TURN_TICKS = 3;
-	private static final int CONFIRM_TIMEOUT = 200;
 
 	private enum Phase {TURN, CONFIRM}
 
@@ -132,7 +131,7 @@ public final class PlaceTask extends Task {
 				}
 				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 				confirmSentTick = agent.tick();
-				confirm = agent.tracker.confirmPlacement(level, pos);
+				confirm = agent.tracker.confirmPlacement(level, pos, plan.predicted().getBlock());
 				phase = Phase.CONFIRM;
 				ticks = 0;
 			}
@@ -144,13 +143,7 @@ public final class PlaceTask extends Task {
 						+ " instead of placing", sneak ? "check that the target face accepts this block" : "use sneak=true, or pick a non-interactive neighbor");
 					return;
 				}
-				if (!confirm.isDone()) {
-					if (ticks > CONFIRM_TIMEOUT) {
-						setLogDetail("confirm_sent=" + confirmSentTick + " confirm_recv=" + agent.tick() + " confirm_outcome=timeout");
-						fail(ErrorCode.TIMEOUT, "no server confirmation for the placement");
-					}
-					return;
-				}
+				if (!confirm.isDone()) return;
 				OwnershipTracker.Confirmation result = confirm.join();
 				BlockState st = result.state();
 				if (st == null) {

@@ -174,8 +174,15 @@ public final class Observation {
 	static String truncate(StringBuilder sb, int hidden, String hint) {
 		String s = sb.toString();
 		if (s.length() <= MAX_CHARS && hidden == 0) return s;
-		if (s.length() > MAX_CHARS) s = s.substring(0, s.lastIndexOf('\n', MAX_CHARS) > 0 ? s.lastIndexOf('\n', MAX_CHARS) : MAX_CHARS);
-		return s + "\n" + Kv.of().put("truncated", true).putIf(hidden > 0, "hidden", hidden) + " | hint=" + hint;
+		String suffix = "\n" + Kv.of().put("truncated", true).putIf(hidden > 0, "hidden", hidden) + " | hint=" + hint;
+		int usable = MAX_CHARS - suffix.length();
+		if (s.length() > usable) {
+			int lineEnd = s.lastIndexOf('\n', usable);
+			int end = lineEnd > 0 ? lineEnd : usable;
+			if (end > 0 && Character.isHighSurrogate(s.charAt(end - 1))) end--;
+			s = s.substring(0, end);
+		}
+		return s + suffix;
 	}
 
 	/** 遊戲內時間(S3.2)：{@code time=day dusk_in=5min weather=clear}，切點見 {@link DayClock}。 */
@@ -477,6 +484,8 @@ public final class Observation {
 		sb.append('\n').append(biomeSummary(mc, feet, underground));
 		if (mc.level.dimension().equals(Level.OVERWORLD)) sb.append('\n').append(timeOfDay(mc));
 
+		if (mc.level.dimension().equals(Level.END)) endFight(mc, sb, eye);
+
 		sb.append('\n').append(Kv.of("blocks").put("r", radius));
 		int groupsShown = 0, hidden = 0;
 		int cap = detail ? 20 : 8;
@@ -607,7 +616,6 @@ public final class Observation {
 			}
 		}
 		if (!anyMob) sb.append(" none");
-		if (mc.level.dimension().equals(Level.END)) endFight(mc, sb, eye);
 		// 物品展示框(S3.2a)：只列非空展示框的物品、座標、貼附方向與相對方位
 		frames.sort(Comparator.comparingDouble(f -> f.distanceToSqr(p)));
 		int maxFrames = detail ? 20 : 8;

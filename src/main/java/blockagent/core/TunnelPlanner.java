@@ -214,6 +214,11 @@ public final class TunnelPlanner {
 		return dropDepth > MAX_SAFE_DROP;
 	}
 
+	/** 全段昏暗時，以預定步數和照明間距估算火把用量。 */
+	public static int darkTorchEstimate(int steps, int torchEvery) {
+		return torchEvery <= 0 ? 0 : steps / torchEvery;
+	}
+
 	/** 此節點是否需要補插火把(開啟照明、間隔達標且方塊亮度 <= 7)。 */
 	public static boolean shouldPlaceTorch(int torchEvery, int stepsSinceTorch, int blockLight) {
 		return torchEvery > 0 && stepsSinceTorch >= torchEvery && blockLight <= TORCH_LIGHT_THRESHOLD;

@@ -88,7 +88,7 @@ public final class Hud {
 			case ON_FIRE -> "滅火";
 			case FALL -> "防摔";
 			case BLAST_AVOID -> "躲爆炸";
-			case BREATH_AVOID -> "躲龍息";
+			case BREATH_AVOID -> "躲龍";
 			case RETREAT -> "撤退";
 			case SELF_DEFENSE -> "自衛";
 			case EAT -> "進食";

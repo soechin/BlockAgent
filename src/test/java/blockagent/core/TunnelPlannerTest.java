@@ -119,4 +119,12 @@ class TunnelPlannerTest {
 		assertFalse(TunnelPlanner.arrivedAtStep(48.5, 42.6, -18.5, 48, 42, -19), "跳在半空中不可算到位");
 		assertFalse(TunnelPlanner.arrivedAtStep(47.9, 41.875, -18.5, 48, 42, -19), "水平距離過遠不可算到位");
 	}
+	@Test
+	void estimatesTorchUseForAnUnlitRoute() {
+		assertEquals(8, TunnelPlanner.darkTorchEstimate(64, 8));
+		assertEquals(1, TunnelPlanner.darkTorchEstimate(15, 8));
+		assertEquals(0, TunnelPlanner.darkTorchEstimate(7, 8));
+		assertEquals(0, TunnelPlanner.darkTorchEstimate(12, 0));
+	}
+
 }

@@ -1,9 +1,9 @@
 package blockagent.testkit;
 
 import blockagent.core.CombatPolicy;
+import blockagent.game.RuleGuard;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.Threats;
-import blockagent.game.tasks.ShootTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -228,7 +228,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 終界水晶在傷害半徑({@link ShootTask#CRYSTAL_HURT_RADIUS} = 12 格)內不射；退到範圍外射爆。換一塊空地，免得爆炸影響其他情境。
+	 * 終界水晶在傷害半徑({@link RuleGuard#CRYSTAL_HURT_RADIUS} = 12 格)內不射；退到範圍外射爆。換一塊空地，免得爆炸影響其他情境。
 	 * 簡化：水晶放在平地上(不在黑曜石柱頂、沒有籠子、沒有龍)；用 tp 退到範圍外，不是自己走開。
 	 */
 	private void crystalTooCloseThenShot(TestKit k, BlockPos c) {
@@ -237,7 +237,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		reset(k, c2);
 		k.give("bow", 1);
 		k.give("arrow", 8);
-		int tooClose = (int) ShootTask.CRYSTAL_HURT_RADIUS - 4; // 8 格 < 12 格爆炸傷害半徑
+		int tooClose = (int) RuleGuard.CRYSTAL_HURT_RADIUS - 4; // 8 格 < 12 格爆炸傷害半徑
 		int safeBack = 6; // 退 6 格後總距離 14 格 > 12 格
 		k.cmd("summon minecraft:end_crystal " + TestKit.pos(c2.offset(tooClose, 0, 0)) + " {ShowBottom:0b}");
 		k.ctx.waitTicks(5);

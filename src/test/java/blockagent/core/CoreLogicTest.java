@@ -185,6 +185,56 @@ class CoreLogicTest {
 	}
 
 	@Test
+	void overflowKeepsCriticalEventsAndPrefersLowerLevels() {
+		EventQueue q = new EventQueue(new FakeClock());
+		List<Event> dropped = new java.util.ArrayList<>();
+		q.setOnDrop(dropped::add);
+		q.add("task_done", Event.Level.PROMPT, "first");
+		q.add("session_ended", Event.Level.URGENT, "ended");
+		q.add("chat", Event.Level.BATCH, "old batch");
+		q.add("daybreak", Event.Level.PROMPT, "old prompt");
+		for (int i = 4; i < EventQueue.CAPACITY; i++) q.add("attacked", Event.Level.URGENT, "old urgent " + i);
+		q.add("chat", Event.Level.BATCH, "new batch");
+		q.add("rule_blocked", Event.Level.PROMPT, "new prompt");
+		q.add("attacked", Event.Level.URGENT, "new urgent");
+		q.add("attacked", Event.Level.URGENT, "new urgent 2");
+		q.add("chat", Event.Level.BATCH, "reject this batch");
+		assertEquals(List.of("old batch", "new batch", "old prompt", "new prompt", "reject this batch"),
+			dropped.stream().map(Event::text).toList());
+		q.add("attacked", Event.Level.URGENT, "new urgent 3");
+		assertEquals("old urgent 4", dropped.getLast().text());
+		var delivery = q.drain();
+		assertEquals(EventQueue.CAPACITY, delivery.events().size());
+		assertEquals(dropped.size(), delivery.dropped());
+		assertTrue(delivery.events().stream().anyMatch(e -> e.type().equals("session_ended")));
+		assertTrue(delivery.events().stream().anyMatch(EventQueue::taskConclusion));
+	}
+
+	@Test
+	void terminalOnlyOverflowCanRecoverTaskFromHistory() {
+		EventQueue q = new EventQueue(new FakeClock());
+		TaskResults history = new TaskResults();
+		history.remember(1, "task_done", "task_id=1");
+		q.add("task_done", Event.Level.PROMPT, "task_id=1");
+		q.add("session_ended", Event.Level.URGENT, "ended");
+		for (int i = 2; i <= EventQueue.CAPACITY; i++) {
+			q.add("task_cancelled", Event.Level.PROMPT, "task_id=" + i);
+			history.remember(i, "task_cancelled", "task_id=" + i);
+		}
+		var delivered = q.drain();
+		assertEquals(1, delivered.dropped());
+		assertTrue(delivered.events().stream().anyMatch(e -> e.type().equals("session_ended")));
+		assertFalse(delivered.events().stream().anyMatch(e -> e.text().equals("task_id=1")));
+		assertEquals("task_done task_id=1", history.get(1).line());
+		assertEquals(EventQueue.CAPACITY, history.get(0).id());
+		history.remember(201, "task_done", "task_id=201");
+		assertNull(history.get(1));
+		assertNotNull(history.get(2));
+		history.clear();
+		assertNull(history.get(0));
+	}
+
+	@Test
 	void awaitReturnsOnUrgentAndTimesOut() throws Exception {
 		EventQueue q = new EventQueue(Clock.SYSTEM);
 		long t0 = System.currentTimeMillis();
@@ -347,6 +397,24 @@ class CoreLogicTest {
 		assertTrue(l.isOwned(OW, c), "同一種方塊的狀態變化不影響");
 		l.onBlockUpdate(OW, c, "minecraft:stone", false, 300, false);
 		assertFalse(l.isOwned(OW, c), "被別人換掉");
+	}
+
+	@Test
+	void placementConfirmationIncludesTenElevenAndLastTick() {
+		OwnershipLedger ledger = new OwnershipLedger();
+		int[] delays = {10, 11, OwnershipLedger.CONFIRM_TICKS, OwnershipLedger.CONFIRM_TICKS + 1};
+		for (int delay : delays) {
+			long pos = OwnershipLedger.pack(delay, 64, 1);
+			ledger.expectPlacement(OW, pos, "minecraft:torch", 100);
+			boolean timely = delay <= OwnershipLedger.CONFIRM_TICKS;
+			assertEquals(timely, ledger.onBlockUpdate(OW, pos, "minecraft:torch", false, 100 + delay, true));
+			assertEquals(timely, ledger.isOwned(OW, pos));
+		}
+		long pos = OwnershipLedger.pack(0, 64, 1);
+		ledger.expectPlacement(OW, pos, "minecraft:torch", 100);
+		assertFalse(ledger.onBlockUpdate(OW, pos, "minecraft:stone", false, 110, false));
+		assertFalse(ledger.onBlockUpdate(OW, pos, "minecraft:torch", false, 111, false));
+		assertFalse(ledger.isOwned(OW, pos));
 	}
 
 	/** C2：同座標在不同維度互不影響。 */

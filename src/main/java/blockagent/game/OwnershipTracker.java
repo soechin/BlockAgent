@@ -1,6 +1,7 @@
 package blockagent.game;
 
 import blockagent.core.Event;
+import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.HuntTask;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -13,7 +14,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -39,7 +39,7 @@ public final class OwnershipTracker {
 	private record CommandChange(ClientLevel level, Predicate<BlockState> matches, long deadline, Consumer<BlockPos> confirmed) {
 	}
 
-	private record Placement(ClientLevel level, long sentTick, CompletableFuture<Confirmation> result) {
+	private record Placement(ClientLevel level, long sentTick, Block expected, CompletableFuture<Confirmation> result) {
 	}
 
 	/** 帳本的鍵：維度加位置(C2)。 */
@@ -76,8 +76,8 @@ public final class OwnershipTracker {
 	}
 
 	private void expect(String dim, BlockPos pos, BlockState expected) {
+		finishPending(pos, "overwritten");
 		agent.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(expected), now());
-		selfCaused.put(new Key(dim, pos.asLong()), now());
 	}
 
 	public boolean placementPending(BlockPos pos) {
@@ -86,17 +86,20 @@ public final class OwnershipTracker {
 	}
 
 	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
-	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos) {
-		long sentTick = now();
+	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos, Block expected) {
+		finishPending(pos, "overwritten");
 		var result = new CompletableFuture<Confirmation>();
-		BlockPos key = pos.immutable();
-		Placement prev = placements.put(key, new Placement(level, sentTick, result));
-		if (prev != null && !prev.result().isDone()) {
-			prev.result().complete(new Confirmation(null, prev.sentTick(), sentTick, "overwritten"));
-		}
-		CompletableFuture.delayedExecutor(BuildCommands.CONFIRM_TICKS * 50L, TimeUnit.MILLISECONDS)
-			.execute(() -> result.complete(new Confirmation(null, sentTick, now(), "timeout")));
+		placements.put(pos.immutable(), new Placement(level, now(), expected, result));
 		return result;
+	}
+
+	public CompletableFuture<Confirmation> confirmBlockUpdate(ClientLevel level, BlockPos pos) {
+		return confirmPlacement(level, pos, null);
+	}
+
+	private void finishPending(BlockPos pos, String outcome) {
+		Placement p = placements.remove(pos);
+		if (p != null) p.result().complete(new Confirmation(null, p.sentTick(), now(), outcome));
 	}
 
 	/** 記住自己對既有方塊的轉換，只接受伺服器回傳的預期種類。 */
@@ -133,12 +136,19 @@ public final class OwnershipTracker {
 		boolean stemGrew = (state.getBlock() instanceof net.minecraft.world.level.block.StemBlock
 			|| state.getBlock() instanceof net.minecraft.world.level.block.AttachedStemBlock)
 			&& blockagent.game.tasks.FarmTask.sameStem(agent.ledger.ownedBlockId(dim, p), blockId);
-		agent.ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || stemGrew);
-		if (!self && !stemGrew && !state.isAir()) agent.observation.onOtherPlaced(pos);
+		boolean confirmed = agent.ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || stemGrew);
+		if (!confirmed && !self && !stemGrew && !state.isAir()) agent.observation.onOtherPlaced(pos);
 		Placement placement = placements.get(pos);
 		if (placement != null && placement.level() == level) {
-			placements.remove(pos);
-			placement.result().complete(new Confirmation(state, placement.sentTick(), now(), "updated"));
+			if (!OwnershipLedger.withinConfirmationWindow(placement.sentTick(), now())) {
+				finishPending(pos, "timeout");
+			} else {
+				placements.remove(pos);
+				boolean matching = placement.expected() == null || state.is(placement.expected());
+				boolean accepted = matching && (placement.expected() == null || confirmed);
+				placement.result().complete(new Confirmation(matching && !accepted ? null : state,
+					placement.sentTick(), now(), accepted ? "updated" : "mismatch"));
+			}
 		}
 	}
 
@@ -146,6 +156,7 @@ public final class OwnershipTracker {
 	public void onSelfBroke(BlockPos pos, BlockState before) {
 		String dim = RuleGuard.currentDim();
 		long p = pos.asLong();
+		finishPending(pos, "overwritten");
 		selfCaused.put(new Key(dim, p), now());
 		agent.ledger.onSelfBroke(dim, p);
 		agent.tasks.onSelfBroke(pos, before);
@@ -202,7 +213,14 @@ public final class OwnershipTracker {
 		long t = now();
 		agent.ledger.expireTick(t);
 		selfCaused.values().removeIf(v -> t - v > 40);
-		placements.values().removeIf(p -> p.level() != mc.level || p.result().isDone());
+		var it = placements.values().iterator();
+		while (it.hasNext()) {
+			Placement p = it.next();
+			if (p.level() != mc.level || !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) {
+				it.remove();
+				p.result().complete(new Confirmation(null, p.sentTick(), t, p.level() == mc.level ? "timeout" : "reset"));
+			}
+		}
 		commandChanges.values().removeIf(p -> p.level() != mc.level || t > p.deadline());
 
 		boolean dead = mc.player.isDeadOrDying();

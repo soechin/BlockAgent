@@ -35,8 +35,7 @@ class ObservationTest {
 		String out = Observation.truncate(sb, 0, "a smaller radius is shorter");
 		String[] lines = out.split("\n");
 		assertEquals("truncated=true | hint=a smaller radius is shorter", lines[lines.length - 1]);
-		String body = out.substring(0, out.lastIndexOf('\n'));
-		assertTrue(body.length() <= Observation.MAX_CHARS, "本文不能超過上限：" + body.length());
+		assertTrue(out.length() <= Observation.MAX_CHARS, "摘要含截斷提示不能超過上限：" + out.length());
 		for (int i = 0; i < lines.length - 1; i++) assertTrue(lines[i].matches("- line=\\d+"), "不能切在一行中間：" + lines[i]);
 	}
 

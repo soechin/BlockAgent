@@ -31,7 +31,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -64,7 +63,7 @@ public final class DragonFight {
 	private static final double LOCAL_DETOUR = 24;
 	/** 等待區的半徑(噴泉中心水平 8–20 格的中間)。 */
 	private static final double WAIT_RADIUS = 14;
-	private static final double W_HAZARD = 100, W_VOID = 60, W_GOAL = 3, W_LINE = 12;
+	private static final double W_HAZARD = 100, W_GOAL = 3, W_LINE = 12;
 
 	private final Agent agent;
 	private EnderDragon dragon;
@@ -130,23 +129,6 @@ public final class DragonFight {
 		return d.getPhaseManager().getCurrentPhase().getPhase().getId();
 	}
 
-	static DragonPolicy.Box box(AABB b) {
-		return new DragonPolicy.Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
-	}
-
-	private static EnderDragonPart part(EnderDragon d, String name, int nth) {
-		int seen = 0;
-		for (EnderDragonPart p : d.getSubEntities()) {
-			if (p.name.equals(name) && seen++ == nth) return p;
-		}
-		return d.head;
-	}
-
-	static DragonPolicy.Parts parts(EnderDragon d) {
-		return new DragonPolicy.Parts(box(d.head.getBoundingBox()), box(part(d, "neck", 0).getBoundingBox()),
-			box(part(d, "wing", 0).getBoundingBox()), box(part(d, "wing", 1).getBoundingBox()));
-	}
-
 	// ---- 狀態 ----
 
 	/** 客戶端把龍重新送了一次(同一隻、新的物件)：換成新的繼續打。 */
@@ -204,7 +186,7 @@ public final class DragonFight {
 			perchDamage += currentPerchDamage();
 			perchStartHp = -1;
 		}
-		DragonPolicy.Parts parts = parts(dragon);
+		DragonPolicy.Parts parts = HazardScan.dragonParts(dragon);
 		// 龍息雲(半徑用當下的值)加上龍在吼叫或噴火時預測噴出的範圍
 		List<DragonPolicy.Cloud> zones = HazardScan.clouds(mc, CLOUD_RANGE);
 
@@ -344,7 +326,7 @@ public final class DragonFight {
 	private void strike(Minecraft mc, DragonPolicy.Parts parts) {
 		LocalPlayer p = mc.player;
 		double ey = p.getEyeY();
-		EnderDragonPart neck = part(dragon, "neck", 0);
+		EnderDragonPart neck = HazardScan.dragonPart(dragon, "neck", 0);
 		Entity target = parts.head().distanceTo(p.getX(), ey, p.getZ()) <= parts.neck().distanceTo(p.getX(), ey, p.getZ()) ? dragon.head : neck;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		Inv.selectBestWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
@@ -377,7 +359,7 @@ public final class DragonFight {
 					double x = m.getX() + 0.5, z = m.getZ() + 0.5;
 					if (!DragonPolicy.meleeSpot(x, y, z, parts, zones)) continue;
 					double cost = Math.hypot(x - p.getX(), z - p.getZ()) + Math.abs(y - p.getY()) * 2
-						+ W_VOID / 2 * Hazards.voidPenalty(voidDistance(x, z));
+						+ Hazards.voidCost(voidDistance(x, z)) / 2;
 					if (cost < bestCost) {
 						bestCost = cost;
 						best = m.immutable();
@@ -508,7 +490,7 @@ public final class DragonFight {
 	/** 一步走到 q 的分數：碰到危險、或離雲邊不到 1.5(挑落腳點)扣大分，離虛空越近扣越多，再看離 goal 多遠。 */
 	private double score(Vec3 q, Vec3 goal, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		double s = hazard(q.x, q.y, q.z, zones, parts) || !Hazards.breathFoothold(q.x, q.y, q.z, zones) ? W_HAZARD : 0;
-		s += W_VOID * Hazards.voidPenalty(voidDistance(q.x, q.z));
+		s += Hazards.voidCost(voidDistance(q.x, q.z));
 		if (goal != null) s += W_GOAL * Math.hypot(goal.x - q.x, goal.z - q.z);
 		return s;
 	}
@@ -545,7 +527,7 @@ public final class DragonFight {
 	/** 碰到(ARCHITECTURE §4.2)：在龍息雲或預測的噴火裡，或會被龍頭咬到、被翅膀甩飛。 */
 	private boolean hazard(double x, double y, double z, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		return Hazards.breathTouches(x, y, z, zones)
-			|| Hazards.dragonTouches(x, y, z, parts, !dragon.getPhaseManager().getCurrentPhase().isSitting());
+			|| Hazards.dragonTouches(x, y, z, parts, HazardScan.dragonFlying(dragon));
 	}
 
 	/** 要不要走開：沒在走開時離雲邊 &lt; 1(算離開)就走開；走開中要到 ≥ 1.5(挑落腳點)才停。 */

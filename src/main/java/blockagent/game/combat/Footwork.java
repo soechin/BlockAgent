@@ -71,8 +71,6 @@ final class Footwork {
 	private static final double W_EXPOSED_ANGRY = 60;
 	private static final double W_SPREAD = 6;
 	private static final double W_HAZARD = 60;
-	/** 離虛空邊緣越近扣越多({@link Hazards#voidPenalty} 0–1 乘這個)，和打龍的走位同一個權重。 */
-	private static final double W_VOID = 60;
 	private static final double W_CLOSE_IN = 8;
 	/** 兩隻近戰怪到的時間差每少 1 tick 扣的分。 */
 	private static final double W_BUNCH = 2;
@@ -294,7 +292,7 @@ final class Footwork {
 		if (second < BUNCH_HORIZON && second - arrive < swing) spread += (swing - (second - arrive)) * W_BUNCH;
 		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
-		hazard += W_VOID * Hazards.voidPenalty(HazardScan.voidDistance(p, q.x, q.z));
+		hazard += Hazards.voidCost(HazardScan.voidDistance(p, q.x, q.z));
 		if (nearestMelee != null) {
 			double kbDist = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH,
 				Inv.enchantLevel(nearestMelee.e().getMainHandItem(), "knockback"),

@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
 import net.minecraft.world.level.levelgen.Heightmap;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,6 +47,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			return c;
 		})) {
 			arena.test("dimension_events", this::dimensionEvents);
+			arena.test("nether_scan_height", this::netherScanHeight);
 			arena.test("nether_bed_refused", this::netherBedRefused);
 			arena.test("build_portal", (k, c) -> portalTrip(k, c, 1));
 			arena.test("walk_around_portal", (k, c) -> portalTrip(k, c, 2));
@@ -117,6 +119,36 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
 		check(k.eventsUntil("dimension_changed:", 6).contains("dim=minecraft:overworld"), "應送出返回主世界的維度事件");
 		System.out.println("[ok] 維度切換、地獄床保護與水桶反射停用");
+	}
+
+	/** 平台與單個地獄磚標記用來固定側偏和高差；掃描讀取真實客戶端區塊。 */
+	private void netherScanHeight(TestKit k, BlockPos returnTo) {
+		BlockPos marker = new BlockPos(50, 118, 70);
+		k.onServer(s -> {
+			var level = s.getLevel(Level.NETHER);
+			level.getChunk(marker);
+			level.setBlockAndUpdate(marker, Blocks.NETHER_BRICKS.defaultBlockState());
+			for (BlockPos stop : List.of(new BlockPos(0, 73, 0), new BlockPos(50, 100, 0))) {
+				level.getChunk(stop);
+				for (BlockPos p : BlockPos.betweenClosed(stop.offset(-1, -1, -1), stop.offset(1, 2, 1))) {
+					level.setBlockAndUpdate(p, (p.getY() < stop.getY() ? Blocks.OBSIDIAN : Blocks.AIR).defaultBlockState());
+				}
+			}
+		});
+		try {
+			k.cmd("execute in minecraft:the_nether run tp @p 0.5 73 0.5");
+			check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.NETHER) && mc.level.isLoaded(marker)), "高處標記的區塊應已載入");
+			var request = args("type", "nether_bricks", "radius", 96, "min_y", marker.getY(), "max_y", marker.getY());
+			var miss = k.ai.call(k.ctx, "find_blocks", request);
+			check(!miss.ok() && miss.text().contains("change height or scan laterally"), "球形距離大於 96 時應提示補掃：" + miss.text());
+			k.cmd("execute in minecraft:the_nether run tp @p 50.5 100 0.5");
+			check(k.waitUntil(80, mc -> mc.player.getBlockX() == 50 && mc.level.isLoaded(marker)), "應抵達高處的補掃站");
+			var found = k.ai.call(k.ctx, "find_blocks", request);
+			check(found.ok() && found.text().contains("50,118,70"), "換高度後應掃到同一標記：" + found.text());
+		} finally {
+			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+			check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "應回到共享主世界");
+		}
 	}
 
 	/**

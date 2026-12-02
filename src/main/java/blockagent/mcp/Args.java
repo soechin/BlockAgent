@@ -63,6 +63,19 @@ public final class Args {
 		return (int) d;
 	}
 
+	public long positiveLong(String k) {
+		JsonElement e = need(k);
+		if (e instanceof JsonPrimitive p && p.isNumber()) {
+			try {
+				long value = p.getAsBigDecimal().longValueExact();
+				if (value > 0) return value;
+			} catch (ArithmeticException | NumberFormatException ignored) {
+				// 統一回報型別與範圍錯誤
+			}
+		}
+		throw new BadArgument(k + " must be a positive integer");
+	}
+
 	public int integer(String k, int def) {
 		return has(k) ? integer(k) : def;
 	}

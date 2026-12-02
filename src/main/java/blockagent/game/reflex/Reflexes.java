@@ -20,11 +20,13 @@ import blockagent.game.UseKey;
 import blockagent.game.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
+import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
 import blockagent.game.tasks.BreakTask;
 import blockagent.game.tasks.GotoTask;
+import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -38,6 +40,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.Items;
@@ -46,6 +49,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -68,7 +72,7 @@ public final class Reflexes {
 		DROWNING("survival", true), LAVA_AVOID("survival", true), ON_FIRE("survival", true), FALL("survival", false),
 		// 爆炸(ARCHITECTURE §4.2)：點燃的 TNT 範圍內(威力 × 2 = 8 格)才觸發，跑到範圍外 2 格才結束，接著做任務
 		BLAST_AVOID("survival", false),
-		// 龍息(S4.2o)：碰到雲才觸發，離雲邊 ≥ 1 才結束(ARCHITECTURE §4.2)，接著做任務
+		// 終界龍危險的觸發、選位與退出距離見 SPEC §7.1。
 		BREATH_AVOID("survival", false),
 		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false), EAT("eat", false), UNSTUCK("unstuck", false);
@@ -170,6 +174,9 @@ public final class Reflexes {
 	private static final int LAVA_FOOTHOLD_SCAN = 8;
 	/** breath_avoid：正在走去的落腳點(雲變大時重挑)。 */
 	private BlockPos breathTarget;
+	private DragonZones dragonZones;
+	private long dragonZonesTick = Long.MIN_VALUE;
+	private boolean dragonZonesHunting;
 	private int lavaIdleTicks;
 	private int lavaStallTicks;
 	private int lavaReplans;
@@ -300,6 +307,7 @@ public final class Reflexes {
 		}
 		agent.blazeWatch.tick(mc, agent.tick());
 		agent.meleeWatch.tick(mc, agent.tick());
+		agent.burnEdges.refreshBreath(mc);
 		history.add(p.getX(), p.getY(), p.getZ());
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
@@ -403,7 +411,9 @@ public final class Reflexes {
 				if (Hazards.explosionTouches(Hazards.TNT_POWER, d)) return "lit_tnt dist=" + Combat.fmt(d);
 			}
 			case BREATH_AVOID -> {
-				if (breathEdge(mc) < 0) return "in_dragon_breath";
+				var zones = dragonZones(mc);
+				if (zones.edge(HazardScan.standingPos(p)) < 0) return "in_dragon_breath";
+				if (zones.touches(p.position())) return "near_dragon_parts";
 			}
 			case FALL -> {
 				if (waterWorks(mc) && !p.onGround() && p.fallDistance > 4 && p.getDeltaMovement().y < -0.5 && Inv.count(p, Items.WATER_BUCKET) > 0) {
@@ -800,7 +810,6 @@ public final class Reflexes {
 	}
 
 	/** 看龍息雲的範圍：雲最大半徑 7，預測的噴火離龍頭 2.5 格、半徑 5。 */
-	private static final double BREATH_SCAN = 24;
 
 	/** 腳離最近的龍息雲邊多遠(包含預測的噴火；負的是在雲裡)。雲會變大，每次都用當下的半徑。 */
 	/** 跑開的距離：爆炸範圍(威力 × 2，TNT 8 格)外再多 2 格，同躲膨脹的苦力怕(Combat.avoidExplosion)。 */
@@ -884,40 +893,89 @@ public final class Reflexes {
 		return sum;
 	}
 
-	private static double breathEdge(Minecraft mc) {
-		return HazardScan.breathEdge(HazardScan.standingPos(mc.player), HazardScan.clouds(mc, BREATH_SCAN));
+	private record DragonZones(List<DragonPolicy.Cloud> clouds, DragonPolicy.Parts parts, boolean flying, Vec3 lead) {
+		double edge(Vec3 feet) {
+			return HazardScan.breathEdge(feet, clouds);
+		}
+
+		boolean touches(Vec3 feet) {
+			return parts != null && (Hazards.dragonTouches(feet.x, feet.y, feet.z, parts, flying)
+				|| Hazards.dragonTouches(feet.x - lead.x, feet.y - lead.y, feet.z - lead.z, parts, flying));
+		}
+
+		boolean safeFoothold(Vec3 feet) {
+			return !touches(feet) && edge(feet) >= Hazards.BREATH_FOOTHOLD;
+		}
 	}
 
-	/**
-	 * 離開龍息雲(ARCHITECTURE §4.2)：走去周圍 10 格內站得住、離雲邊 ≥ 1.5、不碰到岩漿或火的最近一格；找不到就往遠離雲心的方向跑。
-	 * 龍火球的雲會從半徑 3 變大到 7(每秒 0.133 格)，所以只出雲一步不夠(R44)：離邊 1.5 格約 11 秒後才會被追上。
-	 */
+	private DragonZones dragonZones(Minecraft mc) {
+		// 打龍任務自行處理龍身走位。龍息撤離可搶佔任何任務。
+		boolean hunting = agent.tasks.runningTask() instanceof HuntTask hunt && hunt.target() instanceof EnderDragon;
+		long now = agent.tick();
+		if (dragonZonesTick == now && dragonZonesHunting == hunting) return dragonZones;
+		dragonZonesTick = now;
+		dragonZonesHunting = hunting;
+		var clouds = agent.burnEdges.clouds();
+		EnderDragon dragon = hunting || mc.level.dimension() != net.minecraft.world.level.Level.END ? null : DragonFight.findDragon(mc.level);
+		if (dragon == null) return dragonZones = new DragonZones(clouds, null, false, Vec3.ZERO);
+		boolean flying = HazardScan.dragonFlying(dragon);
+		Vec3 lead = flying ? dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo).scale(DRAGON_LEAD_TICKS) : Vec3.ZERO;
+		// 原版停棲時翅膀仍有擊退，靠近虛空也要避開。
+		boolean wings = flying || HazardScan.voidDistance(mc.player, mc.player.getX(), mc.player.getZ()) < Hazards.VOID_MARGIN;
+		return dragonZones = new DragonZones(clouds, HazardScan.dragonParts(dragon), wings, lead);
+	}
+
+	private static final int DRAGON_LEAD_TICKS = 4;
+	private static final int DRAGON_ESCAPE_STEPS = 12;
+
+	private record EscapeStep(BlockPos feet, int steps) {
+	}
+
 	private void leaveBreath(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		var clouds = HazardScan.clouds(mc, BREATH_SCAN);
-		BlockPos feet = p.blockPosition(), best = null;
-		double bestD = Double.MAX_VALUE;
-		for (BlockPos b : BlockPos.betweenClosed(feet.offset(-10, -2, -10), feet.offset(10, 2, 10))) {
-			double d = b.distSqr(feet);
-			if (d >= bestD || !HazardScan.standable(mc.level, b)) continue;
-			if (HazardScan.breathEdge(b, clouds) < Hazards.BREATH_FOOTHOLD || HazardScan.burnTouches(mc.level, b)) continue;
-			best = b.immutable();
-			bestD = d;
+		var zones = dragonZones(mc);
+		BlockPos start = BlockPos.containing(HazardScan.standingPos(p)), best = null;
+		double bestScore = Double.POSITIVE_INFINITY;
+		var terrain = HazardScan.terrain(mc.level);
+		var seen = new HashSet<BlockPos>();
+		var queue = new ArrayDeque<EscapeStep>();
+		seen.add(start);
+		queue.add(new EscapeStep(start, 0));
+		while (!queue.isEmpty()) {
+			EscapeStep current = queue.removeFirst();
+			int steps = current.steps();
+			double travel = (double) steps * steps;
+			if (travel >= bestScore) break;
+			BlockPos from = current.feet();
+			Vec3 here = Vec3.atBottomCenterOf(from);
+			if (steps > 0 && zones.safeFoothold(here)) {
+				double score = travel + Hazards.voidCost(HazardScan.voidDistance(p, here.x, here.z));
+				if (score < bestScore) {
+					best = from;
+					bestScore = score;
+				}
+			}
+			if (steps >= DRAGON_ESCAPE_STEPS) continue;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockPos across = from.relative(side);
+				for (int dy = -1; dy <= 1; dy++) {
+					BlockPos dest = across.offset(0, dy, 0);
+					if (seen.contains(dest) || Math.abs(dest.getY() - start.getY()) > 2) continue;
+					if (!Hazards.standable(terrain, dest.getX(), dest.getY(), dest.getZ())
+						|| HazardScan.burnTouches(mc.level, dest) || HazardScan.contactTouches(mc.level, dest)) continue;
+					if (dy != 0) {
+						BlockPos headroom = (dy > 0 ? from : dest).above(2);
+						if (terrain.solid(headroom.getX(), headroom.getY(), headroom.getZ())) continue;
+					}
+					Vec3 there = Vec3.atBottomCenterOf(dest);
+					if (Hazards.breathPathBlocked(here.x, here.y, here.z, there.x, there.y, there.z, zones.clouds(), true)) continue;
+					seen.add(dest);
+					queue.addLast(new EscapeStep(dest, steps + 1));
+				}
+			}
 		}
 		breathTarget = best;
-		if (best != null) {
-			path(new GoalBlock(best));
-			return;
-		}
-		List<BlockPos> from = new ArrayList<>();
-		double far = 8;
-		for (DragonPolicy.Cloud c : clouds) {
-			Vec3 at = HazardScan.standingPos(p);
-			if (Hazards.breathEdge(at.x, at.y, at.z, c) >= Hazards.BREATH_FOOTHOLD) continue;
-			from.add(BlockPos.containing(c.x(), p.getY(), c.z()));
-			far = Math.max(far, c.radius() + Hazards.BREATH_FOOTHOLD);
-		}
-		path(new GoalRunAway(Math.ceil(far), from.isEmpty() ? new BlockPos[]{feet} : from.toArray(new BlockPos[0])));
+		if (best != null) path(new GoalBlock(best));
 	}
 
 	private static boolean isFire(BlockState st) {
@@ -938,8 +996,9 @@ public final class Reflexes {
 				yield !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !Bari.busy());
 			}
 			case BREATH_AVOID -> {
-				double edge = breathEdge(mc);
-				yield edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !Bari.busy());
+				var zones = dragonZones(mc);
+				double edge = zones.edge(HazardScan.standingPos(p));
+				yield !zones.touches(p.position()) && edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !Bari.busy());
 			}
 			// 放了水就要舀回來(身上本來有幾桶水就回到幾桶)；落地 2 秒還舀不回來就算了(M14)
 			case FALL -> p.onGround() && (!bucketPlaced || Inv.count(p, Items.WATER_BUCKET) >= bucketsBefore
@@ -1024,8 +1083,9 @@ public final class Reflexes {
 			}
 			case BREATH_AVOID -> {
 				// 雲在變大：走向的落腳點離雲邊不到 1.5 了，或沒在走，就用當下的半徑重挑
-				boolean stale = breathTarget != null && HazardScan.breathEdge(breathTarget, HazardScan.clouds(mc, BREATH_SCAN)) < Hazards.BREATH_FOOTHOLD;
-				if ((!Bari.busy() || stale) && activeTicks % 10 == 0) leaveBreath(mc);
+				boolean stale = breathTarget != null && !dragonZones(mc).safeFoothold(Vec3.atBottomCenterOf(breathTarget));
+				if (stale) Bari.stopAll();
+				if (stale || (!Bari.busy() && activeTicks % 5 == 0)) leaveBreath(mc);
 			}
 			case RETREAT -> retreat(mc);
 			case EAT -> UseKey.holdOff(mc);
@@ -1470,7 +1530,7 @@ public final class Reflexes {
 			case DROWNING -> "swim_to_air";
 			case ON_FIRE -> "seek_water_or_leave_fire";
 			case BLAST_AVOID -> "run_from_lit_tnt";
-			case BREATH_AVOID -> "leave_dragon_breath";
+			case BREATH_AVOID -> "evade_dragon_hazard";
 			case LAVA_AVOID -> "move_away_from_lava";
 			case FALL -> "water_bucket_landing";
 			case RETREAT -> "retreat_from_hostiles";

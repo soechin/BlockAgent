@@ -48,45 +48,45 @@ class EyeTrackTest {
 		Throw a = new Throw(0, 0, EyeTrack.bearing(0, 0, sx, sz));
 		int[] side = EyeTrack.side(a, EyeTrack.SIDE_DIST);
 		Throw b = new Throw(side[0], side[1], EyeTrack.bearing(side[0], side[1], sx, sz));
-		int[] est = EyeTrack.intersect(a, b);
-		assertNotNull(est);
-		assertEquals(sx, est[0], 2);
-		assertEquals(sz, est[1], 2);
+		var est = EyeTrack.intersect(a, b);
+		assertNull(est.rejection());
+		assertEquals(sx, est.x(), 2);
+		assertEquals(sz, est.z(), 2);
 	}
 
 	@Test
 	void farStrongholdStillMeets() {
-		// 2026-11-30 試玩：要塞約 1850 格外，側移 150 格只差 4.6°，舊的 5° 門檻擋掉了
 		int sx = 160 + 1150, sz = -500 - 1450;
 		Throw a = new Throw(160, -500, EyeTrack.bearing(160, -500, sx, sz));
 		int[] side = EyeTrack.side(a, EyeTrack.SIDE_DIST);
 		Throw b = new Throw(side[0], side[1], EyeTrack.bearing(side[0], side[1], sx, sz));
 		assertTrue(Math.abs(a.bearing() - b.bearing()) < 5);
-		int[] est = EyeTrack.intersect(a, b);
-		assertNotNull(est, "夾角不到 5° 也要交叉出 est");
-		assertEquals(sx, est[0], 2);
-		assertEquals(sz, est[1], 2);
+		var est = EyeTrack.intersect(a, b);
+		assertNull(est.rejection());
+		assertEquals(sx, est.x(), 2);
+		assertEquals(sz, est.z(), 2);
 	}
 
 	@Test
 	void underOneDegreeGivesNoEstimate() {
 		Throw a = new Throw(0, 0, 0);
 		Throw b = new Throw(150, 0, 359.5);
-		assertNull(EyeTrack.intersect(a, b), "夾角 0.5° 不交叉");
+		assertEquals(EyeTrack.Rejection.SMALL_ANGLE, EyeTrack.intersect(a, b).rejection());
+		assertTrue(Math.abs(EyeTrack.longerSide(a, b)[0] - b.x()) > EyeTrack.SIDE_DIST);
 	}
 
 	@Test
 	void sameLineGivesNoEstimate() {
 		Throw a = new Throw(0, 0, 45);
 		Throw b = new Throw(200, -200, 45);
-		assertNull(EyeTrack.intersect(a, b), "沿同一條線走過去再丟，交叉不出來");
+		assertEquals(EyeTrack.Rejection.SMALL_ANGLE, EyeTrack.intersect(a, b).rejection());
 	}
 
 	@Test
 	void closeStartsGiveNoEstimate() {
 		Throw a = new Throw(0, 0, 0);
 		Throw b = new Throw(30, 0, 350);
-		assertNull(EyeTrack.intersect(a, b), "起點不到 64 格");
+		assertEquals(EyeTrack.Rejection.SHORT_BASELINE, EyeTrack.intersect(a, b).rejection());
 	}
 
 	@Test
@@ -94,6 +94,21 @@ class EyeTrackTest {
 		// 兩條線往外岔開：交點在兩個起點的背後
 		Throw a = new Throw(0, 0, 340);
 		Throw b = new Throw(200, 0, 20);
-		assertNull(EyeTrack.intersect(a, b));
+		assertEquals(EyeTrack.Rejection.BEHIND_START, EyeTrack.intersect(a, b).rejection());
+	}
+
+	@Test
+	void crossingRecoversAfterNearestStrongholdChanges() {
+		Throw first = new Throw(0, 0, EyeTrack.bearing(0, 0, -800, -1200));
+		Throw switched = new Throw(500, 0, EyeTrack.bearing(500, 0, 1300, -1200));
+		assertEquals(EyeTrack.Rejection.BEHIND_START, EyeTrack.intersect(first, switched).rejection());
+
+		Throw fresh = new Throw(600, -150, EyeTrack.bearing(600, -150, 1300, -1200));
+		int[] side = EyeTrack.side(fresh, EyeTrack.SIDE_DIST);
+		Throw confirm = new Throw(side[0], side[1], EyeTrack.bearing(side[0], side[1], 1300, -1200));
+		var estimate = EyeTrack.intersect(fresh, confirm);
+		assertNull(estimate.rejection());
+		assertEquals(1300, estimate.x());
+		assertEquals(-1200, estimate.z());
 	}
 }

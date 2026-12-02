@@ -1,16 +1,11 @@
 # BlockAgent 待辦與已知問題
 
-> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目；已結案項目(含 R1–R42、R44–R45、R47、R49–R50、R52–R53 與更早批次)皆已移除，歷史留存於 git。
+> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目。
 > 依 [DEV_RULES.md](DEV_RULES.md) §8，問題、事故分析、未定案設計與待辦統一記在這裡，不散落到其他文件。
 
 ---
 
 ## 缺陷與行為問題
-
-- [ ] **R51. 在終界閒置被龍攻擊，只躲龍息，不躲龍頭咬、翅膀撞與飛行中龍火球**
-  - **位置**：`Reflexes`(`BREATH_AVOID` 只看 `breathEdge`)、`Threats`(`isThreat` 不含終界龍)、`Deflect`
-  - **問題**：不主動打龍是刻意的(只由 `hunt(target=ender_dragon)` 處理)，但躲龍頭咬(10 點)、飛行中翅膀撞擊與甩飛(5 點並推向虛空)與飛行中龍火球目前只寫在 `DragonFight`，反射沒用 `Hazards.dragonTouches`。只有龍時 `retreat` 也不會觸發(只靠 `eat` 回血)。
-  - **方向**：把 `breath_avoid` 擴大成躲龍的所有危險(`breathEdge` + `dragonTouches`，避開虛空邊緣，共用 [SPEC.md](SPEC.md) §7.1)；一併決定是否由反射閃避飛行中龍火球。補終界閒置遊戲測試驗證。
 
 - [ ] **R46. 打龍前先清水晶的實玩驗證**
   - **位置**：`prompts/how-to-play.md`、`prompts/planner.md`、`Tools`(`hunt` 開工 hint)
@@ -25,23 +20,3 @@
     - 自己逐步走位的幾套(`Footwork`、`DragonFight.step`、`ShoreExit`…)要不要合併。
     - 直接按鍵與叫 Baritone 尋路(「誰在動角色」)要不要統一成一層。
     - `Inv` 挑工具的 5 種變體要不要收斂。
-
----
-
-## 測試與全面體檢
-
-- [ ] **R43. 全面檢查規格門檻與測試缺口**
-  - **範圍**：檢查各子系統的關鍵門檻(角度、距離、格數、tick、次數上限)代入實際遊玩數值會不會必然失敗。
-  - **交付**：審查清單已整理，調整優先序待使用者決定。
-
-  #### 規格門檻與失敗情境
-
-  - **射水晶的安全距離只在開工時檢查**。玩家開工時距水晶 13 格，隊友在弓蓄力的 20 tick 內走到距水晶 10 格且站在射線外，開工檢查仍會放行，發射前只重算彈道。水晶爆炸威力為 6，隊友已進入 12 格範圍。建議發射前用共用守門員重查爆炸範圍，並驗證蓄力期間走入範圍的情境。見 [ShootTask](../src/main/java/blockagent/game/tasks/ShootTask.java#L275)、[RuleGuard](../src/main/java/blockagent/game/RuleGuard.java#L341) 與原版 `EndCrystal.hurtServer`。
-  - **放置成功與所有權確認的有效期間不一致**。普通 `place` 等伺服器方塊更新最多約 5 秒，帳本等 10 client tick。若首次正確更新在第 11 tick 到達，工具可回成功，但新放的人造方塊沒入帳，後續可能被當成別人的而不能修改。建議同一筆放置共用確認條件與期限，驗證第 10、11 tick、超時及他人替換。見 [OwnershipTracker](../src/main/java/blockagent/game/OwnershipTracker.java#L64)、[OwnershipLedger](../src/main/java/blockagent/core/OwnershipLedger.java#L84) 與 [PlaceTask](../src/main/java/blockagent/game/tasks/PlaceTask.java#L147)。
-  - **龍息的 `COST_INF` 是尋路加權**。SPEC §7.1 寫「禁止進入」，Baritone 1.20.0 的 `AStarPathFinder.calculate0` 卻先剔除不可走的動作，再乘落腳格權重。龍息封住唯一通道時，穿雲仍是候選路線。建議補驗一般任務沿窄路進、出龍息的邊界行為。見 [BurnEdges](../src/main/java/blockagent/game/BurnEdges.java#L24) 與 [AvoidanceMixin](../src/main/java/blockagent/mixin/AvoidanceMixin.java#L66)。
-  - **終界之眼的 `side` 提示仍承諾下一次得到 `est`**。150 格垂直基線對 10,000 格距離只差約 0.86°，過不了 1°。同一座要塞一直是最近目標且連續照著 `side` 走時，每一步都垂直於當前方位，距離只會增加，仍拿不到交點。即使在第一圈，跨到另一座要塞的最近區域也可能產生向後交點。建議回報拒絕交叉的原因，依原因提供延長基線或先沿方位推進的提示，並補切換到另一座要塞的測試案例。見 [EyeTrack](../src/main/java/blockagent/core/EyeTrack.java#L11) 與 [EyeThrowTask](../src/main/java/blockagent/game/tasks/EyeThrowTask.java#L203)。
-  - **地獄找堡壘的掃描步距有盲區**。照提示每 100 格掃半徑 96 格，目標若在兩站中間、側偏 70 格、高差 45 格，兩站都距離約 97.1 格，區塊即使已載入也掃不到。未載入區塊另會直接跳過。建議提示依高差調整步距，查不到時換高度或橫向補掃，並說明有效範圍受客戶端載入距離限制。見 [遊玩提示](../prompts/how-to-play.md#L36) 與 [Moves.scan](../src/main/java/blockagent/game/tasks/Moves.java#L129)。
-  - **釣魚的水面選擇與最短時限**。16 格內如果最近的 3×3 水面周圍 5 格沒有合格岸位，工具立即回 `PATH_BLOCKED`，即使掃描結果另有可拋竿的水面。未附魔釣竿在晴天開闊水域，原版等待 100–600 tick 加上魚靠近的 20–80 tick，共 6–34 秒，還未計走路、拋投與收竿，所以選 10 秒可能在第一口前結束。建議以水面＋可達岸位成對選擇，並說清時限內可回報部分漁獲。見 [FishTask](../src/main/java/blockagent/game/tasks/FishTask.java#L98)、[時限參數](../src/main/java/blockagent/game/Tools.java#L1302) 與原版 `FishingHook.catchingFish`。
-  - **挖隧道的間距與火把預檢有缺口**。石壁中的水平暗道採預設 8 格間隔，開工只要 1 支火把即可，挖 64 格時可在第 8 格插上第一支、第 16 格因缺第二支中止。另有無法放置或等 6 tick 未見火把就把間距歸零的分支，可能無聲跨過下一個照明區間。建議開工回報暗道耗材估計，並明確回報未插成的位置。見 [Tools](../src/main/java/blockagent/game/Tools.java#L2419) 與 [DigTunnelTask](../src/main/java/blockagent/game/tasks/DigTunnelTask.java#L328)。
-  - **事件滿佇列時，重要事件也可能丟失**。200 則上限優先踢最舊 `BATCH`，但全部是 `URGENT`/`PROMPT` 時，第 201 則會踢佇列首筆，可能是 `task_done` 或 `session_ended`。建議明定各級溢位契約和任務結案的補查方式。見 [EventQueue](../src/main/java/blockagent/core/EventQueue.java#L32)。
-  - **另外三處契約要對齊**。SPEC §4 的預設 10 分鐘逾時有熔爐例外，例如 64 格普通熔爐工件是 700 秒；`shoot` 是背景任務但等待上限固定為 30 秒，schema 未提供 `wait_sec`；SPEC §5 的觀察摘要 1,500 字元與實作 2,400 字元不同，而且截斷可吃掉晚於方塊和生物清單的終界水晶。建議分別補實際逾時與工具契約，並把戰鬥所需水晶資料排在可截斷明細之前。見 [SmeltTask](../src/main/java/blockagent/game/tasks/SmeltTask.java#L130)、[Tools](../src/main/java/blockagent/game/Tools.java#L1266) 與 [Observation](../src/main/java/blockagent/game/Observation.java#L610)。

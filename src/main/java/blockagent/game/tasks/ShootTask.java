@@ -67,9 +67,6 @@ public final class ShootTask extends Task {
 	private static final int LOYALTY_TICKS = 60;
 	/** 弩上弦前後、發射前視角要穩定幾 tick(原版弩用伺服器上一 tick 的朝向)。 */
 	private static final int CROSSBOW_SETTLE = 2;
-	/** 終界水晶 6 級爆炸：傷害半徑 12、空氣中爆炸射線最遠約 10.4 格；爆炸抗性 ≥ 26 的方塊炸不壞。 */
-	public static final double CRYSTAL_HURT_RADIUS = 12;
-	static final double CRYSTAL_BLOCK_RADIUS = 10, CRYSTAL_UNBREAKABLE = 26;
 	/** 噴濺藥水的範圍(原版 ThrownSplashPotion：碰撞箱往外 4×2×4、距離 4 格內)；滯留雲半徑 3 多算 1 格。 */
 	public static final double SPLASH_RADIUS = 4;
 	static final double LINGER_RADIUS = 4;
@@ -273,8 +270,8 @@ public final class ShootTask extends Task {
 				return invalid(ErrorCode.INVALID_ARGUMENT, at, "endermen dodge and breezes deflect projectiles", "fight it up close");
 			}
 			if (target instanceof EndCrystal crystal) {
-				var err = crystalCheck(a, mc, crystal, at);
-				if (err != null) return err;
+				var verdict = a.guard.canShootCrystal(p, crystal);
+				if (!verdict.allowed()) return invalid(verdict.code(), at, verdict.reason(), verdict.hint());
 			}
 		}
 		Ballistics.Model m = model(item);
@@ -319,34 +316,6 @@ public final class ShootTask extends Task {
 	private static boolean has(ItemStack s, net.minecraft.resources.ResourceKey<net.minecraft.world.item.enchantment.Enchantment> key) {
 		for (var e : s.getEnchantments().keySet()) if (e.is(key)) return true;
 		return false;
-	}
-
-	/** 終界水晶(S4.2n)：自己和受保護的生物要在 12 格外，10 格內不能有炸得壞、又不能破壞的方塊。 */
-	private static blockagent.mcp.ToolResult crystalCheck(Agent a, Minecraft mc, EndCrystal crystal, Kv at) {
-		Vec3 c = crystal.position();
-		if (mc.player.position().distanceTo(c) < CRYSTAL_HURT_RADIUS) {
-			return invalid(ErrorCode.INVALID_ARGUMENT, at.put("dist", round(mc.player.position().distanceTo(c))),
-				"too close to the end crystal; it explodes when hit", "step back to at least 12 blocks");
-		}
-		for (Entity e : mc.level.getEntities(crystal, crystal.getBoundingBox().inflate(CRYSTAL_HURT_RADIUS), RuleGuard::isProtectedEntity)) {
-			if (e.position().distanceTo(c) < CRYSTAL_HURT_RADIUS) {
-				return invalid(ErrorCode.RULE_PROTECTED_ENTITY, at.put("near", Fmt.entityId(e)), RuleGuard.describe(e) + " is within the explosion",
-					"wait until they move away");
-			}
-		}
-		BlockPos center = BlockPos.containing(c);
-		int r = (int) CRYSTAL_BLOCK_RADIUS;
-		for (BlockPos b : BlockPos.betweenClosed(center.offset(-r, -r, -r), center.offset(r, r, r))) {
-			if (b.distSqr(center) > CRYSTAL_BLOCK_RADIUS * CRYSTAL_BLOCK_RADIUS) continue;
-			var st = mc.level.getBlockState(b);
-			if (st.isAir() || !st.getFluidState().isEmpty() || st.getBlock().getExplosionResistance() >= CRYSTAL_UNBREAKABLE) continue;
-			var v = a.guard.canBreak(mc.level, b);
-			if (!v.allowed()) {
-				return invalid(ErrorCode.RULE_PROTECTED_BLOCK, at.put("block", RuleGuard.shortId(st) + "@" + Fmt.pos(b.immutable())),
-					"the crystal's explosion would break blocks you may not break", "leave this crystal alone");
-			}
-		}
-		return null;
 	}
 
 	/** 珍珠落點(S4.2n)：上方 2 格要空著；落點是岩漿、往下 4 格都沒有實心方塊(虛空邊緣)不丟。 */
@@ -472,7 +441,7 @@ public final class ShootTask extends Task {
 		if (!aim(p)) return;
 		int need = kind == Kind.BOW ? blockagent.game.combat.Bow.FULL_DRAW : TridentItem.THROW_THRESHOLD_TIME;
 		if (p.getTicksUsingItem() < need) return;
-		beforeFire(mc, p);
+		if (!beforeFire(mc, p)) return;
 		long mark = agent.guard.blockMark();
 		// 放弓封包沒有視角，先同步瞄準方向
 		syncRotation(p);
@@ -504,7 +473,7 @@ public final class ShootTask extends Task {
 			return;
 		}
 		if (agent.tick() - phaseTick < CROSSBOW_SETTLE) return;
-		beforeFire(mc, p);
+		if (!beforeFire(mc, p)) return;
 		long mark = agent.guard.blockMark();
 		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 		if (blocked(mark)) return;
@@ -518,7 +487,7 @@ public final class ShootTask extends Task {
 	/** 丟擲物：使用封包帶著視角，按一下就飛出去。 */
 	private void fireThrow(Minecraft mc, LocalPlayer p) {
 		if (!aim(p)) return;
-		beforeFire(mc, p);
+		if (!beforeFire(mc, p)) return;
 		if (item instanceof EnderpearlItem) pearlFrom = p.position();
 		long mark = agent.guard.blockMark();
 		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
@@ -539,10 +508,20 @@ public final class ShootTask extends Task {
 	}
 
 	/** 發射前記下附近已有的投射物和目標的受傷狀態，好認出自己這一發。 */
-	private void beforeFire(Minecraft mc, LocalPlayer p) {
+	private boolean beforeFire(Minecraft mc, LocalPlayer p) {
+		if (target instanceof EndCrystal crystal) {
+			var verdict = agent.guard.canShootCrystal(p, crystal);
+			if (!verdict.allowed()) {
+				agent.guard.reportBlocked("shoot", verdict);
+				UseKey.cancelUse(mc);
+				fail(verdict.code(), verdict.reason() + " (after " + shots + " shot(s))", verdict.hint());
+				return false;
+			}
+		}
 		before.clear();
 		for (Projectile e : mc.level.getEntitiesOfClass(Projectile.class, p.getBoundingBox().inflate(RANGE))) before.add(e.getId());
 		targetHurt = target instanceof LivingEntity le ? le.hurtTime : 0;
+		return true;
 	}
 
 	private void fired(LocalPlayer p) {

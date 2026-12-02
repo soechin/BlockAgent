@@ -45,6 +45,7 @@ public final class Hazards {
 	public static final double BREATH_FOOTHOLD = 1.5;
 	/** 算離開：離雲邊至少 1 格反射才結束(碰到是離雲邊 &lt; 0，中間留 1 格緩衝)。 */
 	public static final double BREATH_CLEAR = 1.0;
+	private static final double STANDING_HEIGHT = 1.8;
 
 	/**
 	 * 腳在 (x,y,z) 離這朵雲的邊多遠(水平)：到雲中心的水平距離 − 雲半徑；負的表示在雲裡。
@@ -53,7 +54,7 @@ public final class Hazards {
 	 * 雲半徑會隨時間變大，用呼叫當下的半徑。
 	 */
 	public static double breathEdge(double x, double y, double z, DragonPolicy.Cloud c) {
-		if (!Double.isNaN(c.y()) && !(y < c.y() + DragonPolicy.CLOUD_HEIGHT && y + 1.8 > c.y())) {
+		if (!Double.isNaN(c.y()) && !(y < c.y() + DragonPolicy.CLOUD_HEIGHT && y + STANDING_HEIGHT > c.y())) {
 			return Double.POSITIVE_INFINITY;
 		}
 		return Math.hypot(x - c.x(), z - c.z()) - c.radius();
@@ -69,6 +70,30 @@ public final class Hazards {
 	/** 碰到：在雲裡(水平距離 &lt; 半徑，身體碰到雲的高度)。 */
 	public static boolean breathTouches(double x, double y, double z, Iterable<DragonPolicy.Cloud> clouds) {
 		return breathEdge(x, y, z, clouds) < 0;
+	}
+
+	/** 已在某朵雲內的撤離可從該雲內起步。其餘移動的整段路徑都須在雲外。 */
+	public static boolean breathPathBlocked(double ax, double ay, double az, double bx, double by, double bz,
+		Iterable<DragonPolicy.Cloud> clouds, boolean escaping) {
+		for (DragonPolicy.Cloud cloud : clouds) {
+			if (escaping && breathEdge(ax, ay, az, cloud) < 0) continue;
+			double first = 0, last = 1;
+			if (!Double.isNaN(cloud.y())) {
+				double dy = by - ay;
+				if (dy == 0) {
+					if (!Double.isFinite(breathEdge(ax, ay, az, cloud))) continue;
+				} else {
+					double low = (cloud.y() - STANDING_HEIGHT - ay) / dy;
+					double high = (cloud.y() + DragonPolicy.CLOUD_HEIGHT - ay) / dy;
+					first = Math.max(0, Math.min(low, high));
+					last = Math.min(1, Math.max(low, high));
+					if (first >= last) continue;
+				}
+			}
+			double dx = bx - ax, dz = bz - az;
+			if (DragonPolicy.crossesCloud(ax + first * dx, az + first * dz, ax + last * dx, az + last * dz, cloud, 0)) return true;
+		}
+		return false;
 	}
 
 	/** 可以當落腳點：離雲邊 ≥ 1.5。 */
@@ -391,6 +416,11 @@ public final class Hazards {
 		return t * t;
 	}
 
+	/** 走位選點的虛空成本。 */
+	public static double voidCost(double distanceToVoid) {
+		return 60 * voidPenalty(distanceToVoid);
+	}
+
 	/**
 	 * 每一欄離最近的虛空欄多遠(水平，兩趟掃描的倒角距離：直走 1、斜走 √2，誤差幾個百分比)。
 	 * voids 是 w × h 的格子(索引 x * h + z)；格子裡都沒有虛空時全是 {@link #VOID_MARGIN}。
@@ -432,12 +462,10 @@ public final class Hazards {
 	/**
 	 * 走到一格落腳格的成本倍數。
 	 *
-	 * @param inBreath 這格在龍息雲裡({@link #breathTouches})：不能走，雲最多 30 秒就散，擋路時繞路或等一下
 	 * @param burning  這格碰到岩漿或火({@link #burnTouches})：×10。地獄到處是岩漿，完全禁止會讓很多路走不通
 	 * @param contact  碰到 Baritone 沒擋的碰到才傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌旁)：跟岩漿、火一樣 ×10
 	 */
-	public static double pathCost(boolean inBreath, boolean burning, boolean contact) {
-		if (inBreath) return COST_INF;
+	public static double pathCost(boolean burning, boolean contact) {
 		return burning || contact ? BURN_COST : 1;
 	}
 }

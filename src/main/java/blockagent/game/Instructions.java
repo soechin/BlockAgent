@@ -15,7 +15,7 @@ final class Instructions {
 		Results: "OK <verb> ..." or "ERR <CODE> <data> | <reason> | hint=<next>". Act on code/hint; do not repeat failed calls.
 		Background tasks (goto, mine, craft, smelt, build_*, hunt, chest, ...) take replace and wait_sec (default 30, max 120; 0=async).
 		Concurrency: read tools may run in parallel; only one action/task at a time (second gets BUSY).
-		Events end with [EVENTS] lines ([URGENT|PROMPT|BATCH] <type>: ...). While WAIT task_running, call wait_events(task_only=true).
+		Events end with [EVENTS] lines ([URGENT|PROMPT|BATCH] <type>: ...). While WAIT task_running, call wait_events(task_only=true). If a result is missing, call get_task(task_id=...) using the start or wait id.
 		Text for people (say, set_status) in their language; tool args and ids in English.
 		""";
 }

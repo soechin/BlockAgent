@@ -10,6 +10,7 @@ import blockagent.game.Bari;
 import blockagent.game.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
+import blockagent.game.OwnershipTracker;
 import blockagent.game.RuleGuard;
 import blockagent.game.TaggedBlocks;
 import blockagent.mcp.ErrorCode;
@@ -35,6 +36,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 /**
  * 系統性地下挖礦任務(docs/SPEC.md S4.2j)：
@@ -71,8 +74,8 @@ public final class DigTunnelTask extends Task {
 	private int dugSteps;
 	private int stepsSinceTorch;
 	private int torchesPlaced;
-	private int torchWaitTicks;
-	private boolean torchPlacedAttempt;
+	private CompletableFuture<OwnershipTracker.Confirmation> torchConfirmation;
+	private final Set<BlockPos> missedTorches = new LinkedHashSet<>();
 
 	/** 沿途露出礦脈紀錄：key=礦種短名，value=已記錄的礦脈座標集合(去重並保留順序)。 */
 	private final Map<String, Set<BlockPos>> seenOres = new LinkedHashMap<>();
@@ -110,6 +113,8 @@ public final class DigTunnelTask extends Task {
 			.put("dug", dugSteps + "/" + targetSteps)
 			.put("torches_placed", torchesPlaced);
 		if (anchor != null) kv.put("pos", Fmt.pos(anchor));
+		if (!missedTorches.isEmpty()) kv.put("torch_missing", missedTorches.stream().map(Fmt::pos).collect(Collectors.joining(";")));
+		if (torchConfirmation != null) kv.put("torch_unconfirmed", Fmt.pos(anchor));
 		String ores = formatSeenOres();
 		if (!ores.isEmpty()) kv.put("ores", ores);
 		return kv.toString();
@@ -400,14 +405,6 @@ public final class DigTunnelTask extends Task {
 			markProgress();
 			int light = mc.level.getBrightness(LightLayer.BLOCK, anchor);
 			if (TunnelPlanner.shouldPlaceTorch(torchEvery, stepsSinceTorch, light)) {
-				if (!Creative.isCreative(mc) && Inv.countWithOffhand(mc.player, Items.TORCH) == 0) {
-					fail(ErrorCode.MISSING_MATERIALS,
-						"out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
-						"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
-					return;
-				}
-				torchWaitTicks = 0;
-				torchPlacedAttempt = false;
 				phase = Phase.PLACE_TORCH;
 			} else {
 				phase = Phase.PLAN_STEP;
@@ -460,43 +457,49 @@ public final class DigTunnelTask extends Task {
 	}
 
 	private void tickPlaceTorch(Minecraft mc) {
+		if (torchConfirmation != null) {
+			if (!torchConfirmation.isDone()) return;
+			BlockState state = torchConfirmation.join().state();
+			torchConfirmation = null;
+			if (state != null && state.is(Blocks.TORCH)) {
+				torchesPlaced++;
+				stepsSinceTorch = 0;
+				phase = Phase.PLAN_STEP;
+			} else {
+				missTorch();
+			}
+			return;
+		}
+
 		BlockState cur = mc.level.getBlockState(anchor);
 		if (cur.is(Blocks.TORCH) || cur.is(Blocks.WALL_TORCH)) {
-			torchesPlaced++;
 			stepsSinceTorch = 0;
 			phase = Phase.PLAN_STEP;
 			return;
 		}
-		if (!torchPlacedAttempt) {
-			torchPlacedAttempt = true;
-			if (!cur.isAir() && !cur.canBeReplaced()) {
-				stepsSinceTorch = 0;
-				phase = Phase.PLAN_STEP;
-				return;
-			}
-			BlockPos floor = anchor.below();
-			if (!mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
-				|| !agent.guard.canPlaceInto(mc.level, anchor).allowed()) {
-				stepsSinceTorch = 0;
-				phase = Phase.PLAN_STEP;
-				return;
-			}
-			if (!Inv.selectInHandWithOffhand(mc, s -> s.is(Items.TORCH))) {
-				fail(ErrorCode.MISSING_MATERIALS,
-					"out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
-					"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
-				return;
-			}
-			Moves.useOn(mc, floor, Direction.UP);
+		BlockPos floor = anchor.below();
+		if ((!cur.isAir() && !cur.canBeReplaced()) || !mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
+			|| !agent.guard.canPlaceInto(mc.level, anchor).allowed()) {
+			missTorch();
 			return;
 		}
-		if (++torchWaitTicks >= 6) {
-			if (mc.level.getBlockState(anchor).is(Blocks.TORCH) || mc.level.getBlockState(anchor).is(Blocks.WALL_TORCH)) {
-				torchesPlaced++;
-			}
-			stepsSinceTorch = 0;
-			phase = Phase.PLAN_STEP;
+		if (!Inv.selectInHandWithOffhand(mc, s -> s.is(Items.TORCH))) {
+			missTorch();
+			fail(ErrorCode.MISSING_MATERIALS,
+				"out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
+				"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
+			return;
 		}
+		if (Moves.useOn(mc, floor, Direction.UP).consumesAction()) {
+			torchConfirmation = agent.tracker.confirmPlacement(mc.level, anchor, Blocks.TORCH);
+		} else {
+			missTorch();
+		}
+	}
+
+	private void missTorch() {
+		missedTorches.add(anchor);
+		phase = Phase.PLAN_STEP;
 	}
 
 	private boolean hasMiningTool(Minecraft mc, BlockState st) {
@@ -577,6 +580,7 @@ public final class DigTunnelTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		breakingStarted = false;
+		if (phase == Phase.PLACE_TORCH) return;
 		if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
 			moveTicks = 0;
 			phase = Phase.RETURN_ANCHOR;

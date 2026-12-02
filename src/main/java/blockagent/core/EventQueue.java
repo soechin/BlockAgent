@@ -55,37 +55,65 @@ public final class EventQueue {
 
 	public long add(Event e) {
 		long id;
-		List<Event> evicted = null;
+		Event rejected = null;
 		synchronized (this) {
 			id = e.id() > 0 ? e.id() : ++nextId;
 			if (id > nextId) nextId = id;
-			pending.add(e.id() == id ? e : e.withId(id));
-			while (pending.size() > CAPACITY) {
-				int idx = -1;
-				for (int i = 0; i < pending.size(); i++) {
-					if (pending.get(i).level() == Event.Level.BATCH) {
-						idx = i;
-						break;
-					}
+			Event incoming = e.id() == id ? e : e.withId(id);
+			if (pending.size() < CAPACITY) {
+				pending.add(incoming);
+			} else {
+				int victim = overflowVictim(incoming);
+				if (victim < 0) {
+					rejected = incoming;
+				} else {
+					rejected = pending.remove(victim);
+					pending.add(incoming);
 				}
-				Event removed = pending.remove(idx >= 0 ? idx : 0);
 				dropped++;
-				if (evicted == null) evicted = new ArrayList<>();
-				evicted.add(removed);
 			}
 			notifyAll();
 		}
-		if (evicted != null) {
-			Consumer<Event> hook = onDrop;
-			for (Event removed : evicted) {
-				try {
-					hook.accept(removed);
-				} catch (RuntimeException ignored) {
-					// 記日誌失敗不能影響事件佇列
-				}
+		if (rejected != null) {
+			try {
+				onDrop.accept(rejected);
+			} catch (RuntimeException ignored) {
+				// 記日誌失敗不能影響事件佇列
 			}
 		}
 		return id;
+	}
+
+	private int overflowVictim(Event incoming) {
+		int incomingRank = rank(incoming);
+		int victim = -1;
+		int lowest = incomingRank + 1;
+		for (int i = 0; i < pending.size(); i++) {
+			int rank = rank(pending.get(i));
+			if (rank < lowest && rank < 4) {
+				victim = i;
+				lowest = rank;
+				if (rank == 0) break;
+			}
+		}
+		return victim;
+	}
+
+	private static int rank(Event event) {
+		if ("session_ended".equals(event.type())) return 4;
+		if (taskConclusion(event)) return 3;
+		return switch (event.level()) {
+			case BATCH -> 0;
+			case PROMPT -> 1;
+			case URGENT -> 2;
+		};
+	}
+
+	public static boolean taskConclusion(Event event) {
+		return switch (event.type()) {
+			case "task_done", "task_failed", "task_cancelled" -> true;
+			default -> false;
+		};
 	}
 
 	public synchronized int size() {

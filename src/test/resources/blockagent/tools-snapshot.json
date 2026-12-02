@@ -172,10 +172,15 @@
   },
   {
     "name": "get_task",
-    "description": "Current background task and its progress.",
+    "description": "Current background task and progress, or the latest result if idle. Pass task_id to look up a specific task.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "task_id": {
+          "type": "integer",
+          "description": "Background task id from the start or wait response"
+        }
+      },
       "additionalProperties": false
     },
     "annotations": {
@@ -1813,6 +1818,16 @@
           "minimum": 1,
           "maximum": 16,
           "default": 1
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
         }
       },
       "additionalProperties": false,
@@ -1829,7 +1844,7 @@
   },
   {
     "name": "fish",
-    "description": "Fish at water within 16 blocks until count catches or time is up. Needs a fishing rod.",
+    "description": "Fish at water within 16 blocks from a reachable shore. Needs a fishing rod. An unenchanted rod can take about 6–34s for the first bite in clear open water, plus walking and casting. At the deadline, return catches collected so far, or TIMEOUT if none.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1842,6 +1857,7 @@
         },
         "max_sec": {
           "type": "integer",
+          "description": "Active time before stopping new casts; an already reeled catch may still be collected",
           "minimum": 10,
           "maximum": 300,
           "default": 120

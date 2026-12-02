@@ -200,17 +200,25 @@ public final class EyeThrowTask extends Task {
 		} else {
 			var now = new EyeTrack.Throw(from.x, from.z, bearing);
 			var prev = overworld ? agent.lastEyeThrow : null;
-			int[] est = prev == null ? null : EyeTrack.intersect(prev, now);
-			if (est != null) {
-				int[] nether = PortalPlanner.linkedXZ(est[0], est[1], true);
-				kv.put("est", est[0] + "," + est[1]).put("est_nether", nether[0] + "," + nether[1]);
+			var crossing = prev == null ? null : EyeTrack.intersect(prev, now);
+			var rejection = crossing == null ? null : crossing.rejection();
+			if (crossing != null && rejection == null) {
+				int[] nether = PortalPlanner.linkedXZ(crossing.x(), crossing.z(), true);
+				kv.put("est", crossing.x() + "," + crossing.z()).put("est_nether", nether[0] + "," + nether[1]);
 				hint = "memory_write est and est_nether, travel takes a while; goto est (or via the nether to est_nether) and throw again there";
+			} else if (rejection == EyeTrack.Rejection.BEHIND_START) {
+				kv.put("no_est", "behind_start");
+				hint = "the readings may point to different strongholds; advance along the latest bearing and throw again for a fresh baseline";
 			} else {
-				int[] side = EyeTrack.side(now, EyeTrack.SIDE_DIST);
+				boolean smallAngle = rejection == EyeTrack.Rejection.SMALL_ANGLE;
+				int[] side = smallAngle ? EyeTrack.longerSide(prev, now) : EyeTrack.side(now, EyeTrack.SIDE_DIST);
+				if (rejection != null) kv.put("no_est", smallAngle ? "angle_under_1_deg" : "baseline_under_64");
 				kv.put("side", side[0] + "," + side[1]);
-				hint = "goto side and throw again to get est (the stronghold position)";
+				hint = smallAngle
+					? "use the longer side baseline, or first travel toward the latest bearing if the stronghold is far"
+					: "goto side and throw again to try triangulating the stronghold";
 			}
-			if (overworld) agent.lastEyeThrow = now;
+			if (overworld) agent.lastEyeThrow = rejection == EyeTrack.Rejection.BEHIND_START ? null : now;
 		}
 		done(kv.quoted("hint", hint).toString());
 	}
