@@ -96,7 +96,7 @@ public final class Agent {
 	private volatile long tick;
 	/** 斷線原因(由 Mixin 在伺服器斷線時設定)；null 表示使用者自己離開。 */
 	private volatile String disconnectReason;
-	/** 待機水中踩水漂浮是否由 Agent 按住空白鍵(切回任務／反射／暫停時只放開自己按的)。 */
+	/** 待機水中踩水漂浮是否由 Agent 按住空白鍵(切回任務/反射/暫停時只放開自己按的)。 */
 	private boolean idleFloating;
 
 	public static Agent get() {

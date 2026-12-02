@@ -199,7 +199,10 @@ public final class CraftTask extends Task {
 						phase = Phase.PLACE_TABLE;
 					} else {
 						phase = tableInReach(mc, tablePos) ? Phase.OPEN : Phase.WALK;
-						if (phase == Phase.WALK) path(new GoalGetToBlock(tablePos));
+						if (phase == Phase.WALK) {
+							resetApproach();
+							path(new GoalGetToBlock(tablePos));
+						}
 					}
 				} else {
 					beginBatch(mc);
@@ -237,8 +240,11 @@ public final class CraftTask extends Task {
 					Bari.stopAll();
 					phase = Phase.OPEN;
 					waitTicks = 0;
-				} else if (!Bari.busy() && waitTicks++ > 40) {
-					fail(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + blockagent.game.Fmt.pos(tablePos));
+				} else {
+					trackApproach(mc, tablePos);
+					if (!Bari.busy() && waitTicks++ > 40) {
+						fail(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + blockagent.game.Fmt.pos(tablePos));
+					}
 				}
 			}
 			case OPEN -> {

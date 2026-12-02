@@ -7,7 +7,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 掩體重試節流、起點容錯與換目標／弩瞄準的邊界測試。 */
+/** 掩體重試節流、起點容錯與換目標/弩瞄準的邊界測試。 */
 class CombatEdgeCaseTest {
 	@Test
 	void coverRouteThrottlesOnlyAfterFailedSearch() {
@@ -23,7 +23,7 @@ class CombatEdgeCaseTest {
 	void coverRouteResolvesOriginForNonFullBlocksWaterAndJump() {
 		BlockPos start = new BlockPos(10, 64, 10);
 		assertEquals(start, CoverRoute.resolveOrigin(start, true, true, false, false));
-		// 站在草徑／耕地／半磚上(onGround=true 但 canStand=false)：仍從目前格展開
+		// 站在草徑/耕地/半磚上(onGround=true 但 canStand=false)：仍從目前格展開
 		assertEquals(start, CoverRoute.resolveOrigin(start, false, true, false, false));
 		// 在淺水中：仍從目前格展開往岸上找掩體
 		assertEquals(start, CoverRoute.resolveOrigin(start, false, false, true, false));

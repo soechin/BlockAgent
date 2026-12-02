@@ -257,13 +257,15 @@ class CombatPolicyTest {
 	@Test
 	void unstuckAllowsSlowBreakingBeforeInterrupting() {
 		// 沒在破塊時 200 tick(10 秒)觸發
-		assertNull(CombatPolicy.unstuckTriggerReason(199, 200, 0.1, false));
-		assertEquals("stuck_10s", CombatPolicy.unstuckTriggerReason(200, 200, 0.1, false));
-		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 0.6, false));
+		assertNull(CombatPolicy.unstuckTriggerReason(199, 200, 0.1, 0.1, false));
+		assertEquals("stuck_10s", CombatPolicy.unstuckTriggerReason(200, 200, 0.1, 0.1, false));
+		// 直線往前走開不算卡住；但同範圍內來回走動(活動直徑 / 路徑長 < 0.38)會觸發
+		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 20.0, 20.0, false));
+		assertEquals("stuck_10s", CombatPolicy.unstuckTriggerReason(200, 200, 4.0, 30.0, false));
 		// 正在破塊(例如水中浮空徒手砍橡木需約 300 tick)不應在第 10 秒打斷，滿 400 tick(20 秒)才介入
-		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 0.1, true));
-		assertNull(CombatPolicy.unstuckTriggerReason(350, 200, 0.1, true));
-		assertEquals("stuck_breaking_20s", CombatPolicy.unstuckTriggerReason(400, 200, 0.1, true));
+		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 0.1, 0.1, true));
+		assertNull(CombatPolicy.unstuckTriggerReason(350, 200, 0.1, 0.1, true));
+		assertEquals("stuck_breaking_20s", CombatPolicy.unstuckTriggerReason(400, 200, 0.1, 0.1, true));
 		// 脫困後退視窗：從開始後退起算滿 UNSTUCK_ESCAPE_TICKS(60 tick)才判逾時
 		assertFalse(CombatPolicy.unstuckEscapeTimedOut(70, -1));
 		assertFalse(CombatPolicy.unstuckEscapeTimedOut(110, 50));
@@ -280,7 +282,7 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.shouldKeepAfloat(true, true, true, false, false, true, false));
 		// 站在 1 格淺水裡且頭在水上：不要原地亂跳
 		assertFalse(CombatPolicy.shouldKeepAfloat(true, true, false, false, false, true, false));
-		// 不在水裡、乘載具、創造飛行、頭頂有冰/洞頂、或有任務／反射控制移動時皆不插手
+		// 不在水裡、乘載具、創造飛行、頭頂有冰/洞頂、或有任務/反射控制移動時皆不插手
 		assertFalse(CombatPolicy.shouldKeepAfloat(false, false, false, false, false, true, false));
 		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, true, false, true, false));
 		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, false, true, true, false));

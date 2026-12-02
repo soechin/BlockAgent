@@ -217,7 +217,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 	/**
 	 * 貼近真實環境連測 4(專用伺服器生存模式確認延遲)：
 	 * 切回生存模式 + normal 難度，在真實專用伺服器網路往返下驗證：
-	 * 1) 放／拆方塊與所有權帳本確認；
+	 * 1) 放/拆方塊與所有權帳本確認；
 	 * 2) 容器存取物品伺服器同步；
 	 * 3) 拉弓中途受保護生物走進彈道線時立即停火保護。
 	 */

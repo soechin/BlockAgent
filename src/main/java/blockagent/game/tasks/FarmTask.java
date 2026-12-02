@@ -119,11 +119,13 @@ public final class FarmTask extends Task {
 				afterWalk = Phase.ACT;
 				if (Moves.canReach(mc.player, cur())) phase = Phase.ACT;
 				else {
+					resetApproach();
 					path(new GoalNear(cur(), 2));
 					phase = Phase.WALK;
 				}
 			}
 			case WALK -> {
+				trackApproach(mc, cur());
 				if (Moves.canReach(mc.player, cur())) {
 					Bari.stopAll();
 					phase = afterWalk;

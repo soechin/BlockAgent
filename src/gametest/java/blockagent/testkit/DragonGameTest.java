@@ -569,7 +569,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			return null;
 		});
 		check(cageBar != null, "有籠水晶旁應有鐵欄杆");
-		// 墊高上柱側邊驗證真實柱頂／拆籠流程
+		// 墊高上柱側邊驗證真實柱頂/拆籠流程
 		BlockPos pillarClimb = cageBar.offset(cageBar.getX() >= cagedPos.getX() ? 1 : -1, -1, 0);
 		k.agent().events.drainAll();
 		var rClimb = k.ai.call(k.ctx, "goto", args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 0));
@@ -585,7 +585,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(barBroken, "應能墊高並拆掉水晶鐵欄杆：" + cageBar.toShortString());
 		check(TestKit.alive(k), "拆籠子後應存活");
 
-		// 清掉其餘柱頂水晶，走回主島中央開闊處(確保客戶端視野內載入終界龍)，帶著實際剩餘血量／飽食度／物資進主島龍戰
+		// 清掉其餘柱頂水晶，走回主島中央開闊處(確保客戶端視野內載入終界龍)，帶著實際剩餘血量/飽食度/物資進主島龍戰
 		end(k, "kill @e[type=minecraft:end_crystal]");
 		k.ctx.waitTicks(10);
 		k.agent().events.drainAll();

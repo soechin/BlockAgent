@@ -87,6 +87,7 @@ public final class StationTask extends ContainerTask {
 				sleepPhase = SleepPhase.USE;
 			} else {
 				sleepPhase = SleepPhase.WALK;
+				resetApproach();
 				BlockPos spot = standSpotNear(mc, pos);
 				path(spot != null ? new baritone.api.pathing.goals.GoalBlock(spot) : new GoalGetToBlock(pos));
 			}
@@ -146,6 +147,7 @@ public final class StationTask extends ContainerTask {
 	protected void tickCustom(Minecraft mc) {
 		switch (sleepPhase) {
 			case WALK -> {
+				trackApproach(mc, pos);
 				boolean arrived = mc.player.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(pos)) <= 2.0;
 				if (arrived) {
 					Bari.stopAll();

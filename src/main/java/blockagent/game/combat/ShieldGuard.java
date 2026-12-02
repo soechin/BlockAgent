@@ -27,7 +27,7 @@ import java.util.List;
  * <ul>
  *   <li>16 格內看得到自己的遠程怪拉弓 10 tick 以上才開始擋(骷髏 20 tick 放箭、盾要舉 5 tick 生效，再留伺服器延遲)。</li>
  *   <li>放箭之後盾牌照樣舉著，直到箭飛到({@link CombatPolicy#shieldHoldTicks})；不會在箭還在空中時收盾。</li>
- *   <li>24 格內非自己射出的箭、三叉戟、火球或界伏蚌子彈，依原版加速度／重力模擬 {@link #PREDICT_TICKS} tick 內會進碰撞箱即擋。</li>
+ *   <li>24 格內非自己射出的箭、三叉戟、火球或界伏蚌子彈，依原版加速度/重力模擬 {@link #PREDICT_TICKS} tick 內會進碰撞箱即擋。</li>
  *   <li>看得到自己的烈焰使者快射或正在連射({@link BlazeWatch})：第一發前 8 tick 舉盾至熄火，連射與飛來火球一律舉盾格擋不放盾閃避。</li>
  *   <li>原版盾牌水平格擋角為視線左右各 90 度({@code LivingEntity.applyItemBlocking})，且判定點為投射物命中座標而非射手中心；
  *   考量碰撞箱擦邊偏角，一般多方向安全角為 120 度(各 60 度)，火球則須落在 30 度內以防散射與角點擦邊繞盾。
@@ -55,7 +55,7 @@ public final class ShieldGuard {
 	static final int SEVERITY_FIREBALL = 4;
 	/** 原版 Blaze$BlazeAttackGoal：距離平方 < 4.0(2 格內)只做近戰接觸攻擊、不會射火球也不會熄火。 */
 	private static final double BLAZE_FIREBALL_MIN_DIST_SQR = 4.0;
-	/** 原版 AbstractHurtingProjectile 預設加速度與空氣／水中阻力。 */
+	/** 原版 AbstractHurtingProjectile 預設加速度與空氣/水中阻力。 */
 	static final double FIREBALL_ACCEL = 0.1;
 	static final double FIREBALL_INERTIA = 0.95;
 	static final double FIREBALL_LIQUID_INERTIA = 0.8;
@@ -385,7 +385,7 @@ public final class ShieldGuard {
 
 	/**
 	 * 脫身或撤退中，停下來面向 {@code faceAt} 舉盾安不安全：
-	 * 若有盾牌擋不住的遠程怪看得到自己，或有其他看得到自己的遠程怪在側面／背後，停步只會露背挨打，改繼續跑。
+	 * 若有盾牌擋不住的遠程怪看得到自己，或有其他看得到自己的遠程怪在側面/背後，停步只會露背挨打，改繼續跑。
 	 */
 	public static boolean canSafelyStop(Minecraft mc, Entity attacker, Vec3 faceAt) {
 		LocalPlayer p = mc.player;

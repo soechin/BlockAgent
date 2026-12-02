@@ -6,7 +6,7 @@
 
 ## 1. 定位與邊界
 
-讓 AI(Claude Code 或 Codex)使用使用者的 Minecraft Java 26.3 帳號，以一般玩家的身分在自己的世界或朋友的私人世界(LAN／私人伺服器，無陌生人、朋友端免裝模組)自主遊玩，觀察 AI 本來的選擇。
+讓 AI(Claude Code 或 Codex)使用使用者的 Minecraft Java 26.3 帳號，以一般玩家的身分在自己的世界或朋友的私人世界(LAN/私人伺服器，無陌生人、朋友端免裝模組)自主遊玩，觀察 AI 本來的選擇。
 
 ### 角色權限
 
@@ -88,6 +88,6 @@ flowchart TD
 ## 5. 交接與給 AI 的指示
 
 - **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。
-- **卡住與無進展**：一段時間內離目標未變近、且無實質進展(挖、放、打中、撿取)才算卡住，由 `core/StuckPolicy` 統一區分**戰鬥**(3 秒)、**走路**(10 秒)、**施工挖掘**(20 秒)三類門檻；先由 `unstuck` 脫困，同一任務累計 3 次失敗即取消回報 `PATH_BLOCKED`。
+- **卡住與無進展**：一段時間內離目標未變近、且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍內或原地繞圈/來回折返(直線前進與大弧度繞路不算)才算卡住，由 `core/StuckPolicy` 統一區分**戰鬥**(3 秒)、**走路**(10 秒)、**施工挖掘**(20 秒)三類門檻；先由 `unstuck` 脫困，同一任務累計 3 次失敗即取消回報 `PATH_BLOCKED`。
 - **Baritone 設定與視角**：任務需要的 Baritone 選項透過 `Task.adjustBaritone` 宣告，由 `Bari` 統一套用並在暫停或結束時還原。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下 Baritone 走路再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
 - **指示一致性**：遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明(`Tools`)與事件 hint 四處口徑一致，規矩只用同一份措辭。

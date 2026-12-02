@@ -229,6 +229,7 @@ public final class EndPortalTask extends Task {
 			markProgress();
 			return;
 		}
+		trackApproach(mc, center);
 		var b = Bari.b();
 		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path next to the end portal at " + Fmt.pos(center));

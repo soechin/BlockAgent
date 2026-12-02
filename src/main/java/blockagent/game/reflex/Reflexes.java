@@ -46,9 +46,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -190,7 +188,7 @@ public final class Reflexes {
 	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
 	private static final int DEFENSE_COOLDOWN_TICKS = 200;
 	private final CombatPolicy.DefenseCooldown defenseCooldown = new CombatPolicy.DefenseCooldown();
-	private final Deque<Vec3> history = new ArrayDeque<>();
+	private final StuckPolicy.PositionHistory history = new StuckPolicy.PositionHistory();
 	/** 位置軌跡只算目前這個任務開始之後的(脫困判斷用)。 */
 	private Task historyTask;
 
@@ -302,8 +300,7 @@ public final class Reflexes {
 		}
 		agent.blazeWatch.tick(mc, agent.tick());
 		agent.meleeWatch.tick(mc, agent.tick());
-		history.addLast(p.position());
-		while (history.size() > StuckPolicy.Category.WALK.ticks()) history.removeFirst();
+		history.add(p.getX(), p.getY(), p.getZ());
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
 		if (agent.tick() % 10 == 0) {
@@ -450,11 +447,10 @@ public final class Reflexes {
 			}
 			case UNSTUCK -> {
 				Task t = agent.tasks.current();
-				// 站著不動但任務有進展不算卡住；走路 10 秒、破塊或施工挖掘 20 秒(StuckPolicy)
+				// 站著不動但任務有進展不算卡住；無進展且困在小範圍或原地繞圈/折返時觸發(走路 10 秒、破塊或施工挖掘 20 秒，StuckPolicy)
 				if (t != null && t.moves() && !p.isPassenger() && !history.isEmpty()) {
 					boolean destroying = mc.gameMode != null && mc.gameMode.isDestroying();
-					return StuckPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history.size(),
-						history.peekFirst().distanceTo(p.position()), t.stuckCategory(), destroying);
+					return StuckPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history, t.stuckCategory(), destroying);
 				}
 			}
 		}
@@ -644,7 +640,7 @@ public final class Reflexes {
 		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
 		switch (k) {
 			case DROWNING -> {
-				// 上方直通開放水面就直接按住空白鍵上浮；被冰面或方塊封住才找最近可達的岸邊／破口(SPEC S9.1)
+				// 上方直通開放水面就直接按住空白鍵上浮；被冰面或方塊封住才找最近可達的岸邊/破口(SPEC S9.1)
 				if (CombatPolicy.drowningAction(WaterFloat.hasOpenSurfaceAbove(mc.level, mc.player.blockPosition()))
 					== CombatPolicy.DrowningAction.PATH_TO_AIR) {
 					BlockPos air = findAirSpot(mc);
@@ -999,7 +995,7 @@ public final class Reflexes {
 
 	private boolean movedSinceUnstuck() {
 		if (unstuckOriginPos == null || history.isEmpty()) return false;
-		return history.peekLast().distanceTo(unstuckOriginPos) > 2;
+		return history.lastDistanceTo(unstuckOriginPos.x, unstuckOriginPos.y, unstuckOriginPos.z) > 2;
 	}
 
 	private void act(Minecraft mc) {

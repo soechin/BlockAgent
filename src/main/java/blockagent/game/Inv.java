@@ -141,7 +141,7 @@ public final class Inv {
 	/** 珍貴或附魔工具的殘餘耐久保護門檻：低於等於此值時，只要背包還有其他合格工具就避開，避免挖爆。 */
 	static final int PRECIOUS_LOW_DURABILITY = 10;
 
-	/** 鑽石／獄髓材質的工具視為珍貴工具，預設挖掘時優先留給必要方塊或明確指定的 {@code tool_match}。 */
+	/** 鑽石/獄髓材質的工具視為珍貴工具，預設挖掘時優先留給必要方塊或明確指定的 {@code tool_match}。 */
 	static boolean isPreciousToolId(String itemId) {
 		return itemId != null && (itemId.startsWith("diamond_") || itemId.startsWith("netherite_"));
 	}
@@ -149,7 +149,7 @@ public final class Inv {
 	/**
 	 * 預設挖掘工具優先層級(數字越小越優先，未指定 {@code tool_match} 時套用)：
 	 * 0=無附魔普通材質 → 1=一般附魔普通材質 → 2=無附魔珍貴材質 → 3=一般附魔珍貴材質 →
-	 * 4=時運 → 5=絲綢之觸 → 6=瀕臨損壞的珍貴／附魔工具(殘餘耐久 ≤ 10)。
+	 * 4=時運 → 5=絲綢之觸 → 6=瀕臨損壞的珍貴/附魔工具(殘餘耐久 ≤ 10)。
 	 */
 	static int defaultMiningToolTier(boolean preciousMaterial, boolean enchanted, boolean fortune, boolean silkTouch,
 									 int remainingDurability, int maxDurability) {

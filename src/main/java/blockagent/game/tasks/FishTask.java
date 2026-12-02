@@ -111,11 +111,13 @@ public final class FishTask extends Task {
 				}
 				if (canCast(mc)) enter(Phase.CAST);
 				else {
+					resetApproach();
 					path(new baritone.api.pathing.goals.GoalBlock(spot));
 					enter(Phase.WALK);
 				}
 			}
 			case WALK -> {
+				trackApproach(mc, spot);
 				if (canCast(mc)) {
 					Bari.stopAll();
 					enter(Phase.CAST);

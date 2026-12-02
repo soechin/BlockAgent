@@ -1,10 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.core.TunnelPlanner;
-import blockagent.core.TunnelPlanner;
 import blockagent.game.Bari;
-import blockagent.game.BurnEdges;
-import blockagent.game.Inv;
 import blockagent.game.BurnEdges;
 import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;

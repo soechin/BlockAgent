@@ -314,7 +314,7 @@ public final class CombatPolicy {
 
 	/**
 	 * 脫身或撤退時，停下舉盾面向 {@code (faceDx, faceDz)} 安不安全：
-	 * 如果有其他看得到自己的遠程怪在側面／背後(跟舉盾方向夾角超過 90 度)，停下來只會背對牠們挨射，應該繼續跑。
+	 * 如果有其他看得到自己的遠程怪在側面/背後(跟舉盾方向夾角超過 90 度)，停下來只會背對牠們挨射，應該繼續跑。
 	 *
 	 * @param archerOffsets 各個看得到自己的遠程怪相對於自己的水平向量 {@code {dx, dz}}
 	 */
@@ -467,8 +467,9 @@ public final class CombatPolicy {
 	public static final int UNSTUCK_ESCAPE_TICKS = StuckPolicy.UNSTUCK_ESCAPE_TICKS;
 
 	/** 是否應觸發脫困反射；未達門檻回傳 null，否則回傳原因字串。 */
-	public static String unstuckTriggerReason(long ticksSinceProgress, int historySize, double movedDistance, boolean destroying) {
-		return StuckPolicy.unstuckTriggerReason(ticksSinceProgress, historySize, movedDistance, StuckPolicy.Category.WALK, destroying);
+	public static String unstuckTriggerReason(long ticksSinceProgress, int historySize, double span, double pathLength, boolean destroying) {
+		var shortWindow = new StuckPolicy.MotionSummary(historySize, span, pathLength);
+		return StuckPolicy.unstuckTriggerReason(ticksSinceProgress, shortWindow, null, StuckPolicy.Category.WALK, destroying);
 	}
 
 	/** 脫困後退階段是否已逾時仍未脫離起點。 */

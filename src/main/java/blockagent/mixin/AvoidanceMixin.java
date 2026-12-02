@@ -53,7 +53,7 @@ public abstract class AvoidanceMixin {
 			for (Object o : cir.getReturnValue()) {
 				if (coeff.getDouble(o) != mobCoefficient) out.add(o);
 			}
-			// 正在保命(溺水／岩漿／著火／防摔)、撤退或戰鬥時，需要立刻算出短路線；
+			// 正在保命(溺水/岩漿/著火/防摔)、撤退或戰鬥時，需要立刻算出短路線；
 			// 套用重疊的 4× 避怪圈會讓 A* 展開百萬節點、卡住 1 秒以上挨打或淹死，此時略過避怪圈。
 			Reflexes.Kind reflex = a.reflexes.active();
 			if (reflex == null || reflex == Reflexes.Kind.EAT || reflex == Reflexes.Kind.UNSTUCK) {

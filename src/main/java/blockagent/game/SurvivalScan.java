@@ -202,7 +202,7 @@ public final class SurvivalScan {
 	}
 
 	/**
-	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(依衝刺與緩速／速度倍率調整)，或終界使者(會瞬移)。
+	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(依衝刺與緩速/速度倍率調整)，或終界使者(會瞬移)。
 	 * 會飛的、遠程的、要避開的不算(跑開才對)。鐵傀儡 4 格內也算(打中會擊飛)。
 	 */
 	public static boolean cannotOutrun(Minecraft mc, Agent agent) {

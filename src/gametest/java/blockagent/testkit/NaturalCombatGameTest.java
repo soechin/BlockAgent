@@ -42,7 +42,7 @@ import static blockagent.testkit.TestKit.since;
  * 透過 {@code findClosestBiome3d} 自動跳到三種典型地形(開闊地、密林、陡坡山地)，在午夜 normal 難度＋自然生怪下實測。
  * 共同的簡化：用 tp 直接傳到找到的地形；時間直接跳到午夜；mob_griefing 關掉(苦力怕炸不壞地形)；每個情境從滿血、滿飽食度開始，先清掉身邊的怪。
  * <p>
- * 預設跳過(不隨 build／一般 runClientGameTest 執行)；手動跑：
+ * 預設跳過(不隨 build/一般 runClientGameTest 執行)；手動跑：
  * <ul>
  *   <li>預設種子：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest}</li>
  *   <li>隨機新地圖：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest -PtestSeed=random}</li>
@@ -420,7 +420,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		return k.server.computeOnServer(s -> dryLandNear(s.overworld(), x, z));
 	}
 
-	/** 優先找附近非水／非岩漿的實心陸地格，找不到則退回原座標地表。 */
+	/** 優先找附近非水/非岩漿的實心陸地格，找不到則退回原座標地表。 */
 	private static BlockPos dryLandNear(ServerLevel level, int cx, int cz) {
 		for (int r = 0; r <= 24; r += 4) {
 			for (int dx = -r; dx <= r; dx += (r == 0 ? 1 : r)) {
@@ -593,14 +593,14 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			check(nightAndSpawned && naturalTarget[0] != null,
 				"黑夜停工空檔應自然生出敵對生物(dayTime=" + afterDusk + " totalEnemies=" + totalEnemies + ")");
 
-			// 往自然生出的怪附近推進，讓自衛／撤退／進食反射自然觸發並處理
+			// 往自然生出的怪附近推進，讓自衛/撤退/進食反射自然觸發並處理
 			var r2 = k.ai.call(k.ctx, "goto", args("x", naturalTarget[0].getX(), "y", naturalTarget[0].getY(),
 				"z", naturalTarget[0].getZ(), "range", 4, "wait_sec", 0));
 			check(r2.ok(), "階段 2 接近自然生怪應啟動：" + r2.text());
 			TestKit.waitFor(k, TestKit.ticks(40), () -> !alive(k)
 				|| (!k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null
 					&& since(k, mark).contains("_start\"")));
-			// 再留停工恢復空檔讓任何正在跑的反射(自衛／進食／撤退)完整收尾
+			// 再留停工恢復空檔讓任何正在跑的反射(自衛/進食/撤退)完整收尾
 			TestKit.waitFor(k, TestKit.ticks(20), () -> !alive(k) || k.agent().reflexes.active() == null);
 			check(alive(k), "階段 2 夜間遭遇與恢復應存活");
 
@@ -622,7 +622,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 
 	/**
 	 * 貼近真實環境連測 2(自然水域上岸 ＋ 洞穴明暗落差隧道 ＋ 連鎖短引信 TNT)：
-	 * 三個階段連續執行、不重設血量與裝備，驗證真實水岸上岸、黑暗落差挖隧道插火把、以及連鎖短引信 TNT 閃避／掩體。
+	 * 三個階段連續執行、不重設血量與裝備，驗證真實水岸上岸、黑暗落差挖隧道插火把、以及連鎖短引信 TNT 閃避/掩體。
 	 */
 	private void realisticWaterCaveTnt(TestKit k, BlockPos spawn) throws Exception {
 		BlockPos[] waterAndShore = findNaturalWaterShore(k, spawn);

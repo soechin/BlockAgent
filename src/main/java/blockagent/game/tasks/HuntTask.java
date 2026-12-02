@@ -122,7 +122,12 @@ public final class HuntTask extends Task {
 			return;
 		}
 		if (combat.engaged()) attacked = true;
-		if (combat.hits() != before) markProgress();
+		if (combat.hits() != before) {
+			resetApproach();
+			markProgress();
+		} else {
+			trackApproach(mc, target.position());
+		}
 	}
 
 	/** 保留交戰後在目標身旁新出現的物品。拾取時仍以守衛的判定為準。 */

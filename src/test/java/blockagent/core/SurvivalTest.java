@@ -316,7 +316,7 @@ class SurvivalTest {
 		assertEquals(chicken, Survival.pickFood(List.of(chicken), 20, 6, 10, NONE));
 	}
 
-	// ---- R49：保護附魔、怪的鋒利與附魔弓、盾牌／圖騰 A 方案、緩速與窒息 ----
+	// ---- R49：保護附魔、怪的鋒利與附魔弓、盾牌/圖騰 A 方案、緩速與窒息 ----
 
 	@Test
 	void protectionEpfAndCapsAndSonicBypass() {

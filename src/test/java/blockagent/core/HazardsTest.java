@@ -352,7 +352,7 @@ class HazardsTest {
 		assertEquals(base * 0.6, netherite, 1e-9);
 		assertEquals(0.0, fullResist, 1e-9);
 
-		// 玩家在 (0.5, 64, 0.5)，被朝 +x 推開：+2 格處有岩漿／仙人掌／深坑
+		// 玩家在 (0.5, 64, 0.5)，被朝 +x 推開：+2 格處有岩漿/仙人掌/深坑
 		Hazards.KnockbackProbe hazardAtTwo = (bx, by, bz) -> bx == 2 && bz == 0;
 		assertFalse(Hazards.knockbackEndangers(0.5, 64, 0.5, 1, 0, 1.0, hazardAtTwo));
 		assertTrue(Hazards.knockbackEndangers(0.5, 64, 0.5, 1, 0, 2.0, hazardAtTwo));

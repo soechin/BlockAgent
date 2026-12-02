@@ -176,7 +176,7 @@ public final class Combat {
 	/** 在目標攻擊距離內、還沒看到牠揮手已經等了幾 tick。 */
 	private int swingWaitTicks;
 	private long lastFrontTick = Long.MIN_VALUE / 2;
-	/** 在開放水域近戰或追擊水面目標時，由戰鬥邏輯按住空白鍵／前進鍵(與 sprintWindup 獨立清理)。 */
+	/** 在開放水域近戰或追擊水面目標時，由戰鬥邏輯按住空白鍵/前進鍵(與 sprintWindup 獨立清理)。 */
 	private boolean waterJumpHeld;
 	private boolean waterForwardHeld;
 	// ---- 戰鬥紀錄(fight_summary) ----
@@ -528,7 +528,7 @@ public final class Combat {
 			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), guard.faceAt());
 		}
 		// 近戰怪快打到且同時有遠程威脅：交由 ShieldGuard.chooseFacing 決定是否能同時安全格擋；
-		// 擋不住全部時，時間充裕就由走位收束隊形，已迫近則維持舉盾對準最致命／最急迫的方向(火球 > 箭 > 近戰)。
+		// 擋不住全部時，時間充裕就由走位收束隊形，已迫近則維持舉盾對準最致命/最急迫的方向(火球 > 箭 > 近戰)。
 		LivingEntity front = plan.front();
 		if (guardActive && front != null && plan.safeNow() <= guard.impactIn() + Footwork.MARGIN) {
 			List<ShieldGuard.GuardThreat> combined = new ArrayList<>(guard.threats());
@@ -684,7 +684,7 @@ public final class Combat {
 		return los && inReach(mc) && mc.player.getAttackStrengthScale(0) >= 0.9f;
 	}
 
-	/** 暫停(例如 HuntTask 被反射暫時接手)：收盾／收弓、放開按鍵、停下移動，但不寫 fight_summary。 */
+	/** 暫停(例如 HuntTask 被反射暫時接手)：收盾/收弓、放開按鍵、停下移動，但不寫 fight_summary。 */
 	public void suspend(Minecraft mc) {
 		agent.danger.setIgnoredEntity(-1);
 		sprintWindup = false;
@@ -864,7 +864,7 @@ public final class Combat {
 		boolean directWaterChase = CombatPolicy.shouldDirectWaterChase(inOpenWater, los,
 			WaterFloat.isOnWaterSurface(mc.level, target));
 		if (directWaterChase || (inOpenWater && inReach(mc) && los)) {
-			// 在開放水域打水面／岸邊目標：直接邊按空白鍵保持漂浮邊游近揮劍，不交給 Baritone 算深水路徑
+			// 在開放水域打水面/岸邊目標：直接邊按空白鍵保持漂浮邊游近揮劍，不交給 Baritone 算深水路徑
 			halt();
 			holdWaterKeys(mc, directWaterChase && !inReach(mc));
 			if (strike(mc)) {
@@ -1260,7 +1260,7 @@ public final class Combat {
 		Vec3 velocity = p.getDeltaMovement().multiply(1, 0, 1);
 		List<EvokerFangs> fangs = mc.level.getEntitiesOfClass(EvokerFangs.class, body.inflate(4),
 			fang -> fang.getAnimationProgress(0f) < 0.5f);
-		// 近距離尖牙會在施法者 1.5／2.5 格形成兩圈，生成前先為自己留出空間。
+		// 近距離尖牙會在施法者 1.5/2.5 格形成兩圈，生成前先為自己留出空間。
 		Evoker caster = fangs.isEmpty() ? mc.level.getEntitiesOfClass(Evoker.class, body.inflate(3.2),
 			ev -> ev.isAlive() && ev.distanceTo(p) < 3.2 && p.hasLineOfSight(ev) && evokerSpell(ev) == FANGS)
 			.stream().min(java.util.Comparator.comparingDouble(p::distanceToSqr)).orElse(null) : null;
@@ -1525,7 +1525,7 @@ public final class Combat {
 
 	/**
 	 * 脫身(R7、S9.1b)：射手看得到自己時，先躲到擋住所有射手、而且離射手比現在更遠的位置(不會往回躲)；
-	 * 沒有射手看得到(或找不到／走不到掩體)就往遠離整群怪的方向跑。遠程目標繞過來走進攻擊距離時照樣砍。
+	 * 沒有射手看得到(或找不到/走不到掩體)就往遠離整群怪的方向跑。遠程目標繞過來走進攻擊距離時照樣砍。
 	 */
 	private void escape(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -1810,7 +1810,7 @@ public final class Combat {
 		return Bow.canShoot(target) && Bow.hasClearShot(p, target, shotModel(p));
 	}
 
-	/** 用已裝填的弩，或拉弓到滿弓／安全距離下限。失去射線時由呼叫端切回近戰或掩護。 */
+	/** 用已裝填的弩，或拉弓到滿弓/安全距離下限。失去射線時由呼叫端切回近戰或掩護。 */
 	private boolean shoot(Minecraft mc, String label, double releaseDistance) {
 		LocalPlayer p = mc.player;
 		if (!Bow.canShoot(target)) return false;

@@ -47,7 +47,7 @@ public final class BreakTask extends Task {
 		return at + (started ? " state=breaking" : " state=pending");
 	}
 
-	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石／附魔／低耐久珍貴工具)。 */
+	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
 	public static void equipBestTool(Minecraft mc, BlockState state) {
 		var p = mc.player;
 		// 以徒手為基準：只有比徒手快、或掉落需要正確工具時才拿工具；速度一樣就不拿會耗損耐久的東西，

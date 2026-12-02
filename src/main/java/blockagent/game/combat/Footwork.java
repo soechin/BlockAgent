@@ -312,7 +312,7 @@ final class Footwork {
 		return new Eval(dir, score, melee, spread, exposed, hazard, close, shot, arrive, front);
 	}
 
-	/** 閃箭／閃火球起跑延遲：使用物品中(例如舉盾)需先放開再轉身加速，多計 1 tick。 */
+	/** 閃箭/閃火球起跑延遲：使用物品中(例如舉盾)需先放開再轉身加速，多計 1 tick。 */
 	static int dodgeLag(boolean movingTowardDir, boolean usingItem) {
 		if (usingItem) return LAG + 1;
 		return movingTowardDir ? 0 : LAG;

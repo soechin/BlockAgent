@@ -44,6 +44,7 @@ abstract class EntityTask extends Task {
 	/** 走近；已經碰得到就停下並回傳 true。 */
 	protected boolean approach(Minecraft mc) {
 		var p = mc.player;
+		trackApproach(mc, target.position());
 		if (p.hasLineOfSight(target) && p.isWithinEntityInteractionRange(target, 0)) {
 			if (destination != null) {
 				Bari.stopAll();
@@ -51,6 +52,7 @@ abstract class EntityTask extends Task {
 			}
 			return true;
 		}
+		trackApproach(p.position(), target.position());
 		BlockPos at = target.blockPosition();
 		if (agent.tick() - lastPathTick >= REPATH_INTERVAL && !(at.equals(destination) && Bari.busy())) {
 			destination = at;

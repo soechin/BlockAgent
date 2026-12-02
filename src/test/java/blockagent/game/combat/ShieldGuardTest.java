@@ -7,7 +7,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 盾牌多方向取捨、火球加速飛行估算與舉盾／閃箭切換防抖的純邏輯單元測試。 */
+/** 盾牌多方向取捨、火球加速飛行估算與舉盾/閃箭切換防抖的純邏輯單元測試。 */
 class ShieldGuardTest {
 	private static Vec3 deg(double degrees) {
 		double rad = Math.toRadians(degrees);

@@ -247,7 +247,7 @@ public final class DigTunnelTask extends Task {
 			}
 		}
 
-		// 3. 檢查目標落腳處下方是否為空洞／深坑(落差 > 2 格或正下方為岩漿)
+		// 3. 檢查目標落腳處下方是否為空洞/深坑(落差 > 2 格或正下方為岩漿)
 		boolean[] solidBelow = new boolean[TunnelPlanner.MAX_SAFE_DROP + 1];
 		for (int d = 0; d < solidBelow.length; d++) {
 			BlockPos under = nextStand.below(d + 1);
@@ -280,7 +280,7 @@ public final class DigTunnelTask extends Task {
 		}
 	}
 
-	/** 檢查本步切片是否被落沙／礫石回填或湧入流體：回傳回填索引，-1 表示暢通，-2 表示已觸發停下或失敗。 */
+	/** 檢查本步切片是否被落沙/礫石回填或湧入流體：回傳回填索引，-1 表示暢通，-2 表示已觸發停下或失敗。 */
 	private int checkSliceRefill(Minecraft mc) {
 		for (int i = 0; i < sliceCells.size(); i++) {
 			BlockPos bp = sliceCells.get(i);

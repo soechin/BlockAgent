@@ -23,6 +23,8 @@ public abstract class Task {
 	long lastProgressTick;
 	/** 任務實際推進的次數(僅 markProgress 遞增，不受暫停平移影響)；脫困反射用來判斷是否陷入原地死循環。 */
 	private int progressCount;
+	/** 走向單一目標時的歷史最近距離(格)，單調遞減；只有真正比先前紀錄更近才算進展，來回踱步不會重置。 */
+	private double approachBestDist = Double.POSITIVE_INFINITY;
 	long timeoutTicks;
 	Status status = Status.RUNNING;
 	String resultText;
@@ -196,6 +198,38 @@ public abstract class Task {
 	protected final void markProgress() {
 		lastProgressTick = agent.tick();
 		progressCount++;
+	}
+
+	/** 切換新的走路目標或完成一次交戰打擊時重設接近目標的最短距離。 */
+	protected final void resetApproach() {
+		approachBestDist = Double.POSITIVE_INFINITY;
+	}
+
+	/** 離目標比先前最佳紀錄再近至少 1 格時標記進展(單調遞減，來回踱步或脫困折返不會假造進展)。 */
+	protected final void trackApproach(net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
+		double dist = from.distanceTo(to);
+		if (approachBestDist == Double.POSITIVE_INFINITY) {
+			approachBestDist = dist;
+			return;
+		}
+		if (dist + 1.0 <= approachBestDist) {
+			approachBestDist = dist;
+			markProgress();
+		}
+	}
+
+	/** {@link #trackApproach(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)} 的簡寫。 */
+	protected final void trackApproach(Minecraft mc, net.minecraft.world.phys.Vec3 target) {
+		if (mc.player != null && target != null) {
+			trackApproach(mc.player.position(), target);
+		}
+	}
+
+	/** {@link #trackApproach(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)} 的方塊座標簡寫。 */
+	protected final void trackApproach(Minecraft mc, BlockPos target) {
+		if (mc.player != null && target != null) {
+			trackApproach(mc.player.position(), net.minecraft.world.phys.Vec3.atCenterOf(target));
+		}
 	}
 
 	public final int progressCount() {

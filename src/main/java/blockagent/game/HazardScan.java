@@ -177,7 +177,7 @@ public final class HazardScan {
 		return Double.POSITIVE_INFINITY;
 	}
 
-	/** 飄浮結束後的預測摔落傷害(無飄浮、有緩降或下方是水／免摔落方塊時回傳 0)。 */
+	/** 飄浮結束後的預測摔落傷害(無飄浮、有緩降或下方是水/免摔落方塊時回傳 0)。 */
 	public static double predictedLevitationFallDamage(LocalPlayer p) {
 		MobEffectInstance lev = p.getEffect(MobEffects.LEVITATION);
 		if (lev == null || p.hasEffect(MobEffects.SLOW_FALLING)) return 0;
@@ -227,7 +227,7 @@ public final class HazardScan {
 	private static final int KNOCKBACK_DROP_SCAN = 24;
 
 	/**
-	 * 從 {@code fromPos} 擊退 {@code distance} 格時，路徑或落點會不會撞進岩漿／火、仙人掌或傷人方塊、會扣血的深坑、或虛空。
+	 * 從 {@code fromPos} 擊退 {@code distance} 格時，路徑或落點會不會撞進岩漿/火、仙人掌或傷人方塊、會扣血的深坑、或虛空。
 	 */
 	public static boolean knockbackEndangers(Level level, LocalPlayer p, Vec3 at, Vec3 fromPos, double distance) {
 		int fallEpf = Inv.wornProtection(p).epf(Survival.DamageKind.FALL);

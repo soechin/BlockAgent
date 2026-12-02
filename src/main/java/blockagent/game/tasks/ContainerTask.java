@@ -76,6 +76,7 @@ public abstract class ContainerTask extends Task {
 			containerPhase = ContainerPhase.OPEN;
 		} else {
 			containerPhase = ContainerPhase.WALK;
+			resetApproach();
 			path(new GoalGetToBlock(containerPos));
 		}
 	}
@@ -109,8 +110,11 @@ public abstract class ContainerTask extends Task {
 					Bari.stopAll();
 					containerPhase = ContainerPhase.OPEN;
 					containerWaitTicks = 0;
-				} else if (!Bari.busy() && containerWaitTicks++ > 40) {
-					onWalkFailed(mc);
+				} else {
+					trackApproach(mc, containerPos);
+					if (!Bari.busy() && containerWaitTicks++ > 40) {
+						onWalkFailed(mc);
+					}
 				}
 			}
 			case OPEN -> {

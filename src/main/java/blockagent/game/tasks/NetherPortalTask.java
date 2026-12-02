@@ -325,6 +325,7 @@ public final class NetherPortalTask extends Task {
 			fail(ErrorCode.NOT_FOUND, "the portal at " + Fmt.pos(inside) + " is gone");
 			return;
 		}
+		trackApproach(mc, inside);
 		var b = Bari.b();
 		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path into the portal at " + Fmt.pos(inside));

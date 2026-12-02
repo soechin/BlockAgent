@@ -66,7 +66,7 @@ public final class Survival {
 
 	/**
 	 * 玩家身上四件護甲的保護附魔等級總和。26.3 data/minecraft/enchantment：
-	 * 保護 1/級、抗火／防爆／防彈射物 2/級、摔落保護 3/級，EPF 總計上限 20，減傷 {@code EPF / 25}(CombatRules.getDamageAfterMagicAbsorb)。
+	 * 保護 1/級、抗火/防爆/防彈射物 2/級、摔落保護 3/級，EPF 總計上限 20，減傷 {@code EPF / 25}(CombatRules.getDamageAfterMagicAbsorb)。
 	 * 僅音爆({@code sonic_boom})在 {@code bypasses_enchantments} 內不受保護減傷。
 	 */
 	public record Protection(int general, int fire, int blast, int projectile, int fall) {
@@ -330,7 +330,7 @@ public final class Survival {
 	 *   <li>每一下用當前難度的傷害(26.3 Player.hurtServer：和平 0、簡單 min(÷2+1, 原值)、普通 ×1、困難 ×1.5)，
 	 *       扣護甲的部分扣掉護甲，再依對應保護附魔減傷(音爆除外)。</li>
 	 *   <li>盾牌折減(僅可格擋遠程)：當副手有可用未冷卻盾牌、附近無破盾斧怪、且所有可擋遠程怪落在單一安全格擋角內時，
-	 *       可擋遠程傷害乘 {@link #SHIELD_DISCOUNT}；近戰、魔法／音爆、爆炸與夾擊不折減。</li>
+	 *       可擋遠程傷害乘 {@link #SHIELD_DISCOUNT}；近戰、魔法/音爆、爆炸與夾擊不折減。</li>
 	 *   <li>手上不死圖騰不降低停手線，維持最後一道保險。</li>
 	 *   <li>龍算一隻近戰怪(不看距離)：取龍咬(扣護甲與保護)和龍息一下(不扣護甲、扣一般保護)較痛的那個。</li>
 	 *   <li>苦力怕不算(照爆炸範圍躲開)。</li>
