@@ -4,6 +4,7 @@ import blockagent.game.Agent;
 import blockagent.game.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
+import blockagent.game.OwnershipTracker;
 import blockagent.game.RuleGuard;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
@@ -38,7 +39,8 @@ public final class PlaceTask extends Task {
 	private final Facing.Plan plan;
 	private Phase phase = Phase.TURN;
 	private int ticks;
-	private CompletableFuture<BlockState> confirm;
+	private long confirmSentTick;
+	private CompletableFuture<OwnershipTracker.Confirmation> confirm;
 	private net.minecraft.world.inventory.AbstractContainerMenu menuBefore;
 
 	public PlaceTask(Agent agent, ClientLevel level, BlockPos pos, Item item, Direction facing, String half, boolean sneak, Facing.Plan plan) {
@@ -133,6 +135,7 @@ public final class PlaceTask extends Task {
 					return;
 				}
 				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+				confirmSentTick = agent.tick();
 				confirm = agent.tracker.confirmPlacement(level, pos);
 				phase = Phase.CONFIRM;
 				ticks = 0;
@@ -140,23 +143,32 @@ public final class PlaceTask extends Task {
 			case CONFIRM -> {
 				if (mc.player.containerMenu != menuBefore) {
 					mc.player.closeContainer();
+					setLogDetail("confirm_sent=" + confirmSentTick + " confirm_recv=" + agent.tick() + " confirm_outcome=opened_container");
 					fail(ErrorCode.INVALID_ARGUMENT, "right-click opened " + RuleGuard.shortId(level.getBlockState(plan.hit().getBlockPos()))
 						+ " instead of placing", sneak ? "check that the target face accepts this block" : "use sneak=true, or pick a non-interactive neighbor");
 					return;
 				}
 				if (!confirm.isDone()) {
-					if (ticks > CONFIRM_TIMEOUT) fail(ErrorCode.TIMEOUT, "no server confirmation for the placement");
+					if (ticks > CONFIRM_TIMEOUT) {
+						setLogDetail("confirm_sent=" + confirmSentTick + " confirm_recv=" + agent.tick() + " confirm_outcome=timeout");
+						fail(ErrorCode.TIMEOUT, "no server confirmation for the placement");
+					}
 					return;
 				}
-				BlockState st = confirm.join();
+				OwnershipTracker.Confirmation result = confirm.join();
+				BlockState st = result.state();
 				if (st == null) {
+					setLogDetail(result.logNote(null, plan.predicted()));
 					fail(ErrorCode.TIMEOUT, "no server confirmation for the placement");
 				} else if (!st.is(plan.predicted().getBlock())) {
+					setLogDetail(result.logNote("mismatch", plan.predicted()));
 					fail(ErrorCode.INVALID_ARGUMENT, "block was not placed; now " + RuleGuard.shortId(st));
 				} else if (facing != null && !Facing.matches(st, facing)) {
+					setLogDetail(result.logNote("facing_mismatch", plan.predicted()));
 					fail(ErrorCode.INVALID_ARGUMENT, "placed with facing=" + Facing.of(st) + " instead of " + facing.getSerializedName()
 						+ " (the server may use different placement rules)", "break_block it, then place again from another side");
 				} else if (half != null && !Facing.matchesHalf(st, half)) {
+					setLogDetail(result.logNote("half_mismatch", plan.predicted()));
 					fail(ErrorCode.INVALID_ARGUMENT, "placed with half=" + Facing.halfOf(st) + " instead of " + half
 						+ " (the server may use different placement rules)", "break_block it, then place again from another side");
 				} else {

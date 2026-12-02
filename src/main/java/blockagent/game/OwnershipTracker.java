@@ -22,10 +22,24 @@ import java.util.function.Predicate;
  * 掉落物撿到就是自己的(S7.6)，這裡只把物品事件轉給狩獵任務。
  */
 public final class OwnershipTracker {
+	/** 方塊放置或切換的伺服器確認結果，保留發送與收到 tick 供事後重建延遲或覆蓋。 */
+	public record Confirmation(BlockState state, long sentTick, long receivedTick, String outcome) {
+		public String logNote(String overrideOutcome, BlockState expected) {
+			String out = overrideOutcome == null ? outcome : overrideOutcome;
+			StringBuilder sb = new StringBuilder();
+			sb.append("confirm_sent=").append(sentTick)
+				.append(" confirm_recv=").append(receivedTick)
+				.append(" confirm_outcome=").append(out);
+			if (state != null) sb.append(" confirm_state=").append(RuleGuard.shortId(state));
+			if (expected != null) sb.append(" expected=").append(RuleGuard.shortId(expected));
+			return sb.toString();
+		}
+	}
+
 	private record CommandChange(ClientLevel level, Predicate<BlockState> matches, long deadline, Consumer<BlockPos> confirmed) {
 	}
 
-	private record Placement(ClientLevel level, CompletableFuture<BlockState> result) {
+	private record Placement(ClientLevel level, long sentTick, CompletableFuture<Confirmation> result) {
 	}
 
 	/** 帳本的鍵：維度加位置(C2)。 */
@@ -71,11 +85,18 @@ public final class OwnershipTracker {
 		return pending != null && !pending.result().isDone();
 	}
 
-	/** 一般放置同樣等伺服器回報目標格，再將實際結果送回工具呼叫。 */
-	public CompletableFuture<BlockState> confirmPlacement(ClientLevel level, BlockPos pos) {
-		var result = new CompletableFuture<BlockState>();
-		placements.put(pos, new Placement(level, result));
-		return result.completeOnTimeout(null, BuildCommands.CONFIRM_TICKS * 50L, TimeUnit.MILLISECONDS);
+	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
+	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos) {
+		long sentTick = now();
+		var result = new CompletableFuture<Confirmation>();
+		BlockPos key = pos.immutable();
+		Placement prev = placements.put(key, new Placement(level, sentTick, result));
+		if (prev != null && !prev.result().isDone()) {
+			prev.result().complete(new Confirmation(null, prev.sentTick(), sentTick, "overwritten"));
+		}
+		CompletableFuture.delayedExecutor(BuildCommands.CONFIRM_TICKS * 50L, TimeUnit.MILLISECONDS)
+			.execute(() -> result.complete(new Confirmation(null, sentTick, now(), "timeout")));
+		return result;
 	}
 
 	/** 記住自己對既有方塊的轉換，只接受伺服器回傳的預期種類。 */
@@ -117,7 +138,7 @@ public final class OwnershipTracker {
 		Placement placement = placements.get(pos);
 		if (placement != null && placement.level() == level) {
 			placements.remove(pos);
-			placement.result().complete(state);
+			placement.result().complete(new Confirmation(state, placement.sentTick(), now(), "updated"));
 		}
 	}
 
@@ -166,8 +187,9 @@ public final class OwnershipTracker {
 
 	/** 換世界時清掉上個世界留下的暫存狀態，免得把舊世界的 died 事件帶過來(M5)。 */
 	void reset() {
+		long t = now();
 		selfCaused.clear();
-		placements.values().forEach(p -> p.result().complete(null));
+		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();
 		commandChanges.clear();
 		wasDead = false;

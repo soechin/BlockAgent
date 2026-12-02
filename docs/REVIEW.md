@@ -1,6 +1,6 @@
 # BlockAgent 待辦與已知問題
 
-> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目；已修畢項目(含 R1–R25、R27–R42、R44–R45、R50、R52–R53 與更早批次)皆已移除，歷史留存於 git。
+> 只保留**尚未結案**的缺陷、架構收斂與待驗證項目；已結案項目(含 R1–R42、R44–R45、R50、R52–R53 與更早批次)皆已移除，歷史留存於 git。
 > 依 [DEV_RULES.md](DEV_RULES.md) §8，問題、事故分析、未定案設計與待辦統一記在這裡，不散落到其他文件。
 
 ---
@@ -11,11 +11,6 @@
   - **位置**：`Reflexes`(`BREATH_AVOID` 只看 `breathEdge`)、`Threats`(`isThreat` 不含終界龍)、`Deflect`
   - **問題**：不主動打龍是刻意的(只由 `hunt(target=ender_dragon)` 處理)，但躲龍頭咬(10 點)、飛行中翅膀撞擊與甩飛(5 點並推向虛空)與飛行中龍火球目前只寫在 `DragonFight`，反射沒用 `Hazards.dragonTouches`。只有龍時 `retreat` 也不會觸發(只靠 `eat` 回血)。
   - **方向**：把 `breath_avoid` 擴大成躲龍的所有危險(`breathEdge` + `dragonTouches`，避開虛空邊緣，共用 [SPEC.md](SPEC.md) §7.1)；一併決定是否由反射閃避飛行中龍火球。補終界閒置遊戲測試驗證。
-
-- [ ] **R26. Planner(`gpt-6.2-sol`)Prompt Cache 命中率仍為 0%**
-  - **位置**：`bin/blockagent-planner`
-  - **問題**：雖然已固定工作目錄、輸入順序與 `plan_stale` 檢查，但每次仍啟動全新 `codex exec --ephemeral`，產生不同 `prompt_cache_key`，跨次規劃無法命中快取。
-  - **方向**：評估讓規劃服務重用長駐 session 或固定 `prompt_cache_key` 並驗證快取命中率。
 
 - [ ] **R46. 打龍前先清水晶的實玩驗證**
   - **位置**：`prompts/how-to-play.md`、`prompts/planner.md`、`Tools`(`hunt` 開工 hint)
@@ -53,11 +48,10 @@
   - **問題**：15 個遊戲測試檔中大多數仍沿用 Fabric 預設超平坦、停晝夜、不生怪、`difficulty easy` 與手鋪平地，容易漏掉實際遊玩才會出現的交接與地形問題。
   - **方向**：新測試與關鍵回歸改用原版地形、`normal`、照常生怪、有晝夜與原版機制產生的物件，流程涵蓋任務間空檔並觀察一段時間是否再出事；不得不簡化時註記於案例中。
 
-- [ ] **R43. 全面檢查規格門檻與紀錄缺口**
+- [ ] **R43. 全面檢查規格門檻與測試缺口**
   - **範圍**：
     1. 檢查各子系統的關鍵門檻(角度、距離、格數、tick、次數上限)代入實際遊玩數值會不會必然失敗。
     2. 搭配 R47 檢視比實際過於簡化的遊戲測試設定。
-    3. 盤點 ActionLog 紀錄缺口(例如非背景任務工具成功只記 `ok` 導致事後查不到回傳內容)。
   - **交付**：審查清單已整理，調整優先序待使用者決定。
 
   #### 規格門檻與失敗情境
@@ -79,10 +73,4 @@
   - **基準場地與自然戰鬥**。`TestKit` 預設超平坦、easy、凍結時間與天氣、關閉自然生怪。戰鬥場地另關 `mob_griefing`，各案補滿血和食物、清掉所有怪。已有多種自然地形、normal、自然生怪的 `NaturalCombatGameTest`，但仍固定午夜且需選跑。建議沿用定點測例，另用自然世界連測移動→停工→反射→恢復，跨黃昏並保留前一任務的損耗與周邊怪物。見 [TestKit](../src/gametest/java/blockagent/testkit/TestKit.java#L57) 與 [NaturalCombatGameTest](../src/gametest/java/blockagent/testkit/NaturalCombatGameTest.java#L110)。
   - **水、爆炸與施工交接**。現有 TNT 案是平地、離玩家約 2 格、80 tick 引信；上岸案用淺水與 5×5 人工水窪；隧道案是指令造的規則石山。建議補連鎖短引信、自然水域的水下出口、實際洞穴的亮暗與落差交界，並驗最後血量、照明與任務恢復。見 [ReflexGameTest](../src/gametest/java/blockagent/testkit/ReflexGameTest.java#L531) 與 [TaskGameTest](../src/gametest/java/blockagent/testkit/TaskGameTest.java#L614)。
   - **終界流程**。1800 格丟眼案已覆蓋 R41 原距離，但特意挑兩點指向同一座、直接傳送並整平。單顆水晶測試在平地，完整龍戰直接清水晶、傳送入場、戴南瓜、帶 192 支箭。建議補切換到另一座要塞的案例，以及原版主島從入口、觀察柱頂/拆籠、逐顆射擊到開打的流程，保留任務空檔與補給限制。見 [NetherEndGameTest](../src/gametest/java/blockagent/testkit/NetherEndGameTest.java#L310)、[RangedGameTest](../src/gametest/java/blockagent/testkit/RangedGameTest.java#L232) 與 [DragonGameTest](../src/gametest/java/blockagent/testkit/DragonGameTest.java#L339)。
-  - **專用伺服器與工具回應**。現有專用伺服器場地是創造模式，覆蓋權限、挖建與斷線。建議補 survival 方塊/容器延遲確認、射擊蓄力期間有實體進入保護範圍，以及 MCP 實際回應與 JSONL 的對應，包括並行同名工具。見 [ServerAndCreativeGameTest](../src/gametest/java/blockagent/testkit/ServerAndCreativeGameTest.java#L34)。
-
-  #### ActionLog 紀錄缺口
-
-  - **立即回傳值缺失**。`actConfirmed` 成功只寫 `ok`，失敗只寫錯誤碼及原因。即時 `equip` 的選中項目、`shoot` 的開工瞄準資料與立即錯誤的座標、材料計數及 `hint` 都無法從該列回查。建議記可稽核的回傳欄位，保留現有任務結案資料。見 [Tools](../src/main/java/blockagent/game/Tools.java#L133)、[TaskRunner](../src/main/java/blockagent/game/tasks/TaskRunner.java#L200)。
-  - **唯讀結果與事件實際送達缺失**。`get_surroundings`、`find_blocks`、`inspect_area`、`dry_run` 不經 `actConfirmed`，`wait_events` 與回應附帶的事件在其他入口清空，沒有送達紀錄。難以辨別沒掃到地標、輸出被截斷、事件被丟棄，或 AI 已收到但改選別的路。建議記查詢條件、結果摘要、截斷狀態、送出的事件種類與丟棄量，延續私訊排除規則，避免整批落盤聊天、書籍和其他玩家文字。見 [Tools](../src/main/java/blockagent/game/Tools.java#L439)、[Agent](../src/main/java/blockagent/game/Agent.java#L629) 與 [EventQueue](../src/main/java/blockagent/core/EventQueue.java#L152)。
-  - **呼叫、任務與事件無一致識別碼**。`task_start`、結束事件及工具呼叫各寫一列，但無可串接的 ID；`replace`、並行同名工具或反射插入時，靠時間和任務名難以配對。參數解析例外只存錯誤文字，未知工具直接返回。建議串接呼叫 ID、任務 ID 與事件 ID，針對確認失敗也保留發送 tick、收到 tick 和結果，讓延遲、覆蓋與規則拒絕可重建。見 [ActionLog](../src/main/java/blockagent/game/ActionLog.java#L46)、[TaskRunner](../src/main/java/blockagent/game/tasks/TaskRunner.java#L124) 與 [ToolRegistry](../src/main/java/blockagent/mcp/ToolRegistry.java#L111)。
+  - **專用伺服器與確認延遲**。現有專用伺服器場地是創造模式，覆蓋權限、挖建與斷線。建議補 survival 方塊/容器延遲確認，以及射擊蓄力期間有實體進入保護範圍的驗證。見 [ServerAndCreativeGameTest](../src/gametest/java/blockagent/testkit/ServerAndCreativeGameTest.java#L34)。

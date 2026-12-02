@@ -2,6 +2,7 @@ package blockagent.game;
 
 import blockagent.BlockAgentMod;
 import blockagent.Config;
+import blockagent.core.ActionLogSummary;
 import blockagent.core.BlockClassifier;
 import blockagent.core.ChatPolicy;
 import blockagent.core.Clock;
@@ -128,8 +129,9 @@ public final class Agent {
 		this.hud = new Hud(this);
 		this.recipes = VanillaData.fromClasspath(Agent.class.getClassLoader()).recipes();
 		Tools.registerAll(this);
-		// R14：參數解析失敗(未知方塊 id、數值超出範圍…)也寫進行動紀錄
-		tools.setOnError((name, msg) -> log.log(ActionLog.Source.ai, name, msg));
+		events.setOnDrop(ev -> log.log(ActionLog.Source.system, "event_dropped", ActionLog.Ids.event(ev.id()),
+			"type=" + ev.type() + " level=" + ev.level().name()));
+		tools.setCallObserver(this::logToolCall);
 		tools.setResponseSuffix(this::unreadSummary);
 		session.addListener(this::onSessionChange);
 	}
@@ -626,11 +628,35 @@ public final class Agent {
 		}
 	}
 
+	private void logToolCall(ToolRegistry.CallOutcome outcome) {
+		String summary = ActionLogSummary.formatToolCall(outcome.toolName(), outcome.result().isOk(),
+			outcome.baseText(), outcome.waitNote(), outcome.eventDelivery(), outcome.note());
+		log.log(ActionLog.Source.ai, outcome.toolName(),
+			ActionLog.Ids.of(outcome.callId(), outcome.taskId(), 0, outcome.eventIds()),
+			outcome.args(), summary);
+	}
+
+	/** 記錄本次送交給 AI 的事件摘要與事件 ID，並附掛到目前呼叫上下文。 */
+	String recordEventDelivery(String via, String toolName, EventQueue.Delivery delivery) {
+		if (delivery.isEmpty()) return "";
+		java.util.List<Long> ids = delivery.events().stream().map(Event::id).filter(id -> id > 0).toList();
+		String summary = ActionLogSummary.formatEventDelivery(via, toolName, delivery);
+		ToolRegistry.CallContext ctx = ToolRegistry.currentCall();
+		long callId = ctx == null ? 0 : ctx.callId();
+		long taskId = ctx == null ? 0 : ctx.taskId();
+		if (ctx != null) {
+			ctx.addEventIds(ids);
+			ctx.setEventDelivery(summary);
+		}
+		log.log(ActionLog.Source.system, "events_delivered", ActionLog.Ids.of(callId, taskId, 0, ids), summary);
+		return EventQueue.render(delivery);
+	}
+
 	/** 每個工具回應最後附上的未讀事件摘要(S5.4)。 */
 	String unreadSummary(String toolName) {
 		// HUD 更新的回應可能被呼叫端略過，保留事件給後續的 wait_events。
 		// wait_events 自己決定要送哪些事件：task_only=true 時刻意留下的 task_progress 不能在這裡倒出去(M4)。
 		if ("set_status".equals(toolName) || "wait_events".equals(toolName)) return "";
-		return EventQueue.render(events.drainAll(), events.takeDroppedCount());
+		return recordEventDelivery("response_suffix", toolName, events.drain());
 	}
 }

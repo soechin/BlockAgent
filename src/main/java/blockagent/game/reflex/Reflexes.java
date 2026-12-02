@@ -109,6 +109,7 @@ public final class Reflexes {
 	private int activeTicks;
 	private boolean suspendedTask;
 	private String interruptedTask;
+	private long affectedTaskId;
 	/** 自衛反射正在處理的怪物和戰術(S9.1b)。 */
 	private Combat combat;
 	private Combat.Threat pendingThreat;
@@ -619,6 +620,7 @@ public final class Reflexes {
 				retreatCount = t == null ? 0 : 1;
 			}
 		}
+		affectedTaskId = t == null ? 0 : t.id();
 		if (t != null && k != Kind.UNSTUCK) {
 			interruptedTask = t.name() + " " + t.progress();
 			if (k.cancelsTask) agent.tasks.interrupt(k.id());
@@ -626,7 +628,7 @@ public final class Reflexes {
 		} else if (k == Kind.UNSTUCK && t != null) {
 			suspendedTask = agent.tasks.suspend();
 		}
-		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", why);
+		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
 		switch (k) {
 			case DROWNING -> {
 				// 上方直通開放水面就直接按住空白鍵上浮；被冰面或方塊封住才找最近可達的岸邊／破口(SPEC S9.1)
@@ -1395,9 +1397,12 @@ public final class Reflexes {
 			agent.tasks.resume();
 		}
 		suspendedTask = false;
-		agent.log.log(ActionLog.Source.reflex, k.id() + "_end", how);
-		if (k.urgent()) agent.events.add("reflex", Event.Level.URGENT, text);
-		else agent.events.add(new Event("reflex", Event.Level.BATCH, text, "reflex", System.currentTimeMillis()));
+		long taskId = affectedTaskId;
+		affectedTaskId = 0;
+		long eventId = k.urgent()
+			? agent.events.add("reflex", Event.Level.URGENT, text)
+			: agent.events.add(new Event("reflex", Event.Level.BATCH, text, "reflex", System.currentTimeMillis()));
+		agent.log.log(ActionLog.Source.reflex, k.id() + "_end", ActionLog.Ids.taskEvent(taskId, eventId), how);
 	}
 
 	private static String describeAction(Kind k) {
@@ -1420,8 +1425,9 @@ public final class Reflexes {
 		Minecraft mc = Minecraft.getInstance();
 		if (active != null) {
 			if (active == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", "暫停");
+			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
+			affectedTaskId = 0;
 		}
 		unstuckShore.stop(mc);
 		unstuckStart = null;

@@ -451,12 +451,13 @@ public final class McpServer implements AutoCloseable {
 					return;
 				}
 				String name = params.get("name").getAsString();
+				JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
+					? params.getAsJsonObject("arguments") : new JsonObject();
 				if (!registry.has(name)) {
+					registry.recordUnknownTool(name, args);
 					send(ex, 200, rpcError(id, -32602, "unknown tool: " + name));
 					return;
 				}
-				JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
-					? params.getAsJsonObject("arguments") : new JsonObject();
 				ToolResult tr;
 				callsInFlight.incrementAndGet();
 				try {

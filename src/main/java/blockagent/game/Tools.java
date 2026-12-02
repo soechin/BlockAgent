@@ -126,12 +126,11 @@ public final class Tools {
 	}
 
 	/** 動作類：只有 RUNNING 才能用(S8.1)。 */
-	private static ToolResult act(Agent a, String action, com.google.gson.JsonObject args, GameFn fn) throws Exception {
-		return actConfirmed(a, action, args, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
+	private static ToolResult act(Agent a, GameFn fn) throws Exception {
+		return actConfirmed(a, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
 	}
 
-	private static ToolResult actConfirmed(Agent a, String action, com.google.gson.JsonObject args,
-										   Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
+	private static ToolResult actConfirmed(Agent a, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
 		a.idle.touch();
 		var pending = ClientThread.call(() -> {
 			Minecraft mc = Minecraft.getInstance();
@@ -155,9 +154,7 @@ public final class Tools {
 			if (mc.player == null || mc.level == null) return CompletableFuture.completedFuture(notInWorld());
 			return fn.apply(mc);
 		});
-		ToolResult r = pending.join();
-		a.log.log(ActionLog.Source.ai, action, args, r.isOk() ? "ok" : r.code() + " " + r.reason());
-		return r;
+		return pending.join();
 	}
 
 	/**
@@ -173,8 +170,8 @@ public final class Tools {
 				int sec = new Args(args).integer("wait_sec", DEFAULT_WAIT_SEC, 0, 120);
 				ToolResult r = handler.call(args);
 				if (sec == 0 || !r.isOk() || !"running".equals(statusOf(r))) return r;
-				// awaitTask 已接手等待並決定要回哪些事件，不再讓 ToolRegistry 尾端把 task_progress 倒出來(M4、P3-M11)
-				return r.withSuffixHandled(awaitTask(a, sec, true));
+				// awaitTask 已接手等待並決定要回哪些事件，不再讓 ToolRegistry 尾端把 task_progress 倒出來
+				return r.withSuffixHandled(awaitTask(a, "task_wait", name, sec, true));
 			});
 	}
 
@@ -184,15 +181,15 @@ public final class Tools {
 	}
 
 	/** 等事件(S5.1)。taskOnly：任務結束或本來就沒有任務時立刻回傳，任務進度不會叫醒。 */
-	private static String awaitTask(Agent a, int sec, boolean taskOnly) throws InterruptedException {
+	private static String awaitTask(Agent a, String via, String toolName, int sec, boolean taskOnly) throws InterruptedException {
 		var task = a.tasks.pendingResult();
 		java.util.function.BooleanSupplier keepWaiting = () -> !taskOnly || (task != null && a.tasks.pendingResult() == task);
-		var events = taskOnly
-			? a.events.await(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
-			: a.events.await(sec * 1000L, keepWaiting);
-		String text = EventQueue.render(events, a.events.takeDroppedCount());
+		EventQueue.Delivery delivery = taskOnly
+			? a.events.awaitDelivery(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
+			: a.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
+		String text = a.recordEventDelivery(via, toolName, delivery);
 		if (!text.isEmpty()) {
-			boolean ended = events.stream().anyMatch(e ->
+			boolean ended = delivery.events().stream().anyMatch(e ->
 				"task_done".equals(e.type()) || "task_failed".equals(e.type()) || "task_cancelled".equals(e.type()));
 			if (taskOnly && !ended && keepWaiting.getAsBoolean()) {
 				var cur = a.tasks.current();
@@ -530,7 +527,7 @@ public final class Tools {
 				boolean hasTask = a.tasks.current() != null;
 				boolean hasReflex = a.reflexes.active() != null;
 				int sec = effectiveWaitSec(requested, running, hasTask, hasReflex);
-				String res = awaitTask(a, sec, taskOnly);
+				String res = awaitTask(a, "wait_events", "wait_events", sec, taskOnly);
 				if (sec < requested && res.startsWith("OK no_events")) {
 					res += " | hint=idle (no task running); check status or act";
 				}
@@ -542,7 +539,7 @@ public final class Tools {
 			Hints.CHAT, Schema.object().string("text", "Message, in the language the players use", true).build(),
 			args -> {
 				String text = new Args(args).str("text");
-				return act(a, "say", args, mc -> {
+				return act(a, mc -> {
 					ChatPolicy.Rejected rej = a.chat.say(text);
 					if (rej == null) return ToolResult.ok("OK said");
 					return ToolResult.error(ErrorCode.valueOf(rej.code()), rej.reason());
@@ -611,23 +608,20 @@ public final class Tools {
 							return ToolResult.error(ErrorCode.NOT_FOUND, empty ? "there is no plan" : "the plan is already finished",
 								"request_plan, or plan(action=set) to write one");
 						}
-						a.log.log(ActionLog.Source.ai, "plan", "done step " + n);
 						return ToolResult.ok(next != null ? Kv.of("OK step_done").put("step", n) + suffix
 							: Kv.of("OK plan_finished").put("step", n) + " | hint=pick a next goal (request_plan without goal if available)");
 					}
 					case "set" -> {
 						if (!g.has("goal") || !g.has("steps")) throw new Args.BadArgument("set needs goal and steps");
 						List<String> steps = java.util.Arrays.asList(g.str("steps").split("\\R"));
-						String rendered, suffix;
+						String suffix;
 						synchronized (a.plan) {
 							if (!a.memory.loaded()) return notInWorld();
 							String err = a.plan.set(g.str("goal"), "", steps, "ai");
 							if (err != null) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, err);
 							a.planChanged();
-							rendered = a.plan.render();
 							suffix = a.planSuffix();
 						}
-						a.log.log(ActionLog.Source.ai, "plan", "set " + rendered);
 						return ToolResult.ok(Kv.of("OK plan_set") + suffix);
 					}
 					case "clear" -> {
@@ -636,7 +630,6 @@ public final class Tools {
 							a.plan.clear();
 							a.planChanged();
 						}
-						a.log.log(ActionLog.Source.ai, "plan", "clear");
 						return ToolResult.ok("OK plan_cleared");
 					}
 					default -> throw new Args.BadArgument("action must be show, done, set or clear");
@@ -667,14 +660,14 @@ public final class Tools {
 				// 關掉正在執行的反射會放開按鍵、停下 Baritone、恢復任務，要在 client thread 做(C3)
 				String err = ClientThread.call(() -> a.reflexes.set(k, on));
 				if (err != null) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("name", k.id()), err, "");
-				a.log.log(ActionLog.Source.ai, "set_reflex", k.id() + "=" + on);
 				return ToolResult.ok(Kv.of("OK reflex").put("name", k.id()).put("enabled", on));
 			});
 
 		// ===== 基本動作 =====
 		t.register("stop", "Stop the current background task.", Hints.IDEMPOTENT, Schema.object().build(),
-			args -> act(a, "stop", args, mc -> {
+			args -> act(a, mc -> {
 				var cur = a.tasks.current();
+				if (cur != null) ToolRegistry.setCurrentTaskId(cur.id());
 				a.tasks.cancel("stopped by AI");
 				Bari.stopAll();
 				return ToolResult.ok(cur != null ? Kv.of("OK stopped").put("task", cur.name()).toString() : "OK no_task");
@@ -696,13 +689,13 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				if (g.has("y")) {
 					BlockPos p = new BlockPos(x, g.integer("y"), z);
-					return act(a, "goto", args, mc -> {
+					return act(a, mc -> {
 						ToolResult r = a.tasks.start(new GotoTask(a, "goto", new GoalNear(p, range), Fmt.pos(p), p), replace, null);
 						if (r.isOk()) warnHostileDestination(a, mc, x, p.getY(), z);
 						return r;
 					});
 				}
-				return act(a, "goto", args, mc -> {
+				return act(a, mc -> {
 					ToolResult r = a.tasks.start(new GotoTask(a, "goto", new GotoTask.GoalNearXZ(x, z, range), x + ",~," + z, x, null, z), replace, null);
 					if (r.isOk()) warnHostileDestination(a, mc, x, null, z);
 					return r;
@@ -714,7 +707,7 @@ public final class Tools {
 				Args g = new Args(args);
 				List<Block> blocks = parseBlockGroup(g.str("type"));
 				int r = g.integer("radius", 48, 4, 96);
-				return act(a, "goto_block", args, mc -> {
+				return act(a, mc -> {
 					List<BlockPos> found = Moves.scan(mc, blocks, r, 1, null);
 					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r);
 					BlockPos p = found.getFirst();
@@ -725,7 +718,7 @@ public final class Tools {
 		t.register("look_at", "Turn to look at a position.", Hints.IDEMPOTENT, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
-				return act(a, "look_at", args, mc -> {
+				return act(a, mc -> {
 					Moves.lookAt(mc.player, Vec3.atCenterOf(p));
 					return ToolResult.ok(Kv.of("OK looking").put("pos", Fmt.pos(p)).put("face", Fmt.facing(mc.player.getYRot())));
 				});
@@ -739,7 +732,7 @@ public final class Tools {
 				BlockPos p = pos(g, "");
 				boolean replace = g.bool("replace", false);
 				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
-				return act(a, "break_block", args, mc -> {
+				return act(a, mc -> {
 					boolean direct = BuildCommands.available(mc);
 					if (!BuildCommands.validTarget(mc.level, p)) return invalidBlockTarget(p);
 					RuleGuard.Verdict v = a.guard.canBreak(mc.level, p);
@@ -779,17 +772,17 @@ public final class Tools {
 				if (half != null && !half.equals("bottom") && !half.equals("top")) throw new Args.BadArgument("half must be bottom or top");
 				boolean sneak = g.bool("sneak", false);
 				if (facing != null || half != null || sneak) {
-					return act(a, "place_block", args, mc -> placeStructured(a, mc, p, item, facing, half, sneak, replace));
+					return act(a, mc -> placeStructured(a, mc, p, item, facing, half, sneak, replace));
 				}
-				return actConfirmed(a, "place_block", args, mc -> placeBlock(a, mc, p, item, replace));
+				return actConfirmed(a, mc -> placeBlock(a, mc, p, item, replace));
 			});
 		t.register("use_block", "Right-click a block within reach: doors, switches, containers, or read a book on a lectern; "
 				+ "reports open/powered/lit or book contents when applicable.",
 			Hints.ACTION, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
-				ToolResult r = actConfirmed(a, "use_block", args, mc -> useBlock(a, mc, p));
-				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 10, true));
+				ToolResult r = actConfirmed(a, mc -> useBlock(a, mc, p));
+				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_block", 10, true));
 				return r;
 			});
 		t.register("equip", "Equip an item to the main hand, off hand, or an armor slot; pass item=\"none\" with "
@@ -804,10 +797,10 @@ public final class Tools {
 				ItemMatcher matcher = parseMatch(g);
 				if (rawItem.equalsIgnoreCase("none")) {
 					if (!matcher.isAny()) throw new Args.BadArgument("match cannot be used with item=none");
-					return act(a, "equip", args, mc -> unequip(mc, slot));
+					return act(a, mc -> unequip(mc, slot));
 				}
 				Item item = parseItem(rawItem);
-				return act(a, "equip", args, mc -> equip(mc, item, slot, matcher));
+				return act(a, mc -> equip(mc, item, slot, matcher));
 			});
 		taskTool(t, a, "eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
 			Hints.ACTION, Schema.object().string("item", null, false)
@@ -817,13 +810,13 @@ public final class Tools {
 				Item item = g.has("item") ? parseItem(g.str("item")) : null;
 				ItemMatcher matcher = parseMatch(g);
 				boolean replace = g.bool("replace", false);
-				return act(a, "eat", args, mc -> startEat(a, mc, item, matcher, replace));
+				return act(a, mc -> startEat(a, mc, item, matcher, replace));
 			});
 		t.register("attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt.",
 			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id (e.g. \"1538\") or type (e.g. zombie)", true).build(),
 			args -> {
 				String target = new Args(args).strOrInt("target");
-				return act(a, "attack", args, mc -> attack(a, mc, target));
+				return act(a, mc -> attack(a, mc, target));
 			});
 		taskTool(t, a, "hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
 				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). "
@@ -833,7 +826,7 @@ public final class Tools {
 				Args g = new Args(args);
 				String target = g.strOrInt("target");
 				boolean replace = g.bool("replace", false);
-				return act(a, "hunt", args, mc -> {
+				return act(a, mc -> {
 					// 終界龍(S4.2o)：AI 明講要打的是龍，改用龍戰打法，不受 48 格限制
 					Entity dragon = resolveEntity(mc, target, DRAGON_RANGE, x -> x instanceof EnderDragon);
 					if (dragon != null || norm(target).equals("minecraft:ender_dragon")) return startDragon(a, mc, (EnderDragon) dragon, target, replace);
@@ -855,7 +848,7 @@ public final class Tools {
 				int count = g.integer("count", 1, 1, 64 * 36);
 				BlockPos toward = g.has("toward_x") ? pos(g, "toward_") : null;
 				ItemMatcher matcher = parseMatch(g);
-				return act(a, "drop", args, mc -> {
+				return act(a, mc -> {
 					int have = Inv.countWithOffhand(mc.player, item, matcher);
 					if (have < count) return missingItem(item, have, count, matcher);
 					if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
@@ -872,7 +865,7 @@ public final class Tools {
 				Args g = new Args(args);
 				Item item = parseItem(g.str("item"));
 				int count = g.integer("count", 1, 1, 64 * 36);
-				return act(a, "creative_take", args, mc -> Creative.take(mc, item, count));
+				return act(a, mc -> Creative.take(mc, item, count));
 			});
 
 		// ===== 高階命令(S4.1、S4.4) =====
@@ -886,7 +879,7 @@ public final class Tools {
 				region.volume();
 				Set<Block> blocks = new java.util.HashSet<>();
 				for (String type : parseTypeList(g.str("block"), "block")) blocks.addAll(parseBlockGroup(type));
-				return act(a, "clear_area", args, mc -> clearArea(a, mc, region, blocks, g.bool("replace", false)));
+				return act(a, mc -> clearArea(a, mc, region, blocks, g.bool("replace", false)));
 			});
 		taskTool(t, a, "mine", "Find blocks, walk there, mine and pick them up until count is reached. Checks tool and inventory "
 				+ "space first. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
@@ -902,7 +895,7 @@ public final class Tools {
 				boolean search = g.bool("search", false);
 				String label = g.str("block");
 				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
-				return act(a, "mine", args, mc -> {
+				return act(a, mc -> {
 					BlockState st = blocks.getFirst().defaultBlockState();
 					boolean creative = Creative.isCreative(mc);
 					if (!toolMatcher.isAny() && !creative) {
@@ -964,7 +957,7 @@ public final class Tools {
 				}
 				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
 				boolean replace = g.bool("replace", false);
-				return act(a, "dig_tunnel", args, mc -> digTunnel(a, mc, mode, dir, length, targetY, torchEvery, stopOn, toolMatcher, replace));
+				return act(a, mc -> digTunnel(a, mc, mode, dir, length, targetY, torchEvery, stopOn, toolMatcher, replace));
 			});
 		taskTool(t, a, "craft", "Craft items. Prefers a reachable or owned crafting table; can place one nearby from inventory "
 				+ "materials. Missing materials are reported up front; it never gathers.",
@@ -973,7 +966,7 @@ public final class Tools {
 				Args g = new Args(args);
 				Item item = parseItem(g.str("item"));
 				int count = g.integer("count", 1, 1, 64 * 9);
-				return act(a, "craft", args, mc -> {
+				return act(a, mc -> {
 					String id = BuiltInRegistries.ITEM.getKey(item).toString();
 					BlockPos table = CraftTask.findTable(a, mc);
 					Map<String, Integer> inv = new HashMap<>();
@@ -1031,14 +1024,14 @@ public final class Tools {
 					}
 					BlockPos target = pos(g, "");
 					SmeltTask.Mode mode = action.equals("list") ? SmeltTask.Mode.LIST : SmeltTask.Mode.TAKE;
-					return act(a, "smelt", args, mc -> smeltInspectOrTake(a, mc, mode, target, replace));
+					return act(a, mc -> smeltInspectOrTake(a, mc, mode, target, replace));
 				}
 				if (!action.equals("smelt")) throw new Args.BadArgument("action must be smelt, list or take");
 				if (!g.has("item") || !g.has("count")) throw new Args.BadArgument("action=smelt requires item and count");
 				Item item = parseItem(g.str("item"));
 				int count = g.integer("count", 1, 1, 64);
 				Item fuelArg = g.has("fuel") ? parseItem(g.str("fuel")) : null;
-				return act(a, "smelt", args, mc -> smelt(a, mc, item, count, fuelArg, replace));
+				return act(a, mc -> smelt(a, mc, item, count, fuelArg, replace));
 			});
 		taskTool(t, a, "build_wall", "Build a straight wall between two points (same x or same z), height blocks up from the lower "
 				+ "point. Fills empty cells only; never breaks anything. dry_run=true previews (also while paused).",
@@ -1052,7 +1045,7 @@ public final class Tools {
 					int offset = g.integer("offset", 0, 0, AreaInspection.MAX_VOLUME);
 					return observe(mc -> BuildPreflight.inspect(a, mc, design).preview("design=wall", offset));
 				}
-				return act(a, "build_wall", args, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
+				return act(a, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
 			});
 		taskTool(t, a, "build_house", "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the "
 				+ "terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id is in the result, resume with "
@@ -1081,7 +1074,7 @@ public final class Tools {
 					int offset = g.integer("offset", 0, 0, AreaInspection.MAX_VOLUME);
 					return observe(mc -> Blueprints.previewHouse(a, mc, g, offset));
 				}
-				return act(a, "build_house", args, mc -> Blueprints.house(a, mc, g));
+				return act(a, mc -> Blueprints.house(a, mc, g));
 			});
 		taskTool(t, a, "build_blueprint", "Save, build, show, modify or demolish multi-block blueprints. Building only touches "
 				+ "natural blocks and blocks this blueprint placed. Kept after missing materials; resume by id. For a plain "
@@ -1111,7 +1104,7 @@ public final class Tools {
 					return observe(mc -> Blueprints.preview(a, mc, g, offset));
 				}
 				if (action.equals("list") || action.equals("show") || action.equals("delete")) return observe(mc -> Blueprints.run(a, mc, g, action));
-				return act(a, "build_blueprint", args, mc -> Blueprints.run(a, mc, g, action));
+				return act(a, mc -> Blueprints.run(a, mc, g, action));
 			});
 		taskTool(t, a, "till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
 			Hints.ACTION, area(Schema.object()).enumString("seed", null, true, "wheat_seeds", "carrot", "potato", "beetroot_seeds", "melon_seeds", "pumpkin_seeds"),
@@ -1120,7 +1113,7 @@ public final class Tools {
 				BlockPos c1 = corner(g, "from"), c2 = corner(g, "to");
 				Item seed = parseItem(g.str("seed"));
 				if (!FarmTask.CROP_OF.containsKey(seed)) throw new Args.BadArgument("unsupported seed: " + g.str("seed"));
-				return act(a, "till_and_plant", args, mc -> tillAndPlant(a, mc, c1, c2, seed, g.bool("replace", false)));
+				return act(a, mc -> tillAndPlant(a, mc, c1, c2, seed, g.bool("replace", false)));
 			});
 		taskTool(t, a, "harvest", "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
 			Hints.ACTION, area(Schema.object()).bool("replant", null, false).def(true),
@@ -1134,7 +1127,7 @@ public final class Tools {
 				}
 				var scan = new AreaInspection.Region(box.min().below(), box.max().above(2));
 				scan.volume();
-				return act(a, "harvest", args, mc -> {
+				return act(a, mc -> {
 					List<BlockPos> crops = new ArrayList<>();
 					for (BlockPos p : scan.positions()) {
 						BlockState st = mc.level.getBlockState(p);
@@ -1154,7 +1147,7 @@ public final class Tools {
 			args -> {
 				Args g = new Args(args);
 				BlockPos chosen = g.has("x") ? pos(g, "") : null;
-				return act(a, "sleep", args, mc -> sleep(a, mc, chosen, g.bool("replace", false)));
+				return act(a, mc -> sleep(a, mc, chosen, g.bool("replace", false)));
 			});
 
 		// ===== 跟其他玩家、生物、載具互動 =====
@@ -1165,7 +1158,7 @@ public final class Tools {
 				Args g = new Args(args);
 				String name = g.str("player").strip();
 				int dist = g.integer("distance", 3, 2, 8), sec = g.integer("max_sec", 60, 5, 600);
-				return act(a, "follow", args, mc -> {
+				return act(a, mc -> {
 					if (FollowTask.findPlayer(mc, name) == null) {
 						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("player", name), "player not nearby", "get_players for names");
 					}
@@ -1181,7 +1174,7 @@ public final class Tools {
 				Args g = new Args(args);
 				String target = g.strOrInt("target");
 				Item item = g.has("item") ? parseItem(g.str("item")) : null;
-				return act(a, "use_on_entity", args, mc -> {
+				return act(a, mc -> {
 					Entity e = resolveEntity(mc, target, 48, x -> x != mc.player);
 					if (e == null || !e.isAlive()) return entityNotFound(target, 48);
 					if (item != null && Inv.count(mc.player, item) == 0) return missingItem(item, 0, 1);
@@ -1197,7 +1190,7 @@ public final class Tools {
 			args -> {
 				Args g = new Args(args);
 				String target = g.strOrInt("target");
-				return act(a, "mount", args, mc -> {
+				return act(a, mc -> {
 					Entity e = resolveEntity(mc, target, 24, x -> x != mc.player && !(x instanceof net.minecraft.world.entity.player.Player));
 					if (e == null || !e.isAlive()) return entityNotFound(target, 24);
 					if (mc.player.getVehicle() == e) return ToolResult.ok(Kv.of("OK already_riding").put("target", Fmt.entityId(e)).put("id", e.getId()));
@@ -1226,15 +1219,15 @@ public final class Tools {
 					case "build" -> {
 						String axis = g.has("axis") ? g.str("axis") : null;
 						if (axis != null && !axis.equals("x") && !axis.equals("z")) throw new Args.BadArgument("axis must be x or z");
-						yield act(a, "portal", args, mc -> Portals.build(a, mc, p, axis, replace));
+						yield act(a, mc -> Portals.build(a, mc, p, axis, replace));
 					}
-					case "fill" -> act(a, "portal", args, mc -> Portals.fill(a, mc, p, replace));
-					case "enter" -> act(a, "portal", args, mc -> Portals.enter(a, mc, p, replace));
+					case "fill" -> act(a, mc -> Portals.fill(a, mc, p, replace));
+					case "enter" -> act(a, mc -> Portals.enter(a, mc, p, replace));
 					default -> throw new Args.BadArgument("action must be build, fill or enter");
 				};
 			});
 		taskTool(t, a, "dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
-			args -> act(a, "dismount", args, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
+			args -> act(a, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
 				+ "bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
 				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
@@ -1257,11 +1250,11 @@ public final class Tools {
 						"shoot item=" + Inv.id(item) + " with a target or x,y,z (aims along the real arc and checks the line of fire)");
 				}
 				if (p == null && item == Items.ENDER_EYE) {
-					ToolResult r = act(a, "use_item", args, mc -> throwEye(a, mc, matcher));
-					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 20, true));
+					ToolResult r = act(a, mc -> throwEye(a, mc, matcher));
+					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true));
 					return r;
 				}
-				return act(a, "use_item", args, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
+				return act(a, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
 			});
 		t.register("shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
@@ -1282,7 +1275,7 @@ public final class Tools {
 				if ((target == null) == (p == null)) throw new Args.BadArgument("give either target or x,y,z (exactly one)");
 				int count = g.integer("count", 1, 1, 16);
 				ItemMatcher matcher = parseMatch(g);
-				ToolResult r = act(a, "shoot", args, mc -> {
+				ToolResult r = act(a, mc -> {
 					Entity e = null;
 					if (target != null) {
 						e = resolveEntity(mc, target, ShootTask.RANGE, x -> x != mc.player
@@ -1296,7 +1289,7 @@ public final class Tools {
 					if (err != null) return err;
 					return a.tasks.start(new ShootTask(a, item, matcher, e, p, count), false, plan.toString());
 				});
-				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, 30, true));
+				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "shoot", 30, true));
 				return r;
 			});
 		taskTool(t, a, "fish", "Fish at water within 16 blocks until count catches or time is up. Needs a fishing rod.",
@@ -1305,7 +1298,7 @@ public final class Tools {
 			args -> {
 				Args g = new Args(args);
 				int count = g.integer("count", 1, 1, 16), sec = g.integer("max_sec", 120, 10, 300);
-				return act(a, "fish", args, mc -> {
+				return act(a, mc -> {
 					if (Inv.count(mc.player, Items.FISHING_ROD) == 0) {
 						return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "fishing_rod"), "no fishing rod in inventory",
 							"craft fishing_rod (3 stick + 2 string)");
@@ -1340,7 +1333,7 @@ public final class Tools {
 					}
 					entries.add(new StationTask.ChestEntry(en.getKey(), parseItem(spec.itemId()), spec.matcher(), en.getValue()));
 				}
-				return act(a, "chest", args, mc -> {
+				return act(a, mc -> {
 					java.util.function.Predicate<ItemStack> pullOffhandKeep = null;
 					if (mode == StationTask.Mode.CHEST_PUT) {
 						boolean needsOffhand = false;
@@ -1393,7 +1386,7 @@ public final class Tools {
 				BlockPos target = optionalPos(g);
 				boolean replace = g.bool("replace", false);
 				int finalOption = option;
-				return act(a, "enchant", args, mc -> enchant(a, mc, mode, item, matcher, finalOption, target, replace));
+				return act(a, mc -> enchant(a, mc, mode, item, matcher, finalOption, target, replace));
 			});
 		taskTool(t, a, "anvil", "Use an anvil within 32 blocks (prefers own; anyone's anvil allowed; omit x,y,z to auto-find). "
 				+ "action=preview reports result, level cost and too_expensive; action=apply combines items/books, repairs or renames "
@@ -1427,7 +1420,7 @@ public final class Tools {
 				}
 				BlockPos target = optionalPos(g);
 				boolean replace = g.bool("replace", false);
-				return act(a, "anvil", args, mc -> anvil(a, mc, mode, item, matcher, secondItem, secondMatcher, rename, target, replace));
+				return act(a, mc -> anvil(a, mc, mode, item, matcher, secondItem, secondMatcher, rename, target, replace));
 			});
 		taskTool(t, a, "grindstone", "Use a grindstone within 32 blocks (prefers own; omit x,y,z to auto-find) to disenchant an item "
 				+ "for XP or combine-repair two identical items while removing non-curse enchantments.",
@@ -1445,7 +1438,7 @@ public final class Tools {
 				ItemMatcher secondMatcher = secondItem != null ? parseNamedMatch(g, "second_match") : ItemMatcher.ANY;
 				BlockPos target = optionalPos(g);
 				boolean replace = g.bool("replace", false);
-				return act(a, "grindstone", args, mc -> grindstone(a, mc, item, matcher, secondItem, secondMatcher, target, replace));
+				return act(a, mc -> grindstone(a, mc, item, matcher, secondItem, secondMatcher, target, replace));
 			});
 		taskTool(t, a, "brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
 				+ "from inventory). action=brew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew "
@@ -1464,14 +1457,14 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				if (action.equals("list") || action.equals("take")) {
 					BrewTask.Mode mode = action.equals("list") ? BrewTask.Mode.LIST : BrewTask.Mode.TAKE;
-					return act(a, "brew", args, mc -> brewInspectOrTake(a, mc, mode, target, replace));
+					return act(a, mc -> brewInspectOrTake(a, mc, mode, target, replace));
 				}
 				if (!action.equals("brew")) throw new Args.BadArgument("action must be brew, list or take");
 				if (!g.has("ingredient")) throw new Args.BadArgument("action=brew requires ingredient");
 				Item reagent = parseItem(g.str("ingredient"));
 				ItemMatcher matcher = parseMatch(g);
 				int count = g.has("count") ? g.integer("count", 3, 1, 3) : 0;
-				return act(a, "brew", args, mc -> brew(a, mc, reagent, matcher, count, target, replace));
+				return act(a, mc -> brew(a, mc, reagent, matcher, count, target, replace));
 			});
 	}
 
@@ -1549,9 +1542,14 @@ public final class Tools {
 		// 拉桿的 POWERED 只在伺服器更新；按鈕可能在網路同步前仍維持未按下的狀態。
 		if (now == st && (st.is(Blocks.LEVER) || st.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock
 			&& !st.getValue(BlockStateProperties.POWERED))) {
-			return a.tracker.confirmPlacement(mc.level, p).thenApply(state -> state == null
-				? ToolResult.ok(Kv.of("OK used").add(at).put("state_pending", true))
-				: usedBlock(at, state));
+			var call = ToolRegistry.currentCall();
+			return a.tracker.confirmPlacement(mc.level, p).thenApply(confirm -> {
+				if (confirm.state() == null) {
+					if (call != null) call.addNote(confirm.logNote(null, null));
+					return ToolResult.ok(Kv.of("OK used").add(at).put("state_pending", true));
+				}
+				return usedBlock(at, confirm.state());
+			});
 		}
 		return CompletableFuture.completedFuture(usedBlock(at, now));
 	}
@@ -1629,19 +1627,27 @@ public final class Tools {
 		}
 		BlockState predicted = mc.level.getBlockState(p);
 		Block expected = predicted != cur && !predicted.isAir() ? predicted.getBlock() : bi.getBlock();
-		return a.tracker.confirmPlacement(mc.level, p).thenApply(state -> {
+		BlockState expectedState = expected.defaultBlockState();
+		var call = ToolRegistry.currentCall();
+		return a.tracker.confirmPlacement(mc.level, p).thenApply(confirm -> {
+			BlockState state = confirm.state();
 			Kv at = Kv.of().put("item", Inv.id(item)).put("pos", Fmt.pos(p));
 			if (state != null && state.is(expected)) return ToolResult.ok(Kv.of("OK placed").add(at).put("state", RuleGuard.shortId(state)));
-			// 若右鍵意外打開了貼放面的容器介面，伺服器不會送出目標格更新(state 會是 null)，須在 TIMEOUT 前先檢查並關閉(P3-M6)
+			// 若右鍵意外打開了貼放面的容器介面，伺服器不會送出目標格更新(state 會是 null)，須在 TIMEOUT 前先檢查並關閉
 			LocalPlayer player = mc.player;
 			if (player != null && player.containerMenu != menu) {
+				if (call != null) call.addNote(confirm.logNote("opened_container", expectedState));
 				mc.execute(() -> {
 					if (mc.player == player && player.containerMenu != player.inventoryMenu) player.closeContainer();
 				});
 				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("opened", Fmt.pos(against)),
 					"right-click opened the block it was placed against", "pick a position next to a non-interactive block");
 			}
-			if (state == null) return ToolResult.error(ErrorCode.TIMEOUT, at, "no server confirmation for the placement", "inspect_area to check");
+			if (state == null) {
+				if (call != null) call.addNote(confirm.logNote(null, expectedState));
+				return ToolResult.error(ErrorCode.TIMEOUT, at, "no server confirmation for the placement", "inspect_area to check");
+			}
+			if (call != null) call.addNote(confirm.logNote("mismatch", expectedState));
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("now", RuleGuard.shortId(state)), "block was not placed");
 		});
 	}

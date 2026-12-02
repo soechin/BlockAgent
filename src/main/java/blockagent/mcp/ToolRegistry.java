@@ -8,7 +8,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 所有工具的名稱、說明、參數 schema、MCP annotations 與處理函式。和 Minecraft 無關(docs/SPEC.md S2.1、S11.2)。
@@ -51,15 +54,126 @@ public final class ToolRegistry {
 	public record Tool(String name, String description, Hints hints, JsonObject inputSchema, Handler handler) {
 	}
 
+	/** 單次工具呼叫的跨執行緒上下文(MCP 執行緒建立，經 {@code ClientThread.call} 傳遞至 client thread)。 */
+	public static final class CallContext {
+		private final long callId;
+		private final String toolName;
+		private volatile long taskId;
+		private final List<Long> eventIds = new ArrayList<>();
+		private final List<String> notes = new ArrayList<>();
+		private volatile String eventDelivery;
+
+		CallContext(long callId, String toolName) {
+			this.callId = callId;
+			this.toolName = toolName;
+		}
+
+		public long callId() {
+			return callId;
+		}
+
+		public String toolName() {
+			return toolName;
+		}
+
+		public long taskId() {
+			return taskId;
+		}
+
+		public void setTaskId(long taskId) {
+			if (taskId > 0) this.taskId = taskId;
+		}
+
+		public synchronized void addEventIds(List<Long> ids) {
+			for (Long id : ids) {
+				if (id != null && id > 0) eventIds.add(id);
+			}
+		}
+
+		public synchronized List<Long> eventIds() {
+			return eventIds.isEmpty() ? List.of() : List.copyOf(eventIds);
+		}
+
+		public void setEventDelivery(String summary) {
+			if (summary != null && !summary.isBlank()) this.eventDelivery = summary;
+		}
+
+		public String eventDelivery() {
+			return eventDelivery;
+		}
+
+		public synchronized void addNote(String note) {
+			if (note != null && !note.isBlank()) notes.add(note);
+		}
+
+		public synchronized String note() {
+			return notes.isEmpty() ? null : String.join(" | ", notes);
+		}
+	}
+
+	/** 單次工具呼叫完成後提供給紀錄觀察器的完整結果。 */
+	public record CallOutcome(long callId, String toolName, JsonObject args, ToolResult result,
+							  String baseText, String waitNote, long taskId, List<Long> eventIds,
+							  String eventDelivery, String note) {
+	}
+
+	private static final ThreadLocal<CallContext> CURRENT_CALL = new ThreadLocal<>();
+
+	public static CallContext currentCall() {
+		return CURRENT_CALL.get();
+	}
+
+	public static long currentCallId() {
+		CallContext ctx = CURRENT_CALL.get();
+		return ctx == null ? 0 : ctx.callId();
+	}
+
+	public static long currentTaskId() {
+		CallContext ctx = CURRENT_CALL.get();
+		return ctx == null ? 0 : ctx.taskId();
+	}
+
+	public static void setCurrentTaskId(long taskId) {
+		CallContext ctx = CURRENT_CALL.get();
+		if (ctx != null) ctx.setTaskId(taskId);
+	}
+
+	public static void addCurrentNote(String note) {
+		CallContext ctx = CURRENT_CALL.get();
+		if (ctx != null) ctx.addNote(note);
+	}
+
+	/** 在指定呼叫上下文中執行函式，結束後還原執行緒原本的上下文。 */
+	public static <T> T withCallContext(CallContext ctx, Supplier<T> fn) {
+		CallContext prev = CURRENT_CALL.get();
+		if (ctx == null) CURRENT_CALL.remove();
+		else CURRENT_CALL.set(ctx);
+		try {
+			return fn.get();
+		} finally {
+			if (prev == null) CURRENT_CALL.remove();
+			else CURRENT_CALL.set(prev);
+		}
+	}
+
 	private final Map<String, Tool> tools = new LinkedHashMap<>();
-	private volatile Function<String, String> responseSuffix = name -> "";
-	private volatile java.util.function.BiConsumer<String, String> onError = (n, m) -> {
+	private final AtomicLong nextCallId = new AtomicLong();
+	private volatile Function<String, String> responseSuffix = _ -> "";
+	private volatile java.util.function.BiConsumer<String, String> onError = (_, _) -> {
+	};
+	private volatile Consumer<CallOutcome> callObserver = _ -> {
 	};
 
-	/** 工具呼叫因參數錯誤或內部例外失敗時通知(R14：給遊戲端 ActionLog 補記)。 */
+	/** 工具呼叫因參數錯誤或內部例外失敗時通知。 */
 	public void setOnError(java.util.function.BiConsumer<String, String> onError) {
-		this.onError = onError == null ? (n, m) -> {
+		this.onError = onError == null ? (_, _) -> {
 		} : onError;
+	}
+
+	/** 每次工具呼叫(含未知工具、參數錯誤與唯讀工具)結束時通知，供遊戲端寫入 ActionLog。 */
+	public void setCallObserver(Consumer<CallOutcome> observer) {
+		this.callObserver = observer == null ? _ -> {
+		} : observer;
 	}
 
 	public synchronized ToolRegistry register(String name, String description, Hints hints, JsonObject schema, Handler handler) {
@@ -108,30 +222,61 @@ public final class ToolRegistry {
 		}
 	}
 
+	private void notifyCall(CallOutcome outcome) {
+		try {
+			callObserver.accept(outcome);
+		} catch (RuntimeException ignored) {
+			// 記日誌失敗不能影響工具回應
+		}
+	}
+
+	/** MCP 伺服器在直接回報未知工具(-32602)前補記一筆呼叫紀錄。 */
+	public void recordUnknownTool(String name, JsonObject args) {
+		JsonObject safeArgs = args == null ? new JsonObject() : args;
+		long callId = nextCallId.incrementAndGet();
+		ToolResult missing = ToolResult.error(ErrorCode.INVALID_ARGUMENT, "unknown tool: " + name);
+		notifyCall(new CallOutcome(callId, name, safeArgs, missing, missing.baseText(), null, 0, List.of(), null, null));
+	}
+
 	public ToolResult call(String name, JsonObject args) {
+		JsonObject safeArgs = args == null ? new JsonObject() : args;
+		long callId = nextCallId.incrementAndGet();
 		Tool t;
 		synchronized (this) {
 			t = tools.get(name);
 		}
-		if (t == null) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, "unknown tool: " + name);
-		ToolResult r;
-		try {
-			r = t.handler().call(args == null ? new JsonObject() : args);
-		} catch (Args.BadArgument e) {
-			notifyError(name, ErrorCode.INVALID_ARGUMENT + " " + e.getMessage());
-			r = ToolResult.error(ErrorCode.INVALID_ARGUMENT, e.getMessage());
-		} catch (Exception e) {
-			notifyError(name, ErrorCode.INTERNAL + " " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
-			r = ToolResult.error(ErrorCode.INTERNAL, "internal error: " + e.getClass().getSimpleName()
-				+ (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
+		if (t == null) {
+			ToolResult missing = ToolResult.error(ErrorCode.INVALID_ARGUMENT, "unknown tool: " + name);
+			notifyCall(new CallOutcome(callId, name, safeArgs, missing, missing.baseText(), null, 0, List.of(), null, null));
+			return missing;
 		}
-		if (r.skipUnreadSuffix()) return r;
-		String suffix;
-		try {
-			suffix = responseSuffix.apply(name);
-		} catch (RuntimeException e) {
-			suffix = "";
-		}
-		return r.withSuffix(suffix);
+		CallContext ctx = new CallContext(callId, name);
+		return withCallContext(ctx, () -> {
+			ToolResult r;
+			try {
+				r = t.handler().call(safeArgs);
+			} catch (Args.BadArgument e) {
+				notifyError(name, ErrorCode.INVALID_ARGUMENT + " " + e.getMessage());
+				r = ToolResult.error(ErrorCode.INVALID_ARGUMENT, e.getMessage());
+			} catch (Exception e) {
+				notifyError(name, ErrorCode.INTERNAL + " " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
+				r = ToolResult.error(ErrorCode.INTERNAL, "internal error: " + e.getClass().getSimpleName()
+					+ (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
+			}
+			String baseText = r.baseText();
+			String waitNote = r.suffixText();
+			if (!r.skipUnreadSuffix()) {
+				String suffix;
+				try {
+					suffix = responseSuffix.apply(name);
+				} catch (RuntimeException e) {
+					suffix = "";
+				}
+				r = r.withSuffix(suffix);
+			}
+			notifyCall(new CallOutcome(callId, name, safeArgs, r, baseText, waitNote,
+				ctx.taskId(), ctx.eventIds(), ctx.eventDelivery(), ctx.note()));
+			return r;
+		});
 	}
 }

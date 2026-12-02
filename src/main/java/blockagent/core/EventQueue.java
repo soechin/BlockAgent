@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -16,38 +17,75 @@ public final class EventQueue {
 	public static final int CAPACITY = 200;
 	public static final String TASK_PROGRESS = "task_progress";
 
+	/** 單次送出的事件快照與累積丟棄數。 */
+	public record Delivery(List<Event> events, int dropped) {
+		public static final Delivery EMPTY = new Delivery(List.of(), 0);
+
+		public boolean isEmpty() {
+			return events.isEmpty() && dropped == 0;
+		}
+	}
+
 	private final Clock clock;
 	private final List<Event> pending = new ArrayList<>();
+	private long nextId;
 	private int dropped;
 	private long lastBatchDelivery;
+	private volatile Consumer<Event> onDrop = _ -> {
+	};
 
 	public EventQueue(Clock clock) {
 		this.clock = clock;
 		this.lastBatchDelivery = clock.millis();
 	}
 
-	public void add(String type, Event.Level level, String text) {
-		add(new Event(type, level, text, null, clock.millis()));
+	/** 佇列溢位而移除事件時通知(供紀錄使用，在鎖外呼叫)。 */
+	public void setOnDrop(Consumer<Event> onDrop) {
+		this.onDrop = onDrop == null ? _ -> {
+		} : onDrop;
 	}
 
-	public void add(String type, Event.Level level, String text, String group) {
-		add(new Event(type, level, text, group, clock.millis()));
+	public long add(String type, Event.Level level, String text) {
+		return add(new Event(type, level, text, null, clock.millis()));
 	}
 
-	public synchronized void add(Event e) {
-		pending.add(e);
-		while (pending.size() > CAPACITY) {
-			int idx = -1;
-			for (int i = 0; i < pending.size(); i++) {
-				if (pending.get(i).level() == Event.Level.BATCH) {
-					idx = i;
-					break;
+	public long add(String type, Event.Level level, String text, String group) {
+		return add(new Event(type, level, text, group, clock.millis()));
+	}
+
+	public long add(Event e) {
+		long id;
+		List<Event> evicted = null;
+		synchronized (this) {
+			id = e.id() > 0 ? e.id() : ++nextId;
+			if (id > nextId) nextId = id;
+			pending.add(e.id() == id ? e : e.withId(id));
+			while (pending.size() > CAPACITY) {
+				int idx = -1;
+				for (int i = 0; i < pending.size(); i++) {
+					if (pending.get(i).level() == Event.Level.BATCH) {
+						idx = i;
+						break;
+					}
+				}
+				Event removed = pending.remove(idx >= 0 ? idx : 0);
+				dropped++;
+				if (evicted == null) evicted = new ArrayList<>();
+				evicted.add(removed);
+			}
+			notifyAll();
+		}
+		if (evicted != null) {
+			Consumer<Event> hook = onDrop;
+			for (Event removed : evicted) {
+				try {
+					hook.accept(removed);
+				} catch (RuntimeException ignored) {
+					// 記日誌失敗不能影響事件佇列
 				}
 			}
-			pending.remove(idx >= 0 ? idx : 0);
-			dropped++;
 		}
-		notifyAll();
+		return id;
 	}
 
 	public synchronized int size() {
@@ -110,6 +148,19 @@ public final class EventQueue {
 		}
 	}
 
+	/** 原子取出本次等待送出的事件與累積丟棄數；逾時時不清空未喚醒事件。 */
+	public Delivery awaitDelivery(long maxWaitMs, BooleanSupplier keepWaiting, Predicate<Event> wakes) throws InterruptedException {
+		long deadline = clock.millis() + maxWaitMs;
+		synchronized (this) {
+			while (keepWaiting.getAsBoolean() && !ready(wakes)) {
+				long left = deadline - clock.millis();
+				if (left <= 0) return dropped == 0 ? Delivery.EMPTY : new Delivery(List.of(), takeDroppedCount());
+				wait(Math.min(left, 50));
+			}
+			return drain();
+		}
+	}
+
 	/**
 	 * 等背景任務結束時，哪些事件能提早叫醒(S5.1)。
 	 * 任務進度、系統廣播聊天(例如進度通知)、遠距離敵怪察覺與非緊急反射留在佇列裡，
@@ -129,6 +180,13 @@ public final class EventQueue {
 		pending.removeIf(e -> e.type().equals(type));
 	}
 
+	/** 原子取出並清空所有事件與累積丟棄數。 */
+	public synchronized Delivery drain() {
+		List<Event> out = drainAll();
+		int d = takeDroppedCount();
+		return out.isEmpty() && d == 0 ? Delivery.EMPTY : new Delivery(out, d);
+	}
+
 	/** 取出並清空所有事件(S5.4 的未讀事件摘要用)。 */
 	public synchronized List<Event> drainAll() {
 		List<Event> out = new ArrayList<>(pending);
@@ -142,6 +200,10 @@ public final class EventQueue {
 		int d = dropped;
 		dropped = 0;
 		return d;
+	}
+
+	public static String render(Delivery delivery) {
+		return render(delivery.events(), delivery.dropped());
 	}
 
 	/**

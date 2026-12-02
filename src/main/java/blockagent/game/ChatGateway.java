@@ -149,8 +149,7 @@ public final class ChatGateway {
 		var conn = Minecraft.getInstance().getConnection();
 		if (conn == null) return new ChatPolicy.Rejected("SESSION_ENDED", "not in a world");
 		withAiFlag(() -> conn.sendChat(msg));
-		// 伺服器轉回來的那一則會在 onPlayerChat 記成 me，這裡不重複記(M11)
-		agent.log.log(ActionLog.Source.ai, "say", msg);
+		// 伺服器轉回來的那一則會在 onPlayerChat 記成 me，這裡不重複記
 		return null;
 	}
 }

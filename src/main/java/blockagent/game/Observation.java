@@ -905,8 +905,8 @@ public final class Observation {
 			return;
 		}
 		String details = dangerKv(danger, readiness, light).put("pos", Fmt.pos(light.pos())).toString();
-		agent.log.log(ActionLog.Source.system, type, details);
-		agent.events.add(type, Event.Level.PROMPT, hint == null ? details : details + " | hint=" + hint);
+		long eventId = agent.events.add(type, Event.Level.PROMPT, hint == null ? details : details + " | hint=" + hint);
+		agent.log.log(ActionLog.Source.system, type, ActionLog.Ids.event(eventId), details);
 	}
 
 	/** 原版床的使用規則以床頭的位置為準，草床和普通床也各有自己的規則。 */

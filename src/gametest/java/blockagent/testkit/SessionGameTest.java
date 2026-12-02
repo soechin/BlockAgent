@@ -5,6 +5,8 @@ import blockagent.game.ActionLog;
 import blockagent.game.Bari;
 import blockagent.game.Control;
 import blockagent.testkit.mixin.WindowInvoker;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -13,7 +15,13 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.inventory.CraftingScreen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignText;
+import net.minecraft.world.level.block.entity.SignTextSlot;
 
 import java.nio.file.Files;
 import java.util.List;
@@ -45,6 +53,10 @@ public class SessionGameTest implements FabricClientGameTest {
 				pausedNoReflex(k);
 			});
 			arena.test("hud_status", (k, c) -> hudStatus(k));
+			arena.test("action_log_audit", (k, c) -> {
+				k.start();
+				actionLogAudit(k, c);
+			});
 			arena.test("unfocused_keeps_running", (k, c) -> {
 				k.start();
 				unfocusedKeepsRunning(k, c);
@@ -237,6 +249,127 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.ctx.waitFor(mc -> !k.agent().hud.line().contains("苦力怕")
 			&& k.agent().hud.lines().equals(List.of(k.agent().hud.line(), "屋外有苦力怕，在避難屋等天亮")));
 		System.out.println("[ok] HUD 顯示 set_status");
+	}
+
+	/**
+	 * ActionLog 稽核：立即回傳與錯誤細節、唯讀查詢摘要與隱私過濾、以及 call_id/task_id/event_id/events_delivered 串接。
+	 * 簡化：在平地測試場地放告示牌並透過 MCP 呼叫工具，直接讀取 JSONL 紀錄檔核對。
+	 */
+	private void actionLogAudit(TestKit k, BlockPos c) throws Exception {
+		k.clearInventory();
+		k.give("minecraft:iron_sword", 1);
+		BlockPos signPos = c.offset(0, 0, 3);
+		k.setBlock(signPos, Blocks.OAK_SIGN.defaultBlockState());
+		k.onServer(s -> {
+			SignBlockEntity be = (SignBlockEntity) s.overworld().getBlockEntity(signPos);
+			be.setText(new SignText(
+				List.of(Component.literal("SECRET_SIGN_AUDIT"), Component.empty(), Component.empty(), Component.empty()),
+				List.of(Component.literal("SECRET_SIGN_AUDIT"), Component.empty(), Component.empty(), Component.empty()),
+				DyeColor.BLACK, false), SignTextSlot.FRONT);
+			be.setChanged();
+			s.overworld().sendBlockUpdated(signPos, be.getBlockState(), be.getBlockState(), Block.UPDATE_ALL);
+		});
+		k.ctx.waitTicks(5);
+		int mark = TestKit.mark(k);
+
+		var eqOk = k.ai.call(k.ctx, "equip", args("item", "iron_sword"));
+		check(eqOk.ok(), "equip 應成功：" + eqOk.text());
+		var eqMiss = k.ai.call(k.ctx, "equip", args("item", "diamond_sword"));
+		check(!eqMiss.ok(), "缺少鑽石劍應回錯：" + eqMiss.text());
+
+		var surr = k.ai.call(k.ctx, "get_surroundings", args("radius", 8));
+		check(surr.ok() && surr.text().contains("SECRET_SIGN_AUDIT"), "AI 應看得到告示牌：" + surr.text());
+		var found = k.ai.call(k.ctx, "find_blocks", args("type", "oak_sign,diamond_ore", "radius", 12));
+		check(found.ok(), "find_blocks 應成功：" + found.text());
+
+		BlockPos far = c.offset(16, 0, 0);
+		var go1 = k.ai.call(k.ctx, "goto", args("x", far.getX(), "y", far.getY(), "z", far.getZ(), "wait_sec", 0));
+		check(go1.ok(), "第一個 goto 應開工：" + go1.text());
+		var goBusy = k.ai.call(k.ctx, "goto", args("x", far.getX(), "y", far.getY(), "z", far.getZ(), "wait_sec", 0));
+		check(!goBusy.ok() && "BUSY".equals(goBusy.code()), "第二個同名 goto 應回 BUSY：" + goBusy.text());
+		var stopped = k.ai.call(k.ctx, "stop");
+		check(stopped.ok() && stopped.text().contains("task_cancelled"), "stop 應成功並附帶 task_cancelled：" + stopped.text());
+		var afterStop = k.ai.call(k.ctx, "get_task");
+		check(afterStop.ok() && afterStop.text().contains("task=none"), "stop 後應無任務：" + afterStop.text());
+
+		List<String> rawLines = Files.readAllLines(k.agent().log.file());
+		List<String> added = rawLines.subList(Math.min(mark, rawLines.size()), rawLines.size());
+		String joined = String.join("\n", added);
+		check(!joined.contains("SECRET_SIGN_AUDIT"), "ActionLog 不得落盤告示牌文字：" + joined);
+
+		List<JsonObject> entries = added.stream().map(l -> JsonParser.parseString(l).getAsJsonObject()).toList();
+		JsonObject equipOkRow = entries.stream()
+			.filter(e -> "equip".equals(e.get("action").getAsString())
+				&& "iron_sword".equals(e.getAsJsonObject("args").get("item").getAsString()))
+			.findFirst().orElseThrow();
+		check(equipOkRow.get("call_id").getAsLong() > 0
+			&& equipOkRow.get("result").getAsString().contains("OK equipped item=iron_sword slot=mainhand"),
+			"equip 成功應保留回傳欄位：" + equipOkRow);
+
+		JsonObject equipErrRow = entries.stream()
+			.filter(e -> "equip".equals(e.get("action").getAsString())
+				&& "diamond_sword".equals(e.getAsJsonObject("args").get("item").getAsString()))
+			.findFirst().orElseThrow();
+		String errRes = equipErrRow.get("result").getAsString();
+		check(errRes.contains("ERR MISSING_MATERIALS") && errRes.contains("have=0 need=1") && errRes.contains("hint="),
+			"立即錯誤應保留計數與 hint：" + equipErrRow);
+
+		JsonObject surrRow = entries.stream()
+			.filter(e -> "get_surroundings".equals(e.get("action").getAsString()))
+			.findFirst().orElseThrow();
+		check(surrRow.get("result").getAsString().contains("sign")
+			&& surrRow.get("result").getAsString().contains("truncated="),
+			"get_surroundings 應記錄摘要與截斷狀態：" + surrRow);
+
+		JsonObject findRow = entries.stream()
+			.filter(e -> "find_blocks".equals(e.get("action").getAsString()))
+			.findFirst().orElseThrow();
+		check(findRow.get("result").getAsString().contains("found=oak_sign:1@")
+			&& findRow.get("result").getAsString().contains("not_found=diamond_ore"),
+			"find_blocks 應記錄找到與沒找到的摘要：" + findRow);
+
+		JsonObject taskStart = entries.stream()
+			.filter(e -> "task_start".equals(e.get("action").getAsString()))
+			.findFirst().orElseThrow();
+		long taskId = taskStart.get("task_id").getAsLong();
+		long goCallId = taskStart.get("call_id").getAsLong();
+		check(taskId > 0 && goCallId > 0, "task_start 應有 task_id 與 call_id：" + taskStart);
+
+		JsonObject goOkRow = entries.stream()
+			.filter(e -> "goto".equals(e.get("action").getAsString()) && e.get("call_id").getAsLong() == goCallId)
+			.findFirst().orElseThrow();
+		check(goOkRow.get("task_id").getAsLong() == taskId, "goto 與 task_start 應共用 task_id：" + goOkRow);
+
+		JsonObject goBusyRow = entries.stream()
+			.filter(e -> "goto".equals(e.get("action").getAsString()) && e.get("call_id").getAsLong() != goCallId)
+			.findFirst().orElseThrow();
+		check(goBusyRow.get("result").getAsString().contains("ERR BUSY"), "第二個 goto 應以不同 call_id 記 BUSY：" + goBusyRow);
+
+		JsonObject stopRow = entries.stream()
+			.filter(e -> "stop".equals(e.get("action").getAsString()))
+			.findFirst().orElseThrow();
+		long stopCallId = stopRow.get("call_id").getAsLong();
+		check(stopRow.get("task_id").getAsLong() == taskId, "stop 應關聯被取消的 task_id：" + stopRow);
+
+		JsonObject taskCancelled = entries.stream()
+			.filter(e -> "task_cancelled".equals(e.get("action").getAsString()) && e.get("task_id").getAsLong() == taskId)
+			.findFirst().orElseThrow();
+		long cancelEventId = taskCancelled.get("event_id").getAsLong();
+		check(cancelEventId > 0 && taskCancelled.get("call_id").getAsLong() == goCallId
+			&& taskCancelled.get("result").getAsString().contains("by_call=" + stopCallId),
+			"task_cancelled 應串接原任務、事件 ID 與取消呼叫：" + taskCancelled);
+
+		JsonObject delivered = entries.stream()
+			.filter(e -> "events_delivered".equals(e.get("action").getAsString())
+				&& e.has("event_ids") && e.getAsJsonArray("event_ids").toString().contains(String.valueOf(cancelEventId)))
+			.findFirst().orElseThrow();
+		check(delivered.get("result").getAsString().contains("via=response_suffix tool=stop")
+			&& delivered.get("result").getAsString().contains("task_cancelled:1")
+			&& delivered.get("call_id").getAsLong() == stopCallId,
+			"events_delivered 應記錄送出途徑、呼叫 ID 與事件 ID：" + delivered);
+
+		k.setBlock(signPos, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] ActionLog 立即回傳、唯讀摘要、隱私過濾與 ID 串接驗證通過");
 	}
 
 	/**

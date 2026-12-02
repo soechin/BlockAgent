@@ -15,6 +15,9 @@ public abstract class Task {
 
 	protected final Agent agent;
 	protected final String name;
+	/** 供 ActionLog 與跨執行緒讀取(Baritone/MCP 執行緒可能查目前任務 ID)。 */
+	volatile long id;
+	volatile long callId;
 	long startTick;
 	/** 最後一次有進展(放下、挖掉、收成一格…)的 tick；脫困反射用它分辨「站著做事」和「真的卡住」。 */
 	long lastProgressTick;
@@ -23,6 +26,8 @@ public abstract class Task {
 	long timeoutTicks;
 	Status status = Status.RUNNING;
 	String resultText;
+	/** 僅寫入 ActionLog 的附加診斷資訊(例如伺服器確認時序)，不改變送給 AI 的事件文字。 */
+	String logDetail;
 	ErrorCode failCode;
 	String failReason;
 	/** 失敗時建議的下一步；null 用錯誤碼的預設(S3.0d)。 */
@@ -43,6 +48,23 @@ public abstract class Task {
 
 	public String name() {
 		return name;
+	}
+
+	public long id() {
+		return id;
+	}
+
+	public long callId() {
+		return callId;
+	}
+
+	/** ActionLog 寫入 task_done 時用的結果摘要(預設同 {@code resultText}，讀書任務可覆寫排除全文)。 */
+	protected String logResultText() {
+		return resultText;
+	}
+
+	protected final void setLogDetail(String detail) {
+		this.logDetail = detail;
 	}
 
 	/** 只給 HUD 用(給人看，繁體中文)：寫動作和遊戲裡的中文名稱，例如「挖 鐵礦」；不帶進度和座標。 */

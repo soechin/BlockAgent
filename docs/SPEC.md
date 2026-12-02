@@ -176,7 +176,7 @@ stateDiagram-v2
 | 10 | `unstuck` | 脫困 | 移動任務 10 秒內位移 < 0.5 格且無實質進展 | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務) |
 
 - **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；終界龍不納入 `self_defense`/`retreat`/`DangerZones`，僅由 `hunt(target=ender_dragon)` 處理且不自動射水晶。
-- **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`、`args`、`result`。工具成功記 `ok`、失敗記錯誤碼與原因；背景任務結束記送給 AI 的完整結果(不含計畫附註)；戰鬥結束記 `fight_summary`；私訊絕不寫入內容。
+- **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字。
 
 ---
 

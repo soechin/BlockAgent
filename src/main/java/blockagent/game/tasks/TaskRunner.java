@@ -7,11 +7,14 @@ import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolResult;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.List;
 
 /**
  * 同一時間只有一個背景任務(docs/SPEC.md S4.3)。
@@ -117,6 +120,9 @@ public final class TaskRunner {
 		if (busy != null) return busy;
 		// 舊任務的脫困反射跟著結束，不要繼續跳、挖
 		agent.reflexes.dropUnstuck(mc, "task_replaced");
+		t.id = agent.log.nextTaskId();
+		t.callId = ToolRegistry.currentCallId();
+		ToolRegistry.setCurrentTaskId(t.id);
 		t.startTick = agent.tick();
 		t.lastProgressTick = t.startTick;
 		t.startDim = mc.level == null ? null : mc.level.dimension();
@@ -130,7 +136,8 @@ public final class TaskRunner {
 		}
 		progressSnapshot = t.progress();
 		snapshotProgressCount = t.progressCount();
-		agent.log.log(ActionLog.Source.ai, "task_start", t.name() + " " + progressSnapshot);
+		agent.log.log(ActionLog.Source.ai, "task_start", ActionLog.Ids.callTask(t.callId, t.id),
+			t.name() + " " + progressSnapshot);
 		agent.idle.touch();
 		JsonObject data = new JsonObject();
 		data.addProperty("task", t.name());
@@ -200,23 +207,27 @@ public final class TaskRunner {
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
 		agent.events.removeType(EventQueue.TASK_PROGRESS);
-		// 紀錄寫的就是給 AI 的結果(不含計畫附註)，事後查得到當時 AI 收到什麼(S9.6；2026-11-30 試玩只記了進度，丟眼的 est 查不到)
+		// 紀錄寫的就是給 AI 的結果(不含計畫附註，讀書任務排除全文)，並串接 call_id/task_id/event_id
 		switch (t.status) {
 			case DONE -> {
 				String line = doneKv(mc, t).toString();
-				if (notify) agent.events.add("task_done", Event.Level.PROMPT, line + agent.planSuffix());
-				agent.log.log(ActionLog.Source.ai, "task_done", line);
+				long eventId = notify ? agent.events.add("task_done", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
+				String logLine = doneLogKv(mc, t).toString();
+				agent.log.log(ActionLog.Source.ai, "task_done", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case FAILED -> {
 				String line = endLine(mc, t, t.failCode);
-				if (notify) agent.events.add("task_failed", Event.Level.PROMPT, line + agent.planSuffix());
+				long eventId = notify ? agent.events.add("task_failed", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
 				agent.noteProblem("task_failed " + t.name() + " " + t.failCode + " " + t.failReason);
-				agent.log.log(ActionLog.Source.ai, "task_failed", line);
+				String logLine = t.logDetail == null || t.logDetail.isBlank() ? line : line + " | " + t.logDetail;
+				agent.log.log(ActionLog.Source.ai, "task_failed", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case CANCELLED -> {
 				String line = endLine(mc, t, null);
-				if (notify) agent.events.add("task_cancelled", Event.Level.PROMPT, line + agent.planSuffix());
-				agent.log.log(ActionLog.Source.ai, "task_cancelled", line);
+				long eventId = notify ? agent.events.add("task_cancelled", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
+				long caller = ToolRegistry.currentCallId();
+				String logLine = caller > 0 && caller != t.callId ? line + " | by_call=" + caller : line;
+				agent.log.log(ActionLog.Source.ai, "task_cancelled", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			default -> {
 			}
@@ -229,6 +240,11 @@ public final class TaskRunner {
 	 */
 	static Kv doneKv(Minecraft mc, Task t) {
 		return Kv.of().put("task", t.name()).raw(t.progress()).raw(t.resultText)
+			.add(blockagent.game.Fmt.status(mc == null ? null : mc.player));
+	}
+
+	private static Kv doneLogKv(Minecraft mc, Task t) {
+		return Kv.of().put("task", t.name()).raw(t.progress()).raw(t.logResultText())
 			.add(blockagent.game.Fmt.status(mc == null ? null : mc.player));
 	}
 

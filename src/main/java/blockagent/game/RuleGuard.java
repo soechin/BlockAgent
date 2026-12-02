@@ -475,8 +475,13 @@ public final class RuleGuard {
 		return lastTick < 0 || now - lastTick >= 100;
 	}
 
+	private long activeTaskId() {
+		var cur = agent.tasks == null ? null : agent.tasks.current();
+		return cur == null ? 0 : cur.id();
+	}
+
 	/**
-	 * 施工中 canPlaceForBuild 擋下 Baritone 重複點擊或非法墊腳(R6)：照樣更新計數供 DoorPlacer 的 blockedAfter 讀取，
+	 * 施工中 canPlaceForBuild 擋下 Baritone 重複點擊或非法墊腳：照樣更新計數供 DoorPlacer 的 blockedAfter 讀取，
 	 * 但不送 PROMPT 事件、不記進 recentProblems，日誌每 100 tick 最多一筆，免得洗版嚇停 AI。
 	 */
 	public void reportBuildBlocked(String action, Verdict v) {
@@ -486,7 +491,9 @@ public final class RuleGuard {
 		blockedCount.incrementAndGet();
 		if (shouldLogBuildBlocked(now, lastBuildBlockedLogTick)) {
 			lastBuildBlockedLogTick = now;
-			agent.log.log(ActionLog.Source.guard, action, v.code() + " " + v.reason());
+			agent.log.log(ActionLog.Source.guard, action,
+				ActionLog.Ids.callTask(blockagent.mcp.ToolRegistry.currentCallId(), activeTaskId()),
+				v.code() + " " + v.reason());
 		}
 	}
 
@@ -494,9 +501,11 @@ public final class RuleGuard {
 		lastBlocked = v;
 		lastBlockedTick = agent.tick();
 		blockedCount.incrementAndGet();
-		agent.events.add("rule_blocked", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
+		long eventId = agent.events.add("rule_blocked", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
 			+ (v.hint() == null ? "" : " | hint=" + v.hint()));
-		agent.log.log(ActionLog.Source.guard, action, v.code() + " " + v.reason());
+		agent.log.log(ActionLog.Source.guard, action,
+			ActionLog.Ids.of(blockagent.mcp.ToolRegistry.currentCallId(), activeTaskId(), eventId, List.of()),
+			v.code() + " " + v.reason());
 		agent.noteProblem("rule_blocked " + action + " " + v.code() + " " + v.reason());
 	}
 }

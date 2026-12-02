@@ -18,7 +18,8 @@ public final class ClientThread {
 	public static <T> T call(Supplier<T> task) throws Exception {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.isSameThread()) return task.get();
-		CompletableFuture<T> f = mc.submit(task);
+		var inherited = blockagent.mcp.ToolRegistry.currentCall();
+		CompletableFuture<T> f = mc.submit(() -> blockagent.mcp.ToolRegistry.withCallContext(inherited, task));
 		try {
 			return f.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
 		} catch (ExecutionException e) {

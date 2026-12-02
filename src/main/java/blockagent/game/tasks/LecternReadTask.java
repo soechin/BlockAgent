@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.core.ActionLogSummary;
 import blockagent.core.BookReader;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -17,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 public final class LecternReadTask extends ContainerTask {
 	private final BlockPos pos;
 	private String bookResult;
+	private String bookLogResult;
 
 	public LecternReadTask(Agent agent, BlockPos pos) {
 		super(agent, "use_block");
@@ -65,12 +67,19 @@ public final class LecternReadTask extends ContainerTask {
 			return;
 		}
 		BookReader.BookView view = Fmt.readBook(book, 1);
-		bookResult = Kv.of().put("item", blockagent.game.Inv.id(book)).add(Fmt.bookKv(view)).toString();
+		String itemId = blockagent.game.Inv.id(book);
+		bookResult = Kv.of().put("item", itemId).add(Fmt.bookKv(view)).toString();
+		bookLogResult = ActionLogSummary.bookSummary(itemId, view);
 		finishContainer();
 	}
 
 	@Override
 	protected void onClosed(Minecraft mc) {
 		done(bookResult == null ? "" : bookResult);
+	}
+
+	@Override
+	protected String logResultText() {
+		return bookLogResult == null ? "" : bookLogResult;
 	}
 }

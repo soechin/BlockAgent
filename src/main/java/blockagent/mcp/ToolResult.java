@@ -10,16 +10,20 @@ import com.google.gson.JsonObject;
 public final class ToolResult {
 	private final boolean ok;
 	private final String text;
+	private final String baseText;
+	private final String suffixText;
 	private final JsonObject structured;
 	private final boolean skipUnreadSuffix;
 
 	private ToolResult(boolean ok, String text, JsonObject structured) {
-		this(ok, text, structured, false);
+		this(ok, text, text, null, structured, false);
 	}
 
-	private ToolResult(boolean ok, String text, JsonObject structured, boolean skipUnreadSuffix) {
+	private ToolResult(boolean ok, String text, String baseText, String suffixText, JsonObject structured, boolean skipUnreadSuffix) {
 		this.ok = ok;
 		this.text = text;
+		this.baseText = baseText;
+		this.suffixText = suffixText;
 		this.structured = structured;
 		this.skipUnreadSuffix = skipUnreadSuffix;
 	}
@@ -90,6 +94,16 @@ public final class ToolResult {
 		return text;
 	}
 
+	/** 附加未讀事件或等待摘要前的工具原始回傳文字。 */
+	public String baseText() {
+		return baseText;
+	}
+
+	/** 經 {@link #withSuffix} 或 {@link #withSuffixHandled} 附加的尾端文字；無附註時為 null。 */
+	public String suffixText() {
+		return suffixText;
+	}
+
 	public JsonObject structured() {
 		return structured.deepCopy();
 	}
@@ -112,12 +126,15 @@ public final class ToolResult {
 
 	public ToolResult withSuffix(String suffix) {
 		if (suffix == null || suffix.isEmpty()) return this;
-		return new ToolResult(ok, text + "\n" + suffix, structured, skipUnreadSuffix);
+		String combinedSuffix = suffixText == null || suffixText.isEmpty() ? suffix : suffixText + "\n" + suffix;
+		return new ToolResult(ok, text + "\n" + suffix, baseText, combinedSuffix, structured, skipUnreadSuffix);
 	}
 
 	/** 工具本身已處理事件等待(例如 taskTool 帶 wait_sec > 0)，呼叫端不要再額外倒出未讀事件摘要(M4、P3-M11)。 */
 	public ToolResult withSuffixHandled(String suffix) {
-		String t = suffix == null || suffix.isEmpty() ? text : text + "\n" + suffix;
-		return new ToolResult(ok, t, structured, true);
+		boolean empty = suffix == null || suffix.isEmpty();
+		String t = empty ? text : text + "\n" + suffix;
+		String combinedSuffix = empty ? suffixText : suffixText == null || suffixText.isEmpty() ? suffix : suffixText + "\n" + suffix;
+		return new ToolResult(ok, t, baseText, combinedSuffix, structured, true);
 	}
 }
