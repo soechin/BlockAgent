@@ -205,7 +205,10 @@ final class Portals {
 		return out;
 	}
 
-	/** 終界門 3×3 的中間那格：附近 2 格內門格的平均位置。 */
+	/**
+	 * 終界門 3×3 的中間那格：附近 2 格內門格的平均位置。
+	 * 若平均位置不是 {@code END_PORTAL}(例如終界主島出口噴泉正中央是基岩柱)，改回傳原本實際的門格 {@code any}。
+	 */
 	static BlockPos endPortalCenter(Level level, BlockPos any) {
 		long sx = 0, sz = 0;
 		int n = 0;
@@ -215,7 +218,9 @@ final class Portals {
 			sz += q.getZ();
 			n++;
 		}
-		return n == 0 ? any : new BlockPos(Math.round((float) sx / n), any.getY(), Math.round((float) sz / n));
+		if (n == 0) return any;
+		BlockPos avg = new BlockPos(Math.round((float) sx / n), any.getY(), Math.round((float) sz / n));
+		return level.getBlockState(avg).is(Blocks.END_PORTAL) ? avg : any;
 	}
 
 	/** 每格框塊朝門裡的那一面：底框朝上、頂框朝下、側框朝內。底框排前面(站在地上最好點)。 */

@@ -6,20 +6,6 @@
   "environment": "*",
   "entrypoints": {
     "fabric-client-gametest": [
-      "blockagent.testkit.SmokeGameTest",
-      "blockagent.testkit.ReflexGameTest",
-      "blockagent.testkit.RangedGameTest",
-      "blockagent.testkit.TaskGameTest",
-      "blockagent.testkit.ItemGameTest",
-      "blockagent.testkit.ObserveGameTest",
-      "blockagent.testkit.RulesGameTest",
-      "blockagent.testkit.SessionGameTest",
-      "blockagent.testkit.NetherEndGameTest",
-      "blockagent.testkit.DragonGameTest",
-      "blockagent.testkit.ServerAndCreativeGameTest",
-      "blockagent.testkit.NaturalCombatGameTest",
-      "blockagent.testkit.MeleeGameTest",
-      "blockagent.testkit.MobCombatGameTest",
       "blockagent.testkit.ReportGameTest"
     ]
   },

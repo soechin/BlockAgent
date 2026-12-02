@@ -3,6 +3,7 @@ package blockagent.game.tasks;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalXZ;
 import baritone.api.pathing.path.IPathExecutor;
+import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -18,7 +19,6 @@ import java.util.Set;
 /** 走到某處(Baritone CustomGoalProcess)。 */
 public final class GotoTask extends Task {
 	private static final int SHORE_TIMEOUT_TICKS = 160;
-	private static final int MAX_SHORE_ATTEMPTS = 3;
 	private static final int ESCAPE_WATCH_TICKS = 20 * 30;
 	private static final int ESCAPE_REPLAN_INTERVAL = 20;
 	private static final int ESCAPE_REPLAN_LIMIT = 2;
@@ -131,7 +131,7 @@ public final class GotoTask extends Task {
 		}
 		var b = Bari.b();
 		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
-			if (++idleTicks > 20 && !startShoreExit(mc)) {
+			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
 				fail(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)");
 			}
 		} else {
@@ -230,7 +230,7 @@ public final class GotoTask extends Task {
 
 	/** 只有正常尋路失敗、腳底有支撐的室外淺水，才嘗試沿水面走回最近的乾地。 */
 	private boolean startShoreExit(Minecraft mc) {
-		if (shoreAttempts >= MAX_SHORE_ATTEMPTS) return false;
+		if (StuckPolicy.isExhausted(shoreAttempts)) return false;
 		BlockPos start = mc.player.blockPosition();
 		// 同樣近的岸邊先找靠近原目標的方向。
 		if (!shore.start(mc, agent.tick() + SHORE_TIMEOUT_TICKS,

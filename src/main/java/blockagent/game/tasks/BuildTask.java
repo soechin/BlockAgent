@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.schematic.ISchematic;
+import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.BuildTarget;
@@ -73,6 +74,7 @@ public final class BuildTask extends Task {
 	private int clearWait;
 	private boolean building;
 	private int lastPlaced = -1;
+	private long workStallSince;
 
 	/** 這次任務中 Baritone 墊腳放下、不在目標裡的方塊(S4.5a)。 */
 	private final Set<BlockPos> scaffold = new LinkedHashSet<>();
@@ -88,8 +90,6 @@ public final class BuildTask extends Task {
 	private ErrorCode endCode;
 	private String endText;
 
-	/** 30 秒都沒放下新的方塊(或清掉花草)就當成卡住，回報剩下哪幾格(S4.5)。 */
-	static final int STALL_TICKS = 30 * 20;
 	/** 拆鷹架最多花 30 秒，拆不到的就列出來交給 AI。 */
 	static final int CLEAN_TICKS = 30 * 20;
 	static final int SCAFFOLD_COUNT = 64;
@@ -368,6 +368,11 @@ public final class BuildTask extends Task {
 		return true;
 	}
 
+	@Override
+	public StuckPolicy.Category stuckCategory() {
+		return StuckPolicy.Category.WORK;
+	}
+
 	private ISchematic schematic() {
 		return new ISchematic() {
 			@Override
@@ -401,6 +406,7 @@ public final class BuildTask extends Task {
 
 	private void startBuilder() {
 		building = true;
+		workStallSince = agent.tick();
 		Bari.applySettings();
 		Bari.b().getBuilderProcess().build("blockagent-" + name, schematic(), origin);
 	}
@@ -408,6 +414,7 @@ public final class BuildTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		level = mc.level;
+		workStallSince = agent.tick();
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		if (Creative.isCreative(mc)) {
@@ -665,14 +672,15 @@ public final class BuildTask extends Task {
 		if (n > lastPlaced) {
 			if (lastPlaced >= 0) markProgress();
 			lastPlaced = n;
+			workStallSince = agent.tick();
 		}
-		if (ticksSinceProgress() > STALL_TICKS) {
-			finish(ErrorCode.PATH_BLOCKED, "no new block placed for " + (STALL_TICKS / 20) + " s (leaves, terrain or standing spot in the way; "
+		if (StuckPolicy.isStalled(StuckPolicy.Category.WORK, agent.tick() - workStallSince)) {
+			finish(ErrorCode.PATH_BLOCKED, "no new block placed for " + (StuckPolicy.Category.WORK.ticks() / 20) + " s (leaves, terrain or standing spot in the way; "
 				+ "clear nearby obstacles or move, then call again); " + remaining(mc));
 			return;
 		}
 		if (!Bari.b().getBuilderProcess().isActive()) {
-			if (++idleTicks > 40) {
+			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS * 2) {
 				finish(ErrorCode.PATH_BLOCKED, "builder stopped midway (out of materials, unreachable cells, or blocked by a rule); " + remaining(mc));
 			}
 		} else {
@@ -725,6 +733,7 @@ public final class BuildTask extends Task {
 
 	@Override
 	protected void onResume(Minecraft mc) {
+		workStallSince = agent.tick();
 		if (cleaning) {
 			cleanTarget = null; // 重新規劃路線
 		} else if (building) startBuilder();

@@ -274,6 +274,11 @@ public final class ClearAreaTask extends Task {
 	}
 
 	@Override
+	public blockagent.core.StuckPolicy.Category stuckCategory() {
+		return blockagent.core.StuckPolicy.Category.WORK;
+	}
+
+	@Override
 	public boolean requiresFoot() {
 		return true;
 	}

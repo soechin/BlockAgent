@@ -134,10 +134,8 @@ public final class FishTask extends Task {
 				}
 				// 朝水面的方向，俯仰角用浮標的飛行模擬算出落點正好在目標格
 				Vec3 target = Vec3.atBottomCenterOf(water).add(0, 0.9, 0);
-				Moves.lookAt(p, target);
 				float pitch = castPitch(Math.hypot(target.x - p.getX(), target.z - p.getZ()), target.y - p.getEyeY());
-				p.setXRot(pitch);
-				p.xRotO = pitch;
+				Moves.lookAtWithPitch(p, target, pitch);
 				mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 				p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
 				enter(Phase.WAIT);

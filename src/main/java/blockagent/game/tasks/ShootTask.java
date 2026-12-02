@@ -458,10 +458,7 @@ public final class ShootTask extends Task {
 			return false;
 		}
 		high = plan.aim().high();
-		p.setYRot(plan.aim().yRot());
-		p.setXRot(Math.max(-90f, Math.min(90f, plan.aim().xRot())));
-		p.yRotO = p.getYRot();
-		p.xRotO = p.getXRot();
+		Moves.lookAngles(p, plan.aim().yRot(), plan.aim().xRot());
 		return true;
 	}
 

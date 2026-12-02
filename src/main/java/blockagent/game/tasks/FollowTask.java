@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.GoalNear;
+import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
@@ -14,8 +15,6 @@ import net.minecraft.world.entity.player.Player;
  */
 public final class FollowTask extends Task {
 	private static final int REPATH_INTERVAL = 20;
-	private static final int MAX_FAILURES = 2;
-	private static final int STALL_TICKS = 160;
 
 	private final String playerName;
 	private final int distance;
@@ -99,14 +98,14 @@ public final class FollowTask extends Task {
 			}
 			return;
 		}
-		if (ticksSinceProgress() >= STALL_TICKS) {
+		if (StuckPolicy.isStalled(StuckPolicy.Category.WALK, ticksSinceProgress())) {
 			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
 			return;
 		}
 		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
 		boolean busy = Bari.b().getCustomGoalProcess().isActive()
 			|| Bari.b().getPathingBehavior().hasPath() || Bari.b().getPathingBehavior().getInProgress().isPresent();
-		if (destination != null && !busy && at.distSqr(destination) <= 1 && ++failedAttempts >= MAX_FAILURES) {
+		if (destination != null && !busy && at.distSqr(destination) <= 1 && StuckPolicy.isExhausted(++failedAttempts)) {
 			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
 			return;
 		}

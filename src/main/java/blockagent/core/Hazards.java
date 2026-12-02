@@ -220,12 +220,17 @@ public final class Hazards {
 		"cobweb", "powder_snow");
 
 	/**
-	 * 從 fallDistance 格高摔到 landing 方塊上扣多少(不扣護甲、不隨難度變；摔落保護、保護附魔這裡不算)。26.3 javap：
+	 * 從 fallDistance 格高摔到 landing 方塊上扣多少(不扣護甲、不隨難度變)。26.3 javap：
 	 * LivingEntity.calculateFallDamage = floor((距離 + 1e-6 − 3) × 倍數)；Block.fallOn 倍數 1，
 	 * 乾草塊、蜂蜜塊 0.2，黏液塊 0(沒蹲著時)，往上的鐘乳石(石筍)距離 +2.5、倍數 2。
 	 * 例：摔 4 格扣 1，摔 23 格扣 20(滿血摔死)，摔進水裡 0。
 	 */
 	public static double fallDamage(double fallDistance, String landing) {
+		return fallDamage(fallDistance, landing, 0);
+	}
+
+	/** 同上，另扣掉保護與摔落保護附魔(EPF 上限 20，{@link Survival#damageAfterProtection})。 */
+	public static double fallDamage(double fallDistance, String landing, int fallEpf) {
 		if (landing != null && NO_FALL_DAMAGE.contains(landing)) return 0;
 		double distance = fallDistance, multiplier = 1;
 		if ("hay_block".equals(landing) || "honey_block".equals(landing)) multiplier = 0.2;
@@ -234,10 +239,119 @@ public final class Hazards {
 			distance += 2.5;
 			multiplier = 2;
 		}
-		return Math.max(0, Math.floor((distance + 1e-6 - SAFE_FALL) * multiplier));
+		double raw = Math.max(0, Math.floor((distance + 1e-6 - SAFE_FALL) * multiplier));
+		return Survival.damageAfterProtection(raw, fallEpf);
+	}
+
+	// ---- 飄浮後摔落預測 ----
+
+	/**
+	 * 飄浮效果剩餘期間預計還會再上升幾格。26.3 javap LivingEntity.travelInAir：
+	 * 每 tick {@code vy = (vy + (0.05 * (amplifier + 1) - vy) * 0.2) * 0.98}，受頭頂天花板淨空 {@code ceilingClearance} 限制。
+	 */
+	public static double levitationPeakRise(double currentVy, int amplifier, int remainingTicks, double ceilingClearance) {
+		if (remainingTicks <= 0 || amplifier < 0 || ceilingClearance <= 0) return 0;
+		double targetVy = 0.05 * (amplifier + 1);
+		double vy = currentVy;
+		double rise = 0;
+		int ticks = Math.min(remainingTicks, 600);
+		for (int i = 0; i < ticks; i++) {
+			vy = (vy + (targetVy - vy) * 0.2) * 0.98;
+			rise += Math.max(0, vy);
+			if (rise >= ceilingClearance) return ceilingClearance;
+		}
+		return rise;
+	}
+
+	/**
+	 * 飄浮結束後的預測摔落傷害(有緩降效果時為 0)。
+	 *
+	 * @param heightAboveGround 目前腳底離下方落地面的高度(格)
+	 * @param ceilingClearance  目前頭頂離上方阻擋物的淨空(格；無天花板傳 {@code Double.POSITIVE_INFINITY})
+	 */
+	public static double levitationFallDamage(double heightAboveGround, double currentVy, int amplifier, int remainingTicks,
+		double ceilingClearance, String landing, boolean slowFalling, int fallEpf) {
+		if (slowFalling) return 0;
+		double totalHeight = Math.max(0, heightAboveGround) + levitationPeakRise(currentVy, amplifier, remainingTicks, ceilingClearance);
+		return fallDamage(totalHeight, landing, fallEpf);
+	}
+
+	// ---- 擊退撞進危險預測 ----
+
+	/** 26.3 LivingEntity.knockback 預設近戰基礎擊退強度 0.4；轉換成預估水平滑行距離的經驗係數。 */
+	public static final double BASE_KNOCKBACK_STRENGTH = 0.4;
+	private static final double KNOCKBACK_DIST_FACTOR = 3.5;
+	private static final double MAX_KNOCKBACK_DIST = 8.0;
+
+	/**
+	 * 估算被擊退後水平推移距離(格)。26.3 javap LivingEntity.knockback 與 data/minecraft/enchantment/knockback.json：
+	 * 基礎強度 + 擊退附魔(每級 +0.5)，再乘 {@code (1 - knockbackResistance)}。
+	 */
+	public static double knockbackDistance(double baseStrength, int knockbackLevel, double knockbackResistance) {
+		double resist = Math.clamp(knockbackResistance, 0.0, 1.0);
+		double strength = Math.max(0.0, (baseStrength + 0.5 * Math.max(0, knockbackLevel)) * (1.0 - resist));
+		return Math.min(MAX_KNOCKBACK_DIST, strength * KNOCKBACK_DIST_FACTOR);
+	}
+
+	/** 檢查擊退路徑上或落腳點的一格是否有危險(岩漿/火、仙人掌或傷人方塊、會扣血的摔落、或虛空)。 */
+	public interface KnockbackProbe {
+		boolean dangerousAt(int x, int y, int z);
+	}
+
+	/**
+	 * 沿擊退方向 {@code (awayX, awayZ)} 推進 {@code distance} 格，檢查路徑與落點會不會撞進岩漿、火、仙人掌、深坑或虛空。
+	 */
+	public static boolean knockbackEndangers(double x, double y, double z, double awayX, double awayZ, double distance, KnockbackProbe probe) {
+		double len = Math.hypot(awayX, awayZ);
+		if (len < 1e-4 || distance <= 0) return false;
+		double nx = awayX / len, nz = awayZ / len;
+		double reach = Math.max(1.0, distance);
+		int baseY = (int) Math.floor(y + 0.1);
+		int lastBx = Integer.MIN_VALUE, lastBz = Integer.MIN_VALUE;
+		for (double s = 0.5; s <= reach + 1e-6; s += 0.5) {
+			double step = Math.min(s, reach);
+			int bx = (int) Math.floor(x + nx * step);
+			int bz = (int) Math.floor(z + nz * step);
+			if (bx == lastBx && bz == lastBz) continue;
+			lastBx = bx;
+			lastBz = bz;
+			if (probe.dangerousAt(bx, baseY, bz)) return true;
+		}
+		return false;
 	}
 
 	// ---- 爆炸 ----
+
+	/** 兩點之間的方塊碰撞射線是否無遮擋(供 {@link #seenPercent} 使用)。 */
+	public interface LineClear {
+		boolean clear(double ax, double ay, double az, double bx, double by, double bz);
+	}
+
+	/**
+	 * 爆炸露出比例 0–1，對齊 26.3 javap {@code ServerExplosion.getSeenPercent}：
+	 * 在實體碰撞箱上以均勻網格取樣，回傳對爆炸中心無碰撞方塊遮擋的射線比例。
+	 */
+	public static double seenPercent(double explosionX, double explosionY, double explosionZ, DragonPolicy.Box box, LineClear line) {
+		double dx = 1.0 / ((box.maxX() - box.minX()) * 2.0 + 1.0);
+		double dy = 1.0 / ((box.maxY() - box.minY()) * 2.0 + 1.0);
+		double dz = 1.0 / ((box.maxZ() - box.minZ()) * 2.0 + 1.0);
+		double ox = (1.0 - Math.floor(1.0 / dx) * dx) / 2.0;
+		double oz = (1.0 - Math.floor(1.0 / dz) * dz) / 2.0;
+		if (dx < 0 || dy < 0 || dz < 0) return 0;
+		int hits = 0, total = 0;
+		for (double fx = 0; fx <= 1.0; fx += dx) {
+			for (double fy = 0; fy <= 1.0; fy += dy) {
+				for (double fz = 0; fz <= 1.0; fz += dz) {
+					double px = box.minX() + (box.maxX() - box.minX()) * fx + ox;
+					double py = box.minY() + (box.maxY() - box.minY()) * fy;
+					double pz = box.minZ() + (box.maxZ() - box.minZ()) * fz + oz;
+					if (line.clear(px, py, pz, explosionX, explosionY, explosionZ)) hits++;
+					total++;
+				}
+			}
+		}
+		return total == 0 ? 0 : (double) hits / total;
+	}
 
 	/** 苦力怕爆炸威力 3，充能的 ×2(Creeper.explodeCreeper)；點燃的 TNT 4(PrimedTnt)；地獄幽靈火球 1(LargeFireball)。 */
 	public static final double CREEPER_POWER = 3, CHARGED_CREEPER_POWER = 6, TNT_POWER = 4, GHAST_FIREBALL_POWER = 1;

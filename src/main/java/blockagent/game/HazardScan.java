@@ -2,20 +2,27 @@ package blockagent.game;
 
 import blockagent.core.DragonPolicy;
 import blockagent.core.Hazards;
+import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -149,6 +156,11 @@ public final class HazardScan {
 	 * maxDrop 格內都沒有就當成摔到底(回傳正無限大：虛空或很深的洞)。
 	 */
 	public static double fallDamage(Level level, BlockPos feet, int maxDrop) {
+		return fallDamage(level, feet, maxDrop, 0);
+	}
+
+	/** 同上，另套用摔落保護 EPF({@link Survival.Protection#epf})。 */
+	public static double fallDamage(Level level, BlockPos feet, int maxDrop, int fallEpf) {
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
 		Hazards.Blocks ids = blocks(level);
 		for (int dy = 1; dy <= maxDrop; dy++) {
@@ -159,10 +171,109 @@ public final class HazardScan {
 			String id = ids.id(m.getX(), m.getY(), m.getZ());
 			if (Hazards.NO_FALL_DAMAGE.contains(id)) return 0;
 			if (!s.getCollisionShape(level, m).isEmpty() || !s.getFluidState().isEmpty()) {
-				return Hazards.fallDamage(dy - 1, id);
+				return Hazards.fallDamage(dy - 1, id, fallEpf);
 			}
 		}
 		return Double.POSITIVE_INFINITY;
+	}
+
+	/** 飄浮結束後的預測摔落傷害(無飄浮、有緩降或下方是水／免摔落方塊時回傳 0)。 */
+	public static double predictedLevitationFallDamage(LocalPlayer p) {
+		MobEffectInstance lev = p.getEffect(MobEffects.LEVITATION);
+		if (lev == null || p.hasEffect(MobEffects.SLOW_FALLING)) return 0;
+		Level level = p.level();
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		Hazards.Blocks ids = blocks(level);
+		int bx = p.getBlockX(), bz = p.getBlockZ();
+		int startY = (int) Math.floor(p.getY() + 0.01);
+		double groundY = Double.NaN;
+		String landing = null;
+		for (int dy = 1; dy <= 64; dy++) {
+			int y = startY - dy;
+			if (y < level.getMinY()) break;
+			m.set(bx, y, bz);
+			BlockState s = level.getBlockState(m);
+			if (s.getFluidState().is(FluidTags.WATER)) return 0;
+			String id = ids.id(bx, y, bz);
+			if (Hazards.NO_FALL_DAMAGE.contains(id)) return 0;
+			if (!s.getCollisionShape(level, m).isEmpty() || !s.getFluidState().isEmpty()) {
+				double top = s.getCollisionShape(level, m).isEmpty() ? 1.0 : s.getCollisionShape(level, m).max(net.minecraft.core.Direction.Axis.Y);
+				groundY = y + top;
+				landing = id;
+				break;
+			}
+		}
+		double heightAboveGround = Double.isNaN(groundY) ? 64.0 : Math.max(0.0, p.getY() - groundY);
+		double ceilingClearance = Double.POSITIVE_INFINITY;
+		double headTop = p.getBoundingBox().maxY;
+		int headStart = (int) Math.floor(headTop);
+		for (int dy = 0; dy <= 64; dy++) {
+			int y = headStart + dy;
+			m.set(bx, y, bz);
+			BlockState s = level.getBlockState(m);
+			if (!s.getCollisionShape(level, m).isEmpty()) {
+				double bottom = y + s.getCollisionShape(level, m).min(net.minecraft.core.Direction.Axis.Y);
+				if (bottom >= headTop - 1e-4) {
+					ceilingClearance = Math.max(0.0, bottom - headTop);
+					break;
+				}
+			}
+		}
+		int fallEpf = Inv.wornProtection(p).epf(Survival.DamageKind.FALL);
+		return Hazards.levitationFallDamage(heightAboveGround, p.getDeltaMovement().y, lev.getAmplifier(),
+			lev.getDuration(), ceilingClearance, landing, false, fallEpf);
+	}
+
+	private static final int KNOCKBACK_DROP_SCAN = 24;
+
+	/**
+	 * 從 {@code fromPos} 擊退 {@code distance} 格時，路徑或落點會不會撞進岩漿／火、仙人掌或傷人方塊、會扣血的深坑、或虛空。
+	 */
+	public static boolean knockbackEndangers(Level level, LocalPlayer p, Vec3 at, Vec3 fromPos, double distance) {
+		int fallEpf = Inv.wornProtection(p).epf(Survival.DamageKind.FALL);
+		return Hazards.knockbackEndangers(at.x, p.getY(), at.z, at.x - fromPos.x, at.z - fromPos.z, distance, (bx, by, bz) -> {
+			BlockPos b = new BlockPos(bx, by, bz);
+			if (!level.isLoaded(b)) return false;
+			if (burns(level.getBlockState(b)) || burns(level.getBlockState(b.below()))) return true;
+			if (contactTouches(level, b)) return true;
+			if (voidDistance(p, bx + 0.5, bz + 0.5) <= 0.5) return true;
+			BlockState s = level.getBlockState(b);
+			BlockState head = level.getBlockState(b.above());
+			boolean openHere = s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty();
+			boolean openHead = head.getCollisionShape(level, b.above()).isEmpty() && head.getFluidState().isEmpty();
+			if (!openHere || !openHead) return false;
+			BlockPos land = b;
+			while (land.getY() > level.getMinY() && b.getY() - land.getY() < KNOCKBACK_DROP_SCAN) {
+				BlockPos below = land.below();
+				BlockState bs = level.getBlockState(below);
+				if (!bs.getCollisionShape(level, below).isEmpty() || !bs.getFluidState().isEmpty() || burns(bs)) break;
+				land = below;
+			}
+			if (burns(level.getBlockState(land)) || burns(level.getBlockState(land.below()))) return true;
+			return fallDamage(level, b, KNOCKBACK_DROP_SCAN, fallEpf) > 0;
+		});
+	}
+
+	/** 26.3 ServerExplosion.getSeenPercent 對應的爆炸露出比例(0–1)。 */
+	public static double explosionExposure(Level level, Vec3 explosionPos, Entity entity) {
+		return explosionExposureAt(level, explosionPos, entity.getBoundingBox(), entity);
+	}
+
+	/** 指定碰撞箱對爆炸中心的露出比例(0–1)。 */
+	public static double explosionExposureAt(Level level, Vec3 explosionPos, AABB box, Entity context) {
+		DragonPolicy.Box b = new DragonPolicy.Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+		return Hazards.seenPercent(explosionPos.x, explosionPos.y, explosionPos.z, b, (ax, ay, az, bx, by, bz) ->
+			level.clip(new ClipContext(new Vec3(ax, ay, az), new Vec3(bx, by, bz), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context))
+				.getType() == HitResult.Type.MISS);
+	}
+
+	/** 預估站在指定碰撞箱處承受爆炸的傷害(套用 getSeenPercent 與防爆保護 EPF，尚未套用護甲與難度)。 */
+	public static double explosionDamageAt(Level level, Vec3 explosionPos, double power, AABB box, Entity context, int blastEpf) {
+		Vec3 feet = new Vec3((box.minX + box.maxX) / 2.0, box.minY, (box.minZ + box.maxZ) / 2.0);
+		double dist = feet.distanceTo(explosionPos);
+		if (!Hazards.explosionTouches(power, dist)) return 0;
+		double exposure = explosionExposureAt(level, explosionPos, box, context);
+		return Survival.damageAfterProtection(Hazards.explosionDamage(power, dist, exposure), blastEpf);
 	}
 
 	// ---- 虛空邊緣 ----

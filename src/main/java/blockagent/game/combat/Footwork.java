@@ -16,6 +16,7 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.level.ClipContext;
 import blockagent.core.Hazards;
 import blockagent.game.HazardScan;
+import blockagent.game.Inv;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.phys.HitResult;
@@ -295,11 +296,10 @@ final class Footwork {
 		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
 		hazard += W_VOID * Hazards.voidPenalty(HazardScan.voidDistance(p, q.x, q.z));
 		if (nearestMelee != null) {
-			Vec3 away = new Vec3(q.x - nearestMelee.e().getX(), 0, q.z - nearestMelee.e().getZ());
-			if (away.lengthSqr() > 1e-4) {
-				Vec3 back = q.add(away.normalize());
-				if (dangerousLanding(mc.level, BlockPos.containing(back.x, p.getY() + 0.1, back.z))) hazard += W_HAZARD;
-			}
+			double kbDist = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH,
+				Inv.enchantLevel(nearestMelee.e().getMainHandItem(), "knockback"),
+				p.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
+			if (HazardScan.knockbackEndangers(mc.level, p, q, nearestMelee.e().position(), kbDist)) hazard += W_HAZARD;
 		}
 		if (closeIn && target != null && cooldown <= CLOSE_IN_TICKS) {
 			double reach = target.getBbWidth() / 2 + p.entityInteractionRange() - 0.2;
@@ -455,21 +455,5 @@ final class Footwork {
 	/** 碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角；腳下、腳、頭三層)。 */
 	private static boolean burnsNear(Level level, BlockPos feet) {
 		return HazardScan.burnTouches(level, feet);
-	}
-
-	/** 被擊退時摔落最多看這麼深。 */
-	private static final int LANDING_SCAN = 24;
-
-	/**
-	 * 被擊退到這格會出事：碰到岩漿或火，或從這格掉下去會扣血(Hazards.fallDamage：落差 &gt; 3、落點不是水或細雪、藤蔓這些；
-	 * 24 格內都沒有地板也算)。
-	 */
-	private static boolean dangerousLanding(Level level, BlockPos b) {
-		if (HazardScan.burns(level.getBlockState(b))) return true;
-		if (!open(level, b) || !open(level, b.above())) return false;
-		BlockPos land = b;
-		while (land.getY() > level.getMinY() && b.getY() - land.getY() < LANDING_SCAN && open(level, land.below())) land = land.below();
-		if (HazardScan.burns(level.getBlockState(land.below())) || HazardScan.burns(level.getBlockState(land))) return true;
-		return HazardScan.fallDamage(level, b, LANDING_SCAN) > 0;
 	}
 }

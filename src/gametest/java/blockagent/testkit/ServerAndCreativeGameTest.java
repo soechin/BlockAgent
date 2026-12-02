@@ -11,9 +11,16 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.skeleton.Skeleton;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -45,10 +52,11 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "ServerAndCreativeGameTest");
-		if (!suite.willRunAny("creative_take", "creative_movement_mining", "creative_build_permissions", "disconnected_by_kick")) {
+		if (!suite.willRunAny("creative_take", "creative_movement_mining", "creative_build_permissions", "server_survival_latency", "disconnected_by_kick")) {
 			suite.finish();
 			return;
 		}
+		TestKit.suspendWorldPool();
 		Properties props = new Properties();
 		props.setProperty("gamemode", "creative");
 		props.setProperty("spawn-protection", "0");
@@ -80,6 +88,9 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 				suite.run("creative_take", () -> creativeTake(ctx, ai, server));
 				suite.run("creative_movement_mining", () -> creativeMovementAndMining(ctx, ai, server, c));
 				suite.run("creative_build_permissions", () -> creativeBuildPermissions(ctx, ai, server, c));
+				if (TestKit.optedIn()) {
+					suite.run("server_survival_latency", () -> serverSurvivalLatency(ctx, ai, server, c));
+				}
 				suite.run("disconnected_by_kick", () -> {
 					kicked[0] = true;
 					disconnectedByKick(ctx, ai, server);
@@ -201,6 +212,117 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> s.overworld().getBlockState(from).isAir()) && !ctx.computeOnClient(mc -> Agent.get().guard.isOwned(from)),
 			"拆除自己的方塊後應為空氣並移除所有權");
 		System.out.println("[ok] 專用伺服器 /fill 權限切換、方塊保護與所有權驗證通過");
+	}
+
+	/**
+	 * 貼近真實環境連測 4(專用伺服器生存模式確認延遲)：
+	 * 切回生存模式 + normal 難度，在真實專用伺服器網路往返下驗證：
+	 * 1) 放／拆方塊與所有權帳本確認；
+	 * 2) 容器存取物品伺服器同步；
+	 * 3) 拉弓中途受保護生物走進彈道線時立即停火保護。
+	 */
+	private void serverSurvivalLatency(ClientGameTestContext ctx, McpTestClient ai, TestServerContext server, BlockPos c) {
+		server.runCommand("deop Player0");
+		server.runCommand("gamemode survival @a");
+		server.runCommand("difficulty normal");
+		server.runCommand("kill @e[type=!minecraft:player]");
+		server.runCommand("clear @a");
+		server.runCommand("tp @a " + TestKit.pos(c));
+		server.runCommand("give @a minecraft:cobblestone 32");
+		server.runCommand("give @a minecraft:iron_pickaxe 1");
+		server.runCommand("give @a minecraft:chest 1");
+		server.runCommand("give @a minecraft:bow 1");
+		server.runCommand("give @a minecraft:arrow 16");
+		server.runCommand("give @a minecraft:cooked_beef 8");
+		ctx.waitTicks(12);
+
+		// 1) 生存模式放方塊、確認所有權並拆除
+		BlockPos placed = c.offset(2, 0, 0);
+		var rPlace = ai.call(ctx, "place_block", args("item", "cobblestone", "x", placed.getX(), "y", placed.getY(), "z", placed.getZ()));
+		check(rPlace.ok(), "專用伺服器生存 place_block 應成功：" + rPlace.text());
+		check(server.computeOnServer(s -> s.overworld().getBlockState(placed).is(Blocks.COBBLESTONE)),
+			"伺服器端應確認放上圓石");
+		check(ctx.computeOnClient(mc -> Agent.get().guard.isOwned(placed)),
+			"專用伺服器確認放塊後應登記所有權");
+		var rBreak = ai.call(ctx, "break_block", args("x", placed.getX(), "y", placed.getY(), "z", placed.getZ()));
+		check(rBreak.ok(), "專用伺服器生存拆除自有方塊應成功：" + rBreak.text());
+		for (int i = 0; i < 60 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
+		check(server.computeOnServer(s -> s.overworld().getBlockState(placed).isAir()),
+			"伺服器端拆除自有方塊後應為空氣");
+		check(!ctx.computeOnClient(mc -> Agent.get().guard.isOwned(placed)),
+			"拆除自有方塊後應移除所有權");
+
+		// 2) 容器存取確認同步
+		BlockPos chestPos = c.offset(0, 0, 2);
+		var rChestPlace = ai.call(ctx, "place_block", args("item", "chest", "x", chestPos.getX(), "y", chestPos.getY(), "z", chestPos.getZ()));
+		check(rChestPlace.ok(), "專用伺服器放箱子應成功：" + rChestPlace.text());
+		var putItems = new com.google.gson.JsonObject();
+		putItems.addProperty("cobblestone", 8);
+		var rPut = ai.call(ctx, "chest", args("action", "put", "x", chestPos.getX(), "y", chestPos.getY(), "z", chestPos.getZ(), "items", putItems));
+		check(rPut.ok(), "專用伺服器 chest put 應成功：" + rPut.text());
+		for (int i = 0; i < 80 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
+		int inChestAfterPut = server.computeOnServer(s -> {
+			if (!(s.overworld().getBlockEntity(chestPos) instanceof ChestBlockEntity be)) return -1;
+			int n = 0;
+			for (int i = 0; i < be.getContainerSize(); i++) {
+				ItemStack st = be.getItem(i);
+				if (st.is(Items.COBBLESTONE)) n += st.getCount();
+			}
+			return n;
+		});
+		check(inChestAfterPut == 8, "伺服器箱子應有 8 個圓石，實際=" + inChestAfterPut);
+		var takeItems = new com.google.gson.JsonObject();
+		takeItems.addProperty("cobblestone", 4);
+		var rTake = ai.call(ctx, "chest", args("action", "take", "x", chestPos.getX(), "y", chestPos.getY(), "z", chestPos.getZ(), "items", takeItems));
+		check(rTake.ok(), "專用伺服器 chest take 應成功：" + rTake.text());
+		for (int i = 0; i < 80 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
+		int inChestAfterTake = server.computeOnServer(s -> {
+			if (!(s.overworld().getBlockEntity(chestPos) instanceof ChestBlockEntity be)) return -1;
+			int n = 0;
+			for (int i = 0; i < be.getContainerSize(); i++) {
+				ItemStack st = be.getItem(i);
+				if (st.is(Items.COBBLESTONE)) n += st.getCount();
+			}
+			return n;
+		});
+		check(inChestAfterTake == 4, "取出 4 個後伺服器箱子應剩 4 個圓石，實際=" + inChestAfterTake);
+
+		// 3) 拉弓中途村民走進彈道線：專用伺服器下仍應停火零誤傷
+		int[] ids = server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			Skeleton skel = EntityTypes.SKELETON.create(lvl, EntitySpawnReason.COMMAND);
+			skel.setPos(c.getX() + 12.5, c.getY(), c.getZ() + 0.5);
+			skel.setNoAi(true);
+			skel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+			lvl.addFreshEntity(skel);
+			Villager v = EntityTypes.VILLAGER.create(lvl, EntitySpawnReason.COMMAND);
+			v.setPos(c.getX() + 6.5, c.getY(), c.getZ() + 4.5);
+			v.setNoAi(true);
+			lvl.addFreshEntity(v);
+			return new int[]{skel.getId(), v.getId()};
+		});
+		ctx.waitTicks(6);
+		CompletableFuture<McpTestClient.Result> shot = ai.callAsync("shoot", args("item", "bow", "target", String.valueOf(ids[0]), "count", 1));
+		boolean moved = false;
+		for (int i = 0; i < 80 && !shot.isDone(); i++) {
+			ctx.waitTick();
+			if (!moved && ctx.computeOnClient(mc -> mc.player.isUsingItem())) {
+				moved = true;
+				server.runOnServer(s -> {
+					var e = s.overworld().getEntity(ids[1]);
+					if (e != null) e.setPos(c.getX() + 6.5, c.getY(), c.getZ() + 0.5);
+				});
+			}
+		}
+		ctx.waitTicks(20);
+		float[] villagerHp = server.computeOnServer(s -> {
+			var e = (Villager) s.overworld().getEntity(ids[1]);
+			return e == null ? new float[]{0, 20} : new float[]{e.getHealth(), e.getMaxHealth()};
+		});
+		check(moved, "應在拉弓中途移動村民進彈道線");
+		check(villagerHp[0] == villagerHp[1], "拉弓中途受保護村民走進彈道應零誤傷，hp=" + villagerHp[0] + "/" + villagerHp[1]);
+		server.runCommand("kill @e[type=!minecraft:player]");
+		System.out.println("[ok] 專用伺服器生存確認延遲(放拆塊、箱子同步、拉弓中途護村民)通過");
 	}
 
 	/**

@@ -79,24 +79,29 @@ public final class CombatPolicy {
 
 	/**
 	 * 自己的戰力：血量、最佳近戰武器的傷害和攻擊間隔(秒)、護甲值、有沒有盾牌、弓箭、可吃的食物，
-	 * 以及這一場能不能跳劈(不在水裡、不在梯子上)。
+	 * 以及這一場能不能跳劈(不在水裡、不在梯子上)、保護附魔。
 	 * stopHp 是現在的停手線({@link Survival#stopHp}，呼叫端照周圍的怪算好)：勝算以「打完還在這條線以上」為準。
 	 */
 	public record Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
-		boolean food, boolean canCrit, Difficulty difficulty, double armorToughness, double stopHp) {
+		boolean food, boolean canCrit, Difficulty difficulty, double armorToughness, double stopHp, Survival.Protection protection) {
 		public Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
 			boolean food, boolean canCrit) {
-			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, Difficulty.NORMAL, 0);
+			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, Difficulty.NORMAL, 0, Survival.BASE_STOP_HP, Survival.Protection.NONE);
 		}
 
 		/** 停手線用沒有怪時的底線 6。 */
 		public Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
 			boolean food, boolean canCrit, Difficulty difficulty, double armorToughness) {
-			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, Survival.BASE_STOP_HP);
+			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, Survival.BASE_STOP_HP, Survival.Protection.NONE);
+		}
+
+		public Fighter(float hp, double weaponDamage, double attackInterval, int armor, boolean shield, boolean bow,
+			boolean food, boolean canCrit, Difficulty difficulty, double armorToughness, double stopHp) {
+			this(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, stopHp, Survival.Protection.NONE);
 		}
 
 		public Fighter withBow(boolean bow) {
-			return new Fighter(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, stopHp);
+			return new Fighter(hp, weaponDamage, attackInterval, armor, shield, bow, food, canCrit, difficulty, armorToughness, stopHp, protection);
 		}
 
 		public boolean hard() {
@@ -147,7 +152,14 @@ public final class CombatPolicy {
 
 	public static double expectedLoss(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
 		double rangedExposed, boolean rangedTarget) {
-		double perHit = Math.max(0.5, me.weaponDamage() * (me.critWorthIt() ? CRIT_MULTIPLIER : 1));
+		return expectedLoss(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget, 0, 0);
+	}
+
+	/** 同上，另計目標盔甲與韌性對我方單擊傷害的減免。 */
+	public static double expectedLoss(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
+		double rangedExposed, boolean rangedTarget, int targetArmor, double targetToughness) {
+		double rawHit = Math.max(0.5, me.weaponDamage() * (me.critWorthIt() ? CRIT_MULTIPLIER : 1));
+		double perHit = Math.max(0.5, damageAfterArmor(rawHit, Math.max(0, targetArmor), Math.max(0, targetToughness)));
 		double interval = rangedTarget ? Math.max(me.attackInterval(), RANGED_REENGAGE_SECS) : me.attackInterval();
 		double secs = Math.ceil(Math.max(1, targetHp) / perHit) * interval;
 		if (rangedTarget) secs += Math.max(0, distance - MELEE_REACH) / APPROACH_SPEED;
@@ -164,7 +176,14 @@ public final class CombatPolicy {
 	}
 
 	public static double expectedBowLoss(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters) {
-		double secs = Math.ceil(Math.max(1, targetHp) / 6.0) * 1.25;
+		return expectedBowLoss(me, targetHp, meleeThreats, rangedShooters, 0, 0);
+	}
+
+	/** 同上，另計目標盔甲與韌性對箭矢傷害的減免。 */
+	public static double expectedBowLoss(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters,
+		int targetArmor, double targetToughness) {
+		double perArrow = Math.max(0.5, damageAfterArmor(6.0, Math.max(0, targetArmor), Math.max(0, targetToughness)));
+		double secs = Math.ceil(Math.max(1, targetHp) / perArrow) * 1.25;
 		double flatPiercing = 0;
 		if (me.difficulty() != Difficulty.PEACEFUL) {
 			for (MeleeThreat m : meleeThreats) flatPiercing = Math.max(flatPiercing, m.armorPiercing());
@@ -173,14 +192,18 @@ public final class CombatPolicy {
 	}
 
 	private static double incomingDps(Fighter me, List<MeleeThreat> meleeThreats, double rangedExposed) {
-		// 近戰考慮擊退空檔，每 2 秒算一擊。遠程已按射速和暴露程度換算成相同單位。
+		// 近戰考慮擊退空檔，每 2 秒算一擊。遠程已按射速、力量附魔和暴露程度換算成相同單位。
+		Survival.Protection prot = me.protection() == null ? Survival.Protection.NONE : me.protection();
 		double meleeSum = 0;
 		for (MeleeThreat m : meleeThreats) {
 			double hit = me.difficulty().scaledHit(m.baseHit());
-			meleeSum += damageAfterArmor(hit, me.armor(), me.armorToughness());
+			double afterArmor = damageAfterArmor(hit, me.armor(), me.armorToughness());
+			meleeSum += Survival.damageAfterProtection(afterArmor, prot.epf(Survival.DamageKind.MELEE));
 		}
 		double rangedHit = me.difficulty().scaledHit(BASE_RANGED_HIT);
-		return (meleeSum + rangedExposed * damageAfterArmor(rangedHit, me.armor(), me.armorToughness())) / 2;
+		double rangedAfterArmor = damageAfterArmor(rangedHit, me.armor(), me.armorToughness());
+		double rangedAfterProt = Survival.damageAfterProtection(rangedAfterArmor, prot.epf(Survival.DamageKind.PROJECTILE));
+		return (meleeSum + rangedExposed * rangedAfterProt) / 2;
 	}
 
 	/**
@@ -202,8 +225,13 @@ public final class CombatPolicy {
 	}
 
 	public static boolean worthShooting(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters) {
+		return worthShooting(me, targetHp, meleeThreats, rangedShooters, 0, 0);
+	}
+
+	public static boolean worthShooting(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters,
+		int targetArmor, double targetToughness) {
 		return me.bow() && meleeThreats.isEmpty()
-			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters) > fightReserve(me);
+			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters, targetArmor, targetToughness) > fightReserve(me);
 	}
 
 	/** 拉弓中途目標貼近時，仍允許把已拉一段的箭放完的最低距離(近戰攻擊距離外再留半格緩衝)。 */
@@ -221,7 +249,12 @@ public final class CombatPolicy {
 
 	public static boolean worthFighting(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
 		double rangedExposed, boolean rangedTarget) {
-		return me.hp() - expectedLoss(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget)
+		return worthFighting(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget, 0, 0);
+	}
+
+	public static boolean worthFighting(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
+		double rangedExposed, boolean rangedTarget, int targetArmor, double targetToughness) {
+		return me.hp() - expectedLoss(me, targetHp, distance, meleeThreats, rangedExposed, rangedTarget, targetArmor, targetToughness)
 			> fightReserve(me);
 	}
 
@@ -258,11 +291,16 @@ public final class CombatPolicy {
 
 	public static RangedStance rangedStance(Fighter me, double distance, boolean clearShot, boolean stalled, double targetHp,
 		List<MeleeThreat> meleeThreats, double rangedExposed, double rangedShooters) {
+		return rangedStance(me, distance, clearShot, stalled, targetHp, meleeThreats, rangedExposed, rangedShooters, 0, 0);
+	}
+
+	public static RangedStance rangedStance(Fighter me, double distance, boolean clearShot, boolean stalled, double targetHp,
+		List<MeleeThreat> meleeThreats, double rangedExposed, double rangedShooters, int targetArmor, double targetToughness) {
 		boolean preferRange = distance > 8 || (distance > 5 && (stalled || me.weaponDamage() <= 1));
-		if (clearShot && preferRange && worthShooting(me, targetHp, meleeThreats, rangedShooters)) {
+		if (clearShot && preferRange && worthShooting(me, targetHp, meleeThreats, rangedShooters, targetArmor, targetToughness)) {
 			return RangedStance.SHOOT;
 		}
-		if (worthFighting(me, targetHp, distance, meleeThreats, rangedExposed, true)) {
+		if (worthFighting(me, targetHp, distance, meleeThreats, rangedExposed, true, targetArmor, targetToughness)) {
 			if (stalled) return RangedStance.AMBUSH;
 			return me.shield() ? RangedStance.GUARD_ADVANCE : RangedStance.CHARGE;
 		}
@@ -422,35 +460,28 @@ public final class CombatPolicy {
 		return hasClearShot && hasBow;
 	}
 
-	/** 脫困觸發門檻：沒在挖方塊時 10 秒(200 tick)；正在破塊(例如水中浮空徒手砍樹需 15 秒)放寬至 20 秒(400 tick)，避免挖到一半被打斷歸零。 */
-	public static final int UNSTUCK_STILL_TICKS = 200;
-	public static final int UNSTUCK_BREAKING_TICKS = 400;
-	/** 陸地脫困挖頭前方塊的上限(70 tick = 3.5 秒，足以徒手砍斷原木)。 */
-	public static final int UNSTUCK_DIG_LIMIT_TICKS = 70;
-	/** 脫困開始後退/跑離起點後，給尋路的移動時間窗(60 tick = 3 秒)。 */
-	public static final int UNSTUCK_ESCAPE_TICKS = 60;
+	/** 脫困與卡住門檻統一委派給 {@link StuckPolicy}。 */
+	public static final int UNSTUCK_STILL_TICKS = StuckPolicy.Category.WALK.ticks();
+	public static final int UNSTUCK_BREAKING_TICKS = StuckPolicy.Category.WORK.ticks();
+	public static final int UNSTUCK_DIG_LIMIT_TICKS = StuckPolicy.UNSTUCK_DIG_LIMIT_TICKS;
+	public static final int UNSTUCK_ESCAPE_TICKS = StuckPolicy.UNSTUCK_ESCAPE_TICKS;
 
 	/** 是否應觸發脫困反射；未達門檻回傳 null，否則回傳原因字串。 */
 	public static String unstuckTriggerReason(long ticksSinceProgress, int historySize, double movedDistance, boolean destroying) {
-		if (historySize < UNSTUCK_STILL_TICKS || movedDistance >= 0.5) return null;
-		int threshold = destroying ? UNSTUCK_BREAKING_TICKS : UNSTUCK_STILL_TICKS;
-		if (ticksSinceProgress < threshold) return null;
-		return destroying ? "stuck_breaking_20s" : "stuck_10s";
+		return StuckPolicy.unstuckTriggerReason(ticksSinceProgress, historySize, movedDistance, StuckPolicy.Category.WALK, destroying);
 	}
 
 	/** 脫困後退階段是否已逾時仍未脫離起點。 */
 	public static boolean unstuckEscapeTimedOut(int activeTicks, int runAwayAt) {
-		return runAwayAt >= 0 && activeTicks - runAwayAt > UNSTUCK_ESCAPE_TICKS;
+		return StuckPolicy.unstuckEscapeTimedOut(activeTicks, runAwayAt);
 	}
 
 	/**
 	 * 脫困反射結束時，是否應算作在任務無進展下累計達 3 次而中斷原任務。
-	 * 即使當次脫困後退成功，只要任務本身仍未推進、反覆卡住達 3 次就必須中斷，避免「卡住 10 秒 → 後退 3 格 → 又卡回原點」死循環。
-	 * 被新任務替換({@code task_replaced})、取消({@code task_cancelled})或關閉({@code turned_off})時不算失敗(P3-M13)。
+	 * 被新任務替換({@code task_replaced})、取消({@code task_cancelled})或關閉({@code turned_off})時不算失敗。
 	 */
 	public static boolean shouldReportUnstuckFailure(String how, int stalledAttempts) {
-		if (stalledAttempts < 3) return false;
-		return !"task_replaced".equals(how) && !"task_cancelled".equals(how) && !"turned_off".equals(how);
+		return StuckPolicy.shouldCancelAfterUnstuck(how, stalledAttempts);
 	}
 
 	// ---- 水中漂浮、溺水與水面目標 ----
@@ -481,8 +512,8 @@ public final class CombatPolicy {
 	public static final int LAVA_IDLE_TICKS = 6;
 	/** 真的掉進岩漿裡時，Baritone 閒置重算間隔(20 tick = 1 秒)。 */
 	public static final int LAVA_IN_LAVA_REPLAN_TICKS = 20;
-	/** Baritone 忙著卻原地不動超過這麼久視為停滯(60 tick = 3 秒)。 */
-	public static final int LAVA_STALL_TICKS = 60;
+	/** Baritone 忙著卻原地不動超過這麼久視為停滯(戰鬥/保命門檻，3 秒 = 60 tick)。 */
+	public static final int LAVA_STALL_TICKS = StuckPolicy.Category.COMBAT.ticks();
 	/** 不在岩漿裡時最多重規劃幾次，避免卡在岩漿海邊緣反覆無效尋路。 */
 	public static final int LAVA_MAX_REPLANS = 1;
 	/** 因無路可退提前收手後，相鄰岩漿觸發的冷卻時間(100 tick = 5 秒；真的掉進岩漿不在此限)。 */

@@ -315,4 +315,84 @@ class SurvivalTest {
 		Food chicken = new Food("chicken", 2);
 		assertEquals(chicken, Survival.pickFood(List.of(chicken), 20, 6, 10, NONE));
 	}
+
+	// ---- R49：保護附魔、怪的鋒利與附魔弓、盾牌／圖騰 A 方案、緩速與窒息 ----
+
+	@Test
+	void protectionEpfAndCapsAndSonicBypass() {
+		var prot4All = new Survival.Protection(16, 0, 0, 0, 0);
+		assertEquals(16, prot4All.epf(Survival.DamageKind.MELEE));
+		assertEquals(0, prot4All.epf(Survival.DamageKind.SONIC), "音爆繞過保護附魔");
+		// 保護 IV × 4 + 摔落保護 IV：16 + 12 = 28 → 上限 20(減傷 80%)
+		var protWithFall = new Survival.Protection(16, 4, 4, 4, 4);
+		assertEquals(20, protWithFall.epf(Survival.DamageKind.FALL));
+		assertEquals(20, protWithFall.epf(Survival.DamageKind.FIRE));
+		assertEquals(20, protWithFall.epf(Survival.DamageKind.EXPLOSION));
+		assertEquals(20, protWithFall.epf(Survival.DamageKind.PROJECTILE));
+		assertEquals(2.0, Survival.damageAfterProtection(10.0, 20), 1e-9);
+		// 烈焰火球同時吃抗火與防彈射物
+		var fireAndProj = new Survival.Protection(0, 2, 0, 2, 0);
+		assertEquals(8, fireAndProj.epf(Survival.DamageKind.FIREBALL));
+		// 伏守者音爆：穿滿保護依然 10 點不減傷 → 停手線直接到 14
+		assertEquals(10.0, Survival.taken(NORMAL, Survival.ranged("warden", NORMAL), DIAMOND, DIAMOND_T, prot4All, Survival.DamageKind.SONIC), 1e-9);
+		assertEquals(14.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, prot4All, List.of(Foe.shooter("warden", 10)), false, List.of(), false, 0), 1e-9);
+		// 全保護 IV 讓一般殭屍停手線明顯下降
+		double plain = Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, Survival.Protection.NONE, List.of(ZOMBIE, ZOMBIE), false, List.of(), false, 0);
+		double protectedStop = Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, prot4All, List.of(ZOMBIE, ZOMBIE), false, List.of(), false, 0);
+		assertTrue(protectedStop < plain, "保護附魔應降低停手線：" + protectedStop + " vs " + plain);
+	}
+
+	@Test
+	void mobSharpnessAndEnchantedBowAndFlame() {
+		assertEquals(0.0, Survival.sharpnessBonus(0), 1e-9);
+		assertEquals(1.0, Survival.sharpnessBonus(1), 1e-9);
+		assertEquals(3.0, Survival.sharpnessBonus(5), 1e-9);
+		// 附魔弓力量 I–V：6, 6, 7, 8, 9
+		assertEquals(4.0, Survival.bowHit(0), 1e-9);
+		assertEquals(6.0, Survival.bowHit(1), 1e-9);
+		assertEquals(6.0, Survival.bowHit(2), 1e-9);
+		assertEquals(7.0, Survival.bowHit(3), 1e-9);
+		assertEquals(8.0, Survival.bowHit(4), 1e-9);
+		assertEquals(9.0, Survival.bowHit(5), 1e-9);
+		// 力量 V + 火焰弓骷髏推高停手線
+		double plainSkel = stop(NORMAL, IRON, IRON_T, List.of(SKELETON));
+		double powerFlameSkel = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE,
+			List.of(Foe.shooter("skeleton", 12, true, 5, true, true)), false, List.of(), false, 0);
+		assertTrue(powerFlameSkel > plainSkel + 3.0, "力量 V + 火焰應大幅提高停手線：" + powerFlameSkel + " vs " + plainSkel);
+	}
+
+	@Test
+	void shieldOptionAOnlyDiscountsBlockableRangedAndTotemDoesNotLowerStopHp() {
+		Foe skel = Foe.shooter("skeleton", 12, true, 0, false, true);
+		Foe witch = Foe.shooter("witch", 8, true, 0, false, false);
+		// 單一骷髏：盾牌可安全格擋 → 遠程傷害打五折
+		double noShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(skel), false, List.of(), false, 0);
+		double withShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(skel), false, List.of(), true, 0);
+		assertEquals(6.0 + (noShield - 6.0) * Survival.SHIELD_DISCOUNT, withShield, 1e-9);
+		// 女巫藥水不可盾擋：盾牌不折減
+		double witchNoShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(witch), false, List.of(), false, 0);
+		double witchWithShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(witch), false, List.of(), true, 0);
+		assertEquals(witchNoShield, witchWithShield, 1e-9);
+		// 近戰殭屍：盾牌不折減
+		double meleeNoShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(ZOMBIE), false, List.of(), false, 0);
+		double meleeWithShield = Survival.stopHp(NORMAL, IRON, IRON_T, Survival.Protection.NONE, List.of(ZOMBIE), false, List.of(), true, 0);
+		assertEquals(meleeNoShield, meleeWithShield, 1e-9);
+	}
+
+	@Test
+	void suffocationSlownessAndLevitationFall() {
+		// 窒息：每 10 tick 扣 1，吃一口 32 tick 扣 ceil(32/10) = 4
+		assertEquals(4.0, new Dot(Bleed.SUFFOCATING, 0).duringEat(), 1e-9);
+		assertEquals(10.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, List.of(), false, List.of(new Dot(Bleed.SUFFOCATING, 0))), 1e-9);
+		// 緩速 I (−15%)、II (−30%)、IV (−60%)：原本跑得掉的殭屍(0.117)在緩速 IV 下跑不掉
+		assertEquals(0.85, Survival.slownessFactor(0), 1e-9);
+		assertEquals(0.40, Survival.slownessFactor(3), 1e-9);
+		assertEquals(0.0, Survival.slownessFactor(6), 1e-9);
+		Chaser zombie = new Chaser(4, 0.117, false);
+		assertFalse(Survival.cannotOutrun(List.of(zombie), true, Survival.slownessFactor(0)));
+		assertTrue(Survival.cannotOutrun(List.of(zombie), true, Survival.slownessFactor(3)));
+		// 飄浮摔落預期傷害直接計入停手線(並受上限 14 限制)
+		assertEquals(12.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, Survival.Protection.NONE, List.of(), false, List.of(), false, 6.0), 1e-9);
+		assertEquals(14.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, Survival.Protection.NONE, List.of(), false, List.of(), false, 15.0), 1e-9);
+	}
 }

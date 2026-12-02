@@ -256,6 +256,8 @@ public class SessionGameTest implements FabricClientGameTest {
 	 * 簡化：在平地測試場地放告示牌並透過 MCP 呼叫工具，直接讀取 JSONL 紀錄檔核對。
 	 */
 	private void actionLogAudit(TestKit k, BlockPos c) throws Exception {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(2);
 		k.clearInventory();
 		k.give("minecraft:iron_sword", 1);
 		BlockPos signPos = c.offset(0, 0, 3);

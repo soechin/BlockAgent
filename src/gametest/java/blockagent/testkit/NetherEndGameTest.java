@@ -4,11 +4,8 @@ import blockagent.core.EndPortalPlanner;
 import blockagent.core.EyeTrack;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -17,8 +14,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.levelgen.presets.WorldPreset;
-import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,7 +30,6 @@ import static blockagent.testkit.TestKit.untilDone;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class NetherEndGameTest implements FabricClientGameTest {
-	private static final String SEED = "blockagent-end-1";
 	private static final int EYE_TEST_DIST = 1800;
 
 	/** 這個世界的地獄之旅做到第幾步(換世界時歸零)。 */
@@ -60,16 +54,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			arena.test("dimension_change_ends_task", (k, c) -> portalTrip(k, c, 5));
 			arena.test("overworld_wart_protected", this::overworldWartProtected);
 		}
-		try (var arena = suite.arena(w -> w.worldBuilder()
-				.adjustSettings(creator -> {
-				Holder<WorldPreset> normal = creator.getSettings().worldgenLoadContext()
-					.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL);
-				creator.setWorldType(new WorldCreationUiState.WorldTypeEntry(normal));
-				creator.setSeed(SEED);
-				// Fabric 的測試世界預設關掉結構生成(TestWorldBuilderImpl 呼叫 setGenerateStructures(false))，沒有要塞眼睛丟不出去
-				creator.setGenerateStructures(true);
-			})
-			.create(), k -> {
+		try (var arena = suite.vanillaArena(k -> {
 			k.cmd("difficulty peaceful");
 			BlockPos c = surface(k, k.myPos().getX(), k.myPos().getZ());
 			k.flatArena(c, 14);

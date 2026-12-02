@@ -3,10 +3,10 @@ package blockagent.game.combat;
 import blockagent.core.Ballistics;
 import blockagent.game.Inv;
 import blockagent.game.Projectiles;
+import blockagent.game.tasks.Moves;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.player.Player;
@@ -56,10 +56,7 @@ public final class Bow {
 	static boolean aim(LocalPlayer p, Entity target, Ballistics.Model m) {
 		Ballistics.Aim sol = Projectiles.aimAt(p, m, target, Projectiles.shooterVel(p), false);
 		if (sol == null) return false;
-		p.setYRot(sol.yRot());
-		p.setXRot(Mth.clamp(sol.xRot(), -90f, 90f));
-		p.yRotO = p.getYRot();
-		p.xRotO = p.getXRot();
+		Moves.lookAngles(p, sol.yRot(), sol.xRot());
 		return true;
 	}
 

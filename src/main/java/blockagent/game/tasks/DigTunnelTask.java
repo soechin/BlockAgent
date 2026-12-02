@@ -18,6 +18,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.LightLayer;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -61,6 +63,10 @@ public final class DigTunnelTask extends Task {
 	private boolean breakingStarted;
 	private int breakTicks;
 	private int moveTicks;
+	private int bariTicks;
+	private int bariPostTicks;
+	private int fallWaitTicks;
+	private int sliceRefills;
 	private boolean moveFallbackBari;
 	private int dugSteps;
 	private int stepsSinceTorch;
@@ -112,6 +118,11 @@ public final class DigTunnelTask extends Task {
 	@Override
 	public boolean moves() {
 		return phase == Phase.MOVE_NEXT || phase == Phase.RETURN_ANCHOR;
+	}
+
+	@Override
+	public blockagent.core.StuckPolicy.Category stuckCategory() {
+		return blockagent.core.StuckPolicy.Category.WORK;
 	}
 
 	private static BlockPos standPos(net.minecraft.world.entity.player.Player p) {
@@ -259,6 +270,8 @@ public final class DigTunnelTask extends Task {
 
 		sliceCells = toDig;
 		sliceIndex = 0;
+		sliceRefills = 0;
+		fallWaitTicks = 0;
 		breakingStarted = false;
 		if (sliceCells.isEmpty()) {
 			beginMoveNext();
@@ -267,8 +280,55 @@ public final class DigTunnelTask extends Task {
 		}
 	}
 
+	/** 檢查本步切片是否被落沙／礫石回填或湧入流體：回傳回填索引，-1 表示暢通，-2 表示已觸發停下或失敗。 */
+	private int checkSliceRefill(Minecraft mc) {
+		for (int i = 0; i < sliceCells.size(); i++) {
+			BlockPos bp = sliceCells.get(i);
+			BlockState st = mc.level.getBlockState(bp);
+			if (isLava(st)) {
+				done(finishNote("hazard", "hazard=lava at=" + Fmt.pos(bp)));
+				return -2;
+			}
+			if (isWater(st)) {
+				done(finishNote("hazard", "hazard=water at=" + Fmt.pos(bp)));
+				return -2;
+			}
+			if (st.isAir() || st.canBeReplaced()) continue;
+			if (st.getDestroySpeed(mc.level, bp) < 0) {
+				fail(ErrorCode.PATH_BLOCKED, "hit unbreakable block " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
+				return -2;
+			}
+			RuleGuard.Verdict v = agent.guard.canBreak(mc.level, bp);
+			if (!v.allowed()) {
+				fail(v.code(), v.reason(), v.hint());
+				return -2;
+			}
+			return i;
+		}
+		return -1;
+	}
+
+	private boolean hasFallingInSlice(Minecraft mc) {
+		if (nextStand == null) return false;
+		AABB box = new AABB(nextStand.getX(), nextStand.getY(), nextStand.getZ(),
+			nextStand.getX() + 1.0, nextStand.getY() + 4.0, nextStand.getZ() + 1.0);
+		return !mc.level.getEntitiesOfClass(FallingBlockEntity.class, box).isEmpty();
+	}
+
 	private void tickDigCell(Minecraft mc) {
 		if (sliceIndex >= sliceCells.size()) {
+			int refilled = checkSliceRefill(mc);
+			if (refilled == -2) return;
+			if (refilled >= 0) {
+				if (++sliceRefills > 32) {
+					fail(ErrorCode.PATH_BLOCKED, "falling blocks keep refilling " + Fmt.pos(sliceCells.get(refilled)));
+					return;
+				}
+				sliceIndex = refilled;
+				breakingStarted = false;
+				return;
+			}
+			if (hasFallingInSlice(mc) && ++fallWaitTicks <= 20) return;
 			beginMoveNext();
 			return;
 		}
@@ -321,6 +381,8 @@ public final class DigTunnelTask extends Task {
 
 	private void beginMoveNext() {
 		moveTicks = 0;
+		bariTicks = 0;
+		bariPostTicks = 0;
 		moveFallbackBari = false;
 		phase = Phase.MOVE_NEXT;
 	}
@@ -352,8 +414,22 @@ public final class DigTunnelTask extends Task {
 			}
 			return;
 		}
-		moveTicks++;
 		if (!moveFallbackBari) {
+			int refilled = checkSliceRefill(mc);
+			if (refilled == -2) {
+				mc.options.keyUp.setDown(false);
+				mc.options.keyJump.setDown(false);
+				return;
+			}
+			if (refilled >= 0 && ++sliceRefills <= 32) {
+				mc.options.keyUp.setDown(false);
+				mc.options.keyJump.setDown(false);
+				sliceIndex = refilled;
+				breakingStarted = false;
+				phase = Phase.DIG_CELL;
+				return;
+			}
+			moveTicks++;
 			Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
 			mc.options.keySprint.setDown(false);
 			mc.options.keyUp.setDown(true);
@@ -363,10 +439,23 @@ public final class DigTunnelTask extends Task {
 				mc.options.keyUp.setDown(false);
 				mc.options.keyJump.setDown(false);
 				moveFallbackBari = true;
+				bariTicks = 0;
+				bariPostTicks = 0;
 				path(new GoalBlock(nextStand));
 			}
-		} else if (!Bari.busy() && moveTicks > 90) {
-			fail(ErrorCode.PATH_BLOCKED, "could not step into " + Fmt.pos(nextStand));
+		} else if (Bari.busy()) {
+			if (++bariTicks > 120) Bari.stopAll();
+		} else {
+			bariPostTicks++;
+			if (bariPostTicks <= 40 || (!mc.player.onGround() && bariPostTicks <= 60)) {
+				Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
+				mc.options.keySprint.setDown(false);
+				mc.options.keyUp.setDown(true);
+			} else {
+				mc.options.keyUp.setDown(false);
+				mc.options.keyJump.setDown(false);
+				fail(ErrorCode.PATH_BLOCKED, "could not step into " + Fmt.pos(nextStand));
+			}
 		}
 	}
 

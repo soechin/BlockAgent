@@ -399,6 +399,37 @@ class CombatPolicyTest {
 	}
 
 	@Test
+	void mobArmorAndPlayerProtectionChangeFightOdds() {
+		var plainDiamond = new CombatPolicy.Fighter(20, 7, 0.625, 20, true, false, true, true,
+			CombatPolicy.Difficulty.NORMAL, 8, Survival.BASE_STOP_HP, Survival.Protection.NONE);
+		var protDiamond = new CombatPolicy.Fighter(20, 7, 0.625, 20, true, false, true, true,
+			CombatPolicy.Difficulty.NORMAL, 8, Survival.BASE_STOP_HP, new Survival.Protection(16, 0, 0, 0, 0));
+		var threats = java.util.List.of(CombatPolicy.meleeThreatOf("zombie", 11)); // 拿鋒利附魔武器
+		// 玩家穿保護附魔顯著降低預估損血
+		double plainLoss = CombatPolicy.expectedLoss(plainDiamond, 20, 2, threats, 0, false, 0, 0);
+		double protLoss = CombatPolicy.expectedLoss(protDiamond, 20, 2, threats, 0, false, 0, 0);
+		assertTrue(protLoss < plainLoss * 0.5, "保護 IV×4 應減少 64% 損血：" + protLoss + " vs " + plainLoss);
+
+		// 穿全鑽盔甲的怪需要砍更多刀，預期損血大幅上升
+		double unarmoredTargetLoss = CombatPolicy.expectedLoss(stoneSword(14, 0, false), 20, 2,
+			java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false, 0, 0);
+		double armoredTargetLoss = CombatPolicy.expectedLoss(stoneSword(14, 0, false), 20, 2,
+			java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false, 20, 8);
+		assertTrue(armoredTargetLoss > unarmoredTargetLoss * 2.5,
+			"全鑽甲目標 TTK 拉長，預估損血應大幅上升：" + armoredTargetLoss + " vs " + unarmoredTargetLoss);
+		assertTrue(CombatPolicy.worthFighting(stoneSword(14, 0, false), 20, 2,
+			java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false, 0, 0));
+		assertFalse(CombatPolicy.worthFighting(stoneSword(14, 0, false), 20, 2,
+			java.util.List.of(CombatPolicy.meleeThreatOf("zombie")), 0, false, 20, 8));
+
+		// 對穿甲骷髏拉弓對射：每箭扣甲後需要更多箭，預期掉血上升
+		var archer = new CombatPolicy.Fighter(20, 5, 0.625, 0, false, true, true, true);
+		double bowUnarmored = CombatPolicy.expectedBowLoss(archer, 20, java.util.List.of(), 1, 0, 0);
+		double bowArmored = CombatPolicy.expectedBowLoss(archer, 20, java.util.List.of(), 1, 15, 0);
+		assertTrue(bowArmored > bowUnarmored * 1.5, "穿鐵甲目標弓箭對射損血應上升：" + bowArmored + " vs " + bowUnarmored);
+	}
+
+	@Test
 	void ironGolemIsJudgedByOddsLikeRavager() {
 		// 鐵傀儡普通難度平均 14.5，跟劫毀獸(12)同級；勝算不算盾牌，滿血鑽石甲自衛時也判定不划算
 		CombatPolicy.MeleeThreat golem = CombatPolicy.meleeThreatOf("iron_golem");

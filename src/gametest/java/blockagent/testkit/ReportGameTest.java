@@ -3,13 +3,39 @@ package blockagent.testkit;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
+import java.util.List;
+
 /**
- * 最後一個入口：前面每個類別失敗的情境都在這裡一起報。各類別自己不丟錯，一個類別失敗後面的類別照跑。
+ * 單一入口：依世界類型分組依序執行所有遊戲測試類別，讓共享世界池在整輪中保持開啟不重複重開世界；
+ * 結束時統一關閉世界池並集中回報所有失敗情境。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ReportGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
+		List<FabricClientGameTest> suites = List.of(
+			new SmokeGameTest(),
+			new ReflexGameTest(),
+			new RangedGameTest(),
+			new TaskGameTest(),
+			new ItemGameTest(),
+			new ObserveGameTest(),
+			new RulesGameTest(),
+			new MeleeGameTest(),
+			new MobCombatGameTest(),
+			new DragonGameTest(),
+			new NetherEndGameTest(),
+			new NaturalCombatGameTest(),
+			new SessionGameTest(),
+			new ServerAndCreativeGameTest()
+		);
+		try {
+			for (FabricClientGameTest suite : suites) {
+				suite.runTest(ctx);
+			}
+		} finally {
+			TestKit.closeWorldPool();
+		}
 		if (TestKit.FAILURES.isEmpty()) {
 			System.out.println("[report] 全部通過");
 			return;

@@ -122,6 +122,11 @@ public abstract class Task {
 		return false;
 	}
 
+	/** 此任務的卡住門檻類別(預設走路 10 秒；施工與挖掘類覆寫為 {@link blockagent.core.StuckPolicy.Category#WORK})。 */
+	public blockagent.core.StuckPolicy.Category stuckCategory() {
+		return blockagent.core.StuckPolicy.Category.WALK;
+	}
+
 	/** 任務本身就是要換維度(進傳送門)：尋路可以穿過傳送門，換維度後也不會被結束。 */
 	public boolean crossesDimensions() {
 		return false;

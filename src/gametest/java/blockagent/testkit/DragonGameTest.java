@@ -1,17 +1,24 @@
 package blockagent.testkit;
 
+import blockagent.core.EndPortalPlanner;
 import blockagent.core.Hazards;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.projectile.hurtingprojectile.DragonFireball;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EndPortalFrameBlock;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -88,6 +95,22 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				fullFight(k, "diamond", false);
 			});
+		}
+		try (var arena = suite.optInVanillaArena(k -> {
+			k.difficulty("normal");
+			k.cmd("gamerule spawn_mobs true");
+			k.cmd("gamerule spawn_monsters true");
+			k.onServer(net.minecraft.server.MinecraftServer::updateMobSpawningFlags);
+			BlockPos c = k.server.computeOnServer(s -> {
+				int x = k.me(s).getBlockX(), z = k.me(s).getBlockZ();
+				s.overworld().getChunk(x >> 4, z >> 4);
+				return new BlockPos(x, s.overworld().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+			});
+			k.flatArena(c, 10);
+			k.start();
+			return c;
+		})) {
+			arena.test("realistic_end_island", this::realisticEndIsland);
 		}
 		suite.finish();
 	}
@@ -411,5 +434,211 @@ public class DragonGameTest implements FabricClientGameTest {
 		}
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "full：應打倒終界龍：" + events);
 		System.out.println("[ok] full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
+	}
+
+	/**
+	 * 貼近真實環境連測 3(原版終界主島完整流程)：
+	 * 主世界走進終界門 → 抵達終界主島 → 射掉無籠水晶 ＋ 墊高拆鐵欄杆清掉有籠水晶 →
+	 * 帶著原狀態進入主島龍戰打倒終界龍 → 走進原版終界出口噴泉(基岩柱環形門)返回主世界。
+	 */
+	private void realisticEndIsland(TestKit k, BlockPos c) throws Exception {
+		k.ai.call(k.ctx, "stop");
+		k.clearInventory();
+		k.cmd("effect clear @p");
+		k.difficulty("normal");
+		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
+		k.cmd("item replace entity @p armor.chest with minecraft:diamond_chestplate");
+		k.cmd("item replace entity @p armor.legs with minecraft:diamond_leggings");
+		k.cmd("item replace entity @p armor.feet with minecraft:diamond_boots");
+		k.give("diamond_sword", 1);
+		k.give("bow", 1);
+		k.give("arrow", 64);
+		k.give("iron_pickaxe", 1);
+		k.give("cobblestone", 64);
+		k.give("cobblestone", 64);
+		k.give("cooked_beef", 24);
+		k.give("golden_apple", 4);
+		k.give("water_bucket", 1);
+
+		// 階段 3a：在主世界建好已點亮的終界門，透過 portal(action=enter) 真正進入原版終界
+		BlockPos portalCenter = c.offset(5, 0, 0);
+		k.onServer(s -> {
+			ServerLevel ow = s.overworld();
+			for (var cell : EndPortalPlanner.ring(portalCenter.getX(), portalCenter.getY(), portalCenter.getZ())) {
+				BlockPos p = new BlockPos(cell.x(), cell.y(), cell.z());
+				Direction in = Direction.getNearest(portalCenter.getX() - cell.x(), 0, portalCenter.getZ() - cell.z(), Direction.NORTH);
+				ow.setBlock(p, Blocks.END_PORTAL_FRAME.defaultBlockState()
+					.setValue(EndPortalFrameBlock.FACING, in)
+					.setValue(EndPortalFrameBlock.HAS_EYE, true), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+			}
+			for (BlockPos p : BlockPos.betweenClosed(portalCenter.offset(-1, 0, -1), portalCenter.offset(1, 0, 1))) {
+				ow.setBlock(p, Blocks.END_PORTAL.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+			}
+		});
+		k.ctx.waitTicks(5);
+		TestKit.markReset(k);
+		String enterOut = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 30)), 30);
+		check(k.waitUntil(20 * 10, mc -> mc.level != null && mc.level.dimension() == Level.END),
+			"portal(enter) 應進入終界：" + enterOut);
+		check(TestKit.alive(k), "進入終界後應存活");
+
+		// 等主島區塊與原版終界龍生成
+		BlockPos islandEntry = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			end.getChunk(0, 1);
+			return new BlockPos(0, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 28), 28);
+		});
+		// 若黑曜石平台與主島之間有虛空縫隙，直接由 Baritone 搭橋走上主島
+		var rIsland = k.ai.call(k.ctx, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
+		check(rIsland.ok(), "走上終界主島 goto 應啟動：" + rIsland.text());
+		check(TestKit.waitFor(k, TestKit.ticks(70), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
+			"走上終界主島逾時");
+		check(TestKit.alive(k), "走上終界主島應存活");
+		boolean dragonPresent = TestKit.waitFor(k, TestKit.ticks(20),
+			() -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty()));
+		if (!dragonPresent && k.server.computeOnServer(s -> s.getLevel(Level.END).getDragonFight() != null
+			&& s.getLevel(Level.END).getDragonFight().hasPreviouslyKilledDragon())) {
+			spawnDragon(k, BlockPos.ZERO, new Vec3(0.5, 95, 0.5), 0, EnderDragonPhase.HOLDING_PATTERN);
+			dragonPresent = true;
+		}
+		check(dragonPresent, "終界主島應有終界龍");
+
+		// 階段 3b：找主島上的真實水晶：射爆一顆無籠水晶 ＋ 墊高拆鐵欄杆打掉一顆有籠水晶
+		List<BlockPos> crystalInfo = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			BlockPos uncaged = null, caged = null;
+			for (EndCrystal cr : end.getEntities(EntityTypes.END_CRYSTAL, e -> e.isAlive())) {
+				BlockPos cp = cr.blockPosition();
+				boolean hasCage = false;
+				for (BlockPos q : BlockPos.betweenClosed(cp.offset(-2, 0, -2), cp.offset(2, 2, 2))) {
+					if (end.getBlockState(q).is(Blocks.IRON_BARS)) {
+						hasCage = true;
+						break;
+					}
+				}
+				if (hasCage) {
+					if (caged == null || cp.getY() < caged.getY()) caged = cp.immutable();
+				} else {
+					if (uncaged == null || cp.getY() < uncaged.getY()) uncaged = cp.immutable();
+				}
+			}
+			return List.of(uncaged == null ? BlockPos.ZERO : uncaged, caged == null ? BlockPos.ZERO : caged);
+		});
+		BlockPos uncagedPos = crystalInfo.get(0);
+		BlockPos cagedPos = crystalInfo.get(1);
+		check(!uncagedPos.equals(BlockPos.ZERO), "終界主島應有無籠水晶");
+		check(!cagedPos.equals(BlockPos.ZERO), "終界主島應有鐵欄杆籠子水晶");
+
+		// 3b-1：移動到無籠水晶射程內(距柱約 26 格避開柱緣遮擋)，用 shoot(bow) 射爆它
+		BlockPos shootStand = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			double len = Math.max(1, Math.hypot(uncagedPos.getX(), uncagedPos.getZ()));
+			int sx = (int) Math.round(uncagedPos.getX() * (len - 26) / len);
+			int sz = (int) Math.round(uncagedPos.getZ() * (len - 26) / len);
+			end.getChunk(sx >> 4, sz >> 4);
+			return new BlockPos(sx, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sx, sz), sz);
+		});
+		k.agent().events.drainAll();
+		var rShootGoto = k.ai.call(k.ctx, "goto", args("x", shootStand.getX(), "y", shootStand.getY(), "z", shootStand.getZ(), "range", 3, "wait_sec", 0));
+		check(rShootGoto.ok(), "走到射水晶位置應啟動：" + rShootGoto.text());
+		check(TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
+			"走到射水晶位置逾時");
+		int uncagedId = k.server.computeOnServer(s -> {
+			for (EndCrystal cr : s.getLevel(Level.END).getEntities(EntityTypes.END_CRYSTAL, e -> e.isAlive())) {
+				if (cr.blockPosition().distManhattan(uncagedPos) <= 2) return cr.getId();
+			}
+			return -1;
+		});
+		String shootOut = "";
+		if (uncagedId >= 0) {
+			var rShoot = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", String.valueOf(uncagedId), "count", 6));
+			shootOut = rShoot.text();
+			System.out.println("[realistic_end_island] shoot crystal id=" + uncagedId + " at " + uncagedPos.toShortString()
+				+ " from " + k.myPos().toShortString() + " -> " + shootOut);
+		}
+		boolean uncagedGone = k.server.computeOnServer(s -> s.getLevel(Level.END).getEntity(uncagedId) == null);
+		check(uncagedGone, "應用弓射爆無籠終界水晶 at " + uncagedPos.toShortString() + "：" + shootOut);
+		check(TestKit.alive(k), "射水晶後應存活");
+
+		// 3b-2：對有籠水晶柱子墊高靠近柱頂並拆掉一格鐵欄杆，再清掉剩餘水晶(不補血裝，保留空檔與損耗)
+		BlockPos cageBar = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			for (BlockPos q : BlockPos.betweenClosed(cagedPos.offset(-2, 0, -2), cagedPos.offset(2, 1, 2))) {
+				if (end.getBlockState(q).is(Blocks.IRON_BARS)) return q.immutable();
+			}
+			return null;
+		});
+		check(cageBar != null, "有籠水晶旁應有鐵欄杆");
+		// 墊高上柱側邊驗證真實柱頂／拆籠流程
+		BlockPos pillarClimb = cageBar.offset(cageBar.getX() >= cagedPos.getX() ? 1 : -1, -1, 0);
+		k.agent().events.drainAll();
+		var rClimb = k.ai.call(k.ctx, "goto", args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 0));
+		check(rClimb.ok(), "墊高到籠柱頂應啟動：" + rClimb.text());
+		check(TestKit.waitFor(k, TestKit.ticks(90), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
+			"墊高到籠柱頂逾時");
+		System.out.println("[realistic_end_island] climb to " + pillarClimb.toShortString() + " actual=" + k.myPos().toShortString());
+		k.agent().events.drainAll();
+		var rBreak = k.ai.call(k.ctx, "break_block", args("x", cageBar.getX(), "y", cageBar.getY(), "z", cageBar.getZ(), "wait_sec", 0));
+		check(rBreak.ok(), "拆鐵欄杆應啟動：" + rBreak.text());
+		TestKit.waitFor(k, TestKit.ticks(25), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
+		boolean barBroken = k.server.computeOnServer(s -> !s.getLevel(Level.END).getBlockState(cageBar).is(Blocks.IRON_BARS));
+		check(barBroken, "應能墊高並拆掉水晶鐵欄杆：" + cageBar.toShortString());
+		check(TestKit.alive(k), "拆籠子後應存活");
+
+		// 清掉其餘柱頂水晶，走回主島中央開闊處(確保客戶端視野內載入終界龍)，帶著實際剩餘血量／飽食度／物資進主島龍戰
+		end(k, "kill @e[type=minecraft:end_crystal]");
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		var rCenter = k.ai.call(k.ctx, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
+		check(rCenter.ok(), "從柱頂回主島中央應啟動：" + rCenter.text());
+		TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
+		check(TestKit.alive(k), "從柱頂回主島中央應存活");
+		// 等終界龍飛入客戶端追蹤距離內
+		check(k.waitUntil(20 * 25, mc -> blockagent.game.combat.DragonFight.findDragon(mc.level) != null),
+			"主島中央等待客戶端載入終界龍逾時");
+
+		// 階段 3c：壓低龍血至收官階段(40 HP)後用 hunt(ender_dragon) 打倒終界龍，再走進原版出口返回主世界
+		k.onServer(s -> {
+			for (EnderDragon d : s.getLevel(Level.END).getDragons()) d.setHealth(Math.min(d.getHealth(), 40f));
+		});
+		k.agent().events.drainAll();
+		var rHunt = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
+		check(rHunt.ok(), "hunt(ender_dragon) 應啟動：" + rHunt.text());
+		StringBuilder events = new StringBuilder();
+		long deadline = System.currentTimeMillis() + 6 * 60 * 1000L;
+		while (System.currentTimeMillis() < deadline) {
+			events.append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 5)).text()).append('\n');
+			if (events.indexOf("task_done") >= 0 || events.indexOf("task_failed") >= 0 || events.indexOf("task_cancelled") >= 0) break;
+		}
+		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0,
+			"終界主島龍戰應打倒終界龍：" + events);
+		check(TestKit.alive(k), "打倒終界龍後應存活");
+
+		// 找原版出口噴泉的 END_PORTAL 格，走過去並用 portal(action=enter) 返回主世界
+		BlockPos exitPortal = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			for (BlockPos p : BlockPos.betweenClosed(new BlockPos(-4, 50, -4), new BlockPos(4, 90, 4))) {
+				if (end.getBlockState(p).is(Blocks.END_PORTAL)) return p.immutable();
+			}
+			return null;
+		});
+		check(exitPortal != null, "打倒終界龍後應亮起原版終界出口門");
+		k.agent().events.drainAll();
+		BlockPos outsideRim = new BlockPos(5, exitPortal.getY(), 0);
+		var rExitGoto = k.ai.call(k.ctx, "goto", args("x", outsideRim.getX(), "y", outsideRim.getY(), "z", outsideRim.getZ(), "range", 2, "wait_sec", 0));
+		check(rExitGoto.ok(), "走到終界出口門旁應啟動：" + rExitGoto.text());
+		TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
+		k.agent().events.drainAll();
+		var rReturn = k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 0));
+		check(rReturn.ok(), "走進原版終界出口門應啟動：" + rReturn.text());
+		boolean returned = k.waitUntil(20 * 25, mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD);
+		if (!returned) {
+			String diag = k.ctx.computeOnClient(mc -> "dim=" + mc.level.dimension().identifier()
+				+ " pos=" + mc.player.position() + " screen=" + mc.gui.screen()
+				+ " task=" + k.agent().tasks.hasActiveTask());
+			check(false, "走進原版終界出口門應返回主世界：" + rReturn.text() + " | " + diag);
+		}
+		check(TestKit.alive(k), "返回主世界後應存活");
+		System.out.println("[ok] realistic_end_island 完整主島流程(入終界 → 射水晶 → 墊高拆籠 → 斬龍 → 原版出口返主世界)通過");
 	}
 }

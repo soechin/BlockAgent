@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.StuckPolicy;
+import blockagent.game.Bari;
 import blockagent.game.HazardScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -29,7 +31,6 @@ public final class CoverRoute {
 	private static final int SEARCH_HEIGHT = 2;
 	private static final int SEARCH_LIMIT = 256;
 	private static final int EXPOSURE_COST = 2;
-	private static final int STALL_TICKS = 20;
 	private static final int RETRY_TICKS = 10;
 
 	private final Set<BlockPos> rejected = new HashSet<>();
@@ -56,7 +57,10 @@ public final class CoverRoute {
 		if (hadGoal) {
 			if (!position.equals(lastPosition)) movedAt = now;
 			lastPosition = position;
-			if (!position.equals(goal) && now - movedAt >= STALL_TICKS) {
+			long still = now - movedAt;
+			boolean stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, still)
+				|| (!Bari.busy() && still >= StuckPolicy.IDLE_CONFIRM_TICKS);
+			if (!position.equals(goal) && stalled) {
 				rejected.add(goal);
 				goal = null;
 			} else if (exposure(mc, goal, shooters) == 0 && canStand(mc.level, goal)) {

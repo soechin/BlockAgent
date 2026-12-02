@@ -1,21 +1,29 @@
 package blockagent.testkit;
 
+import blockagent.core.Session;
 import blockagent.game.Agent;
 import blockagent.game.reflex.Reflexes;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.FakePlayer;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.OutgoingChatMessage;
 import net.minecraft.network.chat.PlayerChatMessage;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -23,12 +31,18 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -52,7 +66,8 @@ public final class TestKit {
 	public final ClientGameTestContext ctx;
 	public final TestSingleplayerContext sp;
 	public final TestServerContext server;
-	public final McpTestClient ai;
+	public McpTestClient ai;
+	private final List<FakePlayer> spawnedFriends = new ArrayList<>();
 
 	public TestKit(ClientGameTestContext ctx, TestSingleplayerContext sp) throws Exception {
 		this.ctx = ctx;
@@ -68,6 +83,191 @@ public final class TestKit {
 		cmd("weather clear");
 		cmd("gamerule spawn_monsters false");
 		cmd("gamerule spawn_mobs false");
+	}
+
+	/** 共享原版固定種子世界(含結構，供要塞、終界主島與自然地形共用)。 */
+	public static final String DEFAULT_VANILLA_SEED = "blockagent-end-1";
+
+	public enum PoolKind {FLAT, VANILLA}
+
+	/** 建立指定種子與結構開關的原版地形世界工廠。 */
+	public static WorldFactory vanillaWorld(String seed, boolean structures) {
+		return w -> w.worldBuilder()
+			.adjustSettings(creator -> {
+				Holder<WorldPreset> normal = creator.getSettings().worldgenLoadContext()
+					.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL);
+				creator.setWorldType(new WorldCreationUiState.WorldTypeEntry(normal));
+				creator.setSeed(seed);
+				creator.setGenerateStructures(structures);
+			})
+			.create();
+	}
+
+	/**
+	 * 整輪共享世界池：最多維持 1 個超平坦快測世界與 1 個固定種子原版世界，場地之間只重置玩家與代理狀態不重開世界；
+	 * 單一情境失敗或工作階段結束時自動淘汰重建，避免殘留污染後續案例。
+	 */
+	private static final class WorldPool {
+		private static PoolKind activeKind;
+		private static TestSingleplayerContext activeSp;
+		private static TestKit activeKit;
+		private static final Map<PoolKind, TestWorldSave> SAVED = new EnumMap<>(PoolKind.class);
+		private static final Map<PoolKind, BlockPos> SPAWNS = new EnumMap<>(PoolKind.class);
+
+		static TestKit acquire(ClientGameTestContext ctx, PoolKind kind) throws Exception {
+			if (activeKind == kind && activeSp != null && activeKit != null) {
+				if (activeKit.agent().session.state() == Session.State.ENDED) {
+					evict(kind);
+				} else {
+					activeKit.resetForArena(kind, SPAWNS.get(kind));
+					return activeKit;
+				}
+			}
+			if (activeSp != null) suspend();
+			TestWorldSave save = SAVED.get(kind);
+			TestSingleplayerContext sp;
+			boolean reopened = save != null;
+			if (reopened) {
+				System.out.println("[pool] reopen " + kind);
+				sp = save.open();
+			} else {
+				System.out.println("[pool] create " + kind);
+				sp = kind == PoolKind.FLAT ? ctx.worldBuilder().create() : vanillaWorld(DEFAULT_VANILLA_SEED, true).create(ctx);
+				SAVED.put(kind, sp.getWorldSave());
+			}
+			TestKit kit = new TestKit(ctx, sp);
+			activeKind = kind;
+			activeSp = sp;
+			activeKit = kit;
+			if (!reopened) {
+				SPAWNS.put(kind, kit.myPos().immutable());
+			} else {
+				kit.resetForArena(kind, SPAWNS.get(kind));
+			}
+			return kit;
+		}
+
+		static void suspend() {
+			if (activeSp == null) return;
+			try {
+				if (activeKit != null) activeKit.removeSpawnedFriends();
+				activeSp.close();
+			} catch (Exception e) {
+				System.out.println("[warn] 暫存關閉共享世界失敗：" + e);
+				if (activeKind != null) SAVED.remove(activeKind);
+			}
+			activeSp = null;
+			activeKit = null;
+			activeKind = null;
+		}
+
+		static void evict(PoolKind kind) {
+			if (kind == null) return;
+			if (activeKind == kind && activeSp != null) {
+				try {
+					if (activeKit != null) activeKit.removeSpawnedFriends();
+					activeSp.close();
+				} catch (Exception e) {
+					System.out.println("[warn] 淘汰關閉共享世界失敗：" + e);
+				}
+				activeSp = null;
+				activeKit = null;
+				activeKind = null;
+			}
+			SAVED.remove(kind);
+			SPAWNS.remove(kind);
+		}
+
+		static void closeAll() {
+			suspend();
+			SAVED.clear();
+			SPAWNS.clear();
+		}
+	}
+
+	/** 在開啟獨立世界或專用伺服器前，暫時關閉目前開啟的共享世界(保留存檔供後續重開)。 */
+	public static void suspendWorldPool() {
+		WorldPool.suspend();
+	}
+
+	/** 結束整輪測試時關閉所有共享世界。 */
+	public static void closeWorldPool() {
+		WorldPool.closeAll();
+	}
+
+	/** 在同一共享世界中切換場地前，重置維度、實體、假朋友、玩家數值、遊戲規則與代理工作階段。 */
+	void resetForArena(PoolKind kind, BlockPos spawn) throws Exception {
+		this.ai = McpTestClient.fromRuntimeFile();
+		ctx.runOnClient(mc -> agent().resetInWorld());
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(2);
+		removeSpawnedFriends();
+		cmd("kill @e[type=!minecraft:player]");
+		boolean inOverworld = ctx.computeOnClient(mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD);
+		BlockPos target = spawn != null ? spawn : new BlockPos(0, 64, 0);
+		if (!inOverworld) {
+			cmd("execute in minecraft:overworld run tp @p " + pos(target));
+			check(waitUntil(20 * 10, mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD), "共享世界回主世界逾時");
+			cmd("kill @e[type=!minecraft:player]");
+		}
+		cmd("gamemode survival @a");
+		cmd("effect clear @p");
+		onServer(s -> {
+			var p = me(s);
+			p.setHealth(p.getMaxHealth());
+			p.setAbsorptionAmount(0);
+			p.getFoodData().setFoodLevel(20);
+			p.getFoodData().setSaturation(5);
+			p.setAirSupply(p.getMaxAirSupply());
+			p.clearFire();
+			p.resetFallDistance();
+			p.setDeltaMovement(Vec3.ZERO);
+		});
+		clearInventory();
+		if (kind == PoolKind.FLAT) {
+			cmd("fill " + (target.getX() - 16) + " " + target.getY() + " " + (target.getZ() - 16) + " "
+				+ (target.getX() + 16) + " " + (target.getY() + 16) + " " + (target.getZ() + 16) + " minecraft:air");
+			cmd("fill " + (target.getX() - 16) + " " + (target.getY() - 1) + " " + (target.getZ() - 16) + " "
+				+ (target.getX() + 16) + " " + (target.getY() - 1) + " " + (target.getZ() + 16) + " minecraft:stone");
+		}
+		cmd("tp @p " + pos(target));
+		difficulty("easy");
+		cmd("gamerule advance_time false");
+		cmd("gamerule advance_weather false");
+		cmd("time set 1000");
+		cmd("weather clear");
+		cmd("gamerule spawn_monsters false");
+		cmd("gamerule spawn_mobs false");
+		cmd("gamerule mob_griefing true");
+		ctx.waitTicks(4);
+		ctx.runOnClient(mc -> agent().resetInWorld());
+		ctx.waitTicks(1);
+	}
+
+	private void removeSpawnedFriends() {
+		if (spawnedFriends.isEmpty()) return;
+		List<FakePlayer> list = new ArrayList<>(spawnedFriends);
+		spawnedFriends.clear();
+		onServer(s -> {
+			List<UUID> uuids = new ArrayList<>();
+			int[] ids = new int[list.size()];
+			int idx = 0;
+			for (FakePlayer fp : list) {
+				if (fp == null) continue;
+				uuids.add(fp.getUUID());
+				ids[idx++] = fp.getId();
+				if (fp.level() instanceof ServerLevel lvl) {
+					lvl.removePlayerImmediately(fp, Entity.RemovalReason.DISCARDED);
+				}
+			}
+			if (!uuids.isEmpty()) {
+				s.getPlayerList().broadcastAll(new ClientboundPlayerInfoRemovePacket(uuids));
+			}
+			if (idx > 0) {
+				s.getPlayerList().broadcastAll(new ClientboundRemoveEntitiesPacket(java.util.Arrays.copyOf(ids, idx)));
+			}
+		});
+		ctx.waitTicks(2);
 	}
 
 	/** -Dblockagent.test.only=A,B 時，只跑列出的測試。 */
@@ -149,22 +349,33 @@ public final class TestKit {
 			this.skipped = skip(name);
 		}
 
-		/** 一般的超平坦世界。 */
+		/** 共享超平坦世界。 */
 		public Arena arena(Setup setup) {
-			return new Arena(w -> w.worldBuilder().create(), setup, false);
+			return new Arena(PoolKind.FLAT, null, setup, false);
 		}
 
+		/** 共享固定種子原版世界(含結構)。 */
+		public Arena vanillaArena(Setup setup) {
+			return new Arena(PoolKind.VANILLA, null, setup, false);
+		}
+
+		/** 獨立自訂世界(不進共享池)。 */
 		public Arena arena(WorldFactory world, Setup setup) {
-			return new Arena(world, setup, false);
+			return new Arena(null, world, setup, false);
 		}
 
-		/** 耗時的場地：要明講才跑(見 {@link #optedIn})。 */
+		/** 耗時的共享超平坦場地：要明講才跑(見 {@link #optedIn})。 */
 		public Arena optInArena(Setup setup) {
-			return new Arena(w -> w.worldBuilder().create(), setup, true);
+			return new Arena(PoolKind.FLAT, null, setup, true);
+		}
+
+		/** 耗時的共享原版場地：要明講才跑(見 {@link #optedIn})。 */
+		public Arena optInVanillaArena(Setup setup) {
+			return new Arena(PoolKind.VANILLA, null, setup, true);
 		}
 
 		public Arena optInArena(WorldFactory world, Setup setup) {
-			return new Arena(world, setup, true);
+			return new Arena(null, world, setup, true);
 		}
 
 		public boolean willRun(String caseName) {
@@ -192,7 +403,10 @@ public final class TestKit {
 		}
 
 		public void test(String caseName, WorldCase body) {
-			run(caseName, () -> body.run(ctx));
+			run(caseName, () -> {
+				suspendWorldPool();
+				body.run(ctx);
+			});
 		}
 
 		private void fail(String caseName, Throwable e) {
@@ -212,9 +426,11 @@ public final class TestKit {
 		}
 
 		/**
-		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才開世界；情境失敗後關掉世界，下一個情境重開，不受失敗留下的狀態影響。
+		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才取得或建立世界；
+		 * 情境失敗後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受失敗留下的狀態影響。
 		 */
 		public final class Arena implements AutoCloseable {
+			private final PoolKind poolKind;
 			private final WorldFactory world;
 			private final Setup setup;
 			private final boolean optIn;
@@ -224,13 +440,14 @@ public final class TestKit {
 			private TestKit k;
 			private BlockPos c;
 
-			Arena(WorldFactory world, Setup setup, boolean optIn) {
+			Arena(PoolKind poolKind, WorldFactory world, Setup setup, boolean optIn) {
+				this.poolKind = poolKind;
 				this.world = world;
 				this.setup = setup;
 				this.optIn = optIn;
 			}
 
-			/** 每個情境通過後的收拾(失敗的情境會關掉世界，下一個重開)。 */
+			/** 每個情境通過後的收拾(失敗的情境會關掉並淘汰世界，下一個重開)。 */
 			public Arena afterEach(Case after) {
 				this.after = after;
 				return this;
@@ -250,8 +467,14 @@ public final class TestKit {
 					System.out.println("[case] " + tag);
 					try {
 						if (k == null) {
-							sp = world.create(ctx);
-							k = new TestKit(ctx, sp);
+							if (poolKind != null) {
+								k = WorldPool.acquire(ctx, poolKind);
+								sp = k.sp;
+							} else {
+								suspendWorldPool();
+								sp = world.create(ctx);
+								k = new TestKit(ctx, sp);
+							}
 							c = setup.open(k);
 						}
 						body.run(k, c);
@@ -260,7 +483,7 @@ public final class TestKit {
 						if (after != null) after.run(k, c);
 					} catch (AssertionError | Exception e) {
 						fail(tag, e);
-						close();
+						discardWorld();
 					}
 				}
 				if (repeat > 1) {
@@ -268,16 +491,39 @@ public final class TestKit {
 				}
 			}
 
-			@Override
-			public void close() {
+			private void discardWorld() {
+				if (poolKind != null) {
+					WorldPool.evict(poolKind);
+					sp = null;
+					k = null;
+					return;
+				}
+				closeDedicated();
+			}
+
+			private void closeDedicated() {
 				if (sp == null) return;
 				try {
+					if (k != null) k.removeSpawnedFriends();
 					sp.close();
 				} catch (Exception e) {
 					System.out.println("[warn] 關閉世界失敗：" + e);
 				}
 				sp = null;
 				k = null;
+			}
+
+			@Override
+			public void close() {
+				if (poolKind != null) {
+					if (k != null && k.agent().session.state() == Session.State.ENDED) {
+						WorldPool.evict(poolKind);
+					}
+					sp = null;
+					k = null;
+					return;
+				}
+				closeDedicated();
 			}
 		}
 	}
@@ -533,12 +779,14 @@ public final class TestKit {
 		Friend f = new Friend(name);
 		onServer(s -> {
 			ServerLevel lvl = s.overworld();
-			GameProfile gp = new GameProfile(UUID.nameUUIDFromBytes(("blockagent-test:" + name).getBytes(StandardCharsets.UTF_8)), name);
-			FakePlayer fp = FakePlayer.get(lvl, gp);
+			GameProfile gp = new GameProfile(UUID.randomUUID(), name);
+			FakePlayer fp = new FakePlayer(lvl, gp) {
+			};
 			fp.snapTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
 			s.getPlayerList().broadcastAll(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(fp)));
 			lvl.addNewPlayer(fp);
 			f.player = fp;
+			spawnedFriends.add(fp);
 		});
 		ctx.waitTicks(10);
 		boolean seen = ctx.computeOnClient(mc -> mc.level.players().stream().anyMatch(p -> p.getName().getString().equals(name)));

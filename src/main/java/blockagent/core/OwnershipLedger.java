@@ -124,6 +124,13 @@ public final class OwnershipLedger {
 		pendingPlacements.clear();
 	}
 
+	/** 清空所有已記錄的自有方塊與待確認放置(重設場地時使用)。 */
+	public synchronized void clearAll() {
+		ownedBlocks.clear();
+		pendingPlacements.clear();
+		dirty = true;
+	}
+
 	public synchronized int ownedBlockCount() {
 		int n = 0;
 		for (var m : ownedBlocks.values()) n += m.size();

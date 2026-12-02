@@ -277,10 +277,15 @@ public final class TaskRunner {
 
 	/** 被反射打斷而結束(保命、撤退類)。 */
 	public void interrupt(String reflex) {
+		interrupt(ErrorCode.INTERRUPTED, reflex);
+	}
+
+	/** 被反射打斷而結束，並指定錯誤碼(例如脫困累計 3 次失敗回報 {@link ErrorCode#PATH_BLOCKED})。 */
+	public void interrupt(ErrorCode code, String reflex) {
 		Task t = current;
 		if (t == null) return;
 		t.status = Task.Status.FAILED;
-		t.failCode = ErrorCode.INTERRUPTED;
+		t.failCode = code;
 		t.failReason = "interrupted by the " + reflex + " reflex";
 		finish(Minecraft.getInstance(), true);
 	}

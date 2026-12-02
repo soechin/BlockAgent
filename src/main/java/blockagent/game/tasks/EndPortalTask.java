@@ -8,9 +8,11 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -101,7 +103,7 @@ public final class EndPortalTask extends Task {
 		fromPos = mc.player.blockPosition();
 		phase = entering ? Phase.WALK : Phase.FILL;
 		phaseTick = agent.tick();
-		if (entering) path(new GoalNear(center, 3));
+		if (entering) path(new GoalNear(center.above(), 3));
 	}
 
 	@Override
@@ -238,17 +240,24 @@ public final class EndPortalTask extends Task {
 	private boolean nearEdge(Minecraft mc) {
 		Vec3 me = mc.player.position();
 		double h = Math.hypot(me.x - (center.getX() + 0.5), me.z - (center.getZ() + 0.5));
-		return h <= STEP_RANGE && Math.abs(me.y - center.getY()) <= 1.5;
+		return h <= STEP_RANGE && me.y >= center.getY() - 0.1 && me.y <= center.getY() + 1.5;
 	}
 
-	/** 面向門心，按住前進和跳：從地上跳上門框，再往前掉進門裡。 */
+	/** 面向門心，按住前進和跳：從地上跳上門框，再往前掉進門裡。首次進終界出口出現通關畫面時自動關閉以返回主世界。 */
 	private void stepTick(Minecraft mc) {
+		if (mc.gui.screen() instanceof WinScreen win) {
+			releaseKeys(mc);
+			win.onClose();
+			return;
+		}
 		if (!mc.level.dimension().equals(fromDim)) {
 			releaseKeys(mc);
 			BlockPos now = mc.player.blockPosition();
+			String hint = fromDim.equals(Level.END)
+				? "returned to the overworld through the exit portal"
+				: "the only way back is the exit portal that appears after the ender dragon dies";
 			done("from=" + fromDim.identifier().getPath() + " dim=" + mc.level.dimension().identifier().getPath()
-				+ " arrived=" + Fmt.pos(now) + " left=" + Fmt.pos(fromPos)
-				+ " hint=\"the only way back is the exit portal that appears after the ender dragon dies\"");
+				+ " arrived=" + Fmt.pos(now) + " left=" + Fmt.pos(fromPos) + " hint=\"" + hint + "\"");
 			return;
 		}
 		if (agent.tick() - phaseTick > STEP_TICKS) {
@@ -257,8 +266,7 @@ public final class EndPortalTask extends Task {
 				"goto next to the portal frames and try again");
 			return;
 		}
-		Moves.lookAt(mc.player, Vec3.atCenterOf(center));
-		mc.player.setXRot(0);
+		Moves.lookAtWithPitch(mc.player, Vec3.atCenterOf(center), 0f);
 		mc.options.keyUp.setDown(true);
 		mc.options.keyJump.setDown(true);
 		keysHeld = true;
@@ -281,7 +289,7 @@ public final class EndPortalTask extends Task {
 	protected void onResume(Minecraft mc) {
 		if (phase == Phase.STEP) {
 			phase = Phase.WALK;
-			path(new GoalNear(center, 3));
+			path(new GoalNear(center.above(), 3));
 			return;
 		}
 		super.onResume(mc);

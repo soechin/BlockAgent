@@ -537,7 +537,7 @@ public final class DragonFight {
 			}
 		}
 		if (best != null) {
-			p.setYRot(Footwork.faceToward(here, here.add(best)));
+			Moves.lookAngles(p, Footwork.faceToward(here, here.add(best)), p.getXRot());
 			press(mc, best, true);
 		}
 	}

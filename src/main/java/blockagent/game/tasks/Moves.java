@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.Bari;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -27,16 +28,34 @@ public final class Moves {
 	private Moves() {
 	}
 
+	/**
+	 * 對準動作的唯一視角設定入口(docs/ARCHITECTURE.md §5)：先停下 Baritone 走路再轉頭，
+	 * 避免尋路把視角拉回移動方向。
+	 */
+	public static void lookAngles(LocalPlayer p, float yaw, float pitch) {
+		if (Bari.busy()) Bari.stopAll();
+		float clamped = Mth.clamp(pitch, -90f, 90f);
+		p.setYRot(yaw);
+		p.setXRot(clamped);
+		p.yRotO = yaw;
+		p.xRotO = clamped;
+	}
+
+	/** 先停下 Baritone 走路再對準目標點。 */
 	public static void lookAt(LocalPlayer p, Vec3 target) {
 		Vec3 eye = p.getEyePosition();
 		double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
 		double h = Math.sqrt(dx * dx + dz * dz);
 		float yaw = (float) (Mth.atan2(dz, dx) * (180 / Math.PI)) - 90f;
 		float pitch = (float) -(Mth.atan2(dy, h) * (180 / Math.PI));
-		p.setYRot(yaw);
-		p.setXRot(Mth.clamp(pitch, -90f, 90f));
-		p.yRotO = yaw;
-		p.xRotO = pitch;
+		lookAngles(p, yaw, pitch);
+	}
+
+	/** 先停下 Baritone 走路，水平面向目標並套用指定俯仰角。 */
+	public static void lookAtWithPitch(LocalPlayer p, Vec3 target, float pitch) {
+		Vec3 eye = p.getEyePosition();
+		float yaw = (float) (Mth.atan2(target.z - eye.z, target.x - eye.x) * (180 / Math.PI)) - 90f;
+		lookAngles(p, yaw, pitch);
 	}
 
 	public static boolean canReach(LocalPlayer p, BlockPos pos) {

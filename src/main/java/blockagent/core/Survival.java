@@ -56,6 +56,58 @@ public final class Survival {
 
 	/** 吃一口要 32 tick(26.3 javap：Consumable.DEFAULT_CONSUME_SECONDS = 1.6 秒)；持續傷害算這段時間內會扣多少。 */
 	public static final int EAT_TICKS = 32;
+	/** 單一安全格擋角內、且附近無破盾斧怪時，副手可用盾牌對可擋遠程傷害的折減倍率。 */
+	public static final double SHIELD_DISCOUNT = 0.5;
+
+	/** 保護附魔分類(26.3 data/minecraft/enchantment 與 tags/damage_type)。 */
+	public enum DamageKind {
+		MELEE, PROJECTILE, FIRE, FIREBALL, EXPLOSION, FALL, MAGIC, SONIC
+	}
+
+	/**
+	 * 玩家身上四件護甲的保護附魔等級總和。26.3 data/minecraft/enchantment：
+	 * 保護 1/級、抗火／防爆／防彈射物 2/級、摔落保護 3/級，EPF 總計上限 20，減傷 {@code EPF / 25}(CombatRules.getDamageAfterMagicAbsorb)。
+	 * 僅音爆({@code sonic_boom})在 {@code bypasses_enchantments} 內不受保護減傷。
+	 */
+	public record Protection(int general, int fire, int blast, int projectile, int fall) {
+		public static final Protection NONE = new Protection(0, 0, 0, 0, 0);
+		public static final int MAX_EPF = 20;
+
+		public int epf(DamageKind kind) {
+			if (kind == DamageKind.SONIC) return 0;
+			int base = Math.max(0, general);
+			int extra = switch (kind) {
+				case PROJECTILE -> 2 * Math.max(0, projectile);
+				case FIRE -> 2 * Math.max(0, fire);
+				case FIREBALL -> 2 * Math.max(0, fire) + 2 * Math.max(0, projectile);
+				case EXPLOSION -> 2 * Math.max(0, blast);
+				case FALL -> 3 * Math.max(0, fall);
+				case MELEE, MAGIC, SONIC -> 0;
+			};
+			return Math.min(MAX_EPF, base + extra);
+		}
+	}
+
+	/** 扣掉保護附魔後的傷害(26.3 CombatRules.getDamageAfterMagicAbsorb：EPF 上限 20，最高減傷 80%)。 */
+	public static double damageAfterProtection(double damage, int epf) {
+		if (damage <= 0) return 0;
+		int clamped = Math.clamp(epf, 0, Protection.MAX_EPF);
+		return damage * (1.0 - clamped / 25.0);
+	}
+
+	/** 26.3 data/minecraft/enchantment/sharpness.json：1 級 +1.0，每升 1 級再 +0.5({@code 0.5 * level + 0.5})。 */
+	public static double sharpnessBonus(int level) {
+		return level <= 0 ? 0 : 0.5 * level + 0.5;
+	}
+
+	/**
+	 * 怪拿附魔弓射出的一箭傷害(難度調整前)。26.3 javap AbstractArrow.onHitEntity + data/minecraft/enchantment/power.json：
+	 * 力量每級在基礎傷害上加 {@code 1.0 + 0.5 * (level - 1)}，乘上速度 1.6 後取 ceil。
+	 */
+	public static double bowHit(int powerLevel) {
+		if (powerLevel <= 0) return ARROW_HIT;
+		return Math.ceil(1.6 * (2.22 + 0.5 * powerLevel + 0.5));
+	}
 
 	/**
 	 * 一下傷害(難度調整前)：扣護甲的部分和不扣護甲的部分(魔法、音爆)。怪造成的傷害全都照難度調整
@@ -153,10 +205,16 @@ public final class Survival {
 	 * </ul>
 	 */
 	public static Hit ranged(String id, Difficulty difficulty) {
+		return ranged(id, difficulty, 0);
+	}
+
+	/** 遠程一下(難度調整前)，弓手加上力量附魔等級 {@code powerLevel}。 */
+	public static Hit ranged(String id, Difficulty difficulty, int powerLevel) {
 		if (id == null) return DEFAULT_RANGED;
 		double hardBeam = difficulty == Difficulty.HARD ? 2 : 0;
 		return switch (id) {
-			case "skeleton", "stray", "bogged", "pillager", "piglin", "shulker" -> new Hit(4, 0);
+			case "skeleton", "stray", "bogged" -> new Hit(bowHit(powerLevel), 0);
+			case "pillager", "piglin", "shulker" -> new Hit(4, 0);
 			case "drowned" -> new Hit(8, 0);
 			case "blaze" -> new Hit(5, 0);
 			case "breeze" -> new Hit(1, 0);
@@ -169,15 +227,41 @@ public final class Survival {
 		};
 	}
 
+	/** 遠程怪對應的保護附魔分類(26.3 data/minecraft/tags/damage_type)。 */
+	public static DamageKind rangedDamageKind(String id) {
+		if (id == null) return DamageKind.PROJECTILE;
+		return switch (id) {
+			case "warden" -> DamageKind.SONIC;
+			case "witch", "evoker", "guardian", "elder_guardian" -> DamageKind.MAGIC;
+			case "blaze" -> DamageKind.FIREBALL;
+			case "ghast" -> DamageKind.EXPLOSION;
+			default -> DamageKind.PROJECTILE;
+		};
+	}
+
+	private static boolean defaultShieldable(String id) {
+		if (id == null) return true;
+		return switch (id) {
+			case "witch", "evoker", "guardian", "elder_guardian", "warden", "ghast" -> false;
+			default -> true;
+		};
+	}
+
 	/**
 	 * 周圍的一隻怪：生物 ID(不含命名空間)、離自己多遠、這時是不是在遠程攻擊(拿弓、弩、三叉戟，或本來就只會遠程)、看不看得到自己。
 	 * 遠程的看得到自己就算一發；近戰的 6 格內才算一下。
-	 * {@code meleeHit} 是讀到的實際近戰一下(難度調整前，扣護甲的部分；照手上武器 {@link #armedBase} 或大小 {@link #cubeHit} 算)，
+	 * {@code meleeHit} 是讀到的實際近戰一下(難度調整前，扣護甲的部分；照手上武器 {@link #armedBase}、鋒利附魔或大小 {@link #cubeHit} 算)，
 	 * NaN 表示照 {@link #melee} 的表。
+	 * {@code powerLevel}/{@code flame} 為附魔弓的力量等級與火焰(目標無抗火時另計吃一口期間著火傷害)；{@code shieldable} 表示該遠程攻擊可被盾牌正面格擋。
 	 */
-	public record Foe(String id, double distance, boolean ranged, boolean seesMe, double meleeHit) {
+	public record Foe(String id, double distance, boolean ranged, boolean seesMe, double meleeHit, int powerLevel,
+		boolean flame, boolean shieldable) {
 		public Foe(String id, double distance, boolean ranged, boolean seesMe) {
-			this(id, distance, ranged, seesMe, Double.NaN);
+			this(id, distance, ranged, seesMe, Double.NaN, 0, false, ranged && defaultShieldable(id));
+		}
+
+		public Foe(String id, double distance, boolean ranged, boolean seesMe, double meleeHit) {
+			this(id, distance, ranged, seesMe, meleeHit, 0, false, ranged && defaultShieldable(id));
 		}
 
 		/** 近戰這一下：讀到的實際值，沒有就照表。 */
@@ -192,6 +276,10 @@ public final class Survival {
 		public static Foe shooter(String id, double distance) {
 			return new Foe(id, distance, true, true);
 		}
+
+		public static Foe shooter(String id, double distance, boolean seesMe, int powerLevel, boolean flame, boolean shieldable) {
+			return new Foe(id, distance, true, seesMe, Double.NaN, powerLevel, flame, shieldable);
+		}
 	}
 
 	/**
@@ -203,11 +291,12 @@ public final class Survival {
 	 *   <li>溺水：氧氣 300 tick 用完後每 20 tick 扣 2(LivingEntity：氧氣到 −20 扣 2 並歸零)。</li>
 	 *   <li>凍傷：在細雪裡 140 tick 凍滿後每 40 tick 扣 1。</li>
 	 *   <li>餓：飢餓 0 時每 80 tick 扣 1(FoodData.tick；簡單難度剩 10、普通剩 1 就停，困難會餓死)。</li>
+	 *   <li>窒息：卡在方塊內每 tick 呼叫 hurtServer(inWall, 1.0f)，受 10 tick 無敵幀限制實際每 10 tick 扣 1(LivingEntity.baseTick / hurtServer)。</li>
 	 * </ul>
 	 * 這些都沒有造成者，不隨難度變，也都不扣護甲(data/minecraft/tags/damage_type/bypasses_armor)。
 	 */
 	public enum Bleed {
-		POISON(25, 1), WITHER(40, 1), ON_FIRE(20, 1), DROWNING(20, 2), FREEZING(40, 1), STARVING(80, 1);
+		POISON(25, 1), WITHER(40, 1), ON_FIRE(20, 1), DROWNING(20, 2), FREEZING(40, 1), STARVING(80, 1), SUFFOCATING(10, 1);
 
 		final int period;
 		final double damage;
@@ -222,44 +311,74 @@ public final class Survival {
 	public record Dot(Bleed kind, int amplifier) {
 		/** 吃一口(32 tick)期間最多扣多少：ceil(32 / 間隔) 次。 */
 		public double duringEat() {
+			return duringEat(Protection.NONE);
+		}
+
+		/** 吃一口(32 tick)期間扣掉保護附魔後最多扣多少。 */
+		public double duringEat(Protection prot) {
 			int period = Math.max(1, kind.period >> (kind == Bleed.POISON || kind == Bleed.WITHER ? amplifier : 0));
-			return Math.ceil((double) EAT_TICKS / period) * kind.damage;
+			double raw = Math.ceil((double) EAT_TICKS / period) * kind.damage;
+			DamageKind dk = kind == Bleed.ON_FIRE ? DamageKind.FIRE : DamageKind.MAGIC;
+			return damageAfterProtection(raw, prot.epf(dk));
 		}
 	}
 
 	/**
-	 * 停手線 = 6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。
+	 * 停手線 = 6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的 + 預期摔落傷害，上限 14。
 	 * <ul>
 	 *   <li>接下來會挨的幾下：6 格內最痛的兩隻近戰怪各一下，加上看得到自己的射手最痛的兩發。</li>
 	 *   <li>每一下用當前難度的傷害(26.3 Player.hurtServer：和平 0、簡單 min(÷2+1, 原值)、普通 ×1、困難 ×1.5)，
-	 *       扣護甲的部分扣掉護甲。</li>
-	 *   <li>龍算一隻近戰怪(不看距離)：取龍咬(扣護甲)和龍息一下(不扣護甲)較痛的那個。</li>
-	 *   <li>苦力怕不算(照爆炸範圍躲開)。盾、保護附魔都不算，實際挨的只會更少。</li>
+	 *       扣護甲的部分扣掉護甲，再依對應保護附魔減傷(音爆除外)。</li>
+	 *   <li>盾牌折減(僅可格擋遠程)：當副手有可用未冷卻盾牌、附近無破盾斧怪、且所有可擋遠程怪落在單一安全格擋角內時，
+	 *       可擋遠程傷害乘 {@link #SHIELD_DISCOUNT}；近戰、魔法／音爆、爆炸與夾擊不折減。</li>
+	 *   <li>手上不死圖騰不降低停手線，維持最後一道保險。</li>
+	 *   <li>龍算一隻近戰怪(不看距離)：取龍咬(扣護甲與保護)和龍息一下(不扣護甲、扣一般保護)較痛的那個。</li>
+	 *   <li>苦力怕不算(照爆炸範圍躲開)。</li>
 	 * </ul>
-	 *
-	 * @param dragon 正在打龍(龍還活著)
-	 * @param dots   身上正在扣血的來源
 	 */
 	public static double stopHp(Difficulty difficulty, int armor, double toughness, List<Foe> foes, boolean dragon, List<Dot> dots) {
+		return stopHp(difficulty, armor, toughness, Protection.NONE, foes, dragon, dots, false, 0);
+	}
+
+	public static double stopHp(Difficulty difficulty, int armor, double toughness, Protection prot, List<Foe> foes,
+		boolean dragon, List<Dot> dots, boolean shieldBlocksRanged, double incomingFall) {
+		Protection p = prot == null ? Protection.NONE : prot;
 		List<Double> melee = new ArrayList<>();
 		List<Double> ranged = new ArrayList<>();
 		for (Foe f : foes) {
 			if ("creeper".equals(f.id())) continue;
 			if (f.ranged()) {
-				if (f.seesMe()) ranged.add(taken(difficulty, ranged(f.id(), difficulty), armor, toughness));
+				if (f.seesMe()) {
+					double hit = taken(difficulty, ranged(f.id(), difficulty, f.powerLevel()), armor, toughness, p, rangedDamageKind(f.id()));
+					if (f.flame()) hit += new Dot(Bleed.ON_FIRE, 0).duringEat(p);
+					if (shieldBlocksRanged && f.shieldable()) hit *= SHIELD_DISCOUNT;
+					ranged.add(hit);
+				}
 			} else if (f.distance() <= MELEE_RANGE) {
-				melee.add(taken(difficulty, f.hit(), armor, toughness));
+				melee.add(taken(difficulty, f.hit(), armor, toughness, p, DamageKind.MELEE));
 			}
 		}
-		if (dragon) melee.add(Math.max(taken(difficulty, new Hit(DRAGON_BITE, 0), armor, toughness), difficulty.scaledHit(BREATH_HIT)));
+		if (dragon) {
+			double bite = taken(difficulty, new Hit(DRAGON_BITE, 0), armor, toughness, p, DamageKind.MELEE);
+			double breath = damageAfterProtection(difficulty.scaledHit(BREATH_HIT), p.epf(DamageKind.MAGIC));
+			melee.add(Math.max(bite, breath));
+		}
 		double next = top(melee, MAX_MELEE) + top(ranged, MAX_SHOOTERS);
-		for (Dot d : dots) next += d.duringEat();
+		for (Dot d : dots) next += d.duringEat(p);
+		if (incomingFall > 0) next += incomingFall;
 		return Math.min(MAX_STOP_HP, BASE_STOP_HP + next);
 	}
 
 	/** 挨一下實際掉多少：照難度調整後，扣護甲的部分扣掉護甲，再加不扣護甲的部分。 */
 	public static double taken(Difficulty difficulty, Hit hit, int armor, double toughness) {
-		return CombatPolicy.damageAfterArmor(difficulty.scaledHit(hit.armored()), armor, toughness) + difficulty.scaledHit(hit.unarmored());
+		return taken(difficulty, hit, armor, toughness, Protection.NONE, DamageKind.MELEE);
+	}
+
+	/** 挨一下實際掉多少：照難度調整、扣護甲後再套用保護附魔({@link DamageKind#SONIC} 不受保護減傷)。 */
+	public static double taken(Difficulty difficulty, Hit hit, int armor, double toughness, Protection prot, DamageKind kind) {
+		double raw = CombatPolicy.damageAfterArmor(difficulty.scaledHit(hit.armored()), armor, toughness)
+			+ difficulty.scaledHit(hit.unarmored());
+		return damageAfterProtection(raw, (prot == null ? Protection.NONE : prot).epf(kind));
 	}
 
 	private static double top(List<Double> hits, int n) {
@@ -304,9 +423,19 @@ public final class Survival {
 		return hunger > SPRINT_MIN_HUNGER;
 	}
 
+	/** 26.3 MobEffects.SLOWNESS：每級對移動速度施加 −15%(ADD_MULTIPLIED_TOTAL)。 */
+	public static double slownessFactor(int amplifier) {
+		return amplifier < 0 ? 1.0 : Math.max(0.0, 1.0 - 0.15 * (amplifier + 1));
+	}
+
 	/** 跑不掉的速度門檻：能衝刺時 0.9 × 0.2806 = 0.2525 格/tick，不能衝刺時 0.9 × 0.2159 = 0.1943。 */
 	public static double outrunSpeed(boolean canSprint) {
-		return OUTRUN_RATIO * (canSprint ? SPRINT_SPEED : WALK_SPEED);
+		return outrunSpeed(canSprint, 1.0);
+	}
+
+	/** 同上，另乘自身移動速度倍率(緩速、迅捷等效果)。 */
+	public static double outrunSpeed(boolean canSprint, double speedMultiplier) {
+		return OUTRUN_RATIO * (canSprint ? SPRINT_SPEED : WALK_SPEED) * Math.max(0.0, speedMultiplier);
 	}
 
 	/**
@@ -314,7 +443,12 @@ public final class Survival {
 	 * 跑不掉就不逃，原地打、舉盾，邊打邊找空檔吃；其他情況才跑開。
 	 */
 	public static boolean cannotOutrun(List<Chaser> chasers, boolean canSprint) {
-		double limit = outrunSpeed(canSprint);
+		return cannotOutrun(chasers, canSprint, 1.0);
+	}
+
+	/** 同上，另帶自身移動速度倍率({@link #slownessFactor} 或實際移動速度屬性倍率)。 */
+	public static boolean cannotOutrun(List<Chaser> chasers, boolean canSprint, double speedMultiplier) {
+		double limit = outrunSpeed(canSprint, speedMultiplier);
 		for (Chaser c : chasers) {
 			if (c.distance() <= OUTRUN_RANGE && (c.teleports() || c.groundSpeed() >= limit)) return true;
 		}

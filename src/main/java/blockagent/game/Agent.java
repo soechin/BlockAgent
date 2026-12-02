@@ -253,8 +253,44 @@ public final class Agent {
 				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
 				.withStyle(net.minecraft.ChatFormatting.RED));
 		}
-				events.add("world_joined", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("world", worldKey).put("memory", memory.size())
+		events.add("world_joined", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started" + (memory.size() > 0 ? ", then memory_read" : ""));
+	}
+
+	/**
+	 * 在同一個世界內重置代理的所有工作階段與暫態紀錄，回到剛進世界的 {@code READY} 狀態(供共享測試世界池在場地切換時使用)。
+	 */
+	public void resetInWorld() {
+		control.stopEverything("world reset");
+		worldEpoch++;
+		events.drainAll();
+		events.takeDroppedCount();
+		tracker.reset();
+		respawn.reset();
+		guard.clearCache();
+		lastEyeThrow = null;
+		ledger.clearAll();
+		memory.clear();
+		synchronized (plan) {
+			plan.clear();
+			planRevision++;
+		}
+		synchronized (recentProblems) {
+			recentProblems.clear();
+		}
+		reflexes.resetEnabled();
+		observation.resetWorld();
+		danger.clear();
+		burnEdges.clear();
+		blazeWatch.clear();
+		meleeWatch.clear();
+		chat.clear();
+		archery.disconnect();
+		setStatusText("");
+		session.enterWorld();
+		Bari.applySettings();
+		events.add("world_joined", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("world", worldKey).put("memory", memory.size())
+			+ " | AI not started yet | hint=wait_events until session_started");
 	}
 
 	public void onDisconnect(Minecraft mc) {

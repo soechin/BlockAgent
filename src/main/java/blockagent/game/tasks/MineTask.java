@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
@@ -35,8 +36,8 @@ public final class MineTask extends Task {
 	private BlockPos lastMined;
 	private BlockPos pickupKey;
 	private static final int PICKUP_TICKS = 60;
-	/** 採礦啟動著卻一直沒有可走的路、原地沒挖到東西，超過這麼久就當作受困(R8)。 */
-	static final int TRAPPED_TICKS = 160;
+	/** 採礦啟動著卻一直沒有可走的路、原地沒挖到東西，超過走路門檻(10 秒)就當作受困。 */
+	static final int TRAPPED_TICKS = StuckPolicy.Category.WALK.ticks();
 	private int trappedTicks;
 	private BlockPos trappedAnchor;
 	private int trappedMined;
@@ -136,6 +137,11 @@ public final class MineTask extends Task {
 		return true;
 	}
 
+	@Override
+	public StuckPolicy.Category stuckCategory() {
+		return StuckPolicy.Category.WORK;
+	}
+
 	private boolean ensureTool(Minecraft mc) {
 		if (blockagent.game.Creative.isCreative(mc)) return true;
 		BlockState st = blocks.getFirst().defaultBlockState();
@@ -201,7 +207,7 @@ public final class MineTask extends Task {
 		}
 		if (agent.tick() % 10 == 0 && !ensureTool(mc)) return;
 		if (!Bari.b().getMineProcess().isActive()) {
-			if (++idleTicks > 20) {
+			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS) {
 				BlockPos o = origin;
 				int scanRadius = search ? 48 : radius;
 				java.util.function.Predicate<BlockPos> inRange = p -> search || o == null

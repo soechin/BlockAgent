@@ -83,11 +83,7 @@ public final class PlaceTask extends Task {
 	}
 
 	private void turn(Minecraft mc) {
-		var p = mc.player;
-		p.setYRot(plan.yaw());
-		p.setXRot(plan.pitch());
-		p.yRotO = plan.yaw();
-		p.xRotO = plan.pitch();
+		Moves.lookAngles(mc.player, plan.yaw(), plan.pitch());
 	}
 
 	@Override

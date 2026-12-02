@@ -313,4 +313,64 @@ class HazardsTest {
 		assertFalse(Hazards.pathContact(b, 30, 0, 30));
 		assertFalse(Hazards.pathContact(b, 40, 0, 40));
 	}
+
+	// ---- R49：摔落保護、飄浮後摔落、擊退危險、爆炸露出比例 ----
+
+	@Test
+	void fallDamageWithProtection() {
+		// 摔 23 格原傷 20；摔落保護 IV(EPF 12)減傷 48% → 10.4；加上全身保護 IV 達上限 EPF 20 減傷 80% → 4.0
+		assertEquals(10.4, Hazards.fallDamage(23, "stone", 12), 1e-9);
+		assertEquals(4.0, Hazards.fallDamage(23, "stone", 20), 1e-9);
+		assertEquals(4.0, Hazards.fallDamage(23, "stone", 28), 1e-9);
+		assertEquals(0.0, Hazards.fallDamage(23, "water", 0), 1e-9);
+	}
+
+	@Test
+	void levitationFallPrediction() {
+		// 界伏蚌飄浮 I(amplifier=0)200 tick(10 秒)：約上升 9.1 格，平地摔落約 6 點傷害
+		double rise = Hazards.levitationPeakRise(0, 0, 200, Double.POSITIVE_INFINITY);
+		assertTrue(rise > 8.5 && rise < 10.0, "飄浮 I 10 秒上升約 9 格，實際=" + rise);
+		double dmg = Hazards.levitationFallDamage(0, 0, 0, 200, Double.POSITIVE_INFINITY, "stone", false, 0);
+		assertTrue(dmg >= 5 && dmg <= 7, "從平地飄浮 10 秒摔傷應在 5–7，實際=" + dmg);
+		// 有 2 格天花板淨空：最多只升 2 格，摔落 ≤ 3 格不扣血
+		assertEquals(2.0, Hazards.levitationPeakRise(0, 0, 200, 2.0), 1e-9);
+		assertEquals(0.0, Hazards.levitationFallDamage(0, 0, 0, 200, 2.0, "stone", false, 0), 1e-9);
+		// 有緩降效果：摔傷 0
+		assertEquals(0.0, Hazards.levitationFallDamage(10, 0, 1, 200, Double.POSITIVE_INFINITY, "stone", true, 0), 1e-9);
+		// 有摔落保護 IV(EPF 12)明顯減傷
+		assertEquals(dmg * (1.0 - 12.0 / 25.0),
+			Hazards.levitationFallDamage(0, 0, 0, 200, Double.POSITIVE_INFINITY, "stone", false, 12), 1e-9);
+	}
+
+	@Test
+	void knockbackDistanceAndDangerProjection() {
+		double base = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH, 0, 0);
+		double kb2 = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH, 2, 0);
+		double netherite = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH, 0, 0.4);
+		double fullResist = Hazards.knockbackDistance(Hazards.BASE_KNOCKBACK_STRENGTH, 2, 1.0);
+		assertTrue(base > 1.0 && kb2 > base * 3.0);
+		assertEquals(base * 0.6, netherite, 1e-9);
+		assertEquals(0.0, fullResist, 1e-9);
+
+		// 玩家在 (0.5, 64, 0.5)，被朝 +x 推開：+2 格處有岩漿／仙人掌／深坑
+		Hazards.KnockbackProbe hazardAtTwo = (bx, by, bz) -> bx == 2 && bz == 0;
+		assertFalse(Hazards.knockbackEndangers(0.5, 64, 0.5, 1, 0, 1.0, hazardAtTwo));
+		assertTrue(Hazards.knockbackEndangers(0.5, 64, 0.5, 1, 0, 2.0, hazardAtTwo));
+		// 反方向(-x)安全
+		assertFalse(Hazards.knockbackEndangers(0.5, 64, 0.5, -1, 0, 4.0, hazardAtTwo));
+		// 完全抗擊退(距離 0)不觸發
+		assertFalse(Hazards.knockbackEndangers(0.5, 64, 0.5, 1, 0, 0.0, hazardAtTwo));
+	}
+
+	@Test
+	void seenPercentExplosionOcclusion() {
+		DragonPolicy.Box player = box(0.5, 64, 0.5, 0.6, 1.8);
+		// 全無遮擋：1.0
+		assertEquals(1.0, Hazards.seenPercent(4.5, 64.5, 0.5, player, (ax, ay, az, bx, by, bz) -> true), 1e-9);
+		// 完全被牆擋住：0.0
+		assertEquals(0.0, Hazards.seenPercent(4.5, 64.5, 0.5, player, (ax, ay, az, bx, by, bz) -> false), 1e-9);
+		// 只有頭上半段(y >= 65)看得到爆炸中心：部分露出(介於 0 與 1 之間)
+		double partial = Hazards.seenPercent(4.5, 65.5, 0.5, player, (ax, ay, az, bx, by, bz) -> ay >= 65.0);
+		assertTrue(partial > 0.2 && partial < 0.8, "半身掩體露出應在 0.2–0.8，實際=" + partial);
+	}
 }

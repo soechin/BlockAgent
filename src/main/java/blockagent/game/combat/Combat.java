@@ -7,6 +7,7 @@ import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.Ballistics;
 import blockagent.core.CombatPolicy;
 import blockagent.core.Hazards;
+import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
@@ -34,7 +35,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
@@ -82,8 +82,6 @@ public final class Combat {
 	public static final double MELEE_RANGE = 8;
 	/** 對近戰敵對怪起手拉弓的最低距離(格)。 */
 	public static final double BOW_START_MIN_DIST = 6;
-	/** 走不近：這麼多 tick 沒有更接近(砍中或擋箭時重算，R2)。 */
-	private static final int STALL_TICKS = 60;
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
 	private static final double BLAZE_UNDER = 2.0;
 	/** 近戰怪還要這麼多 tick 以上才能出手才放盾砍：砍一下、再舉盾要 5 tick 生效，再留伺服器延遲(7 tick 實測還會被打到)。 */
@@ -373,7 +371,7 @@ public final class Combat {
 	public static CombatPolicy.Fighter assess(LocalPlayer p, double stopHp) {
 		Inv.Weapon w = Inv.bestWeapon(p, s -> true);
 		return new CombatPolicy.Fighter((float) SurvivalScan.hp(p), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
-			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), SurvivalScan.difficulty(p), p.getAttributeValue(Attributes.ARMOR_TOUGHNESS), stopHp);
+			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), SurvivalScan.difficulty(p), Inv.armorToughness(p), stopHp, Inv.wornProtection(p));
 	}
 
 	public static boolean hardDifficulty(LocalPlayer player) {
@@ -842,8 +840,10 @@ public final class Combat {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
 		List<CombatPolicy.MeleeThreat> others = meleeThreatsNear(mc);
 		List<LivingEntity> shooters = archersSeeingMe(mc);
+		int targetArmor = Inv.wornArmor(target);
+		double targetToughness = Inv.armorToughness(target);
 		if (los && target instanceof Enemy && Bow.canShoot(target) && (d > BOW_START_MIN_DIST || keepDrawing(mc.player, d, CombatPolicy.BOW_CONTINUE_MIN_DIST))
-			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false))
+			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false), targetArmor, targetToughness)
 			&& shoot(mc, "bow_first", 4.5)) return;
 		List<CombatPolicy.MeleeThreat> melee = others;
 		// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
@@ -854,8 +854,8 @@ public final class Combat {
 		double exposed = rangedPressure(mc, shooters, me, me.shield(), !melee.isEmpty());
 		// 主動狩獵(hunting)滿血時照常開打；血量已降到回血線以下又打不贏時及時脫身，避免硬追高傷地獄怪陣亡
 		if ((!hunting || me.hard() || me.hp() < Survival.recoverHp(me.stopHp())) && !cannotOutrun(mc)
-			&& !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false)) {
-			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false), melee.size(), exposed);
+			&& !CombatPolicy.worthFighting(me, target.getHealth(), d, melee, exposed, false, targetArmor, targetToughness)) {
+			logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, false, targetArmor, targetToughness), melee.size(), exposed);
 			startEscape("disengage_outmatched");
 			escape(mc);
 			return;
@@ -913,14 +913,13 @@ public final class Combat {
 	private void footwork(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (jumpedForCrit && !p.onGround()) return;
-		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		if (!p.onGround()) return;
 		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
 		if (plan.cornered() && hasShield(mc) && !Threats.bodySlams(plan.front())) {
 			halt();
 			// 站位的方向是相對面向目標算的：轉向別的怪擋時就不照它走(按鍵拆出來的方向會偏)
 			boolean faceOther = plan.front() != null && plan.front() != target;
-			if (faceOther) Moves.lookAt(p, plan.front().getBoundingBox().getCenter());
+			Moves.lookAt(p, (faceOther ? plan.front() : target).getBoundingBox().getCenter());
 			raiseShield(mc);
 			tactic("cornered_shield");
 			if (plan.step() != null && !faceOther) press(mc, plan.step());
@@ -938,13 +937,14 @@ public final class Combat {
 			}
 		}
 		// 一步一步走不近(目標站在高一格、中間有坑)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去
-		if (plan.step() == null && !inReach(mc) && noCloserTicks > 20 && plan.safeNow() >= 2 * Footwork.MARGIN) {
+		if (plan.step() == null && !inReach(mc) && noCloserTicks >= StuckPolicy.IDLE_CONFIRM_TICKS && plan.safeNow() >= 2 * Footwork.MARGIN) {
 			relaxShield(mc);
 			tactic("melee");
 			approach(mc);
 			return;
 		}
 		halt();
+		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		relaxShield(mc);
 		if (plan.step() != null) press(mc, plan.step());
 		tactic(plan.why());
@@ -1017,6 +1017,7 @@ public final class Combat {
 	 */
 	private boolean spaceOut(Minecraft mc) {
 		if (target instanceof Ravager r && r.getStunnedTick() > 0) {
+			halt();
 			lowerShield(mc);
 			Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
 			tactic("hit_stunned");
@@ -1392,10 +1393,13 @@ public final class Combat {
 		double exposed = rangedPressure(mc, archers, me, me.shield(), !melee.isEmpty());
 		double shooters = rangedPressure(mc, archers, me, false, false);
 		boolean canShoot = me.bow() && los && clearShot(mc.player);
-		CombatPolicy.RangedStance st = CombatPolicy.rangedStance(me, d, canShoot, noCloserTicks > STALL_TICKS, target.getHealth(),
-			melee, exposed, shooters);
+		boolean stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
+		int targetArmor = Inv.wornArmor(target);
+		double targetToughness = Inv.armorToughness(target);
+		CombatPolicy.RangedStance st = CombatPolicy.rangedStance(me, d, canShoot, stalled, target.getHealth(),
+			melee, exposed, shooters, targetArmor, targetToughness);
 		if (canShoot && keepDrawing(mc.player, d, 5)
-			&& CombatPolicy.worthShooting(me, target.getHealth(), melee, shooters)) st = CombatPolicy.RangedStance.SHOOT;
+			&& CombatPolicy.worthShooting(me, target.getHealth(), melee, shooters, targetArmor, targetToughness)) st = CombatPolicy.RangedStance.SHOOT;
 		if (hunting && !me.hard() && st == CombatPolicy.RangedStance.COVER) {
 			st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
 		}
@@ -1406,7 +1410,7 @@ public final class Combat {
 		if (st != CombatPolicy.RangedStance.AMBUSH) ambushing = false;
 		if (st == CombatPolicy.RangedStance.SHOOT) {
 			if (shoot(mc, "bow_duel", 5)) return;
-			st = CombatPolicy.rangedStance(me, d, false, noCloserTicks > STALL_TICKS, target.getHealth(), melee, exposed, shooters);
+			st = CombatPolicy.rangedStance(me, d, false, stalled, target.getHealth(), melee, exposed, shooters, targetArmor, targetToughness);
 			if (hunting && !me.hard() && st == CombatPolicy.RangedStance.COVER) st = CombatPolicy.RangedStance.CHARGE;
 		}
 		if (st == CombatPolicy.RangedStance.AMBUSH) {
@@ -1414,7 +1418,10 @@ public final class Combat {
 			return;
 		}
 		if (st == CombatPolicy.RangedStance.COVER) {
-			if (!outmatched) logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true), melee.size(), exposed);
+			if (!outmatched) {
+				logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true, targetArmor, targetToughness),
+					melee.size(), exposed);
+			}
 			startEscape("back_off");
 			escape(mc);
 			return;
@@ -1642,6 +1649,8 @@ public final class Combat {
 		double pressure = 0;
 		for (LivingEntity a : archers) {
 			double rate = a instanceof AbstractSkeleton ? me.difficulty().skeletonRate() : 1;
+			int power = Inv.enchantLevel(SurvivalScan.bowInHand(a), "power");
+			if (power > 0) rate *= Survival.bowHit(power) / Survival.ARROW_HIT;
 			if (!shield || !Threats.shieldBlocks(a)) {
 				pressure += rate;
 				continue;
@@ -1767,7 +1776,8 @@ public final class Combat {
 
 	private boolean worthShooting(Minecraft mc) {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
-		return CombatPolicy.worthShooting(me, target.getHealth(), meleeThreatsNear(mc), rangedPressure(mc, archersSeeingMe(mc), me, false, false));
+		return CombatPolicy.worthShooting(me, target.getHealth(), meleeThreatsNear(mc),
+			rangedPressure(mc, archersSeeingMe(mc), me, false, false), Inv.wornArmor(target), Inv.armorToughness(target));
 	}
 
 	private static boolean keepDrawing(LocalPlayer player, double distance, double minimum) {
@@ -1808,11 +1818,15 @@ public final class Combat {
 			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= 14 && target.distanceTo(p) <= releaseDistance) {
 				return releaseArrow(mc, label);
 			}
-			if (!clearShot(p) || !Bow.aim(p, target, Ballistics.ARROW)) {
+			if (!clearShot(p)) {
 				drawStopReason = "trajectory_blocked";
 				return false;
 			}
 			halt();
+			if (!Bow.aim(p, target, Ballistics.ARROW)) {
+				drawStopReason = "trajectory_blocked";
+				return false;
+			}
 			tactic(kiteWhileDrawing(mc) ? "kite_draw" : label);
 			shooting = true;
 			return true;
@@ -1822,7 +1836,7 @@ public final class Combat {
 		boolean crossbow = crossbowSlot >= 0;
 		if (!crossbow && !Bow.bowAndAmmo(p)) return false;
 		Ballistics.Model model = Bow.model(crossbow);
-		if (!Bow.hasClearShot(p, target, model) || !Bow.aim(p, target, model)) return false;
+		if (!Bow.hasClearShot(p, target, model)) return false;
 		if (p.isUsingItem()) {
 			if (p.getUsedItemHand() != InteractionHand.OFF_HAND) return false;
 			lowerShield(mc);
@@ -1836,6 +1850,7 @@ public final class Combat {
 			return false;
 		}
 		halt();
+		if (!Bow.aim(p, target, model)) return false;
 		tactic(label);
 		if (crossbow) {
 			if (!crossbowAimSettled(p)) return true;
@@ -1891,11 +1906,15 @@ public final class Combat {
 			drawStopReason = "no_ammo";
 			return false;
 		}
-		if (!Bow.canShoot(target) || model == null || model.speed() < 0.3 || !Bow.hasClearShot(p, target, model) || !Bow.aim(p, target, model)) {
+		if (!Bow.canShoot(target) || model == null || model.speed() < 0.3 || !Bow.hasClearShot(p, target, model)) {
 			drawStopReason = "trajectory_blocked";
 			return false;
 		}
 		halt();
+		if (!Bow.aim(p, target, model)) {
+			drawStopReason = "trajectory_blocked";
+			return false;
+		}
 		if (!agent.guard.canShoot(p, model, p.getUseItem()).allowed()) {
 			tactic("hold_fire_protected_in_line");
 			drawStopReason = "protected_in_line";

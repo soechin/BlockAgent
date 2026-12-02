@@ -43,6 +43,11 @@ public final class Memory {
 		file = null;
 	}
 
+	public synchronized void clear() {
+		entries.clear();
+		if (file != null) save();
+	}
+
 	public synchronized boolean loaded() {
 		return file != null;
 	}

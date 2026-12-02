@@ -8,6 +8,8 @@ import blockagent.core.CombatPolicy;
 import blockagent.core.DragonPolicy;
 import blockagent.core.Event;
 import blockagent.core.Hazards;
+import blockagent.core.StuckPolicy;
+import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -41,6 +43,7 @@ import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
@@ -196,8 +199,18 @@ public final class Reflexes {
 		resetEnabled();
 	}
 
-	public void resetEnabled() {
+	public synchronized void resetEnabled() {
 		for (Kind k : Kind.values()) enabled.put(k, true);
+		defenseCooldown.clear();
+		resetDefenseLoot();
+		history.clear();
+		historyTask = null;
+		unstuckAttempts = 0;
+		unstuckProgressCount = 0;
+		preparedFor.clear();
+		retreatQuietUntil = 0;
+		retreatQuietFrom = 0;
+		lavaQuietUntil = 0;
 	}
 
 	public boolean isLocked(Kind k) {
@@ -290,7 +303,7 @@ public final class Reflexes {
 		agent.blazeWatch.tick(mc, agent.tick());
 		agent.meleeWatch.tick(mc, agent.tick());
 		history.addLast(p.position());
-		while (history.size() > 200) history.removeFirst();
+		while (history.size() > StuckPolicy.Category.WALK.ticks()) history.removeFirst();
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
 		if (agent.tick() % 10 == 0) {
@@ -389,7 +402,7 @@ public final class Reflexes {
 				if (!agent.tasks.hasRunningTask() && burnTouches(mc)) return "burn_adjacent";
 			}
 			case BLAST_AVOID -> {
-				double d = nearestLitTnt(mc, null);
+				double d = nearestLitTnt(mc);
 				if (Hazards.explosionTouches(Hazards.TNT_POWER, d)) return "lit_tnt dist=" + Combat.fmt(d);
 			}
 			case BREATH_AVOID -> {
@@ -437,11 +450,11 @@ public final class Reflexes {
 			}
 			case UNSTUCK -> {
 				Task t = agent.tasks.current();
-				// 站著不動但任務有進展(例如站在原地一直放方塊)不算卡住；正在破塊時門檻放寬至 20 秒避免打斷水中慢速挖掘
+				// 站著不動但任務有進展不算卡住；走路 10 秒、破塊或施工挖掘 20 秒(StuckPolicy)
 				if (t != null && t.moves() && !p.isPassenger() && !history.isEmpty()) {
 					boolean destroying = mc.gameMode != null && mc.gameMode.isDestroying();
-					return CombatPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history.size(),
-						history.peekFirst().distanceTo(p.position()), destroying);
+					return StuckPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history.size(),
+						history.peekFirst().distanceTo(p.position()), t.stuckCategory(), destroying);
 				}
 			}
 		}
@@ -799,28 +812,80 @@ public final class Reflexes {
 		return Math.ceil(2 * Hazards.TNT_POWER) + 2;
 	}
 
-	/**
-	 * 點燃的 TNT(PrimedTnt；威力是伺服器的欄位，客戶端看不到，照原版預設 4)離腳最近多遠，跑開距離內沒有回傳正無限大。
-	 * at 不是 null 時把跑開距離內的 TNT 位置放進去。
-	 */
-	private static double nearestLitTnt(Minecraft mc, List<BlockPos> at) {
+	/** 點燃的 TNT(PrimedTnt；威力照原版預設 4)離腳最近多遠，跑開距離內沒有回傳正無限大。 */
+	private static double nearestLitTnt(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		double best = Double.POSITIVE_INFINITY, range = blastFlee();
 		for (PrimedTnt t : mc.level.getEntitiesOfClass(PrimedTnt.class, p.getBoundingBox().inflate(range), Entity::isAlive)) {
 			double d = t.position().distanceTo(p.position());
-			if (d > range) continue;
-			best = Math.min(best, d);
-			if (at != null) at.add(t.blockPosition());
+			if (d <= range) best = Math.min(best, d);
 		}
 		return best;
 	}
 
-	/** 往遠離所有點燃的 TNT 的方向跑到範圍外 2 格。 */
+	/**
+	 * 往遠離所有點燃的 TNT 的方向跑到範圍外 2 格；若最短引信已來不及跑出 8 格爆炸半徑(例如連鎖點燃的短引信 TNT)，
+	 * 以 {@link HazardScan#explosionDamageAt}(內含 {@code getSeenPercent})在可達距離內優先挑能靠方塊遮擋降傷的掩體格。
+	 */
 	private void fleeBlast(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		double range = blastFlee();
+		List<PrimedTnt> tnts = new ArrayList<>();
 		List<BlockPos> from = new ArrayList<>();
-		nearestLitTnt(mc, from);
-		if (from.isEmpty()) return;
-		path(new GoalRunAway(blastFlee(), from.toArray(new BlockPos[0])));
+		double minDist = Double.POSITIVE_INFINITY;
+		int minFuse = Integer.MAX_VALUE;
+		for (PrimedTnt t : mc.level.getEntitiesOfClass(PrimedTnt.class, p.getBoundingBox().inflate(range), Entity::isAlive)) {
+			double d = t.position().distanceTo(p.position());
+			if (d > range) continue;
+			tnts.add(t);
+			from.add(t.blockPosition());
+			minDist = Math.min(minDist, d);
+			minFuse = Math.min(minFuse, t.getFuse());
+		}
+		if (tnts.isEmpty()) return;
+		double needed = Math.max(0, 2 * Hazards.TNT_POWER - minDist);
+		double canRun = Survival.SPRINT_SPEED * Math.max(0, minFuse - 4);
+		if (needed > canRun) {
+			BlockPos cover = bestBlastCover(mc, tnts, Math.max(2, (int) Math.ceil(canRun) + 2));
+			if (cover != null && !cover.equals(p.blockPosition())) {
+				path(new GoalBlock(cover));
+				return;
+			}
+		}
+		path(new GoalRunAway(range, from.toArray(new BlockPos[0])));
+	}
+
+	private BlockPos bestBlastCover(Minecraft mc, List<PrimedTnt> tnts, int radius) {
+		LocalPlayer p = mc.player;
+		BlockPos feet = p.blockPosition();
+		int blastEpf = Inv.wornProtection(p).epf(Survival.DamageKind.EXPLOSION);
+		double hereDmg = totalBlastDamage(mc, tnts, p.getBoundingBox(), p, blastEpf);
+		if (hereDmg <= 0) return null;
+		double bestDmg = hereDmg - 1.0;
+		double bestDistSq = Double.MAX_VALUE;
+		BlockPos best = null;
+		double halfW = p.getBbWidth() / 2.0, height = p.getBbHeight();
+		for (BlockPos b : BlockPos.betweenClosed(feet.offset(-radius, -1, -radius), feet.offset(radius, 1, radius))) {
+			double dSq = b.distSqr(feet);
+			if (dSq > (double) radius * radius || !HazardScan.standable(mc.level, b) || HazardScan.burnTouches(mc.level, b)) continue;
+			AABB box = new AABB(b.getX() + 0.5 - halfW, b.getY(), b.getZ() + 0.5 - halfW,
+				b.getX() + 0.5 + halfW, b.getY() + height, b.getZ() + 0.5 + halfW);
+			double dmg = totalBlastDamage(mc, tnts, box, p, blastEpf);
+			if (dmg < bestDmg - 0.1 || (Math.abs(dmg - bestDmg) <= 0.1 && dSq < bestDistSq)) {
+				bestDmg = dmg;
+				bestDistSq = dSq;
+				best = b.immutable();
+			}
+		}
+		return best;
+	}
+
+	private static double totalBlastDamage(Minecraft mc, List<PrimedTnt> tnts, AABB box, LocalPlayer p, int blastEpf) {
+		double sum = 0;
+		for (PrimedTnt t : tnts) {
+			sum += HazardScan.explosionDamageAt(mc.level, t.position(), Hazards.TNT_POWER, box, p, blastEpf);
+		}
+		return sum;
 	}
 
 	private static double breathEdge(Minecraft mc) {
@@ -873,7 +938,7 @@ public final class Reflexes {
 			// 離雲邊 ≥ 1 才算離開；還在走向落腳點(離邊 1.5)時走到再結束，免得停在雲邊又被變大的雲罩住(R44)
 			// 範圍外才算離開；還在跑時跑到範圍外 2 格(同躲膨脹的苦力怕)再結束
 			case BLAST_AVOID -> {
-				double d = nearestLitTnt(mc, null);
+				double d = nearestLitTnt(mc);
 				yield !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !Bari.busy());
 			}
 			case BREATH_AVOID -> {
@@ -959,7 +1024,7 @@ public final class Reflexes {
 			}
 			case LAVA_AVOID -> actLavaAvoid(mc);
 			case BLAST_AVOID -> {
-				if (!Bari.busy() && activeTicks % 10 == 0) fleeBlast(mc);
+				if (activeTicks % 10 == 0 || (!Bari.busy() && activeTicks % 4 == 0)) fleeBlast(mc);
 			}
 			case BREATH_AVOID -> {
 				// 雲在變大：走向的落腳點離雲邊不到 1.5 了，或沒在走，就用當下的半徑重挑
@@ -981,14 +1046,13 @@ public final class Reflexes {
 						}
 					}
 					if (ground != null && Inv.selectInHand(mc, s -> s.is(Items.WATER_BUCKET))) {
-						Moves.lookAt(p, Vec3.atCenterOf(ground).add(0, 0.5, 0));
-						p.setXRot(90f);
+						Moves.lookAtWithPitch(p, Vec3.atCenterOf(ground).add(0, 0.5, 0), 90f);
 						if (p.blockPosition().getY() - ground.getY() <= 3) {
 							bucketPlaced = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction();
 						}
 					}
 				} else if (p.onGround() && Inv.selectInHand(mc, s -> s.is(Items.BUCKET))) {
-					p.setXRot(90f);
+					Moves.lookAngles(p, p.getYRot(), 90f);
 					mc.gameMode.useItem(p, InteractionHand.MAIN_HAND); // 把水舀回來
 				}
 			}
@@ -1034,7 +1098,7 @@ public final class Reflexes {
 			return;
 		}
 		if (unstuckRunAwayAt >= 0) {
-			if (CombatPolicy.unstuckEscapeTimedOut(activeTicks, unstuckRunAwayAt)) end(mc, "still_stuck");
+			if (StuckPolicy.unstuckEscapeTimedOut(activeTicks, unstuckRunAwayAt)) end(mc, "still_stuck");
 			return;
 		}
 		if (activeTicks == 1 && p.isInWater()) {
@@ -1042,7 +1106,7 @@ public final class Reflexes {
 			if (!unstuckShore.start(mc, agent.tick() + 100, null, false)) startUnstuckRunAway(p);
 			return;
 		}
-		int digDeadline = 10 + CombatPolicy.UNSTUCK_DIG_LIMIT_TICKS;
+		int digDeadline = 10 + StuckPolicy.UNSTUCK_DIG_LIMIT_TICKS;
 		if (activeTicks < 10) {
 			mc.options.keyJump.setDown(true);
 		} else if (activeTicks == 10) {
@@ -1378,15 +1442,15 @@ public final class Reflexes {
 			text += (cancelTask ? " task_cancelled=" : " task_resumed=") + blockagent.mcp.Kv.quote(interruptedTask);
 		}
 		if (k == Kind.UNSTUCK) {
-			if (CombatPolicy.shouldReportUnstuckFailure(how, unstuckAttempts)) {
+			if (StuckPolicy.shouldCancelAfterUnstuck(how, unstuckAttempts)) {
 				unstuckAttempts = 0;
 				unstuckProgressCount = 0;
 				if (suspendedTask) {
 					agent.tasks.resume();
 					suspendedTask = false;
 				}
-				agent.tasks.interrupt("unstuck (failed 3 times; PATH_BLOCKED)");
-				text += " unstuck_failed=3 task_failed=true";
+				agent.tasks.interrupt(blockagent.mcp.ErrorCode.PATH_BLOCKED, "unstuck (failed " + StuckPolicy.MAX_ATTEMPTS + " times)");
+				text += " unstuck_failed=" + StuckPolicy.MAX_ATTEMPTS + " task_failed=true";
 			}
 			history.clear();
 		}

@@ -3,6 +3,7 @@ package blockagent.game;
 import blockagent.core.CombatPolicy;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
+import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -17,11 +18,14 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.Enderman;
+import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.cubemob.AbstractCubeMob;
 import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -71,8 +75,12 @@ public final class SurvivalScan {
 		cachedPlayer = mc.player;
 		cachedOutrun = null;
 		LocalPlayer p = mc.player;
-		cachedStop = Survival.stopHp(difficulty(p), Inv.wornArmor(p), p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),
-			foes(mc, agent.observation.attacker(mc)), dragonNear(mc), dots(p));
+		Entity attacker = agent.observation.attacker(mc);
+		Survival.Protection prot = Inv.wornProtection(p);
+		boolean shieldBlocks = shieldBlocksRanged(mc, attacker);
+		double incomingFall = HazardScan.predictedLevitationFallDamage(p);
+		cachedStop = Survival.stopHp(difficulty(p), Inv.wornArmor(p), Inv.armorToughness(p), prot,
+			foes(mc, attacker), dragonNear(mc), dots(p), shieldBlocks, incomingFall);
 	}
 
 	/** 停手線(§5.1)：6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。 */
@@ -98,18 +106,24 @@ public final class SurvivalScan {
 	}
 
 	/**
-	 * 周圍的怪(威脅，{@link Threats#isThreat})：近戰的照手上的武器或身體大小算實際一下(R49)，遠程的看牠打不打得到、看不看得到自己。
+	 * 周圍的怪(威脅，{@link Threats#isThreat})：近戰的照手上的武器、鋒利附魔或身體大小算實際一下，
+	 * 遠程的看牠打不打得到、看不看得到自己，並讀弓的力量與火焰附魔。
 	 * 遠程或近戰照 {@link Threats#ranged}(手上拿弓、弩、三叉戟，或本來就只會遠程)。
 	 */
 	public static List<Survival.Foe> foes(Minecraft mc, Entity attacker) {
 		LocalPlayer p = mc.player;
+		boolean fireRes = p.hasEffect(MobEffects.FIRE_RESISTANCE);
 		List<Survival.Foe> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE), e -> Threats.isThreat(e, p, attacker))) {
 			String id = Fmt.entityId(e);
 			double d = e.distanceTo(p);
 			if (Threats.ranged(e)) {
 				if (d > Threats.attackRange(e)) continue;
-				out.add(new Survival.Foe(id, d, true, p.hasLineOfSight(e)));
+				ItemStack bow = bowInHand(e);
+				int power = Inv.enchantLevel(bow, "power");
+				boolean flame = !fireRes && Inv.enchantLevel(bow, "flame") > 0;
+				boolean shieldable = Threats.shieldBlocks(e) && !(e instanceof Ghast);
+				out.add(Survival.Foe.shooter(id, d, p.hasLineOfSight(e), power, flame, shieldable));
 			} else if (d <= Survival.MELEE_RANGE) {
 				out.add(new Survival.Foe(id, d, false, true, meleeHit(e, id)));
 			}
@@ -117,17 +131,53 @@ public final class SurvivalScan {
 		return out;
 	}
 
-	/** 實際近戰一下(難度調整前)：拿武器的怪 = 攻擊屬性 + 主手武器加成；史萊姆、岩漿怪照大小；其他 NaN(照表)。 */
+	/** 讀取遠程怪手上拿的弓(沒有回傳 EMPTY)。 */
+	public static ItemStack bowInHand(Entity e) {
+		if (!(e instanceof LivingEntity le)) return ItemStack.EMPTY;
+		ItemStack main = le.getMainHandItem();
+		if (main.getItem() instanceof BowItem) return main;
+		ItemStack off = le.getOffhandItem();
+		return off.getItem() instanceof BowItem ? off : ItemStack.EMPTY;
+	}
+
+	/**
+	 * 副手盾牌能否安全涵蓋周圍所有看得到自己的可擋遠程怪(無破盾斧怪在近戰範圍、且所有可擋遠程落在單一安全格擋角內)。
+	 */
+	private static boolean shieldBlocksRanged(Minecraft mc, Entity attacker) {
+		LocalPlayer p = mc.player;
+		if (!ShieldGuard.hasShield(p)) return false;
+		List<ShieldGuard.GuardThreat> guardThreats = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+			double d = e.distanceTo(p);
+			if (!Threats.ranged(e)) {
+				if (d <= Survival.MELEE_RANGE && Threats.disablesShield(e)) return false;
+				continue;
+			}
+			if (d > Threats.attackRange(e) || !p.hasLineOfSight(e)) continue;
+			if (!Threats.shieldBlocks(e) || e instanceof Ghast) continue;
+			Vec3 flat = new Vec3(e.getX() - p.getX(), 0, e.getZ() - p.getZ());
+			if (flat.lengthSqr() > 1e-4) {
+				guardThreats.add(ShieldGuard.GuardThreat.of(flat.normalize(), 10, 2));
+			}
+		}
+		if (guardThreats.isEmpty()) return false;
+		if (guardThreats.size() == 1) return true;
+		ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(guardThreats);
+		return choice != null && choice.coversAll();
+	}
+
+	/** 實際近戰一下(難度調整前)：拿武器的怪 = 攻擊屬性 + 主手武器加成 + 鋒利附魔；史萊姆、岩漿怪照大小；其他 NaN(照表)。 */
 	public static double meleeHit(Entity e, String id) {
 		if (e instanceof AbstractCubeMob cube) return Survival.cubeHit(id, cube.getSize());
 		double base = Survival.armedBase(id);
 		if (Double.isNaN(base) || !(e instanceof LivingEntity le)) return Double.NaN;
 		ItemStack hand = le.getItemBySlot(EquipmentSlot.MAINHAND);
 		return hand.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY)
-			.compute(Attributes.ATTACK_DAMAGE, base, EquipmentSlot.MAINHAND);
+			.compute(Attributes.ATTACK_DAMAGE, base, EquipmentSlot.MAINHAND)
+			+ Survival.sharpnessBonus(Inv.enchantLevel(hand, "sharpness"));
 	}
 
-	/** 身上正在扣血的(§5.1)：中毒、凋零、著火、溺水、凍傷、餓。 */
+	/** 身上正在扣血的(§5.1)：中毒、凋零、著火、溺水、凍傷、餓、窒息。 */
 	public static List<Survival.Dot> dots(LocalPlayer p) {
 		List<Survival.Dot> out = new ArrayList<>();
 		MobEffectInstance poison = p.getEffect(MobEffects.POISON), wither = p.getEffect(MobEffects.WITHER);
@@ -137,6 +187,7 @@ public final class SurvivalScan {
 		if (p.getAirSupply() <= 0 && p.isEyeInFluid(FluidTags.WATER)) out.add(new Survival.Dot(Survival.Bleed.DROWNING, 0));
 		if (p.isFullyFrozen()) out.add(new Survival.Dot(Survival.Bleed.FREEZING, 0));
 		if (p.getFoodData().getFoodLevel() <= 0) out.add(new Survival.Dot(Survival.Bleed.STARVING, 0));
+		if (p.isInWall()) out.add(new Survival.Dot(Survival.Bleed.SUFFOCATING, 0));
 		return out;
 	}
 
@@ -151,7 +202,7 @@ public final class SurvivalScan {
 	}
 
 	/**
-	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(能衝刺 0.2525、飢餓 ≤ 6 時 0.1943 格/tick)，或終界使者(會瞬移)。
+	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(依衝刺與緩速／速度倍率調整)，或終界使者(會瞬移)。
 	 * 會飛的、遠程的、要避開的不算(跑開才對)。鐵傀儡 4 格內也算(打中會擊飛)。
 	 */
 	public static boolean cannotOutrun(Minecraft mc, Agent agent) {
@@ -169,7 +220,8 @@ public final class SurvivalScan {
 			chasers.add(new Survival.Chaser(d, speed, e instanceof Enderman));
 		}
 		boolean canSprint = Survival.canSprint(p.getFoodData().getFoodLevel()) || p.getAbilities().mayfly;
-		cachedOutrun = Survival.cannotOutrun(chasers, canSprint);
+		double speedMultiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? 0.13 : 0.1);
+		cachedOutrun = Survival.cannotOutrun(chasers, canSprint, speedMultiplier);
 		return cachedOutrun;
 	}
 

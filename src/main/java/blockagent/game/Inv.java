@@ -1,6 +1,7 @@
 package blockagent.game;
 
 import blockagent.core.ItemMatcher;
+import blockagent.core.Survival;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
@@ -8,6 +9,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -780,12 +782,24 @@ public final class Inv {
 	/** 空手：每拳 1 點，0.25 秒一拳。 */
 	public static final Weapon FIST = new Weapon(-1, 1, 0.25);
 
-	/** 主手拿這個東西時的傷害和攻擊間隔(玩家基礎攻擊力 1、攻擊速度 4，加上物品的屬性修飾)。 */
+	/** 主手拿這個東西時的傷害(含鋒利附魔)和攻擊間隔(玩家基礎攻擊力 1、攻擊速度 4，加上物品的屬性修飾)。 */
 	public static Weapon weaponStats(int index, ItemStack s) {
 		ItemAttributeModifiers mods = s.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
-		double damage = mods.compute(Attributes.ATTACK_DAMAGE, 1.0, EquipmentSlot.MAINHAND);
+		double damage = mods.compute(Attributes.ATTACK_DAMAGE, 1.0, EquipmentSlot.MAINHAND)
+			+ Survival.sharpnessBonus(enchantLevel(s, "sharpness"));
 		double speed = mods.compute(Attributes.ATTACK_SPEED, 4.0, EquipmentSlot.MAINHAND);
 		return new Weapon(index, Math.max(1, damage), speed > 0.1 ? 1 / speed : 10);
+	}
+
+	/** 物品上指定附魔(不含命名空間，例如 {@code sharpness}、{@code power}、{@code protection})的等級；沒有回傳 0。 */
+	public static int enchantLevel(ItemStack s, String shortName) {
+		if (s == null || s.isEmpty() || shortName == null) return 0;
+		ItemEnchantments ench = s.getEnchantments();
+		if (ench == null || ench.isEmpty()) return 0;
+		for (var en : ench.entrySet()) {
+			if (shortName.equals(shortHolderName(en.getKey()))) return en.getIntValue();
+		}
+		return 0;
 	}
 
 	/**
@@ -824,21 +838,62 @@ public final class Inv {
 		return armorPoints(s, eq.slot()) > 0 ? eq.slot() : null;
 	}
 
+	private static final EquipmentSlot[] ARMOR_SLOTS = {
+		EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
+	};
+
 	private static double armorPoints(ItemStack s, EquipmentSlot slot) {
 		return s.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY).compute(Attributes.ARMOR, 0, slot);
 	}
 
+	private static double armorToughnessPoints(ItemStack s, EquipmentSlot slot) {
+		return s.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY).compute(Attributes.ARMOR_TOUGHNESS, 0, slot);
+	}
+
 	/**
 	 * 身上 4 件護甲的護甲值總和，直接從裝備算。{@code getArmorValue()} 要等伺服器同步屬性(單人也要幾個 tick)，
-	 * 剛自動穿上時還是 0，勝算會誤判成打不贏(2026-11-26 遊戲測試：全副武裝對一群卻馬上逃)。
+	 * 剛自動穿上時還是 0，勝算會誤判成打不贏。同時可用於估算穿甲怪物。
 	 */
-	public static int wornArmor(Player p) {
+	public static int wornArmor(LivingEntity e) {
 		double sum = 0;
-		for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
-			ItemStack s = p.getItemBySlot(slot);
+		for (EquipmentSlot slot : ARMOR_SLOTS) {
+			ItemStack s = e.getItemBySlot(slot);
 			if (!s.isEmpty()) sum += armorPoints(s, slot);
 		}
-		return Math.max(p.getArmorValue(), (int) Math.round(sum));
+		return Math.max(e.getArmorValue(), (int) Math.round(sum));
+	}
+
+	/** 身上 4 件護甲的韌性總和(與屬性取較大值，涵蓋剛穿上裝備尚未同步的空檔及穿甲怪物)。 */
+	public static double armorToughness(LivingEntity e) {
+		double sum = 0;
+		for (EquipmentSlot slot : ARMOR_SLOTS) {
+			ItemStack s = e.getItemBySlot(slot);
+			if (!s.isEmpty()) sum += armorToughnessPoints(s, slot);
+		}
+		return Math.max(e.getAttributeValue(Attributes.ARMOR_TOUGHNESS), sum);
+	}
+
+	/** 身上 4 件護甲的各類保護附魔等級總和。 */
+	public static Survival.Protection wornProtection(LivingEntity e) {
+		int general = 0, fire = 0, blast = 0, projectile = 0, fall = 0;
+		for (EquipmentSlot slot : ARMOR_SLOTS) {
+			ItemStack s = e.getItemBySlot(slot);
+			if (s.isEmpty()) continue;
+			ItemEnchantments ench = s.getEnchantments();
+			if (ench == null || ench.isEmpty()) continue;
+			for (var en : ench.entrySet()) {
+				int lv = en.getIntValue();
+				switch (shortHolderName(en.getKey())) {
+					case "protection" -> general += lv;
+					case "fire_protection" -> fire += lv;
+					case "blast_protection" -> blast += lv;
+					case "projectile_protection" -> projectile += lv;
+					case "feather_falling" -> fall += lv;
+					default -> {}
+				}
+			}
+		}
+		return new Survival.Protection(general, fire, blast, projectile, fall);
 	}
 
 	/** 穿上或換下護甲。只有游標空著時才移動物品。 */

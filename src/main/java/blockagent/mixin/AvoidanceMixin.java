@@ -1,6 +1,7 @@
 package blockagent.mixin;
 
 import blockagent.core.CombatPolicy;
+import blockagent.core.Hazards;
 import blockagent.game.Agent;
 import blockagent.game.combat.DangerZones;
 import blockagent.game.reflex.Reflexes;
@@ -63,8 +64,13 @@ public abstract class AvoidanceMixin {
 					out.add(ctor.newInstance(z.center(), CombatPolicy.AVOID_COEFFICIENT, z.radius()));
 				}
 			}
-			// 碰到岩漿或火的落腳格 ×10、龍息雲裡的落腳格不能走(半徑 0 只算那一格；Hazards.pathCost)：保命反射逃離時也照樣套用
-			for (var cost : a.burnEdges.costs().entrySet()) out.add(ctor.newInstance(cost.getKey(), cost.getValue(), 0));
+			// 碰到岩漿或火的落腳格 ×10、龍息雲裡的落腳格不能走(半徑 0 只算那一格；Hazards.pathCost)；
+			// 已在雲裡由 breath_avoid 逃離時，把雲內格改以 ×10 懲罰，讓 Baritone 沿最短步數出雲而不因鄰格全 COST_INF 無路可走。
+			for (var cost : a.burnEdges.costs().entrySet()) {
+				double w = cost.getValue();
+				if (reflex == Reflexes.Kind.BREATH_AVOID && w >= Hazards.COST_INF) w = Hazards.BURN_COST;
+				out.add(ctor.newInstance(cost.getKey(), w, 0));
+			}
 			cir.setReturnValue(out);
 		} catch (ReflectiveOperationException | RuntimeException e) {
 			// 拿不到就用 Baritone 原本的避怪；記一次，免得又默默失效
