@@ -9,8 +9,8 @@
 - **變更回傳條件或前置假設必 grep 所有呼叫端**：例如在 `Combat.strike()` 加 `!hasLineOfSight` 時，必須逐一檢查 `melee`/`creeper`/`ranged` 的 `if (inReach) return;` 是否因此跳過 `approach()`；變更 `BuildPreflight` 的材料計數規則時，必須同步檢查 `Tools.build` 的錯誤回報公式。
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
-- **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事。新的數值寫進出處與 `docs/SPEC.md`，不在其他地方另寫。
-- **Baritone 設定只能由任務宣告**：任務要的設定一律寫在 `Task.adjustBaritone`，由 `Bari` 套用與還原(`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
+- **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事(常數歸屬與依據見 §9)。
+- **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---
 
@@ -28,10 +28,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-本專案存在三種執行緒：
-1. **Minecraft client thread**：玩家操作、世界方塊、容器、`TaskRunner`、`Reflexes`。
-2. **MCP HTTP thread(`blockagent-mcp-*`)**：工具參數解析與等待；操作遊戲狀態一律經 `ClientThread.call(...)`。
-3. **Baritone pathing background thread**：呼叫 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin`、`BuildTask.protects/reserves/forbidsScaffold`。
+三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin`、`BuildTask.protects/reserves/forbidsScaffold`；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。
 
@@ -41,11 +38,10 @@
 
 - **三層測試各司其職**：
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
-  - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫，避免日後改用更優策略時誤殺測試。
+  - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
   - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)以固定多種子基準與 JSON 報告做前後 A/B 對照，不把不穩定的效能指標硬塞成一般遊戲測試的脆弱斷言。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
-- **遊戲測試用真實環境**：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的東西(真的龍火球、真的水晶)，物資照實際會帶的量，流程照 AI 實際的呼叫方式(含任務之間的空檔)；檢查也要看之後一段時間有沒有再出事。真的要簡化時，在測試裡寫明簡化了什麼、實際遊玩可能怎樣失敗。仍然只跑跟改動有關的測試。
-- **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與 `./gradlew runClientGameTest`。
+- **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與改動相關的 `./gradlew runClientGameTest`。
 
 ---
 
@@ -98,7 +94,7 @@ Java 由工具把關，`./gradlew build` 任一項不過就失敗：
 - **改之前的樣子**：舊數值、舊做法、前後比較。
 - **待辦**：待確認、之後再定、要改成什麼。
 - **某次的經過**：事故分析、某次試玩或測試的結果(「第一次跑時…」)。
-- **重複的推導與程式碼翻譯**：數值的原版依據(例如 `javap` 出處)寫在程式碼註解，工具參數與錯誤碼明細以 `Tools.java`、`tools-snapshot.json`、`ErrorCode.java` 為準，測試細節寫在測試檔；文件只寫分工、契約、規則和數值，不重抄推導、算例或實作步驟。
+- **重複的推導與程式碼翻譯**：數值的原版依據(例如 `javap` 出處)寫在程式碼註解，工具參數、回傳欄位與錯誤碼明細以 `Tools.java`、`tools-snapshot.json`、`ErrorCode.java` 為準，測試細節寫在測試檔；文件只寫分工、契約、跨模組共用規則與數值，不重抄推導、算例、單一任務內部演算法/取樣步驟或回傳欄位明細(`docs/SPEC.md` §4 單一功能契約以 1–2 句為限，只記觸發條件、跨模組限制與錯誤碼)。
 
 這些各有地方放：問題、待辦、未定案設計與事故分析寫進 `docs/REVIEW.md`(修畢即清除，歷史留存於 git)；改了什麼、為什麼改寫在 commit 訊息；工作進度與交接寫在會話筆記(不進 repo)。
 
@@ -112,5 +108,5 @@ Java 由工具把關，`./gradlew build` 任一項不過就失敗：
   1. **原版 26.3 機制**(附 §2 `javap` 出處或原版欄位)。
   2. **幾何/物理公式推導**(例如爆炸直徑、碰撞箱對角距離、彈道與移動速度換算)。
   3. **實測調校經驗值**(簡述取捨代價或取樣容差，避免留下看不出用意的數字)。
-- **引用唯一出處，禁止私抄數字**：呼叫端與測試需要主程式的規則門檻時，將常數公開並直接引用(如 `Observation.LOW_LIGHT_NOTICE_TICKS`、`Combat.MELEE_RANGE`、`ShootTask.CRYSTAL_HURT_RADIUS`)；原版常數與共用測試設定直接沿用原版欄位與 `TestKit` 輔助(如 `Inv.MAIN_SIZE`、`Block.UPDATE_ALL`、`TestKit.ticks(...)`、`TestKit.disableNaturalRegen`)，禁止在測試或另一處另抄一份裸值。
+- **引用唯一出處，禁止私抄數字**：跨模組共用的規則數值寫進出處與 `docs/SPEC.md`，單一任務/演算法內部常數只留該類別註解(不進 `SPEC.md`)。呼叫端與測試需要主程式門檻時，公開並直接引用常數(如 `Observation.LOW_LIGHT_NOTICE_TICKS`、`Combat.MELEE_RANGE`、`ShootTask.CRYSTAL_HURT_RADIUS`)；原版常數與共用測試設定沿用原版欄位與 `TestKit` 輔助(如 `Inv.MAIN_SIZE`、`Block.UPDATE_ALL`、`TestKit.ticks(...)`、`TestKit.disableNaturalRegen`)，禁止另抄裸值。
 - **代入實戰數值驗算邊界**：新增或調整門檻前，代入真實地形落差、實體碰撞箱與客戶端/伺服器同步延遲驗算邊界，確認不會在實際遊玩下必然失敗或誤觸。

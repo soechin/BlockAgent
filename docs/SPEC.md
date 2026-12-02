@@ -1,6 +1,6 @@
 # BlockAgent 技術規格(安全紅線、共用規則與系統契約)
 
-> 本文件定義**安全紅線、共用規則數值、外部協定與跨模組契約**。定位、角色分工與元件結構見 [ARCHITECTURE.md](ARCHITECTURE.md)，玩法完整度見 [GAMEPLAY.md](GAMEPLAY.md)，工具參數與錯誤碼明細以 `Tools.java`、`tools-snapshot.json` 與 `ErrorCode.java` 為準。
+> 本文件定義**安全紅線、跨模組共用規則與數值、外部協定與系統契約**。定位與架構見 [ARCHITECTURE.md](ARCHITECTURE.md)，玩法圖鑑見 [GAMEPLAY.md](GAMEPLAY.md)，工具參數/回傳欄位/錯誤碼以 `Tools.java`、`tools-snapshot.json`、`ErrorCode.java` 為準；單一任務內部演算法與實作步驟不進本文件(見 [DEV_RULES.md](DEV_RULES.md) §8)。
 
 ---
 
@@ -11,11 +11,10 @@
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `16.0`。
-  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)由任務宣告並於暫停或結束時還原。
+  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原。
 - **尋路與工具 Mixin**：
   - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有非天然方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
-  - `AStarPathFinder` 與 `PathExecutor`：依 §7.1 檢查路段是否穿過龍息雲，並在送出移動輸入前重查當下的雲。
-  - `Avoidance`：岩漿/火/傷人方塊成本 ×10；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
+  - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
   - `ToolSetMixin`：僅在 `RUNNING` 時介入選工具，預設保護珍貴與附魔工具不拿去挖普通開路方塊(`tool_match` 僅套用於目標方塊)。
 
 ---
@@ -77,11 +76,10 @@
 ## 4. 動作、任務、創造模式與存檔契約
 
 - **單一目標與事前檢查**：每個高階命令只完成一件事，不展開配方樹也不自動採集缺料；開工前執行只讀 `preflight()`，缺料或受阻直接回 `ERR`。
-- **背景任務**：同時僅能跑 1 個任務；有任務或非 `unstuck` 反射進行中時回 `BUSY`(`replace=true` 取消舊任務；騎乘中檢查先於取消)。背景工具(含 `shoot`)支援 `wait_sec`(0–120，預設 30，0=立即回傳)。開工與 `WAIT task_running` 都回報 `task_id`。單一任務預設逾時 10 分鐘(打龍 20 分鐘)；熔煉取一般逾時與「每件烹煮時間加總＋60 秒」的較大值(普通熔爐每件 10 秒，高爐或煙燻爐每件 5 秒；普通熔爐 64 件為 700 秒)。反射暫停期間不計時；中途換維度(除 `portal enter`)立即 `INTERRUPTED`。
+- **背景任務**：同時僅能跑 1 個任務；有任務或非 `unstuck` 反射進行中時回 `BUSY`(`replace=true` 取消舊任務；騎乘中檢查先於取消)。背景工具(含 `shoot`)支援 `wait_sec`(0–120，預設 30，0=立即回傳)。開工與 `WAIT task_running` 都回報 `task_id`。單一任務預設逾時 10 分鐘(打龍 20 分鐘)；熔煉取一般逾時與「每件烹煮時間加總+60 秒」的較大值。反射暫停期間不計時；中途換維度(除 `portal enter`)立即 `INTERRUPTED`。
 - **終界折躍門**：`portal enter` 目標 2 格內為 `end_gateway`(或未指定座標、16 格內無地獄/終界門而 64 格內有折躍門)時改以終界珍珠穿門；生存須血量 > 6，不自動搭橋過虛空，無安全出手點回 `PATH_BLOCKED`，未穿過回 `INVALID_ARGUMENT`。
-- **釣魚**：以可達岸位與看得到的水面成對挑選。主動操作的最短時限為 10 秒，含走路和拋竿；無附魔、晴天開闊水域的首口等待約 6–34 秒，另計走路和拋竿。時限到後停止新拋竿，已收竿的漁獲可繼續收取；已有漁獲即回報數量和收穫，零漁獲回 `TIMEOUT`。
-- **隧道照明**：開始回報全暗路段的火把估計。放置失敗或逾時回報座標，保留至下次照明成功的步數。
-- **無內建社交自動行為**：模組不因看到其他玩家或收到特定聊天而觸發任何行動。
+- **釣魚**：以可達岸位與可見水面成對挑選；主動操作最短時限 10 秒，時限到停止新拋竿，已有漁獲回報收穫、零漁獲回 `TIMEOUT`。
+- **隧道照明**：開工回報全暗路段火把估計；放置失敗或逾時回報未照亮座標。
 - **建造與藍圖**：`dry_run=true` 為唯讀預檢(暫停時也可用)；藍圖施工/修改只改得動天然方塊與同一藍圖舊版且屬自己的方塊，不動他人方塊與自己另外放的家具；`build_house` 的 `y` 為屋內站立高度，地表須在地板上下 3 格內；創造模式可自動補泥土墊腳並於完工後由上往下拆鷹架。
 - **創造模式**：AI **不飛**(開始移動前落地並記錄 `stop_flying`)；`creative_take` 僅限創造物品欄物品(排除管理員方塊)；有伺服器指令權限時，建造與單格置拆自動使用帶狀態篩選的 `/fill … replace <原狀態>`(排除管理員方塊與方塊實體，以伺服器方塊更新確認進度與所有權，100 tick 未確認即中止)。
 - **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<MOTD 雜湊>`(已知限制：朋友修改 LAN 的 MOTD 會被當成新世界)，分別存放 `memory.json`(單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。
@@ -179,9 +177,9 @@ stateDiagram-v2
 | 7 | `retreat` | 撤退 | 血到停手線、有威脅、且 8 格內無跑不掉的近戰怪或終界使者 | 暫停(同任務第 2 次或回不了血則取消) | 回到回來線、變為跑不掉(交自衛)或逾 60 秒 |
 | 8 | `self_defense` | 自衛 | 射程內有需處理威脅(不含終界龍) | 暫停 | 威脅清空、脫離範圍或觸發高優先反射 |
 | 9 | `eat` | 進食 | 8 格內無威脅，且飢餓 ≤ 14、低血或中毒並有適用食物 | 暫停 | 該種食物數量減少 1 |
-| 10 | `unstuck` | 脫困 | 移動任務無進展(走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒，由 `StuckPolicy` 統一) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
+| 10 | `unstuck` | 脫困 | 移動任務無進展(`StuckPolicy` 三類門檻：戰鬥 3 秒、走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
 
-- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；終界龍的攻擊、飛行中龍火球的預判閃避以及龍戰走位由 `hunt(target=ender_dragon)` 處理。一般任務與閒置時由 `breath_avoid` 處理龍身與龍息。反射預看飛行龍身 4 tick，在 12 步內選可達且遠離危險的落腳點，依 §7.1 扣算虛空邊緣成本。水晶由 `shoot` 指定清除。
+- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 指定清除。
 - **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字。
 
 ---
