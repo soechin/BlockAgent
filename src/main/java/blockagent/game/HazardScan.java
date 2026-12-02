@@ -15,6 +15,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
@@ -36,7 +37,30 @@ public final class HazardScan {
 	private HazardScan() {
 	}
 
-	// ---- 龍息 ----
+	// ---- 終界龍 ----
+
+	public static EnderDragonPart dragonPart(EnderDragon dragon, String name, int index) {
+		int seen = 0;
+		for (EnderDragonPart part : dragon.getSubEntities()) {
+			if (part.name.equals(name) && seen++ == index) return part;
+		}
+		return dragon.head;
+	}
+
+	public static DragonPolicy.Parts dragonParts(EnderDragon dragon) {
+		return new DragonPolicy.Parts(dragonBox(dragon.head), dragonBox(dragonPart(dragon, "neck", 0)),
+			dragonBox(dragonPart(dragon, "wing", 0)), dragonBox(dragonPart(dragon, "wing", 1)));
+	}
+
+	private static DragonPolicy.Box dragonBox(EnderDragonPart part) {
+		AABB b = part.getBoundingBox();
+		return new DragonPolicy.Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+	}
+
+	public static boolean dragonFlying(EnderDragon dragon) {
+		return !dragon.getPhaseManager().getCurrentPhase().isSitting();
+	}
+
 
 	/**
 	 * 龍息雲(粒子是 DRAGON_BREATH)。半徑是呼叫當下的值：龍火球的雲會從 3 變大到 7。

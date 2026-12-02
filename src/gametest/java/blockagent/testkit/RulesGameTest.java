@@ -67,6 +67,8 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				protectedMine(k, c, ming);
 			});
+			arena.test("crystal_ally_during_draw", (k, c) -> crystalAllyDuringDraw(k, c, ming));
+			arena.test("placement_confirmation_window", this::placementConfirmationWindow);
 			arena.test("path_keeps_own_wall", (k, c) -> {
 				k.start();
 				pathKeepsOwnWall(k, c);
@@ -487,4 +489,59 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
 			new BlockHitResult(Vec3.atCenterOf(target), Direction.UP, target, false)));
 	}
+	/** 在平地用真正的水晶和弓；假玩家的兩個位置都在彈道側面。 */
+	private static void crystalAllyDuringDraw(TestKit k, BlockPos c, TestKit.Friend ally) {
+		k.start();
+		k.cmd("difficulty normal");
+		k.give("bow", 1);
+		k.give("arrow", 4);
+		k.cmd("tp " + k.server.computeOnServer(s -> k.me(s).getGameProfile().name()) + " " + TestKit.pos(c));
+		BlockPos at = c.east(14);
+		ally.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 14.5);
+		int id = k.server.computeOnServer(s -> {
+			var level = s.overworld();
+			var crystal = new net.minecraft.world.entity.boss.enderdragon.EndCrystal(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+			level.addFreshEntity(crystal);
+			return crystal.getId();
+		});
+		check(k.waitUntil(20, mc -> mc.level.getEntity(id) != null), "應看到水晶");
+		var start = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", id, "wait_sec", 0));
+		check(start.ok() && start.text().contains("task_id="), "應開始拉弓：" + start.text());
+		check(k.waitUntil(40, mc -> mc.player.isUsingItem() && mc.player.getTicksUsingItem() >= 2), "應進入正式蓄力");
+		ally.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 9.5);
+		String result = k.eventsUntil("task_failed", 6);
+		check(result.contains("RULE_PROTECTED_ENTITY") && result.contains("within the crystal explosion"), "放弓前應擋下：" + result);
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(id) != null), "水晶應保持完整");
+		check(k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.ARROW)) == 4,
+			"發射擋下時箭數應保持不變");
+		k.onServer(s -> {
+			var crystal = s.overworld().getEntity(id);
+			if (crystal != null) crystal.discard();
+		});
+	}
+
+	/** 在共享場地控制回包抵達時間，並由正常伺服器方塊封包確認或覆寫。 */
+	private void placementConfirmationWindow(TestKit k, BlockPos c) {
+		k.start();
+		var model = Blocks.OAK_PLANKS.defaultBlockState();
+		for (int delay : new int[]{10, 11, blockagent.core.OwnershipLedger.CONFIRM_TICKS + 1}) {
+			BlockPos at = c.offset(4, 1, delay == 10 ? 0 : delay == 11 ? 1 : 2);
+			long sent = k.agent().tick();
+			var confirmation = k.ctx.computeOnClient(mc -> {
+				k.agent().tracker.onPlaceAttempt(at, model);
+				return k.agent().tracker.confirmPlacement(mc.level, at, model.getBlock());
+			});
+			check(k.waitUntil(delay + 10, _ -> k.agent().tick() >= sent + delay), "放置等待 tick 應推進");
+			k.setBlock(at, model);
+			check(k.waitUntil(30, _ -> confirmation.isDone()), "方塊更新應結束等待");
+			boolean timely = delay <= blockagent.core.OwnershipLedger.CONFIRM_TICKS;
+			check((confirmation.join().state() != null) == timely, "確認結果應與回包時限一致，tick=" + delay);
+			check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(mc.level, at)) == timely, "帳本應與確認結果一致");
+			if (timely) {
+				k.setBlock(at, Blocks.STONE.defaultBlockState());
+				check(k.waitUntil(30, mc -> !k.agent().guard.isOwned(mc.level, at)), "他人替換後應清掉所有權");
+			}
+		}
+	}
+
 }

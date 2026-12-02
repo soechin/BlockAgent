@@ -14,7 +14,7 @@ import java.util.Map;
  */
 public final class OwnershipLedger {
 	/** 放置後要在幾個 tick 內收到伺服器的方塊更新才算數。 */
-	public static final int CONFIRM_TICKS = 10;
+	public static final int CONFIRM_TICKS = 100;
 	/** 舊版帳本(沒有分維度)的方塊都算在主世界。 */
 	public static final String OVERWORLD = "minecraft:overworld";
 
@@ -67,8 +67,11 @@ public final class OwnershipLedger {
 		if (m == null) return false;
 		Pending p = m.get(pos);
 		if (p == null) return false;
-		long dt = tick - p.tick();
-		return dt >= 0 && dt <= CONFIRM_TICKS && p.blockId().equals(blockId);
+		return withinConfirmationWindow(p.tick(), tick) && p.blockId().equals(blockId);
+	}
+
+	public static boolean withinConfirmationWindow(long sent, long received) {
+		return received >= sent && received - sent <= CONFIRM_TICKS;
 	}
 
 	/** 本客戶端送出放置動作時呼叫。 */
@@ -79,27 +82,24 @@ public final class OwnershipLedger {
 	/**
 	 * 收到伺服器的方塊更新時呼叫。
 	 *
+	 * @return 此更新確認了一筆尚未逾期的自有放置
 	 * @param causedBySelf 這次變化是不是自己造成的(自己挖掉、自己放置)
 	 */
-	public synchronized void onBlockUpdate(String dim, long pos, String newBlockId, boolean isAir, long tick, boolean causedBySelf) {
+	public synchronized boolean onBlockUpdate(String dim, long pos, String newBlockId, boolean isAir, long tick, boolean causedBySelf) {
 		Map<Long, Pending> pend = pending(dim);
 		Map<Long, String> own = owned(dim);
-		Pending p = pend.get(pos);
-		if (p != null) {
-			if (tick - p.tick() <= CONFIRM_TICKS && p.blockId().equals(newBlockId)) {
-				own.put(pos, newBlockId);
-				pend.remove(pos);
-				dirty = true;
-				return;
-			}
-			if (tick - p.tick() > CONFIRM_TICKS) pend.remove(pos);
+		Pending p = pend.remove(pos);
+		if (p != null && !isAir && withinConfirmationWindow(p.tick(), tick) && p.blockId().equals(newBlockId)) {
+			own.put(pos, newBlockId);
+			dirty = true;
+			return true;
 		}
 		String owned = own.get(pos);
 		if (owned == null || owned.equals(newBlockId)) {
 			// 作物長大、熔爐點火、門開關：方塊 id 不變，保留
-			return;
+			return false;
 		}
-		if (isAir || !causedBySelf) {
+		if (p != null || isAir || !causedBySelf) {
 			// 被挖掉或被別人換掉：不再是自己的
 			own.remove(pos);
 		} else {
@@ -107,10 +107,13 @@ public final class OwnershipLedger {
 			own.put(pos, newBlockId);
 		}
 		dirty = true;
+		return false;
 	}
 
 	/** 自己挖掉自己的方塊。 */
 	public synchronized void onSelfBroke(String dim, long pos) {
+		var pending = pendingPlacements.get(dim);
+		if (pending != null) pending.remove(pos);
 		Map<Long, String> m = ownedBlocks.get(dim);
 		if (m != null && m.remove(pos) != null) dirty = true;
 	}

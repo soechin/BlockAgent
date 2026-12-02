@@ -1,6 +1,7 @@
 package blockagent.game;
 
 import blockagent.core.Event;
+import blockagent.core.Hazards;
 import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.BuildTask;
 import blockagent.mcp.ErrorCode;
@@ -13,6 +14,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.npc.villager.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.HoneycombItem;
@@ -344,8 +346,42 @@ public final class RuleGuard {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(hit.entity()) + " is in the projectile's path",
 				"move so the line of fire is clear");
 		}
+		if (hit.entity() instanceof EndCrystal crystal) return canShootCrystal(p, crystal);
 		if (hit.block() == null) return Verdict.ALLOW;
 		return canProjectileHit(p.level(), hit.block(), weapon.getItem() instanceof net.minecraft.world.item.TridentItem, hasFlame(weapon));
+	}
+
+	/** 26.3 EndCrystal.hurtServer 的威力為 6，ServerExplosion.hurtEntities 以威力 × 2 為範圍。 */
+	private static final double CRYSTAL_POWER = 6;
+	public static final double CRYSTAL_HURT_RADIUS = CRYSTAL_POWER * 2;
+	private static final int CRYSTAL_BLOCK_RADIUS = 10;
+	private static final double CRYSTAL_UNBREAKABLE = 26;
+
+	public Verdict canShootCrystal(Player shooter, EndCrystal crystal) {
+		Level level = shooter.level();
+		Vec3 center = crystal.position();
+		if (Hazards.explosionTouches(CRYSTAL_POWER, shooter.position().distanceTo(center))) {
+			return Verdict.deny(ErrorCode.INVALID_ARGUMENT, "too close to the end crystal; it explodes when hit",
+				"step back to more than 12 blocks");
+		}
+		for (Entity e : level.getEntities(crystal, new AABB(center, center).inflate(CRYSTAL_HURT_RADIUS + 1), RuleGuard::isProtectedEntity)) {
+			if (e != shooter && Hazards.explosionTouches(CRYSTAL_POWER, e.position().distanceTo(center))) {
+				return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(e) + " is within the crystal explosion",
+					"wait until they move away");
+			}
+		}
+		BlockPos origin = BlockPos.containing(center);
+		int r = CRYSTAL_BLOCK_RADIUS;
+		for (BlockPos b : BlockPos.betweenClosed(origin.offset(-r, -r, -r), origin.offset(r, r, r))) {
+			if (b.distSqr(origin) > r * r) continue;
+			BlockState st = level.getBlockState(b);
+			if (st.isAir() || !st.getFluidState().isEmpty() || st.getBlock().getExplosionResistance() >= CRYSTAL_UNBREAKABLE) continue;
+			if (!canBreak(level, b).allowed()) {
+				return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK,
+					"the crystal's explosion could break protected " + shortId(st) + " at " + Fmt.pos(b), "leave this crystal alone");
+			}
+		}
+		return Verdict.ALLOW;
 	}
 
 	/** 沒有有害效果的噴濺/滯留藥水(治療、再生…)：砸到朋友只會幫他補，不算傷到(S4.2n)。 */

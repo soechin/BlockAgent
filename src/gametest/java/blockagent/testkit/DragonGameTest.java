@@ -70,6 +70,18 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				breath(k, c);
 			});
+			arena.test("end_crystal_summary", (k, c) -> {
+				inEnd(k, c);
+				endCrystalSummary(k, c);
+			});
+			arena.test("idle_dragon_parts", (k, c) -> {
+				inEnd(k, c);
+				idleDragonParts(k, c);
+			});
+			arena.test("breath_narrow", (k, c) -> {
+				inEnd(k, c);
+				breathNarrow(k, c);
+			});
 			arena.test("enderman", (k, c) -> {
 				inEnd(k, c);
 				enderman(k, c);
@@ -257,6 +269,100 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(starts <= maxStarts, "進雲 " + starts + " 次，超過 " + maxStarts + " 次：停得比離雲邊 " + Hazards.BREATH_CLEAR + " 格還近：" + log);
 		check(hits[0] <= starts, "被雲傷到 " + hits[0] + " 次，比進雲 " + starts + " 次多：有一次在雲裡待超過 20 tick：" + log);
 		System.out.println("[ok] 龍火球雲變大時離開不停在雲邊(進雲 " + starts + " 次、被傷 " + hits[0] + " 次)");
+	}
+
+	private void endCrystalSummary(TestKit k, BlockPos c) {
+		reset(k, c);
+		k.onServer(s -> {
+			var level = s.getLevel(Level.END);
+			for (int i = 0; i < 10; i++) level.addFreshEntity(new EndCrystal(level, c.getX() + i + 3.5, c.getY(), c.getZ() + 0.5));
+		});
+		check(k.waitUntil(40, mc -> blockagent.game.combat.DragonFight.crystals(mc).size() == 10), "應看到十顆水晶");
+		String summary = k.ai.call(k.ctx, "get_surroundings", args("detail", true)).text();
+		check(summary.lines().filter(line -> line.contains("end_crystal ")).count() == 10
+			&& summary.indexOf("end_crystal ") < summary.indexOf("\nblocks "), "水晶應全部排在方塊明細之前：" + summary);
+	}
+
+	/**
+	 * 普通難度。使用原版龍頭和飛行翅膀；平整的終界石場地有固定邊緣，讓兩種接觸位置可重複。
+	 * 直接傳送至危險區外擴的範圍，以隔離接觸反射與追蹤正在俯衝的龍。
+	 */
+	private void idleDragonParts(TestKit k, BlockPos c) {
+		for (boolean flying : new boolean[]{false, true}) {
+			reset(k, c.west(10));
+			realGear(k, 8);
+			BlockPos nearEdge = c.east(R - 4);
+			spawnDragon(k, c, Vec3.atBottomCenterOf(nearEdge), 270f,
+				flying ? EnderDragonPhase.HOVERING : EnderDragonPhase.SITTING_SCANNING);
+			BlockPos at = k.server.computeOnServer(s -> {
+				var level = s.getLevel(Level.END);
+				var dragon = level.getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(70)).getFirst();
+				var parts = blockagent.game.HazardScan.dragonParts(dragon);
+				for (BlockPos b : BlockPos.betweenClosed(c.offset(6, 0, -12), c.offset(R - 6, 0, 12))) {
+					Vec3 p = Vec3.atBottomCenterOf(b);
+					if (!Hazards.dragonTouches(p.x, p.y, p.z, parts, flying)) continue;
+					if (flying && Hazards.dragonTouches(p.x, p.y, p.z, parts, false)) continue;
+					return b.immutable();
+				}
+				return null;
+			});
+			check(at != null, "應找到可單獨測試的龍身部位，flying=" + flying);
+			int mark = mark(k);
+			end(k, "tp @p " + at.getX() + ".5 " + at.getY() + " " + at.getZ() + ".5");
+			k.ctx.waitTicks(75);
+			String log = since(k, mark);
+			check(log.contains("breath_avoid_start") && log.contains("near_dragon_parts"), "應觸發躲龍反射：" + log);
+			check(log.contains("breath_avoid_end") && TestKit.alive(k), "應離開龍身部位並存活：" + log);
+			check(!log.contains("self_defense_start") && dragonHp(k, c) == 200, "閒置應避開龍並保持龍血量：" + log);
+			check(k.myPos().getY() >= c.getY() && Math.abs(k.myPos().getX() - c.getX()) <= R,
+				"躲龍後應仍在終界石場地：" + k.myPos());
+		}
+	}
+
+	/**
+	 * 以兩端開口的基岩窄道、原版龍火球驗證無可繞道的路。第二次從雲內進入既有任務的反射交接。
+	 * 平臺與窄道固定，龍懸停在遠處，隔離龍身和怪物造成的位移。
+	 */
+	private void breathNarrow(TestKit k, BlockPos c) {
+		BlockPos start = c.west(12), goal = c.east(12);
+		reset(k, start);
+		realGear(k, 8);
+		for (int dz : new int[]{-1, 1}) {
+			end(k, "fill " + TestKit.pos(c.offset(-R, 0, dz)) + " " + TestKit.pos(c.offset(R, 3, dz)) + " minecraft:bedrock");
+		}
+		end(k, "fill " + TestKit.pos(c.offset(-R, 3, 0)) + " " + TestKit.pos(c.offset(R, 3, 0)) + " minecraft:bedrock");
+		try {
+			spawnDragon(k, c, Vec3.atBottomCenterOf(c.offset(0, 30, 40)), 180f, EnderDragonPhase.HOVERING);
+			k.onServer(s -> {
+				ServerLevel level = s.getLevel(Level.END);
+				EnderDragon d = level.getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(80)).getFirst();
+				DragonFireball ball = new DragonFireball(level, d, new Vec3(0, -1, 0));
+				ball.snapTo(c.getX() + 0.5, c.getY() + 2.5, c.getZ() + 0.5, 0, 0);
+				level.addFreshEntity(ball);
+			});
+			check(k.waitUntil(60, mc -> !blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(8)).isEmpty()),
+				"窄道裡應生成龍息雲");
+			var go = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(goal, 0));
+			check(go.ok(), "應啟動到窄道另一端的任務：" + go.text());
+			boolean entered = k.waitUntil(70, mc -> {
+				var clouds = blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(12));
+				return blockagent.game.HazardScan.breathEdge(blockagent.game.HazardScan.standingPos(mc.player), clouds) < 0;
+			});
+			check(!entered && k.myPos().getX() < c.getX(), "只有穿雲才到得了目的地時，任務應守在雲外：" + k.myPos());
+
+			k.ai.call(k.ctx, "stop");
+			int mark = mark(k);
+			var back = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.west(17), 0));
+			check(back.ok(), "應啟動同側目的地：" + back.text());
+			end(k, "tp @p " + (c.getX() - 2) + ".5 " + c.getY() + " " + c.getZ() + ".5");
+			check(k.waitUntil(160, mc -> !k.agent().tasks.hasActiveTask()
+				&& k.agent().reflexes.active() == null && mc.player.blockPosition().distManhattan(c.west(17)) <= 2),
+				"應由雲內撤離並恢復一般任務：" + since(k, mark));
+			String log = since(k, mark);
+			check(log.contains("breath_avoid_start") && log.contains("breath_avoid_end") && log.contains("task_done"), "應完成反射交接：" + log);
+		} finally {
+			end(k, "fill " + TestKit.pos(c.offset(-R, 0, -1)) + " " + TestKit.pos(c.offset(R, 3, 1)) + " minecraft:air");
+		}
 	}
 
 	/**

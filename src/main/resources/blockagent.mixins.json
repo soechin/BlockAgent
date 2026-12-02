@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "AbstractArrowAccessor",
+    "AStarPathFinderMixin",
     "AvoidanceMixin",
     "BlockItemInvoker",
     "BuilderProcessMixin",
@@ -18,6 +19,7 @@
     "MinecraftAccessor",
     "MinecraftMixin",
     "MouseHandlerMixin",
+    "PathExecutorMixin",
     "MultiPlayerGameModeInvoker",
     "MultiPlayerGameModeMixin",
     "ScreenMixin",

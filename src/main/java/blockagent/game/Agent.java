@@ -224,6 +224,7 @@ public final class Agent {
 		// 上個世界沒送出去的事件(例如 session_ended、died)不帶到新世界(M5)
 		events.drainAll();
 		events.takeDroppedCount();
+		tasks.clearResults();
 		tracker.reset();
 		respawn.reset();
 		guard.clearCache();
@@ -265,6 +266,7 @@ public final class Agent {
 		worldEpoch++;
 		events.drainAll();
 		events.takeDroppedCount();
+		tasks.clearResults();
 		tracker.reset();
 		respawn.reset();
 		guard.clearCache();

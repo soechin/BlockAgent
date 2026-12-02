@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
+import blockagent.core.TaskResults;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -23,6 +24,7 @@ public final class TaskRunner {
 	private static final int PROGRESS_INTERVAL_TICKS = 15 * 20;
 
 	private final Agent agent;
+	private final TaskResults results = new TaskResults();
 	private volatile Task current;
 	// Give waiters a stable identity until the completion event has been queued.
 	private volatile Task pendingResult;
@@ -71,6 +73,14 @@ public final class TaskRunner {
 
 	public Task pendingResult() {
 		return pendingResult;
+	}
+
+	public TaskResults.Result result(long id) {
+		return results.get(id);
+	}
+
+	public void clearResults() {
+		results.clear();
 	}
 
 	public String progressSnapshot() {
@@ -141,18 +151,19 @@ public final class TaskRunner {
 		agent.idle.touch();
 		JsonObject data = new JsonObject();
 		data.addProperty("task", t.name());
+		data.addProperty("task_id", t.id);
 		if (!t.running()) {
 			// 一開始就結束了(例如創造模式一碰就碎、那格本來就是空的)：直接回報結果，不再另外送事件
 			finish(mc, false);
 			if (t.status == Task.Status.DONE) {
 				data.addProperty("status", "done");
-				return ToolResult.ok(Kv.of("OK done").add(doneKv(mc, t)).toString(), data);
+				return ToolResult.ok(Kv.of("OK done").put("task_id", t.id).add(doneKv(mc, t)).toString(), data);
 			}
 			return ToolResult.error(t.failCode == null ? ErrorCode.INTERRUPTED : t.failCode,
-				Kv.of().put("task", t.name()).raw(t.progress()), t.failReason, t.failHint);
+				Kv.of().put("task", t.name()).put("task_id", t.id).raw(t.progress()), t.failReason, t.failHint);
 		}
 		data.addProperty("status", "running");
-		return ToolResult.ok(Kv.of("OK started").put("task", t.name()).raw(preflightText).toString(), data);
+		return ToolResult.ok(Kv.of("OK started").put("task", t.name()).put("task_id", t.id).raw(preflightText).toString(), data);
 	}
 
 	public void tick(Minecraft mc) {
@@ -163,7 +174,7 @@ public final class TaskRunner {
 			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + mc.level.dimension().identifier() + ")",
 				"targets from the previous dimension no longer apply; check get_surroundings before the next step");
 		} else if (t.elapsed() > t.timeoutTicks) {
-			t.fail(ErrorCode.TIMEOUT, "task exceeded " + agent.config.taskTimeoutMinutes + " min");
+			t.fail(ErrorCode.TIMEOUT, "task exceeded " + t.timeoutTicks / 20 + " s");
 		} else {
 			try {
 				t.tick(mc);
@@ -211,20 +222,20 @@ public final class TaskRunner {
 		switch (t.status) {
 			case DONE -> {
 				String line = doneKv(mc, t).toString();
-				long eventId = notify ? agent.events.add("task_done", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
+				long eventId = recordResult(t, "task_done", line, notify);
 				String logLine = doneLogKv(mc, t).toString();
 				agent.log.log(ActionLog.Source.ai, "task_done", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case FAILED -> {
 				String line = endLine(mc, t, t.failCode);
-				long eventId = notify ? agent.events.add("task_failed", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
+				long eventId = recordResult(t, "task_failed", line, notify);
 				agent.noteProblem("task_failed " + t.name() + " " + t.failCode + " " + t.failReason);
 				String logLine = t.logDetail == null || t.logDetail.isBlank() ? line : line + " | " + t.logDetail;
 				agent.log.log(ActionLog.Source.ai, "task_failed", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case CANCELLED -> {
 				String line = endLine(mc, t, null);
-				long eventId = notify ? agent.events.add("task_cancelled", Event.Level.PROMPT, line + agent.planSuffix()) : 0;
+				long eventId = recordResult(t, "task_cancelled", line, notify);
 				long caller = ToolRegistry.currentCallId();
 				String logLine = caller > 0 && caller != t.callId ? line + " | by_call=" + caller : line;
 				agent.log.log(ActionLog.Source.ai, "task_cancelled", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
@@ -232,6 +243,14 @@ public final class TaskRunner {
 			default -> {
 			}
 		}
+	}
+
+	private long recordResult(Task task, String type, String detail, boolean notify) {
+		int reason = detail.indexOf(" | ");
+		if (reason < 0) reason = detail.length();
+		String text = detail.substring(0, reason) + " task_id=" + task.id + detail.substring(reason) + agent.planSuffix();
+		results.remember(task.id, type, text);
+		return notify ? agent.events.add(type, Event.Level.PROMPT, text, Long.toString(task.id)) : 0;
 	}
 
 	/**

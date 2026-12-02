@@ -171,7 +171,7 @@ public final class Tools {
 				ToolResult r = handler.call(args);
 				if (sec == 0 || !r.isOk() || !"running".equals(statusOf(r))) return r;
 				// awaitTask 已接手等待並決定要回哪些事件，不再讓 ToolRegistry 尾端把 task_progress 倒出來
-				return r.withSuffixHandled(awaitTask(a, "task_wait", name, sec, true));
+				return r.withSuffixHandled(awaitTask(a, "task_wait", name, sec, true, startedTaskId(r)));
 			});
 	}
 
@@ -180,37 +180,38 @@ public final class Tools {
 		return s == null || s.isJsonNull() ? null : s.getAsString();
 	}
 
-	/** 等事件(S5.1)。taskOnly：任務結束或本來就沒有任務時立刻回傳，任務進度不會叫醒。 */
-	private static String awaitTask(Agent a, String via, String toolName, int sec, boolean taskOnly) throws InterruptedException {
+	private static long startedTaskId(ToolResult result) {
+		return result.structured().get("task_id").getAsLong();
+	}
+
+	/** taskOnly：特定任務結束或目前無任務時回傳，進度事件留在佇列。 */
+	private static String awaitTask(Agent a, String via, String toolName, int sec, boolean taskOnly, long expectedId) throws InterruptedException {
 		var task = a.tasks.pendingResult();
-		java.util.function.BooleanSupplier keepWaiting = () -> !taskOnly || (task != null && a.tasks.pendingResult() == task);
+		long id = expectedId > 0 ? expectedId : task == null ? 0 : task.id();
+		java.util.function.BooleanSupplier keepWaiting = () -> !taskOnly
+			|| (task != null && task.id() == id && a.tasks.pendingResult() == task);
 		EventQueue.Delivery delivery = taskOnly
 			? a.events.awaitDelivery(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
 			: a.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
 		String text = a.recordEventDelivery(via, toolName, delivery);
-		if (!text.isEmpty()) {
-			boolean ended = delivery.events().stream().anyMatch(e ->
-				"task_done".equals(e.type()) || "task_failed".equals(e.type()) || "task_cancelled".equals(e.type()));
-			if (taskOnly && !ended && keepWaiting.getAsBoolean()) {
-				var cur = a.tasks.current();
-				if (cur != null) {
-					return text + "\n" + waitRunningLine(cur.name(), a.tasks.progressSnapshot(), -1, a.reflexes.unstuckAttempts())
-						+ " | hint=task still running; wait_events task_only=true to keep waiting";
-				}
-			}
-			return text;
+		if (taskOnly && !keepWaiting.getAsBoolean() && id > 0) {
+			String taskGroup = Long.toString(id);
+			boolean delivered = delivery.events().stream().anyMatch(e -> EventQueue.taskConclusion(e) && taskGroup.equals(e.group()));
+			var result = delivered ? null : a.tasks.result(id);
+			if (result != null) return text.isEmpty() ? "OK " + result.line() : "OK " + result.line() + "\n" + text;
 		}
-		if (!keepWaiting.getAsBoolean()) return "OK no_task";
-		var cur = a.tasks.current();
-		return taskOnly
-			? waitRunningLine(cur == null ? null : cur.name(), a.tasks.progressSnapshot(), sec, a.reflexes.unstuckAttempts())
-				+ " | hint=wait_events task_only=true to keep waiting"
-			: Kv.of("OK no_events").put("waited", sec + "s").toString();
+		if (taskOnly && keepWaiting.getAsBoolean()) {
+			String wait = waitRunningLine(task.name(), id, a.tasks.progressSnapshot(), text.isEmpty() ? sec : -1, a.reflexes.unstuckAttempts());
+			String hint = " | hint=wait_events task_only=true to keep waiting";
+			return text.isEmpty() ? wait + hint : text + "\n" + wait + hint;
+		}
+		if (!text.isEmpty()) return text;
+		return taskOnly ? "OK no_task" : Kv.of("OK no_events").put("waited", sec + "s").toString();
 	}
 
-	/** WAIT task_running 一行摘要：帶上目前進度與脫困次數，避免 AI 盲等看不出任務是否停滯。 */
-	static String waitRunningLine(String taskName, String progress, int waitedSec, int unstuckAttempts) {
-		Kv kv = Kv.of("WAIT task_running").put("task", taskName);
+	/** WAIT task_running 摘要與任務 ID 供輪詢及補查。 */
+	static String waitRunningLine(String taskName, long taskId, String progress, int waitedSec, int unstuckAttempts) {
+		Kv kv = Kv.of("WAIT task_running").put("task", taskName).put("task_id", taskId);
 		if (progress != null && !progress.isBlank() && !"-".equals(progress)) kv.raw(progress);
 		if (waitedSec >= 0) kv.put("waited", waitedSec + "s");
 		if (unstuckAttempts > 0) kv.put("unstuck", unstuckAttempts);
@@ -505,11 +506,22 @@ public final class Tools {
 				}
 				return ToolResult.ok(sb.toString());
 			});
-		t.register("get_task", "Current background task and its progress.", Hints.READ, Schema.object().build(),
-			args -> observe(mc -> {
-				var task = a.tasks.current();
-				return ToolResult.ok(task == null ? "task=none" : Kv.of().put("task", task.name()).raw(task.progress()).toString());
-			}));
+		t.register("get_task", "Current background task and progress, or the latest result if idle. Pass task_id to look up a specific task.",
+			Hints.READ, Schema.object().integer("task_id", "Background task id from the start or wait response", false).build(), args -> {
+				Args g = new Args(args);
+				long id = g.has("task_id") ? g.positiveLong("task_id") : 0;
+				return ClientThread.call(() -> {
+					var task = a.tasks.current();
+					if (task != null && (id == 0 || task.id() == id)) {
+						return ToolResult.ok(Kv.of().put("task", task.name()).put("task_id", task.id()).raw(task.progress()).toString());
+					}
+					var result = a.tasks.result(id);
+					if (id == 0) return ToolResult.ok(result == null ? "task=none" : "task=none\n" + result.line());
+					return result == null
+						? ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("task_id", id), "no result in this session")
+						: ToolResult.ok(result.line());
+				});
+			});
 
 		// ===== 叫醒(S5.1) =====
 		t.register("wait_events", "Wait for game events (long poll). task_only=true returns as soon as the current task ends; "
@@ -527,7 +539,7 @@ public final class Tools {
 				boolean hasTask = a.tasks.current() != null;
 				boolean hasReflex = a.reflexes.active() != null;
 				int sec = effectiveWaitSec(requested, running, hasTask, hasReflex);
-				String res = awaitTask(a, "wait_events", "wait_events", sec, taskOnly);
+				String res = awaitTask(a, "wait_events", "wait_events", sec, taskOnly, 0);
 				if (sec < requested && res.startsWith("OK no_events")) {
 					res += " | hint=idle (no task running); check status or act";
 				}
@@ -782,7 +794,7 @@ public final class Tools {
 			args -> {
 				BlockPos p = pos(new Args(args), "");
 				ToolResult r = actConfirmed(a, mc -> useBlock(a, mc, p));
-				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_block", 10, true));
+				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_block", 10, true, startedTaskId(r)));
 				return r;
 			});
 		t.register("equip", "Equip an item to the main hand, off hand, or an armor slot; pass item=\"none\" with "
@@ -1251,19 +1263,19 @@ public final class Tools {
 				}
 				if (p == null && item == Items.ENDER_EYE) {
 					ToolResult r = act(a, mc -> throwEye(a, mc, matcher));
-					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true));
+					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true, startedTaskId(r)));
 					return r;
 				}
 				return act(a, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
 			});
-		t.register("shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
+		taskTool(t, a, "shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
 				+ "when needed); does not move you. Refuses shots that would hit players, pets or villagers.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. bow, crossbow, snowball, ender_pearl, splash_potion", true)
 				.string("target", "Entity id or type (nearest within 64), e.g. end_crystal; or give x,y,z instead", false)
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.string("match", "Attribute filter for the item: ench=, potion=, name=, best_dur, low_dur, or shorthand", false)
-				.integer("count", "Shots, stops early when the target dies", false).range(1, 16).def(1).build(),
+				.integer("count", "Shots, stops early when the target dies", false).range(1, 16).def(1),
 			args -> {
 				Args g = new Args(args);
 				Item item = parseItem(g.str("item"));
@@ -1275,7 +1287,7 @@ public final class Tools {
 				if ((target == null) == (p == null)) throw new Args.BadArgument("give either target or x,y,z (exactly one)");
 				int count = g.integer("count", 1, 1, 16);
 				ItemMatcher matcher = parseMatch(g);
-				ToolResult r = act(a, mc -> {
+				return act(a, mc -> {
 					Entity e = null;
 					if (target != null) {
 						e = resolveEntity(mc, target, ShootTask.RANGE, x -> x != mc.player
@@ -1287,17 +1299,18 @@ public final class Tools {
 					Kv plan = Kv.of();
 					ToolResult err = ShootTask.check(a, mc, item, matcher, e, p, count, plan);
 					if (err != null) return err;
-					return a.tasks.start(new ShootTask(a, item, matcher, e, p, count), false, plan.toString());
+					return a.tasks.start(new ShootTask(a, item, matcher, e, p, count), g.bool("replace", false), plan.toString());
 				});
-				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "shoot", 30, true));
-				return r;
 			});
-		taskTool(t, a, "fish", "Fish at water within 16 blocks until count catches or time is up. Needs a fishing rod.",
+		taskTool(t, a, "fish", "Fish at water within 16 blocks from a reachable shore. Needs a fishing rod. "
+				+ "An unenchanted rod can take about 6–34s for the first bite in clear open water, plus walking and casting. "
+				+ "At the deadline, return catches collected so far, or TIMEOUT if none.",
 			Hints.ACTION, Schema.object().integer("count", "Catches", false).range(1, 16).def(1)
-				.integer("max_sec", null, false).range(10, 300).def(120),
+				.integer("max_sec", "Active time before stopping new casts; an already reeled catch may still be collected", false)
+				.range(FishTask.MIN_SECONDS, 300).def(120),
 			args -> {
 				Args g = new Args(args);
-				int count = g.integer("count", 1, 1, 16), sec = g.integer("max_sec", 120, 10, 300);
+				int count = g.integer("count", 1, 1, 16), sec = g.integer("max_sec", 120, FishTask.MIN_SECONDS, 300);
 				return act(a, mc -> {
 					if (Inv.count(mc.player, Items.FISHING_ROD) == 0) {
 						return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "fishing_rod"), "no fishing rod in inventory",
@@ -1512,6 +1525,11 @@ public final class Tools {
 			}
 		}
 		if (sb.isEmpty()) {
+			if (mc.level.dimension().equals(Level.NETHER)
+				&& (groups.containsKey("nether_bricks") || groups.containsKey("spawner"))) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", String.join(",", missing)).put("radius", r),
+					"none found in the spherical scan of loaded chunks", "change height or scan laterally; client chunk loading limits coverage");
+			}
 			if (minY == Integer.MIN_VALUE && maxY == Integer.MAX_VALUE && !sourceOnly) return notFoundBlocks(String.join(",", missing), r);
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", String.join(",", missing)).put("radius", r)
 				.putIf(minY != Integer.MIN_VALUE, "min_y", minY).putIf(maxY != Integer.MAX_VALUE, "max_y", maxY)
@@ -1543,7 +1561,7 @@ public final class Tools {
 		if (now == st && (st.is(Blocks.LEVER) || st.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock
 			&& !st.getValue(BlockStateProperties.POWERED))) {
 			var call = ToolRegistry.currentCall();
-			return a.tracker.confirmPlacement(mc.level, p).thenApply(confirm -> {
+			return a.tracker.confirmBlockUpdate(mc.level, p).thenApply(confirm -> {
 				if (confirm.state() == null) {
 					if (call != null) call.addNote(confirm.logNote(null, null));
 					return ToolResult.ok(Kv.of("OK used").add(at).put("state_pending", true));
@@ -1629,7 +1647,7 @@ public final class Tools {
 		Block expected = predicted != cur && !predicted.isAir() ? predicted.getBlock() : bi.getBlock();
 		BlockState expectedState = expected.defaultBlockState();
 		var call = ToolRegistry.currentCall();
-		return a.tracker.confirmPlacement(mc.level, p).thenApply(confirm -> {
+		return a.tracker.confirmPlacement(mc.level, p, expected).thenApply(confirm -> {
 			BlockState state = confirm.state();
 			Kv at = Kv.of().put("item", Inv.id(item)).put("pos", Fmt.pos(p));
 			if (state != null && state.is(expected)) return ToolResult.ok(Kv.of("OK placed").add(at).put("state", RuleGuard.shortId(state)));
@@ -2427,9 +2445,11 @@ public final class Tools {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("y", startY), "nothing to dig");
 		}
 		boolean creative = Creative.isCreative(mc);
+		int torchEstimate = TunnelPlanner.darkTorchEstimate(steps, torchEvery);
+		int torches = Inv.countWithOffhand(mc.player, Items.TORCH);
 		if (!creative) {
-			if (torchEvery > 0 && Inv.countWithOffhand(mc.player, Items.TORCH) == 0) {
-				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", "torch:1"),
+			if (torchEvery > 0 && torches == 0) {
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", "torch:1").put("torch_est_dark", torchEstimate),
 					"no torches in inventory",
 					"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
 			}
@@ -2453,7 +2473,9 @@ public final class Tools {
 			.put("mode", mode.wireName())
 			.put("direction", dir.name().toLowerCase(java.util.Locale.ROOT))
 			.put("steps", steps)
-			.put("torch_every", torchEvery);
+			.put("torch_every", torchEvery)
+			.put("torch_est_dark", torchEstimate)
+			.putIf(!creative && torchEvery > 0, "torch_have", torches);
 		return a.tasks.start(new DigTunnelTask(a, mode, dir, steps, torchEvery, stopOn, toolMatcher), replace, pre.toString());
 	}
 }

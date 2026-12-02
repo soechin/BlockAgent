@@ -53,6 +53,7 @@ public class SessionGameTest implements FabricClientGameTest {
 				pausedNoReflex(k);
 			});
 			arena.test("hud_status", (k, c) -> hudStatus(k));
+			arena.test("task_result_overflow", this::taskResultOverflow);
 			arena.test("action_log_audit", (k, c) -> {
 				k.start();
 				actionLogAudit(k, c);
@@ -468,4 +469,26 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(!r.ok() && "SESSION_ENDED".equals(r.code()), "離開後不接受動作：" + r.text());
 		System.out.println("[ok] 離開世界：" + text.strip());
 	}
+	/** 以正常 goto 結案，再用佇列滿載逼出可補查的結案。 */
+	private void taskResultOverflow(TestKit k, BlockPos c) {
+		k.start();
+		var start = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(6), 0));
+		var taskId = java.util.regex.Pattern.compile("task_id=(\\d+)").matcher(start.text());
+		check(start.ok() && taskId.find(), "開工應回報任務 ID：" + start.text());
+		long id = Long.parseLong(taskId.group(1));
+		check(k.waitUntil(160, mc -> !k.agent().tasks.hasActiveTask()), "應完成 goto");
+		var queue = k.agent().events;
+		for (int n = 0; n < blockagent.core.EventQueue.CAPACITY; n++) {
+			queue.add("task_cancelled", blockagent.core.Event.Level.PROMPT, "synthetic " + n);
+		}
+		var recovered = k.ai.call(k.ctx, "get_task", args("task_id", id));
+		check(recovered.ok() && recovered.text().contains("task_done task=goto") && recovered.text().contains("task_id=" + id),
+			"應可按 ID 補查丟出佇列的結案：" + recovered.text());
+		check(recovered.text().contains("events_dropped"), "溢位應回警告");
+		check(!recovered.text().contains("[PROMPT] task_done: task=goto"), "結案須先被溢位淘汰才是在測補查");
+		var latest = k.ai.call(k.ctx, "get_task");
+		check(latest.ok() && latest.text().contains("task=none") && latest.text().contains("task_done task=goto"),
+			"閒置時 get_task() 應顯示最近一筆結案：" + latest.text());
+	}
+
 }

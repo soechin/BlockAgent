@@ -1,7 +1,13 @@
 package blockagent.game.tasks;
 
+import baritone.api.Settings;
+import baritone.api.pathing.goals.Goal;
+import baritone.api.pathing.goals.GoalBlock;
+import baritone.api.pathing.goals.GoalComposite;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.Fmt;
+import blockagent.game.HazardScan;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;
 import blockagent.mixin.FishingHookAccessor;
@@ -12,6 +18,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -19,6 +27,10 @@ import java.util.Map;
 public final class FishTask extends Task {
 	private enum Phase {FIND, WALK, CAST, WAIT, REEL}
 
+	private record CastSite(BlockPos water, boolean open) {}
+
+	/** Vanilla FishingHook.catchingFish: 100–600 tick 等候，加 20–80 tick 接近。 */
+	public static final int MIN_SECONDS = 10;
 	private static final int WALK_TICKS = 30 * 20;
 	private static final int MAX_MISSES = 3;
 
@@ -26,7 +38,7 @@ public final class FishTask extends Task {
 	private final int maxSec;
 	private Phase phase = Phase.FIND;
 	private BlockPos water;
-	private BlockPos spot;
+	private final Map<BlockPos, CastSite> shores = new LinkedHashMap<>();
 	private long phaseTick;
 	private int caught;
 	private int misses;
@@ -53,7 +65,7 @@ public final class FishTask extends Task {
 
 	@Override
 	public String progress() {
-		return "caught=" + caught + "/" + count;
+		return "caught=" + caught + "/" + count + (water == null ? "" : " water=" + Fmt.pos(water));
 	}
 
 	/** 只有走去水邊時算移動；站著等魚上鉤不算卡住。 */
@@ -79,11 +91,6 @@ public final class FishTask extends Task {
 	@Override
 	protected void tick(Minecraft mc) {
 		var p = mc.player;
-		if (elapsed() >= maxSec * 20L && phase != Phase.REEL) {
-			reelIn(mc);
-			finish(mc, "time_up");
-			return;
-		}
 		// 收竿後釣到的東西可能要一兩秒才飛進背包；若最後一尾在暫停期間入包，恢復切到 CAST 前就該直接結束(P3-M13)
 		if (pendingReel && catchTotal(p) > beforeReel) {
 			caught++;
@@ -95,32 +102,20 @@ public final class FishTask extends Task {
 				return;
 			}
 		}
+		if (elapsed() >= maxSec * 20L && (phase != Phase.REEL || !pendingReel || inPhase() >= 200)) {
+			finish(mc, "time_up");
+			return;
+		}
 		switch (phase) {
-			case FIND -> {
-				List<BlockPos> found = Moves.scan(mc, List.of(Blocks.WATER), 16, 64, b -> surface(mc, b));
-				if (found.isEmpty()) {
-					fail(ErrorCode.NOT_FOUND, "no open water surface within 16 blocks");
-					return;
-				}
-				// 拋到開闊的水面：優先選四周也是水面的格子(拋到水邊容易落在岸上)
-				water = found.stream().filter(b -> open(mc, b)).findFirst().orElse(found.getFirst());
-				spot = shoreSpot(mc, water);
-				if (spot == null) {
-					fail(ErrorCode.PATH_BLOCKED, "no shore spot 2-5 blocks from the water at " + blockagent.game.Fmt.pos(water));
-					return;
-				}
-				if (canCast(mc)) enter(Phase.CAST);
-				else {
-					path(new baritone.api.pathing.goals.GoalBlock(spot));
-					enter(Phase.WALK);
-				}
-			}
+			case FIND -> findShore(mc);
 			case WALK -> {
-				if (canCast(mc)) {
+				if (selectCastSite(mc)) {
 					Bari.stopAll();
 					enter(Phase.CAST);
 				} else if (inPhase() > WALK_TICKS || (!Bari.busy() && inPhase() > 40)) {
-					fail(ErrorCode.PATH_BLOCKED, "cannot reach the shore near " + blockagent.game.Fmt.pos(water));
+					BlockPos arrived = p.blockPosition();
+					if (shores.remove(arrived) != null && !shores.isEmpty()) walkToShore();
+					else fail(ErrorCode.PATH_BLOCKED, "cannot reach a shore from which to cast");
 				}
 			}
 			case CAST -> {
@@ -177,11 +172,8 @@ public final class FishTask extends Task {
 					finish(mc, null);
 					return;
 				}
-				if (canCast(mc)) enter(Phase.CAST);
-				else {
-					path(new baritone.api.pathing.goals.GoalBlock(spot));
-					enter(Phase.WALK);
-				}
+				if (selectCastSite(mc)) enter(Phase.CAST);
+				else walkToShore();
 			}
 		}
 	}
@@ -195,42 +187,64 @@ public final class FishTask extends Task {
 		return true;
 	}
 
-	/** 離水面 2 到 5 格、腳下是實心方塊、身體所在的兩格是空氣的岸邊，選離自己最近的。 */
-	private static BlockPos shoreSpot(Minecraft mc, BlockPos water) {
-		BlockPos me = mc.player.blockPosition();
-		BlockPos best = null;
-		double bestD = Double.MAX_VALUE;
-		for (int dx = -5; dx <= 5; dx++) {
-			for (int dz = -5; dz <= 5; dz++) {
-				double h = Math.sqrt(dx * dx + dz * dz);
-				if (h < 2 || h > 5) continue;
-				for (int dy = 0; dy <= 2; dy++) {
-					BlockPos feet = water.offset(dx, dy, dz);
-					BlockPos below = feet.below();
-					if (!mc.level.getBlockState(below).isFaceSturdy(mc.level, below, net.minecraft.core.Direction.UP)) continue;
-					if (!mc.level.getBlockState(feet).getCollisionShape(mc.level, feet).isEmpty() || !mc.level.getFluidState(feet).isEmpty()) continue;
-					if (!mc.level.getBlockState(feet.above()).getCollisionShape(mc.level, feet.above()).isEmpty()) continue;
-					double d = feet.distSqr(me);
-					if (d < bestD) {
-						bestD = d;
-						best = feet.immutable();
-					}
-				}
+	private void findShore(Minecraft mc) {
+		List<BlockPos> waters = Moves.scan(mc, List.of(Blocks.WATER), 16, Moves.MAX_SCAN, b -> surface(mc, b));
+		if (waters.isEmpty()) {
+			fail(ErrorCode.NOT_FOUND, "no water surface within 16 blocks");
+			return;
+		}
+		Map<BlockPos, Boolean> standable = new HashMap<>();
+		shores.clear();
+		for (BlockPos source : waters) {
+			boolean openWater = open(mc, source);
+			for (BlockPos shore : BlockPos.betweenClosed(source.offset(-5, 0, -5), source.offset(5, 2, 5))) {
+				int dx = shore.getX() - source.getX(), dz = shore.getZ() - source.getZ();
+				int radiusSq = dx * dx + dz * dz;
+				if (radiusSq < 4 || radiusSq > 25) continue;
+				CastSite old = shores.get(shore);
+				if (old != null && (old.open() || !openWater)) continue;
+				if (!standable.computeIfAbsent(shore.immutable(), at -> HazardScan.standable(mc.level, at)
+					&& !HazardScan.burnTouches(mc.level, at))) continue;
+				Vec3 eyes = Vec3.atBottomCenterOf(shore).add(0, mc.player.getEyeHeight(), 0);
+				if (clearCast(mc, eyes, source)) shores.put(shore.immutable(), new CastSite(source, openWater));
 			}
 		}
-		return best;
+		if (shores.isEmpty()) {
+			fail(ErrorCode.PATH_BLOCKED, "no shore with a clear cast to nearby water");
+		} else if (selectCastSite(mc)) {
+			enter(Phase.CAST);
+		} else {
+			walkToShore();
+		}
 	}
 
-	/** 站在岸上、離水面 5 格以內、看得到水面才拋竿。 */
-	private boolean canCast(Minecraft mc) {
+	private void walkToShore() {
+		Goal[] goals = shores.keySet().stream().map(GoalBlock::new).toArray(Goal[]::new);
+		path(new GoalComposite(goals));
+		enter(Phase.WALK);
+	}
+
+	/** 走到任何一組岸位，再用角色實際視點確認能拋竿。 */
+	private boolean selectCastSite(Minecraft mc) {
 		var p = mc.player;
 		if (!p.onGround() || p.isInWater()) return false;
-		Vec3 target = Vec3.atCenterOf(water).add(0, 0.5, 0);
-		double h = Math.hypot(p.getX() - target.x, p.getZ() - target.z);
-		if (h > 5.5 || h < 1.5) return false;
-		var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(), target,
-			net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, p));
+		var site = shores.get(p.blockPosition());
+		if (site == null || !surface(mc, site.water()) || !clearCast(mc, p.getEyePosition(), site.water())) return false;
+		water = site.water();
+		return true;
+	}
+
+	private static boolean clearCast(Minecraft mc, Vec3 eyes, BlockPos source) {
+		Vec3 target = Vec3.atBottomCenterOf(source).add(0, 1, 0);
+		var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(eyes, target,
+			net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, mc.player));
 		return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+	}
+
+	@Override
+	public void adjustBaritone(Settings settings) {
+		settings.allowBreak.value = false;
+		settings.allowPlace.value = false;
 	}
 
 	/**
@@ -308,16 +322,16 @@ public final class FishTask extends Task {
 		}
 	}
 
-	/** 反射可能把人帶離岸邊：站得到拋竿的位置才直接拋，不然先走回岸邊(H7：原本原地亂拋)。 */
 	@Override
 	protected void onResume(Minecraft mc) {
-		if (water == null || spot == null) {
-			enter(Phase.FIND);
-		} else if (canCast(mc)) {
-			enter(Phase.CAST);
-		} else {
-			path(new baritone.api.pathing.goals.GoalBlock(spot));
-			enter(Phase.WALK);
-		}
+		if (phase == Phase.REEL && pendingReel) return;
+		if (shores.isEmpty()) enter(Phase.FIND);
+		else if (selectCastSite(mc)) enter(Phase.CAST);
+		else walkToShore();
+	}
+
+	@Override
+	protected void onShiftTimers(long pausedTicks) {
+		phaseTick += pausedTicks;
 	}
 }

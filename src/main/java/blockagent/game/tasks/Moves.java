@@ -138,7 +138,7 @@ public final class Moves {
 	}
 
 	/**
-	 * 直接掃描已載入的區塊區段(LevelChunkSection)，找出半徑內最近的 {@code max} 格目標方塊。
+	 * 在客戶端已載入的區塊內，以腳格為球心，找出球形半徑內最近的 {@code max} 格目標方塊；高度差計入距離。
 	 * 不經由 Baritone 的 BlockOptionalMetaLookup，避免查詢戰利品表時在 26.3 觸發 ServerLevelStub NPE(如 tall_grass)。
 	 */
 	public static List<BlockPos> scan(Minecraft mc, List<Block> blocks, int radius, int max, Predicate<BlockPos> filter) {

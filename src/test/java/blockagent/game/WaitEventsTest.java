@@ -57,7 +57,7 @@ class WaitEventsTest {
 
 		// 模擬 taskTool 帶 wait_sec > 0 逾時：透過 withSuffixHandled 回傳，不應把佇列裡的 task_progress 倒出來(P3-M11)
 		reg.register("mine_wait", "test", new JsonObject(),
-			args -> blockagent.mcp.ToolResult.ok("OK started").withSuffixHandled("WAIT task_running task=mine waited=30s"));
+			args -> blockagent.mcp.ToolResult.ok("OK started").withSuffixHandled("WAIT task_running task=mine task_id=1 waited=30s"));
 		// 模擬 wait_sec == 0(一般回傳)：照常附上未讀事件
 		reg.register("mine_nowait", "test", new JsonObject(),
 			args -> blockagent.mcp.ToolResult.ok("OK started"));
@@ -99,12 +99,12 @@ class WaitEventsTest {
 
 	@Test
 	void waitRunningLineIncludesProgressAndUnstuckCount() {
-		assertEquals("WAIT task_running task=mine block=log mined=11/12 waited=30s",
-			Tools.waitRunningLine("mine", "block=log mined=11/12", 30, 0));
-		assertEquals("WAIT task_running task=mine block=log mined=11/12 waited=30s unstuck=2",
-			Tools.waitRunningLine("mine", "block=log mined=11/12", 30, 2));
-		assertEquals("WAIT task_running task=goto",
-			Tools.waitRunningLine("goto", "-", -1, 0));
+		assertEquals("WAIT task_running task=mine task_id=1 block=log mined=11/12 waited=30s",
+			Tools.waitRunningLine("mine", 1, "block=log mined=11/12", 30, 0));
+		assertEquals("WAIT task_running task=mine task_id=1 block=log mined=11/12 waited=30s unstuck=2",
+			Tools.waitRunningLine("mine", 1, "block=log mined=11/12", 30, 2));
+		assertEquals("WAIT task_running task=goto task_id=2",
+			Tools.waitRunningLine("goto", 2, "-", -1, 0));
 	}
 
 	@Test
