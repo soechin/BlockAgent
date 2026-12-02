@@ -1,6 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.game.reflex.Reflexes;
+import com.google.gson.GsonBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
@@ -19,8 +20,14 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -57,7 +64,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	private static final Set<String> FOREST_BIOMES = Set.of("forest", "dark_forest", "birch_forest", "old_growth_birch_forest", "taiga", "snowy_taiga", "jungle");
 	private static final Set<String> HILL_BIOMES = Set.of("windswept_hills", "windswept_gravelly_hills", "windswept_forest", "stony_peaks", "jagged_peaks", "snowy_slopes", "savanna_plateau", "badlands");
 
-	private record RunStat(boolean trek, boolean survived, boolean arrived, long secs, float minHp, int hitsTaken, int kills) {
+	private record RunStat(String seed, String scenario, String biome, boolean trek, boolean survived, boolean arrived,
+		long secs, float minHp, float endHp, int deaths, int retreats, int disengaged, int hitsTaken, int shieldBlocks,
+		int kills, int swings, int crits, int shots, int arrowHits) {
 	}
 
 	private final List<RunStat> stats = new ArrayList<>();
@@ -80,15 +89,59 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		long treks = stats.stream().filter(RunStat::trek).count();
 		long arrived = stats.stream().filter(s -> s.trek() && s.arrived()).count();
 		double avgMinHp = stats.stream().mapToDouble(RunStat::minHp).average().orElse(0);
+		double avgEndHp = stats.stream().mapToDouble(RunStat::endHp).average().orElse(0);
 		double avgSecs = stats.stream().mapToLong(RunStat::secs).average().orElse(0);
 		double avgHits = stats.stream().mapToInt(RunStat::hitsTaken).average().orElse(0);
 		int kills = stats.stream().mapToInt(RunStat::kills).sum();
+		int blocks = stats.stream().mapToInt(RunStat::shieldBlocks).sum();
+		int retreats = stats.stream().mapToInt(RunStat::retreats).sum();
+		int deaths = stats.stream().mapToInt(RunStat::deaths).sum();
+		int swings = stats.stream().mapToInt(RunStat::swings).sum();
+		int crits = stats.stream().mapToInt(RunStat::crits).sum();
 		System.out.println("[natural-summary] 場次=" + total + " 存活=" + survived + "/" + total
 			+ (treks > 0 ? " 夜行抵達=" + arrived + "/" + treks : "")
-			+ " 平均最低HP=" + String.format(java.util.Locale.ROOT, "%.1f", avgMinHp)
-			+ " 平均耗時=" + String.format(java.util.Locale.ROOT, "%.1fs", avgSecs)
-			+ " 平均挨打=" + String.format(java.util.Locale.ROOT, "%.1f", avgHits)
-			+ " 總擊殺=" + kills);
+			+ " 平均最低HP=" + String.format(Locale.ROOT, "%.1f", avgMinHp)
+			+ " 平均結束HP=" + String.format(Locale.ROOT, "%.1f", avgEndHp)
+			+ " 平均耗時=" + String.format(Locale.ROOT, "%.1fs", avgSecs)
+			+ " 平均挨打=" + String.format(Locale.ROOT, "%.1f", avgHits)
+			+ " 總擊殺=" + kills + " 盾擋=" + blocks + " 撤退=" + retreats + " 暴擊=" + crits + "/" + swings);
+		writeBenchmarkJson(total, survived, treks, arrived, avgMinHp, avgEndHp, avgSecs, avgHits, kills, blocks, retreats, deaths, swings, crits);
+	}
+
+	private void writeBenchmarkJson(int total, long survived, long treks, long arrived, double avgMinHp, double avgEndHp,
+		double avgSecs, double avgHits, int kills, int blocks, int retreats, int deaths, int swings, int crits) {
+		String outPath = System.getProperty("blockagent.test.benchmarkOut");
+		if (outPath == null || outPath.isBlank()) return;
+		Map<String, Object> summary = new LinkedHashMap<>();
+		summary.put("runs", total);
+		summary.put("survived", survived);
+		summary.put("treks", treks);
+		summary.put("arrived", arrived);
+		summary.put("avgMinHp", round1(avgMinHp));
+		summary.put("avgEndHp", round1(avgEndHp));
+		summary.put("avgSecs", round1(avgSecs));
+		summary.put("avgHitsTaken", round1(avgHits));
+		summary.put("totalKills", kills);
+		summary.put("totalShieldBlocks", blocks);
+		summary.put("totalRetreats", retreats);
+		summary.put("totalDeaths", deaths);
+		summary.put("totalSwings", swings);
+		summary.put("totalCrits", crits);
+		Map<String, Object> doc = new LinkedHashMap<>();
+		doc.put("summary", summary);
+		doc.put("runs", stats);
+		try {
+			Path p = Path.of(outPath);
+			if (p.getParent() != null) Files.createDirectories(p.getParent());
+			Files.writeString(p, new GsonBuilder().setPrettyPrinting().create().toJson(doc) + "\n", StandardCharsets.UTF_8);
+			System.out.println("[natural-benchmark] 已寫入 " + p.toAbsolutePath());
+		} catch (Exception e) {
+			System.out.println("[warn] 寫入戰鬥基準報告失敗：" + e);
+		}
+	}
+
+	private static double round1(double v) {
+		return Math.round(v * 10.0) / 10.0;
 	}
 
 	private static List<String> resolveSeeds() {
@@ -155,7 +208,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		spawnPatrol(k, start.getX() + 20, start.getZ() + 8, List.of(EntityTypes.ZOMBIE, EntityTypes.ZOMBIE, EntityTypes.SKELETON));
 		spawnPatrol(k, start.getX() + 44, start.getZ() + 17, List.of(EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.SKELETON));
 
-		runTrek(k, "[" + seed + "] 開闊地前期夜行(" + biomeAt(k, start) + ")", start, dest, 75);
+		runTrek(k, seed, "open_early_trek", biomeAt(k, start), "開闊地前期夜行", start, dest, 75);
 	}
 
 	/**
@@ -177,7 +230,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		spawnAt(k, site.getX() + 10, site.getZ() + 4, EntityTypes.SKELETON);
 		spawnAt(k, site.getX() - 9, site.getZ() + 7, EntityTypes.SKELETON);
 
-		runAmbush(k, "[" + seed + "] 密林全套遭遇戰(" + biomeAt(k, site) + ")", site, mark, 75, true);
+		runAmbush(k, seed, "forest_geared_ambush", biomeAt(k, site), "密林全套遭遇戰", site, mark, 75, true);
 	}
 
 	/**
@@ -196,7 +249,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		spawnPatrol(k, start.getX() + 40, start.getZ() + 16, List.of(EntityTypes.CREEPER, EntityTypes.ZOMBIE, EntityTypes.SKELETON));
 		spawnPatrol(k, start.getX() + 60, start.getZ() + 24, List.of(EntityTypes.ZOMBIE, EntityTypes.ZOMBIE, EntityTypes.SKELETON));
 
-		runTrek(k, "[" + seed + "] 山地鐵套夜行(" + biomeAt(k, start) + ")", start, dest, 95);
+		runTrek(k, seed, "hills_geared_trek", biomeAt(k, start), "山地鐵套夜行", start, dest, 95);
 	}
 
 	/**
@@ -213,12 +266,13 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		spawnAt(k, site.getX() + 5, site.getZ() - 2, EntityTypes.ZOMBIE);
 		spawnAt(k, site.getX() - 10, site.getZ() + 3, EntityTypes.SKELETON);
 
-		runAmbush(k, "[" + seed + "] 山地弱裝遭遇戰(" + biomeAt(k, site) + ")", site, mark, 55, false);
+		runAmbush(k, seed, "hills_early_ambush", biomeAt(k, site), "山地弱裝遭遇戰", site, mark, 55, false);
 	}
 
 	// ---- 執行與統計 ----
 
-	private void runTrek(TestKit k, String label, BlockPos start, BlockPos dest, int maxSecs) throws Exception {
+	private void runTrek(TestKit k, String seed, String scenario, String biome, String title, BlockPos start, BlockPos dest, int maxSecs) throws Exception {
+		String label = "[" + seed + "] " + title + "(" + biome + ")";
 		int mark = mark(k);
 		var go = k.ai.call(k.ctx, "goto", args("x", dest.getX(), "z", dest.getZ(), "range", 4, "wait_sec", 0));
 		check(go.ok(), label + " goto 失敗：" + go.text());
@@ -284,12 +338,14 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		stats.add(new RunStat(true, alive(k), arrived, secs, minHp, totalHits, kills));
+		stats.add(new RunStat(seed, scenario, biome, true, alive(k), arrived, secs, minHp, endHp, deaths, retreats, disengaged,
+			totalHits, totalBlocks, kills, totalSwings, totalCrits, shots, arrowHits));
 		check(alive(k), label + " 在自然地形夜行時死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
 		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
 	}
 
-	private void runAmbush(TestKit k, String label, BlockPos site, int mark, int maxSecs, boolean expectFight) throws Exception {
+	private void runAmbush(TestKit k, String seed, String scenario, String biome, String title, BlockPos site, int mark, int maxSecs, boolean expectFight) throws Exception {
+		String label = "[" + seed + "] " + title + "(" + biome + ")";
 		long t0 = k.agent().tick();
 		float minHp = 20f;
 		int minY = site.getY(), maxY = site.getY();
@@ -342,7 +398,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		stats.add(new RunStat(false, alive(k), false, secs, minHp, totalHits, kills));
+		stats.add(new RunStat(seed, scenario, biome, false, alive(k), false, secs, minHp, endHp, deaths, retreats, disengaged,
+			totalHits, totalBlocks, kills, totalSwings, totalCrits, shots, arrowHits));
 		check(alive(k), label + " 死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
 		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
 	}

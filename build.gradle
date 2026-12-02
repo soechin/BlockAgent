@@ -59,6 +59,12 @@ loom {
 			if (project.hasProperty('combatTest')) vmArg "-Dblockagent.test.combat=${project.property('combatTest')}"
 			// -PtestSeed=random 或 -PtestSeed=s1,s2：NaturalCombatGameTest 使用的地圖種子(可逗號分隔跑多張地圖)
 			if (project.hasProperty('testSeed')) vmArg "-Dblockagent.test.seed=${project.property('testSeed')}"
+			// -PtestRepeat=6：單一情境重複執行次數，用於統計通過率(預設 1)
+			if (project.hasProperty('testRepeat')) vmArg "-Dblockagent.test.repeat=${project.property('testRepeat')}"
+			// -PbenchmarkOut=path：NaturalCombatGameTest 結構化基準輸出路徑(預設 build/reports/combat-benchmark.json)
+			def benchOut = project.hasProperty('benchmarkOut') ? project.property('benchmarkOut')
+				: project.layout.buildDirectory.file('reports/combat-benchmark.json').get().asFile.absolutePath
+			vmArg "-Dblockagent.test.benchmarkOut=${benchOut}"
 		}
 	}
 }

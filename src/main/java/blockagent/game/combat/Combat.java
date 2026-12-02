@@ -515,10 +515,11 @@ public final class Combat {
 		// 攻擊冷卻滿了而且箭還沒到時可以先平砍(但不跳劈)
 		boolean panic = k == Threats.Kind.AVOID || (outmatched && nearestMelee(mc) <= 4);
 		guardActive = !panic && guard.update(mc, agent.tick());
-		// 箭是瞄準放箭當下的位置(S9.1b 閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
-		// 能先砍一刀就照常砍。脫身時也一樣：停下來舉盾近戰怪會追上、其他射手接著射
-		boolean canDodge = outmatched ? plan.shotClear() && plan.step() != null : plan.shotClear() || !guard.threatNow();
-		if (guardActive && guard.dodgeable() && canDodge && !plan.cornered()
+		// 箭是瞄準放箭當下的位置(閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
+		// 已舉盾且攻擊迫近或剛舉起不久時維持舉盾，避免來回放盾重置 5 tick 預熱。
+		boolean shielding = holdingShield(p);
+		if (shouldDodgeInsteadOfShield(guardActive, guard.dodgeable(), outmatched, plan.shotClear(), plan.step() != null,
+			guard.threatNow(), plan.cornered(), shielding, guard.arrowImminent(), agent.tick() - shieldRaisedAt, SHIELD_MIN_HOLD)
 			&& !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
 			if (drawingBow(p) && p.getTicksUsingItem() >= 15 && los && d > 3.5 && worthShooting(mc)) releaseArrow(mc, "bow_before_dodge");
 			else if (hasBowDraw(p)) cancelDraw(mc, "dodge");
@@ -528,28 +529,32 @@ public final class Combat {
 		if (guardActive && outmatched) {
 			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), guard.faceAt());
 		}
-		// 近戰怪會比遠程那一下先打到自己(S9.1b 站位)：攻擊都在盾的前方 180 度內就面向中間一起擋，否則先照站位處理近戰怪
+		// 近戰怪快打到且同時有遠程威脅：交由 ShieldGuard.chooseFacing 決定是否能同時安全格擋；
+		// 擋不住全部時，時間充裕就由走位收束隊形，已迫近則維持舉盾對準最致命／最急迫的方向(火球 > 箭 > 近戰)。
 		LivingEntity front = plan.front();
 		if (guardActive && front != null && plan.safeNow() <= guard.impactIn() + Footwork.MARGIN) {
-			List<Vec3> dirs = new ArrayList<>();
-			List<Entity> both = new ArrayList<>(guard.sources());
-			both.add(front);
-			for (Entity e : both) {
-				Vec3 toward = e.position().subtract(p.position()).multiply(1, 0, 1);
-				if (toward.lengthSqr() > 1e-4) dirs.add(toward.normalize());
+			List<ShieldGuard.GuardThreat> combined = new ArrayList<>(guard.threats());
+			Vec3 toFront = front.position().subtract(p.position()).multiply(1, 0, 1);
+			if (toFront.lengthSqr() > 1e-4) {
+				combined.add(ShieldGuard.GuardThreat.of(toFront.normalize(), plan.safeNow(), ShieldGuard.SEVERITY_MELEE));
 			}
-			Vec3 mid = ShieldGuard.bisector(dirs);
-			// 跟下面一樣：攻擊冷卻滿了而且 6 tick 內沒有箭或火球會到才放盾砍(2026-11-30 遊戲測試：放盾砍殭屍，
-			// 重新舉盾還沒生效就被烈焰使者的火球打中)
-			if (mid != null && !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
-				halt();
-				releaseStepKeys(mc);
-				Moves.lookAt(p, p.getEyePosition().add(mid.scale(4)));
-				raiseShield(mc);
-				tactic("shield_both_sides");
-				return Outcome.CONTINUE;
+			ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(combined);
+			boolean strikeGap = canStrikeNow(mc, los) && !guard.arrowImminent();
+			if (choice != null && !strikeGap) {
+				boolean urgent = guard.arrowImminent() || plan.safeNow() <= Footwork.MARGIN;
+				if (choice.coversAll() || urgent) {
+					halt();
+					releaseMoveKeys(mc);
+					jumpedForCrit = false;
+					sprintWindup = false;
+					Moves.lookAt(p, p.getEyePosition().add(choice.dir().scale(4)));
+					raiseShield(mc);
+					tactic(choice.coversAll() ? "shield_both_sides" : "shield_priority");
+					return Outcome.CONTINUE;
+				}
 			}
-			guardActive = false;
+			// 尚不迫近且擋不住全部：交給下方掩體或站位走位把怪收進前方安全角
+			if (!guard.arrowImminent()) guardActive = false;
 		}
 		boolean rangedPursuit = rangedObjective != null || k == Threats.Kind.RANGED;
 		// 其他近戰交手沿用最快接觸的目標，遠程追擊另外判斷是否值得停下。
@@ -1085,12 +1090,12 @@ public final class Combat {
 		return true;
 	}
 
-	/** 腳下(或腳底那格)是火就走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
+	/** 碰撞箱接觸到火方塊(含跨格邊緣)或腳底是火時，立刻走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
 	private boolean stepOutOfFire(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		BlockPos feet = p.blockPosition();
-		if (!isFire(level, feet) && !isFire(level, feet.below())) return false;
+		if (!touchingFireBlock(level, p.getBoundingBox()) && !isFire(level, feet.below())) return false;
 		BlockPos best = null;
 		double bestScore = -Double.MAX_VALUE;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
@@ -1106,6 +1111,20 @@ public final class Combat {
 		tactic("step_out_of_fire");
 		goTo(new GoalBlock(best), best);
 		return true;
+	}
+
+	private static boolean touchingFireBlock(Level level, AABB box) {
+		int minX = Mth.floor(box.minX + 1e-3), maxX = Mth.floor(box.maxX - 1e-3);
+		int minY = Mth.floor(box.minY + 1e-3), maxY = Mth.floor(box.maxY - 1e-3);
+		int minZ = Mth.floor(box.minZ + 1e-3), maxZ = Mth.floor(box.maxZ - 1e-3);
+		for (int x = minX; x <= maxX; x++) {
+			for (int y = minY; y <= maxY; y++) {
+				for (int z = minZ; z <= maxZ; z++) {
+					if (isFire(level, new BlockPos(x, y, z))) return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private static boolean isFire(Level level, BlockPos pos) {
@@ -1958,12 +1977,32 @@ public final class Combat {
 		lastHitTick = agent.tick();
 	}
 
+	/**
+	 * 決定這 tick 應側移閃箭而非舉盾：已舉盾時若攻擊迫近({@code arrowImminent})、舉盾未滿 {@code shieldMinHold}
+	 * 或未能明確閃開所有投射物({@code !shotClear})，維持舉盾不放下，以免重設 5 tick 預熱時間。
+	 */
+	static boolean shouldDodgeInsteadOfShield(boolean guardActive, boolean dodgeable, boolean outmatched, boolean shotClear,
+		boolean hasStep, boolean threatNow, boolean cornered, boolean holdingShield, boolean arrowImminent,
+		long ticksSinceShieldRaised, int shieldMinHold) {
+		if (!guardActive || !dodgeable || cornered) return false;
+		if (holdingShield) {
+			if (arrowImminent || ticksSinceShieldRaised < shieldMinHold) return false;
+			return outmatched ? shotClear && hasStep : shotClear;
+		}
+		return outmatched ? shotClear && hasStep : shotClear || !threatNow;
+	}
+
+	private static boolean holdingShield(LocalPlayer p) {
+		return p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND
+			&& p.getOffhandItem().has(DataComponents.BLOCKS_ATTACKS);
+	}
+
 	private boolean hasShield(Minecraft mc) {
 		return ShieldGuard.hasShield(mc.player);
 	}
 
 	private void raiseShield(Minecraft mc) {
-		if (!mc.player.isUsingItem()) shieldRaisedAt = agent.tick();
+		if (!holdingShield(mc.player)) shieldRaisedAt = agent.tick();
 		if (hasBowDraw(mc.player)) {
 			shooting = false;
 			if (ShieldGuard.hasShield(mc.player)) {

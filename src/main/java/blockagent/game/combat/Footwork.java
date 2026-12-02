@@ -64,11 +64,11 @@ final class Footwork {
 	static final int MARGIN = 6;
 	/** 冷卻還要這麼多 tick 以內才往前補位；冷卻中不往前。 */
 	private static final int CLOSE_IN_TICKS = 8;
-	/** 盾擋得住左右各 90 度，每個方向留 10 度：所有怪要在 160 度內才擋得到(同 {@link ShieldGuard#bisector})。 */
-	private static final double FRONT_ARC = 160;
+	/** 所有怪要收在盾牌安全格擋角內(同 {@link ShieldGuard#SAFE_ARC_DEGREES})，避免側面擦邊繞盾。 */
+	private static final double FRONT_ARC = ShieldGuard.SAFE_ARC_DEGREES;
 	private static final double W_EXPOSED = 30;
 	private static final double W_EXPOSED_ANGRY = 60;
-	private static final double W_SPREAD = 3;
+	private static final double W_SPREAD = 6;
 	private static final double W_HAZARD = 60;
 	/** 離虛空邊緣越近扣越多({@link Hazards#voidPenalty} 0–1 乘這個)，和打龍的走位同一個權重。 */
 	private static final double W_VOID = 60;
@@ -92,8 +92,9 @@ final class Footwork {
 	private static final double ARROW_SPEED = 1.55;
 	/** 箭的線離身體中心至少要這麼遠：半個身體 0.3 + 估計誤差 0.3。 */
 	private static final double BODY = 0.6;
+	/** 火球命中鄰近地面會點火，閃避時多留 0.3 格餘裕。 */
+	private static final double FIREBALL_EXTRA_MARGIN = 0.3;
 	private static final double SPREAD = 0.0172275;
-	private static final double FIREBALL_SPEED = 1.5;
 	static final double SPRINT = 0.28;
 	private static final double WALK = 0.216;
 	/** 拉弓、弩上弦時移動輸入乘 0.2(原版 UseEffects 預設，弓弩沒另外設)：走路約 0.043 格/tick。 */
@@ -311,13 +312,19 @@ final class Footwork {
 		return new Eval(dir, score, melee, spread, exposed, hazard, close, shot, arrive, front);
 	}
 
+	/** 閃箭／閃火球起跑延遲：使用物品中(例如舉盾)需先放開再轉身加速，多計 1 tick。 */
+	static int dodgeLag(boolean movingTowardDir, boolean usingItem) {
+		if (usingItem) return LAG + 1;
+		return movingTowardDir ? 0 : LAG;
+	}
+
 	/** 照 dir 衝刺(null 是原地不動)，每支箭到的時候離箭的線不夠遠的部分扣分。 */
 	private static double shotRisk(Minecraft mc, LocalPlayer p, List<Shot> shots, Vec3 dir, double speed) {
 		if (shots.isEmpty()) return 0;
 		Vec3 here = p.position();
 		double run = speed >= 0 ? speed : p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK;
 		Vec3 v = p.getDeltaMovement();
-		int lag = dir != null && v.x * dir.x + v.z * dir.z > 0.1 ? 0 : LAG;
+		int lag = dodgeLag(dir != null && v.x * dir.x + v.z * dir.z > 0.1, p.isUsingItem());
 		double risk = 0;
 		for (Shot s : shots) {
 			Vec3 at = at(here, dir, s.hitIn(), run, lag);
@@ -370,8 +377,17 @@ final class Footwork {
 			if (speed < (fireball ? 0.05 : 0.3)) continue;
 			double along = ((p.getX() - e.getX()) * v.x + (p.getZ() - e.getZ()) * v.z) / speed;
 			if (along <= 0) continue;
-			int t = (int) Math.ceil(along / (fireball ? Math.max(speed, FIREBALL_SPEED) : speed));
-			if (t <= ARROW_LOOKAHEAD) out.add(new Shot(null, e.position(), v.scale(1 / speed), 0, t, BODY + (fireball ? e.getBbWidth() / 2 : 0)));
+			int t;
+			if (e instanceof AbstractHurtingProjectile hp) {
+				double inertia = hp.isInWater() ? ShieldGuard.FIREBALL_LIQUID_INERTIA : ShieldGuard.FIREBALL_INERTIA;
+				t = ShieldGuard.fireballTravelTicks(along, speed, hp.accelerationPower, inertia, ARROW_LOOKAHEAD);
+				if (t <= 0) continue;
+			} else {
+				t = (int) Math.ceil(along / speed);
+				if (t > ARROW_LOOKAHEAD) continue;
+			}
+			double need = BODY + (fireball ? e.getBbWidth() / 2 + FIREBALL_EXTRA_MARGIN : 0);
+			out.add(new Shot(null, e.position(), v.scale(1 / speed), 0, t, need));
 		}
 		return out;
 	}

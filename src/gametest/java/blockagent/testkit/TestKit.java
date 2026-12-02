@@ -96,6 +96,17 @@ public final class TestKit {
 			|| "true".equalsIgnoreCase(System.getProperty("blockagent.test.combat"));
 	}
 
+	/** -PtestRepeat=N：單一情境重複執行次數(預設 1)，供壓測與穩定度驗證。 */
+	static int repeatCount() {
+		String raw = System.getProperty("blockagent.test.repeat");
+		if (raw == null || raw.isBlank()) return 1;
+		try {
+			return Math.max(1, Integer.parseInt(raw.strip()));
+		} catch (NumberFormatException ignored) {
+			return 1;
+		}
+	}
+
 	public interface WorldFactory {
 		TestSingleplayerContext create(ClientGameTestContext ctx);
 	}
@@ -232,19 +243,28 @@ public final class TestKit {
 					optInNoted = true;
 					return;
 				}
-				System.out.println("[case] " + caseName);
-				try {
-					if (k == null) {
-						sp = world.create(ctx);
-						k = new TestKit(ctx, sp);
-						c = setup.open(k);
+				int repeat = repeatCount();
+				int passed = 0;
+				for (int i = 1; i <= repeat; i++) {
+					String tag = repeat > 1 ? caseName + "#" + i + "/" + repeat : caseName;
+					System.out.println("[case] " + tag);
+					try {
+						if (k == null) {
+							sp = world.create(ctx);
+							k = new TestKit(ctx, sp);
+							c = setup.open(k);
+						}
+						body.run(k, c);
+						passed++;
+						System.out.println("[pass] " + tag);
+						if (after != null) after.run(k, c);
+					} catch (AssertionError | Exception e) {
+						fail(tag, e);
+						close();
 					}
-					body.run(k, c);
-					System.out.println("[pass] " + caseName);
-					if (after != null) after.run(k, c);
-				} catch (AssertionError | Exception e) {
-					fail(caseName, e);
-					close();
+				}
+				if (repeat > 1) {
+					System.out.println("[repeat-summary] " + caseName + " 通過=" + passed + "/" + repeat);
 				}
 			}
 
