@@ -56,6 +56,7 @@ public final class DigTunnelTask extends Task {
 	private final ItemMatcher toolMatcher;
 
 	private Phase phase = Phase.PLAN_STEP;
+	private Phase afterReturn = Phase.PLAN_STEP;
 	private BlockPos startPos;
 	private BlockPos anchor;
 	private BlockPos nextStand;
@@ -157,12 +158,14 @@ public final class DigTunnelTask extends Task {
 		BlockPos cur = standPos(mc.player);
 		if (cur.distManhattan(anchor) <= 1 && !Bari.busy()) {
 			anchor = cur;
-			phase = Phase.PLAN_STEP;
+			phase = afterReturn;
+			afterReturn = Phase.PLAN_STEP;
 			return;
 		}
 		if (cur.equals(anchor)) {
 			Bari.stopAll();
-			phase = Phase.PLAN_STEP;
+			phase = afterReturn;
+			afterReturn = Phase.PLAN_STEP;
 			return;
 		}
 		if (!Bari.busy() && ++moveTicks > 40) {
@@ -468,6 +471,12 @@ public final class DigTunnelTask extends Task {
 			} else {
 				missTorch();
 			}
+			if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
+				afterReturn = Phase.PLAN_STEP;
+				moveTicks = 0;
+				phase = Phase.RETURN_ANCHOR;
+				path(new GoalBlock(anchor));
+			}
 			return;
 		}
 
@@ -580,13 +589,15 @@ public final class DigTunnelTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		breakingStarted = false;
-		if (phase == Phase.PLACE_TORCH) return;
+		if (phase == Phase.PLACE_TORCH && torchConfirmation != null) return;
+		Phase next = phase == Phase.PLACE_TORCH ? Phase.PLACE_TORCH : Phase.PLAN_STEP;
 		if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
+			afterReturn = next;
 			moveTicks = 0;
 			phase = Phase.RETURN_ANCHOR;
 			path(new GoalBlock(anchor));
 		} else {
-			phase = Phase.PLAN_STEP;
+			phase = next;
 		}
 	}
 }

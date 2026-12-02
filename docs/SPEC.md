@@ -7,7 +7,7 @@
 ## 1. 平台與 Baritone 契約
 
 - **執行環境**：Minecraft Java 26.3、Java 25、Fabric Loader ≥ 0.20.1、Fabric API `0.166.2+26.3`。純客戶端運作，不送自訂封包，朋友端免裝模組。
-- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)。啟動時驗證 `CalculationContext`、`BuilderProcess`、`ToolSet`、`Avoidance` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
+- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)。啟動時驗證 `CalculationContext`、`BuilderProcess`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `16.0`。

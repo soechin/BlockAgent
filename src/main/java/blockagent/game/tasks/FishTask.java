@@ -39,6 +39,7 @@ public final class FishTask extends Task {
 	private Phase phase = Phase.FIND;
 	private BlockPos water;
 	private final Map<BlockPos, CastSite> shores = new LinkedHashMap<>();
+	private boolean walkingOpenOnly;
 	private long phaseTick;
 	private int caught;
 	private int misses;
@@ -111,12 +112,13 @@ public final class FishTask extends Task {
 			case WALK -> {
 				var route = Bari.b().getPathingBehavior().getCurrent();
 				if (route != null) trackApproach(mc, route.getPath().getDest());
-				if (selectCastSite(mc)) {
+				if (selectCastSite(mc, walkingOpenOnly)) {
 					Bari.stopAll();
 					enter(Phase.CAST);
 				} else if (inPhase() > WALK_TICKS || (!Bari.busy() && inPhase() > 40)) {
 					BlockPos arrived = p.blockPosition();
 					if (shores.remove(arrived) != null && !shores.isEmpty()) walkToShore();
+					else if (walkingOpenOnly && shores.values().removeIf(CastSite::open) && !shores.isEmpty()) walkToShore();
 					else fail(ErrorCode.PATH_BLOCKED, "cannot reach a shore from which to cast");
 				}
 			}
@@ -174,7 +176,7 @@ public final class FishTask extends Task {
 					finish(mc, null);
 					return;
 				}
-				if (selectCastSite(mc)) enter(Phase.CAST);
+				if (selectCastSite(mc, false)) enter(Phase.CAST);
 				else walkToShore();
 			}
 		}
@@ -213,7 +215,7 @@ public final class FishTask extends Task {
 		}
 		if (shores.isEmpty()) {
 			fail(ErrorCode.PATH_BLOCKED, "no shore with a clear cast to nearby water");
-		} else if (selectCastSite(mc)) {
+		} else if (selectCastSite(mc, shores.values().stream().anyMatch(CastSite::open))) {
 			enter(Phase.CAST);
 		} else {
 			walkToShore();
@@ -222,17 +224,23 @@ public final class FishTask extends Task {
 
 	private void walkToShore() {
 		resetApproach();
-		Goal[] goals = shores.keySet().stream().map(GoalBlock::new).toArray(Goal[]::new);
+		List<BlockPos> openShores = shores.entrySet().stream()
+			.filter(e -> e.getValue().open())
+			.map(Map.Entry::getKey)
+			.toList();
+		walkingOpenOnly = !openShores.isEmpty();
+		var targets = walkingOpenOnly ? openShores : shores.keySet();
+		Goal[] goals = targets.stream().map(GoalBlock::new).toArray(Goal[]::new);
 		path(new GoalComposite(goals));
 		enter(Phase.WALK);
 	}
 
 	/** 走到任何一組岸位，再用角色實際視點確認能拋竿。 */
-	private boolean selectCastSite(Minecraft mc) {
+	private boolean selectCastSite(Minecraft mc, boolean openOnly) {
 		var p = mc.player;
 		if (!p.onGround() || p.isInWater()) return false;
 		var site = shores.get(p.blockPosition());
-		if (site == null || !surface(mc, site.water()) || !clearCast(mc, p.getEyePosition(), site.water())) return false;
+		if (site == null || (openOnly && !site.open()) || !surface(mc, site.water()) || !clearCast(mc, p.getEyePosition(), site.water())) return false;
 		water = site.water();
 		return true;
 	}
@@ -329,7 +337,7 @@ public final class FishTask extends Task {
 	protected void onResume(Minecraft mc) {
 		if (phase == Phase.REEL && pendingReel) return;
 		if (shores.isEmpty()) enter(Phase.FIND);
-		else if (selectCastSite(mc)) enter(Phase.CAST);
+		else if (selectCastSite(mc, false)) enter(Phase.CAST);
 		else walkToShore();
 	}
 
