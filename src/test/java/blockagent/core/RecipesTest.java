@@ -3,6 +3,7 @@ package blockagent.core;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -190,5 +191,38 @@ class RecipesTest {
 		assertEquals("potion[mundane]", recipes.brewingFor("potion", "water", "magma_cream").outputLabel());
 		assertNull(recipes.brewingFor("potion", "awkward", "nether_wart"));
 		assertNull(recipes.brewingFor("glass_bottle", null, "nether_wart"));
+	}
+
+	@Test
+	void smithingUpgradeNeedsUpgradeTemplateAndNetheriteIngot() {
+		var up = recipes.smithingFor("netherite_upgrade_smithing_template", "diamond_sword", "netherite_ingot");
+		assertNotNull(up);
+		assertFalse(up.trim());
+		assertEquals("minecraft:netherite_sword", up.result());
+		assertEquals("minecraft:netherite_chestplate",
+			recipes.smithingFor("netherite_upgrade_smithing_template", "diamond_chestplate", "netherite_ingot").result());
+		// 材料、模板、底材任一格不對都不成立
+		assertNull(recipes.smithingFor("netherite_upgrade_smithing_template", "diamond_sword", "diamond"));
+		assertNull(recipes.smithingFor("coast_armor_trim_smithing_template", "diamond_sword", "netherite_ingot"));
+		assertNull(recipes.smithingFor("netherite_upgrade_smithing_template", "iron_sword", "netherite_ingot"));
+		assertEquals(List.of("netherite_upgrade_smithing_template+netherite_ingot"), recipes.smithingOptions("diamond_sword"));
+		assertTrue(recipes.smithingOptions("stick").isEmpty());
+	}
+
+	@Test
+	void smithingTrimTakesAnyArmorAndTrimMaterial() {
+		assertTrue(recipes.smithingRecipeCount() >= 30, "應該載入原版鍛造配方：" + recipes.smithingRecipeCount());
+		var trim = recipes.smithingFor("coast_armor_trim_smithing_template", "iron_chestplate", "amethyst_shard");
+		assertNotNull(trim);
+		assertTrue(trim.trim());
+		assertEquals("minecraft:coast", trim.pattern());
+		assertNotNull(recipes.smithingFor("minecraft:sentry_armor_trim_smithing_template", "netherite_boots", "minecraft:redstone"));
+		assertNull(recipes.smithingFor("coast_armor_trim_smithing_template", "iron_chestplate", "oak_planks"), "不是紋飾材料");
+		assertNull(recipes.smithingFor("coast_armor_trim_smithing_template", "diamond_sword", "iron_ingot"), "武器不能加紋飾");
+		// 鑽石胸甲兩種都能做：升級一項、紋飾合成一項
+		List<String> opts = recipes.smithingOptions("diamond_chestplate");
+		assertEquals(2, opts.size(), opts.toString());
+		assertEquals("netherite_upgrade_smithing_template+netherite_ingot", opts.getFirst());
+		assertTrue(opts.get(1).contains("coast_armor_trim_smithing_template") && opts.get(1).contains("amethyst_shard"), opts.get(1));
 	}
 }

@@ -20,6 +20,7 @@ import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 
 import static blockagent.testkit.McpTestClient.args;
@@ -27,7 +28,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
 
 /**
- * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、釀造台、門和拉桿。
+ * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、釀造台、門和拉桿。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ItemGameTest implements FabricClientGameTest {
@@ -55,9 +56,28 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("enchant", this::testEnchant);
 			arena.test("anvil", this::testAnvil);
 			arena.test("grindstone", this::testGrindstone);
+			arena.test("smithing_netherite", this::smithingNetherite);
+			arena.test("smithing_trim", this::smithingTrim);
+			arena.test("smithing_missing", this::smithingMissing);
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
+		}
+		try (var arena = suite.optInVanillaArena(k -> {
+			k.difficulty("normal");
+			k.cmd("gamerule spawn_mobs true");
+			k.cmd("gamerule spawn_monsters true");
+			k.onServer(net.minecraft.server.MinecraftServer::updateMobSpawningFlags);
+			BlockPos c = k.server.computeOnServer(s -> {
+				int x = k.me(s).getBlockX(), z = k.me(s).getBlockZ();
+				s.overworld().getChunk(x >> 4, z >> 4);
+				return new BlockPos(x, s.overworld().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+			});
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.start();
+			return c;
+		})) {
+			arena.test("realistic_smithing_upgrade", (k, c) -> realisticSmithingUpgrade(k));
 		}
 		suite.finish();
 	}
@@ -703,6 +723,239 @@ public class ItemGameTest implements FabricClientGameTest {
 
 		k.setBlock(gs, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 砂輪拆附魔回經驗與兩件合修");
+	}
+
+	/** 伺服器端背包(含副手)裡這種物品的總數。 */
+	private static int serverCount(TestKit k, net.minecraft.world.item.Item item) {
+		return k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int n = p.getOffhandItem().is(item) ? p.getOffhandItem().getCount() : 0;
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(item)) n += st.getCount();
+			}
+			return n;
+		});
+	}
+
+	/**
+	 * 鍛造台升級獄髓劍：身上兩把鑽石劍，用 match 指定有鋒利 V、用過的那把；先 preview 不消耗，再 apply。
+	 * 升級後附魔與已用掉的耐久原樣保留，模板和獄髓錠各用掉 1 個，另一把鑽石劍沒動到。獄髓錠放副手。
+	 * 簡化：鍛造台用指令放(owner=other)；裝備、模板與獄髓錠直接給。
+	 */
+	private void smithingNetherite(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos table = c.east(3);
+		k.setBlock(table, Blocks.SMITHING_TABLE.defaultBlockState());
+		int usedDurability = 300;
+		k.onServer(s -> {
+			var p = k.me(s);
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			p.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+			ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+			sword.enchant(enchReg.getOrThrow(Enchantments.SHARPNESS), 5);
+			sword.setDamageValue(usedDurability);
+			p.getInventory().add(sword);
+			p.getInventory().add(new ItemStack(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 2));
+			p.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.NETHERITE_INGOT, 2));
+		});
+		k.ctx.waitTicks(4);
+
+		var req = args("action", "preview", "item", "diamond_sword", "match", "sharpness",
+			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot");
+		String pre = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		check(pre.contains("owner=other") && pre.contains("expect=netherite_sword") && pre.contains("result=\"netherite_sword["),
+			"預覽應用他人鍛造台、回報獄髓劍：" + pre);
+		check(serverCount(k, Items.NETHERITE_INGOT) == 2 && serverCount(k, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE) == 2
+			&& serverCount(k, Items.DIAMOND_SWORD) == 2, "預覽不應消耗任何東西");
+
+		req.addProperty("action", "apply");
+		String done = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		check(done.contains("before=\"diamond_sword[") && done.contains("result=\"netherite_sword[") && done.contains("sharpness:5")
+				&& done.contains("ench_kept=true") && done.contains("damage_kept=true")
+				&& done.contains("consumed=netherite_upgrade_smithing_template,netherite_ingot"),
+			"升級應回報前後物品、附魔與耐久保留和消耗：" + done);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.NETHERITE_SWORD)) {
+					return st.getDamageValue() == usedDurability && st.getEnchantments().getLevel(
+						s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SHARPNESS)) == 5;
+				}
+			}
+			return false;
+		}), "伺服器端獄髓劍應保留鋒利 V 與已用掉的耐久");
+		check(serverCount(k, Items.NETHERITE_INGOT) == 1 && serverCount(k, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE) == 1,
+			"模板和獄髓錠應各用掉 1 個");
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.DIAMOND_SWORD)) return st.getEnchantments().isEmpty();
+			}
+			return false;
+		}), "沒附魔的鑽石劍應留在背包");
+		k.setBlock(table, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 鍛造台預覽與升級獄髓劍(match、副手材料、他人鍛造台)");
+	}
+
+	/**
+	 * 盔甲加紋飾：附近沒有鍛造台，從背包放一座(owner=own)，鐵胸甲加海岸紋飾、紫水晶碎片當材料；同一件再加同一種紋飾沒有產物要拒絕。
+	 * 簡化：模板、材料和鍛造台直接給。
+	 */
+	private void smithingTrim(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("iron_chestplate", 1);
+		k.give("coast_armor_trim_smithing_template", 2);
+		k.give("amethyst_shard", 2);
+		k.give("smithing_table", 1);
+
+		var req = args("action", "apply", "item", "iron_chestplate",
+			"template", "coast_armor_trim_smithing_template", "material", "amethyst_shard");
+		String done = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		check(done.contains("place_table=true") && done.contains("placed_table=true") && done.contains("kind=trim"),
+			"附近沒有鍛造台應從背包放一座：" + done);
+		check(done.contains("result=\"iron_chestplate[") && done.contains("trim=coast:amethyst"), "應回報加上海岸紫水晶紋飾：" + done);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				var trim = st.get(DataComponents.TRIM);
+				if (st.is(Items.IRON_CHESTPLATE) && trim != null) {
+					return trim.pattern().is(net.minecraft.world.item.equipment.trim.TrimPatterns.COAST)
+						&& trim.material().is(net.minecraft.world.item.equipment.trim.TrimMaterials.AMETHYST);
+				}
+			}
+			return false;
+		}), "伺服器端鐵胸甲應有海岸紫水晶紋飾");
+		check(serverCount(k, Items.SMITHING_TABLE) == 0, "背包的鍛造台應已放下");
+
+		// 同一件再加同一種紋飾：原版不給產物，東西要收回背包
+		var again = k.ai.call(k.ctx, "smithing", req);
+		String againText = again.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : again.text();
+		check(againText.contains("INVALID_ARGUMENT") && againText.contains("no result"), "重複同一種紋飾應拒絕：" + againText);
+		check(serverCount(k, Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE) == 1 && serverCount(k, Items.AMETHYST_SHARD) == 1
+			&& serverCount(k, Items.IRON_CHESTPLATE) == 1, "失敗時東西應收回背包");
+		System.out.println("[ok] 從背包放鍛造台、盔甲加紋飾、重複紋飾拒絕");
+	}
+
+	/**
+	 * 缺模板、缺獄髓錠、材料不對、裝備穿在身上：都在動手前拒絕並說明缺什麼，不走去鍛造台也不動背包。
+	 * 簡化：鍛造台用指令放；東西直接給。
+	 */
+	private void smithingMissing(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos table = c.west(3);
+		k.setBlock(table, Blocks.SMITHING_TABLE.defaultBlockState());
+		k.give("diamond_sword", 1);
+		k.give("netherite_ingot", 1);
+		var upgrade = args("action", "apply", "item", "diamond_sword",
+			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot");
+
+		var noTemplate = k.ai.call(k.ctx, "smithing", upgrade);
+		k.expectError(noTemplate, "MISSING_MATERIALS", "沒有升級模板");
+		check(noTemplate.text().contains("item=netherite_upgrade_smithing_template") && noTemplate.text().contains("ask a player"),
+			"缺模板應說明缺哪個模板、請玩家給：" + noTemplate.text());
+
+		k.clearInventory();
+		k.give("diamond_sword", 1);
+		k.give("netherite_upgrade_smithing_template", 1);
+		var noIngot = k.ai.call(k.ctx, "smithing", upgrade);
+		k.expectError(noIngot, "MISSING_MATERIALS", "沒有獄髓錠");
+		check(noIngot.text().contains("item=netherite_ingot"), "缺材料應說明缺獄髓錠：" + noIngot.text());
+
+		k.give("diamond", 1);
+		var wrong = k.ai.call(k.ctx, "smithing", args("action", "apply", "item", "diamond_sword",
+			"template", "netherite_upgrade_smithing_template", "material", "diamond"));
+		k.expectError(wrong, "INVALID_ARGUMENT", "材料不對");
+		check(wrong.text().contains("netherite_upgrade_smithing_template+netherite_ingot"), "應列出這件能用的模板與材料：" + wrong.text());
+
+		k.cmd("item replace entity @p armor.chest with minecraft:diamond_chestplate");
+		k.give("netherite_ingot", 1);
+		var worn = k.ai.call(k.ctx, "smithing", args("action", "apply", "item", "diamond_chestplate",
+			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot"));
+		k.expectError(worn, "MISSING_MATERIALS", "胸甲穿在身上");
+		check(worn.text().contains("worn=chest") && worn.text().contains("slot=chest"), "應說明穿在胸甲格、先卸下：" + worn.text());
+
+		check(serverCount(k, Items.DIAMOND_SWORD) == 1 && serverCount(k, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE) == 1
+			&& serverCount(k, Items.NETHERITE_INGOT) == 1, "拒絕時背包不變");
+		check(k.server.computeOnServer(s -> k.me(s).getItemBySlot(EquipmentSlot.CHEST).is(Items.DIAMOND_CHESTPLATE)), "胸甲仍穿著");
+		k.setBlock(table, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 鍛造台缺模板、缺材料、材料不對與穿著的盔甲都在動手前拒絕");
+	}
+
+	/**
+	 * 貼近實玩：打完龍回到原版地表，身上穿全套鑽石甲(胸甲保護 IV)、拿著用過的鋒利 V 鑽石劍，帶著鎬、食物、方塊、
+	 * 一座鍛造台、2 個升級模板與 2 個獄髓錠。先升級手上的劍；再升級胸甲：穿著時被拒絕、卸下、升級、穿回去。
+	 * 每步之間空檔幾秒，最後再觀察 10 秒仍活著、東西都在。普通難度、會生怪、有晝夜。
+	 * 簡化：裝備與材料用指令給(原版的模板要從堡壘遺跡拿，模組前提是玩家給)；起點用指令 tp 到出生點地表。
+	 */
+	private void realisticSmithingUpgrade(TestKit k) {
+		k.ai.call(k.ctx, "stop");
+		k.clearInventory();
+		k.cmd("effect clear @p");
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setHealth(p.getMaxHealth());
+			var enchReg = s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+			ItemStack chest = new ItemStack(Items.DIAMOND_CHESTPLATE);
+			chest.enchant(enchReg.getOrThrow(Enchantments.PROTECTION), 4);
+			chest.setDamageValue(150);
+			p.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+			p.setItemSlot(EquipmentSlot.CHEST, chest);
+			p.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+			p.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+			ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+			sword.enchant(enchReg.getOrThrow(Enchantments.SHARPNESS), 5);
+			sword.enchant(enchReg.getOrThrow(Enchantments.UNBREAKING), 3);
+			sword.setDamageValue(400);
+			p.getInventory().setItem(0, sword);
+			p.getInventory().setSelectedSlot(0);
+			p.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+			p.getInventory().add(new ItemStack(Items.COOKED_BEEF, 16));
+			p.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+			p.getInventory().add(new ItemStack(Items.SMITHING_TABLE));
+			p.getInventory().add(new ItemStack(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 2));
+			p.getInventory().add(new ItemStack(Items.NETHERITE_INGOT, 2));
+		});
+		k.ctx.waitTicks(TestKit.ticks(3));
+
+		String sword = TestKit.untilDone(k, k.ai.call(k.ctx, "smithing", args("action", "apply", "item", "diamond_sword",
+			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot")), 60);
+		System.out.println("[realistic_smithing_upgrade] sword: " + sword);
+		check(sword.contains("task_done") && sword.contains("placed_table=true") && sword.contains("result=\"netherite_sword[")
+			&& sword.contains("ench_kept=true") && sword.contains("damage_kept=true"), "應放下鍛造台並升級手上的劍：" + sword);
+		k.ctx.waitTicks(TestKit.ticks(3));
+
+		var chestArgs = args("action", "apply", "item", "diamond_chestplate",
+			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot");
+		var worn = k.ai.call(k.ctx, "smithing", chestArgs);
+		k.expectError(worn, "MISSING_MATERIALS", "胸甲還穿著");
+		var off = k.ai.call(k.ctx, "equip", args("item", "none", "slot", "chest"));
+		check(off.ok(), "應可卸下胸甲：" + off.text());
+		k.ctx.waitTicks(TestKit.ticks(2));
+		String chest = TestKit.untilDone(k, k.ai.call(k.ctx, "smithing", chestArgs), 60);
+		System.out.println("[realistic_smithing_upgrade] chest: " + chest);
+		check(chest.contains("task_done") && chest.contains("owner=own") && chest.contains("result=\"netherite_chestplate[")
+			&& chest.contains("protection:4") && chest.contains("damage_kept=true"), "應用剛放的鍛造台升級胸甲：" + chest);
+		var on = k.ai.call(k.ctx, "equip", args("item", "netherite_chestplate", "slot", "chest"));
+		check(on.ok(), "應可穿回獄髓胸甲：" + on.text());
+
+		k.ctx.waitTicks(TestKit.ticks(10));
+		check(TestKit.alive(k), "升級後應存活");
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			return p.getItemBySlot(EquipmentSlot.CHEST).is(Items.NETHERITE_CHESTPLATE)
+				&& p.getInventory().countItem(Items.NETHERITE_SWORD) == 1
+				&& p.getInventory().countItem(Items.NETHERITE_INGOT) == 0
+				&& p.getInventory().countItem(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE) == 0
+				&& p.getInventory().countItem(Items.DIAMOND_SWORD) == 0;
+		}), "應穿著獄髓胸甲、背包有獄髓劍，模板與獄髓錠用完");
+		System.out.println("[ok] 實際物資：放鍛造台、升級劍、卸下胸甲升級再穿回");
 	}
 
 	/**

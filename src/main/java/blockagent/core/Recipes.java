@@ -62,6 +62,18 @@ public final class Recipes {
 		}
 	}
 
+	/**
+	 * 一條鍛造台配方：模板+底材+材料三格(javap 26.3 {@code SmithingMenu} 格 0/1/2，取出產物時三格各扣 1)。
+	 * 升級({@code smithing_transform})產物換成 {@code result} 並保留底材的元件(附魔、耐久等，{@code TransmuteRecipe.createWithOriginalComponents})；
+	 * 紋飾({@code smithing_trim})在底材套上 {@code pattern}，紋飾材料由材料格決定，底材已有同一種紋飾時原版不給產物。
+	 */
+	public record SmithingRecipe(String id, boolean trim, Ingredient template, Ingredient base, Ingredient addition,
+								 String result, String pattern) {
+		public boolean matches(String templateItem, String baseItem, String additionItem) {
+			return template.matches(norm(templateItem)) && base.matches(norm(baseItem)) && addition.matches(norm(additionItem));
+		}
+	}
+
 	/** 要做的一步合成。 */
 	public record Step(Recipe recipe, int crafts, Map<String, Integer> consumes) {
 	}
@@ -79,6 +91,8 @@ public final class Recipes {
 	private final Map<String, Recipe> blastingByInput = new HashMap<>();
 	private final Map<String, List<Recipe>> smokingByResult = new HashMap<>();
 	private final Map<String, Recipe> smokingByInput = new HashMap<>();
+	/** 鍛造台配方，照配方 id 排序(同 {@link VanillaData#recipes()} 的載入順序)。 */
+	private final List<SmithingRecipe> smithing = new ArrayList<>();
 	/** 釀造配方：藥材 id → 這個藥材能釀的配方。 */
 	private final Map<String, List<BrewRecipe>> brewingByReagent = new LinkedHashMap<>();
 
@@ -146,8 +160,12 @@ public final class Recipes {
 				brewingByReagent.computeIfAbsent(reagent, k -> new ArrayList<>())
 					.add(new BrewRecipe(norm(in.get("item").getAsString()), inPotion, reagent, norm(out.get("id").getAsString()), outPotion));
 			}
+			case "minecraft:smithing_transform" -> smithing.add(new SmithingRecipe(id, false, ingredient(o.get("template")),
+				ingredient(o.get("base")), ingredient(o.get("addition")), resultId(o), null));
+			case "minecraft:smithing_trim" -> smithing.add(new SmithingRecipe(id, true, ingredient(o.get("template")),
+				ingredient(o.get("base")), ingredient(o.get("addition")), null, norm(o.get("pattern").getAsString())));
 			default -> {
-				// 其他種類(切石機、鍛造台、特殊配方)不支援
+				// 其他種類(切石機、特殊配方)不支援
 			}
 		}
 	}
@@ -274,6 +292,50 @@ public final class Recipes {
 			if (r.input().equals(it) && (r.inputPotion() == null || r.inputPotion().equals(potion))) return r;
 		}
 		return null;
+	}
+
+	/** 模板+底材+材料放進鍛造台會用哪條配方；不成立時回 null(同原版 {@code SmithingRecipe.matches})。 */
+	public SmithingRecipe smithingFor(String template, String base, String addition) {
+		for (SmithingRecipe r : smithing) if (r.matches(template, base, addition)) return r;
+		return null;
+	}
+
+	/** 這個底材能用的鍛造台配方(列提示用)。 */
+	public List<SmithingRecipe> smithingRecipesFor(String base) {
+		String b = norm(base);
+		List<SmithingRecipe> out = new ArrayList<>();
+		for (SmithingRecipe r : smithing) if (r.base().matches(b)) out.add(r);
+		return out;
+	}
+
+	/**
+	 * 這個底材在鍛造台能放的「模板+材料」組合，給錯誤提示用，例如
+	 * {@code netherite_upgrade_smithing_template+netherite_ingot}；紋飾模板很多，合成一項列出模板與材料。
+	 */
+	public List<String> smithingOptions(String base) {
+		List<String> out = new ArrayList<>();
+		Set<String> trimTemplates = new LinkedHashSet<>();
+		Set<String> trimMaterials = new LinkedHashSet<>();
+		for (SmithingRecipe r : smithingRecipesFor(base)) {
+			if (r.trim()) {
+				for (String t : r.template().options()) trimTemplates.add(shortId(t));
+				for (String m : r.addition().options()) trimMaterials.add(shortId(m));
+			} else {
+				out.add(joinShort(r.template().options()) + "+" + joinShort(r.addition().options()));
+			}
+		}
+		if (!trimTemplates.isEmpty()) out.add(String.join("|", trimTemplates) + "+" + String.join("|", trimMaterials));
+		return out;
+	}
+
+	private static String joinShort(List<String> ids) {
+		List<String> s = new ArrayList<>(ids.size());
+		for (String id : ids) s.add(shortId(id));
+		return String.join("|", s);
+	}
+
+	public int smithingRecipeCount() {
+		return smithing.size();
 	}
 
 	public int brewingRecipeCount() {
@@ -466,7 +528,7 @@ public final class Recipes {
 		return label.contains("|") ? label.replace("minecraft:", "") : shortId(label);
 	}
 
-	static String shortId(String id) {
+	public static String shortId(String id) {
 		return id.startsWith("minecraft:") ? id.substring(10) : id;
 	}
 

@@ -2132,6 +2132,74 @@
     }
   },
   {
+    "name": "smithing",
+    "description": "Use a smithing table within 32 blocks (prefers own; anyone\u0027s allowed; omit x,y,z to auto-find, or place one from inventory) with template + item + material, e.g. netherite_upgrade_smithing_template + diamond_sword + netherite_ingot, or an armor trim template + armor + trim material. action\u003dpreview reports the result and returns everything; action\u003dapply takes the result, using 1 template and 1 material, and reports before/after with ench_kept and damage_kept.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "preview or apply",
+          "enum": [
+            "preview",
+            "apply"
+          ]
+        },
+        "item": {
+          "type": "string",
+          "description": "Item to upgrade or trim (incl. offhand; worn armor must be unequipped first)"
+        },
+        "match": {
+          "type": "string",
+          "description": "Optional filter for item"
+        },
+        "template": {
+          "type": "string",
+          "description": "Smithing template item id"
+        },
+        "material": {
+          "type": "string",
+          "description": "Material item id (netherite_ingot, or a trim material)"
+        },
+        "x": {
+          "type": "integer",
+          "description": "Optional table x"
+        },
+        "y": {
+          "type": "integer",
+          "description": "Optional table y"
+        },
+        "z": {
+          "type": "integer",
+          "description": "Optional table z"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "item",
+        "template",
+        "material"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "brew",
     "description": "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one from inventory). action\u003dbrew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew (water bottle + nether_wart \u003d awkward; awkward + magma_cream \u003d fire_resistance) plus the ingredient, waits about 20s and takes the potions. action\u003dlist shows bottles, ingredient, fuel and progress; action\u003dtake collects the bottles.",
     "inputSchema": {

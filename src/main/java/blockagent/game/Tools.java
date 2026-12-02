@@ -29,6 +29,7 @@ import blockagent.game.tasks.FollowTask;
 import blockagent.game.tasks.GotoTask;
 import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
+import blockagent.game.tasks.SmithingTask;
 import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.EyeThrowTask;
 import blockagent.game.tasks.ShootTask;
@@ -359,7 +360,7 @@ public final class Tools {
 		Kv pre = Kv.of().put("target", "ender_dragon").put("id", dragon.getId()).put("dragon_hp", Math.round(dragon.getHealth()))
 			.put("crystals_left", crystals.size()).putIf(caged > 0, "caged", caged);
 		List<String> hints = new ArrayList<>();
-		// hunt 不會射水晶，要 AI 先用 shoot 清(R46)
+		// hunt 不會射水晶，要 AI 先用 shoot 清
 		if (!crystals.isEmpty()) hints.add("hunt does not shoot end crystals; clear them first with shoot (get_surroundings lists end_crystal)");
 		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
 		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
@@ -1455,6 +1456,33 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> grindstone(a, mc, item, matcher, secondItem, secondMatcher, target, replace));
 			});
+		taskTool(t, a, "smithing", "Use a smithing table within 32 blocks (prefers own; anyone's allowed; omit x,y,z to auto-find, "
+				+ "or place one from inventory) with template + item + material, e.g. netherite_upgrade_smithing_template + "
+				+ "diamond_sword + netherite_ingot, or an armor trim template + armor + trim material. action=preview reports "
+				+ "the result and returns everything; action=apply takes the result, using 1 template and 1 material, "
+				+ "and reports before/after with ench_kept and damage_kept.",
+			Hints.ACTION, Schema.object()
+				.enumString("action", "preview or apply", true, "preview", "apply")
+				.string("item", "Item to upgrade or trim (incl. offhand; worn armor must be unequipped first)", true)
+				.string("match", "Optional filter for item", false)
+				.string("template", "Smithing template item id", true)
+				.string("material", "Material item id (netherite_ingot, or a trim material)", true)
+				.integer("x", "Optional table x", false).integer("y", "Optional table y", false).integer("z", "Optional table z", false),
+			args -> {
+				Args g = new Args(args);
+				SmithingTask.Mode mode = switch (g.str("action")) {
+					case "preview" -> SmithingTask.Mode.PREVIEW;
+					case "apply" -> SmithingTask.Mode.APPLY;
+					default -> throw new Args.BadArgument("action must be preview or apply");
+				};
+				Item item = parseItem(g.str("item"));
+				ItemMatcher matcher = parseMatch(g);
+				Item template = parseItem(g.str("template"));
+				Item material = parseItem(g.str("material"));
+				BlockPos target = optionalPos(g);
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> smithing(a, mc, mode, item, matcher, template, material, target, replace));
+			});
 		taskTool(t, a, "brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
 				+ "from inventory). action=brew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew "
 				+ "(water bottle + nether_wart = awkward; awkward + magma_cream = fire_resistance) plus the ingredient, waits about "
@@ -2302,6 +2330,76 @@ public final class Tools {
 		}
 		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
 		return a.tasks.start(new GrindstoneTask(a, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
+	}
+
+	private static ToolResult smithing(Agent a, Minecraft mc, SmithingTask.Mode mode, Item item, ItemMatcher matcher,
+									   Item template, Item material, BlockPos target, boolean replace) {
+		String itemId = BuiltInRegistries.ITEM.getKey(item).toString();
+		Recipes.SmithingRecipe recipe = a.recipes.smithingFor(BuiltInRegistries.ITEM.getKey(template).toString(), itemId,
+			BuiltInRegistries.ITEM.getKey(material).toString());
+		if (recipe == null) {
+			List<String> options = a.recipes.smithingOptions(itemId);
+			Kv kv = Kv.of().put("item", Inv.id(item)).put("template", Inv.id(template)).put("material", Inv.id(material));
+			if (options.isEmpty()) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, kv, "this item cannot be used in a smithing table");
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, kv, "no smithing recipe for this template, item and material",
+				Inv.id(item) + " takes " + String.join(" or ", options));
+		}
+		int haveItem = Inv.countWithOffhand(mc.player, item, matcher);
+		if (haveItem < 1) {
+			EquipmentSlot worn = wornSlot(mc, item, matcher);
+			if (worn != null) {
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("item", Inv.id(item)).put("worn", worn.getName()),
+					"the item is worn, not in the inventory", "equip item=none slot=" + worn.getName() + ", then retry smithing");
+			}
+			return missingItem(item, 0, 1, matcher);
+		}
+		int haveTemplate = Inv.countWithOffhand(mc.player, template);
+		if (haveTemplate < 1) {
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("item", Inv.id(template)).put("have", 0).put("need", 1),
+				"no smithing template in inventory", "ask a player to give you a " + Inv.id(template));
+		}
+		int haveMaterial = Inv.countWithOffhand(mc.player, material);
+		if (haveMaterial < 1) return missingItem(material, 0, 1);
+
+		BlockPos station = target;
+		if (station != null) {
+			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			BlockState st = mc.level.getBlockState(station);
+			if (!st.is(Blocks.SMITHING_TABLE)) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
+					"not a smithing_table", "find_blocks type=smithing_table");
+			}
+		} else {
+			station = findWorkstation(a, mc, List.of(Blocks.SMITHING_TABLE), 32);
+			if (station == null && Inv.count(mc.player, Items.SMITHING_TABLE) < 1) {
+				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
+					"no smithing_table within 32 blocks or in inventory", "craft a smithing_table and retry");
+			}
+		}
+
+		java.util.function.Predicate<ItemStack> pullOffhandKeep = null;
+		if (Inv.count(mc.player, item, matcher) < 1 || Inv.count(mc.player, template) < 1 || Inv.count(mc.player, material) < 1) {
+			java.util.function.Predicate<ItemStack> keep = s -> Inv.matches(s, item, matcher) || s.is(template) || s.is(material);
+			if (Inv.findOffhandPullSlot(mc.player, keep) < 0) {
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
+					"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry smithing");
+			}
+			pullOffhandKeep = keep;
+		}
+		Kv pre = Kv.of().put("kind", recipe.trim() ? "trim" : "upgrade");
+		if (!recipe.trim()) pre.put("expect", Recipes.shortId(recipe.result()));
+		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		else pre.put("place_table", true);
+		return a.tasks.start(new SmithingTask(a, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
+			replace, pre.toString());
+	}
+
+	/** 身上穿著、符合篩選的這件物品在哪個盔甲格；沒穿回 null。 */
+	private static EquipmentSlot wornSlot(Minecraft mc, Item item, ItemMatcher matcher) {
+		for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+			if (Inv.matches(mc.player.getItemBySlot(slot), item, matcher)) return slot;
+		}
+		return null;
 	}
 
 	private static ToolResult brewInspectOrTake(Agent a, Minecraft mc, BrewTask.Mode mode, BlockPos target, boolean replace) {

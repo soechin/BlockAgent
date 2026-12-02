@@ -85,7 +85,7 @@ public final class Fmt {
 	}
 
 	/**
-	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔、藥水、書名、自訂名稱(S3.0b)。
+	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔、藥水、盔甲紋飾(紋樣:材料)、書名、自訂名稱(S3.0b)。
 	 * 例如 {@code iron_pickaxe[dur=200/250;ench=efficiency:3+unbreaking:2]}。空的寫 none。
 	 */
 	public static String item(ItemStack s) {
@@ -97,7 +97,7 @@ public final class Fmt {
 		return sb.toString();
 	}
 
-	/** 耐久、附魔、藥水等額外資訊；普通物品是空的。 */
+	/** 耐久、附魔、藥水、紋飾等額外資訊；普通物品是空的。 */
 	public static List<String> props(ItemStack s) {
 		List<String> props = new ArrayList<>();
 		if (s.getMaxDamage() > 0) props.add("dur=" + (s.getMaxDamage() - s.getDamageValue()) + "/" + s.getMaxDamage());
@@ -113,6 +113,8 @@ public final class Fmt {
 			for (MobEffectInstance e : potion.customEffects()) custom.add(effect(e));
 			if (!custom.isEmpty()) props.add("effects=" + String.join("+", custom));
 		}
+		var trim = s.get(DataComponents.TRIM);
+		if (trim != null) props.add("trim=" + shortName(trim.pattern()) + ":" + shortName(trim.material()));
 		var book = s.get(DataComponents.WRITTEN_BOOK_CONTENT);
 		if (book != null) props.add("title=" + Kv.quote(book.title().raw()));
 		var name = s.get(DataComponents.CUSTOM_NAME);
