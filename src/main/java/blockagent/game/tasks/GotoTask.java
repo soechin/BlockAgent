@@ -27,7 +27,14 @@ public final class GotoTask extends Task {
 	private static final int ESCAPE_REPLAN_LIMIT = 2;
 	public static final int REPLAN_LOOKAHEAD = 12;
 	private static final int BURN_REPLAN_INTERVAL = 10;
-	/** 只比對水平座標的目標(省略 y 時用，沿地表走，避免山地猜錯海拔)。 */
+	/**
+	 * 省略 y 時，離目標水平距離在到達範圍外這麼多格內才算落腳格。取捨：要大於 0，才能在水平目標判定到達前換掉；
+	 * 越遠換，玩家當下的高度越不代表目標附近的地形，參考層容易挑到地底洞穴。取一個區塊寬(16 格)折衷。
+	 */
+	static final int LANDING_RESOLVE_MARGIN = 16;
+	/** 中心那欄還沒載入、算不出落腳格時，隔多久(tick)再試。 */
+	private static final int LANDING_RETRY_TICKS = 20;
+	/** 只比對水平座標的目標(省略 y 時離目標還遠的那段用，沿地形走，避免山地猜錯海拔；走近後換成 {@link GoalLanding})。 */
 	public record GoalNearXZ(int x, int z, int range) implements Goal {
 		@Override
 		public boolean isInGoal(int px, int py, int pz) {
@@ -82,7 +89,8 @@ public final class GotoTask extends Task {
 		};
 	}
 
-	private final Goal goal;
+	/** 省略 y 時先用 {@link GoalNearXZ}，走近後換成 {@link GoalLanding}。 */
+	private Goal goal;
 	private final String where;
 	private final int targetX, targetZ;
 	/** 省略 y 時為 null，只算水平距離。 */
@@ -98,6 +106,7 @@ public final class GotoTask extends Task {
 	private List<DangerZones.Zone> routeThreats = List.of();
 	private Set<BlockPos> routeBurnEdges = Set.of();
 	private long nextBurnCheck;
+	private long nextLandingTry;
 
 	public GotoTask(Agent agent, String name, Goal goal, String where, BlockPos target) {
 		this(agent, name, goal, where, target.getX(), target.getY(), target.getZ());
@@ -132,7 +141,45 @@ public final class GotoTask extends Task {
 	public String progress() {
 		var p = Minecraft.getInstance().player;
 		if (p == null) return "-";
-		return "target=" + where + " cost_left=" + (int) Math.sqrt(Math.max(0, goal.heuristic(p.blockPosition())));
+		return "target=" + where + " cost_left=" + (int) Math.sqrt(Math.max(0, goal.heuristic(p.blockPosition()))) + landingNote();
+	}
+
+	/** 換成落腳格目標後回報參考層的腳高度。 */
+	private String landingNote() {
+		return goal instanceof GoalLanding landing ? " layer_y=" + landing.layerY() : "";
+	}
+
+	/** 水平距離進入 range + {@link #LANDING_RESOLVE_MARGIN} 內才算落腳格。 */
+	static boolean withinLandingReach(int px, int pz, GoalNearXZ goal) {
+		long dx = (long) px - goal.x();
+		long dz = (long) pz - goal.z();
+		long reach = (long) goal.range() + LANDING_RESOLVE_MARGIN;
+		return dx * dx + dz * dz <= reach * reach;
+	}
+
+	/**
+	 * 省略 y 的目標走近了：換成只接受現有落腳格的目標，避免 Baritone 挖洞或爬上牆頂交差。
+	 * 換了(或範圍內沒有落腳格而失敗)回傳 true；中心那欄還沒載入就先照水平目標走，稍後再試。
+	 */
+	private boolean switchToLanding(Minecraft mc) {
+		if (!(goal instanceof GoalNearXZ xz) || targetY != null || agent.tick() < nextLandingTry) return false;
+		BlockPos feet = Bari.b().getPlayerContext().playerFeet();
+		if (!withinLandingReach(feet.getX(), feet.getZ(), xz)) return false;
+		GoalLanding landing = GoalLanding.resolve(xz.x(), xz.z(), xz.range(), feet.getY(), mc.level.getMinY(), GoalLanding.probe(mc.level));
+		if (landing == null) {
+			nextLandingTry = agent.tick() + LANDING_RETRY_TICKS;
+			return false;
+		}
+		if (landing.isEmpty()) {
+			fail(ErrorCode.PATH_BLOCKED, "no spot to stand or float on within range of " + where,
+				"pick another spot, or give y");
+			return true;
+		}
+		goal = landing;
+		bestHeuristic = goal.heuristic(feet);
+		agent.log.log(ActionLog.Source.ai, "goto_landing", "target=" + where + " layer_y=" + landing.layerY());
+		startPath();
+		return true;
 	}
 
 	@Override
@@ -143,7 +190,7 @@ public final class GotoTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		bestHeuristic = goal.heuristic(mc.player.blockPosition());
-		startPath();
+		if (!switchToLanding(mc)) startPath();
 	}
 
 	private void startPath() {
@@ -153,8 +200,11 @@ public final class GotoTask extends Task {
 
 	@Override
 	protected void tick(Minecraft mc) {
-		if (goal.isInGoal(mc.player.blockPosition())) {
-			done("arrived=" + where);
+		if (switchToLanding(mc)) return;
+		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
+		BlockPos feet = goal instanceof GoalLanding ? Bari.b().getPlayerContext().playerFeet() : mc.player.blockPosition();
+		if (goal.isInGoal(feet)) {
+			done("arrived=" + where + landingNote());
 			return;
 		}
 		if (shore.active()) {

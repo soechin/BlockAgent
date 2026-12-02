@@ -29,6 +29,11 @@ class HazardsTest {
 			public boolean fluid(int x, int y, int z) {
 				return fluid.contains(List.of(x, y, z));
 			}
+
+			/** 測試用的液體都當成水。 */
+			public boolean water(int x, int y, int z) {
+				return fluid.contains(List.of(x, y, z));
+			}
 		};
 	}
 
@@ -56,6 +61,23 @@ class HazardsTest {
 		// 腳那格有碰撞
 		solid.add(List.of(0, 64, 0));
 		assertFalse(Hazards.standable(terrain(solid, fluid), 0, 64, 0));
+	}
+
+	@Test
+	void waterSurface() {
+		Set<List<Integer>> solid = new HashSet<>();
+		Set<List<Integer>> fluid = new HashSet<>(Set.of(List.of(0, 62, 0), List.of(0, 63, 0), List.of(100, 63, 0)));
+		assertTrue(Hazards.waterSurface(terrain(solid, fluid), 0, 63, 0), "最上層的水");
+		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 0, 62, 0), "頭那格還是水");
+		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 0, 64, 0), "腳那格是空氣");
+		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 100, 63, 0), "區塊沒載入");
+		// 頭那格有碰撞(例如睡蓮以外的方塊蓋住水面)
+		solid.add(List.of(0, 64, 0));
+		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 0, 63, 0));
+		solid.clear();
+		// 腳那格有碰撞的含水方塊
+		solid.add(List.of(0, 63, 0));
+		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 0, 63, 0));
 	}
 
 	// ---- 龍息雲 ----

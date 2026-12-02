@@ -136,6 +136,11 @@ public final class HazardScan {
 			public boolean fluid(int x, int y, int z) {
 				return !level.getFluidState(m.set(x, y, z)).isEmpty();
 			}
+
+			@Override
+			public boolean water(int x, int y, int z) {
+				return level.getFluidState(m.set(x, y, z)).is(FluidTags.WATER);
+			}
 		};
 	}
 

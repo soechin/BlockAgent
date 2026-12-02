@@ -696,8 +696,9 @@ public final class Tools {
 				a.setStatusText(hudText(new Args(args).str("text"), STATUS_TEXT_MAX));
 				return ToolResult.ok("OK status_set");
 			});
-		taskTool(t, a, "goto", "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain); "
-			+ "refused when every column within range is void.",
+		taskTool(t, a, "goto", "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing "
+			+ "spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); "
+			+ "give y for another level. Refused when every column within range is void.",
 			Hints.ACTION, Schema.object().integer("x", null, true).integer("y", null, false).integer("z", null, true)
 				.integer("range", "Arrival distance", false).range(0, 32).def(1),
 			args -> {

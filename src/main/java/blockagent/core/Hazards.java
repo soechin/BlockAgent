@@ -26,6 +26,9 @@ public final class Hazards {
 		boolean solid(int x, int y, int z);
 
 		boolean fluid(int x, int y, int z);
+
+		/** 有水(含含水方塊)。 */
+		boolean water(int x, int y, int z);
 	}
 
 	/** 腳在 (x,y,z) 站不站得住：腳那格和頭那格沒有碰撞、沒有液體；腳下那格有碰撞；區塊已載入。 */
@@ -34,6 +37,13 @@ public final class Hazards {
 			&& !t.solid(x, y, z) && !t.fluid(x, y, z)
 			&& !t.solid(x, y + 1, z) && !t.fluid(x, y + 1, z)
 			&& t.solid(x, y - 1, z);
+	}
+
+	/** 腳在 (x,y,z) 浮在水面(或踩在淺水裡)：腳那格是沒有碰撞的水，頭那格沒有碰撞、沒有液體；區塊已載入。 */
+	public static boolean waterSurface(Terrain t, int x, int y, int z) {
+		return t.loaded(x, y, z)
+			&& !t.solid(x, y, z) && t.water(x, y, z)
+			&& !t.solid(x, y + 1, z) && !t.fluid(x, y + 1, z);
 	}
 
 	// ---- 龍息雲 ----

@@ -422,7 +422,7 @@
   },
   {
     "name": "goto",
-    "description": "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain); refused when every column within range is void.",
+    "description": "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); give y for another level. Refused when every column within range is void.",
     "inputSchema": {
       "type": "object",
       "properties": {
