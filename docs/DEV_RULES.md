@@ -39,7 +39,10 @@
 
 ## 4. 可測試性與分批驗證
 
-- **把高風險狀態決策抽成純邏輯**：涉及冷卻時間、戰術切換條件、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯，優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，並於 `src/test` 補毫秒級 JUnit 測試。
+- **三層測試各司其職**：
+  - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
+  - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫，避免日後改用更優策略時誤殺測試。
+  - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)以固定多種子基準與 JSON 報告做前後 A/B 對照，不把不穩定的效能指標硬塞成一般遊戲測試的脆弱斷言。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
 - **遊戲測試用真實環境**：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的東西(真的龍火球、真的水晶)，物資照實際會帶的量，流程照 AI 實際的呼叫方式(含任務之間的空檔)；檢查也要看之後一段時間有沒有再出事。真的要簡化時，在測試裡寫明簡化了什麼、實際遊玩可能怎樣失敗。仍然只跑跟改動有關的測試。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與 `./gradlew runClientGameTest`。
@@ -98,3 +101,16 @@ Java 由工具把關，`./gradlew build` 任一項不過就失敗：
 - **重複的推導與程式碼翻譯**：數值的原版依據(例如 `javap` 出處)寫在程式碼註解，工具參數與錯誤碼明細以 `Tools.java`、`tools-snapshot.json`、`ErrorCode.java` 為準，測試細節寫在測試檔；文件只寫分工、契約、規則和數值，不重抄推導、算例或實作步驟。
 
 這些各有地方放：問題、待辦、未定案設計與事故分析寫進 `docs/REVIEW.md`(修畢即清除，歷史留存於 git)；改了什麼、為什麼改寫在 commit 訊息；工作進度與交接寫在會話筆記(不進 repo)。
+
+---
+
+## 9. 常數具名與門檻依據(杜絕 magic number)
+
+主程式與測試中凡涉及距離、角度、時間(tick/秒)、血量、格數、次數上限等規則數值，皆須具名且交代依據：
+
+- **禁止無依據的裸數字**：新增門檻或數值時抽出具名常數並簡短註明來源，明確歸屬以下三類之一：
+  1. **原版 26.3 機制**(附 §2 `javap` 出處或原版欄位)。
+  2. **幾何/物理公式推導**(例如爆炸直徑、碰撞箱對角距離、彈道與移動速度換算)。
+  3. **實測調校經驗值**(簡述取捨代價或取樣容差，避免留下看不出用意的數字)。
+- **引用唯一出處，禁止私抄數字**：呼叫端與測試需要主程式的規則門檻時，將常數公開並直接引用(如 `Observation.LOW_LIGHT_NOTICE_TICKS`、`Combat.MELEE_RANGE`、`ShootTask.CRYSTAL_HURT_RADIUS`)；原版常數與共用測試設定直接沿用原版欄位與 `TestKit` 輔助(如 `Inv.MAIN_SIZE`、`Block.UPDATE_ALL`、`TestKit.ticks(...)`、`TestKit.disableNaturalRegen`)，禁止在測試或另一處另抄一份裸值。
+- **代入實戰數值驗算邊界**：新增或調整門檻前，代入真實地形落差、實體碰撞箱與客戶端/伺服器同步延遲驗算邊界，確認不會在實際遊玩下必然失敗或誤觸。
