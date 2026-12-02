@@ -335,8 +335,14 @@ public final class Observation {
 	/** 水和岩漿一片就是上千格，另外掃，免得擠掉其他組的掃描上限。 */
 	private static final Set<String> FLUID_GROUPS = Set.of("water", "lava");
 
-	private static List<Group> notableGroups() {
-		return List.of(
+	/** 終界城與終界船的方塊(find_blocks 的 end_city 群組共用)：紫珀、終界石磚、終界燭，外圍島的天然地形沒有這些。 */
+	static List<Block> endCityBlocks() {
+		return List.of(Blocks.PURPUR_BLOCK, Blocks.PURPUR_PILLAR, Blocks.PURPUR_STAIRS, Blocks.PURPUR_SLAB, Blocks.END_STONE_BRICKS,
+			Blocks.END_ROD);
+	}
+
+	private static List<Group> notableGroups(boolean end) {
+		List<Group> groups = new ArrayList<>(List.of(
 			new Group("logs", TaggedBlocks.naturalLogs()),
 			new Group("coal_ore", tagged(blockTag("coal_ores"))),
 			new Group("iron_ore", tagged(BlockTags.IRON_ORES)),
@@ -368,7 +374,10 @@ public final class Observation {
 			new Group("nether_bricks", List.of(Blocks.NETHER_BRICKS, Blocks.NETHER_BRICK_FENCE, Blocks.NETHER_BRICK_STAIRS)),
 			new Group("spawner", List.of(Blocks.SPAWNER)),
 			new Group("nether_wart", List.of(Blocks.NETHER_WART))
-		);
+		));
+		// 終界城的線索只在終界列：其他維度的紫珀是玩家蓋的，不是終界城
+		if (end) groups.add(new Group("end_city", endCityBlocks()));
+		return groups;
 	}
 
 	/** 讀取告示牌正反面文字(S3.2a)：回傳 {front, back}；不是告示牌或兩面皆空時回傳 null。 */
@@ -491,7 +500,7 @@ public final class Observation {
 		sb.append('\n').append(Kv.of("blocks").put("r", radius));
 		int groupsShown = 0, hidden = 0;
 		int cap = detail ? 20 : 8;
-		List<Group> groups = notableGroups();
+		List<Group> groups = notableGroups(mc.level.dimension().equals(Level.END));
 		Map<String, List<BlockPos>> scanned = scanGroups(mc, groups, radius, cap);
 		for (Group g : groups) {
 			List<BlockPos> found = scanned.getOrDefault(g.label(), List.of());

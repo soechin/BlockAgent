@@ -97,6 +97,10 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				pillar(k, c);
 			});
+			arena.test("end_city_clue", (k, c) -> {
+				inEnd(k, c);
+				endCityClue(k, c);
+			});
 			arena.test("gateway", (k, c) -> {
 				inEnd(k, c);
 				gateway(k, c);
@@ -289,6 +293,31 @@ public class DragonGameTest implements FabricClientGameTest {
 		String summary = k.ai.call(k.ctx, "get_surroundings", args("detail", true)).text();
 		check(summary.lines().filter(line -> line.contains("end_crystal ")).count() == 10
 			&& summary.indexOf("end_crystal ") < summary.indexOf("\nblocks "), "水晶應全部排在方塊明細之前：" + summary);
+	}
+
+	/** 終界城的紫珀和終界燭在周圍觀察裡合成一行 end_city，find_blocks 也能用同一個群組名找。 */
+	private void endCityClue(TestKit k, BlockPos c) {
+		reset(k, c);
+		BlockPos pillar = c.offset(8, 0, 3);
+		BlockPos rod = pillar.above(3);
+		k.onServer(s -> {
+			var level = s.getLevel(Level.END);
+			for (int i = 0; i < 3; i++) level.setBlockAndUpdate(pillar.above(i), Blocks.PURPUR_PILLAR.defaultBlockState());
+			level.setBlockAndUpdate(rod, Blocks.END_ROD.defaultBlockState());
+		});
+		try {
+			check(k.waitUntil(40, mc -> mc.level.getBlockState(rod).is(Blocks.END_ROD)), "客戶端應看到終界燭");
+			String sur = k.ai.call(k.ctx, "get_surroundings", args()).text();
+			check(sur.lines().filter(l -> l.startsWith("- end_city ")).count() == 1
+				&& sur.contains("end_city n=4 nearest=purpur_pillar "), "紫珀和終界燭應合成一行 end_city：" + sur);
+			var found = k.ai.call(k.ctx, "find_blocks", args("type", "end_city", "radius", 96));
+			check(found.ok() && found.text().contains("found=4") && found.text().contains(blockagent.game.Fmt.pos(rod)), "find_blocks end_city 應找到 4 格：" + found.text());
+		} finally {
+			k.onServer(s -> {
+				var level = s.getLevel(Level.END);
+				for (int i = 0; i < 4; i++) level.setBlockAndUpdate(pillar.above(i), Blocks.AIR.defaultBlockState());
+			});
+		}
 	}
 
 	/**

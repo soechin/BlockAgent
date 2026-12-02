@@ -288,6 +288,9 @@ public final class Tools {
 			case "stone" -> {
 				return List.of(Blocks.STONE);
 			}
+			case "end_city" -> {
+				return Observation.endCityBlocks();
+			}
 			case "any_ore", "ores" -> {
 				return TaggedBlocks.allOres();
 			}
@@ -477,7 +480,8 @@ public final class Tools {
 				return observe(mc -> AreaInspection.inspect(mc.level, a.observation, region, details, filter, offset, limit));
 			});
 		t.register("find_blocks", "Find the nearest blocks of given types in loaded chunks, with owner.",
-			Hints.READ, Schema.object().string("type", "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate); comma-separate up to 8", true)
+			Hints.READ, Schema.object().string("type", "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate, "
+				+ "end_city = purpur, end stone bricks, end rods); comma-separate up to 8", true)
 				.integer("radius", null, false).range(4, 96).def(48).integer("max", "Per type", false).range(1, 50).def(10)
 				.integer("min_y", "Minimum Y (inclusive)", false).integer("max_y", "Maximum Y (inclusive)", false)
 				.bool("source_only", "Only fluid source blocks", false).def(false).build(),

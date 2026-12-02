@@ -98,7 +98,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate); comma-separate up to 8"
+          "description": "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate, end_city \u003d purpur, end stone bricks, end rods); comma-separate up to 8"
         },
         "radius": {
           "type": "integer",
