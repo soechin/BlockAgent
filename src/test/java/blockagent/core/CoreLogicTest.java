@@ -360,6 +360,13 @@ class CoreLogicTest {
 		assertFalse(c.isNatural("minecraft:nether_wart", Set.of()));
 		assertTrue(c.isNatural("minecraft:iron_bars", Set.of(), "minecraft:the_end"));
 		assertFalse(c.isNatural("minecraft:iron_bars", Set.of(), "minecraft:overworld"));
+		// 紫頌植物只在終界算天然(外圍島上長的)；終界城的紫珀塊、終界石磚、終界燭仍是人造
+		assertTrue(c.isNatural("minecraft:chorus_plant", Set.of(), "minecraft:the_end"));
+		assertTrue(c.isNatural("minecraft:chorus_flower", Set.of(), "minecraft:the_end"));
+		assertFalse(c.isNatural("minecraft:chorus_plant", Set.of(), "minecraft:overworld"));
+		assertFalse(c.isNatural("minecraft:purpur_block", Set.of(), "minecraft:the_end"));
+		assertFalse(c.isNatural("minecraft:end_stone_bricks", Set.of(), "minecraft:the_end"));
+		assertFalse(c.isNatural("minecraft:end_rod", Set.of(), "minecraft:the_end"));
 		assertFalse(c.isNatural("minecraft:nether_bricks", Set.of(), "minecraft:the_nether"), "堡壘的地獄磚仍是人造");
 		assertTrue(c.isNatural("minecraft:netherrack", Set.of("minecraft:base_stone_nether"), "minecraft:overworld"));
 	}

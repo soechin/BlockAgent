@@ -360,6 +360,8 @@ public final class Observation {
 			// 要塞門框房(S4.2k)：門框附上這一圈嵌了幾顆眼睛
 			new Group("end_portal_frame", List.of(Blocks.END_PORTAL_FRAME)),
 			new Group("end_portal", List.of(Blocks.END_PORTAL)),
+			// 終界折躍門：portal action=enter 丟珍珠穿過去
+			new Group("end_gateway", List.of(Blocks.END_GATEWAY)),
 			// 自有且已成熟的農作物(R39)：只列 FarmTask.harvestable 可採收者
 			new Group("ripe_crops", List.of(Blocks.WHEAT, Blocks.CARROTS, Blocks.POTATOES, Blocks.BEETROOTS, Blocks.MELON, Blocks.PUMPKIN)),
 			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩

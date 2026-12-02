@@ -33,9 +33,9 @@
     "minecraft:water", "minecraft:lava", "minecraft:bubble_column", "minecraft:fire", "minecraft:soul_fire",
     "minecraft:cobweb", "minecraft:sculk", "minecraft:sculk_vein"
   ],
-  "_comment_natural_in_dimension": "只在該維度算天然的方塊 id：地獄裡長的地獄疙瘩是堡壘生成的，主世界的是別人種的；終界的鐵柵欄只有柱頂水晶籠子會生成(S7.3a、S4.2o)。",
+  "_comment_natural_in_dimension": "只在該維度算天然的方塊 id：地獄裡長的地獄疙瘩是堡壘生成的，主世界的是別人種的；終界的鐵柵欄只有柱頂水晶籠子會生成(S7.3a、S4.2o)，紫頌植物和紫頌花長在終界石上，別處的是別人種的。",
   "natural_in_dimension": {
     "minecraft:the_nether": ["minecraft:nether_wart"],
-    "minecraft:the_end": ["minecraft:iron_bars"]
+    "minecraft:the_end": ["minecraft:iron_bars", "minecraft:chorus_plant", "minecraft:chorus_flower"]
   }
 }

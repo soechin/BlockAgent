@@ -1216,7 +1216,9 @@ public final class Tools {
 				+ "(default: 3 blocks ahead, facing you), axis = direction the frame extends. fill: insert ender eyes into the empty "
 				+ "end_portal_frame ring within 16 blocks (or at x,y,z) and wait for the end portal to light. enter: walk into the lit "
 				+ "nether or end portal at x,y,z or the nearest within 16 blocks; nether results have linked_xz (the matching x,z in the "
-				+ "other dimension). Other walking never passes through portals.",
+				+ "other dimension). An end_gateway (at x,y,z, or the nearest within 64 blocks when no portal is near) is entered by "
+				+ "throwing an ender pearl into it from a spot it picks (may pillar up with throwaway blocks); costs 1 ender_pearl and "
+				+ "5 health, and the result has return_gateway for the way back. Other walking never passes through portals.",
 			Hints.ACTION, Schema.object().enumString("action", null, true, "build", "fill", "enter")
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.enumString("axis", "build only; default from your facing", false, "x", "z"),

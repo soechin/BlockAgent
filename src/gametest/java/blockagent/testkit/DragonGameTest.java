@@ -1,6 +1,8 @@
 package blockagent.testkit;
 
 import blockagent.core.EndPortalPlanner;
+import blockagent.core.GatewayShot;
+import blockagent.game.tasks.GatewayTask;
 import blockagent.core.Hazards;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -18,6 +20,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
+import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -94,6 +97,10 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				pillar(k, c);
 			});
+			arena.test("gateway", (k, c) -> {
+				inEnd(k, c);
+				gateway(k, c);
+			});
 			// 完整龍戰要十幾分鐘：只在 -PtestCase 明講時才跑
 			if (explicitCase("full")) arena.test("full", (k, c) -> {
 				inEnd(k, c);
@@ -123,6 +130,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			return c;
 		})) {
 			arena.test("realistic_end_island", this::realisticEndIsland);
+			arena.test("gateway_trip", (k, c) -> gatewayTrip(k));
 		}
 		suite.finish();
 	}
@@ -458,6 +466,162 @@ public class DragonGameTest implements FabricClientGameTest {
 		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
 		check(me.getY() >= top.getY() - 1, "帶 y 的 goto 應墊方塊上去，實際 " + me + "：" + out);
 		System.out.println("[ok] goto 帶 y 會墊高(" + me + ")");
+	}
+
+	/** 原版折躍門的樣子：門格上下各一層基岩十字、再一格基岩頂，出口設成 exit(不精確，落點照原版找出口旁最高的方塊)。 */
+	private static void placeGateway(ServerLevel level, BlockPos g, BlockPos exit) {
+		for (BlockPos q : BlockPos.betweenClosed(g.offset(-1, -2, -1), g.offset(1, 2, 1))) {
+			boolean bedrock = GatewayShot.bedrock(q.getX() - g.getX(), q.getY() - g.getY(), q.getZ() - g.getZ());
+			level.setBlock(q, (bedrock ? Blocks.BEDROCK : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL);
+		}
+		level.setBlock(g, Blocks.END_GATEWAY.defaultBlockState(), Block.UPDATE_ALL);
+		if (level.getBlockEntity(g) instanceof TheEndGatewayBlockEntity be) be.setExitPosition(exit, false);
+	}
+
+	/** 原版穿門後的落點在出口周圍 ±{@link GatewayShot#EXIT_RADIUS} 格的方形裡，角落離門最遠。 */
+	private static final double EXIT_REACH = Math.hypot(GatewayShot.EXIT_RADIUS, GatewayShot.EXIT_RADIUS);
+
+	private static BlockPos serverPos(TestKit k) {
+		return k.server.computeOnServer(s -> k.me(s).blockPosition());
+	}
+
+	private static double flat(BlockPos a, BlockPos b) {
+		return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+	}
+
+	/**
+	 * 折躍門(S4.2k enter)：場地旁 6 格、高 3 格放一座門，出口通到主島和外圍島之間空的虛空帶(600,600)的另一座門
+	 * (門下 10 格鋪一小塊終界石，旁邊沒有天然的島)。
+	 * portal enter 不給座標：站在場地上丟珍珠穿過去，到對面、回報回程門；再 portal enter 回程門：門比平台高 10 格，
+	 * 要墊高才丟得進，回到場地。最後 shoot 丟珍珠時路線會穿過門要被擋下、指向 portal enter。
+	 * 簡化：門是指令放的(原版要打死龍才生)；場地平的、沒有怪；有抗性 V，落地不扣血。
+	 */
+	private void gateway(TestKit k, BlockPos c) {
+		reset(k, c.offset(-8, 0, 0));
+		BlockPos a = c.offset(6, 3, 0), island = new BlockPos(600, c.getY(), 600), b = island.offset(0, 10, 0);
+		end(k, "forceload add " + (island.getX() - 8) + " " + (island.getZ() - 8) + " " + (island.getX() + 8) + " " + (island.getZ() + 8));
+		end(k, "fill " + (island.getX() - 4) + " " + (island.getY() - 1) + " " + (island.getZ() - 4) + " " + (island.getX() + 4) + " "
+			+ (island.getY() - 1) + " " + (island.getZ() + 4) + " minecraft:end_stone");
+		k.onServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			placeGateway(end, a, b);
+			placeGateway(end, b, a);
+		});
+		k.ctx.waitTicks(10);
+		k.give("ender_pearl", 4);
+		k.give("cobblestone", 32);
+		String there = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 30)), 40);
+		BlockPos me = serverPos(k);
+		check(there.contains("task_done") && there.contains("return_gateway=" + TestKit.pos(b).replace(' ', ',')), "應穿過折躍門、回報回程門：" + there);
+		check(flat(me, island) <= EXIT_REACH && me.getY() == island.getY(), "應落在對面的平台上，實際 " + me + "：" + there);
+		System.out.println("[ok] 丟珍珠穿過折躍門(" + me + ")");
+
+		String back = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "x", b.getX(), "y", b.getY(), "z", b.getZ(),
+			"wait_sec", 30)), 60);
+		me = serverPos(k);
+		check(back.contains("task_done"), "回程應穿過門：" + back);
+		check(flat(me, a) <= EXIT_REACH && me.getY() == c.getY(), "應回到場地上門旁邊，實際 " + me + "：" + back);
+		System.out.println("[ok] 墊高丟珍珠回程(" + me + ")");
+
+		// 站在高 2 格的台子上，珍珠往門後 6 格的方塊丟，路線穿過門格
+		reset(k, c.offset(-2, 2, 0));
+		end(k, "fill " + (c.getX() - 3) + " " + c.getY() + " " + (c.getZ() - 1) + " " + (c.getX() - 1) + " " + (c.getY() + 1) + " " + (c.getZ() + 1)
+			+ " minecraft:end_stone");
+		end(k, "tp @p " + (c.getX() - 2) + ".5 " + (c.getY() + 2) + " " + c.getZ() + ".5");
+		BlockPos target = c.offset(12, 2, 0);
+		end(k, "fill " + target.getX() + " " + c.getY() + " " + target.getZ() + " " + target.getX() + " " + target.getY() + " " + target.getZ()
+			+ " minecraft:end_stone");
+		k.give("ender_pearl", 2);
+		k.ctx.waitTicks(10);
+		var shot = k.ai.call(k.ctx, "shoot", args("item", "ender_pearl", "x", target.getX(), "y", target.getY(), "z", target.getZ()));
+		k.expectError(shot, "INVALID_ARGUMENT", "shoot 珍珠穿過折躍門");
+		check(shot.text().contains("portal action=enter"), "應指向 portal enter：" + shot.text());
+		System.out.println("[ok] shoot 珍珠會穿過門時擋下");
+	}
+
+	/**
+	 * 貼近真實環境：原版終界主島，指令殺掉龍讓原版生出折躍門(之前殺過就用現有的)，人放在門往主島方向的地面上。
+	 * portal enter 不給座標：自己找門、挑位置(多半要墊高)、丟珍珠到外圍島；再用回報的回程門回到主島的門旁邊。
+	 * 簡化：龍用指令殺；直接 tp 上主島；頭戴南瓜，終界使者不會被看一眼惹毛。普通難度、會生怪，不給抗性。
+	 */
+	private void gatewayTrip(TestKit k) {
+		k.ai.call(k.ctx, "stop");
+		k.clearInventory();
+		k.cmd("effect clear @p");
+		k.difficulty("normal");
+		k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
+		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
+		k.give("ender_pearl", 8);
+		k.give("cobblestone", 64);
+		k.give("cooked_beef", 16);
+		k.give("iron_pickaxe", 1);
+		BlockPos stand = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			end.getChunk(0, 1);
+			return new BlockPos(0, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 25), 25);
+		});
+		end(k, "tp @p " + stand.getX() + ".5 " + stand.getY() + " " + stand.getZ() + ".5");
+		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.END)), "客戶端應到終界");
+		BlockPos gw = mainGateway(k);
+		if (gw == null) {
+			boolean dragon = TestKit.waitFor(k, TestKit.ticks(60), () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty()));
+			check(dragon, "主島應有終界龍");
+			end(k, "kill @e[type=minecraft:ender_dragon]");
+			// 龍死的動畫 200 tick 後原版才生門
+			check(TestKit.waitFor(k, TestKit.ticks(30), () -> mainGateway(k) != null), "殺龍後主島應生出折躍門");
+			gw = mainGateway(k);
+		}
+		BlockPos gateway = gw;
+		// 從門往主島中心找第一欄有地面的地方，再往內 4 格
+		BlockPos spot = k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			double len = Math.hypot(gateway.getX(), gateway.getZ());
+			for (int d = 4; d < 40; d++) {
+				int x = (int) Math.round(gateway.getX() * (len - d) / len), z = (int) Math.round(gateway.getZ() * (len - d) / len);
+				end.getChunk(x >> 4, z >> 4);
+				int y = end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+				if (y > end.getMinY() + 1) {
+					int x2 = (int) Math.round(gateway.getX() * (len - d - 4) / len), z2 = (int) Math.round(gateway.getZ() * (len - d - 4) / len);
+					return new BlockPos(x2, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x2, z2), z2);
+				}
+			}
+			return null;
+		});
+		check(spot != null, "門往主島方向 40 格內應有地面：" + gateway);
+		end(k, "tp @p " + spot.getX() + ".5 " + spot.getY() + " " + spot.getZ() + ".5");
+		k.ctx.waitTicks(40);
+		System.out.println("[gateway_trip] gateway=" + gateway.toShortString() + " start=" + spot.toShortString());
+		String there = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 30)), 120);
+		System.out.println("[gateway_trip] there: " + there);
+		BlockPos me = serverPos(k);
+		check(there.contains("task_done") && flat(me, gateway) > GatewayTask.ARRIVED_FAR, "應穿過主島的門到外圍島，實際 " + me + "：" + there);
+		var m = java.util.regex.Pattern.compile("return_gateway=(-?\\d+),(-?\\d+),(-?\\d+)").matcher(there);
+		check(m.find(), "應回報回程門：" + there);
+		BlockPos ret = new BlockPos(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+		check(TestKit.alive(k), "到外圍島應存活");
+		System.out.println("[ok] 到外圍島 " + me.toShortString() + "，回程門 " + ret.toShortString());
+
+		String back = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "x", ret.getX(), "y", ret.getY(), "z", ret.getZ(),
+			"wait_sec", 30)), 120);
+		System.out.println("[gateway_trip] back: " + back);
+		me = serverPos(k);
+		check(back.contains("task_done") && flat(me, gateway) <= EXIT_REACH, "應回到主島的門旁，實際 " + me + "：" + back);
+		check(TestKit.alive(k), "回到主島應存活");
+		System.out.println("[ok] 回到主島 " + me.toShortString());
+	}
+
+	/** 主島上原版折躍門的 20 個位置(半徑 96、y=75)裡已經生出來的第一座；沒有回 null。 */
+	private static BlockPos mainGateway(TestKit k) {
+		return k.server.computeOnServer(s -> {
+			ServerLevel end = s.getLevel(Level.END);
+			for (int i = 0; i < 20; i++) {
+				double angle = 2.0 * (-Math.PI + 0.15707963267948966 * i);
+				BlockPos g = new BlockPos(net.minecraft.util.Mth.floor(96.0 * Math.cos(angle)), 75, net.minecraft.util.Mth.floor(96.0 * Math.sin(angle)));
+				end.getChunk(g.getX() >> 4, g.getZ() >> 4);
+				if (end.getBlockState(g).is(Blocks.END_GATEWAY)) return g;
+			}
+			return null;
+		});
 	}
 
 	private static boolean explicitCase(String name) {

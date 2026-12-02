@@ -6,6 +6,7 @@ import blockagent.core.PortalPlanner;
 import blockagent.game.tasks.BuildTask;
 import blockagent.game.tasks.CommandBuildTask;
 import blockagent.game.tasks.EndPortalTask;
+import blockagent.game.tasks.GatewayTask;
 import blockagent.game.tasks.NetherPortalTask;
 import blockagent.game.tasks.Task;
 import blockagent.mcp.ErrorCode;
@@ -30,9 +31,11 @@ import java.util.Set;
 
 /**
  * portal 工具(docs/SPEC.md S4.2k)：事前檢查，通過後交給 {@link NetherPortalTask}(地獄門)或 {@link EndPortalTask}(終界門)。
- * build 只蓋地獄門、fill 只嵌終界之眼，不讓模組猜門的種類；enter 兩種門都能進。
+ * build 只蓋地獄門、fill 只嵌終界之眼，不讓模組猜門的種類；enter 兩種門和終界折躍門({@link GatewayTask})都能進。
  */
 final class Portals {
+	/** enter 給的座標離折躍門幾格內算這座門(可能給的是門上下的基岩十字，十字最遠離門格 2 格)。 */
+	static final int GATEWAY_SLACK = 2;
 	/** enter 沒給座標時找傳送門的範圍。 */
 	static final int SEARCH_RADIUS = 16;
 	/** 四個角落墊腳用的方塊，依序挑背包裡有的(原版不在乎角落是什麼)。 */
@@ -125,9 +128,19 @@ final class Portals {
 			at.raw(check.work()).put("igniter", Inv.id(igniter)).raw(scaffolds).toString());
 	}
 
-	/** @param target 指定的傳送門格；null 時找 {@link #SEARCH_RADIUS} 格內最近的地獄門或終界門 */
+	/**
+	 * @param target 指定的傳送門格；null 時找 {@link #SEARCH_RADIUS} 格內最近的地獄門或終界門，都沒有再找
+	 *               {@link GatewayTask#SEARCH} 格內最近的折躍門
+	 */
 	static ToolResult enter(Agent a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
+		BlockPos gateway = gateway(mc, target);
+		if (gateway != null) {
+			// 折躍門傳送的是珍珠，不看玩家自己的傳送門冷卻
+			ToolResult refused = GatewayTask.check(mc, gateway);
+			if (refused != null) return refused;
+			return a.tasks.start(new GatewayTask(a, gateway), replace, Kv.of().put("portal", Fmt.pos(gateway)).put("kind", "end_gateway").toString());
+		}
 		if (p.isOnPortalCooldown()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("portal_cooldown", p.getPortalCooldown()),
 				"portal cooldown is active; the portal will not send you yet", "stay outside the portal until portal_cooldown in get_self is 0");
@@ -148,7 +161,7 @@ final class Portals {
 		if (portal == null || !mc.level.getBlockState(portal).is(Blocks.NETHER_PORTAL)) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("radius", SEARCH_RADIUS)
 					.put("target", target == null ? null : Fmt.pos(target)),
-				target == null ? "no lit portal within " + SEARCH_RADIUS + " blocks" : "no lit portal at " + Fmt.pos(target),
+				target == null ? "no lit portal within " + SEARCH_RADIUS + " blocks and no end gateway within " + GatewayTask.SEARCH : "no lit portal or end gateway at " + Fmt.pos(target),
 				"portal action=build (nether) or action=fill (end) first, or goto a known portal");
 		}
 		return a.tasks.start(NetherPortalTask.enter(a, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).put("kind", "nether").toString());
@@ -279,6 +292,17 @@ final class Portals {
 	}
 
 	/** {@link #SEARCH_RADIUS} 格內最近的某種方塊；沒有回傳 null。 */
+	/** enter 要進的折躍門：指定的格子 {@link #GATEWAY_SLACK} 格內有就用它；沒指定時附近沒有地獄門和終界門才找折躍門。 */
+	private static BlockPos gateway(Minecraft mc, BlockPos target) {
+		if (target != null) {
+			var near = GatewayTask.gateways(mc.level, target, GATEWAY_SLACK + 1);
+			return near.isEmpty() || near.getFirst().distManhattan(target) > GATEWAY_SLACK ? null : near.getFirst();
+		}
+		if (nearest(mc) != null || nearestBlock(mc, Blocks.END_PORTAL) != null) return null;
+		var near = GatewayTask.gateways(mc.level, mc.player.blockPosition(), GatewayTask.SEARCH);
+		return near.isEmpty() ? null : near.getFirst();
+	}
+
 	private static BlockPos nearestBlock(Minecraft mc, net.minecraft.world.level.block.Block block) {
 		BlockPos me = mc.player.blockPosition();
 		BlockPos best = null;

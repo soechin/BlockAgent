@@ -14,6 +14,7 @@
     "ClientLevelMixin",
     "ClientPacketListenerMixin",
     "DialogAccessMixin",
+    "EndGatewayAccessor",
     "FishingHookAccessor",
     "GuiMixin",
     "MinecraftAccessor",

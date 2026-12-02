@@ -292,6 +292,11 @@ public final class ShootTask extends Task {
 				"move to where the line of fire is clear");
 		}
 		if (pearl) {
+			BlockPos gateway = GatewayTask.crossedGateway(p, plan.aim(), plan.hit().ticks());
+			if (gateway != null) {
+				return invalid(ErrorCode.INVALID_ARGUMENT, at.put("gateway", Fmt.pos(gateway)), "the pearl would fly through an end gateway",
+					"portal action=enter x,y,z=" + Fmt.pos(gateway) + " to go through it");
+			}
 			var err = pearlLanding(mc, plan.hit(), at);
 			if (err != null) return err;
 		}
@@ -320,17 +325,22 @@ public final class ShootTask extends Task {
 
 	/** 珍珠落點(S4.2n)：上方 2 格要空著；落點是岩漿、往下 4 格都沒有實心方塊(虛空邊緣)不丟。 */
 	private static blockagent.mcp.ToolResult pearlLanding(Minecraft mc, Projectiles.Hit hit, Kv at) {
-		Level level = mc.level;
 		BlockPos land = hit.block() == null ? BlockPos.containing(hit.at()) : hit.block().relative(hit.face());
 		at.put("landing", Fmt.pos(land));
-		if (!open(level, land) || !open(level, land.above())) return invalid(ErrorCode.INVALID_ARGUMENT, at, "no room to stand at the landing spot", "aim at another block");
+		String problem = landingProblem(mc.level, land);
+		return problem == null ? null : invalid(ErrorCode.INVALID_ARGUMENT, at, problem, problem.startsWith("nothing solid") ? "aim at solid ground" : "aim at another block");
+	}
+
+	/** 珍珠落在 land 這格時，玩家被拉過去站不站得住(丟珍珠和穿折躍門共用)；沒問題回 null，有問題回原因。 */
+	public static String landingProblem(Level level, BlockPos land) {
+		if (!open(level, land) || !open(level, land.above())) return "no room to stand at the landing spot";
 		for (int dy = 0; dy <= 4; dy++) {
 			BlockPos b = land.below(dy);
 			var st = level.getBlockState(b);
-			if (st.getFluidState().is(FluidTags.LAVA)) return invalid(ErrorCode.INVALID_ARGUMENT, at, "the pearl would land in lava", "aim at another block");
+			if (st.getFluidState().is(FluidTags.LAVA)) return "the pearl would land in lava";
 			if (!st.getFluidState().isEmpty() || !st.getCollisionShape(level, b).isEmpty()) return null;
 		}
-		return invalid(ErrorCode.INVALID_ARGUMENT, at, "nothing solid within 4 blocks below the landing spot", "aim at solid ground");
+		return "nothing solid within 4 blocks below the landing spot";
 	}
 
 	private static boolean open(Level level, BlockPos b) {
