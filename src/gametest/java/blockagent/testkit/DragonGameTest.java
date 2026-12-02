@@ -97,6 +97,10 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				pillar(k, c);
 			});
+			arena.test("goto_over_void", (k, c) -> {
+				inEnd(k, c);
+				gotoOverVoid(k, c);
+			});
 			arena.test("end_city_clue", (k, c) -> {
 				inEnd(k, c);
 				endCityClue(k, c);
@@ -293,6 +297,38 @@ public class DragonGameTest implements FabricClientGameTest {
 		String summary = k.ai.call(k.ctx, "get_surroundings", args("detail", true)).text();
 		check(summary.lines().filter(line -> line.contains("end_crystal ")).count() == 10
 			&& summary.indexOf("end_crystal ") < summary.indexOf("\nblocks "), "水晶應全部排在方塊明細之前：" + summary);
+	}
+
+	/** 省略 y 的 goto 目標整片懸在虛空上時直接拒絕、人不動；目標範圍內有陸地或還沒載入就照常出發。主島和外圍島之間的空帶放一塊 3×3 平台。 */
+	private void gotoOverVoid(TestKit k, BlockPos c) {
+		reset(k, c);
+		BlockPos pad = new BlockPos(-600, 64, 600);
+		k.onServer(s -> {
+			var level = s.getLevel(Level.END);
+			level.getChunk(pad);
+			for (BlockPos p : BlockPos.betweenClosed(pad.offset(-1, -1, -1), pad.offset(1, -1, 1))) {
+				level.setBlockAndUpdate(p, Blocks.END_STONE.defaultBlockState());
+			}
+		});
+		BlockPos far = pad.east(30);
+		try {
+			end(k, "tp @p " + (pad.getX() + 0.5) + " " + pad.getY() + " " + (pad.getZ() + 0.5));
+			check(k.waitUntil(100, mc -> mc.player.blockPosition().equals(pad) && mc.player.onGround()
+				&& mc.level.getChunkSource().hasChunk(far.getX() >> 4, far.getZ() >> 4)), "應站在平台上，虛空目標的區塊已載入");
+			BlockPos before = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
+			k.expectError(k.ai.call(k.ctx, "goto", args("x", far.getX(), "z", far.getZ(), "range", 3)), "INVALID_ARGUMENT", "虛空上的目標應拒絕");
+			k.ctx.waitTicks(20);
+			BlockPos after = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
+			check(after.equals(before), "被拒絕後不該移動：" + before + " → " + after);
+			var land = k.ai.call(k.ctx, "goto", args("x", pad.getX() + 3, "z", pad.getZ(), "range", 2));
+			check(land.ok(), "範圍內有平台的目標應照常出發：" + land.text());
+			k.ai.call(k.ctx, "stop");
+			var unloaded = k.ai.call(k.ctx, "goto", args("x", pad.getX() + 2000, "z", pad.getZ(), "range", 3));
+			check(unloaded.ok() || !"INVALID_ARGUMENT".equals(unloaded.code()), "沒載入的目標不知道是不是虛空，不該拒絕：" + unloaded.text());
+		} finally {
+			k.ai.call(k.ctx, "stop");
+			reset(k, c);
+		}
 	}
 
 	/** 終界城的紫珀和終界燭在周圍觀察裡合成一行 end_city，find_blocks 也能用同一個群組名找。 */

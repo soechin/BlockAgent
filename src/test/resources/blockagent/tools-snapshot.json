@@ -422,7 +422,7 @@
   },
   {
     "name": "goto",
-    "description": "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain).",
+    "description": "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain); refused when every column within range is void.",
     "inputSchema": {
       "type": "object",
       "properties": {

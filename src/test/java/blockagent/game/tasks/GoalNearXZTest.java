@@ -26,6 +26,20 @@ class GoalNearXZTest {
 	}
 
 	@Test
+	void overVoidOnlyWhenEveryColumnInRangeIsLoadedAndEmpty() {
+		var goal = new GotoTask.GoalNearXZ(0, 0, 4);
+		assertTrue(goal.overVoid((x, z) -> GotoTask.Column.EMPTY));
+		assertFalse(goal.overVoid((x, z) -> x == 4 && z == 0 ? GotoTask.Column.SOLID : GotoTask.Column.EMPTY),
+			"範圍邊上有一欄陸地就走得到");
+		assertTrue(goal.overVoid((x, z) -> x == 4 && z == 1 ? GotoTask.Column.SOLID : GotoTask.Column.EMPTY),
+			"陸地在範圍外(sqrt(17) > 4)不算");
+		assertFalse(goal.overVoid((x, z) -> x == -2 && z == 3 ? GotoTask.Column.UNLOADED : GotoTask.Column.EMPTY),
+			"有一欄沒載入就不知道");
+		assertTrue(new GotoTask.GoalNearXZ(5, 5, 0).overVoid((x, z) -> x == 5 && z == 5 ? GotoTask.Column.EMPTY : GotoTask.Column.SOLID),
+			"range=0 只看目標那一欄");
+	}
+
+	@Test
 	void distanceBlocksMeasuresLinearDistance() {
 		assertEquals(100, GotoTask.distanceBlocks(0, 64, 0, 100, 64, 0));
 		assertEquals(5, GotoTask.distanceBlocks(0, 64, 0, 3, 64, 4));

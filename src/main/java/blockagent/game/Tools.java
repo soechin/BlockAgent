@@ -696,7 +696,8 @@ public final class Tools {
 				a.setStatusText(hudText(new Args(args).str("text"), STATUS_TEXT_MAX));
 				return ToolResult.ok("OK status_set");
 			});
-		taskTool(t, a, "goto", "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain).",
+		taskTool(t, a, "goto", "Walk to a position. Omit y to match x,z only and follow the surface (good for rough terrain); "
+			+ "refused when every column within range is void.",
 			Hints.ACTION, Schema.object().integer("x", null, true).integer("y", null, false).integer("z", null, true)
 				.integer("range", "Arrival distance", false).range(0, 32).def(1),
 			args -> {
@@ -713,7 +714,13 @@ public final class Tools {
 					});
 				}
 				return act(a, mc -> {
-					ToolResult r = a.tasks.start(new GotoTask(a, "goto", new GotoTask.GoalNearXZ(x, z, range), x + ",~," + z, x, null, z), replace, null);
+					var goal = new GotoTask.GoalNearXZ(x, z, range);
+					if (goal.overVoid(GotoTask.columns(mc.level))) {
+						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", x + ",~," + z).put("range", range),
+							"the target is over the void: no block in any column within range",
+							"pick a target on land; walking toward it only reaches the nearest island edge");
+					}
+					ToolResult r = a.tasks.start(new GotoTask(a, "goto", goal, x + ",~," + z, x, null, z), replace, null);
 					if (r.isOk()) warnHostileDestination(a, mc, x, null, z);
 					return r;
 				});

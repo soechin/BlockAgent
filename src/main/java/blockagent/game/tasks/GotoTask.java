@@ -11,6 +11,9 @@ import blockagent.game.combat.DangerZones;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +45,41 @@ public final class GotoTask extends Task {
 		public double heuristic() {
 			return GoalXZ.calculate(range, 0);
 		}
+
+		/**
+		 * 目標懸在虛空上：到達範圍內每一欄都已載入、整欄沒有方塊。Baritone 走不到目標時會走到水平上離它最近的島邊，
+		 * 終界外島的邊常是一格一階往下、只有 1 格厚的斜坡，容易滑下去。有一欄還沒載入就不知道，當成不是。
+		 */
+		public boolean overVoid(ColumnProbe column) {
+			for (int dx = -range; dx <= range; dx++) {
+				for (int dz = -range; dz <= range; dz++) {
+					if (!isInGoal(x + dx, 0, z + dz)) continue;
+					if (column.at(x + dx, z + dz) != Column.EMPTY) return false;
+				}
+			}
+			return true;
+		}
+	}
+
+	/** 一欄的狀態(GoalNearXZ.overVoid 用)。 */
+	public enum Column {
+		UNLOADED, EMPTY, SOLID
+	}
+
+	@FunctionalInterface
+	public interface ColumnProbe {
+		Column at(int x, int z);
+	}
+
+	/**
+	 * 客戶端世界的欄狀態：WORLD_SURFACE 高度圖會同步到客戶端，整欄沒有方塊時是世界最低高度。
+	 * 載入與否要問 chunk source：ClientLevel.hasChunk 一律回 true，沒載入的區塊會被當成空的。
+	 */
+	public static ColumnProbe columns(Level level) {
+		return (x, z) -> {
+			if (!level.getChunkSource().hasChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z))) return Column.UNLOADED;
+			return level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) <= level.getMinY() ? Column.EMPTY : Column.SOLID;
+		};
 	}
 
 	private final Goal goal;
