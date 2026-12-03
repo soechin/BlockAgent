@@ -30,6 +30,7 @@ import blockagent.game.tasks.GotoTask;
 import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
 import blockagent.game.tasks.SmithingTask;
+import blockagent.game.tasks.StonecutTask;
 import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.EyeThrowTask;
 import blockagent.game.tasks.ShootTask;
@@ -1568,6 +1569,25 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> smithing(a, mc, mode, item, matcher, template, material, target, replace));
 			});
+		taskTool(t, a, "stonecut", "Cut stone-type blocks in a stonecutter within 32 blocks (prefers own; anyone's allowed; omit x,y,z "
+				+ "to auto-find, or place one from inventory): each input block becomes the result, some give 2 (slabs), so it "
+				+ "uses less than crafting. item = result, e.g. stone_brick_stairs; input defaults to the one you have the most of. "
+				+ "Reports result, consumed and stopped when it ran short of input or inventory space.",
+			Hints.ACTION, Schema.object()
+				.string("item", "Result item id, e.g. stone_brick_slab, polished_andesite", true)
+				.string("input", "Input block to cut, e.g. stone, cobblestone; default the one you have the most of", false)
+				.integer("count", "How many result items; default one cut's worth", false).range(1, 64 * 36)
+				.integer("x", "Optional stonecutter x", false).integer("y", "Optional stonecutter y", false)
+				.integer("z", "Optional stonecutter z", false),
+			args -> {
+				Args g = new Args(args);
+				Item item = parseItem(g.str("item"));
+				Item input = g.has("input") ? parseItem(g.str("input")) : null;
+				int count = g.has("count") ? g.integer("count", 1, 1, 64 * 36) : 0;
+				BlockPos target = optionalPos(g);
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> stonecut(a, mc, item, input, count, target, replace));
+			});
 		taskTool(t, a, "brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
 				+ "from inventory). action=brew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew "
 				+ "(water bottle + nether_wart = awkward; awkward + magma_cream = fire_resistance) plus the ingredient, waits about "
@@ -2477,6 +2497,66 @@ public final class Tools {
 		else pre.put("place_table", true);
 		return a.tasks.start(new SmithingTask(a, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
 			replace, pre.toString());
+	}
+
+	/** stonecut：找配方和材料、算要切幾次，再找或準備切石機。count=0 表示切一次。 */
+	private static ToolResult stonecut(Agent a, Minecraft mc, Item item, Item input, int count, BlockPos target, boolean replace) {
+		String resultId = BuiltInRegistries.ITEM.getKey(item).toString();
+		List<String> inputs = a.recipes.stonecutInputs(resultId);
+		if (inputs.isEmpty()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "the stonecutter cannot make this item",
+				"use craft instead");
+		}
+		Item in = input;
+		if (in == null) {
+			int best = 0;
+			for (String id : inputs) {
+				Item cand = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id));
+				int have = Inv.count(mc.player, cand);
+				if (have > best) {
+					best = have;
+					in = cand;
+				}
+			}
+			if (in == null) {
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("item", Inv.id(item)).put("inputs", shortIds(inputs)),
+					"none of the inputs for this item are in the inventory", null);
+			}
+		}
+		Recipes.StonecutRecipe recipe = a.recipes.stonecutFor(BuiltInRegistries.ITEM.getKey(in).toString(), resultId);
+		if (recipe == null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)).put("input", Inv.id(in)),
+				"this input cannot be cut into this item", Inv.id(item) + " is cut from " + shortIds(inputs));
+		}
+		int cuts = count <= 0 ? 1 : (count + recipe.resultCount() - 1) / recipe.resultCount();
+		int have = Inv.count(mc.player, in);
+		if (have < cuts) return missingItem(in, have, cuts);
+
+		BlockPos station = target;
+		if (station != null) {
+			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			BlockState st = mc.level.getBlockState(station);
+			if (!st.is(Blocks.STONECUTTER)) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
+					"not a stonecutter", "find_blocks type=stonecutter");
+			}
+		} else {
+			station = findWorkstation(a, mc, List.of(Blocks.STONECUTTER), 32);
+			if (station == null && Inv.count(mc.player, Items.STONECUTTER) < 1) {
+				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
+					"no stonecutter within 32 blocks or in inventory", "craft a stonecutter and retry");
+			}
+		}
+		Kv pre = Kv.of().put("input", Inv.id(in)).put("cuts", cuts).put("expect", Fmt.item(new ItemStack(item, cuts * recipe.resultCount())));
+		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		else pre.put("place_cutter", true);
+		return a.tasks.start(new StonecutTask(a, station, in, item, recipe.resultCount(), cuts), replace, pre.toString());
+	}
+
+	private static String shortIds(List<String> ids) {
+		List<String> out = new ArrayList<>();
+		for (String id : ids) out.add(Recipes.shortId(id));
+		return String.join(",", out);
 	}
 
 	/** 身上穿著、符合篩選的這件物品在哪個盔甲格；沒穿回 null。 */

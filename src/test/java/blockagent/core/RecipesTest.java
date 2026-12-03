@@ -225,4 +225,18 @@ class RecipesTest {
 		assertEquals("netherite_upgrade_smithing_template+netherite_ingot", opts.getFirst());
 		assertTrue(opts.get(1).contains("coast_armor_trim_smithing_template") && opts.get(1).contains("amethyst_shard"), opts.get(1));
 	}
+
+	@Test
+	void stonecutterCutsOneInputIntoResultCount() {
+		var slab = recipes.stonecutFor("stone", "stone_brick_slab");
+		assertNotNull(slab);
+		assertEquals(2, slab.resultCount(), "1 個石頭切 2 個石磚半磚");
+		assertEquals(1, recipes.stonecutFor("minecraft:stone", "minecraft:stone_bricks").resultCount());
+		// 圓石切不出石磚，只能切圓石的樓梯、半磚、牆
+		assertNull(recipes.stonecutFor("cobblestone", "stone_bricks"));
+		assertTrue(recipes.stonecutResults("cobblestone").contains("minecraft:cobblestone_stairs"));
+		assertTrue(recipes.stonecutInputs("stone_brick_stairs").containsAll(List.of("minecraft:stone", "minecraft:stone_bricks")),
+			recipes.stonecutInputs("stone_brick_stairs").toString());
+		assertTrue(recipes.stonecutResults("oak_planks").isEmpty(), "木頭不能用切石機");
+	}
 }

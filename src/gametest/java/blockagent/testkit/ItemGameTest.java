@@ -28,7 +28,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
 
 /**
- * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、釀造台、村民交易、門和拉桿。
+ * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、切石機、釀造台、村民交易、門和拉桿。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ItemGameTest implements FabricClientGameTest {
@@ -60,6 +60,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("smithing_trim", this::smithingTrim);
 			arena.test("smithing_missing", this::smithingMissing);
 			arena.test("trade_villager", this::tradeVillager);
+			arena.test("stonecut_place_and_batches", this::stonecutPlaceAndBatches);
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
@@ -1014,12 +1015,15 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[trade_villager] paper: " + paper);
 		check(paper.contains("traded=2/3") && paper.contains("stopped=not_enough_payment") && paper.contains("paper:-48") && paper.contains("emerald:+2"),
 			"紙只夠換 2 次：" + paper);
+		// 關畫面前搬回付款格的點擊要一趟來回才到伺服器
+		k.ctx.waitTicks(5);
 		check(serverCount(k, Items.PAPER) == 2 && serverCount(k, Items.EMERALD) == 6, "伺服器端應剩 2 張紙、6 顆綠寶石");
 
 		String book = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 2)));
 		System.out.println("[trade_villager] book: " + book);
 		check(book.contains("traded=1/1") && book.contains("stored=mending:1") && book.contains("emerald:-5")
 			&& book.contains("book:-1") && book.contains("enchanted_book:+1"), "應換到修補書並回報背包差異：" + book);
+		k.ctx.waitTicks(5);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
@@ -1046,6 +1050,57 @@ public class ItemGameTest implements FabricClientGameTest {
 			if (v != null) v.discard();
 		});
 		System.out.println("[ok] 村民交易(list、付款不夠只換一部分、附魔書、沒貨拒絕)");
+	}
+
+	/**
+	 * 切石機：附近沒有就從背包放一座(owner=own)，石頭切石磚半磚(1 切 2)；省略 input 時挑身上最多的材料；
+	 * 用朋友的切石機把 70 個圓石切成樓梯(超過一組要分兩批)；切不了的東西和材料不夠直接拒絕。
+	 * 簡化：材料和切石機直接給，朋友的切石機用指令放。
+	 */
+	private void stonecutPlaceAndBatches(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("stone", 10);
+		k.give("stone_bricks", 3);
+		k.give("stonecutter", 1);
+		k.ctx.waitTicks(4);
+
+		String slabs = finishTask(k, 30, k.ai.call(k.ctx, "stonecut", args("item", "stone_brick_slab", "count", 9)));
+		System.out.println("[stonecut] slabs: " + slabs);
+		check(slabs.contains("input=stone ") && slabs.contains("cuts=5") && slabs.contains("place_cutter=true")
+				&& slabs.contains("result=stone_brick_slab:10") && slabs.contains("consumed=stone:5") && slabs.contains("placed_cutter=true"),
+			"應放下切石機、挑最多的石頭切 5 次得 10 個半磚：" + slabs);
+		k.ctx.waitTicks(5);
+		check(serverCount(k, Items.STONE_BRICK_SLAB) == 10 && serverCount(k, Items.STONE) == 5 && serverCount(k, Items.STONE_BRICKS) == 3
+			&& serverCount(k, Items.STONECUTTER) == 0, "伺服器端應有 10 個半磚、剩 5 個石頭，石磚沒動");
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "切完應關掉切石機畫面");
+
+		BlockPos placed = k.server.computeOnServer(s -> {
+			for (BlockPos p : BlockPos.betweenClosed(c.offset(-4, -1, -4), c.offset(4, 2, 4))) {
+				if (s.overworld().getBlockState(p).is(Blocks.STONECUTTER)) return p.immutable();
+			}
+			return null;
+		});
+		check(placed != null, "應該看得到放下的切石機");
+		k.setBlock(placed, Blocks.AIR.defaultBlockState());
+		BlockPos friends = c.west(3);
+		k.setBlock(friends, Blocks.STONECUTTER.defaultBlockState());
+		k.clearInventory();
+		k.give("cobblestone", 80);
+		k.ctx.waitTicks(4);
+		String stairs = finishTask(k, 40, k.ai.call(k.ctx, "stonecut", args("item", "cobblestone_stairs", "input", "cobblestone", "count", 70)));
+		System.out.println("[stonecut] stairs: " + stairs);
+		check(stairs.contains("owner=other") && stairs.contains("result=cobblestone_stairs:70") && stairs.contains("consumed=cobblestone:70"),
+			"應用朋友的切石機分批切 70 個樓梯：" + stairs);
+		k.ctx.waitTicks(5);
+		check(serverCount(k, Items.COBBLESTONE_STAIRS) == 70 && serverCount(k, Items.COBBLESTONE) == 10, "伺服器端應有 70 個樓梯、剩 10 個圓石");
+
+		k.give("oak_planks", 4);
+		k.expectError(k.ai.call(k.ctx, "stonecut", args("item", "oak_stairs")), "INVALID_ARGUMENT", "切石機切不了木頭");
+		k.expectError(k.ai.call(k.ctx, "stonecut", args("item", "stone_bricks", "input", "cobblestone")), "INVALID_ARGUMENT", "圓石切不出石磚");
+		k.expectError(k.ai.call(k.ctx, "stonecut", args("item", "cobblestone_wall", "count", 20)), "MISSING_MATERIALS", "圓石不夠 20 個");
+		k.setBlock(friends, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 切石機(放切石機、挑材料、1 切 2、分批、用朋友的、錯誤)");
 	}
 
 	/**

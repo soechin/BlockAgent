@@ -74,6 +74,13 @@ public final class Recipes {
 		}
 	}
 
+	/**
+	 * 一條切石機配方：每次吃 1 個材料切出 {@code resultCount} 個產物(javap 26.3 {@code StonecutterMenu}：
+	 * 材料格 0、產物格 1，取出產物時材料扣 1)。
+	 */
+	public record StonecutRecipe(String id, Ingredient input, String result, int resultCount) {
+	}
+
 	/** 要做的一步合成。 */
 	public record Step(Recipe recipe, int crafts, Map<String, Integer> consumes) {
 	}
@@ -93,6 +100,8 @@ public final class Recipes {
 	private final Map<String, Recipe> smokingByInput = new HashMap<>();
 	/** 鍛造台配方，照配方 id 排序(同 {@link VanillaData#recipes()} 的載入順序)。 */
 	private final List<SmithingRecipe> smithing = new ArrayList<>();
+	/** 切石機配方，照配方 id 排序(同 {@link VanillaData#recipes()} 的載入順序)。 */
+	private final List<StonecutRecipe> stonecutting = new ArrayList<>();
 	/** 釀造配方：藥材 id → 這個藥材能釀的配方。 */
 	private final Map<String, List<BrewRecipe>> brewingByReagent = new LinkedHashMap<>();
 
@@ -164,8 +173,9 @@ public final class Recipes {
 				ingredient(o.get("base")), ingredient(o.get("addition")), resultId(o), null));
 			case "minecraft:smithing_trim" -> smithing.add(new SmithingRecipe(id, true, ingredient(o.get("template")),
 				ingredient(o.get("base")), ingredient(o.get("addition")), null, norm(o.get("pattern").getAsString())));
+			case "minecraft:stonecutting" -> stonecutting.add(new StonecutRecipe(id, ingredient(o.get("ingredient")), resultId(o), resultCount(o)));
 			default -> {
-				// 其他種類(切石機、特殊配方)不支援
+				// 其他種類(特殊配方)不支援
 			}
 		}
 	}
@@ -292,6 +302,29 @@ public final class Recipes {
 			if (r.input().equals(it) && (r.inputPotion() == null || r.inputPotion().equals(potion))) return r;
 		}
 		return null;
+	}
+
+	/** 用 {@code input} 切出 {@code result} 的切石機配方；沒有回 null。 */
+	public StonecutRecipe stonecutFor(String input, String result) {
+		String in = norm(input), out = norm(result);
+		for (StonecutRecipe r : stonecutting) if (r.result().equals(out) && r.input().matches(in)) return r;
+		return null;
+	}
+
+	/** 切得出 {@code result} 的材料(列提示與自動挑材料用)。 */
+	public List<String> stonecutInputs(String result) {
+		String out = norm(result);
+		Set<String> ins = new LinkedHashSet<>();
+		for (StonecutRecipe r : stonecutting) if (r.result().equals(out)) ins.addAll(r.input().options());
+		return new ArrayList<>(ins);
+	}
+
+	/** {@code input} 在切石機能切出的產物(列提示用)。 */
+	public List<String> stonecutResults(String input) {
+		String in = norm(input);
+		List<String> out = new ArrayList<>();
+		for (StonecutRecipe r : stonecutting) if (r.input().matches(in)) out.add(r.result());
+		return out;
 	}
 
 	/** 模板+底材+材料放進鍛造台會用哪條配方；不成立時回 null(同原版 {@code SmithingRecipe.matches})。 */
