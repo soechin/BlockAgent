@@ -175,6 +175,7 @@ public final class OwnershipTracker {
 	public void onEntityLoad(Entity e) {
 		if (e instanceof ItemEntity item) {
 			if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemSpawn(item);
+			if (agent.tasks.current() instanceof blockagent.game.tasks.BarterTask barter) barter.onItemSpawn(item);
 			agent.reflexes.onItemSpawn(item);
 		}
 	}
@@ -186,6 +187,7 @@ public final class OwnershipTracker {
 		if (!(mc.level.getEntity(itemEntityId) instanceof ItemEntity ie) || ie.getItem().isEmpty()) return; // 經驗球等
 		int n = Math.max(1, amount);
 		if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemPickedUp(ie, n);
+		if (agent.tasks.current() instanceof blockagent.game.tasks.BarterTask barter) barter.onItemPickedUp(ie, n);
 		agent.reflexes.onItemPickedUp(ie, n);
 	}
 

@@ -2,6 +2,7 @@ package blockagent.game;
 
 import baritone.api.pathing.goals.GoalGetToBlock;
 import baritone.api.pathing.goals.GoalNear;
+import blockagent.core.BarterPolicy;
 import blockagent.core.ChatPolicy;
 import blockagent.core.EventQueue;
 import blockagent.core.ItemMatcher;
@@ -41,6 +42,7 @@ import blockagent.game.tasks.PlaceTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.SmeltTask;
 import blockagent.game.tasks.StationTask;
+import blockagent.game.tasks.BarterTask;
 import blockagent.game.tasks.TradeTask;
 import blockagent.game.tasks.UseEntityTask;
 import blockagent.mcp.Args;
@@ -68,6 +70,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -417,6 +420,55 @@ public final class Tools {
 		}
 		TradeTask.Mode mode = list ? TradeTask.Mode.LIST : TradeTask.Mode.TRADE;
 		return a.tasks.start(new TradeTask(a, e, mode, offer, count), replace, who.toString());
+	}
+
+	/** barter：確認有金錠、有金甲可穿，再挑成年、不生氣的豬布林(沒指定時先挑手上沒在看別的金錠、最近的)。 */
+	private static ToolResult barter(Agent a, Minecraft mc, String target, int count, boolean replace) {
+		LocalPlayer p = mc.player;
+		int gold = Inv.count(p, Items.GOLD_INGOT);
+		if (gold < 1) return missingItem(Items.GOLD_INGOT, 0, count);
+		boolean armored = blockagent.game.combat.Threats.hasPiglinSafeArmor(p);
+		if (!armored && Inv.pickPiglinSafeArmor(p) < 0) {
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("armor", "none"),
+				"need to wear a piece of gold armor to barter (piglins attack players without one)",
+				"craft golden_boots (4 gold_ingot) or a golden_helmet (5)");
+		}
+		int range = (int) BarterTask.RANGE;
+		Piglin e;
+		if (target == null) {
+			List<Piglin> ps = mc.level.getEntitiesOfClass(Piglin.class, p.getBoundingBox().inflate(range),
+				x -> x.isAlive() && x.distanceTo(p) <= range);
+			List<BarterPolicy.Candidate> cs = new ArrayList<>();
+			for (Piglin x : ps) cs.add(barterCandidate(x, p, armored));
+			int i = BarterPolicy.pick(cs);
+			if (i < 0) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("range", range).put("piglins", ps.size()),
+					"no calm adult piglin nearby", ps.isEmpty() ? "piglins live in the Nether (crimson forests, bastions)"
+						: "a piglin hurt by a player stays angry for about 30 s; find another or wait");
+			}
+			e = ps.get(i);
+		} else {
+			Entity x = resolveEntity(mc, target, range, y -> y != p);
+			if (x == null || !x.isAlive()) return entityNotFound(target, range);
+			if (!(x instanceof Piglin pg)) {
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", Fmt.entityId(x)).put("id", x.getId()),
+					"only piglins barter (piglin brutes and zombified piglins do not)");
+			}
+			e = pg;
+		}
+		Kv who = Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId());
+		String why = BarterPolicy.reject(barterCandidate(e, p, armored));
+		if ("baby".equals(why)) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "baby piglins do not barter", "pick an adult piglin");
+		if ("angry".equals(why)) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this piglin is angry",
+				"pick a calm piglin; one hurt by a player stays angry for about 30 s");
+		}
+		return a.tasks.start(new BarterTask(a, e, count), replace, who.put("gold", gold).toString());
+	}
+
+	/** 還沒穿金甲時豬布林本來就會對你有敵意，穿上後才會消，所以不把牠的敵意算進去(任務穿上後再看)。 */
+	private static BarterPolicy.Candidate barterCandidate(Piglin x, LocalPlayer p, boolean armored) {
+		return new BarterPolicy.Candidate(!x.isBaby(), armored && blockagent.game.combat.Threats.angry(x), BarterTask.admiring(x), x.distanceTo(p));
 	}
 
 	private static ToolResult entityNotFound(String target, int range) {
@@ -1297,6 +1349,22 @@ public final class Tools {
 				String target = g.has("target") ? g.strOrInt("target") : null;
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> trade(a, mc, target, list, offer, count, replace));
+			});
+		taskTool(t, a, "barter", "Barter with a piglin within 16 blocks (target = id or type; omit for the nearest calm adult). "
+				+ "Puts on a piece of gold armor from the inventory first if none is worn (piglins attack players without one), "
+				+ "then hands it gold_ingot one at a time; each takes about 6 s and the piglin throws back random loot (ender_pearl, "
+				+ "fire_resistance potions, obsidian, string, quartz...) that is picked up. Never attacks the piglin. Reports given, "
+				+ "got, wore, left_on_ground, and stopped when the piglin got angry or left, gold ran out, it refused, or the "
+				+ "inventory filled up.",
+			Hints.ACTION, Schema.object()
+				.string("target", "Piglin id or type; default the nearest calm adult piglin", false)
+				.integer("count", "How many gold_ingot to give", false).range(1, 64).def(1),
+			args -> {
+				Args g = new Args(args);
+				int count = g.integer("count", 1, 1, 64);
+				String target = g.has("target") ? g.strOrInt("target") : null;
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> barter(a, mc, target, count, replace));
 			});
 		taskTool(t, a, "portal", "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks "
 				+ "for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z = lower-left frame corner at ground level "

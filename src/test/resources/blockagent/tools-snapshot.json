@@ -1718,6 +1718,43 @@
     }
   },
   {
+    "name": "barter",
+    "description": "Barter with a piglin within 16 blocks (target \u003d id or type; omit for the nearest calm adult). Puts on a piece of gold armor from the inventory first if none is worn (piglins attack players without one), then hands it gold_ingot one at a time; each takes about 6 s and the piglin throws back random loot (ender_pearl, fire_resistance potions, obsidian, string, quartz...) that is picked up. Never attacks the piglin. Reports given, got, wore, left_on_ground, and stopped when the piglin got angry or left, gold ran out, it refused, or the inventory filled up.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Piglin id or type; default the nearest calm adult piglin"
+        },
+        "count": {
+          "type": "integer",
+          "description": "How many gold_ingot to give",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 1
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "portal",
     "description": "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z \u003d lower-left frame corner at ground level (default: 3 blocks ahead, facing you), axis \u003d direction the frame extends. fill: insert ender eyes into the empty end_portal_frame ring within 16 blocks (or at x,y,z) and wait for the end portal to light. enter: walk into the lit nether or end portal at x,y,z or the nearest within 16 blocks; nether results have linked_xz (the matching x,z in the other dimension). An end_gateway (at x,y,z, or the nearest within 64 blocks when no portal is near) is entered by throwing an ender pearl into it from a spot it picks (may pillar up with throwaway blocks); costs 1 ender_pearl and 5 health, and the result has return_gateway for the way back. Other walking never passes through portals.",
     "inputSchema": {
