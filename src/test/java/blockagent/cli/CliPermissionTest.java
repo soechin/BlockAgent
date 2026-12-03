@@ -163,7 +163,7 @@ class CliPermissionTest {
 			"ANTHROPIC_BASE_URL", stub.baseUrl(),
 			"ANTHROPIC_API_KEY", "sk-ant-stub-key",
 			"CLAUDE_CONFIG_DIR", cfg.toString(),
-			"BLOCKAGENT_PLANNER_MODEL", "", // 預設會開 Sonnet 規劃；這裡只測模組和內建工具
+			"BLOCKAGENT_PLANNER_MODEL", "", // 不開規劃；這裡只測模組和內建工具
 			"DISABLE_TELEMETRY", "1",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"));
 
@@ -370,7 +370,7 @@ class CliPermissionTest {
 		String provider = "model_provider = \"stub\"\n"
 			+ "model_providers = { stub = { name = \"stub\", base_url = \"" + stub.baseUrl() + "/v1\", wire_api = \"responses\", env_key = \"STUB_API_KEY\" } }";
 		String out = run(List.of(PROJECT.resolve("bin/blockagent-codex").toString(), "--test-exec", "開始"), Map.of(
-			"BLOCKAGENT_PLANNER_MODEL", "", // 預設會開 Sol 規劃；這裡只測模組和內建工具
+			"BLOCKAGENT_PLANNER_MODEL", "", // 不開規劃；這裡只測模組和內建工具
 			"BLOCKAGENT_TEST_PROVIDER_TOML", provider,
 			"STUB_API_KEY", "stub-key"));
 		assertFalse(out.contains("內建工具和測試過的不一樣"), "Codex 的工具清單快照比對失敗：\n" + out);

@@ -4,8 +4,8 @@
 # 第二個參數給 CLI 測試(T8、T9)用：加上指向 stub 模型伺服器的頂層設定(只能是 key = value 或 inline table)。其他內容和正式啟動完全相同。
 PORT="$1"
 BIN="$(cd "$(dirname "$0")" && pwd)"
-# 規劃模型預設 Sol；設成空字串(BLOCKAGENT_PLANNER_MODEL=)就不開規劃
-planner_model="${BLOCKAGENT_PLANNER_MODEL-gpt-6.2-sol}"
+# 預設不開規劃，由遊玩模型自己用 plan(action=set) 定計畫；設 BLOCKAGENT_PLANNER_MODEL=gpt-6.2-sol 這類模型名稱才開
+planner_model="${BLOCKAGENT_PLANNER_MODEL:-}"
 case "$planner_model" in
 	"" ) ;;
 	*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*)
@@ -32,7 +32,7 @@ if [ -n "$planner_model" ]; then
 	PYTHON="$("$BIN/python311")" || exit 1
 	case "${BLOCKAGENT_PLAN_TOKEN:-}" in
 		"" | *[!0-9a-f]*)
-			printf '%s\n' "codex-config: 遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或設 BLOCKAGENT_PLANNER_MODEL= 關掉規劃" >&2
+			printf '%s\n' "codex-config: 遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或不設 BLOCKAGENT_PLANNER_MODEL 關掉規劃" >&2
 			exit 1 ;;
 	esac
 fi

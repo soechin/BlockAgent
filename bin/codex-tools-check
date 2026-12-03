@@ -12,8 +12,8 @@ if [ -n "${BLOCKAGENT_DEBUG_DIR:-}" ]; then cp "$tmp/prompt-input.json" "$BLOCKA
 python3 -I "$BA_BIN/codex-tools.py" < "$tmp/prompt-input.json" > "$tmp/actual" || exit 1
 LC_ALL=C sort -u -o "$tmp/actual" "$tmp/actual"
 grep -v '^#' "$BA_BIN/codex-tools.snapshot" > "$tmp/expected"
-# 跟 codex-config 一樣：沒設時預設開規劃，設成空字串才關(M1)
-if [ -n "${BLOCKAGENT_PLANNER_MODEL-gpt-6.2-sol}" ]; then
+# 跟 codex-config 一樣：有設規劃模型才開規劃(M1)
+if [ -n "${BLOCKAGENT_PLANNER_MODEL:-}" ]; then
 	# Codex 的程式碼模式會延後載入 MCP 工具。若 debug 有列出，只允許這個工具。
 	printf '%s\n' 'exec.mcp__planner__request_plan' 'mcp__planner__request_plan' 'planner.request_plan' >> "$tmp/expected"
 fi

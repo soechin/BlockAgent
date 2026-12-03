@@ -202,5 +202,5 @@ stateDiagram-v2
   - 啟動前比對 `bin/cli-versions.json`(版本不符警告)與 `bin/codex-tools.snapshot`(出現快照以外工具直接拒絕啟動)。
   - 互動模式自動送出 `prompts/kickoff.md`；Claude Code 掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
   - Codex 殘餘風險與限制：`apply_patch` 拿不掉，靠 `sandbox_mode="read-only"` 與 `approval_policy="never"` 擋寫入(升級必跑 `cliTest`)；無可用 Stop hook(靠提示詞持續 `wait_events`)；須帶 `--no-daemon` 避免常駐程序沿用舊遊戲 token。
-- **非同步規劃(`bin/blockagent-planner`)**：使用獨立 `plan_token` 呼叫 `GET /plan/context` 與 `POST /plan/result`(與 MCP token 互斥，規劃程序無權操作遊戲)，規劃單次逾時 120 秒。送出結果遇暫時性錯誤時用同一 `request_id` 重試，同一結果只套用一次。未收到結案事件時可用 `request_plan(request_id=…)` 補查目前程序的最近 16 筆結果與送達狀態。耗時與用量記於 `blockagent-planner-usage.jsonl`。
+- **非同步規劃(`bin/blockagent-planner`)**：預設不開，遊玩模型以 `plan(action=set)` 自行規劃；設 `BLOCKAGENT_PLANNER_MODEL` 指定規劃模型才啟用。使用獨立 `plan_token` 呼叫 `GET /plan/context` 與 `POST /plan/result`(與 MCP token 互斥，規劃程序無權操作遊戲)，規劃單次逾時 120 秒。送出結果遇暫時性錯誤時用同一 `request_id` 重試，同一結果只套用一次。未收到結案事件時可用 `request_plan(request_id=…)` 補查目前程序的最近 16 筆結果與送達狀態。耗時與用量記於 `blockagent-planner-usage.jsonl`。
 - **正式版不含測試功能**：所有測試輔助集中於獨立 `gametest` source set(`blockagent-testkit`)，不進正式 jar，由 `./gradlew build` 的 `verifyReleaseJar` 驗證，MCP 工具清單亦不含測試工具。

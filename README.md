@@ -48,12 +48,13 @@ bin/blockagent-codex
 
 ### 模型與背景規劃
 
-- Claude Code 預設使用 `claude-haiku-5-5` 遊玩、`claude-sonnet-5-5` 背景規劃(`BLOCKAGENT_CLAUDE_MODEL` 可換遊玩模型)。
-- Codex 預設使用 `gpt-6.1-terra` 遊玩、`gpt-6.2-sol` 背景規劃(`BLOCKAGENT_CODEX_MODEL` 可換遊玩模型)。
-- 規劃服務(`request_plan`)在背景執行，需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §5、§9)。用 `BLOCKAGENT_PLANNER_MODEL` 換規劃模型，設成空字串即關閉規劃：
+- Claude Code 預設使用 `claude-haiku-5-5` 遊玩(`BLOCKAGENT_CLAUDE_MODEL` 可換)。
+- Codex 預設使用 `gpt-6.1-terra` 遊玩(`BLOCKAGENT_CODEX_MODEL` 可換)。
+- 預設不開背景規劃：遊玩模型用 `plan(action=set)` 自己定計畫，使用者說過的話和現場看到的情況都在它的上下文裡。
+- 要另外用一個模型背景規劃(`request_plan`)時，用 `BLOCKAGENT_PLANNER_MODEL` 指定規劃模型。規劃服務需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §5、§9)：
 
 ```bash
-BLOCKAGENT_PLANNER_MODEL= bin/blockagent-codex
+BLOCKAGENT_PLANNER_MODEL=gpt-6.2-sol bin/blockagent-codex
 ```
 
 ### 遊戲內操作

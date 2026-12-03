@@ -5,7 +5,7 @@
 #   blockagent-claude --dry-run  只印出要執行的指令和產生的設定檔
 # 環境變數：
 #   BLOCKAGENT_CLAUDE_MODEL=…     遊玩模型(預設 claude-haiku-5-5)
-#   BLOCKAGENT_PLANNER_MODEL=…    規劃模型(預設 claude-sonnet-5-5；設成空字串就不開規劃，S11.7)
+#   BLOCKAGENT_PLANNER_MODEL=…    規劃模型(預設不開規劃；設成 claude-sonnet-5-5 這類模型名稱才開，S11.7)
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 DRY=0
@@ -18,7 +18,7 @@ case "${1:-}" in
 esac
 
 claude_model="${BLOCKAGENT_CLAUDE_MODEL:-claude-haiku-5-5}"
-planner_model="${BLOCKAGENT_PLANNER_MODEL-claude-sonnet-5-5}"
+planner_model="${BLOCKAGENT_PLANNER_MODEL:-}"
 for m in "$claude_model" "$planner_model"; do
 	case "$m" in
 		"") ;;
@@ -40,7 +40,7 @@ if [ -n "$planner_model" ]; then
 	PYTHON="$("$BA_BIN/python311")" || exit 1
 	PLAN_TOKEN="$(plan_token)"
 	case "$PLAN_TOKEN" in
-		"" | *[!0-9a-f]*) die "遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或設 BLOCKAGENT_PLANNER_MODEL= 關掉規劃" ;;
+		"" | *[!0-9a-f]*) die "遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或不設 BLOCKAGENT_PLANNER_MODEL 關掉規劃" ;;
 	esac
 fi
 
