@@ -10,6 +10,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.phys.Vec3;
@@ -140,6 +141,11 @@ public final class Fmt {
 		List<String> parts = new ArrayList<>();
 		for (MobEffectInstance e : effects) parts.add(effect(e));
 		return String.join(",", parts);
+	}
+
+	/** 村民職業的短名稱，例如 farmer、nitwit、none。 */
+	public static String profession(Villager v) {
+		return shortName(v.getVillagerData().profession());
 	}
 
 	private static String shortName(Holder<?> h) {

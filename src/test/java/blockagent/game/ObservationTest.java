@@ -18,6 +18,16 @@ class ObservationTest {
 	}
 
 	@Test
+	void formatsVillagerJobsWithLevelOnlyForRealJobs() {
+		String out = Observation.formatVillagerJobs(List.of(
+			new Observation.VillagerJob(131, "nitwit", 1),
+			new Observation.VillagerJob(134, "farmer", 2),
+			new Observation.VillagerJob(135, "none", 1)
+		));
+		assertEquals("131:nitwit,134:farmer/2,135:none", out);
+	}
+
+	@Test
 	void shortTextIsUnchanged() {
 		assertEquals("a=1\nb=2", Observation.truncate(new StringBuilder("a=1\nb=2"), 0, "hint"));
 	}

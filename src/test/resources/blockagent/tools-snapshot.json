@@ -14,7 +14,7 @@
   },
   {
     "name": "get_surroundings",
-    "description": "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks with owner (incl. written signs), item frames, mobs per species (nearest id), vehicles, dropped items.",
+    "description": "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks with owner (incl. written signs), item frames, mobs per species (nearest id; villager jobs), vehicles, dropped items.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1788,7 +1788,7 @@
   },
   {
     "name": "trade",
-    "description": "Trade with a villager or wandering trader within 32 blocks (target \u003d id or type; omit for the nearest). Walks up and opens its trading screen with an empty hand. action\u003dlist shows each offer as offerN: pay (price after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the villager\u0027s profession and level. action\u003dtrade makes offer N (from list) count times, stops early when it runs out of stock, payment or inventory space, and reports traded, got and inv_change.",
+    "description": "Trade with a villager or wandering trader within 32 blocks (target \u003d id, type or a villager profession such as fletcher; omit for the nearest one that can trade). Walks up and opens its trading screen with an empty hand. action\u003dlist shows each offer as offerN: pay (price after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the villager\u0027s profession and level. action\u003dtrade makes offer N (from list) count times, stops early when it runs out of stock, payment or inventory space, and reports traded, got and inv_change.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1802,7 +1802,7 @@
         },
         "target": {
           "type": "string",
-          "description": "Villager or wandering trader id or type; default the nearest"
+          "description": "Villager or wandering trader id, type or villager profession; default the nearest that can trade"
         },
         "offer": {
           "type": "integer",
