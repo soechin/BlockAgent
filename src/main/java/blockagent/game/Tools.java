@@ -24,6 +24,7 @@ import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.EatTask;
 import blockagent.game.tasks.EnchantTask;
 import blockagent.game.tasks.FarmTask;
+import blockagent.game.tasks.PlantTask;
 import blockagent.game.tasks.FishTask;
 import blockagent.game.tasks.FollowTask;
 import blockagent.game.tasks.GotoTask;
@@ -1190,6 +1191,28 @@ public final class Tools {
 				if (!FarmTask.CROP_OF.containsKey(seed)) throw new Args.BadArgument("unsupported seed: " + g.str("seed"));
 				return act(a, mc -> tillAndPlant(a, mc, c1, c2, seed, g.bool("replace", false)));
 			});
+		taskTool(t, a, "plant", "Plant saplings, sugar cane, bamboo, nether wart, sweet berries or cactus on the ground in an area, "
+				+ "one every spacing blocks from the from corner. The y range covers the ground blocks; each column uses its highest "
+				+ "ground with room above. Reports why cells were skipped.",
+			Hints.ACTION, area(Schema.object()).enumString("item", null, true, PlantTask.itemIds().toArray(String[]::new))
+				.integer("spacing", "Step between plants or 2x2 group corners, 1 for every block; default and minimum 1, or 2 for cactus and 2x2", false)
+				.range(1, PlantTask.MAX_SPACING)
+				.bool("two_by_two", "Plant in 2x2 groups for giant spruce/jungle trees; dark oak and pale oak always use 2x2", false),
+			args -> {
+				Args g = new Args(args);
+				BlockPos c1 = corner(g, "from"), c2 = corner(g, "to");
+				Item item = parseItem(g.str("item"));
+				if (!PlantTask.SUPPORTED.contains(item)) throw new Args.BadArgument("cannot plant " + g.str("item") + " with this tool");
+				PlantTask.TwoByTwo grows = PlantTask.twoByTwo(item);
+				boolean group = g.bool("two_by_two", grows == PlantTask.TwoByTwo.REQUIRED);
+				if (group && grows == PlantTask.TwoByTwo.NO) throw new Args.BadArgument(Inv.id(item) + " does not grow from 2x2 groups");
+				if (!group && grows == PlantTask.TwoByTwo.REQUIRED) throw new Args.BadArgument(Inv.id(item) + " only grows from 2x2 groups");
+				int min = PlantTask.minSpacing(item, group);
+				int spacing = g.integer("spacing", min, 1, PlantTask.MAX_SPACING);
+				if (spacing < min) throw new Args.BadArgument("spacing must be at least " + min + " here");
+				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread(H12)
+				return act(a, mc -> plant(a, mc, c1, c2, item, spacing, group, g.bool("replace", false)));
+			});
 		taskTool(t, a, "harvest", "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
 			Hints.ACTION, area(Schema.object()).bool("replant", null, false).def(true),
 			args -> {
@@ -2318,6 +2341,24 @@ public final class Tools {
 		Kv pre = Kv.of().put("plant", ground.size()).putIf(skipped > 0, "skipped", skipped).putIf(others > 0, "others", others)
 			.putIf(!water, "note", "no water within 4 blocks; farmland will dry out");
 		return a.tasks.start(new FarmTask(a, FarmTask.Mode.TILL_AND_PLANT, ground, seed, false), replace, pre.toString());
+	}
+
+	/** plant：先排好要種的格子並回報略過原因；身上不夠就先種前面幾株(2x2 整組計)。 */
+	static ToolResult plant(Agent a, Minecraft mc, BlockPos c1, BlockPos c2, Item item, int spacing, boolean group, boolean replace) {
+		var survey = PlantTask.survey(a, mc.level, item, c1, c2, spacing, group);
+		Kv reasons = Kv.of();
+		blockagent.core.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
+		if (survey.plant().isEmpty()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)).add(reasons),
+				"no cell in this area can take " + Inv.id(item), "set the y range to the ground level, or pick another area");
+		}
+		int unit = group ? 4 : 1, have = Inv.count(mc.player, item);
+		int n = Math.min(survey.plant().size(), have / unit * unit);
+		if (n == 0) return missingItem(item, have, unit);
+		List<BlockPos> cells = survey.plant().subList(0, n).stream().map(c -> new BlockPos(c.x(), c.y(), c.z())).toList();
+		Kv pre = Kv.of().put("plant", n).putIf(n < survey.plant().size(), "short", survey.plant().size() - n)
+			.putIf(!survey.skipped().isEmpty(), "skipped", survey.skipped().size()).add(reasons);
+		return a.tasks.start(new PlantTask(a, mc.level, item, cells), replace, pre.toString());
 	}
 
 	private static ItemMatcher parseNamedMatch(Args g, String key) {

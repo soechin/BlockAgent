@@ -1472,6 +1472,77 @@
     }
   },
   {
+    "name": "plant",
+    "description": "Plant saplings, sugar cane, bamboo, nether wart, sweet berries or cactus on the ground in an area, one every spacing blocks from the from corner. The y range covers the ground blocks; each column uses its highest ground with room above. Reports why cells were skipped.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Corner \"x,y,z\""
+        },
+        "to": {
+          "type": "string",
+          "description": "Opposite corner \"x,y,z\", inclusive"
+        },
+        "item": {
+          "type": "string",
+          "enum": [
+            "oak_sapling",
+            "spruce_sapling",
+            "birch_sapling",
+            "jungle_sapling",
+            "acacia_sapling",
+            "cherry_sapling",
+            "dark_oak_sapling",
+            "pale_oak_sapling",
+            "poplar_sapling",
+            "mangrove_propagule",
+            "azalea",
+            "flowering_azalea",
+            "sugar_cane",
+            "bamboo",
+            "nether_wart",
+            "sweet_berries",
+            "cactus"
+          ]
+        },
+        "spacing": {
+          "type": "integer",
+          "description": "Step between plants or 2x2 group corners, 1 for every block; default and minimum 1, or 2 for cactus and 2x2",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "two_by_two": {
+          "type": "boolean",
+          "description": "Plant in 2x2 groups for giant spruce/jungle trees; dark oak and pale oak always use 2x2"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "item"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "harvest",
     "description": "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
     "inputSchema": {
