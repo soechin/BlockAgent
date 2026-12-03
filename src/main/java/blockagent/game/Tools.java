@@ -402,19 +402,54 @@ public final class Tools {
 	/** 交易的距離上限：村民會在村子裡走動，跟 smithing 找工作站一樣 32 格內。 */
 	private static final int TRADE_RANGE = 32;
 
-	/** trade：找商人並擋下一定開不了交易畫面的情況(幼年、睡覺、沒職業或傻子)。 */
+	/** 村民職業名稱(例如 fletcher)：trade 的 target 可以直接指定職業。 */
+	private static String professionName(String target) {
+		Identifier id = Identifier.tryParse(norm(target));
+		return id != null && BuiltInRegistries.VILLAGER_PROFESSION.containsKey(id) ? id.getPath() : null;
+	}
+
+	/** 有沒有職業可交易：沒職業和傻子都開不了交易清單。 */
+	private static boolean hasJob(net.minecraft.world.entity.npc.villager.Villager v) {
+		var prof = v.getVillagerData().profession();
+		return !prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NONE)
+			&& !prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NITWIT);
+	}
+
+	/** 現在開得了交易畫面的商人：成年、沒在睡覺；村民還要有職業(hasJob)。trade 挑目標用；挑到不行的，由前置檢查逐項說明原因。 */
+	private static boolean tradable(Entity e) {
+		if (!(e instanceof LivingEntity le) || le.isBaby() || le.isSleeping()) return false;
+		return !(e instanceof net.minecraft.world.entity.npc.villager.Villager v) || hasJob(v);
+	}
+
+	private static Entity nearestWithin(Minecraft mc, int range, java.util.function.Predicate<Entity> pred) {
+		Entity best = null;
+		double bestD = Double.MAX_VALUE;
+		for (Entity x : mc.level.getEntities(mc.player, mc.player.getBoundingBox().inflate(range), x -> x.isAlive() && pred.test(x))) {
+			double d = x.distanceTo(mc.player);
+			if (d <= range && d < bestD) {
+				bestD = d;
+				best = x;
+			}
+		}
+		return best;
+	}
+
+	/** trade：找商人(可用 id、種類或村民職業指定)並擋下一定開不了交易畫面的情況(幼年、睡覺、沒職業或傻子)。 */
 	private static ToolResult trade(Agent a, Minecraft mc, String target, boolean list, int offer, int count, boolean replace) {
 		java.util.function.Predicate<Entity> merchant = x -> x instanceof net.minecraft.world.entity.npc.villager.AbstractVillager;
+		String job = target == null ? null : professionName(target);
 		Entity e;
-		if (target == null) {
-			e = null;
-			double best = Double.MAX_VALUE;
-			for (Entity x : mc.level.getEntities(mc.player, mc.player.getBoundingBox().inflate(TRADE_RANGE), x -> x.isAlive() && merchant.test(x))) {
-				double d = x.distanceTo(mc.player);
-				if (d <= TRADE_RANGE && d < best) {
-					best = d;
-					e = x;
-				}
+		if (target == null || job != null) {
+			java.util.function.Predicate<Entity> wanted = job == null ? merchant
+				: x -> x instanceof net.minecraft.world.entity.npc.villager.Villager v && Fmt.profession(v).equals(job);
+			// 先挑現在就能交易的；都不行時退回最近的那個，讓下面的檢查說明為什麼不行(睡覺、傻子…)
+			e = nearestWithin(mc, TRADE_RANGE, wanted.and(Tools::tradable));
+			if (e == null) e = nearestWithin(mc, TRADE_RANGE, wanted);
+			if (e == null && job != null) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("profession", job).put("range", TRADE_RANGE),
+					"no " + job + " villager nearby",
+					"walk around the village and check jobs in get_surroundings; if the village has none, place a free "
+						+ "workstation for it next to a villager with no profession and wait for it to claim it by day");
 			}
 			if (e == null) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("range", TRADE_RANGE), "no villager or wandering trader nearby",
@@ -435,13 +470,14 @@ public final class Tools {
 		if (e instanceof net.minecraft.world.entity.LivingEntity le && le.isSleeping()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "the villager is asleep", "wait until morning");
 		}
-		if (e instanceof net.minecraft.world.entity.npc.villager.Villager v) {
-			var prof = v.getVillagerData().profession();
-			if (prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NONE)
-				|| prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NITWIT)) {
-				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this villager has no trades (no profession or a nitwit)",
-					"pick a villager with a profession; one gets a job by claiming a free workstation");
+		if (e instanceof net.minecraft.world.entity.npc.villager.Villager v && !hasJob(v)) {
+			if (v.getVillagerData().profession().is(net.minecraft.world.entity.npc.villager.VillagerProfession.NITWIT)) {
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this villager is a nitwit and never trades",
+					"pick another villager; get_surroundings lists each villager's job");
 			}
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this villager has no profession yet",
+				"pick a villager with a job (get_surroundings lists jobs), or place a free workstation next to it and wait "
+					+ "for it to claim it by day");
 		}
 		TradeTask.Mode mode = list ? TradeTask.Mode.LIST : TradeTask.Mode.TRADE;
 		return a.tasks.start(new TradeTask(a, e, mode, offer, count), replace, who.toString());
@@ -575,7 +611,7 @@ public final class Tools {
 				+ "(durability, enchantments, potion), armor, inventory, task, session, reflexes, time.",
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.self(mc))));
 		t.register("get_surroundings", "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks "
-				+ "with owner (incl. written signs), item frames, mobs per species (nearest id), vehicles, dropped items.",
+				+ "with owner (incl. written signs), item frames, mobs per species (nearest id; villager jobs), vehicles, dropped items.",
 			Hints.READ, Schema.object().integer("radius", null, false).range(4, 48).def(16)
 				.bool("detail", "List more entries", false).def(false).build(),
 			args -> {
@@ -1410,14 +1446,15 @@ public final class Tools {
 					return a.tasks.start(new MountTask(a, e), g.bool("replace", false), null);
 				});
 			});
-		taskTool(t, a, "trade", "Trade with a villager or wandering trader within 32 blocks (target = id or type; omit for the nearest). "
+		taskTool(t, a, "trade", "Trade with a villager or wandering trader within 32 blocks (target = id, type or a villager profession such as "
+				+ "fletcher; omit for the nearest one that can trade). "
 				+ "Walks up and opens its trading screen with an empty hand. action=list shows each offer as offerN: pay (price "
 				+ "after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the "
 				+ "villager's profession and level. action=trade makes offer N (from list) count times, stops early when it runs "
 				+ "out of stock, payment or inventory space, and reports traded, got and inv_change.",
 			Hints.ACTION, Schema.object()
 				.enumString("action", "list or trade", true, "list", "trade")
-				.string("target", "Villager or wandering trader id or type; default the nearest", false)
+				.string("target", "Villager or wandering trader id, type or villager profession; default the nearest that can trade", false)
 				.integer("offer", "Offer number from list (1 = first); required for trade", false).range(1, 64)
 				.integer("count", "How many times to make the trade", false).range(1, 64).def(1),
 			args -> {

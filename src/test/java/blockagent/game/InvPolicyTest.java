@@ -45,6 +45,19 @@ class InvPolicyTest {
 		assertEquals(-1, Inv.chooseHotbarSwapSlot(allTools, allTools, allTools, -1));
 	}
 
+	@Test
+	void firstEmptyMainSlotSkipsHotbar() {
+		boolean[] empty = new boolean[Inv.MAIN_SIZE];
+		empty[3] = true;
+		assertEquals(-1, Inv.firstEmptyMainSlot(empty), "只有快捷列有空格時交給快捷列那一圈處理");
+
+		empty[20] = true;
+		empty[12] = true;
+		assertEquals(12, Inv.firstEmptyMainSlot(empty), "快捷列全滿時挑主背包第一個空格");
+
+		assertEquals(-1, Inv.firstEmptyMainSlot(new boolean[Inv.MAIN_SIZE]), "整個背包都滿時沒有空格可換");
+	}
+
 	/** R11：暫時換走副手盾牌時，優先挑空格，滿格時挑非主手且非盾牌的格子。 */
 	@Test
 	void chooseOffhandShieldSwapSlotPrefersEmptyThenNonShield() {

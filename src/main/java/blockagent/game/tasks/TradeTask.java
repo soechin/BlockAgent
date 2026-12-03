@@ -310,8 +310,7 @@ public final class TradeTask extends EntityTask {
 	private Kv listing(MerchantMenu menu) {
 		Kv kv = Kv.of();
 		if (target instanceof Villager v) {
-			String prof = v.getVillagerData().profession().getRegisteredName();
-			kv.put("profession", prof.startsWith("minecraft:") ? prof.substring(10) : prof).put("level", menu.getTraderLevel());
+			kv.put("profession", Fmt.profession(v)).put("level", menu.getTraderLevel());
 		}
 		MerchantOffers offers = menu.getOffers();
 		kv.put("offers", offers.size());

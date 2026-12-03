@@ -22,6 +22,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import blockagent.game.combat.Combat;
@@ -169,6 +170,19 @@ public final class Observation {
 			parts.add(e.id() + "@" + e.x() + "," + e.y() + "," + e.z() + (e.baby() ? ":baby" : ""));
 		}
 		return String.join(";", parts);
+	}
+
+	record VillagerJob(int id, String profession, int level) {
+	}
+
+	/** 格式化村民職業清單：{@code 131:nitwit,134:farmer/1,135:none}；沒職業和傻子沒有等級可言，不寫等級。 */
+	static String formatVillagerJobs(List<VillagerJob> jobs) {
+		List<String> parts = new ArrayList<>(jobs.size());
+		for (VillagerJob j : jobs) {
+			boolean jobless = "none".equals(j.profession()) || "nitwit".equals(j.profession());
+			parts.add(j.id() + ":" + j.profession() + (jobless ? "" : "/" + j.level()));
+		}
+		return String.join(",", parts);
 	}
 
 	static String truncate(StringBuilder sb, int hidden, String hint) {
@@ -623,6 +637,13 @@ public final class Observation {
 					if (!st.isEmpty() && states.size() < 4) states.add(e.getId() + ":" + st);
 				}
 				if (!states.isEmpty()) line.put("states", String.join(",", states));
+				// 村民職業(R57)：分得出誰能交易、誰是傻子、誰還沒就業，找特定職業不用一個一個試
+				List<VillagerJob> jobs = new ArrayList<>();
+				for (Entity e : list) {
+					if (jobs.size() >= maxPerSpecies) break;
+					if (e instanceof Villager v) jobs.add(new VillagerJob(v.getId(), Fmt.profession(v), v.getVillagerData().level()));
+				}
+				if (!jobs.isEmpty()) line.put("jobs", formatVillagerJobs(jobs));
 				sb.append("\n- ").append(line);
 			}
 		}
