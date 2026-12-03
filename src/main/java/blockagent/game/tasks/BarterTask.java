@@ -216,7 +216,7 @@ public final class BarterTask extends EntityTask {
 		if (agent.tick() - phaseStart >= ADMIRE_MAX_TICKS) finish(BarterPolicy.Stop.NO_LOOT);
 	}
 
-	/** 撿回這一輪的回禮；撿完(或放不下、逾時)就回頭給下一個。 */
+	/** 撿回這一輪的回禮才給下一個；放不下或逾時且仍有掉落物時就結束。 */
 	private void collect(Minecraft mc) {
 		var p = mc.player;
 		long since = agent.tick() - phaseStart;
@@ -246,7 +246,8 @@ public final class BarterTask extends EntityTask {
 		}
 		loot.clear();
 		markProgress();
-		enter(Phase.APPROACH);
+		if (leftOnGround > 0) finish(BarterPolicy.Stop.LOOT_LEFT_BEHIND);
+		else enter(Phase.APPROACH);
 	}
 
 	/** 回禮在豬布林身邊生成(OwnershipTracker 轉來)。 */
@@ -260,6 +261,7 @@ public final class BarterTask extends EntityTask {
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		if (!loot.contains(item.getId())) return;
 		got.merge(Inv.id(item.getItem()), amount, Integer::sum);
+		if (amount >= item.getItem().getCount()) loot.remove(item.getId());
 		markProgress();
 	}
 

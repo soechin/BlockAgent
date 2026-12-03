@@ -60,7 +60,10 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("smithing_trim", this::smithingTrim);
 			arena.test("smithing_missing", this::smithingMissing);
 			arena.test("trade_villager", this::tradeVillager);
+			arena.test("trade_full_result", this::tradeFullResult);
 			arena.test("stonecut_place_and_batches", this::stonecutPlaceAndBatches);
+			arena.test("stonecut_full_result", this::stonecutFullResult);
+			arena.test("stonecut_suspend_after_take", this::stonecutSuspendAfterTake);
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
@@ -1052,6 +1055,46 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 村民交易(list、付款不夠只換一部分、附魔書、沒貨拒絕)");
 	}
 
+	/** 一次交易需要完整的背包空間，前一筆用完空間後不追加下一筆。 */
+	private void tradeFullResult(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		int villager = k.server.computeOnServer(s -> {
+			var v = net.minecraft.world.entity.EntityTypes.VILLAGER.spawn(s.overworld(), c.offset(2, 0, 0),
+				net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			var profession = s.registryAccess().lookupOrThrow(Registries.VILLAGER_PROFESSION)
+				.getOrThrow(net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN);
+			v.setVillagerData(v.getVillagerData().withProfession(profession));
+			v.setVillagerXp(1);
+			var offers = new net.minecraft.world.item.trading.MerchantOffers();
+			offers.add(new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.EMERALD, 16),
+				new ItemStack(Items.BREAD, 64), 16, 0, 0));
+			v.setOffers(offers);
+			var inv = k.me(s).getInventory();
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) inv.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+			inv.setItem(0, ItemStack.EMPTY);
+			inv.setItem(1, new ItemStack(Items.EMERALD, 64));
+			inv.setItem(2, new ItemStack(Items.BREAD, 63));
+			return v.getId();
+		});
+		k.ctx.waitTicks(TestKit.ticks(1));
+
+		try {
+			String output = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "target", villager, "offer", 1, "count", 3)));
+			check(output.contains("traded=2/3") && output.contains("stopped=inventory_full") && output.contains("got=bread:128"),
+				"背包僅剩一個麵包的空間時，不能花掉第三筆付款：" + output);
+			k.ctx.waitTicks(5);
+			check(serverCount(k, Items.BREAD) == 191, "只應收到兩筆交易的 128 個麵包");
+			check(k.server.computeOnServer(s -> s.overworld().getEntity(villager) instanceof net.minecraft.world.entity.npc.villager.Villager v
+				&& v.getOffers().getFirst().getUses() == 2), "伺服器只應執行兩筆交易");
+		} finally {
+			k.onServer(s -> {
+				var v = s.overworld().getEntity(villager);
+				if (v != null) v.discard();
+			});
+		}
+	}
+
 	/**
 	 * 切石機：附近沒有就從背包放一座(owner=own)，石頭切石磚半磚(1 切 2)；省略 input 時挑身上最多的材料；
 	 * 用朋友的切石機把 70 個圓石切成樓梯(超過一組要分兩批)；切不了的東西和材料不夠直接拒絕。
@@ -1101,6 +1144,59 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.expectError(k.ai.call(k.ctx, "stonecut", args("item", "cobblestone_wall", "count", 20)), "MISSING_MATERIALS", "圓石不夠 20 個");
 		k.setBlock(friends, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 切石機(放切石機、挑材料、1 切 2、分批、用朋友的、錯誤)");
+	}
+
+	/** 背包剩三格半磚容量時只做一份，不把第二份缺的半磚丟在地上。 */
+	private void stonecutFullResult(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.onServer(s -> {
+			var inv = k.me(s).getInventory();
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) inv.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+			inv.setItem(1, new ItemStack(Items.STONE, 8));
+			inv.setItem(2, new ItemStack(Items.STONE_BRICK_SLAB, 61));
+		});
+		BlockPos cutter = c.west(3);
+		k.setBlock(cutter, Blocks.STONECUTTER.defaultBlockState());
+		k.ctx.waitTicks(TestKit.ticks(1));
+		try {
+			var started = k.ai.call(k.ctx, "stonecut", args("x", cutter.getX(), "y", cutter.getY(), "z", cutter.getZ(),
+				"item", "stone_brick_slab", "input", "stone", "count", 8));
+			String output = finishTask(k, 30, started);
+			check(output.contains("result=stone_brick_slab:2") && output.contains("consumed=stone:1") && output.contains("stopped=inventory_full"),
+				"只做完整的一份半磚：" + output);
+			k.ctx.waitTicks(5);
+			check(serverCount(k, Items.STONE) == 7 && serverCount(k, Items.STONE_BRICK_SLAB) == 63, "背包只應消耗 1 個石頭並收到 2 個半磚");
+		} finally {
+			k.setBlock(cutter, Blocks.AIR.defaultBlockState());
+		}
+	}
+
+	/** 在拿到成品與更新切石計數中間，以任務反射使用的接口暫停。 */
+	private void stonecutSuspendAfterTake(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("stone", 8);
+		BlockPos cutter = c.west(3);
+		k.setBlock(cutter, Blocks.STONECUTTER.defaultBlockState());
+		try {
+			var started = k.ai.call(k.ctx, "stonecut", args("x", cutter.getX(), "y", cutter.getY(), "z", cutter.getZ(),
+				"item", "stone_brick_slab", "input", "stone", "count", 8, "wait_sec", 0));
+			check(started.ok(), "應開始切石：" + started.text());
+			check(k.waitUntil(160, mc -> {
+				var task = k.agent().tasks.current();
+				return Inv.count(mc.player, Items.STONE_BRICK_SLAB) == 8 && task != null && task.progress().contains("cuts=0/4")
+					&& k.agent().tasks.suspend();
+			}), "應在拿到半磚後、切石計數更新前暫停");
+			k.ctx.waitTicks(5);
+			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+			String output = k.eventsUntil("task_", 30);
+			check(output.contains("result=stone_brick_slab:8") && output.contains("consumed=stone:4"), "恢復應計入暫停前的成品：" + output);
+			k.ctx.waitTicks(5);
+			check(serverCount(k, Items.STONE) == 4 && serverCount(k, Items.STONE_BRICK_SLAB) == 8, "伺服器不得再多切 4 次");
+		} finally {
+			k.setBlock(cutter, Blocks.AIR.defaultBlockState());
+		}
 	}
 
 	/**

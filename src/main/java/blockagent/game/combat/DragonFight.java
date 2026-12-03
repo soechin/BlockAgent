@@ -63,7 +63,6 @@ public final class DragonFight {
 	private static final double LOCAL_DETOUR = 24;
 	/** 等待區的半徑(噴泉中心水平 8–20 格的中間)。 */
 	private static final double WAIT_RADIUS = 14;
-	private static final double W_HAZARD = 100, W_GOAL = 3, W_LINE = 12;
 
 	private final Agent agent;
 	private EnderDragon dragon;
@@ -280,11 +279,12 @@ public final class DragonFight {
 			tactic("hold_fire_protected_in_line");
 			return;
 		}
+		int drawTicks = p.getTicksUsingItem();
 		p.connection.send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
 		UseKey.release(mc);
 		drawSlot = -1;
 		arrows++;
-		agent.log.log(ActionLog.Source.ai, "hunt_shoot", "ender_dragon " + ((EnderDragonPart) aim).name + " 距離 " + Combat.fmt(aim.distanceTo(p)));
+		agent.archery.fired(p, dragon, agent.tick(), 0, ActionLog.Source.ai, "hunt", "bow", drawTicks, _ -> {});
 	}
 
 	/** 要瞄的部位：頭看得到、射得到就瞄頭；否則最近的、射得到的部位。太遠(箭也飛不到)就不瞄。 */
@@ -338,6 +338,7 @@ public final class DragonFight {
 		}
 		agent.log.log(ActionLog.Source.ai, "hunt_attack", "ender_dragon " + ((EnderDragonPart) target).name + " 距離 "
 			+ Combat.fmt(target.distanceTo(p)));
+		agent.meleeWatch.recordAttack(dragon.getId(), agent.tick(), ActionLog.Source.ai, agent.log);
 		mc.gameMode.attack(p, target);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;
@@ -475,7 +476,7 @@ public final class DragonFight {
 	}
 
 	private static double awayBonus(Vec3 q, Vec3 away) {
-		return away == null ? 0 : W_GOAL * Math.hypot(q.x - away.x, q.z - away.z);
+		return away == null ? 0 : DragonPolicy.stepDistanceCost(Math.hypot(q.x - away.x, q.z - away.z));
 	}
 
 	/** 自己站在哪個危險範圍裡：離雲邊不到 1.5 就離那朵雲的中心遠一點，不然(翅膀、龍頭)離龍的身體遠一點。 */
@@ -489,10 +490,9 @@ public final class DragonFight {
 
 	/** 一步走到 q 的分數：碰到危險、或離雲邊不到 1.5(挑落腳點)扣大分，離虛空越近扣越多，再看離 goal 多遠。 */
 	private double score(Vec3 q, Vec3 goal, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
-		double s = hazard(q.x, q.y, q.z, zones, parts) || !Hazards.breathFoothold(q.x, q.y, q.z, zones) ? W_HAZARD : 0;
-		s += Hazards.voidCost(voidDistance(q.x, q.z));
-		if (goal != null) s += W_GOAL * Math.hypot(goal.x - q.x, goal.z - q.z);
-		return s;
+		boolean unsafe = hazard(q.x, q.y, q.z, zones, parts) || !Hazards.breathFoothold(q.x, q.y, q.z, zones);
+		double distance = goal == null ? 0 : Math.hypot(goal.x - q.x, goal.z - q.z);
+		return DragonPolicy.stepCost(unsafe, voidDistance(q.x, q.z), distance);
 	}
 
 	/** 側跑閃開一條直線(衝過來的龍頭、龍火球)：挑跑 10 tick 後離線最遠、又不靠近虛空的方向。 */
@@ -512,7 +512,7 @@ public final class DragonFight {
 			Vec3 q = here.add(dir.scale(Footwork.SPRINT * 10));
 			if (!Footwork.walkable(mc.level, p, here.add(dir.scale(0.6))) || !Footwork.walkable(mc.level, p, here.add(dir.scale(Footwork.STEP)))) continue;
 			double off = DragonPolicy.offLine(q.x, q.z, from.x, from.z, line.x, line.z);
-			double s = W_LINE * Math.max(0, need - off) + score(q, null, zones, parts);
+			double s = DragonPolicy.dodgeExposureCost(need, off) + score(q, null, zones, parts);
 			if (s < bestScore) {
 				bestScore = s;
 				best = dir;
@@ -597,6 +597,7 @@ public final class DragonFight {
 
 	private void cancelDraw(Minecraft mc) {
 		if (drawSlot < 0) return;
+		agent.log.log(ActionLog.Source.ai, "hunt_draw_cancel", "target=ender_dragon");
 		UseKey.cancelMainHandUse(mc, drawSlot);
 		drawSlot = -1;
 	}

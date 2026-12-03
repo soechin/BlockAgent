@@ -441,4 +441,34 @@ class CombatPolicyTest {
 		// 打殘的鐵傀儡就划算了
 		assertTrue(CombatPolicy.worthFighting(diamond, 7, 2, java.util.List.of(golem), 0, false));
 	}
+
+	@Test
+	void combatPriorityAndDistanceDecideWhichThreatToHandleFirst() {
+		var incoming = new CombatPolicy.ThreatSignals(5, true, false, false, false, true, false, false);
+		var aiming = new CombatPolicy.ThreatSignals(9, true, false, true, false, false, false, false);
+		int creeper = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.EXPLODER, incoming, 8);
+		int archer = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.RANGED, aiming, 8);
+		assertFalse(CombatPolicy.ranksBefore(creeper, 5, archer, 9), "單純已膨脹但不接近、也沒有敵意的遠處苦力怕會跳過");
+		var pushing = new CombatPolicy.ThreatSignals(5, true, false, false, true, true, false, false);
+		assertTrue(CombatPolicy.ranksBefore(CombatPolicy.targetPriority(CombatPolicy.ThreatKind.EXPLODER, pushing, 8), 5, archer, 9));
+		assertTrue(CombatPolicy.ranksBefore(archer, 8, archer, 9));
+		var hidden = new CombatPolicy.ThreatSignals(2, false, false, true, false, false, false, false);
+		assertEquals(CombatPolicy.THREAT_IGNORED, CombatPolicy.targetPriority(CombatPolicy.ThreatKind.RANGED, hidden, 8));
+	}
+
+	@Test
+	void finishSafeBowDrawWithoutStartingAnotherInMeleeRange() {
+		assertTrue(CombatPolicy.preferBowAgainstMelee(7, 6, false));
+		assertTrue(CombatPolicy.preferBowAgainstMelee(5, 6, true));
+		assertFalse(CombatPolicy.preferBowAgainstMelee(6, 6, false));
+	}
+
+	@Test
+	void closeArrivalsAndCrossfireIncreaseFootworkCost() {
+		assertEquals(16.0, CombatPolicy.meleeArrivalCost(5, 9));
+		assertEquals(0.0, CombatPolicy.meleeArrivalCost(9, 9));
+		assertEquals(0.0, CombatPolicy.flankingCost(90, 100, 1, 20, 10));
+		assertTrue(CombatPolicy.flankingCost(120, 100, 1, 4, 10) > CombatPolicy.flankingCost(90, 100, 1, 4, 10));
+		assertTrue(CombatPolicy.flankingCost(90, 100, 1, 4, 10) > CombatPolicy.flankingCost(90, 100, 1, 20, 10));
+	}
 }

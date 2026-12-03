@@ -62,6 +62,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		}).afterEach((k, c) -> k.cleanUp(c, 16))) {
 			arena.test("eat_picks_food", (k, c) -> eatReflex(k));
 			arena.test("totem_refill", this::totemRefill);
+			arena.test("totem_unequip", (k, _) -> totemUnequip(k));
 			arena.test("fall_keeps_task", this::fallKeepsTask);
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
@@ -158,6 +159,19 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		k.agent().events.drainAll();
 		System.out.println("[ok] 不死圖騰用掉後自動補上副手");
+	}
+
+	private void totemUnequip(TestKit k) {
+		k.clearInventory();
+		k.onServer(s -> k.me(s).setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TOTEM_OF_UNDYING)));
+		check(k.waitUntil(20, mc -> mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)), "應已拿著副手圖騰");
+		var result = k.ai.call(k.ctx, "equip", args("item", "none", "slot", "offhand"));
+		check(result.ok(), "應能主動卸下副手圖騰：" + result.text());
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> k.me(s).getOffhandItem().isEmpty()
+			&& k.me(s).getInventory().countItem(Items.TOTEM_OF_UNDYING) == 1), "圖騰應留在主背包，副手保持空白");
+		check(k.agent().events.drainAll().stream().noneMatch(event -> event.type().equals("totem_used")),
+			"主動卸裝不能發出圖騰救命事件");
 	}
 
 	/**

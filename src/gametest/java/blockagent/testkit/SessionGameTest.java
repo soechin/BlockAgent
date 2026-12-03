@@ -4,6 +4,7 @@ import baritone.api.BaritoneAPI;
 import blockagent.game.ActionLog;
 import blockagent.game.Bari;
 import blockagent.game.Control;
+import blockagent.game.UseKey;
 import blockagent.testkit.mixin.WindowInvoker;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -16,7 +17,10 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.inventory.CraftingScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
@@ -47,12 +51,15 @@ public class SessionGameTest implements FabricClientGameTest {
 			arena.test("keys_no_conflict", (k, c) -> keysNoConflict(k));
 			arena.test("mouse_and_cursor", (k, c) -> mouseAndCursor(k, c));
 			arena.test("pause_stops", this::pauseStops);
+			arena.test("pause_cancels_bow", (k, _) -> pauseCancelsBow(k));
 			arena.test("right_click_release", (k, c) -> rightClickRelease(k));
 			arena.test("paused_no_reflex", (k, c) -> {
 				k.start();
 				pausedNoReflex(k);
 			});
 			arena.test("hud_status", (k, c) -> hudStatus(k));
+			arena.test("instant_actions_busy", this::instantActionsBusy);
+			arena.test("movement_handoff_releases_keys", this::movementHandoffReleasesKeys);
 			arena.test("task_result_overflow", this::taskResultOverflow);
 			arena.test("action_log_audit", (k, c) -> {
 				k.start();
@@ -179,6 +186,23 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(ev.contains("[URGENT] user_paused:") && ev.contains("[PROMPT] task_cancelled: task=mine"), "事件：" + ev);
 		System.out.println("[ok] 暫停後 20 tick 內停下：" + ev.strip());
 
+	}
+
+	/** 暫停不會發射已拉滿的弓。簡化：用原版物品和使用封包拉弓，箭和弓用指令提供。 */
+	private void pauseCancelsBow(TestKit k) {
+		k.start();
+		k.give("bow", 1);
+		k.give("arrow", 1);
+		var equipped = k.ai.call(k.ctx, "equip", args("item", "bow"));
+		check(equipped.ok(), "裝備弓失敗：" + equipped.text());
+		k.ctx.runOnClient(mc -> UseKey.startUsing(mc, InteractionHand.MAIN_HAND));
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.player.getUseItem().is(Items.BOW)
+			&& BowItem.getPowerForTime(mc.player.getTicksUsingItem()) >= 1.0f), "弓應已拉滿");
+		k.pressToggle();
+		check(k.waitUntil(TestKit.ticks(2), mc -> !mc.player.isUsingItem() && !mc.options.keyUse.isDown()), "暫停後應收弓");
+		k.ctx.waitTicks(TestKit.ticks(1));
+		check(k.server.computeOnServer(s -> !k.me(s).isUsingItem() && k.me(s).getInventory().countItem(Items.ARROW) == 1),
+			"伺服器應確認收弓且沒有消耗箭");
 	}
 
 	/**
@@ -470,6 +494,43 @@ public class SessionGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 離開世界：" + text.strip());
 	}
 	/** 以正常 goto 結案，再用佇列滿載逼出可補查的結案。 */
+	private void instantActionsBusy(TestKit k, BlockPos c) {
+		k.start();
+		k.give("minecraft:stone", 3);
+		var start = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(18), 0));
+		check(start.ok(), "應開始前往遠處：" + start.text());
+		k.expectError(k.ai.call(k.ctx, "drop", args("item", "stone")), "BUSY", "移動期間不可丟棄物品");
+		k.expectError(k.ai.call(k.ctx, "equip", args("item", "stone", "slot", "offhand")), "BUSY", "移動期間不可更換副手");
+		var stop = k.ai.call(k.ctx, "stop");
+		check(stop.ok() && stop.text().contains("task=goto"), "原本的移動任務仍應可停止：" + stop.text());
+		var drop = k.ai.call(k.ctx, "drop", args("item", "stone", "count", 3));
+		check(drop.ok() && drop.text().contains("count=3"), "任務停止後應可丟出完整的三顆石頭：" + drop.text());
+	}
+
+	private void movementHandoffReleasesKeys(TestKit k, BlockPos c) {
+		k.start();
+		var start = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(18), 0));
+		check(start.ok(), "應開始移動：" + start.text());
+		check(k.ctx.computeOnClient(mc -> {
+			var o = mc.options;
+			boolean crouch = o.toggleCrouch().get(), sprint = o.toggleSprint().get();
+			try {
+				o.toggleCrouch().set(true);
+				o.toggleSprint().set(true);
+				var keys = java.util.List.of(o.keyUp, o.keyDown, o.keyLeft, o.keyRight, o.keyJump, o.keyShift, o.keySprint);
+				for (KeyMapping key : keys) {
+					if (!key.isDown()) key.setDown(true);
+				}
+				return k.agent().tasks.suspend() && keys.stream().noneMatch(KeyMapping::isDown);
+			} finally {
+				o.toggleCrouch().set(crouch);
+				o.toggleSprint().set(sprint);
+				k.agent().tasks.resume();
+			}
+		}), "任務交給反射時移動鍵與切換模式的蹲下、疾跑鍵都應釋放");
+		k.ai.call(k.ctx, "stop");
+	}
+
 	private void taskResultOverflow(TestKit k, BlockPos c) {
 		k.start();
 		var start = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(6), 0));

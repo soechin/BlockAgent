@@ -103,9 +103,10 @@ public final class OwnershipTracker {
 	}
 
 	/** 記住自己對既有方塊的轉換，只接受伺服器回傳的預期種類。 */
-	public void expectOwnedChange(BlockPos pos, BlockState state) {
-		String dim = RuleGuard.currentDim();
-		if (agent.ledger.isOwned(dim, pos.asLong())) agent.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(state), now());
+	public void expectOwnedChange(ClientLevel level, BlockPos pos, BlockState before, BlockState after) {
+		if (agent.guard.isOwned(level, pos, before)) {
+			agent.ledger.expectPlacement(RuleGuard.dim(level), pos.asLong(), RuleGuard.blockId(after), now());
+		}
 	}
 
 	/** 已送出指令的格子也等伺服器更新才變更所有權。 */

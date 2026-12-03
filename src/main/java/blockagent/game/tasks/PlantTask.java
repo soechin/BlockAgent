@@ -56,7 +56,6 @@ public final class PlantTask extends Task {
 	static final String NO_GROUND = "no_ground";
 	static final String UNLOADED = "unloaded";
 	static final String OCCUPIED = "occupied";
-	static final String ALREADY_PLANTED = "already_planted";
 	static final String PROTECTED = "protected";
 	static final String WRONG_GROUND = "wrong_ground";
 	static final String NO_WATER = "no_water";
@@ -127,7 +126,7 @@ public final class PlantTask extends Task {
 			BlockPos ground = new BlockPos(x, y, z);
 			BlockState st = level.getBlockState(ground);
 			if (roomFor(st)) continue;
-			if (alreadyPlanted(item, st)) return new PlantLayout.Cell(x, y, z, ALREADY_PLANTED);
+			if (alreadyPlanted(item, st)) return new PlantLayout.Cell(x, y, z, PlantLayout.ALREADY_PLANTED);
 			// 花、樹苗、火把這類沒有碰撞又不能蓋掉的東西佔著位置，不是地面
 			if (st.getCollisionShape(level, ground).isEmpty() && st.getFluidState().isEmpty()) return new PlantLayout.Cell(x, y, z, OCCUPIED);
 			return new PlantLayout.Cell(x, y + 1, z, check(agent, level, item, ground.above()));
@@ -138,7 +137,7 @@ public final class PlantTask extends Task {
 	/** 這一格現在種不種得下去；null 表示可以。開工前和真的要種之前都問這裡。 */
 	static String check(Agent agent, ClientLevel level, Item item, BlockPos cell) {
 		BlockState ground = level.getBlockState(cell.below());
-		if (alreadyPlanted(item, level.getBlockState(cell))) return ALREADY_PLANTED;
+		if (alreadyPlanted(item, level.getBlockState(cell))) return PlantLayout.ALREADY_PLANTED;
 		if (!roomFor(level.getBlockState(cell))) return OCCUPIED;
 		if (!agent.guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
 		if (!plantedBlock(item).defaultBlockState().canSurvive(level, cell)) return unsurvivableReason(item, ground);

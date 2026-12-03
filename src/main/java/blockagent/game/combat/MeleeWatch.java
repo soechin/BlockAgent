@@ -1,10 +1,12 @@
 package blockagent.game.combat;
 
+import blockagent.game.ActionLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -16,6 +18,11 @@ import java.util.Map;
 public final class MeleeWatch {
 	static final int COOLDOWN = 20;
 	static final double RANGE = 16;
+	/** 客戶端連線往返與遊戲 tick 排程留半秒；超過時保留為未確認。 */
+	private static final int ATTACK_CONFIRM_TICKS = 10;
+	private record OurAttack(int target, long tick, ActionLog.Source source) {}
+
+	private final ArrayDeque<OurAttack> unconfirmed = new ArrayDeque<>();
 	private final Map<Integer, Long> lastSwing = new HashMap<>();
 	private final Map<Integer, Boolean> swinging = new HashMap<>();
 
@@ -25,6 +32,7 @@ public final class MeleeWatch {
 			clear();
 			return;
 		}
+		expireAttacks(now);
 		Map<Integer, Boolean> seen = new HashMap<>();
 		for (Mob m : mc.level.getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(RANGE), Mob::isAlive)) {
 			boolean s = m.isSwinging();
@@ -39,6 +47,28 @@ public final class MeleeWatch {
 	public void clear() {
 		lastSwing.clear();
 		swinging.clear();
+		unconfirmed.clear();
+	}
+
+	void recordAttack(int target, long now, ActionLog.Source source, ActionLog log) {
+		expireAttacks(now);
+		unconfirmed.addLast(new OurAttack(target, now, source));
+		log.log(source, "melee_attempt", "target_id=" + target);
+	}
+
+	public void confirmAttack(int target, long now, ActionLog log) {
+		expireAttacks(now);
+		for (var it = unconfirmed.iterator(); it.hasNext();) {
+			OurAttack attack = it.next();
+			if (attack.target() != target) continue;
+			it.remove();
+			log.log(attack.source(), "melee_confirmed", "target_id=" + target + " ack_ticks=" + (now - attack.tick()));
+			break;
+		}
+	}
+
+	private void expireAttacks(long now) {
+		while (!unconfirmed.isEmpty() && now - unconfirmed.getFirst().tick() > ATTACK_CONFIRM_TICKS) unconfirmed.removeFirst();
 	}
 
 	/** 這隻怪還要幾 tick 才能再出手；還沒看過牠揮手回傳 -1。 */

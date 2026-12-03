@@ -116,7 +116,16 @@ public abstract class MultiPlayerGameModeMixin {
 			if (ctx != null) placeAt = ctx.getClickedPos().immutable();
 		}
 		if (a.guard.active()) {
-			boolean sneaking = player.isSecondaryUseActive();
+			boolean sneaking = player.isSecondaryUseActive()
+				&& (!player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty());
+			if (hand == InteractionHand.MAIN_HAND && !sneaking) {
+				var use = a.guard.canUseWithoutItem(mc.level, target, targetState);
+				if (!use.allowed()) {
+					a.guard.reportBlocked("use_item_on_block", use);
+					cir.setReturnValue(InteractionResult.FAIL);
+					return;
+				}
+			}
 			// 沒蹲下且用主手點門、箱子、床這類方塊，原版先執行 useWithoutItem，手上的方塊或工具不會作用；
 			// 副手(OFF_HAND)原版會跳過 useWithoutItem 直接執行 stack.useOn，所以 handActs 必為 true(Fail-closed)
 			boolean handActs = sneaking || hand != InteractionHand.MAIN_HAND || !blockagent$isInteractive(targetState, target);
@@ -256,11 +265,11 @@ public abstract class MultiPlayerGameModeMixin {
 		BlockState after = mc.level.getBlockState(target);
 		if (before.getBlock() instanceof FlowerPotBlock && after.getBlock() instanceof FlowerPotBlock
 			&& before.getBlock() != after.getBlock()) {
-			a.tracker.expectOwnedChange(target, after);
+			a.tracker.expectOwnedChange(mc.level, target, before, after);
 		} else if (placeAt != null && !mc.level.getBlockState(placeAt).isAir() && mc.level.getBlockState(placeAt) != u[4]) {
 			a.tracker.onPlaceAttempt(placeAt, mc.level.getBlockState(placeAt));
 		} else if (RuleGuard.toolWouldChange(stack, before) && after.getBlock() != before.getBlock()
-			&& (a.guard.isNatural(before) || a.guard.isOwned(mc.level, target))) {
+			&& (a.guard.isNatural(before) || a.guard.isOwned(mc.level, target, before))) {
 			// 工具轉換(鋤地、鏟草徑、削樹皮、銅塊上蠟、煉藥鍋裝倒、剪刀刻南瓜…)：
 			// 只有原本是天然或自己的方塊，變完才算自己的，並更新所有權避免被伺服器更新洗掉(H2、P3-M4)
 			a.tracker.onPlaceAttempt(target, after);

@@ -1,6 +1,7 @@
 package blockagent.game.combat;
 
 import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.game.UseKey;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -393,7 +394,7 @@ public final class ShieldGuard {
 		double faceDx = faceAt.x - p.getX(), faceDz = faceAt.z - p.getZ();
 		List<double[]> offsets = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(DRAW_RANGE), x -> Threats.isThreat(x, p, attacker))) {
-			if (e.distanceTo(p) > DRAW_RANGE || Threats.kind(e, false, p, attacker) != Threats.Kind.RANGED || !p.hasLineOfSight(e)) continue;
+			if (e.distanceTo(p) > DRAW_RANGE || Threats.kind(e, false, p, attacker) != ThreatKind.RANGED || !p.hasLineOfSight(e)) continue;
 			if (!Threats.shieldBlocks(e)) return false;
 			offsets.add(new double[]{e.getX() - p.getX(), e.getZ() - p.getZ()});
 		}

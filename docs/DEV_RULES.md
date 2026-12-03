@@ -39,7 +39,7 @@
 - **三層測試各司其職**：
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
-  - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)以固定多種子基準與 JSON 報告做前後 A/B 對照，不把不穩定的效能指標硬塞成一般遊戲測試的脆弱斷言。
+  - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)標準題庫使用 `-PtestOnly=NaturalCombatGameTest -PtestSeed=standard -PtestCase=forest_geared_ambush,nether_mixed_ambush,end_dragon_fight`。前後兩輪使用相同題庫與不同 `-PbenchmarkOut`，再用 `bin/compare-combat-benchmark <基準> <候選>` 對照。採樣血量、交戰、達標、揮擊傷害確認、收弓、消耗及反射，並保留每場 ActionLog 供追查。效能變動不當成一般遊戲測試的硬斷言。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與改動相關的 `./gradlew runClientGameTest`。
 

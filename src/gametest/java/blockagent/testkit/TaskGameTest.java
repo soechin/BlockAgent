@@ -63,6 +63,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("farm_melon", this::farmMelon);
 			arena.test("plant_sugar_cane_water", this::plantSugarCaneNeedsWater);
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
+			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
 			arena.test("plant_nether_wart_soil", this::plantNetherWartSoil);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
@@ -373,6 +374,26 @@ public class TaskGameTest implements FabricClientGameTest {
 			return true;
 		}), "第一組 4 格都是深色橡木樹苗、第二組全空：" + text);
 		System.out.println("[ok] plant 深色橡木整組 2x2，缺格的組整組略過");
+	}
+
+	/** 四格內已有三株同種樹苗，重試只用背包最後一株補齊缺格。 */
+	private void plantRepairsTwoByTwo(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-1, -1, 2), to = from.offset(1, 0, 1);
+		for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+			k.setBlock(p.immutable(), Blocks.DIRT.defaultBlockState());
+			k.setBlock(p.above(), (p.equals(to) ? Blocks.AIR : Blocks.DARK_OAK_SAPLING).defaultBlockState());
+		}
+		k.give("minecraft:dark_oak_sapling", 1);
+		String result = finishTask(k, 30, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")));
+		check(result.contains("plant=1") && result.contains("planted=1/1"), "重試時應只補一格：" + result);
+		check(k.server.computeOnServer(s -> {
+			for (BlockPos p : BlockPos.betweenClosed(from.above(), to.above())) {
+				if (!s.overworld().getBlockState(p).is(Blocks.DARK_OAK_SAPLING)) return false;
+			}
+			return true;
+		}), "伺服器端四格應全為同種樹苗");
 	}
 
 	/**

@@ -140,4 +140,12 @@ class DragonPolicyTest {
 		assertEquals(3, DragonPolicy.offLine(0, 3, -10, 0, 1, 0), 1e-9);
 		assertEquals(0, DragonPolicy.offLine(5, 0, -10, 0, 1, 0), 1e-9);
 	}
+
+	@Test
+	void dragonStepPrefersSafeGroundAndClearanceFromAnIncomingAttack() {
+		assertTrue(DragonPolicy.stepCost(false, 20, 6) < DragonPolicy.stepCost(true, 20, 0));
+		assertTrue(DragonPolicy.stepCost(false, 1, 0) > DragonPolicy.stepCost(false, 20, 0));
+		assertEquals(0.0, DragonPolicy.dodgeExposureCost(4, 4));
+		assertTrue(DragonPolicy.dodgeExposureCost(4, 1) > DragonPolicy.dodgeExposureCost(4, 2));
+	}
 }

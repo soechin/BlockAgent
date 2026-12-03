@@ -6,6 +6,7 @@ import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.Ballistics;
 import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.core.Hazards;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
@@ -59,7 +60,7 @@ import java.util.Set;
 
 /**
  * 依怪物種類應對(docs/SPEC.md S9.1b)。自衛反射和 hunt 共用：每 tick 呼叫 {@link #tick}，
- * 依 {@link Threats.Kind} 決定走近打、打了就退、跑開、舉盾、用弓射或躲起來。
+ * 依 {@link ThreatKind} 決定走近打、打了就退、跑開、舉盾、用弓射或躲起來。
  * 每 tick 先問 {@link ShieldGuard} 要不要擋箭(R1)；打不打、怎麼打看 {@link CombatPolicy} 的勝算(R7)。
  * 所有攻擊都經過守門員；射箭前做拋物線檢查(S7.7)。
  */
@@ -256,33 +257,24 @@ public final class Combat {
 			if (d > Threats.attackRange(e) || ignore.test(e)) continue;
 			boolean hurtMe = e == attacker;
 			boolean los = p.hasLineOfSight(e);
-			Threats.Kind kind = Threats.kind(e, bow, p, attacker);
-			// 要避開的通常不必看得到；地獄幽靈要看得到自己才打得到
-			if (!los && (kind != Threats.Kind.AVOID || e instanceof Ghast)) continue;
-			Vec3 moved = e.position().subtract(e.xo, e.yo, e.zo);
-			boolean approaching = moved.dot(p.position().subtract(e.position())) > 0 || e.getDeltaMovement().dot(p.position().subtract(e.position())) > 0;
+			var kind = Threats.kind(e, bow, p, attacker);
+			Vec3 toPlayer = p.position().subtract(e.position());
+			boolean approaching = e.position().subtract(e.xo, e.yo, e.zo).dot(toPlayer) > 0 || e.getDeltaMovement().dot(toPlayer) > 0;
 			boolean angry = Threats.angry(e) || shootingAtMe.contains(e);
-			String name = id(e);
-			Threat t = switch (kind) {
-				case EXPLODER -> {
-					boolean swelling = ((Creeper) e).getSwellDir() > 0;
-					yield d <= 3.5 || (d <= 6 && (angry || approaching || hurtMe))
-						? new Threat(le, swelling ? 0 : 1, name + (swelling ? " swelling" : " approaching") + " dist=" + fmt(d)) : null;
-				}
-				// 沒弓時的地獄幽靈：牠在蓄力或打過自己才處理(躲起來或舉盾)，沒在打就不理
-				case AVOID -> e instanceof Ghast && !(hurtMe || angry) ? null
-					: new Threat(le, 1, name + (e instanceof Ghast ? " targeting_you" : " to_avoid") + " dist=" + fmt(d));
-				case RANGED -> hurtMe || angry
-					? new Threat(le, d <= 3 ? 2 : 3, name + (le.isUsingItem() ? " aiming_bow" : " targeting_you") + " dist=" + fmt(d)) : null;
-				case NEUTRAL -> (hurtMe || angry) && d <= 6 ? new Threat(le, d <= 3 ? 2 : 4, name + " angry dist=" + fmt(d)) : null;
-				// 打過自己的近戰怪：8 格內才處理(跟結束條件一致)；有弓而且看得到時 16 格內就先射
-				case MELEE -> (hurtMe && (d <= MELEE_RANGE || (bow && Bow.canShoot(e)))) || (d <= 6 && angry) || (d <= 3.5 && approaching)
-					? new Threat(le, d <= 3 ? 2 : 4, name + " close dist=" + fmt(d)) : null;
+			boolean swelling = e instanceof Creeper c && c.getSwellDir() > 0;
+			boolean canAnswer = kind == ThreatKind.MELEE && hurtMe && d > MELEE_RANGE && bow && Bow.canShoot(e);
+			int priority = CombatPolicy.targetPriority(kind, new CombatPolicy.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
+				e instanceof Ghast, canAnswer), MELEE_RANGE);
+			if (priority == CombatPolicy.THREAT_IGNORED || best != null && !CombatPolicy.ranksBefore(priority, d, best.priority(), bestD)) continue;
+			String reason = switch (kind) {
+				case EXPLODER -> swelling ? "swelling" : "approaching";
+				case AVOID -> e instanceof Ghast ? "targeting_you" : "to_avoid";
+				case RANGED -> le.isUsingItem() ? "aiming_bow" : "targeting_you";
+				case NEUTRAL -> "angry";
+				case MELEE -> "close";
 			};
-			if (t != null && (best == null || t.priority() < best.priority() || (t.priority() == best.priority() && d < bestD))) {
-				best = t;
-				bestD = d;
-			}
+			best = new Threat(le, priority, id(e) + " " + reason + " dist=" + fmt(d));
+			bestD = d;
 		}
 		return best;
 	}
@@ -310,11 +302,11 @@ public final class Combat {
 
 	/** 近戰壓力由戰鬥每 tick 自己判斷，避免反射只依距離換掉遠程目標。 */
 	public boolean handlesPursuer(Minecraft mc, LivingEntity candidate) {
-		if (outmatched || target == null || (rangedObjective == null && targetKind(mc, readyToShoot(mc.player)) != Threats.Kind.RANGED)) {
+		if (outmatched || target == null || (rangedObjective == null && targetKind(mc, readyToShoot(mc.player)) != ThreatKind.RANGED)) {
 			return false;
 		}
-		Threats.Kind kind = Threats.kind(candidate, false, mc.player, agent.observation.attacker(mc));
-		return kind == Threats.Kind.MELEE || kind == Threats.Kind.NEUTRAL;
+		ThreatKind kind = Threats.kind(candidate, false, mc.player, agent.observation.attacker(mc));
+		return kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL;
 	}
 
 	public boolean resumeRangedPursuit(Minecraft mc) {
@@ -409,7 +401,7 @@ public final class Combat {
 		return used.isEmpty() ? "none" : String.join(",", used);
 	}
 
-	private Threats.Kind targetKind(Minecraft mc, boolean bow) {
+	private ThreatKind targetKind(Minecraft mc, boolean bow) {
 		return Threats.kind(target, bow, mc.player, agent.observation.attacker(mc));
 	}
 
@@ -419,10 +411,10 @@ public final class Combat {
 		if (gone(mc)) return true;
 		double d = target.distanceTo(p);
 		boolean canShoot = readyToShoot(p);
-		Threats.Kind k = targetKind(mc, canShoot);
+		ThreatKind k = targetKind(mc, canShoot);
 		// 沒弓躲地獄幽靈：離開牠的射程，或 3 秒看不到牠就收手
-		if (k == Threats.Kind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + 2 || lostSightTicks > 60;
-		if (k == Threats.Kind.AVOID) return d > 24;
+		if (k == ThreatKind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + 2 || lostSightTicks > 60;
+		if (k == ThreatKind.AVOID) return d > 24;
 		// 脫身要甩掉整群：最近的威脅超過 18 格，或超過 12 格而且 3 秒都沒有一隻看得到自己。
 		// 只看目標、躲到牆後就收手的話，牠們繞過來或追上來又觸發自衛(遊戲測試：被 2 隻殭屍追 30 秒觸發 8 次)
 		if (outmatched) {
@@ -434,7 +426,7 @@ public final class Combat {
 		if (d > Threats.attackRange(target) + 2 || lostSightTicks > sightLimit) return true;
 		return switch (k) {
 			case EXPLODER -> d > 10;
-			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == Threats.Kind.MELEE && canShoot && lostSightTicks == 0);
+			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == ThreatKind.MELEE && canShoot && lostSightTicks == 0);
 			default -> false;
 		};
 	}
@@ -466,7 +458,7 @@ public final class Combat {
 		lostSightTicks = los ? 0 : lostSightTicks + 1;
 		boolean hostile = target instanceof Enemy;
 		boolean bow = hostile && Bow.canShoot(target) && readyToShoot(p);
-		Threats.Kind k = targetKind(mc, bow);
+		ThreatKind k = targetKind(mc, bow);
 		agent.danger.setIgnoredEntity(outmatched ? -1 : target.getId());
 		shooting = false;
 		drawStopReason = null;
@@ -497,7 +489,7 @@ public final class Combat {
 		boolean waterBelow = targetLevel.getFluidState(targetPos.below()).is(FluidTags.WATER);
 		boolean waterAbove = targetLevel.getFluidState(targetPos.above()).is(FluidTags.WATER);
 		boolean targetSurfaceOpen = target.isInWater() && WaterFloat.hasOpenSurfaceAbove(targetLevel, targetPos);
-		boolean deepTarget = CombatPolicy.isBlockedDeepWaterTarget(k == Threats.Kind.AVOID, target.isInWater(),
+		boolean deepTarget = CombatPolicy.isBlockedDeepWaterTarget(k == ThreatKind.AVOID, target.isInWater(),
 			waterBelow, waterAbove, p.isEyeInFluid(FluidTags.WATER), los && inReach(mc), hunting, hostile, targetSurfaceOpen);
 		if (deepTarget && !outmatched && !(bow && los && !p.isInWater() && worthShooting(mc) && clearShot(p))) {
 			cancelDraw(mc, "deep_water");
@@ -507,11 +499,11 @@ public final class Combat {
 		// 被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵
 		// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近(S9.1b)
 		boolean closeIn = los && !Threats.flying(target) && !outmatched
-			&& (k == Threats.Kind.MELEE || k == Threats.Kind.NEUTRAL || k == Threats.Kind.RANGED);
+			&& (k == ThreatKind.MELEE || k == ThreatKind.NEUTRAL || k == ThreatKind.RANGED);
 		plan = p.isInWater() || p.isInLava() ? Footwork.Plan.NONE : footwork.plan(mc, foes(mc), target, cooldownTicks(p), (int) Math.ceil(p.getCurrentItemAttackStrengthDelay()), closeIn);
 		// 盾牌守備優先(R1)：身旁有苦力怕在膨脹、要避開的、脫身時近戰怪貼身(或停步會露背給其他射手)時照樣跑；
 		// 攻擊冷卻滿了而且箭還沒到時可以先平砍(但不跳劈)
-		boolean panic = k == Threats.Kind.AVOID || (outmatched && nearestMelee(mc) <= 4);
+		boolean panic = k == ThreatKind.AVOID || (outmatched && nearestMelee(mc) <= 4);
 		guardActive = !panic && guard.update(mc, agent.tick());
 		// 箭是瞄準放箭當下的位置(閃箭)：閃得開就側移，不舉盾(舉盾只能用 20% 速度走，追不近邊退邊射的骷髏)；
 		// 已舉盾且攻擊迫近或剛舉起不久時維持舉盾，避免來回放盾重置 5 tick 預熱。
@@ -554,7 +546,7 @@ public final class Combat {
 			// 尚不迫近且擋不住全部：交給下方掩體或站位走位把怪收進前方安全角
 			if (!guard.arrowImminent()) guardActive = false;
 		}
-		boolean rangedPursuit = rangedObjective != null || k == Threats.Kind.RANGED;
+		boolean rangedPursuit = rangedObjective != null || k == ThreatKind.RANGED;
 		// 其他近戰交手沿用最快接觸的目標，遠程追擊另外判斷是否值得停下。
 		if (!hunting && !outmatched && !rangedPursuit && front != null && front != target
 			&& plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN && agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
@@ -823,11 +815,11 @@ public final class Combat {
 			+ " target_id=" + target.getId() + " reason=" + reason + " draw_ticks=" + (drawingBow(player) ? player.getTicksUsingItem() : 0));
 	}
 
-	private String drawStopReason(LocalPlayer player, Threats.Kind kind, double distance, boolean los) {
+	private String drawStopReason(LocalPlayer player, ThreatKind kind, double distance, boolean los) {
 		if (drawStopReason != null) return drawStopReason;
 		if (!los) return "line_of_sight";
 		if (!Bow.bowAndAmmo(player)) return "no_ammo";
-		double minimum = kind == Threats.Kind.RANGED ? 5 : 3.5;
+		double minimum = kind == ThreatKind.RANGED ? 5 : 3.5;
 		if (!keepDrawing(player, distance, minimum)) return "target_too_close";
 		if (!clearShot(player)) return "trajectory_blocked";
 		return outmatched ? "disengaging" : "tactic_changed";
@@ -842,7 +834,7 @@ public final class Combat {
 		List<LivingEntity> shooters = archersSeeingMe(mc);
 		int targetArmor = Inv.wornArmor(target);
 		double targetToughness = Inv.armorToughness(target);
-		if (los && target instanceof Enemy && Bow.canShoot(target) && (d > BOW_START_MIN_DIST || keepDrawing(mc.player, d, CombatPolicy.BOW_CONTINUE_MIN_DIST))
+		if (los && target instanceof Enemy && Bow.canShoot(target) && CombatPolicy.preferBowAgainstMelee(d, BOW_START_MIN_DIST, keepDrawing(mc.player, d, CombatPolicy.BOW_CONTINUE_MIN_DIST))
 			&& CombatPolicy.worthShooting(me, target.getHealth(), others, rangedPressure(mc, shooters, me, false, false), targetArmor, targetToughness)
 			&& shoot(mc, "bow_first", 4.5)) return;
 		List<CombatPolicy.MeleeThreat> melee = others;
@@ -1002,9 +994,9 @@ public final class Combat {
 		List<Footwork.Foe> out = new ArrayList<>();
 		for (Entity e : threats(mc, TRIGGER_RANGE)) {
 			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker || Threats.angry(e))) continue;
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			boolean melee = k != Threats.Kind.RANGED && k != Threats.Kind.AVOID;
-			if (k == Threats.Kind.AVOID || melee && Threats.flying(e)) continue;
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
+			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
 			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.meleeWatch.readyIn(le, agent.tick()) : -1));
 		}
 		return out;
@@ -1035,8 +1027,8 @@ public final class Combat {
 		LocalPlayer p = mc.player;
 		if (!hasShield(mc) || !(target instanceof net.minecraft.world.entity.Mob) || Threats.flying(target)
 			|| Threats.bodySlams(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
-		Threats.Kind k = targetKind(mc, false);
-		if (k != Threats.Kind.MELEE && k != Threats.Kind.NEUTRAL) return -1;
+		ThreatKind k = targetKind(mc, false);
+		if (k != ThreatKind.MELEE && k != ThreatKind.NEUTRAL) return -1;
 		if (!inMobReach(target, p, 0.5)) {
 			swingWaitTicks = 0;
 			return -1;
@@ -1311,8 +1303,8 @@ public final class Combat {
 		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			if (e != target && e.distanceTo(p) <= 6 && k != Threats.Kind.RANGED && k != Threats.Kind.AVOID) {
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID) {
 				out.add(CombatPolicy.meleeThreatOf(id(e), SurvivalScan.meleeHit(e, id(e))));
 			}
 		}
@@ -1531,7 +1523,7 @@ public final class Combat {
 		LocalPlayer p = mc.player;
 		List<LivingEntity> seeing = archersSeeingMe(mc);
 		unseenTicks = seeing.isEmpty() && !anyThreatSees(mc) ? unseenTicks + 1 : 0;
-		if (!hardDifficulty(p) && !p.isEyeInFluid(FluidTags.WATER) && targetKind(mc, false) == Threats.Kind.RANGED) {
+		if (!hardDifficulty(p) && !p.isEyeInFluid(FluidTags.WATER) && targetKind(mc, false) == ThreatKind.RANGED) {
 			if (strike(mc)) {
 				tactic("hit_from_cover");
 				return;
@@ -1595,7 +1587,7 @@ public final class Combat {
 		double best = Double.MAX_VALUE;
 		Entity attacker = agent.observation.attacker(mc);
 		for (Entity e : threats(mc, 8)) {
-			if (Threats.kind(e, false, mc.player, attacker) != Threats.Kind.RANGED) best = Math.min(best, e.distanceTo(mc.player));
+			if (Threats.kind(e, false, mc.player, attacker) != ThreatKind.RANGED) best = Math.min(best, e.distanceTo(mc.player));
 		}
 		return best;
 	}
@@ -1634,7 +1626,7 @@ public final class Combat {
 		for (Entity e : threats(mc, Threats.MAX_RANGE)) {
 			double d = e.distanceTo(mc.player);
 			if (d > Threats.attackRange(e) || (d > TRIGGER_RANGE && e != target && e != attacker && !Threats.angry(e))) continue;
-			if (e instanceof LivingEntity le && Threats.kind(e, true, mc.player, attacker) == Threats.Kind.RANGED
+			if (e instanceof LivingEntity le && Threats.kind(e, true, mc.player, attacker) == ThreatKind.RANGED
 				&& mc.player.hasLineOfSight(e)) out.add(le);
 		}
 		return out;
@@ -1745,6 +1737,7 @@ public final class Combat {
 		int swingNow = agent.meleeWatch.readyIn(opponent, agent.tick());
 		agent.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
+		agent.meleeWatch.recordAttack(opponent.getId(), agent.tick(), source, agent.log);
 		mc.gameMode.attack(p, opponent);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;

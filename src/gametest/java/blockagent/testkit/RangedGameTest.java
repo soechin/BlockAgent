@@ -2,6 +2,8 @@ package blockagent.testkit;
 
 import blockagent.core.CombatPolicy;
 import blockagent.game.RuleGuard;
+import blockagent.game.Inv;
+
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.Threats;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -60,6 +62,8 @@ public class RangedGameTest implements FabricClientGameTest {
 			arena.test("pearl", this::pearlTeleportsAndRefusesLava);
 			arena.test("throw_blocked_by_friend", this::friendInLineBlocksTheThrow);
 			arena.test("potion_near_villager", this::harmfulPotionNearVillagerRefused);
+			arena.test("potion_rechecks_friend", this::harmfulPotionRechecksFriend);
+			arena.test("use_item_potion_splash", this::useItemPotionSplash);
 			arena.test("use_item_points_to_shoot", this::useItemPointsToShoot);
 			arena.test("crystal_too_close", this::crystalTooCloseThenShot);
 		}
@@ -201,7 +205,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:healing\"}]", 1);
-		// 藥水初速只有 0.5，平地丟不到 5 格：瞄殭屍腳下的地板(自己在 ShootTask.SPLASH_RADIUS=4 格範圍外，村民在範圍內)
+		// 藥水初速只有 0.5，平地丟不到 5 格：瞄殭屍腳下的地板(自己在 RuleGuard.POTION_AREA_RADIUS=4 格範圍外，村民在範圍內)
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(5, 0, 0)) + " {NoAI:1b,PersistenceRequired:1b}");
 		k.cmd("summon minecraft:villager " + TestKit.pos(c.offset(6, 0, 1)) + " {NoAI:1b,PersistenceRequired:1b}");
 		k.ctx.waitTicks(5);
@@ -215,6 +219,36 @@ public class RangedGameTest implements FabricClientGameTest {
 		} finally {
 			friend.moveTo(c.getX() - 15, c.getY(), c.getZ() + 15);
 		}
+	}
+
+	/** 第一發出手後，讓朋友走進落點旁邊，第二發不得出手。 */
+	private void harmfulPotionRechecksFriend(TestKit k, BlockPos c) {
+		reset(k, c);
+		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 2);
+		var friend = k.spawnFriend("LatePotionFriend", c.offset(6, 0, 8));
+		try {
+			var started = shootAt(k, "splash_potion", c.offset(5, -1, 0), "match", "weakness", "count", 2, "wait_sec", 0);
+			check(started.ok(), "應開始連投藥水：" + started.text());
+			check(k.waitUntil(40, mc -> Inv.count(mc.player, Items.SPLASH_POTION) == 1), "應先出手一顆藥水");
+			friend.moveTo(c.getX() + 6.5, c.getY(), c.getZ() + 2.5);
+			String end = k.eventsUntil("task_", 20);
+			check(end.contains("RULE_PROTECTED_ENTITY") && end.contains("harmful potion's area") && end.contains("after 1 shot"),
+				"應因朋友走進濺射範圍而取消第二發：" + end);
+			check(count(k, Items.SPLASH_POTION) == 1, "第二顆藥水仍應留在背包");
+		} finally {
+			friend.moveTo(c.getX() - 15, c.getY(), c.getZ() + 15);
+		}
+	}
+
+	private void useItemPotionSplash(TestKit k, BlockPos c) {
+		reset(k, c);
+		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
+		BlockPos floor = c.offset(2, -1, 0);
+		var result = k.ai.call(k.ctx, "use_item",
+			args("item", "splash_potion", "x", floor.getX(), "y", floor.getY(), "z", floor.getZ()));
+		k.expectError(result, "INVALID_ARGUMENT", "帶座標用藥水也應檢查濺射");
+		check(result.reason().contains("harmful potion's area") && count(k, Items.SPLASH_POTION) == 1,
+			"有害藥水不應丟在自己腳邊：" + result.text());
 	}
 
 	/** 簡化：只看工具的回應，場上沒有目標。 */

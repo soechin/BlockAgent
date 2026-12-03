@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.CombatPolicy.ThreatKind;
+
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
@@ -42,24 +44,6 @@ import net.minecraft.world.item.TridentItem;
  * 怪物分類(docs/SPEC.md S9.1b)。只看生物的種類和客戶端看得到的狀態(手上拿什麼、在不在拉弓、生氣沒有)。
  */
 public final class Threats {
-	public enum Kind {
-		/** 苦力怕：打一下就退，膨脹就跑。 */
-		EXPLODER("exploder"),
-		/** 會從遠處攻擊：衝過去近戰、拉弓時舉盾，走不近就對射或躲起來。 */
-		RANGED("ranged"),
-		/** 走過來咬人的：走近、冷卻滿才打。 */
-		MELEE("melee"),
-		/** 不惹牠就不會攻擊：牠沒生氣、也沒打過自己就不動手。 */
-		NEUTRAL("neutral"),
-		/** 打不過、打不死或不該打：往遠處跑。 */
-		AVOID("avoid");
-
-		public final String label;
-
-		Kind(String label) {
-			this.label = label;
-		}
-	}
 
 	private Threats() {
 	}
@@ -86,27 +70,27 @@ public final class Threats {
 	}
 
 	/** 沒有弓的時候用的分類。有弓時，ghast 改當遠程對射(見 {@link #kind(Entity, boolean, Player, Entity)})。 */
-	public static Kind kind(Entity e) {
+	public static ThreatKind kind(Entity e) {
 		return kind(e, false, null, null);
 	}
 
-	public static Kind kind(Entity e, boolean haveBow, Player player, Entity attacker) {
-		if (e instanceof Creeper) return Kind.EXPLODER;
+	public static ThreatKind kind(Entity e, boolean haveBow, Player player, Entity attacker) {
+		if (e instanceof Creeper) return ThreatKind.EXPLODER;
 		// 鐵傀儡被惹毛時照近戰打，打不打得過交給勝算(CombatPolicy.meleeThreatOf)，跟劫毀獸一樣
-		if (e instanceof Warden || e instanceof WitherBoss || e instanceof EnderDragon) return Kind.AVOID;
+		if (e instanceof Warden || e instanceof WitherBoss || e instanceof EnderDragon) return ThreatKind.AVOID;
 		// 綁著嘎枝之心的嘎枝打不死(原版只有破壞心臟才會死)；沒綁心臟的(生怪蛋、指令)1 血，照近戰打
-		if (heartBound(e)) return Kind.AVOID;
-		if (e instanceof Ghast) return haveBow ? Kind.RANGED : Kind.AVOID;
+		if (heartBound(e)) return ThreatKind.AVOID;
+		if (e instanceof Ghast) return haveBow ? ThreatKind.RANGED : ThreatKind.AVOID;
 		if (e instanceof Piglin piglin && (e == attacker || angry(e)
 			|| player != null && !piglin.isBaby() && !hasPiglinSafeArmor(player))) {
-			return ranged(e) ? Kind.RANGED : Kind.MELEE;
+			return ranged(e) ? ThreatKind.RANGED : ThreatKind.MELEE;
 		}
 		if (e instanceof Enderman || e instanceof ZombifiedPiglin || e instanceof Spider
 			|| (e instanceof AbstractPiglin && !(e instanceof PiglinBrute))) {
-			return Kind.NEUTRAL;
+			return ThreatKind.NEUTRAL;
 		}
-		if (ranged(e)) return Kind.RANGED;
-		return Kind.MELEE;
+		if (ranged(e)) return ThreatKind.RANGED;
+		return ThreatKind.MELEE;
 	}
 
 	/** 綁著嘎枝之心的嘎枝(心臟位置有同步到客戶端)。 */
@@ -196,7 +180,7 @@ public final class Threats {
 		if (!(e instanceof Enemy)) {
 			return e == attacker && e instanceof LivingEntity && !blockagent.game.RuleGuard.isProtectedEntity(e);
 		}
-		if (kind(e, false, player, attacker) != Kind.NEUTRAL) return true;
+		if (kind(e, false, player, attacker) != ThreatKind.NEUTRAL) return true;
 		return e == attacker || angry(e);
 	}
 
@@ -206,7 +190,7 @@ public final class Threats {
 		if (heartBound(e)) return "heart_bound";
 		if (e instanceof Enderman en && en.isCreepy()) return "angry";
 		if (e instanceof LivingEntity le && le.isUsingItem() && ranged(e)) return "drawing_bow";
-		if (kind(e) == Kind.NEUTRAL && angry(e)) return "angry";
+		if (kind(e) == ThreatKind.NEUTRAL && angry(e)) return "angry";
 		return "";
 	}
 }

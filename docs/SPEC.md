@@ -28,16 +28,16 @@
 | 入口 | 檢查內容 |
 |---|---|
 | `startDestroyBlock`、`continueDestroyBlock`、`destroyBlock` | 方塊破壞權限(§2.2) |
-| `useItemOn` | 方塊放置(含蹲下與多格方塊)、工具轉換方塊、生火(§2.3)；未蹲下右鍵門/床/容器/工作台屬使用，一律放行 |
+| `useItemOn` | 方塊放置(含蹲下與多格方塊)、工具轉換方塊、生火(§2.3)；一般右鍵可使用門/容器/工作台及安全的床。原版會在使用時破壞的床一律擋下 |
 | `useItem` | 桶子裝取/傾倒(比照破壞/放置，含水方塊兩格同檢、倒岩漿加檢生火)；投射物與丟擲物路線檢查(§2.5) |
-| `attack`、`piercingAttack` | 受保護生物與揮砍範圍檢查(§2.5) |
+| `attack`、`piercingAttack` | 受保護生物與揮砍範圍檢查；近戰終界水晶加驗爆炸(§2.5) |
 | `interact` | 禁止改變玩家或寵物狀態的互動；村民與流浪商人只放行 `trade` 空手開交易畫面的那一下，其他互動(含空手右鍵)一律禁止 |
 | `handleContainerInput` | 僅擋創造模式複製(`ContainerInput.CLONE`) |
 | `handleCreativeModeItemAdd`、`handleCreativeModeItemDrop` | `Drop` 一律擋下；`Add` 僅在創造模式 `creative_take` 放行 |
 
 ### 2.2 方塊破壞與所有權帳本
 
-1. 帳本記錄為「自己放的」→ 允許。
+1. 帳本記錄為「自己放的」，且種類與目前方塊一致(同種作物的掛果/未掛果藤蔓視為同一株)→ 允許。
 2. 位於天然方塊白名單(`natural_blocks.json`，採白名單使新版/未知方塊預設受保護)→ 允許。
    - **維度特例**：地獄的 `nether_wart`，終界的 `iron_bars`(水晶籠子)、`chorus_plant`、`chorus_flower` 算天然；終界城與終界船的方塊(紫珀塊、終界石磚、終界燭等)照要塞維持人造。
    - **門框保護**：任一面緊貼 `nether_portal` 的黑曜石不算天然；尋路與脫困連自有門框也不拆。
@@ -61,7 +61,7 @@
 - **受保護對象**：所有 `Player`、所有已馴服寵物(`OwnableEntity` 有主人或已馴服 `AbstractHorse`，不分主人)、`Villager`、`WanderingTrader`。
 - **近戰**：攻擊前檢查射線與劍的橫掃範圍(碰撞箱水平擴 1、上下擴 0.25)，有受保護生物時擋下或改用非劍武器。
 - **投射物與丟擲物**(弓、弩、三叉戟、雪球、蛋、珍珠、噴濺/滯留藥水、經驗瓶)：依 `Ballistics` 含射手移動速度與水阻力模擬拋物線，先撞到受保護生物(碰撞箱放寬 0.6；無害藥水除外)、盔甲座/展示框/畫，或會被打壞/點燃的他人方塊(飾紋陶罐、紫頌花、滴水石尖、著火箭射 TNT/營火/蠟燭)時取消發射。`shoot` 丟珍珠的路線會穿過終界折躍門時不丟，改請用 `portal enter`。
-- **範圍傷害**：有害噴濺/滯留藥水檢查影響範圍內不得含自己或受保護生物；射終界水晶在開工及每次發射前檢查：自己與受保護生物距水晶須 > 12 格，且 10 格內無可被炸壞的受保護方塊。
+- **範圍傷害**：有害噴濺/滯留藥水在開工與每次出手前檢查預測落點的影響範圍，禁止波及自己或受保護生物；射終界水晶在開工及每次發射前檢查：自己與受保護生物距水晶須 > 12 格，且 10 格內無可被炸壞的受保護方塊。近戰水晶沿用受保護生物與方塊的檢查，另要求實際站位和掩體下的預估爆炸傷害不會讓血量掉到停手線，且擊退不會落入危險。
 
 ---
 
@@ -86,7 +86,8 @@
 - **隧道照明**：開工回報全暗路段火把估計；放置失敗或逾時回報未照亮座標。
 - **建造與藍圖**：`dry_run=true` 為唯讀預檢(暫停時也可用)；藍圖施工/修改只改得動天然方塊與同一藍圖舊版且屬自己的方塊，不動他人方塊與自己另外放的家具；`build_house` 的 `y` 為屋內站立高度，地表須在地板上下 3 格內；創造模式可自動補泥土墊腳並於完工後由上往下拆鷹架。
 - **創造模式**：AI **不飛**(開始移動前落地並記錄 `stop_flying`)；`creative_take` 僅限創造物品欄物品(排除管理員方塊)；有伺服器指令權限時，建造與單格置拆自動使用帶狀態篩選的 `/fill … replace <原狀態>`(排除管理員方塊與方塊實體，以伺服器方塊更新確認進度與所有權，100 tick 未確認即中止)。
-- **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<MOTD 雜湊>`(已知限制：朋友修改 LAN 的 MOTD 會被當成新世界)，分別存放 `memory.json`(單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。
+- **即時動作互斥**：佔用視角、背包、互動或攻擊的即時工具遇到背景任務或非 `unstuck` 反射時回 `BUSY`。非 `unstuck` 反射接手時，`stop` 也回 `BUSY`。
+- **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<正規化位址與 MOTD 的雜湊>`(位址、連接埠或 MOTD 改變會使用另一份資料；舊版僅用 MOTD 的資料夾保留供手動辨認)，分別存放 `memory.json`(單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。
 
 ---
 
@@ -102,7 +103,7 @@
 | `PROMPT` | 2 秒內合併送出 | `task_done`、`task_failed`、`task_cancelled`、`rule_blocked`、`dimension_changed`、`player_sleeping`、`daybreak`、`low_light`、`danger_rising`、`destination_hostile`、`plan_ready`、`plan_stale`、`plan_failed`、`respawned` |
 | `BATCH` | 最多每 15 秒合併 | `chat`、`task_progress`、`night_falling`、`hostile_near`、`damaged`、`inventory_full`、`reflex`(進食/脫困) |
 
-- **閒置提醒與目前計畫**：無任務且 60 秒(`config.idleReminderSeconds`)無動作發 `idle_reminder`。`plan.json` 保存目標、建議與 1–8 個步驟，由 `request_plan` 或 `plan(action=set)` 更新(規劃期間若換維度、移動超過 8 格或原計畫已有進展，改送 `plan_stale` 供參考不覆蓋)；任務結束事件尾端附 `plan_step=n/m`。
+- **閒置提醒與目前計畫**：無任務且 60 秒(`config.idleReminderSeconds`)無動作發 `idle_reminder`。`plan.json` 保存目標、建議與 1–8 個步驟，由 `request_plan` 或 `plan(action=set)` 更新(缺少規劃快照、規劃期間換維度或計畫版本變更時，改送 `plan_stale` 供參考；世界已變更則拒絕交付)；任務結束事件尾端附 `plan_step=n/m`。
 - **遊戲進度**：`get_advancements` 與規劃快照的 `[advancements]` 段共用客戶端收到的進度(`core/AdvancementBook`)，範圍與原版進度畫面相同：伺服器不送隱藏或離已完成進度較遠的未完成進度，也不送條件本體，缺少的條件只列條件名稱；沒有顯示資訊的配方進度不列。
 
 ---
@@ -185,18 +186,18 @@ stateDiagram-v2
 | 9 | `eat` | 進食 | 8 格內無威脅，且飢餓 ≤ 14、低血或中毒並有適用食物 | 暫停 | 該種食物數量減少 1 |
 | 10 | `unstuck` | 脫困 | 移動任務無進展(`StuckPolicy` 三類門檻：戰鬥 3 秒、走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
 
-- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；副手的不死圖騰用掉後(上一 tick 還在、這一 tick 副手空了)立刻從主背包補一顆，開著容器也照補，並送 `totem_used`；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 指定清除。
+- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；收到本地玩家的圖騰發動事件並確認副手的圖騰已用掉後立刻從主背包補一顆，開著容器也照補，並送 `totem_used`；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 遠程清除，或到柱頂附近用 `attack(target=end_crystal)` 選安全站位，必要時放一個掩體再打。
 - **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字。
 
 ---
 
 ## 9. 網路驗證、CLI 權限隔離與正式版建置
 
-- **MCP HTTP 端點**：僅綁 `127.0.0.1`(預設 47615 往上找)，每次啟動產生 256-bit Bearer token 寫入 `~/.blockagent/runtime.json`(0600，開發版在 `build/blockagent-home/runtime.json`)；拒絕無效 token 與非 localhost `Origin`；同時單一 session；工具僅回純文字(無 `structuredContent`)；另提供 `how_to_play` MCP prompt。
+- **MCP HTTP 端點**：僅綁 `127.0.0.1`(預設 47615 往上找)，每次啟動產生 256-bit Bearer token 寫入 `~/.blockagent/runtime.json`(0600，開發版在 `build/blockagent-home/runtime.json`)，離開時只刪除 PID 和 token 均屬於本程序的連線檔；拒絕無效 token 與非 localhost `Origin`；同時單一 session；工具僅回純文字(無 `structuredContent`)；另提供 `how_to_play` MCP prompt。
 - **CLI 隔離紅線**(實作見 `bin/`，以 `./gradlew cliTest` 驗證)：
   - Claude Code 與 Codex 僅能使用 `blockagent` 工具(及啟用時的 `request_plan`)，完全隔絕本機檔案讀寫、本機命令執行與網路存取。
   - 啟動前比對 `bin/cli-versions.json`(版本不符警告)與 `bin/codex-tools.snapshot`(出現快照以外工具直接拒絕啟動)。
   - 互動模式自動送出 `prompts/kickoff.md`；Claude Code 掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
   - Codex 殘餘風險與限制：`apply_patch` 拿不掉，靠 `sandbox_mode="read-only"` 與 `approval_policy="never"` 擋寫入(升級必跑 `cliTest`)；無可用 Stop hook(靠提示詞持續 `wait_events`)；須帶 `--no-daemon` 避免常駐程序沿用舊遊戲 token。
-- **非同步規劃(`bin/blockagent-planner`)**：使用獨立 `plan_token` 呼叫 `GET /plan/context` 與 `POST /plan/result`(與 MCP token 互斥，規劃程序無權操作遊戲)，單次逾時 120 秒，耗時與用量記於 `blockagent-planner-usage.jsonl`。
+- **非同步規劃(`bin/blockagent-planner`)**：使用獨立 `plan_token` 呼叫 `GET /plan/context` 與 `POST /plan/result`(與 MCP token 互斥，規劃程序無權操作遊戲)，規劃單次逾時 120 秒。送出結果遇暫時性錯誤時用同一 `request_id` 重試，同一結果只套用一次。未收到結案事件時可用 `request_plan(request_id=…)` 補查目前程序的最近 16 筆結果與送達狀態。耗時與用量記於 `blockagent-planner-usage.jsonl`。
 - **正式版不含測試功能**：所有測試輔助集中於獨立 `gametest` source set(`blockagent-testkit`)，不進正式 jar，由 `./gradlew build` 的 `verifyReleaseJar` 驗證，MCP 工具清單亦不含測試工具。

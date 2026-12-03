@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.EndSpikeFeature;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -138,6 +139,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			return c;
 		})) {
 			arena.test("realistic_end_island", this::realisticEndIsland);
+			arena.test("melee_crystal_on_pillar", this::meleeCrystalOnPillar);
 			arena.test("gateway_trip", (k, c) -> gatewayTrip(k));
 		}
 		suite.finish();
@@ -769,6 +771,58 @@ public class DragonGameTest implements FabricClientGameTest {
 		}
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "full：應打倒終界龍：" + events);
 		System.out.println("[ok] full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
+	}
+
+	/** 原版主島無籠柱頂。兩格墊腳石把站位提高到和水晶底部同高。 */
+	private void meleeCrystalOnPillar(TestKit k, BlockPos returnTo) {
+		k.clearInventory();
+		k.cmd("difficulty normal");
+		k.cmd("effect clear @p");
+		k.cmd("item replace entity @p armor.head with minecraft:diamond_helmet");
+		k.cmd("item replace entity @p armor.chest with minecraft:diamond_chestplate");
+		k.cmd("item replace entity @p armor.legs with minecraft:diamond_leggings");
+		k.cmd("item replace entity @p armor.feet with minecraft:diamond_boots");
+		k.give("diamond_sword", 1);
+		k.give("cobblestone", 16);
+		var spike = k.server.computeOnServer(s -> EndSpikeFeature.getSpikesForLevel(s.getLevel(Level.END)).stream()
+			.filter(pillar -> !pillar.isGuarded() && pillar.getRadius() >= 4).findFirst().orElseThrow());
+		BlockPos center = new BlockPos(spike.getCenterX(), spike.getHeight() + 1, spike.getCenterZ());
+		BlockPos stance = center.east(3);
+		try {
+			end(k, "tp @p " + TestKit.pos(stance.below()));
+			check(k.waitUntil(200, mc -> mc.level != null && mc.level.dimension().equals(Level.END)
+				&& mc.level.getBlockState(stance.below(2)).is(Blocks.OBSIDIAN)), "應生成原版黑曜石柱頂");
+			k.onServer(s -> {
+				var level = s.getLevel(Level.END);
+				level.setBlock(stance.below(), Blocks.OBSIDIAN.defaultBlockState(), Block.UPDATE_ALL);
+				level.setBlock(stance.west().below(), Blocks.OBSIDIAN.defaultBlockState(), Block.UPDATE_ALL);
+			});
+			end(k, "tp @p " + TestKit.pos(stance));
+			check(k.waitUntil(200, mc -> mc.level != null && mc.level.dimension().equals(Level.END)
+				&& mc.level.getBlockState(stance.below()).is(Blocks.OBSIDIAN)), "應站在原版黑曜石柱頂");
+			k.onServer(s -> {
+				s.getLevel(Level.END).getDragons().forEach(EnderDragon::discard);
+				k.me(s).setHealth(k.me(s).getMaxHealth());
+			});
+			check(k.waitUntil(200, mc -> !mc.level.getEntitiesOfClass(EndCrystal.class, new AABB(center).inflate(2)).isEmpty()),
+				"原版柱頂應有一顆水晶");
+			int crystal = k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(EndCrystal.class, new AABB(center).inflate(2)).getFirst().getId());
+			var started = k.ai.call(k.ctx, "attack", args("target", crystal, "wait_sec", 20));
+			check(started.ok(), "應找到安全的近戰站位：" + started.text());
+			String output = TestKit.untilDone(k, started, 30);
+			check(output.contains("crystal=destroyed") && !output.contains("cover=none"), "應放掩體後近戰打掉水晶：" + output);
+			check(k.server.computeOnServer(s -> s.getLevel(Level.END).getEntity(crystal) == null && k.me(s).isAlive()),
+				"伺服器應確認水晶消失且玩家存活");
+			var damage = java.util.regex.Pattern.compile("lost=([\\d.]+) expected_damage=([\\d.]+)").matcher(output);
+			check(damage.find(), "結案應列出實際與預估扣血：" + output);
+			double lost = Double.parseDouble(damage.group(1));
+			double predicted = Double.parseDouble(damage.group(2));
+			check(lost > 0 && Math.abs(lost - predicted) <= 2, "原版實際扣血與預估差異過大：" + output);
+			System.out.println("[melee_crystal_on_pillar] " + output);
+		} finally {
+			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+			check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "應回到主世界");
+		}
 	}
 
 	/**

@@ -41,7 +41,7 @@ class AdvancementBookTest {
 		var multi = new Entry("adventure/adventuring_time", "adventure", "challenge", "Discover every biome",
 			List.of(List.of("minecraft:plains"), List.of("minecraft:desert")), Set.of("minecraft:plains"), false);
 		String out = AdvancementBook.render(List.of(single("story/root", "story", true), single("story/mine_stone", "story", false), multi),
-			null, Status.OPEN, NO_LIMIT);
+			null, Status.OPEN, NO_LIMIT, 0);
 		assertTrue(out.startsWith("done=1 visible=3"), out);
 		assertTrue(out.contains("- story/mine_stone desc=\"do story/mine_stone\""), "單一條件不列 progress：" + out);
 		assertTrue(out.contains("- adventure/adventuring_time type=challenge progress=1/2 missing=desert desc=\"Discover every biome\""), out);
@@ -54,7 +54,7 @@ class AdvancementBookTest {
 		List<List<String>> req = new ArrayList<>();
 		for (int i = 0; i < AdvancementBook.MISSING_LIMIT + 3; i++) req.add(List.of("b" + i));
 		var e = new Entry("adventure/x", "adventure", "challenge", "d", req, Set.of(), false);
-		String out = AdvancementBook.render(List.of(e), null, Status.OPEN, NO_LIMIT);
+		String out = AdvancementBook.render(List.of(e), null, Status.OPEN, NO_LIMIT, 0);
 		assertTrue(out.contains("progress=0/" + req.size()) && out.contains(" more=3 "), out);
 		assertFalse(out.contains("b" + AdvancementBook.MISSING_LIMIT + ","), out);
 	}
@@ -63,11 +63,11 @@ class AdvancementBookTest {
 	void filterByTabAndStatus() {
 		var list = List.of(single("story/root", "story", true), single("story/mine_stone", "story", false),
 			single("nether/root", "nether", true));
-		String done = AdvancementBook.render(list, "story", Status.DONE, NO_LIMIT);
+		String done = AdvancementBook.render(list, "story", Status.DONE, NO_LIMIT, 0);
 		assertEquals("tab=story done=1 visible=2\n[story] done=1/2\ndone_ids=story/root", done);
-		String all = AdvancementBook.render(list, null, Status.ALL, NO_LIMIT);
+		String all = AdvancementBook.render(list, null, Status.ALL, NO_LIMIT, 0);
 		assertTrue(all.contains("done_ids=nether/root") && all.contains("- story/mine_stone"), all);
-		assertEquals("tab=end done=0 visible=0", AdvancementBook.render(list, "end", Status.OPEN, NO_LIMIT));
+		assertEquals("tab=end done=0 visible=0", AdvancementBook.render(list, "end", Status.OPEN, NO_LIMIT, 0));
 	}
 
 	@Test
@@ -75,11 +75,34 @@ class AdvancementBookTest {
 		List<Entry> list = new ArrayList<>();
 		for (int i = 0; i < 100; i++) list.add(single("story/a" + i, "story", false));
 		int limit = 400;
-		String out = AdvancementBook.render(list, null, Status.OPEN, limit);
+		String out = AdvancementBook.render(list, null, Status.OPEN, limit, 0);
 		assertTrue(out.length() <= limit, out.length() + "\n" + out);
-		assertTrue(out.contains("truncated=true hidden_lines=") && out.endsWith("hint=pass tab to see one tab"), out);
+		assertTrue(out.contains("truncated=true hidden_lines=") && out.endsWith("hint=repeat with offset=next_offset"), out);
 		String[] lines = out.split("\n");
 		assertTrue(lines[lines.length - 2].startsWith("- story/a"), "截斷在整行：" + out);
+	}
+
+	@Test
+	void pagesCompletedIdsAcrossOneTab() {
+		List<Entry> entries = new ArrayList<>();
+		for (int i = 0; i < 30; i++) entries.add(single("story/done_" + i, "story", true));
+		int offset = 0;
+		StringBuilder seen = new StringBuilder();
+		do {
+			String page = AdvancementBook.render(entries, "story", Status.DONE, 300, offset);
+			assertTrue(page.length() <= 300, page);
+			seen.append(page).append('\n');
+			var next = java.util.regex.Pattern.compile("next_offset=(\\d+)").matcher(page);
+			if (!next.find()) break;
+			int previous = offset;
+			offset = Integer.parseInt(next.group(1));
+			assertTrue(offset > previous, page);
+		} while (true);
+		for (Entry e : entries) {
+			var match = java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(e.id()) + "(?=,|\\n)").matcher(seen);
+			assertTrue(match.find(), e.id());
+			assertFalse(match.find(), e.id());
+		}
 	}
 
 	@Test

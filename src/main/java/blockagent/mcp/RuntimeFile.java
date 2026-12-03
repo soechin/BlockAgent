@@ -2,14 +2,18 @@ package blockagent.mcp;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 
 /**
@@ -30,7 +34,7 @@ public final class RuntimeFile {
 	}
 
 	/** planToken 是規劃服務專用的 token(S11.7)，只能用在 /plan/* 端點；null 表示不開放。 */
-	public static Path write(Path home, int port, String token, String planToken) throws IOException {
+	public static synchronized Path write(Path home, int port, String token, String planToken) throws IOException {
 		Files.createDirectories(home);
 		JsonObject o = new JsonObject();
 		o.addProperty("port", port);
@@ -41,28 +45,45 @@ public final class RuntimeFile {
 		byte[] bytes = new GsonBuilder().setPrettyPrinting().create().toJson(o).getBytes(StandardCharsets.UTF_8);
 
 		Path target = home.resolve("runtime.json");
-		Path tmp = home.resolve("runtime.json.tmp");
-		boolean posix = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
-		Files.deleteIfExists(tmp);
-		if (posix) {
-			Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-		} else {
-			Files.createFile(tmp);
-		}
-		Files.write(tmp, bytes);
-		try {
-			Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-		} catch (AtomicMoveNotSupportedException e) {
-			Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+		try (var channel = lockChannel(home); var lock = channel.lock()) {
+			if (!lock.isValid()) throw new IOException("could not lock runtime.json");
+			boolean posix = home.getFileSystem().supportedFileAttributeViews().contains("posix");
+			Path tmp = posix ? Files.createTempFile(home, "runtime-", ".tmp",
+				PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+				: Files.createTempFile(home, "runtime-", ".tmp");
+			try {
+				Files.write(tmp, bytes);
+				try {
+					Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				} catch (AtomicMoveNotSupportedException e) {
+					Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+				}
+			} finally {
+				Files.deleteIfExists(tmp);
+			}
 		}
 		return target;
 	}
 
-	public static void delete(Path home) {
-		try {
-			Files.deleteIfExists(home.resolve("runtime.json"));
-		} catch (IOException ignored) {
-			// 結束時刪不掉也沒關係，下次啟動會覆寫
+	private static FileChannel lockChannel(Path home) throws IOException {
+		// 鎖檔需留在同一路徑，避免兩個程序同時鎖到不同的檔案。
+		return FileChannel.open(home.resolve("runtime.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+	}
+
+	public static synchronized void delete(Path home, String token) {
+		if (token == null || !Files.isDirectory(home)) return;
+		Path target = home.resolve("runtime.json");
+		try (var channel = lockChannel(home); var lock = channel.lock()) {
+			if (!lock.isValid() || !Files.isRegularFile(target)) return;
+			var parsed = JsonParser.parseString(Files.readString(target, StandardCharsets.UTF_8));
+			if (!parsed.isJsonObject()) return;
+			var info = parsed.getAsJsonObject();
+			if (new JsonPrimitive(ProcessHandle.current().pid()).equals(info.get("pid"))
+				&& new JsonPrimitive(token).equals(info.get("token"))) {
+				Files.deleteIfExists(target);
+			}
+		} catch (IOException | JsonParseException ignored) {
+			// 結束時清理失敗沒關係，下次啟動會寫入自己的連線資訊。
 		}
 	}
 }

@@ -5,6 +5,7 @@ import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.core.DragonPolicy;
 import blockagent.core.Event;
 import blockagent.core.Hazards;
@@ -215,6 +216,7 @@ public final class Reflexes {
 		unstuckAttempts = 0;
 		unstuckProgressCount = 0;
 		preparedFor.clear();
+		totemWatch.reset();
 		retreatQuietUntil = 0;
 		retreatQuietFrom = 0;
 		lavaQuietUntil = 0;
@@ -347,6 +349,12 @@ public final class Reflexes {
 			return;
 		}
 		if (trig != null) begin(mc, trig, why);
+	}
+
+	/** Client thread：僅由本地玩家的原版圖騰發動封包呼叫。 */
+	public synchronized void onTotemActivation(LocalPlayer player) {
+		if (!agent.session.isRunning() || player.getMainHandItem().is(Items.TOTEM_OF_UNDYING)) return;
+		totemWatch.activated(agent.tick());
 	}
 
 	/**
@@ -729,7 +737,7 @@ public final class Reflexes {
 		for (Entity threat : threats) {
 			from.add(threat.blockPosition());
 			double distance = player.distanceTo(threat);
-			if (Threats.kind(threat, true, player, attacker) == Threats.Kind.RANGED) {
+			if (Threats.kind(threat, true, player, attacker) == ThreatKind.RANGED) {
 				if (distance <= 16 && player.hasLineOfSight(threat)) shooters.add(threat);
 			} else if (distance <= (hard ? 6 : 4)) {
 				if (distance <= 2 || Threats.flying(threat) || !player.hasLineOfSight(threat)) tooCloseForCover = true;
@@ -1323,7 +1331,7 @@ public final class Reflexes {
 		boolean unsafe = hard && hardRecoveryUnsafe(mc, retreatPhase == RetreatPhase.RUN);
 		if (hard) retreatClearTicks = CombatPolicy.hardRecoveryClearTicks(retreatClearTicks, unsafe);
 		boolean meleeClose = false;
-		for (Entity e : hostiles(mc, hard ? 6 : 4)) meleeClose |= Threats.kind(e, false, p, agent.observation.attacker(mc)) != Threats.Kind.RANGED;
+		for (Entity e : hostiles(mc, hard ? 6 : 4)) meleeClose |= Threats.kind(e, false, p, agent.observation.attacker(mc)) != ThreatKind.RANGED;
 		retreatDodge.release(mc);
 		boolean guarding = retreatGuard.update(mc, agent.tick());
 		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
@@ -1429,7 +1437,7 @@ public final class Reflexes {
 	private int visibleRangedThreats(Minecraft mc, double r) {
 		int n = 0;
 		for (Entity e : hostiles(mc, r)) {
-			if (e.distanceTo(mc.player) <= r && Threats.kind(e, false, mc.player, agent.observation.attacker(mc)) == Threats.Kind.RANGED && mc.player.hasLineOfSight(e)) n++;
+			if (e.distanceTo(mc.player) <= r && Threats.kind(e, false, mc.player, agent.observation.attacker(mc)) == ThreatKind.RANGED && mc.player.hasLineOfSight(e)) n++;
 		}
 		return n;
 	}
@@ -1438,7 +1446,6 @@ public final class Reflexes {
 		Kind k = active;
 		if (k == null) return;
 		active = null;
-		if (mc.options != null) mc.options.keyJump.setDown(false);
 		if (k == Kind.EAT || (k == Kind.RETREAT && eatingFood != null)) {
 			UseKey.release(mc);
 		}
@@ -1489,6 +1496,7 @@ public final class Reflexes {
 				// 斷線或離開世界時 Baritone 可能不可用
 			}
 		}
+		Moves.releaseMovement(mc);
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + blockagent.mcp.Kv.quote(String.valueOf(activeReason))
 			+ " action=" + action + " result=" + how;
 		boolean cancelTask = k.cancelsTask;

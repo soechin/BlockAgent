@@ -74,9 +74,10 @@ flowchart TD
 |---|---|---|
 | 安全規矩 | `game/RuleGuard`、`core/OwnershipLedger`、`core/BlockClassifier` | [SPEC.md](SPEC.md) §2 |
 | 怪的種類與威脅分類 | `game/combat/Threats` | `Threats.java` |
+| 戰鬥優先序與走位評分 | `core/CombatPolicy`、`core/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |
 | 彈道與瞄準 | `core/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
-| 挑工具 | `game/Inv` | `Inv.java` |
+| 挑工具 | `game/Inv` | 指定條件時共享同一套背包／快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
 | 地形與危險 | `core/Hazards`；讀世界 `game/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
 | 生存決策 | `core/Survival`；讀世界 `game/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
@@ -87,7 +88,7 @@ flowchart TD
 
 ## 5. 交接與給 AI 的指示
 
-- **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。
+- **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路並經 `Moves.releaseMovement` 釋放原版移動鍵，再交回任務。任務讓出控制時使用相同的移動鍵清理；使用者接手由 `Control` 釋放全部按鍵。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
 - **卡住與無進展**：由 `core/StuckPolicy` 統一判定「離目標未變近且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍或原地繞圈/折返」；先由 `unstuck` 脫困，連續失敗即取消任務(門檻與次數見 [SPEC.md](SPEC.md) §8)。
 - **Baritone 設定與視角**：任務需要的 Baritone 選項透過 `Task.adjustBaritone` 宣告，由 `Bari` 統一套用並在暫停或結束時還原。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下 Baritone 走路再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
 - **指示一致性**：遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明(`Tools`)與事件 hint 四處口徑一致，規矩只用同一份措辭。

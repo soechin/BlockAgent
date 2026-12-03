@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.CombatPolicy;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -69,13 +71,8 @@ final class Footwork {
 	private static final double FRONT_ARC = ShieldGuard.SAFE_ARC_DEGREES;
 	private static final double W_EXPOSED = 30;
 	private static final double W_EXPOSED_ANGRY = 60;
-	private static final double W_SPREAD = 6;
 	private static final double W_HAZARD = 60;
 	private static final double W_CLOSE_IN = 8;
-	/** 兩隻近戰怪到的時間差每少 1 tick 扣的分。 */
-	private static final double W_BUNCH = 2;
-	/** 第二隻還要這麼久以上才到就不算擠在一起。 */
-	private static final int BUNCH_HORIZON = 40;
 	private static final double W_MOVE = 1;
 	/** 跟上一步同方向的優惠，免得在分數差不多的方向之間來回抖。 */
 	private static final double KEEP_DIR = 0.5;
@@ -276,7 +273,7 @@ final class Footwork {
 				} else if (t < second) {
 					second = t;
 				}
-				if (t < need) melee += (double) (need - t) * (need - t);
+				melee += CombatPolicy.meleeArrivalCost(t, need);
 				double d = to.length();
 				if (d < nearestD) {
 					nearestD = d;
@@ -288,8 +285,7 @@ final class Footwork {
 				if (to.lengthSqr() > 1e-4) dirs.add(to.normalize());
 			}
 		}
-		spread = dirs.size() < 2 ? 0 : Math.max(0, arc(dirs) - FRONT_ARC) / 10 * W_SPREAD;
-		if (second < BUNCH_HORIZON && second - arrive < swing) spread += (swing - (second - arrive)) * W_BUNCH;
+		spread = CombatPolicy.flankingCost(dirs.size() < 2 ? 0 : arc(dirs), FRONT_ARC, arrive, second, swing);
 		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
 		hazard += Hazards.voidCost(HazardScan.voidDistance(p, q.x, q.z));

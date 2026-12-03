@@ -63,6 +63,7 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				ownBlockLifecycle(k, c);
 			});
+			arena.test("stale_ownership", (k, c) -> staleOwnership(k, c, ming));
 			arena.test("mine_respects_friend_wall", (k, c) -> {
 				k.start();
 				protectedMine(k, c, ming);
@@ -315,6 +316,26 @@ public class RulesGameTest implements FabricClientGameTest {
 
 		k.setBlock(ownCopper, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 自有方塊所有權(門雙格與銅方塊上蠟)");
+	}
+
+	/** 更換種類的方塊受保護。簡化：向帳本注入舊紀錄，模擬離線期間沒有收到單格更新。 */
+	private void staleOwnership(TestKit k, BlockPos c, TestKit.Friend friend) {
+		k.start();
+		BlockPos at = c.offset(0, 0, 2);
+		friend.place(at, Blocks.OAK_PLANKS.defaultBlockState());
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(at).is(Blocks.OAK_PLANKS)), "朋友的方塊沒有同步");
+		k.ctx.runOnClient(mc -> {
+			var ledger = k.agent().ledger;
+			String dim = blockagent.game.RuleGuard.dim(mc.level);
+			long now = k.agent().tick();
+			String old = blockagent.game.RuleGuard.blockId(Blocks.STONE_BRICKS.defaultBlockState());
+			ledger.expectPlacement(dim, at.asLong(), old, now);
+			ledger.onBlockUpdate(dim, at.asLong(), old, false, now, false);
+		});
+		var broke = k.ai.call(k.ctx, "break_block", args("x", at.getX(), "y", at.getY(), "z", at.getZ()));
+		k.expectError(broke, "RULE_PROTECTED_BLOCK", "帳本有不同種類的舊紀錄時，朋友的方塊仍受保護");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(at).is(Blocks.OAK_PLANKS)), "朋友的木板應保留");
+		k.setBlock(at, Blocks.AIR.defaultBlockState());
 	}
 
 	/**

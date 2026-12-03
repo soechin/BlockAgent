@@ -81,6 +81,8 @@ public final class Agent {
 	public final Recipes recipes;
 	public final ToolRegistry tools = new ToolRegistry();
 	private McpServer mcp;
+	private Path runtimeHome;
+	private String runtimeToken;
 	/** 最近的任務失敗和被規則擋下的動作(給規劃快照，S11.7)。MCP、client、Baritone 執行緒都會寫，用 synchronized。 */
 	private final java.util.ArrayDeque<String> recentProblems = new java.util.ArrayDeque<>();
 	static final int RECENT_PROBLEMS = 6;
@@ -172,13 +174,16 @@ public final class Agent {
 			return o;
 		});
 		int port = mcp.start(config.mcpPort);
-		RuntimeFile.write(RuntimeFile.defaultHome(), port, token, planToken);
+		Path home = RuntimeFile.defaultHome();
+		RuntimeFile.write(home, port, token, planToken);
+		runtimeHome = home;
+		runtimeToken = token;
 		BlockAgentMod.LOG.info("MCP 伺服器：http://127.0.0.1:{}/mcp", port);
 	}
 
 	public void shutdown() {
 		if (mcp != null) mcp.close();
-		RuntimeFile.delete(RuntimeFile.defaultHome());
+		if (runtimeHome != null) RuntimeFile.delete(runtimeHome, runtimeToken);
 		saveLedger();
 		log.close();
 		Bari.shutdownExecutor();

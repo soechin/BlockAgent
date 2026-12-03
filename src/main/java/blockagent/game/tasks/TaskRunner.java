@@ -102,12 +102,8 @@ public final class TaskRunner {
 	 * replace=true 取消舊任務再回 null。不是背景任務、但會搶快捷列和視角的動作也要先呼叫(P2-5)。
 	 */
 	public ToolResult claim(String name, boolean replace) {
-		// 反射正在接手(保命、撤退、自衛、進食)時不開始新的事，免得跟反射搶 Baritone 和按鍵(H7)
-		var reflex = agent.reflexes.active();
-		if (reflex != null && reflex != blockagent.game.reflex.Reflexes.Kind.UNSTUCK) {
-			return ToolResult.error(ErrorCode.BUSY, Kv.of().put("reflex", reflex.id()), "the " + reflex.id() + " reflex is running",
-				"wait_events a few seconds until the reflex event, then try again");
-		}
+		ToolResult busy = reflexBusy();
+		if (busy != null) return busy;
 		if (current == null) return null;
 		if (!replace) {
 			return ToolResult.error(ErrorCode.BUSY, Kv.of().put("task", current.name()).raw(current.progress()),
@@ -116,6 +112,14 @@ public final class TaskRunner {
 		stop(Minecraft.getInstance(), Task.Status.CANCELLED, "replaced by " + name);
 		agent.reflexes.dropUnstuck(Minecraft.getInstance(), "task_replaced");
 		return null;
+	}
+
+	/** 非脫困反射接手時，不讓工具搶走按鍵、視角或 Baritone(H7)。 */
+	public ToolResult reflexBusy() {
+		var reflex = agent.reflexes.active();
+		if (reflex == null || reflex == blockagent.game.reflex.Reflexes.Kind.UNSTUCK) return null;
+		return ToolResult.error(ErrorCode.BUSY, Kv.of().put("reflex", reflex.id()), "the " + reflex.id() + " reflex is running",
+			"wait_events a few seconds until the reflex event, then try again");
 	}
 
 	/** 開始一個任務(client thread)。preflight 已經在呼叫前做完。 */
@@ -213,6 +217,7 @@ public final class TaskRunner {
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
 		} finally {
+			if (agent.session.isRunning() && !t.suspended) Moves.releaseMovement(mc);
 			Bari.applySettings();
 		}
 		agent.idle.touch();
@@ -316,10 +321,13 @@ public final class TaskRunner {
 		t.suspended = true;
 		t.suspendedAt = agent.tick();
 		Bari.applySettings();
+		Minecraft mc = Minecraft.getInstance();
 		try {
-			t.onSuspend(Minecraft.getInstance());
+			t.onSuspend(mc);
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
+		} finally {
+			Moves.releaseMovement(mc);
 		}
 		return true;
 	}

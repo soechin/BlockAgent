@@ -11,6 +11,8 @@ import java.util.function.BiFunction;
  * 單株就種那一格，2x2 大樹則從那點往 +x/+z 種滿 4 格。和 Minecraft 無關，座標只用整數。
  */
 public final class PlantLayout {
+	public static final String ALREADY_PLANTED = "already_planted";
+
 	/** 2x2 有格子不能種時，其餘能種的格子一起略過(深色橡木、蒼白橡木只長 2x2，雲杉、叢林木要 4 株齊才長大樹)。 */
 	public static final String INCOMPLETE_2X2 = "incomplete_2x2";
 	/** 2x2 的 4 格地面高度不同：原版找 2x2 樹苗只看同一層(javap 26.3 {@code TreeGrower.getSurroundingBlockStates} 用 {@code offset(x, 0, z)})。 */
@@ -25,7 +27,10 @@ public final class PlantLayout {
 		}
 	}
 
-	public record Result(List<Cell> plant, List<Cell> skipped) {
+	public record Result(List<List<Cell>> groups, List<Cell> skipped) {
+		public List<Cell> plant() {
+			return groups.stream().flatMap(List::stream).toList();
+		}
 	}
 
 	private PlantLayout() {
@@ -33,25 +38,31 @@ public final class PlantLayout {
 
 	/**
 	 * 排出要種的格子。{@code probe} 依 (x, z) 回報那一欄能不能種、種在哪個高度。
-	 * 2x2 的組會整組保留或整組略過；區域邊緣湊不滿一組的點不取。
+	 * 2x2 的組會整組檢查；同種且同高度的既有樹苗算已完成的格，僅回傳缺的格。
 	 */
 	public static Result layout(int minX, int minZ, int maxX, int maxZ, int spacing, boolean twoByTwo,
 								BiFunction<Integer, Integer, Cell> probe) {
 		if (spacing < 1) throw new IllegalArgumentException("spacing must be at least 1");
 		int size = twoByTwo ? 2 : 1;
 		if (spacing < size) throw new IllegalArgumentException("2x2 groups need spacing of at least 2");
-		List<Cell> plant = new ArrayList<>(), skipped = new ArrayList<>();
+		List<List<Cell>> groups = new ArrayList<>();
+		List<Cell> skipped = new ArrayList<>();
 		for (int x = minX; x + size - 1 <= maxX; x += spacing) {
 			for (int z = minZ; z + size - 1 <= maxZ; z += spacing) {
 				if (!twoByTwo) {
 					Cell c = probe.apply(x, z);
-					(c.ok() ? plant : skipped).add(c);
+					if (c.ok()) groups.add(List.of(c));
+					else skipped.add(c);
 					continue;
 				}
 				List<Cell> group = List.of(probe.apply(x, z), probe.apply(x + 1, z), probe.apply(x, z + 1), probe.apply(x + 1, z + 1));
-				boolean allOk = group.stream().allMatch(Cell::ok);
+				boolean allOk = group.stream().allMatch(c -> c.ok() || ALREADY_PLANTED.equals(c.reason()));
 				if (allOk && group.stream().mapToInt(Cell::y).distinct().count() == 1) {
-					plant.addAll(group);
+					List<Cell> missing = group.stream().filter(Cell::ok).toList();
+					if (!missing.isEmpty()) groups.add(missing);
+					for (Cell c : group) {
+						if (!c.ok()) skipped.add(c);
+					}
 					continue;
 				}
 				for (Cell c : group) {
@@ -60,7 +71,7 @@ public final class PlantLayout {
 				}
 			}
 		}
-		return new Result(plant, skipped);
+		return new Result(groups, skipped);
 	}
 
 	/**

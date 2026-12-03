@@ -30,7 +30,6 @@ import net.minecraft.world.item.EnderpearlItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.LingeringPotionItem;
 import net.minecraft.world.item.ThrowablePotionItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -67,9 +66,6 @@ public final class ShootTask extends Task {
 	private static final int LOYALTY_TICKS = 60;
 	/** 弩上弦前後、發射前視角要穩定幾 tick(原版弩用伺服器上一 tick 的朝向)。 */
 	private static final int CROSSBOW_SETTLE = 2;
-	/** 噴濺藥水的範圍(原版 ThrownSplashPotion：碰撞箱往外 4×2×4、距離 4 格內)；滯留雲半徑 3 多算 1 格。 */
-	public static final double SPLASH_RADIUS = 4;
-	static final double LINGER_RADIUS = 4;
 
 	enum Kind {BOW, CROSSBOW, TRIDENT, THROW}
 
@@ -300,9 +296,9 @@ public final class ShootTask extends Task {
 			var err = pearlLanding(mc, plan.hit(), at);
 			if (err != null) return err;
 		}
-		if (item instanceof ThrowablePotionItem && !RuleGuard.harmlessPotion(stack)) {
-			var err = splashCheck(mc, plan.hit().at(), item instanceof LingeringPotionItem ? LINGER_RADIUS : SPLASH_RADIUS, at);
-			if (err != null) return err;
+		var splash = RuleGuard.canSplashPotion(p, plan.hit().at(), stack);
+		if (!splash.allowed()) {
+			return invalid(splash.code(), at.put("splash", Fmt.pos(BlockPos.containing(plan.hit().at()))), splash.reason(), splash.hint());
 		}
 		out.put("item", Inv.id(item)).put("target", target != null ? target.getId() + " " + Fmt.entityId(target) : Fmt.pos(block))
 			.put("dist", round(dist)).put("arc", plan.aim().high() ? "high" : "low").put("flight_ticks", plan.aim().ticks())
@@ -346,22 +342,6 @@ public final class ShootTask extends Task {
 	private static boolean open(Level level, BlockPos b) {
 		var st = level.getBlockState(b);
 		return st.getCollisionShape(level, b).isEmpty() && !st.getFluidState().is(FluidTags.LAVA);
-	}
-
-	/** 有害藥水的範圍內不能有受保護的生物，自己也不行。 */
-	private static blockagent.mcp.ToolResult splashCheck(Minecraft mc, Vec3 land, double radius, Kv at) {
-		at.put("splash", Fmt.pos(BlockPos.containing(land)));
-		AABB area = new AABB(land, land).inflate(radius, 2, radius);
-		if (mc.player.getBoundingBox().intersects(area) && mc.player.position().distanceTo(land) < radius) {
-			return invalid(ErrorCode.INVALID_ARGUMENT, at, "you would be inside the harmful potion's area", "step back or aim farther");
-		}
-		for (Entity e : mc.level.getEntities(mc.player, area, RuleGuard::isProtectedEntity)) {
-			if (e.position().distanceTo(land) < radius) {
-				return invalid(ErrorCode.RULE_PROTECTED_ENTITY, at.put("near", Fmt.entityId(e)), RuleGuard.describe(e) + " is within the harmful potion's area",
-					"aim where no player, pet or villager is close");
-			}
-		}
-		return null;
 	}
 
 	// ---- 執行 ----
@@ -614,8 +594,8 @@ public final class ShootTask extends Task {
 		if (item instanceof ThrowablePotionItem) {
 			splash = Fmt.pos(BlockPos.containing(flyingLast));
 			Set<String> types = new LinkedHashSet<>();
-			for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(SPLASH_RADIUS, 2, SPLASH_RADIUS))) {
-				if (e.position().distanceTo(flyingLast) < SPLASH_RADIUS) types.add(e == p ? "self" : BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath());
+			for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(RuleGuard.POTION_AREA_RADIUS, RuleGuard.POTION_AREA_HEIGHT, RuleGuard.POTION_AREA_RADIUS))) {
+				if (e.position().distanceTo(flyingLast) < RuleGuard.POTION_AREA_RADIUS) types.add(e == p ? "self" : BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath());
 			}
 			affected = types.isEmpty() ? "none" : String.join(",", types);
 		}

@@ -11,6 +11,7 @@ class TotemWatchTest {
 	void usedTotemWithSpareRefills() {
 		TotemWatch w = new TotemWatch();
 		assertEquals(NOTHING, w.tick(1, true, false, true));
+		w.activated(1);
 		assertEquals(new TotemWatch.Step(true, true), w.tick(2, false, true, true));
 		// 換上去了：副手又有圖騰，不再補
 		assertEquals(NOTHING, w.tick(3, true, false, false));
@@ -20,6 +21,7 @@ class TotemWatchTest {
 	void failedSwapRetriesNextTickWithoutReportingAgain() {
 		TotemWatch w = new TotemWatch();
 		w.tick(1, true, false, true);
+		w.activated(1);
 		w.tick(2, false, true, true);
 		assertEquals(new TotemWatch.Step(false, true), w.tick(3, false, true, true));
 	}
@@ -28,6 +30,7 @@ class TotemWatchTest {
 	void lastTotemUsedReportsButCannotRefill() {
 		TotemWatch w = new TotemWatch();
 		w.tick(1, true, false, false);
+		w.activated(1);
 		assertEquals(new TotemWatch.Step(true, false), w.tick(2, false, true, false));
 		assertEquals(NOTHING, w.tick(3, false, true, false));
 	}
@@ -46,6 +49,24 @@ class TotemWatchTest {
 		w.tick(1, true, false, true);
 		assertEquals(NOTHING, w.tick(200, false, true, true));
 		assertEquals(NOTHING, w.tick(201, false, true, true));
+	}
+
+	@Test
+	void removingTotemWithoutActivationLeavesOffhandAlone() {
+		TotemWatch w = new TotemWatch();
+		w.tick(1, true, false, true);
+		assertEquals(NOTHING, w.tick(2, false, true, true));
+		assertEquals(NOTHING, w.tick(3, false, true, true));
+	}
+
+	@Test
+	void activationMayFollowSlotUpdateWithoutReportingTwice() {
+		TotemWatch w = new TotemWatch();
+		w.tick(1, true, false, true);
+		assertEquals(NOTHING, w.tick(2, false, true, true));
+		w.activated(2);
+		assertEquals(new TotemWatch.Step(true, true), w.tick(3, false, true, true));
+		assertEquals(NOTHING, w.tick(4, true, false, true));
 	}
 
 	@Test

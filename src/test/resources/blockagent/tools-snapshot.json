@@ -152,7 +152,7 @@
   },
   {
     "name": "get_advancements",
-    "description": "Your advancements as the game shows them (like the advancement screen): done/visible per tab and the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones deeper in a tab appear as you progress.",
+    "description": "Your advancements as the game shows them (like the advancement screen): done/visible per tab and the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones deeper in a tab appear as you progress. When truncated, repeat with the same tab/status and offset\u003dnext_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -176,6 +176,13 @@
             "all"
           ],
           "default": "open"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Next offset from a truncated response",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
         }
       },
       "additionalProperties": false
@@ -789,13 +796,23 @@
   },
   {
     "name": "attack",
-    "description": "Hit a mob once within reach (entity id, or type \u003d nearest within 16). To fight until it dies, use hunt.",
+    "description": "Hit a mob once within reach (entity id, or type \u003d nearest within 16). To fight until it dies, use hunt. For end_crystal, get near the pillar top first. The task finds a safe position and can place one block as cover before hitting the crystal. It refuses if the blast is unsafe.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entity id (e.g. \"1538\") or type (e.g. zombie)"
+          "description": "Entity id (e.g. \"1538\") or type (e.g. zombie, end_crystal)"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
         }
       },
       "additionalProperties": false,

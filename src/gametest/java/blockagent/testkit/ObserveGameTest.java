@@ -385,6 +385,10 @@ public class ObserveGameTest implements FabricClientGameTest {
 	 * 簡化：進度用 /advancement 指令給，不是實際玩出來的；測完收回全部進度。
 	 */
 	private void advancements(TestKit k) {
+		var smeltIron = net.minecraft.resources.Identifier.withDefaultNamespace("story/smelt_iron");
+		k.cmd("advancement grant @p only minecraft:story/smelt_iron");
+		check(k.waitUntil(40, mc -> mc.getConnection().getAdvancements().get(smeltIron) != null),
+			"先確認客戶端曾收到 story/smelt_iron");
 		k.cmd("advancement revoke @p everything");
 		k.cmd("advancement grant @p only minecraft:story/root");
 		k.cmd("advancement grant @p only minecraft:adventure/root");
@@ -402,6 +406,11 @@ public class ObserveGameTest implements FabricClientGameTest {
 		check(!open.text().contains("story/smelt_iron"), "已完成進度往下兩層以外的不該列出：" + open.text());
 
 		var adventure = k.ai.call(k.ctx, "get_advancements", args("tab", "adventure"));
+		for (int page = 0; page < 10 && !adventure.text().contains("- adventure/adventuring_time "); page++) {
+			var next = java.util.regex.Pattern.compile("next_offset=(\\d+)").matcher(adventure.text());
+			if (!next.find()) break;
+			adventure = k.ai.call(k.ctx, "get_advancements", args("tab", "adventure", "offset", Integer.parseInt(next.group(1))));
+		}
 		check(adventure.ok() && adventure.text().matches("(?s).*- adventure/adventuring_time type=challenge progress=1/\\d+ missing=.*")
 			&& !adventure.text().contains("[story]"), "冒險分頁應列出 adventuring_time 的進度與缺的生態域：" + adventure.text());
 		check(!adventure.text().matches("(?s).*missing=[^ ]*\\bplains\\b.*"), "已去過的生態域不該列為缺少：" + adventure.text());

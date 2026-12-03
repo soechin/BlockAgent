@@ -22,7 +22,7 @@ public final class Memory {
 	public static final int MAX_TOTAL_BYTES = 16 * 1024;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-	private final Map<String, String> entries = new LinkedHashMap<>();
+	private Map<String, String> entries = new LinkedHashMap<>();
 	private Path file;
 
 	public synchronized void load(Path file) {
@@ -44,8 +44,12 @@ public final class Memory {
 	}
 
 	public synchronized void clear() {
-		entries.clear();
-		if (file != null) save();
+		if (file == null) return;
+		try {
+			save(new LinkedHashMap<>(), "{}");
+		} catch (IOException e) {
+			BlockAgentMod.LOG.warn("清除記憶失敗：{}", e.toString());
+		}
 	}
 
 	public synchronized boolean loaded() {
@@ -60,38 +64,32 @@ public final class Memory {
 		return entries.size();
 	}
 
-	/** 回傳 null 表示成功，否則是錯誤原因。 */
-	public synchronized String put(String key, String value) {
+	/** 回傳 null 表示已存檔，字串表示驗證失敗，磁碟錯誤則拋出 IOException。 */
+	public synchronized String put(String key, String value) throws IOException {
 		if (file == null) return "not in a world";
 		if (key == null || key.isBlank() || key.length() > MAX_KEY) return "key must be 1 to " + MAX_KEY + " characters";
 		if (value == null) return "value must not be empty";
 		if (value.length() > MAX_VALUE) return "value is " + value.length() + " characters; max " + MAX_VALUE;
-		String old = entries.put(key, value);
-		if (bytes() > MAX_TOTAL_BYTES) {
-			if (old == null) entries.remove(key);
-			else entries.put(key, old);
+		Map<String, String> next = new LinkedHashMap<>(entries);
+		next.put(key, value);
+		String json = GSON.toJson(next);
+		if (json.getBytes(StandardCharsets.UTF_8).length > MAX_TOTAL_BYTES) {
 			return "memory is full (16 KB); memory_delete unneeded entries first";
 		}
-		save();
+		save(next, json);
 		return null;
 	}
 
-	public synchronized boolean delete(String key) {
-		if (entries.remove(key) == null) return false;
-		save();
+	public synchronized boolean delete(String key) throws IOException {
+		if (!entries.containsKey(key)) return false;
+		Map<String, String> next = new LinkedHashMap<>(entries);
+		next.remove(key);
+		save(next, GSON.toJson(next));
 		return true;
 	}
 
-	private int bytes() {
-		return GSON.toJson(entries).getBytes(StandardCharsets.UTF_8).length;
-	}
-
-	private void save() {
-		if (file == null) return;
-		try {
-			blockagent.core.AtomicFiles.writeString(file, GSON.toJson(entries));
-		} catch (IOException e) {
-			BlockAgentMod.LOG.warn("寫入記憶失敗：{}", e.toString());
-		}
+	private void save(Map<String, String> next, String json) throws IOException {
+		blockagent.core.AtomicFiles.writeString(file, json);
+		entries = next;
 	}
 }

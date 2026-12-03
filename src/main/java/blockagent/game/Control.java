@@ -167,7 +167,10 @@ public final class Control {
 		KeyMapping.releaseAll();
 		if (mc.gameMode != null) {
 			mc.gameMode.stopDestroyBlock();
-			if (mc.player != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
+			if (mc.player != null && mc.player.isUsingItem()) {
+				if (Projectiles.releaseModel(mc.player) != null || mc.player.getUseItem().useOnRelease()) UseKey.cancelUse(mc);
+				else UseKey.release(mc);
+			}
 		}
 		// 取消任務之後就問不到它開過容器了，要先記下來(H11：原本這個檢查永遠是 false)
 		boolean taskContainer = agent.tasks.openedContainer();

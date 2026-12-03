@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.game.Agent;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
@@ -49,9 +50,9 @@ public final class Dodge {
 		List<Footwork.Foe> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE), x -> Threats.isThreat(x, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || !e.isAlive()) continue;
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			boolean melee = k != Threats.Kind.RANGED && k != Threats.Kind.AVOID;
-			if (k == Threats.Kind.AVOID || melee && Threats.flying(e)) continue;
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
+			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
 			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.meleeWatch.readyIn(le, agent.tick()) : -1));
 		}
 		return out;

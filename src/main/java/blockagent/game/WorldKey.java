@@ -15,7 +15,7 @@ import java.util.Locale;
 
 /**
  * 依世界分開存資料的鍵(docs/SPEC.md S4.8)。
- * 單人：sp-<存檔資料夾名>(有非英數字元時加上雜湊)；直接連線：mp-<位址雜湊>；LAN：lan-<MOTD 雜湊>。
+ * 單人：sp-<存檔資料夾名>(有非英數字元時加上雜湊)；直接連線：mp-<位址雜湊>；LAN：lan-<正規化位址與 MOTD 的雜湊>。
  */
 public final class WorldKey {
 	private WorldKey() {
@@ -48,11 +48,15 @@ public final class WorldKey {
 		if (sd != null) {
 			if (sd.isLan()) {
 				String motd = sd.motd != null ? sd.motd.getString() : sd.name;
-				return "lan-" + hash(motd == null ? "" : motd);
+				return lanKey(sd.ip, motd);
 			}
 			return "mp-" + hash(serverAddress(sd.ip));
 		}
 		return "unknown";
+	}
+
+	static String lanKey(String ip, String motd) {
+		return "lan-" + hash(serverAddress(ip) + "\n" + (motd == null ? "" : motd));
 	}
 
 	/** 正規化伺服器位址：去空白、轉小寫、去掉結尾的點和預設連接埠 25565。 */

@@ -5,6 +5,10 @@ import com.google.gson.GsonBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.stats.Stats;
+import net.minecraft.world.level.Level;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -45,6 +49,7 @@ import static blockagent.testkit.TestKit.since;
  * 預設跳過(不隨 build/一般 runClientGameTest 執行)；手動跑：
  * <ul>
  *   <li>預設種子：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest}</li>
+ *   <li>固定五個基準種子：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest -PtestSeed=standard}</li>
  *   <li>隨機新地圖：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest -PtestSeed=random}</li>
  *   <li>多張地圖連測：{@code ./gradlew runClientGameTest -PtestOnly=NaturalCombatGameTest -PtestSeed=seedA,seedB,random}</li>
  *   <li>只跑單一情境：再加 {@code -PtestCase=open_early_trek,forest_geared_ambush,hills_geared_trek,hills_early_ambush}</li>
@@ -53,6 +58,7 @@ import static blockagent.testkit.TestKit.since;
 @SuppressWarnings("UnstableApiUsage")
 public class NaturalCombatGameTest implements FabricClientGameTest {
 	private static final String DEFAULT_SEED = TestKit.DEFAULT_VANILLA_SEED;
+	private static final List<String> STANDARD_SEEDS = List.of(DEFAULT_SEED, "104729", "130363", "196613", "314159");
 	/** 壓測迴圈每 10 tick(0.5 秒)取樣一次血量與位置。 */
 	private static final int SAMPLE_TICKS = 10;
 	private static final int SAMPLES_PER_SEC = TestKit.TICKS_PER_SEC / SAMPLE_TICKS;
@@ -66,8 +72,13 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 
 	private record RunStat(String seed, String scenario, String biome, boolean trek, boolean survived, boolean arrived,
 		long secs, float minHp, float endHp, int deaths, int retreats, int disengaged, int hitsTaken, int shieldBlocks,
-		int kills, int swings, int crits, int shots, int arrowHits) {
+		int kills, int swings, int crits, int shots, int arrowHits, boolean engaged, boolean objectiveMet,
+		CombatQuality quality, String log) {
 	}
+
+	private record Supplies(int foodUsed, int shieldDurability) {}
+	private record CombatQuality(int drawCancelled, Double drawCancelRate, int meleeUnconfirmed, Double meleeUnconfirmedRate,
+		int foodUsed, Integer shieldDurabilityUsed, int unstuck, int drowning) { }
 
 	private final List<RunStat> stats = new ArrayList<>();
 
@@ -128,6 +139,16 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		summary.put("totalSwings", swings);
 		summary.put("totalCrits", crits);
 		Map<String, Object> doc = new LinkedHashMap<>();
+		summary.put("engaged", stats.stream().filter(RunStat::engaged).count());
+		summary.put("objectivesMet", stats.stream().filter(RunStat::objectiveMet).count());
+		summary.put("totalDrawCancelled", stats.stream().mapToInt(s -> s.quality().drawCancelled()).sum());
+		summary.put("totalMeleeUnconfirmed", stats.stream().mapToInt(s -> s.quality().meleeUnconfirmed()).sum());
+		summary.put("totalFoodUsed", stats.stream().mapToInt(s -> s.quality().foodUsed()).sum());
+		summary.put("totalShieldDurabilityUsed", stats.stream().map(s -> s.quality().shieldDurabilityUsed()).filter(java.util.Objects::nonNull).mapToInt(Integer::intValue).sum());
+		summary.put("totalUnstuck", stats.stream().mapToInt(s -> s.quality().unstuck()).sum());
+		summary.put("totalDrowning", stats.stream().mapToInt(s -> s.quality().drowning()).sum());
+		doc.put("version", 2);
+		doc.put("seeds", stats.stream().map(RunStat::seed).distinct().toList());
 		doc.put("summary", summary);
 		doc.put("runs", stats);
 		try {
@@ -135,8 +156,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			if (p.getParent() != null) Files.createDirectories(p.getParent());
 			Files.writeString(p, new GsonBuilder().setPrettyPrinting().create().toJson(doc) + "\n", StandardCharsets.UTF_8);
 			System.out.println("[natural-benchmark] 已寫入 " + p.toAbsolutePath());
-		} catch (Exception e) {
-			System.out.println("[warn] 寫入戰鬥基準報告失敗：" + e);
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException("寫入戰鬥基準報告失敗", e);
 		}
 	}
 
@@ -147,6 +168,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	private static List<String> resolveSeeds() {
 		String raw = System.getProperty("blockagent.test.seed");
 		if (raw == null || raw.isBlank()) return List.of(DEFAULT_SEED);
+		if ("standard".equals(raw.strip())) return STANDARD_SEEDS;
 		List<String> out = new ArrayList<>();
 		for (String part : raw.split(",")) {
 			String s = part.strip();
@@ -191,6 +213,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			arena.test("hills_early_ambush", (k, c) -> hillsEarlyAmbush(k, seed, dryLandNear(k, hillSpot.getX() - 40, hillSpot.getZ() - 30)));
 			arena.test("realistic_overworld_dusk", (k, c) -> realisticOverworldDusk(k, openSpot));
 			arena.test("realistic_water_cave_tnt", (k, c) -> realisticWaterCaveTnt(k, c));
+			if (DEFAULT_SEED.equals(seed)) {
+				arena.test("nether_mixed_ambush", (k, c) -> netherMixedAmbush(k, seed, c));
+				arena.test("end_dragon_fight", (k, c) -> endDragonFight(k, seed, c));
+			}
 		}
 	}
 
@@ -223,13 +249,14 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		k.give("minecraft:bread", 12);
 
 		int mark = mark(k);
+		Supplies initial = supplies(k);
 		spawnAt(k, site.getX() + 5, site.getZ() + 2, EntityTypes.ZOMBIE);
 		spawnAt(k, site.getX() - 5, site.getZ() - 2, EntityTypes.ZOMBIE);
 		spawnAt(k, site.getX() + 4, site.getZ() - 6, EntityTypes.CREEPER);
 		spawnAt(k, site.getX() + 10, site.getZ() + 4, EntityTypes.SKELETON);
 		spawnAt(k, site.getX() - 9, site.getZ() + 7, EntityTypes.SKELETON);
 
-		runAmbush(k, seed, "forest_geared_ambush", biomeAt(k, site), "密林全套遭遇戰", site, mark, 75, true);
+		runAmbush(k, seed, "forest_geared_ambush", biomeAt(k, site), "密林全套遭遇戰", site, mark, 75, true, initial);
 	}
 
 	/**
@@ -261,11 +288,112 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		k.give("minecraft:bread", 12);
 
 		int mark = mark(k);
+		Supplies initial = supplies(k);
 		spawnAt(k, site.getX() + 5, site.getZ() + 1, EntityTypes.ZOMBIE);
 		spawnAt(k, site.getX() + 5, site.getZ() - 2, EntityTypes.ZOMBIE);
 		spawnAt(k, site.getX() - 10, site.getZ() + 3, EntityTypes.SKELETON);
 
-		runAmbush(k, seed, "hills_early_ambush", biomeAt(k, site), "山地弱裝遭遇戰", site, mark, 55, false);
+		runAmbush(k, seed, "hills_early_ambush", biomeAt(k, site), "山地弱裝遭遇戰", site, mark, 55, false, initial);
+	}
+
+	/** 在地獄固定短廊同時測烈焰使者、凋零骷髏和豬布林蠻兵。 */
+	private void netherMixedAmbush(TestKit k, String seed, BlockPos returnTo) throws Exception {
+		reset(k, returnTo);
+		giveBenchmarkGear(k, "iron");
+		BlockPos site = new BlockPos(64, 94, 0);
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			for (BlockPos p : BlockPos.betweenClosed(site.offset(-16, -1, -12), site.offset(16, 8, 12))) {
+				boolean shell = p.getY() == site.getY() - 1 || p.getY() == site.getY() + 8
+					|| Math.abs(p.getX() - site.getX()) == 16 || Math.abs(p.getZ() - site.getZ()) == 12;
+				nether.setBlock(p, (shell ? Blocks.BASALT : Blocks.AIR).defaultBlockState(), Block.UPDATE_CLIENTS);
+			}
+			for (BlockPos p : List.of(site.offset(3, 0, 1), site.offset(-4, 0, 1), site.offset(0, 0, 4))) {
+				for (int height = 0; height < 3; height++) nether.setBlock(p.above(height), Blocks.BASALT.defaultBlockState(), Block.UPDATE_CLIENTS);
+			}
+		});
+		try {
+			k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(site));
+			check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.NETHER)), "應進入地獄");
+			int mark = mark(k);
+			Supplies initial = supplies(k);
+			k.onServer(s -> {
+				var nether = s.getLevel(Level.NETHER);
+				var blaze = EntityTypes.BLAZE.spawn(nether, site.offset(8, 1, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+				var skeleton = EntityTypes.WITHER_SKELETON.spawn(nether, site.offset(-6, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+				var brute = EntityTypes.PIGLIN_BRUTE.spawn(nether, site.offset(2, 0, -6), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+				for (Mob mob : List.of(blaze, skeleton, brute)) {
+					mob.setPersistenceRequired();
+					mob.setTarget(k.me(s));
+				}
+			});
+			runAmbush(k, seed, "nether_mixed_ambush", "nether", "下界混戰", site, mark, 55, true, initial);
+		} finally {
+			returnOverworld(k, returnTo);
+		}
+	}
+
+	/** 原版主島、清空柱頂水晶，從龍 60 HP 的收官階段開始比對。 */
+	private void endDragonFight(TestKit k, String seed, BlockPos returnTo) throws Exception {
+		reset(k, returnTo);
+		giveBenchmarkGear(k, "diamond");
+		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
+		k.give("golden_apple", 4);
+		BlockPos site = k.server.computeOnServer(s -> dryLandNear(s.getLevel(Level.END), 12, 8));
+		try {
+			k.cmd("execute in minecraft:the_end run tp @p " + TestKit.pos(site));
+			check(k.waitUntil(240, mc -> mc.level.dimension().equals(Level.END)), "應進入終界");
+			check(TestKit.waitFor(k, TestKit.ticks(20), () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty())),
+				"原版主島應生成龍");
+			int dragon = k.server.computeOnServer(s -> {
+				var end = s.getLevel(Level.END);
+				end.getEntities(EntityTypes.END_CRYSTAL, e -> true).forEach(net.minecraft.world.entity.Entity::discard);
+				var found = end.getDragons().getFirst();
+				found.setHealth(60);
+				return found.getId();
+			});
+			check(k.waitUntil(240, mc -> mc.level.getEntity(dragon) instanceof Mob mob && mob.getHealth() <= 60),
+				"應同步原版終界龍的起始血量");
+			int mark = mark(k);
+			Supplies initial = supplies(k);
+			long begin = k.agent().tick();
+			var started = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
+			check(started.ok(), "應開始打龍：" + started.text());
+			float minHp = 20;
+			boolean dead = false;
+			for (int i = 0; i < 120 * SAMPLES_PER_SEC; i++) {
+				k.ctx.waitTicks(SAMPLE_TICKS);
+				minHp = Math.min(minHp, k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+				dead = k.server.computeOnServer(s -> {
+					var end = s.getLevel(Level.END);
+					return end.getEntity(dragon) instanceof Mob target ? target.isDeadOrDying() : end.getDragonFight().hasPreviouslyKilledDragon();
+				});
+				if (dead || !alive(k) || !k.agent().tasks.hasActiveTask()) break;
+			}
+			String log = since(k, mark);
+			boolean engaged = countAction(log, "hunt_attack") + countAction(log, "hunt_shoot") > 0;
+			recordRun(k, seed, "end_dragon_fight", "the_end", false, false, engaged, dead, begin, minHp, log, initial);
+		} finally {
+			returnOverworld(k, returnTo);
+		}
+	}
+
+	private static void giveBenchmarkGear(TestKit k, String armor) {
+		k.cmd("item replace entity @p armor.head with minecraft:" + armor + "_helmet");
+		k.cmd("item replace entity @p armor.chest with minecraft:" + armor + "_chestplate");
+		k.cmd("item replace entity @p armor.legs with minecraft:" + armor + "_leggings");
+		k.cmd("item replace entity @p armor.feet with minecraft:" + armor + "_boots");
+		k.give(armor + "_sword", 1);
+		k.give("bow", 1);
+		k.give("shield", 1);
+		k.give("arrow", 48);
+		k.give("cooked_beef", 16);
+	}
+
+	private static void returnOverworld(TestKit k, BlockPos pos) {
+		awaitLivingPlayer(k);
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(pos));
+		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "應返回主世界");
 	}
 
 	// ---- 執行與統計 ----
@@ -273,6 +401,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	private void runTrek(TestKit k, String seed, String scenario, String biome, String title, BlockPos start, BlockPos dest, int maxSecs) throws Exception {
 		String label = "[" + seed + "] " + title + "(" + biome + ")";
 		int mark = mark(k);
+		Supplies initial = supplies(k);
 		var go = k.ai.call(k.ctx, "goto", args("x", dest.getX(), "z", dest.getZ(), "range", 4, "wait_sec", 0));
 		check(go.ok(), label + " goto 失敗：" + go.text());
 
@@ -312,7 +441,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		int kills = TestKit.sumFightMetric(log, "kills=");
 		int disengaged = countOccurrences(log, "result=disengaged");
 		int retreats = countOccurrences(log, "\"action\":\"retreat_start\"");
-		int deaths = countOccurrences(log, "死在 ");
+		int deaths = deaths(alive(k), log);
 		int totalCrits = TestKit.sumFightMetric(log, "crits=");
 		int totalSwings = TestKit.sumFightMetric(log, "swings=");
 		int shots = TestKit.sumFightMetric(log, "shots=");
@@ -337,13 +466,12 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		stats.add(new RunStat(seed, scenario, biome, true, alive(k), arrived, secs, minHp, endHp, deaths, retreats, disengaged,
-			totalHits, totalBlocks, kills, totalSwings, totalCrits, shots, arrowHits));
-		check(alive(k), label + " 在自然地形夜行時死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
-		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
+		recordRun(k, seed, scenario, biome, true, arrived, fights > 0 || countAction(log, "self_defense_start") > 0,
+			arrived, t0, minHp, log, initial);
+		System.out.println("[natural-result] " + label + " 存活=" + (deaths == 0) + " 最低HP=" + minHp + " 結束HP=" + endHp);
 	}
 
-	private void runAmbush(TestKit k, String seed, String scenario, String biome, String title, BlockPos site, int mark, int maxSecs, boolean expectFight) throws Exception {
+	private void runAmbush(TestKit k, String seed, String scenario, String biome, String title, BlockPos site, int mark, int maxSecs, boolean expectFight, Supplies initial) throws Exception {
 		String label = "[" + seed + "] " + title + "(" + biome + ")";
 		long t0 = k.agent().tick();
 		float minHp = 20f;
@@ -364,7 +492,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			// 怪還在繞過樹或山坡時，沒有射線不代表交戰已結束。
 			boolean cleared = nearbyHostiles(k, 16) == 0 && reflex == null && i >= AMBUSH_MIN_CLEAR_SECS * SAMPLES_PER_SEC;
 			boolean stayedCalm = i >= AMBUSH_MIN_CALM_WAIT_SECS * SAMPLES_PER_SEC && calmSteps >= AMBUSH_CALM_CONFIRM_SECS * SAMPLES_PER_SEC;
-			if ((!expectFight || engaged) && (cleared || stayedCalm)) break;
+			if (!alive(k) || ((!expectFight || engaged) && (cleared || stayedCalm))) break;
 		}
 		long secs = (k.agent().tick() - t0) / 20;
 		float endHp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
@@ -374,7 +502,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		int kills = TestKit.sumFightMetric(log, "kills=");
 		int disengaged = countOccurrences(log, "result=disengaged");
 		int retreats = countOccurrences(log, "\"action\":\"retreat_start\"");
-		int deaths = countOccurrences(log, "死在 ");
+		int deaths = deaths(alive(k), log);
 		int totalCrits = TestKit.sumFightMetric(log, "crits=");
 		int totalSwings = TestKit.sumFightMetric(log, "swings=");
 		int shots = TestKit.sumFightMetric(log, "shots=");
@@ -397,10 +525,78 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		stats.add(new RunStat(seed, scenario, biome, false, alive(k), false, secs, minHp, endHp, deaths, retreats, disengaged,
-			totalHits, totalBlocks, kills, totalSwings, totalCrits, shots, arrowHits));
-		check(alive(k), label + " 死亡(死亡次數=" + deaths + ")：\n" + String.join("\n", TestKit.fightSummaries(log)));
-		System.out.println("[ok] " + label + " 存活完成(最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp) + ")");
+		recordRun(k, seed, scenario, biome, false, false, engaged || fights > 0, left16 == 0, t0, minHp, log, initial);
+		System.out.println("[natural-result] " + label + " 存活=" + (deaths == 0) + " 最低HP=" + minHp + " 結束HP=" + endHp);
+	}
+
+	private void recordRun(TestKit k, String seed, String scenario, String biome, boolean trek, boolean arrived, boolean engaged,
+		boolean objectiveMet, long begin, float minHp, String log, Supplies initial) {
+		int swings = countAction(log, "melee_attempt");
+		int unconfirmed = Math.max(0, swings - countAction(log, "melee_confirmed"));
+		int shots = countAction(log, "self_defense_shoot") + countAction(log, "hunt_shoot");
+		int arrowHits = countResult(log, "_shot_result", "hit");
+		int cancels = countOccurrences(log, "_draw_cancel\"");
+		Supplies remaining = supplies(k);
+		boolean stillAlive = alive(k);
+		int deaths = deaths(stillAlive, log);
+		// 死亡掉出的盾不能當作消耗耐久。
+		Integer shieldWear = deaths == 0 ? Math.max(0, initial.shieldDurability() - remaining.shieldDurability()) : null;
+		var quality = new CombatQuality(cancels, rate(cancels, shots + cancels), unconfirmed, rate(unconfirmed, swings),
+			Math.max(0, remaining.foodUsed() - initial.foodUsed()), shieldWear,
+			countAction(log, "unstuck_start"), countAction(log, "drowning_start"));
+		stats.add(new RunStat(seed, scenario, biome, trek, deaths == 0 && stillAlive, arrived, (k.agent().tick() - begin) / TestKit.TICKS_PER_SEC, minHp,
+			k.ctx.computeOnClient(mc -> mc.player.getHealth()), deaths, countAction(log, "retreat_start"),
+			countOccurrences(log, "result=disengaged"), TestKit.sumFightMetric(log, "hits_taken="), TestKit.sumFightMetric(log, "shield_blocks="),
+			TestKit.sumFightMetric(log, "kills=") + ("end_dragon_fight".equals(scenario) && objectiveMet ? 1 : 0),
+			swings, TestKit.sumFightMetric(log, "crits="), shots, arrowHits, engaged, objectiveMet, quality, writeRunLog(seed, scenario, log)));
+	}
+
+	private String writeRunLog(String seed, String scenario, String log) {
+		String target = System.getProperty("blockagent.test.benchmarkOut");
+		if (target == null || target.isBlank()) return null;
+		Path output = Path.of(target).toAbsolutePath();
+		Path logDir = output.resolveSibling(output.getFileName() + ".logs");
+		String name = (stats.size() + 1) + "-" + seed.replaceAll("[^a-zA-Z0-9_-]", "_") + "-" + scenario + ".jsonl";
+		try {
+			Files.createDirectories(logDir);
+			Files.writeString(logDir.resolve(name), log, StandardCharsets.UTF_8);
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException("寫入單場戰鬥紀錄失敗", e);
+		}
+		return output.getParent().relativize(logDir.resolve(name)).toString();
+	}
+
+	private static int deaths(boolean alive, String log) {
+		return Math.max(alive ? 0 : 1, countOccurrences(log, "死在 "));
+	}
+
+	private static Double rate(int count, int total) {
+		return total == 0 ? null : count / (double) total;
+	}
+
+	private static int countAction(String log, String action) {
+		return countOccurrences(log, "\"action\":\"" + action + "\"");
+	}
+
+	private static int countResult(String log, String actionSuffix, String value) {
+		return (int) log.lines().filter(l -> l.contains(actionSuffix + "\"") && l.contains("\"result\":\"result=" + value + " ")).count();
+	}
+
+	private static Supplies supplies(TestKit k) {
+		return k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int food = 0;
+			for (var item : BuiltInRegistries.ITEM) {
+				if (item.components().has(DataComponents.FOOD)) food += p.getStats().getValue(Stats.ITEM_USED, item);
+			}
+			int shield = remainingShield(p.getOffhandItem());
+			for (int i = 0; i < blockagent.game.Inv.MAIN_SIZE; i++) shield += remainingShield(p.getInventory().getItem(i));
+			return new Supplies(food, shield);
+		});
+	}
+
+	private static int remainingShield(ItemStack stack) {
+		return stack.is(Items.SHIELD) ? stack.getMaxDamage() - stack.getDamageValue() : 0;
 	}
 
 	// ---- 生態域與地表查詢 ----
@@ -479,8 +675,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		var me = k.ctx.computeOnClient(mc -> mc.player.position());
 		return k.server.computeOnServer(s -> {
 			int n = 0;
-			for (var t : List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.CREEPER, EntityTypes.SPIDER)) {
-				for (var _ : s.overworld().getEntities(t, x -> x.isAlive() && x.position().distanceTo(me) <= radius)) n++;
+			var player = k.me(s);
+			var level = player.level();
+			for (var e : level.getEntities(player, player.getBoundingBox().inflate(radius), x -> x instanceof Enemy && x.isAlive())) {
+				if (e.position().distanceTo(me) <= radius) n++;
 			}
 			return n;
 		});
@@ -498,10 +696,12 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	}
 
 	private static void reset(TestKit k, BlockPos at) throws Exception {
+		awaitLivingPlayer(k);
 		k.cmd("kill @e[type=!minecraft:player]");
 		k.ai.call(k.ctx, "stop");
 		k.waitUntil(20 * 10, mc -> k.agent().reflexes.active() != Reflexes.Kind.RETREAT
 			&& k.agent().reflexes.active() != Reflexes.Kind.SELF_DEFENSE);
+		k.ai.call(k.ctx, "stop");
 		k.ctx.runOnClient(mc -> k.agent().danger.clear());
 		k.onServer(s -> {
 			var p = k.me(s);
@@ -515,6 +715,12 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(30);
 		k.agent().events.drainAll();
 		TestKit.markReset(k);
+	}
+
+	/** 前一場死亡要等原版重生完成，避免用設血量跨過死亡狀態。 */
+	private static void awaitLivingPlayer(TestKit k) {
+		check(k.waitUntil(TestKit.ticks(10), mc -> mc.player != null && mc.player.isAlive() && mc.player.getHealth() > 0),
+			"下一場開始前應完成原版重生");
 	}
 
 	private static double horizDist(BlockPos a, BlockPos b) {

@@ -10,9 +10,12 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.EntityEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -90,6 +93,19 @@ public abstract class ClientPacketListenerMixin {
 		if (packet.entityId() == mc.player.getId()) a.observation.onSelfDamaged(packet.sourceCauseId());
 		if (mc.level != null && packet.sourceCauseId() == mc.player.getId()) {
 			a.archery.onDamage(mc.level, packet.sourceCauseId(), packet.sourceDirectId(), packet.entityId());
+			if (packet.sourceDirectId() == mc.player.getId() && packet.sourceType().is(DamageTypes.PLAYER_ATTACK)) {
+				a.meleeWatch.confirmAttack(packet.entityId(), a.tick(), a.log);
+			}
+		}
+	}
+
+	@Inject(method = "handleEntityEvent", at = @At("TAIL"))
+	private void blockagent$totemActivation(ClientboundEntityEventPacket packet, CallbackInfo ci) {
+		if (packet.getEventId() != EntityEvent.PROTECTED_FROM_DEATH) return;
+		Agent a = Agent.get();
+		var mc = Minecraft.getInstance();
+		if (a != null && mc.level != null && mc.player != null && packet.getEntity(mc.level) == mc.player) {
+			a.reflexes.onTotemActivation(mc.player);
 		}
 	}
 

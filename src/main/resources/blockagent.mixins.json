@@ -25,6 +25,7 @@
     "MultiPlayerGameModeMixin",
     "ScreenMixin",
     "SpellcasterIllagerAccessor",
+    "ToggleKeyMappingInvoker",
     "ToolSetMixin"
   ],
   "injectors": { "defaultRequire": 1 }

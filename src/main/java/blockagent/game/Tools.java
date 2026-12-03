@@ -1,5 +1,6 @@
 package blockagent.game;
 
+import blockagent.BlockAgentMod;
 import baritone.api.pathing.goals.GoalGetToBlock;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.AdvancementBook;
@@ -20,6 +21,7 @@ import blockagent.game.tasks.ClearAreaTask;
 import blockagent.game.tasks.CommandBlockTask;
 import blockagent.game.tasks.CommandBuildTask;
 import blockagent.game.tasks.CraftTask;
+import blockagent.game.tasks.CrystalTask;
 import blockagent.game.tasks.DigTunnelTask;
 import blockagent.game.tasks.DismountTask;
 import blockagent.game.tasks.DragonTask;
@@ -70,6 +72,7 @@ import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -87,6 +90,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -124,6 +128,12 @@ public final class Tools {
 		return ToolResult.error(ErrorCode.SESSION_ENDED, "not in a world");
 	}
 
+	private static ToolResult memorySaveError(String key, IOException e) {
+		BlockAgentMod.LOG.warn("寫入記憶失敗：{}", e.toString());
+		return ToolResult.error(ErrorCode.INTERNAL, Kv.of().put("key", key), "could not save the world's memory",
+			"check the game log and retry after fixing storage");
+	}
+
 	/** 觀察類：在世界裡就能用(包括暫停時)。 */
 	private static ToolResult observe(GameFn fn) throws Exception {
 		return ClientThread.call(() -> {
@@ -136,6 +146,17 @@ public final class Tools {
 	/** 動作類：只有 RUNNING 才能用(S8.1)。 */
 	private static ToolResult act(Agent a, GameFn fn) throws Exception {
 		return actConfirmed(a, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
+	}
+
+	private static ToolResult actExclusive(Agent a, String name, GameFn fn) throws Exception {
+		return actExclusiveConfirmed(a, name, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
+	}
+
+	private static ToolResult actExclusiveConfirmed(Agent a, String name, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
+		return actConfirmed(a, mc -> {
+			ToolResult busy = a.tasks.claim(name, false);
+			return busy == null ? fn.apply(mc) : CompletableFuture.completedFuture(busy);
+		});
 	}
 
 	private static ToolResult actConfirmed(Agent a, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
@@ -604,10 +625,11 @@ public final class Tools {
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.players(mc))));
 		t.register("get_advancements", "Your advancements as the game shows them (like the advancement screen): done/visible per tab and "
 				+ "the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones "
-				+ "deeper in a tab appear as you progress.",
+				+ "deeper in a tab appear as you progress. When truncated, repeat with the same tab/status and offset=next_offset.",
 			Hints.READ, Schema.object()
 				.enumString("tab", "Only this tab", false, AdvancementBook.VANILLA_TABS.toArray(String[]::new))
-				.enumString("status", "open: not done yet; done: ids only", false, "open", "done", "all").def("open").build(),
+				.enumString("status", "open: not done yet; done: ids only", false, "open", "done", "all").def("open")
+				.integer("offset", "Next offset from a truncated response", false).range(0, Integer.MAX_VALUE).def(0).build(),
 			args -> {
 				Args g = new Args(args);
 				String tab = g.has("tab") ? g.str("tab") : null;
@@ -620,7 +642,8 @@ public final class Tools {
 					case "all" -> AdvancementBook.Status.ALL;
 					default -> throw new Args.BadArgument("status must be open, done or all");
 				};
-				return observe(mc -> ToolResult.ok(AdvancementBook.render(Advancements.read(mc), tab, status, Observation.MAX_CHARS)));
+				int offset = g.integer("offset", 0, 0, Integer.MAX_VALUE);
+				return observe(mc -> ToolResult.ok(AdvancementBook.render(Advancements.read(mc), tab, status, Observation.MAX_CHARS, offset)));
 			});
 		t.register("get_chat", "Recent public chat, verbatim (private messages never appear).",
 			Hints.READ, Schema.object().integer("count", null, false).range(1, 100).def(20).build(),
@@ -701,16 +724,25 @@ public final class Tools {
 			Hints.IDEMPOTENT, Schema.object().string("key", "e.g. home, goal, user_prefs", true).string("value", null, true).build(),
 			args -> {
 				Args g = new Args(args);
-				String err = a.memory.put(g.str("key"), g.str("value"));
-				return err == null ? ToolResult.ok(Kv.of("OK saved").put("key", g.str("key")))
-					: ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("key", g.str("key")), err);
+				String key = g.str("key");
+				try {
+					String err = a.memory.put(key, g.str("value"));
+					return err == null ? ToolResult.ok(Kv.of("OK saved").put("key", key))
+						: ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("key", key), err);
+				} catch (IOException e) {
+					return memorySaveError(key, e);
+				}
 			});
 		t.register("memory_delete", "Delete one memory entry.", new Hints(false, true, true, false),
 			Schema.object().string("key", null, true).build(),
 			args -> {
 				String k = new Args(args).str("key");
-				return a.memory.delete(k) ? ToolResult.ok(Kv.of("OK deleted").put("key", k))
-					: ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("key", k), "no such memory entry", "memory_read to list keys");
+				try {
+					return a.memory.delete(k) ? ToolResult.ok(Kv.of("OK deleted").put("key", k))
+						: ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("key", k), "no such memory entry", "memory_read to list keys");
+				} catch (IOException e) {
+					return memorySaveError(k, e);
+				}
 			});
 
 		// ===== 計畫(S5.6) =====
@@ -807,6 +839,8 @@ public final class Tools {
 		// ===== 基本動作 =====
 		t.register("stop", "Stop the current background task.", Hints.IDEMPOTENT, Schema.object().build(),
 			args -> act(a, mc -> {
+				ToolResult busy = a.tasks.reflexBusy();
+				if (busy != null) return busy;
 				var cur = a.tasks.current();
 				if (cur != null) ToolRegistry.setCurrentTaskId(cur.id());
 				a.tasks.cancel("stopped by AI");
@@ -867,7 +901,7 @@ public final class Tools {
 		t.register("look_at", "Turn to look at a position.", Hints.IDEMPOTENT, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
-				return act(a, mc -> {
+				return actExclusive(a, "look_at", mc -> {
 					Moves.lookAt(mc.player, Vec3.atCenterOf(p));
 					return ToolResult.ok(Kv.of("OK looking").put("pos", Fmt.pos(p)).put("face", Fmt.facing(mc.player.getYRot())));
 				});
@@ -930,7 +964,7 @@ public final class Tools {
 			Hints.ACTION, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
-				ToolResult r = actConfirmed(a, mc -> useBlock(a, mc, p));
+				ToolResult r = actExclusiveConfirmed(a, "use_block", mc -> useBlock(a, mc, p));
 				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_block", 10, true, startedTaskId(r)));
 				return r;
 			});
@@ -946,10 +980,10 @@ public final class Tools {
 				ItemMatcher matcher = parseMatch(g);
 				if (rawItem.equalsIgnoreCase("none")) {
 					if (!matcher.isAny()) throw new Args.BadArgument("match cannot be used with item=none");
-					return act(a, mc -> unequip(mc, slot));
+					return actExclusive(a, "equip", mc -> unequip(mc, slot));
 				}
 				Item item = parseItem(rawItem);
-				return act(a, mc -> equip(mc, item, slot, matcher));
+				return actExclusive(a, "equip", mc -> equip(mc, item, slot, matcher));
 			});
 		taskTool(t, a, "eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
 			Hints.ACTION, Schema.object().string("item", null, false)
@@ -961,11 +995,15 @@ public final class Tools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> startEat(a, mc, item, matcher, replace));
 			});
-		t.register("attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt.",
-			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id (e.g. \"1538\") or type (e.g. zombie)", true).build(),
+		taskTool(t, a, "attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt. "
+				+ "For end_crystal, get near the pillar top first. The task finds a safe position and can place one block as cover "
+				+ "before hitting the crystal. It refuses if the blast is unsafe.",
+			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id (e.g. \"1538\") or type (e.g. zombie, end_crystal)", true),
 			args -> {
-				String target = new Args(args).strOrInt("target");
-				return act(a, mc -> attack(a, mc, target));
+				Args g = new Args(args);
+				String target = g.strOrInt("target");
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> attack(a, mc, target, replace));
 			});
 		taskTool(t, a, "hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
 				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). "
@@ -997,7 +1035,7 @@ public final class Tools {
 				int count = g.integer("count", 1, 1, 64 * 36);
 				BlockPos toward = g.has("toward_x") ? pos(g, "toward_") : null;
 				ItemMatcher matcher = parseMatch(g);
-				return act(a, mc -> {
+				return actExclusive(a, "drop", mc -> {
 					int have = Inv.countWithOffhand(mc.player, item, matcher);
 					if (have < count) return missingItem(item, have, count, matcher);
 					if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
@@ -1014,7 +1052,7 @@ public final class Tools {
 				Args g = new Args(args);
 				Item item = parseItem(g.str("item"));
 				int count = g.integer("count", 1, 1, 64 * 36);
-				return act(a, mc -> Creative.take(mc, item, count));
+				return actExclusive(a, "creative_take", mc -> Creative.take(mc, item, count));
 			});
 
 		// ===== 高階命令(S4.1、S4.4) =====
@@ -1463,11 +1501,13 @@ public final class Tools {
 						"shoot item=" + Inv.id(item) + " with a target or x,y,z (aims along the real arc and checks the line of fire)");
 				}
 				if (p == null && item == Items.ENDER_EYE) {
-					ToolResult r = act(a, mc -> throwEye(a, mc, matcher));
+					ToolResult r = actExclusive(a, "use_item", mc -> throwEye(a, mc, matcher));
 					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true, startedTaskId(r)));
 					return r;
 				}
-				return act(a, mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page));
+				GameFn use = mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page);
+				if (p == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) return act(a, use);
+				return actExclusive(a, "use_item", use);
 			});
 		taskTool(t, a, "shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
@@ -2182,17 +2222,20 @@ public final class Tools {
 		return ToolResult.ok(Kv.of("OK equipped").add(what));
 	}
 
-	static ToolResult attack(Agent a, Minecraft mc, String target) {
+	static ToolResult attack(Agent a, Minecraft mc, String target, boolean replace) {
 		LocalPlayer p = mc.player;
-		Entity e = resolveEntity(mc, target, 16, x -> x instanceof LivingEntity);
+		Entity e = resolveEntity(mc, target, 16, x -> x instanceof LivingEntity || x instanceof EndCrystal);
 		if (e == null || !e.isAlive()) return entityNotFound(target, 16);
 		Kv who = Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId());
+		if (e instanceof EndCrystal crystal) return CrystalTask.begin(a, mc, crystal, who, replace);
 		RuleGuard.Verdict v = a.guard.canAttack(e);
 		if (!v.allowed()) return ToolResult.error(v.code(), who, v.reason(), v.hint());
 		if (!p.isWithinEntityInteractionRange(e, 0)) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, who.put("dist", Math.round(e.distanceTo(p))), "out of reach",
 				"hunt it, or goto closer first");
 		}
+		ToolResult busy = a.tasks.claim("attack", replace);
+		if (busy != null) return busy;
 		Moves.lookAt(p, e.getBoundingBox().getCenter());
 		mc.gameMode.attack(p, e);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
@@ -2437,15 +2480,20 @@ public final class Tools {
 		var survey = PlantTask.survey(a, mc.level, item, c1, c2, spacing, group);
 		Kv reasons = Kv.of();
 		blockagent.core.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
-		if (survey.plant().isEmpty()) {
+		if (survey.groups().isEmpty()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)).add(reasons),
 				"no cell in this area can take " + Inv.id(item), "set the y range to the ground level, or pick another area");
 		}
-		int unit = group ? 4 : 1, have = Inv.count(mc.player, item);
-		int n = Math.min(survey.plant().size(), have / unit * unit);
-		if (n == 0) return missingItem(item, have, unit);
-		List<BlockPos> cells = survey.plant().subList(0, n).stream().map(c -> new BlockPos(c.x(), c.y(), c.z())).toList();
-		Kv pre = Kv.of().put("plant", n).putIf(n < survey.plant().size(), "short", survey.plant().size() - n)
+		int have = Inv.count(mc.player, item), needed = 0;
+		List<BlockPos> cells = new java.util.ArrayList<>();
+		for (var row : survey.groups()) {
+			needed += row.size();
+			if (needed > have) break;
+			for (var c : row) cells.add(new BlockPos(c.x(), c.y(), c.z()));
+		}
+		if (cells.isEmpty()) return missingItem(item, have, survey.groups().getFirst().size());
+		int shortage = survey.groups().stream().mapToInt(List::size).sum() - cells.size();
+		Kv pre = Kv.of().put("plant", cells.size()).putIf(shortage > 0, "short", shortage)
 			.putIf(!survey.skipped().isEmpty(), "skipped", survey.skipped().size()).add(reasons);
 		return a.tasks.start(new PlantTask(a, mc.level, item, cells), replace, pre.toString());
 	}

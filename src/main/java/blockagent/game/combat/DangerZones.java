@@ -1,6 +1,7 @@
 package blockagent.game.combat;
 
 import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.game.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -37,7 +38,7 @@ public final class DangerZones {
 	}
 
 	private static int radius(Entity e, LocalPlayer player, Entity attacker) {
-		return Threats.kind(e, false, player, attacker) == Threats.Kind.RANGED ? CombatPolicy.AVOID_RANGED_RADIUS : CombatPolicy.AVOID_MELEE_RADIUS;
+		return Threats.kind(e, false, player, attacker) == ThreatKind.RANGED ? CombatPolicy.AVOID_RANGED_RADIUS : CombatPolicy.AVOID_MELEE_RADIUS;
 	}
 
 	public void setIgnoredEntity(int entityId) {

@@ -64,11 +64,14 @@ public final class Args {
 	}
 
 	public long positiveLong(String k) {
-		JsonElement e = need(k);
+		return positiveInteger(need(k), k, Long.MAX_VALUE);
+	}
+
+	private static long positiveInteger(JsonElement e, String k, long max) {
 		if (e instanceof JsonPrimitive p && p.isNumber()) {
 			try {
 				long value = p.getAsBigDecimal().longValueExact();
-				if (value > 0) return value;
+				if (value > 0 && value <= max) return value;
 			} catch (ArithmeticException | NumberFormatException ignored) {
 				// 統一回報型別與範圍錯誤
 			}
@@ -122,11 +125,8 @@ public final class Args {
 		if (!e.isJsonObject()) throw new BadArgument(k + " must be an object {item_id: count}");
 		Map<String, Integer> m = new LinkedHashMap<>();
 		for (var en : e.getAsJsonObject().entrySet()) {
-			JsonElement v = en.getValue();
-			if (!v.isJsonPrimitive() || !v.getAsJsonPrimitive().isNumber() || v.getAsInt() < 1) {
-				throw new BadArgument(k + "." + en.getKey() + " must be a positive integer");
-			}
-			m.put(en.getKey(), v.getAsInt());
+			long count = positiveInteger(en.getValue(), k + "." + en.getKey(), Integer.MAX_VALUE);
+			m.put(en.getKey(), (int) count);
 		}
 		if (m.isEmpty()) throw new BadArgument(k + " must not be empty");
 		return m;

@@ -96,6 +96,20 @@ public final class Inv {
 		return false;
 	}
 
+	/** 主背包能收到多少同物品且同元件的物品，供一次不可拆分的取貨使用。 */
+	public static int mainCapacity(Player p, ItemStack stack) {
+		if (stack.isEmpty()) return 0;
+		int capacity = 0;
+		for (int i = 0; i < MAIN_SIZE; i++) {
+			ItemStack current = p.getInventory().getItem(i);
+			if (current.isEmpty()) capacity += stack.getMaxStackSize();
+			else if (ItemStack.isSameItemSameComponents(current, stack)) {
+				capacity += Math.max(0, current.getMaxStackSize() - current.getCount());
+			}
+		}
+		return capacity;
+	}
+
 	public static Map<String, Integer> summary(Player p) {
 		Map<String, Integer> m = new LinkedHashMap<>();
 		for (int i = 0; i < MAIN_SIZE; i++) {
@@ -431,11 +445,19 @@ public final class Inv {
 	 * 指定耐久偏好時先比耐久偏好再比挖掘速度，否則先比正確工具與挖掘速度。
 	 */
 	public static int findBestMiningTool(Player p, BlockState state, ItemMatcher matcher, boolean includeOffhand) {
+		return findMatchingMiningTool(p, state, matcher, includeOffhand ? MAIN_SIZE + 1 : MAIN_SIZE);
+	}
+
+	/** 僅掃描快捷列(0–8)找符合 {@code matcher} 且可開採 {@code state} 的最佳工具格(供 ToolSetMixin 使用)。 */
+	public static int findHotbarMiningTool(Player p, BlockState state, ItemMatcher matcher) {
+		return findMatchingMiningTool(p, state, matcher, 9);
+	}
+
+	private static int findMatchingMiningTool(Player p, BlockState state, ItemMatcher matcher, int limit) {
 		int bestIdx = -1;
 		ItemStack bestStack = ItemStack.EMPTY;
 		ItemMatcher.ItemInfo bestInfo = null;
 		boolean hasPref = matcher != null && matcher.durPref() != ItemMatcher.DurPref.NONE;
-		int limit = includeOffhand ? MAIN_SIZE + 1 : MAIN_SIZE;
 		for (int i = 0; i < limit; i++) {
 			int idx = i == MAIN_SIZE ? OFFHAND_SLOT : i;
 			ItemStack s = stackAt(p, idx);
@@ -460,42 +482,6 @@ public final class Inv {
 			}
 			if (better) {
 				bestIdx = idx;
-				bestStack = s;
-			}
-		}
-		return bestIdx;
-	}
-
-	/** 僅掃描快捷列(0–8)找符合 {@code matcher} 且可開採 {@code state} 的最佳工具格(供 ToolSetMixin 使用)。 */
-	public static int findHotbarMiningTool(Player p, BlockState state, ItemMatcher matcher) {
-		int bestIdx = -1;
-		ItemStack bestStack = ItemStack.EMPTY;
-		ItemMatcher.ItemInfo bestInfo = null;
-		boolean hasPref = matcher != null && matcher.durPref() != ItemMatcher.DurPref.NONE;
-		Inventory inv = p.getInventory();
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = inv.getItem(i);
-			if (!canMineWithTool(s, state, matcher)) continue;
-			if (bestIdx < 0) {
-				bestIdx = i;
-				bestStack = s;
-				if (hasPref) bestInfo = infoOf(s);
-				continue;
-			}
-			boolean better;
-			if (hasPref) {
-				ItemMatcher.ItemInfo info = infoOf(s);
-				int cmp = matcher.comparePreference(info, bestInfo);
-				better = cmp < 0 || (cmp == 0 && s.getDestroySpeed(state) > bestStack.getDestroySpeed(state) + 0.01f);
-				if (better) bestInfo = info;
-			} else {
-				boolean curCorrect = s.isCorrectToolForDrops(state);
-				boolean bestCorrect = bestStack.isCorrectToolForDrops(state);
-				better = (curCorrect && !bestCorrect)
-					|| (curCorrect == bestCorrect && s.getDestroySpeed(state) > bestStack.getDestroySpeed(state) + 0.01f);
-			}
-			if (better) {
-				bestIdx = i;
 				bestStack = s;
 			}
 		}

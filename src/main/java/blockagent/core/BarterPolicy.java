@@ -20,7 +20,7 @@ public final class BarterPolicy {
 	/** 停下的原因；{@link #NONE} 表示繼續給下一個。 */
 	public enum Stop {
 		NONE(null), DONE(null), GONE("piglin_gone"), ANGRY("piglin_angry"), OUT_OF_GOLD("out_of_gold"),
-		INVENTORY_FULL("inventory_full"), REFUSED("refused"), NO_LOOT("no_loot");
+		INVENTORY_FULL("inventory_full"), REFUSED("refused"), NO_LOOT("no_loot"), LOOT_LEFT_BEHIND("loot_left_behind");
 
 		/** 回報給 AI 的 {@code stopped=} 值；正常做完是 null。 */
 		public final String key;

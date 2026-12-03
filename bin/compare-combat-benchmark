@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Compare two BlockAgent combat benchmark reports."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+
+
+def load_runs(path):
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if report.get("version") != 2 or not report.get("runs"):
+        raise ValueError(f"{path}: expected a non-empty version 2 combat report")
+    counts = Counter()
+    runs = {}
+    for run in report["runs"]:
+        label = run["seed"], run["scenario"]
+        counts[label] += 1
+        runs[(*label, counts[label])] = run
+    return runs
+
+
+def verdict(before, after):
+    if not before["engaged"] or not after["engaged"]:
+        return "no comparable encounter"
+    for key in ("survived", "objectiveMet", "minHp", "endHp"):
+        before_value = round(before[key], 1)
+        after_value = round(after[key], 1)
+        if before_value != after_value:
+            return "improved" if after_value > before_value else "regressed"
+    return "same"
+
+
+def delta(before, after, key, digits=0):
+    if before.get(key) is None or after.get(key) is None:
+        return "—"
+    change = round(after[key] - before[key], digits)
+    return f"{change or 0:+.{digits}f}"
+
+
+def compare(baseline, candidate):
+    before, after = load_runs(baseline), load_runs(candidate)
+    counts = Counter()
+    print("| Seed | Scenario | Run | Outcome | Objective Δ | Min HP Δ | End HP Δ | Seconds Δ | Draw cancels Δ | Unconfirmed swings Δ | Food Δ | Shield wear Δ | Unstuck Δ | Drowning Δ |")
+    print("|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for key in sorted(before.keys() | after.keys()):
+        seed, scene, repeat = key
+        if key not in before or key not in after:
+            counts["unpaired"] += 1
+            label = "missing from baseline" if key not in before else "missing from candidate"
+            print("| " + " | ".join([seed, scene, str(repeat), label, *(["—"] * 10)]) + " |")
+            continue
+        base, changed = before[key], after[key]
+        label = verdict(base, changed)
+        counts[label] += 1
+        values = [seed, scene, str(repeat), label, delta(base, changed, "objectiveMet"), delta(base, changed, "minHp", 1), delta(base, changed, "endHp", 1),
+                  delta(base, changed, "secs")]
+        base_quality, changed_quality = base["quality"], changed["quality"]
+        for metric in ("drawCancelled", "meleeUnconfirmed", "foodUsed", "shieldDurabilityUsed", "unstuck", "drowning"):
+            if metric == "shieldDurabilityUsed" and not (base["survived"] and changed["survived"]):
+                values.append("—")
+            else:
+                values.append(delta(base_quality, changed_quality, metric))
+        print("| " + " | ".join(values) + " |")
+    print()
+    print(", ".join(f"{n} {label}" for label, n in sorted(counts.items())))
+    return 1 if counts["unpaired"] else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    args = parser.parse_args()
+    try:
+        return compare(args.baseline, args.candidate)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

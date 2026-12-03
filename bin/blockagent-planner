@@ -17,25 +17,29 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import uuid
 
 
 TIMEOUT = 120
 REQUEST_LIMIT = 4000
 SNAPSHOT_LIMIT = 12000
 GAME_TIMEOUT = 10
+DELIVERY_ATTEMPTS = 3
+RECENT_REQUESTS = 16
 TOOL = {
     "name": "request_plan",
     "description": ("請規劃模型定一份計畫。立刻回傳 pending，不用等；約 10 到 60 秒後結果以 plan_ready 或 plan_stale "
                     "(失敗時 plan_failed)事件送到 wait_events。只有 plan_ready 會更新目前計畫(plan 工具)。"
                     "你的狀態、背包、記憶、目前計畫和最近的失敗會自動附上，只要寫目標；"
                     "還沒有目標(剛開始或計畫做完)時不寫 goal，由規劃模型挑下一個目標。"
-                    "有快照看不出的考量(使用者或朋友的要求、你的判斷)再寫 context。"),
+                    "有快照看不出的考量(使用者或朋友的要求、你的判斷)再寫 context。沒有收到事件時，只傳原回應的 request_id 查詢結果。"),
     "inputSchema": {
         "type": "object",
         "properties": {
             "goal": {"type": "string", "description": "要規劃的目標；不寫就由規劃模型挑"},
             "context": {"type": "string", "description": "快照看不出、但跟決策有關的事"},
             "recent_failures": {"type": "string", "description": "試過的方法和結果"},
+            "request_id": {"type": "string", "description": "補查已送出的請求；與其他參數互斥"},
         },
         "additionalProperties": False,
     },
@@ -73,9 +77,11 @@ class PlannerError(Exception):
 
 def checked_request(args):
     if not isinstance(args, dict) or not set(args) <= TOOL["inputSchema"]["properties"].keys():
-        raise PlannerError("INVALID_ARGUMENT", "只能提供 goal、context 和 recent_failures。")
+        raise PlannerError("INVALID_ARGUMENT", "只能提供 goal、context、recent_failures，或單獨提供 request_id。")
     if not all(isinstance(value, str) for value in args.values()):
         raise PlannerError("INVALID_ARGUMENT", "規劃資料必須是文字。")
+    if "request_id" in args and (len(args) != 1 or not re.fullmatch("[0-9a-f]{32}", args["request_id"])):
+        raise PlannerError("INVALID_ARGUMENT", "補查時只能提供原回應的 request_id。")
     if "goal" in args and (not args["goal"].strip() or len(args["goal"]) > 500):
         raise PlannerError("INVALID_ARGUMENT", "goal 不寫或寫 1 到 500 字元。")
     if sum(map(len, args.values())) > REQUEST_LIMIT:
@@ -292,7 +298,9 @@ class GameBridge:
         return snapshot[:SNAPSHOT_LIMIT], basis
 
     def deliver(self, payload):
-        self._request("/result", payload)
+        response = self._request("/result", payload)
+        if not isinstance(response, dict) or response.get("ok") is not True:
+            raise ValueError("game did not acknowledge planner result")
 
 
 def tool_result(payload, is_error=False):
@@ -329,6 +337,7 @@ class Server:
         self.bridge = bridge
         self.out = out
         self.pending = None
+        self.requests = {}
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.write_lock = threading.Lock()
 
@@ -338,7 +347,7 @@ class Server:
         with self.write_lock:
             print(json.dumps(response, ensure_ascii=False), file=self.out, flush=True)
 
-    def run_plan(self, args):
+    def run_plan(self, args, request_id):
         """背景執行：讀快照、問規劃模型、把結果(或失敗原因)送回遊戲。"""
         started = time.monotonic()
         usage = {}
@@ -361,16 +370,40 @@ class Server:
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, http.client.HTTPException):
             outcome = "INTERNAL"
             payload = {"goal": goal, "error": {"code": outcome, "message": "規劃服務設定錯誤。"}}
+        payload = dict(payload, request_id=request_id)
         if basis is not None:
             payload["basis"] = basis
-        delivered = True
-        try:
-            self.bridge.deliver(payload)
-        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
-            delivered = False
+        status = self.deliver_result(payload)
         log_usage({"time": int(time.time()), "cli": self.cli, "model": self.model,
                    "duration_ms": round((time.monotonic() - started) * 1000),
-                   "result": outcome, "delivered": delivered, "usage": usage})
+                   "result": outcome, "delivered": status == "delivered", "usage": usage})
+        return {"request_id": request_id, "status": status,
+                "result": {key: value for key, value in payload.items() if key not in ("basis", "request_id")}}
+
+    def deliver_result(self, payload):
+        for attempt in range(DELIVERY_ATTEMPTS):
+            if attempt:
+                time.sleep(0.25 * attempt)
+            try:
+                self.bridge.deliver(payload)
+                return "delivered"
+            except urllib.error.HTTPError as exc:
+                if exc.code < 500:
+                    return "delivery_rejected"
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+        return "delivery_failed"
+
+    def request_status(self, request_id):
+        future = self.requests.get(request_id)
+        if future is None:
+            return error_result("NOT_FOUND", "這個規劃請求不在目前程序的最近紀錄中。")
+        if not future.done():
+            return tool_result({"request_id": request_id, "status": "pending"})
+        try:
+            return tool_result(future.result())
+        except Exception:
+            return error_result("INTERNAL", "無法讀取這個規劃請求的結果。")
 
     def dispatch(self, request):
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
@@ -406,12 +439,19 @@ class Server:
         except PlannerError as exc:
             self.send(ident, error_result(exc.code, str(exc)))
             return
+        if "request_id" in args:
+            self.send(ident, self.request_status(args["request_id"]))
+            return
         if self.pending is not None and not self.pending.done():
             self.send(ident, error_result("BUSY", "已有一個規劃請求進行中，結果會以規劃事件送到 wait_events。"))
             return
-        self.pending = self.pool.submit(self.run_plan, args)
-        self.send(ident, tool_result({"status": "pending", "message": (
-            "規劃中。不用等：先做安全、跟目標有關的事，結果會以 plan_ready、plan_stale 或 plan_failed 事件送到 wait_events。")}))
+        request_id = uuid.uuid4().hex
+        self.pending = self.pool.submit(self.run_plan, args, request_id)
+        self.requests[request_id] = self.pending
+        while len(self.requests) > RECENT_REQUESTS:
+            del self.requests[next(iter(self.requests))]
+        self.send(ident, tool_result({"status": "pending", "request_id": request_id, "message": (
+            "規劃中。先做安全、跟目標有關的事，結果會送到 wait_events；沒收到事件時用 request_id 補查。")}))
 
     def serve(self):
         with self.pool:

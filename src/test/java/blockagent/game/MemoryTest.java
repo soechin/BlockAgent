@@ -3,6 +3,7 @@ package blockagent.game;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -38,7 +39,7 @@ class MemoryTest {
 	}
 
 	@Test
-	void rejectsOversizedEntriesWithoutChangingAnything() {
+	void rejectsOversizedEntriesWithoutChangingAnything() throws IOException {
 		Memory m = new Memory();
 		m.load(tmp.resolve("memory.json"));
 		assertNotNull(m.put("", "x"));
@@ -55,6 +56,30 @@ class MemoryTest {
 		assertNotNull(m.put("k", "x".repeat(Memory.MAX_VALUE)), "覆蓋成更長的值也會超過");
 		assertEquals("舊值", m.all().get("k"), "超過時保留舊值");
 		assertEquals(before, m.size());
+	}
+
+	@Test
+	void failedSaveLeavesPreviousContentsAvailable() throws IOException {
+		Path file = tmp.resolve("memory.json");
+		Memory memory = new Memory();
+		memory.load(file);
+		assertNull(memory.put("home", "old"));
+		Files.delete(file);
+		Files.createDirectory(file);
+		Path child = Files.writeString(file.resolve("keep"), "unrelated");
+
+		assertThrows(IOException.class, () -> memory.put("home", "new"));
+		assertThrows(IOException.class, () -> memory.put("new", "new"));
+		assertThrows(IOException.class, () -> memory.delete("home"));
+		assertEquals(Map.of("home", "old"), memory.all());
+		assertEquals("unrelated", Files.readString(child));
+
+		Files.delete(child);
+		Files.delete(file);
+		assertNull(memory.put("home", "new"));
+		Memory reloaded = new Memory();
+		reloaded.load(file);
+		assertEquals(Map.of("home", "new"), reloaded.all());
 	}
 
 	@Test

@@ -1,15 +1,13 @@
 package blockagent.game;
 
 import blockagent.core.AdvancementBook;
-import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.advancements.AdvancementProgress;
-import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -20,29 +18,27 @@ final class Advancements {
 	private Advancements() {
 	}
 
-	/** 依分頁根節點往下走，保持原版樹狀順序；沒有 {@code DisplayInfo} 的(配方進度)不列。 */
+	/** 從客戶端目前的進度索引讀取，依 ID 排序；沒有 {@code DisplayInfo} 的配方進度不列。 */
 	static List<AdvancementBook.Entry> read(Minecraft mc) {
 		var connection = mc.getConnection();
 		if (connection == null) return List.of();
 		var client = connection.getAdvancements();
 		List<AdvancementBook.Entry> out = new ArrayList<>();
-		for (AdvancementNode root : client.tree().roots()) {
-			walk(root, AdvancementBook.tabOf(root.holder().id().toString()), client.progress(), out);
+		var progress = client.progress();
+		var nodes = client.tree().nodes().stream()
+			.sorted(Comparator.comparing(node -> node.holder().id())).toList();
+		for (var node : nodes) {
+			var adv = node.advancement();
+			adv.display().ifPresent(display -> {
+				AdvancementProgress p = progress.get(node.holder());
+				Set<String> doneCriteria = new HashSet<>();
+				if (p != null) p.getCompletedCriteria().forEach(doneCriteria::add);
+				String tab = AdvancementBook.tabOf(node.root().holder().id().toString());
+				out.add(new AdvancementBook.Entry(AdvancementBook.shortId(node.holder().id().toString()), tab,
+					display.type().getSerializedName(), display.description().getString(), adv.requirements().requirements(),
+					doneCriteria, p != null && p.isDone()));
+			});
 		}
 		return out;
-	}
-
-	private static void walk(AdvancementNode node, String tab, Map<AdvancementHolder, AdvancementProgress> progress,
-							 List<AdvancementBook.Entry> out) {
-		var adv = node.advancement();
-		adv.display().ifPresent(d -> {
-			AdvancementProgress p = progress.get(node.holder());
-			Set<String> doneCriteria = new HashSet<>();
-			if (p != null) p.getCompletedCriteria().forEach(doneCriteria::add);
-			out.add(new AdvancementBook.Entry(AdvancementBook.shortId(node.holder().id().toString()), tab,
-				d.type().getSerializedName(), d.description().getString(), adv.requirements().requirements(),
-				doneCriteria, p != null && p.isDone()));
-		});
-		for (AdvancementNode child : node.children()) walk(child, tab, progress, out);
 	}
 }

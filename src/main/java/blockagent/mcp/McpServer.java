@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -62,6 +63,9 @@ public final class McpServer implements AutoCloseable {
 	// 規劃服務用的端點(S11.7)：另一把 token，只能讀規劃快照、送回規劃結果，不能呼叫工具
 	private volatile String planToken;
 	private volatile PlanBridge planBridge;
+	/** 保留足夠的近期請求，以確認規劃服務在 HTTP 回應遺失後重送的結果。 */
+	private static final int PLAN_RECEIPTS = 64;
+	private final LinkedHashSet<String> acceptedPlans = new LinkedHashSet<>();
 	// AI 端的活動(S8.3)：目前 session 的最後一次請求時間和進行中的工具呼叫數
 	private volatile LongSupplier clockNanos = System::nanoTime;
 	private volatile long lastActivityNanos;
@@ -279,7 +283,7 @@ public final class McpServer implements AutoCloseable {
 			}
 			String err;
 			try {
-				err = bridge.accept(result);
+				err = acceptPlanOnce(bridge, result);
 			} catch (RuntimeException e) {
 				LOG.error("規劃結果處理失敗", e);
 				send(ex, 500, null);
@@ -292,6 +296,24 @@ public final class McpServer implements AutoCloseable {
 			JsonObject ok = new JsonObject();
 			ok.addProperty("ok", true);
 			send(ex, 200, ok);
+		}
+	}
+
+	private String acceptPlanOnce(PlanBridge bridge, JsonObject result) {
+		JsonElement id = result.get("request_id");
+		if (id == null) return bridge.accept(result);
+		if (!id.isJsonPrimitive() || !id.getAsJsonPrimitive().isString() || !id.getAsString().matches("[0-9a-f]{32}")) {
+			return "invalid request_id";
+		}
+		String requestId = id.getAsString();
+		synchronized (acceptedPlans) {
+			if (acceptedPlans.contains(requestId)) return null;
+			String error = bridge.accept(result);
+			if (error == null) {
+				acceptedPlans.add(requestId);
+				if (acceptedPlans.size() > PLAN_RECEIPTS) acceptedPlans.removeFirst();
+			}
+			return error;
 		}
 	}
 

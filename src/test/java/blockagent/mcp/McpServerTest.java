@@ -115,6 +115,12 @@ class McpServerTest {
 			HttpResponse.BodyHandlers.ofString()).statusCode());
 		assertEquals(1, accepted.size());
 
+		var retryable = postResult.copy().POST(HttpRequest.BodyPublishers.ofString(
+			"{\"goal\":\"mine\",\"steps\":[\"a\"],\"request_id\":\"0123456789abcdef0123456789abcdef\"}")).build();
+		assertEquals(200, http.send(retryable, HttpResponse.BodyHandlers.ofString()).statusCode());
+		assertEquals(200, http.send(retryable, HttpResponse.BodyHandlers.ofString()).statusCode());
+		assertEquals(2, accepted.size(), "同一個請求重送只套用一次");
+
 		// 規劃 token 不能拿來呼叫 MCP 或查狀態
 		assertEquals(401, post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null, "Bearer " + planToken, null).statusCode());
 		assertEquals(401, http.send(HttpRequest.newBuilder(URI.create(base + "/status")).header("Authorization", "Bearer " + planToken).GET().build(),
@@ -351,6 +357,17 @@ class McpServerTest {
 		assertThrows(IllegalStateException.class, () -> Schema.object().range(0, 1));
 	}
 
+	@Test
+	void itemCountsRejectsFractionalAndOutOfRangeNumbers() {
+		for (String value : java.util.List.of("1.5", "0", "-1", "2147483648", "4294967297", "\"1\"")) {
+			var json = JsonParser.parseString("{\"items\":{\"bread\":" + value + "}}").getAsJsonObject();
+			var error = assertThrows(Args.BadArgument.class, () -> new Args(json).itemCounts("items"), value);
+			assertTrue(error.getMessage().contains("items.bread"), error.getMessage());
+		}
+		var json = JsonParser.parseString("{\"items\":{\"bread\":1.0,\"carrot\":2147483647}}").getAsJsonObject();
+		assertEquals(java.util.Map.of("bread", 1, "carrot", Integer.MAX_VALUE), new Args(json).itemCounts("items"));
+	}
+
 	/** S3.0a、S3.0d：KV 的引號規則，以及 ERR 行的錯誤碼、資料、原因和 hint。 */
 	@Test
 	void kvAndErrorLine() {
@@ -392,6 +409,27 @@ class McpServerTest {
 		JsonObject o = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
 		assertEquals(1234, o.get("port").getAsInt());
 		assertEquals(token, o.get("token").getAsString());
+	}
+
+	@Test
+	void runtimeFileDeleteRequiresTheCurrentOwner(@TempDir Path dir) throws Exception {
+		String oldToken = McpServer.newToken();
+		String newToken = McpServer.newToken();
+		Path file = RuntimeFile.write(dir, 1234, oldToken);
+		RuntimeFile.write(dir, 2345, newToken);
+
+		RuntimeFile.delete(dir, oldToken);
+		var newer = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+		assertEquals(2345, newer.get("port").getAsInt());
+
+		newer.addProperty("pid", ProcessHandle.current().pid() + 1);
+		Files.writeString(file, newer.toString());
+		RuntimeFile.delete(dir, newToken);
+		assertTrue(Files.exists(file), "另一個程序的連線檔不能被刪除");
+
+		RuntimeFile.write(dir, 2345, newToken);
+		RuntimeFile.delete(dir, newToken);
+		assertFalse(Files.exists(file), "只有目前擁有者可以移除連線檔");
 	}
 
 	/** R14：ToolRegistry 捕獲 Args.BadArgument 與內部例外時呼叫 onError，且 onError 自己丟例外不影響回傳。 */

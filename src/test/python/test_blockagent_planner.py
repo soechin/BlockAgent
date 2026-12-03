@@ -104,11 +104,37 @@ class PlannerTest(unittest.TestCase):
         self.assertFalse(rows[2]["isError"])
         self.assertEqual("BUSY", json.loads(rows[3]["content"][0]["text"])["code"])
         self.assertEqual([dict(REQUEST, game_snapshot="[self]\nhp=20")], seen)
-        self.assertEqual([dict(PLAN, goal="蓋屋", basis={"world": 1, "revision": 2})], bridge.delivered)
+        request_id = json.loads(rows[2]["content"][0]["text"])["request_id"]
+        self.assertEqual([dict(PLAN, goal="蓋屋", basis={"world": 1, "revision": 2}, request_id=request_id)], bridge.delivered)
+        self.assertEqual("delivered", json.loads(server.request_status(request_id)["content"][0]["text"])["status"])
         record = log.call_args.args[0]
         self.assertEqual({"input_tokens": 11}, record["usage"])
         self.assertTrue(record["delivered"])
         self.assertNotIn("context", record)
+
+    def test_retries_a_lost_delivery_and_keeps_results_available(self):
+        bridge = FakeBridge("[self]\nhp=20")
+        with patch.object(bridge, "deliver", side_effect=[TimeoutError("response lost"), None]) as send:
+            server = planner.Server("gpt-6.2-sol", lambda model, req, usage: PLAN, bridge, io.StringIO())
+            with patch.object(planner, "log_usage"), patch.object(planner.time, "sleep"):
+                with server.pool:
+                    server.call(1, {"name": "request_plan", "arguments": {}})
+            sent = send.call_args_list
+            self.assertEqual(2, len(sent))
+            self.assertEqual(sent[0], sent[1])
+            request_id = sent[0].args[0]["request_id"]
+            server.call(2, {"name": "request_plan", "arguments": {"request_id": request_id}})
+            result = json.loads(json.loads(server.out.getvalue().splitlines()[-1])["result"]["content"][0]["text"])
+            self.assertEqual({"request_id": request_id, "status": "delivered", "result": PLAN}, result)
+        with patch.object(bridge, "deliver", side_effect=OSError("offline")):
+            server = planner.Server("gpt-6.2-sol", lambda model, req, usage: PLAN, bridge, io.StringIO())
+            with patch.object(planner, "log_usage"), patch.object(planner.time, "sleep"):
+                with server.pool:
+                    server.call(1, {"name": "request_plan", "arguments": {}})
+            pending = json.loads(json.loads(server.out.getvalue())["result"]["content"][0]["text"])
+            recovered = json.loads(server.request_status(pending["request_id"])["content"][0]["text"])
+            self.assertEqual("delivery_failed", recovered["status"])
+            self.assertEqual(PLAN, recovered["result"])
 
     def test_failures_are_delivered_as_errors(self):
         def backend(model, request, usage):
@@ -119,7 +145,7 @@ class PlannerTest(unittest.TestCase):
         bridge.fail_delivery = True
         server = planner.Server("gpt-6.2-sol", backend, bridge, io.StringIO())
         with patch.object(planner, "log_usage") as log:
-            server.run_plan({"goal": "找村莊"})
+            server.run_plan({"goal": "找村莊"}, "1" * 32)
         self.assertEqual("TIMEOUT", bridge.delivered[0]["error"]["code"])
         self.assertEqual("找村莊", bridge.delivered[0]["goal"])
         self.assertEqual("TIMEOUT", log.call_args.args[0]["result"])
@@ -132,8 +158,8 @@ class PlannerTest(unittest.TestCase):
         bridge = FakeBridge("[self]\nhp=20")
         server = planner.Server("gpt-6.2-sol", backend, bridge, io.StringIO())
         with patch.object(planner, "log_usage"):
-            server.run_plan({})
-            server.run_plan({"goal": "蓋屋"})
+            server.run_plan({}, "1" * 32)
+            server.run_plan({"goal": "蓋屋"}, "1" * 32)
         self.assertEqual(["挖到鑽石", "蓋屋"], [payload["goal"] for payload in bridge.delivered])
 
         def failing(model, request, usage):
@@ -141,7 +167,7 @@ class PlannerTest(unittest.TestCase):
 
         bridge = FakeBridge(None)
         with patch.object(planner, "log_usage"):
-            planner.Server("gpt-6.2-sol", failing, bridge, io.StringIO()).run_plan({})
+            planner.Server("gpt-6.2-sol", failing, bridge, io.StringIO()).run_plan({}, "1" * 32)
         self.assertEqual("下一個目標", bridge.delivered[0]["goal"])
 
     def test_http_exceptions_do_not_drop_usage_log(self):
@@ -158,7 +184,7 @@ class PlannerTest(unittest.TestCase):
 
         server = planner.Server("gpt-6.2-sol", backend, BrokenHttpBridge(), io.StringIO())
         with patch.object(planner, "log_usage") as log:
-            server.run_plan({"goal": "過夜"})
+            server.run_plan({"goal": "過夜"}, "1" * 32)
         self.assertEqual("ok", log.call_args.args[0]["result"])
         self.assertFalse(log.call_args.args[0]["delivered"])
 

@@ -1,11 +1,13 @@
 package blockagent.game;
 
+import blockagent.core.CrystalCover;
 import blockagent.core.Event;
 import blockagent.core.Hazards;
 import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.BuildTask;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -128,11 +130,24 @@ public final class RuleGuard {
 
 	/** 目前維度的這格是不是自己的。 */
 	public boolean isOwned(BlockPos pos) {
-		return agent.ledger.isOwned(currentDim(), pos.asLong());
+		Level level = Minecraft.getInstance().level;
+		return level != null && isOwned(level, pos);
 	}
 
 	public boolean isOwned(Level level, BlockPos pos) {
-		return agent.ledger.isOwned(dim(level), pos.asLong());
+		return isOwned(level, pos, level.getBlockState(pos));
+	}
+
+	/** 方塊轉換後仍可用轉換前的狀態核對帳本。 */
+	public boolean isOwned(Level level, BlockPos pos, BlockState state) {
+		return isOwned(dim(level), pos.asLong(), state);
+	}
+
+	private boolean isOwned(String dim, long pos, BlockState state) {
+		String owned = agent.ledger.ownedBlockId(dim, pos);
+		if (owned == null || state.isAir()) return false;
+		String current = blockId(state);
+		return owned.equals(current) || blockagent.game.tasks.FarmTask.sameStem(owned, current);
 	}
 
 	/** 這格可以破壞嗎？Baritone 的路徑規劃執行緒也會呼叫(目前所在的維度)，所以只讀不改。 */
@@ -152,7 +167,7 @@ public final class RuleGuard {
 		if (agent.tasks.current() instanceof blockagent.game.tasks.NetherPortalTask portal && portal.keeps(x, y, z)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the portal being lit");
 		}
-		if (agent.ledger.isOwned(dim, OwnershipLedger.pack(x, y, z))) return Verdict.ALLOW;
+		if (isOwned(dim, OwnershipLedger.pack(x, y, z), state)) return Verdict.ALLOW;
 		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "obsidian at " + x + "," + y + "," + z
 				+ " is part of a nether portal frame; cannot break", "keep portal frames intact so the way back stays open");
@@ -225,6 +240,15 @@ public final class RuleGuard {
 			return placed.getValue(BlockStateProperties.BED_PART) == BedPart.FOOT ? pos.relative(toHead) : pos.relative(toHead.getOpposite());
 		}
 		return null;
+	}
+
+	/** 床的原版使用規則若會破壞床，禁止觸發該互動。 */
+	public Verdict canUseWithoutItem(Level level, BlockPos pos, BlockState state) {
+		var rule = Observation.bedRule(level, pos, state);
+		if (rule != null && rule.destroyOnUse()) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "this bed cannot be used safely here");
+		}
+		return Verdict.ALLOW;
 	}
 
 	public Verdict canPlaceForBuild(Level level, BlockPos pos, Item item) {
@@ -309,6 +333,7 @@ public final class RuleGuard {
 					"use an axe or another item");
 			}
 		}
+		if (target instanceof EndCrystal crystal && mc.player != null) return canMeleeCrystal(mc.player, crystal);
 		return Verdict.ALLOW;
 	}
 
@@ -346,26 +371,71 @@ public final class RuleGuard {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(hit.entity()) + " is in the projectile's path",
 				"move so the line of fire is clear");
 		}
+		if (hit.entity() != null || hit.block() != null) {
+			Verdict splash = canSplashPotion(p, hit.at(), weapon);
+			if (!splash.allowed()) return splash;
+		}
 		if (hit.entity() instanceof EndCrystal crystal) return canShootCrystal(p, crystal);
 		if (hit.block() == null) return Verdict.ALLOW;
 		return canProjectileHit(p.level(), hit.block(), weapon.getItem() instanceof net.minecraft.world.item.TridentItem, hasFlame(weapon));
 	}
 
-	/** 26.3 EndCrystal.hurtServer 的威力為 6，ServerExplosion.hurtEntities 以威力 × 2 為範圍。 */
-	private static final double CRYSTAL_POWER = 6;
-	public static final double CRYSTAL_HURT_RADIUS = CRYSTAL_POWER * 2;
+	/** 26.3 ThrownSplashPotion 的半徑為 4；滯留雲初始半徑 3，多留 1 格。 */
+	public static final double POTION_AREA_RADIUS = 4;
+	/** 26.3 ThrownSplashPotion 在撞擊點上下各擴張 2 格。 */
+	public static final double POTION_AREA_HEIGHT = 2;
+
+	public static Verdict canSplashPotion(Player p, Vec3 impact, ItemStack stack) {
+		if (!(stack.getItem() instanceof net.minecraft.world.item.ThrowablePotionItem) || harmlessPotion(stack)) return Verdict.ALLOW;
+		double radius = POTION_AREA_RADIUS;
+		AABB area = new AABB(impact, impact).inflate(radius, POTION_AREA_HEIGHT, radius);
+		if (p.getBoundingBox().intersects(area) && p.position().distanceToSqr(impact) < radius * radius) {
+			return Verdict.deny(ErrorCode.INVALID_ARGUMENT, "you would be inside the harmful potion's area", "step back or aim farther");
+		}
+		for (Entity e : p.level().getEntities(p, area, RuleGuard::isProtectedEntity)) {
+			if (e.position().distanceToSqr(impact) < radius * radius) {
+				return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(e) + " is within the harmful potion's area",
+					"aim where no player, pet or villager is close");
+			}
+		}
+		return Verdict.ALLOW;
+	}
+
+	/** 26.3 ServerExplosion.hurtEntities 以爆炸威力 × 2 為傷害半徑。 */
+	public static final double CRYSTAL_HURT_RADIUS = Hazards.CRYSTAL_POWER * 2;
 	private static final int CRYSTAL_BLOCK_RADIUS = 10;
 	private static final double CRYSTAL_UNBREAKABLE = 26;
 
 	public Verdict canShootCrystal(Player shooter, EndCrystal crystal) {
-		Level level = shooter.level();
-		Vec3 center = crystal.position();
-		if (Hazards.explosionTouches(CRYSTAL_POWER, shooter.position().distanceTo(center))) {
+		if (Hazards.explosionTouches(Hazards.CRYSTAL_POWER, shooter.position().distanceTo(crystal.position()))) {
 			return Verdict.deny(ErrorCode.INVALID_ARGUMENT, "too close to the end crystal; it explodes when hit",
 				"step back to more than 12 blocks");
 		}
+		return crystalBlastSpares(shooter, crystal);
+	}
+
+	/** 近戰爆炸前用現在的位置和護甲重查血量與擊退落點。 */
+	public Verdict canMeleeCrystal(LocalPlayer player, EndCrystal crystal) {
+		Verdict spares = crystalBlastSpares(player, crystal);
+		if (!spares.allowed()) return spares;
+		Hazards.Blast blast = crystalBlast(player, crystal, player.getBoundingBox(), null);
+		double hp = SurvivalScan.hp(player), stop = SurvivalScan.stopHp(Minecraft.getInstance(), agent);
+		if (CrystalCover.safe(hp, stop, blast)) return Verdict.ALLOW;
+		String reason = blast.pushedIntoDanger() ? "its blast would knock you into danger"
+			: "its blast would take about " + Math.round(blast.taken()) + " of your " + Math.round(hp) + " health (stop line " + Math.round(stop) + ")";
+		return Verdict.deny(ErrorCode.INVALID_ARGUMENT, reason, "move behind solid cover or shoot from more than 12 blocks away");
+	}
+
+	public static Hazards.Blast crystalBlast(LocalPlayer player, EndCrystal crystal, AABB box, BlockPos cover) {
+		return HazardScan.explosionBlastAt(player.level(), crystal.position(), Hazards.CRYSTAL_POWER, box, player, cover);
+	}
+
+	/** 遠程與近戰共用受保護生物與方塊的爆炸檢查。 */
+	public Verdict crystalBlastSpares(Player shooter, EndCrystal crystal) {
+		Level level = crystal.level();
+		Vec3 center = crystal.position();
 		for (Entity e : level.getEntities(crystal, new AABB(center, center).inflate(CRYSTAL_HURT_RADIUS + 1), RuleGuard::isProtectedEntity)) {
-			if (e != shooter && Hazards.explosionTouches(CRYSTAL_POWER, e.position().distanceTo(center))) {
+			if (e != shooter && Hazards.explosionTouches(Hazards.CRYSTAL_POWER, e.position().distanceTo(center))) {
 				return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(e) + " is within the crystal explosion",
 					"wait until they move away");
 			}

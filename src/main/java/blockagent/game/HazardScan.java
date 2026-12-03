@@ -16,6 +16,7 @@ import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -259,8 +261,13 @@ public final class HazardScan {
 	 * 從 {@code fromPos} 擊退 {@code distance} 格時，路徑或落點會不會撞進岩漿/火、仙人掌或傷人方塊、會扣血的深坑、或虛空。
 	 */
 	public static boolean knockbackEndangers(Level level, LocalPlayer p, Vec3 at, Vec3 fromPos, double distance) {
+		return knockbackEndangers(level, p, at, p.getY(), fromPos, distance);
+	}
+
+	/** 同上，腳在 feetY 高度(還沒走過去的位置)。 */
+	public static boolean knockbackEndangers(Level level, LocalPlayer p, Vec3 at, double feetY, Vec3 fromPos, double distance) {
 		int fallEpf = Inv.wornProtection(p).epf(Survival.DamageKind.FALL);
-		return Hazards.knockbackEndangers(at.x, p.getY(), at.z, at.x - fromPos.x, at.z - fromPos.z, distance, (bx, by, bz) -> {
+		return Hazards.knockbackEndangers(at.x, feetY, at.z, at.x - fromPos.x, at.z - fromPos.z, distance, (bx, by, bz) -> {
 			BlockPos b = new BlockPos(bx, by, bz);
 			if (!level.isLoaded(b)) return false;
 			if (burns(level.getBlockState(b)) || burns(level.getBlockState(b.below()))) return true;
@@ -290,19 +297,61 @@ public final class HazardScan {
 
 	/** 指定碰撞箱對爆炸中心的露出比例(0–1)。 */
 	public static double explosionExposureAt(Level level, Vec3 explosionPos, AABB box, Entity context) {
+		return explosionExposureAt(level, explosionPos, box, context, null);
+	}
+
+	/** 同上；cover 不是 null 時當那格多了一格完整方塊(還沒放、先算放了之後會怎樣)。 */
+	public static double explosionExposureAt(Level level, Vec3 explosionPos, AABB box, Entity context, BlockPos cover) {
 		DragonPolicy.Box b = new DragonPolicy.Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
-		return Hazards.seenPercent(explosionPos.x, explosionPos.y, explosionPos.z, b, (ax, ay, az, bx, by, bz) ->
-			level.clip(new ClipContext(new Vec3(ax, ay, az), new Vec3(bx, by, bz), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context))
-				.getType() == HitResult.Type.MISS);
+		return Hazards.seenPercent(explosionPos.x, explosionPos.y, explosionPos.z, b, (ax, ay, az, bx, by, bz) -> {
+			Vec3 from = new Vec3(ax, ay, az), to = new Vec3(bx, by, bz);
+			return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context)).getType() == HitResult.Type.MISS
+				&& (cover == null || !lineHitsCell(from, to, cover));
+		});
+	}
+
+	/**
+	 * from 到 to 的線段碰不碰得到 cell 這一整格方塊。照 level.clip 的判定(26.3 javap BlockGetter.clip)：
+	 * {@code BlockGetter.traverseBlocks} 逐格走訪線段經過的格子，走到這格時用整格的碰撞形狀 {@code VoxelShape.clip}。
+	 */
+	public static boolean lineHitsCell(Vec3 from, Vec3 to, BlockPos cell) {
+		return BlockGetter.traverseBlocks(from, to, cell, (c, pos) -> pos.equals(c) ? Shapes.block().clip(from, to, pos) : null, c -> null) != null;
 	}
 
 	/** 預估站在指定碰撞箱處承受爆炸的傷害(套用 getSeenPercent 與防爆保護 EPF，尚未套用護甲與難度)。 */
 	public static double explosionDamageAt(Level level, Vec3 explosionPos, double power, AABB box, Entity context, int blastEpf) {
-		Vec3 feet = new Vec3((box.minX + box.maxX) / 2.0, box.minY, (box.minZ + box.maxZ) / 2.0);
-		double dist = feet.distanceTo(explosionPos);
+		double dist = feet(box).distanceTo(explosionPos);
 		if (!Hazards.explosionTouches(power, dist)) return 0;
 		double exposure = explosionExposureAt(level, explosionPos, box, context);
 		return Survival.damageAfterProtection(Hazards.explosionDamage(power, dist, exposure), blastEpf);
+	}
+
+	/**
+	 * 玩家站在指定碰撞箱處挨這次爆炸(cover 見 {@link #explosionExposureAt(Level, Vec3, AABB, Entity, BlockPos)})：
+	 * <ul>
+	 *   <li>實際會掉的血：爆炸傷害類型的 scaling 是 always(26.3 data/minecraft/damage_type/explosion.json、player_explosion.json)，
+	 *   先照難度調整、扣護甲，再扣保護附魔(LivingEntity.actuallyHurt 的順序，{@link Survival#taken})。不會受傷(創造模式)是 0。</li>
+	 *   <li>會不會被推進危險：推開的距離照 {@link Hazards#explosionKnockbackDistance}，沿路或落點照 {@link #knockbackEndangers}
+	 *   (柱頂被推下去就是會扣血的深坑)。</li>
+	 * </ul>
+	 */
+	public static Hazards.Blast explosionBlastAt(Level level, Vec3 explosionPos, double power, AABB box, LocalPlayer p, BlockPos cover) {
+		Vec3 feet = feet(box);
+		double dist = feet.distanceTo(explosionPos);
+		if (!Hazards.explosionTouches(power, dist)) return Hazards.Blast.NONE;
+		double exposure = explosionExposureAt(level, explosionPos, box, p, cover);
+		double taken = p.getAbilities().invulnerable ? 0 : Survival.taken(SurvivalScan.difficulty(p),
+			new Survival.Hit(Hazards.explosionDamage(power, dist, exposure), 0), Inv.wornArmor(p), Inv.armorToughness(p),
+			Inv.wornProtection(p), Survival.DamageKind.EXPLOSION);
+		double push = Hazards.explosionKnockbackDistance(power, dist, exposure,
+			p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.EXPLOSION_KNOCKBACK_RESISTANCE));
+		boolean pushed = push > 0 && knockbackEndangers(level, p, feet, box.minY, explosionPos, push);
+		return new Hazards.Blast(taken, pushed);
+	}
+
+	/** 原版量爆炸距離用的腳底中心(ServerExplosion.hurtEntities：Entity.distanceToSqr(爆炸中心))。 */
+	private static Vec3 feet(AABB box) {
+		return new Vec3((box.minX + box.maxX) / 2.0, box.minY, (box.minZ + box.maxZ) / 2.0);
 	}
 
 	// ---- 虛空邊緣 ----

@@ -252,7 +252,7 @@ public final class TradeTask extends EntityTask {
 					stopEarly(menu, traded == 0 ? null : "no_result");
 					return;
 				}
-				if (!Inv.canFit(mc.player, res)) {
+				if (Inv.mainCapacity(mc.player, res) < res.getCount()) {
 					stopEarly(menu, "inventory_full");
 					return;
 				}

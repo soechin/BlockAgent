@@ -20,7 +20,8 @@ import net.minecraft.world.level.block.Blocks;
  * 切石機任務：材料放進材料格、選要切的產物、shift 點產物格把材料全部切完，材料超過一組就分批。
  * 選產物照原版畫面的做法(javap 26.3 {@code StonecutterScreen.mouseClicked})：本地 {@code clickMenuButton}
  * 再送 {@code handleInventoryButtonClick}；產物由伺服器算好再同步回來，所以要等產物格出現東西才拿。
- * shift 點產物格會一直切到材料格用完(javap 26.3 {@code StonecutterMenu.quickMoveStack})，所以每批只放要切的數量。
+ * shift 點產物格會連續切，且把放不下的部分產物丟在地上(javap 26.3 {@code StonecutterMenu.quickMoveStack})。
+ * 一批的完整產物都放得下才取貨。
  * {@code pos} 為 null 時從背包放一座切石機。
  */
 public final class StonecutTask extends ContainerTask {
@@ -48,6 +49,9 @@ public final class StonecutTask extends ContainerTask {
 	private int subWait;
 	private int cutsDone;
 	private int batch;
+	private int batchLimit = Integer.MAX_VALUE;
+	private int inputBeforeTake;
+	private int resultBeforeTake;
 	private String stopped;
 	private String resultNote;
 	private ErrorCode pendingFailCode;
@@ -123,8 +127,23 @@ public final class StonecutTask extends ContainerTask {
 
 	@Override
 	protected void onMenuSynced(Minecraft mc) {
+		if (subPhase == SubPhase.WAIT_TAKE) {
+			int consumed = inputBeforeTake - Inv.count(mc.player, input);
+			int received = Inv.count(mc.player, result) - resultBeforeTake;
+			if (consumed < 0 || consumed > batch || received != consumed * resultPerCut) {
+				fail(ErrorCode.INTERRUPTED, "could not confirm stonecut output after reopening the menu", "check the inventory before retrying");
+				return;
+			}
+			cutsDone += consumed;
+			if (consumed > 0) markProgress();
+			if (cutsDone >= cuts) {
+				finishCuts();
+				return;
+			}
+		}
 		subPhase = SubPhase.PUT;
 		subWait = 0;
+		batchLimit = Integer.MAX_VALUE;
 	}
 
 	@Override
@@ -132,7 +151,7 @@ public final class StonecutTask extends ContainerTask {
 		StonecutterMenu menu = (StonecutterMenu) mc.player.containerMenu;
 		switch (subPhase) {
 			case PUT -> {
-				int want = Math.min(cuts - cutsDone, input.getDefaultMaxStackSize());
+				int want = Math.min(Math.min(cuts - cutsDone, batchLimit), input.getDefaultMaxStackSize());
 				int placed = MenuOps.placeInto(mc, menu, StonecutterMenu.INPUT_SLOT, s -> s.is(input), want);
 				if (placed <= 0) {
 					stopOrFail(mc, menu, "not_enough_input", ErrorCode.MISSING_MATERIALS, "no " + Inv.id(input) + " left to cut", null);
@@ -165,10 +184,23 @@ public final class StonecutTask extends ContainerTask {
 					stopOrFail(mc, menu, "no_result", ErrorCode.INVALID_ARGUMENT, "the stonecutter gave no " + Inv.id(result), null);
 					return;
 				}
-				if (!Inv.canFit(mc.player, res)) {
+				int fits = Inv.mainCapacity(mc.player, res) / res.getCount();
+				if (fits == 0) {
 					stopOrFail(mc, menu, "inventory_full", ErrorCode.MISSING_MATERIALS, "inventory is full", "drop or store items first");
 					return;
 				}
+				if (fits < batch) {
+					collectInput(mc, menu);
+					if (!menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().isEmpty()) {
+						stopOrFail(mc, menu, "inventory_full", ErrorCode.MISSING_MATERIALS, "inventory is full", "drop or store items first");
+						return;
+					}
+					batchLimit = fits;
+					subPhase = SubPhase.PUT;
+					return;
+				}
+				inputBeforeTake = Inv.count(mc.player, input) + batch;
+				resultBeforeTake = Inv.count(mc.player, result);
 				MenuOps.quickMove(mc, menu, StonecutterMenu.RESULT_SLOT);
 				subPhase = SubPhase.WAIT_TAKE;
 				subWait = 0;
@@ -190,6 +222,7 @@ public final class StonecutTask extends ContainerTask {
 				}
 				subPhase = SubPhase.PUT;
 				subWait = 0;
+				batchLimit = Integer.MAX_VALUE;
 			}
 		}
 	}

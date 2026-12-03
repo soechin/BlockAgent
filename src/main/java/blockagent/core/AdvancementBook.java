@@ -69,7 +69,7 @@ public final class AdvancementBook {
 		return out;
 	}
 
-	/** 依分頁分組；分頁順序見 {@link #VANILLA_TABS}，組內保持呼叫端給的樹狀順序。 */
+	/** 依分頁分組；分頁順序見 {@link #VANILLA_TABS}，組內保持呼叫端給的順序。 */
 	static Map<String, List<Entry>> byTab(List<Entry> entries) {
 		Map<String, List<Entry>> grouped = new LinkedHashMap<>();
 		entries.stream().map(Entry::tab).distinct().sorted(tabOrder()).forEach(t -> grouped.put(t, new ArrayList<>()));
@@ -90,22 +90,36 @@ public final class AdvancementBook {
 	 *
 	 * @param tab 只看這個分頁；null 表示全部
 	 */
-	public static String render(List<Entry> entries, String tab, Status status, int maxChars) {
+	public static String render(List<Entry> entries, String tab, Status status, int maxChars, int offset) {
 		List<Entry> shown = tab == null ? entries : entries.stream().filter(e -> e.tab().equals(tab)).toList();
 		long done = shown.stream().filter(Entry::done).count();
 		List<String> lines = new ArrayList<>();
-		lines.add(Kv.of().put("tab", tab).put("done", done).put("visible", shown.size()).toString());
+		lines.add(Kv.of().put("tab", tab).put("done", done).put("visible", shown.size()).putIf(offset > 0, "offset", offset).toString());
 		for (var t : byTab(shown).entrySet()) {
 			List<Entry> list = t.getValue();
 			List<String> doneIds = list.stream().filter(Entry::done).map(Entry::id).toList();
 			lines.add(Kv.of("[" + t.getKey() + "]").put("done", doneIds.size() + "/" + list.size()).toString());
-			if (status != Status.OPEN && !doneIds.isEmpty()) lines.add("done_ids=" + String.join(",", doneIds));
+			if (status != Status.OPEN) appendDoneIds(lines, doneIds, maxChars / 2);
 			if (status == Status.DONE) continue;
 			for (Entry e : list) {
 				if (!e.done()) lines.add(openLine(e));
 			}
 		}
-		return clip(lines, maxChars);
+		return clip(lines, maxChars, offset);
+	}
+
+	private static void appendDoneIds(List<String> lines, List<String> ids, int width) {
+		String prefix = "done_ids=";
+		StringBuilder line = new StringBuilder(prefix);
+		for (String id : ids) {
+			if (line.length() > prefix.length() && line.length() + 1 + id.length() > width) {
+				lines.add(line.toString());
+				line = new StringBuilder(prefix);
+			}
+			if (line.length() > prefix.length()) line.append(',');
+			line.append(id);
+		}
+		if (line.length() > prefix.length()) lines.add(line.toString());
 	}
 
 	private static String openLine(Entry e) {
@@ -119,23 +133,28 @@ public final class AdvancementBook {
 		return line.quoted("desc", e.desc()).toString();
 	}
 
-	private static String clip(List<String> lines, int maxChars) {
-		StringBuilder sb = new StringBuilder();
-		for (int i = 0; i < lines.size(); i++) {
+	private static String clip(List<String> lines, int maxChars, int offset) {
+		int first = Math.min(offset, lines.size() - 1) + 1;
+		StringBuilder page = new StringBuilder(lines.getFirst());
+		for (int i = first; i < lines.size(); i++) {
 			String line = lines.get(i);
-			int hidden = lines.size() - i;
-			String suffix = "\n" + Kv.of().put("truncated", true).put("hidden_lines", hidden) + " | hint=pass tab to see one tab";
-			// 這行放得下，且放完後剩下的行(若有)還留得下截斷提示
-			boolean last = i == lines.size() - 1;
-			int needed = sb.length() + (sb.isEmpty() ? 0 : 1) + line.length();
-			if (last ? needed <= maxChars : needed + suffix.length() <= maxChars) {
-				if (!sb.isEmpty()) sb.append('\n');
-				sb.append(line);
-				continue;
+			String afterLine = moreLines(lines.size(), i + 1);
+			int space = maxChars - page.length() - 1 - afterLine.length();
+			if (line.length() <= space) {
+				page.append('\n').append(line);
+			} else if (i == first && space > 3) {
+				page.append('\n').append(line, 0, space - 3).append("...");
+			} else {
+				return page.append(moreLines(lines.size(), i)).toString();
 			}
-			return sb.append(suffix).toString();
 		}
-		return sb.toString();
+		return page.toString();
+	}
+
+	private static String moreLines(int size, int next) {
+		if (next == size) return "";
+		return "\n" + Kv.of().put("truncated", true).put("hidden_lines", size - next).put("next_offset", next - 1)
+			+ " | hint=repeat with offset=next_offset";
 	}
 
 	/**

@@ -59,6 +59,70 @@ public final class CombatPolicy {
 	/** 箭的速度大約 1.6 格/tick。 */
 	public static final double ARROW_SPEED = 1.6;
 
+	public enum ThreatKind {
+		/** 苦力怕：打一下就退，膨脹就跑。 */
+		EXPLODER("exploder"),
+		/** 會從遠處攻擊：衝過去近戰、拉弓時舉盾，走不近就對射或躲起來。 */
+		RANGED("ranged"),
+		/** 走過來咬人的：走近、冷卻滿才打。 */
+		MELEE("melee"),
+		/** 不惹牠就不會攻擊：牠沒生氣、也沒打過自己就不動手。 */
+		NEUTRAL("neutral"),
+		/** 打不過、打不死或不該打：往遠處跑。 */
+		AVOID("avoid");
+
+		public final String label;
+
+		ThreatKind(String label) {
+			this.label = label;
+		}
+	}
+
+	public static final int THREAT_IGNORED = Integer.MAX_VALUE;
+
+	public record ThreatSignals(double distance, boolean sees, boolean attacked, boolean angry,
+		boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate) {}
+
+	/** 先處理要引爆、正在貼身或已攻擊的怪；沒有射線時只有避險類的怪值得處理。 */
+	public static int targetPriority(ThreatKind kind, ThreatSignals s, double meleeRange) {
+		if (!s.sees() && (kind != ThreatKind.AVOID || s.ghast())) return THREAT_IGNORED;
+		double d = s.distance();
+		boolean hostile = s.attacked() || s.angry();
+		boolean close = d <= MELEE_REACH;
+		return switch (kind) {
+			case EXPLODER -> d <= 3.5 || d <= 6 && (hostile || s.approaching())
+				? (s.swelling() ? 0 : 1) : THREAT_IGNORED;
+			case AVOID -> s.ghast() && !hostile ? THREAT_IGNORED : 1;
+			case RANGED -> hostile ? (close ? 2 : 3) : THREAT_IGNORED;
+			case NEUTRAL -> hostile && d <= 6 ? (close ? 2 : 4) : THREAT_IGNORED;
+			case MELEE -> s.attacked() && (d <= meleeRange || s.bowCanRetaliate()) || d <= 6 && s.angry() || d <= 3.5 && s.approaching()
+				? (close ? 2 : 4) : THREAT_IGNORED;
+		};
+	}
+
+	public static boolean ranksBefore(int priority, double distance, int currentPriority, double currentDistance) {
+		return priority < currentPriority || priority == currentPriority && distance < currentDistance;
+	}
+
+	/** 近戰怪還在起手距離之外，或目前的拉弓可以安全完成。 */
+	public static boolean preferBowAgainstMelee(double distance, double startDistance, boolean canFinishDraw) {
+		return distance > startDistance || canFinishDraw;
+	}
+
+	/** 多等一刀的窗口越短，讓怪先貼身接受的代價就越高。 */
+	public static double meleeArrivalCost(int arrival, int need) {
+		double early = Math.max(0.0, (double) need - arrival);
+		return early * early;
+	}
+
+	/** 角度超出安全扇面或兩隻怪到達太接近時，兩側夾擊更危險。 */
+	public static double flankingCost(double arc, double safeArc, int first, int second, int attackTicks) {
+		// Footwork 實玩：40 tick 外的第二隻等下一輪重估；每 10 度 6 分、每重疊一 tick 2 分。
+		double cost = Math.max(0, arc - safeArc) / 10 * 6;
+		if (second < 40 && second - first < attackTicks) cost += (attackTicks - (second - first)) * 2;
+		return cost;
+	}
+
 	public enum Difficulty {
 		PEACEFUL, EASY, NORMAL, HARD;
 

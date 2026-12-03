@@ -328,6 +328,17 @@ public final class Hazards {
 		return Math.min(MAX_KNOCKBACK_DIST, strength * KNOCKBACK_DIST_FACTOR);
 	}
 
+	/**
+	 * 估算被爆炸推開的水平距離(格)。26.3 javap ServerExplosion.hurtEntities：推力 = (1 − 距離 / 直徑) × 看得到的比例
+	 * × (1 − explosion_knockback_resistance)，方向從爆炸中心指向眼睛；轉成滑行距離用和近戰擊退同一個經驗係數。
+	 */
+	public static double explosionKnockbackDistance(double power, double distance, double exposure, double knockbackResistance) {
+		double d = distance / (power * 2);
+		if (d > 1) return 0;
+		double push = (1 - d) * Math.clamp(exposure, 0.0, 1.0) * (1 - Math.clamp(knockbackResistance, 0.0, 1.0));
+		return Math.min(MAX_KNOCKBACK_DIST, push * KNOCKBACK_DIST_FACTOR);
+	}
+
 	/** 檢查擊退路徑上或落腳點的一格是否有危險(岩漿/火、仙人掌或傷人方塊、會扣血的摔落、或虛空)。 */
 	public interface KnockbackProbe {
 		boolean dangerousAt(int x, int y, int z);
@@ -390,6 +401,8 @@ public final class Hazards {
 
 	/** 苦力怕爆炸威力 3，充能的 ×2(Creeper.explodeCreeper)；點燃的 TNT 4(PrimedTnt)；地獄幽靈火球 1(LargeFireball)。 */
 	public static final double CREEPER_POWER = 3, CHARGED_CREEPER_POWER = 6, TNT_POWER = 4, GHAST_FIREBALL_POWER = 1;
+	/** 終界水晶被打爆的威力 6，爆炸中心在水晶底部(26.3 javap EndCrystal.hurtServer：ServerLevel.explode 在 getX/getY/getZ、6.0F)。 */
+	public static final double CRYSTAL_POWER = 6;
 	/** 苦力怕：目標 3 格內開始膨脹，7 格外才停下來(SwellGoal)，膨脹滿 30 tick 就炸(Creeper.maxSwell)。 */
 	public static final double CREEPER_SWELL_START = 3, CREEPER_SWELL_STOP = 7;
 	public static final int CREEPER_FUSE_TICKS = 30;
@@ -407,6 +420,11 @@ public final class Hazards {
 		if (d > 1) return 0;
 		double e = (1 - d) * exposure;
 		return (e * e + e) / 2 * 7 * diameter + 1;
+	}
+
+	/** 自己挨一次爆炸：照難度、護甲、保護附魔算完會掉的血，以及會不會被推進危險(推下柱子、推進火裡)。 */
+	public record Blast(double taken, boolean pushedIntoDanger) {
+		public static final Blast NONE = new Blast(0, false);
 	}
 
 	/** 碰到：在爆炸範圍內(距離 ≤ 威力 × 2)。挑落腳點和算離開都是範圍外：苦力怕 6 格、充能苦力怕 12 格、TNT 8 格。 */

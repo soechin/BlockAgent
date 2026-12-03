@@ -1,6 +1,7 @@
 package blockagent.game;
 
 import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.ShieldGuard;
@@ -213,8 +214,8 @@ public final class SurvivalScan {
 		List<Survival.Chaser> chasers = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.OUTRUN_RANGE), e -> Threats.isThreat(e, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
-			Threats.Kind k = Threats.kind(e, false, p, attacker);
-			if (k == Threats.Kind.RANGED || k == Threats.Kind.AVOID || k == Threats.Kind.EXPLODER) continue;
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			if (k == ThreatKind.RANGED || k == ThreatKind.AVOID || k == ThreatKind.EXPLODER) continue;
 			double d = e.distanceTo(p);
 			double speed = e instanceof IronGolem && d <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(le);
 			chasers.add(new Survival.Chaser(d, speed, e instanceof Enderman));

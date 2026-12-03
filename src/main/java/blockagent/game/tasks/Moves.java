@@ -1,7 +1,10 @@
 package blockagent.game.tasks;
 
 import blockagent.game.Bari;
+import blockagent.mixin.ToggleKeyMappingInvoker;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -85,6 +88,16 @@ public final class Moves {
 			bestDot = dot;
 		}
 		return best != null ? best : faceToward(mc.player, pos);
+	}
+
+	/** 在任務或反射交接時釋放原版移動鍵；動作鍵由目前的工具或反射收尾。 */
+	public static void releaseMovement(Minecraft mc) {
+		if (mc.options == null) return;
+		var keys = mc.options;
+		for (KeyMapping key : List.of(keys.keyUp, keys.keyDown, keys.keyLeft, keys.keyRight, keys.keyJump, keys.keySprint, keys.keyShift)) {
+			if (key instanceof ToggleKeyMapping toggle) ((ToggleKeyMappingInvoker) toggle).blockagent$reset();
+			else key.setDown(false);
+		}
 	}
 
 	public static BlockHitResult hit(BlockPos pos, Direction face) {

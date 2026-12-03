@@ -172,6 +172,12 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		var sleep = k.ai.call(k.ctx, "sleep", args("x", 0, "y", 88, "z", 1));
 		k.expectError(sleep, "INVALID_ARGUMENT", "地獄的床不能使用");
 		check(sleep.reason().contains("safely"), "應為維度規則拒絕：" + sleep.text());
+		k.clearInventory();
+		var use = k.ai.call(k.ctx, "use_block", args("x", 0, "y", 88, "z", 1));
+		k.expectError(use, "RULE_PROTECTED_BLOCK", "一般右鍵也不能引爆地獄的床");
+		k.ctx.waitTicks(TestKit.ticks(1));
+		check(k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getBlockState(new BlockPos(0, 88, 1)).is(Blocks.BED.red())),
+			"被拒絕後床應完好");
 		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
 		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
 		System.out.println("[ok] 地獄的床拒絕使用");
@@ -357,6 +363,27 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			return p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET)
 				&& p.getInventory().countItem(Items.GOLD_INGOT) == 0;
 		}), "伺服器端應穿著金頭盔、金錠用完");
+
+		k.give("gold_ingot", 2);
+		var started = k.ai.call(k.ctx, "barter", args("target", pid, "count", 2, "wait_sec", 0));
+		check(started.ok(), "應開始新的以物易物：" + started.text());
+		boolean markedDrops = false;
+		for (int tick = 0; tick < TestKit.ticks(20) && !markedDrops; tick++) {
+			markedDrops = k.server.computeOnServer(s -> {
+				var level = s.getLevel(Level.NETHER);
+				var drops = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, k.me(s).getBoundingBox().inflate(14));
+				drops.forEach(net.minecraft.world.entity.item.ItemEntity::setNeverPickUp);
+				return !drops.isEmpty();
+			});
+			if (!markedDrops) k.ctx.waitTicks(1);
+		}
+		check(markedDrops, "應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text());
+		String stopped = k.eventsUntil("task_", 20);
+		check(stopped.contains("given=1/2") && stopped.contains("stopped=loot_left_behind") && stopped.contains("left_on_ground="),
+			"回禮撿不回時應停止，不能再付金錠：" + stopped);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.GOLD_INGOT) == 1),
+			"第二個金錠應留在背包");
+
 		check(k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getEntity(pid) instanceof net.minecraft.world.entity.monster.piglin.Piglin pg
 			&& pg.getHealth() == pg.getMaxHealth() && !pg.isAggressive()), "豬布林應毫髮無傷、也沒生氣");
 		k.onServer(s -> {

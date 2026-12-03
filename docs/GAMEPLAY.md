@@ -72,7 +72,7 @@ flowchart LR
 | 地獄 | 進地獄、拿到烈焰棒與地獄疙瘩 | ✅ 通 | —(`portal` 蓋門點火與進出；`get_surroundings` 列出地獄磚、生怪磚當堡壘線索；沒弓也能近戰烈焰使者；地獄裡的地獄疙瘩可用 `mine` 採) |
 | 釀造 | 抗火、夜視、治癒等藥水 | ✅ 通 | —(`use_item` 對水源裝水瓶；`brew` 放台、補烈焰粉，先釀粗製藥水再釀抗火/夜視等，並可查看釀造台內部狀態) |
 | 終界 | 找到要塞、開終界門 | ✅ 通 | —(`use_item` 丟終界之眼回報方向，第二次丟交叉出要塞估計位置；`portal fill` 嵌眼開門、`portal enter` 進終界。要塞磚牆不能拆，只能走走廊進去，見 3.12) |
-| 終界之後 | 打倒終界龍、終界城、鞘翅 | 🟡 部分 | `hunt(target=ender_dragon)` 負責飛行時射擊、停棲時近戰砍頭與閃躲衝撞/龍息，但不射水晶(水晶需先用 `shoot` 搭配墊高拆籠清除)；`portal(action=enter)` 可丟珍珠穿過折躍門往返外圍島；`get_surroundings` 在終界列出終界城線索 `end_city`，`find_blocks(type=end_city)` 可掃到 96 格，但還不會遠距離找城、爬進城裡和登船；鞘翅滑翔(3.1)尚未支援 |
+| 終界之後 | 打倒終界龍、終界城、鞘翅 | 🟡 部分 | `hunt(target=ender_dragon)` 負責飛行時射擊、停棲時近戰砍頭與閃躲衝撞/龍息，但不射水晶(先用 `shoot` 從遠處清水晶，或到柱頂用 `attack(target=end_crystal)` 借掩體近戰；有籠需先拆出空間)；`portal(action=enter)` 可丟珍珠穿過折躍門往返外圍島；`get_surroundings` 在終界列出終界城線索 `end_city`，`find_blocks(type=end_city)` 可掃到 96 格，但還不會遠距離找城、爬進城裡和登船；鞘翅滑翔(3.1)尚未支援 |
 
 ---
 
