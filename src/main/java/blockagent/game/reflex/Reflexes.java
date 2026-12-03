@@ -503,6 +503,11 @@ public final class Reflexes {
 		if (agent.tasks.current() instanceof blockagent.game.tasks.HuntTask hunt) {
 			ignore = ignore.or(e -> e == hunt.target());
 		}
+		// 以物易物剛穿上金甲：豬布林還沒看到前的敵意是因為沒穿金甲，不出手，免得惹毛整群
+		if (agent.tasks.current() instanceof blockagent.game.tasks.BarterTask barter) {
+			Entity attacker = agent.observation.attacker(mc);
+			ignore = ignore.or(e -> barter.calming(e, attacker));
+		}
 		return Combat.pickThreat(mc, agent, ignore);
 	}
 

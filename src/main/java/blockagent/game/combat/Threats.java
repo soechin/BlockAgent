@@ -114,7 +114,8 @@ public final class Threats {
 		return e instanceof Creaking c && c.isHeartBound();
 	}
 
-	private static boolean hasPiglinSafeArmor(Player player) {
+	/** 身上有沒有穿一件防豬布林的金甲(javap 26.3 {@code PiglinAi.isWearingSafeArmor}：任一護甲欄在 {@code PIGLIN_SAFE_ARMOR})。 */
+	public static boolean hasPiglinSafeArmor(Player player) {
 		for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
 			if (player.getItemBySlot(slot).is(ItemTags.PIGLIN_SAFE_ARMOR)) return true;
 		}

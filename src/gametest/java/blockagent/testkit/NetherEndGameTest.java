@@ -55,6 +55,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			arena.test("nether_rules", (k, c) -> portalTrip(k, c, 4));
 			arena.test("dimension_change_ends_task", (k, c) -> portalTrip(k, c, 5));
 			arena.test("overworld_wart_protected", this::overworldWartProtected);
+			arena.test("barter_piglin", this::barterPiglin);
 		}
 		try (var arena = suite.vanillaArena(k -> {
 			k.cmd("difficulty peaceful");
@@ -305,6 +306,67 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		k.expectError(k.ai.call(k.ctx, "break_block", args("x", wart.getX(), "y", wart.getY(), "z", wart.getZ())),
 			"RULE_PROTECTED_BLOCK", "主世界的地獄疙瘩不能拆");
 		System.out.println("[ok] 主世界的地獄疙瘩受保護");
+	}
+
+	/**
+	 * 跟豬布林以物易物：沒金甲可穿直接拒絕；背包有金頭盔就自己先穿上，再把 2 個金錠一個一個給牠、撿回回禮，
+	 * 要 3 個卻只有 2 個時換完 2 個說明金錠用完。全程不打豬布林，換完再看一陣子牠也沒生氣。
+	 * 簡化：在地獄用伺服器圍一間地獄岩小房間，只放一隻拿金劍的成年豬布林(弩會讓還沒穿金甲前的空檔變成遠程威脅)，
+	 * 金錠和頭盔用指令給；用 tp 進出地獄。實玩時旁邊可能還有別的豬布林搶回禮。
+	 */
+	private void barterPiglin(TestKit k, BlockPos returnTo) {
+		var before = k.difficulty();
+		k.difficulty("normal");
+		k.onServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			nether.getChunk(4, 0);
+			for (BlockPos p : BlockPos.betweenClosed(58, 87, -6, 72, 92, 6)) {
+				boolean shell = p.getY() == 87 || p.getY() == 92 || p.getX() == 58 || p.getX() == 72 || p.getZ() == -6 || p.getZ() == 6;
+				nether.setBlock(p, (shell ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+			}
+		});
+		k.clearInventory();
+		k.cmd("execute in minecraft:the_nether run tp @p 60.5 88 0.5");
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
+		k.give("gold_ingot", 2);
+		k.ctx.waitTicks(4);
+		var noArmor = k.ai.call(k.ctx, "barter", args("count", 1));
+		k.expectError(noArmor, "MISSING_MATERIALS", "沒有金甲可穿應直接拒絕");
+		check(noArmor.reason().contains("gold armor"), "應說明要穿金甲：" + noArmor.text());
+
+		k.give("golden_helmet", 1);
+		k.give("cobblestone", 16);
+		int pid = k.server.computeOnServer(s -> {
+			var nether = s.getLevel(Level.NETHER);
+			var pg = net.minecraft.world.entity.EntityTypes.PIGLIN.spawn(nether, new BlockPos(67, 88, 0),
+				net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			pg.setBaby(false);
+			pg.setPersistenceRequired();
+			pg.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new net.minecraft.world.item.ItemStack(Items.GOLDEN_SWORD));
+			return pg.getId();
+		});
+		check(k.waitUntil(40, mc -> mc.level.getEntity(pid) != null), "客戶端沒看到豬布林");
+		String r = untilDone(k, k.ai.call(k.ctx, "barter", args("count", 3)), 60);
+		System.out.println("[barter_piglin] " + r);
+		check(r.contains("given=2/3") && r.contains("stopped=out_of_gold") && r.contains("wore=golden_helmet") && !r.contains("got=none"),
+			"應穿上金頭盔、給完 2 個金錠並撿到回禮：" + r);
+		check(!r.contains("left_on_ground="), "回禮應全部撿回：" + r);
+		k.ctx.waitTicks(TestKit.ticks(3));
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			return p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET)
+				&& p.getInventory().countItem(Items.GOLD_INGOT) == 0;
+		}), "伺服器端應穿著金頭盔、金錠用完");
+		check(k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getEntity(pid) instanceof net.minecraft.world.entity.monster.piglin.Piglin pg
+			&& pg.getHealth() == pg.getMaxHealth() && !pg.isAggressive()), "豬布林應毫髮無傷、也沒生氣");
+		k.onServer(s -> {
+			var pg = s.getLevel(Level.NETHER).getEntity(pid);
+			if (pg != null) pg.discard();
+		});
+		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
+		k.cmd("difficulty " + before.getSerializedName());
+		System.out.println("[ok] 豬布林以物易物(先穿金甲、金錠用完停下、不傷豬布林)");
 	}
 
 	private static BlockPos surface(TestKit k, int x, int z) {

@@ -937,6 +937,31 @@ public final class Inv {
 	}
 
 	/**
+	 * 背包裡最適合穿上防豬布林的金甲({@code ItemTags.PIGLIN_SAFE_ARMOR}；原版只要穿一件，見
+	 * {@link blockagent.game.combat.Threats#hasPiglinSafeArmor})：先挑那一格空著的，都有穿就挑換下後護甲值掉最少的。
+	 * {@link #wear} 只會跟單件互換，所以那格有穿時只挑單件的。沒有回 -1。
+	 */
+	public static int pickPiglinSafeArmor(Player p) {
+		Inventory inv = p.getInventory();
+		int best = -1;
+		double bestLoss = Double.MAX_VALUE;
+		for (int i = 0; i < MAIN_SIZE; i++) {
+			ItemStack s = inv.getItem(i);
+			if (s.isEmpty() || !s.is(ItemTags.PIGLIN_SAFE_ARMOR)) continue;
+			EquipmentSlot slot = armorSlot(s);
+			if (slot == null) continue;
+			ItemStack worn = p.getItemBySlot(slot);
+			if (!worn.isEmpty() && s.getCount() != 1) continue;
+			double loss = worn.isEmpty() ? Double.NEGATIVE_INFINITY : armorPoints(worn, slot) - armorPoints(s, slot);
+			if (loss < bestLoss) {
+				best = i;
+				bestLoss = loss;
+			}
+		}
+		return best;
+	}
+
+	/**
 	 * 怪物來了自動備戰(S9.1b)：空著的護甲欄穿上背包裡最好的護甲；副手不是盾牌也不是不死圖騰時把盾牌換上去
 	 * (副手原本的東西換回那一格)。開著別的容器時不做。回傳做了什麼，例如 {@code iron_chestplate,shield}；沒做事回傳空字串。
 	 */
