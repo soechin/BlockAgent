@@ -151,6 +151,41 @@
     }
   },
   {
+    "name": "get_advancements",
+    "description": "Your advancements as the game shows them (like the advancement screen): done/visible per tab and the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones deeper in a tab appear as you progress.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "description": "Only this tab",
+          "enum": [
+            "story",
+            "nether",
+            "end",
+            "adventure",
+            "husbandry"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "open: not done yet; done: ids only",
+          "enum": [
+            "open",
+            "done",
+            "all"
+          ],
+          "default": "open"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "get_chat",
     "description": "Recent public chat, verbatim (private messages never appear).",
     "inputSchema": {

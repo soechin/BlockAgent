@@ -101,6 +101,7 @@
 | `BATCH` | 最多每 15 秒合併 | `chat`、`task_progress`、`night_falling`、`hostile_near`、`damaged`、`inventory_full`、`reflex`(進食/脫困) |
 
 - **閒置提醒與目前計畫**：無任務且 60 秒(`config.idleReminderSeconds`)無動作發 `idle_reminder`。`plan.json` 保存目標、建議與 1–8 個步驟，由 `request_plan` 或 `plan(action=set)` 更新(規劃期間若換維度、移動超過 8 格或原計畫已有進展，改送 `plan_stale` 供參考不覆蓋)；任務結束事件尾端附 `plan_step=n/m`。
+- **遊戲進度**：`get_advancements` 與規劃快照的 `[advancements]` 段共用客戶端收到的進度(`core/AdvancementBook`)，範圍與原版進度畫面相同：伺服器不送隱藏或離已完成進度較遠的未完成進度，也不送條件本體，缺少的條件只列條件名稱；沒有顯示資訊的配方進度不列。
 
 ---
 

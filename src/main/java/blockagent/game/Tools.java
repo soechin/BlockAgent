@@ -2,6 +2,7 @@ package blockagent.game;
 
 import baritone.api.pathing.goals.GoalGetToBlock;
 import baritone.api.pathing.goals.GoalNear;
+import blockagent.core.AdvancementBook;
 import blockagent.core.ChatPolicy;
 import blockagent.core.EventQueue;
 import blockagent.core.ItemMatcher;
@@ -548,6 +549,26 @@ public final class Tools {
 			});
 		t.register("get_players", "Other players in tracking range: pos, direction, held item, armor, recent activity (guessed).",
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.players(mc))));
+		t.register("get_advancements", "Your advancements as the game shows them (like the advancement screen): done/visible per tab and "
+				+ "the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones "
+				+ "deeper in a tab appear as you progress.",
+			Hints.READ, Schema.object()
+				.enumString("tab", "Only this tab", false, AdvancementBook.VANILLA_TABS.toArray(String[]::new))
+				.enumString("status", "open: not done yet; done: ids only", false, "open", "done", "all").def("open").build(),
+			args -> {
+				Args g = new Args(args);
+				String tab = g.has("tab") ? g.str("tab") : null;
+				if (tab != null && !AdvancementBook.VANILLA_TABS.contains(tab)) {
+					throw new Args.BadArgument("tab must be one of " + String.join(", ", AdvancementBook.VANILLA_TABS));
+				}
+				var status = switch (g.str("status", "open")) {
+					case "open" -> AdvancementBook.Status.OPEN;
+					case "done" -> AdvancementBook.Status.DONE;
+					case "all" -> AdvancementBook.Status.ALL;
+					default -> throw new Args.BadArgument("status must be open, done or all");
+				};
+				return observe(mc -> ToolResult.ok(AdvancementBook.render(Advancements.read(mc), tab, status, Observation.MAX_CHARS)));
+			});
 		t.register("get_chat", "Recent public chat, verbatim (private messages never appear).",
 			Hints.READ, Schema.object().integer("count", null, false).range(1, 100).def(20).build(),
 			args -> {

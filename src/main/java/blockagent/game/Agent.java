@@ -431,9 +431,11 @@ public final class Agent {
 				PlanLocation here = planLocation();
 				JsonObject out = new JsonObject();
 				synchronized (plan) {
-					out.addProperty("snapshot", planContext(here == null ? "not in a world" : observation.self(Minecraft.getInstance()),
+					Minecraft mc = Minecraft.getInstance();
+					out.addProperty("snapshot", planContext(here == null ? "not in a world" : observation.self(mc),
 						session.state().name(), plan.render(), memory.all(), recentProblems(),
-						tools.list().stream().map(ToolRegistry.Tool::name).toList()));
+						tools.list().stream().map(ToolRegistry.Tool::name).toList(),
+						here == null ? "none" : blockagent.core.AdvancementBook.plannerSummary(Advancements.read(mc))));
 					if (here != null) out.add("basis", here.basis(planRevision));
 				}
 				return out;
@@ -446,7 +448,7 @@ public final class Agent {
 	static final int SNAPSHOT_MEMORY_CHARS = 4000;
 
 	static String planContext(String self, String state, String planText, java.util.Map<String, String> mem,
-							  java.util.List<String> problems, java.util.Collection<String> toolNames) {
+							  java.util.List<String> problems, java.util.Collection<String> toolNames, String advancements) {
 		StringBuilder sb = new StringBuilder();
 		// 由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變、提高快取命中(R9)
 		sb.append("[player_tools]\n").append(String.join(", ", toolNames));
@@ -462,6 +464,8 @@ public final class Agent {
 			sb.append(line);
 			used += line.length();
 		}
+		// 進度很少變動，放在每次都會變的目前計畫之前
+		sb.append("\n[advancements]\n").append(advancements);
 		sb.append("\n[current_plan]\n").append(planText);
 		sb.append("\n[recent_problems]");
 		if (problems.isEmpty()) sb.append("\nnone");

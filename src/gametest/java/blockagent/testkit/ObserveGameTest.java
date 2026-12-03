@@ -63,6 +63,7 @@ public class ObserveGameTest implements FabricClientGameTest {
 			arena.test("find_blocks_height", this::findBlocksHeight);
 			arena.test("friend_sleeping_event", this::friendSleepingEvent);
 			arena.test("daybreak_event", (k, c) -> daybreakEvent(k));
+			arena.test("advancements_open_and_done", (k, c) -> advancements(k));
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInArena(TestKit::fightArena)) {
@@ -377,6 +378,40 @@ public class ObserveGameTest implements FabricClientGameTest {
 
 		k.cmd("time set 1000");
 		System.out.println("[ok] daybreak 事件");
+	}
+
+	/**
+	 * get_advancements 列出看得到的未完成進度、多條件進度缺的條件，以及依分頁看已完成的；看不到的深層進度不列。
+	 * 簡化：進度用 /advancement 指令給，不是實際玩出來的；測完收回全部進度。
+	 */
+	private void advancements(TestKit k) {
+		k.cmd("advancement revoke @p everything");
+		k.cmd("advancement grant @p only minecraft:story/root");
+		k.cmd("advancement grant @p only minecraft:adventure/root");
+		k.cmd("advancement grant @p only minecraft:adventure/adventuring_time minecraft:plains");
+		var adventuringTime = net.minecraft.resources.Identifier.withDefaultNamespace("adventure/adventuring_time");
+		check(k.waitUntil(40, mc -> {
+			var adv = mc.getConnection().getAdvancements();
+			var node = adv.get(adventuringTime);
+			return node != null && adv.progress().containsKey(node) && adv.progress().get(node).hasProgress();
+		}), "客戶端沒收到 adventuring_time 的進度");
+
+		var open = k.ai.call(k.ctx, "get_advancements", args());
+		check(open.ok() && open.text().contains("[story] done=1/") && open.text().contains("- story/mine_stone "),
+			"應該列出故事分頁看得到的未完成進度：" + open.text());
+		check(!open.text().contains("story/smelt_iron"), "已完成進度往下兩層以外的不該列出：" + open.text());
+
+		var adventure = k.ai.call(k.ctx, "get_advancements", args("tab", "adventure"));
+		check(adventure.ok() && adventure.text().matches("(?s).*- adventure/adventuring_time type=challenge progress=1/\\d+ missing=.*")
+			&& !adventure.text().contains("[story]"), "冒險分頁應列出 adventuring_time 的進度與缺的生態域：" + adventure.text());
+		check(!adventure.text().matches("(?s).*missing=[^ ]*\\bplains\\b.*"), "已去過的生態域不該列為缺少：" + adventure.text());
+
+		var done = k.ai.call(k.ctx, "get_advancements", args("tab", "story", "status", "done"));
+		check(done.ok() && done.text().contains("done_ids=story/root") && !done.text().contains("- story/"),
+			"status=done 只列已完成 ID：" + done.text());
+
+		k.cmd("advancement revoke @p everything");
+		System.out.println("[ok] get_advancements 分頁、缺少條件與已完成");
 	}
 
 	// ---- 戰鬥場地的情境 ----
