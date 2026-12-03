@@ -796,6 +796,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			args("mode", "stairs_down", "direction", "east", "length", 10, "target_y", targetY, "torch_every", 2)));
 		check(stairs.contains("dug=3/3") && stairs.contains("stopped=completed"),
 			"階梯下挖應精準挖 3 步到達 target_y：" + stairs);
+		check(!stairs.contains("torch_missing"), "階梯上插下的火把都應確認為自己的：" + stairs);
 		check(k.server.computeOnServer(s -> k.me(s).blockPosition().equals(stairStart.offset(3, -3, 0))),
 			"玩家應位於階梯終點座標");
 

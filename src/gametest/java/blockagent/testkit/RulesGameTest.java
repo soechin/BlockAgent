@@ -70,6 +70,7 @@ public class RulesGameTest implements FabricClientGameTest {
 			});
 			arena.test("crystal_ally_during_draw", (k, c) -> crystalAllyDuringDraw(k, c, ming));
 			arena.test("placement_confirmation_window", this::placementConfirmationWindow);
+			arena.test("stale_update_before_ack", this::staleUpdateBeforeAck);
 			arena.test("path_keeps_own_wall", (k, c) -> {
 				k.start();
 				pathKeepsOwnWall(k, c);
@@ -564,6 +565,33 @@ public class RulesGameTest implements FabricClientGameTest {
 				check(k.waitUntil(30, mc -> !k.agent().guard.isOwned(mc.level, at)), "他人替換後應清掉所有權");
 			}
 		}
+	}
+
+	/**
+	 * 放置後、伺服器 ack 前先收到這格放置前的舊狀態，自己放的方塊仍要記成自己的。
+	 * 實玩中這筆舊狀態來自原版 forceSendPlayerSupportBlocks：階梯下挖時伺服器看到玩家踩空，
+	 * 重送腳下(也就是剛挖空、正要插火把的那格)方塊，比火把放置先到。
+	 * 簡化：在送出放置的同一 tick 由客戶端封包處理器直接收一筆 air 更新，模擬那筆重送。
+	 */
+	private void staleUpdateBeforeAck(TestKit k, BlockPos c) {
+		k.start();
+		k.clearInventory();
+		k.give("minecraft:torch", 4);
+		BlockPos at = c.offset(1, 0, 1);
+		check(k.waitUntil(20, mc -> mc.level.getBlockState(at).isAir() && !mc.level.getBlockState(at.below()).isAir()), "放置格應是空氣、下方有地板");
+		boolean placed = k.ctx.computeOnClient(mc -> {
+			if (!blockagent.game.Inv.selectInHand(mc, s -> s.is(net.minecraft.world.item.Items.TORCH))) return false;
+			if (!blockagent.game.tasks.Moves.useOn(mc, at.below(), Direction.UP).consumesAction()) return false;
+			mc.getConnection().handleBlockUpdate(
+				new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(at, Blocks.AIR.defaultBlockState()));
+			return true;
+		});
+		check(placed, "應送出火把放置");
+		check(k.waitUntil(40, mc -> mc.level.getBlockState(at).is(Blocks.TORCH) && k.agent().guard.isOwned(mc.level, at)),
+			"舊狀態先到時，自己放的火把仍應記成自己的");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(at).is(Blocks.TORCH)), "伺服器應放下火把");
+		check(k.ctx.computeOnClient(mc -> k.agent().guard.canBreak(mc.level, at).allowed()), "自己放的火把應可拆");
+		k.setBlock(at, Blocks.AIR.defaultBlockState());
 	}
 
 }
