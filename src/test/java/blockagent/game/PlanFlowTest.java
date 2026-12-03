@@ -142,14 +142,15 @@ class PlanFlowTest {
 	@Test
 	void snapshotHasEverySection() {
 		String s = Agent.planContext("hp=20 food=18", "RUNNING", "plan=none", Map.of("home", "1,64,2"),
-			List.of("10:00:00 task_failed mine NOT_FOUND"), List.of("goto", "mine"));
+			List.of("10:00:00 task_failed mine NOT_FOUND"), List.of("goto", "mine"), "- story done=1/3 open=story/mine_stone");
 		for (String part : List.of("[self]\nhp=20 food=18", "session=RUNNING", "[current_plan]\nplan=none",
+			"[advancements]\n- story done=1/3 open=story/mine_stone",
 			"- home=\"1,64,2\"", "[recent_problems]\n- 10:00:00 task_failed mine NOT_FOUND", "[player_tools]\ngoto, mine")) {
 			assertTrue(s.contains(part), part + "\n" + s);
 		}
 		String big = Agent.planContext("", "READY", "", Map.of("a", "x".repeat(450), "b", "y".repeat(450), "c", "z".repeat(450),
 			"d", "w".repeat(450), "e", "v".repeat(450), "f", "u".repeat(450), "g", "t".repeat(450), "h", "s".repeat(450),
-			"i", "r".repeat(450)), List.of(), List.of());
+			"i", "r".repeat(450)), List.of(), List.of(), "none");
 		assertTrue(big.contains("(more entries omitted)") && big.contains("[recent_problems]\nnone"), "記憶太多時截斷");
 	}
 
@@ -157,13 +158,14 @@ class PlanFlowTest {
 	@Test
 	void snapshotOrdersStaticBeforeDynamic() {
 		String s = Agent.planContext("hp=20", "RUNNING", "plan=none", Map.of("home", "1,64,2"),
-			List.of("10:00:00 fail"), List.of("goto", "mine"));
+			List.of("10:00:00 fail"), List.of("goto", "mine"), "none");
 		int iTools = s.indexOf("[player_tools]");
 		int iMemory = s.indexOf("[memory]");
+		int iAdvancements = s.indexOf("[advancements]");
 		int iPlan = s.indexOf("[current_plan]");
 		int iProblems = s.indexOf("[recent_problems]");
 		int iSelf = s.indexOf("[self]");
-		assertTrue(iTools >= 0 && iTools < iMemory && iMemory < iPlan && iPlan < iProblems && iProblems < iSelf, s);
+		assertTrue(iTools >= 0 && iTools < iMemory && iMemory < iAdvancements && iAdvancements < iPlan && iPlan < iProblems && iProblems < iSelf, s);
 	}
 
 	@Test
