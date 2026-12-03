@@ -616,6 +616,7 @@ public final class Agent {
 		Bari.enforceSettings(tick);
 		reflexes.tick(mc);
 		tasks.tick(mc);
+		blockagent.game.tasks.WriteSignTask.closeStrayEditor(mc, tasks.current());
 		landIfFlying(mc);
 		keepAfloat(mc);
 		observation.tick(mc);
@@ -671,7 +672,7 @@ public final class Agent {
 			outcome.baseText(), outcome.waitNote(), outcome.eventDelivery(), outcome.note());
 		log.log(ActionLog.Source.ai, outcome.toolName(),
 			ActionLog.Ids.of(outcome.callId(), outcome.taskId(), 0, outcome.eventIds()),
-			outcome.args(), summary);
+			ActionLogSummary.redactWrittenText(outcome.toolName(), outcome.args()), summary);
 	}
 
 	/** 記錄本次送交給 AI 的事件摘要與事件 ID，並附掛到目前呼叫上下文。 */

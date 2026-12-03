@@ -131,4 +131,22 @@ class ActionLogSummaryTest {
 		assertTrue(waitRes.contains("WAIT task_running task=mine mined=4/8"), waitRes);
 		assertFalse(waitRes.contains("不要寫進紀錄"), waitRes);
 	}
+
+	@Test
+	void redactsSignAndBookTextFromLoggedArgs() {
+		var args = new com.google.gson.JsonObject();
+		args.addProperty("text", "給小明：鐵礦在左邊");
+		args.addProperty("title", "日記");
+		args.addProperty("append", true);
+		var book = ActionLogSummary.redactWrittenText("write_book", args);
+		assertEquals("<9 chars>", book.get("text").getAsString());
+		assertEquals("<2 chars>", book.get("title").getAsString());
+		assertTrue(book.get("append").getAsBoolean());
+		assertEquals("給小明：鐵礦在左邊", args.get("text").getAsString(), "呼叫端的參數不能被改到");
+
+		var sign = ActionLogSummary.redactWrittenText("write_sign", args);
+		assertEquals("<9 chars>", sign.get("text").getAsString());
+		assertEquals("日記", sign.get("title").getAsString(), "write_sign 沒有 title 參數，不必遮");
+		assertSame(args, ActionLogSummary.redactWrittenText("say", args), "其他工具原樣記錄");
+	}
 }

@@ -1,5 +1,7 @@
 package blockagent.core;
 
+import com.google.gson.JsonObject;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -30,6 +32,28 @@ public final class ActionLogSummary {
 		if (!types.isEmpty()) sb.append(" types=").append(formatTypeCounts(types));
 		sb.append(" dropped=").append(delivery.dropped());
 		return sb.toString();
+	}
+
+	/** 寫告示牌與書的工具參數裡，哪些是要寫進去的自由文字(落盤時只留字數)。 */
+	private static final Map<String, List<String>> WRITTEN_TEXT_ARGS = Map.of(
+		"write_sign", List.of("text"),
+		"write_book", List.of("text", "title"));
+
+	/**
+	 * ActionLog 記工具參數時，把告示牌內容與書本正文、書名換成字數(S8 不落盤告示牌內容與書本正文)。
+	 * 其他工具原樣回傳；有換掉時回傳複本，不改到呼叫端的參數。
+	 */
+	public static JsonObject redactWrittenText(String toolName, JsonObject args) {
+		List<String> keys = WRITTEN_TEXT_ARGS.get(toolName);
+		if (keys == null || args == null) return args;
+		JsonObject copy = args.deepCopy();
+		for (String k : keys) {
+			var v = copy.get(k);
+			if (v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString()) {
+				copy.addProperty(k, "<" + v.getAsString().length() + " chars>");
+			}
+		}
+		return copy;
 	}
 
 	/** 格式化書本閱讀結果的無正文摘要(供 use_item 讀書與書台任務共用)。 */

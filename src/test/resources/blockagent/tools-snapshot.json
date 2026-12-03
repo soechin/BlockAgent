@@ -1840,6 +1840,102 @@
     }
   },
   {
+    "name": "write_sign",
+    "description": "Write one side of your own sign at x,y,z (walks to that side, opens the editor, types, confirms). text: lines separated by \\n, up to 4 lines; a too-wide line wraps to the next. To put up a new sign, place_block item\u003doak_sign (or any sign/hanging sign) first, then write_sign. Afterwards use_item from the same spot colors that side (any dye), makes it glow (glow_ink_sac) or waxes the sign (honeycomb; no more edits). Others\u0027 signs are refused.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string",
+          "description": "Sign text, lines separated by \\n"
+        },
+        "side": {
+          "type": "string",
+          "description": "Which side to write; wall signs only have a front",
+          "enum": [
+            "front",
+            "back"
+          ],
+          "default": "front"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "z",
+        "text"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_book",
+    "description": "Write a writable_book (book and quill) in your inventory: text flows onto pages automatically (a line with only --- starts a new page; up to 100 pages). title signs it into a written_book with you as author (no more edits); omit title to keep it editable. append\u003dtrue adds pages after what the book already has. Hand it over with drop or put it in a chest or on a lectern for friends to read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Book text; \\n for new lines, a line with only --- for a new page"
+        },
+        "title": {
+          "type": "string",
+          "description": "Sign the book with this title (1–15 characters); omit to leave it unsigned"
+        },
+        "append": {
+          "type": "boolean",
+          "description": "Add after the existing pages instead of replacing them",
+          "default": false
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "shoot",
     "description": "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile\u0027s real arc (lobs over walls when needed); does not move you. Refuses shots that would hit players, pets or villagers.",
     "inputSchema": {
