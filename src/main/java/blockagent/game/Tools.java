@@ -40,6 +40,7 @@ import blockagent.game.tasks.PlaceTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.SmeltTask;
 import blockagent.game.tasks.StationTask;
+import blockagent.game.tasks.TradeTask;
 import blockagent.game.tasks.UseEntityTask;
 import blockagent.mcp.Args;
 import blockagent.mcp.ErrorCode;
@@ -367,6 +368,54 @@ public final class Tools {
 		if (!crystals.isEmpty()) hints.add("hunt does not shoot end crystals; clear them first with shoot (get_surroundings lists end_crystal)");
 		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
 		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
+	}
+
+	/** 交易的距離上限：村民會在村子裡走動，跟 smithing 找工作站一樣 32 格內。 */
+	private static final int TRADE_RANGE = 32;
+
+	/** trade：找商人並擋下一定開不了交易畫面的情況(幼年、睡覺、沒職業或傻子)。 */
+	private static ToolResult trade(Agent a, Minecraft mc, String target, boolean list, int offer, int count, boolean replace) {
+		java.util.function.Predicate<Entity> merchant = x -> x instanceof net.minecraft.world.entity.npc.villager.AbstractVillager;
+		Entity e;
+		if (target == null) {
+			e = null;
+			double best = Double.MAX_VALUE;
+			for (Entity x : mc.level.getEntities(mc.player, mc.player.getBoundingBox().inflate(TRADE_RANGE), x -> x.isAlive() && merchant.test(x))) {
+				double d = x.distanceTo(mc.player);
+				if (d <= TRADE_RANGE && d < best) {
+					best = d;
+					e = x;
+				}
+			}
+			if (e == null) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("range", TRADE_RANGE), "no villager or wandering trader nearby",
+					"get_surroundings, or walk to a village");
+			}
+		} else {
+			e = resolveEntity(mc, target, TRADE_RANGE, x -> x != mc.player);
+			if (e == null || !e.isAlive()) return entityNotFound(target, TRADE_RANGE);
+			if (!merchant.test(e)) {
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()),
+					"only villagers and wandering traders trade");
+			}
+		}
+		Kv who = Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId());
+		if (e instanceof net.minecraft.world.entity.LivingEntity le && le.isBaby()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "baby villagers do not trade", "pick an adult villager");
+		}
+		if (e instanceof net.minecraft.world.entity.LivingEntity le && le.isSleeping()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "the villager is asleep", "wait until morning");
+		}
+		if (e instanceof net.minecraft.world.entity.npc.villager.Villager v) {
+			var prof = v.getVillagerData().profession();
+			if (prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NONE)
+				|| prof.is(net.minecraft.world.entity.npc.villager.VillagerProfession.NITWIT)) {
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this villager has no trades (no profession or a nitwit)",
+					"pick a villager with a profession; one gets a job by claiming a free workstation");
+			}
+		}
+		TradeTask.Mode mode = list ? TradeTask.Mode.LIST : TradeTask.Mode.TRADE;
+		return a.tasks.start(new TradeTask(a, e, mode, offer, count), replace, who.toString());
 	}
 
 	private static ToolResult entityNotFound(String target, int range) {
@@ -1192,7 +1241,7 @@ public final class Tools {
 			});
 		taskTool(t, a, "use_on_entity", "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item "
 				+ "for an empty hand. State-changing use on players and tamed pets (anyone's, yours too) is blocked; villagers and "
-				+ "wandering traders cannot be used at all (no trading).",
+				+ "wandering traders are only for trade.",
 			Hints.ACTION, Schema.object().string("target", "Entity id or type, e.g. sheep", true)
 				.string("item", "e.g. shears, wheat", false),
 			args -> {
@@ -1223,6 +1272,30 @@ public final class Tools {
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
 					return a.tasks.start(new MountTask(a, e), g.bool("replace", false), null);
 				});
+			});
+		taskTool(t, a, "trade", "Trade with a villager or wandering trader within 32 blocks (target = id or type; omit for the nearest). "
+				+ "Walks up and opens its trading screen with an empty hand. action=list shows each offer as offerN: pay (price "
+				+ "after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the "
+				+ "villager's profession and level. action=trade makes offer N (from list) count times, stops early when it runs "
+				+ "out of stock, payment or inventory space, and reports traded, got and inv_change.",
+			Hints.ACTION, Schema.object()
+				.enumString("action", "list or trade", true, "list", "trade")
+				.string("target", "Villager or wandering trader id or type; default the nearest", false)
+				.integer("offer", "Offer number from list (1 = first); required for trade", false).range(1, 64)
+				.integer("count", "How many times to make the trade", false).range(1, 64).def(1),
+			args -> {
+				Args g = new Args(args);
+				boolean list = switch (g.str("action")) {
+					case "list" -> true;
+					case "trade" -> false;
+					default -> throw new Args.BadArgument("action must be list or trade");
+				};
+				if (!list && !g.has("offer")) throw new Args.BadArgument("trade needs offer (call trade action=list first)");
+				int offer = list ? 0 : g.integer("offer", 1, 1, 64);
+				int count = g.integer("count", 1, 1, 64);
+				String target = g.has("target") ? g.strOrInt("target") : null;
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> trade(a, mc, target, list, offer, count, replace));
 			});
 		taskTool(t, a, "portal", "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks "
 				+ "for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z = lower-left frame corner at ground level "

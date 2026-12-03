@@ -426,16 +426,30 @@ public final class RuleGuard {
 			+ shortId(st) + " at " + pos.toShortString(), "aim somewhere else or move so the shot does not hit it");
 	}
 
+	/** 交易任務正在對這隻村民/流浪商人空手按右鍵開交易畫面(只在 client thread 的那一次呼叫期間設定)。 */
+	private static Entity openingTradeWith;
+
+	/** 交易任務空手開交易畫面：只有這次對 {@code merchant} 的右鍵放行，其他對村民的互動照擋。 */
+	public static <T> T openingTrade(Entity merchant, java.util.function.Supplier<T> action) {
+		openingTradeWith = merchant;
+		try {
+			return action.get();
+		} finally {
+			openingTradeWith = null;
+		}
+	}
+
 	/**
 	 * 改變受保護生物狀態的互動(拴繩、剪毛、上鞍、餵食…)都擋。
-	 * 村民和流浪商人(AbstractVillager)一律不能互動，空手也一樣：使用者決定不做交易功能(2026-11-23)，
+	 * 村民和流浪商人(AbstractVillager)只能由 {@code trade} 開交易畫面({@link #openingTrade})，其他互動空手也擋：
 	 * 空手右鍵會打開交易畫面，而且畫面不會自己關，之後點格子的動作(craft…)可能點進交易畫面。
 	 */
 	public Verdict canInteract(Entity target) {
 		if (!isProtectedEntity(target)) return Verdict.ALLOW;
 		if (target instanceof AbstractVillager) {
+			if (target == openingTradeWith) return Verdict.ALLOW;
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "villagers and wandering traders cannot be interacted with ("
-				+ describe(target) + ")", "trading is not supported; leave villagers and wandering traders alone");
+				+ describe(target) + ")", "use trade to see and make their trades; nothing else is allowed with them");
 		}
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "cannot change the state of protected " + describe(target));
 	}

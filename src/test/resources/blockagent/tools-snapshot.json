@@ -1595,7 +1595,7 @@
   },
   {
     "name": "use_on_entity",
-    "description": "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item for an empty hand. State-changing use on players and tamed pets (anyone\u0027s, yours too) is blocked; villagers and wandering traders cannot be used at all (no trading).",
+    "description": "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item for an empty hand. State-changing use on players and tamed pets (anyone\u0027s, yours too) is blocked; villagers and wandering traders are only for trade.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1654,6 +1654,60 @@
       "additionalProperties": false,
       "required": [
         "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "trade",
+    "description": "Trade with a villager or wandering trader within 32 blocks (target \u003d id or type; omit for the nearest). Walks up and opens its trading screen with an empty hand. action\u003dlist shows each offer as offerN: pay (price after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the villager\u0027s profession and level. action\u003dtrade makes offer N (from list) count times, stops early when it runs out of stock, payment or inventory space, and reports traded, got and inv_change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "list or trade",
+          "enum": [
+            "list",
+            "trade"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "description": "Villager or wandering trader id or type; default the nearest"
+        },
+        "offer": {
+          "type": "integer",
+          "description": "Offer number from list (1 \u003d first); required for trade",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "count": {
+          "type": "integer",
+          "description": "How many times to make the trade",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 1
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action"
       ]
     },
     "annotations": {

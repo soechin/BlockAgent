@@ -28,7 +28,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
 
 /**
- * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、釀造台、門和拉桿。
+ * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、釀造台、村民交易、門和拉桿。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ItemGameTest implements FabricClientGameTest {
@@ -59,6 +59,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("smithing_netherite", this::smithingNetherite);
 			arena.test("smithing_trim", this::smithingTrim);
 			arena.test("smithing_missing", this::smithingMissing);
+			arena.test("trade_villager", this::tradeVillager);
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
@@ -956,6 +957,95 @@ public class ItemGameTest implements FabricClientGameTest {
 				&& p.getInventory().countItem(Items.DIAMOND_SWORD) == 0;
 		}), "應穿著獄髓胸甲、背包有獄髓劍，模板與獄髓錠用完");
 		System.out.println("[ok] 實際物資：放鍛造台、升級劍、卸下胸甲升級再穿回");
+	}
+
+	/**
+	 * 跟會走動的圖書管理員交易：list 列出三筆(紙換綠寶石、綠寶石+書換修補書、已沒貨的麵包)；
+	 * 紙只夠換 2 次卻要 3 次時換 2 次並說明停下原因；換修補書；沒貨的那筆拒絕；交易完畫面都要關掉，
+	 * 村民其他互動(use_on_entity)照樣擋下。
+	 * 簡化：村民的職業、等級與交易清單用伺服器直接設(原版交易是隨機的)，紙、綠寶石和書直接給。
+	 */
+	private void tradeVillager(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		int vid = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			var v = net.minecraft.world.entity.EntityTypes.VILLAGER.spawn(lvl, c.offset(6, 0, 3),
+				net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			var prof = s.registryAccess().lookupOrThrow(Registries.VILLAGER_PROFESSION)
+				.getOrThrow(net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN);
+			v.setVillagerData(v.getVillagerData().withProfession(prof).withLevel(2));
+			// 有經驗值才不會因為沒有工作站而失業
+			v.setVillagerXp(10);
+			var offers = new net.minecraft.world.item.trading.MerchantOffers();
+			offers.add(new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.PAPER, 24),
+				new ItemStack(Items.EMERALD), 16, 2, 0.05f));
+			ItemStack mending = new ItemStack(Items.ENCHANTED_BOOK);
+			var ench = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+			ench.set(s.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.MENDING), 1);
+			mending.set(DataComponents.STORED_ENCHANTMENTS, ench.toImmutable());
+			offers.add(new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.EMERALD, 5),
+				java.util.Optional.of(new net.minecraft.world.item.trading.ItemCost(Items.BOOK)), mending, 12, 10, 0.2f));
+			var bread = new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.EMERALD, 1),
+				new ItemStack(Items.BREAD, 6), 16, 1, 0.05f);
+			bread.setToOutOfStock();
+			offers.add(bread);
+			v.setOffers(offers);
+			var p = k.me(s);
+			p.getInventory().add(new ItemStack(Items.PAPER, 50));
+			p.getInventory().add(new ItemStack(Items.EMERALD, 4));
+			p.getInventory().add(new ItemStack(Items.BOOK, 2));
+			p.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
+			p.getInventory().setSelectedSlot(3);
+			return v.getId();
+		});
+		k.ctx.waitTicks(TestKit.ticks(1));
+
+		String list = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "list")));
+		System.out.println("[trade_villager] list: " + list);
+		check(list.contains("profession=librarian") && list.contains("level=2") && list.contains("offers=3")
+				&& list.contains("pay=paper:24 get=emerald left=16 can=2") && list.contains("stored=mending:1")
+				&& list.contains("pay=emerald:5,book") && list.contains("left=0 can=0"),
+			"list 應列出職業、等級與三筆交易(含可換次數與沒貨)：" + list);
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "list 完應關掉交易畫面");
+		check(serverCount(k, Items.PAPER) == 50, "list 不應換任何東西");
+
+		String paper = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "target", vid, "offer", 1, "count", 3)));
+		System.out.println("[trade_villager] paper: " + paper);
+		check(paper.contains("traded=2/3") && paper.contains("stopped=not_enough_payment") && paper.contains("paper:-48") && paper.contains("emerald:+2"),
+			"紙只夠換 2 次：" + paper);
+		check(serverCount(k, Items.PAPER) == 2 && serverCount(k, Items.EMERALD) == 6, "伺服器端應剩 2 張紙、6 顆綠寶石");
+
+		String book = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 2)));
+		System.out.println("[trade_villager] book: " + book);
+		check(book.contains("traded=1/1") && book.contains("stored=mending:1") && book.contains("emerald:-5")
+			&& book.contains("book:-1") && book.contains("enchanted_book:+1"), "應換到修補書並回報背包差異：" + book);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (st.is(Items.ENCHANTED_BOOK)) return true;
+			}
+			return false;
+		}) && serverCount(k, Items.EMERALD) == 1 && serverCount(k, Items.BOOK) == 1, "伺服器端應有修補書，綠寶石剩 1、書剩 1");
+
+		var soldOut = k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 3));
+		String soldOutText = soldOut.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 30) : soldOut.text();
+		check(soldOutText.contains("INVALID_ARGUMENT") && soldOutText.contains("out of stock"), "沒貨的交易應拒絕：" + soldOutText);
+		check(serverCount(k, Items.BREAD) == 0 && serverCount(k, Items.EMERALD) == 1, "沒貨不應扣綠寶石");
+		k.ctx.waitTicks(TestKit.ticks(1));
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "交易完應關掉交易畫面");
+
+		var use = k.ai.call(k.ctx, "use_on_entity", args("target", vid));
+		k.expectError(use, "RULE_PROTECTED_ENTITY", "交易以外的村民互動照擋");
+		check(use.hint() != null && use.hint().contains("use trade"), "應該指向 trade：" + use.text());
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(vid) instanceof net.minecraft.world.entity.LivingEntity v
+			&& v.getHealth() == v.getMaxHealth()), "村民應毫髮無傷");
+		k.onServer(s -> {
+			var v = s.overworld().getEntity(vid);
+			if (v != null) v.discard();
+		});
+		System.out.println("[ok] 村民交易(list、付款不夠只換一部分、附魔書、沒貨拒絕)");
 	}
 
 	/**

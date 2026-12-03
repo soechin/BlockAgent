@@ -132,10 +132,11 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.expectError(k.ai.call(k.ctx, "attack", args("target", String.valueOf(ming.id()))), "RULE_PROTECTED_ENTITY", "打玩家");
 		k.expectError(k.ai.call(k.ctx, "attack", args("target", String.valueOf(wolfId[0]))), "RULE_PROTECTED_ENTITY", "打寵物");
 		k.expectError(k.ai.call(k.ctx, "attack", args("target", String.valueOf(villagerId[0]))), "RULE_PROTECTED_ENTITY", "打村民");
-		// 不做交易功能：空手對村民按右鍵會打開交易畫面，所以不管手上拿什麼一律擋下(use_on_entity 不帶 item、mount 都會切空手)
+		// 村民只能用 trade：空手對村民按右鍵會打開交易畫面，所以其他工具不管手上拿什麼一律擋下(use_on_entity 不帶 item、mount 都會切空手)
 		var trade = k.ai.call(k.ctx, "use_on_entity", args("target", villagerId[0]));
 		k.expectError(trade, "RULE_PROTECTED_ENTITY", "空手對村民互動");
-		check(trade.hint() != null && trade.hint().contains("trading is not supported"), "應該說明不支援交易：" + trade.text());
+		check(trade.hint() != null && trade.hint().contains("use trade"), "應該指向 trade：" + trade.text());
+		k.expectError(k.ai.call(k.ctx, "trade", args("action", "list", "target", villagerId[0])), "INVALID_ARGUMENT", "跟失業村民交易");
 		k.expectError(k.ai.call(k.ctx, "mount", args("target", villagerId[0])), "RULE_PROTECTED_ENTITY", "騎村民");
 		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "不應該打開交易畫面");
 		k.expectError(k.ai.call(k.ctx, "break_block", args("x", planks.getX(), "y", planks.getY(), "z", planks.getZ())),
