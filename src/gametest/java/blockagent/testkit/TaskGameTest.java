@@ -61,6 +61,9 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
 			arena.test("farm_melon", this::farmMelon);
+			arena.test("plant_sugar_cane_water", this::plantSugarCaneNeedsWater);
+			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
+			arena.test("plant_nether_wart_soil", this::plantNetherWartSoil);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
 			arena.test("tool_match_break", this::toolMatchBreak);
@@ -324,6 +327,70 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(harvest.ok() && k.waitUntil(100, mc -> mc.level.getBlockState(fruit).isAir() && mc.level.getBlockState(stem).is(Blocks.MELON_STEM)),
 			"應收果實並保留藤蔓：" + harvest.text());
 		System.out.println("[ok] 種西瓜、收果實");
+	}
+
+	/**
+	 * plant 甘蔗：旁邊有水的沙子種得下去並記成自己的，沒水的沙子和石頭地板各自回報原因、不會種。
+	 * 簡化：水源只有一格，嵌在石頭地板裡。
+	 */
+	private void plantSugarCaneNeedsWater(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos wet = c.offset(-1, -1, -3), dry = c.offset(2, -1, -3);
+		k.setBlock(wet, Blocks.SAND.defaultBlockState());
+		k.setBlock(wet.west(), Blocks.WATER.defaultBlockState());
+		k.setBlock(dry, Blocks.SAND.defaultBlockState());
+		k.give("minecraft:sugar_cane", 4);
+		String text = finishTask(k, 30, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(wet), "to", blockagent.game.Fmt.pos(dry), "item", "sugar_cane")));
+		check(text.contains("plant=1") && text.contains("no_water=" + blockagent.game.Fmt.pos(dry.above()))
+			&& text.contains("wrong_ground=") && text.contains("planted=1/1"), "只有靠水的沙子種甘蔗，其他回報原因：" + text);
+		check(k.waitUntil(20, mc -> mc.level.getBlockState(wet.above()).is(Blocks.SUGAR_CANE) && k.agent().guard.isOwned(wet.above())),
+			"甘蔗應種下並記成自己的：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(dry.above()).isAir()), "沒水的沙子上不該有甘蔗");
+		System.out.println("[ok] plant 甘蔗只種在靠水的沙子上，其他格子回報原因");
+	}
+
+	/**
+	 * plant 深色橡木：整組 2x2 種下；另一組有一格是石頭，整組不種並回報原因。
+	 */
+	private void plantDarkOakTwoByTwo(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-1, -1, 2), to = c.offset(0, -1, 5);
+		for (BlockPos p : BlockPos.betweenClosed(from, to)) k.setBlock(p.immutable(), Blocks.DIRT.defaultBlockState());
+		k.setBlock(to, Blocks.STONE.defaultBlockState());
+		k.give("minecraft:dark_oak_sapling", 8);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")));
+		check(text.contains("plant=4") && text.contains("incomplete_2x2=") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(to.above()))
+			&& text.contains("planted=4/4"), "應種滿第一組 2x2、略過缺一格的第二組：" + text);
+		check(k.server.computeOnServer(s -> {
+			for (BlockPos p : BlockPos.betweenClosed(from.above(), from.offset(1, 1, 1))) {
+				if (!s.overworld().getBlockState(p).is(Blocks.DARK_OAK_SAPLING)) return false;
+			}
+			for (BlockPos p : BlockPos.betweenClosed(from.offset(0, 1, 2), to.above())) {
+				if (!s.overworld().getBlockState(p).isAir()) return false;
+			}
+			return true;
+		}), "第一組 4 格都是深色橡木樹苗、第二組全空：" + text);
+		System.out.println("[ok] plant 深色橡木整組 2x2，缺格的組整組略過");
+	}
+
+	/**
+	 * plant 地獄疙瘩：靈魂沙種得下去，泥土回報 wrong_ground；身上不夠時開工前就回缺料。
+	 */
+	private void plantNetherWartSoil(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos soul = c.offset(2, -1, 1), dirt = c.offset(3, -1, 1);
+		k.setBlock(soul, Blocks.SOUL_SAND.defaultBlockState());
+		k.setBlock(dirt, Blocks.DIRT.defaultBlockState());
+		String area = blockagent.game.Fmt.pos(soul);
+		var none = k.ai.call(k.ctx, "plant", args("from", area, "to", blockagent.game.Fmt.pos(dirt), "item", "nether_wart"));
+		check(!none.ok() && none.text().contains("MISSING_MATERIALS"), "沒有地獄疙瘩應回缺料：" + none.text());
+		k.give("minecraft:nether_wart", 2);
+		String text = finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", area, "to", blockagent.game.Fmt.pos(dirt), "item", "nether_wart")));
+		check(text.contains("plant=1") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(dirt.above())), "只有靈魂沙能種地獄疙瘩：" + text);
+		check(k.waitUntil(20, mc -> mc.level.getBlockState(soul.above()).is(Blocks.NETHER_WART)), "地獄疙瘩應種在靈魂沙上：" + text);
+		System.out.println("[ok] plant 地獄疙瘩只種在靈魂沙上");
 	}
 
 	/**
