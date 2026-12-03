@@ -725,22 +725,38 @@ public final class Inv {
 		return true;
 	}
 
-	/** 把符合條件的物品拿到手上(必要時從主背包換到目前選的快捷列格)。 */
+	/**
+	 * 把符合條件的物品拿到手上(必要時從主背包換到目前選的快捷列格)。條件接受空格而快捷列全滿時，
+	 * 把主背包的空格換到手上，等於把手上的東西收進背包。
+	 */
 	public static boolean selectInHand(Minecraft mc, Predicate<ItemStack> pred) {
 		Player p = mc.player;
 		Inventory inv = p.getInventory();
 		if (pred.test(inv.getSelectedItem())) return true;
-		for (int i = 0; i < 9; i++) {
+		for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
 			if (pred.test(inv.getItem(i))) {
 				inv.setSelectedSlot(i);
 				return true;
 			}
 		}
 		int idx = find(p, pred);
+		if (idx < 0 && pred.test(ItemStack.EMPTY)) {
+			boolean[] empty = new boolean[MAIN_SIZE];
+			for (int i = 0; i < MAIN_SIZE; i++) empty[i] = inv.getItem(i).isEmpty();
+			idx = firstEmptyMainSlot(empty);
+		}
 		// 開著別的容器時不能點背包畫面的格子(伺服器那邊開的是另一個畫面，M13)：只能用快捷列上的
 		if (idx < 0 || p.containerMenu != p.inventoryMenu) return false;
 		click(mc, p.inventoryMenu, menuSlot(idx), inv.getSelectedSlot(), ContainerInput.SWAP);
 		return pred.test(inv.getSelectedItem());
+	}
+
+	/** 快捷列以外(主背包 9–35)第一個空格的 Inventory 索引；沒有回傳 -1。 */
+	static int firstEmptyMainSlot(boolean[] empty) {
+		for (int i = Inventory.SELECTION_SIZE; i < empty.length; i++) {
+			if (empty[i]) return i;
+		}
+		return -1;
 	}
 
 	/** 從背包(含副手)丟出指定數量的物品，回傳實際丟出的數量。只在沒有開容器時呼叫。 */

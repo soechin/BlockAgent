@@ -9,20 +9,9 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 立即修復 | R56 | 快捷列全滿就無法空手，交易與實體互動直接失敗。 |
 | 立即修復 | R57 | AI 分不出村民能不能就業，放了工作站還是換不到想要的交易。 |
 | 後續改善 | R58 | 全副武裝對 2 骷髏與 2 殭屍會在開打初期誤判不划算而脫身(`group_geared` 失敗)。 |
 | 後續改善 | R59 | 追擊喚魔者時常未命中本體就在惱鬼出現後脫身(`evoker_pursuit` 失敗)。 |
-
----
-
-## 背包與手持
-
-- [ ] **R56. 快捷列全滿時無法空手**
-  - **位置** `Inv.selectInHand`；`Inv.find` 會跳過空格，所以 `selectInHand(mc, ItemStack::isEmpty)` 找不到主背包的空格
-  - **重現** 快捷列 9 格都有物品、主背包還有很多空格時呼叫 `trade`，回傳 `INVALID_ARGUMENT need an empty hand to trade but the inventory has no free slot`。AI 照提示把東西存進箱子，交易仍然失敗，只好在箱子和村民之間來回跑，直到把快捷列上的工具存掉才交易成功。
-  - **影響** `TradeTask`、`UseEntityTask`、`WriteSignTask` 直接失敗；`AnvilTask`、`BrewTask`、`SmithingTask`、`StationTask`、`GrindstoneTask`、`EnchantTask`、`MountTask`、`BreakTask` 不檢查回傳值，會拿著原本的物品繼續做。
-  - **待辦** 快捷列沒有空格時，把主背包的一格空格換到目前選的快捷列格；錯誤訊息改成快捷列和背包都沒有空格；補單元測試。
 
 ---
 
