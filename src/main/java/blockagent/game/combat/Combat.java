@@ -81,12 +81,19 @@ public final class Combat {
 	public static final double TRIGGER_RANGE = Threats.DEFAULT_RANGE;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
 	public static final double MELEE_RANGE = 8;
+	/** 苦力怕已膨脹過半且在這個距離內時，來不及跑出爆炸範圍，原地舉盾面向牠擋爆(與 Reflexes 撤退共用)。 */
+	public static final double CREEPER_SHIELD_DIST = 4.5;
+	public static final float CREEPER_SHIELD_SWELL = 0.5f;
+	/** 脫身時躲進掩體至少離所有威脅這麼遠(與 finished() 連續 3 秒不見面的 12 格門檻一致，避免 1 格樹幹來回震盪)。 */
+	private static final double ESCAPE_COVER_MIN_DIST = 12;
 	/** 對近戰敵對怪起手拉弓的最低距離(格)。 */
 	public static final double BOW_START_MIN_DIST = 6;
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
 	private static final double BLAZE_UNDER = 2.0;
 	/** 近戰怪還要這麼多 tick 以上才能出手才放盾砍：砍一下、再舉盾要 5 tick 生效，再留伺服器延遲(7 tick 實測還會被打到)。 */
 	private static final int SWING_SAFE = 9;
+	/** 走位退不開時提早起盾的門檻(原版 5 tick 預熱 + 2 tick 同步緩衝 + 1 tick 餘裕)：等到 < 6 tick 才起盾來不及生效。 */
+	private static final int CORNERED_SHIELD_TICKS = 8;
 	/** 在近戰怪攻擊距離內等這麼久都沒看到牠揮手，就當成不會揮手(用身體撞的)。 */
 	private static final int SWING_GIVE_UP = 25;
 	/** 換成最先到的近戰怪之後，這麼久內不再換。 */
@@ -233,8 +240,10 @@ public final class Combat {
 		LocalPlayer p = mc.player;
 		Entity attacker = a.observation.attacker(mc);
 		boolean bow = Bow.ready(p);
+		double weaponDamage = Inv.bestWeapon(p, s -> true).damage();
 		Threat best = null;
 		double bestD = Double.MAX_VALUE;
+		double bestHp = Double.MAX_VALUE;
 		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(TRIGGER_RANGE),
 			e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
@@ -263,9 +272,12 @@ public final class Combat {
 			boolean angry = Threats.angry(e) || shootingAtMe.contains(e);
 			boolean swelling = e instanceof Creeper c && c.getSwellDir() > 0;
 			boolean canAnswer = kind == ThreatKind.MELEE && hurtMe && d > MELEE_RANGE && bow && Bow.canShoot(e);
+			boolean fastChaser = (kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL) && SurvivalScan.isFastChaser(p, le, d);
 			int priority = CombatPolicy.targetPriority(kind, new CombatPolicy.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
-				e instanceof Ghast, canAnswer), MELEE_RANGE);
-			if (priority == CombatPolicy.THREAT_IGNORED || best != null && !CombatPolicy.ranksBefore(priority, d, best.priority(), bestD)) continue;
+				e instanceof Ghast, canAnswer, fastChaser), MELEE_RANGE);
+			double hp = le.getHealth();
+			if (priority == CombatPolicy.THREAT_IGNORED
+				|| best != null && !CombatPolicy.ranksBefore(priority, d, hp, best.priority(), bestD, bestHp, weaponDamage)) continue;
 			String reason = switch (kind) {
 				case EXPLODER -> swelling ? "swelling" : "approaching";
 				case AVOID -> e instanceof Ghast ? "targeting_you" : "to_avoid";
@@ -275,6 +287,7 @@ public final class Combat {
 			};
 			best = new Threat(le, priority, id(e) + " " + reason + " dist=" + fmt(d));
 			bestD = d;
+			bestHp = hp;
 		}
 		return best;
 	}
@@ -419,8 +432,8 @@ public final class Combat {
 		// 只看目標、躲到牆後就收手的話，牠們繞過來或追上來又觸發自衛(遊戲測試：被 2 隻殭屍追 30 秒觸發 8 次)
 		if (outmatched) {
 			double nearest = nearestThreat(mc, 24);
-			if (hardDifficulty(p)) return (nearest > 20 && unseenTicks >= 20) || (nearest > 12 && unseenTicks > 60);
-			return nearest > TRIGGER_RANGE + 2 || (nearest > 12 && unseenTicks > 60);
+			if (hardDifficulty(p)) return (nearest > 20 && unseenTicks >= 20) || (nearest > ESCAPE_COVER_MIN_DIST && unseenTicks > 60);
+			return nearest > TRIGGER_RANGE + 2 || (nearest > ESCAPE_COVER_MIN_DIST && unseenTicks > 60);
 		}
 		int sightLimit = ambushing ? CombatPolicy.AMBUSH_LOST_SIGHT_TICKS : 60;
 		if (d > Threats.attackRange(target) + 2 || lostSightTicks > sightLimit) return true;
@@ -547,9 +560,11 @@ public final class Combat {
 			if (!guard.arrowImminent()) guardActive = false;
 		}
 		boolean rangedPursuit = rangedObjective != null || k == ThreatKind.RANGED;
-		// 其他近戰交手沿用最快接觸的目標，遠程追擊另外判斷是否值得停下。
+		// 近戰交手優先集火收頭，僅在原目標已拉遠或新貼近怪明顯更容易擊殺時轉火(避免輪流揮劍 0 擊殺)。
 		if (!hunting && !outmatched && !rangedPursuit && front != null && front != target
-			&& plan.safeNow() < cooldownTicks(p) + Footwork.MARGIN && agent.tick() - lastFrontTick >= FRONT_COOLDOWN) {
+			&& agent.tick() - lastFrontTick >= FRONT_COOLDOWN
+			&& CombatPolicy.shouldSwitchMeleeFront(d, los, target.getHealth(), front.getHealth(), Inv.bestWeapon(p, s -> true).damage(),
+				plan.safeNow(), cooldownTicks(p) + Footwork.MARGIN)) {
 			retargetFront(front);
 			return Outcome.CONTINUE;
 		}
@@ -581,10 +596,20 @@ public final class Combat {
 			noCloserTicks++;
 		}
 		if (outmatched) {
-			if (hunting && hardDifficulty(p) && finished(mc)) return Outcome.OUTMATCHED;
-			escape(mc);
-			if (!shooting) cancelDraw(mc, "disengaging");
-			return blocked != null ? Outcome.BLOCKED : Outcome.CONTINUE;
+			if (!hunting && !"leave_deep_water".equals(escapeTactic) && cannotOutrun(mc)) {
+				// 脫身途中被跑不掉的快怪追近：不再背對牠逃，改回正面應戰(ARCHITECTURE §5.2)。
+				outmatched = false;
+				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc, agent);
+				if (chaser != null && chaser != target && p.hasLineOfSight(chaser)) {
+					retargetFront(chaser);
+					return Outcome.CONTINUE;
+				}
+			} else {
+				if (hunting && hardDifficulty(p) && finished(mc)) return Outcome.OUTMATCHED;
+				escape(mc);
+				if (!shooting) cancelDraw(mc, "disengaging");
+				return blocked != null ? Outcome.BLOCKED : Outcome.CONTINUE;
+			}
 		}
 		if (deepTarget) {
 			if (target.getHealth() < submergedHealth) submergedMisses = 0;
@@ -907,15 +932,20 @@ public final class Combat {
 		if (jumpedForCrit && !p.onGround()) return;
 		if (!p.onGround()) return;
 		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
-		if (plan.cornered() && hasShield(mc) && !Threats.bodySlams(plan.front())) {
-			halt();
-			// 站位的方向是相對面向目標算的：轉向別的怪擋時就不照它走(按鍵拆出來的方向會偏)
-			boolean faceOther = plan.front() != null && plan.front() != target;
-			Moves.lookAt(p, (faceOther ? plan.front() : target).getBoundingBox().getCenter());
-			raiseShield(mc);
-			tactic("cornered_shield");
-			if (plan.step() != null && !faceOther) press(mc, plan.step());
-			return;
+		if (hasShield(mc) && plan.front() != null && !Threats.bodySlams(plan.front())) {
+			Vec3 shieldDir = meleeShieldDir(mc, p);
+			boolean earlyShield = plan.safeNext() < CORNERED_SHIELD_TICKS
+				&& (shieldDir != null || SurvivalScan.isFastChaser(p, plan.front(), plan.front().distanceTo(p)));
+			if (plan.cornered() || earlyShield) {
+				halt();
+				boolean faceOther = shieldDir != null || plan.front() != target;
+				if (shieldDir != null) Moves.lookAt(p, p.getEyePosition().add(shieldDir.scale(4)));
+				else Moves.lookAt(p, (faceOther ? plan.front() : target).getBoundingBox().getCenter());
+				raiseShield(mc);
+				tactic("cornered_shield");
+				if (plan.step() != null && !faceOther) press(mc, plan.step());
+				return;
+			}
 		}
 		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)
 		List<LivingEntity> seeing = archersSeeingMe(mc);
@@ -940,6 +970,23 @@ public final class Combat {
 		relaxShield(mc);
 		if (plan.step() != null) press(mc, plan.step());
 		tactic(plan.why());
+	}
+
+	/** 兩隻以上近戰怪同時迫近時，用 {@link ShieldGuard#chooseFacing} 挑能同時涵蓋牠們的最佳舉盾朝向。 */
+	private Vec3 meleeShieldDir(Minecraft mc, LocalPlayer p) {
+		List<ShieldGuard.GuardThreat> close = new ArrayList<>();
+		for (Footwork.Foe f : foes(mc)) {
+			if (!f.melee() || Threats.bodySlams(f.e())) continue;
+			int eta = Footwork.arriveTicks(f, p.position(), p);
+			if (eta > SWING_SAFE) continue;
+			Vec3 flat = f.e().position().subtract(p.position()).multiply(1, 0, 1);
+			if (flat.lengthSqr() > 1e-4) {
+				close.add(ShieldGuard.GuardThreat.of(flat.normalize(), eta, ShieldGuard.SEVERITY_MELEE));
+			}
+		}
+		if (close.size() < 2) return null;
+		ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(close);
+		return choice == null ? null : choice.dir();
 	}
 
 	/**
@@ -1318,7 +1365,7 @@ public final class Combat {
 		sprintWindup = false;
 		releaseMoveKeys(mc);
 		LocalPlayer p = mc.player;
-		if (hasShield(mc) && creeper.distanceTo(p) < 4.5 && creeper.getSwelling(1f) > 0.5f) {
+		if (hasShield(mc) && creeper.distanceTo(p) < CREEPER_SHIELD_DIST && creeper.getSwelling(1f) > CREEPER_SHIELD_SWELL) {
 			tactic("creeper_shield");
 			halt();
 			Moves.lookAt(p, creeper.getBoundingBox().getCenter());
@@ -1410,13 +1457,23 @@ public final class Combat {
 			return;
 		}
 		if (st == CombatPolicy.RangedStance.COVER) {
-			if (!outmatched) {
-				logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true, targetArmor, targetToughness),
-					melee.size(), exposed);
+			if (!hunting && cannotOutrun(mc)) {
+				// 8 格內有跑不掉的快怪(例如豬布林蠻兵)：不可背對牠往後躲遠程怪，改回正面處理追兵(ARCHITECTURE §5.2)。
+				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc, agent);
+				if (chaser != null && chaser != target && mc.player.hasLineOfSight(chaser)) {
+					retargetFront(chaser);
+					return;
+				}
+				st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
+			} else {
+				if (!outmatched) {
+					logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true, targetArmor, targetToughness),
+						melee.size(), exposed);
+				}
+				startEscape("back_off");
+				escape(mc);
+				return;
 			}
-			startEscape("back_off");
-			escape(mc);
-			return;
 		}
 		if (strike(mc)) {
 			tactic(summoning ? "press_during_summon" : "charge");
@@ -1531,11 +1588,13 @@ public final class Combat {
 			if (blocked != null) return;
 		}
 		lowerShield(mc);
-		if (!seeing.isEmpty()) {
+		double meleeDist = nearestMelee(mc);
+		if (!seeing.isEmpty() && meleeDist > Survival.MELEE_RANGE) {
 			BlockPos spot = coverRoute.choose(mc, seeing, agent.tick());
-			if (spot != null && !p.blockPosition().equals(spot)) {
+			if (spot != null && CombatPolicy.shouldUseEscapeCover(meleeDist, nearestThreatTo(mc, spot), Survival.MELEE_RANGE, ESCAPE_COVER_MIN_DIST)) {
 				tactic("hide_from_" + id(seeing.getFirst()));
-				goTo(new GoalBlock(spot), spot);
+				if (!p.blockPosition().equals(spot)) goTo(new GoalBlock(spot), spot);
+				else halt();
 				return;
 			}
 		}
@@ -1583,6 +1642,13 @@ public final class Combat {
 		return best;
 	}
 
+	private double nearestThreatTo(Minecraft mc, BlockPos spot) {
+		Vec3 center = Vec3.atBottomCenterOf(spot);
+		double best = Double.MAX_VALUE;
+		for (Entity e : threats(mc, 24)) best = Math.min(best, center.distanceTo(e.position()));
+		return best;
+	}
+
 	private double nearestMelee(Minecraft mc) {
 		double best = Double.MAX_VALUE;
 		Entity attacker = agent.observation.attacker(mc);
@@ -1593,12 +1659,12 @@ public final class Combat {
 	}
 
 	/** 苦力怕的爆炸範圍(威力 × 2)：一般 6、充能 12(Hazards，26.3 javap Creeper.explodeCreeper)。 */
-	private static double explosionRange(Creeper c) {
+	public static double explosionRange(Creeper c) {
 		return 2 * (c.isPowered() ? Hazards.CHARGED_CREEPER_POWER : Hazards.CREEPER_POWER);
 	}
 
 	/** 正在膨脹、自己在牠爆炸範圍內({@link Hazards#explosionTouches})的最近一隻苦力怕。 */
-	private static Creeper nearestSwellingCreeper(Minecraft mc) {
+	public static Creeper nearestSwellingCreeper(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		Creeper nearest = null;
 		double best = Double.MAX_VALUE;

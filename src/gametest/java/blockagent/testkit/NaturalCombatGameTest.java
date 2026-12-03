@@ -315,6 +315,15 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		try {
 			k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(site));
 			check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.NETHER)), "應進入地獄");
+			// 進地獄後實體區塊已載入：先清掉前一場殘留的敵對生物與火球，確保每輪重複測試皆為固定 3 隻怪。
+			k.onServer(s -> {
+				var nether = s.getLevel(Level.NETHER);
+				for (var e : nether.getEntities((net.minecraft.world.entity.Entity) null, new AABB(site).inflate(32),
+					x -> !(x instanceof net.minecraft.world.entity.player.Player))) {
+					e.discard();
+				}
+			});
+			k.ctx.waitTicks(2);
 			int mark = mark(k);
 			Supplies initial = supplies(k);
 			k.onServer(s -> {
@@ -329,6 +338,14 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			});
 			runAmbush(k, seed, "nether_mixed_ambush", "nether", "下界混戰", site, mark, 55, true, initial);
 		} finally {
+			// 尚在地獄時先清掉本場殘留的怪物與火球，避免返回主世界卸載實體區塊後污染下一輪重複測試。
+			k.onServer(s -> {
+				var nether = s.getLevel(Level.NETHER);
+				for (var e : nether.getEntities((net.minecraft.world.entity.Entity) null, new AABB(site).inflate(48),
+					x -> !(x instanceof net.minecraft.world.entity.player.Player))) {
+					e.discard();
+				}
+			});
 			returnOverworld(k, returnTo);
 		}
 	}

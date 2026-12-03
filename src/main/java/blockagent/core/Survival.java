@@ -448,11 +448,22 @@ public final class Survival {
 
 	/** 同上，另帶自身移動速度倍率({@link #slownessFactor} 或實際移動速度屬性倍率)。 */
 	public static boolean cannotOutrun(List<Chaser> chasers, boolean canSprint, double speedMultiplier) {
+		return cannotOutrunIndex(chasers, canSprint, speedMultiplier) >= 0;
+	}
+
+	/** 回傳最近一隻跑不掉追兵在 {@code chasers} 中的索引；全部跑得掉時回傳 -1。 */
+	public static int cannotOutrunIndex(List<Chaser> chasers, boolean canSprint, double speedMultiplier) {
 		double limit = outrunSpeed(canSprint, speedMultiplier);
-		for (Chaser c : chasers) {
-			if (c.distance() <= OUTRUN_RANGE && (c.teleports() || c.groundSpeed() >= limit)) return true;
+		int best = -1;
+		double bestDist = Double.MAX_VALUE;
+		for (int i = 0; i < chasers.size(); i++) {
+			Chaser c = chasers.get(i);
+			if (c.distance() <= OUTRUN_RANGE && (c.teleports() || c.groundSpeed() >= limit) && c.distance() < bestDist) {
+				best = i;
+				bestDist = c.distance();
+			}
 		}
-		return false;
+		return best;
 	}
 
 	// ---- 5.3 吃什麼 ----

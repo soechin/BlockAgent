@@ -54,6 +54,7 @@ public final class SurvivalScan {
 	private static Entity cachedPlayer;
 	private static double cachedStop;
 	private static Boolean cachedOutrun;
+	private static LivingEntity cachedOutrunChaser;
 
 	public static CombatPolicy.Difficulty difficulty(LocalPlayer p) {
 		return switch (p.level().getLevelData().getDifficulty()) {
@@ -75,6 +76,7 @@ public final class SurvivalScan {
 		cachedTick = now;
 		cachedPlayer = mc.player;
 		cachedOutrun = null;
+		cachedOutrunChaser = null;
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		Survival.Protection prot = Inv.wornProtection(p);
@@ -207,11 +209,17 @@ public final class SurvivalScan {
 	 * 會飛的、遠程的、要避開的不算(跑開才對)。鐵傀儡 4 格內也算(打中會擊飛)。
 	 */
 	public static boolean cannotOutrun(Minecraft mc, Agent agent) {
+		return cannotOutrunChaser(mc, agent) != null;
+	}
+
+	/** 最近一隻跑不掉的近戰追兵；全部跑得掉時回傳 null。 */
+	public static LivingEntity cannotOutrunChaser(Minecraft mc, Agent agent) {
 		refresh(mc, agent);
-		if (cachedOutrun != null) return cachedOutrun;
+		if (cachedOutrun != null) return cachedOutrunChaser;
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<Survival.Chaser> chasers = new ArrayList<>();
+		List<LivingEntity> entities = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.OUTRUN_RANGE), e -> Threats.isThreat(e, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
 			ThreatKind k = Threats.kind(e, false, p, attacker);
@@ -219,11 +227,23 @@ public final class SurvivalScan {
 			double d = e.distanceTo(p);
 			double speed = e instanceof IronGolem && d <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(le);
 			chasers.add(new Survival.Chaser(d, speed, e instanceof Enderman));
+			entities.add(le);
 		}
 		boolean canSprint = Survival.canSprint(p.getFoodData().getFoodLevel()) || p.getAbilities().mayfly;
 		double speedMultiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? 0.13 : 0.1);
-		cachedOutrun = Survival.cannotOutrun(chasers, canSprint, speedMultiplier);
-		return cachedOutrun;
+		int index = Survival.cannotOutrunIndex(chasers, canSprint, speedMultiplier);
+		cachedOutrun = index >= 0;
+		cachedOutrunChaser = index >= 0 ? entities.get(index) : null;
+		return cachedOutrunChaser;
+	}
+
+	/** 單一近戰怪是否屬於「跑不掉的快怪」(同 {@link #cannotOutrun} 速度門檻，供目標優先序共用唯一出處)。 */
+	public static boolean isFastChaser(LocalPlayer player, LivingEntity mob, double distance) {
+		if (Threats.flying(mob) || distance > Survival.OUTRUN_RANGE) return false;
+		double speed = mob instanceof IronGolem && distance <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(mob);
+		boolean canSprint = Survival.canSprint(player.getFoodData().getFoodLevel()) || player.getAbilities().mayfly;
+		double speedMultiplier = player.getAttributeValue(Attributes.MOVEMENT_SPEED) / (player.isSprinting() ? 0.13 : 0.1);
+		return Survival.cannotOutrun(List.of(new Survival.Chaser(distance, speed, mob instanceof Enderman)), canSprint, speedMultiplier);
 	}
 
 	// ---- 吃什麼(§5.3) ----

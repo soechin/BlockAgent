@@ -28,7 +28,7 @@ public final class Dodge {
 		if (!plan.shotClear() || plan.cornered()) return false;
 		ShieldGuard.lower(mc);
 		Vec3 dir = plan.step();
-		if (dir == null) return true;
+		if (dir == null) return false;
 		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));
 		mc.options.keyUp.setDown(true);
 		held = true;

@@ -44,6 +44,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -186,6 +187,11 @@ public final class Reflexes {
 	private long lavaQuietUntil = Long.MIN_VALUE;
 	/** RECOVER 這麼久還回不了血(飢餓度不夠自然回血又沒東西吃)就放棄。 */
 	private static final int CANNOT_HEAL_TICKS = 10 * 20;
+	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 LAVA_IDLE_TICKS)即立即重規劃，避免停在短程掩體後發呆。 */
+	private static final int RETREAT_IDLE_REPLAN_TICKS = CombatPolicy.LAVA_IDLE_TICKS;
+	/** 普通難度撤退進出 RECOVER 的遠程可見距離遲滯：15 格為原版骷髏射程，18 格落在 GoalRunAway(20) 內並留 3 格緩衝。 */
+	private static final double RECOVER_ENTER_RANGED_RANGE = 18;
+	private static final double RECOVER_LEAVE_RANGED_RANGE = 15;
 	private static final double HARD_RECOVER_START_RANGE = 20;
 	private static final double HARD_RECOVER_VISIBLE_RANGE = 18;
 	private static final double HARD_RECOVER_CLOSE_RANGE = 10;
@@ -459,6 +465,9 @@ public final class Reflexes {
 				}
 				// 跑不掉(§5.2：8 格內有跟自己差不多快的近戰怪，或終界使者)：不逃，交給自衛原地打、邊打邊吃(R45)
 				if (SurvivalScan.cannotOutrun(mc, agent)) return null;
+				// 正在舉盾擋即將引爆的苦力怕：不可搶佔放下盾牌重置 5 tick 預熱，等擋完爆再撤退
+				if (active == Kind.SELF_DEFENSE && Combat.nearestSwellingCreeper(mc) != null
+					&& p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) return null;
 				// 正在吃東西、3 格內又沒有怪：讓這一口吃完(R3：吃西瓜吃到一半被撤退打斷)
 				if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD) && hostiles(mc, 3).isEmpty()) return null;
 				// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
@@ -1327,6 +1336,26 @@ public final class Reflexes {
 			agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
 			return;
 		}
+		// 撤退途中遇到正在膨脹的苦力怕：比擋箭與一般逃跑更急迫，來得及就遠離牠、來不及就面向牠舉盾擋爆。
+		Creeper swelling = Combat.nearestSwellingCreeper(mc);
+		if (swelling != null) {
+			stopEating(mc);
+			retreatDodge.release(mc);
+			retreatPhase = RetreatPhase.RUN;
+			retreatPlannedAt = -1000;
+			if (ShieldGuard.hasShield(p) && swelling.distanceTo(p) < Combat.CREEPER_SHIELD_DIST
+				&& swelling.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
+				Bari.stopAll();
+				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
+				ShieldGuard.raise(mc);
+			} else {
+				ShieldGuard.lower(mc);
+				if (!Bari.busy() || activeTicks % 5 == 0) {
+					path(new GoalRunAway(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
+				}
+			}
+			return;
+		}
 		boolean hard = Combat.hardDifficulty(p);
 		boolean unsafe = hard && hardRecoveryUnsafe(mc, retreatPhase == RetreatPhase.RUN);
 		if (hard) retreatClearTicks = CombatPolicy.hardRecoveryClearTicks(retreatClearTicks, unsafe);
@@ -1337,7 +1366,7 @@ public final class Reflexes {
 		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
 		if (guarding && retreatGuard.dodgeable() && retreatDodge.tryDodge(mc, agent)) {
 			stopEating(mc);
-			if (hard) retreatPhase = RetreatPhase.RUN;
+			retreatPhase = RetreatPhase.RUN;
 			Bari.stopAll();
 			retreatPlannedAt = -1000;
 			if (agent.tick() - lastRetreatDodgeLog >= 20) {
@@ -1349,7 +1378,7 @@ public final class Reflexes {
 		if (!meleeClose && guarding
 			&& ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), retreatGuard.faceAt())) {
 			stopEating(mc);
-			if (hard) retreatPhase = RetreatPhase.RUN;
+			retreatPhase = RetreatPhase.RUN;
 			Bari.stopAll();
 			if (retreatGuard.faceAt() != null) Moves.lookAt(p, retreatGuard.faceAt());
 			ShieldGuard.raise(mc);
@@ -1359,7 +1388,8 @@ public final class Reflexes {
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(mc);
 		if (retreatPhase == RetreatPhase.RUN) {
 			if (hard ? CombatPolicy.canRecoverOnHard(retreatClearTicks)
-				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(), hostiles(mc, 6).size())) {
+				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(),
+					visibleRangedThreats(mc, RECOVER_ENTER_RANGED_RANGE), hostiles(mc, 6).size())) {
 				retreatPhase = RetreatPhase.RECOVER;
 				recoverSince = activeTicks;
 				Bari.stopAll();
@@ -1367,11 +1397,13 @@ public final class Reflexes {
 				return;
 			}
 			boolean close = !hostiles(mc, hard ? 6 : 4).isEmpty();
-			if (activeTicks - retreatPlannedAt >= (close ? 10 : 40)) planRetreat(mc);
+			boolean idle = !Bari.busy() && activeTicks - retreatPlannedAt >= RETREAT_IDLE_REPLAN_TICKS;
+			if (idle || activeTicks - retreatPlannedAt >= (close ? 10 : 40)) planRetreat(mc);
 			return;
 		}
 		// RECOVER
-		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(), hostiles(mc, 4).size())) {
+		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(),
+			visibleRangedThreats(mc, RECOVER_LEAVE_RANGED_RANGE), hostiles(mc, 4).size())) {
 			stopEating(mc);
 			retreatPhase = RetreatPhase.RUN;
 			planRetreat(mc);

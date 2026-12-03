@@ -236,10 +236,23 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1));
 		assertFalse(CombatPolicy.shouldEnterRetreatRecover(1, 0));
 		assertTrue(CombatPolicy.shouldEnterRetreatRecover(0, 0));
+		// 18 格內有可見遠程怪時先不進 RECOVER，與 RECOVER 離開門檻(15 格)留 3 格遲滯避免在射程邊界震盪
+		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1, 0));
+		assertTrue(CombatPolicy.shouldEnterRetreatRecover(0, 0, 0));
 
 		assertFalse(CombatPolicy.shouldLeaveRetreatRecover(0, 0));
 		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(1, 0));
 		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(0, 1));
+		// 13–15 格(骷髏射程)內的遠程怪看得到自己時應離開回血，避免站著吃麵包被射死
+		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(0, 1, 0));
+		assertFalse(CombatPolicy.shouldLeaveRetreatRecover(0, 0, 0));
+	}
+
+	@Test
+	void escapeCoverRequiresMeleeClearAndExitDistance() {
+		assertTrue(CombatPolicy.shouldUseEscapeCover(8.0, 13.0, Survival.MELEE_RANGE, 12.0));
+		assertFalse(CombatPolicy.shouldUseEscapeCover(4.0, 14.0, Survival.MELEE_RANGE, 12.0), "6 格內有近戰怪時不可改躲掩體");
+		assertFalse(CombatPolicy.shouldUseEscapeCover(10.0, 10.0, Survival.MELEE_RANGE, 12.0), "12 格內的掩體無法結算脫身，改直接逃跑");
 	}
 
 	@Test
@@ -454,6 +467,30 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.ranksBefore(archer, 8, archer, 9));
 		var hidden = new CombatPolicy.ThreatSignals(2, false, false, true, false, false, false, false);
 		assertEquals(CombatPolicy.THREAT_IGNORED, CombatPolicy.targetPriority(CombatPolicy.ThreatKind.RANGED, hidden, 8));
+		// 跑不掉的快怪(例如 4 格內的豬布林蠻兵)優先度為 2，不應被 6 格外的遠程怪(優先度 3)搶走目標
+		var brute = new CombatPolicy.ThreatSignals(4.2, true, false, true, true, false, false, false, true);
+		int brutePri = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.MELEE, brute, 8);
+		assertEquals(2, brutePri);
+		assertTrue(CombatPolicy.ranksBefore(brutePri, 4.2, 50, archer, 6.0, 20, 6));
+		// 同為貼身優先度時，優先集火明顯較低血的目標(例如 20 HP 凋零骷髏優先於 50 HP 豬布林蠻兵)
+		assertTrue(CombatPolicy.ranksBefore(2, 2.8, 20, 2, 2.0, 50, 6));
+		assertFalse(CombatPolicy.ranksBefore(2, 2.0, 50, 2, 2.8, 20, 6));
+	}
+
+	@Test
+	void meleeFrontSwitchFocusesKillableTargetsInsteadOfPingPonging() {
+		// 原目標殘血兩刀內可收頭且在貼身範圍內：不轉火
+		assertFalse(CombatPolicy.shouldSwitchMeleeFront(3.0, true, 10, 20, 5, 3, 10));
+		// 原目標 15 HP 與新怪 20 HP 血量相近且仍在 4.5 格內：維持集火不輪流砍
+		assertFalse(CombatPolicy.shouldSwitchMeleeFront(3.2, true, 15, 20, 5, 3, 10));
+		// 原目標 38 HP(豬布林蠻兵)，新貼近怪 20 HP(凋零骷髏)：明顯較低血，改先收頭減員
+		assertTrue(CombatPolicy.shouldSwitchMeleeFront(3.2, true, 38, 20, 6, 3, 10));
+		// 原目標已被打飛超過 MELEE_STICKY_RANGE(6 格)或失去視線：照常切向先貼近的怪
+		assertFalse(CombatPolicy.shouldSwitchMeleeFront(5.0, true, 10, 20, 5, 3, 10));
+		assertTrue(CombatPolicy.shouldSwitchMeleeFront(6.5, true, 10, 20, 5, 3, 10));
+		assertTrue(CombatPolicy.shouldSwitchMeleeFront(2.5, false, 10, 20, 5, 3, 10));
+		// 新怪還不會在安全窗內打到自己：不切
+		assertFalse(CombatPolicy.shouldSwitchMeleeFront(6.5, true, 38, 20, 6, 12, 10));
 	}
 
 	@Test

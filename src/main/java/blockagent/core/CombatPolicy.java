@@ -79,16 +79,23 @@ public final class CombatPolicy {
 	}
 
 	public static final int THREAT_IGNORED = Integer.MAX_VALUE;
+	/** 近戰集火黏著距離(格)：對齊近戰威脅半徑 {@link Survival#MELEE_RANGE}(6 格)，原目標被擊退後仍在 6 格內維持集火收頭。 */
+	public static final double MELEE_STICKY_RANGE = Survival.MELEE_RANGE;
 
 	public record ThreatSignals(double distance, boolean sees, boolean attacked, boolean angry,
-		boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate) {}
+		boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate, boolean fastChaser) {
+		public ThreatSignals(double distance, boolean sees, boolean attacked, boolean angry,
+			boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate) {
+			this(distance, sees, attacked, angry, approaching, swelling, ghast, bowCanRetaliate, false);
+		}
+	}
 
 	/** 先處理要引爆、正在貼身或已攻擊的怪；沒有射線時只有避險類的怪值得處理。 */
 	public static int targetPriority(ThreatKind kind, ThreatSignals s, double meleeRange) {
 		if (!s.sees() && (kind != ThreatKind.AVOID || s.ghast())) return THREAT_IGNORED;
 		double d = s.distance();
 		boolean hostile = s.attacked() || s.angry();
-		boolean close = d <= MELEE_REACH;
+		boolean close = d <= MELEE_REACH || (s.fastChaser() && d <= Survival.MELEE_RANGE);
 		return switch (kind) {
 			case EXPLODER -> d <= 3.5 || d <= 6 && (hostile || s.approaching())
 				? (s.swelling() ? 0 : 1) : THREAT_IGNORED;
@@ -102,6 +109,34 @@ public final class CombatPolicy {
 
 	public static boolean ranksBefore(int priority, double distance, int currentPriority, double currentDistance) {
 		return priority < currentPriority || priority == currentPriority && distance < currentDistance;
+	}
+
+	/**
+	 * 同屬貼身優先度(priority == 2)的目標間排序：若候選怪剩餘血量明顯較低(至少少一刀且不超過原目標 75%)，
+	 * 優先收頭減員；否則依距離由近到遠排序。
+	 */
+	public static boolean ranksBefore(int priority, double distance, double hp, int currentPriority, double currentDistance,
+		double currentHp, double weaponDamage) {
+		if (priority != currentPriority) return priority < currentPriority;
+		if (priority == 2 && hp > 0 && currentHp > 0) {
+			boolean candidateMuchLower = hp + weaponDamage <= currentHp && hp <= currentHp * 0.75;
+			boolean currentMuchLower = currentHp + weaponDamage <= hp && currentHp <= hp * 0.75;
+			if (candidateMuchLower != currentMuchLower) return candidateMuchLower;
+		}
+		return distance < currentDistance;
+	}
+
+	/**
+	 * 近戰混戰中是否從目前目標改打最先貼近的 {@code front}：
+	 * 原目標已拉遠(&gt; {@link #MELEE_STICKY_RANGE})或失去視線時照常切換；原目標仍在貼身範圍內時，
+	 * 兩刀內可收頭一律先打死，僅在 {@code front} 血量明顯更低(至少少一刀且 ≤ 原目標 75%)時才轉火快速減員。
+	 */
+	public static boolean shouldSwitchMeleeFront(double targetDist, boolean targetLos, double targetHp,
+		double frontHp, double weaponDamage, int frontArriveTicks, int safeWindowTicks) {
+		if (frontArriveTicks >= safeWindowTicks) return false;
+		if (!targetLos || targetDist > MELEE_STICKY_RANGE) return true;
+		if (targetHp <= weaponDamage * 2.0) return false;
+		return frontHp + weaponDamage <= targetHp && frontHp <= targetHp * 0.75;
 	}
 
 	/** 近戰怪還在起手距離之外，或目前的拉弓可以安全完成。 */
@@ -394,14 +429,27 @@ public final class CombatPolicy {
 		return true;
 	}
 
-	/** 撤退 RUN → RECOVER：16 格內沒有看得到自己的威脅，且 6 格內沒有威脅(含隔牆，與 RECOVER 的 4 格條件留遲滯避免震盪)。 */
+	/** 撤退 RUN → RECOVER：16 格內無可見威脅、18 格內無可見遠程怪，且 6 格內無威脅(與 RECOVER 門檻留 2–4 格遲滯避免震盪)。 */
 	public static boolean shouldEnterRetreatRecover(int visible16, int near6) {
-		return visible16 == 0 && near6 == 0;
+		return shouldEnterRetreatRecover(visible16, 0, near6);
 	}
 
-	/** 撤退 RECOVER → RUN：12 格內有看得到自己的威脅，或 4 格內有威脅逼近。 */
+	public static boolean shouldEnterRetreatRecover(int visible16, int visibleRanged18, int near6) {
+		return visible16 == 0 && visibleRanged18 == 0 && near6 == 0;
+	}
+
+	/** 撤退 RECOVER → RUN：12 格內有可見威脅、15 格內(骷髏射程)有可見遠程怪，或 4 格內有威脅逼近。 */
 	public static boolean shouldLeaveRetreatRecover(int visible12, int near4) {
-		return visible12 > 0 || near4 > 0;
+		return shouldLeaveRetreatRecover(visible12, 0, near4);
+	}
+
+	public static boolean shouldLeaveRetreatRecover(int visible12, int visibleRanged15, int near4) {
+		return visible12 > 0 || visibleRanged15 > 0 || near4 > 0;
+	}
+
+	/** 脫身時只有身邊沒有近戰威脅，且掩體格離最近威脅大於脫離門檻(12 格)才改躲掩體，避免繞樹震盪或衝進近戰怪堆。 */
+	public static boolean shouldUseEscapeCover(double nearestMelee, double coverNearestThreat, double meleeClearRange, double coverMinDist) {
+		return nearestMelee > meleeClearRange && coverNearestThreat > coverMinDist;
 	}
 
 	/** 困難模式保留兩秒連續安全時間，重新暴露時從頭計算。 */

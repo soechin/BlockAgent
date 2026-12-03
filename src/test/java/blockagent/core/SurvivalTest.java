@@ -395,4 +395,14 @@ class SurvivalTest {
 		assertEquals(12.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, Survival.Protection.NONE, List.of(), false, List.of(), false, 6.0), 1e-9);
 		assertEquals(14.0, Survival.stopHp(NORMAL, DIAMOND, DIAMOND_T, Survival.Protection.NONE, List.of(), false, List.of(), false, 15.0), 1e-9);
 	}
+
+	@Test
+	void cannotOutrunIndexPicksClosestUnoutrunnableChaser() {
+		Chaser slow = new Chaser(2, 0.117, false);
+		Chaser farFast = new Chaser(7, 0.27, false);
+		Chaser closeFast = new Chaser(3.5, 0.27, false);
+		assertEquals(-1, Survival.cannotOutrunIndex(List.of(slow), true, 1.0));
+		assertEquals(2, Survival.cannotOutrunIndex(List.of(slow, farFast, closeFast), true, 1.0));
+		assertEquals(1, Survival.cannotOutrunIndex(List.of(slow, new Chaser(6, 0.198, true)), true, 1.0));
+	}
 }
