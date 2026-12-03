@@ -24,6 +24,7 @@
     "MultiPlayerGameModeInvoker",
     "MultiPlayerGameModeMixin",
     "ScreenMixin",
+    "SignEditScreenAccessor",
     "SpellcasterIllagerAccessor",
     "ToggleKeyMappingInvoker",
     "ToolSetMixin"

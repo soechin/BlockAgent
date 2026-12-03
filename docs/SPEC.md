@@ -50,6 +50,7 @@
 - **放置**：目標格須為空氣或可替換方塊，會覆蓋或疊合他人方塊者一律擋下(蹲下放半磚同檢)；多格方塊連占用格一併檢查。
 - **工具轉換**：對他人方塊禁止使用 `BLOCK_TRANSFORMER`(斧/鏟/鋤)、打火石、火焰彈、骨粉、蜂巢、染料/墨囊、剪刀、桶/瓶改動狀態(終界之眼嵌門框放行)。
 - **生火與倒岩漿**：火或岩漿落點比照放置檢查，且周圍 5×5×5 內不得有他人可燃方塊(`BlockState.ignitedByLava()`)。
+- **告示牌文字**：`write_sign` 只寫自己(或天然)的告示牌，他人的回 `RULE_PROTECTED_BLOCK`；AI 在玩時沒有 `write_sign` 等著的告示牌編輯畫面(放下告示牌時原版自動打開)立刻原文關閉。
 
 ### 2.4 容器與掉落物
 
@@ -79,6 +80,7 @@
 - **背景任務**：同時僅能跑 1 個任務；有任務或非 `unstuck` 反射進行中時回 `BUSY`(`replace=true` 取消舊任務；騎乘中檢查先於取消)。背景工具(含 `shoot`)支援 `wait_sec`(0–120，預設 30，0=立即回傳)。開工與 `WAIT task_running` 都回報 `task_id`。單一任務預設逾時 10 分鐘(打龍 20 分鐘)；熔煉取一般逾時與「每件烹煮時間加總+60 秒」的較大值。反射暫停期間不計時；中途換維度(除 `portal enter`)立即 `INTERRUPTED`。
 - **終界折躍門**：`portal enter` 目標 2 格內為 `end_gateway`(或未指定座標、16 格內無地獄/終界門而 64 格內有折躍門)時改以終界珍珠穿門；生存須血量 > 6，不自動搭橋過虛空，無安全出手點回 `PATH_BLOCKED`，未穿過回 `INVALID_ARGUMENT`。
 - **省略 `y` 的 `goto`**：走近目標後只收到達範圍內現有的落腳格(站得住或浮在水面，§7.1)，挖出來的洞與比參考層高出一截的位置不算到；範圍內沒有落腳格回 `PATH_BLOCKED`。
+- **寫告示牌與書**：`write_sign` 走到指定那一面、照原版編輯畫面送出(每行限原版字寬、最多 4 行，上蠟或有指令文字的不能寫)；`write_book` 照原版書本畫面送出書與羽毛筆的頁面(每頁 ≤ 1024 字且排得進書頁、≤ 100 頁)，給書名(1–15 字)即署名成成書。
 - **交易**：`trade` 只對成年、有職業(非傻子)、沒在睡覺的村民與流浪商人開工，空手開交易畫面，結束、失敗或被反射打斷都關畫面；換到一半沒貨、付款或背包不夠時回報已換次數與 `stopped`，一次都沒換到才回 `INVALID_ARGUMENT`/`MISSING_MATERIALS`。
 - **種植**：`plant` 開工前逐格以原版 `canSurvive` 與 §2.3 放置檢查決定能不能種，略過的格子依原因回報；2x2 樹苗有一格不能種就整組略過；身上不夠時只種前面幾株(2x2 整組計)，一株都種不了才回 `MISSING_MATERIALS`，沒有格子能種回 `INVALID_ARGUMENT`。
 - **以物易物**：`barter` 只對 16 格內成年、不生氣的豬布林開工；沒穿金甲(`piglin_safe_armor`)就先從背包穿一件，背包也沒有回 `MISSING_MATERIALS`。拿金錠右鍵一次給一個，等牠丟出回禮撿回再給下一個，全程不攻擊豬布林；剛穿上金甲的 2 秒內自衛反射不對沒打過自己的豬布林出手。豬布林生氣、走掉、不收、金錠用完或背包滿時停下回報已給數量與 `stopped`，一個都沒給出才回錯誤。
@@ -187,7 +189,7 @@ stateDiagram-v2
 | 10 | `unstuck` | 脫困 | 移動任務無進展(`StuckPolicy` 三類門檻：戰鬥 3 秒、走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
 
 - **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；收到本地玩家的圖騰發動事件並確認副手的圖騰已用掉後立刻從主背包補一顆，開著容器也照補，並送 `totem_used`；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 遠程清除，或到柱頂附近用 `attack(target=end_crystal)` 選安全站位，必要時放一個掩體再打。
-- **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字。
+- **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字(`write_sign`/`write_book` 參數裡要寫的文字與書名只記字數)。
 
 ---
 

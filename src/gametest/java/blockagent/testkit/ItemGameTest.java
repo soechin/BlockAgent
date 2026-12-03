@@ -19,6 +19,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -28,7 +30,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
 
 /**
- * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、切石機、釀造台、村民交易、門和拉桿。
+ * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、切石機、釀造台、村民交易、門和拉桿、寫告示牌與書。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ItemGameTest implements FabricClientGameTest {
@@ -67,6 +69,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
+			arena.test("write_sign_and_book", this::writeSignAndBook);
 		}
 		try (var arena = suite.optInVanillaArena(k -> {
 			k.difficulty("normal");
@@ -1197,6 +1200,100 @@ public class ItemGameTest implements FabricClientGameTest {
 		} finally {
 			k.setBlock(cutter, Blocks.AIR.defaultBlockState());
 		}
+	}
+
+	/**
+	 * 寫告示牌與書：自己放的告示牌寫正面、繞到背面寫背面，再從背面塗螢光墨囊、上蠟；上蠟後和別人的告示牌都拒絕；
+	 * 書與羽毛筆寫成兩頁(--- 換頁)，再接著寫並署名成成書。放下告示牌時原版自動打開的編輯畫面不能一直開著。
+	 * 簡化：告示牌、墨囊、蜂巢和書直接給；別人的告示牌用指令放。
+	 */
+	private void writeSignAndBook(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("oak_sign", 1);
+		k.give("glow_ink_sac", 1);
+		k.give("honeycomb", 1);
+		k.give("writable_book", 1);
+		k.ctx.waitTicks(4);
+
+		BlockPos sign = c.north(2);
+		var placed = k.ai.call(k.ctx, "place_block", args("item", "oak_sign", "x", sign.getX(), "y", sign.getY(), "z", sign.getZ()));
+		check(placed.ok(), "應該放得下告示牌：" + placed.text());
+		check(k.waitUntil(10, mc -> mc.gui.screen() == null), "放下告示牌後自動打開的編輯畫面應該被關掉");
+
+		var at = args("x", sign.getX(), "y", sign.getY(), "z", sign.getZ());
+		var front = at.deepCopy();
+		front.addProperty("text", "§cMing's base\nIron mine is to the left");
+		String wroteFront = finishTask(k, 20, k.ai.call(k.ctx, "write_sign", front));
+		System.out.println("[write_sign] front: " + wroteFront);
+		check(wroteFront.contains("side=front") && wroteFront.contains("lines=3") && wroteFront.contains("wrapped=true"),
+			"正面應寫 3 行(第二行太寬折成兩行)：" + wroteFront);
+		check(signLine(k, sign, SignTextSlot.FRONT, 0).equals("Ming's base") && !signLine(k, sign, SignTextSlot.FRONT, 2).isEmpty()
+			&& (signLine(k, sign, SignTextSlot.FRONT, 1) + " " + signLine(k, sign, SignTextSlot.FRONT, 2)).equals("Iron mine is to the left"),
+			"伺服器端正面文字應去掉格式碼並在字詞間折行");
+
+		var back = at.deepCopy();
+		back.addProperty("text", "Welcome");
+		back.addProperty("side", "back");
+		String wroteBack = finishTask(k, 30, k.ai.call(k.ctx, "write_sign", back));
+		System.out.println("[write_sign] back: " + wroteBack);
+		check(wroteBack.contains("side=back") && signLine(k, sign, SignTextSlot.BACK, 0).equals("Welcome")
+			&& signLine(k, sign, SignTextSlot.FRONT, 0).equals("Ming's base"), "應繞到背面寫背面，正面不變：" + wroteBack);
+		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "寫完應關掉編輯畫面");
+
+		var glow = at.deepCopy();
+		glow.addProperty("item", "glow_ink_sac");
+		var glowed = k.ai.call(k.ctx, "use_item", glow);
+		check(glowed.ok(), "從背面塗螢光墨囊：" + glowed.text());
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> signEntity(s, sign).getText(SignTextSlot.BACK).hasGlowingText()
+			&& !signEntity(s, sign).getText(SignTextSlot.FRONT).hasGlowingText()), "螢光應只塗在站的那一面(背面)");
+		var wax = at.deepCopy();
+		wax.addProperty("item", "honeycomb");
+		check(k.ai.call(k.ctx, "use_item", wax).ok(), "上蠟");
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> signEntity(s, sign).isWaxed()), "伺服器端應已上蠟");
+		front.addProperty("text", "changed");
+		k.expectError(k.ai.call(k.ctx, "write_sign", front), "INVALID_ARGUMENT", "上蠟的告示牌不能再寫");
+
+		BlockPos others = c.east(3);
+		k.setBlock(others, Blocks.OAK_SIGN.defaultBlockState());
+		k.ctx.waitTicks(4);
+		k.expectError(k.ai.call(k.ctx, "write_sign", args("x", others.getX(), "y", others.getY(), "z", others.getZ(), "text", "hi")),
+			"RULE_PROTECTED_BLOCK", "別人的告示牌不能寫");
+		check(signLine(k, others, SignTextSlot.FRONT, 0).isEmpty(), "別人的告示牌文字不變");
+		k.expectError(k.ai.call(k.ctx, "write_book", args("text", "x", "title", "a title that is too long")),
+			"INVALID_ARGUMENT", "書名超過 15 字");
+
+		String draft = finishTask(k, 15, k.ai.call(k.ctx, "write_book", args("text", "Day 1\nFound iron.\n---\nDay 2")));
+		System.out.println("[write_book] draft: " + draft);
+		check(draft.contains("item=writable_book") && draft.contains("pages=2"), "書與羽毛筆應寫成兩頁：" + draft);
+		String signed = finishTask(k, 15, k.ai.call(k.ctx, "write_book", args("text", "Day 3", "title", "Diary", "append", true)));
+		System.out.println("[write_book] signed: " + signed);
+		check(signed.contains("item=written_book") && signed.contains("pages=3") && signed.contains("signed=true"), "應接著寫並署名：" + signed);
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				var book = p.getInventory().getItem(i).get(DataComponents.WRITTEN_BOOK_CONTENT);
+				if (book != null) {
+					return "Diary".equals(book.title().raw()) && p.getPlainTextName().equals(book.author()) && book.pages().size() == 3
+						&& "Day 2".equals(book.pages().get(1).raw().getString());
+				}
+			}
+			return false;
+		}), "伺服器端應有書名 Diary、作者是自己、3 頁的成書");
+		k.setBlock(sign, Blocks.AIR.defaultBlockState());
+		k.setBlock(others, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 寫告示牌與書(正反面、折行、上色、上蠟、保護、分頁、署名)");
+	}
+
+	private static SignBlockEntity signEntity(net.minecraft.server.MinecraftServer s, BlockPos p) {
+		return (SignBlockEntity) s.overworld().getBlockEntity(p);
+	}
+
+	private static String signLine(TestKit k, BlockPos p, SignTextSlot side, int line) {
+		return k.server.computeOnServer(s -> signEntity(s, p).getText(side).getMessages(false).get(line).getString());
 	}
 
 	/**

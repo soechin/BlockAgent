@@ -36,6 +36,8 @@ import blockagent.game.tasks.BrewTask;
 import blockagent.game.tasks.GrindstoneTask;
 import blockagent.game.tasks.SmithingTask;
 import blockagent.game.tasks.StonecutTask;
+import blockagent.game.tasks.WriteBookTask;
+import blockagent.game.tasks.WriteSignTask;
 import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.EyeThrowTask;
 import blockagent.game.tasks.ShootTask;
@@ -1508,6 +1510,38 @@ public final class Tools {
 				GameFn use = mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page);
 				if (p == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) return act(a, use);
 				return actExclusive(a, "use_item", use);
+			});
+		taskTool(t, a, "write_sign", "Write one side of your own sign at x,y,z (walks to that side, opens the editor, types, confirms). "
+				+ "text: lines separated by \\n, up to 4 lines; a too-wide line wraps to the next. To put up a new sign, place_block "
+				+ "item=oak_sign (or any sign/hanging sign) first, then write_sign. Afterwards use_item from the same spot colors that "
+				+ "side (any dye), makes it glow (glow_ink_sac) or waxes the sign (honeycomb; no more edits). Others' signs are refused.",
+			Hints.ACTION, xyz(Schema.object()).string("text", "Sign text, lines separated by \\n", true)
+				.enumString("side", "Which side to write; wall signs only have a front", false, "front", "back").def("front"),
+			args -> {
+				Args g = new Args(args);
+				BlockPos p = pos(g, "");
+				String text = g.str("text");
+				String side = g.str("side", "front");
+				if (!side.equals("front") && !side.equals("back")) throw new Args.BadArgument("side must be front or back");
+				var slot = side.equals("front") ? net.minecraft.world.level.block.entity.SignTextSlot.FRONT
+					: net.minecraft.world.level.block.entity.SignTextSlot.BACK;
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> WriteSignTask.start(a, mc, p, slot, text, replace));
+			});
+		taskTool(t, a, "write_book", "Write a writable_book (book and quill) in your inventory: text flows onto pages automatically "
+				+ "(a line with only --- starts a new page; up to 100 pages). title signs it into a written_book with you as author "
+				+ "(no more edits); omit title to keep it editable. append=true adds pages after what the book already has. "
+				+ "Hand it over with drop or put it in a chest or on a lectern for friends to read.",
+			Hints.ACTION, Schema.object().string("text", "Book text; \\n for new lines, a line with only --- for a new page", true)
+				.string("title", "Sign the book with this title (1–15 characters); omit to leave it unsigned", false)
+				.bool("append", "Add after the existing pages instead of replacing them", false).def(false),
+			args -> {
+				Args g = new Args(args);
+				String text = g.str("text");
+				String title = g.has("title") ? g.str("title") : null;
+				boolean append = g.bool("append", false);
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> WriteBookTask.start(a, mc, text, title, append, replace));
 			});
 		taskTool(t, a, "shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
