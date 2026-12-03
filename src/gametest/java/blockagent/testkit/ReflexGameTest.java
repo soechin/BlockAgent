@@ -61,6 +61,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			return c;
 		}).afterEach((k, c) -> k.cleanUp(c, 16))) {
 			arena.test("eat_picks_food", (k, c) -> eatReflex(k));
+			arena.test("totem_refill", this::totemRefill);
 			arena.test("fall_keeps_task", this::fallKeepsTask);
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
@@ -111,6 +112,52 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		k.agent().events.drainAll();
 		System.out.println("[ok] 進食反射吃了 " + (10 - carrots) + " 根胡蘿蔔，開始 " + starts + " 次");
+	}
+
+	/**
+	 * 走路途中連受兩次致命傷：第一次靠副手的不死圖騰活下來，背包裡的另一顆馬上換到副手；
+	 * 第二次靠補上的那顆再活一次，用完就沒得補。兩次都立刻送 totem_used。
+	 * 簡化：致命傷用 /damage 直接打(generic 傷害，圖騰擋得住)，不是真的怪物或摔落。
+	 */
+	private void totemRefill(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setHealth(p.getMaxHealth());
+			p.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+			// 放在主背包(不在快捷列)，確認不是只找快捷列
+			p.getInventory().setItem(20, new ItemStack(Items.TOTEM_OF_UNDYING));
+			p.getInventory().add(new ItemStack(Items.BREAD, 8));
+		});
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		var go = k.ai.call(k.ctx, "goto", args("x", c.getX() + 12, "z", c.getZ() + 12));
+		check(go.ok(), "goto 應該開始：" + go.text());
+		k.ctx.waitTicks(10);
+
+		k.cmd("damage @p 100 minecraft:generic");
+		String first = k.eventsUntil("totem_used", 10);
+		System.out.println("[totem_refill] first: " + first);
+		check(first.contains("totems_left=1") && first.contains("offhand=refilled"), "第一次用掉後應補上副手：" + first);
+		check(alive(k), "第一次致命傷應被圖騰擋下");
+		// 換副手的點擊要一趟來回才到伺服器
+		k.ctx.waitTicks(5);
+		check(k.server.computeOnServer(s -> k.me(s).getOffhandItem().is(Items.TOTEM_OF_UNDYING)
+			&& k.me(s).getInventory().getItem(20).isEmpty()), "伺服器端副手應是背包裡換過來的圖騰");
+
+		// 受傷後的無敵時間過了再打第二次
+		k.ctx.waitTicks(TestKit.ticks(2));
+		k.cmd("damage @p 100 minecraft:generic");
+		String second = k.eventsUntil("totem_used", 10);
+		System.out.println("[totem_refill] second: " + second);
+		check(second.contains("totems_left=0") && second.contains("offhand=empty"), "最後一顆用掉後應回報沒得補：" + second);
+		check(alive(k), "第二次致命傷應被補上的圖騰擋下");
+		check(k.server.computeOnServer(s -> k.me(s).getOffhandItem().isEmpty()), "最後一顆用掉後副手應是空的");
+		k.ai.call(k.ctx, "stop");
+		k.clearInventory();
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		System.out.println("[ok] 不死圖騰用掉後自動補上副手");
 	}
 
 	/**

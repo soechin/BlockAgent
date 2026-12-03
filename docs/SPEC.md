@@ -96,7 +96,7 @@
 
 | 等級 | 傳送時機 | 事件 |
 |---|---|---|
-| `URGENT` | 立刻返回 | `health_low`、`attacked`、`reflex`(保命/撤退)、`user_paused`、`user_resumed`、`user_took_over`、`session_ended`、`respawn_unavailable` |
+| `URGENT` | 立刻返回 | `health_low`、`attacked`、`totem_used`、`reflex`(保命/撤退)、`user_paused`、`user_resumed`、`user_took_over`、`session_ended`、`respawn_unavailable` |
 | `PROMPT` | 2 秒內合併送出 | `task_done`、`task_failed`、`task_cancelled`、`rule_blocked`、`dimension_changed`、`player_sleeping`、`daybreak`、`low_light`、`danger_rising`、`destination_hostile`、`plan_ready`、`plan_stale`、`plan_failed`、`respawned` |
 | `BATCH` | 最多每 15 秒合併 | `chat`、`task_progress`、`night_falling`、`hostile_near`、`damaged`、`inventory_full`、`reflex`(進食/脫困) |
 
@@ -182,7 +182,7 @@ stateDiagram-v2
 | 9 | `eat` | 進食 | 8 格內無威脅，且飢餓 ≤ 14、低血或中毒並有適用食物 | 暫停 | 該種食物數量減少 1 |
 | 10 | `unstuck` | 脫困 | 移動任務無進展(`StuckPolicy` 三類門檻：戰鬥 3 秒、走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
 
-- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 指定清除。
+- **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；副手的不死圖騰用掉後(上一 tick 還在、這一 tick 副手空了)立刻從主背包補一顆，開著容器也照補，並送 `totem_used`；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 指定清除。
 - **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字。
 
 ---

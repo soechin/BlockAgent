@@ -667,6 +667,24 @@ public final class Inv {
 	}
 
 	/** 背包第 idx 格跟副手對調(跟玩家在背包按 F 一樣)。開著別的容器時不做(點背包畫面的格子會跟伺服器對不上，M13)。 */
+	/**
+	 * 從主背包拿一個符合條件的物品換到副手；開著別的容器畫面也行，用那個畫面裡自己背包的格子
+	 * (SWAP 按鈕 40 是副手，javap 26.3 {@code AbstractContainerMenu.doClick})。回傳副手現在是不是符合條件。
+	 */
+	public static boolean swapIntoOffhand(Minecraft mc, Predicate<ItemStack> pred) {
+		Player p = mc.player;
+		AbstractContainerMenu m = p.containerMenu;
+		if (!m.getCarried().isEmpty()) return false;
+		for (int i = 0; i < m.slots.size(); i++) {
+			var slot = m.getSlot(i);
+			if (slot.container instanceof Inventory && slot.getContainerSlot() < MAIN_SIZE && pred.test(slot.getItem())) {
+				click(mc, m, i, Inventory.SLOT_OFFHAND, ContainerInput.SWAP);
+				return pred.test(p.getOffhandItem());
+			}
+		}
+		return false;
+	}
+
 	public static void swapToOffhand(Minecraft mc, int idx) {
 		Player p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) return;

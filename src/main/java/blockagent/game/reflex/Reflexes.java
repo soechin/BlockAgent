@@ -43,6 +43,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -192,6 +193,7 @@ public final class Reflexes {
 	private long lastRetreatDodgeLog = Long.MIN_VALUE;
 	/** 已經為哪些怪物自動備戰過(穿甲、換盾)，同一隻只做一次。 */
 	private final java.util.Set<Integer> preparedFor = new HashSet<>();
+	private final blockagent.core.TotemWatch totemWatch = new blockagent.core.TotemWatch();
 	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
 	private static final int DEFENSE_COOLDOWN_TICKS = 200;
 	private final CombatPolicy.DefenseCooldown defenseCooldown = new CombatPolicy.DefenseCooldown();
@@ -309,6 +311,7 @@ public final class Reflexes {
 		agent.meleeWatch.tick(mc, agent.tick());
 		agent.burnEdges.refreshBreath(mc);
 		history.add(p.getX(), p.getY(), p.getZ());
+		refillTotem(mc);
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
 		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
 		if (agent.tick() % 10 == 0) {
@@ -344,6 +347,24 @@ public final class Reflexes {
 			return;
 		}
 		if (trig != null) begin(mc, trig, why);
+	}
+
+	/**
+	 * 副手的不死圖騰用掉了：背包還有就馬上換一顆到副手(不管有沒有任務或反射在跑，下一次致命傷隨時會來)，
+	 * 並立刻通知 AI 剛剛差點死掉、還剩幾顆。
+	 */
+	private void refillTotem(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		ItemStack off = p.getOffhandItem();
+		var step = totemWatch.tick(agent.tick(), off.is(Items.TOTEM_OF_UNDYING), off.isEmpty(),
+			Inv.find(p, s -> s.is(Items.TOTEM_OF_UNDYING)) >= 0);
+		boolean refilled = step.refill() && Inv.swapIntoOffhand(mc, s -> s.is(Items.TOTEM_OF_UNDYING));
+		if (refilled) agent.log.log(ActionLog.Source.reflex, "totem_refill", "offhand");
+		if (!step.justUsed()) return;
+		int left = Inv.countWithOffhand(p, Items.TOTEM_OF_UNDYING);
+		String offhand = refilled ? "refilled" : step.refill() ? "refilling" : "empty";
+		agent.events.add("totem_used", Event.Level.URGENT, "a totem of undying saved you from death | totems_left=" + left
+			+ " offhand=" + offhand + " hp=" + Math.round(p.getHealth()) + " | hint=get away from the danger and heal before going on");
 	}
 
 	/**
