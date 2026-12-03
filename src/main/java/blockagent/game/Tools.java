@@ -749,17 +749,27 @@ public final class Tools {
 			});
 
 		// ===== 記憶(S4.8) =====
-		t.register("memory_read", "Read this world's memory (goals, places, notes).", Hints.READ, Schema.object().build(),
+		t.register("memory_read", "Read this world's memory.", Hints.READ, Schema.object().build(),
 			args -> {
 				if (!a.memory.loaded()) return notInWorld();
 				var all = a.memory.all();
 				if (all.isEmpty()) return ToolResult.ok("memory=none");
 				StringBuilder sb = new StringBuilder();
 				all.forEach((k, v) -> sb.append(sb.isEmpty() ? "" : "\n").append("- ").append(k).append('=').append(Kv.quote(v)));
+				var legacy = a.memory.legacyKeys();
+				if (!legacy.isEmpty()) {
+					sb.append('\n').append(Kv.of().put("legacy_keys", String.join(",", legacy))
+						.quoted("hint", "merge what still fits into the allowed keys, then memory_delete these"));
+				}
 				return ToolResult.ok(sb.toString());
 			});
-		t.register("memory_write", "Write one memory entry; the same key overwrites. Value up to 500 chars, total up to 16 KB.",
-			Hints.IDEMPOTENT, Schema.object().string("key", "e.g. home, goal, user_prefs", true).string("value", null, true).build(),
+		t.register("memory_write", "Write one memory entry; the same key overwrites, so write the whole entry. Only these keys: "
+				+ "user_prefs (standing requests, habits and long-term goals the user gave), places or places_<area> (lasting coordinates: home, bed, "
+				+ "what each chest holds, portals with their dim, mine entrances, farms, villages, structures, spawners), "
+				+ "blueprints (ids and origins of lasting builds), agreements (deals with other players, things the user said "
+				+ "to leave alone), world_rules (this world's special rules). Value up to 500 chars, total up to 16 KB.",
+			Hints.IDEMPOTENT, Schema.object().string("key", "user_prefs, places, places_<area>, blueprints, agreements or world_rules", true)
+				.string("value", null, true).build(),
 			args -> {
 				Args g = new Args(args);
 				String key = g.str("key");

@@ -205,7 +205,7 @@ public final class EyeThrowTask extends Task {
 			if (crossing != null && rejection == null) {
 				int[] nether = PortalPlanner.linkedXZ(crossing.x(), crossing.z(), true);
 				kv.put("est", crossing.x() + "," + crossing.z()).put("est_nether", nether[0] + "," + nether[1]);
-				hint = "memory_write est and est_nether, travel takes a while; goto est (or via the nether to est_nether) and throw again there";
+				hint = "memory_write est and est_nether into places, travel takes a while; goto est (or via the nether to est_nether) and throw again there";
 			} else if (rejection == EyeTrack.Rejection.BEHIND_START) {
 				kv.put("no_est", "behind_start");
 				hint = "the readings may point to different strongholds; advance along the latest bearing and throw again for a fresh baseline";

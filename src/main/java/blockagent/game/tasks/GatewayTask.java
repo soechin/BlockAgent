@@ -410,7 +410,7 @@ public final class GatewayTask extends Task {
 			.put("return_lands", returnLands);
 		if (returnOnBedrock) kv.put("return_on_bedrock", true);
 		kv.put("ender_pearl_left", Inv.countWithOffhand(p, Items.ENDER_PEARL));
-		String hint = "memory_write from_gateway and return_gateway; portal action=enter x,y,z=return_gateway to go back (1 ender_pearl)"
+		String hint = "memory_write from_gateway and return_gateway into places; portal action=enter x,y,z=return_gateway to go back (1 ender_pearl)"
 			+ (returnOnBedrock ? "; coming back lands on top of from_gateway's bedrock above the void, bridge from there" : "");
 		done(kv.quoted("hint", hint).toString());
 	}

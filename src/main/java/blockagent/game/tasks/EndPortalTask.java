@@ -208,7 +208,7 @@ public final class EndPortalTask extends Task {
 	private void lightTick(Minecraft mc) {
 		if (mc.level.getBlockState(center).is(Blocks.END_PORTAL)) {
 			done("portal=" + Fmt.pos(center) + " eyes=" + EndPortalPlanner.FRAMES + "/" + EndPortalPlanner.FRAMES + " filled=" + filled
-				+ " lit=true hint=\"memory_write the end portal position; portal action=enter to go to the End\"");
+				+ " lit=true hint=\"memory_write the end portal position into places; portal action=enter to go to the End\"");
 			return;
 		}
 		if (agent.tick() - phaseTick > LIGHT_TICKS) {

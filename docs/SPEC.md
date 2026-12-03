@@ -89,7 +89,7 @@
 - **建造與藍圖**：`dry_run=true` 為唯讀預檢(暫停時也可用)；藍圖施工/修改只改得動天然方塊與同一藍圖舊版且屬自己的方塊，不動他人方塊與自己另外放的家具；`build_house` 的 `y` 為屋內站立高度，地表須在地板上下 3 格內；創造模式可自動補泥土墊腳並於完工後由上往下拆鷹架。
 - **創造模式**：AI **不飛**(開始移動前落地並記錄 `stop_flying`)；`creative_take` 僅限創造物品欄物品(排除管理員方塊)；有伺服器指令權限時，建造與單格置拆自動使用帶狀態篩選的 `/fill … replace <原狀態>`(排除管理員方塊與方塊實體，以伺服器方塊更新確認進度與所有權，100 tick 未確認即中止)。
 - **即時動作互斥**：佔用視角、背包、互動或攻擊的即時工具遇到背景任務或非 `unstuck` 反射時回 `BUSY`。非 `unstuck` 反射接手時，`stop` 也回 `BUSY`。
-- **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<正規化位址與 MOTD 的雜湊>`(位址、連接埠或 MOTD 改變會使用另一份資料；舊版僅用 MOTD 的資料夾保留供手動辨認)，分別存放 `memory.json`(單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。
+- **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<正規化位址與 MOTD 的雜湊>`(位址、連接埠或 MOTD 改變會使用另一份資料；舊版僅用 MOTD 的資料夾保留供手動辨認)，分別存放 `memory.json`(只能寫入 `user_prefs`、`places`/`places_<區域>`、`blueprints`、`agreements`、`world_rules`，其他 key 回 `INVALID_ARGUMENT`，白名單外的舊 key 仍可讀、可刪；單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。
 
 ---
 

@@ -299,7 +299,7 @@ public final class NetherPortalTask extends Task {
 			int[] linked = PortalPlanner.linkedXZ(now.getX(), now.getZ(), !mc.level.dimension().equals(Level.NETHER));
 			done("from=" + fromDim.identifier().getPath() + " dim=" + mc.level.dimension().identifier().getPath()
 				+ " arrived=" + Fmt.pos(now) + " left=" + Fmt.pos(fromPos) + " linked_xz=" + linked[0] + "," + linked[1]
-				+ " hint=\"memory_write both portals with their dim; step out of the portal first\"");
+				+ " hint=\"memory_write both portals with their dim into places; step out of the portal first\"");
 			return;
 		}
 		if (mc.level.getBlockState(mc.player.blockPosition()).is(Blocks.NETHER_PORTAL)) {
