@@ -17,6 +17,7 @@
     "EndGatewayAccessor",
     "FishingHookAccessor",
     "GuiMixin",
+    "LocalPlayerMixin",
     "MinecraftAccessor",
     "MinecraftMixin",
     "MouseHandlerMixin",

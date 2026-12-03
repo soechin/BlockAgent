@@ -12,6 +12,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -63,6 +64,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("eat_picks_food", (k, c) -> eatReflex(k));
 			arena.test("totem_refill", this::totemRefill);
 			arena.test("totem_unequip", (k, _) -> totemUnequip(k));
+			arena.test("gaze_avoid_enderman", this::gazeAvoidEnderman);
 			arena.test("fall_keeps_task", this::fallKeepsTask);
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
@@ -159,6 +161,48 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		k.agent().events.drainAll();
 		System.out.println("[ok] 不死圖騰用掉後自動補上副手");
+	}
+
+	/**
+	 * 盯著終界使者的眼睛看：畫面(客戶端)的視角照原本的，送給伺服器的俯仰角要偏開，
+	 * 用原版同一個判斷({@code isLookingAtMe(player, 0.025, true, false, eyeY)})在伺服器上確認不算盯著。
+	 */
+	private void gazeAvoidEnderman(TestKit k, BlockPos c) {
+		k.cmd("difficulty normal");
+		k.cmd("summon minecraft:enderman " + TestKit.pos(c.east(12)) + " {NoAI:1b,PersistenceRequired:1b}");
+		try {
+			check(k.waitUntil(40, mc -> !mc.level.getEntitiesOfClass(Enderman.class, mc.player.getBoundingBox().inflate(20)).isEmpty()),
+				"客戶端應看到終界使者");
+			int stared = 0;
+			for (int i = 0; i < 20; i++) {
+				boolean clientStares = k.ctx.computeOnClient(mc -> {
+					Enderman e = mc.level.getEntitiesOfClass(Enderman.class, mc.player.getBoundingBox().inflate(20)).getFirst();
+					blockagent.game.tasks.Moves.lookAt(mc.player, new Vec3(e.getX(), e.getEyeY(), e.getZ()));
+					return e.isLookingAtMe(mc.player, 0.025, true, false, e.getEyeY());
+				});
+				check(clientStares, "客戶端的視角應正對終界使者的眼睛");
+				k.ctx.waitTicks(1);
+				boolean serverStares = k.server.computeOnServer(s -> {
+					var p = k.me(s);
+					Enderman e = p.level().getEntitiesOfClass(Enderman.class, p.getBoundingBox().inflate(20)).getFirst();
+					return e.isLookingAtMe(p, 0.025, true, false, e.getEyeY());
+				});
+				if (serverStares) stared++;
+			}
+			check(stared == 0, "伺服器上不應算盯著終界使者，卻有 " + stared + " tick 算盯著");
+			// 確認是送出去的俯仰角被偏開(不是伺服器還沒收到新視角)：水平方向一樣、俯仰差幾度，畫面上的視角沒變
+			float clientPitch = k.ctx.computeOnClient(mc -> mc.player.getXRot());
+			float clientYaw = k.ctx.computeOnClient(mc -> mc.player.getYRot());
+			float serverPitch = k.server.computeOnServer(s -> k.me(s).getXRot());
+			float serverYaw = k.server.computeOnServer(s -> k.me(s).getYRot());
+			float offset = Math.abs(serverPitch - clientPitch);
+			check(Math.abs(net.minecraft.util.Mth.wrapDegrees(serverYaw - clientYaw)) < 0.5f && offset >= 0.5f && offset <= 10f,
+				"伺服器上的視角應只偏俯仰角幾度：client=" + clientYaw + "/" + clientPitch + " server=" + serverYaw + "/" + serverPitch);
+			System.out.println("[gaze_avoid_enderman] pitch_offset=" + offset);
+			System.out.println("[ok] 送給伺服器的視角避開終界使者的眼睛");
+		} finally {
+			k.cmd("kill @e[type=minecraft:enderman]");
+		}
 	}
 
 	private void totemUnequip(TestKit k) {

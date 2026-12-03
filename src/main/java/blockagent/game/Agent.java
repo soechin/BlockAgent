@@ -71,6 +71,8 @@ public final class Agent {
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
+	/** 送視角給伺服器前避開終界使者的眼睛(§8)。 */
+	public final blockagent.game.reflex.GazeGuard gaze;
 	/** 尋路要繞開的怪物範圍，包含脫身時記下的位置(S9.1b)。 */
 	public final blockagent.game.combat.DangerZones danger = new blockagent.game.combat.DangerZones();
 	public final BurnEdges burnEdges = new BurnEdges();
@@ -127,6 +129,7 @@ public final class Agent {
 		this.observation = new Observation(this);
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
+		this.gaze = new blockagent.game.reflex.GazeGuard(this);
 		this.respawn = new Respawn(this);
 		this.hud = new Hud(this);
 		this.recipes = VanillaData.fromClasspath(Agent.class.getClassLoader()).recipes();

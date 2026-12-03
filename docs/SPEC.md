@@ -189,6 +189,7 @@ stateDiagram-v2
 | 10 | `unstuck` | 脫困 | 移動任務無進展(`StuckPolicy` 三類門檻：戰鬥 3 秒、走路 10 秒、施工挖掘或破塊中 20 秒)，且軌跡困在小範圍(活動直徑 < 2.5 格)或原地繞圈/折返(活動直徑/路徑長 < 0.38；無進展滿 20 秒一併檢查近 20 秒) | 任務內附屬 | 位移 ≥ 2 格或失敗(累計 3 次取消任務回報 `PATH_BLOCKED`) |
 
 - **戰鬥、自動備戰與龍戰邊界**：`self_defense` 與 `hunt` 共用 `Combat`/`ShieldGuard`/`Threats`/`Ballistics` 及 §7 門檻；16 格內出現新威脅或自衛開始時自動補穿空護甲欄最佳護甲、副手非盾牌非不死圖騰時換上盾牌(開容器或游標拿物品時不做)；收到本地玩家的圖騰發動事件並確認副手的圖騰已用掉後立刻從主背包補一顆，開著容器也照補，並送 `totem_used`；終界龍的攻擊、飛行中龍火球閃避與龍戰走位由 `hunt(target=ender_dragon)` 處理，一般任務與閒置時由 `breath_avoid` 依 §7.1 處理龍身與龍息，水晶由 `shoot` 遠程清除，或到柱頂附近用 `attack(target=end_crystal)` 選安全站位，必要時放一個掩體再打。
+- **不跟終界使者對上眼**：工作階段進行中，每次送視角給伺服器前(`LocalPlayer.sendPosition`)，若視角照原版 `isLookingAtMe(player, 0.025, true, false, eyeY)` 會盯著 64 格內還沒生氣的終界使者(判斷時容許值放大一倍、不算遮擋)，只把送出的俯仰角往下或往上偏最少的整數度(最多 30°)，送完換回；客戶端畫面與瞄準不變。拉弓、蓄力三叉戟、拿著上好箭的弩、戴偽裝頭飾、創造或旁觀時不偏。開始偏時記 ActionLog `gaze_avoid`。
 - **ActionLog**(`.minecraft/blockagent/logs/<worldKey>/<開始時間>.jsonl`)：記錄 `t`、`source`(`ai`/`reflex`/`guard`/`user`/`system`)、`action`，依關聯附加 `call_id`、`task_id`、`event_id`/`event_ids`，再記 `args` 與 `result`。所有工具呼叫(含唯讀查詢、未知工具、參數錯誤與即時動作)皆由 `ToolRegistry` 統一寫入：動作與錯誤保留完整可稽核回傳欄位與確認失敗時序(`confirm_sent`/`confirm_recv`/`confirm_outcome`)，唯讀查詢記條件摘要與截斷狀態；事件實際送達記 `events_delivered`(途徑、種類計數、丟棄數與 `event_ids`)，佇列溢位記 `event_dropped`；背景任務結束記送給 AI 的結果(不含計畫附註)；戰鬥結束記 `fight_summary`。延續私訊排除規則，絕不落盤私訊、聊天全文、書本正文、告示牌內容或其他玩家自由文字(`write_sign`/`write_book` 參數裡要寫的文字與書名只記字數)。
 
 ---
