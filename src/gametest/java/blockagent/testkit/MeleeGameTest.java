@@ -22,7 +22,7 @@ import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.anyReflex;
 import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.disableNaturalRegen;
-import static blockagent.testkit.TestKit.fightReset;
+import static blockagent.testkit.TestKit.fightCleanUp;
 import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gearUp;
 import static blockagent.testkit.TestKit.giveIronArmor;
@@ -48,22 +48,22 @@ public class MeleeGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "MeleeGameTest");
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
+		try (var arena = suite.optInFightArena()) {
 			arena.test("hard_hunt", (k, c) -> {
 				if (k.difficulty() == Difficulty.HARD) hardHuntWithdraws(k, c);
 				else System.out.println("[skip] hard_hunt 只在困難難度跑");
 			});
-			arena.test("unarmed_skeleton", (k, c) -> unarmedDoesNotChargeSkeleton(k, c));
-			arena.test("unarmed_two_zombies", (k, c) -> unarmedDisengagesFromTwoZombies(k, c));
-			arena.test("unarmed_one_zombie", (k, c) -> unarmedBeatsOneZombie(k, c));
-			arena.test("crit", (k, c) -> huntUsesJumpCrits(k, c));
-			arena.test("shield", (k, c) -> shieldBlocksSkeletonAndAutoEquips(k, c));
-			arena.test("mixed", (k, c) -> zombieAndSkeletonTogether(k, c));
-			arena.test("chase", (k, c) -> outmatchedChase(k, c));
-			arena.test("group_geared", (k, c) -> gearedVsGroup(k, c));
+			arena.test("unarmed_skeleton", (k, _) -> unarmedDoesNotChargeSkeleton(k));
+			arena.test("unarmed_two_zombies", (k, _) -> unarmedDisengagesFromTwoZombies(k));
+			arena.test("unarmed_one_zombie", (k, _) -> unarmedBeatsOneZombie(k));
+			arena.test("crit", (k, _) -> huntUsesJumpCrits(k));
+			arena.test("shield", (k, _) -> shieldBlocksSkeletonAndAutoEquips(k));
+			arena.test("mixed", (k, _) -> zombieAndSkeletonTogether(k));
+			arena.test("chase", (k, _) -> outmatchedChase(k));
+			arena.test("group_geared", (k, _) -> gearedVsGroup(k));
 			arena.test("group_cover", (k, c) -> unarmedEscapesGroupWithCover(k, c));
-			arena.test("ring_unarmed", (k, c) -> surroundedOnAllSides(k, c, false));
-			arena.test("ring_geared", (k, c) -> surroundedOnAllSides(k, c, true));
+			arena.test("ring_unarmed", (k, _) -> surroundedOnAllSides(k, false));
+			arena.test("ring_geared", (k, _) -> surroundedOnAllSides(k, true));
 			arena.test("melee_lava", (k, c) -> meleeNextToLava(k, c, false));
 			arena.test("melee_lava_spots", (k, c) -> meleeNextToLava(k, c, true));
 			arena.test("deep_water", (k, c) -> avoidDeepWaterPursuit(k, c));
@@ -71,7 +71,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			arena.test("retarget", (k, c) -> continueDefenseAfterKill(k, c));
 			arena.test("ranged_pursuit", (k, c) -> rangedPursuit(k, c));
 			arena.test("ground_fire", (k, c) -> fightAcrossGroundFire(k, c));
-			arena.test("flank_melee", (k, c) -> burningZombieFromBehind(k, c));
+			arena.test("flank_melee", (k, _) -> burningZombieFromBehind(k));
 			arena.test("hunt_keeps_target", (k, c) -> huntKeepsRequestedTarget(k, c));
 			arena.test("dodge_crossfire", (k, c) -> dodgeWhileExposedOnBothSides(k, c));
 		}
@@ -83,7 +83,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI、站在 3 格外；只在 -PtestDifficulty=hard 時跑。
 	 */
 	private void hardHuntWithdraws(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		int mark = mark(k);
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
 		k.ctx.waitTicks(5);
@@ -99,8 +98,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 空手沒盾遇到骷髏，不衝過去(不出現 charge、也沒有出手)，改成躲或拉開距離。
 	 * 簡化：只有一隻骷髏，平地沒有掩體。
 	 */
-	private void unarmedDoesNotChargeSkeleton(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void unarmedDoesNotChargeSkeleton(TestKit k) throws Exception {
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~ {PersistenceRequired:1b}");
 		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
@@ -116,8 +114,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 空手沒甲對 2 隻殭屍打不贏，拉開距離(disengage_outmatched)，不出手。
 	 * 簡化：兩隻殭屍一起生在 5 格外。
 	 */
-	private void unarmedDisengagesFromTwoZombies(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void unarmedDisengagesFromTwoZombies(TestKit k) throws Exception {
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~ {PersistenceRequired:1b}");
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~1 {PersistenceRequired:1b}");
@@ -131,8 +128,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 空手、滿血、沒甲對 1 隻殭屍打得贏(預估掉 7.5 血)：照打而且打死。
 	 * 簡化：一隻殭屍生在 4 格外。
 	 */
-	private void unarmedBeatsOneZombie(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void unarmedBeatsOneZombie(TestKit k) throws Exception {
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~4 ~ ~ {PersistenceRequired:1b}");
 		if (k.difficulty() == Difficulty.HARD) {
@@ -155,8 +151,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 跳劈：拿石劍 hunt 一隻不會動的殭屍，至少有一下是暴擊，而且有 fight_summary。
 	 * 簡化：殭屍沒有 AI、站在 3 格外不動。
 	 */
-	private void huntUsesJumpCrits(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void huntUsesJumpCrits(TestKit k) throws Exception {
 		k.give("minecraft:stone_sword", 1);
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~3 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
@@ -175,8 +170,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 而且最後打死牠、自己沒死。血量只印出來。
 	 * 簡化：只有一隻骷髏，11 格外、平地。
 	 */
-	private void shieldBlocksSkeletonAndAutoEquips(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void shieldBlocksSkeletonAndAutoEquips(TestKit k) throws Exception {
 		// 一般難度：骷髏的箭傷害 ≥ 3，盾牌擋下才會扣耐久，看得出擋到了
 		k.difficulty("normal");
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword")) {
@@ -206,8 +200,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 混戰：殭屍貼身、骷髏在遠處射箭；全副武裝要兩隻都打死、自己沒死。
 	 * 簡化：一隻殭屍 4 格外、一隻骷髏 12 格外，同時生出來。
 	 */
-	private void zombieAndSkeletonTogether(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void zombieAndSkeletonTogether(TestKit k) throws Exception {
 		k.difficulty("normal");
 		boolean hard = k.difficulty() == Difficulty.HARD;
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword")) {
@@ -236,8 +229,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 空手被 2 隻殭屍追 30 秒：打不贏不出手、沒死。觸發自衛幾次、血量只印出來。
 	 * 簡化：兩隻殭屍一起生在 5 格外；沒有任務，站著等牠們來。
 	 */
-	private void outmatchedChase(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void outmatchedChase(TestKit k) throws Exception {
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~ {PersistenceRequired:1b}");
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~1 {PersistenceRequired:1b}");
@@ -257,8 +249,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 全副武裝遇到一群(2 隻骷髏分在兩個方向 + 2 隻殭屍)：打得贏就打完、打不贏就脫身；不能死。
 	 * 簡化：2 隻骷髏和 2 隻殭屍同時生在固定位置。
 	 */
-	private void gearedVsGroup(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void gearedVsGroup(TestKit k) throws Exception {
 		k.difficulty("normal");
 		boolean hard = k.difficulty() == Difficulty.HARD;
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword")) {
@@ -292,7 +283,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：「掩體」是 12 根 1×1×3 的石柱，排成固定的圈。
 	 */
 	private void unarmedEscapesGroupWithCover(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		// 一圈 1×1×3 的石柱，當掩體
 		for (int[] o : new int[][]{{3, 3}, {-3, 3}, {3, -3}, {-3, -3}, {6, 0}, {-6, 0}, {0, 6}, {0, -6}, {8, 8}, {-8, 8}, {8, -8}, {-8, -8}}) {
 			k.cmd("fill " + (c.getX() + o[0]) + " " + c.getY() + " " + (c.getZ() + o[1]) + " " + (c.getX() + o[0]) + " " + (c.getY() + 2) + " "
@@ -321,8 +311,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 空手：要跑出射程、甩掉整群；全副武裝：打得贏就打，打不贏也要脫身。兩種都不能死(死了又重生也算死)。
 	 * 簡化：3 隻骷髏和 2 隻殭屍同時生在固定位置，平地沒有掩體。
 	 */
-	private void surroundedOnAllSides(TestKit k, BlockPos c, boolean geared) throws Exception {
-		fightReset(k, c);
+	private void surroundedOnAllSides(TestKit k, boolean geared) throws Exception {
 		String label = geared ? "全副武裝被遠程包圍" : "空手被遠程包圍";
 		k.difficulty("normal");
 		k.give("minecraft:bread", 8);
@@ -369,7 +358,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：80 血的殭屍(用指令加血)，岩漿是平地上的源頭、不會流。
 	 */
 	private void meleeNextToLava(TestKit k, BlockPos c, boolean spots) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:stone_sword", 1);
 		List<BlockPos> lava = new java.util.ArrayList<>();
 		if (spots) {
@@ -405,7 +393,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：水池是指令灌的 4 格深方塊；殭屍沒有 AI、不受重力，固定在水裡。
 	 */
 	private void avoidDeepWaterPursuit(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:stone_sword", 1);
 		BlockPos start = c.offset(4, -4, -2);
 		BlockPos end = c.offset(11, -1, 2);
@@ -442,7 +429,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：水是指令灌的一格深；蜘蛛沒有 AI、不受重力。
 	 */
 	private void canHuntInShallowWater(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:stone_sword", 1);
 		BlockPos start = c.offset(4, -1, -2);
 		BlockPos end = c.offset(11, -1, 2);
@@ -463,7 +449,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：兩隻都沒有 AI；殭屍只有 6 血，用 /damage 讓牠先打到自己來觸發自衛；骷髏晚一點才生。
 	 */
 	private void continueDefenseAfterKill(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		giveIronArmor(k);
 		k.give("minecraft:iron_sword", 1);
 		int mark = mark(k);
@@ -490,7 +475,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 */
 	private void rangedPursuit(TestKit k, BlockPos c) throws Exception {
 		for (boolean fast : new boolean[]{false, true}) {
-			int mark = gearUp(k, c, true);
+			int mark = gearUp(k, true);
 			k.onServer(server -> spawnStationaryArcher(k.me(server), c.east(10)));
 			check(waitLog(k, mark, "self_defense_start", 50), "應先追骷髏");
 			k.onServer(server -> {
@@ -516,6 +501,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			check(alive(k) && finished && hitArcher >= 0, "兩種追擊都應活著打倒射手：" + log);
 			if (fast) check(hitZombie >= 0 && hitZombie < hitArcher && resumed, "快殭屍貼身時先處理，之後回到射手：" + log);
 			else check(hitZombie < 0 || hitArcher < hitZombie, "慢殭屍來不及時先打射手：" + log);
+			if (!fast) fightCleanUp(k, c);
 		}
 	}
 
@@ -524,39 +510,42 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：火是指令放在地獄岩上的一排，殭屍單獨一隻。
 	 */
 	private void fightAcrossGroundFire(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
-		k.cmd("execute as @p at @s run fill ~-8 ~-1 ~-8 ~12 ~-1 ~8 minecraft:netherrack");
-		k.cmd("execute as @p at @s run fill ~2 ~0 ~-3 ~3 ~0 ~3 minecraft:fire");
-		k.cmd("execute as @p at @s run summon minecraft:zombie ~7 ~ ~ {PersistenceRequired:1b}");
-		java.util.List<String> fires = new java.util.ArrayList<>();
-		boolean[] was = {false};
-		boolean dead = waitFor(k, 20 * 40, () -> {
-			String why = k.ctx.computeOnClient(mc -> {
-				var p = mc.player;
-				if (!p.isOnFire()) return null;
-				var src = p.getLastDamageSource();
-				return "at=" + p.blockPosition().toShortString() + " fire_at_feet=" + mc.level.getBlockState(p.blockPosition()).is(net.minecraft.world.level.block.Blocks.FIRE)
-					+ " last_damage=" + (src == null ? "?" : src.getMsgId());
+		int mark = gearUp(k, true);
+		k.cmd("fill " + TestKit.pos(c.offset(-8, -1, -8)) + " " + TestKit.pos(c.offset(12, -1, 8)) + " minecraft:netherrack");
+		k.cmd("fill " + TestKit.pos(c.offset(2, 0, -3)) + " " + TestKit.pos(c.offset(3, 0, 3)) + " minecraft:fire");
+		try {
+			k.cmd("execute as @p at @s run summon minecraft:zombie ~7 ~ ~ {PersistenceRequired:1b}");
+			java.util.List<String> fires = new java.util.ArrayList<>();
+			boolean[] was = {false};
+			boolean dead = waitFor(k, 20 * 40, () -> {
+				String why = k.ctx.computeOnClient(mc -> {
+					var p = mc.player;
+					if (!p.isOnFire()) return null;
+					var src = p.getLastDamageSource();
+					return "at=" + p.blockPosition().toShortString() + " fire_at_feet=" + mc.level.getBlockState(p.blockPosition()).is(net.minecraft.world.level.block.Blocks.FIRE)
+						+ " last_damage=" + (src == null ? "?" : src.getMsgId());
+				});
+				if (why != null && !was[0]) fires.add(why + " | " + logTail(since(k, mark), 4));
+				was[0] = why != null;
+				return mobCount(k, EntityTypes.ZOMBIE) == 0;
 			});
-			if (why != null && !was[0]) fires.add(why + " | " + logTail(since(k, mark), 4));
-			was[0] = why != null;
-			return mobCount(k, EntityTypes.ZOMBIE) == 0;
-		});
-		String log = since(k, mark);
-		k.cmd("kill @e[type=minecraft:zombie]");
-		k.cmd("execute as @p at @s run fill ~-12 ~0 ~-12 ~12 ~2 ~12 minecraft:air replace minecraft:fire");
-		for (String f : fires) System.out.println("[ground-fire] " + f);
-		check(dead && alive(k), "應打死殭屍：" + log);
-		check(fires.isEmpty(), "打怪時不應踩進地上的火：" + fires);
-		System.out.println("[ok] 打怪時不踩地上的火 " + summaryOf(log, "zombie"));
+			String log = since(k, mark);
+			for (String f : fires) System.out.println("[ground-fire] " + f);
+			check(dead && alive(k), "應打死殭屍：" + log);
+			check(fires.isEmpty(), "打怪時不應踩進地上的火：" + fires);
+			System.out.println("[ok] 打怪時不踩地上的火 " + summaryOf(log, "zombie"));
+		} finally {
+			k.cmd("fill " + TestKit.pos(c.offset(-12, 0, -12)) + " " + TestKit.pos(c.offset(12, 2, 12)) + " minecraft:air replace minecraft:fire");
+			k.cmd("fill " + TestKit.pos(c.offset(-8, -1, -8)) + " " + TestKit.pos(c.offset(12, -1, 8)) + " minecraft:stone");
+		}
 	}
 
 	/**
 	 * 舉盾對著骷髏時，身上著火的殭屍從背後貼上來：先轉身對付牠，整場不著火。
 	 * 簡化：殭屍用指令點著(Fire:2000)，骷髏 10 格外。
 	 */
-	private void burningZombieFromBehind(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void burningZombieFromBehind(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~ {PersistenceRequired:1b}");
 		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~-4 ~ ~ {PersistenceRequired:1b,Fire:2000s}");
@@ -587,7 +576,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：牛和殭屍都沒有 AI、只有 2 血；關掉自衛，只看 hunt。
 	 */
 	private void huntKeepsRequestedTarget(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, false));
 		try {
 			k.give("minecraft:diamond_sword", 1);
@@ -612,7 +600,6 @@ public class MeleeGameTest implements FabricClientGameTest {
 	 * 簡化：骷髏沒有 AI；箭是指令生的、直線飛過來；關掉自衛，直接建一個脫身中的戰鬥狀態來測閃箭。
 	 */
 	private void dodgeWhileExposedOnBothSides(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		disableNaturalRegen(k);
 		k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, false));
 		try {

@@ -26,7 +26,6 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.anyReflex;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.fightReset;
 import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gearUp;
 import static blockagent.testkit.TestKit.gotoArgs;
@@ -71,7 +70,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("lava_avoid_no_path", this::lavaAvoidNoPath);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
+		try (var arena = suite.optInFightArena()) {
 			arena.test("difficulty_safety", (k, c) -> difficultyRetreat(k, c));
 			arena.test("resume_home", (k, c) -> resumeHomeAfterEscaping(k, c, ShooterBehavior.STILL));
 			arena.test("resume_home_pursuit", (k, c) -> resumeHomeAfterEscaping(k, c, ShooterBehavior.PURSUE));
@@ -381,7 +380,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：骷髏沒有 AI；血量和飢餓度用程式直接設。
 	 */
 	private void difficultyRetreat(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.difficulty("normal");
 		Difficulty difficulty = k.difficulty();
 		boolean hard = difficulty == Difficulty.HARD;
@@ -424,8 +422,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：骷髏用指令生在固定位置(只有 PURSUE 有 AI)；MOVE_INTO_ROUTE 是用 tp 把骷髏放到新路線上。
 	 */
 	private void resumeHomeAfterEscaping(TestKit k, BlockPos c, ShooterBehavior behavior) throws Exception {
-		fightReset(k, c);
-		k.ctx.runOnClient(mc -> k.agent().danger.clear());
 		k.difficulty("normal");
 		k.give("minecraft:bread", 8);
 		BlockPos home = c.offset(0, 0, 42);
@@ -491,7 +487,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI；低血量用程式直接設。
 	 */
 	private void retreatRecoversThenCancelsOnSecondRetreat(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bread", 8);
 		k.cmd("execute as @p at @s run summon minecraft:zombie ~7 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
 		k.ctx.waitTicks(5);
@@ -521,7 +516,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：牆是指令放的 3×3 石牆；殭屍沒有 AI；低血量用程式直接設。
 	 */
 	private void retreatBehindWallDoesNotOscillate(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bread", 8);
 		// 在玩家東側 2 格蓋一道 3×3 石牆，牆後 1 格放不動的殭屍(距離 3 格、視線被牆完全擋住)
 		k.cmd("fill " + (c.getX() + 2) + " " + c.getY() + " " + (c.getZ() - 1) + " "
@@ -547,7 +541,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：高台和假掩體是指令放的方塊。
 	 */
 	private void elevatedArcherAndUnreachableCover(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.difficulty("normal");
 		k.give("minecraft:bread", 8);
 		// 東側 10 格蓋 3 格高台放骷髏
@@ -577,7 +570,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：兩隻骷髏都沒有 AI；三道石牆是指令放的掩體(北擋牆、西側掩體、南側掩體)。
 	 */
 	private void retreatPrefersLessExposedRoute(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bread", 8);
 		int[] northScreen = {0, -4, 2, -4};  // 遮住北方射手射線的短牆
 		int[] westCover = {-3, -1, -3, 0};   // 西側較近的掩體牆
@@ -614,7 +606,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI；轉角是指令放的一道牆；低血量用程式直接設。
 	 */
 	private void retreatAroundCorner(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+		int mark = gearUp(k, true);
 		BlockPos wall = c.west(2);
 		k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:stone");
 		try {
@@ -639,7 +631,8 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：場地是平的石頭(沙漠神殿的陷阱是踩壓力板，TNT 在腳下)。
 	 */
 	private void runFromLitTnt(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c.offset(-12, 0, 0));
+		k.cmd("tp @p " + TestKit.pos(c.offset(-12, 0, 0)));
+		k.ctx.waitTicks(5);
 		k.difficulty("normal");
 		int mark = mark(k);
 		BlockPos to = c.offset(12, 0, 0);
@@ -681,7 +674,6 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：地獄幽靈沒有 AI、生在主世界 30 格外；血量用程式設成 6，用 /damage 讓牠先打到自己。
 	 */
 	private void retreatFromFarGhast(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.difficulty("hard");
 		BlockPos wall = c.offset(-4, 0, 0);
 		k.cmd("fill " + TestKit.pos(wall.north(2)) + " " + TestKit.pos(wall.south(2).above(2)) + " minecraft:stone");

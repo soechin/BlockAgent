@@ -378,6 +378,11 @@ public final class TestKit {
 			return new Arena(null, world, setup, true);
 		}
 
+		/** 耗時的戰鬥場地：共用 {@link #fightArena}，每個情境結束後由 {@link #fightCleanUp} 收拾。 */
+		public Arena optInFightArena() {
+			return optInArena(TestKit::fightArena).afterEach(TestKit::fightCleanUp);
+		}
+
 		public boolean willRun(String caseName) {
 			return !skipped && runCase(caseName);
 		}
@@ -772,6 +777,21 @@ public final class TestKit {
 		public float health() {
 			return server.computeOnServer(s -> player.getHealth());
 		}
+
+		/** 移除這個假玩家(用完就清，不留給後續情境)。 */
+		public void remove() {
+			FakePlayer fp = this.player;
+			if (fp == null) return;
+			spawnedFriends.remove(fp);
+			onServer(s -> {
+				if (fp.level() instanceof ServerLevel lvl) {
+					lvl.removePlayerImmediately(fp, Entity.RemovalReason.DISCARDED);
+				}
+				s.getPlayerList().broadcastAll(new ClientboundPlayerInfoRemovePacket(List.of(fp.getUUID())));
+				s.getPlayerList().broadcastAll(new ClientboundRemoveEntitiesPacket(fp.getId()));
+			});
+			ctx.waitTicks(2);
+		}
 	}
 
 	/** 在伺服器端加入一個假玩家，客戶端會看到它是一般玩家。 */
@@ -799,33 +819,43 @@ public final class TestKit {
 	/**
 	 * 戰鬥場地：30 格石頭平地、晚上、怪不破壞方塊(苦力怕炸了也不破壞場地)。
 	 * 戰鬥情境共同的簡化：時間固定在 18000 不會天亮；怪用指令或程式生在固定位置，一生出來就在附近；
-	 * 裝備直接給；每個情境開頭用 {@link #fightReset} 清掉所有怪、補滿血和飢餓、清空背包、回到中央。
+	 * 裝備直接給；每個情境結束時用 {@link #fightCleanUp} 收拾怪物、反射、血量、背包與位置。
 	 */
 	public static BlockPos fightArena(TestKit k) {
 		BlockPos c = k.myPos();
 		k.flatArena(c, 30);
 		k.cmd("gamerule mob_griefing false");
-		k.start();
 		k.cmd("time set 18000");
+		k.ctx.waitTicks(10);
+		k.start();
+		k.ctx.waitTicks(2);
+		k.agent().events.drainAll();
+		markReset(k);
 		return c;
 	}
 
-	/** 上次 {@link #fightReset} 時 ActionLog 的行數，{@link #alive} 從這裡找有沒有死過。 */
+	/** 上次 {@link #fightCleanUp} 或 {@link #markReset} 時 ActionLog 的行數，{@link #alive} 從這裡找有沒有死過。 */
 	private static int resetMark;
 
-	/** 清掉怪物、等反射結束、補滿血和飢餓、清空背包、回到場地中央。 */
-	static void fightReset(TestKit k, BlockPos c) {
-		k.cmd("kill @e[type=!minecraft:player]");
+	/** 戰鬥情境結束後收拾現場：停任務、清怪物、等反射結束、清效果與避怪記憶、補滿血與飢餓、清背包、回場地中央。 */
+	static void fightCleanUp(TestKit k, BlockPos c) {
 		k.ai.call(k.ctx, "stop");
+		k.cmd("kill @e[type=!minecraft:player]");
 		k.waitUntil(20 * 10, mc -> k.agent().reflexes.active() != Reflexes.Kind.RETREAT
 			&& k.agent().reflexes.active() != Reflexes.Kind.SELF_DEFENSE);
+		k.cmd("effect clear @p");
+		k.ctx.runOnClient(mc -> k.agent().danger.clear());
 		k.onServer(s -> {
 			var p = k.me(s);
 			p.setHealth(p.getMaxHealth());
+			p.setAbsorptionAmount(0);
 			p.getFoodData().setFoodLevel(20);
 			p.getFoodData().setSaturation(5);
+			p.clearFire();
 		});
 		k.clearInventory();
+		k.difficulty("easy");
+		k.cmd("time set 18000");
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.ctx.waitTicks(10);
 		k.agent().events.drainAll();
@@ -948,8 +978,7 @@ public final class TestKit {
 	}
 
 	/** 舉劍盾、穿鑽石套打附近的怪；回傳開戰前的紀錄位置。 */
-	static int gearUp(TestKit k, BlockPos c, boolean shield) throws Exception {
-		fightReset(k, c);
+	static int gearUp(TestKit k, boolean shield) {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:diamond_sword", 1);

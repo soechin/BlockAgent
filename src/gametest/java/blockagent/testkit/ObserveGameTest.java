@@ -66,7 +66,7 @@ public class ObserveGameTest implements FabricClientGameTest {
 			arena.test("advancements_open_and_done", (k, c) -> advancements(k));
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
+		try (var arena = suite.optInFightArena()) {
 			arena.test("danger", (k, c) -> {
 				// 白天的暗處開始；其他情境在晚上
 				k.cmd("time set 1000");

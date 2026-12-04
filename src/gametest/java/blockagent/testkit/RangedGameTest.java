@@ -27,7 +27,6 @@ import java.util.regex.Pattern;
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.fightReset;
 import static blockagent.testkit.TestKit.giveArmor;
 import static blockagent.testkit.TestKit.giveIronArmor;
 import static blockagent.testkit.TestKit.mark;
@@ -54,8 +53,15 @@ public class RangedGameTest implements FabricClientGameTest {
 			k.cmd("time set day");
 			k.cmd("gamerule mob_griefing false");
 			k.flatArena(c, 20);
+			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+			k.ctx.waitTicks(5);
 			k.start();
 			return c;
+		}).afterEach((k, c) -> {
+			k.cleanUp(c, 20);
+			k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
+			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+			k.ctx.waitTicks(5);
 		})) {
 			arena.test("bow_button", this::bowPressesButton);
 			arena.test("bow_stops_on_kill", this::bowStopsWhenTargetDies);
@@ -64,13 +70,13 @@ public class RangedGameTest implements FabricClientGameTest {
 			arena.test("potion_near_villager", this::harmfulPotionNearVillagerRefused);
 			arena.test("potion_rechecks_friend", this::harmfulPotionRechecksFriend);
 			arena.test("use_item_potion_splash", this::useItemPotionSplash);
-			arena.test("use_item_points_to_shoot", this::useItemPointsToShoot);
+			arena.test("use_item_points_to_shoot", (k, _) -> useItemPointsToShoot(k));
 			arena.test("crystal_too_close", this::crystalTooCloseThenShot);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
-			arena.test("bow_duel", (k, c) -> bowAndShieldDuel(k, c));
-			arena.test("bow_creeper", (k, c) -> shootCreeperBeforeItSwells(k, c));
+		try (var arena = suite.optInFightArena()) {
+			arena.test("bow_duel", (k, _) -> bowAndShieldDuel(k));
+			arena.test("bow_creeper", (k, _) -> shootCreeperBeforeItSwells(k));
 			arena.test("bow_distance", (k, c) -> finishDrawAcrossDistanceThreshold(k, c));
 			arena.test("bow_kite", (k, c) -> kiteZombieWithBow(k, c, false));
 			arena.test("bow_kite_lava", (k, c) -> kiteZombieWithBow(k, c, true));
@@ -84,18 +90,9 @@ public class RangedGameTest implements FabricClientGameTest {
 			arena.test("bow_roof", (k, c) -> turnToMeleeWhenShotIsBlocked(k, c));
 			arena.test("enderman", (k, c) -> doNotShootEnderman(k, c));
 			arena.test("crossbow", (k, c) -> useLoadedCrossbow(k, c));
-			arena.test("ghast_far", (k, c) -> shootGhastFromAfar(k, c));
+			arena.test("ghast_far", (k, _) -> shootGhastFromAfar(k));
 		}
 		suite.finish();
-	}
-
-	private static void reset(TestKit k, BlockPos c) {
-		k.ai.call(k.ctx, "stop");
-		k.cmd("kill @e[type=!minecraft:player]");
-		k.clearInventory();
-		k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
-		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
-		k.ctx.waitTicks(5);
 	}
 
 	private static String finish(TestKit k, McpTestClient.Result r) {
@@ -121,7 +118,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：平地、按鈕不動、12 格直線上沒有東西擋；沒有怪。
 	 */
 	private void bowPressesButton(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("bow", 1);
 		k.give("arrow", 8);
 		BlockPos wall = c.offset(12, 1, 0), button = c.offset(11, 1, 0);
@@ -140,7 +136,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI(站著不動)、只有 4 血，在 15 格外的平地上。
 	 */
 	private void bowStopsWhenTargetDies(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("bow", 1);
 		k.give("arrow", 8);
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(0, 0, 15)) + " {NoAI:1b,Health:4f,PersistenceRequired:1b}");
@@ -156,7 +151,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：落點是 10 格外的平地；岩漿只有一格；沒有怪。
 	 */
 	private void pearlTeleportsAndRefusesLava(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("ender_pearl", 2);
 		BlockPos lava = c.offset(-8, -1, 0);
 		k.setBlock(lava, Blocks.LAVA.defaultBlockState());
@@ -179,7 +173,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI、朋友是站著不動的假玩家；屋頂是一整片玻璃。
 	 */
 	private void friendInLineBlocksTheThrow(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("snowball", 4);
 		k.cmd("fill " + TestKit.pos(c.offset(1, 3, -2)) + " " + TestKit.pos(c.offset(14, 3, 2)) + " minecraft:glass");
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(12, 0, 0)) + " {NoAI:1b,PersistenceRequired:1b}");
@@ -192,8 +185,7 @@ public class RangedGameTest implements FabricClientGameTest {
 			check(flying == 0 && count(k, Items.SNOWBALL) == 4, "被擋下時不該丟出雪球");
 			System.out.println("[ok] 朋友在線上時不丟");
 		} finally {
-			friend.moveTo(c.getX() - 15, c.getY(), c.getZ() - 15);
-			k.cmd("fill " + TestKit.pos(c.offset(1, 3, -2)) + " " + TestKit.pos(c.offset(14, 3, 2)) + " minecraft:air");
+			friend.remove();
 		}
 	}
 
@@ -202,7 +194,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍和村民都沒有 AI(不動)；朋友是站著不動的假玩家。
 	 */
 	private void harmfulPotionNearVillagerRefused(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:healing\"}]", 1);
 		// 藥水初速只有 0.5，平地丟不到 5 格：瞄殭屍腳下的地板(自己在 RuleGuard.POTION_AREA_RADIUS=4 格範圍外，村民在範圍內)
@@ -217,13 +208,12 @@ public class RangedGameTest implements FabricClientGameTest {
 			check(out.contains("shots=1") && out.contains("affected=") && out.contains("player"), "治療藥水應丟到朋友身邊：" + out);
 			System.out.println("[ok] 有害藥水避開村民、治療藥水可丟給朋友");
 		} finally {
-			friend.moveTo(c.getX() - 15, c.getY(), c.getZ() + 15);
+			friend.remove();
 		}
 	}
 
 	/** 第一發出手後，讓朋友走進落點旁邊，第二發不得出手。 */
 	private void harmfulPotionRechecksFriend(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 2);
 		var friend = k.spawnFriend("LatePotionFriend", c.offset(6, 0, 8));
 		try {
@@ -236,12 +226,11 @@ public class RangedGameTest implements FabricClientGameTest {
 				"應因朋友走進濺射範圍而取消第二發：" + end);
 			check(count(k, Items.SPLASH_POTION) == 1, "第二顆藥水仍應留在背包");
 		} finally {
-			friend.moveTo(c.getX() - 15, c.getY(), c.getZ() + 15);
+			friend.remove();
 		}
 	}
 
 	private void useItemPotionSplash(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.give("splash_potion[potion_contents={potion:\"minecraft:weakness\"}]", 1);
 		BlockPos floor = c.offset(2, -1, 0);
 		var result = k.ai.call(k.ctx, "use_item",
@@ -252,8 +241,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/** 簡化：只看工具的回應，場上沒有目標。 */
-	private void useItemPointsToShoot(TestKit k, BlockPos c) {
-		reset(k, c);
+	private void useItemPointsToShoot(TestKit k) {
 		k.give("snowball", 1);
 		var r = k.ai.call(k.ctx, "use_item", args("item", "snowball"));
 		k.expectError(r, "INVALID_ARGUMENT", "use_item 不給座標丟雪球");
@@ -268,22 +256,27 @@ public class RangedGameTest implements FabricClientGameTest {
 	private void crystalTooCloseThenShot(TestKit k, BlockPos c) {
 		BlockPos c2 = c.offset(60, 0, 0);
 		k.flatArena(c2, 18);
-		reset(k, c2);
-		k.give("bow", 1);
-		k.give("arrow", 8);
-		int tooClose = (int) RuleGuard.CRYSTAL_HURT_RADIUS - 4; // 8 格 < 12 格爆炸傷害半徑
-		int safeBack = 6; // 退 6 格後總距離 14 格 > 12 格
-		k.cmd("summon minecraft:end_crystal " + TestKit.pos(c2.offset(tooClose, 0, 0)) + " {ShowBottom:0b}");
+		k.cmd("tp @p " + TestKit.pos(c2) + " 0 0");
 		k.ctx.waitTicks(5);
-		var near = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal"));
-		k.expectError(near, "INVALID_ARGUMENT", "水晶太近");
-		k.cmd("tp @p " + TestKit.pos(c2.offset(-safeBack, 0, 0)) + " -90 0");
-		k.ctx.waitTicks(5);
-		String out = finish(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal")));
-		check(out.contains("hits=1"), "退遠後應射中水晶：" + out);
-		int left = k.server.computeOnServer(s -> s.overworld().getEntitiesOfClass(EndCrystal.class, new AABB(c2).inflate(20)).size());
-		check(left == 0, "水晶應被射爆");
-		System.out.println("[ok] 終界水晶太近不射、退遠射爆");
+		try {
+			k.give("bow", 1);
+			k.give("arrow", 8);
+			int tooClose = (int) RuleGuard.CRYSTAL_HURT_RADIUS - 4; // 8 格 < 12 格爆炸傷害半徑
+			int safeBack = 6; // 退 6 格後總距離 14 格 > 12 格
+			k.cmd("summon minecraft:end_crystal " + TestKit.pos(c2.offset(tooClose, 0, 0)) + " {ShowBottom:0b}");
+			k.ctx.waitTicks(5);
+			var near = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal"));
+			k.expectError(near, "INVALID_ARGUMENT", "水晶太近");
+			k.cmd("tp @p " + TestKit.pos(c2.offset(-safeBack, 0, 0)) + " -90 0");
+			k.ctx.waitTicks(5);
+			String out = finish(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal")));
+			check(out.contains("hits=1"), "退遠後應射中水晶：" + out);
+			int left = k.server.computeOnServer(s -> s.overworld().getEntitiesOfClass(EndCrystal.class, new AABB(c2).inflate(20)).size());
+			check(left == 0, "水晶應被射爆");
+			System.out.println("[ok] 終界水晶太近不射、退遠射爆");
+		} finally {
+			k.cmd("kill @e[type=minecraft:end_crystal]");
+		}
 	}
 
 	// ---- 戰鬥場地的情境 ----
@@ -292,8 +285,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 同一場對射要能在箭到前舉盾，也要能還擊。
 	 * 簡化：一隻骷髏生在 12 格外的平地。
 	 */
-	private void bowAndShieldDuel(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void bowAndShieldDuel(TestKit k) throws Exception {
 		k.difficulty("normal");
 		giveArmor(k, k.difficulty() == Difficulty.HARD ? "diamond" : "iron");
 		k.give("minecraft:shield", 1);
@@ -335,8 +327,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 苦力怕在遠處時用弓射倒，不近戰；每支命中都有伺服器的傷害紀錄。
 	 * 簡化：苦力怕沒有 AI、站在 10 格外。
 	 */
-	private void shootCreeperBeforeItSwells(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void shootCreeperBeforeItSwells(TestKit k) throws Exception {
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);
 		int mark = mark(k);
@@ -361,7 +352,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI，用 tp 直接從 10 格移到 5 格。
 	 */
 	private void finishDrawAcrossDistanceThreshold(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);
 		int mark = mark(k);
@@ -386,7 +376,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：80 血殭屍(用指令加血)；溝和岩漿是指令放的一排。
 	 */
 	private void kiteZombieWithBow(TestKit k, BlockPos c, boolean lava) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 32);
 		BlockPos from = c.offset(-3, -1, -6), to = c.offset(-3, lava ? -1 : -4, 6);
@@ -484,7 +473,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：兩隻骷髏都沒有 AI，用程式生。
 	 */
 	private void logDrawCancelForRetarget(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		giveIronArmor(k);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);
@@ -506,7 +494,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI、29 格外；牆是箭飛到一半時伺服器放的，「消失」是程式直接刪掉箭。
 	 */
 	private void logArrowAfterLaunch(TestKit k, BlockPos c, boolean discard) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 1);
 		int mark = mark(k);
@@ -547,7 +534,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI；低簷是指令放的一塊半磚。
 	 */
 	private void turnToMeleeWhenShotIsBlocked(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);
 		k.give("minecraft:stone_sword", 1);
@@ -573,7 +559,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：終界使者沒有 AI，不會瞬移。
 	 */
 	private void doNotShootEnderman(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);
 		k.give("minecraft:iron_sword", 1);
@@ -591,7 +576,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：殭屍沒有 AI；弩用指令直接給已裝箭的。
 	 */
 	private void useLoadedCrossbow(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
 		k.ctx.waitTicks(4);
 		k.give("minecraft:crossbow[minecraft:charged_projectiles=[{id:\"minecraft:arrow\",count:1}]]", 1);
@@ -613,8 +597,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 有弓時，16 格外射火球的地獄幽靈也要回射。
 	 * 簡化：地獄幽靈生在主世界平地上空 30 格外。
 	 */
-	private void shootGhastFromAfar(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void shootGhastFromAfar(TestKit k) throws Exception {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:bow", 1);
@@ -635,7 +618,6 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	private int startDrawingAtZombie(TestKit k, BlockPos c, boolean shield) throws Exception {
-		fightReset(k, c);
 		if (shield) k.give("minecraft:shield", 1);
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 16);

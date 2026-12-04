@@ -22,7 +22,7 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.disableNaturalRegen;
-import static blockagent.testkit.TestKit.fightReset;
+import static blockagent.testkit.TestKit.fightCleanUp;
 import static blockagent.testkit.TestKit.gearUp;
 import static blockagent.testkit.TestKit.giveArmor;
 import static blockagent.testkit.TestKit.logTail;
@@ -44,28 +44,28 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "MobCombatGameTest");
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
-			arena.test("creeper", (k, c) -> creeperHitAndBack(k, c));
-			arena.test("blast_priority", (k, c) -> avoidCreeperWhileDisengaging(k, c));
-			arena.test("piglin", (k, c) -> respondToPiglinCrossbow(k, c));
-			arena.test("blaze_melee", (k, c) -> huntBlazeWithoutBow(k, c));
-			arena.test("blaze_far", (k, c) -> meleeDistantBlazeWithoutBow(k, c));
-			arena.test("blaze_burst", (k, c) -> blazeNeverBurns(k, c));
-			arena.test("ghast_no_bow", (k, c) -> shieldFromGhastWithoutBow(k, c));
-			arena.test("ghast_deflect", (k, c) -> deflectGhastFireball(k, c));
-			arena.test("deflect_near_villager", (k, c) -> deflectBesideVillager(k, c));
+		try (var arena = suite.optInFightArena()) {
+			arena.test("creeper", (k, _) -> creeperHitAndBack(k));
+			arena.test("blast_priority", (k, _) -> avoidCreeperWhileDisengaging(k));
+			arena.test("piglin", (k, _) -> respondToPiglinCrossbow(k));
+			arena.test("blaze_melee", (k, _) -> huntBlazeWithoutBow(k));
+			arena.test("blaze_far", (k, _) -> meleeDistantBlazeWithoutBow(k));
+			arena.test("blaze_burst", (k, _) -> blazeNeverBurns(k));
+			arena.test("ghast_no_bow", (k, _) -> shieldFromGhastWithoutBow(k));
+			arena.test("ghast_deflect", (k, _) -> deflectGhastFireball(k));
+			arena.test("deflect_near_villager", (k, _) -> deflectBesideVillager(k));
 			arena.test("mixed_nether", (k, c) -> mixedNetherGroup(k, c));
-			arena.test("breeze", (k, c) -> fightBreeze(k, c));
-			arena.test("shulker", (k, c) -> shulkerNoLevitation(k, c));
-			arena.test("axe", (k, c) -> vindicatorKeepsShield(k, c));
-			arena.test("ravager", (k, c) -> hitStunnedRavager(k, c));
+			arena.test("breeze", (k, _) -> fightBreeze(k));
+			arena.test("shulker", (k, _) -> shulkerNoLevitation(k));
+			arena.test("axe", (k, _) -> vindicatorKeepsShield(k));
+			arena.test("ravager", (k, _) -> hitStunnedRavager(k));
 			arena.test("creaking", (k, c) -> avoidHeartBoundCreaking(k, c));
 			arena.test("iron_golem", (k, c) -> ironGolemDefense(k, c));
 			arena.test("iron_golem_hunt", (k, c) -> ironGolemHunt(k, c));
 			arena.test("spider", (k, c) -> spiderFirstBite(k, c));
-			arena.test("magma_cube", (k, c) -> magmaCubeWithoutShield(k, c));
+			arena.test("magma_cube", (k, _) -> magmaCubeWithoutShield(k));
 			arena.test("guardian", (k, c) -> breakGuardianLaser(k, c));
-			arena.test("evoker", (k, c) -> dodgeEvokerFangs(k, c));
+			arena.test("evoker", (k, _) -> dodgeEvokerFangs(k));
 			arena.test("evoker_pursuit", (k, c) -> evokerPursuit(k, c));
 		}
 		suite.finish();
@@ -75,8 +75,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 苦力怕：拿石劍打了就退(出手前衝刺擊退)，在牠炸之前打死，自己沒被炸到。
 	 * 簡化：只有一隻苦力怕，5 格外。
 	 */
-	private void creeperHitAndBack(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void creeperHitAndBack(TestKit k) throws Exception {
 		k.give("minecraft:stone_sword", 1);
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:creeper ~5 ~ ~ {PersistenceRequired:1b}");
@@ -95,8 +94,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 空手對骷髏正在脫身時，旁邊的苦力怕被點燃：先躲苦力怕，沒被炸到。
 	 * 簡化：苦力怕沒有 AI、生在 1 格外，用指令直接點燃。
 	 */
-	private void avoidCreeperWhileDisengaging(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void avoidCreeperWhileDisengaging(TestKit k) throws Exception {
 		k.difficulty("normal");
 		int mark = mark(k);
 		k.cmd("execute as @p at @s run summon minecraft:skeleton ~12 ~ ~ {PersistenceRequired:1b}");
@@ -114,8 +112,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 豬布林弩手：穿金甲時是中立的，不先動手；換成鐵頭盔後認得牠是遠程威脅，在近戰範圍({@link Combat#MELEE_RANGE})外就開始自衛並對弩舉盾。
 	 * 簡化：豬布林用指令給弩、不會殭屍化；裝備直接放進格子。
 	 */
-	private void respondToPiglinCrossbow(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void respondToPiglinCrossbow(TestKit k) throws Exception {
 		k.difficulty("normal");
 		k.cmd("item replace entity @p armor.head with minecraft:golden_helmet");
 		k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
@@ -141,8 +138,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 被火球點燃時附近沒水也不觸發著火反射中斷打獵。
 	 * 簡化：烈焰使者生在 3 格高的空中，平地沒有水。
 	 */
-	private void huntBlazeWithoutBow(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void huntBlazeWithoutBow(TestKit k) throws Exception {
 		k.difficulty("normal");
 		k.give("minecraft:diamond_sword", 1);
 		k.give("minecraft:iron_chestplate", 1);
@@ -165,8 +161,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 沒弓時遠處射火球的烈焰使者：走過去近戰。
 	 * 簡化：烈焰使者生在 24 格外、1 格高。
 	 */
-	private void meleeDistantBlazeWithoutBow(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void meleeDistantBlazeWithoutBow(TestKit k) throws Exception {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:diamond_sword", 1);
@@ -189,8 +184,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 烈焰使者：照蓄力時間舉盾，其他時間砍，整場不著火。
 	 * 簡化：烈焰使者生在 5 格外。
 	 */
-	private void blazeNeverBurns(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void blazeNeverBurns(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~ {PersistenceRequired:1b}");
 		boolean[] r = watchFire(k, 20 * 45, () -> mobCount(k, EntityTypes.BLAZE) == 0);
 		String log = since(k, mark);
@@ -203,8 +198,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 沒弓時被地獄幽靈攻擊：往遠處跑沒用，空地上沒掩體就停下舉盾。
 	 * 簡化：地獄幽靈生在主世界平地上空 30 格外。
 	 */
-	private void shieldFromGhastWithoutBow(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
+	private void shieldFromGhastWithoutBow(TestKit k) throws Exception {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:shield", 1);
@@ -225,8 +219,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 沒弓時把地獄幽靈的火球打回去打死牠。
 	 * 簡化：地獄幽靈生在主世界平地 20 格外。
 	 */
-	private void deflectGhastFireball(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void deflectGhastFireball(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:ghast ~20 ~1 ~ {PersistenceRequired:1b}");
 		check(waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.GHAST) == 0), "應把火球打回去打死地獄幽靈：" + since(k, mark));
 		String log = since(k, mark);
@@ -238,8 +232,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 界伏蚌子彈飛過來、旁邊站著村民(落在原版劍橫掃範圍 inflate(1, 0.25, 1) 內)：自動改用背包裡的斧頭打掉子彈，不傷到村民。
 	 * 簡化：子彈和村民用程式直接生在身邊(沒有界伏蚌)；村民沒有 AI；直接呼叫打擊的判斷，不是自衛接手。
 	 */
-	private void deflectBesideVillager(TestKit k, BlockPos c) {
-		fightReset(k, c);
+	private void deflectBesideVillager(TestKit k) {
 		k.cmd("item replace entity @p weapon.mainhand with minecraft:iron_sword");
 		// 背包放鐵斧：原版劍橫掃會波及子彈旁 1 格內的村民，Deflect 須改換斧頭才安全
 		k.give("minecraft:iron_axe", 1);
@@ -272,47 +265,50 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 簡化：主世界平地鋪一層地獄岩；三隻怪同時生在固定位置。
 	 */
 	private void mixedNetherGroup(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+		int mark = gearUp(k, true);
 		k.cmd("gamerule mob_griefing true");
-		k.cmd("execute as @p at @s run fill ~-8 ~-1 ~-8 ~12 ~-1 ~8 minecraft:netherrack");
-		k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~4 {PersistenceRequired:1b}");
-		k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~-3 {PersistenceRequired:1b}");
-		k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
-		k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~-1 {PersistenceRequired:1b}");
-		java.util.List<String> fires = new java.util.ArrayList<>();
-		boolean[] wasBurning = {false};
-		boolean done = waitFor(k, 20 * 90, () -> {
-			String why = k.ctx.computeOnClient(mc -> {
-				var p = mc.player;
-				if (!p.isOnFire()) return null;
-				var feet = p.blockPosition();
-				boolean fireAtFeet = mc.level.getBlockState(feet).is(net.minecraft.world.level.block.Blocks.FIRE);
-				var src = p.getLastDamageSource();
-				String blaze = mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Blaze.class, p.getBoundingBox().inflate(48)).stream()
-					.map(b -> "blaze(charged=" + b.isOnFire() + ",guard=" + blockagent.game.Agent.get().blazeWatch.shouldGuard(b, blockagent.game.Agent.get().tick())
-						+ ",d=" + Math.round(b.distanceTo(p)) + ")").reduce("", String::concat);
-				return "fire_at_feet=" + fireAtFeet + " last_damage=" + (src == null ? "?" : src.getMsgId()) + " using=" + p.isUsingItem() + " " + blaze;
+		k.cmd("fill " + TestKit.pos(c.offset(-8, -1, -8)) + " " + TestKit.pos(c.offset(12, -1, 8)) + " minecraft:netherrack");
+		try {
+			k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~4 {PersistenceRequired:1b}");
+			k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~-3 {PersistenceRequired:1b}");
+			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+			k.cmd("execute as @p at @s run summon minecraft:zombie ~5 ~ ~-1 {PersistenceRequired:1b}");
+			java.util.List<String> fires = new java.util.ArrayList<>();
+			boolean[] wasBurning = {false};
+			boolean done = waitFor(k, 20 * 90, () -> {
+				String why = k.ctx.computeOnClient(mc -> {
+					var p = mc.player;
+					if (!p.isOnFire()) return null;
+					var feet = p.blockPosition();
+					boolean fireAtFeet = mc.level.getBlockState(feet).is(net.minecraft.world.level.block.Blocks.FIRE);
+					var src = p.getLastDamageSource();
+					String blaze = mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Blaze.class, p.getBoundingBox().inflate(48)).stream()
+						.map(b -> "blaze(charged=" + b.isOnFire() + ",guard=" + blockagent.game.Agent.get().blazeWatch.shouldGuard(b, blockagent.game.Agent.get().tick())
+							+ ",d=" + Math.round(b.distanceTo(p)) + ")").reduce("", String::concat);
+					return "fire_at_feet=" + fireAtFeet + " last_damage=" + (src == null ? "?" : src.getMsgId()) + " using=" + p.isUsingItem() + " " + blaze;
+				});
+				if (why != null && !wasBurning[0]) fires.add(why + " | tactic_log_tail=" + logTail(since(k, mark), 3));
+				wasBurning[0] = why != null;
+				return mobCount(k, EntityTypes.BLAZE) + mobCount(k, EntityTypes.SKELETON) + mobCount(k, EntityTypes.ZOMBIE) == 0;
 			});
-			if (why != null && !wasBurning[0]) fires.add(why + " | tactic_log_tail=" + logTail(since(k, mark), 3));
-			wasBurning[0] = why != null;
-			return mobCount(k, EntityTypes.BLAZE) + mobCount(k, EntityTypes.SKELETON) + mobCount(k, EntityTypes.ZOMBIE) == 0;
-		});
-		String log = since(k, mark);
-		k.cmd("kill @e[type=!minecraft:player]");
-		k.cmd("gamerule mob_griefing false");
-		k.cmd("execute as @p at @s run fill ~-12 ~0 ~-12 ~12 ~2 ~12 minecraft:air replace minecraft:fire");
-		for (String f : fires) System.out.println("[mixed-fire] " + f);
-		check(done && alive(k), "混戰應活下來並打死全部：" + log);
-		check(fires.isEmpty(), "混戰不應著火：" + fires);
-		System.out.println("[ok] 混戰全部打死、沒著火");
+			String log = since(k, mark);
+			for (String f : fires) System.out.println("[mixed-fire] " + f);
+			check(done && alive(k), "混戰應活下來並打死全部：" + log);
+			check(fires.isEmpty(), "混戰不應著火：" + fires);
+			System.out.println("[ok] 混戰全部打死、沒著火");
+		} finally {
+			k.cmd("gamerule mob_griefing false");
+			k.cmd("fill " + TestKit.pos(c.offset(-12, 0, -12)) + " " + TestKit.pos(c.offset(12, 2, 12)) + " minecraft:air replace minecraft:fire");
+			k.cmd("fill " + TestKit.pos(c.offset(-8, -1, -8)) + " " + TestKit.pos(c.offset(12, -1, 8)) + " minecraft:stone");
+		}
 	}
 
 	/**
 	 * 旋風人：風彈打回去或擋掉，近戰打死。
 	 * 簡化：旋風人生在平地 8 格外(不是試煉密室)。
 	 */
-	private void fightBreeze(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void fightBreeze(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:breeze ~8 ~ ~ {PersistenceRequired:1b}");
 		check(waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.BREEZE) == 0), "應打死旋風人：" + since(k, mark));
 		String log = since(k, mark);
@@ -324,8 +320,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 界伏蚌：子彈打掉或用盾擋，不會飄起來；開殼時砍死。
 	 * 簡化：界伏蚌生在平地 5 格外(不是終界城)。
 	 */
-	private void shulkerNoLevitation(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void shulkerNoLevitation(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:shulker ~5 ~ ~ {PersistenceRequired:1b}");
 		boolean[] lev = {false};
 		String[] at = {""};
@@ -348,8 +344,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 衛道士拿斧頭(會停用盾牌 5 秒)：存活並打死衛道士；盾停用狀態與剩餘血量印出供觀察。
 	 * 簡化：衛道士用指令生、手上補一把鐵斧。
 	 */
-	private void vindicatorKeepsShield(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void vindicatorKeepsShield(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:vindicator ~6 ~ ~ {PersistenceRequired:1b}");
 		// /summon 出來的衛道士手上是空的：補一把斧頭(林地府邸、突襲的衛道士都拿鐵斧)
 		k.cmd("item replace entity @e[type=minecraft:vindicator] weapon.mainhand with minecraft:iron_axe");
@@ -370,8 +366,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 劫毀獸：盾擋下讓牠暈眩，暈眩時猛砍。困難模式打不贏，要安全撤退。
 	 * 簡化：劫毀獸單獨生在 6 格外(不是突襲)；用 hunt，不是自衛。
 	 */
-	private void hitStunnedRavager(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void hitStunnedRavager(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:ravager ~6 ~ ~ {PersistenceRequired:1b}");
 		// 劫毀獸 100 血，自衛會判斷打不贏而脫身；這裡用 hunt 測打法。站位讓牠碰不到自己最好；
 		// 真的被逼近時擋下牠有一半機率暈眩，暈眩時猛砍(hit_stunned)
@@ -410,7 +406,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 簡化：嘎枝之心是指令放的三格(不是蒼白橡木林)，嘎枝用程式綁上心臟。
 	 */
 	private void avoidHeartBoundCreaking(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+		int mark = gearUp(k, true);
 		BlockPos heart = c.offset(12, 1, 0);
 		k.cmd("setblock " + TestKit.pos(heart.below()) + " minecraft:pale_oak_log[axis=y]");
 		k.cmd("setblock " + TestKit.pos(heart) + " minecraft:creaking_heart[axis=y,creaking_heart_state=awake]");
@@ -441,8 +437,9 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		check(fled && fought.isEmpty(), "綁著心臟的嘎枝應該只跑開、不打：" + fought + " | " + summaries(log));
 		check(survived && alive(k) && !hit[0], "跑開時不應該被嘎枝打到(最低血量 " + lowest[0] + ")：" + summaries(log));
 		System.out.println("[ok] 綁心臟的嘎枝：跑開，最低血量 " + lowest[0] + " | " + summaries(log));
+		fightCleanUp(k, c);
 
-		mark = gearUp(k, c, true);
+		mark = gearUp(k, true);
 		k.cmd("summon minecraft:creaking " + TestKit.pos(c.offset(5, 0, 0)) + " {PersistenceRequired:1b}");
 		var r = k.ai.call(k.ctx, "hunt", args("target", "creaking", "wait_sec", 0));
 		check(r.ok(), "hunt 應能開始：" + r.text());
@@ -460,7 +457,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 簡化：鐵傀儡用程式直接惹毛、鎖定自己。
 	 */
 	private void ironGolemDefense(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+		int mark = gearUp(k, true);
 		wearDiamond(k);
 		k.cmd("summon minecraft:iron_golem " + TestKit.pos(c.offset(4, 0, 0)) + " {PersistenceRequired:1b}");
 		angerGolems(k);
@@ -482,7 +479,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 簡化：鐵傀儡生在 5 格外，滿血開打。
 	 */
 	private void ironGolemHunt(TestKit k, BlockPos c) throws Exception {
-		int huntMark = gearUp(k, c, true);
+		int huntMark = gearUp(k, true);
 		wearDiamond(k);
 		k.cmd("summon minecraft:iron_golem " + TestKit.pos(c.offset(5, 0, 0)) + " {PersistenceRequired:1b}");
 		var r = k.ai.call(k.ctx, "hunt", args("target", "iron_golem", "wait_sec", 0));
@@ -515,7 +512,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		int bitten = 0;
 		StringBuilder all = new StringBuilder();
 		for (int round = 0; round < 5; round++) {
-			int mark = gearUp(k, c, true);
+			int mark = gearUp(k, true);
 			wearDiamond(k);
 			k.cmd("summon minecraft:spider " + TestKit.pos(c.offset(10, 0, round % 2 == 0 ? 0 : 3)) + " {PersistenceRequired:1b}");
 			float[] lowest = {20};
@@ -531,6 +528,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 			check(dead && alive(k), "應打死蜘蛛：" + summaries(log));
 			if (lowest[0] < 20) bitten++;
 			all.append(" | ").append(summaries(log));
+			if (round < 4) fightCleanUp(k, c);
 		}
 		check(bitten == 0, "有盾時蜘蛛不應該咬到(5 隻裡被咬 " + bitten + " 次)：" + all);
 		System.out.println("[ok] 蜘蛛：5 隻都沒被咬到");
@@ -541,8 +539,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 照站位退開、冷卻好了就砍，連分裂出來的小隻一起打死。
 	 * 簡化：岩漿怪(大小 3)生在主世界平地 5 格外。
 	 */
-	private void magmaCubeWithoutShield(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void magmaCubeWithoutShield(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:magma_cube ~5 ~ ~ {Size:3,PersistenceRequired:1b}");
 		boolean dead = waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.MAGMA_CUBE) == 0);
 		waitLog(k, mark, "fight_summary", 40);
@@ -571,25 +569,27 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	 * 簡化：水池和牆是指令放的小方塊，深海守衛單獨一隻(不是海底神殿)。
 	 */
 	private void breakGuardianLaser(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
-		k.cmd("execute as @p at @s run fill ~5 ~-3 ~-2 ~9 ~-1 ~2 minecraft:water");
-		k.cmd("execute as @p at @s run fill ~2 ~0 ~1 ~2 ~1 ~4 minecraft:stone");
-		k.cmd("execute as @p at @s run summon minecraft:guardian ~7 ~-2 ~ {PersistenceRequired:1b}");
-		boolean hid = waitLog(k, mark, "break_laser_los", 20 * 20);
-		String log = since(k, mark);
-		k.cmd("kill @e[type=minecraft:guardian]");
-		k.cmd("execute as @p at @s run fill ~-8 ~-3 ~-8 ~12 ~-1 ~8 minecraft:stone replace minecraft:water");
-		k.cmd("execute as @p at @s run fill ~-8 ~0 ~-8 ~12 ~2 ~8 minecraft:air replace minecraft:stone");
-		check(hid && alive(k), "深海守衛瞄準時應躲到牆後：" + log);
-		System.out.println("[ok] 躲開深海守衛雷射");
+		int mark = gearUp(k, true);
+		k.cmd("fill " + TestKit.pos(c.offset(5, -3, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:water");
+		k.cmd("fill " + TestKit.pos(c.offset(2, 0, 1)) + " " + TestKit.pos(c.offset(2, 1, 4)) + " minecraft:stone");
+		try {
+			k.cmd("summon minecraft:guardian " + TestKit.pos(c.offset(7, -2, 0)) + " {PersistenceRequired:1b}");
+			boolean hid = waitLog(k, mark, "break_laser_los", 20 * 20);
+			String log = since(k, mark);
+			check(hid && alive(k), "深海守衛瞄準時應躲到牆後：" + log);
+			System.out.println("[ok] 躲開深海守衛雷射");
+		} finally {
+			k.cmd("fill " + TestKit.pos(c.offset(5, -3, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:stone");
+			k.cmd("fill " + TestKit.pos(c.offset(2, 0, 1)) + " " + TestKit.pos(c.offset(2, 1, 4)) + " minecraft:air");
+		}
 	}
 
 	/**
 	 * 固定在交戰時生成尖牙，驗證有閃開且沒有被咬。
 	 * 簡化：喚魔者沒有 AI；尖牙用程式直接生在腳下，用 /damage 讓牠先打到自己來觸發自衛。
 	 */
-	private void dodgeEvokerFangs(TestKit k, BlockPos c) throws Exception {
-		int mark = gearUp(k, c, true);
+	private void dodgeEvokerFangs(TestKit k) throws Exception {
+		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {NoAI:1b,PersistenceRequired:1b}");
 		disableNaturalRegen(k);
 		k.cmd("damage @p 1 minecraft:mob_attack by @e[type=minecraft:evoker,limit=1]");
@@ -618,7 +618,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		int survived = 0;
 		int hitsOnCaster = 0;
 		for (int run = 0; run < 3; run++) {
-			int mark = gearUp(k, c, true);
+			int mark = gearUp(k, true);
 			k.cmd("execute as @p at @s run summon minecraft:evoker ~8 ~ ~ {PersistenceRequired:1b}");
 			float lowest = 20;
 			int firstHit = -1;
@@ -639,6 +639,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 			if (alive) survived++;
 			System.out.println("[pursuit] evoker run=" + (run + 1) + " killed=" + dead + " alive=" + alive
 				+ " first_hit_tick=" + firstHit + " lowest_hp=" + lowest + " " + summaries(since(k, mark)));
+			if (run < 2) fightCleanUp(k, c);
 		}
 		System.out.println("[pursuit] evoker kills=" + kills + "/3");
 		check(hitsOnCaster == 3 && survived == 3,

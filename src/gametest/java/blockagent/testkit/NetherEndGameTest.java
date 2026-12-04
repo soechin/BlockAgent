@@ -63,6 +63,15 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			k.flatArena(c, 14);
 			k.start();
 			return c;
+		}).afterEach((k, c) -> {
+			k.ai.call(k.ctx, "stop");
+			k.clearInventory();
+			if (k.ctx.computeOnClient(mc -> mc.level == null || !mc.level.dimension().equals(Level.OVERWORLD))) {
+				k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
+				check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "應回主世界");
+			}
+			k.flatArena(c, 14);
+			k.agent().events.drainAll();
 		})) {
 			arena.test("eye_bearing", this::throwEyes);
 			arena.test("nether_eye", this::netherEye);
@@ -119,6 +128,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
 		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
 		check(k.eventsUntil("dimension_changed:", 6).contains("dim=minecraft:overworld"), "應送出返回主世界的維度事件");
+		k.clearInventory();
 		System.out.println("[ok] 維度切換、地獄床保護與水桶反射停用");
 	}
 
@@ -172,7 +182,6 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		var sleep = k.ai.call(k.ctx, "sleep", args("x", 0, "y", 88, "z", 1));
 		k.expectError(sleep, "INVALID_ARGUMENT", "地獄的床不能使用");
 		check(sleep.reason().contains("safely"), "應為維度規則拒絕：" + sleep.text());
-		k.clearInventory();
 		var use = k.ai.call(k.ctx, "use_block", args("x", 0, "y", 88, "z", 1));
 		k.expectError(use, "RULE_PROTECTED_BLOCK", "一般右鍵也不能引爆地獄的床");
 		k.ctx.waitTicks(TestKit.ticks(1));
@@ -192,7 +201,6 @@ public class NetherEndGameTest implements FabricClientGameTest {
 	 * 簡化：平地；材料剛好夠，用指令給。
 	 */
 	private void buildPortal(TestKit k, BlockPos c) {
-		k.clearInventory();
 		k.give("minecraft:obsidian", 9);
 		k.give("minecraft:cobblestone", 4);
 		k.give("minecraft:flint_and_steel", 1);
@@ -293,6 +301,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
 		String events = k.eventsUntil("task_failed:", 8);
 		check(events.contains("another dimension"), "跨維度應結束任務：" + events);
+		k.clearInventory();
 		System.out.println("[ok] 跨維度結束任務");
 	}
 
@@ -308,10 +317,15 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		BlockPos wart = c.offset(-2, 0, 0);
 		k.setBlock(wart.below(), Blocks.SOUL_SAND.defaultBlockState());
 		k.setBlock(wart, Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, 3));
-		k.ctx.waitTicks(5);
-		k.expectError(k.ai.call(k.ctx, "break_block", args("x", wart.getX(), "y", wart.getY(), "z", wart.getZ())),
-			"RULE_PROTECTED_BLOCK", "主世界的地獄疙瘩不能拆");
-		System.out.println("[ok] 主世界的地獄疙瘩受保護");
+		try {
+			k.ctx.waitTicks(5);
+			k.expectError(k.ai.call(k.ctx, "break_block", args("x", wart.getX(), "y", wart.getY(), "z", wart.getZ())),
+				"RULE_PROTECTED_BLOCK", "主世界的地獄疙瘩不能拆");
+			System.out.println("[ok] 主世界的地獄疙瘩受保護");
+		} finally {
+			k.setBlock(wart, Blocks.AIR.defaultBlockState());
+			k.setBlock(wart.below(), Blocks.STONE.defaultBlockState());
+		}
 	}
 
 	/**
@@ -331,69 +345,73 @@ public class NetherEndGameTest implements FabricClientGameTest {
 				nether.setBlock(p, (shell ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
 			}
 		});
-		k.clearInventory();
-		k.cmd("execute in minecraft:the_nether run tp @p 60.5 88 0.5");
-		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
-		k.give("gold_ingot", 2);
-		k.ctx.waitTicks(4);
-		var noArmor = k.ai.call(k.ctx, "barter", args("count", 1));
-		k.expectError(noArmor, "MISSING_MATERIALS", "沒有金甲可穿應直接拒絕");
-		check(noArmor.reason().contains("gold armor"), "應說明要穿金甲：" + noArmor.text());
+		int[] pid = {-1};
+		try {
+			k.cmd("execute in minecraft:the_nether run tp @p 60.5 88 0.5");
+			check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
+			k.give("gold_ingot", 2);
+			k.ctx.waitTicks(4);
+			var noArmor = k.ai.call(k.ctx, "barter", args("count", 1));
+			k.expectError(noArmor, "MISSING_MATERIALS", "沒有金甲可穿應直接拒絕");
+			check(noArmor.reason().contains("gold armor"), "應說明要穿金甲：" + noArmor.text());
 
-		k.give("golden_helmet", 1);
-		k.give("cobblestone", 16);
-		int pid = k.server.computeOnServer(s -> {
-			var nether = s.getLevel(Level.NETHER);
-			var pg = net.minecraft.world.entity.EntityTypes.PIGLIN.spawn(nether, new BlockPos(67, 88, 0),
-				net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-			pg.setBaby(false);
-			pg.setPersistenceRequired();
-			pg.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new net.minecraft.world.item.ItemStack(Items.GOLDEN_SWORD));
-			return pg.getId();
-		});
-		check(k.waitUntil(40, mc -> mc.level.getEntity(pid) != null), "客戶端沒看到豬布林");
-		String r = untilDone(k, k.ai.call(k.ctx, "barter", args("count", 3)), 60);
-		System.out.println("[barter_piglin] " + r);
-		check(r.contains("given=2/3") && r.contains("stopped=out_of_gold") && r.contains("wore=golden_helmet") && !r.contains("got=none"),
-			"應穿上金頭盔、給完 2 個金錠並撿到回禮：" + r);
-		check(!r.contains("left_on_ground="), "回禮應全部撿回：" + r);
-		k.ctx.waitTicks(TestKit.ticks(3));
-		check(k.server.computeOnServer(s -> {
-			var p = k.me(s);
-			return p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET)
-				&& p.getInventory().countItem(Items.GOLD_INGOT) == 0;
-		}), "伺服器端應穿著金頭盔、金錠用完");
-
-		k.give("gold_ingot", 2);
-		var started = k.ai.call(k.ctx, "barter", args("target", pid, "count", 2, "wait_sec", 0));
-		check(started.ok(), "應開始新的以物易物：" + started.text());
-		boolean markedDrops = false;
-		for (int tick = 0; tick < TestKit.ticks(20) && !markedDrops; tick++) {
-			markedDrops = k.server.computeOnServer(s -> {
-				var level = s.getLevel(Level.NETHER);
-				var drops = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, k.me(s).getBoundingBox().inflate(14));
-				drops.forEach(net.minecraft.world.entity.item.ItemEntity::setNeverPickUp);
-				return !drops.isEmpty();
+			k.give("golden_helmet", 1);
+			k.give("cobblestone", 16);
+			pid[0] = k.server.computeOnServer(s -> {
+				var nether = s.getLevel(Level.NETHER);
+				var pg = net.minecraft.world.entity.EntityTypes.PIGLIN.spawn(nether, new BlockPos(67, 88, 0),
+					net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+				pg.setBaby(false);
+				pg.setPersistenceRequired();
+				pg.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new net.minecraft.world.item.ItemStack(Items.GOLDEN_SWORD));
+				return pg.getId();
 			});
-			if (!markedDrops) k.ctx.waitTicks(1);
-		}
-		check(markedDrops, "應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text());
-		String stopped = k.eventsUntil("task_", 20);
-		check(stopped.contains("given=1/2") && stopped.contains("stopped=loot_left_behind") && stopped.contains("left_on_ground="),
-			"回禮撿不回時應停止，不能再付金錠：" + stopped);
-		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.GOLD_INGOT) == 1),
-			"第二個金錠應留在背包");
+			check(k.waitUntil(40, mc -> mc.level.getEntity(pid[0]) != null), "客戶端沒看到豬布林");
+			String r = untilDone(k, k.ai.call(k.ctx, "barter", args("count", 3)), 60);
+			System.out.println("[barter_piglin] " + r);
+			check(r.contains("given=2/3") && r.contains("stopped=out_of_gold") && r.contains("wore=golden_helmet") && !r.contains("got=none"),
+				"應穿上金頭盔、給完 2 個金錠並撿到回禮：" + r);
+			check(!r.contains("left_on_ground="), "回禮應全部撿回：" + r);
+			k.ctx.waitTicks(TestKit.ticks(3));
+			check(k.server.computeOnServer(s -> {
+				var p = k.me(s);
+				return p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET)
+					&& p.getInventory().countItem(Items.GOLD_INGOT) == 0;
+			}), "伺服器端應穿著金頭盔、金錠用完");
 
-		check(k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getEntity(pid) instanceof net.minecraft.world.entity.monster.piglin.Piglin pg
-			&& pg.getHealth() == pg.getMaxHealth() && !pg.isAggressive()), "豬布林應毫髮無傷、也沒生氣");
-		k.onServer(s -> {
-			var pg = s.getLevel(Level.NETHER).getEntity(pid);
-			if (pg != null) pg.discard();
-		});
-		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
-		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
-		k.cmd("difficulty " + before.getSerializedName());
-		System.out.println("[ok] 豬布林以物易物(先穿金甲、金錠用完停下、不傷豬布林)");
+			k.give("gold_ingot", 2);
+			var started = k.ai.call(k.ctx, "barter", args("target", pid[0], "count", 2, "wait_sec", 0));
+			check(started.ok(), "應開始新的以物易物：" + started.text());
+			boolean markedDrops = false;
+			for (int tick = 0; tick < TestKit.ticks(20) && !markedDrops; tick++) {
+				markedDrops = k.server.computeOnServer(s -> {
+					var level = s.getLevel(Level.NETHER);
+					var drops = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, k.me(s).getBoundingBox().inflate(14));
+					drops.forEach(net.minecraft.world.entity.item.ItemEntity::setNeverPickUp);
+					return !drops.isEmpty();
+				});
+				if (!markedDrops) k.ctx.waitTicks(1);
+			}
+			check(markedDrops, "應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text());
+			String stopped = k.eventsUntil("task_", 20);
+			check(stopped.contains("given=1/2") && stopped.contains("stopped=loot_left_behind") && stopped.contains("left_on_ground="),
+				"回禮撿不回時應停止，不能再付金錠：" + stopped);
+			check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.GOLD_INGOT) == 1),
+				"第二個金錠應留在背包");
+
+			check(k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getEntity(pid[0]) instanceof net.minecraft.world.entity.monster.piglin.Piglin pg
+				&& pg.getHealth() == pg.getMaxHealth() && !pg.isAggressive()), "豬布林應毫髮無傷、也沒生氣");
+			System.out.println("[ok] 豬布林以物易物(先穿金甲、金錠用完停下、不傷豬布林)");
+		} finally {
+			k.onServer(s -> {
+				var pg = s.getLevel(Level.NETHER).getEntity(pid[0]);
+				if (pg != null) pg.discard();
+			});
+			k.clearInventory();
+			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
+			check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
+			k.cmd("difficulty " + before.getSerializedName());
+		}
 	}
 
 	private static BlockPos surface(TestKit k, int x, int z) {
@@ -438,7 +456,6 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		k.flatArena(c, 14);
 		BlockPos stronghold = k.server.computeOnServer(s -> s.overworld().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, start, 100, false));
 		double dist = Math.hypot(stronghold.getX() - c.getX(), stronghold.getZ() - c.getZ());
-		k.clearInventory();
 		k.give("minecraft:ender_eye", 4);
 		String r = untilDone(k, k.ai.call(k.ctx, "use_item", args("item", "ender_eye")), 30);
 		check(r.contains("task_done:") && r.contains("outcome="), "丟出去應回報結果：" + r);
@@ -480,7 +497,6 @@ public class NetherEndGameTest implements FabricClientGameTest {
 	 * 簡化：用 tp 去地獄；平台是伺服器蓋的地獄岩盒子。
 	 */
 	private void netherEye(TestKit k, BlockPos c) {
-		k.clearInventory();
 		k.give("minecraft:ender_eye", 1);
 		k.onServer(s -> {
 			var nether = s.getLevel(Level.NETHER);
@@ -519,7 +535,6 @@ public class NetherEndGameTest implements FabricClientGameTest {
 				.setValue(EndPortalFrameBlock.HAS_EYE, i++ < 3));
 		}
 		k.ctx.waitTicks(5);
-		k.clearInventory();
 		k.give("minecraft:obsidian", 10);
 		k.give("minecraft:cobblestone", 4);
 		k.give("minecraft:flint_and_steel", 1);

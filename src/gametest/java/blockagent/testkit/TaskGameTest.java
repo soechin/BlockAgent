@@ -24,7 +24,6 @@ import java.util.List;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.fightReset;
 import static blockagent.testkit.TestKit.finishTask;
 import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gotoArgs;
@@ -82,7 +81,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
-		try (var arena = suite.optInArena(TestKit::fightArena)) {
+		try (var arena = suite.optInFightArena()) {
 			arena.test("route", (k, c) -> routeHomeAvoidsGroup(k, c));
 			arena.test("surrounded", (k, c) -> surroundedDestinationIsReported(k, c));
 			arena.test("contact_path", (k, c) -> pathAroundContactBlocks(k, c));
@@ -952,7 +951,6 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：骷髏和殭屍都沒有 AI；「看不到了」是用 tp 把骷髏移到 300 格外，記憶是程式直接記下的。
 	 */
 	private void routeHomeAvoidsGroup(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		BlockPos home = c.offset(0, 0, 40);
 		BlockPos skel = c.offset(5, 0, 20), zomb = c.offset(4, 0, 6);
 		k.cmd("summon minecraft:skeleton " + TestKit.pos(skel) + " {NoAI:1b,PersistenceRequired:1b}");
@@ -983,7 +981,6 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：圍住目的地的怪都沒有 AI。
 	 */
 	private void surroundedDestinationIsReported(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c);
 		BlockPos home = c.offset(0, 0, -25);
 		for (int[] o : new int[][]{{3, 0}, {-3, 0}, {0, 3}}) {
 			k.cmd("summon minecraft:zombie " + TestKit.pos(home.offset(o[0], 0, o[1])) + " {NoAI:1b,PersistenceRequired:1b}");
@@ -1005,7 +1002,8 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：凋零玫瑰和營火是指令放的一排。
 	 */
 	private void pathAroundContactBlocks(TestKit k, BlockPos c) throws Exception {
-		fightReset(k, c.offset(-8, 0, 0));
+		k.cmd("tp @p " + TestKit.pos(c.offset(-8, 0, 0)));
+		k.ctx.waitTicks(5);
 		k.difficulty("normal");
 		List<BlockPos> row = new java.util.ArrayList<>();
 		for (int dz = -2; dz <= 2; dz++) {
@@ -1054,7 +1052,6 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：火與岩漿由伺服器直接放，用 tick freeze 凍住不流也不滅。
 	 */
 	private void walkPastNewBurnEdge(TestKit k, BlockPos c, boolean outsideScan) throws Exception {
-		fightReset(k, c);
 		BlockPos edge = c.east(outsideScan ? BurnEdges.RANGE + 2 : BurnEdges.RANGE - 8);
 		BlockPos source = edge.south();
 		BlockPos to = c.east(BurnEdges.RANGE + 5);

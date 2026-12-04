@@ -47,7 +47,7 @@ public class SessionGameTest implements FabricClientGameTest {
 			BlockPos c = k.myPos();
 			k.flatArena(c, 20);
 			return c;
-		})) {
+		}).afterEach(SessionGameTest::cleanUp)) {
 			arena.test("keys_no_conflict", (k, c) -> keysNoConflict(k));
 			arena.test("mouse_and_cursor", (k, c) -> mouseAndCursor(k, c));
 			arena.test("pause_stops", this::pauseStops);
@@ -78,6 +78,23 @@ public class SessionGameTest implements FabricClientGameTest {
 		}
 		suite.test("left_world", this::leftWorldEndsSession);
 		suite.finish();
+	}
+
+	/** 每個情境結束後收拾方塊、實體、背包與玩家狀態(不動工作階段的 READY/PAUSED/RUNNING 切換)。 */
+	private static void cleanUp(TestKit k, BlockPos c) {
+		if (k.agent().session.state() == blockagent.core.Session.State.ENDED) return;
+		if (k.agent().session.isRunning()) k.ai.call(k.ctx, "stop");
+		k.cmd("kill @e[type=!minecraft:player]");
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setRemainingFireTicks(0);
+			p.setHealth(p.getMaxHealth());
+			p.getFoodData().setFoodLevel(20);
+			p.getFoodData().setSaturation(5);
+		});
+		k.flatArena(c, 20);
+		k.agent().events.drainAll();
 	}
 
 	/**
@@ -281,9 +298,6 @@ public class SessionGameTest implements FabricClientGameTest {
 	 * 簡化：在平地測試場地放告示牌並透過 MCP 呼叫工具，直接讀取 JSONL 紀錄檔核對。
 	 */
 	private void actionLogAudit(TestKit k, BlockPos c) throws Exception {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.ctx.waitTicks(2);
-		k.clearInventory();
 		k.give("minecraft:iron_sword", 1);
 		BlockPos signPos = c.offset(0, 0, 3);
 		k.setBlock(signPos, Blocks.OAK_SIGN.defaultBlockState());
@@ -395,7 +409,6 @@ public class SessionGameTest implements FabricClientGameTest {
 			&& delivered.get("call_id").getAsLong() == stopCallId,
 			"events_delivered 應記錄送出途徑、呼叫 ID 與事件 ID：" + delivered);
 
-		k.setBlock(signPos, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] ActionLog 立即回傳、唯讀摘要、隱私過濾與 ID 串接驗證通過");
 	}
 

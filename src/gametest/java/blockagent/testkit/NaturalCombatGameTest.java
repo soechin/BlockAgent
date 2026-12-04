@@ -204,9 +204,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 				+ " hills=" + hillSpot.toShortString() + "(" + biomeAt(k, hillSpot) + ")");
 			return spawn;
 		};
-		try (var arena = DEFAULT_SEED.equals(seed)
+		try (var arena = (DEFAULT_SEED.equals(seed)
 			? suite.optInVanillaArena(setup)
-			: suite.optInArena(TestKit.vanillaWorld(seed, true), setup)) {
+			: suite.optInArena(TestKit.vanillaWorld(seed, true), setup))
+			.afterEach((k, c) -> cleanUpNatural(k, c))) {
 			arena.test("open_early_trek", (k, c) -> openEarlyTrek(k, seed, openSpot));
 			arena.test("forest_geared_ambush", (k, c) -> forestGearedAmbush(k, seed, forestSpot));
 			arena.test("hills_geared_trek", (k, c) -> hillsGearedTrek(k, seed, hillSpot));
@@ -225,7 +226,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	 * 簡化：2 組巡邏怪用指令生在路線旁的固定位置；其他同 NaturalCombat 的共同簡化。
 	 */
 	private void openEarlyTrek(TestKit k, String seed, BlockPos start) throws Exception {
-		reset(k, start);
+		moveToSite(k, start);
 		k.give("minecraft:stone_sword", 1);
 		k.give("minecraft:bread", 12);
 
@@ -241,7 +242,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	 * 簡化：5 隻怪用指令一次生在身邊；其他同 NaturalCombat 的共同簡化。
 	 */
 	private void forestGearedAmbush(TestKit k, String seed, BlockPos site) throws Exception {
-		reset(k, site);
+		moveToSite(k, site);
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword", "bow")) {
 			k.give("minecraft:" + item, 1);
 		}
@@ -264,7 +265,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	 * 簡化：3 組巡邏怪用指令生在路線旁的固定位置；其他同 NaturalCombat 的共同簡化。
 	 */
 	private void hillsGearedTrek(TestKit k, String seed, BlockPos start) throws Exception {
-		reset(k, start);
+		moveToSite(k, start);
 		for (String item : List.of("iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "stone_sword")) {
 			k.give("minecraft:" + item, 1);
 		}
@@ -283,7 +284,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	 * 簡化：3 隻怪用指令一次生在身邊；起點挑旁邊的乾地；其他同 NaturalCombat 的共同簡化。
 	 */
 	private void hillsEarlyAmbush(TestKit k, String seed, BlockPos site) throws Exception {
-		reset(k, site);
+		moveToSite(k, site);
 		k.give("minecraft:stone_sword", 1);
 		k.give("minecraft:bread", 12);
 
@@ -298,7 +299,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 
 	/** 在地獄固定短廊同時測烈焰使者、凋零骷髏和豬布林蠻兵。 */
 	private void netherMixedAmbush(TestKit k, String seed, BlockPos returnTo) throws Exception {
-		reset(k, returnTo);
+		moveToSite(k, returnTo);
 		giveBenchmarkGear(k, "iron");
 		BlockPos site = new BlockPos(64, 94, 0);
 		k.onServer(s -> {
@@ -352,7 +353,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 
 	/** 原版主島、清空柱頂水晶，從龍 60 HP 的收官階段開始比對。 */
 	private void endDragonFight(TestKit k, String seed, BlockPos returnTo) throws Exception {
-		reset(k, returnTo);
+		moveToSite(k, returnTo);
 		giveBenchmarkGear(k, "diamond");
 		k.cmd("item replace entity @p armor.head with minecraft:carved_pumpkin");
 		k.give("golden_apple", 4);
@@ -712,21 +713,33 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		});
 	}
 
-	private static void reset(TestKit k, BlockPos at) throws Exception {
+	/** 每個情境結束後收拾現場：等重生完成、停任務與反射、清怪與避怪記憶、補滿狀態並清背包。 */
+	private static void cleanUpNatural(TestKit k, BlockPos spawn) {
 		awaitLivingPlayer(k);
 		k.cmd("kill @e[type=!minecraft:player]");
 		k.ai.call(k.ctx, "stop");
 		k.waitUntil(20 * 10, mc -> k.agent().reflexes.active() != Reflexes.Kind.RETREAT
 			&& k.agent().reflexes.active() != Reflexes.Kind.SELF_DEFENSE);
 		k.ai.call(k.ctx, "stop");
+		k.cmd("effect clear @p");
 		k.ctx.runOnClient(mc -> k.agent().danger.clear());
 		k.onServer(s -> {
 			var p = k.me(s);
 			p.setHealth(p.getMaxHealth());
+			p.setAbsorptionAmount(0);
 			p.getFoodData().setFoodLevel(20);
 			p.getFoodData().setSaturation(5);
+			p.clearFire();
 		});
 		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(spawn));
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		TestKit.markReset(k);
+	}
+
+	/** 傳送到情境起點並等待區塊與 Baritone 快取同步。 */
+	private static void moveToSite(TestKit k, BlockPos at) {
 		k.cmd("tp @p " + TestKit.pos(at));
 		// 跨生態域長距離傳送後留時間讓客戶端區塊與 Baritone 快取同步
 		k.ctx.waitTicks(30);
@@ -753,7 +766,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 	 * 中途不補血不重給裝，依序跑「移動 → 停工空檔等跨入黑夜自然生怪 → 遭遇反射 → 帶著損耗恢復再移動」。
 	 */
 	private void realisticOverworldDusk(TestKit k, BlockPos start) throws Exception {
-		reset(k, start);
+		moveToSite(k, start);
 		k.difficulty("normal");
 		k.cmd("gamerule spawn_mobs true");
 		k.cmd("gamerule spawn_monsters true");
@@ -852,7 +865,7 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		check(waterAndShore != null, "原版種子應找得到自然水域與乾岸");
 		BlockPos waterPos = waterAndShore[0];
 		BlockPos dryShore = waterAndShore[1];
-		reset(k, waterPos);
+		moveToSite(k, waterPos);
 		k.difficulty("normal");
 		k.cmd("time set 6000");
 		k.cmd("gamerule spawn_monsters true");
