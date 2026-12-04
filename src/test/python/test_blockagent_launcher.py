@@ -110,12 +110,15 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertEqual(0, res.returncode, res.stderr + res.stdout)
             self.assertIn("player=claude:claude-haiku-5-5 planner=codex:gpt-6.2-sol", res.stdout)
             self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8", res.stdout)
+            self.assertIn("ENABLE_TOOL_SEARCH=false", res.stdout)
             settings = json.loads((home / "claude" / "settings.json").read_text(encoding="utf-8"))
             session_hooks = settings["hooks"]["SessionStart"]
             self.assertEqual("compact", session_hooks[0]["matcher"])
             self.assertIn("compact-hook", session_hooks[0]["hooks"][0]["command"])
             mcp = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
+            self.assertTrue(mcp["mcpServers"]["blockagent"]["alwaysLoad"])
             planner_cfg = mcp["mcpServers"]["planner"]
+            self.assertTrue(planner_cfg["alwaysLoad"])
             self.assertEqual(["-I", str(ROOT / "bin/blockagent-planner"), "codex", "gpt-6.2-sol", "48800"],
                              planner_cfg["args"])
             self.assertEqual(str(home / "codex-home"), planner_cfg["env"]["CODEX_HOME"])

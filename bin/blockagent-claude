@@ -55,7 +55,8 @@ umask 077
 python3 -I -c 'import json, os, sys
 port, token, python, planner, p_cli, model, plan_token, home, codex_home = sys.argv[1:]
 servers = {"blockagent": {"type": "http", "url": "http://127.0.0.1:%s/mcp" % port,
-                          "headers": {"Authorization": "Bearer " + token}}}
+                          "headers": {"Authorization": "Bearer " + token},
+                          "alwaysLoad": True}}
 if model:
     env = {"BLOCKAGENT_PLAN_TOKEN": plan_token}
     if p_cli == "codex":
@@ -65,7 +66,8 @@ if model:
                 env[key] = os.environ[key]
     else:
         env["BLOCKAGENT_HOME"] = home
-    servers["planner"] = {"type": "stdio", "command": python, "args": ["-I", planner, p_cli, model, port], "env": env}
+    servers["planner"] = {"type": "stdio", "command": python, "args": ["-I", planner, p_cli, model, port],
+                          "env": env, "alwaysLoad": True}
 print(json.dumps({"mcpServers": servers}, indent=2, ensure_ascii=False))' \
 	"$BLOCKAGENT_PORT" "$BLOCKAGENT_TOKEN" "$PYTHON" "$BA_BIN/blockagent-planner" "$planner_cli" "$planner_model" "$PLAN_TOKEN" "$BA_HOME" "$CODEX_PLANNER_HOME" \
 	> "$CONF/mcp.json"
@@ -97,6 +99,8 @@ if [ "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" -lt 1 ] || [ "$CLAUDE_AUTOCOMPACT_PCT_OV
 	die "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 必須是 1 到 100 的整數：$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
 fi
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
+# --tools "" 已移除內建 ToolSearch，關閉延遲載入並搭 mcp.json alwaysLoad 確保第 1 輪前即載入全部 MCP 工具
+export ENABLE_TOOL_SEARCH=false
 export MCP_TOOL_TIMEOUT=150000
 # 開場白放在最前面：--tools、--allowedTools 會吃掉後面所有不是選項的參數
 set -- claude
@@ -130,6 +134,7 @@ if [ "$DRY" = 1 ]; then
 	printf 'cd %s\n' "$WORKDIR"
 	printf '%s\n' "MCP_TOOL_TIMEOUT=$MCP_TOOL_TIMEOUT"
 	printf '%s\n' "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+	printf '%s\n' "ENABLE_TOOL_SEARCH=$ENABLE_TOOL_SEARCH"
 	printf '%s' "exec"; for a in "$@"; do printf " '%s'" "$a"; done; printf '\n'
 	printf '%s\n' "--- $CONF/settings.json"; cat "$CONF/settings.json"
 	exit 0
