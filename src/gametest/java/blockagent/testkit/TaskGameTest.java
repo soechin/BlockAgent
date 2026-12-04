@@ -73,6 +73,9 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
 			arena.test("plant_nether_wart_soil", this::plantNetherWartSoil);
+			arena.test("harvest_columns_keep_base", this::harvestColumnsKeepBase);
+			arena.test("harvest_berries_and_wart", this::harvestBerriesAndWart);
+			arena.test("harvest_cactus_keeps_base", this::harvestCactusKeepsBase);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
@@ -425,6 +428,110 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(text.contains("plant=1") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(dirt.above())), "只有靈魂沙能種地獄疙瘩：" + text);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(soul.above()).is(Blocks.NETHER_WART)), "地獄疙瘩應種在靈魂沙上：" + text);
 		System.out.println("[ok] plant 地獄疙瘩只種在靈魂沙上");
+	}
+
+	private static int held(TestKit k, Item item) {
+		return k.ctx.computeOnClient(mc -> Inv.count(mc.player, item));
+	}
+
+	/**
+	 * harvest 甘蔗與竹子：只挖自己種的底格上面那段、留底格再長，掉落物撿回來；指令放的(別人的)甘蔗整株不動。
+	 * 簡化：用 plant 種下記成自己的，再用指令直接疊高，不等它長；竹筍上面放竹子時伺服器把竹筍換成竹子，順便驗帳本仍算自己的。
+	 */
+	private void harvestColumnsKeepBase(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos cane = c.offset(-1, -1, -3), wild = c.offset(-3, -1, -3), bamboo = c.offset(1, -1, -3);
+		k.setBlock(cane, Blocks.SAND.defaultBlockState());
+		k.setBlock(wild, Blocks.SAND.defaultBlockState());
+		k.setBlock(cane.west(), Blocks.WATER.defaultBlockState()); // 兩邊的沙子共用這格水
+		k.setBlock(bamboo, Blocks.DIRT.defaultBlockState());
+		k.give("minecraft:sugar_cane", 1);
+		k.give("minecraft:bamboo", 1);
+		String at = blockagent.game.Fmt.pos(cane);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sugar_cane")));
+		at = blockagent.game.Fmt.pos(bamboo);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "bamboo")));
+		for (int dy = 1; dy <= 3; dy++) {
+			k.setBlock(wild.above(dy), Blocks.SUGAR_CANE.defaultBlockState());
+			if (dy > 1) {
+				k.setBlock(cane.above(dy), Blocks.SUGAR_CANE.defaultBlockState());
+				k.setBlock(bamboo.above(dy), Blocks.BAMBOO.defaultBlockState());
+			}
+		}
+		check(k.waitUntil(40, mc -> mc.level.getBlockState(bamboo.above()).is(Blocks.BAMBOO) && k.agent().guard.isOwned(bamboo.above())
+			&& k.agent().guard.isOwned(cane.above())), "自己種的甘蔗與長成竹子的竹筍都應該記成自己的");
+		int canes = held(k, Items.SUGAR_CANE), stalks = held(k, Items.BAMBOO);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest",
+			args("from", blockagent.game.Fmt.pos(wild.above()), "to", blockagent.game.Fmt.pos(bamboo.above()))));
+		check(text.contains("ripe=2") && text.contains("others=1") && text.contains("crops=bamboo:1,sugar_cane:1"),
+			"應收自己的甘蔗與竹子、回報別人的甘蔗：" + text);
+		check(k.server.computeOnServer(s -> {
+			var w = s.overworld();
+			for (int dy = 2; dy <= 3; dy++) {
+				if (!w.getBlockState(cane.above(dy)).isAir() || !w.getBlockState(bamboo.above(dy)).isAir()) return false;
+			}
+			for (int dy = 1; dy <= 3; dy++) if (!w.getBlockState(wild.above(dy)).is(Blocks.SUGAR_CANE)) return false;
+			return w.getBlockState(cane.above()).is(Blocks.SUGAR_CANE) && w.getBlockState(bamboo.above()).is(Blocks.BAMBOO);
+		}), "自己的只剩底格、別人的整株不動：" + text);
+		check(k.waitUntil(1, _ -> k.agent().guard.isOwned(cane.above()) && k.agent().guard.isOwned(bamboo.above())), "留下的底格仍是自己的");
+		check(held(k, Items.SUGAR_CANE) > canes && held(k, Items.BAMBOO) > stalks, "掉落的甘蔗與竹子應撿回來：" + text);
+		System.out.println("[ok] harvest 甘蔗與竹子留底格，別人的不動");
+	}
+
+	/**
+	 * harvest 甜莓叢與地獄疙瘩：甜莓右鍵採收留植株，地獄疙瘩成熟才挖並用撿回來的疙瘩補種。
+	 * 簡化：用 plant 種下記成自己的，再用指令直接設成熟，不等它長。
+	 */
+	private void harvestBerriesAndWart(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos grass = c.offset(-1, -1, 3), soul = c.offset(1, -1, 3), bush = grass.above(), wart = soul.above();
+		k.setBlock(grass, Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(soul, Blocks.SOUL_SAND.defaultBlockState());
+		k.give("minecraft:sweet_berries", 1);
+		k.give("minecraft:nether_wart", 1);
+		String at = blockagent.game.Fmt.pos(grass);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sweet_berries")));
+		at = blockagent.game.Fmt.pos(soul);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "nether_wart")));
+		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與地獄疙瘩應記成自己的");
+		k.setBlock(bush, Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE,
+			net.minecraft.world.level.block.SweetBerryBushBlock.MAX_AGE));
+		k.setBlock(wart, Blocks.NETHER_WART.defaultBlockState().setValue(net.minecraft.world.level.block.NetherWartBlock.AGE,
+			net.minecraft.world.level.block.NetherWartBlock.MAX_AGE));
+		k.ctx.waitTicks(5);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest",
+			args("from", blockagent.game.Fmt.pos(bush), "to", blockagent.game.Fmt.pos(wart))));
+		check(text.contains("crops=nether_wart:1,sweet_berry_bush:1") && text.contains("replanted=1"), "應採甜莓、收並補種地獄疙瘩：" + text);
+		check(k.server.computeOnServer(s -> {
+			BlockState b = s.overworld().getBlockState(bush), w = s.overworld().getBlockState(wart);
+			return b.is(Blocks.SWEET_BERRY_BUSH) && b.getValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE) == blockagent.game.tasks.HarvestTask.BERRY_PICKED_AGE
+				&& w.is(Blocks.NETHER_WART) && w.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 0;
+		}), "甜莓叢應留著、地獄疙瘩應補種回去：" + text);
+		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與補種的地獄疙瘩仍是自己的");
+		check(held(k, Items.SWEET_BERRIES) > 0, "採下的甜莓應撿回來：" + text);
+		System.out.println("[ok] harvest 甜莓留植株、地獄疙瘩補種");
+	}
+
+	/**
+	 * harvest 仙人掌：只挖底格上面那段、留底格，站在旁邊撿東西不會被刺傷。
+	 * 簡化：用 plant 種下記成自己的，再用指令疊高；掉落物落在底格上可能被原版刺毀，所以不驗撿回幾個。
+	 */
+	private void harvestCactusKeepsBase(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos sand = c.offset(0, -1, -3), base = sand.above();
+		k.setBlock(sand, Blocks.SAND.defaultBlockState());
+		k.give("minecraft:cactus", 1);
+		String at = blockagent.game.Fmt.pos(sand);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "cactus")));
+		for (int dy = 1; dy <= 2; dy++) k.setBlock(base.above(dy), Blocks.CACTUS.defaultBlockState());
+		check(k.waitUntil(20, _ -> k.agent().guard.isOwned(base)), "仙人掌應記成自己的");
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(base), "to", blockagent.game.Fmt.pos(base))));
+		check(text.contains("crops=cactus:1"), "應收自己的仙人掌：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base).is(Blocks.CACTUS)
+			&& s.overworld().getBlockState(base.above()).isAir() && s.overworld().getBlockState(base.above(2)).isAir()), "仙人掌只剩底格：" + text);
+		check(k.ctx.computeOnClient(mc -> mc.player.getHealth()) >= hp, "撿仙人掌時不該被刺傷：" + text);
+		System.out.println("[ok] harvest 仙人掌留底格、沒被刺傷");
 	}
 
 	/**

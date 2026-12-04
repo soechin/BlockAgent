@@ -29,6 +29,7 @@ import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.EatTask;
 import blockagent.game.tasks.EnchantTask;
 import blockagent.game.tasks.FarmTask;
+import blockagent.game.tasks.HarvestTask;
 import blockagent.game.tasks.PlantTask;
 import blockagent.game.tasks.FishTask;
 import blockagent.game.tasks.FollowTask;
@@ -1397,7 +1398,9 @@ public final class Tools {
 				}
 				return act(a, mc -> lightArea(a, mc, region, item, g.bool("replace", false)));
 			});
-		taskTool(t, a, "harvest", "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
+		taskTool(t, a, "harvest", "Harvest ripe crops you planted: farmland crops and nether wart (replanted), fruits of your melon or "
+				+ "pumpkin stems (stems kept), the growth above your sugar cane, bamboo or cactus (bottom block kept to regrow) and sweet "
+				+ "berries (bush kept). Reports harvests per crop and counts of unripe plants and plants of others.",
 			Hints.ACTION, area(Schema.object()).bool("replant", null, false).def(true),
 			args -> {
 				Args g = new Args(args);
@@ -1410,17 +1413,14 @@ public final class Tools {
 				var scan = new AreaInspection.Region(box.min().below(), box.max().above(2));
 				scan.volume();
 				return act(a, mc -> {
-					List<BlockPos> crops = new ArrayList<>();
-					for (BlockPos p : scan.positions()) {
-						BlockState st = mc.level.getBlockState(p);
-						if (FarmTask.harvestable(a, mc.level, p, st)) crops.add(p.immutable());
-					}
-					if (crops.isEmpty()) {
-						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("from", Fmt.pos(c1)).put("to", Fmt.pos(c2)),
+					var survey = HarvestTask.survey(a, mc.level, scan.positions());
+					Kv counts = Kv.of().putIf(survey.unripe() > 0, "unripe", survey.unripe()).putIf(survey.others() > 0, "others", survey.others());
+					if (survey.targets().isEmpty()) {
+						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("from", Fmt.pos(c1)).put("to", Fmt.pos(c2)).add(counts),
 							"no ripe crops you planted in this area", "wait for crops to grow, or check the area with inspect_area");
 					}
-					return a.tasks.start(new FarmTask(a, FarmTask.Mode.HARVEST, crops, null, g.bool("replant", true)), g.bool("replace", false),
-						Kv.of().put("ripe", crops.size()).toString());
+					return a.tasks.start(new HarvestTask(a, mc.level, survey.targets(), g.bool("replant", true)), g.bool("replace", false),
+						Kv.of().put("ripe", survey.targets().size()).put("crops", Kv.counts(survey.crops())).add(counts).toString());
 				});
 			});
 		taskTool(t, a, "sleep", "Walk to a bed and sleep; night or thunderstorm only. Omit x,y,z to use the nearest free bed within "
@@ -2632,7 +2632,7 @@ public final class Tools {
 		}
 		Kv pre = Kv.of().put("plant", ground.size()).putIf(skipped > 0, "skipped", skipped).putIf(others > 0, "others", others)
 			.putIf(!water, "note", "no water within 4 blocks; farmland will dry out");
-		return a.tasks.start(new FarmTask(a, FarmTask.Mode.TILL_AND_PLANT, ground, seed, false), replace, pre.toString());
+		return a.tasks.start(new FarmTask(a, ground, seed), replace, pre.toString());
 	}
 
 	/** plant：先排好要種的格子並回報略過原因；身上不夠就先種前面幾株(2x2 整組計)。 */
