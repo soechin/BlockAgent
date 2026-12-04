@@ -8,7 +8,7 @@ flowchart LR
     Mod --> World["遊戲世界"]
 ```
 
-AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)，並自動送出開場白 [prompts/kickoff.md](prompts/kickoff.md)。
+AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)。
 
 ## 需要的東西
 
@@ -28,7 +28,7 @@ AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)�
 ## 使用
 
 1. 開 Minecraft、進入世界。左上角會顯示「○ 待命 按 ` 開始」。
-2. 在終端機啟動 AI 端(互動視窗，你可以直接看輸出、跟它說話)。啟動後會自動送出開場白讓 AI 開始，想指定目標就直接在視窗裡跟它說：
+2. 在終端機啟動 AI 端(互動視窗，你可以直接看輸出、跟它說話)。進入互動畫面後輸入「開始」(或直接指定目標)就會開始遊玩：
 
 ```bash
 bin/blockagent
@@ -51,7 +51,7 @@ bin/blockagent --player terra --planner none
 
 ### 模型設定與背景規劃
 
-- 專案預設與簡稱統一放在 [bin/models.json](bin/models.json)(預設遊玩為 `haiku` 的 `claude-haiku-5-5`，單跑 Codex 預設為 `terra` 的 `gpt-6.1-terra`，預設不開背景規劃)。
+- 專案預設與簡稱統一放在 [bin/models.json](bin/models.json)(可直接在該檔調整預設遊玩與規劃模型，不開背景規劃時將 `planner` 設為空字串)。
 - 個人預設組合可寫在 `~/.blockagent/cli.json`(不進 git，開發版與正式版共用)：
 
 ```json

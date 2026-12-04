@@ -22,8 +22,10 @@ class LauncherConfigTest(unittest.TestCase):
     def test_loads_repo_models_and_parses_specs(self):
         self.assertEqual(("claude", "claude-haiku-5-5"), launcher.parse_spec("haiku", self.models))
         self.assertEqual(("codex", "gpt-6.2-sol"), launcher.parse_spec("sol", self.models))
-        self.assertEqual("claude-haiku-5-5", launcher.resolve_player_for_cli("claude", "", self.models))
-        self.assertEqual("gpt-6.1-terra", launcher.resolve_player_for_cli("codex", "", self.models))
+        expected_claude = launcher.default_model_for_cli("claude", self.models)
+        expected_codex = launcher.default_model_for_cli("codex", self.models)
+        self.assertEqual(expected_claude, launcher.resolve_player_for_cli("claude", "", self.models))
+        self.assertEqual(expected_codex, launcher.resolve_player_for_cli("codex", "", self.models))
         self.assertEqual(("codex", "gpt-6.2-sol"), launcher.parse_spec("codex:gpt-6.2-sol", self.models))
         self.assertEqual(("claude", "claude-opus-5"), launcher.parse_spec("claude-opus-5", self.models, default_cli="claude"))
         self.assertEqual(("", ""), launcher.parse_spec("none", self.models, default_cli="claude", allow_none=True))
@@ -72,23 +74,31 @@ class LauncherConfigTest(unittest.TestCase):
                     launcher.load_user_config(bad)
 
     def test_precedence_cli_over_env_over_user_over_repo(self):
+        repo_models = {
+            "player": "haiku",
+            "planner": "",
+            "aliases": dict(self.models["aliases"]),
+        }
         user_cfg = {"player": "haiku", "planner": "sol"}
-        # 1) 只靠個人設定檔
+        # 0) 只靠專案設定檔
         opts = launcher.parse_args([])
+        self.assertEqual(("claude", "claude-haiku-5-5", "", ""),
+                         launcher.resolve_launch(opts, {}, repo_models, {}))
+        # 1) 只靠個人設定檔
         self.assertEqual(("claude", "claude-haiku-5-5", "codex", "gpt-6.2-sol"),
-                         launcher.resolve_launch(opts, {}, self.models, user_cfg))
+                         launcher.resolve_launch(opts, {}, repo_models, user_cfg))
         # 2) 環境變數蓋過個人設定檔
         env = {"BLOCKAGENT_PLAYER": "terra", "BLOCKAGENT_PLANNER": "sonnet"}
         self.assertEqual(("codex", "gpt-6.1-terra", "claude", "claude-sonnet-5-5"),
-                         launcher.resolve_launch(opts, env, self.models, user_cfg))
+                         launcher.resolve_launch(opts, env, repo_models, user_cfg))
         # 3) 命令列參數蓋過環境變數，包含 --planner none 關閉規劃
         cli_opts = launcher.parse_args(["--player", "haiku", "--planner", "none"])
         self.assertEqual(("claude", "claude-haiku-5-5", "", ""),
-                         launcher.resolve_launch(cli_opts, env, self.models, user_cfg))
+                         launcher.resolve_launch(cli_opts, env, repo_models, user_cfg))
         # 4) 舊環境變數向下相容
         legacy_env = {"BLOCKAGENT_CLAUDE_MODEL": "claude-sonnet-5-5", "BLOCKAGENT_PLANNER_MODEL": "sol"}
         self.assertEqual(("claude", "claude-sonnet-5-5", "codex", "gpt-6.2-sol"),
-                         launcher.resolve_launch(opts, legacy_env, self.models, {}))
+                         launcher.resolve_launch(opts, legacy_env, repo_models, {}))
 
     def test_dry_run_cross_cli_claude_player_with_codex_planner(self):
         with tempfile.TemporaryDirectory() as tmp:

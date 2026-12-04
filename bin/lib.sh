@@ -15,12 +15,6 @@ PROMPT_FILE="$BA_BIN/../prompts/how-to-play.md"
 [ -f "$PROMPT_FILE" ] || die "找不到提示詞檔案：$PROMPT_FILE"
 export PROMPT_FILE
 
-# 開場白(S11.8)：互動模式啟動時自動送出的第一句話，使用者不用先打字。之後在視窗裡說的話照樣優先。
-KICKOFF_FILE="$BA_BIN/../prompts/kickoff.md"
-[ -f "$KICKOFF_FILE" ] || die "找不到開場白檔案：$KICKOFF_FILE"
-KICKOFF="$(cat "$KICKOFF_FILE")"
-[ -n "$KICKOFF" ] || die "開場白檔案是空的：$KICKOFF_FILE"
-
 json_get() { # json_get <file> <key>
 	python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"
 }

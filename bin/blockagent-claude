@@ -102,10 +102,7 @@ export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 # --tools "" 已移除內建 ToolSearch，關閉延遲載入並搭 mcp.json alwaysLoad 確保第 1 輪前即載入全部 MCP 工具
 export ENABLE_TOOL_SEARCH=false
 export MCP_TOOL_TIMEOUT=150000
-# 開場白放在最前面：--tools、--allowedTools 會吃掉後面所有不是選項的參數
-set -- claude
-if [ -z "$TEST_PROMPT" ]; then set -- "$@" "$KICKOFF"; fi
-set -- "$@" \
+set -- claude \
 	--tools "" \
 	--strict-mcp-config --mcp-config "$CONF/mcp.json" \
 	--setting-sources "" \
@@ -114,7 +111,7 @@ set -- "$@" \
 	--permission-mode dontAsk \
 	--disable-slash-commands \
 	--no-chrome \
-	--append-system-prompt-file "$PROMPT_FILE" \
+	--system-prompt-file "$PROMPT_FILE" \
 	--model "$claude_model"
 
 if [ -n "$TEST_PROMPT" ]; then

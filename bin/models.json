@@ -1,6 +1,6 @@
 {
-  "player": "haiku",
-  "planner": "sol",
+  "player": "terra",
+  "planner": "sonnet",
   "aliases": {
     "haiku": "claude:claude-haiku-5-5",
     "sonnet": "claude:claude-sonnet-5-5",

@@ -46,7 +46,7 @@ if ! "$BA_BIN/codex-tools-check"; then
 fi
 
 # 遊戲重啟會換 token，共用 app-server 仍使用它啟動時收到的環境。
-set -- codex --no-daemon "$KICKOFF"
+set -- codex --no-daemon
 if [ -n "$TEST_PROMPT" ]; then
 	if [ "${BLOCKAGENT_TEST_JSON:-}" = 1 ]; then
 		set -- codex --no-daemon exec --json --ephemeral --skip-git-repo-check "$TEST_PROMPT"
