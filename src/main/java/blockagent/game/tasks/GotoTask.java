@@ -220,7 +220,11 @@ public final class GotoTask extends Task {
 		var b = Bari.b();
 		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
 			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
-				fail(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)");
+				if (ShoreExit.inWater(mc)) {
+					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
+				} else {
+					fail(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)");
+				}
 			}
 		} else {
 			idleTicks = 0;
@@ -337,14 +341,16 @@ public final class GotoTask extends Task {
 				markProgress();
 				startPath();
 			}
-			case FAILED -> failShoreExit();
+			case FAILED -> {
+				if (ShoreExit.inWater(mc)) {
+					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
+				} else {
+					fail(ErrorCode.PATH_BLOCKED, "could not reach dry ground from shallow water", "move to the bank and retry goto");
+				}
+			}
 			case WALKING -> {
 			}
 		}
-	}
-
-	private void failShoreExit() {
-		fail(ErrorCode.PATH_BLOCKED, "could not reach dry ground from shallow water", "move to the bank and retry goto");
 	}
 
 	@Override

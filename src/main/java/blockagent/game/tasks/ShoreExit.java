@@ -21,6 +21,9 @@ import java.util.HashSet;
  */
 public final class ShoreExit {
 	public static final int MAX_STEPS = 8;
+	public static final String NO_ROUTE_REASON = "stuck in water (no walkable route to shore found)";
+	public static final String NO_ROUTE_HINT = "use dig_tunnel(mode=stairs_up) from solid footing with a suitable tool, "
+		+ "or use place_block to make a foothold if you have blocks and a reachable support face";
 
 	public enum Step {WALKING, ARRIVED, FAILED}
 
@@ -36,6 +39,22 @@ public final class ShoreExit {
 
 	public boolean active() {
 		return !steps.isEmpty();
+	}
+
+	/** 也算仍浮在水面正上方的玩家，避免水中跳起的瞬間被判成已上岸。 */
+	public static boolean inWater(Minecraft mc) {
+		var player = mc.player;
+		if (player.isInWater() || player.isEyeInFluid(FluidTags.WATER)) return true;
+		if (player.onGround()) return false;
+		BlockPos below = player.blockPosition().below();
+		var state = mc.level.getBlockState(below);
+		return state.getFluidState().is(FluidTags.WATER) && state.getCollisionShape(mc.level, below).isEmpty();
+	}
+
+	/** 已離開水面，雙腳踩在可站穩的乾地。 */
+	public static boolean onDryGround(Minecraft mc) {
+		var player = mc.player;
+		return player.onGround() && !inWater(mc) && dryGround(mc.level, player.blockPosition(), false);
 	}
 
 	/** 嘗試從目前位置規劃淺水上岸路線；成功時停下 Baritone 並回傳 true。 */
@@ -69,7 +88,7 @@ public final class ShoreExit {
 			return Step.FAILED;
 		}
 		BlockPos here = player.blockPosition();
-		if (player.onGround() && dryGround(mc.level, here, requireSky) && !player.isInWater()) {
+		if (onDryGround(mc) && (!requireSky || mc.level.canSeeSky(here.above()))) {
 			stop(mc);
 			return Step.ARRIVED;
 		}

@@ -1,11 +1,14 @@
 package blockagent.testkit;
 
+import blockagent.core.StuckPolicy;
 import blockagent.core.TunnelPlanner;
 import blockagent.game.Bari;
 import blockagent.game.BurnEdges;
 import blockagent.game.Inv;
+import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -79,6 +82,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("tunnel_missed_torch", this::tunnelMissedTorch);
 			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
+			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
+			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -925,6 +930,68 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(covered.text().contains("code=PATH_BLOCKED") && !covered.text().contains("could not reach dry ground"),
 			"有屋頂的起點沿用正常尋路：" + covered.text());
 		System.out.println("[ok] 室外淺水可從水源中央、水流中與較高的岸上岸，停止後放開按鍵");
+	}
+
+	/** 原版水槽有換氣空間、無可走上岸路線。基岩隔離地形，讓案例只檢查尋路失敗後的回報。 */
+	private void gotoTrappedInWater(TestKit k, BlockPos c) {
+		var destination = c.east(4);
+		enterClosedWaterPit(k, c);
+
+		var result = k.ai.call(k.ctx, "goto", gotoArgs(destination, 8));
+		checkWaterExitFailure(result.text());
+	}
+
+	/** 用原版水和無進展的移動任務觸發反射，避免全域尋路先結案而跳過脫困分支。 */
+	private void unstuckTrappedInWater(TestKit k, BlockPos c) {
+		enterClosedWaterPit(k, c);
+		int logMark = mark(k);
+		Task stalled = new Task(k.agent(), "stationary_move") {
+			@Override
+			public String describe() {
+				return "測試移動";
+			}
+
+			@Override
+			public String progress() {
+				return "";
+			}
+
+			@Override
+			public boolean moves() {
+				return true;
+			}
+
+			@Override
+			protected void tick(Minecraft mc) {
+			}
+		};
+		check(k.ctx.computeOnClient(_ -> k.agent().tasks.start(stalled, false, null).isOk()), "移動任務應開始");
+		check(k.waitUntil(StuckPolicy.Category.WALK.ticks() + TestKit.ticks(2), _ -> !k.agent().tasks.hasActiveTask()),
+			"第一次水中脫困就應結案：" + since(k, logMark));
+		var result = k.ai.call(k.ctx, "get_task", args("task_id", stalled.id()));
+		checkWaterExitFailure(result.text());
+		check(since(k, logMark).contains("unstuck_start"), "應由脫困反射結案：" + since(k, logMark));
+	}
+
+	private static void enterClosedWaterPit(TestKit k, BlockPos feet) {
+		// 落水由上方水源自然流成，頂部有換氣空間但沒有可走的出口。
+		k.cmd("fill " + TestKit.pos(feet.offset(-1, -1, -1)) + " " + TestKit.pos(feet.offset(1, 5, 1)) + " bedrock");
+		k.cmd("fill " + TestKit.pos(feet) + " " + TestKit.pos(feet.above(4)) + " air");
+		k.setBlock(feet.above(2), Blocks.WATER.defaultBlockState());
+		check(k.waitUntil(TestKit.ticks(2), mc -> {
+			var fluid = mc.level.getFluidState(feet);
+			return fluid.is(FluidTags.WATER) && !fluid.isSource();
+		}), "水源應自然流到坑底");
+		k.cmd("effect give @p minecraft:water_breathing 60");
+		teleport(k, feet);
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.player.isInWater()), "玩家應已進入水槽");
+	}
+
+	private static void checkWaterExitFailure(String result) {
+		check(result.contains("code=PATH_BLOCKED") && result.contains("stuck in water") && result.contains("route to shore"),
+			"應回報水中無可走的上岸路線：" + result);
+		check(result.contains("hint=") && result.contains("dig_tunnel(mode=stairs_up)") && result.contains("place_block"),
+			"應提供挖階梯或墊腳的提示：" + result);
 	}
 
 	private static void assertGotoFrom(TestKit k, BlockPos start, BlockPos end) {

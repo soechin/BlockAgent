@@ -31,6 +31,7 @@ import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
+import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -150,6 +151,10 @@ public final class Reflexes {
 	private BlockPos unstuckFront;
 	private int unstuckRunAwayAt = -1;
 	private Vec3 unstuckOriginPos;
+	private boolean unstuckFromWater;
+	/** 短程淺水上岸最多 8 步，給水流中的走位與跳上岸 5 秒。 */
+	private static final int UNSTUCK_SHORE_TIMEOUT_TICKS = 100;
+	private static final String UNSTUCK_NO_SHORE_ROUTE = "no_shore_route";
 	private final ShoreExit unstuckShore = new ShoreExit();
 	/** eat：實際在吃的食物和開始時的數量(C5)。 */
 	private net.minecraft.world.item.Item eatingFood;
@@ -662,6 +667,7 @@ public final class Reflexes {
 		unstuckFront = null;
 		unstuckRunAwayAt = -1;
 		unstuckOriginPos = mc.player == null ? null : mc.player.position();
+		unstuckFromWater = k == Kind.UNSTUCK && ShoreExit.inWater(mc);
 		bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
 		lavaIdleTicks = 0;
 		lavaStallTicks = 0;
@@ -1091,12 +1097,13 @@ public final class Reflexes {
 				boolean ate = eatingFood == null || Inv.count(p, eatingFood) < eatStartCount;
 				yield ate || (!p.isUsingItem() && activeTicks > 5) || activeTicks > 60;
 			}
-			case UNSTUCK -> !unstuckShore.active() && activeTicks > 20 && movedSinceUnstuck();
+			case UNSTUCK -> !unstuckShore.active() && activeTicks > 20 && movedSinceUnstuck(mc);
 		};
 	}
 
-	private boolean movedSinceUnstuck() {
-		if (unstuckOriginPos == null || history.isEmpty()) return false;
+	private boolean movedSinceUnstuck(Minecraft mc) {
+		if (unstuckFromWater) return ShoreExit.onDryGround(mc);
+		if (unstuckOriginPos == null || history.isEmpty() || ShoreExit.inWater(mc)) return false;
 		return history.lastDistanceTo(unstuckOriginPos.x, unstuckOriginPos.y, unstuckOriginPos.z) > 2;
 	}
 
@@ -1181,7 +1188,7 @@ public final class Reflexes {
 
 	/**
 	 * 脫困步驟：
-	 * - 水中不跳躍浮空，優先走淺水上岸(不受樹冠遮蔽限制)，找不到岸才改 GoalRunAway。
+	 * - 水中先走淺水上岸(不受樹冠遮蔽限制)，仍在水裡且無可走路線時結束原任務。
 	 * - 陸地 0–9 tick 跳；第 10 tick 起挖頭前可破壞天然方塊(最多 UNSTUCK_DIG_LIMIT_TICKS)，
 	 *   挖通或超時後再給足 UNSTUCK_ESCAPE_TICKS(3 秒)走離起點(H12、P3-M1)。
 	 */
@@ -1190,19 +1197,27 @@ public final class Reflexes {
 		if (unstuckShore.active()) {
 			switch (unstuckShore.tick(mc, agent.tick(), agent.control.userLooking(), null)) {
 				case ARRIVED -> end(mc, "done");
-				case FAILED -> startUnstuckRunAway(p);
+				case FAILED -> {
+					if (ShoreExit.inWater(mc)) end(mc, UNSTUCK_NO_SHORE_ROUTE);
+					else startUnstuckRunAway(p);
+				}
 				case WALKING -> {
 				}
 			}
 			return;
 		}
-		if (unstuckRunAwayAt >= 0) {
-			if (StuckPolicy.unstuckEscapeTimedOut(activeTicks, unstuckRunAwayAt)) end(mc, "still_stuck");
+		if (ShoreExit.inWater(mc)) {
+			unstuckFromWater = true;
+			mc.gameMode.stopDestroyBlock();
+			Moves.releaseMovement(mc);
+			unstuckStart = p.blockPosition().immutable();
+			if (!unstuckShore.start(mc, agent.tick() + UNSTUCK_SHORE_TIMEOUT_TICKS, null, false)) {
+				end(mc, UNSTUCK_NO_SHORE_ROUTE);
+			}
 			return;
 		}
-		if (activeTicks == 1 && p.isInWater()) {
-			unstuckStart = p.blockPosition().immutable();
-			if (!unstuckShore.start(mc, agent.tick() + 100, null, false)) startUnstuckRunAway(p);
+		if (unstuckRunAwayAt >= 0) {
+			if (StuckPolicy.unstuckEscapeTimedOut(activeTicks, unstuckRunAwayAt)) end(mc, "still_stuck");
 			return;
 		}
 		int digDeadline = 10 + StuckPolicy.UNSTUCK_DIG_LIMIT_TICKS;
@@ -1489,6 +1504,7 @@ public final class Reflexes {
 		unstuckFront = null;
 		unstuckRunAwayAt = -1;
 		unstuckOriginPos = null;
+		unstuckFromWater = false;
 		if (k == Kind.SELF_DEFENSE && combat != null && combat.target() != null && combat.target().isAlive()) {
 			defenseCooldown.put(combat.target().getId(), agent.tick(), DEFENSE_COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
@@ -1564,14 +1580,20 @@ public final class Reflexes {
 			text += (cancelTask ? " task_cancelled=" : " task_resumed=") + blockagent.mcp.Kv.quote(interruptedTask);
 		}
 		if (k == Kind.UNSTUCK) {
-			if (StuckPolicy.shouldCancelAfterUnstuck(how, unstuckAttempts)) {
+			if (UNSTUCK_NO_SHORE_ROUTE.equals(how)) {
+				unstuckAttempts = 0;
+				unstuckProgressCount = 0;
+				suspendedTask = false;
+				agent.tasks.interrupt(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
+				text += " task_failed=true | hint=" + ShoreExit.NO_ROUTE_HINT;
+			} else if (StuckPolicy.shouldCancelAfterUnstuck(how, unstuckAttempts)) {
 				unstuckAttempts = 0;
 				unstuckProgressCount = 0;
 				if (suspendedTask) {
 					agent.tasks.resume();
 					suspendedTask = false;
 				}
-				agent.tasks.interrupt(blockagent.mcp.ErrorCode.PATH_BLOCKED, "unstuck (failed " + StuckPolicy.MAX_ATTEMPTS + " times)");
+				agent.tasks.interrupt(ErrorCode.PATH_BLOCKED, "unstuck (failed " + StuckPolicy.MAX_ATTEMPTS + " times)");
 				text += " unstuck_failed=" + StuckPolicy.MAX_ATTEMPTS + " task_failed=true";
 			}
 			history.clear();
@@ -1620,6 +1642,7 @@ public final class Reflexes {
 		unstuckFront = null;
 		unstuckRunAwayAt = -1;
 		unstuckOriginPos = null;
+		unstuckFromWater = false;
 		suspendedTask = false;
 		if (combat != null) combat.release(mc, "paused");
 		stopDefenseLootMoving();
