@@ -70,6 +70,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
@@ -79,6 +80,7 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -88,8 +90,12 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
@@ -1531,7 +1537,7 @@ public final class Tools {
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
 				+ "bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
 				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
-				+ "To throw snowballs, pearls, potions or tridents use shoot.",
+				+ "To throw snowballs, pearls, potions or tridents use shoot. For buckets, target a visible source to fill or a visible block face to pour.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. water_bucket, bucket, flint_and_steel, bone_meal, written_book", true)
 				.integer("x", null, false).integer("y", null, false).integer("z", null, false)
 				.string("match", "Attribute filter: ench=, stored=, potion=, name=, best_dur, low_dur, or shorthand", false)
@@ -2136,33 +2142,69 @@ public final class Tools {
 		if (Inv.countWithOffhand(p, item, matcher) == 0) return missingItem(item, 0, 1, matcher);
 		if (pos != null && !BuildCommands.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
 		if (pos != null && !Moves.canReach(p, pos)) return tooFar(pos);
+		BlockState was = pos == null ? null : mc.level.getBlockState(pos);
+		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", pos == null ? null : Fmt.pos(pos))
+			.put("block", was == null ? null : RuleGuard.shortId(was));
+		BucketItem bucket = pos != null && item instanceof BucketItem b ? b : null;
+		BlockHitResult bucketHit = null;
+		if (bucket != null) {
+			boolean empty = bucket.getContent() == Fluids.EMPTY;
+			if (was.getBlock() instanceof LiquidBlock) {
+				if (!empty) {
+					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "a filled bucket cannot target a liquid block directly",
+						"aim at a visible solid block face next to the liquid");
+				}
+				var fluid = was.getFluidState();
+				if (!fluid.isSource()) {
+					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", fluid.getAmount()),
+						"liquid here is flowing (not a source block)", "target a liquid source block (level=0 in inspect_area)");
+				}
+			}
+			bucketHit = aimBucket(mc, pos, bucket);
+			if (bucketHit.getType() != HitResult.Type.BLOCK || !bucketHit.getBlockPos().equals(pos)) {
+				if (bucketHit.getType() == HitResult.Type.BLOCK) at.put("hit", Fmt.pos(bucketHit.getBlockPos()));
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "the bucket ray does not hit the requested block",
+					"move closer or aim from a position with a clear line of sight");
+			}
+		}
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 		if (!Inv.selectBestInHand(mc, item, matcher)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "could not take the item into the hand");
 		}
 		var before = Inv.summaryWithOffhand(p);
-		BlockState was = pos == null ? null : mc.level.getBlockState(pos);
 		long mark = a.guard.blockMark();
-		net.minecraft.world.InteractionResult r;
-		if (pos != null) {
+		InteractionResult r = InteractionResult.PASS;
+		if (bucketHit != null) {
+			r = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, bucketHit);
+		} else if (pos != null) {
 			r = Moves.useOnWithShieldBypass(mc, pos, Moves.exposedFaceToward(mc, pos));
-			if (!r.consumesAction() && a.guard.blockedAfter(mark) == null) r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-		} else {
+		}
+		BlockPos fluidTarget = null;
+		if (!r.consumesAction() && a.guard.blockedAfter(mark) == null) {
+			if (bucketHit != null) fluidTarget = BucketUse.fluidTarget(mc.level, p, bucket, bucketHit);
 			r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 		}
-		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", pos == null ? null : Fmt.pos(pos)).put("block", was == null ? null : RuleGuard.shortId(was));
 		var blocked = a.guard.blockedAfter(mark);
 		if (blocked != null) return ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint());
-		if (!r.consumesAction() && item == Items.BUCKET && was != null && was.is(Blocks.WATER) && !was.getFluidState().isSource()) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", was.getFluidState().getAmount()),
-				"water here is flowing (not a source block)", "target a water source block (inspect_area shows water[level=0])");
-		}
 		if (!r.consumesAction()) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "using the item had no effect");
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		String change = Inv.diff(before, Inv.summaryWithOffhand(p));
-		Kv ok = Kv.of("OK used").add(at).putIf(!change.isEmpty(), "inv_change", change);
+		Kv ok = Kv.of("OK used").add(at).put("fluid_target", fluidTarget == null ? null : Fmt.pos(fluidTarget))
+			.putIf(!change.isEmpty(), "inv_change", change);
 		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(Portals.frameStatus(mc.level, pos, true));
 		return ToolResult.ok(ok);
+	}
+
+	private static BlockHitResult aimBucket(Minecraft mc, BlockPos pos, BucketItem bucket) {
+		LocalPlayer player = mc.player;
+		// 滿桶優先瞄露出的面。空桶瞄源頭中央，避免射線擦過低於方塊上緣的液面。
+		if (bucket.getContent() != Fluids.EMPTY) {
+			Moves.lookAt(player, Moves.hit(pos, Moves.exposedFaceToward(mc, pos)).getLocation());
+			BlockHitResult hit = BucketUse.hit(mc.level, player, bucket);
+			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
+		}
+		Moves.lookAt(player, Vec3.atCenterOf(pos));
+		return BucketUse.hit(mc.level, player, bucket);
 	}
 
 	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品(S4.2c)。 */

@@ -1,6 +1,7 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
+import blockagent.game.BucketUse;
 import blockagent.game.RuleGuard;
 import blockagent.game.tasks.ClearAreaTask;
 import net.minecraft.client.Minecraft;
@@ -20,9 +21,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.PiercingWeapon;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.FlowerPotBlock;
-import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.block.state.BlockState;
@@ -206,11 +205,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (!(stack.getItem() instanceof BucketItem bucket)) return;
 		Fluid content = bucket.getContent();
 		boolean empty = content == Fluids.EMPTY;
-		// 跟原版 BucketItem.use 一樣的視線：空桶只會撈到水源，裝滿的桶不看液體(H1)
-		Vec3 eye = player.getEyePosition();
-		Vec3 end = eye.add(player.getViewVector(1f).scale(player.blockInteractionRange()));
-		BlockHitResult hit = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE,
-			empty ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE, player));
+		BlockHitResult hit = BucketUse.hit(mc.level, player, bucket);
 		if (hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) return;
 		BlockPos at = hit.getBlockPos();
 		RuleGuard.Verdict v;
@@ -220,7 +215,7 @@ public abstract class MultiPlayerGameModeMixin {
 			// 水倒進樓梯、半磚、箱子這類可含水的方塊時，進的是點到的那一格本身；其他倒在點的那一面旁邊。
 			// 點到的那格裝不下時原版會改倒在旁邊那格，所以兩格都要檢查
 			BlockPos beside = at.relative(hit.getDirection());
-			boolean intoClicked = mc.level.getBlockState(at).getBlock() instanceof LiquidBlockContainer && content == Fluids.WATER;
+			boolean intoClicked = BucketUse.triesClickedContainer(content, mc.level.getBlockState(at));
 			v = a.guard.canPlaceInto(mc.level, beside);
 			if (v.allowed() && intoClicked) v = a.guard.canPlaceInto(mc.level, at);
 			// 岩漿跟火一樣，附近不能有別人的可燃方塊(H2)

@@ -1,9 +1,11 @@
 package blockagent.testkit;
 
+import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -28,6 +30,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
+import static blockagent.testkit.TestKit.waitFor;
 
 /**
  * 物品類工具：裝備、吃喝、箱子、合成、熔爐、附魔台、鐵砧、砂輪、鍛造台、切石機、釀造台、村民交易、門和拉桿、寫告示牌與書。
@@ -51,6 +54,10 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
 			arena.test("hoe_with_shield_offhand", this::hoeWithShieldOffhand);
+			arena.test("bucket_rejects_liquid_target", this::bucketRejectsLiquidTarget);
+			arena.test("bucket_rejects_occluded_target", this::bucketRejectsOccludedTarget);
+			arena.test("bucket_pours_and_collects", this::bucketPoursAndCollects);
+			arena.test("bucket_fills_cauldron", this::bucketFillsCauldron);
 			arena.test("craft_in_batches", (k, c) -> craftInBatches(k));
 			arena.test("smelt_resume_after_pause", (k, c) -> smeltResumeAfterPause(k));
 			arena.test("offhand_craft_equip", (k, c) -> offhandCraftAndEquip(k));
@@ -360,6 +367,79 @@ public class ItemGameTest implements FabricClientGameTest {
 
 	private static McpTestClient.Result useBlock(TestKit k, BlockPos p) {
 		return k.ai.call(k.ctx, "use_block", args("x", p.getX(), "y", p.getY(), "z", p.getZ()));
+	}
+
+	/** 平坦場地用原版熔岩源與石頭重現，檢查失敗後水桶與世界狀態。 */
+	private void bucketRejectsLiquidTarget(TestKit k, BlockPos c) {
+		BlockPos lava = c.north(3);
+		BlockPos wall = c.north().above();
+		k.setBlock(lava, Blocks.LAVA.defaultBlockState());
+		k.setBlock(wall, Blocks.STONE.defaultBlockState());
+		k.give("water_bucket", 1);
+
+		var result = useBucketAt(k, "water_bucket", lava);
+		k.expectError(result, "INVALID_ARGUMENT", "滿桶直接瞄熔岩應拒絕");
+		check(result.reason().contains("liquid block"), "直接瞄液體應提示改瞄方塊面：" + result.text());
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(lava).is(Blocks.LAVA)), "熔岩源應保留");
+		checkBucketDidNotPour(k, wall.south());
+	}
+
+	/** 平坦場地用一格石頭擋住視線，檢查沒有對擋路的石頭倒水。 */
+	private void bucketRejectsOccludedTarget(TestKit k, BlockPos c) {
+		BlockPos wall = c.north().above();
+		BlockPos behind = c.north(3).above();
+		k.setBlock(wall, Blocks.STONE.defaultBlockState());
+		k.setBlock(behind, Blocks.STONE.defaultBlockState());
+		k.give("water_bucket", 1);
+
+		var result = useBucketAt(k, "water_bucket", behind);
+		k.expectError(result, "INVALID_ARGUMENT", "滿桶瞄被擋的石頭應拒絕");
+		check(result.reason().contains("does not hit"), "被擋時應提示視線：" + result.text());
+		checkBucketDidNotPour(k, wall.south());
+	}
+
+	/** 原版水桶倒在可見石面的鄰格，空桶能以回報的來源格舀回來。 */
+	private void bucketPoursAndCollects(TestKit k, BlockPos c) {
+		BlockPos support = c.north(3).below();
+		BlockPos water = support.above();
+		k.give("water_bucket", 1);
+
+		var poured = useBucketAt(k, "water_bucket", support);
+		check(poured.ok() && poured.text().contains("fluid_target=" + Fmt.pos(water)), "水桶應回報落點：" + poured.text());
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> {
+			var fluid = s.overworld().getFluidState(water);
+			return fluid.is(FluidTags.WATER) && fluid.isSource();
+		})), "伺服器應在回報格生成水源");
+
+		var collected = useBucketAt(k, "bucket", water);
+		check(collected.ok() && collected.text().contains("fluid_target=" + Fmt.pos(water)), "空桶應舀到回報格：" + collected.text());
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s ->
+			!s.overworld().getFluidState(water).isSource() && Inv.count(k.me(s), Items.WATER_BUCKET) == 1)),
+			"伺服器應移除指定水源並歸還水桶");
+	}
+
+	/** 原版手持水桶對自己放的煉藥鍋使用，應在點擊格直接裝滿。 */
+	private void bucketFillsCauldron(TestKit k, BlockPos c) {
+		BlockPos cauldron = c.north(3);
+		k.give("cauldron", 1);
+		var placed = k.ai.call(k.ctx, "place_block", args("item", "cauldron", "x", cauldron.getX(), "y", cauldron.getY(), "z", cauldron.getZ()));
+		check(placed.ok(), "應能先放自己的煉藥鍋：" + placed.text());
+		k.give("water_bucket", 1);
+
+		var result = useBucketAt(k, "water_bucket", cauldron);
+		check(result.ok(), "應能用水桶裝滿煉藥鍋：" + result.text());
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> s.overworld().getBlockState(cauldron).is(Blocks.WATER_CAULDRON))),
+			"伺服器煉藥鍋應裝滿水");
+	}
+
+	private static McpTestClient.Result useBucketAt(TestKit k, String item, BlockPos pos) {
+		return k.ai.call(k.ctx, "use_item", args("item", item, "x", pos.getX(), "y", pos.getY(), "z", pos.getZ()));
+	}
+
+	private static void checkBucketDidNotPour(TestKit k, BlockPos besideWall) {
+		k.ctx.waitTicks(TestKit.ticks(1));
+		check(k.server.computeOnServer(s -> Inv.count(k.me(s), Items.WATER_BUCKET) == 1
+			&& s.overworld().getFluidState(besideWall).isEmpty()), "拒絕後應保留滿桶且擋路石頭前方沒有水");
 	}
 
 	/**

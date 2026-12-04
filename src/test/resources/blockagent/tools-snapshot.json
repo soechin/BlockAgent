@@ -1959,7 +1959,7 @@
   },
   {
     "name": "use_item",
-    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. To throw snowballs, pearls, potions or tridents use shoot.",
+    "description": "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. To throw snowballs, pearls, potions or tridents use shoot. For buckets, target a visible source to fill or a visible block face to pour.",
     "inputSchema": {
       "type": "object",
       "properties": {
