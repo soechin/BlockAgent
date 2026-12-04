@@ -48,6 +48,11 @@ import static blockagent.testkit.TestKit.since;
 public class DragonGameTest implements FabricClientGameTest {
 	private static final int R = 24;
 	private static final BlockPos CENTER = new BlockPos(1000, 64, 1000);
+	/**
+	 * 終界使者測試的起始血量：全鑽石甲普通難度下終界使者停手線為 {@code Survival.BASE_STOP_HP}(6) + 單擊減傷後約 1.89 = 7.89，
+	 * 設為 7 使開戰時已在停手線以下，不依賴是否挨到隨機一下也能穩定驗證不撤退、邊打邊吃與 {@code health_low}。
+	 */
+	private static final float ENDERMAN_START_HP = 7f;
 	/** 這個世界的終界場地鋪好了沒(換世界時重來)。 */
 	private boolean endReady;
 
@@ -60,7 +65,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			k.cmd("gamerule mob_griefing false");
 			k.start();
 			return CENTER;
-		})) {
+		}).afterEach(this::cleanUpEnd)) {
 			// 主世界 hunt 龍被拒。簡化：只看工具的回應
 			arena.test("hunt_outside_end", (k, c) -> {
 				k.give("iron_sword", 1);
@@ -100,7 +105,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			});
 			arena.test("goto_over_void", (k, c) -> {
 				inEnd(k, c);
-				gotoOverVoid(k, c);
+				gotoOverVoid(k);
 			});
 			arena.test("end_city_clue", (k, c) -> {
 				inEnd(k, c);
@@ -159,24 +164,49 @@ public class DragonGameTest implements FabricClientGameTest {
 	/** 終界 c 周圍鋪一片終界石(上面清空)，人站在中心。 */
 	private static void endArena(TestKit k, BlockPos c) {
 		end(k, "forceload add " + (c.getX() - R) + " " + (c.getZ() - R) + " " + (c.getX() + R) + " " + (c.getZ() + R));
-		end(k, "fill " + (c.getX() - R) + " " + (c.getY() - 1) + " " + (c.getZ() - R) + " " + (c.getX() + R) + " " + (c.getY() - 1) + " "
-			+ (c.getZ() + R) + " minecraft:end_stone");
-		// fill 一次最多 32768 格：上面的空氣分兩層清
-		for (int y = c.getY(); y <= c.getY() + 20; y += 10) {
-			end(k, "fill " + (c.getX() - R) + " " + y + " " + (c.getZ() - R) + " " + (c.getX() + R) + " " + (y + 9) + " " + (c.getZ() + R)
-				+ " minecraft:air");
-		}
+		restoreEndBlocks(k, c);
 		end(k, "tp @p " + TestKit.pos(c));
 		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.END)), "客戶端應到終界");
 		k.ctx.waitTicks(20);
 	}
 
-	private static void reset(TestKit k, BlockPos at) {
+	/** 復原終界石場地地板與上方 21 格空間(fill 一次最多 32768 格，上方空氣分兩層清)。 */
+	private static void restoreEndBlocks(TestKit k, BlockPos c) {
+		end(k, "fill " + (c.getX() - R) + " " + (c.getY() - 1) + " " + (c.getZ() - R) + " " + (c.getX() + R) + " " + (c.getY() - 1) + " "
+			+ (c.getZ() + R) + " minecraft:end_stone");
+		for (int y = c.getY(); y <= c.getY() + 20; y += 10) {
+			end(k, "fill " + (c.getX() - R) + " " + y + " " + (c.getZ() - R) + " " + (c.getX() + R) + " " + (y + 9) + " " + (c.getZ() + R)
+				+ " minecraft:air");
+		}
+	}
+
+	/** 每個情境結束後收拾現場：停任務、清實體/背包/效果、復原終界場地方塊並回到中心。 */
+	private void cleanUpEnd(TestKit k, BlockPos c) {
 		k.ai.call(k.ctx, "stop");
-		end(k, "kill @e[type=!minecraft:player]");
 		k.clearInventory();
-		k.onServer(s -> k.me(s).setHealth(k.me(s).getMaxHealth()));
-		k.cmd("effect give @p minecraft:resistance 300 4 true");
+		if (!endReady) {
+			k.agent().events.drainAll();
+			return;
+		}
+		end(k, "kill @e[type=!minecraft:player]");
+		k.cmd("effect clear @p");
+		k.cmd("difficulty easy");
+		k.cmd("gamerule spawn_monsters false");
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.setHealth(p.getMaxHealth());
+			p.getFoodData().setFoodLevel(20);
+			p.getFoodData().setSaturation(5);
+		});
+		restoreEndBlocks(k, c);
+		end(k, "tp @p " + c.getX() + ".5 " + c.getY() + " " + c.getZ() + ".5");
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+	}
+
+	/** 把玩家放到指定位置(簡化情境視需要給抗性 V)。 */
+	private static void placeAt(TestKit k, BlockPos at, boolean resistance) {
+		if (resistance) k.cmd("effect give @p minecraft:resistance 300 4 true");
 		end(k, "tp @p " + at.getX() + ".5 " + at.getY() + " " + at.getZ() + ".5");
 		k.ctx.waitTicks(10);
 	}
@@ -203,7 +233,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 簡化：場地是離主島 1000 格、平的終界石(沒有柱子、水晶)，龍是自己生的、固定在停著的階段；玩家有抗性 V(幾乎不受傷)；只帶鐵劍。
 	 */
 	private void perched(TestKit k, BlockPos c) throws Exception {
-		reset(k, c.offset(-14, 0, 0));
+		placeAt(k, c.offset(-14, 0, 0), true);
 		k.give("iron_sword", 1);
 		k.give("cooked_beef", 8);
 		spawnDragon(k, c, Vec3.atBottomCenterOf(c), 90f, EnderDragonPhase.SITTING_SCANNING);
@@ -228,7 +258,6 @@ public class DragonGameTest implements FabricClientGameTest {
 
 	/** 照實際會帶的裝備：全套鑽石甲、鑽石劍、弓和 3 支箭、熟牛肉。普通難度，沒有抗性效果。 */
 	private static void realGear(TestKit k, int beef) {
-		k.cmd("effect clear @p");
 		k.cmd("difficulty normal");
 		for (String slot : new String[]{"head:helmet", "chest:chestplate", "legs:leggings", "feet:boots"}) {
 			String[] p = slot.split(":");
@@ -250,7 +279,6 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 簡化：場地是平的終界石(主島有高低差和柱子)，龍是自己生的、只懸停不飛，火球是伺服器直接生在腳邊；沒有終界使者(另見 enderman)。
 	 */
 	private void breath(TestKit k, BlockPos c) throws Exception {
-		reset(k, c);
 		realGear(k, 8);
 		spawnDragon(k, c, new Vec3(c.getX() + 0.5, c.getY() + 30, c.getZ() + 40.5), 180f, EnderDragonPhase.HOVERING);
 		int mark = mark(k);
@@ -290,7 +318,6 @@ public class DragonGameTest implements FabricClientGameTest {
 	}
 
 	private void endCrystalSummary(TestKit k, BlockPos c) {
-		reset(k, c);
 		k.onServer(s -> {
 			var level = s.getLevel(Level.END);
 			for (int i = 0; i < 10; i++) level.addFreshEntity(new EndCrystal(level, c.getX() + i + 3.5, c.getY(), c.getZ() + 0.5));
@@ -302,8 +329,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	}
 
 	/** 省略 y 的 goto 目標整片懸在虛空上時直接拒絕、人不動；目標範圍內有陸地或還沒載入就照常出發。主島和外圍島之間的空帶放一塊 3×3 平台。 */
-	private void gotoOverVoid(TestKit k, BlockPos c) {
-		reset(k, c);
+	private void gotoOverVoid(TestKit k) {
 		BlockPos pad = new BlockPos(-600, 64, 600);
 		k.onServer(s -> {
 			var level = s.getLevel(Level.END);
@@ -328,14 +354,17 @@ public class DragonGameTest implements FabricClientGameTest {
 			var unloaded = k.ai.call(k.ctx, "goto", args("x", pad.getX() + 2000, "z", pad.getZ(), "range", 3));
 			check(unloaded.ok() || !"INVALID_ARGUMENT".equals(unloaded.code()), "沒載入的目標不知道是不是虛空，不該拒絕：" + unloaded.text());
 		} finally {
-			k.ai.call(k.ctx, "stop");
-			reset(k, c);
+			k.onServer(s -> {
+				var level = s.getLevel(Level.END);
+				for (BlockPos p : BlockPos.betweenClosed(pad.offset(-1, -1, -1), pad.offset(1, -1, 1))) {
+					level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
+				}
+			});
 		}
 	}
 
 	/** 終界城的紫珀和終界燭在周圍觀察裡合成一行 end_city，find_blocks 也能用同一個群組名找。 */
 	private void endCityClue(TestKit k, BlockPos c) {
-		reset(k, c);
 		BlockPos pillar = c.offset(8, 0, 3);
 		BlockPos rod = pillar.above(3);
 		k.onServer(s -> {
@@ -343,19 +372,12 @@ public class DragonGameTest implements FabricClientGameTest {
 			for (int i = 0; i < 3; i++) level.setBlockAndUpdate(pillar.above(i), Blocks.PURPUR_PILLAR.defaultBlockState());
 			level.setBlockAndUpdate(rod, Blocks.END_ROD.defaultBlockState());
 		});
-		try {
-			check(k.waitUntil(40, mc -> mc.level.getBlockState(rod).is(Blocks.END_ROD)), "客戶端應看到終界燭");
-			String sur = k.ai.call(k.ctx, "get_surroundings", args()).text();
-			check(sur.lines().filter(l -> l.startsWith("- end_city ")).count() == 1
-				&& sur.contains("end_city n=4 nearest=purpur_pillar "), "紫珀和終界燭應合成一行 end_city：" + sur);
-			var found = k.ai.call(k.ctx, "find_blocks", args("type", "end_city", "radius", 96));
-			check(found.ok() && found.text().contains("found=4") && found.text().contains(blockagent.game.Fmt.pos(rod)), "find_blocks end_city 應找到 4 格：" + found.text());
-		} finally {
-			k.onServer(s -> {
-				var level = s.getLevel(Level.END);
-				for (int i = 0; i < 4; i++) level.setBlockAndUpdate(pillar.above(i), Blocks.AIR.defaultBlockState());
-			});
-		}
+		check(k.waitUntil(40, mc -> mc.level.getBlockState(rod).is(Blocks.END_ROD)), "客戶端應看到終界燭");
+		String sur = k.ai.call(k.ctx, "get_surroundings", args()).text();
+		check(sur.lines().filter(l -> l.startsWith("- end_city ")).count() == 1
+			&& sur.contains("end_city n=4 nearest=purpur_pillar "), "紫珀和終界燭應合成一行 end_city：" + sur);
+		var found = k.ai.call(k.ctx, "find_blocks", args("type", "end_city", "radius", 96));
+		check(found.ok() && found.text().contains("found=4") && found.text().contains(blockagent.game.Fmt.pos(rod)), "find_blocks end_city 應找到 4 格：" + found.text());
 	}
 
 	/**
@@ -364,7 +386,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 */
 	private void idleDragonParts(TestKit k, BlockPos c) {
 		for (boolean flying : new boolean[]{false, true}) {
-			reset(k, c.west(10));
+			placeAt(k, c.west(10), false);
 			realGear(k, 8);
 			BlockPos nearEdge = c.east(R - 4);
 			spawnDragon(k, c, Vec3.atBottomCenterOf(nearEdge), 270f,
@@ -391,6 +413,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			check(!log.contains("self_defense_start") && dragonHp(k, c) == 200, "閒置應避開龍並保持龍血量：" + log);
 			check(k.myPos().getY() >= c.getY() && Math.abs(k.myPos().getX() - c.getX()) <= R,
 				"躲龍後應仍在終界石場地：" + k.myPos());
+			cleanUpEnd(k, c);
 		}
 	}
 
@@ -400,58 +423,54 @@ public class DragonGameTest implements FabricClientGameTest {
 	 */
 	private void breathNarrow(TestKit k, BlockPos c) {
 		BlockPos start = c.west(12), goal = c.east(12);
-		reset(k, start);
+		placeAt(k, start, false);
 		realGear(k, 8);
 		for (int dz : new int[]{-1, 1}) {
 			end(k, "fill " + TestKit.pos(c.offset(-R, 0, dz)) + " " + TestKit.pos(c.offset(R, 3, dz)) + " minecraft:bedrock");
 		}
 		end(k, "fill " + TestKit.pos(c.offset(-R, 3, 0)) + " " + TestKit.pos(c.offset(R, 3, 0)) + " minecraft:bedrock");
-		try {
-			spawnDragon(k, c, Vec3.atBottomCenterOf(c.offset(0, 30, 40)), 180f, EnderDragonPhase.HOVERING);
-			k.onServer(s -> {
-				ServerLevel level = s.getLevel(Level.END);
-				EnderDragon d = level.getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(80)).getFirst();
-				DragonFireball ball = new DragonFireball(level, d, new Vec3(0, -1, 0));
-				ball.snapTo(c.getX() + 0.5, c.getY() + 2.5, c.getZ() + 0.5, 0, 0);
-				level.addFreshEntity(ball);
-			});
-			check(k.waitUntil(60, mc -> !blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(8)).isEmpty()),
-				"窄道裡應生成龍息雲");
-			var go = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(goal, 0));
-			check(go.ok(), "應啟動到窄道另一端的任務：" + go.text());
-			boolean entered = k.waitUntil(70, mc -> {
-				var clouds = blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(12));
-				return blockagent.game.HazardScan.breathEdge(blockagent.game.HazardScan.standingPos(mc.player), clouds) < 0;
-			});
-			check(!entered && k.myPos().getX() < c.getX(), "只有穿雲才到得了目的地時，任務應守在雲外：" + k.myPos());
+		spawnDragon(k, c, Vec3.atBottomCenterOf(c.offset(0, 30, 40)), 180f, EnderDragonPhase.HOVERING);
+		k.onServer(s -> {
+			ServerLevel level = s.getLevel(Level.END);
+			EnderDragon d = level.getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(80)).getFirst();
+			DragonFireball ball = new DragonFireball(level, d, new Vec3(0, -1, 0));
+			ball.snapTo(c.getX() + 0.5, c.getY() + 2.5, c.getZ() + 0.5, 0, 0);
+			level.addFreshEntity(ball);
+		});
+		check(k.waitUntil(60, mc -> !blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(8)).isEmpty()),
+			"窄道裡應生成龍息雲");
+		var go = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(goal, 0));
+		check(go.ok(), "應啟動到窄道另一端的任務：" + go.text());
+		boolean entered = k.waitUntil(70, mc -> {
+			var clouds = blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(12));
+			return blockagent.game.HazardScan.breathEdge(blockagent.game.HazardScan.standingPos(mc.player), clouds) < 0;
+		});
+		check(!entered && k.myPos().getX() < c.getX(), "只有穿雲才到得了目的地時，任務應守在雲外：" + k.myPos());
 
-			k.ai.call(k.ctx, "stop");
-			int mark = mark(k);
-			var back = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.west(17), 0));
-			check(back.ok(), "應啟動同側目的地：" + back.text());
-			end(k, "tp @p " + (c.getX() - 2) + ".5 " + c.getY() + " " + c.getZ() + ".5");
-			check(k.waitUntil(160, mc -> !k.agent().tasks.hasActiveTask()
-				&& k.agent().reflexes.active() == null && mc.player.blockPosition().distManhattan(c.west(17)) <= 2),
-				"應由雲內撤離並恢復一般任務：" + since(k, mark));
-			String log = since(k, mark);
-			check(log.contains("breath_avoid_start") && log.contains("breath_avoid_end") && log.contains("task_done"), "應完成反射交接：" + log);
-		} finally {
-			end(k, "fill " + TestKit.pos(c.offset(-R, 0, -1)) + " " + TestKit.pos(c.offset(R, 3, 1)) + " minecraft:air");
-		}
+		k.ai.call(k.ctx, "stop");
+		int mark = mark(k);
+		var back = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.west(17), 0));
+		check(back.ok(), "應啟動同側目的地：" + back.text());
+		end(k, "tp @p " + (c.getX() - 2) + ".5 " + c.getY() + " " + c.getZ() + ".5");
+		check(k.waitUntil(160, mc -> !k.agent().tasks.hasActiveTask()
+			&& k.agent().reflexes.active() == null && mc.player.blockPosition().distManhattan(c.west(17)) <= 2),
+			"應由雲內撤離並恢復一般任務：" + since(k, mark));
+		String log = since(k, mark);
+		check(log.contains("breath_avoid_start") && log.contains("breath_avoid_end") && log.contains("task_done"), "應完成反射交接：" + log);
 	}
 
 	/**
 	 * 全套鑽石甲、普通難度，被終界使者追。終界使者會瞬移，跑不掉(ARCHITECTURE §5.2)：撤退不能觸發，
 	 * 自衛原地打，血到停手線(終界使者一下 7，全鑽普通 6 + 1.89 = 7.9)時邊打邊吃熟牛肉。照常生怪。
-	 * 簡化：從血 9、飢餓 16 開始，省掉先被打到這裡的時間；只有一隻終界使者，一開始就盯上玩家；場地是平的終界石。
+	 * 簡化：從血 {@link #ENDERMAN_START_HP}、飢餓 16 開始(已在停手線以下)；只有一隻終界使者，一開始就盯上玩家；場地是平的終界石。
 	 */
 	private void enderman(TestKit k, BlockPos c) throws Exception {
-		reset(k, c);
 		realGear(k, 5);
 		k.cmd("gamerule spawn_monsters true");
+		k.agent().events.drainAll();
 		k.onServer(s -> {
 			var me = k.me(s);
-			me.setHealth(9);
+			me.setHealth(ENDERMAN_START_HP);
 			me.getFoodData().setFoodLevel(16);
 			ServerLevel level = s.getLevel(Level.END);
 			Enderman e = EntityTypes.ENDERMAN.create(level, EntitySpawnReason.COMMAND);
@@ -460,7 +479,6 @@ public class DragonGameTest implements FabricClientGameTest {
 			level.addFreshEntity(e);
 			e.setTarget(me);
 		});
-		k.agent().events.drainAll();
 		int mark = mark(k);
 		float[] low = {20};
 		boolean ended = false;
@@ -479,8 +497,6 @@ public class DragonGameTest implements FabricClientGameTest {
 		String log = since(k, mark);
 		boolean alive = k.ctx.computeOnClient(mc -> !mc.player.isDeadOrDying());
 		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
-		k.cmd("gamerule spawn_monsters false");
-		end(k, "kill @e[type=minecraft:enderman]");
 		System.out.println("[enderman] 最低血量 " + low[0] + "，結束血量 " + hp + "：" + log.lines().filter(l -> l.contains("_start") || l.contains("_eat")
 			|| l.contains("_end")).toList());
 		check(alive, "不該被終界使者打死(最低血量 " + low[0] + ")：" + log);
@@ -501,7 +517,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 簡化：龍是自己生的、固定懸停不飛；玩家有抗性 V；場地是平的終界石。
 	 */
 	private void bow(TestKit k, BlockPos c) throws Exception {
-		reset(k, c);
+		placeAt(k, c, true);
 		k.give("bow", 1);
 		k.give("arrow", 32);
 		spawnDragon(k, c, Vec3.atBottomCenterOf(c.offset(0, 14, 24)), 180f, EnderDragonPhase.HOVERING);
@@ -525,7 +541,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 簡化：平的終界石，旁邊沒有龍和怪；玩家有抗性 V；圓石直接給。
 	 */
 	private void pillar(TestKit k, BlockPos c) {
-		reset(k, c);
+		placeAt(k, c, true);
 		k.give("cobblestone", 32);
 		BlockPos top = c.offset(3, 6, 0);
 		var r = k.ai.call(k.ctx, "goto", args("x", top.getX(), "y", top.getY(), "z", top.getZ(), "range", 0, "wait_sec", 60));
@@ -564,7 +580,7 @@ public class DragonGameTest implements FabricClientGameTest {
 	 * 簡化：門是指令放的(原版要打死龍才生)；場地平的、沒有怪；有抗性 V，落地不扣血。
 	 */
 	private void gateway(TestKit k, BlockPos c) {
-		reset(k, c.offset(-8, 0, 0));
+		placeAt(k, c.offset(-8, 0, 0), true);
 		BlockPos a = c.offset(6, 3, 0), island = new BlockPos(600, c.getY(), 600), b = island.offset(0, 10, 0);
 		end(k, "forceload add " + (island.getX() - 8) + " " + (island.getZ() - 8) + " " + (island.getX() + 8) + " " + (island.getZ() + 8));
 		end(k, "fill " + (island.getX() - 4) + " " + (island.getY() - 1) + " " + (island.getZ() - 4) + " " + (island.getX() + 4) + " "
@@ -574,36 +590,42 @@ public class DragonGameTest implements FabricClientGameTest {
 			placeGateway(end, a, b);
 			placeGateway(end, b, a);
 		});
-		k.ctx.waitTicks(10);
-		k.give("ender_pearl", 4);
-		k.give("cobblestone", 32);
-		String there = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 30)), 40);
-		BlockPos me = serverPos(k);
-		check(there.contains("task_done") && there.contains("return_gateway=" + TestKit.pos(b).replace(' ', ',')), "應穿過折躍門、回報回程門：" + there);
-		check(flat(me, island) <= EXIT_REACH && me.getY() == island.getY(), "應落在對面的平台上，實際 " + me + "：" + there);
-		System.out.println("[ok] 丟珍珠穿過折躍門(" + me + ")");
+		try {
+			k.ctx.waitTicks(10);
+			k.give("ender_pearl", 4);
+			k.give("cobblestone", 32);
+			String there = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 30)), 40);
+			BlockPos me = serverPos(k);
+			check(there.contains("task_done") && there.contains("return_gateway=" + TestKit.pos(b).replace(' ', ',')), "應穿過折躍門、回報回程門：" + there);
+			check(flat(me, island) <= EXIT_REACH && me.getY() == island.getY(), "應落在對面的平台上，實際 " + me + "：" + there);
+			System.out.println("[ok] 丟珍珠穿過折躍門(" + me + ")");
 
-		String back = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "x", b.getX(), "y", b.getY(), "z", b.getZ(),
-			"wait_sec", 30)), 60);
-		me = serverPos(k);
-		check(back.contains("task_done"), "回程應穿過門：" + back);
-		check(flat(me, a) <= EXIT_REACH && me.getY() == c.getY(), "應回到場地上門旁邊，實際 " + me + "：" + back);
-		System.out.println("[ok] 墊高丟珍珠回程(" + me + ")");
+			String back = TestKit.untilDone(k, k.ai.call(k.ctx, "portal", args("action", "enter", "x", b.getX(), "y", b.getY(), "z", b.getZ(),
+				"wait_sec", 30)), 60);
+			me = serverPos(k);
+			check(back.contains("task_done"), "回程應穿過門：" + back);
+			check(flat(me, a) <= EXIT_REACH && me.getY() == c.getY(), "應回到場地上門旁邊，實際 " + me + "：" + back);
+			System.out.println("[ok] 墊高丟珍珠回程(" + me + ")");
 
-		// 站在高 2 格的台子上，珍珠往門後 6 格的方塊丟，路線穿過門格
-		reset(k, c.offset(-2, 2, 0));
-		end(k, "fill " + (c.getX() - 3) + " " + c.getY() + " " + (c.getZ() - 1) + " " + (c.getX() - 1) + " " + (c.getY() + 1) + " " + (c.getZ() + 1)
-			+ " minecraft:end_stone");
-		end(k, "tp @p " + (c.getX() - 2) + ".5 " + (c.getY() + 2) + " " + c.getZ() + ".5");
-		BlockPos target = c.offset(12, 2, 0);
-		end(k, "fill " + target.getX() + " " + c.getY() + " " + target.getZ() + " " + target.getX() + " " + target.getY() + " " + target.getZ()
-			+ " minecraft:end_stone");
-		k.give("ender_pearl", 2);
-		k.ctx.waitTicks(10);
-		var shot = k.ai.call(k.ctx, "shoot", args("item", "ender_pearl", "x", target.getX(), "y", target.getY(), "z", target.getZ()));
-		k.expectError(shot, "INVALID_ARGUMENT", "shoot 珍珠穿過折躍門");
-		check(shot.text().contains("portal action=enter"), "應指向 portal enter：" + shot.text());
-		System.out.println("[ok] shoot 珍珠會穿過門時擋下");
+			// 站在高 2 格的台子上，珍珠往門後 6 格的方塊丟，路線穿過門格
+			k.clearInventory();
+			end(k, "fill " + (c.getX() - 3) + " " + c.getY() + " " + (c.getZ() - 1) + " " + (c.getX() - 1) + " " + (c.getY() + 1) + " " + (c.getZ() + 1)
+				+ " minecraft:end_stone");
+			placeAt(k, c.offset(-2, 2, 0), true);
+			BlockPos target = c.offset(12, 2, 0);
+			end(k, "fill " + target.getX() + " " + c.getY() + " " + target.getZ() + " " + target.getX() + " " + target.getY() + " " + target.getZ()
+				+ " minecraft:end_stone");
+			k.give("ender_pearl", 2);
+			k.ctx.waitTicks(10);
+			var shot = k.ai.call(k.ctx, "shoot", args("item", "ender_pearl", "x", target.getX(), "y", target.getY(), "z", target.getZ()));
+			k.expectError(shot, "INVALID_ARGUMENT", "shoot 珍珠穿過折躍門");
+			check(shot.text().contains("portal action=enter"), "應指向 portal enter：" + shot.text());
+			System.out.println("[ok] shoot 珍珠會穿過門時擋下");
+		} finally {
+			end(k, "fill " + (island.getX() - 4) + " " + (island.getY() - 1) + " " + (island.getZ() - 4) + " " + (island.getX() + 4) + " "
+				+ (b.getY() + 2) + " " + (island.getZ() + 4) + " minecraft:air");
+			end(k, "forceload remove " + (island.getX() - 8) + " " + (island.getZ() - 8) + " " + (island.getX() + 8) + " " + (island.getZ() + 8));
+		}
 	}
 
 	/**

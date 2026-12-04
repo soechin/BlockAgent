@@ -75,6 +75,11 @@ public final class DragonTask extends Task {
 		return true;
 	}
 
+	/** 還在跟龍交戰中(尚未進入等出口門階段)；等門期間已放開 {@link DragonFight}，龍身閃避交回反射處理。 */
+	public boolean fighting() {
+		return killedTick < 0;
+	}
+
 	@Override
 	protected void tick(Minecraft mc) {
 		if (killedTick >= 0) {

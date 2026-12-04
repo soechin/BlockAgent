@@ -49,6 +49,12 @@ public class RulesGameTest implements FabricClientGameTest {
 			k.flatArena(c, 16);
 			ming = k.spawnFriend("Ming", c.offset(2, 0, 0));
 			return c;
+		}).afterEach((k, c) -> {
+			k.cleanUp(c, 16);
+			k.cmd("difficulty easy");
+			ming.moveTo(c.getX() + 2.5, c.getY(), c.getZ() + 0.5);
+			SERVER_CHAT.clear();
+			SERVER_SAY.clear();
 		})) {
 			arena.test("protected_targets", (k, c) -> protectedTargets(k, c, ming));
 			arena.test("protect_others_blocks", (k, c) -> {
@@ -182,7 +188,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		float wolfMax = k.server.computeOnServer(s -> ((Wolf) s.overworld().getEntity(wolfId[0])).getMaxHealth());
 		check(wolfHp >= wolfMax, "狗被打了");
 		System.out.println("[ok] 保護規則與 Mixin 最後防線驗證通過");
-		k.setBlock(campfire, Blocks.AIR.defaultBlockState());
 	}
 
 	/**
@@ -190,8 +195,6 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 簡化：「朋友的方塊」是伺服器直接放的；蹲下用按鍵狀態模擬，再直接呼叫 useItemOn。
 	 */
 	private void protectOthersBlocks(TestKit k, BlockPos c, TestKit.Friend ming) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
 		BlockPos slab = c.offset(-1, 0, 3), path = c.offset(3, -1, 1), cauldron = c.offset(-2, 0, -2);
 		ming.place(slab, Blocks.OAK_SLAB.defaultBlockState());
 		ming.place(path, Blocks.DIRT_PATH.defaultBlockState());
@@ -232,10 +235,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(otherSlab).getValue(net.minecraft.world.level.block.SlabBlock.TYPE)
 			== net.minecraft.world.level.block.state.properties.SlabType.BOTTOM), "伺服器端別人的半磚應保持 bottom 不變");
 
-		k.setBlock(otherSlab, Blocks.AIR.defaultBlockState());
-		k.setBlock(slab, Blocks.AIR.defaultBlockState());
-		k.setBlock(path, Blocks.GRASS_BLOCK.defaultBlockState());
-		k.setBlock(cauldron, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 保護他人半磚、草徑與煉藥鍋");
 	}
 
@@ -244,8 +243,6 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 簡化：木板由伺服器直接放；透過直接呼叫 useItemOn 測試最後防線。
 	 */
 	private void protectFireNearOthers(TestKit k, BlockPos c, TestKit.Friend ming) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
 		BlockPos planks = c.offset(0, 0, 2), fireFloor = c.offset(1, -1, 2);
 		BlockPos grass = c.offset(-1, 0, -3), planks3 = grass.east(3);
 		ming.place(planks, Blocks.OAK_PLANKS.defaultBlockState());
@@ -275,9 +272,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(grass.east()).isAir()),
 			"堆肥桶不蹲下點火不該繞過 2 格生火保護");
 
-		k.setBlock(planks, Blocks.AIR.defaultBlockState());
-		k.setBlock(grass, Blocks.AIR.defaultBlockState());
-		k.setBlock(planks3, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 朋友木板旁生火保護(地面、短草側面與堆肥桶)");
 	}
 
@@ -286,8 +280,6 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 簡化：方塊材料由指令給予。
 	 */
 	private void ownBlockLifecycle(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
 		BlockPos door = c.offset(-3, 0, -1), ownCopper = c.offset(-3, 0, -2);
 		k.give("minecraft:oak_door", 1);
 		k.give("minecraft:copper_block", 1);
@@ -315,7 +307,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(ownCopper)),
 			"自己的銅方塊上蠟後不該失去所有權");
 
-		k.setBlock(ownCopper, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 自有方塊所有權(門雙格與銅方塊上蠟)");
 	}
 
@@ -336,7 +327,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		var broke = k.ai.call(k.ctx, "break_block", args("x", at.getX(), "y", at.getY(), "z", at.getZ()));
 		k.expectError(broke, "RULE_PROTECTED_BLOCK", "帳本有不同種類的舊紀錄時，朋友的方塊仍受保護");
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(at).is(Blocks.OAK_PLANKS)), "朋友的木板應保留");
-		k.setBlock(at, Blocks.AIR.defaultBlockState());
 	}
 
 	/**
@@ -374,13 +364,6 @@ public class RulesGameTest implements FabricClientGameTest {
 	 * 簡化：牆只有 3×2，旁邊是空地，直接繞得過去。
 	 */
 	private void pathKeepsOwnWall(TestKit k, BlockPos c) {
-		k.clearInventory();
-		k.agent().events.drainAll();
-		// 先走回起點 c，確保後續放置都在伸手可及範圍內
-		var back = k.ai.call(k.ctx, "goto", args("x", c.getX(), "y", c.getY(), "z", c.getZ()));
-		String backText = back.text().contains("task_done:") ? back.text() : back.text() + "\n" + k.eventsUntil("task_", 30);
-		check(back.ok() && backText.contains("task_done: task=goto"), "回到起點失敗：" + backText);
-
 		// 自己放的木板牆，goto 必須繞路而不能拆牆，但 break_block 仍可直接拆
 		BlockPos wallBase = c.offset(3, 0, -1);
 		k.give("minecraft:oak_planks", 6);
@@ -411,9 +394,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		String brText = br.text().contains("task_done:") ? br.text() : br.text() + "\n" + k.eventsUntil("task_", 20);
 		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自己的木板：" + brText);
 
-		for (int dz = 0; dz < 3; dz++) for (int dy = 0; dy < 2; dy++) k.setBlock(wallBase.offset(0, dy, dz), Blocks.AIR.defaultBlockState());
-		k.clearInventory();
-		k.agent().events.drainAll();
 		System.out.println("[ok] 尋路不拆自己的牆，break_block 還能拆");
 	}
 
@@ -518,7 +498,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.cmd("difficulty normal");
 		k.give("bow", 1);
 		k.give("arrow", 4);
-		k.cmd("tp " + k.server.computeOnServer(s -> k.me(s).getGameProfile().name()) + " " + TestKit.pos(c));
 		BlockPos at = c.east(14);
 		ally.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 14.5);
 		int id = k.server.computeOnServer(s -> {
@@ -537,10 +516,6 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(id) != null), "水晶應保持完整");
 		check(k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.ARROW)) == 4,
 			"發射擋下時箭數應保持不變");
-		k.onServer(s -> {
-			var crystal = s.overworld().getEntity(id);
-			if (crystal != null) crystal.discard();
-		});
 	}
 
 	/** 在共享場地控制回包抵達時間，並由正常伺服器方塊封包確認或覆寫。 */
@@ -575,7 +550,6 @@ public class RulesGameTest implements FabricClientGameTest {
 	 */
 	private void staleUpdateBeforeAck(TestKit k, BlockPos c) {
 		k.start();
-		k.clearInventory();
 		k.give("minecraft:torch", 4);
 		BlockPos at = c.offset(1, 0, 1);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(at).isAir() && !mc.level.getBlockState(at.below()).isAir()), "放置格應是空氣、下方有地板");
@@ -591,7 +565,6 @@ public class RulesGameTest implements FabricClientGameTest {
 			"舊狀態先到時，自己放的火把仍應記成自己的");
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(at).is(Blocks.TORCH)), "伺服器應放下火把");
 		check(k.ctx.computeOnClient(mc -> k.agent().guard.canBreak(mc.level, at).allowed()), "自己放的火把應可拆");
-		k.setBlock(at, Blocks.AIR.defaultBlockState());
 	}
 
 }

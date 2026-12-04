@@ -27,7 +27,7 @@ import blockagent.game.combat.ShieldGuard;
 import blockagent.game.combat.Threats;
 import blockagent.game.tasks.BreakTask;
 import blockagent.game.tasks.GotoTask;
-import blockagent.game.tasks.HuntTask;
+import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -952,8 +952,8 @@ public final class Reflexes {
 	}
 
 	private DragonZones dragonZones(Minecraft mc) {
-		// 打龍任務自行處理龍身走位。龍息撤離可搶佔任何任務。
-		boolean hunting = agent.tasks.runningTask() instanceof HuntTask hunt && hunt.target() instanceof EnderDragon;
+		// 打龍交戰期間由 DragonFight 自行處理龍身走位(打倒後等出口門期間交回反射)；龍息撤離可搶佔任何任務。
+		boolean hunting = agent.tasks.runningTask() instanceof DragonTask d && d.fighting();
 		long now = agent.tick();
 		if (dragonZonesTick == now && dragonZonesHunting == hunting) return dragonZones;
 		dragonZonesTick = now;
