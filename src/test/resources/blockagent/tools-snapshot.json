@@ -1595,6 +1595,59 @@
     }
   },
   {
+    "name": "light_area",
+    "description": "Find where monsters can spawn in a box by the vanilla light and floor rules of this dimension (always \u003d dark even by day, night \u003d only at night or in thunderstorms), then place torches or lanterns until no lightable spot is left; each next light covers the most dark spots. The y range covers the standing cells (one above the floor). Lights go only on your own or natural floors, never on someone else\u0027s build. dry_run\u003dtrue only lists the spots and a light estimate (also while paused).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Corner \"x,y,z\""
+        },
+        "to": {
+          "type": "string",
+          "description": "Opposite corner \"x,y,z\", inclusive"
+        },
+        "item": {
+          "type": "string",
+          "enum": [
+            "torch",
+            "soul_torch",
+            "copper_torch",
+            "lantern",
+            "soul_lantern"
+          ],
+          "default": "torch"
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "harvest",
     "description": "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
     "inputSchema": {
