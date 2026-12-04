@@ -2522,8 +2522,26 @@ public final class Tools {
 			return ToolResult.ok(Kv.of("OK done").put("task", "clear_area").put("targets", 0).add(skipped)
 				.put("note", "no matching natural blocks"));
 		}
-		return a.tasks.start(new ClearAreaTask(a, mc.level, candidates, protectedCount), replace,
-			Kv.of().put("targets", candidates.size()).add(skipped).toString());
+		String summary = Kv.of().put("targets", candidates.size()).add(skipped).toString();
+		// 創造模式挖掉本來就不會掉落，有指令權限時直接用 /fill 換成空氣(只換開工時看到的原狀態)
+		if (BuildCommands.available(mc)) {
+			Map<BlockPos, BlockState> previous = new java.util.LinkedHashMap<>();
+			for (BlockPos pos : candidates.keySet()) {
+				BlockState state = mc.level.getBlockState(pos);
+				if (state.hasBlockEntity()) {
+					previous = null;
+					break;
+				}
+				previous.put(pos, state);
+			}
+			if (previous != null) {
+				Map<BlockPos, BuildTarget> air = new java.util.LinkedHashMap<>();
+				for (BlockPos pos : previous.keySet()) air.put(pos, BuildPreflight.AIR);
+				return a.tasks.start(new CommandBuildTask(a, mc.level, "clear_area", "天然方塊", air, previous, false, Map.of())
+					.clearing().onComplete("cleared", null), replace, summary);
+			}
+		}
+		return a.tasks.start(new ClearAreaTask(a, mc.level, candidates, protectedCount), replace, summary);
 	}
 
 	private static ToolResult build(Agent a, Minecraft mc, String name, String what, BuildPreflight.Design design, boolean replace) {

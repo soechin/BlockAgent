@@ -5,25 +5,29 @@ import blockagent.game.Bari;
 import blockagent.game.BuildCommands;
 import blockagent.game.BuildTarget;
 import blockagent.game.Creative;
+import blockagent.core.FillBoxes;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
-import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 使用帶有原方塊狀態篩選條件的 fill，每批等伺服器確認後才繼續。 */
+/**
+ * 使用帶有原方塊狀態篩選條件的 fill：目標和原狀態都相同的格子合併成長方體，一則指令處理一塊；
+ * 不必等前一批確認就能送下一批，每批各自在 {@link BuildCommands#CONFIRM_TICKS} 內要收到伺服器確認。
+ */
 public final class CommandBuildTask extends Task {
-	private static final int MAX_ROW_LENGTH = 16;
+	private record Batch(long sentAt, Set<BlockPos> cells) {
+	}
 
 	private final ClientLevel level;
 	private final String what;
@@ -31,11 +35,15 @@ public final class CommandBuildTask extends Task {
 	private final boolean blueprint;
 	private final LinkedHashMap<BlockPos, BlockState> remaining;
 	private final int total;
-	private final Set<BlockPos> inFlight = new LinkedHashSet<>();
+	private final Set<BlockPos> inFlight = new HashSet<>();
+	private final Deque<Batch> batches = new ArrayDeque<>();
 	private final DoorPlacer doors;
-	private long sentAt;
+	/** 清場用：開工後被別人改掉或自己消失的格子跳過不算失敗(像 clear_area 一樣)。 */
+	private boolean skipChanged;
+	private int changed;
 	private Runnable onComplete;
 	private String verb = "built";
+	private String action = "蓋";
 
 	public CommandBuildTask(Agent agent, ClientLevel level, String name, String what, Block material,
 						Map<BlockPos, BlockState> targets) {
@@ -63,6 +71,13 @@ public final class CommandBuildTask extends Task {
 		return this;
 	}
 
+	/** 清場：開工後變了的格子跳過，結果多一個 changed=。 */
+	public CommandBuildTask clearing() {
+		this.skipChanged = true;
+		this.action = "清除";
+		return this;
+	}
+
 	@Override
 	public boolean moves() {
 		return !doors.isEmpty();
@@ -70,7 +85,7 @@ public final class CommandBuildTask extends Task {
 
 	@Override
 	public String describe() {
-		return "蓋" + what;
+		return action + what;
 	}
 
 	@Override
@@ -90,13 +105,18 @@ public final class CommandBuildTask extends Task {
 			return;
 		}
 		// 已經符合的格子(例如要挖空的格子本來就是空的)不用送指令
-		while (!remaining.isEmpty() && inFlight.isEmpty() && targets.get(remaining.firstEntry().getKey()).matches(level.getBlockState(remaining.firstEntry().getKey()))) {
-			remaining.pollFirstEntry();
-			markProgress();
+		var it = remaining.entrySet().iterator();
+		while (it.hasNext()) {
+			BlockPos pos = it.next().getKey();
+			if (!inFlight.contains(pos) && targets.get(pos).matches(level.getBlockState(pos))) {
+				it.remove();
+				markProgress();
+			}
 		}
 		if (remaining.isEmpty()) {
 			if (!doors.tick(mc, this::path)) return;
-			String note = doors.placed() > 0 ? " doors=" + doors.placed() : "";
+			String note = changed > 0 ? " changed=" + changed : "";
+			if (doors.placed() > 0) note += " doors=" + doors.placed();
 			if (!doors.failed().isEmpty()) note += " doors_failed=" + String.join(";", doors.failed());
 			if (onComplete != null && doors.failed().isEmpty()) onComplete.run();
 			done("result=" + verb + note);
@@ -110,42 +130,54 @@ public final class CommandBuildTask extends Task {
 			fail(ErrorCode.INTERRUPTED, "server revoked permission for build commands");
 			return;
 		}
-		long ticksSinceSend = agent.tick() - sentAt;
-		if (!inFlight.isEmpty()) {
-			if (ticksSinceSend >= BuildCommands.CONFIRM_TICKS) fail(ErrorCode.TIMEOUT, "no server confirmation for this batch within 5 s");
+		while (!batches.isEmpty() && batches.peekFirst().cells().stream().noneMatch(inFlight::contains)) batches.pollFirst();
+		if (!batches.isEmpty() && agent.tick() - batches.peekFirst().sentAt() >= BuildCommands.CONFIRM_TICKS) {
+			fail(ErrorCode.TIMEOUT, "no server confirmation for this batch within 5 s");
 			return;
 		}
-		if (!agent.blockCommands.ready(mc)) return;
-
-		var first = remaining.firstEntry();
-		BlockPos start = first.getKey();
-		BlockState previous = placeableState(start);
-		BuildTarget target = targets.get(start);
-		if (previous == null) {
-			fail(ErrorCode.PATH_BLOCKED, "target changed, protected or unloaded at " + blockagent.game.Fmt.pos(start));
-			return;
-		}
-		List<BlockPos> row = new ArrayList<>();
-		row.add(start);
-		Direction direction = sameRun(start.east(), previous, target) ? Direction.EAST : Direction.SOUTH;
-		BlockPos next = start.relative(direction);
-		while (row.size() < MAX_ROW_LENGTH && sameRun(next, previous, target)) {
-			row.add(next);
-			next = next.relative(direction);
-		}
-		if (!agent.blockCommands.fill(mc, start, row.getLast(), previous, target.state())) {
-			fail(ErrorCode.INTERRUPTED, "could not continue building");
-			return;
-		}
-		sentAt = agent.tick();
-		inFlight.addAll(row);
-		for (BlockPos pos : row) {
-			agent.tracker.expectCommandChange(level, pos, target::matches, sentAt + BuildCommands.CONFIRM_TICKS, this::confirm);
+		while (agent.blockCommands.ready(mc)) {
+			BlockPos start = nextStart();
+			if (start == null) return;
+			BlockState previous = placeableState(start);
+			BuildTarget target = targets.get(start);
+			if (previous == null) {
+				if (skipChanged) {
+					remaining.remove(start);
+					changed++;
+					markProgress();
+					continue;
+				}
+				fail(ErrorCode.PATH_BLOCKED, "target changed, protected or unloaded at " + blockagent.game.Fmt.pos(start));
+				return;
+			}
+			var size = FillBoxes.grow(start.getX(), start.getY(), start.getZ(),
+				(x, y, z) -> sameRun(new BlockPos(x, y, z), previous, target), BuildCommands.MAX_FILL_VOLUME);
+			BlockPos end = start.offset(size.dx() - 1, size.dy() - 1, size.dz() - 1);
+			if (!agent.blockCommands.ready(mc, size.volume())) return;
+			if (!agent.blockCommands.fill(mc, start, end, previous, target.state())) {
+				fail(ErrorCode.INTERRUPTED, "could not continue building");
+				return;
+			}
+			long sentAt = agent.tick();
+			Set<BlockPos> cells = new HashSet<>();
+			for (BlockPos pos : BlockPos.betweenClosed(start, end)) {
+				BlockPos cell = pos.immutable();
+				cells.add(cell);
+				inFlight.add(cell);
+				agent.tracker.expectCommandChange(level, cell, target::matches, sentAt + BuildCommands.CONFIRM_TICKS, this::confirm);
+			}
+			batches.addLast(new Batch(sentAt, cells));
 		}
 	}
 
+	/** 照施工順序第一個還沒送出的格子。 */
+	private BlockPos nextStart() {
+		for (BlockPos pos : remaining.keySet()) if (!inFlight.contains(pos)) return pos;
+		return null;
+	}
+
 	private boolean sameRun(BlockPos pos, BlockState previous, BuildTarget target) {
-		return target.equals(targets.get(pos)) && placeableState(pos) == previous;
+		return !inFlight.contains(pos) && target.equals(targets.get(pos)) && placeableState(pos) == previous;
 	}
 
 	private BlockState placeableState(BlockPos pos) {

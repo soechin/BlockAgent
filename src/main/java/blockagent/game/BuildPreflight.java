@@ -224,13 +224,13 @@ final class BuildPreflight {
 		return check;
 	}
 
-	/** 設計裡的方塊都能用指令放嗎：沒有方塊實體，也都在創造物品欄裡(不是管理員方塊)(S4.6f、H5)。 */
+	/** 設計裡的方塊都能用指令放嗎：都在創造物品欄裡(不是管理員方塊)(S4.6f)。有方塊實體的方塊用指令放出來是空的，可以放。 */
 	private static boolean commandMaterials(Minecraft mc, Design design) {
 		Set<net.minecraft.world.level.block.Block> blocks = new HashSet<>();
 		for (BuildTarget target : design.cells().values()) {
 			BlockState st = target.state();
 			if (st.isAir() || !blocks.add(st.getBlock())) continue;
-			if (st.hasBlockEntity() || !Creative.inCreativeTabs(mc, st.getBlock().asItem())) return false;
+			if (!Creative.inCreativeTabs(mc, st.getBlock().asItem())) return false;
 		}
 		return true;
 	}
