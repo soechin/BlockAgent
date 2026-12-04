@@ -12,7 +12,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -73,6 +79,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("tool_match_mine", this::toolMatchMine);
 			arena.test("precious_tool_protection", this::preciousToolProtection);
 			arena.test("goto_breaks_wall_with_tool", this::gotoBreaksWallWithTool);
+			arena.test("goto_brings_scaffold_to_hotbar", this::gotoBringsScaffoldToHotbar);
+			arena.test("scaffold_keeps_inventory_input", (k, _) -> scaffoldKeepsInventoryInput(k));
 			arena.test("goto_past_lava", this::gotoPastLava);
 			arena.test("goto_around_lava_column", this::gotoAroundLavaColumn);
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
@@ -615,6 +623,84 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(rack1, Blocks.AIR.defaultBlockState());
 		k.setBlock(rack2, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 預設珍貴工具保護");
+	}
+
+	/**
+	 * 圓石只在主背包時，goto 能拿出圓石上兩格高的坎，並保護快捷列的生存物資。
+	 * 簡化：一格寬的基岩走廊排除繞道，石頭高台保留足夠跳躍空間。
+	 */
+	private void gotoBringsScaffoldToHotbar(TestKit k, BlockPos c) {
+		// 兩格高要先補一格腳步。前、後各留行走空間；較低一側多留跳躍高度。
+		int ledgeHeight = 2;
+		int landingLength = 5;
+		k.cmd("fill " + TestKit.pos(c.offset(-2, -1, -1)) + " " + TestKit.pos(c.offset(landingLength + 1, 5, 1)) + " minecraft:bedrock");
+		k.cmd("fill " + TestKit.pos(c.west()) + " " + TestKit.pos(c.above(4)) + " minecraft:air");
+		k.cmd("fill " + TestKit.pos(c.east()) + " " + TestKit.pos(c.offset(landingLength, ledgeHeight - 1, 0)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(c.east().above(ledgeHeight)) + " " + TestKit.pos(c.offset(landingLength, 4, 0)) + " minecraft:air");
+
+		List<Item> essentials = List.of(Items.IRON_PICKAXE, Items.IRON_SWORD, Items.TORCH, Items.COOKED_CHICKEN,
+			Items.WATER_BUCKET, Items.BOW, Items.COPPER_TORCH, Items.SHEARS);
+		int materialSlot = essentials.size();
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < essentials.size(); i++) p.getInventory().setItem(i, new ItemStack(essentials.get(i)));
+			p.getInventory().setItem(materialSlot, new ItemStack(Items.OAK_PLANKS));
+			p.getInventory().setItem(Inventory.SELECTION_SIZE, new ItemStack(Items.COBBLESTONE));
+			p.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+		});
+		k.cmd("tp @p " + (c.getX() + 0.5) + " " + c.getY() + " " + (c.getZ() + 0.5) + " -90 0");
+		check(k.waitUntil(20, mc -> mc.player.blockPosition().equals(c)
+			&& mc.player.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.COBBLESTONE)), "要先同步玩家位置和主背包圓石");
+
+		BlockPos goal = c.offset(landingLength, ledgeHeight, 0);
+		String result = TestKit.untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(goal, 25)), 25);
+		check(result.contains("arrived="), "應該墊上兩格高的坎抵達： " + result);
+		k.onServer(s -> {
+			var p = k.me(s);
+			for (int i = 0; i < essentials.size(); i++) {
+				check(p.getInventory().getItem(i).is(essentials.get(i)), "快捷列的生存物資應留在原位");
+			}
+			check(p.getOffhandItem().is(Items.SHIELD), "副手盾牌應留在原位");
+			check(p.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.OAK_PLANKS), "應從可換的木板格取出主背包的圓石");
+			var level = s.overworld();
+			check(level.getBlockState(c).is(Blocks.COBBLESTONE) || level.getBlockState(c.west()).is(Blocks.COBBLESTONE),
+				"應該在低側放下圓石墊腳");
+			for (int x = 1; x <= landingLength; x++) {
+				check(level.getBlockState(c.offset(x, ledgeHeight - 1, 0)).is(Blocks.STONE), "原有地板應保持完整");
+			}
+		});
+	}
+
+	/** 補圓石不打擾正在操作的容器或游標上的物品。 */
+	private void scaffoldKeepsInventoryInput(TestKit k) {
+		k.clearInventory();
+		k.onServer(s -> {
+			var p = k.me(s);
+			p.getInventory().setItem(Inventory.SELECTION_SIZE, new ItemStack(Items.COBBLESTONE));
+			p.openMenu(new SimpleMenuProvider((id, inv, _) -> ChestMenu.threeRows(id, inv), Component.literal("Scaffold test")));
+		});
+		check(k.waitUntil(40, mc -> mc.player.containerMenu instanceof ChestMenu
+			&& mc.player.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.COBBLESTONE)), "測試容器和圓石要先同步");
+		k.ctx.runOnClient(mc -> {
+			check(!Bari.preparePathing(_ -> false), "容器開啟時不可交換圓石");
+			check(mc.player.containerMenu instanceof ChestMenu, "應保留使用中的容器");
+			mc.player.closeContainer();
+		});
+		k.ctx.waitTicks(4);
+		k.ctx.runOnClient(mc -> {
+			var menu = mc.player.inventoryMenu;
+			check(mc.player.containerMenu == menu, "測試容器要先關閉");
+			var carried = new ItemStack(Items.STICK);
+			menu.setCarried(carried);
+			try {
+				check(!Bari.preparePathing(_ -> false), "游標有物品時不可交換圓石");
+				check(menu.getCarried() == carried, "應保留游標物品");
+				check(mc.player.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.COBBLESTONE), "圓石應留在主背包");
+			} finally {
+				menu.setCarried(ItemStack.EMPTY);
+			}
+		});
 	}
 
 	/**

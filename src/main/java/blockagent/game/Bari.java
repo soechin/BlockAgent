@@ -3,9 +3,14 @@ package blockagent.game;
 import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
+import baritone.api.pathing.goals.Goal;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /** Baritone 的存取與固定設定(docs/SPEC.md S1.4)。 */
 public final class Bari {
@@ -54,6 +59,25 @@ public final class Bari {
 	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */
 	public static List<net.minecraft.world.item.Item> throwawayItems() {
 		return BaritoneAPI.getSettings().acceptableThrowawayItems.value;
+	}
+
+	/** 在 client thread 換好墊腳方塊，讓 Baritone 第一次計算路徑時就能讀到。 */
+	public static boolean preparePathing(Predicate<ItemStack> reserved) {
+		return BaritoneAPI.getSettings().allowPlace.value
+			&& Inv.stageScaffold(Minecraft.getInstance(), throwawayItems(), reserved);
+	}
+
+	public static void path(Goal goal) {
+		IBaritone baritone = b();
+		if (Minecraft.getInstance().player != null && !goal.isInGoal(baritone.getPlayerContext().playerFeet())) {
+			preparePathing(_ -> false);
+		}
+		baritone.getCustomGoalProcess().setGoalAndPath(goal);
+	}
+
+	public static void mine(Block[] blocks) {
+		preparePathing(_ -> false);
+		b().getMineProcess().mine(blocks);
 	}
 
 	private static blockagent.game.tasks.Task runningTask() {

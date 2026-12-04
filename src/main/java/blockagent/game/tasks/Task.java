@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 import blockagent.game.Agent;
+import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -110,13 +111,13 @@ public abstract class Task {
 
 	/** 恢復時：如果任務還在走路，重新設定剛才的目標(反射會清掉 Baritone 的目標)。 */
 	protected void onResume(Minecraft mc) {
-		if (lastGoal != null && moves()) blockagent.game.Bari.b().getCustomGoalProcess().setGoalAndPath(lastGoal);
+		if (lastGoal != null && moves()) path(lastGoal);
 	}
 
 	/** 用 Baritone 走到某處，並記住目標(恢復時會用到)。 */
 	protected final void path(baritone.api.pathing.goals.Goal goal) {
 		lastGoal = goal;
-		blockagent.game.Bari.b().getCustomGoalProcess().setGoalAndPath(goal);
+		Bari.path(goal);
 	}
 
 	/** 有移動的任務才需要脫困反射(S9.1 unstuck)。 */

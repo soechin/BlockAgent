@@ -16,11 +16,15 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SolidBucketItem;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.block.BaseTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -74,6 +78,54 @@ public final class Inv {
 			if (!s.isEmpty() && pred.test(s)) return i;
 		}
 		return -1;
+	}
+
+	/** 找快捷列或副手上符合清單的物品。 */
+	public static Item hotbarOrOffhand(Player p, List<Item> items) {
+		for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
+			ItemStack stack = p.getInventory().getItem(i);
+			if (!stack.isEmpty() && items.contains(stack.getItem())) return stack.getItem();
+		}
+		ItemStack offhand = p.getOffhandItem();
+		return !offhand.isEmpty() && items.contains(offhand.getItem()) ? offhand.getItem() : null;
+	}
+
+	/** 把一疊墊腳方塊換進快捷列；回傳這次是否做了交換。僅在 client thread 呼叫。 */
+	static boolean stageScaffold(Minecraft mc, List<Item> items, Predicate<ItemStack> reserved) {
+		Player p = mc.player;
+		if (p == null || mc.gameMode == null || p.containerMenu != p.inventoryMenu
+			|| !p.inventoryMenu.getCarried().isEmpty() || hotbarOrOffhand(p, items) != null) return false;
+		int source = find(p, s -> items.contains(s.getItem()));
+		if (source < Inventory.SELECTION_SIZE) return false;
+
+		Inventory inv = p.getInventory();
+		int activeSlot = p.isUsingItem() ? inv.getSelectedSlot() : -1;
+		int target = scaffoldSwapSlot(inv.getNonEquipmentItems(), reserved, activeSlot);
+		if (target < 0) return false;
+		click(mc, p.inventoryMenu, menuSlot(source), target, ContainerInput.SWAP);
+		ItemStack staged = inv.getItem(target);
+		return !staged.isEmpty() && items.contains(staged.getItem());
+	}
+
+	static int scaffoldSwapSlot(List<ItemStack> stacks, Predicate<ItemStack> reserved, int activeSlot) {
+		boolean[] occupied = new boolean[Inventory.SELECTION_SIZE];
+		boolean[] damageable = new boolean[Inventory.SELECTION_SIZE];
+		boolean[] protectedSlot = new boolean[Inventory.SELECTION_SIZE];
+		for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
+			ItemStack stack = stacks.get(i);
+			occupied[i] = !stack.isEmpty();
+			damageable[i] = stack.has(DataComponents.MAX_DAMAGE);
+			protectedSlot[i] = i == activeSlot || damageable[i] || protectsScaffoldSwap(stack) || reserved.test(stack);
+		}
+		return chooseHotbarSwapSlot(occupied, damageable, protectedSlot, -1);
+	}
+
+	private static boolean protectsScaffoldSwap(ItemStack stack) {
+		Item item = stack.getItem();
+		return stack.has(DataComponents.TOOL) || stack.has(DataComponents.WEAPON) || stack.has(DataComponents.BLOCKS_ATTACKS)
+			|| stack.has(DataComponents.FOOD) || item instanceof BucketItem || item instanceof SolidBucketItem
+			|| item instanceof BlockItem block && block.getBlock() instanceof BaseTorchBlock
+			|| stack.is(Items.TOTEM_OF_UNDYING);
 	}
 
 	public static int freeSlots(Player p) {

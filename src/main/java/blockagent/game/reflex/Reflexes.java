@@ -787,7 +787,7 @@ public final class Reflexes {
 	}
 
 	private void path(Goal g) {
-		Bari.b().getCustomGoalProcess().setGoalAndPath(g);
+		Bari.path(g);
 	}
 
 	/**

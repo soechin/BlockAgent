@@ -1,11 +1,46 @@
 package blockagent.game;
 
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.util.Unit;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 快捷列換位與挖掘工具划算度純邏輯測試。 */
 class InvPolicyTest {
+	@BeforeAll
+	static void boot() {
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
+	}
+
+	@Test
+	void scaffoldSwapProtectsSuppliesAndPrefersEmptySlot() {
+		// 單元測試用直接 Holder 提供元件，實際物品的預設元件由遊戲測試驗證。
+		var bucket = new ItemStack(Holder.direct(Items.WATER_BUCKET));
+		var hotbar = new ArrayList<>(Collections.nCopies(Inventory.SELECTION_SIZE, bucket));
+		hotbar.set(0, new ItemStack(Holder.direct(Items.BOW, DataComponentMap.builder()
+			.set(DataComponents.MAX_DAMAGE, 384).set(DataComponents.UNBREAKABLE, Unit.INSTANCE).build())));
+		hotbar.set(1, new ItemStack(Holder.direct(Items.COPPER_TORCH)));
+		hotbar.set(2, new ItemStack(Holder.direct(Items.OAK_PLANKS)));
+
+		assertEquals(2, Inv.scaffoldSwapSlot(hotbar, _ -> false, -1));
+		assertEquals(-1, Inv.scaffoldSwapSlot(hotbar, _ -> false, 2));
+		assertEquals(-1, Inv.scaffoldSwapSlot(hotbar, s -> s.getItem() == Items.OAK_PLANKS, -1));
+
+		hotbar.set(hotbar.size() - 1, ItemStack.EMPTY);
+		assertEquals(hotbar.size() - 1, Inv.scaffoldSwapSlot(hotbar, _ -> false, -1));
+	}
+
 	@Test
 	void worthDiggingRequiresCorrectToolWhenDropsRequireIt() {
 		// 木鎬挖鐵礦：雖然比較快(2.0)，但不合掉落條件，絕不划算

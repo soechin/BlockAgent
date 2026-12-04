@@ -180,7 +180,7 @@ public final class MineTask extends Task {
 		trappedAnchor = null;
 		trappedMined = mined;
 		if (!ensureTool(mc)) return;
-		Bari.b().getMineProcess().mine(blocks.toArray(new Block[0]));
+		Bari.mine(blocks.toArray(new Block[0]));
 	}
 
 	@Override
@@ -295,6 +295,6 @@ public final class MineTask extends Task {
 			return;
 		}
 		if (!ensureTool(mc)) return;
-		Bari.b().getMineProcess().mine(blocks.toArray(new Block[0]));
+		Bari.mine(blocks.toArray(new Block[0]));
 	}
 }

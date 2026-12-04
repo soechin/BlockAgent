@@ -40,7 +40,7 @@ import java.util.Set;
  * 蓋牆或藍圖(Baritone BuilderProcess + 自訂 schematic)。Baritone 只填空氣和可替換方塊，不拆東西(buildIgnoreExisting)。
  * 開始蓋之前，先由上往下清掉擋在位置上的天然花草(S4.4b)，藍圖還會挖掉天然方塊、拆掉自己蓋的舊設計(S4.8c)，
  * 生存模式挖完撿起掉落物；蓋完最後裝門(S4.8a)。
- * 創造模式會在快捷列準備鷹架方塊，讓 Baritone 能往上墊高；蓋完(或失敗)再把自己墊的鷹架拆掉(S4.5a)。
+ * 施工前準備快捷列的鷹架方塊；創造模式蓋完(或失敗)再把任務記錄的鷹架拆掉(S4.5a)。
  */
 public final class BuildTask extends Task {
 	private final String what;
@@ -106,24 +106,12 @@ public final class BuildTask extends Task {
 			&& agent.guard.isNatural(st) && agent.guard.canBreak(level, p).allowed();
 	}
 
-	/** Baritone 可以拿來墊腳的物品(acceptableThrowawayItems)。 */
-	static List<Item> throwawayItems() {
-		return Bari.throwawayItems();
-	}
-
-	/** 快捷列或副手有沒有 Baritone 能墊腳的方塊(Baritone 只從這裡拿，不翻背包)。 */
-	static Item throwawayInHotbar(LocalPlayer p) {
-		List<Item> ok = throwawayItems();
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			if (!s.isEmpty() && ok.contains(s.getItem())) return s.getItem();
-		}
-		ItemStack off = p.getOffhandItem();
-		return !off.isEmpty() && ok.contains(off.getItem()) ? off.getItem() : null;
+	private static Item throwawayInHotbar(LocalPlayer p) {
+		return Inv.hotbarOrOffhand(p, Bari.throwawayItems());
 	}
 
 	static Item scaffoldItem() {
-		List<Item> ok = throwawayItems();
+		List<Item> ok = Bari.throwawayItems();
 		return ok.contains(Items.DIRT) || ok.isEmpty() ? Items.DIRT : ok.getFirst();
 	}
 
@@ -238,8 +226,9 @@ public final class BuildTask extends Task {
 	}
 
 	/** 依最低尚未完成的一層準備快捷列，保留一格給鷹架。使用玩家背包的交換操作。 */
-	private void stageMaterials(Minecraft mc) {
-		if (targets.isEmpty() || mc.player.containerMenu != mc.player.inventoryMenu) return;
+	private void stageMaterials(Minecraft mc, boolean prepareScaffold) {
+		if (targets.isEmpty() || mc.player.containerMenu != mc.player.inventoryMenu
+			|| !mc.player.inventoryMenu.getCarried().isEmpty()) return;
 		var inv = mc.player.getInventory();
 		Set<Item> wanted = new LinkedHashSet<>();
 		Set<Item> unavailable = new HashSet<>();
@@ -259,6 +248,9 @@ public final class BuildTask extends Task {
 			layer = pos.getY();
 			wanted.add(item);
 			if (wanted.size() == 8) break;
+		}
+		if (prepareScaffold && !Creative.isCreative(mc)) {
+			Bari.preparePathing(s -> wanted.contains(s.getItem()));
 		}
 		for (Item item : wanted) {
 			int source = Inv.find(mc.player, stack -> stack.is(item));
@@ -404,10 +396,11 @@ public final class BuildTask extends Task {
 		};
 	}
 
-	private void startBuilder() {
+	private void startBuilder(Minecraft mc) {
 		building = true;
 		workStallSince = agent.tick();
 		Bari.applySettings();
+		stageMaterials(mc, true);
 		Bari.b().getBuilderProcess().build("blockagent-" + name, schematic(), origin);
 	}
 
@@ -421,7 +414,7 @@ public final class BuildTask extends Task {
 			if (throwawayInHotbar(mc.player) == null) Creative.takeIntoHotbar(mc, scaffoldItem(), SCAFFOLD_COUNT);
 			trackScaffold = throwawayInHotbar(mc.player) != null;
 		}
-		stageMaterials(mc);
+		stageMaterials(mc, true);
 	}
 
 	@Override
@@ -667,8 +660,8 @@ public final class BuildTask extends Task {
 			finish(null, "result=" + verb + summary());
 			return;
 		}
-		if (!building) startBuilder();
-		if (agent.tick() % 5 == 0) stageMaterials(mc);
+		if (!building) startBuilder(mc);
+		else if (agent.tick() % 5 == 0) stageMaterials(mc, false);
 		if (n > lastPlaced) {
 			if (lastPlaced >= 0) markProgress();
 			lastPlaced = n;
@@ -736,7 +729,7 @@ public final class BuildTask extends Task {
 		workStallSince = agent.tick();
 		if (cleaning) {
 			cleanTarget = null; // 重新規劃路線
-		} else if (building) startBuilder();
+		} else if (building) startBuilder(mc);
 		else {
 			clearWait = 0;
 			super.onResume(mc);
