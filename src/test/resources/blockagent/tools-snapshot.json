@@ -1649,7 +1649,7 @@
   },
   {
     "name": "harvest",
-    "description": "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
+    "description": "Harvest ripe crops you planted: farmland crops and nether wart (replanted), fruits of your melon or pumpkin stems (stems kept), the growth above your sugar cane, bamboo or cactus (bottom block kept to regrow) and sweet berries (bush kept). Reports harvests per crop and counts of unripe plants and plants of others.",
     "inputSchema": {
       "type": "object",
       "properties": {

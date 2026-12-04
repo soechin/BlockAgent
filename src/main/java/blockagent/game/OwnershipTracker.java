@@ -134,11 +134,10 @@ public final class OwnershipTracker {
 		Long t = selfCaused.get(new Key(dim, p));
 		boolean self = t != null && now() - t <= 40;
 		String blockId = RuleGuard.blockId(state);
-		boolean stemGrew = (state.getBlock() instanceof net.minecraft.world.level.block.StemBlock
-			|| state.getBlock() instanceof net.minecraft.world.level.block.AttachedStemBlock)
-			&& blockagent.game.tasks.FarmTask.sameStem(agent.ledger.ownedBlockId(dim, p), blockId);
-		boolean confirmed = agent.ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || stemGrew);
-		if (!confirmed && !self && !stemGrew && !state.isAir()) agent.observation.onOtherPlaced(pos);
+		// 自己種的藤蔓掛果、竹筍長成竹子：同一株，仍是自己的
+		boolean grew = blockagent.game.tasks.HarvestTask.samePlant(agent.ledger.ownedBlockId(dim, p), blockId);
+		boolean confirmed = agent.ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || grew);
+		if (!confirmed && !self && !grew && !state.isAir()) agent.observation.onOtherPlaced(pos);
 		Placement placement = placements.get(pos);
 		if (placement != null && placement.level() == level) {
 			if (!OwnershipLedger.withinConfirmationWindow(placement.sentTick(), now())) {

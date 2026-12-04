@@ -5,7 +5,7 @@ import blockagent.core.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.mcp.Kv;
-import blockagent.game.tasks.FarmTask;
+import blockagent.game.tasks.HarvestTask;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -382,8 +382,10 @@ public final class Observation {
 			new Group("end_portal", List.of(Blocks.END_PORTAL)),
 			// 終界折躍門：portal action=enter 丟珍珠穿過去
 			new Group("end_gateway", List.of(Blocks.END_GATEWAY)),
-			// 自有且已成熟的農作物(R39)：只列 FarmTask.harvestable 可採收者
-			new Group("ripe_crops", List.of(Blocks.WHEAT, Blocks.CARROTS, Blocks.POTATOES, Blocks.BEETROOTS, Blocks.MELON, Blocks.PUMPKIN)),
+			// 自有且已成熟的農作物(R39)：只列 HarvestTask.harvestable 可採收者；自己種的地獄疙瘩由下面那組改列這裡。
+			// 甘蔗、竹子、仙人掌不列：天然的成片生長，合併掃描的總數會被它們佔滿而擠掉其他組
+			new Group("ripe_crops", List.of(Blocks.WHEAT, Blocks.CARROTS, Blocks.POTATOES, Blocks.BEETROOTS, Blocks.MELON, Blocks.PUMPKIN,
+				Blocks.SWEET_BERRY_BUSH)),
 			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
 			new Group("nether_bricks", List.of(Blocks.NETHER_BRICKS, Blocks.NETHER_BRICK_FENCE, Blocks.NETHER_BRICK_STAIRS)),
 			new Group("spawner", List.of(Blocks.SPAWNER)),
@@ -478,8 +480,10 @@ public final class Observation {
 			if (label == null) continue;
 			// 告示牌只列有寫字的(S3.2a)，空白牌不佔名額
 			if ("sign".equals(label) && signTexts(mc.level, pos) == null) continue;
+			// 自己種的地獄疙瘩不是堡壘線索：熟了改列 ripe_crops，沒熟不列
+			if ("nether_wart".equals(label) && agent.guard.isOwned(mc.level, pos)) label = "ripe_crops";
 			// 農作物只列自有且已成熟、可直接 harvest 的格子(R39)
-			if ("ripe_crops".equals(label) && !FarmTask.harvestable(agent, mc.level, pos, state)) continue;
+			if ("ripe_crops".equals(label) && !HarvestTask.harvestable(agent, mc.level, pos, state)) continue;
 			if (counts.merge(label, 1, Integer::sum) > cap) continue;
 			out.computeIfAbsent(label, k -> new ArrayList<>()).add(pos);
 		}
