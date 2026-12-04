@@ -37,6 +37,7 @@ public final class Bari {
 		s.desktopNotifications.value = false;
 		s.allowBreak.value = true;
 		s.allowPlace.value = true;
+		s.allowSprint.reset();
 		s.exploreForBlocks.reset();
 		s.maxFallHeightNoWater.reset();
 		s.buildInLayers.reset();

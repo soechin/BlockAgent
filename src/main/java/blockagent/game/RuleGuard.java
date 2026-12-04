@@ -525,6 +525,38 @@ public final class RuleGuard {
 	}
 
 	/**
+	 * 拿著 {@code held} 對 {@code target} 按右鍵(S2.1 interact)：先照 {@link #canInteract(Entity)}，再管拴繩。
+	 * 別人柵欄上的拴繩結不碰(原版右鍵會把綁在上面的動物牽走，或把自己牽著的綁上去)；
+	 * 被別的玩家牽著、或綁在別人柵欄上的動物，不拿拴繩(原版會從拴繩結搶過來)或剪刀(原版會剪斷拴繩)去動。
+	 */
+	public Verdict canInteract(Entity target, ItemStack held) {
+		Verdict v = canInteract(target);
+		if (!v.allowed()) return v;
+		if (target instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot) return canTieLeash(knot.level(), knot.getPos());
+		if (!(held.is(Items.LEAD) || held.is(Items.SHEARS)) || !(target instanceof net.minecraft.world.entity.Leashable l) || !l.isLeashed()) {
+			return Verdict.ALLOW;
+		}
+		Entity holder = l.getLeashHolder();
+		if (holder instanceof Player owner && owner != Minecraft.getInstance().player && held.is(Items.SHEARS)) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "player " + owner.getName().getString() + " is leading this "
+				+ describe(target) + "; cannot cut the lead");
+		}
+		if (holder instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && !canTieLeash(knot.level(), knot.getPos()).allowed()) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, describe(target) + " is tied to someone else's fence at " + Fmt.pos(knot.getPos())
+				+ "; cannot take or cut its lead");
+		}
+		return Verdict.ALLOW;
+	}
+
+	/** 拴繩只綁在自己或天然的柵欄上(拴繩結、被綁的動物都算那座柵欄的一部分)。 */
+	public Verdict canTieLeash(Level level, BlockPos fence) {
+		BlockState st = level.getBlockState(fence);
+		if (isNatural(st) || isOwned(level, fence)) return Verdict.ALLOW;
+		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "the fence at " + Fmt.pos(fence) + " is someone else's (" + shortId(st)
+			+ "); cannot tie or untie leads there", "tie leads only to fences you placed yourself");
+	}
+
+	/**
 	 * 手上的工具對這格按右鍵，原版會不會改變方塊(S7.3c)：斧頭、鏟子、鋤頭(BLOCK_TRANSFORMER)，
 	 * 打火石點燃營火、蠟燭、TNT，骨粉催熟，蜂巢上蠟，染料/墨囊/蜂巢塗告示牌，剪刀和玻璃瓶採蜂箱，
 	 * 桶子和瓶子裝倒煉藥鍋。天然方塊和自己的方塊由呼叫端放行。

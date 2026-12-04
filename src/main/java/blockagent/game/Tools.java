@@ -30,6 +30,7 @@ import blockagent.game.tasks.EatTask;
 import blockagent.game.tasks.EnchantTask;
 import blockagent.game.tasks.FarmTask;
 import blockagent.game.tasks.HarvestTask;
+import blockagent.game.tasks.HerdTask;
 import blockagent.game.tasks.PlantTask;
 import blockagent.game.tasks.FishTask;
 import blockagent.game.tasks.FollowTask;
@@ -405,6 +406,63 @@ public final class Tools {
 		if (!crystals.isEmpty()) hints.add("hunt does not shoot end crystals; clear them first with shoot (get_surroundings lists end_crystal)");
 		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
 		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
+	}
+
+	/** herd：找動物、看圍欄的門與柱子、挑引導方式，擋下一定做不到的情況。 */
+	private static ToolResult herd(Agent a, Minecraft mc, String type, AreaInspection.Region region, int count, HerdTask.Method asked,
+								   boolean tie, boolean replace) {
+		LocalPlayer p = mc.player;
+		Identifier id = Identifier.tryParse(type);
+		if (id == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(id)) throw new Args.BadArgument("unknown entity type: " + type);
+		String shortType = id.getPath();
+		BlockPos min = region.min(), max = region.max();
+		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
+		var box = new blockagent.core.HerdPlan.Pen(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
+		var middle = new net.minecraft.world.phys.Vec3((min.getX() + max.getX() + 1) / 2.0, min.getY(), (min.getZ() + max.getZ() + 1) / 2.0);
+		if (p.position().distanceTo(middle) > HerdTask.MAX_PEN_DISTANCE) {
+			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
+				"goto near the pen first");
+		}
+		HerdTask.Pen pen = HerdTask.inspect(a, mc.level, box, p.blockPosition());
+		HerdTask.Survey s = HerdTask.survey(mc, type, pen, java.util.Set.of());
+		Kv found = Kv.of().put("inside", s.penned().size()).putIf(!s.skipped().isEmpty(), "skipped", Kv.counts(s.skipped()));
+		if (s.candidates().isEmpty()) {
+			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("target", shortType).put("range", HerdTask.SEARCH_RANGE).add(found),
+				"no " + shortType + " to bring in nearby", "skipped= counts animals left alone (pets, led or tied by others); "
+					+ "look around with get_surroundings");
+		}
+		var lure = HerdTask.lure(s.candidates().getFirst());
+		boolean hasFood = lure != null && Inv.countWithOffhand(p, lure) > 0;
+		int leads = Inv.countWithOffhand(p, Items.LEAD);
+		HerdTask.Method method = asked != null ? asked : hasFood || leads == 0 ? HerdTask.Method.FOOD : HerdTask.Method.LEAD;
+		Kv pre = Kv.of().put("target", shortType).put("method", method.name().toLowerCase(java.util.Locale.ROOT));
+		if (method == HerdTask.Method.FOOD) {
+			if (lure == null) {
+				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, pre, shortType + " does not follow food held in hand", "use method=lead");
+			}
+			if (!hasFood) {
+				List<String> foods = BuiltInRegistries.ITEM.stream().filter(i -> lure.test(new ItemStack(i))).limit(3).map(Inv::id).toList();
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS, pre.put("food", String.join(",", foods)),
+					"no food in inventory that " + shortType + " follows", "carry one of food=, or bring leads and use method=lead");
+			}
+		} else if (leads == 0) {
+			return missingItem(Items.LEAD, 0, 1);
+		}
+		if (tie && pen.post() == null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence post of yours on the pen edge or inside to tie leads to",
+				"place a fence of your own on the pen edge, or omit tie to close the gate on them instead");
+		}
+		if (!tie && pen.gate() == null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence gate on a side of the pen (corners do not count)",
+				"put a fence gate on a side of the pen, or use method=lead tie=true with a fence post of yours");
+		}
+		if (pen.gate() != null && pen.spot() == null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "nowhere to stand inside the pen",
+				"from/to must be the inside of the pen at standing height (one above the floor)");
+		}
+		pre.put("candidates", s.candidates().size()).add(found).putIf(pen.gate() != null, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()))
+			.putIf(tie, "post", pen.post() == null ? null : Fmt.pos(pen.post()));
+		return a.tasks.start(new HerdTask(a, mc.level, type, pen, method, lure, count, tie, s.penned()), replace, pre.toString());
 	}
 
 	/** 交易的距離上限：村民會在村子裡走動，跟 smithing 找工作站一樣 32 格內。 */
@@ -1460,11 +1518,32 @@ public final class Tools {
 					Entity e = resolveEntity(mc, target, 48, x -> x != mc.player);
 					if (e == null || !e.isAlive()) return entityNotFound(target, 48);
 					if (item != null && Inv.count(mc.player, item) == 0) return missingItem(item, 0, 1);
-					var v = a.guard.canInteract(e);
+					var v = a.guard.canInteract(e, item == null ? ItemStack.EMPTY : new ItemStack(item));
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
 					return a.tasks.start(new UseEntityTask(a, e, item), g.bool("replace", false),
 						Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()).toString());
 				});
+			});
+		taskTool(t, a, "herd", "Bring nearby untamed animals of one type into a pen. method=food walks them in holding a food they "
+				+ "follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method=lead puts leads on "
+				+ "them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or "
+				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post of yours "
+				+ "on the pen instead, and works without a gate. from/to = inside of the pen at the animals' standing height. Reports "
+				+ "brought, and lost= reasons for those that did not make it. Pets and animals led or tied by others are left alone.",
+			Hints.ACTION, area(Schema.object()).string("target", "Animal type, e.g. sheep", true)
+				.integer("count", null, false).range(1, HerdTask.MAX_COUNT).def(2)
+				.enumString("method", "Default food when you carry one it follows, else lead", false, "food", "lead")
+				.bool("tie", null, false).def(false),
+			args -> {
+				Args g = new Args(args);
+				String type = norm(g.str("target"));
+				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
+				region.volume(); // 太大的區域會卡住 client thread(H12)
+				int count = g.integer("count", 2, 1, HerdTask.MAX_COUNT);
+				HerdTask.Method method = g.has("method") ? HerdTask.Method.valueOf(g.str("method").toUpperCase(java.util.Locale.ROOT)) : null;
+				boolean tie = g.bool("tie", false);
+				if (tie && method == HerdTask.Method.FOOD) throw new Args.BadArgument("tie=true needs method=lead");
+				return act(a, mc -> herd(a, mc, type, region, count, tie ? HerdTask.Method.LEAD : method, tie, g.bool("replace", false)));
 			});
 		taskTool(t, a, "mount", "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. "
 				+ "Tamed horses (anyone's, yours too), villagers and wandering traders are blocked.",
@@ -1942,10 +2021,13 @@ public final class Tools {
 		if (a.tracker.placementPending(p)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.BUSY, at, "still confirming a block change here"));
 		}
+		// 牽著動物點柵欄：伺服器把牠們綁上去，客戶端原版只回 PASS(javap 26.3 FenceBlock.useWithoutItem)
+		int leading = st.is(net.minecraft.tags.BlockTags.FENCES) ? net.minecraft.world.entity.Leashable.leashableLeashedTo(mc.player).size() : 0;
 		long mark = a.guard.blockMark();
 		var r = Moves.useOn(mc, p, Moves.faceToward(mc.player, p));
 		var blocked = a.guard.blockedAfter(mark);
 		if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint()));
+		if (leading > 0) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK used").add(at).put("tying", leading)));
 		if (!r.consumesAction()) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "right-click had no effect"));
 		}

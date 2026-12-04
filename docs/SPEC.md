@@ -11,7 +11,7 @@
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `16.0`。
-  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原。
+  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原。
 - **尋路與工具 Mixin**：
   - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有非天然方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
   - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
@@ -28,10 +28,10 @@
 | 入口 | 檢查內容 |
 |---|---|
 | `startDestroyBlock`、`continueDestroyBlock`、`destroyBlock` | 方塊破壞權限(§2.2) |
-| `useItemOn` | 方塊放置(含蹲下與多格方塊)、工具轉換方塊、生火(§2.3)；一般右鍵可使用門/容器/工作台及安全的床。原版會在使用時破壞的床一律擋下 |
+| `useItemOn` | 方塊放置(含蹲下與多格方塊)、工具轉換方塊、生火(§2.3)；一般右鍵可使用門/柵欄門/容器/工作台及安全的床。原版會在使用時破壞的床一律擋下；牽著動物點柵欄(原版不看手上拿什麼都會綁上去)只限自己或天然的柵欄 |
 | `useItem` | 桶子裝取/傾倒(比照破壞/放置，含水方塊兩格同檢、倒岩漿加檢生火)；投射物與丟擲物路線檢查(§2.5) |
 | `attack`、`piercingAttack` | 受保護生物與揮砍範圍檢查；近戰終界水晶加驗爆炸(§2.5) |
-| `interact` | 禁止改變玩家或寵物狀態的互動；村民與流浪商人只放行 `trade` 空手開交易畫面的那一下，其他互動(含空手右鍵)一律禁止 |
+| `interact` | 禁止改變玩家或寵物狀態的互動；村民與流浪商人只放行 `trade` 空手開交易畫面的那一下，其他互動(含空手右鍵)一律禁止；別人柵欄上的拴繩結不碰，被別的玩家牽著或綁在別人柵欄上的動物不拿拴繩或剪刀去動 |
 | `handleContainerInput` | 僅擋創造模式複製(`ContainerInput.CLONE`) |
 | `handleCreativeModeItemAdd`、`handleCreativeModeItemDrop` | `Drop` 一律擋下；`Add` 僅在創造模式 `creative_take` 放行 |
 
@@ -84,6 +84,7 @@
 - **交易**：`trade` 只對成年、有職業(非傻子)、沒在睡覺的村民與流浪商人開工，空手開交易畫面，結束、失敗或被反射打斷都關畫面；換到一半沒貨、付款或背包不夠時回報已換次數與 `stopped`，一次都沒換到才回 `INVALID_ARGUMENT`/`MISSING_MATERIALS`。
 - **種植**：`plant` 開工前逐格以原版 `canSurvive` 與 §2.3 放置檢查決定能不能種，略過的格子依原因回報；2x2 樹苗有一格不能種就整組略過；身上不夠時只種前面幾株(2x2 整組計)，一株都種不了才回 `MISSING_MATERIALS`，沒有格子能種回 `INVALID_ARGUMENT`。
 - **收成**：`harvest` 只收帳本裡自己種的作物(甘蔗、竹子、仙人掌以自己種的底格判定)：耕地作物與地獄疙瘩成熟才挖並補種，西瓜/南瓜只採相連自有藤蔓的果實，直立作物只挖底格以上、留底格，甜莓叢右鍵採收留植株；範圍內沒有可收的回 `NOT_FOUND`。
+- **引導動物進圍欄**：`herd` 只帶未馴服、沒被別人牽著或綁著的動物，手持原版引誘食物或用拴繩照牠們的步調走；從圍欄邊上的柵欄門進出、放開後關門，`tie=true` 只綁在自己的柵欄柱上；一隻都沒帶進去回 `PATH_BLOCKED` 並附各隻跟丟原因。
 - **以物易物**：`barter` 只對 16 格內成年、不生氣的豬布林開工；沒穿金甲(`piglin_safe_armor`)就先從背包穿一件，背包也沒有回 `MISSING_MATERIALS`。拿金錠右鍵一次給一個，等牠丟出回禮撿回再給下一個，全程不攻擊豬布林；剛穿上金甲的 2 秒內自衛反射不對沒打過自己的豬布林出手。豬布林生氣、走掉、不收、金錠用完或背包滿時停下回報已給數量與 `stopped`，一個都沒給出才回錯誤。
 - **釣魚**：以可達岸位與可見水面成對挑選；主動操作最短時限 10 秒，時限到停止新拋竿，已有漁獲回報收穫、零漁獲回 `TIMEOUT`。
 - **隧道照明**：開工回報全暗路段火把估計；放置失敗或逾時回報未照亮座標。
