@@ -109,6 +109,11 @@ class LauncherConfigTest(unittest.TestCase):
             res = subprocess.run([str(ROOT / "bin/blockagent"), "--dry-run"], capture_output=True, text=True, env=env)
             self.assertEqual(0, res.returncode, res.stderr + res.stdout)
             self.assertIn("player=claude:claude-haiku-5-5 planner=codex:gpt-6.2-sol", res.stdout)
+            self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8", res.stdout)
+            settings = json.loads((home / "claude" / "settings.json").read_text(encoding="utf-8"))
+            session_hooks = settings["hooks"]["SessionStart"]
+            self.assertEqual("compact", session_hooks[0]["matcher"])
+            self.assertIn("compact-hook", session_hooks[0]["hooks"][0]["command"])
             mcp = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
             planner_cfg = mcp["mcpServers"]["planner"]
             self.assertEqual(["-I", str(ROOT / "bin/blockagent-planner"), "codex", "gpt-6.2-sol", "48800"],
@@ -117,13 +122,24 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertEqual("b" * 64, planner_cfg["env"]["BLOCKAGENT_PLAN_TOKEN"])
             self.assertNotIn("BLOCKAGENT_HOME", planner_cfg["env"])
 
-            # --planner none 覆蓋個人設定檔
+            # --planner none 覆蓋個人設定檔，並可覆寫自動壓縮百分比
             res_none = subprocess.run([str(ROOT / "bin/blockagent"), "--planner", "none", "--dry-run"],
-                                      capture_output=True, text=True, env=env)
+                                      capture_output=True, text=True,
+                                      env=dict(env, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="12"))
             self.assertEqual(0, res_none.returncode, res_none.stderr + res_none.stdout)
             self.assertIn("player=claude:claude-haiku-5-5 planner=none", res_none.stdout)
+            self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=12", res_none.stdout)
             mcp_none = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
             self.assertNotIn("planner", mcp_none["mcpServers"])
+
+    def test_compact_hook_outputs_valid_session_start_json(self):
+        res = subprocess.run([str(ROOT / "bin/compact-hook")], capture_output=True, text=True)
+        self.assertEqual(0, res.returncode, res.stderr)
+        payload = json.loads(res.stdout)
+        hook_out = payload["hookSpecificOutput"]
+        self.assertEqual("SessionStart", hook_out["hookEventName"])
+        self.assertIn("memory_read", hook_out["additionalContext"])
+        self.assertIn("plan", hook_out["additionalContext"])
 
     def test_codex_config_supports_claude_planner(self):
         with tempfile.TemporaryDirectory() as tmp:

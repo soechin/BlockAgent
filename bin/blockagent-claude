@@ -4,8 +4,9 @@
 #   blockagent-claude            以互動模式啟動(A1.3)
 #   blockagent-claude --dry-run  只印出要執行的指令和產生的設定檔
 # 環境變數：
-#   BLOCKAGENT_CLAUDE_MODEL=…     遊玩模型(預設見 bin/models.json)
-#   BLOCKAGENT_PLANNER_MODEL=…    規劃模型(預設不開；支援同 CLI 模型名、簡稱或 codex:<模型> 跨 CLI，S11.7)
+#   BLOCKAGENT_CLAUDE_MODEL=…          遊玩模型(預設見 bin/models.json)
+#   BLOCKAGENT_PLANNER_MODEL=…         規劃模型(預設不開；支援同 CLI 模型名、簡稱或 codex:<模型> 跨 CLI，S11.7)
+#   CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=…  自動壓縮門檻百分比(預設 8，1M 視窗約 8 萬 token)
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 DRY=0
@@ -72,18 +73,30 @@ ALLOWED="mcp__blockagent"
 [ -n "$planner_model" ] && ALLOWED="mcp__blockagent,mcp__planner__request_plan"
 
 # 第二道防線：就算 --tools "" 的行為改了，這些內建工具也會被拒絕。
-# Stop hook 的路徑可能有空白或引號：用 Python 先做 shell 引號再做 JSON 跳脫(L3)
+# Hook 路徑可能有空白或引號：用 Python 先做 shell 引號再做 JSON 跳脫(L3)
 python3 -I -c 'import json, shlex, sys
 print(json.dumps({
   "permissions": {
-    "allow": sys.argv[2].split(","),
+    "allow": sys.argv[3].split(","),
     "deny": ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
              "WebFetch", "WebSearch", "Agent", "Task", "Skill", "TodoWrite"],
     "defaultMode": "dontAsk"
   },
-  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": shlex.quote(sys.argv[1])}]}]}
-}, indent=2, ensure_ascii=False))' "$BA_BIN/stop-hook" "$ALLOWED" > "$CONF/settings.json"
+  "hooks": {
+    "Stop": [{"hooks": [{"type": "command", "command": shlex.quote(sys.argv[1])}]}],
+    "SessionStart": [{"matcher": "compact", "hooks": [{"type": "command", "command": shlex.quote(sys.argv[2])}]}]
+  }
+}, indent=2, ensure_ascii=False))' "$BA_BIN/stop-hook" "$BA_BIN/compact-hook" "$ALLOWED" > "$CONF/settings.json"
 
+# 1M 視窗預設等到 ~83–95% 才壓縮；提早到 8%(約 8 萬 token，對齊 Codex 6 萬門檻)，可用環境變數覆寫
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-8}"
+case "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" in
+	*[!0-9]*|"") die "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 必須是 1 到 100 的整數：$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" ;;
+esac
+if [ "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" -lt 1 ] || [ "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" -gt 100 ]; then
+	die "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 必須是 1 到 100 的整數：$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+fi
+export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 export MCP_TOOL_TIMEOUT=150000
 # 開場白放在最前面：--tools、--allowedTools 會吃掉後面所有不是選項的參數
 set -- claude
@@ -116,6 +129,7 @@ fi
 if [ "$DRY" = 1 ]; then
 	printf 'cd %s\n' "$WORKDIR"
 	printf '%s\n' "MCP_TOOL_TIMEOUT=$MCP_TOOL_TIMEOUT"
+	printf '%s\n' "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
 	printf '%s' "exec"; for a in "$@"; do printf " '%s'" "$a"; done; printf '\n'
 	printf '%s\n' "--- $CONF/settings.json"; cat "$CONF/settings.json"
 	exit 0

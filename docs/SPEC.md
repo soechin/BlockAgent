@@ -200,7 +200,7 @@ stateDiagram-v2
 - **CLI 隔離紅線**(實作見 `bin/`，以 `./gradlew cliTest` 驗證)：
   - Claude Code 與 Codex 僅能使用 `blockagent` 工具(及啟用時的 `request_plan`)，完全隔絕本機檔案讀寫、本機命令執行與網路存取。
   - 啟動前比對 `bin/cli-versions.json`(版本不符警告)與 `bin/codex-tools.snapshot`(出現快照以外工具直接拒絕啟動)。
-  - 互動模式自動送出 `prompts/kickoff.md`；Claude Code 掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
+  - 互動模式自動送出 `prompts/kickoff.md`；Claude Code 掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合、預設 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8` 提早壓縮並掛載 `bin/compact-hook`(`SessionStart` `compact` matcher)於壓縮後提醒接回記憶與計畫，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
   - Codex 殘餘風險與限制：`apply_patch` 拿不掉，靠 `sandbox_mode="read-only"` 與 `approval_policy="never"` 擋寫入(升級必跑 `cliTest`)；無可用 Stop hook(靠提示詞持續 `wait_events`)；須帶 `--no-daemon` 避免常駐程序沿用舊遊戲 token。
 - **統一入口與模型設定(`bin/blockagent`、`bin/models.json`)**：`bin/models.json` 為預設模型與簡稱(`haiku`、`sonnet`、`terra`、`sol`)的唯一出處；`~/.blockagent/cli.json`(選填，欄位 `player`/`planner`)保存個人預設組合。優先序為命令列參數 ＞ 環境變數 ＞ 個人檔 ＞ `bin/models.json`。`bin/blockagent` 依解析結果分派至 `bin/blockagent-claude` 或 `bin/blockagent-codex`，並支援跨 CLI 搭配規劃模型(如 `claude` 遊玩配 `codex` 規劃)。
 - **非同步規劃(`bin/blockagent-planner`)**：預設不開，遊玩模型以 `plan(action=set)` 處理短期與現場規劃；指定規劃模型(`--planner`、`~/.blockagent/cli.json` 或 `BLOCKAGENT_PLANNER_MODEL`，支援簡稱與 `codex:<模型>`/`claude:<模型>` 跨 CLI 指定)才啟用。使用獨立 `plan_token` 呼叫 `GET /plan/context`(含可用工具、記憶、遊戲進度、目前計畫、近期任務、近期問題、近期公開聊天、自身狀態與周圍環境摘要)與 `POST /plan/result`(與 MCP token 互斥，規劃程序無權操作遊戲)，規劃單次逾時 120 秒。送出結果遇暫時性錯誤時用同一 `request_id` 重試，同一結果只套用一次。未收到結案事件時可用 `request_plan(request_id=…)` 補查目前程序的最近 16 筆結果與送達狀態。耗時與用量記於 `blockagent-planner-usage.jsonl`。

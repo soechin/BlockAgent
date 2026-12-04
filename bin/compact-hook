@@ -1,0 +1,4 @@
+#!/bin/sh
+# Claude Code 的 SessionStart(compact) hook(docs/SPEC.md §9)：
+# 自動壓縮完成後提醒 AI 先讀回世界記憶、目前計畫與自身狀態再繼續遊玩。
+printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"對話脈絡剛完成壓縮。請先呼叫 memory_read、plan 與 get_self 接回目前狀態與目標(若需要重新校準大方向且有 request_plan 可呼叫它)，接著繼續行動或用 wait_events 等待，不要結束回合。"}}'

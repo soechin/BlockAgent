@@ -160,7 +160,7 @@ test {
 tasks.register('pythonTest', Exec) {
 	inputs.dir('src/test/python')
 	inputs.files('bin/blockagent', 'bin/models.json', 'bin/blockagent-claude', 'bin/blockagent-codex',
-		'bin/codex-config', 'bin/blockagent-planner', 'bin/codex-restrictions.toml', 'bin/python311')
+		'bin/codex-config', 'bin/compact-hook', 'bin/blockagent-planner', 'bin/codex-restrictions.toml', 'bin/python311')
 	outputs.upToDateWhen { false }
 	environment 'PYTHONDONTWRITEBYTECODE', '1'
 	commandLine 'sh', '-c', 'py="$(bin/python311)" && exec "$py" -m unittest discover -s src/test/python'
