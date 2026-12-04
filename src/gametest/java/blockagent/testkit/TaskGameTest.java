@@ -77,6 +77,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("harvest_berries_and_wart", this::harvestBerriesAndWart);
 			arena.test("harvest_cactus_keeps_base", this::harvestCactusKeepsBase);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
+			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
+			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
 			arena.test("tool_match_break", this::toolMatchBreak);
@@ -573,6 +575,74 @@ public class TaskGameTest implements FabricClientGameTest {
 			return true;
 		}), "自家那區每格都應被照亮：" + text);
 		System.out.println("[ok] light_area 照亮自家地板，不在別人的建物上插火把");
+	}
+
+	/**
+	 * herd 手持小麥把 2 隻羊從 10 格外帶進有柵欄門的圍欄：走出門並關上後，羊都在圍欄裡、自己在門外，過一會兒也沒跑出來。
+	 * 簡化：平地上用指令圍的 4x5 圍欄，柵欄與門不是自己放的(柵欄門照一般門使用)；附近沒有其他動物。
+	 */
+	private void herdSheepThroughGate(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(5, 0, -2), to = c.offset(8, 0, 2), gate = c.offset(4, 0, 0);
+		int y = c.getY();
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() - 3) + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() + 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 3) + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 4) + " " + y + " " + (c.getZ() + 2) + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() + 9) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 2) + " minecraft:oak_fence");
+		k.cmd("setblock " + TestKit.pos(gate) + " minecraft:oak_fence_gate[facing=west]");
+		int[] ids = k.server.computeOnServer(s -> new int[]{
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
+		k.give("minecraft:wheat", 2);
+		k.ctx.waitTicks(10);
+		String text = finishTask(k, 150, k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
+			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		java.util.function.Predicate<net.minecraft.server.MinecraftServer> sheepInside = s -> {
+			for (int id : ids) {
+				var e = s.overworld().getEntity(id);
+				if (e == null) return false;
+				BlockPos b = e.blockPosition();
+				if (b.getX() < from.getX() || b.getX() > to.getX() || b.getZ() < from.getZ() || b.getZ() > to.getZ()) return false;
+			}
+			return true;
+		};
+		check(text.contains("brought=2"), "應帶進 2 隻羊：" + text);
+		check(k.server.computeOnServer(sheepInside::test), "兩隻羊都應在圍欄裡：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> mc.player.getX() < gate.getX() + 1), "自己應在圍欄外：" + text);
+		k.ctx.waitTicks(TestKit.ticks(5));
+		check(k.server.computeOnServer(sheepInside::test), "關門後羊不該跑出來");
+		System.out.println("[ok] herd 用小麥把羊帶進圍欄並關門");
+	}
+
+	/**
+	 * herd(method=lead, tie=true)：附近有一匹馴服的馬和一匹野馬，只牽野馬、綁到自己的柵欄柱上，馴服的馬碰都不碰。
+	 * 簡化：沒有圍欄，只有一根自己的柵欄柱(用 markOwned 標記)當拴馬樁；馬沒有鞍，也沒有其他動物。
+	 */
+	private void herdLeadTieSkipsPet(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos post = c.offset(6, 0, 0);
+		k.setBlock(post, Blocks.OAK_FENCE.defaultBlockState());
+		int[] ids = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			var pet = net.minecraft.world.entity.EntityTypes.HORSE.spawn(lvl, c.offset(-2, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			pet.setTamed(true);
+			var wild = net.minecraft.world.entity.EntityTypes.HORSE.spawn(lvl, c.offset(-7, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			return new int[]{pet.getId(), wild.getId()};
+		});
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(post, mc.level.getBlockState(post)));
+		k.give("minecraft:lead", 2);
+		String text = finishTask(k, 120, k.ai.call(k.ctx, "herd", args("target", "horse", "count", 1, "method", "lead", "tie", true,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -1)), "to", blockagent.game.Fmt.pos(c.offset(7, 0, 1)))));
+		check(text.contains("brought=1"), "應把野馬綁上柱子：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable l
+			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(post)),
+			"野馬應綁在自己的柵欄柱上：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l && !l.isLeashed()),
+			"馴服的馬不該被牽：" + text);
+		System.out.println("[ok] herd 用拴繩把野馬綁上自己的柱子，不碰馴服的馬");
 	}
 
 	/**

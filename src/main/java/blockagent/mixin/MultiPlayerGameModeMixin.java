@@ -125,6 +125,15 @@ public abstract class MultiPlayerGameModeMixin {
 					return;
 				}
 			}
+			// 牽著動物時點柵欄，原版(FenceBlock.useWithoutItem、LeadItem.useOn)不看手上拿什麼都會把牠們綁上去(S2.1)
+			if (targetState.is(net.minecraft.tags.BlockTags.FENCES) && !net.minecraft.world.entity.Leashable.leashableLeashedTo(player).isEmpty()) {
+				var tie = a.guard.canTieLeash(mc.level, target);
+				if (!tie.allowed()) {
+					a.guard.reportBlocked("tie_leash", tie);
+					cir.setReturnValue(InteractionResult.FAIL);
+					return;
+				}
+			}
 			// 沒蹲下且用主手點門、箱子、床這類方塊，原版先執行 useWithoutItem，手上的方塊或工具不會作用；
 			// 副手(OFF_HAND)原版會跳過 useWithoutItem 直接執行 stack.useOn，所以 handActs 必為 true(Fail-closed)
 			boolean handActs = sneaking || hand != InteractionHand.MAIN_HAND || !blockagent$isInteractive(targetState, target);
@@ -307,7 +316,7 @@ public abstract class MultiPlayerGameModeMixin {
 									 CallbackInfoReturnable<InteractionResult> cir) {
 		Agent a = Agent.get();
 		if (a == null || !a.guard.active()) return;
-		RuleGuard.Verdict v = a.guard.canInteract(target);
+		RuleGuard.Verdict v = a.guard.canInteract(target, player.getItemInHand(hand));
 		if (!v.allowed()) {
 			a.guard.reportBlocked("interact_entity", v);
 			cir.setReturnValue(InteractionResult.FAIL);
