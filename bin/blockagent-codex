@@ -22,10 +22,20 @@ case "${1:-}" in
 	--test-exec) TEST_PROMPT="${2:?}" ;;
 esac
 
+planner_spec="$(python3 -I "$BA_BIN/blockagent" --resolve-planner codex "${BLOCKAGENT_PLANNER_MODEL:-}")" || exit 1
+planner_cli=""
+if [ -n "$planner_spec" ]; then
+	planner_cli="${planner_spec%%:*}"
+fi
+
 wait_runtime
 BLOCKAGENT_PLAN_TOKEN="$(plan_token)"
 export BLOCKAGENT_PLAN_TOKEN
 prepare_workdir
+if [ "$planner_cli" = "claude" ]; then
+	mkdir -p "$BA_HOME/claude"
+	chmod 700 "$BA_HOME/claude"
+fi
 umask 077
 "$BA_BIN/codex-config" "$BLOCKAGENT_PORT" "${BLOCKAGENT_TEST_PROVIDER_TOML:-}" > "$CODEX_HOME/config.toml"
 
@@ -52,4 +62,7 @@ if [ "$DRY" = 1 ]; then
 fi
 
 check_version codex "$(codex --version 2>/dev/null || echo unknown)"
+if [ "$planner_cli" = "claude" ]; then
+	check_version claude "$(claude --version 2>/dev/null || echo unknown)"
+fi
 exec "$@"

@@ -1,0 +1,145 @@
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+LOADER = importlib.machinery.SourceFileLoader("blockagent_launcher", str(ROOT / "bin/blockagent"))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+launcher = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(launcher)
+
+
+class LauncherConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.models = launcher.load_models()
+
+    def test_loads_repo_models_and_parses_specs(self):
+        self.assertEqual(("claude", "claude-haiku-5-5"), launcher.parse_spec("haiku", self.models))
+        self.assertEqual(("codex", "gpt-6.2-sol"), launcher.parse_spec("sol", self.models))
+        self.assertEqual("claude-haiku-5-5", launcher.resolve_player_for_cli("claude", "", self.models))
+        self.assertEqual("gpt-6.1-terra", launcher.resolve_player_for_cli("codex", "", self.models))
+        self.assertEqual(("codex", "gpt-6.2-sol"), launcher.parse_spec("codex:gpt-6.2-sol", self.models))
+        self.assertEqual(("claude", "claude-opus-5"), launcher.parse_spec("claude-opus-5", self.models, default_cli="claude"))
+        self.assertEqual(("", ""), launcher.parse_spec("none", self.models, default_cli="claude", allow_none=True))
+        self.assertEqual(("", ""), launcher.parse_spec("", self.models, default_cli="claude", allow_none=True))
+
+    def test_rejects_invalid_specs(self):
+        for bad in ("", "claude", "codex", "unknown-model", "gemini:x", "claude:bad model", "codex:" + "a" * 101):
+            with self.assertRaises(launcher.ConfigError):
+                launcher.parse_spec(bad, self.models)
+        with self.assertRaises(launcher.ConfigError):
+            launcher.resolve_player_for_cli("claude", "sol", self.models)
+        with self.assertRaises(launcher.ConfigError):
+            launcher.resolve_player_for_cli("codex", "haiku", self.models)
+
+    def test_models_file_rejects_missing_cli_or_bad_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_codex = Path(tmp, "missing-codex.json")
+            missing_codex.write_text(json.dumps({
+                "player": "haiku",
+                "aliases": {"haiku": "claude:claude-haiku-5-5"},
+            }), encoding="utf-8")
+            with self.assertRaises(launcher.ConfigError):
+                launcher.load_models(missing_codex)
+
+            bad_alias = Path(tmp, "bad-alias.json")
+            bad_alias.write_text(json.dumps({
+                "player": "haiku",
+                "aliases": {"haiku": "claude-haiku-5-5", "terra": "codex:gpt-6.1-terra"},
+            }), encoding="utf-8")
+            with self.assertRaises(launcher.ConfigError):
+                launcher.load_models(bad_alias)
+
+    def test_user_config_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp, "missing.json")
+            self.assertEqual({}, launcher.load_user_config(missing))
+
+            valid = Path(tmp, "cli.json")
+            valid.write_text(json.dumps({"player": "haiku", "planner": "sol"}), encoding="utf-8")
+            self.assertEqual({"player": "haiku", "planner": "sol"}, launcher.load_user_config(valid))
+
+            for bad_content in ("{not json", "[]", json.dumps({"unknown": "x"}), json.dumps({"player": 123})):
+                bad = Path(tmp, "bad.json")
+                bad.write_text(bad_content, encoding="utf-8")
+                with self.assertRaises(launcher.ConfigError):
+                    launcher.load_user_config(bad)
+
+    def test_precedence_cli_over_env_over_user_over_repo(self):
+        user_cfg = {"player": "haiku", "planner": "sol"}
+        # 1) 只靠個人設定檔
+        opts = launcher.parse_args([])
+        self.assertEqual(("claude", "claude-haiku-5-5", "codex", "gpt-6.2-sol"),
+                         launcher.resolve_launch(opts, {}, self.models, user_cfg))
+        # 2) 環境變數蓋過個人設定檔
+        env = {"BLOCKAGENT_PLAYER": "terra", "BLOCKAGENT_PLANNER": "sonnet"}
+        self.assertEqual(("codex", "gpt-6.1-terra", "claude", "claude-sonnet-5-5"),
+                         launcher.resolve_launch(opts, env, self.models, user_cfg))
+        # 3) 命令列參數蓋過環境變數，包含 --planner none 關閉規劃
+        cli_opts = launcher.parse_args(["--player", "haiku", "--planner", "none"])
+        self.assertEqual(("claude", "claude-haiku-5-5", "", ""),
+                         launcher.resolve_launch(cli_opts, env, self.models, user_cfg))
+        # 4) 舊環境變數向下相容
+        legacy_env = {"BLOCKAGENT_CLAUDE_MODEL": "claude-sonnet-5-5", "BLOCKAGENT_PLANNER_MODEL": "sol"}
+        self.assertEqual(("claude", "claude-sonnet-5-5", "codex", "gpt-6.2-sol"),
+                         launcher.resolve_launch(opts, legacy_env, self.models, {}))
+
+    def test_dry_run_cross_cli_claude_player_with_codex_planner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp, "ba-home")
+            home.mkdir()
+            (home / "runtime.json").write_text(
+                json.dumps({"port": 48800, "token": "a" * 64, "plan_token": "b" * 64, "pid": os.getpid()}),
+                encoding="utf-8",
+            )
+            cfg = Path(tmp, "cli.json")
+            cfg.write_text(json.dumps({"player": "haiku", "planner": "sol"}), encoding="utf-8")
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": tmp,
+                "BLOCKAGENT_HOME": str(home),
+                "BLOCKAGENT_CLI_CONFIG": str(cfg),
+            }
+            res = subprocess.run([str(ROOT / "bin/blockagent"), "--dry-run"], capture_output=True, text=True, env=env)
+            self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+            self.assertIn("player=claude:claude-haiku-5-5 planner=codex:gpt-6.2-sol", res.stdout)
+            mcp = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
+            planner_cfg = mcp["mcpServers"]["planner"]
+            self.assertEqual(["-I", str(ROOT / "bin/blockagent-planner"), "codex", "gpt-6.2-sol", "48800"],
+                             planner_cfg["args"])
+            self.assertEqual(str(home / "codex-home"), planner_cfg["env"]["CODEX_HOME"])
+            self.assertEqual("b" * 64, planner_cfg["env"]["BLOCKAGENT_PLAN_TOKEN"])
+            self.assertNotIn("BLOCKAGENT_HOME", planner_cfg["env"])
+
+            # --planner none 覆蓋個人設定檔
+            res_none = subprocess.run([str(ROOT / "bin/blockagent"), "--planner", "none", "--dry-run"],
+                                      capture_output=True, text=True, env=env)
+            self.assertEqual(0, res_none.returncode, res_none.stderr + res_none.stdout)
+            self.assertIn("player=claude:claude-haiku-5-5 planner=none", res_none.stdout)
+            mcp_none = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
+            self.assertNotIn("planner", mcp_none["mcpServers"])
+
+    def test_codex_config_supports_claude_planner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "BLOCKAGENT_HOME": tmp,
+                "BLOCKAGENT_PLAN_TOKEN": "b" * 64,
+                "BLOCKAGENT_PLANNER_MODEL": "sonnet",
+                "PROMPT_FILE": str(ROOT / "prompts/how-to-play.md"),
+            }
+            res = subprocess.run([str(ROOT / "bin/codex-config"), "48800"], capture_output=True, text=True, env=env)
+            self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+            self.assertIn('model           = "gpt-6.1-terra"', res.stdout)
+            self.assertIn('"claude", "claude-sonnet-5-5", "48800"', res.stdout)
+            self.assertIn('env_vars = ["BLOCKAGENT_HOME", "BLOCKAGENT_PLAN_TOKEN"]', res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

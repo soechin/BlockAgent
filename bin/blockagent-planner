@@ -28,16 +28,17 @@ DELIVERY_ATTEMPTS = 3
 RECENT_REQUESTS = 16
 TOOL = {
     "name": "request_plan",
-    "description": ("請規劃模型定一份計畫。立刻回傳 pending，不用等；約 10 到 60 秒後結果以 plan_ready 或 plan_stale "
+    "description": ("請規劃顧問定長程計畫或協助破框換路。立刻回傳 pending，不用等；約 10 到 60 秒後結果以 plan_ready 或 plan_stale "
                     "(失敗時 plan_failed)事件送到 wait_events。只有 plan_ready 會更新目前計畫(plan 工具)。"
-                    "你的狀態、背包、記憶、目前計畫和最近的失敗會自動附上，只要寫目標；"
-                    "還沒有目標(剛開始或計畫做完)時不寫 goal，由規劃模型挑下一個目標。"
-                    "有快照看不出的考量(使用者或朋友的要求、你的判斷)再寫 context。沒有收到事件時，只傳原回應的 request_id 查詢結果。"),
+                    "模組會自動附上你的狀態、周圍環境、背包、記憶、遊戲進度、目前計畫、近期任務、近期問題與近期公開聊天；"
+                    "適合用於開局無計畫、完成大階段要挑下一個長程里程碑、原路線卡住或連敗想換路，或長會話壓縮後重新校準方向。"
+                    "還沒有目標時不寫 goal，由規劃顧問挑；在 context 簡短附上你目前的打算、卡住點、使用者要求或快照看不出的現場發現。"
+                    "沒有收到事件時，只傳原回應的 request_id 查詢結果。"),
     "inputSchema": {
         "type": "object",
         "properties": {
             "goal": {"type": "string", "description": "要規劃的目標；不寫就由規劃模型挑"},
-            "context": {"type": "string", "description": "快照看不出、但跟決策有關的事"},
+            "context": {"type": "string", "description": "目前打算、卡住點、使用者或朋友的要求，或快照看不出的現場發現"},
             "recent_failures": {"type": "string", "description": "試過的方法和結果"},
             "request_id": {"type": "string", "description": "補查已送出的請求；與其他參數互斥"},
         },
@@ -321,7 +322,9 @@ def log_usage(record):
         home = planner_home()
         if not home:
             raise KeyError("planner home")
-        path = Path(home, "blockagent-planner-usage.jsonl")
+        home_dir = Path(home)
+        home_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = home_dir / "blockagent-planner-usage.jsonl"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as stream:
             stream.write(line)

@@ -264,6 +264,49 @@ class CliPermissionTest {
 		assertNoLeaks();
 	}
 
+	@Test
+	void claudePlayerWithCodexPlanner() throws Exception {
+		String player = "claude-haiku-5-5", planner = "gpt-6.2-sol";
+		stub.openAiReply(planner, new com.google.gson.Gson().toJson(Map.of("goal", "完成小屋", "recommendation", "改往東側平地",
+			"steps", List.of("先確認東側平地", "開始施工"))));
+		stub.script(List.of(
+			StubModelServer.Step.tool("mcp__planner__request_plan", obj("goal", "完成小屋", "context", "只摘要：原址受阻")),
+			StubModelServer.Step.tool("mcp__blockagent__wait_events", new JsonObject())));
+		Path cfg = tmp.resolve("claude-config");
+		Files.createDirectories(cfg);
+		String provider = "model_provider = \"stub\"\n"
+			+ "model_providers = { stub = { name = \"stub\", base_url = \"" + stub.baseUrl()
+			+ "/v1\", wire_api = \"responses\", env_key = \"STUB_API_KEY\" } }";
+		String out = run(List.of(PROJECT.resolve("bin/blockagent-claude").toString(), "--test-print", "開始遊玩"), Map.of(
+			"ANTHROPIC_BASE_URL", stub.baseUrl(),
+			"ANTHROPIC_API_KEY", "sk-ant-stub-key",
+			"CLAUDE_CONFIG_DIR", cfg.toString(),
+			"BLOCKAGENT_CLAUDE_MODEL", player,
+			"BLOCKAGENT_PLANNER_MODEL", "sol",
+			"BLOCKAGENT_TEST_PROVIDER_TOML", provider,
+			"STUB_API_KEY", "stub-key",
+			"DISABLE_TELEMETRY", "1",
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"));
+
+		List<JsonObject> plannerRequests = stub.requests().stream()
+			.filter(r -> r.has("model") && planner.equals(r.get("model").getAsString())).toList();
+		assertEquals(1, plannerRequests.size(), () -> "Codex 規劃模型應只被呼叫一次：" + out);
+		String request = plannerRequests.getFirst().toString();
+		assertTrue(request.contains("只摘要") && request.contains("inv=oak_log:3"), request);
+		assertFalse(request.contains("開始遊玩") || request.contains("mcp__blockagent__")
+			|| request.contains("### `exec_command`") || request.contains("### `web_search`"), request);
+		assertEquals(1, planContextReads.size());
+
+		String main = toolResults(stub.requests().stream()
+			.filter(r -> r.has("model") && player.equals(r.get("model").getAsString())).toList()).toString();
+		assertTrue(main.contains("pending") && main.contains("改往東側平地"), () -> main + "\n" + out);
+		var usageLog = Files.readString(home.resolve("codex-home/blockagent-planner-usage.jsonl"));
+		assertTrue(usageLog.contains("\"cli\": \"codex\"") && usageLog.contains("\"result\": \"ok\""), usageLog);
+		assertFalse(usageLog.contains("只摘要"), usageLog);
+		assertEquals(List.of("wait_events"), mcpCalls);
+		assertNoLeaks();
+	}
+
 	/** Anthropic 格式：從之後的請求裡取出 tool_result(依出現順序，不重複)。 */
 	static List<JsonObject> toolResults(List<JsonObject> reqs) {
 		Map<String, JsonObject> byId = new java.util.LinkedHashMap<>();

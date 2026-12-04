@@ -4,29 +4,16 @@
 # 第二個參數給 CLI 測試(T8、T9)用：加上指向 stub 模型伺服器的頂層設定(只能是 key = value 或 inline table)。其他內容和正式啟動完全相同。
 PORT="$1"
 BIN="$(cd "$(dirname "$0")" && pwd)"
-# 預設不開規劃，由遊玩模型自己用 plan(action=set) 定計畫；設 BLOCKAGENT_PLANNER_MODEL=gpt-6.2-sol 這類模型名稱才開
-planner_model="${BLOCKAGENT_PLANNER_MODEL:-}"
-case "$planner_model" in
-	"" ) ;;
-	*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*)
-		printf '%s\n' "codex-config: BLOCKAGENT_PLANNER_MODEL 格式錯誤" >&2
-		exit 1 ;;
-esac
-if [ "${#planner_model}" -gt 100 ]; then
-	printf '%s\n' "codex-config: BLOCKAGENT_PLANNER_MODEL 超過 100 字元" >&2
-	exit 1
+# 預設不開規劃，由遊玩模型自己用 plan(action=set) 定計畫；設 BLOCKAGENT_PLANNER_MODEL(支援簡稱與 claude:<模型> 跨 CLI)才開
+planner_spec="$(python3 -I "$BIN/blockagent" --resolve-planner codex "${BLOCKAGENT_PLANNER_MODEL:-}")" || exit 1
+planner_cli=""
+planner_model=""
+if [ -n "$planner_spec" ]; then
+	planner_cli="${planner_spec%%:*}"
+	planner_model="${planner_spec#*:}"
 fi
-# 遊玩模型也照同樣的格式檢查(會寫進 TOML 的字串裡)
-codex_model="${BLOCKAGENT_CODEX_MODEL:-gpt-6.1-terra}"
-case "$codex_model" in
-	*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*)
-		printf '%s\n' "codex-config: BLOCKAGENT_CODEX_MODEL 格式錯誤" >&2
-		exit 1 ;;
-esac
-if [ "${#codex_model}" -gt 100 ]; then
-	printf '%s\n' "codex-config: BLOCKAGENT_CODEX_MODEL 超過 100 字元" >&2
-	exit 1
-fi
+# 遊玩模型預設由 bin/models.json 統一管理
+codex_model="$(python3 -I "$BIN/blockagent" --resolve-player codex "${BLOCKAGENT_CODEX_MODEL:-}")" || exit 1
 # 規劃服務要 Python 3.11 以上(tomllib)，以及遊戲端給的規劃 token(S11.7)
 if [ -n "$planner_model" ]; then
 	PYTHON="$("$BIN/python311")" || exit 1
@@ -35,6 +22,10 @@ if [ -n "$planner_model" ]; then
 			printf '%s\n' "codex-config: 遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或不設 BLOCKAGENT_PLANNER_MODEL 關掉規劃" >&2
 			exit 1 ;;
 	esac
+	if [ "$planner_cli" = "claude" ] && [ -z "${BLOCKAGENT_HOME:-}" ]; then
+		printf '%s\n' "codex-config: Claude 規劃需要 BLOCKAGENT_HOME" >&2
+		exit 1
+	fi
 fi
 cat <<TOML
 # 由 bin/codex-config 產生，請勿手動修改
@@ -87,14 +78,25 @@ default_tools_approval_mode = "approve"
 TOML
 
 if [ -n "$planner_model" ]; then
-	"$PYTHON" -I -c 'import json, sys; print("""
+	"$PYTHON" -I -c 'import json, sys
+planner, p_cli, model, test_provider, python, port = sys.argv[1:]
+if p_cli == "claude":
+    env_vars = ["BLOCKAGENT_HOME", "BLOCKAGENT_PLAN_TOKEN"]
+    if test_provider:
+        env_vars += ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR",
+                     "DISABLE_TELEMETRY", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
+else:
+    env_vars = ["CODEX_HOME", "BLOCKAGENT_PLAN_TOKEN"]
+    if test_provider:
+        env_vars += ["BLOCKAGENT_TEST_PROVIDER_TOML", "STUB_API_KEY"]
+print("""
 [mcp_servers.planner]
-command = """ + json.dumps(sys.argv[4], ensure_ascii=False) + """
-args = """ + json.dumps(["-I", sys.argv[1], "codex", sys.argv[2], sys.argv[5]], ensure_ascii=False) + """
-env_vars = """ + json.dumps(["CODEX_HOME", "BLOCKAGENT_PLAN_TOKEN"] + (["BLOCKAGENT_TEST_PROVIDER_TOML", "STUB_API_KEY"] if sys.argv[3] else [])) + """
+command = """ + json.dumps(python, ensure_ascii=False) + """
+args = """ + json.dumps(["-I", planner, p_cli, model, port], ensure_ascii=False) + """
+env_vars = """ + json.dumps(env_vars, ensure_ascii=False) + """
 required = true
 tool_timeout_sec = 30
 enabled_tools = ["request_plan"]
 default_tools_approval_mode = "approve"
-""")' "$BIN/blockagent-planner" "$planner_model" "${2:-}" "$PYTHON" "$PORT"
+""")' "$BIN/blockagent-planner" "$planner_cli" "$planner_model" "${2:-}" "$PYTHON" "$PORT"
 fi

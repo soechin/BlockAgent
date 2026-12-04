@@ -141,31 +141,54 @@ class PlanFlowTest {
 
 	@Test
 	void snapshotHasEverySection() {
-		String s = Agent.planContext("hp=20 food=18", "RUNNING", "plan=none", Map.of("home", "1,64,2"),
-			List.of("10:00:00 task_failed mine NOT_FOUND"), List.of("goto", "mine"), "- story done=1/3 open=story/mine_stone");
-		for (String part : List.of("[self]\nhp=20 food=18", "session=RUNNING", "[current_plan]\nplan=none",
+		String s = Agent.planContext("hp=20 food=18", "under=grass_block light=15\nbiome=plains", "RUNNING", "plan=none",
+			Map.of("home", "1,64,2"), List.of("task_done mine mined=12"),
+			List.of("10:00:00 task_failed mine NOT_FOUND"), List.of("10:01:00 Alex=\"一起去地獄\""),
+			List.of("goto", "mine"), "- story done=1/3 open=story/mine_stone");
+		for (String part : List.of("[self]\nhp=20 food=18", "session=RUNNING",
+			"[surroundings]\nunder=grass_block light=15\nbiome=plains", "[current_plan]\nplan=none",
 			"[advancements]\n- story done=1/3 open=story/mine_stone",
-			"- home=\"1,64,2\"", "[recent_problems]\n- 10:00:00 task_failed mine NOT_FOUND", "[player_tools]\ngoto, mine")) {
+			"- home=\"1,64,2\"", "[recent_tasks]\n- task_done mine mined=12",
+			"[recent_problems]\n- 10:00:00 task_failed mine NOT_FOUND",
+			"[recent_chat]\n- 10:01:00 Alex=\"一起去地獄\"", "[player_tools]\ngoto, mine")) {
 			assertTrue(s.contains(part), part + "\n" + s);
 		}
-		String big = Agent.planContext("", "READY", "", Map.of("a", "x".repeat(450), "b", "y".repeat(450), "c", "z".repeat(450),
-			"d", "w".repeat(450), "e", "v".repeat(450), "f", "u".repeat(450), "g", "t".repeat(450), "h", "s".repeat(450),
-			"i", "r".repeat(450)), List.of(), List.of(), "none");
-		assertTrue(big.contains("(more entries omitted)") && big.contains("[recent_problems]\nnone"), "記憶太多時截斷");
+		String longSurroundings = ("line_of_surroundings_data_1234567890\n").repeat(80);
+		String big = Agent.planContext("", longSurroundings, "READY", "", Map.of("a", "x".repeat(450), "b", "y".repeat(450),
+			"c", "z".repeat(450), "d", "w".repeat(450), "e", "v".repeat(450), "f", "u".repeat(450), "g", "t".repeat(450),
+			"h", "s".repeat(450), "i", "r".repeat(450)), List.of(), List.of(), List.of(), List.of(), "none");
+		assertTrue(big.contains("(more entries omitted)") && big.contains("[recent_problems]\nnone")
+			&& big.contains("[recent_tasks]\nnone") && big.contains("[recent_chat]\nnone")
+			&& big.contains("\n(truncated)"), "記憶與周圍摘要太多時截斷：" + big);
 	}
 
 	/** R9：快照欄位由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變。 */
 	@Test
 	void snapshotOrdersStaticBeforeDynamic() {
-		String s = Agent.planContext("hp=20", "RUNNING", "plan=none", Map.of("home", "1,64,2"),
-			List.of("10:00:00 fail"), List.of("goto", "mine"), "none");
+		String s = Agent.planContext("hp=20", "under=stone", "RUNNING", "plan=none", Map.of("home", "1,64,2"),
+			List.of("task_done goto"), List.of("10:00:00 fail"), List.of("10:01:00 Alex=\"hi\""),
+			List.of("goto", "mine"), "none");
 		int iTools = s.indexOf("[player_tools]");
 		int iMemory = s.indexOf("[memory]");
 		int iAdvancements = s.indexOf("[advancements]");
 		int iPlan = s.indexOf("[current_plan]");
+		int iTasks = s.indexOf("[recent_tasks]");
 		int iProblems = s.indexOf("[recent_problems]");
+		int iChat = s.indexOf("[recent_chat]");
 		int iSelf = s.indexOf("[self]");
-		assertTrue(iTools >= 0 && iTools < iMemory && iMemory < iAdvancements && iAdvancements < iPlan && iPlan < iProblems && iProblems < iSelf, s);
+		int iSurroundings = s.indexOf("[surroundings]");
+		assertTrue(iTools >= 0 && iTools < iMemory && iMemory < iAdvancements && iAdvancements < iPlan
+			&& iPlan < iTasks && iTasks < iProblems && iProblems < iChat && iChat < iSelf && iSelf < iSurroundings, s);
+	}
+
+	@Test
+	void recentTaskResultsKeepOrderAndCap() {
+		var results = new blockagent.core.TaskResults();
+		assertEquals(List.of(), results.recent(3));
+		for (int i = 1; i <= 5; i++) results.remember(i, "task_done", "step=" + i);
+		var latest = results.recent(3);
+		assertEquals(3, latest.size());
+		assertEquals(List.of(3L, 4L, 5L), latest.stream().map(blockagent.core.TaskResults.Result::id).toList());
 	}
 
 	@Test

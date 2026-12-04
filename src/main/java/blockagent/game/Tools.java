@@ -796,7 +796,7 @@ public final class Tools {
 		// ===== 計畫(S5.6) =====
 		t.register("plan", "Your current plan (kept by the mod; a fresh result from request_plan replaces it). "
 				+ "Task results and idle reminders show the current step as plan_step=n/m. "
-				+ "show (default); done = the current step is complete, move to the next; set = write your own plan "
+				+ "show (default); done = the current step is complete, move to the next; set = write or adjust a short-term/local plan yourself "
 				+ "(replaces it); clear.",
 			new Hints(false, false, false, false),
 			Schema.object().enumString("action", null, false, "show", "done", "set", "clear").def("show")
@@ -830,7 +830,7 @@ public final class Tools {
 								"request_plan, or plan(action=set) to write one");
 						}
 						return ToolResult.ok(next != null ? Kv.of("OK step_done").put("step", n) + suffix
-							: Kv.of("OK plan_finished").put("step", n) + " | hint=pick a next goal (request_plan without goal if available)");
+							: Kv.of("OK plan_finished").put("step", n) + " | hint=set a local follow-up with plan(action=set), or pick the next milestone (request_plan without goal if available)");
 					}
 					case "set" -> {
 						if (!g.has("goal") || !g.has("steps")) throw new Args.BadArgument("set needs goal and steps");

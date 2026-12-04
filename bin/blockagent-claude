@@ -4,8 +4,8 @@
 #   blockagent-claude            以互動模式啟動(A1.3)
 #   blockagent-claude --dry-run  只印出要執行的指令和產生的設定檔
 # 環境變數：
-#   BLOCKAGENT_CLAUDE_MODEL=…     遊玩模型(預設 claude-haiku-5-5)
-#   BLOCKAGENT_PLANNER_MODEL=…    規劃模型(預設不開規劃；設成 claude-sonnet-5-5 這類模型名稱才開，S11.7)
+#   BLOCKAGENT_CLAUDE_MODEL=…     遊玩模型(預設見 bin/models.json)
+#   BLOCKAGENT_PLANNER_MODEL=…    規劃模型(預設不開；支援同 CLI 模型名、簡稱或 codex:<模型> 跨 CLI，S11.7)
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 DRY=0
@@ -17,16 +17,17 @@ case "${1:-}" in
 	--test-print) TEST_PROMPT="${2:?}" ;;
 esac
 
-claude_model="${BLOCKAGENT_CLAUDE_MODEL:-claude-haiku-5-5}"
-planner_model="${BLOCKAGENT_PLANNER_MODEL:-}"
-for m in "$claude_model" "$planner_model"; do
-	case "$m" in
-		"") ;;
-		*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) die "模型名稱格式錯誤：$m" ;;
-	esac
-	[ "${#m}" -le 100 ] || die "模型名稱超過 100 字元：$m"
-done
+claude_model="$(python3 -I "$BA_BIN/blockagent" --resolve-player claude "${BLOCKAGENT_CLAUDE_MODEL:-}")" || exit 1
+planner_spec="$(python3 -I "$BA_BIN/blockagent" --resolve-planner claude "${BLOCKAGENT_PLANNER_MODEL:-}")" || exit 1
+planner_cli=""
+planner_model=""
+if [ -n "$planner_spec" ]; then
+	planner_cli="${planner_spec%%:*}"
+	planner_model="${planner_spec#*:}"
+fi
 
+# 在 wait_runtime 之前固定 Codex 設定目錄，與 blockagent-codex --login 一致(開發版遊戲不致找不到登入憑證)
+CODEX_PLANNER_HOME="${CODEX_HOME:-$BA_HOME/codex-home}"
 wait_runtime
 prepare_workdir
 CONF="$BA_HOME/claude"
@@ -42,19 +43,30 @@ if [ -n "$planner_model" ]; then
 	case "$PLAN_TOKEN" in
 		"" | *[!0-9a-f]*) die "遊戲端沒有提供規劃 token(模組版本太舊？)。請更新 BlockAgent 模組，或不設 BLOCKAGENT_PLANNER_MODEL 關掉規劃" ;;
 	esac
+	if [ "$planner_cli" = "codex" ]; then
+		mkdir -p "$CODEX_PLANNER_HOME"
+		chmod 700 "$CODEX_PLANNER_HOME"
+	fi
 fi
 
 # MCP 設定(token 直接寫進檔案，檔案權限 600)。路徑可能有空白或引號，用 Python 產生 JSON
 umask 077
-python3 -I -c 'import json, sys
-port, token, python, planner, model, plan_token, home = sys.argv[1:]
+python3 -I -c 'import json, os, sys
+port, token, python, planner, p_cli, model, plan_token, home, codex_home = sys.argv[1:]
 servers = {"blockagent": {"type": "http", "url": "http://127.0.0.1:%s/mcp" % port,
                           "headers": {"Authorization": "Bearer " + token}}}
 if model:
-    servers["planner"] = {"type": "stdio", "command": python, "args": ["-I", planner, "claude", model, port],
-                          "env": {"BLOCKAGENT_PLAN_TOKEN": plan_token, "BLOCKAGENT_HOME": home}}
+    env = {"BLOCKAGENT_PLAN_TOKEN": plan_token}
+    if p_cli == "codex":
+        env["CODEX_HOME"] = codex_home
+        for key in ("BLOCKAGENT_TEST_PROVIDER_TOML", "STUB_API_KEY"):
+            if os.environ.get(key):
+                env[key] = os.environ[key]
+    else:
+        env["BLOCKAGENT_HOME"] = home
+    servers["planner"] = {"type": "stdio", "command": python, "args": ["-I", planner, p_cli, model, port], "env": env}
 print(json.dumps({"mcpServers": servers}, indent=2, ensure_ascii=False))' \
-	"$BLOCKAGENT_PORT" "$BLOCKAGENT_TOKEN" "$PYTHON" "$BA_BIN/blockagent-planner" "$planner_model" "$PLAN_TOKEN" "$BA_HOME" \
+	"$BLOCKAGENT_PORT" "$BLOCKAGENT_TOKEN" "$PYTHON" "$BA_BIN/blockagent-planner" "$planner_cli" "$planner_model" "$PLAN_TOKEN" "$BA_HOME" "$CODEX_PLANNER_HOME" \
 	> "$CONF/mcp.json"
 ALLOWED="mcp__blockagent"
 [ -n "$planner_model" ] && ALLOWED="mcp__blockagent,mcp__planner__request_plan"
@@ -110,5 +122,8 @@ if [ "$DRY" = 1 ]; then
 fi
 
 check_version claude "$(claude --version 2>/dev/null || echo unknown)"
+if [ "$planner_cli" = "codex" ]; then
+	check_version codex "$(codex --version 2>/dev/null || echo unknown)"
+fi
 cd "$WORKDIR"
 exec "$@"

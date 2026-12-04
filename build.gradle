@@ -159,7 +159,8 @@ test {
 // 規劃服務(bin/blockagent-planner)的 Python 測試，跟著 ./gradlew test 一起跑(docs/REVIEW.md M16)。要 Python 3.11 以上(bin/python311 找)。
 tasks.register('pythonTest', Exec) {
 	inputs.dir('src/test/python')
-	inputs.files('bin/blockagent-planner', 'bin/codex-restrictions.toml', 'bin/python311')
+	inputs.files('bin/blockagent', 'bin/models.json', 'bin/blockagent-claude', 'bin/blockagent-codex',
+		'bin/codex-config', 'bin/blockagent-planner', 'bin/codex-restrictions.toml', 'bin/python311')
 	outputs.upToDateWhen { false }
 	environment 'PYTHONDONTWRITEBYTECODE', '1'
 	commandLine 'sh', '-c', 'py="$(bin/python311)" && exec "$py" -m unittest discover -s src/test/python'

@@ -341,7 +341,7 @@
   },
   {
     "name": "plan",
-    "description": "Your current plan (kept by the mod; a fresh result from request_plan replaces it). Task results and idle reminders show the current step as plan_step\u003dn/m. show (default); done \u003d the current step is complete, move to the next; set \u003d write your own plan (replaces it); clear.",
+    "description": "Your current plan (kept by the mod; a fresh result from request_plan replaces it). Task results and idle reminders show the current step as plan_step\u003dn/m. show (default); done \u003d the current step is complete, move to the next; set \u003d write or adjust a short-term/local plan yourself (replaces it); clear.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -31,31 +31,38 @@ AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)�
 2. 在終端機啟動 AI 端(互動視窗，你可以直接看輸出、跟它說話)。啟動後會自動送出開場白讓 AI 開始，想指定目標就直接在視窗裡跟它說：
 
 ```bash
-bin/blockagent-claude
+bin/blockagent
 ```
+
+使用 Codex 遊玩或當規劃模型前，第一次要先登入專用的設定目錄 `~/.blockagent/codex-home`(不碰 `~/.codex`)：
 
 ```bash
-bin/blockagent-codex --login
+bin/blockagent --login codex
 ```
+
+也可以直接指定模型或跨 CLI 混搭(簡稱與預設模型定義在 [bin/models.json](bin/models.json))：
 
 ```bash
-bin/blockagent-codex
+bin/blockagent --player haiku --planner sol
+bin/blockagent --player terra --planner none
 ```
-
-(Codex 第一次用要先 `--login`，它使用專用的設定目錄 `~/.blockagent/codex-home`，不碰 `~/.codex`。)
 
 腳本會自動尋找執行中的遊戲：正式版連線資訊在 `~/.blockagent/runtime.json`，開發版(`./gradlew runClient`)在專案的 `build/blockagent-home/runtime.json`。
 
-### 模型與背景規劃
+### 模型設定與背景規劃
 
-- Claude Code 預設使用 `claude-haiku-5-5` 遊玩(`BLOCKAGENT_CLAUDE_MODEL` 可換)。
-- Codex 預設使用 `gpt-6.1-terra` 遊玩(`BLOCKAGENT_CODEX_MODEL` 可換)。
-- 預設不開背景規劃：遊玩模型用 `plan(action=set)` 自己定計畫，使用者說過的話和現場看到的情況都在它的上下文裡。
-- 要另外用一個模型背景規劃(`request_plan`)時，用 `BLOCKAGENT_PLANNER_MODEL` 指定規劃模型。規劃服務需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §5、§9)：
+- 專案預設與簡稱統一放在 [bin/models.json](bin/models.json)(預設遊玩為 `haiku` 的 `claude-haiku-5-5`，單跑 Codex 預設為 `terra` 的 `gpt-6.1-terra`，預設不開背景規劃)。
+- 個人預設組合可寫在 `~/.blockagent/cli.json`(不進 git，開發版與正式版共用)：
 
-```bash
-BLOCKAGENT_PLANNER_MODEL=gpt-6.2-sol bin/blockagent-codex
+```json
+{
+  "player": "haiku",
+  "planner": "sol"
+}
 ```
+
+- 優先序為命令列參數(`--player` / `--planner`) ＞ 環境變數(`BLOCKAGENT_PLAYER` / `BLOCKAGENT_PLANNER` / `BLOCKAGENT_PLANNER_MODEL`) ＞ `~/.blockagent/cli.json` ＞ [bin/models.json](bin/models.json)。原本的 `bin/blockagent-claude` 與 `bin/blockagent-codex` 仍可直接呼叫，且兩者皆支援以簡稱或 `codex:<模型>` / `claude:<模型>` 跨 CLI 指定規劃模型。
+- 啟用背景規劃(`request_plan`)時，短期與現場規劃由遊玩模型以 `plan(action=set)` 處理，長程里程碑選擇與卡關換路交給規劃模型。規劃服務需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §9)。
 
 ### 遊戲內操作
 

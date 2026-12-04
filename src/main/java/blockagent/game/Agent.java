@@ -440,8 +440,11 @@ public final class Agent {
 				JsonObject out = new JsonObject();
 				synchronized (plan) {
 					Minecraft mc = Minecraft.getInstance();
-					out.addProperty("snapshot", planContext(here == null ? "not in a world" : observation.self(mc),
-						session.state().name(), plan.render(), memory.all(), recentProblems(),
+					out.addProperty("snapshot", planContext(
+						here == null ? "not in a world" : observation.self(mc),
+						here == null ? "none" : observation.surroundings(mc, PLANNER_SURROUNDINGS_RADIUS, false),
+						session.state().name(), plan.render(), memory.all(),
+						recentTaskSummaries(), recentProblems(), recentChatSummaries(),
 						tools.list().stream().map(ToolRegistry.Tool::name).toList(),
 						here == null ? "none" : blockagent.core.AdvancementBook.plannerSummary(Advancements.read(mc))));
 					if (here != null) out.add("basis", here.basis(planRevision));
@@ -453,10 +456,75 @@ public final class Agent {
 		}
 	}
 
+	/** 記憶在規劃快照中的字元上限(在 blockagent-planner 12,000 字元總配額內保留給長期記憶)。 */
 	static final int SNAPSHOT_MEMORY_CHARS = 4000;
+	/** 規劃快照附帶的現場掃描半徑(沿用 get_surroundings 預設值，平衡資訊量與 client tick 耗時)。 */
+	static final int PLANNER_SURROUNDINGS_RADIUS = 16;
+	/** 規劃快照附帶的現場環境字元上限(總配額 12,000 字元內，避免單區吃光其餘欄位)。 */
+	static final int SNAPSHOT_SURROUNDINGS_CHARS = 1800;
+	/** 規劃快照附帶的近期任務與公開聊天筆數上限(實測調校：足以看出剛做完的事與對話脈絡，不拉長前綴)。 */
+	static final int RECENT_TASKS = 5;
+	static final int RECENT_CHAT = 6;
+	/** 規劃快照中近期任務與公開聊天各自的字元上限。 */
+	static final int SNAPSHOT_TASKS_CHARS = 800;
+	static final int SNAPSHOT_CHAT_CHARS = 800;
+	/** 單筆任務或聊天摘要的字元上限。 */
+	static final int SNAPSHOT_LINE_CHARS = 160;
 
-	static String planContext(String self, String state, String planText, java.util.Map<String, String> mem,
-							  java.util.List<String> problems, java.util.Collection<String> toolNames, String advancements) {
+	private java.util.List<String> recentTaskSummaries() {
+		var list = tasks.recentResults(RECENT_TASKS);
+		if (list.isEmpty()) return java.util.List.of();
+		var out = new java.util.ArrayList<String>(list.size());
+		for (var r : list) {
+			String text = r.text();
+			int planTag = text.indexOf(" | plan_step=");
+			if (planTag >= 0) text = text.substring(0, planTag);
+			out.add(clip(r.type() + " " + text, SNAPSHOT_LINE_CHARS));
+		}
+		return out;
+	}
+
+	private java.util.List<String> recentChatSummaries() {
+		var lines = chat.recent(RECENT_CHAT);
+		if (lines.isEmpty()) return java.util.List.of();
+		var out = new java.util.ArrayList<String>(lines.size());
+		for (var l : lines) {
+			out.add(l.time() + " " + l.sender() + "=" + blockagent.mcp.Kv.quote(clip(l.text(), SNAPSHOT_LINE_CHARS)));
+		}
+		return out;
+	}
+
+	private static void appendBoundedLines(StringBuilder sb, java.util.List<String> items, int maxChars) {
+		if (items.isEmpty()) {
+			sb.append("\nnone");
+			return;
+		}
+		int used = 0;
+		for (String item : items) {
+			String line = "\n- " + item;
+			if (used + line.length() > maxChars) {
+				sb.append("\n- (more entries omitted)");
+				break;
+			}
+			sb.append(line);
+			used += line.length();
+		}
+	}
+
+	private static String clipBlock(String text, int maxChars) {
+		if (text == null || text.isBlank()) return "none";
+		if (text.length() <= maxChars) return text;
+		String suffix = "\n(truncated)";
+		int usable = Math.max(0, maxChars - suffix.length());
+		int lineEnd = text.lastIndexOf('\n', usable);
+		int end = lineEnd > 0 ? lineEnd : usable;
+		if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+		return text.substring(0, end) + suffix;
+	}
+
+	static String planContext(String self, String surroundings, String state, String planText, java.util.Map<String, String> mem,
+							  java.util.List<String> recentTasks, java.util.List<String> problems, java.util.List<String> recentChat,
+							  java.util.Collection<String> toolNames, String advancements) {
 		StringBuilder sb = new StringBuilder();
 		// 由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變、提高快取命中(R9)
 		sb.append("[player_tools]\n").append(String.join(", ", toolNames));
@@ -475,10 +543,15 @@ public final class Agent {
 		// 進度很少變動，放在每次都會變的目前計畫之前
 		sb.append("\n[advancements]\n").append(advancements);
 		sb.append("\n[current_plan]\n").append(planText);
+		sb.append("\n[recent_tasks]");
+		appendBoundedLines(sb, recentTasks, SNAPSHOT_TASKS_CHARS);
 		sb.append("\n[recent_problems]");
 		if (problems.isEmpty()) sb.append("\nnone");
 		for (String p : problems) sb.append("\n- ").append(p);
+		sb.append("\n[recent_chat]");
+		appendBoundedLines(sb, recentChat, SNAPSHOT_CHAT_CHARS);
 		sb.append("\n[self]\n").append(self).append("\nsession=").append(state);
+		sb.append("\n[surroundings]\n").append(clipBlock(surroundings, SNAPSHOT_SURROUNDINGS_CHARS));
 		return sb.toString();
 	}
 
@@ -636,8 +709,8 @@ public final class Agent {
 			String hint;
 			synchronized (plan) {
 				hint = plan.current() != null ? "continue the plan" + planSuffix()
-					: plan.finished() ? "the plan is finished; pick a next goal (request_plan without goal if available)"
-					: "pick a next goal (request_plan without goal if available)";
+					: plan.finished() ? "the plan is finished; set a local follow-up with plan(action=set) or pick the next milestone (request_plan without goal if available)"
+					: "set a local goal with plan(action=set) or pick a long-term goal (request_plan without goal if available)";
 			}
 			events.add("idle_reminder", Event.Level.PROMPT, "no task and no recent actions | hint=" + hint);
 		}

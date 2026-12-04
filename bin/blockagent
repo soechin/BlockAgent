@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""BlockAgent 統一啟動入口與模型設定解析(docs/SPEC.md §9)。"""
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+VALID_CLIS = ("claude", "codex")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+BIN_DIR = Path(__file__).resolve().parent
+MODELS_PATH = BIN_DIR / "models.json"
+USER_CONFIG_KEYS = frozenset({"player", "planner"})
+DISABLE_TOKENS = frozenset({"", "none", "off"})
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _checked_model(name):
+    if not isinstance(name, str) or not MODEL_RE.fullmatch(name):
+        raise ConfigError(f"模型名稱格式錯誤：{name}")
+    return name
+
+
+def load_models(path=None):
+    target = Path(path) if path is not None else MODELS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"無法讀取模型設定檔：{target}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"模型設定檔格式錯誤：{target}")
+    aliases = data.get("aliases")
+    player = data.get("player")
+    planner = data.get("planner", "")
+    if not isinstance(aliases, dict):
+        raise ConfigError(f"模型設定檔缺少 aliases：{target}")
+    clean_aliases = {}
+    for alias, target_spec in aliases.items():
+        if not isinstance(alias, str) or not alias.strip() or not isinstance(target_spec, str) or ":" not in target_spec:
+            raise ConfigError(f"模型設定檔簡稱格式錯誤：{alias}={target_spec}")
+        cli, model = target_spec.strip().split(":", 1)
+        if cli not in VALID_CLIS:
+            raise ConfigError(f"模型設定檔簡稱指向不支援的 CLI：{alias}={target_spec}")
+        clean_aliases[alias.strip()] = f"{cli}:{_checked_model(model)}"
+    if not isinstance(player, str) or not player.strip():
+        raise ConfigError(f"模型設定檔缺少預設 player：{target}")
+    if not isinstance(planner, str):
+        raise ConfigError(f"模型設定檔 planner 格式錯誤：{target}")
+    models = {
+        "player": player.strip(),
+        "planner": planner.strip(),
+        "aliases": clean_aliases,
+    }
+    parse_spec(models["player"], models)
+    if models["planner"]:
+        parse_spec(models["planner"], models, allow_none=True)
+    for cli in VALID_CLIS:
+        default_model_for_cli(cli, models)
+    return models
+
+
+def default_model_for_cli(cli, models):
+    player_cli, player_model = parse_spec(models["player"], models)
+    if player_cli == cli:
+        return player_model
+    prefix = f"{cli}:"
+    for target_spec in models["aliases"].values():
+        if target_spec.startswith(prefix):
+            return target_spec[len(prefix):]
+    raise ConfigError(f"模型設定檔缺少 {cli} 的可用模型")
+
+
+def user_config_path(env=None):
+    source = os.environ if env is None else env
+    override = source.get("BLOCKAGENT_CLI_CONFIG", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".blockagent" / "cli.json"
+
+
+def load_user_config(path):
+    target = Path(path)
+    if not target.exists():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"個人設定檔格式錯誤({target})：{exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"個人設定檔必須是 JSON 物件：{target}")
+    extra = set(data) - USER_CONFIG_KEYS
+    if extra:
+        raise ConfigError(f"個人設定檔有不支援的欄位({', '.join(sorted(extra))})：{target}")
+    for key, value in data.items():
+        if not isinstance(value, str):
+            raise ConfigError(f"個人設定檔的 {key} 必須是文字：{target}")
+    return data
+
+
+def parse_spec(spec, models, *, default_cli=None, allow_none=False):
+    if not isinstance(spec, str):
+        raise ConfigError(f"模型規格必須是文字：{spec}")
+    raw = spec.strip()
+    if allow_none and raw.lower() in DISABLE_TOKENS:
+        return "", ""
+    if not raw:
+        raise ConfigError("缺少模型設定")
+    resolved = models["aliases"].get(raw, raw)
+    if ":" in resolved:
+        cli, model = resolved.split(":", 1)
+        if cli not in VALID_CLIS:
+            raise ConfigError(f"不支援的 CLI：{cli}(可用 claude、codex)")
+        return cli, _checked_model(model)
+    if default_cli in VALID_CLIS:
+        return default_cli, _checked_model(resolved)
+    raise ConfigError(f"無法判斷模型屬於哪個 CLI：{raw}(請寫 claude:<模型>、codex:<模型>，或使用 bin/models.json 的簡稱)")
+
+
+def resolve_player_for_cli(cli, spec, models):
+    if cli not in VALID_CLIS:
+        raise ConfigError(f"不支援的 CLI：{cli}")
+    raw = (spec or "").strip()
+    if not raw:
+        return default_model_for_cli(cli, models)
+    resolved_cli, model = parse_spec(raw, models, default_cli=cli)
+    if resolved_cli != cli:
+        raise ConfigError(f"{cli} 啟動腳本無法使用 {resolved_cli} 模型：{spec}")
+    return model
+
+
+def resolve_planner_for_cli(default_cli, spec, models):
+    if default_cli not in VALID_CLIS:
+        raise ConfigError(f"不支援的 CLI：{default_cli}")
+    return parse_spec(spec or "", models, default_cli=default_cli, allow_none=True)
+
+
+def parse_args(argv):
+    opts = {"player": None, "planner": None, "dry_run": False, "login": None, "help": False, "resolve": None}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("-h", "--help"):
+            opts["help"] = True
+            i += 1
+        elif arg == "--dry-run":
+            opts["dry_run"] = True
+            i += 1
+        elif arg in ("-p", "--player"):
+            if i + 1 >= len(argv):
+                raise ConfigError(f"{arg} 缺少參數")
+            opts["player"] = argv[i + 1]
+            i += 2
+        elif arg.startswith("--player="):
+            opts["player"] = arg.split("=", 1)[1]
+            i += 1
+        elif arg == "--planner":
+            if i + 1 >= len(argv):
+                raise ConfigError("--planner 缺少參數")
+            opts["planner"] = argv[i + 1]
+            i += 2
+        elif arg.startswith("--planner="):
+            opts["planner"] = arg.split("=", 1)[1]
+            i += 1
+        elif arg == "--login":
+            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                opts["login"] = argv[i + 1]
+                i += 2
+            else:
+                opts["login"] = "codex"
+                i += 1
+        elif arg in ("--resolve-player", "--resolve-planner"):
+            if i + 2 >= len(argv):
+                raise ConfigError(f"{arg} 需要 <cli> <spec>")
+            opts["resolve"] = (arg, argv[i + 1], argv[i + 2])
+            i += 3
+        else:
+            raise ConfigError(f"不認識的參數：{arg}(使用 --help 查看用法)")
+    return opts
+
+
+def resolve_launch(opts, env, models, user_cfg):
+    explicit_player = False
+    if opts["player"] is not None:
+        player_spec = opts["player"]
+        explicit_player = True
+    elif env.get("BLOCKAGENT_PLAYER", "").strip():
+        player_spec = env["BLOCKAGENT_PLAYER"]
+        explicit_player = True
+    elif user_cfg.get("player", "").strip():
+        player_spec = user_cfg["player"]
+    else:
+        player_spec = models["player"]
+    player_cli, player_model = parse_spec(player_spec, models)
+
+    # 未透過 --player 或 BLOCKAGENT_PLAYER 指定時，向下相容既有的單 CLI 模型環境變數
+    if not explicit_player:
+        legacy_key = "BLOCKAGENT_CLAUDE_MODEL" if player_cli == "claude" else "BLOCKAGENT_CODEX_MODEL"
+        legacy_val = env.get(legacy_key, "").strip()
+        if legacy_val:
+            player_model = resolve_player_for_cli(player_cli, legacy_val, models)
+
+    if opts["planner"] is not None:
+        planner_spec = opts["planner"]
+    elif "BLOCKAGENT_PLANNER" in env:
+        planner_spec = env["BLOCKAGENT_PLANNER"]
+    elif "BLOCKAGENT_PLANNER_MODEL" in env:
+        planner_spec = env["BLOCKAGENT_PLANNER_MODEL"]
+    elif "planner" in user_cfg:
+        planner_spec = user_cfg["planner"]
+    else:
+        planner_spec = models["planner"]
+    planner_cli, planner_model = parse_spec(planner_spec, models, default_cli=player_cli, allow_none=True)
+    return player_cli, player_model, planner_cli, planner_model
+
+
+def format_help(models):
+    aliases = ", ".join(f"{k}={v}" for k, v in models["aliases"].items())
+    return "\n".join([
+        "用法：bin/blockagent [選項]",
+        "",
+        "選項：",
+        "  --player, -p <規格>   指定遊玩模型(例如 haiku、terra、claude:<模型>、codex:<模型>)",
+        "  --planner <規格>      指定規劃模型(例如 sol、sonnet、codex:<模型>、claude:<模型>、none 關閉)",
+        "  --login [codex]       登入 BlockAgent 專用的 Codex 設定目錄",
+        "  --dry-run             印出解析後的模型組合與實際啟動指令，不啟動",
+        "  -h, --help            顯示這段說明",
+        "",
+        f"預設值(bin/models.json)：player={models['player']}，planner={models['planner'] or 'none'}",
+        f"簡稱：{aliases}",
+        "個人預設檔(選填)：~/.blockagent/cli.json(欄位：player、planner；優先序：參數 > 環境變數 > 個人檔 > bin/models.json)",
+    ])
+
+
+def main(argv=None):
+    try:
+        opts = parse_args(sys.argv[1:] if argv is None else argv)
+        models = load_models()
+        if opts["resolve"] is not None:
+            mode, cli, spec = opts["resolve"]
+            if mode == "--resolve-player":
+                print(resolve_player_for_cli(cli, spec, models))
+            else:
+                p_cli, p_model = resolve_planner_for_cli(cli, spec, models)
+                if p_model:
+                    print(f"{p_cli}:{p_model}")
+            return 0
+        if opts["help"]:
+            print(format_help(models))
+            return 0
+        if opts["login"] is not None:
+            if opts["login"] == "codex":
+                script = str(BIN_DIR / "blockagent-codex")
+                os.execv(script, [script, "--login"])
+            if opts["login"] == "claude":
+                print("Claude Code 共用一般終端機的登入狀態，請直接執行 claude 登入。", file=sys.stderr)
+                return 1
+            raise ConfigError(f"不支援的登入對象：{opts['login']}(可用 codex)")
+
+        user_cfg = load_user_config(user_config_path())
+        player_cli, player_model, planner_cli, planner_model = resolve_launch(opts, os.environ, models, user_cfg)
+    except ConfigError as exc:
+        print(f"blockagent: {exc}", file=sys.stderr)
+        return 1
+
+    child_env = dict(os.environ)
+    child_env.pop("BLOCKAGENT_PLAYER", None)
+    child_env.pop("BLOCKAGENT_PLANNER", None)
+    if player_cli == "claude":
+        child_env["BLOCKAGENT_CLAUDE_MODEL"] = player_model
+    else:
+        child_env["BLOCKAGENT_CODEX_MODEL"] = player_model
+    child_env["BLOCKAGENT_PLANNER_MODEL"] = f"{planner_cli}:{planner_model}" if planner_model else ""
+
+    script = str(BIN_DIR / f"blockagent-{player_cli}")
+    cmd = [script]
+    if opts["dry_run"]:
+        planner_text = f"{planner_cli}:{planner_model}" if planner_model else "none"
+        print(f"player={player_cli}:{player_model} planner={planner_text}", flush=True)
+        cmd.append("--dry-run")
+    os.execve(script, cmd, child_env)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

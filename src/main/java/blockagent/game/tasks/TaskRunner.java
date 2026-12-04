@@ -79,6 +79,10 @@ public final class TaskRunner {
 		return results.get(id);
 	}
 
+	public List<TaskResults.Result> recentResults(int max) {
+		return results.recent(max);
+	}
+
 	public void clearResults() {
 		results.clear();
 	}
