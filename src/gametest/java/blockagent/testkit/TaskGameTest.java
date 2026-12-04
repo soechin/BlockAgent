@@ -73,6 +73,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
 			arena.test("plant_nether_wart_soil", this::plantNetherWartSoil);
+			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
 			arena.test("tool_match_break", this::toolMatchBreak);
@@ -424,6 +425,47 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(text.contains("plant=1") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(dirt.above())), "只有靈魂沙能種地獄疙瘩：" + text);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(soul.above()).is(Blocks.NETHER_WART)), "地獄疙瘩應種在靈魂沙上：" + text);
 		System.out.println("[ok] plant 地獄疙瘩只種在靈魂沙上");
+	}
+
+	/**
+	 * light_area：dry_run 只列出生怪點不動世界；開工後把天然地板那一區照亮，別人鋪的木板地板一支火把都不放，
+	 * 照不到的暗處以 others_floor 回報。
+	 * 簡化：場地是露天平地且關掉生怪(暗處都是夜晚才生怪的 night)；別人的建物只是一片指令鋪的木板地板，
+	 * 中間用玻璃(原版不生怪的地板)隔開 14 格，讓自家那區的火把照不到木板。實玩時暗處常在室內或貼著朋友的牆。
+	 */
+	private void lightAreaSkipsOthersBuild(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-3, 0, -1), to = c.offset(17, 0, 1);
+		// 石頭 x=-3..1(天然)、玻璃 x=2..14、木板 x=15..17(不是自己放的)
+		k.cmd("fill " + TestKit.pos(c.offset(2, -1, -1)) + " " + TestKit.pos(c.offset(14, -1, 1)) + " minecraft:glass");
+		k.cmd("fill " + TestKit.pos(c.offset(15, -1, -1)) + " " + TestKit.pos(c.offset(17, -1, 1)) + " minecraft:oak_planks");
+		k.ctx.waitTicks(5);
+		var preview = k.ai.call(k.ctx, "light_area", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "dry_run", true));
+		check(preview.ok() && preview.text().contains("spawnable=24") && preview.text().contains("lightable=15")
+			&& preview.text().contains("night=24") && preview.text().contains("others_floor=") && preview.text().contains("lights_est=1"),
+			"dry_run 應列出 15 格可補、9 格在別人的地板上：" + preview.text());
+		check(k.waitUntil(5, mc -> mc.level.getBlockState(c).isAir()), "dry_run 不該放任何東西");
+
+		k.give("minecraft:torch", 4);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "light_area", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		check(text.contains("placed=1") && text.contains("spawnable=9") && text.contains("lightable=0") && text.contains("others_floor="),
+			"應只在自家那區放 1 支火把，木板上的暗處回報 others_floor：" + text);
+		check(k.server.computeOnServer(s -> {
+			int torches = 0;
+			for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+				boolean torch = s.overworld().getBlockState(p).is(Blocks.TORCH);
+				if (torch && p.getX() >= c.getX() + 15) return false;
+				if (torch) torches++;
+			}
+			return torches == 1;
+		}), "別人的木板地板上不該有火把，自家那區應有 1 支：" + text);
+		check(k.waitUntil(20, mc -> {
+			for (BlockPos p : BlockPos.betweenClosed(from, c.offset(1, 0, 1))) {
+				if (mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, p) == 0) return false;
+			}
+			return true;
+		}), "自家那區每格都應被照亮：" + text);
+		System.out.println("[ok] light_area 照亮自家地板，不在別人的建物上插火把");
 	}
 
 	/**

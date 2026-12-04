@@ -24,6 +24,7 @@ import blockagent.game.tasks.CraftTask;
 import blockagent.game.tasks.CrystalTask;
 import blockagent.game.tasks.DigTunnelTask;
 import blockagent.game.tasks.DismountTask;
+import blockagent.game.tasks.LightAreaTask;
 import blockagent.game.tasks.DragonTask;
 import blockagent.game.tasks.EatTask;
 import blockagent.game.tasks.EnchantTask;
@@ -1378,6 +1379,24 @@ public final class Tools {
 				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread(H12)
 				return act(a, mc -> plant(a, mc, c1, c2, item, spacing, group, g.bool("replace", false)));
 			});
+		taskTool(t, a, "light_area", "Find where monsters can spawn in a box by the vanilla light and floor rules of this dimension "
+				+ "(always = dark even by day, night = only at night or in thunderstorms), then place torches or lanterns until no "
+				+ "lightable spot is left; each next light covers the most dark spots. The y range covers the standing cells (one above "
+				+ "the floor). Lights go only on your own or natural floors, never on someone else's build. dry_run=true only lists "
+				+ "the spots and a light estimate (also while paused).",
+			Hints.ACTION, area(Schema.object()).enumString("item", null, false, LightScan.itemIds().toArray(String[]::new)).def("torch")
+				.bool("dry_run", null, false).def(false),
+			args -> {
+				Args g = new Args(args);
+				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
+				region.volume(); // 太大的區域會卡住 client thread(H12)
+				Item item = parseItem(g.str("item", "torch"));
+				if (!LightScan.LIGHTS.contains(item)) throw new Args.BadArgument("item must be one of " + String.join(", ", LightScan.itemIds()));
+				if (g.bool("dry_run", false)) {
+					return observe(mc -> lightScan(a, mc, region, item));
+				}
+				return act(a, mc -> lightArea(a, mc, region, item, g.bool("replace", false)));
+			});
 		taskTool(t, a, "harvest", "Harvest ripe crops you planted and fruits linked to your melon or pumpkin stems. Keeps the stems for regrowth.",
 			Hints.ACTION, area(Schema.object()).bool("replant", null, false).def(true),
 			args -> {
@@ -2637,6 +2656,26 @@ public final class Tools {
 		Kv pre = Kv.of().put("plant", cells.size()).putIf(shortage > 0, "short", shortage)
 			.putIf(!survey.skipped().isEmpty(), "skipped", survey.skipped().size()).add(reasons);
 		return a.tasks.start(new PlantTask(a, mc.level, item, cells), replace, pre.toString());
+	}
+
+	private static ToolResult lightScan(Agent a, Minecraft mc, AreaInspection.Region region, Item item) {
+		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
+		return ToolResult.ok(Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max()))
+			.put("dim", mc.level.dimension().identifier().getPath())
+			.add(LightScan.summary(mc.level, scan, mc.player.blockPosition(), item)));
+	}
+
+	static ToolResult lightArea(Agent a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
+		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
+		Kv summary = LightScan.summary(mc.level, scan, mc.player.blockPosition(), item);
+		if (scan.spots().isEmpty()) return ToolResult.ok(summary);
+		if (scan.lightable().isEmpty()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, summary, "no dark spot here can take a light",
+				"the dark spots are on someone else's build or occupied; light your own spots with place_block, or tell the owner");
+		}
+		if (Inv.countWithOffhand(mc.player, s -> s.is(item)) == 0) return missingItem(item, 0, 1);
+		int estimate = LightScan.estimate(scan, mc.player.blockPosition(), item);
+		return a.tasks.start(new LightAreaTask(a, mc.level, region.min(), region.max(), item, estimate), replace, summary.toString());
 	}
 
 	private static ItemMatcher parseNamedMatch(Args g, String key) {
