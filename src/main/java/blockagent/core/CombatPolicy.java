@@ -557,6 +557,18 @@ public final class CombatPolicy {
 	}
 
 	/**
+	 * 反射結束時 {@code reflex} 事件的等級(docs/SPEC.md §5)。保命與撤退一律立刻送；其他反射結束時沒有任務接著做，
+	 * 等於把控制權交回 AI：AI 在反射期間被 {@code BUSY} 擋下、正等這則事件才能動，合併等 15 秒會原地發呆，
+	 * 怪又靠近就再觸發反射，所以也立刻送。有任務接著做時 AI 不必動手，照常合併。
+	 *
+	 * @param survivalOrRetreat 保命或撤退類反射
+	 * @param taskContinues     反射結束後有任務繼續執行
+	 */
+	public static Event.Level reflexEndLevel(boolean survivalOrRetreat, boolean taskContinues) {
+		return survivalOrRetreat || !taskContinues ? Event.Level.URGENT : Event.Level.BATCH;
+	}
+
+	/**
 	 * 近戰/苦力怕/遠程戰術中，是否該停在攻擊距離內等冷卻/舉盾，而不是呼叫 {@code approach()} 繞路。
 	 * 隔著方塊看不到目標({@code !hasLineOfSight})時必須回傳 {@code false}，否則會在牆前卡死(P3-H4)。
 	 */

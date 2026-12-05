@@ -1607,9 +1607,7 @@ public final class Reflexes {
 		suspendedTask = false;
 		long taskId = affectedTaskId;
 		affectedTaskId = 0;
-		long eventId = k.urgent()
-			? agent.events.add("reflex", Event.Level.URGENT, text)
-			: agent.events.add(new Event("reflex", Event.Level.BATCH, text, "reflex", System.currentTimeMillis()));
+		long eventId = agent.events.add("reflex", CombatPolicy.reflexEndLevel(k.urgent(), agent.tasks.hasRunningTask()), text, "reflex");
 		agent.log.log(ActionLog.Source.reflex, k.id() + "_end", ActionLog.Ids.taskEvent(taskId, eventId), how);
 	}
 

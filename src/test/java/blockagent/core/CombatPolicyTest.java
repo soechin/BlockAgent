@@ -231,6 +231,17 @@ class CombatPolicyTest {
 	}
 
 	@Test
+	void reflexEndWakesAiWhenControlReturns() {
+		// 保命與撤退一律立刻送
+		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(true, true));
+		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(true, false));
+		// 自衛/進食結束後沒有任務：AI 正等這則事件才能動，不可合併等 15 秒
+		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(false, false));
+		// 任務接著做：AI 不必動手，照常合併
+		assertEquals(Event.Level.BATCH, CombatPolicy.reflexEndLevel(false, true));
+	}
+
+	@Test
 	void retreatRecoverPhaseHasHysteresisBehindWall() {
 		// 隔牆 4 格內有怪(visible16 == 0, near6 == 1)：不可進 RECOVER，避免與 RECOVER 的 near4 > 0 每 2 tick 震盪
 		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1));

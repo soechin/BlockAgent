@@ -107,9 +107,9 @@
 
 | 等級 | 傳送時機 | 事件 |
 |---|---|---|
-| `URGENT` | 立刻返回 | `health_low`、`attacked`、`totem_used`、`reflex`(保命/撤退)、`user_paused`、`user_resumed`、`user_took_over`、`session_ended`、`respawn_unavailable` |
+| `URGENT` | 立刻返回 | `health_low`、`attacked`、`totem_used`、`reflex`(保命/撤退，或結束後沒有任務接著做)、`user_paused`、`user_resumed`、`user_took_over`、`session_ended`、`respawn_unavailable` |
 | `PROMPT` | 2 秒內合併送出 | `task_done`、`task_failed`、`task_cancelled`、`rule_blocked`、`dimension_changed`、`player_sleeping`、`daybreak`、`low_light`、`danger_rising`、`destination_hostile`、`plan_ready`、`plan_stale`、`plan_failed`、`respawned` |
-| `BATCH` | 最多每 15 秒合併 | `chat`、`task_progress`、`night_falling`、`hostile_near`、`damaged`、`inventory_full`、`reflex`(進食/脫困) |
+| `BATCH` | 最多每 15 秒合併 | `chat`、`task_progress`、`night_falling`、`hostile_near`、`damaged`、`inventory_full`、`reflex`(自衛/進食/脫困結束後任務接著做) |
 
 - **閒置提醒與目前計畫**：無任務且 60 秒(`config.idleReminderSeconds`)無動作發 `idle_reminder`。`plan.json` 保存目標、建議與 1–8 個步驟，由 `request_plan` 或 `plan(action=set)` 更新(缺少規劃快照、規劃期間換維度或計畫版本變更時，改送 `plan_stale` 供參考；世界已變更則拒絕交付)；任務結束事件尾端附 `plan_step=n/m`。
 - **遊戲進度**：`get_advancements` 與規劃快照的 `[advancements]` 段共用客戶端收到的進度(`core/AdvancementBook`)，範圍與原版進度畫面相同：伺服器不送隱藏或離已完成進度較遠的未完成進度，也不送條件本體，缺少的條件只列條件名稱；沒有顯示資訊的配方進度不列。
