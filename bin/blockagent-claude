@@ -4,7 +4,7 @@
 #   blockagent-claude            以互動模式啟動(A1.3)
 #   blockagent-claude --dry-run  只印出要執行的指令和產生的設定檔
 # 環境變數：
-#   BLOCKAGENT_CLAUDE_MODEL=…          遊玩模型(預設見 bin/models.json)
+#   BLOCKAGENT_CLAUDE_MODEL=…          遊玩模型(預設見 bin/models.default.json)
 #   BLOCKAGENT_PLANNER_MODEL=…         規劃模型(預設不開；支援同 CLI 模型名、簡稱或 codex:<模型> 跨 CLI，S11.7)
 #   CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=…  自動壓縮門檻百分比(預設 8，1M 視窗約 8 萬 token)
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"

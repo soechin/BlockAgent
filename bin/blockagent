@@ -11,8 +11,10 @@ import sys
 VALID_CLIS = ("claude", "codex")
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 BIN_DIR = Path(__file__).resolve().parent
-MODELS_PATH = BIN_DIR / "models.json"
+MODELS_PATH = BIN_DIR / "models.default.json"
+LOCAL_MODELS_PATH = BIN_DIR / "models.json"
 USER_CONFIG_KEYS = frozenset({"player", "planner"})
+LOCAL_MODELS_KEYS = frozenset({"player", "planner", "aliases"})
 DISABLE_TOKENS = frozenset({"", "none", "off"})
 
 
@@ -26,14 +28,39 @@ def _checked_model(name):
     return name
 
 
-def load_models(path=None):
-    target = Path(path) if path is not None else MODELS_PATH
+def _read_models_file(target):
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"無法讀取模型設定檔：{target}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"模型設定檔格式錯誤：{target}")
+    return data
+
+
+def _overlay_local_models(data, target):
+    """本機覆寫檔(不進 git)蓋在專案預設上：player/planner 直接取代，aliases 逐項合併。"""
+    local = _read_models_file(target)
+    extra = set(local) - LOCAL_MODELS_KEYS
+    if extra:
+        raise ConfigError(f"本機模型設定檔有不支援的欄位({', '.join(sorted(extra))})：{target}")
+    merged = dict(data)
+    for key in ("player", "planner"):
+        if key in local:
+            merged[key] = local[key]
+    if "aliases" in local:
+        if not isinstance(local["aliases"], dict) or not isinstance(data.get("aliases"), dict):
+            raise ConfigError(f"本機模型設定檔 aliases 格式錯誤：{target}")
+        merged["aliases"] = {**data["aliases"], **local["aliases"]}
+    return merged
+
+
+def load_models(path=None, local_path=None):
+    target = Path(path) if path is not None else MODELS_PATH
+    data = _read_models_file(target)
+    if local_path is not None and Path(local_path).exists():
+        target = Path(local_path)
+        data = _overlay_local_models(data, target)
     aliases = data.get("aliases")
     player = data.get("player")
     planner = data.get("planner", "")
@@ -118,7 +145,7 @@ def parse_spec(spec, models, *, default_cli=None, allow_none=False):
         return cli, _checked_model(model)
     if default_cli in VALID_CLIS:
         return default_cli, _checked_model(resolved)
-    raise ConfigError(f"無法判斷模型屬於哪個 CLI：{raw}(請寫 claude:<模型>、codex:<模型>，或使用 bin/models.json 的簡稱)")
+    raise ConfigError(f"無法判斷模型屬於哪個 CLI：{raw}(請寫 claude:<模型>、codex:<模型>，或使用 bin/models.default.json 的簡稱)")
 
 
 def resolve_player_for_cli(cli, spec, models):
@@ -230,16 +257,16 @@ def format_help(models):
         "  --dry-run             印出解析後的模型組合與實際啟動指令，不啟動",
         "  -h, --help            顯示這段說明",
         "",
-        f"預設值(bin/models.json)：player={models['player']}，planner={models['planner'] or 'none'}",
+        f"預設值(bin/models.default.json，bin/models.json 可本機覆寫)：player={models['player']}，planner={models['planner'] or 'none'}",
         f"簡稱：{aliases}",
-        "個人預設檔(選填)：~/.blockagent/cli.json(欄位：player、planner；優先序：參數 > 環境變數 > 個人檔 > bin/models.json)",
+        "個人預設檔(選填)：~/.blockagent/cli.json(欄位：player、planner；優先序：參數 > 環境變數 > 個人檔 > bin/models.json > bin/models.default.json)",
     ])
 
 
 def main(argv=None):
     try:
         opts = parse_args(sys.argv[1:] if argv is None else argv)
-        models = load_models()
+        models = load_models(local_path=LOCAL_MODELS_PATH)
         if opts["resolve"] is not None:
             mode, cli, spec = opts["resolve"]
             if mode == "--resolve-player":

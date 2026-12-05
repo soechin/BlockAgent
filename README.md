@@ -40,7 +40,7 @@ bin/blockagent
 bin/blockagent --login codex
 ```
 
-也可以直接指定模型或跨 CLI 混搭(簡稱與預設模型定義在 [bin/models.json](bin/models.json))：
+也可以直接指定模型或跨 CLI 混搭(簡稱與預設模型定義在 [bin/models.default.json](bin/models.default.json))：
 
 ```bash
 bin/blockagent --player haiku --planner sol
@@ -51,7 +51,8 @@ bin/blockagent --player terra --planner none
 
 ### 模型設定與背景規劃
 
-- 專案預設與簡稱統一放在 [bin/models.json](bin/models.json)(可直接在該檔調整預設遊玩與規劃模型，不開背景規劃時將 `planner` 設為空字串)。
+- 專案預設與簡稱統一放在 [bin/models.default.json](bin/models.default.json)(不開背景規劃時將 `planner` 設為空字串)。
+- 本機覆寫可寫在 `bin/models.json`(不進 git，只放要改的欄位)：`player`、`planner` 直接取代預設，`aliases` 逐項合併。
 - 個人預設組合可寫在 `~/.blockagent/cli.json`(不進 git，開發版與正式版共用)：
 
 ```json
@@ -61,7 +62,7 @@ bin/blockagent --player terra --planner none
 }
 ```
 
-- 優先序為命令列參數(`--player` / `--planner`) ＞ 環境變數(`BLOCKAGENT_PLAYER` / `BLOCKAGENT_PLANNER` / `BLOCKAGENT_PLANNER_MODEL`) ＞ `~/.blockagent/cli.json` ＞ [bin/models.json](bin/models.json)。原本的 `bin/blockagent-claude` 與 `bin/blockagent-codex` 仍可直接呼叫，且兩者皆支援以簡稱或 `codex:<模型>` / `claude:<模型>` 跨 CLI 指定規劃模型。
+- 優先序為命令列參數(`--player` / `--planner`) ＞ 環境變數(`BLOCKAGENT_PLAYER` / `BLOCKAGENT_PLANNER` / `BLOCKAGENT_PLANNER_MODEL`) ＞ `~/.blockagent/cli.json` ＞ `bin/models.json` ＞ [bin/models.default.json](bin/models.default.json)。原本的 `bin/blockagent-claude` 與 `bin/blockagent-codex` 仍可直接呼叫，且兩者皆支援以簡稱或 `codex:<模型>` / `claude:<模型>` 跨 CLI 指定規劃模型。
 - 啟用背景規劃(`request_plan`)時，短期與現場規劃由遊玩模型以 `plan(action=set)` 處理，長程里程碑選擇與卡關換路交給規劃模型。規劃服務需要 Python 3.11 以上，耗時與 token 用量記在專用目錄的 `blockagent-planner-usage.jsonl`(細節見 [docs/SPEC.md](docs/SPEC.md) §9)。
 
 ### 遊戲內操作

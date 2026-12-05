@@ -11,6 +11,8 @@ bin/main/
 bin/test/
 bin/gametest/
 bin/default/
+# 本機模型覆寫檔(專案預設見 bin/models.default.json)
+bin/models.json
 **/.claude/
 **/.cc-writes/
 .fabric/

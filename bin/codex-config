@@ -12,7 +12,7 @@ if [ -n "$planner_spec" ]; then
 	planner_cli="${planner_spec%%:*}"
 	planner_model="${planner_spec#*:}"
 fi
-# 遊玩模型預設由 bin/models.json 統一管理
+# 遊玩模型預設由 bin/models.default.json 統一管理
 codex_model="$(python3 -I "$BIN/blockagent" --resolve-player codex "${BLOCKAGENT_CODEX_MODEL:-}")" || exit 1
 # 規劃服務要 Python 3.11 以上(tomllib)，以及遊戲端給的規劃 token(S11.7)
 if [ -n "$planner_model" ]; then

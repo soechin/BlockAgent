@@ -4,7 +4,9 @@
   "aliases": {
     "haiku": "claude:claude-haiku-5-5",
     "sonnet": "claude:claude-sonnet-5-5",
+    "opus": "claude:claude-opus-5-5",
     "terra": "codex:gpt-6.1-terra",
+    "luna": "codex:gpt-6-luna",
     "sol": "codex:gpt-6.2-sol"
   }
 }

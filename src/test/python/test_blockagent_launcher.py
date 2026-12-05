@@ -58,6 +58,30 @@ class LauncherConfigTest(unittest.TestCase):
             with self.assertRaises(launcher.ConfigError):
                 launcher.load_models(bad_alias)
 
+    def test_local_models_overlay_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp, "missing.json")
+            self.assertEqual(self.models, launcher.load_models(local_path=missing))
+
+            local = Path(tmp, "models.json")
+            local.write_text(json.dumps({
+                "player": "sol",
+                "planner": "",
+                "aliases": {"mini": "codex:gpt-mini", "haiku": "claude:claude-haiku-6"},
+            }), encoding="utf-8")
+            merged = launcher.load_models(local_path=local)
+            self.assertEqual("sol", merged["player"])
+            self.assertEqual("", merged["planner"])
+            self.assertEqual("codex:gpt-mini", merged["aliases"]["mini"])
+            self.assertEqual("claude:claude-haiku-6", merged["aliases"]["haiku"])
+            self.assertEqual(self.models["aliases"]["terra"], merged["aliases"]["terra"])
+
+            for bad_content in ("{not json", "[]", json.dumps({"unknown": "x"}),
+                                json.dumps({"aliases": []}), json.dumps({"player": "nope"})):
+                local.write_text(bad_content, encoding="utf-8")
+                with self.assertRaises(launcher.ConfigError):
+                    launcher.load_models(local_path=local)
+
     def test_user_config_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp, "missing.json")
