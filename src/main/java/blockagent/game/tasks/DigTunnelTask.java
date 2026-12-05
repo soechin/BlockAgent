@@ -180,7 +180,7 @@ public final class DigTunnelTask extends Task {
 		}
 		if (!Creative.isCreative(mc) && Inv.freeSlots(mc.player) == 0) {
 			fail(ErrorCode.MISSING_MATERIALS, "inventory is full at " + Fmt.pos(anchor),
-				"store items with chest action=put, or drop junk");
+				"store items with deposit (sorts them into your chests), or drop junk");
 			return;
 		}
 		TunnelPlanner.Pos curP = new TunnelPlanner.Pos(anchor.getX(), anchor.getY(), anchor.getZ());
