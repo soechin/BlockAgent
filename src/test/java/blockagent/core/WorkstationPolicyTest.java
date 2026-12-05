@@ -58,6 +58,57 @@ class WorkstationPolicyTest {
 	}
 
 	@Test
+	void smeltUnitBurnsWholeFuels() {
+		assertEquals(8, WorkstationPolicy.smeltUnit(1600, 64), "煤一個燒 8 件");
+		assertEquals(3, WorkstationPolicy.smeltUnit(300, 64), "木板 3 件剛好 2 個");
+		assertEquals(1, WorkstationPolicy.smeltUnit(100, 64), "木棍 2 根燒 1 件");
+		assertEquals(1, WorkstationPolicy.smeltUnit(50, 64), "竹子 4 根燒 1 件");
+		assertEquals(64, WorkstationPolicy.smeltUnit(20000, 64), "岩漿桶一桶 100 件，不超過一格原料");
+		assertEquals(64, WorkstationPolicy.itemsForFuel(8, 1600));
+		assertEquals(16, WorkstationPolicy.itemsForFuel(64, 50), "竹子一格燃料只夠 16 件");
+		assertEquals(0, WorkstationPolicy.itemsForFuel(0, 1600));
+	}
+
+	@Test
+	void splitSmeltSpreadsWholeFuelBatchesOverFurnaces() {
+		var furnace = new WorkstationPolicy.SmeltLane(WorkstationPolicy.FURNACE_COOK_TICKS, 64);
+		var blast = new WorkstationPolicy.SmeltLane(WorkstationPolicy.FAST_COOK_TICKS, 64);
+		assertArrayEquals(new int[]{20}, WorkstationPolicy.splitSmelt(20, 8, java.util.List.of(furnace)), "單爐全部放進去");
+		assertArrayEquals(new int[]{8, 8, 4}, WorkstationPolicy.splitSmelt(20, 8, java.util.List.of(furnace, furnace, furnace)),
+			"煤以 8 件一批分，零頭給最後");
+		assertArrayEquals(new int[]{8, 0, 0}, WorkstationPolicy.splitSmelt(8, 8, java.util.List.of(furnace, furnace, furnace)),
+			"一個煤的量不拆開");
+		assertArrayEquals(new int[]{16, 8}, WorkstationPolicy.splitSmelt(24, 8, java.util.List.of(blast, furnace)),
+			"高爐快一倍，分到的多一倍");
+		assertArrayEquals(new int[]{16, 16}, WorkstationPolicy.splitSmelt(40, 8,
+			java.util.List.of(new WorkstationPolicy.SmeltLane(200, 16), new WorkstationPolicy.SmeltLane(200, 16))),
+			"容量都滿時剩下的不分");
+	}
+
+	@Test
+	void smeltFuelNeverWastedWhenSplitByUnit() {
+		int burn = 300;
+		int unit = WorkstationPolicy.smeltUnit(burn, 64);
+		int[] split = WorkstationPolicy.splitSmelt(31, unit, java.util.List.of(
+			new WorkstationPolicy.SmeltLane(200, 64), new WorkstationPolicy.SmeltLane(200, 64), new WorkstationPolicy.SmeltLane(200, 64)));
+		int fuels = 0;
+		for (int n : split) if (n > 0) fuels += (n * 200 + burn - 1) / burn;
+		assertEquals((31 * 200 + burn - 1) / burn, fuels, "分到三座的木板總數和單爐一樣");
+	}
+
+	@Test
+	void furnaceBusyReasonNeverMixesOrTouchesOthersFurnaces() {
+		assertNull(WorkstationPolicy.furnaceBusyReason(false, false, true, true, false, true), "別人的空爐熄火可用");
+		assertEquals("input", WorkstationPolicy.furnaceBusyReason(true, false, false, true, false, true), "原料格有東西一律不放");
+		assertEquals("lit", WorkstationPolicy.furnaceBusyReason(false, true, true, true, false, true), "別人的爐子在燒就是有人在用");
+		assertNull(WorkstationPolicy.furnaceBusyReason(true, true, true, true, false, true), "自己的爐子餘火還在燒照樣可用");
+		assertEquals("output", WorkstationPolicy.furnaceBusyReason(false, false, true, false, true, true), "別人的產物不拿");
+		assertNull(WorkstationPolicy.furnaceBusyReason(true, false, true, false, true, true), "自己的產物先收走");
+		assertEquals("output", WorkstationPolicy.furnaceBusyReason(true, false, true, false, false, true), "背包收不下就不動");
+		assertEquals("fuel", WorkstationPolicy.furnaceBusyReason(false, false, true, true, false, false), "別種燃料不混放");
+	}
+
+	@Test
 	void brewingStandPrefersEmptyOwnThenNearest() {
 		var ownBusy = new WorkstationPolicy.StandCandidate<>("own_busy", true, true, 1);
 		var otherNear = new WorkstationPolicy.StandCandidate<>("other_near", false, false, 4);

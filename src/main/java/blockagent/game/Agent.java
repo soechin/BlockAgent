@@ -61,6 +61,8 @@ public final class Agent {
 	public final OwnershipLedger ledger = new OwnershipLedger();
 	public final Memory memory = new Memory();
 	public final Plan plan = new Plan();
+	/** 放進熔爐還沒收回的批次(只在客戶端執行緒讀寫)。 */
+	public final blockagent.core.SmeltBatches smelting = new blockagent.core.SmeltBatches();
 	public final ActionLog log = new ActionLog();
 	public final blockagent.game.combat.ArcheryLog archery = new blockagent.game.combat.ArcheryLog(log);
 	public final RuleGuard guard;
@@ -234,6 +236,7 @@ public final class Agent {
 		events.takeDroppedCount();
 		tasks.clearResults();
 		tracker.reset();
+		smelting.clear();
 		respawn.reset();
 		guard.clearCache();
 		lastEyeThrow = null;
@@ -276,6 +279,7 @@ public final class Agent {
 		events.takeDroppedCount();
 		tasks.clearResults();
 		tracker.reset();
+		smelting.clear();
 		respawn.reset();
 		guard.clearCache();
 		lastEyeThrow = null;
@@ -323,6 +327,7 @@ public final class Agent {
 		ledgerFile = null;
 		ledger.clearTransient();
 		tracker.reset();
+		smelting.clear();
 		memory.unload();
 		synchronized (plan) {
 			planFile = null;
