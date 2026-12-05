@@ -1436,7 +1436,10 @@ public final class Tools {
 				if (action.equals("list") || action.equals("show") || action.equals("delete")) return observe(mc -> Blueprints.run(a, mc, g, action));
 				return act(a, mc -> Blueprints.run(a, mc, g, action));
 			});
-		taskTool(t, a, "till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
+		taskTool(t, a, "till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Clears natural grass and flowers "
+				+ "in the way, and digs one-block water holes where the field is out of reach of water (uses water buckets, "
+				+ "refilling empty ones from nearby water). Reports cells left dry and why cells were skipped. "
+				+ "Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
 			Hints.ACTION, area(Schema.object()).enumString("seed", null, true, "wheat_seeds", "carrot", "potato", "beetroot_seeds", "melon_seeds", "pumpkin_seeds"),
 			args -> {
 				Args g = new Args(args);
@@ -2754,44 +2757,34 @@ public final class Tools {
 			summary.raw(skipped).raw(scaffolds).toString());
 	}
 
+	/** till_and_plant：整地檢查、灌溉規劃與種子數量；缺水的格數與原因、要清的植物一併回報。 */
 	static ToolResult tillAndPlant(Agent a, Minecraft mc, BlockPos c1, BlockPos c2, Item seed, boolean replace) {
 		if (Inv.find(mc.player, s -> s.is(ItemTags.HOES)) < 0) {
 			return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "hoe"), "no hoe in inventory", "craft wooden_hoe or better");
 		}
 		int y = Math.min(c1.getY(), c2.getY());
 		AreaInspection.Region.between(c1.atY(y), c2.atY(y)).volume(); // 太大的區域會卡住 client thread(H12)
-		List<BlockPos> ground = new ArrayList<>();
-		int skipped = 0, others = 0;
-		for (BlockPos p : BlockPos.betweenClosed(new BlockPos(c1.getX(), y, c1.getZ()), new BlockPos(c2.getX(), y, c2.getZ()))) {
-			BlockState st = mc.level.getBlockState(p);
-			boolean tillable = st.is(Blocks.DIRT) || st.is(Blocks.GRASS_BLOCK) || st.is(Blocks.DIRT_PATH) || (st.is(Blocks.FARMLAND) && a.guard.isOwned(p));
-			if (!tillable || !mc.level.getBlockState(p.above()).isAir()) {
-				skipped++;
-				continue;
-			}
-			if (!st.is(Blocks.FARMLAND) && !a.guard.isNatural(st) && !a.guard.isOwned(p)) {
-				others++;
-				continue;
-			}
-			ground.add(p.immutable());
+		var survey = FarmTask.survey(a, mc.level, c1, c2);
+		Kv reasons = Kv.of();
+		blockagent.core.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
+		if (survey.cells().isEmpty()) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("y", y).add(reasons),
+				"no tillable dirt or grass at this y", "set y to the ground level");
 		}
-		if (ground.isEmpty()) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("y", y).putIf(others > 0, "others", others),
-				"no tillable dirt or grass with air above at this y", "set y to the ground level");
-		}
+		var water = FarmTask.irrigation(a, mc, survey);
+		int plant = survey.cells().size() - water.water().size();
 		int seeds = Inv.count(mc.player, seed);
-		if (seeds < ground.size()) return missingItem(seed, seeds, ground.size());
-		boolean water = false;
-		for (BlockPos p : BlockPos.betweenClosed(new BlockPos(Math.min(c1.getX(), c2.getX()) - 4, y - 1, Math.min(c1.getZ(), c2.getZ()) - 4),
-			new BlockPos(Math.max(c1.getX(), c2.getX()) + 4, y, Math.max(c1.getZ(), c2.getZ()) + 4))) {
-			if (mc.level.getFluidState(p).is(net.minecraft.tags.FluidTags.WATER)) {
-				water = true;
-				break;
-			}
+		if (seeds < plant) return missingItem(seed, seeds, plant);
+		Kv pre = Kv.of().put("plant", plant);
+		if (!survey.clear().isEmpty()) {
+			var names = survey.clear().stream().map(p -> RuleGuard.shortId(mc.level.getBlockState(p))).distinct().toList();
+			pre.put("clear", survey.clear().size()).put("plants", String.join(",", names));
 		}
-		Kv pre = Kv.of().put("plant", ground.size()).putIf(skipped > 0, "skipped", skipped).putIf(others > 0, "others", others)
-			.putIf(!water, "note", "no water within 4 blocks; farmland will dry out");
-		return a.tasks.start(new FarmTask(a, ground, seed), replace, pre.toString());
+		pre.putIf(!water.water().isEmpty(), "water", water.water().size())
+			.put("refill_from", water.refill() == null ? null : Fmt.pos(water.refill()))
+			.putIf(water.dry() > 0, "dry", water.dry()).put("dry_why", water.dryWhy())
+			.putIf(!survey.skipped().isEmpty(), "skipped", survey.skipped().size()).add(reasons);
+		return a.tasks.start(new FarmTask(a, mc.level, survey, water, seed), replace, pre.toString());
 	}
 
 	/** plant：先排好要種的格子並回報略過原因；身上不夠就先種前面幾株(2x2 整組計)。 */

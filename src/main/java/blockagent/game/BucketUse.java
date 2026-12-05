@@ -30,7 +30,7 @@ public final class BucketUse {
 	}
 
 	/** BucketItem.use/emptyContents：水先嘗試可含水的點擊格，裝不下或蹲下時改試點擊面旁。 */
-	static BlockPos fluidTarget(Level level, Player player, BucketItem bucket, BlockHitResult hit) {
+	public static BlockPos fluidTarget(Level level, Player player, BucketItem bucket, BlockHitResult hit) {
 		Fluid content = bucket.getContent();
 		BlockPos pos = hit.getBlockPos();
 		if (content == Fluids.EMPTY) return pos;

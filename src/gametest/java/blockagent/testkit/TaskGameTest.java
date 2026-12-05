@@ -23,9 +23,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FarmlandBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
@@ -69,6 +71,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
 			arena.test("farm_melon", this::farmMelon);
+			arena.test("till_clears_grass_and_waters", this::tillClearsGrassAndWaters);
+			arena.test("till_refills_bucket", this::tillRefillsBucket);
 			arena.test("plant_sugar_cane_water", this::plantSugarCaneNeedsWater);
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
@@ -346,6 +350,90 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(harvest.ok() && k.waitUntil(100, mc -> mc.level.getBlockState(fruit).isAir() && mc.level.getBlockState(stem).is(Blocks.MELON_STEM)),
 			"應收果實並保留藤蔓：" + harvest.text());
 		System.out.println("[ok] 種西瓜、收果實");
+	}
+
+	/**
+	 * till_and_plant 在長滿草與花的草地上開田：打掉擋路的草花、在缺水的田中央挖洞倒水，整片照常鋤好種下，
+	 * 種下的耕地都被水保濕；指令放的(別人的)木板與它底下那格土不動。
+	 * 簡化：草地是指令鋪的 7x7 草方塊，底下墊石頭讓水留在洞裡；附近沒有別的水，身上只帶一桶水。
+	 * 用加快隨機刻確認耕地變濕(原版耕地在隨機刻才更新濕度)，確認完改回原版預設值。
+	 */
+	private void tillClearsGrassAndWaters(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-3, -1, 2), to = c.offset(3, -1, 8), others = to.above();
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:grass_block");
+		List<BlockState> plants = List.of(Blocks.SHORT_GRASS.defaultBlockState(), Blocks.POPPY.defaultBlockState(),
+			Blocks.TALL_GRASS.defaultBlockState());
+		for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+			BlockState plant = plants.get(Math.floorMod(p.getX() + p.getZ(), plants.size()));
+			k.setBlock(p.above(), plant);
+			if (plant.is(Blocks.TALL_GRASS)) {
+				k.setBlock(p.above(2), plant.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+			}
+		}
+		k.setBlock(others, Blocks.OAK_PLANKS.defaultBlockState());
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 64);
+		k.give("minecraft:water_bucket", 1);
+		String text = finishTask(k, 180, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		check(text.contains("plant=47") && text.contains("water=1") && text.contains("blocked=" + blockagent.game.Fmt.pos(to)),
+			"開工應排 47 格種、1 格水，木板底下那格回報 blocked：" + text);
+		check(text.contains("task_done: task=till_and_plant") && text.contains("water_placed=1") && text.contains("cleared=")
+			&& !text.contains("dry="), "應打掉草花、放 1 格水且沒有缺水的格子：" + text);
+		BlockPos well = c.offset(0, -1, 5);
+		int farmland = k.server.computeOnServer(s -> {
+			var level = s.overworld();
+			int n = 0;
+			for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+				if (level.getBlockState(p).is(Blocks.FARMLAND) && level.getBlockState(p.above()).is(Blocks.WHEAT)) n++;
+			}
+			return n;
+		});
+		check(farmland == 47, "草地應整片鋤好種下小麥(除了水與木板底下)，實際 " + farmland + " 格：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getFluidState(well).isSource()), "田中央應是水源：" + text);
+		// 草方塊被木板蓋住時原版會自己變回泥土，只要沒被鋤成耕地就算沒動
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(others).is(Blocks.OAK_PLANKS)
+			&& !s.overworld().getBlockState(to).is(Blocks.FARMLAND)), "別人的木板與底下那格不動：" + text);
+		try {
+			k.cmd("gamerule random_tick_speed 4096");
+			check(k.waitUntil(TestKit.ticks(5), mc -> {
+				for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+					BlockState st = mc.level.getBlockState(p);
+					if (st.is(Blocks.FARMLAND) && st.getValue(FarmlandBlock.MOISTURE) < FarmlandBlock.MAX_MOISTURE) return false;
+				}
+				return true;
+			}), "種下的耕地都應被水保濕");
+		} finally {
+			k.cmd("gamerule random_tick_speed 3");
+		}
+		System.out.println("[ok] till_and_plant 打掉草花、挖洞倒水，整片種下且耕地保濕");
+	}
+
+	/**
+	 * till_and_plant 身上只有空桶：先去附近的池塘裝水，再回田中央挖洞倒水；池塘離田夠遠，裝走一格也不會讓田變乾。
+	 * 簡化：田是指令鋪的 5x5 草方塊、上面沒有植物；池塘是嵌在石頭地板裡的 3x3 水。
+	 */
+	private void tillRefillsBucket(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-2, -1, 2), to = c.offset(2, -1, 6), well = c.offset(0, -1, 4);
+		BlockPos pondFrom = c.offset(9, -1, 3), pondTo = c.offset(11, -1, 5);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:grass_block");
+		k.cmd("fill " + TestKit.pos(pondFrom.below()) + " " + TestKit.pos(pondTo.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(pondFrom) + " " + TestKit.pos(pondTo) + " minecraft:water");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 24);
+		k.give("minecraft:bucket", 1);
+		String text = finishTask(k, 120, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		check(text.contains("plant=24") && text.contains("water=1") && text.contains("refill_from="),
+			"開工應排 1 格水並指出去哪裡裝水：" + text);
+		check(text.contains("task_done: task=till_and_plant") && text.contains("planted=24/24") && text.contains("water_placed=1")
+			&& !text.contains("dry="), "應裝水回來倒在田中央且沒有缺水的格子：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getFluidState(well).isSource()), "田中央應是水源：" + text);
+		System.out.println("[ok] till_and_plant 只有空桶時先去池塘裝水再灌溉");
 	}
 
 	/**
