@@ -1870,7 +1870,7 @@ public final class Tools {
 							others ? "place a chest nearby" : "place a chest nearby, or others=true to use anyone's chests");
 					}
 					Map<String, Integer> counts = new java.util.LinkedHashMap<>();
-					toStore.forEach(l -> counts.put(l.id(), l.count()));
+					toStore.forEach(l -> counts.merge(l.id(), l.count(), Integer::sum));
 					String plan = Kv.of().put("chests", found.usable().size()).put("to_store", Kv.counts(counts)).toString();
 					return a.tasks.start(new DepositTask(a, found, keeps, forces, others), g.bool("replace", false), plan);
 				});

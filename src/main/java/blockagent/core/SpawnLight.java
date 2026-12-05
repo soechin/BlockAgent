@@ -2,7 +2,12 @@ package blockagent.core;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 
 /**
  * 區域光照掃描與補光(light_area)的純邏輯：照原版 26.3 生怪亮度條件把一格分成「白天也會生怪」「只有夜晚(或雷雨)會生怪」
@@ -84,13 +89,16 @@ public final class SpawnLight {
 	 * 覆蓋數假設光不被牆擋住；實際照到多少由呼叫端放下後重新掃描決定。沒有候選回 -1。
 	 */
 	public static int pick(List<Spot> dark, List<Spot> candidates, int reach, Spot from) {
+		if (reach < 0) return pick(candidates, from, _ -> 0);
+		SpotIndex index = new SpotIndex(dark, reach);
+		return pick(candidates, from, index::countCovered);
+	}
+
+	private static int pick(List<Spot> candidates, Spot from, ToIntFunction<Spot> coverage) {
 		int best = -1, bestCover = -1, bestDist = Integer.MAX_VALUE;
 		for (int i = 0; i < candidates.size(); i++) {
 			Spot c = candidates.get(i);
-			int cover = 0;
-			for (Spot d : dark) {
-				if (c.distance(d) <= reach) cover++;
-			}
+			int cover = coverage.applyAsInt(c);
 			int dist = c.distance(from);
 			if (cover > bestCover || cover == bestCover && dist < bestDist) {
 				best = i;
@@ -106,18 +114,76 @@ public final class SpawnLight {
 	 * 和任務一樣只從還暗著的可放點挑，光被牆擋住時實際會多一些；可放點都照亮後剩下的暗格不再算。
 	 */
 	public static int estimate(List<Spot> dark, List<Spot> lightable, int reach, Spot from) {
-		if (reach < 0) return 0;
-		List<Spot> left = new ArrayList<>(dark);
-		List<Spot> open = new ArrayList<>(lightable);
+		if (reach < 0 || dark.isEmpty() || lightable.isEmpty()) return 0;
+		SpotIndex left = new SpotIndex(dark, reach);
+		var open = new LinkedHashSet<>(nearest(lightable, from, lightable.size()));
+		SpotIndex openIndex = new SpotIndex(open, reach);
 		int lights = 0;
-		while (!left.isEmpty() && !open.isEmpty()) {
-			List<Spot> candidates = nearest(open, from, MAX_CANDIDATES);
-			Spot c = candidates.get(pick(left, candidates, reach, from));
-			left.removeIf(d -> c.distance(d) <= reach);
-			open.removeIf(s -> c.distance(s) <= reach);
+		while (left.remaining > 0 && !open.isEmpty()) {
+			List<Spot> candidates = open.stream().limit(MAX_CANDIDATES).toList();
+			Spot c = candidates.get(pick(candidates, from, left::countCovered));
+			left.removeCovered(c, _ -> {});
+			openIndex.removeCovered(c, open::remove);
 			lights++;
 		}
 		return lights;
+	}
+
+	/** 以光源有效距離 + 1 分桶，只需掃描光照範圍接觸到的桶，再以曼哈頓距離精確篩選。 */
+	private static final class SpotIndex {
+		private final Map<Spot, List<Spot>> buckets = new HashMap<>();
+		private final int reach;
+		private final int width;
+		private int remaining;
+
+		SpotIndex(Iterable<Spot> spots, int reach) {
+			this.reach = reach;
+			width = reach + 1;
+			for (Spot spot : spots) {
+				Spot bucket = new Spot(bucket(spot.x()), bucket(spot.y()), bucket(spot.z()));
+				buckets.computeIfAbsent(bucket, _ -> new ArrayList<>()).add(spot);
+				remaining++;
+			}
+		}
+
+		int countCovered(Spot center) {
+			return visitCovered(center, null);
+		}
+
+		void removeCovered(Spot center, Consumer<Spot> onRemove) {
+			remaining -= visitCovered(center, onRemove);
+		}
+
+		private int bucket(int coordinate) {
+			return Math.floorDiv(coordinate, width);
+		}
+
+		private int visitCovered(Spot center, Consumer<Spot> onRemove) {
+			int covered = 0;
+			int xMax = bucket(center.x() + reach), yMax = bucket(center.y() + reach), zMax = bucket(center.z() + reach);
+			for (int x = bucket(center.x() - reach); x <= xMax; x++) {
+				for (int y = bucket(center.y() - reach); y <= yMax; y++) {
+					for (int z = bucket(center.z() - reach); z <= zMax; z++) {
+						Spot key = new Spot(x, y, z);
+						List<Spot> points = buckets.get(key);
+						if (points == null) continue;
+						if (onRemove == null) {
+							for (Spot point : points) if (center.distance(point) <= reach) covered++;
+							continue;
+						}
+						int before = points.size();
+						points.removeIf(point -> {
+							if (center.distance(point) > reach) return false;
+							onRemove.accept(point);
+							return true;
+						});
+						covered += before - points.size();
+						if (points.isEmpty()) buckets.remove(key);
+					}
+				}
+			}
+			return covered;
+		}
 	}
 
 	/** 離 {@code from} 最近的前 {@code max} 個(距離相同照原順序)。 */

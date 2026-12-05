@@ -10,7 +10,7 @@ import java.util.Set;
 
 /**
  * 背包一次分類存進箱子(deposit)的純邏輯：哪些是隨身物品不存、物品屬於哪一類，以及每種物品分到哪個箱子。
- * 物品只用不含命名空間的 id 表示，元件差異(附魔、耐久)由執行端照實際點擊結果處理。
+ * 依物品 id 分類，依物品與元件判斷堆疊相容性。
  */
 public final class StashPlan {
 	private StashPlan() {
@@ -92,22 +92,27 @@ public final class StashPlan {
 
 	// ---- 分配 ----
 
-	/**
-	 * 開箱讀到的內容：每種物品的數量、未滿堆疊還能塞幾個(同 id 合計)、空格數。
-	 */
-	public record ChestView(Map<String, Integer> counts, Map<String, Integer> room, int free) {
+	/** 物品 id 與遊戲端提供的不可變元件識別；相同鍵的物品才能疊在一起。 */
+	public record StackKey(String id, Object components) {
+	}
+
+	/** 每個物品 id 的數量、每種相容堆疊剩餘容量、空格數。 */
+	public record ChestView(Map<String, Integer> counts, Map<StackKey, Integer> room, int free) {
 		public ChestView {
 			counts = Map.copyOf(counts);
 			room = Map.copyOf(room);
 		}
 	}
 
-	/** 要存的一種物品：id、數量、一格最多疊幾個。 */
-	public record Load(String id, int count, int maxStack) {
+	/** 要存的同一種相容堆疊：物品鍵、數量、一格最多疊幾個。 */
+	public record Load(StackKey key, int count, int maxStack) {
+		public String id() {
+			return key.id();
+		}
 	}
 
 	/** 每個箱子(與 {@code chests} 同順序)要放的物品與數量，和哪裡都放不下的。 */
-	public record Plan(List<Map<String, Integer>> perChest, Map<String, Integer> unplaced) {
+	public record Plan(List<Map<StackKey, Integer>> perChest, Map<StackKey, Integer> unplaced) {
 		public boolean isEmpty() {
 			return perChest.stream().allMatch(Map::isEmpty);
 		}
@@ -125,34 +130,35 @@ public final class StashPlan {
 	public static Plan plan(List<ChestView> chests, List<Load> loads) {
 		int n = chests.size();
 		int[] free = new int[n];
-		List<Map<String, Integer>> room = new ArrayList<>(n), counts = new ArrayList<>(n), out = new ArrayList<>(n);
+		List<Map<StackKey, Integer>> room = new ArrayList<>(n), out = new ArrayList<>(n);
+		List<Map<String, Integer>> counts = new ArrayList<>(n);
 		for (ChestView c : chests) {
 			free[out.size()] = c.free();
 			room.add(new HashMap<>(c.room()));
 			counts.add(new HashMap<>(c.counts()));
 			out.add(new LinkedHashMap<>());
 		}
-		Map<String, Integer> left = new LinkedHashMap<>();
-		for (Load l : loads) if (l.count() > 0) left.merge(l.id(), l.count(), Integer::sum);
-		Map<String, Integer> stackOf = new HashMap<>();
-		for (Load l : loads) stackOf.putIfAbsent(l.id(), Math.max(1, l.maxStack()));
+		Map<StackKey, Integer> left = new LinkedHashMap<>();
+		for (Load l : loads) if (l.count() > 0) left.merge(l.key(), l.count(), Integer::sum);
+		Map<StackKey, Integer> stackOf = new HashMap<>();
+		for (Load l : loads) stackOf.putIfAbsent(l.key(), Math.max(1, l.maxStack()));
 
-		for (String id : List.copyOf(left.keySet())) {
-			List<Integer> order = byScore(n, i -> counts.get(i).getOrDefault(id, 0));
-			fill(id, order, left, stackOf.get(id), free, room, counts, out);
+		for (StackKey key : List.copyOf(left.keySet())) {
+			List<Integer> order = byScore(n, i -> counts.get(i).getOrDefault(key.id(), 0));
+			fill(key, order, left, stackOf.get(key), free, room, counts, out);
 		}
-		for (String id : List.copyOf(left.keySet())) {
-			String cat = category(id);
+		for (StackKey key : List.copyOf(left.keySet())) {
+			String cat = category(key.id());
 			if (cat != null) {
 				List<Integer> order = byScore(n, i -> categoryCount(counts.get(i), cat));
-				fill(id, order, left, stackOf.get(id), free, room, counts, out);
+				fill(key, order, left, stackOf.get(key), free, room, counts, out);
 			}
-			if (!left.containsKey(id)) continue;
+			if (!left.containsKey(key)) continue;
 			List<Integer> order = byScore(n, i -> free[i]);
-			fill(id, order, left, stackOf.get(id), free, room, counts, out);
+			fill(key, order, left, stackOf.get(key), free, room, counts, out);
 		}
-		List<Map<String, Integer>> perChest = new ArrayList<>(n);
-		for (Map<String, Integer> m : out) perChest.add(Map.copyOf(m));
+		List<Map<StackKey, Integer>> perChest = new ArrayList<>(n);
+		for (Map<StackKey, Integer> m : out) perChest.add(Map.copyOf(m));
 		return new Plan(List.copyOf(perChest), Map.copyOf(left));
 	}
 
@@ -170,24 +176,24 @@ public final class StashPlan {
 		return sum;
 	}
 
-	/** 照順序把 {@code id} 塞進箱子：先補未滿的堆疊，再用空格。 */
-	private static void fill(String id, List<Integer> order, Map<String, Integer> left, int maxStack, int[] free,
-							 List<Map<String, Integer>> room, List<Map<String, Integer>> counts, List<Map<String, Integer>> out) {
+	/** 照順序把物品塞進箱子：先補相容的未滿堆疊，再用空格。 */
+	private static void fill(StackKey key, List<Integer> order, Map<StackKey, Integer> left, int maxStack, int[] free,
+							 List<Map<StackKey, Integer>> room, List<Map<String, Integer>> counts, List<Map<StackKey, Integer>> out) {
 		for (int i : order) {
-			int want = left.getOrDefault(id, 0);
+			int want = left.getOrDefault(key, 0);
 			if (want <= 0) break;
-			int partial = maxStack > 1 ? room.get(i).getOrDefault(id, 0) : 0;
+			int partial = maxStack > 1 ? room.get(i).getOrDefault(key, 0) : 0;
 			int fromRoom = Math.min(want, partial);
 			int slots = Math.min(free[i], ceilDiv(want - fromRoom, maxStack));
 			int fromSlots = Math.min(want - fromRoom, slots * maxStack);
 			int take = fromRoom + fromSlots;
 			if (take <= 0) continue;
 			free[i] -= slots;
-			room.get(i).put(id, partial - fromRoom + slots * maxStack - fromSlots);
-			counts.get(i).merge(id, take, Integer::sum);
-			out.get(i).merge(id, take, Integer::sum);
-			if (want - take > 0) left.put(id, want - take);
-			else left.remove(id);
+			room.get(i).put(key, partial - fromRoom + slots * maxStack - fromSlots);
+			counts.get(i).merge(key.id(), take, Integer::sum);
+			out.get(i).merge(key, take, Integer::sum);
+			if (want - take > 0) left.put(key, want - take);
+			else left.remove(key);
 		}
 	}
 

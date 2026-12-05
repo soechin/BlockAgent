@@ -4,6 +4,7 @@ import blockagent.core.StashPlan.Carry;
 import blockagent.core.StashPlan.ChestView;
 import blockagent.core.StashPlan.Load;
 import blockagent.core.StashPlan.Plan;
+import blockagent.core.StashPlan.StackKey;
 import blockagent.core.StashPlan.Traits;
 import org.junit.jupiter.api.Test;
 
@@ -25,11 +26,15 @@ class StashPlanTest {
 	}
 
 	private static ChestView holding(String id, int count, int room, int free) {
-		return new ChestView(Map.of(id, count), room > 0 ? Map.of(id, room) : Map.of(), free);
+		return new ChestView(Map.of(id, count), room > 0 ? Map.of(key(id), room) : Map.of(), free);
 	}
 
 	private static Load load(String id, int count) {
-		return new Load(id, count, STACK);
+		return new Load(key(id), count, STACK);
+	}
+
+	private static StackKey key(String id) {
+		return new StackKey(id, null);
 	}
 
 	@Test
@@ -82,7 +87,7 @@ class StashPlanTest {
 		List<ChestView> chests = List.of(holding("cobblestone", 10, 54, SINGLE - 1), holding("cobblestone", 200, 56, 10), empty());
 		Plan p = StashPlan.plan(chests, List.of(load("cobblestone", 100)));
 		assertEquals(Map.of(), p.perChest().get(0));
-		assertEquals(Map.of("cobblestone", 100), p.perChest().get(1));
+		assertEquals(Map.of(key("cobblestone"), 100), p.perChest().get(1));
 		assertTrue(p.unplaced().isEmpty());
 	}
 
@@ -90,26 +95,26 @@ class StashPlanTest {
 	void sameItemOverflowsToTheNextChestHoldingIt() {
 		List<ChestView> chests = List.of(holding("dirt", 64, 0, 1), holding("dirt", 10, 54, SINGLE - 1));
 		Plan p = StashPlan.plan(chests, List.of(load("dirt", 200)));
-		assertEquals(Map.of("dirt", 64), p.perChest().get(0), "同種最多那箱只剩 1 格");
-		assertEquals(Map.of("dirt", 136), p.perChest().get(1), "先補 54 個未滿堆疊，再用 2 格");
+		assertEquals(Map.of(key("dirt"), 64), p.perChest().get(0), "同種最多那箱只剩 1 格");
+		assertEquals(Map.of(key("dirt"), 136), p.perChest().get(1), "先補 54 個未滿堆疊，再用 2 格");
 	}
 
 	@Test
 	void sameItemMatchesRunBeforeOthersTakeTheSpace() {
 		// 礦物箱只剩 1 格；新的石頭若先跑類別/空格分配會佔掉它，原本就有的生鐵就沒地方放
-		List<ChestView> chests = List.of(new ChestView(Map.of("raw_iron", 64, "cobblestone", 1), Map.of("cobblestone", 63), 1),
+		List<ChestView> chests = List.of(new ChestView(Map.of("raw_iron", 64, "cobblestone", 1), Map.of(key("cobblestone"), 63), 1),
 			new ChestView(Map.of(), Map.of(), 0));
 		Plan p = StashPlan.plan(chests, List.of(load("andesite", 64), load("raw_iron", 20)));
-		assertEquals(Map.of("raw_iron", 20), p.perChest().get(0));
-		assertEquals(Map.of("andesite", 64), p.unplaced());
+		assertEquals(Map.of(key("raw_iron"), 20), p.perChest().get(0));
+		assertEquals(Map.of(key("andesite"), 64), p.unplaced());
 	}
 
 	@Test
 	void newItemFollowsItsCategoryAndNewCategoriesClusterTogether() {
 		List<ChestView> chests = List.of(empty(), holding("cobblestone", 64, 0, SINGLE - 1), empty());
 		Plan p = StashPlan.plan(chests, List.of(load("andesite", 30), load("raw_gold", 5), load("raw_copper", 7)));
-		assertEquals(Map.of("andesite", 30), p.perChest().get(1), "石頭類跟著圓石");
-		assertEquals(Map.of("raw_gold", 5, "raw_copper", 7), p.perChest().get(0), "沒有礦物箱：兩種礦物放進同一個空箱");
+		assertEquals(Map.of(key("andesite"), 30), p.perChest().get(1), "石頭類跟著圓石");
+		assertEquals(Map.of(key("raw_gold"), 5, key("raw_copper"), 7), p.perChest().get(0), "沒有礦物箱：兩種礦物放進同一個空箱");
 		assertEquals(Map.of(), p.perChest().get(2));
 	}
 
@@ -117,22 +122,36 @@ class StashPlanTest {
 	void uncategorizedItemsGoToTheChestWithMostFreeSlots() {
 		List<ChestView> chests = List.of(holding("dirt", 64, 0, 3), holding("bone", 5, 59, 20));
 		Plan p = StashPlan.plan(chests, List.of(load("enchanted_book", 1)));
-		assertEquals(Map.of("enchanted_book", 1), p.perChest().get(1));
+		assertEquals(Map.of(key("enchanted_book"), 1), p.perChest().get(1));
 	}
 
 	@Test
 	void unstackableItemsTakeOneSlotEachAndOverflowIsReported() {
 		List<ChestView> chests = List.of(new ChestView(Map.of(), Map.of(), 2));
-		Plan p = StashPlan.plan(chests, List.of(new Load("golden_sword", 3, 1)));
-		assertEquals(Map.of("golden_sword", 2), p.perChest().getFirst());
-		assertEquals(Map.of("golden_sword", 1), p.unplaced());
+		Plan p = StashPlan.plan(chests, List.of(new Load(key("golden_sword"), 3, 1)));
+		assertEquals(Map.of(key("golden_sword"), 2), p.perChest().getFirst());
+		assertEquals(Map.of(key("golden_sword"), 1), p.unplaced());
+	}
+
+	@Test
+	void differentComponentsUseSeparateSpaceAndKeepItemPreference() {
+		StackKey plain = key("cobblestone");
+		StackKey named = new StackKey("cobblestone", "named");
+		var nearlyFull = new ChestView(Map.of(plain.id(), STACK - 1), Map.of(plain, 1), 0);
+		var sameItemWithRoom = new ChestView(Map.of(plain.id(), 1), Map.of(), 1);
+		Plan p = StashPlan.plan(List.of(nearlyFull, sameItemWithRoom, empty()),
+			List.of(new Load(plain, 1, STACK), new Load(named, 2, 1)));
+		assertEquals(Map.of(plain, 1), p.perChest().get(0));
+		assertEquals(Map.of(named, 1), p.perChest().get(1), "同 ID 箱仍優先，但只容得下一件最大堆疊數為 1 的物品");
+		assertEquals(Map.of(named, 1), p.perChest().get(2));
+		assertTrue(p.unplaced().isEmpty());
 	}
 
 	@Test
 	void emptyWhenNothingFits() {
 		Plan p = StashPlan.plan(List.of(new ChestView(Map.of("stone", 64), Map.of(), 0)), List.of(load("stone", 5)));
 		assertTrue(p.isEmpty());
-		assertEquals(Map.of("stone", 5), p.unplaced());
+		assertEquals(Map.of(key("stone"), 5), p.unplaced());
 		assertTrue(StashPlan.plan(List.of(empty()), List.of()).isEmpty());
 	}
 }

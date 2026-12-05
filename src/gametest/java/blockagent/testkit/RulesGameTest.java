@@ -91,6 +91,7 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				tieLeashOwnFenceOnly(k, c, ming);
 			});
+			arena.test("herd_tie_preserves_unrelated_lead", this::herdTiePreservesUnrelatedLead);
 			arena.test("deposit_skips_chest_joined_during_scan", this::depositSkipsChestJoinedDuringScan);
 			arena.test("chat_from_friends", (k, c) -> {
 				k.start();
@@ -158,6 +159,39 @@ public class RulesGameTest implements FabricClientGameTest {
 		}
 		check(tied, "牛應綁在自己的柵欄上：" + onMine.text());
 		System.out.println("[ok] 拴繩只綁在自己的柵欄上，朋友柵欄上的拴繩結與牛不碰");
+	}
+
+	/**
+	 * 綁羊時若原版也會綁到原先牽著的牛，保留牛的繩、解開任務牽到的羊並回報衝突。
+	 * 簡化：用平地與單根自有柱子驗證原版批次綁繩，牛關閉 AI 避免在測試中走遠。
+	 */
+	private void herdTiePreservesUnrelatedLead(TestKit k, BlockPos c) {
+		k.start();
+		BlockPos post = c.east(5);
+		k.setBlock(post, Blocks.OAK_FENCE.defaultBlockState());
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(post).is(Blocks.OAK_FENCE)), "應同步柵欄柱");
+		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(post, mc.level.getBlockState(post)));
+		int[] ids = k.server.computeOnServer(s -> {
+			var level = s.overworld();
+			var cow = EntityTypes.COW.spawn(level, c.south(2), EntitySpawnReason.COMMAND);
+			cow.setNoAi(true);
+			cow.setLeashedTo(k.me(s), true);
+			var sheep = EntityTypes.SHEEP.spawn(level, c.west(2), EntitySpawnReason.COMMAND);
+			return new int[]{cow.getId(), sheep.getId()};
+		});
+		k.give("minecraft:lead", 1);
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable cow
+			&& cow.getLeashHolder() == mc.player && mc.level.getEntity(ids[1]) != null), "應先同步牛的原有拴繩與羊");
+
+		var started = k.ai.call(k.ctx, "herd", args("target", "sheep", "method", "lead", "tie", true, "count", 1, "wait_sec", 0,
+			"from", blockagent.game.Fmt.pos(post.north().west()), "to", blockagent.game.Fmt.pos(post.south().east())));
+		check(started.ok(), "應啟動帶羊任務：" + started.text());
+		String result = k.eventsUntil("task_failed:", 35);
+		check(result.contains("task_failed:") && result.contains("stopped=lead_conflict"), "應回報原版綁繩衝突：" + result);
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable cow
+			&& cow.getLeashHolder() == k.me(s)
+			&& s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable sheep && !sheep.isLeashed()),
+			"應保留牛的拴繩並解開羊：" + result);
 	}
 
 	/**

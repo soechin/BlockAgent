@@ -72,8 +72,10 @@ class DepositTaskTest {
 			plain(Items.COBBLESTONE, 30), food(Items.ROTTEN_FLESH, 3));
 		int[] amounts = DepositTask.storeAmounts(inv, List.of(), List.of());
 		assertArrayEquals(new int[]{0, 64, 0, 30, 3}, Arrays.copyOf(amounts, 5));
-		assertEquals(List.of(new Load("cobblestone", 94, STACK), new Load("rotten_flesh", 3, STACK)),
-			DepositTask.loads(inv, List.of(), List.of()));
+		List<Load> loads = DepositTask.loads(inv, List.of(), List.of());
+		assertEquals(List.of("cobblestone", "rotten_flesh"), loads.stream().map(Load::id).toList());
+		assertEquals(List.of(94, 3), loads.stream().map(Load::count).toList());
+		assertEquals(List.of(STACK, STACK), loads.stream().map(Load::maxStack).toList());
 	}
 
 	@Test
@@ -91,6 +93,9 @@ class DepositTaskTest {
 		List<ItemStack> inv = inventory(plain(Items.TORCH, 64), plain(Items.TORCH, 32));
 		var keep = List.of(new DepositTask.Keep(Items.TORCH, ItemMatcher.ANY, 16));
 		var force = List.of(new DepositTask.Force(Items.TORCH, ItemMatcher.ANY));
-		assertEquals(List.of(new Load("torch", 80, STACK)), DepositTask.loads(inv, keep, force));
+		List<Load> loads = DepositTask.loads(inv, keep, force);
+		assertEquals(1, loads.size());
+		assertEquals("torch", loads.getFirst().id());
+		assertEquals(80, loads.getFirst().count());
 	}
 }

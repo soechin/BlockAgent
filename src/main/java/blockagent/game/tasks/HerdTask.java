@@ -22,6 +22,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Animal;
@@ -41,6 +42,7 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -112,6 +114,7 @@ public final class HerdTask extends Task {
 	static final String FELL_BEHIND = "fell_behind";
 	static final String STUCK_OUTSIDE = "stuck_outside";
 	static final String NOT_TIED = "not_tied";
+	private static final String LEAD_CONFLICT = "lead_conflict";
 
 	private enum Phase {PICK, GATHER, DELIVER, SETTLE, SHUT, WITHDRAW, TIE, UNLEASH, COLLECT, EXIT, CLOSE}
 
@@ -138,6 +141,7 @@ public final class HerdTask extends Task {
 	private final Set<Integer> pennedAtStart;
 	private final Set<Integer> givenUp = new HashSet<>();
 	private final Set<Integer> confirmedTies = new HashSet<>();
+	private final Set<Integer> taskLeads = new HashSet<>();
 	private final Map<Integer, Integer> losses = new HashMap<>();
 	private final Map<Integer, String> lastLoss = new HashMap<>();
 	private final List<Entity> followers = new ArrayList<>();
@@ -166,6 +170,7 @@ public final class HerdTask extends Task {
 	private int nudgeHeld;
 	private int nudges;
 	private boolean returning;
+	private boolean leadConflict;
 
 	public HerdTask(Agent agent, ClientLevel level, String type, Pen pen, Method method, Predicate<ItemStack> lure, int count,
 					boolean tie, Set<Integer> pennedAtStart) {
@@ -432,6 +437,10 @@ public final class HerdTask extends Task {
 	}
 
 	private void pick(Minecraft mc) {
+		if (leadConflict) {
+			finish(mc, LEAD_CONFLICT);
+			return;
+		}
 		Survey s = survey(mc, type, pen, givenUp);
 		brought = (int) s.penned().stream().filter(id -> !pennedAtStart.contains(id)).count();
 		if (completed() >= count) {
@@ -510,6 +519,7 @@ public final class HerdTask extends Task {
 				nextVisit();
 				return;
 			}
+			taskLeads.add(seek.getId());
 			acting = seek;
 			actedAt = agent.tick();
 			return;
@@ -729,6 +739,14 @@ public final class HerdTask extends Task {
 				return;
 			}
 			stopWalking();
+			if (hasLeadConflict(p, post)) {
+				leadConflict = true;
+				followers.forEach(f -> lastLoss.put(f.getId(), LEAD_CONFLICT));
+				// 只解開這個任務繫上的拴繩，玩家原本牽著的動物繼續留在手上。
+				followers.removeIf(f -> !taskLeads.contains(f.getId()) || RuleGuard.isProtectedEntity(f));
+				enter(Phase.UNLEASH);
+				return;
+			}
 			// 拿拴繩或空手點柱子：手上是方塊時客戶端會先預測放方塊
 			if (!Inv.selectInHand(mc, s -> s.is(Items.LEAD)) && !Inv.selectInHand(mc, ItemStack::isEmpty)) {
 				followers.forEach(f -> lastLoss.put(f.getId(), NOT_TIED));
@@ -753,6 +771,22 @@ public final class HerdTask extends Task {
 		}
 		followers.removeIf(f -> tiedAt(f, post));
 		enter(followers.isEmpty() ? (pen.gate() != null ? Phase.EXIT : Phase.PICK) : Phase.UNLEASH);
+	}
+
+	/**
+	 * 26.3 LeadItem.bindPlayerMobs 一次轉移柱子附近所有可綁且牽在玩家手上的動物。
+	 * 尚未有繩結時，用 LeashFenceKnotEntity.recalculateBoundingBox 的中心及 Leashable.leashDistanceTo 判斷距離。
+	 */
+	private boolean hasLeadConflict(LocalPlayer player, BlockPos post) {
+		var knot = LeashFenceKnotEntity.getKnot(level, post).orElse(null);
+		Vec3 center = Vec3.atCenterOf(post);
+		Vec3 knotCenter = new Vec3(center.x, post.getY() + LeashFenceKnotEntity.OFFSET_Y + EntityTypes.LEASH_KNOT.getHeight() / 2, center.z);
+		return !Leashable.leashableInArea(level, center, leash -> {
+			Entity entity = (Entity) leash;
+			if (leash.getLeashHolder() != player || followers.contains(entity) && !RuleGuard.isProtectedEntity(entity)) return false;
+			return knot != null ? leash.canHaveALeashAttachedTo(knot)
+				: leash.canBeLeashed() && entity.getBoundingBox().getCenter().distanceTo(knotCenter) <= leash.leashSnapDistance();
+		}).isEmpty();
 	}
 
 	/** 解開還牽在自己手上的拴繩(原版對牽著的動物按右鍵，拴繩掉在地上)。 */
@@ -907,9 +941,10 @@ public final class HerdTask extends Task {
 		String text = summary(mc, stopped);
 		if (completed() == 0) {
 			String reason = tie ? "tied none to the fence post" : "brought none into the pen";
-			fail(ErrorCode.PATH_BLOCKED, reason + "; " + text,
-				"lost= says why: out_of_lure_range/fell_behind/stuck_outside = clear the way or walk them closer first; "
-					+ "not_following = hold a food it likes; cannot_leash = this animal takes no lead; not_tied = check the fence post");
+			String hint = leadConflict ? "the fence would also tie animals outside this batch; move or secure those animals first"
+				: "lost= says why: out_of_lure_range/fell_behind/stuck_outside = clear the way or walk them closer first; "
+					+ "not_following = hold a food it likes; cannot_leash = this animal takes no lead; not_tied = check the fence post";
+			fail(ErrorCode.PATH_BLOCKED, reason + "; " + text, hint);
 			return;
 		}
 		done(text);

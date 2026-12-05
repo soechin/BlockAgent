@@ -90,6 +90,36 @@ class SpawnLightTest {
 	}
 
 	@Test
+	void indexedEstimateMatchesGreedyAcrossLayersAndNegativeCoordinates() {
+		// 多層、不規則的暗格跨過座標 0 與候選上限，覆蓋距離取自地獄的普通火把。
+		int reach = SpawnLight.reach(TORCH, NETHER);
+		Spot from = new Spot(-2, 0, 1);
+		List<Spot> dark = new ArrayList<>();
+		List<Spot> open = new ArrayList<>();
+		for (int x = -10; x <= 10; x++) {
+			for (int z = -10; z <= 10; z++) {
+				for (int y : new int[]{-4, 0, 4}) {
+					Spot spot = new Spot(x, y, z);
+					dark.add(spot);
+					if ((x + y + z) % 3 != 0) open.add(spot);
+				}
+			}
+		}
+		List<Spot> remaining = new ArrayList<>(dark);
+		List<Spot> candidates = new ArrayList<>(open);
+		int expected = 0;
+		while (!remaining.isEmpty() && !candidates.isEmpty()) {
+			List<Spot> nearest = SpawnLight.nearest(candidates, from, SpawnLight.MAX_CANDIDATES);
+			Spot best = nearest.stream().max(java.util.Comparator.comparingLong(
+				c -> remaining.stream().filter(d -> c.distance(d) <= reach).count())).orElseThrow();
+			remaining.removeIf(d -> best.distance(d) <= reach);
+			candidates.removeIf(c -> best.distance(c) <= reach);
+			expected++;
+		}
+		assertEquals(expected, SpawnLight.estimate(dark, open, reach, from));
+	}
+
+	@Test
 	void nearestKeepsClosestFirst() {
 		List<Spot> spots = List.of(new Spot(5, 0, 0), new Spot(1, 0, 0), new Spot(3, 0, 0));
 		assertEquals(List.of(new Spot(1, 0, 0), new Spot(3, 0, 0)), SpawnLight.nearest(spots, new Spot(0, 0, 0), 2));

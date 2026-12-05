@@ -53,6 +53,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("chest_take_by_attr", this::testChestTakeByAttr);
 			arena.test("offhand_materials", this::testOffhandMaterials);
 			arena.test("deposit_sorts_into_own_chests", this::depositSortsIntoOwnChests);
+			arena.test("deposit_uses_empty_chest_for_incompatible_stack", this::depositUsesEmptyChestForIncompatibleStack);
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
 			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
@@ -334,6 +335,51 @@ public class ItemGameTest implements FabricClientGameTest {
 		}), "隨身物品、keep 的圓石與副手盾牌應留在身上：" + text);
 		for (BlockPos p : List.of(stoneChest, oreChest, emptyChest, othersChest)) k.setBlock(p, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] deposit 依箱子內容歸位，留下隨身物品，不碰別人的箱子");
+	}
+
+	/**
+	 * 普通圓石的部分堆疊只收普通圓石，改名且堆疊上限為 1 的圓石改放另一個空箱。
+	 * 簡化：伺服器直接準備箱子與物品元件，客戶端帳本標記兩箱為自有。
+	 */
+	private void depositUsesEmptyChestForIncompatibleStack(TestKit k, BlockPos c) {
+		BlockPos near = c.south(2), spare = c.north(3);
+		k.setBlock(near, Blocks.CHEST.defaultBlockState());
+		k.setBlock(spare, Blocks.CHEST.defaultBlockState());
+		k.clearInventory();
+		k.onServer(s -> {
+			var box = (ChestBlockEntity) s.overworld().getBlockEntity(near);
+			for (int slot = 1; slot < box.getContainerSize(); slot++) box.setItem(slot, new ItemStack(Items.DIRT));
+			var plain = new ItemStack(Items.COBBLESTONE);
+			box.setItem(0, plain.copyWithCount(plain.getMaxStackSize() - 1));
+			k.me(s).getInventory().add(plain);
+			var named = new ItemStack(Items.COBBLESTONE);
+			named.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Keep this name"));
+			named.set(DataComponents.MAX_STACK_SIZE, 1);
+			k.me(s).getInventory().add(named);
+		});
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(near).is(Blocks.CHEST)
+			&& mc.level.getBlockState(spare).is(Blocks.CHEST) && mc.player.getInventory().countItem(Items.COBBLESTONE) == 2),
+			"箱子與兩件同 ID 的物品應已同步");
+		k.ctx.runOnClient(mc -> {
+			k.agent().tracker.markOwned(near, mc.level.getBlockState(near));
+			k.agent().tracker.markOwned(spare, mc.level.getBlockState(spare));
+		});
+
+		String result = finishTask(k, 30, k.ai.call(k.ctx, "deposit", args()));
+		check(result.contains("to_store=cobblestone:2") && result.contains("left=none"), "兩種圓石都應存入：" + result);
+		check(k.server.computeOnServer(s -> {
+			var level = s.overworld();
+			var filled = ((ChestBlockEntity) level.getBlockEntity(near)).getItem(0);
+			var fallback = (ChestBlockEntity) level.getBlockEntity(spare);
+			for (int slot = 0; slot < fallback.getContainerSize(); slot++) {
+				ItemStack item = fallback.getItem(slot);
+				if (item.is(Items.COBBLESTONE) && item.has(DataComponents.CUSTOM_NAME) && item.getMaxStackSize() == 1) {
+					return filled.is(Items.COBBLESTONE) && !filled.has(DataComponents.CUSTOM_NAME)
+						&& filled.getCount() == filled.getMaxStackSize();
+				}
+			}
+			return false;
+		}), "普通圓石應補滿原有堆疊，改名圓石應進空箱並保有原元件：" + result);
 	}
 
 	/**

@@ -48,8 +48,8 @@ public final class DepositTask extends ContainerTask {
 	/** 最多用幾個箱子：每箱開兩次約 1 秒，連同走路一分鐘內收得完(經驗值)。 */
 	public static final int MAX_CHESTS = 24;
 	/**
-	 * 存放最多幾輪：第一輪照開箱讀到的內容分配；附魔、耐久等元件不同的物品疊不上原有堆疊而多用了空格時，
-	 * 第二輪依實際剩下的空格重新分配(經驗值，再多輪也只會重複同樣的結果)。
+	 * 存放最多幾輪：第一輪照開箱讀到的內容分配；箱子或背包在存放前變動，或排定的箱子開不了時，
+	 * 第二輪依重新讀到的容量再分配(經驗值，避免來回開箱拖太久)。
 	 */
 	static final int MAX_STORE_ROUNDS = 2;
 
@@ -76,7 +76,7 @@ public final class DepositTask extends ContainerTask {
 	private final Map<BlockPos, Map<String, Integer>> storedAt = new LinkedHashMap<>();
 	private final Map<String, Integer> stored = new LinkedHashMap<>();
 	private final Deque<BlockPos> queue = new ArrayDeque<>();
-	private Map<BlockPos, Map<String, Integer>> assigned = Map.of();
+	private Map<BlockPos, Map<StashPlan.StackKey, Integer>> assigned = Map.of();
 	private Stage stage = Stage.SCAN;
 	private int round;
 	private int visited;
@@ -177,7 +177,7 @@ public final class DepositTask extends ContainerTask {
 			finish(mc);
 			return;
 		}
-		Map<BlockPos, Map<String, Integer>> next = new LinkedHashMap<>();
+		Map<BlockPos, Map<StashPlan.StackKey, Integer>> next = new LinkedHashMap<>();
 		for (int i = 0; i < order.size(); i++) {
 			if (!plan.perChest().get(i).isEmpty()) next.put(order.get(i), plan.perChest().get(i));
 		}
@@ -229,21 +229,21 @@ public final class DepositTask extends ContainerTask {
 	}
 
 	/** 把分到這個箱子的物品放進去：每格只動該存的數量，先補未滿的堆疊再用空格。 */
-	private void store(Minecraft mc, AbstractContainerMenu m, Map<String, Integer> want) {
+	private void store(Minecraft mc, AbstractContainerMenu m, Map<StashPlan.StackKey, Integer> want) {
 		Inventory inv = mc.player.getInventory();
 		Map<String, Integer> here = storedAt.computeIfAbsent(current, _ -> new LinkedHashMap<>());
 		for (var e : want.entrySet()) {
 			int left = e.getValue();
 			int[] amounts = storeAmounts(mainStacks(inv), keeps, forces);
 			for (int i = 0; i < amounts.length && left > 0; i++) {
-				if (amounts[i] <= 0 || !Inv.id(inv.getItem(i)).equals(e.getKey())) continue;
+				if (amounts[i] <= 0 || !stackKey(inv.getItem(i)).equals(e.getKey())) continue;
 				int slot = menuSlotOf(m, i);
 				if (slot < 0) continue;
 				int moved = putSlot(mc, m, slot, Math.min(left, amounts[i]));
 				if (moved <= 0) continue;
 				left -= moved;
-				here.merge(e.getKey(), moved, Integer::sum);
-				stored.merge(e.getKey(), moved, Integer::sum);
+				here.merge(e.getKey().id(), moved, Integer::sum);
+				stored.merge(e.getKey().id(), moved, Integer::sum);
 			}
 		}
 		if (here.isEmpty()) storedAt.remove(current);
@@ -296,7 +296,8 @@ public final class DepositTask extends ContainerTask {
 
 	/** 箱子目前的內容：每種物品數量、未滿堆疊還能塞幾個、空格數。 */
 	private static StashPlan.ChestView view(AbstractContainerMenu m) {
-		Map<String, Integer> counts = new LinkedHashMap<>(), room = new LinkedHashMap<>();
+		Map<String, Integer> counts = new LinkedHashMap<>();
+		Map<StashPlan.StackKey, Integer> room = new LinkedHashMap<>();
 		int free = 0;
 		for (int i : MenuOps.containerSlots(m)) {
 			ItemStack s = m.getSlot(i).getItem();
@@ -307,7 +308,7 @@ public final class DepositTask extends ContainerTask {
 			String id = Inv.id(s);
 			counts.merge(id, s.getCount(), Integer::sum);
 			int space = m.getSlot(i).getMaxStackSize(s) - s.getCount();
-			if (space > 0) room.merge(id, space, Integer::sum);
+			if (space > 0) room.merge(stackKey(s), space, Integer::sum);
 		}
 		return new StashPlan.ChestView(counts, room, free);
 	}
@@ -384,7 +385,24 @@ public final class DepositTask extends ContainerTask {
 		return amounts;
 	}
 
-	/** 要存的物品(同 id 合計，照背包順序)。 */
+	/** 保存獨立的物品快照，以原版 26.3 ItemStack.isSameItemSameComponents 判斷能否合併。 */
+	private record StackComponents(ItemStack stack) {
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof StackComponents c && ItemStack.isSameItemSameComponents(stack, c.stack);
+		}
+
+		@Override
+		public int hashCode() {
+			return ItemStack.hashItemAndComponents(stack);
+		}
+	}
+
+	private static StashPlan.StackKey stackKey(ItemStack stack) {
+		return new StashPlan.StackKey(Inv.id(stack), new StackComponents(stack.copy()));
+	}
+
+	/** 要存的相容堆疊，照背包順序。 */
 	private List<StashPlan.Load> loads(Inventory inv) {
 		return toStore(inv, keeps, forces);
 	}
@@ -396,15 +414,16 @@ public final class DepositTask extends ContainerTask {
 
 	static List<StashPlan.Load> loads(List<ItemStack> main, List<Keep> keeps, List<Force> forces) {
 		int[] amounts = storeAmounts(main, keeps, forces);
-		Map<String, Integer> counts = new LinkedHashMap<>(), stacks = new LinkedHashMap<>();
+		Map<StashPlan.StackKey, Integer> counts = new LinkedHashMap<>(), stacks = new LinkedHashMap<>();
 		for (int i = 0; i < main.size(); i++) {
 			if (amounts[i] <= 0) continue;
 			ItemStack s = main.get(i);
-			counts.merge(Inv.id(s), amounts[i], Integer::sum);
-			stacks.putIfAbsent(Inv.id(s), s.getMaxStackSize());
+			StashPlan.StackKey key = stackKey(s);
+			counts.merge(key, amounts[i], Integer::sum);
+			stacks.putIfAbsent(key, s.getMaxStackSize());
 		}
 		List<StashPlan.Load> out = new ArrayList<>();
-		counts.forEach((id, n) -> out.add(new StashPlan.Load(id, n, stacks.get(id))));
+		counts.forEach((key, n) -> out.add(new StashPlan.Load(key, n, stacks.get(key))));
 		return out;
 	}
 
