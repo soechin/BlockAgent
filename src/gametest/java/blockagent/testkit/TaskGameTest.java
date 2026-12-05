@@ -8,12 +8,15 @@ import blockagent.game.Inv;
 import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
@@ -32,6 +35,7 @@ import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
@@ -73,6 +77,10 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("farm_melon", this::farmMelon);
 			arena.test("till_clears_grass_and_waters", this::tillClearsGrassAndWaters);
 			arena.test("till_refills_bucket", this::tillRefillsBucket);
+			arena.test("till_skips_leaking_well", this::tillSkipsLeakingWell);
+			arena.test("till_restores_well_after_rejected_water", this::tillRestoresWellAfterRejectedWater);
+			arena.test("till_preserves_flowing_water_supply", this::tillPreservesFlowingWaterSupply);
+			arena.test("till_skips_refill_when_inventory_full", this::tillSkipsRefillWhenInventoryFull);
 			arena.test("plant_sugar_cane_water", this::plantSugarCaneNeedsWater);
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
@@ -434,6 +442,104 @@ public class TaskGameTest implements FabricClientGameTest {
 			&& !text.contains("dry="), "應裝水回來倒在田中央且沒有缺水的格子：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getFluidState(well).isSource()), "田中央應是水源：" + text);
 		System.out.println("[ok] till_and_plant 只有空桶時先去池塘裝水再灌溉");
+	}
+
+	/** 平地田在開工後拆掉水洞底部，驗證原本那格仍可種且不放水。 */
+	private void tillSkipsLeakingWell(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-2, -1, 9), to = c.offset(2, -1, 13), well = c.offset(0, -1, 11);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 25);
+		k.give("minecraft:water_bucket", 1);
+		var result = k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to),
+			"seed", "wheat_seeds", "wait_sec", 0));
+		check(result.ok() && result.text().contains("water=1"), "開工時應排一個有底的水洞：" + result.text());
+		k.setBlock(well.below(), Blocks.AIR.defaultBlockState());
+		String text = k.eventsUntil("task_done:", 45);
+		check(text.contains("water_missed=1") && !text.contains("water_placed="), "洞底移除後應跳過灌溉：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(well.above()).is(Blocks.WHEAT)),
+			"原本要挖的田格應保留並播種：" + text);
+	}
+
+	/** 用伺服器端事件拒絕水桶，保留原版客戶端預測。平地田多帶一塊泥土，驗證已挖的水洞可以恢復。 */
+	private void tillRestoresWellAfterRejectedWater(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-2, -1, 2), to = c.offset(2, -1, 6), well = c.offset(0, -1, 4);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 25);
+		k.give("minecraft:water_bucket", 1);
+		k.give("minecraft:dirt", 1);
+		AtomicBoolean reject = new AtomicBoolean(true);
+		AtomicBoolean attempted = new AtomicBoolean();
+		UseItemCallback.EVENT.register((player, world, hand) -> {
+			if (reject.get() && world instanceof ServerLevel && player.getItemInHand(hand).is(Items.WATER_BUCKET)) {
+				attempted.set(true);
+				return InteractionResult.FAIL;
+			}
+			return InteractionResult.PASS;
+		});
+		try {
+			String text = finishTask(k, 45, k.ai.call(k.ctx, "till_and_plant",
+				args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+			check(attempted.get() && text.contains("water_missed=1") && !text.contains("water_placed="),
+				"伺服器拒絕倒水時應回報灌溉未完成：" + text);
+			check(k.server.computeOnServer(s -> s.overworld().getBlockState(well.above()).is(Blocks.WHEAT)),
+				"失敗後應用泥土補回水洞並改種：" + text);
+		} finally {
+			reject.set(false);
+		}
+	}
+
+	/** 指令準備平地、水道與獨立水源。較近的水源在保濕範圍外，但它流出的水能保濕。 */
+	private void tillPreservesFlowingWaterSupply(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-2, -1, 3), to = c.offset(2, -1, 7);
+		BlockPos supply = from.west(blockagent.core.FarmWater.REACH + 1), end = from.west();
+		BlockPos spare = c.offset(9, -1, 5);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
+		k.cmd("fill " + TestKit.pos(supply.below()) + " " + TestKit.pos(end.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(supply) + " " + TestKit.pos(end) + " minecraft:air");
+		k.setBlock(supply, Blocks.WATER.defaultBlockState());
+		k.setBlock(spare, Blocks.WATER.defaultBlockState());
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getFluidState(end).is(FluidTags.WATER)
+			&& !mc.level.getFluidState(end).isSource()), "水道應有來源以外的流動水");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 25);
+		k.give("minecraft:bucket", 1);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		check(text.contains("refill_from=" + blockagent.game.Fmt.pos(spare)) && text.contains("water_placed=1"),
+			"應從不供應水道的水源補水：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getFluidState(supply).isSource()),
+			"原本供應水道的水源應保留");
+	}
+
+	/** 平地小田和獨立水源，伺服器直接填滿主背包，驗證成疊空桶不會把水桶裝好後丟掉。 */
+	private void tillSkipsRefillWhenInventoryFull(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-1, -1, 3), to = c.offset(1, -1, 3), source = c.offset(8, -1, 2);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
+		k.setBlock(source, Blocks.WATER.defaultBlockState());
+		k.onServer(s -> {
+			var inv = k.me(s).getInventory();
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) inv.setItem(i, new ItemStack(Items.COBBLESTONE));
+			inv.setItem(0, new ItemStack(Items.STONE_HOE));
+			inv.setItem(1, new ItemStack(Items.WHEAT_SEEDS, 3));
+			inv.setItem(2, new ItemStack(Items.BUCKET, 2));
+		});
+		check(k.waitUntil(TestKit.ticks(2), mc -> Inv.freeSlots(mc.player) == 0 && Inv.count(mc.player, Items.BUCKET) == 2),
+			"應先同步滿背包與成疊空桶");
+		String text = finishTask(k, 30, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		check(text.contains("dry_why=no_bucket_space") && text.contains("planted=3/3"), "滿背包仍應照常種田：" + text);
+		check(k.server.computeOnServer(s -> s.overworld().getFluidState(source).isSource()
+			&& Inv.count(k.me(s), Items.BUCKET) == 2), "水源和成疊空桶都應保留：" + text);
 	}
 
 	/**

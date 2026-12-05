@@ -23,6 +23,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -37,6 +39,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -58,6 +61,7 @@ public final class FarmTask extends Task {
 	static final String UNTILLABLE = "untillable";
 	static final String NOT_PLANTED = "not_planted";
 	static final String WATER_FAILED = "water_failed";
+	static final String WATER_HOLE = "water_hole";
 	/** 要放水的格子沒水可倒，種子也不夠改種。 */
 	static final String NO_WATER = "no_water";
 
@@ -65,6 +69,7 @@ public final class FarmTask extends Task {
 	public static final String DRY_EVAPORATES = "evaporates";
 	public static final String DRY_NO_BUCKET = "no_bucket";
 	public static final String DRY_NO_SOURCE = "no_water_source";
+	public static final String DRY_NO_BUCKET_SPACE = "no_bucket_space";
 	public static final String DRY_NO_SPOT = "no_spot";
 
 	/** 走不到的格子在 Baritone 停下後再等 2 秒就略過(同 plant，經驗值)。 */
@@ -79,6 +84,10 @@ public final class FarmTask extends Task {
 	public static final int REFILL_RADIUS = 16;
 	/** 連續 3 個水源裝不到水(視線被擋或走不到)就不再找(經驗值)。 */
 	private static final int REFILL_TRIES = 3;
+	/** 每次最多沿幾格流動水回溯水源(約一個區塊截面體積)。超出上限就放棄補水，避免掃描佔住 client thread。 */
+	private static final int MAX_FLOW_TRACE = 4096;
+	/** 原版 FlowingFluid.getNewLiquid 從上方或四個水平鄰格取水。 */
+	private static final List<Direction> UPSTREAM = List.of(Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST);
 	/** 站在旁邊倒水：水平距離 1.5 格內(含斜角)從眼睛看得進一格深的洞(幾何推導：眼高 1.62，斜角 √2 格時視線在洞口離中心約 0.54 格，仍在對角半寬 0.71 內)。 */
 	private static final double POUR_DISTANCE = 1.5;
 	/** 看洞壁時瞄面中央往上 0.3 格：越靠洞口越不會被站的那格擋住，又離上緣留 0.2 格容差(幾何推導)。 */
@@ -154,6 +163,8 @@ public final class FarmTask extends Task {
 		}
 		int filled = Inv.count(mc.player, Items.WATER_BUCKET), empty = Inv.count(mc.player, Items.BUCKET);
 		if (filled + empty == 0) return new Irrigation(List.of(), dry.size(), DRY_NO_BUCKET, null);
+		boolean canRefill = filled > 0 || canKeepRefilledBucket(mc.player);
+		if (!canRefill) return new Irrigation(List.of(), dry.size(), DRY_NO_BUCKET_SPACE, null);
 		BlockPos refill = refillSource(mc, s.min(), s.max(), Set.of());
 		int limit = refill != null ? Integer.MAX_VALUE : filled;
 		Set<XZ> candidates = new HashSet<>();
@@ -173,8 +184,7 @@ public final class FarmTask extends Task {
 	/** 田外擴保濕距離內、在田那層或上一層有水的欄(javap 26.3 {@code FarmlandBlock.isNearWater} 看 {@code FluidTags.WATER})。 */
 	static Set<XZ> waterColumns(Level level, BlockPos min, BlockPos max) {
 		Set<XZ> out = new HashSet<>();
-		for (BlockPos p : BlockPos.betweenClosed(min.offset(-FarmWater.REACH, 0, -FarmWater.REACH),
-			max.offset(FarmWater.REACH, FarmWater.ABOVE, FarmWater.REACH))) {
+		for (BlockPos p : hydrationArea(min, max)) {
 			if (level.getFluidState(p).is(FluidTags.WATER)) out.add(xz(p));
 		}
 		return out;
@@ -197,21 +207,51 @@ public final class FarmTask extends Task {
 		return !(st.getBlock() instanceof LiquidBlockContainer) && !st.is(BlockTags.WASHED_AWAY_BY_FLUIDS);
 	}
 
-	/** 身邊可以裝水的水源：不在保濕這片田的範圍內(裝走會讓田變乾)，也不是試過裝不到的。 */
+	private static Iterable<BlockPos> hydrationArea(BlockPos min, BlockPos max) {
+		return BlockPos.betweenClosed(min.offset(-FarmWater.REACH, 0, -FarmWater.REACH),
+			max.offset(FarmWater.REACH, FarmWater.ABOVE, FarmWater.REACH));
+	}
+
+	private static boolean isWaterSource(BlockState state) {
+		var fluid = state.getFluidState();
+		return fluid.is(FluidTags.WATER) && fluid.isSource();
+	}
+
+	/** 身邊可以裝水的水源，略過供應田地或試過裝不到的水源。 */
 	static BlockPos refillSource(Minecraft mc, BlockPos min, BlockPos max, Set<BlockPos> tried) {
+		Set<BlockPos> supply = supplyingSources(mc.level, min, max);
+		if (supply == null) return null;
 		var found = Moves.scan(mc, List.of(Blocks.WATER), REFILL_RADIUS, 1,
-			p -> mc.level.getFluidState(p).isSource() && !feedsField(p, min, max) && !tried.contains(p));
+			p -> isWaterSource(mc.level.getBlockState(p)) && !supply.contains(p) && !tried.contains(p));
 		return found.isEmpty() ? null : found.getFirst();
 	}
 
-	private static boolean feedsField(BlockPos p, BlockPos min, BlockPos max) {
-		return p.getX() >= min.getX() - FarmWater.REACH && p.getX() <= max.getX() + FarmWater.REACH
-			&& p.getZ() >= min.getZ() - FarmWater.REACH && p.getZ() <= max.getZ() + FarmWater.REACH
-			&& p.getY() >= min.getY() && p.getY() <= min.getY() + FarmWater.ABOVE;
+	/** 保留直接保濕的水源，並沿流動水回溯可能供水的來源。無法在預算內判定時回 null。 */
+	private static Set<BlockPos> supplyingSources(Level level, BlockPos min, BlockPos max) {
+		Set<BlockPos> sources = new HashSet<>();
+		Set<BlockPos> visited = new HashSet<>();
+		var upstream = new ArrayDeque<BlockPos>();
+		for (BlockPos pos : hydrationArea(min, max)) {
+			BlockState state = level.getBlockState(pos);
+			if (isWaterSource(state)) sources.add(pos.immutable());
+			else if (state.getFluidState().is(FluidTags.WATER) && visited.add(pos.immutable())) upstream.add(pos.immutable());
+		}
+		while (!upstream.isEmpty()) {
+			if (visited.size() > MAX_FLOW_TRACE) return null;
+			BlockPos flowing = upstream.remove();
+			for (Direction dir : UPSTREAM) {
+				BlockPos neighbor = flowing.relative(dir);
+				if (!visited.add(neighbor)) continue;
+				BlockState state = level.getBlockState(neighbor);
+				if (isWaterSource(state)) sources.add(neighbor);
+				else if (state.getFluidState().is(FluidTags.WATER)) upstream.add(neighbor);
+			}
+		}
+		return sources;
 	}
 
 	private enum Phase {
-		WATER_NEXT, WATER_START, WATER_WALK, WATER_DIG, POUR, POUR_WAIT, REFILL_WALK, REFILL_WAIT,
+		WATER_NEXT, WATER_START, WATER_WALK, WATER_DIG, POUR, POUR_WAIT, RESTORE_WAIT, REFILL_WALK, REFILL_WAIT,
 		NEXT, WALK, CLEAR, ACT, WAIT, VERIFY_PLANT, SWEEP, DONE
 	}
 
@@ -231,6 +271,9 @@ public final class FarmTask extends Task {
 	private int cleared;
 	private int waterPlaced;
 	private int waterMissed;
+	private Block wellSoil;
+	private String waterFailure;
+	private CompletableFuture<OwnershipTracker.Confirmation> waterEcho;
 	private final List<BlockPos> planted = new ArrayList<>();
 	private final List<PlantLayout.Cell> skipped = new ArrayList<>();
 	/** 正在挖的方塊與挖了幾 tick。 */
@@ -316,6 +359,7 @@ public final class FarmTask extends Task {
 		}
 		switch (phase) {
 			case WATER_NEXT -> {
+				wellSoil = null;
 				phase = ++widx < water.size() ? Phase.WATER_START : Phase.NEXT;
 				waitTicks = 0;
 			}
@@ -333,15 +377,20 @@ public final class FarmTask extends Task {
 			case WATER_DIG -> digWell(mc);
 			case POUR -> pour(mc);
 			case POUR_WAIT -> {
-				var fluid = level.getFluidState(well());
-				if (fluid.is(FluidTags.WATER) && fluid.isSource()) {
+				if (!waterEcho.isDone()) return;
+				BlockState state = waterEcho.join().state();
+				if (state != null && isWaterSource(state)) {
 					waterPlaced++;
 					markProgress();
 					phase = Phase.WATER_NEXT;
-				} else if (++waitTicks > CONFIRM_TICKS) {
-					skip(well(), WATER_FAILED);
-					phase = Phase.WATER_NEXT;
+				} else {
+					failPour(mc, WATER_FAILED);
 				}
+			}
+			case RESTORE_WAIT -> {
+				if (!waterEcho.isDone()) return;
+				BlockState state = waterEcho.join().state();
+				missWater(mc, state != null && !state.isAir() ? waterFailure : WATER_HOLE);
 			}
 			case REFILL_WALK -> walkRefill(mc);
 			case REFILL_WAIT -> {
@@ -462,14 +511,15 @@ public final class FarmTask extends Task {
 			return;
 		}
 		if (Inv.count(mc.player, Items.WATER_BUCKET) == 0) {
-			if (refillFails < REFILL_TRIES && Inv.count(mc.player, Items.BUCKET) > 0) {
+			if (refillFails < REFILL_TRIES && Inv.count(mc.player, Items.BUCKET) > 0 && canKeepRefilledBucket(mc.player)) {
 				refill = refillSource(mc, min, max, triedSources);
 				if (refill != null) {
 					walkToRefill();
 					return;
 				}
 			}
-			missWater(mc, null);
+			if (wellSoil != null && level.getBlockState(w).isAir()) failPour(mc, NO_WATER);
+			else missWater(mc, null);
 			return;
 		}
 		if (beside(mc, w)) {
@@ -494,6 +544,10 @@ public final class FarmTask extends Task {
 	 */
 	private void digWell(Minecraft mc) {
 		BlockPos w = well(), up = w.above();
+		if (!canIrrigate(w)) {
+			failPour(mc, BLOCKED);
+			return;
+		}
 		BlockState above = level.getBlockState(up);
 		if (!above.isAir()) {
 			if (!clearable(agent, level, up, above)) {
@@ -524,6 +578,7 @@ public final class FarmTask extends Task {
 		}
 		switch (dig(mc, w)) {
 			case DONE -> {
+				wellSoil = st.getBlock();
 				markProgress();
 				phase = Phase.POUR;
 			}
@@ -548,28 +603,53 @@ public final class FarmTask extends Task {
 		}
 	}
 
+	private boolean canIrrigate(BlockPos pos) {
+		return holdsWater(agent, level, pos) && !level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, pos);
+	}
+
 	private void pour(Minecraft mc) {
 		BlockPos w = well();
-		if (!Inv.selectInHand(mc, s -> s.is(Items.WATER_BUCKET))) {
-			skip(w, WATER_FAILED);
-			phase = Phase.WATER_NEXT;
+		if (!level.getBlockState(w).isAir() || !canIrrigate(w)) {
+			failPour(mc, BLOCKED);
 			return;
 		}
-		if (aimInto(mc, w) == null) {
-			skip(w, WATER_FAILED);
-			phase = Phase.WATER_NEXT;
+		if (!Inv.selectInHand(mc, s -> s.is(Items.WATER_BUCKET)) || aimInto(mc, w) == null) {
+			failPour(mc, WATER_FAILED);
 			return;
 		}
 		long mark = agent.guard.blockMark();
 		InteractionResult r = mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
-		if (agent.guard.blockedAfter(mark) != null || !r.consumesAction()) {
-			skip(w, agent.guard.blockedAfter(mark) != null ? BLOCKED : WATER_FAILED);
-			phase = Phase.WATER_NEXT;
+		boolean blocked = agent.guard.blockedAfter(mark) != null;
+		if (blocked || !r.consumesAction()) {
+			failPour(mc, blocked ? BLOCKED : WATER_FAILED);
 			return;
 		}
 		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		waitTicks = 0;
+		// BucketItem.emptyContents 會先預測水源，等伺服器更新或預測結算才計數。
+		waterEcho = agent.tracker.confirmBlockUpdate(level, w);
 		phase = Phase.POUR_WAIT;
+	}
+
+	/** 用可取得的原土或泥土補回這次挖的空洞，再依確認結果選擇改種或回報空洞。 */
+	private void failPour(Minecraft mc, String reason) {
+		BlockPos w = well();
+		if (wellSoil == null || !level.getBlockState(w).isAir()) {
+			missWater(mc, reason);
+			return;
+		}
+		if (!Moves.canReach(mc.player, w.below()) || level.getBlockState(w.below()).canBeReplaced()
+			|| !Inv.selectInHand(mc, s -> s.getItem() instanceof BlockItem item && item.getBlock() == wellSoil)
+				&& !Inv.selectInHand(mc, s -> s.is(Items.DIRT))) {
+			missWater(mc, WATER_HOLE);
+			return;
+		}
+		if (!Moves.useOn(mc, w.below(), Direction.UP).consumesAction()) {
+			missWater(mc, WATER_HOLE);
+			return;
+		}
+		waterFailure = reason;
+		waterEcho = agent.tracker.confirmBlockUpdate(level, w);
+		phase = Phase.RESTORE_WAIT;
 	}
 
 	/**
@@ -610,6 +690,15 @@ public final class FarmTask extends Task {
 		phase = Phase.WATER_NEXT;
 	}
 
+	/** ItemUtils.createFilledResult：單個空桶會在原槽換成水桶，空桶成疊時水桶需要另一格。 */
+	private static boolean canKeepRefilledBucket(Player player) {
+		return Inv.freeSlots(player) > 0 || Inv.find(player, FarmTask::singleBucket) >= 0;
+	}
+
+	private static boolean singleBucket(net.minecraft.world.item.ItemStack stack) {
+		return stack.is(Items.BUCKET) && stack.getCount() == 1;
+	}
+
 	private void walkToRefill() {
 		resetApproach();
 		path(new GoalNear(refill, 2));
@@ -619,15 +708,25 @@ public final class FarmTask extends Task {
 
 	private void walkRefill(Minecraft mc) {
 		trackApproach(mc, refill);
-		if (!level.getFluidState(refill).isSource()) {
+		if (!isWaterSource(level.getBlockState(refill))) {
 			refillFailed();
 			return;
 		}
 		// 走到岸邊停下才瞄：邊走邊轉頭會打亂 Baritone 的走向
 		if (Bari.busy()) return;
-		if (Moves.canReach(mc.player, refill) && Inv.selectInHand(mc, s -> s.is(Items.BUCKET))) {
+		if (!canKeepRefilledBucket(mc.player)) {
+			refillFailed();
+			return;
+		}
+		if (Moves.canReach(mc.player, refill) && (Inv.selectInHand(mc, FarmTask::singleBucket)
+			|| Inv.selectInHand(mc, s -> s.is(Items.BUCKET)))) {
 			BlockHitResult hit = aimAtSource(mc, refill);
 			if (hit != null) {
+				Set<BlockPos> supply = supplyingSources(level, min, max);
+				if (supply == null || supply.contains(refill)) {
+					refillFailed();
+					return;
+				}
 				bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
 				long mark = agent.guard.blockMark();
 				InteractionResult r = mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
