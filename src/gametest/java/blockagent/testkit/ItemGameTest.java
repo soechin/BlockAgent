@@ -78,6 +78,9 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("stonecut_full_result", this::stonecutFullResult);
 			arena.test("stonecut_suspend_after_take", this::stonecutSuspendAfterTake);
 			arena.test("smelt_fuel_fallback", this::smeltFuelFallback);
+			arena.test("smelt_multi_furnace_split", this::smeltMultiFurnaceSplit);
+			arena.test("smelt_skips_busy_furnaces", this::smeltSkipsBusyFurnaces);
+			arena.test("smelt_take_later", this::smeltTakeLater);
 			arena.test("brew", this::testBrewFireResistanceFromScratch);
 			arena.test("craft_in_place", this::craftInShelter);
 			arena.test("write_sign_and_book", this::writeSignAndBook);
@@ -608,31 +611,63 @@ public class ItemGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 用木鏟(一疊 1 個)當燃料燒 2 個粗鐵要分兩次補燃料；燒到一半被暫停(關掉熔爐畫面)，恢復後自己重新打開接著燒。
+	 * 從背包放一座熔爐燒 2 個粗鐵：開爐時被暫停(關掉熔爐畫面)，恢復後自己重新打開放好料就結束，不等燒完；
+	 * 燒好後用 take(不給座標)回來收 2 個鐵錠和經驗。
 	 * 簡化：「被暫停」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射。
 	 */
 	private void smeltResumeAfterPause(TestKit k) {
 		k.clearInventory();
+		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
 		k.give("minecraft:raw_iron", 2);
-		k.give("minecraft:wooden_shovel", 2);
+		k.give("minecraft:coal", 1);
 		k.give("minecraft:furnace", 1);
 		k.ctx.waitTicks(5);
-		var smelt = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 2, "fuel", "wooden_shovel", "wait_sec", 0));
-		check(smelt.ok(), "smelt 開始失敗：" + smelt.text());
+		var smelt = k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 2, "fuel", "coal", "wait_sec", 0));
+		check(smelt.ok() && smelt.text().contains("furnace=from_inventory"), "smelt 開始失敗：" + smelt.text());
 		check(k.waitUntil(200, mc -> mc.player.containerMenu instanceof net.minecraft.world.inventory.FurnaceMenu
-			&& !mc.player.containerMenu.getSlot(0).getItem().isEmpty()), "熔爐沒有開始燒");
+			&& k.agent().tasks.openedContainer()), "沒有打開熔爐");
 		// 模擬反射接手：暫停任務(關掉熔爐畫面)，過一下再恢復
 		k.ctx.runOnClient(mc -> k.agent().tasks.suspend());
 		k.ctx.waitTicks(10);
 		check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu), "暫停時應該關掉熔爐畫面");
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String ev = k.eventsUntil("task_done: task=smelt", 60);
-		check(ev.contains("task_done: task=smelt"), "熔煉應該完成：" + ev);
-		int ingots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.IRON_INGOT));
-		check(ingots == 2, "應該燒出 2 個鐵錠，實際 " + ingots);
+		String ev = k.eventsUntil("task_done: task=smelt", 30);
+		check(ev.contains("task_done: task=smelt") && ev.contains("placed=raw_iron:2"), "放好料就該結束：" + ev);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 0), "放好料就結束，不等燒完");
+		BlockPos fur = k.ctx.computeOnClient(mc -> BlockPos.of(k.agent().smelting.in(blockagent.game.RuleGuard.dim(mc.level)).getFirst().pos()));
+		check(waitFor(k, 2 * 200 + 200, () -> furnaceSlot(k, fur, 2).getCount() == 2), "熔爐應燒出 2 個鐵錠");
+		String took = untilTaskDone(k, 30, k.ai.call(k.ctx, "smelt", args("action", "take")));
+		check(took.contains("took=iron_ingot:2") && !took.contains("xp=0"), "take 應收回 2 個鐵錠與經驗：" + took);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 2), "伺服器端應有 2 個鐵錠");
+		var listed = k.ai.call(k.ctx, "smelt", args("action", "list"));
+		check(listed.ok() && listed.text().contains("furnaces=0"), "收完後不再登記：" + listed.text());
 		k.clearInventory();
 		k.agent().events.drainAll();
-		System.out.println("[ok] 木鏟分兩次補燃料，暫停後重新打開熔爐，燒出 2 個鐵錠");
+		System.out.println("[ok] 暫停後重新打開熔爐放料，回頭 take 收 2 個鐵錠");
+	}
+
+	/** 背景任務開工後不論先回 WAIT 或 started，都讀事件直到 task_done/task_failed。 */
+	private static String untilTaskDone(TestKit k, int maxSec, McpTestClient.Result r) {
+		check(r.ok(), "任務啟動失敗：" + r.text());
+		if (r.text().contains("task_done:") || r.text().contains("task_failed:")) return r.text();
+		return r.text() + "\n" + k.eventsUntil("task_done: task=smelt", maxSec);
+	}
+
+	private static ItemStack furnaceSlot(TestKit k, BlockPos pos, int slot) {
+		return k.server.computeOnServer(s -> {
+			if (!(s.overworld().getBlockEntity(pos) instanceof AbstractFurnaceBlockEntity fbe)) return ItemStack.EMPTY;
+			return fbe.getItem(slot).copy();
+		});
+	}
+
+	private static void setFurnace(TestKit k, BlockPos pos, ItemStack in, ItemStack fuel, ItemStack out) {
+		k.onServer(s -> {
+			AbstractFurnaceBlockEntity fbe = (AbstractFurnaceBlockEntity) s.overworld().getBlockEntity(pos);
+			fbe.setItem(0, in);
+			fbe.setItem(1, fuel);
+			fbe.setItem(2, out);
+			fbe.setChanged();
+		});
 	}
 
 	/**
@@ -1486,7 +1521,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 只帶原木燒木炭：剩下的原木自動當燃料。
+	 * 只帶原木燒木炭：剩下的原木自動當燃料，放進熔爐就結束。
 	 * 簡化：熔爐用指令放在身邊；背包只有 6 個原木。
 	 */
 	private void smeltFuelFallback(TestKit k, BlockPos c) {
@@ -1499,12 +1534,107 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("minecraft:oak_log", 6);
 		k.ctx.waitTicks(4);
 		String charcoal = finishTask(k, 25, k.ai.call(k.ctx, "smelt", args("item", "charcoal", "count", 2)));
-		check(charcoal.contains("got=2/2"), "只帶原木燒木炭應自動以剩餘原木為燃料：" + charcoal);
-		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.CHARCOAL) == 2),
-			"伺服器端應取得 2 個木炭");
+		check(charcoal.contains("placed=oak_log:2") && charcoal.contains("fuel=oak_log:2"),
+			"只帶原木燒木炭應自動以剩餘原木為燃料：" + charcoal);
+		check(furnaceSlot(k, fur, 0).getCount() + furnaceSlot(k, fur, 2).getCount() == 2, "熔爐裡應有 2 個原木在燒");
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.OAK_LOG) == 2), "身上剩 2 個原木");
 		k.setBlock(fur, Blocks.AIR.defaultBlockState());
 
 		System.out.println("[ok] 原木燒木炭自動以剩餘原木為燃料");
+	}
+
+	/**
+	 * 24 個粗鐵配 3 個煤：以一個煤 8 件為一批分到三座熔爐同時燒，放完就結束；list 不給座標回報三座的預估。
+	 * 簡化：三座熔爐用指令放在身邊(不是自己放的)。
+	 */
+	private void smeltMultiFurnaceSplit(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
+		List<BlockPos> furnaces = List.of(c.east(2), c.east(2).north(2), c.east(2).south(2));
+		for (BlockPos p : furnaces) k.setBlock(p, Blocks.FURNACE.defaultBlockState());
+		k.give("minecraft:raw_iron", 24);
+		k.give("minecraft:coal", 3);
+		k.ctx.waitTicks(4);
+		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 24, "fuel", "coal")));
+		check(done.contains("placed=raw_iron:24") && done.contains("furnaces=3") && done.contains("fuel=coal:3"),
+			"24 個粗鐵應分到三座熔爐：" + done);
+		for (BlockPos p : furnaces) {
+			int queued = furnaceSlot(k, p, 0).getCount() + furnaceSlot(k, p, 2).getCount();
+			check(queued == 8 && furnaceSlot(k, p, 0).is(Items.RAW_IRON), "每座熔爐應放 8 個粗鐵：" + Fmt.pos(p) + " " + queued);
+		}
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.RAW_IRON) == 0
+			&& k.me(s).getInventory().countItem(Items.COAL) == 0
+			&& k.me(s).getInventory().countItem(Items.IRON_INGOT) == 0), "原料燃料都放進去了，也沒等燒完");
+		var listed = k.ai.call(k.ctx, "smelt", args("action", "list"));
+		check(listed.ok() && listed.text().contains("furnaces=3") && listed.text().contains("ready_in="), "list 應回報三座的預估：" + listed.text());
+		System.out.println("[ok] 多爐拆批：24 個粗鐵分到三座熔爐");
+	}
+
+	/**
+	 * 別人正在用的熔爐不動：原料格有別人的東西、產物格有別人的成品、正在燒別人原料的都略過；
+	 * 自己的熔爐裡上次燒好的成品先收走再放新料。
+	 * 簡化：熔爐用指令放，內容由伺服器直接塞；「自己的」用 markOwned 標記；「正在燒」的是放了沙子和煤讓它真的燒起來。
+	 */
+	private void smeltSkipsBusyFurnaces(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos own = c.north(2), othersInput = c.east(2), othersOutput = c.west(2), othersLit = c.south(2), free = c.south(5);
+		for (BlockPos p : List.of(own, othersInput, othersOutput, othersLit, free)) k.setBlock(p, Blocks.FURNACE.defaultBlockState());
+		k.ctx.waitTicks(2);
+		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(own, mc.level.getBlockState(own)));
+		setFurnace(k, own, ItemStack.EMPTY, ItemStack.EMPTY, new ItemStack(Items.IRON_INGOT, 3));
+		setFurnace(k, othersInput, new ItemStack(Items.COBBLESTONE, 5), ItemStack.EMPTY, ItemStack.EMPTY);
+		setFurnace(k, othersOutput, ItemStack.EMPTY, ItemStack.EMPTY, new ItemStack(Items.STONE, 4));
+		setFurnace(k, othersLit, new ItemStack(Items.SAND, 16), new ItemStack(Items.COAL, 2), ItemStack.EMPTY);
+		check(k.waitUntil(40, mc -> mc.level.getBlockState(othersLit).getValue(BlockStateProperties.LIT)), "別人的熔爐應該燒起來");
+		k.give("minecraft:raw_iron", 16);
+		k.give("minecraft:coal", 2);
+		k.ctx.waitTicks(4);
+		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 16, "fuel", "coal")));
+		check(done.contains("placed=raw_iron:16") && done.contains("furnaces=2") && done.contains("collected=iron_ingot:3"),
+			"應用自己的和空的那座，並先收走自己的成品：" + done);
+		check(done.contains(Fmt.pos(othersInput) + " input") && done.contains(Fmt.pos(othersOutput) + " output"),
+			"被佔用的應回報略過原因：" + done);
+		check(furnaceSlot(k, own, 0).is(Items.RAW_IRON) && furnaceSlot(k, free, 0).is(Items.RAW_IRON), "自己的和空的熔爐應放進粗鐵");
+		check(furnaceSlot(k, othersInput, 0).is(Items.COBBLESTONE) && furnaceSlot(k, othersInput, 0).getCount() == 5
+			&& furnaceSlot(k, othersInput, 1).isEmpty(), "別人原料格的東西不動也不加燃料");
+		check(furnaceSlot(k, othersOutput, 2).is(Items.STONE) && furnaceSlot(k, othersOutput, 2).getCount() == 4
+			&& furnaceSlot(k, othersOutput, 0).isEmpty(), "別人的成品不拿也不放料");
+		ItemStack litIn = furnaceSlot(k, othersLit, 0), litOut = furnaceSlot(k, othersLit, 2);
+		check((litIn.isEmpty() || litIn.is(Items.SAND)) && (litOut.isEmpty() || litOut.is(Items.GLASS)), "正在燒的別人熔爐不混料");
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 3), "自己的 3 個鐵錠應收回背包");
+		System.out.println("[ok] 別人在用的熔爐不動，自己的舊成品先收");
+	}
+
+	/**
+	 * 6 個粗鐵用木板當燃料：以 3 件(剛好 2 塊木板)一批分到兩座高爐，放完走開；燒好後 take 不給座標走回去收 6 個鐵錠與經驗。
+	 * 簡化：高爐用指令放在身邊；「走開」是直接 tp。
+	 */
+	private void smeltTakeLater(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
+		k.cmd("xp set @p 0 points");
+		k.cmd("xp set @p 0 levels");
+		List<BlockPos> blasts = List.of(c.north(3), c.north(3).east(2));
+		for (BlockPos p : blasts) k.setBlock(p, Blocks.BLAST_FURNACE.defaultBlockState());
+		k.give("minecraft:raw_iron", 6);
+		k.give("minecraft:oak_planks", 4);
+		k.ctx.waitTicks(4);
+		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 6, "fuel", "oak_planks")));
+		check(done.contains("placed=raw_iron:6") && done.contains("furnaces=2") && done.contains("fuel=oak_planks:4"),
+			"6 個粗鐵應以 3 個一批分到兩座高爐：" + done);
+		k.cmd("tp @p " + TestKit.pos(c.south(8)));
+		k.ctx.waitTicks(4);
+		check(waitFor(k, 6 * 200 + 200, () -> blasts.stream().allMatch(p -> furnaceSlot(k, p, 2).getCount() == 3)), "兩座高爐都應燒完");
+		String took = untilTaskDone(k, 40, k.ai.call(k.ctx, "smelt", args("action", "take")));
+		check(took.contains("took=iron_ingot:6") && took.contains("furnaces=2") && !took.contains("xp=0"),
+			"take 應走回去收 6 個鐵錠與經驗：" + took);
+		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 6
+			&& k.me(s).totalExperience > 0), "伺服器端應有 6 個鐵錠與經驗");
+		check(blasts.stream().allMatch(p -> furnaceSlot(k, p, 2).isEmpty()), "高爐產物格應被收空");
+		System.out.println("[ok] 兩座高爐燒完後回頭 take 收 6 個鐵錠");
 	}
 
 	private static int countPotion(TestKit k, net.minecraft.core.Holder<net.minecraft.world.item.alchemy.Potion> potion) {

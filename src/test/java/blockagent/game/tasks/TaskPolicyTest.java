@@ -29,19 +29,6 @@ class TaskPolicyTest {
 	}
 
 	@Test
-	void smeltStallConditionCoversFuelAndInput() {
-		// 仍在燃燒或產物格非空：不可判停滯
-		assertFalse(SmeltTask.shouldStall(true, true, true, false));
-		assertFalse(SmeltTask.shouldStall(false, false, true, false));
-		// 熄火且產物空，只要缺燃料(含非燃料如空桶)或缺原料就應停下
-		assertTrue(SmeltTask.shouldStall(false, true, true, false));
-		assertTrue(SmeltTask.shouldStall(false, true, false, true));
-		assertTrue(SmeltTask.shouldStall(false, true, true, true));
-		// 原料與燃料都還在(例如剛點燃前 1 tick)：不判停滯
-		assertFalse(SmeltTask.shouldStall(false, true, false, false));
-	}
-
-	@Test
 	void dayClockDurationNeverPrints120s() {
 		assertEquals("119s", DayClock.duration(2389));
 		assertEquals("2min", DayClock.duration(2390), "四捨五入到 120 秒時應改印 2min");
@@ -109,13 +96,6 @@ class TaskPolicyTest {
 		assertFalse(GotoTask.shouldShiftEscapeWatch(0, 100, 200));
 		assertFalse(GotoTask.shouldShiftEscapeWatch(850, 250, 100), "剛在 resume 前啟用，不可誤加上剛結束的撤退耗時");
 		assertTrue(GotoTask.shouldShiftEscapeWatch(850, 250, 300), "監控期間被其他反射暫停應平移計時窗");
-	}
-
-	@Test
-	void smeltTimeoutReflectsFastFurnaceSpeed() {
-		long base = 1000L;
-		assertEquals(64 * 100L + 1200L, SmeltTask.smeltTimeoutTicks(base, 64, true));
-		assertEquals(64 * 200L + 1200L, SmeltTask.smeltTimeoutTicks(base, 64, false));
 	}
 
 	@Test

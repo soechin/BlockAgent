@@ -386,21 +386,19 @@ public final class Recipes {
 	}
 
 	/**
-	 * 依 S4.2e 優先順序挑選最佳爐子：自有加速爐 → 其他加速爐 → 自有普通熔爐 → 其他普通熔爐；
-	 * 同層級取距離最近者。只考慮 {@code supported} 允許的爐種。
+	 * 依 S4.2e 優先順序排列爐子：自有加速爐 → 其他加速爐 → 自有普通熔爐 → 其他普通熔爐；
+	 * 同層級由近到遠。只留 {@code supported} 允許的爐種。
 	 */
-	public static <T> T selectPreferredFurnace(List<FurnaceCandidate<T>> candidates, Collection<FurnaceKind> supported) {
-		FurnaceCandidate<T> best = null;
-		int bestRank = Integer.MAX_VALUE;
+	public static <T> List<T> orderFurnaces(List<FurnaceCandidate<T>> candidates, Collection<FurnaceKind> supported) {
+		List<FurnaceCandidate<T>> ok = new ArrayList<>();
 		for (FurnaceCandidate<T> c : candidates) {
-			if (!supported.contains(c.kind())) continue;
-			int rank = furnaceRank(c.kind(), c.owned());
-			if (best == null || rank < bestRank || (rank == bestRank && c.distSq() < best.distSq())) {
-				best = c;
-				bestRank = rank;
-			}
+			if (supported.contains(c.kind())) ok.add(c);
 		}
-		return best == null ? null : best.target();
+		ok.sort(java.util.Comparator.<FurnaceCandidate<T>>comparingInt(c -> furnaceRank(c.kind(), c.owned()))
+			.thenComparingDouble(FurnaceCandidate::distSq));
+		List<T> out = new ArrayList<>(ok.size());
+		for (FurnaceCandidate<T> c : ok) out.add(c.target());
+		return out;
 	}
 
 	private static int furnaceRank(FurnaceKind kind, boolean owned) {

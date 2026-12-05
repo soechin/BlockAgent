@@ -1142,13 +1142,13 @@
   },
   {
     "name": "smelt",
-    "description": "Smelt in a furnace, blast_furnace or smoker within 32 blocks (prefers blast_furnace/smoker when supported, or places a furnace from inventory), or inspect/collect a furnace with action\u003dlist|take at x,y,z.",
+    "description": "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports ready_in. Others\u0027 furnaces are used only when empty and unlit. action\u003dlist shows your loaded furnaces, action\u003dtake walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "action": {
           "type": "string",
-          "description": "smelt (default), list (inspect furnace), or take (collect output)",
+          "description": "smelt (default), list (loaded furnaces, or one at x,y,z), or take (collect output)",
           "enum": [
             "smelt",
             "list",
@@ -1164,7 +1164,7 @@
           "type": "integer",
           "description": "Required for smelt",
           "minimum": 1,
-          "maximum": 64
+          "maximum": 512
         },
         "fuel": {
           "type": "string",
@@ -1172,15 +1172,15 @@
         },
         "x": {
           "type": "integer",
-          "description": "Furnace x (required for list/take)"
+          "description": "Furnace x (list/take one furnace)"
         },
         "y": {
           "type": "integer",
-          "description": "Furnace y (required for list/take)"
+          "description": "Furnace y"
         },
         "z": {
           "type": "integer",
-          "description": "Furnace z (required for list/take)"
+          "description": "Furnace z"
         },
         "replace": {
           "type": "boolean",

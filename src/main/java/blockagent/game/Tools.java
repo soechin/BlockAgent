@@ -126,6 +126,8 @@ public final class Tools {
 
 	/** 背景任務等多久(S4.3)：預設 30 秒，0 表示開始後立刻回傳。 */
 	static final int DEFAULT_WAIT_SEC = 30;
+	/** {@code smelt} 一次最多幾件：每座熔爐原料格一疊(原版 Item.DEFAULT_MAX_STACK_SIZE)，分到最多 {@link SmeltTask#MAX_FURNACES} 座。 */
+	static final int SMELT_MAX_COUNT = SmeltTask.MAX_FURNACES * Item.DEFAULT_MAX_STACK_SIZE;
 	/** 執行中且無背景任務與反射時，wait_events 最多只等這麼久(秒)，避免等回血或等熔爐時呆站 60 秒。 */
 	static final int IDLE_MAX_WAIT_SEC = 10;
 
@@ -1334,32 +1336,38 @@ public final class Tools {
 					return a.tasks.start(new CraftTask(a, plan, id, count, table, pullOffhandKeep), g.bool("replace", false), pre.toString());
 				});
 			});
-		taskTool(t, a, "smelt", "Smelt in a furnace, blast_furnace or smoker within 32 blocks (prefers blast_furnace/smoker when "
-				+ "supported, or places a furnace from inventory), or inspect/collect a furnace with action=list|take at x,y,z.",
+		taskTool(t, a, "smelt", "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; "
+				+ "large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports "
+				+ "ready_in. Others' furnaces are used only when empty and unlit. action=list shows your loaded furnaces, "
+				+ "action=take walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
 			Hints.ACTION, Schema.object()
-				.enumString("action", "smelt (default), list (inspect furnace), or take (collect output)", false, "smelt", "list", "take").def("smelt")
+				.enumString("action", "smelt (default), list (loaded furnaces, or one at x,y,z), or take (collect output)", false,
+					"smelt", "list", "take").def("smelt")
 				.string("item", "Input (e.g. raw_iron) or wanted output (e.g. iron_ingot); required for smelt", false)
-				.integer("count", "Required for smelt", false).range(1, 64)
+				.integer("count", "Required for smelt", false).range(1, SMELT_MAX_COUNT)
 				.string("fuel", "Omit to pick automatically", false)
-				.integer("x", "Furnace x (required for list/take)", false)
-				.integer("y", "Furnace y (required for list/take)", false)
-				.integer("z", "Furnace z (required for list/take)", false),
+				.integer("x", "Furnace x (list/take one furnace)", false)
+				.integer("y", "Furnace y", false)
+				.integer("z", "Furnace z", false),
 			args -> {
 				Args g = new Args(args);
 				String action = g.str("action", "smelt");
 				boolean replace = g.bool("replace", false);
 				if (action.equals("list") || action.equals("take")) {
+					SmeltTask.Mode mode = action.equals("list") ? SmeltTask.Mode.LIST : SmeltTask.Mode.TAKE;
+					if (!g.has("x") && !g.has("y") && !g.has("z")) {
+						return act(a, mc -> mode == SmeltTask.Mode.LIST ? smeltBatchList(a, mc) : smeltTakeAll(a, mc, replace));
+					}
 					if (!g.has("x") || !g.has("y") || !g.has("z")) {
-						throw new Args.BadArgument("action=" + action + " requires x, y and z");
+						throw new Args.BadArgument("action=" + action + " needs all of x, y and z, or none");
 					}
 					BlockPos target = pos(g, "");
-					SmeltTask.Mode mode = action.equals("list") ? SmeltTask.Mode.LIST : SmeltTask.Mode.TAKE;
 					return act(a, mc -> smeltInspectOrTake(a, mc, mode, target, replace));
 				}
 				if (!action.equals("smelt")) throw new Args.BadArgument("action must be smelt, list or take");
 				if (!g.has("item") || !g.has("count")) throw new Args.BadArgument("action=smelt requires item and count");
 				Item item = parseItem(g.str("item"));
-				int count = g.integer("count", 1, 1, 64);
+				int count = g.integer("count", 1, 1, SMELT_MAX_COUNT);
 				Item fuelArg = g.has("fuel") ? parseItem(g.str("fuel")) : null;
 				return act(a, mc -> smelt(a, mc, item, count, fuelArg, replace));
 			});
@@ -2595,8 +2603,44 @@ public final class Tools {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(pos)).put("block", RuleGuard.shortId(st)),
 				"not a furnace, blast_furnace or smoker", "find_blocks type=furnaces");
 		}
-		return a.tasks.start(new SmeltTask(a, mode, pos), replace,
+		return a.tasks.start(new SmeltTask(a, mode, List.of(pos), false), replace,
 			Kv.of().put("furnace", Fmt.pos(pos)).put("furnace_type", RuleGuard.shortId(st)).toString());
+	}
+
+	/** {@code smelt(action=list)} 不帶座標：直接回報登記的批次與預估時間，不走路也不開爐。 */
+	private static ToolResult smeltBatchList(Agent a, Minecraft mc) {
+		String dim = RuleGuard.dim(mc.level);
+		long now = mc.level.getGameTime();
+		List<String> lines = new ArrayList<>();
+		for (var b : a.smelting.in(dim)) {
+			BlockPos p = BlockPos.of(b.pos());
+			if (mc.level.isLoaded(p) && !SmeltTask.isFurnaceBlock(mc.level.getBlockState(p))) {
+				a.smelting.remove(dim, b.pos()); // 爐子已經不在了
+				continue;
+			}
+			lines.add(SmeltTask.batchText(b, now));
+		}
+		Kv kv = Kv.of("OK").put("furnaces", lines.size());
+		if (!lines.isEmpty()) kv.quoted("batches", String.join("; ", lines)).put("note", "estimate; furnaces only cook while loaded");
+		int elsewhere = a.smelting.countOutside(dim);
+		if (elsewhere > 0) kv.put("other_dims", elsewhere);
+		if (lines.isEmpty()) kv.put("hint", "pass x,y,z to inspect a furnace, or find_blocks type=furnaces");
+		return ToolResult.ok(kv);
+	}
+
+	/** {@code smelt(action=take)} 不帶座標：依近到遠走訪這個維度登記的批次熔爐收產物。 */
+	private static ToolResult smeltTakeAll(Agent a, Minecraft mc, boolean replace) {
+		String dim = RuleGuard.dim(mc.level);
+		BlockPos me = mc.player.blockPosition();
+		List<BlockPos> targets = new ArrayList<>();
+		for (var b : a.smelting.in(dim)) targets.add(BlockPos.of(b.pos()));
+		if (targets.isEmpty()) {
+			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("other_dims", a.smelting.countOutside(dim)),
+				"no loaded furnaces recorded in this dimension", "pass x,y,z of a furnace, or find_blocks type=furnaces");
+		}
+		targets.sort(java.util.Comparator.comparingDouble(p -> p.distSqr(me)));
+		return a.tasks.start(new SmeltTask(a, SmeltTask.Mode.TAKE, targets, true), replace,
+			Kv.of().put("furnaces", targets.size()).put("first", Fmt.pos(targets.getFirst())).toString());
 	}
 
 	static ToolResult smelt(Agent a, Minecraft mc, Item item, int count, Item fuelArg, boolean replace) {
@@ -2656,10 +2700,12 @@ public final class Tools {
 		if (haveFuel < need) return missingItem(fuel, haveFuel, need);
 		String inputId = BuiltInRegistries.ITEM.getKey(input).toString();
 		List<Recipes.FurnaceKind> supported = a.recipes.supportedFurnaces(inputId);
-		BlockPos furnace = SmeltTask.findFurnace(a, mc, supported, Set.of());
+		List<BlockPos> furnaces = SmeltTask.findFurnaces(a, mc, supported);
+		BlockPos furnace = furnaces.isEmpty() ? null : furnaces.getFirst();
 		boolean canPlaceFurnace = supported.contains(Recipes.FurnaceKind.FURNACE) && Inv.countWithOffhand(mc.player, Items.FURNACE) > 0;
 		if (furnace == null && !canPlaceFurnace) {
-			return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32), "no furnace nearby or in inventory", "craft furnace (8 cobblestone)");
+			return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", SmeltTask.SEARCH_RADIUS),
+				"no idle furnace nearby or in inventory", "craft furnace (8 cobblestone), or smelt action=take to free your furnaces");
 		}
 		Set<Item> pullOffhandKeep = null;
 		if (!mc.player.getOffhandItem().isEmpty()) {
@@ -2680,8 +2726,8 @@ public final class Tools {
 		}
 		Kv pre = Kv.of().put("input", Inv.id(input) + ":" + count).put("fuel", Inv.id(fuel) + ":" + need)
 			.put("furnace", furnace == null ? "from_inventory" : Fmt.pos(furnace));
-		if (furnace != null) pre.put("furnace_type", RuleGuard.shortId(mc.level.getBlockState(furnace)));
-		return a.tasks.start(new SmeltTask(a, input, result, count, fuel, need, furnace, supported, pullOffhandKeep), replace, pre.toString());
+		if (furnace != null) pre.put("furnace_type", RuleGuard.shortId(mc.level.getBlockState(furnace))).put("candidates", furnaces.size());
+		return a.tasks.start(new SmeltTask(a, input, result, count, fuel, furnaces, supported, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static ToolResult clearArea(Agent a, Minecraft mc, AreaInspection.Region region, Set<Block> blocks, boolean replace) {

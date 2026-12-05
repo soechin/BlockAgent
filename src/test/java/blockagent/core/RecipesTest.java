@@ -163,15 +163,12 @@ class RecipesTest {
 		var ownSmoker = new Recipes.FurnaceCandidate<>("own_smoker", Recipes.FurnaceKind.SMOKER, true, 1);
 
 		var ironKinds = recipes.supportedFurnaces("raw_iron");
-		assertEquals("own_blast", Recipes.selectPreferredFurnace(
+		assertEquals(java.util.List.of("own_blast", "other_blast", "own_furnace", "other_furnace"), Recipes.orderFurnaces(
 			java.util.List.of(otherFurnace, ownFurnace, otherBlast, ownBlast, ownSmoker), ironKinds));
-		assertEquals("other_blast", Recipes.selectPreferredFurnace(
-			java.util.List.of(otherFurnace, ownFurnace, otherBlast, ownSmoker), ironKinds));
-		assertEquals("own_furnace", Recipes.selectPreferredFurnace(
-			java.util.List.of(otherFurnace, ownFurnace, ownSmoker), ironKinds));
-		assertEquals("other_furnace", Recipes.selectPreferredFurnace(
-			java.util.List.of(otherFurnace, ownSmoker), ironKinds));
-		assertNull(Recipes.selectPreferredFurnace(java.util.List.of(ownSmoker), ironKinds));
+		var nearOwn = new Recipes.FurnaceCandidate<>("near_own", Recipes.FurnaceKind.FURNACE, true, 4);
+		assertEquals(java.util.List.of("near_own", "own_furnace"), Recipes.orderFurnaces(
+			java.util.List.of(ownFurnace, nearOwn), ironKinds), "同層級由近到遠");
+		assertTrue(Recipes.orderFurnaces(java.util.List.of(ownSmoker), ironKinds).isEmpty());
 	}
 
 	@Test
