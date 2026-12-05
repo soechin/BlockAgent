@@ -54,6 +54,11 @@ public abstract class ContainerTask extends Task {
 		return "could not open " + Fmt.pos(containerPos);
 	}
 
+	/** OPEN 逾時開不了容器時的處理；預設直接失敗，子類(如 DepositTask)可覆寫換下一個候選。 */
+	protected void onOpenFailed(Minecraft mc) {
+		failToOpen(openTimeoutReason());
+	}
+
 	/** WALK 逾時到不了容器時的處理；預設直接失敗，子類(如 SmeltTask)可覆寫換下一個候選。 */
 	protected void onWalkFailed(Minecraft mc) {
 		fail(ErrorCode.PATH_BLOCKED, "cannot reach " + Fmt.pos(containerPos));
@@ -125,7 +130,7 @@ public abstract class ContainerTask extends Task {
 					containerWaitTicks = 0;
 				} else if (containerWaitTicks++ % 20 == 0) {
 					if (containerWaitTicks > 60) {
-						failToOpen(openTimeoutReason());
+						onOpenFailed(mc);
 						return;
 					}
 					openContainerBlock(mc);

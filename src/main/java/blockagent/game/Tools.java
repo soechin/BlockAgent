@@ -22,6 +22,7 @@ import blockagent.game.tasks.CommandBlockTask;
 import blockagent.game.tasks.CommandBuildTask;
 import blockagent.game.tasks.CraftTask;
 import blockagent.game.tasks.CrystalTask;
+import blockagent.game.tasks.DepositTask;
 import blockagent.game.tasks.DigTunnelTask;
 import blockagent.game.tasks.DismountTask;
 import blockagent.game.tasks.LightAreaTask;
@@ -658,6 +659,33 @@ public final class Tools {
 		return ToolResult.error(ErrorCode.MISSING_MATERIALS, kv, "not enough in inventory");
 	}
 
+	/** 物品鍵 {@code id} 或 {@code id[條件]}。 */
+	private static ItemMatcher.Spec parseSpec(String raw) {
+		try {
+			return ItemMatcher.parseSpec(raw);
+		} catch (IllegalArgumentException e) {
+			throw new Args.BadArgument(e.getMessage());
+		}
+	}
+
+	/** 逗號分隔的物品鍵清單；方括號裡的逗號屬於條件，不拆開。 */
+	static List<String> splitSpecs(String raw) {
+		List<String> out = new ArrayList<>();
+		int depth = 0, start = 0;
+		for (int i = 0; i <= raw.length(); i++) {
+			char c = i < raw.length() ? raw.charAt(i) : ',';
+			if (c == '[') depth++;
+			else if (c == ']') depth = Math.max(0, depth - 1);
+			else if (c == ',' && depth == 0) {
+				String part = raw.substring(start, i).strip();
+				if (!part.isEmpty()) out.add(part);
+				start = i + 1;
+			}
+		}
+		if (out.isEmpty()) throw new Args.BadArgument("store must list at least one item");
+		return out;
+	}
+
 	private static ItemMatcher parseMatch(Args g) {
 		if (!g.has("match")) return ItemMatcher.ANY;
 		try {
@@ -1217,7 +1245,7 @@ public final class Tools {
 					}
 					if (Inv.freeSlots(mc.player) == 0 && !creative) {
 						return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
-							"store items with chest action=put, or drop junk");
+							"store items with deposit (sorts them into your chests), or drop junk");
 					}
 					List<BlockPos> found = Moves.scan(mc, blocks, r, count, p -> a.guard.canBreak(mc.level, p).allowed());
 					if (found.isEmpty() && !search) return notFoundBlocks(label, r);
@@ -1749,7 +1777,8 @@ public final class Tools {
 
 		taskTool(t, a, "chest", "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. "
 				+ "offhand), or take items out. items keys accept item_id or item_id[filter] (e.g. potion[fire_resistance]). "
-				+ "Anyone's chests and naturally generated ones are allowed. The result lists the contents.",
+				+ "Anyone's chests and naturally generated ones are allowed. The result lists the contents. "
+				+ "To unload a full inventory into several chests at once, use deposit.",
 			Hints.ACTION, xyz(Schema.object().enumString("action", null, true, "list", "put", "take"))
 				.itemCounts("items", "{item_id or item_id[filter]: count}; required for put and take", false),
 			args -> {
@@ -1797,6 +1826,53 @@ public final class Tools {
 							"not a chest", "find_blocks type=chest,barrel");
 					}
 					return a.tasks.start(new StationTask(a, mode, p, entries, pullOffhandKeep), g.bool("replace", false), null);
+				});
+			});
+		taskTool(t, a, "deposit", "Store the main inventory into nearby chests and barrels in one go: each item goes to a chest that "
+				+ "already holds it, else one holding the same kind (minerals, stone/dirt, wood, crops, mob drops), else the chest with "
+				+ "the most free slots. Carry items stay: tools, weapons and arrows, armor, shield, food (not rotten_flesh/spider_eye), "
+				+ "torches, buckets, beds, potions, totems, ender pearls, compass/map. Only your own chests unless others=true; never "
+				+ "takes items out, never touches offhand or worn armor. The result lists what went into each chest and what was left.",
+			Hints.ACTION, Schema.object()
+				.integer("radius", "Search radius for chests", false).range(DepositTask.MIN_RADIUS, DepositTask.MAX_RADIUS)
+				.def(DepositTask.DEFAULT_RADIUS)
+				.itemCounts("keep", "Also keep up to this many: {item_id or item_id[filter]: count}, e.g. {cobblestone:64}", false)
+				.string("store", "Comma-separated item_id or item_id[filter] to store even if they are carry items, "
+					+ "e.g. stone_pickaxe,golden_sword,potion[night_vision]", false)
+				.bool("others", "Also use chests you did not place (anyone's chests are allowed)", false).def(false),
+			args -> {
+				Args g = new Args(args);
+				int radius = g.integer("radius", DepositTask.DEFAULT_RADIUS, DepositTask.MIN_RADIUS, DepositTask.MAX_RADIUS);
+				boolean others = g.bool("others", false);
+				List<DepositTask.Keep> keeps = new ArrayList<>();
+				if (g.has("keep")) {
+					for (var en : g.itemCounts("keep").entrySet()) {
+						ItemMatcher.Spec spec = parseSpec(en.getKey());
+						keeps.add(new DepositTask.Keep(parseItem(spec.itemId()), spec.matcher(), en.getValue()));
+					}
+				}
+				List<DepositTask.Force> forces = new ArrayList<>();
+				if (g.has("store")) {
+					for (String raw : splitSpecs(g.str("store"))) {
+						ItemMatcher.Spec spec = parseSpec(raw);
+						forces.add(new DepositTask.Force(parseItem(spec.itemId()), spec.matcher()));
+					}
+				}
+				return act(a, mc -> {
+					var toStore = DepositTask.toStore(mc.player.getInventory(), keeps, forces);
+					if (toStore.isEmpty()) return ToolResult.ok(Kv.of("OK nothing to store").put("free_slots", Inv.freeSlots(mc.player)));
+					DepositTask.Found found = DepositTask.find(a, mc, radius, others);
+					if (found.usable().isEmpty()) {
+						return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", radius).put("others", others)
+								.putIf(!found.skipped().isEmpty(), "lid_blocked", found.skipped().size()),
+							others ? "no usable chest or barrel within " + radius + " blocks"
+								: "none of your own chests or barrels within " + radius + " blocks",
+							others ? "place a chest nearby" : "place a chest nearby, or others=true to use anyone's chests");
+					}
+					Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+					toStore.forEach(l -> counts.put(l.id(), l.count()));
+					String plan = Kv.of().put("chests", found.usable().size()).put("to_store", Kv.counts(counts)).toString();
+					return a.tasks.start(new DepositTask(a, found, keeps, forces), g.bool("replace", false), plan);
 				});
 			});
 		taskTool(t, a, "enchant", "Use an enchanting table within 32 blocks (prefers own; omit x,y,z to auto-find). action=preview "
@@ -3161,7 +3237,7 @@ public final class Tools {
 			}
 			if (Inv.freeSlots(mc.player) == 0) {
 				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
-					"store items with chest action=put, or drop junk");
+					"store items with deposit (sorts them into your chests), or drop junk");
 			}
 			BlockState stone = Blocks.STONE.defaultBlockState();
 			if (!toolMatcher.isAny()) {

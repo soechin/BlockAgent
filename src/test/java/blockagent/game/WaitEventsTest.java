@@ -84,6 +84,13 @@ class WaitEventsTest {
 	}
 
 	@Test
+	void splitSpecsKeepsCommasInsideFilters() {
+		assertEquals(java.util.List.of("stone_pickaxe", "potion[name=a,b]", "golden_sword"),
+			Tools.splitSpecs(" stone_pickaxe, potion[name=a,b] ,golden_sword,"));
+		assertThrows(blockagent.mcp.Args.BadArgument.class, () -> Tools.splitSpecs(" , "));
+	}
+
+	@Test
 	void parseBlockGroupSupportsCommonGroups() {
 		assertTrue(Tools.parseBlockGroup("chests").contains(net.minecraft.world.level.block.Blocks.BARREL));
 		assertTrue(Tools.parseBlockGroup("furnaces").contains(net.minecraft.world.level.block.Blocks.SMOKER));

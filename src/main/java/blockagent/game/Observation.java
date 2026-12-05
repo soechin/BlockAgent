@@ -848,7 +848,7 @@ public final class Observation {
 			lastFreeSlots = free;
 			if (invFull.fire()) {
 				agent.events.add("inventory_full", Event.Level.BATCH,
-					"free=0 | main inventory is full | hint=store items with chest action=put, or drop junk");
+					"free=0 | main inventory is full | hint=store items with deposit (sorts them into your chests), or drop junk");
 			}
 		}
 

@@ -2308,7 +2308,7 @@
   },
   {
     "name": "chest",
-    "description": "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. offhand), or take items out. items keys accept item_id or item_id[filter] (e.g. potion[fire_resistance]). Anyone\u0027s chests and naturally generated ones are allowed. The result lists the contents.",
+    "description": "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. offhand), or take items out. items keys accept item_id or item_id[filter] (e.g. potion[fire_resistance]). Anyone\u0027s chests and naturally generated ones are allowed. The result lists the contents. To unload a full inventory into several chests at once, use deposit.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2356,6 +2356,57 @@
         "y",
         "z"
       ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deposit",
+    "description": "Store the main inventory into nearby chests and barrels in one go: each item goes to a chest that already holds it, else one holding the same kind (minerals, stone/dirt, wood, crops, mob drops), else the chest with the most free slots. Carry items stay: tools, weapons and arrows, armor, shield, food (not rotten_flesh/spider_eye), torches, buckets, beds, potions, totems, ender pearls, compass/map. Only your own chests unless others\u003dtrue; never takes items out, never touches offhand or worn armor. The result lists what went into each chest and what was left.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "type": "integer",
+          "description": "Search radius for chests",
+          "minimum": 4,
+          "maximum": 32,
+          "default": 16
+        },
+        "keep": {
+          "type": "object",
+          "description": "Also keep up to this many: {item_id or item_id[filter]: count}, e.g. {cobblestone:64}",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minProperties": 1
+        },
+        "store": {
+          "type": "string",
+          "description": "Comma-separated item_id or item_id[filter] to store even if they are carry items, e.g. stone_pickaxe,golden_sword,potion[night_vision]"
+        },
+        "others": {
+          "type": "boolean",
+          "description": "Also use chests you did not place (anyone\u0027s chests are allowed)",
+          "default": false
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": false,

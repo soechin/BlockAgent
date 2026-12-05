@@ -27,6 +27,8 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 
+import java.util.List;
+
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.finishTask;
@@ -50,6 +52,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("unequip_slot", this::testUnequipSlot);
 			arena.test("chest_take_by_attr", this::testChestTakeByAttr);
 			arena.test("offhand_materials", this::testOffhandMaterials);
+			arena.test("deposit_sorts_into_own_chests", this::depositSortsIntoOwnChests);
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
 			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
@@ -271,6 +274,66 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.setBlock(furnPos, Blocks.AIR.defaultBlockState());
 		k.setBlock(chestPos, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 副手材料一致化");
+	}
+
+	/**
+	 * deposit 把背包依箱子現有內容歸位：圓石回圓石箱(泥土同類跟進)、生金跟生鐵放一起、腐肉進空格最多的箱子；
+	 * 工具、武器、護甲、食物、火把與副手盾牌留在身上，keep 額外留的圓石也留著；別人的箱子沒被放東西，原有的物品也都還在。
+	 * 簡化：箱子用指令放在身邊，自己的三個用 markOwned 標記，別人的那個是伺服器直接放的；箱子原有物品由伺服器直接塞。
+	 */
+	private void depositSortsIntoOwnChests(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos stoneChest = c.east(2), oreChest = c.west(2), emptyChest = c.north(2), othersChest = c.south(2);
+		for (BlockPos p : List.of(stoneChest, oreChest, emptyChest, othersChest)) k.setBlock(p, Blocks.CHEST.defaultBlockState());
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			((ChestBlockEntity) lvl.getBlockEntity(stoneChest)).setItem(0, new ItemStack(Items.COBBLESTONE, 10));
+			((ChestBlockEntity) lvl.getBlockEntity(oreChest)).setItem(0, new ItemStack(Items.RAW_IRON, 5));
+			((ChestBlockEntity) lvl.getBlockEntity(othersChest)).setItem(0, new ItemStack(Items.DIRT, 1));
+		});
+		k.clearInventory();
+		for (String[] g : new String[][]{{"diamond_pickaxe", "1"}, {"iron_sword", "1"}, {"iron_helmet", "1"}, {"bread", "5"},
+			{"torch", "16"}, {"cobblestone", "84"}, {"raw_iron", "12"}, {"raw_gold", "3"}, {"dirt", "30"}, {"rotten_flesh", "4"}}) {
+			k.give("minecraft:" + g[0], Integer.parseInt(g[1]));
+		}
+		k.cmd("item replace entity @p weapon.offhand with minecraft:shield");
+		k.ctx.waitTicks(4);
+
+		k.expectError(k.ai.call(k.ctx, "deposit", args()), "NO_STATION", "附近只有別人的箱子時不分類存放");
+		k.ctx.runOnClient(mc -> {
+			for (BlockPos p : List.of(stoneChest, oreChest, emptyChest)) k.agent().tracker.markOwned(p, mc.level.getBlockState(p));
+		});
+		var keep = new com.google.gson.JsonObject();
+		keep.addProperty("cobblestone", 16);
+		String text = finishTask(k, 60, k.ai.call(k.ctx, "deposit", args("keep", keep)));
+		check(text.contains("task_done") && text.contains("left=none"), "應全部歸位：" + text);
+
+		java.util.function.BiFunction<BlockPos, net.minecraft.world.item.Item, Integer> inChest = (p, item) -> k.server.computeOnServer(s -> {
+			var be = (ChestBlockEntity) s.overworld().getBlockEntity(p);
+			int n = 0;
+			for (int i = 0; i < be.getContainerSize(); i++) if (be.getItem(i).is(item)) n += be.getItem(i).getCount();
+			return n;
+		});
+		check(inChest.apply(stoneChest, Items.COBBLESTONE) == 10 + 84 - 16, "圓石應放回圓石箱、留 16 個：" + text);
+		check(inChest.apply(stoneChest, Items.DIRT) == 30, "泥土應跟圓石放一起：" + text);
+		check(inChest.apply(oreChest, Items.RAW_IRON) == 17 && inChest.apply(oreChest, Items.RAW_GOLD) == 3, "生鐵、生金應放進礦物箱：" + text);
+		check(inChest.apply(emptyChest, Items.ROTTEN_FLESH) == 4, "腐肉應放進空格最多的箱子：" + text);
+		check(k.server.computeOnServer(s -> {
+			var be = (ChestBlockEntity) s.overworld().getBlockEntity(othersChest);
+			int filled = 0;
+			for (int i = 0; i < be.getContainerSize(); i++) if (!be.getItem(i).isEmpty()) filled++;
+			return filled == 1 && be.getItem(0).is(Items.DIRT) && be.getItem(0).getCount() == 1;
+		}), "別人的箱子應原封不動：" + text);
+		check(k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			var inv = p.getInventory();
+			return inv.countItem(Items.DIAMOND_PICKAXE) == 1 && inv.countItem(Items.IRON_SWORD) == 1 && inv.countItem(Items.IRON_HELMET) == 1
+				&& inv.countItem(Items.BREAD) == 5 && inv.countItem(Items.TORCH) == 16 && inv.countItem(Items.COBBLESTONE) == 16
+				&& inv.countItem(Items.RAW_IRON) == 0 && inv.countItem(Items.DIRT) == 0 && inv.countItem(Items.ROTTEN_FLESH) == 0
+				&& p.getOffhandItem().is(Items.SHIELD);
+		}), "隨身物品、keep 的圓石與副手盾牌應留在身上：" + text);
+		for (BlockPos p : List.of(stoneChest, oreChest, emptyChest, othersChest)) k.setBlock(p, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] deposit 依箱子內容歸位，留下隨身物品，不碰別人的箱子");
 	}
 
 	/**

@@ -903,6 +903,11 @@ public final class Inv {
 		return selectInHand(mc, s -> s == target);
 	}
 
+	/** 穿在人身上的護甲(有護甲值)或鞘翅。 */
+	public static boolean isArmor(ItemStack s) {
+		return armorSlot(s) != null || s.has(DataComponents.GLIDER);
+	}
+
 	/** 這個東西穿在哪一格護甲欄、能擋多少；不是護甲回傳 null。 */
 	private static EquipmentSlot armorSlot(ItemStack s) {
 		var eq = s.get(DataComponents.EQUIPPABLE);
