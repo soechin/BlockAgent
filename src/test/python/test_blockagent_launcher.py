@@ -152,6 +152,7 @@ class LauncherConfigTest(unittest.TestCase):
         hook_out = payload["hookSpecificOutput"]
         self.assertEqual("SessionStart", hook_out["hookEventName"])
         self.assertIn("memory_read", hook_out["additionalContext"])
+        self.assertIn("memory_write", hook_out["additionalContext"])
         self.assertIn("plan", hook_out["additionalContext"])
 
     def test_codex_config_supports_claude_planner(self):

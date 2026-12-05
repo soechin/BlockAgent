@@ -41,7 +41,7 @@ compact_prompt = '''
 3. 朋友最近的要求、答應過的事，以及使用者給的指示。
 4. 目前的血量、飢餓度、重要裝備與物資。
 5. 學到的教訓：哪裡會卡住、哪些做法失敗過、為什麼。
-不要逐步重述工具呼叫和回傳內容。接手後先呼叫 memory_read 和 plan，然後繼續行動或用 wait_events 等待，不要結束回合。
+不要逐步重述工具呼叫和回傳內容。接手後先呼叫 memory_read、plan 與 get_self，順手整理記憶(清掉當下裝備/狀態、待辦、單點礦脈、野外臨時工作台/熔爐、一般生存心得與過時座標，並移正放錯 key 的項目，有變動再 memory_write)，然後繼續行動或用 wait_events 等待，不要結束回合。
 '''
 TOML
 # 「怎麼玩」提示詞(需求 6.2)：用 developer_instructions 帶入，Codex 會把它當成 developer 訊息(和 Claude 的 system prompt 同一層級)。

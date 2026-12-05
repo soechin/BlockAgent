@@ -271,13 +271,15 @@ final class Blueprints {
 		if (!spec.has("id")) {
 			var house = Houses.generate(agent, mc, spec);
 			Saved draft = new Saved(null, name(spec, "house"), dimension(mc), Fmt.pos(house.origin()), house.parts(), house.source(), null);
-			return note(BuildPreflight.inspect(agent, mc, parse(mc, draft)).preview(Kv.of().put("design", "house").quoted("name", draft.name()).toString(), offset), house.note());
+			return note(BuildPreflight.inspect(agent, mc, parse(mc, draft))
+				.preview(Kv.of().put("design", "house").quoted("name", draft.name()).put("origin", draft.origin().replace(" ", "")).toString(), offset), house.note());
 		}
 		try {
 			return withSaved(agent, mc, spec.str("id"), old -> {
 				Saved next = regenerated(agent, mc, old, spec).saved();
 				return BuildPreflight.inspect(agent, mc, parse(mc, next), before(mc, next))
-					.preview(Kv.of().put("design", "house").put("id", next.id()).quoted("name", next.name()).toString(), offset);
+					.preview(Kv.of().put("design", "house").put("id", next.id()).quoted("name", next.name())
+						.put("origin", next.origin().replace(" ", "")).toString(), offset);
 			});
 		} catch (IOException | com.google.gson.JsonParseException e) {
 			return ToolResult.error(ErrorCode.INTERNAL, "cannot read blueprint files");
@@ -470,7 +472,8 @@ final class Blueprints {
 		}
 		var check = BuildPreflight.inspect(agent, mc, design, before);
 		String label = blueprint.name();
-		String summary = Kv.of().put("id", blueprint.id()).put("matching", check.existing() + "/" + design.cells().size())
+		String summary = Kv.of().put("id", blueprint.id()).put("origin", blueprint.origin().replace(" ", ""))
+			.put("matching", check.existing() + "/" + design.cells().size())
 			.raw(check.work()).raw(plantsNote(check)).raw(check.skipped(6)).toString();
 		Path directory = directory(agent, mc);
 		Runnable applied = () -> {

@@ -831,9 +831,10 @@ public final class Tools {
 			});
 		t.register("memory_write", "Write one memory entry; the same key overwrites, so write the whole entry. Only these keys: "
 				+ "user_prefs (standing requests, habits and long-term goals the user gave), places or places_<area> (lasting coordinates: home, bed, "
-				+ "what each chest holds, portals with their dim, mine entrances, farms, villages, structures, spawners), "
-				+ "blueprints (ids and origins of lasting builds), agreements (deals with other players, things the user said "
-				+ "to leave alone), world_rules (this world's special rules). Value up to 500 chars, total up to 16 KB.",
+				+ "what each chest holds, portals with their dim, mine entrances, farms, villages, structures, spawners; skip one-off ore veins and field-dropped tables/furnaces), "
+				+ "blueprints (saved ids and origins from build_house/build_blueprint only), agreements (deals with other players, things the user said "
+				+ "to leave alone), world_rules (this world's gamerules or server rules such as keepInventory; not general survival tips). "
+				+ "Skip live state (gear, inventory, block states, todos) and overwrite stale entries when things change. Value up to 500 chars, total up to 16 KB.",
 			Hints.IDEMPOTENT, Schema.object().string("key", "user_prefs, places, places_<area>, blueprints, agreements or world_rules", true)
 				.string("value", null, true).build(),
 			args -> {
@@ -1349,7 +1350,7 @@ public final class Tools {
 				return act(a, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
 			});
 		taskTool(t, a, "build_house", "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the "
-				+ "terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id is in the result, resume with "
+				+ "terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id and origin are in the result, resume with "
 				+ "build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks and its own blocks. "
 				+ "dry_run=true previews.",
 			Hints.DESTRUCTIVE, Schema.object().string("from", "Outer wall corner \"x,y,z\"; y = interior standing level (floor sits at y-1)", false)
