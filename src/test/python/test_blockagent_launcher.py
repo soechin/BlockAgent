@@ -3,8 +3,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 
@@ -193,6 +195,39 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertIn('model           = "gpt-6.1-terra"', res.stdout)
             self.assertIn('"claude", "claude-sonnet-5-5", "48800"', res.stdout)
             self.assertIn('env_vars = ["BLOCKAGENT_HOME", "BLOCKAGENT_PLAN_TOKEN"]', res.stdout)
+            self.assertIn("mcp__planner__request_plan", res.stdout)
+
+    def run_codex_config(self, bin_dir, tmp):
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "BLOCKAGENT_HOME": tmp,
+            "PROMPT_FILE": str(ROOT / "prompts/how-to-play.md"),
+        }
+        res = subprocess.run([str(bin_dir / "codex-config"), "48800"], capture_output=True, text=True, env=env)
+        self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+        return tomllib.loads(res.stdout)
+
+    def test_codex_config_lists_tool_signatures(self):
+        snapshot = json.loads((ROOT / "src/test/resources/blockagent/tools-snapshot.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = self.run_codex_config(ROOT / "bin", tmp)
+        dev = conf["developer_instructions"]
+        sigs = dev[dev.index("## 工具速查"):]
+        self.assertEqual(len(snapshot), sigs.count("\n- "))
+        self.assertIn("- goto(x:int, y?:int, z:int, ", sigs)
+        self.assertIn("mode:stairs_down|stairs_up|flat", sigs)
+        self.assertNotIn("ALL_TOOLS.map", dev)
+        self.assertNotIn("mcp__planner__request_plan", dev)
+        self.assertIn("工具速查", conf["compact_prompt"])
+
+    def test_codex_config_without_snapshot_keeps_all_tools_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_copy = Path(tmp) / "bin"
+            shutil.copytree(ROOT / "bin", bin_copy, ignore=shutil.ignore_patterns("__pycache__"))
+            conf = self.run_codex_config(bin_copy, tmp)
+        self.assertNotIn("工具速查", conf["developer_instructions"])
+        self.assertIn("ALL_TOOLS.map", conf["developer_instructions"])
+        self.assertNotIn("工具速查", conf["compact_prompt"])
 
 
 if __name__ == "__main__":
