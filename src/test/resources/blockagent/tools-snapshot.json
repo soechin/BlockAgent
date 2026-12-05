@@ -1475,7 +1475,7 @@
   },
   {
     "name": "till_and_plant",
-    "description": "Till natural dirt or grass and plant seeds. Use ground-level y. Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
+    "description": "Till natural dirt or grass and plant seeds. Use ground-level y. Clears natural grass and flowers in the way, and digs one-block water holes where the field is out of reach of water (uses water buckets, refilling empty ones from nearby water). Reports cells left dry and why cells were skipped. Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
     "inputSchema": {
       "type": "object",
       "properties": {
