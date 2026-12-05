@@ -593,7 +593,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		int[] ids = k.server.computeOnServer(s -> new int[]{
 			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
 			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
-		k.give("minecraft:wheat", 2);
+		k.cmd("item replace entity @p weapon.offhand with minecraft:wheat 2");
 		k.ctx.waitTicks(10);
 		String text = finishTask(k, 150, k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
 			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
@@ -633,10 +633,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(post, mc.level.getBlockState(post)));
-		k.give("minecraft:lead", 2);
+		k.cmd("item replace entity @p weapon.offhand with minecraft:lead");
 		String text = finishTask(k, 120, k.ai.call(k.ctx, "herd", args("target", "horse", "count", 1, "method", "lead", "tie", true,
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -1)), "to", blockagent.game.Fmt.pos(c.offset(7, 0, 1)))));
-		check(text.contains("brought=1"), "應把野馬綁上柱子：" + text);
+		check(text.contains("brought=1") && text.contains("tied=1"), "應確認野馬綁上柱子：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable l
 			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(post)),
 			"野馬應綁在自己的柵欄柱上：" + text);

@@ -12,8 +12,14 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -85,6 +91,7 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				tieLeashOwnFenceOnly(k, c, ming);
 			});
+			arena.test("deposit_skips_chest_joined_during_scan", this::depositSkipsChestJoinedDuringScan);
 			arena.test("chat_from_friends", (k, c) -> {
 				k.start();
 				chatFromFriends(k, ming);
@@ -151,6 +158,48 @@ public class RulesGameTest implements FabricClientGameTest {
 		}
 		check(tied, "牛應綁在自己的柵欄上：" + onMine.text());
 		System.out.println("[ok] 拴繩只綁在自己的柵欄上，朋友柵欄上的拴繩結與牛不碰");
+	}
+
+	/**
+	 * deposit 掃過自有單箱後，箱子若接上他人的半箱就整組略過。
+	 * 簡化：用伺服器更新兩半模擬他人接箱，並由帳本先標記原有的自有單箱。
+	 */
+	private void depositSkipsChestJoinedDuringScan(TestKit k, BlockPos c) {
+		k.start();
+		BlockPos near = c.south(2), far = c.north(12);
+		var chest = Blocks.CHEST.defaultBlockState();
+		var left = chest.setValue(ChestBlock.TYPE, ChestType.LEFT);
+		BlockPos added = ChestBlock.getConnectedBlockPos(near, left);
+		k.setBlock(near, chest);
+		k.setBlock(far, chest);
+		k.onServer(s -> ((ChestBlockEntity) s.overworld().getBlockEntity(near)).setItem(0, new ItemStack(Items.RAW_GOLD)));
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(near).is(Blocks.CHEST)
+			&& mc.level.getBlockState(far).is(Blocks.CHEST)), "伺服器應已送達兩個單箱");
+		k.ctx.runOnClient(mc -> {
+			k.agent().tracker.markOwned(near, mc.level.getBlockState(near));
+			k.agent().tracker.markOwned(far, mc.level.getBlockState(far));
+		});
+		k.give("minecraft:raw_gold", 1);
+
+		var started = k.ai.call(k.ctx, "deposit", args("wait_sec", 0));
+		check(started.ok(), "應啟動分類存放：" + started.text());
+		check(k.waitUntil(TestKit.ticks(5), mc -> k.agent().tasks.current() instanceof blockagent.game.tasks.DepositTask task
+			&& task.progress().contains("visits=1/2")), "應先掃完近處單箱");
+		k.onServer(s -> {
+			var level = s.overworld();
+			level.setBlock(near, left, Block.UPDATE_CLIENTS, Block.UPDATE_LIMIT);
+			level.setBlock(added, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT), Block.UPDATE_CLIENTS, Block.UPDATE_LIMIT);
+		});
+
+		String text = k.eventsUntil("task_done:", 30);
+		check(text.contains("task_done:") && text.contains("ownership_changed"), "接上他人半箱後應略過雙箱：" + text);
+		check(k.server.computeOnServer(s -> {
+			var level = s.overworld();
+			var original = (ChestBlockEntity) level.getBlockEntity(near);
+			var joined = (ChestBlockEntity) level.getBlockEntity(added);
+			var fallback = (ChestBlockEntity) level.getBlockEntity(far);
+			return original.countItem(Items.RAW_GOLD) == 1 && joined.isEmpty() && fallback.countItem(Items.RAW_GOLD) == 1;
+		}), "兩個半箱都應維持原狀，物品改存另一個自有箱：" + text);
 	}
 
 	/**

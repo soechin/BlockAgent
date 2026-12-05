@@ -224,8 +224,9 @@ public final class LightAreaTask extends Task {
 			return;
 		}
 		LightScan.Result left = LightScan.scan(agent, level, min, max, block);
+		BlockPos from = mc.player.blockPosition();
 		Kv kv = Kv.of().put("placed", placed).putIf(stopped != null, "stopped", stopped)
-			.add(LightScan.summary(level, left, mc.player.blockPosition(), item));
+			.add(LightScan.summary(level, left, from, item, LightScan.estimate(left, from, item)));
 		PlantLayout.reasons(skipped).forEach(kv::put);
 		done(kv.toString());
 	}

@@ -8,6 +8,7 @@ import blockagent.core.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
+import blockagent.game.OwnershipTracker;
 import blockagent.game.RuleGuard;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * harvest：收自己種的作物。耕地作物與地獄疙瘩成熟才挖、收完補種；西瓜/南瓜只採果實留藤蔓；
@@ -213,7 +215,7 @@ public final class HarvestTask extends Task {
 		return columnGone && waitTicks > ITEM_PICKUP_DELAY_TICKS && !itemsNear;
 	}
 
-	private enum Phase {NEXT, WALK, ACT, BREAKING, PICKING, COLLECT, REPLANT, DONE}
+	private enum Phase {NEXT, WALK, ACT, BREAKING, PICKING, COLLECT, REPLANT, CONFIRM_REPLANT, DONE}
 
 	private final ClientLevel level;
 	private final List<Target> targets;
@@ -230,6 +232,7 @@ public final class HarvestTask extends Task {
 	/** 直立作物這次要斷掉的高度(含挖的那格)；撿東西時用來判斷整段斷完沒。 */
 	private int columnHeight;
 	private Block harvestedCrop;
+	private CompletableFuture<OwnershipTracker.Confirmation> replantConfirmation;
 
 	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant) {
 		super(agent, "harvest");
@@ -334,8 +337,13 @@ public final class HarvestTask extends Task {
 				waitTicks++;
 				if (collected()) finishOne();
 			}
-			case REPLANT -> {
-				replant(mc);
+			case REPLANT -> replant(mc);
+			case CONFIRM_REPLANT -> {
+				if (!replantConfirmation.isDone()) return;
+				BlockState confirmed = replantConfirmation.join().state();
+				replantConfirmation = null;
+				if (confirmed != null && confirmed.is(harvestedCrop)) replanted++;
+				else recordUnplanted(CANNOT_REPLANT);
 				phase = Phase.NEXT;
 			}
 			case DONE -> {
@@ -433,8 +441,18 @@ public final class HarvestTask extends Task {
 		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) why = CANNOT_REPLANT;
 		else if (!Inv.selectInHand(mc, s -> s.is(seed))) why = NO_SEED;
 		else if (!Moves.useOn(mc, c.below(), Direction.UP).consumesAction()) why = CANNOT_REPLANT;
-		if (why == null) replanted++;
-		else unplanted.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), why));
+		if (why != null) {
+			recordUnplanted(why);
+			phase = Phase.NEXT;
+			return;
+		}
+		replantConfirmation = agent.tracker.confirmPlacement(level, c, harvestedCrop);
+		phase = Phase.CONFIRM_REPLANT;
+	}
+
+	private void recordUnplanted(String reason) {
+		BlockPos c = cur();
+		unplanted.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), reason));
 	}
 
 	@Override

@@ -18,6 +18,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -67,6 +68,7 @@ public final class DepositTask extends ContainerTask {
 	private enum Stage {SCAN, STORE}
 
 	private final List<BlockPos> chests;
+	private final boolean others;
 	private final List<Keep> keeps;
 	private final List<Force> forces;
 	private final Map<BlockPos, StashPlan.ChestView> views = new LinkedHashMap<>();
@@ -81,9 +83,10 @@ public final class DepositTask extends ContainerTask {
 	private int planned;
 	private BlockPos current;
 
-	public DepositTask(Agent agent, Found found, List<Keep> keeps, List<Force> forces) {
+	public DepositTask(Agent agent, Found found, List<Keep> keeps, List<Force> forces, boolean others) {
 		super(agent, "deposit");
 		this.chests = List.copyOf(found.usable());
+		this.others = others;
 		this.skipped.putAll(found.skipped());
 		this.keeps = List.copyOf(keeps);
 		this.forces = List.copyOf(forces);
@@ -123,6 +126,7 @@ public final class DepositTask extends ContainerTask {
 
 	@Override
 	protected void openContainerBlock(Minecraft mc) {
+		if (!validateContainer(mc)) return;
 		Inv.selectInHand(mc, ItemStack::isEmpty);
 		super.openContainerBlock(mc);
 	}
@@ -140,11 +144,18 @@ public final class DepositTask extends ContainerTask {
 			return;
 		}
 		current = queue.poll();
-		if (!isStorage(mc.level.getBlockState(current))) {
-			skip("gone");
-			return;
-		}
-		beginContainer(mc, current);
+		if (validateContainer(mc)) beginContainer(mc, current);
+	}
+
+	private boolean validateContainer(Minecraft mc) {
+		BlockState state = mc.level.getBlockState(current);
+		String reason = null;
+		if (!isStorage(state)) reason = "gone";
+		else if (!others && !ownsStorage(agent, mc.level, current, state)) reason = "ownership_changed";
+		if (reason == null) return true;
+		skip(reason);
+		closeAndCustom(mc);
+		return false;
 	}
 
 	/** 掃完全部箱子就分配；存完一輪還有剩就再分配一輪，直到沒得放或到輪數上限。 */
@@ -177,6 +188,7 @@ public final class DepositTask extends ContainerTask {
 
 	@Override
 	protected void work(Minecraft mc) {
+		if (!validateContainer(mc)) return;
 		AbstractContainerMenu m = mc.player.containerMenu;
 		if (stage == Stage.STORE) store(mc, m, assigned.getOrDefault(current, Map.of()));
 		views.put(current, view(m));
@@ -425,12 +437,12 @@ public final class DepositTask extends ContainerTask {
 			if (!seen.add(p) || usable.size() >= MAX_CHESTS) continue;
 			BlockState st = mc.level.getBlockState(p);
 			List<BlockPos> halves = new ArrayList<>(List.of(p));
-			if (st.getBlock() instanceof ChestBlock && st.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
-				BlockPos other = ChestBlock.getConnectedBlockPos(p, st);
+			BlockPos other = connectedHalf(p, st);
+			if (other != null) {
 				seen.add(other);
 				halves.add(other);
 			}
-			if (!others && !halves.stream().allMatch(agent.guard::isOwned)) continue;
+			if (!others && !ownsStorage(agent, mc.level, p, st)) continue;
 			if (st.getBlock() instanceof ChestBlock && halves.stream().anyMatch(h -> ChestBlock.isChestBlockedAt(mc.level, h))) {
 				skipped.put(p, "lid_blocked");
 				continue;
@@ -438,5 +450,16 @@ public final class DepositTask extends ContainerTask {
 			usable.add(p);
 		}
 		return new Found(usable, skipped);
+	}
+
+	private static BlockPos connectedHalf(BlockPos pos, BlockState state) {
+		return state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
+			? ChestBlock.getConnectedBlockPos(pos, state) : null;
+	}
+
+	private static boolean ownsStorage(Agent agent, Level level, BlockPos pos, BlockState state) {
+		if (!agent.guard.isOwned(level, pos, state)) return false;
+		BlockPos other = connectedHalf(pos, state);
+		return other == null || agent.guard.isOwned(level, other);
 	}
 }

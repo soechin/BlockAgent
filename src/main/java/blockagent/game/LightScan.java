@@ -136,10 +136,10 @@ public final class LightScan {
 	 * 掃描摘要：{@code spawnable/always/night/lightable} 計數、估計光源數，以及最近的暗處座標與不能補光的原因。
 	 * {@code from} 是玩家腳下，座標由近到遠列。
 	 */
-	public static Kv summary(ClientLevel level, Result r, BlockPos from, Item light) {
+	public static Kv summary(ClientLevel level, Result r, BlockPos from, Item light, int estimate) {
 		Kv kv = Kv.of().put("spawnable", r.spots().size()).put("always", r.count(SpawnLight.Exposure.ALWAYS))
 			.put("night", r.count(SpawnLight.Exposure.NIGHT)).put("lightable", r.lightable().size())
-			.put("item", Inv.id(light)).put("lights_est", estimate(r, from, light))
+			.put("item", Inv.id(light)).put("lights_est", estimate)
 			.putIf(r.unloaded() > 0, "unloaded", r.unloaded())
 			.putIf(level.getDifficulty() == Difficulty.PEACEFUL, "peaceful", true);
 		putSpots(kv, "always_at", r, SpawnLight.Exposure.ALWAYS, from);

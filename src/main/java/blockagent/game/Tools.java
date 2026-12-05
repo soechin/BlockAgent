@@ -1558,7 +1558,7 @@ public final class Tools {
 				+ "them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or "
 				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post of yours "
 				+ "on the pen instead, and works without a gate. from/to = inside of the pen at the animals' standing height. Reports "
-				+ "brought, and lost= reasons for those that did not make it. Pets and animals led or tied by others are left alone.",
+				+ "brought, tied (with tie=true), and lost= reasons for those that did not make it. Pets and animals led or tied by others are left alone.",
 			Hints.ACTION, area(Schema.object()).string("target", "Animal type, e.g. sheep", true)
 				.integer("count", null, false).range(1, HerdTask.MAX_COUNT).def(2)
 				.enumString("method", "Default food when you carry one it follows, else lead", false, "food", "lead")
@@ -1872,7 +1872,7 @@ public final class Tools {
 					Map<String, Integer> counts = new java.util.LinkedHashMap<>();
 					toStore.forEach(l -> counts.put(l.id(), l.count()));
 					String plan = Kv.of().put("chests", found.usable().size()).put("to_store", Kv.counts(counts)).toString();
-					return a.tasks.start(new DepositTask(a, found, keeps, forces), g.bool("replace", false), plan);
+					return a.tasks.start(new DepositTask(a, found, keeps, forces, others), g.bool("replace", false), plan);
 				});
 			});
 		taskTool(t, a, "enchant", "Use an enchanting table within 32 blocks (prefers own; omit x,y,z to auto-find). action=preview "
@@ -2819,21 +2819,23 @@ public final class Tools {
 
 	private static ToolResult lightScan(Agent a, Minecraft mc, AreaInspection.Region region, Item item) {
 		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
+		BlockPos from = mc.player.blockPosition();
 		return ToolResult.ok(Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max()))
 			.put("dim", mc.level.dimension().identifier().getPath())
-			.add(LightScan.summary(mc.level, scan, mc.player.blockPosition(), item)));
+			.add(LightScan.summary(mc.level, scan, from, item, LightScan.estimate(scan, from, item))));
 	}
 
 	static ToolResult lightArea(Agent a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
 		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
-		Kv summary = LightScan.summary(mc.level, scan, mc.player.blockPosition(), item);
+		BlockPos from = mc.player.blockPosition();
+		int estimate = LightScan.estimate(scan, from, item);
+		Kv summary = LightScan.summary(mc.level, scan, from, item, estimate);
 		if (scan.spots().isEmpty()) return ToolResult.ok(summary);
 		if (scan.lightable().isEmpty()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, summary, "no dark spot here can take a light",
 				"the dark spots are on someone else's build or occupied; light your own spots with place_block, or tell the owner");
 		}
 		if (Inv.countWithOffhand(mc.player, s -> s.is(item)) == 0) return missingItem(item, 0, 1);
-		int estimate = LightScan.estimate(scan, mc.player.blockPosition(), item);
 		return a.tasks.start(new LightAreaTask(a, mc.level, region.min(), region.max(), item, estimate), replace, summary.toString());
 	}
 

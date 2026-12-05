@@ -137,6 +137,7 @@ public final class HerdTask extends Task {
 	private final boolean tie;
 	private final Set<Integer> pennedAtStart;
 	private final Set<Integer> givenUp = new HashSet<>();
+	private final Set<Integer> confirmedTies = new HashSet<>();
 	private final Map<Integer, Integer> losses = new HashMap<>();
 	private final Map<Integer, String> lastLoss = new HashMap<>();
 	private final List<Entity> followers = new ArrayList<>();
@@ -292,13 +293,13 @@ public final class HerdTask extends Task {
 
 	@Override
 	public Progress hudProgress() {
-		return new Progress(brought, count);
+		return new Progress(completed(), count);
 	}
 
 	@Override
 	public String progress() {
 		return Kv.of().put("target", type.replace("minecraft:", "")).put("brought", brought + "/" + count)
-			.put("phase", phase.name().toLowerCase(java.util.Locale.ROOT)).put("followers", followers.size()).toString();
+			.putIf(tie, "tied", tiedCount()).put("phase", phase.name().toLowerCase(java.util.Locale.ROOT)).put("followers", followers.size()).toString();
 	}
 
 	@Override
@@ -358,7 +359,7 @@ public final class HerdTask extends Task {
 	}
 
 	private boolean holdLure(Minecraft mc) {
-		if (Inv.selectInHand(mc, lure)) return true;
+		if (lure.test(mc.player.getOffhandItem()) || Inv.selectInHand(mc, lure)) return true;
 		finish(mc, "out_of_food");
 		return false;
 	}
@@ -433,7 +434,7 @@ public final class HerdTask extends Task {
 	private void pick(Minecraft mc) {
 		Survey s = survey(mc, type, pen, givenUp);
 		brought = (int) s.penned().stream().filter(id -> !pennedAtStart.contains(id)).count();
-		if (brought >= count) {
+		if (completed() >= count) {
 			finish(mc, null);
 			return;
 		}
@@ -441,7 +442,7 @@ public final class HerdTask extends Task {
 			finish(mc, "max_rounds");
 			return;
 		}
-		int want = count - brought;
+		int want = count - completed();
 		if (method == Method.LEAD) {
 			want = Math.min(want, Inv.countWithOffhand(mc.player, Items.LEAD));
 			if (want == 0) {
@@ -494,12 +495,16 @@ public final class HerdTask extends Task {
 		if (!paced(mc)) return;
 		if (method == Method.LEAD && p.hasLineOfSight(seek) && p.isWithinEntityInteractionRange(seek, 0)) {
 			stopWalking();
+			InteractionHand hand = InteractionHand.MAIN_HAND;
 			if (!Inv.selectInHand(mc, s -> s.is(Items.LEAD))) {
-				nextVisit();
-				return;
+				if (!p.getOffhandItem().is(Items.LEAD)) {
+					nextVisit();
+					return;
+				}
+				hand = InteractionHand.OFF_HAND;
 			}
 			long mark = agent.guard.blockMark();
-			if (!use(mc, seek).consumesAction()) {
+			if (!use(mc, seek, hand).consumesAction()) {
 				var v = agent.guard.blockedAfter(mark);
 				lose(seek, v != null ? "blocked" : CANNOT_LEASH);
 				nextVisit();
@@ -523,11 +528,11 @@ public final class HerdTask extends Task {
 		markProgress();
 	}
 
-	private InteractionResult use(Minecraft mc, Entity e) {
+	private InteractionResult use(Minecraft mc, Entity e, InteractionHand hand) {
 		LocalPlayer p = mc.player;
 		Moves.lookAt(p, e.getBoundingBox().getCenter());
-		InteractionResult r = mc.gameMode.interact(p, e, new EntityHitResult(e, e.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
-		if (r.consumesAction()) p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
+		InteractionResult r = mc.gameMode.interact(p, e, new EntityHitResult(e, e.getBoundingBox().getCenter()), hand);
+		if (r.consumesAction()) p.swing(hand, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
 		return r;
 	}
 
@@ -652,7 +657,7 @@ public final class HerdTask extends Task {
 
 	/** 收起食物：引誘馬上停，原版還要冷靜一陣子才會再被引誘，走出門時不會跟出來。 */
 	private void putLureAway(Minecraft mc) {
-		if (lure.test(mc.player.getOffhandItem())) Inv.pullOffhandToMain(mc, lure.negate());
+		if (lure.test(mc.player.getOffhandItem())) Inv.pullOffhandToMain(mc, lure);
 		Inv.selectInHand(mc, lure.negate());
 		enter(Phase.EXIT);
 	}
@@ -743,7 +748,8 @@ public final class HerdTask extends Task {
 		boolean allTied = followers.stream().allMatch(f -> tiedAt(f, post));
 		if (!allTied && agent.tick() - actedAt <= TIE_CONFIRM_TICKS) return;
 		for (Entity f : List.copyOf(followers)) {
-			if (!tiedAt(f, post)) lastLoss.put(f.getId(), NOT_TIED);
+			if (tiedAt(f, post)) confirmedTies.add(f.getId());
+			else lastLoss.put(f.getId(), NOT_TIED);
 		}
 		followers.removeIf(f -> tiedAt(f, post));
 		enter(followers.isEmpty() ? (pen.gate() != null ? Phase.EXIT : Phase.PICK) : Phase.UNLEASH);
@@ -769,7 +775,7 @@ public final class HerdTask extends Task {
 		if (p.hasLineOfSight(f) && p.isWithinEntityInteractionRange(f, 0)) {
 			stopWalking();
 			Inv.selectInHand(mc, s -> s.is(Items.LEAD) || s.isEmpty());
-			if (use(mc, f).consumesAction()) {
+			if (use(mc, f, InteractionHand.MAIN_HAND).consumesAction()) {
 				acting = f;
 				actedAt = agent.tick();
 			} else {
@@ -871,18 +877,27 @@ public final class HerdTask extends Task {
 		return st.is(BlockTags.FENCE_GATES) && st.getValue(FenceGateBlock.OPEN);
 	}
 
+	private int tiedCount() {
+		return (int) confirmedTies.stream().filter(id -> tiedAt(level.getEntity(id), pen.post())).count();
+	}
+
+	private int completed() {
+		return tie ? tiedCount() : brought;
+	}
+
 	/** 結果摘要：帶進幾隻、跟丟的原因、本來在圍欄裡又跑出去的、還牽在手上的拴繩。 */
 	private String summary(Minecraft mc, String stopped) {
 		Survey s = survey(mc, type, pen, Set.of());
 		brought = (int) s.penned().stream().filter(id -> !pennedAtStart.contains(id)).count();
 		Map<String, Integer> reasons = new TreeMap<>();
 		lastLoss.forEach((id, r) -> {
-			if (!s.penned().contains(id)) reasons.merge(r, 1, Integer::sum);
+			boolean delivered = tie ? tiedAt(level.getEntity(id), pen.post()) : s.penned().contains(id);
+			if (!delivered) reasons.merge(r, 1, Integer::sum);
 		});
 		long escaped = pennedAtStart.stream().filter(id -> !s.penned().contains(id) && level.getEntity(id) != null).count();
 		int leashed = Leashable.leashableLeashedTo(mc.player).size();
 		Kv kv = Kv.of().put("brought", brought).put("requested", count).put("inside", s.penned().size())
-			.putIf(!reasons.isEmpty(), "lost", Kv.counts(reasons)).putIf(escaped > 0, "escaped", escaped)
+			.putIf(tie, "tied", tiedCount()).putIf(!reasons.isEmpty(), "lost", Kv.counts(reasons)).putIf(escaped > 0, "escaped", escaped)
 			.putIf(leashed > 0, "still_leashed", leashed).putIf(stopped != null, "stopped", stopped);
 		return kv.toString();
 	}
@@ -890,10 +905,11 @@ public final class HerdTask extends Task {
 	private void finish(Minecraft mc, String stopped) {
 		stopWalking();
 		String text = summary(mc, stopped);
-		if (brought == 0) {
-			fail(ErrorCode.PATH_BLOCKED, "brought none into the pen; " + text,
+		if (completed() == 0) {
+			String reason = tie ? "tied none to the fence post" : "brought none into the pen";
+			fail(ErrorCode.PATH_BLOCKED, reason + "; " + text,
 				"lost= says why: out_of_lure_range/fell_behind/stuck_outside = clear the way or walk them closer first; "
-					+ "not_following = hold a food it likes; cannot_leash = this animal takes no lead");
+					+ "not_following = hold a food it likes; cannot_leash = this animal takes no lead; not_tied = check the fence post");
 			return;
 		}
 		done(text);
