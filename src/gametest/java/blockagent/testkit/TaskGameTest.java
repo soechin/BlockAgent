@@ -93,6 +93,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
 			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
 			arena.test("livestock_cull_keeps_breeders", this::livestockCullKeepsBreeders);
+			arena.test("livestock_breed_5x5", this::livestockBreedFiveByFive);
+			arena.test("livestock_breed_precheck", this::livestockBreedPrecheck);
 			arena.test("livestock_no_gate", this::livestockNoGate);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
@@ -920,6 +922,72 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);
 		System.out.println("[ok] livestock 只殺 2 頭牛、不橫掃誤傷種畜與小牛");
+	}
+
+	/**
+	 * livestock(action=breed)：5x5 圍欄裡有 4 頭成年牛(2 頭在 5 分鐘繁殖冷卻、2 頭可繁殖)，開工時手上拿著小麥：
+	 * 進門前先收起小麥，開門進去關門、略過冷卻中的牛並成功餵到可繁殖的那對、收起小麥出來關門，之後圍欄裡生出小牛且沒逃脫。
+	 * 簡化：柵欄與門不是自己放的；附近沒有其他動物。
+	 */
+	private void livestockBreedFiveByFive(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, -3)));
+		int[] adults = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			var c0 = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(6, 0, 0), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			c0.setAge(6000);
+			var c1 = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(7, 0, -1), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			var c2 = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(7, 0, 1), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			c2.setAge(6000);
+			var c3 = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(8, 0, 0), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			return new int[]{c0.getId(), c1.getId(), c2.getId(), c3.getId()};
+		});
+		k.give("minecraft:wheat", 8);
+		k.give("minecraft:stone_pickaxe", 1);
+		k.ctx.runOnClient(mc -> Inv.selectInHand(mc, st -> st.is(Items.WHEAT)));
+		k.ctx.waitTicks(10);
+		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		check(text.contains("pairs=1"), "應成功繁殖 1 對：" + text);
+		check(text.contains("not_ready:"), "應略過冷卻中的牛：" + text);
+		check(!text.contains("escaped="), "不該有牛跑出去：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		// 等剛配對的兩頭牛走近生出小牛
+		boolean born = false;
+		for (int i = 0; i < 16 && !born; i++) {
+			k.ctx.waitTicks(10);
+			born = k.server.computeOnServer(s -> !s.overworld().getEntitiesOfClass(net.minecraft.world.entity.animal.cow.Cow.class,
+				new net.minecraft.world.phys.AABB(c.getX() + 5, c.getY() - 1, c.getZ() - 2, c.getX() + 10, c.getY() + 3, c.getZ() + 3),
+				cow -> cow.isAlive() && cow.isBaby() && inFivePen(cow, c)).isEmpty());
+		}
+		check(born, "配對後圍欄裡應生出小牛：" + text);
+		check(k.server.computeOnServer(s -> java.util.Arrays.stream(adults).allMatch(id ->
+			s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.cow.Cow cow && cow.isAlive() && inFivePen(cow, c))),
+			"4 頭成年牛都應還在圍欄裡");
+		System.out.println("[ok] livestock 進 5x5 圍欄略過冷卻牛、成功繁殖生出小牛並關門");
+	}
+
+	/** livestock(action=breed) 事前檢查：不支援的動物、成年不足 2 隻、食物不足 2 個都直接拒絕不開門。 */
+	private void livestockBreedPrecheck(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
+		String from = blockagent.game.Fmt.pos(c.offset(5, 0, -2)), to = blockagent.game.Fmt.pos(c.offset(9, 0, 2));
+		var badType = k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "horse", "from", from, "to", to));
+		check(badType.text().contains("ERR INVALID_ARGUMENT"), "不支援的種類應回 INVALID_ARGUMENT：" + badType.text());
+		k.server.runOnServer(s -> net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(7, 0, 0),
+			net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+		k.ctx.waitTicks(10);
+		var oneAdult = k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow", "from", from, "to", to));
+		check(oneAdult.text().contains("ERR NOT_FOUND"), "只有 1 頭成年牛應回 NOT_FOUND：" + oneAdult.text());
+		k.server.runOnServer(s -> net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(8, 0, 0),
+			net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+		k.give("minecraft:wheat", 1);
+		k.ctx.waitTicks(10);
+		var oneFood = k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow", "from", from, "to", to));
+		check(oneFood.text().contains("ERR MISSING_MATERIALS") && oneFood.text().contains("wheat"), "只有 1 個小麥應回 MISSING_MATERIALS：" + oneFood.text());
+		System.out.println("[ok] livestock breed 事前檢查正確擋下不支援種類、缺牛與缺糧");
 	}
 
 	/** livestock：圍欄沒有柵欄門而自己在外面，直接回 PATH_BLOCKED，不墊方塊翻進去。 */

@@ -100,11 +100,19 @@ public abstract class ClientPacketListenerMixin {
 	}
 
 	@Inject(method = "handleEntityEvent", at = @At("TAIL"))
-	private void blockagent$totemActivation(ClientboundEntityEventPacket packet, CallbackInfo ci) {
-		if (packet.getEventId() != EntityEvent.PROTECTED_FROM_DEATH) return;
+	private void blockagent$entityEvent(ClientboundEntityEventPacket packet, CallbackInfo ci) {
 		Agent a = Agent.get();
 		var mc = Minecraft.getInstance();
-		if (a != null && mc.level != null && mc.player != null && packet.getEntity(mc.level) == mc.player) {
+		if (a == null || mc.level == null) return;
+		if (packet.getEventId() == EntityEvent.IN_LOVE_HEARTS) {
+			var entity = packet.getEntity(mc.level);
+			if (entity != null && a.tasks.current() instanceof blockagent.game.tasks.LivestockTask livestock) {
+				livestock.onLoveHearts(entity);
+			}
+			return;
+		}
+		if (packet.getEventId() == EntityEvent.PROTECTED_FROM_DEATH
+			&& mc.player != null && packet.getEntity(mc.level) == mc.player) {
 			a.reflexes.onTotemActivation(mc.player);
 		}
 	}

@@ -44,16 +44,21 @@ import java.util.TreeMap;
 import java.util.function.Predicate;
 
 /**
- * livestock：在圍欄裡一次處理一批同種動物(宰殺取肉、剪羊毛)，像玩家一樣從柵欄門進去、隨手關門，
- * 每處理一隻就撿完牠的掉落物，做完走出門再關上。開工時已經在圍欄裡就不進出、做完留在裡面。
- * 宰殺只殺成年的並留下種畜({@link LivestockPlan#cullQuota})；手上是劍而旁邊還有別的動物時只出跳劈，
- * 原版暴擊不觸發橫掃(javap 26.3 {@code Player.isSweepAttack}：蓄滿、非暴擊、在地上、慢速、主手劍才橫掃)。
+ * livestock：在圍欄裡一次處理一批同種動物(宰殺取肉、剪羊毛、餵食繁殖)，像玩家一樣從柵欄門進去、隨手關門，
+ * 每處理一隻就撿完牠的掉落物(繁殖沒有掉落物)，做完走出門再關上。開工時已經在圍欄裡就不進出、做完留在裡面。
+ * 進門與出門前都先收起主副手的引誘與繁殖食物；宰殺只殺成年的並留下種畜({@link LivestockPlan#cullQuota})，
+ * 手上是劍而旁邊還有別的動物時只出跳劈，原版暴擊不觸發橫掃(javap 26.3 {@code Player.isSweepAttack}：
+ * 蓄滿、非暴擊、在地上、慢速、主手劍才橫掃)。繁殖以伺服器廣播的 {@code EntityEvent.IN_LOVE_HEARTS} 確認發情。
  */
 public final class LivestockTask extends Task {
-	public enum Action {CULL, SHEAR}
+	public enum Action {CULL, SHEAR, BREED}
 
 	/** 走向一隻動物最多花多久(20 秒；經驗值，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
+	/** 繁殖時走向一隻動物最多花多久(10 秒；經驗值，短於原版發情 30 秒，免得第 2 隻走太久錯過第 1 隻)。 */
+	private static final int BREED_ACQUIRE_MAX_TICKS = 200;
+	/** 餵食後等伺服器廣播愛心事件({@code EntityEvent.IN_LOVE_HEARTS})最多多久(1 秒；經驗值，同 {@link PenGate#CONFIRM_TICKS})。 */
+	private static final int FEED_CONFIRM_TICKS = 20;
 	/** 打一隻最多花多久(20 秒；經驗值)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
 	private static final int STRIKE_MAX_TICKS = 400;
 	/** 撿一批掉落物最多花多久(10 秒；經驗值)，撿到一個就重算；只算真的在撿的時間，不含開關門。 */
@@ -80,6 +85,7 @@ public final class LivestockTask extends Task {
 	private final int wanted;
 	private final int keep;
 	private final Predicate<ItemStack> lure;
+	private final Predicate<ItemStack> food;
 	/** 開工時已經在圍欄裡：不進出圍欄、不開關門。 */
 	private final boolean startedInside;
 	/** 開工時圍欄裡所有動物的 ID(算逃出去幾隻)。 */
@@ -90,6 +96,7 @@ public final class LivestockTask extends Task {
 	private int phaseTicks;
 	private int handled;
 	private final Set<Integer> killed = new HashSet<>();
+	private final Set<Integer> bred = new HashSet<>();
 	private final Set<Integer> skipped = new HashSet<>();
 	private final Map<String, Integer> skipReasons = new TreeMap<>();
 	private final Map<Integer, Vec3> drops = new HashMap<>();
@@ -97,6 +104,11 @@ public final class LivestockTask extends Task {
 	private final List<BlockPos> dropsLeft = new ArrayList<>();
 	private Animal target;
 	private long targetSince;
+	private Animal feeding;
+	private long fedSentAt;
+	private Animal firstMate;
+	private long firstMateAt;
+	private int fedTotal;
 	private long actedAt = -1;
 	private Vec3 actedAtPos;
 	private boolean attacked;
@@ -114,7 +126,7 @@ public final class LivestockTask extends Task {
 	private boolean gateLeftOpen;
 
 	public LivestockTask(Agent agent, ClientLevel level, String type, HerdTask.Pen pen, Action action, int wanted, int keep,
-						 Predicate<ItemStack> lure, boolean startedInside, Set<Integer> animalsAtStart) {
+						 Predicate<ItemStack> lure, Predicate<ItemStack> food, boolean startedInside, Set<Integer> animalsAtStart) {
 		super(agent, "livestock");
 		this.level = level;
 		this.type = type;
@@ -123,6 +135,7 @@ public final class LivestockTask extends Task {
 		this.wanted = wanted;
 		this.keep = keep;
 		this.lure = lure == null ? s -> false : lure;
+		this.food = food == null ? s -> false : food;
 		this.startedInside = startedInside;
 		this.animalsAtStart = Set.copyOf(animalsAtStart);
 		if (pen.gate() != null) {
@@ -178,13 +191,21 @@ public final class LivestockTask extends Task {
 	// ---- 任務 ----
 
 	private String doneKey() {
-		return action == Action.CULL ? "killed" : "sheared";
+		return switch (action) {
+			case CULL -> "killed";
+			case SHEAR -> "sheared";
+			case BREED -> "pairs";
+		};
 	}
 
 	@Override
 	public String describe() {
 		String what = BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse(type)).getDescription().getString();
-		return action == Action.CULL ? "宰殺 " + what : "剪 " + what + " 的毛";
+		return switch (action) {
+			case CULL -> "宰殺 " + what;
+			case SHEAR -> "剪 " + what + " 的毛";
+			case BREED -> "繁殖 " + what;
+		};
 	}
 
 	@Override
@@ -232,6 +253,7 @@ public final class LivestockTask extends Task {
 		phase = next;
 		phaseTicks = 0;
 		gateClicked = null;
+		feeding = null;
 		jumpedForCrit = false;
 		doorwayTicks = 0;
 		releaseForward(Minecraft.getInstance());
@@ -304,10 +326,18 @@ public final class LivestockTask extends Task {
 		forwardHeld = false;
 	}
 
+	/** 開門前收起動物會跟的主副手食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)。 */
+	private void putLureAway(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (lure.test(p.getOffhandItem())) Inv.pullOffhandToMain(mc, lure);
+		if (lure.test(p.getMainHandItem())) Inv.selectInHand(mc, lure.negate());
+	}
+
 	// ---- 進圍欄 ----
 
-	/** 走到門外那格 → 自己開門 → 走到門內那格；進來後關門({@link #shut})。 */
+	/** 收起引誘食物 → 走到門外那格 → 自己開門 → 走到門內那格；進來後關門({@link #shut})。 */
 	private void enterPen(Minecraft mc) {
+		putLureAway(mc);
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
 		if (insidePen(p) && !PenGate.standingIn(p, g)) {
@@ -363,9 +393,48 @@ public final class LivestockTask extends Task {
 		return false;
 	}
 
-	// ---- 宰殺/剪毛 ----
+	// ---- 宰殺/剪毛/繁殖 ----
+
+	/** 收到伺服器的愛心粒子事件(EntityEvent.IN_LOVE_HEARTS)：確認剛餵下的動物真的進入發情。 */
+	public void onLoveHearts(Entity entity) {
+		if (action != Action.BREED || feeding == null || entity.getId() != feeding.getId()) return;
+		Animal confirmed = feeding;
+		feeding = null;
+		target = null;
+		bred.add(confirmed.getId());
+		fedTotal++;
+		markProgress();
+		if (firstMate == null) {
+			firstMate = confirmed;
+			firstMateAt = agent.tick();
+		} else {
+			handled++;
+			firstMate = null;
+		}
+	}
 
 	private void work(Minecraft mc) {
+		if (action == Action.BREED) {
+			if (feeding != null) {
+				if (!feeding.isAlive() || !HerdTask.penned(feeding, pen)) {
+					Animal gone = feeding;
+					feeding = null;
+					skip(gone, gone.isAlive() ? "left_pen" : "gone");
+					return;
+				}
+				if (agent.tick() - fedSentAt <= FEED_CONFIRM_TICKS) return;
+				Animal unready = feeding;
+				feeding = null;
+				skip(unready, "not_ready");
+				return;
+			}
+			if (firstMate != null && (!firstMate.isAlive() || !HerdTask.penned(firstMate, pen)
+				|| agent.tick() - firstMateAt > LivestockPlan.LOVE_MATE_WINDOW_TICKS)) {
+				firstMate = null;
+				target = null;
+				stopWalking();
+			}
+		}
 		if (target == null || !target.isAlive() && !(action == Action.CULL && attacked)) {
 			if (!pickTarget(mc)) return;
 		}
@@ -380,7 +449,8 @@ public final class LivestockTask extends Task {
 			return;
 		}
 		LocalPlayer p = mc.player;
-		if (agent.tick() - targetSince > (attacked ? STRIKE_MAX_TICKS : ACQUIRE_MAX_TICKS)) {
+		int limit = action == Action.BREED ? BREED_ACQUIRE_MAX_TICKS : (attacked ? STRIKE_MAX_TICKS : ACQUIRE_MAX_TICKS);
+		if (agent.tick() - targetSince > limit) {
 			skip(attacked ? "not_killed" : "unreachable");
 			return;
 		}
@@ -391,16 +461,20 @@ public final class LivestockTask extends Task {
 			return;
 		}
 		stopWalking();
-		if (action == Action.CULL) strike(mc, p);
-		else shear(mc, p);
+		switch (action) {
+			case CULL -> strike(mc, p);
+			case SHEAR -> shear(mc, p);
+			case BREED -> breed(mc, p);
+		}
 	}
 
-	/** 挑最近的下一隻；做完或沒有可做的就去撿剩下的東西、出圍欄。沒挑到回 false。 */
+	/** 挑最近的下一隻；做完或沒有可做的就出圍欄關門。沒挑到回 false。 */
 	private boolean pickTarget(Minecraft mc) {
 		target = null;
 		attacked = false;
 		jumpedForCrit = false;
 		Census c = census(mc, type, pen);
+		if (action == Action.BREED) return pickBreedTarget(mc, c);
 		int left = action == Action.CULL ? LivestockPlan.cullQuota(c.adults().size(), keep, wanted - handled) : wanted - handled;
 		List<Animal> pool = action == Action.CULL ? c.adults() : c.shearable();
 		Animal next = left <= 0 ? null : pool.stream().filter(a -> !skipped.contains(a.getId()))
@@ -411,6 +485,65 @@ public final class LivestockTask extends Task {
 			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
 			return false;
 		}
+		return beginTarget(next);
+	}
+
+	/**
+	 * 成對挑選要繁殖的成年動物：已餵完第 1 隻({@link #firstMate})時優先找牠原版配對方形範圍(±8 格)內最近的補位配偶；
+	 * 開始新的一對時先確認剩餘食物與成年候選足以成對，並優先挑身邊 ±8 格內就有配偶的個體。
+	 */
+	private boolean pickBreedTarget(Minecraft mc, Census c) {
+		LocalPlayer p = mc.player;
+		boolean creative = p.getAbilities().instabuild;
+		int foodCount = Inv.countWithOffhand(p, food);
+		List<Animal> ready = c.adults().stream()
+			.filter(a -> !skipped.contains(a.getId()) && !bred.contains(a.getId()))
+			.toList();
+		if (firstMate != null) {
+			if (foodCount < 1) {
+				stopped = "out_of_food";
+				firstMate = null;
+				enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+				return false;
+			}
+			var box = firstMate.getBoundingBox().inflate(LivestockPlan.PARTNER_RANGE);
+			Animal mate = ready.stream().filter(a -> a != firstMate && box.intersects(a.getBoundingBox()))
+				.min(Comparator.comparingDouble(a -> a.distanceToSqr(firstMate)))
+				.orElseGet(() -> ready.stream().filter(a -> a != firstMate)
+					.min(Comparator.comparingDouble(a -> a.distanceToSqr(firstMate))).orElse(null));
+			if (mate == null) {
+				stopped = "no_mate_ready";
+				firstMate = null;
+				enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+				return false;
+			}
+			return beginTarget(mate);
+		}
+		if (handled >= wanted) {
+			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+			return false;
+		}
+		if (foodCount < (creative ? 1 : 2)) {
+			stopped = "out_of_food";
+			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+			return false;
+		}
+		if (ready.size() < 2) {
+			stopped = skipReasons.containsKey("not_ready") ? "no_mate_ready" : "no_more_adults";
+			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+			return false;
+		}
+		Animal first = ready.stream()
+			.filter(a -> {
+				var box = a.getBoundingBox().inflate(LivestockPlan.PARTNER_RANGE);
+				return ready.stream().anyMatch(other -> other != a && box.intersects(other.getBoundingBox()));
+			})
+			.min(Comparator.comparingDouble(a -> a.distanceToSqr(p)))
+			.orElseGet(() -> ready.stream().min(Comparator.comparingDouble(a -> a.distanceToSqr(p))).orElseThrow());
+		return beginTarget(first);
+	}
+
+	private boolean beginTarget(Animal next) {
 		target = next;
 		targetSince = agent.tick();
 		resetApproach();
@@ -419,7 +552,11 @@ public final class LivestockTask extends Task {
 	}
 
 	private void skip(String reason) {
-		skipped.add(target.getId());
+		skip(target, reason);
+	}
+
+	private void skip(Animal who, String reason) {
+		if (who != null) skipped.add(who.getId());
 		skipReasons.merge(reason, 1, Integer::sum);
 		target = null;
 		stopWalking();
@@ -496,6 +633,35 @@ public final class LivestockTask extends Task {
 		startCollect(target.position());
 	}
 
+	/** 餵食繁殖：切出繁殖食物、過守門員、按右鍵後等待伺服器的愛心粒子確認(客戶端對冷卻中成年動物也回 CONSUME)。 */
+	private void breed(Minecraft mc, LocalPlayer p) {
+		if (target.isBaby()) {
+			skip("baby");
+			return;
+		}
+		if (!Inv.selectInHandWithOffhand(mc, food)) {
+			stopped = "out_of_food";
+			firstMate = null;
+			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
+			return;
+		}
+		var v = agent.guard.canInteract(target, p.getMainHandItem());
+		if (!v.allowed()) {
+			skip("blocked");
+			return;
+		}
+		Moves.lookAt(p, target.getBoundingBox().getCenter());
+		InteractionResult r = mc.gameMode.interact(p, target, new EntityHitResult(target, target.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
+		if (!r.consumesAction()) {
+			skip("not_ready");
+			return;
+		}
+		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		feeding = target;
+		fedSentAt = agent.tick();
+		markProgress();
+	}
+
 	// ---- 撿掉落物 ----
 
 	private void startCollect(Vec3 at) {
@@ -561,12 +727,11 @@ public final class LivestockTask extends Task {
 
 	// ---- 出圍欄 ----
 
-	/** 收起動物會跟的食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)→ 走到門內那格 → 開門 → 走到門外那格。 */
+	/** 收起引誘與繁殖食物 → 走到門內那格 → 開門 → 走到門外那格。 */
 	private void exitPen(Minecraft mc) {
+		putLureAway(mc);
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
-		if (lure.test(p.getOffhandItem())) Inv.pullOffhandToMain(mc, lure);
-		if (lure.test(p.getMainHandItem())) Inv.selectInHand(mc, lure.negate());
 		BlockPos b = p.blockPosition();
 		if (!insidePen(p) && !pen.box().onEdge(b.getX(), b.getY(), b.getZ()) && b.closerThan(pen.outside(), 1.5)) {
 			enter(Phase.CLOSE);
@@ -600,6 +765,7 @@ public final class LivestockTask extends Task {
 			finish(mc);
 			return;
 		}
+		putLureAway(mc);
 		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
 			// 站在門那一格關門會把自己卡在門裡：退到門內(外)那格；已經在那格身體還碰到門，再退一格
 			int[] out = pen.box().outward(g.getX(), g.getY(), g.getZ());
@@ -625,6 +791,7 @@ public final class LivestockTask extends Task {
 		}
 		drops.clear();
 		Kv kv = Kv.of().put(doneKey(), handled).put("requested", wanted);
+		if (action == Action.BREED && fedTotal != handled * 2) kv.put("fed", fedTotal);
 		if (!picked.isEmpty()) kv.put("picked", Kv.counts(picked));
 		kv.put("adults_left", c.adults().size()).put("babies_left", c.babies().size());
 		if (action == Action.SHEAR) kv.put("unsheared", c.shearable().size());
@@ -637,8 +804,15 @@ public final class LivestockTask extends Task {
 		stopWalking();
 		String text = summary(mc);
 		if (handled == 0) {
-			fail(ErrorCode.PATH_BLOCKED, (action == Action.CULL ? "killed none" : "sheared none") + "; " + text,
-				"skipped= says why: unreachable = clear the way inside the pen; blocked = a rule stopped it; not_killed = bring a better weapon");
+			String reason = switch (action) {
+				case CULL -> "killed none";
+				case SHEAR -> "sheared none";
+				case BREED -> "bred no pairs";
+			};
+			String hint = action == Action.BREED
+				? "skipped= says why: not_ready = animals are still on breeding cooldown or already in love; unreachable = clear the way inside the pen; blocked = a rule stopped it"
+				: "skipped= says why: unreachable = clear the way inside the pen; blocked = a rule stopped it; not_killed = bring a better weapon";
+			fail(ErrorCode.PATH_BLOCKED, reason + "; " + text, hint);
 			return;
 		}
 		done(text);
@@ -652,12 +826,13 @@ public final class LivestockTask extends Task {
 		goalPos = null;
 	}
 
-	/** 反射接手後(自衛、進食)重新規劃路線；點門、跳劈從頭來。 */
+	/** 反射接手後(自衛、進食)重新規劃路線；點門、跳劈、等待愛心確認從頭來。 */
 	@Override
 	protected void onResume(Minecraft mc) {
 		goal = null;
 		goalPos = null;
 		gateClicked = null;
+		feeding = null;
 		jumpedForCrit = false;
 		phaseTicks = 0;
 	}
@@ -668,5 +843,6 @@ public final class LivestockTask extends Task {
 		targetSince += pausedTicks;
 		gateClickedAt += pausedTicks;
 		lastPathTick += pausedTicks;
+		// firstMateAt 不平移：反射暫停期間伺服器的發情計時(600 tick)仍照常遞減
 	}
 }

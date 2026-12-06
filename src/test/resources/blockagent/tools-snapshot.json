@@ -1869,7 +1869,7 @@
   },
   {
     "name": "livestock",
-    "description": "Work a batch of animals of one type inside a pen. action\u003dcull kills adults for meat and leaves keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand next to the target (no sweep). action\u003dshear shears every sheep with wool (needs shears). You enter through a fence gate on the pen edge and close it behind you, pick up each animal\u0027s drops inside the pen, then walk out and close the gate; started inside the pen, you stay inside. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports killed or sheared, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
+    "description": "Work a batch of animals of one type inside a pen. action\u003dcull kills adults for meat and leaves keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand next to the target (no sweep). action\u003dshear shears every sheep with wool (needs shears). action\u003dbreed feeds pairs of adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal\u0027s drops inside the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports killed, sheared or pairs, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1885,7 +1885,8 @@
           "type": "string",
           "enum": [
             "cull",
-            "shear"
+            "shear",
+            "breed"
           ]
         },
         "target": {
@@ -1894,7 +1895,7 @@
         },
         "count": {
           "type": "integer",
-          "description": "Default 1 for cull, all with wool for shear",
+          "description": "Default 1 for cull, all with wool for shear, all possible pairs for breed",
           "minimum": 1,
           "maximum": 16
         },

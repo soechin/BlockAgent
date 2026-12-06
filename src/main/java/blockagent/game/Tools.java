@@ -472,11 +472,16 @@ public final class Tools {
 	private static ToolResult livestock(Agent a, Minecraft mc, LivestockTask.Action action, String type, AreaInspection.Region region,
 										Integer count, int keep, boolean replace) {
 		LocalPlayer p = mc.player;
-		if (type.isEmpty() || type.equals("minecraft:")) throw new Args.BadArgument("target is required for action=cull");
+		if (type.isEmpty() || type.equals("minecraft:")) {
+			throw new Args.BadArgument("target is required for action=" + action.name().toLowerCase(java.util.Locale.ROOT));
+		}
 		Identifier id = Identifier.tryParse(type);
 		if (id == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(id)) throw new Args.BadArgument("unknown entity type: " + type);
-		if (action == LivestockTask.Action.SHEAR && !id.getPath().equals("sheep")) throw new Args.BadArgument("only sheep can be sheared");
 		String shortType = id.getPath();
+		if (action == LivestockTask.Action.SHEAR && !shortType.equals("sheep")) throw new Args.BadArgument("only sheep can be sheared");
+		if (action == LivestockTask.Action.BREED && !blockagent.core.LivestockPlan.canBreedType(shortType)) {
+			throw new Args.BadArgument("action=breed supports only " + String.join(", ", blockagent.core.LivestockPlan.BREEDABLE_TYPES) + "; got " + shortType);
+		}
 		BlockPos min = region.min(), max = region.max();
 		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
 		var box = new blockagent.core.HerdPlan.Pen(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
@@ -500,14 +505,15 @@ public final class Tools {
 		Kv pre = Kv.of().put("action", action.name().toLowerCase(java.util.Locale.ROOT)).put("target", shortType)
 			.put("adults", c.adults().size()).put("babies", c.babies().size());
 		int wanted;
+		java.util.function.Predicate<ItemStack> food = null;
 		if (action == LivestockTask.Action.CULL) {
 			wanted = count == null ? 1 : count;
 			if (blockagent.core.LivestockPlan.cullQuota(c.adults().size(), keep, wanted) == 0) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, pre.put("keep", keep).add(where), c.adults().isEmpty()
 						? "no adult " + shortType + " in the pen" : "only " + c.adults().size() + " adult " + shortType + " in the pen; keep=" + keep,
-					"breed them first (use_on_entity with their food), or lower keep");
+					"breed them first (livestock action=breed), or lower keep");
 			}
-		} else {
+		} else if (action == LivestockTask.Action.SHEAR) {
 			if (c.shearable().isEmpty()) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, pre.add(where), "no sheep with wool in the pen",
 					"sheared sheep regrow wool by eating grass; check back later");
@@ -515,10 +521,34 @@ public final class Tools {
 			if (Inv.countWithOffhand(p, Items.SHEARS) == 0) return missingItem(Items.SHEARS, 0, 1);
 			wanted = count == null ? c.shearable().size() : Math.min(count, c.shearable().size());
 			pre.put("with_wool", c.shearable().size());
+		} else {
+			if (c.adults().size() < 2) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, pre.add(where),
+					"need at least 2 adult " + shortType + " in the pen to breed (found " + c.adults().size() + ")",
+					"bring more with herd, or wait for babies to grow up");
+			}
+			var sample = c.adults().getFirst();
+			food = sample::isFood;
+			boolean creative = p.getAbilities().instabuild;
+			int foodCount = Inv.countWithOffhand(p, food);
+			int minFood = creative ? 1 : 2;
+			if (foodCount < minFood) {
+				java.util.function.Predicate<ItemStack> isFood = food;
+				List<String> foods = BuiltInRegistries.ITEM.stream().filter(i -> isFood.test(new ItemStack(i))).limit(4).map(Inv::id).toList();
+				return ToolResult.error(ErrorCode.MISSING_MATERIALS,
+					pre.put("food", String.join(",", foods)).put("have", foodCount).put("need", minFood),
+					"need at least " + minFood + " breeding food for " + shortType, "carry one of food=");
+			}
+			int maxPairs = blockagent.core.LivestockPlan.breedPairsQuota(c.adults().size(), foodCount, null, creative);
+			wanted = count == null ? maxPairs : count;
+			pre.put("food_count", foodCount);
 		}
-		var lure = c.adults().isEmpty() ? null : HerdTask.lure(c.adults().getFirst());
+		java.util.function.Predicate<ItemStack> breedFood = food;
+		java.util.function.Predicate<ItemStack> herdLure = c.adults().isEmpty() ? null : HerdTask.lure(c.adults().getFirst());
+		java.util.function.Predicate<ItemStack> avoidAtGate = breedFood == null ? herdLure
+			: herdLure == null ? breedFood : s -> herdLure.test(s) || breedFood.test(s);
 		pre.putIf(!inside, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()));
-		return a.tasks.start(new LivestockTask(a, mc.level, type, pen, action, wanted, keep, lure, inside, LivestockTask.animalsInside(mc, pen)),
+		return a.tasks.start(new LivestockTask(a, mc.level, type, pen, action, wanted, keep, avoidAtGate, breedFood, inside, LivestockTask.animalsInside(mc, pen)),
 			replace, pre.toString());
 	}
 
@@ -1641,13 +1671,15 @@ public final class Tools {
 			});
 		taskTool(t, a, "livestock", "Work a batch of animals of one type inside a pen. action=cull kills adults for meat and leaves "
 				+ "keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand "
-				+ "next to the target (no sweep). action=shear shears every sheep with wool (needs shears). You enter through a fence "
-				+ "gate on the pen edge and close it behind you, pick up each animal's drops inside the pen, then walk out and close "
-				+ "the gate; started inside the pen, you stay inside. from/to = inside of the pen at the animals' standing height. "
-				+ "Reports killed or sheared, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
-			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear")
+				+ "next to the target (no sweep). action=shear shears every sheep with wool (needs shears). action=breed feeds pairs of "
+				+ "adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure "
+				+ "food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal's drops inside "
+				+ "the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to = inside "
+				+ "of the pen at the animals' standing height. Reports killed, sheared or pairs, picked, adults_left, babies_left, "
+				+ "escaped, and drops_left for drops outside the pen or out of reach.",
+			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear", "breed")
 				.string("target", "Animal type, e.g. cow; default sheep for shear", false)
-				.integer("count", "Default 1 for cull, all with wool for shear", false).range(1, HerdTask.MAX_COUNT)
+				.integer("count", "Default 1 for cull, all with wool for shear, all possible pairs for breed", false).range(1, HerdTask.MAX_COUNT)
 				.integer("keep", null, false).range(0, HerdTask.MAX_COUNT).def(blockagent.core.LivestockPlan.DEFAULT_KEEP),
 			args -> {
 				Args g = new Args(args);
