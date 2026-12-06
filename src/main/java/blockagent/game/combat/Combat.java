@@ -1761,8 +1761,9 @@ public final class Combat {
 			tactic("block_then_hit");
 			return false;
 		}
-		if (jumpedForCrit && !p.onGround()) {
-			if (!CombatPolicy.critReady(false, p.getDeltaMovement().y, cd)) return false;
+		// 跳起來掉進水裡或抓到梯子：fallDistance 歸零，等不到暴擊，改平砍
+		if (jumpedForCrit && !p.onGround() && !p.isInLiquid() && !p.onClimbable()) {
+			if (!CombatPolicy.critReady(false, p.fallDistance, cd)) return false;
 			crit = true;
 		} else {
 			jumpedForCrit = false;

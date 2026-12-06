@@ -15,6 +15,9 @@
 | 優先 | R80 | 門口有壓力板時開門錯亂，進出據點會卡住。 |
 | 後續改善 | R58 | 全副武裝對 2 骷髏與 2 殭屍會在開打初期誤判不划算而脫身(`group_geared` 失敗)。 |
 | 後續改善 | R59 | 追擊喚魔者時常未命中本體就在惱鬼出現後脫身(`evoker_pursuit` 失敗)。 |
+| 後續改善 | R85 | 一格淺水上的蜘蛛打不到，`hunt` 原地僵持到逾時(`shallow_water` 失敗)。 |
+| 後續改善 | R86 | 背後著火的殭屍偶爾先打到自己而著火(`flank_melee` 約 1/3 失敗)。 |
+| 後續改善 | R84 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
 
 ---
@@ -53,9 +56,24 @@
   - **重現** 執行 `./gradlew runClientGameTest -PcombatTest=true -PtestOnly=MobCombatGameTest -PtestCase=evoker_pursuit`。全套鑽石裝與盾牌面對 8 格外喚魔者，三場中多場在 `press_during_summon` 期間未能追上命中本體，待喚魔者召出惱鬼後 `expectedLoss` 因近戰威脅暴增觸發 `back_off` 脫身，導致 `喚魔者交手應每場都打到本體、全部存活` 失敗(實測 `hits=0–1/3`)。
   - **待辦** 檢視 `press_during_summon` 追擊喚魔者的移動與切入效率，以及惱鬼出現時對喚魔者本體的勝算與脫身判斷，讓 `evoker_pursuit` 穩定每場命中本體並存活。
 
+- [ ] **R85. 一格淺水上的蜘蛛打不到**
+  - **位置** `MeleeGameTest/shallow_water`、`Combat.strike`
+  - **重現** 執行 `./gradlew runClientGameTest -PcombatTest=true -PtestOnly=MeleeGameTest -PtestCase=shallow_water`。石劍 `hunt` 浮在一格深水上的蜘蛛(沒有 AI、不受重力)，戰術在 `melee`、`close_in`、`hold_ground` 間切換，一刀都沒揮，10 秒後觸發脫困，20 秒逾時蜘蛛仍活著；每次都失敗。
+  - **待辦** 查人在水邊或水中時為何進不了攻擊距離或不出手，讓 `shallow_water` 穩定通過。
+
+- [ ] **R86. 背後著火的殭屍偶爾先打到自己而著火**
+  - **位置** `MeleeGameTest/flank_melee`、`Combat`(換目標與舉盾)
+  - **重現** 執行 `./gradlew runClientGameTest -PcombatTest=true -PtestOnly=MeleeGameTest -PtestCase=flank_melee`。全副武裝舉盾對 10 格外的骷髏，著火的殭屍從背後 4 格貼上來，約 1/3 場次殭屍在被打死前打到自己 1–3 下而著火(`hits_taken=3`、`hp=20->19`)。
+  - **待辦** 釐清背後近戰怪貼近時轉身與舉盾的時機，讓 `flank_melee` 穩定通過。
+
 ---
 
 ## 基地發展(生存前中期)
+
+- [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
+  - **位置** `LivestockTask.waitGateClear`、`LivestockTask.close`/`shut`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
+  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。
+  - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡；修好後讓這個測試穩定通過。
 
 - [ ] **R80. 門口有壓力板時開門錯亂**
   - **位置** Baritone 尋路時的開門動作、`CalculationContextMixin`(門口保留)、`RuleGuard.alwaysConsumesUse`

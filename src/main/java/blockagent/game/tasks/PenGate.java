@@ -17,7 +17,10 @@ import net.minecraft.world.phys.AABB;
 public final class PenGate {
 	/** 按下柵欄門後等方塊更新多久(1 秒；經驗值)。 */
 	public static final int CONFIRM_TICKS = 20;
-	/** 關門前等擋在門口的動物讓開最多多久(2 秒；經驗值)，之後照關，原版會把牠推出門格。 */
+	/**
+	 * 關門前等擋在門口的動物讓開最多多久(2 秒；經驗值)，之後照關。關上時身體已碰到門板的動物擋不住：原版碰撞只檢查
+	 * 身體外側的格子，已經重疊的門板會被略過(javap 26.3 {@code VoxelShape.collideX})，牠往哪邊走都過得去。
+	 */
 	public static final int CLEAR_MAX_TICKS = 40;
 
 	private PenGate() {

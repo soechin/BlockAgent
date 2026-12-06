@@ -472,9 +472,12 @@ public final class CombatPolicy {
 			&& !guarding;
 	}
 
-	/** 跳起來之後什麼時候砍：往下掉而且冷卻滿了(原版暴擊條件)。 */
-	public static boolean critReady(boolean onGround, double verticalSpeed, float cooldown) {
-		return !onGround && verticalSpeed < 0 && cooldown >= 0.9f;
+	/**
+	 * 跳起來之後什麼時候砍：已經往下掉了一段而且冷卻滿了。原版暴擊要 {@code fallDistance > 0}
+	 * (javap 26.3 {@code Player.canCriticalAttack})；剛轉成往下的那一 tick 速度已是負的但還沒往下移，那時砍不會暴擊(gametest 實測)。
+	 */
+	public static boolean critReady(boolean onGround, double fallDistance, float cooldown) {
+		return !onGround && fallDistance > 0 && cooldown >= 0.9f;
 	}
 
 	// ---- 戰前評估(S9.1c) ----

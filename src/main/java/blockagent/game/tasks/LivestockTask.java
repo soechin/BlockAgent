@@ -29,6 +29,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -71,6 +72,19 @@ public final class LivestockTask extends Task {
 	private static final int DOORWAY_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 原版橫掃的範圍：目標碰撞箱往旁邊放大 1 格、上下 0.25 格(同 {@link RuleGuard#protectedNearTarget})。 */
 	private static final double SWEEP_XZ = 1.0, SWEEP_Y = 0.25;
+	/**
+	 * 看旁邊有沒有會被橫掃到的動物時再多看這麼遠(格)：客戶端看到的動物位置落後伺服器幾 tick，受驚亂跑的牛在客戶端離目標 1.43 格、
+	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)，留一倍餘裕(經驗值)。
+	 */
+	private static final double SWEEP_MARGIN = 1.0;
+	/**
+	 * 開門前等欄內動物離門那格中心至少這麼遠(水平，格；經驗值)：貼在門邊的動物會在門一開時跟人在門口換位子溜出去，
+	 * 關門前等門板讓開的那段時間就走掉了(gametest 實測，溜出去的牛開門時離門中心約 1.15 格，開門時 1.66 格的小牛幾秒內就走到門邊)。
+	 * 2 格涵蓋門內那格與左右兩格。
+	 */
+	private static final double GATE_CLEAR_DISTANCE = 2.0;
+	/** 開門前最多等門口的動物走開多久(5 秒；經驗值)，之後照開。 */
+	private static final int GATE_WAIT_MAX_TICKS = 100;
 
 	private enum Phase {ENTER, SHUT, WORK, COLLECT, EXIT, CLOSE}
 
@@ -121,6 +135,7 @@ public final class LivestockTask extends Task {
 	private long lastPathTick = Long.MIN_VALUE / 2;
 	private int pathFailures;
 	private int doorwayTicks;
+	private int gateWaitTicks;
 	private boolean forwardHeld;
 	private String stopped;
 	private boolean gateLeftOpen;
@@ -256,6 +271,7 @@ public final class LivestockTask extends Task {
 		feeding = null;
 		jumpedForCrit = false;
 		doorwayTicks = 0;
+		gateWaitTicks = 0;
 		releaseForward(Minecraft.getInstance());
 		stopWalking();
 		resetApproach();
@@ -351,7 +367,7 @@ public final class LivestockTask extends Task {
 			return;
 		}
 		if (!PenGate.isOpen(level, g)) {
-			clickGate(mc, g);
+			if (!waitGateClear(mc, g)) clickGate(mc, g);
 			return;
 		}
 		if (!passDoor(mc, inner)) {
@@ -375,6 +391,20 @@ public final class LivestockTask extends Task {
 		stopWalking();
 		if (PenGate.panelBlocked(mc, g) && phaseTicks <= PenGate.CLEAR_MAX_TICKS) return;
 		clickGate(mc, g);
+	}
+
+	/** 開門前等門口的欄內動物走開(最多 {@link #GATE_WAIT_MAX_TICKS})；還要等回 true。 */
+	private boolean waitGateClear(Minecraft mc, BlockPos g) {
+		if (gateWaitTicks >= GATE_WAIT_MAX_TICKS) return false;
+		double cx = g.getX() + 0.5, cz = g.getZ() + 0.5;
+		boolean crowded = !level.getEntities(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE),
+			e -> e instanceof Animal && e.isAlive() && HerdTask.penned(e, pen)
+				&& Math.hypot(e.getX() - cx, e.getZ() - cz) < GATE_CLEAR_DISTANCE).isEmpty();
+		if (!crowded) return false;
+		// 等待是刻意的：別讓脫困反射當成卡住
+		if (gateWaitTicks++ == 0) markProgress();
+		stopWalking();
+		return true;
 	}
 
 	private void clickGate(Minecraft mc, BlockPos g) {
@@ -571,11 +601,14 @@ public final class LivestockTask extends Task {
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		float cd = p.getAttackStrengthScale(0);
 		boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
-		boolean crowded = sword && !level.getEntities(target, target.getBoundingBox().inflate(SWEEP_XZ, SWEEP_Y, SWEEP_XZ),
+		boolean crowded = sword && !level.getEntities(target, target.getBoundingBox().inflate(SWEEP_XZ + SWEEP_MARGIN, SWEEP_Y + SWEEP_MARGIN, SWEEP_XZ + SWEEP_MARGIN),
 			e -> e != p && e instanceof LivingEntity && e.isAlive()).isEmpty();
 		if (crowded) {
 			if (jumpedForCrit && !p.onGround()) {
-				if (!CombatPolicy.critReady(p.onGround(), p.getDeltaMovement().y, cd)) return;
+				// 掉進水槽或抓到梯子時 fallDistance 歸零等不到暴擊；人不在地上不會橫掃，直接砍
+				boolean noCrit = p.isInLiquid() || p.onClimbable();
+				if (!noCrit && !CombatPolicy.critReady(p.onGround(), p.fallDistance, cd)) return;
+				if (noCrit && cd < 0.9f) return;
 			} else {
 				jumpedForCrit = false;
 				if (p.onGround() && cd >= 0.9f) {
@@ -741,7 +774,7 @@ public final class LivestockTask extends Task {
 		if (!PenGate.isOpen(level, g)) {
 			// 開門不怕身體碰到門那格(關著的門板只有中間一條，人可以半個身子貼進門格)；會卡住的是關門
 			if (Moves.canReach(p, g) && insidePen(p) && b.closerThan(inner, 1.5)) {
-				clickGate(mc, g);
+				if (!waitGateClear(mc, g)) clickGate(mc, g);
 			} else if (!walkTo(mc, inner)) {
 				fail(ErrorCode.PATH_BLOCKED, "cannot walk back to the gate at " + Fmt.pos(g) + "; " + summary(mc), "check the gate with inspect_area");
 			}
@@ -836,6 +869,7 @@ public final class LivestockTask extends Task {
 		feeding = null;
 		jumpedForCrit = false;
 		phaseTicks = 0;
+		gateWaitTicks = 0;
 	}
 
 	@Override
