@@ -97,6 +97,14 @@ public final class Reflexes {
 			this.limitSecs = limitSecs;
 		}
 
+		/**
+		 * 自衛與撤退的移動只用走的：Baritone 不准放或挖方塊({@code Bari.applySettings} 套用)。
+		 * 邊躲邊墊方塊會翻出圍欄、留下亂放的方塊，停下來放方塊也更容易挨打；保命與脫困反射照常可放可挖。
+		 */
+		public boolean walksOnly() {
+			return this == RETREAT || this == SELF_DEFENSE;
+		}
+
 		public String id() {
 			return name().toLowerCase(Locale.ROOT);
 		}
@@ -657,6 +665,8 @@ public final class Reflexes {
 
 	private void begin(Minecraft mc, Kind k, String why) {
 		active = k;
+		// 自衛、撤退只用走的(Kind#walksOnly)：沒有任務可暫停時也要在開始移動前套用
+		Bari.applySettings();
 		activeReason = why;
 		activeTicks = 0;
 		resetDefenseLoot();
@@ -1493,6 +1503,7 @@ public final class Reflexes {
 		Kind k = active;
 		if (k == null) return;
 		active = null;
+		Bari.applySettings();
 		if (k == Kind.EAT || (k == Kind.RETREAT && eatingFood != null)) {
 			UseKey.release(mc);
 		}
@@ -1633,6 +1644,7 @@ public final class Reflexes {
 			if (active == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
+			Bari.applySettings();
 			affectedTaskId = 0;
 		}
 		unstuckShore.stop(mc);

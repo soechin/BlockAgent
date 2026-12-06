@@ -11,7 +11,7 @@
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `16.0`。
-  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原。
+  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。
 - **尋路與工具 Mixin**：
   - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有非天然方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
   - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。

@@ -4,6 +4,7 @@ import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.pathing.goals.Goal;
+import baritone.api.utils.input.Input;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -50,11 +51,23 @@ public final class Bari {
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
 		s.avoidance.value = true;
-		// 任務宣告的 Baritone 選項由這裡統一套用，暫停或結束時還原為基準值(docs/ARCHITECTURE.md §5)
+		// 任務宣告的 Baritone 選項由這裡統一套用，暫停或結束時還原為基準值；自衛、撤退期間不准放或挖(docs/ARCHITECTURE.md §5)
 		var task = runningTask();
 		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以(S4.2k)
 		s.blocksToAvoid.value = avoidPortal(task) ? List.of(Blocks.NETHER_PORTAL) : List.of();
 		if (task != null) task.adjustBaritone(s);
+		var reflex = agent == null ? null : agent.reflexes.active();
+		if (reflex != null && reflex.walksOnly()) {
+			s.allowPlace.value = false;
+			s.allowBreak.value = false;
+		}
+	}
+
+	/** Baritone 尋路時自己按右鍵墊腳(不含 Baritone 依藍圖施工)：放置紀錄用來分辨這種放置。 */
+	public static boolean placingForPath() {
+		IBaritone baritone = b();
+		return baritone.getInputOverrideHandler().isInputForcedDown(Input.CLICK_RIGHT)
+			&& !baritone.getBuilderProcess().isActive();
 	}
 
 	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */

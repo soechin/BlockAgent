@@ -272,6 +272,14 @@ public abstract class MultiPlayerGameModeMixin {
 			a.tracker.expectOwnedChange(mc.level, target, before, after);
 		} else if (placeAt != null && !mc.level.getBlockState(placeAt).isAir() && mc.level.getBlockState(placeAt) != u[4]) {
 			a.tracker.onPlaceAttempt(placeAt, mc.level.getBlockState(placeAt));
+			// 尋路順手墊的方塊：記下位置和當下由誰控制(反射或任務)，方便事後追查亂放的方塊
+			if (a.guard.active() && blockagent.game.Bari.placingForPath()) {
+				var reflex = a.reflexes.active();
+				var t = a.tasks.current();
+				String by = reflex != null ? "reflex=" + reflex.id() : t != null ? "task=" + t.name() : "idle";
+				a.log.log(blockagent.game.ActionLog.Source.system, "path_place",
+					blockagent.game.Fmt.pos(placeAt) + " " + RuleGuard.shortId(mc.level.getBlockState(placeAt)) + " " + by);
+			}
 		} else if (RuleGuard.toolWouldChange(stack, before) && after.getBlock() != before.getBlock()
 			&& (a.guard.isNatural(before) || a.guard.isOwned(mc.level, target, before))) {
 			// 工具轉換(鋤地、鏟草徑、削樹皮、銅塊上蠟、煉藥鍋裝倒、剪刀刻南瓜…)：

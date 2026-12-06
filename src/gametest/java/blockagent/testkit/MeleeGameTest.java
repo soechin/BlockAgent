@@ -74,6 +74,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			arena.test("flank_melee", (k, _) -> burningZombieFromBehind(k));
 			arena.test("hunt_keeps_target", (k, c) -> huntKeepsRequestedTarget(k, c));
 			arena.test("dodge_crossfire", (k, c) -> dodgeWhileExposedOnBothSides(k, c));
+			arena.test("defense_no_scaffold", (k, c) -> defenseWalksOnlyInsidePen(k, c));
 		}
 		suite.finish();
 	}
@@ -592,6 +593,36 @@ public class MeleeGameTest implements FabricClientGameTest {
 		} finally {
 			k.ai.call(k.ctx, "stop");
 			k.ctx.computeOnClient(mc -> k.agent().reflexes.set(Reflexes.Kind.SELF_DEFENSE, true));
+		}
+	}
+
+	/**
+	 * 空手站在沒有門的柵欄圍欄裡、背包有圓石，骷髏在欄外瞄準：自衛躲避與拉開距離只用走的，
+	 * 不墊方塊翻出圍欄，也不挖方塊。
+	 * 簡化：3×3 圍欄、一隻骷髏在 10 格外，平地沒有其他掩體。
+	 */
+	private void defenseWalksOnlyInsidePen(TestKit k, BlockPos c) throws Exception {
+		int y = c.getY();
+		String ring = (c.getX() - 2) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 2) + " " + y + " " + (c.getZ() + 2);
+		k.cmd("fill " + ring + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() - 1) + " " + y + " " + (c.getZ() - 1) + " " + (c.getX() + 1) + " " + y + " " + (c.getZ() + 1) + " minecraft:air");
+		k.give("minecraft:cobblestone", 32);
+		k.ctx.waitTicks(5);
+		try {
+			int mark = mark(k);
+			k.cmd("execute as @p at @s run summon minecraft:skeleton ~10 ~ ~ {PersistenceRequired:1b}");
+			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
+			check(waitLog(k, mark, "self_defense_start", 20 * 10), "骷髏瞄準時應該觸發自衛：" + since(k, mark));
+			k.ctx.waitTicks(20 * 10);
+			String log = since(k, mark);
+			int cobblestone = k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.COBBLESTONE));
+			boolean inside = k.ctx.computeOnClient(mc -> Math.abs(mc.player.blockPosition().getX() - c.getX()) <= 1
+				&& Math.abs(mc.player.blockPosition().getZ() - c.getZ()) <= 1);
+			check(cobblestone == 32 && !log.contains("path_place"), "自衛不應該墊方塊：cobblestone=" + cobblestone + " " + summaries(log));
+			check(inside && !log.contains("path_break"), "自衛不應該翻出或挖開圍欄：inside=" + inside + " " + summaries(log));
+			System.out.println("[ok] 圍欄裡遇到骷髏：自衛只用走的，沒有墊方塊翻欄");
+		} finally {
+			k.cmd("fill " + (c.getX() - 2) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 2) + " " + (y + 3) + " " + (c.getZ() + 2) + " minecraft:air");
 		}
 	}
 

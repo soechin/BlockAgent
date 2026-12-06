@@ -10,7 +10,7 @@
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
 - **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事(常數歸屬與依據見 §9)。
-- **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
+- **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---
 

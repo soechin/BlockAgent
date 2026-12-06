@@ -36,6 +36,13 @@ abstract class EntityTask extends Task {
 		return true;
 	}
 
+	/** 走近生物只用走的：不墊方塊翻過柵欄、不挖開圍欄或牆。 */
+	@Override
+	public void adjustBaritone(baritone.api.Settings s) {
+		s.allowPlace.value = false;
+		s.allowBreak.value = false;
+	}
+
 	/** 目標還在嗎。 */
 	protected boolean present(Minecraft mc) {
 		return mc.level.getEntity(target.getId()) == target && target.isAlive();
