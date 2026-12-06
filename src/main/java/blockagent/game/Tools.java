@@ -427,7 +427,7 @@ public final class Tools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		HerdTask.Pen pen = HerdTask.inspect(a, mc.level, box, p.blockPosition());
+		HerdTask.Pen pen = HerdTask.inspect(mc.level, box, p.blockPosition());
 		HerdTask.Survey s = HerdTask.survey(mc, type, pen, java.util.Set.of());
 		Kv found = Kv.of().put("inside", s.penned().size()).putIf(!s.skipped().isEmpty(), "skipped", Kv.counts(s.skipped()));
 		if (s.candidates().isEmpty()) {
@@ -453,12 +453,12 @@ public final class Tools {
 			return missingItem(Items.LEAD, 0, 1);
 		}
 		if (tie && pen.post() == null) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence post of yours on the pen edge or inside to tie leads to",
-				"place a fence of your own on the pen edge, or omit tie to close the gate on them instead");
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence post on the pen edge or inside to tie leads to",
+				"place a fence on the pen edge, or omit tie to close the gate on them instead");
 		}
 		if (!tie && pen.gate() == null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence gate on a side of the pen (corners do not count)",
-				"put a fence gate on a side of the pen, or use method=lead tie=true with a fence post of yours");
+				"put a fence gate on a side of the pen, or use method=lead tie=true with a fence post");
 		}
 		if (pen.gate() != null && pen.spot() == null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "nowhere to stand inside the pen",
@@ -490,7 +490,7 @@ public final class Tools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		HerdTask.Pen pen = HerdTask.inspect(a, mc.level, box, p.blockPosition());
+		HerdTask.Pen pen = HerdTask.inspect(mc.level, box, p.blockPosition());
 		BlockPos feet = p.blockPosition();
 		boolean inside = box.contains(feet.getX(), feet.getY(), feet.getZ());
 		if (!inside && pen.gate() == null) {
@@ -1642,7 +1642,7 @@ public final class Tools {
 					Entity e = resolveEntity(mc, target, 48, x -> x != mc.player);
 					if (e == null || !e.isAlive()) return entityNotFound(target, 48);
 					if (item != null && Inv.count(mc.player, item) == 0) return missingItem(item, 0, 1);
-					var v = a.guard.canInteract(e, item == null ? ItemStack.EMPTY : new ItemStack(item));
+					var v = a.guard.canInteract(e);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
 					return a.tasks.start(new UseEntityTask(a, e, item), g.bool("replace", false),
 						Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()).toString());
@@ -1651,9 +1651,9 @@ public final class Tools {
 		taskTool(t, a, "herd", "Bring nearby untamed animals of one type into a pen. method=food walks them in holding a food they "
 				+ "follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method=lead puts leads on "
 				+ "them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or "
-				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post of yours "
+				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post "
 				+ "on the pen instead, and works without a gate. from/to = inside of the pen at the animals' standing height. Reports "
-				+ "brought, tied (with tie=true), and lost= reasons for those that did not make it. Pets and animals led or tied by others are left alone.",
+				+ "brought, tied (with tie=true), and lost= reasons for those that did not make it. Pets and animals already led or tied are left alone.",
 			Hints.ACTION, area(Schema.object()).string("target", "Animal type, e.g. sheep", true)
 				.integer("count", null, false).range(1, HerdTask.MAX_COUNT).def(2)
 				.enumString("method", "Default food when you carry one it follows, else lead", false, "food", "lead")

@@ -87,9 +87,9 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				pathKeepsOwnWall(k, c);
 			});
-			arena.test("tie_leash_own_fence_only", (k, c) -> {
+			arena.test("leash_knot_protects_pets", (k, c) -> {
 				k.start();
-				tieLeashOwnFenceOnly(k, c, ming);
+				leashKnotProtectsPets(k, c, ming);
 			});
 			arena.test("herd_tie_preserves_unrelated_lead", this::herdTiePreservesUnrelatedLead);
 			arena.test("deposit_skips_chest_joined_during_scan", this::depositSkipsChestJoinedDuringScan);
@@ -110,55 +110,65 @@ public class RulesGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 牽著動物點朋友的柵欄不會把牠綁上去(原版不看手上拿什麼都會綁)，點自己的柵欄才綁；朋友柵欄上的拴繩結也不碰。
-	 * 簡化：牛沒有 AI，站在旁邊；朋友的柵欄與拴繩結由伺服器直接放，自己的柵欄用 markOwned 標記。
+	 * 綁著受保護寵物(已馴服的馬)的拴繩結不可右鍵解開/剪斷、不可左鍵打掉、投射物也避開(含最後防線)；
+	 * 朋友柵欄上只綁著未馴服牲畜的拴繩結則可正常解開牽走。
+	 * 簡化：馬與牛關閉 AI 站在柵欄旁，朋友的柵欄與拴繩結由伺服器直接放。
 	 */
-	private void tieLeashOwnFenceOnly(TestKit k, BlockPos c, TestKit.Friend ming) {
-		BlockPos others = c.offset(0, 0, 2), mine = c.offset(0, 0, -2), knotted = c.offset(-2, 0, 0);
-		ming.place(others, Blocks.OAK_FENCE.defaultBlockState());
-		ming.place(knotted, Blocks.OAK_FENCE.defaultBlockState());
-		k.setBlock(mine, Blocks.OAK_FENCE.defaultBlockState());
-		int[] ids = new int[3];
+	private void leashKnotProtectsPets(TestKit k, BlockPos c, TestKit.Friend ming) {
+		BlockPos petFence = c.offset(0, 0, 2), cowFence = c.offset(0, 0, -2);
+		ming.place(petFence, Blocks.OAK_FENCE.defaultBlockState());
+		ming.place(cowFence, Blocks.OAK_FENCE.defaultBlockState());
+		int[] ids = new int[4];
 		k.onServer(s -> {
 			var lvl = s.overworld();
-			var cow = EntityTypes.COW.spawn(lvl, c.offset(1, 0, 1), EntitySpawnReason.COMMAND);
+			var horse = EntityTypes.HORSE.spawn(lvl, c.offset(1, 0, 2), EntitySpawnReason.COMMAND);
+			horse.setTamed(true);
+			horse.setNoAi(true);
+			var petKnot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(lvl, petFence);
+			horse.setLeashedTo(petKnot, true);
+			ids[0] = horse.getId();
+			ids[1] = petKnot.getId();
+
+			var cow = EntityTypes.COW.spawn(lvl, c.offset(1, 0, -2), EntitySpawnReason.COMMAND);
 			cow.setNoAi(true);
-			ids[0] = cow.getId();
-			var tied = EntityTypes.COW.spawn(lvl, c.offset(-2, 0, 1), EntitySpawnReason.COMMAND);
-			tied.setNoAi(true);
-			var knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(lvl, knotted);
-			tied.setLeashedTo(knot, true);
-			ids[1] = tied.getId();
-			ids[2] = knot.getId();
+			var cowKnot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(lvl, cowFence);
+			cow.setLeashedTo(cowKnot, true);
+			ids[2] = cow.getId();
+			ids[3] = cowKnot.getId();
 		});
+		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
-		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(mine, mc.level.getBlockState(mine)));
-		k.give("minecraft:lead", 2);
-		String leashed = TestKit.finishTask(k, 20, k.ai.call(k.ctx, "use_on_entity", args("target", ids[0], "item", "lead")));
-		java.util.function.IntPredicate leashedToMe = id -> k.server.computeOnServer(s ->
-			s.overworld().getEntity(id) instanceof net.minecraft.world.entity.Leashable l && l.getLeashHolder() == k.me(s));
-		check(leashedToMe.test(ids[0]), "應先牽起自己那頭牛：" + leashed);
 
-		var onOthers = k.ai.call(k.ctx, "use_block", args("x", others.getX(), "y", others.getY(), "z", others.getZ()));
-		k.expectError(onOthers, "RULE_PROTECTED_BLOCK", "牽著牛點朋友的柵欄");
+		check(k.ctx.computeOnClient(mc -> blockagent.game.RuleGuard.blocksShot(mc.level.getEntity(ids[1]))),
+			"綁著寵物的拴繩結投射物應避開");
+		check(k.ctx.computeOnClient(mc -> !blockagent.game.RuleGuard.blocksShot(mc.level.getEntity(ids[3]))),
+			"只綁未馴服牛的拴繩結投射物不擋");
+
+		k.expectError(k.ai.call(k.ctx, "use_on_entity", args("target", ids[1])), "RULE_PROTECTED_ENTITY", "右鍵綁著寵物的拴繩結");
+		k.expectError(k.ai.call(k.ctx, "use_on_entity", args("target", ids[1], "item", "shears")),
+			"RULE_PROTECTED_ENTITY", "拿剪刀右鍵綁著寵物的拴繩結");
+
+		// 最後防線：直接呼叫遊戲介面右鍵與左鍵綁著寵物的拴繩結也要擋下
+		boolean interacted = k.ctx.computeOnClient(mc -> {
+			var knot = mc.level.getEntity(ids[1]);
+			return mc.gameMode.interact(mc.player, knot, new net.minecraft.world.phys.EntityHitResult(knot), InteractionHand.MAIN_HAND).consumesAction();
+		});
+		check(!interacted, "最後防線：interact 綁著寵物的拴繩結應被擋下");
+		long mark = k.agent().guard.blockMark();
+		k.ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, mc.level.getEntity(ids[1])));
+		var attackBlocked = k.agent().guard.blockedAfter(mark);
+		check(attackBlocked != null && attackBlocked.code() == blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
+			"最後防線：attack 綁著寵物的拴繩結應以 RULE_PROTECTED_ENTITY 擋下：" + attackBlocked);
 		k.ctx.waitTicks(10);
-		check(leashedToMe.test(ids[0]), "點朋友的柵欄後牛應仍牽在自己手上");
-		k.expectError(k.ai.call(k.ctx, "use_on_entity", args("target", ids[2])), "RULE_PROTECTED_BLOCK", "朋友柵欄上的拴繩結");
-		k.expectError(k.ai.call(k.ctx, "use_on_entity", args("target", ids[1], "item", "lead")), "RULE_PROTECTED_BLOCK",
-			"拿拴繩牽走綁在朋友柵欄上的牛");
-		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable l
-			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity), "朋友綁的牛應仍綁在柵欄上");
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l
+			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(petFence)),
+			"已馴服的馬應仍綁在原拴繩結上");
 
-		var onMine = k.ai.call(k.ctx, "use_block", args("x", mine.getX(), "y", mine.getY(), "z", mine.getZ()));
-		check(!onMine.text().contains("RULE_"), "點自己的柵欄不該被擋：" + onMine.text());
-		boolean tied = false;
-		for (int i = 0; i < 40 && !tied; i++) {
-			k.ctx.waitTick();
-			tied = k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l
-				&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(mine));
-		}
-		check(tied, "牛應綁在自己的柵欄上：" + onMine.text());
-		System.out.println("[ok] 拴繩只綁在自己的柵欄上，朋友柵欄上的拴繩結與牛不碰");
+		// 朋友柵欄上只綁著未馴服牛的拴繩結可放行牽走
+		String untied = TestKit.finishTask(k, 20, k.ai.call(k.ctx, "use_on_entity", args("target", ids[3])));
+		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[2]) instanceof net.minecraft.world.entity.Leashable l
+			&& l.getLeashHolder() == k.me(s)), "應可從朋友柵欄的拴繩結牽走未馴服的牛：" + untied);
+		System.out.println("[ok] 拴繩結綁有受保護寵物時一律擋下，未馴服牲畜可正常解開");
 	}
 
 	/**

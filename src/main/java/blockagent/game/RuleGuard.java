@@ -13,10 +13,12 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.npc.villager.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.HoneycombItem;
@@ -317,9 +319,22 @@ public final class RuleGuard {
 		return "pet " + name;
 	}
 
+	/** 拴繩結上綁著的受保護生物(寵物、已馴服馬等)，沒有回 null。 */
+	public static Entity protectedOnKnot(Entity target) {
+		if (!(target instanceof LeashFenceKnotEntity knot)) return null;
+		for (Leashable l : Leashable.leashableLeashedTo(knot)) {
+			if (l instanceof Entity e && isProtectedEntity(e)) return e;
+		}
+		return null;
+	}
+
 	public Verdict canAttack(Entity target) {
 		if (isProtectedEntity(target)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "players, pets and villagers are protected (" + describe(target) + ")");
+		}
+		Entity knotted = protectedOnKnot(target);
+		if (knotted != null) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "leash knot holds protected " + describe(knotted));
 		}
 		Entity blocker = protectedEntityOnLine(target);
 		if (blocker != null) {
@@ -472,9 +487,10 @@ public final class RuleGuard {
 		return false;
 	}
 
-	/** 投射物不能打的實體：受保護的生物，以及會被打壞或打掉東西的盔甲座、物品展示框、畫。 */
+	/** 投射物不能打的實體：受保護的生物、綁著受保護生物的拴繩結，以及會被打壞或打掉東西的盔甲座、物品展示框、畫。 */
 	public static boolean blocksShot(Entity e) {
-		return isProtectedEntity(e) || e instanceof net.minecraft.world.entity.decoration.ArmorStand
+		return isProtectedEntity(e) || protectedOnKnot(e) != null
+			|| e instanceof net.minecraft.world.entity.decoration.ArmorStand
 			|| e instanceof net.minecraft.world.entity.decoration.HangingEntity;
 	}
 
@@ -515,6 +531,10 @@ public final class RuleGuard {
 	 * 空手右鍵會打開交易畫面，而且畫面不會自己關，之後點格子的動作(craft…)可能點進交易畫面。
 	 */
 	public Verdict canInteract(Entity target) {
+		Entity knotted = protectedOnKnot(target);
+		if (knotted != null) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "leash knot holds protected " + describe(knotted));
+		}
 		if (!isProtectedEntity(target)) return Verdict.ALLOW;
 		if (target instanceof AbstractVillager) {
 			if (target == openingTradeWith) return Verdict.ALLOW;
@@ -522,38 +542,6 @@ public final class RuleGuard {
 				+ describe(target) + ")", "use trade to see and make their trades; nothing else is allowed with them");
 		}
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "cannot change the state of protected " + describe(target));
-	}
-
-	/**
-	 * 拿著 {@code held} 對 {@code target} 按右鍵(S2.1 interact)：先照 {@link #canInteract(Entity)}，再管拴繩。
-	 * 別人柵欄上的拴繩結不碰(原版右鍵會把綁在上面的動物牽走，或把自己牽著的綁上去)；
-	 * 被別的玩家牽著、或綁在別人柵欄上的動物，不拿拴繩(原版會從拴繩結搶過來)或剪刀(原版會剪斷拴繩)去動。
-	 */
-	public Verdict canInteract(Entity target, ItemStack held) {
-		Verdict v = canInteract(target);
-		if (!v.allowed()) return v;
-		if (target instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot) return canTieLeash(knot.level(), knot.getPos());
-		if (!(held.is(Items.LEAD) || held.is(Items.SHEARS)) || !(target instanceof net.minecraft.world.entity.Leashable l) || !l.isLeashed()) {
-			return Verdict.ALLOW;
-		}
-		Entity holder = l.getLeashHolder();
-		if (holder instanceof Player owner && owner != Minecraft.getInstance().player && held.is(Items.SHEARS)) {
-			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, "player " + owner.getName().getString() + " is leading this "
-				+ describe(target) + "; cannot cut the lead");
-		}
-		if (holder instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && !canTieLeash(knot.level(), knot.getPos()).allowed()) {
-			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, describe(target) + " is tied to someone else's fence at " + Fmt.pos(knot.getPos())
-				+ "; cannot take or cut its lead");
-		}
-		return Verdict.ALLOW;
-	}
-
-	/** 拴繩只綁在自己或天然的柵欄上(拴繩結、被綁的動物都算那座柵欄的一部分)。 */
-	public Verdict canTieLeash(Level level, BlockPos fence) {
-		BlockState st = level.getBlockState(fence);
-		if (isNatural(st) || isOwned(level, fence)) return Verdict.ALLOW;
-		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "the fence at " + Fmt.pos(fence) + " is someone else's (" + shortId(st)
-			+ "); cannot tie or untie leads there", "tie leads only to fences you placed yourself");
 	}
 
 	/**

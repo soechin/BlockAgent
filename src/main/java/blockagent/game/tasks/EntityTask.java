@@ -4,12 +4,17 @@ import baritone.api.pathing.goals.GoalNear;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** 先走到生物或載具旁邊，再對它按右鍵的任務(use_on_entity、mount)共用的走近與互動。 */
 abstract class EntityTask extends Task {
@@ -52,7 +57,7 @@ abstract class EntityTask extends Task {
 	protected boolean approach(Minecraft mc) {
 		var p = mc.player;
 		trackApproach(mc, target.position());
-		if (p.hasLineOfSight(target) && p.isWithinEntityInteractionRange(target, 0)) {
+		if (canSee(p, target) && p.isWithinEntityInteractionRange(target, 0)) {
 			if (destination != null) {
 				Bari.stopAll();
 				destination = null;
@@ -67,6 +72,20 @@ abstract class EntityTask extends Task {
 			path(new GoalNear(at, 1));
 		}
 		return false;
+	}
+
+	/**
+	 * 拴繩結等 {@link BlockAttachedEntity} 位於所附方塊內，原版 {@code hasLineOfSight} 以 COLLIDER 射向中心會被該方塊擋住；
+	 * 改以視線到外框表面的 OUTLINE 射線判斷，只放行未撞到其他方塊(或僅碰到目標本身所占格)的情況。
+	 */
+	private static boolean canSee(LocalPlayer p, Entity target) {
+		if (p.hasLineOfSight(target)) return true;
+		if (!(target instanceof BlockAttachedEntity attached)) return false;
+		Vec3 eye = p.getEyePosition();
+		Vec3 center = target.getBoundingBox().getCenter();
+		Vec3 surface = target.getBoundingBox().clip(eye, center).orElse(center);
+		var hit = p.level().clip(new ClipContext(eye, surface, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+		return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(attached.getPos());
 	}
 
 	/** 看著目標按右鍵(規矩由 MultiPlayerGameModeMixin.interact 檢查)。 */

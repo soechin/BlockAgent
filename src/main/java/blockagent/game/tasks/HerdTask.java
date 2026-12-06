@@ -56,8 +56,8 @@ import java.util.function.Predicate;
 /**
  * herd：把附近一種未馴服的動物帶進圍欄。手持牠愛吃的食物慢慢走(原版 {@code TemptGoal})，或用拴繩牽(原版 {@code Leashable})，
  * 走路時看落後那隻的距離決定走或等({@link HerdPlan#pace})。有柵欄門就從門進去、站到離門最遠處等牠們進來，
- * 放開(收起食物或解開拴繩)後走出門並關上；{@code tie} 時把拴繩綁在自己的柵欄柱上。
- * 寵物、被別人牽著或綁著的動物不碰；柵欄門照一般門使用，拴繩只綁在自己的柵欄上(守門員 {@link RuleGuard#canTieLeash})。
+ * 放開(收起食物或解開拴繩)後走出門並關上；{@code tie} 時把拴繩綁在圍欄的柵欄柱上。
+ * 寵物、已經被牽著或綁著的動物不碰；柵欄門照一般門使用。
  */
 public final class HerdTask extends Task {
 	public enum Method {FOOD, LEAD}
@@ -222,7 +222,7 @@ public final class HerdTask extends Task {
 	}
 
 	/**
-	 * 找 {@link #SEARCH_RANGE} 內這種動物：寵物、村民這類受保護對象、被別人牽著或綁著、騎乘中的不碰；
+	 * 找 {@link #SEARCH_RANGE} 內這種動物：寵物、村民這類受保護對象、已經被牽著或綁著、騎乘中的不碰；
 	 * 已在圍欄裡的另外記下；其餘(不在 {@code exclude} 裡)由近到遠是可以帶的。
 	 */
 	public static Survey survey(Minecraft mc, String type, Pen pen, Set<Integer> exclude) {
@@ -253,18 +253,17 @@ public final class HerdTask extends Task {
 	}
 
 	/**
-	 * 看圍欄的邊：找柵欄門與自己的(或天然的)柵欄柱，挑從哪個門進出、進去站哪。
+	 * 看圍欄的邊：找柵欄門與柵欄柱，挑從哪個門進出、進去站哪。
 	 * 沒有正對內部的柵欄門時 {@code gate} 等為 null；沒有能綁的柱子時 {@code post} 為 null。
 	 */
-	public static Pen inspect(Agent agent, ClientLevel level, HerdPlan.Pen box, BlockPos from) {
+	public static Pen inspect(ClientLevel level, HerdPlan.Pen box, BlockPos from) {
 		List<BlockPos> gates = new ArrayList<>();
 		BlockPos post = null;
 		for (BlockPos q : BlockPos.betweenClosed(box.minX() - 1, box.minY(), box.minZ() - 1, box.maxX() + 1, box.maxY(), box.maxZ() + 1)) {
 			BlockState st = level.getBlockState(q);
 			boolean edge = box.onEdge(q.getX(), q.getY(), q.getZ());
 			if (edge && st.is(BlockTags.FENCE_GATES) && box.outward(q.getX(), q.getY(), q.getZ()) != null) gates.add(q.immutable());
-			if (st.is(BlockTags.FENCES) && agent.guard.canTieLeash(level, q).allowed()
-				&& (post == null || q.distSqr(from) < post.distSqr(from))) {
+			if (st.is(BlockTags.FENCES) && (post == null || q.distSqr(from) < post.distSqr(from))) {
 				post = q.immutable();
 			}
 		}

@@ -1808,7 +1808,7 @@
   },
   {
     "name": "herd",
-    "description": "Bring nearby untamed animals of one type into a pen. method\u003dfood walks them in holding a food they follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method\u003dlead puts leads on them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or leads untied and picked up), walk out and close the gate. tie\u003dtrue (leads only) ties them to a fence post of yours on the pen instead, and works without a gate. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports brought, tied (with tie\u003dtrue), and lost\u003d reasons for those that did not make it. Pets and animals led or tied by others are left alone.",
+    "description": "Bring nearby untamed animals of one type into a pen. method\u003dfood walks them in holding a food they follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method\u003dlead puts leads on them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or leads untied and picked up), walk out and close the gate. tie\u003dtrue (leads only) ties them to a fence post on the pen instead, and works without a gate. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports brought, tied (with tie\u003dtrue), and lost\u003d reasons for those that did not make it. Pets and animals already led or tied are left alone.",
     "inputSchema": {
       "type": "object",
       "properties": {

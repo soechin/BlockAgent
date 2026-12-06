@@ -816,8 +816,8 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * herd(method=lead, tie=true)：附近有一匹馴服的馬和一匹野馬，只牽野馬、綁到自己的柵欄柱上，馴服的馬碰都不碰。
-	 * 簡化：沒有圍欄，只有一根自己的柵欄柱(用 markOwned 標記)當拴馬樁；馬沒有鞍，也沒有其他動物。
+	 * herd(method=lead, tie=true)：附近有一匹馴服的馬和一匹野馬，只牽野馬、綁到柵欄柱上，馴服的馬碰都不碰。
+	 * 簡化：沒有圍欄，只有一根柵欄柱當拴馬樁；馬沒有鞍，也沒有其他動物。
 	 */
 	private void herdLeadTieSkipsPet(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -831,17 +831,16 @@ public class TaskGameTest implements FabricClientGameTest {
 			return new int[]{pet.getId(), wild.getId()};
 		});
 		k.ctx.waitTicks(10);
-		k.ctx.runOnClient(mc -> k.agent().tracker.markOwned(post, mc.level.getBlockState(post)));
 		k.cmd("item replace entity @p weapon.offhand with minecraft:lead");
 		String text = finishTask(k, 120, k.ai.call(k.ctx, "herd", args("target", "horse", "count", 1, "method", "lead", "tie", true,
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -1)), "to", blockagent.game.Fmt.pos(c.offset(7, 0, 1)))));
 		check(text.contains("brought=1") && text.contains("tied=1"), "應確認野馬綁上柱子：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable l
 			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(post)),
-			"野馬應綁在自己的柵欄柱上：" + text);
+			"野馬應綁在柵欄柱上：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l && !l.isLeashed()),
 			"馴服的馬不該被牽：" + text);
-		System.out.println("[ok] herd 用拴繩把野馬綁上自己的柱子，不碰馴服的馬");
+		System.out.println("[ok] herd 用拴繩把野馬綁上柵欄柱，不碰馴服的馬");
 	}
 
 	/** 內部 5x5 的圍欄(x=5..9、z=-2..2，相對 c)：柵欄圍在外圈，{@code gate} 為真時西邊正中(x=4、z=0)是柵欄門。 */

@@ -614,7 +614,7 @@ public final class LivestockTask extends Task {
 			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
 			return;
 		}
-		var v = agent.guard.canInteract(target, p.getMainHandItem());
+		var v = agent.guard.canInteract(target);
 		if (!v.allowed()) {
 			skip("blocked");
 			return;
@@ -645,7 +645,7 @@ public final class LivestockTask extends Task {
 			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
 			return;
 		}
-		var v = agent.guard.canInteract(target, p.getMainHandItem());
+		var v = agent.guard.canInteract(target);
 		if (!v.allowed()) {
 			skip("blocked");
 			return;
