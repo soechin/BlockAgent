@@ -11,7 +11,9 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -42,6 +44,9 @@ public final class OwnershipTracker {
 	private record Placement(ClientLevel level, long sentTick, Block expected, CompletableFuture<Confirmation> result) {
 	}
 
+	private record AckWait(ClientLevel level, int sequence, long sentTick, CompletableFuture<Boolean> result) {
+	}
+
 	/** 帳本的鍵：維度加位置(C2)。 */
 	private record Key(String dim, long pos) {
 	}
@@ -49,6 +54,7 @@ public final class OwnershipTracker {
 	private final Agent agent;
 	private final Map<Key, Long> selfCaused = new HashMap<>();
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
+	private final List<AckWait> ackWaits = new ArrayList<>();
 	private final Map<BlockPos, CommandChange> commandChanges = new HashMap<>();
 	private boolean wasDead;
 	/** 死掉的那一 tick；等死亡訊息最多 10 tick 再送 died 事件。 */
@@ -95,6 +101,26 @@ public final class OwnershipTracker {
 
 	public CompletableFuture<Confirmation> confirmBlockUpdate(ClientLevel level, BlockPos pos) {
 		return confirmPlacement(level, pos, null);
+	}
+
+	/** 等伺服器回傳指定預測序列號的 ack(同 tick 的方塊與背包同步皆已到達，逾時或換世界回傳 false)。 */
+	public CompletableFuture<Boolean> confirmBlockChangedAck(ClientLevel level, int sequence) {
+		var result = new CompletableFuture<Boolean>();
+		ackWaits.add(new AckWait(level, sequence, now(), result));
+		return result;
+	}
+
+	/** 收到伺服器的 ClientboundBlockChangedAckPacket。 */
+	public void onBlockChangedAck(ClientLevel level, int sequence) {
+		if (level != Minecraft.getInstance().level) return;
+		var it = ackWaits.iterator();
+		while (it.hasNext()) {
+			AckWait w = it.next();
+			if (w.level() == level && sequence >= w.sequence()) {
+				it.remove();
+				w.result().complete(true);
+			}
+		}
 	}
 
 	private void finishPending(BlockPos pos, String outcome) {
@@ -208,6 +234,8 @@ public final class OwnershipTracker {
 		selfCaused.clear();
 		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();
+		ackWaits.forEach(w -> w.result().complete(false));
+		ackWaits.clear();
 		commandChanges.clear();
 		wasDead = false;
 		deathTick = -1;
@@ -225,6 +253,14 @@ public final class OwnershipTracker {
 			if (p.level() != mc.level || !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) {
 				it.remove();
 				p.result().complete(new Confirmation(null, p.sentTick(), t, p.level() == mc.level ? "timeout" : "reset"));
+			}
+		}
+		var ackIt = ackWaits.iterator();
+		while (ackIt.hasNext()) {
+			AckWait w = ackIt.next();
+			if (w.level() != mc.level || !OwnershipLedger.withinConfirmationWindow(w.sentTick(), t)) {
+				ackIt.remove();
+				w.result().complete(false);
 			}
 		}
 		commandChanges.values().removeIf(p -> p.level() != mc.level || t > p.deadline());

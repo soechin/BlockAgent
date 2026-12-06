@@ -11,6 +11,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -18,6 +19,7 @@ import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -57,6 +59,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
 			arena.test("equip_armor_swap", (k, c) -> equipArmorSwap(k));
 			arena.test("use_door_lever", this::useDoorLever);
+			arena.test("composter_feed_and_collect", this::composterFeedAndCollect);
 			arena.test("hoe_with_shield_offhand", this::hoeWithShieldOffhand);
 			arena.test("bucket_rejects_liquid_target", this::bucketRejectsLiquidTarget);
 			arena.test("bucket_rejects_occluded_target", this::bucketRejectsOccludedTarget);
@@ -475,6 +478,88 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.setBlock(door, Blocks.AIR.defaultBlockState());
 		k.setBlock(lever, Blocks.AIR.defaultBlockState());
 		System.out.println("[ok] 門和拉桿狀態");
+	}
+
+	/**
+	 * 堆肥桶投料與收骨粉：use_item 回報伺服器確認後的層數與消耗，第 7 層等熟成不誤報成功，
+	 * 滿 8 層後用 use_block 與 use_item 皆可收骨粉並撿進背包。
+	 * 簡化：堆肥桶與種子以指令給在腳邊(距離 1 格內以利自動撿取桶頂掉落的骨粉)。
+	 */
+	private void composterFeedAndCollect(TestKit k, BlockPos c) {
+		BlockPos composter = c.east();
+		k.setBlock(composter, Blocks.COMPOSTER.defaultBlockState());
+		k.ctx.waitTicks(5);
+
+		// 空手點未滿堆肥桶：use_block 應回報目前層數
+		var emptyBlock = useBlock(k, composter);
+		k.expectError(emptyBlock, "INVALID_ARGUMENT", "未滿堆肥桶 use_block 應回報未就緒");
+		check(emptyBlock.text().contains("level=0"), "未滿堆肥桶 use_block 應含 level=0：" + emptyBlock.text());
+
+		k.give("minecraft:wheat_seeds", Item.DEFAULT_MAX_STACK_SIZE);
+		k.give("minecraft:stick", 1);
+		k.ctx.waitTicks(5);
+
+		var nonCompostable = k.ai.call(k.ctx, "use_item",
+			args("item", "stick", "x", composter.getX(), "y", composter.getY(), "z", composter.getZ()));
+		k.expectError(nonCompostable, "INVALID_ARGUMENT", "不可堆肥物品應拒絕");
+		check(nonCompostable.text().contains("level=0"), "不可堆肥物品錯誤應含 level=0：" + nonCompostable.text());
+
+		// 連續投小麥種子直到第 7 層(原版小麥種子單次升層機率 30%，給足一組幾乎必然填滿)
+		boolean reachedFull = false;
+		int prevSeeds = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS));
+		for (int i = 0; i < Item.DEFAULT_MAX_STACK_SIZE; i++) {
+			var fed = k.ai.call(k.ctx, "use_item",
+				args("item", "wheat_seeds", "x", composter.getX(), "y", composter.getY(), "z", composter.getZ()));
+			check(fed.ok(), "投小麥種子進堆肥桶應成功：" + fed.text());
+			check(fed.text().contains("level="), "投料後應回報層數：" + fed.text());
+			check(fed.text().contains("inv_change=wheat_seeds:-1"),
+				"ack 後應回報消耗 1 顆種子：" + fed.text());
+			int nowSeeds = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS));
+			check(nowSeeds == prevSeeds - 1, "每次投料應消耗 1 顆種子：prev=" + prevSeeds + " now=" + nowSeeds);
+			prevSeeds = nowSeeds;
+			if (fed.text().contains("level=" + ComposterBlock.MAX_LEVEL)) {
+				check(fed.text().contains("full=true"), "到第 7 層應提示已滿：" + fed.text());
+				reachedFull = true;
+				break;
+			}
+		}
+		check(reachedFull, "連續投入種子應填到第 7 層");
+
+		// 第 7 層等待 20 tick 熟成期間再投應回報等熟成且不扣種子
+		int seedsAtFull = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS));
+		var feedAt7 = k.ai.call(k.ctx, "use_item",
+			args("item", "wheat_seeds", "x", composter.getX(), "y", composter.getY(), "z", composter.getZ()));
+		k.expectError(feedAt7, "INVALID_ARGUMENT", "第 7 層等待熟成時投料不該誤報成功");
+		check(feedAt7.text().contains("level=" + ComposterBlock.MAX_LEVEL), "第 7 層錯誤應含 level=7：" + feedAt7.text());
+		check(k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS)) == seedsAtFull, "第 7 層投料不應消耗種子");
+
+		// 等原版 20 tick 熟成到第 8 層，再用 use_block 收骨粉
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(
+			s -> s.overworld().getBlockState(composter).getValue(ComposterBlock.LEVEL) == ComposterBlock.READY)),
+			"堆肥桶應在 20 tick 後熟成為第 8 層");
+		var collected = useBlock(k, composter);
+		check(collected.ok() && collected.text().contains("level=0") && collected.text().contains("collected=bone_meal"),
+			"第 8 層 use_block 應收骨粉並歸零：" + collected.text());
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> Inv.count(k.me(s), Items.BONE_MEAL) >= 1)),
+			"桶頂掉落的骨粉應在撿取延遲後進入背包");
+		check(k.server.computeOnServer(
+			s -> s.overworld().getBlockState(composter).getValue(ComposterBlock.LEVEL) == ComposterBlock.MIN_LEVEL),
+			"收完骨粉後伺服器端堆肥桶應回到第 0 層");
+
+		// 第 8 層手上拿著可堆肥物用 use_item 也應直接收骨粉、不扣種子
+		k.setBlock(composter, Blocks.COMPOSTER.defaultBlockState().setValue(ComposterBlock.LEVEL, ComposterBlock.READY));
+		k.ctx.waitTicks(5);
+		int seedsBeforeCollect = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS));
+		var collectedByItem = k.ai.call(k.ctx, "use_item",
+			args("item", "wheat_seeds", "x", composter.getX(), "y", composter.getY(), "z", composter.getZ()));
+		check(collectedByItem.ok() && collectedByItem.text().contains("level=0") && collectedByItem.text().contains("collected=bone_meal"),
+			"第 8 層 use_item 應直接收骨粉並歸零：" + collectedByItem.text());
+		check(k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS)) == seedsBeforeCollect, "第 8 層用 use_item 收骨粉不應消耗種子");
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> Inv.count(k.me(s), Items.BONE_MEAL) >= 2)),
+			"第二次收的骨粉也應撿進背包");
+
+		k.setBlock(composter, Blocks.AIR.defaultBlockState());
+		System.out.println("[ok] 堆肥桶投料、熟成與收骨粉");
 	}
 
 	private static McpTestClient.Result useBlock(TestKit k, BlockPos p) {

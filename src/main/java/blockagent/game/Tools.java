@@ -63,6 +63,7 @@ import blockagent.mcp.Schema;
 import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.mcp.ToolResult;
+import blockagent.mixin.ClientLevelAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -94,6 +95,7 @@ import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -1188,8 +1190,8 @@ public final class Tools {
 				}
 				return actConfirmed(a, mc -> placeBlock(a, mc, p, item, replace));
 			});
-		t.register("use_block", "Right-click a block within reach: doors, switches, containers, or read a book on a lectern; "
-				+ "reports open/powered/lit or book contents when applicable.",
+		t.register("use_block", "Right-click a block within reach: doors, switches, containers, composter (collect ready bone_meal), "
+				+ "or read a book on a lectern; reports open/powered/lit/level or book contents when applicable.",
 			Hints.ACTION, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
@@ -1779,7 +1781,7 @@ public final class Tools {
 		taskTool(t, a, "dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
 			args -> act(a, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
-				+ "bone_meal, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
+				+ "bone_meal, composter, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
 				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
 				+ "To throw snowballs, pearls, potions or tridents use shoot. For buckets, target a visible source to fill or a visible block face to pour.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. water_bucket, bucket, flint_and_steel, bone_meal, written_book", true)
@@ -1804,9 +1806,11 @@ public final class Tools {
 					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true, startedTaskId(r)));
 					return r;
 				}
-				GameFn use = mc -> useItem(a, mc, item, p, matcher, page == null ? 1 : page);
-				if (p == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) return act(a, use);
-				return actExclusive(a, "use_item", use);
+				int targetPage = page == null ? 1 : page;
+				if (p == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) {
+					return actConfirmed(a, mc -> useItem(a, mc, item, null, matcher, targetPage));
+				}
+				return actExclusiveConfirmed(a, "use_item", mc -> useItem(a, mc, item, p, matcher, targetPage));
 			});
 		taskTool(t, a, "write_sign", "Write one side of your own sign at x,y,z (walks to that side, opens the editor, types, confirms). "
 				+ "text: lines separated by \\n, up to 4 lines; a too-wide line wraps to the next. To put up a new sign, place_block "
@@ -2215,6 +2219,19 @@ public final class Tools {
 		if (a.tracker.placementPending(p)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.BUSY, at, "still confirming a block change here"));
 		}
+		// 26.3 ComposterBlock：第 7 層不論空手或拿可堆肥物都不會改方塊；未滿 8 層且主手不可堆肥時 useWithoutItem 回 PASS，
+		// 事前直接回報層數，避免送出無效右鍵封包或誤放手上的方塊。
+		if (st.is(Blocks.COMPOSTER)) {
+			int lvl = st.getValue(ComposterBlock.LEVEL);
+			if (lvl == ComposterBlock.MAX_LEVEL) {
+				return CompletableFuture.completedFuture(composterWaitingError(at));
+			}
+			if (lvl < ComposterBlock.MAX_LEVEL && !mc.player.getMainHandItem().has(DataComponents.COMPOSTABLE)) {
+				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", lvl),
+					"composter is not ready yet (level=" + lvl + "/" + ComposterBlock.MAX_LEVEL + ")",
+					"use_item with a compostable item (e.g. wheat_seeds) to fill it"));
+			}
+		}
 		// 牽著動物點柵欄：伺服器把牠們綁上去，客戶端原版只回 PASS(javap 26.3 FenceBlock.useWithoutItem)
 		int leading = st.is(net.minecraft.tags.BlockTags.FENCES) ? net.minecraft.world.entity.Leashable.leashableLeashedTo(mc.player).size() : 0;
 		long mark = a.guard.blockMark();
@@ -2224,6 +2241,17 @@ public final class Tools {
 		if (leading > 0) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK used").add(at).put("tying", leading)));
 		if (!r.consumesAction()) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "right-click had no effect"));
+		}
+		if (st.is(Blocks.COMPOSTER)) {
+			int wasLevel = st.getValue(ComposterBlock.LEVEL);
+			var level = mc.level;
+			int seq = ((ClientLevelAccessor) level).blockagent$predictionHandler().currentSequence();
+			return a.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
+				if (!acked || mc.level != level) {
+					return ToolResult.ok(Kv.of("OK used").add(at).put("level", wasLevel).put("state_pending", true));
+				}
+				return usedBlock(at, p, wasLevel, level.getBlockState(p));
+			});
 		}
 		BlockState now = mc.level.getBlockState(p);
 		// 拉桿的 POWERED 只在伺服器更新；按鈕可能在網路同步前仍維持未按下的狀態。
@@ -2235,18 +2263,43 @@ public final class Tools {
 					if (call != null) call.addNote(confirm.logNote(null, null));
 					return ToolResult.ok(Kv.of("OK used").add(at).put("state_pending", true));
 				}
-				return usedBlock(at, confirm.state());
+				return usedBlock(at, p, -1, confirm.state());
 			});
 		}
-		return CompletableFuture.completedFuture(usedBlock(at, now));
+		return CompletableFuture.completedFuture(usedBlock(at, p, -1, now));
 	}
 
-	private static ToolResult usedBlock(Kv at, BlockState state) {
+	private static ToolResult usedBlock(Kv at, BlockPos pos, int wasComposterLevel, BlockState state) {
 		Kv result = Kv.of("OK used").add(at).put("now", RuleGuard.shortId(state));
 		for (var property : List.of(BlockStateProperties.OPEN, BlockStateProperties.POWERED, BlockStateProperties.LIT)) {
 			if (state.hasProperty(property)) result.put(property.getName(), state.getValue(property));
 		}
+		appendComposter(result, pos, wasComposterLevel, state);
 		return ToolResult.ok(result);
+	}
+
+	/**
+	 * 堆肥桶狀態欄位(javap 26.3 ComposterBlock)：0–6 投料中、7 已滿等 20 tick 熟成、8 可收骨粉；
+	 * extractProduce 會把骨粉當掉落物丟在桶頂(+1.01 Y)，不會直接進背包。
+	 */
+	private static void appendComposter(Kv kv, BlockPos pos, int wasLevel, BlockState state) {
+		if (!state.hasProperty(ComposterBlock.LEVEL)) return;
+		int level = state.getValue(ComposterBlock.LEVEL);
+		kv.put("level", level);
+		if (wasLevel >= 0) kv.put("prev_level", wasLevel);
+		if (wasLevel == ComposterBlock.READY && level == ComposterBlock.MIN_LEVEL) {
+			kv.put("collected", "bone_meal").put("drop_pos", Fmt.pos(pos.above()))
+				.put("hint", "bone_meal dropped on top of the composter; step close to pick it up");
+		} else if (level == ComposterBlock.READY) {
+			kv.put("ready", true).put("hint", "right-click once more (use_block) to collect bone_meal");
+		} else if (level == ComposterBlock.MAX_LEVEL) {
+			kv.put("full", true).put("hint", "composter is full; bone_meal will be ready in ~1s (then use_block to collect)");
+		}
+	}
+
+	private static ToolResult composterWaitingError(Kv at) {
+		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", ComposterBlock.MAX_LEVEL),
+			"composter is full and composting (ready in ~1s)", "wait ~1s, then use_block to collect bone_meal");
 	}
 
 	private static CompletableFuture<ToolResult> placeBlock(Agent a, Minecraft mc, BlockPos p, Item item, boolean replace) {
@@ -2421,50 +2474,60 @@ public final class Tools {
 	}
 
 	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容(S3.2a)；其餘對方塊用或直接使用(支援副手與 match，S4.2d)。 */
-	static ToolResult useItem(Agent a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
+	static CompletableFuture<ToolResult> useItem(Agent a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
 		LocalPlayer p = mc.player;
 		if (pos == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) {
 			int idx = Inv.findBestWithOffhand(p, item, matcher);
-			if (idx < 0) return missingItem(item, 0, 1, matcher);
+			if (idx < 0) return CompletableFuture.completedFuture(missingItem(item, 0, 1, matcher));
 			ItemStack stack = Inv.stackAt(p, idx);
 			try {
 				var view = Fmt.readBook(stack, page);
-				return ToolResult.ok(Kv.of("OK read").put("item", Inv.id(item)).add(Fmt.bookKv(view)));
+				return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK read").put("item", Inv.id(item)).add(Fmt.bookKv(view))));
 			} catch (IllegalArgumentException e) {
-				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)).put("page", page), e.getMessage());
+				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT,
+					Kv.of().put("item", Inv.id(item)).put("page", page), e.getMessage()));
 			}
 		}
-		if (Inv.countWithOffhand(p, item, matcher) == 0) return missingItem(item, 0, 1, matcher);
-		if (pos != null && !BuildCommands.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
-		if (pos != null && !Moves.canReach(p, pos)) return tooFar(pos);
+		int itemIdx = Inv.findBestWithOffhand(p, item, matcher);
+		if (itemIdx < 0) return CompletableFuture.completedFuture(missingItem(item, 0, 1, matcher));
+		if (pos != null && !BuildCommands.validTarget(mc.level, pos)) return CompletableFuture.completedFuture(invalidBlockTarget(pos));
+		if (pos != null && !Moves.canReach(p, pos)) return CompletableFuture.completedFuture(tooFar(pos));
 		BlockState was = pos == null ? null : mc.level.getBlockState(pos);
 		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", pos == null ? null : Fmt.pos(pos))
 			.put("block", was == null ? null : RuleGuard.shortId(was));
+		boolean targetComposter = was != null && was.is(Blocks.COMPOSTER);
+		int wasComposterLevel = targetComposter ? was.getValue(ComposterBlock.LEVEL) : -1;
+		boolean heldCompostable = targetComposter && Inv.stackAt(p, itemIdx).has(DataComponents.COMPOSTABLE);
+		// 26.3 ComposterBlock.useItemOn：第 7 層對可堆肥物仍回 SUCCESS，但不扣物品、不送事件也不改方塊。
+		if (targetComposter && wasComposterLevel == ComposterBlock.MAX_LEVEL && heldCompostable) {
+			return CompletableFuture.completedFuture(composterWaitingError(at));
+		}
 		BucketItem bucket = pos != null && item instanceof BucketItem b ? b : null;
 		BlockHitResult bucketHit = null;
 		if (bucket != null) {
 			boolean empty = bucket.getContent() == Fluids.EMPTY;
 			if (was.getBlock() instanceof LiquidBlock) {
 				if (!empty) {
-					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "a filled bucket cannot target a liquid block directly",
-						"aim at a visible solid block face next to the liquid");
+					return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at,
+						"a filled bucket cannot target a liquid block directly", "aim at a visible solid block face next to the liquid"));
 				}
 				var fluid = was.getFluidState();
 				if (!fluid.isSource()) {
-					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", fluid.getAmount()),
-						"liquid here is flowing (not a source block)", "target a liquid source block (level=0 in inspect_area)");
+					return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", fluid.getAmount()),
+						"liquid here is flowing (not a source block)", "target a liquid source block (level=0 in inspect_area)"));
 				}
 			}
 			bucketHit = aimBucket(mc, pos, bucket);
 			if (bucketHit.getType() != HitResult.Type.BLOCK || !bucketHit.getBlockPos().equals(pos)) {
 				if (bucketHit.getType() == HitResult.Type.BLOCK) at.put("hit", Fmt.pos(bucketHit.getBlockPos()));
-				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "the bucket ray does not hit the requested block",
-					"move closer or aim from a position with a clear line of sight");
+				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at,
+					"the bucket ray does not hit the requested block", "move closer or aim from a position with a clear line of sight"));
 			}
 		}
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 		if (!Inv.selectBestInHand(mc, item, matcher)) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "could not take the item into the hand");
+			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT,
+				Kv.of().put("item", Inv.id(item)), "could not take the item into the hand"));
 		}
 		var before = Inv.summaryWithOffhand(p);
 		long mark = a.guard.blockMark();
@@ -2480,14 +2543,33 @@ public final class Tools {
 			r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 		}
 		var blocked = a.guard.blockedAfter(mark);
-		if (blocked != null) return ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint());
-		if (!r.consumesAction()) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "using the item had no effect");
+		if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint()));
+		if (!r.consumesAction()) {
+			if (targetComposter && !heldCompostable && wasComposterLevel < ComposterBlock.READY) {
+				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("level", wasComposterLevel),
+					Inv.id(item) + " cannot be composted", "use a compostable item (e.g. wheat_seeds, wheat, pumpkin_pie)"));
+			}
+			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "using the item had no effect"));
+		}
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		if (targetComposter && (wasComposterLevel == ComposterBlock.READY || heldCompostable)) {
+			var level = mc.level;
+			int seq = ((ClientLevelAccessor) level).blockagent$predictionHandler().currentSequence();
+			return a.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
+				if (!acked || mc.level != level || mc.player == null) {
+					return ToolResult.ok(Kv.of("OK used").add(at).put("level", wasComposterLevel).put("state_pending", true));
+				}
+				String change = Inv.diff(before, Inv.summaryWithOffhand(mc.player));
+				Kv ok = Kv.of("OK used").add(at).putIf(!change.isEmpty(), "inv_change", change);
+				appendComposter(ok, pos, wasComposterLevel, level.getBlockState(pos));
+				return ToolResult.ok(ok);
+			});
+		}
 		String change = Inv.diff(before, Inv.summaryWithOffhand(p));
 		Kv ok = Kv.of("OK used").add(at).put("fluid_target", fluidTarget == null ? null : Fmt.pos(fluidTarget))
 			.putIf(!change.isEmpty(), "inv_change", change);
 		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(Portals.frameStatus(mc.level, pos, true));
-		return ToolResult.ok(ok);
+		return CompletableFuture.completedFuture(ToolResult.ok(ok));
 	}
 
 	private static BlockHitResult aimBucket(Minecraft mc, BlockPos pos, BucketItem bucket) {

@@ -35,6 +35,14 @@ public abstract class ClientLevelMixin {
 		blockagent$verified(pos, state);
 	}
 
+	/** 伺服器確認方塊預測序列：在同 tick 的方塊與背包同步封包之後送達(javap 26.3 MinecraftServer.tickChildren)。 */
+	@Inject(method = "handleBlockChangedAck", at = @At("TAIL"))
+	private void blockagent$blockChangedAck(int sequence, CallbackInfo ci) {
+		Agent a = Agent.get();
+		if (a == null) return;
+		a.tracker.onBlockChangedAck((ClientLevel) (Object) this, sequence);
+	}
+
 	private void blockagent$verified(BlockPos pos, BlockState state) {
 		Agent a = Agent.get();
 		if (a == null) return;
