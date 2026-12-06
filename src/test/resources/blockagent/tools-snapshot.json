@@ -829,7 +829,7 @@
   },
   {
     "name": "hunt",
-    "description": "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex (hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). target\u003dender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches.",
+    "description": "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex (hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). target\u003dender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches. Animals inside a fenced pen you are outside of are refused with the matching livestock call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1771,7 +1771,7 @@
   },
   {
     "name": "use_on_entity",
-    "description": "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item for an empty hand. State-changing use on players and tamed pets (anyone\u0027s, yours too) is blocked; villagers and wandering traders are only for trade.",
+    "description": "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item for an empty hand. State-changing use on players and tamed pets (anyone\u0027s, yours too) is blocked; villagers and wandering traders are only for trade. Shearing sheep or feeding breeding food to adults inside a fenced pen you are outside of is refused with the matching livestock call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1808,7 +1808,7 @@
   },
   {
     "name": "herd",
-    "description": "Bring nearby untamed animals of one type into a pen. method\u003dfood walks them in holding a food they follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method\u003dlead puts leads on them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or leads untied and picked up), walk out and close the gate. tie\u003dtrue (leads only) ties them to a fence post on the pen instead, and works without a gate. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports brought, tied (with tie\u003dtrue), and lost\u003d reasons for those that did not make it. Pets and animals already led or tied are left alone.",
+    "description": "Bring nearby untamed animals of one type into a pen. method\u003dfood walks them in holding a food they follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method\u003dlead puts leads on them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or leads untied and picked up), walk out and close the gate. tie\u003dtrue (leads only) ties them to a fence post on the pen instead, and works without a gate. from/to \u003d any block of the pen\u0027s inside at the animals\u0027 standing height (one is enough): a fenced pen of any shape is found from there, and walls or cliffs may close some sides; if nothing closes it, the from/to box itself is the pen. Reports brought, tied (with tie\u003dtrue), and lost\u003d reasons for those that did not make it. Pets and animals already led or tied are left alone.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1869,7 +1869,7 @@
   },
   {
     "name": "livestock",
-    "description": "Work a batch of animals of one type inside a pen. action\u003dcull kills adults for meat and leaves keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand next to the target (no sweep). action\u003dshear shears every sheep with wool (needs shears). action\u003dbreed feeds pairs of adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal\u0027s drops inside the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports killed, sheared or pairs, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
+    "description": "Work a batch of animals of one type inside a pen. action\u003dcull kills adults for meat and leaves keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand next to the target (no sweep). action\u003dshear shears every sheep with wool (needs shears). action\u003dbreed feeds pairs of adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal\u0027s drops inside the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to \u003d any block of the pen\u0027s inside at the animals\u0027 standing height (one is enough): a fenced pen of any shape is found from there, and walls or cliffs may close some sides; if nothing closes it, the from/to box itself is the pen. Reports killed, sheared or pairs, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
     "inputSchema": {
       "type": "object",
       "properties": {

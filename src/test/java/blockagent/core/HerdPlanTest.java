@@ -20,9 +20,13 @@ class HerdPlanTest {
 	/** 3x3 的圍欄內部，地面上那一層。 */
 	private static final Pen PEN = Pen.between(2, 64, 2, 0, 64, 0);
 
+	private static int[] out(Pen pen, Cell gate) {
+		return pen.outward(gate.x(), gate.y(), gate.z());
+	}
+
 	@Test
 	void penNormalizesCornersAndAllowsOneBlockOfHeight() {
-		assertEquals(new Pen(0, 64, 0, 2, 64, 2), PEN);
+		assertArrayEquals(new int[]{0, 64, 0, 2, 64, 2}, new int[]{PEN.minX(), PEN.minY(), PEN.minZ(), PEN.maxX(), PEN.maxY(), PEN.maxZ()});
 		assertTrue(PEN.contains(0, 64, 2));
 		assertTrue(PEN.contains(1, 63, 1));
 		assertTrue(PEN.contains(1, 65, 1));
@@ -52,12 +56,12 @@ class HerdPlanTest {
 	@Test
 	void standSpotIsFarthestFromTheGateThenNearestTheMiddle() {
 		Cell gate = new Cell(-1, 64, 1);
-		assertEquals(new Cell(2, 64, 1), HerdPlan.standSpot(List.of(new Cell(0, 64, 1), new Cell(2, 64, 1), new Cell(1, 64, 1)), gate, PEN));
+		assertEquals(new Cell(2, 64, 1), HerdPlan.standSpot(List.of(new Cell(0, 64, 1), new Cell(2, 64, 1), new Cell(1, 64, 1)), gate, out(PEN, gate), PEN.center()));
 		// 門在靠角落的邊上：離門一樣遠(距離平方 25)的兩格挑離圍欄中心近的那格
 		Pen wide = Pen.between(0, 64, 0, 4, 64, 3);
 		Cell north = new Cell(0, 64, -1);
-		assertEquals(new Cell(3, 64, 3), HerdPlan.standSpot(List.of(new Cell(4, 64, 2), new Cell(3, 64, 3)), north, wide));
-		assertNull(HerdPlan.standSpot(List.of(), gate, PEN));
+		assertEquals(new Cell(3, 64, 3), HerdPlan.standSpot(List.of(new Cell(4, 64, 2), new Cell(3, 64, 3)), north, out(wide, north), wide.center()));
+		assertNull(HerdPlan.standSpot(List.of(), gate, out(PEN, gate), PEN.center()));
 	}
 
 	@Test
@@ -69,11 +73,11 @@ class HerdPlanTest {
 		for (int x = 5; x <= 8; x++) {
 			for (int z = -2; z <= 2; z++) all.add(new Cell(x, 64, z));
 		}
-		assertEquals(new Cell(8, 64, 0), HerdPlan.standSpot(all, gate, pen));
+		assertEquals(new Cell(8, 64, 0), HerdPlan.standSpot(all, gate, out(pen, gate), pen.center()));
 		// 直線中間有一格站不住：不夠深，改站離門最遠的角落
 		List<Cell> blocked = all.stream().filter(c -> !(c.x() == 6 && c.z() == 0)).toList();
-		assertEquals(8, HerdPlan.standSpot(blocked, gate, pen).x());
-		assertEquals(2, Math.abs(HerdPlan.standSpot(blocked, gate, pen).z()));
+		assertEquals(8, HerdPlan.standSpot(blocked, gate, out(pen, gate), pen.center()).x());
+		assertEquals(2, Math.abs(HerdPlan.standSpot(blocked, gate, out(pen, gate), pen.center()).z()));
 	}
 
 	@Test
@@ -100,10 +104,10 @@ class HerdPlanTest {
 		for (int x = 5; x <= 8; x++) {
 			for (int z = -2; z <= 2; z++) all.add(new Cell(x, 64, z));
 		}
-		assertEquals(new Cell(5, 64, -1), HerdPlan.exitSpot(all, gate, pen, new double[]{6.5, 1.2}));
-		assertEquals(new Cell(5, 64, 1), HerdPlan.exitSpot(all, gate, pen, new double[]{6.5, -0.4}));
+		assertEquals(new Cell(5, 64, -1), HerdPlan.exitSpot(all, gate, out(pen, gate), new double[]{6.5, 1.2}));
+		assertEquals(new Cell(5, 64, 1), HerdPlan.exitSpot(all, gate, out(pen, gate), new double[]{6.5, -0.4}));
 		// 門內那一排只有正對門的一格：沒得站
-		assertNull(HerdPlan.exitSpot(List.of(new Cell(5, 64, 0)), gate, pen, new double[]{6.5, 0.5}));
+		assertNull(HerdPlan.exitSpot(List.of(new Cell(5, 64, 0)), gate, out(pen, gate), new double[]{6.5, 0.5}));
 	}
 
 	@Test

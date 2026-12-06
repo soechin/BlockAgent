@@ -139,7 +139,7 @@ public final class LivestockTask extends Task {
 		this.startedInside = startedInside;
 		this.animalsAtStart = Set.copyOf(animalsAtStart);
 		if (pen.gate() != null) {
-			int[] out = pen.box().outward(pen.gate().getX(), pen.gate().getY(), pen.gate().getZ());
+			int[] out = pen.out(pen.gate());
 			inner = pen.gate().offset(-out[0], 0, -out[1]);
 		} else {
 			inner = null;
@@ -179,13 +179,13 @@ public final class LivestockTask extends Task {
 	}
 
 	private static net.minecraft.world.phys.AABB penArea(HerdTask.Pen pen) {
-		var b = pen.box();
+		var b = pen.area();
 		return new net.minecraft.world.phys.AABB(b.minX(), b.minY() - 1, b.minZ(), b.maxX() + 1, b.maxY() + 2, b.maxZ() + 1);
 	}
 
 	private boolean insidePen(Entity e) {
 		BlockPos b = e.blockPosition();
-		return pen.box().contains(b.getX(), b.getY(), b.getZ());
+		return pen.area().contains(b.getX(), b.getY(), b.getZ());
 	}
 
 	// ---- 任務 ----
@@ -700,7 +700,7 @@ public final class LivestockTask extends Task {
 			}
 			if (closest != null && item.distanceToSqr(mc.player) >= closest.distanceToSqr(mc.player)) continue;
 			// 只站在圍欄裡撿(含卡在柵欄格縫裡、從裡面撿得到的)；彈出圍欄外的不追，繞出去撿要多開關一次門，回報 drops_left
-			Goal g = Moves.pickupGoal(level, item, q -> pen.box().contains(q.getX(), q.getY(), q.getZ()));
+			Goal g = Moves.pickupGoal(level, item, q -> pen.area().contains(q.getX(), q.getY(), q.getZ()));
 			if (g != null) {
 				closest = item;
 				closestGoal = g;
@@ -733,13 +733,14 @@ public final class LivestockTask extends Task {
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
 		BlockPos b = p.blockPosition();
-		if (!insidePen(p) && !pen.box().onEdge(b.getX(), b.getY(), b.getZ()) && b.closerThan(pen.outside(), 1.5)) {
+		if (!insidePen(p) && !pen.area().onEdge(b.getX(), b.getY(), b.getZ()) && b.closerThan(pen.outside(), 1.5)) {
 			enter(Phase.CLOSE);
 			return;
 		}
 		if (awaitingGate(g, true)) return;
 		if (!PenGate.isOpen(level, g)) {
-			if (Moves.canReach(p, g) && insidePen(p) && !PenGate.standingIn(p, g) && b.closerThan(inner, 1.5)) {
+			// 開門不怕身體碰到門那格(關著的門板只有中間一條，人可以半個身子貼進門格)；會卡住的是關門
+			if (Moves.canReach(p, g) && insidePen(p) && b.closerThan(inner, 1.5)) {
 				clickGate(mc, g);
 			} else if (!walkTo(mc, inner)) {
 				fail(ErrorCode.PATH_BLOCKED, "cannot walk back to the gate at " + Fmt.pos(g) + "; " + summary(mc), "check the gate with inspect_area");
@@ -768,7 +769,7 @@ public final class LivestockTask extends Task {
 		putLureAway(mc);
 		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
 			// 站在門那一格關門會把自己卡在門裡：退到門內(外)那格；已經在那格身體還碰到門，再退一格
-			int[] out = pen.box().outward(g.getX(), g.getY(), g.getZ());
+			int[] out = pen.out(g);
 			int dir = startedInside ? -1 : 1;
 			BlockPos back = g.offset(out[0] * dir, 0, out[1] * dir);
 			if (p.blockPosition().equals(back)) back = back.offset(out[0] * dir, 0, out[1] * dir);

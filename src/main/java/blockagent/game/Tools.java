@@ -414,6 +414,39 @@ public final class Tools {
 		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
 	}
 
+	/** use_on_entity 拿這個物品對這隻動物做的事 livestock 也會的話回對應的 action：剪羊毛、餵成年牲畜繁殖食物；其他回 null。 */
+	private static String livestockAction(Entity e, Item item) {
+		if (item == null || !(e instanceof net.minecraft.world.entity.animal.Animal animal)) return null;
+		if (item == Items.SHEARS && animal instanceof net.minecraft.world.entity.animal.sheep.Sheep) return "shear";
+		String type = BuiltInRegistries.ENTITY_TYPE.getKey(animal.getType()).getPath();
+		boolean breed = !animal.isBaby() && blockagent.core.LivestockPlan.canBreedType(type) && animal.isFood(new ItemStack(item));
+		return breed ? "breed" : null;
+	}
+
+	/**
+	 * 目標在圍起來的畜欄裡、自己在欄外，而且 livestock 從欄外做得到(有能直直穿過的柵欄門、欄內站得住)：回 PATH_BLOCKED，
+	 * 附上可以照抄的 livestock 參數(from/to 給目標腳下那格)。隔著柵欄搆得到也一樣，交給 livestock 進欄做、撿得到掉落物。
+	 * 其他情況回 null 照常執行。
+	 */
+	private static ToolResult useLivestock(Minecraft mc, Entity e, String action) {
+		BlockPos at = e.blockPosition(), feet = mc.player.blockPosition();
+		var area = HerdTask.penAround(mc.level, at);
+		if (area == null || area.contains(feet.getX(), feet.getY(), feet.getZ())) return null;
+		HerdTask.Pen pen = HerdTask.inspect(mc.level, area, feet);
+		if (pen.gate() == null || pen.spot() == null) return null;
+		String type = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+		String call = "livestock action=" + action + " target=" + type + " from=" + Fmt.pos(at) + " to=" + Fmt.pos(at);
+		return ToolResult.error(ErrorCode.PATH_BLOCKED, Kv.of().put("target", Fmt.entityId(e)).put("gate", Fmt.pos(pen.gate()))
+				.put("from", Fmt.pos(at)).put("to", Fmt.pos(at)),
+			type + " is inside a fenced pen and you are outside it", "use " + call + "; it walks in through the gate, closes it and picks up drops");
+	}
+
+	/** from/to 橫跨好幾個圍起來的畜欄(herd、livestock)：不猜是哪一個。 */
+	private static ToolResult twoPens(Kv where, int pens) {
+		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where.put("pens", pens), "from/to covers " + pens + " separate fenced pens",
+			"narrow from/to to the pen you mean; one block inside it is enough");
+	}
+
 	/** herd：找動物、看圍欄的門與柱子、挑引導方式，擋下一定做不到的情況。 */
 	private static ToolResult herd(Agent a, Minecraft mc, String type, AreaInspection.Region region, int count, HerdTask.Method asked,
 								   boolean tie, boolean replace) {
@@ -423,13 +456,14 @@ public final class Tools {
 		String shortType = id.getPath();
 		BlockPos min = region.min(), max = region.max();
 		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
-		var box = new blockagent.core.HerdPlan.Pen(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
 		var middle = new net.minecraft.world.phys.Vec3((min.getX() + max.getX() + 1) / 2.0, min.getY(), (min.getZ() + max.getZ() + 1) / 2.0);
 		if (p.position().distanceTo(middle) > HerdTask.MAX_PEN_DISTANCE) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		HerdTask.Pen pen = HerdTask.inspect(mc.level, box, p.blockPosition());
+		var located = HerdTask.locate(mc.level, blockagent.core.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		if (located.pen() == null) return twoPens(where, located.pens());
+		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
 		HerdTask.Survey s = HerdTask.survey(mc, type, pen, java.util.Set.of());
 		Kv found = Kv.of().put("inside", s.penned().size()).putIf(!s.skipped().isEmpty(), "skipped", Kv.counts(s.skipped()));
 		if (s.candidates().isEmpty()) {
@@ -486,15 +520,16 @@ public final class Tools {
 		}
 		BlockPos min = region.min(), max = region.max();
 		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
-		var box = new blockagent.core.HerdPlan.Pen(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
 		var middle = new net.minecraft.world.phys.Vec3((min.getX() + max.getX() + 1) / 2.0, min.getY(), (min.getZ() + max.getZ() + 1) / 2.0);
 		if (p.position().distanceTo(middle) > HerdTask.MAX_PEN_DISTANCE) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		HerdTask.Pen pen = HerdTask.inspect(mc.level, box, p.blockPosition());
+		var located = HerdTask.locate(mc.level, blockagent.core.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		if (located.pen() == null) return twoPens(where, located.pens());
+		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
 		BlockPos feet = p.blockPosition();
-		boolean inside = box.contains(feet.getX(), feet.getY(), feet.getZ());
+		boolean inside = located.pen().contains(feet.getX(), feet.getY(), feet.getZ());
 		if (!inside && pen.gate() == null) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "no fence gate on a side of the pen (corners do not count)",
 				"put a fence gate on a side of the pen to walk in and out");
@@ -1238,7 +1273,8 @@ public final class Tools {
 			});
 		taskTool(t, a, "hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
 				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). "
-				+ "target=ender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches.",
+				+ "target=ender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches. "
+				+ "Animals inside a fenced pen you are outside of are refused with the matching livestock call.",
 			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id or type (nearest within 48), e.g. sheep", true),
 			args -> {
 				Args g = new Args(args);
@@ -1252,6 +1288,10 @@ public final class Tools {
 					if (!(e instanceof LivingEntity mob) || !mob.isAlive()) return entityNotFound(target, 48);
 					var verdict = a.guard.canAttack(mob);
 					if (!verdict.allowed()) return ToolResult.error(verdict.code(), Kv.of().put("target", target), verdict.reason(), verdict.hint());
+					if (mob instanceof net.minecraft.world.entity.animal.Animal && !blockagent.game.combat.Threats.isHostileType(mob)) {
+						ToolResult penned = useLivestock(mc, mob, "cull");
+						if (penned != null) return penned;
+					}
 					return a.tasks.start(new HuntTask(a, mob), replace,
 						Kv.of().put("target", Fmt.entityId(mob)).put("id", mob.getId()).toString());
 				});
@@ -1633,7 +1673,8 @@ public final class Tools {
 			});
 		taskTool(t, a, "use_on_entity", "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item "
 				+ "for an empty hand. State-changing use on players and tamed pets (anyone's, yours too) is blocked; villagers and "
-				+ "wandering traders are only for trade.",
+				+ "wandering traders are only for trade. Shearing sheep or feeding breeding food to adults inside a fenced pen "
+				+ "you are outside of is refused with the matching livestock call.",
 			Hints.ACTION, Schema.object().string("target", "Entity id or type, e.g. sheep", true)
 				.string("item", "e.g. shears, wheat", false),
 			args -> {
@@ -1646,6 +1687,9 @@ public final class Tools {
 					if (item != null && Inv.count(mc.player, item) == 0) return missingItem(item, 0, 1);
 					var v = a.guard.canInteract(e);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
+					String livestock = livestockAction(e, item);
+					ToolResult penned = livestock == null ? null : useLivestock(mc, e, livestock);
+					if (penned != null) return penned;
 					return a.tasks.start(new UseEntityTask(a, e, item), g.bool("replace", false),
 						Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()).toString());
 				});
@@ -1654,8 +1698,8 @@ public final class Tools {
 				+ "follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method=lead puts leads on "
 				+ "them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or "
 				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post "
-				+ "on the pen instead, and works without a gate. from/to = inside of the pen at the animals' standing height. Reports "
-				+ "brought, tied (with tie=true), and lost= reasons for those that did not make it. Pets and animals already led or tied are left alone.",
+				+ "on the pen instead, and works without a gate. from/to = any block of the pen's inside at the animals' stan"
+				+ "ding height (one is enough): a fenced pen of any shape is found from there, and walls or cliffs may close some sides; if nothing closes it, the from/to box itself is the pen. Reports brought, tied (with tie=true), and lost= reasons for those that did not make it. Pets and animals already led or tied are left alone.",
 			Hints.ACTION, area(Schema.object()).string("target", "Animal type, e.g. sheep", true)
 				.integer("count", null, false).range(1, HerdTask.MAX_COUNT).def(2)
 				.enumString("method", "Default food when you carry one it follows, else lead", false, "food", "lead")
@@ -1676,8 +1720,8 @@ public final class Tools {
 				+ "next to the target (no sweep). action=shear shears every sheep with wool (needs shears). action=breed feeds pairs of "
 				+ "adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure "
 				+ "food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal's drops inside "
-				+ "the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to = inside "
-				+ "of the pen at the animals' standing height. Reports killed, sheared or pairs, picked, adults_left, babies_left, "
+				+ "the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to = any block of the pen's inside at the ani"
+				+ "mals' standing height (one is enough): a fenced pen of any shape is found from there, and walls or cliffs may close some sides; if nothing closes it, the from/to box itself is the pen. Reports killed, sheared or pairs, picked, adults_left, babies_left, "
 				+ "escaped, and drops_left for drops outside the pen or out of reach.",
 			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear", "breed")
 				.string("target", "Animal type, e.g. cow; default sheep for shear", false)

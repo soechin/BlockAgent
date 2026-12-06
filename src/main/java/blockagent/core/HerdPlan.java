@@ -1,8 +1,11 @@
 package blockagent.core;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 引導動物進圍欄(herd)的純邏輯：圍欄範圍與邊、柵欄門往外的那一格、進圍欄後站哪裡、帶隊時走或等，以及拜訪順序。
@@ -58,37 +61,143 @@ public final class HerdPlan {
 		return current;
 	}
 
-	/** 圍欄內部(動物站的那幾格，含頭尾)。 */
-	public record Pen(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-		public static Pen between(int x1, int y1, int z1, int x2, int y2, int z2) {
-			return new Pen(Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2), Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2));
+	/**
+	 * 圍欄內部(動物站的那幾格)：長方形({@link #between})，或從欄內往外找到的任意形狀({@link #of}，見 {@link PenScan})。
+	 * 以 (x, z) 一欄一欄記，每欄記腳站的高度範圍。
+	 */
+	public static final class Pen {
+		/** 往四個方向一步 {@code {dx, dz}}：西、東、北、南。 */
+		private static final int[][] SIDES = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+
+		/** 每欄 (x, z) 腳站的高度 {@code {最低, 最高}}；長方形為 null。 */
+		private final Map<Long, int[]> columns;
+		private final int minX, minY, minZ, maxX, maxY, maxZ;
+
+		private Pen(Map<Long, int[]> columns, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+			this.columns = columns;
+			this.minX = minX;
+			this.minY = minY;
+			this.minZ = minZ;
+			this.maxX = maxX;
+			this.maxY = maxY;
+			this.maxZ = maxZ;
 		}
 
-		private boolean insideXz(int x, int z) {
-			return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+		/** 兩個角之間的長方形(含兩角)。 */
+		public static Pen between(int x1, int y1, int z1, int x2, int y2, int z2) {
+			return new Pen(null, Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2), Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2));
+		}
+
+		/** 這些格子組成的圍欄(至少一格)。 */
+		public static Pen of(Collection<Cell> cells) {
+			Map<Long, int[]> cols = new HashMap<>();
+			int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE;
+			int x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
+			for (Cell c : cells) {
+				cols.merge(key(c.x(), c.z()), new int[]{c.y(), c.y()}, (o, n) -> new int[]{Math.min(o[0], n[0]), Math.max(o[1], n[1])});
+				x0 = Math.min(x0, c.x());
+				y0 = Math.min(y0, c.y());
+				z0 = Math.min(z0, c.z());
+				x1 = Math.max(x1, c.x());
+				y1 = Math.max(y1, c.y());
+				z1 = Math.max(z1, c.z());
+			}
+			if (cols.isEmpty()) throw new IllegalArgumentException("a pen needs at least one cell");
+			return new Pen(Map.copyOf(cols), x0, y0, z0, x1, y1, z1);
+		}
+
+		private static long key(int x, int z) {
+			return ((long) x << 32) | (z & 0xffffffffL);
+		}
+
+		/** 這欄腳站的高度範圍；不在圍欄裡回 null。 */
+		private int[] column(int x, int z) {
+			if (x < minX || x > maxX || z < minZ || z > maxZ) return null;
+			return columns == null ? new int[]{minY, maxY} : columns.get(key(x, z));
+		}
+
+		public int minX() {
+			return minX;
+		}
+
+		public int minY() {
+			return minY;
+		}
+
+		public int minZ() {
+			return minZ;
+		}
+
+		public int maxX() {
+			return maxX;
+		}
+
+		public int maxY() {
+			return maxY;
+		}
+
+		public int maxZ() {
+			return maxZ;
+		}
+
+		/** 不是長方形，而是從欄內往外找到的形狀。 */
+		public boolean shaped() {
+			return columns != null;
+		}
+
+		/** 有幾欄 (x, z)。 */
+		public int size() {
+			return columns == null ? (maxX - minX + 1) * (maxZ - minZ + 1) : columns.size();
+		}
+
+		/** 中心(各欄中心的平均；長方形就是正中央)：{@code {x, z}}。 */
+		public double[] center() {
+			if (columns == null) return new double[]{(minX + maxX + 1) / 2.0, (minZ + maxZ + 1) / 2.0};
+			double sx = 0, sz = 0;
+			for (long k : columns.keySet()) {
+				sx += (int) (k >> 32) + 0.5;
+				sz += (int) k + 0.5;
+			}
+			return new double[]{sx / columns.size(), sz / columns.size()};
 		}
 
 		/** 這一格(動物或玩家腳下那格的方塊座標)在圍欄裡嗎；高度容許 {@link #PEN_Y_SLACK}。 */
 		public boolean contains(int x, int y, int z) {
-			return insideXz(x, z) && y >= minY - PEN_Y_SLACK && y <= maxY + PEN_Y_SLACK;
+			int[] col = column(x, z);
+			return col != null && y >= col[0] - PEN_Y_SLACK && y <= col[1] + PEN_Y_SLACK;
 		}
 
-		/** 圍欄邊上(緊貼內部外圍那一圈，含四角)的格子：柵欄、柵欄門在這裡。 */
+		/** 圍欄邊上(不在裡面、緊貼某一欄，含斜角)的格子：柵欄、柵欄門在這裡；高度要落在旁邊那欄的範圍內。 */
 		public boolean onEdge(int x, int y, int z) {
-			if (y < minY || y > maxY || insideXz(x, z)) return false;
-			return x >= minX - 1 && x <= maxX + 1 && z >= minZ - 1 && z <= maxZ + 1;
+			if (column(x, z) != null) return false;
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					int[] col = column(x + dx, z + dz);
+					if (col != null && y >= col[0] && y <= col[1]) return true;
+				}
+			}
+			return false;
+		}
+
+		/** 同 {@link #outward(int, int, int, Boolean)}，不指定優先方向。 */
+		public int[] outward(int x, int y, int z) {
+			return outward(x, y, z, null);
 		}
 
 		/**
-		 * 邊上這格往圍欄外的那一步 {@code {dx, dz}}：只有正對內部某一格的邊(非四角)才進得去，四角與不在邊上的格子回 null。
+		 * 邊上這格往圍欄外的那一步 {@code {dx, dz}}：反方向那格在圍欄裡、這方向那格不在，才能從裡面直直穿過這格出去。
+		 * 兩個軸都行時優先 {@code alongX}(true 為東西向、false 為南北向，柵欄門的通行方向)。長方形的四角與不在邊上的格子回 null。
 		 */
-		public int[] outward(int x, int y, int z) {
+		public int[] outward(int x, int y, int z, Boolean alongX) {
 			if (!onEdge(x, y, z)) return null;
-			boolean west = x == minX - 1, east = x == maxX + 1, north = z == minZ - 1, south = z == maxZ + 1;
-			if ((west || east) && (north || south)) return null;
-			if (west) return new int[]{-1, 0};
-			if (east) return new int[]{1, 0};
-			return north ? new int[]{0, -1} : new int[]{0, 1};
+			int[] found = null;
+			for (int[] d : SIDES) {
+				int[] in = column(x - d[0], z - d[1]);
+				if (in == null || y < in[0] - PEN_Y_SLACK || y > in[1] + PEN_Y_SLACK || column(x + d[0], z + d[1]) != null) continue;
+				if (alongX == null || alongX == (d[0] != 0)) return d.clone();
+				if (found == null) found = d.clone();
+			}
+			return found;
 		}
 	}
 
@@ -103,10 +212,9 @@ public final class HerdPlan {
 	/**
 	 * 進圍欄後站哪一格。優先站在正對門、從門往裡連續站得住的那條直線最深處(至少 {@link #LANE_MIN_CELLS} 格)：
 	 * 動物沿門的方向直直走進來，停下時也離門夠遠，門關得上。
-	 * 直線不夠深時，改站離門最遠的站得住的格子，一樣遠時挑離圍欄中心近的。沒有候選回 null。
+	 * 直線不夠深時，改站離門最遠的站得住的格子，一樣遠時挑離圍欄中心 {@code center} 近的。{@code out} 是門往外那一步。沒有候選回 null。
 	 */
-	public static Cell standSpot(List<Cell> standable, Cell gate, Pen pen) {
-		int[] out = pen.outward(gate.x(), gate.y(), gate.z());
+	public static Cell standSpot(List<Cell> standable, Cell gate, int[] out, double[] center) {
 		if (out != null) {
 			Cell lane = null;
 			for (int k = 1; ; k++) {
@@ -118,10 +226,9 @@ public final class HerdPlan {
 			}
 			if (lane != null) return lane;
 		}
-		double cx = (pen.minX() + pen.maxX() + 1) / 2.0, cz = (pen.minZ() + pen.maxZ() + 1) / 2.0;
 		double gx = gate.x() + 0.5, gz = gate.z() + 0.5;
 		return standable.stream().max(Comparator.comparingDouble((Cell c) -> c.distanceSq(gx, gz))
-			.thenComparing(Comparator.comparingDouble((Cell c) -> c.distanceSq(cx, cz)).reversed())).orElse(null);
+			.thenComparing(Comparator.comparingDouble((Cell c) -> c.distanceSq(center[0], center[1])).reversed())).orElse(null);
 	}
 
 	/**
@@ -150,8 +257,7 @@ public final class HerdPlan {
 	 * 動物跟過來會停在比自己更裡面的地方，出去時不會擋在路上被推出門外(玩家走過會推開動物，gametest 實測)。
 	 * 兩旁都站不住回 null。
 	 */
-	public static Cell exitSpot(List<Cell> standable, Cell gate, Pen pen, double[] herd) {
-		int[] out = pen.outward(gate.x(), gate.y(), gate.z());
+	public static Cell exitSpot(List<Cell> standable, Cell gate, int[] out, double[] herd) {
 		if (out == null) return null;
 		Cell best = null;
 		for (int side : new int[]{1, -1}) {

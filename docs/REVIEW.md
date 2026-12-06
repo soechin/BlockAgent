@@ -15,7 +15,7 @@
 | 優先 | R80 | 門口有壓力板時開門錯亂，進出據點會卡住。 |
 | 後續改善 | R58 | 全副武裝對 2 骷髏與 2 殭屍會在開打初期誤判不划算而脫身(`group_geared` 失敗)。 |
 | 後續改善 | R59 | 追擊喚魔者時常未命中本體就在惱鬼出現後脫身(`evoker_pursuit` 失敗)。 |
-| 基地發展 | R83、R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
+| 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
 
 ---
 
@@ -56,11 +56,6 @@
 ---
 
 ## 基地發展(生存前中期)
-
-- [ ] **R83. 欄外對欄內牲畜用 `hunt`、`use_on_entity` 時改指向 `livestock`**
-  - **位置** `HuntTask`、`UseEntityTask`、`Tools.hunt`、`Tools.use_on_entity`
-  - **現況** AI 不知道目標在畜欄裡時會用 `hunt` 或 `use_on_entity`(剪刀、繁殖食物)處理欄內牲畜。兩者不會墊方塊翻欄，但走不進去時只回一般的走不到，不會提示改用 `livestock`。
-  - **待辦** 開工前從目標腳下那格往外找封閉範圍(邊界只認柵欄、圍牆、柵欄門，設格數上限，純邏輯放 `core` 配 JUnit)；人在欄外且目標被圍住時，`hunt` 的非敵對動物、`use_on_entity` 拿剪刀剪羊與拿繁殖食物餵常見牲畜回 `PATH_BLOCKED`，附上偵測到的 `from`/`to` 提示改用 `livestock`。人已在同一個畜欄裡、`hunt` 的目標是敵對怪、`use_on_entity` 用 `livestock` 還不會的物品(擠奶、染色、上鞍等)時照常執行。
 
 - [ ] **R80. 門口有壓力板時開門錯亂**
   - **位置** Baritone 尋路時的開門動作、`CalculationContextMixin`(門口保留)、`RuleGuard.alwaysConsumesUse`
