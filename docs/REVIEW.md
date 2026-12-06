@@ -70,7 +70,7 @@
 ## 基地發展(生存前中期)
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
-  - **位置** `LivestockTask.waitGateClear`、`LivestockTask.close`/`shut`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
+  - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
   - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。
   - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡；修好後讓這個測試穩定通過。
 

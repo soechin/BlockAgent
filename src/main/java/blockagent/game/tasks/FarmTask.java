@@ -50,7 +50,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * till_and_plant：整地、灌溉，再鋤地播種耕地作物(收成見 {@link HarvestTask})。
  * 先在缺水的地方挖一格倒水源，再逐格打掉擋住鋤頭的天然植物、鋤地、播種，最後撿回這段時間掉在田邊的東西。
- * 回報的座標都是地面那一格。
+ * 回報的座標都是地面那一格。田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  */
 public final class FarmTask extends Task {
 	// 略過原因(回報給 AI 的鍵名)
@@ -263,6 +263,7 @@ public final class FarmTask extends Task {
 	private final Set<BlockPos> field;
 	private final List<BlockPos> targets; // 要鋤的地面
 	private final Item seed;
+	private final FenceRoute route;
 	private Phase phase = Phase.WATER_NEXT;
 	private int widx = -1;
 	private int idx = -1;
@@ -298,7 +299,7 @@ public final class FarmTask extends Task {
 	 */
 	private CompletableFuture<OwnershipTracker.Confirmation> tillEcho;
 
-	public FarmTask(Agent agent, ClientLevel level, Survey survey, Irrigation irrigation, Item seed) {
+	public FarmTask(Agent agent, ClientLevel level, Survey survey, Irrigation irrigation, Item seed, FenceRoute.Fences fences) {
 		super(agent, "till_and_plant");
 		this.level = level;
 		this.min = survey.min();
@@ -308,6 +309,21 @@ public final class FarmTask extends Task {
 		this.targets = new ArrayList<>(survey.cells());
 		this.targets.removeAll(irrigation.water());
 		this.seed = seed;
+		this.route = new FenceRoute(this, level, fences);
+	}
+
+	/** 要找的圍欄：每格田上面那格(腳的高度)。 */
+	public static FenceRoute.Fences fences(ClientLevel level, Survey survey, BlockPos player) {
+		return FenceRoute.find(level, survey.cells().stream().map(BlockPos::above).toList(), player);
+	}
+
+	/** 田被柵欄圍起來：不讓 Baritone 挖或放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出；挖洞放水由任務自己來。 */
+	@Override
+	public void adjustBaritone(baritone.api.Settings s) {
+		if (route.fenced()) {
+			s.allowBreak.value = false;
+			s.allowPlace.value = false;
+		}
 	}
 
 	@Override
@@ -332,6 +348,7 @@ public final class FarmTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
+		route.start(mc);
 		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, sweepArea())) oldItems.add(e.getId());
 	}
 
@@ -355,6 +372,10 @@ public final class FarmTask extends Task {
 	protected void tick(Minecraft mc) {
 		if (mc.level != level) {
 			fail(ErrorCode.INTERRUPTED, "dimension changed");
+			return;
+		}
+		if (route.busy()) {
+			if (route.tick(mc) == PenDoor.Status.BLOCKED) fail(ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
 			return;
 		}
 		switch (phase) {
@@ -412,7 +433,7 @@ public final class FarmTask extends Task {
 				if (Moves.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
 					resetApproach();
-					path(new GoalNear(cur(), 2));
+					route.go(mc, new GoalNear(cur(), 2), cur().above());
 					phase = Phase.WALK;
 				}
 			}
@@ -497,7 +518,7 @@ public final class FarmTask extends Task {
 				}
 			}
 			case SWEEP -> sweep(mc);
-			case DONE -> finish();
+			case DONE -> finish(mc);
 		}
 	}
 
@@ -514,7 +535,7 @@ public final class FarmTask extends Task {
 			if (refillFails < REFILL_TRIES && Inv.count(mc.player, Items.BUCKET) > 0 && canKeepRefilledBucket(mc.player)) {
 				refill = refillSource(mc, min, max, triedSources);
 				if (refill != null) {
-					walkToRefill();
+					walkToRefill(mc);
 					return;
 				}
 			}
@@ -527,7 +548,7 @@ public final class FarmTask extends Task {
 			return;
 		}
 		resetApproach();
-		path(new GoalNear(w, 2));
+		route.go(mc, new GoalNear(w, 2), w.above());
 		phase = Phase.WATER_WALK;
 	}
 
@@ -699,9 +720,9 @@ public final class FarmTask extends Task {
 		return stack.is(Items.BUCKET) && stack.getCount() == 1;
 	}
 
-	private void walkToRefill() {
+	private void walkToRefill(Minecraft mc) {
 		resetApproach();
-		path(new GoalNear(refill, 2));
+		route.go(mc, new GoalNear(refill, 2), refill);
 		phase = Phase.REFILL_WALK;
 		waitTicks = 0;
 	}
@@ -814,10 +835,17 @@ public final class FarmTask extends Task {
 			}
 			return;
 		}
+		// 先撿柵欄同一側的，撿完再穿門去另一側，不在門口來回
 		ItemEntity next = null;
+		boolean nextSameSide = false;
 		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, sweepArea())) {
 			if (oldItems.contains(e.getId()) || leftItems.contains(e.getId())) continue;
-			if (next == null || e.distanceToSqr(mc.player) < next.distanceToSqr(mc.player)) next = e;
+			boolean same = route.sameSide(mc, e.blockPosition());
+			if (next == null || same && !nextSameSide
+				|| same == nextSameSide && e.distanceToSqr(mc.player) < next.distanceToSqr(mc.player)) {
+				next = e;
+				nextSameSide = same;
+			}
 		}
 		if (next == null) {
 			phase = Phase.DONE;
@@ -826,23 +854,36 @@ public final class FarmTask extends Task {
 		sweepTarget = next;
 		itemTicks = 0;
 		resetApproach();
-		path(new GoalNear(next.blockPosition(), 1));
+		route.go(mc, new GoalNear(next.blockPosition(), 1), next.blockPosition());
 	}
 
-	private void finish() {
-		Bari.stopAll();
+	/** 收工：開工時在圍欄外就先走出來關門。 */
+	private void finish(Minecraft mc) {
+		switch (route.leave(mc)) {
+			case RUNNING -> {
+			}
+			case DONE -> {
+				Bari.stopAll();
+				done(summary());
+			}
+			case BLOCKED -> fail(ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
+		}
+	}
+
+	private String summary() {
 		List<XZ> cells = planted.stream().map(FarmTask::xz).toList();
 		int dry = cells.size() - FarmWater.wet(cells, waterColumns(level, min, max)).size();
 		Kv kv = Kv.of().putIf(cleared > 0, "cleared", cleared).putIf(waterPlaced > 0, "water_placed", waterPlaced)
 			.putIf(waterMissed > 0, "water_missed", waterMissed).putIf(dry > 0, "dry", dry)
 			.putIf(!skipped.isEmpty(), "skipped", skipped.size());
 		PlantLayout.reasons(skipped).forEach(kv::put);
-		done(kv.toString());
+		return kv.add(route.report()).toString();
 	}
 
 	@Override
 	protected void onStop(Minecraft mc) {
 		Bari.stopAll();
+		route.stop(mc);
 		digging = null;
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 	}
@@ -852,13 +893,18 @@ public final class FarmTask extends Task {
 	protected void onResume(Minecraft mc) {
 		waitTicks = 0;
 		digging = null;
+		if (route.busy()) {
+			// 穿過門後會接著走原本要去的地方
+			route.resume();
+			return;
+		}
 		switch (phase) {
 			case WATER_WALK, WATER_DIG, POUR -> phase = Phase.WATER_START;
-			case REFILL_WALK -> walkToRefill();
+			case REFILL_WALK -> walkToRefill(mc);
 			case WALK, CLEAR, ACT, WAIT -> {
 				if (Moves.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
-					path(new GoalNear(cur(), 2));
+					route.go(mc, new GoalNear(cur(), 2), cur().above());
 					phase = Phase.WALK;
 				}
 			}
@@ -866,5 +912,10 @@ public final class FarmTask extends Task {
 			default -> {
 			}
 		}
+	}
+
+	@Override
+	protected void onShiftTimers(long pausedTicks) {
+		route.shiftTimers(pausedTicks);
 	}
 }

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 從欄內一格往外找畜欄的範圍(herd、livestock 認畜欄，hunt、use_on_entity 判斷目標在不在畜欄裡共用)。
+ * 從欄內一格往外找畜欄的範圍(herd、livestock 認畜欄，hunt、use_on_entity 判斷目標在不在畜欄裡，harvest、till_and_plant 找圍起來的田共用)。
  * 像動物一樣走：一次一格、可以上下一格、往下掉幾格；碰到柵欄、圍牆、柵欄門或其他走不過的方塊(屋牆、山壁)就停。
  * 走不出去而且邊界上有柵欄或圍牆才算畜欄，所以貼著屋牆或山壁蓋的也認得，普通房間、山洞不會被當成畜欄。
  * 不依賴 Minecraft 類別。

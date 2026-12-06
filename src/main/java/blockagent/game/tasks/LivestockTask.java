@@ -1,7 +1,6 @@
 package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.CombatPolicy;
 import blockagent.core.LivestockPlan;
@@ -68,8 +67,6 @@ public final class LivestockTask extends Task {
 	private static final int REPATH_TICKS = 20;
 	/** 目標動物移動超過這麼遠才換目的地(格；經驗值，同 herd，避免每 tick 重新尋路打斷走路)。 */
 	private static final double RETARGET_DISTANCE = 2;
-	/** 卡在門格裡往前擠最多多久：取脫困反射判定走路卡住門檻的 4/5(8 秒；經驗值，同 herd 等落後動物)。 */
-	private static final int DOORWAY_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 原版橫掃的範圍：目標碰撞箱往旁邊放大 1 格、上下 0.25 格(同 {@link RuleGuard#protectedNearTarget})。 */
 	private static final double SWEEP_XZ = 1.0, SWEEP_Y = 0.25;
 	/**
@@ -86,7 +83,7 @@ public final class LivestockTask extends Task {
 	/** 開門前最多等門口的動物走開多久(5 秒；經驗值)，之後照開。 */
 	private static final int GATE_WAIT_MAX_TICKS = 100;
 
-	private enum Phase {ENTER, SHUT, WORK, COLLECT, EXIT, CLOSE}
+	private enum Phase {ENTER, WORK, COLLECT, EXIT, CLOSE}
 
 	/** 圍欄裡的這種動物：成年的、幼年的、可以剪的(只有剪羊毛時)。 */
 	public record Census(List<Animal> adults, List<Animal> babies, List<Animal> shearable) {
@@ -104,10 +101,10 @@ public final class LivestockTask extends Task {
 	private final boolean startedInside;
 	/** 開工時圍欄裡所有動物的 ID(算逃出去幾隻)。 */
 	private final Set<Integer> animalsAtStart;
-	private final BlockPos inner;
+	/** 從柵欄門進出(圍欄沒有門時為 null：只會發生在開工時已經在裡面)。 */
+	private final PenDoor door;
 
 	private Phase phase;
-	private int phaseTicks;
 	private int handled;
 	private final Set<Integer> killed = new HashSet<>();
 	private final Set<Integer> bred = new HashSet<>();
@@ -128,15 +125,11 @@ public final class LivestockTask extends Task {
 	private boolean attacked;
 	private boolean jumpedForCrit;
 	private int collectTicks;
-	private BlockPos gateClicked;
-	private long gateClickedAt;
 	private Goal goal;
 	private BlockPos goalPos;
 	private long lastPathTick = Long.MIN_VALUE / 2;
 	private int pathFailures;
-	private int doorwayTicks;
 	private int gateWaitTicks;
-	private boolean forwardHeld;
 	private String stopped;
 	private boolean gateLeftOpen;
 
@@ -153,13 +146,19 @@ public final class LivestockTask extends Task {
 		this.food = food == null ? s -> false : food;
 		this.startedInside = startedInside;
 		this.animalsAtStart = Set.copyOf(animalsAtStart);
-		if (pen.gate() != null) {
-			int[] out = pen.out(pen.gate());
-			inner = pen.gate().offset(-out[0], 0, -out[1]);
-		} else {
-			inner = null;
-		}
+		door = pen.gate() == null ? null : new PenDoor(this, level, pen, new PenDoor.Hooks() {
+			@Override
+			public void beforeGate(Minecraft mc) {
+				putLureAway(mc);
+			}
+
+			@Override
+			public boolean holdGate(Minecraft mc) {
+				return waitGateClear(mc, pen.gate());
+			}
+		});
 		phase = startedInside ? Phase.WORK : Phase.ENTER;
+		if (phase == Phase.ENTER) door.begin(true);
 	}
 
 	// ---- 圍欄裡的動物 ----
@@ -196,11 +195,6 @@ public final class LivestockTask extends Task {
 	private static net.minecraft.world.phys.AABB penArea(HerdTask.Pen pen) {
 		var b = pen.area();
 		return new net.minecraft.world.phys.AABB(b.minX(), b.minY() - 1, b.minZ(), b.maxX() + 1, b.maxY() + 2, b.maxZ() + 1);
-	}
-
-	private boolean insidePen(Entity e) {
-		BlockPos b = e.blockPosition();
-		return pen.area().contains(b.getX(), b.getY(), b.getZ());
 	}
 
 	// ---- 任務 ----
@@ -253,29 +247,23 @@ public final class LivestockTask extends Task {
 			fail(ErrorCode.INTERRUPTED, "dimension changed");
 			return;
 		}
-		phaseTicks++;
 		switch (phase) {
-			case ENTER -> enterPen(mc);
-			case SHUT -> shut(mc);
+			case ENTER, EXIT, CLOSE -> passGate(mc);
 			case WORK -> work(mc);
 			case COLLECT -> collect(mc);
-			case EXIT -> exitPen(mc);
-			case CLOSE -> close(mc);
 		}
 	}
 
 	private void enter(Phase next) {
 		phase = next;
-		phaseTicks = 0;
-		gateClicked = null;
 		feeding = null;
 		jumpedForCrit = false;
-		doorwayTicks = 0;
 		gateWaitTicks = 0;
-		releaseForward(Minecraft.getInstance());
 		stopWalking();
 		resetApproach();
 		markProgress();
+		// 進圍欄、出圍欄；在圍欄裡開工的收尾只從裡面關門
+		if (door != null && next != Phase.WORK && next != Phase.COLLECT) door.begin(next != Phase.EXIT);
 	}
 
 	// ---- 走路 ----
@@ -305,43 +293,6 @@ public final class LivestockTask extends Task {
 		return true;
 	}
 
-	/** 走到某一格(進出門時的門內、門外那格：都是直直穿過門，不讓 Baritone 斜著擠過門格)。 */
-	private boolean walkTo(Minecraft mc, BlockPos cell) {
-		trackApproach(mc, cell);
-		return walk(cell, new GoalBlock(cell), 0);
-	}
-
-	/**
-	 * 穿過門口到門內(外)那格：還沒進門格時由 Baritone 走到門口；身體已在門格裡就看著那格自己往前走，把擋在門口的動物擠開
-	 * (Baritone 不把動物當障礙，被擋住或被擠到門格側邊就規劃不出路，gametest 實測)。走不過去回 false。
-	 */
-	private boolean passDoor(Minecraft mc, BlockPos cell) {
-		LocalPlayer p = mc.player;
-		if (!PenGate.standingIn(p, pen.gate())) {
-			releaseForward(mc);
-			return walkTo(mc, cell);
-		}
-		if (++doorwayTicks > DOORWAY_MAX_TICKS) {
-			releaseForward(mc);
-			return false;
-		}
-		stopWalking();
-		trackApproach(mc, cell);
-		if (agent.control.userLooking()) {
-			releaseForward(mc);
-			return true;
-		}
-		Moves.lookAtWithPitch(p, Vec3.atCenterOf(cell), 0);
-		mc.options.keyUp.setDown(true);
-		forwardHeld = true;
-		return true;
-	}
-
-	private void releaseForward(Minecraft mc) {
-		if (forwardHeld && mc != null && mc.options != null) mc.options.keyUp.setDown(false);
-		forwardHeld = false;
-	}
-
 	/** 開門前收起動物會跟的主副手食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)。 */
 	private void putLureAway(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -349,48 +300,27 @@ public final class LivestockTask extends Task {
 		if (lure.test(p.getMainHandItem())) Inv.selectInHand(mc, lure.negate());
 	}
 
-	// ---- 進圍欄 ----
+	// ---- 進出圍欄 ----
 
-	/** 收起引誘食物 → 走到門外那格 → 自己開門 → 走到門內那格；進來後關門({@link #shut})。 */
-	private void enterPen(Minecraft mc) {
-		putLureAway(mc);
-		LocalPlayer p = mc.player;
-		BlockPos g = pen.gate();
-		if (insidePen(p) && !PenGate.standingIn(p, g)) {
-			enter(Phase.SHUT);
+	/** 進圍欄(進來後關門才開工)、出圍欄或在圍欄裡開工的收尾關門；門還開著時回報 {@code gate_open}。 */
+	private void passGate(Minecraft mc) {
+		if (door == null) {
+			finish(mc);
 			return;
 		}
-		if (awaitingGate(g, true)) return;
-		boolean atDoor = p.blockPosition().equals(pen.outside()) || PenGate.standingIn(p, g);
-		if (!atDoor && !PenGate.isOpen(level, g)) {
-			if (!walkTo(mc, pen.outside())) fail(ErrorCode.PATH_BLOCKED, "cannot reach the gate at " + Fmt.pos(g), "check the way to the pen with inspect_area");
-			return;
+		switch (door.tick(mc)) {
+			case RUNNING -> {
+			}
+			case DONE -> {
+				if (phase == Phase.ENTER) {
+					enter(Phase.WORK);
+				} else {
+					gateLeftOpen = door.leftOpen();
+					finish(mc);
+				}
+			}
+			case BLOCKED -> fail(ErrorCode.PATH_BLOCKED, phase == Phase.ENTER ? door.failure() : door.failure() + "; " + summary(mc), door.hint());
 		}
-		if (!PenGate.isOpen(level, g)) {
-			if (!waitGateClear(mc, g)) clickGate(mc, g);
-			return;
-		}
-		if (!passDoor(mc, inner)) {
-			fail(ErrorCode.PATH_BLOCKED, "cannot walk into the pen through the gate at " + Fmt.pos(g), "animals may be crowding the gate; check the gate with inspect_area");
-		}
-	}
-
-	/** 進來後從裡面把門關上(等擋在門板上的動物讓開，最多 {@link PenGate#CLEAR_MAX_TICKS})。 */
-	private void shut(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		BlockPos g = pen.gate();
-		if (awaitingGate(g, false)) return;
-		if (!PenGate.isOpen(level, g)) {
-			enter(Phase.WORK);
-			return;
-		}
-		if (PenGate.standingIn(p, g) || !Moves.canReach(p, g)) {
-			if (!walkTo(mc, inner)) enter(Phase.WORK);
-			return;
-		}
-		stopWalking();
-		if (PenGate.panelBlocked(mc, g) && phaseTicks <= PenGate.CLEAR_MAX_TICKS) return;
-		clickGate(mc, g);
 	}
 
 	/** 開門前等門口的欄內動物走開(最多 {@link #GATE_WAIT_MAX_TICKS})；還要等回 true。 */
@@ -403,24 +333,7 @@ public final class LivestockTask extends Task {
 		if (!crowded) return false;
 		// 等待是刻意的：別讓脫困反射當成卡住
 		if (gateWaitTicks++ == 0) markProgress();
-		stopWalking();
 		return true;
-	}
-
-	private void clickGate(Minecraft mc, BlockPos g) {
-		stopWalking();
-		PenGate.click(mc, g);
-		gateClicked = g;
-		gateClickedAt = agent.tick();
-	}
-
-	/** 剛點了門、還在等方塊更新成 {@code open}：等到了或等太久都結束等待；還在等回 true。 */
-	private boolean awaitingGate(BlockPos g, boolean open) {
-		if (gateClicked == null) return false;
-		if (PenGate.isOpen(level, g) != open && agent.tick() - gateClickedAt <= PenGate.CONFIRM_TICKS) return true;
-		gateClicked = null;
-		markProgress();
-		return false;
 	}
 
 	// ---- 宰殺/剪毛/繁殖 ----
@@ -758,62 +671,6 @@ public final class LivestockTask extends Task {
 		drops.clear();
 	}
 
-	// ---- 出圍欄 ----
-
-	/** 收起引誘與繁殖食物 → 走到門內那格 → 開門 → 走到門外那格。 */
-	private void exitPen(Minecraft mc) {
-		putLureAway(mc);
-		LocalPlayer p = mc.player;
-		BlockPos g = pen.gate();
-		BlockPos b = p.blockPosition();
-		if (!insidePen(p) && !pen.area().onEdge(b.getX(), b.getY(), b.getZ()) && b.closerThan(pen.outside(), 1.5)) {
-			enter(Phase.CLOSE);
-			return;
-		}
-		if (awaitingGate(g, true)) return;
-		if (!PenGate.isOpen(level, g)) {
-			// 開門不怕身體碰到門那格(關著的門板只有中間一條，人可以半個身子貼進門格)；會卡住的是關門
-			if (Moves.canReach(p, g) && insidePen(p) && b.closerThan(inner, 1.5)) {
-				if (!waitGateClear(mc, g)) clickGate(mc, g);
-			} else if (!walkTo(mc, inner)) {
-				fail(ErrorCode.PATH_BLOCKED, "cannot walk back to the gate at " + Fmt.pos(g) + "; " + summary(mc), "check the gate with inspect_area");
-			}
-			return;
-		}
-		if (!passDoor(mc, pen.outside())) {
-			fail(ErrorCode.PATH_BLOCKED, "cannot walk out of the pen through the gate at " + Fmt.pos(g) + "; " + summary(mc), "check the gate with inspect_area");
-		}
-	}
-
-	/** 關上柵欄門(在圍欄裡開工時從裡面關，不出去)，然後結束。 */
-	private void close(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		if (gateClicked != null) {
-			if (awaitingGate(gateClicked, false)) return;
-			gateLeftOpen = PenGate.isOpen(level, pen.gate());
-			finish(mc);
-			return;
-		}
-		BlockPos g = pen.gate();
-		if (g == null || !PenGate.isOpen(level, g)) {
-			finish(mc);
-			return;
-		}
-		putLureAway(mc);
-		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
-			// 站在門那一格關門會把自己卡在門裡：退到門內(外)那格；已經在那格身體還碰到門，再退一格
-			int[] out = pen.out(g);
-			int dir = startedInside ? -1 : 1;
-			BlockPos back = g.offset(out[0] * dir, 0, out[1] * dir);
-			if (p.blockPosition().equals(back)) back = back.offset(out[0] * dir, 0, out[1] * dir);
-			if (!walkTo(mc, back)) finish(mc);
-			return;
-		}
-		stopWalking();
-		if (PenGate.panelBlocked(mc, g) && phaseTicks <= PenGate.CLEAR_MAX_TICKS) return;
-		clickGate(mc, g);
-	}
-
 	// ---- 結果 ----
 
 	private String summary(Minecraft mc) {
@@ -854,7 +711,7 @@ public final class LivestockTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		releaseForward(mc);
+		if (door != null) door.stop(mc);
 		Bari.stopAll();
 		goal = null;
 		goalPos = null;
@@ -865,10 +722,9 @@ public final class LivestockTask extends Task {
 	protected void onResume(Minecraft mc) {
 		goal = null;
 		goalPos = null;
-		gateClicked = null;
+		if (door != null) door.resume();
 		feeding = null;
 		jumpedForCrit = false;
-		phaseTicks = 0;
 		gateWaitTicks = 0;
 	}
 
@@ -876,8 +732,8 @@ public final class LivestockTask extends Task {
 	protected void onShiftTimers(long pausedTicks) {
 		if (actedAt >= 0) actedAt += pausedTicks;
 		targetSince += pausedTicks;
-		gateClickedAt += pausedTicks;
 		lastPathTick += pausedTicks;
+		if (door != null) door.shiftTimers(pausedTicks);
 		// firstMateAt 不平移：反射暫停期間伺服器的發情計時(600 tick)仍照常遞減
 	}
 }

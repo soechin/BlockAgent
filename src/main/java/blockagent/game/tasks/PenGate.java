@@ -11,7 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 /**
- * 圍欄柵欄門的狀態與開關(herd、livestock 共用)。進出圍欄時由任務自己點門：Baritone 1.20.0 把關著的柵欄門當成走得過，
+ * 圍欄柵欄門的狀態與開關(herd、{@link PenDoor} 共用)。進出圍欄時由任務自己點門：Baritone 1.20.0 把關著的柵欄門當成走得過，
  * 只有直走會開門、斜走不會，貼著門板走到門那一格時又以為已經過門(gametest 實測)，開過的門也不會關。
  */
 public final class PenGate {

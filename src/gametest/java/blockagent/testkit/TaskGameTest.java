@@ -88,6 +88,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("harvest_columns_keep_base", this::harvestColumnsKeepBase);
 			arena.test("harvest_berries_and_wart", this::harvestBerriesAndWart);
 			arena.test("harvest_cactus_keeps_base", this::harvestCactusKeepsBase);
+			arena.test("farm_fenced_field_through_gate", this::farmFencedFieldThroughGate);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
@@ -858,6 +859,43 @@ public class TaskGameTest implements FabricClientGameTest {
 	private static boolean inFivePen(net.minecraft.world.entity.Entity e, BlockPos c) {
 		BlockPos b = e.blockPosition();
 		return b.getX() >= c.getX() + 5 && b.getX() <= c.getX() + 9 && b.getZ() >= c.getZ() - 2 && b.getZ() <= c.getZ() + 2;
+	}
+
+	/**
+	 * 柵欄圍起來的 5x5 田：從門外斜對角開工，till_and_plant 與 harvest 都從柵欄門進去、做完出來，整片種好、收完，
+	 * 門都關上、自己在田外。簡化：柵欄與門是指令放的；沒帶水桶(田照常種、回報缺水)；小麥用指令直接催熟，不等它長。
+	 */
+	private void farmFencedFieldThroughGate(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		BlockPos gate = c.offset(4, 0, 0), from = c.offset(5, 0, -2), to = c.offset(9, 0, 2);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:dirt");
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, -4)));
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 32);
+		k.ctx.waitTicks(10);
+		java.util.function.Supplier<Boolean> gateShut = () -> k.server.computeOnServer(s ->
+			!s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN));
+		String text = finishTask(k, 150, k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from.below()),
+			"to", blockagent.game.Fmt.pos(to.below()), "seed", "wheat_seeds")));
+		check(text.contains("gate=" + blockagent.game.Fmt.pos(gate)) && text.contains("task_done: task=till_and_plant") && !text.contains("skipped="),
+			"應從柵欄門進出並整片種完：" + text);
+		int wheat = k.server.computeOnServer(s -> {
+			int n = 0;
+			for (BlockPos p : BlockPos.betweenClosed(from, to)) if (s.overworld().getBlockState(p).is(Blocks.WHEAT)) n++;
+			return n;
+		});
+		check(wheat == 25, "田裡 25 格都應種下小麥，實際 " + wheat + " 格：" + text);
+		check(gateShut.get() && !text.contains("gate_open"), "種完柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "種完自己應在田外：" + text);
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:wheat[age=7] replace minecraft:wheat");
+		k.ctx.waitTicks(10);
+		int before = held(k, Items.WHEAT);
+		text = finishTask(k, 150, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		check(text.contains("crops=wheat:25") && !text.contains("gate_open"), "應收完 25 株小麥：" + text);
+		check(held(k, Items.WHEAT) >= before + 25, "每株至少掉 1 個小麥，應都撿到：" + text);
+		check(gateShut.get(), "收完柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "收完自己應在田外：" + text);
+		System.out.println("[ok] 柵欄圍起來的田從柵欄門進出種田與收成");
 	}
 
 	/**

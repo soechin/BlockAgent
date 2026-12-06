@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture;
  * harvest：收自己種的作物。耕地作物與地獄疙瘩成熟才挖、收完補種；西瓜/南瓜只採果實留藤蔓；
  * 甘蔗、竹子、仙人掌只挖底格上面那格(上面整段跟著斷)，留底格再長；甜莓叢右鍵採收，植株留著。
  * 所有權照帳本(docs/SPEC.md §2.2)：直立作物看自己種的底格，果實看相連的藤蔓，其他看那一格本身。
+ * 田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  */
 public final class HarvestTask extends Task {
 	/** 收法。 */
@@ -220,6 +221,7 @@ public final class HarvestTask extends Task {
 	private final ClientLevel level;
 	private final List<Target> targets;
 	private final boolean replant;
+	private final FenceRoute route;
 	private final Map<String, Integer> harvested = new TreeMap<>();
 	private final List<PlantLayout.Cell> skipped = new ArrayList<>();
 	private final List<PlantLayout.Cell> unplanted = new ArrayList<>();
@@ -234,11 +236,31 @@ public final class HarvestTask extends Task {
 	private Block harvestedCrop;
 	private CompletableFuture<OwnershipTracker.Confirmation> replantConfirmation;
 
-	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant) {
+	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
 		super(agent, "harvest");
 		this.level = level;
 		this.targets = List.copyOf(targets);
 		this.replant = replant;
+		this.route = new FenceRoute(this, level, fences);
+	}
+
+	/** 要找的圍欄：每株作物所在的那格(腳的高度)。 */
+	public static FenceRoute.Fences fences(ClientLevel level, List<Target> targets, BlockPos player) {
+		return FenceRoute.find(level, targets.stream().map(Target::pos).toList(), player);
+	}
+
+	@Override
+	protected void start(Minecraft mc) {
+		route.start(mc);
+	}
+
+	/** 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。 */
+	@Override
+	public void adjustBaritone(baritone.api.Settings s) {
+		if (route.fenced()) {
+			s.allowBreak.value = false;
+			s.allowPlace.value = false;
+		}
 	}
 
 	@Override
@@ -280,9 +302,9 @@ public final class HarvestTask extends Task {
 		phase = Phase.NEXT;
 	}
 
-	private void walkTo(Phase then) {
+	private void walkTo(Minecraft mc, Phase then) {
 		resetApproach();
-		path(new GoalNear(cur(), 2));
+		route.go(mc, new GoalNear(cur(), 2), cur());
 		afterWalk = then;
 		phase = Phase.WALK;
 		waitTicks = 0;
@@ -294,6 +316,10 @@ public final class HarvestTask extends Task {
 			fail(blockagent.mcp.ErrorCode.INTERRUPTED, "dimension changed");
 			return;
 		}
+		if (route.busy()) {
+			if (route.tick(mc) == PenDoor.Status.BLOCKED) fail(blockagent.mcp.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
+			return;
+		}
 		switch (phase) {
 			case NEXT -> {
 				if (++idx >= targets.size()) {
@@ -302,7 +328,7 @@ public final class HarvestTask extends Task {
 				}
 				waitTicks = 0;
 				if (Moves.canReach(mc.player, cur())) phase = Phase.ACT;
-				else walkTo(Phase.ACT);
+				else walkTo(mc, Phase.ACT);
 			}
 			case WALK -> {
 				trackApproach(mc, cur());
@@ -347,13 +373,22 @@ public final class HarvestTask extends Task {
 				phase = Phase.NEXT;
 			}
 			case DONE -> {
-				Kv kv = Kv.of().put("crops", Kv.counts(harvested)).putIf(replanted > 0, "replanted", replanted)
-					.putIf(!skipped.isEmpty(), "skipped", skipped.size());
-				PlantLayout.reasons(skipped).forEach(kv::put);
-				PlantLayout.reasons(unplanted).forEach(kv::put);
-				done(kv.toString());
+				switch (route.leave(mc)) {
+					case RUNNING -> {
+					}
+					case DONE -> done(summary());
+					case BLOCKED -> fail(blockagent.mcp.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
+				}
 			}
 		}
+	}
+
+	private String summary() {
+		Kv kv = Kv.of().put("crops", Kv.counts(harvested)).putIf(replanted > 0, "replanted", replanted)
+			.putIf(!skipped.isEmpty(), "skipped", skipped.size());
+		PlantLayout.reasons(skipped).forEach(kv::put);
+		PlantLayout.reasons(unplanted).forEach(kv::put);
+		return kv.add(route.report()).toString();
 	}
 
 	private void act(Minecraft mc) {
@@ -401,7 +436,7 @@ public final class HarvestTask extends Task {
 		waitTicks = 0;
 		phase = Phase.COLLECT;
 		if (target().way() == Way.BREAK) {
-			path(new GoalNear(cur(), 0));
+			route.go(mc, new GoalNear(cur(), 0), cur());
 			return;
 		}
 		List<Goal> sides = new ArrayList<>();
@@ -410,7 +445,7 @@ public final class HarvestTask extends Task {
 			if (mc.player.blockPosition().equals(side)) return;
 			sides.add(new GoalBlock(side));
 		}
-		path(new GoalComposite(sides.toArray(Goal[]::new)));
+		route.go(mc, new GoalComposite(sides.toArray(Goal[]::new)), base());
 	}
 
 	private boolean collected() {
@@ -458,7 +493,13 @@ public final class HarvestTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		Bari.stopAll();
+		route.stop(mc);
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
+	}
+
+	@Override
+	protected void onShiftTimers(long pausedTicks) {
+		route.shiftTimers(pausedTicks);
 	}
 
 	/**
@@ -468,6 +509,11 @@ public final class HarvestTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		waitTicks = 0;
+		if (route.busy()) {
+			// 穿過門後會接著走原本要去的地方
+			route.resume();
+			return;
+		}
 		if (idx < 0 || idx >= targets.size()) return;
 		switch (phase) {
 			case ACT, WALK, BREAKING, PICKING, COLLECT -> {
@@ -477,10 +523,10 @@ public final class HarvestTask extends Task {
 				if (Moves.canReach(mc.player, cur())) {
 					if (taken) startCollect(mc);
 					else phase = Phase.ACT;
-				} else walkTo(taken ? Phase.COLLECT : Phase.ACT);
+				} else walkTo(mc, taken ? Phase.COLLECT : Phase.ACT);
 			}
 			case REPLANT -> {
-				if (!Moves.canReach(mc.player, cur())) walkTo(Phase.REPLANT);
+				if (!Moves.canReach(mc.player, cur())) walkTo(mc, Phase.REPLANT);
 			}
 			default -> {
 			}

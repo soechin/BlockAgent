@@ -1643,8 +1643,9 @@ public final class Tools {
 						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("from", Fmt.pos(c1)).put("to", Fmt.pos(c2)).add(counts),
 							"no ripe crops you planted in this area", "wait for crops to grow, or check the area with inspect_area");
 					}
-					return a.tasks.start(new HarvestTask(a, mc.level, survey.targets(), g.bool("replant", true)), g.bool("replace", false),
-						Kv.of().put("ripe", survey.targets().size()).put("crops", Kv.counts(survey.crops())).add(counts).toString());
+					var fences = HarvestTask.fences(mc.level, survey.targets(), mc.player.blockPosition());
+					return a.tasks.start(new HarvestTask(a, mc.level, survey.targets(), g.bool("replant", true), fences), g.bool("replace", false),
+						Kv.of().put("ripe", survey.targets().size()).put("crops", Kv.counts(survey.crops())).add(counts).add(fences.report()).toString());
 				});
 			});
 		taskTool(t, a, "sleep", "Walk to a bed and sleep; night or thunderstorm only. Omit x,y,z to use the nearest free bed within "
@@ -3062,7 +3063,8 @@ public final class Tools {
 			.put("refill_from", water.refill() == null ? null : Fmt.pos(water.refill()))
 			.putIf(water.dry() > 0, "dry", water.dry()).put("dry_why", water.dryWhy())
 			.putIf(!survey.skipped().isEmpty(), "skipped", survey.skipped().size()).add(reasons);
-		return a.tasks.start(new FarmTask(a, mc.level, survey, water, seed), replace, pre.toString());
+		var fences = FarmTask.fences(mc.level, survey, mc.player.blockPosition());
+		return a.tasks.start(new FarmTask(a, mc.level, survey, water, seed, fences), replace, pre.add(fences.report()).toString());
 	}
 
 	/** plant：先排好要種的格子並回報略過原因；身上不夠就先種前面幾株(2x2 整組計)。 */
