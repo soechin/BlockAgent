@@ -22,6 +22,7 @@
     "MinecraftAccessor",
     "MinecraftMixin",
     "MouseHandlerMixin",
+    "MovementTraverseMixin",
     "PathExecutorMixin",
     "MultiPlayerGameModeInvoker",
     "MultiPlayerGameModeMixin",

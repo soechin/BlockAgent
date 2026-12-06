@@ -117,6 +117,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
+			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -1961,6 +1962,145 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(result.contains("torch_missing=" + blockagent.game.Fmt.pos(unlit)) && result.contains("torches_placed=1"),
 			"首個未插位置應可查，後一步應補插：" + result);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(next).is(Blocks.TORCH)), "後一步應有火把");
+	}
+
+	/**
+	 * 門口有壓力板時進出木門：
+	 * 1) 門內外都有壓力板時往返不按右鍵、門不開關錯亂，手上拿方塊也不誤放；
+	 * 2) 僅單側有壓力板時，無板側轉彎進門能對準手開、有板側靠壓力板免點擊通過；
+	 * 3) 人在門格凹入側遇到門關上時能從門內推開離開；
+	 * 4) 壓力板被掉落物持續供電卻遭手動關門(OPEN=false, POWERED=true)時，能改由手動開門通過。
+	 * 簡化：以 5×5×3 封閉橡木屋隔開內外，牆體不屬玩家所有以避免尋路破牆。
+	 */
+	private void gotoDoorWithPressurePlates(TestKit k, BlockPos c) {
+		BlockPos roomMin = c.offset(2, 0, -2);
+		BlockPos roomMax = c.offset(6, 3, 2);
+		BlockPos door = c.offset(2, 0, 0);
+		BlockPos outsidePlate = door.west();
+		BlockPos insidePlate = door.east();
+		BlockPos outside = door.west(4);
+		BlockPos inside = door.east(3);
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (BlockPos p : BlockPos.betweenClosed(roomMin, roomMax)) {
+				boolean wall = p.getX() == roomMin.getX() || p.getX() == roomMax.getX()
+					|| p.getZ() == roomMin.getZ() || p.getZ() == roomMax.getZ()
+					|| p.getY() == roomMax.getY();
+				lvl.setBlockAndUpdate(p, wall ? Blocks.OAK_PLANKS.defaultBlockState() : Blocks.AIR.defaultBlockState());
+			}
+			BlockState lower = Blocks.OAK_DOOR.defaultBlockState()
+				.setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.EAST)
+				.setValue(net.minecraft.world.level.block.DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			BlockState upper = lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF, DoubleBlockHalf.UPPER);
+			lvl.setBlock(door, lower, 2);
+			lvl.setBlock(door.above(), upper, 2);
+			lvl.setBlockAndUpdate(outsidePlate, Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
+			lvl.setBlockAndUpdate(insidePlate, Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
+		});
+		k.give("minecraft:oak_planks", 8);
+		k.cmd("tp @p " + TestKit.pos(outside));
+		k.ctx.waitTicks(10);
+
+		// 1) 內外皆有壓力板：往返各一趟，不搶按右鍵、門不來回開關、不誤放手上木板
+		for (int round = 1; round <= 2; round++) {
+			waitDoorClosed(k, door, "雙側壓力板第 " + round + " 趟前門應已關上");
+			BlockPos target = (round == 1) ? inside : outside;
+			int[] stats = walkThroughDoor(k, door, target);
+			check(k.myPos().distManhattan(target) <= 1, "雙側壓力板第 " + round + " 趟應到達目標：" + k.myPos());
+			check(stats[1] == 0, "雙側壓力板第 " + round + " 趟不應搶按右鍵：rightClicks=" + stats[1]);
+			check(stats[0] == 1, "雙側壓力板第 " + round + " 趟門應只開一次不來回開關：openChanges=" + stats[0]);
+		}
+		check(k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.OAK_PLANKS)) == 8,
+			"經過門口壓力板不應誤放手上方塊");
+
+		// 2) 僅門內有壓力板：門外轉彎進門須手開且不誤放，門內出來靠壓力板免按右鍵
+		k.setBlock(outsidePlate, Blocks.AIR.defaultBlockState());
+		waitDoorClosed(k, door, "單側壓力板進門前門應已關上");
+		k.cmd("tp @p " + TestKit.pos(door.offset(-2, 0, 2)));
+		k.ctx.waitTicks(6);
+		walkThroughDoor(k, door, inside);
+		check(k.myPos().distManhattan(inside) <= 1, "無壓力板側轉彎進門應到達屋內：" + k.myPos());
+		check(k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.OAK_PLANKS)) == 8,
+			"無壓力板側轉彎開門不應誤放手上方塊");
+
+		waitDoorClosed(k, door, "單側壓力板出門前門應已關上");
+		int[] outStats = walkThroughDoor(k, door, outside);
+		check(k.myPos().distManhattan(outside) <= 1, "門內壓力板出門應到達屋外：" + k.myPos());
+		check(outStats[1] == 0 && outStats[0] == 1,
+			"門內壓力板出門不應搶按右鍵：openChanges=" + outStats[0] + " rightClicks=" + outStats[1]);
+
+		// 3) 人已在門格凹入側(FACING=EAST 門板在西緣)且門關著：往西離開門格能主動開門不卡住
+		waitDoorClosed(k, door, "門格內出門前門應已關上");
+		k.cmd("tp @p " + (door.getX() + 0.65) + " " + door.getY() + " " + (door.getZ() + 0.5));
+		k.ctx.waitTicks(6);
+		walkThroughDoor(k, door, outside);
+		check(k.myPos().distManhattan(outside) <= 1, "門格凹入側遇到門關上應能開門脫出：" + k.myPos());
+
+		// 4) 壓力板被物品持續壓住供電但門遭手動關上(OPEN=false, POWERED=true)：能改由手動開門通過
+		k.setBlock(outsidePlate, Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			var item = new net.minecraft.world.entity.item.ItemEntity(lvl,
+				outsidePlate.getX() + 0.5, outsidePlate.getY() + 0.2, outsidePlate.getZ() + 0.5,
+				new ItemStack(Items.STICK));
+			item.setDeltaMovement(0, 0, 0);
+			item.setPickUpDelay(20 * 60);
+			lvl.addFreshEntity(item);
+		});
+		check(k.waitUntil(40, mc -> {
+			var ds = mc.level.getBlockState(door);
+			return ds.hasProperty(net.minecraft.world.level.block.DoorBlock.POWERED)
+				&& ds.getValue(net.minecraft.world.level.block.DoorBlock.POWERED)
+				&& ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+		}), "掉落物應觸發木壓力板並把門供電打開");
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			var ds = lvl.getBlockState(door);
+			((net.minecraft.world.level.block.DoorBlock) ds.getBlock()).setOpen(null, lvl, ds, door, false);
+		});
+		check(k.waitUntil(20, mc -> {
+			var ds = mc.level.getBlockState(door);
+			return ds.getValue(net.minecraft.world.level.block.DoorBlock.POWERED)
+				&& !ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+		}), "門應處於已供電但手動關上的狀態");
+		k.cmd("tp @p " + TestKit.pos(outside));
+		k.ctx.waitTicks(4);
+		walkThroughDoor(k, door, inside);
+		check(k.myPos().distManhattan(inside) <= 1, "已供電卻關著的門應改由手動開門通過：" + k.myPos());
+		System.out.println("[ok] 門口有壓力板時進出木門不搶按右鍵，單側/門內關門/已供電關門皆可通過");
+	}
+
+	private static void waitDoorClosed(TestKit k, BlockPos door, String msg) {
+		check(k.waitUntil(60, mc -> {
+			var ds = mc.level.getBlockState(door);
+			return ds.hasProperty(net.minecraft.world.level.block.DoorBlock.OPEN)
+				&& !ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+		}), msg);
+	}
+
+	/** 執行 goto 並回傳 [門開關切換次數, Baritone 按下 CLICK_RIGHT 的 tick 數]。 */
+	private static int[] walkThroughDoor(TestKit k, BlockPos door, BlockPos target) {
+		var started = k.ai.call(k.ctx, "goto", gotoArgs(target, 0));
+		check(started.ok(), "goto 啟動失敗：" + started.text());
+		int openChanges = 0;
+		boolean lastOpen = false;
+		int rightClicks = 0;
+		for (int t = 0; t < 20 * 12; t++) {
+			boolean[] st = k.ctx.computeOnClient(mc -> {
+				var ds = mc.level.getBlockState(door);
+				boolean open = ds.hasProperty(net.minecraft.world.level.block.DoorBlock.OPEN)
+					&& ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+				boolean rc = Bari.b().getInputOverrideHandler().isInputForcedDown(baritone.api.utils.input.Input.CLICK_RIGHT);
+				return new boolean[]{open, rc, k.agent().tasks.hasActiveTask()};
+			});
+			if (t > 0 && st[0] != lastOpen) openChanges++;
+			lastOpen = st[0];
+			if (st[1]) rightClicks++;
+			if (!st[2]) break;
+			k.ctx.waitTick();
+		}
+		k.ai.call(k.ctx, "stop");
+		return new int[]{openChanges, rightClicks};
 	}
 
 }
