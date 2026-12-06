@@ -7,6 +7,7 @@ import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.OwnershipTracker;
 import blockagent.game.RuleGuard;
@@ -97,7 +98,10 @@ public final class HarvestTask extends Task {
 	 * 在那之前附近看不到掉落物也可能只是伺服器還沒送到，不算撿完。
 	 */
 	static final int ITEM_PICKUP_DELAY_TICKS = 10;
-	/** 站在旁邊撿直立作物與甜莓最多 3 秒：撿拾範圍外的掉落物就留著，不為它再走一趟(經驗值)。 */
+	/**
+	 * 站在旁邊撿直立作物與甜莓最多 3 秒：過了撿拾延遲還在附近的掉落物是彈出撿拾範圍的，走到撿得到的位置去撿；
+	 * 3 秒夠走一兩格(經驗值)，再撿不到就留著。
+	 */
 	static final int SIDE_PICKUP_MAX_TICKS = 60;
 
 	/** 藤蔓掛果/採果在兩種方塊間互換。 */
@@ -231,6 +235,8 @@ public final class HarvestTask extends Task {
 	private int waitTicks;
 	/** 直立作物這次要斷掉的高度(含挖的那格)；撿東西時用來判斷整段斷完沒。 */
 	private int columnHeight;
+	/** 正在走過去撿的掉落物所在格；掉落物換格才重新尋路。 */
+	private BlockPos chasing;
 	private Block harvestedCrop;
 	private CompletableFuture<OwnershipTracker.Confirmation> replantConfirmation;
 
@@ -336,6 +342,7 @@ public final class HarvestTask extends Task {
 			case COLLECT -> {
 				waitTicks++;
 				if (collected()) finishOne();
+				else chaseDrop(mc);
 			}
 			case REPLANT -> replant(mc);
 			case CONFIRM_REPLANT -> {
@@ -399,6 +406,7 @@ public final class HarvestTask extends Task {
 	/** 開始撿掉落物：整株挖掉的走到那一格上；直立作物和甜莓叢站到植株旁邊(仙人掌、甜莓叢碰到會受傷)。 */
 	private void startCollect(Minecraft mc) {
 		waitTicks = 0;
+		chasing = null;
 		phase = Phase.COLLECT;
 		if (target().way() == Way.BREAK) {
 			path(new GoalNear(cur(), 0));
@@ -418,10 +426,31 @@ public final class HarvestTask extends Task {
 		if (target().way() == Way.COLUMN) {
 			for (int i = 0; i < columnHeight && columnGone; i++) columnGone = !level.getBlockState(cur().above(i)).is(harvestedCrop);
 		}
-		BlockPos b = base();
-		AABB around = new AABB(b.getX() - 1, b.getY(), b.getZ() - 1, b.getX() + 2, cur().getY() + columnHeight + 1, b.getZ() + 2);
-		boolean itemsNear = !level.getEntitiesOfClass(ItemEntity.class, around).isEmpty();
+		boolean itemsNear = !level.getEntitiesOfClass(ItemEntity.class, dropArea()).isEmpty();
 		return pickupDone(waitTicks, target().way() == Way.BREAK ? BREAK_PICKUP_TICKS : SIDE_PICKUP_MAX_TICKS, columnGone, itemsNear);
+	}
+
+	/** 這一株的掉落物會落在哪：植株與四周一格，從底格到斷掉那段的上面一格。 */
+	private AABB dropArea() {
+		BlockPos b = base();
+		return new AABB(b.getX() - 1, b.getY(), b.getZ() - 1, b.getX() + 2, cur().getY() + columnHeight + 1, b.getZ() + 2);
+	}
+
+	/**
+	 * 過了撿拾延遲還留在附近的掉落物，站在原地撿不到(例如往旁邊彈了一格多)：走到撿得到它的位置。
+	 * 不站碰到會受傷的格子(仙人掌旁、甜莓叢裡)，沒有這種位置就留著。一次追最近的一個，它換格才重新尋路；
+	 * 落地後還會在同一格裡滑，走到了(或尋路放棄)還沒撿到就照它現在的位置再找一次。
+	 */
+	private void chaseDrop(Minecraft mc) {
+		if (waitTicks <= ITEM_PICKUP_DELAY_TICKS) return;
+		ItemEntity nearest = null;
+		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, dropArea())) {
+			if (nearest == null || e.distanceToSqr(mc.player) < nearest.distanceToSqr(mc.player)) nearest = e;
+		}
+		if (nearest == null || Bari.busy() && nearest.blockPosition().equals(chasing)) return;
+		chasing = nearest.blockPosition();
+		Goal goal = Moves.pickupGoal(level, nearest, q -> !HazardScan.contactTouches(level, q));
+		if (goal != null && !goal.isInGoal(mc.player.blockPosition())) path(goal);
 	}
 
 	private void finishOne() {

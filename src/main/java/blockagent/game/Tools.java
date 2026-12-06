@@ -240,13 +240,15 @@ public final class Tools {
 			? a.events.awaitDelivery(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
 			: a.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
 		String text = a.recordEventDelivery(via, toolName, delivery);
-		if (taskOnly && !keepWaiting.getAsBoolean() && id > 0) {
+		// 任務可能在這幾行之間結束(client thread)：只讀一次，回「還在跑」或「結案」其中之一，不會兩個都漏掉
+		boolean running = taskOnly && keepWaiting.getAsBoolean();
+		if (taskOnly && !running && id > 0) {
 			String taskGroup = Long.toString(id);
 			boolean delivered = delivery.events().stream().anyMatch(e -> EventQueue.taskConclusion(e) && taskGroup.equals(e.group()));
 			var result = delivered ? null : a.tasks.result(id);
 			if (result != null) return text.isEmpty() ? "OK " + result.line() : "OK " + result.line() + "\n" + text;
 		}
-		if (taskOnly && keepWaiting.getAsBoolean()) {
+		if (running) {
 			String wait = waitRunningLine(task.name(), id, a.tasks.progressSnapshot(), text.isEmpty() ? sec : -1, a.reflexes.unstuckAttempts());
 			String hint = " | hint=wait_events task_only=true to keep waiting";
 			return text.isEmpty() ? wait + hint : text + "\n" + wait + hint;
