@@ -91,6 +91,9 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
+			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
+			arena.test("livestock_cull_keeps_breeders", this::livestockCullKeepsBreeders);
+			arena.test("livestock_no_gate", this::livestockNoGate);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
 			arena.test("tool_match_break", this::toolMatchBreak);
@@ -837,6 +840,100 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l && !l.isLeashed()),
 			"馴服的馬不該被牽：" + text);
 		System.out.println("[ok] herd 用拴繩把野馬綁上自己的柱子，不碰馴服的馬");
+	}
+
+	/** 內部 5x5 的圍欄(x=5..9、z=-2..2，相對 c)：柵欄圍在外圈，{@code gate} 為真時西邊正中(x=4、z=0)是柵欄門。 */
+	private static void fivePen(TestKit k, BlockPos c, boolean gate) {
+		int y = c.getY();
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 10) + " " + y + " " + (c.getZ() + 3) + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() + 5) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 2) + " minecraft:air");
+		if (gate) k.cmd("setblock " + TestKit.pos(c.offset(4, 0, 0)) + " minecraft:oak_fence_gate[facing=west]");
+	}
+
+	private static boolean inFivePen(net.minecraft.world.entity.Entity e, BlockPos c) {
+		BlockPos b = e.blockPosition();
+		return b.getX() >= c.getX() + 5 && b.getX() <= c.getX() + 9 && b.getZ() >= c.getZ() - 2 && b.getZ() <= c.getZ() + 2;
+	}
+
+	/**
+	 * livestock(action=shear)：5x5 圍欄中央的 3 隻羊，從門外斜對角開工：繞到門正前方開門進去、關門，剪完並撿起羊毛，
+	 * 出來後門關上，羊都還在裡面。簡化：柵欄與門不是自己放的(柵欄門照一般門使用)；附近沒有其他動物。
+	 */
+	private void livestockShearFiveByFive(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, -4)));
+		int[] ids = k.server.computeOnServer(s -> new int[]{
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(7, 0, 0), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(8, 0, -1), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(7, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
+		k.give("minecraft:shears", 1);
+		k.ctx.waitTicks(10);
+		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "shear",
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
+		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
+		check(wool >= 3, "每隻羊至少掉 1 塊羊毛，應都撿到(現有 " + wool + ")：" + text);
+		check(!text.contains("escaped=") && !text.contains("drops_left="), "不該有羊跑掉或漏撿：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		k.ctx.waitTicks(TestKit.ticks(5));
+		check(k.server.computeOnServer(s -> java.util.Arrays.stream(ids).allMatch(id -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh
+			&& sh.isSheared() && inFivePen(sh, c))), "3 隻羊都應剪過毛、還在圍欄裡");
+		System.out.println("[ok] livestock 進 5x5 圍欄剪羊毛並關門");
+	}
+
+	/**
+	 * livestock(action=cull count=2 keep=2)：圍欄裡擠著 4 頭成年牛和 1 頭小牛，只帶鐵劍：殺 2 頭並撿起牛肉，
+	 * 留下的 2 頭成年牛與小牛都沒被橫掃打傷、沒跑出去。簡化：柵欄與門不是自己放的；附近沒有其他動物。
+	 */
+	private void livestockCullKeepsBreeders(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
+		int[] ids = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			int[] out = new int[5];
+			for (int i = 0; i < 4; i++) {
+				out[i] = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(6 + i % 2, 0, i / 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId();
+			}
+			var calf = net.minecraft.world.entity.EntityTypes.COW.spawn(lvl, c.offset(7, 0, 1), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			calf.setAge(net.minecraft.world.entity.AgeableMob.BABY_START_AGE);
+			out[4] = calf.getId();
+			return out;
+		});
+		k.give("minecraft:iron_sword", 1);
+		k.ctx.waitTicks(10);
+		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "cull", "target", "cow", "count", 2, "keep", 2,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		check(text.contains("killed=2") && text.contains("adults_left=2") && text.contains("babies_left=1"), "應殺 2 頭、留 2 頭成年牛與小牛：" + text);
+		int beef = held(k, Items.BEEF);
+		check(beef >= 2, "每頭牛至少掉 1 塊生牛肉，應都撿到(現有 " + beef + ")：" + text);
+		check(k.server.computeOnServer(s -> {
+			int alive = 0;
+			for (int id : ids) {
+				if (!(s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.cow.Cow cow) || !cow.isAlive()) continue;
+				if (cow.getHealth() < cow.getMaxHealth() || !inFivePen(cow, c)) return false;
+				alive++;
+			}
+			return alive == 3;
+		}), "留下的 2 頭成年牛與小牛都應滿血、在圍欄裡：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		System.out.println("[ok] livestock 只殺 2 頭牛、不橫掃誤傷種畜與小牛");
+	}
+
+	/** livestock：圍欄沒有柵欄門而自己在外面，直接回 PATH_BLOCKED，不墊方塊翻進去。 */
+	private void livestockNoGate(TestKit k, BlockPos c) {
+		fivePen(k, c, false);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
+		k.server.runOnServer(s -> net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(7, 0, 0),
+			net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+		k.give("minecraft:iron_axe", 1);
+		k.ctx.waitTicks(10);
+		var r = k.ai.call(k.ctx, "livestock", args("action", "cull", "target", "cow", "keep", 0,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2))));
+		check(r.text().contains("ERR PATH_BLOCKED") && r.text().contains("no fence gate"), "沒有柵欄門應回 PATH_BLOCKED：" + r.text());
+		System.out.println("[ok] livestock 沒有柵欄門時不翻進圍欄");
 	}
 
 	/**

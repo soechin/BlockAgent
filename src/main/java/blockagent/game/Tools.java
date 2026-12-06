@@ -46,6 +46,7 @@ import blockagent.game.tasks.HuntTask;
 import blockagent.game.tasks.EyeThrowTask;
 import blockagent.game.tasks.ShootTask;
 import blockagent.game.tasks.LecternReadTask;
+import blockagent.game.tasks.LivestockTask;
 import blockagent.game.tasks.MineTask;
 import blockagent.game.tasks.MountTask;
 import blockagent.game.tasks.PlaceTask;
@@ -466,6 +467,59 @@ public final class Tools {
 		pre.put("candidates", s.candidates().size()).add(found).putIf(pen.gate() != null, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()))
 			.putIf(tie, "post", pen.post() == null ? null : Fmt.pos(pen.post()));
 		return a.tasks.start(new HerdTask(a, mc.level, type, pen, method, lure, count, tie, s.penned()), replace, pre.toString());
+	}
+
+	private static ToolResult livestock(Agent a, Minecraft mc, LivestockTask.Action action, String type, AreaInspection.Region region,
+										Integer count, int keep, boolean replace) {
+		LocalPlayer p = mc.player;
+		if (type.isEmpty() || type.equals("minecraft:")) throw new Args.BadArgument("target is required for action=cull");
+		Identifier id = Identifier.tryParse(type);
+		if (id == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(id)) throw new Args.BadArgument("unknown entity type: " + type);
+		if (action == LivestockTask.Action.SHEAR && !id.getPath().equals("sheep")) throw new Args.BadArgument("only sheep can be sheared");
+		String shortType = id.getPath();
+		BlockPos min = region.min(), max = region.max();
+		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
+		var box = new blockagent.core.HerdPlan.Pen(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
+		var middle = new net.minecraft.world.phys.Vec3((min.getX() + max.getX() + 1) / 2.0, min.getY(), (min.getZ() + max.getZ() + 1) / 2.0);
+		if (p.position().distanceTo(middle) > HerdTask.MAX_PEN_DISTANCE) {
+			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
+				"goto near the pen first");
+		}
+		HerdTask.Pen pen = HerdTask.inspect(a, mc.level, box, p.blockPosition());
+		BlockPos feet = p.blockPosition();
+		boolean inside = box.contains(feet.getX(), feet.getY(), feet.getZ());
+		if (!inside && pen.gate() == null) {
+			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "no fence gate on a side of the pen (corners do not count)",
+				"put a fence gate on a side of the pen to walk in and out");
+		}
+		if (!inside && pen.spot() == null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "nowhere to stand inside the pen",
+				"from/to must be the inside of the pen at standing height (one above the floor)");
+		}
+		LivestockTask.Census c = LivestockTask.census(mc, type, pen);
+		Kv pre = Kv.of().put("action", action.name().toLowerCase(java.util.Locale.ROOT)).put("target", shortType)
+			.put("adults", c.adults().size()).put("babies", c.babies().size());
+		int wanted;
+		if (action == LivestockTask.Action.CULL) {
+			wanted = count == null ? 1 : count;
+			if (blockagent.core.LivestockPlan.cullQuota(c.adults().size(), keep, wanted) == 0) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, pre.put("keep", keep).add(where), c.adults().isEmpty()
+						? "no adult " + shortType + " in the pen" : "only " + c.adults().size() + " adult " + shortType + " in the pen; keep=" + keep,
+					"breed them first (use_on_entity with their food), or lower keep");
+			}
+		} else {
+			if (c.shearable().isEmpty()) {
+				return ToolResult.error(ErrorCode.NOT_FOUND, pre.add(where), "no sheep with wool in the pen",
+					"sheared sheep regrow wool by eating grass; check back later");
+			}
+			if (Inv.countWithOffhand(p, Items.SHEARS) == 0) return missingItem(Items.SHEARS, 0, 1);
+			wanted = count == null ? c.shearable().size() : Math.min(count, c.shearable().size());
+			pre.put("with_wool", c.shearable().size());
+		}
+		var lure = c.adults().isEmpty() ? null : HerdTask.lure(c.adults().getFirst());
+		pre.putIf(!inside, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()));
+		return a.tasks.start(new LivestockTask(a, mc.level, type, pen, action, wanted, keep, lure, inside, LivestockTask.animalsInside(mc, pen)),
+			replace, pre.toString());
 	}
 
 	/** 交易的距離上限：村民會在村子裡走動，跟 smithing 找工作站一樣 32 格內。 */
@@ -1584,6 +1638,26 @@ public final class Tools {
 				boolean tie = g.bool("tie", false);
 				if (tie && method == HerdTask.Method.FOOD) throw new Args.BadArgument("tie=true needs method=lead");
 				return act(a, mc -> herd(a, mc, type, region, count, tie ? HerdTask.Method.LEAD : method, tie, g.bool("replace", false)));
+			});
+		taskTool(t, a, "livestock", "Work a batch of animals of one type inside a pen. action=cull kills adults for meat and leaves "
+				+ "keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand "
+				+ "next to the target (no sweep). action=shear shears every sheep with wool (needs shears). You enter through a fence "
+				+ "gate on the pen edge and close it behind you, pick up each animal's drops inside the pen, then walk out and close "
+				+ "the gate; started inside the pen, you stay inside. from/to = inside of the pen at the animals' standing height. "
+				+ "Reports killed or sheared, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
+			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear")
+				.string("target", "Animal type, e.g. cow; default sheep for shear", false)
+				.integer("count", "Default 1 for cull, all with wool for shear", false).range(1, HerdTask.MAX_COUNT)
+				.integer("keep", null, false).range(0, HerdTask.MAX_COUNT).def(blockagent.core.LivestockPlan.DEFAULT_KEEP),
+			args -> {
+				Args g = new Args(args);
+				var action = LivestockTask.Action.valueOf(g.str("action").toUpperCase(java.util.Locale.ROOT));
+				String type = norm(g.has("target") ? g.str("target") : action == LivestockTask.Action.SHEAR ? "sheep" : "");
+				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
+				region.volume(); // 太大的區域會卡住 client thread(H12)
+				Integer count = g.has("count") ? g.integer("count", 1, 1, HerdTask.MAX_COUNT) : null;
+				int keep = g.integer("keep", blockagent.core.LivestockPlan.DEFAULT_KEEP, 0, HerdTask.MAX_COUNT);
+				return act(a, mc -> livestock(a, mc, action, type, region, count, keep, g.bool("replace", false)));
 			});
 		taskTool(t, a, "mount", "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. "
 				+ "Tamed horses (anyone's, yours too), villagers and wandering traders are blocked.",

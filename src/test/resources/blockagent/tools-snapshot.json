@@ -1868,6 +1868,68 @@
     }
   },
   {
+    "name": "livestock",
+    "description": "Work a batch of animals of one type inside a pen. action\u003dcull kills adults for meat and leaves keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand next to the target (no sweep). action\u003dshear shears every sheep with wool (needs shears). You enter through a fence gate on the pen edge and close it behind you, pick up each animal\u0027s drops inside the pen, then walk out and close the gate; started inside the pen, you stay inside. from/to \u003d inside of the pen at the animals\u0027 standing height. Reports killed or sheared, picked, adults_left, babies_left, escaped, and drops_left for drops outside the pen or out of reach.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Corner \"x,y,z\""
+        },
+        "to": {
+          "type": "string",
+          "description": "Opposite corner \"x,y,z\", inclusive"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "cull",
+            "shear"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "description": "Animal type, e.g. cow; default sheep for shear"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Default 1 for cull, all with wool for shear",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "keep": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "default": 2
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "mount",
     "description": "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. Tamed horses (anyone\u0027s, yours too), villagers and wandering traders are blocked.",
     "inputSchema": {

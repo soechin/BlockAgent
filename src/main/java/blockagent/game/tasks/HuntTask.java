@@ -1,7 +1,6 @@
 package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -21,9 +20,11 @@ import java.util.Map;
 
 public final class HuntTask extends Task {
 	private static final int REPATH_INTERVAL = 5;
-	private static final int DROP_SPAWN_TICKS = 20;
+	/** 打倒(或剪下)後多久內在旁邊生成的物品算這一下的掉落物(1 秒；經驗值，涵蓋伺服器同步延遲)。 */
+	static final int DROP_SPAWN_TICKS = 20;
 	private static final int PICKUP_TIMEOUT_TICKS = 160;
-	private static final double DROP_RADIUS_SQUARED = 2.5 * 2.5;
+	/** 離目標多遠內生成的物品算牠的掉落物(格的平方；經驗值，原版掉落物生成時帶的初速飛不出這個範圍)。 */
+	static final double DROP_RADIUS_SQUARED = 2.5 * 2.5;
 
 	private final LivingEntity target;
 	private final String targetName;
@@ -35,7 +36,6 @@ public final class HuntTask extends Task {
 	private boolean dropsSeen;
 	private final LinkedHashMap<String, Integer> pickedUp = new LinkedHashMap<>();
 	private BlockPos destination;
-	private int destinationRange;
 	private long lastPathTick;
 	private long deathTick = -1;
 	private boolean attacked;
@@ -197,7 +197,7 @@ public final class HuntTask extends Task {
 			return;
 		}
 		releaseSwimKeys(mc);
-		moveTo(closest.blockPosition(), 0);
+		moveTo(closest.blockPosition(), Moves.pickupGoal(mc.level, closest));
 	}
 
 	private void holdSwimKeys(Minecraft mc, boolean forward) {
@@ -217,13 +217,13 @@ public final class HuntTask extends Task {
 		swimForwardHeld = false;
 	}
 
-	private void moveTo(BlockPos pos, int range) {
+	/** 走去撿 {@code pos} 那格的掉落物({@code goal} 是撿得到它的站位)。 */
+	private void moveTo(BlockPos pos, Goal goal) {
 		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		if (pos.equals(destination) && range == destinationRange && Bari.busy()) return;
+		if (pos.equals(destination) && Bari.busy()) return;
 		destination = pos;
-		destinationRange = range;
 		lastPathTick = agent.tick();
-		path(new GoalNear(pos, range));
+		path(goal);
 	}
 
 	private void stopMoving() {

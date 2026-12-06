@@ -38,7 +38,6 @@ import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
@@ -90,10 +89,6 @@ public final class HerdTask extends Task {
 	private static final int TIE_CONFIRM_TICKS = 40;
 	/** 撿解下來的拴繩最多花多久(5 秒；經驗值)。 */
 	private static final int COLLECT_MAX_TICKS = 100;
-	/** 關門前等擋在門口的動物讓開最多多久(2 秒；經驗值)，之後照關，原版會把牠推出門格。 */
-	private static final int GATE_CLEAR_MAX_TICKS = 40;
-	/** 按下柵欄門後等方塊更新多久(1 秒；經驗值)。 */
-	private static final int GATE_CONFIRM_TICKS = 20;
 	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：要帶的數量再加幾輪補跟丟的(經驗值)。 */
 	private static final int EXTRA_ROUNDS = 3;
 	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒，被引誘的動物每 tick 都在走(經驗值)。 */
@@ -608,7 +603,7 @@ public final class HerdTask extends Task {
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
 		if (gateClicked != null) {
-			if (isOpen(g) && agent.tick() - actedAt <= GATE_CONFIRM_TICKS) return;
+			if (isOpen(g) && agent.tick() - actedAt <= PenGate.CONFIRM_TICKS) return;
 			gateClicked = null;
 			enter(isOpen(g) ? Phase.EXIT : Phase.WITHDRAW);
 			if (phase == Phase.EXIT) putLureAway(mc);
@@ -618,14 +613,13 @@ public final class HerdTask extends Task {
 			enter(Phase.WITHDRAW);
 			return;
 		}
-		if (!Moves.canReach(p, g) || p.getBoundingBox().intersects(new AABB(g))) {
+		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
 			putLureAway(mc);
 			return;
 		}
 		stopWalking();
-		boolean blocked = !mc.level.getEntities(p, closedPanel(g), e -> e instanceof Animal && e.isAlive()).isEmpty();
-		if (blocked && phaseTicks <= GATE_CLEAR_MAX_TICKS) return;
-		Moves.useOn(mc, g, Moves.faceToward(p, g));
+		if (PenGate.panelBlocked(mc, g) && phaseTicks <= PenGate.CLEAR_MAX_TICKS) return;
+		PenGate.click(mc, g);
 		gateClicked = g;
 		actedAt = agent.tick();
 	}
@@ -854,11 +848,11 @@ public final class HerdTask extends Task {
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
 		if (isOpen(g) || !level.getBlockState(g).is(BlockTags.FENCE_GATES) || !Moves.canReach(p, g)
-			|| agent.tick() - gateOpenedAt <= GATE_CONFIRM_TICKS) {
+			|| agent.tick() - gateOpenedAt <= PenGate.CONFIRM_TICKS) {
 			return false;
 		}
 		stopWalking();
-		Moves.useOn(mc, g, Moves.faceToward(p, g));
+		PenGate.click(mc, g);
 		gateOpenedAt = agent.tick();
 		return true;
 	}
@@ -867,7 +861,7 @@ public final class HerdTask extends Task {
 	private void close(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (gateClicked != null) {
-			if (!isOpen(gateClicked) || agent.tick() - actedAt > GATE_CONFIRM_TICKS) {
+			if (!isOpen(gateClicked) || agent.tick() - actedAt > PenGate.CONFIRM_TICKS) {
 				if (isOpen(gateClicked)) stuckGates.add(gateClicked);
 				gateClicked = null;
 				markProgress();
@@ -882,33 +876,22 @@ public final class HerdTask extends Task {
 		}
 		// 站在門那一格關門會把自己卡在門裡，先退到門外那格
 		// 身體還碰到門那格就先退開：關上後站在門格裡，Baritone 不會開自己腳下的門，下一輪就走不進去(gametest 實測)
-		boolean inGate = p.getBoundingBox().intersects(new AABB(g));
+		boolean inGate = PenGate.standingIn(p, g);
 		if (!Moves.canReach(p, g) || inGate) {
 			int[] out = pen.box().outward(g.getX(), g.getY(), g.getZ());
 			int back = inGate && p.blockPosition().equals(g.offset(out[0], 0, out[1])) ? 2 : 1;
 			if (!walk(g.offset(out[0] * back, 0, out[1] * back), 0)) stuckGates.add(g);
 			return;
 		}
-		AABB panel = closedPanel(g);
 		stopWalking();
-		boolean blocked = !mc.level.getEntities(p, panel, e -> e instanceof Animal && e.isAlive()).isEmpty();
-		if (blocked && phaseTicks <= GATE_CLEAR_MAX_TICKS) return;
-		Moves.useOn(mc, g, Moves.faceToward(p, g));
+		if (PenGate.panelBlocked(mc, g) && phaseTicks <= PenGate.CLEAR_MAX_TICKS) return;
+		PenGate.click(mc, g);
 		gateClicked = g;
 		actedAt = agent.tick();
 	}
 
-	/** 柵欄門關上後的碰撞範圍(門板那一條)，不是整格：只有擋在這條上的動物會被門夾到。 */
-	private AABB closedPanel(BlockPos g) {
-		BlockState st = level.getBlockState(g);
-		if (!st.is(BlockTags.FENCE_GATES)) return new AABB(g);
-		var shape = st.setValue(FenceGateBlock.OPEN, false).getCollisionShape(level, g);
-		return shape.isEmpty() ? new AABB(g) : shape.bounds().move(g);
-	}
-
 	private boolean isOpen(BlockPos g) {
-		BlockState st = level.getBlockState(g);
-		return st.is(BlockTags.FENCE_GATES) && st.getValue(FenceGateBlock.OPEN);
+		return PenGate.isOpen(level, g);
 	}
 
 	private int tiedCount() {

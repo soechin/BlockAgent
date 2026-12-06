@@ -176,6 +176,8 @@ public final class OwnershipTracker {
 		if (e instanceof ItemEntity item) {
 			if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemSpawn(item);
 			if (agent.tasks.current() instanceof blockagent.game.tasks.BarterTask barter) barter.onItemSpawn(item);
+			if (agent.tasks.current() instanceof blockagent.game.tasks.LivestockTask livestock) livestock.onItemSpawn(item);
+			if (agent.tasks.current() instanceof blockagent.game.tasks.UseEntityTask use) use.onItemSpawn(item);
 			agent.reflexes.onItemSpawn(item);
 		}
 	}
@@ -188,6 +190,8 @@ public final class OwnershipTracker {
 		int n = Math.max(1, amount);
 		if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemPickedUp(ie, n);
 		if (agent.tasks.current() instanceof blockagent.game.tasks.BarterTask barter) barter.onItemPickedUp(ie, n);
+		if (agent.tasks.current() instanceof blockagent.game.tasks.LivestockTask livestock) livestock.onItemPickedUp(ie, n);
+		if (agent.tasks.current() instanceof blockagent.game.tasks.UseEntityTask use) use.onItemPickedUp(ie, n);
 		agent.reflexes.onItemPickedUp(ie, n);
 	}
 
