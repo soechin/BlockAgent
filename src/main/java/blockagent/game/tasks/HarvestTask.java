@@ -474,7 +474,7 @@ public final class HarvestTask extends Task {
 	/**
 	 * 過了撿拾延遲還留在附近的掉落物，站在原地撿不到(例如往旁邊彈了一格多)：走到撿得到它的位置。
 	 * 不站碰到會受傷的格子(仙人掌旁、甜莓叢裡)，沒有這種位置就留著。一次追最近的一個，它換格才重新尋路；
-	 * 落地後還會在同一格裡滑，走到了(或尋路放棄)還沒撿到就照它現在的位置再找一次。
+	 * 落地後還會在同一格裡滑，走到了(或尋路放棄)還沒撿到就照它現在的位置再找一次。彈到柵欄另一邊的從柵欄門繞過去({@link FenceRoute})。
 	 */
 	private void chaseDrop(Minecraft mc) {
 		if (waitTicks <= ITEM_PICKUP_DELAY_TICKS) return;
@@ -485,7 +485,7 @@ public final class HarvestTask extends Task {
 		if (nearest == null || Bari.busy() && nearest.blockPosition().equals(chasing)) return;
 		chasing = nearest.blockPosition();
 		Goal goal = Moves.pickupGoal(level, nearest, q -> !HazardScan.contactTouches(level, q));
-		if (goal != null && !goal.isInGoal(mc.player.blockPosition())) path(goal);
+		if (goal != null && !goal.isInGoal(mc.player.blockPosition())) route.go(mc, goal, chasing);
 	}
 
 	private void finishOne() {
