@@ -10,10 +10,10 @@
 - **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)。啟動時驗證 `CalculationContext`、`BuilderProcess`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
-  - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `16.0`。
+  - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `65.0`、`blockPlacementPenalty` = `68.0`。
   - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`exploreForBlocks`/`buildInLayers`/`layerOrder`/`maxFallHeightNoWater`)依 `Task.adjustBaritone` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。
 - **尋路與工具 Mixin**：
-  - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有非天然方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
+  - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有正式放置方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
   - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
   - `ToolSetMixin`：僅在 `RUNNING` 時介入選工具，預設保護珍貴與附魔工具不拿去挖普通開路方塊(`tool_match` 僅套用於目標方塊)。
 
@@ -42,7 +42,7 @@
    - **維度特例**：地獄的 `nether_wart`，終界的 `iron_bars`(水晶籠子)、`chorus_plant`、`chorus_flower` 算天然；終界城與終界船的方塊(紫珀塊、終界石磚、終界燭等)照要塞維持人造。
    - **門框保護**：任一面緊貼 `nether_portal` 的黑曜石不算天然；尋路與脫困連自有門框也不拆。
 3. 其他(他人或自然生成之人造方塊)→ 拒絕(`RULE_PROTECTED_BLOCK`)。
-4. **所有權帳本**(`ownership.json`，以 `(維度, 座標)` 為鍵、原子寫入)：一般放置與帳本共用伺服器確認：送出後 100 client tick 內收到同種方塊更新才確認(含第 100 tick；客戶端有預測的格子以伺服器 ack 結算時的最終狀態為準，中途收到的舊狀態不算；門、高植物、床的另一格也由伺服器更新確認)。同種且未逾期的 pending 放置供自家墊腳暫時放行；被他人換成其他方塊即失效。
+4. **所有權帳本**(`ownership.json`，以 `(維度, 座標)` 為鍵、原子寫入)：一般放置與帳本共用伺服器確認：送出後 100 client tick 內收到同種方塊更新才確認(含第 100 tick；客戶端有預測的格子以伺服器 ack 結算時的最終狀態為準，中途收到的舊狀態不算；門、高植物、床的另一格也由伺服器更新確認)。同種且未逾期的 pending 放置供自家墊腳暫時放行；被他人換成其他方塊即失效。帳本區分尋路墊腳(`Bari.placingForPath`)與正式放置：尋路可拆掉自己墊腳放下的方塊與未入帳的天然方塊，禁拆自有正式放置方塊(含天然材質建材)。
 5. **已知限制**：別人用天然方塊蓋的東西分辨不出來(地獄疙瘩、終界鐵柵欄與紫頌植物亦有相同代價)；使用者用同一帳號親手放的方塊也會被記成自己的。
 
 ### 2.3 放置、工具轉換與生火

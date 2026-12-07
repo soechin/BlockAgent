@@ -485,7 +485,57 @@ class CoreLogicTest {
 		long p = OwnershipLedger.pack(1, 64, -2);
 		assertTrue(l.isOwned(OW, p));
 		assertFalse(l.isOwned(NETHER, p));
+		assertFalse(l.isPathScaffold(OW, p), "舊格式一律視為正式放置");
 		assertTrue(l.toJson().has("dims"), "存回去是新格式");
+	}
+
+	/** R89：區分尋路墊腳與正式放置，保存與重載維持分類。 */
+	@Test
+	void ledgerDistinguishesPathScaffoldFromFormalAndPersistsIt() {
+		OwnershipLedger l = new OwnershipLedger();
+		long formal = OwnershipLedger.pack(4, 65, 8);
+		long scaffold = OwnershipLedger.pack(5, 65, 8);
+
+		// 正式放置：待確認時 isPendingFormal=true，確認後 isOwned=true 且 isPathScaffold=false
+		l.expectPlacement(OW, formal, "minecraft:amethyst_block", 10, false);
+		assertTrue(l.isPendingFormal(OW, formal, "minecraft:amethyst_block", 12));
+		assertFalse(l.isPendingFormal(OW, formal, "minecraft:dirt", 12));
+		assertFalse(l.isPendingFormal(OW, formal, "minecraft:amethyst_block", 10 + OwnershipLedger.CONFIRM_TICKS + 1));
+		assertTrue(l.onBlockUpdate(OW, formal, "minecraft:amethyst_block", false, 12, true));
+		assertTrue(l.isOwned(OW, formal));
+		assertFalse(l.isPathScaffold(OW, formal));
+		assertFalse(l.isPendingFormal(OW, formal, "minecraft:amethyst_block", 12));
+
+		// 尋路墊腳：待確認時 isPendingFormal=false，確認後 isOwned=true 且 isPathScaffold=true
+		l.expectPlacement(OW, scaffold, "minecraft:dirt", 20, true);
+		assertFalse(l.isPendingFormal(OW, scaffold, "minecraft:dirt", 21));
+		assertTrue(l.onBlockUpdate(OW, scaffold, "minecraft:dirt", false, 21, true));
+		assertTrue(l.isOwned(OW, scaffold));
+		assertTrue(l.isPathScaffold(OW, scaffold));
+
+		// 存檔與重載維持分類，正式放置不寫多餘第 5 欄
+		var json = l.toJson();
+		var entries = json.getAsJsonObject("dims").getAsJsonArray(OW);
+		for (var el : entries) {
+			var arr = el.getAsJsonArray();
+			if (arr.get(0).getAsInt() == 4) assertEquals(4, arr.size(), "正式放置維持 4 欄相容格式");
+			else assertTrue(arr.size() == 5 && arr.get(4).getAsBoolean(), "尋路墊腳應保留第 5 欄 true");
+		}
+		OwnershipLedger reloaded = new OwnershipLedger();
+		reloaded.loadJson(json);
+		assertTrue(reloaded.isOwned(OW, formal));
+		assertFalse(reloaded.isPathScaffold(OW, formal));
+		assertTrue(reloaded.isOwned(OW, scaffold));
+		assertTrue(reloaded.isPathScaffold(OW, scaffold));
+
+		// 拆掉墊腳再正式放置同格，應改為正式放置
+		reloaded.onSelfBroke(OW, scaffold);
+		assertFalse(reloaded.isOwned(OW, scaffold));
+		assertFalse(reloaded.isPathScaffold(OW, scaffold));
+		reloaded.expectPlacement(OW, scaffold, "minecraft:tuff", 30, false);
+		assertTrue(reloaded.onBlockUpdate(OW, scaffold, "minecraft:tuff", false, 31, true));
+		assertTrue(reloaded.isOwned(OW, scaffold));
+		assertFalse(reloaded.isPathScaffold(OW, scaffold));
 	}
 
 	// ---- 世界鍵(S4.8) ----

@@ -9,9 +9,7 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 優先 | R89 | Baritone 尋路會挖穿天然材質的自有屋牆(如紫水晶/凝灰岩)，且有城門仍愛疊土翻牆。 |
 | 優先 | R91 | `mine` 砍高大茂密樹常留浮空樹幹並卡死 `PATH_BLOCKED`，掉落物也常卡在樹葉上。 |
-| 優先 | R92 | `build_wall` 只填空氣格，有地形起伏時會把泥土夾進城牆裡。 |
 | 優先 | R76 | Claude 自動壓縮後回覆幾乎全轉英文，不符合提示詞要求的繁體中文。 |
 | 優先 | R77 | 烈焰使者在高處時持盾仍持續受傷，打生怪磚會陣亡。 |
 | 優先 | R79 | 地上的單格小火會觸發躲避，反覆打斷自衛與任務(與 R77 一起處理)。 |
@@ -74,11 +72,6 @@
 
 ## 基地發展(生存前中期)
 
-- [ ] **R89. 尋路挖穿自有天然材質屋牆且頻繁疊土翻城牆**
-  - **位置** `OwnershipLedger`、`OwnershipTracker`、`RuleGuard.canPathBreak`、`Bari`(`applySettings`、`enforceSettings`、`placingForPath`)
-  - **現況** `RuleGuard.canPathBreak` 結尾對天然方塊直接回 `true`，導致以紫水晶、凝灰岩、原木等天然材質蓋的自有建築(即使已記在所有權帳本)仍會在遇阻(如無法開啟的鐵門)時被 Baritone 挖穿；另 `Bari` 未覆寫 `blockPlacementPenalty`(維持預設 20.0 tick)，疊 4–5 塊土翻越城牆的成本低於繞行 20+ 格去走城門，造成城內外出頻繁亂疊土柱。
-  - **待辦** 在 `OwnershipLedger` 依 `Bari.placingForPath()` 區分「尋路墊腳」與「正式放置」方塊，讓 `canPathBreak` 禁拆非墊腳的自有方塊(進行中 `BuildTask` 清場格除外)同時仍允許尋路拆掉墊腳土塊；將 `blockPlacementPenalty` 調高至 60.0–80.0 區間(保持高於 `blockBreakAdditionalPenalty`)，讓有城門時優先走門、無路可走時仍可墊腳，並補單元與遊戲測試。
-
 - [ ] **R90. 尋路支援附紅石開關的鐵門**
   - **位置** `DoorwayPolicy.decide`、`MovementTraverseMixin`、Baritone 尋路門成本計算
   - **現況** `DoorwayPolicy.decide` 對 `!canOpenByHand` 一律回 `PASS`，且 Baritone 預設不將關著的鐵門視為可通行格，導致門口裝有壓力板或按鈕/拉桿的鐵門無法通行。
@@ -89,11 +82,6 @@
   - **位置** `MineTask`、掉落物撿取邏輯
   - **現況** `mine` 直接將原木目標交給 Baritone `MineProcess`，面對高樹(如白楊樹)時常只砍下半截留下浮空樹幹，後續又選中懸空原木反覆 `PATH_BLOCKED`；高處原木砍下後也容易卡在樹葉上無法撿取，迫使 AI 用 `build_blueprint` 搭臨時階梯並逐格敲葉子。
   - **待辦** 目標為原木(`#logs`)時改為整棵樹由下往上清理：找接地樹幹砍完可及範圍，上方仍有連通原木時自動 1×1 墊腳清完再拆回墊塊(不留浮空樹幹)；撿掉落物時若目標物品停在上方且正下方為 `#leaves`，主動敲掉托住它的樹葉格；補高樹砍伐與撿取遊戲測試。
-
-- [ ] **R92. `build_wall` 只填空氣格導致城牆夾雜天然泥土**
-  - **位置** `Tools`(`build_wall`)、`BuildPreflight`
-  - **現況** `build_blueprint` 與 `build_house` 會自動由上往下清理擋路的天然方塊再砌建材，唯獨 `build_wall` 走 `!design.blueprint()` 分支只填空氣與花草，在有地形起伏處蓋城牆會把泥土/草方塊夾進牆面，被迫額外分層 `clear_area` 重砌。
-  - **待辦** 替 `build_wall` 加上 `clear_natural` 選填參數(建議預設 `true`，複用 `BuildPreflight` 現有天然方塊清場規則，仍嚴格保護人造與他人方塊；填坑不挖地時可傳 `false`)，並補對應測試。
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`

@@ -30,8 +30,9 @@ public abstract class CalculationContextMixin {
 	@Inject(method = "costOfPlacingAt", at = @At("HEAD"), cancellable = true, remap = false)
 	private void blockagent$preserveDoorway(int x, int y, int z, BlockState current, CallbackInfoReturnable<Double> cir) {
 		Agent a = Agent.get();
-		// 門口和藍圖設計裡的格子都不准拿來墊腳(S4.8c；M14：原本只擋門口)
-		if (a != null && a.tasks.build() instanceof BuildTask build && build.forbidsScaffold(x, y, z)) {
+		// 門口和藍圖設計裡的格子都不准拿來墊腳(S4.8c；M14)；一般尋路連預計要蓋方塊的目標格也禁止墊腳(R92)
+		boolean builder = getClass().getName().endsWith("BuilderCalculationContext");
+		if (a != null && a.tasks.build() instanceof BuildTask build && build.forbidsScaffold(x, y, z, builder)) {
 			cir.setReturnValue(baritone.api.pathing.movement.ActionCosts.COST_INF);
 		}
 	}

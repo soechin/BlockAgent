@@ -185,18 +185,33 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * Baritone 尋路時這格能不能順手拆掉(R5)：canBreak 必須放行，而且非天然的自有建築方塊
-	 * (木板、圓石、門、床、箱子、熔爐等)一律不准尋路拆毀，除非是進行中 BuildTask 正要清除的格子。
-	 * 主動拆除(break_block、demolish、clear_area)不走尋路，不受影響。Baritone 尋路執行緒會呼叫，只讀執行緒安全的資料。
+	 * Baritone 尋路時這格能不能順手拆掉：`canBreak` 必須放行，且所有正式放置的自有方塊(含紫水晶、凝灰岩、原木等
+	 * 天然材質建材)一律不准尋路拆毀，除非是進行中 {@link BuildTask} 正要清除的格子；尋路墊腳放置的方塊與未入帳的
+	 * 天然方塊則可拆。主動拆除({@code break_block}、{@code demolish}、{@code clear_area})不走尋路，不受影響。
+	 * Baritone 尋路執行緒會呼叫，只讀執行緒安全的資料。
 	 */
 	public boolean canPathBreak(int x, int y, int z, BlockState state) {
 		if (state.isAir()) return true;
 		if (!canBreak(x, y, z, state).allowed()) return false;
 		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
 		var t = agent.tasks.current();
-		if (agent.tasks.build() instanceof BuildTask build && build.isClearing(x, y, z)) return true;
-		if (t instanceof blockagent.game.tasks.MineTask mine && mine.isMineTarget(state)) return true;
-		return isNatural(state);
+		boolean buildClearing = agent.tasks.build() instanceof BuildTask build && build.isClearing(x, y, z);
+		String dim = currentDim();
+		long pos = OwnershipLedger.pack(x, y, z);
+		boolean owned = isOwned(dim, pos, state);
+		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
+		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
+		boolean mineTarget = t instanceof blockagent.game.tasks.MineTask mine && mine.isMineTarget(state);
+		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
+	}
+
+	/** 純邏輯：尋路能否順手拆除此非空氣且通過 {@code canBreak} 的方塊(不含傳送門框)。 */
+	static boolean allowPathBreak(boolean buildClearing, boolean owned, boolean pathScaffold,
+								  boolean pendingFormal, boolean mineTarget, boolean natural) {
+		if (buildClearing) return true;
+		if (owned) return pathScaffold;
+		if (pendingFormal) return false;
+		return mineTarget || natural;
 	}
 
 	/** S7.3b：放置的目標格是空氣或可替換方塊才行；會覆蓋其他方塊的，比照破壞判斷。 */

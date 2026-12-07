@@ -87,6 +87,14 @@ public class RulesGameTest implements FabricClientGameTest {
 				k.start();
 				pathKeepsOwnWall(k, c);
 			});
+			arena.test("path_keeps_own_natural_wall", (k, c) -> {
+				k.start();
+				pathKeepsOwnNaturalWall(k, c);
+			});
+			arena.test("path_prefers_gate_over_pillaring_and_tracks_scaffold", (k, c) -> {
+				k.start();
+				pathPrefersGateOverPillaringAndTracksScaffold(k, c);
+			});
 			arena.test("leash_knot_protects_pets", (k, c) -> {
 				k.start();
 				leashKnotProtectsPets(k, c, ming);
@@ -544,6 +552,199 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自己的木板：" + brText);
 
 		System.out.println("[ok] 尋路不拆自己的牆，break_block 還能拆");
+	}
+
+	/**
+	 * 以天然材質(紫水晶塊、凝灰岩、原木)正式蓋成的屋牆與鐵門，尋路遇阻時不可挖穿，但 break_block 仍可主動拆(R89)。
+	 * 簡化：於平地以 place_block 蓋出 3×3 有頂小屋並裝上無開關鐵門。
+	 */
+	private void pathKeepsOwnNaturalWall(TestKit k, BlockPos c) {
+		k.give("minecraft:amethyst_block", 4);
+		k.give("minecraft:oak_log", 4);
+		k.give("minecraft:tuff", 16);
+		k.give("minecraft:iron_door", 1);
+		k.give("minecraft:diamond_pickaxe", 1);
+		k.give("minecraft:diamond_axe", 1);
+		k.ctx.waitTicks(5);
+
+		// 3×3 封頂小屋：x = c+2..c+4, z = c-1..c+1, y..y+2；門口在 (c+2, y, c)
+		List<BlockPos> roomBlocks = new java.util.ArrayList<>();
+		for (int dy = 0; dy < 2; dy++) {
+			for (int dx = 2; dx <= 4; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 3 && dz == 0) continue; // 屋內空間
+					if (dx == 2 && dz == 0) continue; // 鐵門位置最後放
+					String item = dx == 2 ? "amethyst_block" : dx == 3 ? "oak_log" : "tuff";
+					BlockPos wp = c.offset(dx, dy, dz);
+					var pr = k.ai.call(k.ctx, "place_block", args("item", item, "x", wp.getX(), "y", wp.getY(), "z", wp.getZ()));
+					check(pr.ok(), "放置自有天然建材牆失敗：" + item + " at " + wp + " -> " + pr.text());
+					roomBlocks.add(wp);
+				}
+			}
+		}
+		for (int dx = 2; dx <= 4; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				BlockPos rp = c.offset(dx, 2, dz);
+				var pr = k.ai.call(k.ctx, "place_block", args("item", "tuff", "x", rp.getX(), "y", rp.getY(), "z", rp.getZ()));
+				check(pr.ok(), "放置凝灰岩屋頂失敗：" + rp + " -> " + pr.text());
+				roomBlocks.add(rp);
+			}
+		}
+		BlockPos doorPos = c.offset(2, 0, 0);
+		var doorRes = k.ai.call(k.ctx, "place_block", args("item", "iron_door", "x", doorPos.getX(), "y", doorPos.getY(), "z", doorPos.getZ()));
+		check(doorRes.ok(), "放置鐵門失敗：" + doorRes.text());
+		k.ctx.waitTicks(5);
+
+		BlockPos inside = c.offset(3, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", args("x", inside.getX(), "y", inside.getY(), "z", inside.getZ()));
+		String goText = go.text();
+		if (go.ok() && !goText.contains("task_failed:") && !goText.contains("task_done:")) {
+			goText += "\n" + k.eventsUntil("task_", 25);
+		}
+		check(!go.ok() || goText.contains("task_failed:") && goText.contains("PATH_BLOCKED"),
+			"無開關鐵門與自有天然材質牆應擋住 goto 回 PATH_BLOCKED：" + goText);
+
+		boolean intact = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			if (!lvl.getBlockState(doorPos).is(Blocks.IRON_DOOR) || !lvl.getBlockState(doorPos.above()).is(Blocks.IRON_DOOR)) return false;
+			for (BlockPos bp : roomBlocks) {
+				if (lvl.getBlockState(bp).isAir()) return false;
+			}
+			return true;
+		});
+		check(intact, "Baritone 尋路挖穿了自己的紫水晶/凝灰岩/原木屋牆");
+
+		BlockPos breakTarget = c.offset(2, 0, -1);
+		var br = k.ai.call(k.ctx, "break_block", args("x", breakTarget.getX(), "y", breakTarget.getY(), "z", breakTarget.getZ()));
+		String brText = br.text().contains("task_done:") ? br.text() : br.text() + "\n" + k.eventsUntil("task_", 20);
+		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自有紫水晶牆：" + brText);
+
+		System.out.println("[ok] 尋路不拆自有紫水晶/凝灰岩/原木屋牆，break_block 仍可拆");
+	}
+
+	/**
+	 * 1) 有 4 格高圍牆與城門繞行路時，尋路優先走門而不是疊土翻牆(blockPlacementPenalty)；
+	 * 2) 無門封閉深坑時仍可疊土脫困，且疊出的墊腳土塊記為尋路墊腳，後續尋路可拆但正式牆體仍禁拆(R89)。
+	 * 簡化：圍牆以指令放置並用 markOwned 記為自有正式方塊，以聚焦測試 Baritone 尋路成本與墊腳帳本追蹤。
+	 */
+	private void pathPrefersGateOverPillaringAndTracksScaffold(TestKit k, BlockPos c) {
+		// 1) 4 格高封閉圍院(x=c-12..c+12, z=c-4..c+2)，僅東南側 x=c+10..c+11 開門洞
+		List<BlockPos> wallCells = new java.util.ArrayList<>();
+		for (int dy = 0; dy < 4; dy++) {
+			for (int dx = -12; dx <= 12; dx++) {
+				for (int dz = -4; dz <= 2; dz++) {
+					boolean perimeter = dx == -12 || dx == 12 || dz == -4 || dz == 2;
+					if (!perimeter) continue;
+					boolean gate = dz == 2 && (dx == 10 || dx == 11) && dy < 3;
+					if (gate) continue;
+					BlockPos wp = c.offset(dx, dy, dz);
+					k.setBlock(wp, Blocks.TUFF.defaultBlockState());
+					wallCells.add(wp);
+				}
+			}
+		}
+		k.give("minecraft:dirt", 64);
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getBlockState(c.offset(12, 3, 2)).is(Blocks.TUFF)), "圍院牆體應同步");
+		k.ctx.runOnClient(mc -> {
+			for (BlockPos wp : wallCells) k.agent().tracker.markOwned(wp, mc.level.getBlockState(wp));
+		});
+		k.cmd("tp @p " + TestKit.pos(c.offset(-10, 0, 0)));
+		k.ctx.waitTicks(5);
+
+		BlockPos outside = c.offset(-10, 0, 4);
+		String gateGo = TestKit.finishTask(k, 35, k.ai.call(k.ctx, "goto",
+			args("x", outside.getX(), "y", outside.getY(), "z", outside.getZ())));
+		check(gateGo.contains("task_done: task=goto"), "有城門時應順利走門繞出圍院：" + gateGo);
+		int dirtLeft = k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.DIRT));
+		check(dirtLeft == 64, "有城門繞行時不應疊土翻牆，剩餘泥土=" + dirtLeft);
+
+		// 2) 無門的 1×1、3 格高封閉井(x=c, z=c+7, y..y+2)，確認無路時仍可疊土爬出且墊腳進帳本標記為 pathScaffold
+		BlockPos pitCenter = c.offset(0, 0, 7);
+		List<BlockPos> pitWalls = new java.util.ArrayList<>();
+		for (int dy = 0; dy < 3; dy++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 0 && dz == 0) continue;
+					BlockPos wp = pitCenter.offset(dx, dy, dz);
+					k.setBlock(wp, Blocks.TUFF.defaultBlockState());
+					pitWalls.add(wp);
+				}
+			}
+		}
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getBlockState(pitCenter.offset(1, 2, 1)).is(Blocks.TUFF)), "封閉井牆體應同步");
+		k.ctx.runOnClient(mc -> {
+			for (BlockPos wp : pitWalls) k.agent().tracker.markOwned(wp, mc.level.getBlockState(wp));
+		});
+		k.cmd("tp @p " + TestKit.pos(pitCenter));
+		k.ctx.waitTicks(5);
+
+		BlockPos escapeDest = c.offset(0, 0, 11);
+		String escapeGo = TestKit.finishTask(k, 30, k.ai.call(k.ctx, "goto",
+			args("x", escapeDest.getX(), "y", escapeDest.getY(), "z", escapeDest.getZ())));
+		check(escapeGo.contains("task_done: task=goto"), "無城門時仍應可疊土脫困：" + escapeGo);
+
+		List<BlockPos> placedScaffolds = new java.util.ArrayList<>();
+		for (int dy = 0; dy < 3; dy++) {
+			BlockPos sp = pitCenter.above(dy);
+			if (k.server.computeOnServer(s -> s.overworld().getBlockState(sp).is(Blocks.DIRT))) {
+				placedScaffolds.add(sp);
+			}
+		}
+		check(!placedScaffolds.isEmpty(), "無門封閉井應透過 Baritone 疊出泥土墊腳");
+		check(k.waitUntil(TestKit.ticks(2), mc -> {
+			String dim = blockagent.game.RuleGuard.dim(mc.level);
+			for (BlockPos sp : placedScaffolds) {
+				if (!k.agent().ledger.isOwned(dim, sp.asLong()) || !k.agent().ledger.isPathScaffold(dim, sp.asLong())) return false;
+				if (!k.agent().guard.canPathBreak(sp.getX(), sp.getY(), sp.getZ(), mc.level.getBlockState(sp))) return false;
+			}
+			BlockPos sampleWall = pitWalls.getFirst();
+			return !k.agent().ledger.isPathScaffold(dim, sampleWall.asLong())
+				&& !k.agent().guard.canPathBreak(sampleWall.getX(), sampleWall.getY(), sampleWall.getZ(), mc.level.getBlockState(sampleWall));
+		}), "墊腳土塊應標記為尋路墊腳且可拆，正式凝灰岩牆應禁拆");
+
+		// 3) 打開南北 1 格寬通道連往封頂盲室(pitCenter.north(2))、清空身上泥土只留鏟子：尋路唯一入口須拆掉自放墊腳泥土，不傷正式牆體
+		k.clearInventory();
+		k.give("minecraft:iron_shovel", 1);
+		List<BlockPos> chamberWalls = new java.util.ArrayList<>();
+		for (int dz = -3; dz <= -1; dz++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dy = 0; dy < 3; dy++) {
+					boolean inside = dx == 0 && dz == -2 && dy < 2;
+					boolean doorway = dx == 0 && dz == -1 && dy < 2;
+					if (inside || doorway) continue;
+					BlockPos wp = pitCenter.offset(dx, dy, dz);
+					k.setBlock(wp, Blocks.TUFF.defaultBlockState());
+					chamberWalls.add(wp);
+				}
+			}
+		}
+		k.setBlock(pitCenter.north(), Blocks.AIR.defaultBlockState());
+		k.setBlock(pitCenter.north().above(), Blocks.AIR.defaultBlockState());
+		k.setBlock(pitCenter.south(), Blocks.AIR.defaultBlockState());
+		k.setBlock(pitCenter.south().above(), Blocks.AIR.defaultBlockState());
+		BlockPos shaftCap = pitCenter.above(3);
+		k.setBlock(shaftCap, Blocks.TUFF.defaultBlockState());
+		chamberWalls.add(shaftCap);
+		BlockPos northChamber = pitCenter.north(2);
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getBlockState(shaftCap).is(Blocks.TUFF)
+			&& mc.level.getBlockState(northChamber).isAir()
+			&& mc.level.getBlockState(pitCenter.north()).isAir()
+			&& mc.level.getBlockState(pitCenter.south()).isAir()), "通道開口與封頂盲室應同步");
+		k.ctx.runOnClient(mc -> {
+			for (BlockPos wp : chamberWalls) k.agent().tracker.markOwned(wp, mc.level.getBlockState(wp));
+		});
+		k.cmd("tp @p " + TestKit.pos(pitCenter.south(2)));
+		k.ctx.waitTicks(5);
+
+		String clearGo = TestKit.finishTask(k, 25, k.ai.call(k.ctx, "goto",
+			args("x", northChamber.getX(), "y", northChamber.getY(), "z", northChamber.getZ())));
+		check(clearGo.contains("task_done: task=goto"), "尋路遇阻時應可拆掉先前疊的墊腳土塊通過：" + clearGo);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(pitCenter).isAir()
+			&& s.overworld().getBlockState(pitCenter.above()).isAir()), "通道裡的墊腳泥土應被清開");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(pitCenter.west()).is(Blocks.TUFF)
+			&& s.overworld().getBlockState(pitCenter.east()).is(Blocks.TUFF)), "通道兩側正式凝灰岩牆應完好");
+
+		System.out.println("[ok] 有門優先走門不亂疊土、無路可疊土脫困並區分墊腳與正式牆體");
 	}
 
 	/**

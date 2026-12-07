@@ -1204,7 +1204,7 @@
   },
   {
     "name": "build_wall",
-    "description": "Build a straight wall between two points (same x or same z), height blocks up from the lower point. Fills empty cells only; never breaks anything. dry_run\u003dtrue previews (also while paused).",
+    "description": "Build a straight wall between two points (same x or same z), height blocks up from the lower point. Clears blocking natural blocks first by default (protecting artificial and others\u0027 blocks); pass clear_natural\u003dfalse to fill empty cells only. dry_run\u003dtrue previews (also while paused).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1224,6 +1224,11 @@
         "material": {
           "type": "string",
           "description": "Block item id"
+        },
+        "clear_natural": {
+          "type": "boolean",
+          "description": "Clear blocking natural blocks before placing (false fills empty cells only)",
+          "default": true
         },
         "dry_run": {
           "type": "boolean",
@@ -1257,7 +1262,7 @@
     },
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": false
     }

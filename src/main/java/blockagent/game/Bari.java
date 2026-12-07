@@ -6,6 +6,7 @@ import baritone.api.Settings;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.utils.input.Input;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -15,6 +16,20 @@ import java.util.function.Predicate;
 
 /** Baritone 的存取與固定設定(docs/SPEC.md S1.4)。 */
 public final class Bari {
+	/**
+	 * 破塊尋路額外懲罰(Baritone 預設 2.0 tick，穿 1×2 石牆只比走路貴 ~5 格)；
+	 * 設 65.0 tick 讓有礦道或城門可走時優先走既有通道，並維持只略低於放方塊代價(3 tick 差)，
+	 * 避免玩家拿鎬面面對 2 格石階卻去挖地板而非墊腳上坎。
+	 */
+	public static final double BLOCK_BREAK_ADDITIONAL_PENALTY = 65.0d;
+	/**
+	 * 尋路放置方塊代價(Baritone 預設 20.0 tick，低於長距離繞路成本)。
+	 * 依 Baritone {@code ActionCosts}(走路約 4.63 tick/格、疾走約 3.56 tick/格)推算，設 68.0 tick
+	 * 約相當於平地走 15–19 格，使疊 3–4 格翻越城牆(約 220–290 tick)高於繞行 20+ 格走城門，
+	 * 且保持高於 {@link #BLOCK_BREAK_ADDITIONAL_PENALTY}、遠低於 {@code COST_INF}，無路可走時仍可墊腳脫困。
+	 */
+	public static final double BLOCK_PLACEMENT_PENALTY = 68.0d;
+
 	private Bari() {
 	}
 
@@ -45,8 +60,8 @@ public final class Bari {
 		s.layerOrder.reset();
 		// 蓋建時不挖掉已經蓋好的方塊(預設只是成本乘 10，必要時還是會挖)
 		s.breakCorrectBlockPenaltyMultiplier.value = 1_000_000d;
-		// 提高破塊尋路代價(預設 2.0，穿 1×2 石牆只比走路貴 ~5 格)；設 16.0 讓有路時優先走礦道，且低於放方塊代價(20.0)避免亂搭橋
-		s.blockBreakAdditionalPenalty.value = 16.0d;
+		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
+		s.blockPlacementPenalty.value = BLOCK_PLACEMENT_PENALTY;
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
@@ -65,9 +80,22 @@ public final class Bari {
 
 	/** Baritone 尋路時自己按右鍵墊腳(不含 Baritone 依藍圖施工)：放置紀錄用來分辨這種放置。 */
 	public static boolean placingForPath() {
+		return placingForPath(null);
+	}
+
+	/**
+	 * 判斷目前 {@code pos} 的放置是否屬於 Baritone 尋路墊腳(不含建造目標本身)，
+	 * 供所有權帳本區分「可被尋路清掉的墊腳」與「禁拆的正式建築」；僅於 client thread 呼叫。
+	 */
+	public static boolean placingForPath(BlockPos pos) {
 		IBaritone baritone = b();
-		return baritone.getInputOverrideHandler().isInputForcedDown(Input.CLICK_RIGHT)
-			&& !baritone.getBuilderProcess().isActive();
+		if (!baritone.getInputOverrideHandler().isInputForcedDown(Input.CLICK_RIGHT)
+			|| !baritone.getPathingBehavior().isPathing()) {
+			return false;
+		}
+		Agent agent = Agent.get();
+		return !(pos != null && agent != null && agent.tasks.build() instanceof blockagent.game.tasks.BuildTask build
+			&& build.isPlannedCell(pos));
 	}
 
 	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */
@@ -109,7 +137,9 @@ public final class Bari {
 		Settings s = BaritoneAPI.getSettings();
 		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
 			|| !s.buildIgnoreExisting.value || s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
-			|| s.breakCorrectBlockPenaltyMultiplier.value < 1_000_000d || s.blockBreakAdditionalPenalty.value != 16.0d
+			|| s.breakCorrectBlockPenaltyMultiplier.value < 1_000_000d
+			|| s.blockBreakAdditionalPenalty.value != BLOCK_BREAK_ADDITIONAL_PENALTY
+			|| s.blockPlacementPenalty.value != BLOCK_PLACEMENT_PENALTY
 			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(runningTask())
 			|| s.chatDebug.value || s.desktopNotifications.value || s.useSwordToMine.value) {
 			applySettings();

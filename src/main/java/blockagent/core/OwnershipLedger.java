@@ -18,10 +18,13 @@ public final class OwnershipLedger {
 	/** 舊版帳本(沒有分維度)的方塊都算在主世界。 */
 	public static final String OVERWORLD = "minecraft:overworld";
 
-	private record Pending(String blockId, long tick) {
+	private record Owned(String blockId, boolean pathScaffold) {
 	}
 
-	private final Map<String, Map<Long, String>> ownedBlocks = new HashMap<>();
+	private record Pending(String blockId, long tick, boolean pathScaffold) {
+	}
+
+	private final Map<String, Map<Long, Owned>> ownedBlocks = new HashMap<>();
 	private final Map<String, Map<Long, Pending>> pendingPlacements = new HashMap<>();
 	private boolean dirty;
 
@@ -41,7 +44,7 @@ public final class OwnershipLedger {
 		return (int) (p << 26 >> 38);
 	}
 
-	private Map<Long, String> owned(String dim) {
+	private Map<Long, Owned> owned(String dim) {
 		return ownedBlocks.computeIfAbsent(dim, d -> new HashMap<>());
 	}
 
@@ -52,13 +55,21 @@ public final class OwnershipLedger {
 	// ---- 方塊 ----
 
 	public synchronized boolean isOwned(String dim, long pos) {
-		Map<Long, String> m = ownedBlocks.get(dim);
+		Map<Long, Owned> m = ownedBlocks.get(dim);
 		return m != null && m.containsKey(pos);
 	}
 
 	public synchronized String ownedBlockId(String dim, long pos) {
-		Map<Long, String> m = ownedBlocks.get(dim);
-		return m == null ? null : m.get(pos);
+		Map<Long, Owned> m = ownedBlocks.get(dim);
+		Owned o = m == null ? null : m.get(pos);
+		return o == null ? null : o.blockId();
+	}
+
+	/** 此格是否為 Baritone 尋路墊腳放置的方塊(尋路遇阻時仍可拆掉，正式建造方塊則禁拆)。 */
+	public synchronized boolean isPathScaffold(String dim, long pos) {
+		Map<Long, Owned> m = ownedBlocks.get(dim);
+		Owned o = m == null ? null : m.get(pos);
+		return o != null && o.pathScaffold();
 	}
 
 	private synchronized Pending activePending(String dim, long pos, long tick) {
@@ -79,13 +90,24 @@ public final class OwnershipLedger {
 		return p != null && p.blockId().equals(blockId);
 	}
 
+	/** 本客戶端剛送出正式放置、尚未確認進帳本的同種方塊(防止確認前就被尋路拆掉)。 */
+	public boolean isPendingFormal(String dim, long pos, String blockId, long tick) {
+		Pending p = activePending(dim, pos, tick);
+		return p != null && !p.pathScaffold() && p.blockId().equals(blockId);
+	}
+
 	public static boolean withinConfirmationWindow(long sent, long received) {
 		return received >= sent && received - sent <= CONFIRM_TICKS;
 	}
 
-	/** 本客戶端送出放置動作時呼叫。 */
-	public synchronized void expectPlacement(String dim, long pos, String blockId, long tick) {
-		pending(dim).put(pos, new Pending(blockId, tick));
+	/** 本客戶端送出正式放置動作時呼叫。 */
+	public void expectPlacement(String dim, long pos, String blockId, long tick) {
+		expectPlacement(dim, pos, blockId, tick, false);
+	}
+
+	/** 本客戶端送出放置動作時呼叫；{@code pathScaffold} 標記此格是否為尋路順手墊腳。 */
+	public synchronized void expectPlacement(String dim, long pos, String blockId, long tick, boolean pathScaffold) {
+		pending(dim).put(pos, new Pending(blockId, tick, pathScaffold));
 	}
 
 	/**
@@ -96,15 +118,15 @@ public final class OwnershipLedger {
 	 */
 	public synchronized boolean onBlockUpdate(String dim, long pos, String newBlockId, boolean isAir, long tick, boolean causedBySelf) {
 		Map<Long, Pending> pend = pending(dim);
-		Map<Long, String> own = owned(dim);
+		Map<Long, Owned> own = owned(dim);
 		Pending p = pend.remove(pos);
 		if (p != null && !isAir && withinConfirmationWindow(p.tick(), tick) && p.blockId().equals(newBlockId)) {
-			own.put(pos, newBlockId);
+			own.put(pos, new Owned(newBlockId, p.pathScaffold()));
 			dirty = true;
 			return true;
 		}
-		String owned = own.get(pos);
-		if (owned == null || owned.equals(newBlockId)) {
+		Owned owned = own.get(pos);
+		if (owned == null || owned.blockId().equals(newBlockId)) {
 			// 作物長大、熔爐點火、門開關：方塊 id 不變，保留
 			return false;
 		}
@@ -112,8 +134,8 @@ public final class OwnershipLedger {
 			// 被挖掉或被別人換掉：不再是自己的
 			own.remove(pos);
 		} else {
-			// 自己把自己的方塊變成別的(例如剝掉樹皮)：仍是自己的
-			own.put(pos, newBlockId);
+			// 自己把自己的方塊變成別的(例如剝掉樹皮)：仍是自己的，保留原來源分類
+			own.put(pos, new Owned(newBlockId, owned.pathScaffold()));
 		}
 		dirty = true;
 		return false;
@@ -123,7 +145,7 @@ public final class OwnershipLedger {
 	public synchronized void onSelfBroke(String dim, long pos) {
 		var pending = pendingPlacements.get(dim);
 		if (pending != null) pending.remove(pos);
-		Map<Long, String> m = ownedBlocks.get(dim);
+		Map<Long, Owned> m = ownedBlocks.get(dim);
 		if (m != null && m.remove(pos) != null) dirty = true;
 	}
 
@@ -157,7 +179,10 @@ public final class OwnershipLedger {
 		return d;
 	}
 
-	/** {@code {"dims": {"minecraft:overworld": [[x, y, z, "minecraft:oak_planks"], ...], ...}}} */
+	/**
+	 * {@code {"dims": {"minecraft:overworld": [[x, y, z, "minecraft:oak_planks"], [x, y, z, "minecraft:dirt", true], ...], ...}}}
+	 * 第五欄僅在為尋路墊腳({@code true})時寫出。
+	 */
 	public synchronized JsonObject toJson() {
 		JsonObject o = new JsonObject();
 		JsonObject dims = new JsonObject();
@@ -169,7 +194,8 @@ public final class OwnershipLedger {
 				a.add(unpackX(e.getKey()));
 				a.add(unpackY(e.getKey()));
 				a.add(unpackZ(e.getKey()));
-				a.add(e.getValue());
+				a.add(e.getValue().blockId());
+				if (e.getValue().pathScaffold()) a.add(true);
 				blocks.add(a);
 			}
 			dims.add(d.getKey(), blocks);
@@ -178,7 +204,7 @@ public final class OwnershipLedger {
 		return o;
 	}
 
-	/** 也讀舊版的 {@code {"blocks": [...]}}：當時沒有分維度，一律算主世界。 */
+	/** 也讀舊版的 {@code {"blocks": [...]}}：當時沒有分維度，一律算主世界；未帶第 5 欄的舊資料一律視為正式放置。 */
 	public synchronized void loadJson(JsonObject o) {
 		ownedBlocks.clear();
 		if (o == null) return;
@@ -189,10 +215,11 @@ public final class OwnershipLedger {
 	}
 
 	private void readBlocks(String dim, JsonArray blocks) {
-		Map<Long, String> m = owned(dim);
+		Map<Long, Owned> m = owned(dim);
 		for (JsonElement el : blocks) {
 			JsonArray a = el.getAsJsonArray();
-			m.put(pack(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt()), a.get(3).getAsString());
+			boolean pathScaffold = a.size() > 4 && a.get(4).getAsBoolean();
+			m.put(pack(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt()), new Owned(a.get(3).getAsString(), pathScaffold));
 		}
 	}
 }

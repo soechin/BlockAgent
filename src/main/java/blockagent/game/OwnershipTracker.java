@@ -74,16 +74,21 @@ public final class OwnershipTracker {
 
 	/** useItemOn 成功放置方塊之後(不管是誰按的，都是同一個玩家)。門、床、高植物的另一格一起記(H3)。 */
 	public void onPlaceAttempt(BlockPos pos, BlockState expected) {
+		onPlaceAttempt(pos, expected, false);
+	}
+
+	/** 同上，並記錄是否為 Baritone 尋路順手墊腳放置。 */
+	public void onPlaceAttempt(BlockPos pos, BlockState expected, boolean pathScaffold) {
 		String dim = RuleGuard.currentDim();
-		expect(dim, pos, expected);
+		expect(dim, pos, expected, pathScaffold);
 		BlockPos second = RuleGuard.companionCell(expected, pos);
-		if (second != null) expect(dim, second, expected);
+		if (second != null) expect(dim, second, expected, pathScaffold);
 		agent.tasks.onSelfPlaced(pos.immutable(), expected);
 	}
 
-	private void expect(String dim, BlockPos pos, BlockState expected) {
+	private void expect(String dim, BlockPos pos, BlockState expected, boolean pathScaffold) {
 		finishPending(pos, "overwritten");
-		agent.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(expected), now());
+		agent.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(expected), now(), pathScaffold);
 	}
 
 	public boolean placementPending(BlockPos pos) {

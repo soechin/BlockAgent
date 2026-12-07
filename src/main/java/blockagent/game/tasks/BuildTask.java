@@ -60,6 +60,8 @@ public final class BuildTask extends Task {
 	private final Set<BlockPos> protectedCells;
 	/** Baritone 尋路執行緒會讀：藍圖裡要保持空著(不能墊鷹架)的格子(P3-H3，不碰 LinkedHashMap targets)。 */
 	private final Set<BlockPos> forbiddenScaffolds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/** Baritone 一般尋路執行緒會讀：設計裡要擺方塊或裝門的格子，施工外不准拿來墊腳(R92)。 */
+	private final Set<BlockPos> plannedCells = java.util.concurrent.ConcurrentHashMap.newKeySet();
 	private final Set<BlockPos> reserved;
 	/** Baritone 的尋路執行緒也會讀(M14)。 */
 	private volatile Set<BlockPos> occupiedDoorways = Set.of();
@@ -75,6 +77,7 @@ public final class BuildTask extends Task {
 	private BlockPos digging;
 	private int digTicks;
 	private int dug;
+	private boolean dugSolid;
 	private int demolished;
 	private int collectTicks = -1;
 	private Runnable onComplete;
@@ -179,10 +182,10 @@ public final class BuildTask extends Task {
 		return out;
 	}
 
-	/** 牆：只清花草，不拆東西。 */
+	/** 牆：依 clear_natural 清掉阻擋的花草與天然方塊。 */
 	public BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Set<BlockPos> targets, Block material,
-					 Map<BlockPos, BlockState> plants, Set<BlockPos> reserved) {
-		this(agent, name, what, min, max, BuildTarget.uniform(targets, material), plants, Set.of(), Map.of(), Set.of(), reserved);
+					 Map<BlockPos, BlockState> clear, Set<BlockPos> reserved) {
+		this(agent, name, what, min, max, BuildTarget.uniform(targets, material), clear, Set.of(), Map.of(), Set.of(), reserved);
 	}
 
 	/**
@@ -223,6 +226,8 @@ public final class BuildTask extends Task {
 			BuildTarget t = this.targets.get(p);
 			if (t == null || t.state().isAir()) this.forbiddenScaffolds.add(p);
 		}
+		this.plannedCells.addAll(this.targets.keySet());
+		this.plannedCells.addAll(doors.keySet());
 		this.reserved = Set.copyOf(reserved);
 		this.clearQueue = new ArrayDeque<>(clear.entrySet());
 		this.clearPending = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -307,6 +312,11 @@ public final class BuildTask extends Task {
 		return !clearPending.isEmpty() && clearPending.contains(new BlockPos(x, y, z));
 	}
 
+	/** 這次建造設計本身要放置的目標格(含門)，供 client thread 分辨正式建造與尋路墊腳。 */
+	public boolean isPlannedCell(BlockPos pos) {
+		return targets.containsKey(pos) || doors.covers(pos);
+	}
+
 	public boolean reserves(int x, int y, int z) {
 		return !occupiedDoorways.isEmpty() && occupiedDoorways.contains(new BlockPos(x, y, z));
 	}
@@ -317,8 +327,15 @@ public final class BuildTask extends Task {
 	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的 {@link #occupiedDoorways} 與 {@link #forbiddenScaffolds}(P3-H3)。
 	 */
 	public boolean forbidsScaffold(int x, int y, int z) {
+		return forbidsScaffold(x, y, z, true);
+	}
+
+	/** 一般尋路({@code builderContext=false})連要擺方塊的目標格也不能墊腳，避免塞進泥土(R92)。 */
+	public boolean forbidsScaffold(int x, int y, int z, boolean builderContext) {
 		if (reserves(x, y, z)) return true;
-		return !forbiddenScaffolds.isEmpty() && forbiddenScaffolds.contains(new BlockPos(x, y, z));
+		if (forbiddenScaffolds.isEmpty() && (builderContext || plannedCells.isEmpty())) return false;
+		var pos = new BlockPos(x, y, z);
+		return forbiddenScaffolds.contains(pos) || (!builderContext && plannedCells.contains(pos));
 	}
 
 	public boolean isBlueprint() {
@@ -346,9 +363,9 @@ public final class BuildTask extends Task {
 		BlockState cur = level.getBlockState(pos);
 		boolean open = cur.isAir() || cur.canBeReplaced();
 		if (doors.covers(pos)) return doors.allows(pos, item) && open;
-		if (!protectedCells.contains(pos)) return true;
 		BuildTarget target = targets.get(pos);
-		return target != null && target.state().getBlock().asItem() == item && open;
+		if (target != null) return target.state().getBlock().asItem() == item && open;
+		return !protectedCells.contains(pos);
 	}
 
 	@Override
@@ -446,7 +463,7 @@ public final class BuildTask extends Task {
 
 	private void stopBuilder(Minecraft mc) {
 		building = false;
-		Bari.b().getBuilderProcess().onLostControl();
+		Bari.stopAll();
 		Bari.applySettings();
 		Moves.releaseMovement(mc);
 	}
@@ -487,7 +504,10 @@ public final class BuildTask extends Task {
 		if (st.isAir() || st.canBeReplaced() && !clearablePlant(agent, mc.level, p, st)) { // 挖掉了(或自己消失)
 			if (st.isAir() && digging != null) {
 				if (demolish.contains(p)) demolished++;
-				else dug++;
+				else {
+					dug++;
+					if (!clearablePlant(agent, mc.level, p, entry.getValue())) dugSolid = true;
+				}
 			}
 			nextClear(mc, null);
 			markProgress();
@@ -530,6 +550,7 @@ public final class BuildTask extends Task {
 			notCleared.add(blockagent.game.Fmt.pos(entry.getKey()) + ":" + failure);
 			// 挖不掉的格子就不蓋了，免得 Baritone 一直等那一格；同時同步給尋路執行緒的禁墊腳集合
 			targets.remove(entry.getKey());
+			plannedCells.remove(entry.getKey());
 			if (protectedCells.contains(entry.getKey())) forbiddenScaffolds.add(entry.getKey());
 		}
 		clearPending.remove(entry.getKey());
@@ -587,7 +608,7 @@ public final class BuildTask extends Task {
 		endHint = hint;
 		if (building) {
 			building = false;
-			Bari.b().getBuilderProcess().onLostControl();
+			Bari.stopAll();
 		}
 		placer.releaseControls(Minecraft.getInstance());
 		if (scaffold.isEmpty()) {
@@ -823,7 +844,7 @@ public final class BuildTask extends Task {
 	/** 「 dug=N demolished=N doors=N not_cleared=... doors_failed=...」(前面有空白，沒有東西時是空字串)。 */
 	private String summary() {
 		String s = "";
-		if (dug > 0) s += (isBlueprint() || targets.isEmpty() ? " dug=" : " plants_cleared=") + dug;
+		if (dug > 0) s += (isBlueprint() || targets.isEmpty() || dugSolid ? " dug=" : " plants_cleared=") + dug;
 		if (demolished > 0) s += " demolished=" + demolished;
 		if (doors.placed() > 0) s += " doors=" + doors.placed();
 		if (!notCleared.isEmpty()) s += " not_cleared=" + String.join(";", notCleared);

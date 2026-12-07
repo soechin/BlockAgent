@@ -103,6 +103,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("redirect_penned_to_livestock", this::redirectPennedToLivestock);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
+			arena.test("build_wall_clears_natural_terrain", this::buildWallClearsNaturalTerrain);
 			arena.test("tool_match_break", this::toolMatchBreak);
 			arena.test("tool_match_mine", this::toolMatchMine);
 			arena.test("precious_tool_protection", this::preciousToolProtection);
@@ -1359,6 +1360,85 @@ public class TaskGameTest implements FabricClientGameTest {
 			k.setBlock(new BlockPos(x, from.getY(), from.getZ()), Blocks.AIR.defaultBlockState());
 		}
 		System.out.println("[ok] build_wall 建材在主背包可自動補料並完成");
+	}
+
+	/**
+	 * build_wall 預設清掉擋路的天然方塊(泥土、草方塊、石頭、草)再砌牆，同時保護朋友與自己的人造/天然材質方塊；
+	 * 明確傳 clear_natural=false 時只填空格。
+	 * 簡化：平地手動放泥土土丘模擬地形起伏，朋友木板由假玩家直接放置。
+	 */
+	private void buildWallClearsNaturalTerrain(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:stone_bricks", 16);
+		k.give("minecraft:oak_log", 1);
+		k.give("minecraft:iron_shovel", 1);
+		k.give("minecraft:iron_pickaxe", 1);
+		k.ctx.waitTicks(5);
+
+		BlockPos from = c.north(4).west(2), to = from.east(4);
+		// col 0: 泥土 + 短草；col 1: 兩格高草方塊+泥土土丘；col 2: 朋友木板(受保護)；col 3: 自有原木(受保護)；col 4: 石頭
+		k.setBlock(from, Blocks.DIRT.defaultBlockState());
+		k.setBlock(from.above(), Blocks.SHORT_GRASS.defaultBlockState());
+		k.setBlock(from.east(1), Blocks.GRASS_BLOCK.defaultBlockState());
+		k.setBlock(from.east(1).above(), Blocks.DIRT.defaultBlockState());
+		friend(k, c).place(from.east(2), Blocks.OAK_PLANKS.defaultBlockState());
+		BlockPos ownLog = from.east(3);
+		var placedLog = k.ai.call(k.ctx, "place_block", args("item", "oak_log",
+			"x", ownLog.getX(), "y", ownLog.getY(), "z", ownLog.getZ()));
+		check(placedLog.ok(), "放置自有原木失敗：" + placedLog.text());
+		k.setBlock(from.east(4), Blocks.STONE.defaultBlockState());
+		k.ctx.waitTicks(5);
+
+		var preview = k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from),
+			"to", blockagent.game.Fmt.pos(to), "height", 2, "material", "stone_bricks", "dry_run", true));
+		check(preview.ok() && preview.text().contains("dig=4") && preview.text().contains("blocked=2"),
+			"build_wall 預覽應計入 4 格天然方塊清理與 2 格受保護方塊：" + preview.text());
+
+		String wallRes = finishTask(k, 40, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from),
+			"to", blockagent.game.Fmt.pos(to), "height", 2, "material", "stone_bricks", "wait_sec", 30)));
+		check(wallRes.contains("task_done: task=build_wall"), "build_wall 清理天然地形後應完工：" + wallRes);
+		// BuilderProcess 依 client 預測放完最後一格就立刻送出 task_done，等幾個 tick 確保伺服端已落地封包
+		k.ctx.waitTicks(3);
+		String wallMismatch = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			for (int dx = 0; dx <= 4; dx++) {
+				for (int dy = 0; dy < 2; dy++) {
+					BlockPos p = from.offset(dx, dy, 0);
+					var st = lvl.getBlockState(p);
+					if (dx == 2 && dy == 0) {
+						if (!st.is(Blocks.OAK_PLANKS)) return blockagent.game.Fmt.pos(p) + "=" + st;
+					} else if (dx == 3 && dy == 0) {
+						if (!st.is(Blocks.OAK_LOG)) return blockagent.game.Fmt.pos(p) + "=" + st;
+					} else if (!st.is(Blocks.STONE_BRICKS)) {
+						return blockagent.game.Fmt.pos(p) + "=" + st;
+					}
+				}
+			}
+			return "";
+		});
+		check(wallMismatch.isEmpty(), "城牆應清掉天然泥土/草/石頭並替換為石磚，且保留朋友木板與自有原木：" + wallMismatch + "；回傳=" + wallRes);
+
+		// clear_natural=false：只填空格，保留天然泥土
+		BlockPos keepFrom = c.south(4), keepTo = keepFrom.east(2);
+		k.setBlock(keepFrom.east(1), Blocks.DIRT.defaultBlockState());
+		k.ctx.waitTicks(4);
+		String fillOnly = finishTask(k, 30, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(keepFrom),
+			"to", blockagent.game.Fmt.pos(keepTo), "height", 1, "material", "stone_bricks", "clear_natural", false, "wait_sec", 20)));
+		check(fillOnly.contains("task_done: task=build_wall") && fillOnly.contains("skipped=1"),
+			"clear_natural=false 應跳過天然泥土並完成空格：" + fillOnly);
+		k.ctx.waitTicks(3);
+		String keepStates = k.server.computeOnServer(s -> {
+			var lvl = s.overworld();
+			var a = lvl.getBlockState(keepFrom);
+			var b = lvl.getBlockState(keepFrom.east(1));
+			var d = lvl.getBlockState(keepFrom.east(2));
+			return a.is(Blocks.STONE_BRICKS) && b.is(Blocks.DIRT) && d.is(Blocks.STONE_BRICKS)
+				? "" : a + " | " + b + " | " + d;
+		});
+		check(keepStates.isEmpty(), "clear_natural=false 應保留泥土只填兩端空格：" + keepStates + "；回傳=" + fillOnly);
+
+		System.out.println("[ok] build_wall 預設清理天然方塊並支援 clear_natural=false");
 	}
 
 	/**

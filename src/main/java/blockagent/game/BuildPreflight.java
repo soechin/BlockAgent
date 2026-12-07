@@ -36,7 +36,12 @@ final class BuildPreflight {
 		.thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX);
 	static final BuildTarget AIR = new BuildTarget(Blocks.AIR.defaultBlockState(), Set.of());
 
-	record Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved) {
+	record Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved,
+				  boolean clearNatural) {
+		Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved) {
+			this(cells, bounds, material, reserved, material == null);
+		}
+
 		boolean blueprint() {
 			return material == null;
 		}
@@ -174,7 +179,7 @@ final class BuildPreflight {
 		BuildTarget target = uniform(material);
 		Map<BlockPos, BuildTarget> cells = new LinkedHashMap<>();
 		for (BlockPos pos : region.positions()) cells.put(pos.immutable(), target);
-		return new Design(cells, region, material, Set.of());
+		return new Design(cells, region, material, Set.of(), args.bool("clear_natural", true));
 	}
 
 	private static int addHeight(int y, int height) {
@@ -279,21 +284,8 @@ final class BuildPreflight {
 				existing++;
 				continue;
 			}
-			if (!design.blueprint()) {
-				boolean plant = BuildTask.clearablePlant(agent, level, pos, current);
-				boolean open = current.isAir() || plant || current.canBeReplaced();
-				var verdict = open && !(plant && !commands) ? agent.guard.canPlaceInto(level, pos) : RuleGuard.Verdict.ALLOW;
-				if (open && verdict.allowed()) {
-					targets.put(pos, target);
-					previous.put(pos, current);
-					if (plant && !commands) plants.add(pos);
-				} else {
-					String reason = verdict.allowed() ? "occupied want=" + shortState(target.state()) : "protected";
-					issues.put(pos, new Cell(pos, current, State.OCCUPIED, reason));
-				}
-				continue;
-			}
-			// 藍圖(S4.8c)
+			// 藍圖(S4.8c)與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
+			boolean blueprint = design.blueprint();
 			boolean door = isDoor(target);
 			boolean plant = BuildTask.clearablePlant(agent, level, pos, current);
 			boolean open = current.isAir() || current.canBeReplaced() || plant;
@@ -323,8 +315,8 @@ final class BuildPreflight {
 				}
 				continue;
 			}
-			boolean natural = ClearAreaTask.eligible(agent, level, pos, current);
-			boolean old = !natural && ownOldDesign(agent, level, pos, current, before.get(pos));
+			boolean natural = design.clearNatural() && ClearAreaTask.eligible(agent, level, pos, current);
+			boolean old = blueprint && !natural && ownOldDesign(agent, level, pos, current, before.get(pos));
 			if (!natural && !old) {
 				String reason = target.state().isAir() ? "design_wants_air_but_block_is_not_natural_or_own"
 					: "occupied want=" + shortState(target.state());

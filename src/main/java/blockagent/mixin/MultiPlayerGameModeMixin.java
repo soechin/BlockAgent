@@ -262,9 +262,10 @@ public abstract class MultiPlayerGameModeMixin {
 			&& before.getBlock() != after.getBlock()) {
 			a.tracker.expectOwnedChange(mc.level, target, before, after);
 		} else if (placeAt != null && !mc.level.getBlockState(placeAt).isAir() && mc.level.getBlockState(placeAt) != u[4]) {
-			a.tracker.onPlaceAttempt(placeAt, mc.level.getBlockState(placeAt));
+			boolean pathPlace = a.guard.active() && blockagent.game.Bari.placingForPath(placeAt);
+			a.tracker.onPlaceAttempt(placeAt, mc.level.getBlockState(placeAt), pathPlace);
 			// 尋路順手墊的方塊：記下位置和當下由誰控制(反射或任務)，方便事後追查亂放的方塊
-			if (a.guard.active() && blockagent.game.Bari.placingForPath()) {
+			if (pathPlace) {
 				var reflex = a.reflexes.active();
 				var t = a.tasks.current();
 				String by = reflex != null ? "reflex=" + reflex.id() : t != null ? "task=" + t.name() : "idle";

@@ -1500,9 +1500,11 @@ public final class Tools {
 				return act(a, mc -> smelt(a, mc, item, count, fuelArg, replace));
 			});
 		taskTool(t, a, "build_wall", "Build a straight wall between two points (same x or same z), height blocks up from the lower "
-				+ "point. Fills empty cells only; never breaks anything. dry_run=true previews (also while paused).",
-			Hints.ACTION, Schema.object().string("from", "\"x,y,z\"", true).string("to", "\"x,y,z\"", true)
+				+ "point. Clears blocking natural blocks first by default (protecting artificial and others' blocks); pass clear_natural=false "
+				+ "to fill empty cells only. dry_run=true previews (also while paused).",
+			Hints.DESTRUCTIVE, Schema.object().string("from", "\"x,y,z\"", true).string("to", "\"x,y,z\"", true)
 				.integer("height", null, true).range(1, 16).string("material", "Block item id", true)
+				.bool("clear_natural", "Clear blocking natural blocks before placing (false fills empty cells only)", false).def(true)
 				.bool("dry_run", null, false).def(false).integer("offset", "dry_run blocker page start", false).range(0, AreaInspection.MAX_VOLUME).def(0),
 			args -> {
 				Args g = new Args(args);
@@ -3009,9 +3011,8 @@ public final class Tools {
 	private static ToolResult build(Agent a, Minecraft mc, String name, String what, BuildPreflight.Design design, boolean replace) {
 		var check = BuildPreflight.inspect(a, mc, design);
 		int count = check.targets().size();
-		Kv summary = Kv.of().put("fill", count).putIf(check.existing() > 0, "existing", check.existing());
-		Map<BlockPos, BlockState> plants = new java.util.LinkedHashMap<>();
-		for (BlockPos p : check.plants()) plants.put(p, check.previous().get(p));
+		Kv summary = Kv.of().put("fill", count).putIf(check.existing() > 0, "existing", check.existing())
+			.putIf(!check.digs().isEmpty(), "dig", check.digs().size());
 		if (!check.plants().isEmpty()) {
 			var names = check.plants().stream().map(check.previous()::get).map(RuleGuard::shortId).distinct().toList();
 			summary.put("clear_plants", check.plants().size()).put("plants", String.join(",", names));
@@ -3034,7 +3035,7 @@ public final class Tools {
 		}
 		String scaffolds = BuildTask.scaffoldPlan(mc);
 		return a.tasks.start(new BuildTask(a, name, what, design.bounds().min(), design.bounds().max(),
-			check.targets().keySet(), block, plants, design.reserved()), replace,
+			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());
 	}
 

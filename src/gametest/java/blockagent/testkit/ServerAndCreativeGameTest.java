@@ -196,6 +196,29 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		}), "指令建造應保留既有玻璃並填完其餘格子");
 		check(ctx.computeOnClient(mc -> Agent.get().guard.isOwned(from) && !Agent.get().guard.isOwned(protectedBlock)), "所有權只能包含確認建造的方塊");
 
+		// 指令模式下 build_wall 預設清掉天然泥土、保留伺服器玻璃，且 clear_natural=false 時保留天然泥土
+		BlockPos cmdFrom = c.offset(4, 0, -4), cmdTo = cmdFrom.east(2);
+		server.runOnServer(s -> {
+			s.overworld().setBlock(cmdFrom, Blocks.DIRT.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+			s.overworld().setBlock(cmdFrom.east(1), Blocks.GLASS.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT);
+		});
+		for (int i = 0; i < 20 && !ctx.computeOnClient(mc -> mc.level.getBlockState(cmdFrom).is(Blocks.DIRT)
+			&& mc.level.getBlockState(cmdFrom.east(1)).is(Blocks.GLASS)); i++) ctx.waitTick();
+		var cmdKeep = ai.call(ctx, "build_wall", args("from", xyz(cmdFrom), "to", xyz(cmdTo), "height", 1,
+			"material", "stone_bricks", "clear_natural", false));
+		check(cmdKeep.ok() && cmdKeep.text().contains("skipped=2"), "指令模式 clear_natural=false 應跳過泥土與玻璃：" + cmdKeep.text());
+		for (int i = 0; i < 40 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
+		check(server.computeOnServer(s -> s.overworld().getBlockState(cmdFrom).is(Blocks.DIRT)
+			&& s.overworld().getBlockState(cmdFrom.east(2)).is(Blocks.STONE_BRICKS)), "clear_natural=false 應只補空格");
+
+		var cmdClear = ai.call(ctx, "build_wall", args("from", xyz(cmdFrom), "to", xyz(cmdTo), "height", 1, "material", "stone_bricks"));
+		check(cmdClear.ok() && cmdClear.text().contains("dig=1") && cmdClear.text().contains("skipped=1"),
+			"指令模式預設 clear_natural=true 應清掉泥土並略過玻璃：" + cmdClear.text());
+		for (int i = 0; i < 40 && ctx.computeOnClient(mc -> Agent.get().tasks.hasActiveTask()); i++) ctx.waitTick();
+		check(server.computeOnServer(s -> s.overworld().getBlockState(cmdFrom).is(Blocks.STONE_BRICKS)
+			&& s.overworld().getBlockState(cmdFrom.east(1)).is(Blocks.GLASS)), "指令模式應將泥土換為石磚並保留玻璃");
+		check(ctx.computeOnClient(mc -> Agent.get().guard.isOwned(cmdFrom)), "指令替換天然泥土後應登記所有權");
+
 		// 未經建造流程授權的原始 /fill 仍應被 Mixin 擋下
 		String outside = TestKit.pos(from.north());
 		ctx.runOnClient(mc -> ChatGateway.withAiFlag(() -> mc.getConnection().sendCommand("fill "
