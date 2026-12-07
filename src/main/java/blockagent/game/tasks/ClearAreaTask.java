@@ -15,11 +15,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.component.SwingAnimation;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -180,54 +178,12 @@ public final class ClearAreaTask extends Task {
 	}
 
 	private BlockHitResult sightLine(Minecraft mc, Vec3 eye, BlockPos pos) {
-		BlockState state = level.getBlockState(pos);
-		var shape = state.getShape(level, pos);
-		double minX, minY, minZ, maxX, maxY, maxZ;
-		if (shape.isEmpty()) {
-			minX = pos.getX();
-			minY = pos.getY();
-			minZ = pos.getZ();
-			maxX = minX + 1.0;
-			maxY = minY + 1.0;
-			maxZ = minZ + 1.0;
-		} else {
-			var box = shape.bounds().move(pos);
-			minX = box.minX;
-			minY = box.minY;
-			minZ = box.minZ;
-			maxX = box.maxX;
-			maxY = box.maxY;
-			maxZ = box.maxZ;
-		}
-		for (double[] pt : samplePoints(minX, minY, minZ, maxX, maxY, maxZ)) {
-			var hit = clipTo(mc, eye, new Vec3(pt[0], pt[1], pt[2]), pos);
-			if (hit != null) return hit;
-		}
-		return null;
+		return Moves.sightLine(level, mc.player, eye, pos);
 	}
 
 	/** 依方塊實際外框產生視線採樣點(中心點加上六方向內縮 37.5%)，讓一層雪、地毯等低矮方塊也能命中。 */
 	static double[][] samplePoints(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
-		double cx = (minX + maxX) * 0.5;
-		double cy = (minY + maxY) * 0.5;
-		double cz = (minZ + maxZ) * 0.5;
-		double rx = (maxX - minX) * 0.375;
-		double ry = (maxY - minY) * 0.375;
-		double rz = (maxZ - minZ) * 0.375;
-		return new double[][]{
-			{cx, cy, cz},
-			{cx, cy - ry, cz},
-			{cx, cy + ry, cz},
-			{cx, cy, cz - rz},
-			{cx, cy, cz + rz},
-			{cx - rx, cy, cz},
-			{cx + rx, cy, cz},
-		};
-	}
-
-	private BlockHitResult clipTo(Minecraft mc, Vec3 eye, Vec3 sample, BlockPos pos) {
-		var hit = level.clip(new ClipContext(eye, sample, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
-		return hit.getType() != HitResult.Type.MISS && hit.getBlockPos().equals(pos) ? hit : null;
+		return Moves.samplePoints(minX, minY, minZ, maxX, maxY, maxZ);
 	}
 
 	@Override

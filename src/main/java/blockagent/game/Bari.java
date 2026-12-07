@@ -174,9 +174,10 @@ public final class Bari {
 	 */
 	public static boolean mixinTargetsPresent() {
 		ClassLoader cl = Bari.class.getClassLoader();
-		for (String c : new String[]{"baritone.pathing.movement.CalculationContext", "baritone.process.BuilderProcess",
-			"baritone.utils.ToolSet", "baritone.utils.pathing.Avoidance", "baritone.pathing.calc.AStarPathFinder",
-			"baritone.pathing.path.PathExecutor", "baritone.pathing.movement.movements.MovementTraverse"}) {
+		for (String c : new String[]{"baritone.pathing.movement.CalculationContext", "baritone.pathing.movement.Movement",
+			"baritone.process.BuilderProcess", "baritone.utils.ToolSet", "baritone.utils.pathing.Avoidance",
+			"baritone.pathing.calc.AStarPathFinder", "baritone.pathing.path.PathExecutor",
+			"baritone.pathing.movement.movements.MovementTraverse"}) {
 			try {
 				Class.forName(c, false, cl);
 			} catch (ClassNotFoundException | LinkageError e) {

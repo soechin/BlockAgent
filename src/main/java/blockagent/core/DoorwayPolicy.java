@@ -71,6 +71,13 @@ public final class DoorwayPolicy {
 	public static final int PRESSURE_PLATE_WAIT_TICKS = 12;
 
 	/**
+	 * 點過按鈕或拉桿後等待伺服器同步開門的冷卻(tick)。Baritone {@code BlockPlaceHelper.rightClickSpeed=4}
+	 * 代表連點間隔約 3 tick，加上單機/區網 1–2 tick 紅石同步；取 6 tick 確保不會對拉桿連點兩下開了又關，
+	 * 若那一下剛好被其他冷卻吞掉也能在 0.3 秒後重試。
+	 */
+	public static final int SWITCH_CLICK_COOLDOWN_TICKS = 6;
+
+	/**
 	 * 走上壓力板等待時，沿前進軸離壓力板中心這麼遠以內(或已過中心)且已踩中感應區，
 	 * 就停在板上對準門口等開門，避免貼近凹入側門板時誤踏進門格或回頭轉身。
 	 * 幾何推導：原版 {@code BasePressurePlateBlock.TOUCH_AABB} 為 14×4×14/16 格(內縮 1/16)，
@@ -104,6 +111,25 @@ public final class DoorwayPolicy {
 	}
 
 	/**
+	 * 判斷按鈕/拉桿相對於門格與前進方向是否位在「進門這一側」且沒貼在背對玩家的牆背，
+	 * 避免玩家站在關閉的鐵門前卻把對面牆背的開關當成可直接走過去的門(R90)。
+	 */
+	public static boolean isSwitchReachableSide(int doorX, int doorZ, int swX, int swZ,
+												Dir moveDir, boolean wallAttached, Dir wallFacing) {
+		int along = (swX - doorX) * moveDir.dx + (swZ - doorZ) * moveDir.dz;
+		if (along < 0) return true;
+		if (along > 0) return false;
+		return !wallAttached || wallFacing != moveDir;
+	}
+
+	/** 簡化版決策(木門、柵欄門或沒有額外開關時用)。 */
+	public static Action decide(boolean blocked, boolean canOpenByHand, boolean open, boolean powered,
+								boolean plateWillPower, boolean lookingAtTarget, int plateWaitTicks) {
+		return decide(blocked, canOpenByHand, open, powered, plateWillPower, false, false,
+			lookingAtTarget, false, plateWaitTicks, 0);
+	}
+
+	/**
 	 * 決定這 tick 對擋路的門或柵欄門要做什麼。
 	 *
 	 * @param blocked 門或柵欄門目前是否擋住前進
@@ -112,16 +138,28 @@ public final class DoorwayPolicy {
 	 * @param powered 目前是否已受紅石供電({@code DoorBlock.neighborChanged}/{@code FenceGateBlock.neighborChanged}
 	 *                在 {@code hasSignal == POWERED} 時不會重開，已供電卻仍關著時只能手動按右鍵)
 	 * @param plateWillPower 門口是否有玩家會觸發並供電給這扇門的壓力板
-	 * @param lookingAtTarget 目前準星是否指在這扇門上
+	 * @param hasManualSwitch 附近是否有可直接觸發並供電給這扇鐵門的按鈕或拉桿
+	 * @param switchPowered 該按鈕或拉桿目前是否已在 {@code POWERED=true} 狀態(等待伺服器開門)
+	 * @param lookingAtDoor 目前準星是否指在這扇門上
+	 * @param lookingAtSwitch 目前準星是否指在該手動開關上
 	 * @param plateWaitTicks 本步已等壓力板開門的 tick 數
+	 * @param switchWaitTicks 點過手動開關後剩餘的冷卻 tick 數
 	 */
 	public static Action decide(boolean blocked, boolean canOpenByHand, boolean open, boolean powered,
-								boolean plateWillPower, boolean lookingAtTarget, int plateWaitTicks) {
-		if (!blocked || !canOpenByHand) return Action.PASS;
+								boolean plateWillPower, boolean hasManualSwitch, boolean switchPowered,
+								boolean lookingAtDoor, boolean lookingAtSwitch,
+								int plateWaitTicks, int switchWaitTicks) {
+		if (!blocked) return Action.PASS;
 		if (!open && !powered && plateWillPower && plateWaitTicks < PRESSURE_PLATE_WAIT_TICKS) {
 			return Action.WAIT_FOR_PLATE;
 		}
-		return lookingAtTarget ? Action.CLICK : Action.AIM;
+		if (canOpenByHand) {
+			return lookingAtDoor ? Action.CLICK : Action.AIM;
+		}
+		// 鐵門不能手開，絕不能對著鐵門本身送右鍵(否則拿著方塊時還會誤貼上去)；只能靠按鈕或拉桿開門(R90)
+		if (!hasManualSwitch) return Action.PASS;
+		if (switchWaitTicks > 0 || switchPowered) return Action.AIM;
+		return lookingAtSwitch ? Action.CLICK : Action.AIM;
 	}
 
 	/**

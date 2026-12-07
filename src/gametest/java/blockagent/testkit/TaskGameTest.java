@@ -26,9 +26,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FarmlandBlock;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
@@ -122,6 +128,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
+			arena.test("goto_iron_door_switches", this::gotoIronDoorWithSwitches);
+			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -2416,6 +2424,169 @@ public class TaskGameTest implements FabricClientGameTest {
 		}
 		k.ai.call(k.ctx, "stop");
 		return new int[]{openChanges, rightClicks};
+	}
+
+	/**
+	 * 附紅石開關(壓力板、按鈕、拉桿)的鐵門可尋路開門通過，無開關鐵門維持 PATH_BLOCKED 且不可破牆(R90)。
+	 */
+	private void gotoIronDoorWithSwitches(TestKit k, BlockPos c) {
+		BlockPos door = c.east(2);
+		BlockPos roomMin = door.offset(0, 0, -3);
+		BlockPos roomMax = door.offset(5, 3, 3);
+		BlockPos outsidePlate = door.west();
+		BlockPos insidePlate = door.east();
+		BlockPos outside = door.west(4);
+		BlockPos inside = door.east(3);
+		BlockPos outsideWallUpper = door.offset(0, 1, 1);
+		BlockPos outsideButton = door.offset(-1, 1, 1);
+		BlockPos insideWallUpper = door.offset(0, 1, -1);
+		BlockPos insideLever = door.offset(1, 1, -1);
+
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (BlockPos p : BlockPos.betweenClosed(roomMin, roomMax)) {
+				boolean wall = p.getX() == roomMin.getX() || p.getX() == roomMax.getX()
+					|| p.getZ() == roomMin.getZ() || p.getZ() == roomMax.getZ()
+					|| p.getY() == roomMax.getY();
+				lvl.setBlockAndUpdate(p, wall ? Blocks.OAK_PLANKS.defaultBlockState() : Blocks.AIR.defaultBlockState());
+			}
+			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+				.setValue(DoorBlock.FACING, Direction.EAST)
+				.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			BlockState upper = lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
+			lvl.setBlock(door, lower, 2);
+			lvl.setBlock(door.above(), upper, 2);
+			lvl.setBlockAndUpdate(outsideWallUpper, Blocks.STONE_BRICKS.defaultBlockState());
+			lvl.setBlockAndUpdate(insideWallUpper, Blocks.STONE_BRICKS.defaultBlockState());
+			lvl.setBlockAndUpdate(outsidePlate, Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+			lvl.setBlockAndUpdate(insidePlate, Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+		});
+		k.give("minecraft:oak_planks", 8);
+		k.cmd("tp @p " + TestKit.pos(outside));
+		k.ctx.waitTicks(8);
+
+		// 1) 雙側壓力板：往返都能靠壓力板開鐵門通過，鐵門不應被破壞也不誤放木板
+		waitDoorClosed(k, door, "雙側壓力板進鐵門前應關上");
+		int[] inStats = walkThroughDoor(k, door, inside);
+		check(k.myPos().distManhattan(inside) <= 1, "壓力板鐵門應順利走進屋內：" + k.myPos());
+		check(inStats[1] == 0, "壓力板鐵門不應按右鍵：rightClicks=" + inStats[1]);
+		waitDoorClosed(k, door, "雙側壓力板出鐵門前應關上");
+		walkThroughDoor(k, door, outside);
+		check(k.myPos().distManhattan(outside) <= 1, "壓力板鐵門應順利走出屋外：" + k.myPos());
+
+		// 2) 移除壓力板，改在門外裝石頭按鈕、門內裝拉桿：手持木板也能按按鈕進門、扳拉桿出門且不誤放木板
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			lvl.setBlockAndUpdate(outsidePlate, Blocks.AIR.defaultBlockState());
+			lvl.setBlockAndUpdate(insidePlate, Blocks.AIR.defaultBlockState());
+			lvl.setBlockAndUpdate(outsideButton, Blocks.STONE_BUTTON.defaultBlockState()
+				.setValue(ButtonBlock.FACE, AttachFace.WALL)
+				.setValue(HorizontalDirectionalBlock.FACING, Direction.WEST));
+			lvl.setBlockAndUpdate(insideLever, Blocks.LEVER.defaultBlockState()
+				.setValue(LeverBlock.FACE, AttachFace.WALL)
+				.setValue(HorizontalDirectionalBlock.FACING, Direction.EAST));
+		});
+		k.ctx.waitTicks(4);
+		waitDoorClosed(k, door, "按鈕開鐵門前應關上");
+		walkThroughDoor(k, door, inside);
+		check(k.myPos().distManhattan(inside) <= 1, "門外按鈕應打開鐵門並走進屋內：" + k.myPos());
+		waitDoorClosed(k, door, "拉桿開鐵門前應關上");
+		walkThroughDoor(k, door, outside);
+		check(k.myPos().distManhattan(outside) <= 1, "門內拉桿應打開鐵門並走出屋外：" + k.myPos());
+		check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(door).is(Blocks.IRON_DOOR)
+			&& Inv.count(mc.player, Items.OAK_PLANKS) == 8), "鐵門應完好且不應誤放手上木板");
+
+		// 3) 拿掉所有開關：無開關鐵門必須維持 PATH_BLOCKED，絕不破牆或強行敲門
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			lvl.setBlockAndUpdate(outsideButton, Blocks.AIR.defaultBlockState());
+			lvl.setBlockAndUpdate(insideLever, Blocks.AIR.defaultBlockState());
+		});
+		k.ctx.waitTicks(4);
+		waitDoorClosed(k, door, "拆除開關後鐵門應關上");
+		String blocked = TestKit.untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(inside, 10)), 15);
+		check(blocked.contains("code=PATH_BLOCKED"), "無開關鐵門應維持 PATH_BLOCKED：" + blocked);
+		check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(door).is(Blocks.IRON_DOOR)), "無開關鐵門不可被破壞");
+		System.out.println("[ok] 鐵門支援壓力板/按鈕/拉桿通行，無開關鐵門維持 PATH_BLOCKED");
+	}
+
+	/**
+	 * 高大茂密樹砍完不留浮空樹幹、卡葉子的掉落物會打掉樹葉撿起，且收尾拆淨自家墊腳方塊(R91)。
+	 */
+	private void mineTallDenseTreeAndLeafDrops(TestKit k, BlockPos c) {
+		BlockPos base = c.east(5);
+		List<BlockPos> treeLogs = new java.util.ArrayList<>();
+		for (int dy = 0; dy <= 8; dy++) treeLogs.add(base.above(dy));
+		treeLogs.add(base.offset(1, 6, 1)); // 26 鄰接斜上方樹枝
+
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			BlockState leaf = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
+			for (int dy = 3; dy <= 9; dy++) {
+				for (int dx = -2; dx <= 2; dx++) {
+					for (int dz = -2; dz <= 2; dz++) {
+						if (Math.abs(dx) == 2 && Math.abs(dz) == 2) continue;
+						lvl.setBlockAndUpdate(base.offset(dx, dy, dz), leaf);
+					}
+				}
+			}
+			BlockState log = Blocks.OAK_LOG.defaultBlockState();
+			for (BlockPos p : treeLogs) {
+				lvl.setBlockAndUpdate(p, log);
+			}
+		});
+		k.give("minecraft:stone_axe", 1);
+		k.give("minecraft:dirt", 16);
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+
+		// 多放 1 顆已砍落的橡木原木在高層茂密樹葉上，明確驗證收尾能打掉支撐樹葉並撿起
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			BlockPos canopyTop = base.offset(2, 10, 0);
+			var trapped = new net.minecraft.world.entity.item.ItemEntity(lvl,
+				canopyTop.getX() + 0.5, canopyTop.getY() + 0.05, canopyTop.getZ() + 0.5,
+				new ItemStack(Items.OAK_LOG));
+			trapped.setDeltaMovement(0, 0, 0);
+			lvl.addFreshEntity(trapped);
+		});
+		k.ctx.waitTicks(3);
+
+		String out = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
+			args("block", "oak_log", "count", treeLogs.size(), "radius", 24, "wait_sec", 30)), 90);
+		check(out.contains("task_done: task=mine") && out.contains("mined=" + treeLogs.size() + "/" + treeLogs.size()),
+			"砍高大茂密樹應順利完成：" + out);
+
+		int remainingLogs = k.ctx.computeOnClient(mc -> {
+			int left = 0;
+			for (BlockPos p : treeLogs) {
+				if (mc.level.getBlockState(p).is(Blocks.OAK_LOG)) left++;
+			}
+			return left;
+		});
+		var leftoverDirtPos = k.ctx.computeOnClient(mc -> {
+			var list = new java.util.ArrayList<String>();
+			for (BlockPos p : BlockPos.betweenClosed(base.offset(-5, 0, -5), base.offset(5, 10, 5))) {
+				if (mc.level.getBlockState(p).is(Blocks.DIRT)) list.add(p.toShortString());
+			}
+			return list;
+		});
+		int collectedLogs = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.OAK_LOG));
+		var uncollectedDrops = k.ctx.computeOnClient(mc -> {
+			var list = new java.util.ArrayList<String>();
+			var box = new net.minecraft.world.phys.AABB(base.getX() - 10, base.getY() - 2, base.getZ() - 10,
+				base.getX() + 10, base.getY() + 14, base.getZ() + 10);
+			for (var item : mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+				list.add(item.getItem().getItem() + "@" + String.format("(%.1f,%.1f,%.1f)", item.getX(), item.getY(), item.getZ()));
+			}
+			return list;
+		});
+		check(remainingLogs == 0, "高大茂密樹不可留下浮空樹幹：remainingLogs=" + remainingLogs);
+		check(leftoverDirtPos.isEmpty(), "砍樹墊腳用的泥土應全部拆淨：leftoverDirt=" + leftoverDirtPos.size() + " pos=" + leftoverDirtPos);
+		check(collectedLogs >= treeLogs.size() + 1,
+			"砍下與卡在樹葉上的橡木原木都應撿齊：collectedLogs=" + collectedLogs + " expected>=" + (treeLogs.size() + 1)
+				+ " remainingDrops=" + uncollectedDrops);
+		System.out.println("[ok] 高大茂密樹整棵砍盡(無浮空樹幹、無殘留鷹架、撿起卡樹葉掉落物)：logs=" + collectedLogs);
 	}
 
 }

@@ -9,11 +9,9 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 優先 | R91 | `mine` 砍高大茂密樹常留浮空樹幹並卡死 `PATH_BLOCKED`，掉落物也常卡在樹葉上。 |
 | 優先 | R76 | Claude 自動壓縮後回覆幾乎全轉英文，不符合提示詞要求的繁體中文。 |
 | 優先 | R77 | 烈焰使者在高處時持盾仍持續受傷，打生怪磚會陣亡。 |
 | 優先 | R79 | 地上的單格小火會觸發躲避，反覆打斷自衛與任務(與 R77 一起處理)。 |
-| 後續改善 | R90 | 尋路無法通過附有壓力板/按鈕的鐵門。 |
 | 後續改善 | R58 | 全副武裝對 2 骷髏與 2 殭屍會在開打初期誤判不划算而脫身(`group_geared` 失敗)。 |
 | 後續改善 | R59 | 追擊喚魔者時常未命中本體就在惱鬼出現後脫身(`evoker_pursuit` 失敗)。 |
 | 後續改善 | R85 | 一格淺水上的蜘蛛打不到，`hunt` 原地僵持到逾時(`shallow_water` 失敗)。 |
@@ -72,17 +70,6 @@
 
 ## 基地發展(生存前中期)
 
-- [ ] **R90. 尋路支援附紅石開關的鐵門**
-  - **位置** `DoorwayPolicy.decide`、`MovementTraverseMixin`、Baritone 尋路門成本計算
-  - **現況** `DoorwayPolicy.decide` 對 `!canOpenByHand` 一律回 `PASS`，且 Baritone 預設不將關著的鐵門視為可通行格，導致門口裝有壓力板或按鈕/拉桿的鐵門無法通行。
-  - **待查** 以 `javap` 確認 Baritone `MovementHelper`/`MovementTraverse` 對 `DoorBlock` 與鐵門的通行成本判斷及可攔截點。
-  - **待辦** 優先支援「鐵門+壓力板」(尋路放行門口具可觸發壓力板的鐵門，並讓 `DoorwayPolicy` 走 `WAIT_FOR_PLATE`)，視需要再補門旁按鈕/拉桿的轉頭點擊開門，無任何開關的鐵門維持回 `PATH_BLOCKED`；補單元與遊戲測試。
-
-- [ ] **R91. 砍高大茂密樹易留浮空樹幹、卡死且掉落物卡樹葉**
-  - **位置** `MineTask`、掉落物撿取邏輯
-  - **現況** `mine` 直接將原木目標交給 Baritone `MineProcess`，面對高樹(如白楊樹)時常只砍下半截留下浮空樹幹，後續又選中懸空原木反覆 `PATH_BLOCKED`；高處原木砍下後也容易卡在樹葉上無法撿取，迫使 AI 用 `build_blueprint` 搭臨時階梯並逐格敲葉子。
-  - **待辦** 目標為原木(`#logs`)時改為整棵樹由下往上清理：找接地樹幹砍完可及範圍，上方仍有連通原木時自動 1×1 墊腳清完再拆回墊塊(不留浮空樹幹)；撿掉落物時若目標物品停在上方且正下方為 `#leaves`，主動敲掉托住它的樹葉格；補高樹砍伐與撿取遊戲測試。
-
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
   - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。
@@ -114,10 +101,9 @@
 
 - [ ] **R93. 分階段收斂 Baritone 相依並評估尋路器去留**
   - **位置** `Bari`、`BuildTask`、`BlueprintPlacer`、`MineTask`、`BuilderProcessMixin`、`CalculationContextMixin`、`ToolSetMixin` 及其他尋路 Mixin
-  - **現況** 目前以 7 個 Mixin 掛在 `baritone-unoptimized-fabric` 內部類別上，涵蓋高階流程(`BuilderProcess`、`MineProcess`)與低階尋路/移動執行。`BuildTask` 目前為混用模式(純方塊層交由 `BuilderProcess`，精準朝向與高處屋簷交由 `BlueprintPlacer`)；各任務對 Baritone 的直接依賴多半為 `Goal*` 資料物件，以及散落各處的尋路閒置判斷(`!getCustomGoalProcess().isActive() && !getPathingBehavior().isPathing()`)。
+  - **現況** 目前以 8 個 Mixin 掛在 `baritone-unoptimized-fabric` 內部類別上，涵蓋高階流程(`BuilderProcess`、`MineProcess`)與低階尋路/移動執行。`MineTask` 僅 `search=true` 遠距搜尋保留 `MineProcess`(搭配 `ToolSetMixin` 處理 `tool_match`)；`BuildTask` 目前為混用模式(純方塊層交由 `BuilderProcess`，精準朝向與高處屋簷交由 `BlueprintPlacer`)；各任務對 Baritone 的直接依賴多半為 `Goal*` 資料物件，以及散落各處的尋路閒置判斷(`!getCustomGoalProcess().isActive() && !getPathingBehavior().isPathing()`)。
   - **原則** 不 fork Baritone(LGPL-3.0)，僅以外部獨立 jar 搭配執行期 Mixin 使用；未來若改為自寫尋路器，須採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。現階段不為 `Goal*` 預建抽象層，避免在確定抽換前引入與實際語意不合的介面。
   - **待辦**
     1. 在 `Bari` 新增只看走路尋路是否閒置的輔助方法(區分含挖掘/建造的 `Bari.busy()`)，收斂各任務重複的狀態判斷。
-    2. 處理 R91 時，先將砍樹與 `search=false` 局部挖掘抽離 `MineProcess`，順手移除 `CalculationContextMixin` 的 `rejectsMineTarget` 特判；`search=true` 因依賴 Baritone 的卸載區塊快取與 `exploreForBlocks`，暫留 `MineProcess`(保留 `ToolSetMixin` 的 `tool_match` 處理)。
-    3. 以遊戲測試實測 `BlueprintPlacer` 與 `BuilderProcess` 蓋同一面純方塊城牆的耗時，視差距決定是否替無朝向要求的純方塊補上同站位批次連放，再完整移除 `BuilderProcess`、`BuilderProcessMixin` 與相關建造設定(`buildIgnoreExisting`、`breakCorrectBlockPenaltyMultiplier`)。
-    4. 待 Baritone 縮減為純尋路器後，再依剩餘尋路 Mixin 的維護成本與 Minecraft 升版壓力，決定維持官方 jar+Mixin，或改採 clean-room 自寫尋路器。
+    2. 以遊戲測試實測 `BlueprintPlacer` 與 `BuilderProcess` 蓋同一面純方塊城牆的耗時，視差距決定是否替無朝向要求的純方塊補上同站位批次連放，再完整移除 `BuilderProcess`、`BuilderProcessMixin` 與相關建造設定(`buildIgnoreExisting`、`breakCorrectBlockPenaltyMultiplier`)。
+    3. 待 Baritone 縮減為純尋路器後，再依剩餘尋路 Mixin 的維護成本與 Minecraft 升版壓力，決定維持官方 jar+Mixin，或改採 clean-room 自寫尋路器。

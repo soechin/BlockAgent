@@ -167,9 +167,12 @@ public class SessionGameTest implements FabricClientGameTest {
 	 */
 	private void pauseStops(TestKit k, BlockPos c) {
 		k.start();
-		// 遠處放礦，開始挖
-		for (int i = 0; i < 10; i++) k.setBlock(c.offset(15, -1, -10 + i * 2), Blocks.IRON_ORE.defaultBlockState());
-		k.give("minecraft:stone_pickaxe", 1);		var r = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 10, "wait_sec", 0));
+		// 遠處角落放礦(距離 23+ 格，確保走過 Control.LOOK_AROUND_MS=3 秒仍在行走)，開始挖
+		for (int i = 0; i < 10; i++) {
+			k.setBlock(c.offset(18 + (i % 2), -1, 15 + (i / 2)), Blocks.IRON_ORE.defaultBlockState());
+		}
+		k.give("minecraft:stone_pickaxe", 1);
+		var r = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 10, "wait_sec", 0));
 		check(r.ok(), "mine 失敗：" + r.text());
 		check(k.waitUntil(100, mc -> Bari.busy() && mc.player.getDeltaMovement().horizontalDistanceSqr() > 0.001), "Baritone 沒有開始移動");
 		// 使用者停止轉視角超過 Control.LOOK_AROUND_MS(3 秒)後，鏡頭跟著前進方向(視線與速度夾角小於約 37 度，cos > 0.8)

@@ -67,9 +67,8 @@ class DoorwayPolicyTest {
 	}
 
 	@Test
-	void passesWhenUnblockedOrIronDoorAndAimsBeforeClicking() {
+	void passesWhenUnblockedOrAimsBeforeClicking() {
 		assertEquals(Action.PASS, DoorwayPolicy.decide(false, true, true, true, true, true, 0));
-		assertEquals(Action.PASS, DoorwayPolicy.decide(true, false, false, false, true, true, 0));
 
 		// 沒有壓力板時：先轉頭對準門再送右鍵，避免轉彎過程誤點牆壁或地板
 		assertEquals(Action.AIM, DoorwayPolicy.decide(true, true, false, false, false, false, 0));
@@ -77,6 +76,47 @@ class DoorwayPolicyTest {
 
 		// 側放的開著門擋路：壓力板開門無法清開，直接對準後點擊關上
 		assertEquals(Action.CLICK, DoorwayPolicy.decide(true, true, true, false, true, true, 0));
+	}
+
+	@Test
+	void ironDoorPrefersPlateAndNeverClicksDoorItself() {
+		// 有壓力板時先踩板等紅石開門，不亂點鐵門本體
+		assertEquals(Action.WAIT_FOR_PLATE,
+			DoorwayPolicy.decide(true, false, false, false, true, false, false, true, false, 0, 0));
+		// 沒有開關或只靠壓力板卻逾時時回 PASS，絕不能對鐵門送 CLICK
+		assertEquals(Action.PASS,
+			DoorwayPolicy.decide(true, false, false, false, true, false, false, true, false,
+				DoorwayPolicy.PRESSURE_PLATE_WAIT_TICKS, 0));
+		assertEquals(Action.PASS,
+			DoorwayPolicy.decide(true, false, false, false, false, false, false, true, true, 0, 0));
+
+		// 同時有壓力板與按鈕時優先踩壓力板；逾時才改按手動開關
+		assertEquals(Action.WAIT_FOR_PLATE,
+			DoorwayPolicy.decide(true, false, false, false, true, true, false, true, true, 0, 0));
+		assertEquals(Action.CLICK,
+			DoorwayPolicy.decide(true, false, false, false, true, true, false, true, true,
+				DoorwayPolicy.PRESSURE_PLATE_WAIT_TICKS, 0));
+
+		// 只有手動按鈕/拉桿時：先對準開關(即使已對準鐵門也不點)、對準後送 CLICK、點過冷卻或已按下期間只對準不連點
+		assertEquals(Action.AIM,
+			DoorwayPolicy.decide(true, false, false, false, false, true, false, true, false, 0, 0));
+		assertEquals(Action.CLICK,
+			DoorwayPolicy.decide(true, false, false, false, false, true, false, false, true, 0, 0));
+		assertEquals(Action.AIM,
+			DoorwayPolicy.decide(true, false, false, false, false, true, false, false, true, 0, 1));
+		assertEquals(Action.AIM,
+			DoorwayPolicy.decide(true, false, false, false, false, true, true, false, true, 0, 0));
+	}
+
+	@Test
+	void switchReachableSideRejectsSwitchesBehindClosedDoor() {
+		// 往北進門 (0, 0)：門前 (-z 在 +1 側) 可用、門後 (-1 側) 不可用
+		assertTrue(DoorwayPolicy.isSwitchReachableSide(0, 0, 1, 1, Dir.NORTH, true, Dir.SOUTH));
+		assertFalse(DoorwayPolicy.isSwitchReachableSide(0, 0, 1, -1, Dir.NORTH, true, Dir.NORTH));
+		// 與門同排：貼在前側或側面可用，貼在背對玩家的北面不可用
+		assertTrue(DoorwayPolicy.isSwitchReachableSide(0, 0, 1, 0, Dir.NORTH, true, Dir.SOUTH));
+		assertFalse(DoorwayPolicy.isSwitchReachableSide(0, 0, 1, 0, Dir.NORTH, true, Dir.NORTH));
+		assertTrue(DoorwayPolicy.isSwitchReachableSide(0, 0, 1, 0, Dir.NORTH, false, Dir.NORTH));
 	}
 
 	@Test

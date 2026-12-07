@@ -7,7 +7,7 @@
 ## 1. 平台與 Baritone 契約
 
 - **執行環境**：Minecraft Java 26.3、Java 25、Fabric Loader ≥ 0.20.1、Fabric API `0.166.2+26.3`。純客戶端運作，不送自訂封包，朋友端免裝模組。
-- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)。啟動時驗證 `CalculationContext`、`BuilderProcess`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
+- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)。啟動時驗證 `CalculationContext`、`Movement`、`BuilderProcess`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor`、`MovementTraverse` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
 - **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`buildIgnoreExisting` = `true`、`breakCorrectBlockPenaltyMultiplier` = `1000000`、`blockBreakAdditionalPenalty` = `65.0`、`blockPlacementPenalty` = `68.0`。
@@ -16,6 +16,7 @@
   - `CalculationContext` 與 `BuilderProcess$BuilderCalculationContext`：守門員禁止破壞/放置的格子，以及尋路禁拆的自有正式放置方塊(`RuleGuard.canPathBreak`)一律回 `COST_INF`。
   - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
   - `ToolSetMixin`：僅在 `RUNNING` 時介入選工具，預設保護珍貴與附魔工具不拿去挖普通開路方塊(`tool_match` 僅套用於目標方塊)。
+  - `MovementTraverseMixin`、`MovementMixin`：門口具可觸發紅石開關(壓力板、按鈕、拉桿)的鐵門放行尋路並依序等壓力板或轉頭點開關(不挖門)，無開關鐵門維持 `COST_INF` / `PATH_BLOCKED`；木門旁有壓力板時不搶按右鍵。
 
 ---
 
