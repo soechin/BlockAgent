@@ -9,9 +9,15 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
+| 優先 | R87 | 藍圖(`build_blueprint`)蓋斜屋頂時樓梯屢次放歪或倒放，被迫手動逐格拆改。 |
+| 優先 | R88 | 藍圖高處屋頂施工反覆卡死無進展(且殘留墊腳方塊)，需一再 `resume` 或改手動搭鷹架。 |
+| 優先 | R89 | Baritone 尋路會挖穿天然材質的自有屋牆(如紫水晶/凝灰岩)，且有城門仍愛疊土翻牆。 |
+| 優先 | R91 | `mine` 砍高大茂密樹常留浮空樹幹並卡死 `PATH_BLOCKED`，掉落物也常卡在樹葉上。 |
+| 優先 | R92 | `build_wall` 只填空氣格，有地形起伏時會把泥土夾進城牆裡。 |
 | 優先 | R76 | Claude 自動壓縮後回覆幾乎全轉英文，不符合提示詞要求的繁體中文。 |
 | 優先 | R77 | 烈焰使者在高處時持盾仍持續受傷，打生怪磚會陣亡。 |
 | 優先 | R79 | 地上的單格小火會觸發躲避，反覆打斷自衛與任務(與 R77 一起處理)。 |
+| 後續改善 | R90 | 尋路無法通過附有壓力板/按鈕的鐵門。 |
 | 後續改善 | R58 | 全副武裝對 2 骷髏與 2 殭屍會在開打初期誤判不划算而脫身(`group_geared` 失敗)。 |
 | 後續改善 | R59 | 追擊喚魔者時常未命中本體就在惱鬼出現後脫身(`evoker_pursuit` 失敗)。 |
 | 後續改善 | R85 | 一格淺水上的蜘蛛打不到，`hunt` 原地僵持到逾時(`shallow_water` 失敗)。 |
@@ -68,6 +74,39 @@
 ---
 
 ## 基地發展(生存前中期)
+
+- [ ] **R87. 藍圖施工擺放斜屋頂樓梯時方向歪斜或倒放**
+  - **位置** `BuildTask`(`schematic`、`startBuilder`)、`BuilderProcessMixin`(`sameBlockstate`)、`Facing`、`build_blueprint`
+  - **現況** 使用 `build_blueprint` 蓋帶斜屋頂的房屋(如木屋、紫水晶屋)時，Baritone `BuilderProcess` 放置樓梯常把 `facing` 放錯或將 `half=bottom` 放成 `half=top`(倒放)，單側屋簷曾一次出現 14 格朝向錯誤；後續 `resume` 補放高層樓梯仍反覆放歪，最後只能放棄藍圖改用 `break_block`/`place_block` 逐格手修。
+  - **待查** 核對 Baritone `BuilderProcess` 放方向性/上下半格方塊時的站位、點擊面與視角計算，以及 `BuildTask.sameTargetState` 放歪後是否被判定不匹配卻因 `buildIgnoreExisting=true` 無法重放或持續跳過。
+  - **待辦** 確認樓梯等具 `facing`/`half` 屬性的目標格能依設計朝向正確放置(必要時改由自家方向擺放邏輯接手或修正點擊面/站位與錯放補救)，並補斜屋頂藍圖遊戲測試。
+
+- [ ] **R88. 藍圖高處屋頂施工反覆卡死無進展且殘留墊腳方塊**
+  - **位置** `BuildTask`(`tick`、`startBuilder`、`onSelfPlaced`、鷹架清理)、`CalculationContextMixin`(`forbidsScaffold`)、`build_blueprint`
+  - **現況** 藍圖蓋到高處屋頂層(特別是屋簷外凸與角落格)時，`BuilderProcess` 頻繁卡死毫無進度(例如 `0/99` 零放置或放少數格即停)，反覆 `resume` 仍停滯，被迫人工疊土梯逐格補完；此外施工過程 Baritone 墊腳方塊偶爾未清乾淨，留下一堆雜塊(如城門外殘留凝灰岩/泥土)需手動拆除。
+  - **待查** 查明高處外凸/角落格卡死的原因(是否被 `forbidsScaffold` 擋掉墊腳、缺可站位置、`buildInLayers` 層序卡住，或錯放樓梯卡住 `occupied` 進度判定)，以及墊腳追蹤(`trackScaffold`/`scaffold`)為何漏清。
+  - **待辦** 改善高處/外凸格的施工可達性與停滯處理(至少明確回報哪些格受阻與原因，避免 `0/N` 重覆空轉)，確保施工結束或中止時完整清理臨時墊腳，並補高處斜屋頂完工測試。
+
+- [ ] **R89. 尋路挖穿自有天然材質屋牆且頻繁疊土翻城牆**
+  - **位置** `OwnershipLedger`、`OwnershipTracker`、`RuleGuard.canPathBreak`、`Bari`(`applySettings`、`enforceSettings`、`placingForPath`)
+  - **現況** `RuleGuard.canPathBreak` 結尾對天然方塊直接回 `true`，導致以紫水晶、凝灰岩、原木等天然材質蓋的自有建築(即使已記在所有權帳本)仍會在遇阻(如無法開啟的鐵門)時被 Baritone 挖穿；另 `Bari` 未覆寫 `blockPlacementPenalty`(維持預設 20.0 tick)，疊 4–5 塊土翻越城牆的成本低於繞行 20+ 格去走城門，造成城內外出頻繁亂疊土柱。
+  - **待辦** 在 `OwnershipLedger` 依 `Bari.placingForPath()` 區分「尋路墊腳」與「正式放置」方塊，讓 `canPathBreak` 禁拆非墊腳的自有方塊(進行中 `BuildTask` 清場格除外)同時仍允許尋路拆掉墊腳土塊；將 `blockPlacementPenalty` 調高至 60.0–80.0 區間(保持高於 `blockBreakAdditionalPenalty`)，讓有城門時優先走門、無路可走時仍可墊腳，並補單元與遊戲測試。
+
+- [ ] **R90. 尋路支援附紅石開關的鐵門**
+  - **位置** `DoorwayPolicy.decide`、`MovementTraverseMixin`、Baritone 尋路門成本計算
+  - **現況** `DoorwayPolicy.decide` 對 `!canOpenByHand` 一律回 `PASS`，且 Baritone 預設不將關著的鐵門視為可通行格，導致門口裝有壓力板或按鈕/拉桿的鐵門無法通行。
+  - **待查** 以 `javap` 確認 Baritone `MovementHelper`/`MovementTraverse` 對 `DoorBlock` 與鐵門的通行成本判斷及可攔截點。
+  - **待辦** 優先支援「鐵門+壓力板」(尋路放行門口具可觸發壓力板的鐵門，並讓 `DoorwayPolicy` 走 `WAIT_FOR_PLATE`)，視需要再補門旁按鈕/拉桿的轉頭點擊開門，無任何開關的鐵門維持回 `PATH_BLOCKED`；補單元與遊戲測試。
+
+- [ ] **R91. 砍高大茂密樹易留浮空樹幹、卡死且掉落物卡樹葉**
+  - **位置** `MineTask`、掉落物撿取邏輯
+  - **現況** `mine` 直接將原木目標交給 Baritone `MineProcess`，面對高樹(如白楊樹)時常只砍下半截留下浮空樹幹，後續又選中懸空原木反覆 `PATH_BLOCKED`；高處原木砍下後也容易卡在樹葉上無法撿取，迫使 AI 用 `build_blueprint` 搭臨時階梯並逐格敲葉子。
+  - **待辦** 目標為原木(`#logs`)時改為整棵樹由下往上清理：找接地樹幹砍完可及範圍，上方仍有連通原木時自動 1×1 墊腳清完再拆回墊塊(不留浮空樹幹)；撿掉落物時若目標物品停在上方且正下方為 `#leaves`，主動敲掉托住它的樹葉格；補高樹砍伐與撿取遊戲測試。
+
+- [ ] **R92. `build_wall` 只填空氣格導致城牆夾雜天然泥土**
+  - **位置** `Tools`(`build_wall`)、`BuildPreflight`
+  - **現況** `build_blueprint` 與 `build_house` 會自動由上往下清理擋路的天然方塊再砌建材，唯獨 `build_wall` 走 `!design.blueprint()` 分支只填空氣與花草，在有地形起伏處蓋城牆會把泥土/草方塊夾進牆面，被迫額外分層 `clear_area` 重砌。
+  - **待辦** 替 `build_wall` 加上 `clear_natural` 選填參數(建議預設 `true`，複用 `BuildPreflight` 現有天然方塊清場規則，仍嚴格保護人造與他人方塊；填坑不挖地時可傳 `false`)，並補對應測試。
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
