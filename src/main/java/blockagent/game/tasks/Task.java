@@ -147,6 +147,11 @@ public abstract class Task {
 	protected void onShiftTimers(long pausedTicks) {
 	}
 
+	/** 超過預設 {@link #timeoutTicks} 前的最後收尾機會(例如拆除殘留鷹架)；回傳 true 代表任務已自行延長並進入收尾階段。 */
+	protected boolean beforeTimeout(Minecraft mc) {
+		return false;
+	}
+
 	/**
 	 * 任務執行期間要的 Baritone 設定(Bari.applySettings 每次重設後都會呼叫)，例如清空區域時不准挖和放。
 	 * 預設不改。

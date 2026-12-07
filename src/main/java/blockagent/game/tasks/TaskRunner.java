@@ -181,7 +181,7 @@ public final class TaskRunner {
 			// 誤穿傳送門或被傳送：原本的座標和目標在新維度都不適用了(S4.3)
 			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + mc.level.dimension().identifier() + ")",
 				"targets from the previous dimension no longer apply; check get_surroundings before the next step");
-		} else if (t.elapsed() > t.timeoutTicks) {
+		} else if (t.elapsed() > t.timeoutTicks && !t.beforeTimeout(mc)) {
 			t.fail(ErrorCode.TIMEOUT, "task exceeded " + t.timeoutTicks / 20 + " s");
 		} else {
 			try {

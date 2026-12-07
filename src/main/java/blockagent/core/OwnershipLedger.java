@@ -61,13 +61,22 @@ public final class OwnershipLedger {
 		return m == null ? null : m.get(pos);
 	}
 
-	/** 本客戶端剛送出放置、尚未逾期的同種方塊(供 canPlaceInto 避免墊腳競態誤報，不放寬 canBreak，R4)。 */
-	public synchronized boolean isPendingSelf(String dim, long pos, String blockId, long tick) {
+	private synchronized Pending activePending(String dim, long pos, long tick) {
 		Map<Long, Pending> m = pendingPlacements.get(dim);
-		if (m == null) return false;
+		if (m == null) return null;
 		Pending p = m.get(pos);
-		if (p == null) return false;
-		return withinConfirmationWindow(p.tick(), tick) && p.blockId().equals(blockId);
+		return p != null && withinConfirmationWindow(p.tick(), tick) ? p : null;
+	}
+
+	/** 本客戶端剛送出放置、尚未逾期的等待確認格(供拆鷹架暫時保留，避免確認未回就移出名單，R88)。 */
+	public boolean hasPendingPlacement(String dim, long pos, long tick) {
+		return activePending(dim, pos, tick) != null;
+	}
+
+	/** 本客戶端剛送出放置、尚未逾期的同種方塊(供 canPlaceInto 避免墊腳競態誤報，不放寬 canBreak，R4)。 */
+	public boolean isPendingSelf(String dim, long pos, String blockId, long tick) {
+		Pending p = activePending(dim, pos, tick);
+		return p != null && p.blockId().equals(blockId);
 	}
 
 	public static boolean withinConfirmationWindow(long sent, long received) {

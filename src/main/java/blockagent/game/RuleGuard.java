@@ -140,6 +140,11 @@ public final class RuleGuard {
 		return isOwned(level, pos, level.getBlockState(pos));
 	}
 
+	/** 這格是否仍有本客戶端剛送出放置、等待伺服器確認中的紀錄。 */
+	public boolean isPendingPlacement(Level level, BlockPos pos) {
+		return agent.ledger.hasPendingPlacement(dim(level), pos.asLong(), agent.tick());
+	}
+
 	/** 方塊轉換後仍可用轉換前的狀態核對帳本。 */
 	public boolean isOwned(Level level, BlockPos pos, BlockState state) {
 		return isOwned(dim(level), pos.asLong(), state);

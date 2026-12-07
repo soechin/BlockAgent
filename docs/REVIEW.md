@@ -9,8 +9,6 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 優先 | R87 | 藍圖(`build_blueprint`)蓋斜屋頂時樓梯屢次放歪或倒放，被迫手動逐格拆改。 |
-| 優先 | R88 | 藍圖高處屋頂施工反覆卡死無進展(且殘留墊腳方塊)，需一再 `resume` 或改手動搭鷹架。 |
 | 優先 | R89 | Baritone 尋路會挖穿天然材質的自有屋牆(如紫水晶/凝灰岩)，且有城門仍愛疊土翻牆。 |
 | 優先 | R91 | `mine` 砍高大茂密樹常留浮空樹幹並卡死 `PATH_BLOCKED`，掉落物也常卡在樹葉上。 |
 | 優先 | R92 | `build_wall` 只填空氣格，有地形起伏時會把泥土夾進城牆裡。 |
@@ -74,18 +72,6 @@
 ---
 
 ## 基地發展(生存前中期)
-
-- [ ] **R87. 藍圖施工擺放斜屋頂樓梯時方向歪斜或倒放**
-  - **位置** `BuildTask`(`schematic`、`startBuilder`)、`BuilderProcessMixin`(`sameBlockstate`)、`Facing`、`build_blueprint`
-  - **現況** 使用 `build_blueprint` 蓋帶斜屋頂的房屋(如木屋、紫水晶屋)時，Baritone `BuilderProcess` 放置樓梯常把 `facing` 放錯或將 `half=bottom` 放成 `half=top`(倒放)，單側屋簷曾一次出現 14 格朝向錯誤；後續 `resume` 補放高層樓梯仍反覆放歪，最後只能放棄藍圖改用 `break_block`/`place_block` 逐格手修。
-  - **待查** 核對 Baritone `BuilderProcess` 放方向性/上下半格方塊時的站位、點擊面與視角計算，以及 `BuildTask.sameTargetState` 放歪後是否被判定不匹配卻因 `buildIgnoreExisting=true` 無法重放或持續跳過。
-  - **待辦** 確認樓梯等具 `facing`/`half` 屬性的目標格能依設計朝向正確放置(必要時改由自家方向擺放邏輯接手或修正點擊面/站位與錯放補救)，並補斜屋頂藍圖遊戲測試。
-
-- [ ] **R88. 藍圖高處屋頂施工反覆卡死無進展且殘留墊腳方塊**
-  - **位置** `BuildTask`(`tick`、`startBuilder`、`onSelfPlaced`、鷹架清理)、`CalculationContextMixin`(`forbidsScaffold`)、`build_blueprint`
-  - **現況** 藍圖蓋到高處屋頂層(特別是屋簷外凸與角落格)時，`BuilderProcess` 頻繁卡死毫無進度(例如 `0/99` 零放置或放少數格即停)，反覆 `resume` 仍停滯，被迫人工疊土梯逐格補完；此外施工過程 Baritone 墊腳方塊偶爾未清乾淨，留下一堆雜塊(如城門外殘留凝灰岩/泥土)需手動拆除。
-  - **待查** 查明高處外凸/角落格卡死的原因(是否被 `forbidsScaffold` 擋掉墊腳、缺可站位置、`buildInLayers` 層序卡住，或錯放樓梯卡住 `occupied` 進度判定)，以及墊腳追蹤(`trackScaffold`/`scaffold`)為何漏清。
-  - **待辦** 改善高處/外凸格的施工可達性與停滯處理(至少明確回報哪些格受阻與原因，避免 `0/N` 重覆空轉)，確保施工結束或中止時完整清理臨時墊腳，並補高處斜屋頂完工測試。
 
 - [ ] **R89. 尋路挖穿自有天然材質屋牆且頻繁疊土翻城牆**
   - **位置** `OwnershipLedger`、`OwnershipTracker`、`RuleGuard.canPathBreak`、`Bari`(`applySettings`、`enforceSettings`、`placingForPath`)

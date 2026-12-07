@@ -17,6 +17,13 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
 /**
  * place_block 的 facing、half 與 sneak(A6、docs/SPEC.md S4.2b)：放好後方塊狀態的朝向與上下半。
  * 用原版自己的放置邏輯模擬「可貼放鄰格面 × 點擊高度 × 視角」，挑出同時符合 facing 與 half 的組合。
@@ -169,6 +176,16 @@ public final class Facing {
 		return new BlockHitResult(new Vec3(x, y, z), clickFace, against, false);
 	}
 
+	private static BlockState simulate(BlockItem item, ItemStack stack, LocalPlayer p, BlockPos pos, BlockHitResult hit) {
+		BlockPlaceContext ctx = item.updatePlacementContext(new BlockPlaceContext(p, InteractionHand.MAIN_HAND, stack, hit));
+		if (ctx == null || !ctx.getClickedPos().equals(pos)) return null;
+		try {
+			return ((BlockItemInvoker) item).blockagent$placementState(ctx);
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
+
 	/**
 	 * 試每個可以貼著放的面({@link #canPlaceAgainst})、點擊高度(側面含 0.5/0.25/0.75)和視角，
 	 * 用原版放置邏輯預測狀態，挑出同時符合 {@code wantFacing}(可 null)與 {@code wantHalf}(可 null)的組合。
@@ -193,14 +210,7 @@ public final class Facing {
 						double[] heights = clickFace.getAxis().isHorizontal() ? SIDE_HEIGHTS : VERTICAL_HEIGHTS;
 						for (double yFrac : heights) {
 							BlockHitResult hit = hitAt(against, clickFace, yFrac);
-							BlockPlaceContext ctx = item.updatePlacementContext(new BlockPlaceContext(p, InteractionHand.MAIN_HAND, stack, hit));
-							if (ctx == null || !ctx.getClickedPos().equals(pos)) continue;
-							BlockState st;
-							try {
-								st = ((BlockItemInvoker) item).blockagent$placementState(ctx);
-							} catch (RuntimeException e) {
-								continue;
-							}
+							BlockState st = simulate(item, stack, p, pos, hit);
 							if (st == null) continue;
 							String f = of(st);
 							String h = halfOf(st);
@@ -229,5 +239,63 @@ public final class Facing {
 			return of(def) == null && !wallVariant ? new NoFacing() : new NoWay("");
 		}
 		return new NoWay(String.join(",", possible));
+	}
+
+	/**
+	 * 藍圖精準施工(R87)：為目標方塊找所有能放成符合 {@code matcher} 的(鄰格面 × 視角)方案，
+	 * 每個可貼靠面保留最佳方案，優先完整實心靠面與離玩家較近的面(也支援對既有同種半磚加蓋成 double)。
+	 */
+	public static List<Plan> solveCandidates(Level level, LocalPlayer p, BlockPos pos, BlockItem item,
+											 Predicate<BlockState> matcher, boolean sneak) {
+		float oldYaw = p.getYRot(), oldPitch = p.getXRot();
+		record FaceKey(BlockPos against, Direction clickFace) {}
+		Map<FaceKey, Plan> found = new LinkedHashMap<>();
+		ItemStack stack = new ItemStack(item);
+		BlockState existing = level.getBlockState(pos);
+		try {
+			for (float pitch : PITCHES) {
+				for (Direction look : Direction.Plane.HORIZONTAL) {
+					float yaw = look.toYRot();
+					p.setYRot(yaw);
+					p.setXRot(pitch);
+					for (Direction side : Direction.values()) {
+						BlockPos against = pos.relative(side);
+						BlockState n = level.getBlockState(against);
+						if (!canPlaceAgainst(level, n, against, sneak)) continue;
+						Direction clickFace = side.getOpposite();
+						FaceKey key = new FaceKey(against.immutable(), clickFace);
+						if (found.containsKey(key)) continue;
+						double[] heights = clickFace.getAxis().isHorizontal() ? SIDE_HEIGHTS : VERTICAL_HEIGHTS;
+						for (double yFrac : heights) {
+							BlockHitResult hit = hitAt(against, clickFace, yFrac);
+							BlockState st = simulate(item, stack, p, pos, hit);
+							if (st != null && matcher.test(st)) {
+								found.put(key, new Plan(hit, yaw, pitch, st));
+								break;
+							}
+						}
+					}
+					if (existing.is(item.getBlock())) {
+						FaceKey selfKey = new FaceKey(pos.immutable(), Direction.UP);
+						if (!found.containsKey(selfKey)) {
+							BlockHitResult hit = hitAt(pos, Direction.UP, 0.5);
+							BlockState st = simulate(item, stack, p, pos, hit);
+							if (st != null && matcher.test(st)) found.put(selfKey, new Plan(hit, yaw, pitch, st));
+						}
+					}
+				}
+			}
+		} finally {
+			p.setYRot(oldYaw);
+			p.setXRot(oldPitch);
+		}
+		if (found.isEmpty()) return List.of();
+		Vec3 eye = p.getEyePosition();
+		List<Plan> out = new ArrayList<>(found.values());
+		out.sort(Comparator
+			.<Plan>comparingInt(plan -> level.getBlockState(plan.hit().getBlockPos())
+				.isFaceSturdy(level, plan.hit().getBlockPos(), plan.hit().getDirection()) ? 0 : 1)
+			.thenComparingDouble(plan -> plan.hit().getLocation().distanceToSqr(eye)));
+		return out;
 	}
 }

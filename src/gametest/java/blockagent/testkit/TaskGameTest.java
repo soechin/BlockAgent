@@ -71,6 +71,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		}).afterEach((k, c) -> k.cleanUp(c, 18))) {
 			arena.test("clear_thin_snow", this::clearThinSnow);
 			arena.test("blueprint_over_snow", this::blueprintOverSnow);
+			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
+			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
 			arena.test("mine_brings_tool_to_hotbar", this::mineBringsToolToHotbar);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -185,6 +187,201 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(built.ok() && built.text().contains("result=built"),
 			"build_blueprint 應該清掉一層雪並完成放置：" + built.text());
 
+	}
+
+	private static com.google.gson.JsonObject bpPart(String from, String to, String block) {
+		var part = new com.google.gson.JsonObject();
+		part.addProperty("from", from);
+		part.addProperty("to", to);
+		part.addProperty("block", block);
+		return part;
+	}
+
+	/**
+	 * 生存模式蓋帶懸挑斜屋頂與倒置簷角樓梯的高處藍圖(R87 + R88)：
+	 * 屋脊高於地面 5 格且東西北南均有懸挑屋簷，驗證樓梯 facing/half 與半磚 type 完全正確，並於完工後清光所有生存墊腳泥土。
+	 */
+	private void blueprintPitchedRoofHighCleanup(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("clear @p");
+		k.give("minecraft:oak_planks", 128);
+		k.give("minecraft:oak_stairs", 64);
+		k.give("minecraft:oak_slab", 16);
+		k.give("minecraft:dirt", 64);
+		k.give("minecraft:iron_shovel", 1);
+		k.give("minecraft:iron_axe", 1);
+		k.ctx.waitTicks(5);
+
+		BlockPos origin = c.offset(-2, 0, 4);
+		var parts = new com.google.gson.JsonArray();
+		parts.add(bpPart("1,0,1", "3,2,3", "air"));
+		parts.add(bpPart("0,0,0", "4,2,0", "oak_planks"));
+		parts.add(bpPart("0,0,4", "4,2,4", "oak_planks"));
+		parts.add(bpPart("0,0,1", "0,2,3", "oak_planks"));
+		parts.add(bpPart("4,0,1", "4,2,3", "oak_planks"));
+		parts.add(bpPart("2,0,0", "2,1,0", "air"));
+		parts.add(bpPart("1,3,0", "3,3,0", "oak_planks"));
+		parts.add(bpPart("2,4,0", "2,4,0", "oak_planks"));
+		parts.add(bpPart("1,3,4", "3,3,4", "oak_planks"));
+		parts.add(bpPart("2,4,4", "2,4,4", "oak_planks"));
+		// 屋簷底部倒置裝飾樓梯 (half=top)
+		parts.add(bpPart("1,2,-1", "1,2,-1", "oak_stairs[facing=south,half=top]"));
+		parts.add(bpPart("3,2,-1", "3,2,-1", "oak_stairs[facing=south,half=top]"));
+		parts.add(bpPart("1,2,5", "1,2,5", "oak_stairs[facing=north,half=top]"));
+		parts.add(bpPart("3,2,5", "3,2,5", "oak_stairs[facing=north,half=top]"));
+		// 東西兩側雙層斜坡屋頂與前後懸挑 (-1..5)
+		parts.add(bpPart("-1,3,-1", "0,3,5", "oak_stairs[facing=east,half=bottom]"));
+		parts.add(bpPart("4,3,-1", "5,3,5", "oak_stairs[facing=west,half=bottom]"));
+		parts.add(bpPart("1,4,-1", "1,4,5", "oak_stairs[facing=east,half=bottom]"));
+		parts.add(bpPart("3,4,-1", "3,4,5", "oak_stairs[facing=west,half=bottom]"));
+		parts.add(bpPart("2,5,-1", "2,5,5", "oak_slab[type=bottom]"));
+
+		var bpArgs = McpTestClient.args("action", "create", "name", "斜屋頂木屋",
+			"origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 30);
+		bpArgs.add("parts", parts);
+		String res = finishTask(k, 180, k.ai.call(k.ctx, "build_blueprint", bpArgs));
+		check(res.contains("task_done:") && res.contains("result=built") && !res.contains("scaffold_left"),
+			"斜屋頂藍圖應全部蓋好且清光生存模式鷹架：" + res);
+
+		String mismatch = k.server.computeOnServer(s -> {
+			ServerLevel lvl = s.overworld();
+			for (int z = -1; z <= 5; z++) {
+				for (int x = -1; x <= 5; x++) {
+					if (x <= 0) {
+						BlockPos p = origin.offset(x, 3, z);
+						BlockState st = lvl.getBlockState(p);
+						if (!st.is(Blocks.OAK_STAIRS)
+							|| st.getValue(BlockStateProperties.HORIZONTAL_FACING) != Direction.EAST
+							|| st.getValue(BlockStateProperties.HALF) != Half.BOTTOM) {
+							return "west eave mismatch at " + p + ": " + st;
+						}
+					}
+					if (x >= 4) {
+						BlockPos p = origin.offset(x, 3, z);
+						BlockState st = lvl.getBlockState(p);
+						if (!st.is(Blocks.OAK_STAIRS)
+							|| st.getValue(BlockStateProperties.HORIZONTAL_FACING) != Direction.WEST
+							|| st.getValue(BlockStateProperties.HALF) != Half.BOTTOM) {
+							return "east eave mismatch at " + p + ": " + st;
+						}
+					}
+				}
+				BlockPos wUp = origin.offset(1, 4, z);
+				BlockState wSt = lvl.getBlockState(wUp);
+				if (!wSt.is(Blocks.OAK_STAIRS)
+					|| wSt.getValue(BlockStateProperties.HORIZONTAL_FACING) != Direction.EAST
+					|| wSt.getValue(BlockStateProperties.HALF) != Half.BOTTOM) {
+					return "west upper mismatch at " + wUp + ": " + wSt;
+				}
+				BlockPos eUp = origin.offset(3, 4, z);
+				BlockState eSt = lvl.getBlockState(eUp);
+				if (!eSt.is(Blocks.OAK_STAIRS)
+					|| eSt.getValue(BlockStateProperties.HORIZONTAL_FACING) != Direction.WEST
+					|| eSt.getValue(BlockStateProperties.HALF) != Half.BOTTOM) {
+					return "east upper mismatch at " + eUp + ": " + eSt;
+				}
+				BlockPos ridge = origin.offset(2, 5, z);
+				BlockState rSt = lvl.getBlockState(ridge);
+				if (!rSt.is(Blocks.OAK_SLAB) || rSt.getValue(SlabBlock.TYPE) != SlabType.BOTTOM) {
+					return "ridge slab mismatch at " + ridge + ": " + rSt;
+				}
+			}
+			for (int[] trim : new int[][]{{1, -1, 0}, {3, -1, 0}, {1, 5, 1}, {3, 5, 1}}) {
+				BlockPos tp = origin.offset(trim[0], 2, trim[1]);
+				BlockState ts = lvl.getBlockState(tp);
+				Direction wantDir = trim[2] == 0 ? Direction.SOUTH : Direction.NORTH;
+				if (!ts.is(Blocks.OAK_STAIRS)
+					|| ts.getValue(BlockStateProperties.HORIZONTAL_FACING) != wantDir
+					|| ts.getValue(BlockStateProperties.HALF) != Half.TOP) {
+					return "inverted trim mismatch at " + tp + ": " + ts;
+				}
+			}
+			for (BlockPos scan : BlockPos.betweenClosed(origin.offset(-5, 0, -5), origin.offset(9, 7, 9))) {
+				if (lvl.getBlockState(scan).is(Blocks.DIRT)) {
+					return "leftover scaffold dirt at " + scan;
+				}
+			}
+			return "";
+		});
+		check(mismatch.isEmpty(), mismatch);
+		k.cmd("fill " + TestKit.pos(origin.offset(-2, 0, -2)) + " " + TestKit.pos(origin.offset(6, 7, 6)) + " minecraft:air");
+		System.out.println("[ok] 生存模式斜屋頂樓梯、倒置簷角、懸挑半磚與鷹架全清通過");
+	}
+
+	/**
+	 * 高處無法觸及的藍圖目標(R88)：
+	 * (1) 身上沒有墊腳方塊時立刻回報明確阻塞與缺鷹架，不在 0/N 空等 20 秒；
+	 * (2) 補齊鷹架施工並在中途 stop 中斷後，續建 action=resume 會一併清光先前記錄的殘留墊腳方塊。
+	 */
+	private void blueprintHighFailFastAndResumeCleanup(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("clear @p");
+		int bx = c.getX(), by = c.getY(), bz = c.getZ();
+		k.cmd("fill " + (bx - 2) + " " + by + " " + (bz + 1) + " " + (bx + 6) + " " + (by + 9) + " " + (bz + 6) + " minecraft:air");
+		k.cmd("fill " + (bx + 3) + " " + by + " " + (bz + 3) + " " + (bx + 3) + " " + (by + 7) + " " + (bz + 3) + " minecraft:stone");
+		k.give("minecraft:oak_stairs", 8);
+		k.ctx.waitTicks(5);
+
+		BlockPos origin = new BlockPos(bx + 2, by, bz + 3);
+		var parts = new com.google.gson.JsonArray();
+		parts.add(bpPart("0,7,-1", "0,7,2", "oak_stairs[facing=south,half=bottom]"));
+		var createArgs = McpTestClient.args("action", "create", "name", "高塔屋簷",
+			"origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 30);
+		createArgs.add("parts", parts);
+
+		long startTick = k.agent().tick();
+		var startedFail = k.ai.call(k.ctx, "build_blueprint", createArgs);
+		var idMatcher = java.util.regex.Pattern.compile("\\bid=([0-9a-f-]+)").matcher(startedFail.text());
+		check(idMatcher.find(), "應回傳藍圖 id：" + startedFail.text());
+		String blueprintId = idMatcher.group(1);
+
+		String noScaffoldText = TestKit.untilDone(k, startedFail, 15);
+		long elapsedTicks = k.agent().tick() - startTick;
+		check(noScaffoldText.contains("task_failed:") && noScaffoldText.contains("scaffold"),
+			"無墊腳方塊的高處屋簷應明確回報缺鷹架失敗：" + noScaffoldText);
+		check(elapsedTicks < StuckPolicy.Category.WORK.ticks(),
+			"無墊腳高處目標應快速回報失敗，不該乾等到 20 秒卡住：" + elapsedTicks + " ticks");
+
+		// 補上生存墊腳泥土與鏟子再續建：等至少放下 1 塊墊腳後立即 stop 中斷，驗證 resume 能接手拆光舊鷹架並完工
+		k.give("minecraft:dirt", 32);
+		k.give("minecraft:iron_shovel", 1);
+		k.ctx.waitTicks(5);
+		var resumed1 = k.ai.call(k.ctx, "build_blueprint", args("action", "resume", "id", blueprintId, "wait_sec", 2));
+		check(resumed1.ok(), "續建應能啟動：" + resumed1.text());
+		boolean sawDirt = k.waitUntil(200, mc -> {
+			for (BlockPos scan : BlockPos.betweenClosed(origin.offset(-4, 0, -4), origin.offset(4, 7, 4))) {
+				if (mc.level.getBlockState(scan).is(Blocks.DIRT)) return true;
+			}
+			return false;
+		});
+		check(sawDirt, "續建高處屋簷期間應搭起墊腳泥土");
+		k.ai.call(k.ctx, "stop");
+		k.ctx.waitTicks(5);
+
+		String finalRes = finishTask(k, 180, k.ai.call(k.ctx, "build_blueprint",
+			args("action", "resume", "id", blueprintId, "wait_sec", 30)));
+		check(finalRes.contains("task_done:") && finalRes.contains("result=built") && !finalRes.contains("scaffold_left"),
+			"中斷後再次續建應蓋完高處樓梯並拆光包含先前遺留的全部鷹架：" + finalRes);
+
+		String serverCheck = k.server.computeOnServer(s -> {
+			ServerLevel lvl = s.overworld();
+			for (int z = -1; z <= 2; z++) {
+				BlockPos p = origin.offset(0, 7, z);
+				BlockState st = lvl.getBlockState(p);
+				if (!st.is(Blocks.OAK_STAIRS)
+					|| st.getValue(BlockStateProperties.HORIZONTAL_FACING) != Direction.SOUTH
+					|| st.getValue(BlockStateProperties.HALF) != Half.BOTTOM) {
+					return "high stair mismatch at " + p + ": " + st;
+				}
+			}
+			for (BlockPos scan : BlockPos.betweenClosed(origin.offset(-5, 0, -5), origin.offset(5, 8, 5))) {
+				if (lvl.getBlockState(scan).is(Blocks.DIRT)) return "leftover dirt scaffold at " + scan;
+			}
+			return "";
+		});
+		check(serverCheck.isEmpty(), serverCheck);
+		k.cmd("fill " + (bx - 2) + " " + by + " " + (bz + 1) + " " + (bx + 6) + " " + (by + 9) + " " + (bz + 6) + " minecraft:air");
+		System.out.println("[ok] 高處屋簷無鷹架快失敗與中斷續建拆光殘留鷹架通過");
 	}
 
 	/**

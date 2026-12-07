@@ -25,11 +25,17 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 模組的中樞：持有所有元件，處理進入/離開世界與每個 tick 的順序(docs/SPEC.md S2.2)。
@@ -104,6 +110,19 @@ public final class Agent {
 	private volatile String disconnectReason;
 	/** 待機水中踩水漂浮是否由 Agent 按住空白鍵(切回任務/反射/暫停時只放開自己按的)。 */
 	private boolean idleFloating;
+	/** 前一輪建造任務因取消、反射或逾時中斷而殘留的鷹架座標，依維度記住供下次續建一併拆除(client thread only)。 */
+	private final Map<String, Set<BlockPos>> pendingScaffolds = new HashMap<>();
+
+	public void rememberBuildScaffolds(String dim, Collection<BlockPos> cells) {
+		if (dim == null || cells.isEmpty()) return;
+		pendingScaffolds.computeIfAbsent(dim, _ -> new LinkedHashSet<>()).addAll(cells);
+	}
+
+	public Set<BlockPos> takeBuildScaffolds(String dim) {
+		if (dim == null) return Set.of();
+		Set<BlockPos> saved = pendingScaffolds.remove(dim);
+		return saved == null ? Set.of() : saved;
+	}
 
 	public static Agent get() {
 		return instance;
@@ -240,6 +259,7 @@ public final class Agent {
 		respawn.reset();
 		guard.clearCache();
 		lastEyeThrow = null;
+		pendingScaffolds.clear();
 		Path dir = dataDir.resolve("worlds").resolve(worldKey);
 		memory.load(dir.resolve("memory.json"));
 		loadLedger(dir.resolve("ownership.json"));
@@ -283,6 +303,7 @@ public final class Agent {
 		respawn.reset();
 		guard.clearCache();
 		lastEyeThrow = null;
+		pendingScaffolds.clear();
 		ledger.clearAll();
 		memory.clear();
 		synchronized (plan) {
