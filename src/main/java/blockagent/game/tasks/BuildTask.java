@@ -4,7 +4,6 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
 import baritone.api.pathing.goals.GoalNear;
-import baritone.api.schematic.ISchematic;
 import blockagent.core.BlueprintPlanner;
 import blockagent.core.BlueprintPlanner.Coord;
 import blockagent.core.StuckPolicy;
@@ -28,13 +27,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.Property;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -43,8 +40,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 蓋牆或藍圖(Baritone BuilderProcess + 精準逐格施工器 {@link BlueprintPlacer})。
- * 純方形粗體層交給 Baritone 由下往上填空氣與可替換方塊；帶有朝向/倒置/半磚等指定屬性的格或高處屋簷/邊角由 {@link BlueprintPlacer} 處理。
+ * 蓋牆或藍圖(統一由 {@link BlueprintPlacer} 逐格施工，僅以 Baritone 負責點對點尋路移動)。
  * 開始蓋之前，先由上往下清掉擋在位置上的天然花草(S4.4b)、藍圖要換掉的天然方塊與舊設計(S4.8c)，生存模式挖完撿起掉落物；
  * 施工期間(生存與創造)記錄所有自家墊腳方塊，完工、失敗或逾時前由上往下拆掉，最後裝門(S4.8a)。
  */
@@ -53,14 +49,10 @@ public final class BuildTask extends Task {
 	private final BlockPos origin;
 	private final int sx, sy, sz;
 	private final Map<BlockPos, BuildTarget> targets; // 絕對座標，依 (y,x,z) 排序；挖不掉的格子會移除(僅在 client thread 讀寫)
-	/** Baritone 尋路與建造背景執行緒會讀：交給 BuilderProcess 的不可變純方塊目標快照(排除需精準朝向格，R87)。 */
-	private volatile Map<BlockPos, BuildTarget> schematicTargets = Map.of();
-	/** Baritone 尋路與放置執行緒會讀(建構後不可變)：設計裡每種目標方塊明確要求比對的屬性集合(R38)。 */
-	private final Map<Block, Set<Property<?>>> requiredProperties;
 	private final Set<BlockPos> protectedCells;
 	/** Baritone 尋路執行緒會讀：藍圖裡要保持空著(不能墊鷹架)的格子(P3-H3，不碰 LinkedHashMap targets)。 */
 	private final Set<BlockPos> forbiddenScaffolds = java.util.concurrent.ConcurrentHashMap.newKeySet();
-	/** Baritone 一般尋路執行緒會讀：設計裡要擺方塊或裝門的格子，施工外不准拿來墊腳(R92)。 */
+	/** Baritone 尋路執行緒會讀：設計裡要擺方塊或裝門的格子，不准拿來墊腳(R92)。 */
 	private final Set<BlockPos> plannedCells = java.util.concurrent.ConcurrentHashMap.newKeySet();
 	private final Set<BlockPos> reserved;
 	/** Baritone 的尋路執行緒也會讀(M14)。 */
@@ -82,12 +74,7 @@ public final class BuildTask extends Task {
 	private int collectTicks = -1;
 	private Runnable onComplete;
 	private String verb = "built";
-	private int idleTicks;
 	private int clearWait;
-	private boolean building;
-	private int baritoneLimitY = Integer.MAX_VALUE;
-	private int baritoneCutoffY = Integer.MAX_VALUE;
-	private long baritoneProgressTick;
 	private int lastPlaced = -1;
 	private long workStallSince;
 
@@ -213,14 +200,6 @@ public final class BuildTask extends Task {
 				.thenComparingInt(e -> e.getKey().getX())
 				.thenComparingInt(e -> e.getKey().getZ()))
 			.forEach(e -> this.targets.put(e.getKey(), e.getValue()));
-		Map<Block, Set<Property<?>>> req = new HashMap<>();
-		for (BuildTarget target : this.targets.values()) {
-			if (target.state().isAir()) continue;
-			req.computeIfAbsent(target.state().getBlock(), _ -> new HashSet<>()).addAll(target.properties());
-		}
-		Map<Block, Set<Property<?>>> frozen = new HashMap<>();
-		req.forEach((block, props) -> frozen.put(block, Set.copyOf(props)));
-		this.requiredProperties = Map.copyOf(frozen);
 		this.protectedCells = Set.copyOf(protectedCells);
 		for (BlockPos p : this.protectedCells) {
 			BuildTarget t = this.targets.get(p);
@@ -322,40 +301,18 @@ public final class BuildTask extends Task {
 	}
 
 	/**
-	 * Baritone 不能拿來墊腳的格子：門口，以及藍圖設計裡要空著的格子(M14)。設計裡要放方塊的格子交給 Baritone 的
-	 * 建造流程自己判斷(放對的方塊就是在蓋)，放錯的東西守門員會擋下。
-	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的 {@link #occupiedDoorways} 與 {@link #forbiddenScaffolds}(P3-H3)。
+	 * Baritone 不能拿來墊腳的格子：門口、藍圖預留空位，以及設計裡要擺方塊或裝門的目標格(S4.8c；M14；R92)。
+	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的集合(P3-H3)。
 	 */
 	public boolean forbidsScaffold(int x, int y, int z) {
-		return forbidsScaffold(x, y, z, true);
-	}
-
-	/** 一般尋路({@code builderContext=false})連要擺方塊的目標格也不能墊腳，避免塞進泥土(R92)。 */
-	public boolean forbidsScaffold(int x, int y, int z, boolean builderContext) {
 		if (reserves(x, y, z)) return true;
-		if (forbiddenScaffolds.isEmpty() && (builderContext || plannedCells.isEmpty())) return false;
+		if (forbiddenScaffolds.isEmpty() && plannedCells.isEmpty()) return false;
 		var pos = new BlockPos(x, y, z);
-		return forbiddenScaffolds.contains(pos) || (!builderContext && plannedCells.contains(pos));
+		return forbiddenScaffolds.contains(pos) || plannedCells.contains(pos);
 	}
 
 	public boolean isBlueprint() {
 		return !protectedCells.isEmpty();
-	}
-
-	/**
-	 * Baritone 尋路與放置執行緒會讀(只讀不可變 {@link #requiredProperties})：
-	 * 目標方塊只比對設計明確指定的屬性，容許柵欄、玻璃片、石牆、樓梯等隨鄰接自動更新的屬性(R38)。
-	 * 非本次目標方塊回傳 {@code null}，交回 Baritone 原生比對。
-	 */
-	public Boolean sameTargetState(BlockState a, BlockState b) {
-		if (a == null || b == null) return null;
-		Set<Property<?>> props = requiredProperties.get(b.getBlock());
-		if (props == null) return null;
-		if (!a.is(b.getBlock())) return false;
-		for (Property<?> p : props) {
-			if (!a.getValue(p).equals(b.getValue(p))) return false;
-		}
-		return true;
 	}
 
 	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
@@ -403,76 +360,10 @@ public final class BuildTask extends Task {
 		return StuckPolicy.Category.WORK;
 	}
 
-	/**
-	 * 只將純方塊(無指定方向/半磚等屬性)且低於 {@code limitY} 的目標交給 Baritone 的不可變快照(R87)。
-	 * 背景尋路執行緒只讀此不可變 Map，絕不直接讀寫 client thread 的 {@link #targets}。
-	 */
-	private void rebuildSchematicTargets(int limitY) {
-		Map<BlockPos, BuildTarget> next = new HashMap<>();
-		for (var entry : targets.entrySet()) {
-			BlockPos p = entry.getKey();
-			BuildTarget t = entry.getValue();
-			if (p.getY() < limitY && t.properties().isEmpty()) {
-				next.put(p, t);
-			}
-		}
-		this.schematicTargets = Map.copyOf(next);
-	}
-
-	private ISchematic schematic() {
-		return new ISchematic() {
-			@Override
-			public boolean inSchematic(int x, int y, int z, BlockState current) {
-				BuildTarget target = schematicTargets.get(origin.offset(x, y, z));
-				return target != null && (protectedCells.isEmpty() || current == null || current.isAir() || current.canBeReplaced() || target.matches(current));
-			}
-
-			@Override
-			public BlockState desiredState(int x, int y, int z, BlockState current, List<BlockState> approxPlaceable) {
-				BuildTarget target = schematicTargets.get(origin.offset(x, y, z));
-				return target == null || target.matches(current) ? current : target.state();
-			}
-
-			@Override
-			public int widthX() {
-				return sx;
-			}
-
-			@Override
-			public int heightY() {
-				return sy;
-			}
-
-			@Override
-			public int lengthZ() {
-				return sz;
-			}
-		};
-	}
-
-	private void startBuilder(Minecraft mc, int limitY) {
-		building = true;
-		baritoneLimitY = limitY;
-		baritoneProgressTick = agent.tick();
-		idleTicks = 0;
-		rebuildSchematicTargets(limitY);
-		Bari.applySettings();
-		stageMaterials(mc, true);
-		Bari.b().getBuilderProcess().build("blockagent-" + name, schematic(), origin);
-	}
-
-	private void stopBuilder(Minecraft mc) {
-		building = false;
-		Bari.stopAll();
-		Bari.applySettings();
-		Moves.releaseMovement(mc);
-	}
-
 	@Override
 	protected void start(Minecraft mc) {
 		level = mc.level;
 		workStallSince = agent.tick();
-		baritoneProgressTick = agent.tick();
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		if (Creative.isCreative(mc) && throwawayInHotbar(mc.player) == null) {
@@ -606,10 +497,6 @@ public final class BuildTask extends Task {
 		endCode = code;
 		endText = text;
 		endHint = hint;
-		if (building) {
-			building = false;
-			Bari.stopAll();
-		}
 		placer.releaseControls(Minecraft.getInstance());
 		if (scaffold.isEmpty()) {
 			Bari.applySettings();
@@ -799,41 +686,18 @@ public final class BuildTask extends Task {
 			if (lastPlaced >= 0) markProgress();
 			lastPlaced = n;
 			workStallSince = agent.tick();
-			baritoneProgressTick = agent.tick();
-			idleTicks = 0;
 		}
 		if (n >= targets.size()) {
-			if (building) stopBuilder(mc);
 			placer.releaseControls(mc);
 			if (!doors.tick(mc, this::path)) return;
 			finish(null, "result=" + verb + summary());
 			return;
 		}
-		int minExactY = placer.lowestExactY(level);
-		int minPlainY = placer.lowestPlainY(level);
-		if (BlueprintPlanner.shouldUseBaritone(minPlainY, minExactY, baritoneCutoffY) && !placer.isBusy()) {
-			int limitY = Math.min(minExactY, baritoneCutoffY);
-			if (!building || limitY != baritoneLimitY) {
-				startBuilder(mc, limitY);
-			} else if (agent.tick() % 5 == 0) {
-				stageMaterials(mc, false);
-			}
-			boolean active = Bari.b().getBuilderProcess().isActive();
-			if (!active) idleTicks++;
-			else idleTicks = 0;
-			if (BlueprintPlanner.shouldHandoffToDirect(agent.tick() - baritoneProgressTick, active, idleTicks)) {
-				stopBuilder(mc);
-				baritoneCutoffY = Math.min(baritoneCutoffY, minPlainY);
-				markProgress();
-			}
-		} else {
-			if (building) stopBuilder(mc);
-			if (!placer.tick(mc, this)) {
-				var stop = placer.checkStalled(mc);
-				if (stop != null) finish(stop.code(), stop.message(), stop.hint());
-				else finish(ErrorCode.PATH_BLOCKED, "remaining cells could not be placed; " + remaining(mc));
-				return;
-			}
+		if (!placer.tick(mc, this)) {
+			var stop = placer.checkStalled(mc);
+			if (stop != null) finish(stop.code(), stop.message(), stop.hint());
+			else finish(ErrorCode.PATH_BLOCKED, "remaining cells could not be placed; " + remaining(mc));
+			return;
 		}
 		if (StuckPolicy.isStalled(StuckPolicy.Category.WORK, agent.tick() - workStallSince)) {
 			finish(ErrorCode.PATH_BLOCKED, "no new block placed for " + (StuckPolicy.Category.WORK.ticks() / 20) + " s (leaves, terrain or standing spot in the way; "
@@ -871,22 +735,18 @@ public final class BuildTask extends Task {
 		stopDigging(mc);
 		stopScaffoldDig(mc);
 		Bari.stopAll();
-		Bari.b().getBuilderProcess().onLostControl();
 		if (!scaffold.isEmpty() && mc.level != null) {
 			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}
 
 	/**
-	 * 蓋建期間一層一層由下往上蓋；拆鷹架期間不准 Baritone 挖或放(創造模式同時放寬墜落高度以便從高處走下來)；
+	 * 拆鷹架期間不准 Baritone 挖或放(創造模式同時放寬墜落高度以便從高處走下來)；
 	 * {@link BlueprintPlacer} 先走現成站位時禁止亂放方塊，確定需要搭柱時才開 {@code allowPlace}。
 	 */
 	@Override
 	public void adjustBaritone(baritone.api.Settings s) {
-		if (building) {
-			s.buildInLayers.value = true;
-			s.layerOrder.value = false;
-		} else if (cleaning) {
+		if (cleaning) {
 			s.allowPlace.value = false;
 			s.allowBreak.value = false;
 			if (Creative.isCreative(Minecraft.getInstance())) {
@@ -900,7 +760,6 @@ public final class BuildTask extends Task {
 	@Override
 	protected void onShiftTimers(long pausedTicks) {
 		workStallSince += pausedTicks;
-		baritoneProgressTick += pausedTicks;
 		if (cleaning) {
 			cleanStart += pausedTicks;
 			cleanLastProgress += pausedTicks;
@@ -910,11 +769,8 @@ public final class BuildTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		workStallSince = agent.tick();
-		baritoneProgressTick = agent.tick();
 		if (cleaning) {
 			cleanTarget = null; // 重新規劃路線
-		} else if (building) {
-			startBuilder(mc, baritoneLimitY);
 		} else if (placer.isBusy()) {
 			placer.onResume(mc);
 		} else {

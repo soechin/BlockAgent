@@ -9,16 +9,14 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * 藍圖斜屋頂、懸挑邊角與高處鷹架的純邏輯規劃(docs/SPEC.md §4)：
- * 控制何時由 Baritone 切回逐格精準擺放、哪一格先放、哪裡能站或搭鷹架柱，以及由上往下拆鷹架的順序與保留條件。
+ * 藍圖逐格施工、高處鷹架規劃與拆除清理的純邏輯(docs/SPEC.md §4)：
+ * 控制哪一格先放、哪裡能站或搭鷹架柱，以及由上往下拆鷹架的順序與保留條件。
  * 不依賴 Minecraft 類別，方便單元測試(DEV_RULES §4)。
  */
 public final class BlueprintPlanner {
 	private BlueprintPlanner() {
 	}
 
-	/** 尋路方無進展幾 tick 後改交給精準逐格擺放，避免在高處屋簷或邊角停在 0/N 等到滿 20 秒(R88)。 */
-	public static final int BARITONE_HANDOFF_TICKS = 80;
 	/** 轉向與潛行鍵等待 3 client tick，讓 ServerPlayer 收到對齊後的偏航/俯仰與 shift 狀態再右鍵(與 PlaceTask 一致)。 */
 	public static final int TURN_WAIT_TICKS = 3;
 	/** 逐格精準放置送出後等待伺服器確認的上限 tick。 */
@@ -115,26 +113,6 @@ public final class BlueprintPlanner {
 	public static boolean overlapsStandingBody(int standX, int standY, int standZ,
 											   int targetX, int targetY, int targetZ) {
 		return standX == targetX && standZ == targetZ && (targetY == standY || targetY == standY + 1);
-	}
-
-	/** 尚未完成的「需精準朝向/半磚/門扇等指定屬性」目標中最低的 Y 層；沒有時回傳 {@link Integer#MAX_VALUE}。 */
-	public static int exactCeilingY(Collection<TargetCandidate> unbuilt) {
-		int min = Integer.MAX_VALUE;
-		for (TargetCandidate c : unbuilt) {
-			if (c.exactOrientation() && c.pos().y() < min) min = c.pos().y();
-		}
-		return min;
-	}
-
-	/** 最低待蓋純方塊 Y 是否仍在所有指定屬性層與 Baritone 停滯門檻之下。 */
-	public static boolean shouldUseBaritone(int minPlainY, int minExactY, int baritoneCutoffY) {
-		return minPlainY < minExactY && minPlainY < baritoneCutoffY;
-	}
-
-	/** Baritone 超過 {@link #BARITONE_HANDOFF_TICKS} 無進展或提早停擺時交給精準擺放。 */
-	public static boolean shouldHandoffToDirect(long ticksSinceProgress, boolean baritoneActive, int idleTicks) {
-		return ticksSinceProgress >= BARITONE_HANDOFF_TICKS
-			|| (!baritoneActive && idleTicks >= BARITONE_HANDOFF_TICKS / 2);
 	}
 
 	/**

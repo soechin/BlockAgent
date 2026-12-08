@@ -7,7 +7,6 @@
     "AStarPathFinderMixin",
     "AvoidanceMixin",
     "BlockItemInvoker",
-    "BuilderProcessMixin",
     "CalculationContextMixin",
     "ChatScreenMixin",
     "ClientCommonPacketListenerMixin",

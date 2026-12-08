@@ -43,7 +43,6 @@ public final class Bari {
 		s.chatControlAnyway.value = false;
 		s.prefixControl.value = false;
 		s.allowInventory.value = false;
-		s.buildIgnoreExisting.value = true;
 		s.allowParkour.value = false;
 		s.allowParkourPlace.value = false;
 		s.allowWaterBucketFall.value = false;
@@ -56,10 +55,6 @@ public final class Bari {
 		s.allowSprint.reset();
 		s.exploreForBlocks.reset();
 		s.maxFallHeightNoWater.reset();
-		s.buildInLayers.reset();
-		s.layerOrder.reset();
-		// 蓋建時不挖掉已經蓋好的方塊(預設只是成本乘 10，必要時還是會挖)
-		s.breakCorrectBlockPenaltyMultiplier.value = 1_000_000d;
 		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
 		s.blockPlacementPenalty.value = BLOCK_PLACEMENT_PENALTY;
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
@@ -78,7 +73,7 @@ public final class Bari {
 		}
 	}
 
-	/** Baritone 尋路時自己按右鍵墊腳(不含 Baritone 依藍圖施工)：放置紀錄用來分辨這種放置。 */
+	/** Baritone 尋路時自己按右鍵墊腳：放置紀錄用來分辨這種放置。 */
 	public static boolean placingForPath() {
 		return placingForPath(null);
 	}
@@ -135,8 +130,7 @@ public final class Bari {
 		if (tick % 20 != 0) return;
 		Settings s = BaritoneAPI.getSettings();
 		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
-			|| !s.buildIgnoreExisting.value || s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
-			|| s.breakCorrectBlockPenaltyMultiplier.value < 1_000_000d
+			|| s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
 			|| s.blockBreakAdditionalPenalty.value != BLOCK_BREAK_ADDITIONAL_PENALTY
 			|| s.blockPlacementPenalty.value != BLOCK_PLACEMENT_PENALTY
 			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(runningTask())
@@ -162,19 +156,18 @@ public final class Bari {
 		// setGoal(null) 不會把流程狀態清掉(isActive 仍是 true)，要用 onLostControl
 		b.getCustomGoalProcess().onLostControl();
 		b.getGetToBlockProcess().onLostControl();
-		b.getBuilderProcess().onLostControl();
 		b.getMineProcess().onLostControl();
 		b.getInputOverrideHandler().clearAllKeys();
 	}
 
 	/**
 	 * 裝的是不是 unoptimized 版的 Baritone(H10)。混淆版(baritone-standalone-fabric)的類別名稱被改掉了，
-	 * 模組的三個 Baritone Mixin 會靜默略過，守門員在尋路時就不會生效，所以啟動時要明講。
+	 * 模組的 Baritone Mixin 會靜默略過，守門員在尋路時就不會生效，所以啟動時要明講。
 	 */
 	public static boolean mixinTargetsPresent() {
 		ClassLoader cl = Bari.class.getClassLoader();
 		for (String c : new String[]{"baritone.pathing.movement.CalculationContext", "baritone.pathing.movement.Movement",
-			"baritone.process.BuilderProcess", "baritone.utils.ToolSet", "baritone.utils.pathing.Avoidance",
+			"baritone.utils.ToolSet", "baritone.utils.pathing.Avoidance",
 			"baritone.pathing.calc.AStarPathFinder", "baritone.pathing.path.PathExecutor",
 			"baritone.pathing.movement.movements.MovementTraverse"}) {
 			try {
@@ -189,7 +182,7 @@ public final class Bari {
 	public static boolean busy() {
 		IBaritone b = b();
 		return b.getPathingBehavior().isPathing() || b.getMineProcess().isActive() || b.getCustomGoalProcess().isActive()
-			|| b.getGetToBlockProcess().isActive() || b.getBuilderProcess().isActive();
+			|| b.getGetToBlockProcess().isActive();
 	}
 
 	/** 走路尋路(CustomGoalProcess 或 PathingBehavior)是否正在進行中(不含挖掘/建造高階流程)。 */

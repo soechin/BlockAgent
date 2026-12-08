@@ -46,9 +46,10 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * 精準藍圖施工器(R87、R88)：處理帶有方向/半磚/軸向等精準屬性的方塊，以及 Baritone 卡住的高處屋簷與邊角。
+ * 藍圖與圍牆逐格施工器：統一處理純方塊、帶有方向/半磚/軸向等精準屬性的方塊，以及高處屋簷與邊角。
  * <p>
- * 透過 {@link Facing#solveCandidates} 與站位鎖定視角/潛行 3 tick 後右鍵放置並等伺服器確認；
+ * 透過 {@link Facing#solveCandidates} 計算貼靠面與視角；無朝向要求且免潛行的純方塊在原地單 tick 快速連放，
+ * 有精準屬性或需潛行的方塊先鎖定視角/潛行 3 tick 讓伺服器同步後再右鍵並等確認；
  * 若地面與屋頂都搆不到，尋找合法不擋設計的鷹架柱搭上再放；全部剩餘格子都受阻時立即彙整原因收尾。
  */
 final class BlueprintPlacer {
@@ -108,30 +109,6 @@ final class BlueprintPlacer {
 
 	boolean usesScaffoldPath() {
 		return usingScaffoldPath;
-	}
-
-	int lowestExactY(Level level) {
-		int min = Integer.MAX_VALUE;
-		for (var entry : targets.entrySet()) {
-			BuildTarget t = entry.getValue();
-			if (t.state().isAir() || t.properties().isEmpty()) continue;
-			if (!t.matches(level.getBlockState(entry.getKey())) && entry.getKey().getY() < min) {
-				min = entry.getKey().getY();
-			}
-		}
-		return min;
-	}
-
-	int lowestPlainY(Level level) {
-		int min = Integer.MAX_VALUE;
-		for (var entry : targets.entrySet()) {
-			BuildTarget t = entry.getValue();
-			if (t.state().isAir() || !t.properties().isEmpty()) continue;
-			if (!t.matches(level.getBlockState(entry.getKey())) && entry.getKey().getY() < min) {
-				min = entry.getKey().getY();
-			}
-		}
-		return min;
 	}
 
 	void releaseControls(Minecraft mc) {
@@ -504,6 +481,7 @@ final class BlueprintPlacer {
 			mc.options.keyShift.setDown(true);
 			holdingSneak = true;
 		}
+		boolean needsOrientationSync = !activeTarget.properties().isEmpty() || chosenPlan.sneak();
 		if (turnTicks == 1) {
 			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 			Item wantItem = activeTarget.state().getBlock().asItem();
@@ -513,9 +491,9 @@ final class BlueprintPlacer {
 				phase = Phase.IDLE;
 				return true;
 			}
-			return true;
+			if (needsOrientationSync) return true;
 		}
-		if (turnTicks <= BlueprintPlanner.TURN_WAIT_TICKS) return true;
+		if (needsOrientationSync && turnTicks <= BlueprintPlanner.TURN_WAIT_TICKS) return true;
 
 		// 到第 4 tick 再確認一次範圍、格子狀態與實體擋住
 		BlockState cur = level.getBlockState(activePos);

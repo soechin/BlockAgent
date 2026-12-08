@@ -33,23 +33,6 @@ class BlueprintPlannerTest {
 	}
 
 	@Test
-	void baritoneCeilingAndHandoffDecisions() {
-		List<TargetCandidate> cells = List.of(
-			new TargetCandidate(new Coord(0, 64, 0), false, true, true, true),
-			new TargetCandidate(new Coord(0, 66, 0), true, true, true, false),
-			new TargetCandidate(new Coord(0, 67, 0), true, false, true, false)
-		);
-		assertEquals(66, BlueprintPlanner.exactCeilingY(cells));
-		assertTrue(BlueprintPlanner.shouldUseBaritone(64, 66, Integer.MAX_VALUE));
-		assertFalse(BlueprintPlanner.shouldUseBaritone(66, 66, Integer.MAX_VALUE));
-		assertFalse(BlueprintPlanner.shouldUseBaritone(64, 66, 64));
-
-		assertFalse(BlueprintPlanner.shouldHandoffToDirect(BlueprintPlanner.BARITONE_HANDOFF_TICKS - 1, true, 0));
-		assertTrue(BlueprintPlanner.shouldHandoffToDirect(BlueprintPlanner.BARITONE_HANDOFF_TICKS, true, 0));
-		assertTrue(BlueprintPlanner.shouldHandoffToDirect(5, false, BlueprintPlanner.BARITONE_HANDOFF_TICKS / 2));
-	}
-
-	@Test
 	void pickNextCellRespectsSupportBeforeOverhangsAndReachableSweep() {
 		Coord player = new Coord(0, 64, 0);
 		// y=67 既有靠牆樓梯(有支撐，較遠) 與 懸挑屋簷(尚無支撐，較近)
