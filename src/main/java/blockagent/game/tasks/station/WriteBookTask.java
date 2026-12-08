@@ -2,7 +2,7 @@ package blockagent.game.tasks.station;
 
 
 import blockagent.game.tasks.Task;
-import blockagent.core.WritingLayout;
+import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;

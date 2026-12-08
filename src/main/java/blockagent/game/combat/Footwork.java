@@ -1,6 +1,6 @@
 package blockagent.game.combat;
 
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -16,7 +16,7 @@ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.level.ClipContext;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import net.minecraft.world.level.Level;

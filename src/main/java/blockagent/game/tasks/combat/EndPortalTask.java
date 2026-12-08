@@ -4,7 +4,7 @@ package blockagent.game.tasks.combat;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
-import blockagent.core.EndPortalPlanner;
+import blockagent.core.portal.EndPortalPlanner;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
@@ -192,7 +192,7 @@ public final class EndPortalTask extends Task {
 				"craft ender_eye (ender_pearl + blaze_powder)");
 			return;
 		}
-		if (!Inv.selectBestInHand(mc, Items.ENDER_EYE, blockagent.core.ItemMatcher.ANY)) {
+		if (!Inv.selectBestInHand(mc, Items.ENDER_EYE, blockagent.core.items.ItemMatcher.ANY)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take ender_eye into the hand");
 			return;
 		}

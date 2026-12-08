@@ -1,9 +1,9 @@
 package blockagent.game.combat;
 
 import baritone.api.pathing.goals.GoalBlock;
-import blockagent.core.Ballistics;
-import blockagent.core.DragonPolicy;
-import blockagent.core.Hazards;
+import blockagent.core.combat.Ballistics;
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;

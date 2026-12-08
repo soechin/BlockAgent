@@ -1,7 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.core.StuckPolicy;
-import blockagent.core.TunnelPlanner;
+import blockagent.core.world.TunnelPlanner;
 import blockagent.game.Bari;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
@@ -713,7 +713,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	private void tillPreservesFlowingWaterSupply(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos from = c.offset(-2, -1, 3), to = c.offset(2, -1, 7);
-		BlockPos supply = from.west(blockagent.core.FarmWater.REACH + 1), end = from.west();
+		BlockPos supply = from.west(blockagent.core.world.FarmWater.REACH + 1), end = from.west();
 		BlockPos spare = c.offset(9, -1, 5);
 		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
 		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");

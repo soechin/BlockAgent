@@ -4,7 +4,7 @@ package blockagent.game.tasks.station;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;

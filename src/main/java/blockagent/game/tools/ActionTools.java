@@ -13,7 +13,7 @@ import blockagent.game.world.RuleGuard;
 import baritone.api.pathing.goals.GoalGetToBlock;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.ChatPolicy;
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.combat.Bow;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.tasks.build.BreakTask;

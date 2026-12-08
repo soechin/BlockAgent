@@ -18,20 +18,20 @@ import net.minecraft.world.level.block.state.BlockState;
 /** 挖一格(需要在觸及範圍內)。守門員在 MultiPlayerGameMode 層擋下不能挖的方塊。 */
 public final class BreakTask extends Task {
 	private final BlockPos pos;
-	private final blockagent.core.ItemMatcher toolMatcher;
+	private final blockagent.core.items.ItemMatcher toolMatcher;
 	private Block original;
 	private Direction face;
 	private boolean started;
 	private boolean broken;
 
 	public BreakTask(Agent agent, BlockPos pos) {
-		this(agent, pos, blockagent.core.ItemMatcher.ANY);
+		this(agent, pos, blockagent.core.items.ItemMatcher.ANY);
 	}
 
-	public BreakTask(Agent agent, BlockPos pos, blockagent.core.ItemMatcher toolMatcher) {
+	public BreakTask(Agent agent, BlockPos pos, blockagent.core.items.ItemMatcher toolMatcher) {
 		super(agent, "break_block");
 		this.pos = pos.immutable();
-		this.toolMatcher = toolMatcher == null ? blockagent.core.ItemMatcher.ANY : toolMatcher;
+		this.toolMatcher = toolMatcher == null ? blockagent.core.items.ItemMatcher.ANY : toolMatcher;
 		this.timeoutTicks = 20 * 30;
 	}
 

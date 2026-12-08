@@ -9,7 +9,7 @@ import blockagent.game.scan.Observation;
 import blockagent.game.scan.TaggedBlocks;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.EventQueue;
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.station.SmeltTask;
 import blockagent.mcp.Args;
 import blockagent.mcp.ErrorCode;

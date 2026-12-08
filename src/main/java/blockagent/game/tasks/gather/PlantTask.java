@@ -5,7 +5,7 @@ import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
-import blockagent.core.PlantLayout;
+import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;

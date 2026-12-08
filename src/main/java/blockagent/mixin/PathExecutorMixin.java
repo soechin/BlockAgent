@@ -3,7 +3,7 @@ package blockagent.mixin;
 import baritone.api.pathing.movement.MovementStatus;
 import baritone.pathing.movement.Movement;
 import baritone.pathing.path.PathExecutor;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import blockagent.game.Agent;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.scan.HazardScan;

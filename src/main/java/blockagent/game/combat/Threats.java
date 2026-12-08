@@ -1,6 +1,6 @@
 package blockagent.game.combat;
 
-import blockagent.core.CombatPolicy.ThreatKind;
+import blockagent.core.combat.CombatPolicy.ThreatKind;
 
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;

@@ -1,7 +1,7 @@
 package blockagent.testkit;
 
-import blockagent.core.EndPortalPlanner;
-import blockagent.core.EyeTrack;
+import blockagent.core.portal.EndPortalPlanner;
+import blockagent.core.portal.EyeTrack;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;

@@ -1,5 +1,7 @@
 package blockagent.core;
 
+
+import blockagent.core.world.BlockClassifier;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

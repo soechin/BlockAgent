@@ -8,9 +8,9 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Observation;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.scan.TaggedBlocks;
-import blockagent.core.CrystalCover;
+import blockagent.core.combat.CrystalCover;
 import blockagent.core.Event;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.mcp.ErrorCode;
@@ -408,7 +408,7 @@ public final class RuleGuard {
 	 * 第一個碰到的方塊會被打破或點燃而且是別人的，回 {@code RULE_PROTECTED_BLOCK}。weapon 是弓、弩、三叉戟或丟擲物本身；
 	 * 沒有有害效果的藥水砸到人不算傷到。
 	 */
-	public Verdict canShoot(Player p, blockagent.core.Ballistics.Model m, ItemStack weapon) {
+	public Verdict canShoot(Player p, blockagent.core.combat.Ballistics.Model m, ItemStack weapon) {
 		var hit = Projectiles.trace(p, m, p.getYRot(), p.getXRot(), Projectiles.shooterVel(p));
 		if (hit.entity() != null && blocksShot(hit.entity()) && !harmlessPotion(weapon)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(hit.entity()) + " is in the projectile's path",

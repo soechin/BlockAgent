@@ -3,8 +3,8 @@ package blockagent.game.tasks.station;
 
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
-import blockagent.core.ItemMatcher;
-import blockagent.core.WorkstationPolicy;
+import blockagent.core.items.ItemMatcher;
+import blockagent.core.items.WorkstationPolicy;
 import blockagent.game.Agent;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;

@@ -1,7 +1,7 @@
 package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.GoalGetToBlock;
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;

@@ -1,5 +1,7 @@
 package blockagent.core;
 
+
+import blockagent.core.items.BookReader;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

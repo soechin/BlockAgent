@@ -1,6 +1,6 @@
 package blockagent.game.tasks.move;
 
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;

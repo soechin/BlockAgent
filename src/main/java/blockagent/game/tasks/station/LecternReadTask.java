@@ -4,7 +4,7 @@ package blockagent.game.tasks.station;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.core.ActionLogSummary;
-import blockagent.core.BookReader;
+import blockagent.core.items.BookReader;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.mcp.ErrorCode;

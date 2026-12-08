@@ -11,7 +11,7 @@ import blockagent.game.world.WaterFloat;
 import blockagent.BlockAgentMod;
 import blockagent.Config;
 import blockagent.core.ActionLogSummary;
-import blockagent.core.BlockClassifier;
+import blockagent.core.world.BlockClassifier;
 import blockagent.core.ChatPolicy;
 import blockagent.core.Clock;
 import blockagent.core.Event;
@@ -20,7 +20,7 @@ import blockagent.core.IdleTracker;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.Plan;
 import blockagent.core.PrivateMessageFilter;
-import blockagent.core.Recipes;
+import blockagent.core.items.Recipes;
 import blockagent.core.VanillaData;
 import blockagent.core.Session;
 import blockagent.game.reflex.Reflexes;
@@ -76,7 +76,7 @@ public final class Agent {
 	public final Memory memory = new Memory();
 	public final Plan plan = new Plan();
 	/** 放進熔爐還沒收回的批次(只在客戶端執行緒讀寫)。 */
-	public final blockagent.core.SmeltBatches smelting = new blockagent.core.SmeltBatches();
+	public final blockagent.core.items.SmeltBatches smelting = new blockagent.core.items.SmeltBatches();
 	public final ActionLog log = new ActionLog();
 	public final blockagent.game.combat.ArcheryLog archery = new blockagent.game.combat.ArcheryLog(log);
 	public final RuleGuard guard;
@@ -110,7 +110,7 @@ public final class Agent {
 
 	private volatile String worldKey;
 	/** 這個世界上一次丟終界之眼的起點與方向(S4.2m)，跟下一次交叉估計要塞位置；換世界清掉。client thread only。 */
-	public blockagent.core.EyeTrack.Throw lastEyeThrow;
+	public blockagent.core.portal.EyeTrack.Throw lastEyeThrow;
 	/** AI 用 set_status 寫在 HUD 第二行的一句話(S8.3)。 */
 	private volatile String statusText = "";
 	private volatile long tick;
@@ -778,7 +778,7 @@ public final class Agent {
 		boolean movementOwned = (reflex != null && reflex != Reflexes.Kind.EAT)
 			|| Bari.busy() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
-		if (blockagent.core.CombatPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
+		if (blockagent.core.combat.CombatPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,
 			openSurface, movementOwned)) {
 			mc.options.keyJump.setDown(true);

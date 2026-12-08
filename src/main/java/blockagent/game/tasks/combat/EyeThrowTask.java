@@ -3,8 +3,8 @@ package blockagent.game.tasks.combat;
 
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
-import blockagent.core.EyeTrack;
-import blockagent.core.PortalPlanner;
+import blockagent.core.portal.EyeTrack;
+import blockagent.core.portal.PortalPlanner;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;

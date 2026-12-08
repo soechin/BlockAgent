@@ -3,8 +3,8 @@ package blockagent.game.world;
 
 import blockagent.game.Agent;
 import baritone.utils.BlockStateInterface;
-import blockagent.core.DoorwayPolicy;
-import blockagent.core.DoorwayPolicy.Dir;
+import blockagent.core.world.DoorwayPolicy;
+import blockagent.core.world.DoorwayPolicy.Dir;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;

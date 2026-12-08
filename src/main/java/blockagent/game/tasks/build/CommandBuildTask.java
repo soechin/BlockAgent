@@ -7,7 +7,7 @@ import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
-import blockagent.core.FillBoxes;
+import blockagent.core.world.FillBoxes;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;

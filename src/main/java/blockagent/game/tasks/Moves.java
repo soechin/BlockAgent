@@ -344,7 +344,7 @@ public final class Moves {
 	}
 
 	/**
-	 * 撿掉落物的尋路目標：附近站得住、站在格內任何位置都撿得到它的任一格({@link blockagent.core.PickupReach})，
+	 * 撿掉落物的尋路目標：附近站得住、站在格內任何位置都撿得到它的任一格({@link blockagent.core.items.PickupReach})，
 	 * 讓 Baritone 挑走得到又最近的那格；一格都沒有才站上掉落物那一格。
 	 */
 	public static baritone.api.pathing.goals.Goal pickupGoal(net.minecraft.world.level.Level level, net.minecraft.world.entity.item.ItemEntity item) {
@@ -358,8 +358,8 @@ public final class Moves {
 		List<baritone.api.pathing.goals.Goal> goals = new ArrayList<>();
 		// 水平只有相鄰格撿得到(見 PickupReach)；上下：身高 1.8 加放大 0.5，腳最多比掉落物那格低 2 格、高 1 格
 		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
-			var cell = new blockagent.core.PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (allowed.test(q) && blockagent.core.PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())
+			var cell = new blockagent.core.items.PickupReach.Cell(q.getX(), q.getY(), q.getZ());
+			if (allowed.test(q) && blockagent.core.items.PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())
 				&& blockagent.game.scan.HazardScan.standable(level, q)) {
 				goals.add(new baritone.api.pathing.goals.GoalBlock(q.immutable()));
 			}

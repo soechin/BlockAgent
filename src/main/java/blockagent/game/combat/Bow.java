@@ -1,6 +1,6 @@
 package blockagent.game.combat;
 
-import blockagent.core.Ballistics;
+import blockagent.core.combat.Ballistics;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.tasks.Moves;

@@ -4,7 +4,7 @@ import baritone.pathing.calc.AStarPathFinder;
 import baritone.pathing.movement.CalculationContext;
 import baritone.pathing.movement.Moves;
 import baritone.utils.pathing.MutableMoveResult;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import blockagent.game.Agent;
 import blockagent.game.reflex.Reflexes;
 import org.spongepowered.asm.mixin.Mixin;

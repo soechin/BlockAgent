@@ -3,7 +3,7 @@ package blockagent.game.tasks.move;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalXZ;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import blockagent.game.scan.HazardScan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

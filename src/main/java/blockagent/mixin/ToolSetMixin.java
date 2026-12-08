@@ -1,6 +1,6 @@
 package blockagent.mixin;
 
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import net.minecraft.client.Minecraft;

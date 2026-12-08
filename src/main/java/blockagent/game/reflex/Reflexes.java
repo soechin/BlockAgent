@@ -1,9 +1,9 @@
 package blockagent.game.reflex;
 
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Event;
 import blockagent.core.StuckPolicy;
-import blockagent.core.TotemWatch;
+import blockagent.core.combat.TotemWatch;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;

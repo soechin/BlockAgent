@@ -3,7 +3,7 @@ package blockagent.game.tasks.combat;
 
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.core.Ballistics;
+import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
@@ -80,7 +80,7 @@ public final class ShootTask extends Task {
 
 	private final Item item;
 	private final Kind kind;
-	private final blockagent.core.ItemMatcher matcher;
+	private final blockagent.core.items.ItemMatcher matcher;
 	private final Entity target;
 	private final BlockPos block;
 	private final int count;
@@ -102,7 +102,7 @@ public final class ShootTask extends Task {
 	private boolean loyal;
 	private float aimYaw, aimPitch;
 
-	public ShootTask(Agent agent, Item item, blockagent.core.ItemMatcher matcher, Entity target, BlockPos block, int count) {
+	public ShootTask(Agent agent, Item item, blockagent.core.items.ItemMatcher matcher, Entity target, BlockPos block, int count) {
 		super(agent, "shoot");
 		this.item = item;
 		this.kind = kindOf(item);
@@ -221,7 +221,7 @@ public final class ShootTask extends Task {
 	}
 
 	/** 開工前的檢查(S4.2n)：回 null 表示可以開始；out 收集開工回覆。 */
-	public static blockagent.mcp.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.ItemMatcher matcher, Entity target,
+	public static blockagent.mcp.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
 		BlockPos block, int count, Kv out) {
 		LocalPlayer p = mc.player;
 		Kv at = Kv.of().put("item", Inv.id(item)).put("target", target != null ? Fmt.entityId(target) + " " + target.getId() : Fmt.pos(block));

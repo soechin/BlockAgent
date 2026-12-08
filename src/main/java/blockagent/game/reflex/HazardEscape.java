@@ -2,9 +2,9 @@ package blockagent.game.reflex;
 
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
-import blockagent.core.CombatPolicy;
-import blockagent.core.DragonPolicy;
-import blockagent.core.Hazards;
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.Agent;
 import blockagent.game.Bari;

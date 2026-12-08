@@ -1,6 +1,6 @@
 package blockagent.game.world;
 
-import blockagent.core.Ballistics;
+import blockagent.core.combat.Ballistics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;

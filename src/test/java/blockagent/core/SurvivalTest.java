@@ -1,6 +1,8 @@
 package blockagent.core;
 
-import blockagent.core.CombatPolicy.Difficulty;
+
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.CombatPolicy.Difficulty;
 import blockagent.core.Survival.Bleed;
 import blockagent.core.Survival.Chaser;
 import blockagent.core.Survival.Dot;

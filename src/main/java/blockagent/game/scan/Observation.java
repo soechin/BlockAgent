@@ -8,8 +8,8 @@ import blockagent.game.Inv;
 import blockagent.game.world.Creative;
 import blockagent.game.world.Portals;
 import blockagent.game.world.RuleGuard;
-import blockagent.core.BookReader;
-import blockagent.core.CombatPolicy;
+import blockagent.core.items.BookReader;
+import blockagent.core.combat.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.mcp.Kv;
@@ -64,7 +64,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import blockagent.game.combat.DragonFight;
-import blockagent.core.DragonPolicy;
+import blockagent.core.combat.DragonPolicy;
 
 /**
  * 交給 AI 的摘要(docs/SPEC.md S3)，以及受傷、天黑、怪物靠近等事件(S5.2)。

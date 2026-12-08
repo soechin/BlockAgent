@@ -4,7 +4,7 @@ package blockagent.game.tasks.station;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
-import blockagent.core.WritingLayout;
+import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;

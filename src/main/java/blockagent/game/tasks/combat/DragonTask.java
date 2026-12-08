@@ -4,7 +4,7 @@ package blockagent.game.tasks.combat;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
-import blockagent.core.DragonPolicy;
+import blockagent.core.combat.DragonPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.combat.Combat;

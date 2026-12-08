@@ -2,7 +2,7 @@ package blockagent.game.reflex;
 
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalNear;
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;

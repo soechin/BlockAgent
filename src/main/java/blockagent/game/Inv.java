@@ -1,6 +1,6 @@
 package blockagent.game;
 
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.core.Survival;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;

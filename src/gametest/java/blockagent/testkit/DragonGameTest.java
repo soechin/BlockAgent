@@ -1,9 +1,9 @@
 package blockagent.testkit;
 
-import blockagent.core.EndPortalPlanner;
-import blockagent.core.GatewayShot;
+import blockagent.core.portal.EndPortalPlanner;
+import blockagent.core.portal.GatewayShot;
 import blockagent.game.tasks.combat.GatewayTask;
-import blockagent.core.Hazards;
+import blockagent.core.world.Hazards;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;

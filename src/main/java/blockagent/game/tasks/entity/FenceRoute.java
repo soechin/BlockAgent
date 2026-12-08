@@ -3,8 +3,8 @@ package blockagent.game.tasks.entity;
 
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
-import blockagent.core.HerdPlan;
-import blockagent.core.PenScan;
+import blockagent.core.entity.HerdPlan;
+import blockagent.core.entity.PenScan;
 import blockagent.game.Fmt;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;

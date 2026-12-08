@@ -1,6 +1,6 @@
 package blockagent.game.combat;
 
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 

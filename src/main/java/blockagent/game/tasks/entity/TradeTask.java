@@ -3,7 +3,7 @@ package blockagent.game.tasks.entity;
 
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.tasks.MenuOps;
-import blockagent.core.TradeMath;
+import blockagent.core.entity.TradeMath;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;

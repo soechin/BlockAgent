@@ -3,7 +3,7 @@ package blockagent.game.tasks.entity;
 
 import blockagent.game.tasks.EntityTask;
 import baritone.api.pathing.goals.GoalNear;
-import blockagent.core.BarterPolicy;
+import blockagent.core.entity.BarterPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;

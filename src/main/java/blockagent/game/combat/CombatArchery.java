@@ -1,8 +1,8 @@
 package blockagent.game.combat;
 
-import blockagent.core.Ballistics;
-import blockagent.core.CombatPolicy;
-import blockagent.core.CombatPolicy.ThreatKind;
+import blockagent.core.combat.Ballistics;
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Inv;

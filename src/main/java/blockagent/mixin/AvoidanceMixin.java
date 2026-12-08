@@ -1,6 +1,6 @@
 package blockagent.mixin;
 
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 import blockagent.game.Agent;
 import blockagent.game.combat.DangerZones;
 import blockagent.game.reflex.Reflexes;

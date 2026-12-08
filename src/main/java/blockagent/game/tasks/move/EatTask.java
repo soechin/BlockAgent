@@ -2,7 +2,7 @@ package blockagent.game.tasks.move;
 
 
 import blockagent.game.tasks.Task;
-import blockagent.core.ItemMatcher;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;

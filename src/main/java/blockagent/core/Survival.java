@@ -1,6 +1,9 @@
 package blockagent.core;
 
-import blockagent.core.CombatPolicy.Difficulty;
+
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.world.Hazards;
+import blockagent.core.combat.CombatPolicy.Difficulty;
 
 import java.util.ArrayList;
 import java.util.Comparator;

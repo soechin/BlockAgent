@@ -1,6 +1,6 @@
 package blockagent.testkit;
 
-import blockagent.core.CombatPolicy;
+import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Survival;
 import blockagent.game.Bari;
 import blockagent.game.reflex.Reflexes;

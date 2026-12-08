@@ -1,7 +1,7 @@
 package blockagent.game.scan;
 
-import blockagent.core.DragonPolicy;
-import blockagent.core.Hazards;
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.world.Hazards;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;

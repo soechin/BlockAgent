@@ -1,6 +1,6 @@
 package blockagent.game.combat;
 
-import blockagent.core.CombatPolicy.ThreatKind;
+import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.Agent;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;

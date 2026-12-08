@@ -2,8 +2,8 @@ package blockagent.game.combat;
 
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
-import blockagent.core.CombatPolicy;
-import blockagent.core.CombatPolicy.ThreatKind;
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;

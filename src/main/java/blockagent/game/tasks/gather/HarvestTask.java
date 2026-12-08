@@ -9,7 +9,7 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
 import baritone.api.pathing.goals.GoalNear;
-import blockagent.core.PlantLayout;
+import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.scan.HazardScan;

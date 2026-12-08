@@ -10,8 +10,8 @@ import blockagent.game.world.BucketUse;
 import blockagent.game.world.Portals;
 import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
-import blockagent.core.BarterPolicy;
-import blockagent.core.ItemMatcher;
+import blockagent.core.entity.BarterPolicy;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.move.DismountTask;
 import blockagent.game.tasks.entity.HerdTask;
 import blockagent.game.tasks.gather.FishTask;
@@ -141,7 +141,7 @@ final class EntityTools {
 			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear", "breed")
 				.string("target", "Animal type, e.g. cow; default sheep for shear", false)
 				.integer("count", "Default 1 for cull, all with wool for shear, all possible pairs for breed", false).range(1, HerdTask.MAX_COUNT)
-				.integer("keep", null, false).range(0, HerdTask.MAX_COUNT).def(blockagent.core.LivestockPlan.DEFAULT_KEEP),
+				.integer("keep", null, false).range(0, HerdTask.MAX_COUNT).def(blockagent.core.entity.LivestockPlan.DEFAULT_KEEP),
 			args -> {
 				Args g = new Args(args);
 				var action = LivestockTask.Action.valueOf(g.str("action").toUpperCase(java.util.Locale.ROOT));
@@ -149,7 +149,7 @@ final class EntityTools {
 				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
 				region.volume(); // 太大的區域會卡住 client thread(H12)
 				Integer count = g.has("count") ? g.integer("count", 1, 1, HerdTask.MAX_COUNT) : null;
-				int keep = g.integer("keep", blockagent.core.LivestockPlan.DEFAULT_KEEP, 0, HerdTask.MAX_COUNT);
+				int keep = g.integer("keep", blockagent.core.entity.LivestockPlan.DEFAULT_KEEP, 0, HerdTask.MAX_COUNT);
 				return act(a, mc -> livestock(a, mc, action, type, region, count, keep, g.bool("replace", false)));
 			});
 		taskTool(t, a, "mount", "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. "
@@ -362,7 +362,7 @@ final class EntityTools {
 		if (item == null || !(e instanceof net.minecraft.world.entity.animal.Animal animal)) return null;
 		if (item == Items.SHEARS && animal instanceof net.minecraft.world.entity.animal.sheep.Sheep) return "shear";
 		String type = BuiltInRegistries.ENTITY_TYPE.getKey(animal.getType()).getPath();
-		boolean breed = !animal.isBaby() && blockagent.core.LivestockPlan.canBreedType(type) && animal.isFood(new ItemStack(item));
+		boolean breed = !animal.isBaby() && blockagent.core.entity.LivestockPlan.canBreedType(type) && animal.isFood(new ItemStack(item));
 		return breed ? "breed" : null;
 	}
 
@@ -404,7 +404,7 @@ final class EntityTools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		var located = HerdTask.locate(mc.level, blockagent.core.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		var located = HerdTask.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
 		if (located.pen() == null) return twoPens(where, located.pens());
 		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
 		HerdTask.Survey s = HerdTask.survey(mc, type, pen, java.util.Set.of());
@@ -458,8 +458,8 @@ final class EntityTools {
 		if (id == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(id)) throw new Args.BadArgument("unknown entity type: " + type);
 		String shortType = id.getPath();
 		if (action == LivestockTask.Action.SHEAR && !shortType.equals("sheep")) throw new Args.BadArgument("only sheep can be sheared");
-		if (action == LivestockTask.Action.BREED && !blockagent.core.LivestockPlan.canBreedType(shortType)) {
-			throw new Args.BadArgument("action=breed supports only " + String.join(", ", blockagent.core.LivestockPlan.BREEDABLE_TYPES) + "; got " + shortType);
+		if (action == LivestockTask.Action.BREED && !blockagent.core.entity.LivestockPlan.canBreedType(shortType)) {
+			throw new Args.BadArgument("action=breed supports only " + String.join(", ", blockagent.core.entity.LivestockPlan.BREEDABLE_TYPES) + "; got " + shortType);
 		}
 		BlockPos min = region.min(), max = region.max();
 		Kv where = Kv.of().put("from", Fmt.pos(min)).put("to", Fmt.pos(max));
@@ -468,7 +468,7 @@ final class EntityTools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		var located = HerdTask.locate(mc.level, blockagent.core.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		var located = HerdTask.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
 		if (located.pen() == null) return twoPens(where, located.pens());
 		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
 		BlockPos feet = p.blockPosition();
@@ -488,7 +488,7 @@ final class EntityTools {
 		java.util.function.Predicate<ItemStack> food = null;
 		if (action == LivestockTask.Action.CULL) {
 			wanted = count == null ? 1 : count;
-			if (blockagent.core.LivestockPlan.cullQuota(c.adults().size(), keep, wanted) == 0) {
+			if (blockagent.core.entity.LivestockPlan.cullQuota(c.adults().size(), keep, wanted) == 0) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, pre.put("keep", keep).add(where), c.adults().isEmpty()
 						? "no adult " + shortType + " in the pen" : "only " + c.adults().size() + " adult " + shortType + " in the pen; keep=" + keep,
 					"breed them first (livestock action=breed), or lower keep");
@@ -519,7 +519,7 @@ final class EntityTools {
 					pre.put("food", String.join(",", foods)).put("have", foodCount).put("need", minFood),
 					"need at least " + minFood + " breeding food for " + shortType, "carry one of food=");
 			}
-			int maxPairs = blockagent.core.LivestockPlan.breedPairsQuota(c.adults().size(), foodCount, null, creative);
+			int maxPairs = blockagent.core.entity.LivestockPlan.breedPairsQuota(c.adults().size(), foodCount, null, creative);
 			wanted = count == null ? maxPairs : count;
 			pre.put("food_count", foodCount);
 		}

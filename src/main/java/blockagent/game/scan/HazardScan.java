@@ -2,8 +2,8 @@ package blockagent.game.scan;
 
 
 import blockagent.game.Inv;
-import blockagent.core.DragonPolicy;
-import blockagent.core.Hazards;
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;

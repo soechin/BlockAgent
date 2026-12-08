@@ -13,10 +13,10 @@ import blockagent.game.scan.LightScan;
 import blockagent.game.scan.Observation;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
-import blockagent.core.ItemMatcher;
-import blockagent.core.Recipes;
-import blockagent.core.TunnelPlanner;
-import blockagent.core.WorkstationPolicy;
+import blockagent.core.items.ItemMatcher;
+import blockagent.core.items.Recipes;
+import blockagent.core.world.TunnelPlanner;
+import blockagent.core.items.WorkstationPolicy;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.tasks.build.CommandBuildTask;
@@ -667,7 +667,7 @@ final class WorldTools {
 		AreaInspection.Region.between(c1.atY(y), c2.atY(y)).volume(); // 太大的區域會卡住 client thread(H12)
 		var survey = FarmTask.survey(a, mc.level, c1, c2);
 		Kv reasons = Kv.of();
-		blockagent.core.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
+		blockagent.core.world.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
 		if (survey.cells().isEmpty()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("y", y).add(reasons),
 				"no tillable dirt or grass at this y", "set y to the ground level");
@@ -693,7 +693,7 @@ final class WorldTools {
 	static ToolResult plant(Agent a, Minecraft mc, BlockPos c1, BlockPos c2, Item item, int spacing, boolean group, boolean replace) {
 		var survey = PlantTask.survey(a, mc.level, item, c1, c2, spacing, group);
 		Kv reasons = Kv.of();
-		blockagent.core.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
+		blockagent.core.world.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
 		if (survey.groups().isEmpty()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)).add(reasons),
 				"no cell in this area can take " + Inv.id(item), "set the y range to the ground level, or pick another area");

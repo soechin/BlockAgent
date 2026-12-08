@@ -1,6 +1,6 @@
 package blockagent.game.reflex;
 
-import blockagent.core.Gaze;
+import blockagent.core.combat.Gaze;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import net.minecraft.client.player.LocalPlayer;
