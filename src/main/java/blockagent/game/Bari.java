@@ -196,6 +196,11 @@ public final class Bari {
 		return b().getPlayerContext().playerFeet();
 	}
 
+	/** 目前是否有正在執行的路徑。 */
+	public static boolean hasCurrentPath() {
+		return b().getPathingBehavior().getCurrent() != null;
+	}
+
 	/** 目前正在執行的路徑終點，無進行中路徑時回傳 {@code null}。 */
 	public static BlockPos currentDestination() {
 		var current = b().getPathingBehavior().getCurrent();

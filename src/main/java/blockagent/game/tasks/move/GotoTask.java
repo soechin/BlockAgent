@@ -246,9 +246,10 @@ public final class GotoTask extends Task {
 		if (now < nextBurnCheck || !mc.player.onGround()) return false;
 		Set<BlockPos> edges = agent.burnEdges.snapshot();
 		if (edges.isEmpty() || edges == routeBurnEdges) return false;
+		if (!Bari.hasCurrentPath()) return false;
+		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
 		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
 		if (upcoming.isEmpty()) return false;
-		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
 		for (BlockPos pos : upcoming) {
 			if (!edges.contains(pos) || routeBurnEdges.contains(pos)) continue;
 			if (!Bari.safeToReplan()) {
@@ -277,9 +278,10 @@ public final class GotoTask extends Task {
 		long now = agent.tick();
 		if (now >= escapeWatchUntil || now < nextThreatCheck || escapeReplans >= ESCAPE_REPLAN_LIMIT
 			|| !mc.player.onGround()) return false;
+		if (!Bari.hasCurrentPath()) return false;
+		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
 		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
 		if (upcoming.isEmpty()) return false;
-		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
 		BlockPos here = mc.player.blockPosition();
 		for (DangerZones.Zone zone : agent.danger.snapshot()) {
 			// 位置沒實質改變的怪或已離開視野的記憶，原路徑已經考慮過。
