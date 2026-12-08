@@ -191,7 +191,7 @@ public final class Moves {
 	}
 
 	/** 一次掃描最多拿幾格(Moves.scan 加大上限的天花板)。 */
-	static final int MAX_SCAN = 32_768;
+	public static final int MAX_SCAN = 32_768;
 
 	/** 計算本次要交給 Baritone 的掃描上限：絕不超過 {@code maxScan}(P3-M9)。 */
 	static int clampScanQuota(int quota, int maxScan) {

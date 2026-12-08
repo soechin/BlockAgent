@@ -2,7 +2,7 @@ package blockagent.testkit;
 
 import blockagent.core.EndPortalPlanner;
 import blockagent.core.GatewayShot;
-import blockagent.game.tasks.GatewayTask;
+import blockagent.game.tasks.combat.GatewayTask;
 import blockagent.core.Hazards;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;

@@ -4,7 +4,7 @@ import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
-import blockagent.game.tasks.BreakTask;
+import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;

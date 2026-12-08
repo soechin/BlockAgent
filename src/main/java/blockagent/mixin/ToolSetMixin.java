@@ -31,7 +31,7 @@ public abstract class ToolSetMixin {
 		BlockState st = block.defaultBlockState();
 		ItemMatcher activeMatcher = null;
 		// 尋路開路換入普通工具時，保護 MineTask 指定的 tool_match 工具留在快捷列
-		if (agent.tasks.current() instanceof blockagent.game.tasks.MineTask mineTask) {
+		if (agent.tasks.current() instanceof blockagent.game.tasks.gather.MineTask mineTask) {
 			var matcher = mineTask.toolMatcher();
 			if (matcher != null && !matcher.isAny()) activeMatcher = matcher;
 		}

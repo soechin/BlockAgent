@@ -735,7 +735,7 @@ public final class Agent {
 		Bari.enforceSettings(tick);
 		reflexes.tick(mc);
 		tasks.tick(mc);
-		blockagent.game.tasks.WriteSignTask.closeStrayEditor(mc, tasks.current());
+		blockagent.game.tasks.station.WriteSignTask.closeStrayEditor(mc, tasks.current());
 		landIfFlying(mc);
 		keepAfloat(mc);
 		observation.tick(mc);

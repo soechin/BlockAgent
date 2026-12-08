@@ -4,7 +4,7 @@ import blockagent.core.CombatPolicy;
 import blockagent.core.Survival;
 import blockagent.game.Bari;
 import blockagent.game.reflex.Reflexes;
-import blockagent.game.tasks.GotoTask;
+import blockagent.game.tasks.move.GotoTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;

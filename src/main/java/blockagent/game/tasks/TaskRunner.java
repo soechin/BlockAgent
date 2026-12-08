@@ -1,5 +1,8 @@
 package blockagent.game.tasks;
 
+
+import blockagent.game.tasks.build.BuildTask;
+import blockagent.game.tasks.combat.NetherPortalTask;
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;

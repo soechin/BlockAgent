@@ -1,5 +1,12 @@
 package blockagent.game.tasks;
 
+
+import blockagent.game.tasks.build.ClearAreaTask;
+import blockagent.game.tasks.combat.ShootTask;
+import blockagent.game.tasks.gather.MineTask;
+import blockagent.game.tasks.move.EatTask;
+import blockagent.game.tasks.move.GotoTask;
+import blockagent.game.tasks.station.SmeltTask;
 import blockagent.core.DayClock;
 import org.junit.jupiter.api.Test;
 

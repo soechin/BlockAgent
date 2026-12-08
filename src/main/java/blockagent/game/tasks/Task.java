@@ -1,5 +1,7 @@
 package blockagent.game.tasks;
 
+
+import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
@@ -14,31 +16,31 @@ import net.minecraft.world.level.block.state.BlockState;
 public abstract class Task {
 	public enum Status {RUNNING, DONE, FAILED, CANCELLED}
 
-	protected final Agent agent;
+	public final Agent agent;
 	protected final String name;
 	/** 供 ActionLog 與跨執行緒讀取(Baritone/MCP 執行緒可能查目前任務 ID)。 */
 	volatile long id;
 	volatile long callId;
-	long startTick;
+	protected long startTick;
 	/** 最後一次有進展(放下、挖掉、收成一格…)的 tick；脫困反射用它分辨「站著做事」和「真的卡住」。 */
 	long lastProgressTick;
 	/** 任務實際推進的次數(僅 markProgress 遞增，不受暫停平移影響)；脫困反射用來判斷是否陷入原地死循環。 */
 	private int progressCount;
 	/** 走向單一目標時的歷史最近距離(格)，單調遞減；只有真正比先前紀錄更近才算進展，來回踱步不會重置。 */
 	private double approachBestDist = Double.POSITIVE_INFINITY;
-	long timeoutTicks;
-	Status status = Status.RUNNING;
+	protected long timeoutTicks;
+	protected Status status = Status.RUNNING;
 	String resultText;
 	/** 僅寫入 ActionLog 的附加診斷資訊(例如伺服器確認時序)，不改變送給 AI 的事件文字。 */
 	String logDetail;
-	ErrorCode failCode;
-	String failReason;
+	protected ErrorCode failCode;
+	protected String failReason;
 	/** 失敗時建議的下一步；null 用錯誤碼的預設(S3.0d)。 */
-	String failHint;
-	boolean suspended;
+	protected String failHint;
+	protected boolean suspended;
 	/** 被反射暫停的 tick(恢復時把暫停的時間從逾時裡扣掉)。 */
-	long suspendedAt;
-	boolean openedContainer;
+	protected long suspendedAt;
+	protected boolean openedContainer;
 	/** 開始時所在的維度；跨維度後不是 {@link #crossesDimensions()} 的任務會被結束。 */
 	net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startDim;
 	private baritone.api.pathing.goals.Goal lastGoal;
@@ -115,7 +117,7 @@ public abstract class Task {
 	}
 
 	/** 用 Baritone 走到某處，並記住目標(恢復時會用到)。 */
-	protected final void path(baritone.api.pathing.goals.Goal goal) {
+	public final void path(baritone.api.pathing.goals.Goal goal) {
 		lastGoal = goal;
 		Bari.path(goal);
 	}
@@ -201,18 +203,18 @@ public abstract class Task {
 	}
 
 	/** 任務有進展時呼叫。 */
-	protected final void markProgress() {
+	public final void markProgress() {
 		lastProgressTick = agent.tick();
 		progressCount++;
 	}
 
 	/** 切換新的走路目標或完成一次交戰打擊時重設接近目標的最短距離。 */
-	protected final void resetApproach() {
+	public final void resetApproach() {
 		approachBestDist = Double.POSITIVE_INFINITY;
 	}
 
 	/** 離目標比先前最佳紀錄再近至少 1 格時標記進展(單調遞減，來回踱步或脫困折返不會假造進展)。 */
-	protected final void trackApproach(net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
+	public final void trackApproach(net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
 		double dist = from.distanceTo(to);
 		if (approachBestDist == Double.POSITIVE_INFINITY) {
 			approachBestDist = dist;
@@ -225,14 +227,14 @@ public abstract class Task {
 	}
 
 	/** {@link #trackApproach(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)} 的簡寫。 */
-	protected final void trackApproach(Minecraft mc, net.minecraft.world.phys.Vec3 target) {
+	public final void trackApproach(Minecraft mc, net.minecraft.world.phys.Vec3 target) {
 		if (mc.player != null && target != null) {
 			trackApproach(mc.player.position(), target);
 		}
 	}
 
 	/** {@link #trackApproach(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)} 的方塊座標簡寫。 */
-	protected final void trackApproach(Minecraft mc, BlockPos target) {
+	public final void trackApproach(Minecraft mc, BlockPos target) {
 		if (mc.player != null && target != null) {
 			trackApproach(mc.player.position(), net.minecraft.world.phys.Vec3.atCenterOf(target));
 		}
@@ -252,6 +254,55 @@ public abstract class Task {
 
 	public boolean running() {
 		return status == Status.RUNNING;
+	}
+
+	public final Status status() {
+		return status;
+	}
+
+	public final ErrorCode failCode() {
+		return failCode;
+	}
+
+	public final String failReason() {
+		return failReason;
+	}
+
+	public final String failHint() {
+		return failHint;
+	}
+
+	/** 供複合任務(如 NetherPortalTask)驅動內含子任務的生命週期。 */
+	public final void startChild(Minecraft mc, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim) {
+		startTick = agent.tick();
+		lastProgressTick = startTick;
+		startDim = dim;
+		start(mc);
+	}
+
+	public final void tickChild(Minecraft mc) {
+		tick(mc);
+	}
+
+	public final void stopChild(Minecraft mc) {
+		onStop(mc);
+	}
+
+	public final void suspendChild(Minecraft mc) {
+		suspended = true;
+		suspendedAt = agent.tick();
+		onSuspend(mc);
+	}
+
+	public final void resumeChild(Minecraft mc) {
+		suspended = false;
+		onResume(mc);
+	}
+
+	public final void shiftChildTimers(long pausedTicks) {
+		startTick += pausedTicks;
+		lastProgressTick += pausedTicks;
+		onShiftTimers(pausedTicks);
 	}
 
 	protected final void markOpenedContainer(boolean v) {

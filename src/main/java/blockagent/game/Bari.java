@@ -87,7 +87,7 @@ public final class Bari {
 			return false;
 		}
 		Agent agent = Agent.get();
-		return !(pos != null && agent != null && agent.tasks.build() instanceof blockagent.game.tasks.BuildTask build
+		return !(pos != null && agent != null && agent.tasks.build() instanceof blockagent.game.tasks.build.BuildTask build
 			&& build.isPlannedCell(pos));
 	}
 

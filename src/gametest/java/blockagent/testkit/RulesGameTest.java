@@ -235,7 +235,7 @@ public class RulesGameTest implements FabricClientGameTest {
 
 		var started = k.ai.call(k.ctx, "deposit", args("wait_sec", 0));
 		check(started.ok(), "應啟動分類存放：" + started.text());
-		check(k.waitUntil(TestKit.ticks(5), mc -> k.agent().tasks.current() instanceof blockagent.game.tasks.DepositTask task
+		check(k.waitUntil(TestKit.ticks(5), mc -> k.agent().tasks.current() instanceof blockagent.game.tasks.station.DepositTask task
 			&& task.progress().contains("visits=1/2")), "應先掃完近處單箱");
 		k.onServer(s -> {
 			var level = s.overworld();

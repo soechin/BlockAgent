@@ -1,7 +1,7 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
-import blockagent.game.tasks.ClearAreaTask;
+import blockagent.game.tasks.build.ClearAreaTask;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;

@@ -915,7 +915,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(text.contains("crops=nether_wart:1,sweet_berry_bush:1") && text.contains("replanted=1"), "應採甜莓、收並補種地獄疙瘩：" + text);
 		check(k.server.computeOnServer(s -> {
 			BlockState b = s.overworld().getBlockState(bush), w = s.overworld().getBlockState(wart);
-			return b.is(Blocks.SWEET_BERRY_BUSH) && b.getValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE) == blockagent.game.tasks.HarvestTask.BERRY_PICKED_AGE
+			return b.is(Blocks.SWEET_BERRY_BUSH) && b.getValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE) == blockagent.game.tasks.gather.HarvestTask.BERRY_PICKED_AGE
 				&& w.is(Blocks.NETHER_WART) && w.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 0;
 		}), "甜莓叢應留著、地獄疙瘩應補種回去：" + text);
 		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與補種的地獄疙瘩仍是自己的");

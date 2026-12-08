@@ -13,7 +13,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.DragonFight;
-import blockagent.game.tasks.DragonTask;
+import blockagent.game.tasks.combat.DragonTask;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;

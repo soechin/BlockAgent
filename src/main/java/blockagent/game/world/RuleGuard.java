@@ -12,7 +12,7 @@ import blockagent.core.CrystalCover;
 import blockagent.core.Event;
 import blockagent.core.Hazards;
 import blockagent.core.OwnershipLedger;
-import blockagent.game.tasks.BuildTask;
+import blockagent.game.tasks.build.BuildTask;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -162,7 +162,7 @@ public final class RuleGuard {
 		String owned = agent.ledger.ownedBlockId(dim, pos);
 		if (owned == null || state.isAir()) return false;
 		String current = blockId(state);
-		return owned.equals(current) || blockagent.game.tasks.HarvestTask.samePlant(owned, current);
+		return owned.equals(current) || blockagent.game.tasks.gather.HarvestTask.samePlant(owned, current);
 	}
 
 	/** 這格可以破壞嗎？Baritone 的路徑規劃執行緒也會呼叫(目前所在的維度)，所以只讀不改。 */
@@ -179,7 +179,7 @@ public final class RuleGuard {
 		if (agent.tasks.build() instanceof BuildTask build && build.protects(x, y, z)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the current build (doorway or existing block)");
 		}
-		if (agent.tasks.current() instanceof blockagent.game.tasks.NetherPortalTask portal && portal.keeps(x, y, z)) {
+		if (agent.tasks.current() instanceof blockagent.game.tasks.combat.NetherPortalTask portal && portal.keeps(x, y, z)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the portal being lit");
 		}
 		if (isOwned(dim, OwnershipLedger.pack(x, y, z), state)) return Verdict.ALLOW;
@@ -209,7 +209,7 @@ public final class RuleGuard {
 		boolean owned = isOwned(dim, pos, state);
 		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
 		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
-		boolean mineTarget = t instanceof blockagent.game.tasks.MineTask mine && mine.isMineTarget(state);
+		boolean mineTarget = t instanceof blockagent.game.tasks.gather.MineTask mine && mine.isMineTarget(state);
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
 

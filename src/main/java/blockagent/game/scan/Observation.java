@@ -13,7 +13,7 @@ import blockagent.core.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.mcp.Kv;
-import blockagent.game.tasks.HarvestTask;
+import blockagent.game.tasks.gather.HarvestTask;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;

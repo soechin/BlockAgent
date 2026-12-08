@@ -17,7 +17,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** 先走到生物或載具旁邊，再對它按右鍵的任務(use_on_entity、mount)共用的走近與互動。 */
-abstract class EntityTask extends Task {
+public abstract class EntityTask extends Task {
 	private static final int REPATH_INTERVAL = 5;
 
 	protected final Entity target;
