@@ -421,9 +421,11 @@ public final class Tools {
 		return "suitable_tool";
 	}
 
-	static ToolResult notFoundBlocks(String type, int radius) {
-		return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", type).put("radius", radius), "none found in loaded chunks",
-			"explore elsewhere, or mine with search=true");
+	static ToolResult notFoundBlocks(String type, int radius, java.util.Collection<Block> blocks) {
+		String hint = TaggedBlocks.hasOre(blocks)
+			? "use dig_tunnel with stop_on to dig downward or horizontal branches for ores"
+			: "explore elsewhere, or mine with search=true";
+		return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", type).put("radius", radius), "none found in loaded chunks", hint);
 	}
 
 

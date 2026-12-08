@@ -128,7 +128,7 @@ final class ActionTools {
 				int r = g.integer("radius", 48, 4, 96);
 				return act(a, mc -> {
 					List<BlockPos> found = Moves.scan(mc, blocks, r, 1, null);
-					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r);
+					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r, blocks);
 					BlockPos p = found.getFirst();
 					return a.tasks.start(new GotoTask(a, "goto_block", new GoalGetToBlock(p), Fmt.pos(p), p), g.bool("replace", false),
 						Kv.of().put("target", RuleGuard.shortId(mc.level.getBlockState(p))).put("pos", Fmt.pos(p)).toString());

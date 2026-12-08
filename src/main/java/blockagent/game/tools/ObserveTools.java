@@ -352,7 +352,11 @@ final class ObserveTools {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", String.join(",", missing)).put("radius", r),
 					"none found in the spherical scan of loaded chunks", "change height or scan laterally; client chunk loading limits coverage");
 			}
-			if (minY == Integer.MIN_VALUE && maxY == Integer.MAX_VALUE && !sourceOnly) return notFoundBlocks(String.join(",", missing), r);
+			if (minY == Integer.MIN_VALUE && maxY == Integer.MAX_VALUE && !sourceOnly) {
+				List<Block> allBlocks = new ArrayList<>();
+				groups.values().forEach(allBlocks::addAll);
+				return notFoundBlocks(String.join(",", missing), r, allBlocks);
+			}
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", String.join(",", missing)).put("radius", r)
 				.putIf(minY != Integer.MIN_VALUE, "min_y", minY).putIf(maxY != Integer.MAX_VALUE, "max_y", maxY)
 				.putIf(sourceOnly, "source_only", true), "none found in loaded chunks matching the filters");

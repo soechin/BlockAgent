@@ -77,6 +77,12 @@ public final class TaggedBlocks {
 			|| st.is(net.minecraft.world.level.block.Blocks.ANCIENT_DEBRIS);
 	}
 
+	/** 目標方塊清單裡是否含任何礦石(供 NOT_FOUND 提示區分地表資源與地下礦脈)。 */
+	public static boolean hasOre(java.util.Collection<Block> blocks) {
+		for (Block b : blocks) if (isOre(b.defaultBlockState())) return true;
+		return false;
+	}
+
 	public static void clear() {
 		GENERATION.incrementAndGet();
 		CACHE.clear();

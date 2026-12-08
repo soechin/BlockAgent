@@ -119,7 +119,7 @@ final class WorldTools {
 							"store items with deposit (sorts them into your chests), or drop junk");
 					}
 					List<BlockPos> found = Moves.scan(mc, blocks, r, count, p -> a.guard.canBreak(mc.level, p).allowed());
-					if (found.isEmpty() && !search) return notFoundBlocks(label, r);
+					if (found.isEmpty() && !search) return notFoundBlocks(label, r, blocks);
 					List<String> warnings = new ArrayList<>();
 					if (found.size() < count) warnings.add(search ? "not enough loaded; will search outward" : "not enough loaded; may stop early");
 					if (!creative && toolMatcher.isAny() && !st.requiresCorrectToolForDrops()) {

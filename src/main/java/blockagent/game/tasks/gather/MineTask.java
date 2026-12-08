@@ -22,6 +22,7 @@ import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
+import blockagent.game.scan.TaggedBlocks;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
@@ -944,8 +945,14 @@ public final class MineTask extends Task {
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
 		var nearby = Moves.scan(mc, blocks, scanR, 1, this::inTargetRange);
 		if (nearby.isEmpty()) {
-			beginFinish(mc, ErrorCode.NOT_FOUND,
-				"no more " + label + (search ? " found" : " within radius " + radius + " (pass search=true to explore)"), null);
+			boolean ore = TaggedBlocks.hasOre(blocks);
+			String reason = ore
+				? "no more " + label + (search ? " found" : " within radius " + radius)
+				: "no more " + label + (search ? " found" : " within radius " + radius + " (pass search=true to explore)");
+			String hint = ore
+				? "use dig_tunnel with stop_on to dig downward or horizontal branches for ores"
+				: (search ? "explore another area" : "explore elsewhere, or mine with search=true");
+			beginFinish(mc, ErrorCode.NOT_FOUND, reason, hint);
 		} else {
 			var blocked = agent.guard.canBreak(mc.level, nearby.getFirst());
 			beginFinish(mc, blocked.code(), blocked.reason(), blocked.hint());

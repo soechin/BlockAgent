@@ -130,6 +130,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
 			arena.test("goto_iron_door_switches", this::gotoIronDoorWithSwitches);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
+			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
+			arena.test("build_wall_large", this::buildWallLarge);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -2587,6 +2589,97 @@ public class TaskGameTest implements FabricClientGameTest {
 			"砍下與卡在樹葉上的橡木原木都應撿齊：collectedLogs=" + collectedLogs + " expected>=" + (treeLogs.size() + 1)
 				+ " remainingDrops=" + uncollectedDrops);
 		System.out.println("[ok] 高大茂密樹整棵砍盡(無浮空樹幹、無殘留鷹架、撿起卡樹葉掉落物)：logs=" + collectedLogs);
+	}
+
+	/**
+	 * 1. NOT_FOUND 提示依目標類型分流：礦石引導用 dig_tunnel，地表資源才建議 search=true。
+	 * 2. mine(search=true) 在地表找不到半徑 48 格內目標時，沿水平探索航點走出並找到、採收超過 48 格外的地表方塊。
+	 * 簡化：在平地往東鋪一條 3 格寬步道至 +56 格，於 +53/+54 放兩格紅沙(超過 48 格掃描半徑)。
+	 */
+	private void mineSearchExploresSurface(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.cmd("item replace entity @p hotbar.0 with minecraft:iron_pickaxe 1");
+		k.cmd("item replace entity @p hotbar.1 with minecraft:iron_shovel 1");
+		k.ctx.waitTicks(4);
+
+		// 1. 礦石找不到時提示改用 dig_tunnel(不可誤導去用 search=true)
+		var oreMiss = k.ai.call(k.ctx, "mine", args("block", "diamond_ore", "count", 1, "radius", 8, "wait_sec", 0));
+		check(!oreMiss.ok() && oreMiss.text().contains("NOT_FOUND") && oreMiss.text().contains("dig_tunnel")
+			&& !oreMiss.text().contains("search=true"), "礦石找不到應引導用 dig_tunnel 而非 search=true：" + oreMiss.text());
+
+		// 2. 地表資源找不到時仍建議 search=true
+		var surfMiss = k.ai.call(k.ctx, "mine", args("block", "red_sand", "count", 1, "radius", 8, "wait_sec", 0));
+		check(!surfMiss.ok() && surfMiss.text().contains("NOT_FOUND") && surfMiss.text().contains("search=true"),
+			"地表資源找不到應建議 search=true：" + surfMiss.text());
+
+		// 3. 在 +53/+54(超過 48 格球半徑)同高度放置兩格紅沙，並鋪平往東步道供探索步行
+		int y = c.getY();
+		k.cmd("fill " + (c.getX() + 14) + " " + (y - 1) + " " + (c.getZ() - 1) + " "
+			+ (c.getX() + 58) + " " + (y - 1) + " " + (c.getZ() + 1) + " minecraft:stone");
+		k.cmd("fill " + (c.getX() + 14) + " " + y + " " + (c.getZ() - 1) + " "
+			+ (c.getX() + 58) + " " + (y + 3) + " " + (c.getZ() + 1) + " minecraft:air");
+		BlockPos sand1 = c.east(53), sand2 = c.east(54);
+		k.setBlock(sand1, Blocks.RED_SAND.defaultBlockState());
+		k.setBlock(sand2, Blocks.RED_SAND.defaultBlockState());
+		k.ctx.waitTicks(5);
+
+		try {
+			String out = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
+				args("block", "red_sand", "count", 2, "radius", 16, "search", true, "wait_sec", 30)), 60);
+			check(out.contains("task_done: task=mine") && out.contains("mined=2/2"),
+				"mine(search=true) 應透過水平探索找到並採完 48 格外的地表紅沙：" + out);
+			boolean cleared = k.ctx.computeOnClient(mc ->
+				mc.level.getBlockState(sand1).isAir() && mc.level.getBlockState(sand2).isAir());
+			int got = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.RED_SAND));
+			check(cleared && got >= 2, "兩格紅沙應挖乾淨並撿回背包：cleared=" + cleared + " got=" + got);
+			System.out.println("[ok] mine(search=true) 地表探索採集 48 格外目標通過，且礦石/地表提示正確分流");
+		} finally {
+			k.setBlock(sand1, Blocks.AIR.defaultBlockState());
+			k.setBlock(sand2, Blocks.AIR.defaultBlockState());
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.ctx.waitTicks(4);
+		}
+	}
+
+	/**
+	 * 驗證 BlueprintPlacer 純方塊單 tick 快速連放在較大面牆(10×3=30 格)上的放置成功率與完成時間。
+	 * 簡化：平地上長 10 格、高 3 格的純石磚牆。
+	 */
+	private void buildWallLarge(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.cmd("item replace entity @p hotbar.0 with minecraft:stone_bricks 64");
+		k.ctx.waitTicks(4);
+
+		BlockPos from = c.north(4).west(4), to = c.north(4).east(5);
+		int height = 3;
+		long startMs = System.currentTimeMillis();
+		String out = TestKit.untilDone(k, k.ai.call(k.ctx, "build_wall", args(
+			"from", blockagent.game.Fmt.pos(from),
+			"to", blockagent.game.Fmt.pos(to),
+			"height", height,
+			"material", "stone_bricks",
+			"wait_sec", 30)), 60);
+		long elapsedMs = System.currentTimeMillis() - startMs;
+
+		int placed = k.ctx.computeOnClient(mc -> {
+			int n = 0;
+			for (int x = from.getX(); x <= to.getX(); x++) {
+				for (int dy = 0; dy < height; dy++) {
+					if (mc.level.getBlockState(new BlockPos(x, from.getY() + dy, from.getZ())).is(Blocks.STONE_BRICKS)) n++;
+				}
+			}
+			return n;
+		});
+		try {
+			check(out.contains("task_done: task=build_wall") && placed == 30,
+				"10x3 純方塊大面牆應全部放齊(30/30)：placed=" + placed + " out=" + out);
+			System.out.println("[ok] build_wall 10x3(30 格純方塊)全部成功，耗時 " + elapsedMs + " ms");
+		} finally {
+			k.cmd("fill " + from.getX() + " " + from.getY() + " " + from.getZ() + " "
+				+ to.getX() + " " + (from.getY() + height - 1) + " " + to.getZ() + " minecraft:air");
+		}
 	}
 
 }
