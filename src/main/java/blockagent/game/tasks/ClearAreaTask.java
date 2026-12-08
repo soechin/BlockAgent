@@ -131,7 +131,7 @@ public final class ClearAreaTask extends Task {
 				digging = false;
 			}
 			if (walking) {
-				if (Bari.b().getCustomGoalProcess().isActive()) return true;
+				if (Bari.hasWalkGoal()) return true;
 				if (walkingFrom.equals(mc.player.blockPosition())) return false;
 			}
 			path(approachGoal(mc, pos));

@@ -163,8 +163,7 @@ public final class EyeThrowTask extends Task {
 			finish(mc, "dropped");
 			return;
 		}
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) path(new GoalNear(drop.blockPosition(), 0));
+		if (!Bari.isWalking()) path(new GoalNear(drop.blockPosition(), 0));
 	}
 
 	private boolean pickedUp(Minecraft mc) {

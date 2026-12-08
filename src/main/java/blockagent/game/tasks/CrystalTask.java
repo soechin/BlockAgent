@@ -276,8 +276,7 @@ public final class CrystalTask extends Task {
 			return;
 		}
 		trackApproach(mc, stance);
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > IDLE_TICKS) {
 				fail(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal",
 					"goto next to the crystal first, then attack again");

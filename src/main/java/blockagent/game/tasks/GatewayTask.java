@@ -317,8 +317,7 @@ public final class GatewayTask extends Task {
 			return;
 		}
 		trackApproach(mc, spot.feet());
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > IDLE_TICKS) {
 				enter(Phase.PICK);
 			} else if (idleTicks % 20 == 1) {

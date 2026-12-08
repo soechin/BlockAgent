@@ -103,8 +103,7 @@ public final class FollowTask extends Task {
 			return;
 		}
 		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		boolean busy = Bari.b().getCustomGoalProcess().isActive()
-			|| Bari.b().getPathingBehavior().hasPath() || Bari.b().getPathingBehavior().getInProgress().isPresent();
+		boolean busy = Bari.isWalkingOrPlanning();
 		if (destination != null && !busy && at.distSqr(destination) <= 1 && StuckPolicy.isExhausted(++failedAttempts)) {
 			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
 			return;

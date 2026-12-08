@@ -166,8 +166,7 @@ public final class EndPortalTask extends Task {
 			return;
 		}
 		if (!Moves.canReach(mc.player, next)) {
-			var b = Bari.b();
-			if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+			if (!Bari.isWalking()) {
 				if (++idleTicks > IDLE_TICKS) {
 					fail(ErrorCode.PATH_BLOCKED, "cannot get within reach of the frame at " + Fmt.pos(next),
 						"goto next to the portal frames, then portal action=fill again");
@@ -230,8 +229,7 @@ public final class EndPortalTask extends Task {
 			return;
 		}
 		trackApproach(mc, center);
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path next to the end portal at " + Fmt.pos(center));
 		} else {
 			idleTicks = 0;

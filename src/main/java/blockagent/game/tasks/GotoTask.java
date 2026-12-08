@@ -2,7 +2,6 @@ package blockagent.game.tasks;
 
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalXZ;
-import baritone.api.pathing.path.IPathExecutor;
 import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
@@ -163,7 +162,7 @@ public final class GotoTask extends Task {
 	 */
 	private boolean switchToLanding(Minecraft mc) {
 		if (!(goal instanceof GoalNearXZ xz) || targetY != null || agent.tick() < nextLandingTry) return false;
-		BlockPos feet = Bari.b().getPlayerContext().playerFeet();
+		BlockPos feet = Bari.playerFeet();
 		if (!withinLandingReach(feet.getX(), feet.getZ(), xz)) return false;
 		GoalLanding landing = GoalLanding.resolve(xz.x(), xz.z(), xz.range(), feet.getY(), mc.level.getMinY(), GoalLanding.probe(mc.level));
 		if (landing == null) {
@@ -202,7 +201,7 @@ public final class GotoTask extends Task {
 	protected void tick(Minecraft mc) {
 		if (switchToLanding(mc)) return;
 		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
-		BlockPos feet = goal instanceof GoalLanding ? Bari.b().getPlayerContext().playerFeet() : mc.player.blockPosition();
+		BlockPos feet = goal instanceof GoalLanding ? Bari.playerFeet() : mc.player.blockPosition();
 		if (goal.isInGoal(feet)) {
 			done("arrived=" + where + landingNote());
 			return;
@@ -217,8 +216,7 @@ public final class GotoTask extends Task {
 			bestHeuristic = h;
 			markProgress();
 		}
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
 				if (ShoreExit.inWater(mc)) {
 					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
@@ -245,18 +243,12 @@ public final class GotoTask extends Task {
 		if (now < nextBurnCheck || !mc.player.onGround()) return false;
 		Set<BlockPos> edges = agent.burnEdges.snapshot();
 		if (edges.isEmpty() || edges == routeBurnEdges) return false;
-		var executor = Bari.b().getPathingBehavior().getCurrent();
-		if (executor == null) return false;
-		var positions = executor.getPath().positions();
-		int first = executor.getPosition() + 1;
-		int limit = Math.min(first + REPLAN_LOOKAHEAD, positions.size());
+		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
+		if (upcoming.isEmpty()) return false;
 		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
-		for (int i = first; i < limit; i++) {
-			BlockPos node = positions.get(i);
-			// Baritone 的 BetterBlockPos 有自己的 hashCode，轉成快照使用的 BlockPos 再查。
-			BlockPos pos = new BlockPos(node.getX(), node.getY(), node.getZ());
+		for (BlockPos pos : upcoming) {
 			if (!edges.contains(pos) || routeBurnEdges.contains(pos)) continue;
-			if (!safeToReplan(executor)) {
+			if (!Bari.safeToReplan()) {
 				nextBurnCheck = now + 1;
 				return false;
 			}
@@ -270,13 +262,8 @@ public final class GotoTask extends Task {
 		return false;
 	}
 
-	private static boolean safeToReplan(IPathExecutor executor) {
-		var movements = executor.getPath().movements();
-		return executor.getPosition() < movements.size() && movements.get(executor.getPosition()).safeToCancel();
-	}
-
 	private boolean restartPath() {
-		boolean cancelled = Bari.b().getPathingBehavior().cancelEverything();
+		boolean cancelled = Bari.cancelPathing();
 		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
 		if (cancelled) startPath();
 		else path(goal);
@@ -287,22 +274,18 @@ public final class GotoTask extends Task {
 		long now = agent.tick();
 		if (now >= escapeWatchUntil || now < nextThreatCheck || escapeReplans >= ESCAPE_REPLAN_LIMIT
 			|| !mc.player.onGround()) return false;
-		var pathing = Bari.b().getPathingBehavior();
-		var executor = pathing.getCurrent();
-		if (executor == null) return false;
+		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
+		if (upcoming.isEmpty()) return false;
 		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
-		var positions = executor.getPath().positions();
-		int first = executor.getPosition() + 1;
-		int limit = Math.min(first + REPLAN_LOOKAHEAD, positions.size());
 		BlockPos here = mc.player.blockPosition();
 		for (DangerZones.Zone zone : agent.danger.snapshot()) {
 			// 位置沒實質改變的怪或已離開視野的記憶，原路徑已經考慮過。
 			if (zone.until() > now || routeThreats.stream().anyMatch(old -> old.entityId() == zone.entityId()
 				&& old.radius() == zone.radius() && old.center().distSqr(zone.center()) < 4)) continue;
 			double maxDistance = Math.min(here.distSqr(zone.center()), (double) zone.radius() * zone.radius());
-			for (int i = first; i < limit; i++) {
-				if (positions.get(i).distSqr(zone.center()) >= maxDistance) continue;
-				if (!safeToReplan(executor)) {
+			for (BlockPos pos : upcoming) {
+				if (pos.distSqr(zone.center()) >= maxDistance) continue;
+				if (!Bari.safeToReplan()) {
 					nextThreatCheck = now + 1;
 					return false;
 				}

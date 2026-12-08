@@ -110,11 +110,10 @@ public final class Bari {
 	}
 
 	public static void path(Goal goal) {
-		IBaritone baritone = b();
-		if (Minecraft.getInstance().player != null && !goal.isInGoal(baritone.getPlayerContext().playerFeet())) {
+		if (Minecraft.getInstance().player != null && !goal.isInGoal(playerFeet())) {
 			preparePathing(_ -> false);
 		}
-		baritone.getCustomGoalProcess().setGoalAndPath(goal);
+		b().getCustomGoalProcess().setGoalAndPath(goal);
 	}
 
 	public static void mine(Block[] blocks) {
@@ -191,6 +190,67 @@ public final class Bari {
 		IBaritone b = b();
 		return b.getPathingBehavior().isPathing() || b.getMineProcess().isActive() || b.getCustomGoalProcess().isActive()
 			|| b.getGetToBlockProcess().isActive() || b.getBuilderProcess().isActive();
+	}
+
+	/** 走路尋路(CustomGoalProcess 或 PathingBehavior)是否正在進行中(不含挖掘/建造高階流程)。 */
+	public static boolean isWalking() {
+		IBaritone b = b();
+		return b.getCustomGoalProcess().isActive() || b.getPathingBehavior().isPathing();
+	}
+
+	/** CustomGoalProcess 是否正在執行目標。 */
+	public static boolean hasWalkGoal() {
+		return b().getCustomGoalProcess().isActive();
+	}
+
+	/** 走路尋路是否正在執行或背景規劃中(含已有路徑或進行中的尋路任務)。 */
+	public static boolean isWalkingOrPlanning() {
+		IBaritone b = b();
+		var pathing = b.getPathingBehavior();
+		return b.getCustomGoalProcess().isActive() || pathing.hasPath() || pathing.getInProgress().isPresent();
+	}
+
+	/** Baritone 認定的玩家腳部方塊座標(薄地板、半磚上與 {@code player.blockPosition()} 可能差一格)。 */
+	public static BlockPos playerFeet() {
+		return b().getPlayerContext().playerFeet();
+	}
+
+	/** 目前正在執行的路徑終點，無進行中路徑時回傳 {@code null}。 */
+	public static BlockPos currentDestination() {
+		var current = b().getPathingBehavior().getCurrent();
+		return current == null ? null : current.getPath().getDest();
+	}
+
+	/**
+	 * 讀取目前路徑從下一步起最多 {@code maxSteps} 步的標準 {@link BlockPos}(去除 {@code BetterBlockPos} 的自訂 hashCode 差異)。
+	 * 無進行中路徑時回傳空清單。
+	 */
+	public static List<BlockPos> upcomingPath(int maxSteps) {
+		var executor = b().getPathingBehavior().getCurrent();
+		if (executor == null || maxSteps <= 0) return List.of();
+		var positions = executor.getPath().positions();
+		int first = executor.getPosition() + 1;
+		int limit = Math.min(first + maxSteps, positions.size());
+		if (first >= limit) return List.of();
+		List<BlockPos> out = new java.util.ArrayList<>(limit - first);
+		for (int i = first; i < limit; i++) {
+			BlockPos node = positions.get(i);
+			out.add(new BlockPos(node.getX(), node.getY(), node.getZ()));
+		}
+		return out;
+	}
+
+	/** 目前正在執行的一步是否可安全取消並重算路徑。 */
+	public static boolean safeToReplan() {
+		var executor = b().getPathingBehavior().getCurrent();
+		if (executor == null) return false;
+		var movements = executor.getPath().movements();
+		return executor.getPosition() < movements.size() && movements.get(executor.getPosition()).safeToCancel();
+	}
+
+	/** 嘗試取消尋路行為並回報是否立即取消成功(部分步驟會等當前移動結束)。 */
+	public static boolean cancelPathing() {
+		return b().getPathingBehavior().cancelEverything();
 	}
 
 	/**

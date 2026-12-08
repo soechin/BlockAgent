@@ -231,8 +231,7 @@ public final class NetherPortalTask extends Task {
 			}
 		}
 		if (at == null) {
-			var b = Bari.b();
-			if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+			if (!Bari.isWalking()) {
 				if (++idleTicks > IDLE_TICKS) {
 					fail(ErrorCode.PATH_BLOCKED, "cannot get within reach of the portal frame at " + Fmt.pos(base));
 					return;
@@ -275,8 +274,7 @@ public final class NetherPortalTask extends Task {
 			finishLit("");
 			return;
 		}
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > IDLE_TICKS) {
 				finishLit(" note=\"still on top of the frame; goto the ground nearby\"");
 				return;
@@ -326,8 +324,7 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		trackApproach(mc, inside);
-		var b = Bari.b();
-		if (!b.getCustomGoalProcess().isActive() && !b.getPathingBehavior().isPathing()) {
+		if (!Bari.isWalking()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path into the portal at " + Fmt.pos(inside));
 		} else {
 			idleTicks = 0;

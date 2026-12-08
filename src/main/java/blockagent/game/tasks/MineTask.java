@@ -451,7 +451,6 @@ public final class MineTask extends Task {
 			}
 		}
 
-		boolean goalActive = Bari.b().getCustomGoalProcess().isActive();
 		if (!walking || !pos.equals(walkTarget)) {
 			Goal stand = buildStandGoal(mc, pos);
 			Goal goal;
@@ -481,7 +480,7 @@ public final class MineTask extends Task {
 			return;
 		}
 		trackApproach(mc, pos);
-		if (goalActive || Bari.b().getPathingBehavior().isPathing()) {
+		if (Bari.isWalking()) {
 			walkIdleTicks = 0;
 			updateTrappedCheck(mc, true, true);
 			return;

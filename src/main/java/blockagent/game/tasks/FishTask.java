@@ -110,8 +110,8 @@ public final class FishTask extends Task {
 		switch (phase) {
 			case FIND -> findShore(mc);
 			case WALK -> {
-				var route = Bari.b().getPathingBehavior().getCurrent();
-				if (route != null) trackApproach(mc, route.getPath().getDest());
+				BlockPos dest = Bari.currentDestination();
+				if (dest != null) trackApproach(mc, dest);
 				if (selectCastSite(mc, walkingOpenOnly)) {
 					Bari.stopAll();
 					enter(Phase.CAST);
