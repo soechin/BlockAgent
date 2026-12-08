@@ -84,10 +84,10 @@ class TaskPolicyTest {
 	/** R6：施工擋下日誌節流首次(last=-1)必寫、100 tick 內略過、滿 100 tick 再寫，不可因 Long.MIN_VALUE 溢位失效。 */
 	@Test
 	void buildBlockedLogThrottleHandlesFirstCallAndInterval() {
-		assertTrue(blockagent.game.RuleGuard.shouldLogBuildBlocked(0, -1));
-		assertTrue(blockagent.game.RuleGuard.shouldLogBuildBlocked(500, -1));
-		assertFalse(blockagent.game.RuleGuard.shouldLogBuildBlocked(599, 500));
-		assertTrue(blockagent.game.RuleGuard.shouldLogBuildBlocked(600, 500));
+		assertTrue(blockagent.game.world.RuleGuard.shouldLogBuildBlocked(0, -1));
+		assertTrue(blockagent.game.world.RuleGuard.shouldLogBuildBlocked(500, -1));
+		assertFalse(blockagent.game.world.RuleGuard.shouldLogBuildBlocked(599, 500));
+		assertTrue(blockagent.game.world.RuleGuard.shouldLogBuildBlocked(600, 500));
 	}
 
 	/** GotoTask 脫身監控：剛於恢復當下啟用的監控窗不可再加暫停時間，先前啟用者才平移。 */

@@ -324,7 +324,7 @@ public final class Moves {
 					BlockState below = mc.level.getBlockState(pos.below());
 					if (!(st.isAir() || st.canBeReplaced()) || !below.isFaceSturdy(mc.level, pos.below(), Direction.UP)) continue;
 					// 底下是箱子、工作台這類方塊時，按右鍵會打開它而不是放東西；有生物(包括自己)擋著也放不下(L6)
-					if (blockagent.game.RuleGuard.isInteractive(mc.level, below, pos.below())) continue;
+					if (blockagent.game.world.RuleGuard.isInteractive(mc.level, below, pos.below())) continue;
 					if (!mc.level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, new net.minecraft.world.phys.AABB(pos),
 						e -> e.isAlive() && e.blocksBuilding).isEmpty()) continue;
 					if (!canReach(p, pos.below()) || (allowed != null && !allowed.test(pos))) continue;
@@ -360,7 +360,7 @@ public final class Moves {
 		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
 			var cell = new blockagent.core.PickupReach.Cell(q.getX(), q.getY(), q.getZ());
 			if (allowed.test(q) && blockagent.core.PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())
-				&& blockagent.game.HazardScan.standable(level, q)) {
+				&& blockagent.game.scan.HazardScan.standable(level, q)) {
 				goals.add(new baritone.api.pathing.goals.GoalBlock(q.immutable()));
 			}
 		}

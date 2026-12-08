@@ -3,7 +3,7 @@ package blockagent.mixin;
 import blockagent.core.ChatPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.BuildCommands;
+import blockagent.game.build.BuildCommands;
 import blockagent.game.ChatGateway;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;

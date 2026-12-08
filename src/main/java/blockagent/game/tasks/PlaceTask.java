@@ -1,11 +1,11 @@
 package blockagent.game.tasks;
 
 import blockagent.game.Agent;
-import blockagent.game.Facing;
+import blockagent.game.build.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.OwnershipTracker;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.OwnershipTracker;
+import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;
@@ -124,7 +124,7 @@ public final class PlaceTask extends Task {
 				if (!r.consumesAction()) {
 					var blocked = agent.guard.blockedAfter(mark);
 					if (blocked != null) fail(blocked.code(), blocked.reason(), blocked.hint());
-					else if (item instanceof net.minecraft.world.item.BlockItem bi && blockagent.game.Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
+					else if (item instanceof net.minecraft.world.item.BlockItem bi && blockagent.game.tools.Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
 						fail(ErrorCode.INVALID_ARGUMENT, "position is blocked by your body or another entity", "step back one block and retry");
 					} else fail(ErrorCode.INVALID_ARGUMENT, "could not place (that face does not accept it)");
 					return;

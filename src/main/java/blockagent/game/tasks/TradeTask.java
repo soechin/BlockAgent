@@ -4,7 +4,7 @@ import blockagent.core.TradeMath;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;

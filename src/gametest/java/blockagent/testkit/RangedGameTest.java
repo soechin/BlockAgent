@@ -1,7 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.core.CombatPolicy;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.RuleGuard;
 import blockagent.game.Inv;
 
 import blockagent.game.combat.Combat;

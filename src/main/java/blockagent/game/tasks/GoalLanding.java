@@ -4,7 +4,7 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalXZ;
 import blockagent.core.Hazards;
-import blockagent.game.HazardScan;
+import blockagent.game.scan.HazardScan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;

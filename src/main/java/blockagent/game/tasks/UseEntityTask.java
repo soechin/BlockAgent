@@ -2,7 +2,7 @@ package blockagent.game.tasks;
 
 import blockagent.game.Agent;
 import blockagent.game.Inv;
-import blockagent.game.WaterFloat;
+import blockagent.game.world.WaterFloat;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;

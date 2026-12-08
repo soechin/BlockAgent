@@ -14,12 +14,12 @@ import java.util.Set;
  * 讀客戶端收到的遊戲進度({@code ClientPacketListener.getAdvancements()})，轉成 {@link AdvancementBook.Entry}。
  * 看得到哪些進度由伺服器決定(見 {@link AdvancementBook})。只在 client thread 呼叫。
  */
-final class Advancements {
+public final class Advancements {
 	private Advancements() {
 	}
 
 	/** 從客戶端目前的進度索引讀取，依 ID 排序；沒有 {@code DisplayInfo} 的配方進度不列。 */
-	static List<AdvancementBook.Entry> read(Minecraft mc) {
+	public static List<AdvancementBook.Entry> read(Minecraft mc) {
 		var connection = mc.getConnection();
 		if (connection == null) return List.of();
 		var client = connection.getAdvancements();

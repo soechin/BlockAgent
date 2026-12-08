@@ -178,7 +178,7 @@ public final class Threats {
 	public static boolean isThreat(Entity e, Player player, Entity attacker) {
 		if (!e.isAlive() || e instanceof EnderDragon) return false;
 		if (!(e instanceof Enemy)) {
-			return e == attacker && e instanceof LivingEntity && !blockagent.game.RuleGuard.isProtectedEntity(e);
+			return e == attacker && e instanceof LivingEntity && !blockagent.game.world.RuleGuard.isProtectedEntity(e);
 		}
 		if (kind(e, false, player, attacker) != ThreatKind.NEUTRAL) return true;
 		return e == attacker || angry(e);

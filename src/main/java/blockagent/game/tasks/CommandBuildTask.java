@@ -2,9 +2,9 @@ package blockagent.game.tasks;
 
 import blockagent.game.Agent;
 import blockagent.game.Bari;
-import blockagent.game.BuildCommands;
-import blockagent.game.BuildTarget;
-import blockagent.game.Creative;
+import blockagent.game.build.BuildCommands;
+import blockagent.game.build.BuildTarget;
+import blockagent.game.world.Creative;
 import blockagent.core.FillBoxes;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;

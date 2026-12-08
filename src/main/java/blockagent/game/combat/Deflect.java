@@ -2,7 +2,7 @@ package blockagent.game.combat;
 
 import blockagent.game.Agent;
 import blockagent.game.Inv;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.RuleGuard;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;

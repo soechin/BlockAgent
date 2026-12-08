@@ -294,7 +294,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		float[] low = {20};
 		double[] maxRadius = {0};
 		k.waitUntil(20 * 35, mc -> {
-			var clouds = blockagent.game.HazardScan.breathClouds(mc.level, mc.player.getBoundingBox().inflate(24));
+			var clouds = blockagent.game.scan.HazardScan.breathClouds(mc.level, mc.player.getBoundingBox().inflate(24));
 			for (var cl : clouds) maxRadius[0] = Math.max(maxRadius[0], cl.radius());
 			// 受傷時 hurtTime 跳回 hurtDuration 再往下數：往上跳一次算被打一下(這裡沒有別的傷害來源)
 			int hurt = mc.player.hurtTime;
@@ -394,7 +394,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			BlockPos at = k.server.computeOnServer(s -> {
 				var level = s.getLevel(Level.END);
 				var dragon = level.getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(70)).getFirst();
-				var parts = blockagent.game.HazardScan.dragonParts(dragon);
+				var parts = blockagent.game.scan.HazardScan.dragonParts(dragon);
 				for (BlockPos b : BlockPos.betweenClosed(c.offset(6, 0, -12), c.offset(R - 6, 0, 12))) {
 					Vec3 p = Vec3.atBottomCenterOf(b);
 					if (!Hazards.dragonTouches(p.x, p.y, p.z, parts, flying)) continue;
@@ -437,13 +437,13 @@ public class DragonGameTest implements FabricClientGameTest {
 			ball.snapTo(c.getX() + 0.5, c.getY() + 2.5, c.getZ() + 0.5, 0, 0);
 			level.addFreshEntity(ball);
 		});
-		check(k.waitUntil(60, mc -> !blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(8)).isEmpty()),
+		check(k.waitUntil(60, mc -> !blockagent.game.scan.HazardScan.breathClouds(mc.level, new AABB(c).inflate(8)).isEmpty()),
 			"窄道裡應生成龍息雲");
 		var go = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(goal, 0));
 		check(go.ok(), "應啟動到窄道另一端的任務：" + go.text());
 		boolean entered = k.waitUntil(70, mc -> {
-			var clouds = blockagent.game.HazardScan.breathClouds(mc.level, new AABB(c).inflate(12));
-			return blockagent.game.HazardScan.breathEdge(blockagent.game.HazardScan.standingPos(mc.player), clouds) < 0;
+			var clouds = blockagent.game.scan.HazardScan.breathClouds(mc.level, new AABB(c).inflate(12));
+			return blockagent.game.scan.HazardScan.breathEdge(blockagent.game.scan.HazardScan.standingPos(mc.player), clouds) < 0;
 		});
 		check(!entered && k.myPos().getX() < c.getX(), "只有穿雲才到得了目的地時，任務應守在雲外：" + k.myPos());
 

@@ -1,7 +1,7 @@
 package blockagent.game.tasks;
 
 import blockagent.game.Bari;
-import blockagent.game.BuildCommands;
+import blockagent.game.build.BuildCommands;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;

@@ -1,8 +1,8 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
-import blockagent.game.BucketUse;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.BucketUse;
+import blockagent.game.world.RuleGuard;
 import blockagent.game.tasks.ClearAreaTask;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
@@ -193,7 +193,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (a == null || mc.level == null || !a.guard.active()) return;
 		ItemStack stack = player.getItemInHand(hand);
 		// 上好箭的弩和丟擲物按一下就飛出去(S7.7)：路線上先碰到不能打的就不發射
-		var model = blockagent.game.Projectiles.useModel(stack);
+		var model = blockagent.game.world.Projectiles.useModel(stack);
 		if (model != null) {
 			RuleGuard.Verdict v = a.guard.canShoot(player, model, stack);
 			if (!v.allowed()) {
@@ -236,7 +236,7 @@ public abstract class MultiPlayerGameModeMixin {
 		Agent a = Agent.get();
 		Minecraft mc = Minecraft.getInstance();
 		if (a == null || mc.level == null || !a.guard.active()) return;
-		var model = blockagent.game.Projectiles.releaseModel(player);
+		var model = blockagent.game.world.Projectiles.releaseModel(player);
 		if (model == null || model.speed() < 0.3) return;
 		RuleGuard.Verdict v = a.guard.canShoot(player, model, player.getUseItem());
 		if (v.allowed()) return;
@@ -341,7 +341,7 @@ public abstract class MultiPlayerGameModeMixin {
 	private void blockagent$creativeAdd(ItemStack stack, int slot, CallbackInfo ci) {
 		Agent a = Agent.get();
 		// 唯一的例外是創造模式下的 creative_take(S4.6c)
-		if (a != null && a.guard.active() && !(blockagent.game.Creative.takingNow() && blockagent.game.Creative.isCreative(Minecraft.getInstance()))) ci.cancel();
+		if (a != null && a.guard.active() && !(blockagent.game.world.Creative.takingNow() && blockagent.game.world.Creative.isCreative(Minecraft.getInstance()))) ci.cancel();
 	}
 
 	@Inject(method = "handleCreativeModeItemDrop", at = @At("HEAD"), cancellable = true)

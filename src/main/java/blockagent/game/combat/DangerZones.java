@@ -2,7 +2,7 @@ package blockagent.game.combat;
 
 import blockagent.core.CombatPolicy;
 import blockagent.core.CombatPolicy.ThreatKind;
-import blockagent.game.RuleGuard;
+import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;

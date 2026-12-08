@@ -159,7 +159,7 @@ public final class StationTask extends ContainerTask {
 			}
 			case USE -> {
 				var state = mc.level.getBlockState(pos);
-				if (!state.is(net.minecraft.tags.BlockTags.BEDS) || !blockagent.game.Observation.bedUsable(mc.level, pos, state)) {
+				if (!state.is(net.minecraft.tags.BlockTags.BEDS) || !blockagent.game.scan.Observation.bedUsable(mc.level, pos, state)) {
 					fail(ErrorCode.INVALID_ARGUMENT, "bed cannot be used safely here");
 					return;
 				}

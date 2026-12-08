@@ -398,7 +398,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(24);
 		String started = since(k, mark);
 		// 停手線不分難度(ARCHITECTURE §5.1)：沒穿甲、看得到自己的骷髏一箭 → 簡單 6 + 3 = 9、普通 6 + 4 = 10、困難 6 + 6 = 12
-		double stop = blockagent.core.Survival.stopHp(k.ctx.computeOnClient(mc -> blockagent.game.SurvivalScan.difficulty(mc.player)), 0, 0,
+		double stop = blockagent.core.Survival.stopHp(k.ctx.computeOnClient(mc -> blockagent.game.scan.SurvivalScan.difficulty(mc.player)), 0, 0,
 			java.util.List.of(blockagent.core.Survival.Foe.shooter("skeleton", 10)), false, java.util.List.of());
 		boolean expectRetreat = 10 <= stop;
 		check(started.contains("retreat_start") == expectRetreat, "10 HP 遇到射手：停手線 " + stop + "，" + (expectRetreat ? "應" : "不應") + "撤退：" + started);

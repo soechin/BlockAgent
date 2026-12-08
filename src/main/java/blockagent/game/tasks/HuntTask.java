@@ -5,7 +5,7 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.WaterFloat;
+import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;

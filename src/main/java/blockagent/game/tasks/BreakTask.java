@@ -82,7 +82,7 @@ public final class BreakTask extends Task {
 		} else if (mc.level.getBlockState(pos).getBlock() != original) {
 			// 一碰就碎(創造模式，或花草這種硬度 0 的方塊)
 			broken = true;
-			done(blockagent.game.Creative.noDropsNote(mc));
+			done(blockagent.game.world.Creative.noDropsNote(mc));
 		}
 	}
 
@@ -91,7 +91,7 @@ public final class BreakTask extends Task {
 		BlockState st = mc.level.getBlockState(pos);
 		if (st.getBlock() != original) {
 			broken = true;
-			done(blockagent.game.Creative.noDropsNote(mc));
+			done(blockagent.game.world.Creative.noDropsNote(mc));
 			return;
 		}
 		Moves.lookAt(mc.player, Moves.hit(pos, face).getLocation());
@@ -113,7 +113,7 @@ public final class BreakTask extends Task {
 		BlockState st = mc.level.getBlockState(pos);
 		if (st.getBlock() != original) {
 			broken = true;
-			done(blockagent.game.Creative.noDropsNote(mc));
+			done(blockagent.game.world.Creative.noDropsNote(mc));
 			return;
 		}
 		if (!Moves.canReach(mc.player, pos)) {
@@ -129,7 +129,7 @@ public final class BreakTask extends Task {
 	}
 
 	private boolean selectBreakingTool(Minecraft mc, BlockState st) {
-		if (toolMatcher.isAny() || blockagent.game.Creative.isCreative(mc)) {
+		if (toolMatcher.isAny() || blockagent.game.world.Creative.isCreative(mc)) {
 			equipBestTool(mc, st);
 			return true;
 		}

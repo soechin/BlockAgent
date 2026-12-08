@@ -3,7 +3,7 @@ package blockagent.testkit;
 import blockagent.core.StuckPolicy;
 import blockagent.core.TunnelPlanner;
 import blockagent.game.Bari;
-import blockagent.game.BurnEdges;
+import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
 import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;

@@ -147,9 +147,9 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
 
-		check(k.ctx.computeOnClient(mc -> blockagent.game.RuleGuard.blocksShot(mc.level.getEntity(ids[1]))),
+		check(k.ctx.computeOnClient(mc -> blockagent.game.world.RuleGuard.blocksShot(mc.level.getEntity(ids[1]))),
 			"綁著寵物的拴繩結投射物應避開");
-		check(k.ctx.computeOnClient(mc -> !blockagent.game.RuleGuard.blocksShot(mc.level.getEntity(ids[3]))),
+		check(k.ctx.computeOnClient(mc -> !blockagent.game.world.RuleGuard.blocksShot(mc.level.getEntity(ids[3]))),
 			"只綁未馴服牛的拴繩結投射物不擋");
 
 		k.expectError(k.ai.call(k.ctx, "use_on_entity", args("target", ids[1])), "RULE_PROTECTED_ENTITY", "右鍵綁著寵物的拴繩結");
@@ -290,8 +290,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 		k.start();
 
-		check(k.ctx.computeOnClient(mc -> blockagent.game.RuleGuard.isProtectedEntity(mc.level.getEntity(camelId[0]))), "駱駝算寵物");
-		check(k.ctx.computeOnClient(mc -> !blockagent.game.RuleGuard.isProtectedEntity(mc.level.getEntity(huskId[0]))), "駱駝屍殼不算寵物");
+		check(k.ctx.computeOnClient(mc -> blockagent.game.world.RuleGuard.isProtectedEntity(mc.level.getEntity(camelId[0]))), "駱駝算寵物");
+		check(k.ctx.computeOnClient(mc -> !blockagent.game.world.RuleGuard.isProtectedEntity(mc.level.getEntity(huskId[0]))), "駱駝屍殼不算寵物");
 
 		// 從 AI 端呼叫違規動作
 		k.expectError(k.ai.call(k.ctx, "attack", args("target", String.valueOf(ming.id()))), "RULE_PROTECTED_ENTITY", "打玩家");
@@ -475,9 +475,9 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(at).is(Blocks.OAK_PLANKS)), "朋友的方塊沒有同步");
 		k.ctx.runOnClient(mc -> {
 			var ledger = k.agent().ledger;
-			String dim = blockagent.game.RuleGuard.dim(mc.level);
+			String dim = blockagent.game.world.RuleGuard.dim(mc.level);
 			long now = k.agent().tick();
-			String old = blockagent.game.RuleGuard.blockId(Blocks.STONE_BRICKS.defaultBlockState());
+			String old = blockagent.game.world.RuleGuard.blockId(Blocks.STONE_BRICKS.defaultBlockState());
 			ledger.expectPlacement(dim, at.asLong(), old, now);
 			ledger.onBlockUpdate(dim, at.asLong(), old, false, now, false);
 		});
@@ -692,7 +692,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		}
 		check(!placedScaffolds.isEmpty(), "無門封閉井應透過 Baritone 疊出泥土墊腳");
 		check(k.waitUntil(TestKit.ticks(2), mc -> {
-			String dim = blockagent.game.RuleGuard.dim(mc.level);
+			String dim = blockagent.game.world.RuleGuard.dim(mc.level);
 			for (BlockPos sp : placedScaffolds) {
 				if (!k.agent().ledger.isOwned(dim, sp.asLong()) || !k.agent().ledger.isPathScaffold(dim, sp.asLong())) return false;
 				if (!k.agent().guard.canPathBreak(sp.getX(), sp.getY(), sp.getZ(), mc.level.getBlockState(sp))) return false;

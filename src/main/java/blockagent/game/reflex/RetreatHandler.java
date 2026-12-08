@@ -8,7 +8,7 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.SurvivalScan;
+import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;

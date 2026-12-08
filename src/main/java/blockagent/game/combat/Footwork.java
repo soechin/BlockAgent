@@ -17,7 +17,7 @@ import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingPr
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.level.ClipContext;
 import blockagent.core.Hazards;
-import blockagent.game.HazardScan;
+import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
@@ -129,7 +129,7 @@ final class Footwork {
 	}
 
 	static double groundSpeed(LivingEntity e) {
-		return blockagent.game.SurvivalScan.groundSpeed(e);
+		return blockagent.game.scan.SurvivalScan.groundSpeed(e);
 	}
 
 	static double travelSpeed(LocalPlayer p) {

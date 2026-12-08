@@ -2,7 +2,7 @@ package blockagent.game.combat;
 
 import blockagent.core.Ballistics;
 import blockagent.game.Inv;
-import blockagent.game.Projectiles;
+import blockagent.game.world.Projectiles;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;

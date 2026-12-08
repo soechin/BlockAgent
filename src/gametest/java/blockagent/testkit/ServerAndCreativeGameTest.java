@@ -1,9 +1,9 @@
 package blockagent.testkit;
 
 import blockagent.game.Agent;
-import blockagent.game.BuildCommands;
+import blockagent.game.build.BuildCommands;
 import blockagent.game.ChatGateway;
-import blockagent.game.Creative;
+import blockagent.game.world.Creative;
 import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;

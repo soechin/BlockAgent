@@ -2,7 +2,7 @@ package blockagent.game.combat;
 
 import blockagent.core.StuckPolicy;
 import blockagent.game.Bari;
-import blockagent.game.HazardScan;
+import blockagent.game.scan.HazardScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

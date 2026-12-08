@@ -7,7 +7,7 @@ import baritone.api.pathing.goals.GoalComposite;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
-import blockagent.game.HazardScan;
+import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;
 import blockagent.mixin.FishingHookAccessor;
@@ -152,7 +152,7 @@ public final class FishTask extends Task {
 					|| mc.level.getFluidState(hp.below()).is(net.minecraft.tags.FluidTags.WATER);
 				if (inPhase() > 60 && !inWater) {
 					BlockPos at = hook.blockPosition();
-					miss(mc, "bobber landed on " + blockagent.game.RuleGuard.shortId(mc.level.getBlockState(at.below())) + " at "
+					miss(mc, "bobber landed on " + blockagent.game.world.RuleGuard.shortId(mc.level.getBlockState(at.below())) + " at "
 						+ blockagent.game.Fmt.pos(at) + " instead of the water at " + blockagent.game.Fmt.pos(water));
 					return;
 				}

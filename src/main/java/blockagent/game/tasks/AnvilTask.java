@@ -3,7 +3,7 @@ package blockagent.game.tasks;
 import blockagent.core.ItemMatcher;
 import blockagent.core.WorkstationPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Creative;
+import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;

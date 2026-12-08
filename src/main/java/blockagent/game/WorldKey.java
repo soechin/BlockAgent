@@ -89,7 +89,7 @@ public final class WorldKey {
 		return r.isEmpty() ? "world" : r.length() > 64 ? r.substring(0, 64) : r;
 	}
 
-	static String hash(String s) {
+	public static String hash(String s) {
 		try {
 			byte[] d = MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
 			return HexFormat.of().formatHex(d).substring(0, 16);

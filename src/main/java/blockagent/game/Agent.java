@@ -1,5 +1,13 @@
 package blockagent.game;
 
+
+import blockagent.game.build.BuildCommands;
+import blockagent.game.scan.BurnEdges;
+import blockagent.game.scan.Observation;
+import blockagent.game.tools.Tools;
+import blockagent.game.world.OwnershipTracker;
+import blockagent.game.world.RuleGuard;
+import blockagent.game.world.WaterFloat;
 import blockagent.BlockAgentMod;
 import blockagent.Config;
 import blockagent.core.ActionLogSummary;
@@ -235,7 +243,7 @@ public final class Agent {
 	}
 
 	/** AI 寫的那句話；空字串表示不顯示。 */
-	void setStatusText(String text) {
+	public void setStatusText(String text) {
 		statusText = text == null ? "" : text;
 	}
 
@@ -400,7 +408,7 @@ public final class Agent {
 	}
 
 	/** 計畫改了：存檔。呼叫端應持有 {@code synchronized (plan)} 或透過這裡序列化。 */
-	void planChanged() {
+	public void planChanged() {
 		synchronized (plan) {
 			planRevision++;
 			Path file = planFile;
@@ -787,7 +795,7 @@ public final class Agent {
 	}
 
 	/** 記錄本次送交給 AI 的事件摘要與事件 ID，並附掛到目前呼叫上下文。 */
-	String recordEventDelivery(String via, String toolName, EventQueue.Delivery delivery) {
+	public String recordEventDelivery(String via, String toolName, EventQueue.Delivery delivery) {
 		if (delivery.isEmpty()) return "";
 		java.util.List<Long> ids = delivery.events().stream().map(Event::id).filter(id -> id > 0).toList();
 		String summary = ActionLogSummary.formatEventDelivery(via, toolName, delivery);
@@ -803,7 +811,7 @@ public final class Agent {
 	}
 
 	/** 每個工具回應最後附上的未讀事件摘要(S5.4)。 */
-	String unreadSummary(String toolName) {
+	public String unreadSummary(String toolName) {
 		// HUD 更新的回應可能被呼叫端略過，保留事件給後續的 wait_events。
 		// wait_events 自己決定要送哪些事件：task_only=true 時刻意留下的 task_progress 不能在這裡倒出去(M4)。
 		if ("set_status".equals(toolName) || "wait_events".equals(toolName)) return "";

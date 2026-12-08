@@ -8,7 +8,7 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.SurvivalScan;
+import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.combat.Threats;
 import blockagent.game.tasks.DragonTask;
