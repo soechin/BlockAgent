@@ -1,0 +1,351 @@
+package blockagent.game.reflex;
+
+import baritone.api.pathing.goals.Goal;
+import baritone.api.pathing.goals.GoalNear;
+import blockagent.core.CombatPolicy;
+import blockagent.game.ActionLog;
+import blockagent.game.Agent;
+import blockagent.game.Bari;
+import blockagent.game.Inv;
+import blockagent.game.combat.Combat;
+import blockagent.game.tasks.BarterTask;
+import blockagent.game.tasks.HuntTask;
+import blockagent.mcp.Kv;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+/**
+ * 自衛反擊與戰後短時撿物協作者({@code SELF_DEFENSE})：
+ * 負責目標優先序切換、交戰冷卻、擊殺後順手撿取戰利品與收尾冷卻記帳。
+ */
+final class DefenseHandler {
+	private record Kill(Vec3 pos, long tick) {
+	}
+
+	private static final double DROP_RADIUS_SQ = 3.0 * 3.0;
+	private static final int LOOT_REPATH_TICKS = 5;
+	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
+	private static final int COOLDOWN_TICKS = 200;
+
+	private final Agent agent;
+	private final CombatPolicy.DefenseCooldown cooldown = new CombatPolicy.DefenseCooldown();
+	private final List<Kill> kills = new ArrayList<>();
+	private final Map<Integer, Vec3> drops = new HashMap<>();
+	private final LinkedHashMap<String, Integer> picked = new LinkedHashMap<>();
+
+	private Combat combat;
+	private Combat.Threat pendingThreat;
+	/** 目前目標被挑中時的優先度(越小越危險)，換目標時比較用。 */
+	private int engagedPriority;
+	private boolean dropsSeen;
+	private boolean collectingLoot;
+	private long lootStartTick;
+	private long lootLastPathTick;
+	private BlockPos lootDest;
+	private String tacticsSummary;
+
+	DefenseHandler(Agent agent) {
+		this.agent = agent;
+	}
+
+	void resetEnabled() {
+		cooldown.clear();
+		resetLoot();
+	}
+
+	String trigger(Minecraft mc) {
+		Combat.Threat t = nextThreat(mc);
+		if (t == null) return null;
+		pendingThreat = t;
+		return t.why();
+	}
+
+	void resetForBegin() {
+		resetLoot();
+	}
+
+	void onBegin() {
+		startCombat(pendingThreat);
+	}
+
+	void onItemSpawn(ItemEntity item) {
+		long now = agent.tick();
+		boolean nearTarget = combat != null && combat.engaged() && combat.target() != null
+			&& item.distanceToSqr(combat.target()) <= DROP_RADIUS_SQ;
+		boolean nearKill = false;
+		if (!nearTarget) {
+			for (Kill kill : kills) {
+				if (now - kill.tick() <= CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS + 10
+					&& item.position().distanceToSqr(kill.pos()) <= DROP_RADIUS_SQ) {
+					nearKill = true;
+					break;
+				}
+			}
+		}
+		if (!nearTarget && !nearKill) return;
+		drops.put(item.getId(), item.position());
+		if (collectingLoot) dropsSeen = true;
+	}
+
+	void onItemPickedUp(ItemEntity item, int amount) {
+		if (drops.remove(item.getId()) != null) {
+			picked.merge(Inv.id(item.getItem()), amount, Integer::sum);
+		}
+	}
+
+	boolean done(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (collectingLoot) {
+			Combat.Threat next = nextThreat(mc);
+			if (next != null) {
+				stopLootMoving();
+				startCombat(next);
+				agent.log.log(ActionLog.Source.reflex, "self_defense_retarget", next.why());
+				return false;
+			}
+			long now = agent.tick();
+			long lastKill = latestNearbyKillTick(mc);
+			boolean hasNearbyKill = lastKill >= 0;
+			long ticksSinceKill = hasNearbyKill ? now - lastKill : Long.MAX_VALUE;
+			boolean hasEligibleDrop = eligibleDrop(mc) != null;
+			return CombatPolicy.defenseLootAction(now - lootStartTick, ticksSinceKill, hasEligibleDrop,
+				hasNearbyKill, dropsSeen) == CombatPolicy.DefenseLootAction.DONE;
+		}
+		if (combat == null) return true;
+		if (!combat.finished(mc)) return false;
+		if (combat.targetDied()) {
+			if (combat.engaged() && combat.target() != null) {
+				kills.add(new Kill(combat.target().position(), agent.tick()));
+				dropsSeen = false;
+			}
+			if (combat.resumeRangedPursuit(mc)) return false;
+			Combat.Threat next = nextThreat(mc);
+			if (next != null) {
+				retarget(next);
+				return false;
+			}
+			long lastKill = latestNearbyKillTick(mc);
+			boolean hasNearbyRecentKill = lastKill >= 0 && agent.tick() - lastKill < CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS;
+			boolean hasEligibleDrop = eligibleDrop(mc) != null;
+			if (CombatPolicy.shouldStartDefenseLoot(hasEligibleDrop, hasNearbyRecentKill, Inv.freeSlots(p))) {
+				startLoot(mc);
+				return false;
+			}
+		} else if (combat.resumeRangedPursuit(mc)) return false;
+		return true;
+	}
+
+	void act(Minecraft mc, int activeTicks) {
+		if (collectingLoot) {
+			actLoot(mc);
+			return;
+		}
+		if (combat == null) return;
+		// 每半秒重新看一次：更危險的(例如苦力怕摸過來)就先處理
+		if (activeTicks % 10 == 0) {
+			Combat.Threat t = nextThreat(mc);
+			// 目標是快打到自己的近戰怪時，只有膨脹的苦力怕、要避開的才換(S9.1b 站位)
+			boolean hold = combat.holdingFront() && t != null && t.priority() > 1;
+			if (t != null && !hold && t.entity() != combat.target() && !combat.handlesPursuer(mc, t.entity())
+				&& (combat.target() == null || !combat.target().isAlive() || t.priority() < engagedPriority)) {
+				retarget(t);
+			}
+		}
+		combat.tick(mc);
+	}
+
+	boolean isOutmatched() {
+		return combat != null && combat.outmatched();
+	}
+
+	String finishAndReset(Minecraft mc, String how, String baseAction) {
+		if (combat != null && combat.target() != null && combat.target().isAlive()) {
+			cooldown.put(combat.target().getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
+			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
+			// 脫身要甩到 18 格外才收手，所以範圍要比 16 格大
+			if (combat.outmatched() && mc.player != null) {
+				for (Entity e : Reflexes.hostiles(mc, agent, 32)) {
+					cooldown.put(e.getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
+				}
+			}
+		}
+		String action = baseAction;
+		if (combat != null) {
+			tacticsSummary = combat.summary();
+			combat.release(mc, how);
+		}
+		stopLootMoving();
+		if (tacticsSummary != null) action += " tactics=" + tacticsSummary;
+		if (!picked.isEmpty()) action += " picked=" + Kv.counts(picked);
+		resetLoot();
+		combat = null;
+		pendingThreat = null;
+		return action;
+	}
+
+	void clearPending() {
+		combat = null;
+		pendingThreat = null;
+	}
+
+	void stopAll(Minecraft mc) {
+		if (combat != null) combat.release(mc, "paused");
+		stopLootMoving();
+		resetLoot();
+		combat = null;
+		pendingThreat = null;
+		cooldown.clear();
+	}
+
+	/** 剛收手、還在冷卻的怪物；只有在冷卻開始之後又打了自己的才提早解除(H8、P3-M2)。 */
+	private Predicate<Entity> coolingDown() {
+		long now = agent.tick();
+		cooldown.prune(now);
+		if (cooldown.isEmpty()) return e -> false;
+		int attackerId = agent.observation.lastAttackerId();
+		long attackedAt = agent.observation.lastAttackedTick();
+		return e -> cooldown.isCoolingDown(e.getId(), now, attackerId, attackedAt);
+	}
+
+	private Combat.Threat nextThreat(Minecraft mc) {
+		var ignore = coolingDown();
+		if (agent.tasks.current() instanceof HuntTask hunt) {
+			ignore = ignore.or(e -> e == hunt.target());
+		}
+		// 以物易物剛穿上金甲：豬布林還沒看到前的敵意是因為沒穿金甲，不出手，免得惹毛整群
+		if (agent.tasks.current() instanceof BarterTask barter) {
+			Entity attacker = agent.observation.attacker(mc);
+			ignore = ignore.or(e -> barter.calming(e, attacker));
+		}
+		return Combat.pickThreat(mc, agent, ignore);
+	}
+
+	private void retarget(Combat.Threat threat) {
+		combat.engage(threat.entity());
+		engagedPriority = threat.priority();
+		agent.log.log(ActionLog.Source.reflex, "self_defense_retarget", threat.why());
+	}
+
+	private void startCombat(Combat.Threat threat) {
+		combat = new Combat(agent, ActionLog.Source.reflex, "self_defense", new Combat.Mover() {
+			@Override
+			public void path(Goal goal) {
+				Bari.path(goal);
+			}
+
+			@Override
+			public void stop() {
+				Bari.stopAll();
+			}
+		}, false);
+		if (threat != null) {
+			combat.engage(threat.entity());
+			engagedPriority = threat.priority();
+		}
+	}
+
+	private long latestNearbyKillTick(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (p == null) return -1;
+		double maxSq = (CombatPolicy.DEFENSE_LOOT_MAX_RANGE + 2.0) * (CombatPolicy.DEFENSE_LOOT_MAX_RANGE + 2.0);
+		long latest = -1;
+		for (Kill kill : kills) {
+			if (Math.abs(kill.pos().y - p.getY()) <= CombatPolicy.DEFENSE_LOOT_MAX_DY + 1.0
+				&& kill.pos().distanceToSqr(p.position()) <= maxSq && kill.tick() > latest) {
+				latest = kill.tick();
+			}
+		}
+		return latest;
+	}
+
+	private void startLoot(Minecraft mc) {
+		if (combat != null) {
+			tacticsSummary = combat.summary();
+			combat.release(mc, "done");
+			combat = null;
+		}
+		collectingLoot = true;
+		lootStartTick = agent.tick();
+		lootLastPathTick = 0;
+		lootDest = null;
+	}
+
+	private ItemEntity eligibleDrop(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (p == null || mc.level == null) return null;
+		ItemEntity closest = null;
+		double bestSq = CombatPolicy.DEFENSE_LOOT_MAX_RANGE * CombatPolicy.DEFENSE_LOOT_MAX_RANGE;
+		var it = drops.keySet().iterator();
+		while (it.hasNext()) {
+			int id = it.next();
+			if (!(mc.level.getEntity(id) instanceof ItemEntity item) || !item.isAlive()) {
+				it.remove();
+				continue;
+			}
+			if (item.isInLava() || mc.level.getFluidState(item.blockPosition()).is(FluidTags.LAVA)
+				|| HazardEscape.isFire(mc.level.getBlockState(item.blockPosition()))) continue;
+			if (Math.abs(item.getY() - p.getY()) > CombatPolicy.DEFENSE_LOOT_MAX_DY) continue;
+			if (!Inv.canFit(p, item.getItem())) continue;
+			double sq = item.distanceToSqr(p);
+			if (sq <= bestSq) {
+				bestSq = sq;
+				closest = item;
+			}
+		}
+		return closest;
+	}
+
+	private void actLoot(Minecraft mc) {
+		ItemEntity closest = eligibleDrop(mc);
+		if (closest == null) {
+			if (lootDest != null) {
+				Bari.stopAll();
+				lootDest = null;
+			}
+			return;
+		}
+		long now = agent.tick();
+		BlockPos targetPos = closest.blockPosition();
+		if (now - lootLastPathTick < LOOT_REPATH_TICKS) return;
+		if (targetPos.equals(lootDest) && Bari.busy()) return;
+		lootDest = targetPos;
+		lootLastPathTick = now;
+		Bari.path(new GoalNear(targetPos, 0));
+	}
+
+	private void stopLootMoving() {
+		if (lootDest != null || collectingLoot) {
+			try {
+				Bari.stopAll();
+			} catch (RuntimeException ignored) {
+				// 斷線或離開世界時 Baritone 可能不可用
+			}
+		}
+		lootDest = null;
+		collectingLoot = false;
+	}
+
+	private void resetLoot() {
+		kills.clear();
+		drops.clear();
+		picked.clear();
+		dropsSeen = false;
+		collectingLoot = false;
+		lootStartTick = 0;
+		lootLastPathTick = 0;
+		lootDest = null;
+		tacticsSummary = null;
+	}
+}
