@@ -1,0 +1,302 @@
+package blockagent.game.combat;
+
+import blockagent.core.CombatPolicy;
+import blockagent.core.CombatPolicy.ThreatKind;
+import blockagent.core.Hazards;
+import blockagent.core.Survival;
+import blockagent.game.Agent;
+import blockagent.game.Inv;
+import blockagent.game.RuleGuard;
+import blockagent.game.SurvivalScan;
+import blockagent.mixin.SpellcasterIllagerAccessor;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.util.Mth;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.illager.Evoker;
+import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
+import net.minecraft.world.entity.projectile.EvokerFangs;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseFireBlock;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * 戰鬥感測與威脅掃描工具(無狀態)：
+ * 集中處理目標挑選、戰力評估、周圍威脅/射手/近戰壓力計算、苦力怕膨脹偵測與地形檢查。
+ */
+final class CombatSensing {
+	private CombatSensing() {
+	}
+
+	/**
+	 * 16 格內最該處理的怪物；沒有回傳 null。只看自己和怪物，不看其他玩家(S4.7)。
+	 * 除了要避開的，都要看得到才算(H8：隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
+	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(S4.2o：只由 hunt(target=ender_dragon) 處理)。
+	 */
+	static Combat.Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
+		LocalPlayer p = mc.player;
+		Entity attacker = a.observation.attacker(mc);
+		boolean bow = Bow.ready(p);
+		double weaponDamage = Inv.bestWeapon(p, s -> true).damage();
+		Combat.Threat best = null;
+		double bestD = Double.MAX_VALUE;
+		double bestHp = Double.MAX_VALUE;
+		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE),
+			e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
+				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
+		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
+			e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
+			if (!candidates.contains(e)) candidates.add(e);
+		}
+		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應
+		Set<Entity> shootingAtMe = new HashSet<>();
+		for (Entity pr : mc.level.getEntities(p, p.getBoundingBox().inflate(24), x -> x instanceof Projectile && x.isAlive())) {
+			Entity owner = ((Projectile) pr).getOwner();
+			if (owner == null || owner == p) continue;
+			if (pr instanceof ShulkerBullet
+				|| pr.getDeltaMovement().dot(p.position().subtract(pr.position())) > 0) shootingAtMe.add(owner);
+		}
+		for (Entity e : candidates) {
+			LivingEntity le = (LivingEntity) e;
+			double d = e.distanceTo(p);
+			if (d > Threats.attackRange(e) || ignore.test(e)) continue;
+			boolean hurtMe = e == attacker;
+			boolean los = p.hasLineOfSight(e);
+			var kind = Threats.kind(e, bow, p, attacker);
+			Vec3 toPlayer = p.position().subtract(e.position());
+			boolean approaching = e.position().subtract(e.xo, e.yo, e.zo).dot(toPlayer) > 0 || e.getDeltaMovement().dot(toPlayer) > 0;
+			boolean angry = Threats.angry(e) || shootingAtMe.contains(e);
+			boolean swelling = e instanceof Creeper c && c.getSwellDir() > 0;
+			boolean canAnswer = kind == ThreatKind.MELEE && hurtMe && d > Combat.MELEE_RANGE && bow && Bow.canShoot(e);
+			boolean fastChaser = (kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL) && SurvivalScan.isFastChaser(p, le, d);
+			int priority = CombatPolicy.targetPriority(kind, new CombatPolicy.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
+				e instanceof Ghast, canAnswer, fastChaser), Combat.MELEE_RANGE);
+			double hp = le.getHealth();
+			if (priority == CombatPolicy.THREAT_IGNORED
+				|| best != null && !CombatPolicy.ranksBefore(priority, d, hp, best.priority(), bestD, bestHp, weaponDamage)) continue;
+			String reason = switch (kind) {
+				case EXPLODER -> swelling ? "swelling" : "approaching";
+				case AVOID -> e instanceof Ghast ? "targeting_you" : "to_avoid";
+				case RANGED -> le.isUsingItem() ? "aiming_bow" : "targeting_you";
+				case NEUTRAL -> "angry";
+				case MELEE -> "close";
+			};
+			best = new Combat.Threat(le, priority, Combat.id(e) + " " + reason + " dist=" + Combat.fmt(d));
+			bestD = d;
+			bestHp = hp;
+		}
+		return best;
+	}
+
+	/** 勝算用：stopHp 是現在的停手線({@link SurvivalScan#stopHp})，打完要留這麼多血。 */
+	static CombatPolicy.Fighter assess(LocalPlayer p, double stopHp) {
+		Inv.Weapon w = Inv.bestWeapon(p, s -> true);
+		return new CombatPolicy.Fighter((float) SurvivalScan.hp(p), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
+			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), SurvivalScan.difficulty(p), Inv.armorToughness(p), stopHp, Inv.wornProtection(p));
+	}
+
+	static boolean hardDifficulty(LocalPlayer player) {
+		return player.level().getLevelData().getDifficulty() == Difficulty.HARD;
+	}
+
+	/** 副手已有未冷卻盾牌，或開戰時能把背包裡的未冷卻盾牌換上副手(副手不是不死圖騰且沒開其他容器)。 */
+	private static boolean canUseShield(LocalPlayer p) {
+		if (ShieldGuard.hasShield(p)) return true;
+		if (p.getOffhandItem().is(Items.TOTEM_OF_UNDYING) || p.containerMenu != p.inventoryMenu) return false;
+		return Inv.find(p, s -> s.has(DataComponents.BLOCKS_ATTACKS) && !p.getCooldowns().isOnCooldown(s)) >= 0;
+	}
+
+	/** 自己還要幾 tick 才能全力出手(冷卻到 0.9)。 */
+	static int cooldownTicks(LocalPlayer p) {
+		float s = p.getAttackStrengthScale(0);
+		if (s >= 0.9f) return 0;
+		return (int) Math.ceil((0.9f - s) * p.getCurrentItemAttackStrengthDelay());
+	}
+
+	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
+	static List<Footwork.Foe> foes(Minecraft mc, Agent agent, LivingEntity target) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<Footwork.Foe> out = new ArrayList<>();
+		for (Entity e : threats(mc, agent, target, Combat.TRIGGER_RANGE)) {
+			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker || Threats.angry(e))) continue;
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
+			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
+			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.meleeWatch.readyIn(le, agent.tick()) : -1));
+		}
+		return out;
+	}
+
+	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
+	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Agent agent, LivingEntity target) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID) {
+				out.add(CombatPolicy.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
+			}
+		}
+		return out;
+	}
+
+	/** range 格內的威脅(包含目標)。 */
+	static List<Entity> threats(Minecraft mc, Agent agent, LivingEntity target, double range) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<Entity> out = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(range), e -> e == target || Threats.isThreat(e, p, attacker))) {
+			if (e.isAlive() && e.distanceTo(p) <= range) out.add(e);
+		}
+		return out;
+	}
+
+	static double nearestThreat(Minecraft mc, Agent agent, LivingEntity target, double range) {
+		double best = Double.MAX_VALUE;
+		for (Entity e : threats(mc, agent, target, range)) best = Math.min(best, e.distanceTo(mc.player));
+		return best;
+	}
+
+	static double nearestThreatTo(Minecraft mc, Agent agent, LivingEntity target, BlockPos spot) {
+		Vec3 center = Vec3.atBottomCenterOf(spot);
+		double best = Double.MAX_VALUE;
+		for (Entity e : threats(mc, agent, target, 24)) best = Math.min(best, center.distanceTo(e.position()));
+		return best;
+	}
+
+	static double nearestMelee(Minecraft mc, Agent agent, LivingEntity target) {
+		double best = Double.MAX_VALUE;
+		Entity attacker = agent.observation.attacker(mc);
+		for (Entity e : threats(mc, agent, target, 8)) {
+			if (Threats.kind(e, false, mc.player, attacker) != ThreatKind.RANGED) best = Math.min(best, e.distanceTo(mc.player));
+		}
+		return best;
+	}
+
+	/** 苦力怕的爆炸範圍(威力 × 2)：一般 6、充能 12(Hazards，26.3 javap Creeper.explodeCreeper)。 */
+	static double explosionRange(Creeper c) {
+		return 2 * (c.isPowered() ? Hazards.CHARGED_CREEPER_POWER : Hazards.CREEPER_POWER);
+	}
+
+	/** 正在膨脹、自己在牠爆炸範圍內({@link Hazards#explosionTouches})的最近一隻苦力怕。 */
+	static Creeper nearestSwellingCreeper(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Creeper nearest = null;
+		double best = Double.MAX_VALUE;
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(2 * Hazards.CHARGED_CREEPER_POWER), x -> x instanceof Creeper c
+			&& c.isAlive() && c.getSwellDir() > 0)) {
+			Creeper c = (Creeper) e;
+			double distance = e.distanceTo(p);
+			if (Hazards.explosionTouches(c.isPowered() ? Hazards.CHARGED_CREEPER_POWER : Hazards.CREEPER_POWER, distance) && distance < best) {
+				best = distance;
+				nearest = c;
+			}
+		}
+		return nearest;
+	}
+
+	static boolean anyThreatSees(Minecraft mc, Agent agent, LivingEntity target) {
+		for (Entity e : threats(mc, agent, target, Combat.TRIGGER_RANGE)) if (mc.player.hasLineOfSight(e)) return true;
+		return false;
+	}
+
+	/** 在射程內看得到自己的遠程怪；16 格外的(烈焰使者等)要正在攻擊或打過自己才算。 */
+	static List<LivingEntity> archersSeeingMe(Minecraft mc, Agent agent, LivingEntity target) {
+		List<LivingEntity> out = new ArrayList<>();
+		Entity attacker = agent.observation.attacker(mc);
+		for (Entity e : threats(mc, agent, target, Threats.MAX_RANGE)) {
+			double d = e.distanceTo(mc.player);
+			if (d > Threats.attackRange(e) || (d > Combat.TRIGGER_RANGE && e != target && e != attacker && !Threats.angry(e))) continue;
+			if (e instanceof LivingEntity le && Threats.kind(e, true, mc.player, attacker) == ThreatKind.RANGED
+				&& mc.player.hasLineOfSight(e)) out.add(le);
+		}
+		return out;
+	}
+
+	/**
+	 * 以每 2 秒一發的射手為單位；困難骷髏每秒一箭。困難混戰在揮劍或轉向時會露出空檔，正面射手仍算半數。
+	 */
+	static double rangedPressure(Minecraft mc, LivingEntity target, List<LivingEntity> archers,
+								 CombatPolicy.Fighter me, boolean shield, boolean meleeClose) {
+		LocalPlayer p = mc.player;
+		Vec3 facing = target.position().subtract(p.position()).multiply(1, 0, 1);
+		double pressure = 0;
+		for (LivingEntity a : archers) {
+			double rate = a instanceof AbstractSkeleton ? me.difficulty().skeletonRate() : 1;
+			int power = Inv.enchantLevel(SurvivalScan.bowInHand(a), "power");
+			if (power > 0) rate *= Survival.bowHit(power) / Survival.ARROW_HIT;
+			if (!shield || !Threats.shieldBlocks(a)) {
+				pressure += rate;
+				continue;
+			}
+			Vec3 dir = a.position().subtract(p.position()).multiply(1, 0, 1);
+			if (facing.lengthSqr() < 1e-4 || dir.lengthSqr() < 1e-4) continue;
+			if (dir.normalize().dot(facing.normalize()) < CombatPolicy.SHIELD_FRONT_COS) pressure += rate;
+			else if (me.hard() && (meleeClose || archers.size() > 1)) pressure += rate * 0.5;
+		}
+		return pressure;
+	}
+
+	/**
+	 * 近戰怪打不打得到自己(原版 Mob.isWithinMeleeAttackRange)：牠的碰撞箱往水平方向各加 0.83 格，
+	 * 跟自己的碰撞箱重疊就打得到。是分軸比，所以斜角比正面遠(正面約 1.43 格，斜角約 2.0 格)。margin 是額外留的格數。
+	 */
+	static boolean inMobReach(Entity mob, Entity me, double margin) {
+		double reach = mob.getBbWidth() / 2 + 0.828 + me.getBbWidth() / 2 + margin;
+		return Math.abs(mob.getX() - me.getX()) <= reach && Math.abs(mob.getZ() - me.getZ()) <= reach
+			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
+	}
+
+	/** 頭上兩格內沒有方塊，跳得起來。 */
+	static boolean headroom(Minecraft mc) {
+		BlockPos head = mc.player.blockPosition().above(2);
+		return mc.level.getBlockState(head).getCollisionShape(mc.level, head).isEmpty();
+	}
+
+	static boolean touchingFireBlock(Level level, AABB box) {
+		int minX = Mth.floor(box.minX + 1e-3), maxX = Mth.floor(box.maxX - 1e-3);
+		int minY = Mth.floor(box.minY + 1e-3), maxY = Mth.floor(box.maxY - 1e-3);
+		int minZ = Mth.floor(box.minZ + 1e-3), maxZ = Mth.floor(box.maxZ - 1e-3);
+		for (int x = minX; x <= maxX; x++) {
+			for (int y = minY; y <= maxY; y++) {
+				for (int z = minZ; z <= maxZ; z++) {
+					if (isFire(level, new BlockPos(x, y, z))) return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	static boolean isFire(Level level, BlockPos pos) {
+		return level.getBlockState(pos).getBlock() instanceof BaseFireBlock;
+	}
+
+	static byte evokerSpell(Evoker evoker) {
+		return evoker.getEntityData().get(SpellcasterIllagerAccessor.blockagent$spellCastingId());
+	}
+
+	static boolean fangsHit(List<EvokerFangs> fangs, AABB body) {
+		return fangs.stream().anyMatch(fang -> fang.getBoundingBox().inflate(0.2, 0, 0.2).intersects(body));
+	}
+}
