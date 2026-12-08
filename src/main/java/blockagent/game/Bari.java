@@ -8,7 +8,6 @@ import baritone.api.utils.input.Input;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.List;
@@ -53,7 +52,6 @@ public final class Bari {
 		s.allowBreak.value = true;
 		s.allowPlace.value = true;
 		s.allowSprint.reset();
-		s.exploreForBlocks.reset();
 		s.maxFallHeightNoWater.reset();
 		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
 		s.blockPlacementPenalty.value = BLOCK_PLACEMENT_PENALTY;
@@ -111,11 +109,6 @@ public final class Bari {
 		b().getCustomGoalProcess().setGoalAndPath(goal);
 	}
 
-	public static void mine(Block[] blocks) {
-		preparePathing(_ -> false);
-		b().getMineProcess().mine(blocks);
-	}
-
 	private static blockagent.game.tasks.Task runningTask() {
 		Agent agent = Agent.get();
 		return agent == null ? null : agent.tasks.runningTask();
@@ -148,15 +141,12 @@ public final class Bari {
 		if (s.freeLook.value != userLooking) s.freeLook.value = userLooking;
 	}
 
-	/** 取消所有 Baritone 行為並清空輸入覆蓋(S8.2 第 2 步)。 */
+	/** 取消所有 Baritone 尋路行為並清空輸入覆蓋(S8.2 第 2 步)。 */
 	public static void stopAll() {
 		IBaritone b = b();
 		b.getPathingBehavior().cancelEverything();
-		b.getMineProcess().cancel();
 		// setGoal(null) 不會把流程狀態清掉(isActive 仍是 true)，要用 onLostControl
 		b.getCustomGoalProcess().onLostControl();
-		b.getGetToBlockProcess().onLostControl();
-		b.getMineProcess().onLostControl();
 		b.getInputOverrideHandler().clearAllKeys();
 	}
 
@@ -180,9 +170,7 @@ public final class Bari {
 	}
 
 	public static boolean busy() {
-		IBaritone b = b();
-		return b.getPathingBehavior().isPathing() || b.getMineProcess().isActive() || b.getCustomGoalProcess().isActive()
-			|| b.getGetToBlockProcess().isActive();
+		return isWalking();
 	}
 
 	/** 走路尋路(CustomGoalProcess 或 PathingBehavior)是否正在進行中(不含挖掘/建造高階流程)。 */

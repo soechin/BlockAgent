@@ -4,13 +4,13 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
 import baritone.api.pathing.goals.GoalGetToBlock;
+import baritone.api.pathing.goals.GoalXZ;
 import blockagent.core.BlueprintPlanner;
 import blockagent.core.BlueprintPlanner.Coord;
 import blockagent.core.BlueprintPlanner.PillarWorld;
 import blockagent.core.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.ItemMatcher;
 import blockagent.core.MinePlanner;
-import blockagent.core.PickupReach;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
@@ -26,15 +26,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -51,35 +48,33 @@ import java.util.Set;
 /**
  * 找到指定方塊，走過去、挖、撿起來，直到數量達到(M2.8 的 mine)。
  * <p>
- * 砍樹與 {@code search=false} 局部挖掘由本任務自行規劃與執行(docs/REVIEW.md R91、R93)：
+ * 全面由本任務自行掃描目標、規劃站位與挖掘，Baritone 僅負責點對點尋路移動(docs/REVIEW.md R91、R93)：
  * 整棵樹(26 鄰接原木群集)由下往上砍完再換下一棵、高處殘幹自動搭單格鷹架並於收尾時由上往下拆除，
- * 掉落物卡在天然樹葉上時會先打掉支撐樹葉再撿起。{@code search=true} 的非樹類遠距搜尋暫留 Baritone {@code MineProcess}。
+ * 掉落物卡在天然樹葉上時先打掉支撐樹葉再撿起；{@code search=true} 且周圍找不到目標時改沿外擴航點尋路探索新區塊。
  */
 public final class MineTask extends Task {
 	private enum Phase {
-		BARITONE_SEARCH,
 		LOCAL_MINE,
-		PICKUP_HIGH,
-		CLEANUP,
-		PICKUP_GROUND
+		EXPLORE,
+		FINISH
 	}
 
-	private static final int PICKUP_TICKS = 15 * 20;
-	/** 高處樹葉卡掉落物時可能需分段搭柱並逐層打破樹葉，收尾上限放寬至 30 秒。 */
-	private static final int PICKUP_HIGH_TICKS = 30 * 20;
-	private static final int PICKUP_IDLE_TICKS = 60;
-	private static final int PICKUP_SPAWN_WAIT_TICKS = 6;
 	private static final int SEARCH_SCAN_RADIUS = 48;
 	private static final int TREE_SCAN_CAP = 512;
 	private static final int LOCAL_SCAN_CAP = 64;
-	private static final int MAX_STAND_GOALS = 16;
+	static final int MAX_STAND_GOALS = 16;
 	private static final int MAX_DIG_TICKS = 15 * 20;
 	private static final int WALK_END_IDLE_TICKS = 12;
-	private static final int CLEAN_FALL_SETTLE_TICKS = 20;
 	/** Baritone 單次搭鷹架柱上限高度：BLOCK_PLACEMENT_PENALTY=68 下一次疊 4 格穿透樹葉易超過 2 秒 A* 逾時，每次最多墊 2 格。 */
 	private static final int MAX_SCAFFOLD_STEP_HEIGHT = 2;
 	/** 單一目標分段趨近/搭柱次數上限(8 次可往上攀升 16 格，同時防止原地來回震盪)。 */
-	private static final int MAX_APPROACH_STEPS = 8;
+	static final int MAX_APPROACH_STEPS = 8;
+	/** 外圍探索環半徑(格)：搭配 48 格掃描半徑可覆蓋起點周圍約 168 格。 */
+	private static final int[] EXPLORE_RINGS = {40, 80, 120};
+	/** 單一探索航點水平距離小於此值即視為已抵達，切換下一點。 */
+	private static final int EXPLORE_ARRIVE_DIST_SQ = 8 * 8;
+	/** 單一探索航點最長步行時間(25 秒)，逾時改探下一方向避免卡在地形死角。 */
+	private static final int EXPLORE_WAYPOINT_TICKS = 25 * 20;
 	/** 挖草/採礦啟動著卻一直沒有可走的路、原地沒挖到東西，超過走路門檻(10 秒)就當作受困。 */
 	static final int TRAPPED_TICKS = StuckPolicy.Category.WALK.ticks();
 
@@ -92,12 +87,11 @@ public final class MineTask extends Task {
 	private final boolean treeTarget;
 	/** Baritone 尋路執行緒會讀：指定附魔或耐久篩選工具(不可變物件，執行緒安全，S4.2i)。 */
 	private final ItemMatcher toolMatcher;
+	private final MineFinish finish;
 
 	private volatile BlockPos origin;
-	private Phase phase;
-	private boolean baritoneSearch;
+	private Phase phase = Phase.LOCAL_MINE;
 	private int mined;
-	private int idleTicks;
 
 	// 局部挖掘與整棵樹砍伐狀態
 	private final Set<BlockPos> activeCluster = new LinkedHashSet<>();
@@ -121,25 +115,13 @@ public final class MineTask extends Task {
 	private BlockPos trappedAnchor;
 	private int trappedMined;
 
-	// 收尾撿掉落物與拆鷹架狀態
-	private long finishing = -1;
-	private boolean sawDrop;
-	private BlockPos pickupKey;
-	private BlockPos pickupBreakLeaf;
-	private BlockPos pickupStepStart;
-	private int pickupSteps;
-	private boolean pickupPillarAttempted;
-	private long pickupLastProgress;
-	private int highFallWaitTicks;
-	private int lastNearbyDrops = -1;
+	// 外圍探索航點狀態(僅 search=true 且 48 格內無目標時使用)
+	private final Deque<BlockPos> exploreQueue = new ArrayDeque<>();
+	private boolean exploreInitialized;
+	private BlockPos exploreGoal;
+	private long exploreStartedAt;
+	private int exploreIdleTicks;
 
-	private long cleanStart;
-	private long cleanLastProgress;
-	private int cleanWait;
-	private BlockPos diggingScaffold;
-	private BlockPos cleanTarget;
-	private int cleanIdle;
-	private final Set<BlockPos> cleanSkipped = new HashSet<>();
 	private boolean timeoutCleanStarted;
 
 	private ErrorCode pendingFailCode;
@@ -172,6 +154,7 @@ public final class MineTask extends Task {
 		this.search = search;
 		this.treeTarget = blocks.stream().anyMatch(b -> b.defaultBlockState().is(BlockTags.LOGS));
 		this.toolMatcher = toolMatcher == null ? ItemMatcher.ANY : toolMatcher;
+		this.finish = new MineFinish(agent, this);
 		if (search) this.timeoutTicks = Math.min(timeoutTicks, 5 * 60 * 20L + count * 60 * 20L);
 	}
 
@@ -207,7 +190,7 @@ public final class MineTask extends Task {
 
 	@Override
 	public boolean moves() {
-		return walking || baritoneSearch || phase == Phase.CLEANUP || phase == Phase.PICKUP_HIGH || phase == Phase.PICKUP_GROUND;
+		return walking || phase == Phase.EXPLORE || finish.isActive();
 	}
 
 	@Override
@@ -222,9 +205,10 @@ public final class MineTask extends Task {
 
 	@Override
 	public void adjustBaritone(baritone.api.Settings s) {
-		if (phase == Phase.CLEANUP || phase == Phase.PICKUP_GROUND) {
+		MineFinish.Stage stage = finish.stage();
+		if (stage == MineFinish.Stage.CLEANUP || stage == MineFinish.Stage.PICKUP_GROUND) {
 			s.allowPlace.value = false;
-			if (phase == Phase.CLEANUP) {
+			if (stage == MineFinish.Stage.CLEANUP) {
 				s.allowBreak.value = false;
 				if (Creative.isCreative(Minecraft.getInstance())) {
 					s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, 64);
@@ -232,10 +216,11 @@ public final class MineTask extends Task {
 			}
 			return;
 		}
-		s.exploreForBlocks.value = search && baritoneSearch;
-		if (!baritoneSearch) {
-			s.allowPlace.value = usingScaffold || !treeTarget;
+		if (phase == Phase.EXPLORE) {
+			s.allowPlace.value = true;
+			return;
 		}
+		s.allowPlace.value = usingScaffold || !treeTarget;
 	}
 
 	@Override
@@ -243,28 +228,44 @@ public final class MineTask extends Task {
 		origin = mc.player.blockPosition().immutable();
 		resetTrappedState();
 		if (!ensureTool(mc)) return;
-		if (search && !treeTarget) {
-			enterBaritoneSearch();
-		} else if (search && findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
-			enterBaritoneSearch();
+		if (search && findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
+			enterExplore(mc);
 		} else {
 			enterLocalMine(mc);
 		}
 	}
 
-	private void enterBaritoneSearch() {
-		phase = Phase.BARITONE_SEARCH;
-		baritoneSearch = true;
+	private void enterExplore(Minecraft mc) {
+		phase = Phase.EXPLORE;
 		usingScaffold = false;
 		walking = false;
+		exploreGoal = null;
+		exploreIdleTicks = 0;
+		if (!exploreInitialized) {
+			exploreInitialized = true;
+			buildExploreWaypoints(origin != null ? origin : mc.player.blockPosition());
+		}
 		Bari.applySettings();
-		Bari.mine(blocks.toArray(new Block[0]));
+		tickExplore(mc);
+	}
+
+	private void buildExploreWaypoints(BlockPos center) {
+		exploreQueue.clear();
+		int[][] dirs = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+		for (int ring : EXPLORE_RINGS) {
+			for (int[] d : dirs) {
+				double scale = d[0] != 0 && d[1] != 0 ? 0.707d : 1.0d;
+				int wx = center.getX() + (int) Math.round(d[0] * ring * scale);
+				int wz = center.getZ() + (int) Math.round(d[1] * ring * scale);
+				exploreQueue.add(new BlockPos(wx, center.getY(), wz));
+			}
+		}
 	}
 
 	private void enterLocalMine(Minecraft mc) {
 		phase = Phase.LOCAL_MINE;
-		baritoneSearch = false;
 		usingScaffold = false;
+		exploreGoal = null;
 		Bari.applySettings();
 		if (mc.level != null && mc.player != null) tickLocalMine(mc);
 	}
@@ -297,71 +298,87 @@ public final class MineTask extends Task {
 
 	@Override
 	public void onSelfPlaced(BlockPos pos, BlockState state) {
-		if (phase != Phase.CLEANUP && !blockSet.contains(state.getBlock())) {
+		if (finish.stage() != MineFinish.Stage.CLEANUP && !blockSet.contains(state.getBlock())) {
 			scaffold.add(pos.immutable());
 		}
 	}
 
 	@Override
 	protected void tick(Minecraft mc) {
-		if (phase == Phase.PICKUP_HIGH) {
-			tickPickupHigh(mc);
+		if (phase == Phase.FINISH) {
+			if (finish.tick(mc, pendingFailCode != null)) completeTask(mc);
 			return;
 		}
-		if (phase == Phase.CLEANUP) {
-			tickCleanup(mc);
-			return;
-		}
-		if (phase == Phase.PICKUP_GROUND) {
-			tickPickupGround(mc);
-			return;
-		}
-
 		if (mined >= count) {
 			beginFinish(mc, null, null, null);
 			return;
 		}
 		if (agent.tick() % 10 == 0 && !ensureTool(mc)) return;
 
-		if (phase == Phase.BARITONE_SEARCH) {
-			tickBaritoneSearch(mc);
+		if (phase == Phase.EXPLORE) {
+			tickExplore(mc);
 		} else {
 			tickLocalMine(mc);
 		}
 	}
 
-	// ---- Baritone search=true(僅非樹或尚未載入任何樹時) ----
+	// ---- 外圍點對點探索(僅 search=true 且周圍 48 格無目標時) ----
 
-	private void tickBaritoneSearch(Minecraft mc) {
-		// 若是砍樹且 search=true，一旦外圍探索載入到真實樹木立刻切回整棵樹邏輯，避免 Baritone 留浮空樹幹(R91/R93)
-		if (treeTarget && agent.tick() % 10 == 0 && !findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
-			Bari.b().getMineProcess().cancel();
-			Bari.b().getMineProcess().onLostControl();
+	private void tickExplore(Minecraft mc) {
+		if (agent.tick() % 10 == 0 && !findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
+			Bari.stopAll();
 			enterLocalMine(mc);
 			return;
 		}
-		if (!Bari.b().getMineProcess().isActive()) {
-			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS) {
-				List<BlockPos> allowedTargets = findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1);
-				if (!allowedTargets.isEmpty()) {
-					reportUnreachable(mc, allowedTargets.getFirst());
-					return;
-				}
-				var nearby = Moves.scan(mc, blocks, SEARCH_SCAN_RADIUS, 1, null);
-				if (nearby.isEmpty()) {
-					beginFinish(mc, ErrorCode.NOT_FOUND, "no more " + label + " found", null);
-				} else {
-					var blocked = agent.guard.canBreak(mc.level, nearby.getFirst());
-					beginFinish(mc, blocked.code(), blocked.reason(), blocked.hint());
-				}
+		if (exploreGoal == null) {
+			if (!startNextExploreWaypoint()) {
+				finishExhausted(mc);
 			}
+			return;
+		}
+		LocalPlayer p = mc.player;
+		int dx = p.getBlockX() - exploreGoal.getX();
+		int dz = p.getBlockZ() - exploreGoal.getZ();
+		if (dx * dx + dz * dz <= EXPLORE_ARRIVE_DIST_SQ) {
+			markProgress();
+			if (!findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
+				Bari.stopAll();
+				enterLocalMine(mc);
+				return;
+			}
+			if (!startNextExploreWaypoint()) finishExhausted(mc);
+			return;
+		}
+		if (agent.tick() - exploreStartedAt >= EXPLORE_WAYPOINT_TICKS) {
+			Bari.stopAll();
+			if (!startNextExploreWaypoint()) finishExhausted(mc);
+			return;
+		}
+		if (Bari.isWalking()) {
+			exploreIdleTicks = 0;
+			updateTrappedCheck(mc, true, true);
 		} else {
-			idleTicks = 0;
-			updateTrappedCheck(mc, true, Bari.b().getPathingBehavior().isPathing() || mc.gameMode.isDestroying());
+			updateTrappedCheck(mc, true, false);
+			if (++exploreIdleTicks >= WALK_END_IDLE_TICKS) {
+				if (!startNextExploreWaypoint()) finishExhausted(mc);
+			}
 		}
 	}
 
-	// ---- 砍樹與局部挖掘(R91、R93 第 2 項) ----
+	private boolean startNextExploreWaypoint() {
+		BlockPos next = exploreQueue.pollFirst();
+		if (next == null) {
+			exploreGoal = null;
+			return false;
+		}
+		exploreGoal = next;
+		exploreStartedAt = agent.tick();
+		exploreIdleTicks = 0;
+		path(new GoalXZ(next.getX(), next.getZ()));
+		return true;
+	}
+
+	// ---- 砍樹與局部挖掘(R91、R93) ----
 
 	private void tickLocalMine(Minecraft mc) {
 		if (mined >= count) {
@@ -379,8 +396,8 @@ public final class MineTask extends Task {
 		if (currentTarget == null) {
 			currentTarget = pickNextLocalTarget(mc);
 			if (currentTarget == null) {
-				if (search && treeTarget) {
-					enterBaritoneSearch();
+				if (search && !exploreQueue.isEmpty() || search && !exploreInitialized) {
+					enterExplore(mc);
 					return;
 				}
 				finishExhausted(mc);
@@ -638,7 +655,7 @@ public final class MineTask extends Task {
 		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
 	}
 
-	private boolean tryBreakScaffoldOverheadLeaf(Minecraft mc, BlockPos targetPos) {
+	boolean tryBreakScaffoldOverheadLeaf(Minecraft mc, BlockPos targetPos) {
 		List<ScaffoldGoal> cols = rankTreeScaffoldColumns(mc, targetPos);
 		if (cols.isEmpty()) return false;
 		ScaffoldGoal best = cols.getFirst();
@@ -662,7 +679,7 @@ public final class MineTask extends Task {
 		return false;
 	}
 
-	private Goal buildTreeScaffoldGoal(Minecraft mc, BlockPos targetPos) {
+	Goal buildTreeScaffoldGoal(Minecraft mc, BlockPos targetPos) {
 		if (!ensureScaffoldReady(mc)) return null;
 		List<ScaffoldGoal> cols = rankTreeScaffoldColumns(mc, targetPos);
 		if (cols.isEmpty()) return null;
@@ -784,7 +801,7 @@ public final class MineTask extends Task {
 		return obs != null && mc.level.getBlockState(obs).is(BlockTags.LEAVES) && canBreakObstructor(mc, obs, mc.level.getBlockState(obs));
 	}
 
-	private BlockPos findObstructor(Minecraft mc, BlockPos targetPos) {
+	BlockPos findObstructor(Minecraft mc, BlockPos targetPos) {
 		LocalPlayer p = mc.player;
 		Vec3 eye = p.getEyePosition();
 		BlockState st = mc.level.getBlockState(targetPos);
@@ -828,7 +845,42 @@ public final class MineTask extends Task {
 		return currentTarget != null && pos.distSqr(currentTarget) <= 4;
 	}
 
-	// ---- 收尾階段：1) 站高處順手打掉卡掉落物的樹葉 → 2) 拆鷹架 → 3) 地面撿物 ----
+	// ---- 供 MineFinish 協作存取 ----
+
+	Set<BlockPos> scaffolds() {
+		return scaffold;
+	}
+
+	Set<BlockPos> minedPositions() {
+		return minedPositions;
+	}
+
+	BlockPos origin() {
+		return origin;
+	}
+
+	boolean isTreeTarget() {
+		return treeTarget;
+	}
+
+	BlockPos activeDig() {
+		return activeDig;
+	}
+
+	void setActiveObstructorDig(BlockPos pos) {
+		activeDig = pos;
+		activeDigIsTarget = false;
+	}
+
+	void clearUsingScaffold() {
+		usingScaffold = false;
+	}
+
+	void navigate(Goal goal) {
+		path(goal);
+	}
+
+	// ---- 收尾階段：委派給 MineFinish ----
 
 	private void beginFinish(Minecraft mc, ErrorCode code, String reason, String hint) {
 		stopMining(mc);
@@ -837,402 +889,21 @@ public final class MineTask extends Task {
 			pendingFailReason = reason;
 			pendingFailHint = hint;
 		}
-		finishing = agent.tick();
-		sawDrop = false;
-		pickupKey = null;
-		pickupBreakLeaf = null;
-		pickupStepStart = null;
-		pickupSteps = 0;
-		pickupPillarAttempted = false;
-		pickupLastProgress = agent.tick();
-		highFallWaitTicks = 0;
-		lastNearbyDrops = -1;
 		usingScaffold = false;
-		if ((!scaffold.isEmpty() || treeTarget) && !Creative.isCreative(mc) && pendingFailCode == null) {
-			phase = Phase.PICKUP_HIGH;
-		} else {
-			phase = Phase.PICKUP_GROUND;
-		}
-		Bari.applySettings();
-	}
-
-	private void tickPickupHigh(Minecraft mc) {
-		if (Creative.isCreative(mc) || Inv.freeSlots(mc.player) == 0 || pendingFailCode != null
-			|| agent.tick() - finishing > PICKUP_HIGH_TICKS) {
-			enterCleanup();
-			return;
-		}
-		List<ItemEntity> drops = findMinedDrops(mc);
-		if (drops.isEmpty()) {
-			if (!sawDrop && agent.tick() - finishing < PICKUP_SPAWN_WAIT_TICKS) return;
-			enterCleanup();
-			return;
-		}
-		sawDrop = true;
-		if (activeDig != null) {
-			BlockState digSt = mc.level.getBlockState(activeDig);
-			if (digSt.is(BlockTags.LEAVES) && breakLeafForDrop(mc, activeDig)) {
-				pickupLastProgress = agent.tick();
-				highFallWaitTicks = 0;
-				return;
-			}
-			stopBreaking(mc);
-		}
-		// 趁尚未拆鷹架(或必要時順勢搭柱)把撐著高處掉落物的天然樹葉全打掉，讓物品掉回地面後再拆鷹架並集中撿起
-		boolean waitingFall = false;
-		BlockPos nearestTrappedLeaf = null;
-		double bestDist = Double.MAX_VALUE;
-		for (ItemEntity drop : drops) {
-			if (isDropMidAir(mc.level, drop)) {
-				waitingFall = true;
-				continue;
-			}
-			BlockPos leaf = findSupportingLeaf(mc, drop);
-			if (!MinePlanner.shouldBreakLeafForDrop(leaf != null, hasNonLeafPickupSpot(mc.level, drop))) continue;
-			if (Moves.canReach(mc.player, leaf) && breakLeafForDrop(mc, leaf)) {
-				pickupBreakLeaf = null;
-				pickupStepStart = null;
-				pickupSteps = 0;
-				pickupPillarAttempted = false;
-				pickupLastProgress = agent.tick();
-				highFallWaitTicks = 0;
-				return;
-			}
-			double d = leaf.distToCenterSqr(mc.player.position());
-			if (d < bestDist) {
-				bestDist = d;
-				nearestTrappedLeaf = leaf;
-			}
-		}
-		if (nearestTrappedLeaf != null) {
-			highFallWaitTicks = 0;
-			if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !Bari.busy()) {
-				enterCleanup();
-				return;
-			}
-			if (Bari.busy()) return;
-			if (pickupStepStart != null && !mc.player.blockPosition().equals(pickupStepStart)
-				&& ++pickupSteps <= MAX_APPROACH_STEPS) {
-				pickupBreakLeaf = null;
-				pickupStepStart = null;
-				pickupPillarAttempted = false;
-				pickupLastProgress = agent.tick();
-			}
-			if (!nearestTrappedLeaf.equals(pickupBreakLeaf)) {
-				pickupBreakLeaf = nearestTrappedLeaf;
-				pickupPillarAttempted = false;
-				Goal reachGoal = buildLeafBreakGoal(mc, nearestTrappedLeaf);
-				if (reachGoal == null && treeTarget) {
-					pickupPillarAttempted = true;
-					if (tryBreakScaffoldOverheadLeaf(mc, nearestTrappedLeaf)) {
-						pickupBreakLeaf = null;
-						pickupLastProgress = agent.tick();
-						return;
-					}
-					reachGoal = buildTreeScaffoldGoal(mc, nearestTrappedLeaf);
-				}
-				if (reachGoal != null) {
-					pickupStepStart = mc.player.blockPosition().immutable();
-					pickupLastProgress = agent.tick();
-					path(reachGoal);
-					return;
-				}
-			} else if (treeTarget && !pickupPillarAttempted) {
-				pickupPillarAttempted = true;
-				if (tryBreakScaffoldOverheadLeaf(mc, nearestTrappedLeaf)) {
-					pickupBreakLeaf = null;
-					pickupLastProgress = agent.tick();
-					return;
-				}
-				Goal pillar = buildTreeScaffoldGoal(mc, nearestTrappedLeaf);
-				if (pillar != null) {
-					pickupStepStart = mc.player.blockPosition().immutable();
-					pickupLastProgress = agent.tick();
-					path(pillar);
-					return;
-				}
-			}
-			enterCleanup();
-			return;
-		}
-		if (waitingFall && ++highFallWaitTicks < 40) return;
-		enterCleanup();
-	}
-
-	private void enterCleanup() {
-		stopBreaking(mcOrNull());
-		Bari.stopAll();
-		usingScaffold = false;
-		if (scaffold.isEmpty()) {
-			phase = Phase.PICKUP_GROUND;
-			finishing = agent.tick();
-			pickupLastProgress = agent.tick();
-			Bari.applySettings();
-			return;
-		}
-		phase = Phase.CLEANUP;
-		cleanStart = agent.tick();
-		cleanLastProgress = agent.tick();
-		cleanWait = 0;
-		cleanTarget = null;
-		cleanIdle = 0;
-		cleanSkipped.clear();
-		diggingScaffold = null;
-		Bari.applySettings();
-	}
-
-	private void tickCleanup(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		int before = scaffold.size();
-		scaffold.removeIf(b -> !retainScaffold(mc, b));
-		int removed = before - scaffold.size();
-		if (removed > 0) {
-			cleanLastProgress = agent.tick();
-			markProgress();
-			cleanWait = CLEAN_FALL_SETTLE_TICKS;
-		}
-		if (scaffold.isEmpty()
-			|| agent.tick() - cleanStart > BlueprintPlanner.CLEAN_MAX_TICKS
-			|| agent.tick() - cleanLastProgress > BlueprintPlanner.CLEAN_IDLE_TIMEOUT_TICKS) {
-			stopScaffoldDig(mc);
-			scaffold.clear();
-			Bari.stopAll();
-			phase = Phase.PICKUP_GROUND;
-			finishing = agent.tick();
-			pickupKey = null;
-			pickupBreakLeaf = null;
-			pickupLastProgress = agent.tick();
-			lastNearbyDrops = -1;
-			Bari.applySettings();
-			return;
-		}
-		if (cleanWait > 0) {
-			if (p.onGround() || p.isInWater() || p.getAbilities().flying) cleanWait = 0;
-			else {
-				cleanWait--;
-				return;
-			}
-		}
-		List<Coord> activeCoords = new ArrayList<>();
-		for (BlockPos b : scaffold) {
-			BlockState st = mc.level.getBlockState(b);
-			if (!st.isAir() && agent.guard.isOwned(mc.level, b, st) && agent.guard.canBreak(mc.level, b).allowed()) {
-				activeCoords.add(coord(b));
-			}
-		}
-		if (activeCoords.isEmpty()) return;
-
-		Set<Coord> skippedCoords = new HashSet<>();
-		for (BlockPos b : cleanSkipped) skippedCoords.add(coord(b));
-		Coord nextCoord = BlueprintPlanner.pickNextCleanupTarget(
-			activeCoords, coord(p.blockPosition()),
-			c -> Moves.canReach(p, new BlockPos(c.x(), c.y(), c.z())), skippedCoords);
-		if (nextCoord == null) return;
-		BlockPos top = new BlockPos(nextCoord.x(), nextCoord.y(), nextCoord.z());
-		if (Moves.canReach(p, top)) {
-			cleanSkipped.remove(top);
-			if (Bari.busy()) Bari.stopAll();
-			Direction face = Moves.faceToward(p, top);
-			Moves.lookAt(p, Moves.hit(top, face).getLocation());
-			if (top.equals(diggingScaffold)) {
-				mc.gameMode.continueDestroyBlock(top, face);
-			} else {
-				stopScaffoldDig(mc);
-				BreakTask.equipBestTool(mc, mc.level.getBlockState(top));
-				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
-			}
-			cleanTarget = null;
-			cleanIdle = 0;
-			return;
-		}
-		stopScaffoldDig(mc);
-		if (!top.equals(cleanTarget)) {
-			cleanTarget = top;
-			cleanWait = 0;
-			path(reachScaffoldGoal(mc.level, top, p));
-			cleanIdle = 0;
-			return;
-		}
-		if (!Bari.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
-			cleanSkipped.add(top);
-			cleanTarget = null;
-			cleanIdle = 0;
-			if (cleanSkipped.size() >= activeCoords.size()) scaffold.clear();
-		}
-	}
-
-	private void tickPickupGround(Minecraft mc) {
-		if (Creative.isCreative(mc) || Inv.freeSlots(mc.player) == 0 || pendingFailCode != null
-			|| agent.tick() - finishing > PICKUP_TICKS) {
-			completeTask(mc);
-			return;
-		}
-		List<ItemEntity> drops = findMinedDrops(mc);
-		if (drops.isEmpty()) {
-			if (!sawDrop && agent.tick() - finishing < PICKUP_SPAWN_WAIT_TICKS) return;
-			completeTask(mc);
-			return;
-		}
-		sawDrop = true;
-		if (lastNearbyDrops >= 0 && drops.size() < lastNearbyDrops) {
-			pickupLastProgress = agent.tick();
-			markProgress();
-		}
-		lastNearbyDrops = drops.size();
-		if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !Bari.busy() && pickupBreakLeaf == null) {
-			completeTask(mc);
-			return;
-		}
-
-		ItemEntity closest = drops.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mc.player))).orElseThrow();
-		if (isDropMidAir(mc.level, closest)) {
-			pickupLastProgress = agent.tick();
-			return;
-		}
-		BlockPos leafSupport = findSupportingLeaf(mc, closest);
-		boolean hasGroundSpot = hasNonLeafPickupSpot(mc.level, closest);
-		if (MinePlanner.shouldBreakLeafForDrop(leafSupport != null, hasGroundSpot)) {
-			pickupKey = null;
-			if (Moves.canReach(mc.player, leafSupport) && breakLeafForDrop(mc, leafSupport)) {
-				pickupLastProgress = agent.tick();
-				return;
-			}
-			// 樹葉支撐點超出距離或被遮住：走近樹葉再打破它
-			if (!leafSupport.equals(pickupBreakLeaf)) {
-				pickupBreakLeaf = leafSupport;
-				Goal reachGoal = buildLeafBreakGoal(mc, leafSupport);
-				path(reachGoal != null ? reachGoal : new GoalGetToBlock(leafSupport));
-			}
-			return;
-		}
-		pickupBreakLeaf = null;
-		BlockPos at = closest.blockPosition();
-		if (!at.equals(pickupKey) || !Bari.busy()) {
-			pickupKey = at;
-			path(Moves.pickupGoal(mc.level, closest));
-		}
+		phase = Phase.FINISH;
+		finish.begin(mc, pendingFailCode != null);
 	}
 
 	private void completeTask(Minecraft mc) {
 		Bari.stopAll();
 		stopBreaking(mc);
-		stopScaffoldDig(mc);
+		finish.stopScaffoldDig(mc);
 		if (pendingFailCode != null) {
 			if (pendingFailHint != null) fail(pendingFailCode, pendingFailReason, pendingFailHint);
 			else fail(pendingFailCode, pendingFailReason);
 			return;
 		}
 		done(Creative.noDropsNote(mc));
-	}
-
-	private boolean breakLeafForDrop(Minecraft mc, BlockPos leaf) {
-		BlockHitResult hit = Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
-		if (hit == null) {
-			BlockPos lowerObs = findObstructor(mc, leaf);
-			if (lowerObs == null) return false;
-			leaf = lowerObs;
-			hit = Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
-			if (hit == null) return false;
-		}
-		if (Bari.busy()) Bari.stopAll();
-		BlockState st = mc.level.getBlockState(leaf);
-		BreakTask.equipBestTool(mc, st);
-		Direction face = hit.getDirection();
-		Moves.lookAt(mc.player, hit.getLocation());
-		boolean acted = leaf.equals(activeDig)
-			? mc.gameMode.continueDestroyBlock(leaf, face)
-			: mc.gameMode.startDestroyBlock(leaf, face);
-		if (acted) {
-			activeDig = leaf.immutable();
-			activeDigIsTarget = false;
-			mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		}
-		return acted;
-	}
-
-	private boolean isDropMidAir(Level level, ItemEntity drop) {
-		if (!drop.onGround()) return true;
-		// 剛敲破支撐樹葉的頭幾 tick，client 端 ItemEntity.onGround() 還沒同步成 false；若腳下已無碰撞箱就當作正在下墜
-		Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
-		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
-		return level.getBlockState(support).getCollisionShape(level, support).isEmpty();
-	}
-
-	private BlockPos findSupportingLeaf(Minecraft mc, ItemEntity drop) {
-		Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
-		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
-		BlockState st = mc.level.getBlockState(support);
-		if (st.is(BlockTags.LEAVES) && agent.guard.isNatural(st) && agent.guard.canBreak(mc.level, support).allowed()) {
-			return support;
-		}
-		BlockPos inCell = drop.blockPosition();
-		BlockState cellSt = mc.level.getBlockState(inCell);
-		if (cellSt.is(BlockTags.LEAVES) && agent.guard.isNatural(cellSt) && agent.guard.canBreak(mc.level, inCell).allowed()) {
-			return inCell;
-		}
-		return null;
-	}
-
-	private boolean hasNonLeafPickupSpot(Level level, ItemEntity drop) {
-		BlockPos at = drop.blockPosition();
-		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
-			BlockPos below = q.below();
-			// 臨時鷹架稍後會被拆掉，不可當作永久可站撿物點，否則收尾提早拆柱會把掉落物重新困在高處樹葉上
-			if (level.getBlockState(below).is(BlockTags.LEAVES) || scaffold.contains(below)) continue;
-			var cell = new PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (PickupReach.reaches(cell, drop.getX(), drop.getY(), drop.getZ()) && HazardScan.standable(level, q)) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private Goal buildLeafBreakGoal(Minecraft mc, BlockPos leaf) {
-		double reach = Math.max(1.0d, mc.player.blockInteractionRange() - BlueprintPlanner.REACH_MARGIN);
-		List<Goal> goals = new ArrayList<>();
-		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
-		for (BlockPos q : BlockPos.betweenClosed(leaf.offset(-r, -5, -r), leaf.offset(r, 1, r))) {
-			if (q.equals(mc.player.blockPosition())) continue;
-			BlockState belowSt = mc.level.getBlockState(q.below());
-			if (belowSt.is(BlockTags.LEAVES) || isMineTarget(belowSt)) continue;
-			if (HazardScan.standable(mc.level, q) && BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(),
-				leaf.getX(), leaf.getY(), leaf.getZ(), BlueprintPlanner.EYE_HEIGHT_STANDING, reach)) {
-				goals.add(new GoalBlock(q.immutable()));
-			}
-		}
-		if (goals.isEmpty()) return null;
-		return goals.size() == 1 ? goals.getFirst() : new GoalComposite(goals.toArray(Goal[]::new));
-	}
-
-	private List<ItemEntity> findMinedDrops(Minecraft mc) {
-		if (minedPositions.isEmpty()) return List.of();
-		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-		for (BlockPos p : minedPositions) {
-			if (p.getX() < minX) minX = p.getX();
-			if (p.getY() < minY) minY = p.getY();
-			if (p.getZ() < minZ) minZ = p.getZ();
-			if (p.getX() > maxX) maxX = p.getX();
-			if (p.getY() > maxY) maxY = p.getY();
-			if (p.getZ() > maxZ) maxZ = p.getZ();
-		}
-		int floorY = origin != null ? Math.min(origin.getY() - 8, minY - 6) : minY - 6;
-		AABB box = new AABB(minX - 4, floorY, minZ - 4, maxX + 5, maxY + 4, maxZ + 5);
-		return mc.level.getEntitiesOfClass(ItemEntity.class, box, e -> {
-			if (!e.isAlive() || e.tickCount >= 20 * 120) return false;
-			if (treeTarget) {
-				// 砍樹只撿目標原木本身的掉落物，避免被周邊樹葉自然凋落的小樹苗/蘋果/木棒拉走
-				return e.getItem().getItem() instanceof BlockItem bi && blockSet.contains(bi.getBlock());
-			}
-			for (BlockPos mp : minedPositions) {
-				if (Math.abs(e.getX() - (mp.getX() + 0.5d)) <= 4.0d
-					&& Math.abs(e.getZ() - (mp.getZ() + 0.5d)) <= 4.0d
-					&& e.getY() <= mp.getY() + 1.5d) {
-					return true;
-				}
-			}
-			return false;
-		});
 	}
 
 	// ---- 共用輔助 ----
@@ -1378,32 +1049,6 @@ public final class MineTask extends Task {
 		trappedMined = mined;
 	}
 
-	private boolean retainScaffold(Minecraft mc, BlockPos p) {
-		BlockState st = mc.level.getBlockState(p);
-		return BlueprintPlanner.shouldRetainScaffold(
-			st.isAir() || st.canBeReplaced(),
-			agent.guard.isOwned(mc.level, p, st),
-			agent.guard.canBreak(mc.level, p).allowed(),
-			agent.guard.isPendingPlacement(mc.level, p));
-	}
-
-	private static Goal reachScaffoldGoal(Level level, BlockPos target, LocalPlayer p) {
-		double safeReach = Math.max(1.0d, p.blockInteractionRange() - BlueprintPlanner.REACH_MARGIN);
-		List<BlockPos> spots = new ArrayList<>();
-		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
-		for (BlockPos q : BlockPos.betweenClosed(target.offset(-r, -5, -r), target.offset(r, 2, r))) {
-			if (!level.getBlockState(q.below()).is(BlockTags.LEAVES) && HazardScan.standable(level, q)
-				&& BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(), target.getX(), target.getY(), target.getZ(),
-				BlueprintPlanner.EYE_HEIGHT_STANDING, safeReach)) {
-				spots.add(q.immutable());
-			}
-		}
-		if (spots.isEmpty()) return new GoalGetToBlock(target);
-		spots.sort(Comparator.comparingDouble(q -> q.distToCenterSqr(p.position())));
-		Goal[] goals = spots.stream().limit(MAX_STAND_GOALS).map(GoalBlock::new).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
-	}
-
 	private void stopWalk() {
 		if (walking) Bari.stopAll();
 		walking = false;
@@ -1411,32 +1056,19 @@ public final class MineTask extends Task {
 		walkStartPos = null;
 	}
 
-	private void stopBreaking(Minecraft mc) {
+	void stopBreaking(Minecraft mc) {
 		if (mc != null && activeDig != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 		activeDig = null;
 		activeDigIsTarget = false;
 		digTicks = 0;
 	}
 
-	private void stopScaffoldDig(Minecraft mc) {
-		if (diggingScaffold != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		diggingScaffold = null;
-	}
-
 	private void stopMining(Minecraft mc) {
 		stopWalk();
 		stopBreaking(mc);
-		stopScaffoldDig(mc);
+		finish.stopScaffoldDig(mc);
+		exploreGoal = null;
 		Bari.stopAll();
-		if (baritoneSearch) {
-			Bari.b().getMineProcess().cancel();
-			Bari.b().getMineProcess().onLostControl();
-			baritoneSearch = false;
-		}
-	}
-
-	private static Minecraft mcOrNull() {
-		return Minecraft.getInstance();
 	}
 
 	private static Coord coord(BlockPos p) {
@@ -1445,7 +1077,7 @@ public final class MineTask extends Task {
 
 	@Override
 	protected boolean beforeTimeout(Minecraft mc) {
-		if (phase != Phase.CLEANUP && !scaffold.isEmpty() && !timeoutCleanStarted) {
+		if (finish.stage() != MineFinish.Stage.CLEANUP && !scaffold.isEmpty() && !timeoutCleanStarted) {
 			timeoutCleanStarted = true;
 			long origSeconds = timeoutTicks / 20;
 			timeoutTicks += BlueprintPlanner.CLEAN_MAX_TICKS;
@@ -1465,31 +1097,24 @@ public final class MineTask extends Task {
 
 	@Override
 	protected void onShiftTimers(long pausedTicks) {
-		if (finishing >= 0) finishing += pausedTicks;
-		if (pickupLastProgress > 0) pickupLastProgress += pausedTicks;
-		if (phase == Phase.CLEANUP) {
-			cleanStart += pausedTicks;
-			cleanLastProgress += pausedTicks;
-		}
+		finish.shiftTimers(pausedTicks);
+		if (phase == Phase.EXPLORE && exploreGoal != null) exploreStartedAt += pausedTicks;
 	}
 
 	@Override
 	protected void onResume(Minecraft mc) {
 		resetTrappedState();
 		activeDig = null;
-		diggingScaffold = null;
-		if (phase == Phase.CLEANUP) {
-			cleanTarget = null;
-			return;
-		}
-		if (phase == Phase.PICKUP_HIGH || phase == Phase.PICKUP_GROUND) {
-			pickupKey = null;
-			pickupBreakLeaf = null;
+		if (phase == Phase.FINISH) {
+			finish.onResume();
 			return;
 		}
 		if (!ensureTool(mc)) return;
-		if (phase == Phase.BARITONE_SEARCH) {
-			Bari.mine(blocks.toArray(new Block[0]));
+		if (phase == Phase.EXPLORE) {
+			if (exploreGoal != null) {
+				exploreStartedAt = agent.tick();
+				path(new GoalXZ(exploreGoal.getX(), exploreGoal.getZ()));
+			}
 		} else {
 			walking = false;
 			currentTarget = null;

@@ -12,11 +12,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Baritone 挖方塊時選工具(mine、goto、build 等走路途中挖開)：
- * 1) mine 指定 {@code tool_match} 時，目標方塊強制選符合條件的工具(S4.2i)；
- * 2) 一般開路/未指定 {@code tool_match} 時，依預設保護規則在全主背包選最佳工具：尋路估算({@code pathingCalculation=true})直接回傳該格(0–35)
- *    供 {@code ToolSet.getBestDestructionTime} 讀出真實挖掘速度；實際挖掘時若快捷列沒有或主背包有更合適的工具，自動從主背包換上快捷列；
- * 3) 沒有合適工具卻選到會耗損耐久的東西(如拿斧頭挖泥土、木鎬挖鐵礦)時，改成空手或非工具。
+ * Baritone 尋路開路挖方塊時選工具：
+ * 1) 依預設保護規則在全主背包選最佳工具：尋路估算({@code pathingCalculation=true})直接回傳該格(0–35)
+ *    供 {@code ToolSet.getBestDestructionTime} 讀出真實挖掘速度；實際挖掘時若快捷列沒有或主背包有更合適的工具，
+ *    自動從主背包換上快捷列(同時保護 {@code MineTask} 指定 {@code tool_match} 的工具不被換出快捷列)；
+ * 2) 沒有合適工具卻選到會耗損耐久的東西(如拿斧頭挖泥土、木鎬挖鐵礦)時，改成空手或非工具。
  */
 @Mixin(targets = "baritone.utils.ToolSet", remap = false)
 public abstract class ToolSetMixin {
@@ -30,30 +30,10 @@ public abstract class ToolSetMixin {
 		if (p == null) return;
 		BlockState st = block.defaultBlockState();
 		ItemMatcher activeMatcher = null;
-		// S4.2i：mine 指定 tool_match 時，僅對目標方塊強制選符合條件的工具；開路石材仍沿用預設保護規則
+		// 尋路開路換入普通工具時，保護 MineTask 指定的 tool_match 工具留在快捷列
 		if (agent.tasks.current() instanceof blockagent.game.tasks.MineTask mineTask) {
 			var matcher = mineTask.toolMatcher();
-			if (matcher != null && !matcher.isAny()) {
-				activeMatcher = matcher;
-				if (mineTask.isMineTarget(st)) {
-					if (pathingCalculation) {
-						int matched = Inv.findBestMiningTool(p, st, matcher, false);
-						if (matched >= 0) {
-							cir.setReturnValue(matched);
-							return;
-						}
-					} else {
-						int matched = Inv.findHotbarMiningTool(p, st, matcher);
-						if (matched < 0 && mc.isSameThread()) {
-							matched = Inv.ensureHotbarTool(mc, st, matcher);
-						}
-						if (matched >= 0) {
-							cir.setReturnValue(matched);
-							return;
-						}
-					}
-				}
-			}
+			if (matcher != null && !matcher.isAny()) activeMatcher = matcher;
 		}
 		if (pathingCalculation) {
 			// ToolSet.getBestDestructionTime 會把回傳索引傳給 Inventory.getItem(slot)(接受 0–35)，

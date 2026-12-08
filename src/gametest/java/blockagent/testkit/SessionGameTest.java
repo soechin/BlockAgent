@@ -194,7 +194,7 @@ public class SessionGameTest implements FabricClientGameTest {
 			&& !mc.options.keyUp.isDown() && !mc.options.keyJump.isDown() && !mc.options.keyAttack.isDown() && !mc.options.keyUse.isDown()
 			&& !mc.gameMode.isDestroying() && mc.player.getDeltaMovement().horizontalDistanceSqr() < 0.0001);
 		String detail = k.ctx.computeOnClient(mc -> "busy=" + Bari.busy() + " pathing=" + Bari.b().getPathingBehavior().isPathing()
-			+ " mine=" + Bari.b().getMineProcess().isActive() + " goal=" + Bari.b().getCustomGoalProcess().isActive()
+			+ " goal=" + Bari.b().getCustomGoalProcess().isActive()
 			+ " up=" + mc.options.keyUp.isDown() + " jump=" + mc.options.keyJump.isDown() + " attack=" + mc.options.keyAttack.isDown()
 			+ " use=" + mc.options.keyUse.isDown() + " destroying=" + mc.gameMode.isDestroying()
 			+ " v=" + mc.player.getDeltaMovement().horizontalDistanceSqr());
