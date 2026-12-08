@@ -18,7 +18,7 @@
 | 後續改善 | R86 | 背後著火的殭屍偶爾先打到自己而著火(`flank_melee` 約 1/3 失敗)。 |
 | 後續改善 | R84 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
-| 架構評估 | R93 | 分階段收斂 Baritone 相依：先抽離高階流程(`MineProcess`/`BuilderProcess`)，不 fork LGPL，尋路器留待最後評估。 |
+| 架構評估 | R93 | 評估剩餘 7 個 Baritone 尋路/移動 Mixin 的長期維護成本，決定維持官方 jar+Mixin 或改採 clean-room 自寫尋路器。 |
 
 ---
 
@@ -34,13 +34,13 @@
 ## 戰鬥與追擊
 
 - [ ] **R77. 烈焰使者在高處時持盾仍持續受傷**
-  - **位置** `Combat.approach`(`wait_under_blaze`)、`Combat.holdGuard`、`Reflexes`(`LAVA_AVOID` 的 `burn_adjacent`)
+  - **位置** `Combat.approach`(`wait_under_blaze`)、`Combat.holdGuard`、`HazardEscape.triggerLavaAvoid`(`burn_adjacent`)
   - **現況** 地獄要塞生怪磚旁有多隻烈焰使者在上方 8–10 格時，自衛反射以 `shield_block`、`wait_under_blaze` 舉盾，仍持續被火球打中並著火，盾牌耐久快速下降，最後陣亡。另外火球落地的火讓 `lava_avoid` 以 `burn_adjacent` 觸發(自衛期間任務暫停，不算執行中，會檢查 `burnTouches`)，多次 `preempted_by_lava_avoid` 中斷自衛、放下盾牌。
   - **待查** 先用 `javap` 核對 26.3 盾牌格擋的角度判斷(是否只看水平方向、來源幾乎在正上方時能否擋下)；多隻從不同方向攻擊時的盾向；火球留下的火是否應觸發 `lava_avoid` 搶占自衛。
   - **待辦** 補上方有烈焰使者的戰鬥遊戲測試，確認舉盾擋得下火球，擋不下時改用不站正下方、找掩體或弓箭等站位。
 
 - [ ] **R79. 地上的單格小火直接打滅，不要躲開**
-  - **位置** `Reflexes`(`LAVA_AVOID` 的 `burn_adjacent`)、`HazardScan.burnTouches`、`Hazards.burnClear`
+  - **位置** `HazardEscape.triggerLavaAvoid`(`burn_adjacent`)、`HazardScan.burnTouches`、`Hazards.burnClear`
   - **現況** 火球、打火石等留下的單格火(`fire`、`soul_fire`)和岩漿一樣算燃燒源，碰到就由 `lava_avoid` 移開(3 格內沒有才算離開)，在地獄要塞反覆打斷自衛與任務(見 R77)。原版左鍵點火就會熄滅，不需要繞路。
   - **待查** 用 `javap` 確認 26.3 左鍵滅火的方塊與互動流程，以及規矩(`RuleGuard`)對滅火的判定(火在他人方塊上時能否打滅)。
   - **待辦** 腳邊或路上的單格火先打滅再繼續，只有岩漿、成片的火或打不到時才躲開；補遊戲測試確認自衛中打滅火後能繼續舉盾作戰。
@@ -99,11 +99,8 @@
 
 ## 架構與相依
 
-- [ ] **R93. 分階段收斂 Baritone 相依並評估尋路器去留**
-  - **位置** `Bari`、`BuildTask`、`BlueprintPlacer`、`MineTask`、`BuilderProcessMixin`、`CalculationContextMixin`、`ToolSetMixin` 及其他尋路 Mixin
-  - **現況** 目前以 8 個 Mixin 掛在 `baritone-unoptimized-fabric` 內部類別上，涵蓋高階流程(`BuilderProcess`、`MineProcess`)與低階尋路/移動執行。`MineTask` 僅 `search=true` 遠距搜尋保留 `MineProcess`(搭配 `ToolSetMixin` 處理 `tool_match`)；`BuildTask` 目前為混用模式(純方塊層交由 `BuilderProcess`，精準朝向與高處屋簷交由 `BlueprintPlacer`)；各任務對 Baritone 的直接依賴多半為 `Goal*` 資料物件，以及散落各處的尋路閒置判斷(`!getCustomGoalProcess().isActive() && !getPathingBehavior().isPathing()`)。
+- [ ] **R93. 評估 Baritone 尋路器去留**
+  - **位置** `Bari`、`CalculationContextMixin`、`ToolSetMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`MovementMixin`、`MovementTraverseMixin`
+  - **現況** Baritone 僅用於點對點尋路移動(`CustomGoalProcess`/`PathingBehavior`)，並以 7 個 Mixin 掛在 `baritone-unoptimized-fabric` 尋路與移動內部類別上；各任務透過 `Bari` 查詢尋路狀態，直接依賴多半僅為 `Goal*` 資料物件。
   - **原則** 不 fork Baritone(LGPL-3.0)，僅以外部獨立 jar 搭配執行期 Mixin 使用；未來若改為自寫尋路器，須採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。現階段不為 `Goal*` 預建抽象層，避免在確定抽換前引入與實際語意不合的介面。
-  - **待辦**
-    1. 在 `Bari` 新增只看走路尋路是否閒置的輔助方法(區分含挖掘/建造的 `Bari.busy()`)，收斂各任務重複的狀態判斷。
-    2. 以遊戲測試實測 `BlueprintPlacer` 與 `BuilderProcess` 蓋同一面純方塊城牆的耗時，視差距決定是否替無朝向要求的純方塊補上同站位批次連放，再完整移除 `BuilderProcess`、`BuilderProcessMixin` 與相關建造設定(`buildIgnoreExisting`、`breakCorrectBlockPenaltyMultiplier`)。
-    3. 待 Baritone 縮減為純尋路器後，再依剩餘尋路 Mixin 的維護成本與 Minecraft 升版壓力，決定維持官方 jar+Mixin，或改採 clean-room 自寫尋路器。
+  - **待辦** 依剩餘 7 個尋路/移動 Mixin 的維護成本與 Minecraft 升版壓力，決定維持官方 jar+Mixin，或改採 clean-room 自寫尋路器。

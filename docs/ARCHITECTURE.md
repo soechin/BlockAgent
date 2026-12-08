@@ -54,7 +54,7 @@ flowchart TD
         CTE --> Obs["Observation"]
         CTE --> TaskRunner["TaskRunner(背景任務)"]
         Reflex["Reflexes(反射)"]
-        Obs --> Core["Baritone + 原版輸入 + 共用規則(Hazards/Survival)"]
+        Obs --> Core["Baritone 尋路 + 原版輸入 + 共用規則(Hazards/Survival)"]
         TaskRunner --> Core
         Reflex --> Core
         Core --> RuleGuard["RuleGuard(最後防線 Mixin)"]
