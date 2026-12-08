@@ -146,7 +146,7 @@ stateDiagram-v2
 
 ## 7. 地形、危險與生存規則
 
-### 7.1 地形與危險(`core/Hazards`、`game/HazardScan`)
+### 7.1 地形與危險(`core/world/Hazards`、`game/scan/HazardScan`)
 
 - **站立條件**：腳格與頭格無碰撞且無液體、腳下那格有碰撞、區塊已載入。按鍵走位以此為基礎，再加移動步幅與落差檢查。
 - **浮在水面**：腳格是無碰撞的水、頭格無碰撞且無液體、區塊已載入(含踩在淺水裡)。
@@ -166,7 +166,7 @@ stateDiagram-v2
 
 - **尋路成本**：Baritone 尋路禁止穿過龍息範圍，計算路線時將相交移動設為 `COST_INF`，執行路線時也重查當下的雲。`breath_avoid` 可以從已在其中的雲向外撤離，雲內落腳成本 ×10；一旦出雲即恢復禁入。岩漿、火、凋零玫瑰、點著的營火相鄰 1 格與仙人掌前後左右成本 ×10(`BurnEdges`)。
 
-### 7.2 生存決策(`core/Survival`、`game/SurvivalScan`)
+### 7.2 生存決策(`core/Survival`、`game/scan/SurvivalScan`)
 
 - **血量門檻**(不分難度，自衛、撤退、打龍、`health_low` 共用)：
   - **停手線** = `min(14, 6 + 接下來會挨的傷害)`；**回來線** = `min(20, 停手線 + 6)`。

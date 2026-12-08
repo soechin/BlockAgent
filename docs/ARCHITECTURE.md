@@ -72,17 +72,17 @@ flowchart TD
 
 | 判斷 | 唯一出處 | 規則定義 |
 |---|---|---|
-| 安全規矩 | `game/RuleGuard`、`core/OwnershipLedger`、`core/BlockClassifier` | [SPEC.md](SPEC.md) §2 |
+| 安全規矩 | `game/world/RuleGuard`、`core/OwnershipLedger`、`core/world/BlockClassifier` | [SPEC.md](SPEC.md) §2 |
 | 怪的種類與威脅分類 | `game/combat/Threats` | `Threats.java` |
-| 戰鬥優先序與走位評分 | `core/CombatPolicy`、`core/DragonPolicy` | 各自的純邏輯 |
+| 戰鬥優先序與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |
-| 彈道與瞄準 | `core/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
+| 彈道與瞄準 | `core/combat/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
 | 挑工具 | `game/Inv` | 指定條件時共享同一套背包／快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
-| 地形與危險 | `core/Hazards`；讀世界 `game/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
-| 生存決策 | `core/Survival`；讀世界 `game/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
+| 地形與危險 | `core/world/Hazards`；讀世界 `game/scan/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
+| 生存決策 | `core/Survival`；讀世界 `game/scan/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
 
-純邏輯置於 `blockagent.core` 以 JUnit 驗證；讀世界集中於 `Scan` 類別供各子系統共用。
+純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，動作與任務依領域分置於 `game/`(`tools/`、`build/`、`scan/`、`world/`、`combat/`、`reflex/`、`tasks/`)。
 
 ---
 
