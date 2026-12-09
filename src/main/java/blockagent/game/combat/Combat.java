@@ -796,7 +796,7 @@ public final class Combat {
 			if (!(e instanceof LivingEntity mob) || e == ranged || e instanceof Creeper || !handlesPursuer(mc, mob)
 				|| !p.hasLineOfSight(e) || Math.abs(e.getY() - p.getY()) > 3) continue;
 			boolean flying = Threats.flying(e);
-			if (e instanceof Vex vex && !vex.isCharging() && !inMobReach(e, p, 0.5)) continue;
+			if (!CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex vex && vex.isCharging(), inMobReach(e, p, 0.5))) continue;
 			double speed = flying ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
 			var foe = new Footwork.Foe(mob, true, speed, agent.meleeWatch.readyIn(mob, agent.tick()));
 			int arrival = Footwork.arriveTicks(foe, p.position(), p);
@@ -957,6 +957,12 @@ public final class Combat {
 				}
 				st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
 			} else {
+				LivingEntity clearFirst = !hunting && !melee.isEmpty() ? pickWinnableMelee(mc, archers, me, melee) : null;
+				if (clearFirst != null) {
+					if (clearFirst instanceof Vex) rangedObjective = target;
+					retargetFront(clearFirst);
+					return;
+				}
 				if (!evasion.outmatched()) {
 					logOdds(me, CombatPolicy.expectedLoss(me, target.getHealth(), d, melee, exposed, true, targetArmor, targetToughness),
 						melee.size(), exposed);
@@ -982,7 +988,24 @@ public final class Combat {
 		lowerShield(mc);
 		if (summoning) tactic("press_during_summon");
 		else tactic(st == CombatPolicy.RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
+		LocalPlayer p = mc.player;
+		if (CombatPolicy.shouldDirectSprintPursuit(target instanceof Evoker, los, p.isInWater(), p.isInLava(),
+			p.onGround(), target.getY() - p.getY(), d) && evasion.tryDirectSprintToward(mc, target)) {
+			return;
+		}
 		approach(mc);
+	}
+
+	private LivingEntity pickWinnableMelee(Minecraft mc, List<LivingEntity> archers, CombatPolicy.Fighter me,
+		List<CombatPolicy.MeleeThreat> allMelee) {
+		for (LivingEntity candidate : CombatSensing.nearbyActiveMelee(mc, agent, target)) {
+			double exposedFacing = CombatSensing.rangedPressure(mc, candidate, archers, me, me.shield(), true);
+			if (CombatPolicy.shouldClearMeleeBeforeRanged(me, candidate.getHealth(), candidate.distanceTo(mc.player),
+				allMelee, exposedFacing, Inv.wornArmor(candidate), Inv.armorToughness(candidate))) {
+				return candidate;
+			}
+		}
+		return null;
 	}
 
 	private void hideFromGhast(Minecraft mc, boolean los) {

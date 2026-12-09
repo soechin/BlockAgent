@@ -410,6 +410,34 @@ public final class CombatPolicy {
 		return RangedStance.COVER;
 	}
 
+	/**
+	 * 追擊遠程怪因周圍近戰怪過多而算出 {@link RangedStance#COVER} 時，是否可改先清除貼身近戰怪(而非整群脫身)：
+	 * 面向該近戰怪、計入全部 6 格內近戰怪與側後方未擋住射手後仍符合 {@link #worthFighting} 才切過去先打。
+	 */
+	public static boolean shouldClearMeleeBeforeRanged(Fighter me, double meleeHp, double meleeDist,
+		List<MeleeThreat> allMelee, double exposedFacingMelee, int meleeArmor, double meleeToughness) {
+		return !allMelee.isEmpty()
+			&& worthFighting(me, meleeHp, meleeDist, allMelee, exposedFacingMelee, false, meleeArmor, meleeToughness);
+	}
+
+	/**
+	 * 判斷近戰威脅當下是否會主動近身攻擊：原版 26.3 {@code Vex$VexChargeAttackGoal} 僅在衝鋒中({@code isCharging})
+	 * 觸發傷害，剛召出懸停在外的惱鬼尚未主動攻擊，不應重複計為即時近戰 DPS(仍保留於停手線安全底線)。
+	 */
+	public static boolean isActiveMeleeThreat(boolean isVex, boolean vexCharging, boolean inMobReach) {
+		return !isVex || vexCharging || inMobReach;
+	}
+
+	/**
+	 * 追擊喚魔者且視線暢通、同高平地時直接朝目標衝刺逼近，略過 Baritone 非同步尋路起跑與重算延遲，
+	 * 爭取在 {@code EvokerSummonSpellGoal} 20 tick 召出惱鬼前後即切入近戰距離。
+	 */
+	public static boolean shouldDirectSprintPursuit(boolean isEvoker, boolean los, boolean inWater, boolean inLava,
+		boolean onGround, double dy, double distance) {
+		return isEvoker && los && !inWater && !inLava && onGround && Math.abs(dy) <= 1.0
+			&& distance > MELEE_REACH && distance <= 14.0;
+	}
+
 	/** 骷髏放箭後盾牌還要舉幾 tick：箭飛過來的時間再留一點餘裕，最少 8 tick。 */
 	public static int shieldHoldTicks(double distance) {
 		return Math.max(8, (int) Math.ceil(distance / ARROW_SPEED) + 4);

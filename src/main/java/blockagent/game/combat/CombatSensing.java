@@ -22,6 +22,7 @@ import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.illager.Evoker;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.EvokerFangs;
@@ -148,17 +149,39 @@ final class CombatSensing {
 		return out;
 	}
 
-	/** 6 格內、除了目前交戰目標的近戰威脅數量。 */
+	/** 6 格內、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
 	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Agent agent, LivingEntity target) {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
 		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
 			ThreatKind k = Threats.kind(e, false, p, attacker);
-			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID) {
+			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID
+				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
 				out.add(CombatPolicy.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
 			}
 		}
+		return out;
+	}
+
+	/**
+	 * 6 格內可見、當下可反擊的近戰怪(地面近戰怪或正在衝鋒/貼身的惱鬼，不含苦力怕與其他高空飛行怪)，
+	 * 依距離由近到遠排序；供追遠程怪被近戰拖累時優先評估是否先清近戰怪再回頭打遠程目標。
+	 */
+	static List<LivingEntity> nearbyActiveMelee(Minecraft mc, Agent agent, LivingEntity exclude) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<LivingEntity> out = new ArrayList<>();
+		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.MELEE_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+			if (!(e instanceof LivingEntity le) || e == exclude || e instanceof Creeper) continue;
+			if (Threats.flying(e) && !(e instanceof Vex)) continue;
+			ThreatKind k = Threats.kind(e, false, p, attacker);
+			if (e.distanceTo(p) <= Survival.MELEE_RANGE && k != ThreatKind.RANGED && k != ThreatKind.AVOID && p.hasLineOfSight(e)
+				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
+				out.add(le);
+			}
+		}
+		out.sort(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(p)));
 		return out;
 	}
 

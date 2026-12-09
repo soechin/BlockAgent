@@ -193,6 +193,25 @@ final class CombatEvasion {
 		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
 	}
 
+	/** 朝目標直線前方 0.6 與 1.2 格皆可平穩通行且無火/岩漿時直接衝刺逼近，免除 Baritone 非同步尋路起跑延遲。 */
+	boolean tryDirectSprintToward(Minecraft mc, LivingEntity target) {
+		LocalPlayer p = mc.player;
+		Vec3 flat = target.position().subtract(p.position()).multiply(1, 0, 1);
+		double len = flat.length();
+		if (len < 1e-4) return false;
+		Vec3 dir = flat.scale(1.0 / len);
+		Vec3 here = p.position();
+		for (double probe : new double[]{0.6, 1.2}) {
+			Vec3 pt = here.add(dir.scale(probe));
+			BlockPos feet = BlockPos.containing(pt.x, p.getY() + 0.1, pt.z);
+			if (!Footwork.walkable(mc.level, p, pt) || HazardScan.burnTouches(mc.level, feet)) return false;
+		}
+		owner.halt();
+		Moves.lookAt(p, target.getBoundingBox().getCenter());
+		sprintStepForward(mc);
+		return true;
+	}
+
 	/**
 	 * 照 {@link Footwork} 的判斷走一步(S9.1b)：面向目標，直接按方向鍵(倒退、側移)，不交給 Baritone(走路會轉視角)。
 	 * 每一步都退不到安全的地方(被逼到牆角、比自己快的怪)才舉盾。跳劈在空中時不動。

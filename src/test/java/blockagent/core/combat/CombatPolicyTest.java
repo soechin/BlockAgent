@@ -4,6 +4,7 @@ package blockagent.core.combat;
 import blockagent.core.Event;
 import blockagent.core.Survival;
 import blockagent.core.world.Hazards;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -582,5 +583,45 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.shouldCheckPursuer(8, 6, 9, true, true));
 		assertTrue(CombatPolicy.shouldCheckPursuer(8, 6, 9, false, false));
 		assertFalse(CombatPolicy.shouldCheckPursuer(8, 6, 9, true, false));
+	}
+
+	@Test
+	void gearedPlayerClearsNearbyMeleeBeforeDisengagingFromRanged() {
+		// 對應 group_geared：普通難度全鐵甲+石劍+盾，面對 2 骷髏(12 格 90°)與 2 殭屍(5 格)，
+		// 硬衝 12 格骷髏會超過停手線，但先清 5 格殭屍完全打得贏
+		var geared = new CombatPolicy.Fighter(20, 5, 0.625, 15, true, false, false, true,
+			CombatPolicy.Difficulty.NORMAL, 0, 8.5);
+		var twoZombies = List.of(CombatPolicy.meleeThreatOf("zombie"), CombatPolicy.meleeThreatOf("zombie"));
+		assertEquals(CombatPolicy.RangedStance.COVER,
+			CombatPolicy.rangedStance(geared, 12, false, false, 20, twoZombies, 1.0, 2.0));
+		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 1.0, 0, 0));
+		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 2.0, 0, 0));
+		// 空手(group_cover / ring_unarmed)連近戰也打不贏，仍直接脫身
+		var unarmed = new CombatPolicy.Fighter(20, 1, 0.25, 0, false, false, false, false,
+			CombatPolicy.Difficulty.NORMAL, 0, 14.0);
+		assertFalse(CombatPolicy.shouldClearMeleeBeforeRanged(unarmed, 20, 5, twoZombies, 2.0, 0, 0));
+	}
+
+	@Test
+	void evokerPursuitIgnoresPassiveHoveringVexAndSprintsOnClearGround() {
+		assertFalse(CombatPolicy.isActiveMeleeThreat(true, false, false));
+		assertTrue(CombatPolicy.isActiveMeleeThreat(true, true, false));
+		assertTrue(CombatPolicy.isActiveMeleeThreat(true, false, true));
+		assertTrue(CombatPolicy.isActiveMeleeThreat(false, false, false));
+		assertTrue(CombatPolicy.shouldDirectSprintPursuit(true, true, false, false, true, 0.0, 8.0));
+		assertFalse(CombatPolicy.shouldDirectSprintPursuit(true, true, false, false, true, 0.0, 2.8));
+		assertFalse(CombatPolicy.shouldDirectSprintPursuit(true, false, false, false, true, 0.0, 8.0));
+		assertFalse(CombatPolicy.shouldDirectSprintPursuit(false, true, false, false, true, 0.0, 8.0));
+		assertFalse(CombatPolicy.shouldDirectSprintPursuit(true, true, true, false, true, 0.0, 8.0));
+		// 滿血鑽石裝追喚魔者遇到 2 隻衝鋒惱鬼時，硬追喚魔者算 COVER，但先清 14 血惱鬼打得贏；殘血則脫身
+		var diamond = new CombatPolicy.Fighter(20, 7, 0.625, 20, true, false, false, true,
+			CombatPolicy.Difficulty.NORMAL, 8, 14.0);
+		var twoVex = List.of(CombatPolicy.meleeThreatOf("vex"), CombatPolicy.meleeThreatOf("vex"));
+		assertEquals(CombatPolicy.RangedStance.COVER,
+			CombatPolicy.rangedStance(diamond, 5, false, false, 24, twoVex, 1.0, 1.0));
+		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(diamond, 14, 3, twoVex, 1.0, 0, 0));
+		var hurtDiamond = new CombatPolicy.Fighter(15, 7, 0.625, 20, true, false, false, true,
+			CombatPolicy.Difficulty.NORMAL, 8, 14.0);
+		assertFalse(CombatPolicy.shouldClearMeleeBeforeRanged(hurtDiamond, 14, 3, twoVex, 1.0, 0, 0));
 	}
 }
