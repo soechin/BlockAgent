@@ -17,6 +17,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -377,7 +378,7 @@ public final class HarvestTask extends Task {
 			}
 			case COLLECT -> {
 				waitTicks++;
-				if (collected()) finishOne();
+				if (collected(mc)) finishOne();
 				else chaseDrop(mc);
 			}
 			case REPLANT -> replant(mc);
@@ -466,12 +467,12 @@ public final class HarvestTask extends Task {
 		route.go(mc, new GoalComposite(sides.toArray(Goal[]::new)), base());
 	}
 
-	private boolean collected() {
+	private boolean collected(Minecraft mc) {
 		boolean columnGone = true;
 		if (target().way() == Way.COLUMN) {
 			for (int i = 0; i < columnHeight && columnGone; i++) columnGone = !level.getBlockState(cur().above(i)).is(harvestedCrop);
 		}
-		boolean itemsNear = !level.getEntitiesOfClass(ItemEntity.class, dropArea()).isEmpty();
+		boolean itemsNear = !Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true).isEmpty();
 		return pickupDone(waitTicks, target().way() == Way.BREAK ? BREAK_PICKUP_TICKS : SIDE_PICKUP_MAX_TICKS, columnGone, itemsNear);
 	}
 
@@ -489,7 +490,7 @@ public final class HarvestTask extends Task {
 	private void chaseDrop(Minecraft mc) {
 		if (waitTicks <= ITEM_PICKUP_DELAY_TICKS) return;
 		ItemEntity nearest = null;
-		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, dropArea())) {
+		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true)) {
 			if (nearest == null || e.distanceToSqr(mc.player) < nearest.distanceToSqr(mc.player)) nearest = e;
 		}
 		if (nearest == null || Bari.busy() && nearest.blockPosition().equals(chasing)) return;

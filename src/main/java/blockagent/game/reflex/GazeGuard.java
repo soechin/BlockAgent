@@ -3,6 +3,7 @@ package blockagent.game.reflex;
 import blockagent.core.combat.Gaze;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enderman;
@@ -41,7 +42,7 @@ public final class GazeGuard {
 			return;
 		}
 		List<Gaze.Eye> eyes = new ArrayList<>();
-		for (Enderman e : p.level().getEntitiesOfClass(Enderman.class, p.getBoundingBox().inflate(RANGE))) {
+		for (Enderman e : Sense.live(p.level(), Enderman.class, p.getBoundingBox().inflate(RANGE), _ -> true)) {
 			if (e.isCreepy() || !e.isAlive() || e.distanceToSqr(p) > RANGE * RANGE) continue;
 			eyes.add(new Gaze.Eye(e.getX() - p.getX(), e.getEyeY() - p.getEyeY(), e.getZ() - p.getZ()));
 		}

@@ -14,6 +14,7 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;
 import blockagent.mixin.FishingHookAccessor;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
@@ -290,8 +291,7 @@ public final class FishTask extends Task {
 	/** 走過去撿起剛釣上來、停在浮標附近的物品。 */
 	private void fetchCatch(Minecraft mc) {
 		var p = mc.player;
-		var items = mc.level.getEntities(p, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6),
-			e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= inPhase() + 5);
+		var items = Sense.now(mc).in(p, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6), e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= inPhase() + 5);
 		if (items.isEmpty()) return;
 		var item = items.getFirst();
 		if (!Bari.busy()) path(new baritone.api.pathing.goals.GoalNear(item.blockPosition(), 0));

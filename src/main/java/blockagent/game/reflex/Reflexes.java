@@ -10,12 +10,13 @@ import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.combat.Threats;
+import blockagent.game.scan.Threats;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -282,7 +283,7 @@ public final class Reflexes {
 	static List<Entity> hostiles(Minecraft mc, Agent agent, double r) {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
-		return mc.level.getEntities(p, p.getBoundingBox().inflate(r), e -> Threats.isThreat(e, p, attacker));
+		return Sense.now(mc).around(r, e -> Threats.isThreat(e, p, attacker));
 	}
 
 	/** 創造(或旁觀)模式不會受傷也不會餓：只留脫困，其他反射都不觸發(S9.1a)。 */

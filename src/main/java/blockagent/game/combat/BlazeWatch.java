@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.Sense;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.monster.Blaze;
@@ -34,7 +36,7 @@ public final class BlazeWatch {
 			return;
 		}
 		Set<Integer> present = new HashSet<>();
-		for (Blaze b : mc.level.getEntitiesOfClass(Blaze.class, p.getBoundingBox().inflate(RANGE), Blaze::isAlive)) {
+		for (Blaze b : Sense.now(mc).around(Blaze.class, RANGE, Blaze::isAlive)) {
 			int id = b.getId();
 			present.add(id);
 			if (b.isOnFire()) {

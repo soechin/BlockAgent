@@ -9,6 +9,8 @@ import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.mixin.SpellcasterIllagerAccessor;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -61,17 +63,15 @@ final class CombatSensing {
 		Combat.Threat best = null;
 		double bestD = Double.MAX_VALUE;
 		double bestHp = Double.MAX_VALUE;
-		List<Entity> candidates = new ArrayList<>(mc.level.getEntities(p, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE),
-			e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
+		List<Entity> candidates = new ArrayList<>(Sense.now(mc).around(Combat.TRIGGER_RANGE, e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
 		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
-			e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
+		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
 			if (!candidates.contains(e)) candidates.add(e);
 		}
 		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應
 		Set<Entity> shootingAtMe = new HashSet<>();
-		for (Entity pr : mc.level.getEntities(p, p.getBoundingBox().inflate(24), x -> x instanceof Projectile && x.isAlive())) {
+		for (Entity pr : Sense.now(mc).around(24, x -> x instanceof Projectile && x.isAlive())) {
 			Entity owner = ((Projectile) pr).getOwner();
 			if (owner == null || owner == p) continue;
 			if (pr instanceof ShulkerBullet
@@ -154,7 +154,7 @@ final class CombatSensing {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), e -> Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(6, e -> Threats.isThreat(e, p, attacker))) {
 			ThreatKind k = Threats.kind(e, false, p, attacker);
 			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID
 				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
@@ -172,7 +172,7 @@ final class CombatSensing {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<LivingEntity> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.MELEE_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(Survival.MELEE_RANGE, x -> Threats.isThreat(x, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || e == exclude || e instanceof Creeper) continue;
 			if (Threats.flying(e) && !(e instanceof Vex)) continue;
 			ThreatKind k = Threats.kind(e, false, p, attacker);
@@ -190,7 +190,7 @@ final class CombatSensing {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<Entity> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(range), e -> e == target || Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(range, e -> e == target || Threats.isThreat(e, p, attacker))) {
 			if (e.isAlive() && e.distanceTo(p) <= range) out.add(e);
 		}
 		return out;
@@ -228,7 +228,7 @@ final class CombatSensing {
 		LocalPlayer p = mc.player;
 		Creeper nearest = null;
 		double best = Double.MAX_VALUE;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(2 * Hazards.CHARGED_CREEPER_POWER), x -> x instanceof Creeper c
+		for (Entity e : Sense.now(mc).around(2 * Hazards.CHARGED_CREEPER_POWER, x -> x instanceof Creeper c
 			&& c.isAlive() && c.getSwellDir() > 0)) {
 			Creeper c = (Creeper) e;
 			double distance = e.distanceTo(p);

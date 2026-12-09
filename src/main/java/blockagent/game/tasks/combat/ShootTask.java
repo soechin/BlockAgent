@@ -13,6 +13,7 @@ import blockagent.game.world.RuleGuard;
 import blockagent.game.UseKey;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -512,7 +513,7 @@ public final class ShootTask extends Task {
 			}
 		}
 		before.clear();
-		for (Projectile e : mc.level.getEntitiesOfClass(Projectile.class, p.getBoundingBox().inflate(RANGE))) before.add(e.getId());
+		for (Projectile e : Sense.now(mc).around(Projectile.class, RANGE, _ -> true)) before.add(e.getId());
 		targetHurt = target instanceof LivingEntity le ? le.hurtTime : 0;
 		return true;
 	}
@@ -532,7 +533,7 @@ public final class ShootTask extends Task {
 	private void track(Minecraft mc, LocalPlayer p) {
 		if (target instanceof LivingEntity le && le.hurtTime > targetHurt) targetHurt = 99;
 		if (flying == null) {
-			for (Projectile e : mc.level.getEntitiesOfClass(Projectile.class, p.getBoundingBox().inflate(8))) {
+			for (Projectile e : Sense.now(mc).around(Projectile.class, 8, _ -> true)) {
 				if (!before.contains(e.getId()) && e.getOwner() == p) {
 					flying = e;
 					break;
@@ -576,7 +577,7 @@ public final class ShootTask extends Task {
 		boolean hitTarget = targetHit();
 		Entity hitOther = null;
 		if (!hitTarget) {
-			for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(1.5))) {
+			for (LivingEntity e : Sense.now(mc).in(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(1.5), _ -> true)) {
 				if (e != p && e.hurtTime >= 8) {
 					hitOther = e;
 					break;
@@ -597,7 +598,7 @@ public final class ShootTask extends Task {
 		if (item instanceof ThrowablePotionItem) {
 			splash = Fmt.pos(BlockPos.containing(flyingLast));
 			Set<String> types = new LinkedHashSet<>();
-			for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(RuleGuard.POTION_AREA_RADIUS, RuleGuard.POTION_AREA_HEIGHT, RuleGuard.POTION_AREA_RADIUS))) {
+			for (LivingEntity e : Sense.now(mc).in(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(RuleGuard.POTION_AREA_RADIUS, RuleGuard.POTION_AREA_HEIGHT, RuleGuard.POTION_AREA_RADIUS), _ -> true)) {
 				if (e.position().distanceTo(flyingLast) < RuleGuard.POTION_AREA_RADIUS) types.add(e == p ? "self" : BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath());
 			}
 			affected = types.isEmpty() ? "none" : String.join(",", types);

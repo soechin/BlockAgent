@@ -3,6 +3,8 @@ package blockagent.game.combat;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.UseKey;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
@@ -109,7 +111,7 @@ public final class ShieldGuard {
 			return false;
 		}
 		double bestDraw = Double.MAX_VALUE;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(DRAW_RANGE), ShieldGuard::drawingShooter)) {
+		for (Entity e : Sense.now(mc).around(DRAW_RANGE, ShieldGuard::drawingShooter)) {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
 			if (d > DRAW_RANGE || le.getTicksUsingItem() < DRAW_TICKS || !p.hasLineOfSight(e)) continue;
@@ -127,7 +129,7 @@ public final class ShieldGuard {
 			}
 		}
 		AABB me = p.getBoundingBox().inflate(0.5);
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(PROJECTILE_RANGE), ShieldGuard::blockable)) {
+		for (Entity e : Sense.now(mc).around(PROJECTILE_RANGE, ShieldGuard::blockable)) {
 			if (((Projectile) e).getOwner() == p) continue;
 			int eta = eta(e, me);
 			if (eta < 0) continue;
@@ -157,7 +159,7 @@ public final class ShieldGuard {
 		var agent = blockagent.game.Agent.get();
 		if (agent != null) {
 			int soonest = Integer.MAX_VALUE;
-			for (Blaze b : mc.level.getEntitiesOfClass(Blaze.class, p.getBoundingBox().inflate(BlazeWatch.RANGE), Blaze::isAlive)) {
+			for (Blaze b : Sense.now(mc).around(Blaze.class, BlazeWatch.RANGE, Blaze::isAlive)) {
 				if (b.distanceToSqr(p) < BLAZE_FIREBALL_MIN_DIST_SQR || !agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
 				// 熄火瞬間最後一發小火球可能仍在空中或同步延遲，多留 4 tick 緩衝
 				holdUntil = Math.max(holdUntil, now + 4);
@@ -346,7 +348,7 @@ public final class ShieldGuard {
 	public static boolean incomingProjectile(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		AABB target = player.getBoundingBox().inflate(0.5);
-		for (Entity projectile : mc.level.getEntities(player, player.getBoundingBox().inflate(PROJECTILE_RANGE), ShieldGuard::blockable)) {
+		for (Entity projectile : Sense.now(mc).around(PROJECTILE_RANGE, ShieldGuard::blockable)) {
 			if (((Projectile) projectile).getOwner() != player && eta(projectile, target) >= 0) return true;
 		}
 		return false;
@@ -419,7 +421,7 @@ public final class ShieldGuard {
 		if (faceAt == null) return true;
 		double faceDx = faceAt.x - p.getX(), faceDz = faceAt.z - p.getZ();
 		List<double[]> offsets = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(DRAW_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(DRAW_RANGE, x -> Threats.isThreat(x, p, attacker))) {
 			if (e.distanceTo(p) > DRAW_RANGE || Threats.kind(e, false, p, attacker) != ThreatKind.RANGED || !p.hasLineOfSight(e)) continue;
 			if (!Threats.shieldBlocks(e)) return false;
 			offsets.add(new double[]{e.getX() - p.getX(), e.getZ() - p.getZ()});

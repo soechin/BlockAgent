@@ -5,7 +5,7 @@ import blockagent.game.world.RuleGuard;
 import blockagent.game.Inv;
 
 import blockagent.game.combat.Combat;
-import blockagent.game.combat.Threats;
+import blockagent.game.scan.Threats;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;

@@ -18,6 +18,7 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -478,7 +479,7 @@ public final class BuildTask extends Task {
 		if (collectTicks++ > COLLECT_TICKS) return true;
 		var area = new net.minecraft.world.phys.AABB(net.minecraft.world.phys.Vec3.atLowerCornerOf(origin),
 			net.minecraft.world.phys.Vec3.atLowerCornerOf(origin.offset(sx, sy, sz))).inflate(4);
-		var items = mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area);
+		var items = Sense.now(mc).in(net.minecraft.world.entity.item.ItemEntity.class, area, _ -> true);
 		if (items.isEmpty()) return true;
 		if (collectTicks % 20 == 1) {
 			var player = mc.player;

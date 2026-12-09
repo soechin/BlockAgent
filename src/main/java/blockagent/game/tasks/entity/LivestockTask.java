@@ -16,6 +16,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -174,7 +175,7 @@ public final class LivestockTask extends Task {
 	/** 圍欄裡這種、不受保護的動物(寵物等交給守門員判斷的一律不算)。 */
 	public static Census census(Minecraft mc, String type, HerdTask.Pen pen) {
 		List<Animal> adults = new ArrayList<>(), babies = new ArrayList<>(), shearable = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(mc.player, penArea(pen), x -> x.isAlive() && typeId(x).equals(type))) {
+		for (Entity e : Sense.now(mc).in(mc.player, penArea(pen), x -> x.isAlive() && typeId(x).equals(type))) {
 			if (!(e instanceof Animal a) || RuleGuard.isProtectedEntity(e) || !HerdTask.penned(e, pen)) continue;
 			if (a.isBaby()) {
 				babies.add(a);
@@ -190,7 +191,7 @@ public final class LivestockTask extends Task {
 	/** 圍欄裡所有動物的 ID(不分種類；算有沒有趁開門跑出去)。 */
 	public static Set<Integer> animalsInside(Minecraft mc, HerdTask.Pen pen) {
 		Set<Integer> ids = new HashSet<>();
-		for (Entity e : mc.level.getEntities(mc.player, penArea(pen), x -> x instanceof Animal && x.isAlive() && HerdTask.penned(x, pen))) {
+		for (Entity e : Sense.now(mc).in(mc.player, penArea(pen), x -> x instanceof Animal && x.isAlive() && HerdTask.penned(x, pen))) {
 			ids.add(e.getId());
 		}
 		return ids;
@@ -331,8 +332,7 @@ public final class LivestockTask extends Task {
 	private boolean waitGateClear(Minecraft mc, BlockPos g) {
 		if (gateWaitTicks >= GATE_WAIT_MAX_TICKS) return false;
 		double cx = g.getX() + 0.5, cz = g.getZ() + 0.5;
-		boolean crowded = !level.getEntities(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE),
-			e -> e instanceof Animal && e.isAlive() && HerdTask.penned(e, pen)
+		boolean crowded = !Sense.now(mc).in(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE), e -> e instanceof Animal && e.isAlive() && HerdTask.penned(e, pen)
 				&& Math.hypot(e.getX() - cx, e.getZ() - cz) < GATE_CLEAR_DISTANCE).isEmpty();
 		if (!crowded) return false;
 		// 等待是刻意的：別讓脫困反射當成卡住
@@ -519,8 +519,7 @@ public final class LivestockTask extends Task {
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		float cd = p.getAttackStrengthScale(0);
 		boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
-		boolean crowded = sword && !level.getEntities(target, target.getBoundingBox().inflate(SWEEP_XZ + SWEEP_MARGIN, SWEEP_Y + SWEEP_MARGIN, SWEEP_XZ + SWEEP_MARGIN),
-			e -> e != p && e instanceof LivingEntity && e.isAlive()).isEmpty();
+		boolean crowded = sword && !Sense.now(mc).in(target, target.getBoundingBox().inflate(SWEEP_XZ + SWEEP_MARGIN, SWEEP_Y + SWEEP_MARGIN, SWEEP_XZ + SWEEP_MARGIN), e -> e != p && e instanceof LivingEntity && e.isAlive()).isEmpty();
 		if (crowded) {
 			if (jumpedForCrit && !p.onGround()) {
 				// 掉進水槽或抓到梯子時 fallDistance 歸零等不到暴擊；人不在地上不會橫掃，直接砍

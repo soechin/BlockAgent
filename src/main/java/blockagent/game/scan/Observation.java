@@ -34,7 +34,6 @@ import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import blockagent.game.combat.Combat;
-import blockagent.game.combat.Threats;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.attribute.BedRule;
@@ -243,7 +242,7 @@ public final class Observation {
 		LocalPlayer p = mc.player;
 		Entity attacker = attacker(mc);
 		int hostiles = 0;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(24), e -> Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(24, e -> Threats.isThreat(e, p, attacker))) {
 			if (e.distanceTo(p) <= 24) hostiles++;
 		}
 		// 血還沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)就算 hp_low
@@ -578,7 +577,7 @@ public final class Observation {
 		List<ItemFrame> frames = new ArrayList<>();
 		AABB box = p.getBoundingBox().inflate(radius);
 		Entity attacker = attacker(mc);
-		for (Entity e : mc.level.getEntities(p, box, e -> !(e instanceof AbstractClientPlayer) && e.isAlive())) {
+		for (Entity e : Sense.now(mc).in(p, box, e -> !(e instanceof AbstractClientPlayer) && e.isAlive())) {
 			if (e instanceof ItemFrame frame) {
 				if (!frame.getItem().isEmpty()) frames.add(frame);
 				continue;
@@ -598,7 +597,7 @@ public final class Observation {
 			String kind = Threats.isThreat(e, p, attacker) ? "hostile"
 				: e instanceof Enemy ? "neutral"
 				: e.getType().getCategory() == MobCategory.MONSTER ? "hostile"
-				: RuleGuard.isProtectedEntity(e) ? "protected" : "passive";
+				: Threats.isProtectedEntity(e) ? "protected" : "passive";
 			byKind.get(kind).add(e);
 		}
 		sb.append("\nmobs");
@@ -755,7 +754,7 @@ public final class Observation {
 			}
 		}
 		if (o.isSwinging()) {
-			for (Entity e : mc.level.getEntities(o, o.getBoundingBox().inflate(4), e -> e instanceof LivingEntity le && le.hurtTime > 0 && !(e instanceof AbstractClientPlayer))) {
+			for (Entity e : Sense.now(mc).in(o, o.getBoundingBox().inflate(4), e -> e instanceof LivingEntity le && le.hurtTime > 0 && !(e instanceof AbstractClientPlayer))) {
 				acts.add("fighting:" + Fmt.entityId(e));
 				break;
 			}
@@ -911,7 +910,7 @@ public final class Observation {
 		if (t % 20 == 0) {
 			Set<Integer> now = new HashSet<>();
 			Entity attacker = attacker(mc);
-			for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(16), e -> Threats.isThreat(e, p, attacker))) {
+			for (Entity e : Sense.now(mc).around(16, e -> Threats.isThreat(e, p, attacker))) {
 				now.add(e.getId());
 				if (!reportedHostiles.contains(e.getId())) {
 					agent.events.add(new Event("hostile_near", Event.Level.BATCH,

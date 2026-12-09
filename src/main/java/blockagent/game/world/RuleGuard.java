@@ -14,6 +14,8 @@ import blockagent.core.world.Hazards;
 import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.Task;
 import blockagent.mcp.ErrorCode;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -22,9 +24,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Leashable;
-import net.minecraft.world.entity.MobCategory;
-import net.minecraft.world.entity.OwnableEntity;
-import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.npc.villager.AbstractVillager;
@@ -331,12 +330,9 @@ public final class RuleGuard {
 
 	// ---- 生物(S7.7) ----
 
+	/** 玩家、寵物、村民不能傷害；判斷在 {@link Threats#isProtectedEntity}。 */
 	public static boolean isProtectedEntity(Entity e) {
-		if (e instanceof Player) return true;
-		if (e instanceof OwnableEntity o && o.getOwnerReference() != null) return true;
-		// 原版駱駝的 isTamed() 永遠是 true，連枯骸騎的駱駝屍殼也是；怪物類(駱駝屍殼、殭屍馬)沒有主人就不算寵物
-		if (e instanceof AbstractHorse h && h.isTamed() && e.getType().getCategory() != MobCategory.MONSTER) return true;
-		return e instanceof AbstractVillager;
+		return Threats.isProtectedEntity(e);
 	}
 
 	public static String describe(Entity e) {
@@ -384,7 +380,7 @@ public final class RuleGuard {
 	/** 劍的橫掃範圍(原版 Player.doSweepAttack：目標碰撞箱往旁邊放大 1 格、上下 0.25 格)內的受保護生物(M14)。 */
 	public static Entity protectedNearTarget(Player attacker, Entity target) {
 		var area = target.getBoundingBox().inflate(1.0, 0.25, 1.0);
-		for (Entity e : attacker.level().getEntities(target, area, e -> e != attacker && isProtectedEntity(e))) return e;
+		for (Entity e : Sense.live(attacker.level(), target, area, e -> e != attacker && isProtectedEntity(e))) return e;
 		return null;
 	}
 
@@ -395,7 +391,7 @@ public final class RuleGuard {
 		Vec3 from = mc.player.getEyePosition();
 		Vec3 to = target.getBoundingBox().getCenter();
 		AABB area = new AABB(from, to).inflate(1.5);
-		List<Entity> list = mc.level.getEntities(mc.player, area, e -> e != target && isProtectedEntity(e));
+		List<Entity> list = Sense.live(mc.level, mc.player, area, e -> e != target && isProtectedEntity(e));
 		for (Entity e : list) {
 			AABB box = e.getBoundingBox().inflate(0.6);
 			if (box.contains(from) || box.clip(from, to).isPresent()) return e;
@@ -436,7 +432,7 @@ public final class RuleGuard {
 		if (p.getBoundingBox().intersects(area) && p.position().distanceToSqr(impact) < radius * radius) {
 			return Verdict.deny(ErrorCode.INVALID_ARGUMENT, "you would be inside the harmful potion's area", "step back or aim farther");
 		}
-		for (Entity e : p.level().getEntities(p, area, RuleGuard::isProtectedEntity)) {
+		for (Entity e : Sense.live(p.level(), p, area, RuleGuard::isProtectedEntity)) {
 			if (e.position().distanceToSqr(impact) < radius * radius) {
 				return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(e) + " is within the harmful potion's area",
 					"aim where no player, pet or villager is close");
@@ -478,7 +474,7 @@ public final class RuleGuard {
 	public Verdict crystalBlastSpares(Player shooter, EndCrystal crystal) {
 		Level level = crystal.level();
 		Vec3 center = crystal.position();
-		for (Entity e : level.getEntities(crystal, new AABB(center, center).inflate(CRYSTAL_HURT_RADIUS + 1), RuleGuard::isProtectedEntity)) {
+		for (Entity e : Sense.live(level, crystal, new AABB(center, center).inflate(CRYSTAL_HURT_RADIUS + 1), RuleGuard::isProtectedEntity)) {
 			if (e != shooter && Hazards.explosionTouches(Hazards.CRYSTAL_POWER, e.position().distanceTo(center))) {
 				return Verdict.deny(ErrorCode.RULE_PROTECTED_ENTITY, describe(e) + " is within the crystal explosion",
 					"wait until they move away");

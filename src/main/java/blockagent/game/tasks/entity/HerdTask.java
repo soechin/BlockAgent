@@ -17,6 +17,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -244,7 +245,7 @@ public final class HerdTask extends Task {
 		Map<String, Integer> skipped = new TreeMap<>();
 		AABB area = p.getBoundingBox().inflate(SEARCH_RANGE).minmax(new AABB(pen.area().minX(), pen.area().minY(), pen.area().minZ(),
 			pen.area().maxX() + 1, pen.area().maxY() + 1, pen.area().maxZ() + 1).inflate(Leashable.LEASH_TOO_FAR_DIST));
-		for (Entity e : mc.level.getEntities(p, area, x -> x.isAlive() && typeId(x).equals(type))) {
+		for (Entity e : Sense.now(mc).in(p, area, x -> x.isAlive() && typeId(x).equals(type))) {
 			boolean near = e.distanceTo(p) <= SEARCH_RANGE;
 			if (!(e instanceof Animal) || RuleGuard.isProtectedEntity(e)) {
 				if (near) skipped.merge(e instanceof Animal ? "pet" : "not_animal", 1, Integer::sum);
@@ -895,7 +896,7 @@ public final class HerdTask extends Task {
 	private void collect(Minecraft mc) {
 		HerdPlan.Pen b = pen.area();
 		AABB box = new AABB(b.minX(), b.minY() - 1, b.minZ(), b.maxX() + 1, b.maxY() + 2, b.maxZ() + 1).inflate(1);
-		ItemEntity lead = mc.level.getEntitiesOfClass(ItemEntity.class, box, i -> i.isAlive() && i.getItem().is(Items.LEAD)).stream()
+		ItemEntity lead = Sense.now(mc).in(ItemEntity.class, box, i -> i.isAlive() && i.getItem().is(Items.LEAD)).stream()
 			.min(Comparator.comparingDouble(i -> i.distanceTo(mc.player))).orElse(null);
 		if (lead == null || phaseTicks > COLLECT_MAX_TICKS || !walk(lead.blockPosition(), 0)) {
 			enter(pen.gate() != null ? Phase.EXIT : Phase.PICK);

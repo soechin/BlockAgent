@@ -29,6 +29,7 @@ import blockagent.mcp.AiPresence;
 import blockagent.mcp.McpServer;
 import blockagent.mcp.RuntimeFile;
 import blockagent.mcp.ToolRegistry;
+import blockagent.game.scan.Sense;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -715,6 +716,16 @@ public final class Agent {
 		if (pendingDisconnect) finishDisconnect();
 		control.tick(mc);
 		if (mc.player == null || mc.level == null) return;
+		// 這個 tick 的反射、任務、觀察共用同一份世界快照
+		Sense.beginTick();
+		try {
+			tickInWorld(mc);
+		} finally {
+			Sense.endTick();
+		}
+	}
+
+	private void tickInWorld(Minecraft mc) {
 		tracker.tick(mc);
 		archery.tick(mc.level, tick);
 		// 暫停、待命時使用者自己放的方塊也要定期存檔(M5)

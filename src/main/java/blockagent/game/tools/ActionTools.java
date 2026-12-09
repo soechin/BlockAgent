@@ -258,7 +258,7 @@ final class ActionTools {
 					if (!(e instanceof LivingEntity mob) || !mob.isAlive()) return entityNotFound(target, 48);
 					var verdict = a.guard.canAttack(mob);
 					if (!verdict.allowed()) return ToolResult.error(verdict.code(), Kv.of().put("target", target), verdict.reason(), verdict.hint());
-					if (mob instanceof net.minecraft.world.entity.animal.Animal && !blockagent.game.combat.Threats.isHostileType(mob)) {
+					if (mob instanceof net.minecraft.world.entity.animal.Animal && !blockagent.game.scan.Threats.isHostileType(mob)) {
 						ToolResult penned = EntityTools.useLivestock(mc, mob, "cull");
 						if (penned != null) return penned;
 					}

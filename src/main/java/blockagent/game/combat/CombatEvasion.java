@@ -15,6 +15,8 @@ import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.tasks.Moves;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -526,7 +528,7 @@ final class CombatEvasion {
 	boolean dodgeUnblockable(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		List<LivingEntity> lasers = new ArrayList<>();
-		for (Guardian g : mc.level.getEntitiesOfClass(Guardian.class, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE), Guardian::isAlive)) {
+		for (Guardian g : Sense.now(mc).around(Guardian.class, Combat.TRIGGER_RANGE, Guardian::isAlive)) {
 			if (g.getActiveAttackTarget() == p && p.hasLineOfSight(g)) lasers.add(g);
 		}
 		if (!lasers.isEmpty()) {
@@ -547,11 +549,9 @@ final class CombatEvasion {
 		// 尖牙在開始動畫後約 8 tick 咬一次。同步剛到或動畫過半以前都視為有風險。
 		AABB body = p.getBoundingBox();
 		Vec3 velocity = p.getDeltaMovement().multiply(1, 0, 1);
-		List<EvokerFangs> fangs = mc.level.getEntitiesOfClass(EvokerFangs.class, body.inflate(4),
-			fang -> fang.getAnimationProgress(0f) < 0.5f);
+		List<EvokerFangs> fangs = Sense.now(mc).in(EvokerFangs.class, body.inflate(4), fang -> fang.getAnimationProgress(0f) < 0.5f);
 		// 近距離尖牙會在施法者 1.5/2.5 格形成兩圈，生成前先為自己留出空間。
-		Evoker caster = fangs.isEmpty() ? mc.level.getEntitiesOfClass(Evoker.class, body.inflate(3.2),
-			ev -> ev.isAlive() && ev.distanceTo(p) < 3.2 && p.hasLineOfSight(ev) && CombatSensing.evokerSpell(ev) == FANGS)
+		Evoker caster = fangs.isEmpty() ? Sense.now(mc).in(Evoker.class, body.inflate(3.2), ev -> ev.isAlive() && ev.distanceTo(p) < 3.2 && p.hasLineOfSight(ev) && CombatSensing.evokerSpell(ev) == FANGS)
 			.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null) : null;
 		if (caster == null && !CombatSensing.fangsHit(fangs, body.inflate(0.2, 0, 0.2).expandTowards(velocity.scale(3)))) return false;
 

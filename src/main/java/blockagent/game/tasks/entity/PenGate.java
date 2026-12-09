@@ -2,6 +2,7 @@ package blockagent.game.tasks.entity;
 
 
 import blockagent.game.tasks.Moves;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -43,7 +44,7 @@ public final class PenGate {
 
 	/** 有活著的動物擋在關上後的門板上。 */
 	public static boolean panelBlocked(Minecraft mc, BlockPos g) {
-		return !mc.level.getEntities(mc.player, closedPanel(mc.level, g), e -> e instanceof Animal && e.isAlive()).isEmpty();
+		return !Sense.now(mc).in(mc.player, closedPanel(mc.level, g), e -> e instanceof Animal && e.isAlive()).isEmpty();
 	}
 
 	/** 身體還碰到門那一格：在這裡關門會把自己卡在門裡，Baritone 也不會開自己腳下的門。 */

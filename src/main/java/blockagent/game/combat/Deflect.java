@@ -4,6 +4,7 @@ import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.tasks.Moves;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -40,7 +41,7 @@ public final class Deflect {
 		RuleGuard guard = agent.guard;
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(6), Deflect::hittable)) {
+		for (Entity e : Sense.now(mc).around(6, Deflect::hittable)) {
 			if (((Projectile) e).getOwner() == p) continue;
 			Vec3 toMe = p.getEyePosition().subtract(e.position());
 			if (!(e instanceof ShulkerBullet) && e.getDeltaMovement().dot(toMe) <= 0) continue;

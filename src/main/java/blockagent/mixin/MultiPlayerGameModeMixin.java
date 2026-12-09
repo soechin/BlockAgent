@@ -4,6 +4,7 @@ import blockagent.game.Agent;
 import blockagent.game.tasks.Task;
 import blockagent.game.world.BucketUse;
 import blockagent.game.world.RuleGuard;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
@@ -300,7 +301,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (a == null || !a.guard.active() || mc.player == null || mc.level == null) return;
 		Vec3 from = mc.player.getEyePosition();
 		Vec3 to = from.add(mc.player.getLookAngle().scale(7));
-		for (Entity e : mc.level.getEntities(mc.player, new AABB(from, to).inflate(1.5), RuleGuard::isProtectedEntity)) {
+		for (Entity e : Sense.live(mc.level, mc.player, new AABB(from, to).inflate(1.5), RuleGuard::isProtectedEntity)) {
 			if (e.getBoundingBox().inflate(0.6).clip(from, to).isPresent()) {
 				a.guard.reportBlocked("spear_thrust", new RuleGuard.Verdict(false, blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
 					"protected " + RuleGuard.describe(e) + " is in the thrust range"));

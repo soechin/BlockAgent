@@ -9,7 +9,6 @@ import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.ShieldGuard;
-import blockagent.game.combat.Threats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
@@ -22,7 +21,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.cubemob.AbstractCubeMob;
 import net.minecraft.world.food.FoodProperties;
@@ -54,11 +52,8 @@ public final class SurvivalScan {
 	/** 鐵傀儡在這個距離內算跑不掉：牠走得慢，但打中會把人往上擊飛(遊戲測試：貼身脫身 2.5 秒被打死，2026-11-30)。 */
 	private static final double GOLEM_LAUNCH_RANGE = 4;
 
-	private static long cachedTick = Long.MIN_VALUE;
-	private static Entity cachedPlayer;
-	private static double cachedStop;
-	private static Boolean cachedOutrun;
-	private static LivingEntity cachedOutrunChaser;
+	private static final WorldSnapshot.Key<Double> STOP_HP = new WorldSnapshot.Key<>();
+	private static final WorldSnapshot.Key<LivingEntity> OUTRUN_CHASER = new WorldSnapshot.Key<>();
 
 	public static CombatPolicy.Difficulty difficulty(LocalPlayer p) {
 		return switch (p.level().getLevelData().getDifficulty()) {
@@ -74,26 +69,17 @@ public final class SurvivalScan {
 		return p.getHealth() + p.getAbsorptionAmount();
 	}
 
-	private static void refresh(Minecraft mc, Agent agent) {
-		long now = agent.tick();
-		if (now == cachedTick && cachedPlayer == mc.player) return;
-		cachedTick = now;
-		cachedPlayer = mc.player;
-		cachedOutrun = null;
-		cachedOutrunChaser = null;
-		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
-		Survival.Protection prot = Inv.wornProtection(p);
-		boolean shieldBlocks = shieldBlocksRanged(mc, attacker);
-		double incomingFall = HazardScan.predictedLevitationFallDamage(p);
-		cachedStop = Survival.stopHp(difficulty(p), Inv.wornArmor(p), Inv.armorToughness(p), prot,
-			foes(mc, attacker), dragonNear(mc), dots(p), shieldBlocks, incomingFall);
-	}
-
-	/** 停手線(§5.1)：6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。 */
+	/** 停手線(§5.1)：6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。同一份世界快照只算一次。 */
 	public static double stopHp(Minecraft mc, Agent agent) {
-		refresh(mc, agent);
-		return cachedStop;
+		return Sense.now(mc).derive(STOP_HP, () -> {
+			LocalPlayer p = mc.player;
+			Entity attacker = agent.observation.attacker(mc);
+			Survival.Protection prot = Inv.wornProtection(p);
+			boolean shieldBlocks = shieldBlocksRanged(mc, attacker);
+			double incomingFall = HazardScan.predictedLevitationFallDamage(p);
+			return Survival.stopHp(difficulty(p), Inv.wornArmor(p), Inv.armorToughness(p), prot,
+				foes(mc, attacker), dragonNear(mc), dots(p), shieldBlocks, incomingFall);
+		});
 	}
 
 	/** 回來線 = 停手線 + 6(最多 20)。 */
@@ -121,7 +107,7 @@ public final class SurvivalScan {
 		LocalPlayer p = mc.player;
 		boolean fireRes = p.hasEffect(MobEffects.FIRE_RESISTANCE);
 		List<Survival.Foe> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE), e -> Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> Threats.isThreat(e, p, attacker))) {
 			String id = Fmt.entityId(e);
 			double d = e.distanceTo(p);
 			if (Threats.ranged(e)) {
@@ -154,7 +140,7 @@ public final class SurvivalScan {
 		LocalPlayer p = mc.player;
 		if (!ShieldGuard.hasShield(p)) return false;
 		List<ShieldGuard.GuardThreat> guardThreats = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, x -> Threats.isThreat(x, p, attacker))) {
 			double d = e.distanceTo(p);
 			if (!Threats.ranged(e)) {
 				if (d <= Survival.MELEE_RANGE && Threats.disablesShield(e)) return false;
@@ -216,29 +202,29 @@ public final class SurvivalScan {
 		return cannotOutrunChaser(mc, agent) != null;
 	}
 
-	/** 最近一隻跑不掉的近戰追兵；全部跑得掉時回傳 null。 */
+	/** 最近一隻跑不掉的近戰追兵；全部跑得掉時回傳 null。同一份世界快照只算一次。 */
 	public static LivingEntity cannotOutrunChaser(Minecraft mc, Agent agent) {
-		refresh(mc, agent);
-		if (cachedOutrun != null) return cachedOutrunChaser;
+		return Sense.now(mc).derive(OUTRUN_CHASER, () -> findOutrunChaser(mc, agent));
+	}
+
+	private static LivingEntity findOutrunChaser(Minecraft mc, Agent agent) {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<Survival.Chaser> chasers = new ArrayList<>();
 		List<LivingEntity> entities = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Survival.OUTRUN_RANGE), e -> Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(Survival.OUTRUN_RANGE, e -> Threats.isThreat(e, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
 			ThreatKind k = Threats.kind(e, false, p, attacker);
 			if (k == ThreatKind.RANGED || k == ThreatKind.AVOID || k == ThreatKind.EXPLODER) continue;
 			double d = e.distanceTo(p);
 			double speed = e instanceof IronGolem && d <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(le);
-			chasers.add(new Survival.Chaser(d, speed, e instanceof Enderman));
+			chasers.add(new Survival.Chaser(d, speed, Threats.facts(e).teleports()));
 			entities.add(le);
 		}
 		boolean canSprint = Survival.canSprint(p.getFoodData().getFoodLevel()) || p.getAbilities().mayfly;
 		double speedMultiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? 0.13 : 0.1);
 		int index = Survival.cannotOutrunIndex(chasers, canSprint, speedMultiplier);
-		cachedOutrun = index >= 0;
-		cachedOutrunChaser = index >= 0 ? entities.get(index) : null;
-		return cachedOutrunChaser;
+		return index >= 0 ? entities.get(index) : null;
 	}
 
 	/** 單一近戰怪是否屬於「跑不掉的快怪」(同 {@link #cannotOutrun} 速度門檻，供目標優先序共用唯一出處)。 */
@@ -247,7 +233,7 @@ public final class SurvivalScan {
 		double speed = mob instanceof IronGolem && distance <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(mob);
 		boolean canSprint = Survival.canSprint(player.getFoodData().getFoodLevel()) || player.getAbilities().mayfly;
 		double speedMultiplier = player.getAttributeValue(Attributes.MOVEMENT_SPEED) / (player.isSprinting() ? 0.13 : 0.1);
-		return Survival.cannotOutrun(List.of(new Survival.Chaser(distance, speed, mob instanceof Enderman)), canSprint, speedMultiplier);
+		return Survival.cannotOutrun(List.of(new Survival.Chaser(distance, speed, Threats.facts(mob).teleports())), canSprint, speedMultiplier);
 	}
 
 	// ---- 吃什麼(§5.3) ----

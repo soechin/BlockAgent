@@ -997,7 +997,7 @@ public final class Inv {
 
 	/**
 	 * 背包裡最適合穿上防豬布林的金甲({@code ItemTags.PIGLIN_SAFE_ARMOR}；原版只要穿一件，見
-	 * {@link blockagent.game.combat.Threats#hasPiglinSafeArmor})：先挑那一格空著的，都有穿就挑換下後護甲值掉最少的。
+	 * {@link blockagent.game.scan.Threats#hasPiglinSafeArmor})：先挑那一格空著的，都有穿就挑換下後護甲值掉最少的。
 	 * {@link #wear} 只會跟單件互換，所以那格有穿時只挑單件的。沒有回 -1。
 	 */
 	public static int pickPiglinSafeArmor(Player p) {

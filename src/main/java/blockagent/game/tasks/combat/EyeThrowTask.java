@@ -10,6 +10,7 @@ import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
@@ -73,7 +74,7 @@ public final class EyeThrowTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
-		for (EyeOfEnder e : mc.level.getEntitiesOfClass(EyeOfEnder.class, mc.player.getBoundingBox().inflate(64))) existing.add(e.getId());
+		for (EyeOfEnder e : Sense.now(mc).around(EyeOfEnder.class, 64, _ -> true)) existing.add(e.getId());
 		eyesBefore = blockagent.game.Inv.countWithOffhand(mc.player, Items.ENDER_EYE);
 		long mark = agent.guard.blockMark();
 		var r = mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
@@ -104,7 +105,7 @@ public final class EyeThrowTask extends Task {
 	}
 
 	private void spawn(Minecraft mc) {
-		for (EyeOfEnder e : mc.level.getEntitiesOfClass(EyeOfEnder.class, mc.player.getBoundingBox().inflate(3))) {
+		for (EyeOfEnder e : Sense.now(mc).around(EyeOfEnder.class, 3, _ -> true)) {
 			if (existing.contains(e.getId())) continue;
 			eye = e;
 			from = e.position();
@@ -173,7 +174,7 @@ public final class EyeThrowTask extends Task {
 	}
 
 	private ItemEntity nearbyEye(Minecraft mc, Vec3 at, double r) {
-		for (ItemEntity it : mc.level.getEntitiesOfClass(ItemEntity.class, new AABB(at, at).inflate(r))) {
+		for (ItemEntity it : Sense.now(mc).in(ItemEntity.class, new AABB(at, at).inflate(r), _ -> true)) {
 			if (it.getItem().is(Items.ENDER_EYE)) return it;
 		}
 		return null;

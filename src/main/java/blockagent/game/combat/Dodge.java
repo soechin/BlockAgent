@@ -3,6 +3,8 @@ package blockagent.game.combat;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.Agent;
 import blockagent.game.tasks.Moves;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
@@ -48,7 +50,7 @@ public final class Dodge {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<Footwork.Foe> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Combat.TRIGGER_RANGE), x -> Threats.isThreat(x, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(Combat.TRIGGER_RANGE, x -> Threats.isThreat(x, p, attacker))) {
 			if (!(e instanceof LivingEntity le) || !e.isAlive()) continue;
 			ThreatKind k = Threats.kind(e, false, p, attacker);
 			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;

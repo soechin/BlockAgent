@@ -1,6 +1,7 @@
 package blockagent.game.combat;
 
 import blockagent.game.ActionLog;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
@@ -34,7 +35,7 @@ public final class MeleeWatch {
 		}
 		expireAttacks(now);
 		Map<Integer, Boolean> seen = new HashMap<>();
-		for (Mob m : mc.level.getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(RANGE), Mob::isAlive)) {
+		for (Mob m : Sense.now(mc).around(Mob.class, RANGE, Mob::isAlive)) {
 			boolean s = m.isSwinging();
 			if (s && !swinging.getOrDefault(m.getId(), false)) lastSwing.put(m.getId(), now);
 			seen.put(m.getId(), s);

@@ -10,6 +10,7 @@
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
 | 架構重構 | R94 → R95 → R96 → R97 → R98 → R99 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R97 建底座(每塊先拿一個領域試做)，R98–R99 把任務、戰鬥與反射搬上去，R100 收尾，R93(換掉 Baritone)排最後。 |
+| 測試穩定度 | R101 | 七個戰鬥、終界與專用伺服器的情境在沒有改動時就會失敗或時過時不過，重構每一項的「完整驗證通過」目前只能靠前後對照判讀。 |
 | 後續改善 | R84 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
 
@@ -44,6 +45,25 @@
 
 ---
 
+## 測試穩定度
+
+- [ ] **R101. 部分遊戲測試情境在沒有改動時就會失敗**
+  - **位置** `MeleeGameTest/mixed`、`MobCombatGameTest/ghast_deflect`、`mixed_nether`、`guardian`、`evoker_pursuit`、`DragonGameTest/realistic_end_island`、`ServerAndCreativeGameTest/dedicated_server_setup`
+  - **現況**(R94 前後各跑一輪對照的結果；次數少，只能看出「會失敗」，看不出比例)
+    - `mixed`：前後各跑一次都失敗。斷言要殭屍那場有跳劈暴擊，戰鬥摘要裡只有骷髏那場(`targets=skeleton crits=3`)。
+    - `realistic_end_island`：三次都失敗，停在兩個不同的地方(拆鐵欄杆回 `PATH_BLOCKED … out of reach`；用弓射無籠水晶沒射爆)。
+    - `dedicated_server_setup`：兩次都在 Fabric 的 `DedicatedServerImplUtil.start` 等專用伺服器啟動時逾時，還沒進到 BlockAgent 的程式。
+    - `ghast_deflect`：重複六次，改動前過 5 次、改動後過 4 次。失敗時火球有打回去但沒打中，約 9 秒後自衛結束，地獄幽靈留在原地直到 60 秒逾時。
+    - `mixed_nether`：重複六次，前後都過 5 次；失敗時是著火或沒有全部打死。
+    - `guardian`：四次裡失敗兩次(沒有在瞄準時躲到牆後)。
+    - `evoker_pursuit`：四次裡失敗一次(三場只有兩場打到本體)。
+  - **待辦**
+    1. `mixed`、`realistic_end_island`、`dedicated_server_setup` 每次都失敗，先分清是行為退步、測試寫法過期還是本機環境，各自修正。
+    2. 其餘四個用 `-PtestRepeat` 量出通過率，找出失敗的原因；修不掉隨機性的改成統計式斷言(重複數次、要求通過率)。
+  - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
+
+---
+
 ## 架構重構
 
 ### 診斷
@@ -52,13 +72,13 @@
 
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
-| 共同的世界認知 | 誰需要就自己掃實體、讀方塊 | 自行掃實體 74；直接讀方塊 334 |
+| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 334 |
 | 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 87；直接換物品 99；直接停尋路 108；任務的暫停與收尾覆寫 89 |
 | 動作的結果與伺服器確認 | 送出後各自等、各自判斷成不成 | 沒有共用的結果型別可數；隨「直接出手」與「階段列舉」下降 |
 | 時間(計時、重試、放棄) | 每個類別自己數 tick | 手寫計時與重試欄位 123；階段列舉 33 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 146；方塊種類特判 95；物品種類特判 77 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 95；物品種類特判 77 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 328 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 323 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -108,16 +128,19 @@ flowchart TD
 ### 項目
 
 - [ ] **R94. 知識表與世界快照**
-  - **位置** `Threats`、`CombatSensing`、`SurvivalScan`、`HazardScan`、`Observation`、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`、`BlockClassifier`、`Hazards`、`Inv` 的物品分類、36 個自行掃實體的檔案
+  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`
   - **現況**
-    - 同一 tick 內，各子系統對「附近有什麼」各掃各的，半徑與過濾條件不同，認知可能不一致。
-    - 已有的快照各自為政：`DangerZones`、`BurnEdges` 只給尋路執行緒；`SurvivalScan` 用靜態欄位做每 tick 快取；`MeleeWatch`、`BlazeWatch` 各記各的攻擊時機。
-    - `Threats` 以 14 個靜態方法與 `instanceof` 鏈回答怪的特性；方塊與物品的分類散在任務、工具與守門員裡。
+    - 怪的固定特性已集中在 `MobTable`，`Threats` 只讀當下狀態；周圍實體的查詢已集中在 `Sense`，每 tick 的決策共用一份 `WorldSnapshot`。
+    - 快照目前只有實體清單。是不是威脅、距離、視線仍由各呼叫端自己算；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 各自保存自己的觀測。
+    - 方塊與物品的種類判斷散在任務、工具與守門員裡(方塊 95 處、物品 77 處)；方塊直接讀 `level.getBlockState` 有 334 處。
+    - `Combat`、`CombatSensing` 等處還有 111 處對怪的 `instanceof`，多數是讀當下狀態或戰術分支。
+    - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈。
+    - 旱骸沒有列入弓手的力量附魔加成與持武器基礎傷害(沿用改表前的行為)。
   - **待辦**
-    1. `core` 的三張知識表：怪(攻擊方式與距離、速度、可否格擋、會不會破盾、特殊狀態)、方塊(危險類別、可否站立與墊腳、互動方式、雙格)、物品(食物安全性、武器與工具層級、隨身保留類別)。原版登錄資料、標籤與元件推得出來的用推的，表只放推不出來的判斷，每筆附依據([DEV_RULES.md](DEV_RULES.md) §9)。
-    2. 世界快照：每 tick 建一次的不可變資料，含自己的狀態、附近實體(附知識表資料、距離、視線)、投射物與攻擊時機的觀測、危險區，以及方塊查詢入口。成本高的部分用到才算；給尋路執行緒的部分由同一份快照發布。半徑只在使用端過濾。
-    3. 試做：觀察工具與威脅分類改讀快照與知識表，輸出逐字不變；之後所有查威脅、查危險的地方跟進。
-  - **完成條件** 掃實體只剩快照建立處；`Threats` 不再有 `instanceof` 鏈；`SurvivalScan` 的靜態快取刪除；觀察工具的輸出無差異。
+    1. 把方塊與物品的種類判斷逐處歸類，定出方塊表(危險類別、可否站立與墊腳、互動方式、雙格)與物品表(食物安全性、武器與工具層級、隨身保留類別)的欄位。原版登錄資料、標籤與元件推得出來的用推的，每筆附依據([DEV_RULES.md](DEV_RULES.md) §9)。
+    2. 快照加上自己的狀態、每隻實體的威脅判斷與分類(同一 tick 只算一次)、投射物與攻擊時機的觀測、危險區，以及方塊查詢入口；給尋路執行緒的部分由同一份快照發布。
+    3. 查證旱骸的數值後補進 `MobTable`；合併 `shieldBlocks` 與 `rangedShieldable`(行為會變，併入 R99 的情境表)。
+  - **完成條件** 方塊與物品的種類特判只剩知識表與其轉接點；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 的資料來自快照。
 
 - [ ] **R95. 帶結果的動作與步驟**
   - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`

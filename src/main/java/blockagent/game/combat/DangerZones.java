@@ -3,6 +3,8 @@ package blockagent.game.combat;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.world.RuleGuard;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -54,7 +56,7 @@ public final class DangerZones {
 		LocalPlayer p = mc.player;
 		if (p == null || mc.level == null) return;
 		String dim = RuleGuard.dim(mc.level);
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(range), e -> Threats.isThreat(e, p, attacker))) {
+		for (Entity e : Sense.now(mc).around(range, e -> Threats.isThreat(e, p, attacker))) {
 			Zone z = new Zone(e.getId(), e.blockPosition().immutable(), radius(e, p, attacker), Combat.id(e), dim, now + CombatPolicy.DANGER_MEMORY_TICKS);
 			mergeRemembered(remembered, z, MAX_REMEMBERED);
 		}
@@ -106,7 +108,7 @@ public final class DangerZones {
 		LocalPlayer p = mc.player;
 		String dim = RuleGuard.dim(mc.level);
 		if (p != null && mc.level != null) {
-			for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(LIVE_RANGE), e -> Threats.isThreat(e, p, attacker))) {
+			for (Entity e : Sense.now(mc).around(LIVE_RANGE, e -> Threats.isThreat(e, p, attacker))) {
 				live.add(new Zone(e.getId(), e.blockPosition().immutable(), radius(e, p, attacker), Combat.id(e), dim, now));
 			}
 		}

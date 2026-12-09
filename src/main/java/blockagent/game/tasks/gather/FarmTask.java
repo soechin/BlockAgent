@@ -19,6 +19,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -356,7 +357,7 @@ public final class FarmTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		route.start(mc);
-		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, sweepArea())) oldItems.add(e.getId());
+		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, sweepArea(), _ -> true)) oldItems.add(e.getId());
 	}
 
 	private AABB sweepArea() {
@@ -845,7 +846,7 @@ public final class FarmTask extends Task {
 		// 先撿柵欄同一側的，撿完再穿門去另一側，不在門口來回
 		ItemEntity next = null;
 		boolean nextSameSide = false;
-		for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, sweepArea())) {
+		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, sweepArea(), _ -> true)) {
 			if (oldItems.contains(e.getId()) || leftItems.contains(e.getId())) continue;
 			boolean same = route.sameSide(mc, e.blockPosition());
 			if (next == null || same && !nextSameSide

@@ -17,6 +17,7 @@ import blockagent.game.combat.Combat;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -347,7 +348,7 @@ final class HazardEscape {
 	private static double nearestLitTnt(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		double best = Double.POSITIVE_INFINITY, range = blastFlee();
-		for (PrimedTnt t : mc.level.getEntitiesOfClass(PrimedTnt.class, p.getBoundingBox().inflate(range), Entity::isAlive)) {
+		for (PrimedTnt t : Sense.now(mc).around(PrimedTnt.class, range, Entity::isAlive)) {
 			double d = t.position().distanceTo(p.position());
 			if (d <= range) best = Math.min(best, d);
 		}
@@ -365,7 +366,7 @@ final class HazardEscape {
 		List<BlockPos> from = new ArrayList<>();
 		double minDist = Double.POSITIVE_INFINITY;
 		int minFuse = Integer.MAX_VALUE;
-		for (PrimedTnt t : mc.level.getEntitiesOfClass(PrimedTnt.class, p.getBoundingBox().inflate(range), Entity::isAlive)) {
+		for (PrimedTnt t : Sense.now(mc).around(PrimedTnt.class, range, Entity::isAlive)) {
 			double d = t.position().distanceTo(p.position());
 			if (d > range) continue;
 			tnts.add(t);

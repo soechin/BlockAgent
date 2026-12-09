@@ -19,6 +19,7 @@ import blockagent.game.scan.SurvivalScan;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
 import blockagent.mcp.ToolResult;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -153,7 +154,7 @@ public final class CrystalTask extends Task {
 		stances.sort(java.util.Comparator.comparingDouble(s -> Math.sqrt(new BlockPos(s.x(), s.y(), s.z()).distSqr(p.blockPosition()))));
 		if (stances.size() > MAX_STANCES) stances = new ArrayList<>(stances.subList(0, MAX_STANCES));
 		double hp = SurvivalScan.hp(p), stop = SurvivalScan.stopHp(mc, a);
-		var pick = CrystalCover.pick(stances, from, k.getX(), k.getZ(), block != null, hp, stop, new WorldProbe(a, p, crystal));
+		var pick = CrystalCover.pick(stances, from, k.getX(), k.getZ(), block != null, hp, stop, new WorldProbe(a, mc, crystal));
 		if (pick.best() != null) return new Plan(pick.best(), null);
 		CrystalCover.Option least = pick.leastTaken();
 		if (least == null) {
@@ -175,12 +176,14 @@ public final class CrystalTask extends Task {
 	/** 由世界狀態檢查站位、掩體與爆炸。 */
 	private static final class WorldProbe implements CrystalCover.Probe {
 		private final Agent agent;
+		private final Minecraft mc;
 		private final LocalPlayer p;
 		private final EndCrystal crystal;
 
-		WorldProbe(Agent agent, LocalPlayer p, EndCrystal crystal) {
+		WorldProbe(Agent agent, Minecraft mc, EndCrystal crystal) {
 			this.agent = agent;
-			this.p = p;
+			this.mc = mc;
+			this.p = mc.player;
 			this.crystal = crystal;
 		}
 
@@ -188,7 +191,7 @@ public final class CrystalTask extends Task {
 		public boolean usable(CrystalCover.Cell stance, CrystalCover.Cell cover) {
 			BlockPos feet = pos(stance);
 			Vec3 eye = eyeAt(p, feet);
-			if (cover != null && !placeable(agent, p, crystal, feet, eye, pos(cover))) return false;
+			if (cover != null && !placeable(agent, mc, crystal, feet, eye, pos(cover))) return false;
 			return aimPoint(p, crystal, eye, cover == null ? null : pos(cover)) != null;
 		}
 
@@ -399,13 +402,14 @@ public final class CrystalTask extends Task {
 	}
 
 	/** 擋塊放得上去：格子是空的(或可替換)，不跟水晶、站位上的自己或其他擋建築的實體重疊，有可以貼的鄰格，站在站位手搆得到，規矩允許。 */
-	private static boolean placeable(Agent agent, LocalPlayer p, EndCrystal crystal, BlockPos feet, Vec3 eye, BlockPos cover) {
+	private static boolean placeable(Agent agent, Minecraft mc, EndCrystal crystal, BlockPos feet, Vec3 eye, BlockPos cover) {
+		LocalPlayer p = mc.player;
 		Level level = p.level();
 		BlockState st = level.getBlockState(cover);
 		if (!st.isAir() && !st.canBeReplaced() || !st.getFluidState().isEmpty()) return false;
 		AABB cell = new AABB(cover);
 		if (cell.intersects(crystal.getBoundingBox()) || cell.intersects(boxAt(p, feet))) return false;
-		if (!level.getEntities(p, cell, e -> e.blocksBuilding).isEmpty()) return false;
+		if (!Sense.now(mc).in(p, cell, e -> e.blocksBuilding).isEmpty()) return false;
 		if (support(level, cover, feet) == null) return false;
 		var box = new DragonPolicy.Box(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ);
 		if (CrystalCover.pointToBox(eye.x, eye.y, eye.z, box) > p.blockInteractionRange() - REACH_MARGIN) return false;

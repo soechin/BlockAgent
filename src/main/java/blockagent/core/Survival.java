@@ -2,7 +2,7 @@ package blockagent.core;
 
 
 import blockagent.core.combat.CombatPolicy;
-import blockagent.core.world.Hazards;
+import blockagent.core.entity.MobTable;
 import blockagent.core.combat.CombatPolicy.Difficulty;
 
 import java.util.ArrayList;
@@ -117,63 +117,19 @@ public final class Survival {
 	 * (傷害類型的 scaling 是 when_caused_by_living_non_player 或 always，26.3 data/minecraft/damage_type)。
 	 */
 	public record Hit(double armored, double unarmored) {
-		static final Hit NONE = new Hit(0, 0);
 	}
 
-	/** 沒列在表裡的近戰怪當殭屍(3 點)，射手當骷髏(一箭 4 點)。 */
-	private static final Hit DEFAULT_MELEE = new Hit(3, 0), DEFAULT_RANGED = new Hit(ARROW_HIT, 0);
-
-	/**
-	 * 近戰一下(普通難度、難度調整前)。26.3 javap：攻擊屬性(createAttributes，沒寫的用預設 2)+ 生成時拿的武器
-	 * (武器 = 工具基礎值 + 材質加成)：
-	 * <ul>
-	 *   <li>殭屍、屍殼、殭屍村民、溺屍 3；蜘蛛、洞穴蜘蛛 2(預設值)；蠹魚 1；終界蟎 2；終界使者 7。</li>
-	 *   <li>史萊姆：攻擊 = 大小，自然生成最大 4(AbstractCubeMob.setSpawnSize：1 &lt;&lt; 最多 2)，取 4；最小的(大小 1)不會傷人。
-	 *       岩漿怪：大小 + 2(MagmaCube.getAttackDamage)，取 6。</li>
-	 *   <li>豬布林、殭屍化豬布林 5 + 金劍 3 = 8；豬布林蠻兵 7 + 金斧 6 = 13；衛道士 5 + 鐵斧 8 = 13。</li>
-	 *   <li>疣豬獸、殭屍疣豬獸：每下 3 + nextInt(6)，平均 5.5；鐵魔像：7.5 + nextInt(15)，平均 14.5。</li>
-	 *   <li>凋零骷髏 4(finalizeSpawn)+ 石劍 4 = 8(另給凋零，見 {@link #WITHER_SKELETON_WITHER})；劫毀獸 12。</li>
-	 *   <li>狼 4、蜜蜂 2、北極熊 6、夜魅 6 + 大小(自然生成 0)、惱鬼 4 + 鐵劍 5 = 9、烈焰使者 6(2 格內才近戰)、嘎枝 3、伏守者 30。</li>
-	 * </ul>
-	 * 苦力怕不近戰，照 {@link Hazards#explosionDamage} 的爆炸範圍躲開，不算進停手線。
-	 */
+	/** 近戰一下(普通難度、難度調整前)；數值與依據在 {@link MobTable}，沒列的當殭屍(3 點)。 */
 	public static Hit melee(String id) {
-		if (id == null) return DEFAULT_MELEE;
-		return switch (id) {
-			case "zombie", "husk", "zombie_villager", "drowned", "creaking" -> new Hit(3, 0);
-			case "spider", "cave_spider", "endermite", "bee" -> new Hit(2, 0);
-			case "silverfish" -> new Hit(1, 0);
-			case "enderman" -> new Hit(7, 0);
-			case "slime", "wolf" -> new Hit(4, 0);
-			case "magma_cube", "polar_bear", "phantom", "blaze" -> new Hit(6, 0);
-			case "piglin", "zombified_piglin", "wither_skeleton" -> new Hit(8, 0);
-			case "piglin_brute", "vindicator" -> new Hit(13, 0);
-			case "hoglin", "zoglin" -> new Hit(5.5, 0);
-			case "ravager" -> new Hit(12, 0);
-			case "iron_golem" -> new Hit(14.5, 0);
-			case "vex" -> new Hit(9, 0);
-			case "warden" -> new Hit(30, 0);
-			case "creeper" -> Hit.NONE;
-			default -> DEFAULT_MELEE;
-		};
+		return MobTable.of(id).melee();
 	}
 
 	/**
 	 * 會拿武器的怪沒拿武器時的攻擊屬性；實際一下 = 這個 + 主手武器的攻擊加成(26.3 javap：Mob.doHurtTarget 用 ATTACK_DAMAGE 屬性，
-	 * 主手武器的屬性加成算在裡面；鋒利附魔另加，這裡不算)。{@link #melee} 表裡的數字就是這個 + 生成時的預設武器：
-	 * 殭屍類 3(殭屍、屍殼、殭屍村民、溺屍；有的生成時拿鐵劍 +5 或鐵鏟)、豬布林與殭屍化豬布林 5、豬布林蠻兵 7、衛道士 5、
-	 * 凋零骷髏 4(finalizeSpawn)、惱鬼 4、骷髏類 2(手上不是弓時才近戰)。不拿武器的怪回傳 NaN。
+	 * 主手武器的屬性加成算在裡面；鋒利附魔另加，這裡不算)。不拿武器的怪回傳 NaN。數值在 {@link MobTable}。
 	 */
 	public static double armedBase(String id) {
-		if (id == null) return Double.NaN;
-		return switch (id) {
-			case "zombie", "husk", "zombie_villager", "drowned" -> 3;
-			case "piglin", "zombified_piglin", "vindicator" -> 5;
-			case "piglin_brute" -> 7;
-			case "wither_skeleton", "vex" -> 4;
-			case "skeleton", "stray", "bogged" -> 2;
-			default -> Double.NaN;
-		};
+		return MobTable.of(id).armedBase();
 	}
 
 	/**
@@ -193,61 +149,23 @@ public final class Survival {
 	 */
 	public static final double WITHER_SKELETON_WITHER = 5;
 
-	/**
-	 * 遠程一下(普通難度、難度調整前)；不會遠程攻擊的回傳 {@link #DEFAULT_RANGED}(呼叫端說牠在射，就當一箭)。26.3 javap：
-	 * <ul>
-	 *   <li>骷髏、流髑、沼骸：一箭 4(見 {@link #ARROW_HIT})；流髑另給緩速 600 tick，沼骸另給中毒 100 tick。</li>
-	 *   <li>掠奪者、豬布林的弩：怪射的箭不暴擊(CrossbowItem 只有玩家射才暴擊)、基礎 2、速度 1.6，ceil(3.2) = 4。</li>
-	 *   <li>溺屍丟三叉戟 8(ThrownTrident)；烈焰使者小火球 5(SmallFireball，另外著火)；伏守者子彈 4(另給飄浮 200 tick)；
-	 *       旋風人風彈 1(AbstractWindCharge)。</li>
-	 *   <li>地獄幽靈：火球直接打中 6(LargeFireball)+ 威力 1 的爆炸，貼身 {@link Hazards#explosionDamage}(1, 0, 1) = 15，共 21。</li>
-	 *   <li>女巫：預設丟傷害藥水(Witch：Potions.HARMING，瞬間傷害 I)，正中 (int)(1 × 6 + 0.5) = 6，魔法不扣護甲。</li>
-	 *   <li>喚魔者尖牙 6(EvokerFangs，indirect_magic 不扣護甲)。</li>
-	 *   <li>守衛者光束(Guardian$GuardianAttackGoal)：魔法 1(困難再 +2)不扣護甲，加攻擊 6 扣護甲；遠古守衛者魔法再 +2、攻擊 8。</li>
-	 *   <li>伏守者音爆 10(sonic_boom 不扣護甲，scaling always)。</li>
-	 * </ul>
-	 */
+	/** 遠程一下(普通難度、難度調整前)；數值與依據在 {@link MobTable}，沒列的當一箭(呼叫端說牠在射)。 */
 	public static Hit ranged(String id, Difficulty difficulty) {
 		return ranged(id, difficulty, 0);
 	}
 
 	/** 遠程一下(難度調整前)，弓手加上力量附魔等級 {@code powerLevel}。 */
 	public static Hit ranged(String id, Difficulty difficulty, int powerLevel) {
-		if (id == null) return DEFAULT_RANGED;
-		double hardBeam = difficulty == Difficulty.HARD ? 2 : 0;
-		return switch (id) {
-			case "skeleton", "stray", "bogged" -> new Hit(bowHit(powerLevel), 0);
-			case "pillager", "piglin", "shulker" -> new Hit(4, 0);
-			case "drowned" -> new Hit(8, 0);
-			case "blaze" -> new Hit(5, 0);
-			case "breeze" -> new Hit(1, 0);
-			case "ghast" -> new Hit(6 + Hazards.explosionDamage(Hazards.GHAST_FIREBALL_POWER, 0, 1), 0);
-			case "witch", "evoker" -> new Hit(0, 6);
-			case "guardian" -> new Hit(6, 1 + hardBeam);
-			case "elder_guardian" -> new Hit(8, 3 + hardBeam);
-			case "warden" -> new Hit(0, 10);
-			default -> DEFAULT_RANGED;
-		};
+		return MobTable.of(id).ranged().hit(difficulty, powerLevel);
 	}
 
 	/** 遠程怪對應的保護附魔分類(26.3 data/minecraft/tags/damage_type)。 */
 	public static DamageKind rangedDamageKind(String id) {
-		if (id == null) return DamageKind.PROJECTILE;
-		return switch (id) {
-			case "warden" -> DamageKind.SONIC;
-			case "witch", "evoker", "guardian", "elder_guardian" -> DamageKind.MAGIC;
-			case "blaze" -> DamageKind.FIREBALL;
-			case "ghast" -> DamageKind.EXPLOSION;
-			default -> DamageKind.PROJECTILE;
-		};
+		return MobTable.of(id).rangedDamageKind();
 	}
 
 	private static boolean defaultShieldable(String id) {
-		if (id == null) return true;
-		return switch (id) {
-			case "witch", "evoker", "guardian", "elder_guardian", "warden", "ghast" -> false;
-			default -> true;
-		};
+		return MobTable.of(id).rangedShieldable();
 	}
 
 	/**

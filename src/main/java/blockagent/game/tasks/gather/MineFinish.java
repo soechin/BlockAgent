@@ -16,6 +16,7 @@ import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -504,7 +505,7 @@ final class MineFinish {
 		BlockPos origin = owner.origin();
 		int floorY = origin != null ? Math.min(origin.getY() - 8, minY - 6) : minY - 6;
 		AABB box = new AABB(minX - 4, floorY, minZ - 4, maxX + 5, maxY + 4, maxZ + 5);
-		return mc.level.getEntitiesOfClass(ItemEntity.class, box, e -> {
+		return Sense.now(mc).in(ItemEntity.class, box, e -> {
 			if (!e.isAlive() || e.tickCount >= MAX_DROP_AGE_TICKS) return false;
 			if (owner.isTreeTarget()) {
 				// 砍樹只撿目標原木本身的掉落物，避免被周邊樹葉自然凋落的小樹苗/蘋果/木棒拉走

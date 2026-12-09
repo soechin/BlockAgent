@@ -1,6 +1,7 @@
 package blockagent.game.world;
 
 import blockagent.core.combat.Ballistics;
+import blockagent.game.scan.Sense;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
@@ -129,7 +130,7 @@ public final class Projectiles {
 			Vec3 end = hitBlock ? bh.getLocation() : b;
 			Entity first = null;
 			double best = Double.MAX_VALUE;
-			for (Entity e : level.getEntities(shooter, new AABB(a, end).inflate(1.5), Projectiles::hittable)) {
+			for (Entity e : Sense.live(level, shooter, new AABB(a, end).inflate(1.5), Projectiles::hittable)) {
 				if (e == shooter.getVehicle()) continue;
 				AABB box = e.getBoundingBox().inflate(RuleGuard.isProtectedEntity(e) ? 0.6 : 0.3);
 				var hit = box.contains(a) ? java.util.Optional.of(a) : box.clip(a, end);

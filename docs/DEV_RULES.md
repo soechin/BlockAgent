@@ -10,6 +10,8 @@
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
 - **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事(常數歸屬與依據見 §9)。
+- **查周圍實體一律經 `Sense`**：每 tick 的決策(反射、任務、戰鬥)用 `Sense.now(mc)`，同一 tick 只掃一次；守門員、Mixin 與不以玩家為中心的查詢用 `Sense.live(...)`。不直接呼叫 `level.getEntities`、`getEntitiesOfClass`、`entitiesForRendering`。
+- **怪的固定特性加在 `MobTable`**：攻擊距離、遠程或近戰、盾擋不擋得住、傷害數值等種類固定的特性，在 `core/entity/MobTable` 加欄位或改那一列(附依據，§9)，由 `game/scan/Threats` 讀出；不在任務、反射或戰鬥裡用 `instanceof` 判斷種類。只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
 - **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---
@@ -41,6 +43,7 @@
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
   - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)標準題庫使用 `-PtestOnly=NaturalCombatGameTest -PtestSeed=standard -PtestCase=forest_geared_ambush,nether_mixed_ambush,end_dragon_fight`。前後兩輪使用相同題庫與不同 `-PbenchmarkOut`，再用 `bin/compare-combat-benchmark <基準> <候選>` 對照。採樣血量、交戰、達標、揮擊傷害確認、收弓、消耗及反射，並保留每場 ActionLog 供追查。效能變動不當成一般遊戲測試的硬斷言。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
+- **結構的進度尺(`src/test/java/blockagent/arch`)**：`LayeringTest` 數回頭引用(層級表在測試裡，新增套件要先登記)，`LegacyPrimitivesTest` 數各處自己掃世界、按鍵、出手、計時、判斷種類的寫法。基準檔在 `src/test/resources/blockagent/`，數字只能變小：變小時把基準調低，變大時改程式而不是改基準。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與改動相關的 `./gradlew runClientGameTest`。
 
 ---

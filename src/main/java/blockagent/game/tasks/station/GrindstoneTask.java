@@ -9,6 +9,7 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.ExperienceOrb;
@@ -160,8 +161,7 @@ public final class GrindstoneTask extends ContainerTask {
 	@Override
 	protected void tickCustom(Minecraft mc) {
 		absorbTicks++;
-		boolean orbsNear = !mc.level.getEntitiesOfClass(ExperienceOrb.class,
-			new AABB(mc.player.blockPosition()).inflate(4.0), ExperienceOrb::isAlive).isEmpty();
+		boolean orbsNear = !Sense.now(mc).in(ExperienceOrb.class, new AABB(mc.player.blockPosition()).inflate(4.0), ExperienceOrb::isAlive).isEmpty();
 		if (absorbTicks < 3 || (orbsNear && absorbTicks < 15)) return;
 		int gained = Math.max(0, mc.player.totalExperience - beforeXp);
 		done(Kv.of()

@@ -27,8 +27,12 @@ class LegacyPrimitivesTest {
 	private static final String MOB_PACKAGES = "net\\.minecraft\\.world\\.entity\\.(?:monster|boss|animal|npc|raid|ambient)\\.";
 	private static final Pattern MOB_IMPORT = Pattern.compile("import " + MOB_PACKAGES + "(?:[a-z_]+\\.)*([A-Z]\\w*);");
 
+	/** 世界快照要照原版的規則另外處理龍的部位，不算種類特判。 */
+	private static final List<String> MOB_CHECK_EXEMPT = List.of("game/scan/WorldSnapshot.java");
+
 	private static final List<Primitive> PRIMITIVES = List.of(
-		new Primitive("自行掃實體", "\\.getEntities\\(|\\.getEntitiesOfClass\\(|\\.entitiesForRendering\\("),
+		new Primitive("自行掃實體", "\\.getEntities\\(|\\.getEntitiesOfClass\\(|\\.entitiesForRendering\\(",
+			"game/scan/Sense.java", "game/scan/WorldSnapshot.java"),
 		new Primitive("直接讀方塊", "\\.getBlockState\\("),
 		new Primitive("直接按鍵", "\\.setDown\\(|KeyMapping\\.releaseAll\\("),
 		new Primitive("直接出手", "\\bgameMode\\."),
@@ -56,7 +60,7 @@ class LegacyPrimitivesTest {
 				if (p.exempt().stream().anyMatch(s.path()::startsWith)) continue;
 				add(counts, perFile, p.name(), s, count(p.pattern(), s.code()));
 			}
-			add(counts, perFile, "怪的種類特判", s, mobChecks(s.code()));
+			if (!MOB_CHECK_EXEMPT.contains(s.path())) add(counts, perFile, "怪的種類特判", s, mobChecks(s.code()));
 		}
 		Map<String, String> details = new HashMap<>();
 		perFile.forEach((name, files) -> {

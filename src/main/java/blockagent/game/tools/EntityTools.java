@@ -34,6 +34,7 @@ import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.mcp.ToolResult;
 import blockagent.mixin.ClientLevelAccessor;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -557,7 +558,7 @@ final class EntityTools {
 	private static Entity nearestWithin(Minecraft mc, int range, java.util.function.Predicate<Entity> pred) {
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
-		for (Entity x : mc.level.getEntities(mc.player, mc.player.getBoundingBox().inflate(range), x -> x.isAlive() && pred.test(x))) {
+		for (Entity x : Sense.now(mc).around(range, x -> x.isAlive() && pred.test(x))) {
 			double d = x.distanceTo(mc.player);
 			if (d <= range && d < bestD) {
 				bestD = d;
@@ -621,7 +622,7 @@ final class EntityTools {
 		LocalPlayer p = mc.player;
 		int gold = Inv.count(p, Items.GOLD_INGOT);
 		if (gold < 1) return missingItem(Items.GOLD_INGOT, 0, count);
-		boolean armored = blockagent.game.combat.Threats.hasPiglinSafeArmor(p);
+		boolean armored = blockagent.game.scan.Threats.hasPiglinSafeArmor(p);
 		if (!armored && Inv.pickPiglinSafeArmor(p) < 0) {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("armor", "none"),
 				"need to wear a piece of gold armor to barter (piglins attack players without one)",
@@ -630,8 +631,7 @@ final class EntityTools {
 		int range = (int) BarterTask.RANGE;
 		Piglin e;
 		if (target == null) {
-			List<Piglin> ps = mc.level.getEntitiesOfClass(Piglin.class, p.getBoundingBox().inflate(range),
-				x -> x.isAlive() && x.distanceTo(p) <= range);
+			List<Piglin> ps = Sense.now(mc).around(Piglin.class, range, x -> x.isAlive() && x.distanceTo(p) <= range);
 			List<BarterPolicy.Candidate> cs = new ArrayList<>();
 			for (Piglin x : ps) cs.add(barterCandidate(x, p, armored));
 			int i = BarterPolicy.pick(cs);
@@ -662,7 +662,7 @@ final class EntityTools {
 
 	/** 還沒穿金甲時豬布林本來就會對你有敵意，穿上後才會消，所以不把牠的敵意算進去(任務穿上後再看)。 */
 	private static BarterPolicy.Candidate barterCandidate(Piglin x, LocalPlayer p, boolean armored) {
-		return new BarterPolicy.Candidate(!x.isBaby(), armored && blockagent.game.combat.Threats.angry(x), BarterTask.admiring(x), x.distanceTo(p));
+		return new BarterPolicy.Candidate(!x.isBaby(), armored && blockagent.game.scan.Threats.angry(x), BarterTask.admiring(x), x.distanceTo(p));
 	}
 
 	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向(S4.2m)。 */

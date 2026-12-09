@@ -15,6 +15,7 @@ import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.tasks.move.GotoTask;
 import blockagent.game.tasks.Moves;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -105,7 +106,7 @@ public final class DragonFight {
 	/** 載入中的終界水晶，近的在前；caged 是被鐵柵欄籠子圍住({@link DragonPolicy#caged})。 */
 	public static List<Crystal> crystals(Minecraft mc) {
 		List<Crystal> out = new ArrayList<>();
-		for (Entity e : mc.level.entitiesForRendering()) {
+		for (Entity e : Sense.all(mc.level)) {
 			if (!(e instanceof EndCrystal c) || !c.isAlive()) continue;
 			BlockPos b = c.blockPosition();
 			BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
@@ -118,7 +119,7 @@ public final class DragonFight {
 
 	/** 載入中、還活著的終界龍(一個維度通常只有一隻)。 */
 	public static EnderDragon findDragon(ClientLevel level) {
-		for (Entity e : level.entitiesForRendering()) {
+		for (Entity e : Sense.all(level)) {
 			if (e instanceof EnderDragon d && d.isAlive()) return d;
 		}
 		return null;
@@ -415,7 +416,7 @@ public final class DragonFight {
 	/** 30 tick 內會從身邊 4.5 格內飛過的龍火球。 */
 	private DragonFireball incomingFireball(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		for (DragonFireball f : mc.level.getEntitiesOfClass(DragonFireball.class, p.getBoundingBox().inflate(32), Entity::isAlive)) {
+		for (DragonFireball f : Sense.now(mc).around(DragonFireball.class, 32, Entity::isAlive)) {
 			Vec3 v = f.getDeltaMovement();
 			double speed = v.length();
 			if (speed < 0.05) continue;

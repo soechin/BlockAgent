@@ -7,7 +7,7 @@ import blockagent.core.entity.BarterPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.combat.Threats;
+import blockagent.game.scan.Threats;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;

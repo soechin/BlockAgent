@@ -19,6 +19,8 @@ import net.minecraft.world.level.ClipContext;
 import blockagent.core.world.Hazards;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
+import blockagent.game.scan.Threats;
+import blockagent.game.scan.Sense;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.phys.HitResult;
@@ -355,15 +357,14 @@ final class Footwork {
 	static List<Shot> shots(Minecraft mc, LocalPlayer p) {
 		List<Shot> out = new ArrayList<>();
 		double spread = SPREAD * Math.max(0, 14 - 4 * mc.level.getDifficulty().getId());
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(DRAW_RANGE), Footwork::drawingBow)) {
+		for (Entity e : Sense.now(mc).around(DRAW_RANGE, Footwork::drawingBow)) {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
 			int release = Math.max(0, BOW_DRAW - le.getTicksUsingItem());
 			if (d > DRAW_RANGE || release > DRAW_LOOKAHEAD || !p.hasLineOfSight(e)) continue;
 			out.add(new Shot(le, le.getEyePosition(), null, release, release + (int) Math.ceil(d / ARROW_SPEED), BODY + spread * d / 2));
 		}
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(ARROW_RANGE),
-			x -> (x instanceof AbstractArrow || x instanceof AbstractHurtingProjectile) && x.isAlive())) {
+		for (Entity e : Sense.now(mc).around(ARROW_RANGE, x -> (x instanceof AbstractArrow || x instanceof AbstractHurtingProjectile) && x.isAlive())) {
 			if (((Projectile) e).getOwner() == p) continue;
 			boolean fireball = e instanceof AbstractHurtingProjectile;
 			Vec3 v = new Vec3(e.getDeltaMovement().x, 0, e.getDeltaMovement().z);

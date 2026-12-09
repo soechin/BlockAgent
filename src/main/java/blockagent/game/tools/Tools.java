@@ -18,6 +18,7 @@ import blockagent.mcp.Schema;
 import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.mcp.ToolResult;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -287,7 +288,7 @@ public final class Tools {
 		String type = norm(target);
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
-		for (Entity x : mc.level.getEntities(p, p.getBoundingBox().inflate(range), x -> x.isAlive() && filter.test(x))) {
+		for (Entity x : Sense.now(mc).around(range, x -> x.isAlive() && filter.test(x))) {
 			if (BuiltInRegistries.ENTITY_TYPE.getKey(x.getType()).toString().equals(type) && x.distanceTo(p) < bestD) {
 				bestD = x.distanceTo(p);
 				best = x;
@@ -340,7 +341,7 @@ public final class Tools {
 		var box = new net.minecraft.world.phys.AABB(pos);
 		BlockPos companion = RuleGuard.companionCell(state, pos);
 		if (companion != null) box = box.minmax(new net.minecraft.world.phys.AABB(companion));
-		return !mc.level.getEntitiesOfClass(Entity.class, box, e -> e.isAlive() && e.blocksBuilding).isEmpty();
+		return !Sense.now(mc).in(Entity.class, box, e -> e.isAlive() && e.blocksBuilding).isEmpty();
 	}
 
 	static ToolResult missingItem(Item item, int have, int need) {

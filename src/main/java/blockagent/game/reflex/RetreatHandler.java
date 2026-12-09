@@ -15,9 +15,10 @@ import blockagent.game.combat.CoverRoute;
 import blockagent.game.combat.Deflect;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
-import blockagent.game.combat.Threats;
+import blockagent.game.scan.Threats;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -358,8 +359,7 @@ final class RetreatHandler {
 		LocalPlayer p = mc.player;
 		Entity attacker = agent.observation.attacker(mc);
 		List<Entity> out = new ArrayList<>();
-		for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(Threats.MAX_RANGE),
-			e -> e instanceof Enemy && e.isAlive() && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
+		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> e instanceof Enemy && e.isAlive() && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
 			double d = e.distanceTo(p);
 			if (d > Combat.TRIGGER_RANGE && d <= Threats.attackRange(e) && (e == attacker || Threats.angry(e)) && p.hasLineOfSight(e)) out.add(e);
 		}

@@ -79,8 +79,7 @@ public final class HazardScan {
 	 */
 	public static List<DragonPolicy.Cloud> breathClouds(Level level, AABB area) {
 		List<DragonPolicy.Cloud> out = new ArrayList<>();
-		for (AreaEffectCloud c : level.getEntitiesOfClass(AreaEffectCloud.class, area,
-			c -> c.isAlive() && c.getParticle().getType() == ParticleTypes.DRAGON_BREATH)) {
+		for (AreaEffectCloud c : Sense.live(level, AreaEffectCloud.class, area, c -> c.isAlive() && c.getParticle().getType() == ParticleTypes.DRAGON_BREATH)) {
 			out.add(new DragonPolicy.Cloud(c.getX(), c.getY(), c.getZ(), c.getRadius()));
 		}
 		return out;

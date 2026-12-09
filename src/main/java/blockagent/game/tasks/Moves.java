@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import blockagent.game.Bari;
 import blockagent.mixin.ToggleKeyMappingInvoker;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ToggleKeyMapping;
@@ -325,8 +326,7 @@ public final class Moves {
 					if (!(st.isAir() || st.canBeReplaced()) || !below.isFaceSturdy(mc.level, pos.below(), Direction.UP)) continue;
 					// 底下是箱子、工作台這類方塊時，按右鍵會打開它而不是放東西；有生物(包括自己)擋著也放不下(L6)
 					if (blockagent.game.world.RuleGuard.isInteractive(mc.level, below, pos.below())) continue;
-					if (!mc.level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, new net.minecraft.world.phys.AABB(pos),
-						e -> e.isAlive() && e.blocksBuilding).isEmpty()) continue;
+					if (!Sense.now(mc).in(net.minecraft.world.entity.Entity.class, new net.minecraft.world.phys.AABB(pos), e -> e.isAlive() && e.blocksBuilding).isEmpty()) continue;
 					if (!canReach(p, pos.below()) || (allowed != null && !allowed.test(pos))) continue;
 					double d = pos.distSqr(feet);
 					if (d < bestD) {

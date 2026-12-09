@@ -19,6 +19,7 @@ import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.TaggedBlocks;
 import blockagent.mcp.ErrorCode;
 import blockagent.mcp.Kv;
+import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -329,7 +330,7 @@ public final class DigTunnelTask extends Task {
 		if (nextStand == null) return false;
 		AABB box = new AABB(nextStand.getX(), nextStand.getY(), nextStand.getZ(),
 			nextStand.getX() + 1.0, nextStand.getY() + 4.0, nextStand.getZ() + 1.0);
-		return !mc.level.getEntitiesOfClass(FallingBlockEntity.class, box).isEmpty();
+		return !Sense.now(mc).in(FallingBlockEntity.class, box, _ -> true).isEmpty();
 	}
 
 	private void tickDigCell(Minecraft mc) {
