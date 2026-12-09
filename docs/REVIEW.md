@@ -9,9 +9,9 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
+| 架構重構 | R94 → R95 → R96 → R97 → R98 → R99 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R97 建底座(每塊先拿一個領域試做)，R98–R99 把任務、戰鬥與反射搬上去，R100 收尾，R93(換掉 Baritone)排最後。 |
 | 後續改善 | R84 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
-| 架構評估 | R93 | 評估剩餘 7 個 Baritone 尋路/移動 Mixin 的長期維護成本，決定維持官方 jar+Mixin 或改採 clean-room 自寫尋路器。 |
 
 ---
 
@@ -44,10 +44,176 @@
 
 ---
 
-## 架構與相依
+## 架構重構
 
-- [ ] **R93. 評估 Baritone 尋路器去留**
-  - **位置** `Bari`、`CalculationContextMixin`、`ToolSetMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`MovementMixin`、`MovementTraverseMixin`
-  - **現況** Baritone 僅用於點對點尋路移動(`CustomGoalProcess`/`PathingBehavior`)，並以 7 個 Mixin 掛在 `baritone-unoptimized-fabric` 尋路與移動內部類別上；各任務透過 `Bari` 查詢尋路狀態，直接依賴多半僅為 `Goal*` 資料物件。
-  - **原則** 不 fork Baritone(LGPL-3.0)，僅以外部獨立 jar 搭配執行期 Mixin 使用；未來若改為自寫尋路器，須採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。現階段不為 `Goal*` 預建抽象層，避免在確定抽換前引入與實際語意不合的介面。
-  - **待辦** 依剩餘 7 個尋路/移動 Mixin 的維護成本與 Minecraft 升版壓力，決定維持官方 jar+Mixin，或改採 clean-room 自寫尋路器。
+### 診斷
+
+這是一個在遊戲裡操控身體的代理人。這類系統需要五個共用機制，目前只有文件上的規則、沒有對應的機制，所以 46 個任務、10 個反射與戰鬥各自解一遍；試玩發現問題時，就在當地多加一個條件。
+
+| 缺的機制 | 現在怎麼做 | 量測 |
+|---|---|---|
+| 共同的世界認知 | 誰需要就自己掃實體、讀方塊 | 自行掃實體 74；直接讀方塊 334 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 87；直接換物品 99；直接停尋路 108；任務的暫停與收尾覆寫 89 |
+| 動作的結果與伺服器確認 | 送出後各自等、各自判斷成不成 | 沒有共用的結果型別可數；隨「直接出手」與「階段列舉」下降 |
+| 時間(計時、重試、放棄) | 每個類別自己數 tick | 手寫計時與重試欄位 123；階段列舉 33 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 146；方塊種類特判 95；物品種類特判 77 |
+
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 328 組(`layering-baseline.json`)。
+
+72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
+
+### 目標與共通規則
+
+- **目標** 試玩發現問題時，修法是改一列資料或加一條情境，不是在某個 `tick` 裡再插一個條件。
+- **每 tick 的流程**
+
+```mermaid
+flowchart LR
+    Sense["感知：建立本 tick 的世界快照(只掃一次)"] --> Decide["決策：反射、威脅應對、任務步驟只讀快照，提出意圖"]
+    Decide --> Arbitrate["仲裁：身體控制器逐通道分配，沒人要的通道放開"]
+    Arbitrate --> Execute["執行：送出動作，登記等待確認"]
+    Execute --> Feedback["回饋：伺服器封包回來，動作得到結果"]
+    Feedback --> Sense
+```
+
+- **先試做再推廣** 每塊底座先拿一個領域試做，介面站穩才推廣到其他領域；不一次設計到底。
+- **新舊並存與進度尺** 搬遷期間新舊寫法並存。進度以兩個只減不增的測試衡量：`LayeringTest`(回頭引用的組數)與 `LegacyPrimitivesTest`(舊原語的出現次數)。數字變小時把基準檔調低；變大時改程式，不改基準。
+- **對外契約不變** `tools-snapshot.json`、`prompts/`、事件、錯誤碼、反射名稱，以及 [SPEC.md](SPEC.md) 的安全紅線與共用數值(危險距離、停手線、回來線、反射優先序)都不動。
+- **內部決策允許改變** 任務流程與威脅應對(R98、R99)重寫決策方式：先把「這個局面下應該做什麼」整理成情境表並經確認，再照情境表實作，以情境單元測試、底線遊戲測試與基準對照驗收。規格文字需要調整時，在同一項內更新 [SPEC.md](SPEC.md)。
+- **每項的驗證** 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build` 與改動相關的 `./gradlew runClientGameTest`；動到戰鬥時另跑標準題庫，用 `bin/compare-combat-benchmark` 對照基準。
+- **文件同步** 每項完成時更新 [ARCHITECTURE.md](ARCHITECTURE.md)、[SPEC.md](SPEC.md)、[DEV_RULES.md](DEV_RULES.md) 裡受影響的路徑、類別名稱與唯一出處，並從本檔清除該項。
+- **新功能的位置** 重構期間的新功能只加在已搬完的領域；途中發現的缺陷另開條目，不混進重構提交。
+- **凍結 Baritone 投資** R93 完成前不新增也不加深 Baritone Mixin；鐵門通行(`MovementMixin`、`MovementTraverseMixin`、`IronDoorSupport`)原樣保留到 R93 一併刪除。
+
+### 目標分層
+
+```mermaid
+flowchart TD
+    Entry["進入點與組裝：BlockAgentMod、Agent、Hud、mixin"] --> Tools["game/tools：工具定義與開工編排"]
+    Tools --> Mcp["mcp：HTTP 傳輸、工具註冊、參數結構"]
+    Tools --> Behavior["行為層：任務(步驟的組合)、威脅應對、反射"]
+    Behavior --> Step["game/step：步驟與時間"]
+    Step --> Act["game/act：身體控制與帶結果的動作；game/nav：導航"]
+    Act --> World["game/world：規矩與所有權"]
+    World --> Scan["game/scan：世界快照"]
+    Scan --> Core["core：純邏輯、決策、知識表、結果與錯誤碼"]
+    Mcp --> Core
+```
+
+- 只能往下引用；同層互不引用，共用的東西下放一層。任務的領域套件可以引用任務基底套件。層級表在 `LayeringTest`，新增套件要先登記。
+- 行為層只讀世界快照、只透過步驟與意圖驅動身體，不直接掃世界、按鍵或出手。
+- `mixin` 的 `*Accessor`/`*Invoker` 是葉節點，任何層都可引用；其他 Mixin 類別只引用別人、不被引用。
+- `baritone.*` 只允許出現在 `game/nav/baritone` 與 Baritone Mixin。
+
+### 項目
+
+- [ ] **R94. 知識表與世界快照**
+  - **位置** `Threats`、`CombatSensing`、`SurvivalScan`、`HazardScan`、`Observation`、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`、`BlockClassifier`、`Hazards`、`Inv` 的物品分類、36 個自行掃實體的檔案
+  - **現況**
+    - 同一 tick 內，各子系統對「附近有什麼」各掃各的，半徑與過濾條件不同，認知可能不一致。
+    - 已有的快照各自為政：`DangerZones`、`BurnEdges` 只給尋路執行緒；`SurvivalScan` 用靜態欄位做每 tick 快取；`MeleeWatch`、`BlazeWatch` 各記各的攻擊時機。
+    - `Threats` 以 14 個靜態方法與 `instanceof` 鏈回答怪的特性；方塊與物品的分類散在任務、工具與守門員裡。
+  - **待辦**
+    1. `core` 的三張知識表：怪(攻擊方式與距離、速度、可否格擋、會不會破盾、特殊狀態)、方塊(危險類別、可否站立與墊腳、互動方式、雙格)、物品(食物安全性、武器與工具層級、隨身保留類別)。原版登錄資料、標籤與元件推得出來的用推的，表只放推不出來的判斷，每筆附依據([DEV_RULES.md](DEV_RULES.md) §9)。
+    2. 世界快照：每 tick 建一次的不可變資料，含自己的狀態、附近實體(附知識表資料、距離、視線)、投射物與攻擊時機的觀測、危險區，以及方塊查詢入口。成本高的部分用到才算；給尋路執行緒的部分由同一份快照發布。半徑只在使用端過濾。
+    3. 試做：觀察工具與威脅分類改讀快照與知識表，輸出逐字不變；之後所有查威脅、查危險的地方跟進。
+  - **完成條件** 掃實體只剩快照建立處；`Threats` 不再有 `instanceof` 鏈；`SurvivalScan` 的靜態快取刪除；觀察工具的輸出無差異。
+
+- [ ] **R95. 帶結果的動作與步驟**
+  - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`
+  - **現況**
+    - 任務直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗；27 個自寫的階段列舉、17 個 `onShiftTimers` 覆寫。
+    - `CraftTask` 自己寫了走到工作台(閒置 40 tick 判定到不了)、開畫面(每 20 tick 重試、60 tick 放棄)、等結果格(5 tick)與等容器狀態(40 tick)；其他工作站任務各有一份，數字略有不同。
+    - 雛形已在但沒有共用：`OwnershipTracker.confirmPlacement` 回傳確認結果，只管放置；`ContainerTask` 提供走到、開啟、同步、作業、關閉，但用繼承與 10 個可覆寫方法，只有 10 個任務使用，另有 14 個以上自行處理畫面與互動。
+  - **待辦**
+    1. 原子動作：放方塊、挖方塊、對方塊使用、對實體使用、攻擊、開容器、點格子、用物品、丟物品。每個動作固定四段：事前檢查(守門員、觸及、視線)、送出、等伺服器確認、結果(成功、被規矩擋下、逾時、被搶走、世界變了)。確認的來源與期限集中成一張表；ActionLog 的確認時序由這一層統一記錄。
+    2. 步驟：走到定點(到達判定、卡住、重試)、執行動作並等結果、等條件(帶期限)、對一批目標重複、容器作業(開啟、同步、作業、關閉)。步驟用組合不用繼承，自帶暫停時不前進的時鐘、重試次數與失敗原因。
+    3. 失敗統一往上報(錯誤碼、原因、做到哪裡)；任務只決定失敗後換下一個目標還是結束。
+    4. `ErrorCode`、`Kv`、`ToolResult` 移到 `core`，讓底層的動作結果可以直接使用；`mcp` 只留傳輸、工具註冊與參數結構。
+    5. 試做：`CraftTask`，站穩後改完工作站類其餘 11 個任務。
+  - **完成條件** 工作站類任務沒有自己的計時欄位、階段內重試與 `onShiftTimers`；相關遊戲測試通過。
+
+- [ ] **R96. 身體控制**
+  - **位置** `Moves` 的視角與按鍵、`UseKey`、`Inv` 的選物與換手、`Control`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`、各處的放開與清理呼叫
+  - **現況**
+    - 搶佔以整個任務為單位：反射開始時呼叫任務的 `onSuspend`，結束時呼叫 `onResume`；34 個任務覆寫 `onResume`、33 個覆寫 `onStop`，各自重建狀態。`Reflexes.end` 依反射種類分支清理。
+    - 交接靠觸發條件裡的例外：正在擋苦力怕時不撤退、吃到一半不打斷、跑不掉改交自衛。
+    - 手上拿什麼沒有統一決定：`Inv.selectInHand` 有 53 處呼叫，任務、戰鬥、進食與尋路開路互相換掉對方的物品。
+  - **待辦**
+    1. 六個通道(視角、移動、主手、副手、快捷列、容器畫面)與意圖：各決策者每 tick 提出意圖，控制器依優先序(使用者接手、保命反射、威脅應對、任務)逐通道分配，沒被要求的通道自動放開。搶佔以通道為單位。
+    2. 通道被拿走與歸還時通知持有它的步驟，由步驟自行重入(重新走、重新開容器)；任務不寫恢復邏輯。
+    3. 快捷列與手上物品改成宣告需求(要什麼、保留什麼)，由一處解決衝突，涵蓋尋路開路選工具與墊腳方塊。
+    4. 不可打斷的動作以「佔用到何時」宣告(吃一口、舉盾預熱、容器點擊序列)，仲裁尊重佔用，取代觸發條件裡的例外。
+    5. 試做：進食與自衛、撤退之間的交接。
+  - **完成條件** 直接按鍵與直接換物品只剩控制器內部；放開與清理類的呼叫消失；試做範圍內的觸發例外移除。
+
+- [ ] **R97. 導航邊界**
+  - **位置** `Bari`、`Task.path`/`adjustBaritone` 與尋路鉤子、43 個引用 `baritone.api.pathing.goals.*` 的檔案、`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`ToolSetMixin`、`GoalLanding`、`GotoTask.GoalNearXZ`
+  - **現況**
+    - 用到的導航介面很窄(設目標、停下、查狀態、4 個設定)，但 `Goal*` 有 108 個建構點散在任務、反射與戰鬥。
+    - 尋路政策分散：`Task.adjustBaritone`(10 個覆寫)直接改 `Settings`；尋路執行緒另外讀 `Task` 的 5 個鉤子、`DangerZones`、`BurnEdges` 與 `Reflexes.active()`。
+    - 導航沒有擁有者：`Bari.stopAll` 有 108 處呼叫、`Bari.busy` 有 62 處。
+    - 對 Baritone 內部的認識散在各處，例如 `Bari` 依 `ActionCosts` 推算的兩個懲罰值、`GoalLanding` 的 `playerFeet` 高度偏移。
+  - **待辦**
+    1. `core` 定義自有目標型別(到某格、到某格附近、到方塊旁、遠離、只看 XZ、落腳格、複合)，到達判定與距離估計為純邏輯並有單元測試。介面照專案需要設計，不鏡射 Baritone。
+    2. `PathPolicy` 不可變快照，由世界快照與持有移動通道者的宣告合成：可否挖/放/衝刺、摔落上限、可否穿傳送門、禁拆格、禁墊腳格、可順手清除的格與方塊種類、須留在快捷列的工具、威脅圈、灼傷邊緣、龍息雲。尋路執行緒只讀它([DEV_RULES.md](DEV_RULES.md) §3)。
+    3. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。
+    4. `game/nav/baritone` 成為唯一引用 `baritone.*` 的套件；上列 5 個 Mixin 改成只讀 `PathPolicy`。
+    5. 整理導航驗收題庫(遊戲測試)，只驗行為、不綁路徑與 Baritone 內部狀態，供 R93 直接沿用：到得了、沒拆受保護方塊、沒在禁墊腳格放方塊、不貼岩漿與火、不進龍息、走得過門與有開關的鐵門、上得了岸、不超過摔落上限、被搶走移動通道後接著走。
+  - **完成條件** `game/nav/baritone` 與 Baritone Mixin 以外沒有 `baritone.*`；導航驗收題庫通過。
+
+- [ ] **R98. 任務搬上底座**
+  - **位置** `game/tasks/*` 的 46 個任務類別、`Task`、`TaskRunner`、`RuleGuard` 對 `Task` 的引用
+  - **現況**
+    - 最大的 5 個任務各有 45–58 個可變欄位(`HerdTask` 58、`FarmTask` 54、`LivestockTask` 50、`MineTask` 49、`BuildTask` 45)；每個任務自己監督移動(`MineTask` 的 `walkIdleTicks`、`trappedTicks`、`pillarAttempted`、`exploreIdleTicks`)。
+    - `Task` 有近 40 個可覆寫方法，混了生命週期、世界事件通知、規矩與尋路政策、與反射的協商、計時與進度；其中 21 個只有 1–2 個任務覆寫。
+    - 任務領域之間互相引用(`gather` 引用 `build` 與 `entity`、`entity` 引用 `combat`)，`scan`、`world`、`build` 也回頭引用任務類別。
+  - **待辦**
+    1. 依序搬：採集(`mine`、`dig_tunnel`、`harvest`、`till_and_plant`、`plant`、`fish`)、建造、牲畜與實體、移動與傳送門。
+    2. 大型任務先寫情境表(正常流程、每一步的失敗與回報、被搶走通道後從哪裡接)，確認後改寫成步驟的組合；任務自己只留領域資料與挑目標的邏輯。
+    3. `Task` 只留生命週期、描述與一份不可變的政策宣告(規矩面：核准破壞、禁止/允許放置、正式建造格；反射面：忽略的自衛目標、自行處理低血進食或龍身)。守門員、反射與 Mixin 只讀宣告，不回頭呼叫任務；世界事件由步驟與動作層接收。
+    4. 任務領域之間共用的流程(挖一格、進出柵欄門、宰殺)改成共用步驟；回頭引用任務類別的純規則下放 `core`、唯讀感知下放 `scan`、開工編排上移 `tools`。
+  - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；`Task` 的可覆寫方法只剩生命週期、描述與政策宣告；大型任務的情境表逐條有測試。
+
+- [ ] **R99. 威脅應對與反射**
+  - **位置** `Combat`、`CombatSensing`、`CombatArchery`、`CombatEvasion`、`Footwork`、`ShieldGuard`、`Deflect`、`Dodge`、`core/combat/CombatPolicy`、`RetreatHandler`、`DefenseHandler`、`Reflexes`、`HazardEscape`、`UnstuckHandler`、`DragonFight` 的保命動作
+  - **現況**
+    - `Combat.tick` 是約 20 段提前返回的串接，先後順序就是優先序；`melee`、`ranged`、`creeper`、`strike` 裡還有各自的串接。新增一種情況要找位置插入，還得回頭替前面的條件加例外(「此刻能出手且沒有箭逼近」這個例外重複了 3 次)。
+    - 「下一次會在什麼時候、從哪個方向挨打」有 6 套算法(`safeNow`、`impactIn`/`arrowImminent`、`MeleeWatch.readyIn`、`swingWindow`、`targetArriveTicks`、`pursuerReachIn`)，各配自己的安全餘裕；戰鬥相關的調校常數共 148 個。
+    - 「現在該對付誰」有 5 套機制：反射挑威脅、`retargetFront`、`pursuer`、`rangedObjective`、`pickWinnableMelee`。
+    - 同一組保命動作(打回投射物、躲苦力怕或舉盾擋爆、閃箭、舉盾、找空檔吃)在 `Combat.tick`、`CombatEvasion.escape`、`RetreatHandler.act` 各有一份，順序與條件略有不同。
+    - `hunting`(20 處)、`outmatched`、`guardActive`(23 處)、`jumpedForCrit`(20 處)等旗標貫穿各分支。
+    - `CombatPolicy` 的 70 個函式有一半是單一條件判斷，參數最多 11 個；裡面還混了脫困、溺水、岩漿與撿戰利品的判斷。
+    - `Reflexes` 除了仲裁，還自己做防摔、進食、補圖騰、自動備戰；4 個處理器的介面各不相同，`HazardEscape` 一個類別管 5 種反射。
+  - **待辦**
+    1. 情境表：從 [SPEC.md](SPEC.md) §7–§8、現有測試、戰鬥基準的 ActionLog 與歷次戰鬥修補整理，逐條標明是底線(絕對不能錯)還是偏好；確認後逐條成為決策單元測試。
+    2. 來襲時間表與共用准入規則：由世界快照的觀測(投射物、怪的攻擊時機、引信)算出「接下來幾 tick 內會從哪裡受到什麼傷害、擋不擋得住、閃不閃得掉」，取代現有 6 套算法。動作佔用的這段時間內，時間表上沒有擋不住也閃不掉的傷害，才可以開始。跳劈、舉盾預熱、拉弓、吃東西、衝刺擊退都套同一條規則，取代各自的安全餘裕。
+    3. 三層決策，全部是 `core` 的純邏輯：態勢(打、退、恢復；依勝算與血量門檻，帶遲滯；主動狩獵與自衛是同一套邏輯的兩組參數)、目標(對所有怪用同一個評分)、動作(從候選動作中依准入規則與優先序選一個)。輸出是給身體控制器(R96)的意圖。
+    4. 自衛、撤退與受威脅時的進食由同一個控制器處理，成為它的態勢；對外的反射名稱、`set_reflex`、事件與 HUD 標籤不變。龍戰的保命動作改用同一組動作與准入規則。
+    5. 其餘反射統一成一個介面(觸發、動作、結束條件)，每種反射一個實作，輸出意圖；`Reflexes` 只留優先序、時限與事件。補圖騰、自動備戰改成每 tick 固定執行的監看；`CombatPolicy` 裡與戰鬥無關的判斷移到各自的出處。
+  - **完成條件** 情境表逐條成為通過的決策單元測試；底線類遊戲測試通過；戰鬥標準題庫的勝率、剩血、耗時不低於基準；戰鬥調校常數各有依據([DEV_RULES.md](DEV_RULES.md) §9)，不再有重複的安全餘裕。
+
+- [ ] **R100. 收尾**
+  - **位置** `Agent`、5 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
+  - **現況**
+    - `Agent` 有 30 多個公開欄位，約 100 個檔案拿到它就能碰到全部；還兼管規劃快照、帳本載入與個別任務的狀態(`lastEyeThrow`、`pendingScaffolds`、`smelting`)。
+    - 5 個 `register` 方法各 225–334 行，工具說明、參數結構、參數解析、事前檢查與建立任務都寫在同一個 lambda。
+    - 註解裡有 16 處日期、74 處議題編號(如 `P3-M13`、`R92`)、約 90 處經過敘述，以及指向已不存在章節的引用(如 `S4.3`、`S9.1b`、`S1.5`)。
+  - **待辦**
+    1. `Agent` 只做組裝與生命週期；各類別由建構子拿自己需要的東西；`Agent.get()` 只留在 Mixin 進入點。
+    2. 每個工具一份定義(名稱、說明、參數結構、解析後的參數記錄、處理函式)，依領域分檔；`tools-snapshot.json` 逐字不變。
+    3. 刪除註解裡的日期、議題編號與經過敘述；章節引用改成現行的 `§` 編號，對不上的刪除。
+    4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
+  - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
+
+- [ ] **R93. 以自寫尋路器換掉 Baritone**
+  - **位置** `game/nav/baritone`、7 個 Baritone Mixin、`IronDoorSupport`、`build.gradle` 的 Baritone 相依、`README.md` 安裝步驟、[SPEC.md](SPEC.md) §1
+  - **現況** Baritone 僅用於點對點尋路移動，但修尋路問題時常得反編譯它、推測內部行為；另以 7 個 Mixin 掛在它的內部類別上，其中鐵門通行等於外掛一種新的移動方式。
+  - **原則** 不 fork Baritone(LGPL-3.0)；自寫採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。行為規格來自原版機制([DEV_RULES.md](DEV_RULES.md) §2 的 `javap`)與 R97 的導航驗收題庫。
+  - **待辦**
+    1. `core` 純邏輯尋路：以方塊格快照介面為輸入的 A*，移動方式含平走、斜走、上一格、下一格、墜落、墊高、往下挖、游泳、梯子與藤蔓、門與柵欄門、有開關的鐵門；挖與放的成本、禁區與危險成本全部來自 `PathPolicy`，方塊特性來自知識表。以合成地形做單元測試。
+    2. 世界快照提供不可變的區塊資料供尋路執行緒讀取；路徑分段計算，走進未載入區塊前重算。
+    3. 執行端透過身體控制器的移動、視角、主手與快捷列通道行動，挖與放使用帶結果的動作；偏離路徑或前方變動時重算。
+    4. 開發用設定切換兩個實作，以導航驗收題庫、相關遊戲測試與戰鬥標準題庫並排對照。
+    5. 對照通過後刪除 Baritone 相依、7 個 Mixin、轉接套件與啟動時的類別檢查，更新 `README.md` 與 [SPEC.md](SPEC.md) §1。
+  - **完成條件** 專案不再引用 `baritone.*`；安裝只需本模組與 Fabric API。
