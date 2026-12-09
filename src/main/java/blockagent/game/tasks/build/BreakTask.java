@@ -43,6 +43,11 @@ public final class BreakTask extends Task {
 	}
 
 	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return true;
+	}
+
+	@Override
 	public String progress() {
 		String at = "pos=" + blockagent.game.Fmt.pos(pos);
 		if (broken) return at + " state=broken";

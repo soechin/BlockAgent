@@ -62,8 +62,19 @@ public final class ClearAreaTask extends Task {
 			&& agent.guard.canBreak(level, pos).allowed() && state.getDestroySpeed(level, pos) >= 0;
 	}
 
+	@Override
 	public boolean authorizesBreak(BlockPos pos) {
 		return running() && !suspended && authorizingBreak && target != null && target.getKey().equals(pos);
+	}
+
+	@Override
+	public boolean forbidsPlacement() {
+		return true;
+	}
+
+	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return true;
 	}
 
 	@Override
@@ -197,6 +208,7 @@ public final class ClearAreaTask extends Task {
 		}
 	}
 
+	@Override
 	public void onServerBlockState(ClientLevel updatedLevel, BlockPos pos, BlockState state) {
 		if (updatedLevel == level && predicted != null && confirmed == null && target != null
 			&& target.getKey().equals(pos) && state.getBlock() != target.getValue()) {

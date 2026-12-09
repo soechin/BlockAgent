@@ -3,7 +3,6 @@ package blockagent.game.tasks.combat;
 
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.TaskRunner;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.items.ItemMatcher;
@@ -29,7 +28,7 @@ import net.minecraft.world.level.block.state.BlockState;
  *   <li>build：先用內含的施工任務蓋黑曜石框(和藍圖同一套施工、鷹架與規矩)，蓋好後走近用打火石點底框，等門亮起來。</li>
  *   <li>enter：走進傳送門那一格，放開按鍵站著，等換到另一個維度。</li>
  * </ul>
- * 施工階段規矩和 Baritone mixin 透過 {@link TaskRunner#build()} 看到內含的施工任務。
+ * 施工階段透過 {@link Task} 多型鈎子將規矩與尋路查詢轉交給內含的施工任務。
  */
 public final class NetherPortalTask extends Task {
 	private static final int LIGHT_WAIT_TICKS = 40;
@@ -92,14 +91,48 @@ public final class NetherPortalTask extends Task {
 		return new NetherPortalTask(agent, true, null, null, portal, null, java.util.Set.of(), java.util.List.of());
 	}
 
-	/** 點火、下框架期間，這格是框架或墊角(規矩不准尋路和脫困拆掉，S4.2k)。 */
-	public boolean keeps(int x, int y, int z) {
-		return !entering && phase != Phase.BUILD && keep.contains(new BlockPos(x, y, z));
+	/** 施工階段內含的施工任務；其他階段回 null。Baritone 尋路執行緒會讀 {@code phase}(volatile，DEV_RULES §3)。 */
+	private Task activeInner() {
+		return phase == Phase.BUILD ? inner : null;
 	}
 
-	/** 施工階段內含的施工任務；其他階段回 null。 */
-	public Task inner() {
-		return phase == Phase.BUILD ? inner : null;
+	/** 點火、下框架期間，這格是框架或墊角(規矩不准尋路和脫困拆掉，S4.2k)。 */
+	@Override
+	public String protectedBlockReason(int x, int y, int z) {
+		Task child = activeInner();
+		if (child != null) return child.protectedBlockReason(x, y, z);
+		return !entering && phase != Phase.BUILD && keep.contains(new BlockPos(x, y, z))
+			? "kept by the portal being lit" : null;
+	}
+
+	@Override
+	public boolean isClearingBlock(int x, int y, int z) {
+		Task child = activeInner();
+		return child != null && child.isClearingBlock(x, y, z);
+	}
+
+	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		Task child = activeInner();
+		return child != null && child.expectsBlockBreak(before);
+	}
+
+	@Override
+	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
+		Task child = activeInner();
+		return child == null || child.permitsPlacement(level, pos, item);
+	}
+
+	@Override
+	public boolean forbidsScaffold(int x, int y, int z) {
+		Task child = activeInner();
+		return child != null && child.forbidsScaffold(x, y, z);
+	}
+
+	@Override
+	public boolean isPlannedCell(BlockPos pos) {
+		Task child = activeInner();
+		return child != null && child.isPlannedCell(pos);
 	}
 
 	@Override

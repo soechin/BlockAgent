@@ -233,7 +233,8 @@ public final class GotoTask extends Task {
 	}
 
 	/** 脫身後的第一段路會短暫檢查追兵移動，原本的目的地及任務逾時照舊。 */
-	public void watchThreatsAfterEscape() {
+	@Override
+	public void onEscapeReflexEnded() {
 		long now = agent.tick();
 		escapeWatchArmedAt = now;
 		escapeWatchUntil = now + ESCAPE_WATCH_TICKS;

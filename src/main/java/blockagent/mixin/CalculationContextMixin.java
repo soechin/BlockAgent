@@ -1,7 +1,7 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
-import blockagent.game.tasks.build.BuildTask;
+import blockagent.game.tasks.Task;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -28,7 +28,8 @@ public abstract class CalculationContextMixin {
 	private void blockagent$preserveDoorway(int x, int y, int z, BlockState current, CallbackInfoReturnable<Double> cir) {
 		Agent a = Agent.get();
 		// 門口、藍圖預留空位與預計要蓋方塊的目標格皆不准尋路拿來墊腳(S4.8c；M14；R92)
-		if (a != null && a.tasks.build() instanceof BuildTask build && build.forbidsScaffold(x, y, z)) {
+		Task t = a == null ? null : a.tasks.current();
+		if (t != null && t.forbidsScaffold(x, y, z)) {
 			cir.setReturnValue(baritone.api.pathing.movement.ActionCosts.COST_INF);
 		}
 	}

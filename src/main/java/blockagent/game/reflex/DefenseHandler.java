@@ -8,8 +8,7 @@ import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.combat.Combat;
-import blockagent.game.tasks.entity.BarterTask;
-import blockagent.game.tasks.combat.HuntTask;
+import blockagent.game.tasks.Task;
 import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -221,13 +220,10 @@ final class DefenseHandler {
 
 	private Combat.Threat nextThreat(Minecraft mc) {
 		var ignore = coolingDown();
-		if (agent.tasks.current() instanceof HuntTask hunt) {
-			ignore = ignore.or(e -> e == hunt.target());
-		}
-		// 以物易物剛穿上金甲：豬布林還沒看到前的敵意是因為沒穿金甲，不出手，免得惹毛整群
-		if (agent.tasks.current() instanceof BarterTask barter) {
+		Task current = agent.tasks.current();
+		if (current != null) {
 			Entity attacker = agent.observation.attacker(mc);
-			ignore = ignore.or(e -> barter.calming(e, attacker));
+			ignore = ignore.or(e -> current.ignoresDefenseThreat(e, attacker));
 		}
 		return Combat.pickThreat(mc, agent, ignore);
 	}

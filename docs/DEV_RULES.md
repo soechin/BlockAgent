@@ -28,7 +28,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin`、`BuildTask.protects/reserves/forbidsScaffold`；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
+三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin` 與 `Task` 的尋路鈎子(`protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`/`forbidsScaffold`/`protectedHotbarTool`)；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。
 

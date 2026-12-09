@@ -275,6 +275,11 @@ public final class HarvestTask extends Task {
 	}
 
 	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return true;
+	}
+
+	@Override
 	public String describe() {
 		return "收成";
 	}

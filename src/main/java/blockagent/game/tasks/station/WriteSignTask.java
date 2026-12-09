@@ -331,12 +331,17 @@ public final class WriteSignTask extends Task {
 		beginApproach(mc);
 	}
 
+	@Override
+	public boolean expectsSignEditor() {
+		return true;
+	}
+
 	/**
 	 * AI 在玩時，沒有寫告示牌任務在等的編輯畫面直接關掉：放下告示牌時原版會自動打開正面的編輯畫面
 	 * ({@code SignBlock.setPlacedBy})，不關的話會一直開著擋住遊戲畫面。關掉等於按完成、原文不變。
 	 */
 	public static void closeStrayEditor(Minecraft mc, Task current) {
-		if (current instanceof WriteSignTask) return;
+		if (current != null && current.expectsSignEditor()) return;
 		closeSignEditor(mc);
 	}
 

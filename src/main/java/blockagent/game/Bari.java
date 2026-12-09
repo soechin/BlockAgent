@@ -87,8 +87,8 @@ public final class Bari {
 			return false;
 		}
 		Agent agent = Agent.get();
-		return !(pos != null && agent != null && agent.tasks.build() instanceof blockagent.game.tasks.build.BuildTask build
-			&& build.isPlannedCell(pos));
+		var task = agent == null ? null : agent.tasks.current();
+		return !(pos != null && task != null && task.isPlannedCell(pos));
 	}
 
 	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */

@@ -11,9 +11,6 @@ import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.combat.Threats;
-import blockagent.game.tasks.combat.DragonTask;
-import blockagent.game.tasks.move.GotoTask;
-import blockagent.game.tasks.combat.HuntTask;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -321,9 +318,9 @@ public final class Reflexes {
 		int food = p.getFoodData().getFoodLevel();
 		if (p.isUsingItem() || !hostiles(mc, agent, 8).isEmpty()) return null;
 		double stop = SurvivalScan.stopHp(mc, agent);
-		// hunt(打怪、打龍)自己會停手吃(Combat、DragonFight 用同一條停手線)，血少時不插進來搶著吃
-		boolean low = SurvivalScan.hp(p) <= stop && !(agent.tasks.current() instanceof HuntTask
-			|| agent.tasks.current() instanceof DragonTask);
+		// 會依停手線自行停手進食的戰鬥任務，血少時不插進來搶著吃
+		Task current = agent.tasks.current();
+		boolean low = SurvivalScan.hp(p) <= stop && (current == null || !current.managesLowHpEating());
 		if (food > 14 && !low && !p.hasEffect(MobEffects.POISON)) return null;
 		if (SurvivalScan.pickFood(p, stop) != null) return (low ? "hp=" + Math.round(SurvivalScan.hp(p)) + " " : "") + "food=" + food;
 		return null;
@@ -531,8 +528,9 @@ public final class Reflexes {
 			unstuck.clearHistory();
 		}
 		if (suspendedTask) {
-			if (fled && (how.equals("done") || how.equals("recovered")) && agent.tasks.current() instanceof GotoTask go) {
-				go.watchThreatsAfterEscape();
+			if (fled && (how.equals("done") || how.equals("recovered"))) {
+				Task current = agent.tasks.current();
+				if (current != null) current.onEscapeReflexEnded();
 			}
 			agent.tasks.resume();
 		}

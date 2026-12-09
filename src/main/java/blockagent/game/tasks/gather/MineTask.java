@@ -165,13 +165,24 @@ public final class MineTask extends Task {
 	}
 
 	/** Baritone 尋路執行緒會讀：本次採礦指定的工具條件(S4.2i)。 */
-	public ItemMatcher toolMatcher() {
-		return toolMatcher;
+	@Override
+	public ItemMatcher protectedHotbarTool() {
+		return toolMatcher.isAny() ? null : toolMatcher;
 	}
 
 	/** Baritone 尋路執行緒會讀：這格是不是本次 mine 明確要求的目標方塊(執行緒安全)。 */
-	public boolean isMineTarget(BlockState state) {
+	boolean isMineTarget(BlockState state) {
 		return blockSet.contains(state.getBlock());
+	}
+
+	@Override
+	public boolean isPathBreakTarget(BlockState state) {
+		return isMineTarget(state);
+	}
+
+	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return isMineTarget(before);
 	}
 
 	@Override

@@ -106,9 +106,7 @@ public abstract class ClientPacketListenerMixin {
 		if (a == null || mc.level == null) return;
 		if (packet.getEventId() == EntityEvent.IN_LOVE_HEARTS) {
 			var entity = packet.getEntity(mc.level);
-			if (entity != null && a.tasks.current() instanceof blockagent.game.tasks.entity.LivestockTask livestock) {
-				livestock.onLoveHearts(entity);
-			}
+			if (entity != null) a.tasks.onLoveHearts(entity);
 			return;
 		}
 		if (packet.getEventId() == EntityEvent.PROTECTED_FROM_DEATH

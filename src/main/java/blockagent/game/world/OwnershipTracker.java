@@ -5,7 +5,6 @@ import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.Event;
 import blockagent.core.OwnershipLedger;
-import blockagent.game.tasks.combat.HuntTask;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -208,10 +207,7 @@ public final class OwnershipTracker {
 
 	public void onEntityLoad(Entity e) {
 		if (e instanceof ItemEntity item) {
-			if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemSpawn(item);
-			if (agent.tasks.current() instanceof blockagent.game.tasks.entity.BarterTask barter) barter.onItemSpawn(item);
-			if (agent.tasks.current() instanceof blockagent.game.tasks.entity.LivestockTask livestock) livestock.onItemSpawn(item);
-			if (agent.tasks.current() instanceof blockagent.game.tasks.entity.UseEntityTask use) use.onItemSpawn(item);
+			agent.tasks.onItemSpawn(item);
 			agent.reflexes.onItemSpawn(item);
 		}
 	}
@@ -222,10 +218,7 @@ public final class OwnershipTracker {
 		if (mc.player == null || mc.level == null || playerId != mc.player.getId()) return;
 		if (!(mc.level.getEntity(itemEntityId) instanceof ItemEntity ie) || ie.getItem().isEmpty()) return; // 經驗球等
 		int n = Math.max(1, amount);
-		if (agent.tasks.current() instanceof HuntTask hunt) hunt.onItemPickedUp(ie, n);
-		if (agent.tasks.current() instanceof blockagent.game.tasks.entity.BarterTask barter) barter.onItemPickedUp(ie, n);
-		if (agent.tasks.current() instanceof blockagent.game.tasks.entity.LivestockTask livestock) livestock.onItemPickedUp(ie, n);
-		if (agent.tasks.current() instanceof blockagent.game.tasks.entity.UseEntityTask use) use.onItemPickedUp(ie, n);
+		agent.tasks.onItemPickedUp(ie, n);
 		agent.reflexes.onItemPickedUp(ie, n);
 	}
 

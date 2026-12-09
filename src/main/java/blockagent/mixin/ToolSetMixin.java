@@ -29,12 +29,9 @@ public abstract class ToolSetMixin {
 		var p = mc.player;
 		if (p == null) return;
 		BlockState st = block.defaultBlockState();
-		ItemMatcher activeMatcher = null;
-		// 尋路開路換入普通工具時，保護 MineTask 指定的 tool_match 工具留在快捷列
-		if (agent.tasks.current() instanceof blockagent.game.tasks.gather.MineTask mineTask) {
-			var matcher = mineTask.toolMatcher();
-			if (matcher != null && !matcher.isAny()) activeMatcher = matcher;
-		}
+		// 尋路開路換入普通工具時，保護採礦任務指定的工具留在快捷列
+		var currentTask = agent.tasks.current();
+		ItemMatcher activeMatcher = currentTask == null ? null : currentTask.protectedHotbarTool();
 		if (pathingCalculation) {
 			// ToolSet.getBestDestructionTime 會把回傳索引傳給 Inventory.getItem(slot)(接受 0–35)，
 			// 直接掃全主背包讓尋路估算看見主背包裡的工具，不必也不會動背包。

@@ -13,6 +13,7 @@ import blockagent.game.combat.Combat;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
@@ -54,8 +55,14 @@ public final class HuntTask extends Task {
 	}
 
 	/** 正在狩獵的目標(給自衛反射排除，避免把 AI 主動要打的目標搶去脫身)。 */
-	public LivingEntity target() {
-		return target;
+	@Override
+	public boolean ignoresDefenseThreat(Entity entity, Entity recentAttacker) {
+		return entity == target;
+	}
+
+	@Override
+	public boolean managesLowHpEating() {
+		return true;
 	}
 
 	@Override
@@ -134,6 +141,7 @@ public final class HuntTask extends Task {
 	}
 
 	/** 保留交戰後在目標身旁新出現的物品。拾取時仍以守衛的判定為準。 */
+	@Override
 	public void onItemSpawn(ItemEntity item) {
 		if (!attacked || (deathTick >= 0 && agent.tick() - deathTick > DROP_SPAWN_TICKS)) return;
 		if (item.distanceToSqr(target) <= DROP_RADIUS_SQUARED) {
@@ -143,6 +151,7 @@ public final class HuntTask extends Task {
 		}
 	}
 
+	@Override
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		Drop drop = drops.get(item.getId());
 		if (drop == null || !target.isDeadOrDying()) return;

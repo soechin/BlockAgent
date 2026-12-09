@@ -1,12 +1,18 @@
 package blockagent.game.tasks;
 
 
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -168,7 +174,112 @@ public abstract class Task {
 	public void onSelfPlaced(BlockPos pos, BlockState state) {
 	}
 
+	/** 伺服器確認或預測結算一格方塊狀態時呼叫(client thread)。 */
+	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
+	}
+
+	/** 附近有新掉落物實體載入時呼叫(client thread)。 */
+	public void onItemSpawn(ItemEntity item) {
+	}
+
+	/** 伺服器通知自己撿起掉落物時呼叫(client thread，實體尚未移除)。 */
+	public void onItemPickedUp(ItemEntity item, int amount) {
+	}
+
+	/** 收到伺服器的動物發情愛心事件時呼叫(client thread)。 */
+	public void onLoveHearts(Entity entity) {
+	}
+
 	public void onSystemMessage(String text) {
+	}
+
+	/** 撤退或保命反射結束、任務即將恢復前呼叫(client thread)。 */
+	public void onEscapeReflexEnded() {
+	}
+
+	/**
+	 * 此任務是否因施工或保留門框而禁止破壞該格；回傳禁止原因字串，不保護時回傳 {@code null}。
+	 * Baritone 尋路執行緒與 client thread 都會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 */
+	public String protectedBlockReason(int x, int y, int z) {
+		return null;
+	}
+
+	/**
+	 * 尋路是否允許順手清除此任務正準備清掉的格子。
+	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 */
+	public boolean isClearingBlock(int x, int y, int z) {
+		return false;
+	}
+
+	/**
+	 * 尋路是否允許順手開採此類方塊(例如本次 {@code mine} 的目標方塊)。
+	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 */
+	public boolean isPathBreakTarget(BlockState state) {
+		return false;
+	}
+
+	/** 此任務本來就會主動破壞該類方塊(用於區分正常作業與意外的尋路拆屋 {@code path_break} 記錄，client thread)。 */
+	public boolean expectsBlockBreak(BlockState before) {
+		return false;
+	}
+
+	/** 此任務是否核准目前這次方塊破壞(client thread)；回傳 {@code false} 時靜默拒絕。 */
+	public boolean authorizesBreak(BlockPos pos) {
+		return true;
+	}
+
+	/** 此任務執行期間是否禁止任何方塊放置(client thread)；回傳 {@code true} 時靜默拒絕。 */
+	public boolean forbidsPlacement() {
+		return false;
+	}
+
+	/** 此任務是否允許在指定位置放置指定物品(client thread)。 */
+	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
+		return true;
+	}
+
+	/**
+	 * Baritone 尋路是否禁止把該格拿來墊腳(例如門口、藍圖預留空位或計畫放置格)。
+	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 */
+	public boolean forbidsScaffold(int x, int y, int z) {
+		return false;
+	}
+
+	/** 該格是否為本任務正式建造計畫的一部分(用於區分正式建築與尋路墊腳，client thread)。 */
+	public boolean isPlannedCell(BlockPos pos) {
+		return false;
+	}
+
+	/**
+	 * 尋路開路換入普通工具時須留在快捷列受保護的工具條件；無特定條件時回傳 {@code null}。
+	 * Baritone 尋路執行緒與 client thread 都會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 */
+	public ItemMatcher protectedHotbarTool() {
+		return null;
+	}
+
+	/** 自衛反射挑選威脅時是否應忽略此實體(例如正在主動狩獵的目標或剛穿金甲冷靜中的豬布林，client thread)。 */
+	public boolean ignoresDefenseThreat(Entity entity, Entity recentAttacker) {
+		return false;
+	}
+
+	/** 任務本身是否會依停手線自行停手進食(避免進食反射在低血時搶接，client thread)。 */
+	public boolean managesLowHpEating() {
+		return false;
+	}
+
+	/** 任務是否正在主動處理終界龍龍身閃避(client thread)。 */
+	public boolean handlesDragonBody() {
+		return false;
+	}
+
+	/** 任務是否正在等待並使用告示牌編輯畫面(client thread)。 */
+	public boolean expectsSignEditor() {
+		return false;
 	}
 
 	/** 完成；text 是給 AI 看的結果 KV，例如 {@code got=8 block=iron_ore}。 */

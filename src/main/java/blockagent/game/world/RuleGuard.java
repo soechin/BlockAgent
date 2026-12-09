@@ -12,7 +12,7 @@ import blockagent.core.combat.CrystalCover;
 import blockagent.core.Event;
 import blockagent.core.world.Hazards;
 import blockagent.core.OwnershipLedger;
-import blockagent.game.tasks.build.BuildTask;
+import blockagent.game.tasks.Task;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -176,11 +176,10 @@ public final class RuleGuard {
 
 	private Verdict canBreak(String dim, int x, int y, int z, BlockState state) {
 		if (state.isAir()) return Verdict.ALLOW;
-		if (agent.tasks.build() instanceof BuildTask build && build.protects(x, y, z)) {
-			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the current build (doorway or existing block)");
-		}
-		if (agent.tasks.current() instanceof blockagent.game.tasks.combat.NetherPortalTask portal && portal.keeps(x, y, z)) {
-			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the portal being lit");
+		Task task = agent.tasks.current();
+		String taskReason = task == null ? null : task.protectedBlockReason(x, y, z);
+		if (taskReason != null) {
+			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, taskReason);
 		}
 		if (isOwned(dim, OwnershipLedger.pack(x, y, z), state)) return Verdict.ALLOW;
 		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) {
@@ -194,7 +193,7 @@ public final class RuleGuard {
 
 	/**
 	 * Baritone 尋路時這格能不能順手拆掉：`canBreak` 必須放行，且所有正式放置的自有方塊(含紫水晶、凝灰岩、原木等
-	 * 天然材質建材)一律不准尋路拆毀，除非是進行中 {@link BuildTask} 正要清除的格子；尋路墊腳放置的方塊與未入帳的
+	 * 天然材質建材)一律不准尋路拆毀，除非是目前任務正要清除的格子；尋路墊腳放置的方塊與未入帳的
 	 * 天然方塊則可拆。主動拆除({@code break_block}、{@code demolish}、{@code clear_area})不走尋路，不受影響。
 	 * Baritone 尋路執行緒會呼叫，只讀執行緒安全的資料。
 	 */
@@ -202,14 +201,14 @@ public final class RuleGuard {
 		if (state.isAir()) return true;
 		if (!canBreak(x, y, z, state).allowed()) return false;
 		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
-		var t = agent.tasks.current();
-		boolean buildClearing = agent.tasks.build() instanceof BuildTask build && build.isClearing(x, y, z);
+		Task t = agent.tasks.current();
+		boolean buildClearing = t != null && t.isClearingBlock(x, y, z);
 		String dim = currentDim();
 		long pos = OwnershipLedger.pack(x, y, z);
 		boolean owned = isOwned(dim, pos, state);
 		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
 		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
-		boolean mineTarget = t instanceof blockagent.game.tasks.gather.MineTask mine && mine.isMineTarget(state);
+		boolean mineTarget = t != null && t.isPathBreakTarget(state);
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
 
@@ -232,8 +231,9 @@ public final class RuleGuard {
 		if (agent.ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), agent.tick())) return Verdict.ALLOW;
 		// 放置會覆蓋那格，規則比照破壞；但被別人的方塊擋住時，訊息要說「放不下去」而不是「不能拆」
 		Verdict v = canBreak(level, pos);
-		boolean othersBlock = !v.allowed() && !isOwned(level, pos) && !isNatural(cur)
-			&& !(agent.tasks.build() instanceof BuildTask build && build.protects(pos.getX(), pos.getY(), pos.getZ()));
+		Task task = agent.tasks.current();
+		boolean taskProtected = task != null && task.protectedBlockReason(pos.getX(), pos.getY(), pos.getZ()) != null;
+		boolean othersBlock = !v.allowed() && !isOwned(level, pos) && !isNatural(cur) && !taskProtected;
 		if (!othersBlock) return v;
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, pos.getX() + "," + pos.getY() + "," + pos.getZ() + " is occupied by someone else's " + shortId(cur) + "; cannot place");
 	}
@@ -282,7 +282,8 @@ public final class RuleGuard {
 	}
 
 	public Verdict canPlaceForBuild(Level level, BlockPos pos, Item item) {
-		if (agent.tasks.build() instanceof BuildTask build && !build.permitsPlacement(level, pos, item)) {
+		Task task = agent.tasks.current();
+		if (task != null && !task.permitsPlacement(level, pos, item)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the current build (doorway, empty cell, existing block or planned material)");
 		}
 		return Verdict.ALLOW;

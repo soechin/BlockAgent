@@ -98,6 +98,11 @@ public final class DigTunnelTask extends Task {
 	}
 
 	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return true;
+	}
+
+	@Override
 	public String describe() {
 		return switch (mode) {
 			case STAIRS_DOWN -> "階梯下挖";

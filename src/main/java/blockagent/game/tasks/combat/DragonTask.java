@@ -78,8 +78,14 @@ public final class DragonTask extends Task {
 		return true;
 	}
 
+	@Override
+	public boolean managesLowHpEating() {
+		return true;
+	}
+
 	/** 還在跟龍交戰中(尚未進入等出口門階段)；等門期間已放開 {@link DragonFight}，龍身閃避交回反射處理。 */
-	public boolean fighting() {
+	@Override
+	public boolean handlesDragonBody() {
 		return killedTick < 0;
 	}
 

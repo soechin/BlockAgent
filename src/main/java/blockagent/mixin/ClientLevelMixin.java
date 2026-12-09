@@ -1,7 +1,6 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
-import blockagent.game.tasks.build.ClearAreaTask;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,6 +47,6 @@ public abstract class ClientLevelMixin {
 		if (a == null) return;
 		ClientLevel level = (ClientLevel) (Object) this;
 		a.tracker.onServerBlockState(level, pos.immutable(), state);
-		if (a.tasks.current() instanceof ClearAreaTask clear) clear.onServerBlockState(level, pos, state);
+		a.tasks.onServerBlockState(level, pos, state);
 	}
 }

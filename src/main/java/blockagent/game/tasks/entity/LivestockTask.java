@@ -343,6 +343,7 @@ public final class LivestockTask extends Task {
 	// ---- 宰殺/剪毛/繁殖 ----
 
 	/** 收到伺服器的愛心粒子事件(EntityEvent.IN_LOVE_HEARTS)：確認剛餵下的動物真的進入發情。 */
+	@Override
 	public void onLoveHearts(Entity entity) {
 		if (action != Action.BREED || feeding == null || entity.getId() != feeding.getId()) return;
 		Animal confirmed = feeding;
@@ -626,12 +627,14 @@ public final class LivestockTask extends Task {
 	}
 
 	/** 這次動手後在目標旁邊新出現的物品(OwnershipTracker 通知)。 */
+	@Override
 	public void onItemSpawn(ItemEntity item) {
 		if (actedAt < 0 || agent.tick() - actedAt > HuntTask.DROP_SPAWN_TICKS) return;
 		Vec3 near = target != null ? target.position() : actedAtPos;
 		if (near != null && item.position().distanceToSqr(near) <= HuntTask.DROP_RADIUS_SQUARED) drops.put(item.getId(), item.position());
 	}
 
+	@Override
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		if (drops.remove(item.getId()) == null) return;
 		picked.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);

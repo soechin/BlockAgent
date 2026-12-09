@@ -1,8 +1,6 @@
 package blockagent.game.tasks;
 
 
-import blockagent.game.tasks.build.BuildTask;
-import blockagent.game.tasks.combat.NetherPortalTask;
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;
@@ -15,7 +13,10 @@ import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolResult;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
@@ -63,15 +64,6 @@ public final class TaskRunner {
 	public Task runningTask() {
 		Task t = current;
 		return t != null && !t.suspended ? t : null;
-	}
-
-	/**
-	 * 正在施工的 {@link BuildTask}：目前任務本身，或傳送門任務蓋框時內含的那一個(S4.2k)。
-	 * 規矩、Baritone mixin 判斷「正在蓋東西」都用這個，不要直接 instanceof current()。
-	 */
-	public Task build() {
-		Task t = current;
-		return t instanceof NetherPortalTask portal ? portal.inner() : t;
 	}
 
 	public Task pendingResult() {
@@ -372,6 +364,22 @@ public final class TaskRunner {
 
 	public void onSelfPlaced(BlockPos pos, BlockState state) {
 		if (current != null) current.onSelfPlaced(pos, state);
+	}
+
+	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
+		if (current != null) current.onServerBlockState(level, pos, state);
+	}
+
+	public void onItemSpawn(ItemEntity item) {
+		if (current != null) current.onItemSpawn(item);
+	}
+
+	public void onItemPickedUp(ItemEntity item, int amount) {
+		if (current != null) current.onItemPickedUp(item, amount);
+	}
+
+	public void onLoveHearts(Entity entity) {
+		if (current != null) current.onLoveHearts(entity);
 	}
 
 	public void onSystemMessage(String text) {

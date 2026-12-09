@@ -102,11 +102,13 @@ public final class UseEntityTask extends EntityTask {
 	}
 
 	/** 互動後 {@link HuntTask#DROP_SPAWN_TICKS} 內在目標旁邊生成的物品算這一下掉的。 */
+	@Override
 	public void onItemSpawn(ItemEntity item) {
 		if (usedTick < 0 || agent.tick() - usedTick > HuntTask.DROP_SPAWN_TICKS) return;
 		if (item.distanceToSqr(target) <= HuntTask.DROP_RADIUS_SQUARED) drops.add(item.getId());
 	}
 
+	@Override
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		if (drops.remove(item.getId())) {
 			lastPickTick = agent.tick();

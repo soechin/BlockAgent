@@ -281,25 +281,34 @@ public final class BuildTask extends Task {
 		}
 	}
 
-	public boolean protects(int x, int y, int z) {
-		if (protectedCells.isEmpty() && occupiedDoorways.isEmpty()) return false;
+	@Override
+	public String protectedBlockReason(int x, int y, int z) {
+		if (protectedCells.isEmpty() && occupiedDoorways.isEmpty()) return null;
 		var pos = new BlockPos(x, y, z);
 		// 還沒清掉的格子就是要挖的，不保護(Baritone 規劃執行緒也會讀，所以 clearPending 是執行緒安全的集合)
-		if (clearPending.contains(pos)) return false;
-		return protectedCells.contains(pos) || occupiedDoorways.contains(pos);
+		if (clearPending.contains(pos)) return null;
+		return protectedCells.contains(pos) || occupiedDoorways.contains(pos)
+			? "kept by the current build (doorway or existing block)" : null;
 	}
 
 	/** Baritone 尋路執行緒會讀：這格是不是本次施工正要清除的目標格(R5)。 */
-	public boolean isClearing(int x, int y, int z) {
+	@Override
+	public boolean isClearingBlock(int x, int y, int z) {
 		return !clearPending.isEmpty() && clearPending.contains(new BlockPos(x, y, z));
 	}
 
+	@Override
+	public boolean expectsBlockBreak(BlockState before) {
+		return true;
+	}
+
 	/** 這次建造設計本身要放置的目標格(含門)，供 client thread 分辨正式建造與尋路墊腳。 */
+	@Override
 	public boolean isPlannedCell(BlockPos pos) {
 		return targets.containsKey(pos) || doors.covers(pos);
 	}
 
-	public boolean reserves(int x, int y, int z) {
+	private boolean reserves(int x, int y, int z) {
 		return !occupiedDoorways.isEmpty() && occupiedDoorways.contains(new BlockPos(x, y, z));
 	}
 
@@ -307,6 +316,7 @@ public final class BuildTask extends Task {
 	 * Baritone 不能拿來墊腳的格子：門口、藍圖預留空位，以及設計裡要擺方塊或裝門的目標格(S4.8c；M14；R92)。
 	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的集合(P3-H3)。
 	 */
+	@Override
 	public boolean forbidsScaffold(int x, int y, int z) {
 		if (reserves(x, y, z)) return true;
 		if (forbiddenScaffolds.isEmpty() && plannedCells.isEmpty()) return false;
@@ -318,6 +328,7 @@ public final class BuildTask extends Task {
 		return !protectedCells.isEmpty();
 	}
 
+	@Override
 	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
 		if (occupiedDoorways.contains(pos)) return false;
 		BlockState cur = level.getBlockState(pos);
