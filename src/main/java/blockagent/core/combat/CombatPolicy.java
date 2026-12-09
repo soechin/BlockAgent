@@ -442,6 +442,17 @@ public final class CombatPolicy {
 	}
 
 	/**
+	 * 近戰走位({@code Footwork})遇到高差、水邊或障礙交給 Baritone 接近後，是否維持由 Baritone 繼續走：
+	 * 還沒進攻擊距離、近戰安全餘裕夠，且走位沒有更緊急的防禦需求(只有 {@code hold_ground} 或單步 {@code close_in})時，
+	 * 不得立刻中斷剛起步的 Baritone，避免岸邊/門檻反覆 {@code melee -> close_in -> hold_ground} 僵持。
+	 */
+	public static boolean shouldKeepBaritoneApproach(boolean approaching, boolean bariBusy, boolean inReach,
+		int safeNow, int minSafe, boolean hasStep, String why) {
+		return approaching && bariBusy && !inReach && safeNow >= minSafe
+			&& (!hasStep || "close_in".equals(why));
+	}
+
+	/**
 	 * 脫身或撤退時，停下舉盾面向 {@code (faceDx, faceDz)} 安不安全：
 	 * 如果有其他看得到自己的遠程怪在側面/背後(跟舉盾方向夾角超過 90 度)，停下來只會背對牠們挨射，應該繼續跑。
 	 *

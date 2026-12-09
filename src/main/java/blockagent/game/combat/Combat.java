@@ -1242,6 +1242,10 @@ public final class Combat {
 		mover.path(goal);
 	}
 
+	boolean isApproaching() {
+		return pathKey != null;
+	}
+
 	void halt() {
 		if (pathKey == null) return;
 		pathKey = null;

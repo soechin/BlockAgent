@@ -541,4 +541,17 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.isBlazeSteep(6.0, 9.0));
 		assertFalse(CombatPolicy.isBlazeSteep(8.0, 9.0));
 	}
+
+	@Test
+	void keepBaritoneApproachUntilInReachOrDefensiveFootworkNeeded() {
+		// 還沒進攻擊距離、安全且走位只有 close_in 或 hold_ground：不中斷正在走的 Baritone
+		assertTrue(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "close_in"));
+		assertTrue(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 20, 12, false, "hold_ground"));
+		// 已有防禦性走位需求(閃箭、退離危險、拉開距離)、進攻擊距離或安全餘裕不足：立刻交回走位
+		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "keep_distance"));
+		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "step_off_hazard"));
+		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, true, 20, 12, true, "close_in"));
+		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 10, 12, true, "close_in"));
+		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, false, false, 20, 12, true, "close_in"));
+	}
 }
