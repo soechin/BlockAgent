@@ -16,7 +16,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * 脫困反射協作者({@code UNSTUCK})：
- * 維護任務位置軌跡、累計脫困次數，以及水中淺水上岸／陸地跳躍破塊退離的狀態機。
+ * 維護任務位置軌跡、累計脫困次數，以及水中淺水上岸/陸地跳躍破塊退離的狀態機。
  */
 final class UnstuckHandler {
 	/** 短程淺水上岸最多 8 步，給水流中的走位與跳上岸 5 秒。 */

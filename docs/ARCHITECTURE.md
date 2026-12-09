@@ -77,7 +77,7 @@ flowchart TD
 | 戰鬥優先序與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |
 | 彈道與瞄準 | `core/combat/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
-| 挑工具 | `game/Inv` | 指定條件時共享同一套背包／快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
+| 挑工具 | `game/Inv` | 指定條件時共享同一套背包/快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
 | 地形與危險 | `core/world/Hazards`；讀世界 `game/scan/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
 | 生存決策 | `core/Survival`；讀世界 `game/scan/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |

@@ -137,7 +137,7 @@ public final class DragonPolicy {
 		return canHit(x, y, z, d) && !touches(x, y, z, d, false) && Hazards.breathFoothold(x, y, z, clouds);
 	}
 
-	/** 短步選位實玩權重：避開龍息／龍身比向目標靠近幾格更重要。 */
+	/** 短步選位實玩權重：避開龍息/龍身比向目標靠近幾格更重要。 */
 	public static double stepCost(boolean unsafe, double distanceFromVoid, double distanceToGoal) {
 		return (unsafe ? 100 : 0) + Hazards.voidCost(distanceFromVoid) + stepDistanceCost(distanceToGoal);
 	}
