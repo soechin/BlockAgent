@@ -507,6 +507,61 @@ public final class CombatPolicy {
 	 * 冷卻回到 0.6 以上(落下時剛好滿)，而且沒有在擋箭。冷卻已經滿了也跳：每一下都把怪擊退，重新貼上時冷卻總是滿的，
 	 * 滿了就不跳的話實戰幾乎打不出暴擊(2026-11-26 遊戲測試：自衛打殭屍 0/5 暴擊)，多等半秒換 1.5 倍傷害划算。
 	 */
+	/** 原版起跳(vy=0.42、重力 0.08、阻力 0.98)至過頂點開始落下(fallDistance > 0)所需 tick。 */
+	public static final int CRIT_AIR_TICKS = 7;
+	/** 原版空中水平阻力 0.91 累計 {@link #CRIT_AIR_TICKS} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */
+	public static final double CRIT_AIR_DRIFT = (1.0 - Math.pow(0.91, CRIT_AIR_TICKS)) / (1.0 - 0.91);
+
+	/**
+	 * 持盾近戰時起跳暴擊是否安全：
+	 * <ul>
+	 *   <li>任何近戰威脅的到達時間須達 {@code critSafe}；</li>
+	 *   <li>若有非目標的近戰追兵({@code otherMeleeIn})，跳劈目標無法擊退該追兵，落地後仍需 {@code swingSafe} 預熱舉盾；</li>
+	 *   <li>若目標已在近戰揮擊監視範圍內({@code swingIn >= 0})，起跳加上落地後重舉盾共需 {@code swingSafe + CRIT_AIR_TICKS}。</li>
+	 * </ul>
+	 */
+	public static boolean canStartJumpCrit(int safeNow, int otherMeleeIn, int swingIn,
+		int critSafe, int swingSafe, boolean hasShield) {
+		if (Math.min(safeNow, otherMeleeIn) < critSafe) return false;
+		if (hasShield && otherMeleeIn < swingSafe + CRIT_AIR_TICKS) return false;
+		return !(hasShield && swingIn >= 0 && swingIn < swingSafe + CRIT_AIR_TICKS);
+	}
+
+	/**
+	 * 持盾近戰時是否須提早舉盾以完成原版 5 tick 舉盾預熱：
+	 * 已進怪的近戰警戒圈({@code inMobReach})時照 {@code swingIn < swingSafe} 舉盾；
+	 * 尚未進圈但無法立刻揮擊({@code !canInstantStrike})、且怪將在 {@code swingSafe} 內追上且來不及先出刀
+	 * (在 {@code margin} 內，或將在武器冷卻完成後 2 tick 內命中)時，提前舉盾避免進圈才舉盾來不及預熱。
+	 */
+	public static boolean shouldRaiseEarlyMeleeShield(boolean hasShield, boolean inMobReach, int swingIn,
+		int targetArriveIn, int weaponCooldown, int swingSafe, int margin, boolean canInstantStrike) {
+		if (!hasShield) return false;
+		if (inMobReach) return swingIn >= 0 && swingIn < swingSafe;
+		if (canInstantStrike || targetArriveIn < 0 || targetArriveIn >= swingSafe) return false;
+		return targetArriveIn <= margin || (weaponCooldown > 0 && targetArriveIn <= weaponCooldown + 2);
+	}
+
+	/**
+	 * 追擊遠程怪途中近戰追兵迫近時，是否應立刻轉身擊退或提早舉盾：
+	 * 追兵將在 {@code margin} 內命中時不再被「目標可揮擊」延後，否則 5 tick 舉盾預熱來不及；
+	 * 在 {@code swingSafe} 內且當下無法出手(或追兵著火)時亦提前處置。
+	 */
+	public static boolean shouldCheckPursuer(int reachIn, int margin, int swingSafe,
+		boolean canStrikeTargetNow, boolean pursuerOnFire) {
+		if (reachIn <= margin) return true;
+		return reachIn < swingSafe && (!canStrikeTargetNow || pursuerOnFire);
+	}
+
+	/**
+	 * 跳劈滯空中目標揮擊迫近({@code swingIn < swingSafe})時，是否應放棄跳劈改立刻舉盾：
+	 * 只有當下這一刀暴擊能直接擊殺目標才搶先出手，否則提前舉盾避免 5 tick 預熱來不及擋下。
+	 */
+	public static boolean shouldAbortCritToBlock(int swingIn, int swingSafe, boolean critReady,
+		double targetHp, double critDamage) {
+		if (swingIn < 0 || swingIn >= swingSafe) return false;
+		return !(critReady && targetHp <= critDamage);
+	}
+
 	public static boolean shouldJumpForCrit(boolean onGround, boolean inFluid, boolean climbing, boolean headroom,
 		double attackInterval, float cooldown, boolean guarding) {
 		return onGround && !inFluid && !climbing && headroom && attackInterval >= CRIT_MIN_INTERVAL && cooldown >= 0.6f

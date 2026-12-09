@@ -428,7 +428,9 @@ public final class Combat {
 			List<ShieldGuard.GuardThreat> combined = new ArrayList<>(guard.threats());
 			Vec3 toFront = front.position().subtract(p.position()).multiply(1, 0, 1);
 			if (toFront.lengthSqr() > 1e-4) {
-				combined.add(ShieldGuard.GuardThreat.of(toFront.normalize(), plan.safeNow(), ShieldGuard.SEVERITY_MELEE));
+				int frontSeverity = front.isOnFire() && plan.safeNow() <= SWING_SAFE
+					? ShieldGuard.SEVERITY_HAZARD_PROJECTILE : ShieldGuard.SEVERITY_MELEE;
+				combined.add(ShieldGuard.GuardThreat.of(toFront.normalize(), plan.safeNow(), frontSeverity));
 			}
 			ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(combined);
 			boolean strikeGap = canStrikeNow(mc, los) && !guard.arrowImminent();
@@ -752,12 +754,16 @@ public final class Combat {
 		return false;
 	}
 
+	private boolean shieldBlockableMeleeTarget(Minecraft mc) {
+		if (!hasShield(mc) || !(target instanceof Mob) || Threats.flying(target)
+			|| Threats.bodySlams(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return false;
+		ThreatKind k = targetKind(mc, false);
+		return k == ThreatKind.MELEE || k == ThreatKind.NEUTRAL;
+	}
+
 	private int swingWindow(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (!hasShield(mc) || !(target instanceof Mob) || Threats.flying(target)
-			|| Threats.bodySlams(target) || (target instanceof Ravager r && r.getStunnedTick() > 0)) return -1;
-		ThreatKind k = targetKind(mc, false);
-		if (k != ThreatKind.MELEE && k != ThreatKind.NEUTRAL) return -1;
+		if (!shieldBlockableMeleeTarget(mc)) return -1;
 		if (!inMobReach(target, p, 0.5)) {
 			swingWaitTicks = 0;
 			return -1;
@@ -768,6 +774,13 @@ public final class Combat {
 			return ready;
 		}
 		return ++swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
+	}
+
+	private int targetArriveTicks(Minecraft mc) {
+		if (!shieldBlockableMeleeTarget(mc)) return -1;
+		int ready = agent.meleeWatch.readyIn(target, agent.tick());
+		var foe = new Footwork.Foe(target, true, Footwork.speedOf(target), ready);
+		return Footwork.arriveTicks(foe, mc.player.position(), mc.player);
 	}
 
 	private boolean handlePursuitPressure(Minecraft mc, boolean bow, boolean los) {
@@ -794,10 +807,14 @@ public final class Combat {
 		}
 		pursuerReachIn = reachIn;
 		if (rangedObjective != null) {
-			if (agent.tick() - lastFrontTick < FRONT_COOLDOWN || reachIn < window) return false;
+			int resumeWindow = Math.max(window, SWING_SAFE + CombatPolicy.CRIT_AIR_TICKS);
+			if (agent.tick() - lastFrontTick < FRONT_COOLDOWN || reachIn < resumeWindow) return false;
 			return resumeRangedPursuit(mc);
 		}
-		if (nearest == null || reachIn >= window) {
+		boolean canStrikeTarget = canStrikeNow(mc, los);
+		boolean checkNow = nearest != null && CombatPolicy.shouldCheckPursuer(reachIn, Footwork.MARGIN, SWING_SAFE,
+			canStrikeTarget, nearest.e().isOnFire());
+		if (nearest == null || (reachIn >= window && !checkNow)) {
 			pursuer = null;
 			return false;
 		}
@@ -812,7 +829,7 @@ public final class Combat {
 			Vec3 next = p.position().add(plan.step().scale(travelSpeed * Footwork.STEP_TICKS));
 			safeStepIn = Footwork.arriveTicks(nearest, next, p);
 		}
-		if (CombatPolicy.shouldFightPursuer(reachIn, safeStepIn, window, (int) (agent.tick() - pressureSince),
+		if (reachIn < window && CombatPolicy.shouldFightPursuer(reachIn, safeStepIn, window, (int) (agent.tick() - pressureSince),
 			nearest.speed(), travelSpeed, Footwork.MARGIN, !Threats.flying(approaching))) {
 			rangedObjective = ranged;
 			retargetFront(approaching);
@@ -820,11 +837,11 @@ public final class Combat {
 			if (cover != null) goTo(new GoalBlock(cover), cover);
 			return true;
 		}
-		if (reachIn > Footwork.MARGIN || (reachIn > 2 && canStrikeNow(mc, los))) return false;
-		return checkPursuer(mc, approaching);
+		if (!checkNow) return false;
+		return checkPursuer(mc, approaching, reachIn);
 	}
 
-	private boolean checkPursuer(Minecraft mc, LivingEntity approaching) {
+	private boolean checkPursuer(Minecraft mc, LivingEntity approaching, int reachIn) {
 		LocalPlayer p = mc.player;
 		if (p.isWithinEntityInteractionRange(approaching, 0) && p.getAttackStrengthScale(0) >= 0.9f) {
 			archery.cancelDraw(mc, "melee_pressure");
@@ -837,8 +854,11 @@ public final class Combat {
 				return true;
 			}
 		}
-		if (!hasShield(mc) || Threats.bodySlams(approaching) || !inMobReach(approaching, p, 0.5)
-			|| !ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), approaching.position())) return false;
+		if (!hasShield(mc) || Threats.bodySlams(approaching)
+			|| (reachIn >= SWING_SAFE && !inMobReach(approaching, p, 0.5))
+			|| (!approaching.isOnFire() && guardActive && !ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), approaching.position()))) {
+			return false;
+		}
 		halt();
 		Moves.lookAt(p, approaching.getBoundingBox().getCenter());
 		raiseShield(mc);
@@ -1021,19 +1041,41 @@ public final class Combat {
 		float cd = p.getAttackStrengthScale(0);
 		boolean crit = false;
 		int swingIn = swingWindow(mc);
-		if (swingIn >= 0 && swingIn < SWING_SAFE && !(jumpedForCrit && !p.onGround())) {
+		boolean inMobReachNow = inMobReach(target, p, 0.5);
+		int targetArrive = targetArriveTicks(mc);
+		boolean midJump = jumpedForCrit && !p.onGround() && !p.isInLiquid() && !p.onClimbable();
+		boolean readyCrit = midJump && CombatPolicy.critReady(false, p.fallDistance, cd);
+		double critDamage = CombatPolicy.damageAfterArmor(weapon.damage() * CombatPolicy.CRIT_MULTIPLIER,
+			Inv.wornArmor(target), Inv.armorToughness(target));
+		boolean needBlock = CombatPolicy.shouldRaiseEarlyMeleeShield(hasShield(mc), inMobReachNow, swingIn,
+			targetArrive, CombatSensing.cooldownTicks(p), SWING_SAFE, Footwork.MARGIN, !midJump && cd >= 0.9f);
+		int blockIn = inMobReachNow ? swingIn : targetArrive;
+		if (needBlock && !(midJump && readyCrit && !inMobReachNow)
+			&& (!midJump || CombatPolicy.shouldAbortCritToBlock(blockIn, SWING_SAFE, readyCrit, target.getHealth(), critDamage))) {
 			jumpedForCrit = false;
 			raiseShield(mc);
 			blockingSwing = true;
 			tactic("block_then_hit");
 			return false;
 		}
-		if (jumpedForCrit && !p.onGround() && !p.isInLiquid() && !p.onClimbable()) {
-			if (!CombatPolicy.critReady(false, p.fallDistance, cd)) return false;
+		if (midJump) {
+			if (!readyCrit) return false;
 			crit = true;
 		} else {
 			jumpedForCrit = false;
-			if (!(target instanceof Creeper) && Math.min(evasion.plan().safeNow(), pursuerReachIn) >= CRIT_SAFE
+			int jumpSafeNow = evasion.plan().safeNow();
+			int otherMeleeIn = pursuerReachIn;
+			LivingEntity frontMob = evasion.plan().front();
+			if (frontMob != null) {
+				Vec3 v = p.getDeltaMovement();
+				Vec3 landed = p.position().add(v.x * CombatPolicy.CRIT_AIR_DRIFT, 0, v.z * CombatPolicy.CRIT_AIR_DRIFT);
+				var frontFoe = new Footwork.Foe(frontMob, true, Footwork.speedOf(frontMob),
+					agent.meleeWatch.readyIn(frontMob, agent.tick()));
+				jumpSafeNow = Math.min(jumpSafeNow, Footwork.arriveTicks(frontFoe, landed, p));
+				if (frontMob != target) otherMeleeIn = Math.min(otherMeleeIn, jumpSafeNow);
+			}
+			if (!(target instanceof Creeper)
+				&& CombatPolicy.canStartJumpCrit(jumpSafeNow, otherMeleeIn, swingIn, CRIT_SAFE, SWING_SAFE, hasShield(mc))
 				&& CombatPolicy.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
 				CombatSensing.headroom(mc), weapon.interval(), cd, guardActive)) {
 				lowerShield(mc);
