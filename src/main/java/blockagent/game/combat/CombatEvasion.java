@@ -9,6 +9,7 @@ import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
@@ -21,6 +22,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Guardian;
 import net.minecraft.world.entity.monster.illager.Evoker;
@@ -336,27 +338,157 @@ final class CombatEvasion {
 		return true;
 	}
 
-	/** 碰撞箱接觸到火方塊(含跨格邊緣)或腳底是火時，立刻走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
-	boolean stepOutOfFire(Minecraft mc) {
+	/**
+	 * 戰鬥中處理腳邊或腳下的火(R79)：
+	 * <ul>
+	 *   <li>非投射物迫近空檔：可打滅的單格/小撮火直接左鍵打滅，不走開也不中斷自衛。</li>
+	 *   <li>投射物迫近中且人站在火裡：不放盾也不交給 Baritone 轉頭，改持盾面向威脅並按方向鍵滑出火格。</li>
+	 *   <li>投射物迫近中且火只在旁邊(未燒到自己)：先專心舉盾擋完這波，空檔再打滅。</li>
+	 *   <li>成片火或打不到的火：走開一格({@link #stepOutOfFire})。</li>
+	 * </ul>
+	 */
+	boolean handleCombatFire(Minecraft mc, boolean guardActive) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		BlockPos feet = p.blockPosition();
-		if (!CombatSensing.touchingFireBlock(level, p.getBoundingBox()) && !CombatSensing.isFire(level, feet.below())) return false;
+		boolean inFire = CombatSensing.touchingFireBlock(level, p.getBoundingBox()) || CombatSensing.isFire(level, feet.below());
+		boolean imminent = guardActive && owner.guard().arrowImminent();
+		if (inFire) {
+			if (!imminent) {
+				if (HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
+					owner.lowerShield(mc);
+					owner.halt();
+					releaseMoveKeys(mc);
+					BlockPos ext = HazardScan.extinguishOne(mc, agent, HazardScan.touchingFires(level, feet), true);
+					if (ext != null) {
+						agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
+						owner.tactic("extinguish_fire");
+						return true;
+					}
+				}
+				return stepOutOfFire(mc);
+			}
+			BlockPos dry = dryAdjacentSpot(level, feet);
+			if (dry == null) return false;
+			owner.halt();
+			Vec3 face = owner.guard().faceAt();
+			if (face != null) Moves.lookAt(p, face);
+			owner.raiseShield(mc);
+			Vec3 dir = Vec3.atBottomCenterOf(dry).subtract(p.position()).multiply(1, 0, 1);
+			if (dir.lengthSqr() > 1e-4) press(mc, dir.normalize());
+			owner.tactic("shield_step_out_of_fire");
+			return true;
+		}
+		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
+			owner.lowerShield(mc);
+			owner.halt();
+			releaseMoveKeys(mc);
+			BlockPos ext = HazardScan.extinguishOne(mc, agent, HazardScan.touchingFires(level, feet), true);
+			if (ext != null) {
+				agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
+				owner.tactic("extinguish_fire");
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** 碰撞箱接觸到火方塊(含跨格邊緣)或腳底是火時，立刻走到旁邊沒火、沒岩漿、站得住的一格，優先離目標遠的方向。 */
+	private boolean stepOutOfFire(Minecraft mc) {
+		BlockPos best = dryAdjacentSpot(mc.level, mc.player.blockPosition());
+		if (best == null) return false;
+		owner.tactic("step_out_of_fire");
+		owner.goTo(new GoalBlock(best), best);
+		return true;
+	}
+
+	private BlockPos dryAdjacentSpot(Level level, BlockPos feet) {
 		BlockPos best = null;
 		double bestScore = -Double.MAX_VALUE;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
 			BlockPos c = feet.relative(dir);
-			if (CombatSensing.isFire(level, c) || !HazardScan.standable(level, c)) continue;
+			if (CombatSensing.isFire(level, c) || !HazardScan.standable(level, c) || HazardScan.isLava(level.getBlockState(c.below()))) continue;
 			double score = Vec3.atCenterOf(c).distanceToSqr(owner.target().position());
 			if (score > bestScore) {
 				bestScore = score;
 				best = c;
 			}
 		}
-		if (best == null) return false;
-		owner.tactic("step_out_of_fire");
-		owner.goTo(new GoalBlock(best), best);
+		return best;
+	}
+
+	/**
+	 * 面對高懸頭頂的烈焰使者(R77)：優先進掩體斷視線(逼牠停火下降)，無掩體且位於陡峭錐內時水平拉開至安全格擋距離；
+	 * 若火球正迫近，持盾面向來向同時按方向鍵退離正下方，不放盾也不背對火球。
+	 */
+	boolean positionForHighBlaze(Minecraft mc, List<Blaze> overhead, boolean guardActive) {
+		if (overhead.isEmpty()) return false;
+		LocalPlayer p = mc.player;
+		boolean imminent = guardActive && owner.guard().arrowImminent();
+		double maxSafeDist = 0;
+		boolean steep = false;
+		double cx = 0, cz = 0;
+		for (Blaze b : overhead) {
+			double dy = b.getY() - p.getY();
+			double h = Math.hypot(b.getX() - p.getX(), b.getZ() - p.getZ());
+			maxSafeDist = Math.max(maxSafeDist, CombatPolicy.blazeSafeHorizontalDist(dy));
+			if (CombatPolicy.isBlazeSteep(h, dy)) steep = true;
+			cx += b.getX();
+			cz += b.getZ();
+		}
+		cx /= overhead.size();
+		cz /= overhead.size();
+
+		if (!imminent) {
+			BlockPos cover = guardActive
+				? coverInTime(mc, overhead, owner.guard().impactIn())
+				: coverRoute.choose(mc, overhead, agent.tick());
+			if (cover != null && !p.blockPosition().equals(cover)) {
+				owner.lowerShield(mc);
+				owner.archery().cancelDraw(mc, "high_blaze_cover");
+				owner.tactic("cover_from_high_blaze");
+				owner.goTo(new GoalBlock(cover), cover);
+				return true;
+			}
+		}
+		if (!steep) return false;
+
+		if (imminent) {
+			Vec3 away = new Vec3(p.getX() - cx, 0, p.getZ() - cz);
+			if (away.lengthSqr() < 1e-4) {
+				double yaw = Math.toRadians(p.getYRot());
+				away = new Vec3(Math.sin(yaw), 0, -Math.cos(yaw));
+			} else {
+				away = away.normalize();
+			}
+			Vec3 stepDir = pickWalkableAwayDir(mc.level, p, away);
+			owner.halt();
+			Vec3 face = owner.guard().faceAt();
+			if (face != null) Moves.lookAt(p, face);
+			else Moves.lookAt(p, new Vec3(cx, p.getEyeY(), cz));
+			owner.raiseShield(mc);
+			if (stepDir != null) press(mc, stepDir);
+			owner.tactic("shield_back_off_blaze");
+			return true;
+		}
+
+		owner.lowerShield(mc);
+		owner.archery().cancelDraw(mc, "high_blaze_standoff");
+		BlockPos[] from = new BlockPos[overhead.size()];
+		for (int i = 0; i < overhead.size(); i++) from[i] = overhead.get(i).blockPosition();
+		owner.tactic("back_off_high_blaze");
+		owner.goTo(new GoalRunAway((int) Math.ceil(maxSafeDist), from), from[0]);
 		return true;
+	}
+
+	private static Vec3 pickWalkableAwayDir(Level level, LocalPlayer p, Vec3 away) {
+		double[] offsets = {0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2};
+		for (double angle : offsets) {
+			double cos = Math.cos(angle), sin = Math.sin(angle);
+			Vec3 dir = new Vec3(away.x * cos - away.z * sin, 0, away.x * sin + away.z * cos).normalize();
+			if (Footwork.walkable(level, p, p.position().add(dir.scale(0.8)))) return dir;
+		}
+		return null;
 	}
 
 	/** 在攻擊打到之前走得到的掩體(走路每 tick 約 0.215 格，再留 2 tick)；來不及或沒有回傳 null。 */

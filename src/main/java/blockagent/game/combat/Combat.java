@@ -373,8 +373,10 @@ public final class Combat {
 			evasion.avoidExplosion(mc, swelling);
 			return Outcome.CONTINUE;
 		}
-		// 站的那一格燒起來了(火球打在腳邊點火)：先離開，比擋和打都急
-		if (evasion.stepOutOfFire(mc)) return Outcome.CONTINUE;
+		boolean panic = k == ThreatKind.AVOID || (evasion.outmatched() && CombatSensing.nearestMelee(mc, agent, target) <= 4);
+		guardActive = !panic && guard.update(mc, agent.tick());
+		// 腳下或腳邊有火(R79)：非投射物迫近時直接打滅，迫近中若站火裡則持盾滑出火格
+		if (evasion.handleCombatFire(mc, guardActive)) return Outcome.CONTINUE;
 		// 血到停手線：跑得掉時撤退反射會接手，還在這裡就是跑不掉，原地邊打邊找空檔吃(ARCHITECTURE §2、§5.2，R45)
 		if (evasion.eatInGap(mc)) return Outcome.CONTINUE;
 		// 混戰時先看全部威脅，不只看目標(S9.1b)：打得回去的投射物 → 盾擋不住的攻擊 → 盾擋得住的攻擊 → 目標的打法
@@ -405,8 +407,7 @@ public final class Combat {
 			&& (k == ThreatKind.MELEE || k == ThreatKind.NEUTRAL || k == ThreatKind.RANGED);
 		evasion.computePlan(mc, target, closeIn);
 		Footwork.Plan plan = evasion.plan();
-		boolean panic = k == ThreatKind.AVOID || (evasion.outmatched() && CombatSensing.nearestMelee(mc, agent, target) <= 4);
-		guardActive = !panic && guard.update(mc, agent.tick());
+		if (evasion.outmatched() && CombatSensing.nearestMelee(mc, agent, target) <= 4) guardActive = false;
 		boolean shielding = holdingShield(p);
 		if (shouldDodgeInsteadOfShield(guardActive, guard.dodgeable(), evasion.outmatched(), plan.shotClear(), plan.step() != null,
 			guard.threatNow(), plan.cornered(), shielding, guard.arrowImminent(), agent.tick() - shieldRaisedAt, SHIELD_MIN_HOLD)
@@ -455,6 +456,11 @@ public final class Combat {
 				plan.safeNow(), CombatSensing.cooldownTicks(p) + Footwork.MARGIN)) {
 			retargetFront(front);
 			return Outcome.CONTINUE;
+		}
+		// 高處烈焰使者在正上方陡峭區內：舉盾容易從頭頂後半側穿透，先找掩體或水平退離正下方(R77)
+		if (guardActive && !evasion.outmatched() && guard.steepOverhead()) {
+			List<Blaze> overhead = CombatSensing.overheadBlazes(mc, agent, target);
+			if (!overhead.isEmpty() && evasion.positionForHighBlaze(mc, overhead, true)) return Outcome.CONTINUE;
 		}
 		// 要擋的攻擊從相差太大的方向同時來，盾只擋得住一邊：來得及就躲到能擋住牠們的位置，來不及就照常舉盾
 		if (guardActive && !evasion.outmatched() && guard.spread()) {
@@ -902,7 +908,8 @@ public final class Combat {
 		double targetToughness = Inv.armorToughness(target);
 		CombatPolicy.RangedStance st = CombatPolicy.rangedStance(me, d, canShoot, stalled, target.getHealth(),
 			melee, exposed, shooters, targetArmor, targetToughness);
-		if (canShoot && CombatArchery.keepDrawing(mc.player, d, 5)
+		boolean overheadBlaze = target instanceof Blaze && CombatPolicy.isBlazeOverhead(target.getY() - mc.player.getY());
+		if (canShoot && (overheadBlaze || CombatArchery.keepDrawing(mc.player, d, 5))
 			&& CombatPolicy.worthShooting(me, target.getHealth(), melee, shooters, targetArmor, targetToughness)) st = CombatPolicy.RangedStance.SHOOT;
 		if (hunting && !me.hard() && st == CombatPolicy.RangedStance.COVER) {
 			st = me.shield() ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
@@ -946,6 +953,10 @@ public final class Combat {
 		if (blocked != null) return;
 		if (CombatPolicy.shouldWaitInReach(inReach(mc), los)) {
 			if (d < 4 && !jumpedForCrit) raiseShield(mc);
+			return;
+		}
+		if (overheadBlaze) {
+			approach(mc);
 			return;
 		}
 		lowerShield(mc);
@@ -1191,6 +1202,17 @@ public final class Combat {
 		boolean visible = mc.player.hasLineOfSight(target);
 		BlockPos at = target.blockPosition();
 		if (target instanceof Blaze && target.getY() > mc.player.getY() + 1.5) {
+			double dy = target.getY() - mc.player.getY();
+			if (CombatPolicy.isBlazeOverhead(dy)) {
+				List<Blaze> overhead = CombatSensing.overheadBlazes(mc, agent, target);
+				if (evasion.positionForHighBlaze(mc, overhead, guardActive)) return;
+				halt();
+				tactic("wait_high_blaze");
+				Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
+				if (guardActive) raiseShield(mc);
+				else relaxShield(mc);
+				return;
+			}
 			double dx = target.getX() - mc.player.getX(), dz = target.getZ() - mc.player.getZ();
 			if (dx * dx + dz * dz <= BLAZE_UNDER * BLAZE_UNDER) {
 				halt();

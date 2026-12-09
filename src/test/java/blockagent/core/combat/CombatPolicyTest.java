@@ -523,4 +523,22 @@ class CombatPolicyTest {
 		assertTrue(CombatPolicy.flankingCost(120, 100, 1, 4, 10) > CombatPolicy.flankingCost(90, 100, 1, 4, 10));
 		assertTrue(CombatPolicy.flankingCost(90, 100, 1, 4, 10) > CombatPolicy.flankingCost(90, 100, 1, 20, 10));
 	}
+
+	@Test
+	void highBlazeOverheadRequiresSafeHorizontalStandoff() {
+		// 低於高處門檻(例如高 3 格、很快落地可砍)：不視為頭頂陡峭區
+		assertFalse(CombatPolicy.isBlazeOverhead(3.0));
+		assertEquals(0.0, CombatPolicy.blazeSafeHorizontalDist(3.0), 1e-9);
+		assertFalse(CombatPolicy.isBlazeSteep(1.5, 3.0));
+		// 高 4 格以上：至少拉開 BLAZE_SAFE_MIN_DIST(4.5 格)
+		assertTrue(CombatPolicy.isBlazeOverhead(4.0));
+		assertEquals(CombatPolicy.BLAZE_SAFE_MIN_DIST, CombatPolicy.blazeSafeHorizontalDist(4.0), 1e-9);
+		assertTrue(CombatPolicy.isBlazeSteep(2.0, 4.0));
+		assertFalse(CombatPolicy.isBlazeSteep(5.0, 4.0));
+		// 高 9 格(生怪磚高懸)：安全水平距離隨高度放大至 9 × 0.85 = 7.65 格
+		assertEquals(9.0 * CombatPolicy.BLAZE_SAFE_SLOPE, CombatPolicy.blazeSafeHorizontalDist(9.0), 1e-9);
+		assertTrue(CombatPolicy.isBlazeSteep(2.0, 9.0));
+		assertTrue(CombatPolicy.isBlazeSteep(6.0, 9.0));
+		assertFalse(CombatPolicy.isBlazeSteep(8.0, 9.0));
+	}
 }

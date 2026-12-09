@@ -18,6 +18,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
@@ -251,11 +252,32 @@ final class CombatSensing {
 				continue;
 			}
 			Vec3 dir = a.position().subtract(p.position()).multiply(1, 0, 1);
+			// 高處烈焰使者位於正上方陡峭錐內時，原版水平夾角判盾不可靠，不視為盾牌可擋
+			if (a instanceof Blaze && CombatPolicy.isBlazeSteep(Math.hypot(dir.x, dir.z), a.getY() - p.getY())) {
+				pressure += rate;
+				continue;
+			}
 			if (facing.lengthSqr() < 1e-4 || dir.lengthSqr() < 1e-4) continue;
 			if (dir.normalize().dot(facing.normalize()) < CombatPolicy.SHIELD_FRONT_COS) pressure += rate;
 			else if (me.hard() && (meleeClose || archers.size() > 1)) pressure += rate * 0.5;
 		}
 		return pressure;
+	}
+
+	/** 射程內看得到自己的高處烈焰使者(含目前目標，高度達 {@link CombatPolicy#BLAZE_OVERHEAD_DY} 以上)。 */
+	static List<Blaze> overheadBlazes(Minecraft mc, Agent agent, LivingEntity target) {
+		LocalPlayer p = mc.player;
+		Entity attacker = agent.observation.attacker(mc);
+		List<Blaze> out = new ArrayList<>();
+		for (Entity e : threats(mc, agent, target, BlazeWatch.RANGE)) {
+			if (e instanceof Blaze b && b.isAlive()
+				&& CombatPolicy.isBlazeOverhead(b.getY() - p.getY())
+				&& p.hasLineOfSight(b)
+				&& (b == target || b == attacker || Threats.angry(b) || agent.blazeWatch.shouldGuard(b, agent.tick()))) {
+				out.add(b);
+			}
+		}
+		return out;
 	}
 
 	/**

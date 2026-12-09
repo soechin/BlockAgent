@@ -186,6 +186,60 @@ public final class Hazards {
 		return burnDistance(b, x, y, z, BURN_CLEAR) > BURN_CLEAR;
 	}
 
+	/**
+	 * 可就地左鍵打滅的小撮火上限(格數)：1–3 格零星火(火球落地、打火石)可於 1–3 tick 內打滅而不中斷戰鬥或任務；
+	 * 4 格以上(例如 2×2 火海)視為成片的火，交由 {@code lava_avoid} 撤離(經驗值，docs/SPEC.md §7.1)。
+	 */
+	public static final int SMALL_FIRE_MAX = 3;
+
+	/**
+	 * 腳在 {@code (x,y,z)} 碰到的燃燒源是否只是可就地打滅的小撮火：
+	 * 相鄰 1 格內不可有岩漿、至少有 1 格火，且與這些火相連的火團總格數不超過 {@link #SMALL_FIRE_MAX}。
+	 */
+	public static boolean isSmallFirePatch(Burning lava, Burning fire, int x, int y, int z) {
+		java.util.ArrayDeque<int[]> queue = new java.util.ArrayDeque<>();
+		java.util.HashSet<Long> seen = new java.util.HashSet<>();
+		for (int dy = -1; dy <= 1; dy++) {
+			for (int dx = -BURN_TOUCH; dx <= BURN_TOUCH; dx++) {
+				for (int dz = -BURN_TOUCH; dz <= BURN_TOUCH; dz++) {
+					int nx = x + dx, ny = y + dy, nz = z + dz;
+					if (lava.at(nx, ny, nz)) return false;
+					if (fire.at(nx, ny, nz)) {
+						long key = packCell(nx - x, ny - y, nz - z);
+						if (seen.add(key)) {
+							if (seen.size() > SMALL_FIRE_MAX) return false;
+							queue.add(new int[]{nx, ny, nz});
+						}
+					}
+				}
+			}
+		}
+		if (seen.isEmpty()) return false;
+		while (!queue.isEmpty()) {
+			int[] cur = queue.removeFirst();
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dy == 0 && dz == 0) continue;
+						int nx = cur[0] + dx, ny = cur[1] + dy, nz = cur[2] + dz;
+						if (Math.abs(nx - x) > BURN_CLEAR || Math.abs(ny - y) > 2 || Math.abs(nz - z) > BURN_CLEAR) continue;
+						if (!fire.at(nx, ny, nz)) continue;
+						long key = packCell(nx - x, ny - y, nz - z);
+						if (seen.add(key)) {
+							if (seen.size() > SMALL_FIRE_MAX) return false;
+							queue.add(new int[]{nx, ny, nz});
+						}
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	private static long packCell(int dx, int dy, int dz) {
+		return ((long) (dx + 16) << 16) | ((long) (dy + 16) << 8) | (long) (dz + 16);
+	}
+
 	// ---- 碰到才會傷人的方塊 ----
 
 	/**

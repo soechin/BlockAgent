@@ -208,6 +208,8 @@ public final class Reflexes {
 			agent.danger.refresh(mc, agent.observation.attacker(mc), agent.tick());
 			agent.burnEdges.refresh(mc);
 		}
+		// 待機或一般任務走路時直接打滅腳邊/路上的單格小火，不觸發 lava_avoid 搶占(R79)
+		if (active == null && !invulnerable(p)) hazards.extinguishSmallFire(mc);
 
 		Kind trig = null;
 		String why = null;

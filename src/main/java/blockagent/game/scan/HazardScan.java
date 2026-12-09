@@ -1,7 +1,10 @@
 package blockagent.game.scan;
 
 
+import blockagent.game.Agent;
+import blockagent.game.Bari;
 import blockagent.game.Inv;
+import blockagent.game.tasks.Moves;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
@@ -9,9 +12,12 @@ import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
@@ -148,14 +154,108 @@ public final class HazardScan {
 		};
 	}
 
+	/** 岩漿。 */
+	public static boolean isLava(BlockState s) {
+		return s.getFluidState().is(FluidTags.LAVA);
+	}
+
+	/** 火或靈魂火({@link BaseFireBlock}，原版 26.3 硬度 0 瞬碎，不耗工具耐久)。 */
+	public static boolean isFire(BlockState s) {
+		return s.getBlock() instanceof BaseFireBlock;
+	}
+
 	/** 岩漿或火(含靈魂火)。 */
 	public static boolean burns(BlockState s) {
-		return s.getFluidState().is(FluidTags.LAVA) || s.getBlock() instanceof BaseFireBlock;
+		return isLava(s) || isFire(s);
 	}
 
 	public static Hazards.Burning burning(Level level) {
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
 		return (x, y, z) -> burns(level.getBlockState(m.set(x, y, z)));
+	}
+
+	public static Hazards.Burning lava(Level level) {
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		return (x, y, z) -> isLava(level.getBlockState(m.set(x, y, z)));
+	}
+
+	public static Hazards.Burning fire(Level level) {
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		return (x, y, z) -> isFire(level.getBlockState(m.set(x, y, z)));
+	}
+
+	/** 腳在 {@code feet} 附近 1 格(腳下、腳、頭三層)的所有火方塊，依距離由近到遠排序(腳下/腳上最優先)。 */
+	public static List<BlockPos> touchingFires(Level level, BlockPos feet) {
+		List<BlockPos> out = new ArrayList<>();
+		for (int dy = -1; dy <= 1; dy++) {
+			for (int dx = -Hazards.BURN_TOUCH; dx <= Hazards.BURN_TOUCH; dx++) {
+				for (int dz = -Hazards.BURN_TOUCH; dz <= Hazards.BURN_TOUCH; dz++) {
+					BlockPos pos = feet.offset(dx, dy, dz);
+					if (isFire(level.getBlockState(pos))) out.add(pos);
+				}
+			}
+		}
+		out.sort(java.util.Comparator.comparingDouble(p -> p.distSqr(feet)));
+		return out;
+	}
+
+	/** 這格火能不能安全左鍵打滅：確為火、伸手搆得到、無方塊遮擋且通過守門員與任務授權(火與靈魂火屬天然方塊)。 */
+	public static boolean canExtinguish(Minecraft mc, Agent agent, BlockPos pos) {
+		if (mc.player == null || mc.level == null || !isFire(mc.level.getBlockState(pos))) return false;
+		if (!Moves.canReach(mc.player, pos)) return false;
+		if (Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos) == null) return false;
+		if (!agent.guard.canBreak(mc.level, pos).allowed()) return false;
+		var task = agent.tasks.current();
+		return task == null || task.authorizesBreak(pos);
+	}
+
+	/** 腳邊碰到的燃燒源是否「全部都是可就地打滅的小撮火」(無岩漿、火團不超過上限且每格皆打得到)。 */
+	public static boolean allTouchingFiresExtinguishable(Minecraft mc, Agent agent) {
+		if (mc.player == null || mc.level == null) return false;
+		BlockPos feet = mc.player.blockPosition();
+		if (!Hazards.isSmallFirePatch(lava(mc.level), fire(mc.level), feet.getX(), feet.getY(), feet.getZ())) return false;
+		List<BlockPos> fires = touchingFires(mc.level, feet);
+		if (fires.isEmpty()) return false;
+		for (BlockPos pos : fires) {
+			if (!canExtinguish(mc, agent, pos)) return false;
+		}
+		return true;
+	}
+
+	/** 尋路接下來 2 步上出現的可就地打滅單格/小撮火。 */
+	public static List<BlockPos> upcomingPathFires(Minecraft mc, Agent agent) {
+		if (mc.player == null || mc.level == null || !Bari.hasCurrentPath()) return List.of();
+		List<BlockPos> out = new ArrayList<>();
+		Hazards.Burning l = lava(mc.level), f = fire(mc.level);
+		for (BlockPos step : Bari.upcomingPath(2)) {
+			for (int dy = 0; dy <= 1; dy++) {
+				BlockPos pos = step.above(dy);
+				if (isFire(mc.level.getBlockState(pos))
+					&& Hazards.isSmallFirePatch(l, f, pos.getX(), pos.getY(), pos.getZ())
+					&& canExtinguish(mc, agent, pos) && !out.contains(pos)) {
+					out.add(pos);
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * 左鍵打滅候選清單中第一格打得到的火(26.3 javap {@code BaseFireBlock} 硬度 0，{@code startDestroyBlock} 1 tick 瞬滅且不耗工具耐久)。
+	 * {@code aim=true} 時先轉頭對準(僅在未由 Baritone 走路時使用，避免 {@code Moves.lookAt} 停掉路徑)。
+	 */
+	public static BlockPos extinguishOne(Minecraft mc, Agent agent, List<BlockPos> candidates, boolean aim) {
+		if (mc.player == null || mc.gameMode == null || candidates.isEmpty()) return null;
+		for (BlockPos pos : candidates) {
+			if (!canExtinguish(mc, agent, pos)) continue;
+			if (aim) Moves.lookAt(mc.player, Vec3.atCenterOf(pos));
+			Direction face = Moves.faceToward(mc.player, pos);
+			if (mc.gameMode.startDestroyBlock(pos, face)) {
+				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+				return pos;
+			}
+		}
+		return null;
 	}
 
 	/** 方塊 ID(不含命名空間)；熄滅的營火回傳 {@code campfire_unlit}，不算會傷人(R49)。 */

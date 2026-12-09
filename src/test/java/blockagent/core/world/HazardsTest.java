@@ -242,6 +242,22 @@ class HazardsTest {
 	}
 
 	@Test
+	void smallFirePatchDistinguishesSingleFireFromLavaAndLargePatch() {
+		Hazards.Burning none = (_, _, _) -> false;
+		// 腳邊單格火、腳下火、以及 3 格零星火都屬可就地打滅的小撮火
+		assertTrue(Hazards.isSmallFirePatch(none, burning(new int[]{1, 64, 0}), 0, 64, 0));
+		assertTrue(Hazards.isSmallFirePatch(none, burning(new int[]{0, 64, 0}), 0, 64, 0));
+		assertTrue(Hazards.isSmallFirePatch(none, burning(new int[]{1, 64, 0}, new int[]{1, 64, 1}, new int[]{0, 64, 1}), 0, 64, 0));
+		// 4 格連成 2×2 火海(超過 SMALL_FIRE_MAX)視為成片的火，不可直接靠單格滅火忽略
+		assertFalse(Hazards.isSmallFirePatch(none, burning(
+			new int[]{1, 64, 0}, new int[]{2, 64, 0}, new int[]{1, 64, 1}, new int[]{2, 64, 1}), 0, 64, 0));
+		// 腳邊只要混有岩漿，一律走避岩漿
+		assertFalse(Hazards.isSmallFirePatch(burning(new int[]{-1, 64, 0}), burning(new int[]{1, 64, 0}), 0, 64, 0));
+		// 沒碰到火(2 格外)不算
+		assertFalse(Hazards.isSmallFirePatch(none, burning(new int[]{2, 64, 0}), 0, 64, 0));
+	}
+
+	@Test
 	void creeperAboutToExplode() {
 		// 苦力怕在 2.5 格開始膨脹(3 格內就會開始)：爆炸直徑 6，d = 2.5 / 6，e = 1 − d，(e² + e) / 2 × 7 × 6 + 1 = 20.40
 		double raw = Hazards.explosionDamage(Hazards.CREEPER_POWER, 2.5, 1);

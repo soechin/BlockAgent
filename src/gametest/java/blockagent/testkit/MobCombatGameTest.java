@@ -51,6 +51,8 @@ public class MobCombatGameTest implements FabricClientGameTest {
 			arena.test("blaze_melee", (k, _) -> huntBlazeWithoutBow(k));
 			arena.test("blaze_far", (k, _) -> meleeDistantBlazeWithoutBow(k));
 			arena.test("blaze_burst", (k, _) -> blazeNeverBurns(k));
+			arena.test("blaze_overhead", (k, c) -> surviveOverheadBlazes(k, c));
+			arena.test("blaze_combat_fire", (k, c) -> extinguishFireDuringBlazeCombat(k, c));
 			arena.test("ghast_no_bow", (k, _) -> shieldFromGhastWithoutBow(k));
 			arena.test("ghast_deflect", (k, _) -> deflectGhastFireball(k));
 			arena.test("deflect_near_villager", (k, _) -> deflectBesideVillager(k));
@@ -192,6 +194,48 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		check(r[0] && alive(k), "應打死烈焰使者：" + log);
 		check(!r[1], "打烈焰使者整場不應著火：" + summaryOf(log, "blaze"));
 		System.out.println("[ok] 打烈焰使者不著火 " + summaryOf(log, "blaze"));
+	}
+
+	/**
+	 * 多隻烈焰使者高懸上方 8–9 格(R77)：不站正下方硬扛垂直火球，應水平拉開距離(或找掩體)穩定舉盾存活，
+	 * 且火球留下的單格火不得以 lava_avoid 搶占中斷自衛。
+	 * 簡化：兩隻烈焰使者生於頭頂 8–9 格，無弓僅帶近戰與盾牌，觀察 15 秒存活與站位。
+	 */
+	private void surviveOverheadBlazes(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, true);
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~1 ~8 ~ {PersistenceRequired:1b}");
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~-1 ~9 ~1 {PersistenceRequired:1b}");
+		waitFor(k, 20 * 15, () -> mobCount(k, EntityTypes.BLAZE) == 0 || !alive(k));
+		String log = since(k, mark);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		k.cmd("fill " + TestKit.pos(c.offset(-14, 0, -14)) + " " + TestKit.pos(c.offset(14, 2, 14)) + " minecraft:air replace minecraft:fire");
+		check(alive(k) && hp >= 12f, "高處兩隻烈焰使者攻擊下應拉開站位穩定舉盾存活(hp=" + hp + ")：" + log);
+		check(!log.contains("wait_under_blaze"), "高處烈焰使者不應走進正下方 wait_under_blaze：" + log);
+		check(!log.contains("preempted_by_lava_avoid"), "火球留下的單格火不應以 lava_avoid 搶占自衛：" + log);
+		System.out.println("[ok] 高處兩隻烈焰使者穩定拉開舉盾存活 hp=" + hp);
+	}
+
+	/**
+	 * 自衛與烈焰使者交戰時腳邊出現單格火(R79)：不應觸發 lava_avoid 搶占，應在安全空檔打滅後繼續舉盾打完。
+	 * 簡化：在玩家東側 1 格地獄石上放單格火，同時於 6 格外生一隻烈焰使者。
+	 */
+	private void extinguishFireDuringBlazeCombat(TestKit k, BlockPos c) throws Exception {
+		int mark = gearUp(k, true);
+		BlockPos firePos = c.east(1);
+		k.setBlock(firePos.below(), net.minecraft.world.level.block.Blocks.NETHERRACK.defaultBlockState());
+		k.cmd("execute as @p at @s run summon minecraft:blaze ~6 ~1 ~ {PersistenceRequired:1b}");
+		k.ctx.waitTicks(5);
+		k.setBlock(firePos, net.minecraft.world.level.block.Blocks.FIRE.defaultBlockState());
+		boolean dead = waitFor(k, 20 * 45, () -> mobCount(k, EntityTypes.BLAZE) == 0);
+		boolean fireGone = k.ctx.computeOnClient(mc -> mc.level.getBlockState(firePos).isAir());
+		String log = since(k, mark);
+		k.setBlock(firePos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+		k.setBlock(firePos.below(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+		k.cmd("fill " + TestKit.pos(c.offset(-12, 0, -12)) + " " + TestKit.pos(c.offset(12, 2, 12)) + " minecraft:air replace minecraft:fire");
+		check(dead && alive(k), "自衛中腳邊起火仍應存活並打死烈焰使者：" + log);
+		check(fireGone && log.contains("extinguish_fire"), "自衛中應直接打滅腳邊單格火：" + log);
+		check(!log.contains("preempted_by_lava_avoid"), "腳邊單格火不應觸發 lava_avoid 搶占自衛：" + log);
+		System.out.println("[ok] 自衛中打滅腳邊單格火並繼續擊殺烈焰使者 " + summaryOf(log, "blaze"));
 	}
 
 	/**

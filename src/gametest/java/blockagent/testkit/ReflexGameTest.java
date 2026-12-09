@@ -68,6 +68,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
 			arena.test("lava_avoid_no_path", this::lavaAvoidNoPath);
+			arena.test("extinguish_small_fire", this::extinguishSmallFire);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -369,6 +370,44 @@ public class ReflexGameTest implements FabricClientGameTest {
 			}
 		}
 		System.out.println("[ok] 避岩漿反射在受困時迅速結束");
+	}
+
+	/**
+	 * 單格小火直接打滅，不觸發 lava_avoid；成片 2×2 大火仍觸發 lava_avoid 躲開(R79)。
+	 * 簡化：以地獄石墊底避免火自然熄滅。
+	 */
+	private void extinguishSmallFire(TestKit k, BlockPos c) throws Exception {
+		BlockPos firePos = c.east(1);
+		k.setBlock(firePos.below(), Blocks.NETHERRACK.defaultBlockState());
+		k.ctx.waitTicks(2);
+		var logFile = k.agent().log.file();
+		int mark = Files.exists(logFile) ? Files.readAllLines(logFile).size() : 0;
+		k.setBlock(firePos, Blocks.FIRE.defaultBlockState());
+		// 等動作紀錄出現 extinguish_fire，避免在伺服器方塊同步到 client 前就誤判 isAir()
+		boolean logged = k.waitUntil(60, _ -> {
+			try {
+				var cur = Files.readAllLines(logFile);
+				return cur.subList(Math.min(mark, cur.size()), cur.size()).stream().anyMatch(l -> l.contains("extinguish_fire"));
+			} catch (Exception e) {
+				return false;
+			}
+		});
+		boolean extinguished = k.waitUntil(20, mc -> mc.level.getBlockState(firePos).isAir());
+		var lines = Files.readAllLines(logFile);
+		String log = String.join("\n", lines.subList(Math.min(mark, lines.size()), lines.size()));
+		check(logged && extinguished, "腳邊單格火應被直接打滅：" + log);
+		check(!log.contains("lava_avoid_start"), "單格小火應直接打滅而不觸發 lava_avoid：" + log);
+
+		// 等 server 結算上一筆打滅封包後，再以單一 fill 同時生成 2×2 成片大火(4 格)，應觸發 lava_avoid 躲開
+		k.ctx.waitTicks(3);
+		k.agent().events.drainAll();
+		k.cmd("fill " + TestKit.pos(c.offset(1, -1, 0)) + " " + TestKit.pos(c.offset(2, -1, 1)) + " minecraft:netherrack");
+		k.cmd("fill " + TestKit.pos(c.offset(1, 0, 0)) + " " + TestKit.pos(c.offset(2, 0, 1)) + " minecraft:fire");
+		String ev = k.eventsUntil("reflex=lava_avoid", 10);
+		check(ev.contains("reflex=lava_avoid"), "2×2 成片的火應觸發 lava_avoid 躲開：" + ev);
+		k.cmd("fill " + TestKit.pos(c.offset(1, 0, 0)) + " " + TestKit.pos(c.offset(2, 0, 1)) + " minecraft:air");
+		k.cmd("fill " + TestKit.pos(c.offset(1, -1, 0)) + " " + TestKit.pos(c.offset(2, -1, 1)) + " minecraft:stone");
+		System.out.println("[ok] 單格小火直接打滅，成片大火改走 lava_avoid");
 	}
 
 	// ---- 戰鬥場地的情境 ----

@@ -40,8 +40,10 @@ public final class ShieldGuard {
 	private static final double DRAW_RANGE = 16;
 	private static final double PROJECTILE_RANGE = 24;
 	private static final int DRAW_TICKS = 10;
-	/** 預測投射物命中的最大 tick：涵蓋 6–10 格加速中的小火球飛行時間。 */
+	/** 預測箭矢命中的最大 tick。 */
 	private static final int PREDICT_TICKS = 14;
+	/** 預測火球命中的最大 tick：涵蓋 12–16 格外高處烈焰使者剛射出且仍在加速的小火球。 */
+	private static final int FIREBALL_PREDICT_TICKS = 20;
 	/** 原版盾牌預熱時間(BlocksAttacks.blockDelaySeconds = 0.25s = 5 tick)再留 1 tick 同步緩衝。 */
 	static final int IMMINENT_TICKS = 6;
 	/** 一般多方向格擋的安全總夾角(度)：左右各 60 度，保留 30 度餘裕給碰撞箱偏角。 */
@@ -79,6 +81,8 @@ public final class ShieldGuard {
 	private String source = "";
 	/** 有烈焰使者正在連射或快射了：這段時間不能放盾去砍。 */
 	private boolean burst;
+	/** 有高處烈焰使者或其火球正處於頭頂陡峭錐內(原版水平夾角判盾不可靠，須先找掩體或水平拉開)。 */
+	private boolean steepOverhead;
 	/**
 	 * 這次要擋的都是骷髏一類拉弓或已射出的箭(直線飛、不連發點火，可側移閃開)。這 tick 沒看到新的攻擊、
 	 * 只是還在 holdUntil 裡時沿用上一次的判斷。
@@ -95,6 +99,7 @@ public final class ShieldGuard {
 		LocalPlayer p = mc.player;
 		arrowEta = Integer.MAX_VALUE;
 		burst = false;
+		steepOverhead = false;
 		onlyArrows = true;
 		sources.clear();
 		threats.clear();
@@ -131,11 +136,21 @@ public final class ShieldGuard {
 			Entity owner = ((Projectile) e).getOwner();
 			int sev = e instanceof AbstractHurtingProjectile ? SEVERITY_FIREBALL
 				: e instanceof AbstractArrow ? SEVERITY_ARROW : SEVERITY_HAZARD_PROJECTILE;
-			note(owner instanceof LivingEntity ? owner : null, e.getDeltaMovement().scale(-1), eta, sev);
+			// 26.3 javap LivingEntity.applyItemBlocking 以 (projectile.pos - player.pos) 水平向量判盾，
+			// 優先對齊投射物所在方位(極近中心時才退回反速度方向)
+			Vec3 toProj = e.position().subtract(p.position());
+			Vec3 dir = new Vec3(toProj.x, 0, toProj.z).lengthSqr() > 1e-4 ? toProj : e.getDeltaMovement().scale(-1);
+			if (e instanceof AbstractHurtingProjectile
+				&& CombatPolicy.isBlazeSteep(Math.hypot(toProj.x, toProj.z), e.getY() - p.getY())) {
+				steepOverhead = true;
+			}
+			note(owner instanceof LivingEntity ? owner : null, dir, eta, sev);
 			if (eta < arrowEta) {
 				arrowEta = eta;
-				// 面向箭飛來的方向(反著速度往回看)，比面向射手更準：射手可能已經換位置了
-				faceAt = p.getEyePosition().subtract(e.getDeltaMovement().normalize().scale(4));
+				Vec3 flatDir = new Vec3(dir.x, 0, dir.z);
+				faceAt = flatDir.lengthSqr() > 1e-4
+					? p.getEyePosition().add(flatDir.normalize().scale(4))
+					: p.getEyePosition().subtract(e.getDeltaMovement().normalize().scale(4));
 				source = Combat.id(e) + "_incoming";
 			}
 		}
@@ -150,7 +165,11 @@ public final class ShieldGuard {
 				onlyArrows = false;
 				int next = agent.blazeWatch.nextShotIn(b, now);
 				int blazeEta = next >= 0 ? next : 0;
-				note(b, b.position().subtract(p.position()), blazeEta, SEVERITY_FIREBALL);
+				Vec3 toBlaze = b.position().subtract(p.position());
+				if (CombatPolicy.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
+					steepOverhead = true;
+				}
+				note(b, toBlaze, blazeEta, SEVERITY_FIREBALL);
 				if (next >= 0) arrowEta = Math.min(arrowEta, next);
 				if (next >= 0 && next < soonest) {
 					soonest = next;
@@ -195,6 +214,11 @@ public final class ShieldGuard {
 		if (threats.size() < 2) return false;
 		FacingChoice choice = chooseFacing(threats);
 		return choice == null || !choice.coversAll();
+	}
+
+	/** 是否有高處烈焰使者或火球落在頭頂陡峭區內(站原地舉盾容易從頭頂後半側穿透)。 */
+	public boolean steepOverhead() {
+		return steepOverhead;
 	}
 
 	/**
@@ -313,6 +337,7 @@ public final class ShieldGuard {
 		holdUntil = Long.MIN_VALUE;
 		faceAt = null;
 		arrowEta = Integer.MAX_VALUE;
+		steepOverhead = false;
 		threats.clear();
 		sources.clear();
 	}
@@ -368,7 +393,8 @@ public final class ShieldGuard {
 		AbstractHurtingProjectile hurting = e instanceof AbstractHurtingProjectile hp ? hp : null;
 		Vec3 dir = hurting != null && v.lengthSqr() > 1e-8 ? v.normalize() : Vec3.ZERO;
 		double inertia = hurting != null ? (hurting.isInWater() ? FIREBALL_LIQUID_INERTIA : FIREBALL_INERTIA) : 1;
-		for (int t = 1; t <= PREDICT_TICKS; t++) {
+		int maxTicks = hurting != null ? FIREBALL_PREDICT_TICKS : PREDICT_TICKS;
+		for (int t = 1; t <= maxTicks; t++) {
 			if (hurting != null) v = v.add(dir.scale(hurting.accelerationPower)).scale(inertia);
 			Vec3 next = pos.add(v);
 			if (me.contains(pos) || me.clip(pos, next).isPresent()) return t;

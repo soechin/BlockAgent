@@ -6,8 +6,10 @@ import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
+import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
@@ -120,14 +122,15 @@ final class HazardEscape {
 	}
 
 	/**
-	 * 著火時有沒有事可做(S9.1)：站在火裡就走開，附近 8 格有水就去泡水；都沒有的話跑也沒用
-	 * (例如地獄被烈焰使者的火球打中)，讓任務和自衛照常進行，等火自己熄。
+	 * 著火時有沒有事可做(S9.1)：站在成片火或打不到的火裡就走開，附近 8 格有水就去泡水；
+	 * 站在可就地打滅的小撮火上直接打滅，不搶占任務或自衛；都沒有的話跑也沒用(例如地獄被烈焰使者火球打中)，等火自己熄。
 	 */
 	String fireReason(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!p.isOnFire() || p.isInWater() || p.isInLava() || p.hasEffect(MobEffects.FIRE_RESISTANCE)) return null;
 		BlockPos feet = p.blockPosition();
-		if (isFire(mc.level.getBlockState(feet)) || isFire(mc.level.getBlockState(feet.below()))) return "on_fire in_fire";
+		boolean inFire = isFire(mc.level.getBlockState(feet)) || isFire(mc.level.getBlockState(feet.below()));
+		if (inFire && !HazardScan.allTouchingFiresExtinguishable(mc, agent)) return "on_fire in_fire";
 		if (Reflexes.waterWorks(mc) && !Moves.scan(mc, List.of(Blocks.WATER), 8, 1, null).isEmpty()) return "on_fire water_near";
 		return null;
 	}
@@ -135,9 +138,29 @@ final class HazardEscape {
 	String triggerLavaAvoid(Minecraft mc) {
 		if (mc.player.isInLava()) return "in_lava";
 		if (agent.tick() < lavaQuietUntil) return null;
-		// 任務在跑時由 Baritone 尋路避開岩漿和火，只有真的掉進去才觸發；沒任務、或任務被反射(例如自衛)暫停時才看碰不碰到
-		if (!agent.tasks.hasRunningTask() && burnTouches(mc)) return "burn_adjacent";
+		// 任務在跑時由 Baritone 尋路避開岩漿和火，只有真的掉進去才觸發；沒任務或任務暫停時，
+		// 腳邊若是可打滅的小撮火直接打滅而不躲開，只有岩漿、成片的火或打不到時才觸發 lava_avoid(R79)
+		if (!agent.tasks.hasRunningTask() && burnTouches(mc)) {
+			if (HazardScan.allTouchingFiresExtinguishable(mc, agent)) return null;
+			return "burn_adjacent";
+		}
 		return null;
+	}
+
+	/**
+	 * 非戰鬥狀態下(待機或一般任務走路中)主動打滅腳邊或接下來路上的單格/小撮火，不中斷任務也不切換反射。
+	 */
+	void extinguishSmallFire(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		if (p == null || mc.level == null || p.isUsingItem()) return;
+		List<BlockPos> candidates = HazardScan.allTouchingFiresExtinguishable(mc, agent)
+			? HazardScan.touchingFires(mc.level, p.blockPosition())
+			: HazardScan.upcomingPathFires(mc, agent);
+		if (candidates.isEmpty()) return;
+		BlockPos extinguished = HazardScan.extinguishOne(mc, agent, candidates, !Bari.busy());
+		if (extinguished != null) {
+			agent.log.log(ActionLog.Source.reflex, "extinguish_fire", Fmt.pos(extinguished));
+		}
 	}
 
 	String triggerBlastAvoid(Minecraft mc) {
