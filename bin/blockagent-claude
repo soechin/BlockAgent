@@ -78,6 +78,7 @@ ALLOWED="mcp__blockagent"
 # Hook 路徑可能有空白或引號：用 Python 先做 shell 引號再做 JSON 跳脫(L3)
 python3 -I -c 'import json, shlex, sys
 print(json.dumps({
+  "language": "Traditional Chinese",
   "permissions": {
     "allow": sys.argv[3].split(","),
     "deny": ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",

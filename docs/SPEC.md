@@ -211,7 +211,7 @@ stateDiagram-v2
 - **CLI 隔離紅線**(實作見 `bin/`，以 `./gradlew cliTest` 驗證)：
   - Claude Code 與 Codex 僅能使用 `blockagent` 工具(及啟用時的 `request_plan`)，完全隔絕本機檔案讀寫、本機命令執行與網路存取。
   - 啟動前比對 `bin/cli-versions.json`(版本不符警告)與 `bin/codex-tools.snapshot`(出現快照以外工具直接拒絕啟動)。
-  - Claude Code 掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合、設 `ENABLE_TOOL_SEARCH=false` 與 MCP `alwaysLoad: true` 確保第 1 輪即載入全部模組工具、預設 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8` 提早壓縮並掛載 `bin/compact-hook`(`SessionStart` `compact` matcher)於壓縮後提醒接回記憶與計畫，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
+  - Claude Code 於隔離 `settings.json` 設 `language="Traditional Chinese"`、掛載 `bin/stop-hook` 於 `RUNNING` 期間阻止提前結束回合、設 `ENABLE_TOOL_SEARCH=false` 與 MCP `alwaysLoad: true` 確保第 1 輪即載入全部模組工具、預設 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8` 提早壓縮並掛載 `bin/compact-hook`(`SessionStart` `compact` matcher)於壓縮後重申繁體中文回覆並提醒接回記憶與計畫，且**不可加 `--bare`**(會跳過 keychain 導致訂閱登入失效)。
   - Codex 的 code mode 一律延遲載入 MCP 工具，`bin/codex-config` 從 `tools-snapshot.json` 產生全部模組工具的參數簽名速查表放進 `developer_instructions`(壓縮不清除)，模型照表直接呼叫，只在需要完整說明時用 `ALL_TOOLS` 單查；快照檔不在時退回查 `ALL_TOOLS`。
   - Codex 殘餘風險與限制：`apply_patch` 拿不掉，靠 `sandbox_mode="read-only"` 與 `approval_policy="never"` 擋寫入(升級必跑 `cliTest`)；無可用 Stop hook(靠提示詞持續 `wait_events`)；須帶 `--no-daemon` 避免常駐程序沿用舊遊戲 token。
 - **統一入口與模型設定(`bin/blockagent`、`bin/models.default.json`)**：`bin/models.default.json` 為預設模型與簡稱(`haiku`、`sonnet`、`opus`、`terra`、`luna`、`sol`)的唯一出處；`bin/models.json`(選填，不進 git)為本機覆寫，`player`/`planner` 取代預設、`aliases` 逐項合併；`~/.blockagent/cli.json`(選填，欄位 `player`/`planner`)保存個人預設組合。優先序為命令列參數 ＞ 環境變數 ＞ 個人檔 ＞ `bin/models.json` ＞ `bin/models.default.json`。`bin/blockagent` 依解析結果分派至 `bin/blockagent-claude` 或 `bin/blockagent-codex`，並支援跨 CLI 搭配規劃模型(如 `claude` 遊玩配 `codex` 規劃)。

@@ -148,6 +148,7 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8", res.stdout)
             self.assertIn("ENABLE_TOOL_SEARCH=false", res.stdout)
             settings = json.loads((home / "claude" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual("Traditional Chinese", settings["language"])
             session_hooks = settings["hooks"]["SessionStart"]
             self.assertEqual("compact", session_hooks[0]["matcher"])
             self.assertIn("compact-hook", session_hooks[0]["hooks"][0]["command"])
@@ -177,6 +178,7 @@ class LauncherConfigTest(unittest.TestCase):
         payload = json.loads(res.stdout)
         hook_out = payload["hookSpecificOutput"]
         self.assertEqual("SessionStart", hook_out["hookEventName"])
+        self.assertIn("繁體中文", hook_out["additionalContext"])
         self.assertIn("memory_read", hook_out["additionalContext"])
         self.assertIn("memory_write", hook_out["additionalContext"])
         self.assertIn("plan", hook_out["additionalContext"])

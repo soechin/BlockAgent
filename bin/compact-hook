@@ -1,4 +1,4 @@
 #!/bin/sh
 # Claude Code 的 SessionStart(compact) hook(docs/SPEC.md §9)：
-# 自動壓縮完成後提醒 AI 讀回世界記憶、目前計畫與自身狀態，並順手整理過時或不屬記憶的內容。
-printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"對話脈絡剛完成壓縮。請先呼叫 memory_read、plan 與 get_self 接回目前狀態與目標(若需要重新校準大方向且有 request_plan 可呼叫它)。讀完 memory_read 後順手整理記憶：清掉當下裝備/狀態、待辦、單點礦脈、野外臨時工作台/熔爐、一般生存心得與過時座標，把放錯 key 的項目移到正確 key(有變動再用 memory_write 寫回)，接著繼續行動或用 wait_events 等待，不要結束回合。"}}'
+# 自動壓縮完成後重申繁體中文回覆，並提醒 AI 讀回世界記憶、目前計畫與自身狀態、順手整理記憶。
+printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"對話脈絡剛完成壓縮(壓縮摘要可能是英文，對使用者在這個視窗的所有回覆與 set_status 請一律維持繁體中文)。請先呼叫 memory_read、plan 與 get_self 接回目前狀態與目標(若需要重新校準大方向且有 request_plan 可呼叫它)。讀完 memory_read 後順手整理記憶：清掉當下裝備/狀態、待辦、單點礦脈、野外臨時工作台/熔爐、一般生存心得與過時座標，把放錯 key 的項目移到正確 key(有變動再用 memory_write 寫回)，接著繼續行動或用 wait_events 等待，不要結束回合。"}}'
