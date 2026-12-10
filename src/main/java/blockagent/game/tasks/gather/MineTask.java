@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
@@ -10,11 +12,6 @@ import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.build.BuildTask;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalGetToBlock;
-import baritone.api.pathing.goals.GoalXZ;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
@@ -23,7 +20,6 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.core.world.MinePlanner;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
@@ -258,7 +254,7 @@ public final class MineTask extends Task {
 			exploreInitialized = true;
 			buildExploreWaypoints(origin != null ? origin : mc.player.blockPosition());
 		}
-		Bari.applySettings();
+		agent.nav.applyRules();
 		tickExplore(mc);
 	}
 
@@ -279,7 +275,7 @@ public final class MineTask extends Task {
 		phase = Phase.LOCAL_MINE;
 		usingScaffold = false;
 		exploreGoal = null;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		if (mc.level != null && mc.player != null) tickLocalMine(mc);
 	}
 
@@ -339,7 +335,7 @@ public final class MineTask extends Task {
 
 	private void tickExplore(Minecraft mc) {
 		if (agent.tick() % 10 == 0 && !findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
-			Bari.stopAll();
+			agent.nav.stop();
 			enterLocalMine(mc);
 			return;
 		}
@@ -355,7 +351,7 @@ public final class MineTask extends Task {
 		if (dx * dx + dz * dz <= EXPLORE_ARRIVE_DIST_SQ) {
 			markProgress();
 			if (!findLocalAllowed(mc, SEARCH_SCAN_RADIUS, 1).isEmpty()) {
-				Bari.stopAll();
+				agent.nav.stop();
 				enterLocalMine(mc);
 				return;
 			}
@@ -363,11 +359,11 @@ public final class MineTask extends Task {
 			return;
 		}
 		if (agent.tick() - exploreStartedAt >= EXPLORE_WAYPOINT_TICKS) {
-			Bari.stopAll();
+			agent.nav.stop();
 			if (!startNextExploreWaypoint()) finishExhausted(mc);
 			return;
 		}
-		if (Bari.isWalking()) {
+		if (agent.nav.busy()) {
 			exploreIdleTicks = 0;
 			updateTrappedCheck(mc, true, true);
 		} else {
@@ -387,7 +383,7 @@ public final class MineTask extends Task {
 		exploreGoal = next;
 		exploreStartedAt = agent.tick();
 		exploreIdleTicks = 0;
-		path(new GoalXZ(next.getX(), next.getZ()));
+		path(new Goal.Column(next.getX(), next.getZ()));
 		return true;
 	}
 
@@ -487,7 +483,7 @@ public final class MineTask extends Task {
 			if (stand != null) {
 				if (usingScaffold) {
 					usingScaffold = false;
-					Bari.applySettings();
+					agent.nav.applyRules();
 				}
 				goal = stand;
 			} else if (treeTarget) {
@@ -495,7 +491,7 @@ public final class MineTask extends Task {
 				if (tryBreakScaffoldOverheadLeaf(mc, pos)) return;
 				goal = buildTreeScaffoldGoal(mc, pos);
 			} else {
-				goal = new GoalGetToBlock(pos);
+				goal = Goals.beside(pos);
 			}
 			if (goal == null) {
 				markUnreachable(pos);
@@ -510,7 +506,7 @@ public final class MineTask extends Task {
 			return;
 		}
 		trackApproach(mc, pos);
-		if (Bari.isWalking()) {
+		if (agent.nav.busy()) {
 			walkIdleTicks = 0;
 			updateTrappedCheck(mc, true, true);
 			return;
@@ -664,8 +660,8 @@ public final class MineTask extends Task {
 		}
 		if (spots.isEmpty()) return null;
 		spots.sort(Comparator.comparingDouble(StandCandidate::score));
-		Goal[] goals = spots.stream().limit(MAX_STAND_GOALS).map(c -> (Goal) new GoalBlock(c.pos())).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
+		Goal[] goals = spots.stream().limit(MAX_STAND_GOALS).map(c -> (Goal) Goals.at(c.pos())).toArray(Goal[]::new);
+		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
 	}
 
 	boolean tryBreakScaffoldOverheadLeaf(Minecraft mc, BlockPos targetPos) {
@@ -700,10 +696,10 @@ public final class MineTask extends Task {
 			.map(g -> {
 				int baseFootY = g.topFoot().y() - g.pillarHeight();
 				int stepTopY = Math.min(g.topFoot().y(), baseFootY + MAX_SCAFFOLD_STEP_HEIGHT);
-				return (Goal) new GoalBlock(new BlockPos(g.topFoot().x(), stepTopY, g.topFoot().z()));
+				return (Goal) Goals.at(new BlockPos(g.topFoot().x(), stepTopY, g.topFoot().z()));
 			})
 			.toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
+		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
 	}
 
 	private List<ScaffoldGoal> rankTreeScaffoldColumns(Minecraft mc, BlockPos targetPos) {
@@ -769,19 +765,19 @@ public final class MineTask extends Task {
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		if (!usingScaffold) {
 			usingScaffold = true;
-			Bari.applySettings();
+			agent.nav.applyRules();
 		}
 		if (Creative.isCreative(mc)) {
-			if (BuildTask.throwawayInHotbar(mc.player) == null) {
-				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(), BuildTask.SCAFFOLD_COUNT);
+			if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
+				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(agent.nav.scaffoldItems()), BuildTask.SCAFFOLD_COUNT);
 			}
-			return BuildTask.throwawayInHotbar(mc.player) != null;
+			return BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null;
 		}
-		if (BuildTask.throwawayInHotbar(mc.player) != null) return true;
+		if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null) return true;
 		boolean staged = agent.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
-			Bari.applySettings();
+			agent.nav.applyRules();
 		}
 		return staged;
 	}
@@ -907,7 +903,7 @@ public final class MineTask extends Task {
 	}
 
 	private void completeTask(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 		stopBreaking(mc);
 		finish.stopScaffoldDig(mc);
 		if (pendingFailCode != null) {
@@ -1063,7 +1059,7 @@ public final class MineTask extends Task {
 	}
 
 	private void stopWalk() {
-		if (walking) Bari.stopAll();
+		if (walking) agent.nav.stop();
 		walking = false;
 		walkTarget = null;
 		walkStartPos = null;
@@ -1081,7 +1077,7 @@ public final class MineTask extends Task {
 		stopBreaking(mc);
 		finish.stopScaffoldDig(mc);
 		exploreGoal = null;
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	private static Coord coord(BlockPos p) {
@@ -1126,12 +1122,12 @@ public final class MineTask extends Task {
 		if (phase == Phase.EXPLORE) {
 			if (exploreGoal != null) {
 				exploreStartedAt = agent.tick();
-				path(new GoalXZ(exploreGoal.getX(), exploreGoal.getZ()));
+				path(new Goal.Column(exploreGoal.getX(), exploreGoal.getZ()));
 			}
 		} else {
 			walking = false;
 			currentTarget = null;
-			Bari.applySettings();
+			agent.nav.applyRules();
 		}
 	}
 

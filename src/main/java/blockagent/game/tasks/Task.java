@@ -1,11 +1,12 @@
 package blockagent.game.tasks;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.act.MenuOps;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -54,7 +55,7 @@ public abstract class Task implements StepHost {
 	protected boolean openedContainer;
 	/** 開始時所在的維度；跨維度後不是 {@link #crossesDimensions()} 的任務會被結束。 */
 	net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startDim;
-	private baritone.api.pathing.goals.Goal lastGoal;
+	private Goal lastGoal;
 	/** 用步驟寫成的任務的整個流程({@link #flow})；直接覆寫 {@link #tick} 的任務沒有。 */
 	private Step steps;
 	/** 步驟都做完了，下一個 tick 回報結果。 */
@@ -173,29 +174,29 @@ public abstract class Task implements StepHost {
 	}
 
 	/** 用 Baritone 走到某處，並記住目標(恢復時會用到)。 */
-	public final void path(baritone.api.pathing.goals.Goal goal) {
+	public final void path(Goal goal) {
 		lastGoal = goal;
-		Bari.path(goal);
+		agent.nav.go(goal);
 	}
 
 	@Override
 	public final void walkNextTo(BlockPos pos) {
-		path(new baritone.api.pathing.goals.GoalGetToBlock(pos));
+		path(Goals.beside(pos));
 	}
 
 	@Override
 	public final void walkOnto(BlockPos feet) {
-		path(new baritone.api.pathing.goals.GoalBlock(feet));
+		path(Goals.at(feet));
 	}
 
 	@Override
 	public final void haltWalk() {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
 	public final boolean walkActive() {
-		return Bari.busy();
+		return agent.nav.busy();
 	}
 
 	/** 有移動的任務才需要脫困反射(S9.1 unstuck)。 */

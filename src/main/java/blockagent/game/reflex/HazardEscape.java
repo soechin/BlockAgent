@@ -1,16 +1,14 @@
 package blockagent.game.reflex;
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.BlockScan;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -48,6 +46,8 @@ import java.util.Map;
  * 爆炸閃避({@code BLAST_AVOID})與終界龍息/龍身閃避({@code BREATH_AVOID})。
  */
 final class HazardEscape {
+	/** 路徑上往前看幾步找擋路的小火：火要貼近了才打得到，看 2 步就夠在走進去之前打滅。 */
+	private static final int FIRE_LOOKAHEAD = 2;
 	private static final int LAVA_SCAN_RADIUS = 4;
 	private static final int LAVA_MAX_COLUMNS = 24;
 	/** 找岩漿落腳點的範圍(水平)。 */
@@ -154,9 +154,9 @@ final class HazardEscape {
 		if (p == null || mc.level == null || p.isUsingItem()) return;
 		List<BlockPos> candidates = HazardScan.allTouchingFiresExtinguishable(mc, agent)
 			? HazardScan.touchingFires(mc.level, p.blockPosition())
-			: HazardScan.upcomingPathFires(mc, agent);
+			: HazardScan.upcomingPathFires(mc, agent, agent.nav.routeAhead(FIRE_LOOKAHEAD));
 		if (candidates.isEmpty()) return;
-		BlockPos extinguished = Moves.extinguishOne(mc, candidates, !Bari.busy());
+		BlockPos extinguished = Moves.extinguishOne(mc, candidates, !agent.nav.busy());
 		if (extinguished != null) {
 			agent.log.log(ActionLog.Source.reflex, "extinguish_fire", Fmt.pos(extinguished));
 		}
@@ -179,39 +179,39 @@ final class HazardEscape {
 		if (CombatPolicy.drowningAction(WaterFloat.hasOpenSurfaceAbove(mc.level, mc.player.blockPosition()))
 			== CombatPolicy.DrowningAction.PATH_TO_AIR) {
 			BlockPos air = findAirSpot(mc);
-			if (air != null) Bari.path(new GoalBlock(air));
+			if (air != null) agent.nav.go(Goals.at(air));
 		}
 	}
 
 	void beginOnFire(Minecraft mc) {
 		List<BlockPos> water = BlockScan.scan(mc, List.of(Blocks.WATER), 8, 1, null);
-		if (!water.isEmpty()) Bari.path(new GoalBlock(water.getFirst()));
-		else Bari.path(new GoalRunAway(5, mc.player.blockPosition()));
+		if (!water.isEmpty()) agent.nav.go(Goals.at(water.getFirst()));
+		else agent.nav.go(Goals.away(5, mc.player.blockPosition()));
 	}
 
 	boolean doneBlastAvoid(Minecraft mc) {
 		double d = nearestLitTnt(mc);
-		return !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !Bari.busy());
+		return !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !agent.nav.busy());
 	}
 
 	boolean doneBreathAvoid(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		var zones = dragonZones(mc);
 		double edge = zones.edge(HazardScan.standingPos(p));
-		return !zones.touches(p.position()) && edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !Bari.busy());
+		return !zones.touches(p.position()) && edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !agent.nav.busy());
 	}
 
 	void actDrowning(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
 		if (CombatPolicy.drowningAction(WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition()))
 			== CombatPolicy.DrowningAction.SWIM_UP) {
-			if (Bari.busy()) Bari.stopAll();
+			if (agent.nav.busy()) agent.nav.stop();
 			agent.body.press(Body.Key.JUMP);
-		} else if (!Bari.busy()) {
+		} else if (!agent.nav.busy()) {
 			if (activeTicks % 20 == 0) {
 				BlockPos air = findAirSpot(mc);
 				if (air != null) {
-					Bari.path(new GoalBlock(air));
+					agent.nav.go(Goals.at(air));
 					return;
 				}
 			}
@@ -224,7 +224,7 @@ final class HazardEscape {
 		LocalPlayer p = mc.player;
 		boolean inLava = p.isInLava();
 		agent.body.press(Body.Key.JUMP, inLava);
-		boolean busy = Bari.busy();
+		boolean busy = agent.nav.busy();
 		if (busy) {
 			lavaIdleTicks = 0;
 			if (lavaProgressPos == null || p.position().distanceToSqr(lavaProgressPos) > 0.25) {
@@ -240,7 +240,7 @@ final class HazardEscape {
 		return switch (CombatPolicy.lavaAvoidAction(inLava, lavaAdjacent, busy, lavaIdleTicks, lavaStallTicks, lavaReplans)) {
 			case WAIT -> null;
 			case REPLAN -> {
-				if (busy) Bari.stopAll();
+				if (busy) agent.nav.stop();
 				lavaIdleTicks = 0;
 				lavaStallTicks = 0;
 				lavaProgressPos = p.position();
@@ -254,14 +254,14 @@ final class HazardEscape {
 	}
 
 	void actBlastAvoid(Minecraft mc, int activeTicks) {
-		if (activeTicks % 10 == 0 || (!Bari.busy() && activeTicks % 4 == 0)) fleeBlast(mc);
+		if (activeTicks % 10 == 0 || (!agent.nav.busy() && activeTicks % 4 == 0)) fleeBlast(mc);
 	}
 
 	void actBreathAvoid(Minecraft mc, int activeTicks) {
 		// 雲在變大：走向的落腳點離雲邊不到 1.5 了，或沒在走，就用當下的半徑重挑
 		boolean stale = breathTarget != null && !dragonZones(mc).safeFoothold(Vec3.atBottomCenterOf(breathTarget));
-		if (stale) Bari.stopAll();
-		if (stale || (!Bari.busy() && activeTicks % 5 == 0)) leaveBreath(mc);
+		if (stale) agent.nav.stop();
+		if (stale || (!agent.nav.busy() && activeTicks % 5 == 0)) leaveBreath(mc);
 	}
 
 	void recordLavaQuiet() {
@@ -316,8 +316,8 @@ final class HazardEscape {
 			best = b.immutable();
 			bestD = d;
 		}
-		if (best != null) Bari.path(new GoalBlock(best));
-		else Bari.path(new GoalRunAway(Hazards.BURN_FOOTHOLD, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
+		if (best != null) agent.nav.go(Goals.at(best));
+		else agent.nav.go(Goals.away(Hazards.BURN_FOOTHOLD, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
 	}
 
 	/** 收集周圍岩漿的水平座標(依 (x,z) 去重並取最近的 maxColumns 柱)，避免 GoalRunAway 在大岩漿海重複掃描同柱或過多格。 */
@@ -377,11 +377,11 @@ final class HazardEscape {
 		if (needed > canRun) {
 			BlockPos cover = bestBlastCover(mc, tnts, Math.max(2, (int) Math.ceil(canRun) + 2));
 			if (cover != null && !cover.equals(p.blockPosition())) {
-				Bari.path(new GoalBlock(cover));
+				agent.nav.go(Goals.at(cover));
 				return;
 			}
 		}
-		Bari.path(new GoalRunAway(range, from.toArray(new BlockPos[0])));
+		agent.nav.go(Goals.away(range, from.toArray(new BlockPos[0])));
 	}
 
 	private BlockPos bestBlastCover(Minecraft mc, List<PrimedTnt> tnts, int radius) {
@@ -479,6 +479,6 @@ final class HazardEscape {
 			}
 		}
 		breathTarget = best;
-		if (best != null) Bari.path(new GoalBlock(best));
+		if (best != null) agent.nav.go(Goals.at(best));
 	}
 }

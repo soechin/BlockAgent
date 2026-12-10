@@ -1,15 +1,13 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.portal.PortalPlanner;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -179,9 +177,9 @@ public final class NetherPortalTask extends Task {
 		fromPos = mc.player.blockPosition();
 		if (entering) {
 			phase = Phase.WALK_IN;
-			// 進門任務才准尋路穿過傳送門方塊(Bari.applySettings 依 crossesDimensions 決定)
-			Bari.applySettings();
-			path(new GoalBlock(inside));
+			// 進門任務才准尋路穿過傳送門方塊(導航的要求依 crossesDimensions 決定)
+			agent.nav.applyRules();
+			path(Goals.at(inside));
 			return;
 		}
 		if (inner == null) {
@@ -189,7 +187,7 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		phase = Phase.BUILD;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		inner.startChild(mc, fromDim);
 		afterInner(mc);
 	}
@@ -229,20 +227,20 @@ public final class NetherPortalTask extends Task {
 		phase = Phase.LIGHT;
 		markProgress();
 		// 施工的設定(不准挖放、鷹架)換回一般設定
-		Bari.applySettings();
+		agent.nav.applyRules();
 	}
 
 	private void light(Minecraft mc) {
 		BlockState here = mc.level.getBlockState(inside);
 		if (here.is(Blocks.NETHER_PORTAL)) {
-			Bari.stopAll();
+			agent.nav.stop();
 			if (mc.player.getY() > base.getY() + 1.5) {
 				// 蓋上框時站到了框頂：放寬墜落高度走下來，免得困在 5 格高的框上
 				phase = Phase.DESCEND;
 				idleTicks = 0;
 				markProgress();
-				Bari.applySettings();
-				path(new GoalNear(base, 3));
+				agent.nav.applyRules();
+				path(Goals.near(base, 3));
 				return;
 			}
 			finishLit("");
@@ -266,18 +264,18 @@ public final class NetherPortalTask extends Task {
 			}
 		}
 		if (at == null) {
-			if (!Bari.isWalking()) {
+			if (!agent.nav.busy()) {
 				if (++idleTicks > IDLE_TICKS) {
 					fail(ErrorCode.PATH_BLOCKED, "cannot get within reach of the portal frame at " + Fmt.pos(base));
 					return;
 				}
-				path(new GoalNear(base, 2));
+				path(Goals.near(base, 2));
 			} else {
 				idleTicks = 0;
 			}
 			return;
 		}
-		Bari.stopAll();
+		agent.nav.stop();
 		Item igniter = Inv.countWithOffhand(p, Items.FLINT_AND_STEEL, ItemMatcher.ANY) > 0 ? Items.FLINT_AND_STEEL : Items.FIRE_CHARGE;
 		if (Inv.countWithOffhand(p, igniter, ItemMatcher.ANY) == 0) {
 			fail(ErrorCode.MISSING_TOOL, "no flint_and_steel or fire_charge to light the portal", "craft flint_and_steel (iron_ingot + flint)");
@@ -309,12 +307,12 @@ public final class NetherPortalTask extends Task {
 			finishLit("");
 			return;
 		}
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > IDLE_TICKS) {
 				finishLit(" note=\"still on top of the frame; goto the ground nearby\"");
 				return;
 			}
-			path(new GoalNear(base, 3));
+			path(Goals.near(base, 3));
 		} else {
 			idleTicks = 0;
 		}
@@ -326,7 +324,7 @@ public final class NetherPortalTask extends Task {
 
 	private void walkIn(Minecraft mc) {
 		if (!mc.level.dimension().equals(fromDim)) {
-			Bari.stopAll();
+			agent.nav.stop();
 			BlockPos now = mc.player.blockPosition();
 			// 抵達點在原本維度的對應座標(地獄乘 8、主世界除以 8)，方便記下兩邊的門
 			int[] linked = PortalPlanner.linkedXZ(now.getX(), now.getZ(), !mc.level.dimension().equals(Level.NETHER));
@@ -339,7 +337,7 @@ public final class NetherPortalTask extends Task {
 			if (phase != Phase.STAND) {
 				phase = Phase.STAND;
 				standSince = agent.tick();
-				Bari.stopAll();
+				agent.nav.stop();
 				markProgress();
 			}
 			if (agent.tick() - standSince > STAND_TICKS) {
@@ -351,7 +349,7 @@ public final class NetherPortalTask extends Task {
 		if (phase == Phase.STAND) {
 			// 被推出門外(怪物、朋友)：重新走回去
 			phase = Phase.WALK_IN;
-			path(new GoalBlock(inside));
+			path(Goals.at(inside));
 			return;
 		}
 		if (!mc.level.getBlockState(inside).is(Blocks.NETHER_PORTAL)) {
@@ -359,7 +357,7 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		trackApproach(mc, inside);
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path into the portal at " + Fmt.pos(inside));
 		} else {
 			idleTicks = 0;
@@ -369,7 +367,7 @@ public final class NetherPortalTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		if (phase == Phase.BUILD && inner != null) inner.stopChild(mc);
-		else Bari.stopAll();
+		else agent.nav.stop();
 	}
 
 	@Override
@@ -377,7 +375,7 @@ public final class NetherPortalTask extends Task {
 		if (phase == Phase.BUILD && inner != null) {
 			inner.suspendChild(mc);
 		} else {
-			Bari.stopAll();
+			agent.nav.stop();
 		}
 	}
 

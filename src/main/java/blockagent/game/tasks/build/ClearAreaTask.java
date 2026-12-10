@@ -1,16 +1,13 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.world.Creative;
 import blockagent.core.result.ErrorCode;
@@ -99,7 +96,7 @@ public final class ClearAreaTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
@@ -147,7 +144,7 @@ public final class ClearAreaTask extends Task {
 				digging = false;
 			}
 			if (walking) {
-				if (Bari.hasWalkGoal()) return true;
+				if (agent.nav.hasGoal()) return true;
 				if (walkingFrom.equals(mc.player.blockPosition())) return false;
 			}
 			path(approachGoal(mc, pos));
@@ -156,7 +153,7 @@ public final class ClearAreaTask extends Task {
 			return true;
 		}
 		if (walking) {
-			Bari.stopAll();
+			agent.nav.stop();
 			walking = false;
 		}
 		if (!digging) BreakTask.equipBestTool(agent.hands, mc, state);
@@ -188,9 +185,9 @@ public final class ClearAreaTask extends Task {
 			if (level.getBlockState(floor).getCollisionShape(level, floor).isEmpty()
 				|| !level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
 				|| !level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()) continue;
-			if (sightLine(mc, eye, targetPos) != null) stands.add(new GoalBlock(feet.immutable()));
+			if (sightLine(mc, eye, targetPos) != null) stands.add(Goals.at(feet.immutable()));
 		}
-		return stands.isEmpty() ? new GoalGetToBlock(targetPos) : new GoalComposite(stands.toArray(Goal[]::new));
+		return stands.isEmpty() ? Goals.beside(targetPos) : Goals.anyOf(stands.toArray(Goal[]::new));
 	}
 
 	private BlockHitResult sightLine(Minecraft mc, Vec3 eye, BlockPos pos) {
@@ -235,7 +232,7 @@ public final class ClearAreaTask extends Task {
 	}
 
 	private void stopMovingAndDigging(Minecraft mc) {
-		if (walking) Bari.stopAll();
+		if (walking) agent.nav.stop();
 		if (digging && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 		walking = false;
 		digging = false;
@@ -256,7 +253,7 @@ public final class ClearAreaTask extends Task {
 		return true;
 	}
 
-	/** 清空區域期間 Baritone 不准自己挖和放(由 Bari.applySettings 統一套用，暫停或結束時還原)。 */
+	/** 清空區域期間導航不准自己挖和放。 */
 	@Override
 	public PathRules pathRules() {
 		return PathRules.FREE.walkOnly();

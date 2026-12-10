@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.core.nav.Goal;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.reflex.Reflexes;
@@ -645,7 +646,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			Combat combat = k.ctx.computeOnClient(mc -> {
 				var testFight = new Combat(k.agent(), blockagent.game.ActionLog.Source.reflex, "test_escape", new Combat.Mover() {
 					@Override
-					public void path(baritone.api.pathing.goals.Goal goal) {}
+					public void path(Goal goal) {}
 					@Override
 					public void stop() {}
 				}, false);

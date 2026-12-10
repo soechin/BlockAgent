@@ -1,20 +1,17 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.world.BlueprintPlanner.TargetCandidate;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.build.Facing;
@@ -354,7 +351,7 @@ final class BlueprintPlacer {
 			return true;
 		}
 		if (Reach.canReach(p, activePos)) {
-			if (Bari.busy()) Bari.stopAll();
+			if (agent.nav.busy()) agent.nav.stop();
 			Direction face = Reach.faceToward(p, activePos);
 			Moves.lookAt(p, Reach.hit(activePos, face).getLocation());
 			boolean acted;
@@ -380,8 +377,8 @@ final class BlueprintPlacer {
 			return true;
 		}
 		stopWrongDig(mc);
-		if (waitTicks++ == 0) task.path(new GoalNear(activePos, 3));
-		else if (!Bari.busy() && waitTicks > BlueprintPlanner.STAND_PATH_STALL_TICKS) {
+		if (waitTicks++ == 0) task.path(Goals.near(activePos, 3));
+		else if (!agent.nav.busy() && waitTicks > BlueprintPlanner.STAND_PATH_STALL_TICKS) {
 			permanentFailures.put(activePos, "unreachable");
 			phase = Phase.IDLE;
 		}
@@ -397,7 +394,7 @@ final class BlueprintPlacer {
 		LocalPlayer p = mc.player;
 		PlanChoice now = findReachablePlanNow(p, activePos, activePlans);
 		if (now != null) {
-			Bari.stopAll();
+			agent.nav.stop();
 			beginTurn(mc, now);
 			return true;
 		}
@@ -409,15 +406,15 @@ final class BlueprintPlacer {
 			waitTicks++;
 		}
 		int maxWait = scaffoldMode ? BlueprintPlanner.STAND_PATH_STALL_TICKS * 2 : BlueprintPlanner.STAND_PATH_STALL_TICKS;
-		boolean stopped = !Bari.busy() && waitTicks > 15;
+		boolean stopped = !agent.nav.busy() && waitTicks > 15;
 		if (stopped || waitTicks > maxWait) {
-			Bari.stopAll();
+			agent.nav.stop();
 			if (!scaffoldMode) {
 				// 單靠現成地面走不到：轉成合法鷹架柱接近
 				startScaffoldApproach(mc, activePos, activePlans);
 			} else {
 				usingScaffoldPath = false;
-				Bari.applySettings();
+				agent.nav.applyRules();
 				deferOrFail(activePos, "unreachable");
 				phase = Phase.IDLE;
 			}
@@ -435,7 +432,7 @@ final class BlueprintPlacer {
 		Goal pillarGoal = buildPillarGoal(mc, pos, plans);
 		if (pillarGoal == null) {
 			usingScaffoldPath = false;
-			Bari.applySettings();
+			agent.nav.applyRules();
 			deferOrFail(pos, "unreachable");
 			phase = Phase.IDLE;
 			activePos = null;
@@ -447,17 +444,17 @@ final class BlueprintPlacer {
 
 	private void beginPath(Goal goal, boolean scaffoldMode) {
 		usingScaffoldPath = scaffoldMode;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		bestDistSq = Double.POSITIVE_INFINITY;
 		waitTicks = 0;
 		phase = scaffoldMode ? Phase.PATH_PILLAR : Phase.PATH_STAND;
-		Bari.path(goal);
+		agent.nav.go(goal);
 	}
 
 	private void beginTurn(Minecraft mc, PlanChoice choice) {
 		usingScaffoldPath = false;
-		Bari.applySettings();
-		if (Bari.busy()) Bari.stopAll();
+		agent.nav.applyRules();
+		if (agent.nav.busy()) agent.nav.stop();
 		agent.body.cancelAll();
 		chosenPlan = choice;
 		turnTicks = 0;
@@ -643,9 +640,9 @@ final class BlueprintPlacer {
 			.sorted(Map.Entry.<Coord, Integer>comparingByValue()
 				.thenComparingDouble(e -> e.getKey().distSq(playerFeet)))
 			.limit(MAX_GOAL_CANDIDATES)
-			.map(e -> (Goal) new GoalBlock(new BlockPos(e.getKey().x(), e.getKey().y(), e.getKey().z())))
+			.map(e -> (Goal) Goals.at(new BlockPos(e.getKey().x(), e.getKey().y(), e.getKey().z())))
 			.toList();
-		return goals.size() == 1 ? goals.getFirst() : new GoalComposite(goals.toArray(Goal[]::new));
+		return goals.size() == 1 ? goals.getFirst() : Goals.anyOf(goals.toArray(Goal[]::new));
 	}
 
 	private Goal buildPillarGoal(Minecraft mc, BlockPos targetPos, List<PlanChoice> plans) {
@@ -699,22 +696,22 @@ final class BlueprintPlacer {
 			.sorted(Map.Entry.<Coord, Integer>comparingByValue()
 				.thenComparingDouble(e -> e.getKey().distSq(playerFeet)))
 			.limit(MAX_GOAL_CANDIDATES)
-			.map(e -> (Goal) new GoalBlock(new BlockPos(e.getKey().x(), e.getKey().y(), e.getKey().z())))
+			.map(e -> (Goal) Goals.at(new BlockPos(e.getKey().x(), e.getKey().y(), e.getKey().z())))
 			.toList();
-		return goals.size() == 1 ? goals.getFirst() : new GoalComposite(goals.toArray(Goal[]::new));
+		return goals.size() == 1 ? goals.getFirst() : Goals.anyOf(goals.toArray(Goal[]::new));
 	}
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		if (Creative.isCreative(mc)) {
-			if (BuildTask.throwawayInHotbar(mc.player) == null) {
-				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(), BuildTask.SCAFFOLD_COUNT);
+			if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
+				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(agent.nav.scaffoldItems()), BuildTask.SCAFFOLD_COUNT);
 			}
-			return BuildTask.throwawayInHotbar(mc.player) != null;
+			return BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null;
 		}
-		if (BuildTask.throwawayInHotbar(mc.player) != null) return true;
+		if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null) return true;
 		// 先開啟 allowPlace 再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);
 		boolean staged = agent.hands.stageScaffold(mc, stack -> {
 			Item item = stack.getItem();
@@ -723,7 +720,7 @@ final class BlueprintPlacer {
 		});
 		if (!staged) {
 			usingScaffoldPath = false;
-			Bari.applySettings();
+			agent.nav.applyRules();
 		}
 		return staged;
 	}

@@ -1,13 +1,12 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.StuckPolicy;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -256,7 +255,7 @@ public final class PenDoor {
 	private boolean walkTo(Minecraft mc, BlockPos cell) {
 		task.trackApproach(mc, cell);
 		boolean retarget = !cell.equals(goalPos);
-		if (!retarget && (Bari.busy() || task.agent.tick() - lastPathTick < REPATH_TICKS)) return true;
+		if (!retarget && (task.agent.nav.busy() || task.agent.tick() - lastPathTick < REPATH_TICKS)) return true;
 		if (!retarget && StuckPolicy.isExhausted(++pathFailures)) return false;
 		if (retarget) {
 			pathFailures = 0;
@@ -264,12 +263,12 @@ public final class PenDoor {
 		}
 		goalPos = cell;
 		lastPathTick = task.agent.tick();
-		task.path(new GoalBlock(cell));
+		task.path(Goals.at(cell));
 		return true;
 	}
 
 	private void stopWalking() {
-		if (goalPos != null || Bari.busy()) Bari.stopAll();
+		if (goalPos != null || task.agent.nav.busy()) task.agent.nav.stop();
 		goalPos = null;
 	}
 

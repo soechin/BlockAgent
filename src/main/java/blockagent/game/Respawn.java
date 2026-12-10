@@ -45,7 +45,7 @@ public final class Respawn {
 				agent.tasks.cancel("died");
 				// 死掉時反射也停下：不然按著的跳鍵、使用鍵和盾牌會留到重生後(H11)
 				agent.reflexes.stopAll();
-				Bari.stopAll();
+				agent.nav.stop();
 			}
 			if (mc.level.getLevelData().isHardcore()) {
 				if (!hardcoreReported) {

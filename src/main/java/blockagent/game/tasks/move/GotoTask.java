@@ -1,15 +1,15 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.game.nav.Goals;
+import blockagent.game.nav.Nav;
+import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalXZ;
 import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.scan.DangerZones;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -35,43 +35,26 @@ public final class GotoTask extends Task {
 	 * 越遠換，玩家當下的高度越不代表目標附近的地形，參考層容易挑到地底洞穴。取一個區塊寬(16 格)折衷。
 	 */
 	static final int LANDING_RESOLVE_MARGIN = 16;
+	/** 離目標的估計距離比之前最近時又近了這麼多格才算有進展；原地小幅晃動不算。 */
+	private static final double PROGRESS_BLOCKS = 1.0;
 	/** 中心那欄還沒載入、算不出落腳格時，隔多久(tick)再試。 */
 	private static final int LANDING_RETRY_TICKS = 20;
-	/** 只比對水平座標的目標(省略 y 時離目標還遠的那段用，沿地形走，避免山地猜錯海拔；走近後換成 {@link GoalLanding})。 */
-	public record GoalNearXZ(int x, int z, int range) implements Goal {
-		@Override
-		public boolean isInGoal(int px, int py, int pz) {
-			long dx = (long) px - x;
-			long dz = (long) pz - z;
-			return dx * dx + dz * dz <= (long) range * range;
-		}
-
-		@Override
-		public double heuristic(int px, int py, int pz) {
-			return GoalXZ.calculate(px - x, pz - z);
-		}
-
-		@Override
-		public double heuristic() {
-			return GoalXZ.calculate(range, 0);
-		}
-
-		/**
-		 * 目標懸在虛空上：到達範圍內每一欄都已載入、整欄沒有方塊。Baritone 走不到目標時會走到水平上離它最近的島邊，
-		 * 終界外島的邊常是一格一階往下、只有 1 格厚的斜坡，容易滑下去。有一欄還沒載入就不知道，當成不是。
-		 */
-		public boolean overVoid(ColumnProbe column) {
-			for (int dx = -range; dx <= range; dx++) {
-				for (int dz = -range; dz <= range; dz++) {
-					if (!isInGoal(x + dx, 0, z + dz)) continue;
-					if (column.at(x + dx, z + dz) != Column.EMPTY) return false;
-				}
+	/**
+	 * 目標懸在虛空上：到達範圍內每一欄都已載入、整欄沒有方塊。導航走不到目標時會走到水平上離它最近的島邊，
+	 * 終界外島的邊常是一格一階往下、只有 1 格厚的斜坡，容易滑下去。有一欄還沒載入就不知道，當成不是。
+	 */
+	public static boolean overVoid(Goal.NearColumn goal, ColumnProbe column) {
+		int range = goal.range();
+		for (int dx = -range; dx <= range; dx++) {
+			for (int dz = -range; dz <= range; dz++) {
+				if (!goal.reached(goal.x() + dx, 0, goal.z() + dz)) continue;
+				if (column.at(goal.x() + dx, goal.z() + dz) != Column.EMPTY) return false;
 			}
-			return true;
 		}
+		return true;
 	}
 
-	/** 一欄的狀態(GoalNearXZ.overVoid 用)。 */
+	/** 一欄的狀態({@link #overVoid} 用)。 */
 	public enum Column {
 		UNLOADED, EMPTY, SOLID
 	}
@@ -92,15 +75,15 @@ public final class GotoTask extends Task {
 		};
 	}
 
-	/** 省略 y 時先用 {@link GoalNearXZ}，走近後換成 {@link GoalLanding}。 */
+	/** 省略 y 時先用只看水平的 {@link Goal.NearColumn}(沿地形走，避免山地猜錯海拔)，走近後換成 {@link Goal.Landing}。 */
 	private Goal goal;
 	private final String where;
 	private final int targetX, targetZ;
 	/** 省略 y 時為 null，只算水平距離。 */
 	private final Integer targetY;
 	private int idleTicks;
-	private double bestHeuristic = Double.POSITIVE_INFINITY;
-	private final ShoreExit shore = new ShoreExit(agent.body);
+	private double bestDistance = Double.POSITIVE_INFINITY;
+	private final ShoreExit shore = new ShoreExit(agent.body, agent.nav);
 	private int shoreAttempts;
 	private long escapeWatchArmedAt = Long.MIN_VALUE / 2;
 	private long escapeWatchUntil;
@@ -126,12 +109,12 @@ public final class GotoTask extends Task {
 		this.targetZ = targetZ;
 	}
 
-	/** 目標在頭頂上方的高處：要往上 {@link Bari#TALL_CLIMB_BLOCKS} 格以上，而且水平距離不超過高度差(主要是往上，不是往遠處)。 */
+	/** 目標在頭頂上方的高處：要往上 {@link Nav#TALL_CLIMB_BLOCKS} 格以上，而且水平距離不超過高度差(主要是往上，不是往遠處)。 */
 	static boolean isTallClimb(int px, int py, int pz, int tx, Integer ty, int tz) {
 		if (ty == null) return false;
 		int up = ty - py;
 		double dx = (double) px - tx, dz = (double) pz - tz;
-		return up >= Bari.TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
+		return up >= Nav.TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
 	}
 
 	@Override
@@ -143,7 +126,7 @@ public final class GotoTask extends Task {
 		BlockPos at = mc.player.blockPosition();
 		if (cheapScaffold || !isTallClimb(at.getX(), at.getY(), at.getZ(), targetX, targetY, targetZ)) return false;
 		cheapScaffold = true;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		idleTicks = 0;
 		restartPath();
 		agent.log.log(ActionLog.Source.ai, "goto_replan", "tall climb from=" + at.toShortString());
@@ -170,16 +153,16 @@ public final class GotoTask extends Task {
 	public String progress() {
 		var p = Minecraft.getInstance().player;
 		if (p == null) return "-";
-		return "target=" + where + " cost_left=" + (int) Math.sqrt(Math.max(0, goal.heuristic(p.blockPosition()))) + landingNote();
+		return "target=" + where + " blocks_left=" + (int) Goals.distance(goal, p.blockPosition()) + landingNote();
 	}
 
 	/** 換成落腳格目標後回報參考層的腳高度。 */
 	private String landingNote() {
-		return goal instanceof GoalLanding landing ? " layer_y=" + landing.layerY() : "";
+		return goal instanceof Goal.Landing landing ? " layer_y=" + landing.layerY() : "";
 	}
 
 	/** 水平距離進入 range + {@link #LANDING_RESOLVE_MARGIN} 內才算落腳格。 */
-	static boolean withinLandingReach(int px, int pz, GoalNearXZ goal) {
+	static boolean withinLandingReach(int px, int pz, Goal.NearColumn goal) {
 		long dx = (long) px - goal.x();
 		long dz = (long) pz - goal.z();
 		long reach = (long) goal.range() + LANDING_RESOLVE_MARGIN;
@@ -191,10 +174,10 @@ public final class GotoTask extends Task {
 	 * 換了(或範圍內沒有落腳格而失敗)回傳 true；中心那欄還沒載入就先照水平目標走，稍後再試。
 	 */
 	private boolean switchToLanding(Minecraft mc) {
-		if (!(goal instanceof GoalNearXZ xz) || targetY != null || agent.tick() < nextLandingTry) return false;
-		BlockPos feet = Bari.playerFeet();
+		if (!(goal instanceof Goal.NearColumn xz) || targetY != null || agent.tick() < nextLandingTry) return false;
+		BlockPos feet = agent.nav.feet();
 		if (!withinLandingReach(feet.getX(), feet.getZ(), xz)) return false;
-		GoalLanding landing = GoalLanding.resolve(xz.x(), xz.z(), xz.range(), feet.getY(), mc.level.getMinY(), GoalLanding.probe(mc.level));
+		Goal.Landing landing = LandingSpots.resolve(xz.x(), xz.z(), xz.range(), feet.getY(), mc.level.getMinY(), LandingSpots.probe(mc.level, agent.nav));
 		if (landing == null) {
 			nextLandingTry = agent.tick() + LANDING_RETRY_TICKS;
 			return false;
@@ -205,7 +188,7 @@ public final class GotoTask extends Task {
 			return true;
 		}
 		goal = landing;
-		bestHeuristic = goal.heuristic(feet);
+		bestDistance = Goals.distance(goal, feet);
 		agent.log.log(ActionLog.Source.ai, "goto_landing", "target=" + where + " layer_y=" + landing.layerY());
 		startPath();
 		return true;
@@ -218,7 +201,7 @@ public final class GotoTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
-		bestHeuristic = goal.heuristic(mc.player.blockPosition());
+		bestDistance = Goals.distance(goal, mc.player.blockPosition());
 		if (!switchToLanding(mc)) startPath();
 	}
 
@@ -231,8 +214,8 @@ public final class GotoTask extends Task {
 	protected void tick(Minecraft mc) {
 		if (switchToLanding(mc)) return;
 		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
-		BlockPos feet = goal instanceof GoalLanding ? Bari.playerFeet() : mc.player.blockPosition();
-		if (goal.isInGoal(feet)) {
+		BlockPos feet = goal instanceof Goal.Landing ? agent.nav.feet() : mc.player.blockPosition();
+		if (Goals.reached(goal, feet)) {
 			done("arrived=" + where + landingNote());
 			return;
 		}
@@ -241,12 +224,12 @@ public final class GotoTask extends Task {
 			return;
 		}
 		if (replanIfBurnEdgeAppeared(mc) || replanIfThreatMoved(mc)) return;
-		double h = goal.heuristic(mc.player.blockPosition());
-		if (h + 4.0 < bestHeuristic) {
-			bestHeuristic = h;
+		double left = Goals.distance(goal, mc.player.blockPosition());
+		if (left + PROGRESS_BLOCKS < bestDistance) {
+			bestDistance = left;
 			markProgress();
 		}
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
 				if (ShoreExit.inWater(mc)) {
 					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
@@ -274,13 +257,13 @@ public final class GotoTask extends Task {
 		if (now < nextBurnCheck || !mc.player.onGround()) return false;
 		Set<BlockPos> edges = agent.burnEdges.snapshot();
 		if (edges.isEmpty() || edges == routeBurnEdges) return false;
-		if (!Bari.hasCurrentPath()) return false;
+		if (!agent.nav.hasRoute()) return false;
 		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
-		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
+		var upcoming = agent.nav.routeAhead(REPLAN_LOOKAHEAD);
 		if (upcoming.isEmpty()) return false;
 		for (BlockPos pos : upcoming) {
 			if (!edges.contains(pos) || routeBurnEdges.contains(pos)) continue;
-			if (!Bari.safeToReplan()) {
+			if (!agent.nav.canReroute()) {
 				nextBurnCheck = now + 1;
 				return false;
 			}
@@ -295,7 +278,7 @@ public final class GotoTask extends Task {
 	}
 
 	private boolean restartPath() {
-		boolean cancelled = Bari.cancelPathing();
+		boolean cancelled = agent.nav.cancel();
 		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
 		if (cancelled) startPath();
 		else path(goal);
@@ -306,9 +289,9 @@ public final class GotoTask extends Task {
 		long now = agent.tick();
 		if (now >= escapeWatchUntil || now < nextThreatCheck || escapeReplans >= ESCAPE_REPLAN_LIMIT
 			|| !mc.player.onGround()) return false;
-		if (!Bari.hasCurrentPath()) return false;
+		if (!agent.nav.hasRoute()) return false;
 		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
-		var upcoming = Bari.upcomingPath(REPLAN_LOOKAHEAD);
+		var upcoming = agent.nav.routeAhead(REPLAN_LOOKAHEAD);
 		if (upcoming.isEmpty()) return false;
 		BlockPos here = mc.player.blockPosition();
 		for (DangerZones.Zone zone : agent.danger.snapshot()) {
@@ -318,7 +301,7 @@ public final class GotoTask extends Task {
 			double maxDistance = Math.min(here.distSqr(zone.center()), (double) zone.radius() * zone.radius());
 			for (BlockPos pos : upcoming) {
 				if (pos.distSqr(zone.center()) >= maxDistance) continue;
-				if (!Bari.safeToReplan()) {
+				if (!agent.nav.canReroute()) {
 					nextThreatCheck = now + 1;
 					return false;
 				}
@@ -342,7 +325,7 @@ public final class GotoTask extends Task {
 		BlockPos start = mc.player.blockPosition();
 		// 同樣近的岸邊先找靠近原目標的方向。
 		if (!shore.start(mc, agent.tick() + SHORE_TIMEOUT_TICKS,
-			Comparator.comparingDouble(d -> goal.heuristic(start.relative(d))), true)) {
+			Comparator.comparingDouble(d -> Goals.distance(goal, start.relative(d))), true)) {
 			return false;
 		}
 		shoreAttempts++;
@@ -372,7 +355,7 @@ public final class GotoTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		shore.stop();
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	public static boolean shouldShiftEscapeWatch(long watchUntil, long armedAt, long suspendedAt) {

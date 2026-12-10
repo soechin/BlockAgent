@@ -25,6 +25,9 @@ import blockagent.core.IdleTracker;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.Plan;
 import blockagent.core.nav.PathRules;
+import blockagent.game.act.Moves;
+import blockagent.game.nav.Nav;
+import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.core.PrivateMessageFilter;
 import blockagent.core.items.Recipes;
 import blockagent.core.VanillaData;
@@ -93,7 +96,8 @@ public final class Agent {
 	public final Control control;
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
 	public final Body body = new Body();
-	public final Hands hands = new Hands(this::taskHotbarKeep);
+	public final Nav nav = new BaritoneNav(this::pathRules, this::userLooking, this::taskPlans, this::beforePath);
+	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, nav::mayPlace);
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -166,10 +170,9 @@ public final class Agent {
 		this.control = new Control(this);
 		this.observation = new Observation(this);
 		Sense.attackerSource(observation::attacker);
-		Bari.beforePath(mc -> hands.stageScaffold(mc, _ -> false));
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
-		Bari.host(this::pathRules, control::userLooking, this::taskPlans);
+		Moves.beforeAim(this::stopWalking);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
 		this.respawn = new Respawn(this);
 		this.hud = new Hud(this);
@@ -230,7 +233,7 @@ public final class Agent {
 		if (runtimeHome != null) RuntimeFile.delete(runtimeHome, runtimeToken);
 		saveLedger();
 		log.close();
-		Bari.shutdownExecutor();
+		BaritoneNav.shutdownExecutor();
 	}
 
 	/** AI 端在不在(S8.3)，給 HUD 用。 */
@@ -299,8 +302,8 @@ public final class Agent {
 		chat.clear();
 		setStatusText("");
 		session.enterWorld();
-		Bari.applySettings();
-		if (!Bari.mixinTargetsPresent() && mc.player != null) {
+		nav.applyRules();
+		if (!BaritoneNav.mixinTargetsPresent() && mc.player != null) {
 			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效(H10)：在聊天欄提醒使用者(只顯示在自己的畫面)
 			mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
 				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
@@ -345,7 +348,7 @@ public final class Agent {
 		archery.disconnect();
 		setStatusText("");
 		session.enterWorld();
-		Bari.applySettings();
+		nav.applyRules();
 		events.add("world_joined", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started");
 	}
@@ -696,7 +699,7 @@ public final class Agent {
 			case RUNNING -> {
 				control.releaseMouse();
 				body.takeOver(Minecraft.getInstance());
-				Bari.applySettings();
+				nav.applyRules();
 				if (from == Session.State.READY) {
 					events.add("session_started", Event.Level.URGENT, "AI started | hint=get_self, get_surroundings, memory_read" + planSuffix());
 				} else {
@@ -761,7 +764,7 @@ public final class Agent {
 			body.letGo(mc);
 			return;
 		}
-		Bari.enforceSettings(tick);
+		nav.enforce(tick);
 		observeWorld(mc);
 		try {
 			reflexes.tick(mc);
@@ -798,6 +801,20 @@ public final class Agent {
 		return reflex != null && reflex.walksOnly() ? rules.walkOnly() : rules;
 	}
 
+	/** 轉頭對準之前先停下導航。 */
+	private void stopWalking() {
+		if (nav.busy()) nav.stop();
+	}
+
+	private boolean userLooking() {
+		return control.userLooking();
+	}
+
+	/** 開始尋路前把墊腳方塊換上快捷列，讓導航第一次算路就讀得到。 */
+	private void beforePath(Minecraft mc) {
+		hands.stageScaffold(mc, _ -> false);
+	}
+
 	/** 這一格是目前任務(被反射暫停時也算)自己預計要蓋的。 */
 	private boolean taskPlans(BlockPos pos) {
 		Task t = tasks.current();
@@ -812,7 +829,7 @@ public final class Agent {
 		var abilities = mc.player.getAbilities();
 		if (!abilities.flying) return;
 		var t = tasks.current();
-		if (!Bari.busy() && (t == null || !t.moves())) return;
+		if (!nav.busy() && (t == null || !t.moves())) return;
 		abilities.flying = false;
 		mc.player.onUpdateAbilities();
 		log.log(ActionLog.Source.system, "stop_flying", "要移動了，先關掉飛行");
@@ -824,7 +841,7 @@ public final class Agent {
 		if (p == null || mc.level == null || mc.options == null) return;
 		var reflex = reflexes.active();
 		boolean movementOwned = (reflex != null && reflex != Reflexes.Kind.EAT)
-			|| Bari.busy() || tasks.hasRunningMovingTask();
+			|| nav.busy() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
 		if (blockagent.core.combat.CombatPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,

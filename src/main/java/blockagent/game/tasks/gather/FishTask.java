@@ -1,15 +1,13 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -115,12 +113,12 @@ public final class FishTask extends Task {
 		switch (phase) {
 			case FIND -> findShore(mc);
 			case WALK -> {
-				BlockPos dest = Bari.currentDestination();
+				BlockPos dest = agent.nav.routeEnd();
 				if (dest != null) trackApproach(mc, dest);
 				if (selectCastSite(mc, walkingOpenOnly)) {
-					Bari.stopAll();
+					agent.nav.stop();
 					enter(Phase.CAST);
-				} else if (inPhase() > WALK_TICKS || (!Bari.busy() && inPhase() > 40)) {
+				} else if (inPhase() > WALK_TICKS || (!agent.nav.busy() && inPhase() > 40)) {
 					BlockPos arrived = p.blockPosition();
 					if (shores.remove(arrived) != null && !shores.isEmpty()) walkToShore();
 					else if (walkingOpenOnly && shores.values().removeIf(CastSite::open) && !shores.isEmpty()) walkToShore();
@@ -235,8 +233,8 @@ public final class FishTask extends Task {
 			.toList();
 		walkingOpenOnly = !openShores.isEmpty();
 		var targets = walkingOpenOnly ? openShores : shores.keySet();
-		Goal[] goals = targets.stream().map(GoalBlock::new).toArray(Goal[]::new);
-		path(new GoalComposite(goals));
+		Goal[] goals = targets.stream().map(Goals::at).toArray(Goal[]::new);
+		path(Goals.anyOf(goals));
 		enter(Phase.WALK);
 	}
 
@@ -294,7 +292,7 @@ public final class FishTask extends Task {
 		var items = Sense.now(mc).in(p, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6), e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= inPhase() + 5);
 		if (items.isEmpty()) return;
 		var item = items.getFirst();
-		if (!Bari.busy()) path(new baritone.api.pathing.goals.GoalNear(item.blockPosition(), 0));
+		if (!agent.nav.busy()) path(Goals.near(item.blockPosition(), 0));
 	}
 
 	private void miss(Minecraft mc, String why) {
@@ -332,7 +330,7 @@ public final class FishTask extends Task {
 		try {
 			reelIn(mc);
 		} finally {
-			Bari.stopAll();
+			agent.nav.stop();
 		}
 	}
 

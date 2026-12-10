@@ -658,7 +658,7 @@ final class WorldTools {
 		if (check.commands()) {
 			return a.tasks.start(new CommandBuildTask(a, mc.level, name, what, block, check.previous()), replace, summary.raw(skipped).toString());
 		}
-		String scaffolds = BuildTask.scaffoldPlan(mc);
+		String scaffolds = BuildTask.scaffoldPlan(mc, a.nav.scaffoldItems());
 		return a.tasks.start(new BuildTask(a, name, what, design.bounds().min(), design.bounds().max(),
 			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());

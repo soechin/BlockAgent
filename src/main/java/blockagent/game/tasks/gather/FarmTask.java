@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
@@ -11,13 +12,11 @@ import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.entity.FenceRoute;
 import blockagent.game.tasks.entity.PenDoor;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.world.FarmWater;
 import blockagent.core.world.FarmWater.XZ;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.world.BucketUse;
 import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
@@ -390,9 +389,9 @@ public final class FarmTask extends Task {
 			case WATER_WALK -> {
 				trackApproach(mc, well());
 				if (beside(mc, well())) {
-					Bari.stopAll();
+					agent.nav.stop();
 					phase = Phase.WATER_DIG;
-				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
+				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
 					if (Reach.canReach(mc.player, well())) phase = Phase.WATER_DIG; // 走不到旁邊，試著從這裡挖和倒
 					else missWater(mc, UNREACHABLE);
 				}
@@ -435,17 +434,17 @@ public final class FarmTask extends Task {
 				if (Reach.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
 					resetApproach();
-					route.go(mc, new GoalNear(cur(), 2), cur().above());
+					route.go(mc, Goals.near(cur(), 2), cur().above());
 					phase = Phase.WALK;
 				}
 			}
 			case WALK -> {
 				trackApproach(mc, cur());
 				if (Reach.canReach(mc.player, cur())) {
-					Bari.stopAll();
+					agent.nav.stop();
 					phase = Phase.CLEAR;
 					waitTicks = 0;
-				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
+				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
 					skip(cur(), UNREACHABLE);
 					phase = Phase.NEXT;
 				}
@@ -550,7 +549,7 @@ public final class FarmTask extends Task {
 			return;
 		}
 		resetApproach();
-		route.go(mc, new GoalNear(w, 2), w.above());
+		route.go(mc, Goals.near(w, 2), w.above());
 		phase = Phase.WATER_WALK;
 	}
 
@@ -699,7 +698,7 @@ public final class FarmTask extends Task {
 	 * {@code reason} 為 null 表示沒水可倒，後面的水格一起放棄。
 	 */
 	private void missWater(Minecraft mc, String reason) {
-		Bari.stopAll();
+		agent.nav.stop();
 		int last = reason == null ? water.size() : widx + 1;
 		for (int i = widx; i < last; i++) {
 			BlockPos w = water.get(i);
@@ -724,7 +723,7 @@ public final class FarmTask extends Task {
 
 	private void walkToRefill(Minecraft mc) {
 		resetApproach();
-		route.go(mc, new GoalNear(refill, 2), refill);
+		route.go(mc, Goals.near(refill, 2), refill);
 		phase = Phase.REFILL_WALK;
 		waitTicks = 0;
 	}
@@ -736,7 +735,7 @@ public final class FarmTask extends Task {
 			return;
 		}
 		// 走到岸邊停下才瞄：邊走邊轉頭會打亂 Baritone 的走向
-		if (Bari.busy()) return;
+		if (agent.nav.busy()) return;
 		if (!canKeepRefilledBucket(mc.player)) {
 			refillFailed();
 			return;
@@ -781,7 +780,7 @@ public final class FarmTask extends Task {
 	}
 
 	private void refillFailed() {
-		Bari.stopAll();
+		agent.nav.stop();
 		triedSources.add(refill);
 		refillFails++;
 		refill = null;
@@ -856,7 +855,7 @@ public final class FarmTask extends Task {
 		sweepTarget = next;
 		itemTicks = 0;
 		resetApproach();
-		route.go(mc, new GoalNear(next.blockPosition(), 1), next.blockPosition());
+		route.go(mc, Goals.near(next.blockPosition(), 1), next.blockPosition());
 	}
 
 	/** 收工：開工時在圍欄外就先走出來關門。 */
@@ -865,7 +864,7 @@ public final class FarmTask extends Task {
 			case RUNNING -> {
 			}
 			case DONE -> {
-				Bari.stopAll();
+				agent.nav.stop();
 				done(summary());
 			}
 			case BLOCKED -> fail(ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
@@ -884,7 +883,7 @@ public final class FarmTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 		route.stop();
 		digging = null;
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
@@ -906,7 +905,7 @@ public final class FarmTask extends Task {
 			case WALK, CLEAR, ACT, WAIT -> {
 				if (Reach.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
-					route.go(mc, new GoalNear(cur(), 2), cur().above());
+					route.go(mc, Goals.near(cur(), 2), cur().above());
 					phase = Phase.WALK;
 				}
 			}

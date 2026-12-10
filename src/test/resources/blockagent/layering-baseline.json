@@ -1,18 +1,18 @@
 {
   "game(根) -\u003e mcp": 1,
-  "game(根) -\u003e 進入點": 7,
+  "game(根) -\u003e 進入點": 6,
   "game/build -\u003e game/reflex": 1,
   "game/build -\u003e game/tasks/build": 4,
   "game/build -\u003e game/tools": 3,
   "game/build -\u003e mcp": 3,
   "game/build -\u003e 進入點": 4,
-  "game/combat -\u003e game/tasks/move": 2,
   "game/combat -\u003e 進入點": 8,
+  "game/nav -\u003e 進入點": 1,
   "game/reflex -\u003e game/combat": 8,
   "game/reflex -\u003e game/tasks": 7,
   "game/reflex -\u003e game/tasks/build": 1,
   "game/reflex -\u003e 進入點": 6,
-  "game/scan -\u003e game(根)": 10,
+  "game/scan -\u003e game(根)": 9,
   "game/scan -\u003e game/combat": 5,
   "game/scan -\u003e game/tasks/gather": 1,
   "game/scan -\u003e game/world": 5,
@@ -44,5 +44,5 @@
   "game/world -\u003e game/tasks/build": 2,
   "game/world -\u003e game/tasks/combat": 3,
   "game/world -\u003e mcp": 1,
-  "game/world -\u003e 進入點": 4
+  "game/world -\u003e 進入點": 3
 }

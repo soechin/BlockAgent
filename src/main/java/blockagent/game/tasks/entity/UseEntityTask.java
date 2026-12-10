@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.act.Moves;
@@ -60,7 +61,7 @@ public final class UseEntityTask extends EntityTask {
 	protected void onStop(Minecraft mc) {
 		super.onStop(mc);
 		// 撿東西時的走路不在 EntityTask 的記錄裡，取消時也要停下(H12)
-		blockagent.game.Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
@@ -134,8 +135,8 @@ public final class UseEntityTask extends EntityTask {
 		if (closest != null && agent.tick() - lastPickTick < COLLECT_TICKS) {
 			if (WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(closest)
 				&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
-				if (collectKey != null || blockagent.game.Bari.busy()) {
-					blockagent.game.Bari.stopAll();
+				if (collectKey != null || agent.nav.busy()) {
+					agent.nav.stop();
 					collectKey = null;
 				}
 				if (agent.control.userLooking()) {
@@ -150,7 +151,7 @@ public final class UseEntityTask extends EntityTask {
 			BlockPos at = closest.blockPosition();
 			if (!at.equals(collectKey)) {
 				collectKey = at;
-				path(Moves.pickupGoal(mc.level, closest));
+				path(Goals.pickup(mc.level, closest));
 			}
 			return;
 		}
@@ -158,7 +159,7 @@ public final class UseEntityTask extends EntityTask {
 			if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
 			return; // 等掉落物生成
 		}
-		blockagent.game.Bari.stopAll();
+		agent.nav.stop();
 		String change = Inv.diff(before, Inv.summary(mc.player));
 		if (closest != null) {
 			String left = String.join(";", drops.stream().map(mc.level::getEntity).filter(java.util.Objects::nonNull)

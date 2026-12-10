@@ -20,6 +20,7 @@
 - **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。把背包裡的方塊放到一格用 `game/act/PlaceBlock`(它等 `OwnershipTracker` 的伺服器回報)，不自己呼叫 `OwnershipTracker.confirmPlacement`。
 - **移動鍵經 `Body`**：前後左右、跳、潛行、衝刺一律用 `agent.body.press(...)`，每個要按的 tick 都說一次；不呼叫 `KeyMapping.setDown`，也不寫「我按過什麼」的欄位與結束時的放開。同一 tick 裡改變主意用 `cancel`/`standStill`。使用鍵經 `UseKey`。
 - **手上物品經 `Hands`**：主手、副手、快捷列一律用 `agent.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`；不呼叫 `Inventory.setSelectedSlot`，也不自己用 SWAP 點背包格子、自己挑要擠掉哪一格。任務要留在快捷列的東西覆寫 `Task.hotbarKeep()` 宣告。
+- **走路經 `agent.nav`**：要走到哪裡用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給 `agent.nav.go(...)`；任務裡用 `Task.path`、步驟用 `WalkTo`。`baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin，其他地方不引用它的類別、不認它的內部細節；需要導航多回答一件事時加在 `Nav` 介面。
 - **導航的限制只能由任務宣告**：透過 `Task.pathRules` 回傳 `PathRules`(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---

@@ -1,14 +1,13 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.portal.EndPortalPlanner;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -107,7 +106,7 @@ public final class EndPortalTask extends Task {
 		fromPos = mc.player.blockPosition();
 		phase = entering ? Phase.WALK : Phase.FILL;
 		phaseTick = agent.tick();
-		if (entering) path(new GoalNear(center.above(), 3));
+		if (entering) path(Goals.near(center.above(), 3));
 	}
 
 	@Override
@@ -164,25 +163,25 @@ public final class EndPortalTask extends Task {
 		}
 		BlockPos next = nextEmpty(mc);
 		if (next == null) {
-			Bari.stopAll();
+			agent.nav.stop();
 			phase = Phase.LIGHT;
 			phaseTick = agent.tick();
 			return;
 		}
 		if (!Reach.canReach(mc.player, next)) {
-			if (!Bari.isWalking()) {
+			if (!agent.nav.busy()) {
 				if (++idleTicks > IDLE_TICKS) {
 					fail(ErrorCode.PATH_BLOCKED, "cannot get within reach of the frame at " + Fmt.pos(next),
 						"goto next to the portal frames, then portal action=fill again");
 					return;
 				}
-				path(new GoalNear(next, 2));
+				path(Goals.near(next, 2));
 			} else {
 				idleTicks = 0;
 			}
 			return;
 		}
-		Bari.stopAll();
+		agent.nav.stop();
 		idleTicks = 0;
 		if (tries.merge(next, 1, Integer::sum) > MAX_TRIES) {
 			fail(ErrorCode.INVALID_ARGUMENT, "the frame at " + Fmt.pos(next) + " did not take the eye");
@@ -226,14 +225,14 @@ public final class EndPortalTask extends Task {
 			return;
 		}
 		if (nearEdge(mc)) {
-			Bari.stopAll();
+			agent.nav.stop();
 			phase = Phase.STEP;
 			phaseTick = agent.tick();
 			markProgress();
 			return;
 		}
 		trackApproach(mc, center);
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > IDLE_TICKS) fail(ErrorCode.PATH_BLOCKED, "no path next to the end portal at " + Fmt.pos(center));
 		} else {
 			idleTicks = 0;
@@ -273,14 +272,14 @@ public final class EndPortalTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
 	protected void onResume(Minecraft mc) {
 		if (phase == Phase.STEP) {
 			phase = Phase.WALK;
-			path(new GoalNear(center.above(), 3));
+			path(Goals.near(center.above(), 3));
 			return;
 		}
 		super.onResume(mc);

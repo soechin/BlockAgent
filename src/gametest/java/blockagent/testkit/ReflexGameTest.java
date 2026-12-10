@@ -2,7 +2,7 @@ package blockagent.testkit;
 
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Survival;
-import blockagent.game.Bari;
+import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.reflex.Reflexes;
 import blockagent.game.tasks.move.GotoTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -489,11 +489,11 @@ public class ReflexGameTest implements FabricClientGameTest {
 			int placeAhead = CombatPolicy.AVOID_RANGED_RADIUS;
 			int minRemaining = Math.max(placeAhead + 2, GotoTask.REPLAN_LOOKAHEAD + 2);
 			check(k.waitUntil(100, mc -> {
-				var executor = Bari.b().getPathingBehavior().getCurrent();
+				var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();
 				return executor != null && executor.getPath().length() - executor.getPosition() > minRemaining;
 			}), "應先算出恢復後的路徑");
 			BlockPos acrossRoute = k.ctx.computeOnClient(mc -> {
-				var executor = Bari.b().getPathingBehavior().getCurrent();
+				var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();
 				return executor.getPath().positions().get(executor.getPosition() + placeAhead);
 			});
 			k.cmd("tp @e[type=minecraft:skeleton,limit=1,sort=nearest] " + TestKit.pos(acrossRoute));
@@ -654,7 +654,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			k.ctx.waitTicks(5);
 			lowHealth(k);
 			boolean coverGoal = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT
-				&& Bari.b().getPathingBehavior().getGoal() instanceof baritone.api.pathing.goals.GoalBlock);
+				&& BaritoneNav.baritone().getPathingBehavior().getGoal() instanceof baritone.api.pathing.goals.GoalBlock);
 			boolean escaped = k.waitUntil(140, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class,
 				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty());
 			System.out.println("[pursuit] retreat_corner cover_goal=" + coverGoal + " escaped=" + escaped + " " + summaries(since(k, mark)));

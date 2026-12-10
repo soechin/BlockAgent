@@ -1,20 +1,17 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import java.util.function.Predicate;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.scan.HazardScan;
@@ -117,23 +114,23 @@ public final class BuildTask extends Task {
 			&& agent.guard.isNatural(st) && agent.guard.canBreak(level, p).allowed();
 	}
 
-	public static Item throwawayInHotbar(LocalPlayer p) {
-		return Inv.hotbarOrOffhand(p, Bari.throwawayItems());
+	/** 快捷列或副手上可以墊腳的東西；{@code ok} 是導航認得的墊腳物品。 */
+	public static Item throwawayInHotbar(LocalPlayer p, List<Item> ok) {
+		return Inv.hotbarOrOffhand(p, ok);
 	}
 
-	public static Item scaffoldItem() {
-		List<Item> ok = Bari.throwawayItems();
+	public static Item scaffoldItem(List<Item> ok) {
 		return ok.contains(Items.DIRT) || ok.isEmpty() ? Items.DIRT : ok.getFirst();
 	}
 
 	/** 事前檢查用的說明(只讀狀態)：創造模式要怎麼準備鷹架；不是創造模式回傳 null。 */
-	public static String scaffoldPlan(Minecraft mc) {
+	public static String scaffoldPlan(Minecraft mc, List<Item> ok) {
 		if (!Creative.isCreative(mc)) return null;
-		Item have = throwawayInHotbar(mc.player);
+		Item have = throwawayInHotbar(mc.player, ok);
 		if (have != null) return "scaffold=" + Inv.id(have) + " note=\"scaffold from hotbar, removed afterwards\"";
 		for (int i = 0; i < 9; i++) {
 			if (mc.player.getInventory().getItem(i).isEmpty()) {
-				return "scaffold=" + Inv.id(scaffoldItem()) + ":" + SCAFFOLD_COUNT + " note=\"taken from creative inventory, removed afterwards\"";
+				return "scaffold=" + Inv.id(scaffoldItem(ok)) + ":" + SCAFFOLD_COUNT + " note=\"taken from creative inventory, removed afterwards\"";
 			}
 		}
 		return "scaffold=none note=\"hotbar full; high cells may be unreachable\"";
@@ -242,7 +239,7 @@ public final class BuildTask extends Task {
 	@Override
 	public Predicate<ItemStack> hotbarKeep() {
 		Minecraft mc = Minecraft.getInstance();
-		Item scaffold = mc.player == null ? null : throwawayInHotbar(mc.player);
+		Item scaffold = mc.player == null ? null : throwawayInHotbar(mc.player, agent.nav.scaffoldItems());
 		return s -> staged.contains(s.getItem()) || s.getItem() == scaffold;
 	}
 
@@ -373,8 +370,8 @@ public final class BuildTask extends Task {
 		workStallSince = agent.tick();
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
-		if (Creative.isCreative(mc) && throwawayInHotbar(mc.player) == null) {
-			Creative.takeIntoHotbar(mc, scaffoldItem(), SCAFFOLD_COUNT);
+		if (Creative.isCreative(mc) && throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
+			Creative.takeIntoHotbar(mc, scaffoldItem(agent.nav.scaffoldItems()), SCAFFOLD_COUNT);
 		}
 		String dim = level.dimension().identifier().toString();
 		for (BlockPos old : agent.takeBuildScaffolds(dim)) {
@@ -416,7 +413,7 @@ public final class BuildTask extends Task {
 			return;
 		}
 		if (Reach.canReach(mc.player, p)) {
-			if (Bari.busy()) Bari.stopAll();
+			if (agent.nav.busy()) agent.nav.stop();
 			var face = Reach.faceToward(mc.player, p);
 			Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
 			boolean acted;
@@ -437,8 +434,8 @@ public final class BuildTask extends Task {
 			return;
 		}
 		stopDigging(mc);
-		if (clearWait++ == 0) path(new GoalNear(p, 2));
-		else if (!Bari.busy() && clearWait > 60) nextClear(mc, "unreachable");
+		if (clearWait++ == 0) path(Goals.near(p, 2));
+		else if (!agent.nav.busy() && clearWait > 60) nextClear(mc, "unreachable");
 	}
 
 	private void nextClear(Minecraft mc, String failure) {
@@ -476,7 +473,7 @@ public final class BuildTask extends Task {
 		if (collectTicks % 20 == 1) {
 			var player = mc.player;
 			var closest = items.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(player))).orElseThrow();
-			path(new baritone.api.pathing.goals.GoalBlock(closest.blockPosition()));
+			path(Goals.at(closest.blockPosition()));
 		}
 		return false;
 	}
@@ -506,11 +503,11 @@ public final class BuildTask extends Task {
 		endHint = hint;
 		placer.releaseControls(Minecraft.getInstance());
 		if (scaffold.isEmpty()) {
-			Bari.applySettings();
+			agent.nav.applyRules();
 			end();
 			return;
 		}
-		Bari.stopAll();
+		agent.nav.stop();
 		cleaning = true;
 		cleanStart = agent.tick();
 		cleanLastProgress = agent.tick();
@@ -518,7 +515,7 @@ public final class BuildTask extends Task {
 		cleanTarget = null;
 		cleanIdle = 0;
 		cleanSkipped.clear();
-		Bari.applySettings();
+		agent.nav.applyRules();
 		markProgress();
 	}
 
@@ -578,8 +575,8 @@ public final class BuildTask extends Task {
 			}
 			scaffold.clear();
 			cleaning = false;
-			Bari.applySettings();
-			Bari.stopAll();
+			agent.nav.applyRules();
+			agent.nav.stop();
 			end();
 			return;
 		}
@@ -609,7 +606,7 @@ public final class BuildTask extends Task {
 
 		if (Reach.canReach(p, top)) {
 			cleanSkipped.remove(top);
-			if (Bari.busy()) Bari.stopAll();
+			if (agent.nav.busy()) agent.nav.stop();
 			Direction face = Reach.faceToward(p, top);
 			Moves.lookAt(p, Reach.hit(top, face).getLocation());
 			if (top.equals(diggingScaffold)) {
@@ -633,7 +630,7 @@ public final class BuildTask extends Task {
 			cleanIdle = 0;
 			return;
 		}
-		if (!Bari.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
+		if (!agent.nav.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
 			cleanSkipped.add(top);
 			cleanTarget = null;
 			cleanIdle = 0;
@@ -662,10 +659,10 @@ public final class BuildTask extends Task {
 				spots.add(q.immutable());
 			}
 		}
-		if (spots.isEmpty()) return new GoalNear(target, 3);
+		if (spots.isEmpty()) return Goals.near(target, 3);
 		spots.sort(Comparator.comparingDouble(q -> q.distToCenterSqr(p.position())));
-		Goal[] goals = spots.stream().limit(MAX_CLEAN_REACH_GOALS).map(GoalBlock::new).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
+		Goal[] goals = spots.stream().limit(MAX_CLEAN_REACH_GOALS).map(Goals::at).toArray(Goal[]::new);
+		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
 	}
 
 	private void stopScaffoldDig(Minecraft mc) {
@@ -741,7 +738,7 @@ public final class BuildTask extends Task {
 		placer.releaseControls(mc);
 		stopDigging(mc);
 		stopScaffoldDig(mc);
-		Bari.stopAll();
+		agent.nav.stop();
 		if (!scaffold.isEmpty() && mc.level != null) {
 			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}

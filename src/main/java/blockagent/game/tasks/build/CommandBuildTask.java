@@ -3,7 +3,6 @@ package blockagent.game.tasks.build;
 
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
@@ -207,7 +206,7 @@ public final class CommandBuildTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		// 裝門時會用 Baritone 走路(H12)
-		Bari.stopAll();
+		agent.nav.stop();
 		if (status == Status.CANCELLED) failReason += "; confirmed " + (total - remaining.size()) + "/" + total + "; " + remainingText();
 		else if (status == Status.FAILED && !remaining.isEmpty()) failReason += "; " + remainingText();
 	}

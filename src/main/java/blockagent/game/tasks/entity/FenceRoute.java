@@ -1,8 +1,8 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.nav.Goal;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.PenScan;
 import blockagent.game.Fmt;
@@ -112,7 +112,7 @@ public final class FenceRoute {
 		return current != null;
 	}
 
-	/** 往 {@code where} 走(goal 是交給 Baritone 的目標)：跟自己不在同一側就先穿門，穿過後再走。 */
+	/** 往 {@code where} 走(goal 是交給導航的目標)：跟自己不在同一側就先穿門，穿過後再走。 */
 	public void go(Minecraft mc, Goal goal, BlockPos where) {
 		PenDoor here = doorAt(mc.player.blockPosition()), there = doorAt(where);
 		if (here != there) {
@@ -125,19 +125,9 @@ public final class FenceRoute {
 		task.path(there == null ? goal : within(goal, there.pen().area()));
 	}
 
-	/** 只認圍欄裡的落腳處。{@code area} 不可變，可在 Baritone 尋路執行緒讀。 */
+	/** 只認圍欄裡的落腳處。{@code area} 不可變，可在尋路執行緒讀。 */
 	private static Goal within(Goal goal, HerdPlan.Pen area) {
-		return new Goal() {
-			@Override
-			public boolean isInGoal(int x, int y, int z) {
-				return goal.isInGoal(x, y, z) && area.contains(x, y, z);
-			}
-
-			@Override
-			public double heuristic(int x, int y, int z) {
-				return goal.heuristic(x, y, z);
-			}
-		};
+		return new Goal.Within(goal, area::contains);
 	}
 
 	/** 穿門這一步；穿過後接著往原本要去的地方走(可能還要再穿一個門)。 */

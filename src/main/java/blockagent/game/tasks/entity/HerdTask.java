@@ -1,18 +1,17 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.HerdPlan.Pace;
 import blockagent.core.world.Hazards;
 import blockagent.core.entity.PenScan;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -489,14 +488,14 @@ public final class HerdTask extends Task {
 	}
 
 	private void stopWalking() {
-		if (goalPos != null || Bari.busy()) Bari.stopAll();
+		if (goalPos != null || agent.nav.busy()) agent.nav.stop();
 		goalPos = null;
 	}
 
 	/** 走向 {@code dest}；走不到(Baritone 停了又沒到)累計到上限回 false。 */
 	private boolean walk(BlockPos dest, int radius) {
 		boolean retarget = goalPos == null || goalRadius != radius || Math.sqrt(dest.distSqr(goalPos)) > RETARGET_DISTANCE;
-		if (!retarget && (Bari.busy() || agent.tick() - lastPathTick < REPATH_TICKS)) return true;
+		if (!retarget && (agent.nav.busy() || agent.tick() - lastPathTick < REPATH_TICKS)) return true;
 		if (!retarget && StuckPolicy.isExhausted(++pathFailures)) return false;
 		if (retarget) {
 			pathFailures = 0;
@@ -505,7 +504,7 @@ public final class HerdTask extends Task {
 		goalPos = dest;
 		goalRadius = radius;
 		lastPathTick = agent.tick();
-		path(new GoalNear(dest, radius));
+		path(Goals.near(dest, radius));
 		return true;
 	}
 
@@ -631,7 +630,7 @@ public final class HerdTask extends Task {
 		}
 		LocalPlayer p = mc.player;
 		boolean viaGate = pen.gate() != null;
-		boolean arrived = viaGate ? insidePen(p) && (p.blockPosition().closerThan(pen.spot(), 1.5) || !Bari.busy() && goalPos != null)
+		boolean arrived = viaGate ? insidePen(p) && (p.blockPosition().closerThan(pen.spot(), 1.5) || !agent.nav.busy() && goalPos != null)
 			: Reach.canReach(p, pen.post());
 		if (arrived) {
 			enter(viaGate ? Phase.SETTLE : Phase.TIE);
@@ -1013,7 +1012,7 @@ public final class HerdTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 		goalPos = null;
 	}
 

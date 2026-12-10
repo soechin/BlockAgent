@@ -7,8 +7,8 @@
 ## 1. 平台與 Baritone 契約
 
 - **執行環境**：Minecraft Java 26.3、Java 25、Fabric Loader ≥ 0.20.1、Fabric API `0.166.2+26.3`。純客戶端運作，不送自訂封包，朋友端免裝模組。
-- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)，僅作為點對點尋路移動引擎(透過 `Bari` 呼叫 `CustomGoalProcess`/`PathingBehavior`)。啟動時驗證 `CalculationContext`、`Movement`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor`、`MovementTraverse` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
-- **強制 Baritone 設定**(`Bari.applySettings`，工作階段每 20 tick 檢查還原)：
+- **Baritone**：外部獨立放入 `baritone-unoptimized-fabric-1.20.0.jar`(不打包進本模組)，僅作為點對點尋路移動引擎(只由 `game/nav/baritone` 的 `BaritoneNav` 呼叫 `CustomGoalProcess`/`PathingBehavior`)。啟動時驗證 `CalculationContext`、`Movement`、`ToolSet`、`Avoidance`、`AStarPathFinder`、`PathExecutor`、`MovementTraverse` 類別存在；若裝成混淆版導致 Mixin 靜默失效，進世界時於本機聊天欄紅字警告。
+- **強制 Baritone 設定**(`BaritoneNav.applyRules`，工作階段每 20 tick 檢查還原)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`blockBreakAdditionalPenalty` = `65.0`、`blockPlacementPenalty` = `68.0`(`goto` 的目標在正上方 5 格以上、照這個成本找不到路時，改用 Baritone 預設值重算一次)。
   - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`maxFallHeightNoWater`)依 `Task.pathRules` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。

@@ -1,13 +1,13 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Goals;
+import blockagent.core.nav.Goal;
 import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
@@ -204,7 +204,7 @@ public final class HuntTask extends Task {
 			}
 			return;
 		}
-		moveTo(closest.blockPosition(), Moves.pickupGoal(mc.level, closest));
+		moveTo(closest.blockPosition(), Goals.pickup(mc.level, closest));
 	}
 
 	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
@@ -216,7 +216,7 @@ public final class HuntTask extends Task {
 	/** 走去撿 {@code pos} 那格的掉落物({@code goal} 是撿得到它的站位)。 */
 	private void moveTo(BlockPos pos, Goal goal) {
 		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		if (pos.equals(destination) && Bari.busy()) return;
+		if (pos.equals(destination) && agent.nav.busy()) return;
 		destination = pos;
 		lastPathTick = agent.tick();
 		path(goal);
@@ -224,7 +224,7 @@ public final class HuntTask extends Task {
 
 	private void stopMoving() {
 		if (destination == null && !moving) return;
-		Bari.stopAll();
+		agent.nav.stop();
 		destination = null;
 		moving = false;
 	}

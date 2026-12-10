@@ -1,19 +1,16 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.build.BreakTask;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
 import blockagent.core.items.PickupReach;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -113,7 +110,7 @@ final class MineFinish {
 		} else {
 			stage = Stage.PICKUP_GROUND;
 		}
-		Bari.applySettings();
+		agent.nav.applyRules();
 	}
 
 	/** 執行一 tick 收尾流程；回傳 {@code true} 表示全部收尾完畢，應由 {@link MineTask} 結案。 */
@@ -207,11 +204,11 @@ final class MineFinish {
 		}
 		if (nearestTrappedLeaf != null) {
 			highFallWaitTicks = 0;
-			if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !Bari.busy()) {
+			if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !agent.nav.busy()) {
 				enterCleanup(mc);
 				return;
 			}
-			if (Bari.busy()) return;
+			if (agent.nav.busy()) return;
 			if (pickupStepStart != null && !mc.player.blockPosition().equals(pickupStepStart)
 				&& ++pickupSteps <= MineTask.MAX_APPROACH_STEPS) {
 				pickupBreakLeaf = null;
@@ -262,13 +259,13 @@ final class MineFinish {
 
 	private void enterCleanup(Minecraft mc) {
 		owner.stopBreaking(mc);
-		Bari.stopAll();
+		agent.nav.stop();
 		owner.clearUsingScaffold();
 		if (owner.scaffolds().isEmpty()) {
 			stage = Stage.PICKUP_GROUND;
 			finishing = agent.tick();
 			pickupLastProgress = agent.tick();
-			Bari.applySettings();
+			agent.nav.applyRules();
 			return;
 		}
 		stage = Stage.CLEANUP;
@@ -279,7 +276,7 @@ final class MineFinish {
 		cleanIdle = 0;
 		cleanSkipped.clear();
 		diggingScaffold = null;
-		Bari.applySettings();
+		agent.nav.applyRules();
 	}
 
 	private void tickCleanup(Minecraft mc) {
@@ -298,14 +295,14 @@ final class MineFinish {
 			|| agent.tick() - cleanLastProgress > BlueprintPlanner.CLEAN_IDLE_TIMEOUT_TICKS) {
 			stopScaffoldDig(mc);
 			scaffold.clear();
-			Bari.stopAll();
+			agent.nav.stop();
 			stage = Stage.PICKUP_GROUND;
 			finishing = agent.tick();
 			pickupKey = null;
 			pickupBreakLeaf = null;
 			pickupLastProgress = agent.tick();
 			lastNearbyDrops = -1;
-			Bari.applySettings();
+			agent.nav.applyRules();
 			return;
 		}
 		if (cleanWait > 0) {
@@ -333,7 +330,7 @@ final class MineFinish {
 		BlockPos top = new BlockPos(nextCoord.x(), nextCoord.y(), nextCoord.z());
 		if (Reach.canReach(p, top)) {
 			cleanSkipped.remove(top);
-			if (Bari.busy()) Bari.stopAll();
+			if (agent.nav.busy()) agent.nav.stop();
 			Direction face = Reach.faceToward(p, top);
 			Moves.lookAt(p, Reach.hit(top, face).getLocation());
 			if (top.equals(diggingScaffold)) {
@@ -355,7 +352,7 @@ final class MineFinish {
 			cleanIdle = 0;
 			return;
 		}
-		if (!Bari.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
+		if (!agent.nav.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
 			cleanSkipped.add(top);
 			cleanTarget = null;
 			cleanIdle = 0;
@@ -378,7 +375,7 @@ final class MineFinish {
 			owner.markProgress();
 		}
 		lastNearbyDrops = drops.size();
-		if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !Bari.busy() && pickupBreakLeaf == null) {
+		if (agent.tick() - pickupLastProgress > PICKUP_IDLE_TICKS && !agent.nav.busy() && pickupBreakLeaf == null) {
 			return true;
 		}
 
@@ -399,15 +396,15 @@ final class MineFinish {
 			if (!leafSupport.equals(pickupBreakLeaf)) {
 				pickupBreakLeaf = leafSupport;
 				Goal reachGoal = buildLeafBreakGoal(mc, leafSupport);
-				owner.navigate(reachGoal != null ? reachGoal : new GoalGetToBlock(leafSupport));
+				owner.navigate(reachGoal != null ? reachGoal : Goals.beside(leafSupport));
 			}
 			return false;
 		}
 		pickupBreakLeaf = null;
 		BlockPos at = closest.blockPosition();
-		if (!at.equals(pickupKey) || !Bari.busy()) {
+		if (!at.equals(pickupKey) || !agent.nav.busy()) {
 			pickupKey = at;
-			owner.navigate(Moves.pickupGoal(mc.level, closest));
+			owner.navigate(Goals.pickup(mc.level, closest));
 		}
 		return false;
 	}
@@ -421,7 +418,7 @@ final class MineFinish {
 			hit = Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
 			if (hit == null) return false;
 		}
-		if (Bari.busy()) Bari.stopAll();
+		if (agent.nav.busy()) agent.nav.stop();
 		BlockState st = mc.level.getBlockState(leaf);
 		BreakTask.equipBestTool(agent.hands, mc, st);
 		Direction face = hit.getDirection();
@@ -483,11 +480,11 @@ final class MineFinish {
 			if (belowSt.is(BlockTags.LEAVES) || owner.isMineTarget(belowSt)) continue;
 			if (HazardScan.standable(mc.level, q) && BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(),
 				leaf.getX(), leaf.getY(), leaf.getZ(), BlueprintPlanner.EYE_HEIGHT_STANDING, reach)) {
-				goals.add(new GoalBlock(q.immutable()));
+				goals.add(Goals.at(q.immutable()));
 			}
 		}
 		if (goals.isEmpty()) return null;
-		return goals.size() == 1 ? goals.getFirst() : new GoalComposite(goals.toArray(Goal[]::new));
+		return goals.size() == 1 ? goals.getFirst() : Goals.anyOf(goals.toArray(Goal[]::new));
 	}
 
 	private List<ItemEntity> findMinedDrops(Minecraft mc) {
@@ -543,10 +540,10 @@ final class MineFinish {
 				spots.add(q.immutable());
 			}
 		}
-		if (spots.isEmpty()) return new GoalGetToBlock(target);
+		if (spots.isEmpty()) return Goals.beside(target);
 		spots.sort(Comparator.comparingDouble(q -> q.distToCenterSqr(p.position())));
-		Goal[] goals = spots.stream().limit(MineTask.MAX_STAND_GOALS).map(GoalBlock::new).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : new GoalComposite(goals);
+		Goal[] goals = spots.stream().limit(MineTask.MAX_STAND_GOALS).map(Goals::at).toArray(Goal[]::new);
+		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
 	}
 
 	private static Coord coord(BlockPos p) {

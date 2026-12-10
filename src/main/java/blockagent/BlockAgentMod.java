@@ -34,7 +34,7 @@ public final class BlockAgentMod implements ClientModInitializer {
 			LOG.error("BlockAgent 初始化失敗", e);
 			return;
 		}
-		if (!blockagent.game.Bari.mixinTargetsPresent()) {
+		if (!blockagent.game.nav.baritone.BaritoneNav.mixinTargetsPresent()) {
 			LOG.error("找不到 Baritone 的內部類別：裝的可能是混淆版(baritone-standalone-fabric)。請改裝 baritone-unoptimized-fabric，"
 				+ "不然尋路時不會避開別人的方塊");
 		}

@@ -1,15 +1,13 @@
 package blockagent.game.combat;
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -57,7 +55,7 @@ final class CombatEvasion {
 	private final String logPrefix;
 	private final Combat owner;
 
-	private final CoverRoute coverRoute = new CoverRoute();
+	private final CoverRoute coverRoute;
 	private final Footwork footwork = new Footwork();
 	/** 這 tick 的站位判斷(S9.1b)。 */
 	private Footwork.Plan plan = Footwork.Plan.NONE;
@@ -89,6 +87,7 @@ final class CombatEvasion {
 
 	CombatEvasion(Agent agent, ActionLog.Source source, String logPrefix, Combat owner) {
 		this.agent = agent;
+		this.coverRoute = new CoverRoute(agent.nav);
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.owner = owner;
@@ -235,13 +234,13 @@ final class CombatEvasion {
 			if (spot != null) {
 				owner.relaxShield(mc);
 				owner.tactic("fight_from_cover");
-				owner.goTo(new GoalBlock(spot), spot);
+				owner.goTo(Goals.at(spot), spot);
 				return;
 			}
 		}
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
 		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷(R85)
-		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), Bari.busy(), owner.inReach(mc),
+		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), agent.nav.busy(), owner.inReach(mc),
 			plan.safeNow(), 2 * Footwork.MARGIN, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
 			&& plan.safeNow() >= 2 * Footwork.MARGIN)) {
@@ -403,7 +402,7 @@ final class CombatEvasion {
 		BlockPos best = dryAdjacentSpot(mc.level, mc.player.blockPosition());
 		if (best == null) return false;
 		owner.tactic("step_out_of_fire");
-		owner.goTo(new GoalBlock(best), best);
+		owner.goTo(Goals.at(best), best);
 		return true;
 	}
 
@@ -452,7 +451,7 @@ final class CombatEvasion {
 				owner.lowerShield(mc);
 				owner.archery().cancelDraw(mc, "high_blaze_cover");
 				owner.tactic("cover_from_high_blaze");
-				owner.goTo(new GoalBlock(cover), cover);
+				owner.goTo(Goals.at(cover), cover);
 				return true;
 			}
 		}
@@ -482,7 +481,7 @@ final class CombatEvasion {
 		BlockPos[] from = new BlockPos[overhead.size()];
 		for (int i = 0; i < overhead.size(); i++) from[i] = overhead.get(i).blockPosition();
 		owner.tactic("back_off_high_blaze");
-		owner.goTo(new GoalRunAway((int) Math.ceil(maxSafeDist), from), from[0]);
+		owner.goTo(Goals.away((int) Math.ceil(maxSafeDist), from), from[0]);
 		return true;
 	}
 
@@ -518,7 +517,7 @@ final class CombatEvasion {
 				owner.lowerShield(mc);
 				owner.archery().cancelDraw(mc, "laser");
 				owner.tactic("break_laser_los");
-				owner.goTo(new GoalBlock(spot), spot);
+				owner.goTo(Goals.at(spot), spot);
 				return true;
 			}
 		}
@@ -611,7 +610,7 @@ final class CombatEvasion {
 			if (!mc.player.blockPosition().equals(spot)) {
 				owner.lowerShield(mc);
 				owner.tactic("ambush_from_cover");
-				owner.goTo(new GoalBlock(spot), spot);
+				owner.goTo(Goals.at(spot), spot);
 				return;
 			}
 		}
@@ -653,7 +652,7 @@ final class CombatEvasion {
 			if (spot != null && CombatPolicy.shouldUseEscapeCover(meleeDist, CombatSensing.nearestThreatTo(mc, agent, target, spot),
 				Survival.MELEE_RANGE, ESCAPE_COVER_MIN_DIST)) {
 				owner.tactic("hide_from_" + Combat.id(seeing.getFirst()));
-				if (!p.blockPosition().equals(spot)) owner.goTo(new GoalBlock(spot), spot);
+				if (!p.blockPosition().equals(spot)) owner.goTo(Goals.at(spot), spot);
 				else owner.halt();
 				return;
 			}
@@ -667,12 +666,12 @@ final class CombatEvasion {
 		long now = agent.tick();
 		LivingEntity target = owner.target();
 		int interval = CombatSensing.nearestThreat(mc, agent, target, 4) <= 4 ? 10 : 30;
-		if (now - lastFleeAllTick < interval && Bari.busy()) return;
+		if (now - lastFleeAllTick < interval && agent.nav.busy()) return;
 		List<BlockPos> from = new ArrayList<>();
 		for (Entity e : CombatSensing.threats(mc, target, 24)) from.add(e.blockPosition());
 		if (from.isEmpty()) from.add(target.blockPosition());
 		lastFleeAllTick = now;
 		releaseWaterKeys();
-		owner.forcePath(new GoalRunAway(distance, from.toArray(new BlockPos[0])), from.getFirst(), now);
+		owner.forcePath(Goals.away(distance, from.toArray(new BlockPos[0])), from.getFirst(), now);
 	}
 }

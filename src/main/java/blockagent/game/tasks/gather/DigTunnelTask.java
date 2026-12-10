@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
@@ -8,13 +9,11 @@ import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.world.TunnelPlanner.Dir;
 import blockagent.core.world.TunnelPlanner.Mode;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -169,19 +168,19 @@ public final class DigTunnelTask extends Task {
 
 	private void tickReturnAnchor(Minecraft mc) {
 		BlockPos cur = standPos(mc.player);
-		if (cur.distManhattan(anchor) <= 1 && !Bari.busy()) {
+		if (cur.distManhattan(anchor) <= 1 && !agent.nav.busy()) {
 			anchor = cur;
 			phase = afterReturn;
 			afterReturn = Phase.PLAN_STEP;
 			return;
 		}
 		if (cur.equals(anchor)) {
-			Bari.stopAll();
+			agent.nav.stop();
 			phase = afterReturn;
 			afterReturn = Phase.PLAN_STEP;
 			return;
 		}
-		if (!Bari.busy() && ++moveTicks > 40) {
+		if (!agent.nav.busy() && ++moveTicks > 40) {
 			fail(ErrorCode.PATH_BLOCKED, "could not return to tunnel position " + Fmt.pos(anchor) + "; " + progress());
 		}
 	}
@@ -412,7 +411,7 @@ public final class DigTunnelTask extends Task {
 		Vec3 center = Vec3.atBottomCenterOf(nextStand);
 		if (TunnelPlanner.arrivedAtStep(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
 			nextStand.getX(), nextStand.getY(), nextStand.getZ())) {
-			if (moveFallbackBari) Bari.stopAll();
+			if (moveFallbackBari) agent.nav.stop();
 			anchor = nextStand;
 			dugSteps++;
 			stepsSinceTorch++;
@@ -441,13 +440,13 @@ public final class DigTunnelTask extends Task {
 				moveFallbackBari = true;
 				bariTicks = 0;
 				bariPostTicks = 0;
-				path(new GoalBlock(nextStand));
+				path(Goals.at(nextStand));
 			} else {
 				agent.body.press(Body.Key.FORWARD);
 				agent.body.press(Body.Key.JUMP, needJump && mc.player.onGround());
 			}
-		} else if (Bari.busy()) {
-			if (++bariTicks > 120) Bari.stopAll();
+		} else if (agent.nav.busy()) {
+			if (++bariTicks > 120) agent.nav.stop();
 		} else {
 			bariPostTicks++;
 			if (bariPostTicks <= 40 || (!mc.player.onGround() && bariPostTicks <= 60)) {
@@ -480,7 +479,7 @@ public final class DigTunnelTask extends Task {
 				afterReturn = Phase.PLAN_STEP;
 				moveTicks = 0;
 				phase = Phase.RETURN_ANCHOR;
-				path(new GoalBlock(anchor));
+				path(Goals.at(anchor));
 			}
 			return;
 		}
@@ -571,7 +570,7 @@ public final class DigTunnelTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
@@ -583,7 +582,7 @@ public final class DigTunnelTask extends Task {
 			afterReturn = next;
 			moveTicks = 0;
 			phase = Phase.RETURN_ANCHOR;
-			path(new GoalBlock(anchor));
+			path(Goals.at(anchor));
 		} else {
 			phase = next;
 		}

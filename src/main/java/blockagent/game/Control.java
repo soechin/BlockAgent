@@ -63,7 +63,7 @@ public final class Control {
 			String key = pressedPlayKey(mc);
 			if (key != null) takeover(key);
 		}
-		if (agent.session.isRunning()) Bari.syncFreeLook(userLooking());
+		if (agent.session.isRunning()) agent.nav.freeLook(userLooking());
 	}
 
 	// ---- 游標與鏡頭(S8.2a) ----
@@ -93,7 +93,7 @@ public final class Control {
 	/** 使用者用滑鼠轉了視角(MouseHandlerMixin)。立刻讓 Baritone 不再轉鏡頭，免得下一個 tick 被轉回去。 */
 	public void onUserTurn() {
 		lastUserTurnMs = System.currentTimeMillis();
-		if (agent.session.isRunning()) Bari.syncFreeLook(true);
+		if (agent.session.isRunning()) agent.nav.freeLook(true);
 	}
 
 	/** 使用者最近有沒有在用滑鼠看別的地方。 */
@@ -162,7 +162,7 @@ public final class Control {
 	public void stopEverything(String reason) {
 		Minecraft mc = Minecraft.getInstance();
 		try {
-			Bari.stopAll();
+			agent.nav.stop();
 		} catch (RuntimeException ignored) {
 			// Baritone 還沒初始化(例如不在世界裡)
 		}

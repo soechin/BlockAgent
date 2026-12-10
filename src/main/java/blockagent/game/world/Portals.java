@@ -127,7 +127,7 @@ public final class Portals {
 				: new BuildTask(a, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
-		String scaffolds = frame instanceof BuildTask ? BuildTask.scaffoldPlan(mc) : null;
+		String scaffolds = frame instanceof BuildTask ? BuildTask.scaffoldPlan(mc, a.nav.scaffoldItems()) : null;
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));

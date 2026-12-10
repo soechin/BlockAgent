@@ -1,7 +1,8 @@
 package blockagent.game.combat;
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.RangedItems;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
@@ -14,7 +15,6 @@ import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.tasks.move.GotoTask;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -444,8 +444,8 @@ public final class DragonFight {
 			if (now - lastPathTick < 5 || key.equals(pathKey) && now - lastPathTick < 20) return;
 			pathKey = key;
 			lastPathTick = now;
-			mover.path(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? new GoalBlock(key)
-				: new GotoTask.GoalNearXZ(key.getX(), key.getZ(), 2));
+			mover.path(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? Goals.at(key)
+				: new Goal.NearColumn(key.getX(), key.getZ(), 2));
 			return;
 		}
 		halt();

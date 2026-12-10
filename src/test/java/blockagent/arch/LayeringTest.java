@@ -36,7 +36,7 @@ class LayeringTest {
 		Map.entry("game/scan", 1),
 		Map.entry("game/world", 2),
 		Map.entry(GAME_ROOT, 3),
-		// 身體控制與導航：game 根套件的工具類別(Inv、Control、UseKey、Bari)會逐步搬進這兩個套件，搬完之前它們可以引用還留在根套件的
+		// 身體控制與導航：game 根套件的工具類別(Inv、Control、UseKey)會逐步搬進這兩個套件，搬完之前它們可以引用還留在根套件的
 		Map.entry("game/act", 4),
 		Map.entry("game/nav", 4),
 		Map.entry("game/step", 5),

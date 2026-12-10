@@ -1,12 +1,11 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
@@ -125,12 +124,12 @@ final class DoorPlacer {
 		boolean clear = !player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos).expandTowards(0, 1, 0));
 		// 門朝哪邊看的是玩家面向最接近的水平方向：側向偏移比前後距離大時會裝歪 90°(H12)
 		if (!(ahead >= 0.8 && side <= 1.0 && side < ahead && clear && Reach.canReach(player, below))) {
-			if (wait++ % 40 == 0) path.accept(new GoalBlock(stand));
+			if (wait++ % 40 == 0) path.accept(Goals.at(stand));
 			if (wait > WALK_TICKS) give(pos, "unreachable");
 			turned = 0;
 			return false;
 		}
-		if (Bari.busy()) Bari.stopAll();
+		if (agent.nav.busy()) agent.nav.stop();
 		if (player.containerMenu != player.inventoryMenu) player.closeContainer();
 		if (!agent.hands.hold(mc, s -> s.is(item))) {
 			give(pos, "cannot_hold:" + Inv.id(item));

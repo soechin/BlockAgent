@@ -1,11 +1,11 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -95,7 +95,7 @@ public final class FollowTask extends Task {
 		}
 		if (close) {
 			if (destination != null) {
-				Bari.stopAll();
+				agent.nav.stop();
 				destination = null;
 			}
 			return;
@@ -105,7 +105,7 @@ public final class FollowTask extends Task {
 			return;
 		}
 		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		boolean busy = Bari.isWalkingOrPlanning();
+		boolean busy = agent.nav.planning();
 		if (destination != null && !busy && at.distSqr(destination) <= 1 && StuckPolicy.isExhausted(++failedAttempts)) {
 			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
 			return;
@@ -113,12 +113,8 @@ public final class FollowTask extends Task {
 		if (busy && destination != null && at.distSqr(destination) <= 1) return;
 		destination = at;
 		lastPathTick = agent.tick();
-		path(new GoalNear(at, distance) {
-			@Override
-			public boolean isInGoal(int x, int y, int z) {
-				return Math.abs(y - at.getY()) <= 1 && super.isInGoal(x, y, z);
-			}
-		});
+		int level = at.getY();
+		path(new Goal.Within(Goals.near(at, distance), (_, y, _) -> Math.abs(y - level) <= 1));
 	}
 
 	private String unreachable(BlockPos here, BlockPos there, int height) {
@@ -128,7 +124,7 @@ public final class FollowTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 		destination = null;
 	}
 

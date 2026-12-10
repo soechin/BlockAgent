@@ -1,12 +1,11 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.portal.EyeTrack;
 import blockagent.core.portal.PortalPlanner;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -152,21 +151,21 @@ public final class EyeThrowTask extends Task {
 			return;
 		}
 		enter(Phase.PICKUP);
-		path(new GoalNear(drop.blockPosition(), 0));
+		path(Goals.near(drop.blockPosition(), 0));
 	}
 
 	private void pickup(Minecraft mc) {
 		if (drop.isRemoved()) {
-			Bari.stopAll();
+			agent.nav.stop();
 			finish(mc, pickedUp(mc) ? "picked_up" : "dropped");
 			return;
 		}
 		if (agent.tick() - phaseTick > PICKUP_TICKS) {
-			Bari.stopAll();
+			agent.nav.stop();
 			finish(mc, "dropped");
 			return;
 		}
-		if (!Bari.isWalking()) path(new GoalNear(drop.blockPosition(), 0));
+		if (!agent.nav.busy()) path(Goals.near(drop.blockPosition(), 0));
 	}
 
 	private boolean pickedUp(Minecraft mc) {
@@ -227,12 +226,12 @@ public final class EyeThrowTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	@Override
 	protected void onResume(Minecraft mc) {
-		if (phase == Phase.PICKUP && drop != null && !drop.isRemoved()) path(new GoalNear(drop.blockPosition(), 0));
+		if (phase == Phase.PICKUP && drop != null && !drop.isRemoved()) path(Goals.near(drop.blockPosition(), 0));
 	}
 
 	@Override

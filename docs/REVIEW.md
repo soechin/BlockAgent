@@ -90,7 +90,7 @@
 | 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 106；階段列舉 21 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 25；物品種類特判 51 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 193 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 187 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -132,7 +132,7 @@ flowchart TD
     Mcp --> Core
 ```
 
-- 只能往下引用；同層互不引用，共用的東西下放一層。搬遷期間 `game/act`、`game/nav` 可以引用還留在 `game` 根套件的工具類別(`Inv`、`Control`、`UseKey`、`Bari`)，R96、R97 把它們搬進來。任務的領域套件可以引用任務基底套件。層級表在 `LayeringTest`，新增套件要先登記。
+- 只能往下引用；同層互不引用，共用的東西下放一層。搬遷期間 `game/act`、`game/nav` 可以引用還留在 `game` 根套件的工具類別(`Inv`、`Control`、`UseKey`)，R96 把它們搬進來。任務的領域套件可以引用任務基底套件。層級表在 `LayeringTest`，新增套件要先登記。
 - 行為層只讀世界快照、只透過步驟與意圖驅動身體，不直接掃世界、按鍵或出手。
 - `mixin` 的 `*Accessor`/`*Invoker` 是葉節點，任何層都可引用；其他 Mixin 類別只引用別人、不被引用。
 - `baritone.*` 只允許出現在 `game/nav/baritone` 與 Baritone Mixin。
@@ -193,23 +193,22 @@ flowchart TD
     - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、對方塊出手(`useOn`、打滅腳邊的火)與撿掉落物的尋路目標 `pickupGoal`。
   - **待辦**
     1. `Body` 分出是誰在說(使用者接手、保命反射、威脅應對、任務)並逐通道分配，搶佔改以通道為單位；通道被拿走與歸還時通知持有它的步驟，由步驟自行重入。任務改用步驟(R98)之後才做得到，在那之前反射仍暫停整個任務。
-    2. 拆完 `Moves`：視角併入 `Body`，出手併入 R95 的動作，`pickupGoal` 隨 R97 移到導航。
+    2. 拆完 `Moves`：視角併入 `Body`(同時拿掉 `Moves.beforeAim`)，出手併入 R95 的動作。
   - **完成條件** 搶佔以通道為單位，任務不再覆寫暫停與恢復來重建狀態；`Moves` 拆完。使用鍵與「佔用到何時」的宣告動到舉盾、拉弓與邊打邊吃，列在 R99 待辦 4。
 
 - [ ] **R97. 導航邊界**
-  - **位置** `Bari`、`Task.path`/`adjustBaritone` 與尋路鉤子、43 個引用 `baritone.api.pathing.goals.*` 的檔案、`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`ToolSetMixin`、`GoalLanding`、`GotoTask.GoalNearXZ`
+  - **位置** `game/nav`(`Nav`、`Goals`)、`game/nav/baritone`(`BaritoneNav`、`BaritoneGoals`)、`core/nav`(`Goal`、`PathRules`)、`Task.path` 與尋路鉤子、`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`ToolSetMixin`
   - **現況**
-    - 用到的導航介面很窄(設目標、停下、查狀態、4 個設定)，但 `Goal*` 有 108 個建構點散在任務、反射與戰鬥。
-    - 尋路政策分散：`Task.adjustBaritone`(10 個覆寫)直接改 `Settings`；尋路執行緒另外讀 `Task` 的 5 個鉤子、`DangerZones`、`BurnEdges` 與 `Reflexes.active()`。
-    - 導航沒有擁有者：`Bari.stopAll` 有 108 處呼叫、`Bari.busy` 有 62 處。
-    - 對 Baritone 內部的認識散在各處，例如 `Bari` 依 `ActionCosts` 推算的兩個懲罰值、`GoalLanding` 的 `playerFeet` 高度偏移。
+    - 目標是自有型別 `core/nav/Goal`，導航是 `Agent` 持有的 `Nav`(`agent.nav`)；`baritone.*` 只剩 `game/nav/baritone` 與 Baritone Mixin 引用。任務對導航的要求以 `Task.pathRules()` 宣告。
+    - 要求變了以後還要各處自己呼叫 `nav.applyRules()`(39 處)，漏了就照舊的設定算路。
+    - 尋路執行緒仍直接讀 `Task` 的鉤子(`protectedBlockReason`、`isClearingBlock`、`isPathBreakTarget`、`forbidsScaffold`)、`DangerZones`、`BurnEdges` 與 `Reflexes.active()`。
+    - 導航沒有擁有者：`nav.stop` 有 99 處呼叫、`nav.busy` 有 70 處。
+    - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)，視角併入 `Body` 時一起拿掉(R96 待辦 2)。
   - **待辦**
-    1. `core` 定義自有目標型別(到某格、到某格附近、到方塊旁、遠離、只看 XZ、落腳格、複合)，到達判定與距離估計為純邏輯並有單元測試。介面照專案需要設計，不鏡射 Baritone。
-    2. `PathPolicy` 不可變快照，由世界快照與持有移動通道者的宣告合成：可否挖/放/衝刺、摔落上限、可否穿傳送門、禁拆格、禁墊腳格、可順手清除的格與方塊種類、須留在快捷列的工具、威脅圈、灼傷邊緣、龍息雲。尋路執行緒只讀它([DEV_RULES.md](DEV_RULES.md) §3)。
-    3. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。
-    4. `game/nav/baritone` 成為唯一引用 `baritone.*` 的套件；上列 5 個 Mixin 改成只讀 `PathPolicy`。
-    5. 整理導航驗收題庫(遊戲測試)，只驗行為、不綁路徑與 Baritone 內部狀態，供 R93 直接沿用：到得了、沒拆受保護方塊、沒在禁墊腳格放方塊、不貼岩漿與火、不進龍息、走得過門與有開關的鐵門、上得了岸、不超過摔落上限、被搶走移動通道後接著走。
-  - **完成條件** `game/nav/baritone` 與 Baritone Mixin 以外沒有 `baritone.*`；導航驗收題庫通過。
+    1. `PathPolicy` 不可變快照，由世界快照與持有移動通道者的宣告合成：`PathRules`、禁拆格、禁墊腳格、可順手清除的格與方塊種類、威脅圈、灼傷邊緣、龍息雲。尋路執行緒只讀它([DEV_RULES.md](DEV_RULES.md) §3)；導航每次算路前自己換上最新的一份，各處不再呼叫 `applyRules`。上列 5 個 Mixin 改成只讀 `PathPolicy`。
+    2. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。
+    3. 整理導航驗收題庫(遊戲測試)，只驗行為、不綁路徑與 Baritone 內部狀態，供 R93 直接沿用：到得了、沒拆受保護方塊、沒在禁墊腳格放方塊、不貼岩漿與火、不進龍息、走得過門與有開關的鐵門、上得了岸、不超過摔落上限、被搶走移動通道後接著走。
+  - **完成條件** 尋路執行緒只讀 `PathPolicy`；導航驗收題庫通過。
 
 - [ ] **R98. 任務搬上底座**
   - **位置** `game/tasks/*` 的 46 個任務類別、`Task`、`TaskRunner`、`RuleGuard` 對 `Task` 的引用

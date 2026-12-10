@@ -1,11 +1,9 @@
 package blockagent.game.combat;
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Sense;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalNear;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.StuckPolicy;
@@ -17,7 +15,6 @@ import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.world.WaterFloat;
-import blockagent.game.tasks.move.GotoTask;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
 import net.minecraft.client.Minecraft;
@@ -474,7 +471,7 @@ public final class Combat {
 				lowerShield(mc);
 				archery.cancelDraw(mc, "crossfire");
 				tactic("cover_from_crossfire");
-				goTo(new GoalBlock(spot), spot);
+				goTo(Goals.at(spot), spot);
 				return Outcome.CONTINUE;
 			}
 		}
@@ -837,7 +834,7 @@ public final class Combat {
 			rangedObjective = ranged;
 			retargetFront(approaching);
 			BlockPos cover = evasion.coverInTime(mc, List.of(ranged), reachIn);
-			if (cover != null) goTo(new GoalBlock(cover), cover);
+			if (cover != null) goTo(Goals.at(cover), cover);
 			return true;
 		}
 		if (!checkNow) return false;
@@ -1289,15 +1286,15 @@ public final class Combat {
 				raiseShield(mc);
 				return;
 			}
-			goTo(new GotoTask.GoalNearXZ(at.getX(), at.getZ(), (int) BLAZE_UNDER), at.atY(0));
+			goTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) BLAZE_UNDER), at.atY(0));
 			return;
 		}
-		goTo(new GoalNear(at, visible ? 1 : 0), at);
+		goTo(Goals.near(at, visible ? 1 : 0), at);
 	}
 
 	void flee(Entity from, double distance) {
 		BlockPos at = from.blockPosition();
-		goTo(new GoalRunAway(distance, at), at);
+		goTo(Goals.away(distance, at), at);
 	}
 
 	/** 同一個目的地 10 tick 內不重新規劃；換目的地也至少隔 5 tick。 */

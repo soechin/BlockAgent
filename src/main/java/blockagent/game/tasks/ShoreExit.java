@@ -1,9 +1,9 @@
 package blockagent.game.tasks;
 
 import blockagent.game.act.Body;
+import blockagent.game.nav.Nav;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.HazardScan;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -35,13 +35,15 @@ public final class ShoreExit {
 
 	private final ArrayDeque<BlockPos> steps = new ArrayDeque<>();
 	private final Body body;
+	private final Nav nav;
 	private ClientLevel level;
 	private BlockPos from;
 	private long deadline;
 	private boolean requireSky;
 	private Comparator<Direction> dirOrder;
 
-	public ShoreExit(Body body) {
+	public ShoreExit(Body body, Nav nav) {
+		this.nav = nav;
 		this.body = body;
 	}
 
@@ -65,7 +67,7 @@ public final class ShoreExit {
 		return player.onGround() && !inWater(mc) && dryGround(mc.level, player.blockPosition(), false);
 	}
 
-	/** 嘗試從目前位置規劃淺水上岸路線；成功時停下 Baritone 並回傳 true。 */
+	/** 嘗試從目前位置規劃淺水上岸路線；成功時停下導航並回傳 true。 */
 	public boolean start(Minecraft mc, long deadlineTick, Comparator<Direction> directionOrder, boolean requireSky) {
 		var player = mc.player;
 		if (player == null || mc.level == null) return false;
@@ -82,7 +84,7 @@ public final class ShoreExit {
 		this.requireSky = requireSky;
 		this.dirOrder = directionOrder;
 		if (!planRoute(mc.level, start)) return false;
-		Bari.stopAll();
+		nav.stop();
 		level = mc.level;
 		deadline = deadlineTick;
 		return true;

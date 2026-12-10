@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -8,11 +9,8 @@ import blockagent.game.Fmt;
 import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.tools.Tools;
 import blockagent.core.result.ErrorCode;
@@ -159,7 +157,7 @@ public final class PlantTask extends Task {
 
 	private void approach() {
 		resetApproach();
-		path(new GoalNear(cell().below(), 2));
+		path(Goals.near(cell().below(), 2));
 		phase = Phase.WALK;
 		waitTicks = 0;
 	}
@@ -184,17 +182,17 @@ public final class PlantTask extends Task {
 			case WALK -> {
 				trackApproach(mc, cell().below());
 				if (Reach.canReach(mc.player, cell().below())) {
-					Bari.stopAll();
+					agent.nav.stop();
 					phase = Phase.ACT;
-				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
+				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
 					skip(UNREACHABLE);
 				}
 			}
 			case ACT -> act(mc);
 			case STEP_ASIDE -> {
 				// Baritone 下一 tick 才開始走：至少等 2 tick 再看它停了沒
-				if (!Bari.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
-					Bari.stopAll();
+				if (!agent.nav.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
+					agent.nav.stop();
 					if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
 					else skip(UNREACHABLE);
 				}
@@ -223,7 +221,7 @@ public final class PlantTask extends Task {
 				return;
 			}
 			steppedAside = true;
-			path(new GoalRunAway(STEP_ASIDE_DISTANCE, cell));
+			path(Goals.away(STEP_ASIDE_DISTANCE, cell));
 			phase = Phase.STEP_ASIDE;
 			waitTicks = 0;
 			return;
@@ -252,7 +250,7 @@ public final class PlantTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	/** 反射接手時可能被帶走或換了手上的東西：還沒點下去的這一格從頭來(同 till_and_plant)。 */

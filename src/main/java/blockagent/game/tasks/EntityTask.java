@@ -1,10 +1,9 @@
 package blockagent.game.tasks;
 
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -60,17 +59,17 @@ public abstract class EntityTask extends Task {
 		trackApproach(mc, target.position());
 		if (canSee(p, target) && p.isWithinEntityInteractionRange(target, 0)) {
 			if (destination != null) {
-				Bari.stopAll();
+				agent.nav.stop();
 				destination = null;
 			}
 			return true;
 		}
 		trackApproach(p.position(), target.position());
 		BlockPos at = target.blockPosition();
-		if (agent.tick() - lastPathTick >= REPATH_INTERVAL && !(at.equals(destination) && Bari.busy())) {
+		if (agent.tick() - lastPathTick >= REPATH_INTERVAL && !(at.equals(destination) && agent.nav.busy())) {
 			destination = at;
 			lastPathTick = agent.tick();
-			path(new GoalNear(at, 1));
+			path(Goals.near(at, 1));
 		}
 		return false;
 	}
@@ -100,7 +99,7 @@ public abstract class EntityTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		if (destination != null) Bari.stopAll();
+		if (destination != null) agent.nav.stop();
 		destination = null;
 	}
 

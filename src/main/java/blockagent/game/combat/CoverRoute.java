@@ -1,7 +1,7 @@
 package blockagent.game.combat;
 
 import blockagent.core.StuckPolicy;
-import blockagent.game.Bari;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.HazardScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -24,7 +24,7 @@ import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
 
-/** 估計鄰近掩體的步行成本與沿路曝露，實際移動交由 Baritone。 */
+/** 估計鄰近掩體的步行成本與沿路曝露，實際移動交由導航。 */
 public final class CoverRoute {
 	private static final int SEARCH_RADIUS = 8;
 	private static final int SEARCH_HEIGHT = 2;
@@ -32,6 +32,7 @@ public final class CoverRoute {
 	private static final int EXPOSURE_COST = 2;
 	private static final int RETRY_TICKS = 10;
 
+	private final Nav nav;
 	private final Set<BlockPos> rejected = new HashSet<>();
 	private BlockPos goal;
 	private BlockPos lastPosition;
@@ -39,6 +40,10 @@ public final class CoverRoute {
 	private long failedAt = Long.MIN_VALUE / 2;
 
 	private record Step(BlockPos pos, int cost, int exposed) {
+	}
+
+	public CoverRoute(Nav nav) {
+		this.nav = nav;
 	}
 
 	public void clear() {
@@ -58,7 +63,7 @@ public final class CoverRoute {
 			lastPosition = position;
 			long still = now - movedAt;
 			boolean stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, still)
-				|| (!Bari.busy() && still >= StuckPolicy.IDLE_CONFIRM_TICKS);
+				|| (!nav.busy() && still >= StuckPolicy.IDLE_CONFIRM_TICKS);
 			if (!position.equals(goal) && stalled) {
 				rejected.add(goal);
 				goal = null;

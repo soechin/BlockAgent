@@ -1,11 +1,10 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.tasks.EntityTask;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.entity.BarterPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.scan.Threats;
 import blockagent.core.result.ErrorCode;
@@ -235,10 +234,10 @@ public final class BarterTask extends EntityTask {
 		}
 		if (closest != null && since < COLLECT_MAX_TICKS) {
 			BlockPos at = closest.blockPosition();
-			if (!at.equals(collectKey) || !Bari.busy() && agent.tick() - lastPathTick >= REPATH_INTERVAL) {
+			if (!at.equals(collectKey) || !agent.nav.busy() && agent.tick() - lastPathTick >= REPATH_INTERVAL) {
 				collectKey = at;
 				lastPathTick = agent.tick();
-				path(new GoalNear(at, 0));
+				path(Goals.near(at, 0));
 			}
 			return;
 		}
@@ -296,7 +295,7 @@ public final class BarterTask extends EntityTask {
 	}
 
 	private void stopCollecting() {
-		if (collectKey != null) Bari.stopAll();
+		if (collectKey != null) agent.nav.stop();
 		collectKey = null;
 	}
 

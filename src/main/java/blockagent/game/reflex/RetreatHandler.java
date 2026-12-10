@@ -1,14 +1,12 @@
 package blockagent.game.reflex;
 
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.combat.Combat;
@@ -55,7 +53,7 @@ final class RetreatHandler {
 	private static final double HARD_RECOVER_CLOSE_RANGE = 10;
 
 	private final Agent agent;
-	private final CoverRoute coverRoute = new CoverRoute();
+	private final CoverRoute coverRoute;
 	private final ShieldGuard guard = new ShieldGuard();
 	private final Dodge dodge = new Dodge();
 
@@ -74,6 +72,7 @@ final class RetreatHandler {
 
 	RetreatHandler(Agent agent) {
 		this.agent = agent;
+		this.coverRoute = new CoverRoute(agent.nav);
 	}
 
 	void resetEnabled() {
@@ -145,7 +144,7 @@ final class RetreatHandler {
 		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
 		String deflected = Deflect.tryHit(agent.hands, mc);
 		if (deflected != null) {
-			Bari.stopAll();
+			agent.nav.stop();
 			agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
 			return null;
 		}
@@ -158,13 +157,13 @@ final class RetreatHandler {
 			plannedAt = -1000;
 			if (ShieldGuard.hasShield(p) && swelling.distanceTo(p) < Combat.CREEPER_SHIELD_DIST
 				&& swelling.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
-				Bari.stopAll();
+				agent.nav.stop();
 				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
 				ShieldGuard.raise(mc);
 			} else {
 				ShieldGuard.lower(mc);
-				if (!Bari.busy() || activeTicks % 5 == 0) {
-					Bari.path(new GoalRunAway(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
+				if (!agent.nav.busy() || activeTicks % 5 == 0) {
+					agent.nav.go(Goals.away(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
 				}
 			}
 			return null;
@@ -180,7 +179,7 @@ final class RetreatHandler {
 		if (guarding && guard.dodgeable() && dodge.tryDodge(mc, agent)) {
 			stopEating(mc);
 			phase = Phase.RUN;
-			Bari.stopAll();
+			agent.nav.stop();
 			plannedAt = -1000;
 			if (agent.tick() - lastDodgeLog >= 20) {
 				lastDodgeLog = agent.tick();
@@ -192,7 +191,7 @@ final class RetreatHandler {
 			&& ShieldGuard.canSafelyStop(mc, guard.faceAt())) {
 			stopEating(mc);
 			phase = Phase.RUN;
-			Bari.stopAll();
+			agent.nav.stop();
 			if (guard.faceAt() != null) Moves.lookAt(p, guard.faceAt());
 			ShieldGuard.raise(mc);
 			plannedAt = -1000;
@@ -205,12 +204,12 @@ final class RetreatHandler {
 					visibleRangedThreats(mc, RECOVER_ENTER_RANGED_RANGE), Reflexes.hostiles(mc, 6).size())) {
 				phase = Phase.RECOVER;
 				recoverSince = activeTicks;
-				Bari.stopAll();
+				agent.nav.stop();
 				agent.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 				return null;
 			}
 			boolean close = !Reflexes.hostiles(mc, hard ? 6 : 4).isEmpty();
-			boolean idle = !Bari.busy() && activeTicks - plannedAt >= RETREAT_IDLE_REPLAN_TICKS;
+			boolean idle = !agent.nav.busy() && activeTicks - plannedAt >= RETREAT_IDLE_REPLAN_TICKS;
 			if (idle || activeTicks - plannedAt >= (close ? 10 : 40)) planRetreat(mc, activeTicks);
 			return null;
 		}
@@ -304,14 +303,14 @@ final class RetreatHandler {
 		coverThreats.addAll(groundPursuers);
 		BlockPos cover = tooCloseForCover ? null : coverRoute.choose(mc, coverThreats, agent.tick());
 		if (cover != null && !here.equals(cover) && coverGainsDistance(player, cover, groundPursuers)) {
-			Bari.path(new GoalBlock(cover));
+			agent.nav.go(Goals.at(cover));
 			return;
 		}
 		double nearest = from.stream().mapToDouble(pos -> Math.hypot(here.getX() - pos.getX(), here.getZ() - pos.getZ())).min().orElseThrow();
 		// 射手可能早已在基本逃跑半徑外，每次重算仍要能繼續拉開距離。
 		double distance = hard ? 24 : 20;
 		if (nearest >= distance) distance = nearest + 4;
-		Bari.path(new GoalRunAway(distance, from.toArray(new BlockPos[0])));
+		agent.nav.go(Goals.away(distance, from.toArray(new BlockPos[0])));
 	}
 
 	/** 有近戰追兵時只採用短程且能和每隻追兵拉遠的掩體。 */

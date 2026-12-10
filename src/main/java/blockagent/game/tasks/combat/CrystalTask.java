@@ -1,17 +1,16 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.combat.CrystalCover;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
@@ -141,7 +140,7 @@ public final class CrystalTask extends Task {
 	private static Plan plan(Agent a, Minecraft mc, EndCrystal crystal) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
-		Item block = coverItem(p);
+		Item block = coverItem(p, a.nav.scaffoldItems());
 		BlockPos k = crystal.blockPosition();
 		List<CrystalCover.Cell> stances = new ArrayList<>();
 		CrystalCover.Cell from = cell(p.blockPosition());
@@ -207,7 +206,7 @@ public final class CrystalTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		Bari.stopAll();
+		agent.nav.stop();
 		enter(Phase.WALK);
 	}
 
@@ -233,7 +232,7 @@ public final class CrystalTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	/** 反射(進食、自衛、躲龍息)接手過：位置和血量都變了，還沒打下去就重新挑站位。 */
@@ -276,19 +275,19 @@ public final class CrystalTask extends Task {
 		LocalPlayer p = mc.player;
 		BlockPos stance = pos(option.stance());
 		if (p.blockPosition().equals(stance) && p.onGround()) {
-			Bari.stopAll();
+			agent.nav.stop();
 			markProgress();
 			enter(option.cover() == null ? Phase.HIT : Phase.PLACE);
 			return;
 		}
 		trackApproach(mc, stance);
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > IDLE_TICKS) {
 				fail(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal",
 					"goto next to the crystal first, then attack again");
 				return;
 			}
-			path(new GoalBlock(stance));
+			path(Goals.at(stance));
 		} else {
 			idleTicks = 0;
 		}
@@ -301,7 +300,7 @@ public final class CrystalTask extends Task {
 			enter(Phase.HIT);
 			return;
 		}
-		block = coverItem(p);
+		block = coverItem(p, agent.nav.scaffoldItems());
 		if (block == null) {
 			fail(ErrorCode.MISSING_MATERIALS, "ran out of blocks to put between you and the crystal", "bring throwaway blocks (e.g. cobblestone)");
 			return;
@@ -377,9 +376,8 @@ public final class CrystalTask extends Task {
 
 	// ---- 幾何 ----
 
-	/** 身上(主背包、副手)可以拿來擋的方塊：Baritone 認得的拋棄式方塊，不會掉下來的(沙、礫石放在半空會掉)。 */
-	static Item coverItem(LocalPlayer p) {
-		List<Item> ok = Bari.throwawayItems();
+	/** 身上(主背包、副手)可以拿來擋的方塊：{@code ok}(導航認得的墊腳方塊)裡，不會掉下來的(沙、礫石放在半空會掉)。 */
+	static Item coverItem(LocalPlayer p, List<Item> ok) {
 		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 			if (usableBlock(p.getInventory().getItem(i), ok)) return p.getInventory().getItem(i).getItem();
 		}

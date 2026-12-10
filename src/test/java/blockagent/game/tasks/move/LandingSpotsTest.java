@@ -1,5 +1,6 @@
 package blockagent.game.tasks.move;
 
+import blockagent.core.nav.Goal;
 import blockagent.core.world.Hazards;
 import org.junit.jupiter.api.Test;
 
@@ -9,8 +10,8 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** goto 省略 y、走近目標後的落腳格目標(GoalLanding)。 */
-class GoalLandingTest {
+/** goto 省略 y、走近目標後的落腳格目標({@link LandingSpots})。 */
+class LandingSpotsTest {
 	private static final int MIN_Y = -64;
 	private static final int FLOOR = 71;
 	private static final int FEET = FLOOR + 1;
@@ -62,9 +63,9 @@ class GoalLandingTest {
 			return water.contains(List.of(x, y, z));
 		}
 
-		GoalLanding.Probe probe() {
+		LandingSpots.Probe probe() {
 			World w = this;
-			return new GoalLanding.Probe() {
+			return new LandingSpots.Probe() {
 				@Override
 				public GotoTask.Column column(int x, int z) {
 					if (x >= 100) return GotoTask.Column.UNLOADED;
@@ -93,8 +94,8 @@ class GoalLandingTest {
 		}
 	}
 
-	private static GoalLanding resolve(World w, int x, int z, int range, int playerY) {
-		return GoalLanding.resolve(x, z, range, playerY, MIN_Y, w.probe());
+	private static Goal.Landing resolve(World w, int x, int z, int range, int playerY) {
+		return LandingSpots.resolve(x, z, range, playerY, MIN_Y, w.probe());
 	}
 
 	/** 門口走廊夾在兩道 2 格高的牆中間，目標是走廊，人站在牆外同高的地面。 */
@@ -104,35 +105,35 @@ class GoalLandingTest {
 		for (int z = -498; z <= -492; z++) {
 			for (int y = FEET; y <= FEET + 1; y++) w.block(38, y, z).block(40, y, z);
 		}
-		GoalLanding goal = resolve(w, 39, -492, 1, FEET);
+		Goal.Landing goal = resolve(w, 39, -492, 1, FEET);
 		assertEquals(FEET, goal.layerY());
-		assertTrue(goal.isInGoal(39, FEET, -492), "走廊裡站得住");
-		assertTrue(goal.isInGoal(39, FEET, -493));
-		assertFalse(goal.isInGoal(40, FEET + 2, -492), "牆頂高出 2 格，不算到");
-		assertFalse(goal.isInGoal(38, FEET + 2, -492));
-		assertFalse(goal.isInGoal(40, FEET - 2, -492), "在牆底下挖出來的洞不算到");
+		assertTrue(goal.reached(39, FEET, -492), "走廊裡站得住");
+		assertTrue(goal.reached(39, FEET, -493));
+		assertFalse(goal.reached(40, FEET + 2, -492), "牆頂高出 2 格，不算到");
+		assertFalse(goal.reached(38, FEET + 2, -492));
+		assertFalse(goal.reached(40, FEET - 2, -492), "在牆底下挖出來的洞不算到");
 	}
 
 	/** 目標是放在地上的箱子：參考層是旁邊同高的地板，箱子頂只高 1 格也收，但不會只剩箱子頂。 */
 	@Test
 	void containerTargetKeepsFloorAroundIt() {
 		World w = new World().ground(0, 10, 0, 10, FLOOR).block(5, FEET, 5);
-		GoalLanding goal = resolve(w, 5, 5, 1, FEET);
+		Goal.Landing goal = resolve(w, 5, 5, 1, FEET);
 		assertEquals(FEET, goal.layerY(), "參考層是跟自己同高的地板，不是箱子頂");
-		assertTrue(goal.isInGoal(4, FEET, 5));
-		assertTrue(goal.isInGoal(5, FEET, 6));
-		assertTrue(goal.isInGoal(5, FEET + 1, 5), "箱子頂只高 1 格");
-		assertFalse(goal.isInGoal(5, FEET, 5), "箱子那格本身站不住");
+		assertTrue(goal.reached(4, FEET, 5));
+		assertTrue(goal.reached(5, FEET, 6));
+		assertTrue(goal.reached(5, FEET + 1, 5), "箱子頂只高 1 格");
+		assertFalse(goal.reached(5, FEET, 5), "箱子那格本身站不住");
 	}
 
 	/** 目標正好是一道 2 格高的牆：參考層挑牆邊的地面，牆頂不收。 */
 	@Test
 	void wallTargetUsesGroundBesideIt() {
 		World w = new World().ground(0, 10, 0, 10, FLOOR).block(5, FEET, 5).block(5, FEET + 1, 5);
-		GoalLanding goal = resolve(w, 5, 5, 1, FEET);
+		Goal.Landing goal = resolve(w, 5, 5, 1, FEET);
 		assertEquals(FEET, goal.layerY());
-		assertTrue(goal.isInGoal(6, FEET, 5));
-		assertFalse(goal.isInGoal(5, FEET + 2, 5), "牆頂高出 2 格");
+		assertTrue(goal.reached(6, FEET, 5));
+		assertFalse(goal.reached(5, FEET + 2, 5), "牆頂高出 2 格");
 	}
 
 	/** 地底有洞穴：參考層挑離自己高度近的那層。 */
@@ -142,13 +143,13 @@ class GoalLandingTest {
 		for (int x = 0; x <= 10; x++) {
 			for (int z = 0; z <= 10; z++) w.air(x, 40, z).air(x, 41, z);
 		}
-		GoalLanding surface = resolve(w, 5, 5, 1, FEET + 3);
+		Goal.Landing surface = resolve(w, 5, 5, 1, FEET + 3);
 		assertEquals(FEET, surface.layerY());
-		assertFalse(surface.isInGoal(5, 40, 5), "洞穴層差太多，不算到");
-		GoalLanding cave = resolve(w, 5, 5, 1, 42);
+		assertFalse(surface.reached(5, 40, 5), "洞穴層差太多，不算到");
+		Goal.Landing cave = resolve(w, 5, 5, 1, 42);
 		assertEquals(40, cave.layerY());
-		assertTrue(cave.isInGoal(5, 40, 5));
-		assertFalse(cave.isInGoal(5, FEET, 5), "人在洞穴層時不收地表");
+		assertTrue(cave.reached(5, 40, 5));
+		assertFalse(cave.reached(5, FEET, 5), "人在洞穴層時不收地表");
 	}
 
 	/** 坡地：每離參考欄 1 格可以多差 1 格高；Chebyshev 距離，斜角也只算 1 格。 */
@@ -158,11 +159,11 @@ class GoalLandingTest {
 		w.block(12, FEET, 10);
 		w.block(13, FEET, 10).block(13, FEET + 1, 10);
 		w.block(11, FEET, 11).block(11, FEET + 1, 11);
-		GoalLanding goal = resolve(w, 10, 10, 3, FEET);
+		Goal.Landing goal = resolve(w, 10, 10, 3, FEET);
 		assertEquals(FEET, goal.layerY());
-		assertTrue(goal.isInGoal(12, FEET + 1, 10), "離 2 格、高 1 格");
-		assertTrue(goal.isInGoal(13, FEET + 2, 10), "離 3 格、高 2 格");
-		assertFalse(goal.isInGoal(11, FEET + 2, 11), "斜角只離 1 格，高 2 格太多");
+		assertTrue(goal.reached(12, FEET + 1, 10), "離 2 格、高 1 格");
+		assertTrue(goal.reached(13, FEET + 2, 10), "離 3 格、高 2 格");
+		assertFalse(goal.reached(11, FEET + 2, 11), "斜角只離 1 格，高 2 格太多");
 	}
 
 	@Test
@@ -173,20 +174,20 @@ class GoalLandingTest {
 				for (int y = 61; y <= 70; y++) w.water.add(List.of(x, y, z));
 			}
 		}
-		GoalLanding goal = resolve(w, 5, 5, 1, 70);
+		Goal.Landing goal = resolve(w, 5, 5, 1, 70);
 		assertEquals(70, goal.layerY());
-		assertTrue(goal.isInGoal(5, 70, 5), "浮在最上層的水");
-		assertFalse(goal.isInGoal(5, 65, 5), "水中間不算");
-		assertFalse(goal.isInGoal(5, 61, 5), "水底不算");
+		assertTrue(goal.reached(5, 70, 5), "浮在最上層的水");
+		assertFalse(goal.reached(5, 65, 5), "水中間不算");
+		assertFalse(goal.reached(5, 61, 5), "水底不算");
 	}
 
 	@Test
 	void thinFloorAlsoAcceptsFloorCell() {
 		World w = new World().ground(0, 10, 0, 10, FLOOR).block(5, FEET, 5);
 		w.thin.add(List.of(5, FEET, 5));
-		GoalLanding goal = resolve(w, 5, 5, 0, FEET + 1);
-		assertTrue(goal.isInGoal(5, FEET + 1, 5));
-		assertTrue(goal.isInGoal(5, FEET, 5), "站在地毯這類薄地板上時 Baritone 算腳在地板那格");
+		Goal.Landing goal = resolve(w, 5, 5, 0, FEET + 1);
+		assertTrue(goal.reached(5, FEET + 1, 5));
+		assertTrue(goal.reached(5, FEET, 5), "站在地毯這類薄地板上時導航算腳在地板那格");
 	}
 
 	@Test
@@ -204,7 +205,7 @@ class GoalLandingTest {
 
 	@Test
 	void switchesToLandingOnlyNearTarget() {
-		var target = new GotoTask.GoalNearXZ(0, 0, 2);
+		var target = new Goal.NearColumn(0, 0, 2);
 		int reach = 2 + GotoTask.LANDING_RESOLVE_MARGIN;
 		assertTrue(GotoTask.withinLandingReach(reach, 0, target));
 		assertFalse(GotoTask.withinLandingReach(reach + 1, 0, target));

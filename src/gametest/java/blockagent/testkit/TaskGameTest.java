@@ -2,7 +2,7 @@ package blockagent.testkit;
 
 import blockagent.core.StuckPolicy;
 import blockagent.core.world.TunnelPlanner;
-import blockagent.game.Bari;
+import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
 import blockagent.game.tasks.Task;
@@ -2199,7 +2199,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			check(k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "range", 0, "wait_sec", 0)).ok(),
 				"避火 goto 未啟動");
 			check(k.waitUntil(50, mc -> {
-				var path = Bari.b().getPathingBehavior().getCurrent();
+				var path = BaritoneNav.baritone().getPathingBehavior().getCurrent();
 				return path != null && path.getPath().positions().contains(edge);
 			}), "原始路線未經過待測落腳點");
 			if (!outsideScan) {
@@ -2415,7 +2415,7 @@ public class TaskGameTest implements FabricClientGameTest {
 				var ds = mc.level.getBlockState(door);
 				boolean open = ds.hasProperty(net.minecraft.world.level.block.DoorBlock.OPEN)
 					&& ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
-				boolean rc = Bari.b().getInputOverrideHandler().isInputForcedDown(baritone.api.utils.input.Input.CLICK_RIGHT);
+				boolean rc = BaritoneNav.baritone().getInputOverrideHandler().isInputForcedDown(baritone.api.utils.input.Input.CLICK_RIGHT);
 				return new boolean[]{open, rc, k.agent().tasks.hasActiveTask()};
 			});
 			if (t > 0 && st[0] != lastOpen) openChanges++;

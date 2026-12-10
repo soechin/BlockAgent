@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
@@ -11,13 +13,8 @@ import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.entity.FenceRoute;
 import blockagent.game.tasks.entity.PenDoor;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalBlock;
-import baritone.api.pathing.goals.GoalComposite;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.Kv;
@@ -279,7 +276,7 @@ public final class HarvestTask extends Task {
 
 	private void walkTo(Minecraft mc, Phase then) {
 		resetApproach();
-		route.go(mc, new GoalNear(cur(), 2), cur());
+		route.go(mc, Goals.near(cur(), 2), cur());
 		afterWalk = then;
 		phase = Phase.WALK;
 		waitTicks = 0;
@@ -308,11 +305,11 @@ public final class HarvestTask extends Task {
 			case WALK -> {
 				trackApproach(mc, cur());
 				if (Reach.canReach(mc.player, cur())) {
-					Bari.stopAll();
+					agent.nav.stop();
 					waitTicks = 0;
 					if (afterWalk == Phase.COLLECT) startCollect(mc);
 					else phase = afterWalk;
-				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
+				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
 					skip(UNREACHABLE);
 				}
 			}
@@ -405,16 +402,16 @@ public final class HarvestTask extends Task {
 		chasing = null;
 		phase = Phase.COLLECT;
 		if (target().way() == Way.BREAK) {
-			route.go(mc, new GoalNear(cur(), 0), cur());
+			route.go(mc, Goals.near(cur(), 0), cur());
 			return;
 		}
 		List<Goal> sides = new ArrayList<>();
 		for (Direction d : Direction.Plane.HORIZONTAL) {
 			BlockPos side = base().relative(d);
 			if (mc.player.blockPosition().equals(side)) return;
-			sides.add(new GoalBlock(side));
+			sides.add(Goals.at(side));
 		}
-		route.go(mc, new GoalComposite(sides.toArray(Goal[]::new)), base());
+		route.go(mc, Goals.anyOf(sides.toArray(Goal[]::new)), base());
 	}
 
 	private boolean collected(Minecraft mc) {
@@ -443,14 +440,14 @@ public final class HarvestTask extends Task {
 		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true)) {
 			if (nearest == null || e.distanceToSqr(mc.player) < nearest.distanceToSqr(mc.player)) nearest = e;
 		}
-		if (nearest == null || Bari.busy() && nearest.blockPosition().equals(chasing)) return;
+		if (nearest == null || agent.nav.busy() && nearest.blockPosition().equals(chasing)) return;
 		chasing = nearest.blockPosition();
-		Goal goal = Moves.pickupGoal(level, nearest, q -> !HazardScan.contactTouches(level, q));
-		if (goal != null && !goal.isInGoal(mc.player.blockPosition())) route.go(mc, goal, chasing);
+		Goal goal = Goals.pickup(level, nearest, q -> !HazardScan.contactTouches(level, q));
+		if (goal != null && !Goals.reached(goal, mc.player.blockPosition())) route.go(mc, goal, chasing);
 	}
 
 	private void finishOne() {
-		Bari.stopAll();
+		agent.nav.stop();
 		doneCount++;
 		markProgress();
 		harvested.merge(target().crop(), 1, Integer::sum);
@@ -489,7 +486,7 @@ public final class HarvestTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 		route.stop();
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 	}

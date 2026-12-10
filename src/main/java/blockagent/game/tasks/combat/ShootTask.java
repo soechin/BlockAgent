@@ -7,7 +7,6 @@ import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
@@ -344,7 +343,7 @@ public final class ShootTask extends Task {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(item) + " into the hand");
 			return;
 		}
-		Bari.stopAll();
+		agent.nav.stop();
 		standStill(mc);
 		enter(Phase.SETTLE);
 	}

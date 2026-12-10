@@ -1,15 +1,15 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.nav.Nav;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.portal.GatewayShot;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -132,11 +132,11 @@ public final class GatewayTask extends Task {
 		return true;
 	}
 
-	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Bari#TALL_CLIMB_BLOCKS})。 */
+	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Nav#TALL_CLIMB_BLOCKS})。 */
 	@Override
 	public PathRules pathRules() {
 		Spot chosen = spot;
-		return PathRules.FREE.cheapScaffold(chosen != null && chosen.pillar() >= Bari.TALL_CLIMB_BLOCKS);
+		return PathRules.FREE.cheapScaffold(chosen != null && chosen.pillar() >= Nav.TALL_CLIMB_BLOCKS);
 	}
 
 	// ---- 找門、事前檢查 ----
@@ -194,7 +194,7 @@ public final class GatewayTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		Bari.stopAll();
+		agent.nav.stop();
 		Level level = mc.level;
 		int[] lands = GatewayShot.exitPosition(gateway.getX(), gateway.getY(), gateway.getZ(), level.getMaxY(), level.getMinY(), column(level));
 		returnLands = lands[0] + "," + lands[1] + "," + lands[2];
@@ -224,7 +224,7 @@ public final class GatewayTask extends Task {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		List<Spot> ground = new ArrayList<>(), pillars = new ArrayList<>();
-		int blocks = Inv.count(p, s -> Bari.throwawayItems().contains(s.getItem()));
+		int blocks = Inv.count(p, s -> agent.nav.scaffoldItems().contains(s.getItem()));
 		int gx = gateway.getX(), gy = gateway.getY(), gz = gateway.getZ();
 		for (int dx = -FAR; dx <= FAR; dx++) {
 			for (int dz = -FAR; dz <= FAR; dz++) {
@@ -304,8 +304,8 @@ public final class GatewayTask extends Task {
 			} else {
 				idleTicks = 0;
 				resetApproach();
-				Bari.applySettings();
-				path(new GoalBlock(s.feet()));
+				agent.nav.applyRules();
+				path(Goals.at(s.feet()));
 				enter(Phase.WALK);
 			}
 			return;
@@ -324,16 +324,16 @@ public final class GatewayTask extends Task {
 	private void walk(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.blockPosition().equals(spot.feet()) && p.onGround()) {
-			Bari.stopAll();
+			agent.nav.stop();
 			enter(Phase.SETTLE);
 			return;
 		}
 		trackApproach(mc, spot.feet());
-		if (!Bari.isWalking()) {
+		if (!agent.nav.busy()) {
 			if (++idleTicks > IDLE_TICKS) {
 				enter(Phase.PICK);
 			} else if (idleTicks % 20 == 1) {
-				path(new GoalBlock(spot.feet()));
+				path(Goals.at(spot.feet()));
 			}
 		} else {
 			idleTicks = 0;
@@ -476,14 +476,14 @@ public final class GatewayTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	/** 反射之後：還沒丟就重新走到選好的位置；已經丟了就接著等。 */
 	@Override
 	protected void onResume(Minecraft mc) {
 		if (phase == Phase.SETTLE || phase == Phase.AIM) {
-			path(new GoalBlock(spot.feet()));
+			path(Goals.at(spot.feet()));
 			enter(Phase.WALK);
 			return;
 		}

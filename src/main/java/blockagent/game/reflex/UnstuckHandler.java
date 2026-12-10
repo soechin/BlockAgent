@@ -1,11 +1,10 @@
 package blockagent.game.reflex;
 
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -43,7 +42,7 @@ final class UnstuckHandler {
 
 	UnstuckHandler(Agent agent) {
 		this.agent = agent;
-		this.shore = new ShoreExit(agent.body);
+		this.shore = new ShoreExit(agent.body, agent.nav);
 	}
 
 	int attempts() {
@@ -207,6 +206,6 @@ final class UnstuckHandler {
 
 	private void startRunAway(LocalPlayer p, int activeTicks) {
 		runAwayAt = activeTicks;
-		Bari.path(new GoalRunAway(3, startPos != null ? startPos : p.blockPosition()));
+		agent.nav.go(Goals.away(3, startPos != null ? startPos : p.blockPosition()));
 	}
 }

@@ -1,13 +1,12 @@
 package blockagent.game.reflex;
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Sense;
 import blockagent.game.scan.HazardScan;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.combat.Combat;
 import blockagent.game.tasks.Task;
@@ -240,12 +239,12 @@ final class DefenseHandler {
 		combat = new Combat(agent, ActionLog.Source.reflex, "self_defense", new Combat.Mover() {
 			@Override
 			public void path(Goal goal) {
-				Bari.path(goal);
+				agent.nav.go(goal);
 			}
 
 			@Override
 			public void stop() {
-				Bari.stopAll();
+				agent.nav.stop();
 			}
 		}, false);
 		if (threat != null) {
@@ -309,7 +308,7 @@ final class DefenseHandler {
 		ItemEntity closest = eligibleDrop(mc);
 		if (closest == null) {
 			if (lootDest != null) {
-				Bari.stopAll();
+				agent.nav.stop();
 				lootDest = null;
 			}
 			return;
@@ -317,16 +316,16 @@ final class DefenseHandler {
 		long now = agent.tick();
 		BlockPos targetPos = closest.blockPosition();
 		if (now - lootLastPathTick < LOOT_REPATH_TICKS) return;
-		if (targetPos.equals(lootDest) && Bari.busy()) return;
+		if (targetPos.equals(lootDest) && agent.nav.busy()) return;
 		lootDest = targetPos;
 		lootLastPathTick = now;
-		Bari.path(new GoalNear(targetPos, 0));
+		agent.nav.go(Goals.near(targetPos, 0));
 	}
 
 	private void stopLootMoving() {
 		if (lootDest != null || collectingLoot) {
 			try {
-				Bari.stopAll();
+				agent.nav.stop();
 			} catch (RuntimeException ignored) {
 				// 斷線或離開世界時 Baritone 可能不可用
 			}

@@ -1,9 +1,6 @@
 package blockagent.game.act;
 
 import blockagent.game.scan.Reach;
-import java.util.ArrayList;
-import blockagent.game.scan.HazardScan;
-import blockagent.game.Bari;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -16,19 +13,25 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
-import java.util.function.Predicate;
 
 /** 任務共用的小動作：轉頭、對方塊按右鍵、打滅腳邊的火。 */
 public final class Moves {
+	private static Runnable beforeAim = () -> {};
+
 	private Moves() {
 	}
 
+	/** 轉頭對準之前要先做的事(停下導航，免得它把視角拉回移動方向)；由 {@code Agent} 接上。 */
+	public static void beforeAim(Runnable stopWalking) {
+		beforeAim = stopWalking;
+	}
+
 	/**
-	 * 對準動作的唯一視角設定入口(docs/ARCHITECTURE.md §5)：先停下 Baritone 走路再轉頭，
+	 * 對準動作的唯一視角設定入口(docs/ARCHITECTURE.md §5)：先停下導航再轉頭，
 	 * 避免尋路把視角拉回移動方向。
 	 */
 	public static void lookAngles(LocalPlayer p, float yaw, float pitch) {
-		if (Bari.busy()) Bari.stopAll();
+		beforeAim.run();
 		float clamped = Mth.clamp(pitch, -90f, 90f);
 		p.setYRot(yaw);
 		p.setXRot(clamped);
@@ -36,7 +39,7 @@ public final class Moves {
 		p.xRotO = clamped;
 	}
 
-	/** 先停下 Baritone 走路再對準目標點。 */
+	/** 先停下導航再對準目標點。 */
 	public static void lookAt(LocalPlayer p, Vec3 target) {
 		Vec3 eye = p.getEyePosition();
 		double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
@@ -46,7 +49,7 @@ public final class Moves {
 		lookAngles(p, yaw, pitch);
 	}
 
-	/** 先停下 Baritone 走路，水平面向目標並套用指定俯仰角。 */
+	/** 先停下導航，水平面向目標並套用指定俯仰角。 */
 	public static void lookAtWithPitch(LocalPlayer p, Vec3 target, float pitch) {
 		Vec3 eye = p.getEyePosition();
 		float yaw = (float) (Mth.atan2(target.z - eye.z, target.x - eye.x) * (180 / Math.PI)) - 90f;
@@ -66,7 +69,7 @@ public final class Moves {
 	/**
 	 * 左鍵打滅清單裡第一格打得掉的火(26.3 javap {@code BaseFireBlock} 硬度 0，{@code startDestroyBlock} 1 tick 瞬滅且不耗工具耐久)。
 	 * 清單要先用 {@code HazardScan.canExtinguish} 篩過(搆得到、沒被擋、規矩與任務都准)。
-	 * {@code aim=true} 時先轉頭對準(僅在未由 Baritone 走路時使用，避免 {@link #lookAt} 停掉路徑)。
+	 * {@code aim=true} 時先轉頭對準(僅在導航沒在走時使用，避免 {@link #lookAt} 停掉路徑)。
 	 */
 	public static BlockPos extinguishOne(Minecraft mc, List<BlockPos> extinguishable, boolean aim) {
 		if (mc.player == null || mc.gameMode == null) return null;
@@ -78,30 +81,5 @@ public final class Moves {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * 撿掉落物的尋路目標：附近站得住、站在格內任何位置都撿得到它的任一格({@link blockagent.core.items.PickupReach})，
-	 * 讓 Baritone 挑走得到又最近的那格；一格都沒有才站上掉落物那一格。
-	 */
-	public static baritone.api.pathing.goals.Goal pickupGoal(net.minecraft.world.level.Level level, net.minecraft.world.entity.item.ItemEntity item) {
-		return pickupGoal(level, item, _ -> true);
-	}
-
-	/** 同上，只站 {@code allowed} 的格子(例如只在圍欄裡)；一格都沒有、掉落物那格也不准站時回 null。 */
-	public static baritone.api.pathing.goals.Goal pickupGoal(net.minecraft.world.level.Level level, net.minecraft.world.entity.item.ItemEntity item,
-															 Predicate<BlockPos> allowed) {
-		BlockPos at = item.blockPosition();
-		List<baritone.api.pathing.goals.Goal> goals = new ArrayList<>();
-		// 水平只有相鄰格撿得到(見 PickupReach)；上下：身高 1.8 加放大 0.5，腳最多比掉落物那格低 2 格、高 1 格
-		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
-			var cell = new blockagent.core.items.PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (allowed.test(q) && blockagent.core.items.PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())
-				&& HazardScan.standable(level, q)) {
-				goals.add(new baritone.api.pathing.goals.GoalBlock(q.immutable()));
-			}
-		}
-		if (goals.isEmpty()) return allowed.test(at) ? new baritone.api.pathing.goals.GoalNear(at, 0) : null;
-		return new baritone.api.pathing.goals.GoalComposite(goals.toArray(baritone.api.pathing.goals.Goal[]::new));
 	}
 }

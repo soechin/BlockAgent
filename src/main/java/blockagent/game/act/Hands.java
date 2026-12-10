@@ -1,7 +1,6 @@
 package blockagent.game.act;
 
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -25,6 +24,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -56,10 +56,18 @@ public final class Hands {
 	private static final Predicate<ItemStack> NOTHING = _ -> false;
 
 	private final Supplier<Predicate<ItemStack>> taskKeep;
+	private final Supplier<List<Item>> scaffoldItems;
+	private final BooleanSupplier scaffoldAllowed;
 
-	/** @param taskKeep 目前任務宣告要留在快捷列的物品；沒有任務時可回傳 {@code null} */
-	public Hands(Supplier<Predicate<ItemStack>> taskKeep) {
+	/**
+	 * @param taskKeep        目前任務宣告要留在快捷列的物品；沒有任務時可回傳 {@code null}
+	 * @param scaffoldItems   導航可以拿來墊腳的物品
+	 * @param scaffoldAllowed 導航現在准不准放方塊墊腳
+	 */
+	public Hands(Supplier<Predicate<ItemStack>> taskKeep, Supplier<List<Item>> scaffoldItems, BooleanSupplier scaffoldAllowed) {
 		this.taskKeep = taskKeep;
+		this.scaffoldItems = scaffoldItems;
+		this.scaffoldAllowed = scaffoldAllowed;
 	}
 
 	// ---- 主手 ----
@@ -282,15 +290,15 @@ public final class Hands {
 	}
 
 	/**
-	 * 尋路准許放方塊、而快捷列與副手都沒有墊腳方塊時，從主背包換一疊上來，讓 Baritone 第一次算路就讀得到。
+	 * 尋路准許放方塊、而快捷列與副手都沒有墊腳方塊時，從主背包換一疊上來，讓導航第一次算路就讀得到。
 	 * 只佔空格或換掉一般物品。回傳這次是否換了。
 	 *
 	 * @param alsoKeep 除了任務宣告的以外，這次也不要換掉的物品
 	 */
 	public boolean stageScaffold(Minecraft mc, Predicate<ItemStack> alsoKeep) {
 		Player p = mc.player;
-		List<Item> items = Bari.throwawayItems();
-		if (p == null || mc.gameMode == null || !Bari.mayPlace() || !p.inventoryMenu.getCarried().isEmpty()
+		List<Item> items = scaffoldItems.get();
+		if (p == null || mc.gameMode == null || !scaffoldAllowed.getAsBoolean() || !p.inventoryMenu.getCarried().isEmpty()
 			|| Inv.hotbarOrOffhand(p, items) != null) return false;
 		int source = Inv.find(p, s -> items.contains(s.getItem()));
 		if (source < Inventory.SELECTION_SIZE) return false;

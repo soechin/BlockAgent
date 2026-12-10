@@ -2,7 +2,7 @@ package blockagent.testkit;
 
 import baritone.api.BaritoneAPI;
 import blockagent.game.ActionLog;
-import blockagent.game.Bari;
+import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.Control;
 import blockagent.game.UseKey;
 import blockagent.testkit.mixin.WindowInvoker;
@@ -174,7 +174,7 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_pickaxe", 1);
 		var r = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 10, "wait_sec", 0));
 		check(r.ok(), "mine 失敗：" + r.text());
-		check(k.waitUntil(100, mc -> Bari.busy() && mc.player.getDeltaMovement().horizontalDistanceSqr() > 0.001), "Baritone 沒有開始移動");
+		check(k.waitUntil(100, mc -> k.agent().nav.busy() && mc.player.getDeltaMovement().horizontalDistanceSqr() > 0.001), "Baritone 沒有開始移動");
 		// 使用者停止轉視角超過 Control.LOOK_AROUND_MS(3 秒)後，鏡頭跟著前進方向(視線與速度夾角小於約 37 度，cos > 0.8)
 		int waitLookTicks = (int) (Control.LOOK_AROUND_MS / 50) + TestKit.ticks(3);
 		check(k.waitUntil(waitLookTicks, mc -> {
@@ -190,11 +190,11 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.pressToggle();
 		int afterPress = TestKit.ACTIONS.get();
 		k.ctx.waitTicks(20);
-		boolean stopped = k.ctx.computeOnClient(mc -> !Bari.busy()
+		boolean stopped = k.ctx.computeOnClient(mc -> !k.agent().nav.busy()
 			&& !mc.options.keyUp.isDown() && !mc.options.keyJump.isDown() && !mc.options.keyAttack.isDown() && !mc.options.keyUse.isDown()
 			&& !mc.gameMode.isDestroying() && mc.player.getDeltaMovement().horizontalDistanceSqr() < 0.0001);
-		String detail = k.ctx.computeOnClient(mc -> "busy=" + Bari.busy() + " pathing=" + Bari.b().getPathingBehavior().isPathing()
-			+ " goal=" + Bari.b().getCustomGoalProcess().isActive()
+		String detail = k.ctx.computeOnClient(mc -> "busy=" + k.agent().nav.busy() + " pathing=" + BaritoneNav.baritone().getPathingBehavior().isPathing()
+			+ " goal=" + BaritoneNav.baritone().getCustomGoalProcess().isActive()
 			+ " up=" + mc.options.keyUp.isDown() + " jump=" + mc.options.keyJump.isDown() + " attack=" + mc.options.keyAttack.isDown()
 			+ " use=" + mc.options.keyUse.isDown() + " destroying=" + mc.gameMode.isDestroying()
 			+ " v=" + mc.player.getDeltaMovement().horizontalDistanceSqr());

@@ -504,7 +504,7 @@ public final class Blueprints {
 				.onComplete("built", done)
 			: new BuildTask(agent, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
-		String scaffolds = check.commands() ? null : BuildTask.scaffoldPlan(mc);
+		String scaffolds = check.commands() ? null : BuildTask.scaffoldPlan(mc, agent.nav.scaffoldItems());
 		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
 	}
 

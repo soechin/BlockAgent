@@ -2,7 +2,6 @@ package blockagent.game.scan;
 
 
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
@@ -231,12 +230,12 @@ public final class HazardScan {
 		return true;
 	}
 
-	/** 尋路接下來 2 步上出現的可就地打滅單格/小撮火。 */
-	public static List<BlockPos> upcomingPathFires(Minecraft mc, Agent agent) {
-		if (mc.player == null || mc.level == null || !Bari.hasCurrentPath()) return List.of();
+	/** 路徑接下來幾步({@code ahead})上出現的可就地打滅單格/小撮火。 */
+	public static List<BlockPos> upcomingPathFires(Minecraft mc, Agent agent, List<BlockPos> ahead) {
+		if (mc.player == null || mc.level == null) return List.of();
 		List<BlockPos> out = new ArrayList<>();
 		Hazards.Burning l = lava(mc.level), f = fire(mc.level);
-		for (BlockPos step : Bari.upcomingPath(2)) {
+		for (BlockPos step : ahead) {
 			for (int dy = 0; dy <= 1; dy++) {
 				BlockPos pos = step.above(dy);
 				if (isFire(mc.level.getBlockState(pos))

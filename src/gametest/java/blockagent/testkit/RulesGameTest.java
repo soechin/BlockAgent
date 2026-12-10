@@ -1,6 +1,5 @@
 package blockagent.testkit;
 
-import blockagent.game.Bari;
 import blockagent.game.ChatGateway;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -762,7 +761,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		// (b) 說話後模組沒有自動做任何事
 		k.ctx.waitTicks(20);
 		check(TestKit.ACTIONS.get() == before, "朋友說話後模組送出了 " + (TestKit.ACTIONS.get() - before) + " 個操作");
-		check(!k.ctx.computeOnClient(mc -> Bari.busy()), "Baritone 不應該啟動");
+		check(!k.ctx.computeOnClient(mc -> k.agent().nav.busy()), "Baritone 不應該啟動");
 		check(!k.agent().tasks.hasActiveTask(), "不應該有任務");
 
 		// (c) 三種私訊都不會進到事件佇列或聊天紀錄

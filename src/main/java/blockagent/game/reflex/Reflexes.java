@@ -7,7 +7,6 @@ import blockagent.core.StuckPolicy;
 import blockagent.core.combat.TotemWatch;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
@@ -75,7 +74,7 @@ public final class Reflexes {
 		}
 
 		/**
-		 * 自衛與撤退的移動只用走的：Baritone 不准放或挖方塊({@code Bari.applySettings} 套用)。
+		 * 自衛與撤退的移動只用走的：導航不准放或挖方塊({@code Agent} 合成導航的要求時套用)。
 		 * 邊躲邊墊方塊會翻出圍欄、留下亂放的方塊，停下來放方塊也更容易挨打；保命與脫困反射照常可放可挖。
 		 */
 		public boolean walksOnly() {
@@ -324,7 +323,7 @@ public final class Reflexes {
 	private void begin(Minecraft mc, Kind k, String why) {
 		active = k;
 		// 自衛、撤退只用走的(Kind#walksOnly)：沒有任務可暫停時也要在開始移動前套用
-		Bari.applySettings();
+		agent.nav.applyRules();
 		activeReason = why;
 		activeTicks = 0;
 		defense.resetForBegin();
@@ -450,7 +449,7 @@ public final class Reflexes {
 		Kind k = active;
 		if (k == null) return;
 		active = null;
-		Bari.applySettings();
+		agent.nav.applyRules();
 		if (k == Kind.EAT) UseKey.release(mc);
 		if (k == Kind.RETREAT) retreat.releaseControls(mc);
 		if (k == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
@@ -471,7 +470,7 @@ public final class Reflexes {
 		}
 		if (k != Kind.SELF_DEFENSE && k != Kind.EAT) {
 			try {
-				Bari.stopAll();
+				agent.nav.stop();
 			} catch (RuntimeException ignored) {
 				// 斷線或離開世界時 Baritone 可能不可用
 			}
@@ -557,7 +556,7 @@ public final class Reflexes {
 			if (active == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
-			Bari.applySettings();
+			agent.nav.applyRules();
 			affectedTaskId = 0;
 		}
 		unstuck.stopAll(mc);

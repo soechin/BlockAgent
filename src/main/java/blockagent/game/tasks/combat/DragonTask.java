@@ -1,9 +1,9 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.nav.Goal;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.Goal;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -54,7 +54,7 @@ public final class DragonTask extends Task {
 
 			@Override
 			public void stop() {
-				blockagent.game.Bari.stopAll();
+				agent.nav.stop();
 			}
 		});
 		this.lastHp = dragon.getHealth();

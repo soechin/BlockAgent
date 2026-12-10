@@ -1,17 +1,16 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.combat.HuntTask;
-import baritone.api.pathing.goals.Goal;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.entity.LivestockPlan;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -273,7 +272,7 @@ public final class LivestockTask extends Task {
 	// ---- 走路 ----
 
 	private void stopWalking() {
-		if (goal != null || Bari.busy()) Bari.stopAll();
+		if (goal != null || agent.nav.busy()) agent.nav.stop();
 		goal = null;
 		goalPos = null;
 	}
@@ -284,7 +283,7 @@ public final class LivestockTask extends Task {
 	 */
 	private boolean walk(BlockPos pos, Goal g, double tolerance) {
 		boolean retarget = goalPos == null || Math.sqrt(pos.distSqr(goalPos)) > tolerance;
-		if (!retarget && (Bari.busy() || agent.tick() - lastPathTick < REPATH_TICKS)) return true;
+		if (!retarget && (agent.nav.busy() || agent.tick() - lastPathTick < REPATH_TICKS)) return true;
 		if (!retarget && StuckPolicy.isExhausted(++pathFailures)) return false;
 		if (retarget) {
 			pathFailures = 0;
@@ -404,7 +403,7 @@ public final class LivestockTask extends Task {
 		if (!p.isWithinEntityInteractionRange(target, 0)) {
 			jumpedForCrit = false;
 			trackApproach(mc, target.position());
-			if (!walk(target.blockPosition(), new GoalNear(target.blockPosition(), 1), RETARGET_DISTANCE)) skip("unreachable");
+			if (!walk(target.blockPosition(), Goals.near(target.blockPosition(), 1), RETARGET_DISTANCE)) skip("unreachable");
 			return;
 		}
 		stopWalking();
@@ -651,7 +650,7 @@ public final class LivestockTask extends Task {
 			}
 			if (closest != null && item.distanceToSqr(mc.player) >= closest.distanceToSqr(mc.player)) continue;
 			// 只站在圍欄裡撿(含卡在柵欄格縫裡、從裡面撿得到的)；彈出圍欄外的不追，繞出去撿要多開關一次門，回報 drops_left
-			Goal g = Moves.pickupGoal(level, item, q -> pen.area().contains(q.getX(), q.getY(), q.getZ()));
+			Goal g = Goals.pickup(level, item, q -> pen.area().contains(q.getX(), q.getY(), q.getZ()));
 			if (g != null) {
 				closest = item;
 				closestGoal = g;
@@ -717,7 +716,7 @@ public final class LivestockTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		if (door != null) door.stop();
-		Bari.stopAll();
+		agent.nav.stop();
 		goal = null;
 		goalPos = null;
 	}

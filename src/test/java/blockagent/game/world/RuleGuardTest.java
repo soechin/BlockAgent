@@ -1,7 +1,7 @@
 package blockagent.game.world;
 
 
-import blockagent.game.Bari;
+import blockagent.game.nav.baritone.BaritoneNav;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,9 +30,9 @@ class RuleGuardTest {
 
 	@Test
 	void placementPenaltyExceedsBreakPenaltyWithinConfiguredRange() {
-		assertTrue(Bari.BLOCK_PLACEMENT_PENALTY >= 60.0d && Bari.BLOCK_PLACEMENT_PENALTY <= 80.0d,
-			"blockPlacementPenalty 應落在 60–80 區間：" + Bari.BLOCK_PLACEMENT_PENALTY);
-		assertTrue(Bari.BLOCK_PLACEMENT_PENALTY > Bari.BLOCK_BREAK_ADDITIONAL_PENALTY,
+		assertTrue(BaritoneNav.BLOCK_PLACEMENT_PENALTY >= 60.0d && BaritoneNav.BLOCK_PLACEMENT_PENALTY <= 80.0d,
+			"blockPlacementPenalty 應落在 60–80 區間：" + BaritoneNav.BLOCK_PLACEMENT_PENALTY);
+		assertTrue(BaritoneNav.BLOCK_PLACEMENT_PENALTY > BaritoneNav.BLOCK_BREAK_ADDITIONAL_PENALTY,
 			"放置代價應高於破塊額外懲罰");
 	}
 }

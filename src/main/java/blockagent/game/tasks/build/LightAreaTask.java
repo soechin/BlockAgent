@@ -1,16 +1,14 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalNear;
-import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.world.PlantLayout;
 import blockagent.core.world.SpawnLight;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.LightScan;
@@ -116,7 +114,7 @@ public final class LightAreaTask extends Task {
 
 	private void approach() {
 		resetApproach();
-		path(new GoalNear(target.below(), 2));
+		path(Goals.near(target.below(), 2));
 		phase = Phase.WALK;
 		waitTicks = 0;
 	}
@@ -132,17 +130,17 @@ public final class LightAreaTask extends Task {
 			case WALK -> {
 				trackApproach(mc, target.below());
 				if (Reach.canReach(mc.player, target.below())) {
-					Bari.stopAll();
+					agent.nav.stop();
 					phase = Phase.ACT;
-				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
+				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
 					skip(UNREACHABLE);
 				}
 			}
 			case ACT -> act(mc);
 			case STEP_ASIDE -> {
 				// Baritone 下一 tick 才開始走：至少等 2 tick 再看它停了沒
-				if (!Bari.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
-					Bari.stopAll();
+				if (!agent.nav.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
+					agent.nav.stop();
 					if (Reach.canReach(mc.player, target.below())) phase = Phase.ACT;
 					else skip(UNREACHABLE);
 				}
@@ -193,7 +191,7 @@ public final class LightAreaTask extends Task {
 				return;
 			}
 			steppedAside = true;
-			path(new GoalRunAway(STEP_ASIDE_DISTANCE, target));
+			path(Goals.away(STEP_ASIDE_DISTANCE, target));
 			phase = Phase.STEP_ASIDE;
 			waitTicks = 0;
 			return;
@@ -236,7 +234,7 @@ public final class LightAreaTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+		agent.nav.stop();
 	}
 
 	/** 反射接手時可能被帶走或換了手上的東西：還沒點下去的這一格從頭來(同 plant)。 */

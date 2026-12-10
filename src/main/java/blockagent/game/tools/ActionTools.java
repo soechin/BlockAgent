@@ -1,11 +1,12 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.game.act.Hands;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.build.BuildCommands;
@@ -13,8 +14,6 @@ import blockagent.game.build.Facing;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
-import baritone.api.pathing.goals.GoalGetToBlock;
-import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.ChatPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.combat.Bow;
@@ -83,7 +82,7 @@ final class ActionTools {
 				var cur = a.tasks.current();
 				if (cur != null) ToolRegistry.setCurrentTaskId(cur.id());
 				a.tasks.cancel("stopped by AI");
-				Bari.stopAll();
+				a.nav.stop();
 				return ToolResult.ok(cur != null ? Kv.of("OK stopped").put("task", cur.name()).toString() : "OK no_task");
 			}));
 		t.register("set_status", "Set the one sentence the user sees on the HUD under the task line: what you are doing and why, "
@@ -106,14 +105,14 @@ final class ActionTools {
 				if (g.has("y")) {
 					BlockPos p = new BlockPos(x, g.integer("y"), z);
 					return act(a, mc -> {
-						ToolResult r = a.tasks.start(new GotoTask(a, "goto", new GoalNear(p, range), Fmt.pos(p), p), replace, null);
+						ToolResult r = a.tasks.start(new GotoTask(a, "goto", Goals.near(p, range), Fmt.pos(p), p), replace, null);
 						if (r.isOk()) warnHostileDestination(a, mc, x, p.getY(), z);
 						return r;
 					});
 				}
 				return act(a, mc -> {
-					var goal = new GotoTask.GoalNearXZ(x, z, range);
-					if (goal.overVoid(GotoTask.columns(mc.level))) {
+					var goal = new Goal.NearColumn(x, z, range);
+					if (GotoTask.overVoid(goal, GotoTask.columns(mc.level))) {
 						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", x + ",~," + z).put("range", range),
 							"the target is over the void: no block in any column within range",
 							"pick a target on land; walking toward it only reaches the nearest island edge");
@@ -133,7 +132,7 @@ final class ActionTools {
 					List<BlockPos> found = BlockScan.scan(mc, blocks, r, 1, null);
 					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r, blocks);
 					BlockPos p = found.getFirst();
-					return a.tasks.start(new GotoTask(a, "goto_block", new GoalGetToBlock(p), Fmt.pos(p), p), g.bool("replace", false),
+					return a.tasks.start(new GotoTask(a, "goto_block", Goals.beside(p), Fmt.pos(p), p), g.bool("replace", false),
 						Kv.of().put("target", RuleGuard.shortId(mc.level.getBlockState(p))).put("pos", Fmt.pos(p)).toString());
 				});
 			});
