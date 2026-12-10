@@ -8,6 +8,13 @@ base {
 	archivesName = 'blockagent'
 }
 
+// 是否同意 Minecraft EULA(啟動專用伺服器的遊戲測試要用)：-Peula=true，或在不進版控的 local.properties 寫 eula=true。
+// 同意與否是每台機器的使用者自己的決定，所以不寫在進版控的 gradle.properties。
+def localProperties = new Properties()
+def localPropertiesText = providers.fileContents(layout.projectDirectory.file('local.properties')).asText.orNull
+if (localPropertiesText != null) localProperties.load(new StringReader(localPropertiesText))
+def eulaAgreed = (providers.gradleProperty('eula').orNull ?: localProperties.getProperty('eula', 'false')).toBoolean()
+
 // 版本號=建置時的日期加時間(到分鐘)，例如 2026.11.22-1853。
 // 用 ValueSource 取時間：configuration cache 每次建置都會重新取值，時間變了就重新設定，不會沿用舊的版本號。
 abstract class BuildTime implements org.gradle.api.provider.ValueSource<String, org.gradle.api.provider.ValueSourceParameters.None> {
@@ -38,8 +45,8 @@ fabricApi {
 		modId = 'blockagent-testkit'
 		enableGameTests = false
 		enableClientGameTests = true
-		// ServerAndCreativeGameTest 需要啟動專用伺服器；執行時加上 -Peula=true 表示同意 Minecraft EULA。
-		eula = providers.gradleProperty('eula').map { it.toBoolean() }.getOrElse(false)
+		// ServerAndCreativeGameTest 需要啟動專用伺服器，要先同意 Minecraft EULA(見上方 eulaAgreed)。
+		eula = eulaAgreed
 	}
 }
 
@@ -55,6 +62,8 @@ loom {
 			// -PtestCase=pearl,brew：只跑指定名稱的情境(名稱在各類別的 runTest)
 			if (project.hasProperty('testCase')) vmArg "-Dblockagent.test.case=${project.property('testCase')}"
 			if (project.hasProperty('testDifficulty')) vmArg "-Dblockagent.test.difficulty=${project.property('testDifficulty')}"
+			// 沒有同意 Minecraft EULA 時 ServerAndCreativeGameTest 整組跳過(專用伺服器起不來)
+			if (eulaAgreed) vmArg "-Dblockagent.test.eula=true"
 			// -PcombatTest=true：預設跳過的耗時情境(戰鬥場地的情境、NaturalCombat)也跑(或用 -PtestOnly=MeleeGameTest / -PtestCase=...)
 			if (project.hasProperty('combatTest')) vmArg "-Dblockagent.test.combat=${project.property('combatTest')}"
 			// -PtestSeed=random 或 -PtestSeed=s1,s2：NaturalCombatGameTest 使用的地圖種子(可逗號分隔跑多張地圖)

@@ -56,6 +56,11 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 			suite.finish();
 			return;
 		}
+		if (!Boolean.getBoolean("blockagent.test.eula")) {
+			System.out.println("[skip] ServerAndCreativeGameTest 要啟動專用伺服器(加 -Peula=true 表示同意 Minecraft EULA 才跑)");
+			suite.finish();
+			return;
+		}
 		TestKit.suspendWorldPool();
 		Properties props = new Properties();
 		props.setProperty("gamemode", "creative");
