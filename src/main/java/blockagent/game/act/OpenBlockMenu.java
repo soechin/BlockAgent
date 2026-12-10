@@ -43,8 +43,9 @@ public final class OpenBlockMenu extends Action {
 	}
 
 	@Override
-	protected void send(Minecraft mc) {
+	protected Outcome send(Minecraft mc) {
 		press.accept(mc);
+		return Outcome.OK;
 	}
 
 	@Override

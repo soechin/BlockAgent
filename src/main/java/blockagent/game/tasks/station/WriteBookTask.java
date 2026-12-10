@@ -162,9 +162,10 @@ public final class WriteBookTask extends Task {
 		}
 
 		@Override
-		protected void send(Minecraft mc) {
+		protected Outcome send(Minecraft mc) {
 			mc.getConnection().send(new ServerboundEditBookPacket(slot, pages, Optional.ofNullable(title)));
 			markProgress();
+			return Outcome.OK;
 		}
 
 		@Override

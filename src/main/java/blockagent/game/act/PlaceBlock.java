@@ -2,7 +2,9 @@ package blockagent.game.act;
 
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
+import blockagent.game.Fmt;
 import blockagent.game.Inv;
+import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -10,32 +12,78 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
-/** 把背包裡的方塊放到 {@code spot}(對它下面那格的上方按右鍵)，等那一格出現預期的方塊。 */
+/**
+ * 把背包裡的方塊放到一格：拿到手上、對支撐面按右鍵，等伺服器回報那一格的方塊。
+ * 失敗分四種：被規矩擋下({@code REFUSED})、背包裡沒有({@code UNMET})、這一下沒被接受或伺服器改成別的({@code REJECTED})、
+ * 伺服器一直沒回報({@code TIMEOUT})。
+ */
 public final class PlaceBlock extends Action {
 	private final RuleGuard guard;
+	private final OwnershipTracker tracker;
 	private final BlockPos spot;
 	private final Predicate<ItemStack> item;
-	private final Predicate<BlockState> placed;
-	private final ErrorCode failCode;
-	private final String missingReason;
-	private final String failedReason;
+	private BlockPos support;
+	private Direction face = Direction.UP;
+	private boolean offhandToo;
+	private Predicate<BlockState> already = _ -> false;
+	private ErrorCode failCode = ErrorCode.INVALID_ARGUMENT;
+	private String missingReason = "nothing to place in inventory";
+	private String failedReason;
+	private CompletableFuture<OwnershipTracker.Confirmation> pending;
+	private OwnershipTracker.Confirmation reply;
+
+	/** 放到 {@code spot}；預設點它下面那一格的頂面。 */
+	public PlaceBlock(RuleGuard guard, OwnershipTracker tracker, BlockPos spot, Predicate<ItemStack> item) {
+		this.guard = guard;
+		this.tracker = tracker;
+		this.spot = spot.immutable();
+		this.item = item;
+		this.support = this.spot.below();
+		this.failedReason = "could not place the block at " + Fmt.pos(this.spot);
+	}
+
+	/** 改點 {@code support} 的 {@code face} 這一面(例如把火把插在牆上)。 */
+	public PlaceBlock against(BlockPos support, Direction face) {
+		this.support = support.immutable();
+		this.face = face;
+		return this;
+	}
+
+	/** 副手上的也算：主背包沒有時把副手的換到主手。 */
+	public PlaceBlock offhandToo() {
+		offhandToo = true;
+		return this;
+	}
+
+	/** 那一格已經是這個樣子就不必再放(被打斷後回來)。 */
+	public PlaceBlock unlessAlready(Predicate<BlockState> placed) {
+		already = placed;
+		return this;
+	}
 
 	/**
-	 * @param failCode      放不成時回報的錯誤碼(被規矩擋下時照規矩的錯誤碼回報)
+	 * @param code          放不成時回報的錯誤碼(被規矩擋下時照規矩的錯誤碼回報)
 	 * @param missingReason 背包裡沒有這種方塊時的失敗原因
 	 * @param failedReason  送出後方塊沒出現時的失敗原因
 	 */
-	public PlaceBlock(RuleGuard guard, BlockPos spot, Predicate<ItemStack> item, Predicate<BlockState> placed,
-					  ErrorCode failCode, String missingReason, String failedReason) {
-		this.guard = guard;
-		this.spot = spot.immutable();
-		this.item = item;
-		this.placed = placed;
-		this.failCode = failCode;
+	public PlaceBlock failing(ErrorCode code, String missingReason, String failedReason) {
+		this.failCode = code;
 		this.missingReason = missingReason;
 		this.failedReason = failedReason;
+		return this;
+	}
+
+	/** 伺服器的回報(狀態與收發 tick)；還沒等到是 null。 */
+	public OwnershipTracker.Confirmation reply() {
+		return reply;
+	}
+
+	/** 寫進 ActionLog 的確認時序；還沒等到伺服器回報是 null。 */
+	public String logNote() {
+		return reply == null ? null : reply.logNote(null, null);
 	}
 
 	@Override
@@ -45,29 +93,46 @@ public final class PlaceBlock extends Action {
 
 	@Override
 	protected boolean alreadyDone(Minecraft mc) {
-		return placed.test(mc.level.getBlockState(spot));
+		return already.test(mc.level.getBlockState(spot));
 	}
 
 	@Override
 	protected Outcome check(Minecraft mc) {
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
-		if (!Inv.selectInHand(mc, item)) return Outcome.unmet(failCode, missingReason);
-		return Outcome.OK;
+		boolean inHand = offhandToo ? Inv.selectInHandWithOffhand(mc, item) : Inv.selectInHand(mc, item);
+		return inHand ? Outcome.OK : Outcome.unmet(failCode, missingReason);
 	}
 
 	@Override
-	protected void send(Minecraft mc) {
-		Moves.useOn(mc, spot.below(), Direction.UP);
+	protected Outcome send(Minecraft mc) {
+		long mark = guard.blockMark();
+		if (!Moves.useOn(mc, support, face).consumesAction()) {
+			RuleGuard.Verdict blocked = guard.blockedAfter(mark);
+			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
+			return Outcome.rejected(failCode, failedReason);
+		}
+		reply = null;
+		// 放出來的方塊不一定是物品自己(種子放出作物、火把貼牆變牆上火把)：等的是客戶端這一下預測放出的那種
+		pending = tracker.confirmAttempt(mc.level, spot);
+		return pending == null ? Outcome.rejected(failCode, failedReason) : Outcome.OK;
 	}
 
 	@Override
 	protected Outcome confirm(Minecraft mc) {
-		return alreadyDone(mc) ? Outcome.OK : Outcome.PENDING;
+		if (!pending.isDone()) return Outcome.PENDING;
+		reply = pending.join();
+		if (reply.state() == null) return unanswered();
+		if ("updated".equals(reply.outcome())) return Outcome.OK;
+		return Outcome.rejected(failCode, failedReason + "; the server shows " + RuleGuard.shortId(reply.state()));
 	}
 
 	@Override
 	protected Outcome expired(Minecraft mc) {
+		return unanswered();
+	}
+
+	private Outcome unanswered() {
 		RuleGuard.Verdict v = guard.blockedWithin(waitedTicks());
 		if (v != null) return Outcome.refused(v.code(), failedReason + "; blocked by a rule: " + v.reason());
 		return Outcome.timeout(failCode, failedReason);

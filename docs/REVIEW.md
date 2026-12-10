@@ -84,10 +84,10 @@
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
 | 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 323 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 86；直接換物品 88；直接停尋路 99；任務的暫停與收尾覆寫 77 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 86；直接換物品 84；直接停尋路 99；任務的暫停與收尾覆寫 77 |
 | 動作的結果與伺服器確認 | 工作站類任務經 `game/act` 的動作送出並等確認；其餘送出後各自等、各自判斷成不成 | 隨「直接出手」與「階段列舉」下降 |
 | 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 106；階段列舉 21 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 26；物品種類特判 51 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 25；物品種類特判 51 |
 
 量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 198 組(`layering-baseline.json`)。
 
@@ -146,11 +146,11 @@ flowchart TD
     - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
     - 飛來的投射物仍由 `CombatSensing`、`ShieldGuard`、`Footwork`、`Deflect`、`DragonFight` 各自從快照的實體清單過濾，條件與距離各不相同；統一成來襲時間表是 R99 的第一步。
     - 方塊沒有共用的查詢入口，323 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
-    - 方塊與物品的種類判斷還有方塊 26 處、物品 51 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 331 處。依判斷的對象歸類：
+    - 方塊與物品的種類判斷還有方塊 25 處、物品 51 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 323 處。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
       |---|---|---|---|---|
-      | 任務指名的道具與方塊 | 5 | 41 | 金錠、栓繩、剪刀、釣竿、書、火把、終界之眼；工具預檢與任務各寫一次 | R95 的需求宣告 |
+      | 任務指名的道具與方塊 | 4 | 41 | 金錠、栓繩、剪刀、釣竿、書、火把、終界之眼；工具預檢與任務各寫一次 | R95 的需求宣告 |
       | 傳送門任務 | 11 | 0 | 三個傳送門任務確認門框與傳送門方塊還在 | R98 搬任務時改問 `Portals` |
       | 保命裝備 | 0 | 10 | 不死圖騰、水桶、牛奶 | R96 |
       | 互動的對象 | 8 | 0 | 鐵門、拉桿、講台、堆肥桶 | R95 的互動動作 |
@@ -163,15 +163,23 @@ flowchart TD
   - **完成條件** 上表清空，剩餘的種類判斷都在知識表或它的轉接點。
 
 - [ ] **R95. 帶結果的動作與步驟**
-  - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有 `OwnershipTracker` 的確認、`Moves.useOn`/`hit` 的其他呼叫端
+  - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有 `Moves.useOn`/`hit` 與 `gameMode` 的其他呼叫端
   - **現況**
     - 底座已在，工作站類 12 個任務與 `StationTask`(箱子、睡覺)都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限，`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。
-    - 共用的動作只有放方塊 `PlaceBlock` 與開容器 `OpenBlockMenu`；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 86、階段列舉 21、手寫計時與重試欄位 106、任務的暫停與收尾覆寫 77)。
-    - `PlaceBlock` 以客戶端看到的方塊狀態當確認；`OwnershipTracker.confirmPlacement` 才是伺服器的確認，8 個呼叫端各自等它的結果。ActionLog 的確認時序仍由各任務自己寫。
-    - `TradeTask` 開交易畫面、等交易清單用的是自己的 tick 計數(數字與 `OpenMenu` 相同)，因為 `OpenMenu` 只認方塊。
-  - **待辦**
-    1. 補齊動作：挖方塊、對方塊使用、對實體使用(含開村民交易畫面)、攻擊、用物品、丟物品；放方塊改用 `OwnershipTracker` 的伺服器確認並收掉 8 個呼叫端；ActionLog 的確認時序由 `Action` 統一記錄。
-  - **完成條件** 任務會做的每一種出手都有對應的動作，確認時序只寫在 `Action`；其他領域的任務改用這些動作與步驟屬於 R98。
+    - 共用的動作有開容器 `OpenBlockMenu` 與放方塊 `PlaceBlock`。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，工作站任務、種植、照明、收割補種、隧道火把與水晶遮蔽都經它放；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
+    - 其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 86、階段列舉 21、手寫計時與重試欄位 106、任務的暫停與收尾覆寫 77)。
+  - **待辦** 剩下的出手隨 R98 各領域搬上步驟時補成動作；每種動作憑什麼算完成，在搬第一個使用者時依實際用法決定。處理完一列就刪掉。
+
+    | 出手 | 現在的呼叫端 | 還缺什麼 |
+    |---|---|---|
+    | 帶放置計畫的放方塊 | `PlaceTask`、`BlueprintPlacer` 各自等 `OwnershipTracker.confirmPlacement` | `PlaceBlock` 只會點一個面；指定點擊點、潛行、放完核對朝向與「右鍵開到容器」的處理還在任務裡 |
+    | `place_block` 工具 | `ActionTools` 直接等 `confirmPlacement` 的結果 | 工具沒有每 tick 驅動動作的地方 |
+    | 挖方塊 | `BreakTask`、`MineFinish`、`DigTunnelTask`、`HarvestTask`、`BuildTask`、`ClearAreaTask` | 連續多 tick 的出手，與 R96 的通道一起定 |
+    | 對方塊使用(不開畫面) | `PenGate`、`DoorPlacer`、`use_block` 工具 | 只有開容器的 `OpenBlockMenu`；開門、拉桿這類要等的是方塊狀態改變 |
+    | 對實體使用 | `TradeTask`(開交易畫面，自己數 tick，數字與 `OpenMenu` 相同)、`LivestockTask`、`HerdTask`、`EntityTask` | `OpenMenu` 只認方塊 |
+    | 用物品、丟物品 | `FishTask`、`EyeThrowTask`、`FarmTask`(桶與鋤) | 尚無共用寫法 |
+    | 攻擊 | `Combat`、`ShootTask`、`CrystalTask` | 屬 R99 |
+  - **完成條件** 上表清空；`OwnershipTracker.confirmPlacement` 的呼叫端只剩 `PlaceBlock`。
 
 - [ ] **R96. 身體控制**
   - **位置** `Moves` 的視角與按鍵、`UseKey`、`Inv` 的選物與換手、`Control`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`、各處的放開與清理呼叫

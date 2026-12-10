@@ -141,9 +141,9 @@ public final class BrewTask extends Task {
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand").hint(hint));
 		stand = spot;
 		placedOwn = true;
-		return Steps.mapFailure(Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.BREWING_STAND)),
-				st -> Stations.is(st, Station.BREWING_STAND), ErrorCode.NO_STATION,
-				"no brewing_stand in inventory", "could not place the brewing stand")),
+		return Steps.mapFailure(Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))
+			.unlessAlready(st -> Stations.is(st, Station.BREWING_STAND))
+			.failing(ErrorCode.NO_STATION, "no brewing_stand in inventory", "could not place the brewing stand")),
 			o -> o.kind() == Outcome.Kind.UNMET ? o.hint(hint) : o);
 	}
 

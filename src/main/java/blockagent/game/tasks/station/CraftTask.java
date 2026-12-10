@@ -220,9 +220,9 @@ public final class CraftTask extends Task {
 		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個(P3-H7)
 		tablePos = spot;
 		ownTableUsed = true;
-		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)),
-			st -> Stations.is(st, Station.CRAFTING_TABLE), ErrorCode.NO_STATION,
-			"no crafting table in inventory", "could not place the crafting table"));
+		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
+			.unlessAlready(st -> Stations.is(st, Station.CRAFTING_TABLE))
+			.failing(ErrorCode.NO_STATION, "no crafting table in inventory", "could not place the crafting table"));
 	}
 
 	/** 做一批：清掉合成格的殘留、逐格放材料、取出產物。格子編號照這時開著的畫面算，畫面中途換掉就中止。 */

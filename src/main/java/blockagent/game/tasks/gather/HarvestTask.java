@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.PlaceBlock;
 import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
 import blockagent.game.act.Moves;
@@ -16,7 +18,6 @@ import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
@@ -40,7 +41,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * harvest：收自己種的作物。耕地作物與地獄疙瘩成熟才挖、收完補種；西瓜/南瓜只採果實留藤蔓；
@@ -205,7 +205,8 @@ public final class HarvestTask extends Task {
 	/** 正在走過去撿的掉落物所在格；掉落物換格才重新尋路。 */
 	private BlockPos chasing;
 	private Block harvestedCrop;
-	private CompletableFuture<OwnershipTracker.Confirmation> replantConfirmation;
+	/** 正在補種的那一格；等伺服器回報期間留著。 */
+	private PlaceBlock replanting;
 
 	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
 		super(agent, "harvest");
@@ -341,14 +342,7 @@ public final class HarvestTask extends Task {
 				else chaseDrop(mc);
 			}
 			case REPLANT -> replant(mc);
-			case CONFIRM_REPLANT -> {
-				if (!replantConfirmation.isDone()) return;
-				BlockState confirmed = replantConfirmation.join().state();
-				replantConfirmation = null;
-				if (confirmed != null && confirmed.is(harvestedCrop)) replanted++;
-				else recordUnplanted(CANNOT_REPLANT);
-				phase = Phase.NEXT;
-			}
+			case CONFIRM_REPLANT -> confirmReplant(mc);
 			case DONE -> {
 				switch (route.leave(mc)) {
 					case RUNNING -> {
@@ -471,17 +465,24 @@ public final class HarvestTask extends Task {
 	private void replant(Minecraft mc) {
 		BlockPos c = cur();
 		Item seed = seedOf(harvestedCrop);
-		String why = null;
-		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) why = CANNOT_REPLANT;
-		else if (!Inv.selectInHand(mc, s -> s.is(seed))) why = NO_SEED;
-		else if (!Moves.useOn(mc, c.below(), Direction.UP).consumesAction()) why = CANNOT_REPLANT;
-		if (why != null) {
-			recordUnplanted(why);
+		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) {
+			recordUnplanted(CANNOT_REPLANT);
 			phase = Phase.NEXT;
 			return;
 		}
-		replantConfirmation = agent.tracker.confirmPlacement(level, c, harvestedCrop);
+		replanting = new PlaceBlock(agent.guard, agent.tracker, c, s -> s.is(seed));
 		phase = Phase.CONFIRM_REPLANT;
+		confirmReplant(mc);
+	}
+
+	/** 種回去並等伺服器回報；種不成只記下原因，不影響收割的結果。 */
+	private void confirmReplant(Minecraft mc) {
+		Outcome o = replanting.tick(mc);
+		if (o.pending()) return;
+		replanting = null;
+		if (o.ok()) replanted++;
+		else recordUnplanted(o.kind() == Outcome.Kind.UNMET ? NO_SEED : CANNOT_REPLANT);
+		phase = Phase.NEXT;
 	}
 
 	private void recordUnplanted(String reason) {

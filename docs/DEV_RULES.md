@@ -17,7 +17,7 @@
 - **會射或丟的物品查 `RangedItems`**：是不是弓、弩、三叉戟或投擲物，以及出手的彈道，在 `core/combat/RangedTable` 一種一列，由 `game/scan/RangedItems` 讀出；不在任務、反射或戰鬥裡用 `instanceof BowItem` 這類寫法判斷。
 - **工作站與容器查 `Stations`**：工作台、熔爐、釀造台、鐵砧、箱子這些對應哪些方塊、帶哪個物品去放，在 `core/world/Station` 一種一列，由 `game/scan/Stations` 讀出；「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不要再抄一份方塊清單。
 - **任務的流程用步驟寫**：新寫或改寫的任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉、tick 計數欄位、`onResume` 與 `onShiftTimers`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
-- **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。
+- **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。把背包裡的方塊放到一格用 `game/act/PlaceBlock`(它等 `OwnershipTracker` 的伺服器回報)，不自己呼叫 `OwnershipTracker.confirmPlacement`。
 - **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---

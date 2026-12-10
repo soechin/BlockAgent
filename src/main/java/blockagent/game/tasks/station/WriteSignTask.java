@@ -165,8 +165,6 @@ public final class WriteSignTask extends Task {
 
 	/** 空手對告示牌按右鍵，等這一面的編輯畫面打開。開到另一面就關掉，讓下一輪換個明顯在這一面的站位。 */
 	private final class OpenEditor extends Action {
-		private RuleGuard.Verdict blocked;
-
 		@Override
 		protected Confirm confirmation() {
 			return Confirm.MENU_OPENED;
@@ -186,15 +184,15 @@ public final class WriteSignTask extends Task {
 		}
 
 		@Override
-		protected void send(Minecraft mc) {
+		protected Outcome send(Minecraft mc) {
 			long mark = agent.guard.blockMark();
 			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
-			blocked = agent.guard.blockedAfter(mark);
+			RuleGuard.Verdict blocked = agent.guard.blockedAfter(mark);
+			return blocked == null ? Outcome.OK : Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 		}
 
 		@Override
 		protected Outcome confirm(Minecraft mc) {
-			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 			if (editorFor(mc) != null) return Outcome.OK;
 			if (!(mc.gui.screen() instanceof AbstractSignEditScreen other)) return Outcome.PENDING;
 			// 打開的是另一面(站位剛好在邊界上，伺服器看到的位置跟自己差一點)

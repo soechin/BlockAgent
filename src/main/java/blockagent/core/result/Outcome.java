@@ -1,7 +1,7 @@
 package blockagent.core.result;
 
 /**
- * 一個動作或步驟在這個 tick 的結果。還沒有結果是 {@link Kind#PENDING}；有結果時不是成功，就是五種失敗之一，
+ * 一個動作或步驟在這個 tick 的結果。還沒有結果是 {@link Kind#PENDING}；有結果時不是成功，就是六種失敗之一，
  * 並帶著要回報給 AI 的錯誤碼、原因與建議的下一步。
  */
 public record Outcome(Kind kind, ErrorCode code, String reason, String hint) {
@@ -13,6 +13,8 @@ public record Outcome(Kind kind, ErrorCode code, String reason, String hint) {
 		UNMET,
 		/** 被規矩擋下。 */
 		REFUSED,
+		/** 送出了但對方不接受：客戶端這一下沒成，或伺服器把它改回去。 */
+		REJECTED,
 		/** 送出了但期限內沒等到伺服器確認。 */
 		TIMEOUT,
 		/** 目標被別人拿走或用掉。 */
@@ -30,6 +32,10 @@ public record Outcome(Kind kind, ErrorCode code, String reason, String hint) {
 
 	public static Outcome refused(ErrorCode code, String reason) {
 		return new Outcome(Kind.REFUSED, code, reason, null);
+	}
+
+	public static Outcome rejected(ErrorCode code, String reason) {
+		return new Outcome(Kind.REJECTED, code, reason, null);
 	}
 
 	public static Outcome timeout(ErrorCode code, String reason) {

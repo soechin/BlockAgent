@@ -20,7 +20,8 @@ public abstract class Action {
 	/** 事前檢查；不是 {@link Outcome#OK} 就不送出，直接當成結果。 */
 	protected abstract Outcome check(Minecraft mc);
 
-	protected abstract void send(Minecraft mc);
+	/** 送出；回傳 {@link Outcome#OK} 表示送出去了、接著等確認，其他結果表示當下就知道不成(例如客戶端這一下沒被接受)。 */
+	protected abstract Outcome send(Minecraft mc);
 
 	/** 送出後每 tick 看一次確認來源；還沒等到回傳 {@link Outcome#PENDING}。 */
 	protected abstract Outcome confirm(Minecraft mc);
@@ -38,7 +39,8 @@ public abstract class Action {
 			if (alreadyDone(mc)) return Outcome.OK;
 			Outcome ready = check(mc);
 			if (!ready.ok()) return ready;
-			send(mc);
+			Outcome sending = send(mc);
+			if (!sending.ok()) return sending;
 			sent = true;
 			waitedTicks = 0;
 			// 送出的這個 tick 看到的是客戶端自己的預測，不算伺服器確認

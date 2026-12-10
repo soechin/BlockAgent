@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
@@ -14,7 +16,6 @@ import blockagent.game.Bari;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.TaggedBlocks;
 import blockagent.core.result.ErrorCode;
@@ -41,7 +42,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
@@ -80,7 +80,8 @@ public final class DigTunnelTask extends Task {
 	private int dugSteps;
 	private int stepsSinceTorch;
 	private int torchesPlaced;
-	private CompletableFuture<OwnershipTracker.Confirmation> torchConfirmation;
+	/** 正在插的那支火把；等伺服器回報期間留著。 */
+	private PlaceBlock placingTorch;
 	private final Set<BlockPos> missedTorches = new LinkedHashSet<>();
 
 	/** 沿途露出礦脈紀錄：key=礦種短名，value=已記錄的礦脈座標集合(去重並保留順序)。 */
@@ -125,7 +126,7 @@ public final class DigTunnelTask extends Task {
 			.put("torches_placed", torchesPlaced);
 		if (anchor != null) kv.put("pos", Fmt.pos(anchor));
 		if (!missedTorches.isEmpty()) kv.put("torch_missing", missedTorches.stream().map(Fmt::pos).collect(Collectors.joining(";")));
-		if (torchConfirmation != null) kv.put("torch_unconfirmed", Fmt.pos(anchor));
+		if (placingTorch != null) kv.put("torch_unconfirmed", Fmt.pos(anchor));
 		String ores = formatSeenOres();
 		if (!ores.isEmpty()) kv.put("ores", ores);
 		return kv.toString();
@@ -470,11 +471,16 @@ public final class DigTunnelTask extends Task {
 	}
 
 	private void tickPlaceTorch(Minecraft mc) {
-		if (torchConfirmation != null) {
-			if (!torchConfirmation.isDone()) return;
-			BlockState state = torchConfirmation.join().state();
-			torchConfirmation = null;
-			if (state != null && state.is(Blocks.TORCH)) {
+		if (placingTorch != null) {
+			Outcome o = placingTorch.tick(mc);
+			if (o.pending()) return;
+			placingTorch = null;
+			if (o.kind() == Outcome.Kind.UNMET) {
+				missTorch();
+				fail(o.hint("craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)"));
+				return;
+			}
+			if (o.ok()) {
 				torchesPlaced++;
 				stepsSinceTorch = 0;
 				phase = Phase.PLAN_STEP;
@@ -502,18 +508,10 @@ public final class DigTunnelTask extends Task {
 			missTorch();
 			return;
 		}
-		if (!Inv.selectInHandWithOffhand(mc, s -> s.is(Items.TORCH))) {
-			missTorch();
-			fail(ErrorCode.MISSING_MATERIALS,
-				"out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
-				"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
-			return;
-		}
-		if (Moves.useOn(mc, floor, Direction.UP).consumesAction()) {
-			torchConfirmation = agent.tracker.confirmPlacement(mc.level, anchor, Blocks.TORCH);
-		} else {
-			missTorch();
-		}
+		placingTorch = new PlaceBlock(agent.guard, agent.tracker, anchor, s -> s.is(Items.TORCH)).offhandToo()
+			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
+				"could not place a torch at " + Fmt.pos(anchor));
+		tickPlaceTorch(mc);
 	}
 
 	private void missTorch() {
@@ -599,7 +597,7 @@ public final class DigTunnelTask extends Task {
 	@Override
 	protected void onResume(Minecraft mc) {
 		breakingStarted = false;
-		if (phase == Phase.PLACE_TORCH && torchConfirmation != null) return;
+		if (phase == Phase.PLACE_TORCH && placingTorch != null) return;
 		Phase next = phase == Phase.PLACE_TORCH ? Phase.PLACE_TORCH : Phase.PLAN_STEP;
 		if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
 			afterReturn = next;

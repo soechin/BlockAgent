@@ -282,8 +282,9 @@ public final class SmeltTask extends Task {
 	/** 把背包裡的熔爐放到 {@link #furnace}；放不成就不再試(也不再從背包放下一座)。 */
 	private Step placeOwn() {
 		if (!placingOwn) return null;
-		Step place = Steps.perform(new PlaceBlock(agent.guard, furnace, s -> s.is(Stations.item(Station.FURNACE)),
-			st -> Stations.is(st, Station.FURNACE), ErrorCode.NO_STATION, "no furnace in inventory", "could not place the furnace"));
+		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, furnace, s -> s.is(Stations.item(Station.FURNACE)))
+			.unlessAlready(st -> Stations.is(st, Station.FURNACE))
+			.failing(ErrorCode.NO_STATION, "no furnace in inventory", "could not place the furnace"));
 		return Steps.seq(
 			Steps.mapFailure(place, failure -> {
 				if (failure.kind() != Outcome.Kind.UNMET) skipped.add("from_inventory place_failed");

@@ -1,6 +1,8 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
@@ -12,14 +14,12 @@ import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.LightScan;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.tools.Tools;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -29,7 +29,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * light_area：在範圍內一盞一盞放火把或燈籠，直到沒有能補的生怪點。每盞放下後等客戶端光照算完再重新掃描，
@@ -72,7 +71,8 @@ public final class LightAreaTask extends Task {
 	private int placed;
 	private int waitTicks;
 	private boolean steppedAside;
-	private CompletableFuture<OwnershipTracker.Confirmation> confirm;
+	/** 正在放的那一格；等伺服器回報期間留著。 */
+	private PlaceBlock placing;
 
 	public LightAreaTask(Agent agent, ClientLevel level, BlockPos min, BlockPos max, Item item, int estimate) {
 		super(agent, "light_area");
@@ -147,16 +147,7 @@ public final class LightAreaTask extends Task {
 					else skip(UNREACHABLE);
 				}
 			}
-			case CONFIRM -> {
-				if (!confirm.isDone()) return;
-				BlockState st = confirm.join().state();
-				if (st != null && st.is(block)) {
-					placed++;
-					markProgress();
-					phase = Phase.SETTLE;
-					waitTicks = 0;
-				} else skip(NOT_PLACED);
-			}
+			case CONFIRM -> place();
 			case SETTLE -> {
 				if (level.getBrightness(LightLayer.BLOCK, target) >= emission || ++waitTicks > LIGHT_SETTLE_MAX_TICKS) phase = Phase.PLAN;
 			}
@@ -207,17 +198,26 @@ public final class LightAreaTask extends Task {
 			waitTicks = 0;
 			return;
 		}
-		if (!Inv.selectInHandWithOffhand(mc, s -> s.is(item))) {
-			phase = Phase.PLAN;
-			return;
-		}
-		long mark = agent.guard.blockMark();
-		if (!Moves.useOn(mc, target.below(), Direction.UP).consumesAction()) {
-			skip(agent.guard.blockedAfter(mark) != null ? LightScan.PROTECTED : NOT_PLACED);
-			return;
-		}
-		confirm = agent.tracker.confirmPlacement(level, target, block);
+		placing = new PlaceBlock(agent.guard, agent.tracker, target, s -> s.is(item)).offhandToo();
 		phase = Phase.CONFIRM;
+		place();
+	}
+
+	/** 放下去並等伺服器回報：手上沒有了就回去重新規劃(由它收尾)，其他放不成的原因記下來換下一格。 */
+	private void place() {
+		Outcome o = placing.tick(Minecraft.getInstance());
+		if (o.pending()) return;
+		placing = null;
+		if (o.ok()) {
+			placed++;
+			markProgress();
+			phase = Phase.SETTLE;
+			waitTicks = 0;
+		} else if (o.kind() == Outcome.Kind.UNMET) {
+			phase = Phase.PLAN;
+		} else {
+			skip(o.kind() == Outcome.Kind.REFUSED ? LightScan.PROTECTED : NOT_PLACED);
+		}
 	}
 
 	/** 結案：回報放了幾盞，以及重新掃描後還剩哪些生怪點、為什麼沒補。 */

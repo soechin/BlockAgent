@@ -46,6 +46,10 @@ public final class OwnershipTracker {
 	private record Placement(ClientLevel level, long sentTick, Block expected, CompletableFuture<Confirmation> result) {
 	}
 
+	/** 最近一次自己放出方塊的那一下：哪一格、客戶端預測放出什麼、哪個 tick。 */
+	private record Attempt(BlockPos pos, Block block, long tick) {
+	}
+
 	private record AckWait(ClientLevel level, int sequence, long sentTick, CompletableFuture<Boolean> result) {
 	}
 
@@ -56,6 +60,7 @@ public final class OwnershipTracker {
 	private final Agent agent;
 	private final Map<Key, Long> selfCaused = new HashMap<>();
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
+	private Attempt lastAttempt;
 	private final List<AckWait> ackWaits = new ArrayList<>();
 	private final Map<BlockPos, CommandChange> commandChanges = new HashMap<>();
 	private boolean wasDead;
@@ -83,6 +88,7 @@ public final class OwnershipTracker {
 	public void onPlaceAttempt(BlockPos pos, BlockState expected, boolean pathScaffold) {
 		String dim = RuleGuard.currentDim();
 		expect(dim, pos, expected, pathScaffold);
+		lastAttempt = new Attempt(pos.immutable(), expected.getBlock(), now());
 		BlockPos second = RuleGuard.companionCell(expected, pos);
 		if (second != null) expect(dim, second, expected, pathScaffold);
 		agent.tasks.onSelfPlaced(pos.immutable(), expected);
@@ -104,6 +110,16 @@ public final class OwnershipTracker {
 		var result = new CompletableFuture<Confirmation>();
 		placements.put(pos.immutable(), new Placement(level, now(), expected, result));
 		return result;
+	}
+
+	/**
+	 * 這個 tick 剛按下去的右鍵如果在 {@code pos} 放出了方塊，等伺服器回報這一格是不是客戶端預測的那種方塊；
+	 * 那一下沒有在這一格放出東西(例如打開了旁邊的容器)回傳 null。
+	 */
+	public CompletableFuture<Confirmation> confirmAttempt(ClientLevel level, BlockPos pos) {
+		Attempt a = lastAttempt;
+		if (a == null || a.tick() != now() || !a.pos().equals(pos)) return null;
+		return confirmPlacement(level, pos, a.block());
 	}
 
 	public CompletableFuture<Confirmation> confirmBlockUpdate(ClientLevel level, BlockPos pos) {

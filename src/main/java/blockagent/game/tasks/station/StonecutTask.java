@@ -102,9 +102,9 @@ public final class StonecutTask extends Task {
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter"));
 		cutter = spot;
 		placedOwn = true;
-		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.STONECUTTER)),
-			st -> Stations.is(st, Station.STONECUTTER), ErrorCode.NO_STATION,
-			"no stonecutter in inventory", "could not place the stonecutter"));
+		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.STONECUTTER)))
+			.unlessAlready(st -> Stations.is(st, Station.STONECUTTER))
+			.failing(ErrorCode.NO_STATION, "no stonecutter in inventory", "could not place the stonecutter"));
 	}
 
 	/** 下一批：確保畫面開著，先把被打斷前取出的那一批對完帳，再切一批。切夠了或停下來了就回傳 null。 */

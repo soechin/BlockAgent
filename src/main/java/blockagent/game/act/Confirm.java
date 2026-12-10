@@ -1,9 +1,14 @@
 package blockagent.game.act;
 
+import blockagent.core.OwnershipLedger;
+
 /** 送出一個動作後，憑什麼認定伺服器收到了、最多等幾個 tick。全專案的確認期限都列在這裡。 */
 public enum Confirm {
-	/** 放方塊：那一格出現預期的方塊。伺服器駁回時 1–2 tick 內就會改回去，20 tick(1 秒)還沒出現就是沒放成。 */
-	BLOCK_PLACED(20),
+	/**
+	 * 放方塊：伺服器回報那一格的方塊。等多久由 {@code OwnershipLedger.CONFIRM_TICKS} 決定(到期時 {@code OwnershipTracker}
+	 * 會以 timeout 結案)，這裡多留 2 tick 只是保底，不另訂一個期限。
+	 */
+	BLOCK_PLACED(OwnershipLedger.CONFIRM_TICKS + 2),
 	/** 對方塊按右鍵開容器：客戶端換成預期的畫面。開畫面的封包通常下一個 tick 就到，20 tick 沒到就再按一次。 */
 	MENU_OPENED(20),
 	/** 剛開的畫面收到伺服器送來的內容(狀態編號不再是 0)。超過 40 tick(2 秒)就照畫面上現有的內容做。 */

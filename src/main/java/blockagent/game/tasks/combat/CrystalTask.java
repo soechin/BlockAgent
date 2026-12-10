@@ -1,6 +1,8 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
@@ -13,7 +15,6 @@ import blockagent.game.build.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.core.result.ErrorCode;
@@ -40,7 +41,6 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * 近戰打終界水晶(attack target=end_crystal，docs/SPEC.md §4)：水晶一打就爆炸，在打得到的範圍內挑站位，
@@ -73,8 +73,6 @@ public final class CrystalTask extends Task {
 	private static final int MAX_REPLANS = 3;
 	/** 走不過去多久放棄(同 GatewayTask)。 */
 	private static final int IDLE_TICKS = 100;
-	/** 放擋塊後等伺服器確認的上限(tick)：多人伺服器延遲 1 秒內都等得到(同 StonecutTask 放切石機)。 */
-	private static final int PLACE_TICKS = 20;
 	/** 打下去後等水晶消失的上限(tick)：攻擊封包、爆炸、移除實體來回一趟(同上)。 */
 	private static final int BREAK_TICKS = 20;
 	/** 水晶消失後再等幾 tick 讀血量：扣血的封包跟在移除實體之後，同一 tick 或下一 tick 就到(經驗值，多留幾 tick)。 */
@@ -86,7 +84,8 @@ public final class CrystalTask extends Task {
 	private Phase phase = Phase.WALK;
 	private CrystalCover.Option option;
 	private Item block;
-	private CompletableFuture<OwnershipTracker.Confirmation> confirm;
+	/** 正在放的遮蔽方塊；等伺服器回報期間留著。 */
+	private PlaceBlock placing;
 	private long phaseTick;
 	private int idleTicks;
 	private boolean placed;
@@ -311,37 +310,26 @@ public final class CrystalTask extends Task {
 			enter(Phase.PLAN);
 			return;
 		}
-		if (!Inv.selectInHandWithOffhand(mc, s -> s.is(block))) {
-			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand");
-			return;
-		}
-		long mark = agent.guard.blockMark();
-		var r = Moves.useOn(mc, cover.relative(support), support.getOpposite());
-		var blocked = agent.guard.blockedAfter(mark);
-		if (blocked != null) {
-			fail(blocked.code(), blocked.reason(), blocked.hint());
-			return;
-		}
-		if (!r.consumesAction()) {
-			fail(ErrorCode.INVALID_ARGUMENT, "could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
-			return;
-		}
-		confirm = agent.tracker.confirmPlacement(mc.level, cover, ((BlockItem) block).getBlock());
+		placing = new PlaceBlock(agent.guard, agent.tracker, cover, s -> s.is(block)).offhandToo()
+			.against(cover.relative(support), support.getOpposite())
+			.failing(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand",
+				"could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
 		enter(Phase.CONFIRM);
+		confirm(mc);
 	}
 
 	private void confirm(Minecraft mc) {
-		if (confirm.isDone()) {
-			BlockState st = confirm.join().state();
-			if (st == null || st.getCollisionShape(mc.level, pos(option.cover())).isEmpty()) {
-				fail(ErrorCode.INVALID_ARGUMENT, "the block at " + Fmt.pos(pos(option.cover())) + " was not placed");
-				return;
-			}
+		Outcome o = placing.tick(mc);
+		if (o.pending()) return;
+		placing = null;
+		if (o.kind() == Outcome.Kind.TIMEOUT) {
+			fail(ErrorCode.TIMEOUT, "no server confirmation for the block at " + Fmt.pos(pos(option.cover())));
+		} else if (o.failed()) {
+			fail(o);
+		} else {
 			placed = true;
 			markProgress();
 			enter(Phase.HIT);
-		} else if (agent.tick() - phaseTick > PLACE_TICKS) {
-			fail(ErrorCode.TIMEOUT, "no server confirmation for the block at " + Fmt.pos(pos(option.cover())));
 		}
 	}
 

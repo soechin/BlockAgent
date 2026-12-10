@@ -1,6 +1,9 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.Fmt;
 import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
 import blockagent.game.act.Moves;
@@ -11,14 +14,12 @@ import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.tools.Tools;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -26,7 +27,6 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * plant：在範圍內批次種不需要耕地的植物(樹苗、甘蔗、竹子、地獄疙瘩、甜莓、仙人掌)。
@@ -116,7 +116,8 @@ public final class PlantTask extends Task {
 	private int planted;
 	private int waitTicks;
 	private boolean steppedAside;
-	private CompletableFuture<OwnershipTracker.Confirmation> confirm;
+	/** 正在放的那一格；等伺服器回報期間留著。 */
+	private PlaceBlock placing;
 
 	public PlantTask(Agent agent, ClientLevel level, Item item, List<BlockPos> cells) {
 		super(agent, "plant");
@@ -198,15 +199,7 @@ public final class PlantTask extends Task {
 					else skip(UNREACHABLE);
 				}
 			}
-			case CONFIRM -> {
-				if (!confirm.isDone()) return;
-				BlockState st = confirm.join().state();
-				if (st != null && st.is(block)) {
-					planted++;
-					markProgress();
-					phase = Phase.NEXT;
-				} else skip(NOT_PLANTED);
-			}
+			case CONFIRM -> place(mc);
 			case DONE -> {
 				Kv kv = Kv.of().putIf(!skipped.isEmpty(), "skipped", skipped.size());
 				PlantLayout.reasons(skipped).forEach(kv::put);
@@ -235,17 +228,26 @@ public final class PlantTask extends Task {
 			waitTicks = 0;
 			return;
 		}
-		if (!Inv.selectInHand(mc, s -> s.is(item))) {
-			fail(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(item));
-			return;
-		}
-		long mark = agent.guard.blockMark();
-		if (!Moves.useOn(mc, cell.below(), Direction.UP).consumesAction()) {
-			skip(agent.guard.blockedAfter(mark) != null ? PROTECTED : NOT_PLANTED);
-			return;
-		}
-		confirm = agent.tracker.confirmPlacement(level, cell, block);
+		placing = new PlaceBlock(agent.guard, agent.tracker, cell, s -> s.is(item))
+			.failing(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(item), "could not plant at " + Fmt.pos(cell));
 		phase = Phase.CONFIRM;
+		place(mc);
+	}
+
+	/** 種下去並等伺服器回報：種子用完就結束任務，其他種不成的原因記下來換下一格。 */
+	private void place(Minecraft mc) {
+		Outcome o = placing.tick(mc);
+		if (o.pending()) return;
+		placing = null;
+		if (o.ok()) {
+			planted++;
+			markProgress();
+			phase = Phase.NEXT;
+		} else if (o.kind() == Outcome.Kind.UNMET) {
+			fail(o);
+		} else {
+			skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PLANTED);
+		}
 	}
 
 	@Override

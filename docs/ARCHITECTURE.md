@@ -88,6 +88,7 @@ flowchart TD
 | 生存決策 | `core/Survival`；讀世界 `game/scan/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
 | 動作送出後憑什麼算完成、最多等多久 | `game/act/Confirm`(一種確認一列)；檢查、送出、等確認、結果四段在 `game/act/Action` | `Confirm.java` |
+| 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
 純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，帶結果的動作在 `game/act/`，可組合的步驟在 `game/step/`，任務與其他決策依領域分置於 `game/`(`tools/`、`build/`、`world/`、`combat/`、`reflex/`、`tasks/`)。

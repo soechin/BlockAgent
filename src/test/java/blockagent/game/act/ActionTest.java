@@ -17,6 +17,7 @@ class ActionTest {
 	private static final class Fake extends Action {
 		boolean done;
 		Outcome ready = Outcome.OK;
+		Outcome sending = Outcome.OK;
 		int sent;
 
 		@Override
@@ -35,8 +36,9 @@ class ActionTest {
 		}
 
 		@Override
-		protected void send(Minecraft mc) {
+		protected Outcome send(Minecraft mc) {
 			sent++;
+			return sending;
 		}
 
 		@Override
@@ -64,6 +66,18 @@ class ActionTest {
 		a.ready = UNMET;
 		assertSame(UNMET, a.tick(null));
 		assertEquals(0, a.sent);
+	}
+
+	@Test
+	void sendThatIsNotAcceptedEndsAtOnce() {
+		Fake a = new Fake();
+		a.sending = UNMET;
+
+		assertSame(UNMET, a.tick(null), "當下就知道沒送成，不必等到期限");
+
+		a.sending = Outcome.OK;
+		assertTrue(a.tick(null).pending(), "沒送成的那一次不算送出，下一次從頭來");
+		assertEquals(2, a.sent);
 	}
 
 	@Test

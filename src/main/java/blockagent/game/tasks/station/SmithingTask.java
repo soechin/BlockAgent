@@ -107,9 +107,9 @@ public final class SmithingTask extends Task {
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table"));
 		table = spot;
 		placedOwn = true;
-		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)),
-			st -> Stations.is(st, Station.SMITHING_TABLE), ErrorCode.NO_STATION,
-			"no smithing_table in inventory", "could not place the smithing table"));
+		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))
+			.unlessAlready(st -> Stations.is(st, Station.SMITHING_TABLE))
+			.failing(ErrorCode.NO_STATION, "no smithing_table in inventory", "could not place the smithing table"));
 	}
 
 	private Step useTable() {
