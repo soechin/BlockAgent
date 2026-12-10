@@ -1,0 +1,313 @@
+package blockagent.game.step;
+
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Action;
+import net.minecraft.client.Minecraft;
+
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+
+/** 把步驟組起來的方法。 */
+public final class Steps {
+	/** {@link #loop} 在同一個 tick 內最多連做幾輪；超過就留到下一個 tick，免得每輪都瞬間完成時卡死客戶端執行緒。 */
+	static final int MAX_ROUNDS_PER_TICK = 32;
+
+	private Steps() {
+	}
+
+	/** 做一件當下就做完的事。 */
+	public static Step run(Consumer<Minecraft> action) {
+		return mc -> {
+			action.accept(mc);
+			return Outcome.OK;
+		};
+	}
+
+	/** 直接以 {@code outcome} 作為結果。 */
+	public static Step result(Outcome outcome) {
+		return _ -> outcome;
+	}
+
+	/** 依序做完每一步；前一步做完的同一個 tick 就接著做下一步，任何一步失敗就整個失敗。 */
+	public static Step seq(Step... steps) {
+		return new Sequence(List.of(steps));
+	}
+
+	/** 輪到它時才決定要做什麼(那時才知道世界的狀態)；回傳 null 表示沒事要做。 */
+	public static Step defer(Supplier<Step> make) {
+		return new Deferred(make);
+	}
+
+	/** 一輪一輪做：每輪開始時問 {@code next} 這一輪要做什麼，回傳 null 表示全部做完。 */
+	public static Step loop(Supplier<Step> next) {
+		return new Loop(next);
+	}
+
+	/** 執行一個動作並等它的結果。 */
+	public static Step perform(Action action) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				Outcome o = action.tick(mc);
+				if (!o.pending()) action.reset();
+				return o;
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				action.reset();
+			}
+		};
+	}
+
+	/** 逾時就重做，最多做 {@code attempts} 次；其他失敗(被規矩擋下、前提不成立)不重試。 */
+	public static Step retry(int attempts, Supplier<Step> make) {
+		return new Retry(attempts, make);
+	}
+
+	/** {@code body} 進行期間每 tick 先確認 {@code holds} 仍然成立(例如畫面還開著)；不成立就以它回傳的結果失敗。 */
+	public static Step guard(Function<Minecraft, Outcome> holds, Step body) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				Outcome o = holds.apply(mc);
+				return o.ok() ? body.tick(mc) : o;
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				body.release(mc);
+			}
+
+			@Override
+			public boolean moving() {
+				return body.moving();
+			}
+		};
+	}
+
+	/** {@code body} 必須在 {@code ticks} 個 tick 內做完，否則以 {@code late} 的結果失敗。 */
+	public static Step within(int ticks, Step body, Function<Minecraft, Outcome> late) {
+		return new Deadline(ticks, body, late);
+	}
+
+	/** 失敗時改寫結果(換成這個任務要回報的錯誤碼與原因)。 */
+	public static Step mapFailure(Step body, UnaryOperator<Outcome> rewrite) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				Outcome o = body.tick(mc);
+				return o.failed() ? rewrite.apply(o) : o;
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				body.release(mc);
+			}
+
+			@Override
+			public boolean moving() {
+				return body.moving();
+			}
+		};
+	}
+
+	/** {@code body} 被放棄時多做一件事(例如把已經到手的東西先記帳)。 */
+	public static Step onRelease(Step body, Consumer<Minecraft> hook) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				return body.tick(mc);
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				hook.accept(mc);
+				body.release(mc);
+			}
+
+			@Override
+			public boolean moving() {
+				return body.moving();
+			}
+		};
+	}
+
+	private static final class Sequence implements Step {
+		private final List<Step> steps;
+		private int index;
+
+		Sequence(List<Step> steps) {
+			this.steps = steps;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			while (index < steps.size()) {
+				Outcome o = steps.get(index).tick(mc);
+				if (o.pending()) return o;
+				if (!o.ok()) {
+					index = 0;
+					return o;
+				}
+				index++;
+			}
+			index = 0;
+			return Outcome.OK;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			if (index < steps.size()) steps.get(index).release(mc);
+			index = 0;
+		}
+
+		@Override
+		public boolean moving() {
+			return index < steps.size() && steps.get(index).moving();
+		}
+	}
+
+	private static final class Deferred implements Step {
+		private final Supplier<Step> make;
+		private Step made;
+
+		Deferred(Supplier<Step> make) {
+			this.make = make;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (made == null) made = make.get();
+			if (made == null) return Outcome.OK;
+			Outcome o = made.tick(mc);
+			if (!o.pending()) made = null;
+			return o;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			if (made != null) made.release(mc);
+			made = null;
+		}
+
+		@Override
+		public boolean moving() {
+			return made != null && made.moving();
+		}
+	}
+
+	private static final class Loop implements Step {
+		private final Supplier<Step> next;
+		private Step round;
+
+		Loop(Supplier<Step> next) {
+			this.next = next;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			for (int rounds = 0; rounds < MAX_ROUNDS_PER_TICK; rounds++) {
+				if (round == null) round = next.get();
+				if (round == null) return Outcome.OK;
+				Outcome o = round.tick(mc);
+				if (o.pending()) return o;
+				round = null;
+				if (!o.ok()) return o;
+			}
+			return Outcome.PENDING;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			if (round != null) round.release(mc);
+			round = null;
+		}
+
+		@Override
+		public boolean moving() {
+			return round != null && round.moving();
+		}
+	}
+
+	private static final class Retry implements Step {
+		private final int attempts;
+		private final Supplier<Step> make;
+		private Step attempt;
+		private int used;
+
+		Retry(int attempts, Supplier<Step> make) {
+			this.attempts = attempts;
+			this.make = make;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			while (true) {
+				if (attempt == null) {
+					attempt = make.get();
+					used++;
+				}
+				Outcome o = attempt.tick(mc);
+				if (o.pending()) return o;
+				attempt = null;
+				if (o.kind() != Outcome.Kind.TIMEOUT || used >= attempts) {
+					used = 0;
+					return o;
+				}
+			}
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			if (attempt != null) attempt.release(mc);
+			attempt = null;
+			used = 0;
+		}
+
+		@Override
+		public boolean moving() {
+			return attempt != null && attempt.moving();
+		}
+	}
+
+	private static final class Deadline implements Step {
+		private final int limit;
+		private final Step body;
+		private final Function<Minecraft, Outcome> late;
+		private int elapsed;
+
+		Deadline(int limit, Step body, Function<Minecraft, Outcome> late) {
+			this.limit = limit;
+			this.body = body;
+			this.late = late;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			Outcome o = body.tick(mc);
+			if (!o.pending()) {
+				elapsed = 0;
+				return o;
+			}
+			if (++elapsed < limit) return o;
+			elapsed = 0;
+			body.release(mc);
+			return late.apply(mc);
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			body.release(mc);
+			elapsed = 0;
+		}
+
+		@Override
+		public boolean moving() {
+			return body.moving();
+		}
+	}
+}

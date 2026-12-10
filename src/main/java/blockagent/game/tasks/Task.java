@@ -6,6 +6,9 @@ import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.StepHost;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -19,7 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * 背景任務(docs/SPEC.md S4.3)。所有方法都在 client thread 執行。
  * 任務中途被擋下或失敗時直接結束，並說明做到哪裡、為什麼停(S4.5)，不會自己換方法。
  */
-public abstract class Task {
+public abstract class Task implements StepHost {
 	public enum Status {RUNNING, DONE, FAILED, CANCELLED}
 
 	public final Agent agent;
@@ -50,6 +53,8 @@ public abstract class Task {
 	/** 開始時所在的維度；跨維度後不是 {@link #crossesDimensions()} 的任務會被結束。 */
 	net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startDim;
 	private baritone.api.pathing.goals.Goal lastGoal;
+	/** 用步驟寫成的任務的整個流程({@link #flow})；直接覆寫 {@link #tick} 的任務沒有。 */
+	private Step steps;
 
 	protected Task(Agent agent, String name) {
 		this.agent = agent;
@@ -106,10 +111,36 @@ public abstract class Task {
 	protected void start(Minecraft mc) {
 	}
 
-	protected abstract void tick(Minecraft mc);
+	/**
+	 * 用步驟寫成的任務在這裡描述整個流程，只在第一次 tick 時建立一次。
+	 * 反射接手時所有步驟被放棄，恢復後從第一步重新走：做到哪裡記在任務的欄位上，步驟每次照當下的狀態決定要做什麼。
+	 * 這種任務不覆寫 {@link #tick}、{@link #onStop}、{@link #onResume} 與 {@link #moves}。
+	 */
+	protected Step flow(Minecraft mc) {
+		throw new IllegalStateException(name + " defines neither tick nor flow");
+	}
+
+	/** {@link #flow} 的步驟全部做完時給 AI 的結果 KV。 */
+	protected String result(Minecraft mc) {
+		return "";
+	}
+
+	/** {@link #flow} 的步驟被放棄後收拾畫面上的東西(歸還游標、關掉自己開的容器)。 */
+	protected void tidy(Minecraft mc) {
+	}
+
+	protected void tick(Minecraft mc) {
+		if (steps == null) steps = flow(mc);
+		Outcome o = steps.tick(mc);
+		if (o.pending()) return;
+		if (o.ok()) done(result(mc));
+		else fail(o);
+	}
 
 	/** 被取消或被反射打斷時：停下 Baritone、關掉容器等。 */
 	protected void onStop(Minecraft mc) {
+		if (steps != null) steps.release(mc);
+		tidy(mc);
 	}
 
 	/** 反射暫時接手時(自衛、進食)；結束後 onResume 接著做。 */
@@ -119,7 +150,7 @@ public abstract class Task {
 
 	/** 恢復時：如果任務還在走路，重新設定剛才的目標(反射會清掉 Baritone 的目標)。 */
 	protected void onResume(Minecraft mc) {
-		if (lastGoal != null && moves()) path(lastGoal);
+		if (steps == null && lastGoal != null && moves()) path(lastGoal);
 	}
 
 	/** 用 Baritone 走到某處，並記住目標(恢復時會用到)。 */
@@ -128,9 +159,24 @@ public abstract class Task {
 		Bari.path(goal);
 	}
 
+	@Override
+	public final void walkNextTo(BlockPos pos) {
+		path(new baritone.api.pathing.goals.GoalGetToBlock(pos));
+	}
+
+	@Override
+	public final void haltWalk() {
+		Bari.stopAll();
+	}
+
+	@Override
+	public final boolean walkActive() {
+		return Bari.busy();
+	}
+
 	/** 有移動的任務才需要脫困反射(S9.1 unstuck)。 */
 	public boolean moves() {
-		return false;
+		return steps != null && steps.moving();
 	}
 
 	/** 此任務的卡住門檻類別(預設走路 10 秒；施工與挖掘類覆寫為 {@link blockagent.core.StuckPolicy.Category#WORK})。 */
@@ -311,12 +357,17 @@ public abstract class Task {
 		failReason = reason;
 	}
 
+	/** 以步驟或動作的失敗結果結束任務。 */
+	protected final void fail(Outcome failure) {
+		fail(failure.code(), failure.reason(), failure.hint());
+	}
+
 	/**
 	 * 打不開工作台、熔爐、箱子時：最近 3 秒內有動作被規矩擋下，就照實回報那個原因，
 	 * 不要讓 AI 誤以為是方塊本身的問題(2026-11-22 試玩：被擋下卻回報 NO_STATION「打不開」)。
 	 */
 	protected final void failToOpen(String reason) {
-		var v = agent.guard.blockedSince(agent.tick() - 60);
+		var v = agent.guard.blockedWithin(60);
 		if (v != null) fail(v.code(), reason + "; blocked by a rule: " + v.reason());
 		else fail(ErrorCode.NO_STATION, reason);
 	}
@@ -328,6 +379,7 @@ public abstract class Task {
 	}
 
 	/** 切換新的走路目標或完成一次交戰打擊時重設接近目標的最短距離。 */
+	@Override
 	public final void resetApproach() {
 		approachBestDist = Double.POSITIVE_INFINITY;
 	}
@@ -353,6 +405,7 @@ public abstract class Task {
 	}
 
 	/** {@link #trackApproach(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)} 的方塊座標簡寫。 */
+	@Override
 	public final void trackApproach(Minecraft mc, BlockPos target) {
 		if (mc.player != null && target != null) {
 			trackApproach(mc.player.position(), net.minecraft.world.phys.Vec3.atCenterOf(target));
@@ -424,7 +477,8 @@ public abstract class Task {
 		onShiftTimers(pausedTicks);
 	}
 
-	protected final void markOpenedContainer(boolean v) {
+	@Override
+	public final void markOpenedContainer(boolean v) {
 		openedContainer = v;
 	}
 }

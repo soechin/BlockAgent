@@ -1,0 +1,90 @@
+package blockagent.game.act;
+
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import net.minecraft.client.Minecraft;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 動作的四段：事前檢查、送出、等確認、結果。 */
+class ActionTest {
+	private static final Outcome UNMET = Outcome.unmet(ErrorCode.MISSING_MATERIALS, "nothing to place");
+	private static final Outcome EXPIRED = Outcome.timeout(ErrorCode.TIMEOUT, "no answer");
+
+	private static final class Fake extends Action {
+		boolean done;
+		Outcome ready = Outcome.OK;
+		int sent;
+
+		@Override
+		protected Confirm confirmation() {
+			return Confirm.RESULT_SLOT;
+		}
+
+		@Override
+		protected boolean alreadyDone(Minecraft mc) {
+			return done;
+		}
+
+		@Override
+		protected Outcome check(Minecraft mc) {
+			return ready;
+		}
+
+		@Override
+		protected void send(Minecraft mc) {
+			sent++;
+		}
+
+		@Override
+		protected Outcome confirm(Minecraft mc) {
+			return done ? Outcome.OK : Outcome.PENDING;
+		}
+
+		@Override
+		protected Outcome expired(Minecraft mc) {
+			return EXPIRED;
+		}
+	}
+
+	@Test
+	void skipsSendingWhenTheResultAlreadyHolds() {
+		Fake a = new Fake();
+		a.done = true;
+		assertTrue(a.tick(null).ok());
+		assertEquals(0, a.sent);
+	}
+
+	@Test
+	void failedCheckSendsNothing() {
+		Fake a = new Fake();
+		a.ready = UNMET;
+		assertSame(UNMET, a.tick(null));
+		assertEquals(0, a.sent);
+	}
+
+	@Test
+	void confirmsOnALaterTickThanTheSend() {
+		Fake a = new Fake();
+		assertTrue(a.tick(null).pending(), "送出的那個 tick 不算確認");
+		assertEquals(1, a.sent);
+		assertTrue(a.tick(null).pending());
+		a.done = true;
+		assertTrue(a.tick(null).ok());
+		assertEquals(1, a.sent);
+	}
+
+	@Test
+	void expiresAtTheConfirmationDeadlineAndCanBeSentAgain() {
+		Fake a = new Fake();
+		a.tick(null);
+		for (int i = 1; i < Confirm.RESULT_SLOT.ticks(); i++) assertTrue(a.tick(null).pending());
+		assertSame(EXPIRED, a.tick(null));
+		a.reset();
+		a.tick(null);
+		assertEquals(2, a.sent);
+	}
+}

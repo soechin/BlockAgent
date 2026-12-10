@@ -1,0 +1,27 @@
+package blockagent.game.act;
+
+/** 送出一個動作後，憑什麼認定伺服器收到了、最多等幾個 tick。全專案的確認期限都列在這裡。 */
+public enum Confirm {
+	/** 放方塊：那一格出現預期的方塊。伺服器駁回時 1–2 tick 內就會改回去，20 tick(1 秒)還沒出現就是沒放成。 */
+	BLOCK_PLACED(20),
+	/** 對方塊按右鍵開容器：客戶端換成預期的畫面。開畫面的封包通常下一個 tick 就到，20 tick 沒到就再按一次。 */
+	MENU_OPENED(20),
+	/** 剛開的畫面收到伺服器送來的內容(狀態編號不再是 0)。超過 40 tick(2 秒)就照畫面上現有的內容做。 */
+	MENU_CONTENT(40),
+	/** 點了格子以後游標清空、狀態編號不再變動。20 tick(1 秒)還沒靜下來就主動把游標上的東西放回背包。 */
+	MENU_QUIET(20),
+	/** 合成格、切石機這類畫面算出結果格。客戶端自己就會算，5 tick 還沒出現就是配方不成立。 */
+	RESULT_SLOT(5),
+	/** Shift 點擊把整疊移走：狀態編號變了。一次移走幾個由伺服器決定，最多等 40 tick(2 秒)再照背包實際數量結算。 */
+	QUICK_MOVE(40);
+
+	private final int ticks;
+
+	Confirm(int ticks) {
+		this.ticks = ticks;
+	}
+
+	public int ticks() {
+		return ticks;
+	}
+}

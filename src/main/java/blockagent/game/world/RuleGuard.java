@@ -635,6 +635,11 @@ public final class RuleGuard {
 		return v != null && lastBlockedTick >= sinceTick ? v : null;
 	}
 
+	/** 最近 {@code ticks} 個 tick 內最近一次被擋下的判定；沒有就回傳 null。 */
+	public Verdict blockedWithin(int ticks) {
+		return blockedSince(agent.tick() - ticks);
+	}
+
 	private volatile long lastBuildBlockedLogTick = -1;
 
 	public static boolean shouldLogBuildBlocked(long now, long lastTick) {

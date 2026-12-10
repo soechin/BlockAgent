@@ -1,0 +1,203 @@
+package blockagent.game.step;
+
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 步驟組合器的行為：推進、失敗、被放棄後重來、計時。這些步驟都不碰 {@code Minecraft}，直接傳 null。 */
+class StepsTest {
+	private static final Outcome TIMED_OUT = Outcome.timeout(ErrorCode.TIMEOUT, "late");
+	private static final Outcome REFUSED = Outcome.refused(ErrorCode.RULE_PROTECTED_BLOCK, "no");
+
+	/** 要 tick 幾次才完成的步驟，並記下被 tick 與被放棄的次數。 */
+	private static final class Counted implements Step {
+		private final int ticksNeeded;
+		private final Outcome end;
+		private int ticked;
+		private int total;
+		private int released;
+
+		Counted(int ticksNeeded, Outcome end) {
+			this.ticksNeeded = ticksNeeded;
+			this.end = end;
+		}
+
+		@Override
+		public Outcome tick(net.minecraft.client.Minecraft mc) {
+			total++;
+			if (++ticked < ticksNeeded) return Outcome.PENDING;
+			ticked = 0;
+			return end;
+		}
+
+		@Override
+		public void release(net.minecraft.client.Minecraft mc) {
+			released++;
+			ticked = 0;
+		}
+	}
+
+	@Test
+	void sequenceAdvancesWithinTheSameTick() {
+		List<String> log = new ArrayList<>();
+		Step s = Steps.seq(Steps.run(_ -> log.add("a")), Steps.run(_ -> log.add("b")), new Counted(2, Outcome.OK), Steps.run(_ -> log.add("c")));
+		assertTrue(s.tick(null).pending());
+		assertEquals(List.of("a", "b"), log);
+		assertTrue(s.tick(null).ok());
+		assertEquals(List.of("a", "b", "c"), log);
+	}
+
+	@Test
+	void sequenceStopsAtTheFirstFailure() {
+		List<String> log = new ArrayList<>();
+		Step s = Steps.seq(Steps.run(_ -> log.add("a")), Steps.result(REFUSED), Steps.run(_ -> log.add("never")));
+		assertSame(REFUSED, s.tick(null));
+		assertEquals(List.of("a"), log);
+	}
+
+	@Test
+	void releasedSequenceStartsOver() {
+		List<String> log = new ArrayList<>();
+		Counted slow = new Counted(3, Outcome.OK);
+		Step s = Steps.seq(Steps.run(_ -> log.add("a")), slow);
+		s.tick(null);
+		s.release(null);
+		assertEquals(1, slow.released);
+		s.tick(null);
+		assertEquals(List.of("a", "a"), log, "被放棄後要從第一步重做");
+	}
+
+	@Test
+	void deferBuildsWhenReachedAndRebuildsAfterRelease() {
+		int[] built = {0};
+		Step s = Steps.seq(Steps.run(_ -> { }), Steps.defer(() -> {
+			built[0]++;
+			return new Counted(2, Outcome.OK);
+		}));
+		assertEquals(0, built[0]);
+		s.tick(null);
+		assertEquals(1, built[0]);
+		s.release(null);
+		s.tick(null);
+		assertEquals(2, built[0]);
+		assertTrue(Steps.defer(() -> null).tick(null).ok(), "回傳 null 表示沒事要做");
+	}
+
+	@Test
+	void loopRunsRoundsUntilTheSupplierReturnsNull() {
+		int[] left = {3};
+		Step s = Steps.loop(() -> left[0]-- > 0 ? new Counted(2, Outcome.OK) : null);
+		int ticks = 1;
+		while (s.tick(null).pending()) ticks++;
+		assertEquals(4, ticks, "三輪各等一個 tick，最後一輪做完的同一個 tick 就結束");
+	}
+
+	@Test
+	void loopYieldsInsteadOfSpinningOnInstantRounds() {
+		int[] rounds = {0};
+		Step s = Steps.loop(() -> {
+			rounds[0]++;
+			return Steps.result(Outcome.OK);
+		});
+		assertTrue(s.tick(null).pending());
+		assertEquals(Steps.MAX_ROUNDS_PER_TICK, rounds[0]);
+	}
+
+	@Test
+	void loopDropsTheCurrentRoundWhenReleased() {
+		List<Counted> made = new ArrayList<>();
+		Step s = Steps.loop(() -> {
+			made.add(new Counted(5, Outcome.OK));
+			return made.getLast();
+		});
+		s.tick(null);
+		s.release(null);
+		s.tick(null);
+		assertEquals(2, made.size(), "被打斷的那一輪要重新問一次該做什麼");
+		assertEquals(1, made.getFirst().released);
+	}
+
+	@Test
+	void retryRepeatsOnlyTimeouts() {
+		List<Counted> made = new ArrayList<>();
+		Step s = Steps.retry(3, () -> {
+			made.add(new Counted(2, TIMED_OUT));
+			return made.getLast();
+		});
+		Outcome o = Outcome.PENDING;
+		int ticks = 0;
+		while (o.pending()) {
+			o = s.tick(null);
+			ticks++;
+		}
+		assertSame(TIMED_OUT, o);
+		assertEquals(3, made.size());
+		assertEquals(4, ticks, "逾時的同一個 tick 就開始下一次嘗試");
+
+		int[] attempts = {0};
+		Step refused = Steps.retry(3, () -> {
+			attempts[0]++;
+			return Steps.result(REFUSED);
+		});
+		assertSame(REFUSED, refused.tick(null));
+		assertEquals(1, attempts[0], "被規矩擋下不重試");
+	}
+
+	@Test
+	void withinFailsWhenTheBodyTakesTooLong() {
+		Counted slow = new Counted(10, Outcome.OK);
+		Step s = Steps.within(3, slow, _ -> TIMED_OUT);
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).pending());
+		assertSame(TIMED_OUT, s.tick(null));
+		assertEquals(1, slow.released);
+		assertTrue(Steps.within(3, new Counted(3, Outcome.OK), _ -> TIMED_OUT).tick(null).pending());
+	}
+
+	@Test
+	void guardChecksBeforeEveryTick() {
+		boolean[] open = {true};
+		Counted body = new Counted(5, Outcome.OK);
+		Step s = Steps.guard(_ -> open[0] ? Outcome.OK : REFUSED, body);
+		assertTrue(s.tick(null).pending());
+		open[0] = false;
+		assertSame(REFUSED, s.tick(null));
+		assertEquals(1, body.total);
+	}
+
+	@Test
+	void waitHonoursTheMinimumAndTheDeadline() {
+		boolean[] ready = {true};
+		Wait w = Wait.until(_ -> ready[0]).atLeast(3);
+		assertTrue(w.tick(null).pending());
+		assertTrue(w.tick(null).pending());
+		assertTrue(w.tick(null).pending());
+		assertTrue(w.tick(null).ok(), "開始後第 3 個 tick 才看條件");
+
+		ready[0] = false;
+		Wait lenient = Wait.until(_ -> ready[0]).atMost(2);
+		assertTrue(lenient.tick(null).pending());
+		assertTrue(lenient.tick(null).pending());
+		assertTrue(lenient.tick(null).ok(), "沒指定失敗結果時，期限到了就當成等到了");
+
+		Wait strict = Wait.until(_ -> ready[0]).atMost(1).orFail(_ -> TIMED_OUT);
+		assertTrue(strict.tick(null).pending());
+		assertSame(TIMED_OUT, strict.tick(null));
+	}
+
+	@Test
+	void attemptsRunOut() {
+		Attempts a = new Attempts(2);
+		assertTrue(a.take());
+		assertTrue(a.take());
+		assertFalse(a.take());
+	}
+}

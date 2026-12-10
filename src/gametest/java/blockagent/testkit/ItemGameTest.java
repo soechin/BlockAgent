@@ -66,6 +66,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("bucket_pours_and_collects", this::bucketPoursAndCollects);
 			arena.test("bucket_fills_cauldron", this::bucketFillsCauldron);
 			arena.test("craft_in_batches", (k, c) -> craftInBatches(k));
+			arena.test("craft_resume_after_pause", this::craftResumeAfterPause);
 			arena.test("smelt_resume_after_pause", (k, c) -> smeltResumeAfterPause(k));
 			arena.test("offhand_craft_equip", (k, c) -> offhandCraftAndEquip(k));
 			arena.test("smelt_announced_furnace", this::smeltUsesAnnouncedFurnace);
@@ -693,6 +694,42 @@ public class ItemGameTest implements FabricClientGameTest {
 		int snow = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.SNOW_BLOCK));
 		check(snow == 20, "應該做出 20 個雪塊，實際 " + snow);
 		System.out.println("[ok] 雪塊分批做好 20 個");
+	}
+
+	/**
+	 * 合成被打斷兩次：材料放到一半時暫停(合成格清回背包、工作台畫面關掉)，恢復後重新打開同一座工作台把這一批做完；
+	 * 成品到手後、任務結束前再暫停一次，恢復後不得多做一批。
+	 * 簡化：「被暫停」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射；工作台與木板直接給。
+	 */
+	private void craftResumeAfterPause(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:crafting_table", 1);
+		k.give("minecraft:oak_planks", 24);
+		k.ctx.waitTicks(5);
+		try {
+			var started = k.ai.call(k.ctx, "craft", args("item", "chest", "count", 2, "wait_sec", 0));
+			check(started.ok(), "應開始合成：" + started.text());
+			check(k.waitUntil(200, mc -> mc.player.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu m
+				&& k.agent().tasks.openedContainer() && m.getSlot(3).hasItem() && k.agent().tasks.suspend()), "應在材料放到一半時暫停");
+			k.ctx.waitTicks(10);
+			check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu), "暫停時應該關掉工作台畫面");
+			check(serverCount(k, Items.OAK_PLANKS) == 24, "暫停時合成格的木板應全數回到背包，實際 " + serverCount(k, Items.OAK_PLANKS));
+			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+			check(k.waitUntil(200, mc -> Inv.count(mc.player, Items.CHEST) == 2 && k.agent().tasks.current() != null
+				&& k.agent().tasks.suspend()), "應在成品到手後、任務結束前暫停");
+			k.ctx.waitTicks(5);
+			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+			String output = k.eventsUntil("task_", 30);
+			check(output.contains("task_done: task=craft") && output.contains("placed_table="), "恢復後應該做完：" + output);
+			k.ctx.waitTicks(5);
+			check(serverCount(k, Items.CHEST) == 2 && serverCount(k, Items.OAK_PLANKS) == 8,
+				"恢復後不得多做一批：箱子 " + serverCount(k, Items.CHEST) + "、木板 " + serverCount(k, Items.OAK_PLANKS));
+			check(serverCount(k, Items.CRAFTING_TABLE) == 0, "工作台只放一座，恢復後用同一座");
+			System.out.println("[ok] 合成被打斷兩次後接著做完，沒有多做");
+		} finally {
+			k.cmd("execute at @p run fill ~-3 ~-1 ~-3 ~3 ~1 ~3 minecraft:air replace minecraft:crafting_table");
+		}
 	}
 
 	/**

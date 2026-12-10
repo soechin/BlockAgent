@@ -1,18 +1,26 @@
 package blockagent.game.tasks.station;
 
-
-import blockagent.core.world.Station;
-import blockagent.game.scan.Stations;
-import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.items.Recipes;
-import blockagent.game.Agent;
-import blockagent.game.Bari;
-import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import blockagent.core.world.Station;
+import blockagent.game.Agent;
+import blockagent.game.Fmt;
+import blockagent.game.Inv;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.MenuOps;
+import blockagent.game.act.Moves;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.scan.Stations;
+import blockagent.game.step.Attempts;
+import blockagent.game.step.MenuSettle;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
+import blockagent.game.tasks.Task;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -21,6 +29,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -31,33 +40,22 @@ import java.util.List;
 /**
  * 合成(M2.8 的 craft)：依事前檢查的計畫一步一步做。
  * 需要工作台時，附近有就走過去用(別人的也可以)，沒有就用背包材料做一個放下。
+ *
+ * <p>流程是一批一批做({@link #nextBatch})：每一批先確保工作台開著，再清合成格、逐格放材料、取出產物。
+ * 被反射打斷時合成格清空、工作台關掉，恢復後從還沒做完的那一批重新開始。
  */
 public final class CraftTask extends Task {
-	private enum Phase {NEXT_STEP, PLACE_TABLE, WALK, OPEN, CLEAN_GRID, FILL, SYNC_CELL, TAKE, CLEAR, DONE}
-
-	/** 填完一格後，游標為空且連續幾個 tick 沒再收到容器狀態同步，才視為已與伺服器對齊。 */
-	static final int CELL_SYNC_QUIET_TICKS = 2;
-	/** 等待單格或清格同步的上限(超過仍卡游標時主動歸還再檢查)。 */
-	static final int CELL_SYNC_MAX_TICKS = 20;
 	/** 單格在伺服器回補後數量仍少於本批需求時，最多補填幾次。 */
-	static final int MAX_CELL_RETRIES = 2;
+	static final int MAX_CELL_REFILLS = 2;
+	/** 取出產物後至少等幾個 tick 才看伺服器回了沒：回應最快也要一個來回，太早看只會看到客戶端自己預測的 1 個。 */
+	static final int TAKE_MIN_TICKS = 3;
+	/** 取出產物後合成格還有剩料(配方的容器類材料)時，最多清幾個 tick。 */
+	static final int LEFTOVER_CLEAR_TICKS = 3;
 
-	/** 容器同步推進結果(純資料，供單元測試直接驗證)。 */
-	record SyncProgress(int lastStateId, int quietTicks, boolean settled) {
-	}
-
-	/**
-	 * 推進容器同步判定(純邏輯)：
-	 * 只要游標非空，或伺服器的 {@code stateId} 剛變動(剛收到 SetSlot / ContentPacket)，就歸零安靜計數繼續等；
-	 * 直到游標為空且連續 {@link #CELL_SYNC_QUIET_TICKS} 個 tick 沒再變動才視為穩定。
-	 */
-	static SyncProgress advanceSync(int lastStateId, int currentStateId, boolean carriedEmpty, int quietTicks) {
-		if (!carriedEmpty || currentStateId != lastStateId) {
-			return new SyncProgress(currentStateId, 0, false);
-		}
-		int nextQuiet = quietTicks + 1;
-		return new SyncProgress(currentStateId, nextQuiet, nextQuiet >= CELL_SYNC_QUIET_TICKS);
-	}
+	private static final Outcome HELD_STUCK = Outcome.unmet(ErrorCode.INTERRUPTED, "could not return held crafting item to inventory")
+		.hint("drop or store one item, then craft again");
+	private static final Outcome GRID_STUCK = Outcome.unmet(ErrorCode.INTERRUPTED, "crafting grid is not empty and could not be cleared")
+		.hint("drop or store some items, then craft again");
 
 	/** 計算目標合成格還差幾個材料才達到本批所需數量(純邏輯)。 */
 	static int cellShortfall(int currentCount, int batch) {
@@ -69,28 +67,15 @@ public final class CraftTask extends Task {
 	private final int count;
 	private final java.util.Set<String> pullOffhandKeep;
 	private BlockPos tablePos;
-	private Phase phase = Phase.NEXT_STEP;
 	private int stepIdx = -1;
 	private int craftsLeft;
 	private int batch;
-	private List<int[]> cells; // {gridIndex, ingredientIndex}
-	private int cellIdx;
-	private int cellRetries;
-	private int waitTicks;
-	private int clearTicks;
-	private int syncLastState;
-	private int syncQuietTicks;
-	private int syncWaitTicks;
-	private int syncTarget = -1;
-	private boolean cleanStarted;
 	private int startTargetCount = -1;
 	private boolean ownTableUsed;
-	/** 剛拿出產物：拿的是什麼、拿之前背包裡有幾個(null 表示這一批還沒拿)。 */
+	/** 剛拿出產物：拿的是什麼、拿之前背包裡有幾個、當時容器的狀態編號(null 表示這一批還沒拿，或已經結算)。 */
 	private Item takeItem;
 	private int takeBefore;
 	private int takeState;
-	/** beginBatch 計算 cells 槽位編號時綁定的畫面；若中途畫面變了立刻中止，不靠 needsTable 猜(避免多步驟 2×2 在工作台裡點到盔甲欄)。 */
-	private AbstractContainerMenu batchMenu;
 
 	public CraftTask(Agent agent, Recipes.Plan plan, String target, int count, BlockPos tableNearby) {
 		this(agent, plan, target, count, tableNearby, null);
@@ -181,126 +166,111 @@ public final class CraftTask extends Task {
 		return Minecraft.getInstance();
 	}
 
-	@Override
-	public boolean moves() {
-		return phase == Phase.WALK;
+	private static String id(ItemStack stack) {
+		return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		switch (phase) {
-			case NEXT_STEP -> {
-				stepIdx++;
-				if (stepIdx >= plan.steps().size()) {
-					phase = Phase.DONE;
-					return;
-				}
-				Recipes.Step s = step();
-				craftsLeft = s.crafts();
-				if (s.recipe().needsTable() && !onTable()) {
-					if (tablePos == null || !Stations.is(mc.level.getBlockState(tablePos), Station.CRAFTING_TABLE)
-						|| !tableInReach(mc, tablePos) && avoidWalkingForTable(agent, mc)) {
-						phase = Phase.PLACE_TABLE;
-					} else {
-						phase = tableInReach(mc, tablePos) ? Phase.OPEN : Phase.WALK;
-						if (phase == Phase.WALK) {
-							resetApproach();
-							path(new GoalGetToBlock(tablePos));
-						}
-					}
-				} else {
-					beginBatch(mc);
-				}
-				waitTicks = 0;
-			}
-			case PLACE_TABLE -> {
-				MenuOps.close(mc);
-				if (waitTicks++ == 0) {
-					boolean sheltered = avoidWalkingForTable(agent, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
-					BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
-						&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
-					if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))) {
-						fail(ErrorCode.NO_STATION, spot == null ? "no free spot to place a crafting table" : "no crafting table in inventory");
-						return;
-					}
-					Moves.useOn(mc, spot.below(), Direction.UP);
-					tablePos = spot;
-					ownTableUsed = true;
-				} else if (Stations.is(mc.level.getBlockState(tablePos), Station.CRAFTING_TABLE)) {
-					phase = Phase.OPEN;
-					waitTicks = 0;
-				} else if (waitTicks > 20) {
-					fail(ErrorCode.NO_STATION, "could not place the crafting table");
-				}
-			}
-			case WALK -> {
-				boolean inReach = tableInReach(mc, tablePos);
-				if (!inReach && avoidWalkingForTable(agent, mc)) {
-					Bari.stopAll();
-					tablePos = null;
-					phase = Phase.PLACE_TABLE;
-					waitTicks = 0;
-				} else if (inReach) {
-					Bari.stopAll();
-					phase = Phase.OPEN;
-					waitTicks = 0;
-				} else {
-					trackApproach(mc, tablePos);
-					if (!Bari.busy() && waitTicks++ > 40) {
-						fail(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + blockagent.game.Fmt.pos(tablePos));
-					}
-				}
-			}
-			case OPEN -> {
-				if (onTable()) {
-					markOpenedContainer(true);
-					beginBatch(mc);
-				} else if (waitTicks++ % 20 == 0) {
-					if (waitTicks > 60) {
-						failToOpen("could not open the crafting table");
-						return;
-					}
-					Moves.useOn(mc, tablePos, Moves.faceToward(mc.player, tablePos));
-				}
-			}
-			case CLEAN_GRID -> tickCleanGrid(mc);
-			case FILL -> fillOneCell(mc);
-			case SYNC_CELL -> tickSyncCell(mc);
-			case TAKE -> {
-				if (!checkTableMenu(mc)) return;
-				AbstractContainerMenu m = mc.player.containerMenu;
-				var res = m.getSlot(0).getItem();
-				String want = step().recipe().result();
-				if (res.isEmpty() || !BuiltInRegistries.ITEM.getKey(res.getItem()).toString().equals(want)) {
-					if (waitTicks++ < 5) return; // 等伺服器更新結果格
-					fail(ErrorCode.MISSING_MATERIALS, "grid did not produce " + shortId(want) + " (result slot: "
-						+ (res.isEmpty() ? "empty" : Inv.id(res) + ":" + res.getCount()) + "); the server's recipes may differ");
-					return;
-				}
-				takeItem = res.getItem();
-				takeBefore = Inv.count(mc.player, takeItem);
-				takeState = m.getStateId();
-				MenuOps.quickMove(mc, m, 0);
-				phase = Phase.CLEAR;
-				waitTicks = 0;
-				clearTicks = 0;
-			}
-			case CLEAR -> {
-				if (!checkTableMenu(mc)) return;
-				// 一次做幾個是伺服器算的(客戶端只預測得到 1 個)：等伺服器送回更新(stateId 變了)再數，最多等 2 秒
-				if (takeItem != null && waitTicks++ < 40 && (waitTicks < 3 || mc.player.containerMenu.getStateId() == takeState)) return;
-				if (!settleTake(mc)) return;
-				AbstractContainerMenu m = mc.player.containerMenu;
-				if (clearGrid(mc, m) && ++clearTicks <= 3) return;
-				if (craftsLeft > 0) beginBatch(mc);
-				else phase = Phase.NEXT_STEP;
-			}
-			case DONE -> {
-				MenuOps.close(mc);
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(
+			Steps.loop(this::nextBatch),
+			Steps.run(m -> {
+				MenuOps.close(m);
 				markOpenedContainer(false);
-				done(ownTableUsed ? "placed_table=" + blockagent.game.Fmt.pos(tablePos) : "");
-			}
+			}));
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return ownTableUsed ? "placed_table=" + Fmt.pos(tablePos) : "";
+	}
+
+	/** 下一批要做的事；計畫的每一步都做完時回傳 null。被反射打斷後也從這裡重新開始。 */
+	private Step nextBatch() {
+		// 取出產物後才被打斷：暫停期間伺服器已經同步了，先把那一批算完
+		Outcome settled = settleTake(mc());
+		if (!settled.ok()) return Steps.result(settled);
+		while (craftsLeft <= 0) {
+			stepIdx++;
+			if (stepIdx >= plan.steps().size()) return null;
+			craftsLeft = step().crafts();
 		}
+		return Steps.seq(Steps.defer(this::table), Steps.defer(this::batch));
+	}
+
+	/** 這一步要用工作台而畫面還沒開：有工作台就走過去(太危險就不走)，沒有或搆不到就放一個，再打開它。 */
+	private Step table() {
+		if (!step().recipe().needsTable() || onTable()) return null;
+		return Steps.seq(
+			Steps.defer(() -> tableStands(mc()) ? new WalkTo(this, tablePos, m -> tableInReach(m, tablePos),
+				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + Fmt.pos(tablePos)))
+				.giveUpWhen(m -> avoidWalkingForTable(agent, m)) : null),
+			Steps.defer(() -> tableStands(mc()) && tableInReach(mc(), tablePos) ? null : placeTable(mc())),
+			Steps.defer(() -> OpenMenu.open(this, agent.guard, m -> Moves.useOn(m, tablePos, Moves.faceToward(m.player, tablePos)),
+				menu -> menu instanceof CraftingMenu, _ -> true, "could not open the crafting table")));
+	}
+
+	private boolean tableStands(Minecraft mc) {
+		return tablePos != null && Stations.is(mc.level.getBlockState(tablePos), Station.CRAFTING_TABLE);
+	}
+
+	private Step placeTable(Minecraft mc) {
+		MenuOps.close(mc);
+		boolean sheltered = avoidWalkingForTable(agent, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
+		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
+			&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table"));
+		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個(P3-H7)
+		tablePos = spot;
+		ownTableUsed = true;
+		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)),
+			st -> Stations.is(st, Station.CRAFTING_TABLE), ErrorCode.NO_STATION, "crafting table"));
+	}
+
+	/** 做一批：清掉合成格的殘留、逐格放材料、取出產物。格子編號照這時開著的畫面算，畫面中途換掉就中止。 */
+	private Step batch() {
+		Minecraft mc = mc();
+		Recipes.Recipe r = step().recipe();
+		AbstractContainerMenu open = mc.player.containerMenu;
+		if (!(open instanceof CraftingMenu) && open != mc.player.inventoryMenu) {
+			// 還開著別的容器(例如熔爐)：在那個畫面點「合成格」其實是點熔爐的燃料格和背包格，
+			// 會誤報缺料。先關掉，改用背包的 2×2 合成格。
+			MenuOps.close(mc);
+			markOpenedContainer(false);
+			open = mc.player.inventoryMenu;
+		}
+		AbstractContainerMenu m = open;
+		int gridW = m instanceof CraftingMenu ? 3 : 2;
+		// 每格最多放到材料的堆疊上限(弓 1、雪球 16…)，一批就只能做這麼多次(C7)
+		batch = Math.min(craftsLeft, 64);
+		for (Recipes.Ingredient ing : r.grid()) {
+			if (ing == null) continue;
+			int idx = Inv.find(mc.player, st -> ing.options().contains(id(st)));
+			if (idx >= 0) batch = Math.min(batch, mc.player.getInventory().getItem(idx).getMaxStackSize());
+		}
+		List<Step> steps = new ArrayList<>();
+		steps.add(Steps.defer(() -> cleanGrid(m)));
+		if (r.kind() == Recipes.Kind.SHAPED) {
+			for (int y = 0; y < r.height(); y++) {
+				for (int x = 0; x < r.width(); x++) {
+					Recipes.Ingredient ing = r.grid().get(y * r.width() + x);
+					if (ing != null) steps.add(fillCell(m, 1 + y * gridW + x, ing));
+				}
+			}
+		} else {
+			for (int i = 0; i < r.grid().size(); i++) steps.add(fillCell(m, 1 + i, r.grid().get(i)));
+		}
+		steps.add(takeResult(m));
+		return Steps.guard(now -> screenOpen(now, m), Steps.seq(steps.toArray(Step[]::new)));
+	}
+
+	/** 這一批綁定的畫面若在中途被關掉或換掉(不管是不是要用工作台的配方)，立刻中止，絕不把格子點進玩家盔甲欄(P3-H7)。 */
+	private Outcome screenOpen(Minecraft mc, AbstractContainerMenu m) {
+		if (mc.player.containerMenu != m) return Outcome.changed(ErrorCode.INTERRUPTED, "crafting screen was closed");
+		if (step().recipe().needsTable() && !(m instanceof CraftingMenu)) {
+			return Outcome.changed(ErrorCode.INTERRUPTED, "crafting table screen was closed");
+		}
+		return Outcome.OK;
 	}
 
 	private static List<Integer> gridSlots(AbstractContainerMenu m) {
@@ -308,70 +278,6 @@ public final class CraftTask extends Task {
 		List<Integer> out = new ArrayList<>();
 		for (int i = 1; i <= n; i++) out.add(i);
 		return out;
-	}
-
-	/**
-	 * 照背包實際多出來的數量算這一批做了幾次(C7)：背包滿了的話只拿得到一部分，不能當成整批都做好了。
-	 * 回傳 false 表示任務已經失敗。
-	 */
-	private boolean settleTake(Minecraft mc) {
-		if (takeItem == null) return true;
-		int crafted = Math.max(0, Inv.count(mc.player, takeItem) - takeBefore) / Math.max(1, step().recipe().resultCount());
-		takeItem = null;
-		craftsLeft -= crafted;
-		if (crafted < batch) {
-			fail(ErrorCode.INTERRUPTED, "inventory is full: crafted " + crafted + " of " + batch + " " + shortId(step().recipe().result())
-				+ " in this batch", "drop or store some items, then craft again");
-			return false;
-		}
-		return true;
-	}
-
-	private void beginBatch(Minecraft mc) {
-		Recipes.Recipe r = step().recipe();
-		AbstractContainerMenu m = mc.player.containerMenu;
-		if (!(m instanceof CraftingMenu) && m != mc.player.inventoryMenu) {
-			// 還開著別的容器(例如熔爐)：在那個畫面點「合成格」其實是點熔爐的燃料格和背包格，
-			// 會誤報缺料。先關掉，改用背包的 2×2 合成格。
-			MenuOps.close(mc);
-			markOpenedContainer(false);
-			m = mc.player.inventoryMenu;
-		}
-		int gridW = m instanceof CraftingMenu ? 3 : 2;
-		batchMenu = m;
-		// 每格最多放到材料的堆疊上限(弓 1、雪球 16…)，一批就只能做這麼多次(C7)
-		batch = Math.min(craftsLeft, 64);
-		for (Recipes.Ingredient ing : r.grid()) {
-			if (ing == null) continue;
-			int idx = Inv.find(mc.player, st -> ing.options().contains(BuiltInRegistries.ITEM.getKey(st.getItem()).toString()));
-			if (idx >= 0) batch = Math.min(batch, mc.player.getInventory().getItem(idx).getMaxStackSize());
-		}
-		cells = new ArrayList<>();
-		if (r.kind() == Recipes.Kind.SHAPED) {
-			for (int y = 0; y < r.height(); y++) {
-				for (int x = 0; x < r.width(); x++) {
-					int idx = y * r.width() + x;
-					if (r.grid().get(idx) != null) cells.add(new int[]{1 + y * gridW + x, idx});
-				}
-			}
-		} else {
-			for (int i = 0; i < r.grid().size(); i++) cells.add(new int[]{1 + i, i});
-		}
-		cellIdx = 0;
-		cellRetries = 0;
-		syncTarget = -1;
-		waitTicks = 0;
-		if (!m.getCarried().isEmpty() || hasGridItems(m)) {
-			// 開工前先清掉殘留在合成格或游標上的物品，避免混進本批配方導致結果格為空
-			cleanStarted = false;
-			syncLastState = m.getStateId();
-			syncQuietTicks = 0;
-			syncWaitTicks = 0;
-			phase = Phase.CLEAN_GRID;
-		} else {
-			if (startTargetCount < 0) startTargetCount = Inv.count(mc.player, item(target));
-			phase = Phase.FILL;
-		}
 	}
 
 	private static boolean hasGridItems(AbstractContainerMenu m) {
@@ -390,204 +296,100 @@ public final class CraftTask extends Task {
 		return cleared;
 	}
 
-	private void tickCleanGrid(Minecraft mc) {
-		if (!checkTableMenu(mc)) return;
-		AbstractContainerMenu m = mc.player.containerMenu;
-		if (!cleanStarted) {
-			cleanStarted = true;
+	/** 開工前先清掉殘留在合成格或游標上的物品，避免混進這一批的配方讓結果格變空；清乾淨後才記下開工前有幾個成品。 */
+	private Step cleanGrid(AbstractContainerMenu m) {
+		Step counted = Steps.run(mc -> {
+			if (startTargetCount < 0) startTargetCount = Inv.count(mc.player, item(target));
+		});
+		if (m.getCarried().isEmpty() && !hasGridItems(m)) return counted;
+		Step sweep = Steps.run(mc -> {
 			MenuOps.returnCarried(mc, m, -1);
 			clearGrid(mc, m);
-			syncLastState = m.getStateId();
-			syncQuietTicks = 0;
-			syncWaitTicks = 0;
-			return;
-		}
-		syncWaitTicks++;
-		SyncProgress sp = advanceSync(syncLastState, m.getStateId(), m.getCarried().isEmpty(), syncQuietTicks);
-		syncLastState = sp.lastStateId();
-		syncQuietTicks = sp.quietTicks();
-		if (!sp.settled() && syncWaitTicks < CELL_SYNC_MAX_TICKS) return;
-		if (!m.getCarried().isEmpty() || hasGridItems(m)) {
-			if (syncWaitTicks < CELL_SYNC_MAX_TICKS) {
-				MenuOps.returnCarried(mc, m, -1);
-				clearGrid(mc, m);
-				syncLastState = m.getStateId();
-				syncQuietTicks = 0;
-				return;
-			}
-			fail(ErrorCode.INTERRUPTED, "crafting grid is not empty and could not be cleared",
-				"drop or store some items, then craft again");
-			return;
-		}
-		if (startTargetCount < 0) startTargetCount = Inv.count(mc.player, item(target));
-		phase = Phase.FILL;
-	}
-
-	private void enterSyncCell(AbstractContainerMenu m, int targetSlot) {
-		syncTarget = targetSlot;
-		syncLastState = m.getStateId();
-		syncQuietTicks = 0;
-		syncWaitTicks = 0;
-		phase = Phase.SYNC_CELL;
-	}
-
-	/** 這一批綁定的容器畫面若在中途被關掉或換掉(不管是不是 needsTable 的 2×2 配方)，立刻中止，絕不把槽位點進玩家盔甲欄(P3-H7)。 */
-	private boolean checkTableMenu(Minecraft mc) {
-		if (batchMenu != null && mc.player.containerMenu != batchMenu) {
-			fail(ErrorCode.INTERRUPTED, "crafting screen was closed");
-			return false;
-		}
-		if (step().recipe().needsTable() && !(mc.player.containerMenu instanceof CraftingMenu)) {
-			fail(ErrorCode.INTERRUPTED, "crafting table screen was closed");
-			return false;
-		}
-		return true;
-	}
-
-	private void fillOneCell(Minecraft mc) {
-		if (!checkTableMenu(mc)) return;
-		if (cellIdx >= cells.size()) {
-			phase = Phase.TAKE;
-			waitTicks = 0;
-			return;
-		}
-		AbstractContainerMenu m = mc.player.containerMenu;
-		if (!m.getCarried().isEmpty()) {
-			// 上一格點擊觸發的伺服器回補快照尚未收斂，先等游標清空再填，不要誤判背包缺料
-			enterSyncCell(m, -1);
-			return;
-		}
-		int[] c = cells.get(cellIdx);
-		Recipes.Ingredient ing = step().recipe().grid().get(c[1]);
-		int existing = m.getSlot(c[0]).getItem().getCount();
-		int need = cellShortfall(existing, batch);
-		if (need == 0) {
-			cellIdx++;
-			cellRetries = 0;
-			if (cellIdx >= cells.size()) {
-				phase = Phase.TAKE;
-				waitTicks = 0;
-			}
-			return;
-		}
-		int placed = MenuOps.placeInto(mc, m, c[0], s -> ing.options().contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString()), need);
-		if (placed < need) {
-			MenuOps.returnCarried(mc, m, -1);
-			clearGrid(mc, m);
-			fail(ErrorCode.MISSING_MATERIALS, "not enough " + ing.label().replace("minecraft:", "") + ": short by " + (need - placed));
-			return;
-		}
-		// 填完一格後等伺服器狀態對齊再填下一格：放木板等中繼配方會讓伺服器更新結果格並遞增 stateId，
-		// 緊接著發下一格點擊會撞上中途的 ContentPacket(材料還在游標上)導致誤報缺料或漏清合成格。
-		enterSyncCell(m, c[0]);
-	}
-
-	private void tickSyncCell(Minecraft mc) {
-		if (!checkTableMenu(mc)) return;
-		AbstractContainerMenu m = mc.player.containerMenu;
-		syncWaitTicks++;
-		SyncProgress sp = advanceSync(syncLastState, m.getStateId(), m.getCarried().isEmpty(), syncQuietTicks);
-		syncLastState = sp.lastStateId();
-		syncQuietTicks = sp.quietTicks();
-		if (!sp.settled()) {
-			if (syncWaitTicks < CELL_SYNC_MAX_TICKS) return;
-			if (!m.getCarried().isEmpty()) MenuOps.returnCarried(mc, m, -1);
-			if (!m.getCarried().isEmpty()) {
-				clearGrid(mc, m);
-				fail(ErrorCode.INTERRUPTED, "could not return held crafting item to inventory",
-					"drop or store one item, then craft again");
-				return;
-			}
-		}
-		if (syncTarget < 0) {
-			phase = Phase.FILL;
-			return;
-		}
-		int have = m.getSlot(syncTarget).getItem().getCount();
-		if (have >= batch) {
-			cellIdx++;
-			cellRetries = 0;
-			if (cellIdx >= cells.size()) {
-				phase = Phase.TAKE;
-				waitTicks = 0;
-			} else {
-				phase = Phase.FILL;
-			}
-			return;
-		}
-		if (cellRetries < MAX_CELL_RETRIES) {
-			cellRetries++;
-			phase = Phase.FILL;
-			return;
-		}
-		Recipes.Ingredient ing = step().recipe().grid().get(cells.get(cellIdx)[1]);
-		MenuOps.returnCarried(mc, m, -1);
-		clearGrid(mc, m);
-		fail(ErrorCode.MISSING_MATERIALS, "not enough " + ing.label().replace("minecraft:", "") + ": short by " + cellShortfall(have, batch));
-	}
-
-	@Override
-	protected void onSuspend(Minecraft mc) {
-		// 若在 CLEAR 等待伺服器同步時被 EAT/SELF_DEFENSE 暫停，且伺服器已把產物送進背包，
-		// 先在反射消耗麵包/箭之前把這一批結算掉，避免恢復時誤判背包滿(P3-H7)
-		if (phase == Phase.CLEAR && takeItem != null && mc.player != null) {
-			int expected = batch * Math.max(1, step().recipe().resultCount());
-			if (Inv.count(mc.player, takeItem) - takeBefore >= expected) {
-				craftsLeft -= batch;
-				takeItem = null;
-			}
-		}
-		super.onSuspend(mc);
+		});
+		return Steps.seq(
+			Steps.within(Confirm.MENU_QUIET.ticks(),
+				Steps.loop(() -> m.getCarried().isEmpty() && !hasGridItems(m) ? null : Steps.seq(sweep, new MenuSettle(GRID_STUCK))),
+				_ -> GRID_STUCK),
+			counted);
 	}
 
 	/**
-	 * 反射接手時合成格清空、工作台關掉了(onSuspend = onStop)：這一步還沒做完就重新打開工作台(要的話)再從這一批開始(H7)。
-	 * 不然 3×3 的配方會點到背包畫面的盔甲欄。
+	 * 把一格放到這一批需要的數量。放完要等伺服器對齊才知道真的進去幾個：放木板這類中繼配方會讓伺服器更新結果格並補送內容，
+	 * 緊接著點下一格會撞上材料還在游標上的中途狀態。對齊後數量還不夠就補，補了幾次仍不夠才算缺料。
 	 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		markOpenedContainer(false);
-		batchMenu = null;
-		waitTicks = 0;
-		switch (phase) {
-			case OPEN, CLEAN_GRID, FILL, SYNC_CELL, TAKE, CLEAR -> {
-				// 拿出產物後才被暫停：先把這一批算完(暫停期間伺服器已經同步了)
-				if (phase == Phase.CLEAR && !settleTake(mc)) return;
-				if (craftsLeft <= 0) {
-					phase = Phase.NEXT_STEP;
-				} else if (step().recipe().needsTable()) {
-					if (tablePos == null || !Stations.is(mc.level.getBlockState(tablePos), Station.CRAFTING_TABLE)) phase = Phase.PLACE_TABLE;
-					else if (tableInReach(mc, tablePos)) phase = Phase.OPEN;
-					else {
-						phase = Phase.WALK;
-						path(new GoalGetToBlock(tablePos));
-					}
-				} else {
-					beginBatch(mc);
-				}
-			}
-			// 已經放好的工作台不要再放一次；若被反射拉遠，先走回工作台旁再開(P3-H7)
-			case PLACE_TABLE -> {
-				if (tablePos != null && Stations.is(mc.level.getBlockState(tablePos), Station.CRAFTING_TABLE)) {
-					if (tableInReach(mc, tablePos)) phase = Phase.OPEN;
-					else {
-						phase = Phase.WALK;
-						path(new GoalGetToBlock(tablePos));
-					}
-				} else {
-					waitTicks = 0;
-				}
-			}
-			case WALK -> super.onResume(mc);
-			default -> {
-			}
+	private Step fillCell(AbstractContainerMenu m, int slot, Recipes.Ingredient ing) {
+		Attempts fills = new Attempts(1 + MAX_CELL_REFILLS);
+		String label = ing.label().replace("minecraft:", "");
+		return Steps.loop(() -> {
+			// 上一次點擊後伺服器補送的內容還沒收斂：先等游標清空再放，不要誤判背包缺料
+			if (!m.getCarried().isEmpty()) return new MenuSettle(HELD_STUCK);
+			int need = cellShortfall(m.getSlot(slot).getItem().getCount(), batch);
+			if (need == 0) return null;
+			if (!fills.take()) return Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS, "not enough " + label + ": short by " + need));
+			Step place = mc -> {
+				int placed = MenuOps.placeInto(mc, m, slot, s -> ing.options().contains(id(s)), need);
+				return placed >= need ? Outcome.OK
+					: Outcome.unmet(ErrorCode.MISSING_MATERIALS, "not enough " + label + ": short by " + (need - placed));
+			};
+			return Steps.seq(place, new MenuSettle(HELD_STUCK));
+		});
+	}
+
+	/** 等結果格出現這一步的產物，整疊取出，再照背包實際多出來的數量結算。 */
+	private Step takeResult(AbstractContainerMenu m) {
+		String want = step().recipe().result();
+		Step take = Steps.run(mc -> {
+			takeItem = m.getSlot(0).getItem().getItem();
+			takeBefore = Inv.count(mc.player, takeItem);
+			takeState = m.getStateId();
+			MenuOps.quickMove(mc, m, 0);
+		});
+		return Steps.onRelease(Steps.seq(
+			Wait.until(_ -> id(m.getSlot(0).getItem()).equals(want) && !m.getSlot(0).getItem().isEmpty())
+				.atMost(Confirm.RESULT_SLOT.ticks()).orFail(_ -> notProduced(m, want)),
+			take,
+			// 一次做幾個是伺服器算的(客戶端只預測得到 1 個)：等伺服器送回更新(狀態編號變了)再數
+			Wait.until(_ -> m.getStateId() != takeState).atLeast(TAKE_MIN_TICKS).atMost(Confirm.QUICK_MOVE.ticks()),
+			this::settleTake,
+			Wait.until(mc -> !clearGrid(mc, m)).atMost(LEFTOVER_CLEAR_TICKS)), this::settleArrived);
+	}
+
+	private static Outcome notProduced(AbstractContainerMenu m, String want) {
+		ItemStack res = m.getSlot(0).getItem();
+		return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "grid did not produce " + shortId(want) + " (result slot: "
+			+ (res.isEmpty() ? "empty" : Inv.id(res) + ":" + res.getCount()) + "); the server's recipes may differ");
+	}
+
+	/**
+	 * 照背包實際多出來的數量算這一批做了幾次(C7)：背包滿了的話只拿得到一部分，不能當成整批都做好了。
+	 * 還沒取出或已經結算過就什麼都不做。
+	 */
+	private Outcome settleTake(Minecraft mc) {
+		if (takeItem == null) return Outcome.OK;
+		int crafted = Math.max(0, Inv.count(mc.player, takeItem) - takeBefore) / Math.max(1, step().recipe().resultCount());
+		takeItem = null;
+		craftsLeft -= crafted;
+		if (crafted >= batch) return Outcome.OK;
+		return Outcome.unmet(ErrorCode.INTERRUPTED, "inventory is full: crafted " + crafted + " of " + batch + " "
+			+ shortId(step().recipe().result()) + " in this batch").hint("drop or store some items, then craft again");
+	}
+
+	/**
+	 * 等伺服器回應時被進食或自衛打斷，而產物已經整批進了背包：趁反射還沒吃掉麵包、射掉箭之前先結算，
+	 * 免得恢復後數量對不上而誤判背包滿(P3-H7)。還沒到齊就留到恢復後由 {@link #nextBatch} 結算。
+	 */
+	private void settleArrived(Minecraft mc) {
+		if (takeItem == null || mc.player == null) return;
+		int expected = batch * Math.max(1, step().recipe().resultCount());
+		if (Inv.count(mc.player, takeItem) - takeBefore >= expected) {
+			craftsLeft -= batch;
+			takeItem = null;
 		}
 	}
 
+	/** 歸還游標上的東西；沒做完就把合成格清回背包，再關掉自己開的工作台。 */
 	@Override
-	protected void onStop(Minecraft mc) {
-		batchMenu = null;
-		Bari.stopAll();
+	protected void tidy(Minecraft mc) {
 		if (mc.player != null && mc.player.containerMenu != null) {
 			AbstractContainerMenu m = mc.player.containerMenu;
 			MenuOps.returnCarried(mc, m, -1);
@@ -595,5 +397,6 @@ public final class CraftTask extends Task {
 			if (status != Status.DONE && craftingGrid) clearGrid(mc, m);
 		}
 		if (openedContainer) MenuOps.close(mc);
+		markOpenedContainer(false);
 	}
 }
