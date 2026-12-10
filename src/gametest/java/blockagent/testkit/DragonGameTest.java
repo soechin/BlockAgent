@@ -832,8 +832,12 @@ public class DragonGameTest implements FabricClientGameTest {
 				s.getLevel(Level.END).getDragons().forEach(EnderDragon::discard);
 				k.me(s).setHealth(k.me(s).getMaxHealth());
 			});
+			// 同一個世界先跑過完整龍戰時水晶已經清光：在原版放水晶的同一點補一顆(EndSpikeFeature.placeSpike：柱心 +0.5、柱高 +1)
+			boolean cleared = k.server.computeOnServer(s -> s.getLevel(Level.END)
+				.getEntitiesOfClass(EndCrystal.class, new AABB(center).inflate(2)).isEmpty());
+			if (cleared) end(k, "summon minecraft:end_crystal " + (center.getX() + 0.5) + " " + center.getY() + " " + (center.getZ() + 0.5));
 			check(k.waitUntil(200, mc -> !mc.level.getEntitiesOfClass(EndCrystal.class, new AABB(center).inflate(2)).isEmpty()),
-				"原版柱頂應有一顆水晶");
+				"柱頂應有一顆水晶");
 			int crystal = k.ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(EndCrystal.class, new AABB(center).inflate(2)).getFirst().getId());
 			var started = k.ai.call(k.ctx, "attack", args("target", crystal, "wait_sec", 20));
 			check(started.ok(), "應找到安全的近戰站位：" + started.text());

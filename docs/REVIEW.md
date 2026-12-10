@@ -48,7 +48,7 @@
 ## 測試穩定度
 
 - [ ] **R101. 部分遊戲測試情境時過時不過**
-  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`ItemGameTest/composter_feed_and_collect`
+  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`
   - **現況**(完整一輪 13 組約 38 分鐘；以下都是戰況本身的變異，不是測試寫錯)
     - `mixed_nether`：重複 18 次失敗 2 次，完整一輪另失敗過 1 次，三次原因各不相同：舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；打完兩隻後剩一隻沒處理就收手。
     - `evoker_pursuit`：51 場交手(每場 40 秒)有 12 場沒打死喚魔者，牠不追人，活著就繼續召喚。
@@ -57,14 +57,20 @@
       - 1 場整整 40 秒沒打到本體、血量維持 20、沒有任何戰鬥摘要，原因不明(情境只斷言「每場都打到本體」，所以只有這一場算失敗)。測試在沒打到本體時會印出喚魔者的位置、目標、視線與該場的行動記錄。
     - `bow_kite_lava`：3 次失敗 1 次。殭屍全程沒靠近(距離由 8 格拉到 10 格)，十箭射死，沒有機會邊退邊射；沒有量過頻率，也不知道殭屍為什麼不追。
     - `realistic_end_island`：約 5 次到達龍戰有 1 次在收尾時被龍拍飛摔死(`doomed to fall by Ender Dragon`，同時龍也被打死)。爬籠柱途中會被龍息打下來，測試最多重爬三次。
-    - `composter_feed_and_collect`：整組 `ItemGameTest` 跑時失敗過 1 次(「桶頂掉落的骨粉應在撿取延遲後進入背包」)，單獨重跑 3 次都通過；與戰鬥無關，沒有查原因。
+    - `composter_feed_and_collect`：整組跑時失敗過 2 次，單獨重複 7 次失敗 2 次(第一次或第二次收的骨粉沒進背包)。角色全程站著不動，靠原版自動撿取；骨粉從桶頂彈出的方向是隨機的，推測是落點超出撿取範圍，沒有量過落點。
+    - `ghast_no_bow`：完整一輪失敗過 1 次(30 秒內沒有進入自衛，記錄只有自動備戰)，單獨重複 4 次都通過；沒有查地獄幽靈當時有沒有鎖定玩家。
+    - `DragonGameTest/enderman`：完整一輪失敗過 1 次(起始血量 7，先進食，60 秒內沒打死；最低血量 5.1)，單獨重複 4 次都通過。
+    - `gateway_trip`：主島還沒有折躍門時，情境靠殺龍讓原版生出一座。接在 `melee_crystal_on_pillar`(會把龍移除)後面跑時，殺掉重新出現的龍有 1 次 30 秒內沒有生出門，同樣順序另一次正常；推測殺到的龍還沒登記到龍戰，沒有查證。
+    - `livestock_shear_5x5`：完整一輪失敗過 1 次(「不該有羊跑掉或漏撿」)，單獨重複 4 次都通過；沒有查是不是與 R84 同一個原因。
   - **待辦**
     1. 防守召喚物與追擊本體怎麼取捨(喚魔者)：決定要不要在惱鬼纏身時仍優先壓本體，以及脫身後放著會持續召喚的怪要怎麼處理。
     2. `evoker_pursuit` 那一場沒交手的原因：等重現時的診斷輸出。
     3. `mixed_nether` 的三種失敗各自是戰術缺口還是可接受的變異；可接受的改成統計式斷言(重複數次、要求通過率)。
     4. `bow_kite_lava`：重複執行量通過率，查殭屍不追的原因。
     5. 龍戰收尾被拍飛：收尾時離龍的距離與落點。
-    6. `composter_feed_and_collect`：重複執行量通過率，查骨粉沒進背包那一次是撿取時機還是掉落位置。
+    6. `composter_feed_and_collect`：量骨粉的落點確認原因；收骨粉後要不要走過去撿，或讓測試站到撿得到的位置。
+    7. `gateway_trip`：改用不依賴殺龍時序的方式備好折躍門(例如 `place feature minecraft:end_gateway_delayed`)。
+    8. `ghast_no_bow`、`DragonGameTest/enderman`、`livestock_shear_5x5`：失敗時印出診斷資料(地獄幽靈的目標與距離、終界使者的位置與交手記錄、羊的位置)，重現後再判斷。
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 
 ---

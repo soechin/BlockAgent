@@ -832,7 +832,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			// 往自然生出的怪附近推進，讓自衛/撤退/進食反射自然觸發並處理
 			var r2 = k.ai.call(k.ctx, "goto", args("x", naturalTarget[0].getX(), "y", naturalTarget[0].getY(),
 				"z", naturalTarget[0].getZ(), "range", 4, "wait_sec", 0));
-			check(r2.ok(), "階段 2 接近自然生怪應啟動：" + r2.text());
+			// 怪先找上門時自衛已經在跑，goto 會回 BUSY：這一階段要的就是讓反射自然觸發，照樣往下驗
+			check(r2.ok() || r2.text().contains("BUSY reflex="), "階段 2 接近自然生怪應啟動：" + r2.text());
 			TestKit.waitFor(k, TestKit.ticks(40), () -> !alive(k)
 				|| (!k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null
 					&& since(k, mark).contains("_start\"")));
