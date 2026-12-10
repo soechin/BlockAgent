@@ -213,7 +213,10 @@ public final class TaskRunner {
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
 		} finally {
-			if (agent.session.isRunning() && !t.suspended) agent.body.handOver(mc);
+			if (agent.session.isRunning() && !t.suspended) {
+				agent.body.handOver(mc);
+				agent.hands.handOver(mc);
+			}
 		}
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
@@ -328,6 +331,7 @@ public final class TaskRunner {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
 			agent.body.handOver(mc);
+			agent.hands.handOver(mc);
 		}
 		return true;
 	}

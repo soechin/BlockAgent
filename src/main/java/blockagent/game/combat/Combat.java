@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Occupancy;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
@@ -13,7 +14,6 @@ import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
-import blockagent.game.UseKey;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
@@ -344,7 +344,11 @@ public final class Combat {
 	public Outcome tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (gone(mc)) return Outcome.GONE;
-		if (mc.options.keyUse.isDown()) UseKey.holdOff(mc);
+		agent.hands.keepUsing(mc);
+		// 舉著盾擋快爆的苦力怕：放下再舉要重新預熱 5 tick，擋完才讓撤退接手
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && nearestSwellingCreeper(mc) != null) {
+			agent.busy.claim(Occupancy.BLAST_BLOCK, Occupancy.Grip.FIRM, agent.tick() + 1);
+		}
 		if (startTick < 0) {
 			startTick = agent.tick();
 			hpStart = p.getHealth();
@@ -606,7 +610,7 @@ public final class Combat {
 			else lowerShield(mc);
 		}
 		evasion.releaseMoveKeys();
-		UseKey.letGo(mc);
+		agent.hands.letGo(mc);
 		try {
 			halt();
 		} catch (RuntimeException ignored) {
@@ -629,7 +633,7 @@ public final class Combat {
 			summarize(mc, how);
 		}
 		evasion.releaseMoveKeys();
-		UseKey.letGo(mc);
+		agent.hands.letGo(mc);
 		try {
 			halt();
 		} catch (RuntimeException ignored) {
@@ -1246,11 +1250,11 @@ public final class Combat {
 				archery.cancelDraw(mc, reason == null ? "shield" : reason);
 			}
 		}
-		ShieldGuard.raise(mc);
+		ShieldGuard.raise(agent.hands, mc);
 	}
 
 	void lowerShield(Minecraft mc) {
-		ShieldGuard.lower(mc);
+		ShieldGuard.lower(agent.hands, mc);
 	}
 
 	void relaxShield(Minecraft mc) {

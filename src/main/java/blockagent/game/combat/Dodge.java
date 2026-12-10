@@ -30,7 +30,7 @@ public final class Dodge {
 		if (p.isInWater() || p.isInLava()) return false;
 		Footwork.Plan plan = footwork.plan(mc, foes(mc, agent), null, 0, 20, false);
 		if (!plan.shotClear() || plan.cornered()) return false;
-		ShieldGuard.lower(mc);
+		ShieldGuard.lower(agent.hands, mc);
 		Vec3 dir = plan.step();
 		if (dir == null) return false;
 		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));

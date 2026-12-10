@@ -1,6 +1,7 @@
 package blockagent.game;
 
 
+import blockagent.game.act.Occupancy;
 import blockagent.core.reflex.DrowningPolicy;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.DangerZones;
@@ -102,7 +103,9 @@ public final class Agent {
 	public final Body body = new Body();
 
 	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
-	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places());
+	/** 不可打斷的動作宣告的佔用；反射仲裁時看。 */
+	public final Occupancy busy = new Occupancy();
+	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick);
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -771,6 +774,7 @@ public final class Agent {
 		// 死掉時只負責重生(S8.8)，反射和任務都不跑。這兩種情況只放開自己按著的鍵。
 		if (!session.isRunning() || respawn.tick(mc)) {
 			body.letGo(mc);
+			hands.handOver(mc);
 			return;
 		}
 		observeWorld(mc);
@@ -782,6 +786,7 @@ public final class Agent {
 			keepAfloat(mc);
 		} finally {
 			body.commit(mc);
+			hands.commit(mc);
 			// 這個 tick 裡任務與反射改變的要求、剛更新的避讓範圍，在導航下一次算路前換上去
 			nav.sync();
 		}

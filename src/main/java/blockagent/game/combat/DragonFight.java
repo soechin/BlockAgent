@@ -14,7 +14,6 @@ import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
-import blockagent.game.UseKey;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -172,6 +171,7 @@ public final class DragonFight {
 
 	public Outcome tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
+		agent.hands.keepUsing(mc);
 		blocked = null;
 		moving = false;
 		int phase = phase(dragon);
@@ -267,7 +267,7 @@ public final class DragonFight {
 		if (drawSlot < 0 || !p.isUsingItem() || !RangedItems.isBow(p.getUseItem())) {
 			if (!agent.hands.hold(mc, RangedItems::isBow)) return;
 			drawSlot = p.getInventory().getSelectedSlot();
-			UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
+			agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 			tactic("dragon_flying");
 			return;
 		}
@@ -281,7 +281,7 @@ public final class DragonFight {
 		}
 		int drawTicks = p.getTicksUsingItem();
 		p.connection.send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
-		UseKey.release(mc);
+		agent.hands.stopUsing(mc);
 		drawSlot = -1;
 		arrows++;
 		agent.archery.fired(p, dragon, agent.tick(), 0, ActionLog.Source.ai, "hunt", "bow", drawTicks, _ -> {});
@@ -393,7 +393,7 @@ public final class DragonFight {
 		if (eatingFood != null) {
 			if (Inv.count(p, eatingFood) < eatStartCount || !p.isUsingItem()) eatingFood = null;
 			else {
-				UseKey.holdOff(mc);
+				agent.hands.keepUsing(mc);
 				return Outcome.CONTINUE;
 			}
 		}
@@ -406,7 +406,7 @@ public final class DragonFight {
 		if (agent.hands.hold(mc, s -> s.getItem() == item)) {
 			eatingFood = item;
 			eatStartCount = Inv.count(p, item);
-			UseKey.startEating(mc);
+			agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 			agent.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 		}
 		return Outcome.CONTINUE;
@@ -583,13 +583,13 @@ public final class DragonFight {
 	private void cancelDraw(Minecraft mc) {
 		if (drawSlot < 0) return;
 		agent.log.log(ActionLog.Source.ai, "hunt_draw_cancel", "target=ender_dragon");
-		UseKey.cancelMainHandUse(mc, drawSlot);
+		agent.hands.cancelUse(mc, drawSlot);
 		drawSlot = -1;
 	}
 
 	private void stopEating(Minecraft mc) {
 		if (eatingFood == null) return;
-		UseKey.release(mc);
+		agent.hands.stopUsing(mc);
 		eatingFood = null;
 	}
 

@@ -4,7 +4,6 @@ import baritone.api.BaritoneAPI;
 import blockagent.game.ActionLog;
 import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.Control;
-import blockagent.game.UseKey;
 import blockagent.testkit.mixin.WindowInvoker;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -215,7 +214,10 @@ public class SessionGameTest implements FabricClientGameTest {
 		k.give("arrow", 1);
 		var equipped = k.ai.call(k.ctx, "equip", args("item", "bow"));
 		check(equipped.ok(), "裝備弓失敗：" + equipped.text());
-		k.ctx.runOnClient(mc -> UseKey.startUsing(mc, InteractionHand.MAIN_HAND));
+		k.ctx.runOnClient(mc -> {
+			mc.options.keyUse.setDown(true);
+			mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
+		});
 		check(k.waitUntil(TestKit.ticks(3), mc -> mc.player.getUseItem().is(Items.BOW)
 			&& BowItem.getPowerForTime(mc.player.getTicksUsingItem()) >= 1.0f), "弓應已拉滿");
 		k.pressToggle();

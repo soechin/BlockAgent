@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import net.minecraft.world.InteractionHand;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.core.combat.CombatPolicy;
@@ -12,7 +13,6 @@ import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
-import blockagent.game.UseKey;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
@@ -310,7 +310,7 @@ final class CombatEvasion {
 			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
 				owner.halt();
 				releaseMoveKeys();
-				UseKey.holdOff(mc);
+				agent.hands.keepUsing(mc);
 				return true;
 			}
 			eatingFood = null;
@@ -335,7 +335,7 @@ final class CombatEvasion {
 		releaseMoveKeys();
 		if (!agent.hands.hold(mc, s -> s.getItem() == food)) return false;
 		eatingFood = food;
-		UseKey.startEating(mc);
+		agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 		owner.tactic("eat_in_gap");
 		agent.log.log(source, logPrefix + "_eat", Inv.id(food) + " hp=" + Combat.fmt(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop)
 			+ (gap ? "" : " no_gap"));

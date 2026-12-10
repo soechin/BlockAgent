@@ -1,11 +1,11 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Hands;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.Sighting;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
-import blockagent.game.UseKey;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -433,21 +433,21 @@ public final class ShieldGuard {
 	}
 
 	/** 舉盾：按住使用鍵對副手使用；主手正在使用物品(拉弓、吃東西等)時先取消，不然舉不起來(H8)。 */
-	public static void raise(Minecraft mc) {
+	public static void raise(Hands hands, Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!hasShield(p)) return;
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.MAIN_HAND) UseKey.cancelUse(mc);
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.MAIN_HAND) hands.cancelUse(mc);
 		if (p.isUsingItem()) {
-			if (p.getUsedItemHand() == InteractionHand.OFF_HAND) UseKey.holdOff(mc);
+			if (p.getUsedItemHand() == InteractionHand.OFF_HAND) hands.keepUsing(mc);
 			return;
 		}
-		UseKey.startUsing(mc, InteractionHand.OFF_HAND);
+		hands.startUsing(mc, InteractionHand.OFF_HAND);
 	}
 
 	/** 放下盾牌(沒在舉就只放開使用鍵)。 */
-	public static void lower(Minecraft mc) {
+	public static void lower(Hands hands, Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) UseKey.release(mc);
-		else if (!p.isUsingItem()) UseKey.letGo(mc);
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) hands.stopUsing(mc);
+		else if (!p.isUsingItem()) hands.letGo(mc);
 	}
 }

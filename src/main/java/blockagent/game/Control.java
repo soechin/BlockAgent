@@ -1,7 +1,6 @@
 package blockagent.game;
 
 
-import blockagent.game.world.Projectiles;
 import blockagent.core.Event;
 import blockagent.core.Session;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -169,10 +168,7 @@ public final class Control {
 		agent.body.surrender();
 		if (mc.gameMode != null) {
 			mc.gameMode.stopDestroyBlock();
-			if (mc.player != null && mc.player.isUsingItem()) {
-				if (Projectiles.releaseModel(mc.player) != null || mc.player.getUseItem().useOnRelease()) UseKey.cancelUse(mc);
-				else UseKey.release(mc);
-			}
+			if (mc.player != null && mc.player.isUsingItem()) agent.hands.surrender(mc);
 		}
 		// 取消任務之後就問不到它開過容器了，要先記下來(H11：原本這個檢查永遠是 false)
 		boolean taskContainer = agent.tasks.openedContainer();

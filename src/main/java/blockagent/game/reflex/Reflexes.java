@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.act.Occupancy;
 import blockagent.core.reflex.ReflexPolicy;
 import net.minecraft.core.BlockPos;
 import java.util.function.Predicate;
@@ -7,7 +8,6 @@ import java.util.function.LongSupplier;
 import blockagent.game.scan.Sighting;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.UseKey;
 import blockagent.game.tasks.Task;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
@@ -77,6 +77,11 @@ public final class Reflexes {
 
 		boolean urgent() {
 			return type.equals("survival") || type.equals("retreat");
+		}
+
+		/** 有不可打斷的動作做到一半時先等它做完；保命類不等。目前只有撤退會等(進食、舉盾擋爆)。 */
+		boolean waitsForOccupancy() {
+			return this == RETREAT;
 		}
 	}
 
@@ -236,7 +241,15 @@ public final class Reflexes {
 	/** 觸發條件；回傳 null 表示沒有觸發，否則是原因。創造(或旁觀)模式只評估脫困。 */
 	private String trigger(Minecraft mc, Kind k) {
 		if (k != Kind.UNSTUCK && invulnerable(mc.player)) return null;
+		if (k.waitsForOccupancy() && occupied(mc)) return null;
 		return reflexes.get(k).trigger(mc, active);
+	}
+
+	/** 有做到一半不可打斷的動作(一口食物、舉盾擋爆)：一口食物在 3 格內有怪時讓出。 */
+	private boolean occupied(Minecraft mc) {
+		Occupancy.Grip grip = agent.busy.held(agent.tick());
+		if (grip == null) return false;
+		return grip == Occupancy.Grip.FIRM || hostiles(mc, 3).isEmpty();
 	}
 
 	private void begin(Minecraft mc, Kind k, String why) {
@@ -277,6 +290,7 @@ public final class Reflexes {
 			}
 		}
 		agent.body.handOver(mc);
+		agent.hands.handOver(mc);
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))
 			+ " action=" + ending.action() + " result=" + how + ending.note();
 		boolean cancelTask = k.cancelsTask;
@@ -326,6 +340,6 @@ public final class Reflexes {
 		for (Reflex r : reflexes.values()) r.stop(mc);
 		for (Watch w : watches) w.stop();
 		agent.body.letGo(mc);
-		UseKey.letGo(mc);
+		agent.hands.letGo(mc);
 	}
 }

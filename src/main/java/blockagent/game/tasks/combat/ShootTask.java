@@ -11,7 +11,6 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
-import blockagent.game.UseKey;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
@@ -379,14 +378,14 @@ public final class ShootTask extends Task {
 			case BOW, TRIDENT -> {
 				if (!aim(p)) return;
 				loyal = kind == Kind.TRIDENT && has(p.getMainHandItem(), Enchantments.LOYALTY);
-				UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
+				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 				enter(Phase.DRAW);
 			}
 			case CROSSBOW -> {
 				if (CrossbowItem.isCharged(p.getMainHandItem())) {
 					enter(Phase.AIM);
 				} else {
-					UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
+					agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 					enter(Phase.CHARGE);
 				}
 			}
@@ -399,7 +398,7 @@ public final class ShootTask extends Task {
 		List<Projectiles.Hit> blockedBy = new ArrayList<>();
 		Plan plan = plan(p, model(item), target, block, Projectiles.shooterVel(p), blockedBy, RuleGuard.harmlessPotion(p.getMainHandItem()));
 		if (plan == null) {
-			UseKey.cancelUse(Minecraft.getInstance());
+			agent.hands.cancelUse(Minecraft.getInstance());
 			if (blockedBy.isEmpty()) fail(ErrorCode.INVALID_ARGUMENT, "the target moved out of range after " + shots + " shot(s)");
 			else fail(ErrorCode.PATH_BLOCKED, "the line of fire got blocked at " + describe(blockedBy.getFirst()) + " after " + shots + " shot(s)",
 				"move to where the line of fire is clear");
@@ -412,7 +411,7 @@ public final class ShootTask extends Task {
 
 	/** 弓拉滿 20 tick、三叉戟拉 10 tick 才放；期間每 tick 重新瞄準。 */
 	private void draw(Minecraft mc, LocalPlayer p) {
-		UseKey.holdOff(mc);
+		agent.hands.keepUsing(mc);
 		if (!p.isUsingItem()) {
 			if (agent.tick() - phaseTick > 5) fail(ErrorCode.INVALID_ARGUMENT, "could not draw the " + Inv.id(item));
 			return;
@@ -424,16 +423,16 @@ public final class ShootTask extends Task {
 		long mark = agent.guard.blockMark();
 		// 放弓封包沒有視角，先同步瞄準方向
 		syncRotation(p);
-		UseKey.release(mc);
+		agent.hands.stopUsing(mc);
 		if (blocked(mark)) return;
 		fired(p);
 	}
 
 	/** 弩上弦：按住到上好箭，放開，再等視角穩定後發射。 */
 	private void charge(Minecraft mc, LocalPlayer p) {
-		UseKey.holdOff(mc);
+		agent.hands.keepUsing(mc);
 		if (CrossbowItem.isCharged(p.getMainHandItem())) {
-			UseKey.release(mc);
+			agent.hands.stopUsing(mc);
 			enter(Phase.AIM);
 			return;
 		}
@@ -492,7 +491,7 @@ public final class ShootTask extends Task {
 			var verdict = agent.guard.canShootCrystal(p, crystal);
 			if (!verdict.allowed()) {
 				agent.guard.reportBlocked("shoot", verdict);
-				UseKey.cancelUse(mc);
+				agent.hands.cancelUse(mc);
 				fail(verdict.code(), verdict.reason() + " (after " + shots + " shot(s))", verdict.hint());
 				return false;
 			}
@@ -666,8 +665,8 @@ public final class ShootTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		var p = mc.player;
-		if (p != null && p.isUsingItem() && (phase == Phase.DRAW || phase == Phase.CHARGE)) UseKey.cancelUse(mc);
-		else UseKey.letGo(mc);
+		if (p != null && p.isUsingItem() && (phase == Phase.DRAW || phase == Phase.CHARGE)) agent.hands.cancelUse(mc);
+		else agent.hands.letGo(mc);
 	}
 
 	/** 被反射打斷就結束(S4.2n)，不在反射之後自己接著射。 */

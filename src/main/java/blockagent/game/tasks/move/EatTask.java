@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import net.minecraft.world.InteractionHand;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -10,7 +11,6 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.UseKey;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
@@ -80,16 +80,16 @@ public final class EatTask extends Task {
 		Outcome cannot = Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "could not consume (already full, or not consumable)");
 		Step chew = Steps.seq(
 			m -> agent.hands.holdBest(m, item, matcher) ? Outcome.OK : Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory"),
-			Steps.run(UseKey::startEating),
+			Steps.run(m -> agent.hands.startUsing(m, InteractionHand.MAIN_HAND)),
 			Wait.until(m -> consumed(m) || m.player.isUsingItem()).atMost(START_TICKS).orFail(_ -> cannot),
 			Steps.guard(m -> consumed(m) || m.player.isUsingItem() ? Outcome.OK : cannot, Wait.until(this::consumed)));
 		Step holding = Steps.during(chew, m -> {
-			UseKey.holdOff(m);
+			agent.hands.keepUsing(m);
 			return Outcome.PENDING;
 		});
 		return Steps.seq(
-			Steps.defer(() -> consumed(Minecraft.getInstance()) ? null : Steps.onRelease(holding, UseKey::release)),
-			Steps.run(UseKey::release),
+			Steps.defer(() -> consumed(Minecraft.getInstance()) ? null : Steps.onRelease(holding, agent.hands::stopUsing)),
+			Steps.run(agent.hands::stopUsing),
 			Wait.until(_ -> true).atLeast(EFFECT_SYNC_TICKS));
 	}
 

@@ -224,7 +224,7 @@ public abstract class MultiPlayerGameModeMixin {
 
 	/**
 	 * 放開拉滿的弓、丟三叉戟前做拋物線檢查(S7.7)：路線上有玩家、寵物、村民(或盔甲座、展示框、畫)就不射，
-	 * 取消拉弓(不會射出去，UseKey.cancelUse)。
+	 * 取消拉弓(不會射出去，{@code Hands.cancelUse})。
 	 */
 	@Inject(method = "releaseUsingItem", at = @At("HEAD"), cancellable = true)
 	private void blockagent$release(Player player, CallbackInfo ci) {
@@ -237,7 +237,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (v.allowed()) return;
 		a.guard.reportBlocked(blockagent.game.scan.RangedItems.isTrident(player.getUseItem()) ? "trident" : "bow", v);
 		// 收弓不射：主手換格讓伺服器停止拉弓，客戶端也停下，免得原版下一 tick 又來放開(H8)
-		blockagent.game.UseKey.cancelUse(mc);
+		a.hands.cancelUse(mc);
 		ci.cancel();
 	}
 

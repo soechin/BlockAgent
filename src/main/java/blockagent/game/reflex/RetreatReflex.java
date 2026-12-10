@@ -10,7 +10,6 @@ import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.scan.SurvivalScan;
-import blockagent.game.UseKey;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
 import blockagent.game.combat.Deflect;
@@ -22,7 +21,6 @@ import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Creeper;
@@ -94,11 +92,6 @@ final class RetreatReflex implements Reflex {
 		}
 		// 跑不掉(§5.2：8 格內有跟自己差不多快的近戰怪，或終界使者)：不逃，交給自衛原地打、邊打邊吃(R45)
 		if (SurvivalScan.cannotOutrun(mc)) return null;
-		// 正在舉盾擋即將引爆的苦力怕：不可搶佔放下盾牌重置 5 tick 預熱，等擋完爆再撤退
-		if (active == Reflexes.Kind.SELF_DEFENSE && Combat.nearestSwellingCreeper(mc) != null
-			&& p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) return null;
-		// 正在吃東西、3 格內又沒有怪：讓這一口吃完(R3：吃西瓜吃到一半被撤退打斷)
-		if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD) && Reflexes.hostiles(mc, 3).isEmpty()) return null;
 		// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
 		long now = agent.tick();
 		if (now < quietUntil && agent.observation.lastAttackedTick() <= quietFrom) return null;
@@ -142,6 +135,7 @@ final class RetreatReflex implements Reflex {
 	@Override
 	public String act(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
+		agent.hands.keepUsing(mc);
 		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
 		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
 		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
@@ -162,9 +156,9 @@ final class RetreatReflex implements Reflex {
 				&& swelling.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
 				agent.nav.stop();
 				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
-				ShieldGuard.raise(mc);
+				ShieldGuard.raise(agent.hands, mc);
 			} else {
-				ShieldGuard.lower(mc);
+				ShieldGuard.lower(agent.hands, mc);
 				if (!agent.nav.busy() || activeTicks % 5 == 0) {
 					agent.nav.go(Goals.away(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
 				}
@@ -196,11 +190,11 @@ final class RetreatReflex implements Reflex {
 			phase = Phase.RUN;
 			agent.nav.stop();
 			if (guard.faceAt() != null) Moves.lookAt(p, guard.faceAt());
-			ShieldGuard.raise(mc);
+			ShieldGuard.raise(agent.hands, mc);
 			plannedAt = -1000;
 			return null;
 		}
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(mc);
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(agent.hands, mc);
 		if (phase == Phase.RUN) {
 			if (hard ? CombatPolicy.canRecoverOnHard(clearTicks)
 				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(),
@@ -226,24 +220,24 @@ final class RetreatReflex implements Reflex {
 		}
 		if (eatingFood != null) {
 			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
-				UseKey.holdOff(mc);
+				agent.hands.keepUsing(mc);
 				return null;
 			}
 			stopEating(mc);
 		}
 		eatingFood = SurvivalScan.pickFood(mc);
 		if (eatingFood == null) return null;
-		if (agent.hands.hold(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
+		if (agent.hands.hold(mc, s -> s.getItem() == eatingFood)) agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 		else eatingFood = null;
 		return null;
 	}
 
 	private void releaseControls(Minecraft mc) {
 		if (eatingFood != null) {
-			UseKey.release(mc);
+			agent.hands.stopUsing(mc);
 			eatingFood = null;
 		}
-		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(mc);
+		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(agent.hands, mc);
 		dodge.release();
 	}
 
@@ -333,7 +327,7 @@ final class RetreatReflex implements Reflex {
 
 	private void stopEating(Minecraft mc) {
 		if (eatingFood == null) return;
-		UseKey.release(mc);
+		agent.hands.stopUsing(mc);
 		eatingFood = null;
 	}
 

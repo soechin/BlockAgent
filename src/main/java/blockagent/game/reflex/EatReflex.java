@@ -1,9 +1,9 @@
 package blockagent.game.reflex;
 
+import net.minecraft.world.InteractionHand;
 import java.util.function.BooleanSupplier;
 import blockagent.game.act.Hands;
 import blockagent.game.Inv;
-import blockagent.game.UseKey;
 import blockagent.game.scan.SurvivalScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -41,7 +41,7 @@ final class EatReflex implements Reflex {
 	public void begin(Minecraft mc, long taskId) {
 		eatingFood = SurvivalScan.pickFood(mc);
 		eatStartCount = eatingFood == null ? 0 : Inv.count(mc.player, eatingFood);
-		if (eatingFood != null && hands.hold(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
+		if (eatingFood != null && hands.hold(mc, s -> s.getItem() == eatingFood)) hands.startUsing(mc, InteractionHand.MAIN_HAND);
 	}
 
 	@Override
@@ -53,13 +53,13 @@ final class EatReflex implements Reflex {
 
 	@Override
 	public String act(Minecraft mc, int ticks) {
-		UseKey.holdOff(mc);
+		hands.keepUsing(mc);
 		return null;
 	}
 
 	@Override
 	public Ending end(Minecraft mc, String how) {
-		UseKey.release(mc);
+		hands.stopUsing(mc);
 		eatingFood = null;
 		return Ending.resume("eat").keepNav();
 	}

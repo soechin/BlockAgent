@@ -8,7 +8,6 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
-import blockagent.game.UseKey;
 import blockagent.game.act.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -113,10 +112,10 @@ final class CombatArchery {
 		if (!hasBowDraw(mc.player)) return;
 		logDrawCancel(mc.player, reason);
 		if (bowDrawSlot >= 0) {
-			UseKey.cancelMainHandUse(mc, bowDrawSlot);
+			agent.hands.cancelUse(mc, bowDrawSlot);
 			bowDrawSlot = -1;
 		} else {
-			UseKey.cancelUse(mc);
+			agent.hands.cancelUse(mc);
 		}
 	}
 
@@ -226,7 +225,7 @@ final class CombatArchery {
 			return true;
 		}
 		bowDrawSlot = p.getInventory().getSelectedSlot();
-		UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
+		agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 		shooting = drawingBow(p);
 		return shooting;
 	}
@@ -281,7 +280,7 @@ final class CombatArchery {
 		// 放弓封包沒有視角，先同步瞄準方向再放箭(同 tick 可能立刻轉頭舉盾)。
 		syncShotRotation(p);
 		int drawTicks = p.getTicksUsingItem();
-		UseKey.release(mc);
+		agent.hands.stopUsing(mc);
 		bowDrawSlot = -1;
 		recordShot(p, target, "bow", drawTicks);
 		startKite(mc);

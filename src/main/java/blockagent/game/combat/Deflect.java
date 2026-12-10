@@ -79,7 +79,7 @@ public final class Deflect {
 		if (!guard.canAttack(best).allowed()) return null;
 		// 打回去的方向是伺服器收到攻擊時玩家的視角：朝向丟的人，並先把視角送給伺服器
 		Moves.lookAt(p, redirect && owner != null && owner.isAlive() ? returnAim(p, best, owner) : best.getBoundingBox().getCenter());
-		if (p.isUsingItem()) ShieldGuard.lower(mc);
+		if (p.isUsingItem()) ShieldGuard.lower(hands, mc);
 		mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
 		mc.gameMode.attack(p, best);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);

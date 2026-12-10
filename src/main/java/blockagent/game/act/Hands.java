@@ -1,5 +1,10 @@
 package blockagent.game.act;
 
+import java.util.function.LongSupplier;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import blockagent.game.world.Projectiles;
+import blockagent.mixin.MultiPlayerGameModeInvoker;
+import blockagent.mixin.MinecraftAccessor;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Inv;
 import net.minecraft.client.Minecraft;
@@ -54,20 +59,140 @@ public final class Hands {
 	}
 
 	private static final Predicate<ItemStack> NOTHING = _ -> false;
+	/** 原版每次右鍵後的冷卻。 */
+	private static final int USE_REPEAT_DELAY = 4;
 
 	private final Supplier<Predicate<ItemStack>> taskKeep;
 	private final Supplier<List<Item>> scaffoldItems;
 	private final BooleanSupplier scaffoldAllowed;
+	private final Occupancy busy;
+	private final LongSupplier clock;
+	/** 使用鍵是這裡按下的；這一 tick 有人說要繼續用。 */
+	private boolean usePressed;
+	private boolean useWanted;
 
 	/**
 	 * @param taskKeep        目前任務宣告要留在快捷列的物品；沒有任務時可回傳 {@code null}
 	 * @param scaffoldItems   導航可以拿來墊腳的物品
 	 * @param scaffoldAllowed 導航現在准不准放方塊墊腳
+	 * @param busy            吃東西時在這裡宣告佔用
+	 * @param clock           目前的 tick
 	 */
-	public Hands(Supplier<Predicate<ItemStack>> taskKeep, Supplier<List<Item>> scaffoldItems, BooleanSupplier scaffoldAllowed) {
+	public Hands(Supplier<Predicate<ItemStack>> taskKeep, Supplier<List<Item>> scaffoldItems, BooleanSupplier scaffoldAllowed,
+		Occupancy busy, LongSupplier clock) {
 		this.taskKeep = taskKeep;
 		this.scaffoldItems = scaffoldItems;
 		this.scaffoldAllowed = scaffoldAllowed;
+		this.busy = busy;
+		this.clock = clock;
+	}
+
+	// ---- 使用鍵 ----
+
+	/**
+	 * 開始用這隻手上的物品(吃東西、舉盾、拉弓)：按住使用鍵並按一次使用。之後每個還要用的 tick 都說一次
+	 * {@link #keepUsing}；沒有人說，tick 結尾就收掉({@link #commit})，不必各自記得放開。
+	 */
+	public void startUsing(Minecraft mc, InteractionHand hand) {
+		usePressed = true;
+		useWanted = true;
+		mc.options.keyUse.setDown(true);
+		holdOffRepeat(mc);
+		mc.gameMode.useItem(mc.player, hand);
+		var p = mc.player;
+		// 一口食物吃到一半被打斷等於白吃：佔用到吃完
+		if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD)) {
+			busy.claim(Occupancy.BITE, Occupancy.Grip.UNLESS_CORNERED, clock.getAsLong() + p.getUseItemRemainingTicks());
+		}
+	}
+
+	/** 這一 tick 繼續用著；使用鍵不是這裡按下的就不管。 */
+	public void keepUsing(Minecraft mc) {
+		if (!usePressed) return;
+		useWanted = true;
+		holdOffRepeat(mc);
+	}
+
+	/**
+	 * 原版 {@code handleKeybinds} 在「使用鍵按著、右鍵冷卻是 0、沒在使用物品」時會自己再按一次右鍵。吃完的那一 tick 正好符合：
+	 * 準星對著熔爐、箱子、工作台會把它打開，對著門會開關門。所以按著使用鍵的每一 tick 都把右鍵冷卻撐在 0 以上；
+	 * 正在使用時原版不看這個冷卻，不影響吃東西。
+	 */
+	private static void holdOffRepeat(Minecraft mc) {
+		MinecraftAccessor acc = (MinecraftAccessor) mc;
+		if (acc.blockagent$getRightClickDelay() < USE_REPEAT_DELAY) acc.blockagent$setRightClickDelay(USE_REPEAT_DELAY);
+	}
+
+	/** 用完了：放開使用鍵，還在用就送出放開(放箭、丟三叉戟、放下盾牌、不吃了)。 */
+	public void stopUsing(Minecraft mc) {
+		letGo(mc);
+		if (mc.player != null && mc.gameMode != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
+	}
+
+	/** 只放開使用鍵，不另外送出放開：還在用的物品由原版下一 tick 看到鍵放開了自己停。 */
+	public void letGo(Minecraft mc) {
+		usePressed = false;
+		useWanted = false;
+		busy.release(Occupancy.BITE);
+		if (mc.options != null) mc.options.keyUse.setDown(false);
+	}
+
+	/**
+	 * 取消正在使用的物品，不放出去(拉到一半的弓、三叉戟)。原版沒有「取消使用」的動作，所以：
+	 * <ul>
+	 *   <li>主手：換一格快捷列並立刻刷出換格封包({@code ensureHasSentCarriedItem})，避免同 tick 又選回原格時伺服器完全沒收到取消。</li>
+	 *   <li>副手：送一對 {@code SWAP_ITEM_WITH_OFFHAND}(原版伺服器端收到會呼叫 {@code stopUsingItem()} 且不會放箭、丟三叉戟，兩次交換後雙手物品不變)。</li>
+	 * </ul>
+	 * 最後停下客戶端這邊，免得原版每 tick 又試著放開。
+	 */
+	public void cancelUse(Minecraft mc) {
+		letGo(mc);
+		var p = mc.player;
+		if (p == null || !p.isUsingItem()) return;
+		if (p.getUsedItemHand() == InteractionHand.MAIN_HAND) {
+			cancelUse(mc, p.getInventory().getSelectedSlot());
+			return;
+		} else if (mc.getConnection() != null && !p.isSpectator()) {
+			var swap = new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND, BlockPos.ZERO, Direction.DOWN);
+			mc.getConnection().send(swap);
+			mc.getConnection().send(swap);
+		}
+		p.stopUsingItem();
+	}
+
+	/** 取消從快捷列第 {@code usedSlot} 格送出的主手使用，即使舊的同步封包暫時清掉了客戶端的使用狀態。 */
+	public void cancelUse(Minecraft mc, int usedSlot) {
+		letGo(mc);
+		var player = mc.player;
+		if (player == null) return;
+		var inventory = player.getInventory();
+		if (inventory.getSelectedSlot() == usedSlot) inventory.setSelectedSlot((usedSlot + 1) % 9);
+		if (mc.gameMode != null) ((MultiPlayerGameModeInvoker) mc.gameMode).blockagent$ensureHasSentCarriedItem();
+		player.stopUsingItem();
+	}
+
+	/** tick 結尾：這一 tick 沒有人說要繼續用，就把自己按著的使用鍵收掉。 */
+	public void commit(Minecraft mc) {
+		if (usePressed && !useWanted) surrender(mc);
+		useWanted = false;
+		if (mc.player == null || !mc.player.isUsingItem()) busy.release(Occupancy.BITE);
+	}
+
+	/** 換人接手(任務被反射暫停、任務結束、反射結束)：自己按著的使用鍵立刻收掉，不等 tick 結尾。 */
+	public void handOver(Minecraft mc) {
+		if (usePressed) surrender(mc);
+	}
+
+	/** 把使用鍵交還：還在用的東西停下來；放開才會出手的(拉著的弓、三叉戟)取消，不射出去。 */
+	public void surrender(Minecraft mc) {
+		var p = mc.player;
+		if (p == null || mc.gameMode == null || !p.isUsingItem()) {
+			letGo(mc);
+		} else if (Projectiles.releaseModel(p) != null || p.getUseItem().useOnRelease()) {
+			cancelUse(mc);
+		} else {
+			stopUsing(mc);
+		}
 	}
 
 	// ---- 主手 ----
