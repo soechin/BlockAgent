@@ -1,6 +1,8 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -29,13 +31,11 @@ import blockagent.mcp.ToolResult;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -96,7 +96,7 @@ final class StationTools {
 						}
 					}
 					BlockState st = mc.level.getBlockState(p);
-					if (!isChest(st)) {
+					if (!Stations.storage(st)) {
 						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(p)).put("block", RuleGuard.shortId(st)),
 							"not a chest", "find_blocks type=chest,barrel");
 					}
@@ -317,12 +317,12 @@ final class StationTools {
 		BlockPos station = target;
 		if (station != null) {
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.ENCHANTING_TABLE)) {
+			if (!Stations.is(st, Station.ENCHANTING_TABLE)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not an enchanting_table", "find_blocks type=enchanting_table");
 			}
 		} else {
-			station = findWorkstation(a, mc, List.of(Blocks.ENCHANTING_TABLE), 32);
+			station = findWorkstation(a, mc, Stations.blocks(Station.ENCHANTING_TABLE), 32);
 			if (station == null) {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
 					"no enchanting_table within 32 blocks", "place an enchanting_table nearby");
@@ -353,11 +353,11 @@ final class StationTools {
 
 	private static ToolResult anvil(Agent a, Minecraft mc, AnvilTask.Mode mode, Item item, ItemMatcher matcher,
 									Item secondItem, ItemMatcher secondMatcher, String rename, BlockPos target, boolean replace) {
-		List<Block> anvils = List.of(Blocks.ANVIL, Blocks.CHIPPED_ANVIL, Blocks.DAMAGED_ANVIL);
+		List<Block> anvils = Stations.blocks(Station.ANVIL);
 		BlockPos station = target;
 		if (station != null) {
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(BlockTags.ANVIL)) {
+			if (!Stations.is(st, Station.ANVIL)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not an anvil", "find_blocks type=anvil");
 			}
@@ -384,12 +384,12 @@ final class StationTools {
 		BlockPos station = target;
 		if (station != null) {
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.GRINDSTONE)) {
+			if (!Stations.is(st, Station.GRINDSTONE)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not a grindstone", "find_blocks type=grindstone");
 			}
 		} else {
-			station = findWorkstation(a, mc, List.of(Blocks.GRINDSTONE), 32);
+			station = findWorkstation(a, mc, Stations.blocks(Station.GRINDSTONE), 32);
 			if (station == null) {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
 					"no grindstone within 32 blocks", "craft and place a grindstone nearby");
@@ -439,13 +439,13 @@ final class StationTools {
 		if (station != null) {
 			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.SMITHING_TABLE)) {
+			if (!Stations.is(st, Station.SMITHING_TABLE)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not a smithing_table", "find_blocks type=smithing_table");
 			}
 		} else {
-			station = findWorkstation(a, mc, List.of(Blocks.SMITHING_TABLE), 32);
-			if (station == null && Inv.count(mc.player, Items.SMITHING_TABLE) < 1) {
+			station = findWorkstation(a, mc, Stations.blocks(Station.SMITHING_TABLE), 32);
+			if (station == null && Inv.count(mc.player, Stations.item(Station.SMITHING_TABLE)) < 1) {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
 					"no smithing_table within 32 blocks or in inventory", "craft a smithing_table and retry");
 			}
@@ -505,13 +505,13 @@ final class StationTools {
 		if (station != null) {
 			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.STONECUTTER)) {
+			if (!Stations.is(st, Station.STONECUTTER)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not a stonecutter", "find_blocks type=stonecutter");
 			}
 		} else {
-			station = findWorkstation(a, mc, List.of(Blocks.STONECUTTER), 32);
-			if (station == null && Inv.count(mc.player, Items.STONECUTTER) < 1) {
+			station = findWorkstation(a, mc, Stations.blocks(Station.STONECUTTER), 32);
+			if (station == null && Inv.count(mc.player, Stations.item(Station.STONECUTTER)) < 1) {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
 					"no stonecutter within 32 blocks or in inventory", "craft a stonecutter and retry");
 			}
@@ -541,12 +541,12 @@ final class StationTools {
 		if (station != null) {
 			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.BREWING_STAND)) {
+			if (!Stations.is(st, Station.BREWING_STAND)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not a brewing_stand", "find_blocks type=brewing_stand");
 			}
 		} else {
-			station = findWorkstation(a, mc, List.of(Blocks.BREWING_STAND), 32);
+			station = findWorkstation(a, mc, Stations.blocks(Station.BREWING_STAND), 32);
 			if (station == null) {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32), "no brewing_stand within 32 blocks");
 			}
@@ -586,19 +586,19 @@ final class StationTools {
 		if (station != null) {
 			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
-			if (!st.is(Blocks.BREWING_STAND)) {
+			if (!Stations.is(st, Station.BREWING_STAND)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
 					"not a brewing_stand", "find_blocks type=brewing_stand");
 			}
 		} else {
-			List<BlockPos> found = Moves.scan(mc, List.of(Blocks.BREWING_STAND), 32, 24, null);
+			List<BlockPos> found = Moves.scan(mc, Stations.blocks(Station.BREWING_STAND), 32, 24, null);
 			BlockPos me = mc.player.blockPosition();
 			List<WorkstationPolicy.StandCandidate<BlockPos>> cands = new ArrayList<>(found.size());
 			for (BlockPos p : found) {
 				cands.add(new WorkstationPolicy.StandCandidate<>(p, BrewTask.hasBottles(mc.level.getBlockState(p)), a.guard.isOwned(p), p.distSqr(me)));
 			}
 			station = WorkstationPolicy.selectBrewingStand(cands);
-			if (station == null && Inv.count(mc.player, Items.BREWING_STAND) < 1) {
+			if (station == null && Inv.count(mc.player, Stations.item(Station.BREWING_STAND)) < 1) {
 				if (found.isEmpty()) {
 					return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32),
 						"no brewing_stand within 32 blocks or in inventory", "craft brewing_stand (blaze_rod + 3 cobblestone)");

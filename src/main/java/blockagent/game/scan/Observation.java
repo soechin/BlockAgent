@@ -1,6 +1,7 @@
 package blockagent.game.scan;
 
 
+import blockagent.core.world.Station;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -376,9 +377,9 @@ public final class Observation {
 			new Group("water", List.of(Blocks.WATER)),
 			new Group("lava", List.of(Blocks.LAVA)),
 			new Group("fire", List.of(Blocks.FIRE, Blocks.SOUL_FIRE)),
-			new Group("crafting_table", List.of(Blocks.CRAFTING_TABLE)),
-			new Group("furnace", List.of(Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER)),
-			new Group("chest", List.of(Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL)),
+			new Group("crafting_table", Stations.blocks(Station.CRAFTING_TABLE)),
+			new Group("furnace", Stations.blocks(Station.furnaces())),
+			new Group("chest", Stations.blocks(Station.sortedStorage())),
 			new Group("bed", tagged(BlockTags.BEDS)),
 			new Group("door", tagged(BlockTags.DOORS)),
 			new Group("sign", tagged(BlockTags.ALL_SIGNS)),

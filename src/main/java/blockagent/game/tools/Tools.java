@@ -1,6 +1,8 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.Agent;
 import blockagent.game.ClientThread;
 import blockagent.game.Fmt;
@@ -237,10 +239,10 @@ public final class Tools {
 				return TaggedBlocks.naturalLogs();
 			}
 			case "chests" -> {
-				return List.of(Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL);
+				return Stations.blocks(Station.sortedStorage());
 			}
 			case "furnaces" -> {
-				return List.of(Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER);
+				return Stations.blocks(Station.furnaces());
 			}
 			case "stone" -> {
 				return List.of(Blocks.STONE);
@@ -403,10 +405,6 @@ public final class Tools {
 	}
 
 	// ---- 實作細節 ----
-
-	static boolean isChest(BlockState st) {
-		return st.is(Blocks.CHEST) || st.is(Blocks.TRAPPED_CHEST) || st.is(Blocks.BARREL) || st.is(BlockTags.SHULKER_BOXES) || st.is(Blocks.ENDER_CHEST);
-	}
 
 	/** 挖得到掉落物的最低工具(A14、H12：原本鎬子等級錯一階)。 */
 	static String toolHint(BlockState st) {

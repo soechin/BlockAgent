@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
@@ -17,8 +19,6 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.SmithingMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Blocks;
 
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -113,14 +113,14 @@ public final class SmithingTask extends ContainerTask {
 	protected void tickCustom(Minecraft mc) {
 		if (placeWait++ == 0) {
 			BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
-			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Items.SMITHING_TABLE))) {
+			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.SMITHING_TABLE)))) {
 				fail(ErrorCode.NO_STATION, spot == null ? "no free spot to place the smithing table" : "no smithing_table in inventory");
 				return;
 			}
 			Moves.useOn(mc, spot.below(), Direction.UP);
 			table = spot;
 			placedOwn = true;
-		} else if (mc.level.getBlockState(table).is(Blocks.SMITHING_TABLE)) {
+		} else if (Stations.is(mc.level.getBlockState(table), Station.SMITHING_TABLE)) {
 			placing = false;
 			beginContainer(mc, table);
 		} else if (placeWait > PLACE_MAX_TICKS) {
@@ -243,7 +243,7 @@ public final class SmithingTask extends ContainerTask {
 	protected void onResume(Minecraft mc) {
 		if (containerPhase == ContainerPhase.CUSTOM && placing) {
 			markOpenedContainer(false);
-			if (placedOwn && table != null && mc.level.getBlockState(table).is(Blocks.SMITHING_TABLE)) {
+			if (placedOwn && table != null && Stations.is(mc.level.getBlockState(table), Station.SMITHING_TABLE)) {
 				placing = false;
 				beginContainer(mc, table);
 			} else {

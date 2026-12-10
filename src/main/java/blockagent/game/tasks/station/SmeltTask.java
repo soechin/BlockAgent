@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
@@ -22,9 +24,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
@@ -128,39 +128,20 @@ public final class SmeltTask extends ContainerTask {
 		this.takeAll = takeAll;
 	}
 
-	public static boolean isFurnaceBlock(BlockState st) {
-		return furnaceKind(st) != null;
-	}
-
-	public static FurnaceKind furnaceKind(BlockState st) {
-		if (st.is(Blocks.BLAST_FURNACE)) return FurnaceKind.BLAST_FURNACE;
-		if (st.is(Blocks.SMOKER)) return FurnaceKind.SMOKER;
-		if (st.is(Blocks.FURNACE)) return FurnaceKind.FURNACE;
-		return null;
-	}
-
-	private static Block blockFor(FurnaceKind kind) {
-		return switch (kind) {
-			case BLAST_FURNACE -> Blocks.BLAST_FURNACE;
-			case SMOKER -> Blocks.SMOKER;
-			case FURNACE -> Blocks.FURNACE;
-		};
-	}
-
 	/**
 	 * 依配方支援的爐種與優先序列出 {@link #SEARCH_RADIUS} 格內的熔爐；別人的(不是自己的、也沒放著自己的批次)
 	 * 正在燒的不列入(有人在用)。
 	 */
 	public static List<BlockPos> findFurnaces(Agent agent, Minecraft mc, List<FurnaceKind> supported) {
 		List<Block> blocks = new ArrayList<>(supported.size());
-		for (FurnaceKind k : supported) blocks.add(blockFor(k));
+		for (FurnaceKind k : supported) blocks.addAll(Stations.blocks(Station.ofFurnace(k)));
 		List<BlockPos> found = Moves.scan(mc, blocks, SEARCH_RADIUS, MAX_CANDIDATES, p -> true);
 		BlockPos me = mc.player.blockPosition();
 		String dim = RuleGuard.dim(mc.level);
 		List<Recipes.FurnaceCandidate<BlockPos>> candidates = new ArrayList<>(found.size());
 		for (BlockPos p : found) {
 			BlockState st = mc.level.getBlockState(p);
-			FurnaceKind k = furnaceKind(st);
+			FurnaceKind k = Stations.furnaceKind(st);
 			if (k == null) continue;
 			boolean owned = agent.guard.isOwned(p);
 			boolean mine = owned || agent.smelting.get(dim, p.asLong()) != null;
@@ -285,13 +266,13 @@ public final class SmeltTask extends ContainerTask {
 		}
 		while (nextTarget < targets.size()) {
 			BlockPos p = targets.get(nextTarget++);
-			FurnaceKind k = furnaceKind(mc.level.getBlockState(p));
+			FurnaceKind k = Stations.furnaceKind(mc.level.getBlockState(p));
 			if (k == null || !supported.contains(k)) continue;
 			furnace = p;
 			beginContainer(mc, p);
 			return;
 		}
-		boolean canPlace = !placeFailed && supported.contains(FurnaceKind.FURNACE) && Inv.count(mc.player, Items.FURNACE) > 0;
+		boolean canPlace = !placeFailed && supported.contains(FurnaceKind.FURNACE) && Inv.count(mc.player, Stations.item(Station.FURNACE)) > 0;
 		if (canPlace) {
 			customPhase = CustomPhase.PLACE;
 			customWaitTicks = 0;
@@ -303,7 +284,7 @@ public final class SmeltTask extends ContainerTask {
 	private void placeOwn(Minecraft mc) {
 		if (customWaitTicks++ == 0) {
 			BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
-			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Items.FURNACE))) {
+			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.FURNACE)))) {
 				if (spot == null) skipped.add("from_inventory no_place_spot");
 				placeFailed = true;
 				finishSmelt();
@@ -312,7 +293,7 @@ public final class SmeltTask extends ContainerTask {
 			Moves.useOn(mc, spot.below(), Direction.UP);
 			furnace = spot;
 			placingOwn = true;
-		} else if (mc.level.getBlockState(furnace).is(Blocks.FURNACE)) {
+		} else if (Stations.is(mc.level.getBlockState(furnace), Station.FURNACE)) {
 			placedFurnaces.add(furnace);
 			placingOwn = false;
 			beginContainer(mc, furnace);
@@ -363,7 +344,7 @@ public final class SmeltTask extends ContainerTask {
 				notVisited.add(Fmt.pos(p) + " not_loaded");
 				continue;
 			}
-			if (!isFurnaceBlock(mc.level.getBlockState(p))) {
+			if (Stations.furnaceKind(mc.level.getBlockState(p)) == null) {
 				if (!takeAll) {
 					fail(ErrorCode.NOT_FOUND, "no furnace at " + Fmt.pos(p) + " any more");
 					return;
@@ -518,7 +499,7 @@ public final class SmeltTask extends ContainerTask {
 			nextFurnace(mc);
 			return;
 		}
-		FurnaceKind kind = furnaceKind(mc.level.getBlockState(furnace));
+		FurnaceKind kind = Stations.furnaceKind(mc.level.getBlockState(furnace));
 		int allot = WorkstationPolicy.splitSmelt(remaining, unit, lanes(mc, kind, cap))[0];
 		if (allot <= 0) {
 			nextFurnace(mc);
@@ -562,7 +543,7 @@ public final class SmeltTask extends ContainerTask {
 		int fuelStack = new ItemStack(fuel).getMaxStackSize();
 		int emptyCap = Math.min(input.getDefaultMaxStackSize(), WorkstationPolicy.itemsForFuel(fuelStack, burnTicks));
 		for (int i = nextTarget; i < targets.size() && lanes.size() < MAX_FURNACES - used; i++) {
-			FurnaceKind k = furnaceKind(mc.level.getBlockState(targets.get(i)));
+			FurnaceKind k = Stations.furnaceKind(mc.level.getBlockState(targets.get(i)));
 			if (k != null && supported.contains(k)) lanes.add(new WorkstationPolicy.SmeltLane(cookTicks(k), emptyCap));
 		}
 		return lanes;
@@ -622,7 +603,7 @@ public final class SmeltTask extends ContainerTask {
 	protected void onResume(Minecraft mc) {
 		if (containerPhase == ContainerPhase.CUSTOM && customPhase == CustomPhase.PLACE) {
 			markOpenedContainer(false);
-			if (placingOwn && furnace != null && mc.level.getBlockState(furnace).is(Blocks.FURNACE)) {
+			if (placingOwn && furnace != null && Stations.is(mc.level.getBlockState(furnace), Station.FURNACE)) {
 				placedFurnaces.add(furnace);
 				placingOwn = false;
 				beginContainer(mc, furnace);

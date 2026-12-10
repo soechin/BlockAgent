@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
@@ -21,7 +23,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BrewingStandBlock;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -88,7 +89,7 @@ public final class BrewTask extends ContainerTask {
 	}
 
 	public static boolean hasBottles(BlockState st) {
-		if (!st.is(Blocks.BREWING_STAND)) return false;
+		if (!Stations.is(st, Station.BREWING_STAND)) return false;
 		for (var prop : BrewingStandBlock.HAS_BOTTLE) if (st.getValue(prop)) return true;
 		return false;
 	}
@@ -133,7 +134,7 @@ public final class BrewTask extends ContainerTask {
 	protected void tickCustom(Minecraft mc) {
 		if (placeWait++ == 0) {
 			BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
-			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Items.BREWING_STAND))) {
+			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.BREWING_STAND)))) {
 				fail(ErrorCode.NO_STATION, spot == null ? "no free spot to place the brewing stand"
 					: "no brewing_stand in inventory", "craft brewing_stand (blaze_rod + 3 cobblestone)");
 				return;
@@ -141,7 +142,7 @@ public final class BrewTask extends ContainerTask {
 			Moves.useOn(mc, spot.below(), Direction.UP);
 			stand = spot;
 			placedOwn = true;
-		} else if (mc.level.getBlockState(stand).is(Blocks.BREWING_STAND)) {
+		} else if (Stations.is(mc.level.getBlockState(stand), Station.BREWING_STAND)) {
 			placing = false;
 			beginContainer(mc, stand);
 		} else if (placeWait > 20) {
@@ -341,7 +342,7 @@ public final class BrewTask extends ContainerTask {
 	protected void onResume(Minecraft mc) {
 		if (containerPhase == ContainerPhase.CUSTOM && placing) {
 			markOpenedContainer(false);
-			if (placedOwn && stand != null && mc.level.getBlockState(stand).is(Blocks.BREWING_STAND)) {
+			if (placedOwn && stand != null && Stations.is(mc.level.getBlockState(stand), Station.BREWING_STAND)) {
 				placing = false;
 				beginContainer(mc, stand);
 			} else {

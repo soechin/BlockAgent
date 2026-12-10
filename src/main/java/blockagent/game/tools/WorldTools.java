@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.Stations;
 import blockagent.core.world.CropFacts;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -460,7 +461,7 @@ final class WorldTools {
 	private static ToolResult smeltInspectOrTake(Agent a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
 		if (!BuildCommands.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
 		BlockState st = mc.level.getBlockState(pos);
-		if (!SmeltTask.isFurnaceBlock(st)) {
+		if (Stations.furnaceKind(st) == null) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(pos)).put("block", RuleGuard.shortId(st)),
 				"not a furnace, blast_furnace or smoker", "find_blocks type=furnaces");
 		}
@@ -475,7 +476,7 @@ final class WorldTools {
 		List<String> lines = new ArrayList<>();
 		for (var b : a.smelting.in(dim)) {
 			BlockPos p = BlockPos.of(b.pos());
-			if (mc.level.isLoaded(p) && !SmeltTask.isFurnaceBlock(mc.level.getBlockState(p))) {
+			if (mc.level.isLoaded(p) && Stations.furnaceKind(mc.level.getBlockState(p)) == null) {
 				a.smelting.remove(dim, b.pos()); // 爐子已經不在了
 				continue;
 			}

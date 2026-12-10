@@ -76,6 +76,7 @@ flowchart TD
 | 怪的種類與威脅分類 | `core/entity/MobTable`(種類固定的特性，一種一列)；讀實體的當下狀態 `game/scan/Threats` | `MobTable.java`、`Threats.java` |
 | 作物怎麼種、怎麼收 | `core/world/CropTable`(種類固定的特性，一種一列)；讀方塊的年齡與對應到表 `game/scan/Crops` | `CropTable.java`、`Crops.java` |
 | 會射或丟的物品(弓、弩、三叉戟、投擲物) | `core/combat/RangedTable`(種類與彈道，一種一列)；對應到表與讀弩有沒有上箭 `game/scan/RangedItems` | `RangedTable.java`、`RangedItems.java` |
+| 工作站與存放容器是哪些方塊 | `core/world/Station`(一種一列，含熔爐種類與容器類別)；把世界裡的方塊對到表 `game/scan/Stations` | `Station.java`、`Stations.java` |
 | 周圍有哪些實體 | `game/scan/Sense`(每 tick 的決策共用一份 `WorldSnapshot`；守門員與 Mixin 用 `Sense.live`) | `Sense.java` |
 | 戰鬥優先序與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |

@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.core.items.ItemMatcher;
@@ -14,7 +16,6 @@ import blockagent.mcp.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.item.Item;
@@ -113,7 +114,7 @@ public final class AnvilTask extends ContainerTask {
 		// 鐵砧完成時有 12% 機率碎裂並由伺服器關閉介面：若已進入取產物階段且鐵砧已消失，視為完成並標註 anvil_broken=true
 		if (subPhase == SubPhase.WAIT_TAKE && !expectedResult.isEmpty()) {
 			markOpenedContainer(false);
-			boolean broken = mc.level != null && !mc.level.getBlockState(pos).is(BlockTags.ANVIL);
+			boolean broken = mc.level != null && !Stations.is(mc.level.getBlockState(pos), Station.ANVIL);
 			done(formatApplyResult(mc, broken));
 			return;
 		}
@@ -216,7 +217,7 @@ public final class AnvilTask extends ContainerTask {
 					finishContainer();
 					return;
 				}
-				boolean broken = mc.level != null && !mc.level.getBlockState(pos).is(BlockTags.ANVIL);
+				boolean broken = mc.level != null && !Stations.is(mc.level.getBlockState(pos), Station.ANVIL);
 				resultNote = formatApplyResult(mc, broken);
 				finishContainer();
 			}

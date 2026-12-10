@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
@@ -16,9 +18,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
-import net.minecraft.world.level.block.Blocks;
 
 /**
  * 切石機任務：材料放進材料格、選要切的產物、shift 點產物格把材料全部切完，材料超過一組就分批。
@@ -104,14 +104,14 @@ public final class StonecutTask extends ContainerTask {
 	protected void tickCustom(Minecraft mc) {
 		if (placeWait++ == 0) {
 			BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
-			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Items.STONECUTTER))) {
+			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.STONECUTTER)))) {
 				fail(ErrorCode.NO_STATION, spot == null ? "no free spot to place the stonecutter" : "no stonecutter in inventory");
 				return;
 			}
 			Moves.useOn(mc, spot.below(), Direction.UP);
 			cutter = spot;
 			placedOwn = true;
-		} else if (mc.level.getBlockState(cutter).is(Blocks.STONECUTTER)) {
+		} else if (Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER)) {
 			placing = false;
 			beginContainer(mc, cutter);
 		} else if (placeWait > PLACE_MAX_TICKS) {
@@ -276,7 +276,7 @@ public final class StonecutTask extends ContainerTask {
 	protected void onResume(Minecraft mc) {
 		if (containerPhase == ContainerPhase.CUSTOM && placing) {
 			markOpenedContainer(false);
-			if (placedOwn && cutter != null && mc.level.getBlockState(cutter).is(Blocks.STONECUTTER)) {
+			if (placedOwn && cutter != null && Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER)) {
 				placing = false;
 				beginContainer(mc, cutter);
 			} else {

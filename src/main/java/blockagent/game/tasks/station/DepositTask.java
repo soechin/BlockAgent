@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.world.Station;
+import blockagent.game.scan.Stations;
 import blockagent.game.tasks.ContainerTask;
 import blockagent.game.tasks.MenuOps;
 import blockagent.game.tasks.Moves;
@@ -23,7 +25,6 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -154,7 +155,7 @@ public final class DepositTask extends ContainerTask {
 	private boolean validateContainer(Minecraft mc) {
 		BlockState state = mc.level.getBlockState(current);
 		String reason = null;
-		if (!isStorage(state)) reason = "gone";
+		if (!Stations.sortedStorage(state)) reason = "gone";
 		else if (!others && !ownsStorage(agent, mc.level, current, state)) reason = "ownership_changed";
 		if (reason == null) return true;
 		skip(reason);
@@ -439,11 +440,6 @@ public final class DepositTask extends ContainerTask {
 
 	// ---- 找箱子 ----
 
-	/** 分類存放用的容器：箱子、陷阱箱、木桶(界伏盒與終界箱只用 chest 指定)。 */
-	public static boolean isStorage(BlockState st) {
-		return st.is(Blocks.CHEST) || st.is(Blocks.TRAPPED_CHEST) || st.is(Blocks.BARREL);
-	}
-
 	/**
 	 * {@code radius} 格內近的先、最多 {@link #MAX_CHESTS} 個可用的箱子。雙箱兩格都要符合所有權才用，只留較近那一格；
 	 * 蓋子被擋住(上方實心方塊或坐著貓，javap 26.3 {@code ChestBlock.isChestBlockedAt}，雙箱任一半被擋就打不開)的列為跳過。
@@ -451,7 +447,7 @@ public final class DepositTask extends ContainerTask {
 	 * @param others false 時只用自己放的箱子
 	 */
 	public static Found find(Agent agent, Minecraft mc, int radius, boolean others) {
-		List<BlockPos> scanned = Moves.scan(mc, List.of(Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL), radius, MAX_CHESTS * 2,
+		List<BlockPos> scanned = Moves.scan(mc, Stations.blocks(Station.sortedStorage()), radius, MAX_CHESTS * 2,
 			others ? null : agent.guard::isOwned);
 		List<BlockPos> usable = new ArrayList<>();
 		Map<BlockPos, String> skipped = new LinkedHashMap<>();
