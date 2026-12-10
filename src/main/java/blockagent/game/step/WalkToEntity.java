@@ -1,5 +1,6 @@
 package blockagent.game.step;
 
+import blockagent.core.nav.Goal;
 import blockagent.core.result.Outcome;
 import blockagent.game.nav.Goals;
 import java.util.function.Function;
@@ -21,10 +22,12 @@ public final class WalkToEntity implements Step {
 	private final Predicate<Minecraft> arrived;
 	private final Function<Minecraft, Outcome> gone;
 	private double tolerance;
+	private int repathTicks = REPATH_INTERVAL;
+	private Function<BlockPos, Goal> goal = at -> Goals.near(at, 1);
 	private Function<Minecraft, Outcome> unreachable;
 	private BlockPos destination;
 	private int idle;
-	private int sinceRepath = REPATH_INTERVAL;
+	private int sinceRepath = Integer.MAX_VALUE / 2;
 
 	public WalkToEntity(StepHost host, Entity target, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> gone) {
 		this.host = host;
@@ -36,6 +39,13 @@ public final class WalkToEntity implements Step {
 	/** 目標離上次設的目的地超過 {@code blocks} 格才換目的地(一群會走動的動物：免得每次重設都打斷走路)。 */
 	public WalkToEntity retargetBeyond(double blocks) {
 		this.tolerance = blocks;
+		return this;
+	}
+
+	/** 交給導航的目標怎麼從牠所在的那一格算出來(預設是牠旁邊 1 格內)；至少隔 {@code everyTicks} 才重設一次。 */
+	public WalkToEntity goal(Function<BlockPos, Goal> goal, int everyTicks) {
+		this.goal = goal;
+		this.repathTicks = everyTicks;
 		return this;
 	}
 
@@ -70,10 +80,10 @@ public final class WalkToEntity implements Step {
 			return unreachable.apply(mc);
 		}
 		boolean same = destination != null && at.distSqr(destination) <= tolerance * tolerance;
-		if (++sinceRepath >= REPATH_INTERVAL && !(same && host.walkActive())) {
+		if (++sinceRepath >= repathTicks && !(same && host.walkActive())) {
 			destination = at;
 			sinceRepath = 0;
-			host.walk(Goals.near(at, 1));
+			host.walk(goal.apply(at));
 		}
 		return Outcome.PENDING;
 	}
@@ -81,7 +91,7 @@ public final class WalkToEntity implements Step {
 	private void halt() {
 		if (destination != null) host.haltWalk();
 		destination = null;
-		sinceRepath = REPATH_INTERVAL;
+		sinceRepath = Integer.MAX_VALUE / 2;
 		idle = 0;
 	}
 

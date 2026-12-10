@@ -1,6 +1,11 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkToEntity;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
@@ -21,14 +26,12 @@ public final class FollowTask extends Task {
 	private final String playerName;
 	private final int distance;
 	private final int maxSec;
-	private BlockPos destination;
-	private long lastPathTick = Long.MIN_VALUE / 2;
 	private double lastDistance = -1;
+	/** 對方上次明顯換位置時在哪、那之後自己離他最近多近、自己上次明顯移動時在哪(判斷有沒有進展)。 */
 	private BlockPos failureTarget;
 	private BlockPos movementAnchor;
-	private boolean reached;
-	private int failedAttempts;
 	private double bestDistance = Double.POSITIVE_INFINITY;
+	private boolean reached;
 
 	public FollowTask(Agent agent, String playerName, int distance, int maxSec) {
 		super(agent, "follow");
@@ -47,11 +50,6 @@ public final class FollowTask extends Task {
 		return "player=" + playerName + " followed=" + elapsed() / 20 + "/" + maxSec + "s" + (lastDistance < 0 ? "" : " dist=" + Math.round(lastDistance));
 	}
 
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
 	public static Player findPlayer(Minecraft mc, String name) {
 		for (Player p : mc.level.players()) {
 			if (p != mc.player && p.getName().getString().equalsIgnoreCase(name)) return p;
@@ -59,77 +57,78 @@ public final class FollowTask extends Task {
 		return null;
 	}
 
+	private boolean close(Minecraft mc, Player target) {
+		return mc.player.distanceTo(target) <= distance + 1.5 && Math.abs(target.blockPosition().getY() - mc.player.blockPosition().getY()) <= 1;
+	}
+
+	private Outcome gone() {
+		return Outcome.unmet(ErrorCode.NOT_FOUND, playerName + " is no longer nearby (offline, other dimension, or out of range)");
+	}
+
+	private Outcome cannotFollow(Minecraft mc, Player target) {
+		BlockPos here = mc.player.blockPosition(), at = target.blockPosition();
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, unreachable(here, at, at.getY() - here.getY()))
+			.hint("ask the player to come closer or find stairs or another route");
+	}
+
+	/**
+	 * 時間到之前：對方在跟隨距離內就站著等，離開了就往他那裡走(只認跟他差不多高的落腳處)。
+	 * 一直沒有進展(見 {@link #watch})或對方不見了就失敗；時間到時曾經跟上過就算完成。
+	 */
 	@Override
-	protected void tick(Minecraft mc) {
+	protected Step flow(Minecraft mc) {
+		Step follow = Steps.loop(() -> {
+			Minecraft m = Minecraft.getInstance();
+			Player target = findPlayer(m, playerName);
+			if (target == null) return Steps.result(gone());
+			if (close(m, target)) {
+				return Wait.until(x -> {
+					Player t = findPlayer(x, playerName);
+					return t == null || !close(x, t);
+				});
+			}
+			return new WalkToEntity(this, target, x -> close(x, target), _ -> gone())
+				.goal(at -> new Goal.Within(Goals.near(at, distance), (_, y, _) -> Math.abs(y - at.getY()) <= 1), REPATH_INTERVAL)
+				.retargetBeyond(1);
+		});
+		return Steps.seq(Steps.until(_ -> elapsed() >= maxSec * 20L, Steps.during(follow, this::watch)), m -> {
+			if (reached) return Outcome.OK;
+			Player target = findPlayer(m, playerName);
+			return target == null ? gone() : cannotFollow(m, target);
+		});
+	}
+
+	/**
+	 * 每 tick 記下有沒有進展：對方換了位置、自己離他更近、或自己真的在移動(繞路、爬樓梯也算，避免只因暫時沒接近就判成死路)。
+	 * 沒跟上又太久沒有進展就失敗。
+	 */
+	private Outcome watch(Minecraft mc) {
 		Player target = findPlayer(mc, playerName);
-		if (target == null) {
-			fail(ErrorCode.NOT_FOUND, playerName + " is no longer nearby (offline, other dimension, or out of range)");
-			return;
-		}
+		if (target == null) return gone();
 		lastDistance = mc.player.distanceTo(target);
 		BlockPos at = target.blockPosition();
 		BlockPos here = mc.player.blockPosition();
-		int height = at.getY() - here.getY();
-		boolean close = lastDistance <= distance + 1.5 && Math.abs(height) <= 1;
+		boolean close = close(mc, target);
 		if (close || failureTarget == null || at.distSqr(failureTarget) > 4) {
 			failureTarget = at;
-			failedAttempts = 0;
 			bestDistance = lastDistance;
 			movementAnchor = here;
 			markProgress();
 		} else if (lastDistance < bestDistance - 0.5) {
 			bestDistance = lastDistance;
-			failedAttempts = 0;
 			movementAnchor = here;
 			markProgress();
 		} else if (here.distSqr(movementAnchor) > 4) {
-			// 真正在走繞路也算進展，避免只因暫時沒接近目標而把樓梯或繞行判成死路。
 			movementAnchor = here;
 			markProgress();
 		}
 		reached |= close;
-		if (elapsed() >= maxSec * 20L) {
-			if (reached) done("");
-			else fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height));
-			return;
-		}
-		if (close) {
-			if (destination != null) {
-				agent.nav.stop();
-				destination = null;
-			}
-			return;
-		}
-		if (StuckPolicy.isStalled(StuckPolicy.Category.WALK, ticksSinceProgress())) {
-			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
-			return;
-		}
-		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		boolean busy = agent.nav.planning();
-		if (destination != null && !busy && at.distSqr(destination) <= 1 && StuckPolicy.isExhausted(++failedAttempts)) {
-			fail(ErrorCode.PATH_BLOCKED, unreachable(here, at, height), "ask the player to come closer or find stairs or another route");
-			return;
-		}
-		if (busy && destination != null && at.distSqr(destination) <= 1) return;
-		destination = at;
-		lastPathTick = agent.tick();
-		int level = at.getY();
-		path(new Goal.Within(Goals.near(at, distance), (_, y, _) -> Math.abs(y - level) <= 1));
+		if (!close && StuckPolicy.isStalled(StuckPolicy.Category.WALK, ticksSinceProgress())) return cannotFollow(mc, target);
+		return Outcome.PENDING;
 	}
 
 	private String unreachable(BlockPos here, BlockPos there, int height) {
 		return "could not get within following distance of " + playerName + "; self=" + Fmt.pos(here)
 			+ " target=" + Fmt.pos(there) + " delta_y=" + height;
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
-		destination = null;
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		destination = null; // 下一個 tick 依對方目前的位置重新找路
 	}
 }

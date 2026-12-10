@@ -1,6 +1,11 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;
 import blockagent.core.nav.Goal;
@@ -81,18 +86,21 @@ public final class GotoTask extends Task {
 	private final int targetX, targetZ;
 	/** 省略 y 時為 null，只算水平距離。 */
 	private final Integer targetY;
-	private int idleTicks;
 	private double bestDistance = Double.POSITIVE_INFINITY;
 	private final ShoreExit shore = new ShoreExit(agent.body, agent.nav);
 	private int shoreAttempts;
-	private long escapeWatchArmedAt = Long.MIN_VALUE / 2;
-	private long escapeWatchUntil;
-	private long nextThreatCheck;
+	/** 算好了、下一段要換上的落腳格目標。 */
+	private Goal.Landing pendingLanding;
+	/** 導航走不下去了(停下又沒到)。 */
+	private boolean stranded;
+	/** 剛脫身：接下來一段路要留意追兵有沒有移到路線上。 */
+	private boolean escapeArmed;
 	private int escapeReplans;
 	private List<DangerZones.Zone> routeThreats = List.of();
 	private Set<BlockPos> routeBurnEdges = Set.of();
-	private long nextBurnCheck;
-	private long nextLandingTry;
+	/** 上一次想重算路線時導航當下不能改道：下一個 tick 就再看一次。 */
+	private boolean burnCheckSoon;
+	private boolean threatCheckSoon;
 	/** 往正上方的高處墊不上去時改用 Baritone 預設的放方塊成本再算一次(見 {@link #isTallClimb})。 */
 	private boolean cheapScaffold;
 
@@ -126,8 +134,6 @@ public final class GotoTask extends Task {
 		BlockPos at = mc.player.blockPosition();
 		if (cheapScaffold || !isTallClimb(at.getX(), at.getY(), at.getZ(), targetX, targetY, targetZ)) return false;
 		cheapScaffold = true;
-		idleTicks = 0;
-		restartPath();
 		agent.log.log(ActionLog.Source.ai, "goto_replan", "tall climb from=" + at.toShortString());
 		return true;
 	}
@@ -168,129 +174,160 @@ public final class GotoTask extends Task {
 		return dx * dx + dz * dz <= reach * reach;
 	}
 
-	/**
-	 * 省略 y 的目標走近了：換成只接受現有落腳格的目標，避免 Baritone 挖洞或爬上牆頂交差。
-	 * 換了(或範圍內沒有落腳格而失敗)回傳 true；中心那欄還沒載入就先照水平目標走，稍後再試。
-	 */
-	private boolean switchToLanding(Minecraft mc) {
-		if (!(goal instanceof Goal.NearColumn xz) || targetY != null || agent.tick() < nextLandingTry) return false;
+	/** 省略 y 的目標走近了：該把只看水平的目標換成落腳格了。 */
+	private boolean landingDue() {
+		if (!(goal instanceof Goal.NearColumn xz) || targetY != null || pendingLanding != null) return false;
 		BlockPos feet = agent.nav.feet();
-		if (!withinLandingReach(feet.getX(), feet.getZ(), xz)) return false;
-		Goal.Landing landing = LandingSpots.resolve(xz.x(), xz.z(), xz.range(), feet.getY(), mc.level.getMinY(), LandingSpots.probe(mc.level, agent.nav));
-		if (landing == null) {
-			nextLandingTry = agent.tick() + LANDING_RETRY_TICKS;
-			return false;
-		}
-		if (landing.isEmpty()) {
-			fail(ErrorCode.PATH_BLOCKED, "no spot to stand or float on within range of " + where,
-				"pick another spot, or give y");
-			return true;
-		}
-		goal = landing;
-		bestDistance = Goals.distance(goal, feet);
-		agent.log.log(ActionLog.Source.ai, "goto_landing", "target=" + where + " layer_y=" + landing.layerY());
-		startPath();
-		return true;
+		return withinLandingReach(feet.getX(), feet.getZ(), xz);
 	}
 
-	@Override
-	public boolean moves() {
-		return true;
+	/** 算落腳格；中心那欄還沒載入就算不出來，先照水平目標走，稍後再試。 */
+	private void resolveLanding(Minecraft mc) {
+		Goal.NearColumn xz = (Goal.NearColumn) goal;
+		pendingLanding = LandingSpots.resolve(xz.x(), xz.z(), xz.range(), agent.nav.feet().getY(), mc.level.getMinY(), LandingSpots.probe(mc.level, agent.nav));
 	}
 
 	@Override
 	protected void start(Minecraft mc) {
 		bestDistance = Goals.distance(goal, mc.player.blockPosition());
-		if (!switchToLanding(mc)) startPath();
 	}
 
-	private void startPath() {
-		routeBurnEdges = agent.burnEdges.snapshot();
-		path(goal);
+	private boolean reached(Minecraft mc) {
+		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
+		BlockPos feet = goal instanceof Goal.Landing ? agent.nav.feet() : mc.player.blockPosition();
+		return Goals.reached(goal, feet);
+	}
+
+	/**
+	 * 一段一段走到目標：每段交給導航走，同時監看路線(前方新出現會燒到的格子、剛脫身後追兵移到路線上就重算)。
+	 * 省略 y 的目標走近後換成只接受現有落腳格的目標再走一段，避免 Baritone 挖洞或爬上牆頂交差。
+	 * 導航走不下去時：人在室外淺水裡就先沿水面走回岸邊；目標在頭頂高處就改用便宜的墊方塊成本再算一次；都不行才失敗。
+	 */
+	@Override
+	protected Step flow(Minecraft mc) {
+		return Steps.loop(this::nextLeg);
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		if (switchToLanding(mc)) return;
-		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
-		BlockPos feet = goal instanceof Goal.Landing ? agent.nav.feet() : mc.player.blockPosition();
-		if (Goals.reached(goal, feet)) {
-			done("arrived=" + where + landingNote());
-			return;
-		}
-		if (shore.active()) {
-			walkToShore(mc);
-			return;
-		}
-		if (replanIfBurnEdgeAppeared(mc) || replanIfThreatMoved(mc)) return;
-		double left = Goals.distance(goal, mc.player.blockPosition());
-		if (left + PROGRESS_BLOCKS < bestDistance) {
-			bestDistance = left;
-			markProgress();
-		}
-		if (!agent.nav.busy()) {
-			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
-				if (ShoreExit.inWater(mc)) {
-					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
-				} else if (!retryTallClimb(mc)) {
-					fail(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)");
-				}
+	protected String result(Minecraft mc) {
+		return "arrived=" + where + landingNote();
+	}
+
+	/** 下一段路；到了回 null。 */
+	private Step nextLeg() {
+		Minecraft mc = Minecraft.getInstance();
+		if (landingDue()) resolveLanding(mc);
+		if (pendingLanding != null) {
+			Goal.Landing landing = pendingLanding;
+			pendingLanding = null;
+			if (landing.isEmpty()) {
+				return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "no spot to stand or float on within range of " + where)
+					.hint("pick another spot, or give y"));
 			}
-		} else {
-			idleTicks = 0;
+			goal = landing;
+			bestDistance = Goals.distance(goal, agent.nav.feet());
+			agent.log.log(ActionLog.Source.ai, "goto_landing", "target=" + where + " layer_y=" + landing.layerY());
 		}
+		if (reached(mc)) return null;
+		BlockPos toward = new BlockPos(targetX, targetY != null ? targetY : mc.player.getBlockY(), targetZ);
+		Step walk = WalkTo.toward(this, goal, toward, m -> reached(m) || pendingLanding != null, _ -> {
+			stranded = true;
+			return Outcome.OK;
+		});
+		Step progress = m -> {
+			double left = Goals.distance(goal, m.player.blockPosition());
+			if (left + PROGRESS_BLOCKS < bestDistance) {
+				bestDistance = left;
+				markProgress();
+			}
+			return Outcome.PENDING;
+		};
+		Step landingWatch = Steps.loop(() -> Steps.seq(Wait.until(_ -> landingDue()), Steps.run(this::resolveLanding),
+			Wait.until(_ -> true).atLeast(LANDING_RETRY_TICKS)));
+		Step watched = Steps.during(Steps.during(Steps.during(Steps.during(walk, progress), landingWatch), burnWatch()), threatWatch());
+		return Steps.seq(Steps.run(_ -> {
+			stranded = false;
+			routeBurnEdges = agent.burnEdges.snapshot();
+		}), watched, Steps.defer(this::rescue));
+	}
+
+	/** 導航走不下去時的補救；補救不了就以走不到失敗。 */
+	private Step rescue() {
+		Minecraft mc = Minecraft.getInstance();
+		if (!stranded) return null;
+		stranded = false;
+		if (startShoreExit(mc)) return shoreWalk();
+		if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
+		if (retryTallClimb(mc)) return null;
+		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)"));
 	}
 
 	/** 脫身後的第一段路會短暫檢查追兵移動，原本的目的地及任務逾時照舊。 */
 	@Override
 	public void onEscapeReflexEnded() {
-		long now = agent.tick();
-		escapeWatchArmedAt = now;
-		escapeWatchUntil = now + ESCAPE_WATCH_TICKS;
-		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
-		escapeReplans = 0;
+		escapeArmed = true;
 	}
 
-	private boolean replanIfBurnEdgeAppeared(Minecraft mc) {
-		long now = agent.tick();
-		if (now < nextBurnCheck || !mc.player.onGround()) return false;
+	/** 路線前方新出現會燒到的格子(岩漿流過來、火燒過來)就重算；每 {@link #BURN_REPLAN_INTERVAL} 看一次。 */
+	private Step burnWatch() {
+		return Steps.loop(() -> Steps.seq(
+			Wait.until(m -> {
+				Set<BlockPos> edges = agent.burnEdges.snapshot();
+				return m.player.onGround() && !edges.isEmpty() && edges != routeBurnEdges && agent.nav.hasRoute();
+			}),
+			Steps.run(_ -> burnCheckSoon = replanIfBurnEdgeAppeared()),
+			Steps.defer(() -> Wait.until(_ -> true).atLeast(burnCheckSoon ? 1 : BURN_REPLAN_INTERVAL))));
+	}
+
+	/** 導航當下不能改道、要下一個 tick 再看回 true。 */
+	private boolean replanIfBurnEdgeAppeared() {
 		Set<BlockPos> edges = agent.burnEdges.snapshot();
-		if (edges.isEmpty() || edges == routeBurnEdges) return false;
-		if (!agent.nav.hasRoute()) return false;
-		nextBurnCheck = now + BURN_REPLAN_INTERVAL;
-		var upcoming = agent.nav.routeAhead(REPLAN_LOOKAHEAD);
-		if (upcoming.isEmpty()) return false;
-		for (BlockPos pos : upcoming) {
+		for (BlockPos pos : agent.nav.routeAhead(REPLAN_LOOKAHEAD)) {
 			if (!edges.contains(pos) || routeBurnEdges.contains(pos)) continue;
-			if (!agent.nav.canReroute()) {
-				nextBurnCheck = now + 1;
-				return false;
-			}
-			if (restartPath()) {
-				agent.log.log(ActionLog.Source.ai, "goto_replan", "burn edge at=" + pos.toShortString());
-			} else {
-				nextBurnCheck = now + 1;
-			}
-			return true;
+			if (!agent.nav.canReroute()) return true;
+			if (!restartPath()) return true;
+			agent.log.log(ActionLog.Source.ai, "goto_replan", "burn edge at=" + pos.toShortString());
+			return false;
 		}
 		return false;
 	}
 
+	/** 取消目前的路線、照同一個目標重算；導航沒能取消(只清掉流程、保留當前一步)回 false。 */
 	private boolean restartPath() {
 		boolean cancelled = agent.nav.cancel();
+		if (cancelled) routeBurnEdges = agent.burnEdges.snapshot();
 		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
-		if (cancelled) startPath();
-		else path(goal);
+		path(goal);
 		return cancelled;
 	}
 
+	/**
+	 * 剛脫身後的 {@link #ESCAPE_WATCH_TICKS} 內，每 {@link #ESCAPE_REPLAN_INTERVAL} 看一次追兵有沒有移到路線上，
+	 * 最多重算 {@link #ESCAPE_REPLAN_LIMIT} 次。
+	 */
+	private Step threatWatch() {
+		Step check = Steps.seq(
+			Steps.defer(() -> Wait.until(_ -> true).atLeast(threatCheckSoon ? 1 : ESCAPE_REPLAN_INTERVAL)),
+			Wait.until(m -> m.player.onGround() && agent.nav.hasRoute()),
+			Steps.run(m -> threatCheckSoon = replanIfThreatMoved(m)));
+		Step window = Steps.within(ESCAPE_WATCH_TICKS, Steps.loop(() -> escapeReplans >= ESCAPE_REPLAN_LIMIT ? null : check), _ -> Outcome.OK);
+		return Steps.loop(() -> Steps.seq(
+			Wait.until(_ -> escapeArmed),
+			Steps.run(_ -> {
+				escapeArmed = false;
+				escapeReplans = 0;
+				threatCheckSoon = false;
+				routeThreats = agent.danger.snapshot();
+			}),
+			// 又脫身一次就重新開始這段留意的時間
+			Steps.until(_ -> escapeArmed, window),
+			Wait.until(_ -> escapeArmed)));
+	}
+
+	/** 導航當下不能改道、要下一個 tick 再看回 true。 */
 	private boolean replanIfThreatMoved(Minecraft mc) {
 		long now = agent.tick();
-		if (now >= escapeWatchUntil || now < nextThreatCheck || escapeReplans >= ESCAPE_REPLAN_LIMIT
-			|| !mc.player.onGround()) return false;
-		if (!agent.nav.hasRoute()) return false;
-		nextThreatCheck = now + ESCAPE_REPLAN_INTERVAL;
-		var upcoming = agent.nav.routeAhead(REPLAN_LOOKAHEAD);
+		List<BlockPos> upcoming = agent.nav.routeAhead(REPLAN_LOOKAHEAD);
 		if (upcoming.isEmpty()) return false;
 		BlockPos here = mc.player.blockPosition();
 		for (DangerZones.Zone zone : agent.danger.snapshot()) {
@@ -300,19 +337,13 @@ public final class GotoTask extends Task {
 			double maxDistance = Math.min(here.distSqr(zone.center()), (double) zone.radius() * zone.radius());
 			for (BlockPos pos : upcoming) {
 				if (pos.distSqr(zone.center()) >= maxDistance) continue;
-				if (!agent.nav.canReroute()) {
-					nextThreatCheck = now + 1;
-					return false;
-				}
-				if (restartPath()) {
-					escapeReplans++;
-					routeThreats = agent.danger.snapshot();
-					agent.log.log(ActionLog.Source.ai, "goto_replan", "moving threat=" + zone.what()
-						+ " at=" + zone.center().toShortString());
-				} else {
-					nextThreatCheck = now + 1;
-				}
-				return true;
+				if (!agent.nav.canReroute()) return true;
+				if (!restartPath()) return true;
+				escapeReplans++;
+				routeThreats = agent.danger.snapshot();
+				agent.log.log(ActionLog.Source.ai, "goto_replan", "moving threat=" + zone.what()
+					+ " at=" + zone.center().toShortString());
+				return false;
 			}
 		}
 		return false;
@@ -332,48 +363,31 @@ public final class GotoTask extends Task {
 		return true;
 	}
 
-	private void walkToShore(Minecraft mc) {
-		switch (shore.tick(mc, agent.tick(), agent.control.userLooking(), this::markProgress)) {
-			case ARRIVED -> {
-				idleTicks = 0;
-				markProgress();
-				startPath();
+	/** 沿水面走回岸邊；上岸後回去接著走。 */
+	private Step shoreWalk() {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				return switch (shore.tick(mc, agent.tick(), agent.control.userLooking(), GotoTask.this::markProgress)) {
+					case ARRIVED -> {
+						markProgress();
+						yield Outcome.OK;
+					}
+					case FAILED -> ShoreExit.inWater(mc) ? Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT)
+						: Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not reach dry ground from shallow water").hint("move to the bank and retry goto");
+					case WALKING -> Outcome.PENDING;
+				};
 			}
-			case FAILED -> {
-				if (ShoreExit.inWater(mc)) {
-					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
-				} else {
-					fail(ErrorCode.PATH_BLOCKED, "could not reach dry ground from shallow water", "move to the bank and retry goto");
-				}
+
+			@Override
+			public void release(Minecraft mc) {
+				shore.stop();
 			}
-			case WALKING -> {
+
+			@Override
+			public boolean moving() {
+				return true;
 			}
-		}
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		shore.stop();
-		agent.nav.stop();
-	}
-
-	public static boolean shouldShiftEscapeWatch(long watchUntil, long armedAt, long suspendedAt) {
-		return watchUntil > 0 && armedAt <= suspendedAt;
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		if (shouldShiftEscapeWatch(escapeWatchUntil, escapeWatchArmedAt, suspendedAt)) {
-			escapeWatchArmedAt += pausedTicks;
-			escapeWatchUntil += pausedTicks;
-			if (nextThreatCheck > 0) nextThreatCheck += pausedTicks;
-		}
-		shore.shiftDeadline(pausedTicks);
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (agent.tick() < escapeWatchUntil) routeThreats = agent.danger.snapshot();
-		startPath();
+		};
 	}
 }
