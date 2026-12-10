@@ -26,6 +26,7 @@ public final class UseBlock extends Action {
 	private List<Predicate<ItemStack>> holding = List.of();
 	private Direction face;
 	private boolean pastShield;
+	private Confirm confirmation = Confirm.BLOCK_USED;
 
 	/** @param changed 那一格變成這樣就算按成了；送出前就成立表示不必再按 */
 	public UseBlock(RuleGuard guard, Hands hands, BlockPos pos, Predicate<BlockState> changed) {
@@ -54,9 +55,15 @@ public final class UseBlock extends Action {
 		return this;
 	}
 
+	/** 結果不是那一格的方塊狀態(綁拴繩)時，改用那種結果的期限。 */
+	public UseBlock confirmedWithin(Confirm limit) {
+		this.confirmation = limit;
+		return this;
+	}
+
 	@Override
 	protected Confirm confirmation() {
-		return Confirm.BLOCK_USED;
+		return confirmation;
 	}
 
 	@Override

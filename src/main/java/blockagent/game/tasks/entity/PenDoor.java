@@ -94,7 +94,7 @@ public final class PenDoor {
 		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
 			task.haltWalk();
 			task.markProgress();
-		}), Steps.defer(() -> close(in)), Steps.run(_ -> task.markProgress()));
+		}), close(in), Steps.run(_ -> task.markProgress()));
 		return Steps.during(through, mc -> {
 			hooks.beforeGate(mc);
 			return Outcome.PENDING;
@@ -169,34 +169,44 @@ public final class PenDoor {
 	// ---- 關門 ----
 
 	/** 關門時站得對：搆得到門、身體不碰到門那一格(站在門格裡關門會把自己卡在門裡)。 */
-	private boolean canClose(LocalPlayer p) {
-		return Reach.canReach(p, pen.gate()) && !PenGate.standingIn(p, pen.gate());
+	private static boolean canClose(LocalPlayer p, BlockPos g) {
+		return Reach.canReach(p, g) && !PenGate.standingIn(p, g);
 	}
 
-	/** 從這一側把門關上(等擋在門板上的動物讓開，最多 {@link PenGate#CLEAR_MAX_TICKS})；關不上就記下門還開著。 */
+	/** 從這一側把門關上；關不上就記下門還開著。 */
 	private Step close(boolean in) {
-		BlockPos g = pen.gate();
-		if (!PenGate.isOpen(level, g)) return null;
-		Step stepBack = Steps.loop(() -> {
-			LocalPlayer p = Minecraft.getInstance().player;
-			if (canClose(p)) return null;
-			// 退到門內(外)那格；已經在那格身體還碰到門，再退一格
-			int[] out = pen.out(g);
-			int dir = in ? -1 : 1;
-			BlockPos first = g.offset(out[0] * dir, 0, out[1] * dir);
-			BlockPos back = p.blockPosition().equals(first) ? first.offset(out[0] * dir, 0, out[1] * dir) : first;
-			return WalkTo.toward(task, Goals.at(back), back, m -> canClose(m.player) || m.player.blockPosition().equals(back),
-				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot step back from the gate"));
-		});
-		Step shut = Steps.seq(
-			stepBack,
-			Steps.run(_ -> task.haltWalk()),
-			Wait.until(m -> !PenGate.panelBlocked(m, g)).atMost(PenGate.CLEAR_MAX_TICKS),
-			Steps.retry(CLOSE_TRIES, () -> click(g, false)));
-		return Steps.mapFailure(shut, _ -> {
+		return Steps.mapFailure(shut(pen.gate(), in), _ -> {
 			leftOpen = true;
 			return Outcome.OK;
 		});
+	}
+
+	/**
+	 * 把圍欄邊上的門 {@code g} 關上：先退到搆得到、身體不碰到門的地方({@code fromInside} 時往欄內退，否則往外退)，
+	 * 等擋在門板上的動物讓開(最多 {@link PenGate#CLEAR_MAX_TICKS})再關。門本來就關著就不動；走不到或關不上就失敗。
+	 */
+	Step shut(BlockPos g, boolean fromInside) {
+		Step stepBack = Steps.loop(() -> {
+			LocalPlayer p = Minecraft.getInstance().player;
+			if (canClose(p, g)) return null;
+			// 退到門內(外)那格；已經在那格身體還碰到門，再退一格
+			int[] out = pen.out(g);
+			int dir = fromInside ? -1 : 1;
+			BlockPos first = g.offset(out[0] * dir, 0, out[1] * dir);
+			BlockPos back = p.blockPosition().equals(first) ? first.offset(out[0] * dir, 0, out[1] * dir) : first;
+			return WalkTo.toward(task, Goals.at(back), back, m -> canClose(m.player, g) || m.player.blockPosition().equals(back),
+				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot step back from the gate"));
+		});
+		return Steps.defer(() -> !PenGate.isOpen(level, g) ? null : Steps.seq(
+			stepBack,
+			Steps.run(_ -> task.haltWalk()),
+			Wait.until(m -> !PenGate.panelBlocked(m, g)).atMost(PenGate.CLEAR_MAX_TICKS),
+			Steps.retry(CLOSE_TRIES, () -> click(g, false))));
+	}
+
+	/** 門關著又搆得到時先把它點開(沒開成不算失敗，由呼叫端照當下的狀況再來)。 */
+	Step open() {
+		return Steps.seq(Steps.run(_ -> task.haltWalk()), click(pen.gate(), true));
 	}
 
 	/** 對著門按右鍵，等它變成 {@code open}。 */

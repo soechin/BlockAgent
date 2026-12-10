@@ -61,7 +61,11 @@ public enum Confirm {
 	 * 餵食繁殖：伺服器廣播那隻動物的愛心事件({@code EntityEvent.IN_LOVE_HEARTS})。客戶端對冷卻中的成年動物也回報這一下被接受，
 	 * 20 tick(1 秒)沒看到愛心就是牠還不能繁殖。
 	 */
-	LOVE_HEARTS(20);
+	LOVE_HEARTS(20),
+	/** 對動物用拴繩：伺服器同步牠被自己牽著。20 tick(1 秒；涵蓋一般延遲)沒牽上就是這種動物不能牽。 */
+	LEASHED(20),
+	/** 把牽著的動物綁到柵欄柱上、或解開拴繩：伺服器同步拴繩換了地方。40 tick(2 秒；經驗值)。 */
+	LEASH_MOVED(40);
 
 	private final int ticks;
 
