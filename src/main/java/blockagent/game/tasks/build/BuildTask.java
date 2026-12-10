@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.PathRules;
 import java.util.function.Predicate;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
@@ -751,16 +752,12 @@ public final class BuildTask extends Task {
 	 * {@link BlueprintPlacer} 先走現成站位時禁止亂放方塊，確定需要搭柱時才開 {@code allowPlace}。
 	 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
+	public PathRules pathRules() {
 		if (cleaning) {
-			s.allowPlace.value = false;
-			s.allowBreak.value = false;
-			if (Creative.isCreative(Minecraft.getInstance())) {
-				s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, 64);
-			}
-		} else if (placer.isBusy() && !placer.usesScaffoldPath()) {
-			s.allowPlace.value = false;
+			PathRules rules = PathRules.FREE.walkOnly();
+			return Creative.isCreative(Minecraft.getInstance()) ? rules.fallUpTo(Creative.SAFE_FALL) : rules;
 		}
+		return PathRules.FREE.places(!placer.isBusy() || placer.usesScaffoldPath());
 	}
 
 	@Override

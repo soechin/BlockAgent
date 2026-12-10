@@ -1,0 +1,42 @@
+package blockagent.core.nav;
+
+/**
+ * 走路的一方對導航的要求。導航每次算路前照這份要求設定自己，沒有人提要求時用 {@link #FREE}。
+ *
+ * @param breaks        可以挖方塊開路
+ * @param places        可以放方塊墊腳
+ * @param sprints       可以衝刺
+ * @param maxFall       沒有水接時最多摔幾格；{@link #DEFAULT_FALL} 表示用導航自己的上限
+ * @param cheapScaffold 放方塊墊腳不加額外成本；確定只能靠墊高才到得了時才用，平常加成本是為了有路就走路
+ * @param portals       可以走進傳送門
+ */
+public record PathRules(boolean breaks, boolean places, boolean sprints, int maxFall, boolean cheapScaffold, boolean portals) {
+	public static final int DEFAULT_FALL = 0;
+	public static final PathRules FREE = new PathRules(true, true, true, DEFAULT_FALL, false, false);
+
+	/** 只用走的：不挖也不放。 */
+	public PathRules walkOnly() {
+		return new PathRules(false, false, sprints, maxFall, cheapScaffold, portals);
+	}
+
+	public PathRules places(boolean allowed) {
+		return new PathRules(breaks, allowed, sprints, maxFall, cheapScaffold, portals);
+	}
+
+	public PathRules noSprint() {
+		return new PathRules(breaks, places, false, maxFall, cheapScaffold, portals);
+	}
+
+	/** 摔落上限放寬到至少 {@code blocks} 格。 */
+	public PathRules fallUpTo(int blocks) {
+		return new PathRules(breaks, places, sprints, Math.max(maxFall, blocks), cheapScaffold, portals);
+	}
+
+	public PathRules cheapScaffold(boolean cheap) {
+		return new PathRules(breaks, places, sprints, maxFall, cheap, portals);
+	}
+
+	public PathRules portals(boolean allowed) {
+		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, allowed);
+	}
+}

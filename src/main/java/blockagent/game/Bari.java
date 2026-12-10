@@ -7,14 +7,21 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.utils.input.Input;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import blockagent.core.nav.PathRules;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Baritone 的存取與固定設定(docs/SPEC.md S1.4)。 */
 public final class Bari {
 	private static Consumer<Minecraft> beforePath = _ -> {};
+	private static Supplier<PathRules> rules = () -> PathRules.FREE;
+	private static BooleanSupplier userLooking = () -> false;
+	private static Predicate<BlockPos> plannedCell = _ -> false;
 	/**
 	 * 破塊尋路額外懲罰(Baritone 預設 2.0 tick，穿 1×2 石牆只比走路貴 ~5 格)；
 	 * 設 65.0 tick 讓有礦道或城門可走時優先走既有通道，並維持只略低於放方塊代價(3 tick 差)，
@@ -53,30 +60,25 @@ public final class Bari {
 		s.allowParkour.value = false;
 		s.allowParkourPlace.value = false;
 		s.allowWaterBucketFall.value = false;
-		Agent agent = Agent.get();
-		s.freeLook.value = agent != null && agent.control.userLooking();
+		PathRules want = rules.get();
+		s.freeLook.value = userLooking.getAsBoolean();
 		s.chatDebug.value = false;
 		s.desktopNotifications.value = false;
-		s.allowBreak.value = true;
-		s.allowPlace.value = true;
+		// 走路的一方(任務；自衛、撤退期間只用走的)的要求由這裡統一套用(docs/ARCHITECTURE.md §5)
+		s.allowBreak.value = want.breaks();
+		s.allowPlace.value = want.places();
 		s.allowSprint.reset();
+		if (!want.sprints()) s.allowSprint.value = false;
 		s.maxFallHeightNoWater.reset();
+		s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, want.maxFall());
 		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
-		s.blockPlacementPenalty.value = placementPenalty(s, runningTask());
+		s.blockPlacementPenalty.value = placementPenalty(s, want);
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
 		s.avoidance.value = true;
-		// 任務宣告的 Baritone 選項由這裡統一套用，暫停或結束時還原為基準值；自衛、撤退期間不准放或挖(docs/ARCHITECTURE.md §5)
-		var task = runningTask();
 		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以(S4.2k)
-		s.blocksToAvoid.value = avoidPortal(task) ? List.of(Blocks.NETHER_PORTAL) : List.of();
-		if (task != null) task.adjustBaritone(s);
-		var reflex = agent == null ? null : agent.reflexes.active();
-		if (reflex != null && reflex.walksOnly()) {
-			s.allowPlace.value = false;
-			s.allowBreak.value = false;
-		}
+		s.blocksToAvoid.value = want.portals() ? List.of() : List.of(Blocks.NETHER_PORTAL);
 	}
 
 	/** Baritone 尋路時自己按右鍵墊腳：放置紀錄用來分辨這種放置。 */
@@ -94,9 +96,7 @@ public final class Bari {
 			|| !baritone.getPathingBehavior().isPathing()) {
 			return false;
 		}
-		Agent agent = Agent.get();
-		var task = agent == null ? null : agent.tasks.current();
-		return !(pos != null && task != null && task.isPlannedCell(pos));
+		return pos == null || !plannedCell.test(pos);
 	}
 
 	/** Baritone 可以拿來墊腳的物品清單(唯讀)。 */
@@ -114,34 +114,39 @@ public final class Bari {
 		beforePath = prepare;
 	}
 
+	/**
+	 * 由 {@code Agent} 接上，都只在 client thread 呼叫。
+	 *
+	 * @param want        走路的一方現在的要求
+	 * @param looking     使用者是不是正在用滑鼠看別的地方
+	 * @param taskPlanned 這一格是不是任務自己預計要蓋的(不算尋路墊腳)
+	 */
+	public static void host(Supplier<PathRules> want, BooleanSupplier looking, Predicate<BlockPos> taskPlanned) {
+		rules = want;
+		userLooking = looking;
+		plannedCell = taskPlanned;
+	}
+
 	public static void path(Goal goal) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player != null && !goal.isInGoal(playerFeet())) beforePath.accept(mc);
 		b().getCustomGoalProcess().setGoalAndPath(goal);
 	}
 
-	private static blockagent.game.tasks.Task runningTask() {
-		Agent agent = Agent.get();
-		return agent == null ? null : agent.tasks.runningTask();
-	}
-
-	private static double placementPenalty(Settings s, blockagent.game.tasks.Task task) {
-		return task != null && task.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
-	}
-
-	private static boolean avoidPortal(blockagent.game.tasks.Task task) {
-		return task == null || !task.crossesDimensions();
+	private static double placementPenalty(Settings s, PathRules want) {
+		return want.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
 	}
 
 	/** 每 20 tick 檢查一次，被改動就改回去。 */
 	public static void enforceSettings(long tick) {
 		if (tick % 20 != 0) return;
 		Settings s = BaritoneAPI.getSettings();
+		PathRules want = rules.get();
 		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
 			|| s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
 			|| s.blockBreakAdditionalPenalty.value != BLOCK_BREAK_ADDITIONAL_PENALTY
-			|| s.blockPlacementPenalty.value != placementPenalty(s, runningTask())
-			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(runningTask())
+			|| s.blockPlacementPenalty.value != placementPenalty(s, want)
+			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) == want.portals()
 			|| s.chatDebug.value || s.desktopNotifications.value || s.useSwordToMine.value) {
 			applySettings();
 		}

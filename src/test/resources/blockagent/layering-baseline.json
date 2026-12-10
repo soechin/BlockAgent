@@ -1,7 +1,6 @@
 {
-  "game(根) -\u003e game/tasks": 1,
   "game(根) -\u003e mcp": 1,
-  "game(根) -\u003e 進入點": 8,
+  "game(根) -\u003e 進入點": 7,
   "game/build -\u003e game/reflex": 1,
   "game/build -\u003e game/tasks/build": 4,
   "game/build -\u003e game/tools": 3,

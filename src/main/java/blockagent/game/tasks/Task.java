@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 
+import blockagent.core.nav.PathRules;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 import blockagent.game.Agent;
@@ -229,11 +230,9 @@ public abstract class Task implements StepHost {
 		return false;
 	}
 
-	/**
-	 * 任務執行期間要的 Baritone 設定(Bari.applySettings 每次重設後都會呼叫)，例如清空區域時不准挖和放。
-	 * 預設不改。
-	 */
-	public void adjustBaritone(baritone.api.Settings s) {
+	/** 任務走路時對導航的要求(每次套用導航設定時讀一次)，例如清空區域時不准挖和放。預設不設限。 */
+	public PathRules pathRules() {
+		return PathRules.FREE;
 	}
 
 	public void onSelfBroke(BlockPos pos, BlockState before) {
@@ -315,14 +314,6 @@ public abstract class Task implements StepHost {
 	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
 	 */
 	public boolean forbidsScaffold(int x, int y, int z) {
-		return false;
-	}
-
-	/**
-	 * 尋路放方塊的成本是否改用 Baritone 的預設值(比 {@code Bari.BLOCK_PLACEMENT_PENALTY} 低)。
-	 * 平常調高是為了有路就走路、不亂墊；任務已經確定只能靠墊高才到得了時才回傳 true。
-	 */
-	public boolean cheapScaffold() {
 		return false;
 	}
 

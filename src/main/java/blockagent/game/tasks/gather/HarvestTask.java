@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -228,11 +229,8 @@ public final class HarvestTask extends Task {
 
 	/** 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		if (route.fenced()) {
-			s.allowBreak.value = false;
-			s.allowPlace.value = false;
-		}
+	public PathRules pathRules() {
+		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
 	}
 
 	@Override

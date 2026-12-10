@@ -1,10 +1,10 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.Settings;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
@@ -258,9 +258,8 @@ public final class FishTask extends Task {
 	}
 
 	@Override
-	public void adjustBaritone(Settings settings) {
-		settings.allowBreak.value = false;
-		settings.allowPlace.value = false;
+	public PathRules pathRules() {
+		return PathRules.FREE.walkOnly();
 	}
 
 	/**

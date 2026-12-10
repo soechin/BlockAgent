@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
@@ -133,9 +134,9 @@ public final class GatewayTask extends Task {
 
 	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Bari#TALL_CLIMB_BLOCKS})。 */
 	@Override
-	public boolean cheapScaffold() {
+	public PathRules pathRules() {
 		Spot chosen = spot;
-		return chosen != null && chosen.pillar() >= Bari.TALL_CLIMB_BLOCKS;
+		return PathRules.FREE.cheapScaffold(chosen != null && chosen.pillar() >= Bari.TALL_CLIMB_BLOCKS);
 	}
 
 	// ---- 找門、事前檢查 ----

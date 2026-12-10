@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
@@ -400,9 +401,9 @@ public final class NetherPortalTask extends Task {
 	}
 
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		if (phase == Phase.BUILD && inner != null) inner.adjustBaritone(s);
-		else if (phase == Phase.DESCEND) s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, DESCEND_FALL);
+	public PathRules pathRules() {
+		if (phase == Phase.BUILD && inner != null) return inner.pathRules();
+		return phase == Phase.DESCEND ? PathRules.FREE.fallUpTo(DESCEND_FALL) : PathRules.FREE;
 	}
 
 	@Override

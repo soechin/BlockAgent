@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
@@ -134,8 +135,8 @@ public final class GotoTask extends Task {
 	}
 
 	@Override
-	public boolean cheapScaffold() {
-		return cheapScaffold;
+	public PathRules pathRules() {
+		return PathRules.FREE.cheapScaffold(cheapScaffold);
 	}
 
 	private boolean retryTallClimb(Minecraft mc) {

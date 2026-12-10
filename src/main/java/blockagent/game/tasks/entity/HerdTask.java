@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -388,10 +389,8 @@ public final class HerdTask extends Task {
 
 	/** 帶著動物時 Baritone 不衝刺(動物跟不上)、不挖不放(挖穿或墊高的路動物走不過來)。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		s.allowSprint.value = false;
-		s.allowBreak.value = false;
-		s.allowPlace.value = false;
+	public PathRules pathRules() {
+		return PathRules.FREE.walkOnly().noSprint();
 	}
 
 	@Override

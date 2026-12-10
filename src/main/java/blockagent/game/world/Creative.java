@@ -17,6 +17,9 @@ import net.minecraft.world.level.GameType;
  * 這是 S4.6a「不用創造模式的物品封包」唯一的例外，而且只在創造模式有效。
  */
 public final class Creative {
+	/** 創造模式不受摔落傷害：收尾清理時尋路可以直接往下跳這麼多格。 */
+	public static final int SAFE_FALL = 64;
+
 	private Creative() {
 	}
 

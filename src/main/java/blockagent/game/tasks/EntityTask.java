@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.game.Agent;
@@ -44,9 +45,8 @@ public abstract class EntityTask extends Task {
 
 	/** 走近生物只用走的：不墊方塊翻過柵欄、不挖開圍欄或牆。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		s.allowPlace.value = false;
-		s.allowBreak.value = false;
+	public PathRules pathRules() {
+		return PathRules.FREE.walkOnly();
 	}
 
 	/** 目標還在嗎。 */

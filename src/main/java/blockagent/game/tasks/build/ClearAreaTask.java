@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -257,9 +258,8 @@ public final class ClearAreaTask extends Task {
 
 	/** 清空區域期間 Baritone 不准自己挖和放(由 Bari.applySettings 統一套用，暫停或結束時還原)。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		s.allowBreak.value = false;
-		s.allowPlace.value = false;
+	public PathRules pathRules() {
+		return PathRules.FREE.walkOnly();
 	}
 
 	@Override

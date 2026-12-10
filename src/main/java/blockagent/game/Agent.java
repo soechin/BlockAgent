@@ -24,6 +24,7 @@ import blockagent.core.EventQueue;
 import blockagent.core.IdleTracker;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.Plan;
+import blockagent.core.nav.PathRules;
 import blockagent.core.PrivateMessageFilter;
 import blockagent.core.items.Recipes;
 import blockagent.core.VanillaData;
@@ -168,6 +169,7 @@ public final class Agent {
 		Bari.beforePath(mc -> hands.stageScaffold(mc, _ -> false));
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
+		Bari.host(this::pathRules, control::userLooking, this::taskPlans);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
 		this.respawn = new Respawn(this);
 		this.hud = new Hud(this);
@@ -782,16 +784,30 @@ public final class Agent {
 		}
 	}
 
-	/**
-	 * 創造模式飛行中要移動時先落地(S4.6d)：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
-	 * 跟玩家連按兩下空白鍵關掉飛行一樣(LocalPlayer.aiStep 的做法)。
-	 */
 	/** 目前任務(被反射暫停時也算)宣告要留在快捷列的物品。 */
 	private Predicate<ItemStack> taskHotbarKeep() {
 		Task t = tasks.current();
 		return t == null ? null : t.hotbarKeep();
 	}
 
+	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §5)。 */
+	private PathRules pathRules() {
+		Task t = tasks.runningTask();
+		PathRules rules = t == null ? PathRules.FREE : t.pathRules().portals(t.crossesDimensions());
+		Reflexes.Kind reflex = reflexes.active();
+		return reflex != null && reflex.walksOnly() ? rules.walkOnly() : rules;
+	}
+
+	/** 這一格是目前任務(被反射暫停時也算)自己預計要蓋的。 */
+	private boolean taskPlans(BlockPos pos) {
+		Task t = tasks.current();
+		return t != null && t.isPlannedCell(pos);
+	}
+
+	/**
+	 * 創造模式飛行中要移動時先落地(S4.6d)：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
+	 * 跟玩家連按兩下空白鍵關掉飛行一樣(LocalPlayer.aiStep 的做法)。
+	 */
 	private void landIfFlying(Minecraft mc) {
 		var abilities = mc.player.getAbilities();
 		if (!abilities.flying) return;

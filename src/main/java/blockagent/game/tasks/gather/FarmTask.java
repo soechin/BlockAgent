@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.scan.Crops;
@@ -323,11 +324,8 @@ public final class FarmTask extends Task {
 
 	/** 田被柵欄圍起來：不讓 Baritone 挖或放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出；挖洞放水由任務自己來。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		if (route.fenced()) {
-			s.allowBreak.value = false;
-			s.allowPlace.value = false;
-		}
+	public PathRules pathRules() {
+		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
 	}
 
 	@Override

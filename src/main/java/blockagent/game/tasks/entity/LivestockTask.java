@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.combat.HuntTask;
@@ -240,10 +241,8 @@ public final class LivestockTask extends Task {
 
 	/** 在圍欄裡不衝刺(撞開動物)、不挖不放(挖穿柵欄或墊方塊翻過去，動物會從缺口跑掉)。 */
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
-		s.allowSprint.value = false;
-		s.allowBreak.value = false;
-		s.allowPlace.value = false;
+	public PathRules pathRules() {
+		return PathRules.FREE.walkOnly().noSprint();
 	}
 
 	@Override

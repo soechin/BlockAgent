@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.nav.PathRules;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 import blockagent.game.scan.BlockScan;
@@ -225,23 +226,14 @@ public final class MineTask extends Task {
 	}
 
 	@Override
-	public void adjustBaritone(baritone.api.Settings s) {
+	public PathRules pathRules() {
 		MineFinish.Stage stage = finish.stage();
-		if (stage == MineFinish.Stage.CLEANUP || stage == MineFinish.Stage.PICKUP_GROUND) {
-			s.allowPlace.value = false;
-			if (stage == MineFinish.Stage.CLEANUP) {
-				s.allowBreak.value = false;
-				if (Creative.isCreative(Minecraft.getInstance())) {
-					s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, 64);
-				}
-			}
-			return;
+		if (stage == MineFinish.Stage.CLEANUP) {
+			PathRules rules = PathRules.FREE.walkOnly();
+			return Creative.isCreative(Minecraft.getInstance()) ? rules.fallUpTo(Creative.SAFE_FALL) : rules;
 		}
-		if (phase == Phase.EXPLORE) {
-			s.allowPlace.value = true;
-			return;
-		}
-		s.allowPlace.value = usingScaffold || !treeTarget;
+		if (stage == MineFinish.Stage.PICKUP_GROUND) return PathRules.FREE.places(false);
+		return PathRules.FREE.places(phase == Phase.EXPLORE || usingScaffold || !treeTarget);
 	}
 
 	@Override
