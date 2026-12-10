@@ -48,7 +48,7 @@
 ## 測試穩定度
 
 - [ ] **R101. 部分遊戲測試情境時過時不過**
-  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`
+  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`、`ItemGameTest/smithing_trim`、`NetherEndGameTest/barter_piglin`
   - **現況**(完整一輪 13 組約 38 分鐘；以下都是戰況本身的變異，不是測試寫錯)
     - `mixed_nether`：重複 18 次失敗 2 次，完整一輪另失敗過 1 次，三次原因各不相同：舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；打完兩隻後剩一隻沒處理就收手。
     - `evoker_pursuit`：51 場交手(每場 40 秒)有 12 場沒打死喚魔者，牠不追人，活著就繼續召喚。
@@ -62,6 +62,7 @@
     - `DragonGameTest/enderman`：完整一輪失敗過 1 次(起始血量 7，先進食，60 秒內沒打死；最低血量 5.1)，單獨重複 4 次都通過。
     - `gateway_trip`：主島還沒有折躍門時，情境靠殺龍讓原版生出一座。接在 `melee_crystal_on_pillar`(會把龍移除)後面跑時，殺掉重新出現的龍有 1 次 30 秒內沒有生出門，同樣順序另一次正常；推測殺到的龍還沒登記到龍戰，沒有查證。
     - `livestock_shear_5x5`：完整一輪失敗過 1 次(「不該有羊跑掉或漏撿」)，單獨重複 4 次都通過；沒有查是不是與 R84 同一個原因。
+    - `smithing_trim`、`barter_piglin`：五組一起跑時各失敗過 1 次(重複紋飾被拒後材料沒算回背包；第二次交易豬布林 20 秒內沒收金錠)，單獨跑與所屬那一組整組重跑各 1 次都通過；沒有查原因。
   - **待辦**
     1. 防守召喚物與追擊本體怎麼取捨(喚魔者)：決定要不要在惱鬼纏身時仍優先壓本體，以及脫身後放著會持續召喚的怪要怎麼處理。
     2. `evoker_pursuit` 那一場沒交手的原因：等重現時的診斷輸出。
