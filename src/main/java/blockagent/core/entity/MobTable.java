@@ -51,8 +51,8 @@ public final class MobTable {
 		row("stray").armedBase(2).bow();
 		// 沼骸的箭另給中毒 100 tick
 		row("bogged").armedBase(2).bow();
-		// 旱骸：數值尚未個別查證，沿用預設(近戰 3、一箭 4)
-		row("parched");
+		// 旱骸的箭另給虛弱 600 tick(Parched.getArrow)；屬性只改了血量，生成時一樣拿弓(AbstractSkeleton.populateDefaultEquipmentSlots)
+		row("parched").armedBase(2).bow();
 		// 凋零骷髏：攻擊屬性 4(finalizeSpawn)+ 石劍 4 = 8，另給凋零(Survival.WITHER_SKELETON_WITHER)
 		row("wither_skeleton").melee(8).armedBase(4);
 

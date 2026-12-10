@@ -152,11 +152,9 @@ flowchart TD
 
     - 危險類別、食物安全性、隨身保留類別已各自集中在 `core` 的一處(`Hazards`、`Survival`、`StashPlan`)，以 id 集合表示；火、纏人的蜘蛛網、踩了會痛的岩漿塊都經 `HazardScan` 判斷。
     - `Combat`、`CombatSensing` 等處還有 111 處對怪的 `instanceof`，多數是讀當下狀態或戰術分支。
-    - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈。
-    - 旱骸沒有列入弓手的力量附魔加成與持武器基礎傷害(沿用改表前的行為)。
   - **待辦**
-    1. 查證旱骸的數值後補進 `MobTable`；合併 `shieldBlocks` 與 `rangedShieldable`(行為會變，併入 R99 的情境表)。
-  - **完成條件** 旱骸的數值補進 `MobTable`；兩個盾擋欄位的合併已寫進 R99 的情境表。
+    1. 上表與現況列出的剩餘項目由 R95、R96、R98、R99 各自處理；處理完一項就刪掉這裡對應的那一列。
+  - **完成條件** 上表清空，剩餘的種類判斷都在知識表或它的轉接點。
 
 - [ ] **R95. 帶結果的動作與步驟**
   - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`
@@ -223,6 +221,9 @@ flowchart TD
     - 同一組保命動作(打回投射物、躲苦力怕或舉盾擋爆、閃箭、舉盾、找空檔吃)在 `Combat.tick`、`CombatEvasion.escape`、`RetreatHandler.act` 各有一份，順序與條件略有不同。
     - `hunting`(20 處)、`outmatched`、`guardActive`(23 處)、`jumpedForCrit`(20 處)等旗標貫穿各分支。
     - `CombatPolicy` 的 70 個函式有一半是單一條件判斷，參數最多 11 個；裡面還混了脫困、溺水、岩漿與撿戰利品的判斷。
+    - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈；合併會改變行為，要先列進情境表。
+    - 估射手壓力時(`CombatSensing.rangedPressure`)所有骷髏類都當成每 40 tick 一箭(困難 20)；沼骸與旱骸實際是 70 tick(困難 50，`getAttackInterval`)，壓力被高估。射擊間隔還不是 `MobTable` 的欄位。
+    - 估自己的近戰傷害時(`Inv.weaponStats`)沒有算身上的虛弱效果(攻擊 −4；旱骸的箭給 600 tick)：虛弱時空手與木劍打不出傷害、石劍 1、鐵劍 2，勝算與停手線仍照原本的傷害算。
     - `Reflexes` 除了仲裁，還自己做防摔、進食、補圖騰、自動備戰；4 個處理器的介面各不相同，`HazardEscape` 一個類別管 5 種反射。
   - **待辦**
     1. 情境表：從 [SPEC.md](SPEC.md) §7–§8、現有測試、戰鬥基準的 ActionLog 與歷次戰鬥修補整理，逐條標明是底線(絕對不能錯)還是偏好；確認後逐條成為決策單元測試。

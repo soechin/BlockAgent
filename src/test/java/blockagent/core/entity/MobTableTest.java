@@ -1,5 +1,6 @@
 package blockagent.core.entity;
 
+import blockagent.core.combat.CombatPolicy.Difficulty;
 import blockagent.core.entity.MobFacts.Kind;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MobTableTest {
+	/** 力量附魔的最高等級(26.3 data/minecraft/enchantment/power.json 的 max_level)。 */
+	private static final int MAX_POWER_LEVEL = 5;
+
 	@BeforeAll
 	static void boot() {
 		net.minecraft.SharedConstants.tryDetectVersion();
@@ -43,6 +47,23 @@ class MobTableTest {
 			if (type.getCategory() == MobCategory.MONSTER && !MobTable.ids().contains(id)) missing.add(id);
 		}
 		assertTrue(missing.isEmpty(), "怪物類別的生物沒有列在表裡：" + missing);
+	}
+
+	/**
+	 * 拿弓的骷髏類數值與骷髏相同(26.3 javap：Stray、Bogged、Parched 都 extends AbstractSkeleton，沒有改攻擊屬性，
+	 * getArrow 只替箭加上緩速、中毒、虛弱)。
+	 */
+	@Test
+	void bowSkeletonsHitLikeTheSkeleton() {
+		MobFacts skeleton = MobTable.of("skeleton");
+		for (String id : List.of("stray", "bogged", "parched")) {
+			MobFacts facts = MobTable.of(id);
+			assertEquals(skeleton.armedBase(), facts.armedBase(), 1e-9, id);
+			assertEquals(skeleton.melee(), facts.melee(), id);
+			for (int power = 0; power <= MAX_POWER_LEVEL; power++) {
+				assertEquals(skeleton.ranged().hit(Difficulty.NORMAL, power), facts.ranged().hit(Difficulty.NORMAL, power), id + " power=" + power);
+			}
+		}
 	}
 
 	@Test
