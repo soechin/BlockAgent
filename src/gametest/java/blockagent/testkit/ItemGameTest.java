@@ -54,6 +54,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			arena.test("unequip_slot", this::testUnequipSlot);
 			arena.test("chest_take_by_attr", this::testChestTakeByAttr);
 			arena.test("offhand_materials", this::testOffhandMaterials);
+			arena.test("sleep_at_night", this::testSleepAtNight);
 			arena.test("deposit_sorts_into_own_chests", this::depositSortsIntoOwnChests);
 			arena.test("deposit_uses_empty_chest_for_incompatible_stack", this::depositUsesEmptyChestForIncompatibleStack);
 			arena.test("smelt_station_list_take", this::testSmeltFastAndListTake);
@@ -174,6 +175,29 @@ public class ItemGameTest implements FabricClientGameTest {
 			&& k.me(s).getInventory().countItem(Items.SHIELD) == 1),
 			"卸下的頭盔和盾牌應回到主背包");
 		System.out.println("[ok] 純卸裝");
+	}
+
+	/** 白天事前擋下；晚上走到幾格外的床邊躺下，天亮後起床。 */
+	private void testSleepAtNight(TestKit k, BlockPos c) {
+		k.ai.call(k.ctx, "stop");
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos bed = c.east(6);
+		k.onServer(s -> TestKit.placeRedBed(s.overworld(), bed));
+		k.cmd("time set 1000");
+		check(k.waitUntil(100, mc -> mc.level.getBlockState(bed).is(net.minecraft.tags.BlockTags.BEDS)), "客戶端沒看到床");
+		var at = args("x", bed.getX(), "y", bed.getY(), "z", bed.getZ());
+		k.expectError(k.ai.call(k.ctx, "sleep", at), "INVALID_ARGUMENT", "白天 sleep");
+
+		k.cmd("time set 18000");
+		k.ctx.waitTicks(TestKit.ticks(1));
+		String slept = TestKit.untilDone(k, k.ai.call(k.ctx, "sleep", at), 30);
+		check(slept.contains("task_done") && slept.contains("asleep=true"), "晚上應走到床邊睡著：" + slept);
+		check(k.server.computeOnServer(s -> k.me(s).isSleeping()), "伺服器上應在睡覺");
+
+		k.cmd("time set 1000");
+		check(k.waitUntil(100, mc -> !mc.player.isSleeping()), "天亮後應起床");
+		k.cmd("fill " + TestKit.pos(bed.offset(-1, 0, -1)) + " " + TestKit.pos(bed.offset(1, 0, 1)) + " minecraft:air replace #minecraft:beds");
+		System.out.println("[ok] 晚上走到床邊睡覺");
 	}
 
 	/**
@@ -1251,6 +1275,8 @@ public class ItemGameTest implements FabricClientGameTest {
 	private void realisticSmithingUpgrade(TestKit k) {
 		k.ai.call(k.ctx, "stop");
 		k.clearInventory();
+		// 上一次跑這個情境放下的鍛造台還在的話會被沿用，就驗不到「從背包放一座」
+		k.cmd("execute at @p run fill ~-8 ~-3 ~-8 ~8 ~3 ~8 minecraft:air replace minecraft:smithing_table");
 		k.cmd("effect clear @p");
 		k.onServer(s -> {
 			var p = k.me(s);
@@ -1269,6 +1295,8 @@ public class ItemGameTest implements FabricClientGameTest {
 			sword.setDamageValue(400);
 			p.getInventory().setItem(0, sword);
 			p.getInventory().setSelectedSlot(0);
+			// 伺服器端直接改手上的欄位不會通知客戶端；不補這個封包，兩邊以為的手上物品會不同
+			p.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(0));
 			p.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
 			p.getInventory().add(new ItemStack(Items.COOKED_BEEF, 16));
 			p.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
@@ -1823,7 +1851,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		String fire = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("ingredient", "magma_cream", "match", "awkward")));
 		check(fire.contains("stand=" + stand.getX() + "," + stand.getY() + "," + stand.getZ()) && fire.contains("fire_resistance"),
 			"第二次 brew 應用同一座台釀出抗火藥水：" + fire);
-		check(countPotion(k, Potions.FIRE_RESISTANCE) == 3, "背包應有 3 瓶抗火藥水，實際 " + countPotion(k, Potions.FIRE_RESISTANCE));
+		check(countPotion(k, Potions.FIRE_RESISTANCE) == 3, "背包應有 3 瓶抗火藥水，實際 " + countPotion(k, Potions.FIRE_RESISTANCE) + "：" + fire);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.BLAZE_POWDER) == 0
 				&& k.me(s).getInventory().countItem(Items.MAGMA_CREAM) == 0 && k.me(s).getInventory().countItem(Items.NETHER_WART) == 0),
 			"烈焰粉、地獄疙瘩與熔岩球都應用掉");
