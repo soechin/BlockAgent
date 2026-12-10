@@ -1,6 +1,7 @@
 package blockagent.game;
 
 
+import blockagent.core.reflex.DrowningPolicy;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.DangerZones;
 import java.util.List;
@@ -867,7 +868,7 @@ public final class Agent {
 		boolean movementOwned = (reflex != null && reflex != Reflexes.Kind.EAT)
 			|| nav.busy() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
-		if (blockagent.core.combat.CombatPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
+		if (DrowningPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,
 			openSurface, movementOwned)) {
 			body.press(Body.Key.JUMP);

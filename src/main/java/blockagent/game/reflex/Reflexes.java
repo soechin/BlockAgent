@@ -1,47 +1,32 @@
 package blockagent.game.reflex;
 
+import blockagent.core.reflex.ReflexPolicy;
+import net.minecraft.core.BlockPos;
+import java.util.function.Predicate;
+import java.util.function.LongSupplier;
 import blockagent.game.scan.Sighting;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.Event;
-import blockagent.core.StuckPolicy;
-import blockagent.core.combat.TotemWatch;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.Inv;
-import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.act.Moves;
-import blockagent.game.step.ShoreExit;
 import blockagent.game.tasks.Task;
-import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.tags.FluidTags;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.attribute.EnvironmentAttributes;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * 反射優先序仲裁器(docs/SPEC.md S9)：只看自己的狀態和環境，不看其他玩家(玩家只出現在「不要攻擊」的判斷)。
- * 所有動作都經過守門員(MultiPlayerGameMode 的 Mixin)；暫停時完全不執行(S9.3a)。
- * 各類反射細節分交 {@link HazardEscape}、{@link RetreatHandler}、{@link DefenseHandler} 與 {@link UnstuckHandler} 各自管理。
+ * 反射的仲裁：依優先序挑一種接手、管時限、暫停與恢復任務、送事件與寫行動記錄。
+ * 每種反射是一個 {@link Reflex}(觸發、動作、結束條件)；不搶佔任務的例行檢查是 {@link Watch}。
+ * 只看自己的狀態和環境，不看其他玩家；所有動作都經過守門員，暫停時完全不執行。
  */
 public final class Reflexes {
 	/**
@@ -96,10 +81,11 @@ public final class Reflexes {
 	}
 
 	private final Agent agent;
-	private final HazardEscape hazards;
-	private final RetreatHandler retreat;
-	private final DefenseHandler defense;
-	private final UnstuckHandler unstuck;
+	private final Map<Kind, Reflex> reflexes = new EnumMap<>(Kind.class);
+	private final DefenseReflex defense;
+	private final UnstuckReflex unstuck;
+	private final TotemRefill totems;
+	private final List<Watch> watches;
 
 	private final Map<Kind, Boolean> enabled = new EnumMap<>(Kind.class);
 	private volatile Kind active;
@@ -109,34 +95,31 @@ public final class Reflexes {
 	private String interruptedTask;
 	private long affectedTaskId;
 
-	/** fall：放水前身上的水桶數；落地的 tick(還沒落地是 -1)。 */
-	private boolean bucketPlaced;
-	private int bucketsBefore;
-	private int landedAt;
-	/** eat：實際在吃的食物和開始時的數量(C5)。 */
-	private Item eatingFood;
-	private int eatStartCount;
-	/** 已經為哪些怪物自動備戰過(穿甲、換盾)，同一隻只做一次。 */
-	private final Set<Integer> preparedFor = new HashSet<>();
-	private final TotemWatch totemWatch = new TotemWatch();
-
 	public Reflexes(Agent agent) {
 		this.agent = agent;
-		this.hazards = new HazardEscape(agent);
-		this.retreat = new RetreatHandler(agent);
-		this.defense = new DefenseHandler(agent);
-		this.unstuck = new UnstuckHandler(agent);
+		LongSupplier clock = agent::tick;
+		Predicate<BlockPos> canSnuff = agent.guard::canSnuff;
+		this.defense = new DefenseReflex(agent);
+		this.unstuck = new UnstuckReflex(agent.nav, agent.body, agent.hands, agent.guard, agent.tasks::pulse, agent.control::userLooking, clock);
+		this.totems = new TotemRefill(agent.hands, agent.log, agent.events, agent.session::isRunning, clock);
+		this.watches = List.of(totems, new CombatPrep(agent.hands, agent.log, clock), new FireSnuffer(agent.nav, agent.log, canSnuff));
+		reflexes.put(Kind.DROWNING, new DrowningReflex(agent.nav, agent.body));
+		reflexes.put(Kind.LAVA_AVOID, new LavaAvoidReflex(agent.nav, agent.body, canSnuff, agent.tasks::hasRunningTask, clock));
+		reflexes.put(Kind.ON_FIRE, new OnFireReflex(agent.nav, canSnuff));
+		reflexes.put(Kind.FALL, new FallReflex(agent.hands, agent.guard, agent.tracker));
+		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(agent.nav));
+		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(agent.nav, agent.burnEdges,
+			() -> agent.tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
+		reflexes.put(Kind.RETREAT, new RetreatReflex(agent));
+		reflexes.put(Kind.SELF_DEFENSE, defense);
+		reflexes.put(Kind.EAT, new EatReflex(agent.hands, () -> agent.tasks.policy().eatsByItself()));
+		reflexes.put(Kind.UNSTUCK, unstuck);
 		resetEnabled();
 	}
 
 	public synchronized void resetEnabled() {
 		for (Kind k : Kind.values()) enabled.put(k, true);
-		hazards.resetEnabled();
-		retreat.resetEnabled();
-		defense.resetEnabled();
-		unstuck.resetEnabled();
-		preparedFor.clear();
-		totemWatch.reset();
+		for (Reflex r : reflexes.values()) r.reset();
 	}
 
 	public boolean isLocked(Kind k) {
@@ -196,12 +179,8 @@ public final class Reflexes {
 
 	public synchronized void tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Task cur = agent.tasks.current();
-		unstuck.syncHistory(p, cur, active == Kind.UNSTUCK);
-		refillTotem(mc);
-		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
-		// 待機或一般任務走路時直接打滅腳邊/路上的單格小火，不觸發 lava_avoid 搶占(R79)
-		if (active == null && !invulnerable(p)) hazards.extinguishSmallFire(mc);
+		unstuck.track(p, active == Kind.UNSTUCK);
+		for (Watch w : watches) w.tick(mc, active);
 
 		Kind trig = null;
 		String why = null;
@@ -221,12 +200,12 @@ public final class Reflexes {
 			} else if (trig != null && trig.ordinal() < active.ordinal()) {
 				end(mc, "preempted_by_" + trig.id());
 				begin(mc, trig, why);
-			} else if ((how = finished(mc)) != null) {
+			} else if ((how = reflexes.get(active).finished(mc, activeTicks)) != null) {
 				end(mc, how);
 			} else if (activeTicks > 20 * active.limitSecs) {
 				end(mc, "gave_up_after_" + active.limitSecs + "s");
-			} else {
-				act(mc);
+			} else if ((how = reflexes.get(active).act(mc, activeTicks)) != null) {
+				end(mc, how);
 			}
 			return;
 		}
@@ -235,49 +214,17 @@ public final class Reflexes {
 
 	/** Client thread：僅由本地玩家的原版圖騰發動封包呼叫。 */
 	public synchronized void onTotemActivation(LocalPlayer player) {
-		if (!agent.session.isRunning() || player.getMainHandItem().is(Items.TOTEM_OF_UNDYING)) return;
-		totemWatch.activated(agent.tick());
+		totems.activated(player);
 	}
 
-	/**
-	 * 副手的不死圖騰用掉了：背包還有就馬上換一顆到副手(不管有沒有任務或反射在跑，下一次致命傷隨時會來)，
-	 * 並立刻通知 AI 剛剛差點死掉、還剩幾顆。
-	 */
-	private void refillTotem(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		ItemStack off = p.getOffhandItem();
-		var step = totemWatch.tick(agent.tick(), off.is(Items.TOTEM_OF_UNDYING), off.isEmpty(),
-			Inv.find(p, s -> s.is(Items.TOTEM_OF_UNDYING)) >= 0);
-		boolean refilled = step.refill() && agent.hands.fillOffhand(mc, s -> s.is(Items.TOTEM_OF_UNDYING));
-		if (refilled) agent.log.log(ActionLog.Source.reflex, "totem_refill", "offhand");
-		if (!step.justUsed()) return;
-		int left = Inv.countWithOffhand(p, Items.TOTEM_OF_UNDYING);
-		String offhand = refilled ? "refilled" : step.refill() ? "refilling" : "empty";
-		agent.events.add("totem_used", Event.Level.URGENT, "a totem of undying saved you from death | totems_left=" + left
-			+ " offhand=" + offhand + " hp=" + Math.round(p.getHealth()) + " | hint=get away from the danger and heal before going on");
-	}
-
-	/**
-	 * 怪物來了自動備戰(S9.1b)：16 格內出現新的威脅時，穿上背包裡的護甲、把盾牌換到副手。同一隻只做一次。
-	 */
-	private void prepareForThreats(Minecraft mc) {
-		List<Entity> near = hostiles(mc, 16);
-		preparedFor.retainAll(near.stream().map(Entity::getId).toList());
-		boolean fresh = false;
-		for (Entity e : near) fresh |= preparedFor.add(e.getId());
-		if (!fresh) return;
-		String done = agent.hands.equipForCombat(mc);
-		if (!done.isEmpty()) agent.log.log(ActionLog.Source.reflex, "combat_prep", done);
-	}
-
-	/** 威脅：敵對生物，加上生氣了或剛打過自己的中立生物(S9.1b)。 */
+	/** 威脅：敵對生物，加上生氣了或剛打過自己的中立生物。 */
 	static List<Entity> hostiles(Minecraft mc, double r) {
 		List<Entity> out = new ArrayList<>();
 		for (Sighting sighting : Sense.now(mc).threats(r)) out.add(sighting.entity());
 		return out;
 	}
 
-	/** 創造(或旁觀)模式不會受傷也不會餓：只留脫困，其他反射都不觸發(S9.1a)。 */
+	/** 創造(或旁觀)模式不會受傷也不會餓：只留脫困，其他反射都不觸發。 */
 	static boolean invulnerable(LocalPlayer p) {
 		return p.getAbilities().invulnerable;
 	}
@@ -286,50 +233,16 @@ public final class Reflexes {
 		return !mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, mc.player.blockPosition());
 	}
 
-	/** 觸發條件；回傳 null 表示沒有觸發，否則是原因。 */
+	/** 觸發條件；回傳 null 表示沒有觸發，否則是原因。創造(或旁觀)模式只評估脫困。 */
 	private String trigger(Minecraft mc, Kind k) {
-		LocalPlayer p = mc.player;
-		if (k != Kind.UNSTUCK && invulnerable(p)) return null;
-		return switch (k) {
-			case DROWNING -> p.isEyeInFluid(FluidTags.WATER) && p.getAirSupply() < p.getMaxAirSupply() * 0.4
-				? "air=" + (100 * p.getAirSupply() / p.getMaxAirSupply()) + "%" : null;
-			case ON_FIRE -> hazards.fireReason(mc);
-			case LAVA_AVOID -> hazards.triggerLavaAvoid(mc);
-			case BLAST_AVOID -> hazards.triggerBlastAvoid(mc);
-			case BREATH_AVOID -> hazards.triggerBreathAvoid(mc);
-			case FALL -> waterWorks(mc) && !p.onGround() && p.fallDistance > 4 && p.getDeltaMovement().y < -0.5
-				&& Inv.count(p, Items.WATER_BUCKET) > 0 ? "falling=" + Math.round(p.fallDistance) : null;
-			case RETREAT -> retreat.trigger(mc, active);
-			case SELF_DEFENSE -> defense.trigger(mc);
-			case EAT -> triggerEat(mc);
-			case UNSTUCK -> unstuck.trigger(mc);
-		};
-	}
-
-	private String triggerEat(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		// 餓了(≤ 14)、血到停手線、或中毒(蜂蜜瓶)時吃；吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
-		int food = p.getFoodData().getFoodLevel();
-		if (p.isUsingItem() || !hostiles(mc, 8).isEmpty()) return null;
-		double stop = SurvivalScan.stopHp(mc);
-		// 會依停手線自行停手進食的戰鬥任務，血少時不插進來搶著吃
-		boolean low = SurvivalScan.hp(p) <= stop && !agent.tasks.policy().eatsByItself();
-		if (food > 14 && !low && !p.hasEffect(MobEffects.POISON)) return null;
-		if (SurvivalScan.pickFood(p, stop) != null) return (low ? "hp=" + Math.round(SurvivalScan.hp(p)) + " " : "") + "food=" + food;
-		return null;
+		if (k != Kind.UNSTUCK && invulnerable(mc.player)) return null;
+		return reflexes.get(k).trigger(mc, active);
 	}
 
 	private void begin(Minecraft mc, Kind k, String why) {
 		active = k;
 		activeReason = why;
 		activeTicks = 0;
-		defense.resetForBegin();
-		bucketPlaced = false;
-		landedAt = -1;
-		unstuck.resetForBegin(mc, k == Kind.UNSTUCK);
-		bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
-		hazards.resetForBegin(mc);
-		retreat.resetForBegin();
 		interruptedTask = null;
 		suspendedTask = false;
 		Task t = agent.tasks.current();
@@ -342,129 +255,21 @@ public final class Reflexes {
 			suspendedTask = agent.tasks.suspend();
 		}
 		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
-		switch (k) {
-			case DROWNING -> hazards.beginDrowning(mc);
-			case ON_FIRE -> hazards.beginOnFire(mc);
-			case LAVA_AVOID -> hazards.planLavaAvoid(mc);
-			case BLAST_AVOID -> hazards.fleeBlast(mc);
-			case BREATH_AVOID -> hazards.leaveBreath(mc);
-			case RETREAT -> retreat.onBegin(mc, t);
-			case EAT -> {
-				eatingFood = SurvivalScan.pickFood(mc);
-				eatStartCount = eatingFood == null ? 0 : Inv.count(mc.player, eatingFood);
-				if (eatingFood != null && agent.hands.hold(mc, s -> s.getItem() == eatingFood)) {
-					UseKey.startEating(mc);
-				}
-			}
-			case SELF_DEFENSE -> defense.onBegin();
-			case UNSTUCK -> unstuck.onBegin(t);
-			case FALL -> {
-			}
-		}
-	}
-
-	/** 結束了沒；結束時回傳原因(一般是 done，撤退是 recovered 或 cannot_heal)，還沒結束回傳 null。 */
-	private String finished(Minecraft mc) {
-		if (active == Kind.RETREAT) return retreat.finished(mc, activeTicks);
-		return done(mc) ? "done" : null;
-	}
-
-	private boolean done(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		return switch (active) {
-			// 頭一露出水面就結束的話，浮浮沉沉會一直重新觸發：等氧氣回滿(M14)
-			case DROWNING -> p.getAirSupply() >= p.getMaxAirSupply();
-			case ON_FIRE -> hazards.fireReason(mc) == null;
-			case LAVA_AVOID -> !p.isInLava() && HazardEscape.burnClear(mc);
-			case BLAST_AVOID -> hazards.doneBlastAvoid(mc);
-			case BREATH_AVOID -> hazards.doneBreathAvoid(mc);
-			// 放了水就要舀回來(身上本來有幾桶水就回到幾桶)；落地 2 秒還舀不回來就算了(M14)
-			case FALL -> p.onGround() && (!bucketPlaced || Inv.count(p, Items.WATER_BUCKET) >= bucketsBefore
-				|| (landedAt >= 0 && activeTicks - landedAt > 40));
-			case RETREAT -> false;
-			case SELF_DEFENSE -> defense.done(mc);
-			case EAT -> {
-				// 只看實際在吃的那種食物(C5：看「最好的食物」會換成別種，數量一比就誤判吃完了)
-				boolean ate = eatingFood == null || Inv.count(p, eatingFood) < eatStartCount;
-				yield ate || (!p.isUsingItem() && activeTicks > 5) || activeTicks > 60;
-			}
-			case UNSTUCK -> unstuck.done(mc, activeTicks);
-		};
-	}
-
-	private void act(Minecraft mc) {
-		switch (active) {
-			case DROWNING -> hazards.actDrowning(mc, activeTicks);
-			case LAVA_AVOID -> {
-				String ended = hazards.actLavaAvoid(mc);
-				if (ended != null) end(mc, ended);
-			}
-			case BLAST_AVOID -> hazards.actBlastAvoid(mc, activeTicks);
-			case BREATH_AVOID -> hazards.actBreathAvoid(mc, activeTicks);
-			case RETREAT -> {
-				String ended = retreat.act(mc, activeTicks);
-				if (ended != null) end(mc, ended);
-			}
-			case EAT -> UseKey.holdOff(mc);
-			case FALL -> actFall(mc);
-			case SELF_DEFENSE -> defense.act(mc, activeTicks);
-			case UNSTUCK -> {
-				String ended = unstuck.act(mc, activeTicks);
-				if (ended != null) end(mc, ended);
-			}
-			case ON_FIRE -> {
-			}
-		}
-	}
-
-	private void actFall(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		if (p.onGround() && landedAt < 0) landedAt = activeTicks;
-		if (!bucketPlaced) {
-			if (p.onGround() || !waterWorks(mc)) return;
-			BlockPos ground = null;
-			for (int i = 1; i <= 4; i++) {
-				BlockPos b = p.blockPosition().below(i);
-				if (!mc.level.getBlockState(b).isAir()) {
-					ground = b;
-					break;
-				}
-			}
-			if (ground != null && agent.hands.hold(mc, s -> s.is(Items.WATER_BUCKET))) {
-				Moves.lookAtWithPitch(p, Vec3.atCenterOf(ground).add(0, 0.5, 0), 90f);
-				if (p.blockPosition().getY() - ground.getY() <= 3) {
-					bucketPlaced = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction();
-				}
-			}
-		} else if (p.onGround() && agent.hands.hold(mc, s -> s.is(Items.BUCKET))) {
-			Moves.lookAngles(p, p.getYRot(), 90f);
-			mc.gameMode.useItem(p, InteractionHand.MAIN_HAND); // 把水舀回來
-		}
+		reflexes.get(k).begin(mc, affectedTaskId);
 	}
 
 	private void end(Minecraft mc, String how) {
 		Kind k = active;
 		if (k == null) return;
 		active = null;
-		if (k == Kind.EAT) UseKey.release(mc);
-		if (k == Kind.RETREAT) retreat.releaseControls(mc);
-		if (k == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		unstuck.releaseControls(mc);
-		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開(S9.1b)
-		boolean fled = (k == Kind.SELF_DEFENSE && defense.isOutmatched()) || k == Kind.RETREAT;
-		if (fled && mc.player != null && mc.level != null) {
+		Ending ending = reflexes.get(k).end(mc, how);
+		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開
+		if (ending.fled() && mc.player != null && mc.level != null) {
 			agent.danger.remember(mc, 32, agent.tick());
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
 			agent.danger.refresh(mc, agent.tick());
 		}
-		eatingFood = null;
-		String action = describeAction(k);
-		if (k == Kind.SELF_DEFENSE) {
-			action = defense.finishAndReset(mc, how, action);
-		} else {
-			defense.clearPending();
-		}
-		if (k != Kind.SELF_DEFENSE && k != Kind.EAT) {
+		if (ending.stopNav()) {
 			try {
 				agent.nav.stop();
 			} catch (RuntimeException ignored) {
@@ -473,51 +278,31 @@ public final class Reflexes {
 		}
 		agent.body.handOver(mc);
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))
-			+ " action=" + action + " result=" + how;
+			+ " action=" + ending.action() + " result=" + how + ending.note();
 		boolean cancelTask = k.cancelsTask;
-		if (k == Kind.LAVA_AVOID && (how.equals("no_path") || how.startsWith("gave_up"))) {
-			hazards.recordLavaQuiet();
-			text += " | hint=no path far from lava; move away with goto/dig_tunnel or place a block over the lava";
-		}
-		if (k == Kind.FALL && how.startsWith("gave_up") && suspendedTask) {
-			agent.tasks.interrupt("fall (could not confirm a safe landing)");
-			suspendedTask = false;
-			cancelTask = true;
-		}
-		if (k == Kind.RETREAT) {
-			var res = retreat.finishAndReset(how);
-			text += res.suffix();
-			if (res.outcome() != CombatPolicy.RetreatOutcome.RESUME) {
+		switch (ending.fate()) {
+			case RESUME -> {
+			}
+			case CANCEL -> {
+				if (interruptedTask != null) agent.tasks.interrupt(ending.reason());
 				suspendedTask = false;
-				String why = res.outcome() == CombatPolicy.RetreatOutcome.CANCEL_REPEAT
-					? "retreated twice during this task; the area is too dangerous"
-					: "could not heal (no food and hunger too low to regenerate)";
-				if (interruptedTask != null) agent.tasks.interrupt("retreat (" + why + ")");
 				cancelTask = true;
+			}
+			case FAIL -> {
+				suspendedTask = false;
+				agent.tasks.interrupt(ending.code(), ending.reason(), ending.hint());
+			}
+			case FAIL_RESUMED -> {
+				if (suspendedTask) agent.tasks.resume();
+				suspendedTask = false;
+				agent.tasks.interrupt(ending.code(), ending.reason(), null);
 			}
 		}
 		if (interruptedTask != null) {
 			text += (cancelTask ? " task_cancelled=" : " task_resumed=") + Kv.quote(interruptedTask);
 		}
-		if (k == Kind.UNSTUCK) {
-			if (UnstuckHandler.NO_SHORE_ROUTE.equals(how)) {
-				unstuck.resetAttempts();
-				suspendedTask = false;
-				agent.tasks.interrupt(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
-				text += " task_failed=true | hint=" + ShoreExit.NO_ROUTE_HINT;
-			} else if (StuckPolicy.shouldCancelAfterUnstuck(how, unstuck.attempts())) {
-				unstuck.resetAttempts();
-				if (suspendedTask) {
-					agent.tasks.resume();
-					suspendedTask = false;
-				}
-				agent.tasks.interrupt(ErrorCode.PATH_BLOCKED, "unstuck (failed " + StuckPolicy.MAX_ATTEMPTS + " times)");
-				text += " unstuck_failed=" + StuckPolicy.MAX_ATTEMPTS + " task_failed=true";
-			}
-			unstuck.clearHistory();
-		}
 		if (suspendedTask) {
-			if (fled && (how.equals("done") || how.equals("recovered"))) {
+			if (ending.fled() && (how.equals("done") || how.equals("recovered"))) {
 				agent.tasks.events().escapeEnded();
 			}
 			agent.tasks.resume();
@@ -525,41 +310,21 @@ public final class Reflexes {
 		suspendedTask = false;
 		long taskId = affectedTaskId;
 		affectedTaskId = 0;
-		long eventId = agent.events.add("reflex", CombatPolicy.reflexEndLevel(k.urgent(), agent.tasks.hasRunningTask()), text, "reflex");
+		long eventId = agent.events.add("reflex", ReflexPolicy.reflexEndLevel(k.urgent(), agent.tasks.hasRunningTask()), text, "reflex");
 		agent.log.log(ActionLog.Source.reflex, k.id() + "_end", ActionLog.Ids.taskEvent(taskId, eventId), how);
 	}
 
-	private static String describeAction(Kind k) {
-		return switch (k) {
-			case DROWNING -> "swim_to_air";
-			case ON_FIRE -> "seek_water_or_leave_fire";
-			case BLAST_AVOID -> "run_from_lit_tnt";
-			case BREATH_AVOID -> "evade_dragon_hazard";
-			case LAVA_AVOID -> "move_away_from_lava";
-			case FALL -> "water_bucket_landing";
-			case RETREAT -> "retreat_from_hostiles";
-			case SELF_DEFENSE -> "fight_by_mob_type";
-			case EAT -> "eat";
-			case UNSTUCK -> "jump_dig_or_back_off";
-		};
-	}
-
-	/** 暫停時：反射全部停止，完全交給使用者(S9.3a)。 */
+	/** 暫停時：反射全部停止，完全交給使用者。 */
 	public synchronized void stopAll() {
 		Minecraft mc = Minecraft.getInstance();
 		if (active != null) {
-			if (active == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
 			affectedTaskId = 0;
 		}
-		unstuck.stopAll(mc);
 		suspendedTask = false;
-		defense.stopAll(mc);
-		eatingFood = null;
-		retreat.stopAll();
-		hazards.stopAll();
-		preparedFor.clear();
+		for (Reflex r : reflexes.values()) r.stop(mc);
+		for (Watch w : watches) w.stop();
 		agent.body.letGo(mc);
 		UseKey.letGo(mc);
 	}

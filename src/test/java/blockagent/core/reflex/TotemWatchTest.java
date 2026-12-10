@@ -1,4 +1,4 @@
-package blockagent.core.combat;
+package blockagent.core.reflex;
 
 import org.junit.jupiter.api.Test;
 

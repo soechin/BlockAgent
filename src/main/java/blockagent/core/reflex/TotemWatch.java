@@ -1,4 +1,4 @@
-package blockagent.core.combat;
+package blockagent.core.reflex;
 
 /** 副手空了且伺服器確認圖騰發動時才補；主動卸裝不算發動。 */
 public final class TotemWatch {

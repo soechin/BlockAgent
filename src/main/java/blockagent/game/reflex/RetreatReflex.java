@@ -1,5 +1,7 @@
 package blockagent.game.reflex;
 
+import blockagent.core.reflex.LavaAvoidPolicy;
+import blockagent.core.reflex.ReflexPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
@@ -16,7 +18,6 @@ import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.scan.Threats;
 import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -34,17 +35,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 撤退與回血反射協作者({@code RETREAT})：
+ * 撤退與回血({@code RETREAT})：血到停手線、有威脅而且跑得掉才撤；回到回來線才交回任務，同一個任務撤退第二次或回不了血就取消。
  * 採 {@code RUN}(拉開距離/找掩體/擋箭/躲苦力怕) 與 {@code RECOVER}(進食自然回血) 兩段狀態機。
  */
-final class RetreatHandler {
+final class RetreatReflex implements Reflex {
 	private enum Phase {RUN, RECOVER}
 
 	private static final int RETREAT_QUIET_TICKS = 20 * 20;
 	/** RECOVER 這麼久還回不了血(飢餓度不夠自然回血又沒東西吃)就放棄。 */
 	private static final int CANNOT_HEAL_TICKS = 10 * 20;
-	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 LAVA_IDLE_TICKS)即立即重規劃，避免停在短程掩體後發呆。 */
-	private static final int RETREAT_IDLE_REPLAN_TICKS = CombatPolicy.LAVA_IDLE_TICKS;
+	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
+	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
 	/** 普通難度撤退進出 RECOVER 的遠程可見距離遲滯：15 格為原版骷髏射程，18 格落在 GoalRunAway(20) 內並留 3 格緩衝。 */
 	private static final double RECOVER_ENTER_RANGED_RANGE = 18;
 	private static final double RECOVER_LEAVE_RANGED_RANGE = 15;
@@ -62,7 +63,7 @@ final class RetreatHandler {
 	private int clearTicks;
 	private int recoverSince;
 	/** 這個任務撤退了幾次(第二次回血後就取消任務)。 */
-	private Task retreatTask;
+	private long retreatTask;
 	private int retreatCount;
 	/** 回不了血之後，這段時間內不再觸發撤退，除非期間又被打。 */
 	private long quietFrom = Long.MIN_VALUE;
@@ -70,24 +71,19 @@ final class RetreatHandler {
 	private long lastDodgeLog = Long.MIN_VALUE;
 	private Item eatingFood;
 
-	RetreatHandler(Agent agent) {
+	RetreatReflex(Agent agent) {
 		this.agent = agent;
 		this.coverRoute = new CoverRoute(agent.nav);
 	}
 
-	void resetEnabled() {
+	@Override
+	public void reset() {
 		quietUntil = 0;
 		quietFrom = 0;
 	}
 
-	void resetForBegin() {
-		plannedAt = 0;
-		phase = Phase.RUN;
-		clearTicks = 0;
-		guard.reset();
-	}
-
-	String trigger(Minecraft mc, Reflexes.Kind active) {
+	@Override
+	public String trigger(Minecraft mc, Reflexes.Kind active) {
 		if (active == Reflexes.Kind.RETREAT) return null;
 		LocalPlayer p = mc.player;
 		// 停手線(ARCHITECTURE §5.1)：6 + 接下來會挨的幾下，上限 14，不分難度
@@ -109,19 +105,25 @@ final class RetreatHandler {
 		return "hp=" + Math.round(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop);
 	}
 
-	void onBegin(Minecraft mc, Task currentTask) {
-		if (currentTask != null && currentTask == retreatTask) {
+	@Override
+	public void begin(Minecraft mc, long taskId) {
+		plannedAt = 0;
+		phase = Phase.RUN;
+		clearTicks = 0;
+		guard.reset();
+		if (taskId != 0 && taskId == retreatTask) {
 			retreatCount++;
 		} else {
-			retreatTask = currentTask;
-			retreatCount = currentTask == null ? 0 : 1;
+			retreatTask = taskId;
+			retreatCount = taskId == 0 ? 0 : 1;
 		}
 		eatingFood = null;
 		coverRoute.clear();
 		planRetreat(mc, 0);
 	}
 
-	String finished(Minecraft mc, int activeTicks) {
+	@Override
+	public String finished(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
 		boolean hard = Combat.hardDifficulty(p);
 		if (hard && phase != Phase.RECOVER) return null;
@@ -137,7 +139,8 @@ final class RetreatHandler {
 	}
 
 	/** 執行一 tick 撤退邏輯；若判斷跑不掉應交給自衛，回傳結束原因 {@code "cannot_outrun"}，否則回傳 {@code null}。 */
-	String act(Minecraft mc, int activeTicks) {
+	@Override
+	public String act(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
 		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
 		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
@@ -235,7 +238,7 @@ final class RetreatHandler {
 		return null;
 	}
 
-	void releaseControls(Minecraft mc) {
+	private void releaseControls(Minecraft mc) {
 		if (eatingFood != null) {
 			UseKey.release(mc);
 			eatingFood = null;
@@ -244,16 +247,15 @@ final class RetreatHandler {
 		dodge.release();
 	}
 
-	record EndResult(CombatPolicy.RetreatOutcome outcome, String suffix) {
-	}
-
-	EndResult finishAndReset(String how) {
-		CombatPolicy.RetreatOutcome outcome = CombatPolicy.retreatOutcome(how, retreatCount);
+	@Override
+	public Ending end(Minecraft mc, String how) {
+		releaseControls(mc);
+		ReflexPolicy.RetreatOutcome outcome = ReflexPolicy.retreatOutcome(how, retreatCount);
 		String phaseName = phase == null ? "run" : phase.name().toLowerCase(Locale.ROOT);
 		StringBuilder suffix = new StringBuilder(" phase=").append(phaseName).append(" retreats=").append(retreatCount);
-		if (outcome != CombatPolicy.RetreatOutcome.RESUME) {
-			suffix.append(" outcome=").append(outcome == CombatPolicy.RetreatOutcome.CANCEL_REPEAT ? "retreated_twice" : "cannot_heal")
-				.append(" | hint=").append(outcome == CombatPolicy.RetreatOutcome.CANCEL_REPEAT
+		if (outcome != ReflexPolicy.RetreatOutcome.RESUME) {
+			suffix.append(" outcome=").append(outcome == ReflexPolicy.RetreatOutcome.CANCEL_REPEAT ? "retreated_twice" : "cannot_heal")
+				.append(" | hint=").append(outcome == ReflexPolicy.RetreatOutcome.CANCEL_REPEAT
 					? "go home, sleep, or wall yourself in before going on"
 					: "find food or shelter; hp will not come back on its own");
 		}
@@ -262,13 +264,18 @@ final class RetreatHandler {
 			quietUntil = agent.tick() + RETREAT_QUIET_TICKS;
 		}
 		phase = null;
-		return new EndResult(outcome, suffix.toString());
+		Ending ending = Ending.resume("retreat_from_hostiles").note(suffix.toString()).fled(true);
+		if (outcome == ReflexPolicy.RetreatOutcome.RESUME) return ending;
+		return ending.cancel("retreat (" + (outcome == ReflexPolicy.RetreatOutcome.CANCEL_REPEAT
+			? "retreated twice during this task; the area is too dangerous"
+			: "could not heal (no food and hunger too low to regenerate)") + ")");
 	}
 
-	void stopAll() {
+	@Override
+	public void stop(Minecraft mc) {
 		eatingFood = null;
 		phase = null;
-		retreatTask = null;
+		retreatTask = 0;
 		retreatCount = 0;
 		quietUntil = Long.MIN_VALUE;
 	}

@@ -359,7 +359,7 @@ final class CombatEvasion {
 		boolean imminent = guardActive && owner.guard().arrowImminent();
 		if (inFire) {
 			if (!imminent) {
-				if (HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
+				if (HazardScan.allTouchingFiresExtinguishable(mc, agent.guard::canSnuff)) {
 					owner.lowerShield(mc);
 					owner.halt();
 					releaseMoveKeys();
@@ -383,7 +383,7 @@ final class CombatEvasion {
 			owner.tactic("shield_step_out_of_fire");
 			return true;
 		}
-		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
+		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, agent.guard::canSnuff)) {
 			owner.lowerShield(mc);
 			owner.halt();
 			releaseMoveKeys();

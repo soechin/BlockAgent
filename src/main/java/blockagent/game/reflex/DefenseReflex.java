@@ -1,10 +1,11 @@
 package blockagent.game.reflex;
 
+import blockagent.core.reflex.DefenseLoot;
+import blockagent.core.reflex.DefenseCooldown;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Sense;
 import blockagent.game.scan.HazardScan;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
@@ -26,10 +27,10 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 /**
- * 自衛反擊與戰後短時撿物協作者({@code SELF_DEFENSE})：
+ * 自衛反擊與戰後短時撿物({@code SELF_DEFENSE})：
  * 負責目標優先序切換、交戰冷卻、擊殺後順手撿取戰利品與收尾冷卻記帳。
  */
-final class DefenseHandler {
+final class DefenseReflex implements Reflex {
 	private record Kill(Vec3 pos, long tick) {
 	}
 
@@ -39,7 +40,7 @@ final class DefenseHandler {
 	private static final int COOLDOWN_TICKS = 200;
 
 	private final Agent agent;
-	private final CombatPolicy.DefenseCooldown cooldown = new CombatPolicy.DefenseCooldown();
+	private final DefenseCooldown cooldown = new DefenseCooldown();
 	private final List<Kill> kills = new ArrayList<>();
 	private final Map<Integer, Vec3> drops = new HashMap<>();
 	private final LinkedHashMap<String, Integer> picked = new LinkedHashMap<>();
@@ -55,27 +56,27 @@ final class DefenseHandler {
 	private BlockPos lootDest;
 	private String tacticsSummary;
 
-	DefenseHandler(Agent agent) {
+	DefenseReflex(Agent agent) {
 		this.agent = agent;
 	}
 
-	void resetEnabled() {
+	@Override
+	public void reset() {
 		cooldown.clear();
 		resetLoot();
 	}
 
-	String trigger(Minecraft mc) {
+	@Override
+	public String trigger(Minecraft mc, Reflexes.Kind active) {
 		Combat.Threat t = nextThreat(mc);
 		if (t == null) return null;
 		pendingThreat = t;
 		return t.why();
 	}
 
-	void resetForBegin() {
+	@Override
+	public void begin(Minecraft mc, long taskId) {
 		resetLoot();
-	}
-
-	void onBegin() {
 		startCombat(pendingThreat);
 	}
 
@@ -86,7 +87,7 @@ final class DefenseHandler {
 		boolean nearKill = false;
 		if (!nearTarget) {
 			for (Kill kill : kills) {
-				if (now - kill.tick() <= CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS + 10
+				if (now - kill.tick() <= DefenseLoot.SPAWN_TICKS + 10
 					&& item.position().distanceToSqr(kill.pos()) <= DROP_RADIUS_SQ) {
 					nearKill = true;
 					break;
@@ -104,7 +105,12 @@ final class DefenseHandler {
 		}
 	}
 
-	boolean done(Minecraft mc) {
+	@Override
+	public String finished(Minecraft mc, int ticks) {
+		return done(mc) ? "done" : null;
+	}
+
+	private boolean done(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (collectingLoot) {
 			Combat.Threat next = nextThreat(mc);
@@ -119,8 +125,8 @@ final class DefenseHandler {
 			boolean hasNearbyKill = lastKill >= 0;
 			long ticksSinceKill = hasNearbyKill ? now - lastKill : Long.MAX_VALUE;
 			boolean hasEligibleDrop = eligibleDrop(mc) != null;
-			return CombatPolicy.defenseLootAction(now - lootStartTick, ticksSinceKill, hasEligibleDrop,
-				hasNearbyKill, dropsSeen) == CombatPolicy.DefenseLootAction.DONE;
+			return DefenseLoot.action(now - lootStartTick, ticksSinceKill, hasEligibleDrop,
+				hasNearbyKill, dropsSeen) == DefenseLoot.Action.DONE;
 		}
 		if (combat == null) return true;
 		if (!combat.finished(mc)) return false;
@@ -136,9 +142,9 @@ final class DefenseHandler {
 				return false;
 			}
 			long lastKill = latestNearbyKillTick(mc);
-			boolean hasNearbyRecentKill = lastKill >= 0 && agent.tick() - lastKill < CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS;
+			boolean hasNearbyRecentKill = lastKill >= 0 && agent.tick() - lastKill < DefenseLoot.SPAWN_TICKS;
 			boolean hasEligibleDrop = eligibleDrop(mc) != null;
-			if (CombatPolicy.shouldStartDefenseLoot(hasEligibleDrop, hasNearbyRecentKill, Inv.freeSlots(p))) {
+			if (DefenseLoot.shouldStart(hasEligibleDrop, hasNearbyRecentKill, Inv.freeSlots(p))) {
 				startLoot(mc);
 				return false;
 			}
@@ -146,7 +152,13 @@ final class DefenseHandler {
 		return true;
 	}
 
-	void act(Minecraft mc, int activeTicks) {
+	@Override
+	public String act(Minecraft mc, int activeTicks) {
+		fight(mc, activeTicks);
+		return null;
+	}
+
+	private void fight(Minecraft mc, int activeTicks) {
 		if (collectingLoot) {
 			actLoot(mc);
 			return;
@@ -165,11 +177,14 @@ final class DefenseHandler {
 		combat.tick(mc);
 	}
 
-	boolean isOutmatched() {
-		return combat != null && combat.outmatched();
+	/** 打不贏而拉開距離收手的，回報成逃開(記住那群怪的位置)。 */
+	@Override
+	public Ending end(Minecraft mc, String how) {
+		boolean fled = combat != null && combat.outmatched();
+		return Ending.resume(finishAndReset(mc, how, "fight_by_mob_type")).fled(fled).keepNav();
 	}
 
-	String finishAndReset(Minecraft mc, String how, String baseAction) {
+	private String finishAndReset(Minecraft mc, String how, String baseAction) {
 		if (combat != null && combat.target() != null && combat.target().isAlive()) {
 			cooldown.put(combat.target().getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
@@ -194,12 +209,8 @@ final class DefenseHandler {
 		return action;
 	}
 
-	void clearPending() {
-		combat = null;
-		pendingThreat = null;
-	}
-
-	void stopAll(Minecraft mc) {
+	@Override
+	public void stop(Minecraft mc) {
 		if (combat != null) combat.release(mc, "paused");
 		stopLootMoving();
 		resetLoot();
@@ -253,10 +264,10 @@ final class DefenseHandler {
 	private long latestNearbyKillTick(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p == null) return -1;
-		double maxSq = (CombatPolicy.DEFENSE_LOOT_MAX_RANGE + 2.0) * (CombatPolicy.DEFENSE_LOOT_MAX_RANGE + 2.0);
+		double maxSq = (DefenseLoot.MAX_RANGE + 2.0) * (DefenseLoot.MAX_RANGE + 2.0);
 		long latest = -1;
 		for (Kill kill : kills) {
-			if (Math.abs(kill.pos().y - p.getY()) <= CombatPolicy.DEFENSE_LOOT_MAX_DY + 1.0
+			if (Math.abs(kill.pos().y - p.getY()) <= DefenseLoot.MAX_DY + 1.0
 				&& kill.pos().distanceToSqr(p.position()) <= maxSq && kill.tick() > latest) {
 				latest = kill.tick();
 			}
@@ -280,7 +291,7 @@ final class DefenseHandler {
 		LocalPlayer p = mc.player;
 		if (p == null || mc.level == null) return null;
 		ItemEntity closest = null;
-		double bestSq = CombatPolicy.DEFENSE_LOOT_MAX_RANGE * CombatPolicy.DEFENSE_LOOT_MAX_RANGE;
+		double bestSq = DefenseLoot.MAX_RANGE * DefenseLoot.MAX_RANGE;
 		var it = drops.keySet().iterator();
 		while (it.hasNext()) {
 			int id = it.next();
@@ -290,7 +301,7 @@ final class DefenseHandler {
 			}
 			if (item.isInLava() || mc.level.getFluidState(item.blockPosition()).is(FluidTags.LAVA)
 				|| HazardScan.isFire(mc.level, item.blockPosition())) continue;
-			if (Math.abs(item.getY() - p.getY()) > CombatPolicy.DEFENSE_LOOT_MAX_DY) continue;
+			if (Math.abs(item.getY() - p.getY()) > DefenseLoot.MAX_DY) continue;
 			if (!Inv.canFit(p, item.getItem())) continue;
 			double sq = item.distanceToSqr(p);
 			if (sq <= bestSq) {

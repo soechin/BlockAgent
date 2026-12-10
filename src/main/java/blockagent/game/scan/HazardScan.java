@@ -1,7 +1,7 @@
 package blockagent.game.scan;
 
 
-import blockagent.game.Agent;
+import java.util.function.Predicate;
 import blockagent.game.Inv;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
@@ -207,30 +207,29 @@ public final class HazardScan {
 		return out;
 	}
 
-	/** 這格火能不能安全左鍵打滅：確為火、伸手搆得到、無方塊遮擋且通過守門員與任務授權(火與靈魂火屬天然方塊)。 */
-	public static boolean canExtinguish(Minecraft mc, Agent agent, BlockPos pos) {
+	/** 這格火能不能安全左鍵打滅：確為火、伸手搆得到、無方塊遮擋，而且 {@code allowed}(守門員與任務都准，{@code RuleGuard.canSnuff})。 */
+	public static boolean canExtinguish(Minecraft mc, Predicate<BlockPos> allowed, BlockPos pos) {
 		if (mc.player == null || mc.level == null || !isFire(mc.level.getBlockState(pos))) return false;
 		if (!Reach.canReach(mc.player, pos)) return false;
 		if (Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos) == null) return false;
-		if (!agent.guard.canBreak(mc.level, pos).allowed()) return false;
-		return agent.tasks.policy().mayBreak().test(pos);
+		return allowed.test(pos);
 	}
 
 	/** 腳邊碰到的燃燒源是否「全部都是可就地打滅的小撮火」(無岩漿、火團不超過上限且每格皆打得到)。 */
-	public static boolean allTouchingFiresExtinguishable(Minecraft mc, Agent agent) {
+	public static boolean allTouchingFiresExtinguishable(Minecraft mc, Predicate<BlockPos> allowed) {
 		if (mc.player == null || mc.level == null) return false;
 		BlockPos feet = mc.player.blockPosition();
 		if (!Hazards.isSmallFirePatch(lava(mc.level), fire(mc.level), feet.getX(), feet.getY(), feet.getZ())) return false;
 		List<BlockPos> fires = touchingFires(mc.level, feet);
 		if (fires.isEmpty()) return false;
 		for (BlockPos pos : fires) {
-			if (!canExtinguish(mc, agent, pos)) return false;
+			if (!canExtinguish(mc, allowed, pos)) return false;
 		}
 		return true;
 	}
 
 	/** 路徑接下來幾步({@code ahead})上出現的可就地打滅單格/小撮火。 */
-	public static List<BlockPos> upcomingPathFires(Minecraft mc, Agent agent, List<BlockPos> ahead) {
+	public static List<BlockPos> upcomingPathFires(Minecraft mc, Predicate<BlockPos> allowed, List<BlockPos> ahead) {
 		if (mc.player == null || mc.level == null) return List.of();
 		List<BlockPos> out = new ArrayList<>();
 		Hazards.Burning l = lava(mc.level), f = fire(mc.level);
@@ -239,7 +238,7 @@ public final class HazardScan {
 				BlockPos pos = step.above(dy);
 				if (isFire(mc.level.getBlockState(pos))
 					&& Hazards.isSmallFirePatch(l, f, pos.getX(), pos.getY(), pos.getZ())
-					&& canExtinguish(mc, agent, pos) && !out.contains(pos)) {
+					&& canExtinguish(mc, allowed, pos) && !out.contains(pos)) {
 					out.add(pos);
 				}
 			}

@@ -1,9 +1,7 @@
 package blockagent.core.combat;
 
 
-import blockagent.core.Event;
 import blockagent.core.Survival;
-import blockagent.core.world.Hazards;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -38,40 +36,6 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.canPrepareShot(true, false));
 	}
 
-	@Test
-	void defenseCooldownIgnoresOldHitAndRespectsNewHit() {
-		var cd = new CombatPolicy.DefenseCooldown();
-		cd.put(42, 1000, 200, false);
-
-		// 收手前 5 tick 剛被打過(995 <= 1000)：不可立刻繞過冷卻
-		assertTrue(cd.isCoolingDown(42, 1001, 42, 995));
-		// 剛好在收手同一 tick(1000)的傷害也不算新攻擊
-		assertTrue(cd.isCoolingDown(42, 1005, 42, 1000));
-		// 冷卻開始後的新攻擊(1005 > 1000)：立即解除冷卻
-		assertFalse(cd.isCoolingDown(42, 1005, 42, 1005));
-		// 另一隻怪物攻擊不影響 42 號的冷卻
-		assertTrue(cd.isCoolingDown(42, 1050, 99, 1049));
-		// 到期(1200)後解除
-		assertFalse(cd.isCoolingDown(42, 1200, -1, -1000));
-	}
-
-	@Test
-	void defenseCooldownSkippedWhenPreempted() {
-		var cd = new CombatPolicy.DefenseCooldown();
-		cd.put(7, 500, 200, true);
-		assertTrue(cd.isEmpty(), "被更高優先級反射搶佔時不應上冷卻");
-		assertFalse(cd.isCoolingDown(7, 501, -1, -1000));
-	}
-
-	@Test
-	void unstuckFailureReportedAfterThreeStalledAttemptsUnlessReplacedOrCancelled() {
-		assertTrue(CombatPolicy.shouldReportUnstuckFailure("still_stuck", 3));
-		assertTrue(CombatPolicy.shouldReportUnstuckFailure("done", 3), "即使當次後退移動成功，任務無進展累計 3 次仍須中斷");
-		assertFalse(CombatPolicy.shouldReportUnstuckFailure("still_stuck", 2));
-		assertFalse(CombatPolicy.shouldReportUnstuckFailure("task_replaced", 3));
-		assertFalse(CombatPolicy.shouldReportUnstuckFailure("task_cancelled", 3));
-		assertFalse(CombatPolicy.shouldReportUnstuckFailure("turned_off", 3));
-	}
 	// ---- 勝算(docs/REVIEW.md R7) ----
 
 	private static CombatPolicy.Fighter fist(float hp, int armor) {
@@ -227,26 +191,6 @@ class CombatPolicyTest {
 	// ---- 撤退(R3) ----
 
 	@Test
-	void retreatOutcomes() {
-		assertEquals(CombatPolicy.RetreatOutcome.RESUME, CombatPolicy.retreatOutcome("recovered", 1));
-		assertEquals(CombatPolicy.RetreatOutcome.CANCEL_REPEAT, CombatPolicy.retreatOutcome("recovered", 2));
-		assertEquals(CombatPolicy.RetreatOutcome.CANCEL_CANNOT_HEAL, CombatPolicy.retreatOutcome("cannot_heal", 1));
-		assertEquals(CombatPolicy.RetreatOutcome.CANCEL_CANNOT_HEAL, CombatPolicy.retreatOutcome("gave_up_after_60s", 1));
-		assertEquals(CombatPolicy.RetreatOutcome.RESUME, CombatPolicy.retreatOutcome("turned_off", 2), "AI 關掉撤退時照 S9.4 恢復任務");
-	}
-
-	@Test
-	void reflexEndWakesAiWhenControlReturns() {
-		// 保命與撤退一律立刻送
-		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(true, true));
-		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(true, false));
-		// 自衛/進食結束後沒有任務：AI 正等這則事件才能動，不可合併等 15 秒
-		assertEquals(Event.Level.URGENT, CombatPolicy.reflexEndLevel(false, false));
-		// 任務接著做：AI 不必動手，照常合併
-		assertEquals(Event.Level.BATCH, CombatPolicy.reflexEndLevel(false, true));
-	}
-
-	@Test
 	void retreatRecoverPhaseHasHysteresisBehindWall() {
 		// 隔牆 4 格內有怪(visible16 == 0, near6 == 1)：不可進 RECOVER，避免與 RECOVER 的 near4 > 0 每 2 tick 震盪
 		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1));
@@ -283,47 +227,7 @@ class CombatPolicyTest {
 			new double[]{10, 0}, new double[]{-10, 0})));
 	}
 
-	@Test
-	void unstuckAllowsSlowBreakingBeforeInterrupting() {
-		// 沒在破塊時 200 tick(10 秒)觸發
-		assertNull(CombatPolicy.unstuckTriggerReason(199, 200, 0.1, 0.1, false));
-		assertEquals("stuck_10s", CombatPolicy.unstuckTriggerReason(200, 200, 0.1, 0.1, false));
-		// 直線往前走開不算卡住；但同範圍內來回走動(活動直徑 / 路徑長 < 0.38)會觸發
-		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 20.0, 20.0, false));
-		assertEquals("stuck_10s", CombatPolicy.unstuckTriggerReason(200, 200, 4.0, 30.0, false));
-		// 正在破塊(例如水中浮空徒手砍橡木需約 300 tick)不應在第 10 秒打斷，滿 400 tick(20 秒)才介入
-		assertNull(CombatPolicy.unstuckTriggerReason(200, 200, 0.1, 0.1, true));
-		assertNull(CombatPolicy.unstuckTriggerReason(350, 200, 0.1, 0.1, true));
-		assertEquals("stuck_breaking_20s", CombatPolicy.unstuckTriggerReason(400, 200, 0.1, 0.1, true));
-		// 脫困後退視窗：從開始後退起算滿 UNSTUCK_ESCAPE_TICKS(60 tick)才判逾時
-		assertFalse(CombatPolicy.unstuckEscapeTimedOut(70, -1));
-		assertFalse(CombatPolicy.unstuckEscapeTimedOut(110, 50));
-		assertTrue(CombatPolicy.unstuckEscapeTimedOut(111, 50));
-	}
-
 	// ---- 水中漂浮、溺水與水面目標 ----
-
-	@Test
-	void keepAfloatFloatsInOpenWaterOnlyWhenIdleOrSubmerged() {
-		// 浮在深水裡且無移動任務：保持按住空白鍵漂浮
-		assertTrue(CombatPolicy.shouldKeepAfloat(true, false, false, false, false, true, false));
-		// 踩在 2 格深水底(頭已浸水)：即使 onGround=true 也要浮起來
-		assertTrue(CombatPolicy.shouldKeepAfloat(true, true, true, false, false, true, false));
-		// 站在 1 格淺水裡且頭在水上：不要原地亂跳
-		assertFalse(CombatPolicy.shouldKeepAfloat(true, true, false, false, false, true, false));
-		// 不在水裡、乘載具、創造飛行、頭頂有冰/洞頂、或有任務/反射控制移動時皆不插手
-		assertFalse(CombatPolicy.shouldKeepAfloat(false, false, false, false, false, true, false));
-		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, true, false, true, false));
-		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, false, true, true, false));
-		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, false, false, false, false));
-		assertFalse(CombatPolicy.shouldKeepAfloat(true, false, false, false, false, true, true));
-	}
-
-	@Test
-	void drowningSwimsStraightUpInOpenWaterAndPathsUnderCeiling() {
-		assertEquals(CombatPolicy.DrowningAction.SWIM_UP, CombatPolicy.drowningAction(true));
-		assertEquals(CombatPolicy.DrowningAction.PATH_TO_AIR, CombatPolicy.drowningAction(false));
-	}
 
 	@Test
 	void deepWaterAllowsHuntingFloatingPassiveMobsButBlocksHostilesAndSubmerged() {
@@ -349,63 +253,6 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.shouldDirectWaterChase(false, true, true));
 		assertFalse(CombatPolicy.shouldDirectWaterChase(true, false, true));
 		assertFalse(CombatPolicy.shouldDirectWaterChase(true, true, false));
-	}
-
-	@Test
-	void defenseLootWaitsForSpawnCollectsNearbyAndTimesOutCleanly() {
-		// 有可撿掉落物時即使空格為 0(可疊加)仍應啟動；沒有掉落物但剛在近處擊殺且有空格時也應短暫等待生成
-		assertTrue(CombatPolicy.shouldStartDefenseLoot(true, false, 0));
-		assertTrue(CombatPolicy.shouldStartDefenseLoot(false, true, 1));
-		assertFalse(CombatPolicy.shouldStartDefenseLoot(false, true, 0));
-		assertFalse(CombatPolicy.shouldStartDefenseLoot(false, false, 10));
-
-		// 擊殺後尚未見掉落物且在生成時間窗內：等待生成
-		assertEquals(CombatPolicy.DefenseLootAction.WAIT_SPAWN,
-			CombatPolicy.defenseLootAction(5, 10, false, true, false));
-		// 出現符合條件的掉落物：立刻前往撿取
-		assertEquals(CombatPolicy.DefenseLootAction.COLLECT,
-			CombatPolicy.defenseLootAction(22, 22, true, true, true));
-		// 撿完且已看過掉落物：立刻結束，不必苦等時間窗
-		assertEquals(CombatPolicy.DefenseLootAction.DONE,
-			CombatPolicy.defenseLootAction(24, 24, false, true, true));
-		// 無掉落物超過生成時間窗：立刻結束
-		assertEquals(CombatPolicy.DefenseLootAction.DONE,
-			CombatPolicy.defenseLootAction(CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS, CombatPolicy.DEFENSE_LOOT_SPAWN_TICKS, false, true, false));
-		// 超過總拾取上限(3 秒)：強制結束，避免卡住原任務
-		assertEquals(CombatPolicy.DefenseLootAction.DONE,
-			CombatPolicy.defenseLootAction(CombatPolicy.DEFENSE_LOOT_TIMEOUT_TICKS, 10, true, true, true));
-	}
-
-	@Test
-	void lavaAvoidReplansAndExitsCleanlyInsteadOfFreezing() {
-		// 找不到落腳點時的逃離半徑(Hazards.BURN_FOOTHOLD)須大於 3×3 切比雪夫對角線(√18 ≈ 4.24)，GoalRunAway 才不會停在 3 格內
-		assertTrue(Hazards.BURN_FOOTHOLD * Hazards.BURN_FOOTHOLD > Hazards.BURN_CLEAR * Hazards.BURN_CLEAR * 2);
-
-		// Baritone 正常移動中、未停滯：繼續等待
-		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
-			CombatPolicy.lavaAvoidAction(false, true, true, 0, 10, 0));
-		// Baritone 剛停止未滿 6 tick：先等待
-		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
-			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS - 1, 0, 0));
-		// Baritone 停止滿 6 tick 且尚未重規劃：以目前周圍岩漿重規劃一次
-		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
-			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS, 0, 0));
-		// 已重規劃過且 Baritone 再次停止：若已離開相鄰格(dist 2–3)應回 MOVED_CLEAR，不發呆到 30 秒
-		assertEquals(CombatPolicy.LavaAvoidAction.MOVED_CLEAR,
-			CombatPolicy.lavaAvoidAction(false, false, false, CombatPolicy.LAVA_IDLE_TICKS, 0, CombatPolicy.LAVA_MAX_REPLANS));
-		// 已重規劃過但仍在岩漿旁無路可退：回 NO_PATH 交還控制權
-		assertEquals(CombatPolicy.LavaAvoidAction.NO_PATH,
-			CombatPolicy.lavaAvoidAction(false, true, false, CombatPolicy.LAVA_IDLE_TICKS, 0, CombatPolicy.LAVA_MAX_REPLANS));
-		// Baritone 雖標示忙碌但原地停滯 3 秒：先重算一次，仍停滯就收手
-		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
-			CombatPolicy.lavaAvoidAction(false, true, true, 0, CombatPolicy.LAVA_STALL_TICKS, 0));
-		assertEquals(CombatPolicy.LavaAvoidAction.NO_PATH,
-			CombatPolicy.lavaAvoidAction(false, true, true, 0, CombatPolicy.LAVA_STALL_TICKS, CombatPolicy.LAVA_MAX_REPLANS));
-		// 真的在岩漿裡：不因重規劃次數達上限就提前放棄，每 20 tick 持續重規劃
-		assertEquals(CombatPolicy.LavaAvoidAction.WAIT,
-			CombatPolicy.lavaAvoidAction(true, true, false, CombatPolicy.LAVA_IDLE_TICKS, 0, 5));
-		assertEquals(CombatPolicy.LavaAvoidAction.REPLAN,
-			CombatPolicy.lavaAvoidAction(true, true, false, CombatPolicy.LAVA_IN_LAVA_REPLAN_TICKS, 0, 5));
 	}
 
 	@Test

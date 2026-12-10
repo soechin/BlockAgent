@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.world.TaskPulse;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.Event;
@@ -361,6 +362,12 @@ public final class TaskRunner {
 	public TaskPolicy runningPolicy() {
 		Task t = runningTask();
 		return t == null ? TaskPolicy.NONE : t.policy();
+	}
+
+	/** 目前任務這一刻的脈搏；沒有任務回傳 null。 */
+	public TaskPulse pulse() {
+		Task t = current;
+		return t == null ? null : new TaskPulse(t.id(), t.progressCount(), t.ticksSinceProgress(), t.moves(), t.policy().stuck());
 	}
 
 	/** 目前任務訂閱的世界事件；沒有任務時通知了也沒人聽。 */

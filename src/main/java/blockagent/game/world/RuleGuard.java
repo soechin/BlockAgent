@@ -278,6 +278,12 @@ public final class RuleGuard {
 		return Verdict.ALLOW;
 	}
 
+	/** 這一格火可以打滅：規矩允許挖，執行中的任務也核准。 */
+	public boolean canSnuff(BlockPos pos) {
+		Level level = Minecraft.getInstance().level;
+		return level != null && canBreak(level, pos).allowed() && agent.tasks.policy().mayBreak().test(pos);
+	}
+
 	/** 擋在蓋建位置上、可以先清掉的方塊：天然、沒有流體，一碰就碎(花、草、蘑菇…)或可替換的薄層(如一層雪)，而且規矩允許挖。 */
 	public boolean clearablePlant(Level level, BlockPos pos, BlockState state) {
 		float speed = state.getDestroySpeed(level, pos);

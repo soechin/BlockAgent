@@ -1,13 +1,9 @@
 package blockagent.core.combat;
 
 
-import blockagent.core.Event;
-import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 戰鬥與反射的純邏輯決策(無 Minecraft 依賴，可直接由 JUnit 測試)。
@@ -660,41 +656,6 @@ public final class CombatPolicy {
 		return new Danger(level, List.copyOf(reasons));
 	}
 
-	// ---- 撤退(S9.1 retreat) ----
-
-	public enum RetreatOutcome {
-		/** 回血了：接著做原本的任務。 */
-		RESUME,
-		/** 同一個任務第二次撤退：這裡太危險，取消任務交給 AI。 */
-		CANCEL_REPEAT,
-		/** 回不了血(沒食物、一直被追)：取消任務交給 AI。 */
-		CANCEL_CANNOT_HEAL
-	}
-
-	/**
-	 * 撤退結束後原本的任務怎麼辦。
-	 *
-	 * @param how              撤退的結束原因(recovered、cannot_heal、gave_up_after_60s、turned_off、preempted_by_…)
-	 * @param retreatsThisTask 這個任務(包含這次)撤退了幾次
-	 */
-	public static RetreatOutcome retreatOutcome(String how, int retreatsThisTask) {
-		if ("cannot_heal".equals(how) || how.startsWith("gave_up")) return RetreatOutcome.CANCEL_CANNOT_HEAL;
-		if (retreatsThisTask >= 2 && "recovered".equals(how)) return RetreatOutcome.CANCEL_REPEAT;
-		return RetreatOutcome.RESUME;
-	}
-
-	/**
-	 * 反射結束時 {@code reflex} 事件的等級(docs/SPEC.md §5)。保命與撤退一律立刻送；其他反射結束時沒有任務接著做，
-	 * 等於把控制權交回 AI：AI 在反射期間被 {@code BUSY} 擋下、正等這則事件才能動，合併等 15 秒會原地發呆，
-	 * 怪又靠近就再觸發反射，所以也立刻送。有任務接著做時 AI 不必動手，照常合併。
-	 *
-	 * @param survivalOrRetreat 保命或撤退類反射
-	 * @param taskContinues     反射結束後有任務繼續執行
-	 */
-	public static Event.Level reflexEndLevel(boolean survivalOrRetreat, boolean taskContinues) {
-		return survivalOrRetreat || !taskContinues ? Event.Level.URGENT : Event.Level.BATCH;
-	}
-
 	/**
 	 * 近戰/苦力怕/遠程戰術中，是否該停在攻擊距離內等冷卻/舉盾，而不是呼叫 {@code approach()} 繞路。
 	 * 隔著方塊看不到目標({@code !hasLineOfSight})時必須回傳 {@code false}，否則會在牆前卡死(P3-H4)。
@@ -711,91 +672,7 @@ public final class CombatPolicy {
 		return hasClearShot && hasBow;
 	}
 
-	/** 脫困與卡住門檻統一委派給 {@link StuckPolicy}。 */
-	public static final int UNSTUCK_STILL_TICKS = StuckPolicy.Category.WALK.ticks();
-	public static final int UNSTUCK_BREAKING_TICKS = StuckPolicy.Category.WORK.ticks();
-	public static final int UNSTUCK_DIG_LIMIT_TICKS = StuckPolicy.UNSTUCK_DIG_LIMIT_TICKS;
-	public static final int UNSTUCK_ESCAPE_TICKS = StuckPolicy.UNSTUCK_ESCAPE_TICKS;
-
-	/** 是否應觸發脫困反射；未達門檻回傳 null，否則回傳原因字串。 */
-	public static String unstuckTriggerReason(long ticksSinceProgress, int historySize, double span, double pathLength, boolean destroying) {
-		var shortWindow = new StuckPolicy.MotionSummary(historySize, span, pathLength);
-		return StuckPolicy.unstuckTriggerReason(ticksSinceProgress, shortWindow, null, StuckPolicy.Category.WALK, destroying);
-	}
-
-	/** 脫困後退階段是否已逾時仍未脫離起點。 */
-	public static boolean unstuckEscapeTimedOut(int activeTicks, int runAwayAt) {
-		return StuckPolicy.unstuckEscapeTimedOut(activeTicks, runAwayAt);
-	}
-
-	/**
-	 * 脫困反射結束時，是否應算作在任務無進展下累計達 3 次而中斷原任務。
-	 * 被新任務替換({@code task_replaced})、取消({@code task_cancelled})或關閉({@code turned_off})時不算失敗。
-	 */
-	public static boolean shouldReportUnstuckFailure(String how, int stalledAttempts) {
-		return StuckPolicy.shouldCancelAfterUnstuck(how, stalledAttempts);
-	}
-
-	// ---- 水中漂浮、溺水與水面目標 ----
-
-	/**
-	 * 待機或沒有移動流程控制按鍵時，是否要在水中按住空白鍵保持浮在水面，避免思考空檔直接沉底溺水。
-	 * 踩在一格淺水底部且頭露在水面上({@code onGround && !eyeInWater})時不跳，免得原地一直上下跳。
-	 */
-	public static boolean shouldKeepAfloat(boolean inWater, boolean onGround, boolean eyeInWater, boolean passenger,
-		boolean flying, boolean openSurfaceAbove, boolean movementOwned) {
-		return inWater && (!onGround || eyeInWater) && !passenger && !flying && openSurfaceAbove && !movementOwned;
-	}
-
-	public enum DrowningAction {
-		/** 上方直通空氣水面：直接按住空白鍵垂直上浮換氣，不交給 Baritone 算懸空路徑。 */
-		SWIM_UP,
-		/** 上方被冰層或方塊擋住：用 Baritone 找最近可達的岸邊或水面破口。 */
-		PATH_TO_AIR
-	}
-
-	public static DrowningAction drowningAction(boolean openSurfaceAbove) {
-		return openSurfaceAbove ? DrowningAction.SWIM_UP : DrowningAction.PATH_TO_AIR;
-	}
-
-	// ---- 避岩漿(S9.1 lava_avoid) ----
-
-	/** 沒掉進岩漿時，Baritone 閒置這麼多 tick 視為已停止(抵達或無路，6 tick = 0.3 秒)。 */
-	public static final int LAVA_IDLE_TICKS = 6;
-	/** 真的掉進岩漿裡時，Baritone 閒置重算間隔(20 tick = 1 秒)。 */
-	public static final int LAVA_IN_LAVA_REPLAN_TICKS = 20;
-	/** Baritone 忙著卻原地不動超過這麼久視為停滯(戰鬥/保命門檻，3 秒 = 60 tick)。 */
-	public static final int LAVA_STALL_TICKS = StuckPolicy.Category.COMBAT.ticks();
-	/** 不在岩漿裡時最多重規劃幾次，避免卡在岩漿海邊緣反覆無效尋路。 */
-	public static final int LAVA_MAX_REPLANS = 1;
-	/** 因無路可退提前收手後，相鄰岩漿觸發的冷卻時間(100 tick = 5 秒；真的掉進岩漿不在此限)。 */
-	public static final int LAVA_QUIET_TICKS = 100;
-
-	public enum LavaAvoidAction {
-		/** 繼續讓目前的尋路移動。 */
-		WAIT,
-		/** 以目前周圍的岩漿重新規劃逃離路線。 */
-		REPLAN,
-		/** 已離開相鄰岩漿(不在岩漿裡且 1 格內無岩漿)，無法再拉開到 3 格外時結束反射交還控制權。 */
-		MOVED_CLEAR,
-		/** 不在岩漿裡但無路可退，結束反射並暫時靜默相鄰觸發，把決定權交給 AI。 */
-		NO_PATH
-	}
-
-	/**
-	 * 避岩漿反射尚未滿足「3 格內無岩漿」時每 tick 的狀態決策：
-	 * 真的在岩漿裡永不提前放棄(持續重算)；不在岩漿裡卻尋路停止或停滯時，先重算一次，仍無解就依是否仍在岩漿旁回傳
-	 * {@link LavaAvoidAction#NO_PATH} 或 {@link LavaAvoidAction#MOVED_CLEAR}，避免原地發呆 30 秒。
-	 */
-	public static LavaAvoidAction lavaAvoidAction(boolean inLava, boolean lavaAdjacent, boolean pathBusy,
-		int idleTicks, int stallTicks, int replans) {
-		int idleLimit = inLava ? LAVA_IN_LAVA_REPLAN_TICKS : LAVA_IDLE_TICKS;
-		boolean stopped = (!pathBusy && idleTicks >= idleLimit) || stallTicks >= LAVA_STALL_TICKS;
-		if (!stopped) return LavaAvoidAction.WAIT;
-		if (inLava) return LavaAvoidAction.REPLAN;
-		if (replans < LAVA_MAX_REPLANS) return LavaAvoidAction.REPLAN;
-		return lavaAdjacent ? LavaAvoidAction.NO_PATH : LavaAvoidAction.MOVED_CLEAR;
-	}
+	// ---- 水裡的目標 ----
 
 	/**
 	 * 目標在深水裡時，是否應當成不可近戰的深水目標擋下。
@@ -822,82 +699,5 @@ public final class CombatPolicy {
 		return playerInOpenWater && hasLineOfSight && targetOnWaterSurface;
 	}
 
-	/** 自衛擊殺後等候原版死亡動畫產生掉落物的時間窗(25 tick = 1.25 秒)。 */
-	public static final int DEFENSE_LOOT_SPAWN_TICKS = 25;
-	/** 自衛擊殺後順手撿取戰利品的總時間上限(60 tick = 3 秒)，避免拖延原本任務。 */
-	public static final int DEFENSE_LOOT_TIMEOUT_TICKS = 60;
-	/** 自衛擊殺後只順手撿取此距離內的掉落物(格)。 */
-	public static final double DEFENSE_LOOT_MAX_RANGE = 6.0;
-	/** 自衛擊殺後只撿取垂直落差在此範圍內的掉落物，避免為了撿骨頭跳下深坑。 */
-	public static final double DEFENSE_LOOT_MAX_DY = 2.5;
 
-	public enum DefenseLootAction {
-		WAIT_SPAWN, COLLECT, DONE
-	}
-
-	/** 自衛擊殺且周圍已無立即威脅時，是否值得進入短時間的戰利品拾取階段(R40)。 */
-	public static boolean shouldStartDefenseLoot(boolean hasEligibleDrop, boolean hasNearbyRecentKill, int freeSlots) {
-		return hasEligibleDrop || (hasNearbyRecentKill && freeSlots > 0);
-	}
-
-	/** 自衛拾取階段每 tick 的狀態決策(R40)。 */
-	public static DefenseLootAction defenseLootAction(long elapsedTicks, long ticksSinceLastNearbyKill,
-		boolean hasEligibleDrop, boolean hasNearbyKill, boolean dropsSeen) {
-		if (elapsedTicks >= DEFENSE_LOOT_TIMEOUT_TICKS) return DefenseLootAction.DONE;
-		if (hasEligibleDrop) return DefenseLootAction.COLLECT;
-		if (!dropsSeen && hasNearbyKill && ticksSinceLastNearbyKill < DEFENSE_LOOT_SPAWN_TICKS) {
-			return DefenseLootAction.WAIT_SPAWN;
-		}
-		return DefenseLootAction.DONE;
-	}
-
-	/**
-	 * 自衛反射收手後的單隻生物冷卻表(H8、P3-M2)：
-	 * <ul>
-	 *   <li>被更高優先級反射搶佔({@code preempted == true})時不加冷卻，免得保命完忽略身邊的苦力怕。</li>
-	 *   <li>只有在「冷卻開始<strong>之後</strong>」該生物再次攻擊自己({@code lastAttackedTick > startTick})才提早解除冷卻，
-	 *       避免收手前 20 tick 內的舊傷在下一 tick 立刻繞過冷卻。</li>
-	 * </ul>
-	 */
-	public static final class DefenseCooldown {
-		private record Entry(long startTick, long untilTick) {
-		}
-
-		private final Map<Integer, Entry> entries = new HashMap<>();
-
-		public void put(int entityId, long startTick, long durationTicks, boolean preempted) {
-			if (preempted || durationTicks <= 0) return;
-			entries.put(entityId, new Entry(startTick, startTick + durationTicks));
-		}
-
-		public void prune(long nowTick) {
-			entries.values().removeIf(e -> e.untilTick() <= nowTick);
-		}
-
-		public boolean isEmpty() {
-			return entries.isEmpty();
-		}
-
-		public void clear() {
-			entries.clear();
-		}
-
-		/**
-		 * @param entityId         候選目標 entity id
-		 * @param nowTick          目前遊戲 tick
-		 * @param recentAttackerId 最近打自己的生物 id(無則 -1)
-		 * @param lastAttackedTick 最近一次被打的 tick
-		 */
-		public boolean isCoolingDown(int entityId, long nowTick, int recentAttackerId, long lastAttackedTick) {
-			Entry e = entries.get(entityId);
-			if (e == null) return false;
-			if (e.untilTick() <= nowTick) {
-				entries.remove(entityId);
-				return false;
-			}
-			// 只有冷卻開始之後的新攻擊才解除冷卻
-			if (entityId == recentAttackerId && lastAttackedTick > e.startTick()) return false;
-			return true;
-		}
-	}
 }
