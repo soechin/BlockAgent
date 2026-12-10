@@ -118,6 +118,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("scaffold_keeps_inventory_input", (k, _) -> scaffoldKeepsInventoryInput(k));
 			arena.test("goto_past_lava", this::gotoPastLava);
 			arena.test("goto_around_lava_column", this::gotoAroundLavaColumn);
+			arena.test("goto_keeps_fall_limit", this::gotoKeepsFallLimit);
+			arena.test("goto_continues_after_takeover", this::gotoContinuesAfterTakeover);
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
 			arena.test("dig_tunnel_guards", this::digTunnelGuards);
 			arena.test("dig_tunnel_flat", this::digTunnelFlat);
@@ -210,7 +212,8 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	/**
 	 * 生存模式蓋帶懸挑斜屋頂與倒置簷角樓梯的高處藍圖(R87 + R88)：
-	 * 屋脊高於地面 5 格且東西北南均有懸挑屋簷，驗證樓梯 facing/half 與半磚 type 完全正確，並於完工後清光所有生存墊腳泥土。
+	 * 屋脊高於地面 5 格且東西北南均有懸挑屋簷，驗證樓梯 facing/half 與半磚 type 完全正確，並於完工後清光所有生存墊腳泥土；
+	 * 施工期間門口與屋內(藍圖指定留空的格子)不得出現墊腳的泥土。
 	 */
 	private void blueprintPitchedRoofHighCleanup(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -248,9 +251,24 @@ public class TaskGameTest implements FabricClientGameTest {
 		parts.add(bpPart("2,5,-1", "2,5,5", "oak_slab[type=bottom]"));
 
 		var bpArgs = McpTestClient.args("action", "create", "name", "斜屋頂木屋",
-			"origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 30);
+			"origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 0);
 		bpArgs.add("parts", parts);
-		String res = finishTask(k, 180, k.ai.call(k.ctx, "build_blueprint", bpArgs));
+		var started = k.ai.call(k.ctx, "build_blueprint", bpArgs);
+		check(started.ok(), "任務啟動失敗：" + started.text());
+		// 屋內 3×3×3 與門口兩格是藍圖指定留空的格子
+		List<BlockPos> keptEmpty = new java.util.ArrayList<>();
+		for (BlockPos p : BlockPos.betweenClosed(origin.offset(1, 0, 1), origin.offset(3, 2, 3))) keptEmpty.add(p.immutable());
+		keptEmpty.add(origin.offset(2, 0, 0));
+		keptEmpty.add(origin.offset(2, 1, 0));
+		BlockPos[] scaffoldIn = {null};
+		k.waitUntil(20 * 180, mc -> {
+			if (scaffoldIn[0] == null) {
+				for (BlockPos p : keptEmpty) if (mc.level.getBlockState(p).is(Blocks.DIRT)) scaffoldIn[0] = p;
+			}
+			return !k.agent().tasks.hasActiveTask();
+		});
+		String res = started.text() + "\n" + k.eventsUntil("task_", 10);
+		check(scaffoldIn[0] == null, "藍圖留空的格子不該拿來墊腳：" + scaffoldIn[0]);
 		check(res.contains("task_done:") && res.contains("result=built") && !res.contains("scaffold_left"),
 			"斜屋頂藍圖應全部蓋好且清光生存模式鷹架：" + res);
 
@@ -1938,6 +1956,67 @@ public class TaskGameTest implements FabricClientGameTest {
 		if (fire[0]) bad.append("著火；");
 		if (bad.length() > 0) bad.append('\n').append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 1)).text());
 		return bad.toString();
+	}
+
+	/** 不會受傷的摔落高度(26.3 javap LivingEntity.calculateFallDamage：摔落距離扣掉 safe_fall_distance 3 才算傷害)。 */
+	private static final double SAFE_DROP = 3.0;
+
+	/**
+	 * 從 6 格高的土台頂走到地面：到得了，途中一次沒有摔超過 3 格、沒有受傷(直接跳下去會摔 6 格、扣 3 點血)。
+	 * 簡化：土台是 3×3 實心泥土，身上只有一把鐵鏟、沒有可以墊腳的方塊；用 tp 放到台頂。
+	 */
+	private void gotoKeepsFallLimit(TestKit k, BlockPos c) {
+		BlockPos foot = c.offset(-8, 0, -8);
+		int height = 6;
+		k.cmd("fill " + TestKit.pos(foot.offset(-1, 0, -1)) + " " + TestKit.pos(foot.offset(1, height - 1, 1)) + " minecraft:dirt");
+		k.clearInventory();
+		k.give("minecraft:iron_shovel", 1);
+		k.cmd("tp @p " + TestKit.pos(foot.above(height)));
+		check(k.waitUntil(40, mc -> mc.player.onGround() && mc.player.blockPosition().equals(foot.above(height))), "要先站上台頂");
+		float hpBefore = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		k.agent().events.drainAll();
+		BlockPos to = foot.offset(5, 0, 0);
+		var go = k.ai.call(k.ctx, "goto", gotoArgs(to, 0));
+		check(go.ok(), "goto 沒能開始：" + go.text());
+		// 每次離地後往下掉了多少：落地時歸零
+		double[] top = {Double.NaN}, worstDrop = {0};
+		k.waitUntil(20 * 40, mc -> {
+			if (mc.player.onGround()) top[0] = mc.player.getY();
+			else if (!Double.isNaN(top[0])) worstDrop[0] = Math.max(worstDrop[0], top[0] - mc.player.getY());
+			return !k.agent().tasks.hasActiveTask();
+		});
+		String result = k.eventsUntil("task_", 5);
+		float hpAfter = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		k.cmd("fill " + TestKit.pos(foot.offset(-1, 0, -1)) + " " + TestKit.pos(foot.offset(1, height, 1)) + " minecraft:air");
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(result.contains("task_done: task=goto") && result.contains("arrived="), "應該從台頂走到地面：" + result);
+		check(worstDrop[0] <= SAFE_DROP + 0.01 && hpAfter >= hpBefore,
+			"下台途中不該摔超過 " + fmtD(SAFE_DROP) + " 格：最多一次掉了 " + fmtD(worstDrop[0]) + " 格，血量 " + hpBefore + " -> " + hpAfter);
+		System.out.println("[ok] 從 6 格高的土台下到地面，最多一次掉 " + fmtD(worstDrop[0]) + " 格、沒受傷");
+	}
+
+	/**
+	 * goto 走到一半被接手：人停下來；交還後接著走到目的地。
+	 * 簡化：「被接手」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射；平地直線 14 格；用 tp 放到起點。
+	 */
+	private void gotoContinuesAfterTakeover(TestKit k, BlockPos c) {
+		BlockPos from = c.offset(-7, 0, 3), to = c.offset(7, 0, 3);
+		k.cmd("tp @p " + TestKit.pos(from));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		var go = k.ai.call(k.ctx, "goto", gotoArgs(to, 0));
+		check(go.ok(), "goto 沒能開始：" + go.text());
+		check(k.waitUntil(200, mc -> mc.player.getX() > c.getX() - 2 && k.agent().tasks.suspend()), "應該在走到一半時被接手");
+		k.ctx.waitTicks(10);
+		double heldAt = k.ctx.computeOnClient(mc -> mc.player.getX());
+		k.ctx.waitTicks(20);
+		double drift = Math.abs(k.ctx.computeOnClient(mc -> mc.player.getX()) - heldAt);
+		check(heldAt < to.getX() - 2 && drift < 0.1, "被接手期間不該自己往前走：停在 x=" + fmtD(heldAt) + "，又動了 " + fmtD(drift) + " 格");
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String result = k.eventsUntil("task_", 20);
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(result.contains("task_done: task=goto") && result.contains("arrived="), "交還後應該接著走到目的地：" + result);
+		System.out.println("[ok] goto 走到一半被接手時停下，交還後走到目的地");
 	}
 
 	/**

@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -281,11 +282,30 @@ public final class TestKit {
 
 	/** -Dblockagent.test.case=a,b 時，類別裡只跑列出的情境；沒給就全部跑。 */
 	public static boolean runCase(String name) {
-		String only = System.getProperty("blockagent.test.case");
-		if (only == null || only.isBlank()) return true;
-		boolean run = java.util.Arrays.asList(only.split(",")).contains(name);
+		Set<String> wanted = wantedCases();
+		if (wanted == null) return true;
+		boolean run = wanted.contains(name);
 		if (!run) System.out.println("[skip] case " + name);
 		return run;
+	}
+
+	/** -PtestCase 點名的情境；沒給是 null。{@code @nav} 代表整份導航驗收題庫({@link NavAcceptance})。 */
+	static Set<String> wantedCases() {
+		String only = System.getProperty("blockagent.test.case");
+		if (only == null || only.isBlank()) return null;
+		Set<String> wanted = new java.util.LinkedHashSet<>();
+		for (String name : only.split(",")) {
+			if (NavAcceptance.GROUP.equals(name)) wanted.addAll(NavAcceptance.CASES);
+			else wanted.add(name);
+		}
+		return wanted;
+	}
+
+	/** -PtestCase 點名了、這次卻沒有跑到的情境(名稱打錯、改了名，或所在的類別被 -PtestOnly 排除)。 */
+	static List<String> casesNotRun() {
+		Set<String> wanted = wantedCases();
+		if (wanted == null) return List.of();
+		return wanted.stream().filter(name -> !STARTED.contains(name)).toList();
 	}
 
 	/** 耗時的情境要明講才跑：-PtestOnly 列了這個類別、給了 -PtestCase，或 -PcombatTest=true。 */
@@ -332,6 +352,9 @@ public final class TestKit {
 
 	/** 這次執行所有類別失敗的情境，由 {@link ReportGameTest} 最後報。 */
 	static final List<String> FAILURES = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+	/** 這次執行開始跑過的情境名稱。 */
+	private static final Set<String> STARTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	/**
 	 * 一個測試類別的情境：照順序跑，失敗就記下來、後面照跑，最後一起報。
@@ -389,15 +412,15 @@ public final class TestKit {
 
 		public boolean willRunAny(String... caseNames) {
 			if (skipped) return false;
-			String only = System.getProperty("blockagent.test.case");
-			if (only == null || only.isBlank()) return true;
-			var wanted = java.util.Arrays.asList(only.split(","));
+			Set<String> wanted = wantedCases();
+			if (wanted == null) return true;
 			for (String c : caseNames) if (wanted.contains(c)) return true;
 			return false;
 		}
 
 		public void run(String caseName, Step body) {
 			if (skipped || !runCase(caseName)) return;
+			STARTED.add(caseName);
 			System.out.println("[case] " + caseName);
 			try {
 				body.run();
@@ -465,6 +488,7 @@ public final class TestKit {
 					optInNoted = true;
 					return;
 				}
+				STARTED.add(caseName);
 				int repeat = repeatCount();
 				int passed = 0;
 				for (int i = 1; i <= repeat; i++) {
