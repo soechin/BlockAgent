@@ -77,6 +77,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		}).afterEach((k, c) -> k.cleanUp(c, 18))) {
 			arena.test("clear_thin_snow", this::clearThinSnow);
 			arena.test("blueprint_over_snow", this::blueprintOverSnow);
+			arena.test("blueprint_places_door", this::blueprintPlacesDoor);
 			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
 			arena.test("mine_brings_tool_to_hotbar", this::mineBringsToolToHotbar);
@@ -205,6 +206,34 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(built.ok() && built.text().contains("result=built"),
 			"build_blueprint 應該清掉一層雪並完成放置：" + built.text());
 
+	}
+
+	/** 藍圖的門：兩邊的門柱蓋完之後走到門的內側、面向門口裝上，朝向要跟設計一樣。 */
+	private void blueprintPlacesDoor(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+		var base = k.myPos();
+		int bx = base.getX(), by = base.getY(), bz = base.getZ();
+		k.cmd("fill " + (bx - 2) + " " + (by - 1) + " " + (bz + 1) + " " + (bx + 2) + " " + (by - 1) + " " + (bz + 5) + " minecraft:stone");
+		k.cmd("fill " + (bx - 2) + " " + by + " " + (bz + 1) + " " + (bx + 2) + " " + (by + 2) + " " + (bz + 5) + " minecraft:air");
+		k.cmd("give @p minecraft:cobblestone 8");
+		k.cmd("give @p minecraft:oak_door 1");
+		k.ctx.waitTicks(5);
+		var parts = new com.google.gson.JsonArray();
+		parts.add(bpPart("0,0,0", "0,1,0", "cobblestone"));
+		parts.add(bpPart("2,0,0", "2,1,0", "cobblestone"));
+		parts.add(bpPart("1,0,0", "1,0,0", "oak_door[facing=south]"));
+		var bpArgs = McpTestClient.args("action", "create", "name", "門框",
+			"origin", (bx - 1) + "," + by + "," + (bz + 3), "wait_sec", 60);
+		bpArgs.add("parts", parts);
+		String built = finishTask(k, 90, k.ai.call(k.ctx, "build_blueprint", bpArgs));
+		check(built.contains("result=built") && built.contains("doors=1") && !built.contains("doors_failed"),
+			"build_blueprint 應該蓋好門柱並裝上門：" + built);
+		BlockPos door = new BlockPos(bx, by, bz + 3);
+		String lower = k.server.computeOnServer(sv -> sv.overworld().getBlockState(door).toString());
+		String upper = k.server.computeOnServer(sv -> sv.overworld().getBlockState(door.above()).toString());
+		check(lower.contains("oak_door") && lower.contains("facing=south") && lower.contains("half=lower"), "門的下半要朝南：" + lower);
+		check(upper.contains("oak_door") && upper.contains("half=upper"), "門的上半要跟著長出來：" + upper);
 	}
 
 	private static com.google.gson.JsonObject bpPart(String from, String to, String block) {
