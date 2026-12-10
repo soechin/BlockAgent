@@ -80,6 +80,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
 			arena.test("mine_brings_tool_to_hotbar", this::mineBringsToolToHotbar);
+			arena.test("mine_resumes_after_takeover", this::mineResumesAfterTakeover);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
 			arena.test("farm_melon", this::farmMelon);
@@ -1012,6 +1013,54 @@ public class TaskGameTest implements FabricClientGameTest {
 		}), "三格都應該是耕地、上面種著小麥：" + result);
 		k.cmd("fill " + TestKit.pos(first.above()) + " " + TestKit.pos(last.above()) + " minecraft:air");
 		System.out.println("[ok] till_and_plant 做到一半被接手帶走，交還後走回來做完");
+	}
+
+	/**
+	 * mine 挖到一半被接手、人被帶走：交還後重新挑最近的目標接著挖，已經挖掉的照算，數量挖夠後把掉落物撿齊。
+	 * 簡化：一排 4 塊深板岩只挖 3 塊，用木鎬挖(每塊約 2 秒，來得及在中途接手)；接手用暫停任務、傳送到 5 格外來模擬
+	 * (搆不到，但還在以人為中心的掃描半徑內)。
+	 */
+	private void mineResumesAfterTakeover(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.cmd("item replace entity @p hotbar.0 with minecraft:wooden_pickaxe");
+		BlockPos first = c.offset(-1, 0, 3), last = c.offset(2, 0, 3);
+		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:deepslate");
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+
+		var mine = k.ai.call(k.ctx, "mine", args("block", "deepslate", "count", 3, "radius", 8, "wait_sec", 0));
+		check(mine.ok(), "mine 沒能開始：" + mine.text());
+		// 等伺服器真的少了一塊才接手(只看客戶端的預測就把人傳走，伺服器會因為太遠而退回那一下)
+		boolean broke = false;
+		for (int i = 0; i < 200 && !broke; i++) {
+			broke = k.server.computeOnServer(sv -> {
+				for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+					if (sv.overworld().getBlockState(p).isAir()) return true;
+				}
+				return false;
+			});
+			if (!broke) k.ctx.waitTick();
+		}
+		boolean taken = k.ctx.computeOnClient(mc -> k.agent().tasks.suspend());
+		check(broke && taken, "應該在第一塊挖掉之後被接手：broke=" + broke + " suspended=" + taken);
+		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -2)));
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String result = k.eventsUntil("task_", 40);
+		int cobble = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.COBBLED_DEEPSLATE));
+		int left = k.server.computeOnServer(sv -> {
+			int n = 0;
+			for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+				if (sv.overworld().getBlockState(p).is(Blocks.DEEPSLATE)) n++;
+			}
+			return n;
+		});
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:air");
+		check(result.contains("task_done: task=mine") && result.contains("mined=3/3"), "交還後應該接著挖滿 3 塊：" + result);
+		check(left == 1 && cobble == 3, "應該只挖掉 3 塊、掉落物都撿起來：left=" + left + " cobbled_deepslate=" + cobble + " " + result);
+		System.out.println("[ok] mine 挖到一半被接手帶走，交還後接著挖滿並撿齊");
 	}
 
 	/**
