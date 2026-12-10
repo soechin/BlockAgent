@@ -63,7 +63,7 @@ flowchart TD
     MC --> Server["伺服器"]
 ```
 
-- **三條執行緒**：Minecraft client thread(遊戲狀態與 tick)、MCP HTTP thread(解析參數並透過 `ClientThread` 轉交主執行緒，逾時 5 秒)、Baritone pathing background thread(只讀執行緒安全快照)。
+- **三條執行緒**：Minecraft client thread(遊戲狀態與 tick)、MCP HTTP thread(解析參數並透過 `ClientThread` 轉交主執行緒，逾時 5 秒)、Baritone pathing background thread(只讀 `agent.nav.policy()` 這一份 `PathPolicy`，由 `Agent` 在 client thread 每 tick 與每次出發前合成後整份換掉)。
 - **Client tick 順序**：`Control(暫停/接手/工作階段)` → `Reflexes` → `TaskRunner` → `EventQueue` 合併；非 `RUNNING` 時略過 `Control` 之後所有步驟。
 
 ---
@@ -92,6 +92,7 @@ flowchart TD
 | 手上拿什麼、換上快捷列時擠掉哪一格 | `game/act/Hands`(先用空格，再換一般物品、補給、工具，最後才動任務以 `Task.hotbarKeep()` 宣告要留的) | `Hands.java` |
 | 走到哪裡算到、怎麼叫導航走過去 | `core/nav/Goal`(目標型別與到達判定)；導航介面 `game/nav/Nav`(`agent.nav`)，用遊戲座標建目標 `game/nav/Goals`；Baritone 的實作與目標轉換只在 `game/nav/baritone` | `Goal.java`、`Nav.java` |
 | 走路時准不准挖、放、衝刺，摔多高 | `core/nav/PathRules`：任務以 `Task.pathRules()` 宣告，`Agent` 加上只用走的反射後交給導航 | `PathRules.java` |
+| 算路時要避開什麼、哪些格子不能拆或墊腳 | `game/nav/PathPolicy`：`Agent.pathPolicy` 把要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份；導航每次出發前與每 tick 結尾自己換上最新的 | `PathPolicy.java` |
 | 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
@@ -104,5 +105,5 @@ flowchart TD
 - **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。移動鍵(前後左右、跳、潛行、衝刺)只由 `game/act/Body` 按：反射、任務、戰鬥每個 tick 說這一 tick 要按哪些，tick 結尾一次按下，沒人要的自動放開，所以各處不必記自己按過什麼；換人接手時(任務被暫停或結束、反射結束)由 `Body.handOver` 立刻放開前一個人按著的鍵。AI 開始或恢復時先放開使用者留下的移動鍵，使用者接手時由 `Control` 經 `Body.surrender` 放開全部按鍵。使用鍵由 `UseKey` 管(按下就開始使用物品，要按到用完)。主手、副手與快捷列只由 `game/act/Hands` 換：反射與戰鬥從背包拿東西時不擠掉被暫停任務宣告要留的工具與建材，尋路開路換工具、補墊腳方塊也走同一條規則。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
 - **被打斷的任務怎麼接**：用步驟寫成的任務(`Task.flow`)在反射接手時放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走；做到哪裡記在任務的欄位上，步驟自己數 tick，暫停時不前進。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。其餘任務各自覆寫 `onSuspend`、`onResume` 與 `onShiftTimers`。
 - **卡住與無進展**：由 `core/StuckPolicy` 統一判定「離目標未變近且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍或原地繞圈/折返」；先由 `unstuck` 脫困，連續失敗即取消任務(門檻與次數見 [SPEC.md](SPEC.md) §8)。
-- **導航的設定與視角**：任務走路時對導航的要求(能不能挖、放、衝刺，摔落上限，墊腳成本)透過 `Task.pathRules` 宣告成 `core/nav/PathRules`；`Agent` 把執行中任務的要求與反射的 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)合成一份，`agent.nav`(`BaritoneNav`)統一套用成 Baritone 設定，暫停或結束時回到不設限。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下導航再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
+- **導航的設定與視角**：任務走路時對導航的要求(能不能挖、放、衝刺，摔落上限，墊腳成本)透過 `Task.pathRules` 宣告成 `core/nav/PathRules`；`Agent` 把執行中任務的要求與反射的 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)合成進 `PathPolicy`，`agent.nav`(`BaritoneNav`)每次出發前與每 tick 結尾自己換上最新的一份並套用成 Baritone 設定，任務與反射改了要求不用再通知導航；暫停或結束時回到不設限。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下導航再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
 - **指示一致性**：遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明(`Tools`)與事件 hint 四處口徑一致，規矩只用同一份措辭。

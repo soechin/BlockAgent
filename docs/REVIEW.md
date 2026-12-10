@@ -197,18 +197,16 @@ flowchart TD
   - **完成條件** 搶佔以通道為單位，任務不再覆寫暫停與恢復來重建狀態；`Moves` 拆完。使用鍵與「佔用到何時」的宣告動到舉盾、拉弓與邊打邊吃，列在 R99 待辦 4。
 
 - [ ] **R97. 導航邊界**
-  - **位置** `game/nav`(`Nav`、`Goals`)、`game/nav/baritone`(`BaritoneNav`、`BaritoneGoals`)、`core/nav`(`Goal`、`PathRules`)、`Task.path` 與尋路鉤子、`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`、`ToolSetMixin`
+  - **位置** `game/nav`(`Nav`、`Goals`、`PathPolicy`)、`game/nav/baritone`(`BaritoneNav`、`BaritoneGoals`)、`core/nav`(`Goal`、`PathRules`)、`Task.path` 與尋路鉤子、`Agent.pathPolicy`
   - **現況**
     - 目標是自有型別 `core/nav/Goal`，導航是 `Agent` 持有的 `Nav`(`agent.nav`)；`baritone.*` 只剩 `game/nav/baritone` 與 Baritone Mixin 引用。任務對導航的要求以 `Task.pathRules()` 宣告。
-    - 要求變了以後還要各處自己呼叫 `nav.applyRules()`(39 處)，漏了就照舊的設定算路。
-    - 尋路執行緒仍直接讀 `Task` 的鉤子(`protectedBlockReason`、`isClearingBlock`、`isPathBreakTarget`、`forbidsScaffold`)、`DangerZones`、`BurnEdges` 與 `Reflexes.active()`。
+    - 算路的 4 個 Mixin(`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`)只讀 `agent.nav.policy()` 這一份 `PathPolicy`，`ToolSetMixin` 另外讀背包挑工具；導航每次出發前與每 tick 結尾自己換上最新的一份。其中「哪些方塊可以順手拆」與「哪些格子不准墊腳」還是兩個會在尋路執行緒被呼叫的判斷，回頭讀 `RuleGuard`、所有權帳本與 `Task` 的鉤子(`protectedBlockReason`、`isClearingBlock`、`isPathBreakTarget`、`forbidsScaffold`)；鉤子改成不可變的宣告是 R98 待辦 3。
+    - 導航驗收題庫是 `NavAcceptance` 列的情境，`-PtestCase=@nav` 跑整份。
     - 導航沒有擁有者：`nav.stop` 有 99 處呼叫、`nav.busy` 有 70 處。
     - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)，視角併入 `Body` 時一起拿掉(R96 待辦 2)。
   - **待辦**
-    1. `PathPolicy` 不可變快照，由世界快照與持有移動通道者的宣告合成：`PathRules`、禁拆格、禁墊腳格、可順手清除的格與方塊種類、威脅圈、灼傷邊緣、龍息雲。尋路執行緒只讀它([DEV_RULES.md](DEV_RULES.md) §3)；導航每次算路前自己換上最新的一份，各處不再呼叫 `applyRules`。上列 5 個 Mixin 改成只讀 `PathPolicy`。
-    2. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。
-    3. 整理導航驗收題庫(遊戲測試)，只驗行為、不綁路徑與 Baritone 內部狀態，供 R93 直接沿用：到得了、沒拆受保護方塊、沒在禁墊腳格放方塊、不貼岩漿與火、不進龍息、走得過門與有開關的鐵門、上得了岸、不超過摔落上限、被搶走移動通道後接著走。
-  - **完成條件** 尋路執行緒只讀 `PathPolicy`；導航驗收題庫通過。
+    1. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。與任務改用步驟(R98)一起做。
+  - **完成條件** 任務只經「走到定點」步驟使用導航；導航驗收題庫通過。
 
 - [ ] **R98. 任務搬上底座**
   - **位置** `game/tasks/*` 的 46 個任務類別、`Task`、`TaskRunner`、`RuleGuard` 對 `Task` 的引用
@@ -219,7 +217,7 @@ flowchart TD
   - **待辦**
     1. 依序搬：採集(`mine`、`dig_tunnel`、`harvest`、`till_and_plant`、`plant`、`fish`)、建造、牲畜與實體、移動與傳送門。
     2. 大型任務先寫情境表(正常流程、每一步的失敗與回報、被搶走通道後從哪裡接)，確認後改寫成步驟的組合；任務自己只留領域資料與挑目標的邏輯。
-    3. `Task` 只留生命週期、描述與一份不可變的政策宣告(規矩面：核准破壞、禁止/允許放置、正式建造格；反射面：忽略的自衛目標、自行處理低血進食或龍身)。守門員、反射與 Mixin 只讀宣告，不回頭呼叫任務；世界事件由步驟與動作層接收。
+    3. `Task` 只留生命週期、描述與一份不可變的政策宣告(規矩面：核准破壞、禁止/允許放置、正式建造格；反射面：忽略的自衛目標、自行處理低血進食或龍身)。守門員、反射與 Mixin 只讀宣告，不回頭呼叫任務(`PathPolicy` 的可拆規則與禁墊腳格跟著改成由宣告合成的不可變資料)；世界事件由步驟與動作層接收。
     4. 任務領域之間共用的流程(挖一格、進出柵欄門、宰殺)改成共用步驟；回頭引用任務類別的純規則下放 `core`、唯讀感知下放 `scan`、開工編排上移 `tools`。
   - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；`Task` 的可覆寫方法只剩生命週期、描述與政策宣告；大型任務的情境表逐條有測試。
 

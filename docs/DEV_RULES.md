@@ -21,7 +21,7 @@
 - **移動鍵經 `Body`**：前後左右、跳、潛行、衝刺一律用 `agent.body.press(...)`，每個要按的 tick 都說一次；不呼叫 `KeyMapping.setDown`，也不寫「我按過什麼」的欄位與結束時的放開。同一 tick 裡改變主意用 `cancel`/`standStill`。使用鍵經 `UseKey`。
 - **手上物品經 `Hands`**：主手、副手、快捷列一律用 `agent.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`；不呼叫 `Inventory.setSelectedSlot`，也不自己用 SWAP 點背包格子、自己挑要擠掉哪一格。任務要留在快捷列的東西覆寫 `Task.hotbarKeep()` 宣告。
 - **走路經 `agent.nav`**：要走到哪裡用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給 `agent.nav.go(...)`；任務裡用 `Task.path`、步驟用 `WalkTo`。`baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin，其他地方不引用它的類別、不認它的內部細節；需要導航多回答一件事時加在 `Nav` 介面。
-- **導航的限制只能由任務宣告**：透過 `Task.pathRules` 回傳 `PathRules`(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
+- **導航的限制只能由任務宣告**：透過 `Task.pathRules` 回傳 `PathRules`(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；回傳值要照任務當下的狀態算，導航每次出發前與每 tick 結尾會自己重讀，不用通知它。不直接改 `BaritoneAPI.getSettings()`。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin` 與 `Task` 的尋路鈎子(`protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`/`forbidsScaffold`)；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
+三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 只透過 `agent.nav.policy()` 讀 `PathPolicy`：裡面的清單與對照表不可變，`breaks`(`RuleGuard.canPathBreak`，會讀所有權帳本與 `Task` 的 `protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`)與 `noScaffold`(`Task.forbidsScaffold`)兩個判斷會在這條執行緒被呼叫；另外 `ToolSetMixin` 估算挖掘速度時會讀背包。MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。
 
@@ -51,6 +51,7 @@
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`CombatPolicy`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
   - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)標準題庫使用 `-PtestOnly=NaturalCombatGameTest -PtestSeed=standard -PtestCase=forest_geared_ambush,nether_mixed_ambush,end_dragon_fight`。前後兩輪使用相同題庫與不同 `-PbenchmarkOut`，再用 `bin/compare-combat-benchmark <基準> <候選>` 對照。採樣血量、交戰、達標、揮擊傷害確認、收弓、消耗及反射，並保留每場 ActionLog 供追查。效能變動不當成一般遊戲測試的硬斷言。
+- **導航驗收題庫(`NavAcceptance`)**：換導航的實作或改算路的規矩(`PathPolicy`、`PathRules`、尋路 Mixin)後跑 `./gradlew runClientGameTest -PtestCase=@nav`。題庫是一份情境名稱清單，情境本身留在各測試類別；只看結果(到了沒、世界被動了什麼、人受了什麼傷)，不看路徑與導航內部狀態。`-PtestCase` 點名的情境沒有跑到(改了名、打錯字)會算失敗。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
 - **結構的進度尺(`src/test/java/blockagent/arch`)**：`LayeringTest` 數回頭引用(層級表在測試裡，新增套件要先登記)，`LegacyPrimitivesTest` 數各處自己掃世界、按鍵、出手、計時、判斷種類的寫法(方塊與物品的種類判斷不計 `Portals` 與 `RuleGuard`，那兩處是傳送門結構與規矩的唯一出處；計時欄位不計 `game/act/Action` 與 `game/step`，那是代替各任務計時的底座)。基準檔在 `src/test/resources/blockagent/`，數字只能變小：變小時把基準調低，變大時改程式而不是改基準。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與改動相關的 `./gradlew runClientGameTest`。
