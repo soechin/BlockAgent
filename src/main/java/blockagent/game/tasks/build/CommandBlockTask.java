@@ -1,6 +1,12 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Action;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
 import blockagent.game.build.BuildCommands;
@@ -19,7 +25,7 @@ public final class CommandBlockTask extends Task {
 	private final BlockPos pos;
 	private final BlockState before;
 	private final BlockState after;
-	private long sentAt = -1;
+	private boolean sent;
 	private boolean confirmed;
 
 	public CommandBlockTask(Agent agent, ClientLevel level, BlockPos pos, BlockState before, BlockState after) {
@@ -40,7 +46,7 @@ public final class CommandBlockTask extends Task {
 		String at = "pos=" + blockagent.game.Fmt.pos(pos) + (after.isAir() ? "" : " block=" + RuleGuard.shortId(after));
 		if (confirmed) return at + (after.isAir() ? " state=broken" : " state=placed");
 		if (status == Status.DONE) return at + " state=already_empty";
-		return at + (sentAt < 0 ? " state=pending" : " state=awaiting_server");
+		return at + (sent ? " state=awaiting_server" : " state=pending");
 	}
 
 	@Override
@@ -48,47 +54,68 @@ public final class CommandBlockTask extends Task {
 		if (after.isAir() && before.isAir()) done("note=already_empty");
 	}
 
+	/** 輪到指令額度就送出，等伺服器回報那一格換好；期間不在創造模式了或指令權限被收回就停。 */
 	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
+	protected Step flow(Minecraft mc) {
+		Step change = Steps.seq(Wait.until(m -> agent.blockCommands.ready(m)), Steps.perform(new Change()));
+		return Steps.guard(this::stillAllowed, change);
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return after.isAir() ? Creative.noDropsNote(mc) : "";
+	}
+
+	private Outcome stillAllowed(Minecraft mc) {
+		if (mc.level != level) return Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed");
+		if (confirmed) return Outcome.OK;
+		if (!Creative.isCreative(mc)) return Outcome.changed(ErrorCode.WRONG_GAME_MODE, "no longer in creative mode");
+		if (!BuildCommands.available(mc)) return Outcome.changed(ErrorCode.INTERRUPTED, "server revoked permission for this block command");
+		return Outcome.OK;
+	}
+
+	/** 用指令把這一格從 {@code before} 換成 {@code after}，等伺服器回報。 */
+	private final class Change extends Action {
+		@Override
+		protected Confirm confirmation() {
+			return Confirm.COMMAND_CHANGE;
 		}
-		if (confirmed) {
-			done(after.isAir() ? Creative.noDropsNote(mc) : "");
-			return;
+
+		/** 送出後被打斷，回來時伺服器已經回報過就不再送。 */
+		@Override
+		protected boolean alreadyDone(Minecraft mc) {
+			return confirmed;
 		}
-		if (!Creative.isCreative(mc)) {
-			fail(ErrorCode.WRONG_GAME_MODE, "no longer in creative mode");
-			return;
+
+		@Override
+		protected Outcome check(Minecraft mc) {
+			if (!BuildCommands.validTarget(level, pos) || level.getBlockState(pos) != before) {
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "target block changed or unloaded");
+			}
+			var verdict = after.isAir() ? agent.guard.canBreak(level, pos) : agent.guard.canPlaceInto(level, pos);
+			if (!verdict.allowed()) return Outcome.refused(verdict.code(), verdict.reason()).hint(verdict.hint());
+			if (!after.isAir() && (!after.canSurvive(level, pos) || !level.isUnobstructed(after, pos, CollisionContext.empty()))) {
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "block cannot stay there (no support, or occupied)");
+			}
+			return Outcome.OK;
 		}
-		if (!BuildCommands.available(mc)) {
-			fail(ErrorCode.INTERRUPTED, "server revoked permission for this block command");
-			return;
+
+		@Override
+		protected Outcome send(Minecraft mc) {
+			if (!agent.blockCommands.fill(mc, pos, pos, before, after)) return Outcome.rejected(ErrorCode.INTERRUPTED, "block command could not complete");
+			sent = true;
+			agent.tracker.expectCommandChange(level, pos, after.getBlock(), agent.tick() + Confirm.COMMAND_CHANGE.ticks(), _ -> confirmed = true);
+			return Outcome.OK;
 		}
-		if (sentAt >= 0) {
-			if (agent.tick() - sentAt >= BuildCommands.CONFIRM_TICKS) fail(ErrorCode.TIMEOUT, "no server confirmation within 5 s");
-			return;
+
+		@Override
+		protected Outcome confirm(Minecraft mc) {
+			return confirmed ? Outcome.OK : Outcome.PENDING;
 		}
-		if (!agent.blockCommands.ready(mc)) return;
-		if (!BuildCommands.validTarget(level, pos) || level.getBlockState(pos) != before) {
-			fail(ErrorCode.PATH_BLOCKED, "target block changed or unloaded");
-			return;
+
+		@Override
+		protected Outcome expired(Minecraft mc) {
+			return Outcome.timeout(ErrorCode.TIMEOUT, "no server confirmation within 5 s");
 		}
-		var verdict = after.isAir() ? agent.guard.canBreak(level, pos) : agent.guard.canPlaceInto(level, pos);
-		if (!verdict.allowed()) {
-			fail(verdict.code(), verdict.reason(), verdict.hint());
-			return;
-		}
-		if (!after.isAir() && (!after.canSurvive(level, pos) || !level.isUnobstructed(after, pos, CollisionContext.empty()))) {
-			fail(ErrorCode.PATH_BLOCKED, "block cannot stay there (no support, or occupied)");
-			return;
-		}
-		if (!agent.blockCommands.fill(mc, pos, pos, before, after)) {
-			fail(ErrorCode.INTERRUPTED, "block command could not complete");
-			return;
-		}
-		sentAt = agent.tick();
-		agent.tracker.expectCommandChange(level, pos, after.getBlock(), sentAt + BuildCommands.CONFIRM_TICKS, ignored -> confirmed = true);
 	}
 }

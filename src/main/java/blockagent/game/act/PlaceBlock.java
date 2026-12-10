@@ -1,5 +1,10 @@
 package blockagent.game.act;
 
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.phys.BlockHitResult;
 import blockagent.game.scan.Reach;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.player.LocalPlayer;
@@ -21,7 +26,7 @@ import java.util.function.Predicate;
 
 /**
  * 把背包裡的方塊放到一格：拿到手上、對支撐面按右鍵，等伺服器回報那一格的方塊。
- * 失敗分四種：被規矩擋下({@code REFUSED})、背包裡沒有({@code UNMET})、這一下沒被接受或伺服器改成別的({@code REJECTED})、
+ * 失敗分四種：被規矩擋下({@code REFUSED})、背包裡沒有({@code UNMET})、這一下沒被接受、打開了別的方塊或伺服器改成別的({@code REJECTED})、
  * 伺服器一直沒回報({@code TIMEOUT})。
  */
 public final class PlaceBlock extends Action {
@@ -32,6 +37,9 @@ public final class PlaceBlock extends Action {
 	private final Predicate<ItemStack> item;
 	private BlockPos support;
 	private Direction face = Direction.UP;
+	private BlockHitResult exact;
+	private AbstractContainerMenu menuBefore;
+	private boolean openedMenu;
 	private boolean offhandToo;
 	private Predicate<BlockState> already = _ -> false;
 	private ErrorCode failCode = ErrorCode.INVALID_ARGUMENT;
@@ -91,6 +99,14 @@ public final class PlaceBlock extends Action {
 		return this;
 	}
 
+	/**
+	 * 照 {@code hit} 這一下點，不轉頭：朝向由伺服器用上一次同步的視角決定，呼叫端已經先轉好了({@code Facing.Plan})。
+	 */
+	public PlaceBlock hitting(BlockHitResult hit) {
+		this.exact = hit;
+		return this;
+	}
+
 	/** 副手上的也算：主背包沒有時把副手的換到主手。 */
 	public PlaceBlock offhandToo() {
 		offhandToo = true;
@@ -120,6 +136,11 @@ public final class PlaceBlock extends Action {
 		return reply;
 	}
 
+	/** 這一下右鍵沒放成，反而打開了點到的那個方塊的畫面(箱子、工作台)；畫面已經關掉。 */
+	public boolean openedMenu() {
+		return openedMenu;
+	}
+
 	/** 寫進 ActionLog 的確認時序；還沒等到伺服器回報是 null。 */
 	public String logNote() {
 		return reply == null ? null : reply.logNote(null, null);
@@ -146,19 +167,35 @@ public final class PlaceBlock extends Action {
 	@Override
 	protected Outcome send(Minecraft mc) {
 		long mark = guard.blockMark();
-		if (!Moves.useOn(mc, support, face).consumesAction()) {
+		menuBefore = mc.player.containerMenu;
+		if (!click(mc).consumesAction()) {
 			RuleGuard.Verdict blocked = guard.blockedAfter(mark);
 			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 			return Outcome.rejected(failCode, failedReason);
 		}
 		reply = null;
-		// 放出來的方塊不一定是物品自己(種子放出作物、火把貼牆變牆上火把)：等的是客戶端這一下預測放出的那種
+		openedMenu = false;
+		// 放出來的方塊不一定是物品自己(種子放出作物、火把貼牆變牆上火把)：等的是客戶端這一下預測放出的那種。
+		// 這一下沒放出東西(null)就是被點到的方塊吃掉了，由 confirm 等它的畫面打開
 		pending = tracker.confirmAttempt(mc.level, spot);
-		return pending == null ? Outcome.rejected(failCode, failedReason) : Outcome.OK;
+		return Outcome.OK;
+	}
+
+	private InteractionResult click(Minecraft mc) {
+		if (exact == null) return Moves.useOn(mc, support, face);
+		InteractionResult r = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, exact);
+		if (r.consumesAction()) mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		return r;
 	}
 
 	@Override
 	protected Outcome confirm(Minecraft mc) {
+		if (mc.player.containerMenu != menuBefore) {
+			mc.player.closeContainer();
+			openedMenu = true;
+			return Outcome.rejected(failCode, failedReason + "; the right-click opened the block it was placed against");
+		}
+		if (pending == null) return waitedTicks() < Confirm.MENU_OPENED.ticks() ? Outcome.PENDING : Outcome.rejected(failCode, failedReason);
 		if (!pending.isDone()) return Outcome.PENDING;
 		reply = pending.join();
 		if (reply.state() == null) return unanswered();
@@ -168,7 +205,7 @@ public final class PlaceBlock extends Action {
 
 	@Override
 	protected Outcome expired(Minecraft mc) {
-		return unanswered();
+		return pending == null ? Outcome.rejected(failCode, failedReason) : unanswered();
 	}
 
 	private Outcome unanswered() {

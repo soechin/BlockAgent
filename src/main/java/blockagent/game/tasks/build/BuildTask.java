@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Step;
 import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
@@ -68,6 +69,7 @@ public final class BuildTask extends Task {
 	private final Set<BlockPos> clearPending;
 	private final Set<BlockPos> demolish;
 	private final DoorPlacer doors;
+	private Step doorSteps;
 	private final BlueprintPlacer placer;
 	private final List<String> notCleared = new ArrayList<>();
 	private BlockPos digging;
@@ -691,7 +693,8 @@ public final class BuildTask extends Task {
 		}
 		if (n >= targets.size()) {
 			placer.releaseControls(mc);
-			if (!doors.tick(mc, this::path)) return;
+			if (doorSteps == null) doorSteps = doors.steps(this);
+			if (doorSteps.tick(mc).pending()) return;
 			finish(null, "result=" + verb + summary());
 			return;
 		}
@@ -733,6 +736,7 @@ public final class BuildTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
+		if (doorSteps != null) doorSteps.release(mc);
 		placer.releaseControls(mc);
 		stopDigging(mc);
 		stopScaffoldDig(mc);

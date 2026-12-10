@@ -1,6 +1,7 @@
 package blockagent.game.build;
 
 
+import blockagent.game.act.Confirm;
 import blockagent.game.Agent;
 import blockagent.game.ChatGateway;
 import blockagent.game.scan.AreaInspection;
@@ -23,7 +24,7 @@ import java.util.List;
 /** 模組允許的方塊操作指令。 */
 public final class BuildCommands {
 	private static final ThreadLocal<String> AUTHORIZED_FILL = new ThreadLocal<>();
-	public static final int CONFIRM_TICKS = 5 * 20;
+	public static final int CONFIRM_TICKS = Confirm.COMMAND_CHANGE.ticks();
 	/**
 	 * 會被限速時的送出間隔。原版 26.3 {@code ServerGamePacketListenerImpl} 的 commandSpamThrottler 每則指令加 20、每 tick 扣 1，
 	 * 累積到 20 × {@code command-spam-threshold-seconds}(專用伺服器預設 10)就踢人；每秒 1 則永遠不會累積。

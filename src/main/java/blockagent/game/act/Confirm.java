@@ -39,7 +39,12 @@ public enum Confirm {
 	/** 對方塊按右鍵(採收、開關)：伺服器回報那一格的新狀態。同放方塊，等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
 	BLOCK_USED(OwnershipLedger.CONFIRM_TICKS),
 	/** 用空桶裝水：背包裡多一個水桶。背包由伺服器處理完才同步回來，同放方塊等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
-	BUCKET_FILLED(OwnershipLedger.CONFIRM_TICKS);
+	BUCKET_FILLED(OwnershipLedger.CONFIRM_TICKS),
+	/**
+	 * 用指令改方塊(創造模式的 fill)：伺服器回報那些格子換好了。指令在伺服器下一個 tick 就執行，
+	 * 5 秒涵蓋大範圍 fill 的區塊更新分批送達；超過多半是指令被擋下或權限被收回。
+	 */
+	COMMAND_CHANGE(5 * 20);
 
 	private final int ticks;
 

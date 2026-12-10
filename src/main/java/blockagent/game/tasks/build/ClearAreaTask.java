@@ -1,12 +1,16 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
 import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
 import blockagent.game.build.BuildCommands;
@@ -15,9 +19,6 @@ import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -27,9 +28,14 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Map;
 
-/** Walks to the original candidates and removes them with normal player interactions. */
+/**
+ * clear_area：一格一格走過去，用一般的挖掘清掉開工時列出的天然方塊。
+ * 每格最多試 {@link #ATTEMPT_TICKS}；客戶端挖掉後等伺服器回報才計數，期間只准挖正在處理的那一格，也不准放方塊。
+ */
 public final class ClearAreaTask extends Task {
+	/** 一格從走過去到挖掉最多 30 秒(經驗值)，超過就算清不到。 */
 	private static final int ATTEMPT_TICKS = 20 * 30;
+	/** 客戶端挖掉後等伺服器回報最多 5 秒(同指令改方塊的確認期限，涵蓋多人伺服器的延遲)。 */
 	private static final int CONFIRM_TICKS = 20 * 5;
 
 	private final ClientLevel level;
@@ -37,11 +43,7 @@ public final class ClearAreaTask extends Task {
 	private final int total;
 	private final int protectedCount;
 	private Map.Entry<BlockPos, Block> target;
-	private long deadline;
-	private boolean walking;
-	private BlockPos walkingFrom;
-	private boolean digging;
-	private boolean authorizingBreak;
+	/** 客戶端預測挖掉之後那一格的樣子；有值表示正在等伺服器回報。 */
 	private BlockState predicted;
 	private BlockState confirmed;
 	private int cleared;
@@ -64,7 +66,7 @@ public final class ClearAreaTask extends Task {
 
 	@Override
 	public boolean authorizesBreak(BlockPos pos) {
-		return running() && !suspended && authorizingBreak && target != null && target.getKey().equals(pos);
+		return running() && !suspended && target != null && target.getKey().equals(pos);
 	}
 
 	@Override
@@ -96,80 +98,78 @@ public final class ClearAreaTask extends Task {
 	}
 
 	@Override
-	protected void start(Minecraft mc) {
-		agent.nav.stop();
+	protected Step flow(Minecraft mc) {
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"),
+			Steps.loop(this::nextTarget));
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
-		if (target == null) {
-			if (!candidates.hasNext()) {
-				done(Creative.noDropsNote(mc));
-				return;
-			}
-			target = candidates.next();
-			deadline = agent.tick() + ATTEMPT_TICKS;
-		}
-		BlockPos pos = target.getKey();
-		if (predicted != null) {
-			if (!countConfirmation()) {
-				if (agent.tick() < deadline) return;
-				unreachable++;
-			}
-		} else if (!BuildCommands.validTarget(level, pos)) {
-			unreachable++;
-		} else {
-			BlockState state = level.getBlockState(pos);
-			if (state.isAir()) {
-				vanished++;
-			} else if (state.getBlock() != target.getValue() || !eligible(agent, level, pos, state)) {
-				changed++;
-			} else if (agent.tick() >= deadline || !approachAndBreak(mc, pos, state)) {
-				unreachable++;
-			} else {
-				return;
-			}
-		}
-		finishTarget(mc);
+	protected String result(Minecraft mc) {
+		return Creative.noDropsNote(mc);
 	}
 
-	private boolean approachAndBreak(Minecraft mc, BlockPos pos, BlockState state) {
-		BlockHitResult hit = Reach.canReach(mc.player, pos) ? sightLine(mc, mc.player.getEyePosition(), pos) : null;
-		if (hit == null) {
-			if (digging) {
-				mc.gameMode.stopDestroyBlock();
-				digging = false;
-			}
-			if (walking) {
-				if (agent.nav.hasGoal()) return true;
-				if (walkingFrom.equals(mc.player.blockPosition())) return false;
-			}
-			path(approachGoal(mc, pos));
-			walkingFrom = mc.player.blockPosition();
-			walking = true;
-			return true;
+	/** 結束時伺服器的回報已經到了就先計數，進度才對得上。 */
+	@Override
+	protected void tidy(Minecraft mc) {
+		super.tidy(mc);
+		if (!running()) countConfirmation();
+	}
+
+	/** 一格一輪：走到看得到 → 挖 → 等伺服器回報；最後照那一格實際的樣子歸類計數。被打斷後回來接著處理同一格。 */
+	private Step nextTarget() {
+		if (target == null) {
+			if (!candidates.hasNext()) return null;
+			target = candidates.next();
 		}
-		if (walking) {
-			agent.nav.stop();
-			walking = false;
+		BlockPos pos = target.getKey();
+		Block block = target.getValue();
+		Step work = Steps.seq(
+			Steps.defer(() -> predicted != null ? null
+				: Steps.seq(approach(pos), Steps.perform(new BreakBlock(agent.hands, pos).inSight()))),
+			Wait.until(_ -> confirmed != null).atMost(CONFIRM_TICKS));
+		// 走不到、挖不掉、挖太久都由 settle 照那一格當下的樣子歸類
+		Step attempt = Steps.mapFailure(Steps.within(ATTEMPT_TICKS, work, _ -> Outcome.OK), _ -> Outcome.OK);
+		return Steps.seq(Steps.until(_ -> predicted == null && !stillThere(pos, block), attempt), Steps.run(_ -> settle(pos, block)));
+	}
+
+	private boolean stillThere(BlockPos pos, Block block) {
+		if (!BuildCommands.validTarget(level, pos)) return false;
+		BlockState state = level.getBlockState(pos);
+		return state.getBlock() == block && eligible(agent, level, pos, state);
+	}
+
+	private void settle(BlockPos pos, Block block) {
+		if (predicted != null) {
+			if (!countConfirmation()) unreachable++;
+		} else if (!BuildCommands.validTarget(level, pos)) {
+			unreachable++;
+		} else if (level.isEmptyBlock(pos)) {
+			vanished++;
+		} else if (!stillThere(pos, block)) {
+			changed++;
+		} else {
+			unreachable++;
 		}
-		if (!digging) BreakBlock.equipBestTool(agent.hands, mc, state);
-		Direction face = hit.getDirection();
-		Moves.lookAt(mc.player, hit.getLocation());
-		boolean acted;
-		authorizingBreak = true;
-		try {
-			acted = digging ? mc.gameMode.continueDestroyBlock(pos, face) : mc.gameMode.startDestroyBlock(pos, face);
-		} finally {
-			authorizingBreak = false;
-		}
-		if (acted) mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		digging = acted;
-		return acted || predicted != null;
+		target = null;
+		predicted = null;
+		confirmed = null;
+		markProgress();
+	}
+
+	private boolean inSight(Minecraft mc, BlockPos pos) {
+		return Reach.canReach(mc.player, pos) && sightLine(mc, mc.player.getEyePosition(), pos) != null;
+	}
+
+	/** 走到看得到那一格的地方。導航停下時人有移動就再走一段，原地不動就是走不到。 */
+	private Step approach(BlockPos pos) {
+		return Steps.loop(() -> {
+			Minecraft mc = Minecraft.getInstance();
+			if (inSight(mc, pos)) return null;
+			BlockPos from = mc.player.blockPosition();
+			Step walk = WalkTo.toward(this, approachGoal(mc, pos), pos, m -> inSight(m, pos), _ -> Outcome.OK);
+			return Steps.seq(walk, m -> inSight(m, pos) || !m.player.blockPosition().equals(from)
+				? Outcome.OK : Outcome.changed(ErrorCode.PATH_BLOCKED, "no path"));
+		});
 	}
 
 	private Goal approachGoal(Minecraft mc, BlockPos targetPos) {
@@ -202,10 +202,7 @@ public final class ClearAreaTask extends Task {
 
 	@Override
 	public void onSelfBroke(BlockPos pos, BlockState before) {
-		if (authorizesBreak(pos)) {
-			predicted = level.getBlockState(pos);
-			deadline = agent.tick() + CONFIRM_TICKS;
-		}
+		if (authorizesBreak(pos)) predicted = level.getBlockState(pos);
 	}
 
 	@Override
@@ -224,26 +221,6 @@ public final class ClearAreaTask extends Task {
 		return true;
 	}
 
-	private void finishTarget(Minecraft mc) {
-		stopMovingAndDigging(mc);
-		target = null;
-		predicted = null;
-		confirmed = null;
-		markProgress();
-	}
-
-	private void stopMovingAndDigging(Minecraft mc) {
-		if (walking) agent.nav.stop();
-		if (digging && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		walking = false;
-		digging = false;
-	}
-
-	@Override
-	public boolean moves() {
-		return walking;
-	}
-
 	@Override
 	public blockagent.core.StuckPolicy.Category stuckCategory() {
 		return blockagent.core.StuckPolicy.Category.WORK;
@@ -258,21 +235,5 @@ public final class ClearAreaTask extends Task {
 	@Override
 	public PathRules pathRules() {
 		return PathRules.FREE.walkOnly();
-	}
-
-	@Override
-	protected void onSuspend(Minecraft mc) {
-		stopMovingAndDigging(mc);
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		deadline = agent.tick() + (predicted == null ? ATTEMPT_TICKS : CONFIRM_TICKS);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		countConfirmation();
-		stopMovingAndDigging(mc);
 	}
 }

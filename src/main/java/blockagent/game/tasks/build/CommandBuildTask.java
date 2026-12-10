@@ -1,6 +1,9 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
 import blockagent.game.build.BuildCommands;
@@ -80,11 +83,6 @@ public final class CommandBuildTask extends Task {
 	}
 
 	@Override
-	public boolean moves() {
-		return !doors.isEmpty();
-	}
-
-	@Override
 	public String describe() {
 		return action + what;
 	}
@@ -99,12 +97,33 @@ public final class CommandBuildTask extends Task {
 		return "blocks=" + (total - remaining.size()) + "/" + total;
 	}
 
+	/** 指令一批一批填完 → 裝門 → 收尾。 */
 	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
+	protected Step flow(Minecraft mc) {
+		Step fill = Steps.mapFailure(this::fill, o -> remaining.isEmpty() ? o : new Outcome(o.kind(), o.code(), o.reason() + "; " + remainingText(), o.hint()));
+		Step all = Steps.seq(fill, doors.steps(this), Steps.run(_ -> {
+			if (onComplete != null && doors.failed().isEmpty()) onComplete.run();
+		}));
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), all);
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		String note = changed > 0 ? " changed=" + changed : "";
+		if (doors.placed() > 0) note += " doors=" + doors.placed();
+		if (!doors.failed().isEmpty()) note += " doors_failed=" + String.join(";", doors.failed());
+		return "result=" + verb + note;
+	}
+
+	/** 被取消時說明確認了幾格、還剩哪些。 */
+	@Override
+	protected void tidy(Minecraft mc) {
+		super.tidy(mc);
+		if (status == Status.CANCELLED) failReason += "; confirmed " + (total - remaining.size()) + "/" + total + "; " + remainingText();
+	}
+
+	/** 每 tick：已經符合的格子劃掉、看前面送出的批次有沒有逾時、額度夠就再送下一批；全部確認完才算做完。 */
+	private Outcome fill(Minecraft mc) {
 		// 已經符合的格子(例如要挖空的格子本來就是空的)不用送指令
 		var it = remaining.entrySet().iterator();
 		while (it.hasNext()) {
@@ -114,31 +133,16 @@ public final class CommandBuildTask extends Task {
 				markProgress();
 			}
 		}
-		if (remaining.isEmpty()) {
-			if (!doors.tick(mc, this::path)) return;
-			String note = changed > 0 ? " changed=" + changed : "";
-			if (doors.placed() > 0) note += " doors=" + doors.placed();
-			if (!doors.failed().isEmpty()) note += " doors_failed=" + String.join(";", doors.failed());
-			if (onComplete != null && doors.failed().isEmpty()) onComplete.run();
-			done("result=" + verb + note);
-			return;
-		}
-		if (!Creative.isCreative(mc)) {
-			fail(ErrorCode.WRONG_GAME_MODE, "no longer in creative mode");
-			return;
-		}
-		if (!BuildCommands.available(mc)) {
-			fail(ErrorCode.INTERRUPTED, "server revoked permission for build commands");
-			return;
-		}
+		if (remaining.isEmpty()) return Outcome.OK;
+		if (!Creative.isCreative(mc)) return Outcome.changed(ErrorCode.WRONG_GAME_MODE, "no longer in creative mode");
+		if (!BuildCommands.available(mc)) return Outcome.changed(ErrorCode.INTERRUPTED, "server revoked permission for build commands");
 		while (!batches.isEmpty() && batches.peekFirst().cells().stream().noneMatch(inFlight::contains)) batches.pollFirst();
 		if (!batches.isEmpty() && agent.tick() - batches.peekFirst().sentAt() >= BuildCommands.CONFIRM_TICKS) {
-			fail(ErrorCode.TIMEOUT, "no server confirmation for this batch within 5 s");
-			return;
+			return Outcome.timeout(ErrorCode.TIMEOUT, "no server confirmation for this batch within 5 s");
 		}
 		while (agent.blockCommands.ready(mc)) {
 			BlockPos start = nextStart();
-			if (start == null) return;
+			if (start == null) return Outcome.PENDING;
 			BlockState previous = placeableState(start);
 			BuildTarget target = targets.get(start);
 			if (previous == null) {
@@ -148,16 +152,14 @@ public final class CommandBuildTask extends Task {
 					markProgress();
 					continue;
 				}
-				fail(ErrorCode.PATH_BLOCKED, "target changed, protected or unloaded at " + blockagent.game.Fmt.pos(start));
-				return;
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "target changed, protected or unloaded at " + blockagent.game.Fmt.pos(start));
 			}
 			var size = FillBoxes.grow(start.getX(), start.getY(), start.getZ(),
 				(x, y, z) -> sameRun(new BlockPos(x, y, z), previous, target), BuildCommands.MAX_FILL_VOLUME);
 			BlockPos end = start.offset(size.dx() - 1, size.dy() - 1, size.dz() - 1);
-			if (!agent.blockCommands.ready(mc, size.volume())) return;
+			if (!agent.blockCommands.ready(mc, size.volume())) return Outcome.PENDING;
 			if (!agent.blockCommands.fill(mc, start, end, previous, target.state())) {
-				fail(ErrorCode.INTERRUPTED, "could not continue building");
-				return;
+				return Outcome.rejected(ErrorCode.INTERRUPTED, "could not continue building");
 			}
 			long sentAt = agent.tick();
 			Set<BlockPos> cells = new HashSet<>();
@@ -169,6 +171,7 @@ public final class CommandBuildTask extends Task {
 			}
 			batches.addLast(new Batch(sentAt, cells));
 		}
+		return Outcome.PENDING;
 	}
 
 	/** 照施工順序第一個還沒送出的格子。 */
@@ -201,13 +204,5 @@ public final class CommandBuildTask extends Task {
 		return "remaining=" + remaining.size() + " at="
 			+ String.join(";", remaining.keySet().stream().limit(6).map(blockagent.game.Fmt::pos).toList())
 			+ (remaining.size() > 6 ? ";..." : "");
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		// 裝門時會用 Baritone 走路(H12)
-		agent.nav.stop();
-		if (status == Status.CANCELLED) failReason += "; confirmed " + (total - remaining.size()) + "/" + total + "; " + remainingText();
-		else if (status == Status.FAILED && !remaining.isEmpty()) failReason += "; " + remainingText();
 	}
 }

@@ -1,28 +1,30 @@
 package blockagent.game.tasks.build;
 
-
-import blockagent.game.act.Body;
-import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
-import blockagent.game.Agent;
-import blockagent.game.build.Facing;
-import blockagent.game.Fmt;
-import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
-import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
+import blockagent.core.result.Outcome;
+import blockagent.game.Agent;
+import blockagent.game.Fmt;
+import blockagent.game.Inv;
+import blockagent.game.act.Body;
+import blockagent.game.act.Moves;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.build.Facing;
+import blockagent.game.scan.Reach;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.tasks.Task;
+import blockagent.game.tools.Tools;
+import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.state.BlockState;
-
-import java.util.concurrent.CompletableFuture;
 
 /**
  * 指定朝向、上下半或蹲下貼放一格(place_block 的 facing/half/sneak，docs/SPEC.md S4.2b)。
@@ -30,9 +32,8 @@ import java.util.concurrent.CompletableFuture;
  * 所以先轉向/按住蹲下鍵等 3 tick 讓狀態送出去，再點；伺服器確認後讀方塊狀態驗證。
  */
 public final class PlaceTask extends Task {
+	/** 轉向、蹲下後等 3 tick 再點：移動封包每 tick 送一次，留兩個 tick 的餘裕讓伺服器收到新的視角與蹲下狀態(經驗值)。 */
 	private static final int TURN_TICKS = 3;
-
-	private enum Phase {TURN, CONFIRM}
 
 	private final ClientLevel level;
 	private final BlockPos pos;
@@ -41,11 +42,9 @@ public final class PlaceTask extends Task {
 	private final String half;
 	private final boolean sneak;
 	private final Facing.Plan plan;
-	private Phase phase = Phase.TURN;
-	private int ticks;
-	private long confirmSentTick;
-	private CompletableFuture<OwnershipTracker.Confirmation> confirm;
-	private net.minecraft.world.inventory.AbstractContainerMenu menuBefore;
+	/** 已經點下去了，在等伺服器確認(只給進度顯示用)。 */
+	private boolean clicked;
+	private BlockState placed;
 
 	public PlaceTask(Agent agent, ClientLevel level, BlockPos pos, Item item, Direction facing, String half, boolean sneak, Facing.Plan plan) {
 		super(agent, "place_block");
@@ -71,101 +70,98 @@ public final class PlaceTask extends Task {
 		if (facing != null) kv.put("facing", facing.getSerializedName());
 		if (half != null) kv.put("half", half);
 		if (sneak) kv.put("sneak", true);
-		if (running()) kv.put("phase", phase == Phase.TURN ? "turning" : "confirming");
+		if (running()) kv.put("phase", clicked ? "confirming" : "turning");
 		return kv.toString();
 	}
 
-	/** 反射(進食、自衛)接手時可能換了手上的物品或移動了位置：還沒點下去就從頭轉向/蹲下、重選物品(P2-2)。 */
+	/**
+	 * 拿好物品 → 轉向、蹲下等伺服器收到 → 點下去等確認 → 核對朝向與上下半。
+	 * 反射接手時可能換了手上的物品或移動了位置：還沒確認就從頭轉向、重選物品；已經放好的不重放(P2-2)。
+	 */
 	@Override
-	protected void onResume(Minecraft mc) {
-		if (phase == Phase.TURN) ticks = 0;
+	protected Step flow(Minecraft mc) {
+		Step place = Steps.defer(() -> {
+			// 點下去之後被打斷：回來時那一格已經是要放的方塊，就只剩核對
+			if (clicked && at(pos).is(plan.predicted().getBlock())) return _ -> verify(null);
+			clicked = false;
+			PlaceBlock click = new PlaceBlock(agent.guard, agent.tracker, agent.hands, pos, s -> s.is(item)).hitting(plan.hit())
+				.failing(ErrorCode.INVALID_ARGUMENT, "no " + Inv.id(item) + " in hand", "could not place (that face does not accept it)");
+			return Steps.seq(
+				this::takeInHand,
+				Wait.until(_ -> true).atLeast(TURN_TICKS),
+				this::stillPlaceable,
+				Steps.run(_ -> clicked = true),
+				Steps.mapFailure(Steps.perform(click), o -> explain(o, click)),
+				_ -> verify(click));
+		});
+		// 轉向與蹲下要一直維持到點下去的那個 tick
+		Step posture = m -> {
+			Moves.lookAngles(m.player, plan.yaw(), plan.pitch());
+			if (sneak) agent.body.press(Body.Key.SNEAK);
+			return Outcome.PENDING;
+		};
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"),
+			Steps.during(place, posture));
 	}
 
-	private void turn(Minecraft mc) {
-		Moves.lookAngles(mc.player, plan.yaw(), plan.pitch());
+	@Override
+	protected String result(Minecraft mc) {
+		String s = BlockStateParser.serialize(placed);
+		return "state=" + (s.startsWith("minecraft:") ? s.substring(10) : s);
 	}
 
-	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
+	private BlockState at(BlockPos where) {
+		return level.getBlockState(where);
+	}
+
+	private Outcome takeInHand(Minecraft mc) {
+		if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
+		if (agent.hands.holdOrFromOffhand(mc, s -> s.is(item))) return Outcome.OK;
+		return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
+	}
+
+	private Outcome stillPlaceable(Minecraft mc) {
+		BlockState cur = at(pos);
+		if (!cur.isAir() && !cur.canBeReplaced()) {
+			return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "position became occupied by " + RuleGuard.shortId(cur));
 		}
-		ticks++;
-		switch (phase) {
-			case TURN -> {
-				turn(mc);
-				if (sneak) agent.body.press(Body.Key.SNEAK);
-				if (ticks == 1) {
-					if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-					if (!agent.hands.holdOrFromOffhand(mc, s -> s.is(item))) {
-						fail(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
-					}
-					return;
-				}
-				if (ticks <= TURN_TICKS) return;
-				BlockState cur = level.getBlockState(pos);
-				if (!cur.isAir() && !cur.canBeReplaced()) {
-					fail(ErrorCode.INVALID_ARGUMENT, "position became occupied by " + RuleGuard.shortId(cur));
-					return;
-				}
-				if (!Reach.canReach(mc.player, pos)) {
-					fail(ErrorCode.PATH_BLOCKED, "out of reach", "goto closer first");
-					return;
-				}
-				if (!mc.player.getMainHandItem().is(item)) {
-					fail(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in hand");
-					return;
-				}
-				menuBefore = mc.player.containerMenu;
-				long mark = agent.guard.blockMark();
-				var r = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, plan.hit());
-				if (sneak) agent.body.cancel(Body.Key.SNEAK);
-				if (!r.consumesAction()) {
-					var blocked = agent.guard.blockedAfter(mark);
-					if (blocked != null) fail(blocked.code(), blocked.reason(), blocked.hint());
-					else if (item instanceof net.minecraft.world.item.BlockItem bi && blockagent.game.tools.Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
-						fail(ErrorCode.INVALID_ARGUMENT, "position is blocked by your body or another entity", "step back one block and retry");
-					} else fail(ErrorCode.INVALID_ARGUMENT, "could not place (that face does not accept it)");
-					return;
-				}
-				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-				confirmSentTick = agent.tick();
-				confirm = agent.tracker.confirmPlacement(level, pos, plan.predicted().getBlock());
-				phase = Phase.CONFIRM;
-				ticks = 0;
-			}
-			case CONFIRM -> {
-				if (mc.player.containerMenu != menuBefore) {
-					mc.player.closeContainer();
-					setLogDetail("confirm_sent=" + confirmSentTick + " confirm_recv=" + agent.tick() + " confirm_outcome=opened_container");
-					fail(ErrorCode.INVALID_ARGUMENT, "right-click opened " + RuleGuard.shortId(level.getBlockState(plan.hit().getBlockPos()))
-						+ " instead of placing", sneak ? "check that the target face accepts this block" : "use sneak=true, or pick a non-interactive neighbor");
-					return;
-				}
-				if (!confirm.isDone()) return;
-				OwnershipTracker.Confirmation result = confirm.join();
-				BlockState st = result.state();
-				if (st == null) {
-					setLogDetail(result.logNote(null, plan.predicted()));
-					fail(ErrorCode.TIMEOUT, "no server confirmation for the placement");
-				} else if (!st.is(plan.predicted().getBlock())) {
-					setLogDetail(result.logNote("mismatch", plan.predicted()));
-					fail(ErrorCode.INVALID_ARGUMENT, "block was not placed; now " + RuleGuard.shortId(st));
-				} else if (facing != null && !Facing.matches(st, facing)) {
-					setLogDetail(result.logNote("facing_mismatch", plan.predicted()));
-					fail(ErrorCode.INVALID_ARGUMENT, "placed with facing=" + Facing.of(st) + " instead of " + facing.getSerializedName()
-						+ " (the server may use different placement rules)", "break_block it, then place again from another side");
-				} else if (half != null && !Facing.matchesHalf(st, half)) {
-					setLogDetail(result.logNote("half_mismatch", plan.predicted()));
-					fail(ErrorCode.INVALID_ARGUMENT, "placed with half=" + Facing.halfOf(st) + " instead of " + half
-						+ " (the server may use different placement rules)", "break_block it, then place again from another side");
-				} else {
-					markProgress();
-					String s = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(st);
-					done("state=" + (s.startsWith("minecraft:") ? s.substring(10) : s));
-				}
-			}
+		if (!Reach.canReach(mc.player, pos)) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "out of reach").hint("goto closer first");
+		if (!mc.player.getMainHandItem().is(item)) return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in hand");
+		return Outcome.OK;
+	}
+
+	/** 把放不成的原因講清楚：打開了別的方塊、被自己或別的生物擋住、伺服器沒回報、伺服器放成別的。 */
+	private Outcome explain(Outcome o, PlaceBlock click) {
+		Minecraft mc = Minecraft.getInstance();
+		if (click.reply() != null) setLogDetail(click.reply().logNote(o.kind() == Outcome.Kind.REJECTED ? "mismatch" : null, plan.predicted()));
+		if (o.kind() == Outcome.Kind.TIMEOUT) return Outcome.timeout(ErrorCode.TIMEOUT, "no server confirmation for the placement");
+		if (o.kind() != Outcome.Kind.REJECTED) return o;
+		if (click.openedMenu()) {
+			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "right-click opened " + RuleGuard.shortId(at(plan.hit().getBlockPos())) + " instead of placing").hint(sneak ? "check that the target face accepts this block" : "use sneak=true, or pick a non-interactive neighbor");
 		}
+		if (click.reply() != null) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "block was not placed; now " + RuleGuard.shortId(click.reply().state()));
+		if (item instanceof BlockItem bi && Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
+			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "position is blocked by your body or another entity").hint("step back one block and retry");
+		}
+		return o;
+	}
+
+	/** 伺服器放下的方塊朝向與上下半要跟要求的一樣(伺服器的放置規則可能跟客戶端預測的不同)。 */
+	private Outcome verify(PlaceBlock click) {
+		boolean replied = click != null && click.reply() != null;
+		BlockState st = replied ? click.reply().state() : at(pos);
+		if (facing != null && !Facing.matches(st, facing)) {
+			if (replied) setLogDetail(click.reply().logNote("facing_mismatch", plan.predicted()));
+			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "placed with facing=" + Facing.of(st) + " instead of " + facing.getSerializedName()
+				+ " (the server may use different placement rules)").hint("break_block it, then place again from another side");
+		}
+		if (half != null && !Facing.matchesHalf(st, half)) {
+			if (replied) setLogDetail(click.reply().logNote("half_mismatch", plan.predicted()));
+			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "placed with half=" + Facing.halfOf(st) + " instead of " + half
+				+ " (the server may use different placement rules)").hint("break_block it, then place again from another side");
+		}
+		placed = st;
+		markProgress();
+		return Outcome.OK;
 	}
 }
