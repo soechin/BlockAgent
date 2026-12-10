@@ -1,9 +1,16 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.tasks.ContainerTask;
+import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.game.act.Moves;
 import blockagent.game.Agent;
@@ -13,8 +20,6 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -28,44 +33,32 @@ import net.minecraft.world.item.crafting.display.SlotDisplayContext;
  * 一批的完整產物都放得下才取貨。
  * {@code pos} 為 null 時從背包放一座切石機。
  */
-public final class StonecutTask extends ContainerTask {
-	private enum SubPhase {PUT, WAIT_OPTIONS, WAIT_RESULT, WAIT_TAKE}
+public final class StonecutTask extends Task {
 
 	/** 放材料後至少等這麼多 tick 才讀選項/產物：伺服器收到點擊、算完再送回來要來回一趟(同鍛造台、鐵砧)。 */
 	private static final int RESULT_MIN_TICKS = 3;
-	/** 等選項或產物的上限：1 秒內沒出現就當切不出來(經驗值，同鍛造台、鐵砧；多人伺服器延遲 1 秒內都等得到)。 */
-	private static final int RESULT_MAX_TICKS = 20;
-	/** shift 點產物格後等伺服器切完、同步材料格的時間(同鐵砧、砂輪取產物)。 */
-	private static final int TAKE_MAX_TICKS = 12;
-	/** 放切石機後等方塊出現的上限(同鍛造台、釀造台)。 */
-	private static final int PLACE_MAX_TICKS = 20;
-
 	private final Item input;
 	private final Item result;
 	private final int resultPerCut;
 	private final int cuts;
 	private BlockPos cutter;
-	private boolean placing;
 	private boolean placedOwn;
-	private int placeWait;
-
-	private SubPhase subPhase = SubPhase.PUT;
-	private int subWait;
 	private int cutsDone;
+	/** 這一批放進材料格的數量。 */
 	private int batch;
+	/** 背包放不下整批產物時，下一批最多放幾個；取完一批或重新開畫面後恢復不設限。 */
 	private int batchLimit = Integer.MAX_VALUE;
+	/** 已經點了產物格、還沒結算：被打斷後要靠取出前的材料與產物數量對帳。 */
+	private boolean taking;
 	private int inputBeforeTake;
 	private int resultBeforeTake;
+	/** 這一批做不下去的原因；已經切過的話就停在這裡照實回報，不算失敗。 */
+	private String haltReason;
 	private String stopped;
-	private String resultNote;
-	private ErrorCode pendingFailCode;
-	private String pendingFailReason;
-	private String pendingFailHint;
 
 	public StonecutTask(Agent agent, BlockPos cutter, Item input, Item result, int resultPerCut, int cuts) {
 		super(agent, "stonecut");
 		this.cutter = cutter == null ? null : cutter.immutable();
-		this.placing = cutter == null;
 		this.input = input;
 		this.result = result;
 		this.resultPerCut = resultPerCut;
@@ -90,145 +83,148 @@ public final class StonecutTask extends ContainerTask {
 	}
 
 	@Override
-	protected void start(Minecraft mc) {
-		if (placing) {
-			containerPhase = ContainerPhase.CUSTOM;
-			placeWait = 0;
-		} else {
-			beginContainer(mc, cutter);
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(Steps.defer(this::placeCutter), Steps.loop(this::nextBatch));
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return Kv.of().put("result", Fmt.item(new ItemStack(result, cutsDone * resultPerCut)))
+			.put("consumed", Inv.id(input) + ":" + cutsDone).putIf(stopped != null, "stopped", stopped)
+			.putIf(placedOwn, "placed_cutter", true).toString();
+	}
+
+	/** 沒指定切石機就從背包放一座；已經放好的(被打斷後回來)不再放。 */
+	private Step placeCutter() {
+		Minecraft mc = Minecraft.getInstance();
+		if (cutter != null && (!placedOwn || Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER))) return null;
+		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter"));
+		cutter = spot;
+		placedOwn = true;
+		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.STONECUTTER)),
+			st -> Stations.is(st, Station.STONECUTTER), ErrorCode.NO_STATION,
+			"no stonecutter in inventory", "could not place the stonecutter"));
+	}
+
+	/** 下一批：確保畫面開著，先把被打斷前取出的那一批對完帳，再切一批。切夠了或停下來了就回傳 null。 */
+	private Step nextBatch() {
+		if (stopped != null || cutsDone >= cuts && !taking) return null;
+		OpenMenu screen = new OpenMenu(this, agent.guard, cutter, menu -> menu instanceof StonecutterMenu)
+			.failing("stonecutter screen did not open at " + Fmt.pos(cutter));
+		Step round = Steps.seq(
+			screen.walkAndOpen(),
+			this::settleAfterReopen,
+			Steps.defer(() -> cutsDone >= cuts ? null : screen.whileOpen(Steps.mapFailure(cutBatch(), this::stopIfCutAny))));
+		return Steps.onRelease(round, _ -> batchLimit = Integer.MAX_VALUE);
+	}
+
+	private Step cutBatch() {
+		return Steps.seq(
+			this::put,
+			Wait.until(m -> optionIndex(m, menu(m)) >= 0).atLeast(RESULT_MIN_TICKS).atMost(Confirm.SERVER_RESULT.ticks()),
+			this::choose,
+			Wait.until(m -> menu(m).getSlot(StonecutterMenu.RESULT_SLOT).getItem().is(result))
+				.atLeast(RESULT_MIN_TICKS).atMost(Confirm.SERVER_RESULT.ticks()),
+			Steps.defer(this::take));
+	}
+
+	private static StonecutterMenu menu(Minecraft mc) {
+		return (StonecutterMenu) mc.player.containerMenu;
+	}
+
+	private Outcome put(Minecraft mc) {
+		StonecutterMenu menu = menu(mc);
+		haltReason = null;
+		int want = Math.min(Math.min(cuts - cutsDone, batchLimit), input.getDefaultMaxStackSize());
+		int placed = MenuOps.placeInto(mc, menu, StonecutterMenu.INPUT_SLOT, s -> s.is(input), want);
+		if (placed <= 0) {
+			return halt(mc, "not_enough_input", Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(input) + " left to cut"));
 		}
+		batch = menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().getCount();
+		return Outcome.OK;
 	}
 
-	/** CUSTOM 階段只用來從背包放切石機(同鍛造台)。 */
-	@Override
-	protected void tickCustom(Minecraft mc) {
-		if (placeWait++ == 0) {
-			BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
-			if (spot == null || !Inv.selectInHand(mc, s -> s.is(Stations.item(Station.STONECUTTER)))) {
-				fail(ErrorCode.NO_STATION, spot == null ? "no free spot to place the stonecutter" : "no stonecutter in inventory");
-				return;
-			}
-			Moves.useOn(mc, spot.below(), Direction.UP);
-			cutter = spot;
-			placedOwn = true;
-		} else if (Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER)) {
-			placing = false;
-			beginContainer(mc, cutter);
-		} else if (placeWait > PLACE_MAX_TICKS) {
-			fail(ErrorCode.NO_STATION, "could not place the stonecutter");
+	private Outcome choose(Minecraft mc) {
+		StonecutterMenu menu = menu(mc);
+		int option = optionIndex(mc, menu);
+		if (option < 0) {
+			return halt(mc, "no_result", Outcome.unmet(ErrorCode.INVALID_ARGUMENT, Inv.id(input) + " cannot be cut into " + Inv.id(result)));
 		}
+		menu.clickMenuButton(mc.player, option);
+		MenuOps.pressButton(mc, menu, option);
+		return Outcome.OK;
 	}
 
-	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof StonecutterMenu;
-	}
-
-	@Override
-	protected String openTimeoutReason() {
-		return "stonecutter screen did not open at " + Fmt.pos(cutter);
-	}
-
-	@Override
-	protected void onMenuSynced(Minecraft mc) {
-		if (subPhase == SubPhase.WAIT_TAKE) {
-			int consumed = inputBeforeTake - Inv.count(mc.player, input);
-			int received = Inv.count(mc.player, result) - resultBeforeTake;
-			if (consumed < 0 || consumed > batch || received != consumed * resultPerCut) {
-				fail(ErrorCode.INTERRUPTED, "could not confirm stonecut output after reopening the menu", "check the inventory before retrying");
-				return;
-			}
-			cutsDone += consumed;
-			if (consumed > 0) markProgress();
-			if (cutsDone >= cuts) {
-				finishCuts();
-				return;
-			}
+	/** 產物出來了：背包放得下整批就取走並等伺服器切完；只放得下一部分就把材料收回，下一批少放一點。 */
+	private Step take() {
+		Minecraft mc = Minecraft.getInstance();
+		StonecutterMenu menu = menu(mc);
+		ItemStack res = menu.getSlot(StonecutterMenu.RESULT_SLOT).getItem();
+		if (!res.is(result)) {
+			return Steps.result(halt(mc, "no_result", Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "the stonecutter gave no " + Inv.id(result))));
 		}
-		subPhase = SubPhase.PUT;
-		subWait = 0;
+		int fits = Inv.mainCapacity(mc.player, res) / res.getCount();
+		if (fits == 0) return Steps.result(inventoryFull(mc));
+		if (fits < batch) {
+			collectInput(mc, menu);
+			if (!menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().isEmpty()) return Steps.result(inventoryFull(mc));
+			batchLimit = fits;
+			return null;
+		}
+		inputBeforeTake = Inv.count(mc.player, input) + batch;
+		resultBeforeTake = Inv.count(mc.player, result);
+		taking = true;
+		MenuOps.quickMove(mc, menu, StonecutterMenu.RESULT_SLOT);
+		return Steps.seq(
+			Wait.until(m -> menu(m).getSlot(StonecutterMenu.INPUT_SLOT).getItem().isEmpty()).atLeast(1).atMost(Confirm.RESULT_TAKEN.ticks()),
+			this::settleTaken);
+	}
+
+	private Outcome settleTaken(Minecraft mc) {
+		int left = menu(mc).getSlot(StonecutterMenu.INPUT_SLOT).getItem().getCount();
+		cutsDone += batch - left;
+		markProgress();
+		taking = false;
 		batchLimit = Integer.MAX_VALUE;
+		// 背包放不下了：剩下的材料收回來，切到哪算到哪
+		return left > 0 ? inventoryFull(mc) : Outcome.OK;
 	}
 
-	@Override
-	protected void work(Minecraft mc) {
-		StonecutterMenu menu = (StonecutterMenu) mc.player.containerMenu;
-		switch (subPhase) {
-			case PUT -> {
-				int want = Math.min(Math.min(cuts - cutsDone, batchLimit), input.getDefaultMaxStackSize());
-				int placed = MenuOps.placeInto(mc, menu, StonecutterMenu.INPUT_SLOT, s -> s.is(input), want);
-				if (placed <= 0) {
-					stopOrFail(mc, menu, "not_enough_input", ErrorCode.MISSING_MATERIALS, "no " + Inv.id(input) + " left to cut", null);
-					return;
-				}
-				batch = menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().getCount();
-				subPhase = SubPhase.WAIT_OPTIONS;
-				subWait = 0;
-			}
-			case WAIT_OPTIONS -> {
-				subWait++;
-				int option = optionIndex(mc, menu);
-				if ((option < 0 || subWait < RESULT_MIN_TICKS) && subWait < RESULT_MAX_TICKS) return;
-				if (option < 0) {
-					stopOrFail(mc, menu, "no_result", ErrorCode.INVALID_ARGUMENT,
-						Inv.id(input) + " cannot be cut into " + Inv.id(result), null);
-					return;
-				}
-				menu.clickMenuButton(mc.player, option);
-				mc.gameMode.handleInventoryButtonClick(menu.containerId, option);
-				subPhase = SubPhase.WAIT_RESULT;
-				subWait = 0;
-			}
-			case WAIT_RESULT -> {
-				subWait++;
-				ItemStack res = menu.getSlot(StonecutterMenu.RESULT_SLOT).getItem();
-				boolean right = res.is(result);
-				if ((!right || subWait < RESULT_MIN_TICKS) && subWait < RESULT_MAX_TICKS) return;
-				if (!right) {
-					stopOrFail(mc, menu, "no_result", ErrorCode.INVALID_ARGUMENT, "the stonecutter gave no " + Inv.id(result), null);
-					return;
-				}
-				int fits = Inv.mainCapacity(mc.player, res) / res.getCount();
-				if (fits == 0) {
-					stopOrFail(mc, menu, "inventory_full", ErrorCode.MISSING_MATERIALS, "inventory is full", "drop or store items first");
-					return;
-				}
-				if (fits < batch) {
-					collectInput(mc, menu);
-					if (!menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().isEmpty()) {
-						stopOrFail(mc, menu, "inventory_full", ErrorCode.MISSING_MATERIALS, "inventory is full", "drop or store items first");
-						return;
-					}
-					batchLimit = fits;
-					subPhase = SubPhase.PUT;
-					return;
-				}
-				inputBeforeTake = Inv.count(mc.player, input) + batch;
-				resultBeforeTake = Inv.count(mc.player, result);
-				MenuOps.quickMove(mc, menu, StonecutterMenu.RESULT_SLOT);
-				subPhase = SubPhase.WAIT_TAKE;
-				subWait = 0;
-			}
-			case WAIT_TAKE -> {
-				subWait++;
-				int left = menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().getCount();
-				if (left > 0 && subWait < TAKE_MAX_TICKS) return;
-				cutsDone += batch - left;
-				markProgress();
-				if (left > 0) {
-					// 背包放不下了：剩下的材料收回來，切到哪算到哪
-					stopOrFail(mc, menu, "inventory_full", ErrorCode.MISSING_MATERIALS, "inventory is full", "drop or store items first");
-					return;
-				}
-				if (cutsDone >= cuts) {
-					finishCuts();
-					return;
-				}
-				subPhase = SubPhase.PUT;
-				subWait = 0;
-				batchLimit = Integer.MAX_VALUE;
-			}
+	/**
+	 * 點了產物格之後被打斷：畫面關掉時材料格剩下的會退回背包，重新開好畫面(背包已同步)後照取出前後的材料與產物數量算切了幾次。
+	 * 兩邊對不上就不猜，直接失敗。
+	 */
+	private Outcome settleAfterReopen(Minecraft mc) {
+		if (!taking) return Outcome.OK;
+		taking = false;
+		int consumed = inputBeforeTake - Inv.count(mc.player, input);
+		int received = Inv.count(mc.player, result) - resultBeforeTake;
+		if (consumed < 0 || consumed > batch || received != consumed * resultPerCut) {
+			return Outcome.changed(ErrorCode.INTERRUPTED, "could not confirm stonecut output after reopening the menu")
+				.hint("check the inventory before retrying");
 		}
+		cutsDone += consumed;
+		if (consumed > 0) markProgress();
+		return Outcome.OK;
+	}
+
+	private Outcome inventoryFull(Minecraft mc) {
+		return halt(mc, "inventory_full", Outcome.unmet(ErrorCode.MISSING_MATERIALS, "inventory is full").hint("drop or store items first"));
+	}
+
+	/** 這一批做不下去：把材料收回背包，記下原因。 */
+	private Outcome halt(Minecraft mc, String reason, Outcome failure) {
+		collectInput(mc, menu(mc));
+		haltReason = reason;
+		return failure;
+	}
+
+	/** 切到一半做不下去：已經切了就照實回報並說明原因，一次都沒切到才失敗。畫面被關掉這類意外照常失敗。 */
+	private Outcome stopIfCutAny(Outcome failure) {
+		if (haltReason == null || cutsDone <= 0) return failure;
+		stopped = haltReason;
+		return Outcome.OK;
 	}
 
 	/** 切石機畫面列出的選項裡，哪一個是要切的產物(客戶端照原版畫面一樣解出選項的物品)。 */
@@ -241,49 +237,7 @@ public final class StonecutTask extends ContainerTask {
 		return -1;
 	}
 
-	/** 切到一半換不下去：已經切了就照實回報並說明原因；一次都沒切到才失敗。剩下的材料都收回背包。 */
-	private void stopOrFail(Minecraft mc, StonecutterMenu menu, String reason, ErrorCode code, String failReason, String hint) {
-		collectInput(mc, menu);
-		if (cutsDone > 0) {
-			stopped = reason;
-			finishCuts();
-			return;
-		}
-		pendingFailCode = code;
-		pendingFailReason = failReason;
-		pendingFailHint = hint;
-		finishContainer();
-	}
-
-	private void finishCuts() {
-		resultNote = Kv.of().put("result", Fmt.item(new ItemStack(result, cutsDone * resultPerCut)))
-			.put("consumed", Inv.id(input) + ":" + cutsDone).putIf(stopped != null, "stopped", stopped)
-			.putIf(placedOwn, "placed_cutter", true).toString();
-		finishContainer();
-	}
-
 	private static void collectInput(Minecraft mc, StonecutterMenu menu) {
 		if (!menu.getSlot(StonecutterMenu.INPUT_SLOT).getItem().isEmpty()) MenuOps.quickMove(mc, menu, StonecutterMenu.INPUT_SLOT);
-	}
-
-	@Override
-	protected void onClosed(Minecraft mc) {
-		if (pendingFailCode != null) fail(pendingFailCode, pendingFailReason, pendingFailHint);
-		else done(resultNote);
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (containerPhase == ContainerPhase.CUSTOM && placing) {
-			markOpenedContainer(false);
-			if (placedOwn && cutter != null && Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER)) {
-				placing = false;
-				beginContainer(mc, cutter);
-			} else {
-				placeWait = placedOwn ? Math.max(placeWait, 1) : 0;
-			}
-			return;
-		}
-		super.onResume(mc);
 	}
 }

@@ -83,13 +83,13 @@
 
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
-| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 329 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 87；直接換物品 99；直接停尋路 106；任務的暫停與收尾覆寫 87 |
-| 動作的結果與伺服器確認 | `CraftTask` 經 `game/act` 的動作送出並等確認；其餘送出後各自等、各自判斷成不成 | 隨「直接出手」與「階段列舉」下降 |
-| 時間(計時、重試、放棄) | `CraftTask` 用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 118；階段列舉 32 |
+| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 323 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 86；直接換物品 88；直接停尋路 99；任務的暫停與收尾覆寫 77 |
+| 動作的結果與伺服器確認 | 工作站類任務經 `game/act` 的動作送出並等確認；其餘送出後各自等、各自判斷成不成 | 隨「直接出手」與「階段列舉」下降 |
+| 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 106；階段列舉 21 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 26；物品種類特判 51 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 199 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 198 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -145,7 +145,7 @@ flowchart TD
     - 快照記著實體清單與「最近打過自己的是誰」；對每隻實體的判斷(算不算威脅、哪一類、距離、看不看得到)記在 `Sighting`，同一 tick 只算一次。
     - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
     - 飛來的投射物仍由 `CombatSensing`、`ShieldGuard`、`Footwork`、`Deflect`、`DragonFight` 各自從快照的實體清單過濾，條件與距離各不相同；統一成來襲時間表是 R99 的第一步。
-    - 方塊沒有共用的查詢入口，331 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
+    - 方塊沒有共用的查詢入口，323 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
     - 方塊與物品的種類判斷還有方塊 26 處、物品 51 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 331 處。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
@@ -163,17 +163,15 @@ flowchart TD
   - **完成條件** 上表清空，剩餘的種類判斷都在知識表或它的轉接點。
 
 - [ ] **R95. 帶結果的動作與步驟**
-  - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有 `ContainerTask`、`StationTask` 與工作站類其餘 11 個任務、`EntityTask`、`OwnershipTracker` 的確認、`Moves.useOn`/`hit` 的其他呼叫端
+  - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有 `OwnershipTracker` 的確認、`Moves.useOn`/`hit` 的其他呼叫端
   - **現況**
-    - 底座已在，`CraftTask` 已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`，目前有放方塊 `PlaceBlock`、開容器 `OpenBlockMenu`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限，`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。
-    - 工作站類其餘 11 個任務與 `StationTask` 仍繼承 `ContainerTask`(10 個可覆寫方法)或自寫階段，各有一份等結果格、等取出的 tick 計數，數字略有不同。
-    - 其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：階段列舉 32、手寫計時與重試欄位 118、任務的暫停與收尾覆寫 87)。
+    - 底座已在，工作站類 12 個任務與 `StationTask`(箱子、睡覺)都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限，`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。
+    - 共用的動作只有放方塊 `PlaceBlock` 與開容器 `OpenBlockMenu`；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 86、階段列舉 21、手寫計時與重試欄位 106、任務的暫停與收尾覆寫 77)。
     - `PlaceBlock` 以客戶端看到的方塊狀態當確認；`OwnershipTracker.confirmPlacement` 才是伺服器的確認，8 個呼叫端各自等它的結果。ActionLog 的確認時序仍由各任務自己寫。
+    - `TradeTask` 開交易畫面、等交易清單用的是自己的 tick 計數(數字與 `OpenMenu` 相同)，因為 `OpenMenu` 只認方塊。
   - **待辦**
-    1. 工作站類其餘 11 個任務與 `StationTask` 改用步驟，改完刪掉 `ContainerTask`。
-    2. 補齊動作：挖方塊、對方塊使用、對實體使用、攻擊、用物品、丟物品；放方塊改用 `OwnershipTracker` 的伺服器確認並收掉 8 個呼叫端；ActionLog 的確認時序由 `Action` 統一記錄。
-    3. 其他領域的任務改用步驟(`EntityTask` 與採集、建造、移動各域)，失敗一律以 `Outcome` 往上報；任務只決定失敗後換下一個目標還是結束。
-  - **完成條件** 工作站類任務沒有自己的計時欄位、階段內重試與 `onShiftTimers`；相關遊戲測試通過。
+    1. 補齊動作：挖方塊、對方塊使用、對實體使用(含開村民交易畫面)、攻擊、用物品、丟物品；放方塊改用 `OwnershipTracker` 的伺服器確認並收掉 8 個呼叫端；ActionLog 的確認時序由 `Action` 統一記錄。
+  - **完成條件** 任務會做的每一種出手都有對應的動作，確認時序只寫在 `Action`；其他領域的任務改用這些動作與步驟屬於 R98。
 
 - [ ] **R96. 身體控制**
   - **位置** `Moves` 的視角與按鍵、`UseKey`、`Inv` 的選物與換手、`Control`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`、各處的放開與清理呼叫

@@ -97,7 +97,7 @@ flowchart TD
 ## 5. 交接與給 AI 的指示
 
 - **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路並經 `Moves.releaseMovement` 釋放原版移動鍵，再交回任務。任務讓出控制時使用相同的移動鍵清理；使用者接手由 `Control` 釋放全部按鍵。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
-- **被打斷的任務怎麼接**：用步驟寫成的任務(`Task.flow`)在反射接手時放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走；做到哪裡記在任務的欄位上，步驟自己數 tick，暫停時不前進。其餘任務各自覆寫 `onSuspend`、`onResume` 與 `onShiftTimers`。
+- **被打斷的任務怎麼接**：用步驟寫成的任務(`Task.flow`)在反射接手時放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走；做到哪裡記在任務的欄位上，步驟自己數 tick，暫停時不前進。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。其餘任務各自覆寫 `onSuspend`、`onResume` 與 `onShiftTimers`。
 - **卡住與無進展**：由 `core/StuckPolicy` 統一判定「離目標未變近且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍或原地繞圈/折返」；先由 `unstuck` 脫困，連續失敗即取消任務(門檻與次數見 [SPEC.md](SPEC.md) §8)。
 - **Baritone 設定與視角**：任務需要的 Baritone 選項透過 `Task.adjustBaritone` 宣告，由 `Bari` 統一套用並在暫停或結束時還原；自衛、撤退反射只用走的，由 `Bari` 依 `Reflexes.Kind.walksOnly` 關掉放與挖。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下 Baritone 走路再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
 - **指示一致性**：遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明(`Tools`)與事件 hint 四處口徑一致，規矩只用同一份措辭。

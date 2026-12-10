@@ -38,11 +38,11 @@ public final class TradeTask extends EntityTask {
 
 	private enum Step {SELECT, WAIT_RESULT, AFTER_TAKE}
 
-	/** 交易畫面開了以後至少等這麼多 tick 才讀交易清單(同 ContainerTask：開畫面封包早於內容封包，DEV_RULES §2)。 */
+	/** 交易畫面開了以後至少等這麼多 tick 才讀交易清單(同 {@code OpenMenu} 等容器內容：開畫面封包早於內容封包，DEV_RULES §2)。 */
 	private static final int SYNC_MIN_TICKS = 3;
-	/** 交易清單({@code ClientboundMerchantOffersPacket})最多等 2 秒(同 ContainerTask 的同步上限)。 */
+	/** 交易清單({@code ClientboundMerchantOffersPacket})最多等 2 秒(同 {@code Confirm.MENU_CONTENT})。 */
 	private static final int SYNC_MAX_TICKS = 40;
-	/** 每隔這麼多 tick 再按一次右鍵、最多等這麼久(同 ContainerTask 開容器)。 */
+	/** 每隔這麼多 tick 再按一次右鍵、最多等這麼久(同 {@code OpenMenu} 開容器：每次等 {@code Confirm.MENU_OPENED}、最多按 3 次)。 */
 	private static final int OPEN_RETRY_TICKS = 20;
 	private static final int OPEN_MAX_TICKS = 60;
 	/** 選交易後至少等這麼多 tick 才拿產物：伺服器搬付款、算產物再同步回來要來回一趟(同鍛造台、鐵砧)。 */

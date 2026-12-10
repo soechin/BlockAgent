@@ -19,19 +19,23 @@ public final class PlaceBlock extends Action {
 	private final Predicate<ItemStack> item;
 	private final Predicate<BlockState> placed;
 	private final ErrorCode failCode;
-	private final String what;
+	private final String missingReason;
+	private final String failedReason;
 
 	/**
-	 * @param failCode 放不成時回報的錯誤碼(被規矩擋下時照規矩的錯誤碼回報)
-	 * @param what     方塊的英文名稱，寫進失敗原因
+	 * @param failCode      放不成時回報的錯誤碼(被規矩擋下時照規矩的錯誤碼回報)
+	 * @param missingReason 背包裡沒有這種方塊時的失敗原因
+	 * @param failedReason  送出後方塊沒出現時的失敗原因
 	 */
-	public PlaceBlock(RuleGuard guard, BlockPos spot, Predicate<ItemStack> item, Predicate<BlockState> placed, ErrorCode failCode, String what) {
+	public PlaceBlock(RuleGuard guard, BlockPos spot, Predicate<ItemStack> item, Predicate<BlockState> placed,
+					  ErrorCode failCode, String missingReason, String failedReason) {
 		this.guard = guard;
 		this.spot = spot.immutable();
 		this.item = item;
 		this.placed = placed;
 		this.failCode = failCode;
-		this.what = what;
+		this.missingReason = missingReason;
+		this.failedReason = failedReason;
 	}
 
 	@Override
@@ -48,7 +52,7 @@ public final class PlaceBlock extends Action {
 	protected Outcome check(Minecraft mc) {
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
-		if (!Inv.selectInHand(mc, item)) return Outcome.unmet(failCode, "no " + what + " in inventory");
+		if (!Inv.selectInHand(mc, item)) return Outcome.unmet(failCode, missingReason);
 		return Outcome.OK;
 	}
 
@@ -65,8 +69,7 @@ public final class PlaceBlock extends Action {
 	@Override
 	protected Outcome expired(Minecraft mc) {
 		RuleGuard.Verdict v = guard.blockedWithin(waitedTicks());
-		String reason = "could not place the " + what;
-		if (v != null) return Outcome.refused(v.code(), reason + "; blocked by a rule: " + v.reason());
-		return Outcome.timeout(failCode, reason);
+		if (v != null) return Outcome.refused(v.code(), failedReason + "; blocked by a rule: " + v.reason());
+		return Outcome.timeout(failCode, failedReason);
 	}
 }

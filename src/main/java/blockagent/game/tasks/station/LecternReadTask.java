@@ -1,8 +1,11 @@
 package blockagent.game.tasks.station;
 
 
-import blockagent.game.tasks.ContainerTask;
-import blockagent.game.act.MenuOps;
+import blockagent.core.result.Outcome;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.tasks.Task;
 import blockagent.core.ActionLogSummary;
 import blockagent.core.items.BookReader;
 import blockagent.game.Agent;
@@ -11,14 +14,13 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.LecternMenu;
 import net.minecraft.world.item.ItemStack;
 
 /**
  * 讀取書台上的書(docs/SPEC.md S3.2a)：開啟 {@link LecternMenu} 等同步後讀出內容並立刻關閉。
  */
-public final class LecternReadTask extends ContainerTask {
+public final class LecternReadTask extends Task {
 	private final BlockPos pos;
 	private String bookResult;
 	private String bookLogResult;
@@ -40,45 +42,26 @@ public final class LecternReadTask extends ContainerTask {
 	}
 
 	@Override
-	protected void start(Minecraft mc) {
-		beginContainer(mc, pos);
+	protected Step flow(Minecraft mc) {
+		OpenMenu lectern = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof LecternMenu)
+			.ready(menu -> !((LecternMenu) menu).getBook().isEmpty())
+			.failing("could not open the lectern at " + Fmt.pos(pos));
+		return Steps.seq(lectern.walkAndOpen(), lectern.whileOpen(this::read));
 	}
 
-	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof LecternMenu;
-	}
-
-	@Override
-	protected boolean isMenuDataReady(AbstractContainerMenu menu) {
-		return menu instanceof LecternMenu lm && !lm.getBook().isEmpty();
-	}
-
-	@Override
-	protected String openTimeoutReason() {
-		return "could not open the lectern at " + Fmt.pos(pos);
-	}
-
-	@Override
-	protected void work(Minecraft mc) {
-		LecternMenu lm = (LecternMenu) mc.player.containerMenu;
-		ItemStack book = lm.getBook();
-		if (book.isEmpty()) {
-			MenuOps.close(mc);
-			markOpenedContainer(false);
-			fail(ErrorCode.NOT_FOUND, "lectern has no book at " + Fmt.pos(pos));
-			return;
-		}
+	private Outcome read(Minecraft mc) {
+		ItemStack book = ((LecternMenu) mc.player.containerMenu).getBook();
+		if (book.isEmpty()) return Outcome.unmet(ErrorCode.NOT_FOUND, "lectern has no book at " + Fmt.pos(pos));
 		BookReader.BookView view = Fmt.readBook(book, 1);
 		String itemId = blockagent.game.Inv.id(book);
 		bookResult = Kv.of().put("item", itemId).add(Fmt.bookKv(view)).toString();
 		bookLogResult = ActionLogSummary.bookSummary(itemId, view);
-		finishContainer();
+		return Outcome.OK;
 	}
 
 	@Override
-	protected void onClosed(Minecraft mc) {
-		done(bookResult == null ? "" : bookResult);
+	protected String result(Minecraft mc) {
+		return bookResult == null ? "" : bookResult;
 	}
 
 	@Override

@@ -24,7 +24,7 @@
   "game/tasks -\u003e game/reflex": 1,
   "game/tasks -\u003e game/tasks/build": 1,
   "game/tasks -\u003e mcp": 1,
-  "game/tasks -\u003e 進入點": 5,
+  "game/tasks -\u003e 進入點": 4,
   "game/tasks/build -\u003e game/build": 9,
   "game/tasks/build -\u003e game/tools": 3,
   "game/tasks/build -\u003e 進入點": 9,

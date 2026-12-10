@@ -8,6 +8,9 @@ public interface StepHost {
 	/** 開始走到能搆到 {@code pos} 的地方。 */
 	void walkNextTo(BlockPos pos);
 
+	/** 開始走到站在 {@code feet} 這一格上。 */
+	void walkOnto(BlockPos feet);
+
 	void haltWalk();
 
 	/** 尋路是否還在進行。 */

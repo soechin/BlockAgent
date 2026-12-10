@@ -1,6 +1,11 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Action;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
 import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
@@ -28,16 +33,13 @@ import java.util.Optional;
  * 沒有書名就只換頁面({@code updateBookContents})。伺服器不要求畫面開著，所以直接送封包，跟畫面送的一樣。
  */
 public final class WriteBookTask extends Task {
-	/** 送出後等伺服器把書同步回來的上限(來回一趟；多人伺服器延遲 2 秒內都等得到，經驗值)。 */
-	private static final int CONFIRM_TICKS = 40;
-
 	private final List<String> pages;
 	private final String title;
 	private final int addedChars;
 	/** 要寫的那本書在背包的索引(含副手 40)。 */
 	private final int bookIdx;
+	/** 送出時書所在的格子(快捷列索引或副手 40)；還沒送出是 -1。 */
 	private int slot = -1;
-	private int wait;
 
 	private WriteBookTask(Agent agent, int bookIdx, List<String> pages, String title, int addedChars) {
 		super(agent, "write_book");
@@ -119,12 +121,34 @@ public final class WriteBookTask extends Task {
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		var p = mc.player;
-		if (slot < 0) {
+	protected Step flow(Minecraft mc) {
+		return Steps.perform(new Edit());
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		ItemStack s = Inv.stackAt(mc.player, slot);
+		return Kv.of().put("item", Inv.id(s)).put("pages", pages.size()).put("chars", addedChars).putIf(title != null, "signed", true)
+			.putIf(title != null, "author", mc.player.getPlainTextName()).toString();
+	}
+
+	/** 把書拿到手上、送出跟原版書本畫面按完成或署名一樣的封包，等伺服器把書同步回來。 */
+	private final class Edit extends Action {
+		@Override
+		protected Confirm confirmation() {
+			return Confirm.TEXT_SAVED;
+		}
+
+		@Override
+		protected boolean alreadyDone(Minecraft mc) {
+			return slot >= 0 && confirmed(Inv.stackAt(mc.player, slot));
+		}
+
+		@Override
+		protected Outcome check(Minecraft mc) {
+			var p = mc.player;
 			if (!Inv.stackAt(p, bookIdx).is(Items.WRITABLE_BOOK)) {
-				fail(ErrorCode.MISSING_MATERIALS, "the writable_book is no longer in that slot", "retry");
-				return;
+				return Outcome.lost(ErrorCode.MISSING_MATERIALS, "the writable_book is no longer in that slot").hint("retry");
 			}
 			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 			if (bookIdx == Inv.OFFHAND_SLOT) {
@@ -132,21 +156,26 @@ public final class WriteBookTask extends Task {
 			} else if (Inv.selectSlotInHand(mc, bookIdx) && p.getMainHandItem().is(Items.WRITABLE_BOOK)) {
 				slot = p.getInventory().getSelectedSlot();
 			} else {
-				fail(ErrorCode.MISSING_MATERIALS, "could not take the writable_book into the hotbar");
-				return;
+				return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not take the writable_book into the hotbar");
 			}
-			// 跟原版書本畫面按完成/署名一樣的封包
+			return Outcome.OK;
+		}
+
+		@Override
+		protected void send(Minecraft mc) {
 			mc.getConnection().send(new ServerboundEditBookPacket(slot, pages, Optional.ofNullable(title)));
 			markProgress();
-			return;
 		}
-		ItemStack s = Inv.stackAt(p, slot);
-		if (confirmed(s)) {
-			done(Kv.of().put("item", Inv.id(s)).put("pages", pages.size()).put("chars", addedChars).putIf(title != null, "signed", true)
-				.putIf(title != null, "author", p.getPlainTextName()).toString());
-			return;
+
+		@Override
+		protected Outcome confirm(Minecraft mc) {
+			return alreadyDone(mc) ? Outcome.OK : Outcome.PENDING;
 		}
-		if (++wait > CONFIRM_TICKS) fail(ErrorCode.TIMEOUT, "the server did not confirm the book", "check the book with use_item");
+
+		@Override
+		protected Outcome expired(Minecraft mc) {
+			return Outcome.timeout(ErrorCode.TIMEOUT, "the server did not confirm the book").hint("check the book with use_item");
+		}
 	}
 
 	/** 伺服器同步回來的書：署名的要變成成書，沒署名的頁面要跟送出的一樣。 */

@@ -1,12 +1,17 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Action;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -39,7 +44,6 @@ import java.util.List;
  * ({@code SignBlockEntity.updateSignText})。手上拿染料、墨囊或蜂巢時原版會改用它們塗告示牌，所以先換掉。
  */
 public final class WriteSignTask extends Task {
-	private enum Phase {WALK, OPEN, EDIT, CONFIRM}
 
 	/** 找站位時，水平往外找幾格(伸手距離 4.5 格，3 格內一定碰得到告示牌)。 */
 	private static final int STAND_RADIUS = 3;
@@ -47,19 +51,14 @@ public final class WriteSignTask extends Task {
 	private static final double SIDE_MARGIN = 0.5;
 	/** 站位要離伸手距離留這麼多：Baritone 停下來的位置跟格子中心可能差半格(經驗值)。 */
 	private static final double REACH_MARGIN = 0.5;
-	/** 走到站位的等待上限：Baritone 停下來超過 2 秒還沒到就放棄(同容器任務走路)。 */
-	private static final int WALK_IDLE_TICKS = 40;
-	/** 右鍵後等編輯畫面打開：伺服器收到右鍵、送回開啟畫面要來回一趟，1 秒內沒開就當打不開(經驗值，同容器開啟)。 */
-	private static final int OPEN_TICKS = 20;
-	/** 送出文字後等伺服器同步回方塊實體的上限(來回一趟；多人伺服器延遲 2 秒內都等得到，經驗值)。 */
-	private static final int CONFIRM_TICKS = 40;
-
 	private final BlockPos pos;
 	private final SignTextSlot side;
 	private final List<String> lines;
 	private final boolean wrapped;
-	private Phase phase;
-	private int wait;
+	/** 做到哪裡(給 AI 看的進度)：start、walk、open、edit、confirm。 */
+	private String phase = "start";
+	/** 文字已經送出，接下來只等伺服器同步回來。 */
+	private boolean sent;
 	/** 打開的是另一面、重新找站位的次數。 */
 	private int wrongSide;
 
@@ -118,135 +117,119 @@ public final class WriteSignTask extends Task {
 
 	@Override
 	public String progress() {
-		return Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side)).put("phase", phase == null ? "start" : phase.name().toLowerCase())
+		return Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side)).put("phase", phase)
 			.toString();
 	}
 
 	@Override
-	public boolean moves() {
-		return phase == Phase.WALK;
+	protected void start(Minecraft mc) {
+		if (editorFor(mc) == null) closeSignEditor(mc);
 	}
 
 	@Override
-	protected void start(Minecraft mc) {
-		if (editorFor(mc) != null) {
-			phase = Phase.EDIT;
-			return;
-		}
-		closeSignEditor(mc);
-		beginApproach(mc);
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(
+			Steps.guard(this::signStands, Steps.loop(this::nextTry)),
+			Wait.until(this::written).atMost(Confirm.TEXT_SAVED.ticks())
+				.orFail(_ -> Outcome.timeout(ErrorCode.TIMEOUT, "the server did not confirm the new text").hint("inspect_area at the sign to check")));
 	}
 
-	private void beginApproach(Minecraft mc) {
-		wait = 0;
-		if (canWriteFromHere(mc)) {
-			phase = Phase.OPEN;
-			return;
-		}
+	@Override
+	protected String result(Minecraft mc) {
+		return Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side)).put("lines", new WritingLayout.SignLines(lines, wrapped).used())
+			.putIf(wrapped, "wrapped", true).toString();
+	}
+
+	private Outcome signStands(Minecraft mc) {
+		return mc.level.getBlockEntity(pos) instanceof SignBlockEntity ? Outcome.OK : Outcome.lost(ErrorCode.NOT_FOUND, "the sign is gone");
+	}
+
+	/** 試一輪：走到要寫的那一面、按開編輯畫面、填字送出。開到另一面或畫面又被關掉就再來一輪；文字送出後回傳 null。 */
+	private Step nextTry() {
+		if (sent) return null;
+		return Steps.seq(Steps.defer(this::approach), Steps.perform(new OpenEditor()), this::edit);
+	}
+
+	private Step approach() {
+		Minecraft mc = Minecraft.getInstance();
+		if (editorFor(mc) != null || canWriteFromHere(mc)) return null;
 		BlockPos stand = findStand(mc);
 		if (stand == null) {
-			fail(ErrorCode.PATH_BLOCKED, "no spot to stand on the " + sideName(side) + " side of the sign",
-				"clear a standing spot in front of that side");
-			return;
+			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "no spot to stand on the " + sideName(side) + " side of the sign")
+				.hint("clear a standing spot in front of that side"));
 		}
-		phase = Phase.WALK;
-		resetApproach();
-		path(new GoalBlock(stand));
+		phase = "walk";
+		return WalkTo.onto(this, stand, this::canWriteFromHere,
+			_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not reach the " + sideName(side) + " side of the sign"));
 	}
 
-	@Override
-	protected void tick(Minecraft mc) {
-		SignBlockEntity sign = mc.level.getBlockEntity(pos) instanceof SignBlockEntity s ? s : null;
-		if (sign == null && phase != Phase.CONFIRM) {
-			fail(ErrorCode.NOT_FOUND, "the sign is gone");
-			return;
+	/** 空手對告示牌按右鍵，等這一面的編輯畫面打開。開到另一面就關掉，讓下一輪換個明顯在這一面的站位。 */
+	private final class OpenEditor extends Action {
+		private RuleGuard.Verdict blocked;
+
+		@Override
+		protected Confirm confirmation() {
+			return Confirm.MENU_OPENED;
 		}
-		switch (phase) {
-			case WALK -> {
-				if (canWriteFromHere(mc)) {
-					Bari.stopAll();
-					phase = Phase.OPEN;
-					wait = 0;
-					return;
-				}
-				trackApproach(mc, pos);
-				if (!Bari.busy() && wait++ > WALK_IDLE_TICKS) {
-					fail(ErrorCode.PATH_BLOCKED, "could not reach the " + sideName(side) + " side of the sign");
-				}
-			}
-			case OPEN -> {
-				if (editorFor(mc) != null) {
-					phase = Phase.EDIT;
-					return;
-				}
-				if (mc.gui.screen() instanceof AbstractSignEditScreen other) {
-					// 打開的是另一面(站位剛好在邊界上，伺服器看到的位置跟自己差一點)：關掉重新找一次站位
-					other.onClose();
-					if (wrongSide++ > 0) {
-						fail(ErrorCode.PATH_BLOCKED, "the sign keeps opening its other side from here",
-							"stand clearly on the " + sideName(side) + " side and retry");
-						return;
-					}
-					Bari.stopAll();
-					BlockPos stand = findStand(mc);
-					if (stand == null) {
-						fail(ErrorCode.PATH_BLOCKED, "no spot to stand on the " + sideName(side) + " side of the sign");
-						return;
-					}
-					phase = Phase.WALK;
-					wait = 0;
-					resetApproach();
-					path(new GoalBlock(stand));
-					return;
-				}
-				if (wait == 0) {
-					if (!emptyHand(mc)) {
-						fail(ErrorCode.INVALID_ARGUMENT, "could not free the main hand (dye, ink sac or honeycomb would be applied instead)",
-							"put those items away from the hotbar and retry");
-						return;
-					}
-					long mark = agent.guard.blockMark();
-					Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
-					var blocked = agent.guard.blockedAfter(mark);
-					if (blocked != null) {
-						fail(blocked.code(), blocked.reason(), blocked.hint());
-						return;
-					}
-				}
-				if (++wait > OPEN_TICKS) {
-					fail(ErrorCode.INVALID_ARGUMENT, "the sign did not open for editing",
-						"it may be waxed, or someone else is editing it");
-				}
-			}
-			case EDIT -> {
-				AbstractSignEditScreen editor = editorFor(mc);
-				if (editor == null) {
-					beginApproach(mc);
-					return;
-				}
-				String[] messages = ((SignEditScreenAccessor) editor).blockagent$messages();
-				for (int i = 0; i < messages.length && i < lines.size(); i++) messages[i] = lines.get(i);
-				// 跟按「完成」一樣：關畫面時原版把 messages 送成 ServerboundSignUpdatePacket
-				editor.onClose();
-				markProgress();
-				phase = Phase.CONFIRM;
-				wait = 0;
-			}
-			case CONFIRM -> {
-				if (sign != null && written(sign)) {
-					done(Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side)).put("lines", new WritingLayout.SignLines(lines, wrapped).used())
-						.putIf(wrapped, "wrapped", true).toString());
-					return;
-				}
-				if (++wait > CONFIRM_TICKS) {
-					fail(ErrorCode.TIMEOUT, "the server did not confirm the new text", "inspect_area at the sign to check");
-				}
-			}
+
+		@Override
+		protected boolean alreadyDone(Minecraft mc) {
+			return editorFor(mc) != null;
 		}
+
+		@Override
+		protected Outcome check(Minecraft mc) {
+			phase = "open";
+			if (emptyHand(mc)) return Outcome.OK;
+			return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "could not free the main hand (dye, ink sac or honeycomb would be applied instead)")
+				.hint("put those items away from the hotbar and retry");
+		}
+
+		@Override
+		protected void send(Minecraft mc) {
+			long mark = agent.guard.blockMark();
+			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
+			blocked = agent.guard.blockedAfter(mark);
+		}
+
+		@Override
+		protected Outcome confirm(Minecraft mc) {
+			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
+			if (editorFor(mc) != null) return Outcome.OK;
+			if (!(mc.gui.screen() instanceof AbstractSignEditScreen other)) return Outcome.PENDING;
+			// 打開的是另一面(站位剛好在邊界上，伺服器看到的位置跟自己差一點)
+			other.onClose();
+			if (wrongSide++ > 0) {
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "the sign keeps opening its other side from here")
+					.hint("stand clearly on the " + sideName(side) + " side and retry");
+			}
+			return Outcome.OK;
+		}
+
+		@Override
+		protected Outcome expired(Minecraft mc) {
+			return Outcome.timeout(ErrorCode.INVALID_ARGUMENT, "the sign did not open for editing")
+				.hint("it may be waxed, or someone else is editing it");
+		}
+	}
+
+	/** 把文字填進編輯畫面並關掉它(跟按「完成」一樣：關畫面時原版把 messages 送成 ServerboundSignUpdatePacket)。畫面不在就留給下一輪。 */
+	private Outcome edit(Minecraft mc) {
+		AbstractSignEditScreen editor = editorFor(mc);
+		if (editor == null) return Outcome.OK;
+		phase = "edit";
+		String[] messages = ((SignEditScreenAccessor) editor).blockagent$messages();
+		for (int i = 0; i < messages.length && i < lines.size(); i++) messages[i] = lines.get(i);
+		editor.onClose();
+		markProgress();
+		sent = true;
+		phase = "confirm";
+		return Outcome.OK;
 	}
 
 	/** 伺服器同步回來的那一面跟要寫的一樣(伺服器會去掉格式碼，排版前已經先去掉)。 */
-	private boolean written(SignBlockEntity sign) {
+	private boolean written(Minecraft mc) {
+		if (!(mc.level.getBlockEntity(pos) instanceof SignBlockEntity sign)) return false;
 		var msgs = sign.getText(side).getMessages(false);
 		for (int i = 0; i < lines.size() && i < msgs.size(); i++) {
 			if (!msgs.get(i).getString().equals(lines.get(i))) return false;
@@ -320,15 +303,8 @@ public final class WriteSignTask extends Task {
 	}
 
 	@Override
-	protected void onStop(Minecraft mc) {
-		Bari.stopAll();
+	protected void tidy(Minecraft mc) {
 		if (editorFor(mc) != null) mc.gui.screen().onClose();
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (phase == Phase.CONFIRM) return;
-		beginApproach(mc);
 	}
 
 	@Override

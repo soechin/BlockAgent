@@ -18,12 +18,19 @@ class WalkToTest {
 
 	private static final class FakeHost implements StepHost {
 		int started;
+		int startedOnto;
 		int halted;
 		boolean active;
 
 		@Override
 		public void walkNextTo(BlockPos pos) {
 			started++;
+			active = true;
+		}
+
+		@Override
+		public void walkOnto(BlockPos feet) {
+			startedOnto++;
 			active = true;
 		}
 
@@ -73,6 +80,17 @@ class WalkToTest {
 		assertEquals(1, host.started);
 		assertEquals(1, host.halted);
 		assertFalse(walk.moving());
+	}
+
+	@Test
+	void ontoWalksToStandOnThatBlock() {
+		FakeHost host = new FakeHost();
+		WalkTo walk = WalkTo.onto(host, TARGET, _ -> false, _ -> UNREACHABLE);
+
+		assertTrue(walk.tick(null).pending());
+
+		assertEquals(1, host.startedOnto, "站位是挑過的，要走到那一格上而不是旁邊");
+		assertEquals(0, host.started);
 	}
 
 	@Test

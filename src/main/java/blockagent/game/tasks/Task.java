@@ -5,6 +5,7 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
+import blockagent.game.act.MenuOps;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
@@ -55,6 +56,8 @@ public abstract class Task implements StepHost {
 	private baritone.api.pathing.goals.Goal lastGoal;
 	/** 用步驟寫成的任務的整個流程({@link #flow})；直接覆寫 {@link #tick} 的任務沒有。 */
 	private Step steps;
+	/** 步驟都做完了，下一個 tick 回報結果。 */
+	private boolean flowFinished;
 
 	protected Task(Agent agent, String name) {
 		this.agent = agent;
@@ -125,16 +128,31 @@ public abstract class Task implements StepHost {
 		return "";
 	}
 
-	/** {@link #flow} 的步驟被放棄後收拾畫面上的東西(歸還游標、關掉自己開的容器)。 */
+	/** {@link #flow} 的步驟被放棄後收拾畫面上的東西；預設關掉自己開的容器，游標或格子裡留著東西的任務覆寫它先歸還。 */
 	protected void tidy(Minecraft mc) {
+		closeOwnMenu(mc);
+	}
+
+	/** 關掉這個任務自己開的容器畫面(使用者開的不動)。 */
+	protected final void closeOwnMenu(Minecraft mc) {
+		if (openedContainer) MenuOps.close(mc);
+		openedContainer = false;
 	}
 
 	protected void tick(Minecraft mc) {
+		if (flowFinished) {
+			done(result(mc));
+			return;
+		}
 		if (steps == null) steps = flow(mc);
 		Outcome o = steps.tick(mc);
 		if (o.pending()) return;
-		if (o.ok()) done(result(mc));
-		else fail(o);
+		if (o.failed()) {
+			fail(o);
+			return;
+		}
+		// 最後一步的點擊要到這個 tick 結束才送往伺服器；晚一個 tick 回報並關畫面，AI 收到結果時伺服器已經收到這些點擊
+		flowFinished = true;
 	}
 
 	/** 被取消或被反射打斷時：停下 Baritone、關掉容器等。 */
@@ -162,6 +180,11 @@ public abstract class Task implements StepHost {
 	@Override
 	public final void walkNextTo(BlockPos pos) {
 		path(new baritone.api.pathing.goals.GoalGetToBlock(pos));
+	}
+
+	@Override
+	public final void walkOnto(BlockPos feet) {
+		path(new baritone.api.pathing.goals.GoalBlock(feet));
 	}
 
 	@Override

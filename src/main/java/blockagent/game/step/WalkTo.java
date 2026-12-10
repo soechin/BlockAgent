@@ -16,19 +16,32 @@ public final class WalkTo implements Step {
 	private final BlockPos target;
 	private final Predicate<Minecraft> arrived;
 	private final Function<Minecraft, Outcome> unreachable;
+	private final boolean onto;
 	private Predicate<Minecraft> giveUp = _ -> false;
 	private boolean walking;
 	private int idleTicks;
 
 	/**
+	 * 走到 {@code target} 旁邊。
+	 *
 	 * @param arrived     到了沒(通常是搆得到而且看得到)
 	 * @param unreachable 到不了時的結果
 	 */
 	public WalkTo(StepHost host, BlockPos target, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
+		this(host, target, false, arrived, unreachable);
+	}
+
+	private WalkTo(StepHost host, BlockPos target, boolean onto, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
 		this.host = host;
 		this.target = target.immutable();
+		this.onto = onto;
 		this.arrived = arrived;
 		this.unreachable = unreachable;
+	}
+
+	/** 走到站在 {@code feet} 這一格上(站位是挑過的，例如告示牌的某一面)。 */
+	public static WalkTo onto(StepHost host, BlockPos feet, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
+		return new WalkTo(host, feet, true, arrived, unreachable);
 	}
 
 	/** 還沒到而 {@code condition} 成立時就不走了，當成這一步做完，由下一步決定怎麼辦(例如太危險改成就地放一個)。 */
@@ -47,7 +60,8 @@ public final class WalkTo implements Step {
 			walking = true;
 			idleTicks = 0;
 			host.resetApproach();
-			host.walkNextTo(target);
+			if (onto) host.walkOnto(target);
+			else host.walkNextTo(target);
 			return Outcome.PENDING;
 		}
 		host.trackApproach(mc, target);

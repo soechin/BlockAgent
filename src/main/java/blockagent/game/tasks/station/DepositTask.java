@@ -1,15 +1,19 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.tasks.ContainerTask;
+import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.game.act.Moves;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.StashPlan;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -41,9 +45,12 @@ import java.util.Set;
 /**
  * 背包一次分類存進附近的箱子(deposit)：先逐箱打開讀內容，用 {@link StashPlan} 分配，再逐箱放進去；
  * 放完還有剩就依最新內容再分配一輪。隨身物品(工具、武器、護甲、食物、火把…)預設不存，副手與護甲欄不動，
- * 箱子裡原有的東西一律不拿出來。開關容器沿用 {@link ContainerTask} 的 OPEN → SYNC 流程，開不了或到不了的箱子跳過。
+ * 箱子裡原有的東西一律不拿出來。開不了或到不了的箱子跳過。
  */
-public final class DepositTask extends ContainerTask {
+public final class DepositTask extends Task {
+	/** 關上一個箱子後隔幾個 tick 再去開下一個：讓伺服器先收到關閉，下一次右鍵才不會被當成還開著畫面(1 tick 即足夠)。 */
+	private static final int BETWEEN_CHESTS_TICKS = 1;
+
 	/** 預設找多遠的箱子(格)：與 craft 找自己工作台同半徑，一般據點的倉庫在這範圍內(經驗值)。 */
 	public static final int DEFAULT_RADIUS = 16;
 	/** 最遠找多遠：與 enchant、anvil 找工作站的上限相同(經驗值)。 */
@@ -70,8 +77,6 @@ public final class DepositTask extends ContainerTask {
 	public record Found(List<BlockPos> usable, Map<BlockPos, String> skipped) {
 	}
 
-	private enum Stage {SCAN, STORE}
-
 	private final List<BlockPos> chests;
 	private final boolean others;
 	private final List<Keep> keeps;
@@ -82,11 +87,14 @@ public final class DepositTask extends ContainerTask {
 	private final Map<String, Integer> stored = new LinkedHashMap<>();
 	private final Deque<BlockPos> queue = new ArrayDeque<>();
 	private Map<BlockPos, Map<StashPlan.StackKey, Integer>> assigned = Map.of();
-	private Stage stage = Stage.SCAN;
+	/** false 是在逐箱讀內容，true 是在照分配放進去。 */
+	private boolean storing;
 	private int round;
 	private int visited;
 	private int planned;
+	/** 正在處理的箱子；處理完(或跳過)就清掉，被打斷後回來接著處理同一個。 */
 	private BlockPos current;
+	private String summaryText;
 
 	public DepositTask(Agent agent, Found found, List<Keep> keeps, List<Force> forces, boolean others) {
 		super(agent, "deposit");
@@ -105,7 +113,7 @@ public final class DepositTask extends ContainerTask {
 	@Override
 	public String progress() {
 		Kv kv = Kv.of();
-		if (running()) kv.put("stage", stage.name().toLowerCase(java.util.Locale.ROOT)).put("visits", visited + "/" + totalVisits());
+		if (running()) kv.put("stage", storing ? "store" : "scan").put("visits", visited + "/" + totalVisits());
 		return kv.put("stored", Kv.counts(stored)).toString();
 	}
 
@@ -121,67 +129,65 @@ public final class DepositTask extends ContainerTask {
 	@Override
 	protected void start(Minecraft mc) {
 		queue.addAll(chests);
-		containerPhase = ContainerPhase.CUSTOM;
 	}
 
 	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof ChestMenu;
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(Steps.loop(this::nextVisit), this::finish);
 	}
 
 	@Override
-	protected void openContainerBlock(Minecraft mc) {
-		if (!validateContainer(mc)) return;
-		Inv.selectInHand(mc, ItemStack::isEmpty);
-		super.openContainerBlock(mc);
+	protected String result(Minecraft mc) {
+		return summaryText;
 	}
 
-	@Override
-	protected String openTimeoutReason() {
-		return "chest screen did not open at " + Fmt.pos(containerPos);
-	}
-
-	@Override
-	protected void tickCustom(Minecraft mc) {
-		if (queue.isEmpty()) {
-			current = null;
-			advance(mc);
-			return;
+	/** 下一個要開的箱子；這一輪的都開過了就分配下一輪，沒得分配了回傳 null。 */
+	private Step nextVisit() {
+		Minecraft mc = Minecraft.getInstance();
+		if (current == null) {
+			if (queue.isEmpty() && !planNextRound(mc)) return null;
+			current = queue.poll();
 		}
-		current = queue.poll();
-		if (validateContainer(mc)) beginContainer(mc, current);
+		BlockPos pos = current;
+		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu).emptyHanded()
+			.failing("chest screen did not open at " + Fmt.pos(pos))
+			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "unreachable"))
+			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "chest screen was closed at " + Fmt.pos(pos) + "; " + summary(mc))
+				.hint("call deposit again"));
+		Step visit = Steps.guard(this::stillUsable, Steps.seq(chest.walkAndOpen(), chest.whileOpen(this::work)));
+		return Steps.seq(Steps.mapFailure(visit, this::skipUnusable), Wait.until(_ -> true).atLeast(BETWEEN_CHESTS_TICKS));
 	}
 
-	private boolean validateContainer(Minecraft mc) {
+	/** 箱子還在、(只用自己的箱子時)還是自己的；走過去的路上隨時可能變。 */
+	private Outcome stillUsable(Minecraft mc) {
+		if (current == null) return Outcome.OK;
 		BlockState state = mc.level.getBlockState(current);
-		String reason = null;
-		if (!Stations.sortedStorage(state)) reason = "gone";
-		else if (!others && !ownsStorage(agent, mc.level, current, state)) reason = "ownership_changed";
-		if (reason == null) return true;
-		skip(reason);
-		closeAndCustom(mc);
-		return false;
+		if (!Stations.sortedStorage(state)) return Outcome.lost(ErrorCode.NOT_FOUND, "gone");
+		if (!others && !ownsStorage(agent, mc.level, current, state)) return Outcome.lost(ErrorCode.NOT_FOUND, "ownership_changed");
+		return Outcome.OK;
 	}
 
-	/** 掃完全部箱子就分配；存完一輪還有剩就再分配一輪，直到沒得放或到輪數上限。 */
-	private void advance(Minecraft mc) {
-		if (stage == Stage.SCAN) {
-			stage = Stage.STORE;
-		} else if (++round >= MAX_STORE_ROUNDS) {
-			finish(mc);
-			return;
-		}
+	/** 這個箱子用不了(不見了、到不了、開不了)就跳過換下一個；畫面中途被關掉則整個任務失敗。 */
+	private Outcome skipUnusable(Outcome failure) {
+		if (failure.kind() == Outcome.Kind.CHANGED) return failure;
+		boolean named = failure.kind() == Outcome.Kind.LOST || failure.code() == ErrorCode.PATH_BLOCKED;
+		skipped.put(current, named ? failure.reason() : "cannot_open");
+		views.remove(current);
+		visited++;
+		closeOwnMenu(Minecraft.getInstance());
+		current = null;
+		return Outcome.OK;
+	}
+
+	/** 掃完全部箱子就分配；存完一輪還有剩就再分配一輪，直到沒得放或到輪數上限。有排到箱子回傳 true。 */
+	private boolean planNextRound(Minecraft mc) {
+		if (!storing) storing = true;
+		else if (++round >= MAX_STORE_ROUNDS) return false;
 		List<StashPlan.Load> loads = loads(mc.player.getInventory());
-		if (loads.isEmpty() || views.isEmpty()) {
-			finish(mc);
-			return;
-		}
+		if (loads.isEmpty() || views.isEmpty()) return false;
 		List<BlockPos> order = new ArrayList<>(views.keySet());
 		StashPlan.Plan plan = StashPlan.plan(order.stream().map(views::get).toList(), loads);
-		if (plan.isEmpty()) {
-			finish(mc);
-			return;
-		}
+		if (plan.isEmpty()) return false;
 		Map<BlockPos, Map<StashPlan.StackKey, Integer>> next = new LinkedHashMap<>();
 		for (int i = 0; i < order.size(); i++) {
 			if (!plan.perChest().get(i).isEmpty()) next.put(order.get(i), plan.perChest().get(i));
@@ -189,48 +195,19 @@ public final class DepositTask extends ContainerTask {
 		assigned = next;
 		planned += next.size();
 		queue.addAll(next.keySet());
+		return true;
 	}
 
-	@Override
-	protected void work(Minecraft mc) {
-		if (!validateContainer(mc)) return;
+	/** 箱子開著：存放階段先把分到的放進去，再記下它現在的內容，關上。 */
+	private Outcome work(Minecraft mc) {
 		AbstractContainerMenu m = mc.player.containerMenu;
-		if (stage == Stage.STORE) store(mc, m, assigned.getOrDefault(current, Map.of()));
+		if (storing) store(mc, m, assigned.getOrDefault(current, Map.of()));
 		views.put(current, view(m));
 		visited++;
 		markProgress();
-		closeAndCustom(mc);
-	}
-
-	@Override
-	protected void onClosed(Minecraft mc) {
-		containerPhase = ContainerPhase.CUSTOM;
-	}
-
-	@Override
-	protected void onOpenFailed(Minecraft mc) {
-		skip("cannot_open");
-		closeAndCustom(mc);
-	}
-
-	@Override
-	protected void onWalkFailed(Minecraft mc) {
-		Bari.stopAll();
-		skip("unreachable");
-		closeAndCustom(mc);
-	}
-
-	@Override
-	protected void onMenuClosedUnexpectedly(Minecraft mc) {
-		fail(ErrorCode.INTERRUPTED, "chest screen was closed at " + Fmt.pos(current) + "; " + summary(mc),
-			"call deposit again");
-	}
-
-	/** 這個箱子不再用：之後的分配不會再排到它。 */
-	private void skip(String reason) {
-		skipped.put(current, reason);
-		views.remove(current);
-		visited++;
+		closeOwnMenu(mc);
+		current = null;
+		return Outcome.OK;
 	}
 
 	/** 把分到這個箱子的物品放進去：每格只動該存的數量，先補未滿的堆疊再用空格。 */
@@ -318,14 +295,13 @@ public final class DepositTask extends ContainerTask {
 		return new StashPlan.ChestView(counts, room, free);
 	}
 
-	private void finish(Minecraft mc) {
-		String text = summary(mc);
+	private Outcome finish(Minecraft mc) {
+		summaryText = summary(mc);
 		if (stored.isEmpty() && !loads(mc.player.getInventory()).isEmpty()) {
-			fail(ErrorCode.NO_STATION, "stored nothing; " + text,
-				"the chests are full or could not be opened: place another chest nearby, or drop junk");
-			return;
+			return Outcome.unmet(ErrorCode.NO_STATION, "stored nothing; " + summaryText)
+				.hint("the chests are full or could not be opened: place another chest nearby, or drop junk");
 		}
-		done(text);
+		return Outcome.OK;
 	}
 
 	/**

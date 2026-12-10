@@ -1,9 +1,15 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.tasks.ContainerTask;
+import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.WorkstationPolicy;
@@ -16,7 +22,6 @@ import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -27,10 +32,11 @@ import java.util.function.Predicate;
  * 鐵砧任務(docs/SPEC.md S4.2g)：支援 {@code preview} 與 {@code apply}(合併裝備、附魔書、修補材料與改名/命名牌)。
  * 處理完成時鐵砧 12% 機率降級或碎裂關閉介面的原版行為。
  */
-public final class AnvilTask extends ContainerTask {
+public final class AnvilTask extends Task {
 	public enum Mode {PREVIEW, APPLY}
 
-	private enum SubPhase {PUT, WAIT_RESULT, WAIT_TAKE}
+	/** 放好材料後至少等幾個 tick 才讀結果：改名的封包與花費是分開送的，太早讀會拿到改名前的花費。 */
+	private static final int RESULT_MIN_TICKS = 3;
 
 	private final Mode mode;
 	private final BlockPos pos;
@@ -41,14 +47,10 @@ public final class AnvilTask extends ContainerTask {
 	private final String rename;
 	private final Predicate<ItemStack> pullOffhandKeep;
 
-	private SubPhase subPhase = SubPhase.PUT;
-	private int subWait;
+	/** 已經從結果格取走的成品；空的表示還沒取(預覽不取)。 */
 	private ItemStack expectedResult = ItemStack.EMPTY;
 	private int appliedCost;
 	private String resultNote;
-	private ErrorCode pendingFailCode;
-	private String pendingFailReason;
-	private String pendingFailHint;
 
 	public AnvilTask(Agent agent, Mode mode, BlockPos pos, Item item, ItemMatcher matcher,
 					 Item secondItem, ItemMatcher secondMatcher, String rename,
@@ -81,147 +83,120 @@ public final class AnvilTask extends ContainerTask {
 			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry anvil");
-				return;
 			}
 		}
-		beginContainer(mc, pos);
 	}
 
 	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof AnvilMenu;
+	protected Step flow(Minecraft mc) {
+		OpenMenu anvil = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof AnvilMenu)
+			.emptyHanded().failing("anvil screen did not open at " + Fmt.pos(pos));
+		return Steps.seq(
+			anvil.walkAndOpen(),
+			anvil.whileOpen(Steps.seq(
+				this::put,
+				Wait.until(AnvilTask::priced).atLeast(RESULT_MIN_TICKS).atMost(Confirm.SERVER_RESULT.ticks()),
+				this::decide)),
+			// 鐵砧用完有 12% 機率碎裂，伺服器會直接關掉畫面：取成品的這一段不要求畫面開著
+			Steps.defer(() -> expectedResult.isEmpty() ? null : Steps.seq(
+				Wait.until(m -> !anvil.isOpen(m) || menu(m).getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty())
+					.atLeast(1).atMost(Confirm.RESULT_TAKEN.ticks()),
+				m -> finishApply(m, anvil.isOpen(m)))));
 	}
 
 	@Override
-	protected void openContainerBlock(Minecraft mc) {
-		Inv.selectInHand(mc, ItemStack::isEmpty);
-		super.openContainerBlock(mc);
+	protected String result(Minecraft mc) {
+		return resultNote;
 	}
 
-	@Override
-	protected String openTimeoutReason() {
-		return "anvil screen did not open at " + Fmt.pos(pos);
+	private static AnvilMenu menu(Minecraft mc) {
+		return (AnvilMenu) mc.player.containerMenu;
 	}
 
-	@Override
-	protected void onMenuSynced(Minecraft mc) {
-		subPhase = SubPhase.PUT;
-		subWait = 0;
+	private Outcome put(Minecraft mc) {
+		AnvilMenu menu = menu(mc);
+		int placed1 = MenuOps.placeInto(mc, menu, AnvilMenu.INPUT_SLOT,
+			s -> Inv.matches(s, item, matcher), Inv.comparator(matcher), 1);
+		if (placed1 < 1 || menu.getSlot(AnvilMenu.INPUT_SLOT).getItem().isEmpty()) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not place " + Inv.id(item) + " into anvil"));
+		}
+		if (secondItem != null) {
+			int want = secondItem.getDefaultMaxStackSize() > 1 ? 4 : 1;
+			int placed2 = MenuOps.placeInto(mc, menu, AnvilMenu.ADDITIONAL_SLOT,
+				s -> Inv.matches(s, secondItem, secondMatcher), Inv.comparator(secondMatcher), want);
+			if (placed2 < 1 || menu.getSlot(AnvilMenu.ADDITIONAL_SLOT).getItem().isEmpty()) {
+				return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not place " + Inv.id(secondItem) + " into anvil second slot"));
+			}
+		}
+		if (rename != null) {
+			menu.setItemName(rename);
+			if (mc.player.connection != null) {
+				mc.player.connection.send(new ServerboundRenameItemPacket(rename));
+			}
+		}
+		return Outcome.OK;
 	}
 
-	@Override
-	protected void onMenuClosedUnexpectedly(Minecraft mc) {
-		// 鐵砧完成時有 12% 機率碎裂並由伺服器關閉介面：若已進入取產物階段且鐵砧已消失，視為完成並標註 anvil_broken=true
-		if (subPhase == SubPhase.WAIT_TAKE && !expectedResult.isEmpty()) {
+	/** 伺服器算出結果與花費了(太貴時沒有結果但有花費)。 */
+	private static boolean priced(Minecraft mc) {
+		AnvilMenu menu = menu(mc);
+		int cost = menu.getCost();
+		boolean tooExpensive = WorkstationPolicy.anvilTooExpensive(cost, Creative.isCreative(mc));
+		return cost > 0 && (tooExpensive || !menu.getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty());
+	}
+
+	/** 讀結果與花費：預覽就記下來收工；要做就確認做得出來、等級夠，取走成品。 */
+	private Outcome decide(Minecraft mc) {
+		AnvilMenu menu = menu(mc);
+		ItemStack res = menu.getSlot(AnvilMenu.RESULT_SLOT).getItem();
+		int cost = menu.getCost();
+		boolean creative = Creative.isCreative(mc);
+		boolean tooExpensive = WorkstationPolicy.anvilTooExpensive(cost, creative);
+		if (tooExpensive && mode == Mode.APPLY) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.INVALID_ARGUMENT,
+					"cost=" + cost + " | too expensive (limit is " + WorkstationPolicy.ANVIL_MAX_COST + " levels)")
+				.hint("combine in a cheaper order or use a fresh item"));
+		}
+		if (!tooExpensive && res.isEmpty()) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "anvil produced no result (incompatible items or unchanged name)")
+				.hint("check item compatibility or provide a different rename"));
+		}
+		if (mode == Mode.PREVIEW) {
+			resultNote = Kv.of()
+				.put("result", res.isEmpty() ? "none" : Fmt.item(res))
+				.put("cost", cost)
+				.put("have_level", mc.player.experienceLevel)
+				.put("too_expensive", tooExpensive)
+				.toString();
+			collectInputs(mc, menu);
+			return Outcome.OK;
+		}
+		if (!creative && mc.player.experienceLevel < cost) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS,
+					"need_level=" + cost + " have_level=" + mc.player.experienceLevel + " | not enough experience levels")
+				.hint("gain more levels before using the anvil"));
+		}
+		expectedResult = res.copy();
+		appliedCost = cost;
+		MenuOps.quickMove(mc, menu, AnvilMenu.RESULT_SLOT);
+		return Outcome.OK;
+	}
+
+	private Outcome finishApply(Minecraft mc, boolean stillOpen) {
+		boolean broken = mc.level != null && !Stations.is(mc.level.getBlockState(pos), Station.ANVIL);
+		if (stillOpen) {
+			AnvilMenu menu = menu(mc);
+			boolean taken = menu.getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty();
+			collectInputs(mc, menu);
+			if (!taken) {
+				return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not take anvil result (inventory may be full)")
+					.hint("free an inventory slot and retry");
+			}
+		} else {
 			markOpenedContainer(false);
-			boolean broken = mc.level != null && !Stations.is(mc.level.getBlockState(pos), Station.ANVIL);
-			done(formatApplyResult(mc, broken));
-			return;
 		}
-		super.onMenuClosedUnexpectedly(mc);
-	}
-
-	@Override
-	protected void work(Minecraft mc) {
-		AnvilMenu menu = (AnvilMenu) mc.player.containerMenu;
-		switch (subPhase) {
-			case PUT -> {
-				int placed1 = MenuOps.placeInto(mc, menu, AnvilMenu.INPUT_SLOT,
-					s -> Inv.matches(s, item, matcher), Inv.comparator(matcher), 1);
-				if (placed1 < 1 || menu.getSlot(AnvilMenu.INPUT_SLOT).getItem().isEmpty()) {
-					closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-						"could not place " + Inv.id(item) + " into anvil", null);
-					return;
-				}
-				if (secondItem != null) {
-					int want = secondItem.getDefaultMaxStackSize() > 1 ? 4 : 1;
-					int placed2 = MenuOps.placeInto(mc, menu, AnvilMenu.ADDITIONAL_SLOT,
-						s -> Inv.matches(s, secondItem, secondMatcher), Inv.comparator(secondMatcher), want);
-					if (placed2 < 1 || menu.getSlot(AnvilMenu.ADDITIONAL_SLOT).getItem().isEmpty()) {
-						closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-							"could not place " + Inv.id(secondItem) + " into anvil second slot", null);
-						return;
-					}
-				}
-				if (rename != null) {
-					menu.setItemName(rename);
-					if (mc.player.connection != null) {
-						mc.player.connection.send(new ServerboundRenameItemPacket(rename));
-					}
-				}
-				subPhase = SubPhase.WAIT_RESULT;
-				subWait = 0;
-			}
-			case WAIT_RESULT -> {
-				subWait++;
-				ItemStack res = menu.getSlot(AnvilMenu.RESULT_SLOT).getItem();
-				int cost = menu.getCost();
-				boolean creative = Creative.isCreative(mc);
-				boolean tooExpensive = WorkstationPolicy.anvilTooExpensive(cost, creative);
-				if ((res.isEmpty() && !tooExpensive || cost <= 0 || subWait < 3) && subWait < 20) return;
-				if (tooExpensive) {
-					if (mode == Mode.PREVIEW) {
-						resultNote = Kv.of()
-							.put("result", res.isEmpty() ? "none" : Fmt.item(res))
-							.put("cost", cost)
-							.put("have_level", mc.player.experienceLevel)
-							.put("too_expensive", true)
-							.toString();
-						collectInputs(mc, menu);
-						finishContainer();
-					} else {
-						closeWithFailure(mc, menu, ErrorCode.INVALID_ARGUMENT,
-							"cost=" + cost + " | too expensive (limit is " + WorkstationPolicy.ANVIL_MAX_COST + " levels)",
-							"combine in a cheaper order or use a fresh item");
-					}
-					return;
-				}
-				if (res.isEmpty()) {
-					closeWithFailure(mc, menu, ErrorCode.INVALID_ARGUMENT,
-						"anvil produced no result (incompatible items or unchanged name)",
-						"check item compatibility or provide a different rename");
-					return;
-				}
-				if (mode == Mode.PREVIEW) {
-					resultNote = Kv.of()
-						.put("result", Fmt.item(res))
-						.put("cost", cost)
-						.put("have_level", mc.player.experienceLevel)
-						.put("too_expensive", false)
-						.toString();
-					collectInputs(mc, menu);
-					finishContainer();
-					return;
-				}
-				if (!creative && mc.player.experienceLevel < cost) {
-					closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-						"need_level=" + cost + " have_level=" + mc.player.experienceLevel + " | not enough experience levels",
-						"gain more levels before using the anvil");
-					return;
-				}
-				expectedResult = res.copy();
-				appliedCost = cost;
-				MenuOps.quickMove(mc, menu, AnvilMenu.RESULT_SLOT);
-				subPhase = SubPhase.WAIT_TAKE;
-				subWait = 0;
-			}
-			case WAIT_TAKE -> {
-				subWait++;
-				boolean taken = menu.getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty();
-				if (!taken && subWait < 12) return;
-				collectInputs(mc, menu);
-				if (!taken) {
-					pendingFailCode = ErrorCode.MISSING_MATERIALS;
-					pendingFailReason = "could not take anvil result (inventory may be full)";
-					pendingFailHint = "free an inventory slot and retry";
-					finishContainer();
-					return;
-				}
-				boolean broken = mc.level != null && !Stations.is(mc.level.getBlockState(pos), Station.ANVIL);
-				resultNote = formatApplyResult(mc, broken);
-				finishContainer();
-			}
-		}
+		resultNote = formatApplyResult(mc, broken);
+		return Outcome.OK;
 	}
 
 	private String formatApplyResult(Minecraft mc, boolean anvilBroken) {
@@ -239,20 +214,9 @@ public final class AnvilTask extends ContainerTask {
 		}
 	}
 
-	private void closeWithFailure(Minecraft mc, AnvilMenu menu, ErrorCode code, String reason, String hint) {
-		collectInputs(mc, menu);
-		pendingFailCode = code;
-		pendingFailReason = reason;
-		pendingFailHint = hint;
-		finishContainer();
-	}
-
-	@Override
-	protected void onClosed(Minecraft mc) {
-		if (pendingFailCode != null) {
-			fail(pendingFailCode, pendingFailReason, pendingFailHint);
-		} else {
-			done(resultNote);
-		}
+	/** 做不下去時先把放進去的東西收回背包，再以 {@code failure} 結束。 */
+	private static Outcome giveUp(Minecraft mc, Outcome failure) {
+		collectInputs(mc, menu(mc));
+		return failure;
 	}
 }

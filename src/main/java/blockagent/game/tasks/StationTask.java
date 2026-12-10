@@ -1,11 +1,17 @@
 package blockagent.game.tasks;
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Action;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.WalkTo;
+import net.minecraft.world.phys.Vec3;
 import blockagent.game.act.Moves;
 import blockagent.game.act.MenuOps;
-import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
-import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -29,23 +35,29 @@ import java.util.function.Predicate;
 
 /**
  * 走到某個方塊並使用它：睡覺(sleep)、箱子看內容/放/拿東西(chest action=list|put|take)。
- * 箱子操作共用 {@link ContainerTask} 生命週期，支援 {@link ItemMatcher} 屬性篩選與副手換回(S4.2d、S4.2e)。
+ * 箱子操作支援 {@link ItemMatcher} 屬性篩選與副手換回(S4.2d、S4.2e)。
  */
-public final class StationTask extends ContainerTask {
+public final class StationTask extends Task {
+	/** 離床多近就不必再走(格，量到床腳底面中心)：躺上床的距離限制是 2 格多一點，留一點餘裕。 */
+	private static final double BED_NEAR = 2.0;
+	/** 走到床邊最多花多久；超過就當到不了(1 分鐘)。 */
+	private static final int BED_WALK_MAX_TICKS = 20 * 60;
+	/** 按下床以後過幾個 tick 才採信「不能睡」的系統訊息：更早的訊息可能是按之前留下的。 */
+	private static final int SLEEP_MESSAGE_MIN_TICKS = 2;
+
 	public enum Mode {SLEEP, CHEST_LIST, CHEST_PUT, CHEST_TAKE}
 
 	public record ChestEntry(String key, Item item, ItemMatcher matcher, int count) {
 	}
-
-	private enum SleepPhase {WALK, USE, WAIT, DONE}
 
 	private final Mode mode;
 	private final BlockPos pos;
 	private final List<ChestEntry> entries;
 	private final Predicate<ItemStack> pullOffhandKeep;
 	private final Map<String, Integer> moved = new LinkedHashMap<>();
-	private SleepPhase sleepPhase = SleepPhase.WALK;
-	private int sleepWaitTicks;
+	/** 已經對床按了右鍵、在等躺下：這段期間伺服器回的系統訊息就是不能睡的原因。 */
+	private boolean awaitingSleep;
+	private boolean asleep;
 	private String failMessage;
 	private String contents;
 
@@ -70,45 +82,96 @@ public final class StationTask extends ContainerTask {
 	@Override
 	public String progress() {
 		Kv kv = Kv.of().put("pos", Fmt.pos(pos));
-		if (mode == Mode.SLEEP) return kv.put("state", sleepPhase == SleepPhase.DONE ? "asleep" : "walking").toString();
+		if (mode == Mode.SLEEP) return kv.put("state", asleep ? "asleep" : "walking").toString();
 		if (mode == Mode.CHEST_LIST) return kv.toString();
 		return kv.put("moved", Kv.counts(moved)).toString();
 	}
 
 	@Override
-	public boolean moves() {
-		return mode == Mode.SLEEP ? sleepPhase == SleepPhase.WALK : super.moves();
-	}
-
-	@Override
 	protected void start(Minecraft mc) {
-		if (mode == Mode.SLEEP) {
-			containerPhase = ContainerPhase.CUSTOM;
-			boolean near = mc.player.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(pos)) <= 1.8;
-			if (near) {
-				sleepPhase = SleepPhase.USE;
-			} else {
-				sleepPhase = SleepPhase.WALK;
-				resetApproach();
-				BlockPos spot = standSpotNear(mc, pos);
-				path(spot != null ? new baritone.api.pathing.goals.GoalBlock(spot) : new GoalGetToBlock(pos));
-			}
-			return;
-		}
+		if (mode == Mode.SLEEP) return;
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
 			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then chest again");
-				return;
 			}
 		}
-		beginContainer(mc, pos);
+	}
+
+	@Override
+	protected Step flow(Minecraft mc) {
+		if (mode == Mode.SLEEP) {
+			return Steps.seq(Steps.defer(this::walkToBed), Steps.perform(new LieDown()), Steps.run(_ -> asleep = true));
+		}
+		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu)
+			.emptyHanded().failing("chest screen did not open at " + Fmt.pos(pos));
+		return Steps.seq(chest.walkAndOpen(), chest.whileOpen(this::moveItems));
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return mode == Mode.SLEEP ? "asleep=true" : contents;
 	}
 
 	@Override
 	public void onSystemMessage(String text) {
-		if (mode == Mode.SLEEP && sleepPhase == SleepPhase.WAIT) failMessage = text;
+		if (awaitingSleep) failMessage = text;
+	}
+
+	private Step walkToBed() {
+		Minecraft mc = Minecraft.getInstance();
+		Outcome unreachable = Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach " + Fmt.pos(pos));
+		BlockPos spot = standSpotNear(mc, pos);
+		java.util.function.Predicate<Minecraft> near = m -> m.player.position().distanceTo(Vec3.atBottomCenterOf(pos)) <= BED_NEAR;
+		WalkTo walk = spot != null ? WalkTo.onto(this, spot, near, _ -> unreachable) : new WalkTo(this, pos, near, _ -> unreachable);
+		return Steps.within(BED_WALK_MAX_TICKS, walk, _ -> unreachable);
+	}
+
+	/** 空手對床按右鍵，等自己躺下；伺服器不讓睡時會回一句系統訊息。 */
+	private final class LieDown extends Action {
+		@Override
+		protected Confirm confirmation() {
+			return Confirm.SLEEP_STARTED;
+		}
+
+		@Override
+		protected boolean alreadyDone(Minecraft mc) {
+			return mc.player.isSleeping();
+		}
+
+		@Override
+		protected Outcome check(Minecraft mc) {
+			awaitingSleep = false;
+			failMessage = null;
+			var state = mc.level.getBlockState(pos);
+			if (!state.is(net.minecraft.tags.BlockTags.BEDS) || !blockagent.game.scan.Observation.bedUsable(mc.level, pos, state)) {
+				return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "bed cannot be used safely here");
+			}
+			return Outcome.OK;
+		}
+
+		@Override
+		protected void send(Minecraft mc) {
+			Inv.selectInHand(mc, ItemStack::isEmpty);
+			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
+			mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+			awaitingSleep = true;
+		}
+
+		@Override
+		protected Outcome confirm(Minecraft mc) {
+			if (mc.player.isSleeping()) return Outcome.OK;
+			if (failMessage != null && waitedTicks() > SLEEP_MESSAGE_MIN_TICKS) {
+				return Outcome.refused(ErrorCode.NO_STATION, "cannot sleep: " + failMessage);
+			}
+			return Outcome.PENDING;
+		}
+
+		@Override
+		protected Outcome expired(Minecraft mc) {
+			return Outcome.timeout(ErrorCode.NO_STATION, "cannot sleep (not night, monsters nearby, or bed occupied)");
+		}
 	}
 
 	/** 床旁邊一格可以站的位置(空氣、下面是實心方塊)。 */
@@ -129,65 +192,8 @@ public final class StationTask extends ContainerTask {
 		return best;
 	}
 
-	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu;
-	}
-
-	@Override
-	protected void openContainerBlock(Minecraft mc) {
-		Inv.selectInHand(mc, ItemStack::isEmpty);
-		super.openContainerBlock(mc);
-	}
-
-	@Override
-	protected String openTimeoutReason() {
-		return "chest screen did not open at " + Fmt.pos(pos);
-	}
-
-	@Override
-	protected void tickCustom(Minecraft mc) {
-		switch (sleepPhase) {
-			case WALK -> {
-				trackApproach(mc, pos);
-				boolean arrived = mc.player.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(pos)) <= 2.0;
-				if (arrived) {
-					Bari.stopAll();
-					sleepPhase = SleepPhase.USE;
-					sleepWaitTicks = 0;
-				} else if ((!Bari.busy() && sleepWaitTicks++ > 40) || elapsed() > 20 * 60) {
-					fail(ErrorCode.PATH_BLOCKED, "cannot reach " + Fmt.pos(pos));
-				}
-			}
-			case USE -> {
-				var state = mc.level.getBlockState(pos);
-				if (!state.is(net.minecraft.tags.BlockTags.BEDS) || !blockagent.game.scan.Observation.bedUsable(mc.level, pos, state)) {
-					fail(ErrorCode.INVALID_ARGUMENT, "bed cannot be used safely here");
-					return;
-				}
-				Inv.selectInHand(mc, ItemStack::isEmpty);
-				Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
-				mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-				sleepPhase = SleepPhase.WAIT;
-				sleepWaitTicks = 0;
-			}
-			case WAIT -> {
-				sleepWaitTicks++;
-				if (mc.player.isSleeping()) {
-					sleepPhase = SleepPhase.DONE;
-					done("asleep=true");
-				} else if (failMessage != null && sleepWaitTicks > 2) {
-					fail(ErrorCode.NO_STATION, "cannot sleep: " + failMessage);
-				} else if (sleepWaitTicks > 40) {
-					fail(ErrorCode.NO_STATION, "cannot sleep (not night, monsters nearby, or bed occupied)");
-				}
-			}
-			case DONE -> done("asleep=true");
-		}
-	}
-
-	@Override
-	protected void work(Minecraft mc) {
+	/** 照清單放或拿；被打斷前已經搬的不重搬。沒搬齊算失敗，但照實回報箱子現在的內容。 */
+	private Outcome moveItems(Minecraft mc) {
 		AbstractContainerMenu m = mc.player.containerMenu;
 		for (ChestEntry e : entries) {
 			int want = e.count() - moved.getOrDefault(e.key(), 0);
@@ -196,18 +202,10 @@ public final class StationTask extends ContainerTask {
 			moved.merge(e.key(), got, Integer::sum);
 		}
 		contents = contents(m);
-		finishContainer();
-	}
-
-	@Override
-	protected void onClosed(Minecraft mc) {
-		if (mode == Mode.CHEST_LIST) {
-			done(contents);
-			return;
-		}
 		boolean all = entries.stream().allMatch(e -> moved.getOrDefault(e.key(), 0) >= e.count());
-		if (all) done(contents);
-		else fail(ErrorCode.MISSING_MATERIALS, "moved only part of the items (not enough, chest full, or blocked by a rule); " + contents);
+		if (mode == Mode.CHEST_LIST || all) return Outcome.OK;
+		return Outcome.unmet(ErrorCode.MISSING_MATERIALS,
+			"moved only part of the items (not enough, chest full, or blocked by a rule); " + contents);
 	}
 
 	/** 箱子目前的內容(同種合併)和空格數，例如 {@code contents=oak_log:12,torch:5 free=20}；附魔等特殊物品另外列出。 */
@@ -283,26 +281,5 @@ public final class StationTask extends ContainerTask {
 			}
 		}
 		return MenuOps.countInPlayer(m, pred) - before;
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (mode == Mode.SLEEP) {
-			sleepWaitTicks = 0;
-			failMessage = null;
-			if (sleepPhase == SleepPhase.USE || sleepPhase == SleepPhase.WAIT) {
-				if (mc.player.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(pos)) <= 1.8) {
-					sleepPhase = SleepPhase.USE;
-				} else {
-					sleepPhase = SleepPhase.WALK;
-					BlockPos spot = standSpotNear(mc, pos);
-					path(spot != null ? new baritone.api.pathing.goals.GoalBlock(spot) : new GoalGetToBlock(pos));
-				}
-			} else if (sleepPhase == SleepPhase.WALK) {
-				super.onResume(mc);
-			}
-			return;
-		}
-		super.onResume(mc);
 	}
 }

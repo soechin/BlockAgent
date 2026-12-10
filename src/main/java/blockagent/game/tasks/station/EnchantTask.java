@@ -1,7 +1,13 @@
 package blockagent.game.tasks.station;
 
 
-import blockagent.game.tasks.ContainerTask;
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
+import blockagent.game.step.OpenMenu;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.WorkstationPolicy;
@@ -14,7 +20,6 @@ import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.EnchantmentMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -24,12 +29,12 @@ import java.util.function.Predicate;
 
 /**
  * 附魔台任務(docs/SPEC.md S4.2f)：支援 {@code preview}(讀取 3 格附魔選項與最高等級)與 {@code apply}(執行附魔)。
- * 繼承 {@link ContainerTask} 共用開啟、同步與反射恢復流程。
  */
-public final class EnchantTask extends ContainerTask {
+public final class EnchantTask extends Task {
 	public enum Mode {PREVIEW, APPLY}
 
-	private enum SubPhase {PUT, WAIT_OFFERS, WAIT_ENCHANTED}
+	/** 選項出現後再等到第幾個 tick 才讀：三個選項的等級與提示分好幾個封包送來。 */
+	private static final int OFFERS_MIN_TICKS = 2;
 
 	private final Mode mode;
 	private final BlockPos pos;
@@ -38,15 +43,10 @@ public final class EnchantTask extends ContainerTask {
 	private final int option;
 	private final Predicate<ItemStack> pullOffhandKeep;
 
-	private SubPhase subPhase = SubPhase.PUT;
-	private int subWait;
 	private ItemStack beforeItem = ItemStack.EMPTY;
 	private int beforeLevel;
 	private int beforeLapis;
 	private String resultNote;
-	private ErrorCode pendingFailCode;
-	private String pendingFailReason;
-	private String pendingFailHint;
 
 	public EnchantTask(Agent agent, Mode mode, BlockPos pos, Item item, ItemMatcher matcher, int option,
 					   Predicate<ItemStack> pullOffhandKeep) {
@@ -78,125 +78,114 @@ public final class EnchantTask extends ContainerTask {
 			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then enchant again");
-				return;
 			}
 		}
-		beginContainer(mc, pos);
 	}
 
 	@Override
-	protected boolean isExpectedMenu(AbstractContainerMenu menu) {
-		return menu instanceof EnchantmentMenu;
+	protected Step flow(Minecraft mc) {
+		OpenMenu table = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof EnchantmentMenu)
+			.emptyHanded().failing("enchanting table screen did not open at " + Fmt.pos(pos));
+		return Steps.seq(
+			table.walkAndOpen(),
+			table.whileOpen(Steps.seq(
+				this::put,
+				Wait.until(m -> WorkstationPolicy.enchantOffersReady(menu(m).costs, menu(m).enchantClue))
+					.atLeast(OFFERS_MIN_TICKS).atMost(Confirm.SERVER_RESULT.ticks()),
+				this::choose,
+				Steps.defer(() -> mode == Mode.PREVIEW ? null : Steps.seq(
+					Wait.until(this::enchanted).atLeast(1).atMost(Confirm.SERVER_RESULT.ticks()),
+					this::finishApply)))));
 	}
 
 	@Override
-	protected void openContainerBlock(Minecraft mc) {
-		Inv.selectInHand(mc, ItemStack::isEmpty);
-		super.openContainerBlock(mc);
+	protected String result(Minecraft mc) {
+		return resultNote;
 	}
 
-	@Override
-	protected String openTimeoutReason() {
-		return "enchanting table screen did not open at " + Fmt.pos(pos);
+	private static EnchantmentMenu menu(Minecraft mc) {
+		return (EnchantmentMenu) mc.player.containerMenu;
 	}
 
-	@Override
-	protected void onMenuSynced(Minecraft mc) {
-		subPhase = SubPhase.PUT;
-		subWait = 0;
-	}
-
-	@Override
-	protected void work(Minecraft mc) {
-		EnchantmentMenu menu = (EnchantmentMenu) mc.player.containerMenu;
-		switch (subPhase) {
-			case PUT -> {
-				int placed = MenuOps.placeInto(mc, menu, 0, s -> Inv.matches(s, item, matcher), Inv.comparator(matcher), 1);
-				if (placed < 1 || menu.getSlot(0).getItem().isEmpty()) {
-					closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-						"could not place " + Inv.id(item) + " into enchanting table", null);
-					return;
-				}
-				if (mode == Mode.APPLY && !Creative.isCreative(mc)) {
-					int haveLapis = menu.getGoldCount();
-					if (haveLapis < option) {
-						MenuOps.placeInto(mc, menu, 1, s -> s.is(Items.LAPIS_LAZULI), option - haveLapis);
-					}
-					if (menu.getGoldCount() < option) {
-						closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-							"need " + option + " lapis_lazuli (have " + menu.getGoldCount() + ")", "get lapis_lazuli first");
-						return;
-					}
-				}
-				subPhase = SubPhase.WAIT_OFFERS;
-				subWait = 0;
+	private Outcome put(Minecraft mc) {
+		EnchantmentMenu menu = menu(mc);
+		int placed = MenuOps.placeInto(mc, menu, 0, s -> Inv.matches(s, item, matcher), Inv.comparator(matcher), 1);
+		if (placed < 1 || menu.getSlot(0).getItem().isEmpty()) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not place " + Inv.id(item) + " into enchanting table"));
+		}
+		if (mode == Mode.APPLY && !Creative.isCreative(mc)) {
+			int haveLapis = menu.getGoldCount();
+			if (haveLapis < option) {
+				MenuOps.placeInto(mc, menu, 1, s -> s.is(Items.LAPIS_LAZULI), option - haveLapis);
 			}
-			case WAIT_OFFERS -> {
-				subWait++;
-				boolean ready = WorkstationPolicy.enchantOffersReady(menu.costs, menu.enchantClue);
-				if ((!ready || subWait < 2) && subWait < 25) return;
-				String[] clues = decodeClues(mc, menu);
-				WorkstationPolicy.EnchantPreview preview = WorkstationPolicy.buildEnchantPreview(menu.costs, clues, menu.levelClue);
-				if (!preview.hasAny()) {
-					closeWithFailure(mc, menu, ErrorCode.INVALID_ARGUMENT,
-						"item cannot be enchanted (already enchanted or not enchantable)", "use an unenchanted enchantable item");
-					return;
-				}
-				if (mode == Mode.PREVIEW) {
-					resultNote = Kv.of()
-						.put("item", Fmt.item(menu.getSlot(0).getItem()))
-						.put("offers", preview.summary())
-						.put("max_level", preview.maxLevel())
-						.put("have_level", mc.player.experienceLevel)
-						.toString();
-					collectInputs(mc, menu);
-					finishContainer();
-					return;
-				}
-				int idx = option - 1;
-				int needLv = menu.costs[idx];
-				if (needLv <= 0) {
-					closeWithFailure(mc, menu, ErrorCode.INVALID_ARGUMENT,
-						"enchant option " + option + " is not available", "call enchant action=preview first");
-					return;
-				}
-				if (!Creative.isCreative(mc) && mc.player.experienceLevel < needLv) {
-					closeWithFailure(mc, menu, ErrorCode.MISSING_MATERIALS,
-						"need_level=" + needLv + " have_level=" + mc.player.experienceLevel + " | not enough experience levels",
-						"gain more levels or pick a lower option");
-					return;
-				}
-				beforeItem = menu.getSlot(0).getItem().copy();
-				beforeLevel = mc.player.experienceLevel;
-				beforeLapis = menu.getGoldCount();
-				mc.gameMode.handleInventoryButtonClick(menu.containerId, idx);
-				subPhase = SubPhase.WAIT_ENCHANTED;
-				subWait = 0;
-			}
-			case WAIT_ENCHANTED -> {
-				subWait++;
-				ItemStack cur = menu.getSlot(0).getItem();
-				boolean changed = (!cur.isEmpty() && !ItemStack.isSameItemSameComponents(beforeItem, cur))
-					|| mc.player.experienceLevel < beforeLevel
-					|| menu.getGoldCount() < beforeLapis;
-				if (!changed && subWait < 25) return;
-				ItemStack result = cur.copy();
-				collectInputs(mc, menu);
-				if (!changed) {
-					pendingFailCode = ErrorCode.TIMEOUT;
-					pendingFailReason = "enchantment did not apply";
-					pendingFailHint = "check levels and lapis_lazuli, then retry";
-					finishContainer();
-					return;
-				}
-				resultNote = Kv.of()
-					.put("result", Fmt.item(result))
-					.put("level", mc.player.experienceLevel)
-					.put("lapis_left", Inv.countWithOffhand(mc.player, Items.LAPIS_LAZULI))
-					.toString();
-				finishContainer();
+			if (menu.getGoldCount() < option) {
+				return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS,
+					"need " + option + " lapis_lazuli (have " + menu.getGoldCount() + ")").hint("get lapis_lazuli first"));
 			}
 		}
+		return Outcome.OK;
+	}
+
+	/** 讀三個選項：預覽就記下來收工；要附魔就確認選項與等級夠，按下去。 */
+	private Outcome choose(Minecraft mc) {
+		EnchantmentMenu menu = menu(mc);
+		String[] clues = decodeClues(mc, menu);
+		WorkstationPolicy.EnchantPreview preview = WorkstationPolicy.buildEnchantPreview(menu.costs, clues, menu.levelClue);
+		if (!preview.hasAny()) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "item cannot be enchanted (already enchanted or not enchantable)")
+				.hint("use an unenchanted enchantable item"));
+		}
+		if (mode == Mode.PREVIEW) {
+			resultNote = Kv.of()
+				.put("item", Fmt.item(menu.getSlot(0).getItem()))
+				.put("offers", preview.summary())
+				.put("max_level", preview.maxLevel())
+				.put("have_level", mc.player.experienceLevel)
+				.toString();
+			collectInputs(mc, menu);
+			return Outcome.OK;
+		}
+		int idx = option - 1;
+		int needLv = menu.costs[idx];
+		if (needLv <= 0) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "enchant option " + option + " is not available")
+				.hint("call enchant action=preview first"));
+		}
+		if (!Creative.isCreative(mc) && mc.player.experienceLevel < needLv) {
+			return giveUp(mc, Outcome.unmet(ErrorCode.MISSING_MATERIALS,
+					"need_level=" + needLv + " have_level=" + mc.player.experienceLevel + " | not enough experience levels")
+				.hint("gain more levels or pick a lower option"));
+		}
+		beforeItem = menu.getSlot(0).getItem().copy();
+		beforeLevel = mc.player.experienceLevel;
+		beforeLapis = menu.getGoldCount();
+		MenuOps.pressButton(mc, menu, idx);
+		return Outcome.OK;
+	}
+
+	/** 伺服器附魔了：物品變了、等級扣了或青金石少了，任一樣成立就算。 */
+	private boolean enchanted(Minecraft mc) {
+		EnchantmentMenu menu = menu(mc);
+		ItemStack cur = menu.getSlot(0).getItem();
+		return (!cur.isEmpty() && !ItemStack.isSameItemSameComponents(beforeItem, cur))
+			|| mc.player.experienceLevel < beforeLevel
+			|| menu.getGoldCount() < beforeLapis;
+	}
+
+	private Outcome finishApply(Minecraft mc) {
+		EnchantmentMenu menu = menu(mc);
+		boolean changed = enchanted(mc);
+		ItemStack result = menu.getSlot(0).getItem().copy();
+		collectInputs(mc, menu);
+		if (!changed) {
+			return Outcome.timeout(ErrorCode.TIMEOUT, "enchantment did not apply").hint("check levels and lapis_lazuli, then retry");
+		}
+		resultNote = Kv.of()
+			.put("result", Fmt.item(result))
+			.put("level", mc.player.experienceLevel)
+			.put("lapis_left", Inv.countWithOffhand(mc.player, Items.LAPIS_LAZULI))
+			.toString();
+		return Outcome.OK;
 	}
 
 	private static String[] decodeClues(Minecraft mc, EnchantmentMenu menu) {
@@ -220,20 +209,9 @@ public final class EnchantTask extends ContainerTask {
 		}
 	}
 
-	private void closeWithFailure(Minecraft mc, EnchantmentMenu menu, ErrorCode code, String reason, String hint) {
-		collectInputs(mc, menu);
-		pendingFailCode = code;
-		pendingFailReason = reason;
-		pendingFailHint = hint;
-		finishContainer();
-	}
-
-	@Override
-	protected void onClosed(Minecraft mc) {
-		if (pendingFailCode != null) {
-			fail(pendingFailCode, pendingFailReason, pendingFailHint);
-		} else {
-			done(resultNote);
-		}
+	/** 做不下去時先把放進去的東西收回背包，再以 {@code failure} 結束。 */
+	private static Outcome giveUp(Minecraft mc, Outcome failure) {
+		collectInputs(mc, menu(mc));
+		return failure;
 	}
 }

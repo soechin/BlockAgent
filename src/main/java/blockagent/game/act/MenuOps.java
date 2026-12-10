@@ -129,6 +129,11 @@ public final class MenuOps {
 		Inv.click(mc, m, slot, 0, ContainerInput.QUICK_MOVE);
 	}
 
+	/** 按畫面上的按鈕(附魔的選項、切石機的配方…)。 */
+	public static void pressButton(Minecraft mc, AbstractContainerMenu m, int button) {
+		mc.gameMode.handleInventoryButtonClick(m.containerId, button);
+	}
+
 	public static void close(Minecraft mc) {
 		if (mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
 	}

@@ -174,10 +174,7 @@ public final class CraftTask extends Task {
 	protected Step flow(Minecraft mc) {
 		return Steps.seq(
 			Steps.loop(this::nextBatch),
-			Steps.run(m -> {
-				MenuOps.close(m);
-				markOpenedContainer(false);
-			}));
+			Steps.run(this::closeOwnMenu));
 	}
 
 	@Override
@@ -206,8 +203,8 @@ public final class CraftTask extends Task {
 				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + Fmt.pos(tablePos)))
 				.giveUpWhen(m -> avoidWalkingForTable(agent, m)) : null),
 			Steps.defer(() -> tableStands(mc()) && tableInReach(mc(), tablePos) ? null : placeTable(mc())),
-			Steps.defer(() -> OpenMenu.open(this, agent.guard, m -> Moves.useOn(m, tablePos, Moves.faceToward(m.player, tablePos)),
-				menu -> menu instanceof CraftingMenu, _ -> true, "could not open the crafting table")));
+			Steps.defer(() -> new OpenMenu(this, agent.guard, tablePos, menu -> menu instanceof CraftingMenu)
+				.failing("could not open the crafting table").open()));
 	}
 
 	private boolean tableStands(Minecraft mc) {
@@ -224,7 +221,8 @@ public final class CraftTask extends Task {
 		tablePos = spot;
 		ownTableUsed = true;
 		return Steps.perform(new PlaceBlock(agent.guard, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)),
-			st -> Stations.is(st, Station.CRAFTING_TABLE), ErrorCode.NO_STATION, "crafting table"));
+			st -> Stations.is(st, Station.CRAFTING_TABLE), ErrorCode.NO_STATION,
+			"no crafting table in inventory", "could not place the crafting table"));
 	}
 
 	/** 做一批：清掉合成格的殘留、逐格放材料、取出產物。格子編號照這時開著的畫面算，畫面中途換掉就中止。 */
@@ -396,7 +394,6 @@ public final class CraftTask extends Task {
 			boolean craftingGrid = m instanceof CraftingMenu || m == mc.player.inventoryMenu;
 			if (status != Status.DONE && craftingGrid) clearGrid(mc, m);
 		}
-		if (openedContainer) MenuOps.close(mc);
-		markOpenedContainer(false);
+		closeOwnMenu(mc);
 	}
 }
