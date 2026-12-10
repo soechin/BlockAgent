@@ -16,12 +16,14 @@
 - **作物的固定特性加在 `CropTable`**：用什麼種、種在哪、怎麼算成熟、怎麼收、要不要補種，在 `core/world/CropTable` 加一列或改那一列(附依據，§9)，由 `game/scan/Crops` 讀出；不在任務、工具或觀察裡比對作物的方塊或種子種類。
 - **會射或丟的物品查 `RangedItems`**：是不是弓、弩、三叉戟或投擲物，以及出手的彈道，在 `core/combat/RangedTable` 一種一列，由 `game/scan/RangedItems` 讀出；不在任務、反射或戰鬥裡用 `instanceof BowItem` 這類寫法判斷。
 - **工作站與容器查 `Stations`**：工作台、熔爐、釀造台、鐵砧、箱子這些對應哪些方塊、帶哪個物品去放，在 `core/world/Station` 一種一列，由 `game/scan/Stations` 讀出；「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不要再抄一份方塊清單。
-- **任務的流程用步驟寫**：新寫或改寫的任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`/`until`/`during`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉、tick 計數欄位、`onResume` 與 `onShiftTimers`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
-- **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。把背包裡的方塊放到一格用 `game/act/PlaceBlock`(它等 `OwnershipTracker` 的伺服器回報)，不自己呼叫 `OwnershipTracker.confirmPlacement`；挖一格用 `BreakBlock`、對方塊按右鍵用 `UseBlock`、用手上的物品用 `UseItem`(效果落在某一格上的用 `UseItemAt`)，任務不直接呼叫 `mc.gameMode`。
+- **任務的流程用步驟寫**：新寫或改寫的任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`/`until`/`during`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉、tick 計數欄位、`onResume` 與 `onShiftTimers`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
+- **任務的要求用 `declare()` 宣告，世界事件用 `events` 訂閱**：任務對守門員、反射、導航與手上物品的要求(走路准不准挖放、核准破壞哪些方塊、不准放、正式建造格、要留在快捷列的東西、不當成威脅的對象、自己處理低血進食)覆寫 `Task.declare()` 寫成一份 `game/world/TaskPolicy`。宣告只組一次，會隨任務進度變的項目給判斷式或供給器；守門員、反射、Mixin 與 `Agent` 只讀 `agent.tasks.policy()`，不呼叫任務的方法。自己挖掉或放下方塊、伺服器改了方塊、掉落物生成與撿起、愛心粒子、系統訊息、脫身反射結束，在建構子用 `events.when…` 訂閱(`game/world/WorldEvents`)；不在 `Task` 為某一種要求或事件加可覆寫的方法。
+- **任務領域之間不互相引用**：兩個領域都要用的東西依性質下放：純規則與數值放 `core`(掉落物歸屬 `core/entity/Loot`)，讀世界的判斷放 `game/scan`(作物熟了沒 `Crops.status`、畜欄 `Pens`、傳送門框 `PortalScan`、懸空格 `BuildSite`)，規矩放 `RuleGuard`(`clearablePlant`、`clearableNatural`)，共用的流程寫成 `game/step` 的步驟或放任務基底套件 `game/tasks`(進出柵欄門 `FenceRoute`、`PenDoor`)；開工前的編排(檢查、建立任務、組回覆)放 `game/tools`。
+- **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。把背包裡的方塊放到一格用 `game/act/PlaceBlock`(它等 `OwnershipTracker` 的伺服器回報)，不自己呼叫 `OwnershipTracker.confirmPlacement`；挖一格用 `BreakBlock`、對方塊按右鍵用 `UseBlock`、對實體按右鍵用 `UseEntity`、用手上的物品用 `UseItem`(效果落在某一格上的用 `UseItemAt`)，任務不直接呼叫 `mc.gameMode`。
 - **移動鍵經 `Body`**：前後左右、跳、潛行、衝刺一律用 `agent.body.press(...)`，每個要按的 tick 都說一次；不呼叫 `KeyMapping.setDown`，也不寫「我按過什麼」的欄位與結束時的放開。同一 tick 裡改變主意用 `cancel`/`standStill`。使用鍵經 `UseKey`。
-- **手上物品經 `Hands`**：主手、副手、快捷列一律用 `agent.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`；不呼叫 `Inventory.setSelectedSlot`，也不自己用 SWAP 點背包格子、自己挑要擠掉哪一格。任務要留在快捷列的東西覆寫 `Task.hotbarKeep()` 宣告。
-- **走路經 `agent.nav`**：要走到哪裡用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給 `agent.nav.go(...)`；任務裡用 `Task.path`、步驟用 `WalkTo`。`baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin，其他地方不引用它的類別、不認它的內部細節；需要導航多回答一件事時加在 `Nav` 介面。
-- **導航的限制只能由任務宣告**：透過 `Task.pathRules` 回傳 `PathRules`(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；回傳值要照任務當下的狀態算，導航每次出發前與每 tick 結尾會自己重讀，不用通知它。不直接改 `BaritoneAPI.getSettings()`。
+- **手上物品經 `Hands`**：主手、副手、快捷列一律用 `agent.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`；不呼叫 `Inventory.setSelectedSlot`，也不自己用 SWAP 點背包格子、自己挑要擠掉哪一格。任務要留在快捷列的東西在 `Task.declare()` 用 `hotbarKeep(...)` 宣告。
+- **走路經 `agent.nav`**：要走到哪裡用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給 `agent.nav.go(...)`；任務的步驟用 `WalkTo`(走到定點或任意目標)與 `WalkToEntity`(走到會動的實體旁)。`baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin，其他地方不引用它的類別、不認它的內部細節；需要導航多回答一件事時加在 `Nav` 介面。
+- **導航的限制只能由任務宣告**：在 `Task.declare()` 用 `path(...)` 給一個回傳 `PathRules` 的供給器(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；供給器要照任務當下的狀態算，導航每次出發前與每 tick 結尾會自己重讀，不用通知它。不直接改 `BaritoneAPI.getSettings()`。
 
 ---
 
@@ -39,7 +41,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 只透過 `agent.nav.policy()` 讀 `PathPolicy`：裡面的清單與對照表不可變，`breaks`(`RuleGuard.canPathBreak`，會讀所有權帳本與 `Task` 的 `protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`)與 `noScaffold`(`Task.forbidsScaffold`)兩個判斷會在這條執行緒被呼叫；另外 `ToolSetMixin` 估算挖掘速度時會讀背包。MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
+三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 只透過 `agent.nav.policy()` 讀 `PathPolicy`：裡面的清單與對照表不可變，`breaks`(`RuleGuard.canPathBreak`，會讀所有權帳本與任務宣告 `TaskPolicy` 的 `keeps`/`clearing`/`pathBreaks`)與 `noScaffold`(`TaskPolicy.noScaffold`)兩個判斷會在這條執行緒被呼叫，所以任務寫在宣告裡的判斷式只能讀不可變或執行緒安全的欄位；另外 `ToolSetMixin` 估算挖掘速度時會讀背包。MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。
 

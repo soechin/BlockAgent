@@ -11,7 +11,7 @@
 - **強制 Baritone 設定**(`BaritoneNav.sync`，進世界、工作階段改變、每次出發前與執行中的每個 tick 結尾套用)：
   - 禁聊天與背包介入：`chatControl`/`chatControlAnyway`/`prefixControl`/`allowInventory`/`chatDebug`/`desktopNotifications` = `false`。
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`blockBreakAdditionalPenalty` = `65.0`、`blockPlacementPenalty` = `68.0`(`goto` 的目標在正上方 5 格以上、照這個成本找不到路時，改用 Baritone 預設值重算一次)。
-  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`maxFallHeightNoWater`)依 `Task.pathRules` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。
+  - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`maxFallHeightNoWater`)依任務宣告的 `TaskPolicy.path` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。
 - **尋路與工具 Mixin**：
   - 算路的 4 個 Mixin(`CalculationContext`、`AStarPathFinder`、`PathExecutor`、`Avoidance`)只讀 `PathPolicy`(`agent.nav.policy()`)；AI 沒在執行時它是 null，連同 `ToolSetMixin` 都不介入。
   - `CalculationContextMixin`：守門員禁止破壞/放置的格子、尋路禁拆的自有正式放置方塊(`RuleGuard.canPathBreak`)以及施工禁墊腳格一律回 `COST_INF`。
