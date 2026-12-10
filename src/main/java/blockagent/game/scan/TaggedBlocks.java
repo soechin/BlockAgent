@@ -1,7 +1,6 @@
 package blockagent.game.scan;
 
 
-import blockagent.game.world.RuleGuard;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
@@ -14,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 某個方塊 tag 裡有哪些方塊(docs/REVIEW.md M15)：每次掃整個方塊註冊表太慢，算過就記下來。
- * tag 重新載入、換世界時由 {@link RuleGuard#clearCache()} 清掉。
+ * tag 重新載入、換世界時由 {@code RuleGuard.clearCache()} 清掉。
  */
 public final class TaggedBlocks {
 	private static final Map<TagKey<Block>, List<Block>> CACHE = new ConcurrentHashMap<>();

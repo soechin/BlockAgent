@@ -1,7 +1,6 @@
 package blockagent.core.items;
 
 
-import blockagent.core.OwnershipLedger;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,7 +8,7 @@ import java.util.Map;
 /**
  * 放進熔爐、還沒收回的熔煉批次(docs/SPEC.md §4 熔煉)：以(維度, 位置)為鍵，記住放了什麼、幾件與預估燒完的遊戲時間，
  * 供 {@code smelt(action=list|take)} 不帶座標時回頭查看與收取。只存在記憶體，換世界清空。
- * 只在客戶端執行緒讀寫(工具呼叫經 {@code ClientThread.call})。位置打包方式同 {@link OwnershipLedger#pack}。
+ * 只在客戶端執行緒讀寫(工具呼叫經 {@code ClientThread.call})。位置打包方式同 {@code OwnershipLedger.pack}。
  */
 public final class SmeltBatches {
 	/** 一座熔爐裡的批次；{@code readyAt} 是預估全部燒完的遊戲時間(tick)。 */

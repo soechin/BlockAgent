@@ -2,7 +2,6 @@ package blockagent.core.items;
 
 
 import blockagent.core.Plan;
-import blockagent.core.VanillaData;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -101,9 +100,9 @@ public final class Recipes {
 	private final Map<String, Recipe> blastingByInput = new HashMap<>();
 	private final Map<String, List<Recipe>> smokingByResult = new HashMap<>();
 	private final Map<String, Recipe> smokingByInput = new HashMap<>();
-	/** 鍛造台配方，照配方 id 排序(同 {@link VanillaData#recipes()} 的載入順序)。 */
+	/** 鍛造台配方，照配方 id 排序(同 {@code VanillaData.recipes()} 的載入順序)。 */
 	private final List<SmithingRecipe> smithing = new ArrayList<>();
-	/** 切石機配方，照配方 id 排序(同 {@link VanillaData#recipes()} 的載入順序)。 */
+	/** 切石機配方，照配方 id 排序(同 {@code VanillaData.recipes()} 的載入順序)。 */
 	private final List<StonecutRecipe> stonecutting = new ArrayList<>();
 	/** 釀造配方：藥材 id → 這個藥材能釀的配方。 */
 	private final Map<String, List<BrewRecipe>> brewingByReagent = new LinkedHashMap<>();

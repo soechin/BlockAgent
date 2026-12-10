@@ -2,7 +2,6 @@ package blockagent.game.tasks;
 
 
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.act.MenuOps;
@@ -214,7 +213,7 @@ public abstract class Task implements StepHost {
 
 	/**
 	 * 任務全程需要用腳走動、不能坐在載具上開始(預設跟 {@link #moves()} 相同；
-	 * {@link ClearAreaTask} 在建構當下 {@code walking == false}，需獨立宣告，P3-M13)。
+	 * {@code ClearAreaTask} 在建構當下 {@code walking == false}，需獨立宣告，P3-M13)。
 	 */
 	public boolean requiresFoot() {
 		return moves();
