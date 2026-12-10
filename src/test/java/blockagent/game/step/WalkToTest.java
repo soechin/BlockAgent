@@ -1,5 +1,7 @@
 package blockagent.game.step;
 
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import net.minecraft.client.Minecraft;
@@ -18,19 +20,14 @@ class WalkToTest {
 
 	private static final class FakeHost implements StepHost {
 		int started;
-		int startedOnto;
+		Goal goal;
 		int halted;
 		boolean active;
 
 		@Override
-		public void walkNextTo(BlockPos pos) {
+		public void walk(Goal goal) {
 			started++;
-			active = true;
-		}
-
-		@Override
-		public void walkOnto(BlockPos feet) {
-			startedOnto++;
+			this.goal = goal;
 			active = true;
 		}
 
@@ -89,8 +86,22 @@ class WalkToTest {
 
 		assertTrue(walk.tick(null).pending());
 
-		assertEquals(1, host.startedOnto, "站位是挑過的，要走到那一格上而不是旁邊");
-		assertEquals(0, host.started);
+		assertEquals(Goals.at(TARGET), host.goal, "站位是挑過的，要走到那一格上而不是旁邊");
+	}
+
+	@Test
+	void besideWalksNextToTheBlock() {
+		FakeHost host = new FakeHost();
+		new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE).tick(null);
+		assertEquals(Goals.beside(TARGET), host.goal);
+	}
+
+	@Test
+	void towardWalksToTheGivenGoal() {
+		FakeHost host = new FakeHost();
+		Goal away = Goals.away(2, TARGET);
+		WalkTo.toward(host, away, TARGET, _ -> false, _ -> UNREACHABLE).tick(null);
+		assertEquals(away, host.goal);
 	}
 
 	@Test

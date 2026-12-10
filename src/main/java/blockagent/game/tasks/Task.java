@@ -2,7 +2,6 @@ package blockagent.game.tasks;
 
 
 import blockagent.core.nav.Goal;
-import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
@@ -180,13 +179,8 @@ public abstract class Task implements StepHost {
 	}
 
 	@Override
-	public final void walkNextTo(BlockPos pos) {
-		path(Goals.beside(pos));
-	}
-
-	@Override
-	public final void walkOnto(BlockPos feet) {
-		path(Goals.at(feet));
+	public final void walk(Goal goal) {
+		path(goal);
 	}
 
 	@Override

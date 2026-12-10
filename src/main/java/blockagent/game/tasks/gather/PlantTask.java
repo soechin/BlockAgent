@@ -1,6 +1,10 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.step.WalkTo;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
+import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
@@ -30,12 +34,11 @@ import java.util.List;
  * plant：在範圍內批次種不需要耕地的植物(樹苗、甘蔗、竹子、地獄疙瘩、甜莓、仙人掌)。
  * 開工前逐欄找地面、用原版 {@code canSurvive} 判斷種不種得活，種的時候對地面頂面按右鍵，等伺服器確認才算數。
  * 放置一樣經過 {@code useItemOn} 的守門員檢查(docs/SPEC.md §2.3)，種下的植物記成自己的。
+ * 走不到的格子在尋路停下 2 秒後略過({@code WalkTo})。
  */
 public final class PlantTask extends Task {
 	/** 間距上限：樹場常見間距 2–5 格，16 格已是一個區塊寬，更稀疏的種法分次呼叫比較好排(經驗值)。 */
 	public static final int MAX_SPACING = 16;
-	/** 走不到的格子等這麼久就略過：Baritone 停下後 2 秒，同 till_and_plant(經驗值)。 */
-	private static final int WALK_GIVE_UP_TICKS = 40;
 	/** 自己站在要種仙人掌的格子上時往外讓開的距離：離開那一格又仍在 4.5 格觸及範圍內(幾何推導)。 */
 	private static final double STEP_ASIDE_DISTANCE = 2;
 	/** 讓開最多等這麼久(同走不到的放棄時間)。 */
@@ -102,20 +105,16 @@ public final class PlantTask extends Task {
 		return null;
 	}
 
-	private enum Phase {NEXT, WALK, ACT, STEP_ASIDE, CONFIRM, DONE}
-
 	private final ClientLevel level;
 	private final Item item;
 	private final Block block;
 	private final List<BlockPos> cells;
 	private final List<PlantLayout.Cell> skipped = new ArrayList<>();
-	private Phase phase = Phase.NEXT;
-	private int idx = -1;
+	/** 輪到第幾格；種好或略過才往下一格。 */
+	private int idx;
 	private int planted;
-	private int waitTicks;
-	private boolean steppedAside;
-	/** 正在放的那一格；等伺服器回報期間留著。 */
-	private PlaceBlock placing;
+	/** 已經點下去的那一格的序號；被打斷後回來，那一格長出植物就算種好。 */
+	private int sentIdx = -1;
 
 	public PlantTask(Agent agent, ClientLevel level, Item item, List<BlockPos> cells) {
 		super(agent, "plant");
@@ -141,126 +140,85 @@ public final class PlantTask extends Task {
 	}
 
 	@Override
-	public boolean moves() {
+	public boolean requiresFoot() {
 		return true;
 	}
 
-	private BlockPos cell() {
-		return cells.get(idx);
-	}
-
-	private void skip(String reason) {
-		BlockPos c = cell();
-		skipped.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), reason));
-		phase = Phase.NEXT;
-	}
-
-	private void approach() {
-		resetApproach();
-		path(Goals.near(cell().below(), 2));
-		phase = Phase.WALK;
-		waitTicks = 0;
+	@Override
+	protected Step flow(Minecraft mc) {
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"),
+			Steps.loop(this::nextCell));
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
-		switch (phase) {
-			case NEXT -> {
-				if (++idx >= cells.size()) {
-					phase = Phase.DONE;
-					return;
-				}
-				steppedAside = false;
-				waitTicks = 0;
-				if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
-				else approach();
-			}
-			case WALK -> {
-				trackApproach(mc, cell().below());
-				if (Reach.canReach(mc.player, cell().below())) {
-					agent.nav.stop();
-					phase = Phase.ACT;
-				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
-					skip(UNREACHABLE);
-				}
-			}
-			case ACT -> act(mc);
-			case STEP_ASIDE -> {
-				// Baritone 下一 tick 才開始走：至少等 2 tick 再看它停了沒
-				if (!agent.nav.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
-					agent.nav.stop();
-					if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
-					else skip(UNREACHABLE);
-				}
-			}
-			case CONFIRM -> place(mc);
-			case DONE -> {
-				Kv kv = Kv.of().putIf(!skipped.isEmpty(), "skipped", skipped.size());
-				PlantLayout.reasons(skipped).forEach(kv::put);
-				done(kv.toString());
-			}
-		}
+	protected String result(Minecraft mc) {
+		Kv kv = Kv.of().putIf(!skipped.isEmpty(), "skipped", skipped.size());
+		PlantLayout.reasons(skipped).forEach(kv::put);
+		return kv.toString();
 	}
 
-	private void act(Minecraft mc) {
-		BlockPos cell = cell();
+	/** 一格一輪：走到搆得到、讓開、種下去。這一格種不成就記下原因換下一格；種子用完則整個任務失敗。 */
+	private Step nextCell() {
+		if (idx < cells.size() && sentIdx == idx && PlantLayout.ALREADY_PLANTED.equals(check(agent, level, item, cells.get(idx)))) plantedOne();
+		if (idx >= cells.size()) return null;
+		BlockPos cell = cells.get(idx);
+		BlockPos ground = cell.below();
+		Step round = Steps.seq(
+			WalkTo.toward(this, Goals.near(ground, 2), ground, mc -> Reach.canReach(mc.player, ground), _ -> cannot(UNREACHABLE)),
+			Steps.defer(() -> stepAside(cell)),
+			Steps.defer(() -> put(cell)));
+		return Steps.mapFailure(round, this::skipCell);
+	}
+
+	private void plantedOne() {
+		planted++;
+		idx++;
+		markProgress();
+	}
+
+	private static Outcome cannot(String reason) {
+		return Outcome.changed(ErrorCode.INVALID_ARGUMENT, reason);
+	}
+
+	private Outcome skipCell(Outcome failure) {
+		if (failure.kind() == Outcome.Kind.UNMET) return failure;
+		BlockPos c = cells.get(idx);
+		skipped.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), failure.reason()));
+		idx++;
+		return Outcome.OK;
+	}
+
+	/** 種下去的方塊有碰撞(仙人掌)而有生物站在那一格上。 */
+	private boolean occupied(Minecraft mc, BlockPos cell) {
+		BlockState plant = block.defaultBlockState();
+		return !plant.getCollisionShape(level, cell).isEmpty() && Tools.entityBlocksPlacement(mc, cell, plant);
+	}
+
+	/** 自己站在要種的那一格上時先往外讓開；讓開以後還有東西擋著，由 {@link #put} 略過這一格。 */
+	private Step stepAside(BlockPos cell) {
+		Minecraft mc = Minecraft.getInstance();
 		// 等走路或其他格子的時候世界可能變了：真的要種之前再問一次
 		String why = check(agent, level, item, cell);
-		if (why != null) {
-			skip(why);
-			return;
-		}
-		BlockState plant = block.defaultBlockState();
-		if (!plant.getCollisionShape(level, cell).isEmpty() && Tools.entityBlocksPlacement(mc, cell, plant)) {
-			if (steppedAside) {
-				skip(BLOCKED_BY_ENTITY);
-				return;
-			}
-			steppedAside = true;
-			path(Goals.away(STEP_ASIDE_DISTANCE, cell));
-			phase = Phase.STEP_ASIDE;
-			waitTicks = 0;
-			return;
-		}
-		placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cell, s -> s.is(item))
+		if (why != null) return Steps.result(cannot(why));
+		if (!occupied(mc, cell)) return null;
+		Goal aside = Goals.away(STEP_ASIDE_DISTANCE, cell);
+		Step walk = WalkTo.toward(this, aside, cell, m -> Goals.reached(aside, m.player.blockPosition()), _ -> Outcome.OK);
+		return Steps.within(STEP_ASIDE_MAX_TICKS, walk, _ -> Outcome.OK);
+	}
+
+	private Step put(BlockPos cell) {
+		Minecraft mc = Minecraft.getInstance();
+		String why = check(agent, level, item, cell);
+		if (why != null) return Steps.result(cannot(why));
+		if (occupied(mc, cell)) return Steps.result(cannot(BLOCKED_BY_ENTITY));
+		if (!Reach.canReach(mc.player, cell.below())) return Steps.result(cannot(UNREACHABLE));
+		PlaceBlock place = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cell, s -> s.is(item))
 			.failing(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(item), "could not plant at " + Fmt.pos(cell));
-		phase = Phase.CONFIRM;
-		place(mc);
-	}
-
-	/** 種下去並等伺服器回報：種子用完就結束任務，其他種不成的原因記下來換下一格。 */
-	private void place(Minecraft mc) {
-		Outcome o = placing.tick(mc);
-		if (o.pending()) return;
-		placing = null;
-		if (o.ok()) {
-			planted++;
-			markProgress();
-			phase = Phase.NEXT;
-		} else if (o.kind() == Outcome.Kind.UNMET) {
-			fail(o);
-		} else {
-			skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PLANTED);
-		}
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
-	}
-
-	/** 反射接手時可能被帶走或換了手上的東西：還沒點下去的這一格從頭來(同 till_and_plant)。 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		waitTicks = 0;
-		if (idx < 0 || idx >= cells.size()) return;
-		if (phase == Phase.ACT || phase == Phase.WALK || phase == Phase.STEP_ASIDE) {
-			if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
-			else approach();
-		}
+		return Steps.seq(
+			Steps.run(_ -> sentIdx = idx),
+			// 種子用完照實回報；其他種不成的原因記下來換下一格
+			Steps.mapFailure(Steps.perform(place), o -> o.kind() == Outcome.Kind.UNMET ? o
+				: cannot(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PLANTED)),
+			Steps.run(_ -> plantedOne()));
 	}
 }

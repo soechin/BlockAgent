@@ -1,15 +1,13 @@
 package blockagent.game.step;
 
+import blockagent.core.nav.Goal;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 /** 步驟需要任務代辦的事：尋路的目標要掛在任務名下，進度與畫面的歸屬也記在任務上。 */
 public interface StepHost {
-	/** 開始走到能搆到 {@code pos} 的地方。 */
-	void walkNextTo(BlockPos pos);
-
-	/** 開始走到站在 {@code feet} 這一格上。 */
-	void walkOnto(BlockPos feet);
+	/** 開始往 {@code goal} 走。 */
+	void walk(Goal goal);
 
 	void haltWalk();
 
