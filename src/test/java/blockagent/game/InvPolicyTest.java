@@ -1,44 +1,17 @@
 package blockagent.game;
 
-import net.minecraft.core.Holder;
-import net.minecraft.core.component.DataComponentMap;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.util.Unit;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 快捷列換位與挖掘工具划算度純邏輯測試。 */
+/** 挖掘工具划算度與背包空格的純邏輯測試。 */
 class InvPolicyTest {
 	@BeforeAll
 	static void boot() {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
-	}
-
-	@Test
-	void scaffoldSwapProtectsSuppliesAndPrefersEmptySlot() {
-		// 單元測試用直接 Holder 提供元件，實際物品的預設元件由遊戲測試驗證。
-		var bucket = new ItemStack(Holder.direct(Items.WATER_BUCKET));
-		var hotbar = new ArrayList<>(Collections.nCopies(Inventory.SELECTION_SIZE, bucket));
-		hotbar.set(0, new ItemStack(Holder.direct(Items.BOW, DataComponentMap.builder()
-			.set(DataComponents.MAX_DAMAGE, 384).set(DataComponents.UNBREAKABLE, Unit.INSTANCE).build())));
-		hotbar.set(1, new ItemStack(Holder.direct(Items.COPPER_TORCH)));
-		hotbar.set(2, new ItemStack(Holder.direct(Items.OAK_PLANKS)));
-
-		assertEquals(2, Inv.scaffoldSwapSlot(hotbar, _ -> false, -1));
-		assertEquals(-1, Inv.scaffoldSwapSlot(hotbar, _ -> false, 2));
-		assertEquals(-1, Inv.scaffoldSwapSlot(hotbar, s -> s.getItem() == Items.OAK_PLANKS, -1));
-
-		hotbar.set(hotbar.size() - 1, ItemStack.EMPTY);
-		assertEquals(hotbar.size() - 1, Inv.scaffoldSwapSlot(hotbar, _ -> false, -1));
 	}
 
 	@Test
@@ -53,31 +26,6 @@ class InvPolicyTest {
 		assertFalse(Inv.worthDigging(true, false, false, 1.0f));
 		// 空手或不會耗損耐久的方塊永遠允許
 		assertTrue(Inv.worthDigging(false, true, false, 1.0f));
-	}
-
-	@Test
-	void chooseHotbarSwapSlotPrefersEmptyThenNonDamageable() {
-		boolean[] occupied = {true, true, true, false, true, true, true, true, true};
-		boolean[] damageable = {true, true, true, false, false, true, false, false, false};
-		assertEquals(3, Inv.chooseHotbarSwapSlot(occupied, damageable, null, 0), "有空格時優先換空格");
-
-		occupied[3] = true;
-		damageable[3] = true;
-		// 滿格且 0–3,5 為工具，4,6,7,8 為非工具：不該把工具擠出去
-		assertEquals(4, Inv.chooseHotbarSwapSlot(occupied, damageable, null, 0));
-
-		// 若 4 格受保護(例如正要用的建材或鷹架)，應跳到下一格非工具(6)
-		boolean[] protectedSlot = new boolean[9];
-		protectedSlot[4] = true;
-		assertEquals(6, Inv.chooseHotbarSwapSlot(occupied, damageable, protectedSlot, 0));
-
-		// 全是工具且前兩格受保護：才退而選未受保護的工具(2)
-		boolean[] allTools = {true, true, true, true, true, true, true, true, true};
-		boolean[] prot = {true, true, false, false, false, false, false, false, false};
-		assertEquals(2, Inv.chooseHotbarSwapSlot(allTools, allTools, prot, -1));
-
-		// 全部受保護：回傳 fallback
-		assertEquals(-1, Inv.chooseHotbarSwapSlot(allTools, allTools, allTools, -1));
 	}
 
 	@Test

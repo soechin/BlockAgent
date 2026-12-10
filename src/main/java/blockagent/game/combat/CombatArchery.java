@@ -205,8 +205,8 @@ final class CombatArchery {
 			if (crossbowSlot >= 9 && firedCrossbowSlot >= 0 && p.getInventory().getSelectedSlot() == firedCrossbowSlot) {
 				p.getInventory().setSelectedSlot((firedCrossbowSlot + 1) % 9);
 			}
-			if (!Inv.selectSlotInHand(mc, crossbowSlot)) return false;
-		} else if (!Inv.selectInHand(mc, RangedItems::isBow)) {
+			if (!agent.hands.holdSlot(mc, crossbowSlot)) return false;
+		} else if (!agent.hands.hold(mc, RangedItems::isBow)) {
 			return false;
 		}
 		owner.halt();

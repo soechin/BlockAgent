@@ -301,8 +301,8 @@ public final class LivestockTask extends Task {
 	/** 開門前收起動物會跟的主副手食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)。 */
 	private void putLureAway(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (lure.test(p.getOffhandItem())) Inv.pullOffhandToMain(mc, lure);
-		if (lure.test(p.getMainHandItem())) Inv.selectInHand(mc, lure.negate());
+		if (lure.test(p.getOffhandItem())) agent.hands.emptyOffhand(mc, lure);
+		if (lure.test(p.getMainHandItem())) agent.hands.hold(mc, lure.negate());
 	}
 
 	// ---- 進出圍欄 ----
@@ -515,7 +515,7 @@ public final class LivestockTask extends Task {
 	 * 免得打到要留的種畜或幼崽。
 	 */
 	private void strike(Minecraft mc, LocalPlayer p) {
-		if (!Inv.selectBestWeapon(mc, s -> s.is(ItemTags.AXES))) Inv.selectBestWeapon(mc, s -> true);
+		if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.holdWeapon(mc, s -> true);
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		float cd = p.getAttackStrengthScale(0);
 		boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
@@ -559,7 +559,7 @@ public final class LivestockTask extends Task {
 			skip("already_sheared");
 			return;
 		}
-		if (!Inv.selectInHand(mc, s -> s.is(Items.SHEARS))) {
+		if (!agent.hands.hold(mc, s -> s.is(Items.SHEARS))) {
 			stopped = "out_of_shears";
 			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
 			return;
@@ -589,7 +589,7 @@ public final class LivestockTask extends Task {
 			skip("baby");
 			return;
 		}
-		if (!Inv.selectInHandWithOffhand(mc, food)) {
+		if (!agent.hands.holdOrFromOffhand(mc, food)) {
 			stopped = "out_of_food";
 			firstMate = null;
 			enter(startedInside ? Phase.CLOSE : Phase.EXIT);

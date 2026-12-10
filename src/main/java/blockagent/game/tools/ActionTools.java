@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.act.Hands;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.Agent;
@@ -221,7 +222,7 @@ final class ActionTools {
 					return actExclusive(a, "equip", mc -> unequip(mc, slot));
 				}
 				Item item = parseItem(rawItem);
-				return actExclusive(a, "equip", mc -> equip(mc, item, slot, matcher));
+				return actExclusive(a, "equip", mc -> equip(a.hands, mc, item, slot, matcher));
 			});
 		taskTool(t, a, "eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
 			Hints.ACTION, Schema.object().string("item", null, false)
@@ -477,7 +478,7 @@ final class ActionTools {
 		ToolResult busy = a.tasks.claim("place_block", replace);
 		if (busy != null) return CompletableFuture.completedFuture(busy);
 		if ((idx >= 9 || idx == Inv.OFFHAND_SLOT) && mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-		if (!Inv.selectInHandWithOffhand(mc, s -> s.is(item))) {
+		if (!a.hands.holdOrFromOffhand(mc, s -> s.is(item))) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)),
 				"could not take the item into the hand"));
 		}
@@ -672,7 +673,7 @@ final class ActionTools {
 		return ToolResult.ok(Kv.of("OK unequipped").put("item", removed).put("slot", slot));
 	}
 
-	static ToolResult equip(Minecraft mc, Item item, String slot, ItemMatcher matcher) {
+	static ToolResult equip(Hands hands, Minecraft mc, Item item, String slot, ItemMatcher matcher) {
 		LocalPlayer p = mc.player;
 		EquipmentSlot target = switch (slot) {
 			case "mainhand" -> EquipmentSlot.MAINHAND;
@@ -707,9 +708,9 @@ final class ActionTools {
 			if (bestIdx == Inv.OFFHAND_SLOT) {
 				if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 				if (target == EquipmentSlot.MAINHAND) {
-					Inv.swapToOffhand(mc, p.getInventory().getSelectedSlot());
+					hands.swapOffhand(mc, p.getInventory().getSelectedSlot());
 				} else {
-					if (!Inv.pullOffhandToMain(mc, s -> false)) {
+					if (!hands.emptyOffhand(mc, s -> false)) {
 						return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
 							"item is in the offhand and the main inventory is full");
 					}
@@ -719,8 +720,8 @@ final class ActionTools {
 			} else {
 				if ((target != EquipmentSlot.MAINHAND || bestIdx >= 9) && p.containerMenu != p.inventoryMenu) p.closeContainer();
 				switch (target) {
-					case MAINHAND -> Inv.selectSlotInHand(mc, bestIdx);
-					case OFFHAND -> Inv.swapToOffhand(mc, bestIdx);
+					case MAINHAND -> hands.holdSlot(mc, bestIdx);
+					case OFFHAND -> hands.swapOffhand(mc, bestIdx);
 					default -> Inv.wear(mc, bestIdx);
 				}
 			}

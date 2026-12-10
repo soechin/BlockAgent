@@ -193,12 +193,12 @@ public final class EndPortalTask extends Task {
 				"craft ender_eye (ender_pearl + blaze_powder)");
 			return;
 		}
-		if (!Inv.selectBestInHand(mc, Items.ENDER_EYE, blockagent.core.items.ItemMatcher.ANY)) {
+		if (!agent.hands.holdBest(mc, Items.ENDER_EYE, blockagent.core.items.ItemMatcher.ANY)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take ender_eye into the hand");
 			return;
 		}
 		long mark = agent.guard.blockMark();
-		Moves.useOnWithShieldBypass(mc, next, Direction.UP);
+		agent.hands.useOnPastShield(mc, next, Direction.UP);
 		var blocked = agent.guard.blockedAfter(mark);
 		if (blocked != null) {
 			fail(blocked.code(), blocked.reason(), blocked.hint());

@@ -15,7 +15,6 @@ import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.Fmt;
-import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -295,10 +294,10 @@ public final class WriteSignTask extends Task {
 	 * 主手換成不會作用在告示牌上的東西：先找空格，再找不是染料/墨囊/蜂巢也不是方塊的物品
 	 * (拿方塊時規矩檢查會把右鍵當成放方塊)。都沒有時只要不是會塗告示牌的東西就行。
 	 */
-	private static boolean emptyHand(Minecraft mc) {
-		if (Inv.selectInHand(mc, ItemStack::isEmpty)) return true;
-		if (Inv.selectInHand(mc, s -> !(s.getItem() instanceof SignApplicator) && !(s.getItem() instanceof BlockItem))) return true;
-		return Inv.selectInHand(mc, s -> !(s.getItem() instanceof SignApplicator));
+	private boolean emptyHand(Minecraft mc) {
+		if (agent.hands.hold(mc, ItemStack::isEmpty)) return true;
+		if (agent.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator) && !(s.getItem() instanceof BlockItem))) return true;
+		return agent.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator));
 	}
 
 	@Override

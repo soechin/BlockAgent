@@ -349,7 +349,7 @@ public final class GatewayTask extends Task {
 			enter(Phase.PICK);
 			return;
 		}
-		if (!Inv.selectBestInHand(mc, Items.ENDER_PEARL, ItemMatcher.ANY)) {
+		if (!agent.hands.holdBest(mc, Items.ENDER_PEARL, ItemMatcher.ANY)) {
 			fail(ErrorCode.MISSING_MATERIALS, "no ender_pearl to throw", "bring ender pearls (1 each way)");
 			return;
 		}

@@ -8,7 +8,6 @@ import net.minecraft.world.phys.AABB;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
-import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
@@ -28,6 +27,7 @@ import java.util.function.Predicate;
 public final class PlaceBlock extends Action {
 	private final RuleGuard guard;
 	private final OwnershipTracker tracker;
+	private final Hands hands;
 	private final BlockPos spot;
 	private final Predicate<ItemStack> item;
 	private BlockPos support;
@@ -41,7 +41,8 @@ public final class PlaceBlock extends Action {
 	private OwnershipTracker.Confirmation reply;
 
 	/** 放到 {@code spot}；預設點它下面那一格的頂面。 */
-	public PlaceBlock(RuleGuard guard, OwnershipTracker tracker, BlockPos spot, Predicate<ItemStack> item) {
+	public PlaceBlock(RuleGuard guard, OwnershipTracker tracker, Hands hands, BlockPos spot, Predicate<ItemStack> item) {
+		this.hands = hands;
 		this.guard = guard;
 		this.tracker = tracker;
 		this.spot = spot.immutable();
@@ -138,7 +139,7 @@ public final class PlaceBlock extends Action {
 	protected Outcome check(Minecraft mc) {
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
-		boolean inHand = offhandToo ? Inv.selectInHandWithOffhand(mc, item) : Inv.selectInHand(mc, item);
+		boolean inHand = offhandToo ? hands.holdOrFromOffhand(mc, item) : hands.hold(mc, item);
 		return inHand ? Outcome.OK : Outcome.unmet(failCode, missingReason);
 	}
 

@@ -1,6 +1,5 @@
 package blockagent.mixin;
 
-import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import net.minecraft.client.Minecraft;
@@ -29,9 +28,6 @@ public abstract class ToolSetMixin {
 		var p = mc.player;
 		if (p == null) return;
 		BlockState st = block.defaultBlockState();
-		// 尋路開路換入普通工具時，保護採礦任務指定的工具留在快捷列
-		var currentTask = agent.tasks.current();
-		ItemMatcher activeMatcher = currentTask == null ? null : currentTask.protectedHotbarTool();
 		if (pathingCalculation) {
 			// ToolSet.getBestDestructionTime 會把回傳索引傳給 Inventory.getItem(slot)(接受 0–35)，
 			// 直接掃全主背包讓尋路估算看見主背包裡的工具，不必也不會動背包。
@@ -43,7 +39,7 @@ public abstract class ToolSetMixin {
 		} else {
 			int bestHotbar = Inv.findDefaultMiningTool(p, st, 9);
 			if (mc.isSameThread()) {
-				int pulled = Inv.pullBetterDefaultHotbarTool(mc, st, bestHotbar, activeMatcher);
+				int pulled = agent.hands.stageBetterTool(mc, st, bestHotbar);
 				if (pulled >= 0) {
 					cir.setReturnValue(pulled);
 					return;
@@ -59,7 +55,7 @@ public abstract class ToolSetMixin {
 		int spare = Inv.spareHotbarSlot(p);
 		if (spare >= 0) {
 			cir.setReturnValue(spare);
-		} else if (!pathingCalculation && mc.isSameThread() && Inv.pullSpareInto(mc, slot)) {
+		} else if (!pathingCalculation && mc.isSameThread() && agent.hands.stageSpare(mc, slot)) {
 			// 快捷列全是會耗損的東西：真的要挖時，從背包換一格空的或方塊上來(估算路線時不動背包)
 			cir.setReturnValue(slot);
 		}

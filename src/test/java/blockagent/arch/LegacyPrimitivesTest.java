@@ -49,7 +49,7 @@ class LegacyPrimitivesTest {
 		new Primitive("直接按鍵", "\\.setDown\\(|KeyMapping\\.releaseAll\\(", "game/act/Body.java", "game/UseKey.java"),
 		new Primitive("直接出手", "\\bgameMode\\."),
 		new Primitive("直接換物品",
-			"Inv\\.(?:select|swap)[A-Za-z]*\\(|\\.setSelectedSlot\\(|\\.handleInventoryMouseClick\\(|\\.handleInventoryButtonClick\\("),
+			"\\.setSelectedSlot\\(|ContainerInput\\.SWAP", "game/act/Hands.java"),
 		new Primitive("手寫計時與重試欄位",
 			"^\\s*(?:private|protected) (?:volatile )?(?:int|long) \\w*(?:Tick|Ticks|Until|Deadline|Wait|Timer|Cooldown|Since|Tries|Attempts|Retries)\\w*(?: = [^;]+)?;",
 			"game/act/Action.java", "game/step/"),

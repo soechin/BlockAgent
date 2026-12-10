@@ -80,7 +80,7 @@ public final class UseEntityTask extends EntityTask {
 			return;
 		}
 		if (!approach(mc)) return;
-		boolean held = item == null ? Inv.selectInHand(mc, ItemStack::isEmpty) : Inv.selectInHand(mc, s -> s.is(item));
+		boolean held = item == null ? agent.hands.hold(mc, ItemStack::isEmpty) : agent.hands.hold(mc, s -> s.is(item));
 		if (!held) {
 			fail(item == null ? ErrorCode.INVALID_ARGUMENT : ErrorCode.MISSING_MATERIALS,
 				item == null ? "need an empty hand but the inventory has no free slot" : "no " + Inv.id(item) + " in inventory");

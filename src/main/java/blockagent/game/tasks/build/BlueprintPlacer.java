@@ -32,10 +32,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -363,7 +361,7 @@ final class BlueprintPlacer {
 			if (activePos.equals(diggingWrong)) {
 				acted = mc.gameMode.continueDestroyBlock(activePos, face);
 			} else {
-				BreakTask.equipBestTool(mc, cur);
+				BreakTask.equipBestTool(agent.hands, mc, cur);
 				acted = mc.gameMode.startDestroyBlock(activePos, face);
 				if (acted) diggingWrong = activePos;
 			}
@@ -714,11 +712,11 @@ final class BlueprintPlacer {
 			return BuildTask.throwawayInHotbar(mc.player) != null;
 		}
 		if (BuildTask.throwawayInHotbar(mc.player) != null) return true;
-		// 先開啟 allowPlace 再透過 Bari.preparePathing 補墊腳方塊，同時保護藍圖還需要的建材
+		// 先開啟 allowPlace 再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
 		Bari.applySettings();
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);
-		boolean staged = Bari.preparePathing(stack -> {
+		boolean staged = agent.hands.stageScaffold(mc, stack -> {
 			Item item = stack.getItem();
 			int need = needed.getOrDefault(item, 0);
 			return need > 0 && Inv.count(mc.player, item) <= need;
@@ -745,26 +743,7 @@ final class BlueprintPlacer {
 	}
 
 	private boolean bringItemToHand(Minecraft mc, Item item) {
-		if (Inv.selectInHandWithOffhand(mc, s -> s.is(item))) return true;
-		int source = Inv.find(mc.player, s -> s.is(item));
-		if (source < 9 || mc.player.containerMenu != mc.player.inventoryMenu
-			|| !mc.player.inventoryMenu.getCarried().isEmpty()) return false;
-		var inv = mc.player.getInventory();
-		Item scaffoldItem = BuildTask.scaffoldItem();
-		boolean[] occupied = new boolean[9];
-		boolean[] damageable = new boolean[9];
-		boolean[] protectedSlot = new boolean[9];
-		for (int slot = 0; slot < 9; slot++) {
-			ItemStack cur = inv.getItem(slot);
-			occupied[slot] = !cur.isEmpty();
-			damageable[slot] = occupied[slot] && cur.isDamageableItem();
-			protectedSlot[slot] = cur.is(scaffoldItem) || Bari.throwawayItems().contains(cur.getItem());
-		}
-		int dst = Inv.chooseHotbarSwapSlot(occupied, damageable, protectedSlot, -1);
-		if (dst < 0) dst = Inv.chooseHotbarSwapSlot(occupied, damageable, null, inv.getSelectedSlot());
-		if (dst < 0) return false;
-		Inv.click(mc, mc.player.inventoryMenu, Inv.menuSlot(source), dst, ContainerInput.SWAP);
-		return Inv.selectInHandWithOffhand(mc, s -> s.is(item));
+		return agent.hands.holdOrFromOffhand(mc, s -> s.is(item));
 	}
 
 	private boolean hasAnyPlaceableNeighbor(Level level, BlockPos pos, BuildTarget target) {

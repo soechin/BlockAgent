@@ -198,7 +198,7 @@ public final class LightAreaTask extends Task {
 			waitTicks = 0;
 			return;
 		}
-		placing = new PlaceBlock(agent.guard, agent.tracker, target, s -> s.is(item)).offhandToo();
+		placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, target, s -> s.is(item)).offhandToo();
 		phase = Phase.CONFIRM;
 		place();
 	}

@@ -265,7 +265,7 @@ public final class DragonFight {
 			return;
 		}
 		if (drawSlot < 0 || !p.isUsingItem() || !RangedItems.isBow(p.getUseItem())) {
-			if (!Inv.selectInHand(mc, RangedItems::isBow)) return;
+			if (!agent.hands.hold(mc, RangedItems::isBow)) return;
 			drawSlot = p.getInventory().getSelectedSlot();
 			UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
 			tactic("dragon_flying");
@@ -329,7 +329,7 @@ public final class DragonFight {
 		EnderDragonPart neck = HazardScan.dragonPart(dragon, "neck", 0);
 		Entity target = parts.head().distanceTo(p.getX(), ey, p.getZ()) <= parts.neck().distanceTo(p.getX(), ey, p.getZ()) ? dragon.head : neck;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		Inv.selectBestWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
+		agent.hands.holdWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
 		if (p.getAttackStrengthScale(0) < 0.9f || !p.hasLineOfSight(target)) return;
 		RuleGuard.Verdict v = agent.guard.canAttack(target);
 		if (!v.allowed()) {
@@ -403,7 +403,7 @@ public final class DragonFight {
 			// 飽食度高的話會自己回血；不然就打不下去了
 			return p.getFoodData().getFoodLevel() >= 18 ? Outcome.CONTINUE : Outcome.NO_FOOD;
 		}
-		if (Inv.selectInHand(mc, s -> s.getItem() == item)) {
+		if (agent.hands.hold(mc, s -> s.getItem() == item)) {
 			eatingFood = item;
 			eatStartCount = Inv.count(p, item);
 			UseKey.startEating(mc);

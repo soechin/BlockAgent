@@ -438,7 +438,7 @@ public final class HerdTask extends Task {
 	}
 
 	private boolean holdLure(Minecraft mc) {
-		if (lure.test(mc.player.getOffhandItem()) || Inv.selectInHand(mc, lure)) return true;
+		if (lure.test(mc.player.getOffhandItem()) || agent.hands.hold(mc, lure)) return true;
 		finish(mc, "out_of_food");
 		return false;
 	}
@@ -579,7 +579,7 @@ public final class HerdTask extends Task {
 		if (method == Method.LEAD && p.hasLineOfSight(seek) && p.isWithinEntityInteractionRange(seek, 0)) {
 			stopWalking();
 			InteractionHand hand = InteractionHand.MAIN_HAND;
-			if (!Inv.selectInHand(mc, s -> s.is(Items.LEAD))) {
+			if (!agent.hands.hold(mc, s -> s.is(Items.LEAD))) {
 				if (!p.getOffhandItem().is(Items.LEAD)) {
 					nextVisit();
 					return;
@@ -740,8 +740,8 @@ public final class HerdTask extends Task {
 
 	/** 收起食物：引誘馬上停，原版還要冷靜一陣子才會再被引誘，走出門時不會跟出來。 */
 	private void putLureAway(Minecraft mc) {
-		if (lure.test(mc.player.getOffhandItem())) Inv.pullOffhandToMain(mc, lure);
-		Inv.selectInHand(mc, lure.negate());
+		if (lure.test(mc.player.getOffhandItem())) agent.hands.emptyOffhand(mc, lure);
+		agent.hands.hold(mc, lure.negate());
 		enter(Phase.EXIT);
 	}
 
@@ -821,7 +821,7 @@ public final class HerdTask extends Task {
 				return;
 			}
 			// 拿拴繩或空手點柱子：手上是方塊時客戶端會先預測放方塊
-			if (!Inv.selectInHand(mc, s -> s.is(Items.LEAD)) && !Inv.selectInHand(mc, ItemStack::isEmpty)) {
+			if (!agent.hands.hold(mc, s -> s.is(Items.LEAD)) && !agent.hands.hold(mc, ItemStack::isEmpty)) {
 				followers.forEach(f -> lastLoss.put(f.getId(), NOT_TIED));
 				enter(Phase.UNLEASH);
 				return;
@@ -881,7 +881,7 @@ public final class HerdTask extends Task {
 		Entity f = followers.stream().min(Comparator.comparingDouble(e -> e.distanceTo(p))).orElseThrow();
 		if (p.hasLineOfSight(f) && p.isWithinEntityInteractionRange(f, 0)) {
 			stopWalking();
-			Inv.selectInHand(mc, s -> s.is(Items.LEAD) || s.isEmpty());
+			agent.hands.hold(mc, s -> s.is(Items.LEAD) || s.isEmpty());
 			if (use(mc, f, InteractionHand.MAIN_HAND).consumesAction()) {
 				acting = f;
 				actedAt = agent.tick();

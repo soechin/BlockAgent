@@ -301,7 +301,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		});
 		check(k.waitUntil(40, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.projectile.ShulkerBullet.class,
 			mc.player.getBoundingBox().inflate(4)).size() == 1), "界伏蚌子彈未同步");
-		String hit = k.ctx.computeOnClient(Deflect::tryHit);
+		String hit = k.ctx.computeOnClient(mc -> Deflect.tryHit(k.agent().hands, mc));
 		boolean destroyed = waitFor(k, 30, () -> mobCount(k, EntityTypes.SHULKER_BULLET) == 0);
 		float hp = k.server.computeOnServer(s -> s.overworld().getEntities(EntityTypes.VILLAGER, Entity::isAlive)
 			.stream().findFirst().orElseThrow().getHealth());

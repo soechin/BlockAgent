@@ -672,7 +672,7 @@ final class EntityTools {
 		LocalPlayer p = mc.player;
 		if (Inv.countWithOffhand(p, Items.ENDER_EYE, matcher) == 0) return missingItem(Items.ENDER_EYE, 0, 1, matcher);
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!Inv.selectBestInHand(mc, Items.ENDER_EYE, matcher)) {
+		if (!a.hands.holdBest(mc, Items.ENDER_EYE, matcher)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", "ender_eye"), "could not take the item into the hand");
 		}
 		return a.tasks.start(new EyeThrowTask(a), false, null);
@@ -730,7 +730,7 @@ final class EntityTools {
 			}
 		}
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!Inv.selectBestInHand(mc, item, matcher)) {
+		if (!a.hands.holdBest(mc, item, matcher)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT,
 				Kv.of().put("item", Inv.id(item)), "could not take the item into the hand"));
 		}
@@ -740,7 +740,7 @@ final class EntityTools {
 		if (bucketHit != null) {
 			r = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, bucketHit);
 		} else if (pos != null) {
-			r = Moves.useOnWithShieldBypass(mc, pos, Reach.exposedFaceToward(mc, pos));
+			r = a.hands.useOnPastShield(mc, pos, Reach.exposedFaceToward(mc, pos));
 		}
 		BlockPos fluidTarget = null;
 		if (!r.consumesAction() && a.guard.blockedAfter(mark) == null) {

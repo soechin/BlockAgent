@@ -81,7 +81,7 @@ public final class SmithingTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry smithing");
 			}
@@ -106,14 +106,14 @@ public final class SmithingTask extends Task {
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table"));
 		table = spot;
 		placedOwn = true;
-		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))
+		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))
 			.unlessAlready(st -> Stations.is(st, Station.SMITHING_TABLE))
 			.failing(ErrorCode.NO_STATION, "no smithing_table in inventory", "could not place the smithing table"));
 	}
 
 	private Step useTable() {
 		OpenMenu smithing = new OpenMenu(this, agent.guard, table, menu -> menu instanceof SmithingMenu)
-			.emptyHanded().failing("smithing table screen did not open at " + Fmt.pos(table));
+			.emptyHanded(agent.hands).failing("smithing table screen did not open at " + Fmt.pos(table));
 		return Steps.seq(
 			smithing.walkAndOpen(),
 			smithing.whileOpen(Steps.seq(

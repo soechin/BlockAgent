@@ -1,6 +1,10 @@
 package blockagent.game;
 
 
+import blockagent.game.tasks.Task;
+import net.minecraft.world.item.ItemStack;
+import java.util.function.Predicate;
+import blockagent.game.act.Hands;
 import blockagent.game.act.Body;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.scan.BurnEdges;
@@ -88,6 +92,7 @@ public final class Agent {
 	public final Control control;
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
 	public final Body body = new Body();
+	public final Hands hands = new Hands(this::taskHotbarKeep);
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -160,6 +165,7 @@ public final class Agent {
 		this.control = new Control(this);
 		this.observation = new Observation(this);
 		Sense.attackerSource(observation::attacker);
+		Bari.beforePath(mc -> hands.stageScaffold(mc, _ -> false));
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
@@ -780,6 +786,12 @@ public final class Agent {
 	 * 創造模式飛行中要移動時先落地(S4.6d)：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
 	 * 跟玩家連按兩下空白鍵關掉飛行一樣(LocalPlayer.aiStep 的做法)。
 	 */
+	/** 目前任務(被反射暫停時也算)宣告要留在快捷列的物品。 */
+	private Predicate<ItemStack> taskHotbarKeep() {
+		Task t = tasks.current();
+		return t == null ? null : t.hotbarKeep();
+	}
+
 	private void landIfFlying(Minecraft mc) {
 		var abilities = mc.player.getAbilities();
 		if (!abilities.flying) return;

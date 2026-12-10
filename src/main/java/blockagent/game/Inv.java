@@ -16,15 +16,10 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.item.SolidBucketItem;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
-import net.minecraft.world.level.block.BaseTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -90,44 +85,6 @@ public final class Inv {
 		return !offhand.isEmpty() && items.contains(offhand.getItem()) ? offhand.getItem() : null;
 	}
 
-	/** 把一疊墊腳方塊換進快捷列；回傳這次是否做了交換。僅在 client thread 呼叫。 */
-	static boolean stageScaffold(Minecraft mc, List<Item> items, Predicate<ItemStack> reserved) {
-		Player p = mc.player;
-		if (p == null || mc.gameMode == null || p.containerMenu != p.inventoryMenu
-			|| !p.inventoryMenu.getCarried().isEmpty() || hotbarOrOffhand(p, items) != null) return false;
-		int source = find(p, s -> items.contains(s.getItem()));
-		if (source < Inventory.SELECTION_SIZE) return false;
-
-		Inventory inv = p.getInventory();
-		int activeSlot = p.isUsingItem() ? inv.getSelectedSlot() : -1;
-		int target = scaffoldSwapSlot(inv.getNonEquipmentItems(), reserved, activeSlot);
-		if (target < 0) return false;
-		click(mc, p.inventoryMenu, menuSlot(source), target, ContainerInput.SWAP);
-		ItemStack staged = inv.getItem(target);
-		return !staged.isEmpty() && items.contains(staged.getItem());
-	}
-
-	static int scaffoldSwapSlot(List<ItemStack> stacks, Predicate<ItemStack> reserved, int activeSlot) {
-		boolean[] occupied = new boolean[Inventory.SELECTION_SIZE];
-		boolean[] damageable = new boolean[Inventory.SELECTION_SIZE];
-		boolean[] protectedSlot = new boolean[Inventory.SELECTION_SIZE];
-		for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
-			ItemStack stack = stacks.get(i);
-			occupied[i] = !stack.isEmpty();
-			damageable[i] = stack.has(DataComponents.MAX_DAMAGE);
-			protectedSlot[i] = i == activeSlot || damageable[i] || protectsScaffoldSwap(stack) || reserved.test(stack);
-		}
-		return chooseHotbarSwapSlot(occupied, damageable, protectedSlot, -1);
-	}
-
-	private static boolean protectsScaffoldSwap(ItemStack stack) {
-		Item item = stack.getItem();
-		return stack.has(DataComponents.TOOL) || stack.has(DataComponents.WEAPON) || stack.has(DataComponents.BLOCKS_ATTACKS)
-			|| stack.has(DataComponents.FOOD) || item instanceof BucketItem || item instanceof SolidBucketItem
-			|| item instanceof BlockItem block && block.getBlock() instanceof BaseTorchBlock
-			|| stack.is(Items.TOTEM_OF_UNDYING);
-	}
-
 	public static int freeSlots(Player p) {
 		int n = 0;
 		for (int i = 0; i < MAIN_SIZE; i++) if (p.getInventory().getItem(i).isEmpty()) n++;
@@ -184,24 +141,6 @@ public final class Inv {
 		if (!damageable) return true;
 		if (requiresTool) return correctTool;
 		return destroySpeed > 1.01f;
-	}
-
-	/**
-	 * 挑一格快捷列(0–8)來跟主背包物品交換：優先空格，其次不會耗損耐久且不受保護的物品，最後才動到其他不受保護的工具。
-	 * 找不到任何可換格時回傳 {@code fallback}。
-	 */
-	public static int chooseHotbarSwapSlot(boolean[] occupied, boolean[] damageable, boolean[] protectedSlot, int fallback) {
-		int nonDamageable = -1;
-		int anyAllowed = -1;
-		for (int i = 0; i < 9; i++) {
-			if (!occupied[i]) return i;
-			if (protectedSlot != null && protectedSlot[i]) continue;
-			if (!damageable[i] && nonDamageable < 0) nonDamageable = i;
-			if (anyAllowed < 0) anyAllowed = i;
-		}
-		if (nonDamageable >= 0) return nonDamageable;
-		if (anyAllowed >= 0) return anyAllowed;
-		return fallback;
 	}
 
 	/** 珍貴或附魔工具的殘餘耐久保護門檻：低於等於此值時，只要背包還有其他合格工具就避開，避免挖爆。 */
@@ -308,86 +247,6 @@ public final class Inv {
 	public static int findDefaultMiningTool(Player p, BlockState state, int maxSlot) {
 		DefaultToolScore best = findBestDefaultMiningToolInRange(p.getInventory(), state, 0, maxSlot);
 		return best == null ? -1 : best.slot();
-	}
-
-	/**
-	 * 確保挖 {@code state} 用的預設最佳工具在快捷列(0–8)上，讓只看快捷列的 Baritone 用得到。
-	 * 已在快捷列回傳該格索引；在主背包時透過正常背包交換換上快捷列並回傳目標格；沒有合適工具時回傳 -1。
-	 */
-	public static int ensureHotbarTool(Minecraft mc, BlockState state) {
-		Player p = mc.player;
-		Inventory inv = p.getInventory();
-		boolean canSwap = p.containerMenu == p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty();
-		int bestIdx = findDefaultMiningTool(p, state, canSwap ? MAIN_SIZE : 9);
-		if (bestIdx < 0) return -1;
-		if (bestIdx < 9) return bestIdx;
-		boolean[] occupied = new boolean[9];
-		boolean[] damageable = new boolean[9];
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = inv.getItem(i);
-			occupied[i] = !s.isEmpty();
-			damageable[i] = occupied[i] && s.isDamageableItem();
-		}
-		int targetSlot = chooseHotbarSwapSlot(occupied, damageable, null, inv.getSelectedSlot());
-		click(mc, p.inventoryMenu, menuSlot(bestIdx), targetSlot, ContainerInput.SWAP);
-		return targetSlot;
-	}
-
-	/**
-	 * 快捷列沒有合格工具({@code hotbarSlot < 0})，或主背包裡有依預設保護規則更優先的合格工具(例如快捷列只有附魔鑽石鎬或石鎬、
-	 * 主背包有無附魔鐵鎬)時，把主背包那把換上快捷列並回傳新槽位；不需要或不能換時回傳 -1(供 ToolSetMixin 在 client thread 呼叫)。
-	 */
-	public static int pullBetterDefaultHotbarTool(Minecraft mc, BlockState state, int hotbarSlot, ItemMatcher protectMatcher) {
-		Player p = mc.player;
-		if (hotbarSlot >= 9 || p.containerMenu != p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) {
-			return -1;
-		}
-		Inventory inv = p.getInventory();
-		DefaultToolScore mainBest = findBestDefaultMiningToolInRange(inv, state, 9, MAIN_SIZE);
-		if (mainBest == null) return -1;
-		DefaultToolScore cur = hotbarSlot >= 0 ? scoreDefaultMiningTool(hotbarSlot, inv.getItem(hotbarSlot), state) : null;
-		if (cur != null && !shouldPullMainDefaultTool(true, cur.tier(), cur.preciousMaterial(), cur.speed(),
-			mainBest.tier(), mainBest.preciousMaterial(), mainBest.speed())) {
-			return -1;
-		}
-		boolean[] occupied = new boolean[9];
-		boolean[] damageable = new boolean[9];
-		boolean hasProtect = protectMatcher != null && !protectMatcher.isAny();
-		boolean[] protectedSlot = hasProtect ? new boolean[9] : null;
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = inv.getItem(i);
-			occupied[i] = !s.isEmpty();
-			damageable[i] = occupied[i] && s.isDamageableItem();
-			if (hasProtect && occupied[i] && protectMatcher.matches(infoOf(s))) protectedSlot[i] = true;
-		}
-		int fallback = hasProtect
-			? (hotbarSlot >= 0 && !protectedSlot[hotbarSlot] ? hotbarSlot : -1)
-			: (hotbarSlot >= 0 ? hotbarSlot : inv.getSelectedSlot());
-		int targetSlot = chooseHotbarSwapSlot(occupied, damageable, protectedSlot, fallback);
-		if (targetSlot < 0) return -1;
-		click(mc, p.inventoryMenu, menuSlot(mainBest.slot()), targetSlot, ContainerInput.SWAP);
-		return targetSlot;
-	}
-
-	/**
-	 * 快捷列沒有可換的格子時，從背包把空格或不會耗損的東西換到 hotbarSlot(跟玩家按數字鍵換一樣)。
-	 * 開著其他介面時不換。回傳是否換成功。
-	 */
-	public static boolean pullSpareInto(Minecraft mc, int hotbarSlot) {
-		Player p = mc.player;
-		if (p.containerMenu != p.inventoryMenu) return false;
-		int idx = -1;
-		for (int i = 9; i < MAIN_SIZE; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			if (s.isEmpty()) {
-				idx = i;
-				break;
-			}
-			if (idx < 0 && !s.isDamageableItem()) idx = i;
-		}
-		if (idx < 0) return false;
-		click(mc, p.inventoryMenu, menuSlot(idx), hotbarSlot, ContainerInput.SWAP);
-		return !p.getInventory().getItem(hotbarSlot).isDamageableItem();
 	}
 
 	/** 暫時換走副手盾牌時，挑背包裡可以對調的格子：優先空格，其次非目前主手、非盾牌的格子；沒有回傳 -1(R11)。 */
@@ -540,27 +399,6 @@ public final class Inv {
 		return bestIdx;
 	}
 
-	/** 確保符合 {@code matcher} 的最佳開採工具位於快捷列(0–8)；若無 {@code matcher} 則沿用 {@link #ensureHotbarTool(Minecraft, BlockState)}。 */
-	public static int ensureHotbarTool(Minecraft mc, BlockState state, ItemMatcher matcher) {
-		if (matcher == null || matcher.isAny()) return ensureHotbarTool(mc, state);
-		Player p = mc.player;
-		int bestIdx = findBestMiningTool(p, state, matcher, false);
-		if (bestIdx < 0) return -1;
-		if (bestIdx < 9) return bestIdx;
-		if (p.containerMenu != p.inventoryMenu) return -1;
-		Inventory inv = p.getInventory();
-		boolean[] occupied = new boolean[9];
-		boolean[] damageable = new boolean[9];
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = inv.getItem(i);
-			occupied[i] = !s.isEmpty();
-			damageable[i] = occupied[i] && s.isDamageableItem();
-		}
-		int targetSlot = chooseHotbarSwapSlot(occupied, damageable, null, inv.getSelectedSlot());
-		click(mc, p.inventoryMenu, menuSlot(bestIdx), targetSlot, ContainerInput.SWAP);
-		return targetSlot;
-	}
-
 	/** 取得統一槽位索引(0–35 主背包、{@link #OFFHAND_SLOT} 副手)的物品。 */
 	public static ItemStack stackAt(Player p, int idx) {
 		if (idx == OFFHAND_SLOT) return p.getOffhandItem();
@@ -598,40 +436,6 @@ public final class Inv {
 		return bestIdx;
 	}
 
-	/** 把符合條件的物品拿到主手(主背包找不到時也會把副手換到主手)。 */
-	public static boolean selectInHandWithOffhand(Minecraft mc, Predicate<ItemStack> pred) {
-		if (selectInHand(mc, pred)) return true;
-		var p = mc.player;
-		if (!p.getOffhandItem().isEmpty() && pred.test(p.getOffhandItem())) {
-			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-			swapToOffhand(mc, p.getInventory().getSelectedSlot());
-			return pred.test(p.getMainHandItem());
-		}
-		return false;
-	}
-
-	/** 依 {@link ItemMatcher} 從主背包與副手挑最優先的一件拿到主手。 */
-	public static boolean selectBestInHand(Minecraft mc, Item item, ItemMatcher matcher) {
-		var p = mc.player;
-		Inventory inv = p.getInventory();
-		int best = findBestWithOffhand(p, item, matcher);
-		if (best < 0) return false;
-		ItemStack cur = inv.getSelectedItem();
-		if (matches(cur, item, matcher)) {
-			if (matcher == null || matcher.durPref() == ItemMatcher.DurPref.NONE
-				|| matcher.comparePreference(infoOf(cur), infoOf(stackAt(p, best))) <= 0) {
-				return true;
-			}
-		}
-		if (best == OFFHAND_SLOT) {
-			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-			swapToOffhand(mc, inv.getSelectedSlot());
-			return matches(inv.getSelectedItem(), item, matcher);
-		}
-		if (best >= 9 && p.containerMenu != p.inventoryMenu) p.closeContainer();
-		return selectSlotInHand(mc, best);
-	}
-
 	/**
 	 * 純卸下副手或護甲欄裝備回主背包空格(S4.2d)。欄位原本為空或主背包沒有空格時回傳 false。
 	 */
@@ -650,7 +454,7 @@ public final class Inv {
 		var menu = p.inventoryMenu;
 		if (!menu.getCarried().isEmpty()) return false;
 		if (slot == EquipmentSlot.OFFHAND) {
-			swapToOffhand(mc, free);
+			click(mc, menu, menuSlot(free), Inventory.SLOT_OFFHAND, ContainerInput.SWAP);
 			return p.getOffhandItem().isEmpty();
 		}
 		if (slot.getType() != EquipmentSlot.Type.HUMANOID_ARMOR) return false;
@@ -692,41 +496,19 @@ public final class Inv {
 	}
 
 	/**
-	 * 把副手的東西換回主背包(R12)：3×3 工作台畫面沒有副手格，合成材料在副手就點不到。
-	 * 優先換到空格；沒有空格時換掉一格 {@code keepInMain} 不要的東西。回傳是否換成功。
+	 * 主背包(9–35)裡比快捷列現有工具更該拿來挖 {@code state} 的預設工具在哪一格：快捷列沒有合格工具({@code hotbarSlot < 0})，
+	 * 或主背包那把依預設保護規則更優先(例如快捷列只有附魔鑽石鎬或石鎬、主背包有無附魔鐵鎬)時回傳它的格子，否則回傳 -1。
 	 */
-	public static boolean pullOffhandToMain(Minecraft mc, Predicate<ItemStack> keepInMain) {
-		Player p = mc.player;
-		if (p.containerMenu != p.inventoryMenu || p.getOffhandItem().isEmpty()) return false;
-		int slot = findOffhandPullSlot(p, keepInMain);
-		if (slot < 0) return false;
-		swapToOffhand(mc, slot);
-		return true;
-	}
-
-	/** 背包第 idx 格跟副手對調(跟玩家在背包按 F 一樣)。開著別的容器時不做(點背包畫面的格子會跟伺服器對不上，M13)。 */
-	/**
-	 * 從主背包拿一個符合條件的物品換到副手；開著別的容器畫面也行，用那個畫面裡自己背包的格子
-	 * (SWAP 按鈕 40 是副手，javap 26.3 {@code AbstractContainerMenu.doClick})。回傳副手現在是不是符合條件。
-	 */
-	public static boolean swapIntoOffhand(Minecraft mc, Predicate<ItemStack> pred) {
-		Player p = mc.player;
-		AbstractContainerMenu m = p.containerMenu;
-		if (!m.getCarried().isEmpty()) return false;
-		for (int i = 0; i < m.slots.size(); i++) {
-			var slot = m.getSlot(i);
-			if (slot.container instanceof Inventory && slot.getContainerSlot() < MAIN_SIZE && pred.test(slot.getItem())) {
-				click(mc, m, i, Inventory.SLOT_OFFHAND, ContainerInput.SWAP);
-				return pred.test(p.getOffhandItem());
-			}
+	public static int betterMainTool(Player p, BlockState state, int hotbarSlot) {
+		Inventory inv = p.getInventory();
+		DefaultToolScore mainBest = findBestDefaultMiningToolInRange(inv, state, 9, MAIN_SIZE);
+		if (mainBest == null) return -1;
+		DefaultToolScore cur = hotbarSlot >= 0 ? scoreDefaultMiningTool(hotbarSlot, inv.getItem(hotbarSlot), state) : null;
+		if (cur != null && !shouldPullMainDefaultTool(true, cur.tier(), cur.preciousMaterial(), cur.speed(),
+			mainBest.tier(), mainBest.preciousMaterial(), mainBest.speed())) {
+			return -1;
 		}
-		return false;
-	}
-
-	public static void swapToOffhand(Minecraft mc, int idx) {
-		Player p = mc.player;
-		if (p.containerMenu != p.inventoryMenu) return;
-		click(mc, p.inventoryMenu, menuSlot(idx), 40, ContainerInput.SWAP);
+		return mainBest.slot();
 	}
 
 	/** 快捷列裡挖東西不會耗損的格子：優先空格，其次不會耗損的物品；都沒有回傳 -1。 */
@@ -763,48 +545,8 @@ public final class Inv {
 		mc.gameMode.handleContainerInput(menu.containerId, slot, button, type, mc.player);
 	}
 
-	/** 把背包第 idx 格拿到手上(已在快捷列就直接切過去，否則跟目前選的快捷列格交換)。 */
-	public static boolean selectSlotInHand(Minecraft mc, int idx) {
-		if (idx < 0 || idx >= MAIN_SIZE) return false;
-		Player p = mc.player;
-		Inventory inv = p.getInventory();
-		if (idx < 9) {
-			inv.setSelectedSlot(idx);
-			return true;
-		}
-		if (p.containerMenu != p.inventoryMenu) return false;
-		click(mc, p.inventoryMenu, menuSlot(idx), inv.getSelectedSlot(), ContainerInput.SWAP);
-		return true;
-	}
-
-	/**
-	 * 把符合條件的物品拿到手上(必要時從主背包換到目前選的快捷列格)。條件接受空格而快捷列全滿時，
-	 * 把主背包的空格換到手上，等於把手上的東西收進背包。
-	 */
-	public static boolean selectInHand(Minecraft mc, Predicate<ItemStack> pred) {
-		Player p = mc.player;
-		Inventory inv = p.getInventory();
-		if (pred.test(inv.getSelectedItem())) return true;
-		for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
-			if (pred.test(inv.getItem(i))) {
-				inv.setSelectedSlot(i);
-				return true;
-			}
-		}
-		int idx = find(p, pred);
-		if (idx < 0 && pred.test(ItemStack.EMPTY)) {
-			boolean[] empty = new boolean[MAIN_SIZE];
-			for (int i = 0; i < MAIN_SIZE; i++) empty[i] = inv.getItem(i).isEmpty();
-			idx = firstEmptyMainSlot(empty);
-		}
-		// 開著別的容器時不能點背包畫面的格子(伺服器那邊開的是另一個畫面，M13)：只能用快捷列上的
-		if (idx < 0 || p.containerMenu != p.inventoryMenu) return false;
-		click(mc, p.inventoryMenu, menuSlot(idx), inv.getSelectedSlot(), ContainerInput.SWAP);
-		return pred.test(inv.getSelectedItem());
-	}
-
 	/** 快捷列以外(主背包 9–35)第一個空格的 Inventory 索引；沒有回傳 -1。 */
-	static int firstEmptyMainSlot(boolean[] empty) {
+	public static int firstEmptyMainSlot(boolean[] empty) {
 		for (int i = Inventory.SELECTION_SIZE; i < empty.length; i++) {
 			if (empty[i]) return i;
 		}
@@ -893,14 +635,6 @@ public final class Inv {
 			}
 		}
 		return best;
-	}
-
-	/** 把最好的劍或斧頭拿到主手；沒有可用的武器回傳 false。 */
-	public static boolean selectBestWeapon(Minecraft mc, Predicate<ItemStack> allowed) {
-		Weapon w = bestWeapon(mc.player, allowed);
-		if (w.index() < 0) return false;
-		ItemStack target = mc.player.getInventory().getItem(w.index());
-		return selectInHand(mc, s -> s == target);
 	}
 
 	/** 穿在人身上的護甲(有護甲值)或鞘翅。 */
@@ -1020,14 +754,9 @@ public final class Inv {
 		return best;
 	}
 
-	/**
-	 * 怪物來了自動備戰(S9.1b)：空著的護甲欄穿上背包裡最好的護甲；副手不是盾牌也不是不死圖騰時把盾牌換上去
-	 * (副手原本的東西換回那一格)。開著別的容器時不做。回傳做了什麼，例如 {@code iron_chestplate,shield}；沒做事回傳空字串。
-	 */
-	public static String prepareForCombat(Minecraft mc) {
+	/** 空著的護甲欄穿上背包裡護甲值最高的那一件；回傳穿上了哪些。呼叫端先確認開的是自己的背包畫面、游標上沒有東西。 */
+	public static java.util.List<String> wearMissingArmor(Minecraft mc) {
 		Player p = mc.player;
-		// 開著別的容器、或游標上拿著東西(合成到一半)時不動背包
-		if (p.containerMenu != p.inventoryMenu || !p.containerMenu.getCarried().isEmpty()) return "";
 		java.util.List<String> done = new java.util.ArrayList<>();
 		Inventory inv = p.getInventory();
 		for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
@@ -1048,15 +777,7 @@ public final class Inv {
 			wear(mc, best);
 			if (!p.getItemBySlot(slot).isEmpty()) done.add(name);
 		}
-		ItemStack off = p.getOffhandItem();
-		if (!off.has(DataComponents.BLOCKS_ATTACKS) && !off.is(Items.TOTEM_OF_UNDYING)) {
-			int idx = find(p, s -> s.has(DataComponents.BLOCKS_ATTACKS));
-			if (idx >= 0) {
-				swapToOffhand(mc, idx);
-				if (p.getOffhandItem().has(DataComponents.BLOCKS_ATTACKS)) done.add(id(p.getOffhandItem()));
-			}
-		}
-		return String.join(",", done);
+		return done;
 	}
 
 	/** 背包裡有沒有可以吃的東西(給備戰評估用)。 */

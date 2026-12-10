@@ -340,7 +340,7 @@ public final class ShootTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!Inv.selectBestInHand(mc, item, matcher)) {
+		if (!agent.hands.holdBest(mc, item, matcher)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(item) + " into the hand");
 			return;
 		}
@@ -372,7 +372,7 @@ public final class ShootTask extends Task {
 		double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
 		boolean drifting = p.isInWater() || agent.tick() - phaseTick >= SETTLE_TICKS;
 		if (speed > 0.01 && !drifting) return;
-		if (!Inv.selectBestInHand(mc, item, matcher)) {
+		if (!agent.hands.holdBest(mc, item, matcher)) {
 			fail(ErrorCode.INTERRUPTED, "the " + Inv.id(item) + " is no longer in the inventory");
 			return;
 		}

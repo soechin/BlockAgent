@@ -98,7 +98,7 @@ public final class PlaceTask extends Task {
 				if (sneak) agent.body.press(Body.Key.SNEAK);
 				if (ticks == 1) {
 					if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-					if (!Inv.selectInHandWithOffhand(mc, s -> s.is(item))) {
+					if (!agent.hands.holdOrFromOffhand(mc, s -> s.is(item))) {
 						fail(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
 					}
 					return;

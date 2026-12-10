@@ -75,7 +75,7 @@ public final class EnchantTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then enchant again");
 			}
@@ -85,7 +85,7 @@ public final class EnchantTask extends Task {
 	@Override
 	protected Step flow(Minecraft mc) {
 		OpenMenu table = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof EnchantmentMenu)
-			.emptyHanded().failing("enchanting table screen did not open at " + Fmt.pos(pos));
+			.emptyHanded(agent.hands).failing("enchanting table screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(
 			table.walkAndOpen(),
 			table.whileOpen(Steps.seq(

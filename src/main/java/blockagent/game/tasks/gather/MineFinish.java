@@ -340,7 +340,7 @@ final class MineFinish {
 				mc.gameMode.continueDestroyBlock(top, face);
 			} else {
 				stopScaffoldDig(mc);
-				BreakTask.equipBestTool(mc, mc.level.getBlockState(top));
+				BreakTask.equipBestTool(agent.hands, mc, mc.level.getBlockState(top));
 				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
 			}
 			cleanTarget = null;
@@ -423,7 +423,7 @@ final class MineFinish {
 		}
 		if (Bari.busy()) Bari.stopAll();
 		BlockState st = mc.level.getBlockState(leaf);
-		BreakTask.equipBestTool(mc, st);
+		BreakTask.equipBestTool(agent.hands, mc, st);
 		Direction face = hit.getDirection();
 		Moves.lookAt(mc.player, hit.getLocation());
 		boolean acted = leaf.equals(owner.activeDig())

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import java.util.function.Predicate;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -25,7 +26,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -235,11 +235,20 @@ public final class BuildTask extends Task {
 		return n;
 	}
 
-	/** 依最低尚未完成的一層準備快捷列，保留一格給鷹架。使用玩家背包的交換操作。 */
+	private Set<Item> staged = Set.of();
+
+	/** 這一層正要蓋的建材與快捷列上的墊腳方塊留在快捷列。 */
+	@Override
+	public Predicate<ItemStack> hotbarKeep() {
+		Minecraft mc = Minecraft.getInstance();
+		Item scaffold = mc.player == null ? null : throwawayInHotbar(mc.player);
+		return s -> staged.contains(s.getItem()) || s.getItem() == scaffold;
+	}
+
+	/** 依最低尚未完成的一層準備快捷列，保留一格給鷹架。 */
 	private void stageMaterials(Minecraft mc, boolean prepareScaffold) {
 		if (targets.isEmpty() || mc.player.containerMenu != mc.player.inventoryMenu
 			|| !mc.player.inventoryMenu.getCarried().isEmpty()) return;
-		var inv = mc.player.getInventory();
 		Set<Item> wanted = new LinkedHashSet<>();
 		Set<Item> unavailable = new HashSet<>();
 		int layer = Integer.MAX_VALUE;
@@ -259,28 +268,9 @@ public final class BuildTask extends Task {
 			wanted.add(item);
 			if (wanted.size() == 8) break;
 		}
-		if (prepareScaffold && !Creative.isCreative(mc)) {
-			Bari.preparePathing(s -> wanted.contains(s.getItem()));
-		}
-		for (Item item : wanted) {
-			int source = Inv.find(mc.player, stack -> stack.is(item));
-			if (source < 9) continue;
-			Item scaffoldItem = throwawayInHotbar(mc.player);
-			boolean[] occupied = new boolean[9];
-			boolean[] damageable = new boolean[9];
-			boolean[] protectedSlot = new boolean[9];
-			for (int slot = 0; slot < 9; slot++) {
-				ItemStack cur = inv.getItem(slot);
-				occupied[slot] = !cur.isEmpty();
-				damageable[slot] = occupied[slot] && cur.isDamageableItem();
-				Item old = cur.getItem();
-				protectedSlot[slot] = wanted.contains(old) || old == scaffoldItem;
-			}
-			int slot = Inv.chooseHotbarSwapSlot(occupied, damageable, protectedSlot, -1);
-			if (slot >= 0) {
-				Inv.click(mc, mc.player.inventoryMenu, Inv.menuSlot(source), slot, ContainerInput.SWAP);
-			}
-		}
+		staged = Set.copyOf(wanted);
+		if (prepareScaffold && !Creative.isCreative(mc)) agent.hands.stageScaffold(mc, _ -> false);
+		for (Item item : wanted) agent.hands.stage(mc, stack -> stack.is(item));
 	}
 
 	@Override
@@ -432,7 +422,7 @@ public final class BuildTask extends Task {
 			if (p.equals(digging)) {
 				acted = mc.gameMode.continueDestroyBlock(p, face);
 			} else {
-				BreakTask.equipBestTool(mc, st);
+				BreakTask.equipBestTool(agent.hands, mc, st);
 				acted = mc.gameMode.startDestroyBlock(p, face);
 				if (acted) digging = p;
 			}
@@ -626,7 +616,7 @@ public final class BuildTask extends Task {
 			} else {
 				stopScaffoldDig(mc);
 				BlockState state = mc.level.getBlockState(top);
-				BreakTask.equipBestTool(mc, state);
+				BreakTask.equipBestTool(agent.hands, mc, state);
 				agent.log.log(blockagent.game.ActionLog.Source.ai, "scaffold_break", top.toShortString() + " " + RuleGuard.shortId(state));
 				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
 			}

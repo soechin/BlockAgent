@@ -7,14 +7,14 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.utils.input.Input;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.List;
-import java.util.function.Predicate;
+import java.util.function.Consumer;
 
 /** Baritone 的存取與固定設定(docs/SPEC.md S1.4)。 */
 public final class Bari {
+	private static Consumer<Minecraft> beforePath = _ -> {};
 	/**
 	 * 破塊尋路額外懲罰(Baritone 預設 2.0 tick，穿 1×2 石牆只比走路貴 ~5 格)；
 	 * 設 65.0 tick 讓有礦道或城門可走時優先走既有通道，並維持只略低於放方塊代價(3 tick 差)，
@@ -104,16 +104,19 @@ public final class Bari {
 		return BaritoneAPI.getSettings().acceptableThrowawayItems.value;
 	}
 
-	/** 在 client thread 換好墊腳方塊，讓 Baritone 第一次計算路徑時就能讀到。 */
-	public static boolean preparePathing(Predicate<ItemStack> reserved) {
-		return BaritoneAPI.getSettings().allowPlace.value
-			&& Inv.stageScaffold(Minecraft.getInstance(), throwawayItems(), reserved);
+	/** 現在的設定准不准尋路放方塊墊腳。 */
+	public static boolean mayPlace() {
+		return BaritoneAPI.getSettings().allowPlace.value;
+	}
+
+	/** 開始尋路前在 client thread 做的準備(把墊腳方塊換上快捷列，讓 Baritone 第一次算路就讀得到)；由 {@code Agent} 接上。 */
+	public static void beforePath(Consumer<Minecraft> prepare) {
+		beforePath = prepare;
 	}
 
 	public static void path(Goal goal) {
-		if (Minecraft.getInstance().player != null && !goal.isInGoal(playerFeet())) {
-			preparePathing(_ -> false);
-		}
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.player != null && !goal.isInGoal(playerFeet())) beforePath.accept(mc);
 		b().getCustomGoalProcess().setGoalAndPath(goal);
 	}
 

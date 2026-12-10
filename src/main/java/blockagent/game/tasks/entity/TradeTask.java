@@ -173,7 +173,7 @@ public final class TradeTask extends EntityTask {
 		}
 		MenuOps.close(mc);
 		// 拿著東西按右鍵可能是用那個東西(命名牌、拴繩、生怪蛋)，空手才只會開交易畫面
-		if (!Inv.selectInHand(mc, ItemStack::isEmpty)) {
+		if (!agent.hands.hold(mc, ItemStack::isEmpty)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "need an empty hand to trade but the inventory has no free slot",
 				"drop or store one item, then retry trade");
 			return;

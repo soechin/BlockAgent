@@ -72,7 +72,7 @@ public final class GrindstoneTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry grindstone");
 			}
@@ -82,7 +82,7 @@ public final class GrindstoneTask extends Task {
 	@Override
 	protected Step flow(Minecraft mc) {
 		OpenMenu grindstone = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof GrindstoneMenu)
-			.emptyHanded().failing("grindstone screen did not open at " + Fmt.pos(pos));
+			.emptyHanded(agent.hands).failing("grindstone screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(
 			grindstone.walkAndOpen(),
 			grindstone.whileOpen(Steps.seq(

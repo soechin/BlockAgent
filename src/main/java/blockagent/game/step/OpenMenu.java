@@ -1,10 +1,10 @@
 package blockagent.game.step;
 
+import blockagent.game.act.Hands;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
-import blockagent.game.Inv;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.Moves;
 import blockagent.game.act.OpenBlockMenu;
@@ -57,9 +57,9 @@ public final class OpenMenu {
 	}
 
 	/** 按之前先換成空手：手上拿著方塊時右鍵會變成往工作站旁邊放方塊。 */
-	public OpenMenu emptyHanded() {
+	public OpenMenu emptyHanded(Hands hands) {
 		press = mc -> {
-			Inv.selectInHand(mc, ItemStack::isEmpty);
+			hands.hold(mc, ItemStack::isEmpty);
 			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 		};
 		return this;

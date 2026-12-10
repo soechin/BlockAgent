@@ -481,11 +481,11 @@ public final class FarmTask extends Task {
 				BlockState st = level.getBlockState(cur());
 				tillEcho = null;
 				if (!Crops.farmland(st)) {
-					if (!Inv.selectInHand(mc, s -> s.is(ItemTags.HOES))) {
+					if (!agent.hands.hold(mc, s -> s.is(ItemTags.HOES))) {
 						fail(ErrorCode.MISSING_TOOL, "hoe is gone");
 						return;
 					}
-					if (Moves.useOnWithShieldBypass(mc, cur(), Direction.UP).consumesAction()) {
+					if (agent.hands.useOnPastShield(mc, cur(), Direction.UP).consumesAction()) {
 						tillEcho = agent.tracker.confirmBlockUpdate(mc.level, cur().above());
 					}
 				}
@@ -498,7 +498,7 @@ public final class FarmTask extends Task {
 					// 伺服器沒回時由 OwnershipTracker 在 CONFIRM_TICKS 後以 timeout 結束，不會卡住
 					if (tillEcho != null && !tillEcho.isDone()) return;
 					tillEcho = null;
-					if (!Inv.selectInHand(mc, s -> s.getItem() == seed)) {
+					if (!agent.hands.hold(mc, s -> s.getItem() == seed)) {
 						fail(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(seed));
 						return;
 					}
@@ -638,7 +638,7 @@ public final class FarmTask extends Task {
 			failPour(mc, BLOCKED);
 			return;
 		}
-		if (!Inv.selectInHand(mc, s -> s.is(Items.WATER_BUCKET)) || aimInto(mc, w) == null) {
+		if (!agent.hands.hold(mc, s -> s.is(Items.WATER_BUCKET)) || aimInto(mc, w) == null) {
 			failPour(mc, WATER_FAILED);
 			return;
 		}
@@ -663,8 +663,8 @@ public final class FarmTask extends Task {
 			return;
 		}
 		if (!Reach.canReach(mc.player, w.below()) || level.getBlockState(w.below()).canBeReplaced()
-			|| !Inv.selectInHand(mc, s -> s.getItem() instanceof BlockItem item && item.getBlock() == wellSoil)
-				&& !Inv.selectInHand(mc, s -> s.is(Items.DIRT))) {
+			|| !agent.hands.hold(mc, s -> s.getItem() instanceof BlockItem item && item.getBlock() == wellSoil)
+				&& !agent.hands.hold(mc, s -> s.is(Items.DIRT))) {
 			missWater(mc, WATER_HOLE);
 			return;
 		}
@@ -743,8 +743,8 @@ public final class FarmTask extends Task {
 			refillFailed();
 			return;
 		}
-		if (Reach.canReach(mc.player, refill) && (Inv.selectInHand(mc, FarmTask::singleBucket)
-			|| Inv.selectInHand(mc, s -> s.is(Items.BUCKET)))) {
+		if (Reach.canReach(mc.player, refill) && (agent.hands.hold(mc, FarmTask::singleBucket)
+			|| agent.hands.hold(mc, s -> s.is(Items.BUCKET)))) {
 			BlockHitResult hit = aimAtSource(mc, refill);
 			if (hit != null) {
 				Set<BlockPos> supply = supplyingSources(level, min, max);
@@ -805,7 +805,7 @@ public final class FarmTask extends Task {
 		Direction face = Reach.faceToward(mc.player, p);
 		Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
 		if (!p.equals(digging)) {
-			BreakTask.equipBestTool(mc, st);
+			BreakTask.equipBestTool(agent.hands, mc, st);
 			if (!mc.gameMode.startDestroyBlock(p, face)) return Dig.BLOCKED;
 			mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 			digging = p;

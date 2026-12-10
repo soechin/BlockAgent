@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import net.minecraft.world.item.ItemStack;
+import java.util.function.Predicate;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
@@ -166,10 +168,10 @@ public final class MineTask extends Task {
 		if (search) this.timeoutTicks = Math.min(timeoutTicks, 5 * 60 * 20L + count * 60 * 20L);
 	}
 
-	/** Baritone 尋路執行緒會讀：本次採礦指定的工具條件(S4.2i)。 */
+	/** 本次採礦指定的工具留在快捷列(S4.2i)。 */
 	@Override
-	public ItemMatcher protectedHotbarTool() {
-		return toolMatcher.isAny() ? null : toolMatcher;
+	public Predicate<ItemStack> hotbarKeep() {
+		return toolMatcher.isAny() ? null : s -> toolMatcher.matches(Inv.infoOf(s));
 	}
 
 	/** Baritone 尋路執行緒會讀：這格是不是本次 mine 明確要求的目標方塊(執行緒安全)。 */
@@ -784,8 +786,7 @@ public final class MineTask extends Task {
 			return BuildTask.throwawayInHotbar(mc.player) != null;
 		}
 		if (BuildTask.throwawayInHotbar(mc.player) != null) return true;
-		// 保護本次工具條件指定的工具，不拿來換位或丟掉
-		boolean staged = Bari.preparePathing(stack -> !toolMatcher.isAny() && Inv.canMineWithTool(stack, blocks.getFirst().defaultBlockState(), toolMatcher));
+		boolean staged = agent.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
 			Bari.applySettings();
@@ -979,9 +980,9 @@ public final class MineTask extends Task {
 			if (Inv.findBestMiningTool(mc.player, st, toolMatcher, false) < 0
 				&& Inv.canMineWithTool(mc.player.getOffhandItem(), st, toolMatcher)) {
 				if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-				Inv.pullOffhandToMain(mc, s -> Inv.canMineWithTool(s, st, toolMatcher));
+				agent.hands.emptyOffhand(mc, s -> Inv.canMineWithTool(s, st, toolMatcher));
 			}
-			int slot = Inv.ensureHotbarTool(mc, st, toolMatcher);
+			int slot = agent.hands.stageTool(mc, st, toolMatcher);
 			if (slot < 0) {
 				beginFinish(mc, ErrorCode.MISSING_TOOL,
 					"no suitable tool matching " + toolMatcher.raw() + " left for " + label,
@@ -990,7 +991,7 @@ public final class MineTask extends Task {
 			}
 			return true;
 		}
-		int slot = Inv.ensureHotbarTool(mc, st);
+		int slot = agent.hands.stageTool(mc, st);
 		if (st.requiresCorrectToolForDrops() && slot < 0
 			&& Inv.find(mc.player, s -> s.isCorrectToolForDrops(st)) < 0) {
 			beginFinish(mc, ErrorCode.MISSING_TOOL,
@@ -1003,7 +1004,7 @@ public final class MineTask extends Task {
 	private boolean selectBreakToolFor(Minecraft mc, BlockState st, boolean isTarget) {
 		if (Creative.isCreative(mc)) return true;
 		if (!isTarget || toolMatcher.isAny()) {
-			BreakTask.equipBestTool(mc, st);
+			BreakTask.equipBestTool(agent.hands, mc, st);
 			return true;
 		}
 		int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);
@@ -1013,12 +1014,7 @@ public final class MineTask extends Task {
 				"craft or equip a matching tool first");
 			return false;
 		}
-		if (idx == Inv.OFFHAND_SLOT) {
-			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			Inv.swapToOffhand(mc, mc.player.getInventory().getSelectedSlot());
-			return true;
-		}
-		return Inv.selectSlotInHand(mc, idx);
+		return agent.hands.holdSlot(mc, idx);
 	}
 
 	private void reportUnreachable(Minecraft mc, BlockPos target) {

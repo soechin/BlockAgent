@@ -1,7 +1,8 @@
 package blockagent.game.tasks;
 
 
-import blockagent.core.items.ItemMatcher;
+import net.minecraft.world.item.ItemStack;
+import java.util.function.Predicate;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.act.MenuOps;
@@ -331,10 +332,10 @@ public abstract class Task implements StepHost {
 	}
 
 	/**
-	 * 尋路開路換入普通工具時須留在快捷列受保護的工具條件；無特定條件時回傳 {@code null}。
-	 * Baritone 尋路執行緒與 client thread 都會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
+	 * 這個任務要留在快捷列的物品(指定的工具、正要蓋的建材)：別人換東西上快捷列時最後才擠掉它們，
+	 * 被反射暫停期間也算數。沒有要留的回傳 {@code null}。只在 client thread 呼叫。
 	 */
-	public ItemMatcher protectedHotbarTool() {
+	public Predicate<ItemStack> hotbarKeep() {
 		return null;
 	}
 

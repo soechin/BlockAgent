@@ -153,7 +153,7 @@ public final class WriteBookTask extends Task {
 			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 			if (bookIdx == Inv.OFFHAND_SLOT) {
 				slot = Inv.OFFHAND_SLOT;
-			} else if (Inv.selectSlotInHand(mc, bookIdx) && p.getMainHandItem().is(Items.WRITABLE_BOOK)) {
+			} else if (agent.hands.holdSlot(mc, bookIdx) && p.getMainHandItem().is(Items.WRITABLE_BOOK)) {
 				slot = p.getInventory().getSelectedSlot();
 			} else {
 				return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not take the writable_book into the hotbar");

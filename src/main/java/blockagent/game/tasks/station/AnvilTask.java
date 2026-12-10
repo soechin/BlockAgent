@@ -80,7 +80,7 @@ public final class AnvilTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry anvil");
 			}
@@ -90,7 +90,7 @@ public final class AnvilTask extends Task {
 	@Override
 	protected Step flow(Minecraft mc) {
 		OpenMenu anvil = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof AnvilMenu)
-			.emptyHanded().failing("anvil screen did not open at " + Fmt.pos(pos));
+			.emptyHanded(agent.hands).failing("anvil screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(
 			anvil.walkAndOpen(),
 			anvil.whileOpen(Steps.seq(

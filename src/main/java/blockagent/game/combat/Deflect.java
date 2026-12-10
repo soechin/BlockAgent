@@ -1,8 +1,8 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Hands;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
-import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
@@ -47,7 +47,7 @@ public final class Deflect {
 	}
 
 	/** 攻擊距離內有飛向自己的可打投射物就打它，回傳它的名字(給戰術紀錄)；沒有回傳 null。 */
-	public static String tryHit(Minecraft mc) {
+	public static String tryHit(Hands hands, Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p == null || mc.level == null || mc.gameMode == null || mc.getConnection() == null) return null;
 		Agent agent = Agent.get();
@@ -75,7 +75,7 @@ public final class Deflect {
 		boolean redirect = best.is(EntityTypeTags.REDIRECTABLE_PROJECTILE);
 		if (best instanceof ShulkerBullet && p.getMainHandItem().is(ItemTags.SWORDS)
 			&& RuleGuard.protectedNearTarget(p, best) != null
-			&& !Inv.selectBestWeapon(mc, stack -> stack.is(ItemTags.AXES))) return null;
+			&& !hands.holdWeapon(mc, stack -> stack.is(ItemTags.AXES))) return null;
 		if (!guard.canAttack(best).allowed()) return null;
 		// 打回去的方向是伺服器收到攻擊時玩家的視角：朝向丟的人，並先把視角送給伺服器
 		Moves.lookAt(p, redirect && owner != null && owner.isAlive() ? returnAim(p, best, owner) : best.getBoundingBox().getCenter());

@@ -128,7 +128,7 @@ public final class FishTask extends Task {
 				}
 			}
 			case CAST -> {
-				if (!Inv.selectInHand(mc, s -> s.is(Items.FISHING_ROD))) {
+				if (!agent.hands.hold(mc, s -> s.is(Items.FISHING_ROD))) {
 					fail(ErrorCode.MISSING_TOOL, "fishing rod is gone");
 					return;
 				}

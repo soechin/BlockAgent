@@ -249,7 +249,7 @@ public final class Reflexes {
 		ItemStack off = p.getOffhandItem();
 		var step = totemWatch.tick(agent.tick(), off.is(Items.TOTEM_OF_UNDYING), off.isEmpty(),
 			Inv.find(p, s -> s.is(Items.TOTEM_OF_UNDYING)) >= 0);
-		boolean refilled = step.refill() && Inv.swapIntoOffhand(mc, s -> s.is(Items.TOTEM_OF_UNDYING));
+		boolean refilled = step.refill() && agent.hands.fillOffhand(mc, s -> s.is(Items.TOTEM_OF_UNDYING));
 		if (refilled) agent.log.log(ActionLog.Source.reflex, "totem_refill", "offhand");
 		if (!step.justUsed()) return;
 		int left = Inv.countWithOffhand(p, Items.TOTEM_OF_UNDYING);
@@ -267,7 +267,7 @@ public final class Reflexes {
 		boolean fresh = false;
 		for (Entity e : near) fresh |= preparedFor.add(e.getId());
 		if (!fresh) return;
-		String done = Inv.prepareForCombat(mc);
+		String done = agent.hands.equipForCombat(mc);
 		if (!done.isEmpty()) agent.log.log(ActionLog.Source.reflex, "combat_prep", done);
 	}
 
@@ -356,7 +356,7 @@ public final class Reflexes {
 			case EAT -> {
 				eatingFood = SurvivalScan.pickFood(mc);
 				eatStartCount = eatingFood == null ? 0 : Inv.count(mc.player, eatingFood);
-				if (eatingFood != null && Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) {
+				if (eatingFood != null && agent.hands.hold(mc, s -> s.getItem() == eatingFood)) {
 					UseKey.startEating(mc);
 				}
 			}
@@ -434,13 +434,13 @@ public final class Reflexes {
 					break;
 				}
 			}
-			if (ground != null && Inv.selectInHand(mc, s -> s.is(Items.WATER_BUCKET))) {
+			if (ground != null && agent.hands.hold(mc, s -> s.is(Items.WATER_BUCKET))) {
 				Moves.lookAtWithPitch(p, Vec3.atCenterOf(ground).add(0, 0.5, 0), 90f);
 				if (p.blockPosition().getY() - ground.getY() <= 3) {
 					bucketPlaced = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction();
 				}
 			}
-		} else if (p.onGround() && Inv.selectInHand(mc, s -> s.is(Items.BUCKET))) {
+		} else if (p.onGround() && agent.hands.hold(mc, s -> s.is(Items.BUCKET))) {
 			Moves.lookAngles(p, p.getYRot(), 90f);
 			mc.gameMode.useItem(p, InteractionHand.MAIN_HAND); // 把水舀回來
 		}

@@ -228,7 +228,7 @@ public final class PlantTask extends Task {
 			waitTicks = 0;
 			return;
 		}
-		placing = new PlaceBlock(agent.guard, agent.tracker, cell, s -> s.is(item))
+		placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cell, s -> s.is(item))
 			.failing(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(item), "could not plant at " + Fmt.pos(cell));
 		phase = Phase.CONFIRM;
 		place(mc);

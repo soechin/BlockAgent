@@ -143,7 +143,7 @@ public final class CraftTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, s -> pullOffhandKeep.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))) {
+			if (!agent.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed material is in the offhand and the main inventory is full",
 					"drop or store one item, then craft again");
 				return;
@@ -221,7 +221,7 @@ public final class CraftTask extends Task {
 		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個(P3-H7)
 		tablePos = spot;
 		ownTableUsed = true;
-		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
+		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
 			.unlessAlready(st -> Stations.is(st, Station.CRAFTING_TABLE))
 			.failing(ErrorCode.NO_STATION, "no crafting table in inventory", "could not place the crafting table"));
 	}

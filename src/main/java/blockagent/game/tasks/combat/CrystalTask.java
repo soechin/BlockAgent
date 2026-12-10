@@ -311,7 +311,7 @@ public final class CrystalTask extends Task {
 			enter(Phase.PLAN);
 			return;
 		}
-		placing = new PlaceBlock(agent.guard, agent.tracker, cover, s -> s.is(block)).offhandToo()
+		placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cover, s -> s.is(block)).offhandToo()
 			.against(cover.relative(support), support.getOpposite())
 			.failing(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand",
 				"could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
@@ -349,7 +349,7 @@ public final class CrystalTask extends Task {
 			fail(ErrorCode.PATH_BLOCKED, "a block is between your eyes and the crystal", "break it or attack again from another spot");
 			return;
 		}
-		Inv.selectBestWeapon(mc, _ -> true);
+		agent.hands.holdWeapon(mc, _ -> true);
 		RuleGuard.Verdict v = agent.guard.canAttack(crystal);
 		if (!v.allowed()) {
 			fail(v.code(), v.reason(), v.hint());

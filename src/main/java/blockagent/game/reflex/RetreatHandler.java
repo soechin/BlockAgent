@@ -9,7 +9,6 @@ import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
-import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.combat.Combat;
@@ -144,7 +143,7 @@ final class RetreatHandler {
 		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
 		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
 		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
-		String deflected = Deflect.tryHit(mc);
+		String deflected = Deflect.tryHit(agent.hands, mc);
 		if (deflected != null) {
 			Bari.stopAll();
 			agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
@@ -232,7 +231,7 @@ final class RetreatHandler {
 		}
 		eatingFood = SurvivalScan.pickFood(mc);
 		if (eatingFood == null) return null;
-		if (Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
+		if (agent.hands.hold(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
 		else eatingFood = null;
 		return null;
 	}

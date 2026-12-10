@@ -132,7 +132,7 @@ final class DoorPlacer {
 		}
 		if (Bari.busy()) Bari.stopAll();
 		if (player.containerMenu != player.inventoryMenu) player.closeContainer();
-		if (!Inv.selectInHand(mc, s -> s.is(item))) {
+		if (!agent.hands.hold(mc, s -> s.is(item))) {
 			give(pos, "cannot_hold:" + Inv.id(item));
 			return false;
 		}

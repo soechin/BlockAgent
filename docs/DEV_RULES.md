@@ -19,6 +19,7 @@
 - **任務的流程用步驟寫**：新寫或改寫的任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉、tick 計數欄位、`onResume` 與 `onShiftTimers`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
 - **等伺服器的期限加在 `Confirm`**：送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據，§9)；要等確認的動作繼承 `game/act/Action`，失敗以 `core/result/Outcome` 回報。把背包裡的方塊放到一格用 `game/act/PlaceBlock`(它等 `OwnershipTracker` 的伺服器回報)，不自己呼叫 `OwnershipTracker.confirmPlacement`。
 - **移動鍵經 `Body`**：前後左右、跳、潛行、衝刺一律用 `agent.body.press(...)`，每個要按的 tick 都說一次；不呼叫 `KeyMapping.setDown`，也不寫「我按過什麼」的欄位與結束時的放開。同一 tick 裡改變主意用 `cancel`/`standStill`。使用鍵經 `UseKey`。
+- **手上物品經 `Hands`**：主手、副手、快捷列一律用 `agent.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`；不呼叫 `Inventory.setSelectedSlot`，也不自己用 SWAP 點背包格子、自己挑要擠掉哪一格。任務要留在快捷列的東西覆寫 `Task.hotbarKeep()` 宣告。
 - **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---
@@ -37,7 +38,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin` 與 `Task` 的尋路鈎子(`protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`/`forbidsScaffold`/`protectedHotbarTool`)；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
+三條執行緒分工見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。其中 Baritone pathing background thread 會讀取 `CalculationContextMixin`、`RuleGuard`、`ToolSetMixin` 與 `Task` 的尋路鈎子(`protectedBlockReason`/`isClearingBlock`/`isPathBreakTarget`/`forbidsScaffold`)；MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。
 

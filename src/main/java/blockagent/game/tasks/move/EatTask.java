@@ -60,7 +60,7 @@ public final class EatTask extends Task {
 		startCount = Inv.countWithOffhand(mc.player, item, matcher);
 		startFood = mc.player.getFoodData().getFoodLevel();
 		startEffects = snapshotEffects(mc.player.getActiveEffects());
-		if (!Inv.selectBestInHand(mc, item, matcher)) {
+		if (!agent.hands.holdBest(mc, item, matcher)) {
 			fail(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
 			return;
 		}
@@ -125,7 +125,7 @@ public final class EatTask extends Task {
 			finishDone(mc);
 			return;
 		}
-		if (!Inv.selectBestInHand(mc, item, matcher)) {
+		if (!agent.hands.holdBest(mc, item, matcher)) {
 			fail(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
 			return;
 		}

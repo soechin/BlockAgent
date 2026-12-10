@@ -158,7 +158,7 @@ public final class ClearAreaTask extends Task {
 			Bari.stopAll();
 			walking = false;
 		}
-		if (!digging) BreakTask.equipBestTool(mc, state);
+		if (!digging) BreakTask.equipBestTool(agent.hands, mc, state);
 		Direction face = hit.getDirection();
 		Moves.lookAt(mc.player, hit.getLocation());
 		boolean acted;

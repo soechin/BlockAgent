@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.Hands;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -57,16 +58,12 @@ public final class BreakTask extends Task {
 	}
 
 	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
-	public static void equipBestTool(Minecraft mc, BlockState state) {
-		var p = mc.player;
+	public static void equipBestTool(Hands hands, Minecraft mc, BlockState state) {
 		// 以徒手為基準：只有比徒手快、或掉落需要正確工具時才拿工具；速度一樣就不拿會耗損耐久的東西，
 		// 劍只在真的比較快時(蜘蛛網、竹子)才用(2026-11-22 試玩：拿鐵劍砍樹、挖石頭)。
-		int slot = Inv.ensureHotbarTool(mc, state);
-		if (slot >= 0) {
-			p.getInventory().setSelectedSlot(slot);
-		} else if (!Inv.worthDigging(p.getMainHandItem(), state)) {
+		if (!hands.holdTool(mc, state) && !Inv.worthDigging(mc.player.getMainHandItem(), state)) {
 			// 沒有更好的工具：換成空手或不會耗損的東西，不要用手上的劍或工具硬挖
-			if (!Inv.selectInHand(mc, ItemStack::isEmpty)) Inv.selectInHand(mc, s -> !s.isDamageableItem());
+			if (!hands.hold(mc, ItemStack::isEmpty)) hands.hold(mc, s -> !s.isDamageableItem());
 		}
 	}
 
@@ -139,7 +136,7 @@ public final class BreakTask extends Task {
 
 	private boolean selectBreakingTool(Minecraft mc, BlockState st) {
 		if (toolMatcher.isAny() || blockagent.game.world.Creative.isCreative(mc)) {
-			equipBestTool(mc, st);
+			equipBestTool(agent.hands, mc, st);
 			return true;
 		}
 		int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);
@@ -147,11 +144,6 @@ public final class BreakTask extends Task {
 			fail(ErrorCode.MISSING_TOOL, "no suitable tool matching " + toolMatcher.raw(), "equip or craft a matching tool");
 			return false;
 		}
-		if (idx == Inv.OFFHAND_SLOT) {
-			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			Inv.swapToOffhand(mc, mc.player.getInventory().getSelectedSlot());
-			return true;
-		}
-		return Inv.selectSlotInHand(mc, idx);
+		return agent.hands.holdSlot(mc, idx);
 	}
 }

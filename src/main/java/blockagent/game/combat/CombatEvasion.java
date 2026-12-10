@@ -334,7 +334,7 @@ final class CombatEvasion {
 		owner.lowerShield(mc);
 		owner.halt();
 		releaseMoveKeys();
-		if (!Inv.selectInHand(mc, s -> s.getItem() == food)) return false;
+		if (!agent.hands.hold(mc, s -> s.getItem() == food)) return false;
 		eatingFood = food;
 		UseKey.startEating(mc);
 		owner.tactic("eat_in_gap");

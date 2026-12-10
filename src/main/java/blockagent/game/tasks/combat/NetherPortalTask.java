@@ -2,7 +2,6 @@ package blockagent.game.tasks.combat;
 
 
 import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
@@ -284,12 +283,12 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!Inv.selectBestInHand(mc, igniter, ItemMatcher.ANY)) {
+		if (!agent.hands.holdBest(mc, igniter, ItemMatcher.ANY)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(igniter) + " into the hand");
 			return;
 		}
 		long mark = agent.guard.blockMark();
-		var r = Moves.useOnWithShieldBypass(mc, at.block(), at.face());
+		var r = agent.hands.useOnPastShield(mc, at.block(), at.face());
 		var blocked = agent.guard.blockedAfter(mark);
 		if (blocked != null) {
 			fail(blocked.code(), blocked.reason(), blocked.hint());

@@ -192,7 +192,7 @@ public final class SmeltTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, s -> pullOffhandKeep.contains(s.getItem()))) {
+			if (!agent.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(s.getItem()))) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then smelt again");
 				return;
@@ -282,7 +282,7 @@ public final class SmeltTask extends Task {
 	/** 把背包裡的熔爐放到 {@link #furnace}；放不成就不再試(也不再從背包放下一座)。 */
 	private Step placeOwn() {
 		if (!placingOwn) return null;
-		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, furnace, s -> s.is(Stations.item(Station.FURNACE)))
+		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, furnace, s -> s.is(Stations.item(Station.FURNACE)))
 			.unlessAlready(st -> Stations.is(st, Station.FURNACE))
 			.failing(ErrorCode.NO_STATION, "no furnace in inventory", "could not place the furnace"));
 		return Steps.seq(

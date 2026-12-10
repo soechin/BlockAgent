@@ -172,7 +172,7 @@ public final class BarterTask extends EntityTask {
 			if (agent.tick() - phaseStart >= BUSY_MAX_TICKS) finish(BarterPolicy.Stop.REFUSED);
 			return;
 		}
-		if (!Inv.selectInHand(mc, s -> s.is(Items.GOLD_INGOT))) {
+		if (!agent.hands.hold(mc, s -> s.is(Items.GOLD_INGOT))) {
 			finish(BarterPolicy.Stop.OUT_OF_GOLD);
 			return;
 		}

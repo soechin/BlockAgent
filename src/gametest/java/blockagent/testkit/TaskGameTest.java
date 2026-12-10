@@ -1193,7 +1193,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		});
 		k.give("minecraft:wheat", 8);
 		k.give("minecraft:stone_pickaxe", 1);
-		k.ctx.runOnClient(mc -> Inv.selectInHand(mc, st -> st.is(Items.WHEAT)));
+		k.ctx.runOnClient(mc -> k.agent().hands.hold(mc, st -> st.is(Items.WHEAT)));
 		k.ctx.waitTicks(10);
 		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
@@ -1664,7 +1664,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(40, mc -> mc.player.containerMenu instanceof ChestMenu
 			&& mc.player.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.COBBLESTONE)), "測試容器和圓石要先同步");
 		k.ctx.runOnClient(mc -> {
-			check(!Bari.preparePathing(_ -> false), "容器開啟時不可交換圓石");
+			check(!k.agent().hands.stageScaffold(mc, _ -> false), "容器開啟時不可交換圓石");
 			check(mc.player.containerMenu instanceof ChestMenu, "應保留使用中的容器");
 			mc.player.closeContainer();
 		});
@@ -1675,7 +1675,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			var carried = new ItemStack(Items.STICK);
 			menu.setCarried(carried);
 			try {
-				check(!Bari.preparePathing(_ -> false), "游標有物品時不可交換圓石");
+				check(!k.agent().hands.stageScaffold(mc, _ -> false), "游標有物品時不可交換圓石");
 				check(menu.getCarried() == carried, "應保留游標物品");
 				check(mc.player.getInventory().getItem(Inventory.SELECTION_SIZE).is(Items.COBBLESTONE), "圓石應留在主背包");
 			} finally {

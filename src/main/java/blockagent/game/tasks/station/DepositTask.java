@@ -149,7 +149,7 @@ public final class DepositTask extends Task {
 			current = queue.poll();
 		}
 		BlockPos pos = current;
-		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu).emptyHanded()
+		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu).emptyHanded(agent.hands)
 			.failing("chest screen did not open at " + Fmt.pos(pos))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "unreachable"))
 			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "chest screen was closed at " + Fmt.pos(pos) + "; " + summary(mc))

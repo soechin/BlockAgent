@@ -93,7 +93,7 @@ public final class StationTask extends Task {
 		if (mode == Mode.SLEEP) return;
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then chest again");
 			}
@@ -106,7 +106,7 @@ public final class StationTask extends Task {
 			return Steps.seq(Steps.defer(this::walkToBed), Steps.perform(new LieDown()), Steps.run(_ -> asleep = true));
 		}
 		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu)
-			.emptyHanded().failing("chest screen did not open at " + Fmt.pos(pos));
+			.emptyHanded(agent.hands).failing("chest screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(chest.walkAndOpen(), chest.whileOpen(this::moveItems));
 	}
 
@@ -154,7 +154,7 @@ public final class StationTask extends Task {
 
 		@Override
 		protected Outcome send(Minecraft mc) {
-			Inv.selectInHand(mc, ItemStack::isEmpty);
+			agent.hands.hold(mc, ItemStack::isEmpty);
 			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 			mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 			awaitingSleep = true;

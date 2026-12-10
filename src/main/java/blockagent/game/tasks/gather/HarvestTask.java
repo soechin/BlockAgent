@@ -18,7 +18,6 @@ import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.scan.HazardScan;
-import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
@@ -377,8 +376,8 @@ public final class HarvestTask extends Task {
 		if (target().way() == Way.PICK) {
 			// 甜莓叢還沒長滿時拿骨粉右鍵會施肥而不是採收(javap 26.3 SweetBerryBushBlock.useItemOn)；
 			// 優先拿空手或不是方塊的東西，免得守門員把它當成放置來檢查
-			if (!Inv.selectInHand(mc, s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem))
-				&& !Inv.selectInHand(mc, s -> !s.is(Items.BONE_MEAL))) {
+			if (!agent.hands.hold(mc, s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem))
+				&& !agent.hands.hold(mc, s -> !s.is(Items.BONE_MEAL))) {
 				skip(NOT_PICKED);
 				return;
 			}
@@ -393,8 +392,7 @@ public final class HarvestTask extends Task {
 		if (target().way() == Way.COLUMN) {
 			while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
 		}
-		int tool = Inv.ensureHotbarTool(mc, st);
-		if (tool >= 0) mc.player.getInventory().setSelectedSlot(tool);
+		agent.hands.holdTool(mc, st);
 		if (!mc.gameMode.startDestroyBlock(cur, Reach.faceToward(mc.player, cur))) {
 			skip(PROTECTED);
 			return;
@@ -471,7 +469,7 @@ public final class HarvestTask extends Task {
 			phase = Phase.NEXT;
 			return;
 		}
-		replanting = new PlaceBlock(agent.guard, agent.tracker, c, s -> s.is(seed));
+		replanting = new PlaceBlock(agent.guard, agent.tracker, agent.hands, c, s -> s.is(seed));
 		phase = Phase.CONFIRM_REPLANT;
 		confirmReplant(mc);
 	}

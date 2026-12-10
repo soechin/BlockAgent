@@ -497,7 +497,7 @@ public final class DigTunnelTask extends Task {
 			missTorch();
 			return;
 		}
-		placingTorch = new PlaceBlock(agent.guard, agent.tracker, anchor, s -> s.is(Items.TORCH)).offhandToo()
+		placingTorch = new PlaceBlock(agent.guard, agent.tracker, agent.hands, anchor, s -> s.is(Items.TORCH)).offhandToo()
 			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
 				"could not place a torch at " + Fmt.pos(anchor));
 		tickPlaceTorch(mc);
@@ -518,14 +518,9 @@ public final class DigTunnelTask extends Task {
 		if (!toolMatcher.isAny()) {
 			int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);
 			if (idx < 0) return false;
-			if (idx == Inv.OFFHAND_SLOT) {
-				if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-				Inv.swapToOffhand(mc, mc.player.getInventory().getSelectedSlot());
-				return Inv.canMineWithTool(mc.player.getMainHandItem(), st, toolMatcher);
-			}
-			return Inv.selectSlotInHand(mc, idx);
+			return agent.hands.holdSlot(mc, idx) && Inv.canMineWithTool(mc.player.getMainHandItem(), st, toolMatcher);
 		}
-		BreakTask.equipBestTool(mc, st);
+		BreakTask.equipBestTool(agent.hands, mc, st);
 		return !st.requiresCorrectToolForDrops() || mc.player.getMainHandItem().isCorrectToolForDrops(st);
 	}
 

@@ -383,7 +383,7 @@ public final class Combat {
 		// 血到停手線：跑得掉時撤退反射會接手，還在這裡就是跑不掉，原地邊打邊找空檔吃(ARCHITECTURE §2、§5.2，R45)
 		if (evasion.eatInGap(mc)) return Outcome.CONTINUE;
 		// 混戰時先看全部威脅，不只看目標(S9.1b)：打得回去的投射物 → 盾擋不住的攻擊 → 盾擋得住的攻擊 → 目標的打法
-		String deflected = Deflect.tryHit(mc);
+		String deflected = Deflect.tryHit(agent.hands, mc);
 		if (deflected != null) {
 			archery.cancelDraw(mc, "deflect");
 			halt();
@@ -572,7 +572,7 @@ public final class Combat {
 
 	/** 開打時自動備戰(S9.1b)：穿上背包裡的護甲、把盾牌換到副手。 */
 	private boolean prepare(Minecraft mc) {
-		String done = Inv.prepareForCombat(mc);
+		String done = agent.hands.equipForCombat(mc);
 		if (done.isEmpty()) return false;
 		agent.log.log(source, logPrefix + "_equip", done);
 		return true;
@@ -1048,10 +1048,10 @@ public final class Combat {
 	private Inv.Weapon selectMeleeWeapon(Minecraft mc, LivingEntity opponent) {
 		LocalPlayer p = mc.player;
 		if (RuleGuard.protectedNearTarget(p, opponent) != null) {
-			if (!Inv.selectBestWeapon(mc, s -> s.is(ItemTags.AXES))) Inv.selectInHand(mc, s -> !s.is(ItemTags.SWORDS));
+			if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.hold(mc, s -> !s.is(ItemTags.SWORDS));
 			return Inv.bestWeapon(p, s -> s.is(ItemTags.AXES));
 		}
-		Inv.selectBestWeapon(mc, s -> true);
+		agent.hands.holdWeapon(mc, s -> true);
 		return Inv.bestWeapon(p, s -> true);
 	}
 

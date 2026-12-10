@@ -89,6 +89,7 @@ flowchart TD
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
 | 動作送出後憑什麼算完成、最多等多久 | `game/act/Confirm`(一種確認一列)；檢查、送出、等確認、結果四段在 `game/act/Action` | `Confirm.java` |
 | 這一 tick 按哪些移動鍵 | `game/act/Body`(各處每 tick 提出，tick 結尾一次按下，沒人要的放開) | `Body.java` |
+| 手上拿什麼、換上快捷列時擠掉哪一格 | `game/act/Hands`(先用空格，再換一般物品、補給、工具，最後才動任務以 `Task.hotbarKeep()` 宣告要留的) | `Hands.java` |
 | 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
@@ -98,7 +99,7 @@ flowchart TD
 
 ## 5. 交接與給 AI 的指示
 
-- **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。移動鍵(前後左右、跳、潛行、衝刺)只由 `game/act/Body` 按：反射、任務、戰鬥每個 tick 說這一 tick 要按哪些，tick 結尾一次按下，沒人要的自動放開，所以各處不必記自己按過什麼；換人接手時(任務被暫停或結束、反射結束)由 `Body.handOver` 立刻放開前一個人按著的鍵。AI 開始或恢復時先放開使用者留下的移動鍵，使用者接手時由 `Control` 經 `Body.surrender` 放開全部按鍵。使用鍵由 `UseKey` 管(按下就開始使用物品，要按到用完)。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
+- **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。移動鍵(前後左右、跳、潛行、衝刺)只由 `game/act/Body` 按：反射、任務、戰鬥每個 tick 說這一 tick 要按哪些，tick 結尾一次按下，沒人要的自動放開，所以各處不必記自己按過什麼；換人接手時(任務被暫停或結束、反射結束)由 `Body.handOver` 立刻放開前一個人按著的鍵。AI 開始或恢復時先放開使用者留下的移動鍵，使用者接手時由 `Control` 經 `Body.surrender` 放開全部按鍵。使用鍵由 `UseKey` 管(按下就開始使用物品，要按到用完)。主手、副手與快捷列只由 `game/act/Hands` 換：反射與戰鬥從背包拿東西時不擠掉被暫停任務宣告要留的工具與建材，尋路開路換工具、補墊腳方塊也走同一條規則。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
 - **被打斷的任務怎麼接**：用步驟寫成的任務(`Task.flow`)在反射接手時放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走；做到哪裡記在任務的欄位上，步驟自己數 tick，暫停時不前進。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。其餘任務各自覆寫 `onSuspend`、`onResume` 與 `onShiftTimers`。
 - **卡住與無進展**：由 `core/StuckPolicy` 統一判定「離目標未變近且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍或原地繞圈/折返」；先由 `unstuck` 脫困，連續失敗即取消任務(門檻與次數見 [SPEC.md](SPEC.md) §8)。
 - **Baritone 設定與視角**：任務需要的 Baritone 選項透過 `Task.adjustBaritone` 宣告，由 `Bari` 統一套用並在暫停或結束時還原；自衛、撤退反射只用走的，由 `Bari` 依 `Reflexes.Kind.walksOnly` 關掉放與挖。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下 Baritone 走路再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。

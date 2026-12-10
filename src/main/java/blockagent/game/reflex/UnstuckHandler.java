@@ -145,7 +145,7 @@ final class UnstuckHandler {
 				&& agent.guard.isNatural(st) && agent.guard.canBreak(mc.level, front).allowed();
 			// 只挖天然方塊：自己放的方塊(例如剛蓋的牆)也可以挖，但脫困時不該拆掉
 			if (diggable) {
-				BreakTask.equipBestTool(mc, st);
+				BreakTask.equipBestTool(agent.hands, mc, st);
 				mc.gameMode.startDestroyBlock(front, Reach.faceToward(p, front));
 				frontBlock = front;
 			} else {

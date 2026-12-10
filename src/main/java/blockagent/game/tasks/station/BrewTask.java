@@ -114,7 +114,7 @@ public final class BrewTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!Inv.pullOffhandToMain(mc, pullOffhandKeep)) {
+			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then brew again");
 			}
@@ -140,7 +140,7 @@ public final class BrewTask extends Task {
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand").hint(hint));
 		stand = spot;
 		placedOwn = true;
-		return Steps.mapFailure(Steps.perform(new PlaceBlock(agent.guard, agent.tracker, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))
+		return Steps.mapFailure(Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))
 			.unlessAlready(st -> Stations.is(st, Station.BREWING_STAND))
 			.failing(ErrorCode.NO_STATION, "no brewing_stand in inventory", "could not place the brewing stand")),
 			o -> o.kind() == Outcome.Kind.UNMET ? o.hint(hint) : o);
@@ -148,7 +148,7 @@ public final class BrewTask extends Task {
 
 	private Step useStand() {
 		OpenMenu screen = new OpenMenu(this, agent.guard, stand, menu -> menu instanceof BrewingStandMenu)
-			.emptyHanded().failing("brewing stand screen did not open at " + Fmt.pos(stand))
+			.emptyHanded(agent.hands).failing("brewing stand screen did not open at " + Fmt.pos(stand))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, loaded
 				? "cannot get back to the brewing stand at " + Fmt.pos(stand) + "; the bottles are in it"
 				: "cannot reach the brewing stand at " + Fmt.pos(stand)))

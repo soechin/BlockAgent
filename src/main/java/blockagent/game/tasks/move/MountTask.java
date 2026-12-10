@@ -3,7 +3,6 @@ package blockagent.game.tasks.move;
 
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.Agent;
-import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
@@ -46,7 +45,7 @@ public final class MountTask extends EntityTask {
 			return;
 		}
 		if (!approach(mc)) return;
-		Inv.selectInHand(mc, ItemStack::isEmpty); // 空手比較不會變成對載具用物品；沒有空格也照樣試
+		agent.hands.hold(mc, ItemStack::isEmpty); // 空手比較不會變成對載具用物品；沒有空格也照樣試
 		long mark = agent.guard.blockMark();
 		var r = interact(mc);
 		if (!r.consumesAction()) {
