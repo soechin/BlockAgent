@@ -26,7 +26,11 @@ public enum Confirm {
 	/** 對床按右鍵後自己躺下。不能睡時伺服器會回系統訊息；40 tick(2 秒)都沒躺下也沒訊息就當不能睡。 */
 	SLEEP_STARTED(40),
 	/** Shift 點擊把整疊移走：狀態編號變了。一次移走幾個由伺服器決定，最多等 40 tick(2 秒)再照背包實際數量結算。 */
-	QUICK_MOVE(40);
+	QUICK_MOVE(40),
+	/** 拋竿：浮標實體出現在客戶端。浮標由伺服器生成，20 tick(1 秒)沒出現就當這一竿沒拋出去。 */
+	BOBBER_CAST(20),
+	/** 收竿：浮標實體消失(26.3 javap FishingHook.onClientRemoval 清掉 Player.fishing)。20 tick(1 秒)還在就不再等。 */
+	BOBBER_REELED(20);
 
 	private final int ticks;
 

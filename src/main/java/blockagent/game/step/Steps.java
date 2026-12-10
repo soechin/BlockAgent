@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -75,6 +76,28 @@ public final class Steps {
 			public Outcome tick(Minecraft mc) {
 				Outcome o = holds.apply(mc);
 				return o.ok() ? body.tick(mc) : o;
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				body.release(mc);
+			}
+
+			@Override
+			public boolean moving() {
+				return body.moving();
+			}
+		};
+	}
+
+	/** {@code enough} 成立就不做了，當成做完(數量夠了、時間到)；每 tick 先問 {@code enough} 再做 {@code body}。 */
+	public static Step until(Predicate<Minecraft> enough, Step body) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				if (!enough.test(mc)) return body.tick(mc);
+				body.release(mc);
+				return Outcome.OK;
 			}
 
 			@Override

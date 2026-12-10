@@ -1,7 +1,17 @@
 package blockagent.game.tasks.gather;
 
 
-import blockagent.core.nav.Goal;
+import java.util.function.Predicate;
+import java.util.Comparator;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.client.player.LocalPlayer;
+import blockagent.game.step.WalkTo;
+import blockagent.game.step.Wait;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
+import blockagent.game.act.UseItem;
+import blockagent.game.act.Confirm;
+import blockagent.core.result.Outcome;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
@@ -16,7 +26,6 @@ import blockagent.mixin.FishingHookAccessor;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -26,29 +35,41 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 釣魚(fish)：走到水邊拋竿，浮標被咬住就收竿，釣到指定數量或時間到為止。 */
+/**
+ * 釣魚(fish)：走到水邊拋竿，浮標被咬住就收竿，釣到指定數量或時間到為止。
+ * 流程寫成步驟({@link #flow})；岸位、已釣到幾尾、收竿後還沒進背包的那一尾記在欄位上，被打斷後回來照當下的狀態接著做。
+ */
 public final class FishTask extends Task {
-	private enum Phase {FIND, WALK, CAST, WAIT, REEL}
-
 	private record CastSite(BlockPos water, boolean open) {}
 
 	/** Vanilla FishingHook.catchingFish: 100–600 tick 等候，加 20–80 tick 接近。 */
 	public static final int MIN_SECONDS = 10;
+	/** 走到岸位最多花這麼久(30 秒)：岸位都在 16 格內的水面旁邊，走不到就換一個(經驗值)。 */
 	private static final int WALK_TICKS = 30 * 20;
 	private static final int MAX_MISSES = 3;
+	/** 拋竿後浮標這麼久還沒落在水上，就當這一竿落空(3 秒，浮標飛行加落水的時間；經驗值)。 */
+	private static final int LANDING_TICKS = 60;
+	/** 收竿後等漁獲飛進背包的時間(10 秒)；時間到了就不等這一尾(經驗值)。 */
+	private static final int CATCH_TICKS = 200;
+	/** 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒；漁獲通常 1 秒內飛到，經驗值)。 */
+	private static final int FETCH_AFTER_TICKS = 30;
+	private static final Predicate<ItemStack> ROD = s -> s.is(Items.FISHING_ROD);
 
 	private final int count;
 	private final int maxSec;
-	private Phase phase = Phase.FIND;
 	private BlockPos water;
 	private final Map<BlockPos, CastSite> shores = new LinkedHashMap<>();
-	private boolean walkingOpenOnly;
-	private long phaseTick;
+	/** 還沒挑過岸位：第一次有開闊水面的岸位就只認那些。 */
+	private boolean firstPick = true;
 	private int caught;
 	private int misses;
 	private int beforeReel;
+	/** 已經收竿、漁獲還沒進背包。 */
 	private boolean pendingReel;
 	private Vec3 hookAt;
+	/** 收竿的那個 tick；拿來認哪些掉落物是這一竿釣上來的。 */
+	private long reeledAt;
+	private String stopped;
 	private Map<String, Integer> before;
 
 	public FishTask(Agent agent, int count, int maxSec) {
@@ -72,19 +93,9 @@ public final class FishTask extends Task {
 		return "caught=" + caught + "/" + count + (water == null ? "" : " water=" + Fmt.pos(water));
 	}
 
-	/** 只有走去水邊時算移動；站著等魚上鉤不算卡住。 */
 	@Override
-	public boolean moves() {
-		return phase == Phase.FIND || phase == Phase.WALK;
-	}
-
-	private void enter(Phase p) {
-		phase = p;
-		phaseTick = agent.tick();
-	}
-
-	private long inPhase() {
-		return agent.tick() - phaseTick;
+	public boolean requiresFoot() {
+		return true;
 	}
 
 	@Override
@@ -93,96 +104,161 @@ public final class FishTask extends Task {
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		var p = mc.player;
-		// 收竿後釣到的東西可能要一兩秒才飛進背包；若最後一尾在暫停期間入包，恢復切到 CAST 前就該直接結束(P3-M13)
-		if (pendingReel && catchTotal(p) > beforeReel) {
+	protected Step flow(Minecraft mc) {
+		Step fishing = Steps.seq(Steps.defer(() -> shores.isEmpty() ? this::findShores : null), Steps.loop(this::nextCast));
+		return Steps.seq(
+			Steps.until(this::enough, fishing),
+			Steps.defer(() -> caught > 0 ? null
+				: Steps.result(Outcome.timeout(ErrorCode.TIMEOUT, (stopped == null ? "" : stopped + ": ") + "caught nothing"))));
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		String change = Inv.diff(before, Inv.summary(mc.player));
+		return (stopped == null ? "" : "stopped=" + stopped) + (change.isEmpty() ? "" : " inv_change=" + change);
+	}
+
+	/** 收尾時浮標還在外面就收回來。 */
+	@Override
+	protected void tidy(Minecraft mc) {
+		reelIn(mc);
+		super.tidy(mc);
+	}
+
+	/**
+	 * 每 tick 先結算剛收竿的那一尾(釣到的東西可能要一兩秒才飛進背包，也可能在被打斷期間才進來)；
+	 * 釣夠了，或時間到而且不在等漁獲進背包，就停。
+	 */
+	private boolean enough(Minecraft mc) {
+		if (pendingReel && catchTotal(mc.player) > beforeReel) {
 			caught++;
 			misses = 0;
 			pendingReel = false;
 			markProgress();
-			if (caught >= count) {
-				finish(mc, null);
-				return;
-			}
 		}
-		if (elapsed() >= maxSec * 20L && (phase != Phase.REEL || !pendingReel || inPhase() >= 200)) {
-			finish(mc, "time_up");
-			return;
-		}
-		switch (phase) {
-			case FIND -> findShore(mc);
-			case WALK -> {
-				BlockPos dest = agent.nav.routeEnd();
-				if (dest != null) trackApproach(mc, dest);
-				if (selectCastSite(mc, walkingOpenOnly)) {
-					agent.nav.stop();
-					enter(Phase.CAST);
-				} else if (inPhase() > WALK_TICKS || (!agent.nav.busy() && inPhase() > 40)) {
-					BlockPos arrived = p.blockPosition();
-					if (shores.remove(arrived) != null && !shores.isEmpty()) walkToShore();
-					else if (walkingOpenOnly && shores.values().removeIf(CastSite::open) && !shores.isEmpty()) walkToShore();
-					else fail(ErrorCode.PATH_BLOCKED, "cannot reach a shore from which to cast");
-				}
-			}
-			case CAST -> {
-				if (!agent.hands.hold(mc, s -> s.is(Items.FISHING_ROD))) {
-					fail(ErrorCode.MISSING_TOOL, "fishing rod is gone");
-					return;
-				}
-				if (p.fishing != null) { // 上一竿還在水裡：先收回來
-					mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-					return;
-				}
-				// 朝水面的方向，俯仰角用浮標的飛行模擬算出落點正好在目標格
-				Vec3 target = Vec3.atBottomCenterOf(water).add(0, 0.9, 0);
-				float pitch = castPitch(Math.hypot(target.x - p.getX(), target.z - p.getZ()), target.y - p.getEyeY());
-				Moves.lookAtWithPitch(p, target, pitch);
-				mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-				p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-				enter(Phase.WAIT);
-			}
-			case WAIT -> {
-				var hook = p.fishing;
-				if (hook == null) {
-					if (inPhase() > 20) miss(mc, "bobber was not cast");
-					return;
-				}
-				markProgress();
-				// 客戶端的 FishingHook.isInWater() 不可靠(浮在水面上也回 false)，直接看浮標所在格和下面一格是不是水
-				BlockPos hp = hook.blockPosition();
-				boolean inWater = mc.level.getFluidState(hp).is(net.minecraft.tags.FluidTags.WATER)
-					|| mc.level.getFluidState(hp.below()).is(net.minecraft.tags.FluidTags.WATER);
-				if (inPhase() > 60 && !inWater) {
-					BlockPos at = hook.blockPosition();
-					miss(mc, "bobber landed on " + blockagent.game.world.RuleGuard.shortId(mc.level.getBlockState(at.below())) + " at "
-						+ blockagent.game.Fmt.pos(at) + " instead of the water at " + blockagent.game.Fmt.pos(water));
-					return;
-				}
-				if (((FishingHookAccessor) hook).blockagent$isBiting()) {
-					beforeReel = catchTotal(p);
-					pendingReel = true;
-					hookAt = hook.position();
-					mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-					p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-					enter(Phase.REEL);
-				}
-			}
-			case REEL -> {
-				// 釣到的東西通常會飛過來；被岸邊擋住、停在水裡時，自己過去撿(進背包就在 tick 開頭計數)
-				if (pendingReel && inPhase() < 200) {
-					if (inPhase() > 30) fetchCatch(mc);
-					return;
-				}
-				pendingReel = false;
-				if (caught >= count) {
-					finish(mc, null);
-					return;
-				}
-				if (selectCastSite(mc, false)) enter(Phase.CAST);
-				else walkToShore();
-			}
-		}
+		if (caught >= count) return true;
+		if (elapsed() < maxSec * 20L || pendingReel) return false;
+		stopped = "time_up";
+		return true;
+	}
+
+	/** 一竿一輪。被打斷前已經收竿的，先等那一尾。 */
+	private Step nextCast() {
+		if (pendingReel) return awaitCatch();
+		return Steps.seq(Steps.defer(this::toShore), Steps.defer(this::castAndReel));
+	}
+
+	/** 不在拋得了竿的岸位上就走過去；有開闊水面的岸位就只走去那些。 */
+	private Step toShore() {
+		Minecraft mc = Minecraft.getInstance();
+		List<BlockPos> openShores = shores.entrySet().stream().filter(e -> e.getValue().open()).map(Map.Entry::getKey).toList();
+		boolean openOnly = !openShores.isEmpty();
+		boolean here = selectCastSite(mc, firstPick && openOnly);
+		firstPick = false;
+		if (here) return null;
+		List<BlockPos> targets = openOnly ? openShores : List.copyOf(shores.keySet());
+		BlockPos feet = mc.player.blockPosition();
+		BlockPos nearest = targets.stream().min(Comparator.comparingDouble(t -> t.distSqr(feet))).orElseThrow();
+		Outcome blocked = Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach a shore from which to cast");
+		Step walk = Steps.within(WALK_TICKS,
+			WalkTo.toward(this, Goals.atAnyOf(targets), nearest, m -> selectCastSite(m, openOnly), _ -> blocked), _ -> blocked);
+		return Steps.seq(Steps.mapFailure(walk, failure -> dropShores(openOnly, failure)), Steps.defer(this::toShore));
+	}
+
+	/** 走不到：站著的這個岸位拋不了竿就劃掉它；本來只挑開闊水面的就改挑其他岸位；都沒有了才算失敗。 */
+	private Outcome dropShores(boolean openOnly, Outcome failure) {
+		BlockPos arrived = Minecraft.getInstance().player.blockPosition();
+		if (shores.remove(arrived) != null && !shores.isEmpty()) return Outcome.OK;
+		if (openOnly && shores.values().removeIf(CastSite::open) && !shores.isEmpty()) return Outcome.OK;
+		return failure;
+	}
+
+	/** 拋竿、等咬鉤、收竿、等漁獲進背包。浮標沒落在水上算落空，連續落空 {@link #MAX_MISSES} 次就放棄；釣竿沒了照實回報。 */
+	private Step castAndReel() {
+		BlockPos spot = water;
+		UseItem retract = new UseItem(agent.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
+		UseItem cast = new UseItem(agent.hands, ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
+			.aiming(p -> aimAt(p, spot))
+			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not cast");
+		UseItem reel = new UseItem(agent.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
+		Step attempt = Steps.seq(
+			// 上一竿還在外面：先收回來
+			Steps.perform(retract),
+			Steps.perform(cast),
+			Steps.guard(this::bobberOut, Steps.seq(
+				Wait.until(FishTask::bobberOnWater).atMost(LANDING_TICKS).orFail(m -> Outcome.rejected(ErrorCode.PATH_BLOCKED, landedOn(m, spot))),
+				Wait.until(m -> ((FishingHookAccessor) m.player.fishing).blockagent$isBiting()))),
+			Steps.run(m -> {
+				beforeReel = catchTotal(m.player);
+				pendingReel = true;
+				hookAt = m.player.fishing.position();
+				reeledAt = agent.tick();
+			}),
+			// 最後一竿把釣竿用壞、或浮標慢一點才消失，都不影響這一尾算不算數
+			Steps.mapFailure(Steps.perform(reel), _ -> Outcome.OK),
+			awaitCatch());
+		return Steps.mapFailure(attempt, failure -> failure.kind() == Outcome.Kind.UNMET ? failure : miss(failure));
+	}
+
+	/** 朝水面的方向，俯仰角用浮標的飛行模擬算出落點正好在目標格。 */
+	private static void aimAt(LocalPlayer p, BlockPos spot) {
+		Vec3 target = Vec3.atBottomCenterOf(spot).add(0, 0.9, 0);
+		float pitch = castPitch(Math.hypot(target.x - p.getX(), target.z - p.getZ()), target.y - p.getEyeY());
+		Moves.lookAtWithPitch(p, target, pitch);
+	}
+
+	/** 等魚上鉤期間浮標要一直在；站著等也算有進展。 */
+	private Outcome bobberOut(Minecraft mc) {
+		if (mc.player.fishing == null) return Outcome.rejected(ErrorCode.PATH_BLOCKED, "bobber disappeared before a bite");
+		markProgress();
+		return Outcome.OK;
+	}
+
+	/** 客戶端的 FishingHook.isInWater() 不可靠(浮在水面上也回 false)，直接看浮標所在格和下面一格是不是水。 */
+	private static boolean bobberOnWater(Minecraft mc) {
+		BlockPos at = mc.player.fishing.blockPosition();
+		return mc.level.getFluidState(at).is(net.minecraft.tags.FluidTags.WATER)
+			|| mc.level.getFluidState(at.below()).is(net.minecraft.tags.FluidTags.WATER);
+	}
+
+	private static String landedOn(Minecraft mc, BlockPos spot) {
+		BlockPos at = mc.player.fishing.blockPosition();
+		return "bobber landed on " + blockagent.game.world.RuleGuard.shortId(mc.level.getBlockState(at.below())) + " at "
+			+ Fmt.pos(at) + " instead of the water at " + Fmt.pos(spot);
+	}
+
+	/** 這一竿落空：把浮標收回來，下一輪重拋。 */
+	private Outcome miss(Outcome failure) {
+		reelIn(Minecraft.getInstance());
+		if (++misses < MAX_MISSES) return Outcome.OK;
+		return Outcome.rejected(ErrorCode.PATH_BLOCKED, failure.reason() + " (" + misses + " times in a row); try a more open water surface");
+	}
+
+	/**
+	 * 收竿後等漁獲進背包({@link #enough} 結算)。釣到的東西通常會飛過來；被岸邊擋住、停在水裡時，自己過去撿。
+	 * 等滿 {@link #CATCH_TICKS} 還沒進來就不等這一尾。
+	 */
+	private Step awaitCatch() {
+		Step fetch = Steps.loop(() -> {
+			if (!pendingReel) return null;
+			BlockPos at = strandedCatch(Minecraft.getInstance());
+			if (at == null) return Wait.until(_ -> true).atLeast(1);
+			return WalkTo.toward(this, Goals.near(at, 0), at, _ -> !pendingReel, _ -> Outcome.OK);
+		});
+		return Steps.seq(
+			Wait.until(_ -> !pendingReel).atMost(FETCH_AFTER_TICKS),
+			Steps.within(CATCH_TICKS - FETCH_AFTER_TICKS, fetch, _ -> Outcome.OK),
+			Steps.run(_ -> pendingReel = false));
+	}
+
+	/** 剛釣上來、停在浮標附近的掉落物在哪一格；沒有回 null。 */
+	private BlockPos strandedCatch(Minecraft mc) {
+		long sinceReel = agent.tick() - reeledAt;
+		var items = Sense.now(mc).in(mc.player, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6),
+			e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= sinceReel + 5);
+		return items.isEmpty() ? null : items.getFirst().blockPosition();
 	}
 
 	private static boolean surface(Minecraft mc, BlockPos b) {
@@ -194,12 +270,10 @@ public final class FishTask extends Task {
 		return true;
 	}
 
-	private void findShore(Minecraft mc) {
+	/** 掃 16 格內的水面，列出站得住、拋得到水面的岸位。 */
+	private Outcome findShores(Minecraft mc) {
 		List<BlockPos> waters = BlockScan.scan(mc, List.of(Blocks.WATER), 16, BlockScan.MAX_SCAN, b -> surface(mc, b));
-		if (waters.isEmpty()) {
-			fail(ErrorCode.NOT_FOUND, "no water surface within 16 blocks");
-			return;
-		}
+		if (waters.isEmpty()) return Outcome.unmet(ErrorCode.NOT_FOUND, "no water surface within 16 blocks");
 		Map<BlockPos, Boolean> standable = new HashMap<>();
 		shores.clear();
 		for (BlockPos source : waters) {
@@ -216,26 +290,7 @@ public final class FishTask extends Task {
 				if (clearCast(mc, eyes, source)) shores.put(shore.immutable(), new CastSite(source, openWater));
 			}
 		}
-		if (shores.isEmpty()) {
-			fail(ErrorCode.PATH_BLOCKED, "no shore with a clear cast to nearby water");
-		} else if (selectCastSite(mc, shores.values().stream().anyMatch(CastSite::open))) {
-			enter(Phase.CAST);
-		} else {
-			walkToShore();
-		}
-	}
-
-	private void walkToShore() {
-		resetApproach();
-		List<BlockPos> openShores = shores.entrySet().stream()
-			.filter(e -> e.getValue().open())
-			.map(Map.Entry::getKey)
-			.toList();
-		walkingOpenOnly = !openShores.isEmpty();
-		var targets = walkingOpenOnly ? openShores : shores.keySet();
-		Goal[] goals = targets.stream().map(Goals::at).toArray(Goal[]::new);
-		path(Goals.anyOf(goals));
-		enter(Phase.WALK);
+		return shores.isEmpty() ? Outcome.unmet(ErrorCode.PATH_BLOCKED, "no shore with a clear cast to nearby water") : Outcome.OK;
 	}
 
 	/** 走到任何一組岸位，再用角色實際視點確認能拋竿。 */
@@ -286,64 +341,13 @@ public final class FishTask extends Task {
 		return best;
 	}
 
-	/** 走過去撿起剛釣上來、停在浮標附近的物品。 */
-	private void fetchCatch(Minecraft mc) {
+	private static void reelIn(Minecraft mc) {
 		var p = mc.player;
-		var items = Sense.now(mc).in(p, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6), e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= inPhase() + 5);
-		if (items.isEmpty()) return;
-		var item = items.getFirst();
-		if (!agent.nav.busy()) path(Goals.near(item.blockPosition(), 0));
-	}
-
-	private void miss(Minecraft mc, String why) {
-		reelIn(mc);
-		if (++misses >= MAX_MISSES) {
-			fail(ErrorCode.PATH_BLOCKED, why + " (" + misses + " times in a row); try a more open water surface");
-			return;
-		}
-		enter(Phase.CAST);
-	}
-
-	private void reelIn(Minecraft mc) {
-		var p = mc.player;
-		// 斷線時沒有玩家(H9)
-		if (p == null || mc.gameMode == null) return;
-		if (p.fishing != null && p.getMainHandItem().is(Items.FISHING_ROD)) mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
+		if (p != null && p.fishing != null && ROD.test(p.getMainHandItem())) UseItem.press(mc);
 	}
 
 	/** 背包裡釣竿以外的物品總數。釣竿在最後一竿斷掉時總數不變，只看釣竿以外的才算得到那一尾(M14)。 */
 	private static int catchTotal(net.minecraft.world.entity.player.Player p) {
 		return Inv.total(p) - Inv.count(p, Items.FISHING_ROD);
-	}
-
-	private void finish(Minecraft mc, String why) {
-		String change = Inv.diff(before, Inv.summary(mc.player));
-		if (caught == 0) {
-			fail(ErrorCode.TIMEOUT, (why == null ? "" : why + ": ") + "caught nothing");
-			return;
-		}
-		done((why == null ? "" : "stopped=" + why) + (change.isEmpty() ? "" : " inv_change=" + change));
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		try {
-			reelIn(mc);
-		} finally {
-			agent.nav.stop();
-		}
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (phase == Phase.REEL && pendingReel) return;
-		if (shores.isEmpty()) enter(Phase.FIND);
-		else if (selectCastSite(mc, false)) enter(Phase.CAST);
-		else walkToShore();
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		phaseTick += pausedTicks;
 	}
 }

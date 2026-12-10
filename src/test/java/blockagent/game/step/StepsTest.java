@@ -92,6 +92,25 @@ class StepsTest {
 	}
 
 	@Test
+	void untilStopsTheBodyOnceEnough() {
+		boolean[] enough = {false};
+		Counted body = new Counted(10, Outcome.OK);
+		Step s = Steps.until(_ -> enough[0], body);
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).pending());
+		enough[0] = true;
+		assertTrue(s.tick(null).ok(), "條件成立就當成做完");
+		assertEquals(2, body.total, "條件成立的那個 tick 不再做");
+		assertEquals(1, body.released, "做到一半的要放開");
+	}
+
+	@Test
+	void untilPassesTheBodyFailureThrough() {
+		Step s = Steps.until(_ -> false, Steps.result(REFUSED));
+		assertSame(REFUSED, s.tick(null));
+	}
+
+	@Test
 	void loopRunsRoundsUntilTheSupplierReturnsNull() {
 		int[] left = {3};
 		Step s = Steps.loop(() -> left[0]-- > 0 ? new Counted(2, Outcome.OK) : null);
