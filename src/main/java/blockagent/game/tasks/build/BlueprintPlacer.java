@@ -1,97 +1,84 @@
 package blockagent.game.tasks.build;
 
-
-import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
-import blockagent.game.nav.Goals;
-import blockagent.game.act.Body;
-import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.world.BlueprintPlanner.TargetCandidate;
 import blockagent.game.Agent;
-import blockagent.game.build.BuildTarget;
-import blockagent.game.world.Creative;
-import blockagent.game.build.Facing;
 import blockagent.game.Fmt;
-import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
-import blockagent.game.world.OwnershipTracker;
-import blockagent.game.world.RuleGuard;
+import blockagent.game.act.Body;
+import blockagent.game.act.BreakBlock;
+import blockagent.game.act.Moves;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.build.BuildTarget;
+import blockagent.game.build.Facing;
+import blockagent.game.nav.Goals;
+import blockagent.game.scan.HazardScan;
+import blockagent.game.scan.Reach;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
 import blockagent.game.tools.Tools;
-import blockagent.core.result.ErrorCode;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.component.SwingAnimation;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
-
+import blockagent.game.world.Creative;
+import blockagent.game.world.RuleGuard;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 藍圖與圍牆逐格施工器：統一處理純方塊、帶有方向/半磚/軸向等精準屬性的方塊，以及高處屋簷與邊角。
+ * 藍圖與圍牆逐格施工：統一處理純方塊、帶有方向/半磚/軸向等精準屬性的方塊，以及高處屋簷與邊角。
  * <p>
- * 透過 {@link Facing#solveCandidates} 計算貼靠面與視角；無朝向要求且免潛行的純方塊在原地單 tick 快速連放，
- * 有精準屬性或需潛行的方塊先鎖定視角/潛行 3 tick 讓伺服器同步後再右鍵並等確認；
- * 若地面與屋頂都搆不到，尋找合法不擋設計的鷹架柱搭上再放；全部剩餘格子都受阻時立即彙整原因收尾。
+ * 一格一輪：先拆掉自己放錯的 → 挑下一格、用 {@link Facing#solveCandidates} 算貼靠面與視角 → 現在搆得到就直接放，
+ * 否則走到現成站位，再不行就搭一根不擋設計的鷹架柱上去 → 有精準屬性或要潛行的先對準視角等伺服器同步再點 →
+ * 伺服器確認後核對狀態，放歪了拆掉重放。這一格做不成就記下原因換別格；剩下的格子都動不了時彙整原因收尾。
  */
 final class BlueprintPlacer {
-	private enum Phase {
-		IDLE,
-		BREAK_MISPLACED,
-		PATH_STAND,
-		PATH_PILLAR,
-		TURN,
-		CONFIRM
-	}
-
 	private record PlanChoice(Facing.Plan plan, boolean sneak) {
 	}
 
+	/** 一次最多給導航幾個站位當目標，免得算路太久(經驗值)。 */
 	private static final int MAX_GOAL_CANDIDATES = 16;
+	/** 這一格這次不做了、也不記原因(點下去之前世界剛好變了)，下一輪重新挑。 */
+	private static final Outcome RETRY = Outcome.changed(ErrorCode.INTERRUPTED, "retry");
 
 	private final Agent agent;
 	private final Map<BlockPos, BuildTarget> targets;
 	private final Set<BlockPos> forbiddenScaffolds;
 	private final Set<BlockPos> reserved;
 	private final DoorPlacer doors;
-
 	private final Set<BlockPos> selfPlacedTargets = new HashSet<>();
 	private final Map<BlockPos, Integer> misplaceRetries = new HashMap<>();
 	private final Map<BlockPos, Integer> attempts = new HashMap<>();
 	private final Map<BlockPos, String> permanentFailures = new LinkedHashMap<>();
 	private final Map<BlockPos, String> blockedUntilProgress = new LinkedHashMap<>();
 	private final Map<BlockPos, String> temporaryBlocked = new LinkedHashMap<>();
-
-	private Phase phase = Phase.IDLE;
-	private BlockPos activePos;
-	private BuildTarget activeTarget;
-	private List<PlanChoice> activePlans = List.of();
-	private PlanChoice chosenPlan;
+	/** 正在處理某一格。 */
+	private boolean busy;
+	/** 正在搭鷹架柱上去(這時才准導航放方塊)。 */
 	private boolean usingScaffoldPath;
-	private int waitTicks;
-	private int turnTicks;
-	private double bestDistSq = Double.POSITIVE_INFINITY;
-	private BlockPos diggingWrong;
-	private AbstractContainerMenu menuBefore;
-	private java.util.concurrent.CompletableFuture<OwnershipTracker.Confirmation> confirm;
+	/** 這個 tick 已經挑過一輪了：一個 tick 只挑一次，免得每輪都瞬間結束時在同一 tick 連掃好幾次。 */
+	private long roundAt = -1;
 
 	BlueprintPlacer(Agent agent, Map<BlockPos, BuildTarget> targets, Set<BlockPos> forbiddenScaffolds,
 					Set<BlockPos> reserved, DoorPlacer doors) {
@@ -102,31 +89,9 @@ final class BlueprintPlacer {
 		this.doors = doors;
 	}
 
-	boolean isBusy() {
-		return phase != Phase.IDLE;
-	}
-
-	boolean usesScaffoldPath() {
-		return usingScaffoldPath;
-	}
-
-	void releaseControls(Minecraft mc) {
-		agent.body.cancel(Body.Key.SNEAK);
-		if (diggingWrong != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		diggingWrong = null;
-	}
-
-	void onResume(Minecraft mc) {
-		releaseControls(mc);
-		confirm = null;
-		usingScaffoldPath = false;
-		phase = Phase.IDLE;
-		activePos = null;
-		activeTarget = null;
-		activePlans = List.of();
-		chosenPlan = null;
-		waitTicks = 0;
-		turnTicks = 0;
+	/** 導航現在可不可以自己放方塊：處理某一格時先走現成站位、不准亂放，確定要搭鷹架柱才開。 */
+	boolean pathMayPlace() {
+		return !busy || usingScaffoldPath;
 	}
 
 	/** 若某格被佔用或阻塞，回傳給 BuildTask 顯示在 remaining() 的簡短註記。 */
@@ -137,88 +102,47 @@ final class BlueprintPlacer {
 		return s != null ? s : temporaryBlocked.get(pos);
 	}
 
-	/** 若所有剩餘未蓋格子皆無法推進，回傳失敗碼與原因；否則回傳 null。 */
-	record StopReason(ErrorCode code, String message, String hint) {
+	/** 一格一輪，直到全部蓋好；剩下的格子都動不了時失敗並說明原因。被打斷後回來重新挑格子。 */
+	Step steps(BuildTask task) {
+		return Steps.onRelease(Steps.loop(() -> nextCell(task)), _ -> idle());
 	}
 
-	StopReason checkStalled(Minecraft mc) {
-		if (phase != Phase.IDLE) return null;
-		ClientLevel level = mc.level;
-		LocalPlayer p = mc.player;
-		if (level == null || p == null) return null;
-		List<BlockPos> remaining = new ArrayList<>();
-		boolean anyWithMaterial = false;
-		boolean anyScaffoldMissing = false;
-		for (var entry : targets.entrySet()) {
-			BlockPos pos = entry.getKey();
-			BuildTarget t = entry.getValue();
-			if (t.matches(level.getBlockState(pos))) continue;
-			remaining.add(pos);
-			Item item = t.state().getBlock().asItem();
-			if (hasItemAvailable(p, item)) anyWithMaterial = true;
-			String reason = failureNote(pos);
-			if ("no_scaffold".equals(reason)) anyScaffoldMissing = true;
-		}
-		if (remaining.isEmpty()) return null;
-		// 先前在 tick 中已判定沒有可選格子時才由 tick 觸發檢查
-		if (!anyWithMaterial) {
-			return new StopReason(ErrorCode.MISSING_MATERIALS,
-				"missing materials for remaining cells; " + blockedSummary(remaining),
-				"gather missing blocks, then resume the blueprint");
-		}
-		if (anyScaffoldMissing) {
-			return new StopReason(ErrorCode.PATH_BLOCKED,
-				"no scaffold blocks in inventory for high cells; " + blockedSummary(remaining),
-				"carry dirt, cobblestone, or another throwaway block to reach high cells");
-		}
-		return new StopReason(ErrorCode.PATH_BLOCKED,
-			"remaining cells are blocked or unreachable; " + blockedSummary(remaining),
-			"clear obstructions, check support blocks, or move closer and retry");
-	}
-
-	private String blockedSummary(List<BlockPos> remaining) {
-		List<String> parts = new ArrayList<>();
-		for (BlockPos pos : remaining) {
-			String why = failureNote(pos);
-			parts.add(Fmt.pos(pos) + (why == null ? "" : ":" + why));
-			if (parts.size() >= 6) break;
-		}
-		return "blocked=" + String.join(";", parts) + (remaining.size() > 6 ? ";..." : "");
-	}
-
-	/** 執行一 tick；若仍有工作回傳 true，若確定無法再推進(需由上層收尾失敗)回傳 false。 */
-	boolean tick(Minecraft mc, BuildTask task) {
-		ClientLevel level = mc.level;
-		LocalPlayer p = mc.player;
-		if (level == null || p == null) return false;
-		if (phase != Phase.IDLE && activePos != null && activeTarget != null
-			&& activeTarget.matches(level.getBlockState(activePos)) && phase != Phase.CONFIRM) {
-			onCellPlaced(task);
-			return true;
-		}
-		return switch (phase) {
-			case IDLE -> tickIdle(mc);
-			case BREAK_MISPLACED -> tickBreakMisplaced(mc, task);
-			case PATH_STAND -> tickPathStand(mc, false);
-			case PATH_PILLAR -> tickPathStand(mc, true);
-			case TURN -> tickTurn(mc);
-			case CONFIRM -> tickConfirm(mc, task);
-		};
-	}
-
-	private boolean tickIdle(Minecraft mc) {
-		ClientLevel level = mc.level;
-		LocalPlayer p = mc.player;
-		releaseControls(mc);
+	private void idle() {
+		busy = false;
 		usingScaffoldPath = false;
+	}
 
+	/** 這一格這一輪做不成，之後再試；試了 {@link BlueprintPlanner#MAX_CELL_ATTEMPTS} 輪就等別格有進展再說。 */
+	private static Outcome later(String reason) {
+		return Outcome.changed(ErrorCode.PATH_BLOCKED, reason);
+	}
+
+	/** 這一格不可能做成，不再試。 */
+	private static Outcome never(String reason) {
+		return Outcome.refused(ErrorCode.PATH_BLOCKED, reason);
+	}
+
+	/** 把 {@link #later}、{@link #never} 記到那一格上，這一輪照樣算結束。 */
+	private Step noted(BlockPos pos, Step body) {
+		return Steps.mapFailure(body, o -> {
+			if (o.kind() == Outcome.Kind.REFUSED) permanentFailures.put(pos, o.reason());
+			else if (o.kind() != Outcome.Kind.CHANGED) return o;
+			else if (!o.equals(RETRY)) deferOrFail(pos, o.reason());
+			return Outcome.OK;
+		});
+	}
+
+	private Step nextCell(BuildTask task) {
+		Minecraft mc = Minecraft.getInstance();
+		ClientLevel level = mc.level;
+		LocalPlayer p = mc.player;
+		idle();
+		if (roundAt == agent.tick()) return Wait.until(_ -> true).atLeast(1);
+		roundAt = agent.tick();
+		if (targets.entrySet().stream().allMatch(e -> done(e.getKey(), e.getValue()))) return null;
 		// 1. 先修復剛被誤放(自家方塊且屬性不符)的目標格
 		BlockPos wrong = findOwnMisplacedCell(level, p);
-		if (wrong != null) {
-			startBreakMisplaced(wrong, targets.get(wrong));
-			return true;
-		}
-
+		if (wrong != null) return Steps.seq(Steps.run(_ -> busy = true), noted(wrong, breakWrong(task, wrong, targets.get(wrong))));
 		// 2. 建立剩餘目標候選名單並選下一格
 		Coord playerFeet = coord(p.blockPosition());
 		List<TargetCandidate> candidates = new ArrayList<>();
@@ -245,7 +169,6 @@ final class BlueprintPlacer {
 			boolean reachableNow = hasSupport && canReachWithAnyNeighbor(level, p, pos, t);
 			candidates.add(new TargetCandidate(c, !t.properties().isEmpty(), hasSupport, hasMat, reachableNow));
 		}
-
 		TargetCandidate picked = BlueprintPlanner.pickNextCell(candidates, playerFeet, blockedCoords);
 		if (picked == null && !temporaryBlocked.isEmpty()) {
 			temporaryBlocked.clear();
@@ -259,7 +182,7 @@ final class BlueprintPlacer {
 			for (var entry : targets.entrySet()) {
 				BlockPos pos = entry.getKey();
 				BuildTarget t = entry.getValue();
-				if (t.matches(level.getBlockState(pos))) continue;
+				if (done(pos, t)) continue;
 				if (permanentFailures.containsKey(pos) || blockedUntilProgress.containsKey(pos) || temporaryBlocked.containsKey(pos)) continue;
 				if (!hasItemAvailable(p, t.state().getBlock().asItem())) {
 					temporaryBlocked.put(pos, "missing_" + Inv.id(t.state().getBlock().asItem()));
@@ -269,37 +192,62 @@ final class BlueprintPlacer {
 					temporaryBlocked.put(pos, "unreachable");
 				}
 			}
-			return false;
+			return Steps.result(stalled(p));
 		}
-
 		BlockPos pos = new BlockPos(picked.pos().x(), picked.pos().y(), picked.pos().z());
 		BuildTarget target = targets.get(pos);
 		List<PlanChoice> plans = solveAllPlans(level, p, pos, target);
 		if (plans.isEmpty()) {
 			deferOrFail(pos, "no_way");
-			return true;
+			return Steps.result(Outcome.OK);
 		}
-		activePos = pos;
-		activeTarget = target;
-		activePlans = plans;
-		waitTicks = 0;
+		Step work = Steps.seq(
+			// 走過去的途中這一格已經對了(別人放的、先前那一下晚到的確認)就不必再做
+			Steps.until(_ -> done(pos, target), Steps.defer(() -> approach(task, pos, plans))),
+			Steps.defer(() -> done(pos, target) ? null : click(task, pos, target, plans)));
+		return Steps.seq(Steps.run(_ -> busy = true), noted(pos, work), Steps.run(_ -> {
+			if (done(pos, target)) placed(task, pos);
+		}));
+	}
 
-		// 3. 若現在站的地方已經能放其中任一方案(且不重疊身體)，立刻對準放下去
-		PlanChoice immediate = findReachablePlanNow(p, pos, plans);
-		if (immediate != null) {
-			beginTurn(mc, immediate);
-			return true;
+	/** 這一格現在是不是已經照設計放好了。 */
+	private static boolean done(BlockPos pos, BuildTarget target) {
+		return target.matches(Minecraft.getInstance().level.getBlockState(pos));
+	}
+
+	/** 剩下的格子都動不了：缺建材、缺墊腳方塊，還是被擋住。 */
+	private Outcome stalled(LocalPlayer p) {
+		List<BlockPos> remaining = new ArrayList<>();
+		boolean anyWithMaterial = false;
+		boolean anyScaffoldMissing = false;
+		for (var entry : targets.entrySet()) {
+			BlockPos pos = entry.getKey();
+			BuildTarget t = entry.getValue();
+			if (done(pos, t)) continue;
+			remaining.add(pos);
+			if (hasItemAvailable(p, t.state().getBlock().asItem())) anyWithMaterial = true;
+			if ("no_scaffold".equals(failureNote(pos))) anyScaffoldMissing = true;
 		}
-
-		// 4. 否則先找現成站位(不搭鷹架)走過去
-		Goal standGoal = buildStandGoal(mc, pos, plans);
-		if (standGoal != null) {
-			beginPath(standGoal, false);
-			return true;
+		if (!anyWithMaterial) {
+			return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "missing materials for remaining cells; " + blockedSummary(remaining))
+				.hint("gather missing blocks, then resume the blueprint");
 		}
+		if (anyScaffoldMissing) {
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "no scaffold blocks in inventory for high cells; " + blockedSummary(remaining))
+				.hint("carry dirt, cobblestone, or another throwaway block to reach high cells");
+		}
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, "remaining cells are blocked or unreachable; " + blockedSummary(remaining))
+			.hint("clear obstructions, check support blocks, or move closer and retry");
+	}
 
-		// 5. 現成站位都沒有，改規劃乾淨的鷹架柱
-		return startScaffoldApproach(mc, pos, plans);
+	private String blockedSummary(List<BlockPos> remaining) {
+		List<String> parts = new ArrayList<>();
+		for (BlockPos pos : remaining) {
+			String why = failureNote(pos);
+			parts.add(Fmt.pos(pos) + (why == null ? "" : ":" + why));
+			if (parts.size() >= 6) break;
+		}
+		return "blocked=" + String.join(";", parts) + (remaining.size() > 6 ? ";..." : "");
 	}
 
 	private BlockPos findOwnMisplacedCell(ClientLevel level, LocalPlayer p) {
@@ -311,10 +259,7 @@ final class BlueprintPlacer {
 			if (permanentFailures.containsKey(pos)) continue;
 			BlockState cur = level.getBlockState(pos);
 			if (t.matches(cur) || cur.isAir() || cur.canBeReplaced()) continue;
-			boolean ownWrong = (cur.is(t.state().getBlock()) || selfPlacedTargets.contains(pos))
-				&& agent.guard.isOwned(level, pos, cur)
-				&& agent.guard.canBreak(level, pos).allowed();
-			if (!ownWrong) continue;
+			if (!(cur.is(t.state().getBlock()) || selfPlacedTargets.contains(pos)) || !ownBreakable(level, pos, cur)) continue;
 			double d = pos.distToCenterSqr(p.position());
 			if (d < bestDist) {
 				bestDist = d;
@@ -324,250 +269,121 @@ final class BlueprintPlacer {
 		return best;
 	}
 
-	private void startBreakMisplaced(BlockPos pos, BuildTarget target) {
-		activePos = pos;
-		activeTarget = target;
-		waitTicks = 0;
-		diggingWrong = null;
-		usingScaffoldPath = false;
-		phase = Phase.BREAK_MISPLACED;
+	private boolean ownBreakable(ClientLevel level, BlockPos pos, BlockState state) {
+		return agent.guard.isOwned(level, pos, state) && agent.guard.canBreak(level, pos).allowed();
 	}
 
-	private boolean tickBreakMisplaced(Minecraft mc, BuildTask task) {
-		ClientLevel level = mc.level;
-		LocalPlayer p = mc.player;
-		BlockState cur = level.getBlockState(activePos);
-		if (cur.isAir() || cur.canBeReplaced() || activeTarget.matches(cur)) {
-			stopWrongDig(mc);
-			task.markProgress();
-			phase = Phase.IDLE;
-			activePos = null;
-			activeTarget = null;
-			return true;
-		}
-		if (!agent.guard.isOwned(level, activePos, cur) || !agent.guard.canBreak(level, activePos).allowed()) {
-			stopWrongDig(mc);
-			permanentFailures.put(activePos, "cannot_break_wrong");
-			phase = Phase.IDLE;
-			return true;
-		}
-		if (Reach.canReach(p, activePos)) {
-			if (agent.nav.busy()) agent.nav.stop();
-			Direction face = Reach.faceToward(p, activePos);
-			Moves.lookAt(p, Reach.hit(activePos, face).getLocation());
-			boolean acted;
-			if (activePos.equals(diggingWrong)) {
-				acted = mc.gameMode.continueDestroyBlock(activePos, face);
-			} else {
-				BreakBlock.equipBestTool(agent.hands, mc, cur);
-				acted = mc.gameMode.startDestroyBlock(activePos, face);
-				if (acted) diggingWrong = activePos;
-			}
-			if (!acted) {
-				stopWrongDig(mc);
-				permanentFailures.put(activePos, "rule_break");
-				phase = Phase.IDLE;
-				return true;
-			}
-			mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-			if (++waitTicks > BuildTask.DIG_TICKS) {
-				stopWrongDig(mc);
-				permanentFailures.put(activePos, "too_hard");
-				phase = Phase.IDLE;
-			}
-			return true;
-		}
-		stopWrongDig(mc);
-		if (waitTicks++ == 0) task.path(Goals.near(activePos, 3));
-		else if (!agent.nav.busy() && waitTicks > BlueprintPlanner.STAND_PATH_STALL_TICKS) {
-			permanentFailures.put(activePos, "unreachable");
-			phase = Phase.IDLE;
-		}
-		return true;
+	/** 拆掉自己放錯的那一格(朝向、上下半不對)，之後的輪次會重放。 */
+	private Step breakWrong(BuildTask task, BlockPos pos, BuildTarget target) {
+		Predicate<Minecraft> gone = m -> {
+			BlockState cur = m.level.getBlockState(pos);
+			return cur.isAir() || cur.canBeReplaced() || target.matches(cur);
+		};
+		Step walk = WalkTo.toward(task, Goals.near(pos, 3), pos, m -> Reach.canReach(m.player, pos), _ -> never("unreachable"));
+		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(agent.hands, pos)), o -> never(switch (o.kind()) {
+			case TIMEOUT -> "too_hard";
+			case REFUSED -> "rule_break";
+			default -> "cannot_break_wrong";
+		}));
+		return Steps.seq(
+			m -> gone.test(m) || ownBreakable(m.level, pos, m.level.getBlockState(pos)) ? Outcome.OK : never("cannot_break_wrong"),
+			Steps.until(gone, walk),
+			Steps.defer(() -> gone.test(Minecraft.getInstance()) ? null : dig),
+			Steps.run(_ -> task.markProgress()));
 	}
 
-	private void stopWrongDig(Minecraft mc) {
-		if (diggingWrong != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		diggingWrong = null;
+	private static boolean reachable(BlockPos pos, List<PlanChoice> plans) {
+		return findReachablePlanNow(Minecraft.getInstance().player, pos, plans) != null;
 	}
 
-	private boolean tickPathStand(Minecraft mc, boolean scaffoldMode) {
-		LocalPlayer p = mc.player;
-		PlanChoice now = findReachablePlanNow(p, activePos, activePlans);
-		if (now != null) {
-			agent.nav.stop();
-			beginTurn(mc, now);
-			return true;
-		}
-		double dSq = activePos.distToCenterSqr(p.position());
-		if (dSq < bestDistSq - 0.1) {
-			bestDistSq = dSq;
-			waitTicks = 0;
-		} else {
-			waitTicks++;
-		}
-		int maxWait = scaffoldMode ? BlueprintPlanner.STAND_PATH_STALL_TICKS * 2 : BlueprintPlanner.STAND_PATH_STALL_TICKS;
-		boolean stopped = !agent.nav.busy() && waitTicks > 15;
-		if (stopped || waitTicks > maxWait) {
-			agent.nav.stop();
-			if (!scaffoldMode) {
-				// 單靠現成地面走不到：轉成合法鷹架柱接近
-				startScaffoldApproach(mc, activePos, activePlans);
-			} else {
-				usingScaffoldPath = false;
-				deferOrFail(activePos, "unreachable");
-				phase = Phase.IDLE;
-			}
-		}
-		return true;
+	/** 走到能放這一格的地方：先找現成站位，走不到再搭鷹架柱。 */
+	private Step approach(BuildTask task, BlockPos pos, List<PlanChoice> plans) {
+		Minecraft mc = Minecraft.getInstance();
+		if (reachable(pos, plans)) return null;
+		Step pillar = Steps.defer(() -> reachable(pos, plans) ? null : pillar(task, pos, plans));
+		Goal stand = buildStandGoal(mc, pos, plans);
+		if (stand == null) return pillar;
+		return Steps.seq(walk(task, stand, pos, plans, BlueprintPlanner.STAND_PATH_STALL_TICKS), pillar);
 	}
 
-	private boolean startScaffoldApproach(Minecraft mc, BlockPos pos, List<PlanChoice> plans) {
-		if (!ensureScaffoldReady(mc)) {
-			permanentFailures.put(pos, "no_scaffold");
-			phase = Phase.IDLE;
-			activePos = null;
-			return true;
-		}
-		Goal pillarGoal = buildPillarGoal(mc, pos, plans);
-		if (pillarGoal == null) {
-			usingScaffoldPath = false;
-			deferOrFail(pos, "unreachable");
-			phase = Phase.IDLE;
-			activePos = null;
-			return true;
-		}
-		beginPath(pillarGoal, true);
-		return true;
+	/** 往站位走，走到任一方案搆得到為止；一直沒有更靠近({@code stallTicks})或導航停下就不走了，由下一步決定怎麼辦。 */
+	private Step walk(BuildTask task, Goal goal, BlockPos pos, List<PlanChoice> plans, int stallTicks) {
+		Step go = WalkTo.toward(task, goal, pos, m -> findReachablePlanNow(m.player, pos, plans) != null, _ -> Outcome.OK);
+		// 離目標格的距離平方少了 0.1 以上才算更靠近，原地抖動不算
+		return Steps.progressing(stallTicks, m -> -pos.distToCenterSqr(m.player.position()), 0.1, go, _ -> Outcome.OK);
 	}
 
-	private void beginPath(Goal goal, boolean scaffoldMode) {
-		usingScaffoldPath = scaffoldMode;
-		bestDistSq = Double.POSITIVE_INFINITY;
-		waitTicks = 0;
-		phase = scaffoldMode ? Phase.PATH_PILLAR : Phase.PATH_STAND;
-		agent.nav.go(goal);
+	private Step pillar(BuildTask task, BlockPos pos, List<PlanChoice> plans) {
+		Minecraft mc = Minecraft.getInstance();
+		if (!ensureScaffoldReady(mc)) return Steps.result(never("no_scaffold"));
+		Goal goal = buildPillarGoal(mc, pos, plans);
+		if (goal == null) return Steps.result(later("unreachable"));
+		return Steps.seq(
+			Steps.run(_ -> usingScaffoldPath = true),
+			walk(task, goal, pos, plans, BlueprintPlanner.STAND_PATH_STALL_TICKS * 2),
+			Steps.run(_ -> usingScaffoldPath = false),
+			_ -> reachable(pos, plans) ? Outcome.OK : later("unreachable"));
 	}
 
-	private void beginTurn(Minecraft mc, PlanChoice choice) {
-		usingScaffoldPath = false;
-		if (agent.nav.busy()) agent.nav.stop();
-		agent.body.cancelAll();
-		chosenPlan = choice;
-		turnTicks = 0;
-		phase = Phase.TURN;
-		Moves.lookAngles(mc.player, choice.plan().yaw(), choice.plan().pitch());
-		agent.body.press(Body.Key.SNEAK, choice.sneak());
+	/** {@code body} 進行期間維持放置方案要的視角與潛行：伺服器用上一次同步的視角與蹲下狀態決定放出來的朝向。 */
+	static Step posed(Agent agent, Facing.Plan plan, boolean sneak, Step body) {
+		return Steps.during(body, m -> {
+			Moves.lookAngles(m.player, plan.yaw(), plan.pitch());
+			agent.body.press(Body.Key.SNEAK, sneak);
+			return Outcome.PENDING;
+		});
 	}
 
-	private boolean tickTurn(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		ClientLevel level = mc.level;
-		turnTicks++;
-		Moves.lookAngles(p, chosenPlan.plan().yaw(), chosenPlan.plan().pitch());
-		agent.body.press(Body.Key.SNEAK, chosenPlan.sneak());
-		boolean needsOrientationSync = !activeTarget.properties().isEmpty() || chosenPlan.sneak();
-		if (turnTicks == 1) {
-			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-			Item wantItem = activeTarget.state().getBlock().asItem();
-			if (!bringItemToHand(mc, wantItem)) {
-				deferOrFail(activePos, "missing_" + Inv.id(wantItem));
-				releaseControls(mc);
-				phase = Phase.IDLE;
-				return true;
-			}
-			if (needsOrientationSync) return true;
-		}
-		if (needsOrientationSync && turnTicks <= BlueprintPlanner.TURN_WAIT_TICKS) return true;
-
-		// 到第 4 tick 再確認一次範圍、格子狀態與實體擋住
-		BlockState cur = level.getBlockState(activePos);
-		if (!cur.isAir() && !cur.canBeReplaced() && !cur.is(activeTarget.state().getBlock())) {
-			releaseControls(mc);
-			phase = Phase.IDLE;
-			return true;
-		}
-		if (!Reach.canReach(p, activePos) || !Reach.canReach(p, chosenPlan.plan().hit().getBlockPos())) {
-			releaseControls(mc);
-			phase = Phase.IDLE;
-			return true;
-		}
-		if (Tools.entityBlocksPlacement(mc, activePos, chosenPlan.plan().predicted())) {
-			releaseControls(mc);
-			deferOrFail(activePos, "entity_blocked");
-			phase = Phase.IDLE;
-			return true;
-		}
-		Item wantItem = activeTarget.state().getBlock().asItem();
-		if (!p.getMainHandItem().is(wantItem) && !bringItemToHand(mc, wantItem)) {
-			releaseControls(mc);
-			deferOrFail(activePos, "missing_" + Inv.id(wantItem));
-			phase = Phase.IDLE;
-			return true;
-		}
-		menuBefore = p.containerMenu;
-		long mark = agent.guard.blockMark();
-		var r = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, chosenPlan.plan().hit());
-		releaseControls(mc);
-		if (!r.consumesAction()) {
-			var blocked = agent.guard.blockedAfter(mark);
-			if (blocked != null) {
-				permanentFailures.put(activePos, "rule_" + blocked.code().name().toLowerCase(java.util.Locale.ROOT));
-			} else {
-				deferOrFail(activePos, "place_rejected");
-			}
-			phase = Phase.IDLE;
-			return true;
-		}
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		selfPlacedTargets.add(activePos);
-		confirm = agent.tracker.confirmPlacement(level, activePos, chosenPlan.plan().predicted().getBlock());
-		waitTicks = 0;
-		phase = Phase.CONFIRM;
-		return true;
+	/** 對準、拿好建材、點下去等伺服器確認，再核對放出來的狀態。 */
+	private Step click(BuildTask task, BlockPos pos, BuildTarget target, List<PlanChoice> plans) {
+		PlanChoice choice = findReachablePlanNow(Minecraft.getInstance().player, pos, plans);
+		if (choice == null) return Steps.result(RETRY);
+		Facing.Plan plan = choice.plan();
+		Item item = target.state().getBlock().asItem();
+		// 有精準屬性或要潛行的方塊，先讓伺服器收到新的視角與蹲下狀態再點；純方塊當下就點
+		boolean sync = !target.properties().isEmpty() || choice.sneak();
+		PlaceBlock put = new PlaceBlock(agent.guard, agent.tracker, agent.hands, pos, s -> s.is(item)).hitting(plan.hit()).offhandToo();
+		Step act = Steps.seq(
+			m -> {
+				if (m.player.containerMenu != m.player.inventoryMenu) m.player.closeContainer();
+				return agent.hands.holdOrFromOffhand(m, s -> s.is(item)) ? Outcome.OK : later("missing_" + Inv.id(item));
+			},
+			sync ? Wait.until(_ -> true).atLeast(BlueprintPlanner.TURN_WAIT_TICKS) : Steps.result(Outcome.OK),
+			m -> stillPlaceable(m, pos, target, plan),
+			Steps.run(_ -> selfPlacedTargets.add(pos)),
+			Steps.mapFailure(Steps.perform(put), o -> switch (o.kind()) {
+				case UNMET -> later("missing_" + Inv.id(item));
+				case REFUSED -> never("rule_" + o.code().name().toLowerCase(Locale.ROOT));
+				case REJECTED -> put.openedMenu() ? later("opened_container") : put.reply() == null ? later("place_rejected") : Outcome.OK;
+				// 伺服器沒回報：照那一格現在的樣子判斷
+				default -> Outcome.OK;
+			}));
+		return Steps.seq(posed(agent, plan, choice.sneak(), act), Steps.defer(() -> settle(task, pos, target, put)));
 	}
 
-	private boolean tickConfirm(Minecraft mc, BuildTask task) {
-		ClientLevel level = mc.level;
-		if (mc.player.containerMenu != menuBefore) {
-			mc.player.closeContainer();
-			deferOrFail(activePos, "opened_container");
-			phase = Phase.IDLE;
-			return true;
-		}
-		if (confirm != null && !confirm.isDone()) {
-			if (++waitTicks <= BlueprintPlanner.CONFIRM_WAIT_TICKS) return true;
-		}
-		BlockState st = confirm != null && confirm.isDone() ? confirm.join().state() : level.getBlockState(activePos);
-		if (st != null && activeTarget.matches(st)) {
-			onCellPlaced(task);
-			return true;
-		}
-		if (st != null && st.is(activeTarget.state().getBlock())
-			&& agent.guard.isOwned(level, activePos, st) && agent.guard.canBreak(level, activePos).allowed()) {
-			int tries = misplaceRetries.merge(activePos, 1, Integer::sum);
-			if (tries <= BlueprintPlanner.MAX_MISPLACE_RETRIES) {
-				startBreakMisplaced(activePos, activeTarget);
-				return true;
-			}
-			permanentFailures.put(activePos, "wrong_state");
-		} else {
-			deferOrFail(activePos, "not_placed");
-		}
-		phase = Phase.IDLE;
-		return true;
+	/** 等同步的那幾個 tick 裡世界可能變了：點下去之前再確認一次。 */
+	private static Outcome stillPlaceable(Minecraft mc, BlockPos pos, BuildTarget target, Facing.Plan plan) {
+		BlockState cur = mc.level.getBlockState(pos);
+		if (!cur.isAir() && !cur.canBeReplaced() && !cur.is(target.state().getBlock())) return RETRY;
+		if (!Reach.canReach(mc.player, pos) || !Reach.canReach(mc.player, plan.hit().getBlockPos())) return RETRY;
+		return Tools.entityBlocksPlacement(mc, pos, plan.predicted()) ? later("entity_blocked") : Outcome.OK;
 	}
 
-	private void onCellPlaced(BuildTask task) {
+	/** 伺服器放下的狀態不合設計：是自己放的就拆掉重放(最多 {@link BlueprintPlanner#MAX_MISPLACE_RETRIES} 次)。 */
+	private Step settle(BuildTask task, BlockPos pos, BuildTarget target, PlaceBlock put) {
+		ClientLevel level = Minecraft.getInstance().level;
+		BlockState st = put.reply() != null && put.reply().state() != null ? put.reply().state() : level.getBlockState(pos);
+		if (target.matches(st)) return null;
+		if (!st.is(target.state().getBlock()) || !ownBreakable(level, pos, st)) return Steps.result(later("not_placed"));
+		if (misplaceRetries.merge(pos, 1, Integer::sum) > BlueprintPlanner.MAX_MISPLACE_RETRIES) return Steps.result(never("wrong_state"));
+		return breakWrong(task, pos, target);
+	}
+
+	private void placed(BuildTask task, BlockPos pos) {
 		temporaryBlocked.clear();
 		blockedUntilProgress.clear();
 		attempts.clear();
-		misplaceRetries.remove(activePos);
-		phase = Phase.IDLE;
-		activePos = null;
-		activeTarget = null;
-		chosenPlan = null;
-		confirm = null;
+		misplaceRetries.remove(pos);
 		task.markProgress();
 	}
 
@@ -579,9 +395,6 @@ final class BlueprintPlacer {
 		} else {
 			temporaryBlocked.put(pos, reason);
 		}
-		activePos = null;
-		activeTarget = null;
-		chosenPlan = null;
 	}
 
 	private List<PlanChoice> solveAllPlans(ClientLevel level, LocalPlayer p, BlockPos pos, BuildTarget target) {
@@ -714,9 +527,7 @@ final class BlueprintPlacer {
 			int need = needed.getOrDefault(item, 0);
 			return need > 0 && Inv.count(mc.player, item) <= need;
 		});
-		if (!staged) {
-			usingScaffoldPath = false;
-		}
+		usingScaffoldPath = false;
 		return staged;
 	}
 
@@ -732,10 +543,6 @@ final class BlueprintPlacer {
 
 	private boolean hasItemAvailable(LocalPlayer p, Item item) {
 		return Inv.find(p, s -> s.is(item)) >= 0 || !p.getOffhandItem().isEmpty() && p.getOffhandItem().is(item);
-	}
-
-	private boolean bringItemToHand(Minecraft mc, Item item) {
-		return agent.hands.holdOrFromOffhand(mc, s -> s.is(item));
 	}
 
 	private boolean hasAnyPlaceableNeighbor(Level level, BlockPos pos, BuildTarget target) {

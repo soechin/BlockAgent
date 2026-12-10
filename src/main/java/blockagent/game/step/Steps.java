@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToDoubleFunction;
 import java.util.function.UnaryOperator;
 
 /** 把步驟組起來的方法。 */
@@ -123,6 +124,14 @@ public final class Steps {
 	/** {@code body} 必須在 {@code ticks} 個 tick 內做完，否則以 {@code late} 的結果失敗。 */
 	public static Step within(int ticks, Step body, Function<Minecraft, Outcome> late) {
 		return new Deadline(ticks, body, late);
+	}
+
+	/**
+	 * {@code body} 進行期間要一直有進展：{@code measure} 連續 {@code ticks} 個 tick 沒有比先前的最大值多出 {@code gain} 以上，
+	 * 就以 {@code stuck} 的結果失敗(放了幾格、離目標多近)。
+	 */
+	public static Step progressing(int ticks, ToDoubleFunction<Minecraft> measure, double gain, Step body, Function<Minecraft, Outcome> stuck) {
+		return new Progressing(ticks, measure, gain, body, stuck);
 	}
 
 	/** 失敗時改寫結果(換成這個任務要回報的錯誤碼與原因)。 */
@@ -343,6 +352,59 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return main.moving() || !sideDone && side.moving();
+		}
+	}
+
+	private static final class Progressing implements Step {
+		private final int limit;
+		private final ToDoubleFunction<Minecraft> measure;
+		private final double gain;
+		private final Step body;
+		private final Function<Minecraft, Outcome> stuck;
+		private double best = Double.NEGATIVE_INFINITY;
+		private int idle;
+
+		Progressing(int limit, ToDoubleFunction<Minecraft> measure, double gain, Step body, Function<Minecraft, Outcome> stuck) {
+			this.limit = limit;
+			this.measure = measure;
+			this.gain = gain;
+			this.body = body;
+			this.stuck = stuck;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			Outcome o = body.tick(mc);
+			if (!o.pending()) {
+				reset();
+				return o;
+			}
+			double now = measure.applyAsDouble(mc);
+			if (now > best + gain || best == Double.NEGATIVE_INFINITY) {
+				best = now;
+				idle = 0;
+				return o;
+			}
+			if (++idle < limit) return o;
+			reset();
+			body.release(mc);
+			return stuck.apply(mc);
+		}
+
+		private void reset() {
+			best = Double.NEGATIVE_INFINITY;
+			idle = 0;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			body.release(mc);
+			reset();
+		}
+
+		@Override
+		public boolean moving() {
+			return body.moving();
 		}
 	}
 

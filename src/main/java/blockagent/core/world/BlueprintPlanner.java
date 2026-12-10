@@ -19,8 +19,6 @@ public final class BlueprintPlanner {
 
 	/** 轉向與潛行鍵等待 3 client tick，讓 ServerPlayer 收到對齊後的偏航/俯仰與 shift 狀態再右鍵(與 PlaceTask 一致)。 */
 	public static final int TURN_WAIT_TICKS = 3;
-	/** 逐格精準放置送出後等待伺服器確認的上限 tick。 */
-	public static final int CONFIRM_WAIT_TICKS = 25;
 	/** 若伺服器確認的方塊狀態仍不合設計(R87)，最多拆掉重放幾次。 */
 	public static final int MAX_MISPLACE_RETRIES = 2;
 	/** 同一格尋路/擺放失敗最多重試幾輪後標記 blocked。 */
@@ -29,8 +27,6 @@ public final class BlueprintPlanner {
 	public static final int STAND_PATH_STALL_TICKS = 50;
 	/** 拆鷹架單一目標走不到時的等待上限(3 秒)後切換下一格。 */
 	public static final int CLEAN_STALL_TICKS = 60;
-	/** 拆鷹架期間無任何方塊消失的逾時上限(30 秒)。 */
-	public static final int CLEAN_IDLE_TIMEOUT_TICKS = 30 * 20;
 	/** 拆鷹架總時長安全上限(120 秒，足夠生存模式手挖多根高處泥土/圓石鷹架)。 */
 	public static final int CLEAN_MAX_TICKS = 120 * 20;
 	/** 站位與鷹架柱搜尋的水平半徑(對應 MC 26.3 生存互動距離 BLOCK_INTERACTION_RANGE=4.5)。 */

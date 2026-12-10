@@ -1,22 +1,22 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.step.RemoveScaffold;
+import blockagent.game.step.Steps;
+import blockagent.game.step.WalkTo;
 import blockagent.game.step.Step;
 import blockagent.game.act.BreakBlock;
-import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import java.util.function.Predicate;
 import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.world.BlueprintPlanner;
-import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.world.Creative;
-import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
@@ -62,52 +62,37 @@ public final class BuildTask extends Task {
 	private final Set<BlockPos> reserved;
 	/** Baritone 的尋路執行緒也會讀(M14)。 */
 	private volatile Set<BlockPos> occupiedDoorways = Set.of();
-	private BlockPos diggingScaffold;
 	private ClientLevel level;
 	/** 開始蓋之前要清掉的格子(由上往下)，值是開工時看到的方塊。 */
 	private final Deque<Map.Entry<BlockPos, BlockState>> clearQueue;
 	private final Set<BlockPos> clearPending;
 	private final Set<BlockPos> demolish;
 	private final DoorPlacer doors;
-	private Step doorSteps;
 	private final BlueprintPlacer placer;
 	private final List<String> notCleared = new ArrayList<>();
-	private BlockPos digging;
-	private int digTicks;
+	/** 已經動手挖的那一格清除目標；被打斷後回來，那一格空了就算自己挖掉的。 */
+	private BlockPos clearSent;
 	private int dug;
 	private boolean dugSolid;
 	private int demolished;
-	private int collectTicks = -1;
+	private boolean collected;
 	private Runnable onComplete;
 	private String verb = "built";
-	private int clearWait;
-	private int lastPlaced = -1;
-	private long workStallSince;
-
 	/** 這次任務(與同世界接手自上輪中斷任務)在目標外墊腳放下的自家方塊(R88)。 */
 	private final Set<BlockPos> scaffold = new LinkedHashSet<>();
-	private final Set<BlockPos> cleanSkipped = new HashSet<>();
-	private boolean cleaning;
-	private boolean timeoutCleanStarted;
-	private long cleanStart;
-	private long cleanLastProgress;
-	private int cleanWait;
-	private int scaffoldRemoved;
-	private final List<String> scaffoldLeft = new ArrayList<>();
-	private BlockPos cleanTarget;
-	private int cleanIdle;
-	/** 蓋完或失敗之後、拆完鷹架才送出的結果(errorCode 為 null 表示完成)。 */
-	private ErrorCode endCode;
-	private String endText;
-	private String endHint;
+	private final RemoveScaffold removal;
+	/** 蓋的部分全部做完了(之後只剩拆鷹架)。 */
+	private boolean built;
+	/** 蓋的部分為什麼停下(失敗或逾時)；null 表示沒有失敗。拆完鷹架才回報。 */
+	private Outcome end;
+	private boolean timedOut;
+	private String resultText = "";
 
 	public static final int SCAFFOLD_COUNT = 64;
-	/** 一格最多挖 30 秒(黑曜石這類空手挖不動的方塊就放棄)。 */
-	static final int DIG_TICKS = 30 * 20;
 	/** 生存模式挖完之後，最多花 15 秒撿掉落物。 */
 	static final int COLLECT_TICKS = 15 * 20;
-	private static final int CLEAN_FALL_SETTLE_TICKS = 20;
-	private static final int MAX_CLEAN_REACH_GOALS = 24;
+	/** 撿掉落物時每秒重新挑一次最近的那個(掉落物會滾動、被別人撿走)。 */
+	private static final int COLLECT_RETARGET_TICKS = 20;
 
 	/** 擋在蓋建位置上、可以先清掉的方塊：天然、沒有流體，一碰就碎(花、草、蘑菇…)或可替換的薄層(如一層雪)，而且規矩允許挖。 */
 	public static boolean clearablePlant(Agent agent, Level level, BlockPos p, BlockState st) {
@@ -220,6 +205,7 @@ public final class BuildTask extends Task {
 		this.demolish = Set.copyOf(demolish);
 		this.doors = new DoorPlacer(agent, doors);
 		this.placer = new BlueprintPlacer(agent, this.targets, this.forbiddenScaffolds, this.reserved, this.doors);
+		this.removal = new RemoveScaffold(this, agent.guard, agent.hands, agent.log, scaffold, this::markProgress);
 	}
 
 	/** 完成時的說法(例如「拆好了」)，以及全部做完、沒有略過任何格子時要做的事(例如刪掉藍圖紀錄)。 */
@@ -352,13 +338,13 @@ public final class BuildTask extends Task {
 			s += " cleared=" + (dug + demolished) + (clearQueue.isEmpty() ? "" : " to_clear=" + clearQueue.size());
 		}
 		if (doors.placed() > 0) s += " doors=" + doors.placed();
-		if (cleaning) s += " state=removing_scaffold";
+		if (removal.active()) s += " state=removing_scaffold";
 		else if (!scaffold.isEmpty()) s += " scaffold_left=" + scaffold.size();
 		return s;
 	}
 
 	@Override
-	public boolean moves() {
+	public boolean requiresFoot() {
 		return true;
 	}
 
@@ -370,7 +356,6 @@ public final class BuildTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		level = mc.level;
-		workStallSince = agent.tick();
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		if (Creative.isCreative(mc) && throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
@@ -385,100 +370,120 @@ public final class BuildTask extends Task {
 
 	@Override
 	public void onSelfPlaced(BlockPos pos, BlockState state) {
-		if (!cleaning && !targets.containsKey(pos) && !doors.covers(pos)
+		if (!removal.active() && !targets.containsKey(pos) && !doors.covers(pos)
 			&& (!occupiedDoorways.contains(pos) || reserved.contains(pos))) {
 			scaffold.add(pos);
 		}
 	}
 
 	/**
-	 * 先清掉擋在位置上的方塊，由上往下：花草一下就打掉，天然方塊和自己蓋的舊設計用最快的工具挖。
-	 * 挖之前再確認一次還是開工時看到的那種方塊(被別人換掉就不動)。
+	 * 清場 → 撿掉落物 → 逐格施工 → 裝門；不論成敗(含逾時)最後都把鷹架拆掉才回報。
+	 * 被打斷後回來：已經做完的段落照世界當下的樣子很快略過，接著做。
 	 */
-	private void clearTick(Minecraft mc) {
-		var entry = clearQueue.peekFirst();
-		BlockPos p = entry.getKey();
-		BlockState st = mc.level.getBlockState(p);
-		if (st.isAir() || st.canBeReplaced() && !clearablePlant(agent, mc.level, p, st)) { // 挖掉了(或自己消失)
-			if (st.isAir() && digging != null) {
-				if (demolish.contains(p)) demolished++;
-				else {
-					dug++;
-					if (!clearablePlant(agent, mc.level, p, entry.getValue())) dugSolid = true;
-				}
-			}
-			nextClear(mc, null);
-			markProgress();
-			return;
-		}
-		if (st.getBlock() != entry.getValue().getBlock()) {
-			nextClear(mc, "now_" + RuleGuard.shortId(st));
-			return;
-		}
-		if (Reach.canReach(mc.player, p)) {
-			if (agent.nav.busy()) agent.nav.stop();
-			var face = Reach.faceToward(mc.player, p);
-			Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
-			boolean acted;
-			if (p.equals(digging)) {
-				acted = mc.gameMode.continueDestroyBlock(p, face);
-			} else {
-				BreakBlock.equipBestTool(agent.hands, mc, st);
-				acted = mc.gameMode.startDestroyBlock(p, face);
-				if (acted) digging = p;
-			}
-			// continueDestroyBlock 回 false 表示重新開始挖也被擋下了：不要乾等 30 秒(M14)
-			if (!acted) {
-				nextClear(mc, "rule");
-				return;
-			}
-			mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-			if (++digTicks > DIG_TICKS) nextClear(mc, "too_hard");
-			return;
-		}
-		stopDigging(mc);
-		if (clearWait++ == 0) path(Goals.near(p, 2));
-		else if (!agent.nav.busy() && clearWait > 60) nextClear(mc, "unreachable");
+	@Override
+	protected Step flow(Minecraft mc) {
+		Step place = Steps.progressing(StuckPolicy.Category.WORK.ticks(), this::placed, 0, placer.steps(this),
+			m -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "no new block placed for " + (StuckPolicy.Category.WORK.ticks() / 20)
+				+ " s (leaves, terrain or standing spot in the way; clear nearby obstacles or move, then call again); " + remaining(m)));
+		Step build = Steps.seq(Steps.loop(this::nextClear), Steps.defer(this::collect), place, doors.steps(this), Steps.run(_ -> built = true));
+		Step work = Steps.mapFailure(Steps.until(_ -> timedOut, build), o -> {
+			end = o;
+			return Outcome.OK;
+		});
+		Step all = Steps.seq(Steps.defer(() -> built || end != null ? null : work), removal.steps(), Steps.defer(() -> Steps.result(conclude())));
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), all);
 	}
 
-	private void nextClear(Minecraft mc, String failure) {
+	@Override
+	protected String result(Minecraft mc) {
+		return resultText;
+	}
+
+	/**
+	 * 先清掉擋在位置上的方塊，由上往下：花草一下就打掉，天然方塊和自己蓋的舊設計用最快的工具挖。
+	 * 挖之前再確認一次還是開工時看到的那種方塊(被別人換掉就不動)；走不到、挖不動、被規矩擋下的記下原因，那一格就不蓋了。
+	 */
+	private Step nextClear() {
+		while (!clearQueue.isEmpty()) {
+			var entry = clearQueue.peekFirst();
+			BlockPos p = entry.getKey();
+			BlockState seen = entry.getValue();
+			BlockState st = level.getBlockState(p);
+			if (st.isAir() || st.canBeReplaced() && !clearablePlant(agent, level, p, st)) {
+				// 挖掉了(或自己消失)
+				if (st.isAir() && p.equals(clearSent)) cleared(p, seen);
+				dropClear(null);
+				continue;
+			}
+			if (st.getBlock() != seen.getBlock()) {
+				dropClear("now_" + RuleGuard.shortId(st));
+				continue;
+			}
+			Step walk = WalkTo.toward(this, Goals.near(p, 2), p, m -> Reach.canReach(m.player, p), _ -> cannotClear("unreachable"));
+			Step dig = Steps.mapFailure(Steps.seq(Steps.run(_ -> clearSent = p), Steps.perform(new BreakBlock(agent.hands, p))),
+				o -> cannotClear(o.kind() == Outcome.Kind.TIMEOUT ? "too_hard" : "rule"));
+			Step one = Steps.seq(walk, dig, Steps.run(_ -> {
+				cleared(p, seen);
+				dropClear(null);
+			}));
+			// 走過去的途中被換成別種方塊就不動它
+			Step same = Steps.guard(_ -> {
+				BlockState now = level.getBlockState(p);
+				return now.isAir() || now.getBlock() == seen.getBlock() ? Outcome.OK : cannotClear("now_" + RuleGuard.shortId(now));
+			}, one);
+			return Steps.mapFailure(same, o -> {
+				if (o.kind() != Outcome.Kind.CHANGED) return o;
+				dropClear(o.reason());
+				return Outcome.OK;
+			});
+		}
+		return null;
+	}
+
+	private static Outcome cannotClear(String reason) {
+		return Outcome.changed(ErrorCode.PATH_BLOCKED, reason);
+	}
+
+	private void cleared(BlockPos p, BlockState seen) {
+		if (demolish.contains(p)) demolished++;
+		else {
+			dug++;
+			if (!clearablePlant(agent, level, p, seen)) dugSolid = true;
+		}
+		clearSent = null;
+		markProgress();
+	}
+
+	/** 這一格清除目標處理完了；{@code failure} 不是 null 表示沒清掉。 */
+	private void dropClear(String failure) {
 		var entry = clearQueue.pollFirst();
 		if (entry == null) return;
 		if (failure != null) {
 			notCleared.add(blockagent.game.Fmt.pos(entry.getKey()) + ":" + failure);
-			// 挖不掉的格子就不蓋了，免得 Baritone 一直等那一格；同時同步給尋路執行緒的禁墊腳集合
+			// 挖不掉的格子就不蓋了，免得一直等那一格；同時同步給尋路執行緒的禁墊腳集合
 			targets.remove(entry.getKey());
 			plannedCells.remove(entry.getKey());
 			if (protectedCells.contains(entry.getKey())) forbiddenScaffolds.add(entry.getKey());
 		}
 		clearPending.remove(entry.getKey());
-		stopDigging(mc);
-		clearWait = 0;
-		digTicks = 0;
 	}
 
-	private void stopDigging(Minecraft mc) {
-		if (digging != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		digging = null;
-	}
-
-	/** 生存模式挖完撿起附近的掉落物，最多 COLLECT_TICKS。 */
-	private boolean collectTick(Minecraft mc) {
-		if (collectTicks < 0) {
-			if (Creative.isCreative(mc) || dug + demolished == 0) return true;
-			collectTicks = 0;
-		}
-		if (collectTicks++ > COLLECT_TICKS) return true;
+	/** 生存模式挖完撿起附近的掉落物，最多 {@link #COLLECT_TICKS}。 */
+	private Step collect() {
+		Minecraft mc = Minecraft.getInstance();
+		if (collected || Creative.isCreative(mc) || dug + demolished == 0) return null;
 		var area = new net.minecraft.world.phys.AABB(net.minecraft.world.phys.Vec3.atLowerCornerOf(origin),
 			net.minecraft.world.phys.Vec3.atLowerCornerOf(origin.offset(sx, sy, sz))).inflate(4);
-		var items = Sense.now(mc).in(net.minecraft.world.entity.item.ItemEntity.class, area, _ -> true);
-		if (items.isEmpty()) return true;
-		if (collectTicks % 20 == 1) {
-			var player = mc.player;
-			var closest = items.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(player))).orElseThrow();
-			path(Goals.at(closest.blockPosition()));
-		}
-		return false;
+		Step all = Steps.loop(() -> {
+			Minecraft m = Minecraft.getInstance();
+			var items = Sense.now(m).in(net.minecraft.world.entity.item.ItemEntity.class, area, _ -> true);
+			if (items.isEmpty()) return null;
+			var closest = items.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(m.player))).orElseThrow();
+			BlockPos at = closest.blockPosition();
+			Step walk = WalkTo.toward(this, Goals.at(at), at, _ -> !closest.isAlive(), _ -> Outcome.OK);
+			return Steps.within(COLLECT_RETARGET_TICKS, walk, _ -> Outcome.OK);
+		});
+		return Steps.seq(Steps.within(COLLECT_TICKS, all, _ -> Outcome.OK), Steps.run(_ -> collected = true));
 	}
 
 	private String remaining(Minecraft mc) {
@@ -495,219 +500,23 @@ public final class BuildTask extends Task {
 		return "left=" + left.size() + " at=" + String.join(";", left.subList(0, Math.min(6, left.size()))) + (left.size() > 6 ? ";..." : "");
 	}
 
-	/** 蓋完或失敗：有鷹架就先拆，拆完才真的結束。 */
-	private void finish(ErrorCode code, String text) {
-		finish(code, text, null);
-	}
-
-	private void finish(ErrorCode code, String text, String hint) {
-		endCode = code;
-		endText = text;
-		endHint = hint;
-		placer.releaseControls(Minecraft.getInstance());
-		if (scaffold.isEmpty()) {
-			end();
-			return;
-		}
-		agent.nav.stop();
-		cleaning = true;
-		cleanStart = agent.tick();
-		cleanLastProgress = agent.tick();
-		cleanWait = 0;
-		cleanTarget = null;
-		cleanIdle = 0;
-		cleanSkipped.clear();
-		markProgress();
-	}
-
-	private void end() {
-		String note = "";
-		if (scaffoldRemoved > 0) note += " scaffold_removed=" + scaffoldRemoved;
-		if (!scaffoldLeft.isEmpty()) {
-			note += " scaffold_left=" + String.join(";", scaffoldLeft.subList(0, Math.min(6, scaffoldLeft.size())))
-				+ (scaffoldLeft.size() > 6 ? ";...+" + (scaffoldLeft.size() - 6) : "") + " hint=\"break_block them\"";
-		}
+	/** 鷹架拆完了：彙整結果。全部蓋好、沒有略過任何格子才執行完成後的動作(例如刪掉藍圖紀錄，M14)。 */
+	private Outcome conclude() {
 		Minecraft mc = Minecraft.getInstance();
-		boolean missing = endCode == null && mc.level != null && placed(mc) < targets.size();
-		if (missing) {
-			// 拆鷹架的過程中少了目標格(不應該發生，但發生了要老實說)
-			note += " missing_now=true " + remaining(mc);
+		String note = "";
+		if (removal.removed() > 0) note += " scaffold_removed=" + removal.removed();
+		List<String> left = removal.left().stream().map(blockagent.game.Fmt::pos).toList();
+		if (!left.isEmpty()) {
+			note += " scaffold_left=" + String.join(";", left.subList(0, Math.min(6, left.size())))
+				+ (left.size() > 6 ? ";...+" + (left.size() - 6) : "") + " hint=\"break_block them\"";
 		}
-		// 少了格子就不算完成，不執行完成後的動作(例如刪掉藍圖紀錄，M14)
-		if (endCode == null && !missing && onComplete != null && notCleared.isEmpty() && doors.failed().isEmpty()) onComplete.run();
-		if (endCode == null) done((endText + note).strip());
-		else if (endHint != null) fail(endCode, endText + note, endHint);
-		else fail(endCode, endText + note);
-	}
-
-	/** 還是自己墊的鷹架(或剛放下正等伺服器確認)嗎；已被拆掉或換掉才移出名單。 */
-	private boolean retainScaffold(Minecraft mc, BlockPos p) {
-		BlockState st = mc.level.getBlockState(p);
-		return BlueprintPlanner.shouldRetainScaffold(
-			st.isAir() || st.canBeReplaced(),
-			agent.guard.isOwned(mc.level, p, st),
-			agent.guard.canBreak(mc.level, p).allowed(),
-			agent.guard.isPendingPlacement(mc.level, p));
-	}
-
-	private boolean isBreakableScaffoldNow(Minecraft mc, BlockPos p) {
-		BlockState st = mc.level.getBlockState(p);
-		return !st.isAir() && agent.guard.isOwned(mc.level, p, st) && agent.guard.canBreak(mc.level, p).allowed();
-	}
-
-	/** 由上往下拆：優先從伸手可及且正上方已清空的最高格開始拆；踩腳下那格拆掉後等落地站穩再續拆。 */
-	private void cleanTick(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		int before = scaffold.size();
-		scaffold.removeIf(b -> !retainScaffold(mc, b));
-		int removed = before - scaffold.size();
-		if (removed > 0) {
-			scaffoldRemoved += removed;
-			cleanLastProgress = agent.tick();
-			markProgress();
-			cleanWait = CLEAN_FALL_SETTLE_TICKS;
-		}
-		if (scaffold.isEmpty()
-			|| agent.tick() - cleanStart > BlueprintPlanner.CLEAN_MAX_TICKS
-			|| agent.tick() - cleanLastProgress > BlueprintPlanner.CLEAN_IDLE_TIMEOUT_TICKS) {
-			stopScaffoldDig(mc);
-			for (BlockPos b : scaffold) {
-				if (isBreakableScaffoldNow(mc, b)) scaffoldLeft.add(blockagent.game.Fmt.pos(b));
-			}
-			scaffold.clear();
-			cleaning = false;
-			agent.nav.stop();
-			end();
-			return;
-		}
-		// 剛拆掉腳下鷹架還在下墜時先等站穩再挖或尋路，避免空中挖礦速度剩五分之一且尋路起點懸空
-		if (cleanWait > 0) {
-			if (p.onGround() || p.isInWater() || p.getAbilities().flying) cleanWait = 0;
-			else {
-				cleanWait--;
-				return;
-			}
-		}
-		List<Coord> activeCoords = new ArrayList<>();
-		for (BlockPos b : scaffold) {
-			if (isBreakableScaffoldNow(mc, b)) activeCoords.add(new Coord(b.getX(), b.getY(), b.getZ()));
-		}
-		if (activeCoords.isEmpty()) return; // 剩餘皆在等伺服器放置確認
-
-		Set<Coord> skippedCoords = new HashSet<>();
-		for (BlockPos b : cleanSkipped) skippedCoords.add(new Coord(b.getX(), b.getY(), b.getZ()));
-		Coord nextCoord = BlueprintPlanner.pickNextCleanupTarget(
-			activeCoords,
-			new Coord(p.getBlockX(), p.getBlockY(), p.getBlockZ()),
-			c -> Reach.canReach(p, new BlockPos(c.x(), c.y(), c.z())),
-			skippedCoords);
-		if (nextCoord == null) return;
-		BlockPos top = new BlockPos(nextCoord.x(), nextCoord.y(), nextCoord.z());
-
-		if (Reach.canReach(p, top)) {
-			cleanSkipped.remove(top);
-			if (agent.nav.busy()) agent.nav.stop();
-			Direction face = Reach.faceToward(p, top);
-			Moves.lookAt(p, Reach.hit(top, face).getLocation());
-			if (top.equals(diggingScaffold)) {
-				mc.gameMode.continueDestroyBlock(top, face);
-			} else {
-				stopScaffoldDig(mc);
-				BlockState state = mc.level.getBlockState(top);
-				BreakBlock.equipBestTool(agent.hands, mc, state);
-				agent.log.log(blockagent.game.ActionLog.Source.ai, "scaffold_break", top.toShortString() + " " + RuleGuard.shortId(state));
-				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
-			}
-			cleanTarget = null;
-			cleanIdle = 0;
-			return;
-		}
-		stopScaffoldDig(mc);
-		if (!top.equals(cleanTarget)) {
-			cleanTarget = top;
-			cleanWait = 0;
-			path(reachScaffoldGoal(mc.level, top, p));
-			cleanIdle = 0;
-			return;
-		}
-		if (!agent.nav.busy() && ++cleanIdle > BlueprintPlanner.CLEAN_STALL_TICKS) {
-			cleanSkipped.add(top);
-			cleanTarget = null;
-			cleanIdle = 0;
-			// 所有剩餘可拆鷹架都已試過並略過時，收尾列為未能拆除
-			if (cleanSkipped.size() >= activeCoords.size()) {
-				for (Coord c : activeCoords) {
-					BlockPos b = new BlockPos(c.x(), c.y(), c.z());
-					agent.log.log(blockagent.game.ActionLog.Source.ai, "scaffold_skip", b.toShortString() + " 搆不到；站在 "
-						+ String.format("%.2f, %.2f, %.2f", p.getX(), p.getY(), p.getZ()));
-					scaffoldLeft.add(blockagent.game.Fmt.pos(b));
-					scaffold.remove(b);
-				}
-			}
-		}
-	}
-
-	private static Goal reachScaffoldGoal(Level level, BlockPos target, LocalPlayer p) {
-		double reach = p.blockInteractionRange();
-		double safeReach = Math.max(1.0, reach - BlueprintPlanner.REACH_MARGIN);
-		List<BlockPos> spots = new ArrayList<>();
-		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
-		for (BlockPos q : BlockPos.betweenClosed(target.offset(-r, -5, -r), target.offset(r, 2, r))) {
-			if (HazardScan.standable(level, q)
-				&& BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(), target.getX(), target.getY(), target.getZ(),
-				BlueprintPlanner.EYE_HEIGHT_STANDING, safeReach)) {
-				spots.add(q.immutable());
-			}
-		}
-		if (spots.isEmpty()) return Goals.near(target, 3);
-		spots.sort(Comparator.comparingDouble(q -> q.distToCenterSqr(p.position())));
-		Goal[] goals = spots.stream().limit(MAX_CLEAN_REACH_GOALS).map(Goals::at).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
-	}
-
-	private void stopScaffoldDig(Minecraft mc) {
-		if (diggingScaffold != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		diggingScaffold = null;
-	}
-
-	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
-		if (cleaning) {
-			cleanTick(mc);
-			return;
-		}
-		if (!clearQueue.isEmpty()) {
-			clearTick(mc);
-			return;
-		}
-		if (!collectTick(mc)) return;
-		int n = placed(mc);
-		if (n > lastPlaced) {
-			if (lastPlaced >= 0) markProgress();
-			lastPlaced = n;
-			workStallSince = agent.tick();
-		}
-		if (n >= targets.size()) {
-			placer.releaseControls(mc);
-			if (doorSteps == null) doorSteps = doors.steps(this);
-			if (doorSteps.tick(mc).pending()) return;
-			finish(null, "result=" + verb + summary());
-			return;
-		}
-		if (!placer.tick(mc, this)) {
-			var stop = placer.checkStalled(mc);
-			if (stop != null) finish(stop.code(), stop.message(), stop.hint());
-			else finish(ErrorCode.PATH_BLOCKED, "remaining cells could not be placed; " + remaining(mc));
-			return;
-		}
-		if (StuckPolicy.isStalled(StuckPolicy.Category.WORK, agent.tick() - workStallSince)) {
-			finish(ErrorCode.PATH_BLOCKED, "no new block placed for " + (StuckPolicy.Category.WORK.ticks() / 20) + " s (leaves, terrain or standing spot in the way; "
-				+ "clear nearby obstacles or move, then call again); " + remaining(mc));
-		}
+		if (end != null) return new Outcome(end.kind(), end.code(), end.reason() + note, end.hint());
+		boolean missing = placed(mc) < targets.size();
+		// 拆鷹架的過程中少了目標格(不應該發生，但發生了要老實說)
+		if (missing) note += " missing_now=true " + remaining(mc);
+		else if (onComplete != null && notCleared.isEmpty() && doors.failed().isEmpty()) onComplete.run();
+		resultText = ("result=" + verb + summary() + note).strip();
+		return Outcome.OK;
 	}
 
 	/** 「 dug=N demolished=N doors=N not_cleared=... doors_failed=...」(前面有空白，沒有東西時是空字串)。 */
@@ -721,63 +530,35 @@ public final class BuildTask extends Task {
 		return s;
 	}
 
+	/** 逾時前還有鷹架沒拆：停下施工，多給 {@link BlueprintPlanner#CLEAN_MAX_TICKS} 把鷹架拆掉再回報逾時。 */
 	@Override
 	protected boolean beforeTimeout(Minecraft mc) {
-		if (!cleaning && !scaffold.isEmpty() && !timeoutCleanStarted) {
-			timeoutCleanStarted = true;
-			placer.releaseControls(mc);
-			long origSeconds = timeoutTicks / 20;
-			timeoutTicks += BlueprintPlanner.CLEAN_MAX_TICKS;
-			finish(ErrorCode.TIMEOUT, "task exceeded " + origSeconds + " s");
-			return true;
-		}
-		return false;
+		if (timedOut || removal.active() || scaffold.isEmpty()) return false;
+		timedOut = true;
+		if (end == null) end = Outcome.timeout(ErrorCode.TIMEOUT, "task exceeded " + timeoutTicks / 20 + " s");
+		timeoutTicks += BlueprintPlanner.CLEAN_MAX_TICKS;
+		return true;
 	}
 
+	/** 沒拆完的鷹架記下來，下一個建造任務接手。 */
 	@Override
-	protected void onStop(Minecraft mc) {
-		if (doorSteps != null) doorSteps.release(mc);
-		placer.releaseControls(mc);
-		stopDigging(mc);
-		stopScaffoldDig(mc);
-		agent.nav.stop();
+	protected void tidy(Minecraft mc) {
+		super.tidy(mc);
 		if (!scaffold.isEmpty() && mc.level != null) {
 			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}
 
 	/**
-	 * 拆鷹架期間不准 Baritone 挖或放(創造模式同時放寬墜落高度以便從高處走下來)；
-	 * {@link BlueprintPlacer} 先走現成站位時禁止亂放方塊，確定需要搭柱時才開 {@code allowPlace}。
+	 * 拆鷹架期間不准導航挖或放(創造模式同時放寬墜落高度以便從高處走下來)；
+	 * {@link BlueprintPlacer} 先走現成站位時禁止亂放方塊，確定需要搭柱時才准放。
 	 */
 	@Override
 	public PathRules pathRules() {
-		if (cleaning) {
+		if (removal.active()) {
 			PathRules rules = PathRules.FREE.walkOnly();
 			return Creative.isCreative(Minecraft.getInstance()) ? rules.fallUpTo(Creative.SAFE_FALL) : rules;
 		}
-		return PathRules.FREE.places(!placer.isBusy() || placer.usesScaffoldPath());
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		workStallSince += pausedTicks;
-		if (cleaning) {
-			cleanStart += pausedTicks;
-			cleanLastProgress += pausedTicks;
-		}
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		workStallSince = agent.tick();
-		if (cleaning) {
-			cleanTarget = null; // 重新規劃路線
-		} else if (placer.isBusy()) {
-			placer.onResume(mc);
-		} else {
-			clearWait = 0;
-			super.onResume(mc);
-		}
+		return PathRules.FREE.places(placer.pathMayPlace());
 	}
 }

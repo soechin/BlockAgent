@@ -9,11 +9,10 @@ import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
-import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
-import blockagent.game.scan.Reach;
 import blockagent.game.scan.Sense;
+import blockagent.game.step.RemoveScaffold;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
@@ -25,7 +24,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -48,8 +46,6 @@ final class MineFinish {
 	private static final int PICKUP_HIGH_TICKS = 30 * 20;
 	/** 最後一格挖掉後，掉落物實體要幾個 tick 才會出現在客戶端(經驗值)。 */
 	private static final int PICKUP_SPAWN_WAIT_TICKS = 6;
-	/** 拆掉腳下的鷹架後等落地再拆下一格，最多 1 秒。 */
-	private static final int CLEAN_FALL_SETTLE_TICKS = 20;
 	/** 打掉樹葉後等掉落物落下，一次最多 2 秒。 */
 	private static final int HIGH_FALL_WAIT_TICKS = 40;
 	private static final int MAX_DROP_AGE_TICKS = 20 * 120;
@@ -57,8 +53,8 @@ final class MineFinish {
 	private final Agent agent;
 	private final MineTask owner;
 
-	/** 正在拆鷹架：走路時不挖不放，這時自己放的方塊也不算鷹架。 */
-	private boolean cleaning;
+	/** 拆鷹架：進行中走路不挖不放，這時自己放的方塊也不算鷹架。 */
+	private final RemoveScaffold removal;
 	/** 正在地面撿東西：走路時不放方塊。 */
 	private boolean collecting;
 	private BlockPos trappedLeaf;
@@ -69,21 +65,20 @@ final class MineFinish {
 	private final Set<BlockPos> stuckLeaves = new HashSet<>();
 	/** 走過去了還是撿不到的掉落物(用實體 id 記)，留著不撿。 */
 	private final Set<Integer> leftDrops = new HashSet<>();
-	/** 剩下的鷹架都還在等伺服器確認時已經等過一次了。 */
-	private boolean waitedForPending;
 
 	MineFinish(Agent agent, MineTask owner) {
 		this.agent = agent;
 		this.owner = owner;
+		this.removal = new RemoveScaffold(owner, agent.guard, agent.hands, agent.log, owner.scaffolds(), owner::markProgress);
 	}
 
 	boolean cleaning() {
-		return cleaning;
+		return removal.active();
 	}
 
 	/** 收尾中走路的限制；不在拆鷹架也不在地面撿東西時回 null，由 {@link MineTask} 決定。 */
 	PathRules pathRules() {
-		if (cleaning) {
+		if (removal.active()) {
 			PathRules rules = PathRules.FREE.walkOnly();
 			return Creative.isCreative(Minecraft.getInstance()) ? rules.fallUpTo(Creative.SAFE_FALL) : rules;
 		}
@@ -92,7 +87,6 @@ final class MineFinish {
 
 	/** 整段收尾。創造模式挖了不掉東西，也不拆鷹架。 */
 	Step steps() {
-		cleaning = false;
 		collecting = false;
 		if (Creative.isCreative(Minecraft.getInstance())) return null;
 		return Steps.seq(Steps.defer(this::freeHighDrops), Steps.defer(this::cleanup), Steps.defer(this::pickupGround));
@@ -164,57 +158,10 @@ final class MineFinish {
 
 	// ---- 2) 拆鷹架 ----
 
-	/** 由上往下拆掉這次搭的鷹架；拆不到的留著，全部最多花 {@link BlueprintPlanner#CLEAN_MAX_TICKS}。 */
+	/** 由上往下拆掉這次搭的鷹架；拆不到的留著。 */
 	private Step cleanup() {
 		owner.clearUsingScaffold();
-		if (owner.scaffolds().isEmpty()) return null;
-		waitedForPending = false;
-		Step all = Steps.within(BlueprintPlanner.CLEAN_MAX_TICKS, Steps.loop(this::nextScaffold), _ -> Outcome.OK);
-		return Steps.seq(Steps.run(_ -> cleaning = true), all, Steps.run(_ -> {
-			owner.scaffolds().clear();
-			cleaning = false;
-		}));
-	}
-
-	private Step nextScaffold() {
-		Minecraft mc = Minecraft.getInstance();
-		LocalPlayer p = mc.player;
-		Set<BlockPos> scaffold = owner.scaffolds();
-		scaffold.removeIf(b -> !retainScaffold(mc, b));
-		if (scaffold.isEmpty()) return null;
-		List<Coord> standing = new ArrayList<>();
-		for (BlockPos b : scaffold) {
-			if (isStanding(mc, b)) standing.add(coord(b));
-		}
-		if (standing.isEmpty()) {
-			// 剩下的都還在等伺服器確認放置：等一下，還是沒有確認就不拆了
-			if (waitedForPending) return null;
-			waitedForPending = true;
-			return Wait.until(m -> scaffold.stream().anyMatch(b -> isStanding(m, b))).atMost(BlueprintPlanner.CLEAN_STALL_TICKS);
-		}
-		Coord next = BlueprintPlanner.pickNextCleanupTarget(standing, coord(p.blockPosition()),
-			c -> Reach.canReach(p, new BlockPos(c.x(), c.y(), c.z())), Set.of());
-		BlockPos top = new BlockPos(next.x(), next.y(), next.z());
-		if (!Reach.canReach(p, top)) {
-			// 走不到就不拆這一格
-			return WalkTo.toward(owner, reachScaffoldGoal(mc.level, top, p), top, m -> Reach.canReach(m.player, top), _ -> forget(top));
-		}
-		return Steps.seq(
-			Steps.mapFailure(Steps.perform(new BreakBlock(agent.hands, top)), _ -> forget(top)),
-			Steps.run(_ -> owner.markProgress()),
-			// 腳下那格拆掉後人會往下掉：落地了再拆下一格
-			Wait.until(m -> m.player.onGround() || m.player.isInWater() || m.player.getAbilities().flying).atMost(CLEAN_FALL_SETTLE_TICKS));
-	}
-
-	/** 這一格鷹架還立在那裡、是自己的、可以拆。 */
-	private boolean isStanding(Minecraft mc, BlockPos b) {
-		BlockState st = mc.level.getBlockState(b);
-		return !st.isAir() && agent.guard.isOwned(mc.level, b, st) && agent.guard.canBreak(mc.level, b).allowed();
-	}
-
-	private Outcome forget(BlockPos scaffoldCell) {
-		owner.scaffolds().remove(scaffoldCell);
-		return Outcome.OK;
+		return removal.steps();
 	}
 
 	// ---- 3) 地面：撿掉落物 ----
@@ -343,35 +290,5 @@ final class MineFinish {
 			}
 			return false;
 		});
-	}
-
-	private boolean retainScaffold(Minecraft mc, BlockPos p) {
-		BlockState st = mc.level.getBlockState(p);
-		return BlueprintPlanner.shouldRetainScaffold(
-			st.isAir() || st.canBeReplaced(),
-			agent.guard.isOwned(mc.level, p, st),
-			agent.guard.canBreak(mc.level, p).allowed(),
-			agent.guard.isPendingPlacement(mc.level, p));
-	}
-
-	private static Goal reachScaffoldGoal(Level level, BlockPos target, LocalPlayer p) {
-		double safeReach = Math.max(1.0d, p.blockInteractionRange() - BlueprintPlanner.REACH_MARGIN);
-		List<BlockPos> spots = new ArrayList<>();
-		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
-		for (BlockPos q : BlockPos.betweenClosed(target.offset(-r, -5, -r), target.offset(r, 2, r))) {
-			if (!level.getBlockState(q.below()).is(BlockTags.LEAVES) && HazardScan.standable(level, q)
-				&& BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(), target.getX(), target.getY(), target.getZ(),
-				BlueprintPlanner.EYE_HEIGHT_STANDING, safeReach)) {
-				spots.add(q.immutable());
-			}
-		}
-		if (spots.isEmpty()) return Goals.beside(target);
-		spots.sort(Comparator.comparingDouble(q -> q.distToCenterSqr(p.position())));
-		Goal[] goals = spots.stream().limit(MineTask.MAX_STAND_GOALS).map(Goals::at).toArray(Goal[]::new);
-		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
-	}
-
-	private static Coord coord(BlockPos p) {
-		return new Coord(p.getX(), p.getY(), p.getZ());
 	}
 }
