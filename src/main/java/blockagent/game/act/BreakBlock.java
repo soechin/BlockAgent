@@ -5,6 +5,7 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Inv;
 import blockagent.game.world.Creative;
+import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.Reach;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -23,6 +24,7 @@ public final class BreakBlock extends Action {
 	private final Hands hands;
 	private final BlockPos pos;
 	private ItemMatcher tool = ItemMatcher.ANY;
+	private boolean forDrops;
 	private Block original;
 	private Direction face;
 
@@ -34,6 +36,12 @@ public final class BreakBlock extends Action {
 	/** 指定要用哪一種工具(例如帶絲綢之觸的鎬)；沒有就不挖。 */
 	public BreakBlock tool(ItemMatcher matcher) {
 		this.tool = matcher == null ? ItemMatcher.ANY : matcher;
+		return this;
+	}
+
+	/** 要拿得到掉落物：換好的工具採不下這種方塊就不挖(例如鎬壞了，剩空手挖礦石)。指定了工具時本來就只用採得下的。 */
+	public BreakBlock forDrops() {
+		this.forDrops = true;
 		return this;
 	}
 
@@ -62,8 +70,15 @@ public final class BreakBlock extends Action {
 		if (!Reach.canReach(mc.player, pos)) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "out of reach; goto closer first");
 		BlockState state = mc.level.getBlockState(pos);
 		original = state.getBlock();
-		if (tool.isAny() || Creative.isCreative(mc)) {
+		if (Creative.isCreative(mc)) {
 			equipBestTool(hands, mc, state);
+			return Outcome.OK;
+		}
+		if (tool.isAny()) {
+			equipBestTool(hands, mc, state);
+			if (forDrops && state.requiresCorrectToolForDrops() && !mc.player.getMainHandItem().isCorrectToolForDrops(state)) {
+				return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool left for " + RuleGuard.shortId(state)).hint("craft or equip a suitable tool");
+			}
 			return Outcome.OK;
 		}
 		int slot = Inv.findBestMiningTool(mc.player, state, tool, true);

@@ -1,34 +1,33 @@
 package blockagent.game.tasks.gather;
 
-
-import blockagent.game.act.BreakBlock;
-import blockagent.game.nav.Goals;
-import blockagent.game.act.Body;
-import blockagent.game.scan.Reach;
-import blockagent.core.result.Outcome;
-import blockagent.game.act.PlaceBlock;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
 import blockagent.core.items.ItemMatcher;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
+import blockagent.core.result.Outcome;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.world.TunnelPlanner.Dir;
 import blockagent.core.world.TunnelPlanner.Mode;
 import blockagent.game.Agent;
-import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.world.RuleGuard;
-import blockagent.game.scan.TaggedBlocks;
-import blockagent.core.result.ErrorCode;
-import blockagent.core.result.Kv;
+import blockagent.game.act.Body;
+import blockagent.game.act.BreakBlock;
+import blockagent.game.act.Moves;
+import blockagent.game.act.PlaceBlock;
 import blockagent.game.scan.Sense;
+import blockagent.game.scan.TaggedBlocks;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
+import blockagent.game.tasks.Task;
+import blockagent.game.world.Creative;
+import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -36,7 +35,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -50,9 +48,23 @@ import java.util.stream.Collectors;
  * 以逐格步進方式開 {@code stairs_down}(1×3 階梯下挖)、{@code stairs_up}(1×3 階梯上挖)或 {@code flat}(1×2 水平礦道)，
  * 每步動鎬前檢查岩漿、水流、深坑、受保護方塊與 {@code stop_on} 礦脈，依 {@code torch_every} 自動插火把，
  * 並一律記錄沿途露出的礦脈清單。
+ *
+ * <p>每一步依序是：離開隧道位置就先走回來 → 該插火把就插 → 檢查下一步要挖的格子與四周 → 把擋路的格子挖掉(落沙回填就再挖)
+ * → 走進去。被反射打斷後從「走回來」重新開始，照當下的世界再檢查一次。
  */
 public final class DigTunnelTask extends Task {
-	private enum Phase {RETURN_ANCHOR, PLAN_STEP, DIG_CELL, MOVE_NEXT, PLACE_TORCH}
+	/** 直接往前走進挖好的下一格最多 2 秒(一格的距離走路不到半秒，上階梯要跳一下；經驗值)，走不進去改交給導航。 */
+	private static final int DIRECT_ENTER_TICKS = 40;
+	/** 導航最多走 6 秒(繞一小段路的時間，經驗值)；到不了就停下，改回直接往前頂。 */
+	private static final int NAV_ENTER_TICKS = 120;
+	/** 導航停下後人還在半空中時多等 1 秒落地(經驗值)。 */
+	private static final int LANDING_TICKS = 20;
+	/** 這一步的格子清空後，上面還有落沙在掉就最多等 1 秒讓它落定(落沙每 tick 加速 0.04 格，1 秒掉 7 格以上)。 */
+	private static final int FALL_SETTLE_TICKS = 20;
+	/** 同一步被落沙、礫石回填最多再挖 32 次(一整柱礫石的量級，經驗值)；再多就是有東西一直補進來。 */
+	private static final int MAX_REFILLS = 32;
+	/** 決定停下時用來中斷這一輪的結果；{@link #flow} 看到 {@link #stopNote} 有值就不當成失敗。 */
+	private static final Outcome STOP = Outcome.changed(ErrorCode.INTERRUPTED, "stopped");
 
 	private final Mode mode;
 	private final Dir dir;
@@ -61,28 +73,23 @@ public final class DigTunnelTask extends Task {
 	private final Set<Block> stopOnBlocks;
 	private final ItemMatcher toolMatcher;
 
-	private Phase phase = Phase.PLAN_STEP;
-	private Phase afterReturn = Phase.PLAN_STEP;
 	private BlockPos startPos;
+	/** 隧道挖到哪裡：人該站的那一格。 */
 	private BlockPos anchor;
 	private BlockPos nextStand;
+	/** 這一步要挖開的格子。 */
 	private List<BlockPos> sliceCells = List.of();
-	private int sliceIndex;
-	private Block breakingOriginal;
-	private Direction breakingFace;
-	private boolean breakingStarted;
-	private int breakTicks;
-	private int moveTicks;
-	private int bariTicks;
-	private int bariPostTicks;
-	private int fallWaitTicks;
-	private int sliceRefills;
-	private boolean moveFallbackBari;
+	/** 這一步已經挖了幾格(含回填後重挖的)。 */
+	private int digs;
+	/** 這一步直接往前走不進去，已經改交給導航。 */
+	private boolean viaNav;
 	private int dugSteps;
 	private int stepsSinceTorch;
 	private int torchesPlaced;
-	/** 正在插的那支火把；等伺服器回報期間留著。 */
-	private PlaceBlock placingTorch;
+	/** 已經送出、還在等伺服器回報的火把位置；被打斷後回來那一格有火把就算插好了。 */
+	private BlockPos torchSentAt;
+	/** 停下時要回報的結果(挖完、遇到危險、礦脈或落差)；有值就不再挖。 */
+	private String stopNote;
 	private final Set<BlockPos> missedTorches = new LinkedHashSet<>();
 
 	/** 沿途露出礦脈紀錄：key=礦種短名，value=已記錄的礦脈座標集合(去重並保留順序)。 */
@@ -127,15 +134,10 @@ public final class DigTunnelTask extends Task {
 			.put("torches_placed", torchesPlaced);
 		if (anchor != null) kv.put("pos", Fmt.pos(anchor));
 		if (!missedTorches.isEmpty()) kv.put("torch_missing", missedTorches.stream().map(Fmt::pos).collect(Collectors.joining(";")));
-		if (placingTorch != null) kv.put("torch_unconfirmed", Fmt.pos(anchor));
+		if (torchSentAt != null) kv.put("torch_unconfirmed", Fmt.pos(torchSentAt));
 		String ores = formatSeenOres();
 		if (!ores.isEmpty()) kv.put("ores", ores);
 		return kv.toString();
-	}
-
-	@Override
-	public boolean moves() {
-		return phase == Phase.MOVE_NEXT || phase == Phase.RETURN_ANCHOR;
 	}
 
 	@Override
@@ -151,376 +153,274 @@ public final class DigTunnelTask extends Task {
 	protected void start(Minecraft mc) {
 		startPos = standPos(mc.player);
 		anchor = startPos;
-		stepsSinceTorch = 0;
-		phase = Phase.PLAN_STEP;
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		switch (phase) {
-			case RETURN_ANCHOR -> tickReturnAnchor(mc);
-			case PLAN_STEP -> tickPlanStep(mc);
-			case DIG_CELL -> tickDigCell(mc);
-			case MOVE_NEXT -> tickMoveNext(mc);
-			case PLACE_TORCH -> tickPlaceTorch(mc);
-		}
+	protected Step flow(Minecraft mc) {
+		return Steps.loop(() -> {
+			if (stopNote != null) return null;
+			Step round = Steps.seq(Steps.defer(this::backToAnchor), Steps.defer(this::torchIfDue), Steps.defer(this::digOneStep));
+			return Steps.mapFailure(round, o -> stopNote != null ? Outcome.OK : o);
+		});
 	}
 
-	private void tickReturnAnchor(Minecraft mc) {
-		BlockPos cur = standPos(mc.player);
-		if (cur.distManhattan(anchor) <= 1 && !agent.nav.busy()) {
+	@Override
+	protected String result(Minecraft mc) {
+		return stopNote;
+	}
+
+	/** 該停了(挖完、遇到危險或礦脈)：不是失敗，記下要回報的結果並中斷這一輪。 */
+	private Outcome stop(String why, String extraRaw) {
+		Kv kv = Kv.of().put("stopped", why);
+		if (extraRaw != null) kv.raw(extraRaw);
+		if (torchEvery == 0 && dugSteps > 0) kv.put("unlit", Fmt.pos(startPos) + ".." + Fmt.pos(anchor));
+		stopNote = kv.toString();
+		return STOP;
+	}
+
+	/** 被反射帶離隧道位置(超過 1 格)就先走回來；走不回原位但已經在旁邊一格，就從那裡接著挖。 */
+	private Step backToAnchor() {
+		Minecraft mc = Minecraft.getInstance();
+		if (standPos(mc.player).distManhattan(anchor) <= 1) return null;
+		return WalkTo.onto(this, anchor, m -> standPos(m.player).equals(anchor), m -> {
+			BlockPos cur = standPos(m.player);
+			if (cur.distManhattan(anchor) > 1) {
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not return to tunnel position " + Fmt.pos(anchor) + "; " + progress());
+			}
 			anchor = cur;
-			phase = afterReturn;
-			afterReturn = Phase.PLAN_STEP;
-			return;
-		}
-		if (cur.equals(anchor)) {
-			agent.nav.stop();
-			phase = afterReturn;
-			afterReturn = Phase.PLAN_STEP;
-			return;
-		}
-		if (!agent.nav.busy() && ++moveTicks > 40) {
-			fail(ErrorCode.PATH_BLOCKED, "could not return to tunnel position " + Fmt.pos(anchor) + "; " + progress());
-		}
+			return Outcome.OK;
+		});
 	}
 
-	private void tickPlanStep(Minecraft mc) {
-		if (dugSteps >= targetSteps) {
-			done(finishNote("completed", null));
-			return;
+	/** 走滿間距而且腳下夠暗就在站的那一格插火把；插不了(地面不平、被規矩擋下、伺服器沒收)記下位置繼續挖，沒火把了才失敗。 */
+	private Step torchIfDue() {
+		Minecraft mc = Minecraft.getInstance();
+		BlockState cur = mc.level.getBlockState(anchor);
+		boolean torchHere = cur.is(Blocks.TORCH) || cur.is(Blocks.WALL_TORCH);
+		boolean sentHere = anchor.equals(torchSentAt);
+		torchSentAt = null;
+		if (sentHere && torchHere) {
+			torchPlaced();
+			return null;
 		}
+		if (!TunnelPlanner.shouldPlaceTorch(torchEvery, stepsSinceTorch, mc.level.getBrightness(LightLayer.BLOCK, anchor))) return null;
+		if (torchHere) {
+			stepsSinceTorch = 0;
+			return null;
+		}
+		BlockPos at = anchor;
+		BlockPos floor = at.below();
+		if (!cur.isAir() && !cur.canBeReplaced() || !mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
+			|| !agent.guard.canPlaceInto(mc.level, at).allowed()) {
+			missedTorches.add(at);
+			return null;
+		}
+		PlaceBlock torch = new PlaceBlock(agent.guard, agent.tracker, agent.hands, at, s -> s.is(Items.TORCH)).offhandToo()
+			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(at),
+				"could not place a torch at " + Fmt.pos(at));
+		Step place = Steps.seq(Steps.run(_ -> torchSentAt = at), Steps.perform(torch), Steps.run(_ -> {
+			torchSentAt = null;
+			torchPlaced();
+		}));
+		return Steps.mapFailure(place, o -> {
+			torchSentAt = null;
+			missedTorches.add(at);
+			if (o.kind() != Outcome.Kind.UNMET) return Outcome.OK;
+			return o.hint("craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
+		});
+	}
+
+	private void torchPlaced() {
+		torchesPlaced++;
+		stepsSinceTorch = 0;
+	}
+
+	private Step digOneStep() {
+		if (dugSteps >= targetSteps) return Steps.result(stop("completed", null));
+		return Steps.seq(this::plan, Steps.loop(this::clearOrEnter), Steps.run(_ -> {
+			anchor = nextStand;
+			dugSteps++;
+			stepsSinceTorch++;
+			markProgress();
+		}));
+	}
+
+	/** 動鎬前檢查下一步：要挖的格子、相鄰的格子、落腳處底下。有危險或挖到指定的礦就停下回報，挖不了的就失敗。 */
+	private Outcome plan(Minecraft mc) {
 		if (!Creative.isCreative(mc) && Inv.freeSlots(mc.player) == 0) {
-			fail(ErrorCode.MISSING_MATERIALS, "inventory is full at " + Fmt.pos(anchor),
-				"store items with deposit (sorts them into your chests), or drop junk");
-			return;
+			return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "inventory is full at " + Fmt.pos(anchor))
+				.hint("store items with deposit (sorts them into your chests), or drop junk");
 		}
 		TunnelPlanner.Pos curP = new TunnelPlanner.Pos(anchor.getX(), anchor.getY(), anchor.getZ());
 		TunnelPlanner.Pos nextP = TunnelPlanner.nextStand(curP, mode, dir);
 		nextStand = toBlockPos(nextP);
 		List<TunnelPlanner.Pos> slice = TunnelPlanner.mineSlice(curP, nextP, mode);
-		List<TunnelPlanner.Pos> adj = TunnelPlanner.adjacentCells(slice, curP);
-		List<TunnelPlanner.Pos> waterCells = TunnelPlanner.waterWatchCells(slice, curP);
 
-		// 1. 檢查待挖格本身：世界邊界、基岩/不可破壞、守門員保護、岩漿/水、stop_on 礦、工具
+		// 1. 待挖格本身：世界邊界、岩漿/水、stop_on 礦、不可破壞、守門員保護、工具
 		List<BlockPos> toDig = new ArrayList<>(slice.size());
 		for (TunnelPlanner.Pos p : slice) {
 			BlockPos bp = toBlockPos(p);
 			if (!mc.level.isLoaded(bp) || bp.getY() < mc.level.getMinY() || bp.getY() >= mc.level.getMaxY()) {
-				fail(ErrorCode.PATH_BLOCKED, "reached world limit or unloaded chunk at " + Fmt.pos(bp));
-				return;
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "reached world limit or unloaded chunk at " + Fmt.pos(bp));
 			}
 			BlockState st = mc.level.getBlockState(bp);
-			if (isLava(st)) {
-				done(finishNote("hazard", "hazard=lava at=" + Fmt.pos(bp)));
-				return;
-			}
-			if (isWater(st)) {
-				done(finishNote("hazard", "hazard=water at=" + Fmt.pos(bp)));
-				return;
-			}
-			recordIfOre(bp, st);
-			if (!stopOnBlocks.isEmpty() && stopOnBlocks.contains(st.getBlock())) {
-				done(finishNote("ore", "ore=" + RuleGuard.shortId(st) + " at=" + Fmt.pos(bp)));
-				return;
-			}
+			Outcome flooded = fluidStop(bp, st, true);
+			if (flooded != null) return flooded;
+			Outcome ore = oreStop(bp, st);
+			if (ore != null) return ore;
 			if (st.isAir() || st.canBeReplaced()) continue;
-			if (st.getDestroySpeed(mc.level, bp) < 0) {
-				fail(ErrorCode.PATH_BLOCKED, "hit unbreakable block " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
-				return;
-			}
-			RuleGuard.Verdict v = agent.guard.canBreak(mc.level, bp);
-			if (!v.allowed()) {
-				fail(v.code(), v.reason(), v.hint());
-				return;
-			}
+			Outcome breakable = breakable(mc, bp, st);
+			if (breakable.failed()) return breakable;
 			if (!Creative.isCreative(mc) && !hasMiningTool(mc, st)) {
 				String matchMsg = toolMatcher.isAny() ? "" : " matching " + toolMatcher.raw();
-				fail(ErrorCode.MISSING_TOOL, "no suitable tool" + matchMsg + " for " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp),
-					"craft or equip a suitable pickaxe");
-				return;
+				return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool" + matchMsg + " for " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp))
+					.hint("craft or equip a suitable pickaxe");
 			}
 			toDig.add(bp);
 		}
 
-		// 2. 掃描相鄰格：岩漿、水流、沿途礦脈、stop_on 礦
-		for (TunnelPlanner.Pos p : adj) {
+		// 2. 相鄰格：岩漿、沿途礦脈、stop_on 礦；會流進來的水另外看一圈
+		for (TunnelPlanner.Pos p : TunnelPlanner.adjacentCells(slice, curP)) {
 			BlockPos bp = toBlockPos(p);
 			if (!mc.level.isLoaded(bp)) continue;
 			BlockState st = mc.level.getBlockState(bp);
-			if (isLava(st)) {
-				done(finishNote("hazard", "hazard=lava at=" + Fmt.pos(bp)));
-				return;
-			}
-			recordIfOre(bp, st);
-			if (!stopOnBlocks.isEmpty() && stopOnBlocks.contains(st.getBlock())) {
-				done(finishNote("ore", "ore=" + RuleGuard.shortId(st) + " at=" + Fmt.pos(bp)));
-				return;
-			}
+			Outcome lava = fluidStop(bp, st, false);
+			if (lava != null) return lava;
+			Outcome ore = oreStop(bp, st);
+			if (ore != null) return ore;
 		}
-		for (TunnelPlanner.Pos p : waterCells) {
+		for (TunnelPlanner.Pos p : TunnelPlanner.waterWatchCells(slice, curP)) {
 			BlockPos bp = toBlockPos(p);
-			if (!mc.level.isLoaded(bp)) continue;
-			if (isWater(mc.level.getBlockState(bp))) {
-				done(finishNote("hazard", "hazard=water at=" + Fmt.pos(bp)));
-				return;
-			}
+			if (mc.level.isLoaded(bp) && isWater(mc.level.getBlockState(bp))) return stop("hazard", "hazard=water at=" + Fmt.pos(bp));
 		}
 
-		// 3. 檢查目標落腳處下方是否為空洞/深坑(落差 > 2 格或正下方為岩漿)
+		// 3. 落腳處底下：岩漿、空洞或深坑(落差 > 2 格)
 		boolean[] solidBelow = new boolean[TunnelPlanner.MAX_SAFE_DROP + 1];
 		for (int d = 0; d < solidBelow.length; d++) {
 			BlockPos under = nextStand.below(d + 1);
 			BlockState ust = mc.level.getBlockState(under);
-			if (isLava(ust)) {
-				done(finishNote("hazard", "hazard=lava at=" + Fmt.pos(under)));
-				return;
-			}
+			if (isLava(ust)) return stop("hazard", "hazard=lava at=" + Fmt.pos(under));
 			solidBelow[d] = !ust.getCollisionShape(mc.level, under).isEmpty();
 		}
-		if (TunnelPlanner.isUnsafeDrop(TunnelPlanner.dropDepth(solidBelow))) {
-			done(finishNote("drop", "drop_at=" + Fmt.pos(nextStand.below())));
-			return;
-		}
-		// 若落腳處正下方 1 格為空(落差 1–2 格)，先不盲目踩空導致偏離隧道高度，停下交由 AI 補地或改向
-		if (!solidBelow[0]) {
-			done(finishNote("drop", "gap_at=" + Fmt.pos(nextStand.below())));
-			return;
-		}
+		if (TunnelPlanner.isUnsafeDrop(TunnelPlanner.dropDepth(solidBelow))) return stop("drop", "drop_at=" + Fmt.pos(nextStand.below()));
+		// 落腳處正下方 1 格是空的(落差 1–2 格)：不盲目踩空偏離隧道高度，停下交由 AI 補地或改向
+		if (!solidBelow[0]) return stop("drop", "gap_at=" + Fmt.pos(nextStand.below()));
 
 		sliceCells = toDig;
-		sliceIndex = 0;
-		sliceRefills = 0;
-		fallWaitTicks = 0;
-		breakingStarted = false;
-		if (sliceCells.isEmpty()) {
-			beginMoveNext();
-		} else {
-			phase = Phase.DIG_CELL;
-		}
+		digs = 0;
+		viaNav = false;
+		return Outcome.OK;
 	}
 
-	/** 檢查本步切片是否被落沙/礫石回填或湧入流體：回傳回填索引，-1 表示暢通，-2 表示已觸發停下或失敗。 */
-	private int checkSliceRefill(Minecraft mc) {
-		for (int i = 0; i < sliceCells.size(); i++) {
-			BlockPos bp = sliceCells.get(i);
+	/** 這一格是岩漿({@code water} 時也看水)就停下回報；不是回 null。 */
+	private Outcome fluidStop(BlockPos bp, BlockState st, boolean water) {
+		if (isLava(st)) return stop("hazard", "hazard=lava at=" + Fmt.pos(bp));
+		if (water && isWater(st)) return stop("hazard", "hazard=water at=" + Fmt.pos(bp));
+		return null;
+	}
+
+	/** 記下露出的礦脈；是 {@code stop_on} 指定的礦就停下回報，不是回 null。 */
+	private Outcome oreStop(BlockPos bp, BlockState st) {
+		recordIfOre(bp, st);
+		if (!stopOnBlocks.contains(st.getBlock())) return null;
+		return stop("ore", "ore=" + RuleGuard.shortId(st) + " at=" + Fmt.pos(bp));
+	}
+
+	/** 這一格挖不挖得了：基岩這類不可破壞的、守門員不准拆的都失敗。 */
+	private Outcome breakable(Minecraft mc, BlockPos bp, BlockState st) {
+		if (st.getDestroySpeed(mc.level, bp) < 0) {
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "hit unbreakable block " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
+		}
+		RuleGuard.Verdict v = agent.guard.canBreak(mc.level, bp);
+		return v.allowed() ? Outcome.OK : Outcome.refused(v.code(), v.reason()).hint(v.hint());
+	}
+
+	/** 走進下一格之前的每一輪：有格子擋著(還沒挖，或落沙、流體補進來了)先處理，都空了就走進去；人到了就結束。 */
+	private Step clearOrEnter() {
+		Minecraft mc = Minecraft.getInstance();
+		if (arrived(mc)) return null;
+		if (viaNav) return Steps.until(this::arrived, enterByNav());
+		BlockPos blocked = obstruction(mc);
+		if (blocked != null) return dig(blocked);
+		Step enter = Steps.within(DIRECT_ENTER_TICKS, new Push(true), _ -> {
+			viaNav = true;
+			return Outcome.OK;
+		});
+		return Steps.seq(Wait.until(m -> !fallingIntoSlice(m)).atMost(FALL_SETTLE_TICKS), Steps.until(m -> arrived(m) || obstruction(m) != null, enter));
+	}
+
+	private boolean arrived(Minecraft mc) {
+		return TunnelPlanner.arrivedAtStep(mc.player.getX(), mc.player.getY(), mc.player.getZ(), nextStand.getX(), nextStand.getY(), nextStand.getZ());
+	}
+
+	/** 這一步要挖開的格子裡第一格還擋著的(方塊或流體)；都空了回 null。 */
+	private BlockPos obstruction(Minecraft mc) {
+		for (BlockPos bp : sliceCells) {
 			BlockState st = mc.level.getBlockState(bp);
-			if (isLava(st)) {
-				done(finishNote("hazard", "hazard=lava at=" + Fmt.pos(bp)));
-				return -2;
-			}
-			if (isWater(st)) {
-				done(finishNote("hazard", "hazard=water at=" + Fmt.pos(bp)));
-				return -2;
-			}
-			if (st.isAir() || st.canBeReplaced()) continue;
-			if (st.getDestroySpeed(mc.level, bp) < 0) {
-				fail(ErrorCode.PATH_BLOCKED, "hit unbreakable block " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
-				return -2;
-			}
-			RuleGuard.Verdict v = agent.guard.canBreak(mc.level, bp);
-			if (!v.allowed()) {
-				fail(v.code(), v.reason(), v.hint());
-				return -2;
-			}
-			return i;
+			if (isLava(st) || isWater(st) || !st.isAir() && !st.canBeReplaced()) return bp;
 		}
-		return -1;
+		return null;
 	}
 
-	private boolean hasFallingInSlice(Minecraft mc) {
-		if (nextStand == null) return false;
+	/** 挖掉擋路的一格。流進來的岩漿或水停下回報；回填太多次、挖不了、搆不到、工具沒了都失敗。 */
+	private Step dig(BlockPos bp) {
+		Step check = mc -> {
+			BlockState st = mc.level.getBlockState(bp);
+			Outcome flooded = fluidStop(bp, st, true);
+			if (flooded != null) return flooded;
+			if (++digs > sliceCells.size() + MAX_REFILLS) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "falling blocks keep refilling " + Fmt.pos(bp));
+			return breakable(mc, bp, st);
+		};
+		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(agent.hands, bp).tool(toolMatcher).forDrops()), o -> {
+			if (o.code() != ErrorCode.PATH_BLOCKED) return new Outcome(o.kind(), o.code(), o.reason() + " at " + Fmt.pos(bp), o.hint());
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "block " + Fmt.pos(bp) + " out of reach from " + Fmt.pos(Minecraft.getInstance().player.blockPosition()));
+		});
+		return Steps.seq(check, dig, Steps.run(_ -> markProgress()));
+	}
+
+	private boolean fallingIntoSlice(Minecraft mc) {
 		AABB box = new AABB(nextStand.getX(), nextStand.getY(), nextStand.getZ(),
 			nextStand.getX() + 1.0, nextStand.getY() + 4.0, nextStand.getZ() + 1.0);
 		return !Sense.now(mc).in(FallingBlockEntity.class, box, _ -> true).isEmpty();
 	}
 
-	private void tickDigCell(Minecraft mc) {
-		if (sliceIndex >= sliceCells.size()) {
-			int refilled = checkSliceRefill(mc);
-			if (refilled == -2) return;
-			if (refilled >= 0) {
-				if (++sliceRefills > 32) {
-					fail(ErrorCode.PATH_BLOCKED, "falling blocks keep refilling " + Fmt.pos(sliceCells.get(refilled)));
-					return;
-				}
-				sliceIndex = refilled;
-				breakingStarted = false;
-				return;
-			}
-			if (hasFallingInSlice(mc) && ++fallWaitTicks <= 20) return;
-			beginMoveNext();
-			return;
-		}
-		BlockPos bp = sliceCells.get(sliceIndex);
-		BlockState st = mc.level.getBlockState(bp);
-		if (st.isAir() || st.canBeReplaced()) {
-			mc.gameMode.stopDestroyBlock();
-			breakingStarted = false;
-			sliceIndex++;
-			markProgress();
-			return;
-		}
-		if (!Reach.canReach(mc.player, bp)) {
-			fail(ErrorCode.PATH_BLOCKED, "block " + Fmt.pos(bp) + " out of reach from " + Fmt.pos(mc.player.blockPosition()));
-			return;
-		}
-		if (!breakingStarted || st.getBlock() != breakingOriginal) {
-			if (!Creative.isCreative(mc) && !equipToolFor(mc, st)) {
-				fail(ErrorCode.MISSING_TOOL, "no suitable tool left for " + RuleGuard.shortId(st), "craft or equip a pickaxe");
-				return;
-			}
-			breakingOriginal = st.getBlock();
-			breakingFace = Reach.faceToward(mc.player, bp);
-			Moves.lookAt(mc.player, Reach.hit(bp, breakingFace).getLocation());
-			if (!mc.gameMode.startDestroyBlock(bp, breakingFace)) {
-				fail(ErrorCode.RULE_PROTECTED_BLOCK, "could not break " + Fmt.pos(bp) + " (protected or blocked)");
-				return;
-			}
-			breakingStarted = true;
-			breakTicks = 0;
-			BlockState after = mc.level.getBlockState(bp);
-			if (after.isAir() || after.canBeReplaced()) {
-				breakingStarted = false;
-				sliceIndex++;
-				markProgress();
-			}
-			return;
-		}
-		if (++breakTicks > 20 * 25) {
-			fail(ErrorCode.TIMEOUT, "timed out breaking " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
-			return;
-		}
-		Moves.lookAt(mc.player, Reach.hit(bp, breakingFace).getLocation());
-		if (!mc.gameMode.continueDestroyBlock(bp, breakingFace)) {
-			fail(ErrorCode.RULE_PROTECTED_BLOCK, "breaking aborted at " + Fmt.pos(bp));
-			return;
-		}
-		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+	/** 直接走不進去時：交給導航走，到不了再往前頂一下(人還在半空中多等落地)，還是進不去就失敗。 */
+	private Step enterByNav() {
+		return Steps.seq(
+			Steps.within(NAV_ENTER_TICKS, WalkTo.onto(this, nextStand, this::arrived, _ -> Outcome.OK), _ -> Outcome.OK),
+			Steps.within(DIRECT_ENTER_TICKS, new Push(false), _ -> Outcome.OK),
+			Steps.until(mc -> mc.player.onGround(), Steps.within(LANDING_TICKS, new Push(false), _ -> Outcome.OK)),
+			Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not step into " + Fmt.pos(nextStand))));
 	}
 
-	private void beginMoveNext() {
-		moveTicks = 0;
-		bariTicks = 0;
-		bariPostTicks = 0;
-		moveFallbackBari = false;
-		phase = Phase.MOVE_NEXT;
-	}
+	/** 面向下一格的中心往前走，{@code jump} 時遇到要上的階梯就跳。自己不會結束，由外面的條件與期限收尾。 */
+	private final class Push implements Step {
+		private final boolean jump;
 
-	private void tickMoveNext(Minecraft mc) {
-		Vec3 center = Vec3.atBottomCenterOf(nextStand);
-		if (TunnelPlanner.arrivedAtStep(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-			nextStand.getX(), nextStand.getY(), nextStand.getZ())) {
-			if (moveFallbackBari) agent.nav.stop();
-			anchor = nextStand;
-			dugSteps++;
-			stepsSinceTorch++;
-			markProgress();
-			int light = mc.level.getBrightness(LightLayer.BLOCK, anchor);
-			if (TunnelPlanner.shouldPlaceTorch(torchEvery, stepsSinceTorch, light)) {
-				phase = Phase.PLACE_TORCH;
-			} else {
-				phase = Phase.PLAN_STEP;
-			}
-			return;
+		Push(boolean jump) {
+			this.jump = jump;
 		}
-		if (!moveFallbackBari) {
-			int refilled = checkSliceRefill(mc);
-			if (refilled == -2) return;
-			if (refilled >= 0 && ++sliceRefills <= 32) {
-				sliceIndex = refilled;
-				breakingStarted = false;
-				phase = Phase.DIG_CELL;
-				return;
-			}
-			moveTicks++;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			Vec3 center = Vec3.atBottomCenterOf(nextStand);
 			Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
-			boolean needJump = mode == Mode.STAIRS_UP && nextStand.getY() > TunnelPlanner.standY(mc.player.getY());
-			if (moveTicks > 40) {
-				moveFallbackBari = true;
-				bariTicks = 0;
-				bariPostTicks = 0;
-				path(Goals.at(nextStand));
-			} else {
-				agent.body.press(Body.Key.FORWARD);
-				agent.body.press(Body.Key.JUMP, needJump && mc.player.onGround());
-			}
-		} else if (agent.nav.busy()) {
-			if (++bariTicks > 120) agent.nav.stop();
-		} else {
-			bariPostTicks++;
-			if (bariPostTicks <= 40 || (!mc.player.onGround() && bariPostTicks <= 60)) {
-				Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
-				agent.body.press(Body.Key.FORWARD);
-			} else {
-				fail(ErrorCode.PATH_BLOCKED, "could not step into " + Fmt.pos(nextStand));
-			}
-		}
-	}
-
-	private void tickPlaceTorch(Minecraft mc) {
-		if (placingTorch != null) {
-			Outcome o = placingTorch.tick(mc);
-			if (o.pending()) return;
-			placingTorch = null;
-			if (o.kind() == Outcome.Kind.UNMET) {
-				missTorch();
-				fail(o.hint("craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)"));
-				return;
-			}
-			if (o.ok()) {
-				torchesPlaced++;
-				stepsSinceTorch = 0;
-				phase = Phase.PLAN_STEP;
-			} else {
-				missTorch();
-			}
-			if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
-				afterReturn = Phase.PLAN_STEP;
-				moveTicks = 0;
-				phase = Phase.RETURN_ANCHOR;
-				path(Goals.at(anchor));
-			}
-			return;
+			agent.body.press(Body.Key.FORWARD);
+			boolean climbing = mode == Mode.STAIRS_UP && nextStand.getY() > TunnelPlanner.standY(mc.player.getY());
+			agent.body.press(Body.Key.JUMP, jump && climbing && mc.player.onGround());
+			return Outcome.PENDING;
 		}
 
-		BlockState cur = mc.level.getBlockState(anchor);
-		if (cur.is(Blocks.TORCH) || cur.is(Blocks.WALL_TORCH)) {
-			stepsSinceTorch = 0;
-			phase = Phase.PLAN_STEP;
-			return;
+		@Override
+		public boolean moving() {
+			return true;
 		}
-		BlockPos floor = anchor.below();
-		if ((!cur.isAir() && !cur.canBeReplaced()) || !mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
-			|| !agent.guard.canPlaceInto(mc.level, anchor).allowed()) {
-			missTorch();
-			return;
-		}
-		placingTorch = new PlaceBlock(agent.guard, agent.tracker, agent.hands, anchor, s -> s.is(Items.TORCH)).offhandToo()
-			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor),
-				"could not place a torch at " + Fmt.pos(anchor));
-		tickPlaceTorch(mc);
-	}
-
-	private void missTorch() {
-		missedTorches.add(anchor);
-		phase = Phase.PLAN_STEP;
 	}
 
 	private boolean hasMiningTool(Minecraft mc, BlockState st) {
 		if (!toolMatcher.isAny()) return Inv.findBestMiningTool(mc.player, st, toolMatcher, true) >= 0;
 		if (!st.requiresCorrectToolForDrops()) return true;
 		return Inv.findBestMiningTool(mc.player, st, ItemMatcher.ANY, true) >= 0;
-	}
-
-	private boolean equipToolFor(Minecraft mc, BlockState st) {
-		if (!toolMatcher.isAny()) {
-			int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);
-			if (idx < 0) return false;
-			return agent.hands.holdSlot(mc, idx) && Inv.canMineWithTool(mc.player.getMainHandItem(), st, toolMatcher);
-		}
-		BreakBlock.equipBestTool(agent.hands, mc, st);
-		return !st.requiresCorrectToolForDrops() || mc.player.getMainHandItem().isCorrectToolForDrops(st);
 	}
 
 	private void recordIfOre(BlockPos pos, BlockState st) {
@@ -546,15 +446,6 @@ public final class DigTunnelTask extends Task {
 		return String.join(";", parts);
 	}
 
-	private String finishNote(String stopped, String extraRaw) {
-		Kv kv = Kv.of().put("stopped", stopped);
-		if (extraRaw != null && !extraRaw.isEmpty()) kv.raw(extraRaw);
-		if (torchEvery == 0 && dugSteps > 0 && startPos != null && anchor != null) {
-			kv.put("unlit", Fmt.pos(startPos) + ".." + Fmt.pos(anchor));
-		}
-		return kv.toString();
-	}
-
 	private static BlockPos toBlockPos(TunnelPlanner.Pos p) {
 		return new BlockPos(p.x(), p.y(), p.z());
 	}
@@ -565,26 +456,5 @@ public final class DigTunnelTask extends Task {
 
 	private static boolean isWater(BlockState st) {
 		return st.getFluidState().is(Fluids.WATER) || st.getFluidState().is(Fluids.FLOWING_WATER);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-		agent.nav.stop();
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		breakingStarted = false;
-		if (phase == Phase.PLACE_TORCH && placingTorch != null) return;
-		Phase next = phase == Phase.PLACE_TORCH ? Phase.PLACE_TORCH : Phase.PLAN_STEP;
-		if (anchor != null && standPos(mc.player).distManhattan(anchor) > 1) {
-			afterReturn = next;
-			moveTicks = 0;
-			phase = Phase.RETURN_ANCHOR;
-			path(Goals.at(anchor));
-		} else {
-			phase = next;
-		}
 	}
 }
