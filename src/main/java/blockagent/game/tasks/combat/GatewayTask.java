@@ -131,6 +131,13 @@ public final class GatewayTask extends Task {
 		return true;
 	}
 
+	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Bari#TALL_CLIMB_BLOCKS})。 */
+	@Override
+	public boolean cheapScaffold() {
+		Spot chosen = spot;
+		return chosen != null && chosen.pillar() >= Bari.TALL_CLIMB_BLOCKS;
+	}
+
 	// ---- 找門、事前檢查 ----
 
 	/** center 周圍 radius 格內的折躍門(看方塊實體，不掃整塊空間)，近的在前。 */
@@ -296,6 +303,7 @@ public final class GatewayTask extends Task {
 			} else {
 				idleTicks = 0;
 				resetApproach();
+				Bari.applySettings();
 				path(new GoalBlock(s.feet()));
 				enter(Phase.WALK);
 			}

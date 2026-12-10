@@ -29,6 +29,14 @@ public final class Bari {
 	 */
 	public static final double BLOCK_PLACEMENT_PENALTY = 68.0d;
 
+	/**
+	 * 往上墊這麼多格以上才算高處：{@link #BLOCK_PLACEMENT_PENALTY} 下每墊一格約 74 tick，
+	 * Baritone 的啟發值每往上一格只估約 2.5 tick(javap baritone {@code GoalYLevel.calculate}：{@code JUMP_ONE_BLOCK_COST})，
+	 * 差額要靠展開周圍的平地補足。4 格(翻牆)以內多展開的範圍 2 秒內算得完；
+	 * 再高就得把方圓上百格都展開，搜尋必定逾時而回報無路。確定要墊這麼高的任務用 {@code Task.cheapScaffold} 改回預設成本。
+	 */
+	public static final int TALL_CLIMB_BLOCKS = 5;
+
 	private Bari() {
 	}
 

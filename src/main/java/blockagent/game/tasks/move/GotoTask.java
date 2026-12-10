@@ -125,20 +125,12 @@ public final class GotoTask extends Task {
 		this.targetZ = targetZ;
 	}
 
-	/**
-	 * 往上墊這麼多格以上才算高處：{@link Bari#BLOCK_PLACEMENT_PENALTY} 下每墊一格約 74 tick，
-	 * Baritone 的啟發值每往上一格只估約 2.5 tick(javap baritone {@code GoalYLevel.calculate}：{@code JUMP_ONE_BLOCK_COST})，
-	 * 差額要靠展開周圍的平地補足。4 格(翻牆)以內多展開的範圍 2 秒內算得完；
-	 * 再高就得把方圓上百格都展開，搜尋必定逾時而回報無路。
-	 */
-	static final int TALL_CLIMB_BLOCKS = 5;
-
-	/** 目標在頭頂上方的高處：要往上 {@link #TALL_CLIMB_BLOCKS} 格以上，而且水平距離不超過高度差(主要是往上，不是往遠處)。 */
+	/** 目標在頭頂上方的高處：要往上 {@link Bari#TALL_CLIMB_BLOCKS} 格以上，而且水平距離不超過高度差(主要是往上，不是往遠處)。 */
 	static boolean isTallClimb(int px, int py, int pz, int tx, Integer ty, int tz) {
 		if (ty == null) return false;
 		int up = ty - py;
 		double dx = (double) px - tx, dz = (double) pz - tz;
-		return up >= TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
+		return up >= Bari.TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
 	}
 
 	@Override
