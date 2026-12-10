@@ -127,6 +127,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("fish_reachable_shore", this::fishReachableShore);
 			arena.test("tunnel_missed_torch", this::tunnelMissedTorch);
 			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
+			arena.test("dig_tunnel_refill_and_takeover", this::digTunnelRefillAndTakeover);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
@@ -1873,6 +1874,39 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
 		System.out.println("[ok] dig_tunnel 水平礦道與遇礦/岩漿/保護方塊停下");
+	}
+
+	/**
+	 * dig_tunnel 遇到礫石回填會再挖；挖到一半被接手、人被帶回起點，交還後走回隧道位置接著挖完。
+	 * 簡化：石頭山體用指令堆出，礫石是疊在第 2 格頭頂上方的 3 格；接手用暫停任務、傳送回起點來模擬。
+	 */
+	private void digTunnelRefillAndTakeover(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.give("minecraft:diamond_pickaxe", 1);
+		BlockPos base = c.offset(0, 4, -10);
+		BlockPos gravelCell = base.offset(2, 0, 0);
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(8, 6, 2)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(base) + " " + TestKit.pos(base.above()) + " minecraft:air");
+		k.cmd("fill " + TestKit.pos(gravelCell.above(2)) + " " + TestKit.pos(gravelCell.above(4)) + " minecraft:gravel");
+		k.cmd("tp @p " + TestKit.pos(base));
+		k.ctx.waitTicks(6);
+		k.agent().events.drainAll();
+
+		var dig = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 5, "torch_every", 0, "wait_sec", 0));
+		check(dig.ok(), "dig_tunnel 沒能開始：" + dig.text());
+		check(k.waitUntil(400, mc -> mc.player.getX() > base.getX() + 3 && k.agent().tasks.suspend()), "應該在挖過礫石那一格之後被接手");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(gravelCell).isAir() && s.overworld().getBlockState(gravelCell.above()).isAir()),
+			"掉下來的礫石應該都挖掉了才往前走");
+		k.cmd("tp @p " + TestKit.pos(base));
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String result = k.eventsUntil("task_", 30);
+		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(8, 6, 2)) + " minecraft:air");
+		check(result.contains("task_done: task=dig_tunnel") && result.contains("dug=5/5"), "交還後應該走回隧道位置挖完 5 格：" + result);
+		check(Math.abs(endX - (base.getX() + 5.5)) < 0.5, "挖完應該站在第 5 格：x=" + fmtD(endX));
+		System.out.println("[ok] dig_tunnel 礫石回填會再挖，被接手帶走後走回來接著挖完");
 	}
 
 	/**
