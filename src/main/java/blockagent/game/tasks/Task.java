@@ -249,6 +249,14 @@ public abstract class Task {
 		return false;
 	}
 
+	/**
+	 * 尋路放方塊的成本是否改用 Baritone 的預設值(比 {@code Bari.BLOCK_PLACEMENT_PENALTY} 低)。
+	 * 平常調高是為了有路就走路、不亂墊；任務已經確定只能靠墊高才到得了時才回傳 true。
+	 */
+	public boolean cheapScaffold() {
+		return false;
+	}
+
 	/** 該格是否為本任務正式建造計畫的一部分(用於區分正式建築與尋路墊腳，client thread)。 */
 	public boolean isPlannedCell(BlockPos pos) {
 		return false;

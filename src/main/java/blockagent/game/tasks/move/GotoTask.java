@@ -109,6 +109,8 @@ public final class GotoTask extends Task {
 	private Set<BlockPos> routeBurnEdges = Set.of();
 	private long nextBurnCheck;
 	private long nextLandingTry;
+	/** 往正上方的高處墊不上去時改用 Baritone 預設的放方塊成本再算一次(見 {@link #isTallClimb})。 */
+	private boolean cheapScaffold;
 
 	public GotoTask(Agent agent, String name, Goal goal, String where, BlockPos target) {
 		this(agent, name, goal, where, target.getX(), target.getY(), target.getZ());
@@ -121,6 +123,38 @@ public final class GotoTask extends Task {
 		this.targetX = targetX;
 		this.targetY = targetY;
 		this.targetZ = targetZ;
+	}
+
+	/**
+	 * 往上墊這麼多格以上才算高處：{@link Bari#BLOCK_PLACEMENT_PENALTY} 下每墊一格約 74 tick，
+	 * Baritone 的啟發值每往上一格只估約 2.5 tick(javap baritone {@code GoalYLevel.calculate}：{@code JUMP_ONE_BLOCK_COST})，
+	 * 差額要靠展開周圍的平地補足。4 格(翻牆)以內多展開的範圍 2 秒內算得完；
+	 * 再高就得把方圓上百格都展開，搜尋必定逾時而回報無路。
+	 */
+	static final int TALL_CLIMB_BLOCKS = 5;
+
+	/** 目標在頭頂上方的高處：要往上 {@link #TALL_CLIMB_BLOCKS} 格以上，而且水平距離不超過高度差(主要是往上，不是往遠處)。 */
+	static boolean isTallClimb(int px, int py, int pz, int tx, Integer ty, int tz) {
+		if (ty == null) return false;
+		int up = ty - py;
+		double dx = (double) px - tx, dz = (double) pz - tz;
+		return up >= TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
+	}
+
+	@Override
+	public boolean cheapScaffold() {
+		return cheapScaffold;
+	}
+
+	private boolean retryTallClimb(Minecraft mc) {
+		BlockPos at = mc.player.blockPosition();
+		if (cheapScaffold || !isTallClimb(at.getX(), at.getY(), at.getZ(), targetX, targetY, targetZ)) return false;
+		cheapScaffold = true;
+		Bari.applySettings();
+		idleTicks = 0;
+		restartPath();
+		agent.log.log(ActionLog.Source.ai, "goto_replan", "tall climb from=" + at.toShortString());
+		return true;
 	}
 
 	/** 玩家到目標的直線格數(省略 y 時只算水平距離)。 */
@@ -223,7 +257,7 @@ public final class GotoTask extends Task {
 			if (++idleTicks > StuckPolicy.IDLE_CONFIRM_TICKS && !startShoreExit(mc)) {
 				if (ShoreExit.inWater(mc)) {
 					fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT);
-				} else {
+				} else if (!retryTallClimb(mc)) {
 					fail(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)");
 				}
 			}

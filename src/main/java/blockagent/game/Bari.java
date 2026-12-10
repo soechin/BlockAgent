@@ -54,7 +54,7 @@ public final class Bari {
 		s.allowSprint.reset();
 		s.maxFallHeightNoWater.reset();
 		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
-		s.blockPlacementPenalty.value = BLOCK_PLACEMENT_PENALTY;
+		s.blockPlacementPenalty.value = placementPenalty(s, runningTask());
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
@@ -114,6 +114,10 @@ public final class Bari {
 		return agent == null ? null : agent.tasks.runningTask();
 	}
 
+	private static double placementPenalty(Settings s, blockagent.game.tasks.Task task) {
+		return task != null && task.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
+	}
+
 	private static boolean avoidPortal(blockagent.game.tasks.Task task) {
 		return task == null || !task.crossesDimensions();
 	}
@@ -125,7 +129,7 @@ public final class Bari {
 		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
 			|| s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
 			|| s.blockBreakAdditionalPenalty.value != BLOCK_BREAK_ADDITIONAL_PENALTY
-			|| s.blockPlacementPenalty.value != BLOCK_PLACEMENT_PENALTY
+			|| s.blockPlacementPenalty.value != placementPenalty(s, runningTask())
 			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) != avoidPortal(runningTask())
 			|| s.chatDebug.value || s.desktopNotifications.value || s.useSwordToMine.value) {
 			applySettings();
