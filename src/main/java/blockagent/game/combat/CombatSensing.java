@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.HazardScan;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.world.Hazards;
@@ -32,7 +33,6 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -326,15 +326,11 @@ final class CombatSensing {
 		for (int x = minX; x <= maxX; x++) {
 			for (int y = minY; y <= maxY; y++) {
 				for (int z = minZ; z <= maxZ; z++) {
-					if (isFire(level, new BlockPos(x, y, z))) return true;
+					if (HazardScan.isFire(level, new BlockPos(x, y, z))) return true;
 				}
 			}
 		}
 		return false;
-	}
-
-	static boolean isFire(Level level, BlockPos pos) {
-		return level.getBlockState(pos).getBlock() instanceof BaseFireBlock;
 	}
 
 	static byte evokerSpell(Evoker evoker) {

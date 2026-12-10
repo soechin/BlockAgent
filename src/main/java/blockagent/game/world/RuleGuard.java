@@ -418,7 +418,7 @@ public final class RuleGuard {
 		}
 		if (hit.entity() instanceof EndCrystal crystal) return canShootCrystal(p, crystal);
 		if (hit.block() == null) return Verdict.ALLOW;
-		return canProjectileHit(p.level(), hit.block(), weapon.getItem() instanceof net.minecraft.world.item.TridentItem, hasFlame(weapon));
+		return canProjectileHit(p.level(), hit.block(), RangedItems.isTrident(weapon), hasFlame(weapon));
 	}
 
 	/** 26.3 ThrownSplashPotion 的半徑為 4；滯留雲初始半徑 3，多留 1 格。 */

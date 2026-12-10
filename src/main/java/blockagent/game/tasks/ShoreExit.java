@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.scan.HazardScan;
 import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
 import net.minecraft.client.Minecraft;
@@ -181,7 +182,7 @@ public final class ShoreExit {
 			|| !world.getBlockState(feet.above()).isAir()) return false;
 		BlockPos below = feet.below();
 		var floor = world.getBlockState(below);
-		return floor.getFluidState().isEmpty() && !floor.is(Blocks.MAGMA_BLOCK)
+		return floor.getFluidState().isEmpty() && !HazardScan.hurtsToStandOn(floor)
 			&& floor.isFaceSturdy(world, below, Direction.UP);
 	}
 

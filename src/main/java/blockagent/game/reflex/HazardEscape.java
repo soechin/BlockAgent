@@ -107,10 +107,6 @@ final class HazardEscape {
 		lavaQuietUntil = Long.MIN_VALUE;
 	}
 
-	static boolean isFire(BlockState st) {
-		return st.is(Blocks.FIRE) || st.is(Blocks.SOUL_FIRE);
-	}
-
 	/** 腳那格碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角)。 */
 	static boolean burnTouches(Minecraft mc) {
 		return HazardScan.burnTouches(mc.level, mc.player.blockPosition());
@@ -130,7 +126,7 @@ final class HazardEscape {
 		LocalPlayer p = mc.player;
 		if (!p.isOnFire() || p.isInWater() || p.isInLava() || p.hasEffect(MobEffects.FIRE_RESISTANCE)) return null;
 		BlockPos feet = p.blockPosition();
-		boolean inFire = isFire(mc.level.getBlockState(feet)) || isFire(mc.level.getBlockState(feet.below()));
+		boolean inFire = HazardScan.isFire(mc.level, feet) || HazardScan.isFire(mc.level, feet.below());
 		if (inFire && !HazardScan.allTouchingFiresExtinguishable(mc, agent)) return "on_fire in_fire";
 		if (Reflexes.waterWorks(mc) && !Moves.scan(mc, List.of(Blocks.WATER), 8, 1, null).isEmpty()) return "on_fire water_near";
 		return null;

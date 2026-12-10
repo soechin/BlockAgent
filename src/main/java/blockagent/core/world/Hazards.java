@@ -255,6 +255,8 @@ public final class Hazards {
 	public static final Set<String> HURT_INSIDE = Set.of("sweet_berry_bush", "wither_rose", "campfire", "soul_campfire", "powder_snow");
 	/** 踩在上面會受傷：岩漿塊扣 1(MagmaBlock.stepOn；蹲著走不會)。 */
 	public static final Set<String> HURT_ON = Set.of("magma_block");
+	/** 走進去會被纏住、幾乎動不了：蜘蛛網(javap 26.3 WebBlock.entityInside → makeStuckInBlock，水平速度 ×0.25、垂直 ×0.05)。 */
+	public static final Set<String> STUCK_INSIDE = Set.of("cobweb");
 	/** 撞到側面會受傷：仙人掌 1(CactusBlock.entityInside)。站在旁邊那格中間碰不到，被擊退或走偏就會撞上，所以旁邊 4 格也算碰到。 */
 	public static final String CACTUS = "cactus";
 

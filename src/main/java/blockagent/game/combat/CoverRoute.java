@@ -9,7 +9,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -158,7 +157,7 @@ public final class CoverRoute {
 	private static boolean passable(Level level, BlockPos pos) {
 		var state = level.getBlockState(pos);
 		return state.getFluidState().isEmpty() && state.getCollisionShape(level, pos).isEmpty()
-			&& !state.is(Blocks.COBWEB) && !HazardScan.burns(state);
+			&& !HazardScan.snares(state) && !HazardScan.burns(state);
 	}
 
 	/** 掩體不選碰到岩漿或火的格子(§4.2：在裡面或相鄰 1 格)。 */

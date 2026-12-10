@@ -375,7 +375,7 @@ final class CombatEvasion {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		BlockPos feet = p.blockPosition();
-		boolean inFire = CombatSensing.touchingFireBlock(level, p.getBoundingBox()) || CombatSensing.isFire(level, feet.below());
+		boolean inFire = CombatSensing.touchingFireBlock(level, p.getBoundingBox()) || HazardScan.isFire(level, feet.below());
 		boolean imminent = guardActive && owner.guard().arrowImminent();
 		if (inFire) {
 			if (!imminent) {
@@ -431,7 +431,7 @@ final class CombatEvasion {
 		double bestScore = -Double.MAX_VALUE;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
 			BlockPos c = feet.relative(dir);
-			if (CombatSensing.isFire(level, c) || !HazardScan.standable(level, c) || HazardScan.isLava(level.getBlockState(c.below()))) continue;
+			if (HazardScan.isFire(level, c) || !HazardScan.standable(level, c) || HazardScan.isLava(level.getBlockState(c.below()))) continue;
 			double score = Vec3.atCenterOf(c).distanceToSqr(owner.target().position());
 			if (score > bestScore) {
 				bestScore = score;

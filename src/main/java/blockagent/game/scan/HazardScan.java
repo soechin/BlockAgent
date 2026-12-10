@@ -163,6 +163,20 @@ public final class HazardScan {
 		return s.getBlock() instanceof BaseFireBlock;
 	}
 
+	public static boolean isFire(Level level, BlockPos pos) {
+		return isFire(level.getBlockState(pos));
+	}
+
+	/** 走進去會被纏住、幾乎動不了的方塊({@link Hazards#STUCK_INSIDE})。 */
+	public static boolean snares(BlockState s) {
+		return Hazards.STUCK_INSIDE.contains(BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath());
+	}
+
+	/** 踩在上面會受傷的方塊({@link Hazards#HURT_ON})。 */
+	public static boolean hurtsToStandOn(BlockState s) {
+		return Hazards.HURT_ON.contains(BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath());
+	}
+
 	/** 岩漿或火(含靈魂火)。 */
 	public static boolean burns(BlockState s) {
 		return isLava(s) || isFire(s);

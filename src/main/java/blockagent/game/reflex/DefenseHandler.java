@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.HazardScan;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalNear;
 import blockagent.core.combat.CombatPolicy;
@@ -291,7 +292,7 @@ final class DefenseHandler {
 				continue;
 			}
 			if (item.isInLava() || mc.level.getFluidState(item.blockPosition()).is(FluidTags.LAVA)
-				|| HazardEscape.isFire(mc.level.getBlockState(item.blockPosition()))) continue;
+				|| HazardScan.isFire(mc.level, item.blockPosition())) continue;
 			if (Math.abs(item.getY() - p.getY()) > CombatPolicy.DEFENSE_LOOT_MAX_DY) continue;
 			if (!Inv.canFit(p, item.getItem())) continue;
 			double sq = item.distanceToSqr(p);

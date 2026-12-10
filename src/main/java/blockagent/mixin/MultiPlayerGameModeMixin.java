@@ -197,7 +197,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (model != null) {
 			RuleGuard.Verdict v = a.guard.canShoot(player, model, stack);
 			if (!v.allowed()) {
-				a.guard.reportBlocked(stack.getItem() instanceof net.minecraft.world.item.CrossbowItem ? "crossbow" : "throw", v);
+				a.guard.reportBlocked(blockagent.game.scan.RangedItems.isCrossbow(stack) ? "crossbow" : "throw", v);
 				cir.setReturnValue(InteractionResult.FAIL);
 			}
 			return;
@@ -240,7 +240,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (model == null || model.speed() < 0.3) return;
 		RuleGuard.Verdict v = a.guard.canShoot(player, model, player.getUseItem());
 		if (v.allowed()) return;
-		a.guard.reportBlocked(player.getUseItem().getItem() instanceof net.minecraft.world.item.TridentItem ? "trident" : "bow", v);
+		a.guard.reportBlocked(blockagent.game.scan.RangedItems.isTrident(player.getUseItem()) ? "trident" : "bow", v);
 		// 收弓不射：主手換格讓伺服器停止拉弓，客戶端也停下，免得原版下一 tick 又來放開(H8)
 		blockagent.game.UseKey.cancelUse(mc);
 		ci.cancel();

@@ -30,6 +30,18 @@ class LegacyPrimitivesTest {
 	/** 世界快照要照原版的規則另外處理龍的部位，不算種類特判。 */
 	private static final List<String> MOB_CHECK_EXEMPT = List.of("game/scan/WorldSnapshot.java");
 
+	/**
+	 * 方塊與物品的種類判斷可以留著的地方：傳送門的結構集中在 {@code Portals}，哪些方塊與物品不能碰的規矩集中在 {@code RuleGuard}。
+	 */
+	private static final String[] KIND_CHECK_EXEMPT = {"game/world/Portals.java", "game/world/RuleGuard.java"};
+
+	/**
+	 * 用物品類別判斷種類({@code instanceof BowItem} 這類)。{@code BlockItem}、{@code BucketItem} 這兩族問的是「放不放得下去」，
+	 * 不是哪一種物品，不算。
+	 */
+	private static final String ITEM_CLASS_CHECK =
+		"instanceof (?:net\\.minecraft\\.world\\.item\\.)?(?!\\w*(?:Block|Bucket)Item\\b)[A-Z]\\w*Item\\b";
+
 	private static final List<Primitive> PRIMITIVES = List.of(
 		new Primitive("自行掃實體", "\\.getEntities\\(|\\.getEntitiesOfClass\\(|\\.entitiesForRendering\\(",
 			"game/scan/Sense.java", "game/scan/WorldSnapshot.java"),
@@ -42,8 +54,8 @@ class LegacyPrimitivesTest {
 			"^\\s*(?:private|protected) (?:volatile )?(?:int|long) \\w*(?:Tick|Ticks|Until|Deadline|Wait|Timer|Cooldown|Since|Tries|Attempts|Retries)\\w*(?: = [^;]+)?;"),
 		new Primitive("階段列舉", "\\benum \\w*(?:Stage|Phase)\\b"),
 		new Primitive("任務的暫停與收尾覆寫", "\\bvoid (?:onShiftTimers|onResume|onStop)\\("),
-		new Primitive("方塊種類特判", "\\.is\\(Blocks\\.|[=!]= Blocks\\."),
-		new Primitive("物品種類特判", "\\.is\\(Items\\.|[=!]= Items\\."),
+		new Primitive("方塊種類特判", "\\.is\\(Blocks\\.|[=!]= Blocks\\.", KIND_CHECK_EXEMPT),
+		new Primitive("物品種類特判", "\\.is\\(Items\\.|[=!]= Items\\.|" + ITEM_CLASS_CHECK, KIND_CHECK_EXEMPT),
 		new Primitive("直接停尋路", "Bari\\.stopAll\\("),
 		new Primitive("直接問尋路狀態", "Bari\\.busy\\("),
 		new Primitive("引用 Baritone", "\\bbaritone\\.[a-z]", "game/nav/baritone/", "mixin/"),
