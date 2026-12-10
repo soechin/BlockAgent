@@ -19,6 +19,43 @@ public final class Ballistics {
 	public static final double FULL_BOW_SPEED = 3.0;
 	/** 最多模擬幾 tick(藥水初速 0.5，飛 30 格要一百多 tick)。 */
 	static final int MAX_TICKS = 300;
+	/**
+	 * 被打回去的火球(26.3 javap)：初速是打的人的視線方向、大小 1({@code ProjectileDeflection.AIM_DEFLECT})；
+	 * 之後每 tick 先移動、再把速度改成 (速度 + 0.1) × 0.95({@code AbstractHurtingProjectile.onDeflection} 把
+	 * {@code accelerationPower} 設成 0.1；{@code applyInertia}、{@code getInertia} 0.95)。
+	 */
+	static final double DEFLECT_SPEED = 1.0, DEFLECT_ACCEL = 0.1, DEFLECT_INERTIA = 0.95;
+	/** 提前量修正幾次：每次用上一次的預測位置重估飛行時間，目標比火球慢時誤差每次縮小，3 次後小於半格。 */
+	private static final int LEAD_ROUNDS = 3;
+
+	/** 被打回去的火球飛 {@code distance} 格要幾 tick。 */
+	public static int deflectedFlightTicks(double distance) {
+		double speed = DEFLECT_SPEED, gone = 0;
+		int ticks = 0;
+		while (gone < distance && ticks < MAX_TICKS) {
+			gone += speed;
+			speed = (speed + DEFLECT_ACCEL) * DEFLECT_INERTIA;
+			ticks++;
+		}
+		return ticks;
+	}
+
+	/**
+	 * 把火球從 {@code from} 打回去時該讓它飛向哪一點：目標現在在 {@code target}、每 tick 移動 {@code velocity}，
+	 * 火球飛到時目標已經離開原地，所以瞄火球到達時目標會在的位置。三個參數與回傳值都是 {x, y, z}。
+	 */
+	public static double[] deflectLead(double[] from, double[] target, double[] velocity) {
+		double[] aim = target.clone();
+		for (int round = 0; round < LEAD_ROUNDS; round++) {
+			int ticks = deflectedFlightTicks(Math.sqrt(sq(aim[0] - from[0]) + sq(aim[1] - from[1]) + sq(aim[2] - from[2])));
+			for (int i = 0; i < 3; i++) aim[i] = target[i] + velocity[i] * ticks;
+		}
+		return aim;
+	}
+
+	private static double sq(double v) {
+		return v * v;
+	}
 	/** 低弧線、高弧線搜尋的視線仰角範圍(度，往上為正)。 */
 	private static final double LOWEST = -80, HIGHEST = 85;
 	/** 落點偏差小於這個就不再修正方向(格)。 */

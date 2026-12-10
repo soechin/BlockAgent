@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -30,6 +31,19 @@ public final class Deflect {
 	static boolean hittable(Entity e) {
 		return e instanceof Projectile && e.isAlive()
 			&& (e.is(EntityTypeTags.REDIRECTABLE_PROJECTILE) || e instanceof ShulkerBullet);
+	}
+
+	/**
+	 * 打回去時視線該對準的點。火球照視線的方向從它自己的位置飛出去(不是從眼睛)，丟的人也在移動(地獄幽靈飄移)，
+	 * 所以方向取「火球 → 火球飛到時丟的人會在的位置」，再換成從眼睛看出去的同方向的點。
+	 */
+	private static Vec3 returnAim(LocalPlayer p, Entity projectile, Entity owner) {
+		Vec3 from = projectile.getBoundingBox().getCenter();
+		Vec3 target = owner.getBoundingBox().getCenter();
+		Vec3 velocity = owner.position().subtract(owner.xo, owner.yo, owner.zo);
+		double[] lead = Ballistics.deflectLead(new double[] {from.x, from.y, from.z}, new double[] {target.x, target.y, target.z},
+			new double[] {velocity.x, velocity.y, velocity.z});
+		return p.getEyePosition().add(lead[0] - from.x, lead[1] - from.y, lead[2] - from.z);
 	}
 
 	/** 攻擊距離內有飛向自己的可打投射物就打它，回傳它的名字(給戰術紀錄)；沒有回傳 null。 */
@@ -64,8 +78,7 @@ public final class Deflect {
 			&& !Inv.selectBestWeapon(mc, stack -> stack.is(ItemTags.AXES))) return null;
 		if (!guard.canAttack(best).allowed()) return null;
 		// 打回去的方向是伺服器收到攻擊時玩家的視角：朝向丟的人，並先把視角送給伺服器
-		Vec3 aim = redirect && owner != null && owner.isAlive() ? owner.getBoundingBox().getCenter() : best.getBoundingBox().getCenter();
-		Moves.lookAt(p, aim);
+		Moves.lookAt(p, redirect && owner != null && owner.isAlive() ? returnAim(p, best, owner) : best.getBoundingBox().getCenter());
 		if (p.isUsingItem()) ShieldGuard.lower(mc);
 		mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
 		mc.gameMode.attack(p, best);

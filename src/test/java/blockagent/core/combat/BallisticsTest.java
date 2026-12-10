@@ -120,4 +120,31 @@ class BallisticsTest {
 		assertNull(Ballistics.aim(Ballistics.THROWN, 0, 0, 0, snowball + 5, 0, 0, Ballistics.Vel.ZERO, false, Ballistics.Water.NONE));
 		assertNotNull(Ballistics.aim(Ballistics.THROWN, 0, 0, 0, snowball - 2, 0, 0, Ballistics.Vel.ZERO, false, Ballistics.Water.NONE));
 	}
+
+	@Test
+	void deflectedFireballSpeedsUpFromOneBlockPerTick() {
+		assertEquals(0, Ballistics.deflectedFlightTicks(0));
+		assertEquals(1, Ballistics.deflectedFlightTicks(1));
+		// 前 3 tick 走 1 + 1.045 + 1.08775 = 3.13 格
+		assertEquals(3, Ballistics.deflectedFlightTicks(3.1));
+		assertEquals(4, Ballistics.deflectedFlightTicks(3.2));
+		// 20 格外的地獄幽靈：比等速 1 格/tick 的 20 tick 快
+		int ticks = Ballistics.deflectedFlightTicks(20);
+		assertTrue(ticks >= 13 && ticks <= 16, "20 格應該飛 13–16 tick：" + ticks);
+	}
+
+	@Test
+	void deflectLeadAimsWhereAMovingTargetWillBe() {
+		double[] from = {0, 0, 0};
+		// 不動的目標瞄原地
+		assertArrayEquals(new double[] {20, 3, 0}, Ballistics.deflectLead(from, new double[] {20, 3, 0}, new double[] {0, 0, 0}), 1e-9);
+		// 橫著飄的目標：瞄的點在前面，而且火球飛到那裡的時間剛好是目標飄到那裡的時間
+		double[] aim = Ballistics.deflectLead(from, new double[] {20, 3, 0}, new double[] {0, 0, 0.3});
+		assertEquals(20, aim[0], 1e-9);
+		assertEquals(3, aim[1], 1e-9);
+		int ticks = Ballistics.deflectedFlightTicks(Math.sqrt(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2]));
+		// 地獄幽靈的碰撞箱 4×4×4：誤差在半格內就打得到
+		assertEquals(0.3 * ticks, aim[2], 0.5);
+		assertTrue(aim[2] > 3, "0.3 格/tick 飄十幾 tick 應該提前 3 格以上：" + aim[2]);
+	}
 }
