@@ -112,6 +112,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("livestock_no_gate", this::livestockNoGate);
 			arena.test("livestock_l_shaped_pen", this::livestockLShapedPen);
 			arena.test("redirect_penned_to_livestock", this::redirectPennedToLivestock);
+			arena.test("shear_collects_wool", this::shearCollectsWool);
+			arena.test("mount_and_dismount_boat", this::mountAndDismountBoat);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("build_wall_refill_hotbar", this::buildWallFromMainInventory);
 			arena.test("build_wall_clears_natural_terrain", this::buildWallClearsNaturalTerrain);
@@ -140,6 +142,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
 			arena.test("build_wall_large", this::buildWallLarge);
+			arena.test("build_resumes_after_takeover", this::buildResumesAfterTakeover);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -1543,6 +1546,64 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh && sh.isSheared()),
 			"羊應剪過毛：" + inside);
 		System.out.println("[ok] 欄外對欄內動物的 hunt、剪毛、餵食改指向 livestock，欄內照常");
+	}
+
+	/**
+	 * 對幾格外的羊用剪刀：走過去剪，把掉在旁邊的羊毛撿起來才算完成。
+	 * 簡化：羊沒有 AI，站著不動；平地、沒有圍欄。
+	 */
+	private void shearCollectsWool(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:shears", 1);
+		int id = k.server.computeOnServer(s -> {
+			var sheep = net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(5, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			sheep.setNoAi(true);
+			return sheep.getId();
+		});
+		k.ctx.waitTicks(10);
+		try {
+			String out = TestKit.untilDone(k, k.ai.call(k.ctx, "use_on_entity", args("target", id, "item", "shears")), 30);
+			int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
+			boolean sheared = k.server.computeOnServer(s -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh && sh.isSheared());
+			check(out.contains("task_done: task=use_on_entity") && sheared, "應該走過去把羊剪了：" + out);
+			check(wool >= 1 && out.contains("inv_change=") && out.contains("_wool"), "剪下的羊毛應該撿起來並回報：wool=" + wool + " " + out);
+			System.out.println("[ok] use_on_entity 走過去剪羊並撿起羊毛");
+		} finally {
+			k.server.runOnServer(s -> {
+				var e = s.overworld().getEntity(id);
+				if (e != null) e.discard();
+			});
+			k.cmd("kill @e[type=item,distance=..16]");
+		}
+	}
+
+	/**
+	 * 坐上幾格外的船再下來。
+	 * 簡化：船放在平地上，沒有水、沒有別的乘客。
+	 */
+	private void mountAndDismountBoat(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		int id = k.server.computeOnServer(s ->
+			net.minecraft.world.entity.EntityTypes.OAK_BOAT.spawn(s.overworld(), c.offset(4, 0, 1), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId());
+		k.ctx.waitTicks(10);
+		try {
+			String off = finishTask(k, 10, k.ai.call(k.ctx, "dismount", args()));
+			check(off.contains("not_riding"), "沒在騎時 dismount 應該照實說：" + off);
+			String on = TestKit.untilDone(k, k.ai.call(k.ctx, "mount", args("target", id)), 30);
+			boolean riding = k.server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getVehicle() != null
+				&& s.getPlayerList().getPlayers().get(0).getVehicle().getId() == id);
+			check(on.contains("task_done: task=mount") && riding, "應該走過去坐上船：riding=" + riding + " " + on);
+			var again = k.ai.call(k.ctx, "mount", args("target", id));
+			check(again.text().contains("already_riding"), "已經坐在上面再 mount 應該直接回報：" + again.text());
+			off = TestKit.untilDone(k, k.ai.call(k.ctx, "dismount", args()), 10);
+			boolean still = k.server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getVehicle() != null);
+			check(off.contains("dismounted=true") && !still, "dismount 應該下船：riding=" + still + " " + off);
+			System.out.println("[ok] mount 走過去坐上船，dismount 下船");
+		} finally {
+			k.cmd("kill @e[type=oak_boat,distance=..16]");
+		}
 	}
 
 	/**
@@ -2957,6 +3018,46 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 驗證 BlueprintPlacer 純方塊單 tick 快速連放在較大面牆(10×3=30 格)上的放置成功率與完成時間。
 	 * 簡化：平地上長 10 格、高 3 格的純石磚牆。
 	 */
+	/** 蓋到一半被反射接手、人被帶到別處：交還後接著把剩下的格子蓋完，已經蓋好的不重蓋。 */
+	private void buildResumesAfterTakeover(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.cmd("item replace entity @p hotbar.0 with minecraft:stone_bricks 32");
+		k.ctx.waitTicks(4);
+		k.agent().events.drainAll();
+		BlockPos from = c.north(3).west(3), to = c.north(3).east(2);
+		java.util.function.Supplier<Integer> placedOnServer = () -> k.server.computeOnServer(sv -> {
+			int n = 0;
+			for (BlockPos p : BlockPos.betweenClosed(from, to.above())) {
+				if (sv.overworld().getBlockState(p).is(Blocks.STONE_BRICKS)) n++;
+			}
+			return n;
+		});
+		try {
+			var build = k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to),
+				"height", 2, "material", "stone_bricks", "wait_sec", 0));
+			check(build.ok(), "build_wall 沒能開始：" + build.text());
+			int before = 0;
+			for (int i = 0; i < 200 && before < 3; i++) {
+				before = placedOnServer.get();
+				if (before < 3) k.ctx.waitTick();
+			}
+			boolean taken = k.ctx.computeOnClient(mc -> k.agent().tasks.suspend());
+			check(before >= 3 && before < 12 && taken, "應該在蓋到一半時被接手：placed=" + before + " suspended=" + taken);
+			k.cmd("tp @p " + TestKit.pos(c.south(3)));
+			k.ctx.waitTicks(10);
+			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+			String result = k.eventsUntil("task_", 60);
+			int placed = placedOnServer.get();
+			int left = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.STONE_BRICKS));
+			check(result.contains("task_done: task=build_wall") && placed == 12, "交還後應該接著蓋完 12 格：placed=" + placed + " " + result);
+			check(left == 20, "每格只用一塊建材：stone_bricks=" + left);
+			System.out.println("[ok] build_wall 蓋到一半被接手帶走，交還後接著蓋完");
+		} finally {
+			k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to.above()) + " minecraft:air");
+		}
+	}
+
 	private void buildWallLarge(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
