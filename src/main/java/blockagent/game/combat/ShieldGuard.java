@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.UseKey;
@@ -18,7 +19,6 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
-import net.minecraft.world.item.BowItem;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -116,7 +116,7 @@ public final class ShieldGuard {
 			double d = e.distanceTo(p);
 			if (d > DRAW_RANGE || le.getTicksUsingItem() < DRAW_TICKS || !p.hasLineOfSight(e)) continue;
 			holdUntil = Math.max(holdUntil, now + CombatPolicy.shieldHoldTicks(d));
-			boolean bow = le.getUseItem().getItem() instanceof BowItem;
+			boolean bow = RangedItems.isBow(le.getUseItem());
 			if (!bow) onlyArrows = false;
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
 			int drawEta = Math.max(0, 20 - le.getTicksUsingItem());

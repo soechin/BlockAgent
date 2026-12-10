@@ -27,10 +27,7 @@ import net.minecraft.world.entity.monster.creaking.Creaking;
 import net.minecraft.world.entity.monster.illager.SpellcasterIllager;
 import net.minecraft.world.entity.npc.villager.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.BowItem;
-import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.TridentItem;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -110,8 +107,8 @@ public final class Threats {
 		if (facts.innateRanged()) return true;
 		if (e instanceof Mob m) {
 			ItemStack hand = m.getMainHandItem();
-			if (hand.getItem() instanceof BowItem || hand.getItem() instanceof CrossbowItem) return true;
-			return facts.throwsTrident() && hand.getItem() instanceof TridentItem;
+			if (RangedItems.isBow(hand) || RangedItems.isCrossbow(hand)) return true;
+			return facts.throwsTrident() && RangedItems.isTrident(hand);
 		}
 		return false;
 	}

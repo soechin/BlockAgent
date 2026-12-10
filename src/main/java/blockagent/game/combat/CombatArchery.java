@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
@@ -100,7 +101,7 @@ final class CombatArchery {
 	}
 
 	static boolean drawingBow(LocalPlayer p) {
-		return p.isUsingItem() && Bow.isBow(p.getUseItem());
+		return p.isUsingItem() && RangedItems.isBow(p.getUseItem());
 	}
 
 	boolean hasBowDraw(LocalPlayer player) {
@@ -205,7 +206,7 @@ final class CombatArchery {
 				p.getInventory().setSelectedSlot((firedCrossbowSlot + 1) % 9);
 			}
 			if (!Inv.selectSlotInHand(mc, crossbowSlot)) return false;
-		} else if (!Inv.selectInHand(mc, Bow::isBow)) {
+		} else if (!Inv.selectInHand(mc, RangedItems::isBow)) {
 			return false;
 		}
 		owner.halt();

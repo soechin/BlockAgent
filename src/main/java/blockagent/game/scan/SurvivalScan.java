@@ -24,7 +24,6 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.cubemob.AbstractCubeMob;
 import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
@@ -128,9 +127,9 @@ public final class SurvivalScan {
 	public static ItemStack bowInHand(Entity e) {
 		if (!(e instanceof LivingEntity le)) return ItemStack.EMPTY;
 		ItemStack main = le.getMainHandItem();
-		if (main.getItem() instanceof BowItem) return main;
+		if (RangedItems.isBow(main)) return main;
 		ItemStack off = le.getOffhandItem();
-		return off.getItem() instanceof BowItem ? off : ItemStack.EMPTY;
+		return RangedItems.isBow(off) ? off : ItemStack.EMPTY;
 	}
 
 	/**

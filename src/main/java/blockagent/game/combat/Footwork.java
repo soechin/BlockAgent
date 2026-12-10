@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
 
 import net.minecraft.client.Minecraft;
@@ -14,7 +15,6 @@ import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile;
-import net.minecraft.world.item.BowItem;
 import net.minecraft.world.level.ClipContext;
 import blockagent.core.world.Hazards;
 import blockagent.game.scan.HazardScan;
@@ -388,7 +388,7 @@ final class Footwork {
 	}
 
 	private static boolean drawingBow(Entity e) {
-		return e instanceof LivingEntity le && e instanceof Enemy && le.isAlive() && le.isUsingItem() && le.getUseItem().getItem() instanceof BowItem;
+		return e instanceof LivingEntity le && e instanceof Enemy && le.isAlive() && le.isUsingItem() && RangedItems.isBow(le.getUseItem());
 	}
 
 	/** 這隻近戰怪最快幾 tick 打得到站在 q 的自己：走到打得到的距離要多久，牠還在冷卻就取冷卻。 */

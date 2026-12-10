@@ -13,6 +13,7 @@
 - **查周圍實體一律經 `Sense`**：每 tick 的決策(反射、任務、戰鬥)用 `Sense.now(mc)`，同一 tick 只掃一次；守門員、Mixin 與不以玩家為中心的查詢用 `Sense.live(...)`。不直接呼叫 `level.getEntities`、`getEntitiesOfClass`、`entitiesForRendering`。
 - **怪的固定特性加在 `MobTable`**：攻擊距離、遠程或近戰、盾擋不擋得住、傷害數值等種類固定的特性，在 `core/entity/MobTable` 加欄位或改那一列(附依據，§9)，由 `game/scan/Threats` 讀出；不在任務、反射或戰鬥裡用 `instanceof` 判斷種類。只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
 - **作物的固定特性加在 `CropTable`**：用什麼種、種在哪、怎麼算成熟、怎麼收、要不要補種，在 `core/world/CropTable` 加一列或改那一列(附依據，§9)，由 `game/scan/Crops` 讀出；不在任務、工具或觀察裡比對作物的方塊或種子種類。
+- **會射或丟的物品查 `RangedItems`**：是不是弓、弩、三叉戟或投擲物，以及出手的彈道，在 `core/combat/RangedTable` 一種一列，由 `game/scan/RangedItems` 讀出；不在任務、反射或戰鬥裡用 `instanceof BowItem` 這類寫法判斷。
 - **Baritone 設定只能由任務宣告**：透過 `Task.adjustBaritone` 宣告(反射只有 `Reflexes.Kind.walksOnly`，`ARCHITECTURE.md` §5)；不直接改 `BaritoneAPI.getSettings()`，也不在建構子(`new XxxTask()`)碰全域設定，因為建構子執行時機早於 `TaskRunner.start()` 取消舊任務。
 
 ---

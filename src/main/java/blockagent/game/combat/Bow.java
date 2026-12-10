@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
@@ -10,8 +11,6 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.BowItem;
-import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 
 /** 弓與弩(docs/SPEC.md S9.1b、S9.1c)：有沒有弓和箭、怎麼瞄準、彈道會不會被擋。 */
@@ -22,10 +21,6 @@ public final class Bow {
 	private Bow() {
 	}
 
-	public static boolean isBow(ItemStack s) {
-		return s.getItem() instanceof BowItem;
-	}
-
 	/** 終界使者會閃箭、旋風人會把箭反彈回來(原版 Breeze.deflection)：都不射。 */
 	public static boolean canShoot(Entity target) {
 		return !(target instanceof Enderman || target instanceof net.minecraft.world.entity.monster.breeze.Breeze);
@@ -34,7 +29,7 @@ public final class Bow {
 	/** 自動射擊只選已裝一支箭的弩，使用同一條投射物路線檢查。 */
 	static boolean loadedArrowCrossbow(ItemStack stack) {
 		var loaded = stack.get(DataComponents.CHARGED_PROJECTILES);
-		return stack.getItem() instanceof CrossbowItem && loaded != null && loaded.size() == 1
+		return RangedItems.isCrossbow(stack) && loaded != null && loaded.size() == 1
 			&& loaded.items().getFirst().item().is(ItemTags.ARROWS);
 	}
 
@@ -45,7 +40,7 @@ public final class Bow {
 	}
 
 	static boolean bowAndAmmo(Player p) {
-		if (Inv.find(p, Bow::isBow) < 0) return false;
+		if (Inv.find(p, RangedItems::isBow) < 0) return false;
 		return p.getAbilities().instabuild || Inv.count(p, s -> s.is(ItemTags.ARROWS)) > 0 || p.getOffhandItem().is(ItemTags.ARROWS);
 	}
 

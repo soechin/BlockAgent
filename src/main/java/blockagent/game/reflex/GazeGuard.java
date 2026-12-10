@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Gaze;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
@@ -9,7 +10,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -74,7 +74,7 @@ public final class GazeGuard {
 		if (!LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(p) || p.isCreative() || p.isSpectator()) return true;
 		if (p.isUsingItem()) {
 			ItemStack use = p.getUseItem();
-			if (use.is(Items.BOW) || use.is(Items.CROSSBOW) || use.is(Items.TRIDENT)) return true;
+			if (RangedItems.isWeapon(use)) return true;
 		}
 		return CrossbowItem.isCharged(p.getMainHandItem()) || CrossbowItem.isCharged(p.getOffhandItem());
 	}

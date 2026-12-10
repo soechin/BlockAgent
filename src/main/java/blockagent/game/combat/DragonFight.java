@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.RangedItems;
 import baritone.api.pathing.goals.GoalBlock;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.combat.DragonPolicy;
@@ -265,8 +266,8 @@ public final class DragonFight {
 			if (drawSlot >= 0 && p.isUsingItem()) Moves.lookAt(p, dragon.head.position());
 			return;
 		}
-		if (drawSlot < 0 || !p.isUsingItem() || !Bow.isBow(p.getUseItem())) {
-			if (!Inv.selectInHand(mc, Bow::isBow)) return;
+		if (drawSlot < 0 || !p.isUsingItem() || !RangedItems.isBow(p.getUseItem())) {
+			if (!Inv.selectInHand(mc, RangedItems::isBow)) return;
 			drawSlot = p.getInventory().getSelectedSlot();
 			UseKey.startUsing(mc, InteractionHand.MAIN_HAND);
 			tactic("dragon_flying");

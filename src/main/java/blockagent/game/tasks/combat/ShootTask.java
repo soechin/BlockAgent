@@ -1,6 +1,8 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.combat.RangedFacts.Kind;
+import blockagent.game.scan.RangedItems;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.Ballistics;
@@ -28,13 +30,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
-import net.minecraft.world.item.EnderpearlItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.ThrowablePotionItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ClipContext;
@@ -71,7 +70,6 @@ public final class ShootTask extends Task {
 	/** 弩上弦前後、發射前視角要穩定幾 tick(原版弩用伺服器上一 tick 的朝向)。 */
 	private static final int CROSSBOW_SETTLE = 2;
 
-	enum Kind {BOW, CROSSBOW, TRIDENT, THROW}
 
 	private enum Phase {SETTLE, DRAW, CHARGE, AIM, TRACK, AFTER}
 
@@ -106,7 +104,7 @@ public final class ShootTask extends Task {
 	public ShootTask(Agent agent, Item item, blockagent.core.items.ItemMatcher matcher, Entity target, BlockPos block, int count) {
 		super(agent, "shoot");
 		this.item = item;
-		this.kind = kindOf(item);
+		this.kind = RangedItems.kind(item);
 		this.matcher = matcher;
 		this.target = target;
 		this.block = block;
@@ -114,26 +112,14 @@ public final class ShootTask extends Task {
 		this.timeoutTicks = 20L * 60;
 	}
 
-	static Kind kindOf(Item item) {
-		if (item instanceof BowItem) return Kind.BOW;
-		if (item instanceof CrossbowItem) return Kind.CROSSBOW;
-		if (item instanceof TridentItem) return Kind.TRIDENT;
-		return Projectiles.isThrowable(item) ? Kind.THROW : null;
-	}
-
 	/** 可以用 shoot 的物品(S4.2n)。 */
 	public static boolean supports(Item item) {
-		return kindOf(item) != null;
+		return RangedItems.of(item) != null;
 	}
 
 	/** 這種物品出手的彈道；弓用滿弓。 */
 	static Ballistics.Model model(Item item) {
-		return switch (kindOf(item)) {
-			case BOW -> Ballistics.ARROW;
-			case CROSSBOW -> Ballistics.CROSSBOW_ARROW;
-			case TRIDENT -> Ballistics.TRIDENT;
-			case THROW -> Projectiles.throwModel(item);
-		};
+		return RangedItems.of(item).model();
 	}
 
 	@Override
@@ -226,7 +212,7 @@ public final class ShootTask extends Task {
 		BlockPos block, int count, Kv out) {
 		LocalPlayer p = mc.player;
 		Kv at = Kv.of().put("item", Inv.id(item)).put("target", target != null ? Fmt.entityId(target) + " " + target.getId() : Fmt.pos(block));
-		Kind kind = kindOf(item);
+		Kind kind = RangedItems.kind(item);
 		if (Inv.countWithOffhand(p, item, matcher) == 0) {
 			return blockagent.mcp.ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", Inv.id(item) + ":1"), "no " + Inv.id(item)
 				+ (matcher.isAny() ? "" : " matching " + matcher), null);
@@ -250,7 +236,7 @@ public final class ShootTask extends Task {
 		if (kind == Kind.TRIDENT && has(stack, Enchantments.RIPTIDE)) {
 			return invalid(ErrorCode.INVALID_ARGUMENT, at, "a riptide trident launches you instead of flying", "use a trident without riptide");
 		}
-		boolean pearl = item instanceof EnderpearlItem;
+		boolean pearl = RangedItems.teleports(item);
 		if (pearl && target != null) return invalid(ErrorCode.INVALID_ARGUMENT, at, "ender pearls aim at a block", "pass the block to land on as x,y,z");
 		if (pearl && count != 1) return invalid(ErrorCode.INVALID_ARGUMENT, at, "throw one ender pearl at a time", "count=1");
 		if (pearl && p.getHealth() <= 6 && !creative) {
@@ -482,7 +468,7 @@ public final class ShootTask extends Task {
 	private void fireThrow(Minecraft mc, LocalPlayer p) {
 		if (!aim(p)) return;
 		if (!beforeFire(mc, p)) return;
-		if (item instanceof EnderpearlItem) pearlFrom = p.position();
+		if (RangedItems.teleports(item)) pearlFrom = p.position();
 		long mark = agent.guard.blockMark();
 		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 		if (blocked(mark)) return;
@@ -595,7 +581,7 @@ public final class ShootTask extends Task {
 			last = b == null ? "miss" : "block:" + Fmt.pos(b);
 			if (b != null && b.equals(block)) hits++;
 		}
-		if (item instanceof ThrowablePotionItem) {
+		if (RangedItems.splashes(item)) {
 			splash = Fmt.pos(BlockPos.containing(flyingLast));
 			Set<String> types = new LinkedHashSet<>();
 			for (LivingEntity e : Sense.now(mc).in(LivingEntity.class, new AABB(flyingLast, flyingLast).inflate(RuleGuard.POTION_AREA_RADIUS, RuleGuard.POTION_AREA_HEIGHT, RuleGuard.POTION_AREA_RADIUS), _ -> true)) {
@@ -643,7 +629,7 @@ public final class ShootTask extends Task {
 	private boolean canShootAgain(LocalPlayer p) {
 		if (Inv.countWithOffhand(p, item, matcher) == 0) return false;
 		if (kind != Kind.BOW && kind != Kind.CROSSBOW || p.getAbilities().instabuild) return true;
-		if (kind == Kind.CROSSBOW && Inv.find(p, s -> s.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(s)) >= 0) return true;
+		if (kind == Kind.CROSSBOW && Inv.find(p, RangedItems::loadedCrossbow) >= 0) return true;
 		return Inv.count(p, s -> s.is(ItemTags.ARROWS)) > 0 || p.getOffhandItem().is(ItemTags.ARROWS);
 	}
 

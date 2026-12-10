@@ -1,6 +1,8 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.combat.RangedFacts;
+import blockagent.game.scan.RangedItems;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -8,7 +10,6 @@ import blockagent.game.build.BuildCommands;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.world.BucketUse;
 import blockagent.game.world.Portals;
-import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.entity.BarterPolicy;
 import blockagent.core.items.ItemMatcher;
@@ -257,7 +258,7 @@ final class EntityTools {
 				if (page != null && (p != null || (item != Items.WRITTEN_BOOK && item != Items.WRITABLE_BOOK))) {
 					throw new Args.BadArgument("page is only for reading written_book or writable_book without x,y,z");
 				}
-				if (p == null && (Projectiles.isThrowable(item) || item instanceof net.minecraft.world.item.TridentItem)) {
+				if (p == null && (RangedItems.isThrown(item) || RangedItems.kind(item) == RangedFacts.Kind.TRIDENT)) {
 					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "use shoot to throw this",
 						"shoot item=" + Inv.id(item) + " with a target or x,y,z (aims along the real arc and checks the line of fire)");
 				}

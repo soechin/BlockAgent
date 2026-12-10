@@ -1,5 +1,7 @@
 package blockagent.game.world;
 
+import blockagent.core.combat.RangedFacts;
+import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.scan.Sense;
 import net.minecraft.core.BlockPos;
@@ -11,14 +13,7 @@ import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BowItem;
-import net.minecraft.world.item.CrossbowItem;
-import net.minecraft.world.item.EggItem;
-import net.minecraft.world.item.EnderpearlItem;
-import net.minecraft.world.item.ExperienceBottleItem;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.SnowballItem;
-import net.minecraft.world.item.ThrowablePotionItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -28,7 +23,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 投射物在世界裡怎麼飛(docs/SPEC.md S4.2n、S7.7)：物品對應哪一種彈道、射手速度、水，
+ * 投射物在世界裡怎麼飛(docs/SPEC.md S4.2n、S7.7)：手上的東西現在出手會是哪一種彈道、射手速度、水，
  * 以及照 {@link Ballistics} 一步一步檢查先撞到方塊還是實體。射擊工具、戰鬥和守門員共用。
  */
 public final class Projectiles {
@@ -38,32 +33,19 @@ public final class Projectiles {
 	private Projectiles() {
 	}
 
-	/** 按一下就丟出去的物品(雪球、蛋、珍珠、噴濺/滯留藥水、經驗瓶)。 */
-	public static boolean isThrowable(Item item) {
-		return item instanceof SnowballItem || item instanceof EggItem || item instanceof EnderpearlItem
-			|| item instanceof ThrowablePotionItem || item instanceof ExperienceBottleItem;
-	}
-
-	/** 丟擲物的彈道；不是丟擲物回 null。 */
-	public static Ballistics.Model throwModel(Item item) {
-		if (item instanceof ThrowablePotionItem) return Ballistics.POTION;
-		if (item instanceof ExperienceBottleItem) return Ballistics.XP_BOTTLE;
-		if (isThrowable(item)) return Ballistics.THROWN;
-		return null;
-	}
-
 	/** 放開使用鍵時射出去的彈道：拉著的弓(依蓄力)、拉滿 10 tick 的三叉戟；其他回 null。 */
 	public static Ballistics.Model releaseModel(Player p) {
 		ItemStack s = p.getUseItem();
-		if (s.getItem() instanceof BowItem) return Ballistics.ARROW.withSpeed(BowItem.getPowerForTime(p.getTicksUsingItem()) * Ballistics.FULL_BOW_SPEED);
-		if (s.getItem() instanceof TridentItem && p.getTicksUsingItem() >= TridentItem.THROW_THRESHOLD_TIME) return Ballistics.TRIDENT;
+		if (RangedItems.isBow(s)) return Ballistics.ARROW.withSpeed(BowItem.getPowerForTime(p.getTicksUsingItem()) * Ballistics.FULL_BOW_SPEED);
+		if (RangedItems.isTrident(s) && p.getTicksUsingItem() >= TridentItem.THROW_THRESHOLD_TIME) return Ballistics.TRIDENT;
 		return null;
 	}
 
 	/** 按右鍵就會射出去的彈道：上好箭的弩、丟擲物；其他回 null。 */
 	public static Ballistics.Model useModel(ItemStack s) {
-		if (s.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(s)) return Ballistics.CROSSBOW_ARROW;
-		return throwModel(s.getItem());
+		if (RangedItems.loadedCrossbow(s)) return Ballistics.CROSSBOW_ARROW;
+		RangedFacts facts = RangedItems.of(s.getItem());
+		return facts != null && facts.kind() == RangedFacts.Kind.THROW ? facts.model() : null;
 	}
 
 	/** 出手時原版會加上的射手速度(S4.2n)：這一 tick 的位移，在地上時不算垂直；坐在別人駕駛的載具上用載具的。 */

@@ -1,6 +1,7 @@
 package blockagent.game.world;
 
 
+import blockagent.game.scan.RangedItems;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -426,7 +427,7 @@ public final class RuleGuard {
 	public static final double POTION_AREA_HEIGHT = 2;
 
 	public static Verdict canSplashPotion(Player p, Vec3 impact, ItemStack stack) {
-		if (!(stack.getItem() instanceof net.minecraft.world.item.ThrowablePotionItem) || harmlessPotion(stack)) return Verdict.ALLOW;
+		if (!RangedItems.splashes(stack.getItem()) || harmlessPotion(stack)) return Verdict.ALLOW;
 		double radius = POTION_AREA_RADIUS;
 		AABB area = new AABB(impact, impact).inflate(radius, POTION_AREA_HEIGHT, radius);
 		if (p.getBoundingBox().intersects(area) && p.position().distanceToSqr(impact) < radius * radius) {
@@ -496,7 +497,7 @@ public final class RuleGuard {
 
 	/** 沒有有害效果的噴濺/滯留藥水(治療、再生…)：砸到朋友只會幫他補，不算傷到(S4.2n)。 */
 	public static boolean harmlessPotion(ItemStack s) {
-		if (!(s.getItem() instanceof net.minecraft.world.item.ThrowablePotionItem)) return false;
+		if (!RangedItems.splashes(s.getItem())) return false;
 		var pc = s.get(DataComponents.POTION_CONTENTS);
 		if (pc == null) return true;
 		for (var e : pc.getAllEffects()) {
