@@ -93,6 +93,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
 			arena.test("plant_nether_wart_soil", this::plantNetherWartSoil);
+			arena.test("plant_cactus_walks_and_steps_aside", this::plantCactusWalksAndStepsAside);
 			arena.test("harvest_columns_keep_base", this::harvestColumnsKeepBase);
 			arena.test("harvest_berries_and_wart", this::harvestBerriesAndWart);
 			arena.test("harvest_cactus_keeps_base", this::harvestCactusKeepsBase);
@@ -859,6 +860,26 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(text.contains("plant=1") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(dirt.above())), "只有靈魂沙能種地獄疙瘩：" + text);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(soul.above()).is(Blocks.NETHER_WART)), "地獄疙瘩應種在靈魂沙上：" + text);
 		System.out.println("[ok] plant 地獄疙瘩只種在靈魂沙上");
+	}
+
+	/**
+	 * plant 仙人掌：自己站在要種的沙子上時先讓開再種；搆不到的那塊沙子走過去種。
+	 * 簡化：兩塊沙子是指令放的，相隔 10 格，中間的格子不是沙子(開工前就略過)；用 tp 站到第一塊沙子上。
+	 */
+	private void plantCactusWalksAndStepsAside(TestKit k, BlockPos c) {
+		BlockPos here = c.offset(-5, -1, -5), far = here.offset(10, 0, 0);
+		k.setBlock(here, Blocks.SAND.defaultBlockState());
+		k.setBlock(far, Blocks.SAND.defaultBlockState());
+		k.cmd("tp @p " + TestKit.pos(here.above()));
+		k.give("minecraft:cactus", 2);
+		check(k.waitUntil(40, mc -> mc.player.blockPosition().equals(here.above()) && Inv.count(mc.player, Items.CACTUS) == 2), "要先站到沙子上");
+		String text = TestKit.untilDone(k, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(here), "to", blockagent.game.Fmt.pos(far), "item", "cactus")), 40);
+		boolean both = k.waitUntil(20, mc -> mc.level.getBlockState(here.above()).is(Blocks.CACTUS) && mc.level.getBlockState(far.above()).is(Blocks.CACTUS));
+		k.setBlock(here.above(), Blocks.AIR.defaultBlockState());
+		k.setBlock(far.above(), Blocks.AIR.defaultBlockState());
+		check(text.contains("task_done:") && both, "腳下和 10 格外的沙子都應種上仙人掌：" + text);
+		System.out.println("[ok] plant 仙人掌先讓開腳下那格再種，搆不到的走過去種");
 	}
 
 	private static int held(TestKit k, Item item) {
