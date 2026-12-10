@@ -241,6 +241,11 @@ public class ReflexGameTest implements FabricClientGameTest {
 		check(k.waitUntil(100, mc -> mc.player.onGround() && k.agent().reflexes.active() == null)
 				&& k.agent().tasks.current() == task,
 			"確認落地後應保留原本的任務");
+		k.ctx.waitTicks(10);
+		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		check(hp >= 20f, "落地前應倒水接住、不扣血：hp=" + hp);
+		int buckets = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.WATER_BUCKET));
+		check(buckets == 1, "落地後應把水舀回來：water_bucket=" + buckets);
 		k.ai.call(k.ctx, "stop");
 		k.setBlock(c, Blocks.AIR.defaultBlockState());
 		k.agent().events.drainAll();
