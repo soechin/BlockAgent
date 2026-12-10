@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.world.CropFacts;
+import blockagent.game.scan.Crops;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.entity.FenceRoute;
@@ -30,10 +32,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.CropBlock;
-import net.minecraft.world.level.block.NetherWartBlock;
-import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
@@ -69,17 +67,6 @@ public final class HarvestTask extends Task {
 	/** 開工前的規劃：要收的格子、各作物株數、還沒熟與別人的株數。 */
 	public record Survey(List<Target> targets, Map<String, Integer> crops, int unripe, int others) {}
 
-	/**
-	 * 從底格往上長、挖掉一格上面整段跟著斷的作物：javap 26.3 {@code SugarCaneBlock}/{@code BambooStalkBlock}/{@code CactusBlock}
-	 * 的 {@code updateShape} 在底下撐不住時排 1 tick 後的 scheduleTick 斷掉。
-	 */
-	static final List<Block> COLUMN_CROPS = List.of(Blocks.SUGAR_CANE, Blocks.BAMBOO, Blocks.CACTUS);
-	/**
-	 * 甜莓叢採過後回到的年齡，大於它才採得到：javap 26.3 {@code SweetBerryBushBlock.useWithoutItem} 在 age > 1 時
-	 * 掉落 {@code HARVEST_SWEET_BERRY_BUSH} 戰利品並設回 age=1。
-	 */
-	public static final int BERRY_PICKED_AGE = 1;
-
 	// 略過原因(回報給 AI 的鍵名)
 	static final String UNREACHABLE = "unreachable";
 	static final String PROTECTED = "protected";
@@ -111,30 +98,9 @@ public final class HarvestTask extends Task {
 	 */
 	static final int SIDE_PICKUP_MAX_TICKS = 60;
 
-	/** 藤蔓掛果/採果在兩種方塊間互換。 */
-	private static boolean stemIdPair(String from, String to, String crop) {
-		String stem = "minecraft:" + crop + "_stem", attached = "minecraft:attached_" + crop + "_stem";
-		return stem.equals(from) && attached.equals(to) || attached.equals(from) && stem.equals(to);
-	}
-
-	/**
-	 * 帳本記的方塊長成現在這格仍是同一株：藤蔓掛果/採果互換；竹筍上面長出竹子就換成竹子
-	 * (javap 26.3 {@code BambooSaplingBlock.updateShape}：往上一格是 bamboo 時回傳 bamboo)。
-	 */
-	public static boolean samePlant(String owned, String current) {
-		return stemIdPair(owned, current, "melon") || stemIdPair(owned, current, "pumpkin")
-			|| "minecraft:bamboo_sapling".equals(owned) && "minecraft:bamboo".equals(current);
-	}
-
-	/** 會收或會回報的植物(不含西瓜/南瓜果實，果實另看藤蔓)。 */
-	static boolean plant(BlockState state) {
-		return state.getBlock() instanceof CropBlock || COLUMN_CROPS.contains(state.getBlock())
-			|| state.is(Blocks.NETHER_WART) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.BAMBOO_SAPLING);
-	}
-
 	/** 直立作物底格上面那格：所有權看底下那格。 */
 	static boolean onColumn(BlockState state, BlockState below) {
-		return COLUMN_CROPS.contains(state.getBlock()) && below.is(state.getBlock());
+		return Crops.column(state) && below.is(state.getBlock());
 	}
 
 	/**
@@ -143,39 +109,32 @@ public final class HarvestTask extends Task {
 	 */
 	static Status classify(BlockState state, BlockState below, BlockState above, boolean owned) {
 		Block b = state.getBlock();
-		if (COLUMN_CROPS.contains(b)) {
+		if (Crops.column(state)) {
 			if (below.is(b)) return owned ? Status.RIPE : Status.NONE; // 別人的直立作物已在底格算過
 			if (!owned) return Status.OTHERS;
 			return above.is(b) ? Status.NONE : Status.UNRIPE;
 		}
-		if (!plant(state)) return Status.NONE;
+		if (Crops.plant(state) == null) return Status.NONE;
 		if (!owned) return Status.OTHERS;
-		return ripe(state) ? Status.RIPE : Status.UNRIPE;
-	}
-
-	/** 耕地作物與地獄疙瘩長到最大年齡、甜莓叢結了果。 */
-	static boolean ripe(BlockState state) {
-		if (state.getBlock() instanceof CropBlock crop) return crop.isMaxAge(state);
-		if (state.is(Blocks.NETHER_WART)) return state.getValue(NetherWartBlock.AGE) == NetherWartBlock.MAX_AGE;
-		if (state.is(Blocks.SWEET_BERRY_BUSH)) return state.getValue(SweetBerryBushBlock.AGE) > BERRY_PICKED_AGE;
-		return false;
+		return Crops.ripe(state) ? Status.RIPE : Status.UNRIPE;
 	}
 
 	static Way way(BlockState state) {
-		if (COLUMN_CROPS.contains(state.getBlock())) return Way.COLUMN;
-		return state.is(Blocks.SWEET_BERRY_BUSH) ? Way.PICK : Way.BREAK;
+		if (Crops.column(state)) return Way.COLUMN;
+		CropFacts facts = Crops.plant(state);
+		return facts != null && facts.harvest() == CropFacts.Harvest.PICK ? Way.PICK : Way.BREAK;
 	}
 
 	/** 收完補種用的物品；不補種的作物回 null。 */
 	static Item seedOf(Block crop) {
-		if (crop == Blocks.NETHER_WART) return Items.NETHER_WART;
-		return FarmTask.SEED_OF.get(crop);
+		CropFacts facts = Crops.plant(crop.defaultBlockState());
+		return facts != null && facts.replant() ? Crops.plantItem(facts) : null;
 	}
 
 	/** 這格現在的分類：熟了而且是自己種的才是 RIPE。 */
 	public static Status status(Agent agent, Level level, BlockPos pos, BlockState state) {
-		if (state.is(Blocks.MELON) || state.is(Blocks.PUMPKIN)) return fruitOfOwnStem(agent, level, pos, state) ? Status.RIPE : Status.OTHERS;
-		if (!plant(state)) return Status.NONE;
+		if (Crops.ofFruit(state) != null) return fruitOfOwnStem(agent, level, pos, state) ? Status.RIPE : Status.OTHERS;
+		if (Crops.plant(state) == null) return Status.NONE;
 		BlockState below = level.getBlockState(pos.below());
 		boolean owned = agent.guard.isOwned(level, onColumn(state, below) ? pos.below() : pos);
 		return classify(state, below, level.getBlockState(pos.above()), owned);
@@ -186,7 +145,7 @@ public final class HarvestTask extends Task {
 	}
 
 	private static boolean fruitOfOwnStem(Agent agent, Level level, BlockPos pos, BlockState state) {
-		Block attachedStem = state.is(Blocks.MELON) ? Blocks.ATTACHED_MELON_STEM : Blocks.ATTACHED_PUMPKIN_STEM;
+		Block attachedStem = Crops.attachedStem(Crops.ofFruit(state));
 		for (Direction side : Direction.Plane.HORIZONTAL) {
 			BlockPos stem = pos.relative(side);
 			BlockState adjacent = level.getBlockState(stem);
@@ -373,7 +332,7 @@ public final class HarvestTask extends Task {
 			}
 			case PICKING -> {
 				BlockState st = level.getBlockState(cur());
-				if (st.is(Blocks.SWEET_BERRY_BUSH) && st.getValue(SweetBerryBushBlock.AGE) <= BERRY_PICKED_AGE) startCollect(mc);
+				if (Crops.justPicked(st)) startCollect(mc);
 				else if (++waitTicks > PICK_CONFIRM_TICKS) skip(NOT_PICKED);
 			}
 			case COLLECT -> {

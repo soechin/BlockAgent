@@ -161,7 +161,7 @@ public final class RuleGuard {
 		String owned = agent.ledger.ownedBlockId(dim, pos);
 		if (owned == null || state.isAir()) return false;
 		String current = blockId(state);
-		return owned.equals(current) || blockagent.game.tasks.gather.HarvestTask.samePlant(owned, current);
+		return owned.equals(current) || blockagent.core.world.CropTable.samePlant(owned, current);
 	}
 
 	/** 這格可以破壞嗎？Baritone 的路徑規劃執行緒也會呼叫(目前所在的維度)，所以只讀不改。 */

@@ -79,9 +79,9 @@
 | 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 98；直接出手 87；直接換物品 99；直接停尋路 108；任務的暫停與收尾覆寫 89 |
 | 動作的結果與伺服器確認 | 送出後各自等、各自判斷成不成 | 沒有共用的結果型別可數；隨「直接出手」與「階段列舉」下降 |
 | 時間(計時、重試、放棄) | 每個類別自己數 tick | 手寫計時與重試欄位 123；階段列舉 33 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 95；物品種類特判 77 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 76；物品種類特判 68 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 323 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 321 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -131,19 +131,34 @@ flowchart TD
 ### 項目
 
 - [ ] **R94. 知識表與世界快照**
-  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`
+  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`core/world/CropTable`、`game/scan/Crops`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`
   - **現況**
-    - 怪的固定特性已集中在 `MobTable`，`Threats` 只讀當下狀態；周圍實體的查詢已集中在 `Sense`，每 tick 的決策共用一份 `WorldSnapshot`。
+    - 怪的固定特性已集中在 `MobTable`，`Threats` 只讀當下狀態；作物的固定特性已集中在 `CropTable`，由 `Crops` 讀方塊狀態；周圍實體的查詢已集中在 `Sense`，每 tick 的決策共用一份 `WorldSnapshot`。
     - 快照目前只有實體清單。是不是威脅、距離、視線仍由各呼叫端自己算；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 各自保存自己的觀測。
-    - 方塊與物品的種類判斷散在任務、工具與守門員裡(方塊 95 處、物品 77 處)；方塊直接讀 `level.getBlockState` 有 334 處。
+    - 方塊與物品的種類判斷散在任務、工具與守門員裡(方塊 76 處、物品 68 處)；方塊直接讀 `level.getBlockState` 有 334 處。依判斷的對象歸類：
+
+      | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
+      |---|---|---|---|---|
+      | 工作站 | 33 | 10 | 任務指名自己的工作站與要放下去的物品；「箱子、陷阱箱、木桶」抄了 5 份，「熔爐、高爐、煙燻爐」4 份 | 工作站表 |
+      | 傳送門 | 27 | 4 | 傳送門結構、終界之眼與珍珠 | 集中在 `Portals`，不做表 |
+      | 任務指名的道具 | 0 | 29 | 金錠、栓繩、剪刀、釣竿、書、火把；工具預檢與任務各寫一次 | R95 的需求宣告 |
+      | 保命裝備 | 0 | 13 | 不死圖騰、水桶 | R96 |
+      | 互動規則 | 10 | 6 | 鐵門、拉桿、打火石點 TNT、蜜脾上蠟 | 留在 `RuleGuard` |
+      | 危險與地形 | 7 | 0 | 火、岩漿塊、蜘蛛網 | 併入 `HazardScan` |
+      | 遠程武器 | 0 | 3 | 手上是不是弓、弩、三叉戟；另有約 30 處寫成 `instanceof BowItem` 等，進度尺沒有算到 | 遠程武器欄 |
+
+    - 危險類別、食物安全性、隨身保留類別已各自集中在 `core` 的一處(`Hazards`、`Survival`、`StashPlan`)，以 id 集合表示。
     - `Combat`、`CombatSensing` 等處還有 111 處對怪的 `instanceof`，多數是讀當下狀態或戰術分支。
     - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈。
     - 旱骸沒有列入弓手的力量附魔加成與持武器基礎傷害(沿用改表前的行為)。
   - **待辦**
-    1. 把方塊與物品的種類判斷逐處歸類，定出方塊表(危險類別、可否站立與墊腳、互動方式、雙格)與物品表(食物安全性、武器與工具層級、隨身保留類別)的欄位。原版登錄資料、標籤與元件推得出來的用推的，每筆附依據([DEV_RULES.md](DEV_RULES.md) §9)。
+    1. 依上表做其餘兩張表，每筆附依據([DEV_RULES.md](DEV_RULES.md) §9)，原版登錄資料、標籤與元件推得出來的用推的：
+       - 遠程武器欄：種類(弓、弩、三叉戟、投擲物)與彈道。
+       - 工作站表：種類、方塊(含變體)、可放置的物品、同類集合(箱子類、熔爐類)。
+       - 零星的危險判斷併入 `HazardScan`；進度尺把 `instanceof` 寫法的物品判斷納入計數，並對 `Portals`、`RuleGuard` 設豁免。
     2. 快照加上自己的狀態、每隻實體的威脅判斷與分類(同一 tick 只算一次)、投射物與攻擊時機的觀測、危險區，以及方塊查詢入口；給尋路執行緒的部分由同一份快照發布。
     3. 查證旱骸的數值後補進 `MobTable`；合併 `shieldBlocks` 與 `rangedShieldable`(行為會變，併入 R99 的情境表)。
-  - **完成條件** 方塊與物品的種類特判只剩知識表與其轉接點；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 的資料來自快照。
+  - **完成條件** 工作站、遠程武器的種類判斷只剩知識表與其轉接點；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 的資料來自快照。
 
 - [ ] **R95. 帶結果的動作與步驟**
   - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`

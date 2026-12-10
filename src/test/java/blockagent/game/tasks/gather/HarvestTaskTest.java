@@ -13,13 +13,17 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HarvestTaskTest {
+	private static final int BERRY_PICKED_AGE = blockagent.core.world.CropTable.ofBlock("sweet_berry_bush").pickedAge();
 	private static BlockState AIR;
+	private static List<Block> COLUMN_CROPS;
 	private static BlockState SAND;
 
 	@BeforeAll
@@ -27,6 +31,7 @@ class HarvestTaskTest {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
 		AIR = Blocks.AIR.defaultBlockState();
+		COLUMN_CROPS = List.of(Blocks.SUGAR_CANE, Blocks.BAMBOO, Blocks.CACTUS);
 		SAND = Blocks.SAND.defaultBlockState();
 	}
 
@@ -40,16 +45,6 @@ class HarvestTaskTest {
 
 	private static BlockState wart(int age) {
 		return Blocks.NETHER_WART.defaultBlockState().setValue(NetherWartBlock.AGE, age);
-	}
-
-	@Test
-	void samePlantAfterGrowth() {
-		assertTrue(HarvestTask.samePlant("minecraft:melon_stem", "minecraft:attached_melon_stem"));
-		assertTrue(HarvestTask.samePlant("minecraft:attached_pumpkin_stem", "minecraft:pumpkin_stem"));
-		assertTrue(HarvestTask.samePlant("minecraft:bamboo_sapling", "minecraft:bamboo"));
-		assertFalse(HarvestTask.samePlant("minecraft:bamboo", "minecraft:bamboo_sapling"), "竹子不會變回竹筍");
-		assertFalse(HarvestTask.samePlant("minecraft:melon_stem", "minecraft:attached_pumpkin_stem"));
-		assertFalse(HarvestTask.samePlant(null, "minecraft:bamboo"));
 	}
 
 	@Test
@@ -71,8 +66,8 @@ class HarvestTaskTest {
 
 	@Test
 	void sweetBerriesPickAboveTheResetAge() {
-		assertEquals(Status.UNRIPE, HarvestTask.classify(berries(HarvestTask.BERRY_PICKED_AGE), AIR, AIR, true));
-		assertEquals(Status.RIPE, HarvestTask.classify(berries(HarvestTask.BERRY_PICKED_AGE + 1), AIR, AIR, true));
+		assertEquals(Status.UNRIPE, HarvestTask.classify(berries(BERRY_PICKED_AGE), AIR, AIR, true));
+		assertEquals(Status.RIPE, HarvestTask.classify(berries(BERRY_PICKED_AGE + 1), AIR, AIR, true));
 		assertEquals(Status.RIPE, HarvestTask.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, true));
 		assertEquals(Status.OTHERS, HarvestTask.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, false));
 		assertEquals(Way.PICK, HarvestTask.way(berries(SweetBerryBushBlock.MAX_AGE)));
@@ -80,7 +75,7 @@ class HarvestTaskTest {
 
 	@Test
 	void columnCropsHarvestAboveTheirOwnBase() {
-		for (Block b : HarvestTask.COLUMN_CROPS) {
+		for (Block b : COLUMN_CROPS) {
 			BlockState s = b.defaultBlockState();
 			String id = b.toString();
 			assertEquals(Status.RIPE, HarvestTask.classify(s, s, AIR, true), id + "：底格上面那格，底格是自己的就收");
@@ -114,7 +109,7 @@ class HarvestTaskTest {
 	@Test
 	void breakTimeoutCoversBareHandedColumnCrops() {
 		// 不需工具的方塊空手挖 hardness×30 tick(原版挖掘公式)；時限要留 3 倍給跳著或泡水挖
-		for (Block b : HarvestTask.COLUMN_CROPS) {
+		for (Block b : COLUMN_CROPS) {
 			float hardness = b.defaultBlockState().getDestroySpeed(null, BlockPos.ZERO);
 			assertTrue(hardness * 30 * 3 <= HarvestTask.BREAK_GIVE_UP_TICKS, b + " hardness=" + hardness);
 		}

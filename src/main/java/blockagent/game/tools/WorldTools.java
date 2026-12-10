@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.world.CropFacts;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -9,6 +10,7 @@ import blockagent.game.build.BuildCommands;
 import blockagent.game.build.BuildPreflight;
 import blockagent.game.build.BuildTarget;
 import blockagent.game.scan.AreaInspection;
+import blockagent.game.scan.Crops;
 import blockagent.game.scan.LightScan;
 import blockagent.game.scan.Observation;
 import blockagent.game.world.Creative;
@@ -319,12 +321,14 @@ final class WorldTools {
 				+ "in the way, and digs one-block water holes where the field is out of reach of water (uses water buckets, "
 				+ "refilling empty ones from nearby water). Reports cells left dry and why cells were skipped. "
 				+ "Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
-			Hints.ACTION, area(Schema.object()).enumString("seed", null, true, "wheat_seeds", "carrot", "potato", "beetroot_seeds", "melon_seeds", "pumpkin_seeds"),
+			Hints.ACTION, area(Schema.object()).enumString("seed", null, true,
+				Crops.tilledPlantItems().stream().map(Inv::id).toArray(String[]::new)),
 			args -> {
 				Args g = new Args(args);
 				BlockPos c1 = corner(g, "from"), c2 = corner(g, "to");
 				Item seed = parseItem(g.str("seed"));
-				if (!FarmTask.CROP_OF.containsKey(seed)) throw new Args.BadArgument("unsupported seed: " + g.str("seed"));
+				CropFacts crop = Crops.ofPlantItem(seed);
+				if (crop == null || !crop.tilled()) throw new Args.BadArgument("unsupported seed: " + g.str("seed"));
 				return act(a, mc -> tillAndPlant(a, mc, c1, c2, seed, g.bool("replace", false)));
 			});
 		taskTool(t, a, "plant", "Plant saplings, sugar cane, bamboo, nether wart, sweet berries or cactus on the ground in an area, "
@@ -338,12 +342,13 @@ final class WorldTools {
 				Args g = new Args(args);
 				BlockPos c1 = corner(g, "from"), c2 = corner(g, "to");
 				Item item = parseItem(g.str("item"));
-				if (!PlantTask.SUPPORTED.contains(item)) throw new Args.BadArgument("cannot plant " + g.str("item") + " with this tool");
-				PlantTask.TwoByTwo grows = PlantTask.twoByTwo(item);
-				boolean group = g.bool("two_by_two", grows == PlantTask.TwoByTwo.REQUIRED);
-				if (group && grows == PlantTask.TwoByTwo.NO) throw new Args.BadArgument(Inv.id(item) + " does not grow from 2x2 groups");
-				if (!group && grows == PlantTask.TwoByTwo.REQUIRED) throw new Args.BadArgument(Inv.id(item) + " only grows from 2x2 groups");
-				int min = PlantTask.minSpacing(item, group);
+				CropFacts crop = Crops.ofPlantItem(item);
+				if (crop == null || crop.tilled()) throw new Args.BadArgument("cannot plant " + g.str("item") + " with this tool");
+				CropFacts.TwoByTwo grows = crop.twoByTwo();
+				boolean group = g.bool("two_by_two", grows == CropFacts.TwoByTwo.REQUIRED);
+				if (group && grows == CropFacts.TwoByTwo.NO) throw new Args.BadArgument(Inv.id(item) + " does not grow from 2x2 groups");
+				if (!group && grows == CropFacts.TwoByTwo.REQUIRED) throw new Args.BadArgument(Inv.id(item) + " only grows from 2x2 groups");
+				int min = crop.minSpacing(group);
 				int spacing = g.integer("spacing", min, 1, PlantTask.MAX_SPACING);
 				if (spacing < min) throw new Args.BadArgument("spacing must be at least " + min + " here");
 				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread(H12)

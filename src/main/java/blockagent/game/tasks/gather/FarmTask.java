@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.Crops;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
@@ -51,7 +52,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -109,12 +109,6 @@ public final class FarmTask extends Task {
 	/** 收尾撿東西合計最多 20 秒(經驗值：一片 9x9 的草打掉約掉十來顆種子)。 */
 	private static final int SWEEP_TICKS = 400;
 
-	public static final Map<Block, Item> SEED_OF = Map.of(
-		Blocks.WHEAT, Items.WHEAT_SEEDS, Blocks.CARROTS, Items.CARROT, Blocks.POTATOES, Items.POTATO, Blocks.BEETROOTS, Items.BEETROOT_SEEDS);
-	public static final Map<Item, Block> CROP_OF = Map.of(
-		Items.WHEAT_SEEDS, Blocks.WHEAT, Items.CARROT, Blocks.CARROTS, Items.POTATO, Blocks.POTATOES, Items.BEETROOT_SEEDS, Blocks.BEETROOTS,
-		Items.MELON_SEEDS, Blocks.MELON_STEM, Items.PUMPKIN_SEEDS, Blocks.PUMPKIN_STEM);
-
 	/** 開工前的整地檢查：能種的格子(含要放水的)、其中上面有植物要先打掉的、略過的格子與原因。 */
 	public record Survey(BlockPos min, BlockPos max, List<BlockPos> cells, List<BlockPos> clear, List<PlantLayout.Cell> skipped) {}
 
@@ -123,7 +117,7 @@ public final class FarmTask extends Task {
 
 	/** 擋住鋤頭、可以先打掉的天然植物(草、蕨、花、枯灌木、一層雪…)；作物與甜莓叢不動。 */
 	static boolean clearable(Agent a, Level level, BlockPos p, BlockState st) {
-		return BuildTask.clearablePlant(a, level, p, st) && !HarvestTask.plant(st);
+		return BuildTask.clearablePlant(a, level, p, st) && Crops.plant(st) == null;
 	}
 
 	/**
@@ -141,9 +135,9 @@ public final class FarmTask extends Task {
 			BlockState st = level.getBlockState(p);
 			BlockPos up = p.above();
 			BlockState above = level.getBlockState(up);
-			boolean farmland = st.is(Blocks.FARMLAND), owned = a.guard.isOwned(level, p);
+			boolean farmland = Crops.farmland(st), owned = a.guard.isOwned(level, p);
 			String why = null;
-			if (!farmland && !st.is(BlockTags.TURNS_INTO_FARMLAND)) why = NOT_SOIL;
+			if (!Crops.tillable(st)) why = NOT_SOIL;
 			else if (!owned && (farmland || !a.guard.isNatural(st))) why = OTHERS;
 			else if (!above.isAir() && !clearable(a, level, up, above)) why = BLOCKED;
 			if (why != null) {
@@ -484,7 +478,7 @@ public final class FarmTask extends Task {
 			case ACT -> {
 				BlockState st = level.getBlockState(cur());
 				tillEcho = null;
-				if (!st.is(Blocks.FARMLAND)) {
+				if (!Crops.farmland(st)) {
 					if (!Inv.selectInHand(mc, s -> s.is(ItemTags.HOES))) {
 						fail(ErrorCode.MISSING_TOOL, "hoe is gone");
 						return;
@@ -498,7 +492,7 @@ public final class FarmTask extends Task {
 			}
 			case WAIT -> {
 				waitTicks++;
-				if (level.getBlockState(cur()).is(Blocks.FARMLAND)) {
+				if (Crops.farmland(level.getBlockState(cur()))) {
 					// 伺服器沒回時由 OwnershipTracker 在 CONFIRM_TICKS 後以 timeout 結束，不會卡住
 					if (tillEcho != null && !tillEcho.isDone()) return;
 					tillEcho = null;
@@ -515,7 +509,7 @@ public final class FarmTask extends Task {
 				}
 			}
 			case VERIFY_PLANT -> {
-				if (level.getBlockState(cur().above()).is(CROP_OF.get(seed))) {
+				if (level.getBlockState(cur().above()).is(Crops.block(Crops.ofPlantItem(seed)))) {
 					doneCount++;
 					planted.add(cur());
 					markProgress();
@@ -601,7 +595,7 @@ public final class FarmTask extends Task {
 			phase = Phase.POUR;
 			return;
 		}
-		if (!st.is(Blocks.FARMLAND) && !st.is(BlockTags.TURNS_INTO_FARMLAND)) {
+		if (!Crops.tillable(st)) {
 			missWater(mc, BLOCKED);
 			return;
 		}
@@ -711,7 +705,7 @@ public final class FarmTask extends Task {
 			BlockPos w = water.get(i);
 			waterMissed++;
 			BlockState st = level.getBlockState(w);
-			boolean soil = st.is(Blocks.FARMLAND) || st.is(BlockTags.TURNS_INTO_FARMLAND);
+			boolean soil = Crops.tillable(st);
 			if (soil && Inv.count(mc.player, seed) > targets.size()) targets.add(w);
 			else skip(w, reason == null ? NO_WATER : reason);
 		}

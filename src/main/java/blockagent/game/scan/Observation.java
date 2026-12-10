@@ -391,8 +391,7 @@ public final class Observation {
 			new Group("end_gateway", List.of(Blocks.END_GATEWAY)),
 			// 自有且已成熟的農作物(R39)：只列 HarvestTask.harvestable 可採收者；自己種的地獄疙瘩由下面那組改列這裡。
 			// 甘蔗、竹子、仙人掌不列：天然的成片生長，合併掃描的總數會被它們佔滿而擠掉其他組
-			new Group("ripe_crops", List.of(Blocks.WHEAT, Blocks.CARROTS, Blocks.POTATOES, Blocks.BEETROOTS, Blocks.MELON, Blocks.PUMPKIN,
-				Blocks.SWEET_BERRY_BUSH)),
+			new Group("ripe_crops", Crops.ripeScanBlocks()),
 			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
 			new Group("nether_bricks", List.of(Blocks.NETHER_BRICKS, Blocks.NETHER_BRICK_FENCE, Blocks.NETHER_BRICK_STAIRS)),
 			new Group("spawner", List.of(Blocks.SPAWNER)),

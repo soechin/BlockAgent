@@ -74,6 +74,7 @@ flowchart TD
 |---|---|---|
 | 安全規矩 | `game/world/RuleGuard`、`core/OwnershipLedger`、`core/world/BlockClassifier` | [SPEC.md](SPEC.md) §2 |
 | 怪的種類與威脅分類 | `core/entity/MobTable`(種類固定的特性，一種一列)；讀實體的當下狀態 `game/scan/Threats` | `MobTable.java`、`Threats.java` |
+| 作物怎麼種、怎麼收 | `core/world/CropTable`(種類固定的特性，一種一列)；讀方塊的年齡與對應到表 `game/scan/Crops` | `CropTable.java`、`Crops.java` |
 | 周圍有哪些實體 | `game/scan/Sense`(每 tick 的決策共用一份 `WorldSnapshot`；守門員與 Mixin 用 `Sense.live`) | `Sense.java` |
 | 戰鬥優先序與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |

@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.core.world.CropFacts;
+import blockagent.game.scan.Crops;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
@@ -18,12 +20,8 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.tags.BlockTags;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -36,16 +34,6 @@ import java.util.concurrent.CompletableFuture;
  * 放置一樣經過 {@code useItemOn} 的守門員檢查(docs/SPEC.md §2.3)，種下的植物記成自己的。
  */
 public final class PlantTask extends Task {
-	/** 能種的物品。樹苗照 26.3 的 {@code #minecraft:saplings} 物品標籤(含杜鵑叢與紅樹胎生苗)。 */
-	public static final List<Item> SUPPORTED = List.of(
-		Items.OAK_SAPLING, Items.SPRUCE_SAPLING, Items.BIRCH_SAPLING, Items.JUNGLE_SAPLING, Items.ACACIA_SAPLING,
-		Items.CHERRY_SAPLING, Items.DARK_OAK_SAPLING, Items.PALE_OAK_SAPLING, Items.POPLAR_SAPLING, Items.MANGROVE_PROPAGULE,
-		Items.AZALEA, Items.FLOWERING_AZALEA,
-		Items.SUGAR_CANE, Items.BAMBOO, Items.NETHER_WART, Items.SWEET_BERRIES, Items.CACTUS);
-
-	/** 樹苗能不能或只能 2x2 種。 */
-	public enum TwoByTwo {NO, OPTIONAL, REQUIRED}
-
 	/** 間距上限：樹場常見間距 2–5 格，16 格已是一個區塊寬，更稀疏的種法分次呼叫比較好排(經驗值)。 */
 	public static final int MAX_SPACING = 16;
 	/** 走不到的格子等這麼久就略過：Baritone 停下後 2 秒，同 till_and_plant(經驗值)。 */
@@ -67,47 +55,15 @@ public final class PlantTask extends Task {
 	static final String BLOCKED_BY_ENTITY = "blocked_by_entity";
 	static final String NOT_PLANTED = "not_planted";
 
+	/** plant 能種的物品 ID，照 {@code CropTable} 的順序。 */
 	public static List<String> itemIds() {
-		return SUPPORTED.stream().map(i -> BuiltInRegistries.ITEM.getKey(i).getPath()).toList();
+		return Crops.groundPlantItems().stream().map(i -> BuiltInRegistries.ITEM.getKey(i).getPath()).toList();
 	}
 
-	/**
-	 * 原版 26.3 {@code TreeGrower} 靜態初始化：雲杉、叢林木同時有單株樹與大樹(2x2)，
-	 * 深色橡木、蒼白橡木只有大樹，單株不會長。
-	 */
-	public static TwoByTwo twoByTwo(Item item) {
-		if (item == Items.DARK_OAK_SAPLING || item == Items.PALE_OAK_SAPLING) return TwoByTwo.REQUIRED;
-		if (item == Items.SPRUCE_SAPLING || item == Items.JUNGLE_SAPLING) return TwoByTwo.OPTIONAL;
-		return TwoByTwo.NO;
-	}
-
-	/**
-	 * 最小間距：2x2 組不能重疊；仙人掌旁邊有實心方塊就會壞掉(javap 26.3 {@code CactusBlock.canSurvive} 看四面
-	 * {@code isSolid()})，而仙人掌本身是實心的，所以相鄰種會互相弄壞。
-	 */
-	public static int minSpacing(Item item, boolean group) {
-		return group || item == Items.CACTUS ? 2 : 1;
-	}
-
-	/** 種下去會出現的方塊：竹子放在地上先是竹筍(javap 26.3 {@code BambooStalkBlock.getStateForPlacement})。 */
-	public static Block plantedBlock(Item item) {
-		if (item == Items.BAMBOO) return Blocks.BAMBOO_SAPLING;
-		return ((BlockItem) item).getBlock();
-	}
-
-	/** 底下那格已經是同一種植物(往上疊或已種過)。 */
-	static boolean alreadyPlanted(Item item, BlockState ground) {
-		return ground.is(plantedBlock(item)) || item == Items.BAMBOO && ground.is(Blocks.BAMBOO);
-	}
-
-	/**
-	 * {@code canSurvive} 不過時的原因(javap 26.3)：甘蔗是地面對但四周沒水(或霜冰)，
-	 * 仙人掌是地面對但四面有實心方塊、岩漿或頭上有液體；其他植物只看地面種類。
-	 */
-	static String unsurvivableReason(Item item, BlockState ground) {
-		if (item == Items.SUGAR_CANE && (ground.is(Blocks.SUGAR_CANE) || ground.is(BlockTags.SUPPORTS_SUGAR_CANE))) return NO_WATER;
-		if (item == Items.CACTUS && (ground.is(Blocks.CACTUS) || ground.is(BlockTags.SUPPORTS_CACTUS))) return BLOCKED_SIDES;
-		return WRONG_GROUND;
+	/** {@code canSurvive} 不過時的原因：地面種類對了但缺水或四面被擋，否則是地面不對。 */
+	static String unsurvivableReason(CropFacts crop, BlockState ground) {
+		if (!Crops.groundSupports(crop, ground)) return WRONG_GROUND;
+		return crop.needs() == CropFacts.Needs.WATER_BESIDE ? NO_WATER : BLOCKED_SIDES;
 	}
 
 	/** 植物那格要是空氣，或是可以蓋掉、沒有液體的方塊(短草、枯灌木)。 */
@@ -129,7 +85,7 @@ public final class PlantTask extends Task {
 			BlockPos ground = new BlockPos(x, y, z);
 			BlockState st = level.getBlockState(ground);
 			if (roomFor(st)) continue;
-			if (alreadyPlanted(item, st)) return new PlantLayout.Cell(x, y, z, PlantLayout.ALREADY_PLANTED);
+			if (Crops.alreadyPlanted(Crops.ofPlantItem(item), st)) return new PlantLayout.Cell(x, y, z, PlantLayout.ALREADY_PLANTED);
 			// 花、樹苗、火把這類沒有碰撞又不能蓋掉的東西佔著位置，不是地面
 			if (st.getCollisionShape(level, ground).isEmpty() && st.getFluidState().isEmpty()) return new PlantLayout.Cell(x, y, z, OCCUPIED);
 			return new PlantLayout.Cell(x, y + 1, z, check(agent, level, item, ground.above()));
@@ -140,10 +96,11 @@ public final class PlantTask extends Task {
 	/** 這一格現在種不種得下去；null 表示可以。開工前和真的要種之前都問這裡。 */
 	static String check(Agent agent, ClientLevel level, Item item, BlockPos cell) {
 		BlockState ground = level.getBlockState(cell.below());
-		if (alreadyPlanted(item, level.getBlockState(cell))) return PlantLayout.ALREADY_PLANTED;
+		CropFacts crop = Crops.ofPlantItem(item);
+		if (Crops.alreadyPlanted(crop, level.getBlockState(cell))) return PlantLayout.ALREADY_PLANTED;
 		if (!roomFor(level.getBlockState(cell))) return OCCUPIED;
 		if (!agent.guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
-		if (!plantedBlock(item).defaultBlockState().canSurvive(level, cell)) return unsurvivableReason(item, ground);
+		if (!Crops.sprout(crop).defaultBlockState().canSurvive(level, cell)) return unsurvivableReason(crop, ground);
 		return null;
 	}
 
@@ -165,7 +122,7 @@ public final class PlantTask extends Task {
 		super(agent, "plant");
 		this.level = level;
 		this.item = item;
-		this.block = plantedBlock(item);
+		this.block = Crops.sprout(Crops.ofPlantItem(item));
 		this.cells = List.copyOf(cells);
 	}
 

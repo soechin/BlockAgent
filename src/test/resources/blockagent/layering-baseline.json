@@ -56,7 +56,6 @@
   "game/world -\u003e game/tasks": 3,
   "game/world -\u003e game/tasks/build": 2,
   "game/world -\u003e game/tasks/combat": 3,
-  "game/world -\u003e game/tasks/gather": 2,
   "game/world -\u003e mcp": 10,
   "game/world -\u003e 進入點": 4
 }
