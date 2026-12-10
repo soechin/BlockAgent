@@ -453,37 +453,53 @@ public abstract class Task implements StepHost {
 		return failHint;
 	}
 
-	/** 供複合任務(如 NetherPortalTask)驅動內含子任務的生命週期。 */
-	public final void startChild(Minecraft mc, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim) {
-		startTick = agent.tick();
-		lastProgressTick = startTick;
-		startDim = dim;
-		start(mc);
-	}
+	/**
+	 * 把這個任務當成另一個任務流程裡的一步來跑(複合任務，例如蓋傳送門框再點火)：第一次輪到時開始，
+	 * 被放棄時暫停、再輪到時接著做；它完成就算這一步做完，失敗就以它的原因失敗。同一個任務只取一次。
+	 */
+	public final Step asStep() {
+		return new Step() {
+			private boolean started;
+			private boolean paused;
 
-	public final void tickChild(Minecraft mc) {
-		tick(mc);
-	}
+			@Override
+			public Outcome tick(Minecraft mc) {
+				if (!started) {
+					started = true;
+					startTick = agent.tick();
+					lastProgressTick = startTick;
+					startDim = mc.level.dimension();
+					start(mc);
+				} else if (paused) {
+					paused = false;
+					suspended = false;
+					long away = agent.tick() - suspendedAt;
+					startTick += away;
+					lastProgressTick += away;
+					onShiftTimers(away);
+					onResume(mc);
+				}
+				if (running()) Task.this.tick(mc);
+				if (running()) return Outcome.PENDING;
+				onStop(mc);
+				if (status == Status.DONE) return Outcome.OK;
+				return Outcome.unmet(failCode == null ? ErrorCode.INTERRUPTED : failCode, failReason == null ? "stopped" : failReason).hint(failHint);
+			}
 
-	public final void stopChild(Minecraft mc) {
-		onStop(mc);
-	}
+			@Override
+			public void release(Minecraft mc) {
+				if (!started || paused || !running()) return;
+				paused = true;
+				suspended = true;
+				suspendedAt = agent.tick();
+				onSuspend(mc);
+			}
 
-	public final void suspendChild(Minecraft mc) {
-		suspended = true;
-		suspendedAt = agent.tick();
-		onSuspend(mc);
-	}
-
-	public final void resumeChild(Minecraft mc) {
-		suspended = false;
-		onResume(mc);
-	}
-
-	public final void shiftChildTimers(long pausedTicks) {
-		startTick += pausedTicks;
-		lastProgressTick += pausedTicks;
-		onShiftTimers(pausedTicks);
+			@Override
+			public boolean moving() {
+				return started && running() && moves();
+			}
+		};
 	}
 
 	@Override

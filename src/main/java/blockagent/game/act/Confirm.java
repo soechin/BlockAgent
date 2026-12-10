@@ -27,6 +27,10 @@ public enum Confirm {
 	SLEEP_STARTED(40),
 	/** Shift 點擊把整疊移走：狀態編號變了。一次移走幾個由伺服器決定，最多等 40 tick(2 秒)再照背包實際數量結算。 */
 	QUICK_MOVE(40),
+	/** 點地獄門框：門裡那一格變成傳送門方塊。火與傳送門都由伺服器生成，40 tick(2 秒)沒亮就是這一下沒點著。 */
+	PORTAL_LIT(40),
+	/** 丟終界之眼：眼睛實體出現在客戶端。由伺服器生成，20 tick(1 秒)沒出現就是沒丟出去(這個維度沒有要塞可找時原版不丟也不扣)。 */
+	EYE_THROWN(20),
 	/** 拋竿：浮標實體出現在客戶端。浮標由伺服器生成，20 tick(1 秒)沒出現就當這一竿沒拋出去。 */
 	BOBBER_CAST(20),
 	/** 收竿：浮標實體消失(26.3 javap FishingHook.onClientRemoval 清掉 Player.fishing)。20 tick(1 秒)還在就不再等。 */

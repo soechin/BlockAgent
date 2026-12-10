@@ -38,6 +38,11 @@ public final class Inv {
 	private Inv() {
 	}
 
+	/** 「就是這種物品」的條件：交給動作決定手上要拿什麼、背包裡要找什麼。 */
+	public static Predicate<ItemStack> only(Item item) {
+		return s -> s.is(item);
+	}
+
 	/** Inventory 的索引 → InventoryMenu 的格子編號。 */
 	public static int menuSlot(int invIndex) {
 		return invIndex < 9 ? 36 + invIndex : invIndex;

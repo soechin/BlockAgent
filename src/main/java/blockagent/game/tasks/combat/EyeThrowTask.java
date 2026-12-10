@@ -1,6 +1,14 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.Inv;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.UseItem;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkToEntity;
 import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
 import blockagent.core.portal.EyeTrack;
@@ -12,7 +20,6 @@ import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.item.Items;
@@ -29,8 +36,6 @@ import java.util.Set;
  * 原版在找不到要塞的維度(地獄、終界)不會丟出去，也不扣眼睛。
  */
 public final class EyeThrowTask extends Task {
-	/** 丟出後多久還沒看到眼睛就當成這個維度沒有要塞。 */
-	private static final int SPAWN_TICKS = 20;
 	/** 眼睛原版飛 80 tick；多留一點給封包延遲。 */
 	private static final int FLIGHT_TICKS = 120;
 	/** 眼睛消失後多久內看掉落物。 */
@@ -39,17 +44,18 @@ public final class EyeThrowTask extends Task {
 	private static final double PICKUP_RANGE = 16;
 	private static final double PICKUP_DY = 4;
 	private static final int PICKUP_TICKS = 200;
+	/** 掉落物從半空中掉下來，最多等這麼久(2 秒)讓它落地再決定撿不撿。 */
+	private static final int SETTLE_TICKS = 40;
 
-	private enum Phase {SPAWN, FLIGHT, LAND, SETTLE, PICKUP}
-
-	private Phase phase = Phase.SPAWN;
+	private String state = "throw";
 	private final Set<Integer> existing = new HashSet<>();
 	private EyeOfEnder eye;
 	private Vec3 from;
 	private Vec3 last;
-	private long phaseTick;
 	private ItemEntity drop;
 	private int eyesBefore;
+	/** 眼睛的下場(shattered / dropped / picked_up)；還沒有結果是 null。 */
+	private String fate;
 
 	public EyeThrowTask(Agent agent) {
 		super(agent, "use_item");
@@ -63,113 +69,83 @@ public final class EyeThrowTask extends Task {
 
 	@Override
 	public String progress() {
-		return "state=" + phase.name().toLowerCase(java.util.Locale.ROOT);
-	}
-
-	@Override
-	public boolean moves() {
-		return phase == Phase.PICKUP;
+		return "state=" + state;
 	}
 
 	@Override
 	protected void start(Minecraft mc) {
 		for (EyeOfEnder e : Sense.now(mc).around(EyeOfEnder.class, 64, _ -> true)) existing.add(e.getId());
-		eyesBefore = blockagent.game.Inv.countWithOffhand(mc.player, Items.ENDER_EYE);
-		long mark = agent.guard.blockMark();
-		var r = mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
-		var blocked = agent.guard.blockedAfter(mark);
-		if (blocked != null) {
-			fail(blocked.code(), blocked.reason(), blocked.hint());
-			return;
-		}
-		if (!r.consumesAction()) {
-			// 原版視線正對終界門框時不丟，留給嵌眼睛
-			fail(ErrorCode.INVALID_ARGUMENT, "looking at an end portal frame; the eye was not thrown",
-				"pass the frame's x,y,z to insert the eye, or portal action=fill");
-			return;
-		}
-		mc.player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-		phaseTick = agent.tick();
+		eyesBefore = Inv.countWithOffhand(mc.player, Items.ENDER_EYE);
 	}
 
+	/**
+	 * 丟出去 → 跟著它飛到消失 → 看它掉在地上還是碎掉 → 掉在附近就走過去撿。
+	 * 被打斷後回來：已經丟出去就不再丟，照眼睛與掉落物當下的狀態接著做。
+	 */
 	@Override
-	protected void tick(Minecraft mc) {
-		switch (phase) {
-			case SPAWN -> spawn(mc);
-			case FLIGHT -> flight();
-			case LAND -> land(mc);
-			case SETTLE -> settle(mc);
-			case PICKUP -> pickup(mc);
-		}
+	protected Step flow(Minecraft mc) {
+		UseItem toss = new UseItem(agent.hands, Inv.only(Items.ENDER_EYE), Confirm.EYE_THROWN, this::spotted).guardedBy(agent.guard);
+		Step thrown = Steps.defer(() -> from != null ? null : Steps.mapFailure(Steps.perform(toss), EyeThrowTask::notThrown));
+		Step flight = Wait.until(_ -> {
+			if (!eye.isRemoved()) last = eye.position();
+			return eye.isRemoved();
+		}).atMost(FLIGHT_TICKS);
+		Step land = Wait.until(m -> {
+			drop = nearbyEye(m, last, 2.5);
+			return drop != null;
+		}).atMost(LAND_TICKS);
+		Step rest = Steps.seq(label("flight"), flight, label("land"), land, Steps.defer(this::afterLanding));
+		return Steps.seq(thrown, Steps.defer(() -> fate != null ? null : rest));
 	}
 
-	private void spawn(Minecraft mc) {
+	private Step label(String name) {
+		return Steps.run(_ -> {
+			state = name;
+			markProgress();
+		});
+	}
+
+	/** 這次丟出來的眼睛出現了沒(出現時記下起點)。 */
+	private boolean spotted(Minecraft mc) {
 		for (EyeOfEnder e : Sense.now(mc).around(EyeOfEnder.class, 3, _ -> true)) {
 			if (existing.contains(e.getId())) continue;
 			eye = e;
 			from = e.position();
 			last = from;
-			enter(Phase.FLIGHT);
-			return;
+			return true;
 		}
-		if (agent.tick() - phaseTick > SPAWN_TICKS) {
-			fail(ErrorCode.NOT_FOUND, "no stronghold for the eye to fly to in this dimension; the eye was not used",
-				"throw ender eyes in the overworld");
-		}
+		return false;
 	}
 
-	private void flight() {
-		if (!eye.isRemoved()) {
-			last = eye.position();
-			if (agent.tick() - phaseTick <= FLIGHT_TICKS) return;
-		}
-		enter(Phase.LAND);
+	private static Outcome notThrown(Outcome o) {
+		return switch (o.kind()) {
+			// 原版視線正對終界門框時不丟，留給嵌眼睛
+			case REJECTED -> Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "looking at an end portal frame; the eye was not thrown")
+				.hint("pass the frame's x,y,z to insert the eye, or portal action=fill");
+			case TIMEOUT -> Outcome.timeout(ErrorCode.NOT_FOUND, "no stronghold for the eye to fly to in this dimension; the eye was not used")
+				.hint("throw ender eyes in the overworld");
+			default -> o;
+		};
 	}
 
-	private void land(Minecraft mc) {
-		ItemEntity it = nearbyEye(mc, last, 2.5);
-		if (it != null) {
-			drop = it;
-			enter(Phase.SETTLE);
-			return;
-		}
-		if (agent.tick() - phaseTick > LAND_TICKS) finish(mc, "shattered");
-	}
-
-	/** 掉落物從半空中掉下來，等它落地(最多 2 秒)再決定撿不撿。 */
-	private void settle(Minecraft mc) {
-		if (drop.isRemoved()) {
-			finish(mc, pickedUp(mc) ? "picked_up" : "dropped");
-			return;
-		}
-		if (!drop.onGround() && agent.tick() - phaseTick < 40) return;
-		Vec3 me = mc.player.position();
-		Vec3 at = drop.position();
-		double h = Math.hypot(at.x - me.x, at.z - me.z);
-		if (h > PICKUP_RANGE || Math.abs(at.y - me.y) > PICKUP_DY) {
-			finish(mc, "dropped");
-			return;
-		}
-		enter(Phase.PICKUP);
-		path(Goals.near(drop.blockPosition(), 0));
-	}
-
-	private void pickup(Minecraft mc) {
-		if (drop.isRemoved()) {
-			agent.nav.stop();
-			finish(mc, pickedUp(mc) ? "picked_up" : "dropped");
-			return;
-		}
-		if (agent.tick() - phaseTick > PICKUP_TICKS) {
-			agent.nav.stop();
-			finish(mc, "dropped");
-			return;
-		}
-		if (!agent.nav.busy()) path(Goals.near(drop.blockPosition(), 0));
+	/** 眼睛消失後：沒有掉落物就是碎了；有就等它落地，掉在附近才走過去撿。 */
+	private Step afterLanding() {
+		if (drop == null) return Steps.run(_ -> fate = "shattered");
+		Step settle = Wait.until(_ -> drop.isRemoved() || drop.onGround()).atMost(SETTLE_TICKS);
+		Step fetch = Steps.defer(() -> {
+			Minecraft mc = Minecraft.getInstance();
+			Vec3 me = mc.player.position();
+			Vec3 at = drop.position();
+			boolean near = Math.hypot(at.x - me.x, at.z - me.z) <= PICKUP_RANGE && Math.abs(at.y - me.y) <= PICKUP_DY;
+			if (drop.isRemoved() || !near) return null;
+			Step walk = new WalkToEntity(this, drop, _ -> false, _ -> Outcome.OK).goal(at0 -> Goals.near(at0, 0), 1);
+			return Steps.seq(label("pickup"), Steps.within(PICKUP_TICKS, walk, _ -> Outcome.OK));
+		});
+		return Steps.seq(label("settle"), settle, fetch, Steps.run(m -> fate = drop.isRemoved() && pickedUp(m) ? "picked_up" : "dropped"));
 	}
 
 	private boolean pickedUp(Minecraft mc) {
-		return blockagent.game.Inv.countWithOffhand(mc.player, Items.ENDER_EYE) >= eyesBefore;
+		return Inv.countWithOffhand(mc.player, Items.ENDER_EYE) >= eyesBefore;
 	}
 
 	private ItemEntity nearbyEye(Minecraft mc, Vec3 at, double r) {
@@ -179,19 +155,14 @@ public final class EyeThrowTask extends Task {
 		return null;
 	}
 
-	private void enter(Phase next) {
-		phase = next;
-		phaseTick = agent.tick();
-		markProgress();
-	}
-
 	/** 結果：方向、終點、有沒有往下鑽、眼睛下場，以及第二次丟擲的建議點或要塞估計位置。 */
-	private void finish(Minecraft mc, String outcome) {
+	@Override
+	protected String result(Minecraft mc) {
 		Kv kv = Kv.of().put("item", "ender_eye").put("from", Fmt.pos(BlockPos.containing(from))).put("end", Fmt.pos(BlockPos.containing(last)));
 		boolean dove = EyeTrack.dove(from.y, last.y);
 		double bearing = EyeTrack.bearing(from.x, from.z, last.x, last.z);
 		if (!Double.isNaN(bearing)) kv.put("dir", EyeTrack.compass(bearing)).put("bearing", (int) Math.round(bearing) % 360);
-		kv.put("dove", dove).put("outcome", outcome);
+		kv.put("dove", dove).put("outcome", fate);
 		boolean overworld = mc.level.dimension().equals(Level.OVERWORLD);
 		String hint;
 		if (dove) {
@@ -221,21 +192,6 @@ public final class EyeThrowTask extends Task {
 			}
 			if (overworld) agent.lastEyeThrow = rejection == EyeTrack.Rejection.BEHIND_START ? null : now;
 		}
-		done(kv.quoted("hint", hint).toString());
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (phase == Phase.PICKUP && drop != null && !drop.isRemoved()) path(Goals.near(drop.blockPosition(), 0));
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		phaseTick += pausedTicks;
+		return kv.quoted("hint", hint).toString();
 	}
 }
