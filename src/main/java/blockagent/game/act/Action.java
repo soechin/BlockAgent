@@ -52,8 +52,13 @@ public abstract class Action {
 		return waitedTicks >= confirmation().ticks() ? expired(mc) : Outcome.PENDING;
 	}
 
+	/** 送出以後不再繼續(有了結果，或被放棄)時收手，例如放開按住的左鍵。預設沒有要收的。 */
+	protected void abandoned() {
+	}
+
 	/** 放棄這一次；之後再呼叫 {@link #tick} 會從事前檢查重新開始。 */
 	public final void reset() {
+		if (sent) abandoned();
 		sent = false;
 		waitedTicks = 0;
 	}

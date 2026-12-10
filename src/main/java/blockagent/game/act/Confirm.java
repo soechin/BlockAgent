@@ -30,7 +30,12 @@ public enum Confirm {
 	/** 拋竿：浮標實體出現在客戶端。浮標由伺服器生成，20 tick(1 秒)沒出現就當這一竿沒拋出去。 */
 	BOBBER_CAST(20),
 	/** 收竿：浮標實體消失(26.3 javap FishingHook.onClientRemoval 清掉 Player.fishing)。20 tick(1 秒)還在就不再等。 */
-	BOBBER_REELED(20);
+	BOBBER_REELED(20),
+	/**
+	 * 挖方塊：那一格換成別的方塊。最久挖 30 秒：最耗時的正常情況是鑽石鎬挖黑曜石 9.4 秒(硬度 50×1.5÷8 的速度)，
+	 * 空手挖石頭 7.5 秒；挖更久的是用錯工具，不值得等。要更早放棄的呼叫端自己再加期限。
+	 */
+	BLOCK_BROKEN(600);
 
 	private final int ticks;
 

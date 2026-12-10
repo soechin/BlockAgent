@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
@@ -8,7 +9,6 @@ import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.build.BreakTask;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.world.TunnelPlanner.Dir;
@@ -519,7 +519,7 @@ public final class DigTunnelTask extends Task {
 			if (idx < 0) return false;
 			return agent.hands.holdSlot(mc, idx) && Inv.canMineWithTool(mc.player.getMainHandItem(), st, toolMatcher);
 		}
-		BreakTask.equipBestTool(agent.hands, mc, st);
+		BreakBlock.equipBestTool(agent.hands, mc, st);
 		return !st.requiresCorrectToolForDrops() || mc.player.getMainHandItem().isCorrectToolForDrops(st);
 	}
 

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
@@ -358,7 +359,7 @@ final class BlueprintPlacer {
 			if (activePos.equals(diggingWrong)) {
 				acted = mc.gameMode.continueDestroyBlock(activePos, face);
 			} else {
-				BreakTask.equipBestTool(agent.hands, mc, cur);
+				BreakBlock.equipBestTool(agent.hands, mc, cur);
 				acted = mc.gameMode.startDestroyBlock(activePos, face);
 				if (acted) diggingWrong = activePos;
 			}

@@ -1,39 +1,33 @@
 package blockagent.game.tasks.build;
 
-
-import blockagent.game.act.Hands;
-import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
+import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
-import blockagent.game.Inv;
-import blockagent.core.result.ErrorCode;
+import blockagent.game.Fmt;
+import blockagent.game.act.BreakBlock;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.tasks.Task;
+import blockagent.game.world.Creative;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.SwingAnimation;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** 挖一格(需要在觸及範圍內)。守門員在 MultiPlayerGameMode 層擋下不能挖的方塊。 */
+/** 挖一格(需要在觸及範圍內)。 */
 public final class BreakTask extends Task {
 	private final BlockPos pos;
-	private final blockagent.core.items.ItemMatcher toolMatcher;
-	private Block original;
-	private Direction face;
+	private final ItemMatcher toolMatcher;
+	/** 開始挖了；被打斷後回來那一格已經空了，就是挖掉了。 */
 	private boolean started;
 	private boolean broken;
 
 	public BreakTask(Agent agent, BlockPos pos) {
-		this(agent, pos, blockagent.core.items.ItemMatcher.ANY);
+		this(agent, pos, ItemMatcher.ANY);
 	}
 
-	public BreakTask(Agent agent, BlockPos pos, blockagent.core.items.ItemMatcher toolMatcher) {
+	public BreakTask(Agent agent, BlockPos pos, ItemMatcher toolMatcher) {
 		super(agent, "break_block");
 		this.pos = pos.immutable();
-		this.toolMatcher = toolMatcher == null ? blockagent.core.items.ItemMatcher.ANY : toolMatcher;
+		this.toolMatcher = toolMatcher == null ? ItemMatcher.ANY : toolMatcher;
 		this.timeoutTicks = 20 * 30;
 	}
 
@@ -51,99 +45,26 @@ public final class BreakTask extends Task {
 
 	@Override
 	public String progress() {
-		String at = "pos=" + blockagent.game.Fmt.pos(pos);
+		String at = "pos=" + Fmt.pos(pos);
 		if (broken) return at + " state=broken";
 		if (status == Status.DONE) return at + " state=already_empty";
 		return at + (started ? " state=breaking" : " state=pending");
 	}
 
-	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
-	public static void equipBestTool(Hands hands, Minecraft mc, BlockState state) {
-		// 以徒手為基準：只有比徒手快、或掉落需要正確工具時才拿工具；速度一樣就不拿會耗損耐久的東西，
-		// 劍只在真的比較快時(蜘蛛網、竹子)才用(2026-11-22 試玩：拿鐵劍砍樹、挖石頭)。
-		if (!hands.holdTool(mc, state) && !Inv.worthDigging(mc.player.getMainHandItem(), state)) {
-			// 沒有更好的工具：換成空手或不會耗損的東西，不要用手上的劍或工具硬挖
-			if (!hands.hold(mc, ItemStack::isEmpty)) hands.hold(mc, s -> !s.isDamageableItem());
-		}
+	@Override
+	protected Step flow(Minecraft mc) {
+		return Steps.defer(() -> {
+			if (mc.level.getBlockState(pos).isAir()) {
+				broken = started;
+				return null;
+			}
+			return Steps.seq(Steps.run(_ -> started = true), Steps.perform(new BreakBlock(agent.hands, pos).tool(toolMatcher)),
+				Steps.run(_ -> broken = true));
+		});
 	}
 
 	@Override
-	protected void start(Minecraft mc) {
-		BlockState st = mc.level.getBlockState(pos);
-		if (st.isAir()) {
-			done("note=already_empty");
-			return;
-		}
-		if (!Reach.canReach(mc.player, pos)) {
-			fail(ErrorCode.PATH_BLOCKED, "out of reach; goto closer first");
-			return;
-		}
-		original = st.getBlock();
-		if (!selectBreakingTool(mc, st)) return;
-		face = Reach.faceToward(mc.player, pos);
-		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
-		started = mc.gameMode.startDestroyBlock(pos, face);
-		if (!started) {
-			fail(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
-		} else if (mc.level.getBlockState(pos).getBlock() != original) {
-			// 一碰就碎(創造模式，或花草這種硬度 0 的方塊)
-			broken = true;
-			done(blockagent.game.world.Creative.noDropsNote(mc));
-		}
-	}
-
-	@Override
-	protected void tick(Minecraft mc) {
-		BlockState st = mc.level.getBlockState(pos);
-		if (st.getBlock() != original) {
-			broken = true;
-			done(blockagent.game.world.Creative.noDropsNote(mc));
-			return;
-		}
-		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
-		if (!mc.gameMode.continueDestroyBlock(pos, face)) {
-			fail(ErrorCode.RULE_PROTECTED_BLOCK, "breaking was aborted (likely someone else's block)");
-			return;
-		}
-		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-	}
-
-	/** 反射接手時挖到一半停下了(onSuspend = onStop)：重新拿工具、從頭開始挖(H7)。 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		BlockState st = mc.level.getBlockState(pos);
-		if (st.getBlock() != original) {
-			broken = true;
-			done(blockagent.game.world.Creative.noDropsNote(mc));
-			return;
-		}
-		if (!Reach.canReach(mc.player, pos)) {
-			fail(ErrorCode.PATH_BLOCKED, "out of reach after a reflex moved the player; goto closer first");
-			return;
-		}
-		if (!selectBreakingTool(mc, st)) return;
-		face = Reach.faceToward(mc.player, pos);
-		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
-		if (!mc.gameMode.startDestroyBlock(pos, face)) {
-			fail(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
-		}
-	}
-
-	private boolean selectBreakingTool(Minecraft mc, BlockState st) {
-		if (toolMatcher.isAny() || blockagent.game.world.Creative.isCreative(mc)) {
-			equipBestTool(agent.hands, mc, st);
-			return true;
-		}
-		int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);
-		if (idx < 0) {
-			fail(ErrorCode.MISSING_TOOL, "no suitable tool matching " + toolMatcher.raw(), "equip or craft a matching tool");
-			return false;
-		}
-		return agent.hands.holdSlot(mc, idx);
+	protected String result(Minecraft mc) {
+		return broken ? Creative.noDropsNote(mc) : "note=already_empty";
 	}
 }

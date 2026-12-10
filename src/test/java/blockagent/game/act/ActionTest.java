@@ -19,6 +19,12 @@ class ActionTest {
 		Outcome ready = Outcome.OK;
 		Outcome sending = Outcome.OK;
 		int sent;
+		int abandoned;
+
+		@Override
+		protected void abandoned() {
+			abandoned++;
+		}
 
 		@Override
 		protected Confirm confirmation() {
@@ -100,5 +106,16 @@ class ActionTest {
 		a.reset();
 		a.tick(null);
 		assertEquals(2, a.sent);
+	}
+
+	@Test
+	void resetAfterSendingLetsGoOnce() {
+		Fake a = new Fake();
+		a.reset();
+		assertEquals(0, a.abandoned, "還沒送出就沒有東西要收");
+		a.tick(null);
+		a.reset();
+		a.reset();
+		assertEquals(1, a.abandoned, "送出後被放棄要收手，而且只收一次");
 	}
 }

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
@@ -156,7 +157,7 @@ public final class ClearAreaTask extends Task {
 			agent.nav.stop();
 			walking = false;
 		}
-		if (!digging) BreakTask.equipBestTool(agent.hands, mc, state);
+		if (!digging) BreakBlock.equipBestTool(agent.hands, mc, state);
 		Direction face = hit.getDirection();
 		Moves.lookAt(mc.player, hit.getLocation());
 		boolean acted;

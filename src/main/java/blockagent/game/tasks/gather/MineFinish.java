@@ -1,11 +1,11 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
-import blockagent.game.tasks.build.BreakTask;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
@@ -333,7 +333,7 @@ final class MineFinish {
 				mc.gameMode.continueDestroyBlock(top, face);
 			} else {
 				stopScaffoldDig(mc);
-				BreakTask.equipBestTool(agent.hands, mc, mc.level.getBlockState(top));
+				BreakBlock.equipBestTool(agent.hands, mc, mc.level.getBlockState(top));
 				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
 			}
 			cleanTarget = null;
@@ -416,7 +416,7 @@ final class MineFinish {
 		}
 		if (agent.nav.busy()) agent.nav.stop();
 		BlockState st = mc.level.getBlockState(leaf);
-		BreakTask.equipBestTool(agent.hands, mc, st);
+		BreakBlock.equipBestTool(agent.hands, mc, st);
 		Direction face = hit.getDirection();
 		Moves.lookAt(mc.player, hit.getLocation());
 		boolean acted = leaf.equals(owner.activeDig())

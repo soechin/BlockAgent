@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
@@ -10,7 +11,6 @@ import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
@@ -983,7 +983,7 @@ public final class MineTask extends Task {
 	private boolean selectBreakToolFor(Minecraft mc, BlockState st, boolean isTarget) {
 		if (Creative.isCreative(mc)) return true;
 		if (!isTarget || toolMatcher.isAny()) {
-			BreakTask.equipBestTool(agent.hands, mc, st);
+			BreakBlock.equipBestTool(agent.hands, mc, st);
 			return true;
 		}
 		int idx = Inv.findBestMiningTool(mc.player, st, toolMatcher, true);

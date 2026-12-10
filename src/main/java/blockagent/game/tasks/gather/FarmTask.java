@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
@@ -8,7 +9,6 @@ import blockagent.game.scan.Reach;
 import blockagent.game.scan.Crops;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.entity.FenceRoute;
 import blockagent.game.tasks.entity.PenDoor;
@@ -802,7 +802,7 @@ public final class FarmTask extends Task {
 		Direction face = Reach.faceToward(mc.player, p);
 		Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
 		if (!p.equals(digging)) {
-			BreakTask.equipBestTool(agent.hands, mc, st);
+			BreakBlock.equipBestTool(agent.hands, mc, st);
 			if (!mc.gameMode.startDestroyBlock(p, face)) return Dig.BLOCKED;
 			mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 			digging = p;

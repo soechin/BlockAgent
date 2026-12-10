@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.BreakBlock;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
@@ -420,7 +421,7 @@ public final class BuildTask extends Task {
 			if (p.equals(digging)) {
 				acted = mc.gameMode.continueDestroyBlock(p, face);
 			} else {
-				BreakTask.equipBestTool(agent.hands, mc, st);
+				BreakBlock.equipBestTool(agent.hands, mc, st);
 				acted = mc.gameMode.startDestroyBlock(p, face);
 				if (acted) digging = p;
 			}
@@ -611,7 +612,7 @@ public final class BuildTask extends Task {
 			} else {
 				stopScaffoldDig(mc);
 				BlockState state = mc.level.getBlockState(top);
-				BreakTask.equipBestTool(agent.hands, mc, state);
+				BreakBlock.equipBestTool(agent.hands, mc, state);
 				agent.log.log(blockagent.game.ActionLog.Source.ai, "scaffold_break", top.toShortString() + " " + RuleGuard.shortId(state));
 				if (mc.gameMode.startDestroyBlock(top, face)) diggingScaffold = top;
 			}
