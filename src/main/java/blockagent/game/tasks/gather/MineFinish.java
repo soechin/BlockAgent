@@ -110,7 +110,6 @@ final class MineFinish {
 		} else {
 			stage = Stage.PICKUP_GROUND;
 		}
-		agent.nav.applyRules();
 	}
 
 	/** 執行一 tick 收尾流程；回傳 {@code true} 表示全部收尾完畢，應由 {@link MineTask} 結案。 */
@@ -265,7 +264,6 @@ final class MineFinish {
 			stage = Stage.PICKUP_GROUND;
 			finishing = agent.tick();
 			pickupLastProgress = agent.tick();
-			agent.nav.applyRules();
 			return;
 		}
 		stage = Stage.CLEANUP;
@@ -276,7 +274,6 @@ final class MineFinish {
 		cleanIdle = 0;
 		cleanSkipped.clear();
 		diggingScaffold = null;
-		agent.nav.applyRules();
 	}
 
 	private void tickCleanup(Minecraft mc) {
@@ -302,7 +299,6 @@ final class MineFinish {
 			pickupBreakLeaf = null;
 			pickupLastProgress = agent.tick();
 			lastNearbyDrops = -1;
-			agent.nav.applyRules();
 			return;
 		}
 		if (cleanWait > 0) {

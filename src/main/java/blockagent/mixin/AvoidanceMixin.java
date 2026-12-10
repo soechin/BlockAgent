@@ -1,9 +1,9 @@
 package blockagent.mixin;
 
+import blockagent.game.nav.PathPolicy;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.game.Agent;
 import blockagent.game.scan.DangerZones;
-import blockagent.game.reflex.Reflexes;
 import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -31,7 +31,8 @@ public abstract class AvoidanceMixin {
 	@SuppressWarnings({"unchecked", "rawtypes"})
 	private static void blockagent$threatsOnly(baritone.api.utils.IPlayerContext ctx, CallbackInfoReturnable<List> cir) {
 		Agent a = Agent.get();
-		if (a == null || !a.session.isRunning()) return;
+		PathPolicy policy = a == null ? null : a.nav.policy();
+		if (policy == null) return;
 		try {
 			Constructor<?> ctor = blockagent$ctor;
 			Field coeff = blockagent$coefficient;
@@ -52,18 +53,11 @@ public abstract class AvoidanceMixin {
 			for (Object o : cir.getReturnValue()) {
 				if (coeff.getDouble(o) != mobCoefficient) out.add(o);
 			}
-			// 正在保命(溺水/岩漿/著火/防摔)、撤退或戰鬥時，需要立刻算出短路線；
-			// 套用重疊的 4× 避怪圈會讓 A* 展開百萬節點、卡住 1 秒以上挨打或淹死，此時略過避怪圈。
-			Reflexes.Kind reflex = a.reflexes.active();
-			if (reflex == null || reflex == Reflexes.Kind.EAT || reflex == Reflexes.Kind.UNSTUCK) {
-				// 這裡在 Baritone 的背景執行緒：只讀主執行緒更新的快照；主動交戰的目標本身不避開
-				int ignoreId = a.danger.ignoredEntityId();
-				for (DangerZones.Zone z : a.danger.snapshot()) {
-					if (ignoreId >= 0 && z.entityId() == ignoreId) continue;
-					out.add(ctor.newInstance(z.center(), CombatPolicy.AVOID_COEFFICIENT, z.radius()));
-				}
+			// 只讀主執行緒合成的那一份：保命、撤退或戰鬥時它不帶避怪圈，交戰中的目標也已經排除
+			for (DangerZones.Zone z : policy.threats()) {
+				out.add(ctor.newInstance(z.center(), CombatPolicy.AVOID_COEFFICIENT, z.radius()));
 			}
-			for (var cost : a.burnEdges.costs().entrySet()) {
+			for (var cost : policy.burnCosts().entrySet()) {
 				out.add(ctor.newInstance(cost.getKey(), cost.getValue(), 0));
 			}
 			cir.setReturnValue(out);

@@ -1,6 +1,8 @@
 package blockagent.game;
 
 
+import blockagent.game.scan.DangerZones;
+import java.util.List;
 import blockagent.game.tasks.Task;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
@@ -24,7 +26,9 @@ import blockagent.core.EventQueue;
 import blockagent.core.IdleTracker;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.Plan;
+import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
+import blockagent.game.nav.PathPolicy;
 import blockagent.game.act.Moves;
 import blockagent.game.nav.Nav;
 import blockagent.game.nav.baritone.BaritoneNav;
@@ -96,8 +100,10 @@ public final class Agent {
 	public final Control control;
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
 	public final Body body = new Body();
-	public final Nav nav = new BaritoneNav(this::pathRules, this::userLooking, this::taskPlans, this::beforePath);
-	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, nav::mayPlace);
+	private static final Goal.Region NOWHERE = (_, _, _) -> false;
+
+	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
+	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places());
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -302,7 +308,7 @@ public final class Agent {
 		chat.clear();
 		setStatusText("");
 		session.enterWorld();
-		nav.applyRules();
+		nav.sync();
 		if (!BaritoneNav.mixinTargetsPresent() && mc.player != null) {
 			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效(H10)：在聊天欄提醒使用者(只顯示在自己的畫面)
 			mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
@@ -348,7 +354,7 @@ public final class Agent {
 		archery.disconnect();
 		setStatusText("");
 		session.enterWorld();
-		nav.applyRules();
+		nav.sync();
 		events.add("world_joined", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started");
 	}
@@ -699,7 +705,7 @@ public final class Agent {
 			case RUNNING -> {
 				control.releaseMouse();
 				body.takeOver(Minecraft.getInstance());
-				nav.applyRules();
+				nav.sync();
 				if (from == Session.State.READY) {
 					events.add("session_started", Event.Level.URGENT, "AI started | hint=get_self, get_surroundings, memory_read" + planSuffix());
 				} else {
@@ -707,9 +713,13 @@ public final class Agent {
 				}
 				idle.touch();
 			}
-			case PAUSED -> control.restoreMouse();
+			case PAUSED -> {
+				control.restoreMouse();
+				nav.sync();
+			}
 			case ENDED -> {
 				control.stopEverything("session ended");
+				nav.sync();
 				String why = switch (session.endReason()) {
 					case LEFT_WORLD -> "reason=left_world";
 					case DISCONNECTED -> "reason=disconnected" + (disconnectReason != null ? " detail=" + blockagent.core.result.Kv.quote(disconnectReason) : "");
@@ -764,7 +774,6 @@ public final class Agent {
 			body.letGo(mc);
 			return;
 		}
-		nav.enforce(tick);
 		observeWorld(mc);
 		try {
 			reflexes.tick(mc);
@@ -774,6 +783,8 @@ public final class Agent {
 			keepAfloat(mc);
 		} finally {
 			body.commit(mc);
+			// 這個 tick 裡任務與反射改變的要求、剛更新的避讓範圍，在導航下一次算路前換上去
+			nav.sync();
 		}
 		observation.tick(mc);
 		if (idle.poll(tasks.hasActiveTask())) {
@@ -791,6 +802,24 @@ public final class Agent {
 	private Predicate<ItemStack> taskHotbarKeep() {
 		Task t = tasks.current();
 		return t == null ? null : t.hotbarKeep();
+	}
+
+	/**
+	 * 導航現在要照的規矩與要避開的地方；AI 沒在執行時回 null(導航與它的 Mixin 不介入)。
+	 * 正在保命、撤退或戰鬥時不帶避怪圈：重疊的避怪圈會讓搜尋展開上百萬個節點、卡住 1 秒以上，這時要立刻算出短路線。
+	 */
+	private PathPolicy pathPolicy() {
+		if (!session.isRunning()) return null;
+		Task t = tasks.current();
+		Reflexes.Kind reflex = reflexes.active();
+		List<DangerZones.Zone> threats = List.of();
+		if (reflex == null || reflex == Reflexes.Kind.EAT || reflex == Reflexes.Kind.UNSTUCK) {
+			// 主動交戰的目標本身不避開
+			int engaged = danger.ignoredEntityId();
+			threats = engaged < 0 ? danger.snapshot() : danger.snapshot().stream().filter(z -> z.entityId() != engaged).toList();
+		}
+		return new PathPolicy(pathRules(), t == null ? NOWHERE : t::forbidsScaffold, guard::canPathBreak, threats,
+			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
 	}
 
 	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §5)。 */

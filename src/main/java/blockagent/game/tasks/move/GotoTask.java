@@ -126,7 +126,6 @@ public final class GotoTask extends Task {
 		BlockPos at = mc.player.blockPosition();
 		if (cheapScaffold || !isTallClimb(at.getX(), at.getY(), at.getZ(), targetX, targetY, targetZ)) return false;
 		cheapScaffold = true;
-		agent.nav.applyRules();
 		idleTicks = 0;
 		restartPath();
 		agent.log.log(ActionLog.Source.ai, "goto_replan", "tall climb from=" + at.toShortString());

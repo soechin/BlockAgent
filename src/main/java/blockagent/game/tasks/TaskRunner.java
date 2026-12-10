@@ -140,7 +140,6 @@ public final class TaskRunner {
 		t.startDim = mc.level == null ? null : mc.level.dimension();
 		current = t;
 		pendingResult = t;
-		agent.nav.applyRules();
 		try {
 			t.start(mc);
 		} catch (RuntimeException e) {
@@ -216,7 +215,6 @@ public final class TaskRunner {
 			// 收尾失敗不影響結果回報
 		} finally {
 			if (agent.session.isRunning() && !t.suspended) agent.body.handOver(mc);
-			agent.nav.applyRules();
 		}
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
@@ -324,7 +322,6 @@ public final class TaskRunner {
 		if (t == null || t.suspended) return false;
 		t.suspended = true;
 		t.suspendedAt = agent.tick();
-		agent.nav.applyRules();
 		Minecraft mc = Minecraft.getInstance();
 		try {
 			t.onSuspend(mc);
@@ -345,7 +342,6 @@ public final class TaskRunner {
 		t.startTick += paused;
 		t.lastProgressTick += paused;
 		t.onShiftTimers(paused);
-		agent.nav.applyRules();
 		Minecraft mc = Minecraft.getInstance();
 		if (t.running()) {
 			try {

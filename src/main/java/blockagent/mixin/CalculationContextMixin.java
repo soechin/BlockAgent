@@ -1,7 +1,7 @@
 package blockagent.mixin;
 
+import blockagent.game.nav.PathPolicy;
 import blockagent.game.Agent;
-import blockagent.game.tasks.Task;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -17,10 +17,9 @@ public abstract class CalculationContextMixin {
 	@Inject(method = "breakCostMultiplierAt", at = @At("HEAD"), cancellable = true, remap = false)
 	private void blockagent$avoidProtected(int x, int y, int z, BlockState current, CallbackInfoReturnable<Double> cir) {
 		Agent a = Agent.get();
-		if (a != null && a.session.isRunning()) {
-			if (!a.guard.canPathBreak(x, y, z, current)) {
-				cir.setReturnValue(baritone.api.pathing.movement.ActionCosts.COST_INF);
-			}
+		PathPolicy policy = a == null ? null : a.nav.policy();
+		if (policy != null && !policy.breaks().allows(x, y, z, current)) {
+			cir.setReturnValue(baritone.api.pathing.movement.ActionCosts.COST_INF);
 		}
 	}
 
@@ -28,8 +27,8 @@ public abstract class CalculationContextMixin {
 	private void blockagent$preserveDoorway(int x, int y, int z, BlockState current, CallbackInfoReturnable<Double> cir) {
 		Agent a = Agent.get();
 		// 門口、藍圖預留空位與預計要蓋方塊的目標格皆不准尋路拿來墊腳(S4.8c；M14；R92)
-		Task t = a == null ? null : a.tasks.current();
-		if (t != null && t.forbidsScaffold(x, y, z)) {
+		PathPolicy policy = a == null ? null : a.nav.policy();
+		if (policy != null && policy.noScaffold().contains(x, y, z)) {
 			cir.setReturnValue(baritone.api.pathing.movement.ActionCosts.COST_INF);
 		}
 	}

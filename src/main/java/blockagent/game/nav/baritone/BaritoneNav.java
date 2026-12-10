@@ -7,6 +7,7 @@ import baritone.api.utils.input.Input;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.game.nav.Nav;
+import blockagent.game.nav.PathPolicy;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,7 +53,8 @@ public final class BaritoneNav implements Nav {
 	static final double FEET_OFFSET = 0.1251;
 	private static final Logger LOG = LoggerFactory.getLogger("blockagent");
 
-	private final Supplier<PathRules> rules;
+	private final Supplier<PathPolicy> source;
+	private volatile PathPolicy policy;
 	private final BooleanSupplier userLooking;
 	private final Predicate<BlockPos> plannedCell;
 	private final Consumer<Minecraft> beforePath;
@@ -60,14 +62,14 @@ public final class BaritoneNav implements Nav {
 	/**
 	 * 參數都只在 client thread 呼叫。
 	 *
-	 * @param rules       走路的一方現在的要求
+	 * @param source      合成最新的一份 {@link PathPolicy}；AI 沒在執行時回 null
 	 * @param userLooking 使用者是不是正在用滑鼠看別的地方
 	 * @param plannedCell 這一格是不是任務自己預計要蓋的(不算尋路墊腳)
 	 * @param beforePath  開始尋路前的準備(把墊腳方塊換上快捷列，讓 Baritone 第一次算路就讀得到)
 	 */
-	public BaritoneNav(Supplier<PathRules> rules, BooleanSupplier userLooking, Predicate<BlockPos> plannedCell,
+	public BaritoneNav(Supplier<PathPolicy> source, BooleanSupplier userLooking, Predicate<BlockPos> plannedCell,
 					   Consumer<Minecraft> beforePath) {
-		this.rules = rules;
+		this.source = source;
 		this.userLooking = userLooking;
 		this.plannedCell = plannedCell;
 		this.beforePath = beforePath;
@@ -80,6 +82,7 @@ public final class BaritoneNav implements Nav {
 
 	@Override
 	public void go(Goal goal) {
+		sync();
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player != null) {
 			BlockPos feet = feet();
@@ -185,12 +188,18 @@ public final class BaritoneNav implements Nav {
 	}
 
 	@Override
-	public boolean mayPlace() {
-		return BaritoneAPI.getSettings().allowPlace.value;
+	public PathPolicy policy() {
+		return policy;
 	}
 
 	@Override
-	public void applyRules() {
+	public void sync() {
+		PathPolicy latest = source.get();
+		policy = latest;
+		apply(latest == null ? PathRules.FREE : latest.rules());
+	}
+
+	private void apply(PathRules want) {
 		Settings s = BaritoneAPI.getSettings();
 		s.chatControl.value = false;
 		s.chatControlAnyway.value = false;
@@ -199,45 +208,23 @@ public final class BaritoneNav implements Nav {
 		s.allowParkour.value = false;
 		s.allowParkourPlace.value = false;
 		s.allowWaterBucketFall.value = false;
-		PathRules want = rules.get();
 		s.freeLook.value = userLooking.getAsBoolean();
 		s.chatDebug.value = false;
 		s.desktopNotifications.value = false;
 		// 走路的一方(任務；自衛、撤退期間只用走的)的要求由這裡統一套用(docs/ARCHITECTURE.md §5)
 		s.allowBreak.value = want.breaks();
 		s.allowPlace.value = want.places();
-		s.allowSprint.reset();
-		if (!want.sprints()) s.allowSprint.value = false;
-		s.maxFallHeightNoWater.reset();
-		s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.value, want.maxFall());
+		// 每個 tick 都會套用一次，各設定只指定一次(不先還原再改)：尋路執行緒不會讀到中間值
+		s.allowSprint.value = want.sprints() && s.allowSprint.defaultValue;
+		s.maxFallHeightNoWater.value = Math.max(s.maxFallHeightNoWater.defaultValue, want.maxFall());
 		s.blockBreakAdditionalPenalty.value = BLOCK_BREAK_ADDITIONAL_PENALTY;
-		s.blockPlacementPenalty.value = placementPenalty(s, want);
+		s.blockPlacementPenalty.value = want.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
 		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
 		s.avoidance.value = true;
 		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以(S4.2k)
 		s.blocksToAvoid.value = want.portals() ? List.of() : List.of(Blocks.NETHER_PORTAL);
-	}
-
-	private static double placementPenalty(Settings s, PathRules want) {
-		return want.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
-	}
-
-	/** 每 20 tick 檢查一次，被改動就改回去。 */
-	@Override
-	public void enforce(long tick) {
-		if (tick % 20 != 0) return;
-		Settings s = BaritoneAPI.getSettings();
-		PathRules want = rules.get();
-		if (s.chatControl.value || s.chatControlAnyway.value || s.prefixControl.value || s.allowInventory.value
-			|| s.allowParkour.value || s.allowParkourPlace.value || s.allowWaterBucketFall.value
-			|| s.blockBreakAdditionalPenalty.value != BLOCK_BREAK_ADDITIONAL_PENALTY
-			|| s.blockPlacementPenalty.value != placementPenalty(s, want)
-			|| !s.avoidance.value || s.blocksToAvoid.value.contains(Blocks.NETHER_PORTAL) == want.portals()
-			|| s.chatDebug.value || s.desktopNotifications.value || s.useSwordToMine.value) {
-			applyRules();
-		}
 	}
 
 	/** Baritone 的 {@code freeLook}：true 時只改移動方向、不動鏡頭(S1.4、S8.2a)。 */

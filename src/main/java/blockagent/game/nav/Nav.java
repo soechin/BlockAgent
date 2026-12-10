@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * 導航：設一個目標，它自己算路、走過去，路上需要時挖方塊或放方塊墊腳。只在 client thread 呼叫。
- * 走路的一方對它的要求由 {@code Agent} 提供(見 {@link blockagent.core.nav.PathRules})。
+ * 要照的規矩與要避開的地方由 {@code Agent} 合成一份 {@link PathPolicy} 提供。
  */
 public interface Nav {
 	/**
@@ -60,14 +60,14 @@ public interface Nav {
 	/** 導航可以拿來墊腳的物品(唯讀)。 */
 	List<Item> scaffoldItems();
 
-	/** 照現在套用的要求，導航准不准放方塊墊腳。 */
-	boolean mayPlace();
+	/**
+	 * 換上最新的一份 {@link PathPolicy} 並照它設定自己。每次 {@link #go} 之前導航自己會做；
+	 * {@code Agent} 另外在每個 tick 結尾、進世界與工作階段改變時呼叫。任務與反射改了要求不用自己呼叫。
+	 */
+	void sync();
 
-	/** 重新讀走路一方的要求並套用；要求變了(任務換階段、反射開始或結束)之後呼叫。 */
-	void applyRules();
-
-	/** 每 tick 呼叫：固定的設定被外力改掉時改回去。 */
-	void enforce(long tick);
+	/** 現在套用的那一份；AI 沒在執行時是 null。尋路執行緒也會讀。 */
+	PathPolicy policy();
 
 	/**
 	 * 走路時鏡頭跟著前進方向；使用者用滑鼠看別的地方時傳 true，導航只改移動方向、不動鏡頭。

@@ -23,7 +23,7 @@ public abstract class ToolSetMixin {
 	private void blockagent$avoidWastingTools(Block block, boolean preferSilkTouch, boolean pathingCalculation, CallbackInfoReturnable<Integer> cir) {
 		// 只在 AI 執行中介入：暫停、待命時是使用者自己在玩(或自己下 Baritone 指令)，不能動他的快捷列(M6)
 		Agent agent = Agent.get();
-		if (agent == null || !agent.session.isRunning()) return;
+		if (agent == null || agent.nav.policy() == null) return;
 		Minecraft mc = Minecraft.getInstance();
 		var p = mc.player;
 		if (p == null) return;

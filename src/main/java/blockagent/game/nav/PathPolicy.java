@@ -1,0 +1,39 @@
+package blockagent.game.nav;
+
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.nav.Goal;
+import blockagent.core.nav.PathRules;
+import blockagent.game.scan.DangerZones;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 導航算路與走路時要照的規矩、要避開的地方。{@code Agent} 在 client thread 合成一份新的整份換掉；
+ * 尋路執行緒只透過 {@link Nav#policy()} 讀這一份(docs/DEV_RULES.md §3)。
+ * 清單與對照表都不可變；{@code noScaffold} 與 {@code breaks} 會在尋路執行緒被呼叫，只能讀不可變或執行緒安全的資料。
+ *
+ * @param rules          走路的一方的要求
+ * @param noScaffold     不准拿來墊腳的格子(門口、藍圖預留的空位、預計要蓋方塊的格子)
+ * @param breaks         開路時哪些方塊可以順手拆
+ * @param threats        要繞開的威脅圈；正在保命、撤退或戰鬥時是空的(要立刻算出短路線)，交戰中的目標也不在裡面
+ * @param burnCosts      貼著岩漿與火的落腳格，值是成本要乘的倍數
+ * @param clouds         龍息雲與預測的噴火範圍，路線不能穿過
+ * @param escapingBreath 正在逃出龍息：准許從雲裡往外走
+ */
+public record PathPolicy(PathRules rules, Goal.Region noScaffold, BreakRule breaks, List<DangerZones.Zone> threats,
+						 Map<BlockPos, Double> burnCosts, List<DragonPolicy.Cloud> clouds, boolean escapingBreath) {
+	public PathPolicy {
+		threats = List.copyOf(threats);
+		burnCosts = Map.copyOf(burnCosts);
+		clouds = List.copyOf(clouds);
+	}
+
+	/** 開路時 (x,y,z) 這格的方塊能不能順手拆。 */
+	@FunctionalInterface
+	public interface BreakRule {
+		boolean allows(int x, int y, int z, BlockState state);
+	}
+}

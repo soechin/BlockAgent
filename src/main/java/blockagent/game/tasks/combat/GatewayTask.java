@@ -304,7 +304,6 @@ public final class GatewayTask extends Task {
 			} else {
 				idleTicks = 0;
 				resetApproach();
-				agent.nav.applyRules();
 				path(Goals.at(s.feet()));
 				enter(Phase.WALK);
 			}

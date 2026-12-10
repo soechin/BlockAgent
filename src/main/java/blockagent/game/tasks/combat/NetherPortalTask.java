@@ -177,8 +177,6 @@ public final class NetherPortalTask extends Task {
 		fromPos = mc.player.blockPosition();
 		if (entering) {
 			phase = Phase.WALK_IN;
-			// 進門任務才准尋路穿過傳送門方塊(導航的要求依 crossesDimensions 決定)
-			agent.nav.applyRules();
 			path(Goals.at(inside));
 			return;
 		}
@@ -187,7 +185,6 @@ public final class NetherPortalTask extends Task {
 			return;
 		}
 		phase = Phase.BUILD;
-		agent.nav.applyRules();
 		inner.startChild(mc, fromDim);
 		afterInner(mc);
 	}
@@ -226,8 +223,6 @@ public final class NetherPortalTask extends Task {
 		}
 		phase = Phase.LIGHT;
 		markProgress();
-		// 施工的設定(不准挖放、鷹架)換回一般設定
-		agent.nav.applyRules();
 	}
 
 	private void light(Minecraft mc) {
@@ -239,7 +234,6 @@ public final class NetherPortalTask extends Task {
 				phase = Phase.DESCEND;
 				idleTicks = 0;
 				markProgress();
-				agent.nav.applyRules();
 				path(Goals.near(base, 3));
 				return;
 			}

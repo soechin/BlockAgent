@@ -322,8 +322,6 @@ public final class Reflexes {
 
 	private void begin(Minecraft mc, Kind k, String why) {
 		active = k;
-		// 自衛、撤退只用走的(Kind#walksOnly)：沒有任務可暫停時也要在開始移動前套用
-		agent.nav.applyRules();
 		activeReason = why;
 		activeTicks = 0;
 		defense.resetForBegin();
@@ -449,7 +447,6 @@ public final class Reflexes {
 		Kind k = active;
 		if (k == null) return;
 		active = null;
-		agent.nav.applyRules();
 		if (k == Kind.EAT) UseKey.release(mc);
 		if (k == Kind.RETREAT) retreat.releaseControls(mc);
 		if (k == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
@@ -556,7 +553,6 @@ public final class Reflexes {
 			if (active == Kind.UNSTUCK && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
-			agent.nav.applyRules();
 			affectedTaskId = 0;
 		}
 		unstuck.stopAll(mc);

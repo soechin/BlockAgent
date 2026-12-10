@@ -254,7 +254,6 @@ public final class MineTask extends Task {
 			exploreInitialized = true;
 			buildExploreWaypoints(origin != null ? origin : mc.player.blockPosition());
 		}
-		agent.nav.applyRules();
 		tickExplore(mc);
 	}
 
@@ -275,7 +274,6 @@ public final class MineTask extends Task {
 		phase = Phase.LOCAL_MINE;
 		usingScaffold = false;
 		exploreGoal = null;
-		agent.nav.applyRules();
 		if (mc.level != null && mc.player != null) tickLocalMine(mc);
 	}
 
@@ -481,10 +479,7 @@ public final class MineTask extends Task {
 			Goal stand = buildStandGoal(mc, pos);
 			Goal goal;
 			if (stand != null) {
-				if (usingScaffold) {
-					usingScaffold = false;
-					agent.nav.applyRules();
-				}
+				usingScaffold = false;
 				goal = stand;
 			} else if (treeTarget) {
 				pillarAttempted = true;
@@ -763,10 +758,7 @@ public final class MineTask extends Task {
 	}
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
-		if (!usingScaffold) {
-			usingScaffold = true;
-			agent.nav.applyRules();
-		}
+		usingScaffold = true;
 		if (Creative.isCreative(mc)) {
 			if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
 				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(agent.nav.scaffoldItems()), BuildTask.SCAFFOLD_COUNT);
@@ -777,7 +769,6 @@ public final class MineTask extends Task {
 		boolean staged = agent.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
-			agent.nav.applyRules();
 		}
 		return staged;
 	}
@@ -1127,7 +1118,6 @@ public final class MineTask extends Task {
 		} else {
 			walking = false;
 			currentTarget = null;
-			agent.nav.applyRules();
 		}
 	}
 

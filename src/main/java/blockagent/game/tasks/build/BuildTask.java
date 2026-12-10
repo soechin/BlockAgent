@@ -503,7 +503,6 @@ public final class BuildTask extends Task {
 		endHint = hint;
 		placer.releaseControls(Minecraft.getInstance());
 		if (scaffold.isEmpty()) {
-			agent.nav.applyRules();
 			end();
 			return;
 		}
@@ -515,7 +514,6 @@ public final class BuildTask extends Task {
 		cleanTarget = null;
 		cleanIdle = 0;
 		cleanSkipped.clear();
-		agent.nav.applyRules();
 		markProgress();
 	}
 
@@ -575,7 +573,6 @@ public final class BuildTask extends Task {
 			}
 			scaffold.clear();
 			cleaning = false;
-			agent.nav.applyRules();
 			agent.nav.stop();
 			end();
 			return;

@@ -414,7 +414,6 @@ final class BlueprintPlacer {
 				startScaffoldApproach(mc, activePos, activePlans);
 			} else {
 				usingScaffoldPath = false;
-				agent.nav.applyRules();
 				deferOrFail(activePos, "unreachable");
 				phase = Phase.IDLE;
 			}
@@ -432,7 +431,6 @@ final class BlueprintPlacer {
 		Goal pillarGoal = buildPillarGoal(mc, pos, plans);
 		if (pillarGoal == null) {
 			usingScaffoldPath = false;
-			agent.nav.applyRules();
 			deferOrFail(pos, "unreachable");
 			phase = Phase.IDLE;
 			activePos = null;
@@ -444,7 +442,6 @@ final class BlueprintPlacer {
 
 	private void beginPath(Goal goal, boolean scaffoldMode) {
 		usingScaffoldPath = scaffoldMode;
-		agent.nav.applyRules();
 		bestDistSq = Double.POSITIVE_INFINITY;
 		waitTicks = 0;
 		phase = scaffoldMode ? Phase.PATH_PILLAR : Phase.PATH_STAND;
@@ -453,7 +450,6 @@ final class BlueprintPlacer {
 
 	private void beginTurn(Minecraft mc, PlanChoice choice) {
 		usingScaffoldPath = false;
-		agent.nav.applyRules();
 		if (agent.nav.busy()) agent.nav.stop();
 		agent.body.cancelAll();
 		chosenPlan = choice;
@@ -709,9 +705,8 @@ final class BlueprintPlacer {
 			return BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null;
 		}
 		if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null) return true;
-		// 先開啟 allowPlace 再補墊腳方塊，同時保護藍圖還需要的建材
+		// 先宣告要墊腳(導航的要求跟著准許放方塊)再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
-		agent.nav.applyRules();
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);
 		boolean staged = agent.hands.stageScaffold(mc, stack -> {
 			Item item = stack.getItem();
@@ -720,7 +715,6 @@ final class BlueprintPlacer {
 		});
 		if (!staged) {
 			usingScaffoldPath = false;
-			agent.nav.applyRules();
 		}
 		return staged;
 	}
