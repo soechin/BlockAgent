@@ -3,7 +3,7 @@ package blockagent.game.tasks.combat;
 
 import blockagent.core.combat.RangedFacts.Kind;
 import blockagent.game.scan.RangedItems;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;

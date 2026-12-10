@@ -1,7 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;

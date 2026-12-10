@@ -23,7 +23,7 @@ import blockagent.game.tasks.combat.EyeThrowTask;
 import blockagent.game.tasks.combat.ShootTask;
 import blockagent.game.tasks.entity.LivestockTask;
 import blockagent.game.tasks.move.MountTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.entity.BarterTask;
 import blockagent.game.tasks.entity.TradeTask;
 import blockagent.game.tasks.entity.UseEntityTask;

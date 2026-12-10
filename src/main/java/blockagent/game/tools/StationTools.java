@@ -19,7 +19,7 @@ import blockagent.game.tasks.station.BrewTask;
 import blockagent.game.tasks.station.GrindstoneTask;
 import blockagent.game.tasks.station.SmithingTask;
 import blockagent.game.tasks.station.StonecutTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.StationTask;
 import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;

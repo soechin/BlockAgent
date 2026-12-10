@@ -18,7 +18,7 @@ import blockagent.game.combat.Deflect;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.scan.Threats;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;

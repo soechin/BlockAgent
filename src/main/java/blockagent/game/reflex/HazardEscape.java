@@ -15,7 +15,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.DragonFight;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;

@@ -1,5 +1,7 @@
 package blockagent.game.tasks;
 
+import blockagent.game.act.Moves;
+import blockagent.game.act.MenuOps;
 import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;

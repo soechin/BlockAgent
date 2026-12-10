@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.act.Moves;
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;

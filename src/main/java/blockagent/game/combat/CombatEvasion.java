@@ -14,7 +14,7 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;

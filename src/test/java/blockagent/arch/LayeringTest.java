@@ -36,14 +36,15 @@ class LayeringTest {
 		Map.entry("game/scan", 1),
 		Map.entry("game/world", 2),
 		Map.entry(GAME_ROOT, 3),
-		Map.entry("game/act", 3),
-		Map.entry("game/nav", 3),
-		Map.entry("game/step", 4),
-		Map.entry(TASKS, 5),
-		Map.entry("game/combat", 5),
-		Map.entry("game/reflex", 5),
-		Map.entry("game/build", 5),
-		Map.entry(TOOLS, 6),
+		// 身體控制與導航：game 根套件的工具類別(Inv、Control、UseKey、Bari)會逐步搬進這兩個套件，搬完之前它們可以引用還留在根套件的
+		Map.entry("game/act", 4),
+		Map.entry("game/nav", 4),
+		Map.entry("game/step", 5),
+		Map.entry(TASKS, 6),
+		Map.entry("game/combat", 6),
+		Map.entry("game/reflex", 6),
+		Map.entry("game/build", 6),
+		Map.entry(TOOLS, 7),
 		Map.entry("進入點", ENTRY_LAYER));
 
 	/** game 根套件裡屬於進入點的類別；其餘是底層工具類別。 */

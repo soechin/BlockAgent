@@ -2,7 +2,7 @@ package blockagent.game.tasks.entity;
 
 
 import blockagent.game.tasks.EntityTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.combat.HuntTask;
 import blockagent.game.Agent;
 import blockagent.game.Inv;

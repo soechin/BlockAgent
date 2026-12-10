@@ -2,7 +2,7 @@ package blockagent.game.tasks.gather;
 
 
 import blockagent.game.scan.Crops;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
 import blockagent.game.tasks.build.BuildTask;

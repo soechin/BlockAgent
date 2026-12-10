@@ -15,7 +15,7 @@ import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.core.result.Kv;
 import blockagent.game.tasks.gather.HarvestTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;

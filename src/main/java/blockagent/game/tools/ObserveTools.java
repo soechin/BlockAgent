@@ -12,7 +12,7 @@ import blockagent.BlockAgentMod;
 import blockagent.core.AdvancementBook;
 import blockagent.core.ChatPolicy;
 import blockagent.game.reflex.Reflexes;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;

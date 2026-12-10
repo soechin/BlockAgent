@@ -4,7 +4,7 @@ import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;

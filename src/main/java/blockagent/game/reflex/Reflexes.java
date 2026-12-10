@@ -11,7 +11,7 @@ import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
 import blockagent.core.result.ErrorCode;

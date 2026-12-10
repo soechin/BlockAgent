@@ -30,7 +30,7 @@ import blockagent.game.tasks.gather.FarmTask;
 import blockagent.game.tasks.gather.HarvestTask;
 import blockagent.game.tasks.gather.PlantTask;
 import blockagent.game.tasks.gather.MineTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.station.SmeltTask;
 import blockagent.game.tasks.StationTask;
 import blockagent.mcp.Args;

@@ -1,7 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.combat.HuntTask;
 import baritone.api.pathing.goals.Goal;

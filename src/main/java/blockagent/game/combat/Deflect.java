@@ -4,7 +4,7 @@ import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;

@@ -9,7 +9,7 @@ import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.UseKey;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;

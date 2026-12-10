@@ -905,7 +905,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(at).isAir() && !mc.level.getBlockState(at.below()).isAir()), "放置格應是空氣、下方有地板");
 		boolean placed = k.ctx.computeOnClient(mc -> {
 			if (!blockagent.game.Inv.selectInHand(mc, s -> s.is(net.minecraft.world.item.Items.TORCH))) return false;
-			if (!blockagent.game.tasks.Moves.useOn(mc, at.below(), Direction.UP).consumesAction()) return false;
+			if (!blockagent.game.act.Moves.useOn(mc, at.below(), Direction.UP).consumesAction()) return false;
 			mc.getConnection().handleBlockUpdate(
 				new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(at, Blocks.AIR.defaultBlockState()));
 			return true;

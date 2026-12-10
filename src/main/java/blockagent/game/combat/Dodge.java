@@ -3,7 +3,7 @@ package blockagent.game.combat;
 import blockagent.game.scan.Sighting;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.Agent;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;

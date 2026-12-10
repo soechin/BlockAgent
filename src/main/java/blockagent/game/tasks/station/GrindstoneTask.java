@@ -2,7 +2,7 @@ package blockagent.game.tasks.station;
 
 
 import blockagent.game.tasks.ContainerTask;
-import blockagent.game.tasks.MenuOps;
+import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;

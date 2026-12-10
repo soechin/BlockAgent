@@ -1,4 +1,4 @@
-package blockagent.game.tasks;
+package blockagent.game.act;
 
 import blockagent.game.Inv;
 import net.minecraft.client.Minecraft;

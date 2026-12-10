@@ -89,7 +89,7 @@
 | 時間(計時、重試、放棄) | 每個類別自己數 tick | 手寫計時與重試欄位 123；階段列舉 33 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 26；物品種類特判 51 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 210 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 199 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -131,7 +131,7 @@ flowchart TD
     Mcp --> Core
 ```
 
-- 只能往下引用；同層互不引用，共用的東西下放一層。任務的領域套件可以引用任務基底套件。層級表在 `LayeringTest`，新增套件要先登記。
+- 只能往下引用；同層互不引用，共用的東西下放一層。搬遷期間 `game/act`、`game/nav` 可以引用還留在 `game` 根套件的工具類別(`Inv`、`Control`、`UseKey`、`Bari`)，R96、R97 把它們搬進來。任務的領域套件可以引用任務基底套件。層級表在 `LayeringTest`，新增套件要先登記。
 - 行為層只讀世界快照、只透過步驟與意圖驅動身體，不直接掃世界、按鍵或出手。
 - `mixin` 的 `*Accessor`/`*Invoker` 是葉節點，任何層都可引用；其他 Mixin 類別只引用別人、不被引用。
 - `baritone.*` 只允許出現在 `game/nav/baritone` 與 Baritone Mixin。
@@ -181,12 +181,14 @@ flowchart TD
     - 搶佔以整個任務為單位：反射開始時呼叫任務的 `onSuspend`，結束時呼叫 `onResume`；34 個任務覆寫 `onResume`、33 個覆寫 `onStop`，各自重建狀態。`Reflexes.end` 依反射種類分支清理。
     - 交接靠觸發條件裡的例外：正在擋苦力怕時不撤退、吃到一半不打斷、跑不掉改交自衛。
     - 手上拿什麼沒有統一決定：`Inv.selectInHand` 有 53 處呼叫，任務、戰鬥、進食與尋路開路互相換掉對方的物品。
+    - `game/act/Moves` 混著三種東西：純讀取(搆不搆得到、視線、掃方塊)、視角與按鍵、對方塊出手；`scan` 與 `world` 有 3 個檔案為了前者回頭引用它(`Observation`、`HazardScan`、`IronDoorSupport`)，`HazardScan.extinguishOne` 還直接出手。
   - **待辦**
     1. 六個通道(視角、移動、主手、副手、快捷列、容器畫面)與意圖：各決策者每 tick 提出意圖，控制器依優先序(使用者接手、保命反射、威脅應對、任務)逐通道分配，沒被要求的通道自動放開。搶佔以通道為單位。
     2. 通道被拿走與歸還時通知持有它的步驟，由步驟自行重入(重新走、重新開容器)；任務不寫恢復邏輯。
     3. 快捷列與手上物品改成宣告需求(要什麼、保留什麼)，由一處解決衝突，涵蓋尋路開路選工具與墊腳方塊。
     4. 不可打斷的動作以「佔用到何時」宣告(吃一口、舉盾預熱、容器點擊序列)，仲裁尊重佔用，取代觸發條件裡的例外。
     5. 試做：進食與自衛、撤退之間的交接。
+    6. 拆開 `Moves`：純讀取的部分下放 `game/scan`，視角與按鍵併入通道，出手併入 R95 的動作；`HazardScan.extinguishOne` 移出 `scan`。
   - **完成條件** 直接按鍵與直接換物品只剩控制器內部；放開與清理類的呼叫消失；試做範圍內的觸發例外移除。
 
 - [ ] **R97. 導航邊界**

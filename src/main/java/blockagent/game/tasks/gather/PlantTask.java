@@ -3,7 +3,7 @@ package blockagent.game.tasks.gather;
 
 import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;

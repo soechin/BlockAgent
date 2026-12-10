@@ -1,7 +1,7 @@
 package blockagent.game.tasks.build;
 
 
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
 import blockagent.game.Inv;

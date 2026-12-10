@@ -4,7 +4,7 @@ package blockagent.game.scan;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;

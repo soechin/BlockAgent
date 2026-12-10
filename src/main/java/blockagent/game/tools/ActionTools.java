@@ -25,7 +25,7 @@ import blockagent.game.tasks.move.GotoTask;
 import blockagent.game.tasks.combat.HuntTask;
 import blockagent.game.tasks.station.LecternReadTask;
 import blockagent.game.tasks.build.PlaceTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;

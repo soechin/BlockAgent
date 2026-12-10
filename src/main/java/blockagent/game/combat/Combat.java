@@ -17,7 +17,7 @@ import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.tasks.move.GotoTask;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.Moves;
 import blockagent.game.scan.Threats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;

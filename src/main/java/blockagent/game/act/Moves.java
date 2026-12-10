@@ -1,4 +1,4 @@
-package blockagent.game.tasks;
+package blockagent.game.act;
 
 import blockagent.game.Bari;
 import blockagent.mixin.ToggleKeyMappingInvoker;

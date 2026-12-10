@@ -177,7 +177,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			for (int i = 0; i < 20; i++) {
 				boolean clientStares = k.ctx.computeOnClient(mc -> {
 					Enderman e = mc.level.getEntitiesOfClass(Enderman.class, mc.player.getBoundingBox().inflate(20)).getFirst();
-					blockagent.game.tasks.Moves.lookAt(mc.player, new Vec3(e.getX(), e.getEyeY(), e.getZ()));
+					blockagent.game.act.Moves.lookAt(mc.player, new Vec3(e.getX(), e.getEyeY(), e.getZ()));
 					return e.isLookingAtMe(mc.player, 0.025, true, false, e.getEyeY());
 				});
 				check(clientStares, "客戶端的視角應正對終界使者的眼睛");

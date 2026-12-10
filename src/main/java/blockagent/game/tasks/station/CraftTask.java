@@ -3,8 +3,8 @@ package blockagent.game.tasks.station;
 
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.tasks.MenuOps;
-import blockagent.game.tasks.Moves;
+import blockagent.game.act.MenuOps;
+import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalGetToBlock;
 import blockagent.core.combat.CombatPolicy;

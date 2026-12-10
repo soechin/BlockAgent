@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.act.Moves;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Bari;
 import blockagent.game.build.BuildCommands;
