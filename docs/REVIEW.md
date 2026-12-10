@@ -89,13 +89,13 @@
 
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
-| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 320 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 74；直接換物品 3；直接停尋路 87；任務的暫停與收尾覆寫 63 |
+| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 315 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 69；直接換物品 3；直接停尋路 81；任務的暫停與收尾覆寫 60 |
 | 動作的結果與伺服器確認 | 工作站類任務經 `game/act` 的動作送出並等確認；其餘送出後各自等、各自判斷成不成 | 隨「直接出手」與「階段列舉」下降 |
-| 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 98；階段列舉 17 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 25；物品種類特判 50 |
+| 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 94；階段列舉 16 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 25；物品種類特判 49 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 181 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 180 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -152,7 +152,7 @@ flowchart TD
     - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
     - 飛來的投射物仍由 `CombatSensing`、`ShieldGuard`、`Footwork`、`Deflect`、`DragonFight` 各自從快照的實體清單過濾，條件與距離各不相同；統一成來襲時間表是 R99 的第一步。
     - 方塊沒有共用的查詢入口，323 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
-    - 方塊與物品的種類判斷還有方塊 25 處、物品 50 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 320 處。依判斷的對象歸類：
+    - 方塊與物品的種類判斷還有方塊 25 處、物品 49 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 315 處。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
       |---|---|---|---|---|
@@ -171,19 +171,19 @@ flowchart TD
 - [ ] **R95. 帶結果的動作與步驟**
   - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有 `Moves.useOn`/`hit` 與 `gameMode` 的其他呼叫端
   - **現況**
-    - 底座已在，工作站類 12 個任務、`StationTask`(箱子、睡覺)與 `plant`、`fish`、`break_block`、`dig_tunnel`、`harvest` 都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限、條件成立就停、邊等邊做，`Wait`、`WalkTo`(可接任意導航目標)、`OpenMenu`、`MenuSettle`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。
-    - 共用的動作有開容器 `OpenBlockMenu`、放方塊 `PlaceBlock`、挖方塊 `BreakBlock`(按住左鍵到那一格換掉，預設最久 30 秒)、對方塊按右鍵 `UseBlock`(等那一格變成呼叫端要的樣子)與用手上的物品 `UseItem`(等呼叫端給的條件成立)。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，工作站任務、種植、照明、收割補種、隧道火把與水晶遮蔽都經它放；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
-    - 其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 74、階段列舉 17、手寫計時與重試欄位 98、任務的暫停與收尾覆寫 63)。
+    - 底座已在，工作站類 12 個任務、`StationTask`(箱子、睡覺)與 `plant`、`fish`、`break_block`、`dig_tunnel`、`harvest`、`till_and_plant` 都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限、條件成立就停、邊等邊做，`Wait`、`WalkTo`(可接任意導航目標)、`OpenMenu`、`MenuSettle`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。
+    - 共用的動作有開容器 `OpenBlockMenu`、放方塊 `PlaceBlock`、挖方塊 `BreakBlock`(按住左鍵到那一格換掉，預設最久 30 秒)、對方塊按右鍵 `UseBlock`(等那一格變成呼叫端要的樣子)、用手上的物品 `UseItem`(等呼叫端給的條件成立)與 `UseItemAt`(效果落在某一格上，等伺服器回報那一格，倒水用)。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，工作站任務、種植、照明、收割補種、隧道火把與水晶遮蔽都經它放；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
+    - 其他領域的任務仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 69、階段列舉 16、手寫計時與重試欄位 94、任務的暫停與收尾覆寫 60)。
   - **待辦** 剩下的出手隨 R98 各領域搬上步驟時補成動作；每種動作憑什麼算完成，在搬第一個使用者時依實際用法決定。處理完一列就刪掉。
 
     | 出手 | 現在的呼叫端 | 還缺什麼 |
     |---|---|---|
     | 帶放置計畫的放方塊 | `PlaceTask`、`BlueprintPlacer` 各自等 `OwnershipTracker.confirmPlacement` | `PlaceBlock` 只會點一個面；指定點擊點、潛行、放完核對朝向與「右鍵開到容器」的處理還在任務裡 |
     | `place_block` 工具 | `ActionTools` 直接等 `confirmPlacement` 的結果 | 工具沒有每 tick 驅動動作的地方 |
-    | 挖方塊 | `MineTask`、`MineFinish`、`FarmTask`、`BuildTask`、`BlueprintPlacer`、`ClearAreaTask`、`UnstuckHandler` | 改用 `BreakBlock`；各自的放棄期限用 `Steps.within` 加在外面 |
+    | 挖方塊 | `MineTask`、`MineFinish`、`BuildTask`、`BlueprintPlacer`、`ClearAreaTask`、`UnstuckHandler` | 改用 `BreakBlock`；各自的放棄期限用 `Steps.within` 加在外面 |
     | 對方塊使用(不開畫面) | `PenGate`、`DoorPlacer`、`use_block` 工具 | 改用 `UseBlock`(收割採甜莓已用)；`use_block` 工具沒有每 tick 驅動動作的地方 |
     | 對實體使用 | `TradeTask`(開交易畫面，自己數 tick，數字與 `OpenMenu` 相同)、`LivestockTask`、`HerdTask`、`EntityTask` | `OpenMenu` 只認方塊 |
-    | 用物品、丟物品 | `EyeThrowTask`、`FarmTask`(桶與鋤) | 改用 `UseItem`；它還不看守門員有沒有擋下，水桶這類要先補上 |
+    | 用物品、丟物品 | `EyeThrowTask` | 改用 `UseItem` |
     | 攻擊 | `Combat`、`ShootTask`、`CrystalTask` | 屬 R99 |
   - **完成條件** 上表清空；`OwnershipTracker.confirmPlacement` 的呼叫端只剩 `PlaceBlock`。
 
@@ -192,7 +192,7 @@ flowchart TD
   - **現況**
     - 移動鍵(前後左右、跳、潛行、衝刺)已收進 `game/act/Body`：各處每 tick 說要按什麼，tick 結尾一次按下，沒人要的自動放開。`Body` 還不分誰在說：同一 tick 只有一個決策者在跑(反射進行時任務整個暫停)，換人時由 `Reflexes` 與 `TaskRunner` 呼叫 `handOver`。
     - 使用鍵仍是按下後一直按著：`UseKey.startUsing` 按下，吃東西、舉盾、拉弓的各處自己記得放開(R99 待辦 4)。
-    - 搶佔以整個任務為單位：反射開始時呼叫任務的 `onSuspend`，結束時呼叫 `onResume`；任務各自覆寫 `onResume`、`onStop` 重建狀態(進度尺：任務的暫停與收尾覆寫 63)。`Reflexes.end` 依反射種類分支清理。
+    - 搶佔以整個任務為單位：反射開始時呼叫任務的 `onSuspend`，結束時呼叫 `onResume`；任務各自覆寫 `onResume`、`onStop` 重建狀態(進度尺：任務的暫停與收尾覆寫 60)。`Reflexes.end` 依反射種類分支清理。
     - 交接靠觸發條件裡的例外：正在擋苦力怕時不撤退、吃到一半不打斷、跑不掉改交自衛(R99 待辦 4)。
     - 主手、副手與快捷列已收進 `game/act/Hands`：各處說要拿什麼、要備什麼，擠掉快捷列哪一格由一條規則決定，任務以 `Task.hotbarKeep()` 宣告要留的東西(採礦指定的工具、正要蓋的建材)。`Hands` 還不分誰在說：同一 tick 後說的人換掉先說的人手上的東西，各處每次出手前自己再拿一次。進度尺「直接換物品」剩 3 處：`UseKey.cancelMainHandUse` 與 `CombatArchery` 以切走快捷列格來中止使用、`Inv.unequip` 卸下副手。
     - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、對方塊出手(`useOn`、打滅腳邊的火)與撿掉落物的尋路目標 `pickupGoal`。
@@ -207,7 +207,7 @@ flowchart TD
     - 目標是自有型別 `core/nav/Goal`，導航是 `Agent` 持有的 `Nav`(`agent.nav`)；`baritone.*` 只剩 `game/nav/baritone` 與 Baritone Mixin 引用。任務對導航的要求以 `Task.pathRules()` 宣告。
     - 算路的 4 個 Mixin(`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`)只讀 `agent.nav.policy()` 這一份 `PathPolicy`，`ToolSetMixin` 另外讀背包挑工具；導航每次出發前與每 tick 結尾自己換上最新的一份。其中「哪些方塊可以順手拆」與「哪些格子不准墊腳」還是兩個會在尋路執行緒被呼叫的判斷，回頭讀 `RuleGuard`、所有權帳本與 `Task` 的鉤子(`protectedBlockReason`、`isClearingBlock`、`isPathBreakTarget`、`forbidsScaffold`)；鉤子改成不可變的宣告是 R98 待辦 3。
     - 導航驗收題庫是 `NavAcceptance` 列的情境，`-PtestCase=@nav` 跑整份。
-    - 導航沒有擁有者：`nav.stop` 有 87 處呼叫、`nav.busy` 有 61 處。
+    - 導航沒有擁有者：`nav.stop` 有 81 處呼叫、`nav.busy` 有 58 處。
     - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)，視角併入 `Body` 時一起拿掉(R96 待辦 2)。
   - **待辦**
     1. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。與任務改用步驟(R98)一起做。
@@ -219,10 +219,10 @@ flowchart TD
     - 最大的 5 個任務各有 45–58 個可變欄位(`HerdTask` 58、`FarmTask` 54、`LivestockTask` 50、`MineTask` 49、`BuildTask` 45)；每個任務自己監督移動(`MineTask` 的 `walkIdleTicks`、`trappedTicks`、`pillarAttempted`、`exploreIdleTicks`)。
     - `Task` 有近 40 個可覆寫方法，混了生命週期、世界事件通知、規矩與尋路政策、與反射的協商、計時與進度；其中 21 個只有 1–2 個任務覆寫。
     - 任務領域之間互相引用(`gather` 引用 `build` 與 `entity`、`entity` 引用 `combat`)，`scan`、`world`、`build` 也回頭引用任務類別。
-    - 已搬上步驟的：工作站類 12 個、`StationTask`、`plant`、`fish`、`break_block`、`dig_tunnel`、`harvest`。還沒搬的有 26 個任務類別。
-    - 柵欄門路線 `FenceRoute` 有兩套介面：步驟用的 `walk`、`exit`(`harvest` 已用)與舊的 `go`、`tick`、`leave`(`till_and_plant` 還在用)。穿門本身(`PenDoor`)仍是自己數 tick 的狀態機，`livestock`、`herd` 直接使用它。
+    - 已搬上步驟的：工作站類 12 個、`StationTask`、`plant`、`fish`、`break_block`、`dig_tunnel`、`harvest`、`till_and_plant`。還沒搬的有 25 個任務類別。
+    - 柵欄門路線 `FenceRoute` 只剩步驟介面(`walk`、`exit`)，`harvest`、`till_and_plant` 都經它進出。穿門本身(`PenDoor`)仍是自己數 tick 的狀態機，`livestock`、`herd` 直接使用它。
   - **待辦**
-    1. 依序搬：採集(`till_and_plant`、`mine`)、建造、牲畜與實體、移動與傳送門。`till_and_plant` 搬完後刪掉 `FenceRoute` 的舊介面；牲畜類搬的時候把 `PenDoor` 改寫成步驟。
+    1. 依序搬：採集(`mine`)、建造、牲畜與實體、移動與傳送門。牲畜類搬的時候把 `PenDoor` 改寫成步驟。
     2. 大型任務先寫情境表(正常流程、每一步的失敗與回報、被搶走通道後從哪裡接)，確認後改寫成步驟的組合；任務自己只留領域資料與挑目標的邏輯。
     3. `Task` 只留生命週期、描述與一份不可變的政策宣告(規矩面：核准破壞、禁止/允許放置、正式建造格；反射面：忽略的自衛目標、自行處理低血進食或龍身)。守門員、反射與 Mixin 只讀宣告，不回頭呼叫任務(`PathPolicy` 的可拆規則與禁墊腳格跟著改成由宣告合成的不可變資料)；世界事件由步驟與動作層接收。
     4. 任務領域之間共用的流程(挖一格、進出柵欄門、宰殺)改成共用步驟；回頭引用任務類別的純規則下放 `core`、唯讀感知下放 `scan`、開工編排上移 `tools`。
