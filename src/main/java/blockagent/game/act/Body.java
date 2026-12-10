@@ -166,8 +166,13 @@ public final class Body {
 
 		@Override
 		public boolean toggledOn(Key key) {
-			KeyMapping m = mapping(mc, key);
-			return m instanceof ToggleKeyMapping && m.isDown();
+			// 只有設成切換模式時，按鍵才會在沒人按著的情況下留著；按住模式下不是自己按的就不碰
+			boolean toggleMode = switch (key) {
+				case SNEAK -> mc.options.toggleCrouch().get();
+				case SPRINT -> mc.options.toggleSprint().get();
+				default -> false;
+			};
+			return toggleMode && mapping(mc, key).isDown();
 		}
 	}
 }
