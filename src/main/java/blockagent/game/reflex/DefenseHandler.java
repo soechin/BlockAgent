@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.Sense;
 import blockagent.game.scan.HazardScan;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalNear;
@@ -176,7 +177,7 @@ final class DefenseHandler {
 			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
 			// 脫身要甩到 18 格外才收手，所以範圍要比 16 格大
 			if (combat.outmatched() && mc.player != null) {
-				for (Entity e : Reflexes.hostiles(mc, agent, 32)) {
+				for (Entity e : Reflexes.hostiles(mc, 32)) {
 					cooldown.put(e.getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 				}
 			}
@@ -223,7 +224,7 @@ final class DefenseHandler {
 		var ignore = coolingDown();
 		Task current = agent.tasks.current();
 		if (current != null) {
-			Entity attacker = agent.observation.attacker(mc);
+			Entity attacker = Sense.now(mc).attacker();
 			ignore = ignore.or(e -> current.ignoresDefenseThreat(e, attacker));
 		}
 		return Combat.pickThreat(mc, agent, ignore);

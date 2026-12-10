@@ -9,7 +9,7 @@ import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
-import blockagent.game.combat.DangerZones;
+import blockagent.game.scan.DangerZones;
 import blockagent.mcp.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;

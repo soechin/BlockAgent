@@ -2098,7 +2098,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(min[0] >= SKELETON_RANGE, "回家應該繞開骷髏到射程外(最近 " + fmtD(min[0]) + " 格)");
 
 		// 記住剛才那群怪的位置，再把骷髏移走(看不到了)、殭屍清掉：回程照樣繞開骷髏原本的位置
-		k.ctx.runOnClient(mc -> k.agent().danger.remember(mc, null, 64, k.agent().tick()));
+		k.ctx.runOnClient(mc -> k.agent().danger.remember(mc, 64, k.agent().tick()));
 		k.cmd("tp @e[type=minecraft:skeleton] " + c.getX() + " " + c.getY() + " " + (c.getZ() - 300));
 		k.cmd("kill @e[type=minecraft:zombie]");
 		k.ctx.waitTicks(20);

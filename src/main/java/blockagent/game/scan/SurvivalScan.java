@@ -1,7 +1,6 @@
 package blockagent.game.scan;
 
 
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.combat.CombatPolicy;
@@ -69,26 +68,25 @@ public final class SurvivalScan {
 	}
 
 	/** 停手線(§5.1)：6 + 接下來會挨的幾下 + 吃一口期間持續傷害會扣的，上限 14。同一份世界快照只算一次。 */
-	public static double stopHp(Minecraft mc, Agent agent) {
+	public static double stopHp(Minecraft mc) {
 		return Sense.now(mc).derive(STOP_HP, () -> {
 			LocalPlayer p = mc.player;
-			Entity attacker = agent.observation.attacker(mc);
 			Survival.Protection prot = Inv.wornProtection(p);
-			boolean shieldBlocks = shieldBlocksRanged(mc, attacker);
+			boolean shieldBlocks = shieldBlocksRanged(mc);
 			double incomingFall = HazardScan.predictedLevitationFallDamage(p);
 			return Survival.stopHp(difficulty(p), Inv.wornArmor(p), Inv.armorToughness(p), prot,
-				foes(mc, attacker), dragonNear(mc), dots(p), shieldBlocks, incomingFall);
+				foes(mc), dragonNear(mc), dots(p), shieldBlocks, incomingFall);
 		});
 	}
 
 	/** 回來線 = 停手線 + 6(最多 20)。 */
-	public static double recoverHp(Minecraft mc, Agent agent) {
-		return Survival.recoverHp(stopHp(mc, agent));
+	public static double recoverHp(Minecraft mc) {
+		return Survival.recoverHp(stopHp(mc));
 	}
 
 	/** 血到停手線了嗎。 */
-	public static boolean atStopLine(Minecraft mc, Agent agent) {
-		return hp(mc.player) <= stopHp(mc, agent);
+	public static boolean atStopLine(Minecraft mc) {
+		return hp(mc.player) <= stopHp(mc);
 	}
 
 	/** 活著、在 {@link #DRAGON_RANGE} 格內的終界龍：算一隻近戰怪。 */
@@ -102,20 +100,21 @@ public final class SurvivalScan {
 	 * 遠程的看牠打不打得到、看不看得到自己，並讀弓的力量與火焰附魔。
 	 * 遠程或近戰照 {@link Threats#ranged}(手上拿弓、弩、三叉戟，或本來就只會遠程)。
 	 */
-	public static List<Survival.Foe> foes(Minecraft mc, Entity attacker) {
+	public static List<Survival.Foe> foes(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		boolean fireRes = p.hasEffect(MobEffects.FIRE_RESISTANCE);
 		List<Survival.Foe> out = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> Threats.isThreat(e, p, attacker))) {
+		for (Sighting sighting : Sense.now(mc).threats(Threats.MAX_RANGE)) {
+			Entity e = sighting.entity();
 			String id = Fmt.entityId(e);
-			double d = e.distanceTo(p);
+			double d = sighting.distance();
 			if (Threats.ranged(e)) {
 				if (d > Threats.attackRange(e)) continue;
 				ItemStack bow = bowInHand(e);
 				int power = Inv.enchantLevel(bow, "power");
 				boolean flame = !fireRes && Inv.enchantLevel(bow, "flame") > 0;
 				boolean shieldable = Threats.shieldBlocks(e) && !(e instanceof Ghast);
-				out.add(Survival.Foe.shooter(id, d, p.hasLineOfSight(e), power, flame, shieldable));
+				out.add(Survival.Foe.shooter(id, d, sighting.visible(), power, flame, shieldable));
 			} else if (d <= Survival.MELEE_RANGE) {
 				out.add(new Survival.Foe(id, d, false, true, meleeHit(e, id)));
 			}
@@ -135,17 +134,18 @@ public final class SurvivalScan {
 	/**
 	 * 副手盾牌能否安全涵蓋周圍所有看得到自己的可擋遠程怪(無破盾斧怪在近戰範圍、且所有可擋遠程落在單一安全格擋角內)。
 	 */
-	private static boolean shieldBlocksRanged(Minecraft mc, Entity attacker) {
+	private static boolean shieldBlocksRanged(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!ShieldGuard.hasShield(p)) return false;
 		List<ShieldGuard.GuardThreat> guardThreats = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, x -> Threats.isThreat(x, p, attacker))) {
-			double d = e.distanceTo(p);
+		for (Sighting sighting : Sense.now(mc).threats(Threats.MAX_RANGE)) {
+			Entity e = sighting.entity();
+			double d = sighting.distance();
 			if (!Threats.ranged(e)) {
 				if (d <= Survival.MELEE_RANGE && Threats.disablesShield(e)) return false;
 				continue;
 			}
-			if (d > Threats.attackRange(e) || !p.hasLineOfSight(e)) continue;
+			if (d > Threats.attackRange(e) || !sighting.visible()) continue;
 			if (!Threats.shieldBlocks(e) || e instanceof Ghast) continue;
 			Vec3 flat = new Vec3(e.getX() - p.getX(), 0, e.getZ() - p.getZ());
 			if (flat.lengthSqr() > 1e-4) {
@@ -197,25 +197,25 @@ public final class SurvivalScan {
 	 * 跑不掉嗎(§5.2)：8 格內有地面速度 ≥ 自己 90% 的近戰怪(依衝刺與緩速/速度倍率調整)，或終界使者(會瞬移)。
 	 * 會飛的、遠程的、要避開的不算(跑開才對)。鐵傀儡 4 格內也算(打中會擊飛)。
 	 */
-	public static boolean cannotOutrun(Minecraft mc, Agent agent) {
-		return cannotOutrunChaser(mc, agent) != null;
+	public static boolean cannotOutrun(Minecraft mc) {
+		return cannotOutrunChaser(mc) != null;
 	}
 
 	/** 最近一隻跑不掉的近戰追兵；全部跑得掉時回傳 null。同一份世界快照只算一次。 */
-	public static LivingEntity cannotOutrunChaser(Minecraft mc, Agent agent) {
-		return Sense.now(mc).derive(OUTRUN_CHASER, () -> findOutrunChaser(mc, agent));
+	public static LivingEntity cannotOutrunChaser(Minecraft mc) {
+		return Sense.now(mc).derive(OUTRUN_CHASER, () -> findOutrunChaser(mc));
 	}
 
-	private static LivingEntity findOutrunChaser(Minecraft mc, Agent agent) {
+	private static LivingEntity findOutrunChaser(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
 		List<Survival.Chaser> chasers = new ArrayList<>();
 		List<LivingEntity> entities = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(Survival.OUTRUN_RANGE, e -> Threats.isThreat(e, p, attacker))) {
+		for (Sighting sighting : Sense.now(mc).threats(Survival.OUTRUN_RANGE)) {
+			Entity e = sighting.entity();
 			if (!(e instanceof LivingEntity le) || Threats.flying(e)) continue;
-			ThreatKind k = Threats.kind(e, false, p, attacker);
+			ThreatKind k = sighting.kind();
 			if (k == ThreatKind.RANGED || k == ThreatKind.AVOID || k == ThreatKind.EXPLODER) continue;
-			double d = e.distanceTo(p);
+			double d = sighting.distance();
 			double speed = e instanceof IronGolem && d <= GOLEM_LAUNCH_RANGE ? Double.POSITIVE_INFINITY : groundSpeed(le);
 			chasers.add(new Survival.Chaser(d, speed, Threats.facts(e).teleports()));
 			entities.add(le);
@@ -275,7 +275,7 @@ public final class SurvivalScan {
 		return null;
 	}
 
-	public static net.minecraft.world.item.Item pickFood(Minecraft mc, Agent agent) {
-		return pickFood(mc.player, stopHp(mc, agent));
+	public static net.minecraft.world.item.Item pickFood(Minecraft mc) {
+		return pickFood(mc.player, stopHp(mc));
 	}
 }

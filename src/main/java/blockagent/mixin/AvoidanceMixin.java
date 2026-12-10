@@ -2,7 +2,7 @@ package blockagent.mixin;
 
 import blockagent.core.combat.CombatPolicy;
 import blockagent.game.Agent;
-import blockagent.game.combat.DangerZones;
+import blockagent.game.scan.DangerZones;
 import blockagent.game.reflex.Reflexes;
 import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Mixin;

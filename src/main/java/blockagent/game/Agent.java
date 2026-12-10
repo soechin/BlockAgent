@@ -91,10 +91,11 @@ public final class Agent {
 	/** 送視角給伺服器前避開終界使者的眼睛(§8)。 */
 	public final blockagent.game.reflex.GazeGuard gaze;
 	/** 尋路要繞開的怪物範圍，包含脫身時記下的位置(S9.1b)。 */
-	public final blockagent.game.combat.DangerZones danger = new blockagent.game.combat.DangerZones();
+	public final blockagent.game.scan.DangerZones danger = new blockagent.game.scan.DangerZones();
 	public final BurnEdges burnEdges = new BurnEdges();
-	public final blockagent.game.combat.BlazeWatch blazeWatch = new blockagent.game.combat.BlazeWatch();
-	public final blockagent.game.combat.MeleeWatch meleeWatch = new blockagent.game.combat.MeleeWatch();
+	public final blockagent.game.scan.BlazeWatch blazeWatch = new blockagent.game.scan.BlazeWatch();
+	public final blockagent.game.scan.SwingWatch swingWatch = new blockagent.game.scan.SwingWatch();
+	public final blockagent.game.combat.AttackConfirm attackConfirm = new blockagent.game.combat.AttackConfirm();
 	public final Respawn respawn;
 	public final Hud hud;
 	public final Recipes recipes;
@@ -157,6 +158,7 @@ public final class Agent {
 		this.chat = new ChatGateway(this);
 		this.control = new Control(this);
 		this.observation = new Observation(this);
+		Sense.attackerSource(observation::attacker);
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
@@ -283,7 +285,8 @@ public final class Agent {
 		danger.clear();
 		burnEdges.clear();
 		blazeWatch.clear();
-		meleeWatch.clear();
+		swingWatch.clear();
+		attackConfirm.clear();
 		chat.clear();
 		setStatusText("");
 		session.enterWorld();
@@ -327,7 +330,8 @@ public final class Agent {
 		danger.clear();
 		burnEdges.clear();
 		blazeWatch.clear();
-		meleeWatch.clear();
+		swingWatch.clear();
+		attackConfirm.clear();
 		chat.clear();
 		archery.disconnect();
 		setStatusText("");
@@ -725,6 +729,20 @@ public final class Agent {
 		}
 	}
 
+	/**
+	 * 感知：決策之前先更新跨 tick 的觀測(揮手、烈焰使者蓄力、龍息)，並每 10 tick 發布一次給尋路執行緒的避怪範圍與燒傷邊緣
+	 * (Baritone 在背景執行緒算路線，只讀這裡發布的不可變清單，S9.1b)。
+	 */
+	private void observeWorld(Minecraft mc) {
+		blazeWatch.tick(mc, tick);
+		swingWatch.tick(mc, tick);
+		burnEdges.refreshBreath(mc);
+		if (tick % 10 == 0) {
+			danger.refresh(mc, tick);
+			burnEdges.refresh(mc);
+		}
+	}
+
 	private void tickInWorld(Minecraft mc) {
 		tracker.tick(mc);
 		archery.tick(mc.level, tick);
@@ -744,6 +762,7 @@ public final class Agent {
 		// 先放開上一 tick 的待機漂浮鍵，避免覆蓋本 tick 反射或任務自己設定的 keyJump
 		releaseIdleFloat(mc);
 		Bari.enforceSettings(tick);
+		observeWorld(mc);
 		reflexes.tick(mc);
 		tasks.tick(mc);
 		blockagent.game.tasks.station.WriteSignTask.closeStrayEditor(mc, tasks.current());

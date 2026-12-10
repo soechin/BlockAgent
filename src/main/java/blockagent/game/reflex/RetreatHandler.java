@@ -1,5 +1,7 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.WorldSnapshot;
+import blockagent.game.scan.Sighting;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
@@ -91,18 +93,18 @@ final class RetreatHandler {
 		if (active == Reflexes.Kind.RETREAT) return null;
 		LocalPlayer p = mc.player;
 		// 停手線(ARCHITECTURE §5.1)：6 + 接下來會挨的幾下，上限 14，不分難度
-		double stop = SurvivalScan.stopHp(mc, agent);
+		double stop = SurvivalScan.stopHp(mc);
 		if (SurvivalScan.hp(p) > stop) return null;
-		if (Reflexes.hostiles(mc, agent, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
+		if (Reflexes.hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
 			return null;
 		}
 		// 跑不掉(§5.2：8 格內有跟自己差不多快的近戰怪，或終界使者)：不逃，交給自衛原地打、邊打邊吃(R45)
-		if (SurvivalScan.cannotOutrun(mc, agent)) return null;
+		if (SurvivalScan.cannotOutrun(mc)) return null;
 		// 正在舉盾擋即將引爆的苦力怕：不可搶佔放下盾牌重置 5 tick 預熱，等擋完爆再撤退
 		if (active == Reflexes.Kind.SELF_DEFENSE && Combat.nearestSwellingCreeper(mc) != null
 			&& p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) return null;
 		// 正在吃東西、3 格內又沒有怪：讓這一口吃完(R3：吃西瓜吃到一半被撤退打斷)
-		if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD) && Reflexes.hostiles(mc, agent, 3).isEmpty()) return null;
+		if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD) && Reflexes.hostiles(mc, 3).isEmpty()) return null;
 		// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
 		long now = agent.tick();
 		if (now < quietUntil && agent.observation.lastAttackedTick() <= quietFrom) return null;
@@ -126,10 +128,10 @@ final class RetreatHandler {
 		boolean hard = Combat.hardDifficulty(p);
 		if (hard && phase != Phase.RECOVER) return null;
 		// 回到回來線(停手線 + 6，ARCHITECTURE §5.1)才交回任務
-		if (SurvivalScan.hp(p) >= SurvivalScan.recoverHp(mc, agent)) return hard && hardRecoveryUnsafe(mc, false) ? null : "recovered";
+		if (SurvivalScan.hp(p) >= SurvivalScan.recoverHp(mc)) return hard && hardRecoveryUnsafe(mc, false) ? null : "recovered";
 		// RECOVER 10 秒還回不了血：飢餓度不夠自然回血(< 18)，又沒東西吃
 		if (phase == Phase.RECOVER && activeTicks - recoverSince > CANNOT_HEAL_TICKS && !p.isUsingItem()
-			&& p.getFoodData().getFoodLevel() < 18 && SurvivalScan.pickFood(mc, agent) == null
+			&& p.getFoodData().getFoodLevel() < 18 && SurvivalScan.pickFood(mc) == null
 			&& (!hard || !hardRecoveryUnsafe(mc, false))) {
 			return "cannot_heal";
 		}
@@ -140,7 +142,7 @@ final class RetreatHandler {
 	String act(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
 		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
-		if (SurvivalScan.cannotOutrun(mc, agent)) return "cannot_outrun";
+		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
 		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
 		String deflected = Deflect.tryHit(mc);
 		if (deflected != null) {
@@ -172,9 +174,7 @@ final class RetreatHandler {
 		boolean unsafe = hard && hardRecoveryUnsafe(mc, phase == Phase.RUN);
 		if (hard) clearTicks = CombatPolicy.hardRecoveryClearTicks(clearTicks, unsafe);
 		boolean meleeClose = false;
-		for (Entity e : Reflexes.hostiles(mc, agent, hard ? 6 : 4)) {
-			meleeClose |= Threats.kind(e, false, p, agent.observation.attacker(mc)) != ThreatKind.RANGED;
-		}
+		for (Sighting sighting : Sense.now(mc).threats(hard ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
 		dodge.release(mc);
 		boolean guarding = guard.update(mc, agent.tick());
 		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
@@ -190,7 +190,7 @@ final class RetreatHandler {
 			return null;
 		}
 		if (!meleeClose && guarding
-			&& ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), guard.faceAt())) {
+			&& ShieldGuard.canSafelyStop(mc, guard.faceAt())) {
 			stopEating(mc);
 			phase = Phase.RUN;
 			Bari.stopAll();
@@ -203,21 +203,21 @@ final class RetreatHandler {
 		if (phase == Phase.RUN) {
 			if (hard ? CombatPolicy.canRecoverOnHard(clearTicks)
 				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(),
-					visibleRangedThreats(mc, RECOVER_ENTER_RANGED_RANGE), Reflexes.hostiles(mc, agent, 6).size())) {
+					visibleRangedThreats(mc, RECOVER_ENTER_RANGED_RANGE), Reflexes.hostiles(mc, 6).size())) {
 				phase = Phase.RECOVER;
 				recoverSince = activeTicks;
 				Bari.stopAll();
 				agent.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 				return null;
 			}
-			boolean close = !Reflexes.hostiles(mc, agent, hard ? 6 : 4).isEmpty();
+			boolean close = !Reflexes.hostiles(mc, hard ? 6 : 4).isEmpty();
 			boolean idle = !Bari.busy() && activeTicks - plannedAt >= RETREAT_IDLE_REPLAN_TICKS;
 			if (idle || activeTicks - plannedAt >= (close ? 10 : 40)) planRetreat(mc, activeTicks);
 			return null;
 		}
 		// RECOVER
 		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(),
-			visibleRangedThreats(mc, RECOVER_LEAVE_RANGED_RANGE), Reflexes.hostiles(mc, agent, 4).size())) {
+			visibleRangedThreats(mc, RECOVER_LEAVE_RANGED_RANGE), Reflexes.hostiles(mc, 4).size())) {
 			stopEating(mc);
 			phase = Phase.RUN;
 			planRetreat(mc, activeTicks);
@@ -230,7 +230,7 @@ final class RetreatHandler {
 			}
 			stopEating(mc);
 		}
-		eatingFood = SurvivalScan.pickFood(mc, agent);
+		eatingFood = SurvivalScan.pickFood(mc);
 		if (eatingFood == null) return null;
 		if (Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) UseKey.startEating(mc);
 		else eatingFood = null;
@@ -279,22 +279,23 @@ final class RetreatHandler {
 		LocalPlayer player = mc.player;
 		boolean hard = Combat.hardDifficulty(player);
 		List<Entity> shooters = longRangeShooters(mc);
-		List<Entity> threats = new ArrayList<>(Reflexes.hostiles(mc, agent, hard ? 24 : 16));
+		List<Entity> threats = new ArrayList<>(Reflexes.hostiles(mc, hard ? 24 : 16));
 		for (Entity shooter : shooters) {
 			if (!threats.contains(shooter)) threats.add(shooter);
 		}
 		if (threats.isEmpty()) return;
 		List<BlockPos> from = new ArrayList<>();
 		List<Entity> groundPursuers = new ArrayList<>();
-		Entity attacker = agent.observation.attacker(mc);
+		WorldSnapshot snapshot = Sense.now(mc);
 		boolean tooCloseForCover = false;
 		for (Entity threat : threats) {
+			Sighting sighting = snapshot.sighting(threat);
 			from.add(threat.blockPosition());
 			double distance = player.distanceTo(threat);
-			if (Threats.kind(threat, true, player, attacker) == ThreatKind.RANGED) {
-				if (distance <= 16 && player.hasLineOfSight(threat)) shooters.add(threat);
+			if (sighting.kind(true) == ThreatKind.RANGED) {
+				if (distance <= 16 && sighting.visible()) shooters.add(threat);
 			} else if (distance <= (hard ? 6 : 4)) {
-				if (distance <= 2 || Threats.flying(threat) || !player.hasLineOfSight(threat)) tooCloseForCover = true;
+				if (distance <= 2 || Threats.flying(threat) || !sighting.visible()) tooCloseForCover = true;
 				else groundPursuers.add(threat);
 			}
 		}
@@ -337,7 +338,7 @@ final class RetreatHandler {
 		// 先跑出追兵射程才停下，避免追兵剛跨出去就馬上跟進、一直打斷進食。
 		double scan = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_VISIBLE_RANGE;
 		double close = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_CLOSE_RANGE;
-		for (Entity threat : Reflexes.hostiles(mc, agent, scan)) {
+		for (Entity threat : Reflexes.hostiles(mc, scan)) {
 			double distance = player.distanceTo(threat);
 			if (distance <= close || (distance <= scan && player.hasLineOfSight(threat))) return true;
 		}
@@ -347,7 +348,7 @@ final class RetreatHandler {
 	/** 這麼多格內看得到自己的威脅數量。 */
 	private int visibleThreats(Minecraft mc, double r) {
 		int n = 0;
-		for (Entity e : Reflexes.hostiles(mc, agent, r)) if (e.distanceTo(mc.player) <= r && mc.player.hasLineOfSight(e)) n++;
+		for (Entity e : Reflexes.hostiles(mc, r)) if (e.distanceTo(mc.player) <= r && mc.player.hasLineOfSight(e)) n++;
 		return n;
 	}
 
@@ -357,7 +358,7 @@ final class RetreatHandler {
 	 */
 	private List<Entity> longRangeShooters(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
+		Entity attacker = Sense.now(mc).attacker();
 		List<Entity> out = new ArrayList<>();
 		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> e instanceof Enemy && e.isAlive() && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
 			double d = e.distanceTo(p);
@@ -369,8 +370,8 @@ final class RetreatHandler {
 	/** 這麼多格內看得到自己的遠程威脅數量(骷髏在 13–16 格就能射，撤退觸發不能漏掉)。 */
 	private int visibleRangedThreats(Minecraft mc, double r) {
 		int n = 0;
-		for (Entity e : Reflexes.hostiles(mc, agent, r)) {
-			if (e.distanceTo(mc.player) <= r && Threats.kind(e, false, mc.player, agent.observation.attacker(mc)) == ThreatKind.RANGED && mc.player.hasLineOfSight(e)) n++;
+		for (Sighting sighting : Sense.now(mc).threats(r)) {
+			if (sighting.distance() <= r && sighting.kind() == ThreatKind.RANGED && sighting.visible()) n++;
 		}
 		return n;
 	}

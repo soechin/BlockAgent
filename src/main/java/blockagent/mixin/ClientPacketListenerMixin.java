@@ -94,7 +94,7 @@ public abstract class ClientPacketListenerMixin {
 		if (mc.level != null && packet.sourceCauseId() == mc.player.getId()) {
 			a.archery.onDamage(mc.level, packet.sourceCauseId(), packet.sourceDirectId(), packet.entityId());
 			if (packet.sourceDirectId() == mc.player.getId() && packet.sourceType().is(DamageTypes.PLAYER_ATTACK)) {
-				a.meleeWatch.confirmAttack(packet.entityId(), a.tick(), a.log);
+				a.attackConfirm.confirmAttack(packet.entityId(), a.tick(), a.log);
 			}
 		}
 	}

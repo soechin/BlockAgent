@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.Sighting;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Event;
 import blockagent.core.StuckPolicy;
@@ -10,7 +11,6 @@ import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
-import blockagent.game.scan.Threats;
 import blockagent.game.tasks.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -199,16 +199,8 @@ public final class Reflexes {
 		LocalPlayer p = mc.player;
 		Task cur = agent.tasks.current();
 		unstuck.syncHistory(p, cur, active == Kind.UNSTUCK);
-		agent.blazeWatch.tick(mc, agent.tick());
-		agent.meleeWatch.tick(mc, agent.tick());
-		agent.burnEdges.refreshBreath(mc);
 		refillTotem(mc);
 		if (agent.tick() % 20 == 0 && !invulnerable(p)) prepareForThreats(mc);
-		// 尋路繞怪的範圍：在主執行緒更新快照，Baritone 背景執行緒只讀快照(S9.1b)
-		if (agent.tick() % 10 == 0) {
-			agent.danger.refresh(mc, agent.observation.attacker(mc), agent.tick());
-			agent.burnEdges.refresh(mc);
-		}
 		// 待機或一般任務走路時直接打滅腳邊/路上的單格小火，不觸發 lava_avoid 搶占(R79)
 		if (active == null && !invulnerable(p)) hazards.extinguishSmallFire(mc);
 
@@ -270,7 +262,7 @@ public final class Reflexes {
 	 * 怪物來了自動備戰(S9.1b)：16 格內出現新的威脅時，穿上背包裡的護甲、把盾牌換到副手。同一隻只做一次。
 	 */
 	private void prepareForThreats(Minecraft mc) {
-		List<Entity> near = hostiles(mc, agent, 16);
+		List<Entity> near = hostiles(mc, 16);
 		preparedFor.retainAll(near.stream().map(Entity::getId).toList());
 		boolean fresh = false;
 		for (Entity e : near) fresh |= preparedFor.add(e.getId());
@@ -280,10 +272,10 @@ public final class Reflexes {
 	}
 
 	/** 威脅：敵對生物，加上生氣了或剛打過自己的中立生物(S9.1b)。 */
-	static List<Entity> hostiles(Minecraft mc, Agent agent, double r) {
-		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
-		return Sense.now(mc).around(r, e -> Threats.isThreat(e, p, attacker));
+	static List<Entity> hostiles(Minecraft mc, double r) {
+		List<Entity> out = new ArrayList<>();
+		for (Sighting sighting : Sense.now(mc).threats(r)) out.add(sighting.entity());
+		return out;
 	}
 
 	/** 創造(或旁觀)模式不會受傷也不會餓：只留脫困，其他反射都不觸發(S9.1a)。 */
@@ -319,8 +311,8 @@ public final class Reflexes {
 		LocalPlayer p = mc.player;
 		// 餓了(≤ 14)、血到停手線、或中毒(蜂蜜瓶)時吃；吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
 		int food = p.getFoodData().getFoodLevel();
-		if (p.isUsingItem() || !hostiles(mc, agent, 8).isEmpty()) return null;
-		double stop = SurvivalScan.stopHp(mc, agent);
+		if (p.isUsingItem() || !hostiles(mc, 8).isEmpty()) return null;
+		double stop = SurvivalScan.stopHp(mc);
 		// 會依停手線自行停手進食的戰鬥任務，血少時不插進來搶著吃
 		Task current = agent.tasks.current();
 		boolean low = SurvivalScan.hp(p) <= stop && (current == null || !current.managesLowHpEating());
@@ -362,7 +354,7 @@ public final class Reflexes {
 			case BREATH_AVOID -> hazards.leaveBreath(mc);
 			case RETREAT -> retreat.onBegin(mc, t);
 			case EAT -> {
-				eatingFood = SurvivalScan.pickFood(mc, agent);
+				eatingFood = SurvivalScan.pickFood(mc);
 				eatStartCount = eatingFood == null ? 0 : Inv.count(mc.player, eatingFood);
 				if (eatingFood != null && Inv.selectInHand(mc, s -> s.getItem() == eatingFood)) {
 					UseKey.startEating(mc);
@@ -466,10 +458,9 @@ public final class Reflexes {
 		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開(S9.1b)
 		boolean fled = (k == Kind.SELF_DEFENSE && defense.isOutmatched()) || k == Kind.RETREAT;
 		if (fled && mc.player != null && mc.level != null) {
-			Entity attacker = agent.observation.attacker(mc);
-			agent.danger.remember(mc, attacker, 32, agent.tick());
+			agent.danger.remember(mc, 32, agent.tick());
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
-			agent.danger.refresh(mc, attacker, agent.tick());
+			agent.danger.refresh(mc, agent.tick());
 		}
 		eatingFood = null;
 		String action = describeAction(k);

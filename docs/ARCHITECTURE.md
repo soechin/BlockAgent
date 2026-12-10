@@ -78,6 +78,8 @@ flowchart TD
 | 會射或丟的物品(弓、弩、三叉戟、投擲物) | `core/combat/RangedTable`(種類與彈道，一種一列)；對應到表與讀弩有沒有上箭 `game/scan/RangedItems` | `RangedTable.java`、`RangedItems.java` |
 | 工作站與存放容器是哪些方塊 | `core/world/Station`(一種一列，含熔爐種類與容器類別)；把世界裡的方塊對到表 `game/scan/Stations` | `Station.java`、`Stations.java` |
 | 周圍有哪些實體 | `game/scan/Sense`(每 tick 的決策共用一份 `WorldSnapshot`；守門員與 Mixin 用 `Sense.live`) | `Sense.java` |
+| 某隻實體對自己算不算威脅、哪一類、看不看得到 | `WorldSnapshot.threats`、`WorldSnapshot.sighting`(規則在 `Threats`，結果記在 `Sighting`，同一 tick 只算一次) | `Sighting.java` |
+| 跨 tick 的觀測與尋路要繞開的範圍 | `game/scan` 的 `SwingWatch`、`BlazeWatch`、`BurnEdges`、`DangerZones`，由 `Agent.observeWorld` 在決策之前更新 | 各自的類別 |
 | 戰鬥優先序與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |
 | 彈道與瞄準 | `core/combat/Ballistics`、`game/combat/Bow` | `Ballistics.java` |

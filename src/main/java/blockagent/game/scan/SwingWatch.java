@@ -1,0 +1,49 @@
+package blockagent.game.scan;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 記住每隻生物上一次揮手的時間(敵對生物，加上鐵傀儡、狼這類被惹毛會打人的)(docs/SPEC.md S9.1b)。原版 26.3 的近戰攻擊(MeleeAttackGoal)是
+ * 揮手、打、把冷卻設成 20 tick，所以牠揮完之後 20 tick 內不會再出手：這段時間放盾去砍最安全。
+ * 客戶端看得到揮手(isSwinging 從 false 變 true)。每 tick 在決策之前更新一次，只在 client thread 使用。
+ */
+public final class SwingWatch {
+	static final int COOLDOWN = 20;
+	static final double RANGE = 16;
+
+	private final Map<Integer, Long> lastSwing = new HashMap<>();
+	private final Map<Integer, Boolean> swinging = new HashMap<>();
+
+	public void tick(Minecraft mc, long now) {
+		if (mc.player == null || mc.level == null) {
+			clear();
+			return;
+		}
+		Map<Integer, Boolean> seen = new HashMap<>();
+		for (Mob m : Sense.now(mc).around(Mob.class, RANGE, Mob::isAlive)) {
+			boolean s = m.isSwinging();
+			if (s && !swinging.getOrDefault(m.getId(), false)) lastSwing.put(m.getId(), now);
+			seen.put(m.getId(), s);
+		}
+		swinging.clear();
+		swinging.putAll(seen);
+		lastSwing.keySet().retainAll(seen.keySet());
+	}
+
+	public void clear() {
+		lastSwing.clear();
+		swinging.clear();
+	}
+
+	/** 這隻怪還要幾 tick 才能再出手；還沒看過牠揮手回傳 -1。 */
+	public int readyIn(Entity e, long now) {
+		Long t = lastSwing.get(e.getId());
+		if (t == null) return -1;
+		return (int) Math.max(0, COOLDOWN - (now - t));
+	}
+}

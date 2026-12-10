@@ -133,10 +133,13 @@ flowchart TD
 ### 項目
 
 - [ ] **R94. 知識表與世界快照**
-  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`core/world/CropTable`、`game/scan/Crops`、`core/combat/RangedTable`、`game/scan/RangedItems`、`core/world/Station`、`game/scan/Stations`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch`
+  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`core/world/CropTable`、`game/scan/Crops`、`core/combat/RangedTable`、`game/scan/RangedItems`、`core/world/Station`、`game/scan/Stations`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`game/scan/Sighting`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`game/scan` 的 `DangerZones`、`BurnEdges`、`SwingWatch`、`BlazeWatch`
   - **現況**
     - 怪的固定特性已集中在 `MobTable`，`Threats` 只讀當下狀態；作物的固定特性已集中在 `CropTable`，由 `Crops` 讀方塊狀態；弓、弩、三叉戟與投擲物的種類與彈道已集中在 `RangedTable`，由 `RangedItems` 讀出；工作站與存放容器對應哪些方塊已集中在 `Station`，由 `Stations` 讀出；周圍實體的查詢已集中在 `Sense`，每 tick 的決策共用一份 `WorldSnapshot`。
-    - 快照目前只有實體清單。是不是威脅、距離、視線仍由各呼叫端自己算；`DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 各自保存自己的觀測。
+    - 快照記著實體清單與「最近打過自己的是誰」；對每隻實體的判斷(算不算威脅、哪一類、距離、看不看得到)記在 `Sighting`，同一 tick 只算一次。
+    - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
+    - 飛來的投射物仍由 `CombatSensing`、`ShieldGuard`、`Footwork`、`Deflect`、`DragonFight` 各自從快照的實體清單過濾，條件與距離各不相同；統一成來襲時間表是 R99 的第一步。
+    - 方塊沒有共用的查詢入口，331 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
     - 方塊與物品的種類判斷還有方塊 26 處、物品 51 處(`Portals` 的傳送門結構與 `RuleGuard` 的規矩不計)；方塊直接讀 `level.getBlockState` 有 331 處。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
@@ -152,9 +155,8 @@ flowchart TD
     - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈。
     - 旱骸沒有列入弓手的力量附魔加成與持武器基礎傷害(沿用改表前的行為)。
   - **待辦**
-    1. 快照加上自己的狀態、每隻實體的威脅判斷與分類(同一 tick 只算一次)、投射物與攻擊時機的觀測、危險區，以及方塊查詢入口；給尋路執行緒的部分由同一份快照發布。
-    2. 查證旱骸的數值後補進 `MobTable`；合併 `shieldBlocks` 與 `rangedShieldable`(行為會變，併入 R99 的情境表)。
-  - **完成條件** `DangerZones`、`BurnEdges`、`MeleeWatch`、`BlazeWatch` 的資料來自快照。
+    1. 查證旱骸的數值後補進 `MobTable`；合併 `shieldBlocks` 與 `rangedShieldable`(行為會變，併入 R99 的情境表)。
+  - **完成條件** 旱骸的數值補進 `MobTable`；兩個盾擋欄位的合併已寫進 R99 的情境表。
 
 - [ ] **R95. 帶結果的動作與步驟**
   - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`
@@ -216,7 +218,7 @@ flowchart TD
   - **位置** `Combat`、`CombatSensing`、`CombatArchery`、`CombatEvasion`、`Footwork`、`ShieldGuard`、`Deflect`、`Dodge`、`core/combat/CombatPolicy`、`RetreatHandler`、`DefenseHandler`、`Reflexes`、`HazardEscape`、`UnstuckHandler`、`DragonFight` 的保命動作
   - **現況**
     - `Combat.tick` 是約 20 段提前返回的串接，先後順序就是優先序；`melee`、`ranged`、`creeper`、`strike` 裡還有各自的串接。新增一種情況要找位置插入，還得回頭替前面的條件加例外(「此刻能出手且沒有箭逼近」這個例外重複了 3 次)。
-    - 「下一次會在什麼時候、從哪個方向挨打」有 6 套算法(`safeNow`、`impactIn`/`arrowImminent`、`MeleeWatch.readyIn`、`swingWindow`、`targetArriveTicks`、`pursuerReachIn`)，各配自己的安全餘裕；戰鬥相關的調校常數共 148 個。
+    - 「下一次會在什麼時候、從哪個方向挨打」有 6 套算法(`safeNow`、`impactIn`/`arrowImminent`、`SwingWatch.readyIn`、`swingWindow`、`targetArriveTicks`、`pursuerReachIn`)，各配自己的安全餘裕；戰鬥相關的調校常數共 148 個。
     - 「現在該對付誰」有 5 套機制：反射挑威脅、`retargetFront`、`pursuer`、`rangedObjective`、`pickWinnableMelee`。
     - 同一組保命動作(打回投射物、躲苦力怕或舉盾擋爆、閃箭、舉盾、找空檔吃)在 `Combat.tick`、`CombatEvasion.escape`、`RetreatHandler.act` 各有一份，順序與條件略有不同。
     - `hunting`(20 處)、`outmatched`、`guardActive`(23 處)、`jumpedForCrit`(20 處)等旗標貫穿各分支。

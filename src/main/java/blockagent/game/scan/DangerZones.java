@@ -1,13 +1,10 @@
-package blockagent.game.combat;
+package blockagent.game.scan;
 
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
-import blockagent.game.world.RuleGuard;
-import blockagent.game.scan.Threats;
-import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 
 import java.util.ArrayList;
@@ -20,7 +17,8 @@ import java.util.Set;
 /**
  * 尋路要繞開的怪物範圍(docs/SPEC.md S9.1b)：看得到(載入中)的威脅，加上脫身或撤退時記下、之後看不到的怪物位置。
  * 遠程怪繞開到射程外({@link CombatPolicy#AVOID_RANGED_RADIUS})，近戰怪和苦力怕 {@link CombatPolicy#AVOID_MELEE_RADIUS}。
- * Baritone 在算路線的執行緒讀這份清單(AvoidanceMixin)，所以記憶用 synchronized。
+ * 活著的威脅來自世界快照({@link WorldSnapshot#threats})。Baritone 在算路線的執行緒讀這份清單(AvoidanceMixin)，
+ * 讀到的是主執行緒發布的不可變清單，記憶用 synchronized。
  */
 public final class DangerZones {
 	public record Zone(int entityId, BlockPos center, int radius, String what, String dim, long until) {
@@ -34,13 +32,15 @@ public final class DangerZones {
 	/** 主動交戰中的目標 entity id(-1 表示沒有)：避免接近目標打怪時被目標自己的避怪圈拖慢尋路。 */
 	private volatile int ignoredEntityId = -1;
 
-	/** 這種怪要繞開多遠。 */
-	public static int radius(Entity e) {
-		return radius(e, null, null);
+	/** 這隻怪要繞開多遠。 */
+	private static int radius(Sighting sighting) {
+		return sighting.kind() == ThreatKind.RANGED ? CombatPolicy.AVOID_RANGED_RADIUS : CombatPolicy.AVOID_MELEE_RADIUS;
 	}
 
-	private static int radius(Entity e, LocalPlayer player, Entity attacker) {
-		return Threats.kind(e, false, player, attacker) == ThreatKind.RANGED ? CombatPolicy.AVOID_RANGED_RADIUS : CombatPolicy.AVOID_MELEE_RADIUS;
+	private static Zone zoneOf(Sighting sighting, String dim, long until) {
+		Entity e = sighting.entity();
+		return new Zone(e.getId(), e.blockPosition().immutable(), radius(sighting), BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath(), dim,
+			until);
 	}
 
 	public void setIgnoredEntity(int entityId) {
@@ -52,13 +52,11 @@ public final class DangerZones {
 	}
 
 	/** 記下 range 格內所有威脅的位置({@link CombatPolicy#DANGER_MEMORY_TICKS} 內，看不到了也繞開)。 */
-	public synchronized void remember(Minecraft mc, Entity attacker, double range, long now) {
-		LocalPlayer p = mc.player;
-		if (p == null || mc.level == null) return;
-		String dim = RuleGuard.dim(mc.level);
-		for (Entity e : Sense.now(mc).around(range, e -> Threats.isThreat(e, p, attacker))) {
-			Zone z = new Zone(e.getId(), e.blockPosition().immutable(), radius(e, p, attacker), Combat.id(e), dim, now + CombatPolicy.DANGER_MEMORY_TICKS);
-			mergeRemembered(remembered, z, MAX_REMEMBERED);
+	public synchronized void remember(Minecraft mc, double range, long now) {
+		if (mc.player == null || mc.level == null) return;
+		String dim = Sense.dimension(mc.level);
+		for (Sighting sighting : Sense.now(mc).threats(range)) {
+			mergeRemembered(remembered, zoneOf(sighting, dim, now + CombatPolicy.DANGER_MEMORY_TICKS), MAX_REMEMBERED);
 		}
 	}
 
@@ -93,8 +91,8 @@ public final class DangerZones {
 	}
 
 	/** 在主執行緒更新快照(Reflexes 每 10 tick 呼叫)。 */
-	public void refresh(Minecraft mc, Entity attacker, long now) {
-		snapshot = List.copyOf(zones(mc, attacker, now));
+	public void refresh(Minecraft mc, long now) {
+		snapshot = List.copyOf(zones(mc, now));
 	}
 
 	/** 給 Baritone 背景執行緒用：最近一次的快照。 */
@@ -103,14 +101,11 @@ public final class DangerZones {
 	}
 
 	/** 現在要繞開的範圍：載入中的威脅(64 格內)，加上還沒過期、同維度且未重複的記憶。只能在主執行緒呼叫。 */
-	public List<Zone> zones(Minecraft mc, Entity attacker, long now) {
+	public List<Zone> zones(Minecraft mc, long now) {
 		List<Zone> live = new ArrayList<>();
-		LocalPlayer p = mc.player;
-		String dim = RuleGuard.dim(mc.level);
-		if (p != null && mc.level != null) {
-			for (Entity e : Sense.now(mc).around(LIVE_RANGE, e -> Threats.isThreat(e, p, attacker))) {
-				live.add(new Zone(e.getId(), e.blockPosition().immutable(), radius(e, p, attacker), Combat.id(e), dim, now));
-			}
+		String dim = Sense.dimension(mc.level);
+		if (mc.player != null && mc.level != null) {
+			for (Sighting sighting : Sense.now(mc).threats(LIVE_RANGE)) live.add(zoneOf(sighting, dim, now));
 		}
 		synchronized (this) {
 			return combineZones(live, remembered, dim, now);
@@ -122,9 +117,9 @@ public final class DangerZones {
 	 *
 	 * @param y 省略 y 時是 null，只比水平距離
 	 */
-	public String nearDestination(Minecraft mc, Entity attacker, int x, Integer y, int z, long now) {
+	public String nearDestination(Minecraft mc, int x, Integer y, int z, long now) {
 		Map<String, Integer> counts = new LinkedHashMap<>();
-		for (Zone zone : zones(mc, attacker, now)) {
+		for (Zone zone : zones(mc, now)) {
 			double dx = zone.center().getX() - x, dz = zone.center().getZ() - z;
 			double dy = y == null ? 0 : zone.center().getY() - y;
 			if (dx * dx + dy * dy + dz * dz <= (double) zone.radius() * zone.radius()) counts.merge(zone.what(), 1, Integer::sum);

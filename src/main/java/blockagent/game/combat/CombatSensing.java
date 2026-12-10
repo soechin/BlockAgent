@@ -1,5 +1,8 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.BlazeWatch;
+import blockagent.game.scan.WorldSnapshot;
+import blockagent.game.scan.Sighting;
 import blockagent.game.scan.HazardScan;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
@@ -57,21 +60,22 @@ final class CombatSensing {
 	 */
 	static Combat.Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
 		LocalPlayer p = mc.player;
-		Entity attacker = a.observation.attacker(mc);
+		WorldSnapshot snapshot = Sense.now(mc);
+		Entity attacker = snapshot.attacker();
 		boolean bow = Bow.ready(p);
 		double weaponDamage = Inv.bestWeapon(p, s -> true).damage();
 		Combat.Threat best = null;
 		double bestD = Double.MAX_VALUE;
 		double bestHp = Double.MAX_VALUE;
-		List<Entity> candidates = new ArrayList<>(Sense.now(mc).around(Combat.TRIGGER_RANGE, e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
+		List<Entity> candidates = new ArrayList<>(snapshot.around(Combat.TRIGGER_RANGE, e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
 		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
-		for (Entity e : Sense.now(mc).around(Threats.MAX_RANGE, e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
+		for (Entity e : snapshot.around(Threats.MAX_RANGE, e -> e instanceof LivingEntity && e instanceof Enemy && e.isAlive() && !(e instanceof EnderDragon) && Threats.attackRange(e) > Combat.TRIGGER_RANGE)) {
 			if (!candidates.contains(e)) candidates.add(e);
 		}
 		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應
 		Set<Entity> shootingAtMe = new HashSet<>();
-		for (Entity pr : Sense.now(mc).around(24, x -> x instanceof Projectile && x.isAlive())) {
+		for (Entity pr : snapshot.around(24, x -> x instanceof Projectile && x.isAlive())) {
 			Entity owner = ((Projectile) pr).getOwner();
 			if (owner == null || owner == p) continue;
 			if (pr instanceof ShulkerBullet
@@ -79,11 +83,12 @@ final class CombatSensing {
 		}
 		for (Entity e : candidates) {
 			LivingEntity le = (LivingEntity) e;
-			double d = e.distanceTo(p);
+			Sighting sighting = snapshot.sighting(e);
+			double d = sighting.distance();
 			if (d > Threats.attackRange(e) || ignore.test(e)) continue;
-			boolean hurtMe = e == attacker;
-			boolean los = p.hasLineOfSight(e);
-			var kind = Threats.kind(e, bow, p, attacker);
+			boolean hurtMe = sighting.hurtMe();
+			boolean los = sighting.visible();
+			var kind = sighting.kind(bow);
 			Vec3 toPlayer = p.position().subtract(e.position());
 			boolean approaching = e.position().subtract(e.xo, e.yo, e.zo).dot(toPlayer) > 0 || e.getDeltaMovement().dot(toPlayer) > 0;
 			boolean angry = Threats.angry(e) || shootingAtMe.contains(e);
@@ -136,15 +141,15 @@ final class CombatSensing {
 
 	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
 	static List<Footwork.Foe> foes(Minecraft mc, Agent agent, LivingEntity target) {
-		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
+		WorldSnapshot snapshot = Sense.now(mc);
+		Entity attacker = snapshot.attacker();
 		List<Footwork.Foe> out = new ArrayList<>();
-		for (Entity e : threats(mc, agent, target, Combat.TRIGGER_RANGE)) {
+		for (Entity e : threats(mc, target, Combat.TRIGGER_RANGE)) {
 			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker || Threats.angry(e))) continue;
-			ThreatKind k = Threats.kind(e, false, p, attacker);
+			ThreatKind k = snapshot.sighting(e).kind();
 			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
 			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
-			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.meleeWatch.readyIn(le, agent.tick()) : -1));
+			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.swingWatch.readyIn(le, agent.tick()) : -1));
 		}
 		return out;
 	}
@@ -152,11 +157,11 @@ final class CombatSensing {
 	/** 6 格內、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
 	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Agent agent, LivingEntity target) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(6, e -> Threats.isThreat(e, p, attacker))) {
-			ThreatKind k = Threats.kind(e, false, p, attacker);
-			if (e != target && e.distanceTo(p) <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID
+		for (Sighting sighting : Sense.now(mc).threats(6)) {
+			Entity e = sighting.entity();
+			ThreatKind k = sighting.kind();
+			if (e != target && sighting.distance() <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID
 				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
 				out.add(CombatPolicy.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
 			}
@@ -170,13 +175,13 @@ final class CombatSensing {
 	 */
 	static List<LivingEntity> nearbyActiveMelee(Minecraft mc, Agent agent, LivingEntity exclude) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
 		List<LivingEntity> out = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(Survival.MELEE_RANGE, x -> Threats.isThreat(x, p, attacker))) {
+		for (Sighting sighting : Sense.now(mc).threats(Survival.MELEE_RANGE)) {
+			Entity e = sighting.entity();
 			if (!(e instanceof LivingEntity le) || e == exclude || e instanceof Creeper) continue;
 			if (Threats.flying(e) && !(e instanceof Vex)) continue;
-			ThreatKind k = Threats.kind(e, false, p, attacker);
-			if (e.distanceTo(p) <= Survival.MELEE_RANGE && k != ThreatKind.RANGED && k != ThreatKind.AVOID && p.hasLineOfSight(e)
+			ThreatKind k = sighting.kind();
+			if (sighting.distance() <= Survival.MELEE_RANGE && k != ThreatKind.RANGED && k != ThreatKind.AVOID && sighting.visible()
 				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
 				out.add(le);
 			}
@@ -186,34 +191,33 @@ final class CombatSensing {
 	}
 
 	/** range 格內的威脅(包含目標)。 */
-	static List<Entity> threats(Minecraft mc, Agent agent, LivingEntity target, double range) {
-		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
+	static List<Entity> threats(Minecraft mc, LivingEntity target, double range) {
+		WorldSnapshot snapshot = Sense.now(mc);
 		List<Entity> out = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(range, e -> e == target || Threats.isThreat(e, p, attacker))) {
-			if (e.isAlive() && e.distanceTo(p) <= range) out.add(e);
+		for (Entity e : snapshot.around(range, e -> e == target || snapshot.sighting(e).threat())) {
+			if (e.isAlive() && snapshot.sighting(e).distance() <= range) out.add(e);
 		}
 		return out;
 	}
 
 	static double nearestThreat(Minecraft mc, Agent agent, LivingEntity target, double range) {
 		double best = Double.MAX_VALUE;
-		for (Entity e : threats(mc, agent, target, range)) best = Math.min(best, e.distanceTo(mc.player));
+		for (Entity e : threats(mc, target, range)) best = Math.min(best, Sense.now(mc).sighting(e).distance());
 		return best;
 	}
 
 	static double nearestThreatTo(Minecraft mc, Agent agent, LivingEntity target, BlockPos spot) {
 		Vec3 center = Vec3.atBottomCenterOf(spot);
 		double best = Double.MAX_VALUE;
-		for (Entity e : threats(mc, agent, target, 24)) best = Math.min(best, center.distanceTo(e.position()));
+		for (Entity e : threats(mc, target, 24)) best = Math.min(best, center.distanceTo(e.position()));
 		return best;
 	}
 
 	static double nearestMelee(Minecraft mc, Agent agent, LivingEntity target) {
 		double best = Double.MAX_VALUE;
-		Entity attacker = agent.observation.attacker(mc);
-		for (Entity e : threats(mc, agent, target, 8)) {
-			if (Threats.kind(e, false, mc.player, attacker) != ThreatKind.RANGED) best = Math.min(best, e.distanceTo(mc.player));
+		WorldSnapshot snapshot = Sense.now(mc);
+		for (Entity e : threats(mc, target, 8)) {
+			if (snapshot.sighting(e).kind() != ThreatKind.RANGED) best = Math.min(best, snapshot.sighting(e).distance());
 		}
 		return best;
 	}
@@ -241,19 +245,19 @@ final class CombatSensing {
 	}
 
 	static boolean anyThreatSees(Minecraft mc, Agent agent, LivingEntity target) {
-		for (Entity e : threats(mc, agent, target, Combat.TRIGGER_RANGE)) if (mc.player.hasLineOfSight(e)) return true;
+		for (Entity e : threats(mc, target, Combat.TRIGGER_RANGE)) if (Sense.now(mc).sighting(e).visible()) return true;
 		return false;
 	}
 
 	/** 在射程內看得到自己的遠程怪；16 格外的(烈焰使者等)要正在攻擊或打過自己才算。 */
 	static List<LivingEntity> archersSeeingMe(Minecraft mc, Agent agent, LivingEntity target) {
 		List<LivingEntity> out = new ArrayList<>();
-		Entity attacker = agent.observation.attacker(mc);
-		for (Entity e : threats(mc, agent, target, Threats.MAX_RANGE)) {
-			double d = e.distanceTo(mc.player);
-			if (d > Threats.attackRange(e) || (d > Combat.TRIGGER_RANGE && e != target && e != attacker && !Threats.angry(e))) continue;
-			if (e instanceof LivingEntity le && Threats.kind(e, true, mc.player, attacker) == ThreatKind.RANGED
-				&& mc.player.hasLineOfSight(e)) out.add(le);
+		WorldSnapshot snapshot = Sense.now(mc);
+		for (Entity e : threats(mc, target, Threats.MAX_RANGE)) {
+			Sighting sighting = snapshot.sighting(e);
+			double d = sighting.distance();
+			if (d > Threats.attackRange(e) || (d > Combat.TRIGGER_RANGE && e != target && !sighting.hurtMe() && !Threats.angry(e))) continue;
+			if (e instanceof LivingEntity le && sighting.kind(true) == ThreatKind.RANGED && sighting.visible()) out.add(le);
 		}
 		return out;
 	}
@@ -290,13 +294,13 @@ final class CombatSensing {
 	/** 射程內看得到自己的高處烈焰使者(含目前目標，高度達 {@link CombatPolicy#BLAZE_OVERHEAD_DY} 以上)。 */
 	static List<Blaze> overheadBlazes(Minecraft mc, Agent agent, LivingEntity target) {
 		LocalPlayer p = mc.player;
-		Entity attacker = agent.observation.attacker(mc);
+		WorldSnapshot snapshot = Sense.now(mc);
 		List<Blaze> out = new ArrayList<>();
-		for (Entity e : threats(mc, agent, target, BlazeWatch.RANGE)) {
+		for (Entity e : threats(mc, target, BlazeWatch.RANGE)) {
 			if (e instanceof Blaze b && b.isAlive()
 				&& CombatPolicy.isBlazeOverhead(b.getY() - p.getY())
-				&& p.hasLineOfSight(b)
-				&& (b == target || b == attacker || Threats.angry(b) || agent.blazeWatch.shouldGuard(b, agent.tick()))) {
+				&& snapshot.sighting(b).visible()
+				&& (b == target || snapshot.sighting(b).hurtMe() || Threats.angry(b) || agent.blazeWatch.shouldGuard(b, agent.tick()))) {
 				out.add(b);
 			}
 		}

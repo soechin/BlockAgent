@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.BlazeWatch;
+import blockagent.game.scan.Sighting;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
@@ -416,13 +418,14 @@ public final class ShieldGuard {
 	 * 脫身或撤退中，停下來面向 {@code faceAt} 舉盾安不安全：
 	 * 若有盾牌擋不住的遠程怪看得到自己，或有其他看得到自己的遠程怪在側面/背後，停步只會露背挨打，改繼續跑。
 	 */
-	public static boolean canSafelyStop(Minecraft mc, Entity attacker, Vec3 faceAt) {
+	public static boolean canSafelyStop(Minecraft mc, Vec3 faceAt) {
 		LocalPlayer p = mc.player;
 		if (faceAt == null) return true;
 		double faceDx = faceAt.x - p.getX(), faceDz = faceAt.z - p.getZ();
 		List<double[]> offsets = new ArrayList<>();
-		for (Entity e : Sense.now(mc).around(DRAW_RANGE, x -> Threats.isThreat(x, p, attacker))) {
-			if (e.distanceTo(p) > DRAW_RANGE || Threats.kind(e, false, p, attacker) != ThreatKind.RANGED || !p.hasLineOfSight(e)) continue;
+		for (Sighting sighting : Sense.now(mc).threats(DRAW_RANGE)) {
+			Entity e = sighting.entity();
+			if (sighting.distance() > DRAW_RANGE || sighting.kind() != ThreatKind.RANGED || !sighting.visible()) continue;
 			if (!Threats.shieldBlocks(e)) return false;
 			offsets.add(new double[]{e.getX() - p.getX(), e.getZ() - p.getZ()});
 		}

@@ -1,6 +1,4 @@
-package blockagent.game.combat;
-
-import blockagent.game.scan.Sense;
+package blockagent.game.scan;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -16,14 +14,14 @@ import java.util.Set;
  * 之後第 60、66、72 tick 各射一發小火球，第 78 tick 熄火，休息 100 tick 再重來。
  * 盾要舉 5 tick 才生效，所以從第 {@link #GUARD_FROM} tick 舉到熄火；其他時間照常攻擊。
  * 牠中途看不到人時倒數照走、但要等看得到才射，所以火球可能比第 60 tick 晚：第 {@link #GUARD_FROM} tick 之後只要還在冒火
- * 就當成隨時會射。看到時牠已經在冒火(不知道何時開始)也當成隨時會射，舉盾到熄火。只在 client thread 使用。
+ * 就當成隨時會射。看到時牠已經在冒火(不知道何時開始)也當成隨時會射，舉盾到熄火。每 tick 在決策之前更新一次，只在 client thread 使用。
  */
 public final class BlazeWatch {
 	static final int FIRST_SHOT = 60;
 	static final int LAST_SHOT = 72;
 	/** 第一發前 8 tick 舉盾：5 tick 生效，加上伺服器同步的延遲。 */
 	static final int GUARD_FROM = FIRST_SHOT - 8;
-	static final double RANGE = 48;
+	public static final double RANGE = 48;
 	private static final long UNKNOWN = Long.MIN_VALUE;
 
 	private final Map<Integer, Long> chargeStart = new HashMap<>();

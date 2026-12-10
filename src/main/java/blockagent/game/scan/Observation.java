@@ -241,13 +241,12 @@ public final class Observation {
 
 	private CombatPolicy.Danger danger(Minecraft mc, CombatPolicy.Readiness r, LocalLight light) {
 		LocalPlayer p = mc.player;
-		Entity attacker = attacker(mc);
 		int hostiles = 0;
-		for (Entity e : Sense.now(mc).around(24, e -> Threats.isThreat(e, p, attacker))) {
-			if (e.distanceTo(p) <= 24) hostiles++;
+		for (Sighting sighting : Sense.now(mc).threats(24)) {
+			if (sighting.distance() <= 24) hostiles++;
 		}
 		// 血還沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)就算 hp_low
-		boolean hpLow = SurvivalScan.hp(p) < SurvivalScan.recoverHp(mc, agent);
+		boolean hpLow = SurvivalScan.hp(p) < SurvivalScan.recoverHp(mc);
 		return CombatPolicy.danger(light.dark(), light.outdoors(), hostiles, hpLow, r.gear());
 	}
 
@@ -576,8 +575,8 @@ public final class Observation {
 		Map<String, List<ItemEntity>> drops = new LinkedHashMap<>();
 		List<ItemFrame> frames = new ArrayList<>();
 		AABB box = p.getBoundingBox().inflate(radius);
-		Entity attacker = attacker(mc);
-		for (Entity e : Sense.now(mc).in(p, box, e -> !(e instanceof AbstractClientPlayer) && e.isAlive())) {
+		WorldSnapshot snapshot = Sense.now(mc);
+		for (Entity e : snapshot.in(p, box, e -> !(e instanceof AbstractClientPlayer) && e.isAlive())) {
 			if (e instanceof ItemFrame frame) {
 				if (!frame.getItem().isEmpty()) frames.add(frame);
 				continue;
@@ -594,7 +593,7 @@ public final class Observation {
 			// 終界龍另外列在 dragon 那一行(S4.2o)
 			if (!(e instanceof LivingEntity) || e instanceof EnderDragon) continue;
 			// 中立生物(終界使者、殭屍化豬布林…)沒生氣時單獨列出，別去惹(S9.1b)
-			String kind = Threats.isThreat(e, p, attacker) ? "hostile"
+			String kind = snapshot.sighting(e).threat() ? "hostile"
 				: e instanceof Enemy ? "neutral"
 				: e.getType().getCategory() == MobCategory.MONSTER ? "hostile"
 				: Threats.isProtectedEntity(e) ? "protected" : "passive";
@@ -825,11 +824,11 @@ public final class Observation {
 		// health_low：血到停手線時發，回到回來線(停手線 + 6)才解除(ARCHITECTURE §5.1)
 		// hint 只給事前事後的判斷：當下吃東西、撤退是反射和 hunt 的事(ARCHITECTURE §2)
 		double hpWithAbsorption = SurvivalScan.hp(p);
-		if (hpWithAbsorption <= SurvivalScan.stopHp(mc, agent) && !healthLowReported) {
+		if (hpWithAbsorption <= SurvivalScan.stopHp(mc) && !healthLowReported) {
 			healthLowReported = true;
 			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth())
 				+ " | hint=reflexes handle it now; this is for deciding what to do afterwards");
-		} else if (hpWithAbsorption >= SurvivalScan.recoverHp(mc, agent)) {
+		} else if (hpWithAbsorption >= SurvivalScan.recoverHp(mc)) {
 			healthLowReported = false;
 		}
 		if (firstOrResumed || changedDimension || p.getAbilities().invulnerable) {
@@ -909,8 +908,8 @@ public final class Observation {
 		tickDanger(mc, t, firstOrResumed || changedDimension);
 		if (t % 20 == 0) {
 			Set<Integer> now = new HashSet<>();
-			Entity attacker = attacker(mc);
-			for (Entity e : Sense.now(mc).around(16, e -> Threats.isThreat(e, p, attacker))) {
+			for (Sighting sighting : Sense.now(mc).threats(16)) {
+				Entity e = sighting.entity();
 				now.add(e.getId());
 				if (!reportedHostiles.contains(e.getId())) {
 					agent.events.add(new Event("hostile_near", Event.Level.BATCH,

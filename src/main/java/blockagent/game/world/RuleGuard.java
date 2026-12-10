@@ -101,7 +101,7 @@ public final class RuleGuard {
 
 	/** 維度 id(例如 minecraft:overworld)，所有權帳本的鍵之一(docs/REVIEW.md C2)。 */
 	public static String dim(Level level) {
-		return level == null ? OwnershipLedger.OVERWORLD : level.dimension().identifier().toString();
+		return Sense.dimension(level);
 	}
 
 	/** 目前所在的維度。Baritone 的尋路執行緒也會呼叫，只讀欄位。 */
@@ -460,7 +460,7 @@ public final class RuleGuard {
 		Verdict spares = crystalBlastSpares(player, crystal);
 		if (!spares.allowed()) return spares;
 		Hazards.Blast blast = crystalBlast(player, crystal, player.getBoundingBox(), null);
-		double hp = SurvivalScan.hp(player), stop = SurvivalScan.stopHp(Minecraft.getInstance(), agent);
+		double hp = SurvivalScan.hp(player), stop = SurvivalScan.stopHp(Minecraft.getInstance());
 		if (CrystalCover.safe(hp, stop, blast)) return Verdict.ALLOW;
 		String reason = blast.pushedIntoDanger() ? "its blast would knock you into danger"
 			: "its blast would take about " + Math.round(blast.taken()) + " of your " + Math.round(hp) + " health (stop line " + Math.round(stop) + ")";

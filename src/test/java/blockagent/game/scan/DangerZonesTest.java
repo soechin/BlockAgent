@@ -1,4 +1,4 @@
-package blockagent.game.combat;
+package blockagent.game.scan;
 
 import blockagent.core.combat.CombatPolicy;
 import net.minecraft.core.BlockPos;

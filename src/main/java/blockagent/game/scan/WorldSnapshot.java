@@ -21,6 +21,7 @@ import java.util.function.Supplier;
  * 查詢結果(內容與順序)和直接問原版相同(26.3 javap {@code Level.getEntities}、{@code EntitySection.getEntities}、
  * {@code EntitySectionStorage.forEachAccessibleNonEmptySection})；
  * 查的範圍超出快照時改成直接問原版。只在客戶端執行緒使用，清單裡是活的實體物件。
+ * 對每隻實體的判斷(算不算威脅、哪一類、距離、視線)記在 {@link Sighting}，同一份快照只算一次。
  * 不在每 tick 決策期間建立的是「直通」的：不先掃，每次查詢都直接問原版。
  */
 public final class WorldSnapshot {
@@ -37,26 +38,52 @@ public final class WorldSnapshot {
 	/** 涵蓋範圍內的實體(不含龍的部位，部位不在區段裡)，順序同原版的區段列舉；直通的快照是 null。 */
 	private final List<Entity> entities;
 	private final Map<Key<?>, Object> derived = new IdentityHashMap<>();
+	private final Map<Entity, Sighting> sightings = new IdentityHashMap<>();
+	private final Supplier<Entity> attackerSource;
+	private boolean attackerKnown;
+	private Entity attacker;
 
-	private WorldSnapshot(ClientLevel level, LocalPlayer player, boolean scan) {
+	private WorldSnapshot(ClientLevel level, LocalPlayer player, Supplier<Entity> attackerSource, boolean scan) {
 		this.level = level;
 		this.player = player;
+		this.attackerSource = attackerSource;
 		this.covered = player.getBoundingBox().inflate(RANGE);
 		this.entities = scan ? List.copyOf(level.getEntities((Entity) null, covered, e -> !(e instanceof EnderDragonPart))) : null;
 	}
 
 	/** 掃一次，之後的查詢都從清單過濾。 */
-	static WorldSnapshot capture(ClientLevel level, LocalPlayer player) {
-		return new WorldSnapshot(level, player, true);
+	static WorldSnapshot capture(ClientLevel level, LocalPlayer player, Supplier<Entity> attackerSource) {
+		return new WorldSnapshot(level, player, attackerSource, true);
 	}
 
 	/** 直通：每次查詢都直接問原版。 */
-	static WorldSnapshot passThrough(ClientLevel level, LocalPlayer player) {
-		return new WorldSnapshot(level, player, false);
+	static WorldSnapshot passThrough(ClientLevel level, LocalPlayer player, Supplier<Entity> attackerSource) {
+		return new WorldSnapshot(level, player, attackerSource, false);
 	}
 
 	boolean isFor(ClientLevel currentLevel, LocalPlayer currentPlayer) {
 		return level == currentLevel && player == currentPlayer;
+	}
+
+	/** 算威脅用的攻擊者：最近打過自己的生物(規則在 {@code Observation.attacker})，沒有就是 null。同一份快照只問一次。 */
+	public Entity attacker() {
+		if (!attackerKnown) {
+			attacker = attackerSource.get();
+			attackerKnown = true;
+		}
+		return attacker;
+	}
+
+	/** 對這隻實體的判斷；同一份快照對同一隻回傳同一個。 */
+	public Sighting sighting(Entity e) {
+		return sightings.computeIfAbsent(e, x -> new Sighting(this, player, x));
+	}
+
+	/** 玩家包圍盒往外 {@code range} 格內的威脅({@link Threats#isThreat})，順序同 {@link #around}。 */
+	public List<Sighting> threats(double range) {
+		List<Sighting> out = new ArrayList<>();
+		for (Entity e : around(range, x -> sighting(x).threat())) out.add(sighting(e));
+		return out;
 	}
 
 	/** 玩家包圍盒往外 {@code range} 格內、玩家以外的實體；同 {@code level.getEntities(player, box.inflate(range), filter)}。 */

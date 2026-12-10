@@ -10,6 +10,7 @@
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
 - **同一種判斷只寫一處**：危險距離、站不站得住、血量門檻、逃或打、吃什麼、卡住、規矩，各有唯一出處(`docs/ARCHITECTURE.md` §4)。要用就去問它，不抄一份自己改；改之前先 grep 有沒有別處也在判斷同一件事(常數歸屬與依據見 §9)。
+- **威脅判斷讀快照**：某隻實體算不算威脅、哪一類、離多遠、看不看得到，用 `Sense.now(mc).threats(range)` 或 `sighting(e)`；最近打過自己的是誰用 `Sense.now(mc).attacker()`。不在任務、反射或戰鬥裡自己呼叫 `Threats.isThreat`、`Threats.kind` 帶玩家與攻擊者。
 - **查周圍實體一律經 `Sense`**：每 tick 的決策(反射、任務、戰鬥)用 `Sense.now(mc)`，同一 tick 只掃一次；守門員、Mixin 與不以玩家為中心的查詢用 `Sense.live(...)`。不直接呼叫 `level.getEntities`、`getEntitiesOfClass`、`entitiesForRendering`。
 - **怪的固定特性加在 `MobTable`**：攻擊距離、遠程或近戰、盾擋不擋得住、傷害數值等種類固定的特性，在 `core/entity/MobTable` 加欄位或改那一列(附依據，§9)，由 `game/scan/Threats` 讀出；不在任務、反射或戰鬥裡用 `instanceof` 判斷種類。只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
 - **作物的固定特性加在 `CropTable`**：用什麼種、種在哪、怎麼算成熟、怎麼收、要不要補種，在 `core/world/CropTable` 加一列或改那一列(附依據，§9)，由 `game/scan/Crops` 讀出；不在任務、工具或觀察裡比對作物的方塊或種子種類。

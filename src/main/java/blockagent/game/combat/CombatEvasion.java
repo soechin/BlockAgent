@@ -336,7 +336,7 @@ final class CombatEvasion {
 			eatingFood = null;
 			eatWaitFrom = agent.tick();
 		}
-		double stop = SurvivalScan.stopHp(mc, agent);
+		double stop = SurvivalScan.stopHp(mc);
 		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
 		if (!resting) {
 			eatWaitFrom = -1;
@@ -690,7 +690,7 @@ final class CombatEvasion {
 		int interval = CombatSensing.nearestThreat(mc, agent, target, 4) <= 4 ? 10 : 30;
 		if (now - lastFleeAllTick < interval && Bari.busy()) return;
 		List<BlockPos> from = new ArrayList<>();
-		for (Entity e : CombatSensing.threats(mc, agent, target, 24)) from.add(e.blockPosition());
+		for (Entity e : CombatSensing.threats(mc, target, 24)) from.add(e.blockPosition());
 		if (from.isEmpty()) from.add(target.blockPosition());
 		lastFleeAllTick = now;
 		releaseWaterKeys(mc);

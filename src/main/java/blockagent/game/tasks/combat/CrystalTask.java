@@ -153,7 +153,7 @@ public final class CrystalTask extends Task {
 		}
 		stances.sort(java.util.Comparator.comparingDouble(s -> Math.sqrt(new BlockPos(s.x(), s.y(), s.z()).distSqr(p.blockPosition()))));
 		if (stances.size() > MAX_STANCES) stances = new ArrayList<>(stances.subList(0, MAX_STANCES));
-		double hp = SurvivalScan.hp(p), stop = SurvivalScan.stopHp(mc, a);
+		double hp = SurvivalScan.hp(p), stop = SurvivalScan.stopHp(mc);
 		var pick = CrystalCover.pick(stances, from, k.getX(), k.getZ(), block != null, hp, stop, new WorldProbe(a, mc, crystal));
 		if (pick.best() != null) return new Plan(pick.best(), null);
 		CrystalCover.Option least = pick.leastTaken();

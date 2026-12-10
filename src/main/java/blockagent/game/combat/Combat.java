@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.scan.Sense;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
@@ -242,7 +243,7 @@ public final class Combat {
 		if (evasion.outmatched() || target == null || (rangedObjective == null && targetKind(mc, archery.readyToShoot(mc.player)) != ThreatKind.RANGED)) {
 			return false;
 		}
-		ThreatKind kind = Threats.kind(candidate, false, mc.player, agent.observation.attacker(mc));
+		ThreatKind kind = Sense.now(mc).sighting(candidate).kind();
 		return kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL;
 	}
 
@@ -307,7 +308,7 @@ public final class Combat {
 	}
 
 	ThreatKind targetKind(Minecraft mc, boolean bow) {
-		return Threats.kind(target, bow, mc.player, agent.observation.attacker(mc));
+		return Sense.now(mc).sighting(target).kind(bow);
 	}
 
 	/** 自衛反射什麼時候可以收手。 */
@@ -422,7 +423,7 @@ public final class Combat {
 			return Outcome.CONTINUE;
 		}
 		if (guardActive && evasion.outmatched()) {
-			guardActive = ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), guard.faceAt());
+			guardActive = ShieldGuard.canSafelyStop(mc, guard.faceAt());
 		}
 		LivingEntity front = plan.front();
 		if (guardActive && front != null && plan.safeNow() <= guard.impactIn() + Footwork.MARGIN) {
@@ -496,7 +497,7 @@ public final class Combat {
 			if (!hunting && !"leave_deep_water".equals(evasion.escapeTactic()) && cannotOutrun(mc)) {
 				// 脫身途中被跑不掉的快怪追近：不再背對牠逃，改回正面應戰(ARCHITECTURE §5.2)。
 				evasion.clearOutmatched();
-				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc, agent);
+				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc);
 				if (chaser != null && chaser != target && p.hasLineOfSight(chaser)) {
 					retargetFront(chaser);
 					return Outcome.CONTINUE;
@@ -769,7 +770,7 @@ public final class Combat {
 			swingWaitTicks = 0;
 			return -1;
 		}
-		int ready = agent.meleeWatch.readyIn(target, agent.tick());
+		int ready = agent.swingWatch.readyIn(target, agent.tick());
 		if (ready >= 0) {
 			swingWaitTicks = 0;
 			return ready;
@@ -779,7 +780,7 @@ public final class Combat {
 
 	private int targetArriveTicks(Minecraft mc) {
 		if (!shieldBlockableMeleeTarget(mc)) return -1;
-		int ready = agent.meleeWatch.readyIn(target, agent.tick());
+		int ready = agent.swingWatch.readyIn(target, agent.tick());
 		var foe = new Footwork.Foe(target, true, Footwork.speedOf(target), ready);
 		return Footwork.arriveTicks(foe, mc.player.position(), mc.player);
 	}
@@ -793,13 +794,13 @@ public final class Combat {
 		int window = CombatPolicy.pursuitWindow(CombatSensing.cooldownTicks(p), (int) Math.ceil(neededDistance / travelSpeed), Footwork.MARGIN);
 		Footwork.Foe nearest = null;
 		int reachIn = Integer.MAX_VALUE;
-		for (Entity e : CombatSensing.threats(mc, agent, target, 6)) {
+		for (Entity e : CombatSensing.threats(mc, target, 6)) {
 			if (!(e instanceof LivingEntity mob) || e == ranged || e instanceof Creeper || !handlesPursuer(mc, mob)
 				|| !p.hasLineOfSight(e) || Math.abs(e.getY() - p.getY()) > 3) continue;
 			boolean flying = Threats.flying(e);
 			if (!CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex vex && vex.isCharging(), inMobReach(e, p, 0.5))) continue;
 			double speed = flying ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
-			var foe = new Footwork.Foe(mob, true, speed, agent.meleeWatch.readyIn(mob, agent.tick()));
+			var foe = new Footwork.Foe(mob, true, speed, agent.swingWatch.readyIn(mob, agent.tick()));
 			int arrival = Footwork.arriveTicks(foe, p.position(), p);
 			if (arrival < reachIn || (arrival == reachIn && nearest != null && speed > nearest.speed())) {
 				nearest = foe;
@@ -857,7 +858,7 @@ public final class Combat {
 		}
 		if (!hasShield(mc) || Threats.bodySlams(approaching)
 			|| (reachIn >= SWING_SAFE && !inMobReach(approaching, p, 0.5))
-			|| (!approaching.isOnFire() && guardActive && !ShieldGuard.canSafelyStop(mc, agent.observation.attacker(mc), approaching.position()))) {
+			|| (!approaching.isOnFire() && guardActive && !ShieldGuard.canSafelyStop(mc, approaching.position()))) {
 			return false;
 		}
 		halt();
@@ -951,7 +952,7 @@ public final class Combat {
 		}
 		if (st == CombatPolicy.RangedStance.COVER) {
 			if (!hunting && cannotOutrun(mc)) {
-				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc, agent);
+				LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc);
 				if (chaser != null && chaser != target && mc.player.hasLineOfSight(chaser)) {
 					retargetFront(chaser);
 					return;
@@ -1094,7 +1095,7 @@ public final class Combat {
 				Vec3 v = p.getDeltaMovement();
 				Vec3 landed = p.position().add(v.x * CombatPolicy.CRIT_AIR_DRIFT, 0, v.z * CombatPolicy.CRIT_AIR_DRIFT);
 				var frontFoe = new Footwork.Foe(frontMob, true, Footwork.speedOf(frontMob),
-					agent.meleeWatch.readyIn(frontMob, agent.tick()));
+					agent.swingWatch.readyIn(frontMob, agent.tick()));
 				jumpSafeNow = Math.min(jumpSafeNow, Footwork.arriveTicks(frontFoe, landed, p));
 				if (frontMob != target) otherMeleeIn = Math.min(otherMeleeIn, jumpSafeNow);
 			}
@@ -1130,10 +1131,10 @@ public final class Combat {
 		LocalPlayer p = mc.player;
 		lowerShield(mc);
 		if (crit && p.isSprinting()) p.setSprinting(false);
-		int swingNow = agent.meleeWatch.readyIn(opponent, agent.tick());
+		int swingNow = agent.swingWatch.readyIn(opponent, agent.tick());
 		agent.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
-		agent.meleeWatch.recordAttack(opponent.getId(), agent.tick(), source, agent.log);
+		agent.attackConfirm.recordAttack(opponent.getId(), agent.tick(), source, agent.log);
 		mc.gameMode.attack(p, opponent);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;
@@ -1152,7 +1153,7 @@ public final class Combat {
 	}
 
 	private CombatPolicy.Fighter assessSelf(LocalPlayer p) {
-		CombatPolicy.Fighter me = assess(p, SurvivalScan.stopHp(Minecraft.getInstance(), agent));
+		CombatPolicy.Fighter me = assess(p, SurvivalScan.stopHp(Minecraft.getInstance()));
 		return me.bow() && !archery.readyToShoot(p) ? me.withBow(false) : me;
 	}
 
@@ -1164,7 +1165,7 @@ public final class Combat {
 	}
 
 	boolean cannotOutrun(Minecraft mc) {
-		return SurvivalScan.cannotOutrun(mc, agent);
+		return SurvivalScan.cannotOutrun(mc);
 	}
 
 	List<Footwork.Foe> foes(Minecraft mc) {

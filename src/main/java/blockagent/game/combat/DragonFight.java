@@ -202,7 +202,7 @@ public final class DragonFight {
 			return Outcome.CONTINUE;
 		}
 		// 停手線(ARCHITECTURE §5.1)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
-		double stop = SurvivalScan.stopHp(mc, agent);
+		double stop = SurvivalScan.stopHp(mc);
 		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
 		if (resting) {
 			cancelDraw(mc);
@@ -340,7 +340,7 @@ public final class DragonFight {
 		}
 		agent.log.log(ActionLog.Source.ai, "hunt_attack", "ender_dragon " + ((EnderDragonPart) target).name + " 距離 "
 			+ Combat.fmt(target.distanceTo(p)));
-		agent.meleeWatch.recordAttack(dragon.getId(), agent.tick(), ActionLog.Source.ai, agent.log);
+		agent.attackConfirm.recordAttack(dragon.getId(), agent.tick(), ActionLog.Source.ai, agent.log);
 		mc.gameMode.attack(p, target);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		hits++;
