@@ -30,7 +30,7 @@
   "game/tasks/entity -\u003e game/tasks/combat": 2,
   "game/tasks/entity -\u003e 進入點": 5,
   "game/tasks/gather -\u003e game/tasks/build": 2,
-  "game/tasks/gather -\u003e game/tasks/entity": 4,
+  "game/tasks/gather -\u003e game/tasks/entity": 3,
   "game/tasks/gather -\u003e game/tools": 1,
   "game/tasks/gather -\u003e 進入點": 7,
   "game/tasks/move -\u003e 進入點": 5,

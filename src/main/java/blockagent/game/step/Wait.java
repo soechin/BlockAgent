@@ -15,6 +15,7 @@ public final class Wait implements Step {
 	private int least;
 	private int most = Integer.MAX_VALUE;
 	private Function<Minecraft, Outcome> late;
+	private Predicate<Minecraft> paused = _ -> false;
 	private int elapsed;
 
 	private Wait(Predicate<Minecraft> ready) {
@@ -42,8 +43,15 @@ public final class Wait implements Step {
 		return this;
 	}
 
+	/** {@code busy} 成立的 tick 不算時間也不看條件(例如正在穿過柵欄門，還沒辦法做這件事)。 */
+	public Wait pausedWhile(Predicate<Minecraft> busy) {
+		paused = busy;
+		return this;
+	}
+
 	@Override
 	public Outcome tick(Minecraft mc) {
+		if (paused.test(mc)) return Outcome.PENDING;
 		if (elapsed >= least && ready.test(mc)) return finish(Outcome.OK);
 		if (elapsed >= most) return finish(late == null ? Outcome.OK : late.apply(mc));
 		elapsed++;

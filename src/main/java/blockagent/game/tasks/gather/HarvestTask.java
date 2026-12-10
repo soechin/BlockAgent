@@ -2,43 +2,45 @@ package blockagent.game.tasks.gather;
 
 
 import blockagent.core.nav.Goal;
-import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
-import blockagent.game.scan.Reach;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
-import blockagent.game.act.PlaceBlock;
 import blockagent.core.world.CropFacts;
-import blockagent.game.scan.Crops;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
-import blockagent.game.tasks.entity.FenceRoute;
-import blockagent.game.tasks.entity.PenDoor;
 import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
+import blockagent.game.act.BreakBlock;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.act.UseBlock;
+import blockagent.game.nav.Goals;
+import blockagent.game.scan.Crops;
 import blockagent.game.scan.HazardScan;
-import blockagent.game.world.RuleGuard;
-import blockagent.core.result.Kv;
+import blockagent.game.scan.Reach;
 import blockagent.game.scan.Sense;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.tasks.Task;
+import blockagent.game.tasks.entity.FenceRoute;
+import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 /**
  * harvest：收自己種的作物。耕地作物與地獄疙瘩成熟才挖、收完補種；西瓜/南瓜只採果實留藤蔓；
@@ -74,15 +76,11 @@ public final class HarvestTask extends Task {
 	static final String NO_SEED = "no_seed";
 	static final String CANNOT_REPLANT = "cannot_replant";
 
-	/** 走不到的格子在 Baritone 停下後再等 2 秒就略過(同 plant，經驗值)。 */
-	private static final int WALK_GIVE_UP_TICKS = 40;
 	/**
 	 * 挖一格最多等 5 秒：竹子硬度 1.0 不需工具，空手要 hardness×30 = 30 tick(原版挖掘公式)，
 	 * 留 3 倍以上給跳著或泡在水裡挖的減速(經驗值)。
 	 */
 	static final int BREAK_GIVE_UP_TICKS = 100;
-	/** 右鍵採收後等伺服器回送年齡變化；同 {@code OwnershipLedger.CONFIRM_TICKS} 的確認時限。 */
-	private static final int PICK_CONFIRM_TICKS = blockagent.core.OwnershipLedger.CONFIRM_TICKS;
 	/** 整株挖掉後走到那一格撿掉落物最多 1 秒(作物沒有碰撞箱，站上去就撿得到；撿拾延遲 10 tick 加走一兩格，經驗值)。 */
 	static final int BREAK_PICKUP_TICKS = 20;
 	/**
@@ -175,16 +173,6 @@ public final class HarvestTask extends Task {
 		return new Survey(targets, crops, unripe, others);
 	}
 
-	/**
-	 * 撿掉落物撿完了沒：上面整段斷完、等過撿拾延遲而附近沒有掉落物就算撿完，最多等 {@code maxTicks}。
-	 */
-	static boolean pickupDone(int waitTicks, int maxTicks, boolean columnGone, boolean itemsNear) {
-		if (waitTicks >= maxTicks) return true;
-		return columnGone && waitTicks > ITEM_PICKUP_DELAY_TICKS && !itemsNear;
-	}
-
-	private enum Phase {NEXT, WALK, ACT, BREAKING, PICKING, COLLECT, REPLANT, CONFIRM_REPLANT, DONE}
-
 	private final ClientLevel level;
 	private final List<Target> targets;
 	private final boolean replant;
@@ -192,19 +180,20 @@ public final class HarvestTask extends Task {
 	private final Map<String, Integer> harvested = new TreeMap<>();
 	private final List<PlantLayout.Cell> skipped = new ArrayList<>();
 	private final List<PlantLayout.Cell> unplanted = new ArrayList<>();
-	private Phase phase = Phase.NEXT;
-	private Phase afterWalk = Phase.ACT;
-	private int idx = -1;
+	/** 輪到第幾株。 */
+	private int idx;
 	private int doneCount;
 	private int replanted;
-	private int waitTicks;
+	// 這一株做到哪了；被反射打斷後回來，從這裡接著做
+	/** 已經動手收了，還沒等到結果；回來時那一格已經是收過的樣子，就是那一下收成了。 */
+	private boolean sent;
+	/** 收下來了，掉落物還沒撿完。 */
+	private boolean taken;
+	/** 撿完也記過帳了，只剩補種。 */
+	private boolean counted;
 	/** 直立作物這次要斷掉的高度(含挖的那格)；撿東西時用來判斷整段斷完沒。 */
 	private int columnHeight;
-	/** 正在走過去撿的掉落物所在格；掉落物換格才重新尋路。 */
-	private BlockPos chasing;
 	private Block harvestedCrop;
-	/** 正在補種的那一格；等伺服器回報期間留著。 */
-	private PlaceBlock replanting;
 
 	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
 		super(agent, "harvest");
@@ -222,6 +211,11 @@ public final class HarvestTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		route.start(mc);
+	}
+
+	@Override
+	public boolean requiresFoot() {
+		return true;
 	}
 
 	/** 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。 */
@@ -250,11 +244,6 @@ public final class HarvestTask extends Task {
 		return "harvested=" + doneCount + "/" + targets.size();
 	}
 
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
 	private Target target() {
 		return targets.get(idx);
 	}
@@ -268,85 +257,21 @@ public final class HarvestTask extends Task {
 		return target().way() == Way.COLUMN ? cur().below() : cur();
 	}
 
-	private void skip(String reason) {
+	private PlantLayout.Cell cell(String reason) {
 		BlockPos c = cur();
-		skipped.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), reason));
-		phase = Phase.NEXT;
-	}
-
-	private void walkTo(Minecraft mc, Phase then) {
-		resetApproach();
-		route.go(mc, Goals.near(cur(), 2), cur());
-		afterWalk = then;
-		phase = Phase.WALK;
-		waitTicks = 0;
+		return new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), reason);
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(blockagent.core.result.ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
-		if (route.busy()) {
-			if (route.tick(mc) == PenDoor.Status.BLOCKED) fail(blockagent.core.result.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
-			return;
-		}
-		switch (phase) {
-			case NEXT -> {
-				if (++idx >= targets.size()) {
-					phase = Phase.DONE;
-					return;
-				}
-				waitTicks = 0;
-				if (Reach.canReach(mc.player, cur())) phase = Phase.ACT;
-				else walkTo(mc, Phase.ACT);
-			}
-			case WALK -> {
-				trackApproach(mc, cur());
-				if (Reach.canReach(mc.player, cur())) {
-					agent.nav.stop();
-					waitTicks = 0;
-					if (afterWalk == Phase.COLLECT) startCollect(mc);
-					else phase = afterWalk;
-				} else if (!agent.nav.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
-					skip(UNREACHABLE);
-				}
-			}
-			case ACT -> act(mc);
-			case BREAKING -> {
-				waitTicks++;
-				if (!level.getBlockState(cur()).isAir()) {
-					mc.gameMode.continueDestroyBlock(cur(), Reach.faceToward(mc.player, cur()));
-					if (waitTicks > BREAK_GIVE_UP_TICKS) {
-						mc.gameMode.stopDestroyBlock();
-						skip(NOT_BROKEN);
-					}
-					return;
-				}
-				startCollect(mc);
-			}
-			case PICKING -> {
-				BlockState st = level.getBlockState(cur());
-				if (Crops.justPicked(st)) startCollect(mc);
-				else if (++waitTicks > PICK_CONFIRM_TICKS) skip(NOT_PICKED);
-			}
-			case COLLECT -> {
-				waitTicks++;
-				if (collected(mc)) finishOne();
-				else chaseDrop(mc);
-			}
-			case REPLANT -> replant(mc);
-			case CONFIRM_REPLANT -> confirmReplant(mc);
-			case DONE -> {
-				switch (route.leave(mc)) {
-					case RUNNING -> {
-					}
-					case DONE -> done(summary());
-					case BLOCKED -> fail(blockagent.core.result.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
-				}
-			}
-		}
+	protected Step flow(Minecraft mc) {
+		Step all = Steps.mapFailure(Steps.seq(Steps.loop(this::nextPlant), route.exit()),
+			o -> new Outcome(o.kind(), o.code(), o.reason() + "; " + summary(), o.hint()));
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), all);
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return summary();
 	}
 
 	private String summary() {
@@ -357,70 +282,90 @@ public final class HarvestTask extends Task {
 		return kv.add(route.report()).toString();
 	}
 
-	private void act(Minecraft mc) {
+	/** 一株：走到搆得到 → 收 → 撿掉落物 → 補種。收不了的略過並記下原因；柵欄門過不去才整個失敗。 */
+	private Step nextPlant() {
+		if (idx >= targets.size()) return null;
+		if (sent && tookEffect(level.getBlockState(cur()))) taken = true;
+		sent = false;
+		Step plant = Steps.seq(
+			Steps.defer(() -> route.walk(Goals.near(cur(), 2), cur(), m -> Reach.canReach(m.player, cur()), _ -> skip(UNREACHABLE))),
+			Steps.defer(this::take), Steps.defer(this::pickUp), Steps.defer(this::plantBack), Steps.run(_ -> next()));
+		return Steps.mapFailure(plant, o -> {
+			if (o.kind() != Outcome.Kind.CHANGED) return o;
+			skipped.add(cell(o.reason()));
+			next();
+			return Outcome.OK;
+		});
+	}
+
+	/** 動手收的那一下成了沒：挖的那一格空了、右鍵採的年齡退回去了。伺服器沒收而把作物退回來的不算。 */
+	private boolean tookEffect(BlockState now) {
+		return target().way() == Way.PICK ? Crops.justPicked(now) : now.isAir();
+	}
+
+	/** 這一株不收了：{@code reason} 是回報給 AI 的略過原因。 */
+	private static Outcome skip(String reason) {
+		return Outcome.changed(ErrorCode.INVALID_ARGUMENT, reason);
+	}
+
+	private void next() {
+		idx++;
+		sent = false;
+		taken = false;
+		counted = false;
+	}
+
+	/** 收這一株：右鍵採的等年齡退回去，其他的挖掉。走路或收別格的時候世界可能變了，動手前再問一次能不能收。 */
+	private Step take() {
+		if (taken) return null;
 		BlockPos cur = cur();
 		BlockState st = level.getBlockState(cur);
-		// 走路或收別格的時候世界可能變了：真的要收之前再問一次
-		if (!harvestable(agent, level, cur, st)) {
-			skip(CHANGED);
-			return;
-		}
+		if (!harvestable(agent, level, cur, st)) return Steps.result(skip(CHANGED));
 		harvestedCrop = st.getBlock();
 		columnHeight = 1;
-		waitTicks = 0;
+		Step act;
 		if (target().way() == Way.PICK) {
 			// 甜莓叢還沒長滿時拿骨粉右鍵會施肥而不是採收(javap 26.3 SweetBerryBushBlock.useItemOn)；
 			// 優先拿空手或不是方塊的東西，免得守門員把它當成放置來檢查
-			if (!agent.hands.hold(mc, s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem))
-				&& !agent.hands.hold(mc, s -> !s.is(Items.BONE_MEAL))) {
-				skip(NOT_PICKED);
-				return;
+			UseBlock pick = new UseBlock(agent.guard, agent.hands, cur, Crops::justPicked)
+				.holding(s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem), s -> !s.is(Items.BONE_MEAL));
+			act = Steps.mapFailure(Steps.perform(pick), o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PICKED));
+		} else {
+			if (target().way() == Way.COLUMN) {
+				while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
 			}
-			long mark = agent.guard.blockMark();
-			if (!Moves.useOn(mc, cur, Reach.faceToward(mc.player, cur)).consumesAction()) {
-				skip(agent.guard.blockedAfter(mark) != null ? PROTECTED : NOT_PICKED);
-				return;
-			}
-			phase = Phase.PICKING;
-			return;
+			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(agent.hands, cur)), _ -> skip(NOT_BROKEN));
+			act = Steps.mapFailure(dig, o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_BROKEN));
 		}
-		if (target().way() == Way.COLUMN) {
-			while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
-		}
-		agent.hands.holdTool(mc, st);
-		if (!mc.gameMode.startDestroyBlock(cur, Reach.faceToward(mc.player, cur))) {
-			skip(PROTECTED);
-			return;
-		}
-		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		phase = Phase.BREAKING;
+		return Steps.seq(Steps.run(_ -> sent = true), act, Steps.run(_ -> {
+			sent = false;
+			taken = true;
+		}));
 	}
 
-	/** 開始撿掉落物：整株挖掉的走到那一格上；直立作物和甜莓叢站到植株旁邊(仙人掌、甜莓叢碰到會受傷)。 */
-	private void startCollect(Minecraft mc) {
-		waitTicks = 0;
-		chasing = null;
-		phase = Phase.COLLECT;
-		if (target().way() == Way.BREAK) {
-			route.go(mc, Goals.near(cur(), 0), cur());
-			return;
-		}
-		List<Goal> sides = new ArrayList<>();
-		for (Direction d : Direction.Plane.HORIZONTAL) {
-			BlockPos side = base().relative(d);
-			if (mc.player.blockPosition().equals(side)) return;
-			sides.add(Goals.at(side));
-		}
-		route.go(mc, Goals.anyOf(sides.toArray(Goal[]::new)), base());
+	/**
+	 * 撿掉落物：上面整段斷完、過了撿拾延遲而附近沒有掉落物就算撿完，最多等 {@link #BREAK_PICKUP_TICKS} 或
+	 * {@link #SIDE_PICKUP_MAX_TICKS}(穿柵欄門的時間不算)；等的同時走去撿({@link #fetch})。
+	 */
+	private Step pickUp() {
+		if (counted) return null;
+		int most = target().way() == Way.BREAK ? BREAK_PICKUP_TICKS : SIDE_PICKUP_MAX_TICKS;
+		Step gone = Wait.until(this::dropsGone).atLeast(ITEM_PICKUP_DELAY_TICKS).atMost(most).pausedWhile(_ -> route.crossing());
+		return Steps.seq(Steps.during(gone, Steps.loop(this::fetch)), Steps.run(_ -> {
+			counted = true;
+			doneCount++;
+			markProgress();
+			harvested.merge(target().crop(), 1, Integer::sum);
+		}));
 	}
 
-	private boolean collected(Minecraft mc) {
-		boolean columnGone = true;
+	private boolean dropsGone(Minecraft mc) {
 		if (target().way() == Way.COLUMN) {
-			for (int i = 0; i < columnHeight && columnGone; i++) columnGone = !level.getBlockState(cur().above(i)).is(harvestedCrop);
+			for (int i = 0; i < columnHeight; i++) {
+				if (level.getBlockState(cur().above(i)).is(harvestedCrop)) return false;
+			}
 		}
-		boolean itemsNear = !Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true).isEmpty();
-		return pickupDone(waitTicks, target().way() == Way.BREAK ? BREAK_PICKUP_TICKS : SIDE_PICKUP_MAX_TICKS, columnGone, itemsNear);
+		return Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true).isEmpty();
 	}
 
 	/** 這一株的掉落物會落在哪：植株與四周一格，從底格到斷掉那段的上面一格。 */
@@ -429,101 +374,57 @@ public final class HarvestTask extends Task {
 		return new AABB(b.getX() - 1, b.getY(), b.getZ() - 1, b.getX() + 2, cur().getY() + columnHeight + 1, b.getZ() + 2);
 	}
 
-	/**
-	 * 過了撿拾延遲還留在附近的掉落物，站在原地撿不到(例如往旁邊彈了一格多)：走到撿得到它的位置。
-	 * 不站碰到會受傷的格子(仙人掌旁、甜莓叢裡)，沒有這種位置就留著。一次追最近的一個，它換格才重新尋路；
-	 * 落地後還會在同一格裡滑，走到了(或尋路放棄)還沒撿到就照它現在的位置再找一次。彈到柵欄另一邊的從柵欄門繞過去({@link FenceRoute})。
-	 */
-	private void chaseDrop(Minecraft mc) {
-		if (waitTicks <= ITEM_PICKUP_DELAY_TICKS) return;
+	/** 最近的一個過了撿拾延遲還留在附近的掉落物：站在原地撿不到的(例如往旁邊彈了一格多)。 */
+	private ItemEntity looseDrop(Minecraft mc) {
 		ItemEntity nearest = null;
-		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true)) {
+		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, dropArea(), e -> e.getAge() > ITEM_PICKUP_DELAY_TICKS)) {
 			if (nearest == null || e.distanceToSqr(mc.player) < nearest.distanceToSqr(mc.player)) nearest = e;
 		}
-		if (nearest == null || agent.nav.busy() && nearest.blockPosition().equals(chasing)) return;
-		chasing = nearest.blockPosition();
-		Goal goal = Goals.pickup(level, nearest, q -> !HazardScan.contactTouches(level, q));
-		if (goal != null && !Goals.reached(goal, mc.player.blockPosition())) route.go(mc, goal, chasing);
-	}
-
-	private void finishOne() {
-		agent.nav.stop();
-		doneCount++;
-		markProgress();
-		harvested.merge(target().crop(), 1, Integer::sum);
-		phase = replant && seedOf(harvestedCrop) != null ? Phase.REPLANT : Phase.NEXT;
-		waitTicks = 0;
-	}
-
-	/** 補種：原版放置也要 {@code canSurvive}(耕地作物要耕地與亮度，地獄疙瘩要靈魂沙/靈魂土)。 */
-	private void replant(Minecraft mc) {
-		BlockPos c = cur();
-		Item seed = seedOf(harvestedCrop);
-		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) {
-			recordUnplanted(CANNOT_REPLANT);
-			phase = Phase.NEXT;
-			return;
-		}
-		replanting = new PlaceBlock(agent.guard, agent.tracker, agent.hands, c, s -> s.is(seed));
-		phase = Phase.CONFIRM_REPLANT;
-		confirmReplant(mc);
-	}
-
-	/** 種回去並等伺服器回報；種不成只記下原因，不影響收割的結果。 */
-	private void confirmReplant(Minecraft mc) {
-		Outcome o = replanting.tick(mc);
-		if (o.pending()) return;
-		replanting = null;
-		if (o.ok()) replanted++;
-		else recordUnplanted(o.kind() == Outcome.Kind.UNMET ? NO_SEED : CANNOT_REPLANT);
-		phase = Phase.NEXT;
-	}
-
-	private void recordUnplanted(String reason) {
-		BlockPos c = cur();
-		unplanted.add(new PlantLayout.Cell(c.getX(), c.getY(), c.getZ(), reason));
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
-		route.stop();
-		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		route.shiftTimers(pausedTicks);
+		return nearest;
 	}
 
 	/**
-	 * 反射接手時停下了挖掘和走路，人也可能被帶走(H7)。已經收下去的這格先走回來再撿和補種，
-	 * 免得撿東西的時限在遠處就用完(P3-M13)；還沒收下去的從頭來。
+	 * 走去撿的每一輪：沒有撿不到的掉落物時站到撿的位置({@link #stand})；有就走到撿得到最近那一個的位置。
+	 * 不站碰到會受傷的格子(仙人掌旁、甜莓叢裡)，沒有這種位置就留著。它換格、被撿走或換成別的更近才重新找；
+	 * 彈到柵欄另一邊的從柵欄門繞過去({@link FenceRoute})。
 	 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		waitTicks = 0;
-		if (route.busy()) {
-			// 穿過門後會接著走原本要去的地方
-			route.resume();
-			return;
+	private Step fetch() {
+		Minecraft mc = Minecraft.getInstance();
+		ItemEntity drop = looseDrop(mc);
+		if (drop == null) return Steps.until(m -> looseDrop(m) != null, Steps.seq(stand(), Wait.until(_ -> false)));
+		BlockPos at = drop.blockPosition();
+		Predicate<Minecraft> stale = m -> looseDrop(m) != drop || !drop.blockPosition().equals(at);
+		Goal goal = Goals.pickup(level, drop, q -> !HazardScan.contactTouches(level, q));
+		if (goal == null || Goals.reached(goal, mc.player.blockPosition())) return Wait.until(stale);
+		return route.walk(goal, at, m -> stale.test(m) || Goals.reached(goal, m.player.blockPosition()), _ -> Outcome.OK);
+	}
+
+	/** 撿的位置：整株挖掉的走到那一格上；直立作物和甜莓叢站到植株旁邊(仙人掌、甜莓叢碰到會受傷)。走不到就站在原地等。 */
+	private Step stand() {
+		Goal goal;
+		if (target().way() == Way.BREAK) {
+			goal = Goals.near(cur(), 0);
+		} else {
+			List<Goal> sides = new ArrayList<>();
+			for (Direction d : Direction.Plane.HORIZONTAL) sides.add(Goals.at(base().relative(d)));
+			goal = Goals.anyOf(sides);
 		}
-		if (idx < 0 || idx >= targets.size()) return;
-		switch (phase) {
-			case ACT, WALK, BREAKING, PICKING, COLLECT -> {
-				boolean taken = phase == Phase.COLLECT || phase == Phase.WALK && afterWalk == Phase.COLLECT
-					|| phase == Phase.BREAKING && level.getBlockState(cur()).isAir()
-					|| phase == Phase.PICKING && !harvestable(agent, level, cur(), level.getBlockState(cur()));
-				if (Reach.canReach(mc.player, cur())) {
-					if (taken) startCollect(mc);
-					else phase = Phase.ACT;
-				} else walkTo(mc, taken ? Phase.COLLECT : Phase.ACT);
-			}
-			case REPLANT -> {
-				if (!Reach.canReach(mc.player, cur())) walkTo(mc, Phase.REPLANT);
-			}
-			default -> {
-			}
+		return route.walk(goal, base(), m -> Goals.reached(goal, m.player.blockPosition()), _ -> Outcome.OK);
+	}
+
+	/** 補種：原版放置也要 {@code canSurvive}(耕地作物要耕地與亮度，地獄疙瘩要靈魂沙/靈魂土)。種不成只記下原因，不影響收割的結果。 */
+	private Step plantBack() {
+		Item seed = replant ? seedOf(harvestedCrop) : null;
+		if (seed == null) return null;
+		BlockPos c = cur();
+		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) {
+			unplanted.add(cell(CANNOT_REPLANT));
+			return null;
 		}
+		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, c, s -> s.is(seed)));
+		return Steps.mapFailure(Steps.seq(place, Steps.run(_ -> replanted++)), o -> {
+			unplanted.add(cell(o.kind() == Outcome.Kind.UNMET ? NO_SEED : CANNOT_REPLANT));
+			return Outcome.OK;
+		});
 	}
 }

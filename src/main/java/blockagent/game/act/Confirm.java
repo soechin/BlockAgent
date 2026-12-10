@@ -35,7 +35,9 @@ public enum Confirm {
 	 * 挖方塊：那一格換成別的方塊。最久挖 30 秒：最耗時的正常情況是鑽石鎬挖黑曜石 9.4 秒(硬度 50×1.5÷8 的速度)，
 	 * 空手挖石頭 7.5 秒；挖更久的是用錯工具，不值得等。要更早放棄的呼叫端自己再加期限。
 	 */
-	BLOCK_BROKEN(600);
+	BLOCK_BROKEN(600),
+	/** 對方塊按右鍵(採收、開關)：伺服器回報那一格的新狀態。同放方塊，等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
+	BLOCK_USED(OwnershipLedger.CONFIRM_TICKS);
 
 	private final int ticks;
 

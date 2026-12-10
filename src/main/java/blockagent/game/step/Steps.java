@@ -112,6 +112,14 @@ public final class Steps {
 		};
 	}
 
+	/**
+	 * {@code main} 進行期間同時推進 {@code side}(邊等邊走)：每 tick 先做 {@code side} 再做 {@code main}。
+	 * {@code main} 有結果就放掉還沒做完的 {@code side}；{@code side} 失敗則整個失敗，做完了就只剩 {@code main}。
+	 */
+	public static Step during(Step main, Step side) {
+		return new During(main, side);
+	}
+
 	/** {@code body} 必須在 {@code ticks} 個 tick 內做完，否則以 {@code late} 的結果失敗。 */
 	public static Step within(int ticks, Step body, Function<Minecraft, Outcome> late) {
 		return new Deadline(ticks, body, late);
@@ -294,6 +302,47 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return attempt != null && attempt.moving();
+		}
+	}
+
+	private static final class During implements Step {
+		private final Step main;
+		private final Step side;
+		private boolean sideDone;
+
+		During(Step main, Step side) {
+			this.main = main;
+			this.side = side;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (!sideDone) {
+				Outcome s = side.tick(mc);
+				if (s.failed()) {
+					main.release(mc);
+					return s;
+				}
+				sideDone = !s.pending();
+			}
+			Outcome o = main.tick(mc);
+			if (!o.pending()) {
+				if (!sideDone) side.release(mc);
+				sideDone = false;
+			}
+			return o;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			main.release(mc);
+			if (!sideDone) side.release(mc);
+			sideDone = false;
+		}
+
+		@Override
+		public boolean moving() {
+			return main.moving() || !sideDone && side.moving();
 		}
 	}
 

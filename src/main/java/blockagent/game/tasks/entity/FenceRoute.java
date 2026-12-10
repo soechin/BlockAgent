@@ -1,6 +1,13 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.WalkTo;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import blockagent.core.nav.Goal;
 import blockagent.game.tasks.Task;
 import blockagent.core.entity.HerdPlan;
@@ -123,6 +130,85 @@ public final class FenceRoute {
 			return;
 		}
 		task.path(there == null ? goal : within(goal, there.pen().area()));
+	}
+
+	/**
+	 * 往 {@code where} 走的步驟({@code goal} 是交給導航的目標)：已經 {@code arrived} 就不動；跟自己不在同一側就先穿門、隨手關門，
+	 * 再走過去。門過不去以 {@code PATH_BLOCKED} 失敗；走不到時的結果由 {@code unreachable} 決定。
+	 */
+	public Step walk(Goal goal, BlockPos where, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
+		return Steps.defer(() -> {
+			if (arrived.test(Minecraft.getInstance())) return null;
+			return Steps.seq(Steps.loop(() -> doorToward(where)),
+				Steps.defer(() -> WalkTo.toward(task, inside(goal, where), where, arrived, unreachable)));
+		});
+	}
+
+	/** 收工的步驟：開工時在圍欄外、現在在圍欄裡就走出去關門；走不出去以 {@code PATH_BLOCKED} 失敗。 */
+	public Step exit() {
+		return Steps.loop(() -> {
+			if (current != null) return resumeDoor();
+			PenDoor here = startedOutside ? doorAt(Minecraft.getInstance().player.blockPosition()) : null;
+			return here == null ? null : throughDoor(here, false);
+		});
+	}
+
+	/** 正在穿門(門開著、人在門口)：這段時間沒辦法做別的事。 */
+	public boolean crossing() {
+		return current != null;
+	}
+
+	/** 往 {@code where} 還要穿的下一個門；已經在同一側回 null。上次穿到一半被打斷的先穿完(把門關上)。 */
+	private Step doorToward(BlockPos where) {
+		if (current != null) return resumeDoor();
+		PenDoor here = doorAt(Minecraft.getInstance().player.blockPosition()), there = doorAt(where);
+		if (here == there) return null;
+		return throughDoor(here != null ? here : there, here == null);
+	}
+
+	private Step resumeDoor() {
+		current.resume();
+		return new Crossing(current);
+	}
+
+	private Step throughDoor(PenDoor door, boolean in) {
+		current = door;
+		door.begin(in);
+		return new Crossing(door);
+	}
+
+	private Goal inside(Goal goal, BlockPos where) {
+		PenDoor there = doorAt(where);
+		return there == null ? goal : within(goal, there.pen().area());
+	}
+
+	/** 穿過一個門並關上。被放棄時門可能還開著，所以留著 {@link #current}，下一個要走路的步驟會先把它穿完。 */
+	private final class Crossing implements Step {
+		private final PenDoor door;
+
+		Crossing(PenDoor door) {
+			this.door = door;
+		}
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			PenDoor.Status s = door.tick(mc);
+			if (s == PenDoor.Status.RUNNING) return Outcome.PENDING;
+			leftOpen |= door.leftOpen();
+			current = null;
+			return s == PenDoor.Status.DONE ? Outcome.OK : Outcome.unmet(ErrorCode.PATH_BLOCKED, door.failure()).hint(door.hint());
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			door.stop();
+			task.haltWalk();
+		}
+
+		@Override
+		public boolean moving() {
+			return true;
+		}
 	}
 
 	/** 只認圍欄裡的落腳處。{@code area} 不可變，可在尋路執行緒讀。 */

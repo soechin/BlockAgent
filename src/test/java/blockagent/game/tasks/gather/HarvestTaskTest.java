@@ -116,13 +116,8 @@ class HarvestTaskTest {
 	}
 
 	@Test
-	void pickupWaitsForDelayColumnAndItems() {
-		int delay = HarvestTask.ITEM_PICKUP_DELAY_TICKS, max = HarvestTask.SIDE_PICKUP_MAX_TICKS;
-		assertFalse(HarvestTask.pickupDone(delay, max, true, false), "撿拾延遲內看不到掉落物不算撿完");
-		assertTrue(HarvestTask.pickupDone(delay + 1, max, true, false));
-		assertFalse(HarvestTask.pickupDone(delay + 1, max, false, false), "上面還沒斷完");
-		assertFalse(HarvestTask.pickupDone(delay + 1, max, true, true), "附近還有掉落物");
-		assertTrue(HarvestTask.pickupDone(max, max, false, true), "時限到就走");
-		assertTrue(delay < HarvestTask.BREAK_PICKUP_TICKS, "整株挖掉的撿拾時限要長過撿拾延遲");
+	void pickupLimitOutlastsThePickupDelay() {
+		assertTrue(HarvestTask.ITEM_PICKUP_DELAY_TICKS < HarvestTask.BREAK_PICKUP_TICKS, "整株挖掉的撿拾時限要長過撿拾延遲");
+		assertTrue(HarvestTask.BREAK_PICKUP_TICKS < HarvestTask.SIDE_PICKUP_MAX_TICKS, "站在旁邊撿的要等上面整段斷完，時限較長");
 	}
 }

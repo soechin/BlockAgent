@@ -111,6 +111,48 @@ class StepsTest {
 	}
 
 	@Test
+	void duringRunsTheSideUntilTheMainEnds() {
+		Counted main = new Counted(3, Outcome.OK), side = new Counted(10, Outcome.OK);
+		Step s = Steps.during(main, side);
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).ok());
+		assertEquals(3, side.total, "主要步驟進行的每個 tick 都推進旁邊那一步");
+		assertEquals(1, side.released, "主要步驟有結果時，旁邊沒做完的要放開");
+	}
+
+	@Test
+	void duringKeepsWaitingAfterTheSideFinishes() {
+		Counted main = new Counted(3, Outcome.OK), side = new Counted(1, Outcome.OK);
+		Step s = Steps.during(main, side);
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).ok());
+		assertEquals(1, side.total, "旁邊那一步做完就不再做");
+		assertEquals(0, side.released);
+	}
+
+	@Test
+	void duringFailsWhenTheSideFails() {
+		Counted main = new Counted(5, Outcome.OK);
+		Step s = Steps.during(main, new Counted(2, REFUSED));
+		assertTrue(s.tick(null).pending());
+		assertSame(REFUSED, s.tick(null));
+		assertEquals(1, main.released, "旁邊那一步失敗時主要步驟要放開");
+	}
+
+	@Test
+	void waitDoesNotCountPausedTicks() {
+		boolean[] busy = {true};
+		Step s = Wait.until(_ -> false).atMost(2).pausedWhile(_ -> busy[0]);
+		for (int i = 0; i < 5; i++) assertTrue(s.tick(null).pending(), "暫停期間不算時間");
+		busy[0] = false;
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).pending());
+		assertTrue(s.tick(null).ok(), "期限從沒暫停的 tick 起算");
+	}
+
+	@Test
 	void loopRunsRoundsUntilTheSupplierReturnsNull() {
 		int[] left = {3};
 		Step s = Steps.loop(() -> left[0]-- > 0 ? new Counted(2, Outcome.OK) : null);
