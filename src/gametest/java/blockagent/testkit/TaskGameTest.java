@@ -89,6 +89,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("till_restores_well_after_rejected_water", this::tillRestoresWellAfterRejectedWater);
 			arena.test("till_preserves_flowing_water_supply", this::tillPreservesFlowingWaterSupply);
 			arena.test("till_skips_refill_when_inventory_full", this::tillSkipsRefillWhenInventoryFull);
+			arena.test("till_resumes_after_takeover", this::tillResumesAfterTakeover);
 			arena.test("plant_sugar_cane_water", this::plantSugarCaneNeedsWater);
 			arena.test("plant_dark_oak_2x2", this::plantDarkOakTwoByTwo);
 			arena.test("plant_repairs_2x2", this::plantRepairsTwoByTwo);
@@ -964,6 +965,53 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與補種的地獄疙瘩仍是自己的");
 		check(held(k, Items.SWEET_BERRIES) > 0, "採下的甜莓應撿回來：" + text);
 		System.out.println("[ok] harvest 甜莓留植株、地獄疙瘩補種");
+	}
+
+	/**
+	 * till_and_plant 做到一半被接手、人被帶走：交還後走回來，鋤好的不重鋤、種下的不重種，其餘照常做完。
+	 * 簡化：三格泥土、沒有水(整片回報缺水)；第一格上面放一叢草；接手用暫停任務、傳送到 5 格外來模擬。
+	 */
+	private void tillResumesAfterTakeover(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos first = c.offset(-1, -1, 3), last = c.offset(1, -1, 3);
+		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:dirt");
+		k.cmd("setblock " + TestKit.pos(first.above()) + " minecraft:short_grass");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 3);
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+
+		var till = k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(first), "to", blockagent.game.Fmt.pos(last), "seed", "wheat_seeds", "wait_sec", 0));
+		check(till.ok(), "till_and_plant 沒能開始：" + till.text());
+		// 等伺服器真的鋤了第一格才接手(只看客戶端的預測就把人傳走，伺服器會因為太遠而退回那一下)
+		boolean tilled = false;
+		for (int i = 0; i < 200 && !tilled; i++) {
+			tilled = k.server.computeOnServer(sv -> {
+				for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+					if (sv.overworld().getBlockState(p).is(Blocks.FARMLAND)) return true;
+				}
+				return false;
+			});
+			if (!tilled) k.ctx.waitTick();
+		}
+		check(tilled && k.ctx.computeOnClient(mc -> k.agent().tasks.suspend()), "應該在第一格鋤好之後被接手");
+		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -5)));
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String result = k.eventsUntil("task_", 40);
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(result.contains("task_done: task=till_and_plant") && result.contains("planted=3/3") && result.contains("cleared=1")
+			&& !result.contains("skipped="), "交還後應該三格都鋤好種好：" + result);
+		check(k.server.computeOnServer(sv -> {
+			for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+				if (!sv.overworld().getBlockState(p).is(Blocks.FARMLAND) || !sv.overworld().getBlockState(p.above()).is(Blocks.WHEAT)) return false;
+			}
+			return true;
+		}), "三格都應該是耕地、上面種著小麥：" + result);
+		k.cmd("fill " + TestKit.pos(first.above()) + " " + TestKit.pos(last.above()) + " minecraft:air");
+		System.out.println("[ok] till_and_plant 做到一半被接手帶走，交還後走回來做完");
 	}
 
 	/**
