@@ -146,7 +146,7 @@ public abstract class MultiPlayerGameModeMixin {
 			boolean changesTarget = RuleGuard.toolWouldChange(stack, targetState)
 				&& (handActs || !stack.has(DataComponents.BLOCK_TRANSFORMER));
 			if (changesTarget && !a.guard.isNatural(targetState) && !a.guard.isOwned(mc.level, target)) {
-				v = new RuleGuard.Verdict(false, blockagent.mcp.ErrorCode.RULE_PROTECTED_BLOCK,
+				v = new RuleGuard.Verdict(false, blockagent.core.result.ErrorCode.RULE_PROTECTED_BLOCK,
 					"cannot change someone else's block with a tool (" + RuleGuard.shortId(targetState) + ")");
 			} else if (placing) {
 				// 蹲下放也一樣要檢查(docs/REVIEW.md C1)；門、床、高植物連另一格一起檢查(H3)
@@ -303,7 +303,7 @@ public abstract class MultiPlayerGameModeMixin {
 		Vec3 to = from.add(mc.player.getLookAngle().scale(7));
 		for (Entity e : Sense.live(mc.level, mc.player, new AABB(from, to).inflate(1.5), RuleGuard::isProtectedEntity)) {
 			if (e.getBoundingBox().inflate(0.6).clip(from, to).isPresent()) {
-				a.guard.reportBlocked("spear_thrust", new RuleGuard.Verdict(false, blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
+				a.guard.reportBlocked("spear_thrust", new RuleGuard.Verdict(false, blockagent.core.result.ErrorCode.RULE_PROTECTED_ENTITY,
 					"protected " + RuleGuard.describe(e) + " is in the thrust range"));
 				ci.cancel();
 				return;

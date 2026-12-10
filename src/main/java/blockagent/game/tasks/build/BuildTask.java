@@ -17,7 +17,7 @@ import blockagent.game.world.Creative;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;

@@ -7,7 +7,7 @@ import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;

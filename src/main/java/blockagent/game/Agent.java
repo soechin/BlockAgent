@@ -297,7 +297,7 @@ public final class Agent {
 				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
 				.withStyle(net.minecraft.ChatFormatting.RED));
 		}
-		events.add("world_joined", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("world", worldKey).put("memory", memory.size())
+		events.add("world_joined", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started" + (memory.size() > 0 ? ", then memory_read" : ""));
 	}
 
@@ -337,7 +337,7 @@ public final class Agent {
 		setStatusText("");
 		session.enterWorld();
 		Bari.applySettings();
-		events.add("world_joined", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("world", worldKey).put("memory", memory.size())
+		events.add("world_joined", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started");
 	}
 
@@ -528,7 +528,7 @@ public final class Agent {
 		if (lines.isEmpty()) return java.util.List.of();
 		var out = new java.util.ArrayList<String>(lines.size());
 		for (var l : lines) {
-			out.add(l.time() + " " + l.sender() + "=" + blockagent.mcp.Kv.quote(clip(l.text(), SNAPSHOT_LINE_CHARS)));
+			out.add(l.time() + " " + l.sender() + "=" + blockagent.core.result.Kv.quote(clip(l.text(), SNAPSHOT_LINE_CHARS)));
 		}
 		return out;
 	}
@@ -571,7 +571,7 @@ public final class Agent {
 		if (mem.isEmpty()) sb.append("\nmemory=none");
 		int used = 0;
 		for (var e : mem.entrySet()) {
-			String line = "\n- " + e.getKey() + "=" + blockagent.mcp.Kv.quote(e.getValue());
+			String line = "\n- " + e.getKey() + "=" + blockagent.core.result.Kv.quote(e.getValue());
 			if (used + line.length() > SNAPSHOT_MEMORY_CHARS) {
 				sb.append("\n- (more entries omitted)");
 				break;
@@ -610,7 +610,7 @@ public final class Agent {
 			String code = str(e, "code"), message = str(e, "message");
 			String c = code == null || !code.matches("[A-Z_]{1,32}") ? "FAILED" : code;
 			String m = message == null ? "" : clip(message, 200);
-			events.add("plan_failed", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("goal", clip(goal, 80)).put("code", c)
+			events.add("plan_failed", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("goal", clip(goal, 80)).put("code", c)
 				+ (m.isEmpty() ? "" : " | " + m) + " | hint=go on with what you know; plan(action=set) to write your own plan");
 			log.log(ActionLog.Source.system, "plan_failed", m.isEmpty() ? c : c + " " + m);
 			return null;
@@ -671,7 +671,7 @@ public final class Agent {
 			if (l.startsWith("recommendation=")) rec = " " + l;
 			else if (!l.startsWith("goal=")) steps.append(steps.isEmpty() ? "" : " ").append(l.replace(" [now] ", " ").replace(" [todo] ", " "));
 		}
-		return blockagent.mcp.Kv.of().put("goal", goal) + rec + " | " + steps;
+		return blockagent.core.result.Kv.of().put("goal", goal) + rec + " | " + steps;
 	}
 
 	private static String str(JsonObject o, String k) {
@@ -703,7 +703,7 @@ public final class Agent {
 				control.stopEverything("session ended");
 				String why = switch (session.endReason()) {
 					case LEFT_WORLD -> "reason=left_world";
-					case DISCONNECTED -> "reason=disconnected" + (disconnectReason != null ? " detail=" + blockagent.mcp.Kv.quote(disconnectReason) : "");
+					case DISCONNECTED -> "reason=disconnected" + (disconnectReason != null ? " detail=" + blockagent.core.result.Kv.quote(disconnectReason) : "");
 					case null -> "reason=ended";
 				};
 				events.add("session_ended", Event.Level.URGENT, why + " | no further actions will run | hint=summarize in 2-3 sentences and end your turn");

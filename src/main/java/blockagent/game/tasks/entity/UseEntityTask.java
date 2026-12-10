@@ -7,7 +7,7 @@ import blockagent.game.tasks.combat.HuntTask;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;

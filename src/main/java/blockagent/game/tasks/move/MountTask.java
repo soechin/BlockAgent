@@ -4,7 +4,7 @@ package blockagent.game.tasks.move;
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;

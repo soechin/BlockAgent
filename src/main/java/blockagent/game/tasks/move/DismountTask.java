@@ -3,7 +3,7 @@ package blockagent.game.tasks.move;
 
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 
 /** 從載具下來(dismount)：跟玩家一樣按住蹲下鍵，通常一兩個 tick 就下來。 */

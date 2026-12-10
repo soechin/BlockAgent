@@ -1,7 +1,7 @@
 package blockagent.game;
 
 import blockagent.core.items.BookReader;
-import blockagent.mcp.Kv;
+import blockagent.core.result.Kv;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;

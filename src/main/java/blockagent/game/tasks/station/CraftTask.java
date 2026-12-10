@@ -12,7 +12,7 @@ import blockagent.core.items.Recipes;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

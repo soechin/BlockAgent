@@ -13,8 +13,8 @@ import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.UseKey;
-import blockagent.mcp.ErrorCode;
-import blockagent.mcp.Kv;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -208,13 +208,13 @@ public final class ShootTask extends Task {
 	}
 
 	/** 開工前的檢查(S4.2n)：回 null 表示可以開始；out 收集開工回覆。 */
-	public static blockagent.mcp.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
+	public static blockagent.core.result.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
 		BlockPos block, int count, Kv out) {
 		LocalPlayer p = mc.player;
 		Kv at = Kv.of().put("item", Inv.id(item)).put("target", target != null ? Fmt.entityId(target) + " " + target.getId() : Fmt.pos(block));
 		Kind kind = RangedItems.kind(item);
 		if (Inv.countWithOffhand(p, item, matcher) == 0) {
-			return blockagent.mcp.ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", Inv.id(item) + ":1"), "no " + Inv.id(item)
+			return blockagent.core.result.ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", Inv.id(item) + ":1"), "no " + Inv.id(item)
 				+ (matcher.isAny() ? "" : " matching " + matcher), null);
 		}
 		ItemStack stack = Inv.stackAt(p, Inv.findBestWithOffhand(p, item, matcher));
@@ -300,8 +300,8 @@ public final class ShootTask extends Task {
 		return Math.round(v * 10) / 10.0;
 	}
 
-	private static blockagent.mcp.ToolResult invalid(ErrorCode code, Kv at, String reason, String hint) {
-		return blockagent.mcp.ToolResult.error(code, at, reason, hint);
+	private static blockagent.core.result.ToolResult invalid(ErrorCode code, Kv at, String reason, String hint) {
+		return blockagent.core.result.ToolResult.error(code, at, reason, hint);
 	}
 
 	private static boolean has(ItemStack s, net.minecraft.resources.ResourceKey<net.minecraft.world.item.enchantment.Enchantment> key) {
@@ -310,7 +310,7 @@ public final class ShootTask extends Task {
 	}
 
 	/** 珍珠落點(S4.2n)：上方 2 格要空著；落點是岩漿、往下 4 格都沒有實心方塊(虛空邊緣)不丟。 */
-	private static blockagent.mcp.ToolResult pearlLanding(Minecraft mc, Projectiles.Hit hit, Kv at) {
+	private static blockagent.core.result.ToolResult pearlLanding(Minecraft mc, Projectiles.Hit hit, Kv at) {
 		BlockPos land = hit.block() == null ? BlockPos.containing(hit.at()) : hit.block().relative(hit.face());
 		at.put("landing", Fmt.pos(land));
 		String problem = landingProblem(mc.level, land);

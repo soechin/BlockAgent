@@ -1,4 +1,4 @@
-package blockagent.mcp;
+package blockagent.core.result;
 
 import java.util.Map;
 

@@ -5,7 +5,7 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;

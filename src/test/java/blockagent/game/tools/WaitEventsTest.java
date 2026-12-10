@@ -60,10 +60,10 @@ class WaitEventsTest {
 
 		// 模擬 taskTool 帶 wait_sec > 0 逾時：透過 withSuffixHandled 回傳，不應把佇列裡的 task_progress 倒出來(P3-M11)
 		reg.register("mine_wait", "test", new JsonObject(),
-			args -> blockagent.mcp.ToolResult.ok("OK started").withSuffixHandled("WAIT task_running task=mine task_id=1 waited=30s"));
+			args -> blockagent.core.result.ToolResult.ok("OK started").withSuffixHandled("WAIT task_running task=mine task_id=1 waited=30s"));
 		// 模擬 wait_sec == 0(一般回傳)：照常附上未讀事件
 		reg.register("mine_nowait", "test", new JsonObject(),
-			args -> blockagent.mcp.ToolResult.ok("OK started"));
+			args -> blockagent.core.result.ToolResult.ok("OK started"));
 
 		String waited = reg.call("mine_wait", new JsonObject()).text();
 		assertFalse(waited.contains("task_progress:"), "withSuffixHandled 不可倒出 task_progress：" + waited);

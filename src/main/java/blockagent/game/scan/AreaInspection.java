@@ -4,7 +4,7 @@ package blockagent.game.scan;
 import blockagent.game.Fmt;
 import blockagent.game.world.RuleGuard;
 import blockagent.mcp.Args;
-import blockagent.mcp.ToolResult;
+import blockagent.core.result.ToolResult;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -84,8 +84,8 @@ public final class AreaInspection {
 				if (!state.isAir()) line.append(" owner=").append(observation.ownerLabel(pos, state));
 				String[] sign = Observation.signTexts(level, pos);
 				if (sign != null) {
-					if (!sign[0].isEmpty()) line.append(" front=").append(blockagent.mcp.Kv.quote(sign[0]));
-					if (!sign[1].isEmpty()) line.append(" back=").append(blockagent.mcp.Kv.quote(sign[1]));
+					if (!sign[0].isEmpty()) line.append(" front=").append(blockagent.core.result.Kv.quote(sign[0]));
+					if (!sign[1].isEmpty()) line.append(" back=").append(blockagent.core.result.Kv.quote(sign[1]));
 				}
 				page.add(line.toString());
 			}
@@ -93,7 +93,7 @@ public final class AreaInspection {
 		}
 		int total = region.volume();
 		String dim = level.dimension().identifier().getPath();
-		var head = blockagent.mcp.Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max())).put("dim", dim)
+		var head = blockagent.core.result.Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max())).put("dim", dim)
 			.put("volume", total).put("loaded", total - outside - unloaded).putIf(unloaded > 0, "unloaded", unloaded)
 			.putIf(outside > 0, "outside", outside).putIf(filter != null, "matched", matched);
 		StringBuilder text = new StringBuilder(head.toString());
@@ -107,7 +107,7 @@ public final class AreaInspection {
 			int shown = Math.min(entries.size(), SUMMARY_TYPES);
 			Map<String, Integer> top = new java.util.LinkedHashMap<>();
 			for (var entry : entries.subList(0, shown)) top.put(entry.getKey(), entry.getValue());
-			text.append("\ncounts=").append(blockagent.mcp.Kv.counts(top));
+			text.append("\ncounts=").append(blockagent.core.result.Kv.counts(top));
 			if (entries.size() > shown) {
 				int other = entries.subList(shown, entries.size()).stream().mapToInt(Map.Entry::getValue).sum();
 				text.append(" other_types=").append(entries.size() - shown).append(" other_blocks=").append(other);

@@ -10,7 +10,7 @@ import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -73,7 +73,7 @@ public final class HuntTask extends Task {
 	@Override
 	public String progress() {
 		return deathTick < 0 ? "target=" + targetName + " id=" + target.getId() + " at=" + blockagent.game.Fmt.pos(target.blockPosition())
-			: "target=" + targetName + " killed=true picked=" + blockagent.mcp.Kv.counts(pickedUp);
+			: "target=" + targetName + " killed=true picked=" + blockagent.core.result.Kv.counts(pickedUp);
 	}
 
 	@Override

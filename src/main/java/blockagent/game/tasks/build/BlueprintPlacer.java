@@ -22,7 +22,7 @@ import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.tools.Tools;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;

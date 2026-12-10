@@ -13,8 +13,8 @@ import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
-import blockagent.mcp.ErrorCode;
-import blockagent.mcp.Kv;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
 import blockagent.mixin.EndGatewayAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -173,15 +173,15 @@ public final class GatewayTask extends Task {
 	}
 
 	/** 開工前的檢查：回 null 表示可以開始。 */
-	public static blockagent.mcp.ToolResult check(Minecraft mc, BlockPos gateway) {
+	public static blockagent.core.result.ToolResult check(Minecraft mc, BlockPos gateway) {
 		LocalPlayer p = mc.player;
 		Kv at = Kv.of().put("gateway", Fmt.pos(gateway)).put("kind", "end_gateway");
 		if (Inv.countWithOffhand(p, Items.ENDER_PEARL) == 0) {
-			return blockagent.mcp.ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", "ender_pearl:1"),
+			return blockagent.core.result.ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", "ender_pearl:1"),
 				"an end gateway is entered by throwing an ender pearl into it", "bring ender pearls (1 each way)");
 		}
 		if (p.getHealth() <= 6 && !p.getAbilities().instabuild) {
-			return blockagent.mcp.ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("hp", (int) p.getHealth()), "the pearl landing costs 5 health",
+			return blockagent.core.result.ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("hp", (int) p.getHealth()), "the pearl landing costs 5 health",
 				"eat or heal first");
 		}
 		return null;

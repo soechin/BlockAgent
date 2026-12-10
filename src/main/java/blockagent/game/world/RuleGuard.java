@@ -14,7 +14,7 @@ import blockagent.core.Event;
 import blockagent.core.world.Hazards;
 import blockagent.core.OwnershipLedger;
 import blockagent.game.tasks.Task;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -667,7 +667,7 @@ public final class RuleGuard {
 		lastBlocked = v;
 		lastBlockedTick = agent.tick();
 		blockedCount.incrementAndGet();
-		long eventId = agent.events.add("rule_blocked", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
+		long eventId = agent.events.add("rule_blocked", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
 			+ (v.hint() == null ? "" : " | hint=" + v.hint()));
 		agent.log.log(ActionLog.Source.guard, action,
 			ActionLog.Ids.of(blockagent.mcp.ToolRegistry.currentCallId(), activeTaskId(), eventId, List.of()),

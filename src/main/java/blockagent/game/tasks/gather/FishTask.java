@@ -12,7 +12,7 @@ import blockagent.game.Bari;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import blockagent.mixin.FishingHookAccessor;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;

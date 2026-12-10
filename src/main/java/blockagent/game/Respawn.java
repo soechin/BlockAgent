@@ -63,7 +63,7 @@ public final class Respawn {
 		}
 		if (deadSince >= 0) {
 			if (lastRequest >= 0) {
-				agent.events.add("respawned", Event.Level.PROMPT, blockagent.mcp.Kv.of().put("pos", Fmt.pos(p.blockPosition())).put("death_pos", Fmt.pos(deathPos))
+				agent.events.add("respawned", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("pos", Fmt.pos(p.blockPosition())).put("death_pos", Fmt.pos(deathPos))
 					.toString());
 			}
 			deadSince = -1;

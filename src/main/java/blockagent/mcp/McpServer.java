@@ -1,5 +1,6 @@
 package blockagent.mcp;
 
+import blockagent.core.result.ToolResult;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;

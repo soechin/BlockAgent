@@ -165,7 +165,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		long mark = k.agent().guard.blockMark();
 		k.ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, mc.level.getEntity(ids[1])));
 		var attackBlocked = k.agent().guard.blockedAfter(mark);
-		check(attackBlocked != null && attackBlocked.code() == blockagent.mcp.ErrorCode.RULE_PROTECTED_ENTITY,
+		check(attackBlocked != null && attackBlocked.code() == blockagent.core.result.ErrorCode.RULE_PROTECTED_ENTITY,
 			"最後防線：attack 綁著寵物的拴繩結應以 RULE_PROTECTED_ENTITY 擋下：" + attackBlocked);
 		k.ctx.waitTicks(10);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable l

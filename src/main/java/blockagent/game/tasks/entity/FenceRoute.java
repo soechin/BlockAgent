@@ -6,7 +6,7 @@ import baritone.api.pathing.goals.Goal;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.PenScan;
 import blockagent.game.Fmt;
-import blockagent.mcp.Kv;
+import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;

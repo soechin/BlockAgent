@@ -6,7 +6,7 @@ import blockagent.core.EventQueue;
 import blockagent.mcp.McpServer;
 import blockagent.mcp.Schema;
 import blockagent.mcp.ToolRegistry;
-import blockagent.mcp.ToolResult;
+import blockagent.core.result.ToolResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;

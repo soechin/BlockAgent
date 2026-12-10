@@ -89,7 +89,7 @@
 | 時間(計時、重試、放棄) | 每個類別自己數 tick | 手寫計時與重試欄位 123；階段列舉 33 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 26；物品種類特判 51 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 321 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 210 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -163,7 +163,7 @@ flowchart TD
   - **完成條件** 上表清空，剩餘的種類判斷都在知識表或它的轉接點。
 
 - [ ] **R95. 帶結果的動作與步驟**
-  - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務、`mcp/ErrorCode`、`mcp/Kv`、`mcp/ToolResult`
+  - **位置** `Moves.useOn`/`hit`、`OwnershipTracker` 的確認、`MenuOps`、`ContainerTask`、`EntityTask`、`StuckPolicy`、`Task` 的計時與進度、工作站類的 12 個任務
   - **現況**
     - 任務直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗；27 個自寫的階段列舉、17 個 `onShiftTimers` 覆寫。
     - `CraftTask` 自己寫了走到工作台(閒置 40 tick 判定到不了)、開畫面(每 20 tick 重試、60 tick 放棄)、等結果格(5 tick)與等容器狀態(40 tick)；其他工作站任務各有一份，數字略有不同。
@@ -172,8 +172,7 @@ flowchart TD
     1. 原子動作：放方塊、挖方塊、對方塊使用、對實體使用、攻擊、開容器、點格子、用物品、丟物品。每個動作固定四段：事前檢查(守門員、觸及、視線)、送出、等伺服器確認、結果(成功、被規矩擋下、逾時、被搶走、世界變了)。確認的來源與期限集中成一張表；ActionLog 的確認時序由這一層統一記錄。
     2. 步驟：走到定點(到達判定、卡住、重試)、執行動作並等結果、等條件(帶期限)、對一批目標重複、容器作業(開啟、同步、作業、關閉)。步驟用組合不用繼承，自帶暫停時不前進的時鐘、重試次數與失敗原因。
     3. 失敗統一往上報(錯誤碼、原因、做到哪裡)；任務只決定失敗後換下一個目標還是結束。
-    4. `ErrorCode`、`Kv`、`ToolResult` 移到 `core`，讓底層的動作結果可以直接使用；`mcp` 只留傳輸、工具註冊與參數結構。
-    5. 試做：`CraftTask`，站穩後改完工作站類其餘 11 個任務。
+    4. 試做：`CraftTask`，站穩後改完工作站類其餘 11 個任務。
   - **完成條件** 工作站類任務沒有自己的計時欄位、階段內重試與 `onShiftTimers`；相關遊戲測試通過。
 
 - [ ] **R96. 身體控制**

@@ -1,5 +1,8 @@
 package blockagent.mcp;
 
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
+import blockagent.core.result.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.AfterEach;

@@ -6,7 +6,7 @@ import blockagent.game.Agent;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;

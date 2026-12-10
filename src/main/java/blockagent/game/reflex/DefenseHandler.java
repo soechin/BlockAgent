@@ -11,7 +11,7 @@ import blockagent.game.Bari;
 import blockagent.game.Inv;
 import blockagent.game.combat.Combat;
 import blockagent.game.tasks.Task;
-import blockagent.mcp.Kv;
+import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;

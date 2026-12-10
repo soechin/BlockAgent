@@ -25,7 +25,7 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.TaggedBlocks;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
-import blockagent.mcp.ErrorCode;
+import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;

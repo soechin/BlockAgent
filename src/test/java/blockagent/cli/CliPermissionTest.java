@@ -3,7 +3,7 @@ package blockagent.cli;
 import blockagent.mcp.McpServer;
 import blockagent.mcp.RuntimeFile;
 import blockagent.mcp.ToolRegistry;
-import blockagent.mcp.ToolResult;
+import blockagent.core.result.ToolResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

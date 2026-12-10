@@ -18,7 +18,7 @@ import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
-import blockagent.mcp.Kv;
+import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -289,11 +289,11 @@ public final class HarvestTask extends Task {
 	@Override
 	protected void tick(Minecraft mc) {
 		if (mc.level != level) {
-			fail(blockagent.mcp.ErrorCode.INTERRUPTED, "dimension changed");
+			fail(blockagent.core.result.ErrorCode.INTERRUPTED, "dimension changed");
 			return;
 		}
 		if (route.busy()) {
-			if (route.tick(mc) == PenDoor.Status.BLOCKED) fail(blockagent.mcp.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
+			if (route.tick(mc) == PenDoor.Status.BLOCKED) fail(blockagent.core.result.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
 			return;
 		}
 		switch (phase) {
@@ -354,7 +354,7 @@ public final class HarvestTask extends Task {
 					case RUNNING -> {
 					}
 					case DONE -> done(summary());
-					case BLOCKED -> fail(blockagent.mcp.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
+					case BLOCKED -> fail(blockagent.core.result.ErrorCode.PATH_BLOCKED, route.failure() + "; " + summary(), route.hint());
 				}
 			}
 		}

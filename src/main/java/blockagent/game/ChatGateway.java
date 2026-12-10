@@ -101,7 +101,7 @@ public final class ChatGateway {
 		boolean self = isSelf(sender != null ? sender.id() : signed != null ? signed.sender() : null);
 		add(new Line(LocalTime.now().format(HM), self ? "me" : name, text, self));
 		if (!self) {
-			agent.events.add(new Event("chat", Event.Level.BATCH, name + "=" + blockagent.mcp.Kv.quote(text), "chat", System.currentTimeMillis()));
+			agent.events.add(new Event("chat", Event.Level.BATCH, name + "=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
 		}
 	}
 
@@ -116,7 +116,7 @@ public final class ChatGateway {
 		}
 		if (agent.privateFilter.isPrivate(text)) return;
 		add(new Line(LocalTime.now().format(HM), "system", text, false));
-		agent.events.add(new Event("chat", Event.Level.BATCH, "system=" + blockagent.mcp.Kv.quote(text), "chat", System.currentTimeMillis()));
+		agent.events.add(new Event("chat", Event.Level.BATCH, "system=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
 		agent.tasks.onSystemMessage(text);
 	}
 

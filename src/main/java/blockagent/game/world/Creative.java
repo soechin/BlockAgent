@@ -2,9 +2,9 @@ package blockagent.game.world;
 
 
 import blockagent.game.Inv;
-import blockagent.mcp.ErrorCode;
-import blockagent.mcp.Kv;
-import blockagent.mcp.ToolResult;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
+import blockagent.core.result.ToolResult;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.CreativeModeTabs;

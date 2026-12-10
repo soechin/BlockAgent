@@ -273,7 +273,7 @@ public final class OwnershipTracker {
 		}
 		wasDead = dead;
 		if (deathTick >= 0 && (deathMessage != null || t - deathTick >= 10)) {
-			var kv = blockagent.mcp.Kv.of().put("pos", Fmt.pos(deathPos));
+			var kv = blockagent.core.result.Kv.of().put("pos", Fmt.pos(deathPos));
 			if (deathMessage != null && !deathMessage.isBlank()) kv.quoted("cause", deathMessage);
 			agent.events.add("died", Event.Level.URGENT, kv + " | items were dropped there");
 			deathTick = -1;

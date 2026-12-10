@@ -13,7 +13,7 @@ import blockagent.core.items.BookReader;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
-import blockagent.mcp.Kv;
+import blockagent.core.result.Kv;
 import blockagent.game.tasks.gather.HarvestTask;
 import blockagent.game.tasks.Moves;
 import net.minecraft.client.Minecraft;
