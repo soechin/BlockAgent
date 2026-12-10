@@ -94,6 +94,7 @@ flowchart TD
 | 走路時准不准挖、放、衝刺，摔多高 | `core/nav/PathRules`：任務以 `Task.pathRules()` 宣告，`Agent` 加上只用走的反射後交給導航 | `PathRules.java` |
 | 算路時要避開什麼、哪些格子不能拆或墊腳 | `game/nav/PathPolicy`：`Agent.pathPolicy` 把要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份；導航每次出發前與每 tick 結尾自己換上最新的 | `PathPolicy.java` |
 | 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
+| 挖、按右鍵、用物品算不算成 | `game/act` 的 `BreakBlock`(那一格換成別的方塊)、`UseBlock`(那一格變成要的樣子)、`UseItem`(呼叫端給的條件成立)；期限都在 `Confirm` | `Action.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
 純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，帶結果的動作在 `game/act/`，導航在 `game/nav/`，可組合的步驟在 `game/step/`，任務與其他決策依領域分置於 `game/`(`tools/`、`build/`、`world/`、`combat/`、`reflex/`、`tasks/`)。
