@@ -1,12 +1,12 @@
 package blockagent.game.reflex;
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.tasks.build.BreakTask;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.ShoreExit;
 import blockagent.game.tasks.Task;
 import net.minecraft.client.Minecraft;
@@ -25,7 +25,7 @@ final class UnstuckHandler {
 	static final String NO_SHORE_ROUTE = "no_shore_route";
 
 	private final Agent agent;
-	private final ShoreExit shore = new ShoreExit();
+	private final ShoreExit shore;
 	private final StuckPolicy.PositionHistory history = new StuckPolicy.PositionHistory();
 
 	/** MCP 執行緒會在 WAIT task_running 讀取目前任務累計的脫困次數(volatile)。 */
@@ -43,6 +43,7 @@ final class UnstuckHandler {
 
 	UnstuckHandler(Agent agent) {
 		this.agent = agent;
+		this.shore = new ShoreExit(agent.body);
 	}
 
 	int attempts() {
@@ -83,7 +84,7 @@ final class UnstuckHandler {
 	}
 
 	void resetForBegin(Minecraft mc, boolean startingUnstuck) {
-		shore.stop(mc);
+		shore.stop();
 		startPos = null;
 		frontBlock = null;
 		runAwayAt = -1;
@@ -123,7 +124,6 @@ final class UnstuckHandler {
 		if (ShoreExit.inWater(mc)) {
 			fromWater = true;
 			mc.gameMode.stopDestroyBlock();
-			Moves.releaseMovement(mc);
 			startPos = p.blockPosition().immutable();
 			if (!shore.start(mc, agent.tick() + SHORE_TIMEOUT_TICKS, null, false)) {
 				return NO_SHORE_ROUTE;
@@ -136,9 +136,8 @@ final class UnstuckHandler {
 		}
 		int digDeadline = 10 + StuckPolicy.UNSTUCK_DIG_LIMIT_TICKS;
 		if (activeTicks < 10) {
-			mc.options.keyJump.setDown(true);
+			agent.body.press(Body.Key.JUMP);
 		} else if (activeTicks == 10) {
-			mc.options.keyJump.setDown(false);
 			startPos = p.blockPosition().immutable();
 			BlockPos front = startPos.relative(p.getDirection()).above();
 			BlockState st = mc.level.getBlockState(front);
@@ -176,7 +175,7 @@ final class UnstuckHandler {
 	}
 
 	void releaseControls(Minecraft mc) {
-		shore.stop(mc);
+		shore.stop();
 		startPos = null;
 		frontBlock = null;
 		runAwayAt = -1;

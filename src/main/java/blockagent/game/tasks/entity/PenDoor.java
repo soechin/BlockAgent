@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -63,7 +64,6 @@ public final class PenDoor {
 	private BlockPos gateClicked;
 	private long gateClickedAt;
 	private int doorwayTicks;
-	private boolean forwardHeld;
 	private BlockPos goalPos;
 	private long lastPathTick = Long.MIN_VALUE / 2;
 	private int pathFailures;
@@ -190,22 +190,18 @@ public final class PenDoor {
 	private boolean passDoor(Minecraft mc, BlockPos cell) {
 		LocalPlayer p = mc.player;
 		if (!PenGate.standingIn(p, pen.gate())) {
-			releaseForward(mc);
 			return walkTo(mc, cell);
 		}
 		if (++doorwayTicks > DOORWAY_MAX_TICKS) {
-			releaseForward(mc);
 			return false;
 		}
 		stopWalking();
 		task.trackApproach(mc, cell);
 		if (task.agent.control.userLooking()) {
-			releaseForward(mc);
 			return true;
 		}
 		Moves.lookAtWithPitch(p, Vec3.atCenterOf(cell), 0);
-		mc.options.keyUp.setDown(true);
-		forwardHeld = true;
+		task.agent.body.press(Body.Key.FORWARD);
 		return true;
 	}
 
@@ -277,11 +273,6 @@ public final class PenDoor {
 		goalPos = null;
 	}
 
-	private void releaseForward(Minecraft mc) {
-		if (forwardHeld && mc != null && mc.options != null) mc.options.keyUp.setDown(false);
-		forwardHeld = false;
-	}
-
 	private Status block(String why, String advice) {
 		failure = why;
 		hint = advice;
@@ -291,16 +282,14 @@ public final class PenDoor {
 	private Status end(Status s) {
 		active = false;
 		stopWalking();
-		releaseForward(Minecraft.getInstance());
 		task.markProgress();
 		return s;
 	}
 
 	// ---- 任務生命週期 ----
 
-	/** 任務被取消或被反射打斷：放開前進鍵。 */
-	void stop(Minecraft mc) {
-		releaseForward(mc);
+	/** 任務被取消或被反射打斷：忘掉正在走的目的地。 */
+	void stop() {
 		goalPos = null;
 	}
 

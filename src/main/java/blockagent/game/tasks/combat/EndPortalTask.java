@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -57,7 +58,6 @@ public final class EndPortalTask extends Task {
 	private long phaseTick;
 	private net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> fromDim;
 	private BlockPos fromPos;
-	private boolean keysHeld;
 
 	private EndPortalTask(Agent agent, boolean entering, BlockPos center) {
 		super(agent, "portal");
@@ -249,12 +249,10 @@ public final class EndPortalTask extends Task {
 	/** 面向門心，按住前進和跳：從地上跳上門框，再往前掉進門裡。首次進終界出口出現通關畫面時自動關閉以返回主世界。 */
 	private void stepTick(Minecraft mc) {
 		if (mc.gui.screen() instanceof WinScreen win) {
-			releaseKeys(mc);
 			win.onClose();
 			return;
 		}
 		if (!mc.level.dimension().equals(fromDim)) {
-			releaseKeys(mc);
 			BlockPos now = mc.player.blockPosition();
 			String hint = fromDim.equals(Level.END)
 				? "returned to the overworld through the exit portal"
@@ -264,27 +262,17 @@ public final class EndPortalTask extends Task {
 			return;
 		}
 		if (agent.tick() - phaseTick > STEP_TICKS) {
-			releaseKeys(mc);
 			fail(ErrorCode.TIMEOUT, "stepped toward the end portal for " + STEP_TICKS / 20 + " s without changing dimension",
 				"goto next to the portal frames and try again");
 			return;
 		}
 		Moves.lookAtWithPitch(mc.player, Vec3.atCenterOf(center), 0f);
-		mc.options.keyUp.setDown(true);
-		mc.options.keyJump.setDown(true);
-		keysHeld = true;
-	}
-
-	private void releaseKeys(Minecraft mc) {
-		if (!keysHeld) return;
-		mc.options.keyUp.setDown(false);
-		mc.options.keyJump.setDown(false);
-		keysHeld = false;
+		agent.body.press(Body.Key.FORWARD);
+		agent.body.press(Body.Key.JUMP);
 	}
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		releaseKeys(mc);
 		Bari.stopAll();
 	}
 

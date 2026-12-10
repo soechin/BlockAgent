@@ -1,7 +1,6 @@
 package blockagent.game.tasks;
 
 
-import blockagent.game.act.Moves;
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;
@@ -217,7 +216,7 @@ public final class TaskRunner {
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
 		} finally {
-			if (agent.session.isRunning() && !t.suspended) Moves.releaseMovement(mc);
+			if (agent.session.isRunning() && !t.suspended) agent.body.handOver(mc);
 			Bari.applySettings();
 		}
 		agent.idle.touch();
@@ -333,7 +332,7 @@ public final class TaskRunner {
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
-			Moves.releaseMovement(mc);
+			agent.body.handOver(mc);
 		}
 		return true;
 	}

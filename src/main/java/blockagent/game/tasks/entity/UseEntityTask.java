@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.combat.HuntTask;
@@ -49,8 +50,6 @@ public final class UseEntityTask extends EntityTask {
 	}
 
 	private BlockPos collectKey;
-	private boolean swimJumpHeld;
-	private boolean swimForwardHeld;
 
 	@Override
 	protected void start(Minecraft mc) {
@@ -60,7 +59,6 @@ public final class UseEntityTask extends EntityTask {
 	@Override
 	protected void onStop(Minecraft mc) {
 		super.onStop(mc);
-		releaseSwimKeys(mc);
 		// 撿東西時的走路不在 EntityTask 的記錄裡，取消時也要停下(H12)
 		blockagent.game.Bari.stopAll();
 	}
@@ -141,14 +139,13 @@ public final class UseEntityTask extends EntityTask {
 					collectKey = null;
 				}
 				if (agent.control.userLooking()) {
-					holdSwimKeys(mc, false);
+					holdSwimKeys(false);
 				} else {
 					Moves.lookAt(mc.player, closest.position());
-					holdSwimKeys(mc, true);
+					holdSwimKeys(true);
 				}
 				return;
 			}
-			releaseSwimKeys(mc);
 			// 掉落物換了位置才重新規劃，不要每 tick 都重新尋路(H12)
 			BlockPos at = closest.blockPosition();
 			if (!at.equals(collectKey)) {
@@ -158,11 +155,9 @@ public final class UseEntityTask extends EntityTask {
 			return;
 		}
 		if (since < HuntTask.DROP_SPAWN_TICKS) {
-			if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(mc, false);
-			else releaseSwimKeys(mc);
+			if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
 			return; // 等掉落物生成
 		}
-		releaseSwimKeys(mc);
 		blockagent.game.Bari.stopAll();
 		String change = Inv.diff(before, Inv.summary(mc.player));
 		if (closest != null) {
@@ -175,20 +170,9 @@ public final class UseEntityTask extends EntityTask {
 		done(change.isEmpty() ? "" : "inv_change=" + change);
 	}
 
-	private void holdSwimKeys(Minecraft mc, boolean forward) {
-		if (mc == null || mc.options == null) return;
-		mc.options.keyJump.setDown(true);
-		swimJumpHeld = true;
-		mc.options.keyUp.setDown(forward);
-		swimForwardHeld = forward;
-	}
-
-	private void releaseSwimKeys(Minecraft mc) {
-		if (mc != null && mc.options != null) {
-			if (swimJumpHeld) mc.options.keyJump.setDown(false);
-			if (swimForwardHeld) mc.options.keyUp.setDown(false);
-		}
-		swimJumpHeld = false;
-		swimForwardHeld = false;
+	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
+	private void holdSwimKeys(boolean forward) {
+		agent.body.press(Body.Key.JUMP);
+		agent.body.press(Body.Key.FORWARD, forward);
 	}
 }

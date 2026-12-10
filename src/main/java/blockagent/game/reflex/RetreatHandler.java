@@ -154,7 +154,7 @@ final class RetreatHandler {
 		Creeper swelling = Combat.nearestSwellingCreeper(mc);
 		if (swelling != null) {
 			stopEating(mc);
-			dodge.release(mc);
+			dodge.release();
 			phase = Phase.RUN;
 			plannedAt = -1000;
 			if (ShieldGuard.hasShield(p) && swelling.distanceTo(p) < Combat.CREEPER_SHIELD_DIST
@@ -175,7 +175,7 @@ final class RetreatHandler {
 		if (hard) clearTicks = CombatPolicy.hardRecoveryClearTicks(clearTicks, unsafe);
 		boolean meleeClose = false;
 		for (Sighting sighting : Sense.now(mc).threats(hard ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
-		dodge.release(mc);
+		dodge.release();
 		boolean guarding = guard.update(mc, agent.tick());
 		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
 		if (guarding && guard.dodgeable() && dodge.tryDodge(mc, agent)) {
@@ -243,7 +243,7 @@ final class RetreatHandler {
 			eatingFood = null;
 		}
 		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(mc);
-		dodge.release(mc);
+		dodge.release();
 	}
 
 	record EndResult(CombatPolicy.RetreatOutcome outcome, String suffix) {

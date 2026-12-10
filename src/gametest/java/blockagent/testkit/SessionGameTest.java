@@ -534,16 +534,27 @@ public class SessionGameTest implements FabricClientGameTest {
 				o.toggleCrouch().set(true);
 				o.toggleSprint().set(true);
 				var keys = java.util.List.of(o.keyUp, o.keyDown, o.keyLeft, o.keyRight, o.keyJump, o.keyShift, o.keySprint);
+				var body = k.agent().body;
+				// 任務這一 tick 說要按的鍵，交給反射之後就不算了
+				for (var key : blockagent.game.act.Body.Key.values()) body.press(key);
+				body.commit(mc);
+				boolean pressed = keys.stream().allMatch(KeyMapping::isDown);
+				for (var key : blockagent.game.act.Body.Key.values()) body.press(key);
+				boolean suspended = k.agent().tasks.suspend();
+				body.commit(mc);
+				boolean released = keys.stream().noneMatch(KeyMapping::isDown);
+				// 使用者交出控制前留下的鍵(不是 AI 按的)，AI 接手時一次放開
 				for (KeyMapping key : keys) {
 					if (!key.isDown()) key.setDown(true);
 				}
-				return k.agent().tasks.suspend() && keys.stream().noneMatch(KeyMapping::isDown);
+				body.takeOver(mc);
+				return pressed && suspended && released && keys.stream().noneMatch(KeyMapping::isDown);
 			} finally {
 				o.toggleCrouch().set(crouch);
 				o.toggleSprint().set(sprint);
 				k.agent().tasks.resume();
 			}
-		}), "任務交給反射時移動鍵與切換模式的蹲下、疾跑鍵都應釋放");
+		}), "任務交給反射時、AI 接手時，移動鍵與切換模式的蹲下、疾跑鍵都應釋放");
 		k.ai.call(k.ctx, "stop");
 	}
 

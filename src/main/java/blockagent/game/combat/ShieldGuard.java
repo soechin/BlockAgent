@@ -447,11 +447,7 @@ public final class ShieldGuard {
 	/** 放下盾牌(沒在舉就只放開使用鍵)。 */
 	public static void lower(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) {
-			mc.options.keyUse.setDown(false);
-			mc.gameMode.releaseUsingItem(p);
-		} else if (!p.isUsingItem() && mc.options.keyUse.isDown()) {
-			mc.options.keyUse.setDown(false);
-		}
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) UseKey.release(mc);
+		else if (!p.isUsingItem()) UseKey.letGo(mc);
 	}
 }

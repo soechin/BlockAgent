@@ -166,7 +166,7 @@ public final class Control {
 		} catch (RuntimeException ignored) {
 			// Baritone 還沒初始化(例如不在世界裡)
 		}
-		KeyMapping.releaseAll();
+		agent.body.surrender();
 		if (mc.gameMode != null) {
 			mc.gameMode.stopDestroyBlock();
 			if (mc.player != null && mc.player.isUsingItem()) {

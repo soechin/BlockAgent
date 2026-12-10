@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
@@ -45,8 +46,6 @@ public final class HuntTask extends Task {
 	private boolean attacked;
 	private Combat combat;
 	private boolean moving;
-	private boolean swimJumpHeld;
-	private boolean swimForwardHeld;
 
 	public HuntTask(Agent agent, LivingEntity target) {
 		super(agent, "hunt");
@@ -177,11 +176,9 @@ public final class HuntTask extends Task {
 		if (closest == null) {
 			stopMoving();
 			if (sinceDeath < DROP_SPAWN_TICKS) {
-				if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(mc, false);
-				else releaseSwimKeys(mc);
+				if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
 				return;
 			}
-			releaseSwimKeys(mc);
 			if (pickedUp.isEmpty() && !dropsSeen) {
 				// 小動物、沒有掉落物的生物：打倒了就算完成(L6)
 				done("drops=none");
@@ -193,7 +190,6 @@ public final class HuntTask extends Task {
 			return;
 		}
 		if (sinceDeath >= PICKUP_TIMEOUT_TICKS) {
-			releaseSwimKeys(mc);
 			fail(ErrorCode.PATH_BLOCKED, "killed the target but some drops could not be picked up");
 			return;
 		}
@@ -201,32 +197,20 @@ public final class HuntTask extends Task {
 			&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
 			stopMoving();
 			if (agent.control.userLooking()) {
-				holdSwimKeys(mc, false);
+				holdSwimKeys(false);
 			} else {
 				Moves.lookAt(mc.player, closest.position());
-				holdSwimKeys(mc, true);
+				holdSwimKeys(true);
 			}
 			return;
 		}
-		releaseSwimKeys(mc);
 		moveTo(closest.blockPosition(), Moves.pickupGoal(mc.level, closest));
 	}
 
-	private void holdSwimKeys(Minecraft mc, boolean forward) {
-		if (mc == null || mc.options == null) return;
-		mc.options.keyJump.setDown(true);
-		swimJumpHeld = true;
-		mc.options.keyUp.setDown(forward);
-		swimForwardHeld = forward;
-	}
-
-	private void releaseSwimKeys(Minecraft mc) {
-		if (mc != null && mc.options != null) {
-			if (swimJumpHeld) mc.options.keyJump.setDown(false);
-			if (swimForwardHeld) mc.options.keyUp.setDown(false);
-		}
-		swimJumpHeld = false;
-		swimForwardHeld = false;
+	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
+	private void holdSwimKeys(boolean forward) {
+		agent.body.press(Body.Key.JUMP);
+		agent.body.press(Body.Key.FORWARD, forward);
 	}
 
 	/** 走去撿 {@code pos} 那格的掉落物({@code goal} 是撿得到它的站位)。 */
@@ -248,14 +232,12 @@ public final class HuntTask extends Task {
 	@Override
 	protected void onSuspend(Minecraft mc) {
 		if (combat != null) combat.suspend(mc);
-		releaseSwimKeys(mc);
 		stopMoving();
 	}
 
 	@Override
 	protected void onStop(Minecraft mc) {
 		if (combat != null) combat.release(mc);
-		releaseSwimKeys(mc);
 		stopMoving();
 	}
 

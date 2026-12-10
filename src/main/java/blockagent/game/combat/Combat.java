@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Sense;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
@@ -369,7 +370,7 @@ public final class Combat {
 		archery.beginTick();
 		blockingSwing = false;
 		pursuerReachIn = Integer.MAX_VALUE;
-		evasion.releaseStepKeys(mc);
+		evasion.carryWaterKeys();
 		Creeper swelling = nearestSwellingCreeper(mc);
 		if (swelling != null) {
 			evasion.avoidExplosion(mc, swelling);
@@ -390,7 +391,7 @@ public final class Combat {
 			return Outcome.CONTINUE;
 		}
 		if (evasion.dodgeUnblockable(mc)) return Outcome.CONTINUE;
-		if (!WaterFloat.needsSurfaceFloat(mc)) evasion.releaseWaterKeys(mc);
+		if (!WaterFloat.needsSurfaceFloat(mc)) evasion.releaseWaterKeys();
 		BlockPos targetPos = target.blockPosition();
 		Level targetLevel = target.level();
 		boolean waterBelow = targetLevel.getFluidState(targetPos.below()).is(FluidTags.WATER);
@@ -440,7 +441,7 @@ public final class Combat {
 				boolean urgent = guard.arrowImminent() || plan.safeNow() <= Footwork.MARGIN;
 				if (choice.coversAll() || urgent) {
 					halt();
-					evasion.releaseMoveKeys(mc);
+					evasion.releaseMoveKeys();
 					jumpedForCrit = false;
 					sprintWindup = false;
 					Moves.lookAt(p, p.getEyePosition().add(choice.dir().scale(4)));
@@ -560,7 +561,7 @@ public final class Combat {
 	/** 舉盾擋：停下 Baritone(走路會轉視角，R1)、對準射手或箭的來向、舉盾。 */
 	private void holdGuard(Minecraft mc) {
 		halt();
-		evasion.releaseMoveKeys(mc);
+		evasion.releaseMoveKeys();
 		jumpedForCrit = false;
 		sprintWindup = false;
 		if (guard.faceAt() != null) Moves.lookAt(mc.player, guard.faceAt());
@@ -607,8 +608,8 @@ public final class Combat {
 			if (archery.hasBowDraw(mc.player)) archery.cancelDraw(mc, "suspended");
 			else lowerShield(mc);
 		}
-		evasion.releaseMoveKeys(mc);
-		if (mc.options != null && mc.options.keyUse.isDown()) mc.options.keyUse.setDown(false);
+		evasion.releaseMoveKeys();
+		UseKey.letGo(mc);
 		try {
 			halt();
 		} catch (RuntimeException ignored) {
@@ -630,8 +631,8 @@ public final class Combat {
 			else lowerShield(mc);
 			summarize(mc, how);
 		}
-		evasion.releaseMoveKeys(mc);
-		if (mc.options != null && mc.options.keyUse.isDown()) mc.options.keyUse.setDown(false);
+		evasion.releaseMoveKeys();
+		UseKey.letGo(mc);
 		try {
 			halt();
 		} catch (RuntimeException ignored) {
@@ -706,29 +707,29 @@ public final class Combat {
 			WaterFloat.isOnWaterSurface(mc.level, target));
 		if (directWaterChase || (inOpenWater && inReach(mc) && los)) {
 			halt();
-			evasion.holdWaterKeys(mc, directWaterChase && !inReach(mc));
+			evasion.holdWaterKeys(directWaterChase && !inReach(mc));
 			if (strike(mc)) {
 				tactic("melee");
 				return;
 			}
 			if (blocked != null) {
-				evasion.releaseWaterKeys(mc);
+				evasion.releaseWaterKeys();
 				return;
 			}
 			if (CombatPolicy.shouldWaitInReach(inReach(mc), los)) {
 				Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
-				evasion.holdWaterKeys(mc, false);
+				evasion.holdWaterKeys(false);
 				if (target instanceof Enemy && !Threats.bodySlams(target) && d < 4 && !jumpedForCrit) raiseShield(mc);
 				tactic("melee");
 				return;
 			}
 			if (d >= 4) lowerShield(mc);
 			Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
-			evasion.holdWaterKeys(mc, true);
+			evasion.holdWaterKeys(true);
 			tactic("melee");
 			return;
 		}
-		evasion.releaseWaterKeys(mc);
+		evasion.releaseWaterKeys();
 		if (strike(mc)) {
 			tactic("melee");
 			return;
@@ -882,14 +883,14 @@ public final class Combat {
 		}
 		if (backoff > 0) {
 			sprintWindup = false;
-			evasion.releaseMoveKeys(mc);
+			evasion.releaseMoveKeys();
 			backoff--;
 			flee(c, 5);
 			return;
 		}
 		if (bow && los && (d >= 5 || CombatArchery.keepDrawing(mc.player, d, 3.5)) && worthShooting(mc) && archery.shoot(mc, "bow_creeper", 4.5)) {
 			sprintWindup = false;
-			evasion.releaseMoveKeys(mc);
+			evasion.releaseMoveKeys();
 			return;
 		}
 		// 衝刺擊退：出手前一 tick 先切好近戰武器，再按住前進並開衝刺，避免下一 tick 換武器重設冷卻
@@ -900,7 +901,7 @@ public final class Combat {
 				halt();
 				lowerShield(mc);
 				Moves.lookAt(mc.player, c.getBoundingBox().getCenter());
-				mc.options.keyUp.setDown(true);
+				agent.body.press(Body.Key.FORWARD);
 				mc.player.setSprinting(true);
 				sprintWindup = true;
 				return;
@@ -908,12 +909,12 @@ public final class Combat {
 		}
 		sprintWindup = false;
 		if (strike(mc)) {
-			evasion.releaseMoveKeys(mc);
+			evasion.releaseMoveKeys();
 			tactic("hit_and_back");
 			backoff = 12;
 			return;
 		}
-		evasion.releaseMoveKeys(mc);
+		evasion.releaseMoveKeys();
 		if (blocked != null || CombatPolicy.shouldWaitInReach(inReach(mc), los)) return;
 		approach(mc);
 	}
@@ -1305,7 +1306,7 @@ public final class Combat {
 		if (now - lastPathTick < 5 || (key.equals(pathKey) && now - lastPathTick < 10)) return;
 		pathKey = key;
 		lastPathTick = now;
-		evasion.releaseWaterKeys(Minecraft.getInstance());
+		evasion.releaseWaterKeys();
 		mover.path(goal);
 	}
 

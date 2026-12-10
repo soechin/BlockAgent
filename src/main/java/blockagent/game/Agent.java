@@ -1,6 +1,7 @@
 package blockagent.game;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.scan.Observation;
@@ -85,6 +86,8 @@ public final class Agent {
 	public final BuildCommands blockCommands = new BuildCommands(this);
 	public final ChatGateway chat;
 	public final Control control;
+	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
+	public final Body body = new Body();
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -118,8 +121,6 @@ public final class Agent {
 	private volatile long tick;
 	/** 斷線原因(由 Mixin 在伺服器斷線時設定)；null 表示使用者自己離開。 */
 	private volatile String disconnectReason;
-	/** 待機水中踩水漂浮是否由 Agent 按住空白鍵(切回任務/反射/暫停時只放開自己按的)。 */
-	private boolean idleFloating;
 	/** 前一輪建造任務因取消、反射或逾時中斷而殘留的鷹架座標，依維度記住供下次續建一併拆除(client thread only)。 */
 	private final Map<String, Set<BlockPos>> pendingScaffolds = new HashMap<>();
 
@@ -686,6 +687,7 @@ public final class Agent {
 		switch (to) {
 			case RUNNING -> {
 				control.releaseMouse();
+				body.takeOver(Minecraft.getInstance());
 				Bari.applySettings();
 				if (from == Session.State.READY) {
 					events.add("session_started", Event.Level.URGENT, "AI started | hint=get_self, get_surroundings, memory_read" + planSuffix());
@@ -694,12 +696,8 @@ public final class Agent {
 				}
 				idle.touch();
 			}
-			case PAUSED -> {
-				idleFloating = false;
-				control.restoreMouse();
-			}
+			case PAUSED -> control.restoreMouse();
 			case ENDED -> {
-				idleFloating = false;
 				control.stopEverything("session ended");
 				String why = switch (session.endReason()) {
 					case LEFT_WORLD -> "reason=left_world";
@@ -749,25 +747,23 @@ public final class Agent {
 		// 暫停、待命時使用者自己放的方塊也要定期存檔(M5)
 		if (tick % 200 == 0 && ledger.takeDirty()) saveLedger();
 		// ENDED 時的停止只在狀態改變那一刻做一次(onSessionChange)。之後角色交還給使用者，
-		// 不能每個 tick 都 stopEverything：裡面的 KeyMapping.releaseAll() 會一直放開使用者按住的移動鍵。
-		if (!session.isRunning()) {
-			releaseIdleFloat(mc);
+		// 不能每個 tick 都 stopEverything：裡面會放開所有按鍵，使用者按住的移動鍵也會一直被放開。
+		// 死掉時只負責重生(S8.8)，反射和任務都不跑。這兩種情況只放開自己按著的鍵。
+		if (!session.isRunning() || respawn.tick(mc)) {
+			body.letGo(mc);
 			return;
 		}
-		// 死掉時只負責重生(S8.8)，反射和任務都不跑
-		if (respawn.tick(mc)) {
-			releaseIdleFloat(mc);
-			return;
-		}
-		// 先放開上一 tick 的待機漂浮鍵，避免覆蓋本 tick 反射或任務自己設定的 keyJump
-		releaseIdleFloat(mc);
 		Bari.enforceSettings(tick);
 		observeWorld(mc);
-		reflexes.tick(mc);
-		tasks.tick(mc);
-		blockagent.game.tasks.station.WriteSignTask.closeStrayEditor(mc, tasks.current());
-		landIfFlying(mc);
-		keepAfloat(mc);
+		try {
+			reflexes.tick(mc);
+			tasks.tick(mc);
+			blockagent.game.tasks.station.WriteSignTask.closeStrayEditor(mc, tasks.current());
+			landIfFlying(mc);
+			keepAfloat(mc);
+		} finally {
+			body.commit(mc);
+		}
 		observation.tick(mc);
 		if (idle.poll(tasks.hasActiveTask())) {
 			String hint;
@@ -794,12 +790,6 @@ public final class Agent {
 		log.log(ActionLog.Source.system, "stop_flying", "要移動了，先關掉飛行");
 	}
 
-	private void releaseIdleFloat(Minecraft mc) {
-		if (!idleFloating) return;
-		if (mc != null && mc.options != null) mc.options.keyJump.setDown(false);
-		idleFloating = false;
-	}
-
 	/** 待機或在水中做非移動任務時，主動按住空白鍵保持浮在水面，避免思考空檔沉底溺水。 */
 	private void keepAfloat(Minecraft mc) {
 		var p = mc.player;
@@ -811,8 +801,7 @@ public final class Agent {
 		if (blockagent.core.combat.CombatPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,
 			openSurface, movementOwned)) {
-			mc.options.keyJump.setDown(true);
-			idleFloating = true;
+			body.press(Body.Key.JUMP);
 		}
 	}
 

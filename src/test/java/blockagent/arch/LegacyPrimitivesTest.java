@@ -46,7 +46,7 @@ class LegacyPrimitivesTest {
 		new Primitive("自行掃實體", "\\.getEntities\\(|\\.getEntitiesOfClass\\(|\\.entitiesForRendering\\(",
 			"game/scan/Sense.java", "game/scan/WorldSnapshot.java"),
 		new Primitive("直接讀方塊", "\\.getBlockState\\("),
-		new Primitive("直接按鍵", "\\.setDown\\(|KeyMapping\\.releaseAll\\("),
+		new Primitive("直接按鍵", "\\.setDown\\(|KeyMapping\\.releaseAll\\(", "game/act/Body.java", "game/UseKey.java"),
 		new Primitive("直接出手", "\\bgameMode\\."),
 		new Primitive("直接換物品",
 			"Inv\\.(?:select|swap)[A-Za-z]*\\(|\\.setSelectedSlot\\(|\\.handleInventoryMouseClick\\(|\\.handleInventoryButtonClick\\("),

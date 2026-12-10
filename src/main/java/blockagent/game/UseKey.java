@@ -41,6 +41,11 @@ public final class UseKey {
 		if (acc.blockagent$getRightClickDelay() < HOLD_DELAY) acc.blockagent$setRightClickDelay(HOLD_DELAY);
 	}
 
+	/** 只放開使用鍵，不另外送出「停止使用」：還在用的物品由原版下一 tick 看到鍵放開了自己停。 */
+	public static void letGo(Minecraft mc) {
+		if (mc.options != null) mc.options.keyUse.setDown(false);
+	}
+
 	/** 放開使用鍵；還在吃就停下。 */
 	public static void release(Minecraft mc) {
 		mc.options.keyUse.setDown(false);

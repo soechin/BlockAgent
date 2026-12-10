@@ -78,7 +78,6 @@ public final class DragonFight {
 	private int drawSlot = -1;
 	private Item eatingFood;
 	private int eatStartCount;
-	private boolean stepKeys;
 	/** 這一 tick 有沒有在走(尋路或按方向鍵)；沒在走就是刻意站著等、拉弓或砍。 */
 	private boolean moving;
 	/**
@@ -139,7 +138,7 @@ public final class DragonFight {
 
 	/** 龍暫時不在視野裡：放開按鍵、收弓，站著等牠飛回來。 */
 	public void waitOutOfView(Minecraft mc) {
-		releaseStepKeys(mc);
+		agent.body.standStill();
 		cancelDraw(mc);
 		stopEating(mc);
 		halt();
@@ -173,7 +172,6 @@ public final class DragonFight {
 
 	public Outcome tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		releaseStepKeys(mc);
 		blocked = null;
 		moving = false;
 		int phase = phase(dragon);
@@ -568,27 +566,12 @@ public final class DragonFight {
 		return HazardScan.voidDistance(Minecraft.getInstance().player, x, z);
 	}
 
-	/** 按方向鍵往 dir(水平)走：依目前的視角拆成前後、左右。下一 tick 開頭放開。 */
+	/** 這一 tick 按方向鍵往 dir(水平)走。 */
 	private void press(Minecraft mc, Vec3 dir, boolean sprint) {
 		LocalPlayer p = mc.player;
-		double yaw = Math.toRadians(p.getYRot());
-		double forward = dir.x * -Math.sin(yaw) + dir.z * Math.cos(yaw);
-		double left = dir.x * Math.cos(yaw) + dir.z * Math.sin(yaw);
-		mc.options.keyUp.setDown(forward > 0.38);
-		mc.options.keyDown.setDown(forward < -0.38);
-		mc.options.keyLeft.setDown(left > 0.38);
-		mc.options.keyRight.setDown(left < -0.38);
-		p.setSprinting(sprint && forward > 0.38 && p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem());
-		stepKeys = true;
-	}
-
-	private void releaseStepKeys(Minecraft mc) {
-		if (!stepKeys || mc.options == null) return;
-		mc.options.keyUp.setDown(false);
-		mc.options.keyDown.setDown(false);
-		mc.options.keyLeft.setDown(false);
-		mc.options.keyRight.setDown(false);
-		stepKeys = false;
+		agent.body.standStill();
+		boolean forward = agent.body.walk(p, dir);
+		p.setSprinting(sprint && forward && p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem());
 	}
 
 	private void halt() {
@@ -619,7 +602,7 @@ public final class DragonFight {
 
 	/** 暫停或結束：放開按鍵、收弓、停下 Baritone。 */
 	public void release(Minecraft mc) {
-		releaseStepKeys(mc);
+		agent.body.standStill();
 		cancelDraw(mc);
 		stopEating(mc);
 		if (pathKey != null) {

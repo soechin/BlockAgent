@@ -345,7 +345,7 @@ public final class ShootTask extends Task {
 			return;
 		}
 		Bari.stopAll();
-		releaseKeys(mc);
+		standStill(mc);
 		enter(Phase.SETTLE);
 	}
 
@@ -368,7 +368,7 @@ public final class ShootTask extends Task {
 
 	/** 陸地上等自己停下來(最多 5 tick)；在水裡、冰上停不下來就不等，直接補償漂移(S4.2n)。 */
 	private void settle(Minecraft mc, LocalPlayer p) {
-		releaseKeys(mc);
+		standStill(mc);
 		double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
 		boolean drifting = p.isInWater() || agent.tick() - phaseTick >= SETTLE_TICKS;
 		if (speed > 0.01 && !drifting) return;
@@ -649,13 +649,9 @@ public final class ShootTask extends Task {
 		p.connection.send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
 	}
 
-	private static void releaseKeys(Minecraft mc) {
-		mc.options.keyUp.setDown(false);
-		mc.options.keyDown.setDown(false);
-		mc.options.keyLeft.setDown(false);
-		mc.options.keyRight.setDown(false);
-		mc.options.keyJump.setDown(false);
-		mc.options.keySprint.setDown(false);
+	/** 站定：這一 tick 什麼移動鍵都不按，也不衝刺。 */
+	private void standStill(Minecraft mc) {
+		agent.body.cancelAll();
 		if (mc.player != null) mc.player.setSprinting(false);
 	}
 
@@ -672,7 +668,7 @@ public final class ShootTask extends Task {
 	protected void onStop(Minecraft mc) {
 		var p = mc.player;
 		if (p != null && p.isUsingItem() && (phase == Phase.DRAW || phase == Phase.CHARGE)) UseKey.cancelUse(mc);
-		else mc.options.keyUse.setDown(false);
+		else UseKey.letGo(mc);
 	}
 
 	/** 被反射打斷就結束(S4.2n)，不在反射之後自己接著射。 */

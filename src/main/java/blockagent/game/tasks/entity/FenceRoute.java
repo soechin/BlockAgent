@@ -188,8 +188,8 @@ public final class FenceRoute {
 		return Kv.of().putIf(leftOpen, "gate_open", true);
 	}
 
-	public void stop(Minecraft mc) {
-		if (current != null) current.stop(mc);
+	public void stop() {
+		if (current != null) current.stop();
 	}
 
 	public void resume() {

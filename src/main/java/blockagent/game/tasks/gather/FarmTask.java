@@ -887,7 +887,7 @@ public final class FarmTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		Bari.stopAll();
-		route.stop(mc);
+		route.stop();
 		digging = null;
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 	}

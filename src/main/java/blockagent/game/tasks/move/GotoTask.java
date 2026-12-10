@@ -99,7 +99,7 @@ public final class GotoTask extends Task {
 	private final Integer targetY;
 	private int idleTicks;
 	private double bestHeuristic = Double.POSITIVE_INFINITY;
-	private final ShoreExit shore = new ShoreExit();
+	private final ShoreExit shore = new ShoreExit(agent.body);
 	private int shoreAttempts;
 	private long escapeWatchArmedAt = Long.MIN_VALUE / 2;
 	private long escapeWatchUntil;
@@ -370,7 +370,7 @@ public final class GotoTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		shore.stop(mc);
+		shore.stop();
 		Bari.stopAll();
 	}
 

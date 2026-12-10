@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -411,8 +412,6 @@ public final class DigTunnelTask extends Task {
 		Vec3 center = Vec3.atBottomCenterOf(nextStand);
 		if (TunnelPlanner.arrivedAtStep(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
 			nextStand.getX(), nextStand.getY(), nextStand.getZ())) {
-			mc.options.keyUp.setDown(false);
-			mc.options.keyJump.setDown(false);
 			if (moveFallbackBari) Bari.stopAll();
 			anchor = nextStand;
 			dugSteps++;
@@ -428,14 +427,8 @@ public final class DigTunnelTask extends Task {
 		}
 		if (!moveFallbackBari) {
 			int refilled = checkSliceRefill(mc);
-			if (refilled == -2) {
-				mc.options.keyUp.setDown(false);
-				mc.options.keyJump.setDown(false);
-				return;
-			}
+			if (refilled == -2) return;
 			if (refilled >= 0 && ++sliceRefills <= 32) {
-				mc.options.keyUp.setDown(false);
-				mc.options.keyJump.setDown(false);
 				sliceIndex = refilled;
 				breakingStarted = false;
 				phase = Phase.DIG_CELL;
@@ -443,17 +436,15 @@ public final class DigTunnelTask extends Task {
 			}
 			moveTicks++;
 			Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
-			mc.options.keySprint.setDown(false);
-			mc.options.keyUp.setDown(true);
 			boolean needJump = mode == Mode.STAIRS_UP && nextStand.getY() > TunnelPlanner.standY(mc.player.getY());
-			mc.options.keyJump.setDown(needJump && mc.player.onGround());
 			if (moveTicks > 40) {
-				mc.options.keyUp.setDown(false);
-				mc.options.keyJump.setDown(false);
 				moveFallbackBari = true;
 				bariTicks = 0;
 				bariPostTicks = 0;
 				path(new GoalBlock(nextStand));
+			} else {
+				agent.body.press(Body.Key.FORWARD);
+				agent.body.press(Body.Key.JUMP, needJump && mc.player.onGround());
 			}
 		} else if (Bari.busy()) {
 			if (++bariTicks > 120) Bari.stopAll();
@@ -461,11 +452,8 @@ public final class DigTunnelTask extends Task {
 			bariPostTicks++;
 			if (bariPostTicks <= 40 || (!mc.player.onGround() && bariPostTicks <= 60)) {
 				Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
-				mc.options.keySprint.setDown(false);
-				mc.options.keyUp.setDown(true);
+				agent.body.press(Body.Key.FORWARD);
 			} else {
-				mc.options.keyUp.setDown(false);
-				mc.options.keyJump.setDown(false);
 				fail(ErrorCode.PATH_BLOCKED, "could not step into " + Fmt.pos(nextStand));
 			}
 		}
@@ -587,10 +575,6 @@ public final class DigTunnelTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		if (mc.options != null) {
-			mc.options.keyUp.setDown(false);
-			mc.options.keyJump.setDown(false);
-		}
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 		Bari.stopAll();
 	}

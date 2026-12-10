@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import baritone.api.pathing.goals.Goal;
@@ -89,7 +90,6 @@ final class BlueprintPlacer {
 	private List<PlanChoice> activePlans = List.of();
 	private PlanChoice chosenPlan;
 	private boolean usingScaffoldPath;
-	private boolean holdingSneak;
 	private int waitTicks;
 	private int turnTicks;
 	private double bestDistSq = Double.POSITIVE_INFINITY;
@@ -115,10 +115,7 @@ final class BlueprintPlacer {
 	}
 
 	void releaseControls(Minecraft mc) {
-		if (holdingSneak && mc.options != null) {
-			mc.options.keyShift.setDown(false);
-		}
-		holdingSneak = false;
+		agent.body.cancel(Body.Key.SNEAK);
 		if (diggingWrong != null && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 		diggingWrong = null;
 	}
@@ -403,7 +400,6 @@ final class BlueprintPlacer {
 		PlanChoice now = findReachablePlanNow(p, activePos, activePlans);
 		if (now != null) {
 			Bari.stopAll();
-			Moves.releaseMovement(mc);
 			beginTurn(mc, now);
 			return true;
 		}
@@ -464,15 +460,12 @@ final class BlueprintPlacer {
 		usingScaffoldPath = false;
 		Bari.applySettings();
 		if (Bari.busy()) Bari.stopAll();
-		Moves.releaseMovement(mc);
+		agent.body.cancelAll();
 		chosenPlan = choice;
 		turnTicks = 0;
 		phase = Phase.TURN;
 		Moves.lookAngles(mc.player, choice.plan().yaw(), choice.plan().pitch());
-		if (choice.sneak() && mc.options != null) {
-			mc.options.keyShift.setDown(true);
-			holdingSneak = true;
-		}
+		agent.body.press(Body.Key.SNEAK, choice.sneak());
 	}
 
 	private boolean tickTurn(Minecraft mc) {
@@ -480,10 +473,7 @@ final class BlueprintPlacer {
 		ClientLevel level = mc.level;
 		turnTicks++;
 		Moves.lookAngles(p, chosenPlan.plan().yaw(), chosenPlan.plan().pitch());
-		if (chosenPlan.sneak() && mc.options != null) {
-			mc.options.keyShift.setDown(true);
-			holdingSneak = true;
-		}
+		agent.body.press(Body.Key.SNEAK, chosenPlan.sneak());
 		boolean needsOrientationSync = !activeTarget.properties().isEmpty() || chosenPlan.sneak();
 		if (turnTicks == 1) {
 			if (p.containerMenu != p.inventoryMenu) p.closeContainer();

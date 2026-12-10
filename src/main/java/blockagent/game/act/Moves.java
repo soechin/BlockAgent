@@ -4,10 +4,7 @@ import blockagent.game.scan.Reach;
 import java.util.ArrayList;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Bari;
-import blockagent.mixin.ToggleKeyMappingInvoker;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -21,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import java.util.function.Predicate;
 
-/** 任務共用的小動作：轉頭、放開移動鍵、對方塊按右鍵、打滅腳邊的火。 */
+/** 任務共用的小動作：轉頭、對方塊按右鍵、打滅腳邊的火。 */
 public final class Moves {
 	private Moves() {
 	}
@@ -55,17 +52,6 @@ public final class Moves {
 		float yaw = (float) (Mth.atan2(target.z - eye.z, target.x - eye.x) * (180 / Math.PI)) - 90f;
 		lookAngles(p, yaw, pitch);
 	}
-
-	/** 在任務或反射交接時釋放原版移動鍵；動作鍵由目前的工具或反射收尾。 */
-	public static void releaseMovement(Minecraft mc) {
-		if (mc.options == null) return;
-		var keys = mc.options;
-		for (KeyMapping key : List.of(keys.keyUp, keys.keyDown, keys.keyLeft, keys.keyRight, keys.keyJump, keys.keySprint, keys.keyShift)) {
-			if (key instanceof ToggleKeyMapping toggle) ((ToggleKeyMappingInvoker) toggle).blockagent$reset();
-			else key.setDown(false);
-		}
-	}
-
 
 	/** 對方塊按右鍵(使用方塊或放置手上的方塊)。 */
 	public static InteractionResult useOn(Minecraft mc, BlockPos pos, Direction face) {

@@ -717,7 +717,7 @@ public final class LivestockTask extends Task {
 
 	@Override
 	protected void onStop(Minecraft mc) {
-		if (door != null) door.stop(mc);
+		if (door != null) door.stop();
 		Bari.stopAll();
 		goal = null;
 		goalPos = null;

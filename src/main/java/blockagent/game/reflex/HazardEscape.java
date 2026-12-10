@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.BlockScan;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
@@ -205,17 +206,16 @@ final class HazardEscape {
 		if (CombatPolicy.drowningAction(WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition()))
 			== CombatPolicy.DrowningAction.SWIM_UP) {
 			if (Bari.busy()) Bari.stopAll();
-			mc.options.keyJump.setDown(true);
+			agent.body.press(Body.Key.JUMP);
 		} else if (!Bari.busy()) {
 			if (activeTicks % 20 == 0) {
 				BlockPos air = findAirSpot(mc);
 				if (air != null) {
-					mc.options.keyJump.setDown(false);
 					Bari.path(new GoalBlock(air));
 					return;
 				}
 			}
-			mc.options.keyJump.setDown(true);
+			agent.body.press(Body.Key.JUMP);
 		}
 	}
 
@@ -223,7 +223,7 @@ final class HazardEscape {
 	String actLavaAvoid(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		boolean inLava = p.isInLava();
-		mc.options.keyJump.setDown(inLava);
+		agent.body.press(Body.Key.JUMP, inLava);
 		boolean busy = Bari.busy();
 		if (busy) {
 			lavaIdleTicks = 0;

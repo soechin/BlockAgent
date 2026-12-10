@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Bari;
@@ -33,11 +34,16 @@ public final class ShoreExit {
 	}
 
 	private final ArrayDeque<BlockPos> steps = new ArrayDeque<>();
+	private final Body body;
 	private ClientLevel level;
 	private BlockPos from;
 	private long deadline;
 	private boolean requireSky;
 	private Comparator<Direction> dirOrder;
+
+	public ShoreExit(Body body) {
+		this.body = body;
+	}
 
 	public boolean active() {
 		return !steps.isEmpty();
@@ -86,12 +92,12 @@ public final class ShoreExit {
 	public Step tick(Minecraft mc, long nowTick, boolean userLooking, Runnable onStepProgress) {
 		var player = mc.player;
 		if (player == null || mc.level != level || player.isEyeInFluid(FluidTags.WATER) || nowTick >= deadline) {
-			stop(mc);
+			stop();
 			return Step.FAILED;
 		}
 		BlockPos here = player.blockPosition();
 		if (onDryGround(mc) && (!requireSky || mc.level.canSeeSky(here.above()))) {
-			stop(mc);
+			stop();
 			return Step.ARRIVED;
 		}
 		BlockPos next = steps.getFirst();
@@ -102,16 +108,14 @@ public final class ShoreExit {
 			|| !(last ? dryGround(mc.level, next, requireSky) : shallowWater(mc.level, next, requireSky))
 			|| (rising && !mc.level.getBlockState(from.above(2)).isAir())) {
 			// 水流可能把玩家推進相鄰格。只從仍可安全踩地的淺水重找路，沿用原本時限。
-			releaseKeys(mc);
 			if (!shallowWater(mc.level, here, requireSky) || !planRoute(mc.level, here)) {
-				stop(mc);
+				stop();
 				return Step.FAILED;
 			}
 			return Step.WALKING;
 		}
 		var center = Vec3.atBottomCenterOf(next);
 		if (here.equals(next) && player.position().subtract(center).horizontalDistanceSqr() < 0.09) {
-			releaseKeys(mc);
 			if (!last) {
 				steps.removeFirst();
 				from = next;
@@ -119,13 +123,10 @@ public final class ShoreExit {
 			}
 			return Step.WALKING;
 		}
-		if (userLooking) {
-			releaseKeys(mc);
-			return Step.WALKING;
-		}
+		if (userLooking) return Step.WALKING;
 		Moves.lookAt(player, new Vec3(center.x, player.getEyeY(), center.z));
-		mc.options.keyUp.setDown(true);
-		mc.options.keyJump.setDown(rising);
+		body.press(Body.Key.FORWARD);
+		body.press(Body.Key.JUMP, rising);
 		return Step.WALKING;
 	}
 
@@ -133,11 +134,8 @@ public final class ShoreExit {
 		if (deadline > 0) deadline += pausedTicks;
 	}
 
-	public void stop(Minecraft mc) {
-		if (!steps.isEmpty()) {
-			releaseKeys(mc);
-			steps.clear();
-		}
+	public void stop() {
+		steps.clear();
 		level = null;
 		from = null;
 	}
@@ -195,10 +193,4 @@ public final class ShoreExit {
 		return openWithFooting(world, feet, requireSky) && world.getBlockState(feet).isAir();
 	}
 
-	private static void releaseKeys(Minecraft mc) {
-		if (mc != null && mc.options != null) {
-			mc.options.keyUp.setDown(false);
-			mc.options.keyJump.setDown(false);
-		}
-	}
 }

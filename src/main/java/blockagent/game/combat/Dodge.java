@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Sighting;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.Agent;
@@ -21,7 +22,7 @@ import java.util.List;
  */
 public final class Dodge {
 	private final Footwork footwork = new Footwork();
-	private boolean held;
+	private boolean dodging;
 
 	/** 有箭要擋而且閃得開(也不會被近戰怪打到)：衝刺閃開並回傳 true；閃不開回傳 false，交給呼叫的人舉盾。 */
 	public boolean tryDodge(Minecraft mc, Agent agent) {
@@ -33,17 +34,16 @@ public final class Dodge {
 		Vec3 dir = plan.step();
 		if (dir == null) return false;
 		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));
-		mc.options.keyUp.setDown(true);
-		held = true;
+		agent.body.press(Body.Key.FORWARD);
+		dodging = true;
 		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
 		return true;
 	}
 
-	/** 放開上一 tick 閃箭按的前進鍵(沒按過就不動，免得蓋掉別人的按鍵)。 */
-	public void release(Minecraft mc) {
-		if (!held || mc.options == null) return;
-		mc.options.keyUp.setDown(false);
-		held = false;
+	/** 這一 tick 不閃了：忘掉上一次閃箭選的方向(前進鍵沒人再按就自己放開)。 */
+	public void release() {
+		if (!dodging) return;
+		dodging = false;
 		footwork.clear();
 	}
 

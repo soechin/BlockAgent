@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
 import blockagent.core.result.ErrorCode;
@@ -32,7 +33,6 @@ public final class DismountTask extends Task {
 	@Override
 	protected void tick(Minecraft mc) {
 		if (mc.player.getVehicle() == null) {
-			mc.options.keyShift.setDown(false);
 			done("dismounted=true");
 			return;
 		}
@@ -40,11 +40,6 @@ public final class DismountTask extends Task {
 			fail(ErrorCode.INVALID_ARGUMENT, "still riding after sneaking for 1 s");
 			return;
 		}
-		mc.options.keyShift.setDown(true);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		mc.options.keyShift.setDown(false);
+		agent.body.press(Body.Key.SNEAK);
 	}
 }

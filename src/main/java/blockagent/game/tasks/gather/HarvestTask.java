@@ -494,7 +494,7 @@ public final class HarvestTask extends Task {
 	@Override
 	protected void onStop(Minecraft mc) {
 		Bari.stopAll();
-		route.stop(mc);
+		route.stop();
 		if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
 	}
 

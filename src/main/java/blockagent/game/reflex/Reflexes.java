@@ -476,7 +476,7 @@ public final class Reflexes {
 				// 斷線或離開世界時 Baritone 可能不可用
 			}
 		}
-		Moves.releaseMovement(mc);
+		agent.body.handOver(mc);
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))
 			+ " action=" + action + " result=" + how;
 		boolean cancelTask = k.cancelsTask;
@@ -567,9 +567,7 @@ public final class Reflexes {
 		retreat.stopAll();
 		hazards.stopAll();
 		preparedFor.clear();
-		if (mc.options != null) {
-			mc.options.keyJump.setDown(false);
-			mc.options.keyUse.setDown(false);
-		}
+		agent.body.letGo(mc);
+		UseKey.letGo(mc);
 	}
 }

@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Body;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
@@ -60,11 +61,10 @@ final class CombatEvasion {
 	private final Footwork footwork = new Footwork();
 	/** 這 tick 的站位判斷(S9.1b)。 */
 	private Footwork.Plan plan = Footwork.Plan.NONE;
-	/** 這 tick 站位按了前進鍵：下一 tick 先放開(跟苦力怕的衝刺、水裡的前進分開)。 */
-	private boolean footUp;
-	/** 這 tick 按著後退或側移鍵(拉開距離、閃尖牙)：下一 tick 先放開。 */
-	private boolean stepKeys;
-	/** 在開放水域近戰或追擊水面目標時，由戰鬥邏輯按住空白鍵/前進鍵(與 sprintWindup 獨立清理)。 */
+	/**
+	 * 在開放水域近戰或追擊水面目標時要一直踩水、往前游：這一 tick 沒走到決定水中動作的地方(忙著閃、擋、吃)也要接著按，
+	 * 所以記下來，由 {@link #carryWaterKeys} 在每 tick 開頭再按一次，直到有人說放開。
+	 */
 	private boolean waterJumpHeld;
 	private boolean waterForwardHeld;
 
@@ -151,47 +151,36 @@ final class CombatEvasion {
 		footwork.clear();
 	}
 
-	void releaseMoveKeys(Minecraft mc) {
-		if (mc == null || mc.options == null) return;
-		mc.options.keyUp.setDown(false);
-		releaseStepKeys(mc);
-		if (waterJumpHeld) mc.options.keyJump.setDown(false);
+	/** 這一 tick 不走動，水中的踩水與前進也停。 */
+	void releaseMoveKeys() {
+		agent.body.standStill();
+		releaseWaterKeys();
+	}
+
+	/** 每 tick 開頭：上一 tick 還在踩水、往前游的話接著按(見 {@link #waterJumpHeld})。 */
+	void carryWaterKeys() {
+		agent.body.press(Body.Key.JUMP, waterJumpHeld);
+		agent.body.press(Body.Key.FORWARD, waterForwardHeld);
+	}
+
+	void releaseWaterKeys() {
+		if (waterJumpHeld) agent.body.cancel(Body.Key.JUMP);
+		if (waterForwardHeld) agent.body.cancel(Body.Key.FORWARD);
 		waterJumpHeld = false;
 		waterForwardHeld = false;
 	}
 
-	void releaseStepKeys(Minecraft mc) {
-		if (!stepKeys || mc == null || mc.options == null) return;
-		mc.options.keyDown.setDown(false);
-		mc.options.keyLeft.setDown(false);
-		mc.options.keyRight.setDown(false);
-		if (footUp) mc.options.keyUp.setDown(false);
-		footUp = false;
-		stepKeys = false;
-	}
-
-	void releaseWaterKeys(Minecraft mc) {
-		if (mc != null && mc.options != null) {
-			if (waterJumpHeld) mc.options.keyJump.setDown(false);
-			if (waterForwardHeld) mc.options.keyUp.setDown(false);
-		}
-		waterJumpHeld = false;
-		waterForwardHeld = false;
-	}
-
-	void holdWaterKeys(Minecraft mc, boolean forward) {
-		if (mc == null || mc.options == null) return;
-		mc.options.keyJump.setDown(true);
+	void holdWaterKeys(boolean forward) {
+		agent.body.press(Body.Key.JUMP);
 		waterJumpHeld = true;
-		mc.options.keyUp.setDown(forward);
+		if (forward) agent.body.press(Body.Key.FORWARD);
+		else agent.body.cancel(Body.Key.FORWARD);
 		waterForwardHeld = forward;
 	}
 
 	void sprintStepForward(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		mc.options.keyUp.setDown(true);
-		footUp = true;
-		stepKeys = true;
+		agent.body.press(Body.Key.FORWARD);
 		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
 	}
 
@@ -304,19 +293,11 @@ final class CombatEvasion {
 		sprintStepForward(mc);
 	}
 
-	/** 按方向鍵往 dir(水平)走：依目前的視角拆成前後、左右。下一 tick 開頭放開。 */
+	/** 這一 tick 按方向鍵往 dir(水平)走。 */
 	void press(Minecraft mc, Vec3 dir) {
 		LocalPlayer p = mc.player;
-		double yaw = Math.toRadians(p.getYRot());
-		double forward = dir.x * -Math.sin(yaw) + dir.z * Math.cos(yaw);
-		double left = dir.x * Math.cos(yaw) + dir.z * Math.sin(yaw);
-		mc.options.keyUp.setDown(forward > 0.38);
-		mc.options.keyDown.setDown(forward < -0.38);
-		mc.options.keyLeft.setDown(left > 0.38);
-		mc.options.keyRight.setDown(left < -0.38);
-		if (forward > 0.38 && p.isSprinting()) p.setSprinting(false);
-		footUp = forward > 0.38;
-		stepKeys = true;
+		agent.body.standStill();
+		if (agent.body.walk(p, dir) && p.isSprinting()) p.setSprinting(false);
 	}
 
 	/**
@@ -329,7 +310,7 @@ final class CombatEvasion {
 		if (eatingFood != null) {
 			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
 				owner.halt();
-				releaseMoveKeys(mc);
+				releaseMoveKeys();
 				UseKey.holdOff(mc);
 				return true;
 			}
@@ -352,7 +333,7 @@ final class CombatEvasion {
 		owner.archery().cancelDraw(mc, "eat");
 		owner.lowerShield(mc);
 		owner.halt();
-		releaseMoveKeys(mc);
+		releaseMoveKeys();
 		if (!Inv.selectInHand(mc, s -> s.getItem() == food)) return false;
 		eatingFood = food;
 		UseKey.startEating(mc);
@@ -382,7 +363,7 @@ final class CombatEvasion {
 				if (HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
 					owner.lowerShield(mc);
 					owner.halt();
-					releaseMoveKeys(mc);
+					releaseMoveKeys();
 					BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 					if (ext != null) {
 						agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
@@ -406,7 +387,7 @@ final class CombatEvasion {
 		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, agent)) {
 			owner.lowerShield(mc);
 			owner.halt();
-			releaseMoveKeys(mc);
+			releaseMoveKeys();
 			BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 			if (ext != null) {
 				agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
@@ -574,12 +555,10 @@ final class CombatEvasion {
 		owner.lowerShield(mc);
 		owner.archery().cancelDraw(mc, "fangs");
 		owner.halt();
-		releaseWaterKeys(mc);
+		releaseWaterKeys();
 		if (move != null) {
 			Moves.lookAt(p, p.getEyePosition().add(move));
-			mc.options.keyUp.setDown(true);
-			footUp = true;
-			stepKeys = true;
+			agent.body.press(Body.Key.FORWARD);
 			if (p.getFoodData().getFoodLevel() > 6) p.setSprinting(true);
 		}
 		owner.tactic("dodge_fangs");
@@ -590,7 +569,7 @@ final class CombatEvasion {
 	void avoidExplosion(Minecraft mc, Creeper creeper) {
 		owner.archery().cancelDraw(mc, "creeper_fuse");
 		owner.clearWindups();
-		releaseMoveKeys(mc);
+		releaseMoveKeys();
 		LocalPlayer p = mc.player;
 		if (owner.hasShield(mc) && creeper.distanceTo(p) < Combat.CREEPER_SHIELD_DIST && creeper.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
 			owner.tactic("creeper_shield");
@@ -693,7 +672,7 @@ final class CombatEvasion {
 		for (Entity e : CombatSensing.threats(mc, target, 24)) from.add(e.blockPosition());
 		if (from.isEmpty()) from.add(target.blockPosition());
 		lastFleeAllTick = now;
-		releaseWaterKeys(mc);
+		releaseWaterKeys();
 		owner.forcePath(new GoalRunAway(distance, from.toArray(new BlockPos[0])), from.getFirst(), now);
 	}
 }

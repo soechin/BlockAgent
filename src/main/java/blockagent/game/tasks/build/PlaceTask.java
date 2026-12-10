@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -80,11 +81,6 @@ public final class PlaceTask extends Task {
 		if (phase == Phase.TURN) ticks = 0;
 	}
 
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (sneak && mc.options != null) mc.options.keyShift.setDown(false);
-	}
-
 	private void turn(Minecraft mc) {
 		Moves.lookAngles(mc.player, plan.yaw(), plan.pitch());
 	}
@@ -99,7 +95,7 @@ public final class PlaceTask extends Task {
 		switch (phase) {
 			case TURN -> {
 				turn(mc);
-				if (sneak) mc.options.keyShift.setDown(true);
+				if (sneak) agent.body.press(Body.Key.SNEAK);
 				if (ticks == 1) {
 					if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
 					if (!Inv.selectInHandWithOffhand(mc, s -> s.is(item))) {
@@ -124,7 +120,7 @@ public final class PlaceTask extends Task {
 				menuBefore = mc.player.containerMenu;
 				long mark = agent.guard.blockMark();
 				var r = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, plan.hit());
-				if (sneak) mc.options.keyShift.setDown(false);
+				if (sneak) agent.body.cancel(Body.Key.SNEAK);
 				if (!r.consumesAction()) {
 					var blocked = agent.guard.blockedAfter(mark);
 					if (blocked != null) fail(blocked.code(), blocked.reason(), blocked.hint());
