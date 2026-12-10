@@ -614,10 +614,15 @@ public class MeleeGameTest implements FabricClientGameTest {
 			k.ctx.waitTicks(20 * 10);
 			String log = since(k, mark);
 			int cobblestone = k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.COBBLESTONE));
-			boolean inside = k.ctx.computeOnClient(mc -> Math.abs(mc.player.blockPosition().getX() - c.getX()) <= 1
-				&& Math.abs(mc.player.blockPosition().getZ() - c.getZ()) <= 1);
+			// 圍欄的碰撞箱只有 0.25 格厚：貼著圍欄內側站時身體中心離圍場中心 1.575 格，已經落在圍欄那一格裡。
+			// 所以用圍欄中線(離中心 2 格)判斷，不用所在方塊
+			double fenceLine = 2;
+			boolean inside = k.ctx.computeOnClient(mc -> Math.abs(mc.player.getX() - c.getX() - 0.5) < fenceLine
+				&& Math.abs(mc.player.getZ() - c.getZ() - 0.5) < fenceLine);
 			check(cobblestone == 32 && !log.contains("path_place"), "自衛不應該墊方塊：cobblestone=" + cobblestone + " " + summaries(log));
-			check(inside && !log.contains("path_break"), "自衛不應該翻出或挖開圍欄：inside=" + inside + " " + summaries(log));
+			String offset = k.ctx.computeOnClient(mc -> fmtD(mc.player.getX() - c.getX() - 0.5) + "," + fmtD(mc.player.getZ() - c.getZ() - 0.5));
+			check(inside && !log.contains("path_break"), "自衛不應該翻出或挖開圍欄：inside=" + inside + " offset=" + offset + " " + summaries(log)
+				+ " " + TestKit.logTail(log, 12));
 			System.out.println("[ok] 圍欄裡遇到骷髏：自衛只用走的，沒有墊方塊翻欄");
 		} finally {
 			k.cmd("fill " + (c.getX() - 2) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 2) + " " + (y + 3) + " " + (c.getZ() + 2) + " minecraft:air");
