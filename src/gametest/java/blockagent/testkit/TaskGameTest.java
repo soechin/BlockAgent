@@ -97,6 +97,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("harvest_columns_keep_base", this::harvestColumnsKeepBase);
 			arena.test("harvest_berries_and_wart", this::harvestBerriesAndWart);
 			arena.test("harvest_cactus_keeps_base", this::harvestCactusKeepsBase);
+			arena.test("harvest_resumes_after_takeover", this::harvestResumesAfterTakeover);
 			arena.test("farm_fenced_field_through_gate", this::farmFencedFieldThroughGate);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
@@ -963,6 +964,56 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與補種的地獄疙瘩仍是自己的");
 		check(held(k, Items.SWEET_BERRIES) > 0, "採下的甜莓應撿回來：" + text);
 		System.out.println("[ok] harvest 甜莓留植株、地獄疙瘩補種");
+	}
+
+	/**
+	 * harvest 收到一半被接手、人被帶走：交還後走回來，已經收下去的那株接著撿和補種，其餘的照常收，數量不重複也不漏。
+	 * 簡化：地獄疙瘩用 plant 種下記成自己的，再用指令直接設成熟；接手用暫停任務、傳送到 8 格外來模擬。
+	 */
+	private void harvestResumesAfterTakeover(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos first = c.offset(-1, 0, 3), last = c.offset(1, 0, 3);
+		k.cmd("fill " + TestKit.pos(first.below()) + " " + TestKit.pos(last.below()) + " minecraft:soul_sand");
+		k.give("minecraft:nether_wart", 3);
+		finishTask(k, 30, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(first.below()), "to", blockagent.game.Fmt.pos(last.below()), "item", "nether_wart")));
+		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(first) && k.agent().guard.isOwned(last)), "地獄疙瘩應記成自己的");
+		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:nether_wart[age=3]");
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+
+		var harvest = k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(first), "to", blockagent.game.Fmt.pos(last), "wait_sec", 0));
+		check(harvest.ok(), "harvest 沒能開始：" + harvest.text());
+		// 等伺服器真的收下第一株才接手(只看客戶端的預測就把人傳走，伺服器會因為太遠而退回那一下)
+		boolean taken = false;
+		for (int i = 0; i < 200 && !taken; i++) {
+			taken = k.server.computeOnServer(sv -> {
+				for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+					if (sv.overworld().getBlockState(p).isAir()) return true;
+				}
+				return false;
+			});
+			if (!taken) k.ctx.waitTick();
+		}
+		check(taken && k.ctx.computeOnClient(mc -> k.agent().tasks.suspend()), "應該在第一株收下去之後被接手");
+		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -5)));
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String result = k.eventsUntil("task_", 40);
+		k.cmd("tp @p " + TestKit.pos(c));
+		check(result.contains("task_done: task=harvest") && result.contains("crops=nether_wart:3") && result.contains("replanted=3")
+			&& !result.contains("skipped="), "交還後應該收完 3 株並全部補種：" + result);
+		check(k.server.computeOnServer(s -> {
+			for (BlockPos p : BlockPos.betweenClosed(first, last)) {
+				BlockState st = s.overworld().getBlockState(p);
+				if (!st.is(Blocks.NETHER_WART) || st.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) != 0) return false;
+			}
+			return true;
+		}), "三格都應該補種回去：" + result);
+		check(held(k, Items.NETHER_WART) > 0, "收下的地獄疙瘩應該撿回來：" + result);
+		k.cmd("fill " + TestKit.pos(first.below()) + " " + TestKit.pos(last) + " minecraft:air");
+		System.out.println("[ok] harvest 收到一半被接手帶走，交還後走回來收完並補種");
 	}
 
 	/**
