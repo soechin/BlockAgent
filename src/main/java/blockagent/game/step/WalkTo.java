@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 /** 走到定點。已經在那裡就當場完成；尋路停下來還沒到，等一下仍沒動靜就算到不了。 */
 public final class WalkTo implements Step {
 	/** 尋路停下後再等幾個 tick 才判定到不了：Baritone 重新規劃路徑時會短暫停下，40 tick(2 秒)足夠它重新起步。 */
-	static final int IDLE_LIMIT_TICKS = 40;
+	public static final int IDLE_LIMIT_TICKS = 40;
 
 	private final StepHost host;
 	private final Goal goal;

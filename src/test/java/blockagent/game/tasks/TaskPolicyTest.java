@@ -54,17 +54,16 @@ class TaskPolicyTest {
 		assertFalse(SmeltTask.canClearOwnLeftoverFuel(true, false, true, true, true, false), "背包放不下不可取");
 	}
 
-	/** R8：採礦啟動中卻沒有路徑、沒離開原地且沒挖到新方塊時才累計受困 tick，任一條件改變即歸零。 */
+	/** R8：目標一個接一個走不到時累計次數；離開原地或挖到新方塊，就從這一次重新算。 */
 	@Test
-	void mineTrappedTicksResetsUnlessStuckWithoutPath() {
-		int t = MineTask.nextTrappedTicks(0, true, false, false, false);
-		assertEquals(1, t);
-		t = MineTask.nextTrappedTicks(t, true, false, false, false);
-		assertEquals(2, t);
-		assertEquals(0, MineTask.nextTrappedTicks(t, false, false, false, false), "採礦未啟動應歸零");
-		assertEquals(0, MineTask.nextTrappedTicks(t, true, true, false, false), "有路徑應歸零");
-		assertEquals(0, MineTask.nextTrappedTicks(t, true, false, true, false), "離開原地應歸零");
-		assertEquals(0, MineTask.nextTrappedTicks(t, true, false, false, true), "挖到新方塊應歸零");
+	void mineStrandedCountRestartsAfterMovingOrMining() {
+		int n = MineTask.nextStranded(0, true, false);
+		assertEquals(1, n, "第一次走不到(還沒有原地可比)");
+		n = MineTask.nextStranded(n, false, false);
+		assertEquals(2, n);
+		assertEquals(1, MineTask.nextStranded(n, true, false), "離開原地應重新算");
+		assertEquals(1, MineTask.nextStranded(n, false, true), "挖到新方塊應重新算");
+		assertEquals(5, MineTask.STRANDED_TARGETS, "5 個走不到的目標各等 2 秒，等於走路的卡住門檻 10 秒");
 	}
 
 	/** R6：施工擋下日誌節流首次(last=-1)必寫、100 tick 內略過、滿 100 tick 再寫，不可因 Long.MIN_VALUE 溢位失效。 */

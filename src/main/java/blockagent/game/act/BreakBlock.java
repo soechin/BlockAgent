@@ -15,16 +15,19 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 
 /**
  * 挖掉搆得到的一格：拿好工具、對著它按住左鍵，直到那一格換成別的方塊。守門員在 {@code MultiPlayerGameMode} 層擋下不能挖的方塊。
- * 失敗分三種：搆不到或沒有指定的工具({@code UNMET})、被規矩擋下({@code REFUSED})、挖太久({@code TIMEOUT})。
+ * 失敗分四種：搆不到、看不到或沒有指定的工具({@code UNMET})、被規矩擋下({@code REFUSED})、挖太久({@code TIMEOUT})、
+ * 挖到一半視線被擋住({@code CHANGED}，要先 {@link #inSight})。
  */
 public final class BreakBlock extends Action {
 	private final Hands hands;
 	private final BlockPos pos;
 	private ItemMatcher tool = ItemMatcher.ANY;
 	private boolean forDrops;
+	private boolean inSight;
 	private Block original;
 	private Direction face;
 
@@ -43,6 +46,18 @@ public final class BreakBlock extends Action {
 	public BreakBlock forDrops() {
 		this.forDrops = true;
 		return this;
+	}
+
+	/** 只挖看得到的：瞄準視線打得到的那一點；視線被別的方塊擋住就不挖、挖到一半被擋住就停手(擋住的由呼叫端先清掉)。 */
+	public BreakBlock inSight() {
+		this.inSight = true;
+		return this;
+	}
+
+	/** 這一下要打在哪裡；要求看得到而視線被擋住時回 null。{@code side} 是已經在挖的那一面，還沒開始挖時是 null。 */
+	private BlockHitResult aim(Minecraft mc, Direction side) {
+		if (inSight) return Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos);
+		return Reach.hit(pos, side != null ? side : Reach.faceToward(mc.player, pos));
 	}
 
 	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
@@ -68,6 +83,7 @@ public final class BreakBlock extends Action {
 	@Override
 	protected Outcome check(Minecraft mc) {
 		if (!Reach.canReach(mc.player, pos)) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "out of reach; goto closer first");
+		if (aim(mc, null) == null) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "no clear line of sight to the block");
 		BlockState state = mc.level.getBlockState(pos);
 		original = state.getBlock();
 		if (Creative.isCreative(mc)) {
@@ -90,8 +106,9 @@ public final class BreakBlock extends Action {
 
 	@Override
 	protected Outcome send(Minecraft mc) {
-		face = Reach.faceToward(mc.player, pos);
-		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
+		BlockHitResult hit = aim(mc, null);
+		face = hit.getDirection();
+		Moves.lookAt(mc.player, hit.getLocation());
 		if (!mc.gameMode.startDestroyBlock(pos, face)) {
 			return Outcome.refused(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
 		}
@@ -102,7 +119,10 @@ public final class BreakBlock extends Action {
 	@Override
 	protected Outcome confirm(Minecraft mc) {
 		if (mc.level.getBlockState(pos).getBlock() != original) return Outcome.OK;
-		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
+		BlockHitResult hit = aim(mc, face);
+		if (hit == null) return Outcome.changed(ErrorCode.INTERRUPTED, "lost sight of the block");
+		face = hit.getDirection();
+		Moves.lookAt(mc.player, hit.getLocation());
 		if (!mc.gameMode.continueDestroyBlock(pos, face)) {
 			return Outcome.refused(ErrorCode.RULE_PROTECTED_BLOCK, "breaking was aborted (likely someone else's block)");
 		}
