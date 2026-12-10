@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -26,8 +27,7 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.build.BuildTask;
-import blockagent.game.tasks.entity.FenceRoute;
+import blockagent.game.tasks.FenceRoute;
 import blockagent.game.world.BucketUse;
 import blockagent.game.world.OwnershipTracker;
 import net.minecraft.client.Minecraft;
@@ -117,7 +117,7 @@ public final class FarmTask extends Task {
 
 	/** 擋住鋤頭、可以先打掉的天然植物(草、蕨、花、枯灌木、一層雪…)；作物與甜莓叢不動。 */
 	static boolean clearable(Agent a, Level level, BlockPos p, BlockState st) {
-		return BuildTask.clearablePlant(a, level, p, st) && Crops.plant(st) == null;
+		return a.guard.clearablePlant(level, p, st) && Crops.plant(st) == null;
 	}
 
 	/**
@@ -312,9 +312,13 @@ public final class FarmTask extends Task {
 	}
 
 	/** 田被柵欄圍起來：不讓 Baritone 挖或放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出；挖洞放水由任務自己來。 */
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
+	}
+
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().path(this::pathRules);
 	}
 
 	@Override
@@ -330,11 +334,6 @@ public final class FarmTask extends Task {
 	@Override
 	public String progress() {
 		return "planted=" + doneCount + "/" + targets.size() + (water.isEmpty() ? "" : " water=" + waterPlaced + "/" + water.size());
-	}
-
-	@Override
-	public boolean requiresFoot() {
-		return true;
 	}
 
 	@Override

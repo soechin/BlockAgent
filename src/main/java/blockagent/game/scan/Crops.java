@@ -1,5 +1,8 @@
 package blockagent.game.scan;
 
+import net.minecraft.world.level.Level;
+import net.minecraft.core.Direction;
+import net.minecraft.core.BlockPos;
 import blockagent.core.world.CropFacts;
 import blockagent.core.world.CropFacts.Harvest;
 import blockagent.core.world.CropTable;
@@ -185,6 +188,55 @@ public final class Crops {
 
 	private static String id(Block block) {
 		return BuiltInRegistries.BLOCK.getKey(block).getPath();
+	}
+
+	/** 一格作物對自己來說的分類：熟了可以收、還沒熟、別人的、不是作物(或這格不用算)。 */
+	public enum Status {RIPE, UNRIPE, OTHERS, NONE}
+
+	/** 某一格是不是自己的(所有權由呼叫端回答)。 */
+	@FunctionalInterface
+	public interface Owned {
+		boolean at(Level level, BlockPos pos);
+	}
+
+	/** 直立作物底格上面那格：所有權看底下那格。 */
+	public static boolean onColumn(BlockState state, BlockState below) {
+		return column(state) && below.is(state.getBlock());
+	}
+
+	/**
+	 * 一格植物的分類(不含果實)。{@code owned} 是所有權格({@link #onColumn} 時是底下那格，否則是這格)是不是自己的。
+	 * 直立作物的底格上面那格是自己的底格就收；別人的整株在底格算一次；自己長高了的底格由上面那格算，沒長高的回報還沒熟。
+	 */
+	public static Status classify(BlockState state, BlockState below, BlockState above, boolean owned) {
+		Block b = state.getBlock();
+		if (column(state)) {
+			if (below.is(b)) return owned ? Status.RIPE : Status.NONE; // 別人的直立作物已在底格算過
+			if (!owned) return Status.OTHERS;
+			return above.is(b) ? Status.NONE : Status.UNRIPE;
+		}
+		if (plant(state) == null) return Status.NONE;
+		if (!owned) return Status.OTHERS;
+		return ripe(state) ? Status.RIPE : Status.UNRIPE;
+	}
+
+	/** 這格現在的分類：熟了而且是自己種的才是 RIPE。 */
+	public static Status status(Owned owned, Level level, BlockPos pos, BlockState state) {
+		if (ofFruit(state) != null) return fruitOfOwnStem(owned, level, pos, state) ? Status.RIPE : Status.OTHERS;
+		if (plant(state) == null) return Status.NONE;
+		BlockState below = level.getBlockState(pos.below());
+		return classify(state, below, level.getBlockState(pos.above()), owned.at(level, onColumn(state, below) ? pos.below() : pos));
+	}
+
+	private static boolean fruitOfOwnStem(Owned owned, Level level, BlockPos pos, BlockState state) {
+		Block attachedStem = attachedStem(ofFruit(state));
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockPos stem = pos.relative(side);
+			BlockState adjacent = level.getBlockState(stem);
+			if (adjacent.is(attachedStem) && adjacent.getValue(BlockStateProperties.HORIZONTAL_FACING) == side.getOpposite()
+				&& owned.at(level, stem)) return true;
+		}
+		return false;
 	}
 
 	private static Block blockOf(String id) {

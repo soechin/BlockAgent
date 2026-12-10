@@ -1,9 +1,9 @@
 package blockagent.game;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.DangerZones;
 import java.util.List;
-import blockagent.game.tasks.Task;
 import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 import blockagent.game.act.Hands;
@@ -26,7 +26,6 @@ import blockagent.core.EventQueue;
 import blockagent.core.IdleTracker;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.Plan;
-import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.act.Moves;
@@ -100,7 +99,6 @@ public final class Agent {
 	public final Control control;
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
 	public final Body body = new Body();
-	private static final Goal.Region NOWHERE = (_, _, _) -> false;
 
 	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
 	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places());
@@ -800,8 +798,7 @@ public final class Agent {
 
 	/** 目前任務(被反射暫停時也算)宣告要留在快捷列的物品。 */
 	private Predicate<ItemStack> taskHotbarKeep() {
-		Task t = tasks.current();
-		return t == null ? null : t.hotbarKeep();
+		return tasks.policy().hotbarKeep().get();
 	}
 
 	/**
@@ -810,7 +807,6 @@ public final class Agent {
 	 */
 	private PathPolicy pathPolicy() {
 		if (!session.isRunning()) return null;
-		Task t = tasks.current();
 		Reflexes.Kind reflex = reflexes.active();
 		List<DangerZones.Zone> threats = List.of();
 		if (reflex == null || reflex == Reflexes.Kind.EAT || reflex == Reflexes.Kind.UNSTUCK) {
@@ -818,14 +814,14 @@ public final class Agent {
 			int engaged = danger.ignoredEntityId();
 			threats = engaged < 0 ? danger.snapshot() : danger.snapshot().stream().filter(z -> z.entityId() != engaged).toList();
 		}
-		return new PathPolicy(pathRules(), t == null ? NOWHERE : t::forbidsScaffold, guard::canPathBreak, threats,
+		return new PathPolicy(pathRules(), tasks.policy().noScaffold()::at, guard::canPathBreak, threats,
 			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
 	}
 
 	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §5)。 */
 	private PathRules pathRules() {
-		Task t = tasks.runningTask();
-		PathRules rules = t == null ? PathRules.FREE : t.pathRules().portals(t.crossesDimensions());
+		TaskPolicy policy = tasks.runningPolicy();
+		PathRules rules = policy.path().get().portals(policy.crossesDimensions());
 		Reflexes.Kind reflex = reflexes.active();
 		return reflex != null && reflex.walksOnly() ? rules.walkOnly() : rules;
 	}
@@ -846,8 +842,7 @@ public final class Agent {
 
 	/** 這一格是目前任務(被反射暫停時也算)自己預計要蓋的。 */
 	private boolean taskPlans(BlockPos pos) {
-		Task t = tasks.current();
-		return t != null && t.isPlannedCell(pos);
+		return tasks.policy().planned().test(pos);
 	}
 
 	/**

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
-import blockagent.game.tasks.gather.HarvestTask.Status;
+import blockagent.game.scan.Crops;
+import blockagent.game.scan.Crops.Status;
 import blockagent.game.tasks.gather.HarvestTask.Way;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Items;
@@ -50,26 +51,26 @@ class HarvestTaskTest {
 	@Test
 	void farmlandCropsRipenAtMaxAge() {
 		CropBlock crop = (CropBlock) Blocks.WHEAT;
-		assertEquals(Status.RIPE, HarvestTask.classify(wheat(crop.getMaxAge()), AIR, AIR, true));
-		assertEquals(Status.UNRIPE, HarvestTask.classify(wheat(crop.getMaxAge() - 1), AIR, AIR, true));
-		assertEquals(Status.OTHERS, HarvestTask.classify(wheat(crop.getMaxAge()), AIR, AIR, false));
+		assertEquals(Status.RIPE, Crops.classify(wheat(crop.getMaxAge()), AIR, AIR, true));
+		assertEquals(Status.UNRIPE, Crops.classify(wheat(crop.getMaxAge() - 1), AIR, AIR, true));
+		assertEquals(Status.OTHERS, Crops.classify(wheat(crop.getMaxAge()), AIR, AIR, false));
 		assertEquals(Way.BREAK, HarvestTask.way(wheat(crop.getMaxAge())));
 	}
 
 	@Test
 	void netherWartRipensAtMaxAge() {
-		assertEquals(Status.RIPE, HarvestTask.classify(wart(NetherWartBlock.MAX_AGE), AIR, AIR, true));
-		assertEquals(Status.UNRIPE, HarvestTask.classify(wart(NetherWartBlock.MAX_AGE - 1), AIR, AIR, true));
-		assertEquals(Status.OTHERS, HarvestTask.classify(wart(NetherWartBlock.MAX_AGE), AIR, AIR, false), "堡壘裡天然的不收");
+		assertEquals(Status.RIPE, Crops.classify(wart(NetherWartBlock.MAX_AGE), AIR, AIR, true));
+		assertEquals(Status.UNRIPE, Crops.classify(wart(NetherWartBlock.MAX_AGE - 1), AIR, AIR, true));
+		assertEquals(Status.OTHERS, Crops.classify(wart(NetherWartBlock.MAX_AGE), AIR, AIR, false), "堡壘裡天然的不收");
 		assertEquals(Way.BREAK, HarvestTask.way(wart(NetherWartBlock.MAX_AGE)));
 	}
 
 	@Test
 	void sweetBerriesPickAboveTheResetAge() {
-		assertEquals(Status.UNRIPE, HarvestTask.classify(berries(BERRY_PICKED_AGE), AIR, AIR, true));
-		assertEquals(Status.RIPE, HarvestTask.classify(berries(BERRY_PICKED_AGE + 1), AIR, AIR, true));
-		assertEquals(Status.RIPE, HarvestTask.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, true));
-		assertEquals(Status.OTHERS, HarvestTask.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, false));
+		assertEquals(Status.UNRIPE, Crops.classify(berries(BERRY_PICKED_AGE), AIR, AIR, true));
+		assertEquals(Status.RIPE, Crops.classify(berries(BERRY_PICKED_AGE + 1), AIR, AIR, true));
+		assertEquals(Status.RIPE, Crops.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, true));
+		assertEquals(Status.OTHERS, Crops.classify(berries(SweetBerryBushBlock.MAX_AGE), AIR, AIR, false));
 		assertEquals(Way.PICK, HarvestTask.way(berries(SweetBerryBushBlock.MAX_AGE)));
 	}
 
@@ -78,23 +79,23 @@ class HarvestTaskTest {
 		for (Block b : COLUMN_CROPS) {
 			BlockState s = b.defaultBlockState();
 			String id = b.toString();
-			assertEquals(Status.RIPE, HarvestTask.classify(s, s, AIR, true), id + "：底格上面那格，底格是自己的就收");
-			assertEquals(Status.NONE, HarvestTask.classify(s, s, AIR, false), id + "：別人的底格已經在底格算過");
-			assertEquals(Status.NONE, HarvestTask.classify(s, SAND, s, true), id + "：自己長高的底格由上面那格算");
-			assertEquals(Status.OTHERS, HarvestTask.classify(s, SAND, s, false), id + "：別人的整株在底格算一次");
-			assertEquals(Status.UNRIPE, HarvestTask.classify(s, SAND, AIR, true), id + "：只有底格還不能收");
-			assertEquals(Status.OTHERS, HarvestTask.classify(s, SAND, AIR, false), id);
-			assertTrue(HarvestTask.onColumn(s, s));
-			assertFalse(HarvestTask.onColumn(s, SAND));
+			assertEquals(Status.RIPE, Crops.classify(s, s, AIR, true), id + "：底格上面那格，底格是自己的就收");
+			assertEquals(Status.NONE, Crops.classify(s, s, AIR, false), id + "：別人的底格已經在底格算過");
+			assertEquals(Status.NONE, Crops.classify(s, SAND, s, true), id + "：自己長高的底格由上面那格算");
+			assertEquals(Status.OTHERS, Crops.classify(s, SAND, s, false), id + "：別人的整株在底格算一次");
+			assertEquals(Status.UNRIPE, Crops.classify(s, SAND, AIR, true), id + "：只有底格還不能收");
+			assertEquals(Status.OTHERS, Crops.classify(s, SAND, AIR, false), id);
+			assertTrue(Crops.onColumn(s, s));
+			assertFalse(Crops.onColumn(s, SAND));
 			assertEquals(Way.COLUMN, HarvestTask.way(s));
 		}
-		assertEquals(Status.UNRIPE, HarvestTask.classify(Blocks.BAMBOO_SAPLING.defaultBlockState(), Blocks.DIRT.defaultBlockState(), AIR, true));
+		assertEquals(Status.UNRIPE, Crops.classify(Blocks.BAMBOO_SAPLING.defaultBlockState(), Blocks.DIRT.defaultBlockState(), AIR, true));
 	}
 
 	@Test
 	void otherBlocksAreIgnored() {
-		assertEquals(Status.NONE, HarvestTask.classify(SAND, AIR, AIR, true));
-		assertEquals(Status.NONE, HarvestTask.classify(Blocks.MELON_STEM.defaultBlockState(), AIR, AIR, true), "藤蔓本身不收也不回報");
+		assertEquals(Status.NONE, Crops.classify(SAND, AIR, AIR, true));
+		assertEquals(Status.NONE, Crops.classify(Blocks.MELON_STEM.defaultBlockState(), AIR, AIR, true), "藤蔓本身不收也不回報");
 	}
 
 	@Test

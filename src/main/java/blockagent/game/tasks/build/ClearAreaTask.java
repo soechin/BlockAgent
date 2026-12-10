@@ -1,6 +1,9 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.AreaInspection;
+import blockagent.core.StuckPolicy;
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -13,7 +16,6 @@ import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
-import blockagent.game.build.BuildCommands;
 import blockagent.game.world.Creative;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -53,30 +55,22 @@ public final class ClearAreaTask extends Task {
 
 	public ClearAreaTask(Agent agent, ClientLevel level, Map<BlockPos, Block> candidates, int protectedCount) {
 		super(agent, "clear_area");
+		events.whenSelfBroke((pos, _) -> onSelfBroke(pos));
+		events.whenServerBlock(this::onServerBlockState);
 		this.level = level;
 		this.candidates = candidates.entrySet().iterator();
 		this.total = candidates.size();
 		this.protectedCount = protectedCount;
 	}
 
-	public static boolean eligible(Agent agent, ClientLevel level, BlockPos pos, BlockState state) {
-		return !state.isAir() && agent.guard.isNatural(state) && !agent.guard.isOwned(pos)
-			&& agent.guard.canBreak(level, pos).allowed() && state.getDestroySpeed(level, pos) >= 0;
-	}
-
-	@Override
-	public boolean authorizesBreak(BlockPos pos) {
+	private boolean authorizesBreak(BlockPos pos) {
 		return running() && !suspended && target != null && target.getKey().equals(pos);
 	}
 
+	/** 清場只用走的、不放任何方塊，只准挖這一輪選定的那一格。 */
 	@Override
-	public boolean forbidsPlacement() {
-		return true;
-	}
-
-	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return true;
+	protected TaskPolicy.Builder declare() {
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(PathRules.FREE.walkOnly()).breaksAnything().mayBreak(this::authorizesBreak).neverPlaces();
 	}
 
 	@Override
@@ -133,15 +127,15 @@ public final class ClearAreaTask extends Task {
 	}
 
 	private boolean stillThere(BlockPos pos, Block block) {
-		if (!BuildCommands.validTarget(level, pos)) return false;
+		if (!AreaInspection.validTarget(level, pos)) return false;
 		BlockState state = level.getBlockState(pos);
-		return state.getBlock() == block && eligible(agent, level, pos, state);
+		return state.getBlock() == block && agent.guard.clearableNatural(level, pos, state);
 	}
 
 	private void settle(BlockPos pos, Block block) {
 		if (predicted != null) {
 			if (!countConfirmation()) unreachable++;
-		} else if (!BuildCommands.validTarget(level, pos)) {
+		} else if (!AreaInspection.validTarget(level, pos)) {
 			unreachable++;
 		} else if (level.isEmptyBlock(pos)) {
 			vanished++;
@@ -179,7 +173,7 @@ public final class ClearAreaTask extends Task {
 		Vec3 center = Vec3.atCenterOf(targetPos);
 		for (BlockPos feet : BlockPos.betweenClosed(targetPos.offset(-radius, -radius - 2, -radius),
 			targetPos.offset(radius, radius, radius))) {
-			if (feet.equals(mc.player.blockPosition()) || !BuildCommands.validTarget(level, feet)) continue;
+			if (feet.equals(mc.player.blockPosition()) || !AreaInspection.validTarget(level, feet)) continue;
 			Vec3 eye = Vec3.atBottomCenterOf(feet).add(0, mc.player.getEyeHeight(), 0);
 			if (eye.distanceToSqr(center) > reach * reach) continue;
 			BlockPos floor = feet.below();
@@ -200,13 +194,11 @@ public final class ClearAreaTask extends Task {
 		return Reach.samplePoints(minX, minY, minZ, maxX, maxY, maxZ);
 	}
 
-	@Override
-	public void onSelfBroke(BlockPos pos, BlockState before) {
+	private void onSelfBroke(BlockPos pos) {
 		if (authorizesBreak(pos)) predicted = level.getBlockState(pos);
 	}
 
-	@Override
-	public void onServerBlockState(ClientLevel updatedLevel, BlockPos pos, BlockState state) {
+	private void onServerBlockState(ClientLevel updatedLevel, BlockPos pos, BlockState state) {
 		if (updatedLevel == level && predicted != null && confirmed == null && target != null
 			&& target.getKey().equals(pos) && state.getBlock() != target.getValue()) {
 			confirmed = state;
@@ -221,19 +213,4 @@ public final class ClearAreaTask extends Task {
 		return true;
 	}
 
-	@Override
-	public blockagent.core.StuckPolicy.Category stuckCategory() {
-		return blockagent.core.StuckPolicy.Category.WORK;
-	}
-
-	@Override
-	public boolean requiresFoot() {
-		return true;
-	}
-
-	/** 清空區域期間導航不准自己挖和放。 */
-	@Override
-	public PathRules pathRules() {
-		return PathRules.FREE.walkOnly();
-	}
 }

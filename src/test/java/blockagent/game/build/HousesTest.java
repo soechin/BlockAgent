@@ -42,7 +42,7 @@ class HousesTest {
 
 		JsonObject changeHeight = new JsonObject();
 		changeHeight.addProperty("height", 5);
-		JsonObject mergedHeight = Blueprints.mergeHouseSource(legacy, new Args(changeHeight));
+		JsonObject mergedHeight = Houses.mergeSource(legacy, new Args(changeHeight));
 		assertEquals("10,64,20", mergedHeight.get("from").getAsString(), "舊版地板層 y=63 應升級成站立高度 y=64");
 		assertEquals("16,64,26", mergedHeight.get("to").getAsString());
 		assertEquals(Houses.Y_MODE_STANDING, mergedHeight.get("y_mode").getAsString());
@@ -50,7 +50,7 @@ class HousesTest {
 
 		JsonObject changeMat = new JsonObject();
 		changeMat.addProperty("material", "spruce_planks");
-		JsonObject mergedMat = Blueprints.mergeHouseSource(legacy, new Args(changeMat));
+		JsonObject mergedMat = Houses.mergeSource(legacy, new Args(changeMat));
 		assertEquals("spruce_planks", mergedMat.get("material").getAsString());
 		assertEquals("spruce_planks", mergedMat.get("floor").getAsString(), "舊版換牆材時預設地板跟著換");
 		assertFalse(mergedMat.has("roof"), "舊版同材質屋頂換牆材時移除，讓它跟著牆換");
@@ -67,13 +67,13 @@ class HousesTest {
 
 		JsonObject changeHeight = new JsonObject();
 		changeHeight.addProperty("height", 5);
-		JsonObject merged = Blueprints.mergeHouseSource(modern, new Args(changeHeight));
+		JsonObject merged = Houses.mergeSource(modern, new Args(changeHeight));
 		assertEquals("10,64,20", merged.get("from").getAsString(), "新版 y 不再重複加 1");
 		assertFalse(merged.has("floor"), "未指定 floor 時重算繼續保留自然地面");
 
 		JsonObject addFloor = new JsonObject();
 		addFloor.addProperty("floor", "cobblestone");
-		JsonObject withFloor = Blueprints.mergeHouseSource(modern, new Args(addFloor));
+		JsonObject withFloor = Houses.mergeSource(modern, new Args(addFloor));
 		assertEquals("cobblestone", withFloor.get("floor").getAsString(), "事後補傳 floor 可升級成鋪滿地板");
 	}
 }

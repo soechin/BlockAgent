@@ -1,6 +1,7 @@
-package blockagent.game.tasks.entity;
+package blockagent.game.tasks;
 
 
+import blockagent.game.scan.Pens;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -8,7 +9,6 @@ import blockagent.game.step.WalkTo;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import blockagent.core.nav.Goal;
-import blockagent.game.tasks.Task;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.PenScan;
 import blockagent.game.Fmt;
@@ -34,7 +34,7 @@ public final class FenceRoute {
 	 * 範圍裡被柵欄圍起來的地方：有柵欄門的圍欄(會從門進出)與沒有門的圍欄數。
 	 * 圍欄內部只存不可變的格子資料，Baritone 尋路執行緒判斷目標時會讀({@link #within})。
 	 */
-	public record Fences(List<HerdTask.Pen> gated, int gateless) {
+	public record Fences(List<Pens.Pen> gated, int gateless) {
 		/** 開工回報：從哪些柵欄門進出、有幾個圍欄沒有門。 */
 		public Kv report() {
 			return Kv.of().put("gate", gated.isEmpty() ? null : String.join(";", gated.stream().map(p -> Fmt.pos(p.gate())).toList()))
@@ -53,7 +53,7 @@ public final class FenceRoute {
 	public FenceRoute(Task task, ClientLevel level, Fences fences) {
 		this.task = task;
 		List<PenDoor> list = new ArrayList<>();
-		for (HerdTask.Pen pen : fences.gated()) list.add(new PenDoor(task, level, pen));
+		for (Pens.Pen pen : fences.gated()) list.add(new PenDoor(task, level, pen));
 		this.doors = List.copyOf(list);
 	}
 
@@ -62,9 +62,9 @@ public final class FenceRoute {
 	 * 柵欄門照 {@link HerdTask#inspect} 挑(門外通到開放處的優先)。
 	 */
 	public static Fences find(ClientLevel level, Collection<BlockPos> feet, BlockPos player) {
-		PenScan.World w = HerdTask.penWorld(level);
+		PenScan.World w = Pens.penWorld(level);
 		Set<HerdPlan.Cell> seen = new HashSet<>();
-		List<HerdTask.Pen> gated = new ArrayList<>();
+		List<Pens.Pen> gated = new ArrayList<>();
 		int gateless = 0;
 		List<BlockPos> starts = new ArrayList<>(feet.size() + 1);
 		starts.add(player);
@@ -75,7 +75,7 @@ public final class FenceRoute {
 			if (r == null) continue;
 			seen.addAll(r.cells());
 			if (!r.enclosed()) continue;
-			HerdTask.Pen pen = HerdTask.inspect(level, HerdPlan.Pen.of(r.cells()), player);
+			Pens.Pen pen = Pens.inspect(level, HerdPlan.Pen.of(r.cells()), player);
 			if (pen.gate() == null) gateless++;
 			else gated.add(pen);
 		}

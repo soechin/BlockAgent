@@ -11,7 +11,7 @@ import blockagent.game.Inv;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.UseKey;
 import blockagent.game.act.Moves;
-import blockagent.game.tasks.ShoreExit;
+import blockagent.game.step.ShoreExit;
 import blockagent.game.tasks.Task;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -313,8 +313,7 @@ public final class Reflexes {
 		if (p.isUsingItem() || !hostiles(mc, 8).isEmpty()) return null;
 		double stop = SurvivalScan.stopHp(mc);
 		// 會依停手線自行停手進食的戰鬥任務，血少時不插進來搶著吃
-		Task current = agent.tasks.current();
-		boolean low = SurvivalScan.hp(p) <= stop && (current == null || !current.managesLowHpEating());
+		boolean low = SurvivalScan.hp(p) <= stop && !agent.tasks.policy().eatsByItself();
 		if (food > 14 && !low && !p.hasEffect(MobEffects.POISON)) return null;
 		if (SurvivalScan.pickFood(p, stop) != null) return (low ? "hp=" + Math.round(SurvivalScan.hp(p)) + " " : "") + "food=" + food;
 		return null;
@@ -519,8 +518,7 @@ public final class Reflexes {
 		}
 		if (suspendedTask) {
 			if (fled && (how.equals("done") || how.equals("recovered"))) {
-				Task current = agent.tasks.current();
-				if (current != null) current.onEscapeReflexEnded();
+				agent.tasks.events().escapeEnded();
 			}
 			agent.tasks.resume();
 		}

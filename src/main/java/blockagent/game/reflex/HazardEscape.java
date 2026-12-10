@@ -16,7 +16,6 @@ import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.act.Moves;
-import blockagent.game.tasks.Task;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -419,8 +418,7 @@ final class HazardEscape {
 
 	private DragonZones dragonZones(Minecraft mc) {
 		// 打龍交戰期間由任務自行處理龍身走位(打倒後等出口門期間交回反射)；龍息撤離可搶佔任何任務。
-		Task running = agent.tasks.runningTask();
-		boolean hunting = running != null && running.handlesDragonBody();
+		boolean hunting = agent.tasks.runningPolicy().dodgesDragon().getAsBoolean();
 		long now = agent.tick();
 		if (dragonZonesTick == now && dragonZonesHunting == hunting) return dragonZones;
 		dragonZonesTick = now;

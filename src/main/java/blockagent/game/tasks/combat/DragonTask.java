@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.tasks.Task;
@@ -60,6 +61,12 @@ public final class DragonTask extends Task {
 		this.lastHp = dragon.getHealth();
 	}
 
+	/** 交戰期間自己依停手線進食、自己處理龍身的走位；打倒後等出口門期間交回反射。 */
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().eatsByItself().dodgesDragon(() -> killedTick < 0);
+	}
+
 	@Override
 	public String describe() {
 		return killedTick < 0 ? "打終界龍" : "等出口傳送門";
@@ -71,22 +78,6 @@ public final class DragonTask extends Task {
 		int crystals = mc.level == null ? 0 : DragonFight.crystals(mc).size();
 		return "target=ender_dragon dragon_hp=" + Math.round(Math.max(0, dragon.getHealth())) + "/" + Math.round(dragon.getMaxHealth())
 			+ " phase=" + DragonPolicy.phaseName(DragonFight.phase(dragon)) + " crystals_left=" + crystals + " " + fight.summary();
-	}
-
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
-	@Override
-	public boolean managesLowHpEating() {
-		return true;
-	}
-
-	/** 還在跟龍交戰中(尚未進入等出口門階段)；等門期間已放開 {@link DragonFight}，龍身閃避交回反射處理。 */
-	@Override
-	public boolean handlesDragonBody() {
-		return killedTick < 0;
 	}
 
 	@Override

@@ -1,6 +1,11 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.scan.Pens;
+import blockagent.game.tasks.PenGate;
+import blockagent.game.tasks.PenDoor;
+import blockagent.core.entity.Loot;
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.UseEntity;
@@ -14,7 +19,6 @@ import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.combat.HuntTask;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.entity.LivestockPlan;
 import blockagent.game.Agent;
@@ -93,7 +97,7 @@ public final class LivestockTask extends Task {
 
 	private final ClientLevel level;
 	private final String type;
-	private final HerdTask.Pen pen;
+	private final Pens.Pen pen;
 	private final Action action;
 	private final int wanted;
 	private final int keep;
@@ -136,9 +140,12 @@ public final class LivestockTask extends Task {
 	private boolean gateLeftOpen;
 	private String resultText = "";
 
-	public LivestockTask(Agent agent, ClientLevel level, String type, HerdTask.Pen pen, Action action, int wanted, int keep,
+	public LivestockTask(Agent agent, ClientLevel level, String type, Pens.Pen pen, Action action, int wanted, int keep,
 						 Predicate<ItemStack> lure, Predicate<ItemStack> food, boolean startedInside, Set<Integer> animalsAtStart) {
 		super(agent, "livestock");
+		events.whenLoveHearts(this::onLoveHearts);
+		events.whenItemSpawned(this::onItemSpawn);
+		events.whenItemPickedUp(this::onItemPickedUp);
 		this.level = level;
 		this.type = type;
 		this.pen = pen;
@@ -170,7 +177,7 @@ public final class LivestockTask extends Task {
 	}
 
 	/** 圍欄裡這種、不受保護的動物(寵物等交給守門員判斷的一律不算)。 */
-	public static Census census(Minecraft mc, String type, HerdTask.Pen pen) {
+	public static Census census(Minecraft mc, String type, Pens.Pen pen) {
 		List<Animal> adults = new ArrayList<>(), babies = new ArrayList<>(), shearable = new ArrayList<>();
 		for (Entity e : Sense.now(mc).in(mc.player, penArea(pen), x -> x.isAlive() && typeId(x).equals(type))) {
 			if (!(e instanceof Animal a) || RuleGuard.isProtectedEntity(e) || !HerdTask.penned(e, pen)) continue;
@@ -186,7 +193,7 @@ public final class LivestockTask extends Task {
 	}
 
 	/** 圍欄裡所有動物的 ID(不分種類；算有沒有趁開門跑出去)。 */
-	public static Set<Integer> animalsInside(Minecraft mc, HerdTask.Pen pen) {
+	public static Set<Integer> animalsInside(Minecraft mc, Pens.Pen pen) {
 		Set<Integer> ids = new HashSet<>();
 		for (Entity e : Sense.now(mc).in(mc.player, penArea(pen), x -> x instanceof Animal && x.isAlive() && HerdTask.penned(x, pen))) {
 			ids.add(e.getId());
@@ -194,7 +201,7 @@ public final class LivestockTask extends Task {
 		return ids;
 	}
 
-	private static net.minecraft.world.phys.AABB penArea(HerdTask.Pen pen) {
+	private static net.minecraft.world.phys.AABB penArea(Pens.Pen pen) {
 		var b = pen.area();
 		return new net.minecraft.world.phys.AABB(b.minX(), b.minY() - 1, b.minZ(), b.maxX() + 1, b.maxY() + 2, b.maxZ() + 1);
 	}
@@ -207,6 +214,12 @@ public final class LivestockTask extends Task {
 			case SHEAR -> "sheared";
 			case BREED -> "pairs";
 		};
+	}
+
+	/** 只用走的、不衝刺：不翻過或挖開圍欄，也不驚動欄裡的動物。 */
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().path(PathRules.FREE.walkOnly().noSprint());
 	}
 
 	@Override
@@ -228,12 +241,6 @@ public final class LivestockTask extends Task {
 	public String progress() {
 		return Kv.of().put("action", action.name().toLowerCase(java.util.Locale.ROOT)).put("target", type.replace("minecraft:", ""))
 			.put(doneKey(), handled + "/" + wanted).put("phase", state).toString();
-	}
-
-	/** 在圍欄裡不衝刺(撞開動物)、不挖不放(挖穿柵欄或墊方塊翻過去，動物會從缺口跑掉)。 */
-	@Override
-	public PathRules pathRules() {
-		return PathRules.FREE.walkOnly().noSprint();
 	}
 
 	/**
@@ -302,8 +309,7 @@ public final class LivestockTask extends Task {
 	// ---- 宰殺/剪毛/繁殖 ----
 
 	/** 收到伺服器的愛心粒子事件(EntityEvent.IN_LOVE_HEARTS)：確認剛餵下的動物真的進入發情。 */
-	@Override
-	public void onLoveHearts(Entity entity) {
+	private void onLoveHearts(Entity entity) {
 		if (action != Action.BREED || feeding == null || entity.getId() != feeding.getId()) return;
 		Animal confirmed = feeding;
 		feeding = null;
@@ -560,15 +566,13 @@ public final class LivestockTask extends Task {
 	// ---- 撿掉落物 ----
 
 	/** 這次動手後在目標旁邊新出現的物品(OwnershipTracker 通知)。 */
-	@Override
-	public void onItemSpawn(ItemEntity item) {
+	private void onItemSpawn(ItemEntity item) {
 		if (!dropsExpected) return;
 		Vec3 near = target != null ? target.position() : dropsNear;
-		if (near != null && item.position().distanceToSqr(near) <= HuntTask.DROP_RADIUS_SQUARED) drops.put(item.getId(), item.position());
+		if (near != null && item.position().distanceToSqr(near) <= Loot.RADIUS_SQUARED) drops.put(item.getId(), item.position());
 	}
 
-	@Override
-	public void onItemPickedUp(ItemEntity item, int amount) {
+	private void onItemPickedUp(ItemEntity item, int amount) {
 		if (drops.remove(item.getId()) == null) return;
 		picked.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);
 		pickups++;
@@ -580,14 +584,14 @@ public final class LivestockTask extends Task {
 		Step pick = Steps.progressing(COLLECT_MAX_TICKS, _ -> pickups, 0, Steps.loop(this::nextDrop), _ -> DROP);
 		return Steps.seq(
 			Steps.run(_ -> {
-				drops.values().removeIf(v -> v.distanceToSqr(at) > HuntTask.DROP_RADIUS_SQUARED);
+				drops.values().removeIf(v -> v.distanceToSqr(at) > Loot.RADIUS_SQUARED);
 				dropsNear = at;
 				target = null;
 				dropsExpected = true;
 				state = "collect";
 				haltWalk();
 			}),
-			Wait.until(_ -> true).atLeast(HuntTask.DROP_SPAWN_TICKS),
+			Wait.until(_ -> true).atLeast(Loot.SPAWN_TICKS),
 			Steps.run(_ -> dropsExpected = false),
 			Steps.mapFailure(pick, _ -> {
 				noteLeftovers();

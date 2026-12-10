@@ -1,16 +1,16 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.Pens;
+import blockagent.game.scan.PortalScan;
 import blockagent.game.scan.Reach;
 import blockagent.core.combat.RangedFacts;
 import blockagent.game.scan.RangedItems;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.build.BuildCommands;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.world.BucketUse;
-import blockagent.game.world.Portals;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.entity.BarterPolicy;
 import blockagent.core.items.ItemMatcher;
@@ -376,9 +376,9 @@ final class EntityTools {
 	 */
 	static ToolResult useLivestock(Minecraft mc, Entity e, String action) {
 		BlockPos at = e.blockPosition(), feet = mc.player.blockPosition();
-		var area = HerdTask.penAround(mc.level, at);
+		var area = Pens.penAround(mc.level, at);
 		if (area == null || area.contains(feet.getX(), feet.getY(), feet.getZ())) return null;
-		HerdTask.Pen pen = HerdTask.inspect(mc.level, area, feet);
+		Pens.Pen pen = Pens.inspect(mc.level, area, feet);
 		if (pen.gate() == null || pen.spot() == null) return null;
 		String type = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 		String call = "livestock action=" + action + " target=" + type + " from=" + Fmt.pos(at) + " to=" + Fmt.pos(at);
@@ -407,9 +407,9 @@ final class EntityTools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		var located = HerdTask.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		var located = Pens.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
 		if (located.pen() == null) return twoPens(where, located.pens());
-		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
+		Pens.Pen pen = Pens.inspect(mc.level, located.pen(), p.blockPosition());
 		HerdTask.Survey s = HerdTask.survey(mc, type, pen, java.util.Set.of());
 		Kv found = Kv.of().put("inside", s.penned().size()).putIf(!s.skipped().isEmpty(), "skipped", Kv.counts(s.skipped()));
 		if (s.candidates().isEmpty()) {
@@ -471,9 +471,9 @@ final class EntityTools {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "the pen is more than " + HerdTask.MAX_PEN_DISTANCE + " blocks away",
 				"goto near the pen first");
 		}
-		var located = HerdTask.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		var located = Pens.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
 		if (located.pen() == null) return twoPens(where, located.pens());
-		HerdTask.Pen pen = HerdTask.inspect(mc.level, located.pen(), p.blockPosition());
+		Pens.Pen pen = Pens.inspect(mc.level, located.pen(), p.blockPosition());
 		BlockPos feet = p.blockPosition();
 		boolean inside = located.pen().contains(feet.getX(), feet.getY(), feet.getZ());
 		if (!inside && pen.gate() == null) {
@@ -695,7 +695,7 @@ final class EntityTools {
 		}
 		int itemIdx = Inv.findBestWithOffhand(p, item, matcher);
 		if (itemIdx < 0) return CompletableFuture.completedFuture(missingItem(item, 0, 1, matcher));
-		if (pos != null && !BuildCommands.validTarget(mc.level, pos)) return CompletableFuture.completedFuture(invalidBlockTarget(pos));
+		if (pos != null && !AreaInspection.validTarget(mc.level, pos)) return CompletableFuture.completedFuture(invalidBlockTarget(pos));
 		if (pos != null && !Reach.canReach(p, pos)) return CompletableFuture.completedFuture(tooFar(pos));
 		BlockState was = pos == null ? null : mc.level.getBlockState(pos);
 		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", pos == null ? null : Fmt.pos(pos))
@@ -773,7 +773,7 @@ final class EntityTools {
 		String change = Inv.diff(before, Inv.summaryWithOffhand(p));
 		Kv ok = Kv.of("OK used").add(at).put("fluid_target", fluidTarget == null ? null : Fmt.pos(fluidTarget))
 			.putIf(!change.isEmpty(), "inv_change", change);
-		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(Portals.frameStatus(mc.level, pos, true));
+		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(PortalScan.frameStatus(mc.level, pos, true));
 		return CompletableFuture.completedFuture(ToolResult.ok(ok));
 	}
 

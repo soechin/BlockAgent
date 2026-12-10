@@ -6,7 +6,7 @@ import blockagent.game.act.Body;
 import blockagent.game.scan.Reach;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
-import blockagent.game.tasks.ShoreExit;
+import blockagent.game.step.ShoreExit;
 import blockagent.game.tasks.Task;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -77,7 +77,7 @@ final class UnstuckHandler {
 		// 站著不動但任務有進展不算卡住；無進展且困在小範圍或原地繞圈/折返時觸發(走路 10 秒、破塊或施工挖掘 20 秒，StuckPolicy)
 		if (t != null && t.moves() && !mc.player.isPassenger() && !history.isEmpty()) {
 			boolean destroying = mc.gameMode != null && mc.gameMode.isDestroying();
-			return StuckPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history, t.stuckCategory(), destroying);
+			return StuckPolicy.unstuckTriggerReason(t.ticksSinceProgress(), history, t.policy().stuck(), destroying);
 		}
 		return null;
 	}

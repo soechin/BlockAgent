@@ -1,6 +1,8 @@
 package blockagent.game.world;
 
 
+import net.minecraft.world.item.Items;
+import java.util.List;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -105,6 +107,33 @@ public final class Creative {
 		int menuSlot = invIndex < 9 ? 36 + invIndex : invIndex;
 		mc.player.inventoryMenu.getSlot(menuSlot).set(next);
 		mc.gameMode.handleCreativeModeItemAdd(next, menuSlot);
+	}
+
+	/** 創造模式從物品欄拿墊腳方塊時一次拿一組。 */
+	public static final int SCAFFOLD_COUNT = 64;
+
+	/** 創造模式要拿哪種方塊墊腳：導航認得泥土就用泥土，否則用它認得的第一種。{@code ok} 是導航認得的墊腳物品。 */
+	public static Item scaffoldItem(List<Item> ok) {
+		return ok.contains(Items.DIRT) || ok.isEmpty() ? Items.DIRT : ok.getFirst();
+	}
+
+	/** 創造模式：快捷列與副手都沒有墊腳方塊就從創造物品欄拿一組上快捷列；回傳現在有沒有。 */
+	public static boolean stageScaffold(Minecraft mc, List<Item> ok) {
+		if (Inv.hotbarOrOffhand(mc.player, ok) == null) takeIntoHotbar(mc, scaffoldItem(ok), SCAFFOLD_COUNT);
+		return Inv.hotbarOrOffhand(mc.player, ok) != null;
+	}
+
+	/** 事前檢查用的說明(只讀狀態)：創造模式要怎麼準備鷹架；不是創造模式回傳 null。 */
+	public static String scaffoldPlan(Minecraft mc, List<Item> ok) {
+		if (!isCreative(mc)) return null;
+		Item have = Inv.hotbarOrOffhand(mc.player, ok);
+		if (have != null) return "scaffold=" + Inv.id(have) + " note=\"scaffold from hotbar, removed afterwards\"";
+		for (int i = 0; i < 9; i++) {
+			if (mc.player.getInventory().getItem(i).isEmpty()) {
+				return "scaffold=" + Inv.id(scaffoldItem(ok)) + ":" + SCAFFOLD_COUNT + " note=\"taken from creative inventory, removed afterwards\"";
+			}
+		}
+		return "scaffold=none note=\"hotbar full; high cells may be unreachable\"";
 	}
 
 	/**

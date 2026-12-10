@@ -1,13 +1,13 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.BlockScan;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.build.BuildCommands;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.items.ItemMatcher;
@@ -437,7 +437,7 @@ final class StationTools {
 
 		BlockPos station = target;
 		if (station != null) {
-			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			if (!AreaInspection.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
 			if (!Stations.is(st, Station.SMITHING_TABLE)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
@@ -503,7 +503,7 @@ final class StationTools {
 
 		BlockPos station = target;
 		if (station != null) {
-			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			if (!AreaInspection.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
 			if (!Stations.is(st, Station.STONECUTTER)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
@@ -539,7 +539,7 @@ final class StationTools {
 	private static ToolResult brewInspectOrTake(Agent a, Minecraft mc, BrewTask.Mode mode, BlockPos target, boolean replace) {
 		BlockPos station = target;
 		if (station != null) {
-			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			if (!AreaInspection.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
 			if (!Stations.is(st, Station.BREWING_STAND)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),
@@ -584,7 +584,7 @@ final class StationTools {
 
 		BlockPos station = target;
 		if (station != null) {
-			if (!BuildCommands.validTarget(mc.level, station)) return invalidBlockTarget(station);
+			if (!AreaInspection.validTarget(mc.level, station)) return invalidBlockTarget(station);
 			BlockState st = mc.level.getBlockState(station);
 			if (!Stations.is(st, Station.BREWING_STAND)) {
 				return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(station)).put("block", RuleGuard.shortId(st)),

@@ -13,7 +13,6 @@ import blockagent.core.combat.CrystalCover;
 import blockagent.core.Event;
 import blockagent.core.world.Hazards;
 import blockagent.core.OwnershipLedger;
-import blockagent.game.tasks.Task;
 import blockagent.core.result.ErrorCode;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
@@ -176,8 +175,7 @@ public final class RuleGuard {
 
 	private Verdict canBreak(String dim, int x, int y, int z, BlockState state) {
 		if (state.isAir()) return Verdict.ALLOW;
-		Task task = agent.tasks.current();
-		String taskReason = task == null ? null : task.protectedBlockReason(x, y, z);
+		String taskReason = agent.tasks.policy().keeps().at(x, y, z);
 		if (taskReason != null) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, taskReason);
 		}
@@ -201,14 +199,14 @@ public final class RuleGuard {
 		if (state.isAir()) return true;
 		if (!canBreak(x, y, z, state).allowed()) return false;
 		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
-		Task t = agent.tasks.current();
-		boolean buildClearing = t != null && t.isClearingBlock(x, y, z);
+		TaskPolicy policy = agent.tasks.policy();
+		boolean buildClearing = policy.clearing().at(x, y, z);
 		String dim = currentDim();
 		long pos = OwnershipLedger.pack(x, y, z);
 		boolean owned = isOwned(dim, pos, state);
 		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
 		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
-		boolean mineTarget = t != null && t.isPathBreakTarget(state);
+		boolean mineTarget = policy.pathBreaks().test(state);
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
 
@@ -231,8 +229,7 @@ public final class RuleGuard {
 		if (agent.ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), agent.tick())) return Verdict.ALLOW;
 		// 放置會覆蓋那格，規則比照破壞；但被別人的方塊擋住時，訊息要說「放不下去」而不是「不能拆」
 		Verdict v = canBreak(level, pos);
-		Task task = agent.tasks.current();
-		boolean taskProtected = task != null && task.protectedBlockReason(pos.getX(), pos.getY(), pos.getZ()) != null;
+		boolean taskProtected = agent.tasks.policy().keeps().at(pos.getX(), pos.getY(), pos.getZ()) != null;
 		boolean othersBlock = !v.allowed() && !isOwned(level, pos) && !isNatural(cur) && !taskProtected;
 		if (!othersBlock) return v;
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, pos.getX() + "," + pos.getY() + "," + pos.getZ() + " is occupied by someone else's " + shortId(cur) + "; cannot place");
@@ -281,9 +278,22 @@ public final class RuleGuard {
 		return Verdict.ALLOW;
 	}
 
+	/** 擋在蓋建位置上、可以先清掉的方塊：天然、沒有流體，一碰就碎(花、草、蘑菇…)或可替換的薄層(如一層雪)，而且規矩允許挖。 */
+	public boolean clearablePlant(Level level, BlockPos pos, BlockState state) {
+		float speed = state.getDestroySpeed(level, pos);
+		return !state.isAir() && state.getFluidState().isEmpty() && speed >= 0f
+			&& (speed == 0f || state.canBeReplaced())
+			&& isNatural(state) && canBreak(level, pos).allowed();
+	}
+
+	/** 清場可以挖掉的方塊：天然、不是自己的、規矩允許挖，而且挖得動。 */
+	public boolean clearableNatural(Level level, BlockPos pos, BlockState state) {
+		return !state.isAir() && isNatural(state) && !isOwned(pos)
+			&& canBreak(level, pos).allowed() && state.getDestroySpeed(level, pos) >= 0;
+	}
+
 	public Verdict canPlaceForBuild(Level level, BlockPos pos, Item item) {
-		Task task = agent.tasks.current();
-		if (task != null && !task.permitsPlacement(level, pos, item)) {
+		if (!agent.tasks.policy().mayPlace().allows(level, pos, item)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the current build (doorway, empty cell, existing block or planned material)");
 		}
 		return Verdict.ALLOW;

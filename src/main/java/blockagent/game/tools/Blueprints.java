@@ -1,12 +1,15 @@
-package blockagent.game.build;
+package blockagent.game.tools;
 
 
+import blockagent.game.build.BuildPreflight;
+import blockagent.game.build.BuildTarget;
+import blockagent.game.build.Houses;
+import blockagent.game.world.Creative;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.WorldKey;
 import blockagent.game.scan.AreaInspection;
-import blockagent.game.tools.Tools;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.ChatPolicy;
 import blockagent.game.tasks.build.BuildTask;
@@ -300,46 +303,11 @@ public final class Blueprints {
 	/** 用藍圖記下的參數加上這次給的參數，重新量地形、重算構件(S4.8b)。 */
 	private static Regenerated regenerated(Agent agent, Minecraft mc, Saved old, Args args) {
 		if (old.source() == null) throw new Args.BadArgument("blueprint " + old.id() + " was not made by build_house; modify it with build_blueprint action=update");
-		JsonObject merged = mergeHouseSource(old.source(), args);
+		JsonObject merged = Houses.mergeSource(old.source(), args);
 		var house = Houses.generate(agent, mc, new Args(merged));
 		String name = args.has("name") ? name(args, old.name()) : old.name();
 		return new Regenerated(new Saved(old.id(), name, old.dimension(), Fmt.pos(house.origin()), house.parts(),
 			house.source(), carriedPrevious(old)), house.note());
-	}
-
-	/** 合併舊屋藍圖參數與本次修改參數，並將舊版地板層 y 存檔平滑轉成站立高度語意。 */
-	static JsonObject mergeHouseSource(JsonObject oldSource, Args args) {
-		JsonObject merged = oldSource.deepCopy();
-		boolean legacy = !merged.has("y_mode") || !Houses.Y_MODE_STANDING.equals(merged.get("y_mode").getAsString());
-		if (legacy) {
-			if (!args.has("from")) shiftLegacyCornerY(merged, "from", "corner1");
-			if (!args.has("to")) shiftLegacyCornerY(merged, "to", "corner2");
-			// 舊版省略 floor 時預設等同 material；若未另傳 floor，換 material 時地板一起跟著換
-			boolean floorWasDefault = !merged.has("floor")
-				|| (merged.has("material") && merged.get("floor").equals(merged.get("material")));
-			if (!args.has("floor") && floorWasDefault) {
-				if (args.has("material")) merged.add("floor", args.json().get("material"));
-				else if (merged.has("material")) merged.add("floor", merged.get("material"));
-			}
-			merged.addProperty("y_mode", Houses.Y_MODE_STANDING);
-		}
-		// 舊版存檔把預設屋頂(= 牆的材質)也存了：只換 material 時屋頂跟著換(M12)
-		if (args.has("material") && merged.has("material") && !args.has("roof")
-			&& merged.has("roof") && merged.get("roof").equals(merged.get("material"))) {
-			merged.remove("roof");
-		}
-		for (var entry : args.json().entrySet()) {
-			if (Set.of("id", "replace", "wait_sec", "dry_run", "offset").contains(entry.getKey())) continue;
-			merged.add(entry.getKey(), entry.getValue());
-		}
-		return merged;
-	}
-
-	private static void shiftLegacyCornerY(JsonObject source, String primary, String fallback) {
-		String key = source.has(primary) ? primary : source.has(fallback) ? fallback : null;
-		if (key == null) return;
-		BlockPos p = Tools.corner(new Args(source), key);
-		source.addProperty(key, p.getX() + "," + (p.getY() + 1) + "," + p.getZ());
 	}
 
 	private static ToolResult note(ToolResult result, String note) {
@@ -504,7 +472,7 @@ public final class Blueprints {
 				.onComplete("built", done)
 			: new BuildTask(agent, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
-		String scaffolds = check.commands() ? null : BuildTask.scaffoldPlan(mc, agent.nav.scaffoldItems());
+		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, agent.nav.scaffoldItems());
 		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
 	}
 

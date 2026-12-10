@@ -1,7 +1,6 @@
 package blockagent.mixin;
 
 import blockagent.game.Agent;
-import blockagent.game.tasks.Task;
 import blockagent.game.world.BucketUse;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.Sense;
@@ -52,8 +51,7 @@ public abstract class MultiPlayerGameModeMixin {
 		Agent a = Agent.get();
 		Minecraft mc = Minecraft.getInstance();
 		if (a == null || !a.guard.active() || mc.level == null) return false;
-		Task t = a.tasks.current();
-		if (t != null && !t.authorizesBreak(pos)) return true;
+		if (!a.tasks.policy().mayBreak().test(pos)) return true;
 		RuleGuard.Verdict v = a.guard.canBreak(mc.level, pos);
 		if (v.allowed()) return false;
 		a.guard.reportBlocked(action, v);
@@ -91,9 +89,7 @@ public abstract class MultiPlayerGameModeMixin {
 		if (a != null && before != null && cir.getReturnValueZ()) {
 			a.tracker.onSelfBroke(pos.immutable(), before);
 			// 尋路順手拆掉自己的建築(R10)：不是主動破塊任務造成的就記一筆，方便事後追查
-			Task t = a.tasks.current();
-			if (a.guard.active() && !before.isAir() && !a.guard.isNatural(before)
-				&& (t == null || !t.expectsBlockBreak(before))) {
+			if (a.guard.active() && !before.isAir() && !a.guard.isNatural(before) && !a.tasks.policy().breaks().test(before)) {
 				a.log.log(blockagent.game.ActionLog.Source.system, "path_break", blockagent.game.Fmt.pos(pos) + " " + RuleGuard.shortId(before));
 			}
 		}
@@ -128,8 +124,7 @@ public abstract class MultiPlayerGameModeMixin {
 			// 副手(OFF_HAND)原版會跳過 useWithoutItem 直接執行 stack.useOn，所以 handActs 必為 true(Fail-closed)
 			boolean handActs = sneaking || hand != InteractionHand.MAIN_HAND || !blockagent$isInteractive(targetState, target);
 			boolean placing = placeAt != null && handActs;
-			Task current = a.tasks.current();
-			if (placing && current != null && current.forbidsPlacement()) {
+			if (placing && a.tasks.policy().neverPlaces()) {
 				cir.setReturnValue(InteractionResult.FAIL);
 				return;
 			}

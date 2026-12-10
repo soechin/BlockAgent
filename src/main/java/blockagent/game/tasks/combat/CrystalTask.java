@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
@@ -101,6 +102,11 @@ public final class CrystalTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot();
+	}
+
+	@Override
 	public String describe() {
 		return "打 終界水晶";
 	}
@@ -114,11 +120,6 @@ public final class CrystalTask extends Task {
 			kv.put("expected_damage", Math.round(option.taken() * 10) / 10.0);
 		}
 		return kv.toString();
-	}
-
-	@Override
-	public boolean moves() {
-		return true;
 	}
 
 	/** attack(target=end_crystal) 的入口：先挑好站位，挑不到直接回錯誤；挑到了才開任務。 */

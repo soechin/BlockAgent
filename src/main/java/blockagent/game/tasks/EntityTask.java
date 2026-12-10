@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -29,8 +30,8 @@ public abstract class EntityTask extends Task {
 
 	/** 走近生物只用走的：不墊方塊翻過柵欄、不挖開圍欄或牆。 */
 	@Override
-	public PathRules pathRules() {
-		return PathRules.FREE.walkOnly();
+	protected TaskPolicy.Builder declare() {
+		return super.declare().path(PathRules.FREE.walkOnly());
 	}
 
 	/** 目標還在嗎。 */

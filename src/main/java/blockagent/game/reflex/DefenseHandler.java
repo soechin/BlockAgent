@@ -9,7 +9,6 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.combat.Combat;
-import blockagent.game.tasks.Task;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -221,11 +220,9 @@ final class DefenseHandler {
 
 	private Combat.Threat nextThreat(Minecraft mc) {
 		var ignore = coolingDown();
-		Task current = agent.tasks.current();
-		if (current != null) {
-			Entity attacker = Sense.now(mc).attacker();
-			ignore = ignore.or(e -> current.ignoresDefenseThreat(e, attacker));
-		}
+		Entity attacker = Sense.now(mc).attacker();
+		var ignoredByTask = agent.tasks.policy().ignoredThreat();
+		ignore = ignore.or(e -> ignoredByTask.test(e, attacker));
 		return Combat.pickThreat(mc, agent, ignore);
 	}
 

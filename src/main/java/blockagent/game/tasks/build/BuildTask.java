@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.RemoveScaffold;
 import blockagent.game.step.Steps;
@@ -23,12 +24,9 @@ import blockagent.core.result.ErrorCode;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -88,77 +86,10 @@ public final class BuildTask extends Task {
 	private boolean timedOut;
 	private String resultText = "";
 
-	public static final int SCAFFOLD_COUNT = 64;
 	/** 生存模式挖完之後，最多花 15 秒撿掉落物。 */
 	static final int COLLECT_TICKS = 15 * 20;
 	/** 撿掉落物時每秒重新挑一次最近的那個(掉落物會滾動、被別人撿走)。 */
 	private static final int COLLECT_RETARGET_TICKS = 20;
-
-	/** 擋在蓋建位置上、可以先清掉的方塊：天然、沒有流體，一碰就碎(花、草、蘑菇…)或可替換的薄層(如一層雪)，而且規矩允許挖。 */
-	public static boolean clearablePlant(Agent agent, Level level, BlockPos p, BlockState st) {
-		float speed = st.getDestroySpeed(level, p);
-		return !st.isAir() && st.getFluidState().isEmpty() && speed >= 0f
-			&& (speed == 0f || st.canBeReplaced())
-			&& agent.guard.isNatural(st) && agent.guard.canBreak(level, p).allowed();
-	}
-
-	/** 快捷列或副手上可以墊腳的東西；{@code ok} 是導航認得的墊腳物品。 */
-	public static Item throwawayInHotbar(LocalPlayer p, List<Item> ok) {
-		return Inv.hotbarOrOffhand(p, ok);
-	}
-
-	public static Item scaffoldItem(List<Item> ok) {
-		return ok.contains(Items.DIRT) || ok.isEmpty() ? Items.DIRT : ok.getFirst();
-	}
-
-	/** 事前檢查用的說明(只讀狀態)：創造模式要怎麼準備鷹架；不是創造模式回傳 null。 */
-	public static String scaffoldPlan(Minecraft mc, List<Item> ok) {
-		if (!Creative.isCreative(mc)) return null;
-		Item have = throwawayInHotbar(mc.player, ok);
-		if (have != null) return "scaffold=" + Inv.id(have) + " note=\"scaffold from hotbar, removed afterwards\"";
-		for (int i = 0; i < 9; i++) {
-			if (mc.player.getInventory().getItem(i).isEmpty()) {
-				return "scaffold=" + Inv.id(scaffoldItem(ok)) + ":" + SCAFFOLD_COUNT + " note=\"taken from creative inventory, removed afterwards\"";
-			}
-		}
-		return "scaffold=none note=\"hotbar full; high cells may be unreachable\"";
-	}
-
-	/**
-	 * 懸空的格子(S4.4c)：跟現有的方塊連不起來，Baritone 找不到可以貼著放的面。
-	 * 從「旁邊有實心方塊」的格子開始，沿著要填的格子往外擴散，擴散不到的就是懸空。
-	 */
-	public static Set<BlockPos> floating(Level level, Set<BlockPos> fill) {
-		return floating(level, fill, Set.of());
-	}
-
-	/** {@code clearing} 是開工前會挖空的格子，不能拿來當支撐。 */
-	public static Set<BlockPos> floating(Level level, Set<BlockPos> fill, Set<BlockPos> clearing) {
-		Deque<BlockPos> q = new ArrayDeque<>();
-		Set<BlockPos> ok = new HashSet<>();
-		for (BlockPos p : fill) {
-			for (Direction d : Direction.values()) {
-				BlockPos n = p.relative(d);
-				if (fill.contains(n) || clearing.contains(n)) continue;
-				BlockState st = level.getBlockState(n);
-				if (!st.isAir() && !st.canBeReplaced()) {
-					ok.add(p);
-					q.add(p);
-					break;
-				}
-			}
-		}
-		while (!q.isEmpty()) {
-			BlockPos p = q.poll();
-			for (Direction d : Direction.values()) {
-				BlockPos n = p.relative(d);
-				if (fill.contains(n) && ok.add(n)) q.add(n);
-			}
-		}
-		Set<BlockPos> out = new LinkedHashSet<>(fill);
-		out.removeAll(ok);
-		return out;
-	}
 
 	/** 牆：依 clear_natural 清掉阻擋的花草與天然方塊。 */
 	public BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Set<BlockPos> targets, Block material,
@@ -180,6 +111,7 @@ public final class BuildTask extends Task {
 					  Map<BlockPos, BlockState> clear, Set<BlockPos> protectedCells, Map<BlockPos, BuildTarget> doors,
 					  Set<BlockPos> demolish, Set<BlockPos> reserved) {
 		super(agent, name);
+		events.whenSelfPlaced((pos, _) -> onSelfPlaced(pos));
 		this.what = what;
 		this.origin = min;
 		this.sx = max.getX() - min.getX() + 1;
@@ -225,10 +157,9 @@ public final class BuildTask extends Task {
 	private Set<Item> staged = Set.of();
 
 	/** 這一層正要蓋的建材與快捷列上的墊腳方塊留在快捷列。 */
-	@Override
-	public Predicate<ItemStack> hotbarKeep() {
+	private Predicate<ItemStack> hotbarKeep() {
 		Minecraft mc = Minecraft.getInstance();
-		Item scaffold = mc.player == null ? null : throwawayInHotbar(mc.player, agent.nav.scaffoldItems());
+		Item scaffold = mc.player == null ? null : Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems());
 		return s -> staged.contains(s.getItem()) || s.getItem() == scaffold;
 	}
 
@@ -260,8 +191,7 @@ public final class BuildTask extends Task {
 		for (Item item : wanted) agent.hands.stage(mc, stack -> stack.is(item));
 	}
 
-	@Override
-	public String protectedBlockReason(int x, int y, int z) {
+	private String protectedBlockReason(int x, int y, int z) {
 		if (protectedCells.isEmpty() && occupiedDoorways.isEmpty()) return null;
 		var pos = new BlockPos(x, y, z);
 		// 還沒清掉的格子就是要挖的，不保護(Baritone 規劃執行緒也會讀，所以 clearPending 是執行緒安全的集合)
@@ -271,19 +201,12 @@ public final class BuildTask extends Task {
 	}
 
 	/** Baritone 尋路執行緒會讀：這格是不是本次施工正要清除的目標格(R5)。 */
-	@Override
-	public boolean isClearingBlock(int x, int y, int z) {
+	private boolean isClearingBlock(int x, int y, int z) {
 		return !clearPending.isEmpty() && clearPending.contains(new BlockPos(x, y, z));
 	}
 
-	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return true;
-	}
-
 	/** 這次建造設計本身要放置的目標格(含門)，供 client thread 分辨正式建造與尋路墊腳。 */
-	@Override
-	public boolean isPlannedCell(BlockPos pos) {
+	private boolean isPlannedCell(BlockPos pos) {
 		return targets.containsKey(pos) || doors.covers(pos);
 	}
 
@@ -295,8 +218,7 @@ public final class BuildTask extends Task {
 	 * Baritone 不能拿來墊腳的格子：門口、藍圖預留空位，以及設計裡要擺方塊或裝門的目標格(S4.8c；M14；R92)。
 	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的集合(P3-H3)。
 	 */
-	@Override
-	public boolean forbidsScaffold(int x, int y, int z) {
+	private boolean forbidsScaffold(int x, int y, int z) {
 		if (reserves(x, y, z)) return true;
 		if (forbiddenScaffolds.isEmpty() && plannedCells.isEmpty()) return false;
 		var pos = new BlockPos(x, y, z);
@@ -307,8 +229,7 @@ public final class BuildTask extends Task {
 		return !protectedCells.isEmpty();
 	}
 
-	@Override
-	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
+	private boolean permitsPlacement(Level level, BlockPos pos, Item item) {
 		if (occupiedDoorways.contains(pos)) return false;
 		BlockState cur = level.getBlockState(pos);
 		boolean open = cur.isAir() || cur.canBeReplaced();
@@ -316,6 +237,12 @@ public final class BuildTask extends Task {
 		BuildTarget target = targets.get(pos);
 		if (target != null) return target.state().getBlock().asItem() == item && open;
 		return !protectedCells.contains(pos);
+	}
+
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).keeps(this::protectedBlockReason).clearing(this::isClearingBlock)
+			.breaksAnything().mayPlace(this::permitsPlacement).noScaffold(this::forbidsScaffold).planned(this::isPlannedCell).hotbarKeep(this::hotbarKeep);
 	}
 
 	@Override
@@ -344,23 +271,11 @@ public final class BuildTask extends Task {
 	}
 
 	@Override
-	public boolean requiresFoot() {
-		return true;
-	}
-
-	@Override
-	public StuckPolicy.Category stuckCategory() {
-		return StuckPolicy.Category.WORK;
-	}
-
-	@Override
 	protected void start(Minecraft mc) {
 		level = mc.level;
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
-		if (Creative.isCreative(mc) && throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
-			Creative.takeIntoHotbar(mc, scaffoldItem(agent.nav.scaffoldItems()), SCAFFOLD_COUNT);
-		}
+		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, agent.nav.scaffoldItems());
 		String dim = level.dimension().identifier().toString();
 		for (BlockPos old : agent.takeBuildScaffolds(dim)) {
 			if (!targets.containsKey(old) && !doors.covers(old)) scaffold.add(old);
@@ -368,8 +283,7 @@ public final class BuildTask extends Task {
 		stageMaterials(mc, true);
 	}
 
-	@Override
-	public void onSelfPlaced(BlockPos pos, BlockState state) {
+	private void onSelfPlaced(BlockPos pos) {
 		if (!removal.active() && !targets.containsKey(pos) && !doors.covers(pos)
 			&& (!occupiedDoorways.contains(pos) || reserved.contains(pos))) {
 			scaffold.add(pos);
@@ -409,7 +323,7 @@ public final class BuildTask extends Task {
 			BlockPos p = entry.getKey();
 			BlockState seen = entry.getValue();
 			BlockState st = level.getBlockState(p);
-			if (st.isAir() || st.canBeReplaced() && !clearablePlant(agent, level, p, st)) {
+			if (st.isAir() || st.canBeReplaced() && !agent.guard.clearablePlant(level, p, st)) {
 				// 挖掉了(或自己消失)
 				if (st.isAir() && p.equals(clearSent)) cleared(p, seen);
 				dropClear(null);
@@ -448,7 +362,7 @@ public final class BuildTask extends Task {
 		if (demolish.contains(p)) demolished++;
 		else {
 			dug++;
-			if (!clearablePlant(agent, level, p, seen)) dugSolid = true;
+			if (!agent.guard.clearablePlant(level, p, seen)) dugSolid = true;
 		}
 		clearSent = null;
 		markProgress();
@@ -553,8 +467,7 @@ public final class BuildTask extends Task {
 	 * 拆鷹架期間不准導航挖或放(創造模式同時放寬墜落高度以便從高處走下來)；
 	 * {@link BlueprintPlacer} 先走現成站位時禁止亂放方塊，確定需要搭柱時才准放。
 	 */
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		if (removal.active()) {
 			PathRules rules = PathRules.FREE.walkOnly();
 			return Creative.isCreative(Minecraft.getInstance()) ? rules.fallUpTo(Creative.SAFE_FALL) : rules;

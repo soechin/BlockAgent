@@ -1,5 +1,6 @@
 package blockagent.game.tasks.build;
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -32,15 +33,15 @@ public final class BreakTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().breaksAnything();
+	}
+
+	@Override
 	public String describe() {
 		var level = Minecraft.getInstance().level;
 		BlockState st = level == null ? null : level.getBlockState(pos);
 		return st == null || st.isAir() ? "挖方塊" : "挖 " + name(st.getBlock());
-	}
-
-	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return true;
 	}
 
 	@Override

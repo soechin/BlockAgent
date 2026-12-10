@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.step.WalkTo;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
@@ -125,6 +126,11 @@ public final class PlantTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot();
+	}
+
+	@Override
 	public String describe() {
 		return "種 " + name(item);
 	}
@@ -137,11 +143,6 @@ public final class PlantTask extends Task {
 	@Override
 	public String progress() {
 		return Kv.of().put("item", Inv.id(item)).put("planted", planted + "/" + cells.size()).toString();
-	}
-
-	@Override
-	public boolean requiresFoot() {
-		return true;
 	}
 
 	@Override

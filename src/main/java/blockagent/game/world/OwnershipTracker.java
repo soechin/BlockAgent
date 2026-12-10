@@ -91,7 +91,7 @@ public final class OwnershipTracker {
 		lastAttempt = new Attempt(pos.immutable(), expected.getBlock(), now());
 		BlockPos second = RuleGuard.companionCell(expected, pos);
 		if (second != null) expect(dim, second, expected, pathScaffold);
-		agent.tasks.onSelfPlaced(pos.immutable(), expected);
+		agent.tasks.events().selfPlaced(pos.immutable(), expected);
 	}
 
 	private void expect(String dim, BlockPos pos, BlockState expected, boolean pathScaffold) {
@@ -208,7 +208,7 @@ public final class OwnershipTracker {
 		finishPending(pos, "overwritten");
 		selfCaused.put(new Key(dim, p), now());
 		agent.ledger.onSelfBroke(dim, p);
-		agent.tasks.onSelfBroke(pos, before);
+		agent.tasks.events().selfBroke(pos, before);
 	}
 
 	/** 自己標記為擁有(例如自己把天然泥土鋤成耕地)。 */
@@ -223,7 +223,7 @@ public final class OwnershipTracker {
 
 	public void onEntityLoad(Entity e) {
 		if (e instanceof ItemEntity item) {
-			agent.tasks.onItemSpawn(item);
+			agent.tasks.events().itemSpawned(item);
 			agent.reflexes.onItemSpawn(item);
 		}
 	}
@@ -234,7 +234,7 @@ public final class OwnershipTracker {
 		if (mc.player == null || mc.level == null || playerId != mc.player.getId()) return;
 		if (!(mc.level.getEntity(itemEntityId) instanceof ItemEntity ie) || ie.getItem().isEmpty()) return; // 經驗球等
 		int n = Math.max(1, amount);
-		agent.tasks.onItemPickedUp(ie, n);
+		agent.tasks.events().itemPickedUp(ie, n);
 		agent.reflexes.onItemPickedUp(ie, n);
 	}
 

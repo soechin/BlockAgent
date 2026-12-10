@@ -1,10 +1,9 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.world.WorldEvents;
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
-import blockagent.core.nav.PathRules;
-import net.minecraft.world.item.ItemStack;
-import java.util.function.Predicate;
 import blockagent.game.Agent;
 import blockagent.game.act.MenuOps;
 import blockagent.core.result.ErrorCode;
@@ -12,13 +11,7 @@ import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.StepHost;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 背景任務(docs/SPEC.md S4.3)。所有方法都在 client thread 執行。
@@ -59,6 +52,9 @@ public abstract class Task implements StepHost {
 	private Step steps;
 	/** 步驟都做完了，下一個 tick 回報結果。 */
 	private boolean flowFinished;
+
+	protected final WorldEvents events = new WorldEvents();
+	private volatile TaskPolicy policy;
 
 	protected Task(Agent agent, String name) {
 		this.agent = agent;
@@ -118,7 +114,7 @@ public abstract class Task implements StepHost {
 	/**
 	 * 用步驟寫成的任務在這裡描述整個流程，只在第一次 tick 時建立一次。
 	 * 反射接手時所有步驟被放棄，恢復後從第一步重新走：做到哪裡記在任務的欄位上，步驟每次照當下的狀態決定要做什麼。
-	 * 這種任務不覆寫 {@link #tick}、{@link #onStop}、{@link #onResume} 與 {@link #moves}。
+	 * 這種任務不覆寫 {@link #tick}、{@link #onStop} 與 {@link #onResume}。
 	 */
 	protected Step flow(Minecraft mc) {
 		throw new IllegalStateException(name + " defines neither tick nor flow");
@@ -193,27 +189,34 @@ public abstract class Task implements StepHost {
 		return agent.nav.busy();
 	}
 
-	/** 有移動的任務才需要脫困反射(S9.1 unstuck)。 */
-	public boolean moves() {
-		return steps != null && steps.moving();
-	}
-
-	/** 此任務的卡住門檻類別(預設走路 10 秒；施工與挖掘類覆寫為 {@link blockagent.core.StuckPolicy.Category#WORK})。 */
-	public blockagent.core.StuckPolicy.Category stuckCategory() {
-		return blockagent.core.StuckPolicy.Category.WALK;
-	}
-
-	/** 任務本身就是要換維度(進傳送門)：尋路可以穿過傳送門，換維度後也不會被結束。 */
-	public boolean crossesDimensions() {
-		return false;
+	/**
+	 * 這一 tick 任務在控制移動(脫困反射只管會移動的任務)。用步驟寫的任務看現在那一步；
+	 * 還沒建立步驟、或不是用步驟寫的任務，看它是不是宣告全程用腳走。
+	 */
+	public final boolean moves() {
+		return steps != null ? steps.moving() : policy().onFoot();
 	}
 
 	/**
-	 * 任務全程需要用腳走動、不能坐在載具上開始(預設跟 {@link #moves()} 相同；
-	 * {@code ClearAreaTask} 在建構當下 {@code walking == false}，需獨立宣告，P3-M13)。
+	 * 任務的政策宣告(見 {@link TaskPolicy})：只在第一次被問到時組一次。
+	 * 子類別接在 {@code super.declare()} 後面補自己的項目；會隨進度改變的項目宣告成判斷式。
 	 */
-	public boolean requiresFoot() {
-		return moves();
+	protected TaskPolicy.Builder declare() {
+		return TaskPolicy.declare();
+	}
+
+	public final TaskPolicy policy() {
+		TaskPolicy declared = policy;
+		if (declared == null) {
+			declared = declare().build();
+			policy = declared;
+		}
+		return declared;
+	}
+
+	/** 世界事件；任務在建構時訂閱自己要聽的。 */
+	public final WorldEvents events() {
+		return events;
 	}
 
 	/** 被反射暫停後恢復時，將任務內部以 {@code agent.tick()} 記住的倒數時間戳一併平移(P3-M13)。 */
@@ -222,126 +225,6 @@ public abstract class Task implements StepHost {
 
 	/** 超過預設 {@link #timeoutTicks} 前的最後收尾機會(例如拆除殘留鷹架)；回傳 true 代表任務已自行延長並進入收尾階段。 */
 	protected boolean beforeTimeout(Minecraft mc) {
-		return false;
-	}
-
-	/** 任務走路時對導航的要求(每次套用導航設定時讀一次)，例如清空區域時不准挖和放。預設不設限。 */
-	public PathRules pathRules() {
-		return PathRules.FREE;
-	}
-
-	public void onSelfBroke(BlockPos pos, BlockState before) {
-	}
-
-	/** 自己放下一格方塊(客戶端預測成功，不管是任務、Baritone 還是反射放的)。 */
-	public void onSelfPlaced(BlockPos pos, BlockState state) {
-	}
-
-	/** 伺服器確認或預測結算一格方塊狀態時呼叫(client thread)。 */
-	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
-	}
-
-	/** 附近有新掉落物實體載入時呼叫(client thread)。 */
-	public void onItemSpawn(ItemEntity item) {
-	}
-
-	/** 伺服器通知自己撿起掉落物時呼叫(client thread，實體尚未移除)。 */
-	public void onItemPickedUp(ItemEntity item, int amount) {
-	}
-
-	/** 收到伺服器的動物發情愛心事件時呼叫(client thread)。 */
-	public void onLoveHearts(Entity entity) {
-	}
-
-	public void onSystemMessage(String text) {
-	}
-
-	/** 撤退或保命反射結束、任務即將恢復前呼叫(client thread)。 */
-	public void onEscapeReflexEnded() {
-	}
-
-	/**
-	 * 此任務是否因施工或保留門框而禁止破壞該格；回傳禁止原因字串，不保護時回傳 {@code null}。
-	 * Baritone 尋路執行緒與 client thread 都會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
-	 */
-	public String protectedBlockReason(int x, int y, int z) {
-		return null;
-	}
-
-	/**
-	 * 尋路是否允許順手清除此任務正準備清掉的格子。
-	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
-	 */
-	public boolean isClearingBlock(int x, int y, int z) {
-		return false;
-	}
-
-	/**
-	 * 尋路是否允許順手開採此類方塊(例如本次 {@code mine} 的目標方塊)。
-	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
-	 */
-	public boolean isPathBreakTarget(BlockState state) {
-		return false;
-	}
-
-	/** 此任務本來就會主動破壞該類方塊(用於區分正常作業與意外的尋路拆屋 {@code path_break} 記錄，client thread)。 */
-	public boolean expectsBlockBreak(BlockState before) {
-		return false;
-	}
-
-	/** 此任務是否核准目前這次方塊破壞(client thread)；回傳 {@code false} 時靜默拒絕。 */
-	public boolean authorizesBreak(BlockPos pos) {
-		return true;
-	}
-
-	/** 此任務執行期間是否禁止任何方塊放置(client thread)；回傳 {@code true} 時靜默拒絕。 */
-	public boolean forbidsPlacement() {
-		return false;
-	}
-
-	/** 此任務是否允許在指定位置放置指定物品(client thread)。 */
-	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
-		return true;
-	}
-
-	/**
-	 * Baritone 尋路是否禁止把該格拿來墊腳(例如門口、藍圖預留空位或計畫放置格)。
-	 * Baritone 尋路執行緒會呼叫，覆寫者須只讀執行緒安全的狀態(DEV_RULES §3)。
-	 */
-	public boolean forbidsScaffold(int x, int y, int z) {
-		return false;
-	}
-
-	/** 該格是否為本任務正式建造計畫的一部分(用於區分正式建築與尋路墊腳，client thread)。 */
-	public boolean isPlannedCell(BlockPos pos) {
-		return false;
-	}
-
-	/**
-	 * 這個任務要留在快捷列的物品(指定的工具、正要蓋的建材)：別人換東西上快捷列時最後才擠掉它們，
-	 * 被反射暫停期間也算數。沒有要留的回傳 {@code null}。只在 client thread 呼叫。
-	 */
-	public Predicate<ItemStack> hotbarKeep() {
-		return null;
-	}
-
-	/** 自衛反射挑選威脅時是否應忽略此實體(例如正在主動狩獵的目標或剛穿金甲冷靜中的豬布林，client thread)。 */
-	public boolean ignoresDefenseThreat(Entity entity, Entity recentAttacker) {
-		return false;
-	}
-
-	/** 任務本身是否會依停手線自行停手進食(避免進食反射在低血時搶接，client thread)。 */
-	public boolean managesLowHpEating() {
-		return false;
-	}
-
-	/** 任務是否正在主動處理終界龍龍身閃避(client thread)。 */
-	public boolean handlesDragonBody() {
-		return false;
-	}
-
-	/** 任務是否正在等待並使用告示牌編輯畫面(client thread)。 */
-	public boolean expectsSignEditor() {
 		return false;
 	}
 

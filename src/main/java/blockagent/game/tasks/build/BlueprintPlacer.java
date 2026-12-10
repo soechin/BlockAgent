@@ -512,13 +512,8 @@ final class BlueprintPlacer {
 	}
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
-		if (Creative.isCreative(mc)) {
-			if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
-				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(agent.nav.scaffoldItems()), BuildTask.SCAFFOLD_COUNT);
-			}
-			return BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null;
-		}
-		if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null) return true;
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, agent.nav.scaffoldItems());
+		if (Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems()) != null) return true;
 		// 先宣告要墊腳(導航的要求跟著准許放方塊)再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -186,7 +187,7 @@ public final class CommandBuildTask extends Task {
 
 	private BlockState placeableState(BlockPos pos) {
 		BlockState expected = remaining.get(pos);
-		if (expected == null || !BuildCommands.validTarget(level, pos)) return null;
+		if (expected == null || !AreaInspection.validTarget(level, pos)) return null;
 		BlockState current = level.getBlockState(pos);
 		if (blueprint && !level.isUnobstructed(targets.get(pos).state(), pos, CollisionContext.empty())) return null;
 		// 前一批可能已讓相連的花草消失。空氣仍可填，其他新出現的方塊要保留。

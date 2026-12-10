@@ -1,5 +1,6 @@
 package blockagent.game.tasks.entity;
 
+import blockagent.core.entity.Loot;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Agent;
@@ -14,7 +15,6 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.EntityTask;
-import blockagent.game.tasks.combat.HuntTask;
 import blockagent.game.world.WaterFloat;
 import java.util.HashSet;
 import java.util.List;
@@ -37,7 +37,7 @@ public final class UseEntityTask extends EntityTask {
 	private Map<String, Integer> before;
 	/** 已經對目標用過了(被打斷後回來不再用第二次，只接著撿)。 */
 	private boolean used;
-	/** 互動後 {@link HuntTask#DROP_SPAWN_TICKS} 內在目標旁邊生成的物品算這一下掉的；這段時間內是 true。 */
+	/** 互動後 {@link Loot#SPAWN_TICKS} 內在目標旁邊生成的物品算這一下掉的；這段時間內是 true。 */
 	private boolean dropsExpected;
 	/** 互動後在目標旁邊新生成、還沒撿到的物品(OwnershipTracker 通知)。 */
 	private final Set<Integer> drops = new HashSet<>();
@@ -45,6 +45,8 @@ public final class UseEntityTask extends EntityTask {
 
 	public UseEntityTask(Agent agent, Entity target, Item item) {
 		super(agent, "use_on_entity", target);
+		events.whenItemSpawned(this::onItemSpawn);
+		events.whenItemPickedUp((drop, _) -> onItemPickedUp(drop));
 		this.item = item;
 	}
 
@@ -96,13 +98,11 @@ public final class UseEntityTask extends EntityTask {
 		return change.isEmpty() ? "" : "inv_change=" + change;
 	}
 
-	@Override
-	public void onItemSpawn(ItemEntity item) {
-		if (dropsExpected && item.distanceToSqr(target) <= HuntTask.DROP_RADIUS_SQUARED) drops.add(item.getId());
+	private void onItemSpawn(ItemEntity item) {
+		if (dropsExpected && item.distanceToSqr(target) <= Loot.RADIUS_SQUARED) drops.add(item.getId());
 	}
 
-	@Override
-	public void onItemPickedUp(ItemEntity item, int amount) {
+	private void onItemPickedUp(ItemEntity item) {
 		if (drops.remove(item.getId())) {
 			picked++;
 			markProgress();
@@ -111,7 +111,7 @@ public final class UseEntityTask extends EntityTask {
 
 	/** 撿起互動後掉在目標旁邊的新物品(剪下的羊毛等)；一直撿不到就失敗並附位置。 */
 	private Step collect() {
-		Step window = Steps.seq(Wait.until(_ -> true).atLeast(HuntTask.DROP_SPAWN_TICKS), Steps.run(_ -> dropsExpected = false));
+		Step window = Steps.seq(Wait.until(_ -> true).atLeast(Loot.SPAWN_TICKS), Steps.run(_ -> dropsExpected = false));
 		Step pick = Steps.progressing(COLLECT_TICKS, _ -> picked, 0, Steps.loop(this::nextDrop), this::leftBehind);
 		return Steps.seq(Steps.run(_ -> dropsExpected = true), Steps.during(pick, window));
 	}

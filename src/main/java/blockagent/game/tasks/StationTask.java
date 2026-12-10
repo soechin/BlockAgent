@@ -64,6 +64,7 @@ public final class StationTask extends Task {
 
 	public StationTask(Agent agent, Mode mode, BlockPos pos, List<ChestEntry> entries, Predicate<ItemStack> pullOffhandKeep) {
 		super(agent, mode == Mode.SLEEP ? "sleep" : "chest");
+		events.whenSystemMessage(this::onSystemMessage);
 		this.mode = mode;
 		this.pos = pos.immutable();
 		this.entries = entries == null ? List.of() : List.copyOf(entries);
@@ -115,8 +116,7 @@ public final class StationTask extends Task {
 		return mode == Mode.SLEEP ? "asleep=true" : contents;
 	}
 
-	@Override
-	public void onSystemMessage(String text) {
+	private void onSystemMessage(String text) {
 		if (awaitingSleep) failMessage = text;
 	}
 

@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Hands;
@@ -155,7 +156,7 @@ final class ActionTools {
 				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
 				return act(a, mc -> {
 					boolean direct = BuildCommands.available(mc);
-					if (!BuildCommands.validTarget(mc.level, p)) return invalidBlockTarget(p);
+					if (!AreaInspection.validTarget(mc.level, p)) return invalidBlockTarget(p);
 					RuleGuard.Verdict v = a.guard.canBreak(mc.level, p);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint());
 					BlockState before = mc.level.getBlockState(p);
@@ -440,7 +441,7 @@ final class ActionTools {
 		boolean direct = bi.getClass() == BlockItem.class
 			&& RuleGuard.companionCell(bi.getBlock().defaultBlockState(), BlockPos.ZERO) == null
 			&& BuildCommands.available(mc);
-		if (!BuildCommands.validTarget(mc.level, p)) return CompletableFuture.completedFuture(invalidBlockTarget(p));
+		if (!AreaInspection.validTarget(mc.level, p)) return CompletableFuture.completedFuture(invalidBlockTarget(p));
 		BlockState cur = mc.level.getBlockState(p);
 		direct &= BuildCommands.directAllowed(mc, cur, bi);
 		if (!direct && !Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
@@ -534,7 +535,7 @@ final class ActionTools {
 			return noFacing(at, def);
 		}
 		if (half != null && !Facing.hasHalf(def)) return noHalf(at, def);
-		if (!BuildCommands.validTarget(mc.level, p)) return invalidBlockTarget(p);
+		if (!AreaInspection.validTarget(mc.level, p)) return invalidBlockTarget(p);
 		BlockState cur = mc.level.getBlockState(p);
 		RuleGuard.Verdict v = a.guard.canPlaceInto(mc.level, p);
 		if (!v.allowed()) return ToolResult.error(v.code(), at, v.reason(), v.hint());

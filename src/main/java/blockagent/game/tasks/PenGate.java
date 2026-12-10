@@ -1,8 +1,6 @@
-package blockagent.game.tasks.entity;
+package blockagent.game.tasks;
 
 
-import blockagent.game.scan.Reach;
-import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -51,10 +49,5 @@ public final class PenGate {
 	/** 身體還碰到門那一格：在這裡關門會把自己卡在門裡，Baritone 也不會開自己腳下的門。 */
 	public static boolean standingIn(LocalPlayer p, BlockPos g) {
 		return p.getBoundingBox().intersects(new AABB(g));
-	}
-
-	/** 對著門按右鍵(開或關；規矩由 MultiPlayerGameModeMixin 檢查)。 */
-	public static void click(Minecraft mc, BlockPos g) {
-		Moves.useOn(mc, g, Reach.faceToward(mc.player, g));
 	}
 }

@@ -1,6 +1,8 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.entity.Loot;
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.Goal;
 import blockagent.game.act.Body;
@@ -14,7 +16,6 @@ import blockagent.game.combat.Combat;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
@@ -25,11 +26,7 @@ import java.util.Map;
 
 public final class HuntTask extends Task {
 	private static final int REPATH_INTERVAL = 5;
-	/** 打倒(或剪下)後多久內在旁邊生成的物品算這一下的掉落物(1 秒；經驗值，涵蓋伺服器同步延遲)。 */
-	public static final int DROP_SPAWN_TICKS = 20;
 	private static final int PICKUP_TIMEOUT_TICKS = 160;
-	/** 離目標多遠內生成的物品算牠的掉落物(格的平方；經驗值，原版掉落物生成時帶的初速飛不出這個範圍)。 */
-	public static final double DROP_RADIUS_SQUARED = 2.5 * 2.5;
 
 	private final LivingEntity target;
 	private final String targetName;
@@ -49,19 +46,16 @@ public final class HuntTask extends Task {
 
 	public HuntTask(Agent agent, LivingEntity target) {
 		super(agent, "hunt");
+		events.whenItemSpawned(this::onItemSpawn);
+		events.whenItemPickedUp(this::onItemPickedUp);
 		this.target = target;
 		this.targetName = target.getName().getString();
 	}
 
-	/** 正在狩獵的目標(給自衛反射排除，避免把 AI 主動要打的目標搶去脫身)。 */
+	/** 自己依停手線進食；正在狩獵的目標不交給自衛反射(免得把 AI 主動要打的目標搶去脫身)。 */
 	@Override
-	public boolean ignoresDefenseThreat(Entity entity, Entity recentAttacker) {
-		return entity == target;
-	}
-
-	@Override
-	public boolean managesLowHpEating() {
-		return true;
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().eatsByItself().ignoresThreat((entity, _) -> entity == target);
 	}
 
 	@Override
@@ -76,11 +70,6 @@ public final class HuntTask extends Task {
 	}
 
 	@Override
-	public boolean moves() {
-		return true;
-	}
-
-	@Override
 	protected void tick(Minecraft mc) {
 		if (deathTick >= 0) {
 			collect(mc);
@@ -88,8 +77,8 @@ public final class HuntTask extends Task {
 		}
 		if (target.isDeadOrDying() && attacked) {
 			deathTick = agent.tick();
-			drops.values().removeIf(drop -> deathTick - drop.spawnTick() > DROP_SPAWN_TICKS
-				|| drop.spawnPosition().distanceToSqr(target.position()) > DROP_RADIUS_SQUARED);
+			drops.values().removeIf(drop -> deathTick - drop.spawnTick() > Loot.SPAWN_TICKS
+				|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED);
 			dropsSeen = !drops.isEmpty();
 			markProgress();
 			if (combat != null) combat.release(mc);
@@ -140,22 +129,20 @@ public final class HuntTask extends Task {
 	}
 
 	/** 保留交戰後在目標身旁新出現的物品。拾取時仍以守衛的判定為準。 */
-	@Override
-	public void onItemSpawn(ItemEntity item) {
-		if (!attacked || (deathTick >= 0 && agent.tick() - deathTick > DROP_SPAWN_TICKS)) return;
-		if (item.distanceToSqr(target) <= DROP_RADIUS_SQUARED) {
-			drops.values().removeIf(drop -> deathTick < 0 && agent.tick() - drop.spawnTick() > DROP_SPAWN_TICKS);
+	private void onItemSpawn(ItemEntity item) {
+		if (!attacked || (deathTick >= 0 && agent.tick() - deathTick > Loot.SPAWN_TICKS)) return;
+		if (item.distanceToSqr(target) <= Loot.RADIUS_SQUARED) {
+			drops.values().removeIf(drop -> deathTick < 0 && agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS);
 			drops.put(item.getId(), new Drop(agent.tick(), item.position()));
 			if (deathTick >= 0) dropsSeen = true;
 		}
 	}
 
-	@Override
-	public void onItemPickedUp(ItemEntity item, int amount) {
+	private void onItemPickedUp(ItemEntity item, int amount) {
 		Drop drop = drops.get(item.getId());
 		if (drop == null || !target.isDeadOrDying()) return;
-		if (deathTick < 0 && (agent.tick() - drop.spawnTick() > DROP_SPAWN_TICKS
-			|| drop.spawnPosition().distanceToSqr(target.position()) > DROP_RADIUS_SQUARED)) return;
+		if (deathTick < 0 && (agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS
+			|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED)) return;
 		pickedUp.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);
 		markProgress();
 	}
@@ -175,7 +162,7 @@ public final class HuntTask extends Task {
 		long sinceDeath = agent.tick() - deathTick;
 		if (closest == null) {
 			stopMoving();
-			if (sinceDeath < DROP_SPAWN_TICKS) {
+			if (sinceDeath < Loot.SPAWN_TICKS) {
 				if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
 				return;
 			}

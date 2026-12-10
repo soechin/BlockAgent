@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -10,7 +11,7 @@ import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
-import blockagent.game.tasks.ShoreExit;
+import blockagent.game.step.ShoreExit;
 import blockagent.game.tasks.Task;
 import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
@@ -110,6 +111,8 @@ public final class GotoTask extends Task {
 
 	public GotoTask(Agent agent, String name, Goal goal, String where, int targetX, Integer targetY, int targetZ) {
 		super(agent, name);
+		// 脫身後的第一段路會短暫檢查追兵移動，原本的目的地及任務逾時照舊
+		events.whenEscapeEnded(() -> escapeArmed = true);
 		this.goal = goal;
 		this.where = where;
 		this.targetX = targetX;
@@ -123,11 +126,6 @@ public final class GotoTask extends Task {
 		int up = ty - py;
 		double dx = (double) px - tx, dz = (double) pz - tz;
 		return up >= Nav.TALL_CLIMB_BLOCKS && dx * dx + dz * dz <= (double) up * up;
-	}
-
-	@Override
-	public PathRules pathRules() {
-		return PathRules.FREE.cheapScaffold(cheapScaffold);
 	}
 
 	private boolean retryTallClimb(Minecraft mc) {
@@ -144,6 +142,11 @@ public final class GotoTask extends Task {
 		double dz = (double) pz - tz;
 		double dy = ty == null ? 0.0 : (double) py - ty;
 		return (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+	}
+
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().path(() -> PathRules.FREE.cheapScaffold(cheapScaffold));
 	}
 
 	@Override
@@ -260,12 +263,6 @@ public final class GotoTask extends Task {
 		if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
 		if (retryTallClimb(mc)) return null;
 		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)"));
-	}
-
-	/** 脫身後的第一段路會短暫檢查追兵移動，原本的目的地及任務逾時照舊。 */
-	@Override
-	public void onEscapeReflexEnded() {
-		escapeArmed = true;
 	}
 
 	/** 路線前方新出現會燒到的格子(岩漿流過來、火燒過來)就重算；每 {@link #BURN_REPLAN_INTERVAL} 看一次。 */

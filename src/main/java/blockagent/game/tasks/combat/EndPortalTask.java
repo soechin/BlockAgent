@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.Inv;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.UseBlock;
@@ -69,6 +70,11 @@ public final class EndPortalTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().crossesDimensions(entering);
+	}
+
+	@Override
 	public String describe() {
 		return entering ? "走進終界傳送門" : "嵌終界之眼";
 	}
@@ -76,16 +82,6 @@ public final class EndPortalTask extends Task {
 	@Override
 	public String progress() {
 		return "state=" + state + " portal=" + Fmt.pos(center) + (entering ? "" : " eyes=" + eyes() + "/" + EndPortalPlanner.FRAMES);
-	}
-
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
-	@Override
-	public boolean crossesDimensions() {
-		return entering;
 	}
 
 	@Override

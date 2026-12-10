@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.StuckPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.nav.Goal;
@@ -25,7 +26,6 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import java.util.ArrayDeque;
@@ -160,6 +160,8 @@ public final class MineTask extends Task {
 	public MineTask(Agent agent, List<Block> blocks, String label, int count, int radius, boolean search,
 					ItemMatcher toolMatcher) {
 		super(agent, "mine");
+		events.whenSelfBroke(this::onSelfBroke);
+		events.whenSelfPlaced(this::onSelfPlaced);
 		this.blocks = blocks;
 		this.blockSet = Set.copyOf(blocks);
 		this.label = label;
@@ -173,8 +175,7 @@ public final class MineTask extends Task {
 	}
 
 	/** 本次採礦指定的工具留在快捷列(S4.2i)。 */
-	@Override
-	public Predicate<ItemStack> hotbarKeep() {
+	private Predicate<ItemStack> hotbarKeep() {
 		return toolMatcher.isAny() ? null : s -> toolMatcher.matches(Inv.infoOf(s));
 	}
 
@@ -183,14 +184,10 @@ public final class MineTask extends Task {
 		return blockSet.contains(state.getBlock());
 	}
 
+	/** 這次要挖的方塊尋路可以順手開採；指定的工具留在快捷列。 */
 	@Override
-	public boolean isPathBreakTarget(BlockState state) {
-		return isMineTarget(state);
-	}
-
-	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return isMineTarget(before);
+	protected TaskPolicy.Builder declare() {
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).pathBreaks(this::isMineTarget).breaks(this::isMineTarget).hotbarKeep(this::hotbarKeep);
 	}
 
 	@Override
@@ -213,18 +210,7 @@ public final class MineTask extends Task {
 		return "block=" + label + " mined=" + mined + "/" + count;
 	}
 
-	@Override
-	public boolean requiresFoot() {
-		return true;
-	}
-
-	@Override
-	public StuckPolicy.Category stuckCategory() {
-		return StuckPolicy.Category.WORK;
-	}
-
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		PathRules finishing = finish.pathRules();
 		if (finishing != null) return finishing;
 		return PathRules.FREE.places(exploring || usingScaffold || !treeTarget);
@@ -235,8 +221,7 @@ public final class MineTask extends Task {
 		origin = mc.player.blockPosition().immutable();
 	}
 
-	@Override
-	public void onSelfBroke(BlockPos pos, BlockState before) {
+	private void onSelfBroke(BlockPos pos, BlockState before) {
 		if (!blockSet.contains(before.getBlock())) return;
 		BlockPos imm = pos.immutable();
 		mined++;
@@ -250,8 +235,7 @@ public final class MineTask extends Task {
 		markProgress();
 	}
 
-	@Override
-	public void onSelfPlaced(BlockPos pos, BlockState state) {
+	private void onSelfPlaced(BlockPos pos, BlockState state) {
 		if (!finish.cleaning() && !blockSet.contains(state.getBlock())) {
 			scaffold.add(pos.immutable());
 		}
@@ -658,13 +642,8 @@ public final class MineTask extends Task {
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		usingScaffold = true;
-		if (Creative.isCreative(mc)) {
-			if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) == null) {
-				Creative.takeIntoHotbar(mc, BuildTask.scaffoldItem(agent.nav.scaffoldItems()), BuildTask.SCAFFOLD_COUNT);
-			}
-			return BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null;
-		}
-		if (BuildTask.throwawayInHotbar(mc.player, agent.nav.scaffoldItems()) != null) return true;
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, agent.nav.scaffoldItems());
+		if (Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems()) != null) return true;
 		boolean staged = agent.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;

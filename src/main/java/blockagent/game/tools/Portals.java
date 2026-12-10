@@ -1,6 +1,8 @@
-package blockagent.game.world;
+package blockagent.game.tools;
 
 
+import blockagent.game.world.Creative;
+import blockagent.game.scan.PortalScan;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -27,7 +29,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -127,7 +128,7 @@ public final class Portals {
 				: new BuildTask(a, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
-		String scaffolds = frame instanceof BuildTask ? BuildTask.scaffoldPlan(mc, a.nav.scaffoldItems()) : null;
+		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, a.nav.scaffoldItems()) : null;
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));
@@ -162,7 +163,7 @@ public final class Portals {
 			portal = nether == null ? end : end == null || nether.distSqr(me) <= end.distSqr(me) ? nether : end;
 		}
 		if (portal != null && mc.level.getBlockState(portal).is(Blocks.END_PORTAL)) {
-			BlockPos center = endPortalCenter(mc.level, portal);
+			BlockPos center = PortalScan.endPortalCenter(mc.level, portal);
 			return a.tasks.start(EndPortalTask.enter(a, center), replace, Kv.of().put("portal", Fmt.pos(center)).put("kind", "end").toString());
 		}
 		if (portal == null || !mc.level.getBlockState(portal).is(Blocks.NETHER_PORTAL)) {
@@ -177,7 +178,7 @@ public final class Portals {
 	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來(S4.2k)。 */
 	public static ToolResult fill(Agent a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
-		List<EndPortalPlanner.Frame> frames = target != null ? frames(mc.level, target, 4) : frames(mc.level, p.blockPosition(), SEARCH_RADIUS);
+		List<EndPortalPlanner.Frame> frames = target != null ? PortalScan.frames(mc.level, target, 4) : PortalScan.frames(mc.level, p.blockPosition(), SEARCH_RADIUS);
 		EndPortalPlanner.Ring ring = EndPortalPlanner.find(frames);
 		if (ring == null) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("radius", SEARCH_RADIUS).put("target", target == null ? null : Fmt.pos(target)),
@@ -201,46 +202,6 @@ public final class Portals {
 				"not enough ender eyes for the empty frames", "craft ender_eye (ender_pearl + blaze_powder)");
 		}
 		return a.tasks.start(EndPortalTask.fill(a, center), replace, at.put("to_fill", need).toString());
-	}
-
-	/** use_item 嵌一顆後附上的門框狀態：eyes=N/12(剛嵌的算進去；伺服器確認前客戶端還沒變)。 */
-	public static String frameStatus(Level level, BlockPos frame, boolean justInserted) {
-		EndPortalPlanner.Ring ring = EndPortalPlanner.find(frames(level, frame, 4));
-		if (ring == null || !ring.complete()) return "";
-		int eyes = ring.eyes() + (justInserted && !level.getBlockState(frame).getValue(EndPortalFrameBlock.HAS_EYE) ? 1 : 0);
-		Kv kv = Kv.of().put("eyes", Math.min(eyes, EndPortalPlanner.FRAMES) + "/" + EndPortalPlanner.FRAMES);
-		if (justInserted && eyes >= EndPortalPlanner.FRAMES) kv.quoted("hint", "all frames filled; the portal lights now (portal action=enter)");
-		return kv.toString();
-	}
-
-	/** center 周圍 r 格內(同高 ±1)的終界門框。 */
-	public static List<EndPortalPlanner.Frame> frames(Level level, BlockPos center, int r) {
-		List<EndPortalPlanner.Frame> out = new ArrayList<>();
-		for (BlockPos q : BlockPos.betweenClosed(center.offset(-r, -r, -r), center.offset(r, r, r))) {
-			BlockState st = level.getBlockState(q);
-			if (!st.is(Blocks.END_PORTAL_FRAME)) continue;
-			Direction f = st.getValue(EndPortalFrameBlock.FACING);
-			out.add(new EndPortalPlanner.Frame(q.getX(), q.getY(), q.getZ(), f.getStepX(), f.getStepZ(), st.getValue(EndPortalFrameBlock.HAS_EYE)));
-		}
-		return out;
-	}
-
-	/**
-	 * 終界門 3×3 的中間那格：附近 2 格內門格的平均位置。
-	 * 若平均位置不是 {@code END_PORTAL}(例如終界主島出口噴泉正中央是基岩柱)，改回傳原本實際的門格 {@code any}。
-	 */
-	public static BlockPos endPortalCenter(Level level, BlockPos any) {
-		long sx = 0, sz = 0;
-		int n = 0;
-		for (BlockPos q : BlockPos.betweenClosed(any.offset(-2, 0, -2), any.offset(2, 0, 2))) {
-			if (!level.getBlockState(q).is(Blocks.END_PORTAL)) continue;
-			sx += q.getX();
-			sz += q.getZ();
-			n++;
-		}
-		if (n == 0) return any;
-		BlockPos avg = new BlockPos(Math.round((float) sx / n), any.getY(), Math.round((float) sz / n));
-		return level.getBlockState(avg).is(Blocks.END_PORTAL) ? avg : any;
 	}
 
 	/** 每格框塊朝門裡的那一面：底框朝上、頂框朝下、側框朝內。底框排前面(站在地上最好點)。 */

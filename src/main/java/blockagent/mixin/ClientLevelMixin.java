@@ -47,6 +47,6 @@ public abstract class ClientLevelMixin {
 		if (a == null) return;
 		ClientLevel level = (ClientLevel) (Object) this;
 		a.tracker.onServerBlockState(level, pos.immutable(), state);
-		a.tasks.onServerBlockState(level, pos, state);
+		a.tasks.events().serverBlock(level, pos, state);
 	}
 }

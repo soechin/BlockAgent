@@ -1,10 +1,10 @@
-package blockagent.game.tasks;
+package blockagent.game.step;
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.game.act.Body;
 import blockagent.game.nav.Nav;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.HazardScan;
-import blockagent.game.build.BuildCommands;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -28,7 +28,7 @@ public final class ShoreExit {
 	public static final String NO_ROUTE_HINT = "use dig_tunnel(mode=stairs_up) from solid footing with a suitable tool, "
 		+ "or use place_block to make a foothold if you have blocks and a reachable support face";
 
-	public enum Step {WALKING, ARRIVED, FAILED}
+	public enum Walk {WALKING, ARRIVED, FAILED}
 
 	private record Node(BlockPos pos, Node previous, int steps) {
 	}
@@ -91,16 +91,16 @@ public final class ShoreExit {
 	}
 
 	/** 推進一步淺水上岸；抵達乾地回 ARRIVED，逾時或無路回 FAILED。 */
-	public Step tick(Minecraft mc, long nowTick, boolean userLooking, Runnable onStepProgress) {
+	public Walk tick(Minecraft mc, long nowTick, boolean userLooking, Runnable onStepProgress) {
 		var player = mc.player;
 		if (player == null || mc.level != level || player.isEyeInFluid(FluidTags.WATER) || nowTick >= deadline) {
 			stop();
-			return Step.FAILED;
+			return Walk.FAILED;
 		}
 		BlockPos here = player.blockPosition();
 		if (onDryGround(mc) && (!requireSky || mc.level.canSeeSky(here.above()))) {
 			stop();
-			return Step.ARRIVED;
+			return Walk.ARRIVED;
 		}
 		BlockPos next = steps.getFirst();
 		boolean last = steps.size() == 1;
@@ -112,9 +112,9 @@ public final class ShoreExit {
 			// 水流可能把玩家推進相鄰格。只從仍可安全踩地的淺水重找路，沿用原本時限。
 			if (!shallowWater(mc.level, here, requireSky) || !planRoute(mc.level, here)) {
 				stop();
-				return Step.FAILED;
+				return Walk.FAILED;
 			}
-			return Step.WALKING;
+			return Walk.WALKING;
 		}
 		var center = Vec3.atBottomCenterOf(next);
 		if (here.equals(next) && player.position().subtract(center).horizontalDistanceSqr() < 0.09) {
@@ -123,13 +123,13 @@ public final class ShoreExit {
 				from = next;
 				if (onStepProgress != null) onStepProgress.run();
 			}
-			return Step.WALKING;
+			return Walk.WALKING;
 		}
-		if (userLooking) return Step.WALKING;
+		if (userLooking) return Walk.WALKING;
 		Moves.lookAt(player, new Vec3(center.x, player.getEyeY(), center.z));
 		body.press(Body.Key.FORWARD);
 		body.press(Body.Key.JUMP, rising);
-		return Step.WALKING;
+		return Walk.WALKING;
 	}
 
 	public void shiftDeadline(long pausedTicks) {
@@ -179,7 +179,7 @@ public final class ShoreExit {
 	}
 
 	private static boolean openWithFooting(ClientLevel world, BlockPos feet, boolean requireSky) {
-		if (!BuildCommands.validTarget(world, feet) || (requireSky && !world.canSeeSky(feet.above()))
+		if (!AreaInspection.validTarget(world, feet) || (requireSky && !world.canSeeSky(feet.above()))
 			|| !world.getBlockState(feet.above()).isAir()) return false;
 		BlockPos below = feet.below();
 		var floor = world.getBlockState(below);

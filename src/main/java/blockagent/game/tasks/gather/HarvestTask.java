@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
@@ -21,7 +22,7 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
-import blockagent.game.tasks.entity.FenceRoute;
+import blockagent.game.tasks.FenceRoute;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -34,7 +35,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,9 +58,6 @@ public final class HarvestTask extends Task {
 		/** 右鍵採收，植株留著。 */
 		PICK
 	}
-
-	/** 開工前每格的分類。 */
-	public enum Status {RIPE, UNRIPE, OTHERS, NONE}
 
 	public record Target(BlockPos pos, Way way, String crop) {}
 
@@ -94,27 +91,6 @@ public final class HarvestTask extends Task {
 	 */
 	static final int SIDE_PICKUP_MAX_TICKS = 60;
 
-	/** 直立作物底格上面那格：所有權看底下那格。 */
-	static boolean onColumn(BlockState state, BlockState below) {
-		return Crops.column(state) && below.is(state.getBlock());
-	}
-
-	/**
-	 * 一格植物的分類(不含果實)。{@code owned} 是所有權格({@link #onColumn} 時是底下那格，否則是這格)是不是自己的。
-	 * 直立作物的底格上面那格是自己的底格就收；別人的整株在底格算一次；自己長高了的底格由上面那格算，沒長高的回報還沒熟。
-	 */
-	static Status classify(BlockState state, BlockState below, BlockState above, boolean owned) {
-		Block b = state.getBlock();
-		if (Crops.column(state)) {
-			if (below.is(b)) return owned ? Status.RIPE : Status.NONE; // 別人的直立作物已在底格算過
-			if (!owned) return Status.OTHERS;
-			return above.is(b) ? Status.NONE : Status.UNRIPE;
-		}
-		if (Crops.plant(state) == null) return Status.NONE;
-		if (!owned) return Status.OTHERS;
-		return Crops.ripe(state) ? Status.RIPE : Status.UNRIPE;
-	}
-
 	static Way way(BlockState state) {
 		if (Crops.column(state)) return Way.COLUMN;
 		CropFacts facts = Crops.plant(state);
@@ -127,30 +103,6 @@ public final class HarvestTask extends Task {
 		return facts != null && facts.replant() ? Crops.plantItem(facts) : null;
 	}
 
-	/** 這格現在的分類：熟了而且是自己種的才是 RIPE。 */
-	public static Status status(Agent agent, Level level, BlockPos pos, BlockState state) {
-		if (Crops.ofFruit(state) != null) return fruitOfOwnStem(agent, level, pos, state) ? Status.RIPE : Status.OTHERS;
-		if (Crops.plant(state) == null) return Status.NONE;
-		BlockState below = level.getBlockState(pos.below());
-		boolean owned = agent.guard.isOwned(level, onColumn(state, below) ? pos.below() : pos);
-		return classify(state, below, level.getBlockState(pos.above()), owned);
-	}
-
-	public static boolean harvestable(Agent agent, Level level, BlockPos pos, BlockState state) {
-		return status(agent, level, pos, state) == Status.RIPE;
-	}
-
-	private static boolean fruitOfOwnStem(Agent agent, Level level, BlockPos pos, BlockState state) {
-		Block attachedStem = Crops.attachedStem(Crops.ofFruit(state));
-		for (Direction side : Direction.Plane.HORIZONTAL) {
-			BlockPos stem = pos.relative(side);
-			BlockState adjacent = level.getBlockState(stem);
-			if (adjacent.is(attachedStem) && adjacent.getValue(BlockStateProperties.HORIZONTAL_FACING) == side.getOpposite()
-				&& agent.guard.isOwned(level, stem)) return true;
-		}
-		return false;
-	}
-
 	/** 開工前掃一遍區域：要收的格子(掃描順序)、各作物株數、還沒熟與別人的株數。 */
 	public static Survey survey(Agent agent, Level level, Iterable<BlockPos> area) {
 		List<Target> targets = new ArrayList<>();
@@ -158,7 +110,7 @@ public final class HarvestTask extends Task {
 		int unripe = 0, others = 0;
 		for (BlockPos p : area) {
 			BlockState st = level.getBlockState(p);
-			switch (status(agent, level, p, st)) {
+			switch (Crops.status(agent.guard::isOwned, level, p, st)) {
 				case RIPE -> {
 					String crop = RuleGuard.shortId(st);
 					targets.add(new Target(p.immutable(), way(st), crop));
@@ -213,20 +165,14 @@ public final class HarvestTask extends Task {
 		route.start(mc);
 	}
 
-	@Override
-	public boolean requiresFoot() {
-		return true;
-	}
-
 	/** 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。 */
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
 	}
 
 	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return true;
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().path(this::pathRules).breaksAnything();
 	}
 
 	@Override
@@ -320,7 +266,7 @@ public final class HarvestTask extends Task {
 		if (taken) return null;
 		BlockPos cur = cur();
 		BlockState st = level.getBlockState(cur);
-		if (!harvestable(agent, level, cur, st)) return Steps.result(skip(CHANGED));
+		if (Crops.status(agent.guard::isOwned, level, cur, st) != Crops.Status.RIPE) return Steps.result(skip(CHANGED));
 		harvestedCrop = st.getBlock();
 		columnHeight = 1;
 		Step act;

@@ -1,6 +1,8 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.world.WorldEvents;
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.Event;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;
@@ -12,11 +14,6 @@ import blockagent.mcp.ToolRegistry;
 import blockagent.core.result.ToolResult;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
 
@@ -24,6 +21,7 @@ import java.util.List;
  * 同一時間只有一個背景任務(docs/SPEC.md S4.3)。
  */
 public final class TaskRunner {
+	private static final WorldEvents NO_LISTENERS = new WorldEvents();
 	private static final int PROGRESS_INTERVAL_TICKS = 15 * 20;
 
 	private final Agent agent;
@@ -123,8 +121,8 @@ public final class TaskRunner {
 	/** 開始一個任務(client thread)。preflight 已經在呼叫前做完。 */
 	public ToolResult start(Task t, boolean replace, String preflightText) {
 		Minecraft mc = Minecraft.getInstance();
-		// 先檢查會不會被拒絕，再取消舊任務(M14：坐在載具上時 replace=true 不該白白取消舊任務；P3-M13 用 requiresFoot)
-		if (t.requiresFoot() && mc.player != null && mc.player.getVehicle() != null) {
+		// 先檢查會不會被拒絕，再取消舊任務(M14：坐在載具上時 replace=true 不該白白取消舊任務)
+		if (t.policy().onFoot() && mc.player != null && mc.player.getVehicle() != null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", blockagent.game.Fmt.entityId(mc.player.getVehicle())),
 				"cannot start a walking task while riding", "dismount first");
 		}
@@ -170,7 +168,7 @@ public final class TaskRunner {
 	public void tick(Minecraft mc) {
 		Task t = current;
 		if (t == null || t.suspended) return;
-		if (!t.crossesDimensions() && t.startDim != null && mc.level != null && !mc.level.dimension().equals(t.startDim)) {
+		if (!t.policy().crossesDimensions() && t.startDim != null && mc.level != null && !mc.level.dimension().equals(t.startDim)) {
 			// 誤穿傳送門或被傳送：原本的座標和目標在新維度都不適用了(S4.3)
 			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + mc.level.dimension().identifier() + ")",
 				"targets from the previous dimension no longer apply; check get_surroundings before the next step");
@@ -353,31 +351,21 @@ public final class TaskRunner {
 		if (!t.running()) finish(mc, true);
 	}
 
-	public void onSelfBroke(BlockPos pos, BlockState before) {
-		if (current != null) current.onSelfBroke(pos, before);
+	/** 目前任務(被反射暫停時也算)的政策宣告；沒有任務時什麼都不限制。 */
+	public TaskPolicy policy() {
+		Task t = current;
+		return t == null ? TaskPolicy.NONE : t.policy();
 	}
 
-	public void onSelfPlaced(BlockPos pos, BlockState state) {
-		if (current != null) current.onSelfPlaced(pos, state);
+	/** 正在執行(沒被反射暫停)的任務的政策宣告。 */
+	public TaskPolicy runningPolicy() {
+		Task t = runningTask();
+		return t == null ? TaskPolicy.NONE : t.policy();
 	}
 
-	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
-		if (current != null) current.onServerBlockState(level, pos, state);
-	}
-
-	public void onItemSpawn(ItemEntity item) {
-		if (current != null) current.onItemSpawn(item);
-	}
-
-	public void onItemPickedUp(ItemEntity item, int amount) {
-		if (current != null) current.onItemPickedUp(item, amount);
-	}
-
-	public void onLoveHearts(Entity entity) {
-		if (current != null) current.onLoveHearts(entity);
-	}
-
-	public void onSystemMessage(String text) {
-		if (current != null) current.onSystemMessage(text);
+	/** 目前任務訂閱的世界事件；沒有任務時通知了也沒人聽。 */
+	public WorldEvents events() {
+		Task t = current;
+		return t == null ? NO_LISTENERS : t.events();
 	}
 }

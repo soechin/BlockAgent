@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
 import blockagent.game.act.Confirm;
@@ -89,7 +90,7 @@ public final class CommandBlockTask extends Task {
 
 		@Override
 		protected Outcome check(Minecraft mc) {
-			if (!BuildCommands.validTarget(level, pos) || level.getBlockState(pos) != before) {
+			if (!AreaInspection.validTarget(level, pos) || level.getBlockState(pos) != before) {
 				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "target block changed or unloaded");
 			}
 			var verdict = after.isAir() ? agent.guard.canBreak(level, pos) : agent.guard.canPlaceInto(level, pos);

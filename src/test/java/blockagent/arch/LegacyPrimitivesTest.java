@@ -31,9 +31,10 @@ class LegacyPrimitivesTest {
 	private static final List<String> MOB_CHECK_EXEMPT = List.of("game/scan/WorldSnapshot.java");
 
 	/**
-	 * 方塊與物品的種類判斷可以留著的地方：傳送門的結構集中在 {@code Portals}，哪些方塊與物品不能碰的規矩集中在 {@code RuleGuard}。
+	 * 方塊與物品的種類判斷可以留著的地方：傳送門的結構集中在 {@code Portals} 與 {@code PortalScan}，
+	 * 哪些方塊與物品不能碰的規矩集中在 {@code RuleGuard}。
 	 */
-	private static final String[] KIND_CHECK_EXEMPT = {"game/world/Portals.java", "game/world/RuleGuard.java"};
+	private static final String[] KIND_CHECK_EXEMPT = {"game/tools/Portals.java", "game/scan/PortalScan.java", "game/world/RuleGuard.java"};
 
 	/**
 	 * 用物品類別判斷種類({@code instanceof BowItem} 這類)。{@code BlockItem}、{@code BucketItem} 這兩族問的是「放不放得下去」，

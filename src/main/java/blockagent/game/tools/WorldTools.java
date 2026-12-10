@@ -7,7 +7,6 @@ import blockagent.core.world.CropFacts;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.build.Blueprints;
 import blockagent.game.build.BuildCommands;
 import blockagent.game.build.BuildPreflight;
 import blockagent.game.build.BuildTarget;
@@ -459,7 +458,7 @@ final class WorldTools {
 	}
 
 	private static ToolResult smeltInspectOrTake(Agent a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
-		if (!BuildCommands.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
+		if (!AreaInspection.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
 		BlockState st = mc.level.getBlockState(pos);
 		if (Stations.furnaceKind(st) == null) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(pos)).put("block", RuleGuard.shortId(st)),
@@ -597,13 +596,13 @@ final class WorldTools {
 		int protectedCount = 0;
 		int unloaded = 0;
 		for (BlockPos pos : region.positions()) {
-			if (!BuildCommands.validTarget(mc.level, pos)) {
+			if (!AreaInspection.validTarget(mc.level, pos)) {
 				unloaded++;
 				continue;
 			}
 			BlockState state = mc.level.getBlockState(pos);
 			if (state.isAir() || !blocks.contains(state.getBlock())) continue;
-			if (ClearAreaTask.eligible(a, mc.level, pos, state)) candidates.put(pos.immutable(), state.getBlock());
+			if (a.guard.clearableNatural(mc.level, pos, state)) candidates.put(pos.immutable(), state.getBlock());
 			else protectedCount++;
 		}
 		Kv skipped = Kv.of().putIf(protectedCount > 0, "protected", protectedCount).putIf(unloaded > 0, "unloaded", unloaded);
@@ -658,7 +657,7 @@ final class WorldTools {
 		if (check.commands()) {
 			return a.tasks.start(new CommandBuildTask(a, mc.level, name, what, block, check.previous()), replace, summary.raw(skipped).toString());
 		}
-		String scaffolds = BuildTask.scaffoldPlan(mc, a.nav.scaffoldItems());
+		String scaffolds = Creative.scaffoldPlan(mc, a.nav.scaffoldItems());
 		return a.tasks.start(new BuildTask(a, name, what, design.bounds().min(), design.bounds().max(),
 			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());

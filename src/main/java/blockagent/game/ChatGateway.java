@@ -111,13 +111,13 @@ public final class ChatGateway {
 		String text = message.getString();
 		if (overlay) {
 			// 動作列訊息(例如「現在不能睡覺」)不轉交給 AI 的聊天，但讓任務知道失敗原因
-			agent.tasks.onSystemMessage(text);
+			agent.tasks.events().systemMessage(text);
 			return;
 		}
 		if (agent.privateFilter.isPrivate(text)) return;
 		add(new Line(LocalTime.now().format(HM), "system", text, false));
 		agent.events.add(new Event("chat", Event.Level.BATCH, "system=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
-		agent.tasks.onSystemMessage(text);
+		agent.tasks.events().systemMessage(text);
 	}
 
 	private boolean isSelf(UUID id) {

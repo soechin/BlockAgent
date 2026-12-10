@@ -2440,8 +2440,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 
 			@Override
-			public boolean moves() {
-				return true;
+			protected blockagent.game.world.TaskPolicy.Builder declare() {
+				return super.declare().onFoot();
 			}
 
 			@Override

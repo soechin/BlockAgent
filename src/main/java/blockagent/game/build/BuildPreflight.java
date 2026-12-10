@@ -1,6 +1,7 @@
 package blockagent.game.build;
 
 
+import blockagent.game.scan.BuildSite;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -8,8 +9,6 @@ import blockagent.game.scan.AreaInspection;
 import blockagent.game.tools.Tools;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
-import blockagent.game.tasks.build.BuildTask;
-import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.mcp.Args;
 import blockagent.core.result.Kv;
 import blockagent.core.result.ToolResult;
@@ -204,7 +203,7 @@ public final class BuildPreflight {
 		return target.state().getBlock() instanceof DoorBlock;
 	}
 
-	static boolean isLowerDoor(BuildTarget target) {
+	public static boolean isLowerDoor(BuildTarget target) {
 		return isDoor(target) && target.state().getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER;
 	}
 
@@ -295,7 +294,7 @@ public final class BuildPreflight {
 			// 藍圖(S4.8c)與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
 			boolean blueprint = design.blueprint();
 			boolean door = isDoor(target);
-			boolean plant = BuildTask.clearablePlant(agent, level, pos, current);
+			boolean plant = agent.guard.clearablePlant(level, pos, current);
 			boolean open = current.isAir() || current.canBeReplaced() || plant;
 			if (open) {
 				if (target.state().isAir()) { // 要空著：空氣、可替換方塊和花草都不用動
@@ -323,7 +322,7 @@ public final class BuildPreflight {
 				}
 				continue;
 			}
-			boolean natural = design.clearNatural() && ClearAreaTask.eligible(agent, level, pos, current);
+			boolean natural = design.clearNatural() && agent.guard.clearableNatural(level, pos, current);
 			boolean old = blueprint && !natural && ownOldDesign(agent, level, pos, current, before.get(pos));
 			if (!natural && !old) {
 				String reason = target.state().isAir() ? "design_wants_air_but_block_is_not_natural_or_own"
@@ -347,7 +346,7 @@ public final class BuildPreflight {
 			targets.forEach((pos, target) -> {
 				if (!target.state().isAir()) fill.add(pos);
 			});
-			var floating = BuildTask.floating(level, fill, digs.keySet());
+			var floating = BuildSite.floating(level, fill, digs.keySet());
 			for (BlockPos pos : floating) {
 				targets.remove(pos);
 				digs.remove(pos);

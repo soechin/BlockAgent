@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -85,6 +86,11 @@ public final class LightAreaTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot();
+	}
+
+	@Override
 	public String describe() {
 		return "補光 " + name(item);
 	}
@@ -99,11 +105,6 @@ public final class LightAreaTask extends Task {
 		Kv kv = Kv.of().put("item", Inv.id(item)).put("placed", placed);
 		if (running() && target != null) kv.put("target", Fmt.pos(target));
 		return kv.toString();
-	}
-
-	@Override
-	public boolean requiresFoot() {
-		return true;
 	}
 
 	@Override

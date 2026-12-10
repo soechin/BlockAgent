@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.Inv;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
@@ -69,6 +70,8 @@ public final class NetherPortalTask extends Task {
 	private NetherPortalTask(Agent agent, boolean entering, Task inner, BlockPos base, BlockPos inside, String axis,
 							 java.util.Set<BlockPos> keep, java.util.List<Ignite> ignites) {
 		super(agent, "portal");
+		events.whenSelfBroke(this::onSelfBroke);
+		events.whenSelfPlaced(this::onSelfPlaced);
 		this.entering = entering;
 		this.inner = inner;
 		this.base = base;
@@ -100,52 +103,43 @@ public final class NetherPortalTask extends Task {
 	}
 
 	/** 點火、下框架期間，這格是框架或墊角(規矩不准尋路和脫困拆掉，S4.2k)。 */
-	@Override
-	public String protectedBlockReason(int x, int y, int z) {
+	private String protectedBlockReason(int x, int y, int z) {
 		Task child = activeInner();
-		if (child != null) return child.protectedBlockReason(x, y, z);
+		if (child != null) return child.policy().keeps().at(x, y, z);
 		return !entering && keep.contains(new BlockPos(x, y, z))
 			? "kept by the portal being lit" : null;
 	}
 
-	@Override
-	public boolean isClearingBlock(int x, int y, int z) {
+	private boolean isClearingBlock(int x, int y, int z) {
 		Task child = activeInner();
-		return child != null && child.isClearingBlock(x, y, z);
+		return child != null && child.policy().clearing().at(x, y, z);
 	}
 
-	@Override
-	public boolean expectsBlockBreak(BlockState before) {
+	private boolean expectsBlockBreak(BlockState before) {
 		Task child = activeInner();
-		return child != null && child.expectsBlockBreak(before);
+		return child != null && child.policy().breaks().test(before);
 	}
 
-	@Override
-	public boolean permitsPlacement(Level level, BlockPos pos, Item item) {
+	private boolean permitsPlacement(Level level, BlockPos pos, Item item) {
 		Task child = activeInner();
-		return child == null || child.permitsPlacement(level, pos, item);
+		return child == null || child.policy().mayPlace().allows(level, pos, item);
 	}
 
-	@Override
-	public boolean forbidsScaffold(int x, int y, int z) {
+	private boolean forbidsScaffold(int x, int y, int z) {
 		Task child = activeInner();
-		return child != null && child.forbidsScaffold(x, y, z);
+		return child != null && child.policy().noScaffold().at(x, y, z);
 	}
 
-	@Override
-	public boolean isPlannedCell(BlockPos pos) {
+	private boolean isPlannedCell(BlockPos pos) {
 		Task child = activeInner();
-		return child != null && child.isPlannedCell(pos);
+		return child != null && child.policy().planned().test(pos);
 	}
 
+	/** 蓋框期間照內含施工任務的宣告；點火、下框架期間保護框架和墊角。 */
 	@Override
-	public boolean crossesDimensions() {
-		return entering;
-	}
-
-	@Override
-	public boolean moves() {
-		return true;
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().crossesDimensions(entering).path(this::pathRules).keeps(this::protectedBlockReason).clearing(this::isClearingBlock)
+			.breaks(this::expectsBlockBreak).mayPlace(this::permitsPlacement).noScaffold(this::forbidsScaffold).planned(this::isPlannedCell);
 	}
 
 	@Override
@@ -298,20 +292,17 @@ public final class NetherPortalTask extends Task {
 		});
 	}
 
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		Task child = activeInner();
-		if (child != null) return child.pathRules();
+		if (child != null) return child.policy().path().get();
 		return descending ? PathRules.FREE.fallUpTo(DESCEND_FALL) : PathRules.FREE;
 	}
 
-	@Override
-	public void onSelfBroke(BlockPos pos, BlockState before) {
-		if (building) inner.onSelfBroke(pos, before);
+	private void onSelfBroke(BlockPos pos, BlockState before) {
+		if (building) inner.events().selfBroke(pos, before);
 	}
 
-	@Override
-	public void onSelfPlaced(BlockPos pos, BlockState state) {
-		if (building) inner.onSelfPlaced(pos, state);
+	private void onSelfPlaced(BlockPos pos, BlockState state) {
+		if (building) inner.events().selfPlaced(pos, state);
 	}
 }

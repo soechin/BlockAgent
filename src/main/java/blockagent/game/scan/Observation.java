@@ -7,14 +7,12 @@ import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Creative;
-import blockagent.game.world.Portals;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.items.BookReader;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.core.result.Kv;
-import blockagent.game.tasks.gather.HarvestTask;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
@@ -388,7 +386,7 @@ public final class Observation {
 			new Group("end_portal", List.of(Blocks.END_PORTAL)),
 			// 終界折躍門：portal action=enter 丟珍珠穿過去
 			new Group("end_gateway", List.of(Blocks.END_GATEWAY)),
-			// 自有且已成熟的農作物(R39)：只列 HarvestTask.harvestable 可採收者；自己種的地獄疙瘩由下面那組改列這裡。
+			// 自有且已成熟的農作物(R39)：只列自己種而且熟了的；自己種的地獄疙瘩由下面那組改列這裡。
 			// 甘蔗、竹子、仙人掌不列：天然的成片生長，合併掃描的總數會被它們佔滿而擠掉其他組
 			new Group("ripe_crops", Crops.ripeScanBlocks()),
 			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
@@ -488,7 +486,7 @@ public final class Observation {
 			// 自己種的地獄疙瘩不是堡壘線索：熟了改列 ripe_crops，沒熟不列
 			if ("nether_wart".equals(label) && agent.guard.isOwned(mc.level, pos)) label = "ripe_crops";
 			// 農作物只列自有且已成熟、可直接 harvest 的格子(R39)
-			if ("ripe_crops".equals(label) && !HarvestTask.harvestable(agent, mc.level, pos, state)) continue;
+			if ("ripe_crops".equals(label) && Crops.status(agent.guard::isOwned, mc.level, pos, state) != Crops.Status.RIPE) continue;
 			if (counts.merge(label, 1, Integer::sum) > cap) continue;
 			out.computeIfAbsent(label, k -> new ArrayList<>()).add(pos);
 		}
@@ -561,7 +559,7 @@ public final class Observation {
 				.put("pos", Fmt.pos(n));
 			Fmt.rel(line, eye, Vec3.atCenterOf(n)).put("owner", ownerLabel(n, st));
 			if (owners.size() > 1) line.put("owners", Kv.counts(owners));
-			if ("end_portal_frame".equals(g.label())) line.raw(Portals.frameStatus(mc.level, n, false));
+			if ("end_portal_frame".equals(g.label())) line.raw(PortalScan.frameStatus(mc.level, n, false));
 			sb.append("\n- ").append(line);
 			groupsShown++;
 		}

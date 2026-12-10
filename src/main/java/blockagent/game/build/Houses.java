@@ -1,6 +1,7 @@
 package blockagent.game.build;
 
 
+import java.util.Set;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.scan.AreaInspection;
@@ -28,14 +29,14 @@ import java.util.Map;
  * from/to 的 y 是屋內站立高度(地板在 y-1)；預設保留自然地面、只補低窪凹洞，指定 floor 才整層鋪地板。
  * 只產生構件，不碰世界；施工、續建和修改都走藍圖(S4.8c)。
  */
-final class Houses {
+public final class Houses {
 	/** 每一柱的地面要在地板上下幾格內。 */
 	static final int MAX_SLOPE = 3;
 	static final int MIN_SIZE = 5, MAX_SIZE = 15;
 	/** 新版 source 記下的 y 語意標記；舊版藍圖沒有此欄，表示 from/to 記的是地板方塊層。 */
-	static final String Y_MODE_STANDING = "standing";
+	public static final String Y_MODE_STANDING = "standing";
 
-	record House(BlockPos origin, JsonArray parts, JsonObject source, String note) {
+	public record House(BlockPos origin, JsonArray parts, JsonObject source, String note) {
 	}
 
 	record FillSpan(int fromY, int toY) {
@@ -56,7 +57,7 @@ final class Houses {
 		return baseSturdy ? null : new FillSpan(floorY, floorY);
 	}
 
-	static House generate(Agent agent, Minecraft mc, Args args) {
+	public static House generate(Agent agent, Minecraft mc, Args args) {
 		// 舊版藍圖記下的參數叫 corner1/corner2(2026-11-23 統一成 from/to)，這次有給 from/to 時優先
 		BlockPos c1 = Tools.corner(args, args.has("from") || !args.has("corner1") ? "from" : "corner1");
 		BlockPos c2 = Tools.corner(args, args.has("to") || !args.has("corner2") ? "to" : "corner2");
@@ -289,5 +290,40 @@ final class Houses {
 			part.addProperty("block", block);
 			json.add(part);
 		}
+	}
+
+	/** 合併舊屋藍圖參數與本次修改參數，並將舊版地板層 y 存檔平滑轉成站立高度語意。 */
+	public static JsonObject mergeSource(JsonObject oldSource, Args args) {
+		JsonObject merged = oldSource.deepCopy();
+		boolean legacy = !merged.has("y_mode") || !Y_MODE_STANDING.equals(merged.get("y_mode").getAsString());
+		if (legacy) {
+			if (!args.has("from")) shiftLegacyCornerY(merged, "from", "corner1");
+			if (!args.has("to")) shiftLegacyCornerY(merged, "to", "corner2");
+			// 舊版省略 floor 時預設等同 material；若未另傳 floor，換 material 時地板一起跟著換
+			boolean floorWasDefault = !merged.has("floor")
+				|| (merged.has("material") && merged.get("floor").equals(merged.get("material")));
+			if (!args.has("floor") && floorWasDefault) {
+				if (args.has("material")) merged.add("floor", args.json().get("material"));
+				else if (merged.has("material")) merged.add("floor", merged.get("material"));
+			}
+			merged.addProperty("y_mode", Y_MODE_STANDING);
+		}
+		// 舊版存檔把預設屋頂(= 牆的材質)也存了：只換 material 時屋頂跟著換(M12)
+		if (args.has("material") && merged.has("material") && !args.has("roof")
+			&& merged.has("roof") && merged.get("roof").equals(merged.get("material"))) {
+			merged.remove("roof");
+		}
+		for (var entry : args.json().entrySet()) {
+			if (Set.of("id", "replace", "wait_sec", "dry_run", "offset").contains(entry.getKey())) continue;
+			merged.add(entry.getKey(), entry.getValue());
+		}
+		return merged;
+	}
+
+	private static void shiftLegacyCornerY(JsonObject source, String primary, String fallback) {
+		String key = source.has(primary) ? primary : source.has(fallback) ? fallback : null;
+		if (key == null) return;
+		BlockPos p = Tools.corner(new Args(source), key);
+		source.addProperty(key, p.getX() + "," + (p.getY() + 1) + "," + p.getZ());
 	}
 }

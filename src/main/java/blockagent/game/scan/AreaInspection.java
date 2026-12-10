@@ -49,6 +49,11 @@ public final class AreaInspection {
 	private AreaInspection() {
 	}
 
+	/** 這一格在世界範圍與世界邊界內，而且所在的區塊已經載入。 */
+	public static boolean validTarget(ClientLevel level, BlockPos pos) {
+		return level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos) && loaded(level, pos);
+	}
+
 	public static boolean loaded(ClientLevel level, BlockPos pos) {
 		return level.getChunkSource().getChunk(SectionPos.blockToSectionCoord(pos.getX()),
 			SectionPos.blockToSectionCoord(pos.getZ()), ChunkStatus.FULL, false) != null;

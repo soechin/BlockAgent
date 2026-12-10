@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.UseEntity;
@@ -81,6 +82,8 @@ public final class BarterTask extends EntityTask {
 
 	public BarterTask(Agent agent, Piglin piglin, int wanted) {
 		super(agent, "barter", piglin);
+		events.whenItemSpawned(this::onItemSpawn);
+		events.whenItemPickedUp(this::onItemPickedUp);
 		this.wanted = wanted;
 		this.timeoutTicks = BarterPolicy.timeoutTicks(timeoutTicks, wanted);
 	}
@@ -94,9 +97,13 @@ public final class BarterTask extends EntityTask {
 	 * 剛穿上金甲、豬布林還沒看到的那段時間({@link #CALM_TICKS})：沒打過自己的豬布林不算威脅(給自衛反射)，
 	 * 牠們的敵意是因為剛才沒穿金甲，等一下就會消。
 	 */
-	@Override
-	public boolean ignoresDefenseThreat(Entity e, Entity attacker) {
+	private boolean ignoresDefenseThreat(Entity e, Entity attacker) {
 		return e instanceof Piglin && e != attacker && agent.tick() < calmAt;
+	}
+
+	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().ignoresThreat(this::ignoresDefenseThreat);
 	}
 
 	@Override
@@ -263,14 +270,12 @@ public final class BarterTask extends EntityTask {
 	}
 
 	/** 回禮在豬布林身邊生成(OwnershipTracker 轉來)。 */
-	@Override
-	public void onItemSpawn(ItemEntity item) {
+	private void onItemSpawn(ItemEntity item) {
 		if (lootOwed && item.distanceToSqr(target) <= LOOT_SPAWN_RADIUS * LOOT_SPAWN_RADIUS) loot.add(item.getId());
 	}
 
 	/** 自己撿起了回禮(OwnershipTracker 轉來，實體還沒移除)。 */
-	@Override
-	public void onItemPickedUp(ItemEntity item, int amount) {
+	private void onItemPickedUp(ItemEntity item, int amount) {
 		if (!loot.contains(item.getId())) return;
 		got.merge(Inv.id(item.getItem()), amount, Integer::sum);
 		if (amount >= item.getItem().getCount()) loot.remove(item.getId());

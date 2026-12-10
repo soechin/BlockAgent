@@ -1,5 +1,7 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.core.StuckPolicy;
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -108,8 +110,8 @@ public final class DigTunnelTask extends Task {
 	}
 
 	@Override
-	public boolean expectsBlockBreak(BlockState before) {
-		return true;
+	protected TaskPolicy.Builder declare() {
+		return super.declare().stuck(StuckPolicy.Category.WORK).breaksAnything();
 	}
 
 	@Override
@@ -138,11 +140,6 @@ public final class DigTunnelTask extends Task {
 		String ores = formatSeenOres();
 		if (!ores.isEmpty()) kv.put("ores", ores);
 		return kv.toString();
-	}
-
-	@Override
-	public blockagent.core.StuckPolicy.Category stuckCategory() {
-		return blockagent.core.StuckPolicy.Category.WORK;
 	}
 
 	private static BlockPos standPos(net.minecraft.world.entity.player.Player p) {

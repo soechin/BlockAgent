@@ -4,10 +4,8 @@ package blockagent.game.build;
 import blockagent.game.act.Confirm;
 import blockagent.game.Agent;
 import blockagent.game.ChatGateway;
-import blockagent.game.scan.AreaInspection;
 import blockagent.game.world.Creative;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -73,11 +71,6 @@ public final class BuildCommands {
 	static boolean unthrottled(Minecraft mc) {
 		return mc.hasSingleplayerServer() || mc.player != null && mc.player.permissions() instanceof LevelBasedPermissionSet set
 			&& set.level().isEqualOrHigherThan(PermissionLevel.MODERATORS);
-	}
-
-	public static boolean validTarget(ClientLevel level, BlockPos pos) {
-		return level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos)
-			&& AreaInspection.loaded(level, pos);
 	}
 
 	public boolean ready(Minecraft mc) {

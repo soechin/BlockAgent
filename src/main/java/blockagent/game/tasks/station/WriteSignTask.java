@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
@@ -13,7 +14,6 @@ import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.items.WritingLayout;
 import blockagent.game.Agent;
-import blockagent.game.build.BuildCommands;
 import blockagent.game.Fmt;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
@@ -74,7 +74,7 @@ public final class WriteSignTask extends Task {
 	/** write_sign 的事前檢查：要是自己的(或天然的)、沒上蠟、牆上告示牌只有正面、文字排得進 4 行；通過就開工。 */
 	public static ToolResult start(Agent a, Minecraft mc, BlockPos pos, SignTextSlot side, String text, boolean replace) {
 		Kv at = Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side));
-		if (!BuildCommands.validTarget(mc.level, pos) || !mc.level.isLoaded(pos)) {
+		if (!AreaInspection.validTarget(mc.level, pos) || !mc.level.isLoaded(pos)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "that block is not loaded", "move closer");
 		}
 		BlockState st = mc.level.getBlockState(pos);
@@ -305,17 +305,12 @@ public final class WriteSignTask extends Task {
 		if (editorFor(mc) != null) mc.gui.screen().onClose();
 	}
 
-	@Override
-	public boolean expectsSignEditor() {
-		return true;
-	}
-
 	/**
 	 * AI 在玩時，沒有寫告示牌任務在等的編輯畫面直接關掉：放下告示牌時原版會自動打開正面的編輯畫面
 	 * ({@code SignBlock.setPlacedBy})，不關的話會一直開著擋住遊戲畫面。關掉等於按完成、原文不變。
 	 */
 	public static void closeStrayEditor(Minecraft mc, Task current) {
-		if (current != null && current.expectsSignEditor()) return;
+		if (current instanceof WriteSignTask) return;
 		closeSignEditor(mc);
 	}
 

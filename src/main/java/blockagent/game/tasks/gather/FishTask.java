@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.world.TaskPolicy;
 import java.util.function.Predicate;
 import java.util.Comparator;
 import net.minecraft.world.item.ItemStack;
@@ -79,6 +80,11 @@ public final class FishTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().path(PathRules.FREE.walkOnly());
+	}
+
+	@Override
 	public String describe() {
 		return "釣魚";
 	}
@@ -91,11 +97,6 @@ public final class FishTask extends Task {
 	@Override
 	public String progress() {
 		return "caught=" + caught + "/" + count + (water == null ? "" : " water=" + Fmt.pos(water));
-	}
-
-	@Override
-	public boolean requiresFoot() {
-		return true;
 	}
 
 	@Override
@@ -308,11 +309,6 @@ public final class FishTask extends Task {
 		var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(eyes, target,
 			net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, mc.player));
 		return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS;
-	}
-
-	@Override
-	public PathRules pathRules() {
-		return PathRules.FREE.walkOnly();
 	}
 
 	/**

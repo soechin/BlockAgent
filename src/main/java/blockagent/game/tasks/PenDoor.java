@@ -1,5 +1,6 @@
-package blockagent.game.tasks.entity;
+package blockagent.game.tasks;
 
+import blockagent.game.scan.Pens;
 import blockagent.core.StuckPolicy;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -13,7 +14,6 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
-import blockagent.game.tasks.Task;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -27,7 +27,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class PenDoor {
 	/** 由使用的任務決定的細節：開門前收起什麼、門口還有什麼要先等。 */
-	interface Hooks {
+	public interface Hooks {
 		/** 穿門期間每 tick 開始時(開關門與穿門前)。 */
 		default void beforeGate(Minecraft mc) {
 		}
@@ -52,18 +52,18 @@ public final class PenDoor {
 
 	private final Task task;
 	private final ClientLevel level;
-	private final HerdTask.Pen pen;
+	private final Pens.Pen pen;
 	private final Hooks hooks;
 	/** 門內那格(從門往欄內一步)。 */
 	private final BlockPos inner;
 	private boolean leftOpen;
 
-	PenDoor(Task task, ClientLevel level, HerdTask.Pen pen) {
+	public PenDoor(Task task, ClientLevel level, Pens.Pen pen) {
 		this(task, level, pen, NO_HOOKS);
 	}
 
-	/** {@code pen} 要有柵欄門({@link HerdTask.Pen#gate()} 不是 null)。 */
-	PenDoor(Task task, ClientLevel level, HerdTask.Pen pen, Hooks hooks) {
+	/** {@code pen} 要有柵欄門({@link Pens.Pen#gate()} 不是 null)。 */
+	public PenDoor(Task task, ClientLevel level, Pens.Pen pen, Hooks hooks) {
 		this.task = task;
 		this.level = level;
 		this.pen = pen;
@@ -72,17 +72,17 @@ public final class PenDoor {
 		this.inner = pen.gate().offset(-out[0], 0, -out[1]);
 	}
 
-	HerdTask.Pen pen() {
+	public Pens.Pen pen() {
 		return pen;
 	}
 
 	/** 這格(腳下那格的方塊座標)在圍欄裡。 */
-	boolean contains(BlockPos feet) {
+	public boolean contains(BlockPos feet) {
 		return pen.area().contains(feet.getX(), feet.getY(), feet.getZ());
 	}
 
 	/** 上一次穿門結束時門還開著(關不上或走不到關門的位置)。 */
-	boolean leftOpen() {
+	public boolean leftOpen() {
 		return leftOpen;
 	}
 
@@ -90,7 +90,7 @@ public final class PenDoor {
 	 * 穿門再關門的步驟：{@code in} 為真時往欄內走；已經在那一側就只把門關上。走不到門口或穿不過去以 {@code PATH_BLOCKED} 失敗；
 	 * 門關不上不算失敗，記在 {@link #leftOpen}。每一步都看當下的位置與門的開關決定，被打斷後重做一次會接著做完。
 	 */
-	Step cross(boolean in) {
+	public Step cross(boolean in) {
 		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
 			task.haltWalk();
 			task.markProgress();
@@ -185,7 +185,7 @@ public final class PenDoor {
 	 * 把圍欄邊上的門 {@code g} 關上：先退到搆得到、身體不碰到門的地方({@code fromInside} 時往欄內退，否則往外退)，
 	 * 等擋在門板上的動物讓開(最多 {@link PenGate#CLEAR_MAX_TICKS})再關。門本來就關著就不動；走不到或關不上就失敗。
 	 */
-	Step shut(BlockPos g, boolean fromInside) {
+	public Step shut(BlockPos g, boolean fromInside) {
 		Step stepBack = Steps.loop(() -> {
 			LocalPlayer p = Minecraft.getInstance().player;
 			if (canClose(p, g)) return null;
@@ -205,7 +205,7 @@ public final class PenDoor {
 	}
 
 	/** 門關著又搆得到時先把它點開(沒開成不算失敗，由呼叫端照當下的狀況再來)。 */
-	Step open() {
+	public Step open() {
 		return Steps.seq(Steps.run(_ -> task.haltWalk()), click(pen.gate(), true));
 	}
 

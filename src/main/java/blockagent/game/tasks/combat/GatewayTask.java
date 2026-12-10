@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.UseItem;
@@ -116,6 +117,11 @@ public final class GatewayTask extends Task {
 	}
 
 	@Override
+	protected TaskPolicy.Builder declare() {
+		return super.declare().onFoot().path(this::pathRules);
+	}
+
+	@Override
 	public String describe() {
 		return "穿過終界折躍門";
 	}
@@ -125,14 +131,8 @@ public final class GatewayTask extends Task {
 		return "state=" + state + " gateway=" + Fmt.pos(gateway) + (spot == null ? "" : " spot=" + Fmt.pos(spot.feet()));
 	}
 
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
 	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Nav#TALL_CLIMB_BLOCKS})。 */
-	@Override
-	public PathRules pathRules() {
+	private PathRules pathRules() {
 		Spot chosen = spot;
 		return PathRules.FREE.cheapScaffold(chosen != null && chosen.pillar() >= Nav.TALL_CLIMB_BLOCKS);
 	}

@@ -213,8 +213,7 @@ public final class HazardScan {
 		if (!Reach.canReach(mc.player, pos)) return false;
 		if (Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos) == null) return false;
 		if (!agent.guard.canBreak(mc.level, pos).allowed()) return false;
-		var task = agent.tasks.current();
-		return task == null || task.authorizesBreak(pos);
+		return agent.tasks.policy().mayBreak().test(pos);
 	}
 
 	/** 腳邊碰到的燃燒源是否「全部都是可就地打滅的小撮火」(無岩漿、火團不超過上限且每格皆打得到)。 */
