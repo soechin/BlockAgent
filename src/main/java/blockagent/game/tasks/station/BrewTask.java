@@ -11,7 +11,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.core.items.WorkstationPolicy;
 import blockagent.core.items.WorkstationPolicy.BrewState;
 import blockagent.game.Agent;
@@ -137,7 +136,7 @@ public final class BrewTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (stand != null && (!placedOwn || Stations.is(mc.level.getBlockState(stand), Station.BREWING_STAND))) return null;
 		String hint = "craft brewing_stand (blaze_rod + 3 cobblestone)";
-		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand").hint(hint));
 		stand = spot;
 		placedOwn = true;

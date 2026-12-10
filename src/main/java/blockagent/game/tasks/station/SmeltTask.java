@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.step.OpenMenu;
@@ -11,7 +12,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.core.items.Recipes;
 import blockagent.core.items.Recipes.FurnaceKind;
 import blockagent.core.items.SmeltBatches;
@@ -140,7 +140,7 @@ public final class SmeltTask extends Task {
 	public static List<BlockPos> findFurnaces(Agent agent, Minecraft mc, List<FurnaceKind> supported) {
 		List<Block> blocks = new ArrayList<>(supported.size());
 		for (FurnaceKind k : supported) blocks.addAll(Stations.blocks(Station.ofFurnace(k)));
-		List<BlockPos> found = Moves.scan(mc, blocks, SEARCH_RADIUS, MAX_CANDIDATES, p -> true);
+		List<BlockPos> found = BlockScan.scan(mc, blocks, SEARCH_RADIUS, MAX_CANDIDATES, p -> true);
 		BlockPos me = mc.player.blockPosition();
 		String dim = RuleGuard.dim(mc.level);
 		List<Recipes.FurnaceCandidate<BlockPos>> candidates = new ArrayList<>(found.size());
@@ -268,7 +268,7 @@ public final class SmeltTask extends Task {
 			return true;
 		}
 		if (placeFailed || !supported.contains(FurnaceKind.FURNACE) || Inv.count(mc.player, Stations.item(Station.FURNACE)) <= 0) return false;
-		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) {
 			skipped.add("from_inventory no_place_spot");
 			placeFailed = true;

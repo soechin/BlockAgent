@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.BlockScan;
+import blockagent.game.scan.Reach;
 import blockagent.game.scan.Crops;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -223,7 +225,7 @@ public final class FarmTask extends Task {
 	static BlockPos refillSource(Minecraft mc, BlockPos min, BlockPos max, Set<BlockPos> tried) {
 		Set<BlockPos> supply = supplyingSources(mc.level, min, max);
 		if (supply == null) return null;
-		var found = Moves.scan(mc, List.of(Blocks.WATER), REFILL_RADIUS, 1,
+		var found = BlockScan.scan(mc, List.of(Blocks.WATER), REFILL_RADIUS, 1,
 			p -> isWaterSource(mc.level.getBlockState(p)) && !supply.contains(p) && !tried.contains(p));
 		return found.isEmpty() ? null : found.getFirst();
 	}
@@ -393,7 +395,7 @@ public final class FarmTask extends Task {
 					Bari.stopAll();
 					phase = Phase.WATER_DIG;
 				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
-					if (Moves.canReach(mc.player, well())) phase = Phase.WATER_DIG; // 走不到旁邊，試著從這裡挖和倒
+					if (Reach.canReach(mc.player, well())) phase = Phase.WATER_DIG; // 走不到旁邊，試著從這裡挖和倒
 					else missWater(mc, UNREACHABLE);
 				}
 			}
@@ -432,7 +434,7 @@ public final class FarmTask extends Task {
 					return;
 				}
 				waitTicks = 0;
-				if (Moves.canReach(mc.player, cur())) phase = Phase.CLEAR;
+				if (Reach.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
 					resetApproach();
 					route.go(mc, new GoalNear(cur(), 2), cur().above());
@@ -441,7 +443,7 @@ public final class FarmTask extends Task {
 			}
 			case WALK -> {
 				trackApproach(mc, cur());
-				if (Moves.canReach(mc.player, cur())) {
+				if (Reach.canReach(mc.player, cur())) {
 					Bari.stopAll();
 					phase = Phase.CLEAR;
 					waitTicks = 0;
@@ -558,7 +560,7 @@ public final class FarmTask extends Task {
 	private static boolean beside(Minecraft mc, BlockPos w) {
 		Vec3 me = mc.player.position(), c = Vec3.atBottomCenterOf(w);
 		return Math.abs(me.x - c.x) <= POUR_DISTANCE && Math.abs(me.z - c.z) <= POUR_DISTANCE
-			&& Moves.canReach(mc.player, w);
+			&& Reach.canReach(mc.player, w);
 	}
 
 	/**
@@ -584,7 +586,7 @@ public final class FarmTask extends Task {
 			for (BlockPos n : List.of(w.relative(d), w.relative(d).relative(d.getClockWise()))) {
 				BlockPos nu = n.above();
 				BlockState st = level.getBlockState(nu);
-				if (!field.contains(n) || st.isAir() || stuckPlants.contains(nu) || !Moves.canReach(mc.player, nu)) continue;
+				if (!field.contains(n) || st.isAir() || stuckPlants.contains(nu) || !Reach.canReach(mc.player, nu)) continue;
 				if (!clearable(agent, level, nu, st)) continue;
 				digPlant(mc, nu, false);
 				return;
@@ -660,7 +662,7 @@ public final class FarmTask extends Task {
 			missWater(mc, reason);
 			return;
 		}
-		if (!Moves.canReach(mc.player, w.below()) || level.getBlockState(w.below()).canBeReplaced()
+		if (!Reach.canReach(mc.player, w.below()) || level.getBlockState(w.below()).canBeReplaced()
 			|| !Inv.selectInHand(mc, s -> s.getItem() instanceof BlockItem item && item.getBlock() == wellSoil)
 				&& !Inv.selectInHand(mc, s -> s.is(Items.DIRT))) {
 			missWater(mc, WATER_HOLE);
@@ -682,9 +684,9 @@ public final class FarmTask extends Task {
 	private static BlockHitResult aimInto(Minecraft mc, BlockPos hole) {
 		BucketItem bucket = (BucketItem) Items.WATER_BUCKET;
 		List<Vec3> points = new ArrayList<>();
-		points.add(Moves.hit(hole.below(), Direction.UP).getLocation());
+		points.add(Reach.hit(hole.below(), Direction.UP).getLocation());
 		for (Direction d : Direction.Plane.HORIZONTAL) {
-			points.add(Moves.hit(hole.relative(d), d.getOpposite()).getLocation().add(0, WALL_AIM_RAISE, 0));
+			points.add(Reach.hit(hole.relative(d), d.getOpposite()).getLocation().add(0, WALL_AIM_RAISE, 0));
 		}
 		for (Vec3 at : points) {
 			Moves.lookAt(mc.player, at);
@@ -741,7 +743,7 @@ public final class FarmTask extends Task {
 			refillFailed();
 			return;
 		}
-		if (Moves.canReach(mc.player, refill) && (Inv.selectInHand(mc, FarmTask::singleBucket)
+		if (Reach.canReach(mc.player, refill) && (Inv.selectInHand(mc, FarmTask::singleBucket)
 			|| Inv.selectInHand(mc, s -> s.is(Items.BUCKET)))) {
 			BlockHitResult hit = aimAtSource(mc, refill);
 			if (hit != null) {
@@ -800,8 +802,8 @@ public final class FarmTask extends Task {
 			digging = null;
 			return Dig.DONE;
 		}
-		Direction face = Moves.faceToward(mc.player, p);
-		Moves.lookAt(mc.player, Moves.hit(p, face).getLocation());
+		Direction face = Reach.faceToward(mc.player, p);
+		Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
 		if (!p.equals(digging)) {
 			BreakTask.equipBestTool(mc, st);
 			if (!mc.gameMode.startDestroyBlock(p, face)) return Dig.BLOCKED;
@@ -904,7 +906,7 @@ public final class FarmTask extends Task {
 			case WATER_WALK, WATER_DIG, POUR -> phase = Phase.WATER_START;
 			case REFILL_WALK -> walkToRefill(mc);
 			case WALK, CLEAR, ACT, WAIT -> {
-				if (Moves.canReach(mc.player, cur())) phase = Phase.CLEAR;
+				if (Reach.canReach(mc.player, cur())) phase = Phase.CLEAR;
 				else {
 					route.go(mc, new GoalNear(cur(), 2), cur().above());
 					phase = Phase.WALK;

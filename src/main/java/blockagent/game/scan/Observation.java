@@ -15,7 +15,6 @@ import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.core.result.Kv;
 import blockagent.game.tasks.gather.HarvestTask;
-import blockagent.game.act.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
@@ -471,7 +470,7 @@ public final class Observation {
 		Map<String, List<BlockPos>> out = new HashMap<>();
 		for (Group g : groups) {
 			if (FLUID_GROUPS.contains(g.label())) {
-				out.put(g.label(), Moves.scan(mc, g.blocks(), radius, cap, null));
+				out.put(g.label(), BlockScan.scan(mc, g.blocks(), radius, cap, null));
 				continue;
 			}
 			for (Block b : g.blocks()) {
@@ -480,7 +479,7 @@ public final class Observation {
 		}
 		Map<String, Integer> counts = new HashMap<>();
 		// 已依距離排序：每組只留最近的 cap 個；上限用總數，讓 Moves.scan 不夠時自己加大範圍重掃
-		for (BlockPos pos : Moves.scan(mc, solid, radius, MAX_SOLID_HITS, null)) {
+		for (BlockPos pos : BlockScan.scan(mc, solid, radius, MAX_SOLID_HITS, null)) {
 			BlockState state = mc.level.getBlockState(pos);
 			String label = owner.get(state.getBlock());
 			if (label == null) continue;

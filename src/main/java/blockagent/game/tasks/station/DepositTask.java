@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.OpenMenu;
 import blockagent.game.step.Step;
@@ -10,7 +11,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.StashPlan;
 import blockagent.game.Agent;
@@ -423,7 +423,7 @@ public final class DepositTask extends Task {
 	 * @param others false 時只用自己放的箱子
 	 */
 	public static Found find(Agent agent, Minecraft mc, int radius, boolean others) {
-		List<BlockPos> scanned = Moves.scan(mc, Stations.blocks(Station.sortedStorage()), radius, MAX_CHESTS * 2,
+		List<BlockPos> scanned = BlockScan.scan(mc, Stations.blocks(Station.sortedStorage()), radius, MAX_CHESTS * 2,
 			others ? null : agent.guard::isOwned);
 		List<BlockPos> usable = new ArrayList<>();
 		Map<BlockPos, String> skipped = new LinkedHashMap<>();

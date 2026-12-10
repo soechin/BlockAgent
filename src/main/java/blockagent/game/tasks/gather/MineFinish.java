@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.build.BreakTask;
 import baritone.api.pathing.goals.Goal;
@@ -189,7 +190,7 @@ final class MineFinish {
 			}
 			BlockPos leaf = findSupportingLeaf(mc, drop);
 			if (!MinePlanner.shouldBreakLeafForDrop(leaf != null, hasNonLeafPickupSpot(mc.level, drop))) continue;
-			if (Moves.canReach(mc.player, leaf) && breakLeafForDrop(mc, leaf)) {
+			if (Reach.canReach(mc.player, leaf) && breakLeafForDrop(mc, leaf)) {
 				pickupBreakLeaf = null;
 				pickupStepStart = null;
 				pickupSteps = 0;
@@ -327,14 +328,14 @@ final class MineFinish {
 		for (BlockPos b : cleanSkipped) skippedCoords.add(coord(b));
 		Coord nextCoord = BlueprintPlanner.pickNextCleanupTarget(
 			activeCoords, coord(p.blockPosition()),
-			c -> Moves.canReach(p, new BlockPos(c.x(), c.y(), c.z())), skippedCoords);
+			c -> Reach.canReach(p, new BlockPos(c.x(), c.y(), c.z())), skippedCoords);
 		if (nextCoord == null) return;
 		BlockPos top = new BlockPos(nextCoord.x(), nextCoord.y(), nextCoord.z());
-		if (Moves.canReach(p, top)) {
+		if (Reach.canReach(p, top)) {
 			cleanSkipped.remove(top);
 			if (Bari.busy()) Bari.stopAll();
-			Direction face = Moves.faceToward(p, top);
-			Moves.lookAt(p, Moves.hit(top, face).getLocation());
+			Direction face = Reach.faceToward(p, top);
+			Moves.lookAt(p, Reach.hit(top, face).getLocation());
 			if (top.equals(diggingScaffold)) {
 				mc.gameMode.continueDestroyBlock(top, face);
 			} else {
@@ -390,7 +391,7 @@ final class MineFinish {
 		boolean hasGroundSpot = hasNonLeafPickupSpot(mc.level, closest);
 		if (MinePlanner.shouldBreakLeafForDrop(leafSupport != null, hasGroundSpot)) {
 			pickupKey = null;
-			if (Moves.canReach(mc.player, leafSupport) && breakLeafForDrop(mc, leafSupport)) {
+			if (Reach.canReach(mc.player, leafSupport) && breakLeafForDrop(mc, leafSupport)) {
 				pickupLastProgress = agent.tick();
 				return false;
 			}
@@ -412,12 +413,12 @@ final class MineFinish {
 	}
 
 	private boolean breakLeafForDrop(Minecraft mc, BlockPos leaf) {
-		BlockHitResult hit = Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
+		BlockHitResult hit = Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
 		if (hit == null) {
 			BlockPos lowerObs = owner.findObstructor(mc, leaf);
 			if (lowerObs == null) return false;
 			leaf = lowerObs;
-			hit = Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
+			hit = Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), leaf);
 			if (hit == null) return false;
 		}
 		if (Bari.busy()) Bari.stopAll();

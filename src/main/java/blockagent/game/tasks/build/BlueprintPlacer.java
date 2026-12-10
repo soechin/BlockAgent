@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
@@ -357,10 +358,10 @@ final class BlueprintPlacer {
 			phase = Phase.IDLE;
 			return true;
 		}
-		if (Moves.canReach(p, activePos)) {
+		if (Reach.canReach(p, activePos)) {
 			if (Bari.busy()) Bari.stopAll();
-			Direction face = Moves.faceToward(p, activePos);
-			Moves.lookAt(p, Moves.hit(activePos, face).getLocation());
+			Direction face = Reach.faceToward(p, activePos);
+			Moves.lookAt(p, Reach.hit(activePos, face).getLocation());
 			boolean acted;
 			if (activePos.equals(diggingWrong)) {
 				acted = mc.gameMode.continueDestroyBlock(activePos, face);
@@ -504,7 +505,7 @@ final class BlueprintPlacer {
 			phase = Phase.IDLE;
 			return true;
 		}
-		if (!Moves.canReach(p, activePos) || !Moves.canReach(p, chosenPlan.plan().hit().getBlockPos())) {
+		if (!Reach.canReach(p, activePos) || !Reach.canReach(p, chosenPlan.plan().hit().getBlockPos())) {
 			releaseControls(mc);
 			phase = Phase.IDLE;
 			return true;
@@ -624,7 +625,7 @@ final class BlueprintPlacer {
 		}
 		for (PlanChoice c : plans) {
 			BlockPos against = c.plan().hit().getBlockPos();
-			if (Moves.canReach(p, pos) && Moves.canReach(p, against)) return c;
+			if (Reach.canReach(p, pos) && Reach.canReach(p, against)) return c;
 		}
 		return null;
 	}
@@ -788,7 +789,7 @@ final class BlueprintPlacer {
 	}
 
 	private boolean canReachWithAnyNeighbor(ClientLevel level, LocalPlayer p, BlockPos pos, BuildTarget target) {
-		if (!Moves.canReach(p, pos)) return false;
+		if (!Reach.canReach(p, pos)) return false;
 		BlockPos feet = p.blockPosition();
 		if (BlueprintPlanner.overlapsStandingBody(feet.getX(), feet.getY(), feet.getZ(), pos.getX(), pos.getY(), pos.getZ())) {
 			return false;
@@ -796,7 +797,7 @@ final class BlueprintPlacer {
 		if (level.getBlockState(pos).is(target.state().getBlock())) return true;
 		for (Direction d : Direction.values()) {
 			BlockPos n = pos.relative(d);
-			if (Facing.canPlaceAgainst(level, level.getBlockState(n), n, true) && Moves.canReach(p, n)) return true;
+			if (Facing.canPlaceAgainst(level, level.getBlockState(n), n, true) && Reach.canReach(p, n)) return true;
 		}
 		return false;
 	}

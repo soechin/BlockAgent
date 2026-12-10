@@ -12,7 +12,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
@@ -103,7 +102,7 @@ public final class SmithingTask extends Task {
 	private Step placeTable() {
 		Minecraft mc = Minecraft.getInstance();
 		if (table != null && (!placedOwn || Stations.is(mc.level.getBlockState(table), Station.SMITHING_TABLE))) return null;
-		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table"));
 		table = spot;
 		placedOwn = true;

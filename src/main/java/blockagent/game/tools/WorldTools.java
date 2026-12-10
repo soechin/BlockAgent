@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Stations;
 import blockagent.core.world.CropFacts;
 import blockagent.game.Agent;
@@ -30,7 +31,6 @@ import blockagent.game.tasks.gather.FarmTask;
 import blockagent.game.tasks.gather.HarvestTask;
 import blockagent.game.tasks.gather.PlantTask;
 import blockagent.game.tasks.gather.MineTask;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.station.SmeltTask;
 import blockagent.game.tasks.StationTask;
 import blockagent.mcp.Args;
@@ -121,7 +121,7 @@ final class WorldTools {
 						return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
 							"store items with deposit (sorts them into your chests), or drop junk");
 					}
-					List<BlockPos> found = Moves.scan(mc, blocks, r, count, p -> a.guard.canBreak(mc.level, p).allowed());
+					List<BlockPos> found = BlockScan.scan(mc, blocks, r, count, p -> a.guard.canBreak(mc.level, p).allowed());
 					if (found.isEmpty() && !search) return notFoundBlocks(label, r, blocks);
 					List<String> warnings = new ArrayList<>();
 					if (found.size() < count) warnings.add(search ? "not enough loaded; will search outward" : "not enough loaded; may stop early");
@@ -431,7 +431,7 @@ final class WorldTools {
 			if (st.getValue(BedBlock.OCCUPIED)) return ToolResult.error(ErrorCode.NO_STATION, at, "bed is occupied", "pick another bed");
 			bed = chosen;
 		} else {
-			List<BlockPos> beds = Moves.scan(mc, blocksInTag(BlockTags.BEDS), 32, 16, null);
+			List<BlockPos> beds = BlockScan.scan(mc, blocksInTag(BlockTags.BEDS), 32, 16, null);
 			if (beds.isEmpty() && !Observation.bedUsable(mc.level.environmentAttributes().getValue(
 				EnvironmentAttributes.BED_RULE, mc.player.blockPosition()))) {
 				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, "beds cannot be used safely in this dimension");

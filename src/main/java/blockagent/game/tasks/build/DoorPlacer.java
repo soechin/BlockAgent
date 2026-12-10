@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
@@ -123,7 +124,7 @@ final class DoorPlacer {
 		double side = Math.abs(toDoor.x * facing.getStepZ()) + Math.abs(toDoor.z * facing.getStepX());
 		boolean clear = !player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos).expandTowards(0, 1, 0));
 		// 門朝哪邊看的是玩家面向最接近的水平方向：側向偏移比前後距離大時會裝歪 90°(H12)
-		if (!(ahead >= 0.8 && side <= 1.0 && side < ahead && clear && Moves.canReach(player, below))) {
+		if (!(ahead >= 0.8 && side <= 1.0 && side < ahead && clear && Reach.canReach(player, below))) {
 			if (wait++ % 40 == 0) path.accept(new GoalBlock(stand));
 			if (wait > WALK_TICKS) give(pos, "unreachable");
 			turned = 0;
@@ -135,7 +136,7 @@ final class DoorPlacer {
 			give(pos, "cannot_hold:" + Inv.id(item));
 			return false;
 		}
-		BlockHitResult hit = Moves.hit(below, Direction.UP);
+		BlockHitResult hit = Reach.hit(below, Direction.UP);
 		Moves.lookAt(player, hit.getLocation());
 		if (turned++ < TURN_TICKS) return false;
 		long mark = agent.guard.blockMark();

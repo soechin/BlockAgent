@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
@@ -306,7 +307,7 @@ public final class CrystalTask extends Task {
 			return;
 		}
 		Direction support = support(mc.level, cover, p.blockPosition());
-		if (support == null || !Moves.canReach(p, cover)) {
+		if (support == null || !Reach.canReach(p, cover)) {
 			enter(Phase.PLAN);
 			return;
 		}

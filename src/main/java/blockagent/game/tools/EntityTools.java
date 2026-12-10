@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.combat.RangedFacts;
 import blockagent.game.scan.RangedItems;
 import blockagent.game.Agent;
@@ -695,7 +696,7 @@ final class EntityTools {
 		int itemIdx = Inv.findBestWithOffhand(p, item, matcher);
 		if (itemIdx < 0) return CompletableFuture.completedFuture(missingItem(item, 0, 1, matcher));
 		if (pos != null && !BuildCommands.validTarget(mc.level, pos)) return CompletableFuture.completedFuture(invalidBlockTarget(pos));
-		if (pos != null && !Moves.canReach(p, pos)) return CompletableFuture.completedFuture(tooFar(pos));
+		if (pos != null && !Reach.canReach(p, pos)) return CompletableFuture.completedFuture(tooFar(pos));
 		BlockState was = pos == null ? null : mc.level.getBlockState(pos);
 		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", pos == null ? null : Fmt.pos(pos))
 			.put("block", was == null ? null : RuleGuard.shortId(was));
@@ -739,7 +740,7 @@ final class EntityTools {
 		if (bucketHit != null) {
 			r = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, bucketHit);
 		} else if (pos != null) {
-			r = Moves.useOnWithShieldBypass(mc, pos, Moves.exposedFaceToward(mc, pos));
+			r = Moves.useOnWithShieldBypass(mc, pos, Reach.exposedFaceToward(mc, pos));
 		}
 		BlockPos fluidTarget = null;
 		if (!r.consumesAction() && a.guard.blockedAfter(mark) == null) {
@@ -780,7 +781,7 @@ final class EntityTools {
 		LocalPlayer player = mc.player;
 		// 滿桶優先瞄露出的面。空桶瞄源頭中央，避免射線擦過低於方塊上緣的液面。
 		if (bucket.getContent() != Fluids.EMPTY) {
-			Moves.lookAt(player, Moves.hit(pos, Moves.exposedFaceToward(mc, pos)).getLocation());
+			Moves.lookAt(player, Reach.hit(pos, Reach.exposedFaceToward(mc, pos)).getLocation());
 			BlockHitResult hit = BucketUse.hit(mc.level, player, bucket);
 			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
 		}

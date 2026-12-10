@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
@@ -632,7 +633,7 @@ public final class HerdTask extends Task {
 		LocalPlayer p = mc.player;
 		boolean viaGate = pen.gate() != null;
 		boolean arrived = viaGate ? insidePen(p) && (p.blockPosition().closerThan(pen.spot(), 1.5) || !Bari.busy() && goalPos != null)
-			: Moves.canReach(p, pen.post());
+			: Reach.canReach(p, pen.post());
 		if (arrived) {
 			enter(viaGate ? Phase.SETTLE : Phase.TIE);
 			return;
@@ -691,7 +692,7 @@ public final class HerdTask extends Task {
 			enter(Phase.WITHDRAW);
 			return;
 		}
-		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
+		if (!Reach.canReach(p, g) || PenGate.standingIn(p, g)) {
 			putLureAway(mc);
 			return;
 		}
@@ -802,7 +803,7 @@ public final class HerdTask extends Task {
 		LocalPlayer p = mc.player;
 		BlockPos post = pen.post();
 		if (actedAt < 0) {
-			if (!Moves.canReach(p, post)) {
+			if (!Reach.canReach(p, post)) {
 				trackApproach(mc, post);
 				if (!walk(post, 2)) {
 					followers.forEach(f -> lastLoss.put(f.getId(), NOT_TIED));
@@ -826,7 +827,7 @@ public final class HerdTask extends Task {
 				return;
 			}
 			long mark = agent.guard.blockMark();
-			Moves.useOn(mc, post, Moves.faceToward(p, post));
+			Moves.useOn(mc, post, Reach.faceToward(p, post));
 			var v = agent.guard.blockedAfter(mark);
 			if (v != null) {
 				fail(v.code(), v.reason(), v.hint());
@@ -925,7 +926,7 @@ public final class HerdTask extends Task {
 	private boolean openGate(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		BlockPos g = pen.gate();
-		if (isOpen(g) || !level.getBlockState(g).is(BlockTags.FENCE_GATES) || !Moves.canReach(p, g)
+		if (isOpen(g) || !level.getBlockState(g).is(BlockTags.FENCE_GATES) || !Reach.canReach(p, g)
 			|| agent.tick() - gateOpenedAt <= PenGate.CONFIRM_TICKS) {
 			return false;
 		}
@@ -955,7 +956,7 @@ public final class HerdTask extends Task {
 		// 站在門那一格關門會把自己卡在門裡，先退到門外那格
 		// 身體還碰到門那格就先退開：關上後站在門格裡，Baritone 不會開自己腳下的門，下一輪就走不進去(gametest 實測)
 		boolean inGate = PenGate.standingIn(p, g);
-		if (!Moves.canReach(p, g) || inGate) {
+		if (!Reach.canReach(p, g) || inGate) {
 			int[] out = pen.out(g);
 			int back = inGate && p.blockPosition().equals(g.offset(out[0], 0, out[1])) ? 2 : 1;
 			if (!walk(g.offset(out[0] * back, 0, out[1] * back), 0)) stuckGates.add(g);

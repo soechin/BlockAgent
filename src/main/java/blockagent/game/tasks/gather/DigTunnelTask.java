@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.Moves;
@@ -360,7 +361,7 @@ public final class DigTunnelTask extends Task {
 			markProgress();
 			return;
 		}
-		if (!Moves.canReach(mc.player, bp)) {
+		if (!Reach.canReach(mc.player, bp)) {
 			fail(ErrorCode.PATH_BLOCKED, "block " + Fmt.pos(bp) + " out of reach from " + Fmt.pos(mc.player.blockPosition()));
 			return;
 		}
@@ -370,8 +371,8 @@ public final class DigTunnelTask extends Task {
 				return;
 			}
 			breakingOriginal = st.getBlock();
-			breakingFace = Moves.faceToward(mc.player, bp);
-			Moves.lookAt(mc.player, Moves.hit(bp, breakingFace).getLocation());
+			breakingFace = Reach.faceToward(mc.player, bp);
+			Moves.lookAt(mc.player, Reach.hit(bp, breakingFace).getLocation());
 			if (!mc.gameMode.startDestroyBlock(bp, breakingFace)) {
 				fail(ErrorCode.RULE_PROTECTED_BLOCK, "could not break " + Fmt.pos(bp) + " (protected or blocked)");
 				return;
@@ -390,7 +391,7 @@ public final class DigTunnelTask extends Task {
 			fail(ErrorCode.TIMEOUT, "timed out breaking " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
 			return;
 		}
-		Moves.lookAt(mc.player, Moves.hit(bp, breakingFace).getLocation());
+		Moves.lookAt(mc.player, Reach.hit(bp, breakingFace).getLocation());
 		if (!mc.gameMode.continueDestroyBlock(bp, breakingFace)) {
 			fail(ErrorCode.RULE_PROTECTED_BLOCK, "breaking aborted at " + Fmt.pos(bp));
 			return;

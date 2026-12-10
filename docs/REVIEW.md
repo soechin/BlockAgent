@@ -89,7 +89,7 @@
 | 時間(計時、重試、放棄) | 工作站類任務用 `game/step` 的步驟計時；其餘每個類別自己數 tick | 手寫計時與重試欄位 106；階段列舉 21 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 111；方塊種類特判 25；物品種類特判 51 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 196 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 193 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -187,14 +187,14 @@ flowchart TD
     - 搶佔以整個任務為單位：反射開始時呼叫任務的 `onSuspend`，結束時呼叫 `onResume`；34 個任務覆寫 `onResume`、33 個覆寫 `onStop`，各自重建狀態。`Reflexes.end` 依反射種類分支清理。
     - 交接靠觸發條件裡的例外：正在擋苦力怕時不撤退、吃到一半不打斷、跑不掉改交自衛。
     - 手上拿什麼沒有統一決定：`Inv.selectInHand` 有 53 處呼叫，任務、戰鬥、進食與尋路開路互相換掉對方的物品。
-    - `game/act/Moves` 混著三種東西：純讀取(搆不搆得到、視線、掃方塊)、視角與按鍵、對方塊出手；`scan` 與 `world` 有 3 個檔案為了前者回頭引用它(`Observation`、`HazardScan`、`IronDoorSupport`)，`HazardScan.extinguishOne` 還直接出手。
+    - `game/act/Moves` 剩下視角與放開移動鍵、對方塊出手(`useOn`、打滅腳邊的火)，以及撿掉落物的尋路目標 `pickupGoal`；純讀取已在 `game/scan` 的 `Reach` 與 `BlockScan`。
   - **待辦**
     1. 六個通道(視角、移動、主手、副手、快捷列、容器畫面)與意圖：各決策者每 tick 提出意圖，控制器依優先序(使用者接手、保命反射、威脅應對、任務)逐通道分配，沒被要求的通道自動放開。搶佔以通道為單位。
     2. 通道被拿走與歸還時通知持有它的步驟，由步驟自行重入(重新走、重新開容器)；任務不寫恢復邏輯。
     3. 快捷列與手上物品改成宣告需求(要什麼、保留什麼)，由一處解決衝突，涵蓋尋路開路選工具與墊腳方塊。
     4. 不可打斷的動作以「佔用到何時」宣告(吃一口、舉盾預熱、容器點擊序列)，仲裁尊重佔用，取代觸發條件裡的例外。
     5. 試做：進食與自衛、撤退之間的交接。
-    6. 拆開 `Moves`：純讀取的部分下放 `game/scan`，視角與按鍵併入通道，出手併入 R95 的動作；`HazardScan.extinguishOne` 移出 `scan`。
+    6. 拆完 `Moves`：視角與按鍵併入通道，出手併入 R95 的動作，`pickupGoal` 隨 R97 移到導航。
   - **完成條件** 直接按鍵與直接換物品只剩控制器內部；放開與清理類的呼叫消失；試做範圍內的觸發例外移除。
 
 - [ ] **R97. 導航邊界**

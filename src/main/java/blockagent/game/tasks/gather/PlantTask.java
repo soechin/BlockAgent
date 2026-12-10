@@ -1,12 +1,12 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.Fmt;
 import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
@@ -178,12 +178,12 @@ public final class PlantTask extends Task {
 				}
 				steppedAside = false;
 				waitTicks = 0;
-				if (Moves.canReach(mc.player, cell().below())) phase = Phase.ACT;
+				if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
 				else approach();
 			}
 			case WALK -> {
 				trackApproach(mc, cell().below());
-				if (Moves.canReach(mc.player, cell().below())) {
+				if (Reach.canReach(mc.player, cell().below())) {
 					Bari.stopAll();
 					phase = Phase.ACT;
 				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
@@ -195,7 +195,7 @@ public final class PlantTask extends Task {
 				// Baritone 下一 tick 才開始走：至少等 2 tick 再看它停了沒
 				if (!Bari.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
 					Bari.stopAll();
-					if (Moves.canReach(mc.player, cell().below())) phase = Phase.ACT;
+					if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
 					else skip(UNREACHABLE);
 				}
 			}
@@ -261,7 +261,7 @@ public final class PlantTask extends Task {
 		waitTicks = 0;
 		if (idx < 0 || idx >= cells.size()) return;
 		if (phase == Phase.ACT || phase == Phase.WALK || phase == Phase.STEP_ASIDE) {
-			if (Moves.canReach(mc.player, cell().below())) phase = Phase.ACT;
+			if (Reach.canReach(mc.player, cell().below())) phase = Phase.ACT;
 			else approach();
 		}
 	}

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.core.world.CropFacts;
@@ -304,12 +305,12 @@ public final class HarvestTask extends Task {
 					return;
 				}
 				waitTicks = 0;
-				if (Moves.canReach(mc.player, cur())) phase = Phase.ACT;
+				if (Reach.canReach(mc.player, cur())) phase = Phase.ACT;
 				else walkTo(mc, Phase.ACT);
 			}
 			case WALK -> {
 				trackApproach(mc, cur());
-				if (Moves.canReach(mc.player, cur())) {
+				if (Reach.canReach(mc.player, cur())) {
 					Bari.stopAll();
 					waitTicks = 0;
 					if (afterWalk == Phase.COLLECT) startCollect(mc);
@@ -322,7 +323,7 @@ public final class HarvestTask extends Task {
 			case BREAKING -> {
 				waitTicks++;
 				if (!level.getBlockState(cur()).isAir()) {
-					mc.gameMode.continueDestroyBlock(cur(), Moves.faceToward(mc.player, cur()));
+					mc.gameMode.continueDestroyBlock(cur(), Reach.faceToward(mc.player, cur()));
 					if (waitTicks > BREAK_GIVE_UP_TICKS) {
 						mc.gameMode.stopDestroyBlock();
 						skip(NOT_BROKEN);
@@ -382,7 +383,7 @@ public final class HarvestTask extends Task {
 				return;
 			}
 			long mark = agent.guard.blockMark();
-			if (!Moves.useOn(mc, cur, Moves.faceToward(mc.player, cur)).consumesAction()) {
+			if (!Moves.useOn(mc, cur, Reach.faceToward(mc.player, cur)).consumesAction()) {
 				skip(agent.guard.blockedAfter(mark) != null ? PROTECTED : NOT_PICKED);
 				return;
 			}
@@ -394,7 +395,7 @@ public final class HarvestTask extends Task {
 		}
 		int tool = Inv.ensureHotbarTool(mc, st);
 		if (tool >= 0) mc.player.getInventory().setSelectedSlot(tool);
-		if (!mc.gameMode.startDestroyBlock(cur, Moves.faceToward(mc.player, cur))) {
+		if (!mc.gameMode.startDestroyBlock(cur, Reach.faceToward(mc.player, cur))) {
 			skip(PROTECTED);
 			return;
 		}
@@ -520,13 +521,13 @@ public final class HarvestTask extends Task {
 				boolean taken = phase == Phase.COLLECT || phase == Phase.WALK && afterWalk == Phase.COLLECT
 					|| phase == Phase.BREAKING && level.getBlockState(cur()).isAir()
 					|| phase == Phase.PICKING && !harvestable(agent, level, cur(), level.getBlockState(cur()));
-				if (Moves.canReach(mc.player, cur())) {
+				if (Reach.canReach(mc.player, cur())) {
 					if (taken) startCollect(mc);
 					else phase = Phase.ACT;
 				} else walkTo(mc, taken ? Phase.COLLECT : Phase.ACT);
 			}
 			case REPLANT -> {
-				if (!Moves.canReach(mc.player, cur())) walkTo(mc, Phase.REPLANT);
+				if (!Reach.canReach(mc.player, cur())) walkTo(mc, Phase.REPLANT);
 			}
 			default -> {
 			}

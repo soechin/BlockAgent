@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
@@ -423,10 +424,10 @@ public final class BuildTask extends Task {
 			nextClear(mc, "now_" + RuleGuard.shortId(st));
 			return;
 		}
-		if (Moves.canReach(mc.player, p)) {
+		if (Reach.canReach(mc.player, p)) {
 			if (Bari.busy()) Bari.stopAll();
-			var face = Moves.faceToward(mc.player, p);
-			Moves.lookAt(mc.player, Moves.hit(p, face).getLocation());
+			var face = Reach.faceToward(mc.player, p);
+			Moves.lookAt(mc.player, Reach.hit(p, face).getLocation());
 			boolean acted;
 			if (p.equals(digging)) {
 				acted = mc.gameMode.continueDestroyBlock(p, face);
@@ -610,16 +611,16 @@ public final class BuildTask extends Task {
 		Coord nextCoord = BlueprintPlanner.pickNextCleanupTarget(
 			activeCoords,
 			new Coord(p.getBlockX(), p.getBlockY(), p.getBlockZ()),
-			c -> Moves.canReach(p, new BlockPos(c.x(), c.y(), c.z())),
+			c -> Reach.canReach(p, new BlockPos(c.x(), c.y(), c.z())),
 			skippedCoords);
 		if (nextCoord == null) return;
 		BlockPos top = new BlockPos(nextCoord.x(), nextCoord.y(), nextCoord.z());
 
-		if (Moves.canReach(p, top)) {
+		if (Reach.canReach(p, top)) {
 			cleanSkipped.remove(top);
 			if (Bari.busy()) Bari.stopAll();
-			Direction face = Moves.faceToward(p, top);
-			Moves.lookAt(p, Moves.hit(top, face).getLocation());
+			Direction face = Reach.faceToward(p, top);
+			Moves.lookAt(p, Reach.hit(top, face).getLocation());
 			if (top.equals(diggingScaffold)) {
 				mc.gameMode.continueDestroyBlock(top, face);
 			} else {

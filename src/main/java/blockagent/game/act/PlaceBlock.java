@@ -1,5 +1,10 @@
 package blockagent.game.act;
 
+import blockagent.game.scan.Reach;
+import blockagent.game.scan.Sense;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
@@ -43,6 +48,39 @@ public final class PlaceBlock extends Action {
 		this.item = item;
 		this.support = this.spot.below();
 		this.failedReason = "could not place the block at " + Fmt.pos(this.spot);
+	}
+
+	/**
+	 * 找一個可以放下工作台/熔爐的位置：玩家旁邊、空氣、下面是實心方塊、不擋住自己。
+	 * 回傳要放的位置；放的時候對它下面那格的上方按右鍵。
+	 */
+	public static BlockPos findSpot(Minecraft mc, Predicate<BlockPos> allowed) {
+		LocalPlayer p = mc.player;
+		BlockPos feet = p.blockPosition();
+		BlockPos best = null;
+		double bestD = Double.MAX_VALUE;
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dz = -2; dz <= 2; dz++) {
+				for (int dy = -1; dy <= 1; dy++) {
+					if (Math.abs(dx) <= 0 && Math.abs(dz) <= 0) continue;
+					BlockPos pos = feet.offset(dx, dy, dz);
+					if (pos.equals(feet) || pos.equals(feet.above())) continue;
+					BlockState st = mc.level.getBlockState(pos);
+					BlockState below = mc.level.getBlockState(pos.below());
+					if (!(st.isAir() || st.canBeReplaced()) || !below.isFaceSturdy(mc.level, pos.below(), Direction.UP)) continue;
+					// 底下是箱子、工作台這類方塊時，按右鍵會打開它而不是放東西；有生物(包括自己)擋著也放不下(L6)
+					if (RuleGuard.isInteractive(mc.level, below, pos.below())) continue;
+					if (!Sense.now(mc).in(Entity.class, new AABB(pos), e -> e.isAlive() && e.blocksBuilding).isEmpty()) continue;
+					if (!Reach.canReach(p, pos.below()) || (allowed != null && !allowed.test(pos))) continue;
+					double d = pos.distSqr(feet);
+					if (d < bestD) {
+						bestD = d;
+						best = pos;
+					}
+				}
+			}
+		}
+		return best;
 	}
 
 	/** 改點 {@code support} 的 {@code face} 這一面(例如把火把插在牆上)。 */

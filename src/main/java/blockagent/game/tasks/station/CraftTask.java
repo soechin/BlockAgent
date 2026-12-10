@@ -1,5 +1,7 @@
 package blockagent.game.tasks.station;
 
+import blockagent.game.scan.BlockScan;
+import blockagent.game.scan.Reach;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.items.Recipes;
 import blockagent.core.result.ErrorCode;
@@ -10,7 +12,6 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.scan.Stations;
 import blockagent.game.step.Attempts;
@@ -96,12 +97,12 @@ public final class CraftTask extends Task {
 	}
 
 	public static BlockPos findTable(Agent agent, Minecraft mc) {
-		BlockPos reachable = Moves.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 6, 1, p -> tableInReach(mc, p)).stream().findFirst().orElse(null);
+		BlockPos reachable = BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 6, 1, p -> tableInReach(mc, p)).stream().findFirst().orElse(null);
 		if (reachable != null) return reachable;
 		if (avoidWalkingForTable(agent, mc)) return null;
-		BlockPos owned = Moves.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, agent.guard::isOwned).stream().findFirst().orElse(null);
+		BlockPos owned = BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, agent.guard::isOwned).stream().findFirst().orElse(null);
 		if (owned != null) return owned;
-		return Moves.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, null).stream().findFirst().orElse(null);
+		return BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, null).stream().findFirst().orElse(null);
 	}
 
 	private static boolean avoidWalkingForTable(Agent agent, Minecraft mc) {
@@ -116,7 +117,7 @@ public final class CraftTask extends Task {
 	}
 
 	private static boolean tableInReach(Minecraft mc, BlockPos table) {
-		if (!Moves.canReach(mc.player, table)) return false;
+		if (!Reach.canReach(mc.player, table)) return false;
 		var hit = mc.level.clip(new ClipContext(mc.player.getEyePosition(), Vec3.atCenterOf(table),
 			ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
 		return hit.getBlockPos().equals(table) && hit.getType() == HitResult.Type.BLOCK;
@@ -214,7 +215,7 @@ public final class CraftTask extends Task {
 	private Step placeTable(Minecraft mc) {
 		MenuOps.close(mc);
 		boolean sheltered = avoidWalkingForTable(agent, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
-		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
 			&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table"));
 		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個(P3-H7)

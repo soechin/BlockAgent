@@ -12,7 +12,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.act.Moves;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -98,7 +97,7 @@ public final class StonecutTask extends Task {
 	private Step placeCutter() {
 		Minecraft mc = Minecraft.getInstance();
 		if (cutter != null && (!placedOwn || Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER))) return null;
-		BlockPos spot = Moves.findPlaceSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter"));
 		cutter = spot;
 		placedOwn = true;

@@ -383,7 +383,7 @@ final class CombatEvasion {
 					owner.lowerShield(mc);
 					owner.halt();
 					releaseMoveKeys(mc);
-					BlockPos ext = HazardScan.extinguishOne(mc, agent, HazardScan.touchingFires(level, feet), true);
+					BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 					if (ext != null) {
 						agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
 						owner.tactic("extinguish_fire");
@@ -407,7 +407,7 @@ final class CombatEvasion {
 			owner.lowerShield(mc);
 			owner.halt();
 			releaseMoveKeys(mc);
-			BlockPos ext = HazardScan.extinguishOne(mc, agent, HazardScan.touchingFires(level, feet), true);
+			BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 			if (ext != null) {
 				agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
 				owner.tactic("extinguish_fire");

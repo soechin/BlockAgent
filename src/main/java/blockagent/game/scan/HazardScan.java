@@ -4,7 +4,6 @@ package blockagent.game.scan;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Inv;
-import blockagent.game.act.Moves;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
@@ -12,12 +11,9 @@ import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
@@ -215,8 +211,8 @@ public final class HazardScan {
 	/** 這格火能不能安全左鍵打滅：確為火、伸手搆得到、無方塊遮擋且通過守門員與任務授權(火與靈魂火屬天然方塊)。 */
 	public static boolean canExtinguish(Minecraft mc, Agent agent, BlockPos pos) {
 		if (mc.player == null || mc.level == null || !isFire(mc.level.getBlockState(pos))) return false;
-		if (!Moves.canReach(mc.player, pos)) return false;
-		if (Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos) == null) return false;
+		if (!Reach.canReach(mc.player, pos)) return false;
+		if (Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos) == null) return false;
 		if (!agent.guard.canBreak(mc.level, pos).allowed()) return false;
 		var task = agent.tasks.current();
 		return task == null || task.authorizesBreak(pos);
@@ -251,24 +247,6 @@ public final class HazardScan {
 			}
 		}
 		return out;
-	}
-
-	/**
-	 * 左鍵打滅候選清單中第一格打得到的火(26.3 javap {@code BaseFireBlock} 硬度 0，{@code startDestroyBlock} 1 tick 瞬滅且不耗工具耐久)。
-	 * {@code aim=true} 時先轉頭對準(僅在未由 Baritone 走路時使用，避免 {@code Moves.lookAt} 停掉路徑)。
-	 */
-	public static BlockPos extinguishOne(Minecraft mc, Agent agent, List<BlockPos> candidates, boolean aim) {
-		if (mc.player == null || mc.gameMode == null || candidates.isEmpty()) return null;
-		for (BlockPos pos : candidates) {
-			if (!canExtinguish(mc, agent, pos)) continue;
-			if (aim) Moves.lookAt(mc.player, Vec3.atCenterOf(pos));
-			Direction face = Moves.faceToward(mc.player, pos);
-			if (mc.gameMode.startDestroyBlock(pos, face)) {
-				mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-				return pos;
-			}
-		}
-		return null;
 	}
 
 	/** 方塊 ID(不含命名空間)；熄滅的營火回傳 {@code campfire_unlit}，不算會傷人(R49)。 */

@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.BlockScan;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.combat.CombatPolicy;
@@ -128,7 +129,7 @@ final class HazardEscape {
 		BlockPos feet = p.blockPosition();
 		boolean inFire = HazardScan.isFire(mc.level, feet) || HazardScan.isFire(mc.level, feet.below());
 		if (inFire && !HazardScan.allTouchingFiresExtinguishable(mc, agent)) return "on_fire in_fire";
-		if (Reflexes.waterWorks(mc) && !Moves.scan(mc, List.of(Blocks.WATER), 8, 1, null).isEmpty()) return "on_fire water_near";
+		if (Reflexes.waterWorks(mc) && !BlockScan.scan(mc, List.of(Blocks.WATER), 8, 1, null).isEmpty()) return "on_fire water_near";
 		return null;
 	}
 
@@ -154,7 +155,7 @@ final class HazardEscape {
 			? HazardScan.touchingFires(mc.level, p.blockPosition())
 			: HazardScan.upcomingPathFires(mc, agent);
 		if (candidates.isEmpty()) return;
-		BlockPos extinguished = HazardScan.extinguishOne(mc, agent, candidates, !Bari.busy());
+		BlockPos extinguished = Moves.extinguishOne(mc, candidates, !Bari.busy());
 		if (extinguished != null) {
 			agent.log.log(ActionLog.Source.reflex, "extinguish_fire", Fmt.pos(extinguished));
 		}
@@ -182,7 +183,7 @@ final class HazardEscape {
 	}
 
 	void beginOnFire(Minecraft mc) {
-		List<BlockPos> water = Moves.scan(mc, List.of(Blocks.WATER), 8, 1, null);
+		List<BlockPos> water = BlockScan.scan(mc, List.of(Blocks.WATER), 8, 1, null);
 		if (!water.isEmpty()) Bari.path(new GoalBlock(water.getFirst()));
 		else Bari.path(new GoalRunAway(5, mc.player.blockPosition()));
 	}

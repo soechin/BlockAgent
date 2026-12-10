@@ -1,11 +1,11 @@
 package blockagent.game.world;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.Agent;
 import baritone.utils.BlockStateInterface;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.DoorwayPolicy.Dir;
-import blockagent.game.act.Moves;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -127,7 +127,7 @@ public final class IronDoorSupport {
 			if (!exiting && !matchesApproachSide(doorLower, sw, swState, moveDir)) continue;
 			if (!manualSwitchPowersDoor(level, sw, swState, doorLower, doorUpper)) continue;
 			if (!player.isWithinBlockInteractionRange(sw, 0.0)) continue;
-			BlockHitResult hit = Moves.sightLine(level, player, eye, sw);
+			BlockHitResult hit = Reach.sightLine(level, player, eye, sw);
 			if (hit == null) continue;
 			double score = eye.distanceToSqr(hit.getLocation()) + (kind == SwitchKind.BUTTON ? 0.0d : 1.0d);
 			if (score < bestScore) {

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
@@ -138,7 +139,7 @@ public final class ClearAreaTask extends Task {
 	}
 
 	private boolean approachAndBreak(Minecraft mc, BlockPos pos, BlockState state) {
-		BlockHitResult hit = Moves.canReach(mc.player, pos) ? sightLine(mc, mc.player.getEyePosition(), pos) : null;
+		BlockHitResult hit = Reach.canReach(mc.player, pos) ? sightLine(mc, mc.player.getEyePosition(), pos) : null;
 		if (hit == null) {
 			if (digging) {
 				mc.gameMode.stopDestroyBlock();
@@ -192,12 +193,12 @@ public final class ClearAreaTask extends Task {
 	}
 
 	private BlockHitResult sightLine(Minecraft mc, Vec3 eye, BlockPos pos) {
-		return Moves.sightLine(level, mc.player, eye, pos);
+		return Reach.sightLine(level, mc.player, eye, pos);
 	}
 
 	/** 依方塊實際外框產生視線採樣點(中心點加上六方向內縮 37.5%)，讓一層雪、地毯等低矮方塊也能命中。 */
 	public static double[][] samplePoints(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
-		return Moves.samplePoints(minX, minY, minZ, maxX, maxY, maxZ);
+		return Reach.samplePoints(minX, minY, minZ, maxX, maxY, maxZ);
 	}
 
 	@Override

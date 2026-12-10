@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -54,6 +55,6 @@ public final class PenGate {
 
 	/** 對著門按右鍵(開或關；規矩由 MultiPlayerGameModeMixin 檢查)。 */
 	public static void click(Minecraft mc, BlockPos g) {
-		Moves.useOn(mc, g, Moves.faceToward(mc.player, g));
+		Moves.useOn(mc, g, Reach.faceToward(mc.player, g));
 	}
 }

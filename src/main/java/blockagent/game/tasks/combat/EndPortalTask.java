@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
@@ -168,7 +169,7 @@ public final class EndPortalTask extends Task {
 			phaseTick = agent.tick();
 			return;
 		}
-		if (!Moves.canReach(mc.player, next)) {
+		if (!Reach.canReach(mc.player, next)) {
 			if (!Bari.isWalking()) {
 				if (++idleTicks > IDLE_TICKS) {
 					fail(ErrorCode.PATH_BLOCKED, "cannot get within reach of the frame at " + Fmt.pos(next),

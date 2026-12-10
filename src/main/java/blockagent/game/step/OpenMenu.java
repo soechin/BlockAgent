@@ -1,5 +1,6 @@
 package blockagent.game.step;
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
@@ -43,7 +44,7 @@ public final class OpenMenu {
 		this.guard = guard;
 		this.pos = pos.immutable();
 		this.expected = expected;
-		this.press = mc -> Moves.useOn(mc, this.pos, Moves.faceToward(mc.player, this.pos));
+		this.press = mc -> Moves.useOn(mc, this.pos, Reach.faceToward(mc.player, this.pos));
 		this.failReason = "could not open " + Fmt.pos(this.pos);
 		this.unreachable = () -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach " + Fmt.pos(this.pos));
 		this.closed = () -> Outcome.changed(ErrorCode.INTERRUPTED, "container screen was closed at " + Fmt.pos(this.pos));
@@ -59,7 +60,7 @@ public final class OpenMenu {
 	public OpenMenu emptyHanded() {
 		press = mc -> {
 			Inv.selectInHand(mc, ItemStack::isEmpty);
-			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
+			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 		};
 		return this;
 	}
@@ -85,7 +86,7 @@ public final class OpenMenu {
 	/** 走到搆得到的地方再打開。 */
 	public Step walkAndOpen() {
 		return Steps.seq(
-			new WalkTo(host, pos, mc -> Moves.canReach(mc.player, pos), _ -> unreachable.get()),
+			new WalkTo(host, pos, mc -> Reach.canReach(mc.player, pos), _ -> unreachable.get()),
 			open());
 	}
 

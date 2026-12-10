@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
 import blockagent.game.act.Confirm;
@@ -186,7 +187,7 @@ public final class WriteSignTask extends Task {
 		@Override
 		protected Outcome send(Minecraft mc) {
 			long mark = agent.guard.blockMark();
-			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
+			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 			RuleGuard.Verdict blocked = agent.guard.blockedAfter(mark);
 			return blocked == null ? Outcome.OK : Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 		}
@@ -244,7 +245,7 @@ public final class WriteSignTask extends Task {
 
 	/** 伸手碰得到，而且站在要寫的那一面(照原版判斷面向的公式)；開錯過一次之後要明顯站在那一面。 */
 	private boolean canWriteFromHere(Minecraft mc) {
-		if (!Moves.canReach(mc.player, pos)) return false;
+		if (!Reach.canReach(mc.player, pos)) return false;
 		return sideOf(mc, mc.player.getX(), mc.player.getZ()) >= (wrongSide > 0 ? SIDE_MARGIN : 0);
 	}
 

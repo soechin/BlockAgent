@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
@@ -112,7 +113,7 @@ public final class PlaceTask extends Task {
 					fail(ErrorCode.INVALID_ARGUMENT, "position became occupied by " + RuleGuard.shortId(cur));
 					return;
 				}
-				if (!Moves.canReach(mc.player, pos)) {
+				if (!Reach.canReach(mc.player, pos)) {
 					fail(ErrorCode.PATH_BLOCKED, "out of reach", "goto closer first");
 					return;
 				}

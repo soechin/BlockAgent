@@ -1,7 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
-import blockagent.game.act.Moves;
+import blockagent.game.scan.BlockScan;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.Goal;
 import blockagent.core.combat.DragonPolicy;
@@ -150,7 +150,7 @@ public final class DragonTask extends Task {
 
 	private void waitForPortal(Minecraft mc) {
 		BlockPos center = fight.center(mc);
-		List<BlockPos> portal = Moves.scan(mc, List.of(Blocks.END_PORTAL), 48, 1, null);
+		List<BlockPos> portal = BlockScan.scan(mc, List.of(Blocks.END_PORTAL), 48, 1, null);
 		if (portal.isEmpty() && agent.tick() - killedTick < PORTAL_WAIT_TICKS) return;
 		BlockPos exit = portal.isEmpty() ? center : portal.getFirst();
 		BlockPos gateway = gateway(mc, center);

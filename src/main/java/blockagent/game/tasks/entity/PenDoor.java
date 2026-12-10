@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
@@ -150,7 +151,7 @@ public final class PenDoor {
 	private boolean atDoor(LocalPlayer p) {
 		BlockPos b = p.blockPosition();
 		if (in) return b.equals(pen.outside()) || PenGate.standingIn(p, pen.gate());
-		return Moves.canReach(p, pen.gate()) && contains(b) && b.closerThan(inner, AT_CELL);
+		return Reach.canReach(p, pen.gate()) && contains(b) && b.closerThan(inner, AT_CELL);
 	}
 
 	private Status pass(Minecraft mc) {
@@ -220,7 +221,7 @@ public final class PenDoor {
 			leftOpen = true;
 			return end(Status.DONE);
 		}
-		if (!Moves.canReach(p, g) || PenGate.standingIn(p, g)) {
+		if (!Reach.canReach(p, g) || PenGate.standingIn(p, g)) {
 			// 站在門那一格關門會把自己卡在門裡：退到門內(外)那格；已經在那格身體還碰到門，再退一格
 			int[] out = pen.out(g);
 			int dir = in ? -1 : 1;

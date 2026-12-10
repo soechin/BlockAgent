@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.BlockScan;
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.build.BreakTask;
@@ -441,8 +443,8 @@ public final class MineTask extends Task {
 			}
 			return false;
 		}
-		BlockHitResult hit = Moves.canReach(mc.player, pos)
-			? Moves.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos)
+		BlockHitResult hit = Reach.canReach(mc.player, pos)
+			? Reach.sightLine(mc.level, mc.player, mc.player.getEyePosition(), pos)
 			: null;
 		if (hit == null) {
 			stopBreaking(mc);
@@ -469,15 +471,15 @@ public final class MineTask extends Task {
 	private void approachOrBreakTarget(Minecraft mc) {
 		BlockPos pos = currentTarget;
 		LocalPlayer p = mc.player;
-		if (Moves.canReach(p, pos)) {
-			BlockHitResult hit = Moves.sightLine(mc.level, p, p.getEyePosition(), pos);
+		if (Reach.canReach(p, pos)) {
+			BlockHitResult hit = Reach.sightLine(mc.level, p, p.getEyePosition(), pos);
 			if (hit != null) {
 				startDiggingBlock(mc, pos, hit, true);
 				return;
 			}
 			BlockPos obstructor = findObstructor(mc, pos);
 			if (obstructor != null) {
-				BlockHitResult obsHit = Moves.sightLine(mc.level, p, p.getEyePosition(), obstructor);
+				BlockHitResult obsHit = Reach.sightLine(mc.level, p, p.getEyePosition(), obstructor);
 				if (obsHit != null) {
 					startDiggingBlock(mc, obstructor, obsHit, false);
 					return;
@@ -580,7 +582,7 @@ public final class MineTask extends Task {
 		Vec3 eye = p.getEyePosition();
 		// 先挑現在伸手就挖得到(含隔著可清天然掩體)的最近目標
 		for (BlockPos c : candidates) {
-			if (Moves.canReach(p, c) && (Moves.sightLine(mc.level, p, eye, c) != null || findObstructor(mc, c) != null)) {
+			if (Reach.canReach(p, c) && (Reach.sightLine(mc.level, p, eye, c) != null || findObstructor(mc, c) != null)) {
 				return c;
 			}
 		}
@@ -610,8 +612,8 @@ public final class MineTask extends Task {
 		Vec3 eye = player.getEyePosition();
 		Coord next = MinePlanner.pickNextTreeLog(clusterCoords, coord(player.blockPosition()), c -> {
 			BlockPos bp = new BlockPos(c.x(), c.y(), c.z());
-			return Moves.canReach(player, bp)
-				&& (Moves.sightLine(mc.level, player, eye, bp) != null || findObstructor(mc, bp) != null);
+			return Reach.canReach(player, bp)
+				&& (Reach.sightLine(mc.level, player, eye, bp) != null || findObstructor(mc, bp) != null);
 		});
 		return next == null ? null : new BlockPos(next.x(), next.y(), next.z());
 	}
@@ -686,8 +688,8 @@ public final class MineTask extends Task {
 		for (int y = baseFootY; y <= stepTopY + 1; y++) {
 			BlockPos leafPos = new BlockPos(sx, y, sz);
 			BlockState st = mc.level.getBlockState(leafPos);
-			if (!st.is(BlockTags.LEAVES) || !canBreakObstructor(mc, leafPos, st) || !Moves.canReach(p, leafPos)) continue;
-			BlockHitResult hit = Moves.sightLine(mc.level, p, eye, leafPos);
+			if (!st.is(BlockTags.LEAVES) || !canBreakObstructor(mc, leafPos, st) || !Reach.canReach(p, leafPos)) continue;
+			BlockHitResult hit = Reach.sightLine(mc.level, p, eye, leafPos);
 			if (hit != null) {
 				startDiggingBlock(mc, leafPos, hit, false);
 				return true;
@@ -811,7 +813,7 @@ public final class MineTask extends Task {
 	}
 
 	private boolean canReachFromEyeWithOptionalLeaves(Minecraft mc, Vec3 eye, BlockPos targetPos) {
-		if (Moves.sightLine(mc.level, mc.player, eye, targetPos) != null) return true;
+		if (Reach.sightLine(mc.level, mc.player, eye, targetPos) != null) return true;
 		if (!treeTarget) return false;
 		// 若視線只是被可破壞的天然樹葉擋住，走到該處後能立刻打破樹葉再砍原木
 		BlockPos obs = clipToPos(mc.level, mc.player, eye, Vec3.atCenterOf(targetPos), targetPos);
@@ -834,9 +836,9 @@ public final class MineTask extends Task {
 			maxY = box.maxY;
 			maxZ = box.maxZ;
 		}
-		for (double[] pt : Moves.samplePoints(minX, minY, minZ, maxX, maxY, maxZ)) {
+		for (double[] pt : Reach.samplePoints(minX, minY, minZ, maxX, maxY, maxZ)) {
 			BlockPos hitPos = clipToPos(mc.level, p, eye, new Vec3(pt[0], pt[1], pt[2]), targetPos);
-			if (hitPos == null || !Moves.canReach(p, hitPos)) continue;
+			if (hitPos == null || !Reach.canReach(p, hitPos)) continue;
 			BlockState obsSt = mc.level.getBlockState(hitPos);
 			if (canBreakObstructor(mc, hitPos, obsSt)) return hitPos;
 		}
@@ -926,7 +928,7 @@ public final class MineTask extends Task {
 	// ---- 共用輔助 ----
 
 	private List<BlockPos> findLocalAllowed(Minecraft mc, int scanRadius, int cap) {
-		return Moves.scan(mc, blocks, scanRadius, cap,
+		return BlockScan.scan(mc, blocks, scanRadius, cap,
 			p -> inTargetRange(p) && !unreachableSet.contains(p) && agent.guard.canBreak(mc.level, p).allowed());
 	}
 
@@ -954,7 +956,7 @@ public final class MineTask extends Task {
 			return;
 		}
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
-		var nearby = Moves.scan(mc, blocks, scanR, 1, this::inTargetRange);
+		var nearby = BlockScan.scan(mc, blocks, scanR, 1, this::inTargetRange);
 		if (nearby.isEmpty()) {
 			boolean ore = TaggedBlocks.hasOre(blocks);
 			String reason = ore

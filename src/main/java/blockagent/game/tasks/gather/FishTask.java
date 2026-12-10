@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.Settings;
@@ -196,7 +197,7 @@ public final class FishTask extends Task {
 	}
 
 	private void findShore(Minecraft mc) {
-		List<BlockPos> waters = Moves.scan(mc, List.of(Blocks.WATER), 16, Moves.MAX_SCAN, b -> surface(mc, b));
+		List<BlockPos> waters = BlockScan.scan(mc, List.of(Blocks.WATER), 16, BlockScan.MAX_SCAN, b -> surface(mc, b));
 		if (waters.isEmpty()) {
 			fail(ErrorCode.NOT_FOUND, "no water surface within 16 blocks");
 			return;

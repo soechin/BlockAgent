@@ -1,9 +1,9 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalNear;
 import baritone.api.pathing.goals.GoalRunAway;
@@ -131,7 +131,7 @@ public final class LightAreaTask extends Task {
 			case PLAN -> plan(mc);
 			case WALK -> {
 				trackApproach(mc, target.below());
-				if (Moves.canReach(mc.player, target.below())) {
+				if (Reach.canReach(mc.player, target.below())) {
 					Bari.stopAll();
 					phase = Phase.ACT;
 				} else if (!Bari.busy() && waitTicks++ > WALK_GIVE_UP_TICKS) {
@@ -143,7 +143,7 @@ public final class LightAreaTask extends Task {
 				// Baritone 下一 tick 才開始走：至少等 2 tick 再看它停了沒
 				if (!Bari.busy() && waitTicks > 1 || ++waitTicks > STEP_ASIDE_MAX_TICKS) {
 					Bari.stopAll();
-					if (Moves.canReach(mc.player, target.below())) phase = Phase.ACT;
+					if (Reach.canReach(mc.player, target.below())) phase = Phase.ACT;
 					else skip(UNREACHABLE);
 				}
 			}
@@ -175,7 +175,7 @@ public final class LightAreaTask extends Task {
 		target = new BlockPos(pick.x(), pick.y(), pick.z());
 		steppedAside = false;
 		waitTicks = 0;
-		if (Moves.canReach(mc.player, target.below())) phase = Phase.ACT;
+		if (Reach.canReach(mc.player, target.below())) phase = Phase.ACT;
 		else approach();
 	}
 
@@ -245,7 +245,7 @@ public final class LightAreaTask extends Task {
 		waitTicks = 0;
 		if (target == null) return;
 		if (phase == Phase.ACT || phase == Phase.WALK || phase == Phase.STEP_ASIDE) {
-			if (Moves.canReach(mc.player, target.below())) phase = Phase.ACT;
+			if (Reach.canReach(mc.player, target.below())) phase = Phase.ACT;
 			else approach();
 		}
 	}

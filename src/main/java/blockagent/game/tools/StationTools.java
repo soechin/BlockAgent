@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.Agent;
@@ -19,7 +20,6 @@ import blockagent.game.tasks.station.BrewTask;
 import blockagent.game.tasks.station.GrindstoneTask;
 import blockagent.game.tasks.station.SmithingTask;
 import blockagent.game.tasks.station.StonecutTask;
-import blockagent.game.act.Moves;
 import blockagent.game.tasks.StationTask;
 import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
@@ -306,9 +306,9 @@ final class StationTools {
 	}
 
 	private static BlockPos findWorkstation(Agent a, Minecraft mc, List<Block> blocks, int radius) {
-		List<BlockPos> own = Moves.scan(mc, blocks, radius, 1, a.guard::isOwned);
+		List<BlockPos> own = BlockScan.scan(mc, blocks, radius, 1, a.guard::isOwned);
 		if (!own.isEmpty()) return own.getFirst();
-		List<BlockPos> any = Moves.scan(mc, blocks, radius, 1, null);
+		List<BlockPos> any = BlockScan.scan(mc, blocks, radius, 1, null);
 		return any.isEmpty() ? null : any.getFirst();
 	}
 
@@ -591,7 +591,7 @@ final class StationTools {
 					"not a brewing_stand", "find_blocks type=brewing_stand");
 			}
 		} else {
-			List<BlockPos> found = Moves.scan(mc, Stations.blocks(Station.BREWING_STAND), 32, 24, null);
+			List<BlockPos> found = BlockScan.scan(mc, Stations.blocks(Station.BREWING_STAND), 32, 24, null);
 			BlockPos me = mc.player.blockPosition();
 			List<WorkstationPolicy.StandCandidate<BlockPos>> cands = new ArrayList<>(found.size());
 			for (BlockPos p : found) {

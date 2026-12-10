@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.BlockScan;
 import blockagent.game.Advancements;
 import blockagent.game.Agent;
 import blockagent.game.ClientThread;
@@ -12,7 +13,6 @@ import blockagent.BlockAgentMod;
 import blockagent.core.AdvancementBook;
 import blockagent.core.ChatPolicy;
 import blockagent.game.reflex.Reflexes;
-import blockagent.game.act.Moves;
 import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -333,7 +333,7 @@ final class ObserveTools {
 		StringBuilder sb = new StringBuilder();
 		Vec3 me = mc.player.position();
 		for (var en : groups.entrySet()) {
-			List<BlockPos> found = Moves.scan(mc, en.getValue(), r, max, minY, maxY, sourceOnly ? p -> mc.level.getFluidState(p).isSource() : null);
+			List<BlockPos> found = BlockScan.scan(mc, en.getValue(), r, max, minY, maxY, sourceOnly ? p -> mc.level.getFluidState(p).isSource() : null);
 			if (found.isEmpty()) {
 				missing.add(en.getKey());
 				continue;

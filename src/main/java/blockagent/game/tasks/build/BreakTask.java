@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.Agent;
@@ -76,14 +77,14 @@ public final class BreakTask extends Task {
 			done("note=already_empty");
 			return;
 		}
-		if (!Moves.canReach(mc.player, pos)) {
+		if (!Reach.canReach(mc.player, pos)) {
 			fail(ErrorCode.PATH_BLOCKED, "out of reach; goto closer first");
 			return;
 		}
 		original = st.getBlock();
 		if (!selectBreakingTool(mc, st)) return;
-		face = Moves.faceToward(mc.player, pos);
-		Moves.lookAt(mc.player, Moves.hit(pos, face).getLocation());
+		face = Reach.faceToward(mc.player, pos);
+		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
 		started = mc.gameMode.startDestroyBlock(pos, face);
 		if (!started) {
 			fail(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
@@ -102,7 +103,7 @@ public final class BreakTask extends Task {
 			done(blockagent.game.world.Creative.noDropsNote(mc));
 			return;
 		}
-		Moves.lookAt(mc.player, Moves.hit(pos, face).getLocation());
+		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
 		if (!mc.gameMode.continueDestroyBlock(pos, face)) {
 			fail(ErrorCode.RULE_PROTECTED_BLOCK, "breaking was aborted (likely someone else's block)");
 			return;
@@ -124,13 +125,13 @@ public final class BreakTask extends Task {
 			done(blockagent.game.world.Creative.noDropsNote(mc));
 			return;
 		}
-		if (!Moves.canReach(mc.player, pos)) {
+		if (!Reach.canReach(mc.player, pos)) {
 			fail(ErrorCode.PATH_BLOCKED, "out of reach after a reflex moved the player; goto closer first");
 			return;
 		}
 		if (!selectBreakingTool(mc, st)) return;
-		face = Moves.faceToward(mc.player, pos);
-		Moves.lookAt(mc.player, Moves.hit(pos, face).getLocation());
+		face = Reach.faceToward(mc.player, pos);
+		Moves.lookAt(mc.player, Reach.hit(pos, face).getLocation());
 		if (!mc.gameMode.startDestroyBlock(pos, face)) {
 			fail(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
 		}

@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
 import blockagent.game.act.Confirm;
@@ -154,7 +155,7 @@ public final class StationTask extends Task {
 		@Override
 		protected Outcome send(Minecraft mc) {
 			Inv.selectInHand(mc, ItemStack::isEmpty);
-			Moves.useOn(mc, pos, Moves.faceToward(mc.player, pos));
+			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 			mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 			awaitingSleep = true;
 			return Outcome.OK;

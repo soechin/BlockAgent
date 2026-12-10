@@ -1,6 +1,8 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.scan.BlockScan;
+import blockagent.game.scan.Reach;
 import blockagent.game.Agent;
 import blockagent.game.Bari;
 import blockagent.game.Fmt;
@@ -127,7 +129,7 @@ final class ActionTools {
 				List<Block> blocks = parseBlockGroup(g.str("type"));
 				int r = g.integer("radius", 48, 4, 96);
 				return act(a, mc -> {
-					List<BlockPos> found = Moves.scan(mc, blocks, r, 1, null);
+					List<BlockPos> found = BlockScan.scan(mc, blocks, r, 1, null);
 					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r, blocks);
 					BlockPos p = found.getFirst();
 					return a.tasks.start(new GotoTask(a, "goto_block", new GoalGetToBlock(p), Fmt.pos(p), p), g.bool("replace", false),
@@ -161,7 +163,7 @@ final class ActionTools {
 					if (direct && !before.hasBlockEntity()) {
 						return a.tasks.start(new CommandBlockTask(a, mc.level, p, before, Blocks.AIR.defaultBlockState()), replace, null);
 					}
-					if (!Moves.canReach(mc.player, p)) return tooFar(p);
+					if (!Reach.canReach(mc.player, p)) return tooFar(p);
 					if (!toolMatcher.isAny() && !Creative.isCreative(mc)
 						&& Inv.findBestMiningTool(mc.player, before, toolMatcher, true) < 0) {
 						return ToolResult.error(ErrorCode.MISSING_TOOL,
@@ -338,7 +340,7 @@ final class ActionTools {
 
 
 	private static CompletableFuture<ToolResult> useBlock(Agent a, Minecraft mc, BlockPos p) {
-		if (!Moves.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
+		if (!Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
 		BlockState st = mc.level.getBlockState(p);
 		if (st.is(Blocks.LECTERN) && st.getValue(LecternBlock.HAS_BOOK)) {
 			return CompletableFuture.completedFuture(a.tasks.start(new LecternReadTask(a, p), false, null));
@@ -363,7 +365,7 @@ final class ActionTools {
 		// 牽著動物點柵欄：伺服器把牠們綁上去，客戶端原版只回 PASS(javap 26.3 FenceBlock.useWithoutItem)
 		int leading = st.is(net.minecraft.tags.BlockTags.FENCES) ? net.minecraft.world.entity.Leashable.leashableLeashedTo(mc.player).size() : 0;
 		long mark = a.guard.blockMark();
-		var r = Moves.useOn(mc, p, Moves.faceToward(mc.player, p));
+		var r = Moves.useOn(mc, p, Reach.faceToward(mc.player, p));
 		var blocked = a.guard.blockedAfter(mark);
 		if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint()));
 		if (leading > 0) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK used").add(at).put("tying", leading)));
@@ -441,7 +443,7 @@ final class ActionTools {
 		if (!BuildCommands.validTarget(mc.level, p)) return CompletableFuture.completedFuture(invalidBlockTarget(p));
 		BlockState cur = mc.level.getBlockState(p);
 		direct &= BuildCommands.directAllowed(mc, cur, bi);
-		if (!direct && !Moves.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
+		if (!direct && !Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
 		RuleGuard.Verdict v = a.guard.canPlaceInto(mc.level, p);
 		if (!v.allowed()) return CompletableFuture.completedFuture(ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint()));
 		if (!cur.isAir() && !cur.canBeReplaced()) {
@@ -562,7 +564,7 @@ final class ActionTools {
 			if (cur == desired) return ToolResult.ok(Kv.of("OK already").add(at));
 			return a.tasks.start(new CommandBlockTask(a, mc.level, p, cur, desired), replace, null);
 		}
-		if (!Moves.canReach(mc.player, p)) return tooFar(p);
+		if (!Reach.canReach(mc.player, p)) return tooFar(p);
 		if (a.tracker.placementPending(p)) {
 			return ToolResult.error(ErrorCode.BUSY, at, "still confirming the previous placement here", "retry in a moment");
 		}

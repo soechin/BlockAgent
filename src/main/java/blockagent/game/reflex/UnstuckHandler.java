@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.scan.Reach;
 import baritone.api.pathing.goals.GoalRunAway;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
@@ -146,7 +147,7 @@ final class UnstuckHandler {
 			// 只挖天然方塊：自己放的方塊(例如剛蓋的牆)也可以挖，但脫困時不該拆掉
 			if (diggable) {
 				BreakTask.equipBestTool(mc, st);
-				mc.gameMode.startDestroyBlock(front, Moves.faceToward(p, front));
+				mc.gameMode.startDestroyBlock(front, Reach.faceToward(p, front));
 				frontBlock = front;
 			} else {
 				startRunAway(p, activeTicks);
@@ -157,7 +158,7 @@ final class UnstuckHandler {
 				boolean diggable = !st.isAir() && st.getFluidState().isEmpty() && st.getDestroySpeed(mc.level, frontBlock) >= 0
 					&& agent.guard.isNatural(st) && agent.guard.canBreak(mc.level, frontBlock).allowed();
 				if (diggable) {
-					mc.gameMode.continueDestroyBlock(frontBlock, Moves.faceToward(p, frontBlock));
+					mc.gameMode.continueDestroyBlock(frontBlock, Reach.faceToward(p, frontBlock));
 				} else {
 					mc.gameMode.stopDestroyBlock();
 					frontBlock = null;

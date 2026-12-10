@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import baritone.api.pathing.goals.GoalBlock;
@@ -259,7 +260,7 @@ public final class NetherPortalTask extends Task {
 		var p = mc.player;
 		Ignite at = null;
 		for (Ignite i : ignites) {
-			if (Moves.canReach(p, i.block())) {
+			if (Reach.canReach(p, i.block())) {
 				at = i;
 				break;
 			}
