@@ -1,6 +1,13 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.UseItem;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
 import blockagent.game.nav.Nav;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
@@ -21,7 +28,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -83,25 +89,24 @@ public final class GatewayTask extends Task {
 	private static final double JUMP = 4;
 	/** 伺服器和客戶端門年齡的誤差餘裕(tick)。 */
 	private static final int OPEN_MARGIN = 10;
-	/** 走不過去多久放棄這個位置。 */
-	private static final int IDLE_TICKS = 100;
-
-	private enum Phase {PICK, WALK, SETTLE, AIM, FLY, ARRIVE}
+	/** 這個出手位置不行(走不到、停穩後算不出角度)：換下一個。 */
+	private static final Outcome NEXT_SPOT = Outcome.changed(ErrorCode.INTERRUPTED, "next spot");
 
 	/** 出手位置：腳的格子、要不要墊高(墊幾格)、排序分數。 */
 	record Spot(BlockPos feet, int pillar, double score) {
 	}
 
 	private final BlockPos gateway;
-	private Phase phase = Phase.PICK;
-	private long phaseTick;
+	private String state = "picking_spot";
 	private final List<Spot> spots = new ArrayList<>();
 	private int tried;
 	private Spot spot;
 	private GatewayShot.Plan plan;
 	private BlockPos thrownFrom;
 	private Vec3 lastPos;
-	private int idleTicks;
+	/** 珍珠丟出去了；之後不再丟，只等自己被拉走。 */
+	private boolean thrown;
+	private boolean arrived;
 	private String returnLands;
 	private boolean returnOnBedrock;
 
@@ -117,13 +122,6 @@ public final class GatewayTask extends Task {
 
 	@Override
 	public String progress() {
-		String state = switch (phase) {
-			case PICK -> "picking_spot";
-			case WALK -> "walking";
-			case SETTLE, AIM -> "aiming";
-			case FLY -> "pearl_flying";
-			case ARRIVE -> "arrived";
-		};
 		return "state=" + state + " gateway=" + Fmt.pos(gateway) + (spot == null ? "" : " spot=" + Fmt.pos(spot.feet()));
 	}
 
@@ -194,29 +192,89 @@ public final class GatewayTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		agent.nav.stop();
+		haltWalk();
 		Level level = mc.level;
 		int[] lands = GatewayShot.exitPosition(gateway.getX(), gateway.getY(), gateway.getZ(), level.getMaxY(), level.getMinY(), column(level));
 		returnLands = lands[0] + "," + lands[1] + "," + lands[2];
 		returnOnBedrock = lands[0] == gateway.getX() && lands[2] == gateway.getZ();
 		spots.addAll(spots(mc));
-		enter(Phase.PICK);
 	}
 
+	/**
+	 * 丟出去之前一輪一個出手位置(挑 → 走過去 → 停穩再算 → 等門不冷卻 → 丟)，這個位置不行就換下一個；
+	 * 丟出去之後等自己被拉走，再等新地方的區塊載入。被打斷後回來：還沒丟就重新走到選好的位置，已經丟了就接著等。
+	 */
 	@Override
-	protected void tick(Minecraft mc) {
-		if (!mc.level.getBlockState(gateway).is(Blocks.END_GATEWAY) && phase != Phase.FLY && phase != Phase.ARRIVE) {
-			fail(ErrorCode.NOT_FOUND, "the end gateway at " + Fmt.pos(gateway) + " is gone");
-			return;
-		}
-		switch (phase) {
-			case PICK -> pick(mc);
-			case WALK -> walk(mc);
-			case SETTLE -> settle(mc);
-			case AIM -> aim(mc);
-			case FLY -> fly(mc);
-			case ARRIVE -> arrive(mc);
-		}
+	protected Step flow(Minecraft mc) {
+		Step toss = Steps.guard(
+			m -> m.level.getBlockState(gateway).is(Blocks.END_GATEWAY) ? Outcome.OK : Outcome.unmet(ErrorCode.NOT_FOUND, "the end gateway at " + Fmt.pos(gateway) + " is gone"),
+			Steps.loop(this::nextThrow));
+		Step loaded = Wait.until(m -> !gateways(m.level, m.player.blockPosition(), 16).isEmpty()).atMost(ARRIVE_TICKS);
+		return Steps.seq(
+			Steps.defer(() -> thrown ? null : toss),
+			Steps.defer(() -> arrived ? null : Steps.seq(label("pearl_flying"), fly())),
+			label("arrived"), loaded);
+	}
+
+	private Step label(String name) {
+		return Steps.run(_ -> state = name);
+	}
+
+	private boolean atSpot(Minecraft mc) {
+		return mc.player.blockPosition().equals(spot.feet()) && mc.player.onGround();
+	}
+
+	/** 下一個出手位置的一輪；丟出去了回 null。 */
+	private Step nextThrow() {
+		if (thrown) return null;
+		Step walk = Steps.defer(() -> atSpot(Minecraft.getInstance()) ? null
+			: Steps.seq(label("walking"), WalkTo.toward(this, Goals.at(spot.feet()), spot.feet(), this::atSpot, _ -> NEXT_SPOT)));
+		Step still = Wait.until(m -> Math.hypot(m.player.getX() - m.player.xo, m.player.getZ() - m.player.zo) <= 0.01).atMost(SETTLE_TICKS);
+		// 停穩後照實際的出手點再算一次
+		Step replan = m -> {
+			plan = planFrom(m, Projectiles.origin(m.player));
+			return plan == null ? NEXT_SPOT : Outcome.OK;
+		};
+		Step hold = m -> agent.hands.holdBest(m, Items.ENDER_PEARL, ItemMatcher.ANY) ? Outcome.OK
+			: Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no ender_pearl to throw").hint("bring ender pearls (1 each way)");
+		Step look = m -> {
+			Moves.lookAngles(m.player, plan.yRot(), plan.xRot());
+			return Outcome.PENDING;
+		};
+		// 門在珍珠飛到之前都不冷卻、珍珠沒在冷卻才丟
+		Step open = Steps.during(Wait.until(this::canThrow).atMost(OPEN_WAIT)
+			.orFail(_ -> Outcome.timeout(ErrorCode.TIMEOUT, "the gateway stayed on cooldown").hint("try portal action=enter again")), look);
+		UseItem pearl = new UseItem(agent.hands, Inv.only(Items.ENDER_PEARL), Confirm.PEARL_THROWN, GatewayTask::pearlCooling)
+			.aiming(p -> Moves.lookAngles(p, plan.yRot(), plan.xRot())).guardedBy(agent.guard)
+			.failing(ErrorCode.INVALID_ARGUMENT, "the ender pearl left the hand", "throwing the ender pearl had no effect");
+		Step round = Steps.seq(
+			Steps.defer(() -> spot != null ? null : Steps.seq(label("picking_spot"), this::pick)),
+			walk, Steps.run(_ -> haltWalk()), label("aiming"), still, replan, hold, open,
+			Steps.run(m -> {
+				thrownFrom = m.player.blockPosition();
+				lastPos = m.player.position();
+			}),
+			Steps.perform(pearl),
+			Steps.run(_ -> {
+				thrown = true;
+				markProgress();
+			}));
+		return Steps.mapFailure(round, o -> {
+			if (!o.equals(NEXT_SPOT)) return o;
+			spot = null;
+			return Outcome.OK;
+		});
+	}
+
+	private boolean canThrow(Minecraft mc) {
+		boolean open = !(mc.level.getBlockEntity(gateway) instanceof EndGatewayAccessor g)
+			|| GatewayShot.openFor(g.blockagent$age(), g.blockagent$cooldown(), plan.ticks(), OPEN_MARGIN);
+		return open && !pearlCooling(mc);
+	}
+
+	/** 珍珠在冷卻：丟出去的當下客戶端就開始冷卻(javap 26.3：ItemStack.use → UseCooldown.apply → ItemCooldowns.addCooldown)。 */
+	private static boolean pearlCooling(Minecraft mc) {
+		return mc.player.getCooldowns().isOnCooldown(mc.player.getMainHandItem());
 	}
 
 	/** 出手位置候選：現在站的地方(在範圍內的話)、地面上的、墊高的，照分數排。 */
@@ -287,32 +345,24 @@ public final class GatewayTask extends Task {
 		return st.getCollisionShape(level, b).isEmpty() && st.getFluidState().isEmpty();
 	}
 
-	/** 一 tick 算一個候選位置；算得出角度就走過去(就在這裡就直接瞄準)。 */
-	private void pick(Minecraft mc) {
+	/** 一 tick 算一個候選位置，算得出角度就用它；都試過了就失敗。 */
+	private Outcome pick(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		while (tried < spots.size() && tried < MAX_SPOTS) {
-			Spot s = spots.get(tried++);
-			Vec3 from = s.feet().equals(p.blockPosition()) && s.pillar() == 0 ? Projectiles.origin(p)
-				: new Vec3(s.feet().getX() + 0.5, s.feet().getY() + p.getEyeHeight() - 0.1, s.feet().getZ() + 0.5);
-			GatewayShot.Plan pl = planFrom(mc, from);
-			if (pl == null) return;
-			spot = s;
-			plan = pl;
-			markProgress();
-			if (s.feet().equals(p.blockPosition()) && p.onGround()) {
-				enter(Phase.SETTLE);
-			} else {
-				idleTicks = 0;
-				resetApproach();
-				path(Goals.at(s.feet()));
-				enter(Phase.WALK);
-			}
-			return;
+		if (tried >= spots.size() || tried >= MAX_SPOTS) {
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "no reachable spot " + NEAR + "-" + FAR
+					+ " blocks from the gateway to throw the pearl in without risking its bedrock (tried " + tried + ")")
+				.hint("bridge or build to a spot " + NEAR + "-" + FAR + " blocks from the gateway, feet at most " + BELOW + " below and " + ABOVE
+					+ " above it (pillaring up from the ground needs its height + 1 throwaway blocks), then portal action=enter again");
 		}
-		fail(ErrorCode.PATH_BLOCKED, "no reachable spot " + NEAR + "-" + FAR + " blocks from the gateway to throw the pearl in without risking its bedrock (tried "
-				+ tried + ")",
-			"bridge or build to a spot " + NEAR + "-" + FAR + " blocks from the gateway, feet at most " + BELOW + " below and " + ABOVE
-				+ " above it (pillaring up from the ground needs its height + 1 throwaway blocks), then portal action=enter again");
+		Spot s = spots.get(tried++);
+		Vec3 from = s.feet().equals(p.blockPosition()) && s.pillar() == 0 ? Projectiles.origin(p)
+			: new Vec3(s.feet().getX() + 0.5, s.feet().getY() + p.getEyeHeight() - 0.1, s.feet().getZ() + 0.5);
+		GatewayShot.Plan pl = planFrom(mc, from);
+		if (pl == null) return Outcome.PENDING;
+		spot = s;
+		plan = pl;
+		markProgress();
+		return Outcome.OK;
 	}
 
 	private GatewayShot.Plan planFrom(Minecraft mc, Vec3 from) {
@@ -320,101 +370,31 @@ public final class GatewayTask extends Task {
 			Projectiles.water(mc.level));
 	}
 
-	private void walk(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		if (p.blockPosition().equals(spot.feet()) && p.onGround()) {
-			agent.nav.stop();
-			enter(Phase.SETTLE);
-			return;
-		}
-		trackApproach(mc, spot.feet());
-		if (!agent.nav.busy()) {
-			if (++idleTicks > IDLE_TICKS) {
-				enter(Phase.PICK);
-			} else if (idleTicks % 20 == 1) {
-				path(Goals.at(spot.feet()));
-			}
-		} else {
-			idleTicks = 0;
-		}
-	}
-
-	/** 停穩後照實際的出手點再算一次。 */
-	private void settle(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
-		if (speed > 0.01 && agent.tick() - phaseTick < SETTLE_TICKS) return;
-		plan = planFrom(mc, Projectiles.origin(p));
-		if (plan == null) {
-			enter(Phase.PICK);
-			return;
-		}
-		if (!agent.hands.holdBest(mc, Items.ENDER_PEARL, ItemMatcher.ANY)) {
-			fail(ErrorCode.MISSING_MATERIALS, "no ender_pearl to throw", "bring ender pearls (1 each way)");
-			return;
-		}
-		enter(Phase.AIM);
-	}
-
-	/** 門在珍珠飛到之前都不冷卻、珍珠沒在冷卻才丟。 */
-	private void aim(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		Moves.lookAngles(p, plan.yRot(), plan.xRot());
-		boolean open = !(mc.level.getBlockEntity(gateway) instanceof EndGatewayAccessor g)
-			|| GatewayShot.openFor(g.blockagent$age(), g.blockagent$cooldown(), plan.ticks(), OPEN_MARGIN);
-		boolean ready = !p.getCooldowns().isOnCooldown(p.getMainHandItem());
-		if (!open || !ready) {
-			if (agent.tick() - phaseTick > OPEN_WAIT) fail(ErrorCode.TIMEOUT, "the gateway stayed on cooldown", "try portal action=enter again");
-			return;
-		}
-		if (!p.getMainHandItem().is(Items.ENDER_PEARL)) {
-			fail(ErrorCode.INTERRUPTED, "the ender pearl left the hand");
-			return;
-		}
-		thrownFrom = p.blockPosition();
-		lastPos = p.position();
-		long mark = agent.guard.blockMark();
-		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-		var blocked = agent.guard.blockedAfter(mark);
-		if (blocked != null) {
-			fail(blocked.code(), blocked.reason(), blocked.hint());
-			return;
-		}
-		if (!r.consumesAction()) {
-			fail(ErrorCode.INVALID_ARGUMENT, "throwing the ender pearl had no effect");
-			return;
-		}
-		p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-		markProgress();
-		enter(Phase.FLY);
-	}
-
-	/** 等自己被拉走：離門很遠是穿過去了，在門附近是珍珠沒進門。 */
-	private void fly(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		Vec3 was = lastPos;
-		lastPos = p.position();
-		if (lastPos.distanceTo(was) > JUMP) {
+	/** 等自己被拉走：離門很遠是穿過去了，在門附近是珍珠沒進門。最多等珍珠飛到門的時間加 {@link #FLY_MARGIN}。 */
+	private Step fly() {
+		Step pulled = m -> {
+			LocalPlayer p = m.player;
+			Vec3 was = lastPos;
+			lastPos = p.position();
+			if (lastPos.distanceTo(was) <= JUMP) return Outcome.PENDING;
 			if (Math.sqrt(p.blockPosition().distSqr(gateway)) > ARRIVED_FAR) {
+				arrived = true;
 				markProgress();
-				enter(Phase.ARRIVE);
-			} else {
-				fail(ErrorCode.INVALID_ARGUMENT, "the pearl missed the gateway and pulled you to " + Fmt.pos(p.blockPosition()),
-					"check get_surroundings (you may be on the gateway's bedrock), then portal action=enter again");
+				return Outcome.OK;
 			}
-			return;
-		}
-		if (agent.tick() - phaseTick > plan.ticks() + FLY_MARGIN) {
-			fail(ErrorCode.TIMEOUT, "the pearl did not take you through the gateway (it missed or the gateway was cooling down)",
-				"portal action=enter again (ender_pearl left: " + Inv.countWithOffhand(p, Items.ENDER_PEARL) + ")");
-		}
+			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "the pearl missed the gateway and pulled you to " + Fmt.pos(p.blockPosition()))
+				.hint("check get_surroundings (you may be on the gateway's bedrock), then portal action=enter again");
+		};
+		return Steps.defer(() -> Steps.within(plan.ticks() + FLY_MARGIN, pulled,
+			m -> Outcome.timeout(ErrorCode.TIMEOUT, "the pearl did not take you through the gateway (it missed or the gateway was cooling down)")
+				.hint("portal action=enter again (ender_pearl left: " + Inv.countWithOffhand(m.player, Items.ENDER_PEARL) + ")")));
 	}
 
-	/** 到了：等區塊載入，找回程的門(原版把出口門蓋在落點附近、高出地面 10 格)。 */
-	private void arrive(Minecraft mc) {
+	/** 回程的門：原版把出口門蓋在落點附近、高出地面 10 格。 */
+	@Override
+	protected String result(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		List<BlockPos> back = gateways(mc.level, p.blockPosition(), 16);
-		if (back.isEmpty() && agent.tick() - phaseTick < ARRIVE_TICKS) return;
 		Kv kv = Kv.of().put("from_gateway", Fmt.pos(gateway)).put("thrown_from", Fmt.pos(thrownFrom)).put("arrived", Fmt.pos(p.blockPosition()))
 			.put("return_gateway", back.isEmpty() ? "unknown" : Fmt.pos(back.getFirst())).put("chance", Math.round(plan.chance() * 100) / 100.0)
 			.put("return_lands", returnLands);
@@ -422,7 +402,7 @@ public final class GatewayTask extends Task {
 		kv.put("ender_pearl_left", Inv.countWithOffhand(p, Items.ENDER_PEARL));
 		String hint = "memory_write from_gateway and return_gateway into places; portal action=enter x,y,z=return_gateway to go back (1 ender_pearl)"
 			+ (returnOnBedrock ? "; coming back lands on top of from_gateway's bedrock above the void, bridge from there" : "");
-		done(kv.quoted("hint", hint).toString());
+		return kv.quoted("hint", hint).toString();
 	}
 
 	/** 照實際的世界回答 {@link GatewayShot.World}：方塊碰撞照珍珠的射線，落點照丟珍珠的規矩。 */
@@ -466,31 +446,5 @@ public final class GatewayTask extends Task {
 				return level.getBlockState(m.set(x, y, z)).is(Blocks.BEDROCK);
 			}
 		};
-	}
-
-	private void enter(Phase next) {
-		phase = next;
-		phaseTick = agent.tick();
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
-	}
-
-	/** 反射之後：還沒丟就重新走到選好的位置；已經丟了就接著等。 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		if (phase == Phase.SETTLE || phase == Phase.AIM) {
-			path(Goals.at(spot.feet()));
-			enter(Phase.WALK);
-			return;
-		}
-		super.onResume(mc);
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		phaseTick += pausedTicks;
 	}
 }
