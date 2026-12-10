@@ -1,6 +1,9 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
+import blockagent.core.result.Outcome;
 import blockagent.core.combat.RangedFacts.Kind;
 import blockagent.game.scan.RangedItems;
 import blockagent.game.act.Moves;
@@ -69,8 +72,6 @@ public final class ShootTask extends Task {
 	private static final int CROSSBOW_SETTLE = 2;
 
 
-	private enum Phase {SETTLE, DRAW, CHARGE, AIM, TRACK, AFTER}
-
 	/** 發射計畫：視角、瞄準點、預測打到的東西。 */
 	public record Plan(Ballistics.Aim aim, Vec3 point, Projectiles.Hit hit) {
 	}
@@ -81,8 +82,10 @@ public final class ShootTask extends Task {
 	private final Entity target;
 	private final BlockPos block;
 	private final int count;
-	private Phase phase = Phase.SETTLE;
-	private long phaseTick;
+	/** 這一發已經射出去、還沒看完結果。 */
+	private boolean airborne;
+	/** 不再射下一發(射夠了、目標沒了、沒東西可射)。 */
+	private boolean over;
 	private int shots, hits;
 	private String last;
 	private Vec3 landed;
@@ -97,7 +100,6 @@ public final class ShootTask extends Task {
 	private boolean high;
 	/** 丟出去的三叉戟有忠誠(會飛回來)。 */
 	private boolean loyal;
-	private float aimYaw, aimPitch;
 
 	public ShootTask(Agent agent, Item item, blockagent.core.items.ItemMatcher matcher, Entity target, BlockPos block, int count) {
 		super(agent, "shoot");
@@ -344,204 +346,256 @@ public final class ShootTask extends Task {
 		}
 		agent.nav.stop();
 		standStill(mc);
-		enter(Phase.SETTLE);
 	}
 
+	/** 一發一發射：站定、出手、跟著投射物看打到什麼、收尾；目標在出手前沒了就不射了。 */
 	@Override
-	protected void tick(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		if (target != null && phase != Phase.TRACK && phase != Phase.AFTER && (!target.isAlive() || target.isRemoved())) {
-			finish();
-			return;
-		}
-		switch (phase) {
-			case SETTLE -> settle(mc, p);
-			case DRAW -> draw(mc, p);
-			case CHARGE -> charge(mc, p);
-			case AIM -> fireWhenSteady(mc, p);
-			case TRACK -> track(mc, p);
-			case AFTER -> after(p);
+	protected Step flow(Minecraft mc) {
+		return Steps.loop(() -> over ? null
+			: Steps.seq(Steps.until(_ -> targetGone(), Steps.seq(new Settle(), Steps.defer(this::loose))), new Track(), new After()));
+	}
+
+	private boolean targetGone() {
+		return target != null && (!target.isAlive() || target.isRemoved());
+	}
+
+	/** 這種物品怎麼出手。 */
+	private Step loose() {
+		LocalPlayer p = Minecraft.getInstance().player;
+		return switch (kind) {
+			case BOW, TRIDENT -> new Draw();
+			case CROSSBOW -> CrossbowItem.isCharged(p.getMainHandItem()) ? new Steady() : Steps.seq(new Load(), new Steady());
+			case THROW -> this::fireThrow;
+		};
+	}
+
+	/** 陸地上等自己停下來(最多 5 tick)；在水裡、冰上停不下來就不等，直接補償漂移。 */
+	private final class Settle implements Step {
+		private int waited;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			LocalPlayer p = mc.player;
+			standStill(mc);
+			double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
+			boolean drifting = p.isInWater() || waited++ >= SETTLE_TICKS;
+			if (speed > 0.01 && !drifting) return Outcome.PENDING;
+			if (!agent.hands.holdBest(mc, item, matcher)) {
+				return Outcome.lost(ErrorCode.INTERRUPTED, "the " + Inv.id(item) + " is no longer in the inventory");
+			}
+			return Outcome.OK;
 		}
 	}
 
-	/** 陸地上等自己停下來(最多 5 tick)；在水裡、冰上停不下來就不等，直接補償漂移(S4.2n)。 */
-	private void settle(Minecraft mc, LocalPlayer p) {
-		standStill(mc);
-		double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
-		boolean drifting = p.isInWater() || agent.tick() - phaseTick >= SETTLE_TICKS;
-		if (speed > 0.01 && !drifting) return;
-		if (!agent.hands.holdBest(mc, item, matcher)) {
-			fail(ErrorCode.INTERRUPTED, "the " + Inv.id(item) + " is no longer in the inventory");
-			return;
-		}
-		switch (kind) {
-			case BOW, TRIDENT -> {
-				if (!aim(p)) return;
-				loyal = kind == Kind.TRIDENT && has(p.getMainHandItem(), Enchantments.LOYALTY);
-				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
-				enter(Phase.DRAW);
-			}
-			case CROSSBOW -> {
-				if (CrossbowItem.isCharged(p.getMainHandItem())) {
-					enter(Phase.AIM);
-				} else {
-					agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
-					enter(Phase.CHARGE);
-				}
-			}
-			case THROW -> fireThrow(mc, p);
-		}
-	}
-
-	/** 照最新的位置重新算視角並轉頭；打不到或被擋就失敗。 */
-	private boolean aim(LocalPlayer p) {
+	/** 照最新的位置重新算視角並轉頭；打不到或被擋時回傳失敗的原因，瞄好了回傳 null。 */
+	private Outcome aim(LocalPlayer p) {
 		List<Projectiles.Hit> blockedBy = new ArrayList<>();
 		Plan plan = plan(p, model(item), target, block, Projectiles.shooterVel(p), blockedBy, RuleGuard.harmlessPotion(p.getMainHandItem()));
 		if (plan == null) {
 			agent.hands.cancelUse(Minecraft.getInstance());
-			if (blockedBy.isEmpty()) fail(ErrorCode.INVALID_ARGUMENT, "the target moved out of range after " + shots + " shot(s)");
-			else fail(ErrorCode.PATH_BLOCKED, "the line of fire got blocked at " + describe(blockedBy.getFirst()) + " after " + shots + " shot(s)",
-				"move to where the line of fire is clear");
-			return false;
+			if (blockedBy.isEmpty()) return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "the target moved out of range after " + shots + " shot(s)");
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "the line of fire got blocked at " + describe(blockedBy.getFirst()) + " after " + shots + " shot(s)")
+				.hint("move to where the line of fire is clear");
 		}
 		high = plan.aim().high();
 		Moves.lookAngles(p, plan.aim().yRot(), plan.aim().xRot());
-		return true;
+		return null;
+	}
+
+	/** 使用鍵按到一半被放棄：拉著的弓、上到一半的弩收掉，不放出去。 */
+	private void abandonUse(Minecraft mc) {
+		if (mc.player != null && mc.player.isUsingItem()) agent.hands.cancelUse(mc);
 	}
 
 	/** 弓拉滿 20 tick、三叉戟拉 10 tick 才放；期間每 tick 重新瞄準。 */
-	private void draw(Minecraft mc, LocalPlayer p) {
-		agent.hands.keepUsing(mc);
-		if (!p.isUsingItem()) {
-			if (agent.tick() - phaseTick > 5) fail(ErrorCode.INVALID_ARGUMENT, "could not draw the " + Inv.id(item));
-			return;
+	private final class Draw implements Step {
+		private boolean started;
+		private int ticks;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			LocalPlayer p = mc.player;
+			if (!started) {
+				Outcome off = aim(p);
+				if (off != null) return off;
+				started = true;
+				loyal = kind == Kind.TRIDENT && has(p.getMainHandItem(), Enchantments.LOYALTY);
+				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+				return Outcome.PENDING;
+			}
+			ticks++;
+			agent.hands.keepUsing(mc);
+			if (!p.isUsingItem()) {
+				return ticks > 5 ? Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "could not draw the " + Inv.id(item)) : Outcome.PENDING;
+			}
+			Outcome off = aim(p);
+			if (off != null) return off;
+			int need = kind == Kind.BOW ? blockagent.game.combat.Bow.FULL_DRAW : TridentItem.THROW_THRESHOLD_TIME;
+			if (p.getTicksUsingItem() < need) return Outcome.PENDING;
+			Outcome refused = beforeFire(mc, p);
+			if (refused != null) return refused;
+			long mark = agent.guard.blockMark();
+			// 放弓封包沒有視角，先同步瞄準方向
+			syncRotation(p);
+			agent.hands.stopUsing(mc);
+			Outcome stopped = blocked(mark);
+			return stopped != null ? stopped : fired(p);
 		}
-		if (!aim(p)) return;
-		int need = kind == Kind.BOW ? blockagent.game.combat.Bow.FULL_DRAW : TridentItem.THROW_THRESHOLD_TIME;
-		if (p.getTicksUsingItem() < need) return;
-		if (!beforeFire(mc, p)) return;
-		long mark = agent.guard.blockMark();
-		// 放弓封包沒有視角，先同步瞄準方向
-		syncRotation(p);
-		agent.hands.stopUsing(mc);
-		if (blocked(mark)) return;
-		fired(p);
+
+		@Override
+		public void release(Minecraft mc) {
+			abandonUse(mc);
+		}
 	}
 
-	/** 弩上弦：按住到上好箭，放開，再等視角穩定後發射。 */
-	private void charge(Minecraft mc, LocalPlayer p) {
-		agent.hands.keepUsing(mc);
-		if (CrossbowItem.isCharged(p.getMainHandItem())) {
-			agent.hands.stopUsing(mc);
-			enter(Phase.AIM);
-			return;
+	/** 弩上弦：按住到上好箭再放開。 */
+	private final class Load implements Step {
+		private boolean started;
+		private int ticks;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			LocalPlayer p = mc.player;
+			if (!started) {
+				started = true;
+				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+				return Outcome.PENDING;
+			}
+			ticks++;
+			agent.hands.keepUsing(mc);
+			if (CrossbowItem.isCharged(p.getMainHandItem())) {
+				agent.hands.stopUsing(mc);
+				return Outcome.OK;
+			}
+			return !p.isUsingItem() && ticks > 5 ? Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "could not load the crossbow") : Outcome.PENDING;
 		}
-		if (!p.isUsingItem() && agent.tick() - phaseTick > 5) fail(ErrorCode.INVALID_ARGUMENT, "could not load the crossbow");
+
+		@Override
+		public void release(Minecraft mc) {
+			abandonUse(mc);
+		}
 	}
 
 	/** 弩：視角連續 2 tick 變化不超過 4° 才發射(原版弩用伺服器上一 tick 的朝向)。 */
-	private void fireWhenSteady(Minecraft mc, LocalPlayer p) {
-		if (!aim(p)) return;
-		boolean steady = Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - aimYaw)) <= 4 && Math.abs(p.getXRot() - aimPitch) <= 4;
-		syncRotation(p);
-		if (!steady) {
-			aimYaw = p.getYRot();
-			aimPitch = p.getXRot();
-			phaseTick = agent.tick();
-			return;
+	private final class Steady implements Step {
+		private float aimYaw = Float.NaN, aimPitch = Float.NaN;
+		private int steadyTicks;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			LocalPlayer p = mc.player;
+			Outcome off = aim(p);
+			if (off != null) return off;
+			boolean steady = Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - aimYaw)) <= 4 && Math.abs(p.getXRot() - aimPitch) <= 4;
+			syncRotation(p);
+			if (!steady) {
+				aimYaw = p.getYRot();
+				aimPitch = p.getXRot();
+				steadyTicks = 0;
+				return Outcome.PENDING;
+			}
+			if (++steadyTicks < CROSSBOW_SETTLE) return Outcome.PENDING;
+			Outcome refused = beforeFire(mc, p);
+			if (refused != null) return refused;
+			long mark = agent.guard.blockMark();
+			var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
+			Outcome stopped = blocked(mark);
+			if (stopped != null) return stopped;
+			if (!r.consumesAction()) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "the crossbow did not fire");
+			return fired(p);
 		}
-		if (agent.tick() - phaseTick < CROSSBOW_SETTLE) return;
-		if (!beforeFire(mc, p)) return;
-		long mark = agent.guard.blockMark();
-		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-		if (blocked(mark)) return;
-		if (!r.consumesAction()) {
-			fail(ErrorCode.INVALID_ARGUMENT, "the crossbow did not fire");
-			return;
-		}
-		fired(p);
 	}
 
 	/** 丟擲物：使用封包帶著視角，按一下就飛出去。 */
-	private void fireThrow(Minecraft mc, LocalPlayer p) {
-		if (!aim(p)) return;
-		if (!beforeFire(mc, p)) return;
+	private Outcome fireThrow(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		Outcome off = aim(p);
+		if (off != null) return off;
+		Outcome refused = beforeFire(mc, p);
+		if (refused != null) return refused;
 		if (RangedItems.teleports(item)) pearlFrom = p.position();
 		long mark = agent.guard.blockMark();
 		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-		if (blocked(mark)) return;
-		if (!r.consumesAction()) {
-			fail(ErrorCode.INVALID_ARGUMENT, "throwing the " + Inv.id(item) + " had no effect");
-			return;
-		}
+		Outcome stopped = blocked(mark);
+		if (stopped != null) return stopped;
+		if (!r.consumesAction()) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "throwing the " + Inv.id(item) + " had no effect");
 		p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-		fired(p);
+		return fired(p);
 	}
 
-	private boolean blocked(long mark) {
+	/** 出手被規矩擋下時回傳那個原因，沒有回傳 null。 */
+	private Outcome blocked(long mark) {
 		var v = agent.guard.blockedAfter(mark);
-		if (v == null) return false;
-		fail(v.code(), v.reason() + " (after " + shots + " shot(s))", v.hint());
-		return true;
+		return v == null ? null : Outcome.refused(v.code(), v.reason() + " (after " + shots + " shot(s))").hint(v.hint());
 	}
 
-	/** 發射前記下附近已有的投射物和目標的受傷狀態，好認出自己這一發。 */
-	private boolean beforeFire(Minecraft mc, LocalPlayer p) {
+	/** 發射前記下附近已有的投射物和目標的受傷狀態，好認出自己這一發；不能射時回傳原因。 */
+	private Outcome beforeFire(Minecraft mc, LocalPlayer p) {
 		if (target instanceof EndCrystal crystal) {
 			var verdict = agent.guard.canShootCrystal(p, crystal);
 			if (!verdict.allowed()) {
 				agent.guard.reportBlocked("shoot", verdict);
 				agent.hands.cancelUse(mc);
-				fail(verdict.code(), verdict.reason() + " (after " + shots + " shot(s))", verdict.hint());
-				return false;
+				return Outcome.refused(verdict.code(), verdict.reason() + " (after " + shots + " shot(s))").hint(verdict.hint());
 			}
 		}
 		before.clear();
 		for (Projectile e : Sense.now(mc).around(Projectile.class, RANGE, _ -> true)) before.add(e.getId());
 		targetHurt = target instanceof LivingEntity le ? le.hurtTime : 0;
-		return true;
+		return null;
 	}
 
-	private void fired(LocalPlayer p) {
+	private Outcome fired(LocalPlayer p) {
 		shots++;
 		flying = null;
 		flyingLast = Projectiles.origin(p);
 		flyingVel = null;
 		stillTicks = 0;
 		goneTicks = 0;
+		airborne = true;
 		markProgress();
-		enter(Phase.TRACK);
+		return Outcome.OK;
 	}
 
 	/** 跟著自己射出去的投射物，直到它消失或停住。 */
-	private void track(Minecraft mc, LocalPlayer p) {
-		if (target instanceof LivingEntity le && le.hurtTime > targetHurt) targetHurt = 99;
-		if (flying == null) {
-			for (Projectile e : Sense.now(mc).around(Projectile.class, 8, _ -> true)) {
-				if (!before.contains(e.getId()) && e.getOwner() == p) {
-					flying = e;
-					break;
+	private final class Track implements Step {
+		/** 出手後過了幾 tick。 */
+		private int ticks;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (!airborne) return Outcome.OK;
+			LocalPlayer p = mc.player;
+			int since = ticks++;
+			if (target instanceof LivingEntity le && le.hurtTime > targetHurt) targetHurt = 99;
+			if (flying == null) {
+				for (Projectile e : Sense.now(mc).around(Projectile.class, 8, _ -> true)) {
+					if (!before.contains(e.getId()) && e.getOwner() == p) {
+						flying = e;
+						break;
+					}
 				}
+				if (flying == null && since > SPAWN_TICKS) {
+					return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "no projectile appeared after shot " + shots);
+				}
+				return Outcome.PENDING;
 			}
-			if (flying == null && agent.tick() - phaseTick > SPAWN_TICKS) {
-				fail(ErrorCode.INVALID_ARGUMENT, "no projectile appeared after shot " + shots);
+			boolean gone = flying.isRemoved();
+			if (!gone) {
+				Vec3 now = flying.position();
+				stillTicks = now.distanceToSqr(flyingLast) < 1e-4 ? stillTicks + 1 : 0;
+				if (flying.getDeltaMovement().lengthSqr() > 1e-6) flyingVel = flying.getDeltaMovement();
+				flyingLast = now;
 			}
-			return;
+			boolean stuck = stillTicks >= 3;
+			boolean timedOut = since > FLIGHT_TICKS;
+			if (shouldWaitImpactSync(gone, stuck, timedOut, target != null, targetHit(), goneTicks)) {
+				if (gone) goneTicks++;
+				return Outcome.PENDING;
+			}
+			resolve(mc, p, stuck);
+			return Outcome.OK;
 		}
-		boolean gone = flying.isRemoved();
-		if (!gone) {
-			Vec3 now = flying.position();
-			stillTicks = now.distanceToSqr(flyingLast) < 1e-4 ? stillTicks + 1 : 0;
-			if (flying.getDeltaMovement().lengthSqr() > 1e-6) flyingVel = flying.getDeltaMovement();
-			flyingLast = now;
-		}
-		boolean stuck = stillTicks >= 3;
-		boolean timedOut = agent.tick() - phaseTick > FLIGHT_TICKS;
-		if (shouldWaitImpactSync(gone, stuck, timedOut, target != null, targetHit(), goneTicks)) {
-			if (gone) goneTicks++;
-			return;
-		}
-		resolve(mc, p, stuck);
 	}
 
 	/** 追蹤階段是否繼續等待：仍在飛行時持續追蹤；有目標且投射物剛消失但目標狀態尚未同步時，給封包最多 IMPACT_SYNC_TICKS 的緩衝。 */
@@ -588,7 +642,6 @@ public final class ShootTask extends Task {
 			affected = types.isEmpty() ? "none" : String.join(",", types);
 		}
 		if (kind == Kind.TRIDENT && stuck) tridentAt = Fmt.pos(BlockPos.containing(flyingLast));
-		enter(Phase.AFTER);
 	}
 
 	/** 投射物最後的位置沿著飛行方向往前一點，撞到的方塊。 */
@@ -600,27 +653,35 @@ public final class ShootTask extends Task {
 		return hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
 	}
 
-	/** 珍珠等傳送、有忠誠的三叉戟等飛回來，然後射下一發或結束。 */
-	private void after(LocalPlayer p) {
-		long waited = agent.tick() - phaseTick;
-		if (pearlFrom != null && teleported == null) {
-			if (p.position().distanceTo(pearlFrom) > 1.5) {
-				teleported = Fmt.pos(BlockPos.containing(pearlFrom)) + "->" + Fmt.pos(p.blockPosition());
-			} else if (waited < TELEPORT_TICKS) {
-				return;
+	/** 珍珠等傳送、有忠誠的三叉戟等飛回來，然後決定要不要射下一發。 */
+	private final class After implements Step {
+		private int waited;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (!airborne) {
+				// 出手前目標就沒了
+				over = true;
+				return Outcome.OK;
 			}
+			LocalPlayer p = mc.player;
+			int since = waited++;
+			if (pearlFrom != null && teleported == null) {
+				if (p.position().distanceTo(pearlFrom) > 1.5) {
+					teleported = Fmt.pos(BlockPos.containing(pearlFrom)) + "->" + Fmt.pos(p.blockPosition());
+				} else if (since < TELEPORT_TICKS) {
+					return Outcome.PENDING;
+				}
+			}
+			if (kind == Kind.TRIDENT && loyal) {
+				// 有忠誠的會自己飛回來(插在地上時也會)
+				if (!flying.isRemoved() && since < LOYALTY_TICKS) return Outcome.PENDING;
+				if (flying.isRemoved()) tridentAt = null;
+			}
+			airborne = false;
+			over = shots >= count || targetGone() || !canShootAgain(p);
+			return Outcome.OK;
 		}
-		if (kind == Kind.TRIDENT && loyal) {
-			// 有忠誠的會自己飛回來(插在地上時也會)
-			if (!flying.isRemoved() && waited < LOYALTY_TICKS) return;
-			if (flying.isRemoved()) tridentAt = null;
-		}
-		boolean targetDone = target != null && (!target.isAlive() || target.isRemoved());
-		if (shots >= count || targetDone || !canShootAgain(p)) {
-			finish();
-			return;
-		}
-		enter(Phase.SETTLE);
 	}
 
 	/** 還有東西可以射：丟擲物、三叉戟還在背包；弓有箭；弩上好箭或有箭可以上。 */
@@ -631,7 +692,8 @@ public final class ShootTask extends Task {
 		return Inv.count(p, s -> s.is(ItemTags.ARROWS)) > 0 || p.getOffhandItem().is(ItemTags.ARROWS);
 	}
 
-	private void finish() {
+	@Override
+	protected String result(Minecraft mc) {
 		Kv kv = Kv.of().put("item", Inv.id(item)).put("shots", shots).put("hits", hits).put("last", last == null ? "none" : last);
 		if (landed != null && last != null && last.equals("miss")) kv.put("landed", Fmt.pos(BlockPos.containing(landed)));
 		if (target instanceof LivingEntity le) kv.put("target_alive", le.isAlive() && !le.isRemoved()).put("target_hp", round(Math.max(0, le.getHealth())));
@@ -640,7 +702,7 @@ public final class ShootTask extends Task {
 		String hint = tridentAt != null ? "the trident stays where it landed; goto trident_at to pick it up"
 			: kind == Kind.BOW || kind == Kind.CROSSBOW ? "arrows are not picked up automatically" : null;
 		if (hint != null) kv.quoted("hint", hint);
-		done(kv.toString());
+		return kv.toString();
 	}
 
 	private static void syncRotation(LocalPlayer p) {
@@ -653,31 +715,17 @@ public final class ShootTask extends Task {
 		if (mc.player != null) mc.player.setSprinting(false);
 	}
 
-	private void enter(Phase next) {
-		phase = next;
-		phaseTick = agent.tick();
-		if (next == Phase.AIM) {
-			aimYaw = Float.NaN;
-			aimPitch = Float.NaN;
-		}
-	}
-
+	/** 步驟放掉之後使用鍵不留著。 */
 	@Override
-	protected void onStop(Minecraft mc) {
-		var p = mc.player;
-		if (p != null && p.isUsingItem() && (phase == Phase.DRAW || phase == Phase.CHARGE)) agent.hands.cancelUse(mc);
-		else agent.hands.letGo(mc);
+	protected void tidy(Minecraft mc) {
+		agent.hands.letGo(mc);
+		super.tidy(mc);
 	}
 
-	/** 被反射打斷就結束(S4.2n)，不在反射之後自己接著射。 */
+	/** 被反射打斷就結束，不在反射之後自己接著射。 */
 	@Override
 	protected void onSuspend(Minecraft mc) {
-		onStop(mc);
+		super.onSuspend(mc);
 		fail(ErrorCode.INTERRUPTED, "interrupted by a reflex after " + shots + " shot(s)", "check get_surroundings, then shoot again if still needed");
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		phaseTick += pausedTicks;
 	}
 }

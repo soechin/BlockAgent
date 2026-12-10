@@ -1,6 +1,9 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Wait;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
@@ -79,16 +82,17 @@ public final class CrystalTask extends Task {
 	/** 水晶消失後再等幾 tick 讀血量：扣血的封包跟在移除實體之後，同一 tick 或下一 tick 就到(經驗值，多留幾 tick)。 */
 	private static final int SETTLE_TICKS = 5;
 
-	private enum Phase {PLAN, WALK, PLACE, CONFIRM, HIT, BROKEN}
-
 	private final EndCrystal crystal;
-	private Phase phase = Phase.WALK;
+	/** 給 AI 看的進度：plan、walk、place、confirm、hit、broken。 */
+	private String state = "walk";
 	private CrystalCover.Option option;
-	private Item block;
-	/** 正在放的遮蔽方塊；等伺服器回報期間留著。 */
-	private PlaceBlock placing;
-	private long phaseTick;
-	private int idleTicks;
+	/** 站位和擋塊要重新挑(搆不到、放不上去，或反射接手過)。 */
+	private boolean needPlan;
+	/** 已經走到這次挑的站位。 */
+	private boolean arrived;
+	/** 擋塊那格已經有東西擋著(自己放的或原本就有)。 */
+	private boolean covered;
+	/** 擋塊是自己放的。 */
 	private boolean placed;
 	private boolean swung;
 	private int replans;
@@ -113,7 +117,7 @@ public final class CrystalTask extends Task {
 
 	@Override
 	public String progress() {
-		Kv kv = Kv.of().put("target", "end_crystal").put("id", crystal.getId()).put("state", phase.name().toLowerCase(java.util.Locale.ROOT));
+		Kv kv = Kv.of().put("target", "end_crystal").put("id", crystal.getId()).put("state", state);
 		if (option != null) {
 			kv.put("stance", cellText(option.stance()));
 			if (option.cover() != null) kv.put("cover", cellText(option.cover()));
@@ -208,171 +212,170 @@ public final class CrystalTask extends Task {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 		agent.nav.stop();
-		enter(Phase.WALK);
+	}
+
+	/** 走到站位、放擋塊、打下去(搆不到或放不上去就重新挑站位)，再等水晶破掉、等這一下的傷害結算。 */
+	@Override
+	protected Step flow(Minecraft mc) {
+		Step strike = Steps.until(_ -> swung, Steps.onRelease(Steps.loop(this::nextMove), _ -> interrupted()));
+		return Steps.seq(Steps.guard(_ -> swung || present() ? Outcome.OK : Outcome.lost(ErrorCode.NOT_FOUND, "the end crystal is gone"), strike),
+			Steps.within(BREAK_TICKS, _ -> present() ? Outcome.PENDING : Outcome.OK,
+				_ -> Outcome.timeout(ErrorCode.TIMEOUT, "hit the crystal but it did not break")),
+			Steps.run(_ -> state = "broken"), Wait.until(_ -> true).atLeast(SETTLE_TICKS));
 	}
 
 	@Override
-	protected void tick(Minecraft mc) {
-		if (phase != Phase.BROKEN && (crystal.isRemoved() || !crystal.isAlive())) {
-			if (swung) {
-				enter(Phase.BROKEN);
-			} else {
-				fail(ErrorCode.NOT_FOUND, "the end crystal is gone");
-				return;
-			}
-		}
-		switch (phase) {
-			case PLAN -> replan(mc);
-			case WALK -> walk(mc);
-			case PLACE -> place(mc);
-			case CONFIRM -> confirm(mc);
-			case HIT -> hit(mc);
-			case BROKEN -> broken(mc);
-		}
+	protected String result(Minecraft mc) {
+		double lost = Math.max(0, hpBefore - SurvivalScan.hp(mc.player));
+		return Kv.of().put("crystal", "destroyed").put("stance", cellText(option.stance()))
+			.put("cover", placed ? cellText(option.cover()) : "none")
+			.put("hp", Math.round(SurvivalScan.hp(mc.player))).put("lost", Math.round(lost * 10) / 10.0)
+			.put("expected_damage", Math.round(expected * 10) / 10.0).toString();
 	}
 
-	@Override
-	protected void onStop(Minecraft mc) {
-		agent.nav.stop();
+	private boolean present() {
+		return !crystal.isRemoved() && crystal.isAlive();
 	}
 
 	/** 反射(進食、自衛、躲龍息)接手過：位置和血量都變了，還沒打下去就重新挑站位。 */
-	@Override
-	protected void onResume(Minecraft mc) {
+	private void interrupted() {
 		if (swung) return;
 		replans = 0;
-		enter(Phase.PLAN);
+		needPlan = true;
 	}
 
-	private void enter(Phase next) {
-		phase = next;
-		phaseTick = agent.tick();
-		idleTicks = 0;
+	/** 還沒打下去時下一件要做的事。 */
+	private Step nextMove() {
+		if (swung) return null;
 		resetApproach();
+		if (needPlan) return this::replan;
+		if (!arrived) return new Walk();
+		if (option.cover() != null && !covered) return new Cover();
+		return this::hit;
 	}
 
-	private void replan(Minecraft mc) {
+	private Outcome replan(Minecraft mc) {
+		state = "plan";
 		if (++replans > MAX_REPLANS) {
-			fail(ErrorCode.PATH_BLOCKED, "could not settle at a spot within reach of the crystal", "goto next to the crystal first, then attack again");
-			return;
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not settle at a spot within reach of the crystal")
+				.hint("goto next to the crystal first, then attack again");
 		}
 		RuleGuard.Verdict spares = agent.guard.crystalBlastSpares(mc.player, crystal);
-		if (!spares.allowed()) {
-			fail(spares.code(), spares.reason(), spares.hint());
-			return;
-		}
+		if (!spares.allowed()) return Outcome.refused(spares.code(), spares.reason()).hint(spares.hint());
 		Plan plan = plan(agent, mc, crystal);
-		if (plan.error() != null) {
-			fail(plan.error().code(), plan.error().reason(), plan.error().hint());
-			return;
-		}
+		if (plan.error() != null) return Outcome.unmet(plan.error().code(), plan.error().reason()).hint(plan.error().hint());
 		option = plan.option();
+		needPlan = false;
+		arrived = false;
+		covered = false;
 		placed = false;
 		markProgress();
-		enter(Phase.WALK);
+		return Outcome.OK;
 	}
 
-	private void walk(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		BlockPos stance = pos(option.stance());
-		if (p.blockPosition().equals(stance) && p.onGround()) {
-			agent.nav.stop();
-			markProgress();
-			enter(option.cover() == null ? Phase.HIT : Phase.PLACE);
-			return;
-		}
-		trackApproach(mc, stance);
-		if (!agent.nav.busy()) {
+	/** 走到站位那一格站穩。 */
+	private final class Walk implements Step {
+		private int idleTicks;
+
+		@Override
+		public Outcome tick(Minecraft mc) {
+			state = "walk";
+			LocalPlayer p = mc.player;
+			BlockPos stance = pos(option.stance());
+			if (p.blockPosition().equals(stance) && p.onGround()) {
+				agent.nav.stop();
+				markProgress();
+				arrived = true;
+				return Outcome.OK;
+			}
+			trackApproach(mc, stance);
+			if (agent.nav.busy()) {
+				idleTicks = 0;
+				return Outcome.PENDING;
+			}
 			if (++idleTicks > IDLE_TICKS) {
-				fail(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal",
-					"goto next to the crystal first, then attack again");
-				return;
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal")
+					.hint("goto next to the crystal first, then attack again");
 			}
 			path(Goals.at(stance));
-		} else {
-			idleTicks = 0;
+			return Outcome.PENDING;
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			agent.nav.stop();
+		}
+
+		@Override
+		public boolean moving() {
+			return true;
 		}
 	}
 
-	private void place(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		BlockPos cover = pos(option.cover());
-		if (!mc.level.getBlockState(cover).getCollisionShape(mc.level, cover).isEmpty()) {
-			enter(Phase.HIT);
-			return;
-		}
-		block = coverItem(p, agent.nav.scaffoldItems());
-		if (block == null) {
-			fail(ErrorCode.MISSING_MATERIALS, "ran out of blocks to put between you and the crystal", "bring throwaway blocks (e.g. cobblestone)");
-			return;
-		}
-		Direction support = support(mc.level, cover, p.blockPosition());
-		if (support == null || !Reach.canReach(p, cover)) {
-			enter(Phase.PLAN);
-			return;
-		}
-		placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cover, s -> s.is(block)).offhandToo()
-			.against(cover.relative(support), support.getOpposite())
-			.failing(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand",
-				"could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
-		enter(Phase.CONFIRM);
-		confirm(mc);
-	}
+	/** 把擋塊放到自己和水晶之間；那格已經有東西擋著就不必放。 */
+	private final class Cover implements Step {
+		private PlaceBlock placing;
 
-	private void confirm(Minecraft mc) {
-		Outcome o = placing.tick(mc);
-		if (o.pending()) return;
-		placing = null;
-		if (o.kind() == Outcome.Kind.TIMEOUT) {
-			fail(ErrorCode.TIMEOUT, "no server confirmation for the block at " + Fmt.pos(pos(option.cover())));
-		} else if (o.failed()) {
-			fail(o);
-		} else {
+		@Override
+		public Outcome tick(Minecraft mc) {
+			BlockPos cover = pos(option.cover());
+			if (placing == null) {
+				state = "place";
+				LocalPlayer p = mc.player;
+				if (!mc.level.getBlockState(cover).getCollisionShape(mc.level, cover).isEmpty()) {
+					covered = true;
+					return Outcome.OK;
+				}
+				Item block = coverItem(p, agent.nav.scaffoldItems());
+				if (block == null) {
+					return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of blocks to put between you and the crystal")
+						.hint("bring throwaway blocks (e.g. cobblestone)");
+				}
+				Direction support = support(mc.level, cover, p.blockPosition());
+				if (support == null || !Reach.canReach(p, cover)) {
+					needPlan = true;
+					return Outcome.OK;
+				}
+				placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cover, s -> s.is(block)).offhandToo()
+					.against(cover.relative(support), support.getOpposite())
+					.failing(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand",
+						"could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
+				state = "confirm";
+			}
+			Outcome o = placing.tick(mc);
+			if (o.pending()) return o;
+			if (o.kind() == Outcome.Kind.TIMEOUT) return Outcome.timeout(ErrorCode.TIMEOUT, "no server confirmation for the block at " + Fmt.pos(cover));
+			if (o.failed()) return o;
+			covered = true;
 			placed = true;
 			markProgress();
-			enter(Phase.HIT);
+			return Outcome.OK;
 		}
 	}
 
-	private void hit(Minecraft mc) {
-		if (swung) {
-			if (agent.tick() - phaseTick > BREAK_TICKS) fail(ErrorCode.TIMEOUT, "hit the crystal but it did not break");
-			return;
-		}
+	/** 對準水晶打下去；搆不到就重新挑站位。 */
+	private Outcome hit(Minecraft mc) {
+		state = "hit";
 		LocalPlayer p = mc.player;
 		if (!p.isWithinEntityInteractionRange(crystal, 0)) {
-			enter(Phase.PLAN);
-			return;
+			needPlan = true;
+			return Outcome.OK;
 		}
 		Vec3 aim = aimPoint(p, crystal, p.getEyePosition(), null);
 		if (aim == null) {
-			fail(ErrorCode.PATH_BLOCKED, "a block is between your eyes and the crystal", "break it or attack again from another spot");
-			return;
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "a block is between your eyes and the crystal").hint("break it or attack again from another spot");
 		}
 		agent.hands.holdWeapon(mc, _ -> true);
 		RuleGuard.Verdict v = agent.guard.canAttack(crystal);
-		if (!v.allowed()) {
-			fail(v.code(), v.reason(), v.hint());
-			return;
-		}
+		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		expected = RuleGuard.crystalBlast(p, crystal, p.getBoundingBox(), null).taken();
 		hpBefore = SurvivalScan.hp(p);
 		swung = true;
 		Moves.lookAt(p, aim);
 		mc.gameMode.attack(p, crystal);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		phaseTick = agent.tick();
 		markProgress();
-	}
-
-	private void broken(Minecraft mc) {
-		if (agent.tick() - phaseTick < SETTLE_TICKS) return;
-		double lost = Math.max(0, hpBefore - SurvivalScan.hp(mc.player));
-		Kv kv = Kv.of().put("crystal", "destroyed").put("stance", cellText(option.stance()))
-			.put("cover", placed ? cellText(option.cover()) : "none")
-			.put("hp", Math.round(SurvivalScan.hp(mc.player))).put("lost", Math.round(lost * 10) / 10.0)
-			.put("expected_damage", Math.round(expected * 10) / 10.0);
-		done(kv.toString());
+		return Outcome.OK;
 	}
 
 	// ---- 幾何 ----

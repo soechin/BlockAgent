@@ -1,6 +1,9 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
+import blockagent.core.result.Outcome;
 import blockagent.core.entity.Loot;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
@@ -34,7 +37,7 @@ public final class HuntTask extends Task {
 	}
 
 	private final Map<Integer, Drop> drops = new HashMap<>();
-	/** 打倒之後有沒有看到掉落物(沒有的話不算失敗，L6)。 */
+	/** 打倒之後有沒有看到掉落物(沒有的話不算失敗)。 */
 	private boolean dropsSeen;
 	private final LinkedHashMap<String, Integer> pickedUp = new LinkedHashMap<>();
 	private BlockPos destination;
@@ -69,62 +72,107 @@ public final class HuntTask extends Task {
 			: "target=" + targetName + " killed=true picked=" + blockagent.core.result.Kv.counts(pickedUp);
 	}
 
+	/** 先打倒目標，再把牠掉的東西撿起來。 */
 	@Override
-	protected void tick(Minecraft mc) {
-		if (deathTick >= 0) {
-			collect(mc);
-			return;
-		}
-		if (target.isDeadOrDying() && attacked) {
-			deathTick = agent.tick();
-			drops.values().removeIf(drop -> deathTick - drop.spawnTick() > Loot.SPAWN_TICKS
-				|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED);
-			dropsSeen = !drops.isEmpty();
-			markProgress();
-			if (combat != null) combat.release(mc);
-			stopMoving();
-			return;
-		}
-		if (mc.level.getEntity(target.getId()) != target || !target.isAlive()) {
-			fail(ErrorCode.NOT_FOUND, "target left view or died without a confirmed kill");
-			return;
-		}
-		// 怎麼打交給 Combat：苦力怕打了就退、遠程怪舉盾衝過去、有弓就射(S9.1b)
-		if (combat == null) {
-			combat = new Combat(agent, ActionLog.Source.ai, "hunt", new Combat.Mover() {
-				@Override
-				public void path(Goal goal) {
-					HuntTask.this.path(goal);
-					moving = true;
-				}
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(new Fight(), new Collect());
+	}
 
-				@Override
-				public void stop() {
-					stopMoving();
-				}
-			}, true);
-			combat.engage(target);
+	@Override
+	protected String result(Minecraft mc) {
+		// 小動物、沒有掉落物的生物：打倒了就算完成
+		return pickedUp.isEmpty() && !dropsSeen ? "drops=none" : "";
+	}
+
+	/** 任務結束(不是被反射暫停)時收掉戰鬥、寫下這一場的摘要。 */
+	@Override
+	protected void tidy(Minecraft mc) {
+		if (!running() && combat != null) combat.release(mc);
+		super.tidy(mc);
+	}
+
+	/** 打到目標倒下。怎麼打交給 {@link Combat}：苦力怕打了就退、遠程怪舉盾衝過去、有弓就射。 */
+	private final class Fight implements Step {
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (deathTick >= 0) return Outcome.OK;
+			if (target.isDeadOrDying() && attacked) {
+				deathTick = agent.tick();
+				drops.values().removeIf(drop -> deathTick - drop.spawnTick() > Loot.SPAWN_TICKS
+					|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED);
+				dropsSeen = !drops.isEmpty();
+				markProgress();
+				if (combat != null) combat.release(mc);
+				stopMoving();
+				return Outcome.OK;
+			}
+			if (mc.level.getEntity(target.getId()) != target || !target.isAlive()) {
+				return Outcome.lost(ErrorCode.NOT_FOUND, "target left view or died without a confirmed kill");
+			}
+			if (combat == null) {
+				combat = new Combat(agent, ActionLog.Source.ai, "hunt", new Combat.Mover() {
+					@Override
+					public void path(Goal goal) {
+						HuntTask.this.path(goal);
+						moving = true;
+					}
+
+					@Override
+					public void stop() {
+						stopMoving();
+					}
+				}, true);
+				combat.engage(target);
+			}
+			int before = combat.hits();
+			Combat.Outcome outcome = combat.tick(mc);
+			if (outcome == Combat.Outcome.SUBMERGED_TARGET) {
+				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "target is in deep water").hint("use a bow from shore or wait for the target to surface");
+			}
+			if (outcome == Combat.Outcome.OUTMATCHED) {
+				return Outcome.changed(ErrorCode.INTERRUPTED, "withdrew from an unsafe fight").hint("recover or prepare better equipment before hunting again");
+			}
+			if (outcome == Combat.Outcome.BLOCKED) {
+				return Outcome.refused(combat.blocked().code(), combat.blocked().reason()).hint(combat.blocked().hint());
+			}
+			if (combat.engaged()) attacked = true;
+			if (combat.hits() != before) {
+				resetApproach();
+				markProgress();
+			} else {
+				trackApproach(mc, target.position());
+			}
+			return Outcome.PENDING;
 		}
-		int before = combat.hits();
-		Combat.Outcome outcome = combat.tick(mc);
-		if (outcome == Combat.Outcome.SUBMERGED_TARGET) {
-			fail(ErrorCode.PATH_BLOCKED, "target is in deep water", "use a bow from shore or wait for the target to surface");
-			return;
+
+		@Override
+		public void release(Minecraft mc) {
+			// 被反射暫停時只放手、之後接著打；任務結束時由 tidy 收掉並寫摘要
+			if (combat != null && running()) combat.suspend(mc);
+			stopMoving();
 		}
-		if (outcome == Combat.Outcome.OUTMATCHED) {
-			fail(ErrorCode.INTERRUPTED, "withdrew from an unsafe fight", "recover or prepare better equipment before hunting again");
-			return;
+
+		@Override
+		public boolean moving() {
+			return true;
 		}
-		if (outcome == Combat.Outcome.BLOCKED) {
-			fail(combat.blocked().code(), combat.blocked().reason(), combat.blocked().hint());
-			return;
+	}
+
+	/** 撿牠掉的東西：等掉落物出現，一個一個走過去撿，撿完或逾時為止。 */
+	private final class Collect implements Step {
+		@Override
+		public Outcome tick(Minecraft mc) {
+			return collect(mc);
 		}
-		if (combat.engaged()) attacked = true;
-		if (combat.hits() != before) {
-			resetApproach();
-			markProgress();
-		} else {
-			trackApproach(mc, target.position());
+
+		@Override
+		public void release(Minecraft mc) {
+			stopMoving();
+		}
+
+		@Override
+		public boolean moving() {
+			return true;
 		}
 	}
 
@@ -147,7 +195,7 @@ public final class HuntTask extends Task {
 		markProgress();
 	}
 
-	private void collect(Minecraft mc) {
+	private Outcome collect(Minecraft mc) {
 		ItemEntity closest = null;
 		double bestDistance = Double.POSITIVE_INFINITY;
 		for (int id : drops.keySet()) {
@@ -164,21 +212,13 @@ public final class HuntTask extends Task {
 			stopMoving();
 			if (sinceDeath < Loot.SPAWN_TICKS) {
 				if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
-				return;
+				return Outcome.PENDING;
 			}
-			if (pickedUp.isEmpty() && !dropsSeen) {
-				// 小動物、沒有掉落物的生物：打倒了就算完成(L6)
-				done("drops=none");
-			} else if (pickedUp.isEmpty()) {
-				fail(ErrorCode.NOT_FOUND, "killed the target but picked up no keepable drops");
-			} else {
-				done("");
-			}
-			return;
+			if (pickedUp.isEmpty() && dropsSeen) return Outcome.lost(ErrorCode.NOT_FOUND, "killed the target but picked up no keepable drops");
+			return Outcome.OK;
 		}
 		if (sinceDeath >= PICKUP_TIMEOUT_TICKS) {
-			fail(ErrorCode.PATH_BLOCKED, "killed the target but some drops could not be picked up");
-			return;
+			return Outcome.timeout(ErrorCode.PATH_BLOCKED, "killed the target but some drops could not be picked up");
 		}
 		if (WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(closest)
 			&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
@@ -189,9 +229,10 @@ public final class HuntTask extends Task {
 				Moves.lookAt(mc.player, closest.position());
 				holdSwimKeys(true);
 			}
-			return;
+			return Outcome.PENDING;
 		}
 		moveTo(closest.blockPosition(), Goals.pickup(mc.level, closest));
+		return Outcome.PENDING;
 	}
 
 	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
@@ -214,22 +255,5 @@ public final class HuntTask extends Task {
 		agent.nav.stop();
 		destination = null;
 		moving = false;
-	}
-
-	@Override
-	protected void onSuspend(Minecraft mc) {
-		if (combat != null) combat.suspend(mc);
-		stopMoving();
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (combat != null) combat.release(mc);
-		stopMoving();
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		// 讓下一個 tick 根據目標目前的位置重新規劃。
 	}
 }

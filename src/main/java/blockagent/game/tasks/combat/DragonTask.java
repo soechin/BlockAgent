@@ -1,6 +1,9 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Steps;
+import blockagent.game.step.Step;
+import blockagent.core.result.Outcome;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.game.scan.BlockScan;
@@ -42,6 +45,8 @@ public final class DragonTask extends Task {
 	private float lastHp;
 	private int lastPhase = -1;
 	private Vec3 lastPos;
+	/** 打倒並等到出口門之後給 AI 的結果。 */
+	private String outcome = "";
 
 	public DragonTask(Agent agent, EnderDragon dragon) {
 		super(agent, "hunt");
@@ -80,73 +85,90 @@ public final class DragonTask extends Task {
 			+ " phase=" + DragonPolicy.phaseName(DragonFight.phase(dragon)) + " crystals_left=" + crystals + " " + fight.summary();
 	}
 
+	/** 打到龍倒下，再等出口門亮起來。 */
 	@Override
-	protected void tick(Minecraft mc) {
-		if (killedTick >= 0) {
-			// 站著等出口門亮起來是刻意的，不算卡住
-			markProgress();
-			waitForPortal(mc);
-			return;
-		}
-		// 龍飛遠會暫時離開客戶端的追蹤範圍，回來時是新的物件(同一個 id)：跟著換；不見了就站著等牠飛回來
-		EnderDragon seen = mc.level.getEntity(dragon.getId()) instanceof EnderDragon d ? d : DragonFight.findDragon(mc.level);
-		int lastSeenPhase = DragonFight.phase(dragon);
-		if (seen == null) {
-			if (dragon.isDeadOrDying() || lastSeenPhase == DragonPolicy.DYING) {
-				killed(mc);
-				return;
+	protected Step flow(Minecraft mc) {
+		return Steps.seq(new Fight(), this::waitForPortal);
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return outcome;
+	}
+
+	/** 打到龍倒下；怎麼打交給 {@link DragonFight}。 */
+	private final class Fight implements Step {
+		@Override
+		public Outcome tick(Minecraft mc) {
+			if (killedTick >= 0) return Outcome.OK;
+			// 龍飛遠會暫時離開客戶端的追蹤範圍，回來時是新的物件(同一個 id)：跟著換；不見了就站著等牠飛回來
+			EnderDragon seen = mc.level.getEntity(dragon.getId()) instanceof EnderDragon d ? d : DragonFight.findDragon(mc.level);
+			int lastSeenPhase = DragonFight.phase(dragon);
+			if (seen == null) {
+				if (dragon.isDeadOrDying() || lastSeenPhase == DragonPolicy.DYING) return killed(mc);
+				if (missingSince < 0) missingSince = agent.tick();
+				fight.waitOutOfView(mc);
+				markProgress();
+				if (agent.tick() - missingSince > OUT_OF_VIEW_TICKS) {
+					return Outcome.lost(ErrorCode.NOT_FOUND, "the dragon has been out of view for 60s")
+						.hint("get_surroundings in the End to find it; stand near the main island so it comes back");
+				}
+				return Outcome.PENDING;
 			}
-			if (missingSince < 0) missingSince = agent.tick();
-			fight.waitOutOfView(mc);
-			markProgress();
-			if (agent.tick() - missingSince > OUT_OF_VIEW_TICKS) {
-				fail(ErrorCode.NOT_FOUND, "the dragon has been out of view for 60s",
-					"get_surroundings in the End to find it; stand near the main island so it comes back");
+			missingSince = -1;
+			if (seen != dragon) {
+				dragon = seen;
+				fight.retarget(seen);
 			}
-			return;
-		}
-		missingSince = -1;
-		if (seen != dragon) {
-			dragon = seen;
-			fight.retarget(seen);
-		}
-		int phase = DragonFight.phase(dragon);
-		if (dragon.isDeadOrDying() || phase == DragonPolicy.DYING) {
-			killed(mc);
-			return;
-		}
-		if (dragon.getHealth() != lastHp || phase != lastPhase || lastPos == null || mc.player.position().distanceTo(lastPos) > 1) {
-			lastHp = dragon.getHealth();
-			lastPhase = phase;
-			lastPos = mc.player.position();
-			markProgress();
-		}
-		DragonFight.Outcome outcome = fight.tick(mc);
-		// 站著等龍飛近、拉弓、吃東西是刻意的，不要讓脫困反射當成卡住(實測：盤旋時等 10 秒就觸發 unstuck)
-		if (fight.holding()) markProgress();
-		switch (outcome) {
-			case NO_FOOD -> fail(ErrorCode.INTERRUPTED, "low health and nothing to eat (dragon_hp=" + Math.round(dragon.getHealth()) + ")",
-				"get away from the dragon and recover, bring food or golden apples, then hunt ender_dragon again");
-			case BLOCKED -> fail(fight.blocked().code(), fight.blocked().reason(), fight.blocked().hint());
-			case CONTINUE -> {
+			int phase = DragonFight.phase(dragon);
+			if (dragon.isDeadOrDying() || phase == DragonPolicy.DYING) return killed(mc);
+			if (dragon.getHealth() != lastHp || phase != lastPhase || lastPos == null || mc.player.position().distanceTo(lastPos) > 1) {
+				lastHp = dragon.getHealth();
+				lastPhase = phase;
+				lastPos = mc.player.position();
+				markProgress();
 			}
+			DragonFight.Outcome step = fight.tick(mc);
+			// 站著等龍飛近、拉弓、吃東西是刻意的，不要讓脫困反射當成卡住(實測：盤旋時等 10 秒就觸發 unstuck)
+			if (fight.holding()) markProgress();
+			return switch (step) {
+				case NO_FOOD -> Outcome.unmet(ErrorCode.INTERRUPTED, "low health and nothing to eat (dragon_hp=" + Math.round(dragon.getHealth()) + ")")
+					.hint("get away from the dragon and recover, bring food or golden apples, then hunt ender_dragon again");
+				case BLOCKED -> Outcome.refused(fight.blocked().code(), fight.blocked().reason()).hint(fight.blocked().hint());
+				case CONTINUE -> Outcome.PENDING;
+			};
+		}
+
+		@Override
+		public void release(Minecraft mc) {
+			fight.release(mc);
+		}
+
+		@Override
+		public boolean moving() {
+			return true;
 		}
 	}
 
-	private void killed(Minecraft mc) {
+	private Outcome killed(Minecraft mc) {
 		killedTick = agent.tick();
 		fight.release(mc);
 		markProgress();
+		return Outcome.OK;
 	}
 
-	private void waitForPortal(Minecraft mc) {
+	/** 等出口門亮起來(最多 {@link #PORTAL_WAIT_TICKS})，回報出口門與看得到的折躍門。 */
+	private Outcome waitForPortal(Minecraft mc) {
+		// 站著等出口門亮起來是刻意的，不算卡住
+		markProgress();
 		BlockPos center = fight.center(mc);
 		List<BlockPos> portal = BlockScan.scan(mc, List.of(Blocks.END_PORTAL), 48, 1, null);
-		if (portal.isEmpty() && agent.tick() - killedTick < PORTAL_WAIT_TICKS) return;
+		if (portal.isEmpty() && agent.tick() - killedTick < PORTAL_WAIT_TICKS) return Outcome.PENDING;
 		BlockPos exit = portal.isEmpty() ? center : portal.getFirst();
 		BlockPos gateway = gateway(mc, center);
-		done("killed=true exit_portal=" + Fmt.pos(exit) + (gateway == null ? "" : " gateway=" + Fmt.pos(gateway)) + " " + fight.summary()
-			+ " hint=\"portal action=enter at the exit portal to return to the overworld (your spawn point)\"");
+		outcome = "killed=true exit_portal=" + Fmt.pos(exit) + (gateway == null ? "" : " gateway=" + Fmt.pos(gateway)) + " " + fight.summary()
+			+ " hint=\"portal action=enter at the exit portal to return to the overworld (your spawn point)\"";
+		return Outcome.OK;
 	}
 
 	/** 看得到的折躍門(主島中心外的一圈)。 */
@@ -169,15 +191,5 @@ public final class DragonTask extends Task {
 			}
 		}
 		return best;
-	}
-
-	@Override
-	protected void onSuspend(Minecraft mc) {
-		fight.release(mc);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		fight.release(mc);
 	}
 }
