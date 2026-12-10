@@ -1,15 +1,26 @@
 package blockagent.game.tasks.entity;
 
-
-import blockagent.game.nav.Goals;
-import blockagent.game.act.Body;
-import blockagent.game.tasks.EntityTask;
-import blockagent.game.act.Moves;
-import blockagent.game.tasks.combat.HuntTask;
-import blockagent.game.Agent;
-import blockagent.game.Inv;
-import blockagent.game.world.WaterFloat;
 import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import blockagent.game.Agent;
+import blockagent.game.Fmt;
+import blockagent.game.Inv;
+import blockagent.game.act.Body;
+import blockagent.game.act.Moves;
+import blockagent.game.act.UseEntity;
+import blockagent.game.nav.Goals;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
+import blockagent.game.tasks.EntityTask;
+import blockagent.game.tasks.combat.HuntTask;
+import blockagent.game.world.WaterFloat;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -17,19 +28,20 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.Map;
-
 /** 對生物用手上的物品(use_on_entity)：剪羊毛、餵食繁殖、拴繩、擠奶…，用完撿起掉在旁邊的東西。 */
 public final class UseEntityTask extends EntityTask {
-	/** 撿掉落物最多等多久(3 秒；經驗值)，撿到一個就重算。 */
+	/** 連續這麼久沒撿到新的掉落物就不撿了(3 秒；經驗值)，撿到一個就重算。 */
 	private static final int COLLECT_TICKS = 60;
 
 	private final Item item; // null=空手
 	private Map<String, Integer> before;
-	private long usedTick = -1;
+	/** 已經對目標用過了(被打斷後回來不再用第二次，只接著撿)。 */
+	private boolean used;
+	/** 互動後 {@link HuntTask#DROP_SPAWN_TICKS} 內在目標旁邊生成的物品算這一下掉的；這段時間內是 true。 */
+	private boolean dropsExpected;
 	/** 互動後在目標旁邊新生成、還沒撿到的物品(OwnershipTracker 通知)。 */
-	private final java.util.Set<Integer> drops = new java.util.HashSet<>();
-	private long lastPickTick;
+	private final Set<Integer> drops = new HashSet<>();
+	private int picked;
 
 	public UseEntityTask(Agent agent, Entity target, Item item) {
 		super(agent, "use_on_entity", target);
@@ -40,6 +52,10 @@ public final class UseEntityTask extends EntityTask {
 		return item == null ? "空手" : name(item);
 	}
 
+	private String whatId() {
+		return item == null ? "empty hand" : Inv.id(item);
+	}
+
 	@Override
 	public String describe() {
 		return "對 " + hudName() + " 用" + what();
@@ -47,132 +63,114 @@ public final class UseEntityTask extends EntityTask {
 
 	@Override
 	public String progress() {
-		return "target=" + targetName + (usedTick < 0 ? " state=walking" : " state=collecting");
+		return "target=" + targetName + (used ? " state=collecting" : " state=walking");
 	}
-
-	private BlockPos collectKey;
 
 	@Override
 	protected void start(Minecraft mc) {
 		before = Inv.summary(mc.player);
 	}
 
+	/** 走近 → 拿好東西按右鍵 → 撿起這一下掉出來的東西。 */
 	@Override
-	protected void onStop(Minecraft mc) {
-		super.onStop(mc);
-		// 撿東西時的走路不在 EntityTask 的記錄裡，取消時也要停下(H12)
-		agent.nav.stop();
+	protected Step flow(Minecraft mc) {
+		UseEntity click = use().failing("using " + whatId() + " on " + targetName + " had no effect (already sheared, wrong food, cooldown, or a baby)",
+			"using " + whatId() + " on " + targetName + " had no effect");
+		if (item == null) click.holding(ItemStack::isEmpty, ErrorCode.INVALID_ARGUMENT, "need an empty hand but the inventory has no free slot");
+		else click.holding(s -> s.is(item), ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
+		Step use = Steps.defer(() -> used ? null : Steps.seq(
+			approach(),
+			// 掉落物可能跟這一下的結果同一個 tick 到：先開始記
+			Steps.run(_ -> dropsExpected = true),
+			Steps.perform(click),
+			Steps.run(_ -> {
+				used = true;
+				markProgress();
+			})));
+		return Steps.seq(use, Steps.defer(this::collect));
 	}
 
 	@Override
-	protected void onResume(Minecraft mc) {
-		collectKey = null;
-		super.onResume(mc);
+	protected String result(Minecraft mc) {
+		String change = Inv.diff(before, Inv.summary(mc.player));
+		return change.isEmpty() ? "" : "inv_change=" + change;
 	}
 
-	@Override
-	protected void tick(Minecraft mc) {
-		if (usedTick >= 0) {
-			collect(mc);
-			return;
-		}
-		if (!present(mc)) {
-			fail(ErrorCode.NOT_FOUND, targetName + " is no longer nearby");
-			return;
-		}
-		if (!approach(mc)) return;
-		boolean held = item == null ? agent.hands.hold(mc, ItemStack::isEmpty) : agent.hands.hold(mc, s -> s.is(item));
-		if (!held) {
-			fail(item == null ? ErrorCode.INVALID_ARGUMENT : ErrorCode.MISSING_MATERIALS,
-				item == null ? "need an empty hand but the inventory has no free slot" : "no " + Inv.id(item) + " in inventory");
-			return;
-		}
-		long mark = agent.guard.blockMark();
-		var r = interact(mc);
-		if (!r.consumesAction()) {
-			var v = agent.guard.blockedAfter(mark);
-			if (v != null) fail(v.code(), v.reason(), v.hint());
-			else fail(ErrorCode.INVALID_ARGUMENT, "using " + (item == null ? "empty hand" : Inv.id(item)) + " on " + targetName + " had no effect (already sheared, wrong food, cooldown, or a baby)");
-			return;
-		}
-		usedTick = agent.tick();
-		lastPickTick = usedTick;
-		markProgress();
-	}
-
-	/** 互動後 {@link HuntTask#DROP_SPAWN_TICKS} 內在目標旁邊生成的物品算這一下掉的。 */
 	@Override
 	public void onItemSpawn(ItemEntity item) {
-		if (usedTick < 0 || agent.tick() - usedTick > HuntTask.DROP_SPAWN_TICKS) return;
-		if (item.distanceToSqr(target) <= HuntTask.DROP_RADIUS_SQUARED) drops.add(item.getId());
+		if (dropsExpected && item.distanceToSqr(target) <= HuntTask.DROP_RADIUS_SQUARED) drops.add(item.getId());
 	}
 
 	@Override
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		if (drops.remove(item.getId())) {
-			lastPickTick = agent.tick();
+			picked++;
 			markProgress();
 		}
 	}
 
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		if (usedTick >= 0) usedTick += pausedTicks;
-		lastPickTick += pausedTicks;
+	/** 撿起互動後掉在目標旁邊的新物品(剪下的羊毛等)；一直撿不到就失敗並附位置。 */
+	private Step collect() {
+		Step window = Steps.seq(Wait.until(_ -> true).atLeast(HuntTask.DROP_SPAWN_TICKS), Steps.run(_ -> dropsExpected = false));
+		Step pick = Steps.progressing(COLLECT_TICKS, _ -> picked, 0, Steps.loop(this::nextDrop), this::leftBehind);
+		return Steps.seq(Steps.run(_ -> dropsExpected = true), Steps.during(pick, window));
 	}
 
-	/** 撿起互動後掉在目標旁邊的新物品(剪下的羊毛等)，撿到一個就再等 {@link #COLLECT_TICKS}；撿不完回失敗並附位置。 */
-	private void collect(Minecraft mc) {
-		long since = agent.tick() - usedTick;
+	private ItemEntity closestDrop(Minecraft mc) {
 		ItemEntity closest = null;
-		for (int id : java.util.List.copyOf(drops)) {
-			if (!(mc.level.getEntity(id) instanceof ItemEntity item) || !item.isAlive()) {
+		for (int id : List.copyOf(drops)) {
+			if (!(mc.level.getEntity(id) instanceof ItemEntity drop) || !drop.isAlive()) {
 				drops.remove(id);
-			} else if (closest == null || item.distanceToSqr(mc.player) < closest.distanceToSqr(mc.player)) {
-				closest = item;
+			} else if (closest == null || drop.distanceToSqr(mc.player) < closest.distanceToSqr(mc.player)) {
+				closest = drop;
 			}
 		}
-		if (closest != null && agent.tick() - lastPickTick < COLLECT_TICKS) {
-			if (WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(closest)
-				&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
-				if (collectKey != null || agent.nav.busy()) {
-					agent.nav.stop();
-					collectKey = null;
-				}
+		return closest;
+	}
+
+	/** 自己浮在水面、掉落物也漂在看得到的水面上：導航在水面走不好，直接游過去。 */
+	private static boolean afloat(Minecraft mc, ItemEntity drop) {
+		return WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(drop) && WaterFloat.isOnWaterSurface(mc.level, drop);
+	}
+
+	private Step nextDrop() {
+		Minecraft mc = Minecraft.getInstance();
+		ItemEntity drop = closestDrop(mc);
+		if (drop == null) {
+			if (!dropsExpected) return null;
+			// 等掉落物生成；人在水裡就踩水
+			return Steps.during(Wait.until(m -> !dropsExpected || closestDrop(m) != null), m -> {
+				if (WaterFloat.needsSurfaceFloat(m)) tread(false);
+				return Outcome.PENDING;
+			});
+		}
+		if (afloat(mc, drop)) {
+			return Steps.until(m -> !drop.isAlive() || !afloat(m, drop), m -> {
 				if (agent.control.userLooking()) {
-					holdSwimKeys(false);
+					tread(false);
 				} else {
-					Moves.lookAt(mc.player, closest.position());
-					holdSwimKeys(true);
+					Moves.lookAt(m.player, drop.position());
+					tread(true);
 				}
-				return;
-			}
-			// 掉落物換了位置才重新規劃，不要每 tick 都重新尋路(H12)
-			BlockPos at = closest.blockPosition();
-			if (!at.equals(collectKey)) {
-				collectKey = at;
-				path(Goals.pickup(mc.level, closest));
-			}
-			return;
+				return Outcome.PENDING;
+			});
 		}
-		if (since < HuntTask.DROP_SPAWN_TICKS) {
-			if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
-			return; // 等掉落物生成
-		}
-		agent.nav.stop();
+		// 掉落物換了位置就重新挑、重新規劃
+		BlockPos at = drop.blockPosition();
+		return Steps.until(m -> !drop.isAlive() || !drop.blockPosition().equals(at) || afloat(m, drop),
+			WalkTo.toward(this, Goals.pickup(mc.level, drop), at, _ -> false, _ -> Outcome.OK));
+	}
+
+	private Outcome leftBehind(Minecraft mc) {
 		String change = Inv.diff(before, Inv.summary(mc.player));
-		if (closest != null) {
-			String left = String.join(";", drops.stream().map(mc.level::getEntity).filter(java.util.Objects::nonNull)
-				.map(e -> blockagent.game.Fmt.pos(e.blockPosition())).distinct().limit(5).toList());
-			fail(ErrorCode.PATH_BLOCKED, "used " + (item == null ? "empty hand" : Inv.id(item)) + " on " + targetName + " but some drops could not be picked up; drops_left=" + left
-				+ (change.isEmpty() ? "" : " inv_change=" + change), "walk to drops_left to pick them up");
-			return;
-		}
-		done(change.isEmpty() ? "" : "inv_change=" + change);
+		String left = String.join(";", drops.stream().map(mc.level::getEntity).filter(Objects::nonNull)
+			.map(e -> Fmt.pos(e.blockPosition())).distinct().limit(5).toList());
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, "used " + whatId() + " on " + targetName + " but some drops could not be picked up; drops_left=" + left
+			+ (change.isEmpty() ? "" : " inv_change=" + change)).hint("walk to drops_left to pick them up");
 	}
 
 	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
-	private void holdSwimKeys(boolean forward) {
+	private void tread(boolean forward) {
 		agent.body.press(Body.Key.JUMP);
 		agent.body.press(Body.Key.FORWARD, forward);
 	}

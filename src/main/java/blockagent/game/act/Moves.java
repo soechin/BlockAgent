@@ -1,5 +1,6 @@
 package blockagent.game.act;
 
+import net.minecraft.world.entity.Entity;
 import blockagent.game.scan.Reach;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -81,5 +82,11 @@ public final class Moves {
 			}
 		}
 		return null;
+	}
+
+	/** 打目標一下並揮手(能不能打由呼叫端先問 {@code RuleGuard.canAttack}；冷卻與走位由呼叫端決定)。 */
+	public static void attack(Minecraft mc, Entity target) {
+		mc.gameMode.attack(mc.player, target);
+		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 	}
 }

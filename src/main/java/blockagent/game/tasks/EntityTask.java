@@ -1,30 +1,20 @@
 package blockagent.game.tasks;
 
-import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
-import blockagent.game.act.Moves;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
 import blockagent.game.Agent;
+import blockagent.game.act.UseEntity;
+import blockagent.game.step.Step;
+import blockagent.game.step.WalkToEntity;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.decoration.BlockAttachedEntity;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.EntityHitResult;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.phys.Vec3;
 
-/** 先走到生物或載具旁邊，再對它按右鍵的任務(use_on_entity、mount)共用的走近與互動。 */
+/** 先走到生物或載具旁邊，再對它按右鍵的任務(use_on_entity、mount、barter、trade)共用的目標、走近與互動。 */
 public abstract class EntityTask extends Task {
-	private static final int REPATH_INTERVAL = 5;
-
 	protected final Entity target;
 	protected final String targetName;
-	private BlockPos destination;
-	private long lastPathTick = Long.MIN_VALUE / 2;
 
 	protected EntityTask(Agent agent, String name, Entity target) {
 		super(agent, name);
@@ -37,11 +27,6 @@ public abstract class EntityTask extends Task {
 		return target.getName().getString();
 	}
 
-	@Override
-	public boolean moves() {
-		return true;
-	}
-
 	/** 走近生物只用走的：不墊方塊翻過柵欄、不挖開圍欄或牆。 */
 	@Override
 	public PathRules pathRules() {
@@ -50,61 +35,17 @@ public abstract class EntityTask extends Task {
 
 	/** 目標還在嗎。 */
 	protected boolean present(Minecraft mc) {
-		return mc.level.getEntity(target.getId()) == target && target.isAlive();
+		return WalkToEntity.present(mc, target);
 	}
 
-	/** 走近；已經碰得到就停下並回傳 true。 */
-	protected boolean approach(Minecraft mc) {
-		var p = mc.player;
-		trackApproach(mc, target.position());
-		if (canSee(p, target) && p.isWithinEntityInteractionRange(target, 0)) {
-			if (destination != null) {
-				agent.nav.stop();
-				destination = null;
-			}
-			return true;
-		}
-		trackApproach(p.position(), target.position());
-		BlockPos at = target.blockPosition();
-		if (agent.tick() - lastPathTick >= REPATH_INTERVAL && !(at.equals(destination) && agent.nav.busy())) {
-			destination = at;
-			lastPathTick = agent.tick();
-			path(Goals.near(at, 1));
-		}
-		return false;
+	/** 走到碰得到目標的地方；牠不見了就以 NOT_FOUND 失敗。 */
+	protected Step approach() {
+		return new WalkToEntity(this, target, mc -> UseEntity.inReach(mc.player, target),
+			_ -> Outcome.unmet(ErrorCode.NOT_FOUND, targetName + " is no longer nearby"));
 	}
 
-	/**
-	 * 拴繩結等 {@link BlockAttachedEntity} 位於所附方塊內，原版 {@code hasLineOfSight} 以 COLLIDER 射向中心會被該方塊擋住；
-	 * 改以視線到外框表面的 OUTLINE 射線判斷，只放行未撞到其他方塊(或僅碰到目標本身所占格)的情況。
-	 */
-	private static boolean canSee(LocalPlayer p, Entity target) {
-		if (p.hasLineOfSight(target)) return true;
-		if (!(target instanceof BlockAttachedEntity attached)) return false;
-		Vec3 eye = p.getEyePosition();
-		Vec3 center = target.getBoundingBox().getCenter();
-		Vec3 surface = target.getBoundingBox().clip(eye, center).orElse(center);
-		var hit = p.level().clip(new ClipContext(eye, surface, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
-		return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(attached.getPos());
-	}
-
-	/** 看著目標按右鍵(規矩由 MultiPlayerGameModeMixin.interact 檢查)。 */
-	protected InteractionResult interact(Minecraft mc) {
-		var p = mc.player;
-		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		InteractionResult r = mc.gameMode.interact(p, target, new EntityHitResult(target, target.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
-		if (r.consumesAction()) p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
-		return r;
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (destination != null) agent.nav.stop();
-		destination = null;
-	}
-
-	@Override
-	protected void onResume(Minecraft mc) {
-		destination = null;
+	/** 對目標按右鍵的動作，由任務接著指定手上拿什麼、憑什麼算成功。 */
+	protected UseEntity use() {
+		return new UseEntity(agent.guard, agent.hands, target);
 	}
 }

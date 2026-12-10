@@ -1,6 +1,14 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.UseEntity;
+import blockagent.game.step.Step;
+import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
+import blockagent.game.step.WalkTo;
+import blockagent.game.step.WalkToEntity;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
@@ -9,7 +17,6 @@ import blockagent.game.tasks.Task;
 import blockagent.game.tasks.combat.HuntTask;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.entity.LivestockPlan;
-import blockagent.core.StuckPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -23,8 +30,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
@@ -32,9 +37,7 @@ import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -62,14 +65,10 @@ public final class LivestockTask extends Task {
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/** 繁殖時走向一隻動物最多花多久(10 秒；經驗值，短於原版發情 30 秒，免得第 2 隻走太久錯過第 1 隻)。 */
 	private static final int BREED_ACQUIRE_MAX_TICKS = 200;
-	/** 餵食後等伺服器廣播愛心事件({@code EntityEvent.IN_LOVE_HEARTS})最多多久(1 秒；經驗值，同 {@link PenGate#CONFIRM_TICKS})。 */
-	private static final int FEED_CONFIRM_TICKS = 20;
 	/** 打一隻最多花多久(20 秒；經驗值)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
 	private static final int STRIKE_MAX_TICKS = 400;
 	/** 撿一批掉落物最多花多久(10 秒；經驗值)，撿到一個就重算；只算真的在撿的時間，不含開關門。 */
 	private static final int COLLECT_MAX_TICKS = 200;
-	/** 重新規劃路線的最短間隔：動物會移動，每秒重算一次就夠(經驗值，同 herd)。 */
-	private static final int REPATH_TICKS = 20;
 	/** 目標動物移動超過這麼遠才換目的地(格；經驗值，同 herd，避免每 tick 重新尋路打斷走路)。 */
 	private static final double RETARGET_DISTANCE = 2;
 	/** 原版橫掃的範圍：目標碰撞箱往旁邊放大 1 格、上下 0.25 格(同 {@link RuleGuard#protectedNearTarget})。 */
@@ -85,10 +84,8 @@ public final class LivestockTask extends Task {
 	 * 2 格涵蓋門內那格與左右兩格。
 	 */
 	private static final double GATE_CLEAR_DISTANCE = 2.0;
-	/** 開門前最多等門口的動物走開多久(5 秒；經驗值)，之後照開。 */
-	private static final int GATE_WAIT_MAX_TICKS = 100;
-
-	private enum Phase {ENTER, WORK, COLLECT, EXIT, CLOSE}
+	/** 這一隻不做了、也不記原因(湊對的時限過了、整批做不下去)。 */
+	private static final Outcome DROP = Outcome.changed(ErrorCode.INTERRUPTED, "");
 
 	/** 圍欄裡的這種動物：成年的、幼年的、可以剪的(只有剪羊毛時)。 */
 	public record Census(List<Animal> adults, List<Animal> babies, List<Animal> shearable) {
@@ -109,7 +106,8 @@ public final class LivestockTask extends Task {
 	/** 從柵欄門進出(圍欄沒有門時為 null：只會發生在開工時已經在裡面)。 */
 	private final PenDoor door;
 
-	private Phase phase;
+	/** 做到哪一段(給進度顯示)。 */
+	private String state;
 	private int handled;
 	private final Set<Integer> killed = new HashSet<>();
 	private final Set<Integer> bred = new HashSet<>();
@@ -118,25 +116,25 @@ public final class LivestockTask extends Task {
 	private final Map<Integer, Vec3> drops = new HashMap<>();
 	private final LinkedHashMap<String, Integer> picked = new LinkedHashMap<>();
 	private final List<BlockPos> dropsLeft = new ArrayList<>();
+	/** 正在處理的這一隻。 */
 	private Animal target;
-	private long targetSince;
+	/** 已經打過、還沒確認死了沒的那一隻(被打斷後回來接著打，死了照算)。 */
+	private Animal struck;
+	/** 餵了、還在等愛心確認的那一隻。 */
 	private Animal feeding;
-	private long fedSentAt;
+	/** 一對裡已經餵好的第 1 隻，與餵好的遊戲 tick(發情的時限由伺服器照算，被打斷的時間不扣)。 */
 	private Animal firstMate;
 	private long firstMateAt;
 	private int fedTotal;
-	private long actedAt = -1;
-	private Vec3 actedAtPos;
-	private boolean attacked;
-	private boolean jumpedForCrit;
-	private int collectTicks;
-	private Goal goal;
-	private BlockPos goalPos;
-	private long lastPathTick = Long.MIN_VALUE / 2;
-	private int pathFailures;
-	private int gateWaitTicks;
+	/** 剛動手：這段時間在 {@link #dropsNear}(或正在處理的那一隻)旁邊生成的物品算這一下掉的。 */
+	private boolean dropsExpected;
+	private Vec3 dropsNear;
+	private int pickups;
+	/** 整批做完或做不下去了(被打斷後回來不再進圍欄)。 */
+	private boolean workDone;
 	private String stopped;
 	private boolean gateLeftOpen;
+	private String resultText = "";
 
 	public LivestockTask(Agent agent, ClientLevel level, String type, HerdTask.Pen pen, Action action, int wanted, int keep,
 						 Predicate<ItemStack> lure, Predicate<ItemStack> food, boolean startedInside, Set<Integer> animalsAtStart) {
@@ -159,11 +157,10 @@ public final class LivestockTask extends Task {
 
 			@Override
 			public boolean holdGate(Minecraft mc) {
-				return waitGateClear(mc, pen.gate());
+				return gateCrowded(mc, pen.gate());
 			}
 		});
-		phase = startedInside ? Phase.WORK : Phase.ENTER;
-		if (phase == Phase.ENTER) door.begin(true);
+		state = startedInside ? "work" : "enter";
 	}
 
 	// ---- 圍欄裡的動物 ----
@@ -230,12 +227,7 @@ public final class LivestockTask extends Task {
 	@Override
 	public String progress() {
 		return Kv.of().put("action", action.name().toLowerCase(java.util.Locale.ROOT)).put("target", type.replace("minecraft:", ""))
-			.put(doneKey(), handled + "/" + wanted).put("phase", phase.name().toLowerCase(java.util.Locale.ROOT)).toString();
-	}
-
-	@Override
-	public boolean moves() {
-		return true;
+			.put(doneKey(), handled + "/" + wanted).put("phase", state).toString();
 	}
 
 	/** 在圍欄裡不衝刺(撞開動物)、不挖不放(挖穿柵欄或墊方塊翻過去，動物會從缺口跑掉)。 */
@@ -244,56 +236,40 @@ public final class LivestockTask extends Task {
 		return PathRules.FREE.walkOnly().noSprint();
 	}
 
-	@Override
-	protected void tick(Minecraft mc) {
-		if (mc.level != level) {
-			fail(ErrorCode.INTERRUPTED, "dimension changed");
-			return;
-		}
-		switch (phase) {
-			case ENTER, EXIT, CLOSE -> passGate(mc);
-			case WORK -> work(mc);
-			case COLLECT -> collect(mc);
-		}
-	}
-
-	private void enter(Phase next) {
-		phase = next;
-		feeding = null;
-		jumpedForCrit = false;
-		gateWaitTicks = 0;
-		stopWalking();
-		resetApproach();
-		markProgress();
-		// 進圍欄、出圍欄；在圍欄裡開工的收尾只從裡面關門
-		if (door != null && next != Phase.WORK && next != Phase.COLLECT) door.begin(next != Phase.EXIT);
-	}
-
-	// ---- 走路 ----
-
-	private void stopWalking() {
-		if (goal != null || agent.nav.busy()) agent.nav.stop();
-		goal = null;
-		goalPos = null;
-	}
-
 	/**
-	 * 往 {@code pos} 附近走；目的地移動不到 {@code tolerance} 格又還在走就不重算。
-	 * 走不到(Baritone 停了又沒到)累計到上限回 false。
+	 * 進圍欄(進來後關門才開工) → 一隻一隻處理、每隻做完撿牠的掉落物 → 出圍欄關門(開工時就在圍欄裡的只從裡面把門關上) → 回報。
+	 * 被打斷後回來：還沒做完就照當下的位置重新進圍欄，已經處理的不重做；做完了就只收尾。
 	 */
-	private boolean walk(BlockPos pos, Goal g, double tolerance) {
-		boolean retarget = goalPos == null || Math.sqrt(pos.distSqr(goalPos)) > tolerance;
-		if (!retarget && (agent.nav.busy() || agent.tick() - lastPathTick < REPATH_TICKS)) return true;
-		if (!retarget && StuckPolicy.isExhausted(++pathFailures)) return false;
-		if (retarget) {
-			pathFailures = 0;
-			resetApproach();
-		}
-		goalPos = pos;
-		goal = g;
-		lastPathTick = agent.tick();
-		path(g);
-		return true;
+	@Override
+	protected Step flow(Minecraft mc) {
+		Step work = Steps.defer(() -> workDone ? null : Steps.seq(
+			Steps.defer(() -> startedInside ? null : Steps.seq(label("enter"), door.cross(true))),
+			label("work"),
+			Steps.loop(this::nextAnimal),
+			Steps.run(_ -> workDone = true)));
+		Step all = Steps.seq(work, Steps.defer(this::leave), Steps.defer(() -> Steps.result(conclude(Minecraft.getInstance()))));
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), all);
+	}
+
+	@Override
+	protected String result(Minecraft mc) {
+		return resultText;
+	}
+
+	private Step label(String name) {
+		return Steps.run(_ -> state = name);
+	}
+
+	/** 這一隻不做了，原因記進 {@code skipped=}。 */
+	private static Outcome skip(String reason) {
+		return Outcome.changed(ErrorCode.INTERRUPTED, reason);
+	}
+
+	/** 整批做不下去了(沒剪刀、沒食物)。 */
+	private Outcome halt(String why) {
+		stopped = why;
+		workDone = true;
+		return DROP;
 	}
 
 	/** 開門前收起動物會跟的主副手食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)。 */
@@ -305,37 +281,22 @@ public final class LivestockTask extends Task {
 
 	// ---- 進出圍欄 ----
 
-	/** 進圍欄(進來後關門才開工)、出圍欄或在圍欄裡開工的收尾關門；門還開著時回報 {@code gate_open}。 */
-	private void passGate(Minecraft mc) {
-		if (door == null) {
-			finish(mc);
-			return;
-		}
-		switch (door.tick(mc)) {
-			case RUNNING -> {
-			}
-			case DONE -> {
-				if (phase == Phase.ENTER) {
-					enter(Phase.WORK);
-				} else {
-					gateLeftOpen = door.leftOpen();
-					finish(mc);
-				}
-			}
-			case BLOCKED -> fail(ErrorCode.PATH_BLOCKED, phase == Phase.ENTER ? door.failure() : door.failure() + "; " + summary(mc), door.hint());
-		}
+	/** 收尾：出圍欄關門，或在圍欄裡開工的只從裡面把門關上；門還開著時回報 {@code gate_open}。 */
+	private Step leave() {
+		Minecraft mc = Minecraft.getInstance();
+		if (door == null) return null;
+		// 被打斷後人已經在外面、門也關著：不必再進出
+		if (!startedInside && !door.contains(mc.player.blockPosition()) && !PenGate.isOpen(level, pen.gate())) return null;
+		state = startedInside ? "close" : "exit";
+		Step pass = Steps.mapFailure(door.cross(startedInside), o -> new Outcome(o.kind(), o.code(), o.reason() + "; " + summary(mc), o.hint()));
+		return Steps.seq(pass, Steps.run(_ -> gateLeftOpen = door.leftOpen()));
 	}
 
-	/** 開門前等門口的欄內動物走開(最多 {@link #GATE_WAIT_MAX_TICKS})；還要等回 true。 */
-	private boolean waitGateClear(Minecraft mc, BlockPos g) {
-		if (gateWaitTicks >= GATE_WAIT_MAX_TICKS) return false;
+	/** 門口有欄內的動物貼著：先不開門。 */
+	private boolean gateCrowded(Minecraft mc, BlockPos g) {
 		double cx = g.getX() + 0.5, cz = g.getZ() + 0.5;
-		boolean crowded = !Sense.now(mc).in(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE), e -> e instanceof Animal && e.isAlive() && HerdTask.penned(e, pen)
-				&& Math.hypot(e.getX() - cx, e.getZ() - cz) < GATE_CLEAR_DISTANCE).isEmpty();
-		if (!crowded) return false;
-		// 等待是刻意的：別讓脫困反射當成卡住
-		if (gateWaitTicks++ == 0) markProgress();
-		return true;
+		return !Sense.now(mc).in(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE), e -> e instanceof Animal && e.isAlive()
+			&& HerdTask.penned(e, pen) && Math.hypot(e.getX() - cx, e.getZ() - cz) < GATE_CLEAR_DISTANCE).isEmpty();
 	}
 
 	// ---- 宰殺/剪毛/繁殖 ----
@@ -346,7 +307,6 @@ public final class LivestockTask extends Task {
 		if (action != Action.BREED || feeding == null || entity.getId() != feeding.getId()) return;
 		Animal confirmed = feeding;
 		feeding = null;
-		target = null;
 		bred.add(confirmed.getId());
 		fedTotal++;
 		markProgress();
@@ -359,68 +319,57 @@ public final class LivestockTask extends Task {
 		}
 	}
 
-	private void work(Minecraft mc) {
-		if (action == Action.BREED) {
-			if (feeding != null) {
-				if (!feeding.isAlive() || !HerdTask.penned(feeding, pen)) {
-					Animal gone = feeding;
-					feeding = null;
-					skip(gone, gone.isAlive() ? "left_pen" : "gone");
-					return;
-				}
-				if (agent.tick() - fedSentAt <= FEED_CONFIRM_TICKS) return;
-				Animal unready = feeding;
-				feeding = null;
-				skip(unready, "not_ready");
-				return;
-			}
-			if (firstMate != null && (!firstMate.isAlive() || !HerdTask.penned(firstMate, pen)
-				|| agent.tick() - firstMateAt > LivestockPlan.LOVE_MATE_WINDOW_TICKS)) {
-				firstMate = null;
-				target = null;
-				stopWalking();
-			}
-		}
-		if (target == null || !target.isAlive() && !(action == Action.CULL && attacked)) {
-			if (!pickTarget(mc)) return;
-		}
-		if (action == Action.CULL && attacked && target.isDeadOrDying()) {
-			killed.add(target.getId());
-			handled++;
-			startCollect(target.position());
-			return;
-		}
-		if (!target.isAlive() || !HerdTask.penned(target, pen)) {
-			skip(target.isAlive() ? "left_pen" : "gone");
-			return;
-		}
-		LocalPlayer p = mc.player;
-		int limit = action == Action.BREED ? BREED_ACQUIRE_MAX_TICKS : (attacked ? STRIKE_MAX_TICKS : ACQUIRE_MAX_TICKS);
-		if (agent.tick() - targetSince > limit) {
-			skip(attacked ? "not_killed" : "unreachable");
-			return;
-		}
-		if (!p.isWithinEntityInteractionRange(target, 0)) {
-			jumpedForCrit = false;
-			trackApproach(mc, target.position());
-			if (!walk(target.blockPosition(), Goals.near(target.blockPosition(), 1), RETARGET_DISTANCE)) skip("unreachable");
-			return;
-		}
-		stopWalking();
-		switch (action) {
-			case CULL -> strike(mc, p);
-			case SHEAR -> shear(mc, p);
-			case BREED -> breed(mc, p);
-		}
+	private boolean mateWaiting() {
+		return firstMate != null && firstMate.isAlive() && HerdTask.penned(firstMate, pen)
+			&& agent.tick() - firstMateAt <= LivestockPlan.LOVE_MATE_WINDOW_TICKS;
 	}
 
-	/** 挑最近的下一隻；做完或沒有可做的就出圍欄關門。沒挑到回 false。 */
-	private boolean pickTarget(Minecraft mc) {
+	/** 下一隻要處理的動物與牠的一輪；做完或沒有可做的回 null。 */
+	private Step nextAnimal() {
+		Minecraft mc = Minecraft.getInstance();
+		if (workDone) return null;
+		feeding = null;
+		dropsExpected = false;
 		target = null;
-		attacked = false;
-		jumpedForCrit = false;
-		Census c = census(mc, type, pen);
-		if (action == Action.BREED) return pickBreedTarget(mc, c);
+		if (firstMate != null && !mateWaiting()) firstMate = null;
+		Animal next = null;
+		if (struck != null) {
+			Animal hit = struck;
+			if (hit.isDeadOrDying()) return Steps.seq(Steps.run(_ -> countKill(hit)), Steps.defer(() -> collect(hit.position())));
+			if (WalkToEntity.present(mc, hit) && HerdTask.penned(hit, pen)) next = hit;
+			else struck = null;
+		}
+		if (next == null) next = action == Action.BREED ? pickBreedTarget(mc, census(mc, type, pen)) : pickTarget(mc, census(mc, type, pen));
+		if (next == null) return null;
+		Animal animal = next;
+		target = animal;
+		resetApproach();
+		markProgress();
+		Step round = switch (action) {
+			case CULL -> cull(animal);
+			case SHEAR -> shear(animal);
+			case BREED -> feed(animal);
+		};
+		return Steps.mapFailure(round, o -> {
+			if (o.kind() != Outcome.Kind.CHANGED) return o;
+			if (!o.reason().isEmpty()) {
+				skipped.add(animal.getId());
+				skipReasons.merge(o.reason(), 1, Integer::sum);
+			}
+			if (struck == animal) struck = null;
+			return Outcome.OK;
+		});
+	}
+
+	/** 走到碰得到牠的地方；牠不見了、離開圍欄或一直走不到就略過。 */
+	private Step approach(Animal a, int maxTicks) {
+		Step walk = new WalkToEntity(this, a, m -> UseEntity.inReach(m.player, a), _ -> skip("gone"))
+			.retargetBeyond(RETARGET_DISTANCE).unreachable(_ -> skip("unreachable"));
+		return Steps.within(maxTicks, Steps.guard(_ -> HerdTask.penned(a, pen) ? Outcome.OK : skip("left_pen"), walk), _ -> skip("unreachable"));
+	}
+
+	/** 挑最近的下一隻(宰殺、剪毛)；做完或沒有可做的回 null。 */
+	private Animal pickTarget(Minecraft mc, Census c) {
 		int left = action == Action.CULL ? LivestockPlan.cullQuota(c.adults().size(), keep, wanted - handled) : wanted - handled;
 		List<Animal> pool = action == Action.CULL ? c.adults() : c.shearable();
 		Animal next = left <= 0 ? null : pool.stream().filter(a -> !skipped.contains(a.getId()))
@@ -428,17 +377,15 @@ public final class LivestockTask extends Task {
 		if (next == null) {
 			if (left > 0) stopped = action == Action.CULL ? "no_more_adults" : "no_more_to_shear";
 			else if (action == Action.CULL && handled < wanted) stopped = "kept_breeders";
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return false;
 		}
-		return beginTarget(next);
+		return next;
 	}
 
 	/**
 	 * 成對挑選要繁殖的成年動物：已餵完第 1 隻({@link #firstMate})時優先找牠原版配對方形範圍(±8 格)內最近的補位配偶；
 	 * 開始新的一對時先確認剩餘食物與成年候選足以成對，並優先挑身邊 ±8 格內就有配偶的個體。
 	 */
-	private boolean pickBreedTarget(Minecraft mc, Census c) {
+	private Animal pickBreedTarget(Minecraft mc, Census c) {
 		LocalPlayer p = mc.player;
 		boolean creative = p.getAbilities().instabuild;
 		int foodCount = Inv.countWithOffhand(p, food);
@@ -449,8 +396,7 @@ public final class LivestockTask extends Task {
 			if (foodCount < 1) {
 				stopped = "out_of_food";
 				firstMate = null;
-				enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-				return false;
+				return null;
 			}
 			var box = firstMate.getBoundingBox().inflate(LivestockPlan.PARTNER_RANGE);
 			Animal mate = ready.stream().filter(a -> a != firstMate && box.intersects(a.getBoundingBox()))
@@ -460,24 +406,20 @@ public final class LivestockTask extends Task {
 			if (mate == null) {
 				stopped = "no_mate_ready";
 				firstMate = null;
-				enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-				return false;
+				return null;
 			}
-			return beginTarget(mate);
+			return mate;
 		}
 		if (handled >= wanted) {
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return false;
+			return null;
 		}
 		if (foodCount < (creative ? 1 : 2)) {
 			stopped = "out_of_food";
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return false;
+			return null;
 		}
 		if (ready.size() < 2) {
 			stopped = skipReasons.containsKey("not_ready") ? "no_mate_ready" : "no_more_adults";
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return false;
+			return null;
 		}
 		Animal first = ready.stream()
 			.filter(a -> {
@@ -486,148 +428,142 @@ public final class LivestockTask extends Task {
 			})
 			.min(Comparator.comparingDouble(a -> a.distanceToSqr(p)))
 			.orElseGet(() -> ready.stream().min(Comparator.comparingDouble(a -> a.distanceToSqr(p))).orElseThrow());
-		return beginTarget(first);
+		return first;
 	}
 
-	private boolean beginTarget(Animal next) {
-		target = next;
-		targetSince = agent.tick();
-		resetApproach();
+	// ---- 宰殺 ----
+
+	/** 走過去 → 打到牠死(跑開就再追) → 撿掉落物。 */
+	private Step cull(Animal a) {
+		Step kill = Steps.loop(() -> {
+			Minecraft mc = Minecraft.getInstance();
+			if (a.isDeadOrDying() || !WalkToEntity.present(mc, a)) return null;
+			if (!HerdTask.penned(a, pen)) return Steps.result(skip("left_pen"));
+			if (mc.player.isWithinEntityInteractionRange(a, 0)) return strike(a);
+			return new WalkToEntity(this, a, m -> m.player.isWithinEntityInteractionRange(a, 0), _ -> Outcome.OK)
+				.retargetBeyond(RETARGET_DISTANCE).unreachable(_ -> skip("unreachable"));
+		});
+		return Steps.seq(
+			Steps.defer(() -> struck == a ? null : approach(a, ACQUIRE_MAX_TICKS)),
+			Steps.within(STRIKE_MAX_TICKS, kill, _ -> skip("not_killed")),
+			_ -> struck == a && a.isDeadOrDying() ? Outcome.OK : skip("gone"),
+			Steps.run(_ -> countKill(a)),
+			Steps.defer(() -> collect(a.position())));
+	}
+
+	private void countKill(Animal a) {
+		struck = null;
+		killed.add(a.getId());
+		handled++;
 		markProgress();
-		return true;
-	}
-
-	private void skip(String reason) {
-		skip(target, reason);
-	}
-
-	private void skip(Animal who, String reason) {
-		if (who != null) skipped.add(who.getId());
-		skipReasons.merge(reason, 1, Integer::sum);
-		target = null;
-		stopWalking();
 	}
 
 	/**
 	 * 打一下：優先用斧頭(不會橫掃)，沒有才用劍；用劍而目標旁邊還有別的動物時只出跳劈(暴擊不橫掃)，
-	 * 免得打到要留的種畜或幼崽。
+	 * 免得打到要留的種畜或幼崽。打出去、或牠跑出攻擊距離就結束這一步。
 	 */
-	private void strike(Minecraft mc, LocalPlayer p) {
-		if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.holdWeapon(mc, s -> true);
-		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		float cd = p.getAttackStrengthScale(0);
-		boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
-		boolean crowded = sword && !Sense.now(mc).in(target, target.getBoundingBox().inflate(SWEEP_XZ + SWEEP_MARGIN, SWEEP_Y + SWEEP_MARGIN, SWEEP_XZ + SWEEP_MARGIN), e -> e != p && e instanceof LivingEntity && e.isAlive()).isEmpty();
-		if (crowded) {
-			if (jumpedForCrit && !p.onGround()) {
-				// 掉進水槽或抓到梯子時 fallDistance 歸零等不到暴擊；人不在地上不會橫掃，直接砍
-				boolean noCrit = p.isInLiquid() || p.onClimbable();
-				if (!noCrit && !CombatPolicy.critReady(p.onGround(), p.fallDistance, cd)) return;
-				if (noCrit && cd < 0.9f) return;
-			} else {
-				jumpedForCrit = false;
-				if (p.onGround() && cd >= 0.9f) {
-					p.setSprinting(false);
-					p.jumpFromGround();
-					jumpedForCrit = true;
+	private Step strike(Animal a) {
+		boolean[] jumpedForCrit = {false};
+		return mc -> {
+			LocalPlayer p = mc.player;
+			if (a.isDeadOrDying() || !p.isWithinEntityInteractionRange(a, 0)) return Outcome.OK;
+			if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.holdWeapon(mc, s -> true);
+			Moves.lookAt(p, a.getBoundingBox().getCenter());
+			float cd = p.getAttackStrengthScale(0);
+			boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
+			boolean crowded = sword && !Sense.now(mc).in(a, a.getBoundingBox().inflate(SWEEP_XZ + SWEEP_MARGIN, SWEEP_Y + SWEEP_MARGIN, SWEEP_XZ + SWEEP_MARGIN),
+				e -> e != p && e instanceof LivingEntity && e.isAlive()).isEmpty();
+			if (crowded) {
+				if (jumpedForCrit[0] && !p.onGround()) {
+					// 掉進水槽或抓到梯子時 fallDistance 歸零等不到暴擊；人不在地上不會橫掃，直接砍
+					boolean noCrit = p.isInLiquid() || p.onClimbable();
+					if (!noCrit && !CombatPolicy.critReady(p.onGround(), p.fallDistance, cd)) return Outcome.PENDING;
+					if (noCrit && cd < 0.9f) return Outcome.PENDING;
+				} else {
+					jumpedForCrit[0] = false;
+					if (p.onGround() && cd >= 0.9f) {
+						p.setSprinting(false);
+						p.jumpFromGround();
+						jumpedForCrit[0] = true;
+					}
+					return Outcome.PENDING;
 				}
-				return;
+			} else if (cd < 0.9f) {
+				return Outcome.PENDING;
 			}
-		} else if (cd < 0.9f) {
-			return;
-		}
-		jumpedForCrit = false;
-		var v = agent.guard.canAttack(target);
-		if (!v.allowed()) {
-			skip("blocked");
-			agent.log.log(blockagent.game.ActionLog.Source.ai, "livestock_hold", v.reason());
-			return;
-		}
-		mc.gameMode.attack(p, target);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		if (!attacked) targetSince = agent.tick();
-		attacked = true;
-		actedAt = agent.tick();
-		actedAtPos = target.position();
-		markProgress();
+			var v = agent.guard.canAttack(a);
+			if (!v.allowed()) {
+				agent.log.log(blockagent.game.ActionLog.Source.ai, "livestock_hold", v.reason());
+				return skip("blocked");
+			}
+			Moves.attack(mc, a);
+			struck = a;
+			dropsExpected = true;
+			markProgress();
+			return Outcome.OK;
+		};
 	}
 
-	private void shear(Minecraft mc, LocalPlayer p) {
-		if (!(target instanceof Sheep sheep) || !sheep.readyForShearing()) {
-			skip("already_sheared");
-			return;
-		}
-		if (!agent.hands.hold(mc, s -> s.is(Items.SHEARS))) {
-			stopped = "out_of_shears";
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return;
-		}
-		var v = agent.guard.canInteract(target);
-		if (!v.allowed()) {
-			skip("blocked");
-			return;
-		}
-		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		InteractionResult r = mc.gameMode.interact(p, target, new EntityHitResult(target, target.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
-		if (!r.consumesAction()) {
-			skip("no_effect");
-			return;
-		}
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		// 剪過的羊要等伺服器同步才看得出來，先記下不再挑牠
-		skipped.add(target.getId());
-		handled++;
-		actedAt = agent.tick();
-		startCollect(target.position());
+	// ---- 剪毛 ----
+
+	/** 走過去 → 拿剪刀剪 → 撿羊毛。 */
+	private Step shear(Animal a) {
+		UseEntity cut = new UseEntity(agent.guard, agent.hands, a).holding(s -> s.is(Items.SHEARS), ErrorCode.MISSING_MATERIALS, "no shears");
+		return Steps.seq(
+			approach(a, ACQUIRE_MAX_TICKS),
+			_ -> a instanceof Sheep sheep && sheep.readyForShearing() ? Outcome.OK : skip("already_sheared"),
+			Steps.run(_ -> dropsExpected = true),
+			Steps.mapFailure(Steps.perform(cut), o -> switch (o.kind()) {
+				case UNMET -> o.code() == ErrorCode.MISSING_MATERIALS ? halt("out_of_shears") : skip("unreachable");
+				case REFUSED -> skip("blocked");
+				default -> skip("no_effect");
+			}),
+			Steps.run(_ -> {
+				// 剪過的羊要等伺服器同步才看得出來，先記下不再挑牠
+				skipped.add(a.getId());
+				handled++;
+				markProgress();
+			}),
+			Steps.defer(() -> collect(a.position())));
 	}
 
-	/** 餵食繁殖：切出繁殖食物、過守門員、按右鍵後等待伺服器的愛心粒子確認(客戶端對冷卻中成年動物也回 CONSUME)。 */
-	private void breed(Minecraft mc, LocalPlayer p) {
-		if (target.isBaby()) {
-			skip("baby");
-			return;
-		}
-		if (!agent.hands.holdOrFromOffhand(mc, food)) {
-			stopped = "out_of_food";
-			firstMate = null;
-			enter(startedInside ? Phase.CLOSE : Phase.EXIT);
-			return;
-		}
-		var v = agent.guard.canInteract(target);
-		if (!v.allowed()) {
-			skip("blocked");
-			return;
-		}
-		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		InteractionResult r = mc.gameMode.interact(p, target, new EntityHitResult(target, target.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
-		if (!r.consumesAction()) {
-			skip("not_ready");
-			return;
-		}
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-		feeding = target;
-		fedSentAt = agent.tick();
-		markProgress();
+	// ---- 繁殖 ----
+
+	/**
+	 * 走過去 → 拿繁殖食物餵 → 等伺服器的愛心確認(客戶端對冷卻中的成年動物也回報這一下被接受，{@link #onLoveHearts} 才算數)。
+	 * 餵的是一對裡的第 2 隻時，第 1 隻的時限過了就不餵了。
+	 */
+	private Step feed(Animal a) {
+		boolean second = firstMate != null;
+		UseEntity give = new UseEntity(agent.guard, agent.hands, a).holding(food, ErrorCode.MISSING_MATERIALS, "no breeding food")
+			.until(Confirm.LOVE_HEARTS, _ -> feeding != a);
+		Step round = Steps.seq(
+			approach(a, BREED_ACQUIRE_MAX_TICKS),
+			_ -> a.isBaby() ? skip("baby") : Outcome.OK,
+			Steps.run(_ -> feeding = a),
+			Steps.mapFailure(Steps.perform(give), o -> {
+				feeding = null;
+				return switch (o.kind()) {
+					case UNMET -> o.code() == ErrorCode.MISSING_MATERIALS ? outOfFood() : skip("unreachable");
+					case REFUSED -> skip("blocked");
+					default -> skip(!a.isAlive() ? "gone" : HerdTask.penned(a, pen) ? "not_ready" : "left_pen");
+				};
+			}));
+		return second ? Steps.guard(_ -> bred.contains(a.getId()) || mateWaiting() ? Outcome.OK : DROP, round) : round;
+	}
+
+	private Outcome outOfFood() {
+		firstMate = null;
+		return halt("out_of_food");
 	}
 
 	// ---- 撿掉落物 ----
 
-	private void startCollect(Vec3 at) {
-		actedAtPos = at;
-		long now = agent.tick();
-		drops.values().removeIf(v -> v.distanceToSqr(at) > HuntTask.DROP_RADIUS_SQUARED);
-		target = null;
-		attacked = false;
-		actedAt = now;
-		collectTicks = 0;
-		enter(Phase.COLLECT);
-	}
-
 	/** 這次動手後在目標旁邊新出現的物品(OwnershipTracker 通知)。 */
 	@Override
 	public void onItemSpawn(ItemEntity item) {
-		if (actedAt < 0 || agent.tick() - actedAt > HuntTask.DROP_SPAWN_TICKS) return;
-		Vec3 near = target != null ? target.position() : actedAtPos;
+		if (!dropsExpected) return;
+		Vec3 near = target != null ? target.position() : dropsNear;
 		if (near != null && item.position().distanceToSqr(near) <= HuntTask.DROP_RADIUS_SQUARED) drops.put(item.getId(), item.position());
 	}
 
@@ -635,12 +571,34 @@ public final class LivestockTask extends Task {
 	public void onItemPickedUp(ItemEntity item, int amount) {
 		if (drops.remove(item.getId()) == null) return;
 		picked.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);
-		collectTicks = 0;
+		pickups++;
 		markProgress();
 	}
 
-	private void collect(Minecraft mc) {
-		if (agent.tick() - actedAt < HuntTask.DROP_SPAWN_TICKS) return; // 等掉落物生成
+	/** 等掉落物生成，再把圍欄裡撿得到的撿完；連續 {@link #COLLECT_MAX_TICKS} 沒撿到新的、或走不到，剩下的記進 {@code drops_left}。 */
+	private Step collect(Vec3 at) {
+		Step pick = Steps.progressing(COLLECT_MAX_TICKS, _ -> pickups, 0, Steps.loop(this::nextDrop), _ -> DROP);
+		return Steps.seq(
+			Steps.run(_ -> {
+				drops.values().removeIf(v -> v.distanceToSqr(at) > HuntTask.DROP_RADIUS_SQUARED);
+				dropsNear = at;
+				target = null;
+				dropsExpected = true;
+				state = "collect";
+				haltWalk();
+			}),
+			Wait.until(_ -> true).atLeast(HuntTask.DROP_SPAWN_TICKS),
+			Steps.run(_ -> dropsExpected = false),
+			Steps.mapFailure(pick, _ -> {
+				noteLeftovers();
+				return Outcome.OK;
+			}),
+			label("work"));
+	}
+
+	/** 走去撿最近的一個；沒有撿得到的回 null。 */
+	private Step nextDrop() {
+		Minecraft mc = Minecraft.getInstance();
 		ItemEntity closest = null;
 		Goal closestGoal = null;
 		for (int id : List.copyOf(drops.keySet())) {
@@ -656,16 +614,12 @@ public final class LivestockTask extends Task {
 				closestGoal = g;
 			}
 		}
-		if (closest == null || ++collectTicks > COLLECT_MAX_TICKS) {
-			if (closest != null) noteLeftovers();
-			enter(Phase.WORK);
-			return;
-		}
-		trackApproach(mc, closest.position());
-		if (!walk(closest.blockPosition(), closestGoal, 0)) {
-			noteLeftovers();
-			enter(Phase.WORK);
-		}
+		if (closest == null) return null;
+		ItemEntity drop = closest;
+		Goal goal = closestGoal;
+		// 掉落物換了位置就重新挑、重新規劃
+		BlockPos at = drop.blockPosition();
+		return Steps.until(_ -> !drop.isAlive() || !drop.blockPosition().equals(at), WalkTo.toward(this, goal, at, _ -> false, _ -> DROP));
 	}
 
 	private void noteLeftovers() {
@@ -695,8 +649,8 @@ public final class LivestockTask extends Task {
 		return kv.putIf(gateLeftOpen, "gate_open", true).putIf(stopped != null, "stopped", stopped).toString();
 	}
 
-	private void finish(Minecraft mc) {
-		stopWalking();
+	/** 一隻都沒處理到就是失敗；有處理到就回報統計。 */
+	private Outcome conclude(Minecraft mc) {
 		String text = summary(mc);
 		if (handled == 0) {
 			String reason = switch (action) {
@@ -707,37 +661,9 @@ public final class LivestockTask extends Task {
 			String hint = action == Action.BREED
 				? "skipped= says why: not_ready = animals are still on breeding cooldown or already in love; unreachable = clear the way inside the pen; blocked = a rule stopped it"
 				: "skipped= says why: unreachable = clear the way inside the pen; blocked = a rule stopped it; not_killed = bring a better weapon";
-			fail(ErrorCode.PATH_BLOCKED, reason + "; " + text, hint);
-			return;
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, reason + "; " + text).hint(hint);
 		}
-		done(text);
-	}
-
-	@Override
-	protected void onStop(Minecraft mc) {
-		if (door != null) door.stop();
-		agent.nav.stop();
-		goal = null;
-		goalPos = null;
-	}
-
-	/** 反射接手後(自衛、進食)重新規劃路線；點門、跳劈、等待愛心確認從頭來。 */
-	@Override
-	protected void onResume(Minecraft mc) {
-		goal = null;
-		goalPos = null;
-		if (door != null) door.resume();
-		feeding = null;
-		jumpedForCrit = false;
-		gateWaitTicks = 0;
-	}
-
-	@Override
-	protected void onShiftTimers(long pausedTicks) {
-		if (actedAt >= 0) actedAt += pausedTicks;
-		targetSince += pausedTicks;
-		lastPathTick += pausedTicks;
-		if (door != null) door.shiftTimers(pausedTicks);
-		// firstMateAt 不平移：反射暫停期間伺服器的發情計時(600 tick)仍照常遞減
+		resultText = text;
+		return Outcome.OK;
 	}
 }

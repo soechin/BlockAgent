@@ -1,7 +1,6 @@
 package blockagent.game.tasks.entity;
 
 
-import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -46,7 +45,9 @@ public final class FenceRoute {
 	private final Task task;
 	private final List<PenDoor> doors;
 	private boolean startedOutside;
+	/** 正在穿的門與方向；穿到一半被放棄時留著，下一個要走路的步驟會先把它穿完(把門關上)。 */
 	private PenDoor current;
+	private boolean currentIn;
 	private boolean leftOpen;
 
 	public FenceRoute(Task task, ClientLevel level, Fences fences) {
@@ -145,48 +146,25 @@ public final class FenceRoute {
 	}
 
 	private Step resumeDoor() {
-		current.resume();
-		return new Crossing(current);
+		return throughDoor(current, currentIn);
 	}
 
 	private Step throughDoor(PenDoor door, boolean in) {
 		current = door;
-		door.begin(in);
-		return new Crossing(door);
+		currentIn = in;
+		Step done = Steps.run(_ -> {
+			leftOpen |= door.leftOpen();
+			current = null;
+		});
+		return Steps.seq(Steps.mapFailure(door.cross(in), o -> {
+			current = null;
+			return o;
+		}), done);
 	}
 
 	private Goal inside(Goal goal, BlockPos where) {
 		PenDoor there = doorAt(where);
 		return there == null ? goal : within(goal, there.pen().area());
-	}
-
-	/** 穿過一個門並關上。被放棄時門可能還開著，所以留著 {@link #current}，下一個要走路的步驟會先把它穿完。 */
-	private final class Crossing implements Step {
-		private final PenDoor door;
-
-		Crossing(PenDoor door) {
-			this.door = door;
-		}
-
-		@Override
-		public Outcome tick(Minecraft mc) {
-			PenDoor.Status s = door.tick(mc);
-			if (s == PenDoor.Status.RUNNING) return Outcome.PENDING;
-			leftOpen |= door.leftOpen();
-			current = null;
-			return s == PenDoor.Status.DONE ? Outcome.OK : Outcome.unmet(ErrorCode.PATH_BLOCKED, door.failure()).hint(door.hint());
-		}
-
-		@Override
-		public void release(Minecraft mc) {
-			door.stop();
-			task.haltWalk();
-		}
-
-		@Override
-		public boolean moving() {
-			return true;
-		}
 	}
 
 	/** 只認圍欄裡的落腳處。{@code area} 不可變，可在尋路執行緒讀。 */
