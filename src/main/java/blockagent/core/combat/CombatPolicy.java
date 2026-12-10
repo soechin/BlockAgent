@@ -530,11 +530,6 @@ public final class CombatPolicy {
 		return clearTicks >= HARD_RECOVERY_CLEAR_TICKS;
 	}
 
-	/**
-	 * 現在要不要起跳準備跳劈：站在地上、不在水裡或梯子上、頭上有空間、武器值得跳(劍、斧)、
-	 * 冷卻回到 0.6 以上(落下時剛好滿)，而且沒有在擋箭。冷卻已經滿了也跳：每一下都把怪擊退，重新貼上時冷卻總是滿的，
-	 * 滿了就不跳的話實戰幾乎打不出暴擊(2026-11-26 遊戲測試：自衛打殭屍 0/5 暴擊)，多等半秒換 1.5 倍傷害划算。
-	 */
 	/** 原版起跳(vy=0.42、重力 0.08、阻力 0.98)至過頂點開始落下(fallDistance > 0)所需 tick。 */
 	public static final int CRIT_AIR_TICKS = 7;
 	/** 原版空中水平阻力 0.91 累計 {@link #CRIT_AIR_TICKS} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */
@@ -590,6 +585,11 @@ public final class CombatPolicy {
 		return !(critReady && targetHp <= critDamage);
 	}
 
+	/**
+	 * 現在要不要起跳準備跳劈：站在地上、不在水裡或梯子上、頭上有空間、武器值得跳(劍、斧)、
+	 * 冷卻回到 0.6 以上(落下時剛好滿)，而且沒有在擋箭。冷卻已經滿了也跳：每一下都把怪擊退，重新貼上時冷卻總是滿的，
+	 * 滿了就不跳的話幾乎打不出暴擊，多等半秒換 1.5 倍傷害划算。持盾時能不能跳另看 {@link #canStartJumpCrit}。
+	 */
 	public static boolean shouldJumpForCrit(boolean onGround, boolean inFluid, boolean climbing, boolean headroom,
 		double attackInterval, float cooldown, boolean guarding) {
 		return onGround && !inFluid && !climbing && headroom && attackInterval >= CRIT_MIN_INTERVAL && cooldown >= 0.6f

@@ -47,6 +47,12 @@ import static blockagent.testkit.TestKit.since;
 @SuppressWarnings("UnstableApiUsage")
 public class DragonGameTest implements FabricClientGameTest {
 	private static final int R = 24;
+	/** 等 6 箭射完的秒數：每箭拉滿 1 秒、飛行不到 1 秒、再等命中確認，一箭約 3 秒，留一倍餘裕。 */
+	private static final int SHOOT_CRYSTAL_SEC = 36;
+	/** 墊高上柱最多試幾次：龍每輪俯衝或吐息最多把人打下來一次，3 次仍上不去就是墊高本身有問題。 */
+	private static final int CLIMB_ATTEMPTS = 3;
+	/** 墊高到籠柱頂的時限：實測從柱腳墊 15 格約 14 秒，留給重算路徑與被龍息打斷的餘裕。 */
+	private static final int CLIMB_SEC = 90;
 	private static final BlockPos CENTER = new BlockPos(1000, 64, 1000);
 	/**
 	 * 終界使者測試的起始血量：全鑽石甲普通難度下終界使者停手線為 {@code Survival.BASE_STOP_HP}(6) + 單擊減傷後約 1.89 = 7.89，
@@ -962,8 +968,10 @@ public class DragonGameTest implements FabricClientGameTest {
 		});
 		String shootOut = "";
 		if (uncagedId >= 0) {
-			var rShoot = k.ai.call(k.ctx, "shoot", args("item", "bow", "target", String.valueOf(uncagedId), "count", 6));
-			shootOut = rShoot.text();
+			// 清掉走路的 task_done：留著的話 shoot 的等待會被它叫醒，箭還沒到就回來
+			k.agent().events.drainAll();
+			shootOut = TestKit.untilDone(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", String.valueOf(uncagedId), "count", 6)),
+				SHOOT_CRYSTAL_SEC);
 			System.out.println("[realistic_end_island] shoot crystal id=" + uncagedId + " at " + uncagedPos.toShortString()
 				+ " from " + k.myPos().toShortString() + " -> " + shootOut);
 		}
@@ -982,12 +990,16 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(cageBar != null, "有籠水晶旁應有鐵欄杆");
 		// 墊高上柱側邊驗證真實柱頂/拆籠流程
 		BlockPos pillarClimb = cageBar.offset(cageBar.getX() >= cagedPos.getX() ? 1 : -1, -1, 0);
-		k.agent().events.drainAll();
-		var rClimb = k.ai.call(k.ctx, "goto", args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 0));
-		check(rClimb.ok(), "墊高到籠柱頂應啟動：" + rClimb.text());
-		check(TestKit.waitFor(k, TestKit.ticks(90), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
-			"墊高到籠柱頂逾時");
-		System.out.println("[realistic_end_island] climb to " + pillarClimb.toShortString() + " actual=" + k.myPos().toShortString());
+		// 爬到一半被龍息打下柱子是實戰會遇到的事：照 AI 的做法重新 goto
+		String climbOut = "";
+		for (int attempt = 1; attempt <= CLIMB_ATTEMPTS && !climbOut.contains("task_done"); attempt++) {
+			k.agent().events.drainAll();
+			climbOut = TestKit.untilDone(k, k.ai.call(k.ctx, "goto",
+				args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 30)), CLIMB_SEC);
+			check(TestKit.alive(k), "墊高到籠柱頂應存活：" + climbOut);
+			System.out.println("[realistic_end_island] climb#" + attempt + " to " + pillarClimb.toShortString() + " actual=" + k.myPos().toShortString());
+		}
+		check(climbOut.contains("task_done"), "應墊高到籠柱頂(試了 " + CLIMB_ATTEMPTS + " 次)：" + climbOut);
 		k.agent().events.drainAll();
 		var rBreak = k.ai.call(k.ctx, "break_block", args("x", cageBar.getX(), "y", cageBar.getY(), "z", cageBar.getZ(), "wait_sec", 0));
 		check(rBreak.ok(), "拆鐵欄杆應啟動：" + rBreak.text());

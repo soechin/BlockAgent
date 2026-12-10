@@ -41,6 +41,12 @@ import static blockagent.testkit.TestKit.watchFire;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class MobCombatGameTest implements FabricClientGameTest {
+	/**
+	 * 打完最大型岩漿怪連同分裂的時限：每次分裂 2–4 隻(javap AbstractCubeMob.remove)，大小 4→2→1 最多 1 + 4 + 16 = 21 隻；
+	 * 自衛要等牠跳進 3.5 格才出手，實測約 3.7 秒打死一隻，21 隻約 78 秒，留一半餘裕。
+	 */
+	private static final int MAGMA_FIGHT_SEC = 120;
+
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "MobCombatGameTest");
@@ -581,12 +587,15 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	/**
 	 * 岩漿怪用身體撞人、沒有出手冷卻，盾擋一下扣 7 耐久也換不到砍的空檔(Threats.bodySlams)：整場不舉盾擋牠，
 	 * 照站位退開、冷卻好了就砍，連分裂出來的小隻一起打死。
-	 * 簡化：岩漿怪(大小 3)生在主世界平地 5 格外。
+	 * 簡化：最大型的岩漿怪(NBT Size:3 = 大小 4)生在主世界平地 5 格外。
 	 */
 	private void magmaCubeWithoutShield(TestKit k) throws Exception {
 		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:magma_cube ~5 ~ ~ {Size:3,PersistenceRequired:1b}");
-		boolean dead = waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.MAGMA_CUBE) == 0);
+		// 連倒下還沒消失的也算：岩漿怪倒下 20 tick 後才消失並分裂(javap LivingEntity.tickDeath、AbstractCubeMob.remove)，
+		// 只數活著的會在這段空檔誤以為打完，分裂出來的小隻就留到下一個情境
+		boolean dead = waitFor(k, 20 * MAGMA_FIGHT_SEC,
+			() -> k.server.computeOnServer(s -> s.overworld().getEntities(EntityTypes.MAGMA_CUBE, _ -> true).isEmpty()));
 		waitLog(k, mark, "fight_summary", 40);
 		String log = since(k, mark);
 		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
@@ -601,7 +610,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop", args());
 		k.cmd("kill @e[type=minecraft:magma_cube]");
 		System.out.println("[magma-result] dead=" + dead + " hp=" + hp + " shield_damage=" + worn + " | " + summaries(log));
-		check(dead && alive(k), "60 秒內應打死岩漿怪(含分裂的)：" + summaries(log));
+		check(dead && alive(k), MAGMA_FIGHT_SEC + " 秒內應打死岩漿怪(含分裂的)：" + summaries(log));
 		check(worn == 0, "打岩漿怪不應該用盾擋(盾扣了 " + worn + " 耐久)：" + summaries(log));
 		check(!log.contains("magma_cube：block_then_hit") && !log.contains("magma_cube：cornered_shield"),
 			"打岩漿怪不應該舉盾等牠：" + summaries(log));
@@ -610,20 +619,21 @@ public class MobCombatGameTest implements FabricClientGameTest {
 
 	/**
 	 * 深海守衛瞄準自己時，躲到牆後切斷雷射。
-	 * 簡化：水池和牆是指令放的小方塊，深海守衛單獨一隻(不是海底神殿)。
+	 * 簡化：水池和牆是指令放的小方塊，深海守衛單獨一隻(不是海底神殿)。水池只有 1 格深、水面和地面齊平：
+	 * 深海守衛要看得到人才會鎖定(javap Guardian$GuardianAttackGoal 的 hasLineOfSight)，池子深了牠沉在底下會被池緣擋住視線。
 	 */
 	private void breakGuardianLaser(TestKit k, BlockPos c) throws Exception {
 		int mark = gearUp(k, true);
-		k.cmd("fill " + TestKit.pos(c.offset(5, -3, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:water");
+		k.cmd("fill " + TestKit.pos(c.offset(5, -1, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:water");
 		k.cmd("fill " + TestKit.pos(c.offset(2, 0, 1)) + " " + TestKit.pos(c.offset(2, 1, 4)) + " minecraft:stone");
 		try {
-			k.cmd("summon minecraft:guardian " + TestKit.pos(c.offset(7, -2, 0)) + " {PersistenceRequired:1b}");
+			k.cmd("summon minecraft:guardian " + TestKit.pos(c.offset(7, -1, 0)) + " {PersistenceRequired:1b}");
 			boolean hid = waitLog(k, mark, "break_laser_los", 20 * 20);
 			String log = since(k, mark);
 			check(hid && alive(k), "深海守衛瞄準時應躲到牆後：" + log);
 			System.out.println("[ok] 躲開深海守衛雷射");
 		} finally {
-			k.cmd("fill " + TestKit.pos(c.offset(5, -3, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:stone");
+			k.cmd("fill " + TestKit.pos(c.offset(5, -1, -2)) + " " + TestKit.pos(c.offset(9, -1, 2)) + " minecraft:stone");
 			k.cmd("fill " + TestKit.pos(c.offset(2, 0, 1)) + " " + TestKit.pos(c.offset(2, 1, 4)) + " minecraft:air");
 		}
 	}
@@ -683,6 +693,19 @@ public class MobCombatGameTest implements FabricClientGameTest {
 			if (alive) survived++;
 			System.out.println("[pursuit] evoker run=" + (run + 1) + " killed=" + dead + " alive=" + alive
 				+ " first_hit_tick=" + firstHit + " lowest_hp=" + lowest + " " + summaries(since(k, mark)));
+			if (firstHit < 0) {
+				// 沒打到本體時把喚魔者的狀態和這一場的紀錄印出來，才分得出是牠沒來打、還是自己沒有應對
+				System.out.println("[pursuit] no_hit " + k.server.computeOnServer(s -> {
+					var me = k.me(s);
+					StringBuilder b = new StringBuilder();
+					for (var evoker : s.overworld().getEntities(EntityTypes.EVOKER, _ -> true)) {
+						b.append("evoker at=").append(evoker.blockPosition().toShortString()).append(" dist=").append(Math.round(evoker.distanceTo(me)))
+							.append(" target=").append(evoker.getTarget() == null ? "none" : evoker.getTarget().getName().getString())
+							.append(" sees_me=").append(evoker.hasLineOfSight(me)).append(' ');
+					}
+					return b + "me=" + me.blockPosition().toShortString() + " mode=" + me.gameMode.getGameModeForPlayer().getName();
+				}) + "\n" + since(k, mark));
+			}
 			if (run < 2) fightCleanUp(k, c);
 		}
 		System.out.println("[pursuit] evoker kills=" + kills + "/3");
