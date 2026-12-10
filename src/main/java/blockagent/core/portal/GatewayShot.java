@@ -1,7 +1,6 @@
 package blockagent.core.portal;
 
 
-import blockagent.core.Plan;
 import blockagent.core.combat.Ballistics;
 /**
  * 丟終界珍珠穿進終界折躍門(docs/SPEC.md §4)的純邏輯：門的形狀、珍珠會不會穿進門格、出手的隨機偏差，以及挑出手的仰角。

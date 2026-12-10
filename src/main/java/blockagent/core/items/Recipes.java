@@ -1,7 +1,6 @@
 package blockagent.core.items;
 
 
-import blockagent.core.Plan;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

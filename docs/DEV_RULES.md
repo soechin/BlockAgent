@@ -73,6 +73,7 @@ Java 由工具把關，`./gradlew build` 任一項不過就失敗：
 | 問題 | 工具 | 怎麼處理 |
 |---|---|---|
 | 沒用到的 import(含 `import static`) | Spotless `removeUnusedImports` | 跑 `./gradlew spotlessApply` 自動刪掉 |
+| 名稱有出現但其實沒用到的 import(檔案裡宣告了同名的型別、重複匯入、匯入同套件或 `java.lang`) | PMD `UnnecessaryImport`(`config/pmd/unused.xml`) | Spotless 只看名稱有沒有出現，清不掉；依 PMD 列出的位置刪掉 |
 | 沒用到的區域變數、`private` 欄位/方法、`private` 方法參數 | PMD(`config/pmd/unused.xml`) | 依 `./gradlew pmdMain pmdTest pmdGametest` 列出的位置刪掉 |
 | 被棄用或即將移除的 API | `javac -Xlint:deprecation,removal -Werror` | 改用替代 API，先用 `javap` 確認替代方法的行為(見 §2) |
 

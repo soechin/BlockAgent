@@ -1,7 +1,6 @@
 package blockagent.core.world;
 
 
-import blockagent.core.Plan;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;

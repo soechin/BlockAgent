@@ -1,7 +1,6 @@
 package blockagent.core.entity;
 
 
-import blockagent.core.Plan;
 /** 交易次數上限：要換幾次、這筆交易還剩幾次、身上的付款夠換幾次，取最小的並說明是誰卡住。 */
 public final class TradeMath {
 	private TradeMath() {
