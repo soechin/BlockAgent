@@ -6,6 +6,8 @@ import blockagent.game.scan.Reach;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import java.util.List;
@@ -22,6 +24,8 @@ public final class UseBlock extends Action {
 	private final BlockPos pos;
 	private final Predicate<BlockState> changed;
 	private List<Predicate<ItemStack>> holding = List.of();
+	private Direction face;
+	private boolean pastShield;
 
 	/** @param changed 那一格變成這樣就算按成了；送出前就成立表示不必再按 */
 	public UseBlock(RuleGuard guard, Hands hands, BlockPos pos, Predicate<BlockState> changed) {
@@ -35,6 +39,18 @@ public final class UseBlock extends Action {
 	@SafeVarargs
 	public final UseBlock holding(Predicate<ItemStack>... preferences) {
 		this.holding = List.of(preferences);
+		return this;
+	}
+
+	/** 指定點哪一面(鋤地要點頂面)；沒指定就點朝向自己的那一面。 */
+	public UseBlock face(Direction face) {
+		this.face = face;
+		return this;
+	}
+
+	/** 手上是鋤、斧、鏟時副手的盾牌會搶走這一下({@link Hands#useOnPastShield})：按的當下先把盾牌換開。 */
+	public UseBlock pastShield() {
+		this.pastShield = true;
 		return this;
 	}
 
@@ -61,7 +77,9 @@ public final class UseBlock extends Action {
 	@Override
 	protected Outcome send(Minecraft mc) {
 		long mark = guard.blockMark();
-		if (Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos)).consumesAction()) return Outcome.OK;
+		Direction side = face != null ? face : Reach.faceToward(mc.player, pos);
+		InteractionResult r = pastShield ? hands.useOnPastShield(mc, pos, side) : Moves.useOn(mc, pos, side);
+		if (r.consumesAction()) return Outcome.OK;
 		RuleGuard.Verdict v = guard.blockedAfter(mark);
 		if (v != null) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "using the block had no effect");

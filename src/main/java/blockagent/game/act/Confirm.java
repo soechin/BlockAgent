@@ -37,7 +37,9 @@ public enum Confirm {
 	 */
 	BLOCK_BROKEN(600),
 	/** 對方塊按右鍵(採收、開關)：伺服器回報那一格的新狀態。同放方塊，等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
-	BLOCK_USED(OwnershipLedger.CONFIRM_TICKS);
+	BLOCK_USED(OwnershipLedger.CONFIRM_TICKS),
+	/** 用空桶裝水：背包裡多一個水桶。背包由伺服器處理完才同步回來，同放方塊等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
+	BUCKET_FILLED(OwnershipLedger.CONFIRM_TICKS);
 
 	private final int ticks;
 

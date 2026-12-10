@@ -1,5 +1,6 @@
 package blockagent.game.act;
 
+import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import net.minecraft.client.Minecraft;
@@ -13,7 +14,8 @@ import java.util.function.Predicate;
 
 /**
  * 對空氣按右鍵，用主手上的物品(拋竿、收竿)，等呼叫端指定的條件成立。
- * 失敗分三種：背包裡沒有這種物品({@code UNMET})、這一下沒被接受({@code REJECTED})、期限內條件沒成立({@code TIMEOUT})。
+ * 失敗分四種：背包裡沒有這種物品({@code UNMET})、被規矩擋下({@code REFUSED}，要先 {@link #guardedBy})、
+ * 這一下沒被接受({@code REJECTED})、期限內條件沒成立({@code TIMEOUT})。
  */
 public final class UseItem extends Action {
 	private final Hands hands;
@@ -21,6 +23,7 @@ public final class UseItem extends Action {
 	private final Confirm confirm;
 	private final Predicate<Minecraft> took;
 	private Consumer<LocalPlayer> aim = _ -> {};
+	private RuleGuard guard;
 	private ErrorCode failCode = ErrorCode.INVALID_ARGUMENT;
 	private String missingReason = "nothing to use in inventory";
 	private String failedReason = "using the item had no effect";
@@ -39,6 +42,12 @@ public final class UseItem extends Action {
 	/** 按下去之前先轉頭對準。 */
 	public UseItem aiming(Consumer<LocalPlayer> aim) {
 		this.aim = aim;
+		return this;
+	}
+
+	/** 這一下會動到方塊(裝水、倒水)：被守門員擋下時照規矩的原因以 {@code REFUSED} 回報。 */
+	public UseItem guardedBy(RuleGuard guard) {
+		this.guard = guard;
 		return this;
 	}
 
@@ -79,7 +88,11 @@ public final class UseItem extends Action {
 	protected Outcome send(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		aim.accept(p);
-		if (!mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction()) return Outcome.rejected(failCode, failedReason);
+		long mark = guard == null ? 0 : guard.blockMark();
+		boolean accepted = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction();
+		RuleGuard.Verdict blocked = guard == null ? null : guard.blockedAfter(mark);
+		if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
+		if (!accepted) return Outcome.rejected(failCode, failedReason);
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		return Outcome.OK;
 	}
