@@ -104,6 +104,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("farm_fenced_field_through_gate", this::farmFencedFieldThroughGate);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
+			arena.test("herd_lead_into_pen", this::herdLeadIntoPen);
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
 			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
 			arena.test("livestock_cull_keeps_breeders", this::livestockCullKeepsBreeders);
@@ -1206,6 +1207,49 @@ public class TaskGameTest implements FabricClientGameTest {
 			return true;
 		}), "自家那區每格都應被照亮：" + text);
 		System.out.println("[ok] light_area 照亮自家地板，不在別人的建物上插火把");
+	}
+
+	/**
+	 * herd 用拴繩把 1 隻牛牽進有柵欄門的圍欄(不綁柱子)：進去後解開拴繩、撿回拴繩，走出門並關上。
+	 * 簡化：平地上用指令圍的 4x5 圍欄，柵欄與門不是自己放的；附近沒有其他動物；只牽 1 隻。
+	 */
+	private void herdLeadIntoPen(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos from = c.offset(5, 0, -2), to = c.offset(8, 0, 2), gate = c.offset(4, 0, 0);
+		int y = c.getY();
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 3) + " minecraft:oak_fence");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:air");
+		k.cmd("setblock " + TestKit.pos(gate) + " minecraft:oak_fence_gate[facing=west]");
+		int id = k.server.computeOnServer(s ->
+			net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(-5, 0, 1), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId());
+		k.give("minecraft:lead", 1);
+		k.ctx.waitTicks(10);
+		try {
+			String text = TestKit.untilDone(k, k.ai.call(k.ctx, "herd", args("target", "cow", "count", 1, "method", "lead",
+				"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))), 120);
+			boolean inside = k.server.computeOnServer(s -> {
+				var e = s.overworld().getEntity(id);
+				if (e == null) return false;
+				BlockPos b = e.blockPosition();
+				return b.getX() >= from.getX() && b.getX() <= to.getX() && b.getZ() >= from.getZ() && b.getZ() <= to.getZ();
+			});
+			boolean leashed = k.server.computeOnServer(s -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.Leashable l && l.isLeashed());
+			int leads = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.LEAD));
+			check(text.contains("task_done: task=herd") && text.contains("brought=1") && inside, "應把牛牽進圍欄：inside=" + inside + " " + text);
+			check(!leashed && leads == 1, "應解開拴繩並撿回：leashed=" + leashed + " leads=" + leads + " " + text);
+			check(k.server.computeOnServer(s -> !s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+				"柵欄門應關上：" + text);
+			check(k.ctx.computeOnClient(mc -> mc.player.getX() < gate.getX() + 1), "自己應在圍欄外：" + text);
+			System.out.println("[ok] herd 用拴繩把牛牽進圍欄，解開並撿回拴繩後關門");
+		} finally {
+			k.server.runOnServer(s -> {
+				var e = s.overworld().getEntity(id);
+				if (e != null) e.discard();
+			});
+			k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 3) + " minecraft:air");
+			k.cmd("kill @e[type=item,distance=..24]");
+		}
 	}
 
 	/**
