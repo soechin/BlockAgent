@@ -7,8 +7,8 @@
 ## 順序
 
 1. **架構重構**：接下來是 R93(換掉 Baritone)。R94–R96、R100 各剩幾個小項，隨 R93 或在它之後處理。
-2. **重構之後**：先用加速重複跑一輪(`-PtestTickRate=100 -PtestRepeat=N`)，把 R101 的情境分成固定失敗與偶發，再處理 R101 與戰鬥的缺口(R105–R107)。
-3. **依需要挑**：R84、R102–R104、R109。
+2. **重構之後**：處理 R101 與戰鬥的缺口(R105–R107)，用 `bin/flaky-rate` 量修前修後的通過率。
+3. **依需要挑**：R84、R102–R104、R109、R110。
 4. **玩法缺口的候選**(內容在 [GAMEPLAY.md](GAMEPLAY.md))：營火烤食物(§3.4)、床等雙格家具進藍圖與擺放物品展示框(§3.6)、漏斗與發射器等功能性容器(§3.7)。
 
 ---
@@ -79,7 +79,7 @@
 ## 測試穩定度
 
 - [ ] **R101. 時過時不過的遊戲測試情境**
-  - **現況** 下列情境在沒有改動時也會偶爾失敗，多數是戰況本身的變異。加速下固定失敗的情境另列在 [DEV_RULES.md](DEV_RULES.md) §4。
+  - **現況** 下列情境在沒有改動時也會偶爾失敗，多數是戰況本身的變異。加速下固定失敗的情境另列在 [DEV_RULES.md](DEV_RULES.md) §4。通過率用 `bin/flaky-rate <情境> --repeat 10` 量。
 
     | 情境 | 失敗時的症狀 | 線索與待辦 |
     |---|---|---|
@@ -88,19 +88,17 @@
     | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍全程沒靠近，沒有機會邊退邊射 | 查殭屍為什麼不追 |
     | `DragonGameTest/realistic_end_island` | 收尾時被龍拍飛摔死；走到射無籠水晶的位置時站進龍息，`shoot` 一開始就被躲龍息反射打斷，測試不會重射 | 收尾時離龍的距離與落點。用 `-PtestRepeat` 重複時第二次起無籠水晶已被射掉而失敗，不算缺陷 |
     | `DragonGameTest/enderman` | 低血開局先進食，60 秒內沒打死 | 失敗時印出終界使者的位置與交手記錄 |
-    | `DragonGameTest/gateway_trip` | 接在會移除龍的情境後面時，殺龍後沒有生出折躍門 | 改用不依賴殺龍時序的方式備門(例如 `place feature minecraft:end_gateway_delayed`) |
+    | `DragonGameTest/gateway_trip` | 接在會移除龍的情境後面時，殺龍後沒有生出折躍門；在同一個世界重跑時，第二次起要墊高到門下的站位卻原地卡住，被脫困反射(`stuck_10s`、`unstuck_failed=3`)打斷 | 備門改用不依賴殺龍時序的方式(例如 `place feature minecraft:end_gateway_delayed`)；卡住的那種是 Baritone 的走位，隨 R93 |
     | `DragonGameTest/melee_crystal_on_pillar` | 放好掩體後停在出手階段，60 秒內沒打掉水晶 | 未查 |
     | `MobCombatGameTest/ghast_no_bow` | 30 秒內沒有進入自衛 | 失敗時印出地獄幽靈的目標與距離 |
     | `MobCombatGameTest/piglin` | 弩手豬布林走到 7.3 格才觸發自衛(應在 8 格外) | 未查 |
     | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 |
     | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 |
-    | `ItemGameTest/composter_feed_and_collect` | 收的骨粉沒進背包。角色站著不動靠原版自動撿取，骨粉從桶頂彈出的方向隨機 | 量落點確認原因；收骨粉後走過去撿，或讓測試站到撿得到的位置 |
     | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 |
-    | `NetherEndGameTest/barter_piglin` | 第二次交易豬布林 20 秒內沒收金錠(多組一起跑時) | 未查 |
-    | `TaskGameTest/build_wall_clears_natural_terrain` | 挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束 | 人站在要填的格子裡時先讓開再判斷到不到得了 |
-    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄，常失敗：`PATH_BLOCKED phase=close followers=0`、`stopped=max_rounds`，或等待期滿時還停在 `settle`、`deliver`、`collect` | 先查原因：牽繩斷了、關門的站位被牛擋住，還是牛根本不在欄裡(`phase` 設成 `close` 後要到下一輪才會改，一隻都沒帶到也回 `PATH_BLOCKED`) |
-    | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`shear_collects_wool` | 有羊跑掉或漏撿；配對後沒生出小牛；沒走過去剪或剪下的羊毛撿不到 | 多半緊接在同一輪 `herd_lead_into_pen` 或另一個畜欄情境失敗之後：查是不是前一個情境留下的動物或開著的門，或與 R84 同一個原因；失敗時印出羊的位置 |
-    | `TaskGameTest/farm_fenced_field_through_gate`、`harvest_resumes_after_takeover` | 有一格沒種下或沒補種；沒有收完撿齊 | 見 R104 |
+    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 3/10)：`PATH_BLOCKED phase=close followers=0`、`stopped=max_rounds` | 原因已查到：用拴繩帶進欄時人走到欄的深處，牛停在拴繩鬆弛的距離內(原版超過約 6 格才拉)，常停在門口內側；解繩後人從門出去時把牛擠出門外，每一輪都一樣直到回合用完。與 R84 同一類，怎麼讓門口的動物讓開一起決定 |
+    | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`，R84)；剪下的羊毛彈出圍欄外而回報 `drops_left=`(任務照設計不追欄外的掉落物，測試卻要求沒有 `drops_left`) | 欄外掉落物要不要追見 R109；決定後讓任務或測試照那個決定 |
+    | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 |
+    | `TaskGameTest/farm_fenced_field_through_gate` | 有一格沒種下；沒有收完撿齊 | 見 R104 |
 
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 
@@ -182,3 +180,8 @@
     - `livestock` 一隻都沒做成時一律回 `PATH_BLOCKED`，即使原因是食物或剪刀用完。
     - 下列行為只有程式、沒有遊戲測試：開工前的各種拒絕(`herd` 全部、`livestock` 的宰殺與剪毛)、動物跟丟時的 `lost=`、提前停下的 `stopped=`(只測了 `lead_conflict`)、單隻做不成的 `skipped=`(只測了 `not_ready`)、掉落物彈到欄外的 `drops_left=`、開工時人已在欄內。施工與採礦的同類項目：清場失敗的 `not_cleared=`、裝不上門的 `doors_failed=`、拆不掉的 `scaffold_left=`、連續 20 秒沒進展、逾時前延長拆鷹架、工具中途壞掉、連續走不到的 `trapped`。
   - **待辦** 實玩遇到時再決定：中途結束要不要關門解繩、`herd` 要不要回報門沒關上、部分成功時該算成功還是失敗、一隻都沒做成時改回報真正原因。沒有測試的行為在出問題時補情境，並視重要性加進 `TaskAcceptance`。
+
+- [ ] **R110. `barter` 走不到豬布林時回報成牠離開了**
+  - **位置** `BarterTask.nextGold` 的 `WalkToEntity` 失敗分支、`BarterTask.conclude`
+  - **現況** 走近豬布林的那一步失敗(算不出路、走不過去)時一律記成 `GONE`，一個都沒給成就回 `NOT_FOUND` 和「the piglin left or is out of range」，AI 會以為要換一隻，而不是去清路。寫 `barter_piglin` 時觀察到：房間剛挖好、客戶端還沒同步時，尋路照舊地形算不出路，豬布林明明在 7 格外。
+  - **待辦** 走不到另記一個停下原因(例如 `unreachable`)，回 `PATH_BLOCKED` 並提示清路或走近。
