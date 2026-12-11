@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 import blockagent.game.world.TaskPolicy;
+import blockagent.game.world.WorkSite;
 import blockagent.core.StuckPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.nav.Goal;
@@ -187,7 +188,7 @@ public final class MineTask extends Task {
 	/** 這次要挖的方塊尋路可以順手開採；指定的工具留在快捷列。 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).pathBreaks(this::isMineTarget).breaks(this::isMineTarget).hotbarKeep(this::hotbarKeep);
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).site(WorkSite.breakingOnPath(blockSet)).breaks(this::isMineTarget).hotbarKeep(this::hotbarKeep);
 	}
 
 	@Override

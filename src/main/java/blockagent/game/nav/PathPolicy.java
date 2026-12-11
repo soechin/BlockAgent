@@ -13,7 +13,8 @@ import java.util.Map;
 /**
  * 導航算路與走路時要照的規矩、要避開的地方。{@code Agent} 在 client thread 合成一份新的整份換掉；
  * 尋路執行緒只透過 {@link Nav#policy()} 讀這一份(docs/DEV_RULES.md §3)。
- * 清單與對照表都不可變；{@code noScaffold} 與 {@code breaks} 會在尋路執行緒被呼叫，只能讀不可變或執行緒安全的資料。
+ * 清單與對照表都不可變；{@code noScaffold} 與 {@code breaks} 會在尋路執行緒被呼叫，任務的格子與方塊由合成時那一份不可變的
+ * {@code WorkSite} 回答，{@code breaks} 另外讀的所有權帳本是執行緒安全的。
  *
  * @param rules          走路的一方的要求
  * @param noScaffold     不准拿來墊腳的格子(門口、藍圖預留的空位、預計要蓋方塊的格子)

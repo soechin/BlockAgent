@@ -164,18 +164,19 @@ public final class RuleGuard {
 		return owned.equals(current) || blockagent.core.world.CropTable.samePlant(owned, current);
 	}
 
-	/** 這格可以破壞嗎？Baritone 的路徑規劃執行緒也會呼叫(目前所在的維度)，所以只讀不改。 */
-	public Verdict canBreak(int x, int y, int z, BlockState state) {
-		return canBreak(currentDim(), x, y, z, state);
+	/** 目前任務標在世界上的格子與方塊。 */
+	private WorkSite site() {
+		return agent.tasks.policy().site().get();
 	}
 
 	public Verdict canBreak(Level level, BlockPos pos) {
-		return canBreak(dim(level), pos.getX(), pos.getY(), pos.getZ(), level.getBlockState(pos));
+		return canBreak(site(), dim(level), pos.getX(), pos.getY(), pos.getZ(), level.getBlockState(pos));
 	}
 
-	private Verdict canBreak(String dim, int x, int y, int z, BlockState state) {
+	/** 這格可以破壞嗎？尋路執行緒也會經 {@link #canPathBreak(WorkSite, int, int, int, BlockState)} 走到這裡，所以只讀不改。 */
+	private Verdict canBreak(WorkSite site, String dim, int x, int y, int z, BlockState state) {
 		if (state.isAir()) return Verdict.ALLOW;
-		String taskReason = agent.tasks.policy().keeps().at(x, y, z);
+		String taskReason = site.keptAt(x, y, z);
 		if (taskReason != null) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, taskReason);
 		}
@@ -193,20 +194,26 @@ public final class RuleGuard {
 	 * Baritone 尋路時這格能不能順手拆掉：`canBreak` 必須放行，且所有正式放置的自有方塊(含紫水晶、凝灰岩、原木等
 	 * 天然材質建材)一律不准尋路拆毀，除非是目前任務正要清除的格子；尋路墊腳放置的方塊與未入帳的
 	 * 天然方塊則可拆。主動拆除({@code break_block}、{@code demolish}、{@code clear_area})不走尋路，不受影響。
-	 * Baritone 尋路執行緒會呼叫，只讀執行緒安全的資料。
 	 */
 	public boolean canPathBreak(int x, int y, int z, BlockState state) {
+		return canPathBreak(site(), x, y, z, state);
+	}
+
+	/**
+	 * 照 {@code site} 這一份任務標記判斷。尋路執行緒呼叫的是這一個(標記由 {@code PathPolicy} 帶著)，
+	 * 所以任務的資料只從 {@code site} 讀，其餘只讀執行緒安全的資料。
+	 */
+	public boolean canPathBreak(WorkSite site, int x, int y, int z, BlockState state) {
 		if (state.isAir()) return true;
-		if (!canBreak(x, y, z, state).allowed()) return false;
-		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
-		TaskPolicy policy = agent.tasks.policy();
-		boolean buildClearing = policy.clearing().at(x, y, z);
 		String dim = currentDim();
+		if (!canBreak(site, dim, x, y, z, state).allowed()) return false;
+		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
+		boolean buildClearing = site.clearingAt(x, y, z);
 		long pos = OwnershipLedger.pack(x, y, z);
 		boolean owned = isOwned(dim, pos, state);
 		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
 		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
-		boolean mineTarget = policy.pathBreaks().test(state);
+		boolean mineTarget = site.breaksOnPath(state);
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
 
@@ -229,7 +236,7 @@ public final class RuleGuard {
 		if (agent.ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), agent.tick())) return Verdict.ALLOW;
 		// 放置會覆蓋那格，規則比照破壞；但被別人的方塊擋住時，訊息要說「放不下去」而不是「不能拆」
 		Verdict v = canBreak(level, pos);
-		boolean taskProtected = agent.tasks.policy().keeps().at(pos.getX(), pos.getY(), pos.getZ()) != null;
+		boolean taskProtected = site().keptAt(pos.getX(), pos.getY(), pos.getZ()) != null;
 		boolean othersBlock = !v.allowed() && !isOwned(level, pos) && !isNatural(cur) && !taskProtected;
 		if (!othersBlock) return v;
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, pos.getX() + "," + pos.getY() + "," + pos.getZ() + " is occupied by someone else's " + shortId(cur) + "; cannot place");

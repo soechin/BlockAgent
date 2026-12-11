@@ -16,21 +16,18 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 任務的政策宣告：任務執行期間，導航、守門員、反射與 Mixin 各自要知道的事。任務只宣告一次，
- * 之後別處只讀這份宣告，不回頭問任務；會隨進度改變的項目宣告成判斷式，由任務的資料回答。
- * {@code keeps}、{@code clearing}、{@code pathBreaks}、{@code noScaffold} 會被 Baritone 尋路執行緒呼叫，只能讀執行緒安全的狀態(DEV_RULES §3)。
+ * 之後別處只讀這份宣告，不回頭問任務；會隨進度改變的項目宣告成判斷式，由任務的資料回答，只在 client thread 呼叫。
+ * 尋路執行緒要讀的格子與方塊另外放在不可變的 {@link WorkSite}，由 {@code site} 交出當下那一份。
  *
  * @param path              走路時對導航的要求(每次套用導航設定時讀一次)
  * @param crossesDimensions 任務本身就是要換維度(進傳送門)：尋路可以穿過傳送門，換維度後也不會被結束
  * @param onFoot            全程要用腳走動：不能坐在載具上開始
  * @param stuck             卡住門檻的類別(走路 10 秒；施工與挖掘 20 秒)
- * @param keeps             這一格因施工或保留門框而不准破壞的原因；不保護回 null
- * @param clearing          這一格是任務正要清掉的：尋路可以順手清
- * @param pathBreaks        尋路可以順手開採的方塊(這次 mine 的目標)
+ * @param site              任務這一刻標在世界上的格子與方塊(不准拆、正要清、不准墊腳、尋路可順手開採)
  * @param breaks            任務本來就會主動破壞的方塊(用來分辨正常作業與尋路意外拆屋)
  * @param mayBreak          這次破壞任務准不准；不准時靜默拒絕
  * @param neverPlaces       任務期間不准放任何方塊；有人要放時靜默拒絕
  * @param mayPlace          施工放置時，這一格准不准放這種物品
- * @param noScaffold        尋路不准拿來墊腳的格子(門口、藍圖預留的空位、計畫要放的格子)
  * @param planned           這一格是正式建造計畫的一部分(用來分辨正式建築與尋路墊腳)
  * @param hotbarKeep        要留在快捷列的物品(指定的工具、正要蓋的建材)；沒有要留的回 null
  * @param ignoredThreat     自衛反射挑威脅時要略過的實體(第二個參數是最近打自己的那一隻)
@@ -43,14 +40,11 @@ public record TaskPolicy(
 	boolean crossesDimensions,
 	boolean onFoot,
 	StuckPolicy.Category stuck,
-	CellReason keeps,
-	CellTest clearing,
-	Predicate<BlockState> pathBreaks,
+	Supplier<WorkSite> site,
 	Predicate<BlockState> breaks,
 	Predicate<BlockPos> mayBreak,
 	boolean neverPlaces,
 	PlaceTest mayPlace,
-	CellTest noScaffold,
 	Predicate<BlockPos> planned,
 	Supplier<Predicate<ItemStack>> hotbarKeep,
 	BiPredicate<Entity, Entity> ignoredThreat,
@@ -60,16 +54,6 @@ public record TaskPolicy(
 
 	/** 沒有任務時的宣告：什麼都不限制、什麼都不保護。 */
 	public static final TaskPolicy NONE = declare().build();
-
-	@FunctionalInterface
-	public interface CellReason {
-		String at(int x, int y, int z);
-	}
-
-	@FunctionalInterface
-	public interface CellTest {
-		boolean at(int x, int y, int z);
-	}
 
 	@FunctionalInterface
 	public interface PlaceTest {
@@ -86,14 +70,11 @@ public record TaskPolicy(
 		private boolean crossesDimensions;
 		private boolean onFoot;
 		private StuckPolicy.Category stuck = StuckPolicy.Category.WALK;
-		private CellReason keeps = (_, _, _) -> null;
-		private CellTest clearing = (_, _, _) -> false;
-		private Predicate<BlockState> pathBreaks = _ -> false;
+		private Supplier<WorkSite> site = () -> WorkSite.NONE;
 		private Predicate<BlockState> breaks = _ -> false;
 		private Predicate<BlockPos> mayBreak = _ -> true;
 		private boolean neverPlaces;
 		private PlaceTest mayPlace = (_, _, _) -> true;
-		private CellTest noScaffold = (_, _, _) -> false;
 		private Predicate<BlockPos> planned = _ -> false;
 		private Supplier<Predicate<ItemStack>> hotbarKeep = () -> null;
 		private BiPredicate<Entity, Entity> ignoredThreat = (_, _) -> false;
@@ -128,18 +109,14 @@ public record TaskPolicy(
 			return this;
 		}
 
-		public Builder keeps(CellReason reason) {
-			this.keeps = reason;
-			return this;
+		/** 標的格子不會變的任務。 */
+		public Builder site(WorkSite fixed) {
+			return site(() -> fixed);
 		}
 
-		public Builder clearing(CellTest cells) {
-			this.clearing = cells;
-			return this;
-		}
-
-		public Builder pathBreaks(Predicate<BlockState> blocks) {
-			this.pathBreaks = blocks;
+		/** 標的格子會隨進度變的任務：每次變動換一份新的，這裡交出當下那一份。 */
+		public Builder site(Supplier<WorkSite> current) {
+			this.site = current;
 			return this;
 		}
 
@@ -165,11 +142,6 @@ public record TaskPolicy(
 
 		public Builder mayPlace(PlaceTest test) {
 			this.mayPlace = test;
-			return this;
-		}
-
-		public Builder noScaffold(CellTest cells) {
-			this.noScaffold = cells;
 			return this;
 		}
 
@@ -204,8 +176,8 @@ public record TaskPolicy(
 		}
 
 		public TaskPolicy build() {
-			return new TaskPolicy(path, crossesDimensions, onFoot, stuck, keeps, clearing, pathBreaks, breaks, mayBreak, neverPlaces, mayPlace, noScaffold,
-				planned, hotbarKeep, ignoredThreat, eatsByItself, dodgesDragon, endsOnInterrupt);
+			return new TaskPolicy(path, crossesDimensions, onFoot, stuck, site, breaks, mayBreak, neverPlaces, mayPlace, planned,
+				 hotbarKeep, ignoredThreat, eatsByItself, dodgesDragon, endsOnInterrupt);
 		}
 	}
 }

@@ -8,6 +8,7 @@ import blockagent.core.body.Channel;
 import blockagent.core.body.Claims;
 import blockagent.core.reflex.DrowningPolicy;
 import blockagent.game.world.TaskPolicy;
+import blockagent.game.world.WorkSite;
 import blockagent.game.scan.DangerZones;
 import java.util.List;
 import net.minecraft.world.item.ItemStack;
@@ -830,7 +831,8 @@ public final class Agent {
 			int engaged = danger.ignoredEntityId();
 			threats = engaged < 0 ? danger.snapshot() : danger.snapshot().stream().filter(z -> z.entityId() != engaged).toList();
 		}
-		return new PathPolicy(pathRules(), tasks.policy().noScaffold()::at, guard::canPathBreak, threats,
+		WorkSite site = tasks.policy().site().get();
+		return new PathPolicy(pathRules(), site::noScaffoldAt, (x, y, z, state) -> guard.canPathBreak(site, x, y, z, state), threats,
 			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
 	}
 

@@ -2,6 +2,7 @@ package blockagent.game.tasks.build;
 
 
 import blockagent.game.world.TaskPolicy;
+import blockagent.game.world.WorkSite;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.RemoveScaffold;
 import blockagent.game.step.Steps;
@@ -53,13 +54,15 @@ public final class BuildTask extends Task {
 	private final int sx, sy, sz;
 	private final Map<BlockPos, BuildTarget> targets; // 絕對座標，依 (y,x,z) 排序；挖不掉的格子會移除(僅在 client thread 讀寫)
 	private final Set<BlockPos> protectedCells;
-	/** Baritone 尋路執行緒會讀：藍圖裡要保持空著(不能墊鷹架)的格子(P3-H3，不碰 LinkedHashMap targets)。 */
-	private final Set<BlockPos> forbiddenScaffolds = java.util.concurrent.ConcurrentHashMap.newKeySet();
-	/** Baritone 尋路執行緒會讀：設計裡要擺方塊或裝門的格子，不准拿來墊腳(R92)。 */
-	private final Set<BlockPos> plannedCells = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/** 藍圖裡要保持空著(不能墊鷹架)的格子。 */
+	private final Set<BlockPos> forbiddenScaffolds = new HashSet<>();
+	/** 設計裡要擺方塊或裝門的格子，不准拿來墊腳。 */
+	private final Set<BlockPos> plannedCells = new HashSet<>();
 	private final Set<BlockPos> reserved;
-	/** Baritone 的尋路執行緒也會讀(M14)。 */
-	private volatile Set<BlockPos> occupiedDoorways = Set.of();
+	/** 預留的門口裡，開工時已經有方塊佔著的格子。 */
+	private Set<BlockPos> occupiedDoorways = Set.of();
+	/** 給守門員與導航讀的施工標記；上面幾個集合有變動就由 {@link #publishSite} 整份換新。 */
+	private WorkSite site = WorkSite.NONE;
 	private ClientLevel level;
 	/** 開始蓋之前要清掉的格子(由上往下)，值是開工時看到的方塊。 */
 	private final Deque<Map.Entry<BlockPos, BlockState>> clearQueue;
@@ -132,12 +135,26 @@ public final class BuildTask extends Task {
 		this.plannedCells.addAll(doors.keySet());
 		this.reserved = Set.copyOf(reserved);
 		this.clearQueue = new ArrayDeque<>(clear.entrySet());
-		this.clearPending = java.util.concurrent.ConcurrentHashMap.newKeySet();
-		this.clearPending.addAll(clear.keySet());
+		this.clearPending = new HashSet<>(clear.keySet());
 		this.demolish = Set.copyOf(demolish);
 		this.doors = new DoorPlacer(agent, doors);
 		this.placer = new BlueprintPlacer(agent, this.targets, this.forbiddenScaffolds, this.reserved, this.doors);
 		this.removal = new RemoveScaffold(this, agent.guard, agent.hands, agent.log, scaffold, this::markProgress);
+		publishSite();
+	}
+
+	/**
+	 * 把施工標記整份換新：不准拆的是設計裡的格子與被佔的門口(還沒清掉的格子就是要挖的，不保護)；
+	 * 不准墊腳的是門口、藍圖預留的空位，以及設計裡要擺方塊或裝門的格子。
+	 */
+	private void publishSite() {
+		Set<BlockPos> kept = new HashSet<>(protectedCells);
+		kept.addAll(occupiedDoorways);
+		kept.removeAll(clearPending);
+		Set<BlockPos> noScaffold = new HashSet<>(occupiedDoorways);
+		noScaffold.addAll(forbiddenScaffolds);
+		noScaffold.addAll(plannedCells);
+		site = new WorkSite(kept, "kept by the current build (doorway or existing block)", clearPending, Set.of(), noScaffold);
 	}
 
 	/** 完成時的說法(例如「拆好了」)，以及全部做完、沒有略過任何格子時要做的事(例如刪掉藍圖紀錄)。 */
@@ -191,38 +208,9 @@ public final class BuildTask extends Task {
 		for (Item item : wanted) agent.hands.stage(mc, stack -> stack.is(item));
 	}
 
-	private String protectedBlockReason(int x, int y, int z) {
-		if (protectedCells.isEmpty() && occupiedDoorways.isEmpty()) return null;
-		var pos = new BlockPos(x, y, z);
-		// 還沒清掉的格子就是要挖的，不保護(Baritone 規劃執行緒也會讀，所以 clearPending 是執行緒安全的集合)
-		if (clearPending.contains(pos)) return null;
-		return protectedCells.contains(pos) || occupiedDoorways.contains(pos)
-			? "kept by the current build (doorway or existing block)" : null;
-	}
-
-	/** Baritone 尋路執行緒會讀：這格是不是本次施工正要清除的目標格(R5)。 */
-	private boolean isClearingBlock(int x, int y, int z) {
-		return !clearPending.isEmpty() && clearPending.contains(new BlockPos(x, y, z));
-	}
-
 	/** 這次建造設計本身要放置的目標格(含門)，供 client thread 分辨正式建造與尋路墊腳。 */
 	private boolean isPlannedCell(BlockPos pos) {
 		return targets.containsKey(pos) || doors.covers(pos);
-	}
-
-	private boolean reserves(int x, int y, int z) {
-		return !occupiedDoorways.isEmpty() && occupiedDoorways.contains(new BlockPos(x, y, z));
-	}
-
-	/**
-	 * Baritone 不能拿來墊腳的格子：門口、藍圖預留空位，以及設計裡要擺方塊或裝門的目標格(S4.8c；M14；R92)。
-	 * Baritone 尋路執行緒會呼叫此方法，因此只讀執行緒安全的集合(P3-H3)。
-	 */
-	private boolean forbidsScaffold(int x, int y, int z) {
-		if (reserves(x, y, z)) return true;
-		if (forbiddenScaffolds.isEmpty() && plannedCells.isEmpty()) return false;
-		var pos = new BlockPos(x, y, z);
-		return forbiddenScaffolds.contains(pos) || plannedCells.contains(pos);
 	}
 
 	public boolean isBlueprint() {
@@ -241,8 +229,8 @@ public final class BuildTask extends Task {
 
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).keeps(this::protectedBlockReason).clearing(this::isClearingBlock)
-			.breaksAnything().mayPlace(this::permitsPlacement).noScaffold(this::forbidsScaffold).planned(this::isPlannedCell).hotbarKeep(this::hotbarKeep);
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).site(() -> site)
+			.breaksAnything().mayPlace(this::permitsPlacement).planned(this::isPlannedCell).hotbarKeep(this::hotbarKeep);
 	}
 
 	@Override
@@ -275,6 +263,7 @@ public final class BuildTask extends Task {
 		level = mc.level;
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
+		publishSite();
 		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, agent.nav.scaffoldItems());
 		String dim = level.dimension().identifier().toString();
 		for (BlockPos old : agent.takeBuildScaffolds(dim)) {
@@ -374,12 +363,13 @@ public final class BuildTask extends Task {
 		if (entry == null) return;
 		if (failure != null) {
 			notCleared.add(blockagent.game.Fmt.pos(entry.getKey()) + ":" + failure);
-			// 挖不掉的格子就不蓋了，免得一直等那一格；同時同步給尋路執行緒的禁墊腳集合
+			// 挖不掉的格子就不蓋了，免得一直等那一格；設計裡的格子仍然不准墊腳
 			targets.remove(entry.getKey());
 			plannedCells.remove(entry.getKey());
 			if (protectedCells.contains(entry.getKey())) forbiddenScaffolds.add(entry.getKey());
 		}
 		clearPending.remove(entry.getKey());
+		publishSite();
 	}
 
 	/** 生存模式挖完撿起附近的掉落物，最多 {@link #COLLECT_TICKS}。 */

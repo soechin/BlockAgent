@@ -2,6 +2,7 @@ package blockagent.game.tasks.combat;
 
 
 import blockagent.game.world.TaskPolicy;
+import blockagent.game.world.WorkSite;
 import blockagent.game.Inv;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
@@ -53,13 +54,12 @@ public final class NetherPortalTask extends Task {
 	private final BlockPos inside;
 	private final String axis;
 	/** 框架和墊角的格子：點火、下框架期間尋路和脫困不能拆。 */
-	private final java.util.Set<BlockPos> keep;
+	private final WorkSite keep;
 	private final java.util.List<Ignite> ignites;
-	// Baritone 尋路執行緒會透過 protectedBlockReason 等查詢讀這兩個(DEV_RULES §3)
 	/** 內含的施工任務正在蓋框。 */
-	private volatile boolean building;
+	private boolean building;
 	/** 門亮了，正從框頂走下來。 */
-	private volatile boolean descending;
+	private boolean descending;
 	private boolean built;
 	private String state;
 	private String note = "";
@@ -77,7 +77,7 @@ public final class NetherPortalTask extends Task {
 		this.base = base;
 		this.inside = inside;
 		this.axis = axis;
-		this.keep = java.util.Set.copyOf(keep);
+		this.keep = WorkSite.keeping(keep, "kept by the portal being lit");
 		this.ignites = java.util.List.copyOf(ignites);
 	}
 
@@ -97,22 +97,16 @@ public final class NetherPortalTask extends Task {
 		return new NetherPortalTask(agent, true, null, null, portal, null, java.util.Set.of(), java.util.List.of());
 	}
 
-	/** 施工階段內含的施工任務；其他階段回 null。Baritone 尋路執行緒會讀 {@code building}(volatile，DEV_RULES §3)。 */
+	/** 施工階段內含的施工任務；其他階段回 null。 */
 	private Task activeInner() {
 		return building ? inner : null;
 	}
 
-	/** 點火、下框架期間，這格是框架或墊角(規矩不准尋路和脫困拆掉，S4.2k)。 */
-	private String protectedBlockReason(int x, int y, int z) {
+	/** 蓋框期間照內含施工任務的標記；點火、下框架期間框架和墊角不准尋路和脫困拆掉；只是走進門時什麼都不標。 */
+	private WorkSite site() {
 		Task child = activeInner();
-		if (child != null) return child.policy().keeps().at(x, y, z);
-		return !entering && keep.contains(new BlockPos(x, y, z))
-			? "kept by the portal being lit" : null;
-	}
-
-	private boolean isClearingBlock(int x, int y, int z) {
-		Task child = activeInner();
-		return child != null && child.policy().clearing().at(x, y, z);
+		if (child != null) return child.policy().site().get();
+		return entering ? WorkSite.NONE : keep;
 	}
 
 	private boolean expectsBlockBreak(BlockState before) {
@@ -125,11 +119,6 @@ public final class NetherPortalTask extends Task {
 		return child == null || child.policy().mayPlace().allows(level, pos, item);
 	}
 
-	private boolean forbidsScaffold(int x, int y, int z) {
-		Task child = activeInner();
-		return child != null && child.policy().noScaffold().at(x, y, z);
-	}
-
 	private boolean isPlannedCell(BlockPos pos) {
 		Task child = activeInner();
 		return child != null && child.policy().planned().test(pos);
@@ -138,8 +127,8 @@ public final class NetherPortalTask extends Task {
 	/** 蓋框期間照內含施工任務的宣告；點火、下框架期間保護框架和墊角。 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().onFoot().crossesDimensions(entering).path(this::pathRules).keeps(this::protectedBlockReason).clearing(this::isClearingBlock)
-			.breaks(this::expectsBlockBreak).mayPlace(this::permitsPlacement).noScaffold(this::forbidsScaffold).planned(this::isPlannedCell);
+		return super.declare().onFoot().crossesDimensions(entering).path(this::pathRules).site(this::site)
+			.breaks(this::expectsBlockBreak).mayPlace(this::permitsPlacement).planned(this::isPlannedCell);
 	}
 
 	@Override
