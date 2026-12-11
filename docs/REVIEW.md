@@ -269,16 +269,16 @@ flowchart TD
   - **完成條件** `Moves` 拆完。
 
 - [ ] **R100. 收尾**
-  - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`CombatPolicy`、`Combat`、[DEV_RULES.md](DEV_RULES.md) §1
+  - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`core/combat/Approach`、`Combat`、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
     - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 700 行：組裝、進出世界、每 tick 的順序、合成 `PathPolicy`，以及所有權帳本的存讀。
     - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，但參數解析、事前檢查與建立任務仍寫在同一個 lambda：參數沒有解析後的記錄，事前檢查與任務對道具、方塊的需求各寫一次。
-    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，`CombatPolicy` 還留著 29 個函式(含多載 38 個)，其中 15 個只有一個呼叫端，參數最多 10 個。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
+    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
   - **待辦**
     1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的；`Agent` 裡合成 `PathPolicy` 與帳本存讀視情況移出。
     2. 工具定義把參數解析成一份記錄，事前檢查與任務共用同一份需求宣告(R94 表中的「任務指名的道具與方塊」)；`tools-snapshot.json` 逐字不變。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
-    5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
+    5. `Approach` 的條件改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 - [ ] **R93. 以自寫尋路器換掉 Baritone**

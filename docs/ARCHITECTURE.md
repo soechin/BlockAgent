@@ -83,7 +83,7 @@ flowchart TD
 | 戰鬥每 tick 先做哪個動作 | `core/combat/Tactics`(動作的優先序，一種一列；主動狩獵與自衛每個動作的條件是 `Tactics.allows`，`Combat.Now` 提供事實)；撤退在 `RetreatReflex.Guarding`、龍戰在 `DragonFight.Now` 回答各動作可不可以、怎麼做 | `Tactics.java` |
 | 近戰這一下先擋、等、起跳還是砍 | `core/combat/Strike`(讀來襲時間表與武器冷卻) | `Strike.java` |
 | 現在該對付誰、何時換目標 | `core/combat/Targeting`(威脅的優先度與排序；`choose` 對同一份評分資料一次決定換不換、換誰、為什麼) | `Targeting.java` |
-| 勝算、站位與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
+| 勝算、遠程怪怎麼打、站位代價、怎麼靠近目標 | `core/combat` 的 `Odds`、`RangedStance`、`FootworkCost`、`Approach`；龍戰是 `DragonPolicy` | 各自的純邏輯 |
 | 舉盾守備 | `game/combat/ShieldGuard`(登記遠程攻擊、舉放盾)；盾朝哪邊是 `core/combat/ShieldFacing`(讀時間表上的來向) | `ShieldGuard.java`、`ShieldFacing.java` |
 | 閃箭、舉盾、躲爆怎麼做 | `Dodge.step`、`ShieldGuard.hold`、`Combat.avoidBlast`(戰鬥與撤退共用) | `Dodge.java`、`ShieldGuard.java`、`Combat.java` |
 | 接下來何時會從誰那裡挨打、一個動作來不來得及 | `core/combat/Incoming`(來襲時間表與准入規則 `clearFor`)、`core/combat/Busy`(各動作讓盾放下幾 tick 與安全餘裕，唯一出處)；每 tick 由 `CombatSensing.incoming` 建一次，遠程攻擊由 `ShieldGuard` 登記；每一筆帶來向、盾擋不擋得住、閃不閃得開(久貼不揮手的怪由 `SwingWatch.silent` 標成擋不住)；龍的衝撞與龍火球由 `DragonFight` 寫成同一種表 | `Incoming.java`、`Busy.java` |
