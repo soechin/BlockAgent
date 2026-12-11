@@ -92,5 +92,6 @@ AI 端只能使用模組工具，碰不到本機其他檔案與程式，也不�
 - `cliTest`：以本機假模型伺服器啟動 Claude Code 與 Codex，驗證兩者僅看得到模組工具且越權呼叫全部失敗(需要本機裝有兩個 CLI)。
 - `runClientGameTest`：無頭啟動 Minecraft 客戶端跑整合測試(依功能分為 `Smoke`、`Rules`、`Session`、`Reflex`、`Melee`、`Ranged`、`Task`、`Item`、`Observe`、`NetherEnd`、`Dragon`、`ServerAndCreative`、`NaturalCombat`、`Report` 等測試檔)。
   - 只跑指定檔案或案例：`-PtestOnly=RulesGameTest,SessionGameTest`、`-PtestCase=pearl,brew`。
+  - 加速：`-PtestTickRate=100` 讓遊戲每秒跑 100 個 tick(原版 20)，完整一輪從約 23 分鐘降到 5 分鐘上下；用法與限制見 [docs/DEV_RULES.md](docs/DEV_RULES.md) §4。
   - 驗證專用伺服器(`ServerAndCreativeGameTest`)需先同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)：執行時加 `-Peula=true`，或在專案根目錄的 `local.properties`(不進版控)寫一行 `eula=true`。沒同意時這一組會跳過。
   - 戰鬥測試可指定難度，例如 `./gradlew runClientGameTest -PtestOnly=ReflexGameTest,MeleeGameTest -PtestDifficulty=hard -PtestCase=difficulty_safety,hard_hunt,mixed,group_geared,group_cover`。
