@@ -108,7 +108,7 @@ flowchart TD
 | 挖、按右鍵、用物品算不算成 | `game/act` 的 `BreakBlock`(那一格換成別的方塊)、`UseBlock`(那一格變成要的樣子)、`UseEntity`(呼叫端給的條件成立)、`UseItem`(呼叫端給的條件成立)、`UseItemAt`(伺服器回報那一格是要的樣子)；期限都在 `Confirm` | `Action.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
-純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，帶結果的動作在 `game/act/`，導航在 `game/nav/`，可組合的步驟在 `game/step/`，任務與其他決策依領域分置於 `game/`(`tools/`、`build/`、`world/`、`combat/`、`reflex/`、`tasks/`)。`Agent` 把底座組成一份 `game/step/Kit` 交給任務、戰鬥與反射；工具(`game/tools`)拿的是 `Agent`。
+純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，帶結果的動作在 `game/act/`，導航在 `game/nav/`，可組合的步驟在 `game/step/`，任務與其他決策依領域分置於 `game/`(`tools/`、`build/`、`world/`、`combat/`、`reflex/`、`tasks/`)。`Agent` 把底座組成一份 `game/step/Kit` 交給任務、戰鬥與反射；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)，每個工具是一份 `ToolDef`。
 
 ---
 
