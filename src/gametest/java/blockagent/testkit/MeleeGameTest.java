@@ -483,7 +483,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 				var zombie = EntityTypes.ZOMBIE.create(p.level(), EntitySpawnReason.COMMAND);
 				check(zombie != null, "應能生成殭屍");
 				zombie.setBaby(fast);
-				// 小殭屍速度快、貼身(2 格)會先打斷追擊；一般殭屍速度慢、5.5 格外追不上，應先解決射手(規則見 CombatPolicy.shouldFightPursuer)
+				// 小殭屍速度快、貼身(2 格)會先打斷追擊；一般殭屍速度慢、5.5 格外追不上，應先解決射手(規則見 Targeting.shouldFightPursuer)
 				double behind = fast ? 2.0 : 5.5;
 				zombie.setPos(p.getX() - behind, p.getY(), p.getZ());
 				zombie.setTarget(p);

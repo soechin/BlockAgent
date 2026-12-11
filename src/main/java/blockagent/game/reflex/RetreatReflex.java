@@ -1,6 +1,7 @@
 package blockagent.game.reflex;
 
-import blockagent.core.combat.Posture;
+import blockagent.game.act.Bite;
+import blockagent.core.combat.Tactics;
 import blockagent.core.reflex.LavaAvoidPolicy;
 import blockagent.core.reflex.ReflexPolicy;
 import blockagent.game.nav.Goals;
@@ -68,11 +69,12 @@ final class RetreatReflex implements Reflex {
 	private long quietFrom = Long.MIN_VALUE;
 	private long quietUntil = Long.MIN_VALUE;
 	private long lastDodgeLog = Long.MIN_VALUE;
-	private Item eatingFood;
+	private final Bite bite;
 
 	RetreatReflex(Agent agent) {
 		this.agent = agent;
 		this.coverRoute = new CoverRoute(agent.nav);
+		this.bite = new Bite(agent.hands);
 	}
 
 	@Override
@@ -81,11 +83,8 @@ final class RetreatReflex implements Reflex {
 		quietFrom = 0;
 	}
 
-	@Override
-	public String trigger(Minecraft mc, Reflexes.Kind active) {
-		if (active == Reflexes.Kind.RETREAT) return null;
-		// 血到停手線、有威脅、跑得掉才撤(ARCHITECTURE §5)；跑不掉時留給自衛原地打、邊打邊吃
-		if (agent.reflexes.stance(mc) != Posture.Stance.RETREAT) return null;
+	/** 接手的原因(何時接手見 {@link ThreatResponse})。 */
+	String why(Minecraft mc) {
 		return "hp=" + Math.round(SurvivalScan.hp(mc.player)) + " stop=" + Combat.fmt(SurvivalScan.stopHp(mc));
 	}
 
@@ -111,7 +110,7 @@ final class RetreatReflex implements Reflex {
 			retreatTask = taskId;
 			retreatCount = taskId == 0 ? 0 : 1;
 		}
-		eatingFood = null;
+		bite.forget();
 		coverRoute.clear();
 		planRetreat(mc, 0);
 	}
@@ -139,62 +138,14 @@ final class RetreatReflex implements Reflex {
 		agent.hands.keepUsing(mc);
 		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
 		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
-		// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
-		String deflected = Deflect.tryHit(agent.hands, mc);
-		if (deflected != null) {
-			agent.nav.stop();
-			agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
-			return null;
+		// 保命動作照戰鬥同一張優先序表(Tactics)；撤退會其中四種：避爆、打回投射物、閃箭、舉盾
+		Guarding now = new Guarding(mc, activeTicks);
+		Tactics.Move move = null;
+		while ((move = Tactics.next(now, move)) != null) {
+			if (now.perform(move)) return null;
 		}
-		// 撤退途中遇到正在膨脹的苦力怕：比擋箭與一般逃跑更急迫，來得及就遠離牠、來不及就面向牠舉盾擋爆。
-		Creeper swelling = Combat.nearestSwellingCreeper(mc);
-		if (swelling != null) {
-			stopEating(mc);
-			dodge.release();
-			phase = Phase.RUN;
-			plannedAt = -1000;
-			if (ShieldGuard.hasShield(p) && swelling.distanceTo(p) < Combat.CREEPER_SHIELD_DIST
-				&& swelling.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
-				agent.nav.stop();
-				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
-				ShieldGuard.raise(agent.hands, mc);
-			} else {
-				ShieldGuard.lower(agent.hands, mc);
-				if (!agent.nav.busy() || activeTicks % 5 == 0) {
-					agent.nav.go(Goals.away(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
-				}
-			}
-			return null;
-		}
-		boolean hard = Combat.hardDifficulty(p);
-		boolean unsafe = hard && hardRecoveryUnsafe(mc, phase == Phase.RUN);
-		if (hard) clearTicks = CombatPolicy.hardRecoveryClearTicks(clearTicks, unsafe);
-		boolean meleeClose = false;
-		for (Sighting sighting : Sense.now(mc).threats(hard ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
-		dodge.release();
-		boolean guarding = guard.update(mc, agent.tick());
-		// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
-		if (guarding && guard.dodgeable() && dodge.tryDodge(mc, agent)) {
-			stopEating(mc);
-			phase = Phase.RUN;
-			agent.nav.stop();
-			plannedAt = -1000;
-			if (agent.tick() - lastDodgeLog >= 20) {
-				lastDodgeLog = agent.tick();
-				agent.log.log(ActionLog.Source.reflex, "retreat_dodge", guard.source());
-			}
-			return null;
-		}
-		if (!meleeClose && guarding
-			&& ShieldGuard.canSafelyStop(mc, guard.faceAt())) {
-			stopEating(mc);
-			phase = Phase.RUN;
-			agent.nav.stop();
-			if (guard.faceAt() != null) Moves.lookAt(p, guard.faceAt());
-			ShieldGuard.raise(agent.hands, mc);
-			plannedAt = -1000;
-			return null;
-		}
+		boolean hard = now.hard;
+		boolean unsafe = now.unsafe;
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(agent.hands, mc);
 		if (phase == Phase.RUN) {
 			if (hard ? CombatPolicy.canRecoverOnHard(clearTicks)
@@ -214,30 +165,122 @@ final class RetreatReflex implements Reflex {
 		// RECOVER
 		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(),
 			visibleRangedThreats(mc, RECOVER_LEAVE_RANGED_RANGE), Reflexes.hostiles(mc, 4).size())) {
-			stopEating(mc);
+			bite.stop(mc);
 			phase = Phase.RUN;
 			planRetreat(mc, activeTicks);
 			return null;
 		}
-		if (eatingFood != null) {
-			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
-				agent.hands.keepUsing(mc);
-				return null;
-			}
-			stopEating(mc);
+		if (bite.started()) {
+			if (bite.chew(mc)) return null;
+			agent.hands.stopUsing(mc);
 		}
-		eatingFood = SurvivalScan.pickFood(mc);
-		if (eatingFood == null) return null;
-		if (agent.hands.hold(mc, s -> s.getItem() == eatingFood)) agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
-		else eatingFood = null;
+		Item food = SurvivalScan.pickFood(mc);
+		if (food != null) bite.start(mc, food);
 		return null;
 	}
 
-	private void releaseControls(Minecraft mc) {
-		if (eatingFood != null) {
-			agent.hands.stopUsing(mc);
-			eatingFood = null;
+	/** 撤退途中這個 tick 的保命動作：哪些可以({@link #can})、怎麼做({@link #perform})。 */
+	private final class Guarding implements Tactics.Facts {
+		private final Minecraft mc;
+		private final LocalPlayer p;
+		private final int activeTicks;
+		private Creeper swelling;
+		private boolean hard;
+		private boolean unsafe;
+		private boolean meleeClose;
+		private boolean guarding;
+
+		Guarding(Minecraft mc, int activeTicks) {
+			this.mc = mc;
+			this.p = mc.player;
+			this.activeTicks = activeTicks;
 		}
+
+		@Override
+		public boolean can(Tactics.Move move) {
+			return switch (move) {
+				// 撤退途中遇到正在膨脹的苦力怕：比擋箭與一般逃跑更急迫
+				case AVOID_BLAST -> {
+					swelling = Combat.nearestSwellingCreeper(mc);
+					yield swelling != null;
+				}
+				// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
+				case DEFLECT -> true;
+				// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
+				case DODGE_SHOT -> {
+					watch();
+					yield guarding && guard.dodgeable();
+				}
+				case SHIELD -> !meleeClose && guarding && ShieldGuard.canSafelyStop(mc, guard.faceAt());
+				default -> false;
+			};
+		}
+
+		/** 這個 tick 的回血條件(困難)、近處有沒有近戰怪、有沒有要擋的攻擊。 */
+		private void watch() {
+			hard = Combat.hardDifficulty(p);
+			unsafe = hard && hardRecoveryUnsafe(mc, phase == Phase.RUN);
+			if (hard) clearTicks = CombatPolicy.hardRecoveryClearTicks(clearTicks, unsafe);
+			for (Sighting sighting : Sense.now(mc).threats(hard ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
+			dodge.release();
+			guarding = guard.update(mc, agent.tick());
+		}
+
+		/** 做這個動作；回傳 false 是沒做成(沒有打得到的投射物、沒有閃得開的方向)，接著問後面的。 */
+		boolean perform(Tactics.Move move) {
+			switch (move) {
+				case AVOID_BLAST -> avoidBlast();
+				case DEFLECT -> {
+					String deflected = Deflect.tryHit(agent.hands, mc);
+					if (deflected == null) return false;
+					agent.nav.stop();
+					agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
+				}
+				case DODGE_SHOT -> {
+					if (!dodge.tryDodge(mc, agent)) return false;
+					bite.stop(mc);
+					phase = Phase.RUN;
+					agent.nav.stop();
+					plannedAt = -1000;
+					if (agent.tick() - lastDodgeLog >= 20) {
+						lastDodgeLog = agent.tick();
+						agent.log.log(ActionLog.Source.reflex, "retreat_dodge", guard.source());
+					}
+				}
+				case SHIELD -> {
+					bite.stop(mc);
+					phase = Phase.RUN;
+					agent.nav.stop();
+					if (guard.faceAt() != null) Moves.lookAt(p, guard.faceAt());
+					ShieldGuard.raise(agent.hands, mc);
+					plannedAt = -1000;
+				}
+				default -> throw new IllegalStateException("retreat cannot " + move);
+			}
+			return true;
+		}
+
+		/** 來得及就遠離牠、來不及就面向牠舉盾擋爆。 */
+		private void avoidBlast() {
+			bite.stop(mc);
+			dodge.release();
+			phase = Phase.RUN;
+			plannedAt = -1000;
+			if (Combat.blocksBlast(p, swelling)) {
+				agent.nav.stop();
+				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
+				ShieldGuard.raise(agent.hands, mc);
+			} else {
+				ShieldGuard.lower(agent.hands, mc);
+				if (!agent.nav.busy() || activeTicks % 5 == 0) {
+					agent.nav.go(Goals.away(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
+				}
+			}
+		}
+	}
+
+	private void releaseControls(Minecraft mc) {
+		bite.stop(mc);
 		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(agent.hands, mc);
 		dodge.release();
 	}
@@ -268,7 +311,7 @@ final class RetreatReflex implements Reflex {
 
 	@Override
 	public void stop(Minecraft mc) {
-		eatingFood = null;
+		bite.forget();
 		phase = null;
 		retreatTask = 0;
 		retreatCount = 0;
@@ -324,12 +367,6 @@ final class RetreatReflex implements Reflex {
 			if (spot.distanceTo(pursuer.position()) < player.distanceTo(pursuer) + 1) return false;
 		}
 		return true;
-	}
-
-	private void stopEating(Minecraft mc) {
-		if (eatingFood == null) return;
-		agent.hands.stopUsing(mc);
-		eatingFood = null;
 	}
 
 	private boolean hardRecoveryUnsafe(Minecraft mc, boolean entering) {

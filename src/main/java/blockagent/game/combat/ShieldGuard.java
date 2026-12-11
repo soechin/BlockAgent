@@ -51,7 +51,7 @@ public final class ShieldGuard {
 	/** 預測火球命中的最大 tick：涵蓋 12–16 格外高處烈焰使者剛射出且仍在加速的小火球。 */
 	private static final int FIREBALL_PREDICT_TICKS = 20;
 	/** 這麼快就到的攻擊排最優先：盾的預熱再留 1 tick 同步緩衝。 */
-	private static final int IMMINENT_TICKS = Busy.SHIELD_WARMUP + 1;
+	private static final int IMMINENT_TICKS = Busy.RAISE_SHIELD;
 	/** 一般多方向格擋的安全總夾角(度)：左右各 60 度，保留 30 度餘裕給碰撞箱偏角。 */
 	static final double SAFE_ARC_DEGREES = 120;
 	static final double DEFAULT_BLOCK_COS = Math.cos(Math.toRadians(SAFE_ARC_DEGREES / 2));

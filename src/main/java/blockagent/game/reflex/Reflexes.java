@@ -1,9 +1,6 @@
 package blockagent.game.reflex;
 
-import net.minecraft.world.effect.MobEffects;
-import blockagent.game.scan.SurvivalScan;
-import blockagent.core.combat.Posture;
-import blockagent.game.act.Occupancy;
+import java.util.function.BooleanSupplier;
 import blockagent.core.reflex.ReflexPolicy;
 import net.minecraft.core.BlockPos;
 import java.util.function.Predicate;
@@ -81,19 +78,13 @@ public final class Reflexes {
 		boolean urgent() {
 			return type.equals("survival") || type.equals("retreat");
 		}
-
-		/** 有不可打斷的動作做到一半時先等它做完；保命類不等。目前只有撤退會等(進食、舉盾擋爆)。 */
-		boolean waitsForOccupancy() {
-			return this == RETREAT;
-		}
 	}
 
 	private final Agent agent;
 	private final Map<Kind, Reflex> reflexes = new EnumMap<>(Kind.class);
-	/** 進食距離：這麼近有怪就不吃(SPEC §8 反射表)。 */
-	private static final double EAT_CLEAR_RANGE = 8;
-	private final RetreatReflex retreat;
 	private final DefenseReflex defense;
+	/** 撤退、自衛、進食何時接手由它依態勢決定。 */
+	private final ThreatResponse threat;
 	private final UnstuckReflex unstuck;
 	private final TotemRefill totems;
 	private final List<Watch> watches;
@@ -121,10 +112,13 @@ public final class Reflexes {
 		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(agent.nav));
 		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(agent.nav, agent.burnEdges,
 			() -> agent.tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
-		this.retreat = new RetreatReflex(agent);
+		RetreatReflex retreat = new RetreatReflex(agent);
+		BooleanSupplier taskEatsByItself = () -> agent.tasks.policy().eatsByItself();
+		EatReflex eat = new EatReflex(agent.hands, taskEatsByItself);
+		this.threat = new ThreatResponse(retreat, defense, eat, k -> enabled.get(k), agent.busy, taskEatsByItself, clock);
 		reflexes.put(Kind.RETREAT, retreat);
 		reflexes.put(Kind.SELF_DEFENSE, defense);
-		reflexes.put(Kind.EAT, new EatReflex(agent.hands, this::stance, () -> agent.tasks.policy().eatsByItself()));
+		reflexes.put(Kind.EAT, eat);
 		reflexes.put(Kind.UNSTUCK, unstuck);
 		resetEnabled();
 	}
@@ -193,6 +187,7 @@ public final class Reflexes {
 		LocalPlayer p = mc.player;
 		unstuck.track(p, active == Kind.UNSTUCK);
 		for (Watch w : watches) w.tick(mc, active);
+		threat.newTick();
 
 		Kind trig = null;
 		String why = null;
@@ -248,77 +243,8 @@ public final class Reflexes {
 	/** 觸發條件；回傳 null 表示沒有觸發，否則是原因。創造(或旁觀)模式只評估脫困。 */
 	private String trigger(Minecraft mc, Kind k) {
 		if (k != Kind.UNSTUCK && invulnerable(mc.player)) return null;
-		if (k.waitsForOccupancy() && occupied(mc)) return null;
+		if (ThreatResponse.decides(k)) return threat.trigger(mc, k);
 		return reflexes.get(k).trigger(mc, active);
-	}
-
-	/** 受威脅時的態勢(打、退、恢復)：撤退與進食的觸發都問這裡。 */
-	Posture.Stance stance(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		double stop = SurvivalScan.stopHp(mc);
-		return Posture.of(new Posture.Facts() {
-			@Override
-			public double hp() {
-				return SurvivalScan.hp(p);
-			}
-
-			@Override
-			public double stopHp() {
-				return stop;
-			}
-
-			@Override
-			public boolean threatened() {
-				return retreat.threatened(mc);
-			}
-
-			@Override
-			public boolean cannotOutrun() {
-				return SurvivalScan.cannotOutrun(mc);
-			}
-
-			@Override
-			public boolean retreatUnavailable() {
-				return !enabled.get(Kind.RETREAT) || retreat.gaveUp();
-			}
-
-			@Override
-			public boolean hostileClose() {
-				return !hostiles(mc, EAT_CLEAR_RANGE).isEmpty();
-			}
-
-			@Override
-			public int food() {
-				return p.getFoodData().getFoodLevel();
-			}
-
-			@Override
-			public boolean poisoned() {
-				return p.hasEffect(MobEffects.POISON);
-			}
-
-			@Override
-			public boolean hasFood() {
-				return SurvivalScan.pickFood(p, stop) != null;
-			}
-
-			@Override
-			public boolean taskEatsByItself() {
-				return agent.tasks.policy().eatsByItself();
-			}
-
-			@Override
-			public boolean usingItem() {
-				return p.isUsingItem();
-			}
-		});
-	}
-
-	/** 有做到一半不可打斷的動作(一口食物、舉盾擋爆)：一口食物在 3 格內有怪時讓出。 */
-	private boolean occupied(Minecraft mc) {
-		Occupancy.Grip grip = agent.busy.held(agent.tick());
-		if (grip == null) return false;
-		return grip == Occupancy.Grip.FIRM || hostiles(mc, 3).isEmpty();
 	}
 
 	private void begin(Minecraft mc, Kind k, String why) {

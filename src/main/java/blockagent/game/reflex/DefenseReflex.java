@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.core.combat.Targeting;
 import blockagent.core.reflex.DefenseLoot;
 import blockagent.core.reflex.DefenseCooldown;
 import blockagent.core.nav.Goal;
@@ -66,12 +67,17 @@ final class DefenseReflex implements Reflex {
 		resetLoot();
 	}
 
-	@Override
-	public String trigger(Minecraft mc, Reflexes.Kind active) {
+	/** 有沒有該處理的對象；有就記下來，接手時從牠打起(何時接手見 {@link ThreatResponse})。 */
+	boolean hasThreat(Minecraft mc) {
 		Combat.Threat t = nextThreat(mc);
-		if (t == null) return null;
+		if (t == null) return false;
 		pendingThreat = t;
-		return t.why();
+		return true;
+	}
+
+	/** 接手的原因：{@link #hasThreat} 記下的那一隻。 */
+	String why() {
+		return pendingThreat.why();
 	}
 
 	@Override
@@ -167,10 +173,8 @@ final class DefenseReflex implements Reflex {
 		// 每半秒重新看一次：更危險的(例如苦力怕摸過來)就先處理
 		if (activeTicks % 10 == 0) {
 			Combat.Threat t = nextThreat(mc);
-			// 目標是快打到自己的近戰怪時，只有膨脹的苦力怕、要避開的才換(S9.1b 站位)
-			boolean hold = combat.holdingFront() && t != null && t.priority() > 1;
-			if (t != null && !hold && t.entity() != combat.target() && !combat.handlesPursuer(mc, t.entity())
-				&& (combat.target() == null || !combat.target().isAlive() || t.priority() < engagedPriority)) {
+			if (t != null && Targeting.takesOver(t.priority(), engagedPriority, t.entity() == combat.target(),
+				combat.target() == null || !combat.target().isAlive(), combat.holdingFront(), combat.handlesPursuer(mc, t.entity()))) {
 				retarget(t);
 			}
 		}

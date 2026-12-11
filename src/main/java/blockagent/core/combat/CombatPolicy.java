@@ -1,6 +1,5 @@
 package blockagent.core.combat;
 
-
 import blockagent.core.Survival;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,19 +13,6 @@ public final class CombatPolicy {
 
 	// ---- 可調常數(docs/SPEC.md S9.1b；試玩的 fight_summary 指出問題時只改這裡) ----
 
-	private static final int PURSUER_PRESSURE_TICKS = 14;
-
-	/** 半秒左右的安全空檔足以出手或推進一段路；過遠的目標按路段重新評估。 */
-	public static int pursuitWindow(int cooldown, int approachTicks, int margin) {
-		return Math.min(24, Math.max(cooldown, approachTicks) + margin);
-	}
-
-	/** 快怪已貼近，或同一隻怪持續封住進攻方向，就正面處理。 */
-	public static boolean shouldFightPursuer(int reachIn, int safeStepIn, int attackWindow, int pressureTicks,
-		double pursuerSpeed, double travelSpeed, int margin, boolean sustainedSpeed) {
-		return reachIn < attackWindow && safeStepIn < attackWindow
-			&& ((sustainedSpeed && reachIn <= margin && pursuerSpeed >= travelSpeed * 0.9) || pressureTicks >= PURSUER_PRESSURE_TICKS);
-	}
 	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
 	private static final double BASE_RANGED_HIT = Survival.ARROW_HIT;
@@ -76,67 +62,6 @@ public final class CombatPolicy {
 		ThreatKind(String label) {
 			this.label = label;
 		}
-	}
-
-	public static final int THREAT_IGNORED = Integer.MAX_VALUE;
-	/** 近戰集火黏著距離(格)：對齊近戰威脅半徑 {@link Survival#MELEE_RANGE}(6 格)，原目標被擊退後仍在 6 格內維持集火收頭。 */
-	public static final double MELEE_STICKY_RANGE = Survival.MELEE_RANGE;
-
-	public record ThreatSignals(double distance, boolean sees, boolean attacked, boolean angry,
-		boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate, boolean fastChaser) {
-		public ThreatSignals(double distance, boolean sees, boolean attacked, boolean angry,
-			boolean approaching, boolean swelling, boolean ghast, boolean bowCanRetaliate) {
-			this(distance, sees, attacked, angry, approaching, swelling, ghast, bowCanRetaliate, false);
-		}
-	}
-
-	/** 先處理要引爆、正在貼身或已攻擊的怪；沒有射線時只有避險類的怪值得處理。 */
-	public static int targetPriority(ThreatKind kind, ThreatSignals s, double meleeRange) {
-		if (!s.sees() && (kind != ThreatKind.AVOID || s.ghast())) return THREAT_IGNORED;
-		double d = s.distance();
-		boolean hostile = s.attacked() || s.angry();
-		boolean close = d <= MELEE_REACH || (s.fastChaser() && d <= Survival.MELEE_RANGE);
-		return switch (kind) {
-			case EXPLODER -> d <= 3.5 || d <= 6 && (hostile || s.approaching())
-				? (s.swelling() ? 0 : 1) : THREAT_IGNORED;
-			case AVOID -> s.ghast() && !hostile ? THREAT_IGNORED : 1;
-			case RANGED -> hostile ? (close ? 2 : 3) : THREAT_IGNORED;
-			case NEUTRAL -> hostile && d <= 6 ? (close ? 2 : 4) : THREAT_IGNORED;
-			case MELEE -> s.attacked() && (d <= meleeRange || s.bowCanRetaliate()) || d <= 6 && s.angry() || d <= 3.5 && s.approaching()
-				? (close ? 2 : 4) : THREAT_IGNORED;
-		};
-	}
-
-	public static boolean ranksBefore(int priority, double distance, int currentPriority, double currentDistance) {
-		return priority < currentPriority || priority == currentPriority && distance < currentDistance;
-	}
-
-	/**
-	 * 同屬貼身優先度(priority == 2)的目標間排序：若候選怪剩餘血量明顯較低(至少少一刀且不超過原目標 75%)，
-	 * 優先收頭減員；否則依距離由近到遠排序。
-	 */
-	public static boolean ranksBefore(int priority, double distance, double hp, int currentPriority, double currentDistance,
-		double currentHp, double weaponDamage) {
-		if (priority != currentPriority) return priority < currentPriority;
-		if (priority == 2 && hp > 0 && currentHp > 0) {
-			boolean candidateMuchLower = hp + weaponDamage <= currentHp && hp <= currentHp * 0.75;
-			boolean currentMuchLower = currentHp + weaponDamage <= hp && currentHp <= hp * 0.75;
-			if (candidateMuchLower != currentMuchLower) return candidateMuchLower;
-		}
-		return distance < currentDistance;
-	}
-
-	/**
-	 * 近戰混戰中是否從目前目標改打最先貼近的 {@code front}：
-	 * 原目標已拉遠(&gt; {@link #MELEE_STICKY_RANGE})或失去視線時照常切換；原目標仍在貼身範圍內時，
-	 * 兩刀內可收頭一律先打死，僅在 {@code front} 血量明顯更低(至少少一刀且 ≤ 原目標 75%)時才轉火快速減員。
-	 */
-	public static boolean shouldSwitchMeleeFront(double targetDist, boolean targetLos, double targetHp,
-		double frontHp, double weaponDamage, int frontArriveTicks, int safeWindowTicks) {
-		if (frontArriveTicks >= safeWindowTicks) return false;
-		if (!targetLos || targetDist > MELEE_STICKY_RANGE) return true;
-		if (targetHp <= weaponDamage * 2.0) return false;
-		return frontHp + weaponDamage <= targetHp && frontHp <= targetHp * 0.75;
 	}
 
 	/** 近戰怪還在起手距離之外，或目前的拉弓可以安全完成。 */
@@ -407,16 +332,6 @@ public final class CombatPolicy {
 	}
 
 	/**
-	 * 追擊遠程怪因周圍近戰怪過多而算出 {@link RangedStance#COVER} 時，是否可改先清除貼身近戰怪(而非整群脫身)：
-	 * 面向該近戰怪、計入全部 6 格內近戰怪與側後方未擋住射手後仍符合 {@link #worthFighting} 才切過去先打。
-	 */
-	public static boolean shouldClearMeleeBeforeRanged(Fighter me, double meleeHp, double meleeDist,
-		List<MeleeThreat> allMelee, double exposedFacingMelee, int meleeArmor, double meleeToughness) {
-		return !allMelee.isEmpty()
-			&& worthFighting(me, meleeHp, meleeDist, allMelee, exposedFacingMelee, false, meleeArmor, meleeToughness);
-	}
-
-	/**
 	 * 判斷近戰威脅當下是否會主動近身攻擊：原版 26.3 {@code Vex$VexChargeAttackGoal} 僅在衝鋒中({@code isCharging})
 	 * 觸發傷害，剛召出懸停在外的惱鬼尚未主動攻擊，不應重複計為即時近戰 DPS(仍保留於停手線安全底線)。
 	 */
@@ -526,24 +441,22 @@ public final class CombatPolicy {
 		return clearTicks >= HARD_RECOVERY_CLEAR_TICKS;
 	}
 
-	/** 原版起跳(vy=0.42、重力 0.08、阻力 0.98)至過頂點開始落下(fallDistance > 0)所需 tick。 */
-	public static final int CRIT_AIR_TICKS = 7;
-	/** 原版空中水平阻力 0.91 累計 {@link #CRIT_AIR_TICKS} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */
-	public static final double CRIT_AIR_DRIFT = (1.0 - Math.pow(0.91, CRIT_AIR_TICKS)) / (1.0 - 0.91);
+	/** 原版空中水平阻力 0.91 累計 {@link Busy#CRIT_AIR} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */
+	public static final double CRIT_AIR_DRIFT = (1.0 - Math.pow(0.91, Busy.CRIT_AIR)) / (1.0 - 0.91);
 
 	/**
 	 * 持盾近戰時起跳暴擊是否安全：
 	 * <ul>
 	 *   <li>任何近戰威脅的到達時間須達 {@code critSafe}；</li>
 	 *   <li>若有非目標的近戰追兵({@code otherMeleeIn})，跳劈目標無法擊退該追兵，落地後仍需 {@code swingSafe} 預熱舉盾；</li>
-	 *   <li>若目標已在近戰揮擊監視範圍內({@code swingIn >= 0})，起跳加上落地後重舉盾共需 {@code swingSafe + CRIT_AIR_TICKS}。</li>
+	 *   <li>若目標已在近戰揮擊監視範圍內({@code swingIn >= 0})，起跳加上落地後重舉盾共需 {@code swingSafe + Busy.CRIT_AIR}。</li>
 	 * </ul>
 	 */
 	public static boolean canStartJumpCrit(int safeNow, int otherMeleeIn, int swingIn,
 		int critSafe, int swingSafe, boolean hasShield) {
 		if (Math.min(safeNow, otherMeleeIn) < critSafe) return false;
-		if (hasShield && otherMeleeIn < swingSafe + CRIT_AIR_TICKS) return false;
-		return !(hasShield && swingIn >= 0 && swingIn < swingSafe + CRIT_AIR_TICKS);
+		if (hasShield && otherMeleeIn < swingSafe + Busy.CRIT_AIR) return false;
+		return !(hasShield && swingIn >= 0 && swingIn < swingSafe + Busy.CRIT_AIR);
 	}
 
 	/**
@@ -558,17 +471,6 @@ public final class CombatPolicy {
 		if (inMobReach) return swingIn >= 0 && swingIn < swingSafe;
 		if (canInstantStrike || targetArriveIn < 0 || targetArriveIn >= swingSafe) return false;
 		return targetArriveIn <= margin || (weaponCooldown > 0 && targetArriveIn <= weaponCooldown + 2);
-	}
-
-	/**
-	 * 追擊遠程怪途中近戰追兵迫近時，是否應立刻轉身擊退或提早舉盾：
-	 * 追兵將在 {@code margin} 內命中時不再被「目標可揮擊」延後，否則 5 tick 舉盾預熱來不及；
-	 * 在 {@code swingSafe} 內且當下無法出手(或追兵著火)時亦提前處置。
-	 */
-	public static boolean shouldCheckPursuer(int reachIn, int margin, int swingSafe,
-		boolean canStrikeTargetNow, boolean pursuerOnFire) {
-		if (reachIn <= margin) return true;
-		return reachIn < swingSafe && (!canStrikeTargetNow || pursuerOnFire);
 	}
 
 	/**
@@ -698,6 +600,5 @@ public final class CombatPolicy {
 		boolean targetOnWaterSurface) {
 		return playerInOpenWater && hasLineOfSight && targetOnWaterSurface;
 	}
-
 
 }

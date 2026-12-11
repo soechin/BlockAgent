@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Busy;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
 
@@ -65,8 +66,8 @@ final class Footwork {
 	/** 一步看幾 tick 後的位置(走路 4 tick 約 0.86 格)。 */
 	static final int STEP_TICKS = 4;
 	static final double STEP = 0.216 * STEP_TICKS;
-	/** 近戰怪打到自己之前至少要留的 tick：盾舉起 5 tick 才生效，再留伺服器延遲。 */
-	static final int MARGIN = 6;
+	/** 近戰怪打到自己之前至少要留的 tick：來得及把盾舉到擋得住。 */
+	static final int MARGIN = Busy.RAISE_SHIELD;
 	/** 冷卻還要這麼多 tick 以內才往前補位；冷卻中不往前。 */
 	private static final int CLOSE_IN_TICKS = 8;
 	/** 所有怪要收在盾牌安全格擋角內(同 {@link ShieldGuard#SAFE_ARC_DEGREES})，避免側面擦邊繞盾。 */

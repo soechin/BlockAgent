@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Targeting;
 import blockagent.core.combat.Incoming;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.WorldSnapshot;
@@ -96,11 +97,11 @@ final class CombatSensing {
 			boolean swelling = e instanceof Creeper c && c.getSwellDir() > 0;
 			boolean canAnswer = kind == ThreatKind.MELEE && hurtMe && d > Combat.MELEE_RANGE && bow && Bow.canShoot(e);
 			boolean fastChaser = (kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL) && SurvivalScan.isFastChaser(p, le, d);
-			int priority = CombatPolicy.targetPriority(kind, new CombatPolicy.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
+			int priority = Targeting.targetPriority(kind, new Targeting.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
 				e instanceof Ghast, canAnswer, fastChaser), Combat.MELEE_RANGE);
 			double hp = le.getHealth();
-			if (priority == CombatPolicy.THREAT_IGNORED
-				|| best != null && !CombatPolicy.ranksBefore(priority, d, hp, best.priority(), bestD, bestHp, weaponDamage)) continue;
+			if (priority == Targeting.THREAT_IGNORED
+				|| best != null && !Targeting.ranksBefore(priority, d, hp, best.priority(), bestD, bestHp, weaponDamage)) continue;
 			String reason = switch (kind) {
 				case EXPLODER -> swelling ? "swelling" : "approaching";
 				case AVOID -> e instanceof Ghast ? "targeting_you" : "to_avoid";

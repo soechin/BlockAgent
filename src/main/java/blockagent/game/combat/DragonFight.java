@@ -1,9 +1,17 @@
 package blockagent.game.combat;
 
-import blockagent.core.nav.Goal;
-import blockagent.game.nav.Goals;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
+import blockagent.game.world.Projectiles;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
+import net.minecraft.world.item.component.SwingAnimation;
+import blockagent.core.combat.Tactics;
+import blockagent.game.act.Bite;
+import blockagent.core.nav.Goal;
+import blockagent.game.nav.Goals;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
@@ -11,7 +19,6 @@ import blockagent.game.ActionLog;
 import blockagent.game.Agent;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
-import blockagent.game.world.Projectiles;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.act.Moves;
@@ -20,16 +27,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
-import net.minecraft.tags.ItemTags;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.entity.projectile.hurtingprojectile.DragonFireball;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -75,8 +77,7 @@ public final class DragonFight {
 	private float perchStartHp = -1;
 	private boolean resting;
 	private int drawSlot = -1;
-	private Item eatingFood;
-	private int eatStartCount;
+	private final Bite bite;
 	/** 這一 tick 有沒有在走(尋路或按方向鍵)；沒在走就是刻意站著等、拉弓或砍。 */
 	private boolean moving;
 	/**
@@ -95,6 +96,7 @@ public final class DragonFight {
 		this.agent = agent;
 		this.dragon = dragon;
 		this.mover = mover;
+		this.bite = new Bite(agent.hands);
 	}
 
 	// ---- 給工具、觀察用的查詢 ----
@@ -139,7 +141,7 @@ public final class DragonFight {
 	public void waitOutOfView(Minecraft mc) {
 		agent.body.standStill();
 		cancelDraw(mc);
-		stopEating(mc);
+		bite.stop(mc);
 		halt();
 		tactic("dragon_out_of_view");
 	}
@@ -170,7 +172,6 @@ public final class DragonFight {
 	// ---- 每 tick ----
 
 	public Outcome tick(Minecraft mc) {
-		LocalPlayer p = mc.player;
 		agent.hands.keepUsing(mc);
 		blocked = null;
 		moving = false;
@@ -189,50 +190,104 @@ public final class DragonFight {
 		// 龍息雲(半徑用當下的值)加上龍在吼叫或噴火時預測噴出的範圍
 		List<DragonPolicy.Cloud> zones = HazardScan.clouds(mc, CLOUD_RANGE);
 
-		// 站的地方會被龍息、翅膀或龍頭碰到：先走開，別的都等一下(龍息用落地的高度看，跳起來不算離開)
-		Vec3 feet = HazardScan.standingPos(p);
-		if (hazard(p.getX(), p.getY(), p.getZ(), zones, parts) || Hazards.breathTouches(feet.x, feet.y, feet.z, zones)) {
-			cancelDraw(mc);
-			stopEating(mc);
-			halt();
-			step(mc, null, hazardSource(p, zones), zones, parts, true);
-			tactic("step_off_dragon_hazard");
-			return Outcome.CONTINUE;
+		// 保命與進攻的先後照戰鬥同一張優先序表(Tactics)：離開腳下的危險 → 休息進食 → 閃衝撞與火球 → 打
+		Now now = new Now(mc, stance, phase, zones, parts);
+		Tactics.Move move = null;
+		while ((move = Tactics.next(now, move)) != null) {
+			Outcome done = now.perform(move);
+			if (done != null) return done;
 		}
-		// 停手線(ARCHITECTURE §5.1)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
-		double stop = SurvivalScan.stopHp(mc);
-		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
-		if (resting) {
-			cancelDraw(mc);
-			return rest(mc, zones, parts, stop);
-		}
-		stopEating(mc);
-		if (stance != DragonPolicy.Stance.PERCHED) {
-			Vec3 head = dragon.head.position();
-			Vec3 moved = dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo);
-			boolean approaching = moved.dot(p.position().subtract(head)) > 0;
-			if (DragonPolicy.charging(phase, head.distanceTo(p.position()), approaching)) {
-				cancelDraw(mc);
-				dodgeLine(mc, head, moved, zones, parts, 6);
-				tactic("dodge_dragon");
-				return Outcome.CONTINUE;
-			}
-			DragonFireball ball = incomingFireball(mc);
-			if (ball != null) {
-				cancelDraw(mc);
-				dodgeLine(mc, ball.position(), ball.getDeltaMovement(), zones, parts, 4);
-				tactic("dodge_dragon_fireball");
-				return Outcome.CONTINUE;
-			}
-			flying(mc, zones, parts);
-			return Outcome.CONTINUE;
-		}
-		cancelDraw(mc);
-		perched(mc, zones, parts);
-		return blocked != null ? Outcome.BLOCKED : Outcome.CONTINUE;
+		return Outcome.CONTINUE;
 	}
 
-	/** 飛行時：有弓和箭就射(看得到頭就瞄頭，不然瞄最近看得到的部位)，沒有就待在等待區。 */
+	/** 這個 tick 的局面：龍戰會的四種動作現在可不可以({@link #can})、怎麼做({@link #perform})。 */
+	private final class Now implements Tactics.Facts {
+		private final Minecraft mc;
+		private final LocalPlayer p;
+		private final DragonPolicy.Stance stance;
+		private final int phase;
+		private final List<DragonPolicy.Cloud> zones;
+		private final DragonPolicy.Parts parts;
+		private double stop;
+		private boolean charging;
+		private DragonFireball ball;
+
+		Now(Minecraft mc, DragonPolicy.Stance stance, int phase, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
+			this.mc = mc;
+			this.p = mc.player;
+			this.stance = stance;
+			this.phase = phase;
+			this.zones = zones;
+			this.parts = parts;
+		}
+
+		@Override
+		public boolean can(Tactics.Move move) {
+			return switch (move) {
+				// 站的地方會被龍息、翅膀或龍頭碰到：先走開，別的都等一下(龍息用落地的高度看，跳起來不算離開)
+				case HANDLE_HAZARD -> {
+					Vec3 feet = HazardScan.standingPos(p);
+					yield hazard(p.getX(), p.getY(), p.getZ(), zones, parts) || Hazards.breathTouches(feet.x, feet.y, feet.z, zones);
+				}
+				// 停手線(ARCHITECTURE §5.1)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
+				case EAT -> {
+					stop = SurvivalScan.stopHp(mc);
+					resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
+					if (!resting) bite.stop(mc);
+					yield resting;
+				}
+				// 龍衝過來、龍火球飛過來：盾擋不住，離開牠的路線
+				case DODGE_UNBLOCKABLE -> {
+					if (stance == DragonPolicy.Stance.PERCHED) yield false;
+					Vec3 head = dragon.head.position();
+					Vec3 moved = dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo);
+					charging = DragonPolicy.charging(phase, head.distanceTo(p.position()), moved.dot(p.position().subtract(head)) > 0);
+					if (!charging) ball = incomingFireball(mc);
+					yield charging || ball != null;
+				}
+				case ENGAGE -> true;
+				default -> false;
+			};
+		}
+
+		Outcome perform(Tactics.Move move) {
+			switch (move) {
+				case HANDLE_HAZARD -> {
+					cancelDraw(mc);
+					bite.stop(mc);
+					halt();
+					step(mc, null, hazardSource(p, zones), zones, parts, true);
+					tactic("step_off_dragon_hazard");
+				}
+				case EAT -> {
+					cancelDraw(mc);
+					return rest(mc, zones, parts, stop);
+				}
+				case DODGE_UNBLOCKABLE -> {
+					cancelDraw(mc);
+					if (charging) {
+						dodgeLine(mc, dragon.head.position(), dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo), zones, parts, 6);
+						tactic("dodge_dragon");
+					} else {
+						dodgeLine(mc, ball.position(), ball.getDeltaMovement(), zones, parts, 4);
+						tactic("dodge_dragon_fireball");
+					}
+				}
+				case ENGAGE -> {
+					if (stance != DragonPolicy.Stance.PERCHED) {
+						flying(mc, zones, parts);
+					} else {
+						cancelDraw(mc);
+						perched(mc, zones, parts);
+						if (blocked != null) return Outcome.BLOCKED;
+					}
+				}
+				default -> throw new IllegalStateException("dragon fight cannot " + move);
+			}
+			return Outcome.CONTINUE;
+		}
+	}
+
 	private void flying(Minecraft mc, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		LocalPlayer p = mc.player;
 		// 還不知道噴泉在哪(沒看過龍停下來，也不在主島上)：不走去等待區，原地射
@@ -390,23 +445,14 @@ public final class DragonFight {
 		}
 		if (Math.hypot(p.getX() - away.x, p.getZ() - away.z) > 3 && !p.isUsingItem()) moveTo(mc, away, zones, parts);
 		else halt();
-		if (eatingFood != null) {
-			if (Inv.count(p, eatingFood) < eatStartCount || !p.isUsingItem()) eatingFood = null;
-			else {
-				agent.hands.keepUsing(mc);
-				return Outcome.CONTINUE;
-			}
-		}
+		if (bite.chew(mc)) return Outcome.CONTINUE;
 		// 吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
 		Item item = SurvivalScan.pickFood(p, stop);
 		if (item == null) {
 			// 飽食度高的話會自己回血；不然就打不下去了
 			return p.getFoodData().getFoodLevel() >= 18 ? Outcome.CONTINUE : Outcome.NO_FOOD;
 		}
-		if (agent.hands.hold(mc, s -> s.getItem() == item)) {
-			eatingFood = item;
-			eatStartCount = Inv.count(p, item);
-			agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+		if (bite.start(mc, item)) {
 			agent.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 		}
 		return Outcome.CONTINUE;
@@ -587,12 +633,6 @@ public final class DragonFight {
 		drawSlot = -1;
 	}
 
-	private void stopEating(Minecraft mc) {
-		if (eatingFood == null) return;
-		agent.hands.stopUsing(mc);
-		eatingFood = null;
-	}
-
 	private void tactic(String t) {
 		if (t.equals(tactic)) return;
 		tactic = t;
@@ -604,7 +644,7 @@ public final class DragonFight {
 	public void release(Minecraft mc) {
 		agent.body.standStill();
 		cancelDraw(mc);
-		stopEating(mc);
+		bite.stop(mc);
 		if (pathKey != null) {
 			pathKey = null;
 			mover.stop();

@@ -1,6 +1,7 @@
 package blockagent.game.combat;
 
-import net.minecraft.world.InteractionHand;
+import blockagent.game.act.Bite;
+import blockagent.core.combat.Busy;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.core.combat.CombatPolicy;
@@ -44,8 +45,6 @@ import java.util.List;
 final class CombatEvasion {
 	/** 脫身時躲進掩體至少離所有威脅這麼遠(與 finished() 連續 3 秒不見面的 12 格門檻一致，避免 1 格樹幹來回震盪)。 */
 	static final double ESCAPE_COVER_MIN_DIST = 12;
-	/** 走位退不開時提早起盾的門檻(原版 5 tick 預熱 + 2 tick 同步緩衝 + 1 tick 餘裕)：等到 < 6 tick 才起盾來不及生效。 */
-	private static final int CORNERED_SHIELD_TICKS = 8;
 	/** 等空檔最多這麼久(tick)：怪一直貼著也要吃，挨打不會打斷吃東西。 */
 	private static final int EAT_WAIT_TICKS = 40;
 	private static final byte FANGS = 2;
@@ -82,12 +81,13 @@ final class CombatEvasion {
 	/** 停手回血中(ARCHITECTURE §5.1：血到停手線開始，回到回來線結束)。 */
 	private boolean resting;
 	/** 正在吃的食物；從哪個 tick 開始等空檔。 */
-	private Item eatingFood;
+	private final Bite bite;
 	private long eatWaitFrom = -1;
 
 	CombatEvasion(Agent agent, ActionLog.Source source, String logPrefix, Combat owner) {
 		this.agent = agent;
 		this.coverRoute = new CoverRoute(agent.nav);
+		this.bite = new Bite(agent.hands);
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.owner = owner;
@@ -214,7 +214,7 @@ final class CombatEvasion {
 		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
 		if (owner.hasShield(mc) && plan.front() != null && !Threats.bodySlams(plan.front())) {
 			Vec3 shieldDir = meleeShieldDir(mc, p);
-			boolean earlyShield = plan.safeNext() < CORNERED_SHIELD_TICKS
+			boolean earlyShield = plan.safeNext() < Busy.SHIELD_WHEN_CORNERED
 				&& (shieldDir != null || SurvivalScan.isFastChaser(p, plan.front(), plan.front().distanceTo(p)));
 			if (plan.cornered() || earlyShield) {
 				owner.halt();
@@ -244,7 +244,7 @@ final class CombatEvasion {
 		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), agent.nav.busy(), owner.inReach(mc),
 			meleeIn, 2 * Footwork.MARGIN, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
-			&& meleeIn >= 2 * Footwork.MARGIN)) {
+			&& owner.incoming().meleeClearFor(2 * Footwork.MARGIN))) {
 			owner.relaxShield(mc);
 			owner.tactic("melee");
 			if (!keepApproach) owner.approach(mc);
@@ -263,7 +263,7 @@ final class CombatEvasion {
 		for (Footwork.Foe f : owner.foes(mc)) {
 			if (!f.melee() || Threats.bodySlams(f.e())) continue;
 			int eta = owner.incoming().from(f.e().getId());
-			if (eta > Combat.SWING_SAFE) continue;
+			if (eta > Busy.STRIKE_THEN_GUARD_VS_SWING) continue;
 			Vec3 flat = f.e().position().subtract(p.position()).multiply(1, 0, 1);
 			if (flat.lengthSqr() > 1e-4) {
 				close.add(ShieldGuard.GuardThreat.of(flat.normalize(), eta, ShieldGuard.SEVERITY_MELEE));
@@ -307,14 +307,12 @@ final class CombatEvasion {
 	 */
 	boolean eatInGap(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (eatingFood != null) {
-			if (p.isUsingItem() && p.getUseItem().is(eatingFood)) {
+		if (bite.started()) {
+			if (bite.chew(mc)) {
 				owner.halt();
 				releaseMoveKeys();
-				agent.hands.keepUsing(mc);
 				return true;
 			}
-			eatingFood = null;
 			eatWaitFrom = agent.tick();
 		}
 		double stop = SurvivalScan.stopHp(mc);
@@ -334,9 +332,7 @@ final class CombatEvasion {
 		owner.lowerShield(mc);
 		owner.halt();
 		releaseMoveKeys();
-		if (!agent.hands.hold(mc, s -> s.getItem() == food)) return false;
-		eatingFood = food;
-		agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+		if (!bite.start(mc, food)) return false;
 		owner.tactic("eat_in_gap");
 		agent.log.log(source, logPrefix + "_eat", Inv.id(food) + " hp=" + Combat.fmt(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop)
 			+ (gap ? "" : " no_gap"));
@@ -571,7 +567,7 @@ final class CombatEvasion {
 		owner.clearWindups();
 		releaseMoveKeys();
 		LocalPlayer p = mc.player;
-		if (owner.hasShield(mc) && creeper.distanceTo(p) < Combat.CREEPER_SHIELD_DIST && creeper.getSwelling(1f) > Combat.CREEPER_SHIELD_SWELL) {
+		if (Combat.blocksBlast(p, creeper)) {
 			owner.tactic("creeper_shield");
 			owner.halt();
 			Moves.lookAt(p, creeper.getBoundingBox().getCenter());

@@ -7,8 +7,13 @@ import net.minecraft.client.Minecraft;
  * 優先序、時限、任務的暫停與恢復、事件與行動記錄都在 {@link Reflexes}。
  */
 interface Reflex {
-	/** 這個 tick 要不要接手；回傳 null 表示不用，否則是原因。{@code active} 是正在執行的反射，沒有就是 null。 */
-	String trigger(Minecraft mc, Reflexes.Kind active);
+	/**
+	 * 這個 tick 要不要接手；回傳 null 表示不用，否則是原因。{@code active} 是正在執行的反射，沒有就是 null。
+	 * 撤退、自衛、進食何時接手由 {@link ThreatResponse} 依態勢決定，不覆寫這個方法。
+	 */
+	default String trigger(Minecraft mc, Reflexes.Kind active) {
+		return null;
+	}
 
 	/** 接手。{@code taskId} 是受影響的任務(這時已經暫停或取消)，沒有任務是 0。 */
 	default void begin(Minecraft mc, long taskId) {

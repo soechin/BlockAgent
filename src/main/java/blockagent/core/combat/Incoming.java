@@ -103,6 +103,11 @@ public final class Incoming {
 		return true;
 	}
 
+	/** {@link #clearFor} 只看走過來的近戰怪。 */
+	public boolean meleeClearFor(int busyTicks) {
+		return clearFor(busyTicks, h -> h.kind().walks());
+	}
+
 	/** {@link #clearFor} 只看遠程攻擊。 */
 	public boolean rangedClearFor(int busyTicks) {
 		return clearFor(busyTicks, Hit::ranged);

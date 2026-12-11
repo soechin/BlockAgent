@@ -1,6 +1,5 @@
 package blockagent.core.combat;
 
-
 import blockagent.core.Survival;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -9,18 +8,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 戰鬥與反射純邏輯決策測試(P3-H4、P3-H5、P3-M2、P3-M13)。 */
 class CombatPolicyTest {
-	@Test
-	void pursueRangedUntilMeleePressureClosesTheAttackWindow() {
-		int window = CombatPolicy.pursuitWindow(4, 12, 6);
-		assertEquals(18, window);
-		assertFalse(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.14, 0.28, 6, true));
-		assertTrue(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.30, 0.28, 6, true));
-		assertTrue(CombatPolicy.shouldFightPursuer(8, 10, window, 14, 0.14, 0.28, 6, true));
-		assertFalse(CombatPolicy.shouldFightPursuer(4, 20, window, 14, 0.30, 0.28, 6, true));
-		assertFalse(CombatPolicy.shouldFightPursuer(4, 9, window, 1, 0.35, 0.28, 6, false));
-		assertTrue(CombatPolicy.shouldFightPursuer(4, 9, window, 14, 0.35, 0.28, 6, false));
-	}
-
 	@Test
 	void doesNotWaitInReachWithoutLineOfSight() {
 		assertTrue(CombatPolicy.shouldWaitInReach(true, true));
@@ -319,44 +306,6 @@ class CombatPolicyTest {
 	}
 
 	@Test
-	void combatPriorityAndDistanceDecideWhichThreatToHandleFirst() {
-		var incoming = new CombatPolicy.ThreatSignals(5, true, false, false, false, true, false, false);
-		var aiming = new CombatPolicy.ThreatSignals(9, true, false, true, false, false, false, false);
-		int creeper = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.EXPLODER, incoming, 8);
-		int archer = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.RANGED, aiming, 8);
-		assertFalse(CombatPolicy.ranksBefore(creeper, 5, archer, 9), "單純已膨脹但不接近、也沒有敵意的遠處苦力怕會跳過");
-		var pushing = new CombatPolicy.ThreatSignals(5, true, false, false, true, true, false, false);
-		assertTrue(CombatPolicy.ranksBefore(CombatPolicy.targetPriority(CombatPolicy.ThreatKind.EXPLODER, pushing, 8), 5, archer, 9));
-		assertTrue(CombatPolicy.ranksBefore(archer, 8, archer, 9));
-		var hidden = new CombatPolicy.ThreatSignals(2, false, false, true, false, false, false, false);
-		assertEquals(CombatPolicy.THREAT_IGNORED, CombatPolicy.targetPriority(CombatPolicy.ThreatKind.RANGED, hidden, 8));
-		// 跑不掉的快怪(例如 4 格內的豬布林蠻兵)優先度為 2，不應被 6 格外的遠程怪(優先度 3)搶走目標
-		var brute = new CombatPolicy.ThreatSignals(4.2, true, false, true, true, false, false, false, true);
-		int brutePri = CombatPolicy.targetPriority(CombatPolicy.ThreatKind.MELEE, brute, 8);
-		assertEquals(2, brutePri);
-		assertTrue(CombatPolicy.ranksBefore(brutePri, 4.2, 50, archer, 6.0, 20, 6));
-		// 同為貼身優先度時，優先集火明顯較低血的目標(例如 20 HP 凋零骷髏優先於 50 HP 豬布林蠻兵)
-		assertTrue(CombatPolicy.ranksBefore(2, 2.8, 20, 2, 2.0, 50, 6));
-		assertFalse(CombatPolicy.ranksBefore(2, 2.0, 50, 2, 2.8, 20, 6));
-	}
-
-	@Test
-	void meleeFrontSwitchFocusesKillableTargetsInsteadOfPingPonging() {
-		// 原目標殘血兩刀內可收頭且在貼身範圍內：不轉火
-		assertFalse(CombatPolicy.shouldSwitchMeleeFront(3.0, true, 10, 20, 5, 3, 10));
-		// 原目標 15 HP 與新怪 20 HP 血量相近且仍在 4.5 格內：維持集火不輪流砍
-		assertFalse(CombatPolicy.shouldSwitchMeleeFront(3.2, true, 15, 20, 5, 3, 10));
-		// 原目標 38 HP(豬布林蠻兵)，新貼近怪 20 HP(凋零骷髏)：明顯較低血，改先收頭減員
-		assertTrue(CombatPolicy.shouldSwitchMeleeFront(3.2, true, 38, 20, 6, 3, 10));
-		// 原目標已被打飛超過 MELEE_STICKY_RANGE(6 格)或失去視線：照常切向先貼近的怪
-		assertFalse(CombatPolicy.shouldSwitchMeleeFront(5.0, true, 10, 20, 5, 3, 10));
-		assertTrue(CombatPolicy.shouldSwitchMeleeFront(6.5, true, 10, 20, 5, 3, 10));
-		assertTrue(CombatPolicy.shouldSwitchMeleeFront(2.5, false, 10, 20, 5, 3, 10));
-		// 新怪還不會在安全窗內打到自己：不切
-		assertFalse(CombatPolicy.shouldSwitchMeleeFront(6.5, true, 38, 20, 6, 12, 10));
-	}
-
-	@Test
 	void finishSafeBowDrawWithoutStartingAnotherInMeleeRange() {
 		assertTrue(CombatPolicy.preferBowAgainstMelee(7, 6, false));
 		assertTrue(CombatPolicy.preferBowAgainstMelee(5, 6, true));
@@ -425,11 +374,6 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.shouldRaiseEarlyMeleeShield(true, false, -1, 8, 2, 9, 6, false));
 		// 當下就能揮擊且尚未進怪警戒圈：直接出手擊退而非舉盾
 		assertFalse(CombatPolicy.shouldRaiseEarlyMeleeShield(true, false, -1, 6, 0, 9, 6, true));
-		// 追兵在 margin(6)內即使遠程目標可揮擊也不延後處理；著火追兵在 swingSafe 內即提前處理
-		assertTrue(CombatPolicy.shouldCheckPursuer(6, 6, 9, true, false));
-		assertTrue(CombatPolicy.shouldCheckPursuer(8, 6, 9, true, true));
-		assertTrue(CombatPolicy.shouldCheckPursuer(8, 6, 9, false, false));
-		assertFalse(CombatPolicy.shouldCheckPursuer(8, 6, 9, true, false));
 	}
 
 	@Test
@@ -441,12 +385,12 @@ class CombatPolicyTest {
 		var twoZombies = List.of(CombatPolicy.meleeThreatOf("zombie"), CombatPolicy.meleeThreatOf("zombie"));
 		assertEquals(CombatPolicy.RangedStance.COVER,
 			CombatPolicy.rangedStance(geared, 12, false, false, 20, twoZombies, 1.0, 2.0));
-		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 1.0, 0, 0));
-		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 2.0, 0, 0));
+		assertTrue(Targeting.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 1.0, 0, 0));
+		assertTrue(Targeting.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 2.0, 0, 0));
 		// 空手(group_cover / ring_unarmed)連近戰也打不贏，仍直接脫身
 		var unarmed = new CombatPolicy.Fighter(20, 1, 0.25, 0, false, false, false, false,
 			CombatPolicy.Difficulty.NORMAL, 0, 14.0);
-		assertFalse(CombatPolicy.shouldClearMeleeBeforeRanged(unarmed, 20, 5, twoZombies, 2.0, 0, 0));
+		assertFalse(Targeting.shouldClearMeleeBeforeRanged(unarmed, 20, 5, twoZombies, 2.0, 0, 0));
 	}
 
 	@Test
@@ -466,9 +410,9 @@ class CombatPolicyTest {
 		var twoVex = List.of(CombatPolicy.meleeThreatOf("vex"), CombatPolicy.meleeThreatOf("vex"));
 		assertEquals(CombatPolicy.RangedStance.COVER,
 			CombatPolicy.rangedStance(diamond, 5, false, false, 24, twoVex, 1.0, 1.0));
-		assertTrue(CombatPolicy.shouldClearMeleeBeforeRanged(diamond, 14, 3, twoVex, 1.0, 0, 0));
+		assertTrue(Targeting.shouldClearMeleeBeforeRanged(diamond, 14, 3, twoVex, 1.0, 0, 0));
 		var hurtDiamond = new CombatPolicy.Fighter(15, 7, 0.625, 20, true, false, false, true,
 			CombatPolicy.Difficulty.NORMAL, 8, 14.0);
-		assertFalse(CombatPolicy.shouldClearMeleeBeforeRanged(hurtDiamond, 14, 3, twoVex, 1.0, 0, 0));
+		assertFalse(Targeting.shouldClearMeleeBeforeRanged(hurtDiamond, 14, 3, twoVex, 1.0, 0, 0));
 	}
 }
