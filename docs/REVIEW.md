@@ -100,6 +100,7 @@
     - `build_wall_clears_natural_terrain`：完整一輪失敗過 1 次，單獨重複 10 次失敗 3 次(改動前的版本 10 次 1 次，症狀相同)：挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束(6/8)。
     - `shear_collects_wool`：完整一輪失敗過 1 次(「應該走過去把羊剪了」)，單獨重複 10 次都通過；那一輪前面的 `livestock_shear_5x5` 剛失敗(有羊跑出欄)，沒有查是不是挑到跑出來的那隻。之後又在完整一輪失敗 1 次：羊剪了，掉在 2 格外的羊毛撿不到(`PATH_BLOCKED … drops_left`)，同一輪前面的 `livestock_l_shaped_pen` 也剛有羊跑出欄；單獨重複 5 次都通過。
     - `herd_lead_into_pen`：完整一輪失敗過 1 次，單獨重複 5 次失敗 1 次、較早的版本重複 8 次失敗 2 次，症狀相同：牛沒進圍欄，任務以 `PATH_BLOCKED phase=close followers=0` 結束(關門階段走不到、牛也沒跟著)，全程沒有反射介入；沒有查是牽繩斷了還是關門的站位被牛擋住。之後的版本完整一輪又失敗 1 次、單獨重複 5 次失敗 3 次(都是 `stopped=max_rounds`)；再之後單獨重複 6 次失敗 3 次、8 次失敗 4 次，多數是等待期滿時任務還停在 `settle`、`deliver` 或 `collect`，其餘是上述 `phase=close` 的結束；最近兩次完整一輪都失敗、單獨重複 8 次失敗 4 次。比例偏高，要先查原因。`phase` 這個標記在出欄關門時設成 `close` 後，要到下一輪找動物才會改；收工時判定一隻都沒帶到也是 `PATH_BLOCKED`，所以這個症狀也可能是「牛不在欄裡」而不是「走不到門」，還沒查證。
+    - `melee_crystal_on_pillar`：接在 `realistic_end_island` 後面跑時失敗 1 次(走到站位、放好掩體後停在出手階段，60 秒內沒打掉水晶)，單獨重複 4 次都通過；沒有查原因。
     - `bow_button`：箭落在預期的那一格(任務回報與通過時相同)，按鈕卻沒被觸發。完整一輪失敗過 2 次，單獨重複 32 次失敗 2 次；沒有查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機。
     - `farm_fenced_field_through_gate`：完整一輪失敗過 1 次(25 株小麥沒有全部撿到)，單獨重複 4 次都通過；沒有查原因。
   - **待辦**
@@ -162,7 +163,7 @@
 | 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 303 |
 | 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 24；直接換物品 2；直接停尋路 5；任務的暫停與收尾覆寫 0 |
 | 動作的結果與伺服器確認 | 任務經 `game/act` 的動作送出並等確認；工具、反射與戰鬥送出後各自等、各自判斷成不成 | 隨「直接出手」下降 |
-| 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 44；階段列舉 0 |
+| 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 32；階段列舉 0 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
 
 量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 127 處、29 組(`layering-baseline.json`)。
@@ -280,7 +281,6 @@ flowchart TD
     3. 刪除註解裡的日期、議題編號與經過敘述；章節引用改成現行的 `§` 編號，對不上的刪除。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
     5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
-    6. 任務裡剩下的計時欄位(`DragonTask.missingSince`/`killedTick`、`HuntTask.deathTick`、`ShootTask` 的 `stillTicks`/`goneTicks`/`steadyTicks`、`CrystalTask.idleTicks`、`GotoTask.shoreAttempts`、`DigTunnelTask.stepsSinceTorch`、`SmeltTask.maxReadyTicks`)逐一確認：是等待就改用步驟的等待，是計數就改名。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 - [ ] **R93. 以自寫尋路器換掉 Baritone**
