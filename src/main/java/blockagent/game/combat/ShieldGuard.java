@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Moves;
 import blockagent.core.combat.ShieldFacing;
 import blockagent.core.combat.Incoming;
 import blockagent.game.act.Hands;
@@ -307,6 +308,13 @@ public final class ShieldGuard {
 			offsets.add(new double[]{e.getX() - p.getX(), e.getZ() - p.getZ()});
 		}
 		return CombatPolicy.canSafelyStopToShield(faceDx, faceDz, offsets);
+	}
+
+	/** 舉盾擋的做法(戰鬥與撤退共用)：對準這個 tick 要擋的來向({@link #faceAt})再舉盾。 */
+	public void hold(Hands hands, Minecraft mc) {
+		Vec3 at = faceAt();
+		if (at != null) Moves.lookAt(mc.player, at);
+		raise(hands, mc);
 	}
 
 	/** 舉盾：按住使用鍵對副手使用；主手正在使用物品(拉弓、吃東西等)時先取消，不然舉不起來(H8)。 */

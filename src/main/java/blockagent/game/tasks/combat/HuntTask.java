@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.core.combat.Posture;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
 import blockagent.core.result.Outcome;
@@ -121,7 +122,7 @@ public final class HuntTask extends Task {
 					public void stop() {
 						stopMoving();
 					}
-				}, true);
+				}, Posture.Terms.HUNT);
 				combat.engage(target);
 			}
 			int before = combat.hits();

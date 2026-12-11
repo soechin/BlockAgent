@@ -66,8 +66,8 @@ public final class Targeting {
 		/** 現在的目標是會在自己下一刀前後打到自己的近戰怪：這時轉身會被牠從背後打。 */
 		boolean holdingFront();
 
-		/** 主動狩獵：只打指定的目標，不換。 */
-		boolean hunting();
+		/** 打與不打的門檻；只打指定目標的一方({@link Posture.Terms#keepsTarget}，主動狩獵)不換。 */
+		Posture.Terms terms();
 
 		/** 正在脫身。 */
 		boolean outmatched();
@@ -116,7 +116,7 @@ public final class Targeting {
 	}
 
 	/**
-	 * 這個 tick 要不要改打別隻；不換回傳 null。主動狩獵不換。其餘照下面的順序，第一個成立的算數：
+	 * 這個 tick 要不要改打別隻；不換回傳 null。只打指定目標的一方不換。其餘照下面的順序，第一個成立的算數：
 	 * <ol>
 	 *   <li>更急的威脅({@link #takesOver})：脫身中也會換。</li>
 	 *   <li>脫身中：被跑不掉的怪追著就回頭打牠(只是放棄深水目標時沒有東西在追，不回頭)。</li>
@@ -126,7 +126,7 @@ public final class Targeting {
 	 * </ol>
 	 */
 	public static Pick choose(Fight f, List<Rival> rivals) {
-		if (f.hunting()) return null;
+		if (f.terms().keepsTarget()) return null;
 		Rival urgent = mostUrgent(rivals, f.weaponDamage());
 		// 追遠程怪時的近戰怪由追兵那一套處理，不因為牠靠近就整個換過去
 		if (urgent != null && takesOver(urgent.priority(), f.engagedPriority(), urgent.id() == f.target(), f.targetGone(), f.holdingFront(),

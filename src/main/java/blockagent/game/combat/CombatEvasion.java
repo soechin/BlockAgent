@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Posture;
 import blockagent.core.combat.Incoming;
 import blockagent.core.combat.ShieldFacing;
 import blockagent.game.act.Bite;
@@ -46,7 +47,7 @@ import java.util.List;
  */
 final class CombatEvasion {
 	/** 脫身時躲進掩體至少離所有威脅這麼遠(與 finished() 連續 3 秒不見面的 12 格門檻一致，避免 1 格樹幹來回震盪)。 */
-	static final double ESCAPE_COVER_MIN_DIST = 12;
+	static final double ESCAPE_COVER_MIN_DIST = Posture.HIDDEN_RANGE;
 	/** 等空檔最多這麼久(tick)：怪一直貼著也要吃，挨打不會打斷吃東西。 */
 	private static final int EAT_WAIT_TICKS = 40;
 	private static final byte FANGS = 2;
@@ -180,9 +181,7 @@ final class CombatEvasion {
 	}
 
 	void sprintStepForward(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		agent.body.press(Body.Key.FORWARD);
-		if (p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem()) p.setSprinting(true);
+		Dodge.sprintForward(agent, mc.player);
 	}
 
 	/** 朝目標直線前方 0.6 與 1.2 格皆可平穩通行且無火/岩漿時直接衝刺逼近，免除 Baritone 非同步尋路起跑延遲。 */
@@ -271,10 +270,7 @@ final class CombatEvasion {
 		return choice == null ? null : new Vec3(choice.x(), 0, choice.z());
 	}
 
-	/**
-	 * 閃箭：面向站位挑的方向衝刺(側移比倒退快，衝刺 0.28 格/tick)，放下盾；站位說原地就閃得開就停著。
-	 * 方向鍵下一 tick 開頭放開。
-	 */
+	/** 閃箭：放下盾，照站位挑的方向衝({@link Dodge#step})；站位說原地就閃得開就停著。 */
 	void dodge(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		owner.halt();
@@ -286,8 +282,7 @@ final class CombatEvasion {
 			Moves.lookAt(p, owner.target().getBoundingBox().getCenter());
 			return;
 		}
-		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));
-		sprintStepForward(mc);
+		Dodge.step(mc, agent, dir);
 	}
 
 	/** 這一 tick 按方向鍵往 dir(水平)走。 */
@@ -563,22 +558,18 @@ final class CombatEvasion {
 		owner.archery().cancelDraw(mc, "creeper_fuse");
 		owner.clearWindups();
 		releaseMoveKeys();
-		LocalPlayer p = mc.player;
-		if (Combat.blocksBlast(p, creeper)) {
+		Combat.avoidBlast(mc, agent.hands, creeper, () -> {
 			owner.tactic("creeper_shield");
 			owner.halt();
-			Moves.lookAt(p, creeper.getBoundingBox().getCenter());
-			owner.raiseShield(mc);
-		} else {
-			owner.lowerShield(mc);
+			owner.beforeRaising(mc);
+		}, distance -> {
 			if (!"creeper_run".equals(owner.currentTactic())) {
 				owner.halt();
 				owner.resetPathThrottle();
 			}
 			owner.tactic("creeper_run");
-			// 跑出爆炸範圍(ARCHITECTURE §4.2：威力 × 2，苦力怕 6、充能 12)再多 2 格
-			owner.flee(creeper, (int) Math.ceil(CombatSensing.explosionRange(creeper)) + 2);
-		}
+			owner.flee(creeper, distance);
+		});
 	}
 
 	/**

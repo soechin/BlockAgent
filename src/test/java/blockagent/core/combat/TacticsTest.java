@@ -162,8 +162,18 @@ class TacticsTest {
 		}
 
 		@Override
-		public boolean hunting() {
-			return hunting;
+		public Posture.Terms terms() {
+			return hunting ? Posture.Terms.HUNT : Posture.Terms.DEFENCE;
+		}
+
+		@Override
+		public double nearestThreat() {
+			return 5;
+		}
+
+		@Override
+		public int unseenTicks() {
+			return 0;
 		}
 
 		@Override
@@ -670,7 +680,7 @@ class TacticsTest {
 		// 0 finishShot、1 hunting、2 hard、3 shield、4 summoning、5 cornered
 		boolean[] f = new boolean[6];
 		flags.accept(f);
-		return Tactics.settle(base, f[0], f[1], f[2], f[3], f[4], f[5]);
+		return Tactics.settle(base, f[0], f[1] ? Posture.Terms.HUNT : Posture.Terms.DEFENCE, f[2], f[3], f[4], f[5]);
 	}
 
 	@Test

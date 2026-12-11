@@ -1,5 +1,6 @@
 package blockagent.game.act;
 
+import blockagent.core.combat.Busy;
 import java.util.function.LongSupplier;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import blockagent.game.world.Projectiles;
@@ -104,6 +105,10 @@ public final class Hands {
 		if (p.isUsingItem() && p.getUseItem().has(DataComponents.FOOD)) {
 			busy.claim(Occupancy.BITE, Occupancy.Grip.UNLESS_CORNERED, clock.getAsLong() + p.getUseItemRemainingTicks());
 		}
+		// 盾舉起來要預熱才擋得住：預熱完之前佔用，免得剛舉就被換手放下
+		if (p.isUsingItem() && p.getUseItem().has(DataComponents.BLOCKS_ATTACKS)) {
+			busy.claim(Occupancy.SHIELD_WARMUP, Occupancy.Grip.FIRM, clock.getAsLong() + Busy.SHIELD_WARMUP);
+		}
 	}
 
 	/** 這一 tick 繼續用著；使用鍵不是這裡按下的就不管。 */
@@ -134,6 +139,7 @@ public final class Hands {
 		usePressed = false;
 		useWanted = false;
 		busy.release(Occupancy.BITE);
+		busy.release(Occupancy.SHIELD_WARMUP);
 		if (mc.options != null) mc.options.keyUse.setDown(false);
 	}
 
@@ -175,7 +181,12 @@ public final class Hands {
 	public void commit(Minecraft mc) {
 		if (usePressed && !useWanted) surrender(mc);
 		useWanted = false;
-		if (mc.player == null || !mc.player.isUsingItem()) busy.release(Occupancy.BITE);
+		var p = mc.player;
+		if (p == null || !p.isUsingItem()) busy.release(Occupancy.BITE);
+		// 容器點到一半(游標上還拿著東西)：這串點擊做完之前別讓進食或撤退插進來，每 tick 續約
+		if (p != null && !p.containerMenu.getCarried().isEmpty() && busy.held(clock.getAsLong()) == null) {
+			busy.claim(Occupancy.MENU_CLICKS, Occupancy.Grip.UNLESS_CORNERED, clock.getAsLong() + 1);
+		}
 	}
 
 	/** 換人接手(任務被反射暫停、任務結束、反射結束)：自己按著的使用鍵立刻收掉，不等 tick 結尾。 */

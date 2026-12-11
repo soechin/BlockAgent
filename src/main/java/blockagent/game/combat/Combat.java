@@ -1,5 +1,8 @@
 package blockagent.game.combat;
 
+import blockagent.game.act.Hands;
+import java.util.function.DoubleConsumer;
+import blockagent.core.combat.Posture;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -78,6 +81,8 @@ public final class Combat {
 	}
 
 	public static final double TRIGGER_RANGE = Threats.DEFAULT_RANGE;
+	/** 躲爆要跑到爆炸範圍外再多這麼多格(苦力怕追著走，留 2 格才不會剛好停在邊上)。 */
+	public static final int BLAST_MARGIN = 2;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
 	public static final double MELEE_RANGE = 8;
 	/** 苦力怕已膨脹過半且在這個距離內時，來不及跑出爆炸範圍，原地舉盾面向牠擋爆({@link #blocksBlast})。 */
@@ -98,7 +103,7 @@ public final class Combat {
 	private final String logPrefix;
 	private final Mover mover;
 	/** true：hunt 主動去打；false：自衛反射。 */
-	private final boolean hunting;
+	private final Posture.Terms terms;
 	private final ShieldGuard guard = new ShieldGuard();
 	private final CombatArchery archery;
 	private final CombatEvasion evasion;
@@ -155,12 +160,12 @@ public final class Combat {
 	private long lastHitTick = -1000;
 	private final Set<String> targets = new LinkedHashSet<>();
 
-	public Combat(Agent agent, ActionLog.Source source, String logPrefix, Mover mover, boolean hunting) {
+	public Combat(Agent agent, ActionLog.Source source, String logPrefix, Mover mover, Posture.Terms terms) {
 		this.agent = agent;
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.mover = mover;
-		this.hunting = hunting;
+		this.terms = terms;
 		this.archery = new CombatArchery(agent, source, logPrefix, this);
 		this.evasion = new CombatEvasion(agent, source, logPrefix, this);
 	}
@@ -194,6 +199,24 @@ public final class Combat {
 	/** 快爆的苦力怕要原地舉盾擋，還是跑：有盾、牠已膨脹過半而且近到跑不出爆炸範圍才擋。主動狩獵、自衛與撤退共用。 */
 	public static boolean blocksBlast(LocalPlayer p, Creeper creeper) {
 		return ShieldGuard.hasShield(p) && creeper.distanceTo(p) < CREEPER_SHIELD_DIST && creeper.getSwelling(1f) > CREEPER_SHIELD_SWELL;
+	}
+
+	/**
+	 * 躲爆的做法(主動狩獵、自衛與撤退共用)：來得及擋({@link #blocksBlast})就停下來面向牠舉盾，回傳 true；
+	 * 否則放下盾，跑到爆炸範圍(威力 × 2：苦力怕 6 格、充能 12 格)再多 {@link #BLAST_MARGIN} 格外，回傳 false。
+	 * 怎麼停、怎麼跑由呼叫的人給(各有自己的尋路節流)。
+	 */
+	public static boolean avoidBlast(Minecraft mc, Hands hands, Creeper creeper, Runnable stop, DoubleConsumer runBeyond) {
+		LocalPlayer p = mc.player;
+		if (blocksBlast(p, creeper)) {
+			stop.run();
+			Moves.lookAt(p, creeper.getBoundingBox().getCenter());
+			ShieldGuard.raise(hands, mc);
+			return true;
+		}
+		ShieldGuard.lower(hands, mc);
+		runBeyond.accept(Math.ceil(explosionRange(creeper)) + BLAST_MARGIN);
+		return false;
 	}
 
 	static boolean inMobReach(Entity mob, Entity me, double margin) {
@@ -323,12 +346,9 @@ public final class Combat {
 		// 沒弓躲地獄幽靈：離開牠的射程，或 3 秒看不到牠就收手
 		if (k == ThreatKind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + 2 || lostSightTicks > 60;
 		if (k == ThreatKind.AVOID) return d > 24;
-		// 脫身要甩掉整群：最近的威脅超過 18 格，或超過 12 格而且 3 秒都沒有一隻看得到自己。
+		// 脫身要甩掉整群才算結束
 		if (evasion.outmatched()) {
-			double nearest = CombatSensing.nearestThreat(mc, agent, target, 24);
-			int unseen = evasion.unseenTicks();
-			if (hardDifficulty(p)) return (nearest > 20 && unseen >= 20) || (nearest > CombatEvasion.ESCAPE_COVER_MIN_DIST && unseen > 60);
-			return nearest > TRIGGER_RANGE + 2 || (nearest > CombatEvasion.ESCAPE_COVER_MIN_DIST && unseen > 60);
+			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, agent, target, 24), evasion.unseenTicks());
 		}
 		int sightLimit = evasion.ambushing() ? CombatPolicy.AMBUSH_LOST_SIGHT_TICKS : 60;
 		if (d > Threats.attackRange(target) + 2 || lostSightTicks > sightLimit) return true;
@@ -337,6 +357,11 @@ public final class Combat {
 			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == ThreatKind.MELEE && canShoot && lostSightTicks == 0);
 			default -> false;
 		};
+	}
+
+	/** 主動狩獵(不是自衛)。 */
+	private boolean hunting() {
+		return terms == Posture.Terms.HUNT;
 	}
 
 	private boolean gone(Minecraft mc) {
@@ -497,8 +522,18 @@ public final class Combat {
 		}
 
 		@Override
-		public boolean hunting() {
-			return hunting;
+		public Posture.Terms terms() {
+			return terms;
+		}
+
+		@Override
+		public double nearestThreat() {
+			return CombatSensing.nearestThreat(mc, agent, target, 24);
+		}
+
+		@Override
+		public int unseenTicks() {
+			return evasion.unseenTicks();
 		}
 
 		@Override
@@ -620,7 +655,7 @@ public final class Combat {
 		private Targeting.Pick pick() {
 			if (!picked) {
 				picked = true;
-				pick = hunting ? null : Targeting.choose(this, scores());
+				pick = terms.keepsTarget() ? null : Targeting.choose(this, scores());
 			}
 			return pick;
 		}
@@ -792,7 +827,7 @@ public final class Combat {
 			if (stance == null) {
 				plainStance();
 				// 該找掩體卻被跑不掉的怪追著：看得到牠就回頭打牠(FACE_CHASER)，找不到牠就躲不了，只好推進
-				boolean cornered = plainStance == CombatPolicy.RangedStance.COVER && !hunting && Combat.this.cannotOutrun(mc)
+				boolean cornered = plainStance == CombatPolicy.RangedStance.COVER && !terms.keepsTarget() && Combat.this.cannotOutrun(mc)
 					&& switchReason() != Targeting.Why.CHASER;
 				stance = cornered ? settled(false, true) : plainStance;
 			}
@@ -820,7 +855,7 @@ public final class Combat {
 		private CombatPolicy.RangedStance settled(boolean spell, boolean cornered) {
 			CombatPolicy.RangedStance base = CombatPolicy.rangedStance(me, d, canShoot, stalled, target.getHealth(),
 				meleeNear, exposed, shooters, targetArmor, targetToughness);
-			return Tactics.settle(base, finishShot, hunting, me.hard(), me.shield(), spell, cornered);
+			return Tactics.settle(base, finishShot, terms, me.hard(), me.shield(), spell, cornered);
 		}
 
 		/** 自己的戰力、附近的射手與近戰怪、目標的護甲：算勝算的幾個動作共用，一個 tick 只看一次。 */
@@ -851,7 +886,7 @@ public final class Combat {
 			sizeUp();
 			meleeAll = meleeNear;
 			// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
-			if (hostile || !hunting || Threats.angry(target)) {
+			if (hostile || !hunting() || Threats.angry(target)) {
 				meleeAll = new ArrayList<>(meleeNear);
 				meleeAll.add(CombatPolicy.meleeThreatOf(id(target), SurvivalScan.meleeHit(target, id(target))));
 			}
@@ -932,7 +967,7 @@ public final class Combat {
 				case DODGE_UNBLOCKABLE -> evasion.dodgeUnblockable(mc) ? Outcome.CONTINUE : null;
 				case LEAVE_SUBMERGED -> {
 					archery.cancelDraw(mc, "deep_water");
-					if (hunting) yield Outcome.SUBMERGED_TARGET;
+					if (hunting()) yield Outcome.SUBMERGED_TARGET;
 					evasion.startEscape("leave_deep_water");
 					yield null;
 				}
@@ -994,7 +1029,7 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case DISENGAGE -> {
-					if (hunting && Combat.hardDifficulty(p) && finished(mc)) yield Outcome.OUTMATCHED;
+					if (hunting() && Combat.hardDifficulty(p) && finished(mc)) yield Outcome.OUTMATCHED;
 					evasion.escape(mc);
 					if (!archery.isShooting()) archery.cancelDraw(mc, "disengaging");
 					yield blocked != null ? Outcome.BLOCKED : Outcome.CONTINUE;
@@ -1012,7 +1047,7 @@ public final class Combat {
 						}
 						tactic(los ? "shield_vs_ghast" : "wait_for_ghast");
 					} else {
-						if (hunting && Combat.hardDifficulty(p)) evasion.startEscape("flee_" + id(target));
+						if (hunting() && Combat.hardDifficulty(p)) evasion.startEscape("flee_" + id(target));
 						lowerShield(mc);
 						tactic("flee_" + id(target));
 						flee(target, 24);
@@ -1130,7 +1165,7 @@ public final class Combat {
 			boolean waterAbove = targetLevel.getFluidState(targetPos.above()).is(FluidTags.WATER);
 			boolean targetSurfaceOpen = target.isInWater() && WaterFloat.hasOpenSurfaceAbove(targetLevel, targetPos);
 			return CombatPolicy.isBlockedDeepWaterTarget(k == ThreatKind.AVOID, target.isInWater(),
-				waterBelow, waterAbove, p.isEyeInFluid(FluidTags.WATER), los && inReach(), hunting, hostile, targetSurfaceOpen);
+				waterBelow, waterAbove, p.isEyeInFluid(FluidTags.WATER), los && inReach(), hunting(), hostile, targetSurfaceOpen);
 		}
 
 		/** 站位：被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵。 */
@@ -1172,7 +1207,7 @@ public final class Combat {
 				return Outcome.CONTINUE;
 			}
 			archery.cancelDraw(mc, "deep_water");
-			if (hunting) return Outcome.SUBMERGED_TARGET;
+			if (hunting()) return Outcome.SUBMERGED_TARGET;
 			evasion.startEscape("leave_deep_water");
 			evasion.escape(mc);
 			return Outcome.CONTINUE;
@@ -1259,8 +1294,8 @@ public final class Combat {
 		evasion.releaseMoveKeys();
 		jumpedForCrit = false;
 		sprintWindup = false;
-		if (guard.faceAt() != null) Moves.lookAt(mc.player, guard.faceAt());
-		raiseShield(mc);
+		beforeRaising(mc);
+		guard.hold(agent.hands, mc);
 		String src = guard.source();
 		tactic(src.startsWith("arrow") || src.startsWith("trident") || src.endsWith("_drawing") ? "shield_vs_bow" : "shield_block");
 	}
@@ -1536,7 +1571,7 @@ public final class Combat {
 		if (!v.allowed()) {
 			blocked = v;
 			jumpedForCrit = false;
-			if (!hunting) {
+			if (!hunting()) {
 				if (agent.tick() - lastHoldLog >= 20) {
 					lastHoldLog = agent.tick();
 					agent.log.log(source, logPrefix + "_hold", v.reason());
@@ -1746,6 +1781,12 @@ public final class Combat {
 	}
 
 	void raiseShield(Minecraft mc) {
+		beforeRaising(mc);
+		ShieldGuard.raise(agent.hands, mc);
+	}
+
+	/** 舉盾前的記帳：記下舉起的時間(最短舉盾時間用)，拉到一半的弓先收掉。 */
+	void beforeRaising(Minecraft mc) {
 		if (!holdingShield(mc.player)) shieldRaisedAt = agent.tick();
 		if (archery.hasBowDraw(mc.player)) {
 			archery.clearShooting();
@@ -1754,7 +1795,6 @@ public final class Combat {
 				archery.cancelDraw(mc, reason == null ? "shield" : reason);
 			}
 		}
-		ShieldGuard.raise(agent.hands, mc);
 	}
 
 	void lowerShield(Minecraft mc) {

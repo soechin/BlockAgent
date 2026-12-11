@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.core.combat.Posture;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Survival;
 import blockagent.game.nav.baritone.BaritoneNav;
@@ -451,11 +452,11 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.cmd("kill @e[type=minecraft:skeleton]");
 		if (expectRetreat) {
 			if (hard) {
-				k.ctx.waitTicks(CombatPolicy.HARD_RECOVERY_CLEAR_TICKS / 2);
+				k.ctx.waitTicks(Posture.HARD_REST_CLEAR_TICKS / 2);
 				check(!since(k, mark).contains("\"action\":\"retreat_recover\""),
-					"射手消失後未滿 " + CombatPolicy.HARD_RECOVERY_CLEAR_TICKS + " tick 安全緩衝，不應先進入回血：" + since(k, mark));
+					"射手消失後未滿 " + Posture.HARD_REST_CLEAR_TICKS + " tick 安全緩衝，不應先進入回血：" + since(k, mark));
 			}
-			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", CombatPolicy.HARD_RECOVERY_CLEAR_TICKS + 10),
+			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", Posture.HARD_REST_CLEAR_TICKS + 10),
 				"安全後應進入回血：" + since(k, mark));
 			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回到回來線後應結束撤退：" + since(k, mark));
 		}

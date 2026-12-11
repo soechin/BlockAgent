@@ -123,8 +123,8 @@ class TargetingTest {
 		}
 
 		@Override
-		public boolean hunting() {
-			return hunting;
+		public Posture.Terms terms() {
+			return hunting ? Posture.Terms.HUNT : Posture.Terms.DEFENCE;
 		}
 
 		@Override

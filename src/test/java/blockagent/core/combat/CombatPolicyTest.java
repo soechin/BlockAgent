@@ -73,15 +73,6 @@ class CombatPolicyTest {
 	}
 
 	@Test
-	void hardRecoveryRequiresConsecutiveSafeTicks() {
-		int clear = 0;
-		for (int i = 0; i < 39; i++) clear = CombatPolicy.hardRecoveryClearTicks(clear, false);
-		assertFalse(CombatPolicy.canRecoverOnHard(clear));
-		assertEquals(0, CombatPolicy.hardRecoveryClearTicks(clear, true));
-		assertTrue(CombatPolicy.canRecoverOnHard(CombatPolicy.hardRecoveryClearTicks(clear, false)));
-	}
-
-	@Test
 	void swordAndCritFightOdds() {
 		var noCrit = new CombatPolicy.Fighter(10, 5, 0.625, 0, false, false, true, false);
 		assertEquals(3.75, CombatPolicy.expectedLoss(noCrit, 20, 2, 1, 0, false), 1e-9);
@@ -176,24 +167,6 @@ class CombatPolicyTest {
 	}
 
 	// ---- 撤退(R3) ----
-
-	@Test
-	void retreatRecoverPhaseHasHysteresisBehindWall() {
-		// 隔牆 4 格內有怪(visible16 == 0, near6 == 1)：不可進 RECOVER，避免與 RECOVER 的 near4 > 0 每 2 tick 震盪
-		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1));
-		assertFalse(CombatPolicy.shouldEnterRetreatRecover(1, 0));
-		assertTrue(CombatPolicy.shouldEnterRetreatRecover(0, 0));
-		// 18 格內有可見遠程怪時先不進 RECOVER，與 RECOVER 離開門檻(15 格)留 3 格遲滯避免在射程邊界震盪
-		assertFalse(CombatPolicy.shouldEnterRetreatRecover(0, 1, 0));
-		assertTrue(CombatPolicy.shouldEnterRetreatRecover(0, 0, 0));
-
-		assertFalse(CombatPolicy.shouldLeaveRetreatRecover(0, 0));
-		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(1, 0));
-		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(0, 1));
-		// 13–15 格(骷髏射程)內的遠程怪看得到自己時應離開回血，避免站著吃麵包被射死
-		assertTrue(CombatPolicy.shouldLeaveRetreatRecover(0, 1, 0));
-		assertFalse(CombatPolicy.shouldLeaveRetreatRecover(0, 0, 0));
-	}
 
 	@Test
 	void escapeCoverRequiresMeleeClearAndExitDistance() {

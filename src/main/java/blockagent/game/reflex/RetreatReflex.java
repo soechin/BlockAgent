@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.core.combat.Posture;
 import blockagent.game.act.Bite;
 import blockagent.core.combat.Tactics;
 import blockagent.core.reflex.LavaAvoidPolicy;
@@ -7,7 +8,6 @@ import blockagent.core.reflex.ReflexPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
@@ -18,7 +18,6 @@ import blockagent.game.combat.Deflect;
 import blockagent.game.combat.Dodge;
 import blockagent.game.combat.ShieldGuard;
 import blockagent.game.scan.Threats;
-import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -32,26 +31,16 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 撤退與回血({@code RETREAT})：血到停手線、有威脅而且跑得掉才撤；回到回來線才交回任務，同一個任務撤退第二次或回不了血就取消。
- * 採 {@code RUN}(拉開距離/找掩體/擋箭/躲苦力怕) 與 {@code RECOVER}(進食自然回血) 兩段狀態機。
+ * 接手之後每 tick 問一次 {@link Posture#retreating}：繼續跑(拉開距離、找掩體、擋箭、躲苦力怕)、停下來回血(進食、自然回血)、
+ * 交回任務，還是跑不掉改由自衛接手；這裡只寫各自怎麼做。
  */
 final class RetreatReflex implements Reflex {
-	private enum Phase {RUN, RECOVER}
-
 	private static final int RETREAT_QUIET_TICKS = 20 * 20;
-	/** RECOVER 這麼久還回不了血(飢餓度不夠自然回血又沒東西吃)就放棄。 */
-	private static final int CANNOT_HEAL_TICKS = 10 * 20;
 	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
 	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
-	/** 普通難度撤退進出 RECOVER 的遠程可見距離遲滯：15 格為原版骷髏射程，18 格落在 GoalRunAway(20) 內並留 3 格緩衝。 */
-	private static final double RECOVER_ENTER_RANGED_RANGE = 18;
-	private static final double RECOVER_LEAVE_RANGED_RANGE = 15;
-	private static final double HARD_RECOVER_START_RANGE = 20;
-	private static final double HARD_RECOVER_VISIBLE_RANGE = 18;
-	private static final double HARD_RECOVER_CLOSE_RANGE = 10;
 
 	private final Agent agent;
 	private final CoverRoute coverRoute;
@@ -59,7 +48,10 @@ final class RetreatReflex implements Reflex {
 	private final Dodge dodge = new Dodge();
 
 	private int plannedAt;
-	private Phase phase;
+	/** 現在在跑({@code RETREAT})還是停下來回血({@code RECOVER})；沒在撤退是 null。 */
+	private Posture.Stance stance;
+	/** 這個 tick 態勢說該跑還是該停({@link #finished} 問的，{@link #act} 照做)。 */
+	private Posture.Stance wanted;
 	private int clearTicks;
 	private int recoverSince;
 	/** 這個任務撤退了幾次(第二次回血後就取消任務)。 */
@@ -101,7 +93,8 @@ final class RetreatReflex implements Reflex {
 	@Override
 	public void begin(Minecraft mc, long taskId) {
 		plannedAt = 0;
-		phase = Phase.RUN;
+		stance = Posture.Stance.RETREAT;
+		wanted = Posture.Stance.RETREAT;
 		clearTicks = 0;
 		guard.reset();
 		if (taskId != 0 && taskId == retreatTask) {
@@ -115,43 +108,114 @@ final class RetreatReflex implements Reflex {
 		planRetreat(mc, 0);
 	}
 
+	/** 這個 tick 的態勢：要結束就回傳原因(回到回來線、回不了血、跑不掉改由自衛原地打)，否則記下該跑還是該停。 */
 	@Override
 	public String finished(Minecraft mc, int activeTicks) {
-		LocalPlayer p = mc.player;
-		boolean hard = Combat.hardDifficulty(p);
-		if (hard && phase != Phase.RECOVER) return null;
-		// 回到回來線(停手線 + 6，ARCHITECTURE §5.1)才交回任務
-		if (SurvivalScan.hp(p) >= SurvivalScan.recoverHp(mc)) return hard && hardRecoveryUnsafe(mc, false) ? null : "recovered";
-		// RECOVER 10 秒還回不了血：飢餓度不夠自然回血(< 18)，又沒東西吃
-		if (phase == Phase.RECOVER && activeTicks - recoverSince > CANNOT_HEAL_TICKS && !p.isUsingItem()
-			&& p.getFoodData().getFoodLevel() < 18 && SurvivalScan.pickFood(mc) == null
-			&& (!hard || !hardRecoveryUnsafe(mc, false))) {
-			return "cannot_heal";
-		}
-		return null;
+		Withdrawing facts = new Withdrawing(mc, activeTicks);
+		if (facts.hardDifficulty()) clearTicks = Posture.exposed(stance == Posture.Stance.RECOVER, facts) ? 0 : clearTicks + 1;
+		Posture.Next next = Posture.retreating(stance, facts);
+		wanted = next.stance();
+		return next.ended();
 	}
 
-	/** 執行一 tick 撤退邏輯；若判斷跑不掉應交給自衛，回傳結束原因 {@code "cannot_outrun"}，否則回傳 {@code null}。 */
+	/** 態勢要看的事實。 */
+	private final class Withdrawing implements Posture.Withdrawal {
+		private final Minecraft mc;
+		private final LocalPlayer p;
+		private final int activeTicks;
+
+		Withdrawing(Minecraft mc, int activeTicks) {
+			this.mc = mc;
+			this.p = mc.player;
+			this.activeTicks = activeTicks;
+		}
+
+		@Override
+		public double hp() {
+			return SurvivalScan.hp(p);
+		}
+
+		@Override
+		public double stopHp() {
+			return SurvivalScan.stopHp(mc);
+		}
+
+		@Override
+		public boolean cannotOutrun() {
+			return SurvivalScan.cannotOutrun(mc);
+		}
+
+		@Override
+		public boolean hardDifficulty() {
+			return Combat.hardDifficulty(p);
+		}
+
+		@Override
+		public int seenBy(double range) {
+			int n = longRangeShooters(mc).size();
+			for (Sighting sighting : Sense.now(mc).threats(range)) if (sighting.distance() <= range && sighting.visible()) n++;
+			return n;
+		}
+
+		@Override
+		public int shootersSeeing(double range) {
+			return visibleRangedThreats(mc, range);
+		}
+
+		@Override
+		public int within(double range) {
+			int n = 0;
+			for (Sighting sighting : Sense.now(mc).threats(range)) if (sighting.distance() <= range) n++;
+			return n;
+		}
+
+		@Override
+		public boolean underFire() {
+			return p.hurtTime > 0 || ShieldGuard.incomingProjectile(mc);
+		}
+
+		@Override
+		public int clearTicks() {
+			return clearTicks;
+		}
+
+		@Override
+		public int restingTicks() {
+			return activeTicks - recoverSince;
+		}
+
+		@Override
+		public boolean usingItem() {
+			return p.isUsingItem();
+		}
+
+		@Override
+		public int food() {
+			return p.getFoodData().getFoodLevel();
+		}
+
+		@Override
+		public boolean hasFood() {
+			return SurvivalScan.pickFood(mc) != null;
+		}
+	}
+
+	/** 照這個 tick 的態勢做：先看保命動作，再照「跑」或「停下來回血」各自的做法。 */
 	@Override
 	public String act(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
 		agent.hands.keepUsing(mc);
-		// 跑到一半才發現跑不掉(終界使者盯上、快的近戰怪追到 8 格內)：不再背對牠跑，交給自衛原地打、邊打邊吃(ARCHITECTURE §5.2、R45)
-		if (SurvivalScan.cannotOutrun(mc)) return "cannot_outrun";
 		// 保命動作照戰鬥同一張優先序表(Tactics)；撤退會其中四種：避爆、打回投射物、閃箭、舉盾
 		Guarding now = new Guarding(mc, activeTicks);
 		Tactics.Move move = null;
 		while ((move = Tactics.next(now, move)) != null) {
 			if (now.perform(move)) return null;
 		}
-		boolean hard = now.hard;
-		boolean unsafe = now.unsafe;
+		boolean hard = Combat.hardDifficulty(p);
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(agent.hands, mc);
-		if (phase == Phase.RUN) {
-			if (hard ? CombatPolicy.canRecoverOnHard(clearTicks)
-				: CombatPolicy.shouldEnterRetreatRecover(visibleThreats(mc, 16) + longRangeShooters(mc).size(),
-					visibleRangedThreats(mc, RECOVER_ENTER_RANGED_RANGE), Reflexes.hostiles(mc, 6).size())) {
-				phase = Phase.RECOVER;
+		if (stance == Posture.Stance.RETREAT) {
+			if (wanted == Posture.Stance.RECOVER) {
+				stance = Posture.Stance.RECOVER;
 				recoverSince = activeTicks;
 				agent.nav.stop();
 				agent.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
@@ -162,11 +226,10 @@ final class RetreatReflex implements Reflex {
 			if (idle || activeTicks - plannedAt >= (close ? 10 : 40)) planRetreat(mc, activeTicks);
 			return null;
 		}
-		// RECOVER
-		if (hard ? unsafe : CombatPolicy.shouldLeaveRetreatRecover(visibleThreats(mc, 12) + longRangeShooters(mc).size(),
-			visibleRangedThreats(mc, RECOVER_LEAVE_RANGED_RANGE), Reflexes.hostiles(mc, 4).size())) {
+		// 停下來回血中：不安全了就重新開跑
+		if (wanted == Posture.Stance.RETREAT) {
 			bite.stop(mc);
-			phase = Phase.RUN;
+			stance = Posture.Stance.RETREAT;
 			planRetreat(mc, activeTicks);
 			return null;
 		}
@@ -185,8 +248,6 @@ final class RetreatReflex implements Reflex {
 		private final LocalPlayer p;
 		private final int activeTicks;
 		private Creeper swelling;
-		private boolean hard;
-		private boolean unsafe;
 		private boolean meleeClose;
 		private boolean guarding;
 
@@ -216,12 +277,9 @@ final class RetreatReflex implements Reflex {
 			};
 		}
 
-		/** 這個 tick 的回血條件(困難)、近處有沒有近戰怪、有沒有要擋的攻擊。 */
+		/** 近處有沒有近戰怪、有沒有要擋的攻擊。 */
 		private void watch() {
-			hard = Combat.hardDifficulty(p);
-			unsafe = hard && hardRecoveryUnsafe(mc, phase == Phase.RUN);
-			if (hard) clearTicks = CombatPolicy.hardRecoveryClearTicks(clearTicks, unsafe);
-			for (Sighting sighting : Sense.now(mc).threats(hard ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
+			for (Sighting sighting : Sense.now(mc).threats(Combat.hardDifficulty(p) ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
 			dodge.release();
 			guarding = guard.update(mc, agent.tick());
 		}
@@ -239,7 +297,7 @@ final class RetreatReflex implements Reflex {
 				case DODGE_SHOT -> {
 					if (!dodge.tryDodge(mc, agent)) return false;
 					bite.stop(mc);
-					phase = Phase.RUN;
+					stance = Posture.Stance.RETREAT;
 					agent.nav.stop();
 					plannedAt = -1000;
 					if (agent.tick() - lastDodgeLog >= 20) {
@@ -249,10 +307,9 @@ final class RetreatReflex implements Reflex {
 				}
 				case SHIELD -> {
 					bite.stop(mc);
-					phase = Phase.RUN;
+					stance = Posture.Stance.RETREAT;
 					agent.nav.stop();
-					if (guard.faceAt() != null) Moves.lookAt(p, guard.faceAt());
-					ShieldGuard.raise(agent.hands, mc);
+					guard.hold(agent.hands, mc);
 					plannedAt = -1000;
 				}
 				default -> throw new IllegalStateException("retreat cannot " + move);
@@ -264,18 +321,11 @@ final class RetreatReflex implements Reflex {
 		private void avoidBlast() {
 			bite.stop(mc);
 			dodge.release();
-			phase = Phase.RUN;
+			stance = Posture.Stance.RETREAT;
 			plannedAt = -1000;
-			if (Combat.blocksBlast(p, swelling)) {
-				agent.nav.stop();
-				Moves.lookAt(p, swelling.getBoundingBox().getCenter());
-				ShieldGuard.raise(agent.hands, mc);
-			} else {
-				ShieldGuard.lower(agent.hands, mc);
-				if (!agent.nav.busy() || activeTicks % 5 == 0) {
-					agent.nav.go(Goals.away(Math.ceil(Combat.explosionRange(swelling)) + 2, swelling.blockPosition()));
-				}
-			}
+			Combat.avoidBlast(mc, agent.hands, swelling, agent.nav::stop, distance -> {
+				if (!agent.nav.busy() || activeTicks % 5 == 0) agent.nav.go(Goals.away(distance, swelling.blockPosition()));
+			});
 		}
 	}
 
@@ -289,7 +339,7 @@ final class RetreatReflex implements Reflex {
 	public Ending end(Minecraft mc, String how) {
 		releaseControls(mc);
 		ReflexPolicy.RetreatOutcome outcome = ReflexPolicy.retreatOutcome(how, retreatCount);
-		String phaseName = phase == null ? "run" : phase.name().toLowerCase(Locale.ROOT);
+		String phaseName = stance == Posture.Stance.RECOVER ? "recover" : "run";
 		StringBuilder suffix = new StringBuilder(" phase=").append(phaseName).append(" retreats=").append(retreatCount);
 		if (outcome != ReflexPolicy.RetreatOutcome.RESUME) {
 			suffix.append(" outcome=").append(outcome == ReflexPolicy.RetreatOutcome.CANCEL_REPEAT ? "retreated_twice" : "cannot_heal")
@@ -301,7 +351,7 @@ final class RetreatReflex implements Reflex {
 			quietFrom = agent.tick();
 			quietUntil = agent.tick() + RETREAT_QUIET_TICKS;
 		}
-		phase = null;
+		stance = null;
 		Ending ending = Ending.resume("retreat_from_hostiles").note(suffix.toString()).fled(true);
 		if (outcome == ReflexPolicy.RetreatOutcome.RESUME) return ending;
 		return ending.cancel("retreat (" + (outcome == ReflexPolicy.RetreatOutcome.CANCEL_REPEAT
@@ -312,7 +362,7 @@ final class RetreatReflex implements Reflex {
 	@Override
 	public void stop(Minecraft mc) {
 		bite.forget();
-		phase = null;
+		stance = null;
 		retreatTask = 0;
 		retreatCount = 0;
 		quietUntil = Long.MIN_VALUE;
@@ -367,26 +417,6 @@ final class RetreatReflex implements Reflex {
 			if (spot.distanceTo(pursuer.position()) < player.distanceTo(pursuer) + 1) return false;
 		}
 		return true;
-	}
-
-	private boolean hardRecoveryUnsafe(Minecraft mc, boolean entering) {
-		LocalPlayer player = mc.player;
-		if (player.hurtTime > 0 || ShieldGuard.incomingProjectile(mc) || !longRangeShooters(mc).isEmpty()) return true;
-		// 先跑出追兵射程才停下，避免追兵剛跨出去就馬上跟進、一直打斷進食。
-		double scan = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_VISIBLE_RANGE;
-		double close = entering ? HARD_RECOVER_START_RANGE : HARD_RECOVER_CLOSE_RANGE;
-		for (Entity threat : Reflexes.hostiles(mc, scan)) {
-			double distance = player.distanceTo(threat);
-			if (distance <= close || (distance <= scan && player.hasLineOfSight(threat))) return true;
-		}
-		return false;
-	}
-
-	/** 這麼多格內看得到自己的威脅數量。 */
-	private int visibleThreats(Minecraft mc, double r) {
-		int n = 0;
-		for (Entity e : Reflexes.hostiles(mc, r)) if (e.distanceTo(mc.player) <= r && mc.player.hasLineOfSight(e)) n++;
-		return n;
 	}
 
 	/**

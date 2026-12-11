@@ -1,5 +1,6 @@
 package blockagent.testkit;
 
+import blockagent.core.combat.Posture;
 import blockagent.core.nav.Goal;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.ShieldGuard;
@@ -649,7 +650,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 					public void path(Goal goal) {}
 					@Override
 					public void stop() {}
-				}, false);
+				}, Posture.Terms.DEFENCE);
 				testFight.engage(mc.level.getEntitiesOfClass(Skeleton.class, mc.player.getBoundingBox().inflate(16),
 					e -> e.getX() > mc.player.getX()).getFirst());
 				testFight.tick(mc);

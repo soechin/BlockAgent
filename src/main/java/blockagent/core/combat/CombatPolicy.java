@@ -16,8 +16,6 @@ public final class CombatPolicy {
 	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
 	private static final double BASE_RANGED_HIT = Survival.ARROW_HIT;
-	/** 困難模式撤退進入回血前，必須連續保持安全的 tick 數(2 秒)。 */
-	public static final int HARD_RECOVERY_CLEAR_TICKS = 40;
 	/** 跳劈暴擊的傷害倍數。 */
 	public static final double CRIT_MULTIPLIER = 1.5;
 	/** 攻擊間隔短於這個(秒)時不跳劈：跳一次的時間比冷卻還長(空手 0.25 秒)，反而打得慢。 */
@@ -404,36 +402,9 @@ public final class CombatPolicy {
 		return true;
 	}
 
-	/** 撤退 RUN → RECOVER：16 格內無可見威脅、18 格內無可見遠程怪，且 6 格內無威脅(與 RECOVER 門檻留 2–4 格遲滯避免震盪)。 */
-	public static boolean shouldEnterRetreatRecover(int visible16, int near6) {
-		return shouldEnterRetreatRecover(visible16, 0, near6);
-	}
-
-	public static boolean shouldEnterRetreatRecover(int visible16, int visibleRanged18, int near6) {
-		return visible16 == 0 && visibleRanged18 == 0 && near6 == 0;
-	}
-
-	/** 撤退 RECOVER → RUN：12 格內有可見威脅、15 格內(骷髏射程)有可見遠程怪，或 4 格內有威脅逼近。 */
-	public static boolean shouldLeaveRetreatRecover(int visible12, int near4) {
-		return shouldLeaveRetreatRecover(visible12, 0, near4);
-	}
-
-	public static boolean shouldLeaveRetreatRecover(int visible12, int visibleRanged15, int near4) {
-		return visible12 > 0 || visibleRanged15 > 0 || near4 > 0;
-	}
-
 	/** 脫身時只有身邊沒有近戰威脅，且掩體格離最近威脅大於脫離門檻(12 格)才改躲掩體，避免繞樹震盪或衝進近戰怪堆。 */
 	public static boolean shouldUseEscapeCover(double nearestMelee, double coverNearestThreat, double meleeClearRange, double coverMinDist) {
 		return nearestMelee > meleeClearRange && coverNearestThreat > coverMinDist;
-	}
-
-	/** 困難模式保留兩秒連續安全時間，重新暴露時從頭計算。 */
-	public static int hardRecoveryClearTicks(int clearTicks, boolean unsafe) {
-		return unsafe ? 0 : Math.min(HARD_RECOVERY_CLEAR_TICKS, clearTicks + 1);
-	}
-
-	public static boolean canRecoverOnHard(int clearTicks) {
-		return clearTicks >= HARD_RECOVERY_CLEAR_TICKS;
 	}
 
 	/** 原版空中水平阻力 0.91 累計 {@link Busy#CRIT_AIR} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */

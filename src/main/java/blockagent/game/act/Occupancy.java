@@ -9,6 +9,10 @@ public final class Occupancy {
 	public static final String BITE = "bite";
 	/** 舉著盾擋快爆的苦力怕：放下再舉要重新預熱。 */
 	public static final String BLAST_BLOCK = "blast_block";
+	/** 盾剛舉起來還在預熱：這幾 tick 還擋不住，放下就白舉了。 */
+	public static final String SHIELD_WARMUP = "shield_warmup";
+	/** 容器點到一半，游標上還拿著東西。 */
+	public static final String MENU_CLICKS = "menu_clicks";
 
 	/** 佔用有多硬。 */
 	public enum Grip {

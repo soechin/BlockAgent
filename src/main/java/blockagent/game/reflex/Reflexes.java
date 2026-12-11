@@ -244,6 +244,8 @@ public final class Reflexes {
 	private String trigger(Minecraft mc, Kind k) {
 		if (k != Kind.UNSTUCK && invulnerable(mc.player)) return null;
 		if (ThreatResponse.decides(k)) return threat.trigger(mc, k);
+		// 脫困不是保命：手上的動作做到一半(一口食物、舉盾、容器點擊)就等它做完
+		if (k == Kind.UNSTUCK && agent.busy.held(agent.tick()) != null) return null;
 		return reflexes.get(k).trigger(mc, active);
 	}
 

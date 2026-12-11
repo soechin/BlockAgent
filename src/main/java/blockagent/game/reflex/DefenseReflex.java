@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.core.combat.Posture;
 import blockagent.core.reflex.DefenseLoot;
 import blockagent.core.reflex.DefenseCooldown;
 import blockagent.core.nav.Goal;
@@ -249,7 +250,7 @@ final class DefenseReflex implements Reflex {
 			public void stop() {
 				agent.nav.stop();
 			}
-		}, false);
+		}, Posture.Terms.DEFENCE);
 		combat.ignoring(this::ignored);
 		if (threat != null) combat.engage(threat);
 	}

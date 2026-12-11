@@ -107,7 +107,7 @@ public final class Tactics {
 	 * 主動狩獵與自衛的局面：{@link #allows} 判斷每個動作時看的事實。每個都是問到才算；
 	 * 會隨著前面的動作改變的(脫身中、還擋不擋)讀當下的值。
 	 */
-	public interface Situation {
+	public interface Situation extends Posture.Brawl {
 		/** 附近有正在膨脹的苦力怕。 */
 		boolean blastImminent();
 
@@ -117,17 +117,12 @@ public final class Tactics {
 		/** 有弓、看得到、自己不在水裡、值得射而且彈道沒被擋：可以從岸上射水裡的目標。 */
 		boolean canShootSubmerged();
 
-		/** 主動狩獵(不是自衛)。 */
-		boolean hunting();
+		/** 打與不打的門檻：自衛或主動狩獵。 */
+		Posture.Terms terms();
 
 		/** 正在脫身：判定打不贏，或目標在深水裡而放棄。 */
 		boolean outmatched();
 
-		/** 脫身的原因是目標在深水裡(不是打不贏)。 */
-		boolean leavingDeepWater();
-
-		/** 跑不掉：附近有跟自己差不多快的近戰怪，或會瞬移的。 */
-		boolean cannotOutrun();
 
 		/** 這個 tick 還擋遠程攻擊：有要擋的東西，而且沒有因為前面的判斷放棄({@link #stillGuards})。 */
 		boolean guarding();
@@ -224,15 +219,6 @@ public final class Tactics {
 		/** 對遠程怪現在的打法(已照處境修正，見 {@link #settle})。 */
 		CombatPolicy.RangedStance stance();
 
-		/** 困難難度。 */
-		boolean hardDifficulty();
-
-		/** 血還沒回到回來線。 */
-		boolean belowRecoverHp();
-
-		/** 算過勝算，這場近戰值得打。 */
-		boolean worthFighting();
-
 		/** 人在開放水域，而且目標浮在水面上看得到、或已經在攻擊距離內。 */
 		boolean waterFight();
 
@@ -280,9 +266,9 @@ public final class Tactics {
 			case LEAVE_STEEP_FIRE -> s.guarding() && !s.outmatched() && s.steepOverhead();
 			case TAKE_COVER -> s.guarding() && !s.outmatched() && s.crossfire() && s.coverReachable();
 			case SHIELD -> s.guarding() && !strikesNow(s);
-			case HANDLE_PURSUER -> !s.hunting() && !s.outmatched() && s.rangedPursuit();
-			// 為了深水裡的目標而離開時不必回頭：沒有東西在追
-			case TURN_AND_FIGHT -> s.outmatched() && !s.hunting() && !s.leavingDeepWater() && s.cannotOutrun();
+			case HANDLE_PURSUER -> !s.terms().keepsTarget() && !s.outmatched() && s.rangedPursuit();
+			// 脫身途中被跑不掉的怪追上(留下來打還是繼續跑由態勢決定)
+			case TURN_AND_FIGHT -> s.outmatched() && Posture.fighting(Posture.Stance.RETREAT, s.terms(), s) == Posture.Stance.FIGHT;
 			case DISENGAGE -> s.outmatched();
 			case SHOOT_SUBMERGED -> s.targetSubmerged();
 			case KEEP_AWAY -> s.style() == Style.AVOID;
@@ -294,7 +280,9 @@ public final class Tactics {
 			case AMBUSH -> s.style() == Style.RANGED && s.stance() == CombatPolicy.RangedStance.AMBUSH;
 			case FACE_CHASER -> covers(s) && s.switchReason() == Targeting.Why.CHASER;
 			case CLEAR_MELEE -> covers(s) && s.switchReason() == Targeting.Why.CLEAR_FIRST;
-			case GIVE_UP -> covers(s) || s.style() == Style.MELEE && oddsAgainst(s);
+			// 對近戰怪打不打得下去由態勢決定(跑得掉、算下來不值得打就脫身)
+			case GIVE_UP -> covers(s)
+				|| s.style() == Style.MELEE && Posture.fighting(Posture.Stance.FIGHT, s.terms(), s) == Posture.Stance.RETREAT;
 			case WATER_FIGHT -> s.style() == Style.MELEE && s.waterFight();
 			case WIND_UP -> s.style() == Style.CREEPER && !s.windingUp() && s.sees() && s.inReach() && s.ableToSprintOff() && s.windUpGap();
 			case STRIKE -> s.inReach() && s.sees();
@@ -329,28 +317,20 @@ public final class Tactics {
 	}
 
 	/**
-	 * 這場近戰該放棄：跑得掉、算下來不值得打。主動狩獵時滿血照常開打，
-	 * 只有困難難度、或血已經掉到回來線以下才照勝算收手(免得硬追高傷害的怪)。
-	 */
-	private static boolean oddsAgainst(Situation s) {
-		return (!s.hunting() || s.hardDifficulty() || s.belowRecoverHp()) && !s.cannotOutrun() && !s.worthFighting();
-	}
-
-	/**
 	 * 對遠程怪的打法照處境修正({@code base} 是 {@link CombatPolicy#rangedStance} 照勝算算出來的)：
 	 * <ul>
 	 *   <li>{@code finishShot}：射得到，而且弓已經拉到一半(或烈焰使者在頭頂、砍不到)又值得射 → 射。</li>
-	 *   <li>該找掩體，但主動狩獵而且不是困難難度 → 不躲，推進。</li>
+	 *   <li>該找掩體，但這一方不看勝算照打({@link Posture.Terms#presses}，主動狩獵)而且不是困難難度 → 不躲，推進。</li>
 	 *   <li>{@code summoning}：喚魔者正在召喚惱鬼、血還夠 → 趁機衝上去(已經決定射或躲的不改)。</li>
 	 *   <li>{@code cornered}：該找掩體，但被跑不掉的怪追著、又找不到那隻怪來打 → 躲不了，推進。</li>
 	 * </ul>
 	 * 推進時有盾就舉著走。
 	 */
-	public static CombatPolicy.RangedStance settle(CombatPolicy.RangedStance base, boolean finishShot, boolean hunting, boolean hard,
+	public static CombatPolicy.RangedStance settle(CombatPolicy.RangedStance base, boolean finishShot, Posture.Terms terms, boolean hard,
 		boolean shield, boolean summoning, boolean cornered) {
 		CombatPolicy.RangedStance advance = shield ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
 		CombatPolicy.RangedStance st = finishShot ? CombatPolicy.RangedStance.SHOOT : base;
-		if (st == CombatPolicy.RangedStance.COVER && hunting && !hard) st = advance;
+		if (st == CombatPolicy.RangedStance.COVER && terms.presses() && !hard) st = advance;
 		if (summoning && st != CombatPolicy.RangedStance.SHOOT && st != CombatPolicy.RangedStance.COVER) st = CombatPolicy.RangedStance.CHARGE;
 		if (st == CombatPolicy.RangedStance.COVER && cornered) st = advance;
 		return st;
