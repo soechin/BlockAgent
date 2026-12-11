@@ -347,7 +347,7 @@ final class StationTools {
 			}
 			pullOffhandKeep = keep;
 		}
-		Kv pre = Kv.of().put("table", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new EnchantTask(a, mode, station, item, matcher, option, pullOffhandKeep), replace, pre.toString());
 	}
 
@@ -375,7 +375,7 @@ final class StationTools {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry anvil");
 		}
-		Kv pre = Kv.of().put("anvil", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("anvil", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new AnvilTask(a, mode, station, item, matcher, secondItem, secondMatcher, rename, pullOffhandKeep), replace, pre.toString());
 	}
 
@@ -402,7 +402,7 @@ final class StationTools {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry grindstone");
 		}
-		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new GrindstoneTask(a, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
 	}
 
@@ -462,7 +462,7 @@ final class StationTools {
 		}
 		Kv pre = Kv.of().put("kind", recipe.trim() ? "trim" : "upgrade");
 		if (!recipe.trim()) pre.put("expect", Recipes.shortId(recipe.result()));
-		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_table", true);
 		return a.tasks.start(new SmithingTask(a, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
 			replace, pre.toString());
@@ -517,7 +517,7 @@ final class StationTools {
 			}
 		}
 		Kv pre = Kv.of().put("input", Inv.id(in)).put("cuts", cuts).put("expect", Fmt.item(new ItemStack(item, cuts * recipe.resultCount())));
-		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_cutter", true);
 		return a.tasks.start(new StonecutTask(a, station, in, item, recipe.resultCount(), cuts), replace, pre.toString());
 	}
@@ -552,7 +552,7 @@ final class StationTools {
 			}
 		}
 		return a.tasks.start(new BrewTask(a, mode, station), replace,
-			Kv.of().put("stand", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station))).toString());
+			Kv.of().put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station))).toString());
 	}
 
 	private static ToolResult brew(Agent a, Minecraft mc, Item reagent, ItemMatcher matcher, int count, BlockPos target, boolean replace) {
@@ -627,7 +627,7 @@ final class StationTools {
 			if (r != null) expect.add(r.outputLabel());
 		}
 		Kv pre = Kv.of().put("bottles", want).put("expect", String.join(",", expect));
-		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", Fmt.owner(a, station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_stand", true);
 		return a.tasks.start(new BrewTask(a, station, reagent, brewable, want, pullOffhandKeep), replace, pre.toString());
 	}

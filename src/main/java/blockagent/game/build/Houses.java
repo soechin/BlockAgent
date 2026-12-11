@@ -1,8 +1,8 @@
 package blockagent.game.build;
 
 
+import blockagent.game.world.RuleGuard;
 import java.util.Set;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.tools.Tools;
@@ -57,7 +57,7 @@ public final class Houses {
 		return baseSturdy ? null : new FillSpan(floorY, floorY);
 	}
 
-	public static House generate(Agent agent, Minecraft mc, Args args) {
+	public static House generate(RuleGuard guard, Minecraft mc, Args args) {
 		// 存檔裡較早的藍圖記下的參數叫 corner1/corner2；這次有給 from/to 時優先
 		BlockPos c1 = Tools.corner(args, args.has("from") || !args.has("corner1") ? "from" : "corner1");
 		BlockPos c2 = Tools.corner(args, args.has("to") || !args.has("corner2") ? "to" : "corner2");
@@ -94,13 +94,13 @@ public final class Houses {
 		int top = fy + height + 1;
 		for (int x = x0; x <= x1; x++) {
 			for (int z = z0; z <= z1; z++) {
-				int g = ground(agent, mc, x, z, top, fy);
+				int g = ground(guard, mc, x, z, top, fy);
 				ground.put(key(x, z), g);
 				lowest = Math.min(lowest, g);
 				highest = Math.max(highest, g);
 			}
 		}
-		int stepGround = ground(agent, mc, step.getX(), step.getZ(), top, fy);
+		int stepGround = ground(guard, mc, step.getX(), step.getZ(), top, fy);
 		lowest = Math.min(lowest, stepGround);
 		highest = Math.max(highest, stepGround);
 		if (lowest < fy - MAX_SLOPE || highest > fy + MAX_SLOPE) {
@@ -221,7 +221,7 @@ public final class Houses {
 	 * (重算時舊房子還在，屋裡也可能有別人放的東西)。
 	 * 找到地板下 MAX_SLOPE 格都沒有就回傳再低一格，讓呼叫端報「高低差太大」。
 	 */
-	private static int ground(Agent agent, Minecraft mc, int x, int z, int top, int fy) {
+	private static int ground(RuleGuard guard, Minecraft mc, int x, int z, int top, int fy) {
 		var level = mc.level;
 		for (int y = top; y >= fy - MAX_SLOPE; y--) {
 			BlockPos pos = new BlockPos(x, y, z);
@@ -231,7 +231,7 @@ public final class Houses {
 				throw new Args.BadArgument(blockagent.game.Fmt.pos(pos) + " has water or lava; a house cannot stand on liquid, pick another spot");
 			}
 			if (st.isAir() || st.canBeReplaced() || st.is(BlockTags.LOGS) || st.is(BlockTags.LEAVES)
-				|| st.getDestroySpeed(level, pos) == 0f || agent.guard.isOwned(pos) || !agent.guard.isNatural(st)) continue;
+				|| st.getDestroySpeed(level, pos) == 0f || guard.isOwned(pos) || !guard.isNatural(st)) continue;
 			return y;
 		}
 		return fy - MAX_SLOPE - 1;

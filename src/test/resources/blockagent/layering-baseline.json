@@ -1,9 +1,8 @@
 {
   "game(根) -\u003e mcp": 1,
-  "game(根) -\u003e 進入點": 6,
+  "game(根) -\u003e 進入點": 5,
   "game/build -\u003e game/tools": 2,
   "game/build -\u003e mcp": 2,
-  "game/build -\u003e 進入點": 2,
   "game/combat -\u003e 進入點": 8,
   "game/nav -\u003e 進入點": 1,
   "game/reflex -\u003e game/combat": 8,
@@ -13,7 +12,6 @@
   "game/scan -\u003e game/combat": 5,
   "game/scan -\u003e game/world": 4,
   "game/scan -\u003e mcp": 1,
-  "game/scan -\u003e 進入點": 2,
   "game/tasks -\u003e game/reflex": 1,
   "game/tasks -\u003e mcp": 1,
   "game/tasks -\u003e 進入點": 4,
@@ -26,6 +24,5 @@
   "game/tasks/station -\u003e 進入點": 12,
   "game/tools -\u003e 進入點": 9,
   "game/world -\u003e game(根)": 4,
-  "game/world -\u003e mcp": 1,
-  "game/world -\u003e 進入點": 2
+  "game/world -\u003e mcp": 1
 }

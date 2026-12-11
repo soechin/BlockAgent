@@ -322,7 +322,7 @@ public final class DepositTask extends Task {
 		List<String> perChest = new ArrayList<>();
 		storedAt.forEach((p, items) -> {
 			StashPlan.ChestView v = views.get(p);
-			perChest.add(Fmt.pos(p) + " " + Fmt.owner(agent, p, mc.level.getBlockState(p)) + " " + Kv.counts(items)
+			perChest.add(Fmt.pos(p) + " " + agent.guard.ownerLabel(p, mc.level.getBlockState(p)) + " " + Kv.counts(items)
 				+ (v == null ? "" : " free=" + v.free()));
 		});
 		List<String> skips = new ArrayList<>();

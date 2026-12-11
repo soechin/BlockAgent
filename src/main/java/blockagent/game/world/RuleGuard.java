@@ -1,9 +1,14 @@
 package blockagent.game.world;
 
 
+import blockagent.core.Session;
+import blockagent.core.world.BlockClassifier;
+import blockagent.core.EventQueue;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.function.Consumer;
 import blockagent.game.scan.RangedItems;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Observation;
@@ -77,15 +82,44 @@ public final class RuleGuard {
 		}
 	}
 
-	private final Agent agent;
+	private final Session session;
+	private final BlockClassifier classifier;
+	private final OwnershipLedger ledger;
+	private final LongSupplier tick;
+	private final Supplier<TaskPolicy> policy;
+	private final LongSupplier taskId;
+	private final ActionLog log;
+	private final EventQueue events;
+	private final Consumer<String> problems;
 
-	public RuleGuard(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param tick     現在是第幾 tick
+	 * @param policy   目前任務的宣告(沒有任務時是空白的那一份)
+	 * @param taskId   目前任務的編號，沒有任務是 0
+	 * @param problems 擋下動作時記一行給規劃看
+	 */
+	public RuleGuard(Session session, BlockClassifier classifier, OwnershipLedger ledger, LongSupplier tick, Supplier<TaskPolicy> policy,
+			LongSupplier taskId, ActionLog log, EventQueue events, Consumer<String> problems) {
+		this.session = session;
+		this.classifier = classifier;
+		this.ledger = ledger;
+		this.tick = tick;
+		this.policy = policy;
+		this.taskId = taskId;
+		this.log = log;
+		this.events = events;
+		this.problems = problems;
+	}
+
+	/** 所有權的固定三個值：own、other、nat。 */
+	public String ownerLabel(BlockPos pos, BlockState st) {
+		if (isOwned(pos)) return "own";
+		return isNatural(st) ? "nat" : "other";
 	}
 
 	/** 只有 AI 在控制時(RUNNING)才攔截；暫停時是使用者自己在玩。 */
 	public boolean active() {
-		return agent.session.isRunning();
+		return session.isRunning();
 	}
 
 	// ---- 方塊 ----
@@ -120,7 +154,7 @@ public final class RuleGuard {
 	public boolean isNatural(BlockState state) {
 		String dim = currentDim();
 		return naturalCache.computeIfAbsent(dim, d -> new ConcurrentHashMap<>())
-			.computeIfAbsent(state.getBlock(), b -> agent.classifier.isNatural(blockId(state), blockTags(state), dim));
+			.computeIfAbsent(state.getBlock(), b -> classifier.isNatural(blockId(state), blockTags(state), dim));
 	}
 
 	/**
@@ -149,7 +183,7 @@ public final class RuleGuard {
 
 	/** 這格是否仍有本客戶端剛送出放置、等待伺服器確認中的紀錄。 */
 	public boolean isPendingPlacement(Level level, BlockPos pos) {
-		return agent.ledger.hasPendingPlacement(dim(level), pos.asLong(), agent.tick());
+		return ledger.hasPendingPlacement(dim(level), pos.asLong(), tick.getAsLong());
 	}
 
 	/** 方塊轉換後仍可用轉換前的狀態核對帳本。 */
@@ -158,7 +192,7 @@ public final class RuleGuard {
 	}
 
 	private boolean isOwned(String dim, long pos, BlockState state) {
-		String owned = agent.ledger.ownedBlockId(dim, pos);
+		String owned = ledger.ownedBlockId(dim, pos);
 		if (owned == null || state.isAir()) return false;
 		String current = blockId(state);
 		return owned.equals(current) || blockagent.core.world.CropTable.samePlant(owned, current);
@@ -166,7 +200,7 @@ public final class RuleGuard {
 
 	/** 目前任務標在世界上的格子與方塊。 */
 	private WorkSite site() {
-		return agent.tasks.policy().site().get();
+		return policy.get().site().get();
 	}
 
 	public Verdict canBreak(Level level, BlockPos pos) {
@@ -211,8 +245,8 @@ public final class RuleGuard {
 		boolean buildClearing = site.clearingAt(x, y, z);
 		long pos = OwnershipLedger.pack(x, y, z);
 		boolean owned = isOwned(dim, pos, state);
-		boolean pathScaffold = owned && agent.ledger.isPathScaffold(dim, pos);
-		boolean pendingFormal = !owned && agent.ledger.isPendingFormal(dim, pos, blockId(state), agent.tick());
+		boolean pathScaffold = owned && ledger.isPathScaffold(dim, pos);
+		boolean pendingFormal = !owned && ledger.isPendingFormal(dim, pos, blockId(state), tick.getAsLong());
 		boolean mineTarget = site.breaksOnPath(state);
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
@@ -233,7 +267,7 @@ public final class RuleGuard {
 			if (cur.isAir() || isNatural(cur) || isOwned(level, pos)) return Verdict.ALLOW;
 		}
 		// Baritone 墊腳連續點擊：上一格剛放的方塊還沒等到伺服器確認進帳本，不能當成別人的
-		if (agent.ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), agent.tick())) return Verdict.ALLOW;
+		if (ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), tick.getAsLong())) return Verdict.ALLOW;
 		// 放置會覆蓋那格，規則比照破壞；但被別人的方塊擋住時，訊息要說「放不下去」而不是「不能拆」
 		Verdict v = canBreak(level, pos);
 		boolean taskProtected = site().keptAt(pos.getX(), pos.getY(), pos.getZ()) != null;
@@ -288,7 +322,7 @@ public final class RuleGuard {
 	/** 這一格火可以打滅：規矩允許挖，執行中的任務也核准。 */
 	public boolean canSnuff(BlockPos pos) {
 		Level level = Minecraft.getInstance().level;
-		return level != null && canBreak(level, pos).allowed() && agent.tasks.policy().mayBreak().test(pos);
+		return level != null && canBreak(level, pos).allowed() && policy.get().mayBreak().test(pos);
 	}
 
 	/** 擋在蓋建位置上、可以先清掉的方塊：天然、沒有流體，一碰就碎(花、草、蘑菇…)或可替換的薄層(如一層雪)，而且規矩允許挖。 */
@@ -306,7 +340,7 @@ public final class RuleGuard {
 	}
 
 	public Verdict canPlaceForBuild(Level level, BlockPos pos, Item item) {
-		if (!agent.tasks.policy().mayPlace().allows(level, pos, item)) {
+		if (!policy.get().mayPlace().allows(level, pos, item)) {
 			return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, "kept by the current build (doorway, empty cell, existing block or planned material)");
 		}
 		return Verdict.ALLOW;
@@ -660,7 +694,7 @@ public final class RuleGuard {
 
 	/** 最近 {@code ticks} 個 tick 內最近一次被擋下的判定；沒有就回傳 null。 */
 	public Verdict blockedWithin(int ticks) {
-		return blockedSince(agent.tick() - ticks);
+		return blockedSince(tick.getAsLong() - ticks);
 	}
 
 	private volatile long lastBuildBlockedLogTick = -1;
@@ -669,37 +703,32 @@ public final class RuleGuard {
 		return lastTick < 0 || now - lastTick >= 100;
 	}
 
-	private long activeTaskId() {
-		var cur = agent.tasks == null ? null : agent.tasks.current();
-		return cur == null ? 0 : cur.id();
-	}
-
 	/**
 	 * 施工中 canPlaceForBuild 擋下 Baritone 重複點擊或非法墊腳：照樣更新計數供 DoorPlacer 的 blockedAfter 讀取，
 	 * 但不送 PROMPT 事件、不記進 recentProblems，日誌每 100 tick 最多一筆，免得洗版嚇停 AI。
 	 */
 	public void reportBuildBlocked(String action, Verdict v) {
 		lastBlocked = v;
-		long now = agent.tick();
+		long now = tick.getAsLong();
 		lastBlockedTick = now;
 		blockedCount.incrementAndGet();
 		if (shouldLogBuildBlocked(now, lastBuildBlockedLogTick)) {
 			lastBuildBlockedLogTick = now;
-			agent.log.log(ActionLog.Source.guard, action,
-				ActionLog.Ids.callTask(blockagent.mcp.ToolRegistry.currentCallId(), activeTaskId()),
+			log.log(ActionLog.Source.guard, action,
+				ActionLog.Ids.callTask(blockagent.mcp.ToolRegistry.currentCallId(), taskId.getAsLong()),
 				v.code() + " " + v.reason());
 		}
 	}
 
 	public void reportBlocked(String action, Verdict v) {
 		lastBlocked = v;
-		lastBlockedTick = agent.tick();
+		lastBlockedTick = tick.getAsLong();
 		blockedCount.incrementAndGet();
-		long eventId = agent.events.add("rule_blocked", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
+		long eventId = events.add("rule_blocked", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("action", action).put("code", v.code()) + " | " + v.reason()
 			+ (v.hint() == null ? "" : " | hint=" + v.hint()));
-		agent.log.log(ActionLog.Source.guard, action,
-			ActionLog.Ids.of(blockagent.mcp.ToolRegistry.currentCallId(), activeTaskId(), eventId, List.of()),
+		log.log(ActionLog.Source.guard, action,
+			ActionLog.Ids.of(blockagent.mcp.ToolRegistry.currentCallId(), taskId.getAsLong(), eventId, List.of()),
 			v.code() + " " + v.reason());
-		agent.noteProblem("rule_blocked " + action + " " + v.code() + " " + v.reason());
+		problems.accept("rule_blocked " + action + " " + v.code() + " " + v.reason());
 	}
 }

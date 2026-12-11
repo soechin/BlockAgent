@@ -343,7 +343,7 @@ final class ObserveTools {
 			for (BlockPos p : found) {
 				BlockState st = mc.level.getBlockState(p);
 				sb.append("\n- ").append(Fmt.rel(Kv.of(RuleGuard.shortId(st)).put("pos", Fmt.pos(p)), me, Vec3.atCenterOf(p))
-					.put("owner", Fmt.owner(a, p, st)));
+					.put("owner", a.guard.ownerLabel(p, st)));
 			}
 		}
 		if (sb.isEmpty()) {

@@ -1,7 +1,6 @@
 package blockagent.game.scan;
 
 
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -98,7 +97,7 @@ public final class LightScan {
 	}
 
 	/** 掃 {@code min}..{@code max} 內每個站立格(腳的那格)，回傳亮度與方塊條件都會生怪的格子。 */
-	public static Result scan(Agent agent, ClientLevel level, BlockPos min, BlockPos max, Block light) {
+	public static Result scan(RuleGuard guard, ClientLevel level, BlockPos min, BlockPos max, Block light) {
 		SpawnLight.Rules rules = rules(level);
 		List<Spot> spots = new ArrayList<>();
 		int unloaded = 0;
@@ -110,7 +109,7 @@ public final class LightScan {
 			}
 			SpawnLight.Exposure e = SpawnLight.exposure(level.getBrightness(LightLayer.BLOCK, pos), level.getBrightness(LightLayer.SKY, pos), rules);
 			if (e == SpawnLight.Exposure.NONE || !spawnable(level, pos)) continue;
-			spots.add(new Spot(pos.immutable(), e, blocker(agent, level, pos, light)));
+			spots.add(new Spot(pos.immutable(), e, blocker(guard, level, pos, light)));
 		}
 		return new Result(spots, unloaded, rules);
 	}
@@ -125,14 +124,14 @@ public final class LightScan {
 	 * 這格能不能放光源；null 表示可以。只放在自己或天然的地板上，不在別人蓋的東西上插火把；
 	 * 目標格比照 §2.3 放置檢查。開工前與真的要放之前都問這裡。
 	 */
-	public static String blocker(Agent agent, ClientLevel level, BlockPos cell, Block light) {
+	public static String blocker(RuleGuard guard, ClientLevel level, BlockPos cell, Block light) {
 		BlockPos floor = cell.below();
 		BlockState fs = level.getBlockState(floor);
-		if (!agent.guard.isOwned(level, floor) && !agent.guard.isNatural(fs)) return OTHERS_FLOOR;
+		if (!guard.isOwned(level, floor) && !guard.isNatural(fs)) return OTHERS_FLOOR;
 		if (RuleGuard.isInteractive(level, fs, floor)) return INTERACTIVE_FLOOR;
 		BlockState cur = level.getBlockState(cell);
 		if (!cur.isAir() && !(cur.canBeReplaced() && cur.getFluidState().isEmpty())) return OCCUPIED;
-		if (!agent.guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
+		if (!guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
 		if (!light.defaultBlockState().canSurvive(level, cell)) return CANNOT_HOLD;
 		return null;
 	}

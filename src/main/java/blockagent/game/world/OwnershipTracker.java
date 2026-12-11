@@ -1,7 +1,9 @@
 package blockagent.game.world;
 
 
-import blockagent.game.Agent;
+import blockagent.core.EventQueue;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import blockagent.game.Fmt;
 import blockagent.core.Event;
 import blockagent.core.OwnershipLedger;
@@ -57,7 +59,14 @@ public final class OwnershipTracker {
 	private record Key(String dim, long pos) {
 	}
 
-	private final Agent agent;
+	private final OwnershipLedger ledger;
+	private final RuleGuard guard;
+	private final LongSupplier tick;
+	private final EventQueue events;
+	private final Supplier<WorldEvents> taskEvents;
+	private final Consumer<BlockPos> otherPlaced;
+	/** 不分任務、一直都在的訂閱(反射用)；任務自己的訂閱跟著任務走。 */
+	private final WorldEvents standing = new WorldEvents();
 	private final Map<Key, Long> selfCaused = new HashMap<>();
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
 	private Attempt lastAttempt;
@@ -69,12 +78,28 @@ public final class OwnershipTracker {
 	private BlockPos deathPos;
 	private volatile String deathMessage;
 
-	public OwnershipTracker(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param tick        現在是第幾 tick
+	 * @param taskEvents  目前任務訂閱的世界事件
+	 * @param otherPlaced 別人在某一格放了方塊時通知
+	 */
+	public OwnershipTracker(OwnershipLedger ledger, RuleGuard guard, LongSupplier tick, EventQueue events, Supplier<WorldEvents> taskEvents,
+			Consumer<BlockPos> otherPlaced) {
+		this.ledger = ledger;
+		this.guard = guard;
+		this.tick = tick;
+		this.events = events;
+		this.taskEvents = taskEvents;
+		this.otherPlaced = otherPlaced;
+	}
+
+	/** 不分任務、一直都在的訂閱。 */
+	public WorldEvents standing() {
+		return standing;
 	}
 
 	private long now() {
-		return agent.tick();
+		return tick.getAsLong();
 	}
 
 	// ---- 方塊 ----
@@ -91,12 +116,12 @@ public final class OwnershipTracker {
 		lastAttempt = new Attempt(pos.immutable(), expected.getBlock(), now());
 		BlockPos second = RuleGuard.companionCell(expected, pos);
 		if (second != null) expect(dim, second, expected, pathScaffold);
-		agent.tasks.events().selfPlaced(pos.immutable(), expected);
+		taskEvents.get().selfPlaced(pos.immutable(), expected);
 	}
 
 	private void expect(String dim, BlockPos pos, BlockState expected, boolean pathScaffold) {
 		finishPending(pos, "overwritten");
-		agent.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(expected), now(), pathScaffold);
+		ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(expected), now(), pathScaffold);
 	}
 
 	public boolean placementPending(BlockPos pos) {
@@ -153,8 +178,8 @@ public final class OwnershipTracker {
 
 	/** 記住自己對既有方塊的轉換，只接受伺服器回傳的預期種類。 */
 	public void expectOwnedChange(ClientLevel level, BlockPos pos, BlockState before, BlockState after) {
-		if (agent.guard.isOwned(level, pos, before)) {
-			agent.ledger.expectPlacement(RuleGuard.dim(level), pos.asLong(), RuleGuard.blockId(after), now());
+		if (guard.isOwned(level, pos, before)) {
+			ledger.expectPlacement(RuleGuard.dim(level), pos.asLong(), RuleGuard.blockId(after), now());
 		}
 	}
 
@@ -174,7 +199,7 @@ public final class OwnershipTracker {
 		CommandChange command = commandChanges.get(pos);
 		if (command != null && command.level() == level && now() <= command.deadline() && command.matches().test(state)) {
 			commandChanges.remove(pos);
-			if (state.isAir()) agent.ledger.onSelfBroke(dim, pos.asLong());
+			if (state.isAir()) ledger.onSelfBroke(dim, pos.asLong());
 			else markOwned(pos, state);
 			command.confirmed().accept(pos);
 			return;
@@ -184,9 +209,9 @@ public final class OwnershipTracker {
 		boolean self = t != null && now() - t <= 40;
 		String blockId = RuleGuard.blockId(state);
 		// 自己種的藤蔓掛果、竹筍長成竹子：同一株，仍是自己的
-		boolean grew = blockagent.core.world.CropTable.samePlant(agent.ledger.ownedBlockId(dim, p), blockId);
-		boolean confirmed = agent.ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || grew);
-		if (!confirmed && !self && !grew && !state.isAir()) agent.observation.onOtherPlaced(pos);
+		boolean grew = blockagent.core.world.CropTable.samePlant(ledger.ownedBlockId(dim, p), blockId);
+		boolean confirmed = ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || grew);
+		if (!confirmed && !self && !grew && !state.isAir()) otherPlaced.accept(pos);
 		Placement placement = placements.get(pos);
 		if (placement != null && placement.level() == level) {
 			if (!OwnershipLedger.withinConfirmationWindow(placement.sentTick(), now())) {
@@ -207,24 +232,24 @@ public final class OwnershipTracker {
 		long p = pos.asLong();
 		finishPending(pos, "overwritten");
 		selfCaused.put(new Key(dim, p), now());
-		agent.ledger.onSelfBroke(dim, p);
-		agent.tasks.events().selfBroke(pos, before);
+		ledger.onSelfBroke(dim, p);
+		taskEvents.get().selfBroke(pos, before);
 	}
 
 	/** 自己標記為擁有(例如自己把天然泥土鋤成耕地)。 */
 	public void markOwned(BlockPos pos, BlockState state) {
 		String dim = RuleGuard.currentDim();
 		long p = pos.asLong();
-		agent.ledger.expectPlacement(dim, p, RuleGuard.blockId(state), now());
-		agent.ledger.onBlockUpdate(dim, p, RuleGuard.blockId(state), state.isAir(), now(), true);
+		ledger.expectPlacement(dim, p, RuleGuard.blockId(state), now());
+		ledger.onBlockUpdate(dim, p, RuleGuard.blockId(state), state.isAir(), now(), true);
 	}
 
 	// ---- 掉落物(撿到就是自己的) ----
 
 	public void onEntityLoad(Entity e) {
 		if (e instanceof ItemEntity item) {
-			agent.tasks.events().itemSpawned(item);
-			agent.reflexes.onItemSpawn(item);
+			taskEvents.get().itemSpawned(item);
+			standing.itemSpawned(item);
 		}
 	}
 
@@ -234,8 +259,8 @@ public final class OwnershipTracker {
 		if (mc.player == null || mc.level == null || playerId != mc.player.getId()) return;
 		if (!(mc.level.getEntity(itemEntityId) instanceof ItemEntity ie) || ie.getItem().isEmpty()) return; // 經驗球等
 		int n = Math.max(1, amount);
-		agent.tasks.events().itemPickedUp(ie, n);
-		agent.reflexes.onItemPickedUp(ie, n);
+		taskEvents.get().itemPickedUp(ie, n);
+		standing.itemPickedUp(ie, n);
 	}
 
 	/** ClientboundPlayerCombatKillPacket：自己的死亡訊息，例如「Steve was shot by Skeleton」。 */
@@ -262,7 +287,7 @@ public final class OwnershipTracker {
 
 	public void tick(Minecraft mc) {
 		long t = now();
-		agent.ledger.expireTick(t);
+		ledger.expireTick(t);
 		selfCaused.values().removeIf(v -> t - v > 40);
 		var it = placements.values().iterator();
 		while (it.hasNext()) {
@@ -291,7 +316,7 @@ public final class OwnershipTracker {
 		if (deathTick >= 0 && (deathMessage != null || t - deathTick >= 10)) {
 			var kv = blockagent.core.result.Kv.of().put("pos", Fmt.pos(deathPos));
 			if (deathMessage != null && !deathMessage.isBlank()) kv.quoted("cause", deathMessage);
-			agent.events.add("died", Event.Level.URGENT, kv + " | items were dropped there");
+			events.add("died", Event.Level.URGENT, kv + " | items were dropped there");
 			deathTick = -1;
 			deathMessage = null;
 		}

@@ -512,7 +512,7 @@ public final class SmeltTask extends Task {
 		fuelPut += putFuel;
 		used++;
 		longestReady = Math.max(longestReady, ready);
-		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : Fmt.owner(agent, furnace, mc.level.getBlockState(furnace)))
+		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : agent.guard.ownerLabel(furnace, mc.level.getBlockState(furnace)))
 			+ " " + Inv.id(input) + ":" + putIn + " " + Inv.id(fuel) + ":" + putFuel
 			+ (putFuel < needFuel ? " fuel_short" : "") + " ready_in=" + SmeltBatches.seconds(ready) + "s");
 		leave(mc);

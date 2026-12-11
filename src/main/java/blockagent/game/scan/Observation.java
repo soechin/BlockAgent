@@ -1,9 +1,12 @@
 package blockagent.game.scan;
 
 
+import blockagent.core.EventQueue;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.function.IntSupplier;
 import blockagent.core.world.Station;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Creative;
@@ -78,7 +81,12 @@ public final class Observation {
 	private record Seen(String what, long tick) {
 	}
 
-	private final Agent agent;
+	private final LongSupplier tick;
+	private final RuleGuard guard;
+	private final EventQueue events;
+	private final ActionLog log;
+	private final Supplier<String> activity;
+	private final IntSupplier memorySize;
 	private final Map<Integer, Seen> breaking = new HashMap<>();
 	private final List<long[]> placedByOthers = new ArrayList<>(); // {pos, tick}
 	private final Set<Integer> reportedHostiles = new HashSet<>();
@@ -92,13 +100,13 @@ public final class Observation {
 	public void onSelfDamaged(int causeId) {
 		if (causeId >= 0) {
 			lastAttackerId = causeId;
-			lastAttackedTick = agent.tick();
+			lastAttackedTick = tick.getAsLong();
 		}
 	}
 
 	/** 最近 ticks 個 tick 內打過自己的生物，沒有就回傳 null。 */
 	public Entity recentAttacker(Minecraft mc, int ticks) {
-		if (lastAttackerId < 0 || agent.tick() - lastAttackedTick > ticks || mc.level == null) return null;
+		if (lastAttackerId < 0 || tick.getAsLong() - lastAttackedTick > ticks || mc.level == null) return null;
 		return mc.level.getEntity(lastAttackerId);
 	}
 
@@ -159,8 +167,18 @@ public final class Observation {
 		return new HealthRecoveryCheck(false, pending);
 	}
 
-	public Observation(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param tick       現在是第幾 tick
+	 * @param activity   get_self 裡「正在做什麼」那幾行(任務、工作階段、反射)
+	 * @param memorySize 記事本裡有幾筆
+	 */
+	public Observation(LongSupplier tick, RuleGuard guard, EventQueue events, ActionLog log, Supplier<String> activity, IntSupplier memorySize) {
+		this.tick = tick;
+		this.guard = guard;
+		this.events = events;
+		this.log = log;
+		this.activity = activity;
+		this.memorySize = memorySize;
 	}
 
 	// ---- 共用格式 ----
@@ -305,14 +323,11 @@ public final class Observation {
 			sb.append('\n').append(Kv.of().putIf(!food.isEmpty(), "food_items", String.join(",", food))
 				.putIf(!fuel.isEmpty(), "fuel_items", String.join(",", fuel)));
 		}
-		var task = agent.tasks.current();
-		sb.append('\n').append(task == null ? "task=none" : Kv.of().put("task", task.name()).raw(task.progress()).toString());
-		sb.append('\n').append(Kv.of().put("session", agent.session.state()));
-		sb.append("\nreflexes=").append(agent.reflexes.summary());
+		sb.append('\n').append(activity.get());
 		if (mc.level.dimension().equals(Level.OVERWORLD)) sb.append('\n').append(timeOfDay(mc));
 		int others = otherOnlinePlayers(mc);
 		if (others > 0) sb.append('\n').append(Kv.of().put("other_players", others));
-		if (agent.memory.size() > 0) sb.append('\n').append(Kv.of().put("memory", agent.memory.size()).put("hint", "memory_read"));
+		if (memorySize.getAsInt() > 0) sb.append('\n').append(Kv.of().put("memory", memorySize.getAsInt()).put("hint", "memory_read"));
 		return truncate(sb, 0, "output truncated");
 	}
 
@@ -416,7 +431,7 @@ public final class Observation {
 
 	/** 所有權的固定三個值 own、other、nat。 */
 	public String ownerLabel(BlockPos pos, BlockState st) {
-		return Fmt.owner(agent, pos, st);
+		return guard.ownerLabel(pos, st);
 	}
 
 	private static final int[][] COMPASS_DIRS = {
@@ -484,9 +499,9 @@ public final class Observation {
 			// 告示牌只列有寫字的，空白牌不佔名額
 			if ("sign".equals(label) && signTexts(mc.level, pos) == null) continue;
 			// 自己種的地獄疙瘩不是堡壘線索：熟了改列 ripe_crops，沒熟不列
-			if ("nether_wart".equals(label) && agent.guard.isOwned(mc.level, pos)) label = "ripe_crops";
+			if ("nether_wart".equals(label) && guard.isOwned(mc.level, pos)) label = "ripe_crops";
 			// 農作物只列自有且已成熟、可直接 harvest 的格子
-			if ("ripe_crops".equals(label) && Crops.status(agent.guard::isOwned, mc.level, pos, state) != Crops.Status.RIPE) continue;
+			if ("ripe_crops".equals(label) && Crops.status(guard::isOwned, mc.level, pos, state) != Crops.Status.RIPE) continue;
 			if (counts.merge(label, 1, Integer::sum) > cap) continue;
 			out.computeIfAbsent(label, k -> new ArrayList<>()).add(pos);
 		}
@@ -738,7 +753,7 @@ public final class Observation {
 	/** 推斷的最近行為：{@code mining:iron_ore,moving} 這類固定詞。 */
 	private String activity(Minecraft mc, AbstractClientPlayer o) {
 		if (o.isSleeping()) return "sleeping";
-		long now = agent.tick();
+		long now = tick.getAsLong();
 		List<String> acts = new ArrayList<>();
 		Seen b = breaking.get(o.getId());
 		if (b != null && now - b.tick() < 600) acts.add(b.what());
@@ -767,11 +782,11 @@ public final class Observation {
 		BlockState st = mc.level.getBlockState(pos);
 		String what = (st.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE) && RuleGuard.shortId(st).endsWith("_ore")
 			? "mining:" : "breaking:") + RuleGuard.shortId(st);
-		breaking.put(breakerId, new Seen(what, agent.tick()));
+		breaking.put(breakerId, new Seen(what, tick.getAsLong()));
 	}
 
 	public void onOtherPlaced(BlockPos pos) {
-		placedByOthers.add(new long[]{pos.asLong(), agent.tick()});
+		placedByOthers.add(new long[]{pos.asLong(), tick.getAsLong()});
 		if (placedByOthers.size() > 200) placedByOthers.removeFirst();
 	}
 
@@ -779,14 +794,14 @@ public final class Observation {
 
 	public void tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		long t = agent.tick();
+		long t = tick.getAsLong();
 		placedByOthers.removeIf(x -> t - x[1] > 600);
 		breaking.values().removeIf(s -> t - s.tick() > 600);
 
 		var dimension = mc.level.dimension();
 		boolean changedDimension = observedDimension != null && !observedDimension.equals(dimension);
 		if (changedDimension) {
-			agent.events.add("dimension_changed", Event.Level.PROMPT, Kv.of()
+			events.add("dimension_changed", Event.Level.PROMPT, Kv.of()
 				.put("from", observedDimension.identifier()).put("dim", dimension.identifier())
 				.put("pos", Fmt.pos(p.blockPosition())).put("portal_cooldown", p.getPortalCooldown()).toString());
 			sleepingPlayers.clear();
@@ -811,10 +826,10 @@ public final class Observation {
 			float lost = lastHealth - h;
 			Entity by = recentAttacker(mc, 5);
 			if (by != null) {
-				agent.events.add("attacked", Event.Level.URGENT, Kv.of().put("by", by instanceof AbstractClientPlayer pl ? pl.getName().getString() : Fmt.entityId(by))
+				events.add("attacked", Event.Level.URGENT, Kv.of().put("by", by instanceof AbstractClientPlayer pl ? pl.getName().getString() : Fmt.entityId(by))
 					.put("id", by.getId()).put("lost", Math.round(lost)).put("hp", Math.round(h)).toString());
 			} else {
-				agent.events.add(new Event("damaged", Event.Level.BATCH, Kv.of().put("lost", Math.round(lost)).put("hp", Math.round(h)).toString(),
+				events.add(new Event("damaged", Event.Level.BATCH, Kv.of().put("lost", Math.round(lost)).put("hp", Math.round(h)).toString(),
 					"damaged", System.currentTimeMillis()));
 			}
 		}
@@ -823,7 +838,7 @@ public final class Observation {
 		double hpWithAbsorption = SurvivalScan.hp(p);
 		if (hpWithAbsorption <= SurvivalScan.stopHp(mc) && !healthLowReported) {
 			healthLowReported = true;
-			agent.events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth())
+			events.add("health_low", Event.Level.URGENT, "hp=" + Math.round(h) + "/" + Math.round(p.getMaxHealth())
 				+ " | hint=reflexes handle it now; this is for deciding what to do afterwards");
 		} else if (hpWithAbsorption >= SurvivalScan.recoverHp(mc)) {
 			healthLowReported = false;
@@ -834,7 +849,7 @@ public final class Observation {
 			HealthRecoveryCheck rec = checkHealthRecovery(h, p.getMaxHealth(), healthRecoveryPending);
 			healthRecoveryPending = rec.pending();
 			if (rec.fire()) {
-				agent.events.add("health_recovered", Event.Level.PROMPT,
+				events.add("health_recovered", Event.Level.PROMPT,
 					Kv.of().put("hp", Math.round(h) + "/" + Math.round(p.getMaxHealth()))
 						.put("food", p.getFoodData().getFoodLevel() + "/20").toString());
 			}
@@ -850,7 +865,7 @@ public final class Observation {
 			inventoryFullReported = invFull.reported();
 			lastFreeSlots = free;
 			if (invFull.fire()) {
-				agent.events.add("inventory_full", Event.Level.BATCH,
+				events.add("inventory_full", Event.Level.BATCH,
 					"free=0 | main inventory is full | hint=store items with deposit (sorts them into your chests), or drop junk");
 			}
 		}
@@ -860,7 +875,7 @@ public final class Observation {
 			if (other == p || !other.isSleeping()) continue;
 			sleepingNow.add(other.getUUID());
 			if (!sleepingPlayers.contains(other.getUUID())) {
-				agent.events.add("player_sleeping", Event.Level.PROMPT, Kv.of()
+				events.add("player_sleeping", Event.Level.PROMPT, Kv.of()
 					.put("player", other.getName().getString()).put("pos", Fmt.pos(other.blockPosition())).toString());
 			}
 		}
@@ -879,7 +894,7 @@ public final class Observation {
 				nightReported = true;
 				String sleepIn = DayClock.sleepCountdown(clock);
 				CombatPolicy.Readiness r = CombatPolicy.readiness(Combat.assess(p));
-				agent.events.add("night_falling", Event.Level.BATCH,
+				events.add("night_falling", Event.Level.BATCH,
 					DayClock.describe(clock) + (sleepIn != null ? " " + sleepIn : "") + " " + Kv.of().put("gear", r.label())
 						.put("missing", r.missing().isEmpty() ? "none" : String.join(",", r.missing()))
 						.putIf(others > 0, "other_players", others));
@@ -888,7 +903,7 @@ public final class Observation {
 			}
 			if (sleepable && !sleepReadyReported) {
 				sleepReadyReported = true;
-				agent.events.add("can_sleep", Event.Level.PROMPT, canSleepEventText(DayClock.describe(clock), others));
+				events.add("can_sleep", Event.Level.PROMPT, canSleepEventText(DayClock.describe(clock), others));
 			} else if (!sleepable) {
 				sleepReadyReported = false;
 			}
@@ -898,7 +913,7 @@ public final class Observation {
 				// 剛過完夜晚：叫醒等天亮的 wait_events；下雨時不死系不會自燃
 				sawDark = false;
 				String w = weather(mc);
-				agent.events.add("daybreak", Event.Level.PROMPT, "time=day weather=" + w);
+				events.add("daybreak", Event.Level.PROMPT, "time=day weather=" + w);
 			}
 		}
 
@@ -909,7 +924,7 @@ public final class Observation {
 				Entity e = sighting.entity();
 				now.add(e.getId());
 				if (!reportedHostiles.contains(e.getId())) {
-					agent.events.add(new Event("hostile_near", Event.Level.BATCH,
+					events.add(new Event("hostile_near", Event.Level.BATCH,
 						Fmt.rel(Kv.of(Fmt.entityId(e)).put("id", e.getId()), p.position(), e.position()).toString(),
 						"hostile_near", System.currentTimeMillis()));
 				}
@@ -924,7 +939,7 @@ public final class Observation {
 		LocalLight light = localLight(mc);
 		if (darkSince >= 0 && (resetLight || invulnerable || !light.dark())) {
 			darkSince = -1;
-			agent.events.removeType("low_light");
+			events.removeType("low_light");
 		}
 		if (invulnerable) return;
 		if (light.dark() && darkSince < 0) darkSince = tick;
@@ -952,8 +967,8 @@ public final class Observation {
 			return;
 		}
 		String details = dangerKv(danger, readiness, light).put("pos", Fmt.pos(light.pos())).toString();
-		long eventId = agent.events.add(type, Event.Level.PROMPT, hint == null ? details : details + " | hint=" + hint);
-		agent.log.log(ActionLog.Source.system, type, ActionLog.Ids.event(eventId), details);
+		long eventId = events.add(type, Event.Level.PROMPT, hint == null ? details : details + " | hint=" + hint);
+		log.log(ActionLog.Source.system, type, ActionLog.Ids.event(eventId), details);
 	}
 
 	/** 原版床的使用規則以床頭的位置為準，草床和普通床也各有自己的規則。 */

@@ -202,7 +202,7 @@ final class WorldTools {
 						}
 					}
 					Kv pre = !plan.needsTable() ? Kv.of().put("uses", "inventory_grid")
-						: table != null ? Kv.of().put("uses", "table").put("table", Fmt.pos(table)).put("owner", Fmt.owner(a, table, mc.level.getBlockState(table)))
+						: table != null ? Kv.of().put("uses", "table").put("table", Fmt.pos(table)).put("owner", a.guard.ownerLabel(table, mc.level.getBlockState(table)))
 						: Kv.of().put("uses", "new_table");
 					return a.tasks.start(new CraftTask(a, plan, id, count, table, pullOffhandKeep), g.bool("replace", false), pre.toString());
 				});
@@ -254,7 +254,7 @@ final class WorldTools {
 				var design = BuildPreflight.wall(g);
 				if (g.bool("dry_run", false)) {
 					int offset = g.integer("offset", 0, 0, AreaInspection.MAX_VOLUME);
-					return observe(mc -> BuildPreflight.inspect(a, mc, design).preview("design=wall", offset));
+					return observe(mc -> BuildPreflight.inspect(a.guard, mc, design).preview("design=wall", offset));
 				}
 				return act(a, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
 			});
@@ -454,7 +454,7 @@ final class WorldTools {
 				"can only sleep at night or in a thunderstorm", "do something else, or wait_events until can_sleep");
 		}
 		return a.tasks.start(new StationTask(a, StationTask.Mode.SLEEP, bed, List.of(), null), replace,
-			Kv.of().put("bed", Fmt.pos(bed)).put("owner", Fmt.owner(a, bed, mc.level.getBlockState(bed))).toString());
+			Kv.of().put("bed", Fmt.pos(bed)).put("owner", a.guard.ownerLabel(bed, mc.level.getBlockState(bed))).toString());
 	}
 
 	private static ToolResult smeltInspectOrTake(Agent a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
@@ -633,7 +633,7 @@ final class WorldTools {
 	}
 
 	private static ToolResult build(Agent a, Minecraft mc, String name, String what, BuildPreflight.Design design, boolean replace) {
-		var check = BuildPreflight.inspect(a, mc, design);
+		var check = BuildPreflight.inspect(a.guard, mc, design);
 		int count = check.targets().size();
 		Kv summary = Kv.of().put("fill", count).putIf(check.existing() > 0, "existing", check.existing())
 			.putIf(!check.digs().isEmpty(), "dig", check.digs().size());
@@ -718,7 +718,7 @@ final class WorldTools {
 	}
 
 	private static ToolResult lightScan(Agent a, Minecraft mc, AreaInspection.Region region, Item item) {
-		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
+		var scan = LightScan.scan(a.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		return ToolResult.ok(Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max()))
 			.put("dim", mc.level.dimension().identifier().getPath())
@@ -726,7 +726,7 @@ final class WorldTools {
 	}
 
 	static ToolResult lightArea(Agent a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
-		var scan = LightScan.scan(a, mc.level, region.min(), region.max(), LightScan.block(item));
+		var scan = LightScan.scan(a.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		int estimate = LightScan.estimate(scan, from, item);
 		Kv summary = LightScan.summary(mc.level, scan, from, item, estimate);

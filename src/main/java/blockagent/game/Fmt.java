@@ -64,12 +64,6 @@ public final class Fmt {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 	}
 
-	/** 所有權的固定三個值：own、other、nat。 */
-	public static String owner(Agent agent, BlockPos pos, net.minecraft.world.level.block.state.BlockState st) {
-		if (agent.guard.isOwned(pos)) return "own";
-		return agent.guard.isNatural(st) ? "nat" : "other";
-	}
-
 	/**
 	 * 自己的血量、飢餓度、位置和精簡時間(任務結果、事件附上，AI 不必再呼叫 get_self)。
 	 * 時間只在 2 分鐘內要換階段時才附倒數，例如 {@code time=day dusk_in=90s}。

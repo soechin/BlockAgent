@@ -1,6 +1,8 @@
 package blockagent.game;
 
 
+import blockagent.game.world.WorldEvents;
+import blockagent.core.result.Kv;
 import blockagent.game.act.AttackConfirm;
 import blockagent.game.act.Attack;
 import blockagent.game.act.Occupancy;
@@ -163,6 +165,31 @@ public final class Agent {
 		return saved == null ? Set.of() : saved;
 	}
 
+	private TaskPolicy taskPolicy() {
+		return tasks.policy();
+	}
+
+	private WorldEvents taskEvents() {
+		return tasks.events();
+	}
+
+	private void otherPlaced(BlockPos pos) {
+		observation.onOtherPlaced(pos);
+	}
+
+	/** 目前任務的編號；沒有任務是 0。 */
+	private long taskId() {
+		var cur = tasks == null ? null : tasks.current();
+		return cur == null ? 0 : cur.id();
+	}
+
+	/** get_self 裡「正在做什麼」那幾行：任務、工作階段、反射。 */
+	private String activity() {
+		var task = tasks.current();
+		return (task == null ? "task=none" : Kv.of().put("task", task.name()).raw(task.progress()).toString())
+			+ "\n" + Kv.of().put("session", session.state()) + "\nreflexes=" + reflexes.summary();
+	}
+
 	public static Agent get() {
 		return instance;
 	}
@@ -182,15 +209,17 @@ public final class Agent {
 			blockagent.BlockAgentMod.LOG.warn("config 的 privateMessagePatterns 有格式錯誤的 regex，已略過：{}", privateFilter.invalidPatterns());
 		}
 		this.classifier = BlockClassifier.fromJson(Agent.class.getResourceAsStream("/blockagent/natural_blocks.json"));
-		this.guard = new RuleGuard(this);
+		this.guard = new RuleGuard(session, classifier, ledger, this::tick, this::taskPolicy, this::taskId, log, events, this::noteProblem);
 		this.attack = new Attack(attackConfirm, log, this::tick);
-		this.tracker = new OwnershipTracker(this);
+		this.tracker = new OwnershipTracker(ledger, guard, this::tick, events, this::taskEvents, this::otherPlaced);
 		this.chat = new ChatGateway(this);
 		this.control = new Control(this);
-		this.observation = new Observation(this);
+		this.observation = new Observation(this::tick, guard, events, log, this::activity, memory::size);
 		Sense.attackerSource(observation::attacker);
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
+		tracker.standing().whenItemSpawned(reflexes::onItemSpawn);
+		tracker.standing().whenItemPickedUp(reflexes::onItemPickedUp);
 		Moves.beforeAim(this::beforeAim);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
 		this.respawn = new Respawn(this);

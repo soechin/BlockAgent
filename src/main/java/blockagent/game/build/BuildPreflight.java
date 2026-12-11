@@ -5,7 +5,6 @@ import blockagent.game.scan.BuildTarget;
 
 
 import blockagent.game.scan.BuildSite;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.AreaInspection;
@@ -211,30 +210,30 @@ public final class BuildPreflight {
 	}
 
 	/** 這份藍圖的舊版本在這格蓋的、而且是自己放的方塊。舊版本可能有好幾版，符合其中一版就算。 */
-	private static boolean ownOldDesign(Agent agent, Level level, BlockPos pos, BlockState current, List<BuildTarget> old) {
-		if (old == null || !agent.guard.isOwned(pos) || current.getDestroySpeed(level, pos) < 0
-			|| !agent.guard.canBreak(level, pos).allowed()) return false;
+	private static boolean ownOldDesign(RuleGuard guard, Level level, BlockPos pos, BlockState current, List<BuildTarget> old) {
+		if (old == null || !guard.isOwned(pos) || current.getDestroySpeed(level, pos) < 0
+			|| !guard.canBreak(level, pos).allowed()) return false;
 		for (BuildTarget target : old) if (!target.state().isAir() && target.matches(current)) return true;
 		return false;
 	}
 
-	public static Check inspect(Agent agent, Minecraft mc, Design design) {
-		return inspect(agent, mc, design, Map.of());
+	public static Check inspect(RuleGuard guard, Minecraft mc, Design design) {
+		return inspect(guard, mc, design, Map.of());
 	}
 
 	/**
 	 * 逐格比對設計和現場。{@code before} 是這份藍圖還沒施工完成的舊版本，每格列出各版的目標(沒有舊版本就是空的)。
 	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉。
 	 */
-	public static Check inspect(Agent agent, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
+	public static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
 		boolean commands = FillCommands.available(mc) && commandMaterials(mc, design);
-		Check check = inspect(agent, mc, design, before, commands);
+		Check check = inspect(guard, mc, design, before, commands);
 		// 指令會蓋掉有方塊實體的格子(例如舊版藍圖自己放的箱子)時，整個改用一般施工，保留原版的掉落與方塊實體處理
 		if (commands && check.targets().keySet().stream().anyMatch(p -> {
 			BlockState prev = check.previous().get(p);
 			return prev != null && prev.hasBlockEntity();
 		})) {
-			return inspect(agent, mc, design, before, false);
+			return inspect(guard, mc, design, before, false);
 		}
 		return check;
 	}
@@ -250,7 +249,7 @@ public final class BuildPreflight {
 		return true;
 	}
 
-	private static Check inspect(Agent agent, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before, boolean commands) {
+	private static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before, boolean commands) {
 		var level = mc.level;
 		Map<BlockPos, BuildTarget> targets = new LinkedHashMap<>();
 		Map<BlockPos, BlockState> previous = new LinkedHashMap<>();
@@ -272,7 +271,7 @@ public final class BuildPreflight {
 				// 只在上一版出現的格子：自己蓋的舊方塊拆掉，其他的不管
 				if (!valid || !AreaInspection.loaded(level, pos)) continue;
 				BlockState current = level.getBlockState(pos);
-				if (ownOldDesign(agent, level, pos, current, before.get(pos))) {
+				if (ownOldDesign(guard, level, pos, current, before.get(pos))) {
 					digs.put(pos, current);
 					demolish.add(pos);
 					previous.put(pos, current);
@@ -297,7 +296,7 @@ public final class BuildPreflight {
 			// 藍圖與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
 			boolean blueprint = design.blueprint();
 			boolean door = isDoor(target);
-			boolean plant = agent.guard.clearablePlant(level, pos, current);
+			boolean plant = guard.clearablePlant(level, pos, current);
 			boolean open = current.isAir() || current.canBeReplaced() || plant;
 			if (open) {
 				if (target.state().isAir()) { // 要空著：空氣、可替換方塊和花草都不用動
@@ -305,7 +304,7 @@ public final class BuildPreflight {
 					existing++;
 					continue;
 				}
-				var verdict = plant && !commands ? RuleGuard.Verdict.ALLOW : agent.guard.canPlaceInto(level, pos);
+				var verdict = plant && !commands ? RuleGuard.Verdict.ALLOW : guard.canPlaceInto(level, pos);
 				if (!verdict.allowed()) {
 					issues.put(pos, new Cell(pos, current, State.OCCUPIED, "protected"));
 					continue;
@@ -325,12 +324,12 @@ public final class BuildPreflight {
 				}
 				continue;
 			}
-			boolean natural = design.clearNatural() && agent.guard.clearableNatural(level, pos, current);
-			boolean old = blueprint && !natural && ownOldDesign(agent, level, pos, current, before.get(pos));
+			boolean natural = design.clearNatural() && guard.clearableNatural(level, pos, current);
+			boolean old = blueprint && !natural && ownOldDesign(guard, level, pos, current, before.get(pos));
 			if (!natural && !old) {
 				String reason = target.state().isAir() ? "design_wants_air_but_block_is_not_natural_or_own"
 					: "occupied want=" + shortState(target.state());
-				var verdict = agent.guard.canBreak(level, pos);
+				var verdict = guard.canBreak(level, pos);
 				issues.put(pos, new Cell(pos, current, State.OCCUPIED, verdict.allowed() ? reason : "protected"));
 				continue;
 			}

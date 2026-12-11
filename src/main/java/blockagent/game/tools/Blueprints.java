@@ -183,7 +183,7 @@ public final class Blueprints {
 			var design = parse(mc, blueprint);
 			design.cells().forEach((pos, target) -> built.computeIfAbsent(pos, ignored -> new ArrayList<>()).add(target));
 			var empty = new BuildPreflight.Design(Map.of(), design.bounds(), null, Set.of());
-			var check = BuildPreflight.inspect(agent, mc, empty, built);
+			var check = BuildPreflight.inspect(agent.guard, mc, empty, built);
 			String label = blueprint.name();
 			if (check.digs().isEmpty()) {
 				Files.deleteIfExists(directory.resolve(blueprint.id() + ".json"));
@@ -211,7 +211,7 @@ public final class Blueprints {
 
 	private static ToolResult show(Agent agent, Minecraft mc, Saved blueprint, int offset) {
 		var design = parse(mc, blueprint);
-		var check = BuildPreflight.inspect(agent, mc, design, before(mc, blueprint));
+		var check = BuildPreflight.inspect(agent.guard, mc, design, before(mc, blueprint));
 		StringBuilder text = new StringBuilder(head(blueprint).toString());
 		if (blueprint.source() != null) text.append("\nhouse_params=").append(GSON.toJson(blueprint.source()));
 		if (blueprint.previous() != null) text.append("\nnote=\"unfinished revision; resume also removes own blocks from the old design\"");
@@ -227,7 +227,7 @@ public final class Blueprints {
 	public static ToolResult preview(Agent agent, Minecraft mc, Args spec, int offset) {
 		if (!spec.has("id")) {
 			Saved draft = draft(mc, spec, null);
-			return BuildPreflight.inspect(agent, mc, parse(mc, draft)).preview(Kv.of().put("design", "blueprint").quoted("name", draft.name()).toString(), offset);
+			return BuildPreflight.inspect(agent.guard, mc, parse(mc, draft)).preview(Kv.of().put("design", "blueprint").quoted("name", draft.name()).toString(), offset);
 		}
 		try {
 			return withSaved(agent, mc, spec.str("id"), blueprint -> {
@@ -236,7 +236,7 @@ public final class Blueprints {
 				else if (spec.has("origin") || spec.has("name")) {
 					throw new Args.BadArgument("with id, preview a change by giving parts or add_parts");
 				}
-				return BuildPreflight.inspect(agent, mc, parse(mc, target), before(mc, target))
+				return BuildPreflight.inspect(agent.guard, mc, parse(mc, target), before(mc, target))
 					.preview(Kv.of().put("design", "blueprint").put("id", target.id()).quoted("name", target.name()).toString(), offset);
 			});
 		} catch (IOException | com.google.gson.JsonParseException e) {
@@ -255,7 +255,7 @@ public final class Blueprints {
 			ToolResult blocked = precheckBusy(agent, replace);
 			if (blocked != null) return blocked;
 			if (!args.has("id")) {
-				var house = Houses.generate(agent, mc, args);
+				var house = Houses.generate(agent.guard, mc, args);
 				Saved blueprint = new Saved(UUID.randomUUID().toString(), name(args, "house"), dimension(mc),
 					Fmt.pos(house.origin()), house.parts(), house.source(), null);
 				var design = parse(mc, blueprint);
@@ -280,15 +280,15 @@ public final class Blueprints {
 
 	public static ToolResult previewHouse(Agent agent, Minecraft mc, Args spec, int offset) {
 		if (!spec.has("id")) {
-			var house = Houses.generate(agent, mc, spec);
+			var house = Houses.generate(agent.guard, mc, spec);
 			Saved draft = new Saved(null, name(spec, "house"), dimension(mc), Fmt.pos(house.origin()), house.parts(), house.source(), null);
-			return note(BuildPreflight.inspect(agent, mc, parse(mc, draft))
+			return note(BuildPreflight.inspect(agent.guard, mc, parse(mc, draft))
 				.preview(Kv.of().put("design", "house").quoted("name", draft.name()).put("origin", draft.origin().replace(" ", "")).toString(), offset), house.note());
 		}
 		try {
 			return withSaved(agent, mc, spec.str("id"), old -> {
 				Saved next = regenerated(agent, mc, old, spec).saved();
-				return BuildPreflight.inspect(agent, mc, parse(mc, next), before(mc, next))
+				return BuildPreflight.inspect(agent.guard, mc, parse(mc, next), before(mc, next))
 					.preview(Kv.of().put("design", "house").put("id", next.id()).quoted("name", next.name())
 						.put("origin", next.origin().replace(" ", "")).toString(), offset);
 			});
@@ -304,7 +304,7 @@ public final class Blueprints {
 	private static Regenerated regenerated(Agent agent, Minecraft mc, Saved old, Args args) {
 		if (old.source() == null) throw new Args.BadArgument("blueprint " + old.id() + " was not made by build_house; modify it with build_blueprint action=update");
 		JsonObject merged = Houses.mergeSource(old.source(), args);
-		var house = Houses.generate(agent, mc, new Args(merged));
+		var house = Houses.generate(agent.guard, mc, new Args(merged));
 		String name = args.has("name") ? name(args, old.name()) : old.name();
 		return new Regenerated(new Saved(old.id(), name, old.dimension(), Fmt.pos(house.origin()), house.parts(),
 			house.source(), carriedPrevious(old)), house.note());
@@ -435,7 +435,7 @@ public final class Blueprints {
 	/** 寫入藍圖檔前的載具預檢：坐載具時直接以 BuildPreflight.inspect 判斷會不會建立需要走路的任務(與 start() 單一來源對齊)。 */
 	private static ToolResult precheckRiding(Agent agent, Minecraft mc, BuildPreflight.Design design, Map<BlockPos, List<BuildTarget>> before) {
 		if (mc.player == null || mc.player.getVehicle() == null) return null;
-		var check = BuildPreflight.inspect(agent, mc, design, before);
+		var check = BuildPreflight.inspect(agent.guard, mc, design, before);
 		if (check.nothingToDo() || (check.commands() && check.doors().isEmpty())) return null;
 		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", Fmt.entityId(mc.player.getVehicle())),
 			"cannot start a walking build while riding; nothing was saved", "dismount first");
@@ -446,7 +446,7 @@ public final class Blueprints {
 		if (agent.tasks.hasActiveTask() && !replace) {
 			return error(blueprint, ErrorCode.BUSY, "a background task is running; resume with the same id after it ends", null);
 		}
-		var check = BuildPreflight.inspect(agent, mc, design, before);
+		var check = BuildPreflight.inspect(agent.guard, mc, design, before);
 		String label = blueprint.name();
 		String summary = Kv.of().put("id", blueprint.id()).put("origin", blueprint.origin().replace(" ", ""))
 			.put("matching", check.existing() + "/" + design.cells().size())

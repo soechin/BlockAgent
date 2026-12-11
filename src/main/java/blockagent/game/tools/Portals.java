@@ -111,7 +111,7 @@ public final class Portals {
 		}
 		BlockPos min = pos(layout.corners().get(0)), max = pos(layout.corners().get(3));
 		var design = new BuildPreflight.Design(cells, AreaInspection.Region.between(min, max), null, Set.of());
-		var check = BuildPreflight.inspect(a, mc, design);
+		var check = BuildPreflight.inspect(a.guard, mc, design);
 		at.put("matching", check.existing() + "/" + cells.size());
 		if (!check.blockers().isEmpty()) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, at.raw(check.skipped(6)), "some portal cells are blocked or unsupported",
