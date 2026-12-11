@@ -100,10 +100,11 @@ flowchart TD
 | 手上拿什麼、換上快捷列時擠掉哪一格 | `game/act/Hands`(先用空格，再換一般物品、補給、工具，最後才動任務在 `TaskPolicy.hotbarKeep` 宣告要留的) | `Hands.java` |
 | 走到哪裡算到、怎麼叫導航走過去 | `core/nav/Goal`(目標型別與到達判定)；導航介面 `game/nav/Nav`(`agent.nav`)，用遊戲座標建目標 `game/nav/Goals`；Baritone 的實作與目標轉換只在 `game/nav/baritone` | `Goal.java`、`Nav.java` |
 | 走路時准不准挖、放、衝刺，摔多高 | `core/nav/PathRules`：任務在 `TaskPolicy.path` 宣告，`Agent` 加上只用走的反射後交給導航 | `PathRules.java` |
-| 執行中的任務對守門員、反射、導航與手上物品的要求 | `game/world/TaskPolicy`：任務覆寫 `Task.declare()` 宣告一次，各處只讀 `agent.tasks.policy()` | `TaskPolicy.java` |
+| 執行中的任務對守門員、反射、導航與手上物品的要求 | `game/world/TaskPolicy`：任務覆寫 `Task.declare()` 宣告一次，各處只讀 `agent.tasks.policy()`；任務標在世界上的格子(不准拆、正要清、不准墊腳)與尋路可順手開採的方塊是不可變的 `game/world/WorkSite`，`Agent` 合成 `PathPolicy` 時帶上當下那一份 | `TaskPolicy.java`、`WorkSite.java` |
 | 任務要知道的世界事件(自己挖放、伺服器改方塊、掉落物、系統訊息) | `game/world/WorldEvents`：任務在建構子訂閱，封包與 Mixin 經 `agent.tasks.events()` 通知 | `WorldEvents.java` |
 | 算路時要避開什麼、哪些格子不能拆或墊腳 | `game/nav/PathPolicy`：`Agent.pathPolicy` 把要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份；導航每次出發前與每 tick 結尾自己換上最新的 | `PathPolicy.java` |
 | 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
+| 創造模式的 `/fill` 由誰送、多快送、算不算成 | `game/act/FillCommands`(唯一送出 `/fill` 的地方，照伺服器會不會限速決定間隔，吃掉指令的回饋訊息)；一塊長方體改成功與否是 `game/act/Fill`(伺服器逐格回報才算) | `FillCommands.java`、`Fill.java` |
 | 挖、按右鍵、用物品算不算成 | `game/act` 的 `BreakBlock`(那一格換成別的方塊)、`UseBlock`(那一格變成要的樣子)、`UseEntity`(呼叫端給的條件成立)、`UseItem`(呼叫端給的條件成立)、`UseItemAt`(伺服器回報那一格是要的樣子)；期限都在 `Confirm` | `Action.java` |
 | 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
 
