@@ -1,5 +1,6 @@
 package blockagent.game.world;
 
+import blockagent.core.result.Outcome;
 import blockagent.core.StuckPolicy;
 import blockagent.core.nav.PathRules;
 import java.util.function.BiPredicate;
@@ -35,6 +36,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * @param ignoredThreat     自衛反射挑威脅時要略過的實體(第二個參數是最近打自己的那一隻)
  * @param eatsByItself      任務會依停手線自己停手進食：血少時進食反射不插進來
  * @param dodgesDragon      任務正在自己處理終界龍龍身的走位
+ * @param endsOnInterrupt   被反射打斷就以這個結果結束，不在反射之後接著做；null 是暫停後接著做
  */
 public record TaskPolicy(
 	Supplier<PathRules> path,
@@ -53,7 +55,8 @@ public record TaskPolicy(
 	Supplier<Predicate<ItemStack>> hotbarKeep,
 	BiPredicate<Entity, Entity> ignoredThreat,
 	boolean eatsByItself,
-	BooleanSupplier dodgesDragon) {
+	BooleanSupplier dodgesDragon,
+	Supplier<Outcome> endsOnInterrupt) {
 
 	/** 沒有任務時的宣告：什麼都不限制、什麼都不保護。 */
 	public static final TaskPolicy NONE = declare().build();
@@ -96,6 +99,7 @@ public record TaskPolicy(
 		private BiPredicate<Entity, Entity> ignoredThreat = (_, _) -> false;
 		private boolean eatsByItself;
 		private BooleanSupplier dodgesDragon = () -> false;
+		private Supplier<Outcome> endsOnInterrupt;
 
 		private Builder() {
 		}
@@ -194,9 +198,14 @@ public record TaskPolicy(
 			return this;
 		}
 
+		public Builder endsWhenInterrupted(Supplier<Outcome> failure) {
+			this.endsOnInterrupt = failure;
+			return this;
+		}
+
 		public TaskPolicy build() {
 			return new TaskPolicy(path, crossesDimensions, onFoot, stuck, keeps, clearing, pathBreaks, breaks, mayBreak, neverPlaces, mayPlace, noScaffold,
-				planned, hotbarKeep, ignoredThreat, eatsByItself, dodgesDragon);
+				planned, hotbarKeep, ignoredThreat, eatsByItself, dodgesDragon, endsOnInterrupt);
 		}
 	}
 }

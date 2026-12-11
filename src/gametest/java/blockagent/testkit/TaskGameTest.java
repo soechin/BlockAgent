@@ -2444,8 +2444,20 @@ public class TaskGameTest implements FabricClientGameTest {
 				return super.declare().onFoot();
 			}
 
+			/** 一直在「走」卻沒有進展的一步。 */
 			@Override
-			protected void tick(Minecraft mc) {
+			protected blockagent.game.step.Step flow(Minecraft mc) {
+				return new blockagent.game.step.Step() {
+					@Override
+					public blockagent.core.result.Outcome tick(Minecraft client) {
+						return blockagent.core.result.Outcome.PENDING;
+					}
+
+					@Override
+					public boolean moving() {
+						return true;
+					}
+				};
 			}
 		};
 		check(k.ctx.computeOnClient(_ -> k.agent().tasks.start(stalled, false, null).isOk()), "移動任務應開始");

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.world.TaskPolicy;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
 import blockagent.core.result.Outcome;
@@ -724,8 +725,8 @@ public final class ShootTask extends Task {
 
 	/** 被反射打斷就結束，不在反射之後自己接著射。 */
 	@Override
-	protected void onSuspend(Minecraft mc) {
-		super.onSuspend(mc);
-		fail(ErrorCode.INTERRUPTED, "interrupted by a reflex after " + shots + " shot(s)", "check get_surroundings, then shoot again if still needed");
+	protected TaskPolicy.Builder declare() {
+		return super.declare().endsWhenInterrupted(() -> Outcome.changed(ErrorCode.INTERRUPTED, "interrupted by a reflex after " + shots + " shot(s)")
+			.hint("check get_surroundings, then shoot again if still needed"));
 	}
 }

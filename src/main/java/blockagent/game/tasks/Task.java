@@ -1,6 +1,7 @@
 package blockagent.game.tasks;
 
 
+import java.util.function.Supplier;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
@@ -47,8 +48,7 @@ public abstract class Task implements StepHost {
 	protected boolean openedContainer;
 	/** 開始時所在的維度；跨維度後不是 {@link #crossesDimensions()} 的任務會被結束。 */
 	net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startDim;
-	private Goal lastGoal;
-	/** 用步驟寫成的任務的整個流程({@link #flow})；直接覆寫 {@link #tick} 的任務沒有。 */
+	/** 任務的整個流程({@link #flow})；第一次 tick 時建立。 */
 	private Step steps;
 	/** 步驟都做完了，下一個 tick 回報結果。 */
 	private boolean flowFinished;
@@ -112,13 +112,10 @@ public abstract class Task implements StepHost {
 	}
 
 	/**
-	 * 用步驟寫成的任務在這裡描述整個流程，只在第一次 tick 時建立一次。
+	 * 任務在這裡用步驟描述整個流程，只在第一次 tick 時建立一次。
 	 * 反射接手時所有步驟被放棄，恢復後從第一步重新走：做到哪裡記在任務的欄位上，步驟每次照當下的狀態決定要做什麼。
-	 * 這種任務不覆寫 {@link #tick}、{@link #onStop} 與 {@link #onResume}。
 	 */
-	protected Step flow(Minecraft mc) {
-		throw new IllegalStateException(name + " defines neither tick nor flow");
-	}
+	protected abstract Step flow(Minecraft mc);
 
 	/** {@link #flow} 的步驟全部做完時給 AI 的結果 KV。 */
 	protected String result(Minecraft mc) {
@@ -136,7 +133,8 @@ public abstract class Task implements StepHost {
 		openedContainer = false;
 	}
 
-	protected void tick(Minecraft mc) {
+	/** 每 tick 推進流程；步驟都做完的下一個 tick 回報結果。 */
+	final void tick(Minecraft mc) {
 		if (flowFinished) {
 			done(result(mc));
 			return;
@@ -152,25 +150,21 @@ public abstract class Task implements StepHost {
 		flowFinished = true;
 	}
 
-	/** 被取消或被反射打斷時：停下 Baritone、關掉容器等。 */
-	protected void onStop(Minecraft mc) {
+	/** 結束、被取消或被反射暫停時：放掉所有步驟(停下導航…)，再收拾畫面({@link #tidy})。 */
+	final void release(Minecraft mc) {
 		if (steps != null) steps.release(mc);
 		tidy(mc);
 	}
 
-	/** 反射暫時接手時(自衛、進食)；結束後 onResume 接著做。 */
-	protected void onSuspend(Minecraft mc) {
-		onStop(mc);
+	/** 反射暫時接手時(自衛、進食)：放掉步驟，結束後從第一步接著做；宣告了 {@code endsWhenInterrupted} 的任務就此結束。 */
+	final void suspendForReflex(Minecraft mc) {
+		release(mc);
+		Supplier<Outcome> ends = policy().endsOnInterrupt();
+		if (ends != null) fail(ends.get());
 	}
 
-	/** 恢復時：如果任務還在走路，重新設定剛才的目標(反射會清掉 Baritone 的目標)。 */
-	protected void onResume(Minecraft mc) {
-		if (steps == null && lastGoal != null && moves()) path(lastGoal);
-	}
-
-	/** 用 Baritone 走到某處，並記住目標(恢復時會用到)。 */
+	/** 叫導航走到某處。 */
 	public final void path(Goal goal) {
-		lastGoal = goal;
 		agent.nav.go(goal);
 	}
 
@@ -189,10 +183,7 @@ public abstract class Task implements StepHost {
 		return agent.nav.busy();
 	}
 
-	/**
-	 * 這一 tick 任務在控制移動(脫困反射只管會移動的任務)。用步驟寫的任務看現在那一步；
-	 * 還沒建立步驟、或不是用步驟寫的任務，看它是不是宣告全程用腳走。
-	 */
+	/** 這一 tick 任務在控制移動(脫困反射只管會移動的任務)：看現在那一步；還沒建立步驟時看它是不是宣告全程用腳走。 */
 	public final boolean moves() {
 		return steps != null ? steps.moving() : policy().onFoot();
 	}
@@ -217,10 +208,6 @@ public abstract class Task implements StepHost {
 	/** 世界事件；任務在建構時訂閱自己要聽的。 */
 	public final WorldEvents events() {
 		return events;
-	}
-
-	/** 被反射暫停後恢復時，將任務內部以 {@code agent.tick()} 記住的倒數時間戳一併平移(P3-M13)。 */
-	protected void onShiftTimers(long pausedTicks) {
 	}
 
 	/** 超過預設 {@link #timeoutTicks} 前的最後收尾機會(例如拆除殘留鷹架)；回傳 true 代表任務已自行延長並進入收尾階段。 */
@@ -359,12 +346,10 @@ public abstract class Task implements StepHost {
 					long away = agent.tick() - suspendedAt;
 					startTick += away;
 					lastProgressTick += away;
-					onShiftTimers(away);
-					onResume(mc);
 				}
 				if (running()) Task.this.tick(mc);
 				if (running()) return Outcome.PENDING;
-				onStop(mc);
+				Task.this.release(mc);
 				if (status == Status.DONE) return Outcome.OK;
 				return Outcome.unmet(failCode == null ? ErrorCode.INTERRUPTED : failCode, failReason == null ? "stopped" : failReason).hint(failHint);
 			}
@@ -375,7 +360,7 @@ public abstract class Task implements StepHost {
 				paused = true;
 				suspended = true;
 				suspendedAt = agent.tick();
-				onSuspend(mc);
+				suspendForReflex(mc);
 			}
 
 			@Override

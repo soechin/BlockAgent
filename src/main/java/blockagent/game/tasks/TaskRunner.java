@@ -209,7 +209,7 @@ public final class TaskRunner {
 		progressSnapshot = "";
 		snapshotProgressCount = -1;
 		try {
-			t.onStop(mc);
+			t.release(mc);
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
 		} finally {
@@ -326,7 +326,7 @@ public final class TaskRunner {
 		t.suspendedAt = agent.tick();
 		Minecraft mc = Minecraft.getInstance();
 		try {
-			t.onSuspend(mc);
+			t.suspendForReflex(mc);
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
@@ -336,7 +336,7 @@ public final class TaskRunner {
 		return true;
 	}
 
-	/** 反射結束：暫停的時間不算進逾時和「多久沒進展」(H7)，再讓任務接著做(重新開容器、拿東西…)。 */
+	/** 反射結束：暫停的時間不算進逾時和「多久沒進展」；任務下一個 tick 從第一步照當下狀態接著做。 */
 	public void resume() {
 		Task t = current;
 		if (t == null || !t.suspended) return;
@@ -344,16 +344,7 @@ public final class TaskRunner {
 		long paused = Math.max(0, agent.tick() - t.suspendedAt);
 		t.startTick += paused;
 		t.lastProgressTick += paused;
-		t.onShiftTimers(paused);
-		Minecraft mc = Minecraft.getInstance();
-		if (t.running()) {
-			try {
-				t.onResume(mc);
-			} catch (RuntimeException e) {
-				t.fail(ErrorCode.INTERNAL, "error while resuming after a reflex: " + e);
-			}
-		}
-		if (!t.running()) finish(mc, true);
+		if (!t.running()) finish(Minecraft.getInstance(), true);
 	}
 
 	/** 目前任務(被反射暫停時也算)的政策宣告；沒有任務時什麼都不限制。 */
