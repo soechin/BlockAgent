@@ -444,11 +444,11 @@ public final class BuildTask extends Task {
 		return true;
 	}
 
-	/** 沒拆完的鷹架記下來，下一個建造任務接手。 */
+	/** 任務結束時沒拆完的鷹架記下來，下一個建造任務接手；只是被反射暫停時不記，回來自己接著拆。 */
 	@Override
 	protected void tidy(Minecraft mc) {
 		super.tidy(mc);
-		if (!scaffold.isEmpty() && mc.level != null) {
+		if (!running() && !scaffold.isEmpty() && mc.level != null) {
 			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}

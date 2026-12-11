@@ -257,11 +257,11 @@ public final class MineTask extends Task {
 		return Creative.noDropsNote(mc);
 	}
 
-	/** 還沒拆完的鷹架記給下一個建造任務一併拆掉。 */
+	/** 任務結束時還沒拆完的鷹架記給下一個建造任務一併拆掉；只是被反射暫停時不記，回來自己接著拆。 */
 	@Override
 	protected void tidy(Minecraft mc) {
 		super.tidy(mc);
-		if (!scaffold.isEmpty() && mc.level != null) {
+		if (!running() && !scaffold.isEmpty() && mc.level != null) {
 			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}
