@@ -80,12 +80,14 @@ flowchart TD
 | 周圍有哪些實體 | `game/scan/Sense`(每 tick 的決策共用一份 `WorldSnapshot`；守門員與 Mixin 用 `Sense.live`) | `Sense.java` |
 | 某隻實體對自己算不算威脅、哪一類、看不看得到 | `WorldSnapshot.threats`、`WorldSnapshot.sighting`(規則在 `Threats`，結果記在 `Sighting`，同一 tick 只算一次) | `Sighting.java` |
 | 跨 tick 的觀測與尋路要繞開的範圍 | `game/scan` 的 `SwingWatch`、`BlazeWatch`、`BurnEdges`、`DangerZones`，由 `Agent.observeWorld` 在決策之前更新 | 各自的類別 |
-| 戰鬥每 tick 先做哪個動作 | `core/combat/Tactics`(動作的優先序，一種一列)；主動狩獵與自衛在 `Combat.Now`、撤退在 `RetreatReflex.Guarding`、龍戰在 `DragonFight.Now` 回答各動作可不可以、怎麼做 | `Tactics.java` |
-| 現在該對付誰、何時換目標 | `core/combat/Targeting`(威脅的優先度與排序、換目標的四種理由) | `Targeting.java` |
+| 戰鬥每 tick 先做哪個動作 | `core/combat/Tactics`(動作的優先序，一種一列；主動狩獵與自衛每個動作的條件是 `Tactics.allows`，`Combat.Now` 提供事實)；撤退在 `RetreatReflex.Guarding`、龍戰在 `DragonFight.Now` 回答各動作可不可以、怎麼做 | `Tactics.java` |
+| 近戰這一下先擋、等、起跳還是砍 | `core/combat/Strike`(讀來襲時間表與武器冷卻) | `Strike.java` |
+| 現在該對付誰、何時換目標 | `core/combat/Targeting`(威脅的優先度與排序；`choose` 對同一份評分資料一次決定換不換、換誰、為什麼) | `Targeting.java` |
 | 勝算、站位與走位評分 | `core/combat/CombatPolicy`、`core/combat/DragonPolicy` | 各自的純邏輯 |
-| 舉盾守備 | `game/combat/ShieldGuard` | `ShieldGuard.java` |
-| 接下來何時會從誰那裡挨打、一個動作來不來得及 | `core/combat/Incoming`(來襲時間表與准入規則 `clearFor`)、`core/combat/Busy`(各動作讓盾放下幾 tick 與安全餘裕，唯一出處)；每 tick 由 `CombatSensing.incoming` 建一次，遠程攻擊由 `ShieldGuard` 登記 | `Incoming.java`、`Busy.java` |
-| 受威脅時該退、該打還是該吃 | `core/combat/Posture`(退、打、恢復、沒事；情境表在 `PostureTest`)；`game/reflex/ThreatResponse` 每 tick 問一次，決定撤退、自衛、進食哪一個反射接手 | `Posture.java`、`ThreatResponse.java` |
+| 舉盾守備 | `game/combat/ShieldGuard`(登記遠程攻擊、舉放盾)；盾朝哪邊是 `core/combat/ShieldFacing`(讀時間表上的來向) | `ShieldGuard.java`、`ShieldFacing.java` |
+| 閃箭、舉盾、躲爆怎麼做 | `Dodge.step`、`ShieldGuard.hold`、`Combat.avoidBlast`(戰鬥與撤退共用) | `Dodge.java`、`ShieldGuard.java`、`Combat.java` |
+| 接下來何時會從誰那裡挨打、一個動作來不來得及 | `core/combat/Incoming`(來襲時間表與准入規則 `clearFor`)、`core/combat/Busy`(各動作讓盾放下幾 tick 與安全餘裕，唯一出處)；每 tick 由 `CombatSensing.incoming` 建一次，遠程攻擊由 `ShieldGuard` 登記；每一筆帶來向、盾擋不擋得住、閃不閃得開(久貼不揮手的怪由 `SwingWatch.silent` 標成擋不住)；龍的衝撞與龍火球由 `DragonFight` 寫成同一種表 | `Incoming.java`、`Busy.java` |
+| 受威脅時該退、該打還是該吃 | `core/combat/Posture`(退、打、恢復、沒事；情境表在 `PostureTest`)：`of` 決定撤退、自衛、進食哪一個反射接手(`game/reflex/ThreatResponse` 每 tick 問一次)；`fighting` 決定打起來之後留下來打、脫身還是已經甩掉(自衛與主動狩獵是 `Posture.Terms` 兩組參數)；`retreating` 決定撤退中繼續跑、停下來回血、交回任務還是改成打 | `Posture.java`、`ThreatResponse.java` |
 | 反射各自做什麼、誰先誰後 | 每種反射一個 `game/reflex/Reflex` 實作(觸發、開始、每 tick 的動作、結束；撤退、自衛、進食的觸發在 `ThreatResponse`)，每 tick 固定執行的監看是 `Watch`；優先序、時限、任務的暫停與恢復、事件在 `game/reflex/Reflexes`；判斷的純邏輯在 `core/reflex` | `Reflex.java`、`Reflexes.java` |
 | 彈道與瞄準 | `core/combat/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
 | 挑工具 | `game/Inv` | 指定條件時共享同一套背包/快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
@@ -94,7 +96,7 @@ flowchart TD
 | 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
 | 動作送出後憑什麼算完成、最多等多久 | `game/act/Confirm`(一種確認一列)；檢查、送出、等確認、結果四段在 `game/act/Action` | `Confirm.java` |
 | 這一 tick 按哪些移動鍵 | `game/act/Body`(各處每 tick 提出，tick 結尾一次按下，沒人要的放開) | `Body.java` |
-| 使用鍵由誰按著、做到一半能不能被打斷 | `game/act/Hands`(開始用之後每 tick 續用，沒人續用就在 tick 結尾收掉；換人接手時立刻收)；不可打斷的動作向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時，態勢會等它做完才撤退；吃一口食物是 `game/act/Bite` | `Hands.java`、`Occupancy.java`、`Bite.java` |
+| 使用鍵由誰按著、做到一半能不能被打斷 | `game/act/Hands`(開始用之後每 tick 續用，沒人續用就在 tick 結尾收掉；換人接手時立刻收)；不可打斷的動作(一口食物、舉盾預熱、舉盾擋爆、容器點到一半)向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時，態勢會等它做完才撤退或開吃，脫困也等；吃一口食物是 `game/act/Bite` | `Hands.java`、`Occupancy.java`、`Bite.java` |
 | 手上拿什麼、換上快捷列時擠掉哪一格 | `game/act/Hands`(先用空格，再換一般物品、補給、工具，最後才動任務在 `TaskPolicy.hotbarKeep` 宣告要留的) | `Hands.java` |
 | 走到哪裡算到、怎麼叫導航走過去 | `core/nav/Goal`(目標型別與到達判定)；導航介面 `game/nav/Nav`(`agent.nav`)，用遊戲座標建目標 `game/nav/Goals`；Baritone 的實作與目標轉換只在 `game/nav/baritone` | `Goal.java`、`Nav.java` |
 | 走路時准不准挖、放、衝刺，摔多高 | `core/nav/PathRules`：任務在 `TaskPolicy.path` 宣告，`Agent` 加上只用走的反射後交給導航 | `PathRules.java` |
