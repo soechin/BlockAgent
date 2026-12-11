@@ -24,6 +24,7 @@ import blockagent.game.act.FillCommands;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.scan.Observation;
 import blockagent.game.tools.Tools;
+import blockagent.game.world.LedgerFile;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.world.WaterFloat;
@@ -55,15 +56,11 @@ import blockagent.mcp.McpServer;
 import blockagent.mcp.RuntimeFile;
 import blockagent.mcp.ToolRegistry;
 import blockagent.game.scan.Sense;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 
@@ -95,6 +92,7 @@ public final class Agent {
 	public final PrivateMessageFilter privateFilter;
 	public final BlockClassifier classifier;
 	public final OwnershipLedger ledger = new OwnershipLedger();
+	private final LedgerFile ledgerFile = new LedgerFile(ledger);
 	public final Memory memory = new Memory();
 	public final Plan plan = new Plan();
 	final Planning planning;
@@ -297,7 +295,7 @@ public final class Agent {
 	public void shutdown() {
 		if (mcp != null) mcp.close();
 		if (runtimeHome != null) RuntimeFile.delete(runtimeHome, runtimeToken);
-		saveLedger();
+		ledgerFile.save();
 		log.close();
 		BaritoneNav.shutdownExecutor();
 	}
@@ -349,7 +347,7 @@ public final class Agent {
 		guard.clearCache();
 		Path dir = dataDir.resolve("worlds").resolve(worldKey);
 		memory.load(dir.resolve("memory.json"));
-		loadLedger(dir.resolve("ownership.json"));
+		ledgerFile.open(dir.resolve("ownership.json"));
 		planning.load(dir.resolve("plan.json"));
 		planning.clearProblems();
 		log.open(dataDir.resolve("logs").resolve(worldKey));
@@ -423,8 +421,7 @@ public final class Agent {
 		pendingDisconnect = false;
 		Session.EndReason reason = disconnectReason != null ? Session.EndReason.DISCONNECTED : Session.EndReason.LEFT_WORLD;
 		session.end(reason);
-		saveLedger();
-		ledgerFile = null;
+		ledgerFile.close();
 		ledger.clearTransient();
 		tracker.reset();
 		carry.smelting.clear();
@@ -434,31 +431,6 @@ public final class Agent {
 		log.log(ActionLog.Source.system, "disconnect", reason.name() + (disconnectReason != null ? " " + disconnectReason : ""));
 		log.close();
 		worldKey = null;
-	}
-
-	private Path ledgerFile;
-
-	private void loadLedger(Path file) {
-		ledgerFile = file;
-		try {
-			if (Files.exists(file)) {
-				ledger.loadJson(JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject());
-			} else {
-				ledger.loadJson(null);
-			}
-		} catch (IOException | RuntimeException e) {
-			BlockAgentMod.LOG.warn("讀取所有權帳本失敗：{}", e.toString());
-			ledger.loadJson(null);
-		}
-	}
-
-	void saveLedger() {
-		if (ledgerFile == null) return;
-		try {
-			blockagent.core.AtomicFiles.writeString(ledgerFile, new GsonBuilder().create().toJson(ledger.toJson()));
-		} catch (IOException e) {
-			BlockAgentMod.LOG.warn("寫入所有權帳本失敗：{}", e.toString());
-		}
 	}
 
 	// ---- 規劃 ----
@@ -550,7 +522,7 @@ public final class Agent {
 		tracker.tick(mc);
 		archery.tick(mc.level, tick);
 		// 暫停、待命時使用者自己放的方塊也要定期存檔
-		if (tick % 200 == 0 && ledger.takeDirty()) saveLedger();
+		if (tick % 200 == 0) ledgerFile.saveIfDirty();
 		// ENDED 時的停止只在狀態改變那一刻做一次(onSessionChange)。之後角色交還給使用者，
 		// 不能每個 tick 都 stopEverything：裡面會放開所有按鍵，使用者按住的移動鍵也會一直被放開。
 		// 死掉時只負責重生，反射和任務都不跑。這兩種情況只放開自己按著的鍵。
