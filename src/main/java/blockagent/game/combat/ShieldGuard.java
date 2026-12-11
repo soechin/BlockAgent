@@ -44,8 +44,21 @@ import java.util.List;
  * 只做判斷和舉盾；停下移動交給呼叫端。
  */
 public final class ShieldGuard {
+	/** 拉弓的射手在這麼多格內才要擋(威脅觸發半徑；原版骷髏的射程 15 格)。 */
 	private static final double DRAW_RANGE = 16;
-	private static final double PROJECTILE_RANGE = 24;
+	/** 飛行中的投射物在這麼多格內才追蹤：滿弓的箭 3 格/tick，24 格是 8 tick，夠舉盾預熱。 */
+	static final double PROJECTILE_RANGE = 24;
+	/** 算投射物會不會中時，把自己的包圍盒外擴半格：擦身而過的也擋(位置同步有誤差)。 */
+	private static final double NEAR_MISS = 0.5;
+	/** 投射物預計打到之後盾再多舉這麼久(預測的到達時間有誤差)。 */
+	private static final int HOLD_AFTER_IMPACT = 3;
+	/** 烈焰使者熄火的瞬間，最後一發小火球可能還在空中或還沒同步：多舉這麼久。 */
+	private static final int BLAZE_HOLD_SLACK = 4;
+	/** 慢於這個速度(平方，格/tick)的不算飛行中：火球初速只有 0.1 格/tick，門檻取 0.05；箭取 0.3(插在地上的箭會微微晃動)。 */
+	private static final double FIREBALL_MIN_SPEED_SQR = 0.05 * 0.05, ARROW_MIN_SPEED_SQR = 0.3 * 0.3;
+	/** 界伏蚌子彈會轉彎追人，直線預測不準：進到這個距離內就當成馬上到。 */
+	private static final double BULLET_RANGE = 4;
+	/** 弓拉了這麼久才當成快放了：原版 {@code RangedBowAttackGoal.tick} 拉滿 20 tick 才放，拉到一半開始擋還有 10 tick，夠舉盾預熱。 */
 	private static final int DRAW_TICKS = 10;
 	/** 預測箭矢命中的最大 tick。 */
 	private static final int PREDICT_TICKS = 14;
@@ -99,7 +112,7 @@ public final class ShieldGuard {
 			boolean bow = RangedItems.isBow(le.getUseItem());
 			if (!bow) onlyArrows = false;
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
-			int drawEta = Math.max(0, 20 - le.getTicksUsingItem());
+			int drawEta = Math.max(0, Bow.FULL_DRAW - le.getTicksUsingItem());
 			note(e, new Incoming.Hit(e.getId(), bow ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, drawEta, false).dodgeable(bow),
 				e.position().subtract(p.position()));
 			arrowEta = Math.min(arrowEta, drawEta);
@@ -109,12 +122,12 @@ public final class ShieldGuard {
 				source = Combat.id(e) + "_drawing";
 			}
 		}
-		AABB me = p.getBoundingBox().inflate(0.5);
+		AABB me = p.getBoundingBox().inflate(NEAR_MISS);
 		for (Entity e : Sense.now(mc).around(PROJECTILE_RANGE, ShieldGuard::blockable)) {
 			if (((Projectile) e).getOwner() == p) continue;
 			int eta = eta(e, me);
 			if (eta < 0) continue;
-			holdUntil = Math.max(holdUntil, now + eta + 3);
+			holdUntil = Math.max(holdUntil, now + eta + HOLD_AFTER_IMPACT);
 			if (!(e instanceof AbstractArrow)) onlyArrows = false;
 			Entity owner = ((Projectile) e).getOwner();
 			Incoming.Kind kind = e instanceof AbstractHurtingProjectile ? Incoming.Kind.FIREBALL
@@ -143,8 +156,7 @@ public final class ShieldGuard {
 			int soonest = Integer.MAX_VALUE;
 			for (Blaze b : Sense.now(mc).around(Blaze.class, BlazeWatch.RANGE, Blaze::isAlive)) {
 				if (b.distanceToSqr(p) < BLAZE_FIREBALL_MIN_DIST_SQR || !agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
-				// 熄火瞬間最後一發小火球可能仍在空中或同步延遲，多留 4 tick 緩衝
-				holdUntil = Math.max(holdUntil, now + 4);
+				holdUntil = Math.max(holdUntil, now + BLAZE_HOLD_SLACK);
 				onlyArrows = false;
 				int next = agent.blazeWatch.nextShotIn(b, now);
 				Vec3 toBlaze = b.position().subtract(p.position());
@@ -227,7 +239,7 @@ public final class ShieldGuard {
 	/** 撤退回血時也要判斷來箭，即使當下沒有盾。 */
 	public static boolean incomingProjectile(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		AABB target = player.getBoundingBox().inflate(0.5);
+		AABB target = player.getBoundingBox().inflate(NEAR_MISS);
 		for (Entity projectile : Sense.now(mc).around(PROJECTILE_RANGE, ShieldGuard::blockable)) {
 			if (((Projectile) projectile).getOwner() != player && eta(projectile, target) >= 0) return true;
 		}
@@ -244,8 +256,8 @@ public final class ShieldGuard {
 	private static boolean blockable(Entity e) {
 		if (!e.isAlive()) return false;
 		if (e instanceof ShulkerBullet) return true;
-		if (e instanceof AbstractHurtingProjectile) return e.getDeltaMovement().lengthSqr() > 0.0025;
-		return e instanceof AbstractArrow && e.getDeltaMovement().lengthSqr() > 0.09;
+		if (e instanceof AbstractHurtingProjectile) return e.getDeltaMovement().lengthSqr() > FIREBALL_MIN_SPEED_SQR;
+		return e instanceof AbstractArrow && e.getDeltaMovement().lengthSqr() > ARROW_MIN_SPEED_SQR;
 	}
 
 	/**
@@ -267,8 +279,7 @@ public final class ShieldGuard {
 
 	/** 預測幾 tick 後會碰到自己；不會碰到回傳 -1。箭有重力和阻力，火球依加速度與阻力直線加速。 */
 	private static int eta(Entity e, AABB me) {
-		// 界伏蚌子彈會轉彎追人，直線預測不準：4 格內就當成馬上到
-		if (e instanceof ShulkerBullet) return me.getCenter().distanceTo(e.position()) < 4 ? 1 : -1;
+		if (e instanceof ShulkerBullet) return me.getCenter().distanceTo(e.position()) < BULLET_RANGE ? 1 : -1;
 		Vec3 pos = e.position();
 		Vec3 v = e.getDeltaMovement();
 		boolean gravity = e instanceof AbstractArrow;

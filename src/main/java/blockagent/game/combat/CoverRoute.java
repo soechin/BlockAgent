@@ -26,10 +26,14 @@ import java.util.function.ToIntFunction;
 
 /** 估計鄰近掩體的步行成本與沿路曝露，實際移動交由導航。 */
 public final class CoverRoute {
+	/** 只找水平 8 格、上下 2 格內的掩體：衝刺 0.28 格/tick 約 1.5 秒走得到，再遠就不值得跑。 */
 	private static final int SEARCH_RADIUS = 8;
 	private static final int SEARCH_HEIGHT = 2;
+	/** 最多展開這麼多格就停(要在一個 tick 內算完)。 */
 	private static final int SEARCH_LIMIT = 256;
+	/** 沿路被射手看到的一格多算 2 步：寧可多繞兩格也不走在視線裡。 */
 	private static final int EXPOSURE_COST = 2;
+	/** 找不到掩體之後這麼久(半秒)內不重找，免得每 tick 重算。 */
 	private static final int RETRY_TICKS = 10;
 
 	private final Nav nav;

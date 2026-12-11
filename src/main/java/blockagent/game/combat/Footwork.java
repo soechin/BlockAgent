@@ -96,7 +96,33 @@ final class Footwork {
 	private static final double FIREBALL_EXTRA_MARGIN = 0.3;
 	private static final double SPREAD = 0.0172275;
 	static final double SPRINT = 0.28;
-	private static final double WALK = 0.216;
+	static final double WALK = 0.216;
+	/** 高低差超過這麼多格的怪走不到自己(一次只能跳上一格，要繞路)：站位與時間表不算牠。 */
+	static final double SAME_LEVEL = 3;
+	/** 玩家速度屬性的基準值與衝刺時的值(原版預設 0.1，衝刺加三成)：用來換算藥水與裝備造成的倍率。 */
+	private static final double BASE_SPEED_ATTR = 0.1, SPRINT_SPEED_ATTR = 0.13;
+	/** 在水裡移動的速度(格/tick)，以及估速度的下限(免得除以零)。 */
+	private static final double SWIM = 0.1, MIN_SPEED = 0.05;
+	/** 飛行怪追人的速度下限(格/tick，實測調校值)：衝鋒中的惱鬼、其他會飛的。 */
+	private static final double VEX_CHARGE_SPEED = 0.35, FLYER_SPEED = 0.18;
+	/** 怪的前進輸入就是速度屬性本身，所以地面速度與屬性的平方成正比：屬性 0.1、輸入 1 的玩家走 0.216 格/tick，換算成屬性² ÷ 0.454。 */
+	private static final double MOB_SPEED_DIVISOR = 0.454;
+	/** 估怪的速度時多算兩成(牠可能正在加速，或速度加成還沒同步)。 */
+	private static final double PURSUIT_SLACK = 1.2;
+	/** 這個距離內的近戰怪才算進「被幾個方向包夾」。 */
+	private static final double FLANK_RANGE = 10;
+	/** 補位時要比自己的攻擊距離再近一點才算打得到(伺服器看到的位置可能差一點)。 */
+	private static final double REACH_INSET = 0.2;
+	/** 兩個方向的夾角餘弦超過這個值算同一個方向。 */
+	private static final double SAME_DIR_COS = 0.99;
+	/** 已經朝那個方向有這個速度(格/tick)就算在動，不用再算起步的延遲。 */
+	private static final double MOVING = 0.1;
+	/** 骷髏射箭的散布：14 − 難度 × 4(javap 26.3 {@code RangedAttackMob.rangedAttackUncertainty})。 */
+	private static final int SKELETON_SPREAD = 14, SKELETON_SPREAD_PER_DIFFICULTY = 4;
+	/** 苦力怕在這個距離內開始膨脹({@code SwellGoal})。 */
+	private static final double CREEPER_SWELL_RANGE = 3.0;
+	/** 怪的近戰攻擊距離：包圍盒外擴 sqrt(2.04) − 0.6 格(javap 26.3 {@code Mob.DEFAULT_ATTACK_REACH})。 */
+	private static final double MOB_ATTACK_REACH = 0.828;
 	/** 拉弓、弩上弦時移動輸入乘 0.2(原版 UseEffects 預設，弓弩沒另外設)：走路約 0.043 格/tick。 */
 	static final double DRAW_WALK = WALK * 0.2;
 	/** 沒在往這個方向動時要先加速的 tick。 */
@@ -136,21 +162,21 @@ final class Footwork {
 	}
 
 	static double travelSpeed(LocalPlayer p) {
-		double multiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? 0.13 : 0.1);
-		return Math.max(0.05, multiplier * (p.isInWater() ? 0.1 : p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK));
+		double multiplier = p.getAttributeValue(Attributes.MOVEMENT_SPEED) / (p.isSprinting() ? SPRINT_SPEED_ATTR : BASE_SPEED_ATTR);
+		return Math.max(MIN_SPEED, multiplier * (p.isInWater() ? SWIM : p.getFoodData().hasEnoughFood() ? SPRINT : WALK));
 	}
 
 	static double flyingPursuitSpeed(LivingEntity e) {
 		double seen = e.position().distanceTo(new Vec3(e.xo, e.yo, e.zo));
-		return Math.max(seen, e instanceof Vex vex && vex.isCharging() ? 0.35 : 0.18);
+		return Math.max(seen, e instanceof Vex vex && vex.isCharging() ? VEX_CHARGE_SPEED : FLYER_SPEED);
 	}
 
-	/** 由屬性估計這隻怪在地面追人的速度(格/tick)，和實際移動取大的，再多算 20%。 */
+	/** 由屬性估計這隻怪在地面追人的速度(格/tick，{@link #MOB_SPEED_DIVISOR})，和實際移動取大的，再多算一點({@link #PURSUIT_SLACK})。 */
 	static double speedOf(LivingEntity e) {
 		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
-		double est = attr * attr / 0.454;
+		double est = attr * attr / MOB_SPEED_DIVISOR;
 		double seen = Math.hypot(e.getX() - e.xo, e.getZ() - e.zo);
-		return Math.max(0.05, Math.max(est, seen) * 1.2);
+		return Math.max(MIN_SPEED, Math.max(est, seen) * PURSUIT_SLACK);
 	}
 
 	/**
@@ -267,7 +293,7 @@ final class Footwork {
 			LivingEntity e = f.e();
 			Vec3 to = new Vec3(e.getX() - q.x, 0, e.getZ() - q.z);
 			if (f.melee()) {
-				if (Math.abs(e.getY() - p.getY()) > 3) continue;
+				if (Math.abs(e.getY() - p.getY()) > SAME_LEVEL) continue;
 				int t = arriveTicks(f, q, p);
 				if (t < arrive) {
 					second = arrive;
@@ -282,7 +308,7 @@ final class Footwork {
 					nearestD = d;
 					nearestMelee = f;
 				}
-				if (d <= 10 && to.lengthSqr() > 1e-4) dirs.add(to.normalize());
+				if (d <= FLANK_RANGE && to.lengthSqr() > 1e-4) dirs.add(to.normalize());
 			} else if (e.distanceTo(p) <= Threats.attackRange(e) && sees(mc, e, q, p)) {
 				exposed += Threats.angry(e) ? W_EXPOSED_ANGRY : W_EXPOSED;
 				if (to.lengthSqr() > 1e-4) dirs.add(to.normalize());
@@ -299,12 +325,12 @@ final class Footwork {
 			if (HazardScan.knockbackEndangers(mc.level, p, q, nearestMelee.e().position(), kbDist)) hazard += W_HAZARD;
 		}
 		if (closeIn && target != null && cooldown <= CLOSE_IN_TICKS) {
-			double reach = target.getBbWidth() / 2 + p.entityInteractionRange() - 0.2;
+			double reach = target.getBbWidth() / 2 + p.entityInteractionRange() - REACH_INSET;
 			double d = Math.hypot(target.getX() - q.x, target.getZ() - q.z);
 			if (d > reach) close = (d - reach) * W_CLOSE_IN;
 		}
 		double shot = shotRisk(mc, p, shots, dir, run);
-		double move = dir == null ? 0 : W_MOVE - (lastDir != null && dir.dot(lastDir) > 0.99 ? KEEP_DIR : 0);
+		double move = dir == null ? 0 : W_MOVE - (lastDir != null && dir.dot(lastDir) > SAME_DIR_COS ? KEEP_DIR : 0);
 		double score = melee + spread + exposed + hazard + close + shot + move;
 		return new Eval(dir, score, melee, spread, exposed, hazard, close, shot, arrive, front);
 	}
@@ -319,9 +345,9 @@ final class Footwork {
 	private static double shotRisk(Minecraft mc, LocalPlayer p, List<Shot> shots, Vec3 dir, double speed) {
 		if (shots.isEmpty()) return 0;
 		Vec3 here = p.position();
-		double run = speed >= 0 ? speed : p.getFoodData().getFoodLevel() > 6 ? SPRINT : WALK;
+		double run = speed >= 0 ? speed : p.getFoodData().hasEnoughFood() ? SPRINT : WALK;
 		Vec3 v = p.getDeltaMovement();
-		int lag = dodgeLag(dir != null && v.x * dir.x + v.z * dir.z > 0.1, p.isUsingItem());
+		int lag = dodgeLag(dir != null && v.x * dir.x + v.z * dir.z > MOVING, p.isUsingItem());
 		double risk = 0;
 		for (Shot s : shots) {
 			Vec3 at = at(here, dir, s.hitIn(), run, lag);
@@ -357,7 +383,7 @@ final class Footwork {
 	 */
 	static List<Shot> shots(Minecraft mc, LocalPlayer p) {
 		List<Shot> out = new ArrayList<>();
-		double spread = SPREAD * Math.max(0, 14 - 4 * mc.level.getDifficulty().getId());
+		double spread = SPREAD * Math.max(0, SKELETON_SPREAD - SKELETON_SPREAD_PER_DIFFICULTY * mc.level.getDifficulty().getId());
 		for (Entity e : Sense.now(mc).around(DRAW_RANGE, Footwork::drawingBow)) {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
@@ -401,9 +427,9 @@ final class Footwork {
 			gap = e.getBoundingBox().getCenter().distanceTo(center) - 1;
 		} else if (e instanceof Creeper) {
 			// 苦力怕離 3 格內開始膨脹(SwellGoal)：用直線距離
-			gap = Math.hypot(e.getX() - q.x, e.getZ() - q.z) - 3.0;
+			gap = Math.hypot(e.getX() - q.x, e.getZ() - q.z) - CREEPER_SWELL_RANGE;
 		} else {
-			double reach = e.getBbWidth() / 2 + 0.828 + p.getBbWidth() / 2;
+			double reach = e.getBbWidth() / 2 + MOB_ATTACK_REACH + p.getBbWidth() / 2;
 			gap = Math.max(Math.abs(e.getX() - q.x), Math.abs(e.getZ() - q.z)) - reach;
 		}
 		int walk = gap <= 0 ? 0 : (int) Math.ceil(gap / f.speed());

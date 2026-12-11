@@ -68,11 +68,16 @@ public final class CombatPolicy {
 		return early * early;
 	}
 
+	/** 夾擊的代價(站位實測調校值)：超出安全扇面每 10 度 6 分；兩隻怪到達的間隔短於一刀時，每重疊一 tick 2 分。 */
+	private static final double FLANK_DEGREES_PER_STEP = 10, FLANK_STEP_COST = 6, FLANK_OVERLAP_COST = 2;
+
+	/** 第二隻怪還要這麼久以上才到，就等下一輪站位再算。 */
+	private static final int FLANK_LOOKAHEAD = 40;
+
 	/** 角度超出安全扇面或兩隻怪到達太接近時，兩側夾擊更危險。 */
 	public static double flankingCost(double arc, double safeArc, int first, int second, int attackTicks) {
-		// Footwork 實玩：40 tick 外的第二隻等下一輪重估；每 10 度 6 分、每重疊一 tick 2 分。
-		double cost = Math.max(0, arc - safeArc) / 10 * 6;
-		if (second < 40 && second - first < attackTicks) cost += (attackTicks - (second - first)) * 2;
+		double cost = Math.max(0, arc - safeArc) / FLANK_DEGREES_PER_STEP * FLANK_STEP_COST;
+		if (second < FLANK_LOOKAHEAD && second - first < attackTicks) cost += (attackTicks - (second - first)) * FLANK_OVERLAP_COST;
 		return cost;
 	}
 
@@ -175,8 +180,8 @@ public final class CombatPolicy {
 	/** 同上，另計目標盔甲與韌性對我方單擊傷害的減免。 */
 	public static double expectedLoss(Fighter me, double targetHp, double distance, List<MeleeThreat> meleeThreats,
 		double rangedExposed, boolean rangedTarget, int targetArmor, double targetToughness) {
-		double rawHit = Math.max(0.5, me.weaponDamage() * (me.critWorthIt() ? CRIT_MULTIPLIER : 1));
-		double perHit = Math.max(0.5, damageAfterArmor(rawHit, Math.max(0, targetArmor), Math.max(0, targetToughness)));
+		double rawHit = Math.max(MIN_HIT, me.weaponDamage() * (me.critWorthIt() ? CRIT_MULTIPLIER : 1));
+		double perHit = Math.max(MIN_HIT, damageAfterArmor(rawHit, Math.max(0, targetArmor), Math.max(0, targetToughness)));
 		double interval = rangedTarget ? Math.max(me.attackInterval(), RANGED_REENGAGE_SECS) : me.attackInterval();
 		double secs = Math.ceil(Math.max(1, targetHp) / perHit) * interval;
 		if (rangedTarget) secs += Math.max(0, distance - MELEE_REACH) / APPROACH_SPEED;
@@ -199,8 +204,8 @@ public final class CombatPolicy {
 	/** 同上，另計目標盔甲與韌性對箭矢傷害的減免。 */
 	public static double expectedBowLoss(Fighter me, double targetHp, List<MeleeThreat> meleeThreats, double rangedShooters,
 		int targetArmor, double targetToughness) {
-		double perArrow = Math.max(0.5, damageAfterArmor(6.0, Math.max(0, targetArmor), Math.max(0, targetToughness)));
-		double secs = Math.ceil(Math.max(1, targetHp) / perArrow) * 1.25;
+		double perArrow = Math.max(MIN_HIT, damageAfterArmor(OWN_ARROW_HIT, Math.max(0, targetArmor), Math.max(0, targetToughness)));
+		double secs = Math.ceil(Math.max(1, targetHp) / perArrow) * SECS_PER_ARROW;
 		double flatPiercing = 0;
 		if (me.difficulty() != Difficulty.PEACEFUL) {
 			for (MeleeThreat m : meleeThreats) flatPiercing = Math.max(flatPiercing, m.armorPiercing());
@@ -251,12 +256,43 @@ public final class CombatPolicy {
 			&& me.hp() - expectedBowLoss(me, targetHp, meleeThreats, rangedShooters, targetArmor, targetToughness) > fightReserve(me);
 	}
 
+	/** 攻擊冷卻回到這個比例才出手：原版冷卻比例超過 0.9 才算蓄滿，能暴擊與橫掃(javap 26.3 {@code Player.attack} 的 0.9F)。 */
+	public static final float READY_SWING = 0.9f;
+
+	/** 冷卻回到這個比例就起跳：跳劈滯空 {@link Busy#CRIT_AIR} tick，劍(冷卻 12.5 tick)剩下的四成是 5 tick，落下時已經回滿。 */
+	public static final float JUMP_SWING = 0.6f;
+
+	/** 弓拉到這麼多 tick 的箭值得放完、不取消重拉：滿弓 20 tick 的七成，箭速約滿弓的六成。 */
+	public static final int WORTH_RELEASING_DRAW = 14;
+
+	/** 追喚魔者直接衝過去的最遠距離與高低差(實測調校值)：直線衝刺不看地形，再遠或不同高就照一般尋路走。 */
+	private static final double EVOKER_RUSH_RANGE = 14.0, EVOKER_RUSH_MAX_DY = 1.0;
+
+	/** 骷髏放箭後盾牌至少舉這麼久，以及箭的飛行時間外再留的餘裕(放箭到箭出現在客戶端的延遲)。 */
+	private static final int ARROW_HOLD_MIN = 8, ARROW_HOLD_SLACK = 4;
+
+	/** 裝備門檻(對應常見的裝備階段)：木劍傷害 4、石劍 5；護甲值 5 約半套皮甲，15 是全套鐵甲。 */
+	private static final double WEAK_WEAPON = 4, DECENT_WEAPON = 5;
+	private static final int WEAK_ARMOR = 5, STRONG_ARMOR = 15;
+
+	/** 附近的威脅到這個數量算被圍(實測調校值)：兩隻還能擋一隻、打一隻，三隻就顧不過來。 */
+	private static final int CROWD = 3;
+
+	/** 估自己一下打多少時的下限(免得除以零，也不把打不痛的對手算成永遠打不死)。 */
+	private static final double MIN_HIT = 0.5;
+
+	/** 自己滿弓一箭的傷害(基礎傷害 2 × 箭速 3 格/tick)，以及平均幾秒射一箭(拉滿 1 秒，加上瞄準與放箭的空檔)。 */
+	private static final double OWN_ARROW_HIT = 6.0, SECS_PER_ARROW = 1.25;
+
+	/** 這個距離外先用弓(走過去要一秒半以上)；走不近時近一點也用弓；武器傷害在這以下(空手)也用弓。 */
+	private static final double PREFER_BOW_RANGE = 8, STALLED_BOW_RANGE = 5, BARE_HAND_DAMAGE = 1;
+
 	/** 拉弓中途目標貼近時，仍允許把已拉一段的箭放完的最低距離(近戰攻擊距離外再留半格緩衝)。 */
 	public static final double BOW_CONTINUE_MIN_DIST = MELEE_REACH + 0.5;
 
 	/** 跨過開始拉弓的門檻後，保留一段緩衝距離，或在安全時放出已經拉了一段的箭。 */
 	public static boolean canContinueDraw(double distance, double preferredMinimum, int drawTicks) {
-		return distance > preferredMinimum || (distance > BOW_CONTINUE_MIN_DIST && drawTicks >= 14);
+		return distance > preferredMinimum || (distance > BOW_CONTINUE_MIN_DIST && drawTicks >= WORTH_RELEASING_DRAW);
 	}
 
 	/** 勝算：打完血量還在停手線以上才打。 */
@@ -313,7 +349,7 @@ public final class CombatPolicy {
 
 	public static RangedStance rangedStance(Fighter me, double distance, boolean clearShot, boolean stalled, double targetHp,
 		List<MeleeThreat> meleeThreats, double rangedExposed, double rangedShooters, int targetArmor, double targetToughness) {
-		boolean preferRange = distance > 8 || (distance > 5 && (stalled || me.weaponDamage() <= 1));
+		boolean preferRange = distance > PREFER_BOW_RANGE || (distance > STALLED_BOW_RANGE && (stalled || me.weaponDamage() <= BARE_HAND_DAMAGE));
 		if (clearShot && preferRange && worthShooting(me, targetHp, meleeThreats, rangedShooters, targetArmor, targetToughness)) {
 			return RangedStance.SHOOT;
 		}
@@ -338,13 +374,13 @@ public final class CombatPolicy {
 	 */
 	public static boolean shouldDirectSprintPursuit(boolean isEvoker, boolean los, boolean inWater, boolean inLava,
 		boolean onGround, double dy, double distance) {
-		return isEvoker && los && !inWater && !inLava && onGround && Math.abs(dy) <= 1.0
-			&& distance > MELEE_REACH && distance <= 14.0;
+		return isEvoker && los && !inWater && !inLava && onGround && Math.abs(dy) <= EVOKER_RUSH_MAX_DY
+			&& distance > MELEE_REACH && distance <= EVOKER_RUSH_RANGE;
 	}
 
 	/** 骷髏放箭後盾牌還要舉幾 tick：箭飛過來的時間再留一點餘裕，最少 8 tick。 */
 	public static int shieldHoldTicks(double distance) {
-		return Math.max(8, (int) Math.ceil(distance / ARROW_SPEED) + 4);
+		return Math.max(ARROW_HOLD_MIN, (int) Math.ceil(distance / ARROW_SPEED) + ARROW_HOLD_SLACK);
 	}
 
 	/**
@@ -417,7 +453,7 @@ public final class CombatPolicy {
 	 */
 	public static boolean shouldJumpForCrit(boolean onGround, boolean inFluid, boolean climbing, boolean headroom,
 		double attackInterval, float cooldown, boolean guarding) {
-		return onGround && !inFluid && !climbing && headroom && attackInterval >= CRIT_MIN_INTERVAL && cooldown >= 0.6f
+		return onGround && !inFluid && !climbing && headroom && attackInterval >= CRIT_MIN_INTERVAL && cooldown >= JUMP_SWING
 			&& !guarding;
 	}
 
@@ -426,7 +462,7 @@ public final class CombatPolicy {
 	 * (javap 26.3 {@code Player.canCriticalAttack})；剛轉成往下的那一 tick 速度已是負的但還沒往下移，那時砍不會暴擊(gametest 實測)。
 	 */
 	public static boolean critReady(boolean onGround, double fallDistance, float cooldown) {
-		return !onGround && fallDistance > 0 && cooldown >= 0.9f;
+		return !onGround && fallDistance > 0 && cooldown >= READY_SWING;
 	}
 
 	// ---- 戰前評估(S9.1c) ----
@@ -443,13 +479,13 @@ public final class CombatPolicy {
 	/** 沒有傷害 ≥ 4 的武器，或護甲 < 5 又沒盾：weak；石劍以上 + 盾 + 護甲 ≥ 15：strong；其他 ok。 */
 	public static Readiness readiness(Fighter me) {
 		Gear g;
-		if (me.weaponDamage() < 4 || (me.armor() < 5 && !me.shield())) g = Gear.WEAK;
-		else if (me.weaponDamage() >= 5 && me.shield() && me.armor() >= 15) g = Gear.STRONG;
+		if (me.weaponDamage() < WEAK_WEAPON || (me.armor() < WEAK_ARMOR && !me.shield())) g = Gear.WEAK;
+		else if (me.weaponDamage() >= DECENT_WEAPON && me.shield() && me.armor() >= STRONG_ARMOR) g = Gear.STRONG;
 		else g = Gear.OK;
 		List<String> missing = new ArrayList<>();
-		if (me.weaponDamage() < 5) missing.add("sword");
+		if (me.weaponDamage() < DECENT_WEAPON) missing.add("sword");
 		if (!me.shield()) missing.add("shield");
-		if (me.armor() < 15) missing.add("armor");
+		if (me.armor() < STRONG_ARMOR) missing.add("armor");
 		if (!me.bow()) missing.add("bow");
 		if (!me.food()) missing.add("food");
 		return new Readiness(g, List.copyOf(missing));
@@ -479,7 +515,7 @@ public final class CombatPolicy {
 		if (gear == Gear.WEAK) reasons.add("gear_weak");
 		if (hpLow) reasons.add("hp_low");
 		DangerLevel level;
-		if (hostiles >= 3 || (hpLow && hostiles >= 1)) level = DangerLevel.HIGH;
+		if (hostiles >= CROWD || (hpLow && hostiles >= 1)) level = DangerLevel.HIGH;
 		else if (dark || hostiles >= 1) level = DangerLevel.MEDIUM;
 		else level = DangerLevel.LOW;
 		return new Danger(level, List.copyOf(reasons));

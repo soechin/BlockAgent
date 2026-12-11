@@ -1,5 +1,8 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Posture;
+import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.Incoming;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.world.Projectiles;
@@ -56,6 +59,29 @@ public final class DragonFight {
 	private static final int SPOT_RANGE = 6;
 	/** 離目的地超過這麼遠交給 Baritone 走，近了才自己按方向鍵。 */
 	private static final double PATH_FAR = 4;
+	/** 側跑閃開時要離那條線多遠：衝過來的龍頭連翅膀掃過的寬度約 6 格；龍火球落地的龍息雲初始半徑 3 格(javap 26.3 {@code DragonFireball.onHit})再留 1 格。 */
+	private static final double DIVE_LANE = 6, FIREBALL_LANE = 4;
+	/** 近戰站位從龍身下方幾格找到上方幾格：伸手碰得到龍頭的高度。 */
+	private static final int SPOT_BELOW = 3, SPOT_ABOVE = 1;
+	/** 挑近戰站位時，爬一格算兩格路(要跳或墊)；離虛空近的代價只算一半(打一下就走)。 */
+	private static final double SPOT_CLIMB_COST = 2, SPOT_VOID_WEIGHT = 0.5;
+	/** 回血時不知道島中心就先背對龍退這麼遠；離要去的地方這麼近就停下來吃。 */
+	private static final double REST_BACK_OFF = 8, REST_ARRIVED = 3;
+	/** 找龍火球的範圍、飛過身邊多近算會中：龍息雲初始半徑 3 格、之後慢慢變大(javap 26.3 {@code DragonFireball.onHit})，多留 1.5 格。 */
+	private static final double FIREBALL_SCAN = 32, FIREBALL_MISS = 4.5;
+	/** 龍火球往前看這麼久：火球最快約 1 格/tick，剛好是找的範圍。 */
+	private static final int FIREBALL_LOOKAHEAD = 30;
+	/** 慢於這個速度(格/tick)的火球當成還沒飛起來(剛生成、速度還沒同步)。 */
+	private static final double FIREBALL_MIN_SPEED = 0.05;
+	/** 換目的地至少隔這麼久才重新規劃；同一個目的地隔一秒(尋路是非同步的，太密只會一直重算)。 */
+	private static final int REPATH_TICKS = 5, SAME_GOAL_REPATH_TICKS = 20;
+	/** 目的地站不住時，改成走到那一柱周圍這麼多格內。 */
+	private static final int COLUMN_REACH = 2;
+	/** 走一步的代價：周圍和原地差不多時留在原地，不來回晃。 */
+	private static final double STEP_PENALTY = 0.5;
+	/** 繞島等待點的找法：從正對面起左右輪流、每 20 度試一個(到 180 度)，半徑先試等待圈、再試內外各 3 格。 */
+	private static final int RING_TRIES = 18, RING_STEP_DEG = 20;
+	private static final double RING_BAND = 3;
 	/** 龍在這麼遠內才射(S4.2n 射擊目標也是 64 格內)。 */
 	private static final double SHOOT_RANGE = 64;
 	/** 還沒看過龍停下來時，離 0,0 這麼近才算在主島上、用 0,0 當噴泉中心。 */
@@ -209,7 +235,8 @@ public final class DragonFight {
 		private final List<DragonPolicy.Cloud> zones;
 		private final DragonPolicy.Parts parts;
 		private double stop;
-		private boolean charging;
+		/** 最快到、盾擋不住的那一次攻擊(龍的衝撞或龍火球)。 */
+		private Incoming.Hit coming;
 		private DragonFireball ball;
 
 		Now(Minecraft mc, DragonPolicy.Stance stance, int phase, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
@@ -236,19 +263,38 @@ public final class DragonFight {
 					if (!resting) bite.stop(mc);
 					yield resting;
 				}
-				// 龍衝過來、龍火球飛過來：盾擋不住，離開牠的路線
+				// 龍衝過來、龍火球飛過來：盾擋不住，離開牠的路線(兩個都來就先躲快到的那一個)
 				case DODGE_UNBLOCKABLE -> {
 					if (stance == DragonPolicy.Stance.PERCHED) yield false;
-					Vec3 head = dragon.head.position();
-					Vec3 moved = dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo);
-					charging = DragonPolicy.charging(phase, head.distanceTo(p.position()), moved.dot(p.position().subtract(head)) > 0);
-					if (!charging) ball = incomingFireball(mc);
-					yield charging || ball != null;
+					coming = watchIncoming().soonest(h -> !h.blockable() && h.dodgeable());
+					yield coming != null;
 				}
 				case SHOOT -> stance != DragonPolicy.Stance.PERCHED;
 				case STRIKE -> stance == DragonPolicy.Stance.PERCHED;
 				default -> false;
 			};
+		}
+
+		/**
+		 * 這個 tick 龍打過來的東西，寫成來襲時間表({@link Incoming})：正衝過來的龍、會從身邊飛過的龍火球。
+		 * 兩種盾都擋不住，離開牠的路線就閃得掉；多久到照牠現在的速度估。
+		 */
+		private Incoming watchIncoming() {
+			List<Incoming.Hit> hits = new ArrayList<>();
+			Vec3 moved = dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo);
+			Vec3 toMe = p.position().subtract(dragon.head.position());
+			if (DragonPolicy.charging(phase, toMe.length(), moved.dot(toMe) > 0)) {
+				double speed = moved.length();
+				int eta = speed < 1e-3 ? 0 : (int) Math.ceil(toMe.length() / speed);
+				hits.add(new Incoming.Hit(dragon.getId(), Incoming.Kind.DIVE, eta, false).from(-toMe.x, -toMe.z).blockable(false).dodgeable(true));
+			}
+			ball = incomingFireball(mc);
+			if (ball != null) {
+				Vec3 from = ball.position().subtract(p.position());
+				hits.add(new Incoming.Hit(ball.getId(), Incoming.Kind.FIREBALL, fireballEta(ball, p), false).from(from.x, from.z)
+					.blockable(false).dodgeable(true));
+			}
+			return Incoming.of(hits);
 		}
 
 		Outcome perform(Tactics.Move move) {
@@ -266,11 +312,11 @@ public final class DragonFight {
 				}
 				case DODGE_UNBLOCKABLE -> {
 					cancelDraw(mc);
-					if (charging) {
-						dodgeLine(mc, dragon.head.position(), dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo), zones, parts, 6);
+					if (coming.source() == dragon.getId()) {
+						dodgeLine(mc, dragon.head.position(), dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo), zones, parts, DIVE_LANE);
 						tactic("dodge_dragon");
 					} else {
-						dodgeLine(mc, ball.position(), ball.getDeltaMovement(), zones, parts, 4);
+						dodgeLine(mc, ball.position(), ball.getDeltaMovement(), zones, parts, FIREBALL_LANE);
 						tactic("dodge_dragon_fireball");
 					}
 				}
@@ -383,7 +429,7 @@ public final class DragonFight {
 		Entity target = parts.head().distanceTo(p.getX(), ey, p.getZ()) <= parts.neck().distanceTo(p.getX(), ey, p.getZ()) ? dragon.head : neck;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		agent.hands.holdWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
-		if (p.getAttackStrengthScale(0) < 0.9f || !p.hasLineOfSight(target)) return;
+		if (p.getAttackStrengthScale(0) < CombatPolicy.READY_SWING || !p.hasLineOfSight(target)) return;
 		RuleGuard.Verdict v = agent.guard.canAttack(target);
 		if (!v.allowed()) {
 			blocked = v;
@@ -401,7 +447,7 @@ public final class DragonFight {
 	private BlockPos meleeSpot(Minecraft mc, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		LocalPlayer p = mc.player;
 		BlockPos head = dragon.head.blockPosition();
-		int y0 = (int) Math.floor(dragon.getY()) - 3, y1 = (int) Math.floor(dragon.getY()) + 1;
+		int y0 = (int) Math.floor(dragon.getY()) - SPOT_BELOW, y1 = (int) Math.floor(dragon.getY()) + SPOT_ABOVE;
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
@@ -412,8 +458,8 @@ public final class DragonFight {
 					if (!HazardScan.standable(mc.level, m)) continue;
 					double x = m.getX() + 0.5, z = m.getZ() + 0.5;
 					if (!DragonPolicy.meleeSpot(x, y, z, parts, zones)) continue;
-					double cost = Math.hypot(x - p.getX(), z - p.getZ()) + Math.abs(y - p.getY()) * 2
-						+ Hazards.voidCost(voidDistance(x, z)) / 2;
+					double cost = Math.hypot(x - p.getX(), z - p.getZ()) + Math.abs(y - p.getY()) * SPOT_CLIMB_COST
+						+ Hazards.voidCost(voidDistance(x, z)) * SPOT_VOID_WEIGHT;
 					if (cost < bestCost) {
 						bestCost = cost;
 						best = m.immutable();
@@ -439,16 +485,16 @@ public final class DragonFight {
 			away = ringPoint(mc, p.position(), dragon.position(), zones);
 		} else {
 			Vec3 off = new Vec3(p.getX() - dragon.getX(), 0, p.getZ() - dragon.getZ());
-			away = p.position().add(off.lengthSqr() < 1e-6 ? Vec3.ZERO : off.normalize().scale(8));
+			away = p.position().add(off.lengthSqr() < 1e-6 ? Vec3.ZERO : off.normalize().scale(REST_BACK_OFF));
 		}
-		if (Math.hypot(p.getX() - away.x, p.getZ() - away.z) > 3 && !p.isUsingItem()) moveTo(mc, away, zones, parts);
+		if (Math.hypot(p.getX() - away.x, p.getZ() - away.z) > REST_ARRIVED && !p.isUsingItem()) moveTo(mc, away, zones, parts);
 		else halt();
 		if (bite.chew(mc)) return Outcome.CONTINUE;
 		// 吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
 		Item item = SurvivalScan.pickFood(p, stop);
 		if (item == null) {
 			// 飽食度高的話會自己回血；不然就打不下去了
-			return p.getFoodData().getFoodLevel() >= 18 ? Outcome.CONTINUE : Outcome.NO_FOOD;
+			return p.getFoodData().getFoodLevel() >= Posture.REGEN_FOOD ? Outcome.CONTINUE : Outcome.NO_FOOD;
 		}
 		if (bite.start(mc, item)) {
 			agent.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
@@ -456,20 +502,25 @@ public final class DragonFight {
 		return Outcome.CONTINUE;
 	}
 
-	/** 30 tick 內會從身邊 4.5 格內飛過的龍火球。 */
+	/** 快要從身邊飛過的龍火球({@link #fireballEta})。 */
 	private DragonFireball incomingFireball(Minecraft mc) {
-		LocalPlayer p = mc.player;
-		for (DragonFireball f : Sense.now(mc).around(DragonFireball.class, 32, Entity::isAlive)) {
-			Vec3 v = f.getDeltaMovement();
-			double speed = v.length();
-			if (speed < 0.05) continue;
-			Vec3 to = p.position().add(0, 0.9, 0).subtract(f.position());
-			double along = to.dot(v) / speed;
-			if (along <= 0 || along / Math.max(speed, 1) > 30) continue;
-			double miss = to.subtract(v.scale(along / speed)).length();
-			if (miss < 4.5) return f;
+		for (DragonFireball f : Sense.now(mc).around(DragonFireball.class, FIREBALL_SCAN, Entity::isAlive)) {
+			if (fireballEta(f, mc.player) != Incoming.NEVER) return f;
 		}
 		return null;
+	}
+
+	/** 這顆龍火球幾 tick 後從身邊({@link #FIREBALL_MISS} 內)飛過；不會經過、或還要 {@link #FIREBALL_LOOKAHEAD} 以上是 {@link Incoming#NEVER}。 */
+	private static int fireballEta(DragonFireball f, LocalPlayer p) {
+		Vec3 v = f.getDeltaMovement();
+		double speed = v.length();
+		if (speed < FIREBALL_MIN_SPEED) return Incoming.NEVER;
+		Vec3 to = p.position().add(0, p.getBbHeight() / 2, 0).subtract(f.position());
+		double along = to.dot(v) / speed;
+		double ticks = along / Math.max(speed, 1);
+		if (along <= 0 || ticks > FIREBALL_LOOKAHEAD) return Incoming.NEVER;
+		double miss = to.subtract(v.scale(along / speed)).length();
+		return miss < FIREBALL_MISS ? (int) Math.ceil(ticks) : Incoming.NEVER;
 	}
 
 	// ---- 移動 ----
@@ -485,11 +536,11 @@ public final class DragonFight {
 		if (far > PATH_FAR && !throughCloud) {
 			BlockPos key = BlockPos.containing(goal);
 			long now = agent.tick();
-			if (now - lastPathTick < 5 || key.equals(pathKey) && now - lastPathTick < 20) return;
+			if (now - lastPathTick < REPATH_TICKS || key.equals(pathKey) && now - lastPathTick < SAME_GOAL_REPATH_TICKS) return;
 			pathKey = key;
 			lastPathTick = now;
 			mover.path(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? Goals.at(key)
-				: new Goal.NearColumn(key.getX(), key.getZ(), 2));
+				: new Goal.NearColumn(key.getX(), key.getZ(), COLUMN_REACH));
 			return;
 		}
 		halt();
@@ -510,7 +561,7 @@ public final class DragonFight {
 			Vec3 dir = new Vec3(Math.cos(Math.PI / 4 * i), 0, Math.sin(Math.PI / 4 * i));
 			Vec3 near = here.add(dir.scale(0.6)), q = here.add(dir.scale(Footwork.STEP));
 			if (!Footwork.walkable(mc.level, p, near) || !Footwork.walkable(mc.level, p, q)) continue;
-			double s = score(q, goal, zones, parts) - awayBonus(q, away) + 0.5;
+			double s = score(q, goal, zones, parts) - awayBonus(q, away) + STEP_PENALTY;
 			if (s < bestScore) {
 				bestScore = s;
 				best = dir;
@@ -593,9 +644,9 @@ public final class DragonFight {
 	private Vec3 ringPoint(Minecraft mc, Vec3 from, Vec3 away, List<DragonPolicy.Cloud> zones) {
 		double dx = (away == null ? from.x : 2 * centerX - away.x) - centerX, dz = (away == null ? from.z : 2 * centerZ - away.z) - centerZ;
 		double base = Math.hypot(dx, dz) < 1e-3 ? 0 : Math.atan2(dz, dx);
-		for (int i = 0; i <= 18; i++) {
-			double angle = base + Math.toRadians(20 * ((i + 1) / 2) * (i % 2 == 0 ? 1 : -1));
-			for (double r : new double[]{WAIT_RADIUS, WAIT_RADIUS - 3, WAIT_RADIUS + 3}) {
+		for (int i = 0; i <= RING_TRIES; i++) {
+			double angle = base + Math.toRadians(RING_STEP_DEG * ((i + 1) / 2) * (i % 2 == 0 ? 1 : -1));
+			for (double r : new double[]{WAIT_RADIUS, WAIT_RADIUS - RING_BAND, WAIT_RADIUS + RING_BAND}) {
 				double x = centerX + Math.cos(angle) * r, z = centerZ + Math.sin(angle) * r;
 				int top = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(x), (int) Math.floor(z));
 				if (top <= mc.level.getMinY()) continue;
@@ -615,7 +666,7 @@ public final class DragonFight {
 		LocalPlayer p = mc.player;
 		agent.body.standStill();
 		boolean forward = agent.body.walk(p, dir);
-		p.setSprinting(sprint && forward && p.getFoodData().getFoodLevel() > 6 && !p.isUsingItem());
+		p.setSprinting(sprint && forward && p.getFoodData().hasEnoughFood() && !p.isUsingItem());
 	}
 
 	private void halt() {

@@ -38,7 +38,18 @@ import java.util.List;
  * 交回任務，還是跑不掉改由自衛接手；這裡只寫各自怎麼做。
  */
 final class RetreatReflex implements Reflex {
+	/** 回不了血而放棄撤退之後，這麼久(20 秒)內不再撤，除非期間又被打；免得放棄後馬上又觸發、一直打斷任務。 */
 	private static final int RETREAT_QUIET_TICKS = 20 * 20;
+	/** 同一種紀錄每秒最多寫一次。 */
+	private static final int LOG_EVERY_TICKS = 20;
+	/** 躲苦力怕時每隔這麼久重新挑一次跑的方向(牠會跟著移動)。 */
+	private static final int BLAST_REPLAN_TICKS = 5;
+	/** 這個距離內的近戰怪算追兵(困難難度的怪追得緊，看遠一點)；貼到 2 格內就來不及躲進掩體了。 */
+	private static final double PURSUER_RANGE = 4, PURSUER_RANGE_HARD = 6, NO_COVER_RANGE = 2;
+	/** 普通難度以下跑開的距離(困難用 {@link Combat#FLEE_RANGE})；怪本來就在這個距離外時，再多拉開這麼多格。 */
+	private static final double RUN_DISTANCE = 20, RUN_FARTHER = 4;
+	/** 有追兵時掩體最遠只找到這麼近(6 格，平方)：再遠會在路上被追到。 */
+	private static final double COVER_MAX_DIST_SQ = 6 * 6;
 	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
 	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
 
@@ -82,7 +93,7 @@ final class RetreatReflex implements Reflex {
 
 	/** 附近有會打過來的東西：12 格內的怪、看得到自己的射手、遠處正在瞄自己的射手。 */
 	boolean threatened(Minecraft mc) {
-		return !Reflexes.hostiles(mc, 12).isEmpty() || visibleRangedThreats(mc, Combat.TRIGGER_RANGE) > 0 || !longRangeShooters(mc).isEmpty();
+		return !Reflexes.hostiles(mc, Posture.RUN_SEEN_RANGE).isEmpty() || visibleRangedThreats(mc, Combat.TRIGGER_RANGE) > 0 || !longRangeShooters(mc).isEmpty();
 	}
 
 	/** 剛因為回不了血放棄撤退，之後還沒再被打：這段時間內不再撤。 */
@@ -300,7 +311,7 @@ final class RetreatReflex implements Reflex {
 					stance = Posture.Stance.RETREAT;
 					agent.nav.stop();
 					plannedAt = -1000;
-					if (agent.tick() - lastDodgeLog >= 20) {
+					if (agent.tick() - lastDodgeLog >= LOG_EVERY_TICKS) {
 						lastDodgeLog = agent.tick();
 						agent.log.log(ActionLog.Source.reflex, "retreat_dodge", guard.source());
 					}
@@ -324,7 +335,7 @@ final class RetreatReflex implements Reflex {
 			stance = Posture.Stance.RETREAT;
 			plannedAt = -1000;
 			Combat.avoidBlast(mc, agent.hands, swelling, agent.nav::stop, distance -> {
-				if (!agent.nav.busy() || activeTicks % 5 == 0) agent.nav.go(Goals.away(distance, swelling.blockPosition()));
+				if (!agent.nav.busy() || activeTicks % BLAST_REPLAN_TICKS == 0) agent.nav.go(Goals.away(distance, swelling.blockPosition()));
 			});
 		}
 	}
@@ -386,9 +397,9 @@ final class RetreatReflex implements Reflex {
 			from.add(threat.blockPosition());
 			double distance = player.distanceTo(threat);
 			if (sighting.kind(true) == ThreatKind.RANGED) {
-				if (distance <= 16 && sighting.visible()) shooters.add(threat);
-			} else if (distance <= (hard ? 6 : 4)) {
-				if (distance <= 2 || Threats.flying(threat) || !sighting.visible()) tooCloseForCover = true;
+				if (distance <= Combat.TRIGGER_RANGE && sighting.visible()) shooters.add(threat);
+			} else if (distance <= (hard ? PURSUER_RANGE_HARD : PURSUER_RANGE)) {
+				if (distance <= NO_COVER_RANGE || Threats.flying(threat) || !sighting.visible()) tooCloseForCover = true;
 				else groundPursuers.add(threat);
 			}
 		}
@@ -403,8 +414,8 @@ final class RetreatReflex implements Reflex {
 		}
 		double nearest = from.stream().mapToDouble(pos -> Math.hypot(here.getX() - pos.getX(), here.getZ() - pos.getZ())).min().orElseThrow();
 		// 射手可能早已在基本逃跑半徑外，每次重算仍要能繼續拉開距離。
-		double distance = hard ? 24 : 20;
-		if (nearest >= distance) distance = nearest + 4;
+		double distance = hard ? Combat.FLEE_RANGE : RUN_DISTANCE;
+		if (nearest >= distance) distance = nearest + RUN_FARTHER;
 		agent.nav.go(Goals.away(distance, from.toArray(new BlockPos[0])));
 	}
 
@@ -412,7 +423,7 @@ final class RetreatReflex implements Reflex {
 	private static boolean coverGainsDistance(LocalPlayer player, BlockPos cover, List<Entity> pursuers) {
 		if (pursuers.isEmpty()) return true;
 		Vec3 spot = Vec3.atBottomCenterOf(cover);
-		if (player.position().distanceToSqr(spot) > 36) return false;
+		if (player.position().distanceToSqr(spot) > COVER_MAX_DIST_SQ) return false;
 		for (Entity pursuer : pursuers) {
 			if (spot.distanceTo(pursuer.position()) < player.distanceTo(pursuer) + 1) return false;
 		}

@@ -19,8 +19,12 @@ import java.util.function.Consumer;
 public final class ArcheryLog {
 	enum Result { HIT, EMBEDDED, UNCONFIRMED }
 
+	/** 放箭後等伺服器送來箭的生成封包，最多 2 秒；正常是下一兩個 tick 就到，等不到記成 {@code no_projectile}。 */
 	static final int SPAWN_WAIT_TICKS = 40;
+	/** 放箭後最多等 10 秒要有結果(命中或插在方塊上)；滿弓的箭飛不了這麼久，等不到記成 {@code timeout}。 */
 	private static final int FLIGHT_WAIT_TICKS = 200;
+	/** 認出哪一支箭是自己剛射的：方向和瞄準方向差不多(夾角餘弦)、在出手點前後這段距離內、離那條線不超過 2 格(平方)。 */
+	private static final double SAME_HEADING_COS = 0.9, TRACK_BEHIND = 2, TRACK_AHEAD = 8, TRACK_OFF_LINE_SQ = 2 * 2;
 
 	private record Shot(long id, long fight, ActionLog.Source source, String action, int targetId,
 						Level level, int shooterId, Vec3 origin, Vec3 direction, long firedAt,
@@ -74,8 +78,8 @@ public final class ArcheryLog {
 		Vec3 displacement = arrow.position().subtract(shot.origin());
 		if (displacement.lengthSqr() <= 1) return true;
 		double forward = direction.dot(displacement);
-		return direction.dot(arrow.getDeltaMovement().normalize()) >= 0.9 && forward >= -2 && forward <= 8
-			&& displacement.subtract(direction.scale(forward)).lengthSqr() <= 4;
+		return direction.dot(arrow.getDeltaMovement().normalize()) >= SAME_HEADING_COS && forward >= -TRACK_BEHIND && forward <= TRACK_AHEAD
+			&& displacement.subtract(direction.scale(forward)).lengthSqr() <= TRACK_OFF_LINE_SQ;
 	}
 
 	public void onDamage(Level level, int shooterId, int projectileId, int victimId) {

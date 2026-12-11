@@ -35,10 +35,18 @@ final class DefenseReflex implements Reflex {
 	private record Kill(Vec3 pos, long tick) {
 	}
 
+	/** 掉落物離目標或擊殺點 3 格內才算這場自衛的戰利品(掉落物就落在怪死的位置附近)。 */
 	private static final double DROP_RADIUS_SQ = 3.0 * 3.0;
+	/** 撿戰利品的路最快每 5 tick 重排一次(掉落物會滑動，但不必每 tick 重算)。 */
 	private static final int LOOT_REPATH_TICKS = 5;
 	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
 	private static final int COOLDOWN_TICKS = 200;
+	/** 掉落物在怪死後這麼久內出現才算牠掉的(掉落物生成與同步的延遲)。 */
+	private static final int LOOT_SPAWN_SLACK = 10;
+	/** 脫身後記下冷卻的範圍：脫身要甩到 {@link Posture#CLEAR_RANGE} 外才收手，範圍要比觸發範圍大，取它的兩倍。 */
+	private static final double COOLDOWN_RANGE = 32;
+	/** 撿戰利品的範圍外再多算這麼多格(掉落物會彈開一點)。 */
+	private static final double LOOT_RANGE_SLACK = 2.0;
 
 	private final Agent agent;
 	private final DefenseCooldown cooldown = new DefenseCooldown();
@@ -91,7 +99,7 @@ final class DefenseReflex implements Reflex {
 		boolean nearKill = false;
 		if (!nearTarget) {
 			for (Kill kill : kills) {
-				if (now - kill.tick() <= DefenseLoot.SPAWN_TICKS + 10
+				if (now - kill.tick() <= DefenseLoot.SPAWN_TICKS + LOOT_SPAWN_SLACK
 					&& item.position().distanceToSqr(kill.pos()) <= DROP_RADIUS_SQ) {
 					nearKill = true;
 					break;
@@ -182,9 +190,8 @@ final class DefenseReflex implements Reflex {
 		if (combat != null && combat.target() != null && combat.target().isAlive()) {
 			cooldown.put(combat.target().getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
-			// 脫身要甩到 18 格外才收手，所以範圍要比 16 格大
 			if (combat.outmatched() && mc.player != null) {
-				for (Entity e : Reflexes.hostiles(mc, 32)) {
+				for (Entity e : Reflexes.hostiles(mc, COOLDOWN_RANGE)) {
 					cooldown.put(e.getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 				}
 			}
@@ -258,7 +265,7 @@ final class DefenseReflex implements Reflex {
 	private long latestNearbyKillTick(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p == null) return -1;
-		double maxSq = (DefenseLoot.MAX_RANGE + 2.0) * (DefenseLoot.MAX_RANGE + 2.0);
+		double maxSq = (DefenseLoot.MAX_RANGE + LOOT_RANGE_SLACK) * (DefenseLoot.MAX_RANGE + LOOT_RANGE_SLACK);
 		long latest = -1;
 		for (Kill kill : kills) {
 			if (Math.abs(kill.pos().y - p.getY()) <= DefenseLoot.MAX_DY + 1.0

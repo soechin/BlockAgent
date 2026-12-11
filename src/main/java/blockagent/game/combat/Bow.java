@@ -17,6 +17,8 @@ import net.minecraft.world.item.ItemStack;
 public final class Bow {
 	/** 蓄力滿的 tick 數。 */
 	public static final int FULL_DRAW = 20;
+	/** 模擬的落點離目標中心這麼近(2 格，平方)就算射得到：目標會動，落點不必正中。 */
+	private static final double NEAR_HIT_SQ = 2 * 2;
 
 	private Bow() {
 	}
@@ -64,7 +66,7 @@ public final class Bow {
 		Ballistics.Aim sol = Projectiles.aim(p, m, target.getBoundingBox().getCenter(), me, false);
 		if (sol == null) return false;
 		var hit = Projectiles.trace(p, m, sol.yRot(), sol.xRot(), me);
-		return hit.entity() != null || hit.block() == null && hit.at().distanceToSqr(target.getBoundingBox().getCenter()) < 4;
+		return hit.entity() != null || hit.block() == null && hit.at().distanceToSqr(target.getBoundingBox().getCenter()) < NEAR_HIT_SQ;
 	}
 
 	/** 戰鬥用的彈道：上好箭的弩，或滿弓。 */

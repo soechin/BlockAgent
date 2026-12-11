@@ -137,18 +137,21 @@ public final class DragonPolicy {
 		return canHit(x, y, z, d) && !touches(x, y, z, d, false) && Hazards.breathFoothold(x, y, z, clouds);
 	}
 
-	/** 短步選位實玩權重：避開龍息/龍身比向目標靠近幾格更重要。 */
+	/** 短步選位的權重(實測調校值)：站在龍息或龍身裡 100 分，離目標每格 3 分，閃衝撞或火球時離攻擊路線不夠遠每格 12 分。 */
+	private static final double UNSAFE_COST = 100, STEP_DISTANCE_COST = 3, DODGE_EXPOSURE_COST = 12;
+
+	/** 避開龍息/龍身比向目標靠近幾格更重要。 */
 	public static double stepCost(boolean unsafe, double distanceFromVoid, double distanceToGoal) {
-		return (unsafe ? 100 : 0) + Hazards.voidCost(distanceFromVoid) + stepDistanceCost(distanceToGoal);
+		return (unsafe ? UNSAFE_COST : 0) + Hazards.voidCost(distanceFromVoid) + stepDistanceCost(distanceToGoal);
 	}
 
 	public static double stepDistanceCost(double distance) {
-		return distance * 3;
+		return distance * STEP_DISTANCE_COST;
 	}
 
 	/** 閃衝撞或火球時，離開攻擊路線的代價高於一般向目標靠近。 */
 	public static double dodgeExposureCost(double clearance, double distanceFromAttack) {
-		return Math.max(0, clearance - distanceFromAttack) * 12;
+		return Math.max(0, clearance - distanceFromAttack) * DODGE_EXPOSURE_COST;
 	}
 
 	/** 查方塊：這一格是不是鐵柵欄。 */

@@ -20,10 +20,18 @@ import net.minecraft.world.entity.LivingEntity;
  * 戰鬥射擊協作者：負責弓箭拉放、弩裝填/視角同步、拉弓微移與兩箭之間換位({@code kite_reposition})，以及射擊統計。
  */
 final class CombatArchery {
+	/** 兩箭之間換位一次最多跑這麼久(1 秒，約一次拉弓的時間)。 */
 	private static final int KITE_TICKS = 20;
+	/** 最近的近戰怪貼到 6 格(近戰威脅半徑)內才換位，拉開到 8 格就停(多 2 格遲滯，免得在邊界一直換)。 */
 	private static final double KITE_START = 6, KITE_END = 8;
 	/** 換位衝刺往前檢查站不站得住的距離(衝刺 0.28 格/tick，放開按鍵還會滑約 0.3–0.6 格)。 */
 	private static final double KITE_PROBE = 1.5;
+	/** 弩瞄準的方向偏了這麼多度就重新穩住再射(弩箭不像弓能邊拉邊修正)。 */
+	private static final float CROSSBOW_AIM_DRIFT = 4;
+	/** 弩要穩住這麼多 tick 才扣：視角封包送到伺服器要一個 tick，多等一個確保是照新的方向射。 */
+	private static final int CROSSBOW_STEADY_TICKS = 2;
+	/** 算出來的箭速低於這個值(格/tick)就不射：幾乎沒拉，箭飛不到。 */
+	private static final double MIN_SHOT_SPEED = 0.3;
 
 	private final Agent agent;
 	private final ActionLog.Source source;
@@ -174,7 +182,7 @@ final class CombatArchery {
 		LivingEntity target = owner.target();
 		if (!Bow.canShoot(target)) return false;
 		if (drawingBow(p)) {
-			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= 14 && target.distanceTo(p) <= releaseDistance) {
+			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= CombatPolicy.WORTH_RELEASING_DRAW && target.distanceTo(p) <= releaseDistance) {
 				return releaseArrow(mc, label);
 			}
 			if (!clearShot(p)) {
@@ -231,7 +239,7 @@ final class CombatArchery {
 	}
 
 	static boolean crossbowAimChanged(float yaw, float refYaw, float pitch, float refPitch) {
-		return Math.abs(Mth.wrapDegrees(yaw - refYaw)) > 4 || Math.abs(pitch - refPitch) > 4;
+		return Math.abs(Mth.wrapDegrees(yaw - refYaw)) > CROSSBOW_AIM_DRIFT || Math.abs(pitch - refPitch) > CROSSBOW_AIM_DRIFT;
 	}
 
 	/** 原版弩使用伺服器上一個實體 tick 的頭部朝向，先同步視角再等伺服器更新。 */
@@ -246,7 +254,7 @@ final class CombatArchery {
 			syncShotRotation(player);
 		}
 		crossbowAimTick = now;
-		return now - crossbowAimStart >= 2;
+		return now - crossbowAimStart >= CROSSBOW_STEADY_TICKS;
 	}
 
 	private static void syncShotRotation(LocalPlayer player) {
@@ -262,7 +270,7 @@ final class CombatArchery {
 			drawStopReason = "no_ammo";
 			return false;
 		}
-		if (!Bow.canShoot(target) || model == null || model.speed() < 0.3 || !Bow.hasClearShot(p, target, model)) {
+		if (!Bow.canShoot(target) || model == null || model.speed() < MIN_SHOT_SPEED || !Bow.hasClearShot(p, target, model)) {
 			drawStopReason = "trajectory_blocked";
 			return false;
 		}
@@ -309,7 +317,7 @@ final class CombatArchery {
 	 */
 	private void startKite(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (p.getFoodData().getFoodLevel() <= 6 && !p.getAbilities().mayfly
+		if (!p.getFoodData().hasEnoughFood() && !p.getAbilities().mayfly
 			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > KITE_START
 			|| owner.cannotOutrun(mc)) return;
 		kiteUntil = agent.tick() + KITE_TICKS;

@@ -13,7 +13,9 @@ import java.util.Map;
  * 客戶端看得到揮手(isSwinging 從 false 變 true)。每 tick 在決策之前更新一次，只在 client thread 使用。
  */
 public final class SwingWatch {
+	/** 原版近戰怪({@code MeleeAttackGoal})打完把冷卻設成 20 tick，這段時間內不會再出手。 */
 	static final int COOLDOWN = 20;
+	/** 只記這麼多格內的生物(威脅觸發半徑)。 */
 	static final double RANGE = 16;
 	/** 怪貼在打得到自己的距離內這麼久都沒看過牠揮手，就當成不揮手的(用身體撞，或客戶端看不到牠的揮手)：不再等牠揮完才出手。 */
 	static final int SILENT_AFTER = 25;

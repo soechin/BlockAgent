@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Targeting;
 import blockagent.core.combat.Posture;
 import blockagent.core.combat.Incoming;
 import blockagent.core.combat.ShieldFacing;
@@ -50,6 +51,26 @@ final class CombatEvasion {
 	static final double ESCAPE_COVER_MIN_DIST = Posture.HIDDEN_RANGE;
 	/** 等空檔最多這麼久(tick)：怪一直貼著也要吃，挨打不會打斷吃東西。 */
 	private static final int EAT_WAIT_TICKS = 40;
+	/** 剛砍中對手的這幾 tick 內牠還在受擊硬直與擊退中，是吃一口的空檔。 */
+	private static final int JUST_HIT_TICKS = 3;
+	/** 直接衝過去前先看前方一個、兩個身位(玩家寬 0.6 格)站不站得住。 */
+	private static final double[] RUSH_PROBES = {0.6, 1.2};
+	/** 走去掩體的時間外再留的餘裕(起步與轉向)。 */
+	private static final int COVER_SLACK_TICKS = 2;
+	/** 找尖牙的範圍(喚魔者的尖牙最遠排到 16 格，但只有腳邊這幾格的咬得到自己)。 */
+	private static final double FANG_SCAN = 4;
+	/** 尖牙的動畫走到這個比例之前都可能咬下來(開始動畫後約 8 tick 咬一次)。 */
+	private static final float FANG_RISK_PROGRESS = 0.5f;
+	/** 喚魔者在這個距離內施法會在自己腳邊放兩圈尖牙(半徑 1.5 與 2.5 格，加上玩家的半個身位)。 */
+	private static final double FANG_CAST_RANGE = 3.2;
+	/** 躲尖牙一步跨多遠：一圈尖牙寬約 0.5 格，跨 0.85 格就離開那一格。 */
+	private static final double FANG_STEP = 0.85;
+	/** 挑躲尖牙的方向時，順著目前移動方向的加分(少轉向，起步快)。 */
+	private static final double FANG_KEEP_MOVING = 0.25;
+	/** 普通難度以下跑到觸發範圍外這麼多格就夠(怪追得沒有困難難度緊)。 */
+	private static final double FLEE_BEYOND_TRIGGER = 6;
+	/** 逃跑路線多久重新規劃一次：怪貼得近(舉盾距離內)半秒一次，否則 1.5 秒一次。 */
+	private static final int FLEE_REPLAN_NEAR = 10, FLEE_REPLAN_FAR = 30;
 	private static final byte FANGS = 2;
 
 	private final Agent agent;
@@ -192,7 +213,7 @@ final class CombatEvasion {
 		if (len < 1e-4) return false;
 		Vec3 dir = flat.scale(1.0 / len);
 		Vec3 here = p.position();
-		for (double probe : new double[]{0.6, 1.2}) {
+		for (double probe : RUSH_PROBES) {
 			Vec3 pt = here.add(dir.scale(probe));
 			BlockPos feet = BlockPos.containing(pt.x, p.getY() + 0.1, pt.z);
 			if (!Footwork.walkable(mc.level, p, pt) || HazardScan.burnTouches(mc.level, feet)) return false;
@@ -231,7 +252,7 @@ final class CombatEvasion {
 		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)
 		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, target);
 		int meleeIn = owner.incoming().nextMelee();
-		if (!seeing.isEmpty() && meleeIn > 2 * Footwork.MARGIN) {
+		if (!seeing.isEmpty() && meleeIn > Busy.GUARD_TWICE) {
 			BlockPos spot = coverInTime(mc, seeing, meleeIn - Footwork.MARGIN);
 			if (spot != null) {
 				owner.relaxShield(mc);
@@ -243,9 +264,9 @@ final class CombatEvasion {
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
 		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷(R85)
 		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), agent.nav.busy(), owner.inReach(mc),
-			meleeIn, 2 * Footwork.MARGIN, plan.step() != null, plan.why());
+			meleeIn, Busy.GUARD_TWICE, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
-			&& owner.incoming().meleeClearFor(2 * Footwork.MARGIN))) {
+			&& owner.incoming().meleeClearFor(Busy.GUARD_TWICE))) {
 			owner.relaxShield(mc);
 			owner.tactic("melee");
 			if (!keepApproach) owner.approach(mc);
@@ -317,8 +338,8 @@ final class CombatEvasion {
 		Item food = SurvivalScan.pickFood(p, stop);
 		if (food == null) return false;
 		boolean waited = agent.tick() - eatWaitFrom >= EAT_WAIT_TICKS;
-		boolean gap = (agent.tick() - owner.lastHitTick() <= 3
-			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > 3.5) && owner.strikeGap();
+		boolean gap = (agent.tick() - owner.lastHitTick() <= JUST_HIT_TICKS
+			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > Targeting.POINT_BLANK) && owner.strikeGap();
 		if (!gap && !waited) return false;
 		owner.archery().cancelDraw(mc, "eat");
 		owner.lowerShield(mc);
@@ -484,12 +505,12 @@ final class CombatEvasion {
 		return null;
 	}
 
-	/** 在攻擊打到之前走得到的掩體(走路每 tick 約 0.215 格，再留 2 tick)；來不及或沒有回傳 null。 */
+	/** 在攻擊打到之前走得到的掩體(照走路的速度算，再留 {@link #COVER_SLACK_TICKS})；來不及或沒有回傳 null。 */
 	BlockPos coverInTime(Minecraft mc, List<? extends Entity> from, int impactTicks) {
 		BlockPos spot = coverRoute.choose(mc, from, agent.tick());
 		if (spot == null || mc.player.blockPosition().equals(spot)) return null;
 		if (impactTicks == Integer.MAX_VALUE) return spot;
-		double ticks = Math.sqrt(mc.player.blockPosition().distSqr(spot)) / 0.215 + 2;
+		double ticks = Math.sqrt(mc.player.blockPosition().distSqr(spot)) / Footwork.WALK + COVER_SLACK_TICKS;
 		return ticks <= impactTicks ? spot : null;
 	}
 
@@ -518,9 +539,9 @@ final class CombatEvasion {
 		// 尖牙在開始動畫後約 8 tick 咬一次。同步剛到或動畫過半以前都視為有風險。
 		AABB body = p.getBoundingBox();
 		Vec3 velocity = p.getDeltaMovement().multiply(1, 0, 1);
-		List<EvokerFangs> fangs = Sense.now(mc).in(EvokerFangs.class, body.inflate(4), fang -> fang.getAnimationProgress(0f) < 0.5f);
+		List<EvokerFangs> fangs = Sense.now(mc).in(EvokerFangs.class, body.inflate(FANG_SCAN), fang -> fang.getAnimationProgress(0f) < FANG_RISK_PROGRESS);
 		// 近距離尖牙會在施法者 1.5/2.5 格形成兩圈，生成前先為自己留出空間。
-		Evoker caster = fangs.isEmpty() ? Sense.now(mc).in(Evoker.class, body.inflate(3.2), ev -> ev.isAlive() && ev.distanceTo(p) < 3.2 && p.hasLineOfSight(ev) && CombatSensing.evokerSpell(ev) == FANGS)
+		Evoker caster = fangs.isEmpty() ? Sense.now(mc).in(Evoker.class, body.inflate(FANG_CAST_RANGE), ev -> ev.isAlive() && ev.distanceTo(p) < FANG_CAST_RANGE && p.hasLineOfSight(ev) && CombatSensing.evokerSpell(ev) == FANGS)
 			.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null) : null;
 		if (caster == null && !CombatSensing.fangsHit(fangs, body.inflate(0.2, 0, 0.2).expandTowards(velocity.scale(3)))) return false;
 
@@ -530,10 +551,10 @@ final class CombatEvasion {
 		for (int i = 0; i < 8; i++) {
 			double angle = i * Math.PI / 4;
 			Vec3 dir = new Vec3(Math.cos(angle), 0, Math.sin(angle));
-			Vec3 step = dir.scale(0.85);
+			Vec3 step = dir.scale(FANG_STEP);
 			if (!Footwork.walkable(mc.level, p, p.position().add(step.scale(0.5)))
 				|| !Footwork.walkable(mc.level, p, p.position().add(step)) || CombatSensing.fangsHit(fangs, body.move(step))) continue;
-			double score = (outmatched ? -1 : 1) * dir.dot(forward) + 0.25 * dir.dot(velocity.normalize());
+			double score = (outmatched ? -1 : 1) * dir.dot(forward) + FANG_KEEP_MOVING * dir.dot(velocity.normalize());
 			if (caster != null) score = p.position().add(step).distanceToSqr(caster.position());
 			if (score > best) {
 				best = score;
@@ -547,7 +568,7 @@ final class CombatEvasion {
 		if (move != null) {
 			Moves.lookAt(p, p.getEyePosition().add(move));
 			agent.body.press(Body.Key.FORWARD);
-			if (p.getFoodData().getFoodLevel() > 6) p.setSprinting(true);
+			if (p.getFoodData().hasEnoughFood()) p.setSprinting(true);
 		}
 		owner.tactic("dodge_fangs");
 		return true;
@@ -643,17 +664,17 @@ final class CombatEvasion {
 			}
 		}
 		owner.tactic(escapeTactic);
-		fleeAll(mc, CombatSensing.hardDifficulty(p) ? 24 : Combat.TRIGGER_RANGE + 6);
+		fleeAll(mc, CombatSensing.hardDifficulty(p) ? Combat.FLEE_RANGE : Combat.TRIGGER_RANGE + FLEE_BEYOND_TRIGGER);
 	}
 
-	/** 往遠離 24 格內所有威脅的方向跑(節流重規劃：4 格內有怪半秒一次、否則 1.5 秒一次)。 */
+	/** 往遠離 {@link Combat#FLEE_RANGE} 內所有威脅的方向跑；重新規劃有節流({@link #FLEE_REPLAN_NEAR})。 */
 	private void fleeAll(Minecraft mc, double distance) {
 		long now = agent.tick();
 		LivingEntity target = owner.target();
-		int interval = CombatSensing.nearestThreat(mc, agent, target, 4) <= 4 ? 10 : 30;
+		int interval = CombatSensing.nearestThreat(mc, agent, target, Combat.GUARD_RANGE) <= Combat.GUARD_RANGE ? FLEE_REPLAN_NEAR : FLEE_REPLAN_FAR;
 		if (now - lastFleeAllTick < interval && agent.nav.busy()) return;
 		List<BlockPos> from = new ArrayList<>();
-		for (Entity e : CombatSensing.threats(mc, target, 24)) from.add(e.blockPosition());
+		for (Entity e : CombatSensing.threats(mc, target, Combat.FLEE_RANGE)) from.add(e.blockPosition());
 		if (from.isEmpty()) from.add(target.blockPosition());
 		lastFleeAllTick = now;
 		releaseWaterKeys();

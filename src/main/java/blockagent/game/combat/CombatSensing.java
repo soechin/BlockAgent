@@ -54,6 +54,11 @@ import java.util.function.Predicate;
  * 集中處理目標挑選、戰力評估、周圍威脅/射手/近戰壓力計算、苦力怕膨脹偵測與地形檢查。
  */
 final class CombatSensing {
+	/** 困難難度被近戰怪貼著或同時有兩個以上射手時，面前的射手也只算擋得住一半(盾要輪流朝向)。 */
+	private static final double SPLIT_GUARD_SHARE = 0.5;
+	/** 尖牙的咬合範圍比包圍盒寬一點(水平各多算這麼多)。 */
+	private static final double FANG_MARGIN = 0.2;
+
 	private CombatSensing() {
 	}
 
@@ -90,7 +95,7 @@ final class CombatSensing {
 		}
 		// 丟出投射物正朝自己飛來的怪，就算正在攻擊(界伏蚌子彈、剛射出的箭)：不等被打中才反應
 		Set<Entity> shootingAtMe = new HashSet<>();
-		for (Entity pr : snapshot.around(24, x -> x instanceof Projectile && x.isAlive())) {
+		for (Entity pr : snapshot.around(ShieldGuard.PROJECTILE_RANGE, x -> x instanceof Projectile && x.isAlive())) {
 			Entity owner = ((Projectile) pr).getOwner();
 			if (owner == null || owner == p) continue;
 			if (pr instanceof ShulkerBullet
@@ -146,8 +151,8 @@ final class CombatSensing {
 	/** 自己還要幾 tick 才能全力出手(冷卻到 0.9)。 */
 	static int cooldownTicks(LocalPlayer p) {
 		float s = p.getAttackStrengthScale(0);
-		if (s >= 0.9f) return 0;
-		return (int) Math.ceil((0.9f - s) * p.getCurrentItemAttackStrengthDelay());
+		if (s >= CombatPolicy.READY_SWING) return 0;
+		return (int) Math.ceil((CombatPolicy.READY_SWING - s) * p.getCurrentItemAttackStrengthDelay());
 	}
 
 	/** 目標會不會還手：怪物、剛打過自己的、已經被激怒的才算；主動去打的溫馴動物不必防。 */
@@ -184,7 +189,7 @@ final class CombatSensing {
 			ThreatKind k = snapshot.sighting(e).kind();
 			if (k == ThreatKind.RANGED || k == ThreatKind.AVOID) continue;
 			boolean flying = Threats.flying(e);
-			if (!flying && Math.abs(e.getY() - p.getY()) > 3) continue;
+			if (!flying && Math.abs(e.getY() - p.getY()) > Footwork.SAME_LEVEL) continue;
 			Footwork.Foe foe = new Footwork.Foe(le, true, flying ? Footwork.flyingPursuitSpeed(le) : Footwork.speedOf(le),
 				agent.swingWatch.readyIn(le, agent.tick()));
 			Incoming.Kind kind = k == ThreatKind.EXPLODER ? Incoming.Kind.BLAST : flying ? Incoming.Kind.DIVE : Incoming.Kind.MELEE;
@@ -202,15 +207,15 @@ final class CombatSensing {
 			&& !agent.swingWatch.silent(e);
 	}
 
-	/** 6 格內、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
+	/** 近身({@link Targeting#NEARBY})、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
 	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Agent agent, LivingEntity target) {
 		LocalPlayer p = mc.player;
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
-		for (Sighting sighting : Sense.now(mc).threats(6)) {
+		for (Sighting sighting : Sense.now(mc).threats(Targeting.NEARBY)) {
 			Entity e = sighting.entity();
 			ThreatKind k = sighting.kind();
-			if (e != target && sighting.distance() <= 6 && k != ThreatKind.RANGED && k != ThreatKind.AVOID
-				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
+			if (e != target && sighting.distance() <= Targeting.NEARBY && k != ThreatKind.RANGED && k != ThreatKind.AVOID
+				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
 				out.add(CombatPolicy.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
 			}
 		}
@@ -230,7 +235,7 @@ final class CombatSensing {
 			if (Threats.flying(e) && !(e instanceof Vex)) continue;
 			ThreatKind k = sighting.kind();
 			if (sighting.distance() <= Survival.MELEE_RANGE && k != ThreatKind.RANGED && k != ThreatKind.AVOID && sighting.visible()
-				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, 0.5))) {
+				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
 				out.add(le);
 			}
 		}
@@ -257,14 +262,14 @@ final class CombatSensing {
 	static double nearestThreatTo(Minecraft mc, Agent agent, LivingEntity target, BlockPos spot) {
 		Vec3 center = Vec3.atBottomCenterOf(spot);
 		double best = Double.MAX_VALUE;
-		for (Entity e : threats(mc, target, 24)) best = Math.min(best, center.distanceTo(e.position()));
+		for (Entity e : threats(mc, target, Combat.FLEE_RANGE)) best = Math.min(best, center.distanceTo(e.position()));
 		return best;
 	}
 
 	static double nearestMelee(Minecraft mc, Agent agent, LivingEntity target) {
 		double best = Double.MAX_VALUE;
 		WorldSnapshot snapshot = Sense.now(mc);
-		for (Entity e : threats(mc, target, 8)) {
+		for (Entity e : threats(mc, target, Combat.MELEE_RANGE)) {
 			if (snapshot.sighting(e).kind() != ThreatKind.RANGED) best = Math.min(best, snapshot.sighting(e).distance());
 		}
 		return best;
@@ -334,7 +339,7 @@ final class CombatSensing {
 			}
 			if (facing.lengthSqr() < 1e-4 || dir.lengthSqr() < 1e-4) continue;
 			if (dir.normalize().dot(facing.normalize()) < CombatPolicy.SHIELD_FRONT_COS) pressure += rate;
-			else if (me.hard() && (meleeClose || archers.size() > 1)) pressure += rate * 0.5;
+			else if (me.hard() && (meleeClose || archers.size() > 1)) pressure += rate * SPLIT_GUARD_SHARE;
 		}
 		return pressure;
 	}
@@ -388,6 +393,6 @@ final class CombatSensing {
 	}
 
 	static boolean fangsHit(List<EvokerFangs> fangs, AABB body) {
-		return fangs.stream().anyMatch(fang -> fang.getBoundingBox().inflate(0.2, 0, 0.2).intersects(body));
+		return fangs.stream().anyMatch(fang -> fang.getBoundingBox().inflate(FANG_MARGIN, 0, FANG_MARGIN).intersects(body));
 	}
 }

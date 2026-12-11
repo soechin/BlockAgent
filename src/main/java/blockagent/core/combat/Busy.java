@@ -24,6 +24,11 @@ public final class Busy {
 	public static final int STRIKE_THEN_GUARD_VS_SWING = STRIKE_THEN_GUARD + 2;
 	/** 走位退不開、要原地舉盾等近戰怪：{@link #RAISE_SHIELD} 再多留 2 tick，怪貼上來的時間是照牠現在的速度估的。 */
 	public static final int SHIELD_WHEN_CORNERED = RAISE_SHIELD + 2;
+	/**
+	 * 兩次舉盾的時間：盾要放下一陣子(走去掩體、交給尋路繞路、轉身對付別隻)時，近戰怪至少要這麼久以後才到，
+	 * 放下之後才還有一次舉盾的時間可以用、又來得及再舉起來。
+	 */
+	public static final int GUARD_TWICE = 2 * RAISE_SHIELD;
 	/** 盾舉起後至少舉這麼久才因為站位放下：預熱 5 tick 才生效，生效後至少再擋一下(原版骷髏最短 20 tick 一箭，留一半多一點)。 */
 	public static final int SHIELD_MIN_HOLD = 12;
 	/** 跳劈滯空：原版起跳(vy=0.42、重力 0.08、阻力 0.98)到過頂點開始落下(fallDistance > 0，暴擊成立)要 7 tick。 */

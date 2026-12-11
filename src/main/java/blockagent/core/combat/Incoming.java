@@ -126,6 +126,13 @@ public final class Incoming {
 	}
 
 	/** 這個攻擊者最快幾 tick 後打到；牠不在表上回傳 {@link #NEVER}。 */
+	/** 符合條件、最快到的那一次攻擊；沒有回傳 null(同時到取先登記的)。 */
+	public Hit soonest(Predicate<Hit> which) {
+		Hit first = null;
+		for (Hit h : hits()) if (which.test(h) && (first == null || h.eta() < first.eta())) first = h;
+		return first;
+	}
+
 	public int from(int source) {
 		return next(h -> h.source() == source);
 	}

@@ -14,6 +14,7 @@ package blockagent.core.combat;
  * </ul>
  */
 public final class Ballistics {
+	/** 箭與投擲物在空氣中每 tick 的速度倍率(原版 {@code AbstractArrow.tick}、{@code ThrowableProjectile.tick})。 */
 	public static final double AIR_DRAG = 0.99;
 	/** 滿弓(蓄力 20 tick)的初速，格/tick。 */
 	public static final double FULL_BOW_SPEED = 3.0;

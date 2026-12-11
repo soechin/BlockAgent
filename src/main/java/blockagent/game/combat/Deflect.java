@@ -24,6 +24,11 @@ import net.minecraft.world.phys.Vec3;
  * 烈焰使者的小火球打不回去，交給 {@link ShieldGuard}。
  */
 public final class Deflect {
+	/** 找可以打回去的投射物的範圍：比攻擊距離(3 格)多一倍，先轉頭對準。 */
+	private static final double SCAN_RANGE = 6;
+	/** 出手的距離比攻擊距離少這麼多，免得伺服器判定打不到。 */
+	private static final double REACH_INSET = 0.3;
+
 	private Deflect() {
 	}
 
@@ -55,12 +60,11 @@ public final class Deflect {
 		RuleGuard guard = agent.guard;
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
-		for (Entity e : Sense.now(mc).around(6, Deflect::hittable)) {
+		for (Entity e : Sense.now(mc).around(SCAN_RANGE, Deflect::hittable)) {
 			if (((Projectile) e).getOwner() == p) continue;
 			Vec3 toMe = p.getEyePosition().subtract(e.position());
 			if (!(e instanceof ShulkerBullet) && e.getDeltaMovement().dot(toMe) <= 0) continue;
-			// 比攻擊距離少一點，免得伺服器判定打不到
-			if (!p.isWithinEntityInteractionRange(e, -0.3) || !p.hasLineOfSight(e) || guard.protectedEntityOnLine(e) != null) continue;
+			if (!p.isWithinEntityInteractionRange(e, -REACH_INSET) || !p.hasLineOfSight(e) || guard.protectedEntityOnLine(e) != null) continue;
 			Entity owner = ((Projectile) e).getOwner();
 			if (e.is(EntityTypeTags.REDIRECTABLE_PROJECTILE) && owner != null && owner.isAlive()
 				&& (RuleGuard.isProtectedEntity(owner) || guard.protectedEntityOnLine(owner) != null)) continue;
