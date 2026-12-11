@@ -4,6 +4,7 @@ import blockagent.arch.Sources.Source;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -50,6 +52,7 @@ class LayeringTest {
 	/** game 根套件裡屬於進入點的類別；其餘是底層工具類別。 */
 	private static final Set<String> GAME_ENTRY = Set.of("Agent", "Hud");
 
+	private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
 	private static final Pattern REFERENCE = Pattern.compile("\\bblockagent\\.((?:[a-z_][a-z0-9_]*\\.)*)([A-Z]\\w*)");
 
 	static String unitOf(String pkg, String cls) {
@@ -77,6 +80,19 @@ class LayeringTest {
 		// 任務的領域套件可以引用任務基底套件；領域之間、基底往領域都不行
 		if (from.startsWith(TASKS + "/") && TASKS.equals(to)) return true;
 		return layerOf(to) < fromLayer;
+	}
+
+	/** 分層照檔案所在的目錄算，所以檔案裡宣告的套件要和目錄一致(javac 不檢查這件事)。 */
+	@Test
+	void declaredPackagesMatchDirectories() throws Exception {
+		List<String> wrong = new ArrayList<>();
+		for (Source s : Sources.main()) {
+			String expected = s.pkg().isEmpty() ? "blockagent" : "blockagent." + s.pkg();
+			Matcher m = PACKAGE.matcher(s.code());
+			String declared = m.find() ? m.group(1) : "";
+			if (!declared.equals(expected)) wrong.add(s.path() + "：宣告 " + declared + "，目錄是 " + expected);
+		}
+		assertTrue(wrong.isEmpty(), "套件宣告和目錄不一致：\n  " + String.join("\n  ", wrong));
 	}
 
 	@Test
