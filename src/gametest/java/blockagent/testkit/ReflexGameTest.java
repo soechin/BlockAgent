@@ -229,6 +229,8 @@ public class ReflexGameTest implements FabricClientGameTest {
 			friend.player.setPose(Pose.STANDING);
 			friend.player.setNoGravity(true);
 			friend.player.snapTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+			// 前面的情境可能留下沒回滿的血；下面要用「血還是滿的」確認沒有摔傷
+			k.me(s).setHealth(k.me(s).getMaxHealth());
 		});
 		k.ctx.waitTicks(5);
 		k.give("minecraft:water_bucket", 1);
