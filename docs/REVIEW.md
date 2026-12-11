@@ -9,7 +9,7 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 架構重構 | R94 → R95 → R96 → R97 → R98 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R97 建底座(每塊先拿一個領域試做)，R98 把任務搬上去，R100 收尾，R93(換掉 Baritone)排最後。 |
+| 架構重構 | R94 → R95 → R96 → R97 → R98 → R108 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R97 建底座(每塊先拿一個領域試做)，R98 把任務搬上去，R108 把戰鬥與反射接上底座(R95–R97 留下的出手、通道與導航)，R100 收尾，R93(換掉 Baritone)排最後。 |
 | 測試穩定度 | R101、R105 | 排在架構重構之後：四個戰鬥與終界情境時過時不過，原因都在重構會改到的戰鬥邏輯。在那之前，重構每一項的「完整驗證通過」遇到這四個情境失敗時，重跑該情境並與改動前對照判讀。 戰鬥標準題庫的地獄情境單跑一次不可靠(R105)，動到戰鬥時重複 6 次比死亡次數。 |
 | 後續改善 | R84、R102、R103、R104、R106、R107 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)；挖自己的方塊被伺服器退回後所有權沒有還原；`mine` 找目標與收尾的小缺口；種田與收割偶爾有一格沒種下或卡住；戰鬥估算用的三個怪物數值不準；龍停在噴泉上時近戰一再被龍息打斷。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
@@ -146,7 +146,7 @@
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
 | 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 303 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 31；直接換物品 2；直接停尋路 23；任務的暫停與收尾覆寫 0 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 25；直接換物品 2；直接停尋路 23；任務的暫停與收尾覆寫 0 |
 | 動作的結果與伺服器確認 | 任務經 `game/act` 的動作送出並等確認；工具、反射與戰鬥送出後各自等、各自判斷成不成 | 隨「直接出手」下降 |
 | 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 48；階段列舉 0 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
@@ -229,13 +229,13 @@ flowchart TD
   - **現況**
     - 底座已在，戰鬥類以外的任務都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限、條件成立就停、邊等邊做、有進展就續期，`Wait`、`WalkTo`(可接任意導航目標)、`WalkToEntity`(跟著會動的實體重設目標)、`OpenMenu`、`MenuSettle`、拆鷹架 `RemoveScaffold`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。別的任務可以當成一步來跑(`Task.asStep`，地獄門蓋框用)。
     - 共用的動作有開容器 `OpenBlockMenu`、放方塊 `PlaceBlock`(可指定點擊點)、挖方塊 `BreakBlock`(按住左鍵到那一格換掉，預設最久 30 秒)、對方塊按右鍵 `UseBlock`(等那一格變成呼叫端要的樣子)、對實體按右鍵 `UseEntity`、用手上的物品 `UseItem`(等呼叫端給的條件成立)與 `UseItemAt`(效果落在某一格上，等伺服器回報那一格，倒水用)。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，任務放方塊都經它；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
-    - 工具與戰鬥仍直接呼叫 `gameMode` 出手，再各自等伺服器、各自判斷成敗；反射的挖方塊(脫困)與倒水、舀回(防摔)已改用 `BreakBlock`、`UseItemAt`(進度尺：直接出手 31，不含 `game/act` 的底座內部)。
+    - 近戰(對實體按左鍵)只由 `game/act/Attack` 送出，打活的東西時記一筆等伺服器的受傷封包(`AttackConfirm`)；丟出投擲物、射出上好弦的弩用 `Hands.useOnce`。反射的挖方塊(脫困)與倒水、舀回(防摔)已改用 `BreakBlock`、`UseItemAt`。
+    - 工具仍直接呼叫 `gameMode` 對方塊與物品出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 25，不含 `game/act` 的底座內部；其中出手以外的是讀遊戲模式、創造模式拿物品與容器輸入)。
   - **待辦** 剩下的出手隨所屬項目補成動作；處理完一列就刪掉。
 
     | 出手 | 現在的呼叫端 | 還缺什麼 |
     |---|---|---|
-    | `place_block`、`use_block`、`use_item`、`attack` 工具 | `ActionTools`、`EntityTools` 直接送出，`place_block` 自己等 `confirmPlacement` | 工具沒有每 tick 驅動動作的地方(R100 的工具定義) |
-    | 攻擊 | `Combat`、`CombatArchery`、`Deflect`、`DragonFight`、`ShootTask`、`CrystalTask` | 還沒有共用的攻擊動作(守門員檢查、送出、等伺服器確認)：各處直接送出，戰鬥另由 `AttackConfirm` 等確認 |
+    | `place_block`、`use_block`、`use_item` 工具 | `ActionTools`、`EntityTools` 直接送出，`place_block` 自己等 `confirmPlacement` | 工具沒有每 tick 驅動動作的地方(R100 的工具定義) |
   - **完成條件** 上表清空；`OwnershipTracker.confirmPlacement` 的呼叫端只剩 `PlaceBlock`。
 
 - [ ] **R96. 身體控制**
@@ -248,8 +248,8 @@ flowchart TD
     - 主手、副手與快捷列已收進 `game/act/Hands`：各處說要拿什麼、要備什麼，擠掉快捷列哪一格由一條規則決定，任務在 `TaskPolicy.hotbarKeep` 宣告要留的東西(採礦指定的工具、正要蓋的建材)。`Hands` 還不分誰在說：同一 tick 後說的人換掉先說的人手上的東西，各處每次出手前自己再拿一次。進度尺「直接換物品」剩 2 處：`CombatArchery` 射完弩後切走快捷列格、`Inv.unequip` 卸下副手。
     - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、對方塊出手(`useOn`、打滅腳邊的火)與撿掉落物的尋路目標 `pickupGoal`。
   - **待辦**
-    1. `Body` 分出是誰在說(使用者接手、保命反射、威脅應對、任務)並逐通道分配，搶佔改以通道為單位；通道被拿走與歸還時通知持有它的步驟，由步驟自行重入。在那之前反射仍暫停整個任務。
-    2. 拆完 `Moves`：視角併入 `Body`(同時拿掉 `Moves.beforeAim`)，出手併入 R95 的動作。
+    1. 搶佔改以通道為單位、視角併入 `Body`：在 R108 做。
+    2. `Moves` 剩下的對方塊出手併入 R95 的動作。
   - **完成條件** 搶佔以通道為單位；`Moves` 拆完。
 
 - [ ] **R97. 導航邊界**
@@ -261,7 +261,7 @@ flowchart TD
     - 導航沒有擁有者：`nav.stop` 有 23 處呼叫、`nav.busy` 有 20 處，都在反射、戰鬥、戰鬥類任務與 `Task.path`；用步驟寫成的任務只經 `WalkTo`、`WalkToEntity` 使用導航。
     - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)，視角併入 `Body` 時一起拿掉(R96 待辦 2)。
   - **待辦**
-    1. 導航成為移動通道的實作：只有持有移動通道者能設目標；「走到定點」步驟是任務使用導航的唯一入口。戰鬥類任務與反射改成向移動通道說要去哪，再拿掉 `Task.path`(與 R96 待辦 1 一起做)。
+    1. 導航有擁有者、拿掉 `Task.path`：在 R108 做。
   - **完成條件** 任務只經「走到定點」步驟使用導航；導航驗收題庫通過。
 
 - [ ] **R98. 任務搬上底座**
@@ -278,8 +278,22 @@ flowchart TD
     3. 大型任務補情境表(正常流程、每一步的失敗與回報、被打斷後從哪裡接)，逐條對到遊戲測試的情境，缺的補上。
   - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；大型任務的情境表逐條有測試。
 
+- [ ] **R108. 戰鬥與反射接上底座**
+  - **位置** `game/act/Body`、`game/act/Hands`、`game/act/Attack`、`game/nav/Nav`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`、`Task.path`、`Combat.Mover`，以及反射、戰鬥、戰鬥類任務裡的 `nav.stop`、`nav.busy`
+  - **現況**
+    - R95–R97 的底座蓋好後，任務已搬上去(R98)，戰鬥的決策也已搬進 `core/combat`；戰鬥與反射「怎麼出手、怎麼走、誰先用身體」還是各寫各的。
+    - 出手：近戰已收進 `Attack`(見 R95)。
+    - 導航沒有擁有者：`nav.stop` 23 處、`nav.busy` 20 處，分布在 `game/reflex` 的 8 個檔案、`CombatEvasion`、`CoverRoute`、四個戰鬥類任務、`Task.path`，以及 `Agent`、`Control`、`Respawn` 等進入點。每個反射開始與結束時各自停導航；戰鬥經 `Combat.Mover`、龍戰自己記上次算路的時間與目的地。
+    - 搶佔以整個任務為單位：反射開始時任務放棄所有步驟，結束後從第一步重走；只需要手的反射(進食、補圖騰)也會讓走到一半的任務停下來。`Body`、`Hands` 不分誰在說，靠「同一 tick 只有一個決策者在跑」避免互搶。
+    - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子。
+  - **待辦**
+    1. 導航有擁有者：換手(反射開始與結束、任務結束)時由一個地方放掉導航目標，各反射不再自己停；反射與戰鬥改用一個共用的「往那裡走」(重算的節流、到了沒、放掉)，取代各自的 `nav.go`/`stop`/`busy`、`Combat.Mover` 與 `Task.path`。
+    2. `Body`、`Hands` 分出是誰在說(使用者接手、保命反射、威脅應對、任務)，逐通道(移動、視角、手)分配；反射宣告自己要哪些通道。視角併入 `Body`，拿掉 `Moves.beforeAim`。
+    3. 反射沒拿走的通道，任務照常使用；步驟宣告需要的通道，通道被拿走時暫停、歸還時由步驟自行重入。在那之前反射仍暫停整個任務。
+  - **完成條件** 底座以外沒有 `nav.stop`、`nav.busy`，`Task.path` 與 `Combat.Mover` 拿掉；搶佔以通道為單位；完整一輪遊戲測試通過，戰鬥標準題庫不低於基準。
+
 - [ ] **R100. 收尾**
-  - **位置** `Agent`、5 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
+  - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
     - `Agent` 有 30 多個公開欄位，約 100 個檔案拿到它就能碰到全部；還兼管規劃快照、帳本載入與個別任務的狀態(`lastEyeThrow`、`pendingScaffolds`、`smelting`)。
     - 5 個 `register` 方法各 225–334 行，工具說明、參數結構、參數解析、事前檢查與建立任務都寫在同一個 lambda。

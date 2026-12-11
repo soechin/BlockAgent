@@ -14,6 +14,7 @@
 - **查周圍實體一律經 `Sense`**：每 tick 的決策(反射、任務、戰鬥)用 `Sense.now(mc)`，同一 tick 只掃一次；守門員、Mixin 與不以玩家為中心的查詢用 `Sense.live(...)`。不直接呼叫 `level.getEntities`、`getEntitiesOfClass`、`entitiesForRendering`。
 - **怪的固定特性加在 `MobTable`**：攻擊距離、遠程或近戰、盾擋不擋得住、傷害數值等種類固定的特性，在 `core/entity/MobTable` 加欄位或改那一列(附依據，§9)，由 `game/scan/Threats` 讀出；不在任務、反射或戰鬥裡用 `instanceof` 判斷種類。只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
 - **作物的固定特性加在 `CropTable`**：用什麼種、種在哪、怎麼算成熟、怎麼收、要不要補種，在 `core/world/CropTable` 加一列或改那一列(附依據，§9)，由 `game/scan/Crops` 讀出；不在任務、工具或觀察裡比對作物的方塊或種子種類。
+- **對實體出手經 `Attack`**：近戰(對實體按左鍵)只由 `game/act/Attack` 送出並揮手，打活的東西時記一筆等伺服器的受傷封包(`AttackConfirm`)；准不准打先問 `RuleGuard.canAttack`。丟出投擲物、射出上好弦的弩用 `Hands.useOnce`，不直接呼叫 `gameMode`。
 - **會射或丟的物品查 `RangedItems`**：是不是弓、弩、三叉戟或投擲物，以及出手的彈道，在 `core/combat/RangedTable` 一種一列，由 `game/scan/RangedItems` 讀出；不在任務、反射或戰鬥裡用 `instanceof BowItem` 這類寫法判斷。
 - **工作站與容器查 `Stations`**：工作台、熔爐、釀造台、鐵砧、箱子這些對應哪些方塊、帶哪個物品去放，在 `core/world/Station` 一種一列，由 `game/scan/Stations` 讀出；「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不要再抄一份方塊清單。
 - **任務的流程用步驟寫**：任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`/`until`/`during`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉與 tick 計數欄位；任務沒有可覆寫的暫停、恢復與收尾，結束時要收的東西寫在步驟的 `release` 或 `Task.tidy`，被反射打斷就該結束的在 `declare()` 寫 `endsWhenInterrupted`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
