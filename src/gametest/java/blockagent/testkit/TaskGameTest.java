@@ -1140,13 +1140,20 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		check(result.contains("task_done: task=harvest") && result.contains("crops=nether_wart:3") && result.contains("replanted=3")
 			&& !result.contains("skipped="), "交還後應該收完 3 株並全部補種：" + result);
+		String cells = k.server.computeOnServer(s -> {
+			StringBuilder sb = new StringBuilder();
+			for (BlockPos p : BlockPos.betweenClosed(first, last)) sb.append(' ').append(p.toShortString()).append('=').append(s.overworld().getBlockState(p));
+			return sb.toString();
+		});
 		check(k.server.computeOnServer(s -> {
 			for (BlockPos p : BlockPos.betweenClosed(first, last)) {
 				BlockState st = s.overworld().getBlockState(p);
-				if (!st.is(Blocks.NETHER_WART) || st.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) != 0) return false;
+				// 補種的是 age 0，但原版隨機刻在檢查前可能已經讓它長了一級；還沒長到成熟就是補種過的
+				if (!st.is(Blocks.NETHER_WART)
+					|| st.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) >= net.minecraft.world.level.block.NetherWartBlock.MAX_AGE) return false;
 			}
 			return true;
-		}), "三格都應該補種回去：" + result);
+		}), "三格都應該補種回去：" + cells + "\n" + result);
 		check(held(k, Items.NETHER_WART) > 0, "收下的地獄疙瘩應該撿回來：" + result);
 		k.cmd("fill " + TestKit.pos(first.below()) + " " + TestKit.pos(last) + " minecraft:air");
 		System.out.println("[ok] harvest 收到一半被接手帶走，交還後走回來收完並補種");
