@@ -55,10 +55,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -120,8 +118,6 @@ public final class Combat {
 	private static final double BLAZE_UNDER = 2.0;
 	/** 原版 SpellcasterIllager 的客戶端同步法術 ID。 */
 	private static final byte SUMMON_VEX = 1;
-	/** 打中後這麼多 tick 內死掉算自己打死的(箭還在飛、死亡動畫)。 */
-	private static final int KILL_CREDIT_TICKS = 40;
 	private static final int SUBMERGED_MISS_LIMIT = 3;
 
 	private final Kit kit;
@@ -143,13 +139,11 @@ public final class Combat {
 	/** 這 tick 的來襲時間表：「還有多久會挨打」都問它。 */
 	private Incoming incoming = Incoming.NONE;
 	private String tactic;
-	private final Set<String> used = new LinkedHashSet<>();
 	private int backoff;
 	private double closest;
 	private int noCloserTicks;
 	private int lostSightTicks;
 	private RuleGuard.Verdict blocked;
-	private int hits;
 	private long lastHoldLog = -1000;
 	private boolean prepared;
 	/** 各動作互相要知道的出手狀態(跳劈、蓄勢、戒備、打不過)。 */
@@ -161,22 +155,11 @@ public final class Combat {
 	/** 自衛時哪些怪不算威脅(剛收手還在冷卻的、任務說不必理的)。 */
 	private Supplier<Predicate<Entity>> ignored = () -> e -> false;
 
-	// ---- 戰鬥紀錄(fight_summary) ----
-	private long startTick = -1;
-	private float hpStart;
-	private int swings;
-	private int kills;
+	/** 從岸上射水裡的目標：連續幾箭沒讓牠掉血、上一次看到牠的血量。 */
 	private int submergedMisses;
 	private float submergedHealth;
-	private int crits;
-	private int hitsTaken;
-	private int shieldBlocks;
-	private int lastHurtTime;
-	private int lastShieldDamage = -1;
-	/** 最後一次打中(揮劍或放箭)的目標和 tick：目標死了是不是自己打死的。 */
-	private int lastHitId = -1;
-	private long lastHitTick = -1000;
-	private final Set<String> targets = new LinkedHashSet<>();
+	/** 這場戰鬥的紀錄(fight_summary)。 */
+	private final FightRecord record = new FightRecord();
 
 	public Combat(Kit kit, ActionLog.Source source, String logPrefix, Posture.Terms terms) {
 		this.kit = kit;
@@ -307,7 +290,7 @@ public final class Combat {
 	private void engageTarget(LivingEntity e) {
 		if (target != null) {
 			boolean died = targetDied();
-			if (died && recentlyAttackedTarget()) kills++;
+			if (died && recentlyAttackedTarget()) record.killed();
 			evasion.resetOnTargetChange(died);
 			archery.cancelDraw(Minecraft.getInstance(), "target_changed");
 		} else {
@@ -316,7 +299,7 @@ public final class Combat {
 		target = e;
 		submergedMisses = 0;
 		submergedHealth = e.getHealth();
-		targets.add(id(e));
+		record.met(id(e));
 		closest = e.distanceTo(Minecraft.getInstance().player);
 		noCloserTicks = 0;
 		lostSightTicks = 0;
@@ -333,12 +316,12 @@ public final class Combat {
 
 	/** 打到或射出過至少一次。 */
 	public boolean engaged() {
-		return hits > 0;
+		return record.hits() > 0;
 	}
 
 	/** 出手(揮劍或放箭)的次數。 */
 	public int hits() {
-		return hits;
+		return record.hits();
 	}
 
 	public RuleGuard.Verdict blocked() {
@@ -347,7 +330,7 @@ public final class Combat {
 
 	/** 用過的戰術(給 AI 看)，例如 {@code hit_and_back,creeper_run}；沒出手是 none。 */
 	public String summary() {
-		return used.isEmpty() ? "none" : String.join(",", used);
+		return record.tactics();
 	}
 
 	ThreatKind targetKind(Minecraft mc, boolean bow) {
@@ -397,11 +380,7 @@ public final class Combat {
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && nearestSwellingCreeper(mc) != null) {
 			kit.busy.claim(Occupancy.BLAST_BLOCK, Occupancy.Grip.FIRM, kit.tick() + 1);
 		}
-		if (startTick < 0) {
-			startTick = kit.tick();
-			hpStart = p.getHealth();
-			lastHurtTime = p.hurtTime;
-		}
+		if (!record.started()) record.start(kit.tick(), p);
 		if (!prepared) {
 			prepared = true;
 			// 剛穿上的護甲下一個 tick 才算進護甲值：這個 tick 先不判斷勝算，免得用 0 護甲算出「打不贏」就決定脫身
@@ -1410,21 +1389,15 @@ public final class Combat {
 		return true;
 	}
 
-	/** 記下挨打次數和盾擋次數(盾牌耐久少了 = 擋下一次)。 */
+	/** 記下挨打次數和盾擋次數，剛挨了一下就記一筆是誰打的。 */
 	private void trackDamage(LocalPlayer p) {
-		if (p.hurtTime > lastHurtTime) {
-			hitsTaken++;
+		if (record.trackDamage(p)) {
 			var src = p.getLastDamageSource();
 			Entity by = src == null ? null : src.getEntity();
 			kit.log.log(source, logPrefix + "_hurt", (src == null ? "?" : src.getMsgId()) + " by=" + (by == null ? "?" : id(by))
 				+ (by == null ? "" : " dist=" + fmt(by.distanceTo(p))) + " shield=" + (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND)
 				+ " tactic=" + tactic + " target=" + id(target));
 		}
-		lastHurtTime = p.hurtTime;
-		var off = p.getOffhandItem();
-		int dmg = off.has(DataComponents.BLOCKS_ATTACKS) ? off.getDamageValue() : -1;
-		if (dmg >= 0 && lastShieldDamage >= 0 && dmg > lastShieldDamage) shieldBlocks++;
-		lastShieldDamage = dmg;
 	}
 
 	private boolean canStrikeNow(Minecraft mc, boolean los) {
@@ -1468,11 +1441,11 @@ public final class Combat {
 
 	/** 只有剛出手的目標才算自己打死的，免得把自然死亡或別人的擊殺算進來。 */
 	private boolean recentlyAttackedTarget() {
-		return target.getId() == lastHitId && kit.tick() - lastHitTick <= KILL_CREDIT_TICKS;
+		return record.creditsKill(target.getId(), kit.tick());
 	}
 
 	private void summarize(Minecraft mc, String how) {
-		if (startTick < 0) return;
+		if (!record.started()) return;
 		LocalPlayer p = mc.player;
 		boolean targetDied = targetDied();
 		boolean killed = targetDied && recentlyAttackedTarget();
@@ -1481,18 +1454,7 @@ public final class Combat {
 		else if (targetDied) result = killed ? "killed" : "target_died";
 		else if (state.outmatched()) result = "disengaged";
 		else result = how;
-		int shots = archery.shots();
-		int arrowHits = archery.arrowHits();
-		int arrowsEmbedded = archery.arrowsEmbedded();
-		int arrowsUnconfirmed = archery.arrowsUnconfirmed();
-		kit.log.log(source, "fight_summary", "targets=" + String.join(",", targets) + " secs=" + fmt((kit.tick() - startTick) / 20.0)
-			+ " tactics=" + summary() + " swings=" + swings + " crits=" + crits + " shots=" + shots
-			+ " kills=" + (kills + (killed ? 1 : 0)) + " hp=" + Math.round(hpStart) + "->" + Math.round(p.getHealth())
-			+ " hits_taken=" + hitsTaken + " shield_blocks=" + shieldBlocks + " fight=" + startTick
-			+ " arrow_hits=" + arrowHits + " arrow_embedded=" + arrowsEmbedded + " arrow_unconfirmed=" + arrowsUnconfirmed
-			+ " arrow_pending=" + (shots - arrowHits - arrowsEmbedded - arrowsUnconfirmed) + " draw_cancelled=" + archery.drawCancels()
-			+ " result=" + result);
-		startTick = -1;
+		kit.log.log(source, "fight_summary", record.close(kit.tick(), p, killed, archery, result));
 	}
 
 	// ---- 戰術 ----
@@ -1713,18 +1675,15 @@ public final class Combat {
 		kit.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
 		kit.attack.strike(mc, opponent, source);
-		hits++;
-		swings++;
-		if (crit) crits++;
+		record.swung(crit);
 		state.landed();
 		if (opponent == target) {
-			lastHitId = target.getId();
-			lastHitTick = kit.tick();
+			record.hit(target.getId(), kit.tick());
 			evasion.clearAmbushing();
 			closest = target.distanceTo(p);
 			noCloserTicks = 0;
 		} else {
-			targets.add(id(opponent));
+			record.met(id(opponent));
 		}
 	}
 
@@ -1754,11 +1713,11 @@ public final class Combat {
 	}
 
 	long startTick() {
-		return startTick;
+		return record.startTick();
 	}
 
 	long lastHitTick() {
-		return lastHitTick;
+		return record.lastHitTick();
 	}
 
 	void clearWindups() {
@@ -1783,9 +1742,8 @@ public final class Combat {
 	}
 
 	void recordHit(LivingEntity hitTarget) {
-		hits++;
-		lastHitId = hitTarget.getId();
-		lastHitTick = kit.tick();
+		record.shot();
+		record.hit(hitTarget.getId(), kit.tick());
 	}
 
 	void forcePath(Goal goal, BlockPos key) {
@@ -1891,7 +1849,7 @@ public final class Combat {
 	void tactic(String t) {
 		if (t.equals(tactic)) return;
 		tactic = t;
-		used.add(t);
+		record.used(t);
 		kit.log.log(source, logPrefix + "_tactic", id(target) + "：" + t);
 	}
 
