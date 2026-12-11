@@ -13,7 +13,7 @@
   - 移動與挖掘限制：`allowParkour`/`allowParkourPlace`/`allowWaterBucketFall`/`useSwordToMine` = `false`、`avoidance` = `true`、`blockBreakAdditionalPenalty` = `65.0`、`blockPlacementPenalty` = `68.0`(`goto` 的目標在正上方 5 格以上、照這個成本找不到路時，改用 Baritone 預設值重算一次)。
   - 動態選項：`blocksToAvoid` 預設 `[nether_portal]`(僅 `portal enter` 清空)；`freeLook` 每 tick 依使用者轉視角狀態同步；任務專屬選項(`allowBreak`/`allowPlace`/`allowSprint`/`maxFallHeightNoWater`)依任務宣告的 `TaskPolicy.path` 套用與還原；自衛、撤退反射期間(`Reflexes.Kind.walksOnly`)一律不准放或挖方塊，與當下有沒有任務無關。
 - **尋路與工具 Mixin**：
-  - 算路的 4 個 Mixin(`CalculationContext`、`AStarPathFinder`、`PathExecutor`、`Avoidance`)只讀 `PathPolicy`(`agent.nav.policy()`)；AI 沒在執行時它是 null，連同 `ToolSetMixin` 都不介入。
+  - 算路的 4 個 Mixin(`CalculationContext`、`AStarPathFinder`、`PathExecutor`、`Avoidance`)只讀 `PathPolicy`(`Nav.policy()`)；AI 沒在執行時它是 null，連同 `ToolSetMixin` 都不介入。
   - `CalculationContextMixin`：守門員禁止破壞/放置的格子、尋路禁拆的自有正式放置方塊(`RuleGuard.canPathBreak`)以及施工禁墊腳格一律回 `COST_INF`。
   - `AStarPathFinder`、`PathExecutor`、`Avoidance`：依 §7.1 處理龍息禁入與危險方塊成本；威脅繞路只算敵意生物(遠程 16 格、近戰 8 格，成本 ×4，`DangerZones` 脫身後記 60 秒)。
   - `ToolSetMixin`：僅在 `RUNNING` 時介入尋路開路選工具，預設保護珍貴與附魔工具不拿去挖普通開路方塊，並保護 `MineTask` 指定 `tool_match` 的工具留在快捷列。

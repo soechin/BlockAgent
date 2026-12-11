@@ -166,7 +166,7 @@
 | 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 32；階段列舉 0 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 127 處、29 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 52 處、14 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -269,13 +269,13 @@ flowchart TD
   - **完成條件** `Moves` 拆完。
 
 - [ ] **R100. 收尾**
-  - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、[DEV_RULES.md](DEV_RULES.md) §1
+  - **位置** `Agent`、`game/step/Kit`、`game/tools`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
-    - `Agent` 有 30 多個公開欄位，約 100 個檔案拿到它就能碰到全部；還兼管規劃快照、帳本載入與個別任務的狀態(`lastEyeThrow`、`pendingScaffolds`、`smelting`)。
+    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；但 `Kit` 是把約 20 個底座整組給出去，不是每個類別各拿自己需要的。`game/tools` 的 9 個檔案仍拿整個 `Agent`(30 多個公開欄位)。`Agent` 還兼管規劃快照與帳本載入。
     - 5 個 `register` 方法各 225–334 行，工具說明、參數結構、參數解析、事前檢查與建立任務都寫在同一個 lambda。
     - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，`CombatPolicy` 還留著 42 個函式，約一半是只有一個呼叫端的單一條件判斷，參數最多 10 個。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
   - **待辦**
-    1. `Agent` 只做組裝與生命週期；各類別由建構子拿自己需要的東西；`Agent.get()` 只留在 Mixin 進入點。
+    1. 工具不再拿整個 `Agent`(隨待辦 2 的工具定義，每個定義列出自己要的東西)；規劃快照與帳本載入移出 `Agent`，讓它只做組裝與生命週期；`Kit` 視情況拆小。
     2. 每個工具一份定義(名稱、說明、參數結構、解析後的參數記錄、處理函式)，依領域分檔；`tools-snapshot.json` 逐字不變。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
     5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
