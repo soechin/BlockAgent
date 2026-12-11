@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** 游標與鏡頭(docs/SPEC.md S8.2a)。 */
+/** 游標與鏡頭。 */
 @Mixin(MouseHandler.class)
 public abstract class MouseHandlerMixin {
 	@Shadow
@@ -25,7 +25,7 @@ public abstract class MouseHandlerMixin {
 
 	/**
 	 * 原版只在沒開介面時更新「按著」的狀態：在遊戲畫面按下右鍵打開箱子，放開時介面開著，狀態就一直停在按著，
-	 * 接手偵測(S8.5)會以為使用者一直按著，每次恢復都馬上又暫停(2026-11-22 試玩)。放開時一律清掉。
+	 * 接手偵測會以為使用者一直按著，每次恢復都馬上又暫停。放開時一律清掉。
 	 */
 	@Inject(method = "onButton", at = @At("HEAD"))
 	private void blockagent$clearOnRelease(long window, MouseButtonInfo info, int action, CallbackInfo ci) {
@@ -44,7 +44,7 @@ public abstract class MouseHandlerMixin {
 
 	/**
 	 * AI 進行中點遊戲畫面抓回游標時，這一下只抓游標：原版會接著把它當成攻擊鍵，
-	 * 那樣會打到東西，也會被當成使用者接手(S8.5)。放開時的事件照原版處理。
+	 * 那樣會打到東西，也會被當成使用者接手。放開時的事件照原版處理。
 	 */
 	@Inject(method = "onButton", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/MouseHandler;grabMouse()V", shift = At.Shift.AFTER), cancellable = true)
 	private void blockagent$grabOnlyWhileAgentPlays(long window, MouseButtonInfo info, int action, CallbackInfo ci) {

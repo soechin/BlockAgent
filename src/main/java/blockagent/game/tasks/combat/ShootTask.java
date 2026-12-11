@@ -52,7 +52,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 瞄準射擊與投擲(docs/SPEC.md S4.2n)：照每種投射物的原版彈道算視角，發射後跟著投射物看它打到什麼。
+ * 瞄準射擊與投擲：照每種投射物的原版彈道算視角，發射後跟著投射物看它打到什麼。
  * 陸地上先停下來再射；在水裡停不下來就把自己的漂移算進去。被反射打斷就結束，回報已經射了幾發。
  */
 public final class ShootTask extends Task {
@@ -116,7 +116,7 @@ public final class ShootTask extends Task {
 		this.timeoutTicks = 20L * 60;
 	}
 
-	/** 可以用 shoot 的物品(S4.2n)。 */
+	/** 可以用 shoot 的物品。 */
 	public static boolean supports(Item item) {
 		return RangedItems.of(item) != null;
 	}
@@ -211,7 +211,7 @@ public final class ShootTask extends Task {
 		return hit.block() != null ? Fmt.pos(hit.block()) : "nothing";
 	}
 
-	/** 開工前的檢查(S4.2n)：回 null 表示可以開始；out 收集開工回覆。 */
+	/** 開工前的檢查：回 null 表示可以開始；out 收集開工回覆。 */
 	public static blockagent.core.result.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
 		BlockPos block, int count, Kv out) {
 		LocalPlayer p = mc.player;
@@ -313,7 +313,7 @@ public final class ShootTask extends Task {
 		return false;
 	}
 
-	/** 珍珠落點(S4.2n)：上方 2 格要空著；落點是岩漿、往下 4 格都沒有實心方塊(虛空邊緣)不丟。 */
+	/** 珍珠落點：上方 2 格要空著；落點是岩漿、往下 4 格都沒有實心方塊(虛空邊緣)不丟。 */
 	private static blockagent.core.result.ToolResult pearlLanding(Minecraft mc, Projectiles.Hit hit, Kv at) {
 		BlockPos land = hit.block() == null ? BlockPos.containing(hit.at()) : hit.block().relative(hit.face());
 		at.put("landing", Fmt.pos(land));

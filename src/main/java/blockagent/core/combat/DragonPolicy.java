@@ -3,7 +3,7 @@ package blockagent.core.combat;
 
 import blockagent.core.world.Hazards;
 /**
- * 終界龍戰的純邏輯(docs/SPEC.md S4.2o)：階段分類、近戰站位的幾何條件、預測噴火位置、籠子判斷、虛空邊緣扣分。
+ * 終界龍戰的純邏輯：階段分類、近戰站位的幾何條件、預測噴火位置、籠子判斷、虛空邊緣扣分。
  * 數值都用 javap 對過 26.3 原版(EnderDragon、AbstractDragonSittingPhase、DragonSittingFlamingPhase、EndSpikeFeature)。
  */
 public final class DragonPolicy {

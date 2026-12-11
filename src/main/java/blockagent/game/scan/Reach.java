@@ -79,7 +79,7 @@ public final class Reach {
 
 	/**
 	 * 朝向玩家、而且外面沒被擋住的那一面(例如地板只露出上面)。直接使用物品(水桶)時伺服器是照視線找落點，
-	 * 對準被鄰格蓋住的側面會落到隔壁格(2026-11-22 測試：倒水倒歪一格)。沒有露出來的面就退回 faceToward。
+	 * 對準被鄰格蓋住的側面會落到隔壁格(倒水會倒歪一格)。沒有露出來的面就退回 faceToward。
 	 */
 	public static Direction exposedFaceToward(Minecraft mc, BlockPos pos) {
 		Vec3 d = mc.player.getEyePosition().subtract(Vec3.atCenterOf(pos));

@@ -3,7 +3,7 @@ package blockagent.core.result;
 import java.util.Map;
 
 /**
- * 組出一行 Compact KV(docs/SPEC.md S3.0a)：空白分隔的 {@code key=value}。和 Minecraft 無關。
+ * 組出一行 Compact KV：空白分隔的 {@code key=value}。和 Minecraft 無關。
  * 值裡有空白、引號、{@code |}、{@code =} 或是空字串時自動加上 JSON 式雙引號；玩家寫的文字用 {@link #quoted} 一律加引號。
  * null 值直接略過，呼叫端不用自己判斷選填欄位。
  */
@@ -78,7 +78,7 @@ public final class Kv {
 		return sb.toString();
 	}
 
-	/** {@code id:數量} 清單，逗號分隔；空的寫 none(S3.0b)。 */
+	/** {@code id:數量} 清單，逗號分隔；空的寫 none。 */
 	public static String counts(Map<String, Integer> counts) {
 		if (counts == null || counts.isEmpty()) return "none";
 		StringBuilder s = new StringBuilder();

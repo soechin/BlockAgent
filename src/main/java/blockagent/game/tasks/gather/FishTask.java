@@ -342,7 +342,7 @@ public final class FishTask extends Task {
 		if (p != null && p.fishing != null && ROD.test(p.getMainHandItem())) UseItem.press(mc);
 	}
 
-	/** 背包裡釣竿以外的物品總數。釣竿在最後一竿斷掉時總數不變，只看釣竿以外的才算得到那一尾(M14)。 */
+	/** 背包裡釣竿以外的物品總數。釣竿在最後一竿斷掉時總數不變，只看釣竿以外的才算得到那一尾。 */
 	private static int catchTotal(net.minecraft.world.entity.player.Player p) {
 		return Inv.total(p) - Inv.count(p, Items.FISHING_ROD);
 	}

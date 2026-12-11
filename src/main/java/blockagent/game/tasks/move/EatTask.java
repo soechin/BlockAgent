@@ -23,7 +23,7 @@ import net.minecraft.world.item.component.Consumable;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 進食或飲用消耗品(docs/SPEC.md S4.2c)：拿到手上、按住使用鍵直到消耗完成並回報狀態效果變化。 */
+/** 進食或飲用消耗品：拿到手上、按住使用鍵直到消耗完成並回報狀態效果變化。 */
 public final class EatTask extends Task {
 	/** 消耗後多等 2 tick 讓伺服器同步狀態效果封包(ClientboundUpdateMobEffect / RemoveMobEffect)。 */
 	private static final int EFFECT_SYNC_TICKS = 2;

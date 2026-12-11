@@ -6,7 +6,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 物品屬性篩選語法與耐久排序偏好(docs/SPEC.md S4.2d)。純邏輯、不依賴 Minecraft 類別，便於單元測試。
+ * 物品屬性篩選語法與耐久排序偏好。純邏輯、不依賴 Minecraft 類別，便於單元測試。
  * <p>
  * 支援 {@code ench=<id>[:<min>]}、{@code stored=<id>[:<min>]}、{@code potion=<id>}、{@code name=<子字串>}、
  * {@code best_dur}/{@code low_dur}，以及純值簡寫(依序比對附魔、儲存附魔、藥水、自訂名稱/書名)；多條件以 {@code ;} 分隔(AND)。

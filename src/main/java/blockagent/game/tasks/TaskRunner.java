@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 同一時間只有一個背景任務(docs/SPEC.md S4.3)。
+ * 同一時間只有一個背景任務。
  */
 public final class TaskRunner {
 	private static final WorldEvents NO_LISTENERS = new WorldEvents();
@@ -105,7 +105,7 @@ public final class TaskRunner {
 
 	/**
 	 * 要做事前先讓出位置(client thread)：沒有任務時回 null；有任務時 replace=false 回 BUSY，
-	 * replace=true 取消舊任務再回 null。不是背景任務、但會搶快捷列和視角的動作也要先呼叫(P2-5)。
+	 * replace=true 取消舊任務再回 null。不是背景任務、但會搶快捷列和視角的動作也要先呼叫。
 	 */
 	public ToolResult claim(String name, boolean replace) {
 		ToolResult busy = reflexBusy();
@@ -120,7 +120,7 @@ public final class TaskRunner {
 		return null;
 	}
 
-	/** 非脫困反射接手時，不讓工具搶走按鍵、視角或 Baritone(H7)。 */
+	/** 非脫困反射接手時，不讓工具搶走按鍵、視角或 Baritone。 */
 	public ToolResult reflexBusy() {
 		var reflex = agent.reflexes.active();
 		if (reflex == null || reflex == blockagent.game.reflex.Reflexes.Kind.UNSTUCK) return null;
@@ -131,7 +131,7 @@ public final class TaskRunner {
 	/** 開始一個任務(client thread)。preflight 已經在呼叫前做完。 */
 	public ToolResult start(Task t, boolean replace, String preflightText) {
 		Minecraft mc = Minecraft.getInstance();
-		// 先檢查會不會被拒絕，再取消舊任務(M14：坐在載具上時 replace=true 不該白白取消舊任務)
+		// 先檢查會不會被拒絕，再取消舊任務(坐在載具上時 replace=true 不該白白取消舊任務)
 		if (t.policy().onFoot() && mc.player != null && mc.player.getVehicle() != null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", blockagent.game.Fmt.entityId(mc.player.getVehicle())),
 				"cannot start a walking task while riding", "dismount first");
@@ -179,7 +179,7 @@ public final class TaskRunner {
 		Task t = current;
 		if (t == null || t.suspended) return;
 		if (!t.policy().crossesDimensions() && t.startDim != null && mc.level != null && !mc.level.dimension().equals(t.startDim)) {
-			// 誤穿傳送門或被傳送：原本的座標和目標在新維度都不適用了(S4.3)
+			// 誤穿傳送門或被傳送：原本的座標和目標在新維度都不適用了
 			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + mc.level.dimension().identifier() + ")",
 				"targets from the previous dimension no longer apply; check get_surroundings before the next step");
 		} else if (t.elapsed() > t.timeoutTicks && !t.beforeTimeout(mc)) {
@@ -272,7 +272,7 @@ public final class TaskRunner {
 	}
 
 	/**
-	 * 完成的結果(S4.3)：{@code task=<name> <進度> <結果> hp=.. food=.. pos=..}。
+	 * 完成的結果：{@code task=<name> <進度> <結果> hp=.. food=.. pos=..}。
 	 * 附上自己的狀況，AI 不必為了看血量、位置再呼叫 get_self。
 	 */
 	static Kv doneKv(Minecraft mc, Task t) {
@@ -285,7 +285,7 @@ public final class TaskRunner {
 			.add(blockagent.game.Fmt.status(mc == null ? null : mc.player));
 	}
 
-	/** 失敗或停止的事件：{@code task=<name> code=<CODE> <進度> hp=.. food=.. pos=.. | <原因> | hint=..}(S3.0d)。 */
+	/** 失敗或停止的事件：{@code task=<name> code=<CODE> <進度> hp=.. food=.. pos=.. | <原因> | hint=..}。 */
 	static String endLine(Minecraft mc, Task t, ErrorCode code) {
 		Kv kv = Kv.of().put("task", t.name()).put("code", code).raw(t.progress())
 			.add(blockagent.game.Fmt.status(mc == null ? null : mc.player));

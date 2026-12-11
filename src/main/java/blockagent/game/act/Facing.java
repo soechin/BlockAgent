@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 /**
- * place_block 的 facing、half 與 sneak(A6、docs/SPEC.md S4.2b)：放好後方塊狀態的朝向與上下半。
+ * place_block 的 facing、half 與 sneak：放好後方塊狀態的朝向與上下半。
  * 用原版自己的放置邏輯模擬「可貼放鄰格面 × 點擊高度 × 視角」，挑出同時符合 facing 與 half 的組合。
  */
 public final class Facing {
@@ -68,7 +68,7 @@ public final class Facing {
 		return want.getSerializedName().equals(of(s));
 	}
 
-	/** 方塊有沒有上下半屬性(半磚 SlabBlock.TYPE 或樓梯/活板門 BlockStateProperties.HALF，S4.2b)。 */
+	/** 方塊有沒有上下半屬性(半磚 SlabBlock.TYPE 或樓梯/活板門 BlockStateProperties.HALF)。 */
 	public static boolean hasHalf(BlockState s) {
 		return s.hasProperty(SlabBlock.TYPE) || s.hasProperty(BlockStateProperties.HALF);
 	}
@@ -157,13 +157,13 @@ public final class Facing {
 
 	/**
 	 * 這格能不能拿來貼著放(不蹲下直接右鍵)：要是實心方塊，而且不是會打開介面或切換狀態的方塊
-	 * (箱子、工作台、門、按鈕…，P2-1)，也不點有方塊實體的(告示牌這類右鍵可能有自己的反應)。
+	 * (箱子、工作台、門、按鈕…)，也不點有方塊實體的(告示牌這類右鍵可能有自己的反應)。
 	 */
 	public static boolean canPlaceAgainst(Level level, BlockState n, BlockPos at) {
 		return canPlaceAgainst(level, n, at, false);
 	}
 
-	/** {@code sneak=true} 時允許以有方塊實體或可互動的鄰格為支撐面貼著放(S4.2b)。 */
+	/** {@code sneak=true} 時允許以有方塊實體或可互動的鄰格為支撐面貼著放。 */
 	public static boolean canPlaceAgainst(Level level, BlockState n, BlockPos at, boolean sneak) {
 		if (n.isAir() || n.canBeReplaced() || !n.getFluidState().isEmpty()) return false;
 		return sneak || (!n.hasBlockEntity() && !RuleGuard.isInteractive(level, n, at));
@@ -244,7 +244,7 @@ public final class Facing {
 	}
 
 	/**
-	 * 藍圖精準施工(R87)：為目標方塊找所有能放成符合 {@code matcher} 的(鄰格面 × 視角)方案，
+	 * 藍圖精準施工：為目標方塊找所有能放成符合 {@code matcher} 的(鄰格面 × 視角)方案，
 	 * 每個可貼靠面保留最佳方案，優先完整實心靠面與離玩家較近的面(也支援對既有同種半磚加蓋成 double)。
 	 */
 	public static List<Plan> solveCandidates(Level level, LocalPlayer p, BlockPos pos, BlockItem item,

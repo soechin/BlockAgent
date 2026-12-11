@@ -46,7 +46,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 系統性地下挖礦任務(docs/SPEC.md S4.2j)：
+ * 系統性地下挖礦任務：
  * 以逐格步進方式開 {@code stairs_down}(1×3 階梯下挖)、{@code stairs_up}(1×3 階梯上挖)或 {@code flat}(1×2 水平礦道)，
  * 每步動鎬前檢查岩漿、水流、深坑、受保護方塊與 {@code stop_on} 礦脈，依 {@code torch_every} 自動插火把，
  * 並一律記錄沿途露出的礦脈清單。

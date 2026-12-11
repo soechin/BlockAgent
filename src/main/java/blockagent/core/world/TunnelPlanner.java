@@ -6,7 +6,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 系統性地下挖礦({@code dig_tunnel}，docs/SPEC.md S4.2j)的純邏輯規劃與安全前瞻：
+ * 系統性地下挖礦({@code dig_tunnel})的純邏輯規劃與安全前瞻：
  * 階梯/水平切片座標、鄰接檢查格、火把護欄、落差判定與礦脈摘要。不依賴 Minecraft 類別，便於單元測試。
  */
 public final class TunnelPlanner {

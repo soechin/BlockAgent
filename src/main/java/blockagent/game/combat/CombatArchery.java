@@ -297,7 +297,7 @@ final class CombatArchery {
 	}
 
 	/**
-	 * 邊拉弓邊走(S9.1b kite_draw)：拉弓時只能用 0.2 倍速走(約 0.043 格/tick)，閃不開箭，只用來拉開跟近戰怪的距離。
+	 * 邊拉弓邊走(kite_draw)：拉弓時只能用 0.2 倍速走(約 0.043 格/tick)，閃不開箭，只用來拉開跟近戰怪的距離。
 	 * 有近戰怪會在放箭前趕到、或站的格子起火時，照站位挑的方向按方向鍵(不跳、不轉頭，視角留給瞄準)。
 	 */
 	private boolean kiteWhileDrawing(Minecraft mc) {
@@ -312,7 +312,7 @@ final class CombatArchery {
 	}
 
 	/**
-	 * 兩箭之間換位(S9.1b kite_reposition)：放箭後近戰怪在 6 格內、而且追不上衝刺的自己，就往遠離牠的方向衝刺，
+	 * 兩箭之間換位(kite_reposition)：放箭後近戰怪在 6 格內、而且追不上衝刺的自己，就往遠離牠的方向衝刺，
 	 * 到 8 格外或跑滿 20 tick 再拉下一弓。
 	 */
 	private void startKite(Minecraft mc) {

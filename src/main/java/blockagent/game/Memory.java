@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 依世界分開的記憶(docs/SPEC.md S4.8)。key-value 文字，單個值最多 500 字，整份最多 16 KB。
+ * 依世界分開的記憶。key-value 文字，單個值最多 500 字，整份最多 16 KB。
  * 只收白名單 key({@link #KEYS}，地點可用 {@code places_<區域>} 分成多條)；白名單外的舊 key 讀得到、刪得掉，但不能再寫。
  */
 public final class Memory {

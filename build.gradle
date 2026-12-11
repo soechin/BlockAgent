@@ -26,7 +26,7 @@ abstract class BuildTime implements org.gradle.api.provider.ValueSource<String, 
 version = providers.of(BuildTime) {}.get()
 
 repositories {
-	// Baritone 官方 release(GitHub)，docs/SPEC.md S1.3
+	// Baritone 官方 release(GitHub)，docs/SPEC.md §1
 	ivy {
 		name = 'BaritoneReleases'
 		url = 'https://github.com/cabaletta/baritone/releases/download/'
@@ -101,7 +101,7 @@ processResources {
 	filesMatching('fabric.mod.json') {
 		expand 'version': version
 	}
-	// MCP prompts/get 的玩法說明(docs/SPEC.md S11.2a)：跟專用 CLI 用的是同一份檔案
+	// MCP prompts/get 的玩法說明：跟專用 CLI 用的是同一份檔案
 	from(rootProject.file('prompts')) {
 		include 'how-to-play.md'
 		into 'blockagent/prompts'
@@ -166,7 +166,7 @@ test {
 	dependsOn 'pythonTest'
 }
 
-// 規劃服務(bin/blockagent-planner)的 Python 測試，跟著 ./gradlew test 一起跑(docs/REVIEW.md M16)。要 Python 3.11 以上(bin/python311 找)。
+// 規劃服務(bin/blockagent-planner)的 Python 測試，跟著 ./gradlew test 一起跑。要 Python 3.11 以上(bin/python311 找)。
 tasks.register('pythonTest', Exec) {
 	inputs.dir('src/test/python')
 	inputs.files('bin/blockagent', 'bin/models.default.json', 'bin/blockagent-claude', 'bin/blockagent-codex',
@@ -190,7 +190,7 @@ tasks.register('cliTest', Test) {
 	outputs.upToDateWhen { false }
 }
 
-// docs/SPEC.md S10.2：正式 jar 不能包含測試功能
+// 正式 jar 不能包含測試功能(docs/SPEC.md §9)
 def verifyReleaseJar = tasks.register('verifyReleaseJar') {
 	def jarFile = tasks.named('jar').flatMap { it.archiveFile }
 	inputs.file(jarFile)

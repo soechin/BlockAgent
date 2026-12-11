@@ -55,9 +55,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 找到指定方塊，走過去、挖、撿起來，直到數量達到(M2.8 的 mine)。
+ * 找到指定方塊，走過去、挖、撿起來，直到數量達到(mine)。
  * <p>
- * 全面由本任務自行掃描目標、規劃站位與挖掘，導航僅負責點對點移動(docs/REVIEW.md R91、R93)：
+ * 全面由本任務自行掃描目標、規劃站位與挖掘，導航僅負責點對點移動：
  * 整棵樹(26 鄰接原木群集)由下往上砍完再換下一棵、高處殘幹自動搭單格鷹架並於收尾時由上往下拆除，
  * 掉落物卡在天然樹葉上時先打掉支撐樹葉再撿起；{@code search=true} 且周圍找不到目標時改沿外擴航點尋路探索新區塊。
  * <p>
@@ -113,7 +113,7 @@ public final class MineTask extends Task {
 	private final int radius;
 	private final boolean search;
 	private final boolean treeTarget;
-	/** 尋路執行緒會讀：指定附魔或耐久篩選工具(不可變物件，執行緒安全，S4.2i)。 */
+	/** 尋路執行緒會讀：指定附魔或耐久篩選工具(不可變物件，執行緒安全)。 */
 	private final ItemMatcher toolMatcher;
 	private final MineFinish finish;
 
@@ -144,7 +144,7 @@ public final class MineTask extends Task {
 	private BlockPos exploreGoal;
 	private boolean exploring;
 
-	/** 純邏輯：又一個目標走不到時的連續次數；離開原地或挖到新方塊就從這一次重新算(R8)。 */
+	/** 純邏輯：又一個目標走不到時的連續次數；離開原地或挖到新方塊就從這一次重新算。 */
 	public static int nextStranded(int current, boolean movedAway, boolean minedChanged) {
 		return movedAway || minedChanged ? 1 : current + 1;
 	}
@@ -175,7 +175,7 @@ public final class MineTask extends Task {
 		if (search) this.timeoutTicks = Math.min(timeoutTicks, 5 * 60 * 20L + count * 60 * 20L);
 	}
 
-	/** 本次採礦指定的工具留在快捷列(S4.2i)。 */
+	/** 本次採礦指定的工具留在快捷列。 */
 	private Predicate<ItemStack> hotbarKeep() {
 		return toolMatcher.isAny() ? null : s -> toolMatcher.matches(Inv.infoOf(s));
 	}
@@ -444,7 +444,7 @@ public final class MineTask extends Task {
 		}
 	}
 
-	// ---- 砍樹與局部挖掘(R91、R93) ----
+	// ---- 砍樹與局部挖掘 ----
 
 	private BlockPos pickNextLocalTarget(Minecraft mc) {
 		if (treeTarget) return pickNextTreeTarget(mc);

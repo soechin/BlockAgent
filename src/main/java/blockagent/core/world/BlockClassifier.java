@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 天然方塊白名單(docs/SPEC.md S7.3a)：清單裡的才算天然，其他(包括不認得的)一律算人造。
+ * 天然方塊白名單：清單裡的才算天然，其他(包括不認得的)一律算人造。
  * 清單可以是方塊 id(minecraft:stone)或 tag(#minecraft:logs)。
  * 另有只在某個維度才算天然的方塊 id(例如地獄裡的地獄疙瘩)。
  */

@@ -14,7 +14,7 @@ import java.util.HexFormat;
 import java.util.Locale;
 
 /**
- * 依世界分開存資料的鍵(docs/SPEC.md S4.8)。
+ * 依世界分開存資料的鍵。
  * 單人：sp-<存檔資料夾名>(有非英數字元時加上雜湊)；直接連線：mp-<位址雜湊>；LAN：lan-<正規化位址與 MOTD 的雜湊>。
  */
 public final class WorldKey {

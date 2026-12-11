@@ -41,7 +41,7 @@ final class ObserveTools {
 	}
 
 	static void register(ToolRegistry t, Agent a) {
-		// ===== 觀察(S3.2) =====
+		// ===== 觀察 =====
 		t.register("get_self", "Own status: pos, dimension, biome, facing, game mode, hp/food/air/xp, effects, held items "
 				+ "(durability, enchantments, potion), armor, inventory, task, session, reflexes, time.",
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.self(mc))));
@@ -148,7 +148,7 @@ final class ObserveTools {
 				});
 			});
 
-		// ===== 叫醒(S5.1) =====
+		// ===== 叫醒 =====
 		t.register("wait_events", "Wait for game events (long poll). task_only=true returns as soon as the current task ends; "
 				+ "progress events do not wake it.",
 			Hints.READ, Schema.object().integer("max_wait_sec", null, false).range(1, 120).def(30)
@@ -183,7 +183,7 @@ final class ObserveTools {
 				});
 			});
 
-		// ===== 記憶(S4.8) =====
+		// ===== 記憶 =====
 		t.register("memory_read", "Read this world's memory.", Hints.READ, Schema.object().build(),
 			args -> {
 				if (!a.memory.loaded()) return notInWorld();
@@ -229,7 +229,7 @@ final class ObserveTools {
 				}
 			});
 
-		// ===== 計畫(S5.6) =====
+		// ===== 計畫 =====
 		t.register("plan", "Your current plan (kept by the mod; a fresh result from request_plan replaces it). "
 				+ "Task results and idle reminders show the current step as plan_step=n/m. "
 				+ "show (default); done = the current step is complete, move to the next; set = write or adjust a short-term/local plan yourself "
@@ -293,7 +293,7 @@ final class ObserveTools {
 				}
 			});
 
-		// ===== 反射開關(S9.4) =====
+		// ===== 反射開關 =====
 		t.register("list_reflexes", "List reflexes and whether each is on.", Hints.READ, Schema.object().build(),
 			args -> {
 				Kv kv = Kv.of();

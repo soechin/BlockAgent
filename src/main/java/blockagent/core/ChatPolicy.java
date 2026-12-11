@@ -1,7 +1,7 @@
 package blockagent.core;
 
 /**
- * AI 發言的規則(docs/SPEC.md S6.2、S6.4、S6.5)。
+ * AI 發言的規則。
  */
 public final class ChatPolicy {
 	public static final String PREFIX = "[AI] ";
@@ -84,7 +84,7 @@ public final class ChatPolicy {
 		return new Ok(msg);
 	}
 
-	/** 最後防線(S6.3)：模組送出的聊天一定要有前綴，而且不是指令。 */
+	/** 最後防線：模組送出的聊天一定要有前綴，而且不是指令。 */
 	public static boolean isAllowedOutgoing(String message) {
 		return message != null && message.startsWith(PREFIX);
 	}

@@ -63,9 +63,9 @@ final class CombatSensing {
 	}
 
 	/**
-	 * 16 格內最該處理的怪物；沒有回傳 null。只看自己和怪物，不看其他玩家(S4.7)。
-	 * 除了要避開的，都要看得到才算(H8：隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
-	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(S4.2o：只由 hunt(target=ender_dragon) 處理)。
+	 * 16 格內最該處理的怪物；沒有回傳 null。只看自己和怪物，不看其他玩家。
+	 * 除了要避開的，都要看得到才算(隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
+	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(只由 hunt(target=ender_dragon) 處理)。
 	 */
 	static Combat.Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
 		List<Combat.Rival> seen = survey(mc, a, ignore);

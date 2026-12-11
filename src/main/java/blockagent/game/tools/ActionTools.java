@@ -254,7 +254,7 @@ final class ActionTools {
 				String target = g.strOrInt("target");
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> {
-					// 終界龍(S4.2o)：AI 明講要打的是龍，改用龍戰打法，不受 48 格限制
+					// 終界龍：AI 明講要打的是龍，改用龍戰打法，不受 48 格限制
 					Entity dragon = resolveEntity(mc, target, DRAGON_RANGE, x -> x instanceof EnderDragon);
 					if (dragon != null || norm(target).equals("minecraft:ender_dragon")) return startDragon(a, mc, (EnderDragon) dragon, target, replace);
 					Entity e = resolveEntity(mc, target, 48, x -> x instanceof LivingEntity && x != mc.player);
@@ -313,7 +313,7 @@ final class ActionTools {
 	/** 終界龍飛得遠：找整個已載入範圍。 */
 	private static final double DRAGON_RANGE = 512;
 
-	/** hunt(target=ender_dragon)(S4.2o)：開工前的檢查與提醒。 */
+	/** hunt(target=ender_dragon)：開工前的檢查與提醒。 */
 	private static ToolResult startDragon(Agent a, Minecraft mc, EnderDragon dragon, String target, boolean replace) {
 		LocalPlayer p = mc.player;
 		if (!mc.level.dimension().equals(Level.END)) {
@@ -456,7 +456,7 @@ final class ActionTools {
 			if (cur == desired) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK already").put("item", Inv.id(item)).put("pos", Fmt.pos(p))));
 			return CompletableFuture.completedFuture(a.tasks.start(new CommandBlockTask(a, mc.level, p, cur, desired), replace, null));
 		}
-		// 不貼箱子、工作台、門、按鈕這類方塊：沒蹲下右鍵會打開介面或切換方塊(P2-1，跟 facing 共用判斷)
+		// 不貼箱子、工作台、門、按鈕這類方塊：沒蹲下右鍵會打開介面或切換方塊(跟 facing 共用判斷)
 		Direction support = null;
 		for (Direction d : Direction.values()) {
 			if (Facing.canPlaceAgainst(mc.level, mc.level.getBlockState(p.relative(d)), p.relative(d))) {
@@ -474,7 +474,7 @@ final class ActionTools {
 		}
 		int idx = Inv.findBestWithOffhand(mc.player, item, ItemMatcher.ANY);
 		if (idx < 0) return CompletableFuture.completedFuture(missingItem(item, 0, 1));
-		// 不是背景任務，但會搶快捷列和視角：照樣尊重進行中的任務和 replace(P2-5)
+		// 不是背景任務，但會搶快捷列和視角：照樣尊重進行中的任務和 replace
 		ToolResult busy = a.tasks.claim("place_block", replace);
 		if (busy != null) return CompletableFuture.completedFuture(busy);
 		if ((idx >= 9 || idx == Inv.OFFHAND_SLOT) && mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
@@ -523,7 +523,7 @@ final class ActionTools {
 		});
 	}
 
-	/** place_block 指定 facing/half/sneak(A6、S4.2b)：創造模式能用指令時直接寫進狀態，否則模擬鄰格與點擊高度。 */
+	/** place_block 指定 facing/half/sneak：創造模式能用指令時直接寫進狀態，否則模擬鄰格與點擊高度。 */
 	private static ToolResult placeStructured(Agent a, Minecraft mc, BlockPos p, Item item, Direction facing, String half, boolean sneak, boolean replace) {
 		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", Fmt.pos(p))
 			.put("facing", facing == null ? null : facing.getSerializedName())
@@ -594,7 +594,7 @@ final class ActionTools {
 	}
 
 
-	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品(S4.2c)。 */
+	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品。 */
 	private static ToolResult startEat(Agent a, Minecraft mc, Item item, ItemMatcher matcher, boolean replace) {
 		LocalPlayer p = mc.player;
 		Item chosenItem = item;
@@ -637,7 +637,7 @@ final class ActionTools {
 	}
 
 	/**
-	 * 目的地被怪物圍住(在遠程怪射程或近戰怪 8 格內)：尋路會盡量繞開，但目的地本身繞不開，先告訴 AI(S9.1b)。
+	 * 目的地被怪物圍住(在遠程怪射程或近戰怪 8 格內)：尋路會盡量繞開，但目的地本身繞不開，先告訴 AI。
 	 */
 	static void warnHostileDestination(Agent a, Minecraft mc, int x, Integer y, int z) {
 		String near = a.danger.nearDestination(mc, x, y, z, a.tick());

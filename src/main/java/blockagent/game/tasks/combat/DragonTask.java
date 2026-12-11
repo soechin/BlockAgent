@@ -25,7 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 
 /**
- * 打終界龍(docs/SPEC.md S4.2o，{@code hunt(target=ender_dragon)})。怎麼打交給 {@link DragonFight}；
+ * 打終界龍({@code hunt(target=ender_dragon)})。怎麼打交給 {@link DragonFight}；
  * 這裡管進度、時間上限(20 分鐘)、打倒後等出口傳送門亮起來。
  */
 public final class DragonTask extends Task {

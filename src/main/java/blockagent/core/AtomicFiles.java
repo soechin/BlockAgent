@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-/** 先寫暫存檔再搬過去，寫到一半當掉也不會留下半個檔案(docs/REVIEW.md M5)。 */
+/** 先寫暫存檔再搬過去，寫到一半當掉也不會留下半個檔案。 */
 public final class AtomicFiles {
 	private AtomicFiles() {
 	}

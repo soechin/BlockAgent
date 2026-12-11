@@ -8,7 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 所有權帳本(docs/SPEC.md S7.4)：只記錄自己放的方塊。以(維度, 位置)為鍵，維度是
+ * 所有權帳本：只記錄自己放的方塊。以(維度, 位置)為鍵，維度是
  * {@code minecraft:overworld} 這種 id，位置用 BlockPos.asLong 相同的打包方式(docs/REVIEW.md C2)。
  * 不依賴 Minecraft，方便單元測試。
  */
@@ -79,12 +79,12 @@ public final class OwnershipLedger {
 		return p != null && withinConfirmationWindow(p.tick(), tick) ? p : null;
 	}
 
-	/** 本客戶端剛送出放置、尚未逾期的等待確認格(供拆鷹架暫時保留，避免確認未回就移出名單，R88)。 */
+	/** 本客戶端剛送出放置、尚未逾期的等待確認格(供拆鷹架暫時保留，避免確認未回就移出名單)。 */
 	public boolean hasPendingPlacement(String dim, long pos, long tick) {
 		return activePending(dim, pos, tick) != null;
 	}
 
-	/** 本客戶端剛送出放置、尚未逾期的同種方塊(供 canPlaceInto 避免墊腳競態誤報，不放寬 canBreak，R4)。 */
+	/** 本客戶端剛送出放置、尚未逾期的同種方塊(供 canPlaceInto 避免墊腳競態誤報，不放寬 canBreak)。 */
 	public boolean isPendingSelf(String dim, long pos, String blockId, long tick) {
 		Pending p = activePending(dim, pos, tick);
 		return p != null && p.blockId().equals(blockId);

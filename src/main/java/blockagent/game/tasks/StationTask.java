@@ -36,7 +36,7 @@ import java.util.function.Predicate;
 
 /**
  * 走到某個方塊並使用它：睡覺(sleep)、箱子看內容/放/拿東西(chest action=list|put|take)。
- * 箱子操作支援 {@link ItemMatcher} 屬性篩選與副手換回(S4.2d、S4.2e)。
+ * 箱子操作支援 {@link ItemMatcher} 屬性篩選與副手換回。
  */
 public final class StationTask extends Task {
 	/** 離床多近就不必再走(格，量到床腳底面中心)：躺上床的距離限制是 2 格多一點，留一點餘裕。 */

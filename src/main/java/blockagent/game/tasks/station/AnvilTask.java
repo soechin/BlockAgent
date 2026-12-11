@@ -29,7 +29,7 @@ import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 
 /**
- * 鐵砧任務(docs/SPEC.md S4.2g)：支援 {@code preview} 與 {@code apply}(合併裝備、附魔書、修補材料與改名/命名牌)。
+ * 鐵砧任務：支援 {@code preview} 與 {@code apply}(合併裝備、附魔書、修補材料與改名/命名牌)。
  * 處理完成時鐵砧 12% 機率降級或碎裂關閉介面的原版行為。
  */
 public final class AnvilTask extends Task {

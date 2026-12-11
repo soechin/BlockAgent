@@ -16,8 +16,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * 所有工具的名稱、說明、參數 schema、MCP annotations 與處理函式。和 Minecraft 無關(docs/SPEC.md S2.1、S11.2)。
- * Claude Code 和 Codex 看到的工具清單都由這裡產生(S2.3)。
+ * 所有工具的名稱、說明、參數 schema、MCP annotations 與處理函式。和 Minecraft 無關。
+ * Claude Code 和 Codex 看到的工具清單都由這裡產生。
  */
 public final class ToolRegistry {
 	@FunctionalInterface
@@ -190,7 +190,7 @@ public final class ToolRegistry {
 		return register(name, description, null, schema, handler);
 	}
 
-	/** 依工具名稱決定在回應附加的文字，例如未讀事件摘要(S5.4)。 */
+	/** 依工具名稱決定在回應附加的文字，例如未讀事件摘要。 */
 	public void setResponseSuffix(Function<String, String> suffix) {
 		this.responseSuffix = suffix;
 	}

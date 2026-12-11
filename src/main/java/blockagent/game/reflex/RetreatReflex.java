@@ -279,9 +279,9 @@ final class RetreatReflex implements Reflex {
 					swelling = Combat.nearestSwellingCreeper(mc);
 					yield swelling != null;
 				}
-				// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉(S9.1b)
+				// 撤退時飛進攻擊距離的火球、風彈、子彈也先打掉
 				case DEFLECT -> true;
-				// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射；S9.1b)
+				// 箭閃得開就邊跑邊側移閃開，不停下來舉盾(停下來近戰怪會追上、其他射手接著射)
 				case DODGE_SHOT -> {
 					watch();
 					yield guarding && guard.dodgeable();

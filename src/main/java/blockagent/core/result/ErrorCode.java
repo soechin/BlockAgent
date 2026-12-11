@@ -1,7 +1,7 @@
 package blockagent.core.result;
 
 /**
- * 錯誤碼清單(docs/SPEC.md S3.6)。{@link #hint} 是這個錯誤常用的下一步(S3.0d)，工具有更具體的建議時會覆蓋。
+ * 錯誤碼清單。{@link #hint} 是這個錯誤常用的下一步，工具有更具體的建議時會覆蓋。
  */
 public enum ErrorCode {
 	MISSING_MATERIALS("gather or craft the missing items first"),

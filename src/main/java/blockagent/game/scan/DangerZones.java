@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 尋路要繞開的怪物範圍(docs/SPEC.md S9.1b)：看得到(載入中)的威脅，加上脫身或撤退時記下、之後看不到的怪物位置。
+ * 尋路要繞開的怪物範圍：看得到(載入中)的威脅，加上脫身或撤退時記下、之後看不到的怪物位置。
  * 遠程怪繞開到射程外({@link CombatPolicy#AVOID_RANGED_RADIUS})，近戰怪和苦力怕 {@link CombatPolicy#AVOID_MELEE_RADIUS}。
  * 活著的威脅來自世界快照({@link WorldSnapshot#threats})。Baritone 在算路線的執行緒讀這份清單(AvoidanceMixin)，
  * 讀到的是主執行緒發布的不可變清單，記憶用 synchronized。

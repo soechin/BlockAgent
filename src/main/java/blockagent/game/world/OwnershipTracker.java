@@ -22,8 +22,8 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * 把自己放的方塊記進所有權帳本(docs/SPEC.md S7.4)。由 Mixin 和事件呼叫。
- * 掉落物撿到就是自己的(S7.6)，這裡只把物品事件轉給狩獵任務。
+ * 把自己放的方塊記進所有權帳本。由 Mixin 和事件呼叫。
+ * 掉落物撿到就是自己的，這裡只把物品事件轉給狩獵任務。
  */
 public final class OwnershipTracker {
 	/** 方塊放置或切換的伺服器確認結果，保留發送與收到 tick 供事後重建延遲或覆蓋。 */
@@ -79,7 +79,7 @@ public final class OwnershipTracker {
 
 	// ---- 方塊 ----
 
-	/** useItemOn 成功放置方塊之後(不管是誰按的，都是同一個玩家)。門、床、高植物的另一格一起記(H3)。 */
+	/** useItemOn 成功放置方塊之後(不管是誰按的，都是同一個玩家)。門、床、高植物的另一格一起記。 */
 	public void onPlaceAttempt(BlockPos pos, BlockState expected) {
 		onPlaceAttempt(pos, expected, false);
 	}
@@ -219,7 +219,7 @@ public final class OwnershipTracker {
 		agent.ledger.onBlockUpdate(dim, p, RuleGuard.blockId(state), state.isAir(), now(), true);
 	}
 
-	// ---- 掉落物(S7.6：撿到就是自己的) ----
+	// ---- 掉落物(撿到就是自己的) ----
 
 	public void onEntityLoad(Entity e) {
 		if (e instanceof ItemEntity item) {
@@ -245,7 +245,7 @@ public final class OwnershipTracker {
 
 	// ---- tick ----
 
-	/** 換世界時清掉上個世界留下的暫存狀態，免得把舊世界的 died 事件帶過來(M5)。 */
+	/** 換世界時清掉上個世界留下的暫存狀態，免得把舊世界的 died 事件帶過來。 */
 	public void reset() {
 		long t = now();
 		selfCaused.clear();

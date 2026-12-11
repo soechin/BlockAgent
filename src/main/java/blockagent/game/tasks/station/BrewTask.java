@@ -34,7 +34,7 @@ import java.util.Locale;
 import java.util.function.Predicate;
 
 /**
- * 釀造台(docs/SPEC.md S4.2l)：{@code brew} 補烈焰粉、放瓶子與藥材、等釀好再取出；{@code list} 讀內部狀態；
+ * 釀造台：{@code brew} 補烈焰粉、放瓶子與藥材、等釀好再取出；{@code list} 讀內部狀態；
  * {@code take} 取出瓶子格。
  * 槽位(已用 javap 確認 BrewingStandMenu 建構順序)：0–2 瓶子、3 藥材、4 燃料；資料 0=剩餘釀造 tick、1=剩餘燃料次數。
  */

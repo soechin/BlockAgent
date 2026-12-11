@@ -27,7 +27,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 判斷鐵門(IRON_DOOR)是否附帶可從玩家這側觸發的紅石開關(壓力板、按鈕、拉桿，docs/REVIEW.md R90)。
+ * 判斷鐵門(IRON_DOOR)是否附帶可從玩家這側觸發的紅石開關(壓力板、按鈕、拉桿)。
  * <p>
  * 執行緒安全契約：尋路階段({@link #traverseDoorMiningCost}、{@link #canWalkThroughIronDoor})會在 Baritone
  * 背景尋路執行緒被呼叫，因此只能透過 {@link BlockStateInterface#access} 或方法傳入的 {@link BlockGetter} 讀快照方塊，

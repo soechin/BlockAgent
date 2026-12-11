@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** 用 Baritone 實作的 {@link Nav}：Baritone 的存取與固定設定(docs/SPEC.md S1.4)。 */
+/** 用 Baritone 實作的 {@link Nav}：Baritone 的存取與固定設定。 */
 public final class BaritoneNav implements Nav {
 	/**
 	 * 破塊尋路額外懲罰(Baritone 預設 2.0 tick，穿 1×2 石牆只比走路貴 ~5 格)；
@@ -94,7 +94,7 @@ public final class BaritoneNav implements Nav {
 		baritone().getCustomGoalProcess().setGoalAndPath(BaritoneGoals.of(goal));
 	}
 
-	/** 取消所有 Baritone 尋路行為並清空輸入覆蓋(S8.2 第 2 步)。 */
+	/** 取消所有 Baritone 尋路行為並清空輸入覆蓋。 */
 	@Override
 	public void stop() {
 		IBaritone b = baritone();
@@ -252,13 +252,13 @@ public final class BaritoneNav implements Nav {
 		s.blockPlacementPenalty.value = want.cheapScaffold() ? s.blockPlacementPenalty.defaultValue : BLOCK_PLACEMENT_PENALTY;
 		// 不拿劍挖方塊，避免拿劍砍樹、挖石頭耗損耐久
 		s.useSwordToMine.value = false;
-		// 尋路避開敵對生物(S9.1b)：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
+		// 尋路避開敵對生物：8 格內有怪的路線成本較高。Baritone 已排除沒生氣的終界使者、殭屍化豬布林和亮處的蜘蛛
 		s.avoidance.value = true;
-		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以(S4.2k)
+		// 傳送門方塊 Baritone 當成空氣，一般走路不准穿過，只有進門任務可以
 		s.blocksToAvoid.value = want.portals() ? List.of() : List.of(Blocks.NETHER_PORTAL);
 	}
 
-	/** Baritone 的 {@code freeLook}：true 時只改移動方向、不動鏡頭(S1.4、S8.2a)。 */
+	/** Baritone 的 {@code freeLook}：true 時只改移動方向、不動鏡頭。 */
 	@Override
 	public void freeLook(boolean looking) {
 		Settings s = BaritoneAPI.getSettings();
@@ -266,7 +266,7 @@ public final class BaritoneNav implements Nav {
 	}
 
 	/**
-	 * 裝的是不是 unoptimized 版的 Baritone(H10)。混淆版(baritone-standalone-fabric)的類別名稱被改掉了，
+	 * 裝的是不是 unoptimized 版的 Baritone。混淆版(baritone-standalone-fabric)的類別名稱被改掉了，
 	 * 模組的 Baritone Mixin 會靜默略過，守門員在尋路時就不會生效，所以啟動時要明講。
 	 */
 	public static boolean mixinTargetsPresent() {

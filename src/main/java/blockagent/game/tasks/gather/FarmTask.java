@@ -288,7 +288,7 @@ public final class FarmTask extends Task {
 	/**
 	 * 鋤地後等伺服器回送耕地上方那格才播種。原版 ServerGamePacketListenerImpl.handleUseItemOn 處理完點擊，
 	 * 會立刻回送點擊格與 clickedPos.relative(face) 兩格的方塊更新；若照客戶端預測的耕地搶先播種，
-	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢(S7.4)。
+	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
 	 */
 	private CompletableFuture<OwnershipTracker.Confirmation> tillEcho;
 

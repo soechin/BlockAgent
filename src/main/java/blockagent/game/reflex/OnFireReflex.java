@@ -45,7 +45,7 @@ final class OnFireReflex implements Reflex {
 	}
 
 	/**
-	 * 著火時有沒有事可做(S9.1)：站在成片火或打不到的火裡就走開，附近 8 格有水就去泡水；
+	 * 著火時有沒有事可做：站在成片火或打不到的火裡就走開，附近 8 格有水就去泡水；
 	 * 站在可就地打滅的小撮火上直接打滅，不搶占任務或自衛；都沒有的話跑也沒用(例如地獄被烈焰使者火球打中)，等火自己熄。
 	 */
 	private String fireReason(Minecraft mc) {

@@ -23,7 +23,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 投射物在世界裡怎麼飛(docs/SPEC.md S4.2n、S7.7)：手上的東西現在出手會是哪一種彈道、射手速度、水，
+ * 投射物在世界裡怎麼飛：手上的東西現在出手會是哪一種彈道、射手速度、水，
  * 以及照 {@link Ballistics} 一步一步檢查先撞到方塊還是實體。射擊工具、戰鬥和守門員共用。
  */
 public final class Projectiles {
@@ -48,7 +48,7 @@ public final class Projectiles {
 		return facts != null && facts.kind() == RangedFacts.Kind.THROW ? facts.model() : null;
 	}
 
-	/** 出手時原版會加上的射手速度(S4.2n)：這一 tick 的位移，在地上時不算垂直；坐在別人駕駛的載具上用載具的。 */
+	/** 出手時原版會加上的射手速度：這一 tick 的位移，在地上時不算垂直；坐在別人駕駛的載具上用載具的。 */
 	public static Ballistics.Vel shooterVel(Player p) {
 		Entity v = p.getVehicle();
 		Entity mover = v != null && v.getControllingPassenger() != p ? v : p;
@@ -99,7 +99,7 @@ public final class Projectiles {
 
 	/**
 	 * 一步一步模擬：先看這一步有沒有撞到方塊(縮短到撞牆點)，再看這一段碰到哪個實體(生物、盔甲座、物品展示框、畫、終界水晶)。
-	 * 受保護的生物碰撞箱放寬 0.6 格，其他 0.3 格(S7.7)。
+	 * 受保護的生物碰撞箱放寬 0.6 格，其他 0.3 格。
 	 */
 	public static Hit trace(Level level, Entity shooter, Ballistics.Model m, Vec3 from, double[] v) {
 		var f = new Ballistics.Flight(m, from.x, from.y, from.z, v, water(level));

@@ -14,21 +14,21 @@ import java.util.List;
  * config/blockagent.json。只有使用者能改，AI 改不了(沒有對應的工具)。
  */
 public final class Config {
-	/** 發言間隔下限(秒)，S6.4。 */
+	/** 發言間隔下限(秒)。 */
 	public int chatIntervalSeconds = 15;
-	/** 是否允許發言，S6.5。 */
+	/** 是否允許發言。 */
 	public boolean chatEnabled = true;
-	/** 閒置提醒間隔(秒)，S5.3。 */
+	/** 閒置提醒間隔(秒)。 */
 	public int idleReminderSeconds = 60;
-	/** 偵測使用者接手，S8.5。 */
+	/** 偵測使用者接手。 */
 	public boolean takeoverDetection = true;
-	/** 單一任務的時間上限(分鐘)，S4.3。 */
+	/** 單一任務的時間上限(分鐘)。 */
 	public int taskTimeoutMinutes = 10;
-	/** 鎖定為開啟、AI 關不掉的反射，S9.4。 */
+	/** 鎖定為開啟、AI 關不掉的反射。 */
 	public List<String> lockedReflexes = new ArrayList<>();
-	/** 額外的私訊格式(正規表示式)，S3.5。 */
+	/** 額外的私訊格式(正規表示式)。 */
 	public List<String> privateMessagePatterns = new ArrayList<>();
-	/** MCP 伺服器的起始 port，S11.1。 */
+	/** MCP 伺服器的起始 port。 */
 	public int mcpPort = 47615;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();

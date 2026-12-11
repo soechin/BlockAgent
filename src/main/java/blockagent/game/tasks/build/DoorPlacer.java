@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 藍圖的門(S4.8a)：其他格子都處理完之後，一扇一扇用一般放置裝上。
+ * 藍圖的門：其他格子都處理完之後，一扇一扇用一般放置裝上。
  * 門的朝向跟著玩家面對的方向，所以站在門朝向的反方向(屋內)那一格，面向門口放下去。
  */
 final class DoorPlacer {
@@ -80,7 +80,7 @@ final class DoorPlacer {
 		return placed;
 	}
 
-	/** 沒裝上的門，每個是 {@code x,y,z:原因}(S3.0b)。 */
+	/** 沒裝上的門，每個是 {@code x,y,z:原因}。 */
 	List<String> failed() {
 		return failed;
 	}
@@ -161,7 +161,7 @@ final class DoorPlacer {
 
 	/**
 	 * 要站在門的內側、面向門口，而且身體不能卡在門的兩格裡(站在門口上時原版放不下去，方向也算不準)。
-	 * 門朝哪邊看的是玩家面向最接近的水平方向：側向偏移比前後距離大時會裝歪 90°(H12)。
+	 * 門朝哪邊看的是玩家面向最接近的水平方向：側向偏移比前後距離大時會裝歪 90°。
 	 */
 	private static boolean inPosition(LocalPlayer player, BlockPos pos, Direction facing) {
 		Vec3 toDoor = Vec3.atCenterOf(pos).subtract(player.position());

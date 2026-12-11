@@ -71,7 +71,7 @@ final class WorldTools {
 	}
 
 	static void register(ToolRegistry t, Agent a) {
-		// ===== 高階命令(S4.1、S4.4) =====
+		// ===== 高階命令 =====
 		taskTool(t, a, "clear_area", "Walk over and clear natural blocks of given types in a box, like a normal player. "
 				+ "Only cells loaded and matching at start are handled.",
 			Hints.DESTRUCTIVE, area(Schema.object())
@@ -187,7 +187,7 @@ final class WorldTools {
 					}
 					Set<String> pullOffhandKeep = null;
 					if (!mc.player.getOffhandItem().isEmpty()) {
-						// 材料在副手(R12)：先做純檢查，通過 BUSY 後再於 CraftTask.start 換回主背包(工作台畫面沒有副手格)
+						// 材料在副手：先做純檢查，通過 BUSY 後再於 CraftTask.start 換回主背包(工作台畫面沒有副手格)
 						Map<String, Integer> mainOnly = new HashMap<>();
 						Inv.summary(mc.player).forEach((k, v) -> mainOnly.put("minecraft:" + k, v));
 						if (!a.recipes.planCraft(id, count, mainOnly, table != null).ok()) {
@@ -351,7 +351,7 @@ final class WorldTools {
 				int min = crop.minSpacing(group);
 				int spacing = g.integer("spacing", min, 1, PlantTask.MAX_SPACING);
 				if (spacing < min) throw new Args.BadArgument("spacing must be at least " + min + " here");
-				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread(H12)
+				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread
 				return act(a, mc -> plant(a, mc, c1, c2, item, spacing, group, g.bool("replace", false)));
 			});
 		taskTool(t, a, "light_area", "Find where monsters can spawn in a box by the vanilla light and floor rules of this dimension "
@@ -364,7 +364,7 @@ final class WorldTools {
 			args -> {
 				Args g = new Args(args);
 				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
-				region.volume(); // 太大的區域會卡住 client thread(H12)
+				region.volume(); // 太大的區域會卡住 client thread
 				Item item = parseItem(g.str("item", "torch"));
 				if (!LightScan.LIGHTS.contains(item)) throw new Args.BadArgument("item must be one of " + String.join(", ", LightScan.itemIds()));
 				if (g.bool("dry_run", false)) {
@@ -379,7 +379,7 @@ final class WorldTools {
 			args -> {
 				Args g = new Args(args);
 				BlockPos c1 = corner(g, "from"), c2 = corner(g, "to");
-				// 作物可能比給的高度低一格或高兩格；from/to 的 y 誰大都一樣(H12)，先擋極端整數溢位(P3-M10)
+				// 作物可能比給的高度低一格或高兩格；from/to 的 y 誰大都一樣，先擋極端整數溢位
 				var box = AreaInspection.Region.between(c1, c2);
 				if (box.min().getY() == Integer.MIN_VALUE || box.max().getY() > Integer.MAX_VALUE - 2) {
 					throw new Args.BadArgument("y coordinate out of supported range");
@@ -509,7 +509,7 @@ final class WorldTools {
 		Recipes.Recipe r = a.recipes.cookingFor(id);
 		Item input = item;
 		if (r == null) {
-			// 給的是產物：找背包(含副手)裡有的原料，優先選數量夠的，都不夠就選最多的(M10、S4.2d)
+			// 給的是產物：找背包(含副手)裡有的原料，優先選數量夠的，都不夠就選最多的
 			int best = 0;
 			for (Recipes.Recipe cand : a.recipes.cookingRecipesFor(id)) {
 				for (String opt : cand.grid().getFirst().options()) {
@@ -547,7 +547,7 @@ final class WorldTools {
 					fuel = s.getItem();
 				}
 			}
-			// 沒有其他燃料時，若原料本身可燃且扣掉要燒的數量後仍有餘量(例如只帶原木燒木炭)，允許用剩餘原料當燃料(S4.2e)
+			// 沒有其他燃料時，若原料本身可燃且扣掉要燒的數量後仍有餘量(例如只帶原木燒木炭)，允許用剩餘原料當燃料
 			if (fuel == null && input.getDefaultInstance().has(DataComponents.COOKING_FUEL)) {
 				int fallbackNeed = SmeltTask.fuelNeeded(input, count);
 				if (WorkstationPolicy.canUseInputAsFallbackFuel(true, haveInput, count, fallbackNeed)) {
@@ -644,7 +644,7 @@ final class WorldTools {
 		String skipped = check.skipped(5);
 		if (!check.missing().isEmpty()) {
 			int missing = check.missing().get(design.material());
-			// 創造非指令模式只需要 1 個材料，不能用 fill - missing 反推持有量(P3-M7)
+			// 創造非指令模式只需要 1 個材料，不能用 fill - missing 反推持有量
 			int have = Inv.count(mc.player, design.material());
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", Inv.id(design.material()) + ":" + missing)
 				.put("fill", count).put("have", have).raw(skipped), "not enough materials");
@@ -669,7 +669,7 @@ final class WorldTools {
 			return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "hoe"), "no hoe in inventory", "craft wooden_hoe or better");
 		}
 		int y = Math.min(c1.getY(), c2.getY());
-		AreaInspection.Region.between(c1.atY(y), c2.atY(y)).volume(); // 太大的區域會卡住 client thread(H12)
+		AreaInspection.Region.between(c1.atY(y), c2.atY(y)).volume(); // 太大的區域會卡住 client thread
 		var survey = FarmTask.survey(a, mc.level, c1, c2);
 		Kv reasons = Kv.of();
 		blockagent.core.world.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);

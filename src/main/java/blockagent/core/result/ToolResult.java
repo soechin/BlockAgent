@@ -3,7 +3,7 @@ package blockagent.core.result;
 import com.google.gson.JsonObject;
 
 /**
- * 工具的回傳結果(docs/SPEC.md S3.0c、S3.0d、S3.6)。
+ * 工具的回傳結果。
  * 成功：文字由工具自己組(動作以 {@code OK} 開頭，觀察直接是內容)。
  * 失敗：一行 {@code ERR <CODE> <kv> | <reason> | hint=<next>}，code、reason、hint 也留在 structured 裡給測試和紀錄用。
  */
@@ -130,7 +130,7 @@ public final class ToolResult {
 		return new ToolResult(ok, text + "\n" + suffix, baseText, combinedSuffix, structured, skipUnreadSuffix);
 	}
 
-	/** 工具本身已處理事件等待(例如 taskTool 帶 wait_sec > 0)，呼叫端不要再額外倒出未讀事件摘要(M4、P3-M11)。 */
+	/** 工具本身已處理事件等待(例如 taskTool 帶 wait_sec > 0)，呼叫端不要再額外倒出未讀事件摘要。 */
 	public ToolResult withSuffixHandled(String suffix) {
 		boolean empty = suffix == null || suffix.isEmpty();
 		String t = empty ? text : text + "\n" + suffix;

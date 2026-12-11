@@ -60,7 +60,7 @@ import java.util.stream.Collectors;
  * 守門員：判斷規矩的唯一地方(docs/SPEC.md S7)。只看遊戲狀態和所有權帳本，不看聊天內容或 AI 給的理由。
  */
 public final class RuleGuard {
-	/** @param hint 比錯誤碼預設更具體的下一步(S3.0d)；null 用預設。 */
+	/** @param hint 比錯誤碼預設更具體的下一步；null 用預設。 */
 	public record Verdict(boolean allowed, ErrorCode code, String reason, String hint) {
 		public static final Verdict ALLOW = new Verdict(true, null, null);
 
@@ -83,12 +83,12 @@ public final class RuleGuard {
 		this.agent = agent;
 	}
 
-	/** 只有 AI 在控制時(RUNNING)才攔截；暫停時是使用者自己在玩(S7.2)。 */
+	/** 只有 AI 在控制時(RUNNING)才攔截；暫停時是使用者自己在玩。 */
 	public boolean active() {
 		return agent.session.isRunning();
 	}
 
-	// ---- 方塊(S7.3) ----
+	// ---- 方塊 ----
 
 	public static String blockId(BlockState state) {
 		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
@@ -108,7 +108,7 @@ public final class RuleGuard {
 		return dim(Minecraft.getInstance().level);
 	}
 
-	/** (維度 →) 方塊 → 是否天然。Baritone 尋路每格都會問，所以快取起來；tag 重新載入或換世界時清掉(M15)。 */
+	/** (維度 →) 方塊 → 是否天然。Baritone 尋路每格都會問，所以快取起來；tag 重新載入或換世界時清掉。 */
 	private final Map<String, Map<Block, Boolean>> naturalCache = new ConcurrentHashMap<>();
 
 	public void clearCache() {
@@ -116,7 +116,7 @@ public final class RuleGuard {
 		TaggedBlocks.clear();
 	}
 
-	/** 目前所在維度裡，這種方塊算不算天然(地獄疙瘩只在地獄算，S7.3a)。 */
+	/** 目前所在維度裡，這種方塊算不算天然(地獄疙瘩只在地獄算)。 */
 	public boolean isNatural(BlockState state) {
 		String dim = currentDim();
 		return naturalCache.computeIfAbsent(dim, d -> new ConcurrentHashMap<>())
@@ -124,7 +124,7 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 傳送門的黑曜石框(S7.3a)：六面任一面貼著 nether_portal 的黑曜石。不是自己放的不能拆，
+	 * 傳送門的黑曜石框：六面任一面貼著 nether_portal 的黑曜石。不是自己放的不能拆，
 	 * 尋路和脫困連自己的也不拆，免得回程的門被拆掉。Baritone 尋路執行緒會呼叫，只讀世界。
 	 */
 	public static boolean isPortalFrame(Level level, int x, int y, int z, BlockState state) {
@@ -226,13 +226,13 @@ public final class RuleGuard {
 		return mineTarget || natural;
 	}
 
-	/** S7.3b：放置的目標格是空氣或可替換方塊才行；會覆蓋其他方塊的，比照破壞判斷。 */
+	/** 放置的目標格是空氣或可替換方塊才行；會覆蓋其他方塊的，比照破壞判斷。 */
 	public Verdict canPlaceInto(Level level, BlockPos pos) {
 		BlockState cur = level.getBlockState(pos);
 		if (cur.isAir() || cur.canBeReplaced()) {
 			if (cur.isAir() || isNatural(cur) || isOwned(level, pos)) return Verdict.ALLOW;
 		}
-		// Baritone 墊腳連續點擊：上一格剛放的方塊還沒等到伺服器確認進帳本，不能當成別人的(R4)
+		// Baritone 墊腳連續點擊：上一格剛放的方塊還沒等到伺服器確認進帳本，不能當成別人的
 		if (agent.ledger.isPendingSelf(dim(level), pos.asLong(), blockId(cur), agent.tick())) return Verdict.ALLOW;
 		// 放置會覆蓋那格，規則比照破壞；但被別人的方塊擋住時，訊息要說「放不下去」而不是「不能拆」
 		Verdict v = canBreak(level, pos);
@@ -242,7 +242,7 @@ public final class RuleGuard {
 		return Verdict.deny(ErrorCode.RULE_PROTECTED_BLOCK, pos.getX() + "," + pos.getY() + "," + pos.getZ() + " is occupied by someone else's " + shortId(cur) + "; cannot place");
 	}
 
-	/** 點火、倒岩漿時，火附近幾格內不能有別人的可燃方塊(使用者決定，2026-11-23；docs/REVIEW.md H2)。 */
+	/** 點火、倒岩漿時，火附近幾格內不能有別人的可燃方塊。 */
 	public static final int FIRE_RADIUS = 2;
 
 	/**
@@ -262,7 +262,7 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 雙格方塊的另一格(docs/REVIEW.md H3)：門和高植物的上半格、床頭。放下時遊戲自己長出來，
+	 * 雙格方塊的另一格：門和高植物的上半格、床頭。放下時遊戲自己長出來，
 	 * 所以放置時要一起檢查、一起記進帳本。不是雙格方塊回傳 null。
 	 */
 	public static BlockPos companionCell(BlockState placed, BlockPos pos) {
@@ -314,7 +314,7 @@ public final class RuleGuard {
 
 	/**
 	 * 沒蹲下時對這格按右鍵「可能會」被方塊吃掉(打開介面、切換狀態、播音符、吃蛋糕…)。
-	 * 給 {@code Facing.canPlaceAgainst} 與 {@code Moves.findPlaceSpot} 用：寧可多避開，不要貼著點下去開了介面或白費動作(P2-1)。
+	 * 給 {@code Facing.canPlaceAgainst} 與 {@code Moves.findPlaceSpot} 用：寧可多避開，不要貼著點下去開了介面或白費動作。
 	 */
 	public static boolean isInteractive(Level level, BlockState s, BlockPos pos) {
 		Block b = s.getBlock();
@@ -352,7 +352,7 @@ public final class RuleGuard {
 		return id.startsWith("minecraft:") ? id.substring(10) : id;
 	}
 
-	// ---- 生物(S7.7) ----
+	// ---- 生物 ----
 
 	/** 玩家、寵物、村民不能傷害；判斷在 {@link Threats#isProtectedEntity}。 */
 	public static boolean isProtectedEntity(Entity e) {
@@ -363,7 +363,7 @@ public final class RuleGuard {
 		String name = e.getName().getString();
 		if (e instanceof Player) return "player " + name;
 		if (e instanceof AbstractVillager) return "villager " + name;
-		// 盔甲座、物品展示框、畫(投射物路線檢查，S7.7)
+		// 盔甲座、物品展示框、畫(投射物路線檢查)
 		if (!isProtectedEntity(e)) return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 		return "pet " + name;
 	}
@@ -401,14 +401,14 @@ public final class RuleGuard {
 		return Verdict.ALLOW;
 	}
 
-	/** 劍的橫掃範圍(原版 Player.doSweepAttack：目標碰撞箱往旁邊放大 1 格、上下 0.25 格)內的受保護生物(M14)。 */
+	/** 劍的橫掃範圍(原版 Player.doSweepAttack：目標碰撞箱往旁邊放大 1 格、上下 0.25 格)內的受保護生物。 */
 	public static Entity protectedNearTarget(Player attacker, Entity target) {
 		var area = target.getBoundingBox().inflate(1.0, 0.25, 1.0);
 		for (Entity e : Sense.live(attacker.level(), target, area, e -> e != attacker && isProtectedEntity(e))) return e;
 		return null;
 	}
 
-	/** 攻擊前的射線檢查(S7.7 最後一點)：從眼睛到目標的線段附近有受保護的生物就不攻擊。 */
+	/** 攻擊前的射線檢查：從眼睛到目標的線段附近有受保護的生物就不攻擊。 */
 	public Entity protectedEntityOnLine(Entity target) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player == null || mc.level == null) return null;
@@ -424,7 +424,7 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 射出去之前的拋物線檢查(S7.7)：照目前的視角、這種投射物的彈道與自己的移動速度一步一步模擬。
+	 * 射出去之前的拋物線檢查：照目前的視角、這種投射物的彈道與自己的移動速度一步一步模擬。
 	 * 第一個碰到的是受保護的生物(碰撞箱放寬 0.6 格)，或會被打壞的盔甲座、物品展示框、畫，回 {@code RULE_PROTECTED_ENTITY}；
 	 * 第一個碰到的方塊會被打破或點燃而且是別人的，回 {@code RULE_PROTECTED_BLOCK}。weapon 是弓、弩、三叉戟或丟擲物本身；
 	 * 沒有有害效果的藥水砸到人不算傷到。
@@ -518,7 +518,7 @@ public final class RuleGuard {
 		return Verdict.ALLOW;
 	}
 
-	/** 沒有有害效果的噴濺/滯留藥水(治療、再生…)：砸到朋友只會幫他補，不算傷到(S4.2n)。 */
+	/** 沒有有害效果的噴濺/滯留藥水(治療、再生…)：砸到朋友只會幫他補，不算傷到。 */
 	public static boolean harmlessPotion(ItemStack s) {
 		if (!RangedItems.splashes(s.getItem())) return false;
 		var pc = s.get(DataComponents.POTION_CONTENTS);
@@ -544,8 +544,8 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 投射物打到這格會不會改變別人的方塊(S7.7)：飾紋陶罐、紫頌花會被打破，三叉戟會打斷滴水石尖，照破壞判斷；
-	 * 著火的箭點燃 TNT、營火、蠟燭，照 S7.3c 的點燃。其他方塊(鐘、垂滴葉、標靶、按鈕)照原版放行。
+	 * 投射物打到這格會不會改變別人的方塊：飾紋陶罐、紫頌花會被打破，三叉戟會打斷滴水石尖，照破壞判斷；
+	 * 著火的箭點燃 TNT、營火、蠟燭，比照點燃的規矩(docs/SPEC.md §2.3)。其他方塊(鐘、垂滴葉、標靶、按鈕)照原版放行。
 	 */
 	public Verdict canProjectileHit(Level level, BlockPos pos, boolean trident, boolean flaming) {
 		BlockState st = level.getBlockState(pos);
@@ -594,14 +594,14 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 手上的工具對這格按右鍵，原版會不會改變方塊(S7.3c)：斧頭、鏟子、鋤頭(BLOCK_TRANSFORMER)，
+	 * 手上的工具對這格按右鍵，原版會不會改變方塊：斧頭、鏟子、鋤頭(BLOCK_TRANSFORMER)，
 	 * 打火石點燃營火、蠟燭、TNT，骨粉催熟，蜂巢上蠟，染料/墨囊/蜂巢塗告示牌，剪刀和玻璃瓶採蜂箱，
 	 * 桶子和瓶子裝倒煉藥鍋。天然方塊和自己的方塊由呼叫端放行。
 	 */
 	public static boolean toolWouldChange(ItemStack tool, BlockState st) {
 		Block block = st.getBlock();
 		// 斧頭、鏟子、鋤頭(26.3 改成 BLOCK_TRANSFORMER 元件)：削皮、去氧化、去蠟、鏟草徑、熄營火、鋤地。
-		// 不逐一判斷這格會不會被轉換，一律當成會改(別人的草徑也會被鋤成耕地，H2)；轉換不了的格子原版本來就沒反應。
+		// 不逐一判斷這格會不會被轉換，一律當成會改(別人的草徑也會被鋤成耕地)；轉換不了的格子原版本來就沒反應。
 		if (tool.has(DataComponents.BLOCK_TRANSFORMER)) return true;
 		// 點燃營火、蠟燭、TNT，或用骨粉催熟，也是改變那格方塊(use_item)
 		if (tool.is(Items.FLINT_AND_STEEL) || tool.is(Items.FIRE_CHARGE)) {
@@ -625,7 +625,7 @@ public final class RuleGuard {
 		return false;
 	}
 
-	// ---- 容器(S7.5) ----
+	// ---- 容器 ----
 
 	/** handleContainerInput 的檢查：所有容器都可以拿也可以放，只擋創造模式的複製。 */
 	public Verdict canContainerInput(ContainerInput type) {
@@ -639,7 +639,7 @@ public final class RuleGuard {
 
 	private volatile Verdict lastBlocked;
 	private volatile long lastBlockedTick = Long.MIN_VALUE;
-	/** 被擋下的累計次數：同一個 tick 裡判斷「這個動作有沒有被擋」用，不會把上一個 tick 的紀錄算進來(H12)。 */
+	/** 被擋下的累計次數：同一個 tick 裡判斷「這個動作有沒有被擋」用，不會把上一個 tick 的紀錄算進來。 */
 	private final java.util.concurrent.atomic.AtomicLong blockedCount = new java.util.concurrent.atomic.AtomicLong();
 
 	/** 動作前記下目前的累計次數，動作後用 {@link #blockedAfter} 看這段期間有沒有被擋。 */

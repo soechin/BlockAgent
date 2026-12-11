@@ -23,12 +23,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 聊天的最後防線(docs/SPEC.md S6.3)與撿起物品的偵測(S7.6)。
+ * 聊天的最後防線與撿起物品的偵測。
  */
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerMixin {
 	/**
-	 * S6.3：AI 送的一律檢查；AI 在控制時，除了使用者自己從畫面送出的，其他來源也檢查(H6，ChatGateway.mustCheckOutgoing)。
+	 * 聊天的最後防線(docs/SPEC.md §3)：AI 送的一律檢查；AI 在控制時，除了使用者自己從畫面送出的，其他來源也檢查(ChatGateway.mustCheckOutgoing)。
 	 * 聊天要有 [AI] 前綴，指令只放行模組核准的 /fill。
 	 */
 	@Inject(method = "sendChat", at = @At("HEAD"), cancellable = true)

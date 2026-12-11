@@ -20,7 +20,7 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * 遊戲資料的 Compact KV 寫法(docs/SPEC.md S3.0b)：座標、方向、物品、所有權、自己的狀態。
+ * 遊戲資料的 Compact KV 寫法：座標、方向、物品、所有權、自己的狀態。
  * 只給 MCP 回應用；HUD 和聊天是給人看的，不用這裡。
  */
 public final class Fmt {
@@ -64,15 +64,15 @@ public final class Fmt {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
 	}
 
-	/** 所有權的固定三個值：own、other、nat(S3.0b)。 */
+	/** 所有權的固定三個值：own、other、nat。 */
 	public static String owner(Agent agent, BlockPos pos, net.minecraft.world.level.block.state.BlockState st) {
 		if (agent.guard.isOwned(pos)) return "own";
 		return agent.guard.isNatural(st) ? "nat" : "other";
 	}
 
 	/**
-	 * 自己的血量、飢餓度、位置和精簡時間(任務結果、事件附上，AI 不必再呼叫 get_self，S4.3)。
-	 * 時間只在 2 分鐘內要換階段時才附倒數，例如 {@code time=day dusk_in=90s}(M17)。
+	 * 自己的血量、飢餓度、位置和精簡時間(任務結果、事件附上，AI 不必再呼叫 get_self)。
+	 * 時間只在 2 分鐘內要換階段時才附倒數，例如 {@code time=day dusk_in=90s}。
 	 */
 	public static Kv status(LocalPlayer p) {
 		Kv kv = Kv.of();
@@ -86,7 +86,7 @@ public final class Fmt {
 	}
 
 	/**
-	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔、藥水、盔甲紋飾(紋樣:材料)、書名、自訂名稱(S3.0b)。
+	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔、藥水、盔甲紋飾(紋樣:材料)、書名、自訂名稱。
 	 * 例如 {@code iron_pickaxe[dur=200/250;ench=efficiency:3+unbreaking:2]}。空的寫 none。
 	 */
 	public static String item(ItemStack s) {
@@ -153,7 +153,7 @@ public final class Fmt {
 		return n.startsWith("minecraft:") ? n.substring(10) : n;
 	}
 
-	/** 讀取成書或書與羽毛筆內容並格式化成 KV(S3.2a)。 */
+	/** 讀取成書或書與羽毛筆內容並格式化成 KV。 */
 	public static BookReader.BookView readBook(ItemStack stack, int startPage) {
 		var written = stack.get(DataComponents.WRITTEN_BOOK_CONTENT);
 		if (written != null) {
@@ -169,7 +169,7 @@ public final class Fmt {
 		return BookReader.formatBook(null, null, List.of(), startPage, BookReader.MAX_BOOK_CHARS);
 	}
 
-	/** 把 {@link BookReader.BookView} 轉成給 AI 看的 Compact KV(S3.2a)。 */
+	/** 把 {@link BookReader.BookView} 轉成給 AI 看的 Compact KV。 */
 	public static Kv bookKv(BookReader.BookView view) {
 		Kv kv = Kv.of();
 		if (view.title() != null) kv.quoted("title", view.title());

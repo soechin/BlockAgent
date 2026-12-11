@@ -31,7 +31,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * MCP Streamable HTTP 伺服器(docs/SPEC.md S11.1)。
+ * MCP Streamable HTTP 伺服器。
  * 只綁 127.0.0.1；每個請求都要帶 Bearer token；同時只有一個 MCP session；回應一律是 JSON(不用 SSE)。
  */
 public final class McpServer implements AutoCloseable {
@@ -39,7 +39,7 @@ public final class McpServer implements AutoCloseable {
 	public static final List<String> SUPPORTED_PROTOCOLS = List.of("2025-11-25", "2025-06-18", "2025-03-26");
 	private static final int MAX_BODY = 1 << 20;
 	private static final Gson GSON = new Gson();
-	/** 超過這麼久沒有任何請求、也沒有進行中的呼叫，就當成 AI 端可能已經離開(S8.3)。模型想很久時也可能超過，所以只用在畫面提示。 */
+	/** 超過這麼久沒有任何請求、也沒有進行中的呼叫，就當成 AI 端可能已經離開。模型想很久時也可能超過，所以只用在畫面提示。 */
 	public static final long SILENT_AFTER_MS = 60_000;
 
 	public record ClientInfo(String sessionId, String protocolVersion, String clientName, String clientVersion) {
@@ -50,7 +50,7 @@ public final class McpServer implements AutoCloseable {
 	private final String serverVersion;
 	private final String instructions;
 
-	/** MCP Prompts(A13)：一般 MCP client 用 prompts/list、prompts/get 取得的提示詞。text 每次取用時才讀。 */
+	/** MCP Prompts：一般 MCP client 用 prompts/list、prompts/get 取得的提示詞。text 每次取用時才讀。 */
 	public record Prompt(String name, String description, Supplier<String> text) {
 	}
 
@@ -61,13 +61,13 @@ public final class McpServer implements AutoCloseable {
 	private volatile Consumer<ClientInfo> onInitialize = c -> {};
 	private volatile Runnable onClose = () -> {};
 	private volatile Supplier<JsonObject> statusSupplier = JsonObject::new;
-	// 規劃服務用的端點(S11.7)：另一把 token，只能讀規劃快照、送回規劃結果，不能呼叫工具
+	// 規劃服務用的端點：另一把 token，只能讀規劃快照、送回規劃結果，不能呼叫工具
 	private volatile String planToken;
 	private volatile PlanBridge planBridge;
 	/** 保留足夠的近期請求，以確認規劃服務在 HTTP 回應遺失後重送的結果。 */
 	private static final int PLAN_RECEIPTS = 64;
 	private final LinkedHashSet<String> acceptedPlans = new LinkedHashSet<>();
-	// AI 端的活動(S8.3)：目前 session 的最後一次請求時間和進行中的工具呼叫數
+	// AI 端的活動：目前 session 的最後一次請求時間和進行中的工具呼叫數
 	private volatile LongSupplier clockNanos = System::nanoTime;
 	private volatile long lastActivityNanos;
 	private final AtomicInteger callsInFlight = new AtomicInteger();
@@ -105,7 +105,7 @@ public final class McpServer implements AutoCloseable {
 		this.clockNanos = nanos;
 	}
 
-	/** 從 MCP 的活動推測 AI 端在不在(S8.3)。 */
+	/** 從 MCP 的活動推測 AI 端在不在。 */
 	public AiPresence presence() {
 		if (sessionId == null) return AiPresence.NONE;
 		if (callsInFlight.get() > 0) return AiPresence.BUSY;
@@ -117,7 +117,7 @@ public final class McpServer implements AutoCloseable {
 		lastActivityNanos = clockNanos.getAsLong();
 	}
 
-	/** GET /status 的內容(給 Claude Code 的 Stop hook 查詢工作階段狀態，S11.3)。 */
+	/** GET /status 的內容(給 Claude Code 的 Stop hook 查詢工作階段狀態)。 */
 	public void setStatusSupplier(Supplier<JsonObject> s) {
 		this.statusSupplier = s;
 	}
@@ -129,7 +129,7 @@ public final class McpServer implements AutoCloseable {
 		String accept(JsonObject result);
 	}
 
-	/** 開放規劃服務的端點(S11.7)。token 跟 MCP 的不同：拿到它的程式不能操作遊戲。 */
+	/** 開放規劃服務的端點。token 跟 MCP 的不同：拿到它的程式不能操作遊戲。 */
 	public void setPlanBridge(String token, PlanBridge bridge) {
 		if (token == null || token.length() < 32) throw new IllegalArgumentException("token 太短");
 		if (token.equals(this.token)) throw new IllegalArgumentException("規劃 token 不能跟 MCP token 相同");

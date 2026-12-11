@@ -67,7 +67,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 模組的中樞：持有所有元件，處理進入/離開世界與每個 tick 的順序(docs/SPEC.md S2.2)。
+ * 模組的中樞：持有所有元件，處理進入/離開世界與每個 tick 的順序。
  */
 public final class Agent {
 	private static Agent instance;
@@ -120,7 +120,7 @@ public final class Agent {
 	public final Reflexes reflexes;
 	/** 送視角給伺服器前避開終界使者的眼睛(§8)。 */
 	public final blockagent.game.reflex.GazeGuard gaze;
-	/** 尋路要繞開的怪物範圍，包含脫身時記下的位置(S9.1b)。 */
+	/** 尋路要繞開的怪物範圍，包含脫身時記下的位置。 */
 	public final blockagent.game.scan.DangerZones danger = new blockagent.game.scan.DangerZones();
 	public final BurnEdges burnEdges = new BurnEdges();
 	public final blockagent.game.scan.BlazeWatch blazeWatch = new blockagent.game.scan.BlazeWatch();
@@ -134,7 +134,7 @@ public final class Agent {
 	private McpServer mcp;
 	private Path runtimeHome;
 	private String runtimeToken;
-	/** 最近的任務失敗和被規則擋下的動作(給規劃快照，S11.7)。MCP、client、Baritone 執行緒都會寫，用 synchronized。 */
+	/** 最近的任務失敗和被規則擋下的動作(給規劃快照)。MCP、client、Baritone 執行緒都會寫，用 synchronized。 */
 	private final java.util.ArrayDeque<String> recentProblems = new java.util.ArrayDeque<>();
 	static final int RECENT_PROBLEMS = 6;
 	private volatile Path planFile;
@@ -142,9 +142,9 @@ public final class Agent {
 	private long worldEpoch;   // client thread only
 
 	private volatile String worldKey;
-	/** 這個世界上一次丟終界之眼的起點與方向(S4.2m)，跟下一次交叉估計要塞位置；換世界清掉。client thread only。 */
+	/** 這個世界上一次丟終界之眼的起點與方向，跟下一次交叉估計要塞位置；換世界清掉。client thread only。 */
 	public blockagent.core.portal.EyeTrack.Throw lastEyeThrow;
-	/** AI 用 set_status 寫在 HUD 第二行的一句話(S8.3)。 */
+	/** AI 用 set_status 寫在 HUD 第二行的一句話。 */
 	private volatile String statusText = "";
 	private volatile long tick;
 	/** 斷線原因(由 Mixin 在伺服器斷線時設定)；null 表示使用者自己離開。 */
@@ -207,7 +207,7 @@ public final class Agent {
 	public void startMcp() throws IOException {
 		String token = McpServer.newToken();
 		mcp = new McpServer(tools, token, BlockAgentMod.version(), Instructions.TEXT);
-		// A13：一般 MCP client 沒有專用 CLI 注入提示詞，用 prompts/get 也拿得到玩法說明(打包在 jar 裡)
+		// 一般 MCP client 沒有專用 CLI 注入提示詞，用 prompts/get 也拿得到玩法說明(打包在 jar 裡)
 		mcp.addPrompt(HOW_TO_PLAY, "How to play Minecraft with these tools (guide in Traditional Chinese; reply to people in Traditional Chinese)",
 			Agent::howToPlay);
 		mcp.setOnInitialize(ci -> {
@@ -255,7 +255,7 @@ public final class Agent {
 		BaritoneNav.shutdownExecutor();
 	}
 
-	/** AI 端在不在(S8.3)，給 HUD 用。 */
+	/** AI 端在不在，給 HUD 用。 */
 	public AiPresence aiPresence() {
 		return mcp == null ? AiPresence.NONE : mcp.presence();
 	}
@@ -292,7 +292,7 @@ public final class Agent {
 		worldEpoch++;
 		worldKey = WorldKey.current(mc, dataDir.resolve("worlds"));
 		disconnectReason = null;
-		// 上個世界沒送出去的事件(例如 session_ended、died)不帶到新世界(M5)
+		// 上個世界沒送出去的事件(例如 session_ended、died)不帶到新世界
 		events.drainAll();
 		events.takeDroppedCount();
 		tasks.clearResults();
@@ -323,7 +323,7 @@ public final class Agent {
 		session.enterWorld();
 		nav.sync();
 		if (!BaritoneNav.mixinTargetsPresent() && mc.player != null) {
-			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效(H10)：在聊天欄提醒使用者(只顯示在自己的畫面)
+			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效：在聊天欄提醒使用者(只顯示在自己的畫面)
 			mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
 				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
 				.withStyle(net.minecraft.ChatFormatting.RED));
@@ -374,7 +374,7 @@ public final class Agent {
 
 	public void onDisconnect(Minecraft mc) {
 		// 先停下所有動作；斷線原因由 Mixin 在 onDisconnect 記下，但它和 Fabric 斷線事件的先後不一定，
-		// 所以等下一個 tick 再判斷是「斷線」還是「自己離開」(S8.7)
+		// 所以等下一個 tick 再判斷是「斷線」還是「自己離開」
 		control.stopEverything("session ended");
 		log.log(ActionLog.Source.system, "disconnect_event", disconnectReason);
 		pendingDisconnect = true;
@@ -429,7 +429,7 @@ public final class Agent {
 		}
 	}
 
-	// ---- 計畫(S5.6)與規劃服務(S11.7) ----
+	// ---- 計畫與規劃服務 ----
 
 	void loadPlan(Path file) {
 		synchronized (plan) {
@@ -596,7 +596,7 @@ public final class Agent {
 							  java.util.List<String> recentTasks, java.util.List<String> problems, java.util.List<String> recentChat,
 							  java.util.Collection<String> toolNames, String advancements) {
 		StringBuilder sb = new StringBuilder();
-		// 由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變、提高快取命中(R9)
+		// 由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變、提高快取命中
 		sb.append("[player_tools]\n").append(String.join(", ", toolNames));
 		sb.append("\n[memory]");
 		if (mem.isEmpty()) sb.append("\nmemory=none");
@@ -745,7 +745,7 @@ public final class Agent {
 		}
 	}
 
-	// ---- tick(S2.2 的順序：Control → Reflex → TaskRunner → 事件) ----
+	// ---- tick(順序：Control → Reflex → TaskRunner → 事件) ----
 
 	public void onEndTick(Minecraft mc) {
 		tick++;
@@ -763,7 +763,7 @@ public final class Agent {
 
 	/**
 	 * 感知：決策之前先更新跨 tick 的觀測(揮手、烈焰使者蓄力、龍息)，並每 10 tick 發布一次給尋路執行緒的避怪範圍與燒傷邊緣
-	 * (Baritone 在背景執行緒算路線，只讀這裡發布的不可變清單，S9.1b)。
+	 * (Baritone 在背景執行緒算路線，只讀這裡發布的不可變清單)。
 	 */
 	private void observeWorld(Minecraft mc) {
 		blazeWatch.tick(mc, tick);
@@ -778,11 +778,11 @@ public final class Agent {
 	private void tickInWorld(Minecraft mc) {
 		tracker.tick(mc);
 		archery.tick(mc.level, tick);
-		// 暫停、待命時使用者自己放的方塊也要定期存檔(M5)
+		// 暫停、待命時使用者自己放的方塊也要定期存檔
 		if (tick % 200 == 0 && ledger.takeDirty()) saveLedger();
 		// ENDED 時的停止只在狀態改變那一刻做一次(onSessionChange)。之後角色交還給使用者，
 		// 不能每個 tick 都 stopEverything：裡面會放開所有按鍵，使用者按住的移動鍵也會一直被放開。
-		// 死掉時只負責重生(S8.8)，反射和任務都不跑。這兩種情況只放開自己按著的鍵。
+		// 死掉時只負責重生，反射和任務都不跑。這兩種情況只放開自己按著的鍵。
 		if (!session.isRunning() || respawn.tick(mc)) {
 			body.letGo(mc);
 			hands.handOver(mc);
@@ -874,7 +874,7 @@ public final class Agent {
 	}
 
 	/**
-	 * 創造模式飛行中要移動時先落地(S4.6d)：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
+	 * 創造模式飛行中要移動時先落地：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
 	 * 跟玩家連按兩下空白鍵關掉飛行一樣(LocalPlayer.aiStep 的做法)。
 	 */
 	private void landIfFlying(Minecraft mc) {
@@ -924,10 +924,10 @@ public final class Agent {
 		return EventQueue.render(delivery);
 	}
 
-	/** 每個工具回應最後附上的未讀事件摘要(S5.4)。 */
+	/** 每個工具回應最後附上的未讀事件摘要。 */
 	public String unreadSummary(String toolName) {
 		// HUD 更新的回應可能被呼叫端略過，保留事件給後續的 wait_events。
-		// wait_events 自己決定要送哪些事件：task_only=true 時刻意留下的 task_progress 不能在這裡倒出去(M4)。
+		// wait_events 自己決定要送哪些事件：task_only=true 時刻意留下的 task_progress 不能在這裡倒出去。
 		if ("set_status".equals(toolName) || "wait_events".equals(toolName)) return "";
 		return recordEventDelivery("response_suffix", toolName, events.drain());
 	}

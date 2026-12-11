@@ -32,7 +32,7 @@ import java.util.Set;
  */
 public final class Reflexes {
 	/**
-	 * 依優先順序排列(S9.2)：保命 > 撤退 > 自衛 > 進食 > 脫困。岩漿排在著火前面：碰到岩漿一定也著火，
+	 * 依優先順序排列：保命 > 撤退 > 自衛 > 進食 > 脫困。岩漿排在著火前面：碰到岩漿一定也著火，
 	 * 著火反射只會原地找水，留在岩漿裡會燒死(docs/REVIEW.md C4)。
 	 */
 	public enum Kind {
@@ -41,7 +41,7 @@ public final class Reflexes {
 		BLAST_AVOID("survival", false),
 		// 終界龍危險的觸發、選位與退出距離見 SPEC §7.1。
 		BREATH_AVOID("survival", false),
-		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
+		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(CombatPolicy.retreatOutcome)
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false),
 		// 進食只用手：任務當下那一步用不到手(空著手走路)就照常進行
 		EAT("eat", false, 30, Set.of(Channel.HANDS)), UNSTUCK("unstuck", false);
@@ -143,7 +143,7 @@ public final class Reflexes {
 		return agent.config.lockedReflexes.contains(k.id());
 	}
 
-	/** 回傳 null 表示成功，否則是錯誤原因(S9.4)。要在 client thread 呼叫(會停下正在執行的反射，C3)。 */
+	/** 回傳 null 表示成功，否則是錯誤原因。要在 client thread 呼叫(會停下正在執行的反射，C3)。 */
 	public synchronized String set(Kind k, boolean on) {
 		if (!on && isLocked(k)) return "locked on by the user; cannot be turned off";
 		enabled.put(k, on);
@@ -176,7 +176,7 @@ public final class Reflexes {
 		return active;
 	}
 
-	/** 追蹤自衛交戰期間於目標或擊殺點附近新生成的戰利品(R40)。 */
+	/** 追蹤自衛交戰期間於目標或擊殺點附近新生成的戰利品。 */
 	public synchronized void onItemSpawn(ItemEntity item) {
 		if (active != Kind.SELF_DEFENSE) return;
 		defense.onItemSpawn(item);

@@ -59,7 +59,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * 戰鬥主協調器(docs/SPEC.md S9.1b、S4.7)：自衛反射與 {@code hunt} 共用同一套戰術，
+ * 戰鬥主協調器：自衛反射與 {@code hunt} 共用同一套戰術，
  * 並將環境感測({@link CombatSensing})、弓弩射擊({@link CombatArchery})與走位脫身({@link CombatEvasion})分由各自協作者處理。
  */
 public final class Combat {
@@ -259,7 +259,7 @@ public final class Combat {
 		return target;
 	}
 
-	/** 目前的目標是會在自己下一刀前後打到自己的近戰怪(站位算的)：這時不換去打遠處的怪，免得轉身被牠從背後打(S9.1b)。 */
+	/** 目前的目標是會在自己下一刀前後打到自己的近戰怪(站位算的)：這時不換去打遠處的怪，免得轉身被牠從背後打。 */
 	public boolean holdingFront() {
 		LocalPlayer p = Minecraft.getInstance().player;
 		Footwork.Plan plan = evasion.plan();
@@ -499,7 +499,7 @@ public final class Combat {
 		private void reach(Tactics.Move move) {
 			switch (move) {
 				case AVOID_BLAST -> swelling = nearestSwellingCreeper(mc);
-				// 腳下或腳邊有火(R79)：非投射物迫近時直接打滅，迫近中若站火裡則持盾滑出火格
+				// 腳下或腳邊有火：非投射物迫近時直接打滅，迫近中若站火裡則持盾滑出火格
 				case HANDLE_HAZARD -> watchIncoming();
 				case LEAVE_SUBMERGED -> {
 					if (!WaterFloat.needsSurfaceFloat(mc)) evasion.releaseWaterKeys();
@@ -511,7 +511,7 @@ public final class Combat {
 					meleeIn = incoming.nextMelee();
 					rangedIn = incoming.nextRanged();
 				}
-				// 走不近的判斷(R2)：擋箭的 tick 不算；砍中時在 strike() 重算
+				// 走不近的判斷：擋箭的 tick 不算；砍中時在 strike() 重算
 				case TURN_AND_FIGHT -> trackApproach();
 				case KEEP_AWAY -> submergedMisses = 0;
 				case SHOOT -> {
@@ -864,7 +864,7 @@ public final class Combat {
 			return CombatSensing.cooldownTicks(p) + Footwork.MARGIN;
 		}
 
-		// 高處烈焰使者在正上方陡峭區內：舉盾容易從頭頂後半側穿透，先找掩體或水平退離正下方(R77)
+		// 高處烈焰使者在正上方陡峭區內：舉盾容易從頭頂後半側穿透，先找掩體或水平退離正下方
 		@Override
 		public boolean steepOverhead() {
 			return guard.steepOverhead();
@@ -1049,7 +1049,7 @@ public final class Combat {
 
 		/**
 		 * 做這個動作。回傳 null 是做了但這個 tick 還沒有結果(沒事可做，或只是改了狀態)，接著問後面的動作。
-		 * 照目標種類打的那幾個動作(KEEP_AWAY 以後)做完時，這個 tick 沒在射就把拉到一半的弓收起來，不然會一直拉著、也舉不起盾(H8)。
+		 * 照目標種類打的那幾個動作(KEEP_AWAY 以後)做完時，這個 tick 沒在射就把拉到一半的弓收起來，不然會一直拉著、也舉不起盾。
 		 */
 		Outcome perform(Tactics.Move move) {
 			Outcome done = act(move);
@@ -1281,7 +1281,7 @@ public final class Combat {
 
 		/** 站位：被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵。 */
 		private void planFootwork() {
-			// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近(S9.1b)
+			// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近
 			boolean closeIn = los && !Threats.flying(target) && !evasion.outmatched()
 				&& (k == ThreatKind.MELEE || k == ThreatKind.NEUTRAL || k == ThreatKind.RANGED);
 			evasion.computePlan(mc, target, closeIn);
@@ -1299,7 +1299,7 @@ public final class Combat {
 			return facing;
 		}
 
-		/** 走不近的判斷(R2)：擋箭的 tick 不算；砍中時在 strike() 重算。 */
+		/** 走不近的判斷：擋箭的 tick 不算；砍中時在 strike() 重算。 */
 		private void trackApproach() {
 			if (d < closest - CLOSER_BY) {
 				closest = d;
@@ -1399,7 +1399,7 @@ public final class Combat {
 		}
 	}
 
-	/** 舉盾擋：停下 Baritone(走路會轉視角，R1)、對準射手或箭的來向、舉盾。 */
+	/** 舉盾擋：停下 Baritone(走路會轉視角)、對準射手或箭的來向、舉盾。 */
 	private void holdGuard(Minecraft mc) {
 		halt();
 		evasion.releaseMoveKeys();
@@ -1411,7 +1411,7 @@ public final class Combat {
 		tactic(src.startsWith("arrow") || src.startsWith("trident") || src.endsWith("_drawing") ? "shield_vs_bow" : "shield_block");
 	}
 
-	/** 開打時自動備戰(S9.1b)：穿上背包裡的護甲、把盾牌換到副手。 */
+	/** 開打時自動備戰：穿上背包裡的護甲、把盾牌換到副手。 */
 	private boolean prepare(Minecraft mc) {
 		String done = agent.hands.equipForCombat(mc);
 		if (done.isEmpty()) return false;
@@ -1454,7 +1454,7 @@ public final class Combat {
 		halt();
 	}
 
-	/** 結束時：放下盾牌或收弓、放開使用鍵、停下移動。斷線時(沒有玩家)只放開按鍵(H9)。 */
+	/** 結束時：放下盾牌或收弓、放開使用鍵、停下移動。斷線時(沒有玩家)只放開按鍵。 */
 	public void release(Minecraft mc) {
 		release(mc, "ended");
 	}

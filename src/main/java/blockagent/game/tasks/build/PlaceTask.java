@@ -26,7 +26,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 指定朝向、上下半或蹲下貼放一格(place_block 的 facing/half/sneak，docs/SPEC.md S4.2b)。
+ * 指定朝向、上下半或蹲下貼放一格(place_block 的 facing/half/sneak)。
  * 伺服器用上一次同步的視角與蹲下狀態決定放置，而點擊封包不帶視角與按鍵，
  * 所以先轉向/按住蹲下鍵等 3 tick 讓狀態送出去，再點；伺服器確認後讀方塊狀態驗證。
  */
@@ -75,7 +75,7 @@ public final class PlaceTask extends Task {
 
 	/**
 	 * 拿好物品 → 轉向、蹲下等伺服器收到 → 點下去等確認 → 核對朝向與上下半。
-	 * 反射接手時可能換了手上的物品或移動了位置：還沒確認就從頭轉向、重選物品；已經放好的不重放(P2-2)。
+	 * 反射接手時可能換了手上的物品或移動了位置：還沒確認就從頭轉向、重選物品；已經放好的不重放。
 	 */
 	@Override
 	protected Step flow(Minecraft mc) {

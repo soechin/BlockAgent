@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 記住每隻烈焰使者什麼時候開始冒火(docs/SPEC.md S9.1b)。原版 26.3 的節奏：冒火蓄力 60 tick，
+ * 記住每隻烈焰使者什麼時候開始冒火。原版 26.3 的節奏：冒火蓄力 60 tick，
  * 之後第 60、66、72 tick 各射一發小火球，第 78 tick 熄火，休息 100 tick 再重來。
  * 盾要舉 5 tick 才生效，所以從第 {@link #GUARD_FROM} tick 舉到熄火；其他時間照常攻擊。
  * 牠中途看不到人時倒數照走、但要等看得到才射，所以火球可能比第 60 tick 晚：第 {@link #GUARD_FROM} tick 之後只要還在冒火

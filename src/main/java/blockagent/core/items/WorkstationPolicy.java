@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 工作站任務(附魔台、鐵砧、砂輪、熔爐燃料與釀造台)的純邏輯判斷(docs/SPEC.md S4.2e–S4.2h、S4.2l)，
+ * 工作站任務(附魔台、鐵砧、砂輪、熔爐燃料與釀造台)的純邏輯判斷，
  * 不依賴 Minecraft 客戶端類別，便於單元測試。
  */
 public final class WorkstationPolicy {
@@ -75,7 +75,7 @@ public final class WorkstationPolicy {
 	}
 
 	/**
-	 * 熔爐自動選燃料(S4.2e)：優先選與原料不同種的燃料；若沒有其他燃料，
+	 * 熔爐自動選燃料：優先選與原料不同種的燃料；若沒有其他燃料，
 	 * 原料本身可燃且扣除要燒的 {@code smeltCount} 後剩餘量足以支撐 {@code fuelNeeded} 時，允許以剩餘原料當燃料。
 	 */
 	public static boolean canUseInputAsFallbackFuel(boolean inputIsFuel, int haveInput, int smeltCount, int fuelNeeded) {
@@ -84,7 +84,7 @@ public final class WorkstationPolicy {
 
 	/** 普通熔爐每件烹煮 tick(原版 smelting 配方 {@code cookingtime=200}，即 {@code AbstractFurnaceBlockEntity.BURN_TIME_STANDARD})。 */
 	public static final int FURNACE_COOK_TICKS = 200;
-	/** 高爐與煙燻爐每件烹煮 tick(S4.2e：加速爐速度兩倍、燃料燃燒時間折半，一個燃料燒的件數相同)。 */
+	/** 高爐與煙燻爐每件烹煮 tick(加速爐速度兩倍、燃料燃燒時間折半，一個燃料燒的件數相同)。 */
 	public static final int FAST_COOK_TICKS = FURNACE_COOK_TICKS / 2;
 
 	public static int cookTicks(boolean fastFurnace) {
@@ -163,7 +163,7 @@ public final class WorkstationPolicy {
 		return out;
 	}
 
-	/** 候選釀造台(S4.2l)：{@code hasBottles} 取自方塊狀態的三個瓶子格。 */
+	/** 候選釀造台：{@code hasBottles} 取自方塊狀態的三個瓶子格。 */
 	public record StandCandidate<T>(T target, boolean hasBottles, boolean owned, double distSq) {
 	}
 
@@ -187,7 +187,7 @@ public final class WorkstationPolicy {
 	public static final int BREW_START_TICKS = 40;
 
 	/**
-	 * 判斷釀造進度(S4.2l)。
+	 * 判斷釀造進度。
 	 *
 	 * @param brewTicks      釀造台剩餘的釀造 tick(0 表示沒在釀)
 	 * @param seenBrewing    放好之後是否看過 {@code brewTicks > 0}

@@ -17,9 +17,9 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * 原版配方資料與 craft/smelt 的事前檢查(docs/SPEC.md S4.4)。
- * 只用背包裡**已經有**的東西計算，不會規劃去採集(M2.8 使用者選了「單一目標」)。
- * 唯一的例外是工作台：需要時可以用背包裡的原木先做木板、再做工作台(S4.1)。
+ * 原版配方資料與 craft/smelt 的事前檢查。
+ * 只用背包裡**已經有**的東西計算，不會規劃去採集(一次只做單一目標)。
+ * 唯一的例外是工作台：需要時可以用背包裡的原木先做木板、再做工作台。
  */
 public final class Recipes {
 	/** 一格材料：可以是任何一個列出的物品。tag 在 resolve 時展開。 */
@@ -31,7 +31,7 @@ public final class Recipes {
 
 	public enum Kind {SHAPED, SHAPELESS, SMELTING, BLASTING, SMOKING}
 
-	/** 支援的熔爐種類(S4.2e)。 */
+	/** 支援的熔爐種類。 */
 	public enum FurnaceKind {FURNACE, BLAST_FURNACE, SMOKER}
 
 	/** 候選爐子(純資料，供優先順序單元測試與 SmeltTask 共用)。 */
@@ -49,7 +49,7 @@ public final class Recipes {
 	}
 
 	/**
-	 * 一條釀造配方(S4.2l)：{@code input}+{@code inputPotion}(null 表示不限藥水)的瓶子加上 {@code reagent}，
+	 * 一條釀造配方：{@code input}+{@code inputPotion}(null 表示不限藥水)的瓶子加上 {@code reagent}，
 	 * 釀成 {@code output}+{@code outputPotion}。藥水 id 都不含 {@code minecraft:}。
 	 */
 	public record BrewRecipe(String input, String inputPotion, String reagent, String output, String outputPotion) {
@@ -376,7 +376,7 @@ public final class Recipes {
 		return brewingByReagent.values().stream().mapToInt(List::size).sum();
 	}
 
-	/** 這個原料支援哪些爐種(S4.2e：高爐/煙燻爐優先列出)。 */
+	/** 這個原料支援哪些爐種(高爐/煙燻爐優先列出)。 */
 	public List<FurnaceKind> supportedFurnaces(String input) {
 		String k = norm(input);
 		List<FurnaceKind> out = new ArrayList<>(3);
@@ -387,7 +387,7 @@ public final class Recipes {
 	}
 
 	/**
-	 * 依 S4.2e 優先順序排列爐子：自有加速爐 → 其他加速爐 → 自有普通熔爐 → 其他普通熔爐；
+	 * 依優先順序排列爐子：自有加速爐 → 其他加速爐 → 自有普通熔爐 → 其他普通熔爐；
 	 * 同層級由近到遠。只留 {@code supported} 允許的爐種。
 	 */
 	public static <T> List<T> orderFurnaces(List<FurnaceCandidate<T>> candidates, Collection<FurnaceKind> supported) {
@@ -550,7 +550,7 @@ public final class Recipes {
 		return steps;
 	}
 
-	/** 缺少的材料要怎麼寫給 AI 看(S3.0b)：單一物品寫 id；tag 寫第一個物品加 {@code |#tag}；幾種擇一用 {@code |} 串。 */
+	/** 缺少的材料要怎麼寫給 AI 看：單一物品寫 id；tag 寫第一個物品加 {@code |#tag}；幾種擇一用 {@code |} 串。 */
 	static String describe(Ingredient ing) {
 		String label = ing.label();
 		if (label.startsWith("#")) {

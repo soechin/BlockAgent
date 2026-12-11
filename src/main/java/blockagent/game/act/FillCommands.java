@@ -41,7 +41,7 @@ public final class FillCommands {
 	private long sentAt;
 	private int sentThisTick;
 	private int blocksThisTick;
-	/** 還沒收到回饋的 /fill 數量。連續送出時每則各有一則回饋，用計數才不會讓後面的回饋漏進聊天事件(M11)。 */
+	/** 還沒收到回饋的 /fill 數量。連續送出時每則各有一則回饋，用計數才不會讓後面的回饋漏進聊天事件。 */
 	private int awaitingFeedback;
 
 	public FillCommands(LongSupplier tick) {
@@ -63,7 +63,7 @@ public final class FillCommands {
 	}
 
 	/**
-	 * 這格能不能用指令放這種方塊(S4.6f)：原本的方塊有方塊實體(箱子、熔爐、告示牌…)就走一般操作，指令會連內容一起蓋掉；
+	 * 這格能不能用指令放這種方塊：原本的方塊有方塊實體(箱子、熔爐、告示牌…)就走一般操作，指令會連內容一起蓋掉；
 	 * 要放的方塊可以有方塊實體(放出來是空的)，但創造物品欄裡沒有的管理員方塊(屏障、光源方塊…)不能用指令變出來。
 	 */
 	public static boolean directAllowed(Minecraft mc, BlockState current, net.minecraft.world.item.BlockItem item) {

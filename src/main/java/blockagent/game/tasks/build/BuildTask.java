@@ -45,8 +45,8 @@ import java.util.Set;
 
 /**
  * 蓋牆或藍圖(統一由 {@link BlueprintPlacer} 逐格施工，僅以 Baritone 負責點對點尋路移動)。
- * 開始蓋之前，先由上往下清掉擋在位置上的天然花草(S4.4b)、藍圖要換掉的天然方塊與舊設計(S4.8c)，生存模式挖完撿起掉落物；
- * 施工期間(生存與創造)記錄所有自家墊腳方塊，完工、失敗或逾時前由上往下拆掉，最後裝門(S4.8a)。
+ * 開始蓋之前，先由上往下清掉擋在位置上的天然花草、藍圖要換掉的天然方塊與舊設計，生存模式挖完撿起掉落物；
+ * 施工期間(生存與創造)記錄所有自家墊腳方塊，完工、失敗或逾時前由上往下拆掉，最後裝門。
  */
 public final class BuildTask extends Task {
 	private final String what;
@@ -79,7 +79,7 @@ public final class BuildTask extends Task {
 	private boolean collected;
 	private Runnable onComplete;
 	private String verb = "built";
-	/** 這次任務(與同世界接手自上輪中斷任務)在目標外墊腳放下的自家方塊(R88)。 */
+	/** 這次任務(與同世界接手自上輪中斷任務)在目標外墊腳放下的自家方塊。 */
 	private final Set<BlockPos> scaffold = new LinkedHashSet<>();
 	private final RemoveScaffold removal;
 	/** 蓋的部分全部做完了(之後只剩拆鷹架)。 */
@@ -101,7 +101,7 @@ public final class BuildTask extends Task {
 	}
 
 	/**
-	 * 藍圖(S4.8c)。{@code clear} 是要清掉的格子(花草、天然方塊和自己蓋的舊設計，由上往下)，{@code demolish} 是其中屬於舊設計的；
+	 * 藍圖。{@code clear} 是要清掉的格子(花草、天然方塊和自己蓋的舊設計，由上往下)，{@code demolish} 是其中屬於舊設計的；
 	 * {@code doors} 最後一扇一扇裝上；{@code protectedCells} 是設計裡的格子，Baritone 不能拆也不能拿來墊腳。
 	 */
 	public BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Map<BlockPos, BuildTarget> targets,
@@ -190,7 +190,7 @@ public final class BuildTask extends Task {
 		for (var entry : targets.entrySet()) {
 			BlockPos pos = entry.getKey();
 			if (pos.getY() > layer) break;
-			// 草、雪層這類可替換的格子也還沒蓋(M14：原本只看空氣)
+			// 草、雪層這類可替換的格子也還沒蓋(原本只看空氣)
 			BlockState cur = level.getBlockState(pos);
 			if (entry.getValue().matches(cur) || !(cur.isAir() || cur.canBeReplaced())) continue;
 			Item item = entry.getValue().state().getBlock().asItem();
@@ -404,7 +404,7 @@ public final class BuildTask extends Task {
 		return "left=" + left.size() + " at=" + String.join(";", left.subList(0, Math.min(6, left.size()))) + (left.size() > 6 ? ";..." : "");
 	}
 
-	/** 鷹架拆完了：彙整結果。全部蓋好、沒有略過任何格子才執行完成後的動作(例如刪掉藍圖紀錄，M14)。 */
+	/** 鷹架拆完了：彙整結果。全部蓋好、沒有略過任何格子才執行完成後的動作(例如刪掉藍圖紀錄)。 */
 	private Outcome conclude() {
 		Minecraft mc = Minecraft.getInstance();
 		String note = "";

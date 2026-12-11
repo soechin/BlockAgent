@@ -17,8 +17,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 /**
- * 背景任務(docs/SPEC.md S4.3)。所有方法都在 client thread 執行。
- * 任務中途被擋下或失敗時直接結束，並說明做到哪裡、為什麼停(S4.5)，不會自己換方法。
+ * 背景任務。所有方法都在 client thread 執行。
+ * 任務中途被擋下或失敗時直接結束，並說明做到哪裡、為什麼停，不會自己換方法。
  */
 public abstract class Task implements StepHost {
 	public enum Status {RUNNING, DONE, FAILED, CANCELLED}
@@ -42,7 +42,7 @@ public abstract class Task implements StepHost {
 	String logDetail;
 	protected ErrorCode failCode;
 	protected String failReason;
-	/** 失敗時建議的下一步；null 用錯誤碼的預設(S3.0d)。 */
+	/** 失敗時建議的下一步；null 用錯誤碼的預設。 */
 	protected String failHint;
 	protected boolean suspended;
 	/** 被反射暫停的 tick(恢復時把暫停的時間從逾時裡扣掉)。 */
@@ -91,10 +91,10 @@ public abstract class Task implements StepHost {
 	/** 只給 HUD 用(給人看，繁體中文)：寫動作和遊戲裡的中文名稱，例如「挖 鐵礦」；不帶進度和座標。 */
 	public abstract String describe();
 
-	/** 做到哪裡(給 AI 看的 KV，S3.0)，例如 {@code mined=4/10}。 */
+	/** 做到哪裡(給 AI 看的 KV)，例如 {@code mined=4/10}。 */
 	public abstract String progress();
 
-	/** HUD 在正文後面顯示的 done/total(S8.3)。 */
+	/** HUD 在正文後面顯示的 done/total。 */
 	public record Progress(int done, int total) {}
 
 	/** 只給 HUD 用；有計數的任務覆寫，數字跟 {@link #progress()} 一致。沒有計數回 null。 */
@@ -223,7 +223,7 @@ public abstract class Task implements StepHost {
 		if (status == Status.FAILED && failCode == code && reason.equals(failReason)) failHint = hint;
 	}
 
-	/** 失敗；reason 是一句短英文(S3.0d)。 */
+	/** 失敗；reason 是一句短英文。 */
 	protected final void fail(ErrorCode code, String reason) {
 		if (status != Status.RUNNING) return;
 		status = Status.FAILED;
@@ -238,7 +238,7 @@ public abstract class Task implements StepHost {
 
 	/**
 	 * 打不開工作台、熔爐、箱子時：最近 3 秒內有動作被規矩擋下，就照實回報那個原因，
-	 * 不要讓 AI 誤以為是方塊本身的問題(2026-11-22 試玩：被擋下卻回報 NO_STATION「打不開」)。
+	 * 不要讓 AI 誤以為是方塊本身的問題(回報成 NO_STATION 會被當成「打不開」)。
 	 */
 	protected final void failToOpen(String reason) {
 		var v = agent.guard.blockedWithin(60);

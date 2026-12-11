@@ -27,7 +27,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.function.Predicate;
 
 /**
- * 砂輪任務(docs/SPEC.md S4.2h)：拆除非詛咒附魔換取經驗，或將兩件同種裝備合修並清附魔。
+ * 砂輪任務：拆除非詛咒附魔換取經驗，或將兩件同種裝備合修並清附魔。
  * 關閉介面後原地短暫停留讓掉出的經驗球吸收再回報結果。
  */
 public final class GrindstoneTask extends Task {

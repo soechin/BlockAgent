@@ -19,7 +19,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 
 /**
- * 淺水上岸輔助(R25、脫困反射共用)：從腳底有支撐的一格深淺水，BFS 找最多 8 步可走到乾地的路線並以方向鍵走回岸上。
+ * 淺水上岸輔助(脫困反射共用)：從腳底有支撐的一格深淺水，BFS 找最多 8 步可走到乾地的路線並以方向鍵走回岸上。
  * 僅在 client thread 使用。
  */
 public final class ShoreExit {

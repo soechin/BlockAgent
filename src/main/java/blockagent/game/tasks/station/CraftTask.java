@@ -39,7 +39,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 合成(M2.8 的 craft)：依事前檢查的計畫一步一步做。
+ * 合成(craft)：依事前檢查的計畫一步一步做。
  * 需要工作台時，附近有就走過去用(別人的也可以)，沒有就用背包材料做一個放下。
  *
  * <p>流程是一批一批做({@link #nextBatch})：每一批先確保工作台開著，再清合成格、逐格放材料、取出產物。
@@ -82,7 +82,7 @@ public final class CraftTask extends Task {
 		this(agent, plan, target, count, tableNearby, null);
 	}
 
-	/** {@code pullOffhandKeep} 非 null 表示合成會用到副手材料，開工時先換回主背包並避開這些保留物品 ID(R12)。 */
+	/** {@code pullOffhandKeep} 非 null 表示合成會用到副手材料，開工時先換回主背包並避開這些保留物品 ID。 */
 	public CraftTask(Agent agent, Recipes.Plan plan, String target, int count, BlockPos tableNearby, java.util.Set<String> pullOffhandKeep) {
 		super(agent, "craft");
 		this.plan = plan;
@@ -218,7 +218,7 @@ public final class CraftTask extends Task {
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
 			&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table"));
-		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個(P3-H7)
+		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個
 		tablePos = spot;
 		ownTableUsed = true;
 		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
@@ -263,7 +263,7 @@ public final class CraftTask extends Task {
 		return Steps.guard(now -> screenOpen(now, m), Steps.seq(steps.toArray(Step[]::new)));
 	}
 
-	/** 這一批綁定的畫面若在中途被關掉或換掉(不管是不是要用工作台的配方)，立刻中止，絕不把格子點進玩家盔甲欄(P3-H7)。 */
+	/** 這一批綁定的畫面若在中途被關掉或換掉(不管是不是要用工作台的配方)，立刻中止，絕不把格子點進玩家盔甲欄。 */
 	private Outcome screenOpen(Minecraft mc, AbstractContainerMenu m) {
 		if (mc.player.containerMenu != m) return Outcome.changed(ErrorCode.INTERRUPTED, "crafting screen was closed");
 		if (step().recipe().needsTable() && !(m instanceof CraftingMenu)) {
@@ -375,7 +375,7 @@ public final class CraftTask extends Task {
 
 	/**
 	 * 等伺服器回應時被進食或自衛打斷，而產物已經整批進了背包：趁反射還沒吃掉麵包、射掉箭之前先結算，
-	 * 免得恢復後數量對不上而誤判背包滿(P3-H7)。還沒到齊就留到恢復後由 {@link #nextBatch} 結算。
+	 * 免得恢復後數量對不上而誤判背包滿。還沒到齊就留到恢復後由 {@link #nextBatch} 結算。
 	 */
 	private void settleArrived(Minecraft mc) {
 		if (takeItem == null || mc.player == null) return;

@@ -2,8 +2,8 @@ package blockagent.game;
 
 /**
  * MCP initialize 回傳的 instructions：只說明工具怎麼運作，不包含任何「該怎麼玩」的指示
- * (那是 docs/REQUIREMENTS.md 6.2 節的提示詞，內容由使用者決定)。
- * 只給模型看，所以是精簡英文(docs/SPEC.md S3.0)；各工具共用的參數(replace、wait_sec)和並發規則在這裡說一次，
+ * (那是 prompts/ 的提示詞)。
+ * 只給模型看，所以是精簡英文；各工具共用的參數(replace、wait_sec)和並發規則在這裡說一次，
  * 不在每個工具的 schema 重複。
  */
 final class Instructions {

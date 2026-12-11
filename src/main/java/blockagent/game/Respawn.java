@@ -6,7 +6,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 
 /**
- * 死掉自動復活(docs/SPEC.md S8.8)：工作階段進行中死掉時，取消任務，等 1 秒(讓 died 事件帶上死因)
+ * 死掉自動復活：工作階段進行中死掉時，取消任務，等 1 秒(讓 died 事件帶上死因)
  * 再按「重生」，跟玩家在死亡畫面按按鈕一樣({@link LocalPlayer#respawn()})。復活後通知 AI 現在在哪、東西掉在哪。
  * 極限模式不能重生，只通知一次。暫停時不動，交給使用者(死亡畫面開著時暫停鍵不會作用，要使用者自己按重生)。
  */
@@ -26,7 +26,7 @@ public final class Respawn {
 		this.agent = agent;
 	}
 
-	/** 換世界時清掉上個世界的死亡狀態(H11)。 */
+	/** 換世界時清掉上個世界的死亡狀態。 */
 	void reset() {
 		deadSince = -1;
 		lastRequest = -1;
@@ -43,7 +43,7 @@ public final class Respawn {
 				deadSince = t;
 				deathPos = p.blockPosition();
 				agent.tasks.cancel("died");
-				// 死掉時反射也停下：不然按著的跳鍵、使用鍵和盾牌會留到重生後(H11)
+				// 死掉時反射也停下：不然按著的跳鍵、使用鍵和盾牌會留到重生後
 				agent.reflexes.stopAll();
 				agent.walks.release();
 			}

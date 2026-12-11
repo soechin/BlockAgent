@@ -25,9 +25,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * build_house(S4.8b)：依現場地形算出一間房子的藍圖構件。座標都相對於原點(外牆西北角、地板那一層)。
+ * build_house：依現場地形算出一間房子的藍圖構件。座標都相對於原點(外牆西北角、地板那一層)。
  * from/to 的 y 是屋內站立高度(地板在 y-1)；預設保留自然地面、只補低窪凹洞，指定 floor 才整層鋪地板。
- * 只產生構件，不碰世界；施工、續建和修改都走藍圖(S4.8c)。
+ * 只產生構件，不碰世界；施工、續建和修改都走藍圖。
  */
 public final class Houses {
 	/** 每一柱的地面要在地板上下幾格內。 */
@@ -58,7 +58,7 @@ public final class Houses {
 	}
 
 	public static House generate(Agent agent, Minecraft mc, Args args) {
-		// 舊版藍圖記下的參數叫 corner1/corner2(2026-11-23 統一成 from/to)，這次有給 from/to 時優先
+		// 存檔裡較早的藍圖記下的參數叫 corner1/corner2；這次有給 from/to 時優先
 		BlockPos c1 = Tools.corner(args, args.has("from") || !args.has("corner1") ? "from" : "corner1");
 		BlockPos c2 = Tools.corner(args, args.has("to") || !args.has("corner2") ? "to" : "corner2");
 		int height = args.integer("height", 4, 3, 8);
@@ -199,7 +199,7 @@ public final class Houses {
 		source.addProperty("y_mode", Y_MODE_STANDING);
 		source.addProperty("height", height);
 		source.addProperty("material", wall);
-		// 沒指定的地板、屋頂不存：省略 floor 代表保留自然地面；省略 roof 在換 material 時跟著牆換(M12)
+		// 沒指定的地板、屋頂不存：省略 floor 代表保留自然地面；省略 roof 在換 material 時跟著牆換
 		if (floorBlock != null) source.addProperty("floor", floorBlock);
 		if (args.has("roof")) source.addProperty("roof", roof);
 		source.addProperty("door_side", side.getSerializedName());
@@ -254,7 +254,7 @@ public final class Houses {
 	private static String blockId(String raw, String name) {
 		Item item = Tools.parseItem(raw);
 		if (!(item instanceof BlockItem bi)) throw new Args.BadArgument(name + ": " + Inv.id(item) + " is not a block");
-		// 門、床、高草這類一次佔兩格的方塊不能拿來鋪牆、地板、屋頂(M12)
+		// 門、床、高草這類一次佔兩格的方塊不能拿來鋪牆、地板、屋頂
 		var def = bi.getBlock().defaultBlockState();
 		if (def.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)
 			|| def.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART)) {
@@ -308,7 +308,7 @@ public final class Houses {
 			}
 			merged.addProperty("y_mode", Y_MODE_STANDING);
 		}
-		// 舊版存檔把預設屋頂(= 牆的材質)也存了：只換 material 時屋頂跟著換(M12)
+		// 舊版存檔把預設屋頂(= 牆的材質)也存了：只換 material 時屋頂跟著換
 		if (args.has("material") && merged.has("material") && !args.has("roof")
 			&& merged.has("roof") && merged.get("roof").equals(merged.get("material"))) {
 			merged.remove("roof");

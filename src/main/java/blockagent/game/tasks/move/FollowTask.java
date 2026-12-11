@@ -18,7 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * 跟著一位玩家走(follow)。只在 AI 呼叫時開始，時間到、對方不見、stop、暫停或接手就停(需求 M2.5：不做自動跟隨)。
+ * 跟著一位玩家走(follow)。只在 AI 呼叫時開始，時間到、對方不見、stop、暫停或接手就停；不做自動跟隨。
  */
 public final class FollowTask extends Task {
 	private static final int REPATH_INTERVAL = 20;

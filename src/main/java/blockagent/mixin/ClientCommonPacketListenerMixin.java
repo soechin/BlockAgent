@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** 分辨「斷線」和「自己離開」(docs/SPEC.md S8.7)。 */
+/** 分辨「斷線」和「自己離開」。 */
 @Mixin(ClientCommonPacketListenerImpl.class)
 public abstract class ClientCommonPacketListenerMixin {
 	@Inject(method = "onDisconnect", at = @At("HEAD"))

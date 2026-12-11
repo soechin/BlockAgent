@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 視窗失焦時不跳出 ESC 選單(docs/SPEC.md S8.4)。
+ * 視窗失焦時不跳出 ESC 選單。
  * 26.3 的 Minecraft.pauseIfInactive() 在失焦超過 500 ms 且 options.pauseOnLostFocus 時呼叫 pauseGame(false)。
  * 工作階段期間直接跳過這個檢查；不改 options，所以不會寫進使用者的 options.txt。
  */

@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * 事件佇列：分輕重、合併、長輪詢(docs/SPEC.md S5.1–S5.4)。
+ * 事件佇列：分輕重、合併、長輪詢。
  */
 public final class EventQueue {
 	public static final long PROMPT_DELAY_MS = 2_000;
@@ -163,7 +163,7 @@ public final class EventQueue {
 		return await(maxWaitMs, keepWaiting, e -> true);
 	}
 
-	/** {@code wakes}：哪些事件能讓等待提早結束(S5.1 的 task_only 不讓任務進度叫醒)。 */
+	/** {@code wakes}：哪些事件能讓等待提早結束(task_only 不讓任務進度叫醒)。 */
 	public List<Event> await(long maxWaitMs, BooleanSupplier keepWaiting, Predicate<Event> wakes) throws InterruptedException {
 		long deadline = clock.millis() + maxWaitMs;
 		synchronized (this) {
@@ -190,7 +190,7 @@ public final class EventQueue {
 	}
 
 	/**
-	 * 等背景任務結束時，哪些事件能提早叫醒(S5.1)。
+	 * 等背景任務結束時，哪些事件能提早叫醒。
 	 * 任務進度、系統廣播聊天(例如進度通知)、遠距離敵怪察覺與非緊急反射留在佇列裡，
 	 * 跟著任務結束或下一次工具呼叫一起送出，免得打斷正在跑的動作或引發串接 BUSY。
 	 */
@@ -215,7 +215,7 @@ public final class EventQueue {
 		return out.isEmpty() && d == 0 ? Delivery.EMPTY : new Delivery(out, d);
 	}
 
-	/** 取出並清空所有事件(S5.4 的未讀事件摘要用)。 */
+	/** 取出並清空所有事件(未讀事件摘要用)。 */
 	public synchronized List<Event> drainAll() {
 		List<Event> out = new ArrayList<>(pending);
 		boolean hadBatch = out.stream().anyMatch(e -> e.level() == Event.Level.BATCH);
@@ -235,8 +235,8 @@ public final class EventQueue {
 	}
 
 	/**
-	 * 把事件整理成給 AI 看的文字(docs/SPEC.md S3.0e)：{@code [EVENTS]} 之後一則一行，
-	 * 每行帶出等級和事件型別({@code [URGENT] user_paused: ...})，AI 依型別分支(A15)。
+	 * 把事件整理成給 AI 看的文字：{@code [EVENTS]} 之後一則一行，
+	 * 每行帶出等級和事件型別({@code [URGENT] user_paused: ...})，AI 依型別分支。
 	 * 合併類(BATCH)同組的事件合成一行：{@code [BATCH] chat(2): Ming="好餓"; Amy="哈哈"}。
 	 */
 	public static String render(List<Event> events, int droppedCount) {

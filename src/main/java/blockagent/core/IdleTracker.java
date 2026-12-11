@@ -1,7 +1,7 @@
 package blockagent.core;
 
 /**
- * 閒置提醒(docs/SPEC.md S5.3)：沒有任務，而且一段時間內 AI 除了 wait_events 沒有呼叫任何工具。
+ * 閒置提醒：沒有任務，而且一段時間內 AI 除了 wait_events 沒有呼叫任何工具。
  */
 public final class IdleTracker {
 	private final Clock clock;

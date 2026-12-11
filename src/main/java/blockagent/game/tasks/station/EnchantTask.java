@@ -28,7 +28,7 @@ import net.minecraft.world.item.Items;
 import java.util.function.Predicate;
 
 /**
- * 附魔台任務(docs/SPEC.md S4.2f)：支援 {@code preview}(讀取 3 格附魔選項與最高等級)與 {@code apply}(執行附魔)。
+ * 附魔台任務：支援 {@code preview}(讀取 3 格附魔選項與最高等級)與 {@code apply}(執行附魔)。
  */
 public final class EnchantTask extends Task {
 	public enum Mode {PREVIEW, APPLY}

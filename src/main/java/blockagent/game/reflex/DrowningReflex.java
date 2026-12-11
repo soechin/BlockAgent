@@ -31,7 +31,7 @@ final class DrowningReflex implements Reflex {
 
 	@Override
 	public void begin(Minecraft mc, long taskId) {
-		// 上方直通開放水面就直接按住空白鍵上浮；被冰面或方塊封住才找最近可達的岸邊/破口(SPEC S9.1)
+		// 上方直通開放水面就直接按住空白鍵上浮；被冰面或方塊封住才找最近可達的岸邊/破口
 		if (DrowningPolicy.action(WaterFloat.hasOpenSurfaceAbove(mc.level, mc.player.blockPosition()))
 			== DrowningPolicy.Action.PATH_TO_AIR) {
 			BlockPos air = findAirSpot(mc);

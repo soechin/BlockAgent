@@ -3,7 +3,7 @@ package blockagent.core;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * 工作階段狀態(docs/SPEC.md S8.1)。
+ * 工作階段狀態。
  * NO_WORLD → 進入世界 → READY → 按鍵 → RUNNING ⇄ PAUSED → 離開/斷線 → ENDED
  */
 public final class Session {
@@ -35,7 +35,7 @@ public final class Session {
 		return state == State.RUNNING;
 	}
 
-	/** 世界裡、有工作階段(READY/RUNNING/PAUSED)。失焦不暫停也只在這時生效(S8.4)。 */
+	/** 世界裡、有工作階段(READY/RUNNING/PAUSED)。失焦不暫停也只在這時生效。 */
 	public boolean inWorldSession() {
 		return state == State.READY || state == State.RUNNING || state == State.PAUSED;
 	}
@@ -56,7 +56,7 @@ public final class Session {
 		return state;
 	}
 
-	/** 使用者接手(S8.5)：RUNNING → PAUSED。 */
+	/** 使用者接手：RUNNING → PAUSED。 */
 	public synchronized boolean pause(String cause) {
 		if (state != State.RUNNING) return false;
 		set(State.PAUSED, cause);

@@ -54,7 +54,7 @@ public final class CommandBuildTask extends Task {
 		this(agent, level, name, what, BuildTarget.uniform(targets.keySet(), material), targets, false, Map.of());
 	}
 
-	/** {@code doors} 在指令填完之後用一般放置裝上(S4.8a)，門沒辦法用指令放。 */
+	/** {@code doors} 在指令填完之後用一般放置裝上，門沒辦法用指令放。 */
 	public CommandBuildTask(Agent agent, ClientLevel level, String name, String what, Map<BlockPos, BuildTarget> targets,
 							Map<BlockPos, BlockState> original, boolean blueprint, Map<BlockPos, BuildTarget> doors) {
 		super(agent, name);

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 告示牌與書本內容的純文字格式化與分頁邏輯(docs/SPEC.md S3.2a)。
+ * 告示牌與書本內容的純文字格式化與分頁邏輯。
  */
 public final class BookReader {
 	public static final int MAX_BOOK_CHARS = 1200;

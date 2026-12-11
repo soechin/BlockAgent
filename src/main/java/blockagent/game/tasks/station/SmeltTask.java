@@ -571,7 +571,7 @@ public final class SmeltTask extends Task {
 		return Fmt.pos(pos) + " " + why + (parts.isEmpty() ? "" : "[" + String.join(",", parts) + "]");
 	}
 
-	/** 依燃燒時間算需要幾個燃料(S4.4、S4.2e：高爐與煙燻爐燃燒時間折半但速度兩倍，燃料總數相同)。 */
+	/** 依燃燒時間算需要幾個燃料(高爐與煙燻爐燃燒時間折半但速度兩倍，燃料總數相同)。 */
 	public static int fuelNeeded(Item fuel, int items) {
 		int burn = Recipes.burnTicks(BuiltInRegistries.ITEM.getKey(fuel).toString(), true);
 		return Math.max(1, (items * WorkstationPolicy.FURNACE_COOK_TICKS + burn - 1) / burn);

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 終界傳送門的門框配置(docs/SPEC.md S4.2k)。純座標計算，不碰遊戲物件。
+ * 終界傳送門的門框配置。純座標計算，不碰遊戲物件。
  * 12 個門框圍成 5×5 去掉四角的一圈，門心是中間 3×3；原版的門框都朝內(facing 指向門心)。
  */
 public final class EndPortalPlanner {

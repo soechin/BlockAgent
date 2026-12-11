@@ -17,7 +17,7 @@ import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 把飛來的投射物打回去或打掉(docs/SPEC.md S9.1b)：地獄幽靈的火球、風彈(原版 redirectable_projectile)
+ * 把飛來的投射物打回去或打掉：地獄幽靈的火球、風彈(原版 redirectable_projectile)
  * 被打中會照打的人的視角飛回去，地獄幽靈被反彈的火球打中受 1000 點傷害；界伏蚌的子彈打一下就消失。
  * 烈焰使者的小火球打不回去，交給 {@link ShieldGuard}。
  */

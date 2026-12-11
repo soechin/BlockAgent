@@ -15,8 +15,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 
 /**
- * 創造模式(docs/SPEC.md S4.6c)：從創造物品欄拿東西，跟玩家打開物品欄拿一樣。
- * 這是 S4.6a「不用創造模式的物品封包」唯一的例外，而且只在創造模式有效。
+ * 創造模式：從創造物品欄拿東西，跟玩家打開物品欄拿一樣。
+ * 這是「不用創造模式的物品封包」(docs/SPEC.md §4)唯一的例外，而且只在創造模式有效。
  */
 public final class Creative {
 	/** 創造模式不受摔落傷害：收尾清理時尋路可以直接往下跳這麼多格。 */
@@ -57,7 +57,7 @@ public final class Creative {
 
 	public static ToolResult take(Minecraft mc, Item item, int count) {
 		if (!isCreative(mc)) {
-			// 不在世界裡時沒有 gameMode(M13)
+			// 不在世界裡時沒有 gameMode
 			return ToolResult.error(ErrorCode.WRONG_GAME_MODE, Kv.of().put("mode", mc.gameMode == null ? "none" : modeName(mc.gameMode.getPlayerMode())),
 				"creative_take works only in creative mode", "");
 		}
@@ -137,7 +137,7 @@ public final class Creative {
 	}
 
 	/**
-	 * 蓋建用的鷹架方塊(S4.5a)：放進快捷列的空格(Baritone 只從快捷列拿墊腳的方塊)。
+	 * 蓋建用的鷹架方塊：放進快捷列的空格(Baritone 只從快捷列拿墊腳的方塊)。
 	 * 回傳 false 表示不是創造模式、物品不在創造物品欄，或快捷列沒有空格。
 	 */
 	public static boolean takeIntoHotbar(Minecraft mc, Item item, int count) {

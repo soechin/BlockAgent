@@ -50,7 +50,7 @@ public final class BlockAgentMod implements ClientModInitializer {
 			agent.tracker.onEntityLoad(entity);
 			agent.archery.onEntityLoad(entity, agent.tick());
 		});
-		// 天然方塊的判斷會快取，tag 重新載入(換世界、/reload)時清掉(M15)
+		// 天然方塊的判斷會快取，tag 重新載入(換世界、/reload)時清掉
 		net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> agent.guard.clearCache());
 		ClientLifecycleEvents.CLIENT_STARTED.register(mc -> {
 			try {

@@ -32,7 +32,7 @@ import net.minecraft.world.phys.Vec3;
 
 
 /**
- * 終界傳送門(docs/SPEC.md S4.2k)：
+ * 終界傳送門：
  * <ul>
  *   <li>fill：一格一格把終界之眼嵌進空的門框，構不到就走近；12 顆都嵌好後等門亮起來。</li>
  *   <li>enter：Baritone 不會走進終界門方塊，所以走到門邊後放開 Baritone，面向門心按住前進加跳，掉進門裡換到終界。</li>

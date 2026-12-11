@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 /**
- * 產生工具參數的 JSON Schema。說明是給模型看的精簡英文(docs/SPEC.md S3.0)；
+ * 產生工具參數的 JSON Schema。說明是給模型看的精簡英文；
  * 數值範圍、預設值和列舉寫成標準的 minimum、maximum、default、enum，讓模型在產生參數時就避開越界。
  * {@link #range}、{@link #def} 套用在最後一個加入的參數上。description 傳 null 表示名稱已經說明一切。
  */

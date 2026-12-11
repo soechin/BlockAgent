@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
-/** 把工具呼叫交給 client thread 執行(docs/SPEC.md S2.1)。 */
+/** 把工具呼叫交給 client thread 執行。 */
 public final class ClientThread {
 	public static final long TIMEOUT_MS = 5_000;
 

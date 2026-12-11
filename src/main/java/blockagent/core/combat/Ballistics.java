@@ -1,7 +1,7 @@
 package blockagent.core.combat;
 
 /**
- * 投射物的彈道(docs/SPEC.md S4.2n、S9.1b)：依每種投射物的原版參數一 tick 一 tick 模擬，並解出要用什麼視角才打得到。
+ * 投射物的彈道：依每種投射物的原版參數一 tick 一 tick 模擬，並解出要用什麼視角才打得到。
  * 不依賴 Minecraft，方便單元測試；方塊和實體的碰撞由遊戲那一層照這裡的每一步檢查。
  * <p>
  * 原版 26.3(已用 javap 確認)：

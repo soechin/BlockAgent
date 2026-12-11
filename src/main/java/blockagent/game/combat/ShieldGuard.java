@@ -328,7 +328,7 @@ public final class ShieldGuard {
 		raise(hands, mc);
 	}
 
-	/** 舉盾：按住使用鍵對副手使用；主手正在使用物品(拉弓、吃東西等)時先取消，不然舉不起來(H8)。 */
+	/** 舉盾：按住使用鍵對副手使用；主手正在使用物品(拉弓、吃東西等)時先取消，不然舉不起來。 */
 	public static void raise(Hands hands, Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!hasShield(p)) return;

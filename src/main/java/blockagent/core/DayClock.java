@@ -1,7 +1,7 @@
 package blockagent.core;
 
 /**
- * 一天 24000 tick 的階段與倒數(docs/SPEC.md S3.2、docs/REVIEW.md M17)。切點對齊原版：
+ * 一天 24000 tick 的階段與倒數。切點對齊原版：
  * <ul>
  *   <li>{@code day}：0–11999 與 23460–23999(23460 起不死系在晴天會自燃)</li>
  *   <li>{@code dusk}：12000–13187(晴天 12542 起可以睡)</li>

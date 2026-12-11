@@ -64,17 +64,17 @@ import blockagent.game.combat.DragonFight;
 import blockagent.core.combat.DragonPolicy;
 
 /**
- * 交給 AI 的摘要(docs/SPEC.md S3)，以及受傷、天黑、怪物靠近等事件(S5.2)。
+ * 交給 AI 的摘要(docs/SPEC.md S3)，以及受傷、天黑、怪物靠近等事件。
  */
 public final class Observation {
-	/** 一般摘要的上限(S3.1)。英文 KV 比中文長，但 token 少，所以字元數放寬。 */
+	/** 一般摘要的上限。英文 KV 比中文長，但 token 少，所以字元數放寬。 */
 	public static final int MAX_CHARS = 2400;
 	/** 連續處於低光照這麼多 tick(3 秒)後發出一次 low_light 提醒。 */
 	public static final int LOW_LIGHT_NOTICE_TICKS = 60;
 	/** 定期重算危險程度(danger_rising)的間隔(tick)。 */
 	public static final int DANGER_CHECK_INTERVAL_TICKS = 20;
 
-	/** 其他玩家最近的行為(S3.4)，保留 30 秒。 */
+	/** 其他玩家最近的行為，保留 30 秒。 */
 	private record Seen(String what, long tick) {
 	}
 
@@ -104,7 +104,7 @@ public final class Observation {
 
 	/**
 	 * 算威脅用的攻擊者：5 秒內打過自己的；或最後打自己的非敵對生物(鐵傀儡、狼、蜜蜂)還在生氣。
-	 * 不然牠追著自己跑超過 5 秒就不算威脅，撤退會停下來回血被追上(2026-11-30 遊戲測試：鐵傀儡 14 → 2 血)。
+	 * 不然牠追著自己跑超過 5 秒就不算威脅，撤退會停下來回血被追上。
 	 */
 	public Entity attacker(Minecraft mc) {
 		Entity recent = recentAttacker(mc, 100);
@@ -113,7 +113,7 @@ public final class Observation {
 		return last != null && last.isAlive() && !(last instanceof Enemy) && Threats.angry(last) ? last : null;
 	}
 
-	/** 最近一次被打的攻擊者 id(無則 -1)與 tick(供自衛反射冷卻比對是否為收手後的新攻擊，P3-M2)。 */
+	/** 最近一次被打的攻擊者 id(無則 -1)與 tick(供自衛反射冷卻比對是否為收手後的新攻擊)。 */
 	public int lastAttackerId() {
 		return lastAttackerId;
 	}
@@ -125,20 +125,20 @@ public final class Observation {
 	/** 血量掉到低於上限 4 點後待發一次 health_recovered，讓等回血的 wait_events 立刻醒來。 */
 	private boolean healthRecoveryPending;
 	private boolean nightReported;
-	/** 已經發過 danger_rising，降回 low 之前不重發(S9.1c)。 */
+	/** 已經發過 danger_rising，降回 low 之前不重發。 */
 	private boolean dangerReported;
 	/** 開始連續觀察到低光照的 tick。 */
 	private long darkSince = -1;
 	private boolean sleepReadyReported;
-	/** 這次觀察到天黑過(黃昏到天亮前)，跨進白天時發一次 daybreak(M17)。 */
+	/** 這次觀察到天黑過(黃昏到天亮前)，跨進白天時發一次 daybreak。 */
 	private boolean sawDark;
-	/** 上一次觀察到的主背包空格數與是否已發過 inventory_full(S5.2)。 */
+	/** 上一次觀察到的主背包空格數與是否已發過 inventory_full。 */
 	private int lastFreeSlots = -1;
 	private boolean inventoryFullReported;
 	/** 上次執行 tick() 的 tick：暫停期間不會執行，恢復後的第一個 tick 不拿舊血量比(L5)。 */
 	private long lastObservedTick = -1;
 
-	/** 主背包滿格事件的純狀態轉換(S5.2：從 > 0 降至 0 送一次，再次 > 0 前不重發)。 */
+	/** 主背包滿格事件的純狀態轉換(從 > 0 降至 0 送一次，再次 > 0 前不重發)。 */
 	record InventoryFullCheck(boolean fire, boolean reported) {
 	}
 
@@ -163,7 +163,7 @@ public final class Observation {
 		this.agent = agent;
 	}
 
-	// ---- 共用格式(S3.0、S3.2) ----
+	// ---- 共用格式 ----
 
 	record MobEntry(int id, int x, int y, int z, boolean baby) {
 	}
@@ -204,7 +204,7 @@ public final class Observation {
 		return s + suffix;
 	}
 
-	/** 遊戲內時間(S3.2)：{@code time=day dusk_in=5min weather=clear}，切點見 {@link DayClock}。 */
+	/** 遊戲內時間：{@code time=day dusk_in=5min weather=clear}，切點見 {@link DayClock}。 */
 	public static String timeOfDay(Minecraft mc) {
 		return DayClock.describe(mc.level.getOverworldClockTime()) + " weather=" + weather(mc);
 	}
@@ -213,7 +213,7 @@ public final class Observation {
 		return mc.level.isThundering() ? "thunder" : mc.level.isRaining() ? "rain" : "clear";
 	}
 
-	// ---- get_self(S3.2、M1.1、A5) ----
+	// ---- get_self ----
 
 	private record LocalLight(BlockPos pos, boolean outdoors, int blockLight, int skyLight, boolean dark) {
 		Kv values() {
@@ -227,7 +227,7 @@ public final class Observation {
 		int blockLight = mc.level.getBrightness(LightLayer.BLOCK, feet);
 		int skyLight = mc.level.getBrightness(LightLayer.SKY, feet);
 		boolean night = mc.level.dimension().equals(Level.OVERWORLD) && DayClock.phase(mc.level.getOverworldClockTime()).equals("night");
-		// 沒有天空光的維度(地獄、終界)天空光永遠是 0，怪物生成也不看亮度，不算黑暗(S3.2)
+		// 沒有天空光的維度(地獄、終界)天空光永遠是 0，怪物生成也不看亮度，不算黑暗
 		boolean dark = blockLight == 0 && mc.level.dimensionType().hasSkyLight() && (outdoors ? night : skyLight <= 7);
 		return new LocalLight(feet, outdoors, blockLight, skyLight, dark);
 	}
@@ -337,7 +337,7 @@ public final class Observation {
 		return otherPlayers > 0 ? timeText + " other_players=" + otherPlayers : timeText;
 	}
 
-	// ---- get_surroundings(S3.2、M1.2、A1) ----
+	// ---- get_surroundings ----
 
 	private record Group(String label, List<Block> blocks) {
 	}
@@ -381,15 +381,15 @@ public final class Observation {
 			new Group("sign", tagged(BlockTags.ALL_SIGNS)),
 			new Group("obsidian", List.of(Blocks.OBSIDIAN)),
 			new Group("nether_portal", List.of(Blocks.NETHER_PORTAL)),
-			// 要塞門框房(S4.2k)：門框附上這一圈嵌了幾顆眼睛
+			// 要塞門框房：門框附上這一圈嵌了幾顆眼睛
 			new Group("end_portal_frame", List.of(Blocks.END_PORTAL_FRAME)),
 			new Group("end_portal", List.of(Blocks.END_PORTAL)),
 			// 終界折躍門：portal action=enter 丟珍珠穿過去
 			new Group("end_gateway", List.of(Blocks.END_GATEWAY)),
-			// 自有且已成熟的農作物(R39)：只列自己種而且熟了的；自己種的地獄疙瘩由下面那組改列這裡。
+			// 自有且已成熟的農作物：只列自己種而且熟了的；自己種的地獄疙瘩由下面那組改列這裡。
 			// 甘蔗、竹子、仙人掌不列：天然的成片生長，合併掃描的總數會被它們佔滿而擠掉其他組
 			new Group("ripe_crops", Crops.ripeScanBlocks()),
-			// 地獄堡壘的線索(S3.3)：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
+			// 地獄堡壘的線索：地獄磚、烈焰使者生怪磚、堡壘花圃的地獄疙瘩
 			new Group("nether_bricks", List.of(Blocks.NETHER_BRICKS, Blocks.NETHER_BRICK_FENCE, Blocks.NETHER_BRICK_STAIRS)),
 			new Group("spawner", List.of(Blocks.SPAWNER)),
 			new Group("nether_wart", List.of(Blocks.NETHER_WART))
@@ -399,7 +399,7 @@ public final class Observation {
 		return groups;
 	}
 
-	/** 讀取告示牌正反面文字(S3.2a)：回傳 {front, back}；不是告示牌或兩面皆空時回傳 null。 */
+	/** 讀取告示牌正反面文字：回傳 {front, back}；不是告示牌或兩面皆空時回傳 null。 */
 	public static String[] signTexts(Level level, BlockPos pos) {
 		if (!(level.getBlockEntity(pos) instanceof SignBlockEntity sign)) return null;
 		String front = signSide(sign, SignTextSlot.FRONT);
@@ -414,7 +414,7 @@ public final class Observation {
 		return BookReader.joinSignLines(lines);
 	}
 
-	/** 所有權的固定三個值 own、other、nat(docs/SPEC.md S3.0b)。 */
+	/** 所有權的固定三個值 own、other、nat。 */
 	public String ownerLabel(BlockPos pos, BlockState st) {
 		return Fmt.owner(agent, pos, st);
 	}
@@ -459,7 +459,7 @@ public final class Observation {
 	}
 
 	/**
-	 * 一次掃完所有固體方塊組(H12)：Baritone 的掃描主要花在走過區塊，16 組各掃一次太慢。
+	 * 一次掃完所有固體方塊組：Baritone 的掃描主要花在走過區塊，16 組各掃一次太慢。
 	 * 水和岩漿各自掃。每組依距離取最近的 cap 個。
 	 */
 	private Map<String, List<BlockPos>> scanGroups(Minecraft mc, List<Group> groups, int radius, int cap) {
@@ -481,11 +481,11 @@ public final class Observation {
 			BlockState state = mc.level.getBlockState(pos);
 			String label = owner.get(state.getBlock());
 			if (label == null) continue;
-			// 告示牌只列有寫字的(S3.2a)，空白牌不佔名額
+			// 告示牌只列有寫字的，空白牌不佔名額
 			if ("sign".equals(label) && signTexts(mc.level, pos) == null) continue;
 			// 自己種的地獄疙瘩不是堡壘線索：熟了改列 ripe_crops，沒熟不列
 			if ("nether_wart".equals(label) && agent.guard.isOwned(mc.level, pos)) label = "ripe_crops";
-			// 農作物只列自有且已成熟、可直接 harvest 的格子(R39)
+			// 農作物只列自有且已成熟、可直接 harvest 的格子
 			if ("ripe_crops".equals(label) && Crops.status(agent.guard::isOwned, mc.level, pos, state) != Crops.Status.RIPE) continue;
 			if (counts.merge(label, 1, Integer::sum) > cap) continue;
 			out.computeIfAbsent(label, k -> new ArrayList<>()).add(pos);
@@ -587,9 +587,9 @@ public final class Observation {
 				vehicles.computeIfAbsent(Fmt.entityId(e), k -> new ArrayList<>()).add(e);
 				continue;
 			}
-			// 終界龍另外列在 dragon 那一行(S4.2o)
+			// 終界龍另外列在 dragon 那一行
 			if (!(e instanceof LivingEntity) || e instanceof EnderDragon) continue;
-			// 中立生物(終界使者、殭屍化豬布林…)沒生氣時單獨列出，別去惹(S9.1b)
+			// 中立生物(終界使者、殭屍化豬布林…)沒生氣時單獨列出，別去惹
 			String kind = snapshot.sighting(e).threat() ? "hostile"
 				: e instanceof Enemy ? "neutral"
 				: e.getType().getCategory() == MobCategory.MONSTER ? "hostile"
@@ -644,7 +644,7 @@ public final class Observation {
 					if (!st.isEmpty() && states.size() < 4) states.add(e.getId() + ":" + st);
 				}
 				if (!states.isEmpty()) line.put("states", String.join(",", states));
-				// 村民職業(R57)：分得出誰能交易、誰是傻子、誰還沒就業，找特定職業不用一個一個試
+				// 村民職業：分得出誰能交易、誰是傻子、誰還沒就業，找特定職業不用一個一個試
 				List<VillagerJob> jobs = new ArrayList<>();
 				for (Entity e : list) {
 					if (jobs.size() >= maxPerSpecies) break;
@@ -655,7 +655,7 @@ public final class Observation {
 			}
 		}
 		if (!anyMob) sb.append(" none");
-		// 物品展示框(S3.2a)：只列非空展示框的物品、座標、貼附方向與相對方位
+		// 物品展示框：只列非空展示框的物品、座標、貼附方向與相對方位
 		frames.sort(Comparator.comparingDouble(f -> f.distanceToSqr(p)));
 		int maxFrames = detail ? 20 : 8;
 		for (int i = 0; i < Math.min(frames.size(), maxFrames); i++) {
@@ -665,7 +665,7 @@ public final class Observation {
 			sb.append("\n- ").append(Fmt.rel(line, eye, f.position()));
 		}
 		hidden += Math.max(0, frames.size() - maxFrames);
-		// 載具(A1)：船、礦車，mount 用得到
+		// 載具：船、礦車，mount 用得到
 		for (var en : vehicles.entrySet()) {
 			List<Entity> list = en.getValue();
 			list.sort(Comparator.comparingDouble(e -> e.distanceToSqr(p)));
@@ -675,7 +675,7 @@ public final class Observation {
 			Fmt.rel(line, eye, v.position()).put("rider", rider == null ? "none" : rider == p ? "self" : rider.getName().getString());
 			sb.append("\n- ").append(line);
 		}
-		// 地上的掉落物(A1)：依物品 id 合併計數，列最近那一堆的位置
+		// 地上的掉落物：依物品 id 合併計數，列最近那一堆的位置
 		var dropList = drops.entrySet().stream()
 			.sorted(Comparator.comparingDouble(e -> e.getValue().stream().mapToDouble(x -> x.distanceToSqr(p)).min().orElse(0)))
 			.toList();
@@ -694,7 +694,7 @@ public final class Observation {
 	}
 
 	/**
-	 * 終界(S4.2o)：龍的血量與階段，以及每顆終界水晶(位置、有沒有被籠子圍住)。不限 radius，看得到就列：
+	 * 終界：龍的血量與階段，以及每顆終界水晶(位置、有沒有被籠子圍住)。不限 radius，看得到就列：
 	 * 水晶的追蹤距離是 16 個區塊，主島附近看得到整圈柱子。
 	 */
 	private static void endFight(Minecraft mc, StringBuilder sb, Vec3 eye) {
@@ -710,7 +710,7 @@ public final class Observation {
 		}
 	}
 
-	// ---- get_players(S3.2、M1.3、M1.4、A4) ----
+	// ---- get_players ----
 
 	public String players(Minecraft mc) {
 		LocalPlayer me = mc.player;
@@ -735,7 +735,7 @@ public final class Observation {
 		return truncate(sb, 0, "output truncated");
 	}
 
-	/** 推斷的最近行為(S3.4)：{@code mining:iron_ore,moving} 這類固定詞。 */
+	/** 推斷的最近行為：{@code mining:iron_ore,moving} 這類固定詞。 */
 	private String activity(Minecraft mc, AbstractClientPlayer o) {
 		if (o.isSleeping()) return "sleeping";
 		long now = agent.tick();
@@ -760,7 +760,7 @@ public final class Observation {
 		return String.join(",", acts);
 	}
 
-	/** ClientboundBlockDestructionPacket：誰在挖哪一格(S3.4)。 */
+	/** ClientboundBlockDestructionPacket：誰在挖哪一格。 */
 	public void onBlockDestruction(int breakerId, BlockPos pos) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player == null || mc.level == null || breakerId == mc.player.getId()) return;
@@ -775,7 +775,7 @@ public final class Observation {
 		if (placedByOthers.size() > 200) placedByOthers.removeFirst();
 	}
 
-	// ---- 事件(S5.2) ----
+	// ---- 事件 ----
 
 	public void tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
@@ -875,7 +875,7 @@ public final class Observation {
 			boolean sleepable = bedUsable(rule) && rule.canSleep(mc.level);
 			if (firstOrResumed || changedDimension) sleepReadyReported = sleepable;
 			if (phase.equals("dusk") && !nightReported) {
-				// 黃昏開始：離地表生怪約 1 分鐘，晴天 12542 起可以睡(M17)
+				// 黃昏開始：離地表生怪約 1 分鐘，晴天 12542 起可以睡
 				nightReported = true;
 				String sleepIn = DayClock.sleepCountdown(clock);
 				CombatPolicy.Readiness r = CombatPolicy.readiness(Combat.assess(p));

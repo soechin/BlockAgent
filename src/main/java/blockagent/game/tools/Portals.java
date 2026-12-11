@@ -38,7 +38,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * portal 工具(docs/SPEC.md S4.2k)：事前檢查，通過後交給 {@link NetherPortalTask}(地獄門)或 {@link EndPortalTask}(終界門)。
+ * portal 工具：事前檢查，通過後交給 {@link NetherPortalTask}(地獄門)或 {@link EndPortalTask}(終界門)。
  * build 只蓋地獄門、fill 只嵌終界之眼，不讓模組猜門的種類；enter 兩種門和終界折躍門({@link GatewayTask})都能進。
  */
 public final class Portals {
@@ -63,7 +63,7 @@ public final class Portals {
 		if (mc.level.dimension().equals(Level.END)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("dim", "the_end"), "nether portals do not light in the End");
 		}
-		// 防呆：想開終界門卻蓋了地獄門(使用者決定，2026-11-30)
+		// 防呆：想開終界門卻蓋了地獄門
 		BlockPos endFrame = origin != null && mc.level.getBlockState(origin).is(Blocks.END_PORTAL_FRAME) ? origin : nearestBlock(mc, Blocks.END_PORTAL_FRAME);
 		if (endFrame != null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("end_portal_frame", Fmt.pos(endFrame)),
@@ -175,7 +175,7 @@ public final class Portals {
 		return a.tasks.start(NetherPortalTask.enter(a, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).put("kind", "nether").toString());
 	}
 
-	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來(S4.2k)。 */
+	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來。 */
 	public static ToolResult fill(Agent a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
 		List<EndPortalPlanner.Frame> frames = target != null ? PortalScan.frames(mc.level, target, 4) : PortalScan.frames(mc.level, p.blockPosition(), SEARCH_RADIUS);

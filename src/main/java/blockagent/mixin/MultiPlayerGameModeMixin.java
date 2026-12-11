@@ -36,7 +36,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 守門員的最後防線(docs/SPEC.md S7.2)與所有權追蹤(S7.4)。
+ * 守門員的最後防線與所有權追蹤。
  * 所有破壞、放置、攻擊、互動、容器點擊都先經過 RuleGuard。
  */
 @Mixin(MultiPlayerGameMode.class)
@@ -88,7 +88,7 @@ public abstract class MultiPlayerGameModeMixin {
 		Agent a = Agent.get();
 		if (a != null && before != null && cir.getReturnValueZ()) {
 			a.tracker.onSelfBroke(pos.immutable(), before);
-			// 尋路順手拆掉自己的建築(R10)：不是主動破塊任務造成的就記一筆，方便事後追查
+			// 尋路順手拆掉自己的建築：不是主動破塊任務造成的就記一筆，方便事後追查
 			if (a.guard.active() && !before.isAir() && !a.guard.isNatural(before) && !a.tasks.policy().breaks().test(before)) {
 				a.log.log(blockagent.game.ActionLog.Source.system, "path_break", blockagent.game.Fmt.pos(pos) + " " + RuleGuard.shortId(before));
 			}
@@ -134,8 +134,8 @@ public abstract class MultiPlayerGameModeMixin {
 				cir.setReturnValue(InteractionResult.FAIL);
 				return;
 			}
-			// 先檢查工具/物品對「被點擊格本身」的改動(S7.3c)：不可放進 if (placing) 的 else 分支，
-			// 否則繼承 BlockItem 的 SolidBucketItem(細雪桶)點別人煉藥鍋會繞過此檢查(P3-H1)。
+			// 先檢查工具/物品對「被點擊格本身」的改動：不可放進 if (placing) 的 else 分支，
+			// 否則繼承 BlockItem 的 SolidBucketItem(細雪桶)點別人煉藥鍋會繞過此檢查。
 			// 非 BLOCK_TRANSFORMER(例如打火石點蠟燭蛋糕)即使對方塊是互動方塊也會在 useItemOn 生效，不受 handActs 限制；
 			// BLOCK_TRANSFORMER(斧/鏟/鋤)拿著開別人的門/箱子時 !sneaking 不會改方塊，仍要看 handActs。
 			boolean changesTarget = RuleGuard.toolWouldChange(stack, targetState)
@@ -144,13 +144,13 @@ public abstract class MultiPlayerGameModeMixin {
 				v = new RuleGuard.Verdict(false, blockagent.core.result.ErrorCode.RULE_PROTECTED_BLOCK,
 					"cannot change someone else's block with a tool (" + RuleGuard.shortId(targetState) + ")");
 			} else if (placing) {
-				// 蹲下放也一樣要檢查(docs/REVIEW.md C1)；門、床、高植物連另一格一起檢查(H3)
+				// 蹲下放也一樣要檢查(docs/REVIEW.md C1)；門、床、高植物連另一格一起檢查
 				v = a.guard.canPlaceInto(mc.level, placeAt);
 				BlockPos second = v.allowed() ? blockagent$companion(player, hand, stack, hit, placeAt) : null;
 				if (second != null) v = a.guard.canPlaceInto(mc.level, second);
 			} else if (handActs && (stack.is(net.minecraft.world.item.Items.FLINT_AND_STEEL) || stack.is(net.minecraft.world.item.Items.FIRE_CHARGE))
 				&& !changesTarget) {
-				// 原版打火石/火焰彈一律在 target.relative(hit.getDirection()) 生火，不看 targetState.canBeReplaced()(P3-H2)。
+				// 原版打火石/火焰彈一律在 target.relative(hit.getDirection()) 生火，不看 targetState.canBeReplaced()。
 				// 點燃營火、蠟燭、TNT 是改變那一格本身，上面已由 changesTarget 處理
 				v = a.guard.canStartFire(mc.level, target.relative(hit.getDirection()));
 			}
@@ -178,7 +178,7 @@ public abstract class MultiPlayerGameModeMixin {
 	}
 
 	/**
-	 * 直接使用手上的物品(不是對方塊按右鍵)：桶子倒出液體的位置比照放方塊，撈起液體比照破壞(S7.3b)。
+	 * 直接使用手上的物品(不是對方塊按右鍵)：桶子倒出液體的位置比照放方塊，撈起液體比照破壞。
 	 * 落點用跟原版一樣的視線計算。
 	 */
 	@Inject(method = "useItem", at = @At("HEAD"), cancellable = true)
@@ -187,7 +187,7 @@ public abstract class MultiPlayerGameModeMixin {
 		Minecraft mc = Minecraft.getInstance();
 		if (a == null || mc.level == null || !a.guard.active()) return;
 		ItemStack stack = player.getItemInHand(hand);
-		// 上好箭的弩和丟擲物按一下就飛出去(S7.7)：路線上先碰到不能打的就不發射
+		// 上好箭的弩和丟擲物按一下就飛出去：路線上先碰到不能打的就不發射
 		var model = blockagent.game.world.Projectiles.useModel(stack);
 		if (model != null) {
 			RuleGuard.Verdict v = a.guard.canShoot(player, model, stack);
@@ -213,7 +213,7 @@ public abstract class MultiPlayerGameModeMixin {
 			boolean intoClicked = BucketUse.triesClickedContainer(content, mc.level.getBlockState(at));
 			v = a.guard.canPlaceInto(mc.level, beside);
 			if (v.allowed() && intoClicked) v = a.guard.canPlaceInto(mc.level, at);
-			// 岩漿跟火一樣，附近不能有別人的可燃方塊(H2)
+			// 岩漿跟火一樣，附近不能有別人的可燃方塊
 			if (v.allowed() && content.isSame(Fluids.LAVA)) v = a.guard.canStartFire(mc.level, intoClicked ? at : beside);
 		}
 		if (!v.allowed()) {
@@ -223,7 +223,7 @@ public abstract class MultiPlayerGameModeMixin {
 	}
 
 	/**
-	 * 放開拉滿的弓、丟三叉戟前做拋物線檢查(S7.7)：路線上有玩家、寵物、村民(或盔甲座、展示框、畫)就不射，
+	 * 放開拉滿的弓、丟三叉戟前做拋物線檢查：路線上有玩家、寵物、村民(或盔甲座、展示框、畫)就不射，
 	 * 取消拉弓(不會射出去，{@code Hands.cancelUse})。
 	 */
 	@Inject(method = "releaseUsingItem", at = @At("HEAD"), cancellable = true)
@@ -236,7 +236,7 @@ public abstract class MultiPlayerGameModeMixin {
 		RuleGuard.Verdict v = a.guard.canShoot(player, model, player.getUseItem());
 		if (v.allowed()) return;
 		a.guard.reportBlocked(blockagent.game.scan.RangedItems.isTrident(player.getUseItem()) ? "trident" : "bow", v);
-		// 收弓不射：主手換格讓伺服器停止拉弓，客戶端也停下，免得原版下一 tick 又來放開(H8)
+		// 收弓不射：主手換格讓伺服器停止拉弓，客戶端也停下，免得原版下一 tick 又來放開
 		a.hands.cancelUse(mc);
 		ci.cancel();
 	}
@@ -270,7 +270,7 @@ public abstract class MultiPlayerGameModeMixin {
 		} else if (RuleGuard.toolWouldChange(stack, before) && after.getBlock() != before.getBlock()
 			&& (a.guard.isNatural(before) || a.guard.isOwned(mc.level, target, before))) {
 			// 工具轉換(鋤地、鏟草徑、削樹皮、銅塊上蠟、煉藥鍋裝倒、剪刀刻南瓜…)：
-			// 只有原本是天然或自己的方塊，變完才算自己的，並更新所有權避免被伺服器更新洗掉(H2、P3-M4)
+			// 只有原本是天然或自己的方塊，變完才算自己的，並更新所有權避免被伺服器更新洗掉
 			a.tracker.onPlaceAttempt(target, after);
 		}
 	}
@@ -335,7 +335,7 @@ public abstract class MultiPlayerGameModeMixin {
 	@Inject(method = "handleCreativeModeItemAdd", at = @At("HEAD"), cancellable = true)
 	private void blockagent$creativeAdd(ItemStack stack, int slot, CallbackInfo ci) {
 		Agent a = Agent.get();
-		// 唯一的例外是創造模式下的 creative_take(S4.6c)
+		// 唯一的例外是創造模式下的 creative_take
 		if (a != null && a.guard.active() && !(blockagent.game.world.Creative.takingNow() && blockagent.game.world.Creative.isCreative(Minecraft.getInstance()))) ci.cancel();
 	}
 

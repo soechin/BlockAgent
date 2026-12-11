@@ -16,7 +16,7 @@ public final class BuildSite {
 	}
 
 	/**
-	 * 懸空的格子(S4.4c)：跟現有的方塊連不起來，Baritone 找不到可以貼著放的面。
+	 * 懸空的格子：跟現有的方塊連不起來，Baritone 找不到可以貼著放的面。
 	 * 從「旁邊有實心方塊」的格子開始，沿著要填的格子往外擴散，擴散不到的就是懸空。
 	 */
 	public static Set<BlockPos> floating(Level level, Set<BlockPos> fill) {

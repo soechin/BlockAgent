@@ -306,7 +306,7 @@ public final class Hands {
 
 	// ---- 副手 ----
 
-	/** 背包第 idx 格跟副手對調(跟玩家在背包按 F 一樣)。開著別的容器時不做(點背包畫面的格子會跟伺服器對不上，M13)。 */
+	/** 背包第 idx 格跟副手對調(跟玩家在背包按 F 一樣)。開著別的容器時不做(點背包畫面的格子會跟伺服器對不上)。 */
 	public void swapOffhand(Minecraft mc, int idx) {
 		claims.need(Channel.HANDS);
 		Player p = mc.player;
@@ -334,7 +334,7 @@ public final class Hands {
 	}
 
 	/**
-	 * 把副手的東西換回主背包(R12)：3×3 工作台畫面沒有副手格，合成材料在副手就點不到。
+	 * 把副手的東西換回主背包：3×3 工作台畫面沒有副手格，合成材料在副手就點不到。
 	 * 優先換到空格；沒有空格時換掉一格 {@code keepInMain} 不要的東西。回傳是否換成功。
 	 */
 	public boolean emptyOffhand(Minecraft mc, Predicate<ItemStack> keepInMain) {
@@ -349,7 +349,7 @@ public final class Hands {
 
 	/**
 	 * 對方塊使用主手物品，副手的盾牌不擋路。MC 26.3 的 BlockTransformer(斧/鏟/鋤)在副手拿盾牌且沒蹲下時會回 PASS
-	 * 讓位給舉盾，鋤地、削皮、鏟草徑都沒反應(R11)。同一 tick 先用正常的容器 SWAP 暫時換走副手盾牌，用完立刻換回；
+	 * 讓位給舉盾，鋤地、削皮、鏟草徑都沒反應。同一 tick 先用正常的容器 SWAP 暫時換走副手盾牌，用完立刻換回；
 	 * 封包照順序送，伺服器看得到同樣的順序。
 	 */
 	public InteractionResult useOnPastShield(Minecraft mc, BlockPos pos, Direction face) {
@@ -370,7 +370,7 @@ public final class Hands {
 	}
 
 	/**
-	 * 怪物來了自動備戰(S9.1b)：空著的護甲欄穿上背包裡最好的護甲；副手不是盾牌也不是不死圖騰時把盾牌換上去
+	 * 怪物來了自動備戰：空著的護甲欄穿上背包裡最好的護甲；副手不是盾牌也不是不死圖騰時把盾牌換上去
 	 * (副手原本的東西換回那一格)。開著別的容器時不做。回傳做了什麼，例如 {@code iron_chestplate,shield}；沒做事回傳空字串。
 	 */
 	public String equipForCombat(Minecraft mc) {
@@ -501,7 +501,7 @@ public final class Hands {
 	/** 把主背包第 idx 格(9–35)換上快捷列，回傳換到哪一格；開著別的容器、或沒有代價在上限內的格子時回傳 -1。 */
 	private int bringToHotbar(Minecraft mc, int idx, Cost limit, int prefer, Predicate<ItemStack> alsoKeep) {
 		Player p = mc.player;
-		// 開著別的容器時不能點背包畫面的格子(伺服器那邊開的是另一個畫面，M13)
+		// 開著別的容器時不能點背包畫面的格子(伺服器那邊開的是另一個畫面)
 		if (p.containerMenu != p.inventoryMenu) return -1;
 		Inventory inv = p.getInventory();
 		Predicate<ItemStack> task = taskKeep.get();

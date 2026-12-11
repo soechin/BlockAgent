@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
-/** 背包操作：全部透過正常的容器點擊(docs/SPEC.md S4.6a)。 */
+/** 背包操作：全部透過正常的容器點擊。 */
 public final class Inv {
 	/** 主背包加快捷列：Inventory 的 0–35。 */
 	public static final int MAIN_SIZE = 36;
@@ -254,7 +254,7 @@ public final class Inv {
 		return best == null ? -1 : best.slot();
 	}
 
-	/** 暫時換走副手盾牌時，挑背包裡可以對調的格子：優先空格，其次非目前主手、非盾牌的格子；沒有回傳 -1(R11)。 */
+	/** 暫時換走副手盾牌時，挑背包裡可以對調的格子：優先空格，其次非目前主手、非盾牌的格子；沒有回傳 -1。 */
 	static int chooseOffhandShieldSwapSlot(boolean[] occupied, boolean[] blocksAttacks, int selectedSlot) {
 		for (int i = 0; i < occupied.length; i++) {
 			if (i != selectedSlot && !occupied[i]) return i;
@@ -277,7 +277,7 @@ public final class Inv {
 		return chooseOffhandShieldSwapSlot(occupied, blocks, inv.getSelectedSlot());
 	}
 
-	/** 主背包加副手的物品數量(R12：Inv.count 只掃 0–35 格，看不到副手)。 */
+	/** 主背包加副手的物品數量(Inv.count 只掃 0–35 格，看不到副手)。 */
 	public static int countWithOffhand(Player p, Item item) {
 		return countWithOffhand(p, s -> s.is(item));
 	}
@@ -295,7 +295,7 @@ public final class Inv {
 		return countWithOffhand(p, s -> matches(s, item, matcher));
 	}
 
-	/** 從 {@link ItemStack} 抽出屬性快照供 {@link ItemMatcher} 比對(S4.2d)。 */
+	/** 從 {@link ItemStack} 抽出屬性快照供 {@link ItemMatcher} 比對。 */
 	public static ItemMatcher.ItemInfo infoOf(ItemStack s) {
 		if (s == null || s.isEmpty()) {
 			return new ItemMatcher.ItemInfo(Map.of(), Map.of(), null, List.of(), null, null, 0, 0);
@@ -349,7 +349,7 @@ public final class Inv {
 		return (a, b) -> matcher.comparePreference(infoOf(a), infoOf(b));
 	}
 
-	/** 該物品是否符合 {@code matcher} 且可正確開採 {@code state}(S4.2i)。 */
+	/** 該物品是否符合 {@code matcher} 且可正確開採 {@code state}。 */
 	public static boolean canMineWithTool(ItemStack s, BlockState state, ItemMatcher matcher) {
 		if (s == null || s.isEmpty()) return false;
 		if (matcher != null && !matcher.isAny() && !matcher.matches(infoOf(s))) return false;
@@ -442,7 +442,7 @@ public final class Inv {
 	}
 
 	/**
-	 * 純卸下副手或護甲欄裝備回主背包空格(S4.2d)。欄位原本為空或主背包沒有空格時回傳 false。
+	 * 純卸下副手或護甲欄裝備回主背包空格。欄位原本為空或主背包沒有空格時回傳 false。
 	 */
 	public static boolean unequip(Minecraft mc, EquipmentSlot slot) {
 		var p = mc.player;
@@ -473,7 +473,7 @@ public final class Inv {
 		return p.getItemBySlot(slot).isEmpty();
 	}
 
-	/** 背包摘要加上副手的物品(R12)。 */
+	/** 背包摘要加上副手的物品。 */
 	public static Map<String, Integer> summaryWithOffhand(Player p) {
 		Map<String, Integer> m = summary(p);
 		ItemStack off = p.getOffhandItem();
@@ -482,7 +482,7 @@ public final class Inv {
 	}
 
 	/**
-	 * 找一個主背包格子用來把副手換回主背包(R12，純查詢不修改狀態)：
+	 * 找一個主背包格子用來把副手換回主背包(純查詢不修改狀態)：
 	 * 優先空格；沒有空格時挑一格 {@code keepInMain} 不要的東西(先避開目前主手格)。找不到回傳 -1。
 	 */
 	public static int findOffhandPullSlot(Player p, Predicate<ItemStack> keepInMain) {
@@ -527,7 +527,7 @@ public final class Inv {
 		return fallback;
 	}
 
-	/** 背包前後的差異，例如 {@code white_wool:+2,wheat:-1}(S3.0b)；沒有變化回傳空字串。 */
+	/** 背包前後的差異，例如 {@code white_wool:+2,wheat:-1}；沒有變化回傳空字串。 */
 	public static String diff(Map<String, Integer> before, Map<String, Integer> after) {
 		java.util.List<String> parts = new java.util.ArrayList<>();
 		java.util.Set<String> keys = new java.util.LinkedHashSet<>(before.keySet());
@@ -563,7 +563,7 @@ public final class Inv {
 		return dropItem(mc, item, ItemMatcher.ANY, amount);
 	}
 
-	/** 依 {@link ItemMatcher} 從主背包與副手丟出指定數量的物品，回傳實際丟出的數量(S4.2d)。 */
+	/** 依 {@link ItemMatcher} 從主背包與副手丟出指定數量的物品，回傳實際丟出的數量。 */
 	public static int dropItem(Minecraft mc, Item item, ItemMatcher matcher, int amount) {
 		Player p = mc.player;
 		AbstractContainerMenu menu = p.inventoryMenu;
@@ -577,7 +577,7 @@ public final class Inv {
 				click(mc, menu, slot, 1, ContainerInput.THROW); // 丟整疊
 				left -= c;
 			} else if (left <= c - left) {
-				// 丟的比留的少：一次丟一個(M13：原本從 64 疊丟 1 個要點 65 下)
+				// 丟的比留的少：一次丟一個(原本從 64 疊丟 1 個要點 65 下)
 				for (int k = 0; k < left; k++) click(mc, menu, slot, 0, ContainerInput.THROW);
 				left = 0;
 			} else {
@@ -589,7 +589,7 @@ public final class Inv {
 		}
 		return amount - left;
 	}
-	// ---- 戰鬥裝備(docs/REVIEW.md R7、SPEC S9.1b) ----
+	// ---- 戰鬥裝備 ----
 
 	/** 近戰武器：背包索引(空手是 -1)、每下傷害、攻擊間隔(秒)。 */
 	public record Weapon(int index, double damage, double interval) {
@@ -622,7 +622,7 @@ public final class Inv {
 	}
 
 	/**
-	 * 主背包裡每秒傷害最高的劍或斧頭(不只看欄位順序，R7)；一樣好時優先目前主手。沒有就是空手。
+	 * 主背包裡每秒傷害最高的劍或斧頭(不只看欄位順序)；一樣好時優先目前主手。沒有就是空手。
 	 *
 	 * @param allowed 額外條件，例如旁邊有受保護生物時只能用斧頭
 	 */

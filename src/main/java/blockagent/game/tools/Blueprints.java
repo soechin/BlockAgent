@@ -48,7 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** 儲存施工意圖，續建時以目前的方塊和背包重新檢查(S4.8a、S4.8c)。 */
+/** 儲存施工意圖，續建時以目前的方塊和背包重新檢查。 */
 public final class Blueprints {
 	public static final int MAX_PARTS = 256;
 	private static final int LIST_PAGE_SIZE = 20;
@@ -127,7 +127,7 @@ public final class Blueprints {
 		return name;
 	}
 
-	/** update：parts 整份替換，add_parts 加在原本的後面。原點和維度不變(S4.8c)。 */
+	/** update：parts 整份替換，add_parts 加在原本的後面。原點和維度不變。 */
 	private static Saved revised(Saved old, Args args) {
 		if (args.has("origin")) throw new Args.BadArgument("update cannot change origin; to move, demolish and then create");
 		boolean whole = args.has("parts"), added = args.has("add_parts");
@@ -171,7 +171,7 @@ public final class Blueprints {
 		});
 	}
 
-	/** 拆掉現場跟這份藍圖相符、而且是自己放的方塊；全部拆完才刪紀錄(S4.8c)。 */
+	/** 拆掉現場跟這份藍圖相符、而且是自己放的方塊；全部拆完才刪紀錄。 */
 	private static ToolResult demolish(Agent agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		boolean replace = args.bool("replace", false);
@@ -244,14 +244,14 @@ public final class Blueprints {
 		}
 	}
 
-	// ---- build_house(S4.8b) ----
+	// ---- build_house ----
 
 	public static ToolResult house(Agent agent, Minecraft mc, Args args) {
 		try {
 			Path directory = directory(agent, mc);
 			if (directory == null) return unidentifiedWorld();
 			boolean replace = args.bool("replace", false);
-			// 先確認不會被反射、任務或載具擋下再存檔，免得回錯卻已經改了藍圖(H12、P3-M8)
+			// 先確認不會被反射、任務或載具擋下再存檔，免得回錯卻已經改了藍圖
 			ToolResult blocked = precheckBusy(agent, replace);
 			if (blocked != null) return blocked;
 			if (!args.has("id")) {
@@ -300,7 +300,7 @@ public final class Blueprints {
 	private record Regenerated(Saved saved, String note) {
 	}
 
-	/** 用藍圖記下的參數加上這次給的參數，重新量地形、重算構件(S4.8b)。 */
+	/** 用藍圖記下的參數加上這次給的參數，重新量地形、重算構件。 */
 	private static Regenerated regenerated(Agent agent, Minecraft mc, Saved old, Args args) {
 		if (old.source() == null) throw new Args.BadArgument("blueprint " + old.id() + " was not made by build_house; modify it with build_blueprint action=update");
 		JsonObject merged = Houses.mergeSource(old.source(), args);
@@ -356,7 +356,7 @@ public final class Blueprints {
 			BuildTarget target = target(p.str("block"));
 			for (BlockPos pos : region.positions()) cells.put(pos.immutable(), target);
 		}
-		// 門的上半格由遊戲自己長出來，設計裡只能是空的(S4.8a)
+		// 門的上半格由遊戲自己長出來，設計裡只能是空的
 		for (var entry : List.copyOf(cells.entrySet())) {
 			if (!BuildPreflight.isLowerDoor(entry.getValue())) continue;
 			BlockPos up = entry.getKey().above();
@@ -417,7 +417,7 @@ public final class Blueprints {
 		return new AreaInspection.Region(min, max);
 	}
 
-	/** 寫入藍圖檔前的忙碌預檢：與 TaskRunner.claim 對齊，避免反射中或任務執行中先寫檔再失敗(H12、P3-M8)。 */
+	/** 寫入藍圖檔前的忙碌預檢：與 TaskRunner.claim 對齊，避免反射中或任務執行中先寫檔再失敗。 */
 	private static ToolResult precheckBusy(Agent agent, boolean replace) {
 		var reflex = agent.reflexes.active();
 		if (reflex != null && reflex != blockagent.game.reflex.Reflexes.Kind.UNSTUCK) {
@@ -593,13 +593,13 @@ public final class Blueprints {
 	private static void write(Path directory, Saved saved) throws IOException {
 		String json = GSON.toJson(saved);
 		if (json.getBytes(StandardCharsets.UTF_8).length > MAX_FILE_BYTES) throw new Args.BadArgument("blueprint is too large to save");
-		// 暫存檔再搬過去；不支援原子搬移時也要覆蓋舊檔(H12)
+		// 暫存檔再搬過去；不支援原子搬移時也要覆蓋舊檔
 		blockagent.core.AtomicFiles.writeString(directory.resolve(saved.id() + ".json"), json);
 	}
 
 	/**
 	 * 任務結束時(client thread)更新紀錄；失敗只記進紀錄，不影響任務結果。
-	 * 施工期間藍圖被 delete 掉了就不寫回去，免得刪掉的藍圖又出現(H12)。
+	 * 施工期間藍圖被 delete 掉了就不寫回去，免得刪掉的藍圖又出現。
 	 */
 	private static void updateQuietly(Agent agent, Path directory, Saved saved) {
 		try {

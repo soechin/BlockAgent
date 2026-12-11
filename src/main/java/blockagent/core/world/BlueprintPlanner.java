@@ -19,7 +19,7 @@ public final class BlueprintPlanner {
 
 	/** 轉向與潛行鍵等待 3 client tick，讓 ServerPlayer 收到對齊後的偏航/俯仰與 shift 狀態再右鍵(與 PlaceTask 一致)。 */
 	public static final int TURN_WAIT_TICKS = 3;
-	/** 若伺服器確認的方塊狀態仍不合設計(R87)，最多拆掉重放幾次。 */
+	/** 若伺服器確認的方塊狀態仍不合設計，最多拆掉重放幾次。 */
 	public static final int MAX_MISPLACE_RETRIES = 2;
 	/** 同一格尋路/擺放失敗最多重試幾輪後標記 blocked。 */
 	public static final int MAX_CELL_ATTEMPTS = 3;
@@ -221,7 +221,7 @@ public final class BlueprintPlanner {
 
 	/**
 	 * 拆鷹架整理清單時：若該格還在等待伺服器放置確認({@code isPendingSelf})必須先保留，
-	 * 避免剛墊完就觸發失敗或收尾時提早把尚未同步的鷹架移出清理集合(R88)。
+	 * 避免剛墊完就觸發失敗或收尾時提早把尚未同步的鷹架移出清理集合。
 	 */
 	public static boolean shouldRetainScaffold(boolean isAir, boolean isOwned, boolean canBreak, boolean isPendingSelf) {
 		if (isPendingSelf) return true;

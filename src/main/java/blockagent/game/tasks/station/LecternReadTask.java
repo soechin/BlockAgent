@@ -18,7 +18,7 @@ import net.minecraft.world.inventory.LecternMenu;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * 讀取書台上的書(docs/SPEC.md S3.2a)：開啟 {@link LecternMenu} 等同步後讀出內容並立刻關閉。
+ * 讀取書台上的書：開啟 {@link LecternMenu} 等同步後讀出內容並立刻關閉。
  */
 public final class LecternReadTask extends Task {
 	private final BlockPos pos;

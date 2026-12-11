@@ -80,7 +80,7 @@ final class CombatEvasion {
 
 	private final CoverRoute coverRoute;
 	private final Footwork footwork = new Footwork();
-	/** 這 tick 的站位判斷(S9.1b)。 */
+	/** 這 tick 的站位判斷。 */
 	private Footwork.Plan plan = Footwork.Plan.NONE;
 	/**
 	 * 在開放水域近戰或追擊水面目標時要一直踩水、往前游：這一 tick 沒走到決定水中動作的地方(忙著閃、擋、吃)也要接著按，
@@ -225,7 +225,7 @@ final class CombatEvasion {
 	}
 
 	/**
-	 * 照 {@link Footwork} 的判斷走一步(S9.1b)：面向目標，直接按方向鍵(倒退、側移)，不交給 Baritone(走路會轉視角)。
+	 * 照 {@link Footwork} 的判斷走一步：面向目標，直接按方向鍵(倒退、側移)，不交給 Baritone(走路會轉視角)。
 	 * 每一步都退不到安全的地方(被逼到牆角、比自己快的怪)才舉盾。跳劈在空中時不動。
 	 */
 	void footwork(Minecraft mc) {
@@ -249,7 +249,7 @@ final class CombatEvasion {
 				return;
 			}
 		}
-		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)
+		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線)
 		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, target);
 		int meleeIn = owner.incoming().nextMelee();
 		if (!seeing.isEmpty() && meleeIn > Busy.GUARD_TWICE) {
@@ -262,7 +262,7 @@ final class CombatEvasion {
 			}
 		}
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
-		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷(R85)
+		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷
 		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
 			meleeIn, Busy.GUARD_TWICE, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
@@ -353,7 +353,7 @@ final class CombatEvasion {
 	}
 
 	/**
-	 * 戰鬥中處理腳邊或腳下的火(R79)：
+	 * 戰鬥中處理腳邊或腳下的火：
 	 * <ul>
 	 *   <li>非投射物迫近空檔：可打滅的單格/小撮火直接左鍵打滅，不走開也不中斷自衛。</li>
 	 *   <li>投射物迫近中且人站在火裡：不放盾也不交給 Baritone 轉頭，改持盾面向威脅並按方向鍵滑出火格。</li>
@@ -432,7 +432,7 @@ final class CombatEvasion {
 	}
 
 	/**
-	 * 面對高懸頭頂的烈焰使者(R77)：優先進掩體斷視線(逼牠停火下降)，無掩體且位於陡峭錐內時水平拉開至安全格擋距離；
+	 * 面對高懸頭頂的烈焰使者：優先進掩體斷視線(逼牠停火下降)，無掩體且位於陡峭錐內時水平拉開至安全格擋距離；
 	 * 若火球正迫近，持盾面向來向同時按方向鍵退離正下方，不放盾也不背對火球。
 	 */
 	boolean positionForHighBlaze(Minecraft mc, List<Blaze> overhead, boolean guardActive) {
@@ -636,7 +636,7 @@ final class CombatEvasion {
 	}
 
 	/**
-	 * 脫身(R7、S9.1b)：射手看得到自己時，先躲到擋住所有射手、而且離射手比現在更遠的位置(不會往回躲)；
+	 * 脫身：射手看得到自己時，先躲到擋住所有射手、而且離射手比現在更遠的位置(不會往回躲)；
 	 * 沒有射手看得到(或找不到/走不到掩體)就往遠離整群怪的方向跑。遠程目標繞過來走進攻擊距離時照樣砍。
 	 */
 	void escape(Minecraft mc) {

@@ -22,7 +22,7 @@ public final class BlockScan {
 	/** 一次掃描最多拿幾格(加大上限的天花板)。 */
 	public static final int MAX_SCAN = 32_768;
 
-	/** 計算本次要交給 Baritone 的掃描上限：絕不超過 {@code maxScan}(P3-M9)。 */
+	/** 計算本次要交給 Baritone 的掃描上限：絕不超過 {@code maxScan}。 */
 	static int clampScanQuota(int quota, int maxScan) {
 		return Math.min(Math.max(quota, 1), maxScan);
 	}

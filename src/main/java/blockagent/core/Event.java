@@ -1,7 +1,7 @@
 package blockagent.core;
 
 /**
- * 通知 AI 的事件(docs/SPEC.md S5.2)。
+ * 通知 AI 的事件。
  *
  * @param id    事件識別碼(由 {@link EventQueue} 依序指派，0 表示尚未入列)
  * @param type  事件種類，例如 chat、task_done、reflex

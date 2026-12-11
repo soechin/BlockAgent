@@ -13,7 +13,7 @@ import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
-/** 弓與弩(docs/SPEC.md S9.1b、S9.1c)：有沒有弓和箭、怎麼瞄準、彈道會不會被擋。 */
+/** 弓與弩：有沒有弓和箭、怎麼瞄準、彈道會不會被擋。 */
 public final class Bow {
 	/** 蓄力滿的 tick 數。 */
 	public static final int FULL_DRAW = 20;
@@ -47,7 +47,7 @@ public final class Bow {
 	}
 
 	/**
-	 * 轉頭瞄準(S9.1b)：照這種投射物的彈道算視角，加上目標移動的前置量，並補償自己這一 tick 的移動(S4.2n；弩不必)。
+	 * 轉頭瞄準：照這種投射物的彈道算視角，加上目標移動的前置量，並補償自己這一 tick 的移動(弩不必)。
 	 * 打不到(太遠)回傳 false，不轉頭。
 	 */
 	static boolean aim(LocalPlayer p, Entity target, Ballistics.Model m) {
@@ -58,7 +58,7 @@ public final class Bow {
 	}
 
 	/**
-	 * 照瞄準目標中心的彈道射出去，會不會先撞到方塊(例如頭上的屋頂、中間的牆，docs/REVIEW.md M14)。
+	 * 照瞄準目標中心的彈道射出去，會不會先撞到方塊(例如頭上的屋頂、中間的牆)。
 	 * 先碰到別的實體算打得到(受保護的另外由守門員擋)；打不到(太遠)或先撞到方塊回傳 false。
 	 */
 	static boolean hasClearShot(LocalPlayer p, Entity target, Ballistics.Model m) {

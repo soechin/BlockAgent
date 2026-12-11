@@ -51,7 +51,7 @@ final class LavaAvoidReflex implements Reflex {
 		if (mc.player.isInLava()) return "in_lava";
 		if (clock.getAsLong() < lavaQuietUntil) return null;
 		// 任務在跑時由 Baritone 尋路避開岩漿和火，只有真的掉進去才觸發；沒任務或任務暫停時，
-		// 腳邊若是可打滅的小撮火直接打滅而不躲開，只有岩漿、成片的火或打不到時才觸發 lava_avoid(R79)
+		// 腳邊若是可打滅的小撮火直接打滅而不躲開，只有岩漿、成片的火或打不到時才觸發 lava_avoid
 		if (!taskRunning.getAsBoolean() && burnTouches(mc)) {
 			if (HazardScan.allTouchingFiresExtinguishable(mc, canSnuff)) return null;
 			return "burn_adjacent";

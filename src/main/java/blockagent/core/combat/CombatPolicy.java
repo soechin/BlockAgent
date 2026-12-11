@@ -11,7 +11,7 @@ public final class CombatPolicy {
 	private CombatPolicy() {
 	}
 
-	// ---- 可調常數(docs/SPEC.md S9.1b；試玩的 fight_summary 指出問題時只改這裡) ----
+	// ---- 可調常數 ----
 
 	/** 普通難度的基準：殭屍一擊 3 點(26.3 Zombie 攻擊屬性 3)；骷髏一箭近距離平均 4 點(推導見 {@link Survival#ARROW_HIT})。 */
 	private static final double BASE_MELEE_HIT = 3;
@@ -24,7 +24,7 @@ public final class CombatPolicy {
 	public static final double APPROACH_SPEED = 4.0;
 	/**
 	 * 打遠程怪時每一下至少要隔這麼久(秒)：每一下都把牠擊退出攻擊距離，牠又邊退邊射，得重新貼上去
-	 * (2026-11-26 遊戲測試：空手打骷髏實際 1.1–1.3 秒才一拳，不是 0.25 秒)。
+	 * (實測：空手打骷髏 1.1–1.3 秒才打得到一拳)。
 	 */
 	public static final double RANGED_REENGAGE_SECS = 1.0;
 	/** 盾牌只擋正面：跟面對的方向差超過這個角度(cos 值)的射手擋不到。 */
@@ -320,7 +320,7 @@ public final class CombatPolicy {
 		CHARGE,
 		/**
 		 * 打得贏但一直走不近(牠邊退邊射)：躲到掩體後埋伏，牠看不到人會繞過來找，走進攻擊距離就砍。
-		 * 跟 COVER 不同，這不是脫身(2026-11-26 遊戲測試：預估掉血 0 卻因為走不近就跑掉)。
+		 * 跟 COVER 不同，這不是脫身：預估不會掉血、只是走不近時不該跑掉。
 		 */
 		AMBUSH,
 		/** 打不贏：躲到看不到牠的地方(箭飛來照樣舉盾)。 */
@@ -465,7 +465,7 @@ public final class CombatPolicy {
 		return !onGround && fallDistance > 0 && cooldown >= READY_SWING;
 	}
 
-	// ---- 戰前評估(S9.1c) ----
+	// ---- 戰前評估 ----
 
 	public enum Gear {WEAK, OK, STRONG}
 
@@ -523,7 +523,7 @@ public final class CombatPolicy {
 
 	/**
 	 * 近戰/苦力怕/遠程戰術中，是否該停在攻擊距離內等冷卻/舉盾，而不是呼叫 {@code approach()} 繞路。
-	 * 隔著方塊看不到目標({@code !hasLineOfSight})時必須回傳 {@code false}，否則會在牆前卡死(P3-H4)。
+	 * 隔著方塊看不到目標({@code !hasLineOfSight})時必須回傳 {@code false}，否則會在牆前卡死。
 	 */
 	public static boolean shouldWaitInReach(boolean inReach, boolean hasLineOfSight) {
 		return inReach && hasLineOfSight;
@@ -531,7 +531,7 @@ public final class CombatPolicy {
 
 	/**
 	 * 尚未拉弓時，是否具備放箭前提(視線/彈道沒被屋頂或牆擋住、身上有弓)。
-	 * 必須在放下盾牌之前先檢查，避免屋頂下每 tick 收盾又舉盾(P3-H5)。
+	 * 必須在放下盾牌之前先檢查，避免屋頂下每 tick 收盾又舉盾。
 	 */
 	public static boolean canPrepareShot(boolean hasClearShot, boolean hasBow) {
 		return hasClearShot && hasBow;

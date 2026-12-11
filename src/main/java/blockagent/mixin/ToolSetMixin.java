@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class ToolSetMixin {
 	@Inject(method = "getBestSlot(Lnet/minecraft/world/level/block/Block;ZZ)I", at = @At("RETURN"), cancellable = true, remap = false)
 	private void blockagent$avoidWastingTools(Block block, boolean preferSilkTouch, boolean pathingCalculation, CallbackInfoReturnable<Integer> cir) {
-		// 只在 AI 執行中介入：暫停、待命時是使用者自己在玩(或自己下 Baritone 指令)，不能動他的快捷列(M6)
+		// 只在 AI 執行中介入：暫停、待命時是使用者自己在玩(或自己下 Baritone 指令)，不能動他的快捷列
 		Agent agent = Agent.get();
 		if (agent == null || agent.nav.policy() == null) return;
 		Minecraft mc = Minecraft.getInstance();

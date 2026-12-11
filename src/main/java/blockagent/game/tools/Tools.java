@@ -40,9 +40,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 /**
- * 所有 MCP 工具(docs/SPEC.md S4.2)。沒有自動幫忙、連線、切換世界、執行指令的工具(S4.2 最後一點)；
- * follow 只在 AI 自己呼叫時才跟(需求 M2.5)。
- * 說明、參數和回應都是給模型看的精簡英文(S3.0)；HUD 和聊天是給人看的，不在這裡。
+ * 所有 MCP 工具。沒有自動幫忙、連線、切換世界、執行指令的工具；
+ * follow 只在 AI 自己呼叫時才跟。
+ * 說明、參數和回應都是給模型看的精簡英文；HUD 和聊天是給人看的，不在這裡。
  */
 public final class Tools {
 	private Tools() {
@@ -51,7 +51,7 @@ public final class Tools {
 	interface GameFn extends Function<Minecraft, ToolResult> {
 	}
 
-	/** 背景任務等多久(S4.3)：預設 30 秒，0 表示開始後立刻回傳。 */
+	/** 背景任務等多久：預設 30 秒，0 表示開始後立刻回傳。 */
 	static final int DEFAULT_WAIT_SEC = 30;
 	/** {@code smelt} 一次最多幾件：每座熔爐原料格一疊(原版 Item.DEFAULT_MAX_STACK_SIZE)，分到最多 {@link SmeltTask#MAX_FURNACES} 座。 */
 	static final int SMELT_MAX_COUNT = SmeltTask.MAX_FURNACES * Item.DEFAULT_MAX_STACK_SIZE;
@@ -79,7 +79,7 @@ public final class Tools {
 		});
 	}
 
-	/** 動作類：只有 RUNNING 才能用(S8.1)。 */
+	/** 動作類：只有 RUNNING 才能用。 */
 	static ToolResult act(Agent a, GameFn fn) throws Exception {
 		return actConfirmed(a, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
 	}
@@ -124,7 +124,7 @@ public final class Tools {
 
 	/**
 	 * 註冊會開始背景任務的工具。每個都多兩個參數(說明寫在 instructions，不在每個工具重複)：
-	 * replace(取代進行中的任務)和 wait_sec(任務開始後等到結束才回傳，預設 30 秒，0 立刻回傳；S4.3、S5.1)。
+	 * replace(取代進行中的任務)和 wait_sec(任務開始後等到結束才回傳，預設 30 秒，0 立刻回傳)。
 	 */
 	static void taskTool(ToolRegistry t, Agent a, String name, String description, Hints hints, Schema schema,
 								 ToolRegistry.Handler handler) {
@@ -280,7 +280,7 @@ public final class Tools {
 	static Entity resolveEntity(Minecraft mc, String target, double range, java.util.function.Predicate<Entity> filter) {
 		LocalPlayer p = mc.player;
 		try {
-			// id 也要符合同樣的條件和距離，不然可以用 id 打到範圍外或不該選的實體(M10)
+			// id 也要符合同樣的條件和距離，不然可以用 id 打到範圍外或不該選的實體
 			Entity byId = mc.level.getEntity(Integer.parseInt(target.trim()));
 			return byId != null && byId.isAlive() && byId.distanceTo(p) <= range && filter.test(byId) ? byId : null;
 		} catch (NumberFormatException ignored) {
@@ -309,7 +309,7 @@ public final class Tools {
 		return new BlockPos(a.integer(prefix + "x"), a.integer(prefix + "y"), a.integer(prefix + "z"));
 	}
 
-	/** 區域端點等 "x,y,z" 參數(S3.0b)。 */
+	/** 區域端點等 "x,y,z" 參數。 */
 	public static BlockPos corner(Args a, String name) {
 		String[] parts = a.str(name).split("[ ,]+");
 		if (parts.length != 3) throw new Args.BadArgument(name + " must be \"x,y,z\"");
@@ -397,7 +397,7 @@ public final class Tools {
 
 	// ---- 實作細節 ----
 
-	/** 挖得到掉落物的最低工具(A14、H12：原本鎬子等級錯一階)。 */
+	/** 挖得到掉落物的最低工具(原本鎬子等級錯一階)。 */
 	static String toolHint(BlockState st) {
 		if (st.is(BlockTags.MINEABLE_WITH_PICKAXE)) {
 			if (st.is(BlockTags.NEEDS_DIAMOND_TOOL)) return "diamond_pickaxe+";

@@ -46,7 +46,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 終界龍戰(docs/SPEC.md S4.2o)：每 tick 看龍的階段決定做什麼。飛行時射龍(瞄頭)、衝過來時側跑閃開、
+ * 終界龍戰：每 tick 看龍的階段決定做什麼。飛行時射龍(瞄頭)、衝過來時側跑閃開、
  * 停在噴泉上時走到打得到頭或脖子、又碰不到的格子近戰；全程避開龍息、翅膀與虛空邊緣，血少時退開吃東西。
  * 幾何判斷在 {@link DragonPolicy}；這裡讀客戶端的狀態、按鍵、轉頭。
  */
@@ -82,7 +82,7 @@ public final class DragonFight {
 	/** 繞島等待點的找法：從正對面起左右輪流、每 20 度試一個(到 180 度)，半徑先試等待圈、再試內外各 3 格。 */
 	private static final int RING_TRIES = 18, RING_STEP_DEG = 20;
 	private static final double RING_BAND = 3;
-	/** 龍在這麼遠內才射(S4.2n 射擊目標也是 64 格內)。 */
+	/** 龍在這麼遠內才射(shoot 的射擊目標也是 64 格內)。 */
 	private static final double SHOOT_RANGE = 64;
 	/** 還沒看過龍停下來時，離 0,0 這麼近才算在主島上、用 0,0 當噴泉中心。 */
 	private static final double MAIN_ISLAND = 64;
@@ -108,7 +108,7 @@ public final class DragonFight {
 	private boolean moving;
 	/**
 	 * 正在離開雲邊(ARCHITECTURE §4.2)：離雲邊不到 1(算離開)就走開，走到 1.5(挑落腳點)以外才停，
-	 * 中間的差是緩衝，免得在邊界上每 tick 換來換去；龍飛著、停著都一樣(R44)。
+	 * 中間的差是緩衝，免得在邊界上每 tick 換來換去；龍飛著、停著都一樣。
 	 */
 	private boolean keepingOff;
 	private RuleGuard.Verdict blocked;

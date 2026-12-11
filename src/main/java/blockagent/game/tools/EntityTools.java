@@ -126,7 +126,7 @@ final class EntityTools {
 				Args g = new Args(args);
 				String type = norm(g.str("target"));
 				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
-				region.volume(); // 太大的區域會卡住 client thread(H12)
+				region.volume(); // 太大的區域會卡住 client thread
 				int count = g.integer("count", 2, 1, HerdTask.MAX_COUNT);
 				HerdTask.Method method = g.has("method") ? HerdTask.Method.valueOf(g.str("method").toUpperCase(java.util.Locale.ROOT)) : null;
 				boolean tie = g.bool("tie", false);
@@ -150,7 +150,7 @@ final class EntityTools {
 				var action = LivestockTask.Action.valueOf(g.str("action").toUpperCase(java.util.Locale.ROOT));
 				String type = norm(g.has("target") ? g.str("target") : action == LivestockTask.Action.SHEAR ? "sheep" : "");
 				var region = AreaInspection.Region.between(corner(g, "from"), corner(g, "to"));
-				region.volume(); // 太大的區域會卡住 client thread(H12)
+				region.volume(); // 太大的區域會卡住 client thread
 				Integer count = g.has("count") ? g.integer("count", 1, 1, HerdTask.MAX_COUNT) : null;
 				int keep = g.integer("keep", blockagent.core.entity.LivestockPlan.DEFAULT_KEEP, 0, HerdTask.MAX_COUNT);
 				return act(a, mc -> livestock(a, mc, action, type, region, count, keep, g.bool("replace", false)));
@@ -667,7 +667,7 @@ final class EntityTools {
 		return new BarterPolicy.Candidate(!x.isBaby(), armored && blockagent.game.scan.Threats.angry(x), BarterTask.admiring(x), x.distanceTo(p));
 	}
 
-	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向(S4.2m)。 */
+	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向。 */
 	private static ToolResult throwEye(Agent a, Minecraft mc, ItemMatcher matcher) {
 		LocalPlayer p = mc.player;
 		if (Inv.countWithOffhand(p, Items.ENDER_EYE, matcher) == 0) return missingItem(Items.ENDER_EYE, 0, 1, matcher);
@@ -678,7 +678,7 @@ final class EntityTools {
 		return a.tasks.start(new EyeThrowTask(a), false, null);
 	}
 
-	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容(S3.2a)；其餘對方塊用或直接使用(支援副手與 match，S4.2d)。 */
+	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容；其餘對方塊用或直接使用(支援副手與 match)。 */
 	static CompletableFuture<ToolResult> useItem(Agent a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
 		LocalPlayer p = mc.player;
 		if (pos == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) {

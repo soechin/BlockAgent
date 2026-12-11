@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 尋路繞開怪物(docs/SPEC.md S9.1b)：Baritone 原本把 8 格內所有生物(連牛羊村民)都乘 1.5 倍成本，
+ * 尋路繞開怪物：Baritone 原本把 8 格內所有生物(連牛羊村民)都乘 1.5 倍成本，
  * 8 格還在骷髏射程內、1.5 倍又太弱，回家常直接從怪物旁邊經過。這裡把生物那部分換成 {@link DangerZones}：
  * 只算威脅，遠程怪繞到射程外，再加上脫身時記下、現在看不到的怪物位置。怪物生成籠的部分照舊。
  * Avoidance 不在 Baritone API 裡，用反射建構與讀欄位(Mixin 類別不能宣告內部類別，所以用兩個 volatile 欄位依序安全發布)。

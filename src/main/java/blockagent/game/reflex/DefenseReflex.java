@@ -37,7 +37,7 @@ final class DefenseReflex implements Reflex {
 
 	/** 掉落物離目標或擊殺點 3 格內才算這場自衛的戰利品(掉落物就落在怪死的位置附近)。 */
 	private static final double DROP_RADIUS_SQ = 3.0 * 3.0;
-	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
+	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務。 */
 	private static final int COOLDOWN_TICKS = 200;
 	/** 掉落物在怪死後這麼久內出現才算牠掉的(掉落物生成與同步的延遲)。 */
 	private static final int LOOT_SPAWN_SLACK = 10;
@@ -219,7 +219,7 @@ final class DefenseReflex implements Reflex {
 		cooldown.clear();
 	}
 
-	/** 剛收手、還在冷卻的怪物；只有在冷卻開始之後又打了自己的才提早解除(H8、P3-M2)。 */
+	/** 剛收手、還在冷卻的怪物；只有在冷卻開始之後又打了自己的才提早解除。 */
 	private Predicate<Entity> coolingDown() {
 		long now = agent.tick();
 		cooldown.prune(now);

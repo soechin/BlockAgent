@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * 局部採礦與砍整棵樹的純邏輯規劃(docs/REVIEW.md R91、R93)：
+ * 局部採礦與砍整棵樹的純邏輯規劃：
  * <ul>
  *   <li>把連在一起的原木(26 鄰接，含對角樹枝與 2×2 粗樹幹)歸成同一棵樹，整棵砍完再換下一棵；</li>
  *   <li>單棵樹內由下往上砍(先砍當前可達的最低層，再墊高清除高處殘幹)，避免留下浮空樹幹；</li>
@@ -137,7 +137,7 @@ public final class MinePlanner {
 
 	/**
 	 * 判斷一個未被撿起的掉落物是否應先打掉它所停靠/卡住的天然樹葉方塊，讓物品掉到地面再撿：
-	 * 只要正下方或同格本身是可拆的天然樹葉，且四周沒有任何「非樹葉地面可站點」能直接撿起，就應打破該樹葉(R91)。
+	 * 只要正下方或同格本身是可拆的天然樹葉，且四周沒有任何「非樹葉地面可站點」能直接撿起，就應打破該樹葉。
 	 */
 	public static boolean shouldBreakLeafForDrop(boolean leafCanBeBroken, boolean hasNonLeafPickupSpot) {
 		return leafCanBeBroken && !hasNonLeafPickupSpot;

@@ -22,7 +22,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 從 Minecraft jar 讀原版的配方與物品 tag(docs/SPEC.md S4.4：26.3 客戶端 jar 內建 2,042 個配方)。
+ * 從 Minecraft jar 讀原版的配方與物品 tag(26.3 客戶端 jar 內建 2,042 個配方)。
  */
 public final class VanillaData {
 	private static final String RECIPE_DIR = "data/minecraft/recipe/";

@@ -112,7 +112,7 @@ public final class DoorwayPolicy {
 
 	/**
 	 * 判斷按鈕/拉桿相對於門格與前進方向是否位在「進門這一側」且沒貼在背對玩家的牆背，
-	 * 避免玩家站在關閉的鐵門前卻把對面牆背的開關當成可直接走過去的門(R90)。
+	 * 避免玩家站在關閉的鐵門前卻把對面牆背的開關當成可直接走過去的門。
 	 */
 	public static boolean isSwitchReachableSide(int doorX, int doorZ, int swX, int swZ,
 												Dir moveDir, boolean wallAttached, Dir wallFacing) {
@@ -156,7 +156,7 @@ public final class DoorwayPolicy {
 		if (canOpenByHand) {
 			return lookingAtDoor ? Action.CLICK : Action.AIM;
 		}
-		// 鐵門不能手開，絕不能對著鐵門本身送右鍵(否則拿著方塊時還會誤貼上去)；只能靠按鈕或拉桿開門(R90)
+		// 鐵門不能手開，絕不能對著鐵門本身送右鍵(否則拿著方塊時還會誤貼上去)；只能靠按鈕或拉桿開門
 		if (!hasManualSwitch) return Action.PASS;
 		if (switchWaitTicks > 0 || switchPowered) return Action.AIM;
 		return lookingAtSwitch ? Action.CLICK : Action.AIM;

@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 收聊天(docs/SPEC.md S3.5)與發言(S6)。
- * 這裡只把訊息交給事件佇列，**不會**觸發任何動作(S4.7)。
+ * 收聊天與發言(S6)。
+ * 這裡只把訊息交給事件佇列，**不會**觸發任何動作。
  */
 public final class ChatGateway {
 	public record Line(String time, String sender, String text, boolean self) {
@@ -39,7 +39,7 @@ public final class ChatGateway {
 		return AI_SENDING.get();
 	}
 
-	/** 以「AI 發言中」的身分執行(S6.3 的最後防線會檢查這段期間送出的聊天)。 */
+	/** 以「AI 發言中」的身分執行(最後防線會檢查這段期間送出的聊天)。 */
 	public static void withAiFlag(Runnable r) {
 		AI_SENDING.set(true);
 		try {
@@ -49,7 +49,7 @@ public final class ChatGateway {
 		}
 	}
 
-	/** 使用者自己從畫面送出(聊天畫面打字、點聊天或書本裡的連結、伺服器對話框)的期間(H6)。 */
+	/** 使用者自己從畫面送出(聊天畫面打字、點聊天或書本裡的連結、伺服器對話框)的期間。 */
 	public static boolean userSending() {
 		return USER_SENDING.get();
 	}
@@ -65,8 +65,8 @@ public final class ChatGateway {
 	}
 
 	/**
-	 * S6.3 最後防線要不要檢查這則聊天或指令：AI 送的一律檢查；AI 在控制時(RUNNING)，除了使用者自己從畫面送出的，
-	 * 其他來源(沒包 withAiFlag 的程式碼、Baritone、其他模組)也檢查(使用者決定，2026-11-23)。
+	 * 最後防線(docs/SPEC.md §3)要不要檢查這則聊天或指令：AI 送的一律檢查；AI 在控制時(RUNNING)，除了使用者自己從畫面送出的，
+	 * 其他來源(沒包 withAiFlag 的程式碼、Baritone、其他模組)也檢查。
 	 */
 	public static boolean mustCheckOutgoing() {
 		if (aiSending()) return true;
@@ -77,7 +77,7 @@ public final class ChatGateway {
 	// ---- 收 ----
 
 	/**
-	 * 公開聊天的類型(S3.5 第 1 點)：一般聊天、/say、/me。其他(私訊、隊伍私訊、伺服器自訂的類型)一律不轉交(M11)。
+	 * 公開聊天的類型：一般聊天、/say、/me。其他(私訊、隊伍私訊、伺服器自訂的類型)一律不轉交。
 	 * 沒有類型的也不轉交。
 	 */
 	static boolean isPublicChatType(ChatType.Bound params) {
@@ -86,7 +86,7 @@ public final class ChatGateway {
 		return t.is(ChatType.CHAT) || t.is(ChatType.SAY_COMMAND) || t.is(ChatType.EMOTE_COMMAND);
 	}
 
-	/** 玩家聊天(S3.5 第 1、2、4 點)。 */
+	/** 玩家聊天。 */
 	public void onPlayerChat(Component message, PlayerChatMessage signed, GameProfile sender, ChatType.Bound params) {
 		if (!agent.session.inWorldSession()) return;
 		if (!isPublicChatType(params)) return; // 私訊或不認得的類型：丟棄
@@ -105,7 +105,7 @@ public final class ChatGateway {
 		}
 	}
 
-	/** 系統訊息(S3.5 第 3 點)。overlay 是動作列，不轉交。 */
+	/** 系統訊息。overlay 是動作列，不轉交。 */
 	public void onGameMessage(Component message, boolean overlay) {
 		if (!agent.session.inWorldSession() || agent.fills.consumeFeedback(message)) return;
 		String text = message.getString();

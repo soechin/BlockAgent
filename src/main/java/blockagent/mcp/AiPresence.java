@@ -1,6 +1,6 @@
 package blockagent.mcp;
 
-/** 從 MCP 的活動推測 AI 端在不在(docs/SPEC.md S8.3)。 */
+/** 從 MCP 的活動推測 AI 端在不在。 */
 public enum AiPresence {
 	/** 沒有 MCP session：還沒連上，或 AI 端已經結束連線(DELETE)。 */
 	NONE,

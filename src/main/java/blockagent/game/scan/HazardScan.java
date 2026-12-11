@@ -246,7 +246,7 @@ public final class HazardScan {
 		return out;
 	}
 
-	/** 方塊 ID(不含命名空間)；熄滅的營火回傳 {@code campfire_unlit}，不算會傷人(R49)。 */
+	/** 方塊 ID(不含命名空間)；熄滅的營火回傳 {@code campfire_unlit}，不算會傷人。 */
 	public static Hazards.Blocks blocks(Level level) {
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
 		return (x, y, z) -> {

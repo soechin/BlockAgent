@@ -17,7 +17,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 
 /**
- * 把 port 和 token 寫進 ~/.blockagent/runtime.json(權限 0600)，給啟動腳本讀(docs/SPEC.md S11.1)。
+ * 把 port 和 token 寫進 ~/.blockagent/runtime.json(權限 0600)，給啟動腳本讀。
  */
 public final class RuntimeFile {
 	private RuntimeFile() {
@@ -33,7 +33,7 @@ public final class RuntimeFile {
 		return write(home, port, token, null);
 	}
 
-	/** planToken 是規劃服務專用的 token(S11.7)，只能用在 /plan/* 端點；null 表示不開放。 */
+	/** planToken 是規劃服務專用的 token，只能用在 /plan/* 端點；null 表示不開放。 */
 	public static synchronized Path write(Path home, int port, String token, String planToken) throws IOException {
 		Files.createDirectories(home);
 		JsonObject o = new JsonObject();

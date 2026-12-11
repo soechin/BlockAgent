@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * 系統訊息的私訊判斷(docs/SPEC.md S3.5 第 3 點)。玩家聊天的私訊用 ChatType 判斷，不經過這裡。
+ * 系統訊息的私訊判斷(docs/SPEC.md §3)。玩家聊天的私訊用 ChatType 判斷，不經過這裡。
  */
 public final class PrivateMessageFilter {
 	/** 原版與常見伺服器外掛的私訊格式。 */
@@ -30,7 +30,7 @@ public final class PrivateMessageFilter {
 
 	/**
 	 * extra 是設定檔裡使用者加的格式。寫錯的 regex 略過並記在 {@link #invalidPatterns()}，不讓模組初始化失敗；
-	 * 一律加 DOTALL，多行的私訊也要整段比對得到(M3)。
+	 * 一律加 DOTALL，多行的私訊也要整段比對得到。
 	 */
 	public PrivateMessageFilter(List<String> extra) {
 		for (String p : DEFAULT_PATTERNS) patterns.add(Pattern.compile(p, Pattern.DOTALL));

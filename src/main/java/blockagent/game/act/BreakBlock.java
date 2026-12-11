@@ -63,7 +63,7 @@ public final class BreakBlock extends Action {
 	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
 	public static void equipBestTool(Hands hands, Minecraft mc, BlockState state) {
 		// 以徒手為基準：只有比徒手快、或掉落需要正確工具時才拿工具；速度一樣就不拿會耗損耐久的東西，
-		// 劍只在真的比較快時(蜘蛛網、竹子)才用(2026-11-22 試玩：拿鐵劍砍樹、挖石頭)。
+		// 劍只在真的比較快時(蜘蛛網、竹子)才用，不拿劍砍樹、挖石頭。
 		if (!hands.holdTool(mc, state) && !Inv.worthDigging(mc.player.getMainHandItem(), state)) {
 			// 沒有更好的工具：換成空手或不會耗損的東西，不要用手上的劍或工具硬挖
 			if (!hands.hold(mc, ItemStack::isEmpty)) hands.hold(mc, s -> !s.isDamageableItem());

@@ -41,7 +41,7 @@ import java.util.TreeSet;
 public final class BuildPreflight {
 	private static final Comparator<BlockPos> BUILD_ORDER = Comparator.<BlockPos>comparingInt(BlockPos::getY)
 		.thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX);
-	/** 挖和拆由上往下(S4.8c)，免得站的地方先被挖空，屋頂也不會懸著。 */
+	/** 挖和拆由上往下，免得站的地方先被挖空，屋頂也不會懸著。 */
 	private static final Comparator<BlockPos> DIG_ORDER = Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed()
 		.thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX);
 	public static final BuildTarget AIR = new BuildTarget(Blocks.AIR.defaultBlockState(), Set.of());
@@ -90,7 +90,7 @@ public final class BuildPreflight {
 				 List<BlockPos> plants, List<Cell> blockers, Map<Integer, EnumMap<State, Integer>> layers,
 				 int existing, Map<Item, Integer> missing, Map<BlockPos, BlockState> digs, Set<BlockPos> demolish,
 				 Map<BlockPos, BuildTarget> doors) {
-		/** 缺料清單 {@code id:數量,...}(S3.0b)。 */
+		/** 缺料清單 {@code id:數量,...}。 */
 		public String missingList() {
 			Map<String, Integer> m = new LinkedHashMap<>();
 			missing.forEach((item, amount) -> m.put(Inv.id(item), amount));
@@ -112,7 +112,7 @@ public final class BuildPreflight {
 			return all;
 		}
 
-		/** 會動到的格子數：要放的、要挖或拆的、要裝門的，同一格只算一次(只挖不放的格子也算，M9)。 */
+		/** 會動到的格子數：要放的、要挖或拆的、要裝門的，同一格只算一次(只挖不放的格子也算)。 */
 		public int workCells() {
 			Set<BlockPos> cells = new HashSet<>(targets.keySet());
 			cells.addAll(digs.keySet());
@@ -125,7 +125,7 @@ public final class BuildPreflight {
 			return targets.isEmpty() && digs.isEmpty() && doors.isEmpty();
 		}
 
-		/** 會做的事 {@code place=N dig=N demolish=N doors=N}(S4.8c)，沒有的項目省略。 */
+		/** 會做的事 {@code place=N dig=N demolish=N doors=N}，沒有的項目省略。 */
 		public String work() {
 			Kv kv = Kv.of().put("place", placements());
 			int natural = digs.size() - demolish.size();
@@ -210,7 +210,7 @@ public final class BuildPreflight {
 		return isDoor(target) && target.state().getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER;
 	}
 
-	/** 這份藍圖的舊版本在這格蓋的、而且是自己放的方塊(S4.8c 第 3 條)。舊版本可能有好幾版，符合其中一版就算。 */
+	/** 這份藍圖的舊版本在這格蓋的、而且是自己放的方塊。舊版本可能有好幾版，符合其中一版就算。 */
 	private static boolean ownOldDesign(Agent agent, Level level, BlockPos pos, BlockState current, List<BuildTarget> old) {
 		if (old == null || !agent.guard.isOwned(pos) || current.getDestroySpeed(level, pos) < 0
 			|| !agent.guard.canBreak(level, pos).allowed()) return false;
@@ -224,12 +224,12 @@ public final class BuildPreflight {
 
 	/**
 	 * 逐格比對設計和現場。{@code before} 是這份藍圖還沒施工完成的舊版本，每格列出各版的目標(沒有舊版本就是空的)。
-	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉(S4.8c)。
+	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉。
 	 */
 	public static Check inspect(Agent agent, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
 		boolean commands = FillCommands.available(mc) && commandMaterials(mc, design);
 		Check check = inspect(agent, mc, design, before, commands);
-		// 指令會蓋掉有方塊實體的格子(例如舊版藍圖自己放的箱子)時，整個改用一般施工，保留原版的掉落與方塊實體處理(H5)
+		// 指令會蓋掉有方塊實體的格子(例如舊版藍圖自己放的箱子)時，整個改用一般施工，保留原版的掉落與方塊實體處理
 		if (commands && check.targets().keySet().stream().anyMatch(p -> {
 			BlockState prev = check.previous().get(p);
 			return prev != null && prev.hasBlockEntity();
@@ -239,7 +239,7 @@ public final class BuildPreflight {
 		return check;
 	}
 
-	/** 設計裡的方塊都能用指令放嗎：都在創造物品欄裡(不是管理員方塊)(S4.6f)。有方塊實體的方塊用指令放出來是空的，可以放。 */
+	/** 設計裡的方塊都能用指令放嗎：都在創造物品欄裡(不是管理員方塊)。有方塊實體的方塊用指令放出來是空的，可以放。 */
 	private static boolean commandMaterials(Minecraft mc, Design design) {
 		Set<net.minecraft.world.level.block.Block> blocks = new HashSet<>();
 		for (BuildTarget target : design.cells().values()) {
@@ -294,7 +294,7 @@ public final class BuildPreflight {
 				existing++;
 				continue;
 			}
-			// 藍圖(S4.8c)與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
+			// 藍圖與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
 			boolean blueprint = design.blueprint();
 			boolean door = isDoor(target);
 			boolean plant = agent.guard.clearablePlant(level, pos, current);
@@ -313,7 +313,7 @@ public final class BuildPreflight {
 				previous.put(pos, current);
 				if (door) {
 					// 門的兩格都要先清空，下半格最後用一般放置裝上。水、雪片這類可替換的方塊放門時會直接蓋掉，
-					// 不能當花草去挖(M9)
+					// 不能當花草去挖
 					if (!current.isAir()) {
 						if (commands) targets.put(pos, AIR);
 						else if (plant) plants.add(pos);
@@ -372,7 +372,7 @@ public final class BuildPreflight {
 				required.merge(item, 1, Integer::sum);
 			}
 			for (BuildTarget door : doors.values()) required.merge(door.state().getBlock().asItem(), 1, Integer::sum);
-			// 創造模式放方塊不會用掉，每種有 1 個就夠(牆、房子、藍圖都一樣，M9)
+			// 創造模式放方塊不會用掉，每種有 1 個就夠(牆、房子、藍圖都一樣)
 			boolean onePerType = Creative.isCreative(mc);
 			required.forEach((item, amount) -> {
 				int shortage = (onePerType ? 1 : amount) - Inv.count(mc.player, item);

@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * 讓 {@link MovementTraverse} 遇到已開啟或附帶紅石開關的鐵門時不當作待破壞方塊，
- * 交給 {@link MovementTraverseMixin} 踩壓力板或按按鈕/拉桿開門通過(docs/REVIEW.md R90)。
+ * 交給 {@link MovementTraverseMixin} 踩壓力板或按按鈕/拉桿開門通過。
  * 斜走、上下攀登等其他移動仍維持鐵門不可穿越，避免卡死在門框斜角。
  */
 @Mixin(value = Movement.class, remap = false)

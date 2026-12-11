@@ -10,7 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
 /**
- * 暫停鍵、畫面收合、使用者接手(docs/SPEC.md S8.2、S8.3、S8.5)。
+ * 暫停鍵、畫面收合、使用者接手。
  */
 public final class Control {
 	public static final KeyMapping.Category CATEGORY =
@@ -26,7 +26,7 @@ public final class Control {
 	private volatile boolean userGrabbed;
 	/** 使用者最後一次用滑鼠轉視角的時間(毫秒)。 */
 	private volatile long lastUserTurnMs = Long.MIN_VALUE / 2;
-	/** 使用者轉視角後，這段時間內鏡頭不跟著 AI 走(S8.2a)。 */
+	/** 使用者轉視角後，這段時間內鏡頭不跟著 AI 走。 */
 	public static final long LOOK_AROUND_MS = 3000;
 
 	Control(Agent agent) {
@@ -65,7 +65,7 @@ public final class Control {
 		if (agent.session.isRunning()) agent.nav.freeLook(userLooking());
 	}
 
-	// ---- 游標與鏡頭(S8.2a) ----
+	// ---- 游標與鏡頭 ----
 
 	/** 游標鍵：抓住游標轉視角，或放開游標移出遊戲視窗。只在遊戲畫面(沒開介面)有作用。 */
 	private void toggleCursor(Minecraft mc) {
@@ -100,25 +100,25 @@ public final class Control {
 		return System.currentTimeMillis() - lastUserTurnMs < LOOK_AROUND_MS;
 	}
 
-	/** 開始或恢復 AI 時放開游標(S8.2)。 */
+	/** 開始或恢復 AI 時放開游標。 */
 	void releaseMouse() {
 		userGrabbed = false;
 		Minecraft.getInstance().mouseHandler.releaseMouse();
 	}
 
-	/** 暫停鍵(S8.2)。 */
+	/** 暫停鍵。 */
 	public void onToggle() {
 		Session.State after = agent.session.toggle("暫停鍵");
 		agent.log.log(ActionLog.Source.user, "toggle", after.name());
 		if (after == Session.State.PAUSED) {
 			stopEverything("paused by user");
-			// 暫停時已經試著抓回游標，但那時任務開的容器畫面還開著；關掉之後再抓一次(H11)
+			// 暫停時已經試著抓回游標，但那時任務開的容器畫面還開著；關掉之後再抓一次
 			restoreMouse();
 			agent.events.add("user_paused", Event.Level.URGENT, "all actions and reflexes stopped | hint=keep calling wait_events until user_resumed");
 		}
 	}
 
-	/** 使用者接手(S8.5)。 */
+	/** 使用者接手。 */
 	void takeover(String key) {
 		if (!agent.session.pause("使用者接手")) return;
 		stopEverything("user took over");
@@ -157,7 +157,7 @@ public final class Control {
 		}
 	}
 
-	/** 停下所有動作(S8.2 第 2–5 步)。 */
+	/** 停下所有動作。 */
 	public void stopEverything(String reason) {
 		Minecraft mc = Minecraft.getInstance();
 		agent.walks.release();
@@ -166,7 +166,7 @@ public final class Control {
 			mc.gameMode.stopDestroyBlock();
 			if (mc.player != null && mc.player.isUsingItem()) agent.hands.surrender(mc);
 		}
-		// 取消任務之後就問不到它開過容器了，要先記下來(H11：原本這個檢查永遠是 false)
+		// 取消任務之後就問不到它開過容器了，要先記下來(原本這個檢查永遠是 false)
 		boolean taskContainer = agent.tasks.openedContainer();
 		// 先透過 stopAll 停下所有反射，再取消任務，避免 tasks.cancel 觸發 dropUnstuck 在斷線時跑未受保護的 end()
 		agent.reflexes.stopAll();

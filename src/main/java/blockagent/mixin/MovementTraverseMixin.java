@@ -42,7 +42,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.Optional;
 
 /**
- * 修正 Baritone 穿越門、鐵門(docs/REVIEW.md R90)與柵欄門時的開關與競態問題：
+ * 修正 Baritone 穿越門、鐵門與柵欄門時的開關與競態問題：
  * 1) 門口有壓力板且門尚未供電打開時，不搶先右鍵，改站上壓力板等伺服器更新；
  * 2) 站在門格內遇到門在出口側關上時，主動觸發開關或開門，不卡死在門板前；
  * 3) 附紅石開關(壓力板、按鈕、拉桿)的鐵門在尋路成本與執行移動階段都能安全通過，無開關鐵門維持不可穿過。

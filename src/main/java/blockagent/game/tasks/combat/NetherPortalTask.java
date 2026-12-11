@@ -30,7 +30,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 地獄傳送門(docs/SPEC.md S4.2k)。
+ * 地獄傳送門。
  * <ul>
  *   <li>build：先用內含的施工任務蓋黑曜石框(和藍圖同一套施工、鷹架與規矩)，蓋好後走近用打火石點底框，等門亮起來。</li>
  *   <li>enter：走進傳送門那一格，放開按鍵站著，等換到另一個維度。</li>

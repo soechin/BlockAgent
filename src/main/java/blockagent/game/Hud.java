@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 畫面左上角的 AI 面板(docs/SPEC.md S8.3)：最多 2 行，每行都是單行，太長用「…」截短。
+ * 畫面左上角的 AI 面板：最多 2 行，每行都是單行，太長用「…」截短。
  * 第一行由模組產生(狀態、任務和進度)；第二行是 AI 用 set_status 寫的一句話。
  * 只有狀態標頭著色，正文用白色。每 10 tick 更新一次內容。
  */

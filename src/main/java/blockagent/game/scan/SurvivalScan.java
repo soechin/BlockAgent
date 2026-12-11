@@ -48,7 +48,7 @@ public final class SurvivalScan {
 	 * (26.3 javap EnderDragon.findClosestNode)：最外圈 60 再多 4 格，站在噴泉附近時龍繞到哪裡都算。
 	 */
 	public static final double DRAGON_RANGE = 64;
-	/** 鐵傀儡在這個距離內算跑不掉：牠走得慢，但打中會把人往上擊飛(遊戲測試：貼身脫身 2.5 秒被打死，2026-11-30)。 */
+	/** 鐵傀儡在這個距離內算跑不掉：牠走得慢，但打中會把人往上擊飛(實測：貼身脫身 2.5 秒被打死)。 */
 	private static final double GOLEM_LAUNCH_RANGE = 4;
 
 	private static final WorldSnapshot.Key<Double> STOP_HP = new WorldSnapshot.Key<>();

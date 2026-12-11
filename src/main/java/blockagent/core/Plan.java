@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 目前計畫(docs/SPEC.md S5.6)：目標、建議和依序要做的步驟，加上做到第幾步。
+ * 目前計畫：目標、建議和依序要做的步驟，加上做到第幾步。
  * 規劃服務送來的({@code planner})和 AI 自己寫的({@code ai})都存在這裡；模組只負責保管和提醒下一步，
  * 步驟有沒有做完由 AI 判斷(呼叫 plan(action=done))。
  * MCP 執行緒和 client thread 都會讀寫，所以全部 synchronized。

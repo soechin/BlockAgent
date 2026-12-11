@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 伺服器確認的方塊狀態，用來確認放置、偵測被別人換掉(docs/SPEC.md S7.4)。
+ * 伺服器確認的方塊狀態，用來確認放置、偵測被別人換掉。
  * <p>
  * 客戶端對某格還有未 ack 的預測(自己剛放、剛挖)時，原版 {@code setServerVerifiedBlockState} 只記下伺服器狀態，
  * 等 {@code ClientboundBlockChangedAckPacket} 到了才由 {@code BlockStatePredictionHandler.endPredictionsUpTo}
