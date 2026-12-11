@@ -78,7 +78,7 @@
       - 3 場判定打不贏而脫身(`back_off`)，都是打了 10–14 秒、掉 6–8 點血之後。
       - 1 場整整 40 秒沒打到本體、血量維持 20、沒有任何戰鬥摘要，原因不明(情境只斷言「每場都打到本體」，所以只有這一場算失敗)。測試在沒打到本體時會印出喚魔者的位置、目標、視線與該場的行動記錄。
     - `bow_kite_lava`：3 次失敗 1 次。殭屍全程沒靠近(距離由 8 格拉到 10 格)，十箭射死，沒有機會邊退邊射；沒有量過頻率，也不知道殭屍為什麼不追。
-    - `realistic_end_island`：約 5 次到達龍戰有 1 次在收尾時被龍拍飛摔死(`doomed to fall by Ender Dragon`，同時龍也被打死)。爬籠柱途中會被龍息打下來，測試最多重爬三次。
+    - `realistic_end_island`：約 5 次到達龍戰有 1 次在收尾時被龍拍飛摔死(`doomed to fall by Ender Dragon`，同時龍也被打死)。爬籠柱途中會被龍息打下來，測試最多重爬三次。另有一種：走到射無籠水晶的位置時剛好站進龍息，`shoot` 一開始就被躲龍息反射打斷而結束(0 發)，測試不會重射(53 個情境的一輪出現 1 次，單獨重跑通過)。用 `-PtestRepeat` 重複時第二次起可能因無籠水晶已被前一次射掉而失敗(「終界主島應有無籠水晶」)，不算缺陷。
     - `composter_feed_and_collect`：整組跑時失敗過 2 次，單獨重複 7 次失敗 2 次(第一次或第二次收的骨粉沒進背包)。角色全程站著不動，靠原版自動撿取；骨粉從桶頂彈出的方向是隨機的，推測是落點超出撿取範圍，沒有量過落點。
     - `ghast_no_bow`：完整一輪失敗過 1 次(30 秒內沒有進入自衛，記錄只有自動備戰)，單獨重複 4 次都通過；沒有查地獄幽靈當時有沒有鎖定玩家。
     - `DragonGameTest/enderman`：完整一輪失敗過 1 次(起始血量 7，先進食，60 秒內沒打死；最低血量 5.1)，單獨重複 4 次都通過。
@@ -219,7 +219,7 @@ flowchart TD
     - 移動鍵(前後左右、跳、潛行、衝刺)已收進 `game/act/Body`：各處每 tick 說要按什麼，tick 結尾一次按下，沒人要的自動放開。`Body` 還不分誰在說：同一 tick 只有一個決策者在跑(反射進行時任務整個暫停)，換人時由 `Reflexes` 與 `TaskRunner` 呼叫 `handOver`。
     - 使用鍵已收進 `Hands`：`startUsing` 開始，之後每個還要用的 tick 呼叫 `keepUsing`，沒人續用就在 tick 結尾收掉(拉著的弓取消、不射出去)，換人接手時(`handOver`)立刻收。
     - 搶佔以整個任務為單位：反射開始時任務放棄所有步驟(`Task.suspendForReflex`)，結束後從第一步照當下狀態重走；任務不再有可覆寫的暫停、恢復與收尾(進度尺：任務的暫停與收尾覆寫 0)。`Reflexes.end` 依反射種類分支清理。
-    - 做到一半不能被打斷的動作向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時：吃一口(3 格內有怪時讓出)、舉盾擋苦力怕的爆炸；反射仲裁對撤退尊重佔用(`Reflexes.Kind.waitsForOccupancy`)。「跑不掉改交自衛」是 `core/combat/Posture` 的態勢。舉盾預熱與容器點擊序列還沒有宣告佔用，其他反射也還不看佔用(R99 待辦 3)。
+    - 做到一半不能被打斷的動作向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時：吃一口(3 格內有怪時讓出)、舉盾擋苦力怕的爆炸；態勢在該退的時候等佔用結束(`Posture.Facts.busy`)。「跑不掉改交自衛」是 `core/combat/Posture` 的態勢。舉盾預熱與容器點擊序列還沒有宣告佔用，其他反射也還不看佔用(R99 待辦 5)。
     - 主手、副手與快捷列已收進 `game/act/Hands`：各處說要拿什麼、要備什麼，擠掉快捷列哪一格由一條規則決定，任務在 `TaskPolicy.hotbarKeep` 宣告要留的東西(採礦指定的工具、正要蓋的建材)。`Hands` 還不分誰在說：同一 tick 後說的人換掉先說的人手上的東西，各處每次出手前自己再拿一次。進度尺「直接換物品」剩 2 處：`CombatArchery` 射完弩後切走快捷列格、`Inv.unequip` 卸下副手。
     - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、對方塊出手(`useOn`、打滅腳邊的火)與撿掉落物的尋路目標 `pickupGoal`。
   - **待辦**
@@ -254,24 +254,28 @@ flowchart TD
   - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；大型任務的情境表逐條有測試。
 
 - [ ] **R99. 威脅應對與反射**
-  - **位置** `Combat`、`CombatSensing`、`CombatArchery`、`CombatEvasion`、`Footwork`、`ShieldGuard`、`Deflect`、`Dodge`、`core/combat`(`CombatPolicy`、`Incoming`、`Busy`、`Posture`)、`game/reflex` 的 `RetreatReflex`、`DefenseReflex`、`Reflexes`，`DragonFight` 的保命動作
+  - **位置** `Combat`、`CombatSensing`、`CombatArchery`、`CombatEvasion`、`Footwork`、`ShieldGuard`、`Deflect`、`Dodge`、`core/combat`(`CombatPolicy`、`Tactics`、`Targeting`、`Incoming`、`Busy`、`Posture`)、`game/reflex` 的 `ThreatResponse`、`RetreatReflex`、`DefenseReflex`、`Reflexes`，`DragonFight`
   - **現況**
-    - `Combat.tick` 是約 20 段提前返回的串接，先後順序就是優先序；`melee`、`ranged`、`creeper`、`strike` 裡還有各自的串接。新增一種情況要找位置插入，還得回頭替前面的條件加例外(「此刻能出手且沒有箭逼近」這個例外重複了 3 次)。
-    - 「還有多久會挨打」已是一張表：`core/combat/Incoming` 每 tick 由 `CombatSensing.incoming` 建一次(遠程攻擊由 `ShieldGuard` 登記，近戰怪用 `Footwork.arriveTicks` 算站在原地何時被打到)，`Combat` 與 `CombatEvasion` 原本讀 `safeNow`、`impactIn`、`arrowImminent`、`targetArriveTicks`、`pursuerReachIn` 的地方都改查它。還沒併進去的有三處：`swingWindow` 與 `strike` 直接讀 `SwingWatch.readyIn`(要分「還沒看過牠揮手」與「隨時會揮」，表上沒有這個區別)；`Footwork` 評估候選站位、跳劈落點與追兵「走一步之後」用的 `arriveTicks`(假設站到別處，不是現在的表)；表上沒有來向，舉盾朝向仍讀 `ShieldGuard.threats`。
-    - 准入規則(`Incoming.clearFor` 加 `core/combat/Busy` 的佔用 tick 數)目前只用在遠程攻擊：放盾砍一下、吃一口、滅火(`STRIKE_THEN_GUARD`)與放一箭(`SHOT_THEN_GUARD`)。近戰的安全餘裕 `SWING_SAFE`、`CRIT_SAFE`、`Footwork.MARGIN`、`CORNERED_SHIELD_TICKS` 仍各自傳進 `CombatPolicy` 的函式比較(`canStartJumpCrit`、`shouldRaiseEarlyMeleeShield`、`shouldCheckPursuer` 等)；戰鬥相關的調校常數共 148 個。
-    - 「現在該對付誰」有 5 套機制：反射挑威脅、`retargetFront`、`pursuer`、`rangedObjective`、`pickWinnableMelee`。
-    - 同一組保命動作(打回投射物、躲苦力怕或舉盾擋爆、閃箭、舉盾、找空檔吃)在 `Combat.tick`、`CombatEvasion.escape`、`RetreatReflex.act` 各有一份，順序與條件略有不同。
-    - `hunting`(20 處)、`outmatched`、`guardActive`(23 處)、`jumpedForCrit`(20 處)等旗標貫穿各分支。
-    - `CombatPolicy` 有 57 個函式，約一半是單一條件判斷，參數最多 11 個。
+    - 動作層：`Combat.tick` 是「前置記帳，再照 `core/combat/Tactics` 的 17 個動作由上往下問」，每個動作在 `Combat.Now` 有 `can`(可不可以)與 `perform`(去做)；撤退(`RetreatReflex.Guarding`，4 種)與龍戰(`DragonFight.Now`，4 種)照同一張表。還沒拆的有三塊：
+      - `ENGAGE` 與 `HANDLE_PURSUER` 底下的 `melee`、`ranged`、`creeper`、`strike`、`handlePursuitPressure` 仍是各自的提前返回串接。
+      - `Combat.Now.can` 問到某個動作時才順便記帳(這個 tick 擋不擋、站位計畫、最先到的近戰怪、走不近的計數)，所以它還讀寫 `Combat` 的欄位，不是 `core` 的純邏輯；動作層只有順序有單元測試(`TacticsTest`)，各動作的條件沒有。
+      - 8 個動作的 `perform` 會回「沒有結果，接著往下問」：試了才知道的 `HANDLE_HAZARD`、`EAT`、`DEFLECT`、`DODGE_UNBLOCKABLE`、`LEAVE_STEEP_FIRE`、`HANDLE_PURSUER`，以及只改狀態的 `LEAVE_SUBMERGED`、`TURN_AND_FIGHT`。「此刻能出手且沒有箭逼近」(`canStrikeNow && strikeGap()`)這個例外仍在 3 個動作的條件裡各寫一次。
+    - 「還有多久會挨打」是一張表：`core/combat/Incoming` 每 tick 由 `CombatSensing.incoming` 建一次(遠程攻擊由 `ShieldGuard` 登記，近戰怪用 `Footwork.arriveTicks` 算站在原地何時被打到)。還沒併進去的有三處：`swingWindow` 與 `strike` 直接讀 `SwingWatch.readyIn`(要分「還沒看過牠揮手」與「隨時會揮」，表上沒有這個區別)；`Footwork` 評估候選站位、跳劈落點與追兵「走一步之後」用的 `arriveTicks`(假設站到別處，不是現在的表)；表上沒有來向，舉盾朝向仍讀 `ShieldGuard.threats`。龍的衝撞與火球不在表上，`DragonFight` 自己判斷。
+    - 安全餘裕都在 `core/combat/Busy` 具名(舉盾、放箭後舉盾、砍一下後舉盾、對會揮手的怪砍一下、被逼到角落舉盾、跳劈滯空與整個跳劈)，`Footwork.MARGIN` 與 `ShieldGuard` 的迫近門檻引用它。真正問時間表的准入(`Incoming.clearFor`)用在遠程攻擊(放盾砍一下、吃一口、滅火、放一箭)與兩處近戰(`meleeClearFor`)；跳劈、提早舉盾、追兵壓力仍是把 `Busy` 的數字傳進 `CombatPolicy.canStartJumpCrit`、`shouldRaiseEarlyMeleeShield`、`shouldAbortCritToBlock`、`Targeting.shouldCheckPursuer`，和 `SwingWatch`、`Footwork` 算出的 tick 數比。`game/combat` 與 `core/combat` 的具名數值常數共 130 個。
+    - 目標層：威脅的優先度與排序、換目標的四種理由(更急的威脅、先到的近戰怪、追兵、先清近戰怪)的規則都在 `core/combat/Targeting`。但四種理由仍各自掃描、各自記狀態(反射的 `CombatSensing.pickThreat`、`Combat` 的 `retargetFront`、`pursuer`、`rangedObjective`、`pickWinnableMelee`)，還不是對所有怪用同一個評分後挑一隻。
+    - 保命動作的先後已統一(`Tactics`)，擋爆還是跑是同一個判斷(`Combat.blocksBlast`)，吃一口是同一個動作(`game/act/Bite`)。做法仍有兩份：閃箭(`CombatEvasion.dodge` 與 `Dodge.tryDodge`)、舉盾(`Combat.holdGuard` 與 `RetreatReflex.Guarding` 直接呼叫 `ShieldGuard.raise`)、躲爆(`CombatEvasion.avoidExplosion` 與 `Guarding.avoidBlast`)。
+    - 撤退、自衛、進食何時接手由 `game/reflex/ThreatResponse` 每 tick 問一次 `core/combat/Posture`(退、打、恢復、沒事)。接手之後的事仍各自判斷：撤退何時結束(`RetreatReflex.finished` 與它的 `Phase{RUN, RECOVER}`)、自衛何時收手(`DefenseReflex.done`)、戰鬥中的脫身(`CombatEvasion.outmatched`)與空檔進食(`eatInGap` 的停手線遲滯)；主動狩獵與自衛的門檻還不是同一套態勢的兩組參數。
+    - `hunting`(19 處)、`outmatched`、`guardActive`(17 處)、`jumpedForCrit`(19 處)等旗標貫穿各分支。
+    - `CombatPolicy` 有 49 個函式，約一半是單一條件判斷，參數最多 11 個。
     - `MobTable` 有兩個意思相近但名單不同的欄位：`shieldBlocks`(舉盾判斷用)與 `rangedShieldable`(估停手線用)，差在伏守者與地獄幽靈；合併會改變行為，要先列進情境表。
     - 估射手壓力時(`CombatSensing.rangedPressure`)所有骷髏類都當成每 40 tick 一箭(困難 20)；沼骸與旱骸實際是 70 tick(困難 50，`getAttackInterval`)，壓力被高估。射擊間隔還不是 `MobTable` 的欄位。
     - 估自己的近戰傷害時(`Inv.weaponStats`)沒有算身上的虛弱效果(攻擊 −4；旱骸的箭給 600 tick)：虛弱時空手與木劍打不出傷害、石劍 1、鐵劍 2，勝算與停手線仍照原本的傷害算。
-    - 撤退與進食反射的觸發已是同一個判斷 `core/combat/Posture`(打、退、恢復；情境表在 `PostureTest`)。自衛挑對象(`Combat.pickThreat`)、戰鬥中的脫身(`CombatEvasion.outmatched`)與空檔進食(`eatInGap`)還各自判斷，態勢也還沒有遲滯以外的共用參數(主動狩獵與自衛各自的門檻)。
   - **待辦**
-    1. 情境表：從 [SPEC.md](SPEC.md) §7–§8、現有測試、戰鬥基準的 ActionLog 與歷次戰鬥修補整理，逐條標明是底線(絕對不能錯)還是偏好；確認後逐條成為決策單元測試。態勢的撤退與進食已有(`PostureTest`)，目標與動作兩層還沒有。
-    2. 准入規則用到近戰：跳劈、舉盾預熱、衝刺擊退、追兵壓力改成「這個動作佔用幾 tick(`Busy`)，這段時間內表上沒有擋不住也閃不掉的攻擊」；時間表補上來向與「擋不擋得住、閃不閃得掉」，`SwingWatch` 的「還沒看過牠揮手」成為表上的一種狀態，舉盾朝向改讀時間表。
-    3. 三層決策，全部是 `core` 的純邏輯：態勢(打、退、恢復；依勝算與血量門檻，帶遲滯；主動狩獵與自衛是同一套邏輯的兩組參數；`Posture` 目前只管撤退與進食的觸發)、目標(對所有怪用同一個評分)、動作(從候選動作中依准入規則與優先序選一個；`Combat.tick` 的每一段先拆成「可不可以」與「去做」)。輸出是給身體控制器(R96)的意圖。舉盾預熱與容器點擊序列向 `Occupancy` 宣告佔用，其他反射的觸發也看佔用。
-    4. 自衛、撤退與受威脅時的進食由同一個控制器處理，成為它的態勢；對外的反射名稱、`set_reflex`、事件與 HUD 標籤不變。龍戰的保命動作改用同一組動作與准入規則。
+    1. 情境表：從 [SPEC.md](SPEC.md) §7–§8、現有測試、戰鬥基準的 ActionLog 與歷次戰鬥修補整理，逐條標明是底線(絕對不能錯)還是偏好；確認後逐條成為決策單元測試。態勢已有(`PostureTest`)，動作層只有順序(`TacticsTest`)，目標層只有個別規則(`TargetingTest`)。
+    2. 動作層成為純邏輯：每 tick 先把局面整理成一份不可變的事實(擋不擋、站位計畫、最先到的怪、能不能出手)，`can` 只讀它、搬進 `core`，逐條補情境；`melee`、`ranged`、`creeper`、`strike` 裡的分支拆成表上的動作；重複的例外收成一個事實。
+    3. 准入規則用到其餘近戰判斷：跳劈、舉盾預熱、衝刺擊退、追兵壓力改成「這個動作佔用幾 tick(`Busy`)，這段時間內表上沒有擋不住也閃不掉的攻擊」；時間表補上來向與「擋不擋得住、閃不閃得掉」，`SwingWatch` 的「還沒看過牠揮手」成為表上的一種狀態，舉盾朝向改讀時間表；龍的衝撞與火球上表。
+    4. 目標層對所有怪用同一個評分：每 tick 算一次、挑一隻，`retargetFront`、`pursuer`、`rangedObjective`、`pickWinnableMelee` 各自的掃描與狀態併進去。
+    5. 態勢管到接手之後：撤退與自衛何時結束、戰鬥中的脫身與空檔進食都由同一套態勢決定(依勝算與血量門檻，帶遲滯；主動狩獵與自衛是兩組參數)，`RetreatReflex` 的階段列舉隨之消失；閃箭、舉盾、躲爆的做法各收成一份。舉盾預熱與容器點擊序列向 `Occupancy` 宣告佔用，其他反射的觸發也看佔用。
   - **完成條件** 情境表逐條成為通過的決策單元測試；底線類遊戲測試通過；戰鬥標準題庫的勝率、剩血、耗時不低於基準；戰鬥調校常數各有依據([DEV_RULES.md](DEV_RULES.md) §9)，不再有重複的安全餘裕。
 
 - [ ] **R100. 收尾**
