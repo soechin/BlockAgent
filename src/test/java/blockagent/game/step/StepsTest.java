@@ -1,11 +1,13 @@
 package blockagent.game.step;
 
+import blockagent.core.body.Channel;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +45,39 @@ class StepsTest {
 			released++;
 			ticked = 0;
 		}
+	}
+
+	@Test
+	void aStepUsesEveryChannelUnlessItDeclaresFewer() {
+		Step plain = new Counted(2, Outcome.OK);
+		assertEquals(Channel.ALL, plain.uses());
+		assertEquals(Channel.WALKING, Steps.using(() -> Channel.WALKING, plain).uses());
+	}
+
+	@Test
+	void sequenceUsesWhatItsCurrentStepUses() {
+		Step s = Steps.seq(Steps.using(() -> Channel.WALKING, new Counted(2, Outcome.OK)), new Counted(2, Outcome.OK));
+		assertEquals(Channel.WALKING, s.uses());
+		assertTrue(s.tick(null).pending());
+		assertEquals(Channel.WALKING, s.uses());
+		assertTrue(s.tick(null).pending());
+		assertEquals(Channel.ALL, s.uses());
+	}
+
+	@Test
+	void aStepNotMadeYetUsesEveryChannel() {
+		Step later = Steps.defer(() -> Steps.using(() -> Channel.NONE, new Counted(2, Outcome.OK)));
+		assertEquals(Channel.ALL, later.uses());
+		assertTrue(later.tick(null).pending());
+		assertEquals(Channel.NONE, later.uses());
+	}
+
+	@Test
+	void duringUsesTheChannelsOfBothSides() {
+		Step hands = Steps.using(() -> Set.of(Channel.HANDS), new Counted(3, Outcome.OK));
+		Step walking = Steps.using(() -> Channel.WALKING, new Counted(3, Outcome.OK));
+		assertEquals(Channel.ALL, Steps.during(walking, hands).uses());
+		assertEquals(Channel.WALKING, Steps.during(walking, Steps.using(() -> Channel.NONE, new Counted(3, Outcome.OK))).uses());
 	}
 
 	@Test

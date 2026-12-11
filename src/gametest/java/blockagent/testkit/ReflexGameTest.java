@@ -62,6 +62,9 @@ public class ReflexGameTest implements FabricClientGameTest {
 			return c;
 		}).afterEach((k, c) -> k.cleanUp(c, 16))) {
 			arena.test("eat_picks_food", (k, c) -> eatReflex(k));
+			arena.test("eat_while_walking", this::eatWhileWalking);
+			arena.test("eat_pauses_digging_walk", this::eatPausesDiggingWalk);
+			arena.test("eat_blocks_task_hands", (k, _) -> eatBlocksTaskHands(k));
 			arena.test("totem_refill", this::totemRefill);
 			arena.test("totem_unequip", (k, _) -> totemUnequip(k));
 			arena.test("gaze_avoid_enderman", this::gazeAvoidEnderman);
@@ -116,6 +119,133 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		k.agent().events.drainAll();
 		System.out.println("[ok] 進食反射吃了 " + (10 - carrots) + " 根胡蘿蔔，開始 " + starts + " 次");
+	}
+
+	/**
+	 * 走路途中餓了：邊走邊吃，goto 沒有被暫停，人繼續往前，照樣走到。
+	 * 簡化：飢餓度用指令直接設成 10；平地上直線走 26 格，沒有怪，路上不用挖也不用放方塊。
+	 */
+	private void eatWhileWalking(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c.west(13)));
+		k.clearInventory();
+		k.give("minecraft:carrot", 10);
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		var walk = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(13), 0));
+		check(walk.ok(), "goto 無法啟動：" + walk.text());
+		var task = k.agent().tasks.current();
+		check(k.waitUntil(60, mc -> k.agent().nav.hasRoute()), "goto 沒有起步");
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
+		check(k.waitUntil(100, mc -> k.agent().reflexes.active() == blockagent.game.reflex.Reflexes.Kind.EAT),
+			"走路途中餓了應該觸發進食反射");
+		double startX = k.ctx.computeOnClient(mc -> mc.player.getX());
+		check(k.waitUntil(100, mc -> k.agent().reflexes.active() == null || k.agent().tasks.runningTask() != task),
+			"進食反射沒有結束");
+		check(k.ctx.computeOnClient(mc -> k.agent().tasks.runningTask() == task), "進食只用手，不應該暫停空著手走路的 goto");
+		double walked = k.ctx.computeOnClient(mc -> mc.player.getX()) - startX;
+		check(walked > 0.5, "吃的時候應該繼續往前走：只走了 " + walked + " 格");
+		String events = k.eventsUntil("task_done:", 20);
+		check(events.contains("task_done:"), "goto 應該走到：" + events);
+		check(events.contains("reflex=eat") && !events.contains("task_resumed="), "任務沒有被暫停，進食事件不該提到任務：" + events);
+		int carrots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.CARROT));
+		check(carrots < 10, "應該吃了胡蘿蔔");
+		k.clearInventory();
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		System.out.println("[ok] 邊走邊吃：吃的期間往前走了 " + String.format("%.1f", walked) + " 格，goto 沒有被暫停");
+	}
+
+	/**
+	 * 要挖穿牆才走得出去時餓了：導航要用手，進食先暫停 goto，吃完再接著挖、走到。
+	 * 簡化：飢餓度用指令直接設成 10；三面和屋頂是基岩，只剩東側一面地獄岩牆(天然方塊，導航可以拆)，空手挖；沒有怪。
+	 */
+	private void eatPausesDiggingWalk(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		k.give("minecraft:carrot", 10);
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				k.setBlock(c.offset(dx, 2, dz), Blocks.BEDROCK.defaultBlockState());
+				if (dx == 0 && dz == 0) continue;
+				var wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK.defaultBlockState() : Blocks.BEDROCK.defaultBlockState();
+				k.setBlock(c.offset(dx, 0, dz), wall);
+				k.setBlock(c.offset(dx, 1, dz), wall);
+			}
+		}
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		var walk = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(4), 0));
+		check(walk.ok(), "goto 無法啟動：" + walk.text());
+		check(k.waitUntil(60, mc -> k.agent().nav.hasRoute()), "goto 沒有起步");
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
+		String events = k.eventsUntil("task_done:", 40);
+		check(events.contains("task_done:"), "吃完應該接著挖穿牆走到：" + events);
+		check(events.contains("reflex=eat") && events.contains("task_resumed="), "導航要用手時，進食應該先暫停 goto：" + events);
+		int carrots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.CARROT));
+		check(carrots < 10, "應該吃了胡蘿蔔");
+		k.clearInventory();
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		System.out.println("[ok] 要挖牆時進食先暫停 goto，吃完接著走到");
+	}
+
+	/**
+	 * 與進食並行的任務走到要動手的那一步：手的出口把它擋下，任務暫停到吃完，再從第一步接著做完；那一口沒有被打斷。
+	 * 簡化：任務是測試自己寫的兩步(不用身體地等到進食反射開始，再把泥土拿到手上)；飢餓度用指令直接設成 10；沒有怪。
+	 */
+	private void eatBlocksTaskHands(TestKit k) {
+		k.clearInventory();
+		k.give("minecraft:carrot", 10);
+		k.give("minecraft:dirt", 1);
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		boolean[] sawEating = {false};
+		int[] reached = {0};
+		int[] held = {0};
+		var task = new blockagent.game.tasks.Task(k.agent(), "test_wait_then_hold") {
+			@Override
+			public String describe() {
+				return "測試";
+			}
+
+			@Override
+			public String progress() {
+				return "held=" + held[0];
+			}
+
+			@Override
+			protected blockagent.game.step.Step flow(net.minecraft.client.Minecraft mc) {
+				return blockagent.game.step.Steps.seq(
+					blockagent.game.step.Steps.using(() -> blockagent.core.body.Channel.NONE, blockagent.game.step.Wait.until(_ -> {
+						sawEating[0] |= k.agent().reflexes.active() == Reflexes.Kind.EAT;
+						return sawEating[0];
+					})),
+					blockagent.game.step.Steps.run(m -> {
+						reached[0]++;
+						k.agent().hands.hold(m, stack -> stack.is(net.minecraft.world.item.Items.DIRT));
+						held[0]++;
+					}));
+			}
+		};
+		var started = k.ctx.computeOnClient(mc -> k.agent().tasks.start(task, false, ""));
+		check(started.isOk(), "測試任務無法啟動：" + started.text());
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
+		String events = k.eventsUntil("task_done:", 20);
+		check(events.contains("task_done:"), "吃完後任務應該接著做完：" + events);
+		check(events.contains("reflex=eat") && events.contains("task_resumed="), "任務要動手時應該被暫停到吃完：" + events);
+		check(reached[0] == 2 && held[0] == 1, "第一次動手應該被擋下、吃完後才拿得到：到達 " + reached[0] + " 次，拿到 " + held[0] + " 次");
+		int carrots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.CARROT));
+		check(carrots < 10, "那一口不該被任務打斷：胡蘿蔔還有 " + carrots + " 根");
+		k.clearInventory();
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(20));
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		System.out.println("[ok] 任務要動手時被擋下，吃完才接著做");
 	}
 
 	/**
