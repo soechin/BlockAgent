@@ -35,7 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 讀世界給 {@link Hazards} 用的唯一一處(docs/ARCHITECTURE.md §3、§4)：龍息雲、預測的噴火、岩漿和火、站不站得住、
+ * 讀世界給 {@link Hazards} 用的唯一一處(docs/SPEC.md §7.1)：龍息雲、預測的噴火、岩漿和火、站不站得住、
  * 碰到才傷人的方塊、摔落。反射、打龍、近戰走位、找掩體、尋路成本都從這裡拿，不各自掃。
  */
 public final class HazardScan {
@@ -458,7 +458,7 @@ public final class HazardScan {
 
 	/**
 	 * (x, z) 那一欄離虛空邊緣多遠(往下都沒有方塊的欄，{@link Hazards#voidDistances})，最多回傳 {@link Hazards#VOID_MARGIN}。
-	 * 所有按鍵走位(打龍、近戰走位)都用這份距離配 {@link Hazards#voidPenalty} 扣分(ARCHITECTURE §4.2)。
+	 * 所有按鍵走位(打龍、近戰走位)都用這份距離配 {@link Hazards#voidPenalty} 扣分(SPEC §7.1)。
 	 * 還沒載入的區塊不算虛空(客戶端看不到的欄高度圖是最低，會被誤當成虛空)。
 	 */
 	public static double voidDistance(net.minecraft.client.player.LocalPlayer p, double x, double z) {

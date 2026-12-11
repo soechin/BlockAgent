@@ -48,7 +48,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 近戰打終界水晶(attack target=end_crystal，docs/SPEC.md §4)：水晶一打就爆炸，在打得到的範圍內挑站位，
+ * 近戰打終界水晶(attack target=end_crystal，docs/SPEC.md §2.5)：水晶一打就爆炸，在打得到的範圍內挑站位，
  * 需要時在站位和水晶之間放一格身上的方塊擋住部分爆炸，確認挨完這一炸血還在停手線以上、不會被推下去才出手。
  * <ol>
  *   <li>挑站位({@link CrystalCover#pick})：水晶周圍 {@link #STANCE_RADIUS} 格、腳在水晶底部那格往下 {@link #STANCE_BELOW} 格到往上

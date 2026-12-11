@@ -579,7 +579,7 @@ public final class Agent {
 			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
 	}
 
-	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §5)。 */
+	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §4.7)。 */
 	private PathRules pathRules() {
 		TaskPolicy policy = tasks.runningPolicy();
 		PathRules rules = policy.path().get().portals(policy.crossesDimensions());

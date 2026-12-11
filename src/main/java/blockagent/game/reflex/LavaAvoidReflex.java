@@ -130,7 +130,7 @@ final class LavaAvoidReflex implements Reflex {
 		lavaQuietUntil = 0;
 	}
 
-	/** 腳那格碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角)。 */
+	/** 腳那格碰到岩漿或火(SPEC §7.1：在裡面或相鄰 1 格，含斜角)。 */
 	private static boolean burnTouches(Minecraft mc) {
 		return HazardScan.burnTouches(mc.level, mc.player.blockPosition());
 	}
@@ -142,7 +142,7 @@ final class LavaAvoidReflex implements Reflex {
 	}
 
 	/**
-	 * 離開岩漿或火(ARCHITECTURE §4.2 會燒的方塊：碰到 1、算離開 3、挑落腳點 5)：走去周圍 8 格內站得住、5 格外(4 格內都沒有)的最近一格；
+	 * 離開岩漿或火(SPEC §7.1 會燒的方塊：碰到 1、算離開 3、挑落腳點 5)：走去周圍 8 格內站得住、5 格外(4 格內都沒有)的最近一格；
 	 * 找不到(例如岩漿海旁)就往遠離周圍岩漿柱的方向跑 5 格。
 	 */
 	private void plan(Minecraft mc) {

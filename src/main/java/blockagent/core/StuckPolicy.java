@@ -1,7 +1,7 @@
 package blockagent.core;
 
 /**
- * 卡住與無進展偵測的唯一出處(docs/ARCHITECTURE.md §4、§5)。
+ * 卡住與無進展偵測的唯一出處(docs/SPEC.md §8)。
  * <p>
  * 區分三類門檻：<b>戰鬥</b>(3 秒)、<b>走路</b>(10 秒)、<b>施工挖掘</b>(20 秒)；
  * 同一任務在無進展下脫困或重試累計達 {@link #MAX_ATTEMPTS} 次即取消回報 {@code PATH_BLOCKED}。

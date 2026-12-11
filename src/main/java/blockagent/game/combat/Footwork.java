@@ -454,7 +454,7 @@ final class Footwork {
 
 	/**
 	 * 走得過去、站得住：腳和頭那格空著、沒有液體或火，腳下(或往下一格)有地板，
-	 * 而且不碰到碰到才傷人的方塊(甜莓叢、凋零玫瑰、點著的營火、細雪、岩漿塊、仙人掌旁；ARCHITECTURE §4.2)。
+	 * 而且不碰到碰到才傷人的方塊(甜莓叢、凋零玫瑰、點著的營火、細雪、岩漿塊、仙人掌旁；SPEC §7.1)。
 	 * 最多往下走一格(摔 1 格不扣血，Hazards.SAFE_FALL)。
 	 */
 	static boolean walkable(Level level, LocalPlayer p, Vec3 q) {
@@ -474,7 +474,7 @@ final class Footwork {
 		return !s.getCollisionShape(level, b).isEmpty() && s.getFluidState().isEmpty();
 	}
 
-	/** 碰到岩漿或火(ARCHITECTURE §4.2：在裡面或相鄰 1 格，含斜角；腳下、腳、頭三層)。 */
+	/** 碰到岩漿或火(SPEC §7.1：在裡面或相鄰 1 格，含斜角；腳下、腳、頭三層)。 */
 	private static boolean burnsNear(Level level, BlockPos feet) {
 		return HazardScan.burnTouches(level, feet);
 	}

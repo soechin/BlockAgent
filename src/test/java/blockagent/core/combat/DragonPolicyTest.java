@@ -64,7 +64,7 @@ class DragonPolicyTest {
 		double[] c = DragonPolicy.flameCenter(6.5, 0, 0, 0);
 		var flame = List.of(new DragonPolicy.Cloud(c[0], Double.NaN, c[1], DragonPolicy.FLAME_RADIUS));
 		assertTrue(DragonPolicy.meleeSpot(3, 64, 4, d, flame));
-		// (4.5,64,3.5) 離雲邊只有 0.70：以前多算 0.5 格就站，現在照 ARCHITECTURE §4.2 要 1.5 格才站(R44)
+		// (4.5,64,3.5) 離雲邊只有 0.70：以前多算 0.5 格就站，現在照 SPEC §7.1 要 1.5 格才站(R44)
 		assertFalse(DragonPolicy.meleeSpot(4.5, 64, 3.5, d, flame));
 	}
 

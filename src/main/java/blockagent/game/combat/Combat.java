@@ -1113,7 +1113,7 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case HANDLE_PURSUER -> handlePursuer();
-				// 脫身途中被跑不掉的快怪追近：不再背對牠逃，改回正面應戰(ARCHITECTURE §5.2)。
+				// 脫身途中被跑不掉的快怪追近：不再背對牠逃，改回正面應戰(SPEC §7.2)。
 				case TURN_AND_FIGHT -> {
 					boolean chased = switchReason() == Targeting.Why.CHASER;
 					evasion.clearOutmatched();

@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 生存決策(docs/ARCHITECTURE.md §5)。數值推導見 {@link Survival} 的註解。 */
+/** 生存決策(docs/SPEC.md §7.2)。數值推導見 {@link Survival} 的註解。 */
 class SurvivalTest {
 	/** 全套鐵甲：護甲 15、韌性 0；全套鑽石甲：護甲 20、韌性 8。 */
 	private static final int IRON = 15, DIAMOND = 20;

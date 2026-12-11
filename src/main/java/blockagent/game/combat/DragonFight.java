@@ -107,7 +107,7 @@ public final class DragonFight {
 	/** 這一 tick 有沒有在走(尋路或按方向鍵)；沒在走就是刻意站著等、拉弓或砍。 */
 	private boolean moving;
 	/**
-	 * 正在離開雲邊(ARCHITECTURE §4.2)：離雲邊不到 1(算離開)就走開，走到 1.5(挑落腳點)以外才停，
+	 * 正在離開雲邊(SPEC §7.1)：離雲邊不到 1(算離開)就走開，走到 1.5(挑落腳點)以外才停，
 	 * 中間的差是緩衝，免得在邊界上每 tick 換來換去；龍飛著、停著都一樣。
 	 */
 	private boolean keepingOff;
@@ -254,7 +254,7 @@ public final class DragonFight {
 					Vec3 feet = HazardScan.standingPos(p);
 					yield hazard(p.getX(), p.getY(), p.getZ(), zones, parts) || Hazards.breathTouches(feet.x, feet.y, feet.z, zones);
 				}
-				// 停手線(ARCHITECTURE §5.1)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
+				// 停手線(SPEC §7.2)：龍算一隻，取龍咬和龍息較痛的；回到回來線(+6)再打
 				case EAT -> {
 					stop = SurvivalScan.stopHp(mc);
 					resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
@@ -486,7 +486,7 @@ public final class DragonFight {
 		if (Math.hypot(p.getX() - away.x, p.getZ() - away.z) > REST_ARRIVED && !p.isUsingItem()) moveTo(mc, away, zones, parts);
 		else halt();
 		if (bite.chew(mc)) return Outcome.CONTINUE;
-		// 吃什麼照 Survival.pickFood(ARCHITECTURE §5.3)
+		// 吃什麼照 Survival.pickFood(SPEC §7.2)
 		Item item = SurvivalScan.pickFood(p, stop);
 		if (item == null) {
 			// 飽食度高的話會自己回血；不然就打不下去了
@@ -611,7 +611,7 @@ public final class DragonFight {
 		}
 	}
 
-	/** 碰到(ARCHITECTURE §4.2)：在龍息雲或預測的噴火裡，或會被龍頭咬到、被翅膀甩飛。 */
+	/** 碰到(SPEC §7.1)：在龍息雲或預測的噴火裡，或會被龍頭咬到、被翅膀甩飛。 */
 	private boolean hazard(double x, double y, double z, List<DragonPolicy.Cloud> zones, DragonPolicy.Parts parts) {
 		return Hazards.breathTouches(x, y, z, zones)
 			|| Hazards.dragonTouches(x, y, z, parts, HazardScan.dragonFlying(dragon));

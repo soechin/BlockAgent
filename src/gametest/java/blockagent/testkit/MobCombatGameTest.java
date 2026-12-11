@@ -544,7 +544,7 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop", args());
 		k.cmd("kill @e[type=minecraft:iron_golem]");
 		check(ended && alive(k), "hunt 鐵傀儡 60 秒內應打死或在打不贏時脫身：" + summaries(log));
-		// hunt 只在血沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)時才會因為打不贏脫身；全鑽、鐵傀儡貼身時的回來線
+		// hunt 只在血沒回到回來線(停手線 + 6，SPEC §7.2)時才會因為打不贏脫身；全鑽、鐵傀儡貼身時的回來線
 		double recover = k.ctx.computeOnClient(mc -> blockagent.core.Survival.recoverHp(blockagent.core.Survival.stopHp(
 			blockagent.game.scan.SurvivalScan.difficulty(mc.player), 20, 8, java.util.List.of(blockagent.core.Survival.Foe.melee("iron_golem", 2)),
 			false, java.util.List.of())));

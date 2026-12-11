@@ -39,7 +39,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 熔煉與爐子存取(docs/SPEC.md §4 熔煉)：{@code smelt} 把原料與燃料分批放進附近最多 {@link #MAX_FURNACES} 座熔爐就結束，
+ * 熔煉與爐子存取(docs/SPEC.md §4)：{@code smelt} 把原料與燃料分批放進附近最多 {@link #MAX_FURNACES} 座熔爐就結束，
  * 不等燒完；放進去的批次記在 {@link blockagent.game.world.Carryover#smelting}，之後用 {@code list}/{@code take} 回來查看與收取。
  */
 public final class SmeltTask extends Task {

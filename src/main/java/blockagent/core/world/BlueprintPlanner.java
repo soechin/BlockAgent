@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * 藍圖逐格施工、高處鷹架規劃與拆除清理的純邏輯(docs/SPEC.md §4)：
+ * 藍圖逐格施工、高處鷹架規劃與拆除清理的純邏輯：
  * 控制哪一格先放、哪裡能站或搭鷹架柱，以及由上往下拆鷹架的順序與保留條件。
  * 不依賴 Minecraft 類別，方便單元測試(DEV_RULES §4)。
  */

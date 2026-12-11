@@ -3,7 +3,7 @@ package blockagent.core.portal;
 
 import blockagent.core.combat.Ballistics;
 /**
- * 丟終界珍珠穿進終界折躍門(docs/SPEC.md §4)的純邏輯：門的形狀、珍珠會不會穿進門格、出手的隨機偏差，以及挑出手的仰角。
+ * 丟終界珍珠穿進終界折躍門的純邏輯：門的形狀、珍珠會不會穿進門格、出手的隨機偏差，以及挑出手的仰角。
  * 不依賴 Minecraft；方塊碰撞由遊戲那一層照 {@link World} 回答。
  * <p>
  * 原版 26.3(已用 javap 確認)：

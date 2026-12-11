@@ -45,7 +45,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 穿過終界折躍門(docs/SPEC.md §4 portal enter)：人走不進門格(上下都是基岩)，丟一顆終界珍珠從側面穿進去，
+ * 穿過終界折躍門({@code portal enter})：人走不進門格(上下都是基岩)，丟一顆終界珍珠從側面穿進去，
  * 原版把珍珠送到出口，珍珠落地再把自己拉過去。
  * <ol>
  *   <li>挑出手的位置({@link GatewayShot#plan})：先看現在站的地方，再看門周圍 {@link #NEAR}–{@link #FAR} 格、腳在門格往下

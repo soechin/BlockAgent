@@ -7,7 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 近戰打終界水晶前挑站位與擋塊(docs/SPEC.md §4 attack)：水晶一打就以威力 {@link Hazards#CRYSTAL_POWER} 爆炸，爆炸中心在水晶底部。
+ * 近戰打終界水晶前挑站位與擋塊(docs/SPEC.md §2.5)：水晶一打就以威力 {@link Hazards#CRYSTAL_POWER} 爆炸，爆炸中心在水晶底部。
  * 在手搆得到水晶的站位裡，照難度、護甲、保護附魔算這一炸會掉多少血(露出比例照 {@link Hazards#seenPercent})，
  * 可以時在站位和水晶之間放一格方塊擋掉部分射線；只挑挨完這一下血還留在停手線以上、也不會被推下柱子的做法。
  * <p>

@@ -40,11 +40,11 @@ public final class Reflexes implements ReflexLink {
 	 */
 	public enum Kind {
 		DROWNING("survival", true), LAVA_AVOID("survival", true), ON_FIRE("survival", true), FALL("survival", false),
-		// 爆炸(ARCHITECTURE §4.2)：點燃的 TNT 範圍內(威力 × 2 = 8 格)才觸發，跑到範圍外 2 格才結束，接著做任務
+		// 爆炸(SPEC §7.1)：點燃的 TNT 範圍內(威力 × 2 = 8 格)才觸發，跑到範圍外 2 格才結束，接著做任務
 		BLAST_AVOID("survival", false),
 		// 終界龍危險的觸發、選位與退出距離見 SPEC §7.1。
 		BREATH_AVOID("survival", false),
-		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消
+		// 撤退：血到停手線、跑得掉才撤(SPEC §7.2)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false),
 		// 進食只用手：任務當下那一步用不到手(空著手走路)就照常進行
 		EAT("eat", false, 30, Set.of(Channel.HANDS)), UNSTUCK("unstuck", false);

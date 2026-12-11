@@ -648,7 +648,7 @@ final class ActionTools {
 	}
 
 
-	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品。 */
+	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(SPEC §7.2)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品。 */
 	private static ToolResult startEat(ToolHost a, Minecraft mc, Item item, ItemMatcher matcher, boolean replace) {
 		LocalPlayer p = mc.player;
 		Item chosenItem = item;

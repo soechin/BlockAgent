@@ -152,7 +152,7 @@ public final class CoverRoute {
 	}
 
 	/**
-	 * 站得住(ARCHITECTURE §4.1，{@link HazardScan#standable})、腳和頭那格走得過去、地板是完整的面而且不是液體，
+	 * 站得住(SPEC §7.1，{@link HazardScan#standable})、腳和頭那格走得過去、地板是完整的面而且不是液體，
 	 * 也不碰到碰到才傷人的方塊(§4.2：甜莓叢、細雪、岩漿塊、仙人掌旁…)。
 	 */
 	private static boolean canStand(Level level, BlockPos pos) {

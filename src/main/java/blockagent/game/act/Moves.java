@@ -27,7 +27,7 @@ public final class Moves {
 	}
 
 	/**
-	 * 對準動作的唯一視角設定入口(docs/ARCHITECTURE.md §5)：先停下導航再轉頭，
+	 * 對準動作的唯一視角設定入口(docs/ARCHITECTURE.md §4.4)：先停下導航再轉頭，
 	 * 避免尋路把視角拉回移動方向。
 	 */
 	public static void lookAngles(LocalPlayer p, float yaw, float pitch) {

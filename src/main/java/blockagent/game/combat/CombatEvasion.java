@@ -98,7 +98,7 @@ final class CombatEvasion {
 	private int unseenTicks;
 	private long lastFleeAllTick = -100;
 
-	/** 停手回血中(ARCHITECTURE §5.1：血到停手線開始，回到回來線結束)。 */
+	/** 停手回血中(SPEC §7.2：血到停手線開始，回到回來線結束)。 */
 	private boolean resting;
 	/** 正在吃的食物；從哪個 tick 開始等空檔。 */
 	private final Bite bite;
@@ -307,7 +307,7 @@ final class CombatEvasion {
 	}
 
 	/**
-	 * 邊打邊吃(ARCHITECTURE §2、§5)：血到停手線就停手回血，回到回來線(停手線 + 6)才不吃。吃什麼照 {@link Survival#pickFood}。
+	 * 邊打邊吃(ARCHITECTURE §2、SPEC §7.2)：血到停手線就停手回血，回到回來線(停手線 + 6)才不吃。吃什麼照 {@link Survival#pickFood}。
 	 * 空檔：剛砍中(怪被擊退)、3.5 格內沒有近戰怪，而且沒有箭或火球快到；等了 2 秒還沒有空檔也吃(挨打不會打斷吃東西，一口 32 tick)。
 	 * 開始吃之後吃完這一口才回去打。
 	 */

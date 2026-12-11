@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 卡住偵測統一規則、軌跡繞圈/折返辨識與三類門檻(docs/ARCHITECTURE.md §5)。 */
+/** 卡住偵測統一規則、軌跡繞圈/折返辨識與三類門檻(docs/SPEC.md §8)。 */
 class StuckPolicyTest {
 	@Test
 	void threeCategoryThresholds() {

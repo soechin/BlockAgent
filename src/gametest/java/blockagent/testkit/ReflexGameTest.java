@@ -574,7 +574,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(24);
 		String started = since(k, mark);
-		// 停手線不分難度(ARCHITECTURE §5.1)：沒穿甲、看得到自己的骷髏一箭 → 簡單 6 + 3 = 9、普通 6 + 4 = 10、困難 6 + 6 = 12
+		// 停手線不分難度(SPEC §7.2)：沒穿甲、看得到自己的骷髏一箭 → 簡單 6 + 3 = 9、普通 6 + 4 = 10、困難 6 + 6 = 12
 		double stop = blockagent.core.Survival.stopHp(k.ctx.computeOnClient(mc -> blockagent.game.scan.SurvivalScan.difficulty(mc.player)), 0, 0,
 			java.util.List.of(blockagent.core.Survival.Foe.shooter("skeleton", 10)), false, java.util.List.of());
 		boolean expectRetreat = 10 <= stop;
@@ -787,7 +787,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		BlockPos wall = c.west(2);
 		k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:stone");
 		try {
-			// 大殭屍(地面 0.117 格/tick)跑得掉才會撤退；小殭屍 0.262 ≥ 0.2525 算跑不掉(ARCHITECTURE §5.2)，改由自衛原地打
+			// 大殭屍(地面 0.117 格/tick)跑得掉才會撤退；小殭屍 0.262 ≥ 0.2525 算跑不掉(SPEC §7.2)，改由自衛原地打
 			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
 			k.ctx.waitTicks(5);
 			lowHealth(k);
@@ -803,7 +803,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 點燃的 TNT(ARCHITECTURE §4.2：爆炸範圍 = 威力 4 × 2 = 8 格)：goto 走到一半，旁邊 2 格用紅石方塊點燃 TNT(原版 TntBlock.onPlace，引信 80 tick)。
+	 * 點燃的 TNT(SPEC §7.1：爆炸範圍 = 威力 4 × 2 = 8 格)：goto 走到一半，旁邊 2 格用紅石方塊點燃 TNT(原版 TntBlock.onPlace，引信 80 tick)。
 	 * blast_avoid 反射跑到範圍外，爆炸時離 TNT 超過 8 格、完全沒受傷，之後接著做 goto 走到。普通難度、沒有護甲(站在旁邊炸到會死)。
 	 * 簡化：場地是平的石頭(沙漠神殿的陷阱是踩壓力板，TNT 在腳下)。
 	 */

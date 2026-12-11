@@ -74,7 +74,7 @@ class ObservationTest {
 
 	@Test
 	void sleepEventsAdaptWhenOtherPlayersAreOnline() {
-		// 只給事實，不教玩法(ARCHITECTURE §1.3)
+		// 只給事實，不教玩法(ARCHITECTURE §2)
 		assertEquals("time=night", Observation.canSleepEventText("time=night", 0));
 		assertEquals("time=night other_players=2", Observation.canSleepEventText("time=night", 2));
 	}

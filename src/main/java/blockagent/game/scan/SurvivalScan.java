@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 讀世界給 {@link Survival} 用的唯一一處(docs/ARCHITECTURE.md §3、§5)：周圍的怪、身上正在扣血的、護甲、背包裡的食物。
+ * 讀世界給 {@link Survival} 用的唯一一處(docs/SPEC.md §7.2)：周圍的怪、身上正在扣血的、護甲、背包裡的食物。
  * 停手線、回來線、跑不跑得掉、吃什麼，自衛、撤退、進食、打龍、{@code health_low} 都從這裡拿。
  * 每 tick 只掃一次周圍的怪(同一 tick 內重複呼叫用快取)。
  */

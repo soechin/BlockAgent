@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 丟珍珠穿進終界折躍門(docs/SPEC.md §4)：門的形狀、穿門判斷、出手偏差下的機率、冷卻與出口落點。 */
+/** 丟珍珠穿進終界折躍門：門的形狀、穿門判斷、出手偏差下的機率、冷卻與出口落點。 */
 class GatewayShotTest {
 	/** 門格放在原點；世界裡只有門的基岩，加上一片可有可無的地面(groundTop 以下是實心)。 */
 	private record Ideal(double groundTop) implements GatewayShot.World {

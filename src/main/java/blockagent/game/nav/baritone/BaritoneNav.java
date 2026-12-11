@@ -242,7 +242,7 @@ public final class BaritoneNav implements Nav {
 		s.freeLook.value = userLooking.getAsBoolean();
 		s.chatDebug.value = false;
 		s.desktopNotifications.value = false;
-		// 走路的一方(任務；自衛、撤退期間只用走的)的要求由這裡統一套用(docs/ARCHITECTURE.md §5)
+		// 走路的一方(任務；自衛、撤退期間只用走的)的要求由這裡統一套用(docs/ARCHITECTURE.md §4.7)
 		s.allowBreak.value = want.breaks();
 		s.allowPlace.value = want.places();
 		// 每個 tick 都會套用一次，各設定只指定一次(不先還原再改)：尋路執行緒不會讀到中間值

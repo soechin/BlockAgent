@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 尋路成本(ARCHITECTURE §4.2)：成本倍數照 {@link Hazards#pathCost}。
+ * 尋路成本(SPEC §7.1)：成本倍數照 {@link Hazards#pathCost}。
  * <ul>
  *   <li>碰到岩漿或火的落腳格({@link Hazards#burnTouches}：在裡面或相鄰 1 格，含斜角，腳下、腳、頭三層)×10：
  *       有離遠一點的路就走那條，只有貼著才過得去時才貼著。Baritone 只避開岩漿和火那一格本身，貼著走時身體稍微偏一點、

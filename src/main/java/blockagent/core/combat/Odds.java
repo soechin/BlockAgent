@@ -134,7 +134,7 @@ public final class Odds {
 		return damage * (1 - effectiveArmor / 25);
 	}
 
-	/** 打完要留的血：停手線(ARCHITECTURE §5.1，不分難度；難度只改每一下的傷害)。 */
+	/** 打完要留的血：停手線(SPEC §7.2，不分難度；難度只改每一下的傷害)。 */
 	private static double fightReserve(Fighter me) {
 		return me.stopHp();
 	}

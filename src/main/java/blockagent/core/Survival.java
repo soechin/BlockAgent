@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 生存決策的唯一出處(docs/ARCHITECTURE.md §5)：血多少要停手、回到多少才繼續、跑得掉嗎、吃什麼。
+ * 生存決策的唯一出處(docs/SPEC.md §7.2)：血多少要停手、回到多少才繼續、跑得掉嗎、吃什麼。
  * 自衛、撤退、打龍、給 AI 的 {@code health_low} 都用這裡，不分難度(難度只改每一下的傷害)。
  * <p>
  * 純邏輯，不碰 Minecraft 類別；呼叫端把護甲、周圍的怪、背包裡的食物換成數值傳進來。

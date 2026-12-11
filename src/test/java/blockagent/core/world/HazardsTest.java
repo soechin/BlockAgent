@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 地形與危險(docs/ARCHITECTURE.md §4)。 */
+/** 地形與危險(docs/SPEC.md §7.1)。 */
 class HazardsTest {
 	// ---- 4.1 這格能不能站 ----
 

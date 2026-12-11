@@ -261,7 +261,7 @@ public final class Observation {
 		for (Sighting sighting : Sense.now(mc).threats(24)) {
 			if (sighting.distance() <= 24) hostiles++;
 		}
-		// 血還沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)就算 hp_low
+		// 血還沒回到回來線(停手線 + 6，SPEC §7.2)就算 hp_low
 		boolean hpLow = SurvivalScan.hp(p) < SurvivalScan.recoverHp(mc);
 		return Danger.of(light.dark(), light.outdoors(), hostiles, hpLow, r.gear());
 	}
@@ -348,7 +348,7 @@ public final class Observation {
 		return mc.level == null ? 0 : Math.max(0, mc.level.players().size() - 1);
 	}
 
-	/** 事件只給事實，不教玩法(ARCHITECTURE §1.3)：有別人在線時附上人數，睡不睡由 AI 自己決定。 */
+	/** 事件只給事實，不教玩法(ARCHITECTURE §2)：有別人在線時附上人數，睡不睡由 AI 自己決定。 */
 	static String canSleepEventText(String timeText, int otherPlayers) {
 		return otherPlayers > 0 ? timeText + " other_players=" + otherPlayers : timeText;
 	}
@@ -834,7 +834,7 @@ public final class Observation {
 					"damaged", System.currentTimeMillis()));
 			}
 		}
-		// health_low：血到停手線時發，回到回來線(停手線 + 6)才解除(ARCHITECTURE §5.1)
+		// health_low：血到停手線時發，回到回來線(停手線 + 6)才解除(SPEC §7.2)
 		// hint 只給事前事後的判斷：當下吃東西、撤退是反射和 hunt 的事(ARCHITECTURE §2)
 		double hpWithAbsorption = SurvivalScan.hp(p);
 		if (hpWithAbsorption <= SurvivalScan.stopHp(mc) && !healthLowReported) {
