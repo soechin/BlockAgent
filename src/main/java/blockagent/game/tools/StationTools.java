@@ -24,7 +24,6 @@ import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.Schema;
-import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.core.result.ToolResult;
 import net.minecraft.client.Minecraft;
@@ -48,8 +47,20 @@ final class StationTools {
 	private StationTools() {
 	}
 
-	static void register(ToolRegistry t, ToolHost a) {
-		taskTool(t, a, "chest", "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. "
+	static List<ToolDef> defs(ToolHost a) {
+		return List.of(
+			chestTool(a),
+			depositTool(a),
+			enchantTool(a),
+			anvilTool(a),
+			grindstoneTool(a),
+			smithingTool(a),
+			stonecutTool(a),
+			brewTool(a));
+	}
+
+	private static ToolDef chestTool(ToolHost a) {
+		return ToolDef.task("chest", "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. "
 				+ "offhand), or take items out. items keys accept item_id or item_id[filter] (e.g. potion[fire_resistance]). "
 				+ "Anyone's chests and naturally generated ones are allowed. The result lists the contents. "
 				+ "To unload a full inventory into several chests at once, use deposit.",
@@ -102,7 +113,10 @@ final class StationTools {
 					return a.tasks.start(new StationTask(a.kit, mode, p, entries, pullOffhandKeep), g.bool("replace", false), null);
 				});
 			});
-		taskTool(t, a, "deposit", "Store the main inventory into nearby chests and barrels in one go: each item goes to a chest that "
+	}
+
+	private static ToolDef depositTool(ToolHost a) {
+		return ToolDef.task("deposit", "Store the main inventory into nearby chests and barrels in one go: each item goes to a chest that "
 				+ "already holds it, else one holding the same kind (minerals, stone/dirt, wood, crops, mob drops), else the chest with "
 				+ "the most free slots. Carry items stay: tools, weapons and arrows, armor, shield, food (not rotten_flesh/spider_eye), "
 				+ "torches, buckets, beds, potions, totems, ender pearls, compass/map. Only your own chests unless others=true; never "
@@ -149,7 +163,10 @@ final class StationTools {
 					return a.tasks.start(new DepositTask(a.kit, found, keeps, forces, others), g.bool("replace", false), plan);
 				});
 			});
-		taskTool(t, a, "enchant", "Use an enchanting table within 32 blocks (prefers own; omit x,y,z to auto-find). action=preview "
+	}
+
+	private static ToolDef enchantTool(ToolHost a) {
+		return ToolDef.task("enchant", "Use an enchanting table within 32 blocks (prefers own; omit x,y,z to auto-find). action=preview "
 				+ "reads the 3 offers, clues and max_level (to verify 15 bookshelves = 30) and returns the item to inventory; "
 				+ "action=apply spends lapis_lazuli and levels on option 1, 2 or 3.",
 			Hints.ACTION, Schema.object()
@@ -178,7 +195,10 @@ final class StationTools {
 				int finalOption = option;
 				return act(a, mc -> enchant(a, mc, mode, item, matcher, finalOption, target, replace));
 			});
-		taskTool(t, a, "anvil", "Use an anvil within 32 blocks (prefers own; anyone's anvil allowed; omit x,y,z to auto-find). "
+	}
+
+	private static ToolDef anvilTool(ToolHost a) {
+		return ToolDef.task("anvil", "Use an anvil within 32 blocks (prefers own; anyone's anvil allowed; omit x,y,z to auto-find). "
 				+ "action=preview reports result, level cost and too_expensive; action=apply combines items/books, repairs or renames "
 				+ "(incl. name_tag).",
 			Hints.ACTION, Schema.object()
@@ -212,7 +232,10 @@ final class StationTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> anvil(a, mc, mode, item, matcher, secondItem, secondMatcher, rename, target, replace));
 			});
-		taskTool(t, a, "grindstone", "Use a grindstone within 32 blocks (prefers own; omit x,y,z to auto-find) to disenchant an item "
+	}
+
+	private static ToolDef grindstoneTool(ToolHost a) {
+		return ToolDef.task("grindstone", "Use a grindstone within 32 blocks (prefers own; omit x,y,z to auto-find) to disenchant an item "
 				+ "for XP or combine-repair two identical items while removing non-curse enchantments.",
 			Hints.ACTION, Schema.object()
 				.string("item", "Item id (incl. offhand)", true)
@@ -230,7 +253,10 @@ final class StationTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> grindstone(a, mc, item, matcher, secondItem, secondMatcher, target, replace));
 			});
-		taskTool(t, a, "smithing", "Use a smithing table within 32 blocks (prefers own; anyone's allowed; omit x,y,z to auto-find, "
+	}
+
+	private static ToolDef smithingTool(ToolHost a) {
+		return ToolDef.task("smithing", "Use a smithing table within 32 blocks (prefers own; anyone's allowed; omit x,y,z to auto-find, "
 				+ "or place one from inventory) with template + item + material, e.g. netherite_upgrade_smithing_template + "
 				+ "diamond_sword + netherite_ingot, or an armor trim template + armor + trim material. action=preview reports "
 				+ "the result and returns everything; action=apply takes the result, using 1 template and 1 material, "
@@ -257,7 +283,10 @@ final class StationTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> smithing(a, mc, mode, item, matcher, template, material, target, replace));
 			});
-		taskTool(t, a, "stonecut", "Cut stone-type blocks in a stonecutter within 32 blocks (prefers own; anyone's allowed; omit x,y,z "
+	}
+
+	private static ToolDef stonecutTool(ToolHost a) {
+		return ToolDef.task("stonecut", "Cut stone-type blocks in a stonecutter within 32 blocks (prefers own; anyone's allowed; omit x,y,z "
 				+ "to auto-find, or place one from inventory): each input block becomes the result, some give 2 (slabs), so it "
 				+ "uses less than crafting. item = result, e.g. stone_brick_stairs; input defaults to the one you have the most of. "
 				+ "Reports result, consumed and stopped when it ran short of input or inventory space.",
@@ -276,7 +305,10 @@ final class StationTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> stonecut(a, mc, item, input, count, target, replace));
 			});
-		taskTool(t, a, "brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
+	}
+
+	private static ToolDef brewTool(ToolHost a) {
+		return ToolDef.task("brew", "Brew potions in a brewing stand within 32 blocks (omit x,y,z to use an empty one, own first, or place one "
 				+ "from inventory). action=brew adds blaze_powder fuel if needed, puts up to 3 bottles the ingredient can brew "
 				+ "(water bottle + nether_wart = awkward; awkward + magma_cream = fire_resistance) plus the ingredient, waits about "
 				+ "20s and takes the potions. action=list shows bottles, ingredient, fuel and progress; action=take collects the bottles.",

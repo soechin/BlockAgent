@@ -35,7 +35,6 @@ import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.Schema;
-import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.core.result.ToolResult;
 import net.minecraft.client.Minecraft;
@@ -69,9 +68,26 @@ final class WorldTools {
 	private WorldTools() {
 	}
 
-	static void register(ToolRegistry t, ToolHost a) {
-		// ===== 高階命令 =====
-		taskTool(t, a, "clear_area", "Walk over and clear natural blocks of given types in a box, like a normal player. "
+	static List<ToolDef> defs(ToolHost a) {
+		return List.of(
+			clearAreaTool(a),
+			mineTool(a),
+			digTunnelTool(a),
+			craftTool(a),
+			smeltTool(a),
+			buildWallTool(a),
+			buildHouseTool(a),
+			buildBlueprintTool(a),
+			tillAndPlantTool(a),
+			plantTool(a),
+			lightAreaTool(a),
+			harvestTool(a),
+			sleepTool(a));
+	}
+
+	// ===== 高階命令 =====
+	private static ToolDef clearAreaTool(ToolHost a) {
+		return ToolDef.task("clear_area", "Walk over and clear natural blocks of given types in a box, like a normal player. "
 				+ "Only cells loaded and matching at start are handled.",
 			Hints.DESTRUCTIVE, area(Schema.object())
 				.string("block", "Block id or group (e.g. birch_leaves, leaves); comma-separate up to 8, e.g. dirt,stone", true),
@@ -83,7 +99,10 @@ final class WorldTools {
 				for (String type : parseTypeList(g.str("block"), "block")) blocks.addAll(parseBlockGroup(type));
 				return act(a, mc -> clearArea(a, mc, region, blocks, g.bool("replace", false)));
 			});
-		taskTool(t, a, "mine", "Find blocks, walk there, mine and pick them up until count is reached. Checks tool and inventory "
+	}
+
+	private static ToolDef mineTool(ToolHost a) {
+		return ToolDef.task("mine", "Find blocks, walk there, mine and pick them up until count is reached. Checks tool and inventory "
 				+ "space first. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
 			Hints.DESTRUCTIVE, Schema.object().string("block", "Block id or group: log, stone, coal_ore, iron_ore (incl. deepslate)...", true)
 				.integer("count", null, true).range(1, 640).integer("radius", null, false).range(8, 96).def(48)
@@ -133,7 +152,10 @@ final class WorldTools {
 					return a.tasks.start(new MineTask(a.kit, blocks, label, count, r, search, toolMatcher), g.bool("replace", false), pre.toString());
 				});
 			});
-		taskTool(t, a, "dig_tunnel", "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat "
+	}
+
+	private static ToolDef digTunnelTool(ToolHost a) {
+		return ToolDef.task("dig_tunnel", "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat "
 				+ "tunnel (flat) step by step. Checks ahead for lava, water, drops, protected blocks and optional stop_on ores before "
 				+ "swinging, places torches every torch_every steps (torch_every=0 is limited to 12 steps), and reports all ores exposed along the tunnel.",
 			Hints.DESTRUCTIVE, Schema.object()
@@ -161,7 +183,10 @@ final class WorldTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> digTunnel(a, mc, mode, dir, length, targetY, torchEvery, stopOn, toolMatcher, replace));
 			});
-		taskTool(t, a, "craft", "Craft items. Prefers a reachable or owned crafting table; can place one nearby from inventory "
+	}
+
+	private static ToolDef craftTool(ToolHost a) {
+		return ToolDef.task("craft", "Craft items. Prefers a reachable or owned crafting table; can place one nearby from inventory "
 				+ "materials. Missing materials are reported up front; it never gathers.",
 			Hints.ACTION, Schema.object().string("item", null, true).integer("count", null, false).range(1, 64 * 9).def(1),
 			args -> {
@@ -206,7 +231,10 @@ final class WorldTools {
 					return a.tasks.start(new CraftTask(a.kit, plan, id, count, table, pullOffhandKeep), g.bool("replace", false), pre.toString());
 				});
 			});
-		taskTool(t, a, "smelt", "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; "
+	}
+
+	private static ToolDef smeltTool(ToolHost a) {
+		return ToolDef.task("smelt", "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; "
 				+ "large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports "
 				+ "ready_in. Others' furnaces are used only when empty and unlit. action=list shows your loaded furnaces, "
 				+ "action=take walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
@@ -241,7 +269,10 @@ final class WorldTools {
 				Item fuelArg = g.has("fuel") ? parseItem(g.str("fuel")) : null;
 				return act(a, mc -> smelt(a, mc, item, count, fuelArg, replace));
 			});
-		taskTool(t, a, "build_wall", "Build a straight wall between two points (same x or same z), height blocks up from the lower "
+	}
+
+	private static ToolDef buildWallTool(ToolHost a) {
+		return ToolDef.task("build_wall", "Build a straight wall between two points (same x or same z), height blocks up from the lower "
 				+ "point. Clears blocking natural blocks first by default (protecting artificial and others' blocks); pass clear_natural=false "
 				+ "to fill empty cells only. dry_run=true previews (also while paused).",
 			Hints.DESTRUCTIVE, Schema.object().string("from", "\"x,y,z\"", true).string("to", "\"x,y,z\"", true)
@@ -257,7 +288,10 @@ final class WorldTools {
 				}
 				return act(a, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
 			});
-		taskTool(t, a, "build_house", "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the "
+	}
+
+	private static ToolDef buildHouseTool(ToolHost a) {
+		return ToolDef.task("build_house", "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the "
 				+ "terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id and origin are in the result, resume with "
 				+ "build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks and its own blocks. "
 				+ "dry_run=true previews.",
@@ -286,7 +320,10 @@ final class WorldTools {
 				}
 				return act(a, mc -> Blueprints.house(a, mc, g));
 			});
-		taskTool(t, a, "build_blueprint", "Save, build, show, modify or demolish multi-block blueprints. Building only touches "
+	}
+
+	private static ToolDef buildBlueprintTool(ToolHost a) {
+		return ToolDef.task("build_blueprint", "Save, build, show, modify or demolish multi-block blueprints. Building only touches "
 				+ "natural blocks and blocks this blueprint placed. Kept after missing materials; resume by id. For a plain "
 				+ "house use build_house.",
 			Hints.DESTRUCTIVE, Schema.object().enumString("action", "create: save and build. resume: continue by id. list. show: "
@@ -316,7 +353,10 @@ final class WorldTools {
 				if (action.equals("list") || action.equals("show") || action.equals("delete")) return observe(mc -> Blueprints.run(a, mc, g, action));
 				return act(a, mc -> Blueprints.run(a, mc, g, action));
 			});
-		taskTool(t, a, "till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Clears natural grass and flowers "
+	}
+
+	private static ToolDef tillAndPlantTool(ToolHost a) {
+		return ToolDef.task("till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Clears natural grass and flowers "
 				+ "in the way, and digs one-block water holes where the field is out of reach of water (uses water buckets, "
 				+ "refilling empty ones from nearby water). Reports cells left dry and why cells were skipped. "
 				+ "Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
@@ -330,7 +370,10 @@ final class WorldTools {
 				if (crop == null || !crop.tilled()) throw new Args.BadArgument("unsupported seed: " + g.str("seed"));
 				return act(a, mc -> tillAndPlant(a, mc, c1, c2, seed, g.bool("replace", false)));
 			});
-		taskTool(t, a, "plant", "Plant saplings, sugar cane, bamboo, nether wart, sweet berries or cactus on the ground in an area, "
+	}
+
+	private static ToolDef plantTool(ToolHost a) {
+		return ToolDef.task("plant", "Plant saplings, sugar cane, bamboo, nether wart, sweet berries or cactus on the ground in an area, "
 				+ "one every spacing blocks from the from corner. The y range covers the ground blocks; each column uses its highest "
 				+ "ground with room above. Reports why cells were skipped.",
 			Hints.ACTION, area(Schema.object()).enumString("item", null, true, PlantTask.itemIds().toArray(String[]::new))
@@ -353,7 +396,10 @@ final class WorldTools {
 				AreaInspection.Region.between(c1, c2).volume(); // 太大的區域會卡住 client thread
 				return act(a, mc -> plant(a, mc, c1, c2, item, spacing, group, g.bool("replace", false)));
 			});
-		taskTool(t, a, "light_area", "Find where monsters can spawn in a box by the vanilla light and floor rules of this dimension "
+	}
+
+	private static ToolDef lightAreaTool(ToolHost a) {
+		return ToolDef.task("light_area", "Find where monsters can spawn in a box by the vanilla light and floor rules of this dimension "
 				+ "(always = dark even by day, night = only at night or in thunderstorms), then place torches or lanterns until no "
 				+ "lightable spot is left; each next light covers the most dark spots. The y range covers the standing cells (one above "
 				+ "the floor). Lights go only on your own or natural floors, never on someone else's build. dry_run=true only lists "
@@ -371,7 +417,10 @@ final class WorldTools {
 				}
 				return act(a, mc -> lightArea(a, mc, region, item, g.bool("replace", false)));
 			});
-		taskTool(t, a, "harvest", "Harvest ripe crops you planted: farmland crops and nether wart (replanted), fruits of your melon or "
+	}
+
+	private static ToolDef harvestTool(ToolHost a) {
+		return ToolDef.task("harvest", "Harvest ripe crops you planted: farmland crops and nether wart (replanted), fruits of your melon or "
 				+ "pumpkin stems (stems kept), the growth above your sugar cane, bamboo or cactus (bottom block kept to regrow) and sweet "
 				+ "berries (bush kept). Reports harvests per crop and counts of unripe plants and plants of others.",
 			Hints.ACTION, area(Schema.object()).bool("replant", null, false).def(true),
@@ -397,7 +446,10 @@ final class WorldTools {
 						Kv.of().put("ripe", survey.targets().size()).put("crops", Kv.counts(survey.crops())).add(counts).add(fences.report()).toString());
 				});
 			});
-		taskTool(t, a, "sleep", "Walk to a bed and sleep; night or thunderstorm only. Omit x,y,z to use the nearest free bed within "
+	}
+
+	private static ToolDef sleepTool(ToolHost a) {
+		return ToolDef.task("sleep", "Walk to a bed and sleep; night or thunderstorm only. Omit x,y,z to use the nearest free bed within "
 				+ "32 blocks (anyone's).",
 			Hints.ACTION, Schema.object().integer("x", null, false).integer("y", null, false).integer("z", null, false),
 			args -> {
@@ -405,7 +457,6 @@ final class WorldTools {
 				BlockPos chosen = g.has("x") ? pos(g, "") : null;
 				return act(a, mc -> sleep(a, mc, chosen, g.bool("replace", false)));
 			});
-
 	}
 
 	private static Schema blueprintPart() {

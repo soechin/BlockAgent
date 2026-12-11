@@ -15,7 +15,6 @@ import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.Schema;
-import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.core.result.ToolResult;
 import net.minecraft.client.Minecraft;
@@ -38,12 +37,35 @@ final class ObserveTools {
 	private ObserveTools() {
 	}
 
-	static void register(ToolRegistry t, ToolHost a) {
-		// ===== 觀察 =====
-		t.register("get_self", "Own status: pos, dimension, biome, facing, game mode, hp/food/air/xp, effects, held items "
+	static List<ToolDef> defs(ToolHost a) {
+		return List.of(
+			getSelfTool(a),
+			getSurroundingsTool(a),
+			inspectAreaTool(a),
+			findBlocksTool(a),
+			getPlayersTool(a),
+			getAdvancementsTool(),
+			getChatTool(a),
+			getTaskTool(a),
+			waitEventsTool(a),
+			sayTool(a),
+			memoryReadTool(a),
+			memoryWriteTool(a),
+			memoryDeleteTool(a),
+			planTool(a),
+			listReflexesTool(a),
+			setReflexTool(a));
+	}
+
+	// ===== 觀察 =====
+	private static ToolDef getSelfTool(ToolHost a) {
+		return ToolDef.of("get_self", "Own status: pos, dimension, biome, facing, game mode, hp/food/air/xp, effects, held items "
 				+ "(durability, enchantments, potion), armor, inventory, task, session, reflexes, time.",
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.kit.observation.self(mc))));
-		t.register("get_surroundings", "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks "
+	}
+
+	private static ToolDef getSurroundingsTool(ToolHost a) {
+		return ToolDef.of("get_surroundings", "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks "
 				+ "with owner (incl. written signs), item frames, mobs per species (nearest id; villager jobs), vehicles, dropped items.",
 			Hints.READ, Schema.object().integer("radius", null, false).range(4, 48).def(16)
 				.bool("detail", "List more entries", false).def(false).build(),
@@ -53,7 +75,10 @@ final class ObserveTools {
 				boolean d = g.bool("detail", false);
 				return observe(mc -> ToolResult.ok(a.kit.observation.surroundings(mc, r, d)));
 			});
-		t.register("inspect_area", "Read a box of blocks in the current dimension: per-block pos, state, owner (and sign text), "
+	}
+
+	private static ToolDef inspectAreaTool(ToolHost a) {
+		return ToolDef.of("inspect_area", "Read a box of blocks in the current dimension: per-block pos, state, owner (and sign text), "
 				+ "or a summary of block counts. Unloaded cells are marked.",
 			Hints.READ, area(Schema.object())
 				.enumString("mode", "auto: per-block when small or filtered", false, "auto", "summary", "blocks").def("auto")
@@ -75,7 +100,10 @@ final class ObserveTools {
 				int limit = g.integer("limit", AreaInspection.PAGE_SIZE, 1, AreaInspection.MAX_LIMIT);
 				return observe(mc -> AreaInspection.inspect(mc.level, a.kit.observation, region, details, filter, offset, limit));
 			});
-		t.register("find_blocks", "Find the nearest blocks of given types in loaded chunks, with owner.",
+	}
+
+	private static ToolDef findBlocksTool(ToolHost a) {
+		return ToolDef.of("find_blocks", "Find the nearest blocks of given types in loaded chunks, with owner.",
 			Hints.READ, Schema.object().string("type", "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate, "
 				+ "end_city = purpur, end stone bricks, end rods); comma-separate up to 8", true)
 				.integer("radius", null, false).range(4, 96).def(48).integer("max", "Per type", false).range(1, 50).def(10)
@@ -92,9 +120,15 @@ final class ObserveTools {
 				boolean sourceOnly = g.bool("source_only", false);
 				return observe(mc -> findBlocks(a, mc, groups, r, max, minY, maxY, sourceOnly));
 			});
-		t.register("get_players", "Other players in tracking range: pos, direction, held item, armor, recent activity (guessed).",
+	}
+
+	private static ToolDef getPlayersTool(ToolHost a) {
+		return ToolDef.of("get_players", "Other players in tracking range: pos, direction, held item, armor, recent activity (guessed).",
 			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.kit.observation.players(mc))));
-		t.register("get_advancements", "Your advancements as the game shows them (like the advancement screen): done/visible per tab and "
+	}
+
+	private static ToolDef getAdvancementsTool() {
+		return ToolDef.of("get_advancements", "Your advancements as the game shows them (like the advancement screen): done/visible per tab and "
 				+ "the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones "
 				+ "deeper in a tab appear as you progress. When truncated, repeat with the same tab/status and offset=next_offset.",
 			Hints.READ, Schema.object()
@@ -116,7 +150,10 @@ final class ObserveTools {
 				int offset = g.integer("offset", 0, 0, Integer.MAX_VALUE);
 				return observe(mc -> ToolResult.ok(AdvancementBook.render(Advancements.read(mc), tab, status, Observation.MAX_CHARS, offset)));
 			});
-		t.register("get_chat", "Recent public chat, verbatim (private messages never appear).",
+	}
+
+	private static ToolDef getChatTool(ToolHost a) {
+		return ToolDef.of("get_chat", "Recent public chat, verbatim (private messages never appear).",
 			Hints.READ, Schema.object().integer("count", null, false).range(1, 100).def(20).build(),
 			args -> {
 				int n = new Args(args).integer("count", 20, 1, 100);
@@ -129,7 +166,10 @@ final class ObserveTools {
 				}
 				return ToolResult.ok(sb.toString());
 			});
-		t.register("get_task", "Current background task and progress, or the latest result if idle. Pass task_id to look up a specific task.",
+	}
+
+	private static ToolDef getTaskTool(ToolHost a) {
+		return ToolDef.of("get_task", "Current background task and progress, or the latest result if idle. Pass task_id to look up a specific task.",
 			Hints.READ, Schema.object().integer("task_id", "Background task id from the start or wait response", false).build(), args -> {
 				Args g = new Args(args);
 				long id = g.has("task_id") ? g.positiveLong("task_id") : 0;
@@ -145,9 +185,11 @@ final class ObserveTools {
 						: ToolResult.ok(result.line());
 				});
 			});
+	}
 
-		// ===== 叫醒 =====
-		t.register("wait_events", "Wait for game events (long poll). task_only=true returns as soon as the current task ends; "
+	// ===== 叫醒 =====
+	private static ToolDef waitEventsTool(ToolHost a) {
+		return ToolDef.of("wait_events", "Wait for game events (long poll). task_only=true returns as soon as the current task ends; "
 				+ "progress events do not wake it.",
 			Hints.READ, Schema.object().integer("max_wait_sec", null, false).range(1, 120).def(30)
 				.bool("task_only", null, false).def(false).build(),
@@ -168,9 +210,11 @@ final class ObserveTools {
 				}
 				return ToolResult.ok(res);
 			});
+	}
 
-		// ===== 發言(S6) =====
-		t.register("say", "Say something in game chat ([AI] prefix is added). Must not start with /. Rate-limited.",
+	// ===== 發言(S6) =====
+	private static ToolDef sayTool(ToolHost a) {
+		return ToolDef.of("say", "Say something in game chat ([AI] prefix is added). Must not start with /. Rate-limited.",
 			Hints.CHAT, Schema.object().string("text", "Message, in the language the players use", true).build(),
 			args -> {
 				String text = new Args(args).str("text");
@@ -180,9 +224,11 @@ final class ObserveTools {
 					return ToolResult.error(ErrorCode.valueOf(rej.code()), rej.reason());
 				});
 			});
+	}
 
-		// ===== 記憶 =====
-		t.register("memory_read", "Read this world's memory.", Hints.READ, Schema.object().build(),
+	// ===== 記憶 =====
+	private static ToolDef memoryReadTool(ToolHost a) {
+		return ToolDef.of("memory_read", "Read this world's memory.", Hints.READ, Schema.object().build(),
 			args -> {
 				if (!a.memory.loaded()) return notInWorld();
 				var all = a.memory.all();
@@ -196,7 +242,10 @@ final class ObserveTools {
 				}
 				return ToolResult.ok(sb.toString());
 			});
-		t.register("memory_write", "Write one memory entry; the same key overwrites, so write the whole entry. Only these keys: "
+	}
+
+	private static ToolDef memoryWriteTool(ToolHost a) {
+		return ToolDef.of("memory_write", "Write one memory entry; the same key overwrites, so write the whole entry. Only these keys: "
 				+ "user_prefs (standing requests, habits and long-term goals the user gave), places or places_<area> (lasting coordinates: home, bed, "
 				+ "what each chest holds, portals with their dim, mine entrances, farms, villages, structures, spawners; skip one-off ore veins and field-dropped tables/furnaces), "
 				+ "blueprints (saved ids and origins from build_house/build_blueprint only), agreements (deals with other players, things the user said "
@@ -215,7 +264,10 @@ final class ObserveTools {
 					return memorySaveError(key, e);
 				}
 			});
-		t.register("memory_delete", "Delete one memory entry.", new Hints(false, true, true, false),
+	}
+
+	private static ToolDef memoryDeleteTool(ToolHost a) {
+		return ToolDef.of("memory_delete", "Delete one memory entry.", new Hints(false, true, true, false),
 			Schema.object().string("key", null, true).build(),
 			args -> {
 				String k = new Args(args).str("key");
@@ -226,9 +278,11 @@ final class ObserveTools {
 					return memorySaveError(k, e);
 				}
 			});
+	}
 
-		// ===== 計畫 =====
-		t.register("plan", "Your current plan (kept by the mod; a fresh result from request_plan replaces it). "
+	// ===== 計畫 =====
+	private static ToolDef planTool(ToolHost a) {
+		return ToolDef.of("plan", "Your current plan (kept by the mod; a fresh result from request_plan replaces it). "
 				+ "Task results and idle reminders show the current step as plan_step=n/m. "
 				+ "show (default); done = the current step is complete, move to the next; set = write or adjust a short-term/local plan yourself "
 				+ "(replaces it); clear.",
@@ -290,9 +344,11 @@ final class ObserveTools {
 					default -> throw new Args.BadArgument("action must be show, done, set or clear");
 				}
 			});
+	}
 
-		// ===== 反射開關 =====
-		t.register("list_reflexes", "List reflexes and whether each is on.", Hints.READ, Schema.object().build(),
+	// ===== 反射開關 =====
+	private static ToolDef listReflexesTool(ToolHost a) {
+		return ToolDef.of("list_reflexes", "List reflexes and whether each is on.", Hints.READ, Schema.object().build(),
 			args -> {
 				Kv kv = Kv.of();
 				List<String> locked = new ArrayList<>();
@@ -303,7 +359,10 @@ final class ObserveTools {
 				if (!locked.isEmpty()) kv.put("locked_on_by_user", String.join(",", locked));
 				return ToolResult.ok(kv);
 			});
-		t.register("set_reflex", "Turn one reflex on or off (all reset to on in a new session).", Hints.IDEMPOTENT,
+	}
+
+	private static ToolDef setReflexTool(ToolHost a) {
+		return ToolDef.of("set_reflex", "Turn one reflex on or off (all reset to on in a new session).", Hints.IDEMPOTENT,
 			Schema.object().enumString("name", null, true,
 					java.util.Arrays.stream(Reflexes.Kind.values()).map(Reflexes.Kind::id).toArray(String[]::new))
 				.bool("enabled", null, true).build(),
@@ -317,7 +376,6 @@ final class ObserveTools {
 				if (err != null) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("name", k.id()), err, "");
 				return ToolResult.ok(Kv.of("OK reflex").put("name", k.id()).put("enabled", on));
 			});
-
 	}
 
 	private static ToolResult memorySaveError(String key, IOException e) {

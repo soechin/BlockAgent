@@ -73,9 +73,27 @@ final class ActionTools {
 	private ActionTools() {
 	}
 
-	static void register(ToolRegistry t, ToolHost a) {
-		// ===== 基本動作 =====
-		t.register("stop", "Stop the current background task.", Hints.IDEMPOTENT, Schema.object().build(),
+	static List<ToolDef> defs(ToolHost a) {
+		return List.of(
+			stopTool(a),
+			setStatusTool(a),
+			gotoTool(a),
+			gotoBlockTool(a),
+			lookAtTool(a),
+			breakBlockTool(a),
+			placeBlockTool(a),
+			useBlockTool(a),
+			equipTool(a),
+			eatTool(a),
+			attackTool(a),
+			huntTool(a),
+			dropTool(a),
+			creativeTakeTool(a));
+	}
+
+	// ===== 基本動作 =====
+	private static ToolDef stopTool(ToolHost a) {
+		return ToolDef.of("stop", "Stop the current background task.", Hints.IDEMPOTENT, Schema.object().build(),
 			args -> act(a, mc -> {
 				ToolResult busy = a.tasks.reflexBusy();
 				if (busy != null) return busy;
@@ -85,14 +103,20 @@ final class ActionTools {
 				a.kit.walks.release();
 				return ToolResult.ok(cur != null ? Kv.of("OK stopped").put("task", cur.name()).toString() : "OK no_task");
 			}));
-		t.register("set_status", "Set the one sentence the user sees on the HUD under the task line: what you are doing and why, "
+	}
+
+	private static ToolDef setStatusTool(ToolHost a) {
+		return ToolDef.of("set_status", "Set the one sentence the user sees on the HUD under the task line: what you are doing and why, "
 				+ "in the user's language. It stays until you set another; empty clears.",
 			Hints.IDEMPOTENT, Schema.object().string("text", "Max " + STATUS_TEXT_MAX + " chars", true).build(),
 			args -> {
 				a.statusText.accept(hudText(new Args(args).str("text"), STATUS_TEXT_MAX));
 				return ToolResult.ok("OK status_set");
 			});
-		taskTool(t, a, "goto", "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing "
+	}
+
+	private static ToolDef gotoTool(ToolHost a) {
+		return ToolDef.task("goto", "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing "
 			+ "spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); "
 			+ "give y for another level. Refused when every column within range is void.",
 			Hints.ACTION, Schema.object().integer("x", null, true).integer("y", null, false).integer("z", null, true)
@@ -122,7 +146,10 @@ final class ActionTools {
 					return r;
 				});
 			});
-		taskTool(t, a, "goto_block", "Walk next to the nearest block of a type.",
+	}
+
+	private static ToolDef gotoBlockTool(ToolHost a) {
+		return ToolDef.task("goto_block", "Walk next to the nearest block of a type.",
 			Hints.ACTION, Schema.object().string("type", "Block id or group", true).integer("radius", null, false).range(4, 96).def(48),
 			args -> {
 				Args g = new Args(args);
@@ -136,7 +163,10 @@ final class ActionTools {
 						Kv.of().put("target", RuleGuard.shortId(mc.level.getBlockState(p))).put("pos", Fmt.pos(p)).toString());
 				});
 			});
-		t.register("look_at", "Turn to look at a position.", Hints.IDEMPOTENT, xyz(Schema.object()).build(),
+	}
+
+	private static ToolDef lookAtTool(ToolHost a) {
+		return ToolDef.of("look_at", "Turn to look at a position.", Hints.IDEMPOTENT, xyz(Schema.object()).build(),
 			args -> {
 				BlockPos p = pos(new Args(args), "");
 				return actExclusive(a, "look_at", mc -> {
@@ -144,7 +174,10 @@ final class ActionTools {
 					return ToolResult.ok(Kv.of("OK looking").put("pos", Fmt.pos(p)).put("face", Fmt.facing(mc.player.getYRot())));
 				});
 			});
-		taskTool(t, a, "break_block", "Break one block within reach (usually a few seconds). Optional tool_match selects a specific "
+	}
+
+	private static ToolDef breakBlockTool(ToolHost a) {
+		return ToolDef.task("break_block", "Break one block within reach (usually a few seconds). Optional tool_match selects a specific "
 				+ "tool by enchantment/durability (e.g. silk_touch, fortune).",
 			Hints.DESTRUCTIVE, xyz(Schema.object())
 				.string("tool_match", "Optional tool filter: silk_touch, fortune, efficiency:3, best_dur...", false),
@@ -174,7 +207,10 @@ final class ActionTools {
 					return a.tasks.start(new BreakTask(a.kit, p, toolMatcher), replace, null);
 				});
 			});
-		taskTool(t, a, "place_block", "Place a block item at a position within reach, next to a solid face; waits for server "
+	}
+
+	private static ToolDef placeBlockTool(ToolHost a) {
+		return ToolDef.task("place_block", "Place a block item at a position within reach, next to a solid face; waits for server "
 				+ "confirmation. facing sets the placed block's facing (stairs, furnace, chest, hopper, wall torch, observer...; "
 				+ "logs use its axis); half sets top/bottom for slabs, stairs and trapdoors; sneak=true holds shift to place "
 				+ "against interactive blocks (chest, furnace, crafting table...). Results are verified.",
@@ -197,7 +233,10 @@ final class ActionTools {
 				}
 				return actConfirmed(a, mc -> placeBlock(a, mc, p, item, replace));
 			});
-		t.register("use_block", "Right-click a block within reach: doors, switches, containers, composter (collect ready bone_meal), "
+	}
+
+	private static ToolDef useBlockTool(ToolHost a) {
+		return ToolDef.of("use_block", "Right-click a block within reach: doors, switches, containers, composter (collect ready bone_meal), "
 				+ "or read a book on a lectern; reports open/powered/lit/level or book contents when applicable.",
 			Hints.ACTION, xyz(Schema.object()).build(),
 			args -> {
@@ -206,7 +245,10 @@ final class ActionTools {
 				if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_block", 10, true, startedTaskId(r)));
 				return r;
 			});
-		t.register("equip", "Equip an item to the main hand, off hand, or an armor slot; pass item=\"none\" with "
+	}
+
+	private static ToolDef equipTool(ToolHost a) {
+		return ToolDef.of("equip", "Equip an item to the main hand, off hand, or an armor slot; pass item=\"none\" with "
 				+ "slot=offhand|head|chest|legs|feet to unequip back to the main inventory.",
 			Hints.IDEMPOTENT, Schema.object().string("item", "Item id, or \"none\" to unequip", true)
 				.enumString("slot", null, false, "mainhand", "offhand", "armor", "head", "chest", "legs", "feet").def("mainhand")
@@ -223,7 +265,10 @@ final class ActionTools {
 				Item item = parseItem(rawItem);
 				return actExclusive(a, "equip", mc -> equip(a.kit.hands, mc, item, slot, matcher));
 			});
-		taskTool(t, a, "eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
+	}
+
+	private static ToolDef eatTool(ToolHost a) {
+		return ToolDef.task("eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
 			Hints.ACTION, Schema.object().string("item", null, false)
 				.string("match", "Attribute filter, e.g. fire_resistance, potion=long_night_vision", false),
 			args -> {
@@ -233,7 +278,10 @@ final class ActionTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> startEat(a, mc, item, matcher, replace));
 			});
-		taskTool(t, a, "attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt. "
+	}
+
+	private static ToolDef attackTool(ToolHost a) {
+		return ToolDef.task("attack", "Hit a mob once within reach (entity id, or type = nearest within 16). To fight until it dies, use hunt. "
 				+ "For end_crystal, get near the pillar top first. The task finds a safe position and can place one block as cover "
 				+ "before hitting the crystal. It refuses if the blast is unsafe.",
 			Hints.DESTRUCTIVE, Schema.object().string("target", "Entity id (e.g. \"1538\") or type (e.g. zombie, end_crystal)", true),
@@ -243,7 +291,10 @@ final class ActionTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> attack(a, mc, target, replace));
 			});
-		taskTool(t, a, "hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
+	}
+
+	private static ToolDef huntTool(ToolHost a) {
+		return ToolDef.task("hunt", "Track a mob, kill it and pick up keepable drops. Same tactics as the self_defense reflex "
 				+ "(hit-and-back on creepers, shield toward ranged mobs, bow at range if you have bow and arrows). "
 				+ "target=ender_dragon (in the End) fights the dragon: shoots it in flight, melees its head when it perches. "
 				+ "Animals inside a fenced pen you are outside of are refused with the matching livestock call.",
@@ -268,7 +319,10 @@ final class ActionTools {
 						Kv.of().put("target", Fmt.entityId(mob)).put("id", mob.getId()).toString());
 				});
 			});
-		t.register("drop", "Drop items from the inventory (incl. offhand), optionally facing a position or filtered by match.",
+	}
+
+	private static ToolDef dropTool(ToolHost a) {
+		return ToolDef.of("drop", "Drop items from the inventory (incl. offhand), optionally facing a position or filtered by match.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", null, true).integer("count", null, false).range(1, 64 * 36).def(1)
 				.integer("toward_x", null, false).integer("toward_y", null, false).integer("toward_z", null, false)
 				.string("match", "Attribute filter: ench=, stored=, potion=, name=, best_dur, low_dur, or shorthand", false).build(),
@@ -288,8 +342,10 @@ final class ActionTools {
 						.put("toward", toward == null ? null : Fmt.pos(toward)));
 				});
 			});
+	}
 
-		t.register("creative_take", "Creative mode only: take items from the creative inventory into your inventory.",
+	private static ToolDef creativeTakeTool(ToolHost a) {
+		return ToolDef.of("creative_take", "Creative mode only: take items from the creative inventory into your inventory.",
 			Hints.ACTION, Schema.object().string("item", null, true).integer("count", null, false).range(1, 64 * 36).def(1).build(),
 			args -> {
 				Args g = new Args(args);
@@ -297,7 +353,6 @@ final class ActionTools {
 				int count = g.integer("count", 1, 1, 64 * 36);
 				return actExclusive(a, "creative_take", mc -> Creative.take(mc, item, count));
 			});
-
 	}
 
 	static final int STATUS_TEXT_MAX = 30;

@@ -31,7 +31,6 @@ import blockagent.mcp.Args;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.Schema;
-import blockagent.mcp.ToolRegistry;
 import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.core.result.ToolResult;
 import blockagent.mixin.ClientLevelAccessor;
@@ -72,9 +71,27 @@ final class EntityTools {
 	private EntityTools() {
 	}
 
-	static void register(ToolRegistry t, ToolHost a) {
-		// ===== 跟其他玩家、生物、載具互動 =====
-		taskTool(t, a, "follow", "Follow a player at a distance until time is up, they vanish, stop, or pause. Only when you decide to.",
+	static List<ToolDef> defs(ToolHost a) {
+		return List.of(
+			followTool(a),
+			useOnEntityTool(a),
+			herdTool(a),
+			livestockTool(a),
+			mountTool(a),
+			tradeTool(a),
+			barterTool(a),
+			portalTool(a),
+			dismountTool(a),
+			useItemTool(a),
+			writeSignTool(a),
+			writeBookTool(a),
+			shootTool(a),
+			fishTool(a));
+	}
+
+	// ===== 跟其他玩家、生物、載具互動 =====
+	private static ToolDef followTool(ToolHost a) {
+		return ToolDef.task("follow", "Follow a player at a distance until time is up, they vanish, stop, or pause. Only when you decide to.",
 			Hints.ACTION, Schema.object().string("player", "Name as shown by get_players", true)
 				.integer("distance", null, false).range(2, 8).def(3).integer("max_sec", null, false).range(5, 600).def(60),
 			args -> {
@@ -88,7 +105,10 @@ final class EntityTools {
 					return a.tasks.start(new FollowTask(a.kit, name, dist, sec), g.bool("replace", false), null);
 				});
 			});
-		taskTool(t, a, "use_on_entity", "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item "
+	}
+
+	private static ToolDef useOnEntityTool(ToolHost a) {
+		return ToolDef.task("use_on_entity", "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item "
 				+ "for an empty hand. State-changing use on players and tamed pets (anyone's, yours too) is blocked; villagers and "
 				+ "wandering traders are only for trade. Shearing sheep or feeding breeding food to adults inside a fenced pen "
 				+ "you are outside of is refused with the matching livestock call.",
@@ -111,7 +131,10 @@ final class EntityTools {
 						Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()).toString());
 				});
 			});
-		taskTool(t, a, "herd", "Bring nearby untamed animals of one type into a pen. method=food walks them in holding a food they "
+	}
+
+	private static ToolDef herdTool(ToolHost a) {
+		return ToolDef.task("herd", "Bring nearby untamed animals of one type into a pen. method=food walks them in holding a food they "
 				+ "follow (cows, mooshrooms, sheep, pigs, chickens, rabbits, horses, donkeys, mules, llamas); method=lead puts leads on "
 				+ "them. You walk at their pace, enter through a fence gate on the pen edge, wait inside, let go (food put away, or "
 				+ "leads untied and picked up), walk out and close the gate. tie=true (leads only) ties them to a fence post "
@@ -132,7 +155,10 @@ final class EntityTools {
 				if (tie && method == HerdTask.Method.FOOD) throw new Args.BadArgument("tie=true needs method=lead");
 				return act(a, mc -> herd(a, mc, type, region, count, tie ? HerdTask.Method.LEAD : method, tie, g.bool("replace", false)));
 			});
-		taskTool(t, a, "livestock", "Work a batch of animals of one type inside a pen. action=cull kills adults for meat and leaves "
+	}
+
+	private static ToolDef livestockTool(ToolHost a) {
+		return ToolDef.task("livestock", "Work a batch of animals of one type inside a pen. action=cull kills adults for meat and leaves "
 				+ "keep adults (default 2) and all babies; prefers an axe, and with a sword only jump-crits when other animals stand "
 				+ "next to the target (no sweep). action=shear shears every sheep with wool (needs shears). action=breed feeds pairs of "
 				+ "adults with their breeding food (cow, mooshroom, sheep, pig, chicken, rabbit, goat; count is in pairs). You put lure "
@@ -154,7 +180,10 @@ final class EntityTools {
 				int keep = g.integer("keep", blockagent.core.entity.LivestockPlan.DEFAULT_KEEP, 0, HerdTask.MAX_COUNT);
 				return act(a, mc -> livestock(a, mc, action, type, region, count, keep, g.bool("replace", false)));
 			});
-		taskTool(t, a, "mount", "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. "
+	}
+
+	private static ToolDef mountTool(ToolHost a) {
+		return ToolDef.task("mount", "Walk to and ride a boat, minecart or similar. The driver steers; you never drive. Dismount before walking. "
 				+ "Tamed horses (anyone's, yours too), villagers and wandering traders are blocked.",
 			Hints.ACTION, Schema.object().string("target", "Entity id or type, e.g. oak_boat", true),
 			args -> {
@@ -169,7 +198,10 @@ final class EntityTools {
 					return a.tasks.start(new MountTask(a.kit, e), g.bool("replace", false), null);
 				});
 			});
-		taskTool(t, a, "trade", "Trade with a villager or wandering trader within 32 blocks (target = id, type or a villager profession such as "
+	}
+
+	private static ToolDef tradeTool(ToolHost a) {
+		return ToolDef.task("trade", "Trade with a villager or wandering trader within 32 blocks (target = id, type or a villager profession such as "
 				+ "fletcher; omit for the nearest one that can trade). "
 				+ "Walks up and opens its trading screen with an empty hand. action=list shows each offer as offerN: pay (price "
 				+ "after discounts), get, left (trades before it restocks) and can (how many you can afford now), plus the "
@@ -194,7 +226,10 @@ final class EntityTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> trade(a, mc, target, list, offer, count, replace));
 			});
-		taskTool(t, a, "barter", "Barter with a piglin within 16 blocks (target = id or type; omit for the nearest calm adult). "
+	}
+
+	private static ToolDef barterTool(ToolHost a) {
+		return ToolDef.task("barter", "Barter with a piglin within 16 blocks (target = id or type; omit for the nearest calm adult). "
 				+ "Puts on a piece of gold armor from the inventory first if none is worn (piglins attack players without one), "
 				+ "then hands it gold_ingot one at a time; each takes about 6 s and the piglin throws back random loot (ender_pearl, "
 				+ "fire_resistance potions, obsidian, string, quartz...) that is picked up. Never attacks the piglin. Reports given, "
@@ -210,7 +245,10 @@ final class EntityTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> barter(a, mc, target, count, replace));
 			});
-		taskTool(t, a, "portal", "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks "
+	}
+
+	private static ToolDef portalTool(ToolHost a) {
+		return ToolDef.task("portal", "Nether and End portals. build: make and light a nether portal; needs 10 obsidian, 4 plain blocks "
 				+ "for the corners (cobblestone, netherrack, dirt…) and flint_and_steel; x,y,z = lower-left frame corner at ground level "
 				+ "(default: 3 blocks ahead, facing you), axis = direction the frame extends. fill: insert ender eyes into the empty "
 				+ "end_portal_frame ring within 16 blocks (or at x,y,z) and wait for the end portal to light. enter: walk into the lit "
@@ -239,9 +277,15 @@ final class EntityTools {
 					default -> throw new Args.BadArgument("action must be build, fill or enter");
 				};
 			});
-		taskTool(t, a, "dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
+	}
+
+	private static ToolDef dismountTool(ToolHost a) {
+		return ToolDef.task("dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
 			args -> act(a, mc -> a.tasks.start(new DismountTask(a.kit), new Args(args).bool("replace", false), null)));
-		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
+	}
+
+	private static ToolDef useItemTool(ToolHost a) {
+		return ToolDef.of("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
 				+ "bone_meal, composter, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
 				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
 				+ "To throw snowballs, pearls, potions or tridents use shoot. For buckets, target a visible source to fill or a visible block face to pour.",
@@ -273,7 +317,10 @@ final class EntityTools {
 				}
 				return actExclusiveConfirmed(a, "use_item", mc -> useItem(a, mc, item, p, matcher, targetPage));
 			});
-		taskTool(t, a, "write_sign", "Write one side of your own sign at x,y,z (walks to that side, opens the editor, types, confirms). "
+	}
+
+	private static ToolDef writeSignTool(ToolHost a) {
+		return ToolDef.task("write_sign", "Write one side of your own sign at x,y,z (walks to that side, opens the editor, types, confirms). "
 				+ "text: lines separated by \\n, up to 4 lines; a too-wide line wraps to the next. To put up a new sign, place_block "
 				+ "item=oak_sign (or any sign/hanging sign) first, then write_sign. Afterwards use_item from the same spot colors that "
 				+ "side (any dye), makes it glow (glow_ink_sac) or waxes the sign (honeycomb; no more edits). Others' signs are refused.",
@@ -290,7 +337,10 @@ final class EntityTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> WriteSignTask.start(a.kit, a.tasks, mc, p, slot, text, replace));
 			});
-		taskTool(t, a, "write_book", "Write a writable_book (book and quill) in your inventory: text flows onto pages automatically "
+	}
+
+	private static ToolDef writeBookTool(ToolHost a) {
+		return ToolDef.task("write_book", "Write a writable_book (book and quill) in your inventory: text flows onto pages automatically "
 				+ "(a line with only --- starts a new page; up to 100 pages). title signs it into a written_book with you as author "
 				+ "(no more edits); omit title to keep it editable. append=true adds pages after what the book already has. "
 				+ "Hand it over with drop or put it in a chest or on a lectern for friends to read.",
@@ -305,7 +355,10 @@ final class EntityTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> WriteBookTask.start(a.kit, a.tasks, mc, text, title, append, replace));
 			});
-		taskTool(t, a, "shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
+	}
+
+	private static ToolDef shootTool(ToolHost a) {
+		return ToolDef.task("shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
 				+ "when needed); does not move you. Refuses shots that would hit players, pets or villagers.",
 			Hints.DESTRUCTIVE, Schema.object().string("item", "e.g. bow, crossbow, snowball, ender_pearl, splash_potion", true)
@@ -339,7 +392,10 @@ final class EntityTools {
 					return a.tasks.start(new ShootTask(a.kit, item, matcher, e, p, count), g.bool("replace", false), plan.toString());
 				});
 			});
-		taskTool(t, a, "fish", "Fish at water within 16 blocks from a reachable shore. Needs a fishing rod. "
+	}
+
+	private static ToolDef fishTool(ToolHost a) {
+		return ToolDef.task("fish", "Fish at water within 16 blocks from a reachable shore. Needs a fishing rod. "
 				+ "An unenchanted rod can take about 6–34s for the first bite in clear open water, plus walking and casting. "
 				+ "At the deadline, return catches collected so far, or TIMEOUT if none.",
 			Hints.ACTION, Schema.object().integer("count", "Catches", false).range(1, 16).def(1)
@@ -356,7 +412,6 @@ final class EntityTools {
 					return a.tasks.start(new FishTask(a.kit, count, sec), g.bool("replace", false), null);
 				});
 			});
-
 	}
 
 	/** use_on_entity 拿這個物品對這隻動物做的事 livestock 也會的話回對應的 action：剪羊毛、餵成年牲畜繁殖食物；其他回 null。 */

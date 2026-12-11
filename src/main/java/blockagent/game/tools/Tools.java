@@ -16,7 +16,6 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.Schema;
 import blockagent.mcp.ToolRegistry;
-import blockagent.mcp.ToolRegistry.Hints;
 import blockagent.core.result.ToolResult;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -121,22 +120,15 @@ public final class Tools {
 		return pending.join();
 	}
 
-	/**
-	 * 註冊會開始背景任務的工具。每個都多兩個參數(說明寫在 instructions，不在每個工具重複)：
-	 * replace(取代進行中的任務)和 wait_sec(任務開始後等到結束才回傳，預設 30 秒，0 立刻回傳)。
-	 */
-	static void taskTool(ToolRegistry t, ToolHost a, String name, String description, Hints hints, Schema schema,
-								 ToolRegistry.Handler handler) {
-		t.register(name, description, hints, schema
-				.bool("replace", null, false).def(false)
-				.integer("wait_sec", null, false).range(0, 120).def(DEFAULT_WAIT_SEC).build(),
-			args -> {
-				int sec = new Args(args).integer("wait_sec", DEFAULT_WAIT_SEC, 0, 120);
-				ToolResult r = handler.call(args);
-				if (sec == 0 || !r.isOk() || !"running".equals(statusOf(r))) return r;
-				// awaitTask 已接手等待並決定要回哪些事件，不再讓 ToolRegistry 尾端把 task_progress 倒出來
-				return r.withSuffixHandled(awaitTask(a, "task_wait", name, sec, true, startedTaskId(r)));
-			});
+	/** 包住會開始背景任務的工具：任務開始後照 wait_sec 等到結束才回傳。 */
+	private static ToolRegistry.Handler awaitingTask(ToolHost a, String name, ToolRegistry.Handler handler) {
+		return args -> {
+			int sec = new Args(args).integer("wait_sec", DEFAULT_WAIT_SEC, 0, 120);
+			ToolResult r = handler.call(args);
+			if (sec == 0 || !r.isOk() || !"running".equals(statusOf(r))) return r;
+			// awaitTask 已接手等待並決定要回哪些事件，不再讓 ToolRegistry 尾端把 task_progress 倒出來
+			return r.withSuffixHandled(awaitTask(a, "task_wait", name, sec, true, startedTaskId(r)));
+		};
 	}
 
 	static String statusOf(ToolResult r) {
@@ -386,11 +378,11 @@ public final class Tools {
 	// ---- 註冊 ----
 
 	public static void registerAll(ToolRegistry t, ToolHost a) {
-		ObserveTools.register(t, a);
-		ActionTools.register(t, a);
-		WorldTools.register(t, a);
-		EntityTools.register(t, a);
-		StationTools.register(t, a);
+		for (List<ToolDef> domain : List.of(ObserveTools.defs(a), ActionTools.defs(a), WorldTools.defs(a), EntityTools.defs(a), StationTools.defs(a))) {
+			for (ToolDef d : domain) {
+				t.register(d.name(), d.description(), d.hints(), d.inputSchema(), d.startsTask() ? awaitingTask(a, d.name(), d.handler()) : d.handler());
+			}
+		}
 	}
 
 	// ---- 實作細節 ----
