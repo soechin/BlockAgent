@@ -502,7 +502,7 @@ public final class LivestockTask extends Task {
 				agent.log.log(blockagent.game.ActionLog.Source.ai, "livestock_hold", v.reason());
 				return skip("blocked");
 			}
-			Moves.attack(mc, a);
+			agent.attack.strike(mc, a, blockagent.game.ActionLog.Source.ai);
 			struck = a;
 			dropsExpected = true;
 			markProgress();
