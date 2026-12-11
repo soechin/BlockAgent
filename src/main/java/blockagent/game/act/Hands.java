@@ -111,6 +111,11 @@ public final class Hands {
 		}
 	}
 
+	/** 按一下使用(丟出投擲物、射出上好弦的弩)，不按住使用鍵；回傳這一下有沒有被接受。 */
+	public boolean useOnce(Minecraft mc, InteractionHand hand) {
+		return mc.gameMode.useItem(mc.player, hand).consumesAction();
+	}
+
 	/** 這一 tick 繼續用著；使用鍵不是這裡按下的就不管。 */
 	public void keepUsing(Minecraft mc) {
 		if (!usePressed) return;

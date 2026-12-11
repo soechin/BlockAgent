@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.ActionLog;
 import blockagent.game.act.Hands;
 import blockagent.core.combat.Ballistics;
 import blockagent.game.Agent;
@@ -8,11 +9,8 @@ import blockagent.game.act.Moves;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
@@ -52,11 +50,10 @@ public final class Deflect {
 	}
 
 	/** 攻擊距離內有飛向自己的可打投射物就打它，回傳它的名字(給戰術紀錄)；沒有回傳 null。 */
-	public static String tryHit(Hands hands, Minecraft mc) {
+	public static String tryHit(Agent agent, Minecraft mc, ActionLog.Source source) {
 		LocalPlayer p = mc.player;
 		if (p == null || mc.level == null || mc.gameMode == null || mc.getConnection() == null) return null;
-		Agent agent = Agent.get();
-		if (agent == null) return null;
+		Hands hands = agent.hands;
 		RuleGuard guard = agent.guard;
 		Entity best = null;
 		double bestD = Double.MAX_VALUE;
@@ -84,9 +81,7 @@ public final class Deflect {
 		// 打回去的方向是伺服器收到攻擊時玩家的視角：朝向丟的人，並先把視角送給伺服器
 		Moves.lookAt(p, redirect && owner != null && owner.isAlive() ? returnAim(p, best, owner) : best.getBoundingBox().getCenter());
 		if (p.isUsingItem()) ShieldGuard.lower(hands, mc);
-		mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
-		mc.gameMode.attack(p, best);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		agent.attack.strikeFacing(mc, best, source);
 		return Combat.id(best);
 	}
 }

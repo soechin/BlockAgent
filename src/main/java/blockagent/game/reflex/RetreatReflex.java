@@ -300,7 +300,7 @@ final class RetreatReflex implements Reflex {
 			switch (move) {
 				case AVOID_BLAST -> avoidBlast();
 				case DEFLECT -> {
-					String deflected = Deflect.tryHit(agent.hands, mc);
+					String deflected = Deflect.tryHit(agent, mc, ActionLog.Source.reflex);
 					if (deflected == null) return false;
 					agent.nav.stop();
 					agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);

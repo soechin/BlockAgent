@@ -10,7 +10,6 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
-import net.minecraft.world.item.component.SwingAnimation;
 import blockagent.core.combat.Tactics;
 import blockagent.game.act.Bite;
 import blockagent.core.nav.Goal;
@@ -437,9 +436,7 @@ public final class DragonFight {
 		}
 		agent.log.log(ActionLog.Source.ai, "hunt_attack", "ender_dragon " + ((EnderDragonPart) target).name + " 距離 "
 			+ Combat.fmt(target.distanceTo(p)));
-		agent.attackConfirm.recordAttack(dragon.getId(), agent.tick(), ActionLog.Source.ai, agent.log);
-		mc.gameMode.attack(p, target);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		agent.attack.strike(mc, target, dragon, ActionLog.Source.ai);
 		hits++;
 	}
 

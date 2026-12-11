@@ -1,6 +1,8 @@
 package blockagent.game;
 
 
+import blockagent.game.act.AttackConfirm;
+import blockagent.game.act.Attack;
 import blockagent.game.act.Occupancy;
 import blockagent.core.reflex.DrowningPolicy;
 import blockagent.game.world.TaskPolicy;
@@ -116,7 +118,8 @@ public final class Agent {
 	public final BurnEdges burnEdges = new BurnEdges();
 	public final blockagent.game.scan.BlazeWatch blazeWatch = new blockagent.game.scan.BlazeWatch();
 	public final blockagent.game.scan.SwingWatch swingWatch = new blockagent.game.scan.SwingWatch();
-	public final blockagent.game.combat.AttackConfirm attackConfirm = new blockagent.game.combat.AttackConfirm();
+	public final AttackConfirm attackConfirm = new AttackConfirm();
+	public final Attack attack;
 	public final Respawn respawn;
 	public final Hud hud;
 	public final Recipes recipes;
@@ -173,6 +176,7 @@ public final class Agent {
 		}
 		this.classifier = BlockClassifier.fromJson(Agent.class.getResourceAsStream("/blockagent/natural_blocks.json"));
 		this.guard = new RuleGuard(this);
+		this.attack = new Attack(attackConfirm, log, this::tick);
 		this.tracker = new OwnershipTracker(this);
 		this.chat = new ChatGateway(this);
 		this.control = new Control(this);

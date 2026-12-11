@@ -225,7 +225,7 @@ final class CombatArchery {
 				owner.tactic("hold_fire_protected_in_line");
 				return false;
 			}
-			if (!mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction()) return false;
+			if (!agent.hands.useOnce(mc, InteractionHand.MAIN_HAND)) return false;
 			firedCrossbowSlot = p.getInventory().getSelectedSlot();
 			crossbowFiredAt = agent.tick();
 			recordShot(p, target, "crossbow", 0);

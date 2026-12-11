@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.ActionLog;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
@@ -43,7 +44,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -54,7 +54,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.Consumable;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ComposterBlock;
@@ -747,8 +746,7 @@ final class ActionTools {
 		ToolResult busy = a.tasks.claim("attack", replace);
 		if (busy != null) return busy;
 		Moves.lookAt(p, e.getBoundingBox().getCenter());
-		mc.gameMode.attack(p, e);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		a.attack.strike(mc, e, ActionLog.Source.ai);
 		return ToolResult.ok(Kv.of("OK hit").add(who).put("hp_left", e instanceof LivingEntity le ? Math.round(le.getHealth()) : null));
 	}
 

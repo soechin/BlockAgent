@@ -47,7 +47,6 @@ import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.illager.Evoker;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -1075,7 +1074,7 @@ public final class Combat {
 				case HANDLE_HAZARD -> evasion.handleCombatFire(mc, guardActive) ? Outcome.CONTINUE : null;
 				case EAT -> evasion.eatInGap(mc) ? Outcome.CONTINUE : null;
 				case DEFLECT -> {
-					String deflected = Deflect.tryHit(agent.hands, mc);
+					String deflected = Deflect.tryHit(agent, mc, source);
 					if (deflected == null) yield null;
 					archery.cancelDraw(mc, "deflect");
 					halt();
@@ -1738,9 +1737,7 @@ public final class Combat {
 		int swingNow = agent.swingWatch.readyIn(opponent, agent.tick());
 		agent.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
-		agent.attackConfirm.recordAttack(opponent.getId(), agent.tick(), source, agent.log);
-		mc.gameMode.attack(p, opponent);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		agent.attack.strike(mc, opponent, source);
 		hits++;
 		swings++;
 		if (crit) crits++;

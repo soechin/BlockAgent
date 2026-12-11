@@ -1,4 +1,4 @@
-package blockagent.game.combat;
+package blockagent.game.act;
 
 import blockagent.game.ActionLog;
 

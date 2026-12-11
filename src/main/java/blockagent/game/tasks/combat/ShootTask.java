@@ -499,10 +499,10 @@ public final class ShootTask extends Task {
 			Outcome refused = beforeFire(mc, p);
 			if (refused != null) return refused;
 			long mark = agent.guard.blockMark();
-			var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
+			boolean used = agent.hands.useOnce(mc, InteractionHand.MAIN_HAND);
 			Outcome stopped = blocked(mark);
 			if (stopped != null) return stopped;
-			if (!r.consumesAction()) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "the crossbow did not fire");
+			if (!used) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "the crossbow did not fire");
 			return fired(p);
 		}
 	}
@@ -516,10 +516,10 @@ public final class ShootTask extends Task {
 		if (refused != null) return refused;
 		if (RangedItems.teleports(item)) pearlFrom = p.position();
 		long mark = agent.guard.blockMark();
-		var r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
+		boolean used = agent.hands.useOnce(mc, InteractionHand.MAIN_HAND);
 		Outcome stopped = blocked(mark);
 		if (stopped != null) return stopped;
-		if (!r.consumesAction()) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "throwing the " + Inv.id(item) + " had no effect");
+		if (!used) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "throwing the " + Inv.id(item) + " had no effect");
 		p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
 		return fired(p);
 	}

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.ActionLog;
 import blockagent.game.step.Wait;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
@@ -29,12 +30,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.FallingBlock;
@@ -372,8 +371,7 @@ public final class CrystalTask extends Task {
 		hpBefore = SurvivalScan.hp(p);
 		swung = true;
 		Moves.lookAt(p, aim);
-		mc.gameMode.attack(p, crystal);
-		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+		agent.attack.strike(mc, crystal, ActionLog.Source.ai);
 		markProgress();
 		return Outcome.OK;
 	}
