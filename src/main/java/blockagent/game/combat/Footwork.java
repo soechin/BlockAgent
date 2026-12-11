@@ -107,14 +107,13 @@ final class Footwork {
 	/**
 	 * @param step     往哪個方向走一步(水平單位向量)；null 是原地不動
 	 * @param front    最快能打到自己的近戰怪；沒有是 null
-	 * @param safeNow  站在原地，最快幾 tick 會被近戰怪打到(沒有近戰怪是 Integer.MAX_VALUE)
 	 * @param safeNext 走這一步之後最快幾 tick 會被打到
 	 * @param cornered 不管往哪走，{@link #MARGIN} tick 內都會被近戰怪打到(被逼到牆角、或怪比自己快)
 	 * @param shotClear 有箭會飛過來，而且這一步(或原地)閃得開全部
 	 * @param why      這一步主要是為了什麼(給戰術紀錄)
 	 */
-	record Plan(Vec3 step, LivingEntity front, int safeNow, int safeNext, boolean cornered, boolean shotClear, String why) {
-		static final Plan NONE = new Plan(null, null, Integer.MAX_VALUE, Integer.MAX_VALUE, false, false, "hold_ground");
+	record Plan(Vec3 step, LivingEntity front, int safeNext, boolean cornered, boolean shotClear, String why) {
+		static final Plan NONE = new Plan(null, null, Integer.MAX_VALUE, false, false, "hold_ground");
 	}
 
 	/**
@@ -224,7 +223,7 @@ final class Footwork {
 		}
 		lastDir = best.dir;
 		String why = best.dir == null ? "hold_ground" : reason(stay, best);
-		return new Plan(best.dir, stay.front, stay.arrive, best.arrive, best.arrive < MARGIN, !shots.isEmpty() && best.shot == 0, why);
+		return new Plan(best.dir, stay.front, best.arrive, best.arrive < MARGIN, !shots.isEmpty() && best.shot == 0, why);
 	}
 
 	private static Vec3[] worldDirections() {

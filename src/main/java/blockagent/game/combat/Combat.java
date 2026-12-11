@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Incoming;
+import blockagent.core.combat.Busy;
 import blockagent.game.act.Occupancy;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
@@ -109,6 +111,8 @@ public final class Combat {
 	private LivingEntity pursuer;
 	private long pressureSince;
 	private int pursuerReachIn = Integer.MAX_VALUE;
+	/** 這 tick 的來襲時間表：「還有多久會挨打」都問它。 */
+	private Incoming incoming = Incoming.NONE;
 	private String tactic;
 	private final Set<String> used = new LinkedHashSet<>();
 	private int backoff;
@@ -225,7 +229,7 @@ public final class Combat {
 		LocalPlayer p = Minecraft.getInstance().player;
 		Footwork.Plan plan = evasion.plan();
 		return p != null && plan.front() != null && plan.front() == target
-			&& plan.safeNow() < CombatSensing.cooldownTicks(p) + 2 * Footwork.MARGIN;
+			&& incoming.nextMelee() < CombatSensing.cooldownTicks(p) + 2 * Footwork.MARGIN;
 	}
 
 	/** 換目標(或第一次指定)。 */
@@ -379,6 +383,7 @@ public final class Combat {
 		}
 		boolean panic = k == ThreatKind.AVOID || (evasion.outmatched() && CombatSensing.nearestMelee(mc, agent, target) <= 4);
 		guardActive = !panic && guard.update(mc, agent.tick());
+		incoming = CombatSensing.incoming(mc, agent, target, guard);
 		// 腳下或腳邊有火(R79)：非投射物迫近時直接打滅，迫近中若站火裡則持盾滑出火格
 		if (evasion.handleCombatFire(mc, guardActive)) return Outcome.CONTINUE;
 		// 血到停手線：跑得掉時撤退反射會接手，還在這裡就是跑不掉，原地邊打邊找空檔吃(ARCHITECTURE §2、§5.2，R45)
@@ -414,8 +419,8 @@ public final class Combat {
 		if (evasion.outmatched() && CombatSensing.nearestMelee(mc, agent, target) <= 4) guardActive = false;
 		boolean shielding = holdingShield(p);
 		if (shouldDodgeInsteadOfShield(guardActive, guard.dodgeable(), evasion.outmatched(), plan.shotClear(), plan.step() != null,
-			guard.threatNow(), plan.cornered(), shielding, guard.arrowImminent(), agent.tick() - shieldRaisedAt, SHIELD_MIN_HOLD)
-			&& !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
+			guard.threatNow(), plan.cornered(), shielding, !strikeGap(), agent.tick() - shieldRaisedAt, SHIELD_MIN_HOLD)
+			&& !(canStrikeNow(mc, los) && strikeGap())) {
 			if (CombatArchery.drawingBow(p) && p.getTicksUsingItem() >= 15 && los && d > 3.5 && worthShooting(mc)) {
 				archery.releaseArrow(mc, "bow_before_dodge");
 			} else if (archery.hasBowDraw(p)) {
@@ -428,18 +433,21 @@ public final class Combat {
 			guardActive = ShieldGuard.canSafelyStop(mc, guard.faceAt());
 		}
 		LivingEntity front = plan.front();
-		if (guardActive && front != null && plan.safeNow() <= guard.impactIn() + Footwork.MARGIN) {
+		int meleeIn = incoming.nextMelee();
+		int rangedIn = incoming.nextRanged();
+		// 有算得出時間的遠程攻擊，而且最先到的近戰怪會在它之前或前後到：兩邊一起算朝向
+		if (guardActive && front != null && rangedIn != Incoming.NEVER && meleeIn <= rangedIn + Footwork.MARGIN) {
 			List<ShieldGuard.GuardThreat> combined = new ArrayList<>(guard.threats());
 			Vec3 toFront = front.position().subtract(p.position()).multiply(1, 0, 1);
 			if (toFront.lengthSqr() > 1e-4) {
-				int frontSeverity = front.isOnFire() && plan.safeNow() <= SWING_SAFE
+				int frontSeverity = front.isOnFire() && meleeIn <= SWING_SAFE
 					? ShieldGuard.SEVERITY_HAZARD_PROJECTILE : ShieldGuard.SEVERITY_MELEE;
-				combined.add(ShieldGuard.GuardThreat.of(toFront.normalize(), plan.safeNow(), frontSeverity));
+				combined.add(ShieldGuard.GuardThreat.of(toFront.normalize(), meleeIn, frontSeverity));
 			}
 			ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(combined);
-			boolean strikeGap = canStrikeNow(mc, los) && !guard.arrowImminent();
-			if (choice != null && !strikeGap) {
-				boolean urgent = guard.arrowImminent() || plan.safeNow() <= Footwork.MARGIN;
+			boolean strikeNow = canStrikeNow(mc, los) && strikeGap();
+			if (choice != null && !strikeNow) {
+				boolean urgent = !strikeGap() || meleeIn <= Footwork.MARGIN;
 				if (choice.coversAll() || urgent) {
 					halt();
 					evasion.releaseMoveKeys();
@@ -452,14 +460,14 @@ public final class Combat {
 				}
 			}
 			// 尚不迫近且擋不住全部：交給下方掩體或站位走位把怪收進前方安全角
-			if (!guard.arrowImminent()) guardActive = false;
+			if (strikeGap()) guardActive = false;
 		}
 		boolean rangedPursuit = rangedObjective != null || k == ThreatKind.RANGED;
 		// 近戰交手優先集火收頭，僅在原目標已拉遠或新貼近怪明顯更容易擊殺時轉火(避免輪流揮劍 0 擊殺)。
 		if (!hunting && !evasion.outmatched() && !rangedPursuit && front != null && front != target
 			&& agent.tick() - lastFrontTick >= FRONT_COOLDOWN
 			&& CombatPolicy.shouldSwitchMeleeFront(d, los, target.getHealth(), front.getHealth(), Inv.bestWeapon(p, s -> true).damage(),
-				plan.safeNow(), CombatSensing.cooldownTicks(p) + Footwork.MARGIN)) {
+				meleeIn, CombatSensing.cooldownTicks(p) + Footwork.MARGIN)) {
 			retargetFront(front);
 			return Outcome.CONTINUE;
 		}
@@ -470,7 +478,7 @@ public final class Combat {
 		}
 		// 要擋的攻擊從相差太大的方向同時來，盾只擋得住一邊：來得及就躲到能擋住牠們的位置，來不及就照常舉盾
 		if (guardActive && !evasion.outmatched() && guard.spread()) {
-			BlockPos spot = evasion.coverInTime(mc, guard.sources(), guard.impactIn());
+			BlockPos spot = evasion.coverInTime(mc, guard.sources(), rangedIn);
 			if (spot != null) {
 				lowerShield(mc);
 				archery.cancelDraw(mc, "crossfire");
@@ -479,9 +487,9 @@ public final class Combat {
 				return Outcome.CONTINUE;
 			}
 		}
-		if (guardActive && !(canStrikeNow(mc, los) && !guard.arrowImminent())) {
+		if (guardActive && !(canStrikeNow(mc, los) && strikeGap())) {
 			if (!evasion.outmatched() && CombatArchery.drawingBow(p) && p.getTicksUsingItem() >= 15 && d > 3.5 && los
-				&& guard.canFireBeforeBlocking() && worthShooting(mc)) {
+				&& incoming.rangedClearFor(Busy.SHOT_THEN_GUARD) && worthShooting(mc)) {
 				archery.releaseArrow(mc, "bow_before_guard");
 			}
 			holdGuard(mc);
@@ -780,11 +788,18 @@ public final class Combat {
 		return ++swingWaitTicks > SWING_GIVE_UP ? -1 : 0;
 	}
 
+	/** 目標最快幾 tick 打得到自己；牠不是盾擋得住的近戰怪是 -1。 */
 	private int targetArriveTicks(Minecraft mc) {
-		if (!shieldBlockableMeleeTarget(mc)) return -1;
-		int ready = agent.swingWatch.readyIn(target, agent.tick());
-		var foe = new Footwork.Foe(target, true, Footwork.speedOf(target), ready);
-		return Footwork.arriveTicks(foe, mc.player.position(), mc.player);
+		return shieldBlockableMeleeTarget(mc) ? incoming.from(target.getId()) : -1;
+	}
+
+	/** 放下盾砍一下(或吃一口、滅個火)再舉回來的這段時間內，沒有遠程攻擊會到。 */
+	boolean strikeGap() {
+		return incoming.rangedClearFor(Busy.STRIKE_THEN_GUARD);
+	}
+
+	Incoming incoming() {
+		return incoming;
 	}
 
 	private boolean handlePursuitPressure(Minecraft mc, boolean bow, boolean los) {
@@ -801,9 +816,10 @@ public final class Combat {
 				|| !p.hasLineOfSight(e) || Math.abs(e.getY() - p.getY()) > 3) continue;
 			boolean flying = Threats.flying(e);
 			if (!CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex vex && vex.isCharging(), inMobReach(e, p, 0.5))) continue;
+			int arrival = incoming.from(mob.getId());
+			if (arrival == Incoming.NEVER) continue;
 			double speed = flying ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
 			var foe = new Footwork.Foe(mob, true, speed, agent.swingWatch.readyIn(mob, agent.tick()));
-			int arrival = Footwork.arriveTicks(foe, p.position(), p);
 			if (arrival < reachIn || (arrival == reachIn && nearest != null && speed > nearest.speed())) {
 				nearest = foe;
 				reachIn = arrival;
@@ -1090,7 +1106,7 @@ public final class Combat {
 			crit = true;
 		} else {
 			jumpedForCrit = false;
-			int jumpSafeNow = evasion.plan().safeNow();
+			int jumpSafeNow = incoming.nextMelee();
 			int otherMeleeIn = pursuerReachIn;
 			LivingEntity frontMob = evasion.plan().front();
 			if (frontMob != null) {

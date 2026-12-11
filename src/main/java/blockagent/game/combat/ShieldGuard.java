@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Incoming;
+import blockagent.core.combat.Busy;
 import blockagent.game.act.Hands;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.Sighting;
@@ -48,8 +50,8 @@ public final class ShieldGuard {
 	private static final int PREDICT_TICKS = 14;
 	/** 預測火球命中的最大 tick：涵蓋 12–16 格外高處烈焰使者剛射出且仍在加速的小火球。 */
 	private static final int FIREBALL_PREDICT_TICKS = 20;
-	/** 原版盾牌預熱時間(BlocksAttacks.blockDelaySeconds = 0.25s = 5 tick)再留 1 tick 同步緩衝。 */
-	static final int IMMINENT_TICKS = 6;
+	/** 這麼快就到的攻擊排最優先：盾的預熱再留 1 tick 同步緩衝。 */
+	private static final int IMMINENT_TICKS = Busy.SHIELD_WARMUP + 1;
 	/** 一般多方向格擋的安全總夾角(度)：左右各 60 度，保留 30 度餘裕給碰撞箱偏角。 */
 	static final double SAFE_ARC_DEGREES = 120;
 	static final double DEFAULT_BLOCK_COS = Math.cos(Math.toRadians(SAFE_ARC_DEGREES / 2));
@@ -80,11 +82,9 @@ public final class ShieldGuard {
 
 	private long holdUntil = Long.MIN_VALUE;
 	private Vec3 faceAt;
-	/** 最快會到的那支箭還要幾 tick；沒有來箭是 Integer.MAX_VALUE。 */
+	/** 最快會到的那支箭還要幾 tick(挑要面向誰用)；沒有來箭是 Integer.MAX_VALUE。 */
 	private int arrowEta = Integer.MAX_VALUE;
 	private String source = "";
-	/** 有烈焰使者正在連射或快射了：這段時間不能放盾去砍。 */
-	private boolean burst;
 	/** 有高處烈焰使者或其火球正處於頭頂陡峭錐內(原版水平夾角判盾不可靠，須先找掩體或水平拉開)。 */
 	private boolean steepOverhead;
 	/**
@@ -96,17 +96,19 @@ public final class ShieldGuard {
 	/** 這 tick 要擋的攻擊來自哪些生物與對應方向威脅(給掩體、夾擊與優先朝向判斷)。 */
 	private final List<Entity> sources = new ArrayList<>();
 	private final List<GuardThreat> threats = new ArrayList<>();
+	/** 這 tick 要擋的攻擊各自何時到(給來襲時間表)。 */
+	private final List<Incoming.Hit> hits = new ArrayList<>();
 	private Vec3 lastEye;
 
 	/** 這 tick 要不要擋。沒有盾牌時一律 false。 */
 	public boolean update(Minecraft mc, long now) {
 		LocalPlayer p = mc.player;
 		arrowEta = Integer.MAX_VALUE;
-		burst = false;
 		steepOverhead = false;
 		onlyArrows = true;
 		sources.clear();
 		threats.clear();
+		hits.clear();
 		lastEye = p.getEyePosition();
 		if (!hasShield(p)) {
 			holdUntil = Long.MIN_VALUE;
@@ -123,6 +125,7 @@ public final class ShieldGuard {
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
 			int drawEta = Math.max(0, 20 - le.getTicksUsingItem());
 			note(e, e.position().subtract(p.position()), drawEta, bow ? SEVERITY_ARROW : SEVERITY_HAZARD_PROJECTILE);
+			hits.add(new Incoming.Hit(e.getId(), bow ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, drawEta, false));
 			arrowEta = Math.min(arrowEta, drawEta);
 			if (d < bestDraw) {
 				bestDraw = d;
@@ -149,6 +152,8 @@ public final class ShieldGuard {
 				steepOverhead = true;
 			}
 			note(owner instanceof LivingEntity ? owner : null, dir, eta, sev);
+			hits.add(new Incoming.Hit(owner == null ? -1 : owner.getId(), sev == SEVERITY_FIREBALL ? Incoming.Kind.FIREBALL
+				: sev == SEVERITY_ARROW ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, eta, false));
 			if (eta < arrowEta) {
 				arrowEta = eta;
 				Vec3 flatDir = new Vec3(dir.x, 0, dir.z);
@@ -165,7 +170,6 @@ public final class ShieldGuard {
 				if (b.distanceToSqr(p) < BLAZE_FIREBALL_MIN_DIST_SQR || !agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
 				// 熄火瞬間最後一發小火球可能仍在空中或同步延遲，多留 4 tick 緩衝
 				holdUntil = Math.max(holdUntil, now + 4);
-				burst = true;
 				onlyArrows = false;
 				int next = agent.blazeWatch.nextShotIn(b, now);
 				int blazeEta = next >= 0 ? next : 0;
@@ -174,6 +178,7 @@ public final class ShieldGuard {
 					steepOverhead = true;
 				}
 				note(b, toBlaze, blazeEta, SEVERITY_FIREBALL);
+				hits.add(new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true));
 				if (next >= 0) arrowEta = Math.min(arrowEta, next);
 				if (next >= 0 && next < soonest) {
 					soonest = next;
@@ -314,22 +319,9 @@ public final class ShieldGuard {
 		return faceAt;
 	}
 
-	/** 要擋的攻擊最快還要幾 tick 打到(箭、火球、拉弓推算、烈焰使者下一發)；沒有回傳 Integer.MAX_VALUE。 */
-	public int impactIn() {
-		return arrowEta;
-	}
-
-	/**
-	 * 最快的那一下 6 tick 內就到(箭、拉弓推算、火球)，或烈焰使者正在連射：不能放盾去砍。
-	 * 砍完再舉盾要 5 tick 才生效，再留 1 tick 同步緩衝。
-	 */
-	public boolean arrowImminent() {
-		return arrowEta <= IMMINENT_TICKS || burst;
-	}
-
-	/** 若要先放箭，至少保留盾牌的 5 tick 預熱時間。 */
-	public boolean canFireBeforeBlocking() {
-		return arrowEta > 5 && !burst;
+	/** 這 tick 要擋的攻擊各自何時到：箭、火球、拉弓推算、烈焰使者的連射。 */
+	public List<Incoming.Hit> hits() {
+		return hits;
 	}
 
 	/** 給紀錄看的原因，例如 {@code skeleton_drawing}、{@code arrow_incoming}。 */
@@ -343,6 +335,7 @@ public final class ShieldGuard {
 		arrowEta = Integer.MAX_VALUE;
 		steepOverhead = false;
 		threats.clear();
+		hits.clear();
 		sources.clear();
 	}
 

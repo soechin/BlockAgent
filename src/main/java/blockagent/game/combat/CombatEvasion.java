@@ -229,8 +229,9 @@ final class CombatEvasion {
 		}
 		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線，S9.1b)
 		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, target);
-		if (!seeing.isEmpty() && plan.safeNow() > 2 * Footwork.MARGIN) {
-			BlockPos spot = coverInTime(mc, seeing, plan.safeNow() - Footwork.MARGIN);
+		int meleeIn = owner.incoming().nextMelee();
+		if (!seeing.isEmpty() && meleeIn > 2 * Footwork.MARGIN) {
+			BlockPos spot = coverInTime(mc, seeing, meleeIn - Footwork.MARGIN);
 			if (spot != null) {
 				owner.relaxShield(mc);
 				owner.tactic("fight_from_cover");
@@ -241,9 +242,9 @@ final class CombatEvasion {
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
 		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷(R85)
 		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), agent.nav.busy(), owner.inReach(mc),
-			plan.safeNow(), 2 * Footwork.MARGIN, plan.step() != null, plan.why());
+			meleeIn, 2 * Footwork.MARGIN, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
-			&& plan.safeNow() >= 2 * Footwork.MARGIN)) {
+			&& meleeIn >= 2 * Footwork.MARGIN)) {
 			owner.relaxShield(mc);
 			owner.tactic("melee");
 			if (!keepApproach) owner.approach(mc);
@@ -261,7 +262,7 @@ final class CombatEvasion {
 		List<ShieldGuard.GuardThreat> close = new ArrayList<>();
 		for (Footwork.Foe f : owner.foes(mc)) {
 			if (!f.melee() || Threats.bodySlams(f.e())) continue;
-			int eta = Footwork.arriveTicks(f, p.position(), p);
+			int eta = owner.incoming().from(f.e().getId());
 			if (eta > Combat.SWING_SAFE) continue;
 			Vec3 flat = f.e().position().subtract(p.position()).multiply(1, 0, 1);
 			if (flat.lengthSqr() > 1e-4) {
@@ -327,7 +328,7 @@ final class CombatEvasion {
 		if (food == null) return false;
 		boolean waited = agent.tick() - eatWaitFrom >= EAT_WAIT_TICKS;
 		boolean gap = (agent.tick() - owner.lastHitTick() <= 3
-			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > 3.5) && !owner.guard().arrowImminent();
+			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > 3.5) && owner.strikeGap();
 		if (!gap && !waited) return false;
 		owner.archery().cancelDraw(mc, "eat");
 		owner.lowerShield(mc);
@@ -356,7 +357,7 @@ final class CombatEvasion {
 		Level level = mc.level;
 		BlockPos feet = p.blockPosition();
 		boolean inFire = CombatSensing.touchingFireBlock(level, p.getBoundingBox()) || HazardScan.isFire(level, feet.below());
-		boolean imminent = guardActive && owner.guard().arrowImminent();
+		boolean imminent = guardActive && !owner.strikeGap();
 		if (inFire) {
 			if (!imminent) {
 				if (HazardScan.allTouchingFiresExtinguishable(mc, agent.guard::canSnuff)) {
@@ -428,7 +429,7 @@ final class CombatEvasion {
 	boolean positionForHighBlaze(Minecraft mc, List<Blaze> overhead, boolean guardActive) {
 		if (overhead.isEmpty()) return false;
 		LocalPlayer p = mc.player;
-		boolean imminent = guardActive && owner.guard().arrowImminent();
+		boolean imminent = guardActive && !owner.strikeGap();
 		double maxSafeDist = 0;
 		boolean steep = false;
 		double cx = 0, cz = 0;
@@ -445,7 +446,7 @@ final class CombatEvasion {
 
 		if (!imminent) {
 			BlockPos cover = guardActive
-				? coverInTime(mc, overhead, owner.guard().impactIn())
+				? coverInTime(mc, overhead, owner.incoming().nextRanged())
 				: coverRoute.choose(mc, overhead, agent.tick());
 			if (cover != null && !p.blockPosition().equals(cover)) {
 				owner.lowerShield(mc);

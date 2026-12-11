@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Incoming;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
@@ -139,19 +140,47 @@ final class CombatSensing {
 		return (int) Math.ceil((0.9f - s) * p.getCurrentItemAttackStrengthDelay());
 	}
 
+	/** 目標會不會還手：怪物、剛打過自己的、已經被激怒的才算；主動去打的溫馴動物不必防。 */
+	private static boolean fightsBack(Entity e, Entity attacker) {
+		return e instanceof Enemy || e == attacker || Threats.angry(e);
+	}
+
 	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
 	static List<Footwork.Foe> foes(Minecraft mc, Agent agent, LivingEntity target) {
 		WorldSnapshot snapshot = Sense.now(mc);
 		Entity attacker = snapshot.attacker();
 		List<Footwork.Foe> out = new ArrayList<>();
 		for (Entity e : threats(mc, target, Combat.TRIGGER_RANGE)) {
-			if (!(e instanceof LivingEntity le) || e == target && !(e instanceof Enemy || e == attacker || Threats.angry(e))) continue;
+			if (!(e instanceof LivingEntity le) || e == target && !fightsBack(e, attacker)) continue;
 			ThreatKind k = snapshot.sighting(e).kind();
 			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
 			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
 			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.swingWatch.readyIn(le, agent.tick()) : -1));
 		}
 		return out;
+	}
+
+	/**
+	 * 這 tick 的來襲時間表：{@code guard} 看到的遠程攻擊，加上 16 格內每隻會打過來的怪最快幾 tick 打得到站在原地的自己。
+	 * 走過來的怪高低差超過 3 格就走不到，不上表；會飛的另算一種({@link Incoming.Kind#DIVE})。
+	 */
+	static Incoming incoming(Minecraft mc, Agent agent, LivingEntity target, ShieldGuard guard) {
+		LocalPlayer p = mc.player;
+		WorldSnapshot snapshot = Sense.now(mc);
+		Entity attacker = snapshot.attacker();
+		List<Incoming.Hit> hits = new ArrayList<>(guard.hits());
+		for (Entity e : threats(mc, target, Combat.TRIGGER_RANGE)) {
+			if (!(e instanceof LivingEntity le) || e == target && !fightsBack(e, attacker)) continue;
+			ThreatKind k = snapshot.sighting(e).kind();
+			if (k == ThreatKind.RANGED || k == ThreatKind.AVOID) continue;
+			boolean flying = Threats.flying(e);
+			if (!flying && Math.abs(e.getY() - p.getY()) > 3) continue;
+			Footwork.Foe foe = new Footwork.Foe(le, true, flying ? Footwork.flyingPursuitSpeed(le) : Footwork.speedOf(le),
+				agent.swingWatch.readyIn(le, agent.tick()));
+			Incoming.Kind kind = k == ThreatKind.EXPLODER ? Incoming.Kind.BLAST : flying ? Incoming.Kind.DIVE : Incoming.Kind.MELEE;
+			hits.add(new Incoming.Hit(e.getId(), kind, Footwork.arriveTicks(foe, p.position(), p), false));
+		}
+		return Incoming.of(hits);
 	}
 
 	/** 6 格內、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
