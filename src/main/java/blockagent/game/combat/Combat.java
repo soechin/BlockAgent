@@ -408,6 +408,14 @@ public final class Combat {
 	 */
 	private static final int BACK_OFF_TICKS = 12;
 
+	/** 近戰打現在這個目標的勝算：要算進來的近戰怪、露給射手多少、值不值得打。 */
+	private record MeleeOdds(List<Odds.MeleeThreat> melee, double exposed, boolean worth) {
+	}
+
+	/** 對遠程怪的打法與算它用的幾個判斷：射不射得到、走不走得近、露給射手多少、弓要不要拉完、牠是不是在召喚。 */
+	private record RangedCall(boolean canShoot, boolean stalled, double exposed, boolean finishShot, boolean summoning, RangedStance plain) {
+	}
+
 	/**
 	 * 這個 tick 的局面：{@link #can} 回答每個動作現在可不可以，{@link #perform} 去做。
 	 * 看得到的事實(距離、視線、自己的戰力、附近的射手與近戰怪、目標的護甲)在建立時整理一次，之後不變。
@@ -441,16 +449,12 @@ public final class Combat {
 		private int rangedIn = Incoming.NEVER;
 		private ShieldFacing.Choice facing;
 		private boolean facingKnown;
-		/** 近戰打法算勝算用的：{@link #meleeNear} 加上會還手的目標。 */
-		private List<Odds.MeleeThreat> meleeAll;
-		private double exposed;
-		private boolean canShoot;
-		private boolean stalled;
-		private boolean summoning;
+		/** 近戰的勝算；問到才算，算一次。 */
+		private MeleeOdds meleeOdds;
+		/** 對遠程怪的打法是怎麼算出來的；問到才算。彈道被擋、射不出去({@link #shotFailed})之後當成沒有弓重算。 */
+		private RangedCall ranged;
 		private boolean shotFailed;
-		private boolean finishShot;
-		/** 還沒看「躲不躲得了」的打法；{@link #stance} 是看過之後的。 */
-		private RangedStance plainStance;
+		/** 看過「躲不躲得了」之後的打法；{@link RangedCall#plain} 是還沒看的。 */
 		private RangedStance stance;
 		private List<Rival> rivals;
 		private Targeting.Pick pick;
@@ -830,9 +834,7 @@ public final class Combat {
 
 		@Override
 		public boolean wantsCover() {
-			if (style() != Tactics.Style.RANGED) return false;
-			plainStance();
-			return plainStance == RangedStance.COVER;
+			return style() == Tactics.Style.RANGED && ranged().plain() == RangedStance.COVER;
 		}
 
 		@Override
@@ -924,32 +926,34 @@ public final class Combat {
 		@Override
 		public RangedStance stance() {
 			if (stance == null) {
-				plainStance();
+				RangedCall call = ranged();
 				// 該找掩體卻被跑不掉的怪追著：看得到牠就回頭打牠(FACE_CHASER)，找不到牠就躲不了，只好推進
-				boolean cornered = plainStance == RangedStance.COVER && !terms.keepsTarget() && Combat.this.cannotOutrun(mc)
+				boolean cornered = call.plain() == RangedStance.COVER && !terms.keepsTarget() && Combat.this.cannotOutrun(mc)
 					&& switchReason() != Targeting.Why.CHASER;
-				stance = cornered ? settled(false, true) : plainStance;
+				stance = cornered ? settled(call.canShoot(), call.stalled(), call.exposed(), call.finishShot(), false, true) : call.plain();
 			}
 			return stance;
 		}
 
-		/** 對遠程怪的打法，還沒看「躲不躲得了」。彈道被擋、射不出去({@link #shotFailed})之後當成沒有弓重算。 */
-		private void plainStance() {
-			if (plainStance != null) return;
-			canShoot = !shotFailed && me.bow() && los && archery.clearShot(p);
-			stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
-			exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeNear.isEmpty());
-			finishShot = canShoot && (overheadBlaze || CombatArchery.keepDrawing(p, d, EARLY_RELEASE_VS_SHOOTER))
+		/** 對遠程怪的打法，還沒看「躲不躲得了」。 */
+		private RangedCall ranged() {
+			if (ranged != null) return ranged;
+			boolean canShoot = !shotFailed && me.bow() && los && archery.clearShot(p);
+			boolean stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
+			double exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeNear.isEmpty());
+			boolean finishShot = canShoot && (overheadBlaze || CombatArchery.keepDrawing(p, d, EARLY_RELEASE_VS_SHOOTER))
 				&& Odds.worthShooting(me, target.getHealth(), meleeNear, shooters, targetArmor, targetToughness);
 			boolean spell = target instanceof Evoker evoker && los && me.hp() >= Survival.recoverHp(me.stopHp())
 				&& CombatSensing.evokerSpell(evoker) == SUMMON_VEX;
-			RangedStance plain = settled(false, false);
-			summoning = spell && plain != RangedStance.SHOOT && plain != RangedStance.COVER;
-			plainStance = summoning ? settled(true, false) : plain;
+			RangedStance plain = settled(canShoot, stalled, exposed, finishShot, false, false);
+			boolean summoning = spell && plain != RangedStance.SHOOT && plain != RangedStance.COVER;
+			ranged = new RangedCall(canShoot, stalled, exposed, finishShot, summoning,
+				summoning ? settled(canShoot, stalled, exposed, finishShot, true, false) : plain);
+			return ranged;
 		}
 
 		/** 照勝算算出基本打法，再照處境修正({@link Tactics#settle})。 */
-		private RangedStance settled(boolean spell, boolean cornered) {
+		private RangedStance settled(boolean canShoot, boolean stalled, double exposed, boolean finishShot, boolean spell, boolean cornered) {
 			RangedStance base = RangedStance.of(me, d, canShoot, stalled, target.getHealth(),
 				meleeNear, exposed, shooters, targetArmor, targetToughness);
 			return Tactics.settle(base, finishShot, terms, me.hard(), me.shield(), spell, cornered);
@@ -967,14 +971,21 @@ public final class Combat {
 
 		@Override
 		public boolean worthFighting() {
-			meleeAll = meleeNear;
+			return meleeOdds().worth();
+		}
+
+		/** 近戰打這個目標的勝算：附近的近戰怪加上會還手的目標。 */
+		private MeleeOdds meleeOdds() {
+			if (meleeOdds != null) return meleeOdds;
+			List<Odds.MeleeThreat> all = meleeNear;
 			// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
 			if (hostile || !hunting() || Threats.angry(target)) {
-				meleeAll = new ArrayList<>(meleeNear);
-				meleeAll.add(Odds.meleeThreatOf(id(target), SurvivalScan.meleeHit(target, id(target))));
+				all = new ArrayList<>(meleeNear);
+				all.add(Odds.meleeThreatOf(id(target), SurvivalScan.meleeHit(target, id(target))));
 			}
-			exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeAll.isEmpty());
-			return Odds.worthFighting(me, target.getHealth(), d, meleeAll, exposed, false, targetArmor, targetToughness);
+			double exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !all.isEmpty());
+			meleeOdds = new MeleeOdds(all, exposed, Odds.worthFighting(me, target.getHealth(), d, all, exposed, false, targetArmor, targetToughness));
+			return meleeOdds;
 		}
 
 		@Override
@@ -1168,7 +1179,8 @@ public final class Combat {
 				}
 				case GIVE_UP -> {
 					boolean vsRanged = style() == Tactics.Style.RANGED;
-					List<Odds.MeleeThreat> melee = vsRanged ? meleeNear : meleeAll;
+					List<Odds.MeleeThreat> melee = vsRanged ? meleeNear : meleeOdds().melee();
+					double exposed = vsRanged ? ranged().exposed() : meleeOdds().exposed();
 					logOdds(me, Odds.expectedLoss(me, target.getHealth(), d, melee, exposed, vsRanged, targetArmor, targetToughness),
 						melee.size(), exposed);
 					evasion.startEscape(vsRanged ? "back_off" : "disengage_outmatched");
@@ -1200,7 +1212,7 @@ public final class Combat {
 							backoff = BACK_OFF_TICKS;
 						}
 						case FLYER -> tactic("hit_when_close");
-						case RANGED -> tactic(summoning ? "press_during_summon" : "charge");
+						case RANGED -> tactic(ranged().summoning() ? "press_during_summon" : "charge");
 						default -> tactic("melee");
 					}
 					yield Outcome.CONTINUE;
@@ -1306,7 +1318,7 @@ public final class Combat {
 			if (!shot) {
 				if (style() == Tactics.Style.RANGED) {
 					shotFailed = true;
-					plainStance = null;
+					ranged = null;
 					stance = null;
 					rivals = null;
 					picked = false;
@@ -1351,7 +1363,7 @@ public final class Combat {
 						return;
 					}
 					lowerShield(mc);
-					tactic(summoning ? "press_during_summon" : stance == RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
+					tactic(ranged().summoning() ? "press_during_summon" : stance == RangedStance.GUARD_ADVANCE ? "shield_advance" : "charge");
 					if (Approach.shouldDirectSprintPursuit(target instanceof Evoker, los, p.isInWater(), p.isInLava(),
 						p.onGround(), target.getY() - p.getY(), d) && evasion.tryDirectSprintToward(mc, target)) {
 						return;
