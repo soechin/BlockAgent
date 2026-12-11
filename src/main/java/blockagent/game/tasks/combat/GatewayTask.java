@@ -192,7 +192,6 @@ public final class GatewayTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		haltWalk();
 		Level level = mc.level;
 		int[] lands = GatewayShot.exitPosition(gateway.getX(), gateway.getY(), gateway.getZ(), level.getMaxY(), level.getMinY(), column(level));
 		returnLands = lands[0] + "," + lands[1] + "," + lands[2];
@@ -249,7 +248,7 @@ public final class GatewayTask extends Task {
 			.failing(ErrorCode.INVALID_ARGUMENT, "the ender pearl left the hand", "throwing the ender pearl had no effect");
 		Step round = Steps.seq(
 			Steps.defer(() -> spot != null ? null : Steps.seq(label("picking_spot"), this::pick)),
-			walk, Steps.run(_ -> haltWalk()), label("aiming"), still, replan, hold, open,
+			walk, Steps.run(_ -> walk().halt()), label("aiming"), still, replan, hold, open,
 			Steps.run(m -> {
 				thrownFrom = m.player.blockPosition();
 				lastPos = m.player.position();

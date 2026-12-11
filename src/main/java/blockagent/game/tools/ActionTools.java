@@ -82,7 +82,7 @@ final class ActionTools {
 				var cur = a.tasks.current();
 				if (cur != null) ToolRegistry.setCurrentTaskId(cur.id());
 				a.tasks.cancel("stopped by AI");
-				a.nav.stop();
+				a.walks.release();
 				return ToolResult.ok(cur != null ? Kv.of("OK stopped").put("task", cur.name()).toString() : "OK no_task");
 			}));
 		t.register("set_status", "Set the one sentence the user sees on the HUD under the task line: what you are doing and why, "

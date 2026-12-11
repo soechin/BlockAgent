@@ -4,7 +4,7 @@ package blockagent.game.tasks;
 import java.util.function.Supplier;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
-import blockagent.core.nav.Goal;
+import blockagent.game.nav.Walk;
 import blockagent.game.Agent;
 import blockagent.game.act.MenuOps;
 import blockagent.core.result.ErrorCode;
@@ -55,10 +55,13 @@ public abstract class Task implements StepHost {
 
 	protected final WorldEvents events = new WorldEvents();
 	private volatile TaskPolicy policy;
+	/** 這個任務的走路：步驟與任務自己都經它使用導航。 */
+	private final Walk walk;
 
 	protected Task(Agent agent, String name) {
 		this.agent = agent;
 		this.name = name;
+		this.walk = agent.walks.open();
 		this.timeoutTicks = agent.config.taskTimeoutMinutes * 60L * 20L;
 	}
 
@@ -163,24 +166,9 @@ public abstract class Task implements StepHost {
 		if (ends != null) fail(ends.get());
 	}
 
-	/** 叫導航走到某處。 */
-	public final void path(Goal goal) {
-		agent.nav.go(goal);
-	}
-
 	@Override
-	public final void walk(Goal goal) {
-		path(goal);
-	}
-
-	@Override
-	public final void haltWalk() {
-		agent.nav.stop();
-	}
-
-	@Override
-	public final boolean walkActive() {
-		return agent.nav.busy();
+	public final Walk walk() {
+		return walk;
 	}
 
 	/** 這一 tick 任務在控制移動(脫困反射只管會移動的任務)：看現在那一步；還沒建立步驟時看它是不是宣告全程用腳走。 */

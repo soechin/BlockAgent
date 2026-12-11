@@ -3,7 +3,7 @@ package blockagent.game.reflex;
 import java.util.function.LongSupplier;
 import java.util.function.BooleanSupplier;
 import blockagent.game.scan.BurnEdges;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.combat.DragonFight;
@@ -43,7 +43,7 @@ final class BreathAvoidReflex implements Reflex {
 	private record EscapeStep(BlockPos feet, int steps) {
 	}
 
-	private final Nav nav;
+	private final Walk walk;
 	private final BurnEdges burnEdges;
 	private final BooleanSupplier taskDodgesDragon;
 	private final LongSupplier clock;
@@ -53,8 +53,8 @@ final class BreathAvoidReflex implements Reflex {
 	private long dragonZonesTick = Long.MIN_VALUE;
 	private boolean dragonZonesHunting;
 
-	BreathAvoidReflex(Nav nav, BurnEdges burnEdges, BooleanSupplier taskDodgesDragon, LongSupplier clock) {
-		this.nav = nav;
+	BreathAvoidReflex(Walk walk, BurnEdges burnEdges, BooleanSupplier taskDodgesDragon, LongSupplier clock) {
+		this.walk = walk;
 		this.burnEdges = burnEdges;
 		this.taskDodgesDragon = taskDodgesDragon;
 		this.clock = clock;
@@ -78,7 +78,7 @@ final class BreathAvoidReflex implements Reflex {
 		LocalPlayer p = mc.player;
 		var zones = dragonZones(mc);
 		double edge = zones.edge(HazardScan.standingPos(p));
-		boolean clear = !zones.touches(p.position()) && edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !nav.busy());
+		boolean clear = !zones.touches(p.position()) && edge >= Hazards.BREATH_CLEAR && (edge >= Hazards.BREATH_FOOTHOLD || !walk.active());
 		return clear ? "done" : null;
 	}
 
@@ -86,8 +86,8 @@ final class BreathAvoidReflex implements Reflex {
 	public String act(Minecraft mc, int activeTicks) {
 		// 雲在變大：走向的落腳點離雲邊不到 1.5 了，或沒在走，就用當下的半徑重挑
 		boolean stale = breathTarget != null && !dragonZones(mc).safeFoothold(Vec3.atBottomCenterOf(breathTarget));
-		if (stale) nav.stop();
-		if (stale || (!nav.busy() && activeTicks % 5 == 0)) leave(mc);
+		if (stale) walk.halt();
+		if (stale || (!walk.active() && activeTicks % 5 == 0)) leave(mc);
 		return null;
 	}
 
@@ -157,6 +157,6 @@ final class BreathAvoidReflex implements Reflex {
 			}
 		}
 		breathTarget = best;
-		if (best != null) nav.go(Goals.at(best));
+		if (best != null) walk.to(Goals.at(best));
 	}
 }

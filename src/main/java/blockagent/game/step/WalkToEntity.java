@@ -73,23 +73,23 @@ public final class WalkToEntity implements Step {
 		BlockPos at = target.blockPosition();
 		if (destination == null) host.resetApproach();
 		else host.trackApproach(mc, at);
-		if (host.walkActive()) {
+		if (host.walk().active()) {
 			idle = 0;
 		} else if (unreachable != null && ++idle > WalkTo.IDLE_LIMIT_TICKS) {
 			halt();
 			return unreachable.apply(mc);
 		}
 		boolean same = destination != null && at.distSqr(destination) <= tolerance * tolerance;
-		if (++sinceRepath >= repathTicks && !(same && host.walkActive())) {
+		if (++sinceRepath >= repathTicks && !(same && host.walk().active())) {
 			destination = at;
 			sinceRepath = 0;
-			host.walk(goal.apply(at));
+			host.walk().to(goal.apply(at));
 		}
 		return Outcome.PENDING;
 	}
 
 	private void halt() {
-		if (destination != null) host.haltWalk();
+		if (destination != null) host.walk().halt();
 		destination = null;
 		sinceRepath = Integer.MAX_VALUE / 2;
 		idle = 0;

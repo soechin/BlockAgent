@@ -214,6 +214,7 @@ public final class TaskRunner {
 			// 收尾失敗不影響結果回報
 		} finally {
 			if (agent.session.isRunning() && !t.suspended) {
+				agent.walks.release();
 				agent.body.handOver(mc);
 				agent.hands.handOver(mc);
 			}
@@ -330,6 +331,7 @@ public final class TaskRunner {
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
+			agent.walks.release();
 			agent.body.handOver(mc);
 			agent.hands.handOver(mc);
 		}

@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.nav.Walk;
 import blockagent.game.act.Hands;
 import java.util.function.DoubleConsumer;
 import blockagent.core.combat.Posture;
@@ -62,12 +63,6 @@ import java.util.function.Predicate;
  * 並將環境感測({@link CombatSensing})、弓弩射擊({@link CombatArchery})與走位脫身({@link CombatEvasion})分由各自協作者處理。
  */
 public final class Combat {
-	/** 怎麼走和怎麼停：任務用自己的 path/stop(會記錄目標供反射結束後恢復)，反射直接叫 Baritone。 */
-	public interface Mover {
-		void path(Goal goal);
-
-		void stop();
-	}
 
 	public enum Outcome {CONTINUE, BLOCKED, GONE, SUBMERGED_TARGET, OUTMATCHED}
 
@@ -111,8 +106,8 @@ public final class Combat {
 	private static final int HOLD_LOG_TICKS = 20;
 	/** 烈焰使者高出自己這麼多格以上：站在地上揮不到，要另找站位。 */
 	private static final double BLAZE_ABOVE = 1.5;
-	/** 換目的地至少隔這麼久才重新規劃；同一個目的地隔久一點(尋路是非同步的，太密只會一直重算)。 */
-	private static final int REPATH_TICKS = 5, SAME_GOAL_REPATH_TICKS = 10;
+	/** 目的地還是同一格時隔半秒重新規劃一次(目標與其他怪在動，同一格的走法會變)。 */
+	private static final int SAME_GOAL_REPATH_TICKS = 10;
 	/** 苦力怕已膨脹過半且在這個距離內時，來不及跑出爆炸範圍，原地舉盾面向牠擋爆({@link #blocksBlast})。 */
 	private static final double CREEPER_SHIELD_DIST = 4.5;
 	private static final float CREEPER_SHIELD_SWELL = 0.5f;
@@ -129,7 +124,8 @@ public final class Combat {
 	private final Agent agent;
 	private final ActionLog.Source source;
 	private final String logPrefix;
-	private final Mover mover;
+	/** 這場戰鬥自己的走路(接近、拉開、找站位)。 */
+	private final Walk walk;
 	/** true：hunt 主動去打；false：自衛反射。 */
 	private final Posture.Terms terms;
 	private final ShieldGuard guard = new ShieldGuard();
@@ -146,8 +142,6 @@ public final class Combat {
 	private String tactic;
 	private final Set<String> used = new LinkedHashSet<>();
 	private int backoff;
-	private long lastPathTick = -100;
-	private BlockPos pathKey;
 	private double closest;
 	private int noCloserTicks;
 	private int lostSightTicks;
@@ -188,11 +182,11 @@ public final class Combat {
 	private long lastHitTick = -1000;
 	private final Set<String> targets = new LinkedHashSet<>();
 
-	public Combat(Agent agent, ActionLog.Source source, String logPrefix, Mover mover, Posture.Terms terms) {
+	public Combat(Agent agent, ActionLog.Source source, String logPrefix, Posture.Terms terms) {
 		this.agent = agent;
 		this.source = source;
 		this.logPrefix = logPrefix;
-		this.mover = mover;
+		this.walk = agent.walks.open();
 		this.terms = terms;
 		this.archery = new CombatArchery(agent, source, logPrefix, this);
 		this.evasion = new CombatEvasion(agent, source, logPrefix, this);
@@ -232,7 +226,7 @@ public final class Combat {
 	/**
 	 * 躲爆的做法(主動狩獵、自衛與撤退共用)：來得及擋({@link #blocksBlast})就停下來面向牠舉盾，回傳 true；
 	 * 否則放下盾，跑到爆炸範圍(威力 × 2：苦力怕 6 格、充能 12 格)再多 {@link #BLAST_MARGIN} 格外，回傳 false。
-	 * 怎麼停、怎麼跑由呼叫的人給(各有自己的尋路節流)。
+	 * 怎麼停、怎麼跑由呼叫的人給(各用自己的走路)。
 	 */
 	public static boolean avoidBlast(Minecraft mc, Hands hands, Creeper creeper, Runnable stop, DoubleConsumer runBeyond) {
 		LocalPlayer p = mc.player;
@@ -1457,11 +1451,7 @@ public final class Combat {
 		}
 		evasion.releaseMoveKeys();
 		agent.hands.letGo(mc);
-		try {
-			halt();
-		} catch (RuntimeException ignored) {
-			// 不在世界裡時 Baritone 可能還沒準備好；按鍵已經放開了
-		}
+		halt();
 	}
 
 	/** 結束時：放下盾牌或收弓、放開使用鍵、停下移動。斷線時(沒有玩家)只放開按鍵(H9)。 */
@@ -1480,11 +1470,7 @@ public final class Combat {
 		}
 		evasion.releaseMoveKeys();
 		agent.hands.letGo(mc);
-		try {
-			halt();
-		} catch (RuntimeException ignored) {
-			// 不在世界裡時 Baritone 可能還沒準備好；按鍵已經放開了
-		}
+		halt();
 	}
 
 	public boolean targetDied() {
@@ -1816,7 +1802,7 @@ public final class Combat {
 	}
 
 	void resetPathThrottle() {
-		lastPathTick = -1000;
+		walk.hurry();
 	}
 
 	void recordHit(LivingEntity hitTarget) {
@@ -1825,10 +1811,8 @@ public final class Combat {
 		lastHitTick = agent.tick();
 	}
 
-	void forcePath(Goal goal, BlockPos key, long now) {
-		pathKey = key;
-		lastPathTick = now;
-		mover.path(goal);
+	void forcePath(Goal goal, BlockPos key) {
+		walk.to(goal, key);
 	}
 
 	private static boolean holdingShield(LocalPlayer p) {
@@ -1905,24 +1889,26 @@ public final class Combat {
 		goTo(Goals.away(distance, at), at);
 	}
 
-	/** 走去這個目的地；重新規劃有節流({@link #REPATH_TICKS})。 */
+	/** 走去這個目的地；重新規劃有節流({@link Walk#toward(Goal, BlockPos, int)})。 */
 	void goTo(Goal goal, BlockPos key) {
-		long now = agent.tick();
-		if (now - lastPathTick < REPATH_TICKS || (key.equals(pathKey) && now - lastPathTick < SAME_GOAL_REPATH_TICKS)) return;
-		pathKey = key;
-		lastPathTick = now;
-		evasion.releaseWaterKeys();
-		mover.path(goal);
+		if (walk.toward(goal, key, SAME_GOAL_REPATH_TICKS)) evasion.releaseWaterKeys();
 	}
 
 	boolean isApproaching() {
-		return pathKey != null;
+		return walk.heading();
+	}
+
+	/** 這場戰鬥叫的導航還在走。 */
+	boolean walking() {
+		return walk.active();
+	}
+
+	Walk walk() {
+		return walk;
 	}
 
 	void halt() {
-		if (pathKey == null) return;
-		pathKey = null;
-		mover.stop();
+		walk.halt();
 	}
 
 	void tactic(String t) {

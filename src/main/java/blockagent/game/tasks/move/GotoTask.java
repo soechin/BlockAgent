@@ -88,7 +88,7 @@ public final class GotoTask extends Task {
 	/** 省略 y 時為 null，只算水平距離。 */
 	private final Integer targetY;
 	private double bestDistance = Double.POSITIVE_INFINITY;
-	private final ShoreExit shore = new ShoreExit(agent.body, agent.nav);
+	private final ShoreExit shore = new ShoreExit(agent.body, walk());
 	private int shoreAttempts;
 	/** 算好了、下一段要換上的落腳格目標。 */
 	private Goal.Landing pendingLanding;
@@ -294,7 +294,7 @@ public final class GotoTask extends Task {
 		boolean cancelled = agent.nav.cancel();
 		if (cancelled) routeBurnEdges = agent.burnEdges.snapshot();
 		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
-		path(goal);
+		walk().to(goal);
 		return cancelled;
 	}
 

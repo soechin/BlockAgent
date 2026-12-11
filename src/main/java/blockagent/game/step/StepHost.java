@@ -1,18 +1,13 @@
 package blockagent.game.step;
 
-import blockagent.core.nav.Goal;
+import blockagent.game.nav.Walk;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
-/** 步驟需要任務代辦的事：尋路的目標要掛在任務名下，進度與畫面的歸屬也記在任務上。 */
+/** 步驟需要任務代辦的事：走路用任務的那一個 {@link Walk}，進度與畫面的歸屬也記在任務上。 */
 public interface StepHost {
-	/** 開始往 {@code goal} 走。 */
-	void walk(Goal goal);
-
-	void haltWalk();
-
-	/** 尋路是否還在進行。 */
-	boolean walkActive();
+	/** 任務的走路。 */
+	Walk walk();
 
 	/** 換了新的走路目標，重新開始記錄最近距離。 */
 	void resetApproach();

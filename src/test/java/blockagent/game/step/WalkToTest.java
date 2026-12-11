@@ -1,7 +1,10 @@
 package blockagent.game.step;
 
 import blockagent.core.nav.Goal;
+import blockagent.game.nav.FakeNav;
 import blockagent.game.nav.Goals;
+import blockagent.game.nav.Walk;
+import blockagent.game.nav.Walks;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import net.minecraft.client.Minecraft;
@@ -19,27 +22,12 @@ class WalkToTest {
 	private static final BlockPos TARGET = new BlockPos(3, 64, 3);
 
 	private static final class FakeHost implements StepHost {
-		int started;
-		Goal goal;
-		int halted;
-		boolean active;
+		final FakeNav nav = new FakeNav();
+		private final Walk walk = new Walks(nav, () -> 0).open();
 
 		@Override
-		public void walk(Goal goal) {
-			started++;
-			this.goal = goal;
-			active = true;
-		}
-
-		@Override
-		public void haltWalk() {
-			halted++;
-			active = false;
-		}
-
-		@Override
-		public boolean walkActive() {
-			return active;
+		public Walk walk() {
+			return walk;
 		}
 
 		@Override
@@ -60,8 +48,8 @@ class WalkToTest {
 		FakeHost host = new FakeHost();
 		WalkTo walk = new WalkTo(host, TARGET, _ -> true, _ -> UNREACHABLE);
 		assertTrue(walk.tick(null).ok());
-		assertEquals(0, host.started);
-		assertEquals(0, host.halted);
+		assertEquals(0, host.nav.started);
+		assertEquals(0, host.nav.stopped);
 	}
 
 	@Test
@@ -74,8 +62,8 @@ class WalkToTest {
 		assertTrue(walk.tick(null).pending());
 		arrived[0] = true;
 		assertTrue(walk.tick(null).ok());
-		assertEquals(1, host.started);
-		assertEquals(1, host.halted);
+		assertEquals(1, host.nav.started);
+		assertEquals(1, host.nav.stopped);
 		assertFalse(walk.moving());
 	}
 
@@ -86,14 +74,14 @@ class WalkToTest {
 
 		assertTrue(walk.tick(null).pending());
 
-		assertEquals(Goals.at(TARGET), host.goal, "站位是挑過的，要走到那一格上而不是旁邊");
+		assertEquals(Goals.at(TARGET), host.nav.goal, "站位是挑過的，要走到那一格上而不是旁邊");
 	}
 
 	@Test
 	void besideWalksNextToTheBlock() {
 		FakeHost host = new FakeHost();
 		new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE).tick(null);
-		assertEquals(Goals.beside(TARGET), host.goal);
+		assertEquals(Goals.beside(TARGET), host.nav.goal);
 	}
 
 	@Test
@@ -101,7 +89,7 @@ class WalkToTest {
 		FakeHost host = new FakeHost();
 		Goal away = Goals.away(2, TARGET);
 		WalkTo.toward(host, away, TARGET, _ -> false, _ -> UNREACHABLE).tick(null);
-		assertEquals(away, host.goal);
+		assertEquals(away, host.nav.goal);
 	}
 
 	@Test
@@ -109,7 +97,7 @@ class WalkToTest {
 		FakeHost host = new FakeHost();
 		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);
 		walk.tick(null);
-		host.active = false;
+		host.nav.busy = false;
 		Outcome o = Outcome.PENDING;
 		int idle = 0;
 		while (o.pending()) {
@@ -128,7 +116,7 @@ class WalkToTest {
 		walk.tick(null);
 		danger[0] = true;
 		assertTrue(walk.tick(null).ok());
-		assertEquals(1, host.halted);
+		assertEquals(1, host.nav.stopped);
 	}
 
 	@Test
@@ -137,9 +125,9 @@ class WalkToTest {
 		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);
 		walk.tick(null);
 		walk.release(null);
-		assertEquals(1, host.halted);
+		assertEquals(1, host.nav.stopped);
 		assertFalse(walk.moving());
 		walk.tick(null);
-		assertEquals(2, host.started);
+		assertEquals(2, host.nav.started);
 	}
 }

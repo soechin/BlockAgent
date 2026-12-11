@@ -1,7 +1,7 @@
 package blockagent.game.reflex;
 
 import blockagent.core.reflex.DrowningPolicy;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.game.act.Body;
 import blockagent.game.nav.Goals;
 import blockagent.game.world.WaterFloat;
@@ -14,11 +14,11 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** 溺水：頭在水裡、氧氣不到四成就去換氣；氧氣回滿才結束(頭一露出水面就結束的話，浮浮沉沉會一直重新觸發)。 */
 final class DrowningReflex implements Reflex {
-	private final Nav nav;
+	private final Walk walk;
 	private final Body body;
 
-	DrowningReflex(Nav nav, Body body) {
-		this.nav = nav;
+	DrowningReflex(Walk walk, Body body) {
+		this.walk = walk;
 		this.body = body;
 	}
 
@@ -35,7 +35,7 @@ final class DrowningReflex implements Reflex {
 		if (DrowningPolicy.action(WaterFloat.hasOpenSurfaceAbove(mc.level, mc.player.blockPosition()))
 			== DrowningPolicy.Action.PATH_TO_AIR) {
 			BlockPos air = findAirSpot(mc);
-			if (air != null) nav.go(Goals.at(air));
+			if (air != null) walk.to(Goals.at(air));
 		}
 	}
 
@@ -59,13 +59,13 @@ final class DrowningReflex implements Reflex {
 		LocalPlayer p = mc.player;
 		if (DrowningPolicy.action(WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition()))
 			== DrowningPolicy.Action.SWIM_UP) {
-			if (nav.busy()) nav.stop();
+			walk.halt();
 			body.press(Body.Key.JUMP);
-		} else if (!nav.busy()) {
+		} else if (!walk.active()) {
 			if (activeTicks % 20 == 0) {
 				BlockPos air = findAirSpot(mc);
 				if (air != null) {
-					nav.go(Goals.at(air));
+					walk.to(Goals.at(air));
 					return;
 				}
 			}

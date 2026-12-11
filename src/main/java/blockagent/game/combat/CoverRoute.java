@@ -1,7 +1,7 @@
 package blockagent.game.combat;
 
 import blockagent.core.StuckPolicy;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.game.scan.HazardScan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -36,7 +36,7 @@ public final class CoverRoute {
 	/** 找不到掩體之後這麼久(半秒)內不重找，免得每 tick 重算。 */
 	private static final int RETRY_TICKS = 10;
 
-	private final Nav nav;
+	private final Walk walk;
 	private final Set<BlockPos> rejected = new HashSet<>();
 	private BlockPos goal;
 	private BlockPos lastPosition;
@@ -46,8 +46,8 @@ public final class CoverRoute {
 	private record Step(BlockPos pos, int cost, int exposed) {
 	}
 
-	public CoverRoute(Nav nav) {
-		this.nav = nav;
+	public CoverRoute(Walk walk) {
+		this.walk = walk;
 	}
 
 	public void clear() {
@@ -67,7 +67,7 @@ public final class CoverRoute {
 			lastPosition = position;
 			long still = now - movedAt;
 			boolean stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, still)
-				|| (!nav.busy() && still >= StuckPolicy.IDLE_CONFIRM_TICKS);
+				|| (!walk.active() && still >= StuckPolicy.IDLE_CONFIRM_TICKS);
 			if (!position.equals(goal) && stalled) {
 				rejected.add(goal);
 				goal = null;

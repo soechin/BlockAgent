@@ -53,7 +53,7 @@ final class EatReflex implements Reflex {
 	public Ending end(Minecraft mc, String how) {
 		hands.stopUsing(mc);
 		bite.forget();
-		return Ending.resume("eat").keepNav();
+		return Ending.resume("eat");
 	}
 
 	@Override

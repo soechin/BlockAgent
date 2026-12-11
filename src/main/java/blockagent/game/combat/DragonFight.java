@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.Incoming;
@@ -72,8 +73,8 @@ public final class DragonFight {
 	private static final int FIREBALL_LOOKAHEAD = 30;
 	/** 慢於這個速度(格/tick)的火球當成還沒飛起來(剛生成、速度還沒同步)。 */
 	private static final double FIREBALL_MIN_SPEED = 0.05;
-	/** 換目的地至少隔這麼久才重新規劃；同一個目的地隔一秒(尋路是非同步的，太密只會一直重算)。 */
-	private static final int REPATH_TICKS = 5, SAME_GOAL_REPATH_TICKS = 20;
+	/** 目的地還是同一格時隔一秒重新規劃一次(龍與龍息在動，同一格的走法會變)。 */
+	private static final int SAME_GOAL_REPATH_TICKS = 20;
 	/** 目的地站不住時，改成走到那一柱周圍這麼多格內。 */
 	private static final int COLUMN_REACH = 2;
 	/** 走一步的代價：周圍和原地差不多時留在原地，不來回晃。 */
@@ -94,7 +95,7 @@ public final class DragonFight {
 
 	private final Agent agent;
 	private EnderDragon dragon;
-	private final Combat.Mover mover;
+	private final Walk walk;
 	private final Set<String> used = new LinkedHashSet<>();
 	private String tactic;
 	private int hits, arrows;
@@ -110,17 +111,15 @@ public final class DragonFight {
 	 * 中間的差是緩衝，免得在邊界上每 tick 換來換去；龍飛著、停著都一樣(R44)。
 	 */
 	private boolean keepingOff;
-	private BlockPos pathKey;
-	private long lastPathTick;
 	private RuleGuard.Verdict blocked;
 	/** 噴泉中心(龍上次停下來的地方；還沒看過龍停就用 0,0，centerKnown 是 false)。 */
 	private double centerX, centerZ;
 	private boolean centerKnown;
 
-	public DragonFight(Agent agent, EnderDragon dragon, Combat.Mover mover) {
+	public DragonFight(Agent agent, EnderDragon dragon) {
 		this.agent = agent;
 		this.dragon = dragon;
-		this.mover = mover;
+		this.walk = agent.walks.open();
 		this.bite = new Bite(agent.hands);
 	}
 
@@ -532,12 +531,8 @@ public final class DragonFight {
 			.anyMatch(c -> DragonPolicy.crossesCloud(p.getX(), p.getZ(), goal.x, goal.z, c, Hazards.BREATH_FOOTHOLD));
 		if (far > PATH_FAR && !throughCloud) {
 			BlockPos key = BlockPos.containing(goal);
-			long now = agent.tick();
-			if (now - lastPathTick < REPATH_TICKS || key.equals(pathKey) && now - lastPathTick < SAME_GOAL_REPATH_TICKS) return;
-			pathKey = key;
-			lastPathTick = now;
-			mover.path(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? Goals.at(key)
-				: new Goal.NearColumn(key.getX(), key.getZ(), COLUMN_REACH));
+			walk.toward(key.getY() > mc.level.getMinY() && HazardScan.standable(mc.level, key) ? Goals.at(key)
+				: new Goal.NearColumn(key.getX(), key.getZ(), COLUMN_REACH), key, SAME_GOAL_REPATH_TICKS);
 			return;
 		}
 		halt();
@@ -667,9 +662,7 @@ public final class DragonFight {
 	}
 
 	private void halt() {
-		if (pathKey == null) return;
-		pathKey = null;
-		mover.stop();
+		walk.halt();
 	}
 
 	private void cancelDraw(Minecraft mc) {
@@ -691,10 +684,7 @@ public final class DragonFight {
 		agent.body.standStill();
 		cancelDraw(mc);
 		bite.stop(mc);
-		if (pathKey != null) {
-			pathKey = null;
-			mover.stop();
-		}
+		walk.halt();
 		if (perchStartHp >= 0) {
 			perchDamage += currentPerchDamage();
 			perchStartHp = -1;

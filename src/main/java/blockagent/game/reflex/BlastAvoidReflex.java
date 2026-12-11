@@ -1,6 +1,6 @@
 package blockagent.game.reflex;
 
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.core.Survival;
 import blockagent.core.world.Hazards;
 import blockagent.game.Inv;
@@ -19,10 +19,10 @@ import net.minecraft.world.phys.AABB;
 
 /** 爆炸：範圍內有點燃的 TNT 就跑到範圍外，引信太短跑不出去就近找掩體。 */
 final class BlastAvoidReflex implements Reflex {
-	private final Nav nav;
+	private final Walk walk;
 
-	BlastAvoidReflex(Nav nav) {
-		this.nav = nav;
+	BlastAvoidReflex(Walk walk) {
+		this.walk = walk;
 	}
 
 	@Override
@@ -39,12 +39,12 @@ final class BlastAvoidReflex implements Reflex {
 	@Override
 	public String finished(Minecraft mc, int ticks) {
 		double d = nearestLitTnt(mc);
-		return !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !nav.busy()) ? "done" : null;
+		return !Hazards.explosionTouches(Hazards.TNT_POWER, d) && (d >= blastFlee() || !walk.active()) ? "done" : null;
 	}
 
 	@Override
 	public String act(Minecraft mc, int activeTicks) {
-		if (activeTicks % 10 == 0 || (!nav.busy() && activeTicks % 4 == 0)) flee(mc);
+		if (activeTicks % 10 == 0 || (!walk.active() && activeTicks % 4 == 0)) flee(mc);
 		return null;
 	}
 
@@ -94,11 +94,11 @@ final class BlastAvoidReflex implements Reflex {
 		if (needed > canRun) {
 			BlockPos cover = bestBlastCover(mc, tnts, Math.max(2, (int) Math.ceil(canRun) + 2));
 			if (cover != null && !cover.equals(p.blockPosition())) {
-				nav.go(Goals.at(cover));
+				walk.to(Goals.at(cover));
 				return;
 			}
 		}
-		nav.go(Goals.away(range, from.toArray(new BlockPos[0])));
+		walk.to(Goals.away(range, from.toArray(new BlockPos[0])));
 	}
 
 	private BlockPos bestBlastCover(Minecraft mc, List<PrimedTnt> tnts, int radius) {

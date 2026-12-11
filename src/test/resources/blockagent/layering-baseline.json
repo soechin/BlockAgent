@@ -21,7 +21,7 @@
   "game/tasks/build -\u003e game/tools": 3,
   "game/tasks/build -\u003e 進入點": 9,
   "game/tasks/combat -\u003e game/build": 1,
-  "game/tasks/combat -\u003e game/combat": 4,
+  "game/tasks/combat -\u003e game/combat": 3,
   "game/tasks/combat -\u003e 進入點": 8,
   "game/tasks/entity -\u003e 進入點": 5,
   "game/tasks/gather -\u003e game/tools": 1,

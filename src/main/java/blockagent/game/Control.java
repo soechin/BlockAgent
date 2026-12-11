@@ -160,11 +160,7 @@ public final class Control {
 	/** 停下所有動作(S8.2 第 2–5 步)。 */
 	public void stopEverything(String reason) {
 		Minecraft mc = Minecraft.getInstance();
-		try {
-			agent.nav.stop();
-		} catch (RuntimeException ignored) {
-			// Baritone 還沒初始化(例如不在世界裡)
-		}
+		agent.walks.release();
 		agent.body.surrender();
 		if (mc.gameMode != null) {
 			mc.gameMode.stopDestroyBlock();

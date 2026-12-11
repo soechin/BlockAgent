@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.game.act.Bite;
 import blockagent.core.combat.Tactics;
@@ -54,6 +55,7 @@ final class RetreatReflex implements Reflex {
 	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
 
 	private final Agent agent;
+	private final Walk walk;
 	private final CoverRoute coverRoute;
 	private final ShieldGuard guard = new ShieldGuard();
 	private final Dodge dodge = new Dodge();
@@ -76,7 +78,8 @@ final class RetreatReflex implements Reflex {
 
 	RetreatReflex(Agent agent) {
 		this.agent = agent;
-		this.coverRoute = new CoverRoute(agent.nav);
+		this.walk = agent.walks.open();
+		this.coverRoute = new CoverRoute(walk);
 		this.bite = new Bite(agent.hands);
 	}
 
@@ -228,12 +231,12 @@ final class RetreatReflex implements Reflex {
 			if (wanted == Posture.Stance.RECOVER) {
 				stance = Posture.Stance.RECOVER;
 				recoverSince = activeTicks;
-				agent.nav.stop();
+				walk.halt();
 				agent.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 				return null;
 			}
 			boolean close = !Reflexes.hostiles(mc, hard ? 6 : 4).isEmpty();
-			boolean idle = !agent.nav.busy() && activeTicks - plannedAt >= RETREAT_IDLE_REPLAN_TICKS;
+			boolean idle = !walk.active() && activeTicks - plannedAt >= RETREAT_IDLE_REPLAN_TICKS;
 			if (idle || activeTicks - plannedAt >= (close ? 10 : 40)) planRetreat(mc, activeTicks);
 			return null;
 		}
@@ -302,14 +305,14 @@ final class RetreatReflex implements Reflex {
 				case DEFLECT -> {
 					String deflected = Deflect.tryHit(agent, mc, ActionLog.Source.reflex);
 					if (deflected == null) return false;
-					agent.nav.stop();
+					walk.halt();
 					agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
 				}
 				case DODGE_SHOT -> {
 					if (!dodge.tryDodge(mc, agent)) return false;
 					bite.stop(mc);
 					stance = Posture.Stance.RETREAT;
-					agent.nav.stop();
+					walk.halt();
 					plannedAt = -1000;
 					if (agent.tick() - lastDodgeLog >= LOG_EVERY_TICKS) {
 						lastDodgeLog = agent.tick();
@@ -319,7 +322,7 @@ final class RetreatReflex implements Reflex {
 				case SHIELD -> {
 					bite.stop(mc);
 					stance = Posture.Stance.RETREAT;
-					agent.nav.stop();
+					walk.halt();
 					guard.hold(agent.hands, mc);
 					plannedAt = -1000;
 				}
@@ -334,8 +337,8 @@ final class RetreatReflex implements Reflex {
 			dodge.release();
 			stance = Posture.Stance.RETREAT;
 			plannedAt = -1000;
-			Combat.avoidBlast(mc, agent.hands, swelling, agent.nav::stop, distance -> {
-				if (!agent.nav.busy() || activeTicks % BLAST_REPLAN_TICKS == 0) agent.nav.go(Goals.away(distance, swelling.blockPosition()));
+			Combat.avoidBlast(mc, agent.hands, swelling, walk::halt, distance -> {
+				if (!walk.active() || activeTicks % BLAST_REPLAN_TICKS == 0) walk.to(Goals.away(distance, swelling.blockPosition()));
 			});
 		}
 	}
@@ -409,14 +412,14 @@ final class RetreatReflex implements Reflex {
 		coverThreats.addAll(groundPursuers);
 		BlockPos cover = tooCloseForCover ? null : coverRoute.choose(mc, coverThreats, agent.tick());
 		if (cover != null && !here.equals(cover) && coverGainsDistance(player, cover, groundPursuers)) {
-			agent.nav.go(Goals.at(cover));
+			walk.to(Goals.at(cover));
 			return;
 		}
 		double nearest = from.stream().mapToDouble(pos -> Math.hypot(here.getX() - pos.getX(), here.getZ() - pos.getZ())).min().orElseThrow();
 		// 射手可能早已在基本逃跑半徑外，每次重算仍要能繼續拉開距離。
 		double distance = hard ? Combat.FLEE_RANGE : RUN_DISTANCE;
 		if (nearest >= distance) distance = nearest + RUN_FARTHER;
-		agent.nav.go(Goals.away(distance, from.toArray(new BlockPos[0])));
+		walk.to(Goals.away(distance, from.toArray(new BlockPos[0])));
 	}
 
 	/** 有近戰追兵時只採用短程且能和每隻追兵拉遠的掩體。 */

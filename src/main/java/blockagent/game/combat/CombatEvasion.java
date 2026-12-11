@@ -110,7 +110,7 @@ final class CombatEvasion {
 
 	CombatEvasion(Agent agent, ActionLog.Source source, String logPrefix, Combat owner) {
 		this.agent = agent;
-		this.coverRoute = new CoverRoute(agent.nav);
+		this.coverRoute = new CoverRoute(owner.walk());
 		this.bite = new Bite(agent.hands);
 		this.source = source;
 		this.logPrefix = logPrefix;
@@ -263,7 +263,7 @@ final class CombatEvasion {
 		}
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
 		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷(R85)
-		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), agent.nav.busy(), owner.inReach(mc),
+		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
 			meleeIn, Busy.GUARD_TWICE, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
 			&& owner.incoming().meleeClearFor(Busy.GUARD_TWICE))) {
@@ -672,12 +672,12 @@ final class CombatEvasion {
 		long now = agent.tick();
 		LivingEntity target = owner.target();
 		int interval = CombatSensing.nearestThreat(mc, agent, target, Combat.GUARD_RANGE) <= Combat.GUARD_RANGE ? FLEE_REPLAN_NEAR : FLEE_REPLAN_FAR;
-		if (now - lastFleeAllTick < interval && agent.nav.busy()) return;
+		if (now - lastFleeAllTick < interval && owner.walking()) return;
 		List<BlockPos> from = new ArrayList<>();
 		for (Entity e : CombatSensing.threats(mc, target, Combat.FLEE_RANGE)) from.add(e.blockPosition());
 		if (from.isEmpty()) from.add(target.blockPosition());
 		lastFleeAllTick = now;
 		releaseWaterKeys();
-		owner.forcePath(Goals.away(distance, from.toArray(new BlockPos[0])), from.getFirst(), now);
+		owner.forcePath(Goals.away(distance, from.toArray(new BlockPos[0])), from.getFirst());
 	}
 }

@@ -5,13 +5,11 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
 import blockagent.core.result.Outcome;
 import blockagent.game.world.TaskPolicy;
-import blockagent.core.nav.Goal;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
-import blockagent.game.combat.Combat;
 import blockagent.game.combat.DragonFight;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -52,17 +50,7 @@ public final class DragonTask extends Task {
 		super(agent, "hunt");
 		this.dragon = dragon;
 		this.timeoutTicks = 20L * 60 * 20;
-		this.fight = new DragonFight(agent, dragon, new Combat.Mover() {
-			@Override
-			public void path(Goal goal) {
-				DragonTask.this.path(goal);
-			}
-
-			@Override
-			public void stop() {
-				agent.nav.stop();
-			}
-		});
+		this.fight = new DragonFight(agent, dragon);
 		this.lastHp = dragon.getHealth();
 	}
 

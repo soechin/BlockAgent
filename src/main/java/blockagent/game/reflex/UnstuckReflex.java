@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 import blockagent.game.world.TaskPulse;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.act.Hands;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
@@ -28,7 +28,7 @@ final class UnstuckReflex implements Reflex {
 	private static final int SHORE_TIMEOUT_TICKS = 100;
 	static final String NO_SHORE_ROUTE = "no_shore_route";
 
-	private final Nav nav;
+	private final Walk walk;
 	private final Body body;
 	private final Hands hands;
 	private final RuleGuard guard;
@@ -53,15 +53,15 @@ final class UnstuckReflex implements Reflex {
 	/** 正在挖頭前擋路的那一格。 */
 	private BreakBlock digging;
 
-	UnstuckReflex(Nav nav, Body body, Hands hands, RuleGuard guard, Supplier<TaskPulse> task, BooleanSupplier userLooking, LongSupplier clock) {
-		this.nav = nav;
+	UnstuckReflex(Walk walk, Body body, Hands hands, RuleGuard guard, Supplier<TaskPulse> task, BooleanSupplier userLooking, LongSupplier clock) {
+		this.walk = walk;
 		this.body = body;
 		this.hands = hands;
 		this.guard = guard;
 		this.task = task;
 		this.userLooking = userLooking;
 		this.clock = clock;
-		this.shore = new ShoreExit(body, nav);
+		this.shore = new ShoreExit(body, walk);
 	}
 
 	int attempts() {
@@ -239,6 +239,6 @@ final class UnstuckReflex implements Reflex {
 
 	private void startRunAway(LocalPlayer p, int activeTicks) {
 		runAwayAt = activeTicks;
-		nav.go(Goals.away(3, startPos != null ? startPos : p.blockPosition()));
+		walk.to(Goals.away(3, startPos != null ? startPos : p.blockPosition()));
 	}
 }

@@ -1,7 +1,7 @@
 package blockagent.game.reflex;
 
 import java.util.function.Predicate;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.HazardScan;
@@ -14,11 +14,11 @@ import net.minecraft.world.level.block.Blocks;
 
 /** 著火：站在成片或打不到的火裡就走開，附近有水就去泡水；火滅了或沒事可做就結束。 */
 final class OnFireReflex implements Reflex {
-	private final Nav nav;
+	private final Walk walk;
 	private final Predicate<BlockPos> canSnuff;
 
-	OnFireReflex(Nav nav, Predicate<BlockPos> canSnuff) {
-		this.nav = nav;
+	OnFireReflex(Walk walk, Predicate<BlockPos> canSnuff) {
+		this.walk = walk;
 		this.canSnuff = canSnuff;
 	}
 
@@ -30,8 +30,8 @@ final class OnFireReflex implements Reflex {
 	@Override
 	public void begin(Minecraft mc, long taskId) {
 		List<BlockPos> water = BlockScan.scan(mc, List.of(Blocks.WATER), 8, 1, null);
-		if (!water.isEmpty()) nav.go(Goals.at(water.getFirst()));
-		else nav.go(Goals.away(5, mc.player.blockPosition()));
+		if (!water.isEmpty()) walk.to(Goals.at(water.getFirst()));
+		else walk.to(Goals.away(5, mc.player.blockPosition()));
 	}
 
 	@Override

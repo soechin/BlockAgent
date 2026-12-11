@@ -8,7 +8,6 @@ import blockagent.core.result.Outcome;
 import blockagent.core.entity.Loot;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
-import blockagent.core.nav.Goal;
 import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
@@ -19,7 +18,6 @@ import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
@@ -29,7 +27,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class HuntTask extends Task {
-	private static final int REPATH_INTERVAL = 5;
 	private static final int PICKUP_TIMEOUT_TICKS = 160;
 
 	private final LivingEntity target;
@@ -41,12 +38,9 @@ public final class HuntTask extends Task {
 	/** 打倒之後有沒有看到掉落物(沒有的話不算失敗)。 */
 	private boolean dropsSeen;
 	private final LinkedHashMap<String, Integer> pickedUp = new LinkedHashMap<>();
-	private BlockPos destination;
-	private long lastPathTick;
 	private long deathTick = -1;
 	private boolean attacked;
 	private Combat combat;
-	private boolean moving;
 
 	public HuntTask(Agent agent, LivingEntity target) {
 		super(agent, "hunt");
@@ -104,25 +98,13 @@ public final class HuntTask extends Task {
 				dropsSeen = !drops.isEmpty();
 				markProgress();
 				if (combat != null) combat.release(mc);
-				stopMoving();
 				return Outcome.OK;
 			}
 			if (mc.level.getEntity(target.getId()) != target || !target.isAlive()) {
 				return Outcome.lost(ErrorCode.NOT_FOUND, "target left view or died without a confirmed kill");
 			}
 			if (combat == null) {
-				combat = new Combat(agent, ActionLog.Source.ai, "hunt", new Combat.Mover() {
-					@Override
-					public void path(Goal goal) {
-						HuntTask.this.path(goal);
-						moving = true;
-					}
-
-					@Override
-					public void stop() {
-						stopMoving();
-					}
-				}, Posture.Terms.HUNT);
+				combat = new Combat(agent, ActionLog.Source.ai, "hunt", Posture.Terms.HUNT);
 				combat.engage(target);
 			}
 			int before = combat.hits();
@@ -150,7 +132,6 @@ public final class HuntTask extends Task {
 		public void release(Minecraft mc) {
 			// 被反射暫停時只放手、之後接著打；任務結束時由 tidy 收掉並寫摘要
 			if (combat != null && running()) combat.suspend(mc);
-			stopMoving();
 		}
 
 		@Override
@@ -168,7 +149,7 @@ public final class HuntTask extends Task {
 
 		@Override
 		public void release(Minecraft mc) {
-			stopMoving();
+			walk().halt();
 		}
 
 		@Override
@@ -210,7 +191,7 @@ public final class HuntTask extends Task {
 		}
 		long sinceDeath = agent.tick() - deathTick;
 		if (closest == null) {
-			stopMoving();
+			walk().halt();
 			if (sinceDeath < Loot.SPAWN_TICKS) {
 				if (WaterFloat.needsSurfaceFloat(mc)) holdSwimKeys(false);
 				return Outcome.PENDING;
@@ -223,7 +204,7 @@ public final class HuntTask extends Task {
 		}
 		if (WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(closest)
 			&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
-			stopMoving();
+			walk().halt();
 			if (agent.control.userLooking()) {
 				holdSwimKeys(false);
 			} else {
@@ -232,7 +213,8 @@ public final class HuntTask extends Task {
 			}
 			return Outcome.PENDING;
 		}
-		moveTo(closest.blockPosition(), Goals.pickup(mc.level, closest));
+		// 掉落物會滑動：換了格子才重算，還在往同一格走就不動
+		walk().toward(Goals.pickup(mc.level, closest), closest.blockPosition());
 		return Outcome.PENDING;
 	}
 
@@ -240,21 +222,5 @@ public final class HuntTask extends Task {
 	private void holdSwimKeys(boolean forward) {
 		agent.body.press(Body.Key.JUMP);
 		agent.body.press(Body.Key.FORWARD, forward);
-	}
-
-	/** 走去撿 {@code pos} 那格的掉落物({@code goal} 是撿得到它的站位)。 */
-	private void moveTo(BlockPos pos, Goal goal) {
-		if (agent.tick() - lastPathTick < REPATH_INTERVAL) return;
-		if (pos.equals(destination) && agent.nav.busy()) return;
-		destination = pos;
-		lastPathTick = agent.tick();
-		path(goal);
-	}
-
-	private void stopMoving() {
-		if (destination == null && !moving) return;
-		agent.nav.stop();
-		destination = null;
-		moving = false;
 	}
 }

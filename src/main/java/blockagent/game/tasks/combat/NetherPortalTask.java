@@ -206,7 +206,7 @@ public final class NetherPortalTask extends Task {
 		return Steps.seq(
 			Steps.defer(() -> built || inner == null ? null : frame),
 			Steps.defer(() -> lit(Minecraft.getInstance()) ? null : light),
-			Steps.run(_ -> haltWalk()),
+			Steps.run(_ -> walk().halt()),
 			Steps.defer(this::climbDown));
 	}
 

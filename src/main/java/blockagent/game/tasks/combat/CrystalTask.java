@@ -210,7 +210,6 @@ public final class CrystalTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		agent.nav.stop();
 	}
 
 	/** 走到站位、放擋塊、打下去(搆不到或放不上去就重新挑站位)，再等水晶破掉、等這一下的傷害結算。 */
@@ -282,13 +281,13 @@ public final class CrystalTask extends Task {
 			LocalPlayer p = mc.player;
 			BlockPos stance = pos(option.stance());
 			if (p.blockPosition().equals(stance) && p.onGround()) {
-				agent.nav.stop();
+				walk().halt();
 				markProgress();
 				arrived = true;
 				return Outcome.OK;
 			}
 			trackApproach(mc, stance);
-			if (agent.nav.busy()) {
+			if (walk().active()) {
 				idleTicks = 0;
 				return Outcome.PENDING;
 			}
@@ -296,13 +295,13 @@ public final class CrystalTask extends Task {
 				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal")
 					.hint("goto next to the crystal first, then attack again");
 			}
-			path(Goals.at(stance));
+			walk().to(Goals.at(stance));
 			return Outcome.PENDING;
 		}
 
 		@Override
 		public void release(Minecraft mc) {
-			agent.nav.stop();
+			walk().halt();
 		}
 
 		@Override

@@ -1,9 +1,9 @@
 package blockagent.game.reflex;
 
+import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.core.reflex.DefenseLoot;
 import blockagent.core.reflex.DefenseCooldown;
-import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Sense;
 import blockagent.game.scan.HazardScan;
@@ -37,8 +37,6 @@ final class DefenseReflex implements Reflex {
 
 	/** 掉落物離目標或擊殺點 3 格內才算這場自衛的戰利品(掉落物就落在怪死的位置附近)。 */
 	private static final double DROP_RADIUS_SQ = 3.0 * 3.0;
-	/** 撿戰利品的路最快每 5 tick 重排一次(掉落物會滑動，但不必每 tick 重算)。 */
-	private static final int LOOT_REPATH_TICKS = 5;
 	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務(H8、P3-M2)。 */
 	private static final int COOLDOWN_TICKS = 200;
 	/** 掉落物在怪死後這麼久內出現才算牠掉的(掉落物生成與同步的延遲)。 */
@@ -49,6 +47,8 @@ final class DefenseReflex implements Reflex {
 	private static final double LOOT_RANGE_SLACK = 2.0;
 
 	private final Agent agent;
+	/** 撿戰利品的走路(打的時候由 {@link Combat} 用它自己的)。 */
+	private final Walk walk;
 	private final DefenseCooldown cooldown = new DefenseCooldown();
 	private final List<Kill> kills = new ArrayList<>();
 	private final Map<Integer, Vec3> drops = new HashMap<>();
@@ -59,12 +59,11 @@ final class DefenseReflex implements Reflex {
 	private boolean dropsSeen;
 	private boolean collectingLoot;
 	private long lootStartTick;
-	private long lootLastPathTick;
-	private BlockPos lootDest;
 	private String tacticsSummary;
 
 	DefenseReflex(Agent agent) {
 		this.agent = agent;
+		this.walk = agent.walks.open();
 	}
 
 	@Override
@@ -183,7 +182,7 @@ final class DefenseReflex implements Reflex {
 	@Override
 	public Ending end(Minecraft mc, String how) {
 		boolean fled = combat != null && combat.outmatched();
-		return Ending.resume(finishAndReset(mc, how, "fight_by_mob_type")).fled(fled).keepNav();
+		return Ending.resume(finishAndReset(mc, how, "fight_by_mob_type")).fled(fled);
 	}
 
 	private String finishAndReset(Minecraft mc, String how, String baseAction) {
@@ -247,17 +246,7 @@ final class DefenseReflex implements Reflex {
 	}
 
 	private void startCombat(Combat.Threat threat) {
-		combat = new Combat(agent, ActionLog.Source.reflex, "self_defense", new Combat.Mover() {
-			@Override
-			public void path(Goal goal) {
-				agent.nav.go(goal);
-			}
-
-			@Override
-			public void stop() {
-				agent.nav.stop();
-			}
-		}, Posture.Terms.DEFENCE);
+		combat = new Combat(agent, ActionLog.Source.reflex, "self_defense", Posture.Terms.DEFENCE);
 		combat.ignoring(this::ignored);
 		if (threat != null) combat.engage(threat);
 	}
@@ -284,8 +273,6 @@ final class DefenseReflex implements Reflex {
 		}
 		collectingLoot = true;
 		lootStartTick = agent.tick();
-		lootLastPathTick = 0;
-		lootDest = null;
 	}
 
 	private ItemEntity eligibleDrop(Minecraft mc) {
@@ -316,30 +303,16 @@ final class DefenseReflex implements Reflex {
 	private void actLoot(Minecraft mc) {
 		ItemEntity closest = eligibleDrop(mc);
 		if (closest == null) {
-			if (lootDest != null) {
-				agent.nav.stop();
-				lootDest = null;
-			}
+			walk.halt();
 			return;
 		}
-		long now = agent.tick();
+		// 掉落物會滑動：換了格子才重算，還在往同一格走就不動
 		BlockPos targetPos = closest.blockPosition();
-		if (now - lootLastPathTick < LOOT_REPATH_TICKS) return;
-		if (targetPos.equals(lootDest) && agent.nav.busy()) return;
-		lootDest = targetPos;
-		lootLastPathTick = now;
-		agent.nav.go(Goals.near(targetPos, 0));
+		walk.toward(Goals.near(targetPos, 0), targetPos);
 	}
 
 	private void stopLootMoving() {
-		if (lootDest != null || collectingLoot) {
-			try {
-				agent.nav.stop();
-			} catch (RuntimeException ignored) {
-				// 斷線或離開世界時 Baritone 可能不可用
-			}
-		}
-		lootDest = null;
+		walk.halt();
 		collectingLoot = false;
 	}
 
@@ -350,8 +323,6 @@ final class DefenseReflex implements Reflex {
 		dropsSeen = false;
 		collectingLoot = false;
 		lootStartTick = 0;
-		lootLastPathTick = 0;
-		lootDest = null;
 		tacticsSummary = null;
 	}
 }

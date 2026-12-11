@@ -71,11 +71,11 @@ public final class WalkTo implements Step {
 			walking = true;
 			idleTicks = 0;
 			host.resetApproach();
-			host.walk(goal);
+			host.walk().to(goal);
 			return Outcome.PENDING;
 		}
 		host.trackApproach(mc, target);
-		if (!host.walkActive() && idleTicks++ > IDLE_LIMIT_TICKS) {
+		if (!host.walk().active() && idleTicks++ > IDLE_LIMIT_TICKS) {
 			halt();
 			return unreachable.apply(mc);
 		}
@@ -83,7 +83,7 @@ public final class WalkTo implements Step {
 	}
 
 	private void halt() {
-		if (walking) host.haltWalk();
+		if (walking) host.walk().halt();
 		walking = false;
 		idleTicks = 0;
 	}

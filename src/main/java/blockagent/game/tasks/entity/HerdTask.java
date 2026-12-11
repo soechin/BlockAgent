@@ -690,7 +690,7 @@ public final class HerdTask extends Task {
 			}
 			followers.removeIf(f -> tiedAt(f, post));
 		});
-		Step tying = Steps.seq(label("tie"), reach, Steps.run(_ -> haltWalk()), clear, knot, sync, tally);
+		Step tying = Steps.seq(label("tie"), reach, Steps.run(_ -> walk().halt()), clear, knot, sync, tally);
 		return Steps.seq(Steps.mapFailure(tying, o -> o.equals(SKIP) ? Outcome.OK : o), Steps.defer(() -> followers.isEmpty() ? null : letGo()));
 	}
 

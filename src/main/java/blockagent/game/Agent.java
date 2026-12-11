@@ -34,6 +34,7 @@ import blockagent.core.nav.PathRules;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.act.Moves;
 import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walks;
 import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.core.PrivateMessageFilter;
 import blockagent.core.items.Recipes;
@@ -105,6 +106,7 @@ public final class Agent {
 	public final Body body = new Body();
 
 	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
+	public final Walks walks = new Walks(nav, this::tick);
 	/** 不可打斷的動作宣告的佔用；反射仲裁時看。 */
 	public final Occupancy busy = new Occupancy();
 	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick);
@@ -838,7 +840,7 @@ public final class Agent {
 
 	/** 轉頭對準之前先停下導航。 */
 	private void stopWalking() {
-		if (nav.busy()) nav.stop();
+		if (walks.any()) walks.release();
 	}
 
 	private boolean userLooking() {
@@ -863,7 +865,7 @@ public final class Agent {
 		var abilities = mc.player.getAbilities();
 		if (!abilities.flying) return;
 		var t = tasks.current();
-		if (!nav.busy() && (t == null || !t.moves())) return;
+		if (!walks.any() && (t == null || !t.moves())) return;
 		abilities.flying = false;
 		mc.player.onUpdateAbilities();
 		log.log(ActionLog.Source.system, "stop_flying", "要移動了，先關掉飛行");
@@ -875,7 +877,7 @@ public final class Agent {
 		if (p == null || mc.level == null || mc.options == null) return;
 		var reflex = reflexes.active();
 		boolean movementOwned = (reflex != null && reflex != Reflexes.Kind.EAT)
-			|| nav.busy() || tasks.hasRunningMovingTask();
+			|| walks.any() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
 		if (DrowningPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,

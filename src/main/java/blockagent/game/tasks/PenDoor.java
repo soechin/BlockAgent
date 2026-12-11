@@ -92,7 +92,7 @@ public final class PenDoor {
 	 */
 	public Step cross(boolean in) {
 		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
-			task.haltWalk();
+			task.walk().halt();
 			task.markProgress();
 		}), close(in), Steps.run(_ -> task.markProgress()));
 		return Steps.during(through, mc -> {
@@ -137,7 +137,7 @@ public final class PenDoor {
 					: blocked("cannot walk back to the gate at " + Fmt.pos(g), "check the gate with inspect_area")),
 				// 等待是刻意的：別讓脫困反射當成卡住
 				Steps.run(_ -> {
-					task.haltWalk();
+					task.walk().halt();
 					task.markProgress();
 				}),
 				Wait.until(m -> !hooks.holdGate(m)).atMost(HOLD_MAX_TICKS),
@@ -155,7 +155,7 @@ public final class PenDoor {
 		// 身體已在門格裡：看著那格自己往前走，把擋在門口的動物擠開
 		// (Baritone 不把動物當障礙，被擋住或被擠到門格側邊就規劃不出路，gametest 實測)
 		Step push = Steps.until(m -> reachedFar(m.player, in) || !PenGate.standingIn(m.player, g) || !PenGate.isOpen(level, g), m -> {
-			task.haltWalk();
+			task.walk().halt();
 			task.trackApproach(m, cell);
 			if (!task.agent.control.userLooking()) {
 				Moves.lookAtWithPitch(m.player, Vec3.atCenterOf(cell), 0);
@@ -199,14 +199,14 @@ public final class PenDoor {
 		});
 		return Steps.defer(() -> !PenGate.isOpen(level, g) ? null : Steps.seq(
 			stepBack,
-			Steps.run(_ -> task.haltWalk()),
+			Steps.run(_ -> task.walk().halt()),
 			Wait.until(m -> !PenGate.panelBlocked(m, g)).atMost(PenGate.CLEAR_MAX_TICKS),
 			Steps.retry(CLOSE_TRIES, () -> click(g, false))));
 	}
 
 	/** 門關著又搆得到時先把它點開(沒開成不算失敗，由呼叫端照當下的狀況再來)。 */
 	public Step open() {
-		return Steps.seq(Steps.run(_ -> task.haltWalk()), click(pen.gate(), true));
+		return Steps.seq(Steps.run(_ -> task.walk().halt()), click(pen.gate(), true));
 	}
 
 	/** 對著門按右鍵，等它變成 {@code open}。 */

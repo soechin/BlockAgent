@@ -589,7 +589,7 @@ public final class LivestockTask extends Task {
 				target = null;
 				dropsExpected = true;
 				state = "collect";
-				haltWalk();
+				walk().halt();
 			}),
 			Wait.until(_ -> true).atLeast(Loot.SPAWN_TICKS),
 			Steps.run(_ -> dropsExpected = false),

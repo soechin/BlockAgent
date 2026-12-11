@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import blockagent.game.nav.Nav;
 import blockagent.game.ActionLog;
@@ -17,11 +18,14 @@ final class FireSnuffer implements Watch {
 	private static final int FIRE_LOOKAHEAD = 2;
 
 	private final Nav nav;
+	/** 導航正在走(不管是誰叫的)：走路中不轉頭去對準火。 */
+	private final BooleanSupplier walking;
 	private final ActionLog log;
 	private final Predicate<BlockPos> canSnuff;
 
-	FireSnuffer(Nav nav, ActionLog log, Predicate<BlockPos> canSnuff) {
+	FireSnuffer(Nav nav, BooleanSupplier walking, ActionLog log, Predicate<BlockPos> canSnuff) {
 		this.nav = nav;
+		this.walking = walking;
 		this.log = log;
 		this.canSnuff = canSnuff;
 	}
@@ -34,7 +38,7 @@ final class FireSnuffer implements Watch {
 			? HazardScan.touchingFires(mc.level, p.blockPosition())
 			: HazardScan.upcomingPathFires(mc, canSnuff, nav.routeAhead(FIRE_LOOKAHEAD));
 		if (candidates.isEmpty()) return;
-		BlockPos extinguished = Moves.extinguishOne(mc, candidates, !nav.busy());
+		BlockPos extinguished = Moves.extinguishOne(mc, candidates, !walking.getAsBoolean());
 		if (extinguished != null) {
 			log.log(ActionLog.Source.reflex, "extinguish_fire", Fmt.pos(extinguished));
 		}

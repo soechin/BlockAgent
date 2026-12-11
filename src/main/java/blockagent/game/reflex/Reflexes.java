@@ -102,15 +102,15 @@ public final class Reflexes {
 		LongSupplier clock = agent::tick;
 		Predicate<BlockPos> canSnuff = agent.guard::canSnuff;
 		this.defense = new DefenseReflex(agent);
-		this.unstuck = new UnstuckReflex(agent.nav, agent.body, agent.hands, agent.guard, agent.tasks::pulse, agent.control::userLooking, clock);
+		this.unstuck = new UnstuckReflex(agent.walks.open(), agent.body, agent.hands, agent.guard, agent.tasks::pulse, agent.control::userLooking, clock);
 		this.totems = new TotemRefill(agent.hands, agent.log, agent.events, agent.session::isRunning, clock);
-		this.watches = List.of(totems, new CombatPrep(agent.hands, agent.log, clock), new FireSnuffer(agent.nav, agent.log, canSnuff));
-		reflexes.put(Kind.DROWNING, new DrowningReflex(agent.nav, agent.body));
-		reflexes.put(Kind.LAVA_AVOID, new LavaAvoidReflex(agent.nav, agent.body, canSnuff, agent.tasks::hasRunningTask, clock));
-		reflexes.put(Kind.ON_FIRE, new OnFireReflex(agent.nav, canSnuff));
+		this.watches = List.of(totems, new CombatPrep(agent.hands, agent.log, clock), new FireSnuffer(agent.nav, agent.walks::any, agent.log, canSnuff));
+		reflexes.put(Kind.DROWNING, new DrowningReflex(agent.walks.open(), agent.body));
+		reflexes.put(Kind.LAVA_AVOID, new LavaAvoidReflex(agent.walks.open(), agent.body, canSnuff, agent.tasks::hasRunningTask, clock));
+		reflexes.put(Kind.ON_FIRE, new OnFireReflex(agent.walks.open(), canSnuff));
 		reflexes.put(Kind.FALL, new FallReflex(agent.hands, agent.guard, agent.tracker));
-		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(agent.nav));
-		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(agent.nav, agent.burnEdges,
+		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(agent.walks.open()));
+		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(agent.walks.open(), agent.burnEdges,
 			() -> agent.tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
 		RetreatReflex retreat = new RetreatReflex(agent);
 		BooleanSupplier taskEatsByItself = () -> agent.tasks.policy().eatsByItself();
@@ -279,13 +279,7 @@ public final class Reflexes {
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
 			agent.danger.refresh(mc, agent.tick());
 		}
-		if (ending.stopNav()) {
-			try {
-				agent.nav.stop();
-			} catch (RuntimeException ignored) {
-				// 斷線或離開世界時 Baritone 可能不可用
-			}
-		}
+		agent.walks.release();
 		agent.body.handOver(mc);
 		agent.hands.handOver(mc);
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))

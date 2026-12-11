@@ -4,7 +4,7 @@ import blockagent.core.reflex.LavaAvoidPolicy;
 import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 import java.util.function.BooleanSupplier;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.core.world.Hazards;
 import blockagent.game.act.Body;
 import blockagent.game.nav.Goals;
@@ -26,7 +26,7 @@ final class LavaAvoidReflex implements Reflex {
 	/** 找岩漿落腳點的範圍(水平)。 */
 	private static final int LAVA_FOOTHOLD_SCAN = 8;
 
-	private final Nav nav;
+	private final Walk walk;
 	private final Body body;
 	private final Predicate<BlockPos> canSnuff;
 	private final BooleanSupplier taskRunning;
@@ -38,8 +38,8 @@ final class LavaAvoidReflex implements Reflex {
 	private Vec3 lavaProgressPos;
 	private long lavaQuietUntil = Long.MIN_VALUE;
 
-	LavaAvoidReflex(Nav nav, Body body, Predicate<BlockPos> canSnuff, BooleanSupplier taskRunning, LongSupplier clock) {
-		this.nav = nav;
+	LavaAvoidReflex(Walk walk, Body body, Predicate<BlockPos> canSnuff, BooleanSupplier taskRunning, LongSupplier clock) {
+		this.walk = walk;
 		this.body = body;
 		this.canSnuff = canSnuff;
 		this.taskRunning = taskRunning;
@@ -79,7 +79,7 @@ final class LavaAvoidReflex implements Reflex {
 		LocalPlayer p = mc.player;
 		boolean inLava = p.isInLava();
 		body.press(Body.Key.JUMP, inLava);
-		boolean busy = nav.busy();
+		boolean busy = walk.active();
 		if (busy) {
 			lavaIdleTicks = 0;
 			if (lavaProgressPos == null || p.position().distanceToSqr(lavaProgressPos) > 0.25) {
@@ -95,7 +95,7 @@ final class LavaAvoidReflex implements Reflex {
 		return switch (LavaAvoidPolicy.action(inLava, lavaAdjacent, busy, lavaIdleTicks, lavaStallTicks, lavaReplans)) {
 			case WAIT -> null;
 			case REPLAN -> {
-				if (busy) nav.stop();
+				walk.halt();
 				lavaIdleTicks = 0;
 				lavaStallTicks = 0;
 				lavaProgressPos = p.position();
@@ -155,8 +155,8 @@ final class LavaAvoidReflex implements Reflex {
 			best = b.immutable();
 			bestD = d;
 		}
-		if (best != null) nav.go(Goals.at(best));
-		else nav.go(Goals.away(Hazards.BURN_FOOTHOLD, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
+		if (best != null) walk.to(Goals.at(best));
+		else walk.to(Goals.away(Hazards.BURN_FOOTHOLD, lavaEscapeTargets(mc, LAVA_SCAN_RADIUS, LAVA_MAX_COLUMNS)));
 	}
 
 	/** 收集周圍岩漿的水平座標(依 (x,z) 去重並取最近的 maxColumns 柱)，避免 GoalRunAway 在大岩漿海重複掃描同柱或過多格。 */

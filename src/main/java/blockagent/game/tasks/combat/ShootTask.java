@@ -345,7 +345,6 @@ public final class ShootTask extends Task {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(item) + " into the hand");
 			return;
 		}
-		agent.nav.stop();
 		standStill(mc);
 	}
 

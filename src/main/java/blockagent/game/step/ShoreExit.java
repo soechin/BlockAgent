@@ -2,7 +2,7 @@ package blockagent.game.step;
 
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.act.Body;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.Walk;
 import blockagent.game.act.Moves;
 import blockagent.game.scan.HazardScan;
 import net.minecraft.client.Minecraft;
@@ -28,22 +28,22 @@ public final class ShoreExit {
 	public static final String NO_ROUTE_HINT = "use dig_tunnel(mode=stairs_up) from solid footing with a suitable tool, "
 		+ "or use place_block to make a foothold if you have blocks and a reachable support face";
 
-	public enum Walk {WALKING, ARRIVED, FAILED}
+	public enum Result {WALKING, ARRIVED, FAILED}
 
 	private record Node(BlockPos pos, Node previous, int steps) {
 	}
 
 	private final ArrayDeque<BlockPos> steps = new ArrayDeque<>();
 	private final Body body;
-	private final Nav nav;
+	private final Walk walk;
 	private ClientLevel level;
 	private BlockPos from;
 	private long deadline;
 	private boolean requireSky;
 	private Comparator<Direction> dirOrder;
 
-	public ShoreExit(Body body, Nav nav) {
-		this.nav = nav;
+	public ShoreExit(Body body, Walk walk) {
+		this.walk = walk;
 		this.body = body;
 	}
 
@@ -84,23 +84,23 @@ public final class ShoreExit {
 		this.requireSky = requireSky;
 		this.dirOrder = directionOrder;
 		if (!planRoute(mc.level, start)) return false;
-		nav.stop();
+		walk.halt();
 		level = mc.level;
 		deadline = deadlineTick;
 		return true;
 	}
 
 	/** 推進一步淺水上岸；抵達乾地回 ARRIVED，逾時或無路回 FAILED。 */
-	public Walk tick(Minecraft mc, long nowTick, boolean userLooking, Runnable onStepProgress) {
+	public Result tick(Minecraft mc, long nowTick, boolean userLooking, Runnable onStepProgress) {
 		var player = mc.player;
 		if (player == null || mc.level != level || player.isEyeInFluid(FluidTags.WATER) || nowTick >= deadline) {
 			stop();
-			return Walk.FAILED;
+			return Result.FAILED;
 		}
 		BlockPos here = player.blockPosition();
 		if (onDryGround(mc) && (!requireSky || mc.level.canSeeSky(here.above()))) {
 			stop();
-			return Walk.ARRIVED;
+			return Result.ARRIVED;
 		}
 		BlockPos next = steps.getFirst();
 		boolean last = steps.size() == 1;
@@ -112,9 +112,9 @@ public final class ShoreExit {
 			// 水流可能把玩家推進相鄰格。只從仍可安全踩地的淺水重找路，沿用原本時限。
 			if (!shallowWater(mc.level, here, requireSky) || !planRoute(mc.level, here)) {
 				stop();
-				return Walk.FAILED;
+				return Result.FAILED;
 			}
-			return Walk.WALKING;
+			return Result.WALKING;
 		}
 		var center = Vec3.atBottomCenterOf(next);
 		if (here.equals(next) && player.position().subtract(center).horizontalDistanceSqr() < 0.09) {
@@ -123,13 +123,13 @@ public final class ShoreExit {
 				from = next;
 				if (onStepProgress != null) onStepProgress.run();
 			}
-			return Walk.WALKING;
+			return Result.WALKING;
 		}
-		if (userLooking) return Walk.WALKING;
+		if (userLooking) return Result.WALKING;
 		Moves.lookAt(player, new Vec3(center.x, player.getEyeY(), center.z));
 		body.press(Body.Key.FORWARD);
 		body.press(Body.Key.JUMP, rising);
-		return Walk.WALKING;
+		return Result.WALKING;
 	}
 
 	public void shiftDeadline(long pausedTicks) {
