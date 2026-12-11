@@ -6,7 +6,6 @@ import blockagent.game.scan.BuildTarget;
 import blockagent.game.build.Houses;
 import blockagent.game.world.Creative;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.WorldKey;
 import blockagent.game.scan.AreaInspection;
@@ -82,7 +81,7 @@ public final class Blueprints {
 	private Blueprints() {
 	}
 
-	public static ToolResult run(Agent agent, Minecraft mc, Args args, String action) {
+	public static ToolResult run(ToolHost agent, Minecraft mc, Args args, String action) {
 		try {
 			return switch (action) {
 				case "create" -> create(agent, mc, args);
@@ -101,7 +100,7 @@ public final class Blueprints {
 		}
 	}
 
-	private static ToolResult create(Agent agent, Minecraft mc, Args args) throws IOException {
+	private static ToolResult create(ToolHost agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		if (directory == null) return unidentifiedWorld();
 		boolean replace = args.bool("replace", false);
@@ -155,7 +154,7 @@ public final class Blueprints {
 		return versions;
 	}
 
-	private static ToolResult update(Agent agent, Minecraft mc, Args args) throws IOException {
+	private static ToolResult update(ToolHost agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		return withSaved(agent, mc, args.str("id"), old -> {
 			boolean replace = args.bool("replace", false);
@@ -172,7 +171,7 @@ public final class Blueprints {
 	}
 
 	/** 拆掉現場跟這份藍圖相符、而且是自己放的方塊；全部拆完才刪紀錄。 */
-	private static ToolResult demolish(Agent agent, Minecraft mc, Args args) throws IOException {
+	private static ToolResult demolish(ToolHost agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		boolean replace = args.bool("replace", false);
 		return withSaved(agent, mc, args.str("id"), blueprint -> {
@@ -183,7 +182,7 @@ public final class Blueprints {
 			var design = parse(mc, blueprint);
 			design.cells().forEach((pos, target) -> built.computeIfAbsent(pos, ignored -> new ArrayList<>()).add(target));
 			var empty = new BuildPreflight.Design(Map.of(), design.bounds(), null, Set.of());
-			var check = BuildPreflight.inspect(agent.guard, mc, empty, built);
+			var check = BuildPreflight.inspect(agent.kit.guard, mc, empty, built);
 			String label = blueprint.name();
 			if (check.digs().isEmpty()) {
 				Files.deleteIfExists(directory.resolve(blueprint.id() + ".json"));
@@ -201,7 +200,7 @@ public final class Blueprints {
 		});
 	}
 
-	private static ToolResult delete(Agent agent, Minecraft mc, Args args) throws IOException {
+	private static ToolResult delete(ToolHost agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		return withSaved(agent, mc, args.str("id"), blueprint -> {
 			Files.deleteIfExists(directory.resolve(blueprint.id() + ".json"));
@@ -209,9 +208,9 @@ public final class Blueprints {
 		});
 	}
 
-	private static ToolResult show(Agent agent, Minecraft mc, Saved blueprint, int offset) {
+	private static ToolResult show(ToolHost agent, Minecraft mc, Saved blueprint, int offset) {
 		var design = parse(mc, blueprint);
-		var check = BuildPreflight.inspect(agent.guard, mc, design, before(mc, blueprint));
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before(mc, blueprint));
 		StringBuilder text = new StringBuilder(head(blueprint).toString());
 		if (blueprint.source() != null) text.append("\nhouse_params=").append(GSON.toJson(blueprint.source()));
 		if (blueprint.previous() != null) text.append("\nnote=\"unfinished revision; resume also removes own blocks from the old design\"");
@@ -224,10 +223,10 @@ public final class Blueprints {
 		return ToolResult.ok(text.toString());
 	}
 
-	public static ToolResult preview(Agent agent, Minecraft mc, Args spec, int offset) {
+	public static ToolResult preview(ToolHost agent, Minecraft mc, Args spec, int offset) {
 		if (!spec.has("id")) {
 			Saved draft = draft(mc, spec, null);
-			return BuildPreflight.inspect(agent.guard, mc, parse(mc, draft)).preview(Kv.of().put("design", "blueprint").quoted("name", draft.name()).toString(), offset);
+			return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, draft)).preview(Kv.of().put("design", "blueprint").quoted("name", draft.name()).toString(), offset);
 		}
 		try {
 			return withSaved(agent, mc, spec.str("id"), blueprint -> {
@@ -236,7 +235,7 @@ public final class Blueprints {
 				else if (spec.has("origin") || spec.has("name")) {
 					throw new Args.BadArgument("with id, preview a change by giving parts or add_parts");
 				}
-				return BuildPreflight.inspect(agent.guard, mc, parse(mc, target), before(mc, target))
+				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, target), before(mc, target))
 					.preview(Kv.of().put("design", "blueprint").put("id", target.id()).quoted("name", target.name()).toString(), offset);
 			});
 		} catch (IOException | com.google.gson.JsonParseException e) {
@@ -246,7 +245,7 @@ public final class Blueprints {
 
 	// ---- build_house ----
 
-	public static ToolResult house(Agent agent, Minecraft mc, Args args) {
+	public static ToolResult house(ToolHost agent, Minecraft mc, Args args) {
 		try {
 			Path directory = directory(agent, mc);
 			if (directory == null) return unidentifiedWorld();
@@ -255,7 +254,7 @@ public final class Blueprints {
 			ToolResult blocked = precheckBusy(agent, replace);
 			if (blocked != null) return blocked;
 			if (!args.has("id")) {
-				var house = Houses.generate(agent.guard, mc, args);
+				var house = Houses.generate(agent.kit.guard, mc, args);
 				Saved blueprint = new Saved(UUID.randomUUID().toString(), name(args, "house"), dimension(mc),
 					Fmt.pos(house.origin()), house.parts(), house.source(), null);
 				var design = parse(mc, blueprint);
@@ -278,17 +277,17 @@ public final class Blueprints {
 		}
 	}
 
-	public static ToolResult previewHouse(Agent agent, Minecraft mc, Args spec, int offset) {
+	public static ToolResult previewHouse(ToolHost agent, Minecraft mc, Args spec, int offset) {
 		if (!spec.has("id")) {
-			var house = Houses.generate(agent.guard, mc, spec);
+			var house = Houses.generate(agent.kit.guard, mc, spec);
 			Saved draft = new Saved(null, name(spec, "house"), dimension(mc), Fmt.pos(house.origin()), house.parts(), house.source(), null);
-			return note(BuildPreflight.inspect(agent.guard, mc, parse(mc, draft))
+			return note(BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, draft))
 				.preview(Kv.of().put("design", "house").quoted("name", draft.name()).put("origin", draft.origin().replace(" ", "")).toString(), offset), house.note());
 		}
 		try {
 			return withSaved(agent, mc, spec.str("id"), old -> {
 				Saved next = regenerated(agent, mc, old, spec).saved();
-				return BuildPreflight.inspect(agent.guard, mc, parse(mc, next), before(mc, next))
+				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, next), before(mc, next))
 					.preview(Kv.of().put("design", "house").put("id", next.id()).quoted("name", next.name())
 						.put("origin", next.origin().replace(" ", "")).toString(), offset);
 			});
@@ -301,10 +300,10 @@ public final class Blueprints {
 	}
 
 	/** 用藍圖記下的參數加上這次給的參數，重新量地形、重算構件。 */
-	private static Regenerated regenerated(Agent agent, Minecraft mc, Saved old, Args args) {
+	private static Regenerated regenerated(ToolHost agent, Minecraft mc, Saved old, Args args) {
 		if (old.source() == null) throw new Args.BadArgument("blueprint " + old.id() + " was not made by build_house; modify it with build_blueprint action=update");
 		JsonObject merged = Houses.mergeSource(old.source(), args);
-		var house = Houses.generate(agent.guard, mc, new Args(merged));
+		var house = Houses.generate(agent.kit.guard, mc, new Args(merged));
 		String name = args.has("name") ? name(args, old.name()) : old.name();
 		return new Regenerated(new Saved(old.id(), name, old.dimension(), Fmt.pos(house.origin()), house.parts(),
 			house.source(), carriedPrevious(old)), house.note());
@@ -418,7 +417,7 @@ public final class Blueprints {
 	}
 
 	/** 寫入藍圖檔前的忙碌預檢：與 TaskRunner.claim 對齊，避免反射中或任務執行中先寫檔再失敗。 */
-	private static ToolResult precheckBusy(Agent agent, boolean replace) {
+	private static ToolResult precheckBusy(ToolHost agent, boolean replace) {
 		var reflex = agent.reflexes.active();
 		if (reflex != null && reflex != blockagent.game.reflex.Reflexes.Kind.UNSTUCK) {
 			return ToolResult.error(ErrorCode.BUSY, Kv.of().put("reflex", reflex.id()),
@@ -433,20 +432,20 @@ public final class Blueprints {
 	}
 
 	/** 寫入藍圖檔前的載具預檢：坐載具時直接以 BuildPreflight.inspect 判斷會不會建立需要走路的任務(與 start() 單一來源對齊)。 */
-	private static ToolResult precheckRiding(Agent agent, Minecraft mc, BuildPreflight.Design design, Map<BlockPos, List<BuildTarget>> before) {
+	private static ToolResult precheckRiding(ToolHost agent, Minecraft mc, BuildPreflight.Design design, Map<BlockPos, List<BuildTarget>> before) {
 		if (mc.player == null || mc.player.getVehicle() == null) return null;
-		var check = BuildPreflight.inspect(agent.guard, mc, design, before);
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before);
 		if (check.nothingToDo() || (check.commands() && check.doors().isEmpty())) return null;
 		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", Fmt.entityId(mc.player.getVehicle())),
 			"cannot start a walking build while riding; nothing was saved", "dismount first");
 	}
 
-	private static ToolResult start(Agent agent, Minecraft mc, Saved blueprint, BuildPreflight.Design design,
+	private static ToolResult start(ToolHost agent, Minecraft mc, Saved blueprint, BuildPreflight.Design design,
 									Map<BlockPos, List<BuildTarget>> before, boolean replace, String tool) {
 		if (agent.tasks.hasActiveTask() && !replace) {
 			return error(blueprint, ErrorCode.BUSY, "a background task is running; resume with the same id after it ends", null);
 		}
-		var check = BuildPreflight.inspect(agent.guard, mc, design, before);
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before);
 		String label = blueprint.name();
 		String summary = Kv.of().put("id", blueprint.id()).put("origin", blueprint.origin().replace(" ", ""))
 			.put("matching", check.existing() + "/" + design.cells().size())
@@ -472,7 +471,7 @@ public final class Blueprints {
 				.onComplete("built", done)
 			: new BuildTask(agent.kit, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
-		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, agent.nav.scaffoldItems());
+		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, agent.kit.nav.scaffoldItems());
 		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
 	}
 
@@ -486,7 +485,7 @@ public final class Blueprints {
 		ToolResult apply(Saved blueprint) throws IOException;
 	}
 
-	private static ToolResult withSaved(Agent agent, Minecraft mc, String id, SavedUse use) throws IOException {
+	private static ToolResult withSaved(ToolHost agent, Minecraft mc, String id, SavedUse use) throws IOException {
 		Path directory = directory(agent, mc);
 		if (directory == null) return unidentifiedWorld();
 		if (!isId(id)) throw new Args.BadArgument("id must be a saved blueprint id");
@@ -499,7 +498,7 @@ public final class Blueprints {
 		return use.apply(blueprint);
 	}
 
-	private static ToolResult list(Agent agent, Minecraft mc, int offset) throws IOException {
+	private static ToolResult list(ToolHost agent, Minecraft mc, int offset) throws IOException {
 		Path directory = directory(agent, mc);
 		if (directory == null) return unidentifiedWorld();
 		if (!Files.isDirectory(directory)) return ToolResult.ok("blueprints=none");
@@ -541,15 +540,15 @@ public final class Blueprints {
 			.put("origin", origin);
 	}
 
-	private static Path directory(Agent agent, Minecraft mc) {
-		String world = agent.worldKey();
+	private static Path directory(ToolHost agent, Minecraft mc) {
+		String world = agent.worldKey.get();
 		if (world == null || world.equals("unknown")) return null;
 		var server = mc.getCurrentServer();
 		if (server != null && server.isLan()) {
 			String host = ServerAddress.parseString(server.ip == null ? "" : server.ip).getHost();
 			world += "-" + WorldKey.hash(host);
 		}
-		return agent.dataDir.resolve("worlds").resolve(world).resolve("blueprints");
+		return agent.worldsDir.resolve(world).resolve("blueprints");
 	}
 
 	private static ToolResult unidentifiedWorld() {
@@ -601,20 +600,20 @@ public final class Blueprints {
 	 * 任務結束時(client thread)更新紀錄；失敗只記進紀錄，不影響任務結果。
 	 * 施工期間藍圖被 delete 掉了就不寫回去，免得刪掉的藍圖又出現。
 	 */
-	private static void updateQuietly(Agent agent, Path directory, Saved saved) {
+	private static void updateQuietly(ToolHost agent, Path directory, Saved saved) {
 		try {
 			if (!Files.exists(directory.resolve(saved.id() + ".json"))) return;
 			write(directory, saved);
 		} catch (IOException | RuntimeException e) {
-			agent.log.log(ActionLog.Source.system, "blueprint_write_failed", saved.id() + " " + e.getMessage());
+			agent.kit.log.log(ActionLog.Source.system, "blueprint_write_failed", saved.id() + " " + e.getMessage());
 		}
 	}
 
-	private static void deleteQuietly(Agent agent, Path directory, String id) {
+	private static void deleteQuietly(ToolHost agent, Path directory, String id) {
 		try {
 			Files.deleteIfExists(directory.resolve(id + ".json"));
 		} catch (IOException e) {
-			agent.log.log(ActionLog.Source.system, "blueprint_delete_failed", id + " " + e.getMessage());
+			agent.kit.log.log(ActionLog.Source.system, "blueprint_delete_failed", id + " " + e.getMessage());
 		}
 	}
 }

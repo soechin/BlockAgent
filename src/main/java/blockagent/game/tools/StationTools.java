@@ -5,7 +5,6 @@ import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.BlockScan;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Creative;
@@ -49,7 +48,7 @@ final class StationTools {
 	private StationTools() {
 	}
 
-	static void register(ToolRegistry t, Agent a) {
+	static void register(ToolRegistry t, ToolHost a) {
 		taskTool(t, a, "chest", "Walk to a chest, barrel, shulker box or ender chest and list its contents, put items in (incl. "
 				+ "offhand), or take items out. items keys accept item_id or item_id[filter] (e.g. potion[fire_resistance]). "
 				+ "Anyone's chests and naturally generated ones are allowed. The result lists the contents. "
@@ -305,14 +304,14 @@ final class StationTools {
 			});
 	}
 
-	private static BlockPos findWorkstation(Agent a, Minecraft mc, List<Block> blocks, int radius) {
-		List<BlockPos> own = BlockScan.scan(mc, blocks, radius, 1, a.guard::isOwned);
+	private static BlockPos findWorkstation(ToolHost a, Minecraft mc, List<Block> blocks, int radius) {
+		List<BlockPos> own = BlockScan.scan(mc, blocks, radius, 1, a.kit.guard::isOwned);
 		if (!own.isEmpty()) return own.getFirst();
 		List<BlockPos> any = BlockScan.scan(mc, blocks, radius, 1, null);
 		return any.isEmpty() ? null : any.getFirst();
 	}
 
-	private static ToolResult enchant(Agent a, Minecraft mc, EnchantTask.Mode mode, Item item, ItemMatcher matcher,
+	private static ToolResult enchant(ToolHost a, Minecraft mc, EnchantTask.Mode mode, Item item, ItemMatcher matcher,
 									  int option, BlockPos target, boolean replace) {
 		BlockPos station = target;
 		if (station != null) {
@@ -347,11 +346,11 @@ final class StationTools {
 			}
 			pullOffhandKeep = keep;
 		}
-		Kv pre = Kv.of().put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("table", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new EnchantTask(a.kit, mode, station, item, matcher, option, pullOffhandKeep), replace, pre.toString());
 	}
 
-	private static ToolResult anvil(Agent a, Minecraft mc, AnvilTask.Mode mode, Item item, ItemMatcher matcher,
+	private static ToolResult anvil(ToolHost a, Minecraft mc, AnvilTask.Mode mode, Item item, ItemMatcher matcher,
 									Item secondItem, ItemMatcher secondMatcher, String rename, BlockPos target, boolean replace) {
 		List<Block> anvils = Stations.blocks(Station.ANVIL);
 		BlockPos station = target;
@@ -375,11 +374,11 @@ final class StationTools {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry anvil");
 		}
-		Kv pre = Kv.of().put("anvil", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("anvil", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new AnvilTask(a.kit, mode, station, item, matcher, secondItem, secondMatcher, rename, pullOffhandKeep), replace, pre.toString());
 	}
 
-	private static ToolResult grindstone(Agent a, Minecraft mc, Item item, ItemMatcher matcher,
+	private static ToolResult grindstone(ToolHost a, Minecraft mc, Item item, ItemMatcher matcher,
 										 Item secondItem, ItemMatcher secondMatcher, BlockPos target, boolean replace) {
 		BlockPos station = target;
 		if (station != null) {
@@ -402,11 +401,11 @@ final class StationTools {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0),
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry grindstone");
 		}
-		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		return a.tasks.start(new GrindstoneTask(a.kit, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
 	}
 
-	private static ToolResult smithing(Agent a, Minecraft mc, SmithingTask.Mode mode, Item item, ItemMatcher matcher,
+	private static ToolResult smithing(ToolHost a, Minecraft mc, SmithingTask.Mode mode, Item item, ItemMatcher matcher,
 									   Item template, Item material, BlockPos target, boolean replace) {
 		String itemId = BuiltInRegistries.ITEM.getKey(item).toString();
 		Recipes.SmithingRecipe recipe = a.recipes.smithingFor(BuiltInRegistries.ITEM.getKey(template).toString(), itemId,
@@ -462,14 +461,14 @@ final class StationTools {
 		}
 		Kv pre = Kv.of().put("kind", recipe.trim() ? "trim" : "upgrade");
 		if (!recipe.trim()) pre.put("expect", Recipes.shortId(recipe.result()));
-		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_table", true);
 		return a.tasks.start(new SmithingTask(a.kit, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
 			replace, pre.toString());
 	}
 
 	/** stonecut：找配方和材料、算要切幾次，再找或準備切石機。count=0 表示切一次。 */
-	private static ToolResult stonecut(Agent a, Minecraft mc, Item item, Item input, int count, BlockPos target, boolean replace) {
+	private static ToolResult stonecut(ToolHost a, Minecraft mc, Item item, Item input, int count, BlockPos target, boolean replace) {
 		String resultId = BuiltInRegistries.ITEM.getKey(item).toString();
 		List<String> inputs = a.recipes.stonecutInputs(resultId);
 		if (inputs.isEmpty()) {
@@ -517,7 +516,7 @@ final class StationTools {
 			}
 		}
 		Kv pre = Kv.of().put("input", Inv.id(in)).put("cuts", cuts).put("expect", Fmt.item(new ItemStack(item, cuts * recipe.resultCount())));
-		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_cutter", true);
 		return a.tasks.start(new StonecutTask(a.kit, station, in, item, recipe.resultCount(), cuts), replace, pre.toString());
 	}
@@ -536,7 +535,7 @@ final class StationTools {
 		return null;
 	}
 
-	private static ToolResult brewInspectOrTake(Agent a, Minecraft mc, BrewTask.Mode mode, BlockPos target, boolean replace) {
+	private static ToolResult brewInspectOrTake(ToolHost a, Minecraft mc, BrewTask.Mode mode, BlockPos target, boolean replace) {
 		BlockPos station = target;
 		if (station != null) {
 			if (!AreaInspection.validTarget(mc.level, station)) return invalidBlockTarget(station);
@@ -552,10 +551,10 @@ final class StationTools {
 			}
 		}
 		return a.tasks.start(new BrewTask(a.kit, mode, station), replace,
-			Kv.of().put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station))).toString());
+			Kv.of().put("stand", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station))).toString());
 	}
 
-	private static ToolResult brew(Agent a, Minecraft mc, Item reagent, ItemMatcher matcher, int count, BlockPos target, boolean replace) {
+	private static ToolResult brew(ToolHost a, Minecraft mc, Item reagent, ItemMatcher matcher, int count, BlockPos target, boolean replace) {
 		String rid = BuiltInRegistries.ITEM.getKey(reagent).toString();
 		if (!a.recipes.isBrewingReagent(rid)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("ingredient", Inv.id(reagent)), "not a brewing ingredient",
@@ -595,7 +594,7 @@ final class StationTools {
 			BlockPos me = mc.player.blockPosition();
 			List<WorkstationPolicy.StandCandidate<BlockPos>> cands = new ArrayList<>(found.size());
 			for (BlockPos p : found) {
-				cands.add(new WorkstationPolicy.StandCandidate<>(p, BrewTask.hasBottles(mc.level.getBlockState(p)), a.guard.isOwned(p), p.distSqr(me)));
+				cands.add(new WorkstationPolicy.StandCandidate<>(p, BrewTask.hasBottles(mc.level.getBlockState(p)), a.kit.guard.isOwned(p), p.distSqr(me)));
 			}
 			station = WorkstationPolicy.selectBrewingStand(cands);
 			if (station == null && Inv.count(mc.player, Stations.item(Station.BREWING_STAND)) < 1) {
@@ -627,7 +626,7 @@ final class StationTools {
 			if (r != null) expect.add(r.outputLabel());
 		}
 		Kv pre = Kv.of().put("bottles", want).put("expect", String.join(",", expect));
-		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
+		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", a.kit.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_stand", true);
 		return a.tasks.start(new BrewTask(a.kit, station, reagent, brewable, want, pullOffhandKeep), replace, pre.toString());
 	}

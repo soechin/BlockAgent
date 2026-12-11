@@ -10,7 +10,6 @@
   "game/scan -\u003e mcp": 1,
   "game/tasks -\u003e mcp": 1,
   "game/tasks/combat -\u003e game/combat": 3,
-  "game/tools -\u003e 進入點": 9,
   "game/world -\u003e game(根)": 4,
   "game/world -\u003e mcp": 1
 }

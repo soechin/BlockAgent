@@ -4,7 +4,6 @@ package blockagent.game.tools;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Stations;
 import blockagent.core.world.CropFacts;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.FillCommands;
@@ -70,7 +69,7 @@ final class WorldTools {
 	private WorldTools() {
 	}
 
-	static void register(ToolRegistry t, Agent a) {
+	static void register(ToolRegistry t, ToolHost a) {
 		// ===== 高階命令 =====
 		taskTool(t, a, "clear_area", "Walk over and clear natural blocks of given types in a box, like a normal player. "
 				+ "Only cells loaded and matching at start are handled.",
@@ -120,7 +119,7 @@ final class WorldTools {
 						return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
 							"store items with deposit (sorts them into your chests), or drop junk");
 					}
-					List<BlockPos> found = BlockScan.scan(mc, blocks, r, count, p -> a.guard.canBreak(mc.level, p).allowed());
+					List<BlockPos> found = BlockScan.scan(mc, blocks, r, count, p -> a.kit.guard.canBreak(mc.level, p).allowed());
 					if (found.isEmpty() && !search) return notFoundBlocks(label, r, blocks);
 					List<String> warnings = new ArrayList<>();
 					if (found.size() < count) warnings.add(search ? "not enough loaded; will search outward" : "not enough loaded; may stop early");
@@ -202,7 +201,7 @@ final class WorldTools {
 						}
 					}
 					Kv pre = !plan.needsTable() ? Kv.of().put("uses", "inventory_grid")
-						: table != null ? Kv.of().put("uses", "table").put("table", Fmt.pos(table)).put("owner", a.guard.ownerLabel(table, mc.level.getBlockState(table)))
+						: table != null ? Kv.of().put("uses", "table").put("table", Fmt.pos(table)).put("owner", a.kit.guard.ownerLabel(table, mc.level.getBlockState(table)))
 						: Kv.of().put("uses", "new_table");
 					return a.tasks.start(new CraftTask(a.kit, plan, id, count, table, pullOffhandKeep), g.bool("replace", false), pre.toString());
 				});
@@ -254,7 +253,7 @@ final class WorldTools {
 				var design = BuildPreflight.wall(g);
 				if (g.bool("dry_run", false)) {
 					int offset = g.integer("offset", 0, 0, AreaInspection.MAX_VOLUME);
-					return observe(mc -> BuildPreflight.inspect(a.guard, mc, design).preview("design=wall", offset));
+					return observe(mc -> BuildPreflight.inspect(a.kit.guard, mc, design).preview("design=wall", offset));
 				}
 				return act(a, mc -> build(a, mc, "build_wall", "牆", design, g.bool("replace", false)));
 			});
@@ -415,7 +414,7 @@ final class WorldTools {
 			.string("block", "Block with optional state, e.g. oak_stairs[facing=north]; air = keep empty", true);
 	}
 
-	private static ToolResult sleep(Agent a, Minecraft mc, BlockPos chosen, boolean replace) {
+	private static ToolResult sleep(ToolHost a, Minecraft mc, BlockPos chosen, boolean replace) {
 		BlockPos bed;
 		if (chosen != null) {
 			BlockState st = mc.level.getBlockState(chosen);
@@ -454,10 +453,10 @@ final class WorldTools {
 				"can only sleep at night or in a thunderstorm", "do something else, or wait_events until can_sleep");
 		}
 		return a.tasks.start(new StationTask(a.kit, StationTask.Mode.SLEEP, bed, List.of(), null), replace,
-			Kv.of().put("bed", Fmt.pos(bed)).put("owner", a.guard.ownerLabel(bed, mc.level.getBlockState(bed))).toString());
+			Kv.of().put("bed", Fmt.pos(bed)).put("owner", a.kit.guard.ownerLabel(bed, mc.level.getBlockState(bed))).toString());
 	}
 
-	private static ToolResult smeltInspectOrTake(Agent a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
+	private static ToolResult smeltInspectOrTake(ToolHost a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
 		if (!AreaInspection.validTarget(mc.level, pos)) return invalidBlockTarget(pos);
 		BlockState st = mc.level.getBlockState(pos);
 		if (Stations.furnaceKind(st) == null) {
@@ -469,34 +468,34 @@ final class WorldTools {
 	}
 
 	/** {@code smelt(action=list)} 不帶座標：直接回報登記的批次與預估時間，不走路也不開爐。 */
-	private static ToolResult smeltBatchList(Agent a, Minecraft mc) {
+	private static ToolResult smeltBatchList(ToolHost a, Minecraft mc) {
 		String dim = RuleGuard.dim(mc.level);
 		long now = mc.level.getGameTime();
 		List<String> lines = new ArrayList<>();
-		for (var b : a.carry.smelting.in(dim)) {
+		for (var b : a.kit.carry.smelting.in(dim)) {
 			BlockPos p = BlockPos.of(b.pos());
 			if (mc.level.isLoaded(p) && Stations.furnaceKind(mc.level.getBlockState(p)) == null) {
-				a.carry.smelting.remove(dim, b.pos()); // 爐子已經不在了
+				a.kit.carry.smelting.remove(dim, b.pos()); // 爐子已經不在了
 				continue;
 			}
 			lines.add(SmeltTask.batchText(b, now));
 		}
 		Kv kv = Kv.of("OK").put("furnaces", lines.size());
 		if (!lines.isEmpty()) kv.quoted("batches", String.join("; ", lines)).put("note", "estimate; furnaces only cook while loaded");
-		int elsewhere = a.carry.smelting.countOutside(dim);
+		int elsewhere = a.kit.carry.smelting.countOutside(dim);
 		if (elsewhere > 0) kv.put("other_dims", elsewhere);
 		if (lines.isEmpty()) kv.put("hint", "pass x,y,z to inspect a furnace, or find_blocks type=furnaces");
 		return ToolResult.ok(kv);
 	}
 
 	/** {@code smelt(action=take)} 不帶座標：依近到遠走訪這個維度登記的批次熔爐收產物。 */
-	private static ToolResult smeltTakeAll(Agent a, Minecraft mc, boolean replace) {
+	private static ToolResult smeltTakeAll(ToolHost a, Minecraft mc, boolean replace) {
 		String dim = RuleGuard.dim(mc.level);
 		BlockPos me = mc.player.blockPosition();
 		List<BlockPos> targets = new ArrayList<>();
-		for (var b : a.carry.smelting.in(dim)) targets.add(BlockPos.of(b.pos()));
+		for (var b : a.kit.carry.smelting.in(dim)) targets.add(BlockPos.of(b.pos()));
 		if (targets.isEmpty()) {
-			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("other_dims", a.carry.smelting.countOutside(dim)),
+			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("other_dims", a.kit.carry.smelting.countOutside(dim)),
 				"no loaded furnaces recorded in this dimension", "pass x,y,z of a furnace, or find_blocks type=furnaces");
 		}
 		targets.sort(java.util.Comparator.comparingDouble(p -> p.distSqr(me)));
@@ -504,7 +503,7 @@ final class WorldTools {
 			Kv.of().put("furnaces", targets.size()).put("first", Fmt.pos(targets.getFirst())).toString());
 	}
 
-	static ToolResult smelt(Agent a, Minecraft mc, Item item, int count, Item fuelArg, boolean replace) {
+	static ToolResult smelt(ToolHost a, Minecraft mc, Item item, int count, Item fuelArg, boolean replace) {
 		String id = BuiltInRegistries.ITEM.getKey(item).toString();
 		Recipes.Recipe r = a.recipes.cookingFor(id);
 		Item input = item;
@@ -591,7 +590,7 @@ final class WorldTools {
 		return a.tasks.start(new SmeltTask(a.kit, input, result, count, fuel, furnaces, supported, pullOffhandKeep), replace, pre.toString());
 	}
 
-	private static ToolResult clearArea(Agent a, Minecraft mc, AreaInspection.Region region, Set<Block> blocks, boolean replace) {
+	private static ToolResult clearArea(ToolHost a, Minecraft mc, AreaInspection.Region region, Set<Block> blocks, boolean replace) {
 		var candidates = new LinkedHashMap<BlockPos, Block>();
 		int protectedCount = 0;
 		int unloaded = 0;
@@ -602,7 +601,7 @@ final class WorldTools {
 			}
 			BlockState state = mc.level.getBlockState(pos);
 			if (state.isAir() || !blocks.contains(state.getBlock())) continue;
-			if (a.guard.clearableNatural(mc.level, pos, state)) candidates.put(pos.immutable(), state.getBlock());
+			if (a.kit.guard.clearableNatural(mc.level, pos, state)) candidates.put(pos.immutable(), state.getBlock());
 			else protectedCount++;
 		}
 		Kv skipped = Kv.of().putIf(protectedCount > 0, "protected", protectedCount).putIf(unloaded > 0, "unloaded", unloaded);
@@ -632,8 +631,8 @@ final class WorldTools {
 		return a.tasks.start(new ClearAreaTask(a.kit, mc.level, candidates, protectedCount), replace, summary);
 	}
 
-	private static ToolResult build(Agent a, Minecraft mc, String name, String what, BuildPreflight.Design design, boolean replace) {
-		var check = BuildPreflight.inspect(a.guard, mc, design);
+	private static ToolResult build(ToolHost a, Minecraft mc, String name, String what, BuildPreflight.Design design, boolean replace) {
+		var check = BuildPreflight.inspect(a.kit.guard, mc, design);
 		int count = check.targets().size();
 		Kv summary = Kv.of().put("fill", count).putIf(check.existing() > 0, "existing", check.existing())
 			.putIf(!check.digs().isEmpty(), "dig", check.digs().size());
@@ -657,14 +656,14 @@ final class WorldTools {
 		if (check.commands()) {
 			return a.tasks.start(new CommandBuildTask(a.kit, mc.level, name, what, block, check.previous()), replace, summary.raw(skipped).toString());
 		}
-		String scaffolds = Creative.scaffoldPlan(mc, a.nav.scaffoldItems());
+		String scaffolds = Creative.scaffoldPlan(mc, a.kit.nav.scaffoldItems());
 		return a.tasks.start(new BuildTask(a.kit, name, what, design.bounds().min(), design.bounds().max(),
 			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());
 	}
 
 	/** till_and_plant：整地檢查、灌溉規劃與種子數量；缺水的格數與原因、要清的植物一併回報。 */
-	static ToolResult tillAndPlant(Agent a, Minecraft mc, BlockPos c1, BlockPos c2, Item seed, boolean replace) {
+	static ToolResult tillAndPlant(ToolHost a, Minecraft mc, BlockPos c1, BlockPos c2, Item seed, boolean replace) {
 		if (Inv.find(mc.player, s -> s.is(ItemTags.HOES)) < 0) {
 			return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "hoe"), "no hoe in inventory", "craft wooden_hoe or better");
 		}
@@ -695,7 +694,7 @@ final class WorldTools {
 	}
 
 	/** plant：先排好要種的格子並回報略過原因；身上不夠就先種前面幾株(2x2 整組計)。 */
-	static ToolResult plant(Agent a, Minecraft mc, BlockPos c1, BlockPos c2, Item item, int spacing, boolean group, boolean replace) {
+	static ToolResult plant(ToolHost a, Minecraft mc, BlockPos c1, BlockPos c2, Item item, int spacing, boolean group, boolean replace) {
 		var survey = PlantTask.survey(a.kit, mc.level, item, c1, c2, spacing, group);
 		Kv reasons = Kv.of();
 		blockagent.core.world.PlantLayout.reasons(survey.skipped()).forEach(reasons::put);
@@ -717,16 +716,16 @@ final class WorldTools {
 		return a.tasks.start(new PlantTask(a.kit, mc.level, item, cells), replace, pre.toString());
 	}
 
-	private static ToolResult lightScan(Agent a, Minecraft mc, AreaInspection.Region region, Item item) {
-		var scan = LightScan.scan(a.guard, mc.level, region.min(), region.max(), LightScan.block(item));
+	private static ToolResult lightScan(ToolHost a, Minecraft mc, AreaInspection.Region region, Item item) {
+		var scan = LightScan.scan(a.kit.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		return ToolResult.ok(Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max()))
 			.put("dim", mc.level.dimension().identifier().getPath())
 			.add(LightScan.summary(mc.level, scan, from, item, LightScan.estimate(scan, from, item))));
 	}
 
-	static ToolResult lightArea(Agent a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
-		var scan = LightScan.scan(a.guard, mc.level, region.min(), region.max(), LightScan.block(item));
+	static ToolResult lightArea(ToolHost a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
+		var scan = LightScan.scan(a.kit.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		int estimate = LightScan.estimate(scan, from, item);
 		Kv summary = LightScan.summary(mc.level, scan, from, item, estimate);
@@ -740,7 +739,7 @@ final class WorldTools {
 	}
 
 
-	private static ToolResult digTunnel(Agent a, Minecraft mc, TunnelPlanner.Mode mode, TunnelPlanner.Dir dir,
+	private static ToolResult digTunnel(ToolHost a, Minecraft mc, TunnelPlanner.Mode mode, TunnelPlanner.Dir dir,
 										int length, Integer targetY, int torchEvery, Set<Block> stopOn,
 										ItemMatcher toolMatcher, boolean replace) {
 		int startY = TunnelPlanner.standY(mc.player.getY());

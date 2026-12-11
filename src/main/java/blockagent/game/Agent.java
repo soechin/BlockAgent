@@ -1,6 +1,7 @@
 package blockagent.game;
 
 
+import blockagent.game.tools.ToolHost;
 import blockagent.game.world.Carryover;
 import blockagent.game.step.Kit;
 import blockagent.game.world.WorldEvents;
@@ -244,7 +245,8 @@ public final class Agent {
 		this.respawn = new Respawn(this::tick, events, log, this::died);
 		this.hud = new Hud(this);
 		this.recipes = VanillaData.fromClasspath(Agent.class.getClassLoader()).recipes();
-		Tools.registerAll(this);
+		Tools.registerAll(tools, new ToolHost(kit, tasks, reflexes, session, idle, chat, recipes, memory, plan, this::planChanged, this::planSuffix,
+			dataDir.resolve("worlds"), this::worldKey, this::setStatusText, this::recordEventDelivery));
 		events.setOnDrop(ev -> log.log(ActionLog.Source.system, "event_dropped", ActionLog.Ids.event(ev.id()),
 			"type=" + ev.type() + " level=" + ev.level().name()));
 		tools.setCallObserver(this::logToolCall);

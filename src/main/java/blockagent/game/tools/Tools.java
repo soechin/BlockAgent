@@ -3,7 +3,6 @@ package blockagent.game.tools;
 
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
-import blockagent.game.Agent;
 import blockagent.game.ClientThread;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -80,22 +79,22 @@ public final class Tools {
 	}
 
 	/** 動作類：只有 RUNNING 才能用。 */
-	static ToolResult act(Agent a, GameFn fn) throws Exception {
+	static ToolResult act(ToolHost a, GameFn fn) throws Exception {
 		return actConfirmed(a, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
 	}
 
-	static ToolResult actExclusive(Agent a, String name, GameFn fn) throws Exception {
+	static ToolResult actExclusive(ToolHost a, String name, GameFn fn) throws Exception {
 		return actExclusiveConfirmed(a, name, mc -> CompletableFuture.completedFuture(fn.apply(mc)));
 	}
 
-	static ToolResult actExclusiveConfirmed(Agent a, String name, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
+	static ToolResult actExclusiveConfirmed(ToolHost a, String name, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
 		return actConfirmed(a, mc -> {
 			ToolResult busy = a.tasks.claim(name, false);
 			return busy == null ? fn.apply(mc) : CompletableFuture.completedFuture(busy);
 		});
 	}
 
-	static ToolResult actConfirmed(Agent a, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
+	static ToolResult actConfirmed(ToolHost a, Function<Minecraft, CompletableFuture<ToolResult>> fn) throws Exception {
 		a.idle.touch();
 		var pending = ClientThread.call(() -> {
 			Minecraft mc = Minecraft.getInstance();
@@ -126,7 +125,7 @@ public final class Tools {
 	 * 註冊會開始背景任務的工具。每個都多兩個參數(說明寫在 instructions，不在每個工具重複)：
 	 * replace(取代進行中的任務)和 wait_sec(任務開始後等到結束才回傳，預設 30 秒，0 立刻回傳)。
 	 */
-	static void taskTool(ToolRegistry t, Agent a, String name, String description, Hints hints, Schema schema,
+	static void taskTool(ToolRegistry t, ToolHost a, String name, String description, Hints hints, Schema schema,
 								 ToolRegistry.Handler handler) {
 		t.register(name, description, hints, schema
 				.bool("replace", null, false).def(false)
@@ -150,15 +149,15 @@ public final class Tools {
 	}
 
 	/** taskOnly：特定任務結束或目前無任務時回傳，進度事件留在佇列。 */
-	static String awaitTask(Agent a, String via, String toolName, int sec, boolean taskOnly, long expectedId) throws InterruptedException {
+	static String awaitTask(ToolHost a, String via, String toolName, int sec, boolean taskOnly, long expectedId) throws InterruptedException {
 		var task = a.tasks.pendingResult();
 		long id = expectedId > 0 ? expectedId : task == null ? 0 : task.id();
 		java.util.function.BooleanSupplier keepWaiting = () -> !taskOnly
 			|| (task != null && task.id() == id && a.tasks.pendingResult() == task);
 		EventQueue.Delivery delivery = taskOnly
-			? a.events.awaitDelivery(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
-			: a.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
-		String text = a.recordEventDelivery(via, toolName, delivery);
+			? a.kit.events.awaitDelivery(sec * 1000L, keepWaiting, EventQueue::wakesTaskWait)
+			: a.kit.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
+		String text = a.deliveries.record(via, toolName, delivery);
 		// 任務可能在這幾行之間結束(client thread)：只讀一次，回「還在跑」或「結案」其中之一，不會兩個都漏掉
 		boolean running = taskOnly && keepWaiting.getAsBoolean();
 		if (taskOnly && !running && id > 0) {
@@ -386,8 +385,7 @@ public final class Tools {
 
 	// ---- 註冊 ----
 
-	public static void registerAll(Agent a) {
-		ToolRegistry t = a.tools;
+	public static void registerAll(ToolRegistry t, ToolHost a) {
 		ObserveTools.register(t, a);
 		ActionTools.register(t, a);
 		WorldTools.register(t, a);

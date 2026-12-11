@@ -6,7 +6,6 @@ import blockagent.game.scan.PortalScan;
 import blockagent.game.scan.Reach;
 import blockagent.core.combat.RangedFacts;
 import blockagent.game.scan.RangedItems;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.AreaInspection;
@@ -73,7 +72,7 @@ final class EntityTools {
 	private EntityTools() {
 	}
 
-	static void register(ToolRegistry t, Agent a) {
+	static void register(ToolRegistry t, ToolHost a) {
 		// ===== 跟其他玩家、生物、載具互動 =====
 		taskTool(t, a, "follow", "Follow a player at a distance until time is up, they vanish, stop, or pause. Only when you decide to.",
 			Hints.ACTION, Schema.object().string("player", "Name as shown by get_players", true)
@@ -103,7 +102,7 @@ final class EntityTools {
 					Entity e = resolveEntity(mc, target, 48, x -> x != mc.player);
 					if (e == null || !e.isAlive()) return entityNotFound(target, 48);
 					if (item != null && Inv.count(mc.player, item) == 0) return missingItem(item, 0, 1);
-					var v = a.guard.canInteract(e);
+					var v = a.kit.guard.canInteract(e);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
 					String livestock = livestockAction(e, item);
 					ToolResult penned = livestock == null ? null : useLivestock(mc, e, livestock);
@@ -165,7 +164,7 @@ final class EntityTools {
 					Entity e = resolveEntity(mc, target, 24, x -> x != mc.player && !(x instanceof net.minecraft.world.entity.player.Player));
 					if (e == null || !e.isAlive()) return entityNotFound(target, 24);
 					if (mc.player.getVehicle() == e) return ToolResult.ok(Kv.of("OK already_riding").put("target", Fmt.entityId(e)).put("id", e.getId()));
-					var v = a.guard.canInteract(e);
+					var v = a.kit.guard.canInteract(e);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
 					return a.tasks.start(new MountTask(a.kit, e), g.bool("replace", false), null);
 				});
@@ -394,7 +393,7 @@ final class EntityTools {
 	}
 
 	/** herd：找動物、看圍欄的門與柱子、挑引導方式，擋下一定做不到的情況。 */
-	private static ToolResult herd(Agent a, Minecraft mc, String type, AreaInspection.Region region, int count, HerdTask.Method asked,
+	private static ToolResult herd(ToolHost a, Minecraft mc, String type, AreaInspection.Region region, int count, HerdTask.Method asked,
 								   boolean tie, boolean replace) {
 		LocalPlayer p = mc.player;
 		Identifier id = Identifier.tryParse(type);
@@ -451,7 +450,7 @@ final class EntityTools {
 		return a.tasks.start(new HerdTask(a.kit, mc.level, type, pen, method, lure, count, tie, s.penned()), replace, pre.toString());
 	}
 
-	private static ToolResult livestock(Agent a, Minecraft mc, LivestockTask.Action action, String type, AreaInspection.Region region,
+	private static ToolResult livestock(ToolHost a, Minecraft mc, LivestockTask.Action action, String type, AreaInspection.Region region,
 										Integer count, int keep, boolean replace) {
 		LocalPlayer p = mc.player;
 		if (type.isEmpty() || type.equals("minecraft:")) {
@@ -571,7 +570,7 @@ final class EntityTools {
 	}
 
 	/** trade：找商人(可用 id、種類或村民職業指定)並擋下一定開不了交易畫面的情況(幼年、睡覺、沒職業或傻子)。 */
-	private static ToolResult trade(Agent a, Minecraft mc, String target, boolean list, int offer, int count, boolean replace) {
+	private static ToolResult trade(ToolHost a, Minecraft mc, String target, boolean list, int offer, int count, boolean replace) {
 		java.util.function.Predicate<Entity> merchant = x -> x instanceof net.minecraft.world.entity.npc.villager.AbstractVillager;
 		String job = target == null ? null : professionName(target);
 		Entity e;
@@ -620,7 +619,7 @@ final class EntityTools {
 	}
 
 	/** barter：確認有金錠、有金甲可穿，再挑成年、不生氣的豬布林(沒指定時先挑手上沒在看別的金錠、最近的)。 */
-	private static ToolResult barter(Agent a, Minecraft mc, String target, int count, boolean replace) {
+	private static ToolResult barter(ToolHost a, Minecraft mc, String target, int count, boolean replace) {
 		LocalPlayer p = mc.player;
 		int gold = Inv.count(p, Items.GOLD_INGOT);
 		if (gold < 1) return missingItem(Items.GOLD_INGOT, 0, count);
@@ -668,18 +667,18 @@ final class EntityTools {
 	}
 
 	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向。 */
-	private static ToolResult throwEye(Agent a, Minecraft mc, ItemMatcher matcher) {
+	private static ToolResult throwEye(ToolHost a, Minecraft mc, ItemMatcher matcher) {
 		LocalPlayer p = mc.player;
 		if (Inv.countWithOffhand(p, Items.ENDER_EYE, matcher) == 0) return missingItem(Items.ENDER_EYE, 0, 1, matcher);
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!a.hands.holdBest(mc, Items.ENDER_EYE, matcher)) {
+		if (!a.kit.hands.holdBest(mc, Items.ENDER_EYE, matcher)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", "ender_eye"), "could not take the item into the hand");
 		}
 		return a.tasks.start(new EyeThrowTask(a.kit), false, null);
 	}
 
 	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容；其餘對方塊用或直接使用(支援副手與 match)。 */
-	static CompletableFuture<ToolResult> useItem(Agent a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
+	static CompletableFuture<ToolResult> useItem(ToolHost a, Minecraft mc, Item item, BlockPos pos, ItemMatcher matcher, int page) {
 		LocalPlayer p = mc.player;
 		if (pos == null && (item == Items.WRITTEN_BOOK || item == Items.WRITABLE_BOOK)) {
 			int idx = Inv.findBestWithOffhand(p, item, matcher);
@@ -730,24 +729,24 @@ final class EntityTools {
 			}
 		}
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!a.hands.holdBest(mc, item, matcher)) {
+		if (!a.kit.hands.holdBest(mc, item, matcher)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT,
 				Kv.of().put("item", Inv.id(item)), "could not take the item into the hand"));
 		}
 		var before = Inv.summaryWithOffhand(p);
-		long mark = a.guard.blockMark();
+		long mark = a.kit.guard.blockMark();
 		InteractionResult r = InteractionResult.PASS;
 		if (bucketHit != null) {
 			r = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, bucketHit);
 		} else if (pos != null) {
-			r = a.hands.useOnPastShield(mc, pos, Reach.exposedFaceToward(mc, pos));
+			r = a.kit.hands.useOnPastShield(mc, pos, Reach.exposedFaceToward(mc, pos));
 		}
 		BlockPos fluidTarget = null;
-		if (!r.consumesAction() && a.guard.blockedAfter(mark) == null) {
+		if (!r.consumesAction() && a.kit.guard.blockedAfter(mark) == null) {
 			if (bucketHit != null) fluidTarget = BucketUse.fluidTarget(mc.level, p, bucket, bucketHit);
 			r = mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
 		}
-		var blocked = a.guard.blockedAfter(mark);
+		var blocked = a.kit.guard.blockedAfter(mark);
 		if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint()));
 		if (!r.consumesAction()) {
 			if (targetComposter && !heldCompostable && wasComposterLevel < ComposterBlock.READY) {
@@ -760,7 +759,7 @@ final class EntityTools {
 		if (targetComposter && (wasComposterLevel == ComposterBlock.READY || heldCompostable)) {
 			var level = mc.level;
 			int seq = ((ClientLevelAccessor) level).blockagent$predictionHandler().currentSequence();
-			return a.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
+			return a.kit.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
 				if (!acked || mc.level != level || mc.player == null) {
 					return ToolResult.ok(Kv.of("OK used").add(at).put("level", wasComposterLevel).put("state_pending", true));
 				}

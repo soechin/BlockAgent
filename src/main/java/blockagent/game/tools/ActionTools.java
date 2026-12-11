@@ -9,7 +9,6 @@ import blockagent.game.nav.Goals;
 import blockagent.game.act.Hands;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.FillCommands;
@@ -74,7 +73,7 @@ final class ActionTools {
 	private ActionTools() {
 	}
 
-	static void register(ToolRegistry t, Agent a) {
+	static void register(ToolRegistry t, ToolHost a) {
 		// ===== 基本動作 =====
 		t.register("stop", "Stop the current background task.", Hints.IDEMPOTENT, Schema.object().build(),
 			args -> act(a, mc -> {
@@ -83,14 +82,14 @@ final class ActionTools {
 				var cur = a.tasks.current();
 				if (cur != null) ToolRegistry.setCurrentTaskId(cur.id());
 				a.tasks.cancel("stopped by AI");
-				a.walks.release();
+				a.kit.walks.release();
 				return ToolResult.ok(cur != null ? Kv.of("OK stopped").put("task", cur.name()).toString() : "OK no_task");
 			}));
 		t.register("set_status", "Set the one sentence the user sees on the HUD under the task line: what you are doing and why, "
 				+ "in the user's language. It stays until you set another; empty clears.",
 			Hints.IDEMPOTENT, Schema.object().string("text", "Max " + STATUS_TEXT_MAX + " chars", true).build(),
 			args -> {
-				a.setStatusText(hudText(new Args(args).str("text"), STATUS_TEXT_MAX));
+				a.statusText.accept(hudText(new Args(args).str("text"), STATUS_TEXT_MAX));
 				return ToolResult.ok("OK status_set");
 			});
 		taskTool(t, a, "goto", "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing "
@@ -157,7 +156,7 @@ final class ActionTools {
 				return act(a, mc -> {
 					boolean direct = FillCommands.available(mc);
 					if (!AreaInspection.validTarget(mc.level, p)) return invalidBlockTarget(p);
-					RuleGuard.Verdict v = a.guard.canBreak(mc.level, p);
+					RuleGuard.Verdict v = a.kit.guard.canBreak(mc.level, p);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint());
 					BlockState before = mc.level.getBlockState(p);
 					// 容器等方塊保留原版玩家挖掘的物品掉落與方塊實體處理。
@@ -222,7 +221,7 @@ final class ActionTools {
 					return actExclusive(a, "equip", mc -> unequip(mc, slot));
 				}
 				Item item = parseItem(rawItem);
-				return actExclusive(a, "equip", mc -> equip(a.hands, mc, item, slot, matcher));
+				return actExclusive(a, "equip", mc -> equip(a.kit.hands, mc, item, slot, matcher));
 			});
 		taskTool(t, a, "eat", "Eat food or drink a consumable (potion, milk_bucket, honey_bottle). Omit item to pick the best safe food.",
 			Hints.ACTION, Schema.object().string("item", null, false)
@@ -259,7 +258,7 @@ final class ActionTools {
 					if (dragon != null || norm(target).equals("minecraft:ender_dragon")) return startDragon(a, mc, (EnderDragon) dragon, target, replace);
 					Entity e = resolveEntity(mc, target, 48, x -> x instanceof LivingEntity && x != mc.player);
 					if (!(e instanceof LivingEntity mob) || !mob.isAlive()) return entityNotFound(target, 48);
-					var verdict = a.guard.canAttack(mob);
+					var verdict = a.kit.guard.canAttack(mob);
 					if (!verdict.allowed()) return ToolResult.error(verdict.code(), Kv.of().put("target", target), verdict.reason(), verdict.hint());
 					if (mob instanceof net.minecraft.world.entity.animal.Animal && !blockagent.game.scan.Threats.isHostileType(mob)) {
 						ToolResult penned = EntityTools.useLivestock(mc, mob, "cull");
@@ -314,7 +313,7 @@ final class ActionTools {
 	private static final double DRAGON_RANGE = 512;
 
 	/** hunt(target=ender_dragon)：開工前的檢查與提醒。 */
-	private static ToolResult startDragon(Agent a, Minecraft mc, EnderDragon dragon, String target, boolean replace) {
+	private static ToolResult startDragon(ToolHost a, Minecraft mc, EnderDragon dragon, String target, boolean replace) {
 		LocalPlayer p = mc.player;
 		if (!mc.level.dimension().equals(Level.END)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("target", target), "the ender dragon is only fought in the End",
@@ -340,14 +339,14 @@ final class ActionTools {
 	}
 
 
-	private static CompletableFuture<ToolResult> useBlock(Agent a, Minecraft mc, BlockPos p) {
+	private static CompletableFuture<ToolResult> useBlock(ToolHost a, Minecraft mc, BlockPos p) {
 		if (!Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
 		BlockState st = mc.level.getBlockState(p);
 		if (st.is(Blocks.LECTERN) && st.getValue(LecternBlock.HAS_BOOK)) {
 			return CompletableFuture.completedFuture(a.tasks.start(new LecternReadTask(a.kit, p), false, null));
 		}
 		Kv at = Kv.of().put("block", RuleGuard.shortId(st)).put("pos", Fmt.pos(p));
-		if (a.tracker.placementPending(p)) {
+		if (a.kit.tracker.placementPending(p)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.BUSY, at, "still confirming a block change here"));
 		}
 		// 26.3 ComposterBlock：第 7 層不論空手或拿可堆肥物都不會改方塊；未滿 8 層且主手不可堆肥時 useWithoutItem 回 PASS，
@@ -365,9 +364,9 @@ final class ActionTools {
 		}
 		// 牽著動物點柵欄：伺服器把牠們綁上去，客戶端原版只回 PASS(javap 26.3 FenceBlock.useWithoutItem)
 		int leading = st.is(net.minecraft.tags.BlockTags.FENCES) ? net.minecraft.world.entity.Leashable.leashableLeashedTo(mc.player).size() : 0;
-		long mark = a.guard.blockMark();
+		long mark = a.kit.guard.blockMark();
 		var r = Moves.useOn(mc, p, Reach.faceToward(mc.player, p));
-		var blocked = a.guard.blockedAfter(mark);
+		var blocked = a.kit.guard.blockedAfter(mark);
 		if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), at, blocked.reason(), blocked.hint()));
 		if (leading > 0) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK used").add(at).put("tying", leading)));
 		if (!r.consumesAction()) {
@@ -377,7 +376,7 @@ final class ActionTools {
 			int wasLevel = st.getValue(ComposterBlock.LEVEL);
 			var level = mc.level;
 			int seq = ((ClientLevelAccessor) level).blockagent$predictionHandler().currentSequence();
-			return a.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
+			return a.kit.tracker.confirmBlockChangedAck(level, seq).thenApply(acked -> {
 				if (!acked || mc.level != level) {
 					return ToolResult.ok(Kv.of("OK used").add(at).put("level", wasLevel).put("state_pending", true));
 				}
@@ -389,7 +388,7 @@ final class ActionTools {
 		if (now == st && (st.is(Blocks.LEVER) || st.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock
 			&& !st.getValue(BlockStateProperties.POWERED))) {
 			var call = ToolRegistry.currentCall();
-			return a.tracker.confirmBlockUpdate(mc.level, p).thenApply(confirm -> {
+			return a.kit.tracker.confirmBlockUpdate(mc.level, p).thenApply(confirm -> {
 				if (confirm.state() == null) {
 					if (call != null) call.addNote(confirm.logNote(null, null));
 					return ToolResult.ok(Kv.of("OK used").add(at).put("state_pending", true));
@@ -433,7 +432,7 @@ final class ActionTools {
 			"composter is full and composting (ready in ~1s)", "wait ~1s, then use_block to collect bone_meal");
 	}
 
-	private static CompletableFuture<ToolResult> placeBlock(Agent a, Minecraft mc, BlockPos p, Item item, boolean replace) {
+	private static CompletableFuture<ToolResult> placeBlock(ToolHost a, Minecraft mc, BlockPos p, Item item, boolean replace) {
 		if (!(item instanceof BlockItem bi)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "not a block item"));
 		}
@@ -445,7 +444,7 @@ final class ActionTools {
 		BlockState cur = mc.level.getBlockState(p);
 		direct &= FillCommands.directAllowed(mc, cur, bi);
 		if (!direct && !Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
-		RuleGuard.Verdict v = a.guard.canPlaceInto(mc.level, p);
+		RuleGuard.Verdict v = a.kit.guard.canPlaceInto(mc.level, p);
 		if (!v.allowed()) return CompletableFuture.completedFuture(ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint()));
 		if (!cur.isAir() && !cur.canBeReplaced()) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT,
@@ -468,7 +467,7 @@ final class ActionTools {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)),
 				"no adjacent solid, non-interactive block to place against", "place a supporting block first"));
 		}
-		if (a.tracker.placementPending(p)) {
+		if (a.kit.tracker.placementPending(p)) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.BUSY, Kv.of().put("pos", Fmt.pos(p)),
 				"still confirming the previous placement here", "retry in a moment"));
 		}
@@ -478,16 +477,16 @@ final class ActionTools {
 		ToolResult busy = a.tasks.claim("place_block", replace);
 		if (busy != null) return CompletableFuture.completedFuture(busy);
 		if ((idx >= 9 || idx == Inv.OFFHAND_SLOT) && mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-		if (!a.hands.holdOrFromOffhand(mc, s -> s.is(item))) {
+		if (!a.kit.hands.holdOrFromOffhand(mc, s -> s.is(item))) {
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)),
 				"could not take the item into the hand"));
 		}
 		BlockPos against = p.relative(support);
 		var menu = mc.player.containerMenu;
-		long mark = a.guard.blockMark();
+		long mark = a.kit.guard.blockMark();
 		var r = Moves.useOn(mc, against, support.getOpposite());
 		if (!r.consumesAction()) {
-			var blocked = a.guard.blockedAfter(mark);
+			var blocked = a.kit.guard.blockedAfter(mark);
 			if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), Kv.of().put("pos", Fmt.pos(p)), blocked.reason(), blocked.hint()));
 			if (PlaceBlock.entityBlocksPlacement(mc, p, bi.getBlock().defaultBlockState())) {
 				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)),
@@ -500,7 +499,7 @@ final class ActionTools {
 		Block expected = predicted != cur && !predicted.isAir() ? predicted.getBlock() : bi.getBlock();
 		BlockState expectedState = expected.defaultBlockState();
 		var call = ToolRegistry.currentCall();
-		return a.tracker.confirmPlacement(mc.level, p, expected).thenApply(confirm -> {
+		return a.kit.tracker.confirmPlacement(mc.level, p, expected).thenApply(confirm -> {
 			BlockState state = confirm.state();
 			Kv at = Kv.of().put("item", Inv.id(item)).put("pos", Fmt.pos(p));
 			if (state != null && state.is(expected)) return ToolResult.ok(Kv.of("OK placed").add(at).put("state", RuleGuard.shortId(state)));
@@ -524,7 +523,7 @@ final class ActionTools {
 	}
 
 	/** place_block 指定 facing/half/sneak：創造模式能用指令時直接寫進狀態，否則模擬鄰格與點擊高度。 */
-	private static ToolResult placeStructured(Agent a, Minecraft mc, BlockPos p, Item item, Direction facing, String half, boolean sneak, boolean replace) {
+	private static ToolResult placeStructured(ToolHost a, Minecraft mc, BlockPos p, Item item, Direction facing, String half, boolean sneak, boolean replace) {
 		Kv at = Kv.of().put("item", Inv.id(item)).put("pos", Fmt.pos(p))
 			.put("facing", facing == null ? null : facing.getSerializedName())
 			.put("half", half)
@@ -537,7 +536,7 @@ final class ActionTools {
 		if (half != null && !Facing.hasHalf(def)) return noHalf(at, def);
 		if (!AreaInspection.validTarget(mc.level, p)) return invalidBlockTarget(p);
 		BlockState cur = mc.level.getBlockState(p);
-		RuleGuard.Verdict v = a.guard.canPlaceInto(mc.level, p);
+		RuleGuard.Verdict v = a.kit.guard.canPlaceInto(mc.level, p);
 		if (!v.allowed()) return ToolResult.error(v.code(), at, v.reason(), v.hint());
 		if (!cur.isAir() && !cur.canBeReplaced()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("block", RuleGuard.shortId(cur)), "position is occupied",
@@ -566,7 +565,7 @@ final class ActionTools {
 			return a.tasks.start(new CommandBlockTask(a.kit, mc.level, p, cur, desired), replace, null);
 		}
 		if (!Reach.canReach(mc.player, p)) return tooFar(p);
-		if (a.tracker.placementPending(p)) {
+		if (a.kit.tracker.placementPending(p)) {
 			return ToolResult.error(ErrorCode.BUSY, at, "still confirming the previous placement here", "retry in a moment");
 		}
 		if (Inv.countWithOffhand(mc.player, item) == 0) return missingItem(item, 0, 1);
@@ -595,7 +594,7 @@ final class ActionTools {
 
 
 	/** eat：未指定 item 照 {@link blockagent.core.Survival#pickFood} 挑(ARCHITECTURE §5.3)；指定 item 支援所有帶 CONSUMABLE 的食物與飲品。 */
-	private static ToolResult startEat(Agent a, Minecraft mc, Item item, ItemMatcher matcher, boolean replace) {
+	private static ToolResult startEat(ToolHost a, Minecraft mc, Item item, ItemMatcher matcher, boolean replace) {
 		LocalPlayer p = mc.player;
 		Item chosenItem = item;
 		ItemStack chosenStack = ItemStack.EMPTY;
@@ -639,10 +638,10 @@ final class ActionTools {
 	/**
 	 * 目的地被怪物圍住(在遠程怪射程或近戰怪 8 格內)：尋路會盡量繞開，但目的地本身繞不開，先告訴 AI。
 	 */
-	static void warnHostileDestination(Agent a, Minecraft mc, int x, Integer y, int z) {
-		String near = a.danger.nearDestination(mc, x, y, z, a.tick());
+	static void warnHostileDestination(ToolHost a, Minecraft mc, int x, Integer y, int z) {
+		String near = a.kit.danger.nearDestination(mc, x, y, z, a.kit.tick());
 		if (near.isEmpty()) return;
-		a.events.add("destination_hostile", blockagent.core.Event.Level.PROMPT, Kv.of().put("target", x + "," + (y == null ? "~" : y) + "," + z)
+		a.kit.events.add("destination_hostile", blockagent.core.Event.Level.PROMPT, Kv.of().put("target", x + "," + (y == null ? "~" : y) + "," + z)
 			.put("hostiles", near).toString());
 	}
 
@@ -732,13 +731,13 @@ final class ActionTools {
 		return ToolResult.ok(Kv.of("OK equipped").add(what));
 	}
 
-	static ToolResult attack(Agent a, Minecraft mc, String target, boolean replace) {
+	static ToolResult attack(ToolHost a, Minecraft mc, String target, boolean replace) {
 		LocalPlayer p = mc.player;
 		Entity e = resolveEntity(mc, target, 16, x -> x instanceof LivingEntity || x instanceof EndCrystal);
 		if (e == null || !e.isAlive()) return entityNotFound(target, 16);
 		Kv who = Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId());
 		if (e instanceof EndCrystal crystal) return CrystalTask.begin(a.kit, a.tasks, mc, crystal, who, replace);
-		RuleGuard.Verdict v = a.guard.canAttack(e);
+		RuleGuard.Verdict v = a.kit.guard.canAttack(e);
 		if (!v.allowed()) return ToolResult.error(v.code(), who, v.reason(), v.hint());
 		if (!p.isWithinEntityInteractionRange(e, 0)) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, who.put("dist", Math.round(e.distanceTo(p))), "out of reach",
@@ -747,7 +746,7 @@ final class ActionTools {
 		ToolResult busy = a.tasks.claim("attack", replace);
 		if (busy != null) return busy;
 		Moves.lookAt(p, e.getBoundingBox().getCenter());
-		a.attack.strike(mc, e, ActionLog.Source.ai);
+		a.kit.attack.strike(mc, e, ActionLog.Source.ai);
 		return ToolResult.ok(Kv.of("OK hit").add(who).put("hp_left", e instanceof LivingEntity le ? Math.round(le.getHealth()) : null));
 	}
 

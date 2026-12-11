@@ -3,13 +3,11 @@ package blockagent.game.tools;
 
 import blockagent.game.scan.BlockScan;
 import blockagent.game.Advancements;
-import blockagent.game.Agent;
 import blockagent.game.ClientThread;
 import blockagent.game.Fmt;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.Observation;
 import blockagent.game.world.RuleGuard;
-import blockagent.BlockAgentMod;
 import blockagent.core.AdvancementBook;
 import blockagent.core.ChatPolicy;
 import blockagent.game.reflex.Reflexes;
@@ -40,11 +38,11 @@ final class ObserveTools {
 	private ObserveTools() {
 	}
 
-	static void register(ToolRegistry t, Agent a) {
+	static void register(ToolRegistry t, ToolHost a) {
 		// ===== 觀察 =====
 		t.register("get_self", "Own status: pos, dimension, biome, facing, game mode, hp/food/air/xp, effects, held items "
 				+ "(durability, enchantments, potion), armor, inventory, task, session, reflexes, time.",
-			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.self(mc))));
+			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.kit.observation.self(mc))));
 		t.register("get_surroundings", "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks "
 				+ "with owner (incl. written signs), item frames, mobs per species (nearest id; villager jobs), vehicles, dropped items.",
 			Hints.READ, Schema.object().integer("radius", null, false).range(4, 48).def(16)
@@ -53,7 +51,7 @@ final class ObserveTools {
 				Args g = new Args(args);
 				int r = g.integer("radius", 16, 4, 48);
 				boolean d = g.bool("detail", false);
-				return observe(mc -> ToolResult.ok(a.observation.surroundings(mc, r, d)));
+				return observe(mc -> ToolResult.ok(a.kit.observation.surroundings(mc, r, d)));
 			});
 		t.register("inspect_area", "Read a box of blocks in the current dimension: per-block pos, state, owner (and sign text), "
 				+ "or a summary of block counts. Unloaded cells are marked.",
@@ -75,7 +73,7 @@ final class ObserveTools {
 				};
 				int offset = g.integer("offset", 0, 0, AreaInspection.MAX_VOLUME);
 				int limit = g.integer("limit", AreaInspection.PAGE_SIZE, 1, AreaInspection.MAX_LIMIT);
-				return observe(mc -> AreaInspection.inspect(mc.level, a.observation, region, details, filter, offset, limit));
+				return observe(mc -> AreaInspection.inspect(mc.level, a.kit.observation, region, details, filter, offset, limit));
 			});
 		t.register("find_blocks", "Find the nearest blocks of given types in loaded chunks, with owner.",
 			Hints.READ, Schema.object().string("type", "Block id or group (log, bed, door, stairs, slab, fence, trapdoor, plank, wool, crop, sapling, iron_ore incl. deepslate, "
@@ -95,7 +93,7 @@ final class ObserveTools {
 				return observe(mc -> findBlocks(a, mc, groups, r, max, minY, maxY, sourceOnly));
 			});
 		t.register("get_players", "Other players in tracking range: pos, direction, held item, armor, recent activity (guessed).",
-			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.observation.players(mc))));
+			Hints.READ, Schema.object().build(), args -> observe(mc -> ToolResult.ok(a.kit.observation.players(mc))));
 		t.register("get_advancements", "Your advancements as the game shows them (like the advancement screen): done/visible per tab and "
 				+ "the open ones with their description; open ones with several criteria list the missing ones. Hidden ones and ones "
 				+ "deeper in a tab appear as you progress. When truncated, repeat with the same tab/status and offset=next_offset.",
@@ -157,7 +155,7 @@ final class ObserveTools {
 				Args g = new Args(args);
 				int requested = g.integer("max_wait_sec", 30, 1, 120);
 				boolean taskOnly = g.bool("task_only", false);
-				if (a.session.state() == blockagent.core.Session.State.ENDED && a.events.size() == 0) {
+				if (a.session.state() == blockagent.core.Session.State.ENDED && a.kit.events.size() == 0) {
 					return ToolResult.error(ErrorCode.SESSION_ENDED, "session ended", "end your turn");
 				}
 				boolean running = a.session.state() == blockagent.core.Session.State.RUNNING;
@@ -256,9 +254,9 @@ final class ObserveTools {
 							n = a.plan.done();
 							empty = a.plan.isEmpty();
 							if (n != 0) {
-								a.planChanged();
+								a.planChanged.run();
 								next = a.plan.current();
-								suffix = a.planSuffix();
+								suffix = a.planSuffix.get();
 							}
 						}
 						if (n == 0) {
@@ -276,8 +274,8 @@ final class ObserveTools {
 							if (!a.memory.loaded()) return notInWorld();
 							String err = a.plan.set(g.str("goal"), "", steps, "ai");
 							if (err != null) return ToolResult.error(ErrorCode.INVALID_ARGUMENT, err);
-							a.planChanged();
-							suffix = a.planSuffix();
+							a.planChanged.run();
+							suffix = a.planSuffix.get();
 						}
 						return ToolResult.ok(Kv.of("OK plan_set") + suffix);
 					}
@@ -285,7 +283,7 @@ final class ObserveTools {
 						synchronized (a.plan) {
 							if (!a.memory.loaded()) return notInWorld();
 							a.plan.clear();
-							a.planChanged();
+							a.planChanged.run();
 						}
 						return ToolResult.ok("OK plan_cleared");
 					}
@@ -323,12 +321,12 @@ final class ObserveTools {
 	}
 
 	private static ToolResult memorySaveError(String key, IOException e) {
-		BlockAgentMod.LOG.warn("寫入記憶失敗：{}", e.toString());
+		org.slf4j.LoggerFactory.getLogger("blockagent").warn("寫入記憶失敗：{}", e.toString());
 		return ToolResult.error(ErrorCode.INTERNAL, Kv.of().put("key", key), "could not save the world's memory",
 			"check the game log and retry after fixing storage");
 	}
 
-	private static ToolResult findBlocks(Agent a, Minecraft mc, Map<String, List<Block>> groups, int r, int max, int minY, int maxY, boolean sourceOnly) {
+	private static ToolResult findBlocks(ToolHost a, Minecraft mc, Map<String, List<Block>> groups, int r, int max, int minY, int maxY, boolean sourceOnly) {
 		List<String> missing = new ArrayList<>();
 		StringBuilder sb = new StringBuilder();
 		Vec3 me = mc.player.position();
@@ -343,7 +341,7 @@ final class ObserveTools {
 			for (BlockPos p : found) {
 				BlockState st = mc.level.getBlockState(p);
 				sb.append("\n- ").append(Fmt.rel(Kv.of(RuleGuard.shortId(st)).put("pos", Fmt.pos(p)), me, Vec3.atCenterOf(p))
-					.put("owner", a.guard.ownerLabel(p, st)));
+					.put("owner", a.kit.guard.ownerLabel(p, st)));
 			}
 		}
 		if (sb.isEmpty()) {

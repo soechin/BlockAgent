@@ -3,7 +3,6 @@ package blockagent.game.tools;
 
 import blockagent.game.world.Creative;
 import blockagent.game.scan.PortalScan;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.build.BuildPreflight;
@@ -58,7 +57,7 @@ public final class Portals {
 	 * @param origin 框架左下角(底框那一層)；null 時放在面前 3 格、正對自己
 	 * @param axis   "x"、"z" 或 null(依面向)
 	 */
-	public static ToolResult build(Agent a, Minecraft mc, BlockPos origin, String axis, boolean replace) {
+	public static ToolResult build(ToolHost a, Minecraft mc, BlockPos origin, String axis, boolean replace) {
 		LocalPlayer p = mc.player;
 		if (mc.level.dimension().equals(Level.END)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("dim", "the_end"), "nether portals do not light in the End");
@@ -111,7 +110,7 @@ public final class Portals {
 		}
 		BlockPos min = pos(layout.corners().get(0)), max = pos(layout.corners().get(3));
 		var design = new BuildPreflight.Design(cells, AreaInspection.Region.between(min, max), null, Set.of());
-		var check = BuildPreflight.inspect(a.guard, mc, design);
+		var check = BuildPreflight.inspect(a.kit.guard, mc, design);
 		at.put("matching", check.existing() + "/" + cells.size());
 		if (!check.blockers().isEmpty()) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, at.raw(check.skipped(6)), "some portal cells are blocked or unsupported",
@@ -128,7 +127,7 @@ public final class Portals {
 				: new BuildTask(a.kit, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
-		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, a.nav.scaffoldItems()) : null;
+		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, a.kit.nav.scaffoldItems()) : null;
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));
@@ -140,7 +139,7 @@ public final class Portals {
 	 * @param target 指定的傳送門格；null 時找 {@link #SEARCH_RADIUS} 格內最近的地獄門或終界門，都沒有再找
 	 *               {@link GatewayTask#SEARCH} 格內最近的折躍門
 	 */
-	public static ToolResult enter(Agent a, Minecraft mc, BlockPos target, boolean replace) {
+	public static ToolResult enter(ToolHost a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
 		BlockPos gateway = gateway(mc, target);
 		if (gateway != null) {
@@ -176,7 +175,7 @@ public final class Portals {
 	}
 
 	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來。 */
-	public static ToolResult fill(Agent a, Minecraft mc, BlockPos target, boolean replace) {
+	public static ToolResult fill(ToolHost a, Minecraft mc, BlockPos target, boolean replace) {
 		LocalPlayer p = mc.player;
 		List<EndPortalPlanner.Frame> frames = target != null ? PortalScan.frames(mc.level, target, 4) : PortalScan.frames(mc.level, p.blockPosition(), SEARCH_RADIUS);
 		EndPortalPlanner.Ring ring = EndPortalPlanner.find(frames);
