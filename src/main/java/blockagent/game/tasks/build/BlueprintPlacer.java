@@ -58,6 +58,10 @@ final class BlueprintPlacer {
 
 	/** 一次最多給導航幾個站位當目標，免得算路太久(經驗值)。 */
 	private static final int MAX_GOAL_CANDIDATES = 16;
+	/** 身體壓在要放的格子上時往外讓開的距離：離開那一格又仍在觸及範圍內(幾何推導，同 light_area、plant)。 */
+	private static final double STEP_ASIDE_DISTANCE = 2;
+	/** 讓開最多等這麼久(同 light_area)。 */
+	private static final int STEP_ASIDE_MAX_TICKS = 40;
 	/** 這一格這次不做了、也不記原因(點下去之前世界剛好變了)，下一輪重新挑。 */
 	private static final Outcome RETRY = Outcome.changed(ErrorCode.INTERRUPTED, "retry");
 
@@ -195,6 +199,8 @@ final class BlueprintPlacer {
 		}
 		BlockPos pos = new BlockPos(picked.pos().x(), picked.pos().y(), picked.pos().z());
 		BuildTarget target = targets.get(pos);
+		// 身體還壓在這一格上時算不出放法(放下去會卡到自己)：先讓開，下一輪再算
+		if (bodyIn(p, pos)) return Steps.seq(Steps.run(_ -> busy = true), stepAside(task, pos));
 		List<PlanChoice> plans = solveAllPlans(level, p, pos, target);
 		if (plans.isEmpty()) {
 			deferOrFail(pos, "no_way");
@@ -316,12 +322,12 @@ final class BlueprintPlacer {
 		Minecraft mc = Minecraft.getInstance();
 		if (!ensureScaffoldReady(mc)) return Steps.result(never("no_scaffold"));
 		Goal goal = buildPillarGoal(mc, pos, plans);
-		if (goal == null) return Steps.result(later("unreachable"));
+		if (goal == null) return Steps.result(later("no_pillar_spot"));
 		return Steps.seq(
 			Steps.run(_ -> usingScaffoldPath = true),
 			walk(task, goal, pos, plans, BlueprintPlanner.STAND_PATH_STALL_TICKS * 2),
 			Steps.run(_ -> usingScaffoldPath = false),
-			_ -> reachable(pos, plans) ? Outcome.OK : later("unreachable"));
+			_ -> reachable(pos, plans) ? Outcome.OK : later("stand_not_reached"));
 	}
 
 	/** {@code body} 進行期間維持放置方案要的視角與潛行：伺服器用上一次同步的視角與蹲下狀態決定放出來的朝向。 */
@@ -556,6 +562,15 @@ final class BlueprintPlacer {
 			if (Facing.canPlaceAgainst(level, level.getBlockState(n), n, true) && Reach.canReach(p, n)) return true;
 		}
 		return false;
+	}
+
+	/** 往外讓開到身體離開這一格；讓不開就記成這一輪做不成，換別格。 */
+	private Step stepAside(BuildTask task, BlockPos pos) {
+		Goal aside = Goals.away(STEP_ASIDE_DISTANCE, pos);
+		Step walk = WalkTo.toward(task, aside, pos, m -> !bodyIn(m.player, pos), _ -> Outcome.OK);
+		return Steps.seq(Steps.within(STEP_ASIDE_MAX_TICKS, walk, _ -> Outcome.OK), Steps.run(m -> {
+			if (bodyIn(m.player, pos)) deferOrFail(pos, "in_the_way");
+		}));
 	}
 
 	/** 自己的身體還壓在這一格裡：放不進去，要先走開。 */
