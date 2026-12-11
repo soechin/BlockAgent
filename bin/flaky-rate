@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""量遊戲測試情境的通過率：重複跑點名的情境，整理成每個情境一列的 Markdown 表。
+
+  bin/flaky-rate herd_lead_into_pen,farm_fenced_field_through_gate --repeat 10
+  bin/flaky-rate --parse build/flaky-200.log      # 只整理已經跑完的 log
+
+預設 10 倍速(-PtestTickRate=200)；加速下失敗的情境要用較低倍率或原速確認(docs/DEV_RULES.md §4)。
+"""
+
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+LINE = re.compile(r"\[STDOUT\]: \[(case|pass|FAIL|time)\] (.*)$")
+TAG = re.compile(r"^([A-Za-z0-9_]+)(?:#\d+/\d+)?")
+BODY = re.compile(r"\bbody=([\d.]+)s")
+# 失敗訊息只留前面一段當特徵，數字換成 # 讓同一種失敗歸在一起
+SIGNATURE_CHARS = 90
+
+
+def run(cases, repeat, rate, log):
+    cmd = ["./gradlew", "runClientGameTest", f"-PtestCase={cases}", f"-PtestRepeat={repeat}", f"-PtestTickRate={rate}"]
+    print("執行：" + " ".join(cmd), file=sys.stderr)
+    with open(log, "w", encoding="utf-8") as out:
+        subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, check=False)
+
+
+def signature(message):
+    text = message.split("\n", 1)[0]
+    text = re.sub(r"^java\.lang\.\w+: ", "", text)
+    text = re.sub(r"-?\d+(\.\d+)?", "#", text)
+    return text[:SIGNATURE_CHARS]
+
+
+def parse(log):
+    started = Counter()
+    passed = Counter()
+    failures = defaultdict(Counter)
+    bodies = defaultdict(list)
+    for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines():
+        m = LINE.search(line)
+        if not m:
+            continue
+        kind, rest = m.groups()
+        name_match = TAG.match(rest)
+        if not name_match:
+            continue
+        name = name_match.group(1)
+        if kind == "case":
+            started[name] += 1
+        elif kind == "pass":
+            passed[name] += 1
+        elif kind == "FAIL" and "：" in rest and " 有 " not in rest.split("：", 1)[0]:
+            failures[name][signature(rest.split("：", 1)[1])] += 1
+        elif kind == "time":
+            b = BODY.search(rest)
+            if b:
+                bodies[name].append(float(b.group(1)))
+    return started, passed, failures, bodies
+
+
+def table(started, passed, failures, bodies):
+    rows = ["| 情境 | 通過 | 本體中位數 | 失敗特徵(次數) |", "|---|---|---|---|"]
+    order = sorted(started, key=lambda n: (passed[n] / started[n], n))
+    for name in order:
+        sig = "<br>".join(f"{s} ({c})" for s, c in failures[name].most_common())
+        body = f"{median(bodies[name]):.1f}s" if bodies[name] else "—"
+        rows.append(f"| `{name}` | {passed[name]}/{started[name]} | {body} | {sig.replace('|', '/')} |")
+    return "\n".join(rows)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cases", nargs="?", help="逗號分隔的情境名稱(同 -PtestCase，可用 @nav 等題庫)")
+    p.add_argument("--repeat", type=int, default=10)
+    p.add_argument("--rate", type=int, default=200, help="-PtestTickRate，20 是原速")
+    p.add_argument("--log", default=str(ROOT / "build" / "flaky-rate.log"))
+    p.add_argument("--parse", metavar="LOG", help="不跑，只整理這份 log")
+    args = p.parse_args()
+    if args.parse:
+        log = args.parse
+    elif args.cases:
+        log = args.log
+        run(args.cases, args.repeat, args.rate, log)
+    else:
+        p.error("要給情境名稱或 --parse")
+    started, passed, failures, bodies = parse(log)
+    if not started:
+        sys.exit(f"{log} 裡沒有跑到任何情境")
+    print(table(started, passed, failures, bodies))
+
+
+if __name__ == "__main__":
+    main()
