@@ -1,5 +1,7 @@
 package blockagent.game.nav;
 
+import blockagent.core.body.Channel;
+import blockagent.core.body.Claims;
 import blockagent.core.nav.Goal;
 
 import java.util.function.LongSupplier;
@@ -11,11 +13,14 @@ import java.util.function.LongSupplier;
 public final class Walks {
 	private final Nav nav;
 	private final LongSupplier clock;
+	private final Claims claims;
 	private Walk holder;
 
-	public Walks(Nav nav, LongSupplier clock) {
+	/** @param claims 通道現在讓給誰；任務在反射拿著腳的時候設目標會被擋下 */
+	public Walks(Nav nav, LongSupplier clock, Claims claims) {
 		this.nav = nav;
 		this.clock = clock;
+		this.claims = claims;
 	}
 
 	/** 給一個決策者一個走路的把手。 */
@@ -42,6 +47,7 @@ public final class Walks {
 	}
 
 	void go(Walk walk, Goal goal) {
+		claims.need(Channel.MOVE);
 		holder = walk;
 		nav.go(goal);
 	}

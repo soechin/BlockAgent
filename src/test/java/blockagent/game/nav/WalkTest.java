@@ -1,5 +1,6 @@
 package blockagent.game.nav;
 
+import blockagent.core.body.Claims;
 import blockagent.core.nav.Goal;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
@@ -15,7 +16,8 @@ class WalkTest {
 
 	private final FakeNav nav = new FakeNav();
 	private long tick = 100;
-	private final Walks walks = new Walks(nav, () -> tick);
+	private final Claims claims = new Claims();
+	private final Walks walks = new Walks(nav, () -> tick, claims);
 
 	@Test
 	void onlyTheOneWhoSetTheGoalSeesAndStopsIt() {

@@ -1,6 +1,8 @@
 package blockagent.game.step;
 
+import blockagent.core.body.Channel;
 import blockagent.core.result.Outcome;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -23,5 +25,13 @@ public interface Step {
 	/** 這一步現在是不是在走路(脫困反射只看會走路的任務)。 */
 	default boolean moving() {
 		return false;
+	}
+
+	/**
+	 * 這一步現在用到身體的哪些通道。沒有宣告就是全部：反射要用任何一個通道，這一步都會被放棄。
+	 * 確定只用一部分的步驟(例如空著手走路)用 {@link Steps#using} 宣告，反射拿走其餘的通道時它照常進行。
+	 */
+	default Set<Channel> uses() {
+		return Channel.ALL;
 	}
 }

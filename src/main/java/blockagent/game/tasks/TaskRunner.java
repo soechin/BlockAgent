@@ -5,6 +5,8 @@ import blockagent.game.world.TaskPulse;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.Event;
+import blockagent.core.body.Channel;
+import blockagent.core.body.Preempted;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;
 import blockagent.game.ActionLog;
@@ -17,6 +19,7 @@ import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * 同一時間只有一個背景任務(docs/SPEC.md S4.3)。
@@ -62,6 +65,12 @@ public final class TaskRunner {
 	public Task runningTask() {
 		Task t = current;
 		return t != null && !t.suspended ? t : null;
+	}
+
+	/** 正在執行的任務這一 tick 用到身體的哪些通道；沒有任務或已暫停就是都沒用。 */
+	public Set<Channel> uses() {
+		Task t = runningTask();
+		return t == null ? Channel.NONE : t.uses();
 	}
 
 	public Task pendingResult() {
@@ -176,11 +185,19 @@ public final class TaskRunner {
 		} else if (t.elapsed() > t.timeoutTicks && !t.beforeTimeout(mc)) {
 			t.fail(ErrorCode.TIMEOUT, "task exceeded " + t.timeoutTicks / 20 + " s");
 		} else {
+			boolean preempted = false;
+			agent.claims.taskTurn(true);
 			try {
 				t.tick(mc);
+			} catch (Preempted taken) {
+				preempted = true;
 			} catch (RuntimeException e) {
 				t.fail(ErrorCode.INTERNAL, "error while running: " + e);
+			} finally {
+				agent.claims.taskTurn(false);
 			}
+			// 這一步要用反射拿著的通道：這一 tick 不算，暫停到反射結束再從第一步接著做(放掉步驟時已經不在任務那一輪)
+			if (preempted) agent.reflexes.pauseTask();
 		}
 		if (!t.running()) {
 			finish(mc, true);
@@ -213,11 +230,8 @@ public final class TaskRunner {
 		} catch (RuntimeException ignored) {
 			// 收尾失敗不影響結果回報
 		} finally {
-			if (agent.session.isRunning() && !t.suspended) {
-				agent.walks.release();
-				agent.body.handOver(mc);
-				agent.hands.handOver(mc);
-			}
+			// 反射拿著的通道是它在用，不替它收
+			if (agent.session.isRunning() && !t.suspended) agent.handOver(mc, agent.claims.free());
 		}
 		agent.idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
@@ -331,9 +345,8 @@ public final class TaskRunner {
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
-			agent.walks.release();
-			agent.body.handOver(mc);
-			agent.hands.handOver(mc);
+			// 反射已經拿著的通道(任務先前與它並行)是它在用，不替它收
+			agent.handOver(mc, agent.claims.free());
 		}
 		return true;
 	}

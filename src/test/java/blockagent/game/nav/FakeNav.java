@@ -15,6 +15,7 @@ public final class FakeNav implements Nav {
 	public boolean busy;
 	/** 當下那一步不能安全中斷：{@link #stop} 之後還在走。 */
 	public boolean midStep;
+	public boolean handsFree;
 
 	@Override
 	public void go(Goal goal) {
@@ -57,6 +58,11 @@ public final class FakeNav implements Nav {
 	@Override
 	public List<BlockPos> routeAhead(int steps) {
 		return List.of();
+	}
+
+	@Override
+	public boolean handsFree(int steps) {
+		return handsFree;
 	}
 
 	@Override

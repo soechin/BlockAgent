@@ -1,5 +1,7 @@
 package blockagent.game.act;
 
+import blockagent.core.body.Channel;
+import blockagent.core.body.Claims;
 import blockagent.core.combat.Busy;
 import java.util.function.LongSupplier;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
@@ -68,6 +70,7 @@ public final class Hands {
 	private final BooleanSupplier scaffoldAllowed;
 	private final Occupancy busy;
 	private final LongSupplier clock;
+	private final Claims claims;
 	/** 使用鍵是這裡按下的；這一 tick 有人說要繼續用。 */
 	private boolean usePressed;
 	private boolean useWanted;
@@ -78,14 +81,16 @@ public final class Hands {
 	 * @param scaffoldAllowed 導航現在准不准放方塊墊腳
 	 * @param busy            吃東西時在這裡宣告佔用
 	 * @param clock           目前的 tick
+	 * @param claims          通道現在讓給誰；任務在反射拿著手的時候動手會被擋下
 	 */
 	public Hands(Supplier<Predicate<ItemStack>> taskKeep, Supplier<List<Item>> scaffoldItems, BooleanSupplier scaffoldAllowed,
-		Occupancy busy, LongSupplier clock) {
+		Occupancy busy, LongSupplier clock, Claims claims) {
 		this.taskKeep = taskKeep;
 		this.scaffoldItems = scaffoldItems;
 		this.scaffoldAllowed = scaffoldAllowed;
 		this.busy = busy;
 		this.clock = clock;
+		this.claims = claims;
 	}
 
 	// ---- 使用鍵 ----
@@ -95,6 +100,7 @@ public final class Hands {
 	 * {@link #keepUsing}；沒有人說，tick 結尾就收掉({@link #commit})，不必各自記得放開。
 	 */
 	public void startUsing(Minecraft mc, InteractionHand hand) {
+		claims.need(Channel.HANDS);
 		usePressed = true;
 		useWanted = true;
 		mc.options.keyUse.setDown(true);
@@ -113,6 +119,7 @@ public final class Hands {
 
 	/** 按一下使用(丟出投擲物、射出上好弦的弩)，不按住使用鍵；回傳這一下有沒有被接受。 */
 	public boolean useOnce(Minecraft mc, InteractionHand hand) {
+		claims.need(Channel.HANDS);
 		return mc.gameMode.useItem(mc.player, hand).consumesAction();
 	}
 
@@ -218,6 +225,7 @@ public final class Hands {
 	 * 開著別的容器時只能用快捷列上的。
 	 */
 	public boolean hold(Minecraft mc, Predicate<ItemStack> want) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		Inventory inv = p.getInventory();
 		if (want.test(inv.getSelectedItem())) return true;
@@ -238,6 +246,7 @@ public final class Hands {
 
 	/** 把符合條件的物品拿到主手；主背包沒有時把副手的換過來。 */
 	public boolean holdOrFromOffhand(Minecraft mc, Predicate<ItemStack> want) {
+		claims.need(Channel.HANDS);
 		if (hold(mc, want)) return true;
 		Player p = mc.player;
 		if (p.getOffhandItem().isEmpty() || !want.test(p.getOffhandItem())) return false;
@@ -247,6 +256,7 @@ public final class Hands {
 
 	/** 依 {@link ItemMatcher} 從主背包與副手挑最優先的一件拿到主手。 */
 	public boolean holdBest(Minecraft mc, Item item, ItemMatcher matcher) {
+		claims.need(Channel.HANDS);
 		LocalPlayer p = mc.player;
 		Inventory inv = p.getInventory();
 		int best = Inv.findBestWithOffhand(p, item, matcher);
@@ -265,6 +275,7 @@ public final class Hands {
 	 * (開著別的容器時先關掉，背包畫面才點得到副手格)。
 	 */
 	public boolean holdSlot(Minecraft mc, int idx) {
+		claims.need(Channel.HANDS);
 		if (idx == Inv.OFFHAND_SLOT) {
 			fromOffhand(mc);
 			return true;
@@ -277,6 +288,7 @@ public final class Hands {
 
 	/** 把最好的劍或斧頭拿到主手；沒有可用的武器回傳 false。 */
 	public boolean holdWeapon(Minecraft mc, Predicate<ItemStack> allowed) {
+		claims.need(Channel.HANDS);
 		Inv.Weapon w = Inv.bestWeapon(mc.player, allowed);
 		if (w.index() < 0) return false;
 		ItemStack target = mc.player.getInventory().getItem(w.index());
@@ -285,6 +297,7 @@ public final class Hands {
 
 	/** 把挖這種方塊的預設最佳工具拿到主手；沒有合適的工具回傳 false，手上的東西不動。 */
 	public boolean holdTool(Minecraft mc, BlockState state) {
+		claims.need(Channel.HANDS);
 		int slot = stageTool(mc, state);
 		if (slot < 0) return false;
 		mc.player.getInventory().setSelectedSlot(slot);
@@ -295,6 +308,7 @@ public final class Hands {
 
 	/** 背包第 idx 格跟副手對調(跟玩家在背包按 F 一樣)。開著別的容器時不做(點背包畫面的格子會跟伺服器對不上，M13)。 */
 	public void swapOffhand(Minecraft mc, int idx) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) return;
 		Inv.click(mc, p.inventoryMenu, Inv.menuSlot(idx), Inventory.SLOT_OFFHAND, ContainerInput.SWAP);
@@ -305,6 +319,7 @@ public final class Hands {
 	 * (SWAP 按鈕 40 是副手，javap 26.3 {@code AbstractContainerMenu.doClick})。回傳副手現在是不是符合條件。
 	 */
 	public boolean fillOffhand(Minecraft mc, Predicate<ItemStack> want) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		AbstractContainerMenu m = p.containerMenu;
 		if (!m.getCarried().isEmpty()) return false;
@@ -323,6 +338,7 @@ public final class Hands {
 	 * 優先換到空格；沒有空格時換掉一格 {@code keepInMain} 不要的東西。回傳是否換成功。
 	 */
 	public boolean emptyOffhand(Minecraft mc, Predicate<ItemStack> keepInMain) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		if (p.containerMenu != p.inventoryMenu || p.getOffhandItem().isEmpty()) return false;
 		int slot = Inv.findOffhandPullSlot(p, keepInMain);
@@ -337,6 +353,7 @@ public final class Hands {
 	 * 封包照順序送，伺服器看得到同樣的順序。
 	 */
 	public InteractionResult useOnPastShield(Minecraft mc, BlockPos pos, Direction face) {
+		claims.need(Channel.HANDS);
 		LocalPlayer p = mc.player;
 		boolean needsBypass = p.getMainHandItem().has(DataComponents.BLOCK_TRANSFORMER)
 			&& p.getOffhandItem().has(DataComponents.BLOCKS_ATTACKS)
@@ -357,6 +374,7 @@ public final class Hands {
 	 * (副手原本的東西換回那一格)。開著別的容器時不做。回傳做了什麼，例如 {@code iron_chestplate,shield}；沒做事回傳空字串。
 	 */
 	public String equipForCombat(Minecraft mc) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		// 開著別的容器、或游標上拿著東西(合成到一半)時不動背包
 		if (p.containerMenu != p.inventoryMenu || !p.containerMenu.getCarried().isEmpty()) return "";
@@ -379,6 +397,7 @@ public final class Hands {
 	 * 回傳工具所在的快捷列格；沒有合適工具、或換不上來時回傳 -1。
 	 */
 	public int stageTool(Minecraft mc, BlockState state) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		boolean canSwap = p.containerMenu == p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty();
 		int best = Inv.findDefaultMiningTool(p, state, canSwap ? Inv.MAIN_SIZE : Inventory.SELECTION_SIZE);
@@ -388,6 +407,7 @@ public final class Hands {
 
 	/** 確保符合 {@code matcher} 的最佳開採工具在快捷列上；沒有條件時同 {@link #stageTool(Minecraft, BlockState)}。 */
 	public int stageTool(Minecraft mc, BlockState state, ItemMatcher matcher) {
+		claims.need(Channel.HANDS);
 		if (matcher == null || matcher.isAny()) return stageTool(mc, state);
 		Player p = mc.player;
 		int best = Inv.findBestMiningTool(p, state, matcher, false);
@@ -400,6 +420,7 @@ public final class Hands {
 	 * 把主背包那把換上快捷列並回傳它的格子；不需要或不能換時回傳 -1。不擠掉任務宣告要留的工具。
 	 */
 	public int stageBetterTool(Minecraft mc, BlockState state, int hotbarSlot) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		if (hotbarSlot >= Inventory.SELECTION_SIZE || p.containerMenu != p.inventoryMenu
 			|| !p.inventoryMenu.getCarried().isEmpty()) return -1;
@@ -414,6 +435,7 @@ public final class Hands {
 	 * 開著其他介面時不換。回傳是否換成功。
 	 */
 	public boolean stageSpare(Minecraft mc, int hotbarSlot) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) return false;
 		int idx = -1;
@@ -437,6 +459,7 @@ public final class Hands {
 	 * @param alsoKeep 除了任務宣告的以外，這次也不要換掉的物品
 	 */
 	public boolean stageScaffold(Minecraft mc, Predicate<ItemStack> alsoKeep) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		List<Item> items = scaffoldItems.get();
 		if (p == null || mc.gameMode == null || !scaffoldAllowed.getAsBoolean() || !p.inventoryMenu.getCarried().isEmpty()
@@ -451,6 +474,7 @@ public final class Hands {
 	 * 把符合條件的物品備在快捷列上(已經在快捷列就不動)。只佔空格，或換掉沒有宣告要留的東西；回傳現在是否在快捷列上。
 	 */
 	public boolean stage(Minecraft mc, Predicate<ItemStack> want) {
+		claims.need(Channel.HANDS);
 		Player p = mc.player;
 		int source = Inv.find(p, want);
 		if (source < Inventory.SELECTION_SIZE) return source >= 0;

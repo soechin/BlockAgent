@@ -3,7 +3,10 @@ package blockagent.game.nav.baritone;
 import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
+import baritone.api.pathing.movement.IMovement;
 import baritone.api.utils.input.Input;
+import baritone.pathing.movement.Movement;
+import baritone.utils.BlockStateInterface;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.game.nav.Nav;
@@ -154,6 +157,34 @@ public final class BaritoneNav implements Nav {
 		if (executor == null) return false;
 		var movements = executor.getPath().movements();
 		return executor.getPosition() < movements.size() && movements.get(executor.getPosition()).safeToCancel();
+	}
+
+	/** 這一段路走完還不到 {@code steps} 步時接著看下一段；下一段還沒算好而這一段的終點不是目標，就當成要用手。 */
+	@Override
+	public boolean handsFree(int steps) {
+		IBaritone b = baritone();
+		var keys = b.getInputOverrideHandler();
+		if (keys.isInputForcedDown(Input.CLICK_LEFT) || keys.isInputForcedDown(Input.CLICK_RIGHT)) return false;
+		var current = b.getPathingBehavior().getCurrent();
+		if (current == null) return false;
+		BlockStateInterface world = new BlockStateInterface(b.getPlayerContext());
+		var path = current.getPath();
+		int seen = stepsWithoutHands(path.movements(), current.getPosition(), steps, world);
+		if (seen < 0) return false;
+		if (seen >= steps || path.getGoal().isInGoal(path.getDest())) return true;
+		var next = b.getPathingBehavior().getNext();
+		return next != null && stepsWithoutHands(next.getPath().movements(), 0, steps - seen, world) >= 0;
+	}
+
+	/** 從第 {@code from} 步起最多看 {@code limit} 步，回傳看了幾步；其中有一步要挖或要放方塊回 -1。 */
+	private static int stepsWithoutHands(List<IMovement> movements, int from, int limit, BlockStateInterface world) {
+		int seen = 0;
+		for (int i = from; i < movements.size() && seen < limit; i++) {
+			Movement step = (Movement) movements.get(i);
+			if (!step.toBreak(world).isEmpty() || !step.toPlace(world).isEmpty()) return -1;
+			seen++;
+		}
+		return seen;
 	}
 
 	@Override

@@ -1,7 +1,9 @@
 package blockagent.game.tasks;
 
 
+import java.util.Set;
 import java.util.function.Supplier;
+import blockagent.core.body.Channel;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Walk;
@@ -174,6 +176,11 @@ public abstract class Task implements StepHost {
 	/** 這一 tick 任務在控制移動(脫困反射只管會移動的任務)：看現在那一步；還沒建立步驟時看它是不是宣告全程用腳走。 */
 	public final boolean moves() {
 		return steps != null ? steps.moving() : policy().onFoot();
+	}
+
+	/** 這一 tick 任務用到身體的哪些通道：看現在那一步；還沒建立步驟時當成全部。 */
+	public final Set<Channel> uses() {
+		return steps != null ? steps.uses() : Channel.ALL;
 	}
 
 	/**

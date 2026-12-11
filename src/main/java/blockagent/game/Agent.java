@@ -4,6 +4,8 @@ package blockagent.game;
 import blockagent.game.act.AttackConfirm;
 import blockagent.game.act.Attack;
 import blockagent.game.act.Occupancy;
+import blockagent.core.body.Channel;
+import blockagent.core.body.Claims;
 import blockagent.core.reflex.DrowningPolicy;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.DangerZones;
@@ -102,14 +104,16 @@ public final class Agent {
 	public final BuildCommands blockCommands = new BuildCommands(this);
 	public final ChatGateway chat;
 	public final Control control;
+	/** 身體的通道(移動、視角、手)現在讓給誰：反射拿走的通道，任務不能用。 */
+	public final Claims claims = new Claims();
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
-	public final Body body = new Body();
+	public final Body body = new Body(claims);
 
 	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
-	public final Walks walks = new Walks(nav, this::tick);
+	public final Walks walks = new Walks(nav, this::tick, claims);
 	/** 不可打斷的動作宣告的佔用；反射仲裁時看。 */
 	public final Occupancy busy = new Occupancy();
-	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick);
+	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick, claims);
 	public final Observation observation;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
@@ -186,7 +190,7 @@ public final class Agent {
 		Sense.attackerSource(observation::attacker);
 		this.tasks = new TaskRunner(this);
 		this.reflexes = new Reflexes(this);
-		Moves.beforeAim(this::stopWalking);
+		Moves.beforeAim(this::beforeAim);
 		this.gaze = new blockagent.game.reflex.GazeGuard(this);
 		this.respawn = new Respawn(this);
 		this.hud = new Hud(this);
@@ -838,9 +842,19 @@ public final class Agent {
 		return reflex != null && reflex.walksOnly() ? rules.walkOnly() : rules;
 	}
 
-	/** 轉頭對準之前先停下導航。 */
-	private void stopWalking() {
+	/** 轉頭對準之前：視角被反射拿著時任務不能轉；可以轉就先停下導航。 */
+	private void beforeAim() {
+		claims.need(Channel.LOOK);
 		if (walks.any()) walks.release();
+	}
+
+	/** 換人接手：收掉這些通道上還按著的東西(腳含導航的目標與移動鍵，手是使用鍵)。 */
+	public void handOver(Minecraft mc, Set<Channel> channels) {
+		if (channels.contains(Channel.MOVE)) {
+			walks.release();
+			body.handOver(mc);
+		}
+		if (channels.contains(Channel.HANDS)) hands.handOver(mc);
 	}
 
 	private boolean userLooking() {
@@ -875,9 +889,7 @@ public final class Agent {
 	private void keepAfloat(Minecraft mc) {
 		var p = mc.player;
 		if (p == null || mc.level == null || mc.options == null) return;
-		var reflex = reflexes.active();
-		boolean movementOwned = (reflex != null && reflex != Reflexes.Kind.EAT)
-			|| walks.any() || tasks.hasRunningMovingTask();
+		boolean movementOwned = claims.taken().contains(Channel.MOVE) || walks.any() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
 		if (DrowningPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,

@@ -1,6 +1,7 @@
 package blockagent.game.reflex;
 
 import java.util.function.BooleanSupplier;
+import blockagent.core.body.Channel;
 import blockagent.core.reflex.ReflexPolicy;
 import net.minecraft.core.BlockPos;
 import java.util.function.Predicate;
@@ -22,6 +23,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 反射的仲裁：依優先序挑一種接手、管時限、暫停與恢復任務、送事件與寫行動記錄。
@@ -40,22 +42,31 @@ public final class Reflexes {
 		// 終界龍危險的觸發、選位與退出距離見 SPEC §7.1。
 		BREATH_AVOID("survival", false),
 		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(R3、CombatPolicy.retreatOutcome)
-		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false), EAT("eat", false), UNSTUCK("unstuck", false);
+		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false),
+		// 進食只用手：任務當下那一步用不到手(空著手走路)就照常進行
+		EAT("eat", false, 30, Set.of(Channel.HANDS)), UNSTUCK("unstuck", false);
 
 		final String type;
-		/** true：取消目前任務；false：暫停任務，結束後接著做。 */
+		/** true：取消目前任務；false：任務當下那一步與 {@link #channels} 有重疊才暫停，結束後接著做。 */
 		final boolean cancelsTask;
 		/** 最多執行幾秒就放棄。 */
 		final int limitSecs;
+		/** 這種反射要用身體的哪些通道。 */
+		final Set<Channel> channels;
 
 		Kind(String type, boolean cancelsTask) {
 			this(type, cancelsTask, 30);
 		}
 
 		Kind(String type, boolean cancelsTask, int limitSecs) {
+			this(type, cancelsTask, limitSecs, Channel.ALL);
+		}
+
+		Kind(String type, boolean cancelsTask, int limitSecs, Set<Channel> channels) {
 			this.type = type;
 			this.cancelsTask = cancelsTask;
 			this.limitSecs = limitSecs;
+			this.channels = channels;
 		}
 
 		/**
@@ -201,6 +212,8 @@ public final class Reflexes {
 		}
 		if (active != null) {
 			activeTicks++;
+			// 與反射並行的任務走到要用同一個通道的那一步(導航接下來要挖方塊)：這時才暫停
+			if (!suspendedTask && Channel.overlap(active.channels, agent.tasks.uses())) pauseTask();
 			String how;
 			if (active != Kind.UNSTUCK && invulnerable(p)) {
 				end(mc, "not_needed_in_creative");
@@ -260,12 +273,22 @@ public final class Reflexes {
 		if (t != null && k != Kind.UNSTUCK) {
 			interruptedTask = t.name() + " " + t.progress();
 			if (k.cancelsTask) agent.tasks.interrupt(k.id());
-			else suspendedTask = agent.tasks.suspend();
+			else if (Channel.overlap(k.channels, t.uses())) suspendedTask = agent.tasks.suspend();
 		} else if (k == Kind.UNSTUCK && t != null) {
 			suspendedTask = agent.tasks.suspend();
 		}
+		agent.claims.take(k.channels);
 		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
 		reflexes.get(k).begin(mc, affectedTaskId);
+	}
+
+	/**
+	 * 與反射並行的任務要用反射拿著的通道：暫停它，反射結束後接著做。
+	 * 反射每 tick 先看任務當下那一步的宣告；沒宣告到而在出口被擋下的({@code Preempted})由 {@code TaskRunner} 呼叫。
+	 */
+	public synchronized void pauseTask() {
+		if (active == null || suspendedTask) return;
+		suspendedTask = agent.tasks.suspend();
 	}
 
 	private void end(Minecraft mc, String how) {
@@ -273,15 +296,16 @@ public final class Reflexes {
 		if (k == null) return;
 		active = null;
 		Ending ending = reflexes.get(k).end(mc, how);
+		agent.claims.giveBack();
 		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開
 		if (ending.fled() && mc.player != null && mc.level != null) {
 			agent.danger.remember(mc, 32, agent.tick());
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
 			agent.danger.refresh(mc, agent.tick());
 		}
-		agent.walks.release();
-		agent.body.handOver(mc);
-		agent.hands.handOver(mc);
+		// 任務與它並行、還在跑：只收這個反射用的通道；否則全部收掉(任務暫停時沒能中斷的那一段路也在這裡停)
+		agent.handOver(mc, agent.tasks.hasRunningTask() ? k.channels : Channel.ALL);
+		boolean paused = suspendedTask;
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))
 			+ " action=" + ending.action() + " result=" + how + ending.note();
 		boolean cancelTask = k.cancelsTask;
@@ -303,7 +327,8 @@ public final class Reflexes {
 				agent.tasks.interrupt(ending.code(), ending.reason(), null);
 			}
 		}
-		if (interruptedTask != null) {
+		// 與反射並行、沒被暫停的任務不受影響，不提
+		if (interruptedTask != null && (cancelTask || paused)) {
 			text += (cancelTask ? " task_cancelled=" : " task_resumed=") + Kv.quote(interruptedTask);
 		}
 		if (suspendedTask) {
@@ -327,6 +352,7 @@ public final class Reflexes {
 			active = null;
 			affectedTaskId = 0;
 		}
+		agent.claims.giveBack();
 		suspendedTask = false;
 		for (Reflex r : reflexes.values()) r.stop(mc);
 		for (Watch w : watches) w.stop();

@@ -1,5 +1,6 @@
 package blockagent.game.act;
 
+import blockagent.core.body.Claims;
 import blockagent.game.act.Body.Key;
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +38,7 @@ class BodyTest {
 
 	@Test
 	void keyStaysDownOnlyWhileSomeoneAsksEveryTick() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		body.press(Key.FORWARD);
 		body.press(Key.JUMP);
@@ -54,7 +55,7 @@ class BodyTest {
 
 	@Test
 	void keysNobodyPressedAreLeftAlone() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		keys.down.add(Key.LEFT);
 		body.commit(keys);
@@ -64,7 +65,7 @@ class BodyTest {
 
 	@Test
 	void pressIsRepeatedEveryTickSoAVanillaReleaseDoesNotStick() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		body.press(Key.FORWARD);
 		body.commit(keys);
@@ -77,7 +78,7 @@ class BodyTest {
 
 	@Test
 	void toggledSneakLeftOnByTheUserIsTurnedOff() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		keys.down.add(Key.SNEAK);
 		keys.toggled.add(Key.SNEAK);
@@ -87,7 +88,7 @@ class BodyTest {
 
 	@Test
 	void cancelTakesBackWhatWasAskedEarlierInTheSameTick() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		body.press(Key.FORWARD);
 		body.press(Key.LEFT);
@@ -104,7 +105,7 @@ class BodyTest {
 
 	@Test
 	void conditionalPressOnlyCountsWhenTrue() {
-		Body body = new Body();
+		Body body = new Body(new Claims());
 		Fake keys = new Fake();
 		body.press(Key.JUMP, false);
 		body.press(Key.SNEAK, true);

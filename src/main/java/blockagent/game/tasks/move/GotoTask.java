@@ -2,6 +2,7 @@ package blockagent.game.tasks.move;
 
 
 import blockagent.game.world.TaskPolicy;
+import blockagent.core.body.Channel;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -45,6 +46,11 @@ public final class GotoTask extends Task {
 	private static final double PROGRESS_BLOCKS = 1.0;
 	/** 中心那欄還沒載入、算不出落腳格時，隔多久(tick)再試。 */
 	private static final int LANDING_RETRY_TICKS = 20;
+	/**
+	 * 走路時往前看幾步導航用不用手：這幾步都不挖、不放方塊，手才讓給只要手的反射(邊走邊吃)。
+	 * 10 步是 Baritone 每 tick 重新整理「這一步要挖、要放哪些格子」的範圍(現在位置前後 10 步)，再遠的清單可能過時。
+	 */
+	private static final int HANDS_FREE_STEPS = 10;
 	/**
 	 * 目標懸在虛空上：到達範圍內每一欄都已載入、整欄沒有方塊。導航走不到目標時會走到水平上離它最近的島邊，
 	 * 終界外島的邊常是一格一階往下、只有 1 格厚的斜坡，容易滑下去。有一欄還沒載入就不知道，當成不是。
@@ -247,7 +253,9 @@ public final class GotoTask extends Task {
 		};
 		Step landingWatch = Steps.loop(() -> Steps.seq(Wait.until(_ -> landingDue()), Steps.run(this::resolveLanding),
 			Wait.until(_ -> true).atLeast(LANDING_RETRY_TICKS)));
-		Step watched = Steps.during(Steps.during(Steps.during(Steps.during(walk, progress), landingWatch), burnWatch()), threatWatch());
+		// 這一段只叫導航走，自己不動手；導航接下來要挖、要放方塊時才用到手
+		Step watched = Steps.using(() -> agent.nav.handsFree(HANDS_FREE_STEPS) ? Channel.WALKING : Channel.ALL,
+			Steps.during(Steps.during(Steps.during(Steps.during(walk, progress), landingWatch), burnWatch()), threatWatch()));
 		return Steps.seq(Steps.run(_ -> {
 			stranded = false;
 			routeBurnEdges = agent.burnEdges.snapshot();

@@ -1,5 +1,6 @@
 package blockagent.game.step;
 
+import blockagent.core.body.Claims;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.FakeNav;
 import blockagent.game.nav.Goals;
@@ -23,7 +24,7 @@ class WalkToTest {
 
 	private static final class FakeHost implements StepHost {
 		final FakeNav nav = new FakeNav();
-		private final Walk walk = new Walks(nav, () -> 0).open();
+		private final Walk walk = new Walks(nav, () -> 0, new Claims()).open();
 
 		@Override
 		public Walk walk() {

@@ -45,6 +45,12 @@ public interface Nav {
 	/** 正在走的這一步能不能安全地中斷並重算(半空中不行)；沒有路徑回 false。 */
 	boolean canReroute();
 
+	/**
+	 * 正在走的路徑從現在這一步起 {@code steps} 步都不用手：不挖方塊、不放方塊，現在也沒有按著左右鍵。
+	 * 還沒有算好的路徑時回 false(不知道就當成要用)。
+	 */
+	boolean handsFree(int steps);
+
 	/** 取消正在走的路徑(目標留著，會重新算路)；這一步要等走完才取消時回 false。 */
 	boolean cancel();
 

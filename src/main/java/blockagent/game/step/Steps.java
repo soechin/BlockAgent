@@ -1,10 +1,13 @@
 package blockagent.game.step;
 
+import blockagent.core.body.Channel;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
 import net.minecraft.client.Minecraft;
 
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -88,6 +91,11 @@ public final class Steps {
 			public boolean moving() {
 				return body.moving();
 			}
+
+			@Override
+			public Set<Channel> uses() {
+				return body.uses();
+			}
 		};
 	}
 
@@ -109,6 +117,11 @@ public final class Steps {
 			@Override
 			public boolean moving() {
 				return body.moving();
+			}
+
+			@Override
+			public Set<Channel> uses() {
+				return body.uses();
 			}
 		};
 	}
@@ -152,6 +165,11 @@ public final class Steps {
 			public boolean moving() {
 				return body.moving();
 			}
+
+			@Override
+			public Set<Channel> uses() {
+				return body.uses();
+			}
 		};
 	}
 
@@ -173,7 +191,44 @@ public final class Steps {
 			public boolean moving() {
 				return body.moving();
 			}
+
+			@Override
+			public Set<Channel> uses() {
+				return body.uses();
+			}
 		};
+	}
+
+	/** {@code body} 進行期間只用 {@code channels} 這些通道(每 tick 問一次)；反射拿走其餘的通道時它照常進行。 */
+	public static Step using(Supplier<Set<Channel>> channels, Step body) {
+		return new Step() {
+			@Override
+			public Outcome tick(Minecraft mc) {
+				return body.tick(mc);
+			}
+
+			@Override
+			public void release(Minecraft mc) {
+				body.release(mc);
+			}
+
+			@Override
+			public boolean moving() {
+				return body.moving();
+			}
+
+			@Override
+			public Set<Channel> uses() {
+				return channels.get();
+			}
+		};
+	}
+
+	private static Set<Channel> union(Set<Channel> a, Set<Channel> b) {
+		if (a.containsAll(b)) return a;
+		Set<Channel> both = EnumSet.copyOf(a.isEmpty() ? b : a);
+		both.addAll(b);
+		return both;
 	}
 
 	private static final class Sequence implements Step {
@@ -209,6 +264,11 @@ public final class Steps {
 		public boolean moving() {
 			return index < steps.size() && steps.get(index).moving();
 		}
+
+		@Override
+		public Set<Channel> uses() {
+			return index < steps.size() ? steps.get(index).uses() : Channel.ALL;
+		}
 	}
 
 	private static final class Deferred implements Step {
@@ -237,6 +297,11 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return made != null && made.moving();
+		}
+
+		@Override
+		public Set<Channel> uses() {
+			return made != null ? made.uses() : Channel.ALL;
 		}
 	}
 
@@ -270,6 +335,11 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return round != null && round.moving();
+		}
+
+		@Override
+		public Set<Channel> uses() {
+			return round != null ? round.uses() : Channel.ALL;
 		}
 	}
 
@@ -312,6 +382,11 @@ public final class Steps {
 		public boolean moving() {
 			return attempt != null && attempt.moving();
 		}
+
+		@Override
+		public Set<Channel> uses() {
+			return attempt != null ? attempt.uses() : Channel.ALL;
+		}
 	}
 
 	private static final class During implements Step {
@@ -352,6 +427,11 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return main.moving() || !sideDone && side.moving();
+		}
+
+		@Override
+		public Set<Channel> uses() {
+			return sideDone ? main.uses() : union(main.uses(), side.uses());
 		}
 	}
 
@@ -406,6 +486,11 @@ public final class Steps {
 		public boolean moving() {
 			return body.moving();
 		}
+
+		@Override
+		public Set<Channel> uses() {
+			return body.uses();
+		}
 	}
 
 	private static final class Deadline implements Step {
@@ -442,6 +527,11 @@ public final class Steps {
 		@Override
 		public boolean moving() {
 			return body.moving();
+		}
+
+		@Override
+		public Set<Channel> uses() {
+			return body.uses();
 		}
 	}
 }

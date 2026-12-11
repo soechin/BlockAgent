@@ -1,5 +1,7 @@
 package blockagent.game.act;
 
+import blockagent.core.body.Channel;
+import blockagent.core.body.Claims;
 import blockagent.mixin.ToggleKeyMappingInvoker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -38,14 +40,21 @@ public final class Body {
 
 	private final Set<Key> wanted = EnumSet.noneOf(Key.class);
 	private final Set<Key> held = EnumSet.noneOf(Key.class);
+	private final Claims claims;
+
+	/** @param claims 通道現在讓給誰；任務在反射拿著腳的時候按鍵會被擋下 */
+	public Body(Claims claims) {
+		this.claims = claims;
+	}
 
 	/** 這一 tick 要按住這個鍵；下一 tick 還要就再說一次。 */
 	public void press(Key key) {
+		claims.need(Channel.MOVE);
 		wanted.add(key);
 	}
 
 	public void press(Key key, boolean on) {
-		if (on) wanted.add(key);
+		if (on) press(key);
 	}
 
 	/**
