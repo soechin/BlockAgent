@@ -1,6 +1,6 @@
 # BlockAgent 架構
 
-> 本文件只定義**定位、角色分工、系統元件與判斷的唯一出處**。安全紅線、共用規則數值與系統契約見 [SPEC.md](SPEC.md)，玩法完整度見 [GAMEPLAY.md](GAMEPLAY.md)，開發護欄見 [DEV_RULES.md](DEV_RULES.md)，未結案問題與待辦見 [REVIEW.md](REVIEW.md)。
+> 定位、分工、元件，以及「什麼事在哪裡做、要改去哪裡改」的地圖。文件分工見 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -29,8 +29,8 @@
 ## 2. 分工原則與四個角色
 
 1. **同一件事只由一方決定**：決定的那一方負責做到底，其他方不重做、不另算。
-2. **同一種判斷只有一個出處**：所有子系統都問同一處，跨模組共用數值只寫在出處與 [SPEC.md](SPEC.md)(常數歸屬與原版依據見 [DEV_RULES.md](DEV_RULES.md) §9)。
-3. **給 AI 的話只寫模組前提與它負責的事**：模組做不到的準備不建議，模組在做的事不叫 AI 重做；原版 Minecraft 玩法不教。
+2. **同一種判斷只有一個出處**：所有子系統都問同一處(§4)，跨模組共用的數值只寫在出處與 [SPEC.md](SPEC.md)。
+3. **給 AI 的話只寫模組前提與它負責的事**：模組做不到的準備不建議，模組在做的事不叫 AI 重做；原版 Minecraft 玩法不教。遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明與事件 hint 四處口徑一致，規矩只用同一份措辭。
 
 | 角色 | 負責 | 不負責 |
 |---|---|---|
@@ -44,17 +44,17 @@
 
 ---
 
-## 3. 系統元件與執行緒
+## 3. 元件、執行緒與分層
 
 ```mermaid
 flowchart TD
     AI["AI 端(Claude Code / Codex)"] -->|"MCP Streamable HTTP(127.0.0.1 + Bearer token)"| McpServer
     subgraph Mod["BlockAgent 模組(客戶端 JVM)"]
-        McpServer["McpServer"] --> ToolRegistry["ToolRegistry"] --> Tools["Tools"] --> CTE["ClientThread"]
+        McpServer["McpServer"] --> ToolRegistry["ToolRegistry"] --> Tools["工具(game/tools)"] --> CTE["ClientThread"]
         CTE --> Obs["Observation"]
         CTE --> TaskRunner["TaskRunner(背景任務)"]
         Reflex["Reflexes(反射)"]
-        Obs --> Core["Baritone 尋路 + 原版輸入 + 共用規則(Hazards/Survival)"]
+        Obs --> Core["導航 + 身體 + 共用規則"]
         TaskRunner --> Core
         Reflex --> Core
         Core --> RuleGuard["RuleGuard(最後防線 Mixin)"]
@@ -63,59 +63,182 @@ flowchart TD
     MC --> Server["伺服器"]
 ```
 
-- **三條執行緒**：Minecraft client thread(遊戲狀態與 tick)、MCP HTTP thread(解析參數並透過 `ClientThread` 轉交主執行緒，逾時 5 秒)、Baritone pathing background thread(只讀 `Nav.policy()` 這一份 `PathPolicy`，由 `Agent` 在 client thread 每 tick 與每次出發前合成後整份換掉)。
-- **Client tick 順序**：`Control(暫停/接手/工作階段)` → `Reflexes` → `TaskRunner` → `EventQueue` 合併；非 `RUNNING` 時略過 `Control` 之後所有步驟。
+### 執行緒
 
----
-
-## 4. 判斷的唯一出處
-
-| 判斷 | 唯一出處 | 規則定義 |
+| 執行緒 | 做什麼 | 與別的執行緒怎麼交接 |
 |---|---|---|
-| 安全規矩 | `game/world/RuleGuard`、`core/OwnershipLedger`、`core/world/BlockClassifier` | [SPEC.md](SPEC.md) §2 |
-| 怪的種類與威脅分類 | `core/entity/MobTable`(種類固定的特性，一種一列)；讀實體的當下狀態 `game/scan/Threats` | `MobTable.java`、`Threats.java` |
-| 作物怎麼種、怎麼收 | `core/world/CropTable`(種類固定的特性，一種一列)；讀方塊的年齡與對應到表 `game/scan/Crops` | `CropTable.java`、`Crops.java` |
-| 會射或丟的物品(弓、弩、三叉戟、投擲物) | `core/combat/RangedTable`(種類與彈道，一種一列)；對應到表與讀弩有沒有上箭 `game/scan/RangedItems` | `RangedTable.java`、`RangedItems.java` |
-| 工作站與存放容器是哪些方塊 | `core/world/Station`(一種一列，含熔爐種類與容器類別)；把世界裡的方塊對到表 `game/scan/Stations` | `Station.java`、`Stations.java` |
-| 周圍有哪些實體 | `game/scan/Sense`(每 tick 的決策共用一份 `WorldSnapshot`；守門員與 Mixin 用 `Sense.live`) | `Sense.java` |
-| 某隻實體對自己算不算威脅、哪一類、看不看得到 | `WorldSnapshot.threats`、`WorldSnapshot.sighting`(規則在 `Threats`，結果記在 `Sighting`，同一 tick 只算一次) | `Sighting.java` |
-| 跨 tick 的觀測與尋路要繞開的範圍 | `game/scan` 的 `SwingWatch`、`BlazeWatch`、`BurnEdges`、`DangerZones`，由 `Agent.observeWorld` 在決策之前更新 | 各自的類別 |
-| 戰鬥每 tick 先做哪個動作 | `core/combat/Tactics`(動作的優先序，一種一列；主動狩獵與自衛每個動作的條件是 `Tactics.allows`，`Combat.Now` 提供事實)；撤退在 `RetreatReflex.Guarding`、龍戰在 `DragonFight.Now` 回答各動作可不可以、怎麼做 | `Tactics.java` |
-| 近戰這一下先擋、等、起跳還是砍 | `core/combat/Strike`(讀來襲時間表與武器冷卻) | `Strike.java` |
-| 現在該對付誰、何時換目標 | `core/combat/Targeting`(威脅的優先度與排序；`choose` 對同一份評分資料一次決定換不換、換誰、為什麼) | `Targeting.java` |
-| 勝算、遠程怪怎麼打、站位代價、怎麼靠近目標 | `core/combat` 的 `Odds`、`RangedStance`、`FootworkCost`、`Approach`；龍戰是 `DragonPolicy` | 各自的純邏輯 |
-| 舉盾守備 | `game/combat/ShieldGuard`(登記遠程攻擊、舉放盾)；盾朝哪邊是 `core/combat/ShieldFacing`(讀時間表上的來向) | `ShieldGuard.java`、`ShieldFacing.java` |
-| 閃箭、舉盾、躲爆怎麼做 | `Dodge.step`、`ShieldGuard.hold`、`Combat.avoidBlast`(戰鬥與撤退共用) | `Dodge.java`、`ShieldGuard.java`、`Combat.java` |
-| 接下來何時會從誰那裡挨打、一個動作來不來得及 | `core/combat/Incoming`(來襲時間表與准入規則 `clearFor`)、`core/combat/Busy`(各動作讓盾放下幾 tick 與安全餘裕，唯一出處)；每 tick 由 `CombatSensing.incoming` 建一次，遠程攻擊由 `ShieldGuard` 登記；每一筆帶來向、盾擋不擋得住、閃不閃得開(久貼不揮手的怪由 `SwingWatch.silent` 標成擋不住)；龍的衝撞與龍火球由 `DragonFight` 寫成同一種表 | `Incoming.java`、`Busy.java` |
-| 受威脅時該退、該打還是該吃 | `core/combat/Posture`(退、打、恢復、沒事；情境表在 `PostureTest`)：`of` 決定撤退、自衛、進食哪一個反射接手(`game/reflex/ThreatResponse` 每 tick 問一次)；`fighting` 決定打起來之後留下來打、脫身還是已經甩掉(自衛與主動狩獵是 `Posture.Terms` 兩組參數)；`retreating` 決定撤退中繼續跑、停下來回血、交回任務還是改成打 | `Posture.java`、`ThreatResponse.java` |
-| 反射各自做什麼、誰先誰後 | 每種反射一個 `game/reflex/Reflex` 實作(觸發、開始、每 tick 的動作、結束；撤退、自衛、進食的觸發在 `ThreatResponse`)，每 tick 固定執行的監看是 `Watch`；優先序、時限、任務的暫停與恢復、事件在 `game/reflex/Reflexes`；判斷的純邏輯在 `core/reflex` | `Reflex.java`、`Reflexes.java` |
-| 彈道與瞄準 | `core/combat/Ballistics`、`game/combat/Bow` | `Ballistics.java` |
-| 挑工具 | `game/Inv` | 指定條件時共享同一套背包/快捷列搜尋；預設另按保護珍貴工具的規則挑選 |
-| 地形與危險 | `core/world/Hazards`；讀世界 `game/scan/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
-| 生存決策 | `core/Survival`；讀世界 `game/scan/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
-| 卡住與無進展 | `core/StuckPolicy` | [SPEC.md](SPEC.md) §8 |
-| 動作送出後憑什麼算完成、最多等多久 | `game/act/Confirm`(一種確認一列)；檢查、送出、等確認、結果四段在 `game/act/Action` | `Confirm.java` |
-| 這一 tick 按哪些移動鍵 | `game/act/Body`(各處每 tick 提出，tick 結尾一次按下，沒人要的放開) | `Body.java` |
-| 使用鍵由誰按著、做到一半能不能被打斷 | `game/act/Hands`(開始用之後每 tick 續用，沒人續用就在 tick 結尾收掉；換人接手時立刻收)；不可打斷的動作(一口食物、舉盾預熱、舉盾擋爆、容器點到一半)向 `game/act/Occupancy`(`kit.busy`)宣告佔用到何時，態勢會等它做完才撤退或開吃，脫困也等；吃一口食物是 `game/act/Bite` | `Hands.java`、`Occupancy.java`、`Bite.java` |
-| 手上拿什麼、換上快捷列時擠掉哪一格 | `game/act/Hands`(先用空格，再換一般物品、補給、工具，最後才動任務在 `TaskPolicy.hotbarKeep` 宣告要留的) | `Hands.java` |
-| 走到哪裡算到、怎麼叫導航走過去 | `core/nav/Goal`(目標型別與到達判定)；導航介面 `game/nav/Nav`(`kit.nav`)，用遊戲座標建目標 `game/nav/Goals`；Baritone 的實作與目標轉換只在 `game/nav/baritone` | `Goal.java`、`Nav.java` |
-| 走路時准不准挖、放、衝刺，摔多高 | `core/nav/PathRules`：任務在 `TaskPolicy.path` 宣告，`Agent` 加上只用走的反射後交給導航 | `PathRules.java` |
-| 執行中的任務對守門員、反射、導航與手上物品的要求 | `game/world/TaskPolicy`：任務覆寫 `Task.declare()` 宣告一次，各處只讀 `TaskRunner.policy()`；任務標在世界上的格子(不准拆、正要清、不准墊腳)與尋路可順手開採的方塊是不可變的 `game/world/WorkSite`，`Agent` 合成 `PathPolicy` 時帶上當下那一份 | `TaskPolicy.java`、`WorkSite.java` |
-| 任務要知道的世界事件(自己挖放、伺服器改方塊、掉落物、系統訊息) | `game/world/WorldEvents`：任務在建構子訂閱，封包與 Mixin 經 `TaskRunner.events()` 通知 | `WorldEvents.java` |
-| 算路時要避開什麼、哪些格子不能拆或墊腳 | `game/nav/PathPolicy`：`Agent.pathPolicy` 把要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份；導航每次出發前與每 tick 結尾自己換上最新的 | `PathPolicy.java` |
-| 放下去的方塊算不算放成 | `game/act/PlaceBlock`：等 `OwnershipTracker` 回報伺服器那一格的方塊，與客戶端那一下預測的相同才算 | `PlaceBlock.java` |
-| 創造模式的 `/fill` 由誰送、多快送、算不算成 | `game/act/FillCommands`(唯一送出 `/fill` 的地方，照伺服器會不會限速決定間隔，吃掉指令的回饋訊息)；一塊長方體改成功與否是 `game/act/Fill`(伺服器逐格回報才算) | `FillCommands.java`、`Fill.java` |
-| 挖、按右鍵、用物品算不算成 | `game/act` 的 `BreakBlock`(那一格換成別的方塊)、`UseBlock`(那一格變成要的樣子)、`UseEntity`(呼叫端給的條件成立)、`UseItem`(呼叫端給的條件成立)、`UseItemAt`(伺服器回報那一格是要的樣子)；期限都在 `Confirm` | `Action.java` |
-| 任務流程的計時、重試與被打斷後怎麼接 | `game/step`(`Steps`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)；結果一律是 `core/result/Outcome` | `Step.java` |
+| Minecraft client thread | 遊戲狀態與每 tick 的決策 | — |
+| MCP HTTP thread | 解析工具參數 | 操作遊戲狀態一律經 `ClientThread.call(...)` 轉到 client thread，逾時 5 秒 |
+| 尋路背景執行緒(Baritone) | 算路線 | 只透過 `Nav.policy()` 讀一份 `PathPolicy`(§4.7)；另外 `ToolSetMixin` 估挖掘速度時讀背包 |
 
-純邏輯置於 `blockagent.core`(子套件 `combat/`、`world/`、`entity/`、`items/`、`portal/`)以 JUnit 驗證；讀世界集中於 `game/scan/`，帶結果的動作在 `game/act/`，導航在 `game/nav/`，可組合的步驟在 `game/step/`，任務與其他決策依領域分置於 `game/`(`tools/`、`build/`、`world/`、`combat/`、`reflex/`、`tasks/`)。`Agent` 把底座組成一份 `game/step/Kit` 交給任務、戰鬥與反射；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)，每個工具是一份 `ToolDef`。
+背景執行緒會讀的欄位怎麼寫，見 [DEV_RULES.md](DEV_RULES.md) §3。
+
+### 每 tick 的順序(`Agent.onEndTick`)
+
+1. `Control`：暫停、接手、工作階段。不是 `RUNNING` 或正在等重生時，只放開自己按著的鍵，以下都不做。
+2. **感知**：開一份這個 tick 共用的世界快照；`Agent.observeWorld` 更新跨 tick 的觀測(§4.2)。
+3. **決策**：`Reflexes`，然後 `TaskRunner`。兩者只提出「這個 tick 要按什麼、手上要拿什麼、要走去哪」。
+4. **執行**：tick 結尾 `Body`、`Hands` 一次按下與收掉，導航換上最新的 `PathPolicy`。
+5. `Observation` 產生事件，沒事做太久發閒置提醒。
+
+伺服器的封包回來時，動作才得到結果(§4.5)，下一個 tick 的決策讀到它。
+
+### 分層
+
+```mermaid
+flowchart TD
+    Entry["進入點：BlockAgentMod、Agent、Hud、mixin"] --> Tools["game/tools：工具定義與開工編排"]
+    Tools --> Mcp["mcp：HTTP 傳輸、工具註冊、參數結構"]
+    Tools --> Behavior["行為：game/tasks、game/combat、game/reflex、game/build"]
+    Behavior --> Step["game/step：步驟與時間"]
+    Step --> Act["game/act：身體與帶結果的動作；game/nav：導航"]
+    Act --> Root["game 根套件：Inv、Control、ChatGateway 等工具類別"]
+    Root --> World["game/world：規矩、所有權、任務的宣告"]
+    World --> Scan["game/scan：讀世界"]
+    Scan --> Core["core：純邏輯、決策、知識表、結果與錯誤碼"]
+    Mcp --> Core
+```
+
+- 只能往下引用；同層互不引用，共用的東西下放一層。任務的領域套件(`game/tasks/build`、`combat`、`entity`、`gather`、`move`、`station`)可以引用任務基底套件 `game/tasks`，領域之間不互相引用。
+- `core` 不引用 Minecraft 的類別，全部以 JUnit 驗證。
+- `mixin` 的 `*Accessor`、`*Invoker` 與 `Config` 是葉節點，任何層都可引用；其他 Mixin 只引用別人、不被引用。
+- `baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin。
+- 層級表在 `LayeringTest`，新增套件要先登記；還沒消掉的回頭引用記在 `layering-baseline.json`，只能變少([DEV_RULES.md](DEV_RULES.md) §4)。
+
+**兩個領域都要用的東西放哪裡**：純規則與數值放 `core`；讀世界的判斷放 `game/scan`；規矩放 `RuleGuard`；共用的流程寫成 `game/step` 的步驟或放 `game/tasks`；開工前的編排(檢查、建立任務、組回覆)放 `game/tools`。
+
+**誰拿得到什麼**：`Agent` 把底座組成一份 `game/step/Kit`(身體、導航、守門員、紀錄、跨 tick 的觀測)交給任務、戰鬥與反射；任務排程、反射仲裁、工具、MCP 與畫面不在裡面，要用到的由建構子另外給。任務排程與反射仲裁互相要問的事寫在 `TaskLink`、`ReflexLink`。工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。`Agent.get()` 只在 Mixin 裡呼叫；Mixin 轉進來的靜態方法要知道「AI 是不是在控制」，由 Mixin 把 `Agent.aiInControl()` 當參數傳入。
 
 ---
 
-## 5. 交接與給 AI 的指示
+## 4. 什麼事在哪裡做
 
-- **反射交接**：反射依固定優先序搶佔(見 [SPEC.md](SPEC.md) §8)；結束時必須已在「算離開」距離外，先停尋路再交回任務。移動鍵(前後左右、跳、潛行、衝刺)只由 `game/act/Body` 按：反射、任務、戰鬥每個 tick 說這一 tick 要按哪些，tick 結尾一次按下，沒人要的自動放開，所以各處不必記自己按過什麼；身體分成移動、視角、手三個通道(`core/body/Channel`)：反射接手時只拿它宣告的通道(目前只有進食只拿手)，任務當下那一步用到同一個通道才暫停，否則照常進行(空著手走路時邊走邊吃)；反射拿著的通道記在 `core/body/Claims`，任務之後才要用時在出口(`Hands`、`Body`、`Walks`、轉頭)被擋下並暫停到反射結束。換人接手時(任務被暫停或結束、反射結束)由 `Agent.handOver` 收掉交出的通道上按著的鍵與導航的目標。AI 開始或恢復時先放開使用者留下的移動鍵，使用者接手時由 `Control` 經 `Body.surrender` 放開全部按鍵。使用鍵由 `UseKey` 管(按下就開始使用物品，要按到用完)。主手、副手與快捷列只由 `game/act/Hands` 換：反射與戰鬥從背包拿東西時不擠掉被暫停任務宣告要留的工具與建材，尋路開路換工具、補墊腳方塊也走同一條規則。戰鬥、龍戰和上岸各自決定單步方向與站位，使用同一套地形危險規則。
-- **被打斷的任務怎麼接**：任務(`Task.flow`)在反射接手時放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走；做到哪裡記在任務的欄位上，步驟自己數 tick，暫停時不前進。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。被打斷就不該接著做的任務(射擊)在 `Task.declare()` 寫 `endsWhenInterrupted`，反射一接手就以那個結果結束。
-- **卡住與無進展**：由 `core/StuckPolicy` 統一判定「離目標未變近且無實質進展(挖、放、打中、撿取)，同時軌跡困在小範圍或原地繞圈/折返」；先由 `unstuck` 脫困，連續失敗即取消任務(門檻與次數見 [SPEC.md](SPEC.md) §8)。
-- **導航的設定與視角**：任務走路時對導航的要求(能不能挖、放、衝刺，摔落上限，墊腳成本)在任務的宣告(`Task.declare()` 的 `path`)裡寫成 `core/nav/PathRules`；`Agent` 把執行中任務的要求與反射的 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)合成進 `PathPolicy`，`kit.nav`(`BaritoneNav`)每次出發前與每 tick 結尾自己換上最新的一份並套用成 Baritone 設定，任務與反射改了要求不用再通知導航；暫停或結束時回到不設限。導航的目標歸誰由 `game/nav/Walks` 記：每個反射、每場戰鬥、每個任務各拿一個 `Walk`，只管得到自己設的目標；任務被反射暫停、任務結束與反射結束時，`TaskRunner` 與 `Reflexes` 把導航和按鍵、手一起放掉。需要對準的動作(舉盾、瞄準、射擊、放/挖方塊、打怪)一律經 `Moves.lookAngles`/`lookAt`/`lookAtWithPitch` 先停下導航再轉頭；使用者滑鼠轉視角時維持 `freeLook` 優先。
-- **指示一致性**：遊玩提示詞([prompts/how-to-play.md](../prompts/how-to-play.md))、規劃提示詞([prompts/planner.md](../prompts/planner.md))、工具說明(`Tools`)與事件 hint 四處口徑一致，規矩只用同一份措辭。
+每個主題只有下面這一處。要用就去問它，不抄一份自己改；要改行為就改那裡。新增一種情況是在表上加一列或補一條情境測試，不是在某個 `tick` 裡再插一個條件。標「測試守住」的寫法，違反時 `./gradlew test` 會失敗。
+
+### 4.1 遊戲知識
+
+種類固定的特性一種一列放在 `core` 的表，世界裡的實體與方塊由 `game/scan` 的轉接點對到表上。
+
+| 知識 | 表 | 轉接點 |
+|---|---|---|
+| 怪：攻擊距離、遠程或近戰、盾擋不擋得住、傷害 | `core/entity/MobTable` | `Threats` |
+| 作物：用什麼種、種在哪、怎麼算成熟、怎麼收、要不要補種 | `core/world/CropTable` | `Crops` |
+| 會射或丟的物品與出手的彈道 | `core/combat/RangedTable` | `RangedItems` |
+| 工作站與容器：對應哪些方塊、帶哪個物品去放 | `core/world/Station` | `Stations` |
+| 危險方塊的類別 | `core/world/Hazards` | `HazardScan` |
+| 食物安不安全 | `core/Survival` | `SurvivalScan` |
+| 存箱時隨身保留哪些類別 | `core/items/StashPlan` | — |
+| 打倒或剪下之後，哪些新出現的物品算這一下掉的 | `core/entity/Loot` | — |
+
+- 要加一種特性就在表上加欄位或改那一列，附依據([DEV_RULES.md](DEV_RULES.md) §9)。任務、反射、戰鬥與工具不用 `instanceof` 或比對方塊、物品種類來判斷；只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
+- 「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不另抄一份方塊清單。
+- 任務非帶不可的那一樣東西(釣竿、栓繩、剪刀、交易的金錠、終界之眼)在任務類別宣告成公開常數(`FishTask.ROD`、`HerdTask.LEAD`)，任務自己與工具的事前檢查都讀它。
+- 還沒收進表的種類判斷由 `LegacyPrimitivesTest` 計數，只能變少。
+
+### 4.2 感知
+
+- **周圍的實體**：每 tick 的決策(反射、任務、戰鬥)用 `Sense.now(mc)`，共用一份 `WorldSnapshot`，同一 tick 只掃一次；守門員、Mixin 與不以玩家為中心的查詢用 `Sense.live(...)`。不直接呼叫 `level.getEntities`、`getEntitiesOfClass`、`entitiesForRendering`(測試守住)。
+- **某隻實體算不算威脅、哪一類、離多遠、看不看得到**：`Sense.now(mc).threats(range)` 或 `sighting(e)`；最近打過自己的是誰用 `attacker()`。規則在 `Threats`，結果記在 `Sighting`，同一 tick 只算一次。任務、反射、戰鬥不自己呼叫 `Threats.isThreat`、`Threats.kind`。
+- **跨 tick 的觀測**：`SwingWatch`(怪的揮手)、`BlazeWatch`(烈焰使者蓄力)、`BurnEdges`(龍息與會燒傷的邊緣)、`DangerZones`(尋路要繞開的怪)，由 `Agent.observeWorld` 在決策之前更新。
+- **方塊**沒有共用的查詢入口，各處直接讀 `level.getBlockState`。
+- **給 AI 的觀察摘要與事件**：`game/scan/Observation`。
+
+### 4.3 規矩、所有權與任務的宣告
+
+- **安全規矩**只在 `game/world/RuleGuard` 判斷，規則見 [SPEC.md](SPEC.md) §2。所有權帳本是 `core/OwnershipLedger`(存讀 `LedgerFile`，等伺服器確認 `OwnershipTracker`)，方塊算不算天然是 `core/world/BlockClassifier`。
+- **任務對各處的要求**覆寫 `Task.declare()` 寫成一份 `game/world/TaskPolicy`：走路准不准挖放、核准破壞哪些方塊、不准放、正式建造格、要留在快捷列的東西、不當成威脅的對象、自己處理低血進食、被反射打斷就結束。宣告只組一次，會隨進度變的項目給判斷式或供給器(只在 client thread 被呼叫)。守門員、反射、Mixin 與 `Agent` 只讀 `TaskRunner.policy()`，不呼叫任務的方法。
+- **任務標在世界上的格子**(不准拆、正要清、不准墊腳)與尋路可順手開採的方塊放進不可變的 `game/world/WorkSite`：資料有變動就整份換新。
+- **任務要知道的世界事件**(自己挖放、伺服器改方塊、掉落物生成與撿起、愛心粒子、系統訊息、脫身反射結束)在建構子用 `events.when…` 訂閱(`game/world/WorldEvents`)。不在 `Task` 為某一種要求或事件加可覆寫的方法。
+- **要留給之後的任務或工具的東西**(熔爐裡的批次、終界之眼的上一擲、沒拆完的鷹架)放 `game/world/Carryover`，不加在 `Agent` 或靜態欄位上。
+
+### 4.4 身體：按鍵、手、視角
+
+身體分三個通道：移動、視角、手(`core/body/Channel`)。各處每個 tick 說自己要什麼，tick 結尾一次執行，沒人要的自動放開，所以沒有人需要記「我按過什麼」。
+
+- **移動鍵**(前後左右、跳、潛行、衝刺)用 `kit.body.press(...)`，每個要按的 tick 都說一次；同一 tick 改變主意用 `cancel`、`standStill`。不呼叫 `KeyMapping.setDown`(測試守住)。
+- **使用鍵**(吃、喝、舉盾、拉弓)用 `kit.hands.startUsing(...)` 開始，之後每個還要用的 tick 呼叫 `keepUsing`；沒人續用時 tick 結尾自動收掉(拉著的弓取消、不射出去)，要放出去或用完用 `stopUsing`。吃一口食物用 `game/act/Bite`。
+- **主手、副手、快捷列**用 `kit.hands`：要拿到手上用 `hold…`，預先備在快捷列用 `stage…`。擠掉哪一格由 `Hands` 一條規則決定(先用空格，再換一般物品、補給、工具，最後才動任務用 `hotbarKeep(...)` 宣告要留的)；反射、戰鬥與尋路開路換工具都走這一條。不呼叫 `Inventory.setSelectedSlot`，也不自己點背包格子。
+- **視角**：需要對準的動作(舉盾、瞄準、射擊、放挖方塊、打怪)經 `Moves.lookAngles`、`lookAt`、`lookAtWithPitch`，它會先停下導航再轉頭。使用者用滑鼠轉視角時 `freeLook` 優先。
+- **做到一半不能被打斷的動作**向 `kit.busy`(`game/act/Occupancy`)宣告佔用到何時；一口食物、舉盾預熱、容器點到一半(游標上拿著東西)由 `Hands` 自己宣告。態勢(§4.9)會等它做完才撤退或開吃，脫困也等；保命反射不看佔用。不在反射的觸發條件裡加「正在做某事就不觸發」的例外。
+- **反射只拿它宣告的通道**：反射在 `Reflexes.Kind` 宣告要哪些(沒寫就是全部)，步驟用 `Step.uses()` 回答當下用到哪些(沒宣告就是全部，確定只用一部分的用 `Steps.using(...)`；導航接下來要挖、要放方塊時問 `Nav.handsFree`，那時手也算)。兩邊有重疊，任務才暫停；沒有重疊就並行(空著手走路時邊走邊吃)。反射拿著的通道記在 `core/body/Claims`，出口(`Hands`、`Body`、`Walks`、轉頭)在動作前問它，所以步驟不必自己查「現在有沒有反射」。
+- **換人接手**(任務被暫停或結束、反射結束)一律呼叫 `Agent.handOver(mc, 通道)` 收掉交出的通道上按著的鍵與導航目標。使用者接手時 `Control` 經 `Body.surrender` 放開全部按鍵。
+
+### 4.5 帶結果的動作
+
+送出動作後憑什麼算完成、最多等幾個 tick，在 `game/act/Confirm` 一種一列(附依據)。要等確認的動作繼承 `game/act/Action`(檢查、送出、等確認、結果)，結果一律是 `core/result/Outcome`。
+
+| 要做的事 | 用什麼 | 憑什麼算成 |
+|---|---|---|
+| 把背包裡的方塊放到一格 | `PlaceBlock` | `OwnershipTracker` 回報伺服器那一格與客戶端預測的相同 |
+| 挖一格 | `BreakBlock` | 那一格換成別的方塊 |
+| 對方塊按右鍵 | `UseBlock` | 那一格變成呼叫端要的樣子 |
+| 對實體按右鍵、用手上的物品 | `UseEntity`、`UseItem` | 呼叫端給的條件成立 |
+| 用物品而效果落在某一格(倒水) | `UseItemAt` | 伺服器回報那一格是要的樣子 |
+| 開容器 | `OpenBlockMenu` | 畫面開了而且內容同步 |
+| 近戰打實體 | `Attack` | 打活的東西時等伺服器的受傷封包(`AttackConfirm`)；准不准打先問 `RuleGuard.canAttack` |
+| 丟投擲物、射上好弦的弩 | `Hands.useOnce` | — |
+| 創造模式用 `/fill` 改方塊 | `Fill` | 伺服器逐格回報；送出與限速在 `FillCommands` |
+
+任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
+
+### 4.6 步驟與任務
+
+- **任務的流程**在 `Task.flow` 用 `game/step` 的步驟描述：`Steps.seq`、`loop`、`retry`、`until`、`during`，以及 `Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`、`RemoveScaffold`。別的任務可以當成一步來跑(`Task.asStep`)。
+- **計時與重試**：某件事發生後過了多久用 `Since`，條件連續成立了幾個 tick 用 `Streak`，有限的重試次數用 `Attempts`。不自己寫階段列舉與 tick 計數欄位(測試守住階段列舉)。
+- **被打斷怎麼接**：反射接手時任務放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走。所以做到哪裡記在任務的欄位上，每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。步驟自己數 tick，暫停時不前進。
+- **收尾**：結束時要收的東西寫在步驟的 `release` 或 `Task.tidy`；任務沒有可覆寫的暫停與恢復(測試守住)。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。
+
+### 4.7 導航
+
+- **走去哪裡**用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給自己那一個 `game/nav/Walk`：反射、戰鬥用 `kit.walks.open()` 開一個，任務用 `walk()`。`to` 設目標，`toward` 設目標並節流重算，`active` 問自己設的目標還在不在走，`halt` 放掉。別人設的目標問不到也停不掉。任務的步驟用 `WalkTo`、`WalkToEntity`。
+- **停下之後自己按鍵走位**的地方每個 tick 都再 `halt` 一次：導航當下那一步不能安全中斷時(人在半空、被擠動)會走完那一步才停。
+- **走路時准不准挖、放、衝刺、摔多高**是 `core/nav/PathRules`，只能由任務在 `Task.declare()` 的 `path(...)` 宣告(供給器照任務當下的狀態算)；反射只有 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)。不直接改 Baritone 的設定。
+- **算路時要避開什麼**是 `game/nav/PathPolicy`：`Agent.pathPolicy` 把走路的要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份，導航每次出發前與每 tick 結尾自己換上最新的，任務與反射改了要求不用通知它。AI 沒在執行時它是 null，導航與 Mixin 都不介入。
+- **尋路執行緒讀到的東西**：`PathPolicy` 裡的清單與對照表不可變。`breaks`(`RuleGuard.canPathBreak`)與 `noScaffold` 兩個判斷會在尋路執行緒被呼叫：任務標的格子由合成當下那一份 `WorkSite` 回答，不讀任務的欄位，也不呼叫 `TaskPolicy` 的判斷式；`breaks` 另外讀所有權帳本(執行緒安全)與目前世界的傳送門框。
+- **引擎**：導航介面是 `game/nav/Nav`(`kit.nav`)，需要導航多回答一件事時加在介面上。Baritone 的實作(`BaritoneNav`)、目標轉換與強制設定(`BaritoneNav.sync`)只在 `game/nav/baritone`；其他地方不引用 `baritone.*`(測試守住)，也不直接呼叫 `kit.nav.go`、`stop`、`busy`。不分是誰的 `Walks.release`、`Walks.any` 只給換人接手與停下一切的進入點用。尋路必守的限制見 [SPEC.md](SPEC.md) §1。
+
+### 4.8 地形、生存與卡住
+
+| 判斷 | 純邏輯 | 讀世界 | 規則 |
+|---|---|---|---|
+| 這格能不能站、碰不碰到危險、離危險夠不夠遠 | `core/world/Hazards` | `game/scan/HazardScan` | [SPEC.md](SPEC.md) §7.1 |
+| 血多少要停手、回到多少才繼續、跑不跑得掉、吃什麼 | `core/Survival` | `game/scan/SurvivalScan` | [SPEC.md](SPEC.md) §7.2 |
+| 卡住與無進展 | `core/StuckPolicy` | — | [SPEC.md](SPEC.md) §8 |
+| 挑哪一把工具 | — | `game/Inv` | 指定條件時共用同一套搜尋；預設保護珍貴工具 |
+
+戰鬥、龍戰和上岸各自決定單步方向與站位，用的是同一套地形危險規則。
+
+### 4.9 戰鬥與受威脅時的應對
+
+純規則在 `core/combat`，讀世界與出手在 `game/combat`。主動狩獵(`hunt`)與自衛反射共用 `Combat`。
+
+| 問題 | 出處 |
+|---|---|
+| 接下來何時會從誰那裡挨打、一個動作來不來得及 | `Incoming`(來襲時間表，每 tick 由 `CombatSensing.incoming` 建一次)與 `Busy`(各動作讓盾放下幾 tick、要留多少餘裕) |
+| 該退、該打還是該吃 | `Posture` |
+| 這個 tick 先做哪個動作 | `Tactics` |
+| 現在該對付誰、何時換目標 | `Targeting` |
+| 近戰這一下先擋、等、起跳還是砍 | `Strike` |
+| 盾朝哪邊、舉放盾 | `ShieldFacing`、`game/combat/ShieldGuard` |
+| 勝算、遠程怪怎麼打、站位代價、怎麼靠近 | `Odds`、`RangedStance`、`FootworkCost`、`Approach` |
+| 彈道與瞄準 | `Ballistics`、`game/combat/Bow` |
+| 龍戰 | `DragonPolicy`、`game/combat/DragonFight` |
+
+- **來襲時間表**：決策要知道近戰怪何時打得到、箭何時到，一律問這個 tick 的 `Incoming`(`Combat.incoming()`)，不自己用距離與速度推。遠程攻擊由 `ShieldGuard` 登記，龍的衝撞與龍火球由 `DragonFight` 寫成同一種表；每一筆帶來向、盾擋不擋得住、閃不閃得開。一段時間內有沒有攻擊會到問 `Incoming.clearFor`、`rangedClearFor`、`meleeClearFor`；動作佔多久只在 `Busy` 具名，其他地方不另外寫 tick 數，也不對它的數字加減。評估「如果站到別的位置」才用 `Footwork.arriveTicks`。
+- **態勢**：撤退、自衛、進食三個反射何時接手，由 `game/reflex/ThreatResponse` 每 tick 問一次 `Posture.of(...)`(退、打、恢復、沒事)；這三個反射只寫接手之後怎麼做。打起來之後留下來打、脫身還是已經甩掉是 `Posture.fighting`(自衛與主動狩獵差在 `Posture.Terms` 兩組參數)；撤退中繼續跑、停下來回血、交回任務還是改成打是 `Posture.retreating`。停手線與回來線之間的遲滯是 `Survival.resting`(戰鬥中找空檔吃也用它)。反射與戰鬥不自己寫進出門檻與「主動狩獵就怎樣」的分支；條件要改就改 `Posture` 並補 `PostureTest` 的情境。
+- **動作的先後**：`Tactics.Move` 的宣告順序就是優先序。每個動作的條件是 `Tactics.allows(move, Situation)`；`Combat.Now` 只提供事實(看得到的在建立時整理一次，要搜尋的決定如站位、盾向、打法問到才算)與走到那一列才做的記帳(`reach`)。撤退(`RetreatReflex.Guarding`)與龍戰(`DragonFight.Now`)各自回答自己會的動作可不可以、怎麼做。新增一種情況是在表上加一列、在 `allows` 寫條件並補 `TacticsTest`，不在 `tick` 裡插提前返回，也不替排在前面的動作加例外。
+- **動作之間共用的狀態**(跳劈起跳、衝刺蓄勢、戒備遠程、打不過)只經 `game/combat/FightState` 讀寫；一場戰鬥的統計在 `FightRecord`。
+- **換目標**：每 tick 把附近每一隻怪整理成同一份評分資料(`Targeting.Rival`；評分來自 `CombatSensing.survey`，站位資訊由 `Combat.Now.rivals` 補上)，`Targeting.choose` 一次回傳要不要改打、改打誰、為什麼；還沒開打時挑第一個對象是同一份資料的 `mostUrgent`。要改條件就改那裡並補 `TargetingTest`，不另外掃一次怪。
+- **閃箭、舉盾、躲爆的做法各只有一份**：`Dodge.step`、`ShieldGuard.hold`、`Combat.avoidBlast`，戰鬥與撤退都呼叫它們。
+
+### 4.10 反射
+
+- 每種反射是一個 `game/reflex/Reflex` 實作(觸發、開始、每 tick 的動作、結束)；每 tick 固定執行的監看是 `Watch`。判斷的純邏輯在 `core/reflex`。
+- 優先序、時限、任務的暫停與恢復、事件在 `game/reflex/Reflexes`；名稱、觸發與結束條件見 [SPEC.md](SPEC.md) §8。
+- 反射結束時必須已在「算離開」距離外。結束時要交代的事(任務怎麼辦、是不是逃開的)寫在 `Ending`；它拿的通道上的導航、按鍵與手由 `Reflexes` 收掉。
+
+### 4.11 工具
+
+- 一個工具是一份 `ToolDef`：在所屬領域的檔案(`ObserveTools`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`)加一個回傳 `ToolDef` 的方法並列進 `defs`，順序就是給 AI 看的順序。會開始背景任務的用 `ToolDef.task`，`replace` 與 `wait_sec` 兩個參數由它補上。
+- 工具要用的東西從 `ToolHost` 拿，不引用 `Agent`。
+- 工具的名稱、說明與參數以 `tools-snapshot.json` 為準(`ToolsSnapshotTest` 比對)，錯誤碼以 `core/result/ErrorCode` 為準。
