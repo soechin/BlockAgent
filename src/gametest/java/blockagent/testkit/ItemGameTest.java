@@ -41,6 +41,13 @@ import static blockagent.testkit.TestKit.waitFor;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ItemGameTest implements FabricClientGameTest {
+	/**
+	 * 骨粉從桶頂彈開最遠幾格：javap 26.3 {@code ComposterBlock.extractProduce} 把骨粉生在桶頂(+1.01)、水平偏移 0.7 格內，
+	 * {@code ItemEntity} 生成時水平初速在 ±0.1 格/tick，之後每 tick 依 {@code Block.getFriction} 衰減，滑不到 1 格；
+	 * 取 3 格留給被擠動或滾下桶邊(經驗值)。
+	 */
+	private static final double BONE_MEAL_SCATTER = 3;
+
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "ItemGameTest");
@@ -565,8 +572,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		var collected = useBlock(k, composter);
 		check(collected.ok() && collected.text().contains("level=0") && collected.text().contains("collected=bone_meal"),
 			"第 8 層 use_block 應收骨粉並歸零：" + collected.text());
-		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> Inv.count(k.me(s), Items.BONE_MEAL) >= 1)),
-			"桶頂掉落的骨粉應在撿取延遲後進入背包");
+		check(waitFor(k, TestKit.ticks(2), () -> boneMealMade(k, composter) >= 1), "收骨粉應在桶頂掉出骨粉");
 		check(k.server.computeOnServer(
 			s -> s.overworld().getBlockState(composter).getValue(ComposterBlock.LEVEL) == ComposterBlock.MIN_LEVEL),
 			"收完骨粉後伺服器端堆肥桶應回到第 0 層");
@@ -580,11 +586,22 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(collectedByItem.ok() && collectedByItem.text().contains("level=0") && collectedByItem.text().contains("collected=bone_meal"),
 			"第 8 層 use_item 應直接收骨粉並歸零：" + collectedByItem.text());
 		check(k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.WHEAT_SEEDS)) == seedsBeforeCollect, "第 8 層用 use_item 收骨粉不應消耗種子");
-		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> Inv.count(k.me(s), Items.BONE_MEAL) >= 2)),
-			"第二次收的骨粉也應撿進背包");
+		check(waitFor(k, TestKit.ticks(2), () -> boneMealMade(k, composter) >= 2), "第二次收也應掉出骨粉");
 
 		k.setBlock(composter, Blocks.AIR.defaultBlockState());
+		// 沒撿到的骨粉留在地上會被同一個場地之後的情境撿走
+		k.onServer(s -> s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+			new net.minecraft.world.phys.AABB(composter).inflate(BONE_MEAL_SCATTER), e -> e.getItem().is(Items.BONE_MEAL))
+			.forEach(net.minecraft.world.entity.Entity::discard));
 		System.out.println("[ok] 堆肥桶投料、熟成與收骨粉");
+	}
+
+	/** 這一輪收到的骨粉一共幾個：工具只把骨粉丟在桶頂(會隨機彈開，見 ActionTools.appendComposter)，撿進背包的和還在附近地上的都算。 */
+	private static int boneMealMade(TestKit k, BlockPos composter) {
+		return k.server.computeOnServer(s -> Inv.count(k.me(s), Items.BONE_MEAL)
+			+ s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+				new net.minecraft.world.phys.AABB(composter).inflate(BONE_MEAL_SCATTER),
+				e -> e.getItem().is(Items.BONE_MEAL)).stream().mapToInt(e -> e.getItem().getCount()).sum());
 	}
 
 	private static McpTestClient.Result useBlock(TestKit k, BlockPos p) {
