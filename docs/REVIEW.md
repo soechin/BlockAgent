@@ -1,130 +1,117 @@
 # BlockAgent 待辦與已知問題
 
-> 只保留**尚未結案**的具體缺陷/安全缺口、未定案設計取捨與明確待辦(修畢即清除)。
-> 依 [DEV_RULES.md](DEV_RULES.md) §8，不為新功能例行新增「尚未人工實玩/未測高延遲多人」免責條目，也不記錄已通過的測試覆蓋摘要。
+> 只放還沒做的事：哪裡不對、要做什麼、怎樣算做完(寫法見 [DEV_RULES.md](DEV_RULES.md) §8)。玩法上的空缺記在 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ---
 
-## 修復順序
+## 順序
 
-| 優先度 | 處理順序 | 排序依據 |
-|---|---|---|
-| 架構重構 | R94 → R95 → R96 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R96 建底座(每塊先拿一個領域試做)，R100 收尾，R93(換掉 Baritone)排最後。 |
-| 測試穩定度 | R101、R105 | 排在架構重構之後：四個戰鬥與終界情境時過時不過，原因都在重構會改到的戰鬥邏輯。在那之前，重構每一項的「完整驗證通過」遇到這四個情境失敗時，重跑該情境並與改動前對照判讀。 戰鬥標準題庫的地獄情境單跑一次不可靠(R105)，動到戰鬥時重複 6 次比死亡次數。 |
-| 後續改善 | R84、R102、R103、R104、R106、R107、R109 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)；挖自己的方塊被伺服器退回後所有權沒有還原；`mine` 找目標與收尾的小缺口；種田與收割偶爾有一格沒種下或卡住；戰鬥估算用的三個怪物數值不準；龍停在噴泉上時近戰一再被龍息打斷；趕牲畜與畜欄作業中途結束時不收尾、部分結果回報不準。 |
-| 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
+1. **架構重構**：接下來是 R93(換掉 Baritone)。R94–R96、R100 各剩幾個小項，隨 R93 或在它之後處理。
+2. **重構之後**：先用加速重複跑一輪(`-PtestTickRate=100 -PtestRepeat=N`)，把 R101 的情境分成固定失敗與偶發，再處理 R101 與戰鬥的缺口(R105–R107)。
+3. **依需要挑**：R84、R102–R104、R109。
+4. **玩法缺口的候選**(內容在 [GAMEPLAY.md](GAMEPLAY.md))：營火烤食物(§3.4)、床等雙格家具進藍圖與擺放物品展示框(§3.6)、漏斗與發射器等功能性容器(§3.7)。
 
 ---
 
-## 基地發展(生存前中期)
+## 架構重構
 
-- [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
-  - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
-  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。同樣的症狀也出現在 `livestock_breed_5x5`(完整一輪 3 次、單獨重複 25 次 2 次)、`livestock_resumes_after_takeover`(欄裡 5 頭牛，單獨重複 3 次 1 次；這個情境不斷言逃出欄)與 `livestock_l_shaped_pen`(完整一輪 1 次，單獨重複 5 次都通過)。
-  - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡；修好後讓這個測試穩定通過。
+進度以 `LayeringTest` 與 `LegacyPrimitivesTest` 的基準檔衡量([DEV_RULES.md](DEV_RULES.md) §4)。重構期間：
 
-- [ ] **R102. 挖自己的方塊被伺服器退回後，那一格不再算自己的**
-  - **位置** `MultiPlayerGameModeMixin.blockagent$destroyReturn`、`OwnershipTracker.onSelfBroke`
-  - **現況** 客戶端預測挖掉方塊的當下就從帳本移除所有權；伺服器沒收這一下(例如當時離太遠)把方塊退回來時，所有權沒有還原，之後守門員把它當成別人的。寫 `harvest_resumes_after_takeover` 時觀察到：剛送出挖掘就把人傳走，那株地獄疙瘩被退回後變成 `someone else's`，收割略過它。
-  - **待辦** 伺服器回報那一格仍是原本的方塊時還原所有權(或等伺服器確認挖掉才移除)。
+- **對外契約不變**：`tools-snapshot.json`、`prompts/`、事件、錯誤碼、反射名稱，以及 [SPEC.md](SPEC.md) 的安全紅線與共用數值都不動。
+- **要改內部決策時先寫情境**：先把「這個局面下應該做什麼」整理成情境表並經確認，再照情境表實作，以情境單元測試、底線遊戲測試與基準對照驗收。
+- **新功能只加在已搬完的領域**；途中發現的缺陷另開條目，不混進重構提交。
+- **不再加深 Baritone**：R93 完成前不新增 Baritone Mixin；鐵門通行(`MovementMixin`、`MovementTraverseMixin`、`IronDoorSupport`)原樣保留到 R93 一併刪除。
 
-- [ ] **R103. `mine` 找目標與收尾的小缺口**
-  - **位置** `MineTask.pickNextLocalTarget`、`MineTask.exhausted`、`MineFinish.nextGroundDrop`
-  - **現況**
-    - 目標的範圍以開工位置為準，掃描卻以人現在的位置為中心：被反射帶離超過 `radius` 後交還，範圍內明明還有目標，卻回報 `NOT_FOUND`。
-    - 掉落物不在地面上時(例如浮在水面)一律當成「還在半空」，收尾只等它落地、不會走過去撿，等滿 15 秒就結束(讀程式碼得知，還沒有情境測試)。
-    - 任務失敗或逾時不拆鷹架，只記給下一個建造任務。
-    - 走不到、挖不掉、沒有站位三種原因最後都回報成「unreachable for Baritone」，訊息不反映真正原因。
-  - **待辦** 掃描改以開工位置為中心(或兩者都掃)；浮在水面的掉落物照常去撿；決定失敗時要不要拆鷹架。
+- [ ] **R93. 以自寫尋路器換掉 Baritone**
+  - **位置** `game/nav/baritone`、7 個 Baritone Mixin、`IronDoorSupport`、`build.gradle` 的 Baritone 相依、`README.md` 安裝步驟、[SPEC.md](SPEC.md) §1
+  - **現況** Baritone 僅用於點對點尋路移動，但修尋路問題時常得反編譯它、推測內部行為；另以 7 個 Mixin 掛在它的內部類別上，其中鐵門通行等於外掛一種新的移動方式。它照真實時間算路，結果隨機器快慢與測試加速倍率改變。
+  - **原則** 不 fork Baritone(LGPL-3.0)；自寫採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。行為規格來自原版機制([DEV_RULES.md](DEV_RULES.md) §2 的 `javap`)與導航驗收題庫(`NavAcceptance`)。
+  - **待辦**
+    1. `core` 純邏輯尋路：以方塊格快照介面為輸入的 A*，移動方式含平走、斜走、上一格、下一格、墜落、墊高、往下挖、游泳、梯子與藤蔓、門與柵欄門、有開關的鐵門；挖與放的成本、禁區與危險成本全部來自 `PathPolicy`，方塊特性來自知識表。以合成地形做單元測試。
+    2. 算路的預算數展開的節點，不數毫秒，讓同一個局面在快慢不同的機器與加速的測試裡算出同一條路。
+    3. 世界快照提供不可變的區塊資料供尋路執行緒讀取(同時是方塊的共用查詢入口)；路徑分段計算，走進未載入區塊前重算。
+    4. 執行端透過 `Body`、`Hands` 行動，挖與放使用帶結果的動作；偏離路徑或前方變動時重算。
+    5. 開發用設定切換兩個實作，以導航驗收題庫、相關遊戲測試與戰鬥標準題庫並排對照。
+    6. 對照通過後刪除 Baritone 相依、7 個 Mixin、轉接套件與啟動時的類別檢查，更新 `README.md` 與 [SPEC.md](SPEC.md) §1。
+  - **完成條件** 專案不再引用 `baritone.*`；安裝只需本模組與 Fabric API。
 
-- [ ] **R109. 趕牲畜與畜欄作業中途結束時不收尾，部分結果的回報不準**
-  - **位置** `HerdTask`、`LivestockTask`、`PenDoor`
-  - **現況**
-    - 兩個任務被取消、逾時或中途失敗時都不收尾：門可能開著、栓繩可能還牽著、人可能留在欄內(兩個任務都沒有覆寫 `tidy` 與 `beforeTimeout`)。
-    - `herd` 的門關不上時只記在 `stuckGates`，結果完全不提；`livestock` 有 `gate_open=true`。
-    - `herd` 走不出圍欄時整個任務以 `PATH_BLOCKED` 失敗，即使已經帶進去一些。
-    - `livestock` 一隻都沒做成時一律回 `PATH_BLOCKED`，即使原因是食物或剪刀用完。
-    - 下列行為只有程式、沒有遊戲測試：開工前的各種拒絕(`herd` 全部、`livestock` 的宰殺與剪毛)、動物跟丟時的 `lost=`、提前停下的 `stopped=`(只測了 `lead_conflict`)、單隻做不成的 `skipped=`(只測了 `not_ready`)、掉落物彈到欄外的 `drops_left=`、開工時人已在欄內。施工與採礦的同類項目：清場失敗的 `not_cleared=`、裝不上門的 `doors_failed=`、拆不掉的 `scaffold_left=`、連續 20 秒沒進展、逾時前延長拆鷹架、工具中途壞掉、連續走不到的 `trapped`。
-  - **待辦** 實玩遇到時再決定：中途結束要不要關門解繩、`herd` 要不要回報門沒關上、部分成功時該算成功還是失敗、一隻都沒做成時改回報真正原因。沒有測試的行為在出問題時補情境，並視重要性加進 `TaskAcceptance`。
+- [ ] **R94. 剩下的種類判斷收進知識表**
+  - **位置** `LegacyPrimitivesTest` 的怪、方塊、物品「種類特判」
+  - **待辦** 處理完一列就刪掉。
 
-- [ ] **R67. 藍圖支援床等雙格家具**
-  - **位置** `GAMEPLAY.md` §3.6、`build_blueprint`
-  - **現況** 藍圖支援門，但床等其他雙格方塊不能進藍圖，要另外用 `place_block` 放。
-  - **待辦** 讓藍圖儲存與施工支援床(含朝向與頭尾)，拆除與續建時把兩格當成一件處理。
+    | 在判斷什麼 | 在哪裡 | 去處 |
+    |---|---|---|
+    | 書、桶、打火石等一處一用的道具 | 各任務與工具 | 物品知識表 |
+    | 不死圖騰、牛奶 | `TotemRefill`、`Hands` 挑副手、`CombatSensing`、`SurvivalScan` | 成為物品知識的一類後改查表 |
+    | 門框與傳送門方塊還在不在 | 三個傳送門任務 | 改問 `PortalScan` |
+    | 講台、堆肥桶、拉桿 | 工具 | 隨 R95 |
+    | 鐵門 | `IronDoorSupport` | 隨 R93 刪除 |
+    | 腳下或釣點是不是水 | 任務 | R93 的方塊查詢入口 |
+    | 對怪的 `instanceof` | `Combat`、`CombatSensing` 等 | 多數是讀當下狀態或戰術分支；逐一分出種類固定的特性收進 `MobTable` |
 
-- [ ] **R68. 營火烤食物**
-  - **位置** `GAMEPLAY.md` §3.4
-  - **現況** 沒有放生食到營火上、等烤熟再撿回來的流程。
-  - **待辦** 用附近已點燃的營火(或從背包放一座並點燃)烤生食，等熟後撿回並回報數量。
+  - **完成條件** 剩餘的種類判斷都在知識表或它的轉接點。
 
-- [ ] **R70. 擺放物品展示框並放入物品**
-  - **位置** `GAMEPLAY.md` §3.6
-  - **現況** 讀得到展示框的物品與朝向，但擺不了展示框，也不會放入或旋轉物品。
-  - **待辦** 把展示框貼在指定方塊面上並放入指定物品(例如在倉庫箱子上做分類標記)，可旋轉物品方向。
+- [ ] **R95. 工具的出手改用帶結果的動作**
+  - **位置** `ActionTools`、`EntityTools` 的 `place_block`、`use_block`、`use_item`；`Moves` 的對方塊出手(`useOn`、打滅腳邊的火)
+  - **現況** 這些工具直接呼叫 `gameMode` 送出，再各自等伺服器、各自判斷成敗(`place_block` 自己等 `confirmPlacement`)；工具沒有每 tick 驅動動作的地方。
+  - **待辦** 給工具一個每 tick 驅動動作的地方，改用 `PlaceBlock`、`UseBlock`、`UseItem`。
+  - **完成條件** `OwnershipTracker.confirmPlacement` 的呼叫端只剩 `PlaceBlock`；`LegacyPrimitivesTest` 的「直接出手」只剩讀遊戲模式、創造模式拿物品與容器輸入。
 
-- [ ] **R72. 漏斗、發射器等功能性容器存取**
-  - **位置** `GAMEPLAY.md` §3.7、§3.11、`chest`
-  - **現況** `chest` 只接受 5 種箱子方塊。
-  - **待辦** 讓漏斗、發射器、投擲器的內容能查看與放取，作為自動熔爐等基本紅石設施的前提。
+- [ ] **R96. 身體控制的收尾**
+  - **位置** `game/act/Moves`、`game/act/Body`、`Reflexes.Kind`、各任務的走路段
+  - **待辦**
+    1. 視角併入 `Body`，拿掉 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層不能互相引用，轉頭前要停下導航只能靠它)。約 65 個呼叫端有三分之一是只拿得到 `mc` 的靜態方法，要先讓那些類別由建構子拿到自己需要的東西(R100)。
+    2. 實際並行的只有邊走邊吃：只有進食收窄成只拿手，只有 `goto` 的走路段宣告空著手走路。其餘任務空著手走路的段落逐一宣告通道，其餘反射逐一收窄(防摔只要視角與手、躲爆炸不用手)；各自確認那一段真的用不到那個通道再宣告。
+    3. 「直接換物品」剩兩處：`CombatArchery` 射完弩後切走快捷列格、`Inv.unequip` 卸下副手。
+  - **完成條件** `Moves` 拆完；「直接換物品」歸零。
 
-- [ ] **R104. 種田與收割偶爾有一格沒種下、補種不成或卡住**
-  - **位置** `FarmTask.sow`、`HarvestTask` 的補種、`game/act/PlaceBlock`、`PenDoor.shut`、`TaskGameTest/farm_fenced_field_through_gate`
-  - **現況** 這個情境單獨重複 10 次失敗 3 次、另兩次重複 5 次與 3 次各失敗 1 次，整組跑時也失敗過 2 次，症狀有四種：
-    - `till_and_plant` 回報 `planted=24/25 skipped=1 not_planted=<一格>`(3 次，每次不同格)：那一格鋤好了但播種的 `PlaceBlock` 沒有得到確認。
-    - `harvest` 回報 `replanted=23 cannot_replant=<兩格>`，而且任務回報正常結束、沒有 `gate_open`，結束後約 60 毫秒伺服器上的柵欄門還開著(1 次)。
-    - `harvest` 30 秒內沒有收完撿齊(「每株至少掉 1 個小麥，應都撿到」，3 次；有紀錄的那次停在 `harvested=24/25`)。
-    - 沒有查過是哪一種：伺服器沒收到那一下右鍵、拒絕了它，還是回報先後順序讓確認對錯了對象。行動記錄只有任務的開始與結果，沒有每一下動作的確認時序。
-  - **待辦** 先讓 `PlaceBlock`、`UseBlock` 確認失敗時把送出與回報的時序寫進行動記錄，重複跑到重現後依記錄判斷原因再修；關門的確認改看伺服器回報的方塊，不看客戶端預測的狀態。修好後這個情境重複 20 次都要通過。
+- [ ] **R100. 收尾**
+  - **位置** `game/step/Kit`、`game/tools/ToolHost`、`ToolDef`、`core/combat/Approach`、`Combat.Now`
+  - **待辦**
+    1. `Kit`(約 20 個底座)與 `ToolHost` 是整組給出去的；視情況拆小，讓各類別只拿自己需要的。
+    2. 工具的參數解析、事前檢查與建立任務寫在同一個 lambda，參數沒有解析後的記錄。等有要單獨測參數解析或共用解析結果的使用者再做；`tools-snapshot.json` 逐字不變。
+    3. `Combat.Now` 的來襲、站位、盾向與換目標仍記在可變欄位，因為它們接在 `reach` 的記帳之後，順序一動行為就變；各自收成算好就不變的結果，動到記帳順序時以戰鬥標準題庫對照。
+    4. `Approach` 的 6 個函式是只有一個呼叫端、把一長串布林值相與的條件(參數最多 9 個)；視情況改成讀一份處境(同 `Tactics.Situation`)。
+  - **完成條件** `layering-baseline.json` 為空；`legacy-primitives.json` 全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 ---
 
 ## 測試穩定度
 
-- [ ] **R101. 部分遊戲測試情境時過時不過**
-  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`、`ItemGameTest/smithing_trim`、`NetherEndGameTest/barter_piglin`、`TaskGameTest/build_wall_clears_natural_terrain`、`TaskGameTest/shear_collects_wool`、`TaskGameTest/herd_lead_into_pen`、`RangedGameTest/bow_button`、`TaskGameTest/farm_fenced_field_through_gate`、`MeleeGameTest/flank_melee`、`MobCombatGameTest/piglin`
-  - **現況**(完整一輪 13 組約 38 分鐘；以下都是戰況本身的變異，不是測試寫錯)
-    - `mixed_nether`：重複 18 次失敗 2 次，完整一輪另失敗過 1 次，三次原因各不相同：舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；打完兩隻後剩一隻沒處理就收手。
-    - `evoker_pursuit`：51 場交手(每場 40 秒)有 12 場沒打死喚魔者，牠不追人，活著就繼續召喚。
-      - 38 場召喚出惱鬼，這 38 場都轉去防守(`guard_pursuer`、`wait_for_flyer`)，第一下打到本體的時間從 1.5 秒拖到最長 17 秒。
-      - 3 場判定打不贏而脫身(`back_off`)，都是打了 10–14 秒、掉 6–8 點血之後。
-      - 1 場整整 40 秒沒打到本體、血量維持 20、沒有任何戰鬥摘要，原因不明(情境只斷言「每場都打到本體」，所以只有這一場算失敗)。測試在沒打到本體時會印出喚魔者的位置、目標、視線與該場的行動記錄。
-    - `bow_kite_lava`：3 次失敗 1 次。殭屍全程沒靠近(距離由 8 格拉到 10 格)，十箭射死，沒有機會邊退邊射；沒有量過頻率，也不知道殭屍為什麼不追。同一個情境沒有岩漿的版本 `bow_kite` 也出現過 1 次相同症狀(十一箭全中、沒有 `kite_`)，之後兩個情境各重複 4 次都通過。
-    - `realistic_end_island`：約 5 次到達龍戰有 1 次在收尾時被龍拍飛摔死(`doomed to fall by Ender Dragon`，同時龍也被打死)。爬籠柱途中會被龍息打下來，測試最多重爬三次。另有一種：走到射無籠水晶的位置時剛好站進龍息，`shoot` 一開始就被躲龍息反射打斷而結束(0 發)，測試不會重射(53 個情境的一輪出現 1 次，單獨重跑通過)。用 `-PtestRepeat` 重複時第二次起可能因無籠水晶已被前一次射掉而失敗(「終界主島應有無籠水晶」)，不算缺陷。
-    - `composter_feed_and_collect`：整組跑時失敗過 4 次，單獨重複 30 次失敗 10 次(第一次或第二次收的骨粉沒進背包)。角色全程站著不動，靠原版自動撿取；骨粉從桶頂彈出的方向是隨機的，推測是落點超出撿取範圍，沒有量過落點。
-    - `ghast_no_bow`：完整一輪失敗過 1 次(30 秒內沒有進入自衛，記錄只有自動備戰)，單獨重複 4 次都通過；沒有查地獄幽靈當時有沒有鎖定玩家。
-    - `DragonGameTest/enderman`：完整一輪失敗過 1 次(起始血量 7，先進食，60 秒內沒打死；最低血量 5.1)，單獨重複 4 次都通過。
-    - `gateway_trip`：主島還沒有折躍門時，情境靠殺龍讓原版生出一座。接在 `melee_crystal_on_pillar`(會把龍移除)後面跑時，殺掉重新出現的龍有 1 次 30 秒內沒有生出門，同樣順序另一次正常；推測殺到的龍還沒登記到龍戰，沒有查證。
-    - `livestock_shear_5x5`：完整一輪失敗過 3 次(「不該有羊跑掉或漏撿」)，單獨重複 14 次都通過；最近兩次都緊接在同一輪的 `herd_lead_into_pen` 失敗之後，可能是那個情境失敗後場上留著沒清掉的牛或開著的門，沒有查證；沒有查是不是與 R84 同一個原因。
-    - `livestock_breed_5x5`：完整一輪失敗 1 次「配對後圍欄裡應生出小牛」(不是 R84 的逃出欄)，同樣緊接在 `herd_lead_into_pen` 失敗之後；單獨重複 4 次都通過。
-    - `smithing_trim`、`barter_piglin`：五組一起跑時分別失敗過 2 次與 1 次(重複紋飾被拒後材料沒算回背包；第二次交易豬布林 20 秒內沒收金錠)，單獨跑與所屬那一組整組重跑都通過(`smithing_trim` 另單獨重複 3 次全過)；沒有查原因。
-    - `build_wall_clears_natural_terrain`：完整一輪失敗過 1 次，單獨重複 10 次失敗 3 次(改動前的版本 10 次 1 次，症狀相同)：挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束(6/8)。
-    - `shear_collects_wool`：完整一輪失敗過 1 次(「應該走過去把羊剪了」)，單獨重複 10 次都通過；那一輪前面的 `livestock_shear_5x5` 剛失敗(有羊跑出欄)，沒有查是不是挑到跑出來的那隻。之後又在完整一輪失敗 1 次：羊剪了，掉在 2 格外的羊毛撿不到(`PATH_BLOCKED … drops_left`)，同一輪前面的 `livestock_l_shaped_pen` 也剛有羊跑出欄；單獨重複 5 次都通過。
-    - `herd_lead_into_pen`：完整一輪失敗過 1 次，單獨重複 5 次失敗 1 次、較早的版本重複 8 次失敗 2 次，症狀相同：牛沒進圍欄，任務以 `PATH_BLOCKED phase=close followers=0` 結束(關門階段走不到、牛也沒跟著)，全程沒有反射介入；沒有查是牽繩斷了還是關門的站位被牛擋住。之後的版本完整一輪又失敗 1 次、單獨重複 5 次失敗 3 次(都是 `stopped=max_rounds`)；再之後單獨重複 6 次失敗 3 次、8 次失敗 4 次，多數是等待期滿時任務還停在 `settle`、`deliver` 或 `collect`，其餘是上述 `phase=close` 的結束；最近兩次完整一輪都失敗、單獨重複 8 次失敗 4 次。比例偏高，要先查原因。`phase` 這個標記在出欄關門時設成 `close` 後，要到下一輪找動物才會改；收工時判定一隻都沒帶到也是 `PATH_BLOCKED`，所以這個症狀也可能是「牛不在欄裡」而不是「走不到門」，還沒查證。
-    - `melee_crystal_on_pillar`：接在 `realistic_end_island` 後面跑時失敗 1 次(走到站位、放好掩體後停在出手階段，60 秒內沒打掉水晶)，單獨重複 4 次都通過；沒有查原因。
-    - `bow_button`：箭落在預期的那一格(任務回報與通過時相同)，按鈕卻沒被觸發。完整一輪失敗過 2 次，單獨重複 32 次失敗 2 次；沒有查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機。
-    - `farm_fenced_field_through_gate`：完整一輪失敗過 1 次(25 株小麥沒有全部撿到)，單獨重複 4 次都通過；沒有查原因。
-    - `flank_melee`：戰鬥類別一輪失敗 1 次，單獨重複 17 次失敗 1 次，症狀相同：打完骷髏與殭屍、血沒掉，但被背後著火的殭屍打到 1–2 下而著火。前一個提交重複 12 次都通過；兩版每 tick 算出的事實讀程式看不出差別，沒有查是哪一下沒擋到。
-    - `piglin`：戰鬥類別一輪失敗 1 次(弩手豬布林走到 7.3 格才觸發自衛，應在 8 格外)，單獨重複 5 次都通過；沒有查原因。
-  - **待辦**
-    1. 防守召喚物與追擊本體怎麼取捨(喚魔者)：決定要不要在惱鬼纏身時仍優先壓本體，以及脫身後放著會持續召喚的怪要怎麼處理。
-    2. `evoker_pursuit` 那一場沒交手的原因：等重現時的診斷輸出。
-    3. `mixed_nether` 的三種失敗各自是戰術缺口還是可接受的變異；可接受的改成統計式斷言(重複數次、要求通過率)。
-    4. `bow_kite_lava`：重複執行量通過率，查殭屍不追的原因。
-    5. 龍戰收尾被拍飛：收尾時離龍的距離與落點。
-    6. `composter_feed_and_collect`：量骨粉的落點確認原因；收骨粉後要不要走過去撿，或讓測試站到撿得到的位置。
-    7. `gateway_trip`：改用不依賴殺龍時序的方式備好折躍門(例如 `place feature minecraft:end_gateway_delayed`)。
-    8. `ghast_no_bow`、`DragonGameTest/enderman`、`livestock_shear_5x5`：失敗時印出診斷資料(地獄幽靈的目標與距離、終界使者的位置與交手記錄、羊的位置)，重現後再判斷。
-    9. `build_wall_clears_natural_terrain`：人站在要填的格子裡時先讓開再判斷到不到得了。
+- [ ] **R101. 時過時不過的遊戲測試情境**
+  - **現況** 下列情境在沒有改動時也會偶爾失敗，多數是戰況本身的變異。加速下固定失敗的情境另列在 [DEV_RULES.md](DEV_RULES.md) §4。
+
+    | 情境 | 失敗時的症狀 | 線索與待辦 |
+    |---|---|---|
+    | `MobCombatGameTest/mixed_nether` | 舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；剩一隻沒處理就收手 | 三種各自是戰術缺口還是可接受的變異；可接受的改成統計式斷言(重複數次、要求通過率) |
+    | `MobCombatGameTest/evoker_pursuit` | 沒打死喚魔者：惱鬼一出現就轉去防守(`guard_pursuer`、`wait_for_flyer`)，打到本體的時間拖得很長；或打一陣子後判定打不贏而脫身。另有整場沒打到本體、原因不明的一種 | 惱鬼纏身時要不要仍優先壓本體；脫身後放著會持續召喚的怪怎麼處理；沒交手的那種等測試印出的診斷(喚魔者的位置、目標、視線與行動記錄) |
+    | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍全程沒靠近，沒有機會邊退邊射 | 查殭屍為什麼不追 |
+    | `DragonGameTest/realistic_end_island` | 收尾時被龍拍飛摔死；走到射無籠水晶的位置時站進龍息，`shoot` 一開始就被躲龍息反射打斷，測試不會重射 | 收尾時離龍的距離與落點。用 `-PtestRepeat` 重複時第二次起無籠水晶已被射掉而失敗，不算缺陷 |
+    | `DragonGameTest/enderman` | 低血開局先進食，60 秒內沒打死 | 失敗時印出終界使者的位置與交手記錄 |
+    | `DragonGameTest/gateway_trip` | 接在會移除龍的情境後面時，殺龍後沒有生出折躍門 | 改用不依賴殺龍時序的方式備門(例如 `place feature minecraft:end_gateway_delayed`) |
+    | `DragonGameTest/melee_crystal_on_pillar` | 放好掩體後停在出手階段，60 秒內沒打掉水晶 | 未查 |
+    | `MobCombatGameTest/ghast_no_bow` | 30 秒內沒有進入自衛 | 失敗時印出地獄幽靈的目標與距離 |
+    | `MobCombatGameTest/piglin` | 弩手豬布林走到 7.3 格才觸發自衛(應在 8 格外) | 未查 |
+    | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 |
+    | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 |
+    | `ItemGameTest/composter_feed_and_collect` | 收的骨粉沒進背包。角色站著不動靠原版自動撿取，骨粉從桶頂彈出的方向隨機 | 量落點確認原因；收骨粉後走過去撿，或讓測試站到撿得到的位置 |
+    | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 |
+    | `NetherEndGameTest/barter_piglin` | 第二次交易豬布林 20 秒內沒收金錠(多組一起跑時) | 未查 |
+    | `TaskGameTest/build_wall_clears_natural_terrain` | 挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束 | 人站在要填的格子裡時先讓開再判斷到不到得了 |
+    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄，常失敗：`PATH_BLOCKED phase=close followers=0`、`stopped=max_rounds`，或等待期滿時還停在 `settle`、`deliver`、`collect` | 先查原因：牽繩斷了、關門的站位被牛擋住，還是牛根本不在欄裡(`phase` 設成 `close` 後要到下一輪才會改，一隻都沒帶到也回 `PATH_BLOCKED`) |
+    | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`shear_collects_wool` | 有羊跑掉或漏撿；配對後沒生出小牛；沒走過去剪或剪下的羊毛撿不到 | 多半緊接在同一輪 `herd_lead_into_pen` 或另一個畜欄情境失敗之後：查是不是前一個情境留下的動物或開著的門，或與 R84 同一個原因；失敗時印出羊的位置 |
+    | `TaskGameTest/farm_fenced_field_through_gate`、`harvest_resumes_after_takeover` | 有一格沒種下或沒補種；沒有收完撿齊 | 見 R104 |
+
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 
-- [ ] **R105. 戰鬥標準題庫的地獄情境約三次死一次，單跑一次的對照沒有鑑別力**
+- [ ] **R105. 戰鬥標準題庫的地獄情境常被豬布林蠻兵打死，單跑一次的對照沒有鑑別力**
   - **位置** `NaturalCombatGameTest/nether_mixed_ambush`(`-PtestSeed=standard`)、`bin/compare-combat-benchmark`、`Combat` 對豬布林蠻兵與凋零骷髏的近戰
   - **現況**
-    - 同一個種子重複 6 次，三個版本各死 2 次，都是被豬布林蠻兵打死：改動前的基準、四個戰鬥任務搬上步驟之後、加上來襲時間表與態勢之後。活下來的場次剩血 6–20。動作改照優先序表、目標規則與受威脅控制器收攏之後重複 18 次死 4 次(6 次死 3、接著 12 次死 1)，換目標改成一次評分、態勢管到戰鬥結束之後重複 12 次死 2 次，導航改成有擁有者之後重複 18 次死 7 次(6 次死 2、接著 12 次死 5)，搶佔改成以通道為單位之後重複 6 次死 1 次，死法相同；連 6 次的死亡數在 1–3 之間擺動，要 18 次以上才看得出差別。
-    - 死的那幾場都在開打後 4–6 秒內：轉去打先到的凋零骷髏時，蠻兵從盾擋不到的方向補上；蠻兵跑得比人快，判定跑不掉，不會撤退。
-    - 題庫預設每個情境只跑一次，死掉的場次仍記成通過(只記數字)，逐場的「improved」與「regressed」多半是運氣。`bin/compare-combat-benchmark` 已另列每個情境的存活次數與中位數，重複幾次由下指令的人用 `-PtestRepeat` 決定。
+    - 同一個種子大約三到四場死一場，死法相同：開打後 4–6 秒內，轉去打先到的凋零骷髏時，蠻兵從盾擋不到的方向補上；蠻兵跑得比人快，判定跑不掉，不會撤退。
+    - 連跑 6 場的死亡數在 1–3 之間擺動，要 18 場以上才看得出兩個版本的差別。
+    - 題庫預設每個情境只跑一次，死掉的場次仍記成通過(只記數字)。龍戰不能重複：第二次起主島上已經沒有龍，情境直接失敗。
   - **待辦**
-    1. 標準題庫預設就重複數次(森林各種子的變異還沒量過，先量再定次數)。龍戰目前不能重複：第二次起主島上已經沒有龍，情境直接失敗(「原版主島應生成龍」)，要先讓它每次重新生成龍。
+    1. 標準題庫預設就重複數次(森林各種子的變異還沒量過，先量再定次數)；龍戰先改成每次重新生成龍。
     2. 兩隻近戰怪從不同方向到時先退到兩隻都在盾前的位置，或先處理打得最痛的那隻：先在 `TargetingTest`、`ShieldFacingTest` 補成情境再改規則(底線：滿血滿裝不該在 6 秒內被打死)。
   - **完成條件** 這個情境重複 20 次不死；題庫對照以多次的統計為準。
 
@@ -144,8 +131,8 @@
     - 噴泉凹槽(柱腳，比柱頂低 4 格)在那 4 格內，而且咬不到、也在翅膀範圍下面，龍面向自己時伸手打得到脖子。現在的站位只在頭的周圍找(往下 3 格，凹槽不在範圍內)。
     - 吼叫一開始，預測的噴火範圍罩住站位，`HANDLE_HAZARD` 把人往外帶。之後龍息擋在人和龍之間，`step` 一步一步挑方向繞不過去，停在雲外等約 12 秒；雲散後龍轉向人的新位置，走過去砍 2–5 下又到下一次吼叫。有的場次整段停棲一下都沒砍到，或踩進龍息被 `breath_avoid` 拉出來。
     - `step` 不會跳：走進凹槽後爬不上一格高的邊。
-    - 標準題庫的龍戰(龍從 60 HP 開始、120 秒上限)因此取決於降落前射中幾箭。重複 16 場：降落前就用箭打死的 65–99 秒；有降落的 72–116 秒打死，另有 2 場逾時。威脅應對改寫之前 6 場全打死，之後 10 場打死 8 場，導航改成有擁有者之後 8 場打死 5 場(逾時的 3 場都是停棲時砍不到)，搶佔改成以通道為單位之後只跑 1 場(65 秒打死)，樣本不足以分辨有沒有退步。
-    - `perch_podium`(只在 `-PtestCase` 點名時跑)重現這個場地。單獨跑過 2 次都通過(各 18 秒)：人碰巧走進凹槽，第一次噴火的 9 秒裡站著打不到，等龍轉過來後連砍 8 下把龍砍到起飛；沒有重複更多次。
+    - 標準題庫的龍戰(龍從 60 HP 開始、120 秒上限)因此取決於降落前射中幾箭；逾時的場次都是停棲時砍不到。
+    - `perch_podium`(只在 `-PtestCase` 點名時跑)重現這個場地；人碰巧走進凹槽時會通過。
   - **待辦**
     1. 停棲時站位先找柱腳的安全區(龍身中心水平 2.5 格內：4 格減挑落腳點的 1.5 格)，往下找到 4 格；排除終界傳送門方塊(龍重生的場次，凹槽裡是啟動的出口門)。
     2. 預測的噴火還沒落下、來得及衝進站位時直接穿過去，不當成現在的危險；來不及或雲已落下時挑雲外一圈上的繞行點走過去，不停在雲外等。
@@ -154,142 +141,44 @@
 
 ---
 
-## 架構重構
+## 已知缺陷
 
-### 診斷
+- [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
+  - **位置** `LivestockTask.gateCrowded`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
+  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。`livestock_cull_keeps_breeders`、`livestock_breed_5x5`、`livestock_resumes_after_takeover`、`livestock_l_shaped_pen` 都因此偶爾回報 `escaped=1`。
+  - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡。
+  - **完成條件** `livestock_cull_keeps_breeders` 重複 25 次都通過。
 
-這是一個在遊戲裡操控身體的代理人。這類系統需要五個共用機制，目前只有文件上的規則、沒有對應的機制，所以 46 個任務、10 個反射與戰鬥各自解一遍；試玩發現問題時，就在當地多加一個條件。
+- [ ] **R102. 挖自己的方塊被伺服器退回後，那一格不再算自己的**
+  - **位置** `MultiPlayerGameModeMixin.blockagent$destroyReturn`、`OwnershipTracker.onSelfBroke`
+  - **現況** 客戶端預測挖掉方塊的當下就從帳本移除所有權；伺服器沒收這一下(例如當時離太遠)把方塊退回來時，所有權沒有還原，之後守門員把它當成別人的。寫 `harvest_resumes_after_takeover` 時觀察到：剛送出挖掘就把人傳走，那株地獄疙瘩被退回後變成 `someone else's`，收割略過它。
+  - **待辦** 伺服器回報那一格仍是原本的方塊時還原所有權(或等伺服器確認挖掉才移除)。
 
-| 缺的機制 | 現在怎麼做 | 量測 |
-|---|---|---|
-| 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 303 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 24；直接換物品 2；直接停尋路 5；任務的暫停與收尾覆寫 0 |
-| 動作的結果與伺服器確認 | 任務經 `game/act` 的動作送出並等確認；工具、反射與戰鬥送出後各自等、各自判斷成不成 | 隨「直接出手」下降 |
-| 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 32；階段列舉 0 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 31 |
-
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 43 處、13 組(`layering-baseline.json`)。
-
-72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
-
-### 目標與共通規則
-
-- **目標** 試玩發現問題時，修法是改一列資料或加一條情境，不是在某個 `tick` 裡再插一個條件。
-- **每 tick 的流程**
-
-```mermaid
-flowchart LR
-    Sense["感知：建立本 tick 的世界快照(只掃一次)"] --> Decide["決策：反射、威脅應對、任務步驟只讀快照，提出意圖"]
-    Decide --> Arbitrate["仲裁：身體控制器逐通道分配，沒人要的通道放開"]
-    Arbitrate --> Execute["執行：送出動作，登記等待確認"]
-    Execute --> Feedback["回饋：伺服器封包回來，動作得到結果"]
-    Feedback --> Sense
-```
-
-- **先試做再推廣** 每塊底座先拿一個領域試做，介面站穩才推廣到其他領域；不一次設計到底。
-- **新舊並存與進度尺** 搬遷期間新舊寫法並存。進度以兩個只減不增的測試衡量：`LayeringTest`(回頭引用的組數)與 `LegacyPrimitivesTest`(舊原語的出現次數)。數字變小時把基準檔調低；變大時改程式，不改基準。
-- **對外契約不變** `tools-snapshot.json`、`prompts/`、事件、錯誤碼、反射名稱，以及 [SPEC.md](SPEC.md) 的安全紅線與共用數值(危險距離、停手線、回來線、反射優先序)都不動。
-- **內部決策允許改變** 重寫決策方式時：先把「這個局面下應該做什麼」整理成情境表並經確認，再照情境表實作，以情境單元測試、底線遊戲測試與基準對照驗收。規格文字需要調整時，在同一項內更新 [SPEC.md](SPEC.md)。
-- **每項的驗證** 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build` 與改動相關的 `./gradlew runClientGameTest`；動到戰鬥時另跑標準題庫，用 `bin/compare-combat-benchmark` 對照基準。
-- **文件同步** 每項完成時更新 [ARCHITECTURE.md](ARCHITECTURE.md)、[SPEC.md](SPEC.md)、[DEV_RULES.md](DEV_RULES.md) 裡受影響的路徑、類別名稱與唯一出處，並從本檔清除該項。
-- **新功能的位置** 重構期間的新功能只加在已搬完的領域；途中發現的缺陷另開條目，不混進重構提交。
-- **凍結 Baritone 投資** R93 完成前不新增也不加深 Baritone Mixin；鐵門通行(`MovementMixin`、`MovementTraverseMixin`、`IronDoorSupport`)原樣保留到 R93 一併刪除。
-
-### 目標分層
-
-```mermaid
-flowchart TD
-    Entry["進入點與組裝：BlockAgentMod、Agent、Hud、mixin"] --> Tools["game/tools：工具定義與開工編排"]
-    Tools --> Mcp["mcp：HTTP 傳輸、工具註冊、參數結構"]
-    Tools --> Behavior["行為層：任務(步驟的組合)、威脅應對、反射"]
-    Behavior --> Step["game/step：步驟與時間"]
-    Step --> Act["game/act：身體控制與帶結果的動作；game/nav：導航"]
-    Act --> World["game/world：規矩與所有權"]
-    World --> Scan["game/scan：世界快照"]
-    Scan --> Core["core：純邏輯、決策、知識表、結果與錯誤碼"]
-    Mcp --> Core
-```
-
-- 只能往下引用；同層互不引用，共用的東西下放一層。搬遷期間 `game/act`、`game/nav` 可以引用還留在 `game` 根套件的工具類別(`Inv`、`Control`、`UseKey`)，R96 把它們搬進來。任務的領域套件可以引用任務基底套件，領域之間不互相引用。層級表在 `LayeringTest`，新增套件要先登記。
-- 行為層只讀世界快照、只透過步驟與意圖驅動身體，不直接掃世界、按鍵或出手。
-- `mixin` 的 `*Accessor`/`*Invoker` 是葉節點，任何層都可引用；其他 Mixin 類別只引用別人、不被引用。
-- `baritone.*` 只允許出現在 `game/nav/baritone` 與 Baritone Mixin。
-
-### 項目
-
-- [ ] **R94. 知識表與世界快照**
-  - **位置** `core/entity/MobTable`、`game/scan/Threats`、`core/world/CropTable`、`game/scan/Crops`、`core/combat/RangedTable`、`game/scan/RangedItems`、`core/world/Station`、`game/scan/Stations`、`game/scan/Sense`、`game/scan/WorldSnapshot`、`game/scan/Sighting`、`core/world/BlockClassifier`、`core/world/Hazards`、`HazardScan`、`Inv` 的物品分類、`game/scan` 的 `DangerZones`、`BurnEdges`、`SwingWatch`、`BlazeWatch`
+- [ ] **R103. `mine` 找目標與收尾的小缺口**
+  - **位置** `MineTask.pickNextLocalTarget`、`MineTask.exhausted`、`MineFinish.nextGroundDrop`
   - **現況**
-    - 怪的固定特性已集中在 `MobTable`，`Threats` 只讀當下狀態；作物的固定特性已集中在 `CropTable`，由 `Crops` 讀方塊狀態；弓、弩、三叉戟與投擲物的種類與彈道已集中在 `RangedTable`，由 `RangedItems` 讀出；工作站與存放容器對應哪些方塊已集中在 `Station`，由 `Stations` 讀出；周圍實體的查詢已集中在 `Sense`，每 tick 的決策共用一份 `WorldSnapshot`。
-    - 快照記著實體清單與「最近打過自己的是誰」；對每隻實體的判斷(算不算威脅、哪一類、距離、看不看得到)記在 `Sighting`，同一 tick 只算一次。
-    - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
-    - 「還有多久會挨打」已是一張表(`core/combat/Incoming`)：飛來的投射物由 `ShieldGuard` 登記，龍的衝撞與龍火球由 `DragonFight` 登記。另有三處為了別的用途各自從快照過濾投射物：`Footwork` 要箭的軌跡挑閃的方向、`Deflect` 挑打得回去的那一顆、`CombatSensing` 找是誰射的。
-    - 方塊沒有共用的查詢入口，303 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或導航)再開。
-    - 方塊與物品的種類判斷還有方塊 23 處、物品 31 處(`Portals`、`PortalScan` 的傳送門結構與 `RuleGuard` 的規矩不計)。依判斷的對象歸類：
+    - 目標的範圍以開工位置為準，掃描卻以人現在的位置為中心：被反射帶離超過 `radius` 後交還，範圍內明明還有目標，卻回報 `NOT_FOUND`。
+    - 掉落物不在地面上時(例如浮在水面)一律當成「還在半空」，收尾只等它落地、不會走過去撿，等滿 15 秒就結束(讀程式碼得知，還沒有情境測試)。
+    - 任務失敗或逾時不拆鷹架，只記給下一個建造任務。
+    - 走不到、挖不掉、沒有站位三種原因最後都回報成「unreachable for Baritone」，訊息不反映真正原因。
+  - **待辦** 掃描改以開工位置為中心(或兩者都掃)；浮在水面的掉落物照常去撿；決定失敗時要不要拆鷹架。
 
-      | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
-      |---|---|---|---|---|
-      | 任務指名的道具與方塊 | 4 | 23 | 金錠、栓繩、剪刀、釣竿、火把、終界之眼已由任務宣告一次(`FishTask.ROD` 等)，剩下的是宣告本身與書、桶、打火石等一處一用的判斷 | 隨物品知識表 |
-      | 傳送門任務 | 8 | 0 | 三個傳送門任務確認門框與傳送門方塊還在 | 改問 `PortalScan` |
-      | 保命裝備 | 0 | 8 | 不死圖騰(補圖騰的 `TotemRefill` 4、`Hands` 挑副手 2、`CombatSensing` 1)、牛奶(`SurvivalScan` 1) | 圖騰與牛奶成為物品知識的一類後改查表 |
-      | 互動的對象 | 9 | 0 | 講台、堆肥桶、拉桿(工具)；鐵門(`IronDoorSupport`) | 工具隨 R100；鐵門隨 R93 刪除 |
-      | 水 | 2 | 0 | 腳下或釣點是不是水方塊 | 快照的方塊查詢入口 |
+- [ ] **R104. 種田與收割偶爾有一格沒種下、補種不成或卡住**
+  - **位置** `FarmTask.sow`、`HarvestTask` 的補種、`game/act/PlaceBlock`、`PenDoor.shut`、`TaskGameTest/farm_fenced_field_through_gate`、`harvest_resumes_after_takeover`
+  - **現況** 症狀有三種：
+    - `till_and_plant` 回報 `planted=24/25 skipped=1 not_planted=<一格>`(每次不同格)：那一格鋤好了但播種的 `PlaceBlock` 沒有得到確認。
+    - `harvest` 回報 `cannot_replant=<幾格>`；其中一次任務回報正常結束、沒有 `gate_open`，結束後約 60 毫秒伺服器上的柵欄門還開著。
+    - `harvest` 30 秒內沒有收完撿齊(停在 `harvested=24/25`)。
+    - 沒有查過是哪一種：伺服器沒收到那一下右鍵、拒絕了它，還是回報先後順序讓確認對錯了對象。行動記錄只有任務的開始與結果，沒有每一下動作的確認時序。
+  - **待辦** 先讓 `PlaceBlock`、`UseBlock` 確認失敗時把送出與回報的時序寫進行動記錄，重複跑到重現後依記錄判斷原因再修；關門的確認改看伺服器回報的方塊，不看客戶端預測的狀態。
+  - **完成條件** `farm_fenced_field_through_gate` 重複 20 次都通過。
 
-    - 危險類別、食物安全性、隨身保留類別已各自集中在 `core` 的一處(`Hazards`、`Survival`、`StashPlan`)，以 id 集合表示；火、纏人的蜘蛛網、踩了會痛的岩漿塊都經 `HazardScan` 判斷。
-    - `Combat`、`CombatSensing` 等處還有 108 處對怪的 `instanceof`，多數是讀當下狀態或戰術分支。
-  - **待辦**
-    1. 上表與現況列出的剩餘項目由 R93、R100 各自處理；處理完一項就刪掉這裡對應的那一列。
-  - **完成條件** 上表清空，剩餘的種類判斷都在知識表或它的轉接點。
-
-- [ ] **R95. 帶結果的動作與步驟**
-  - **位置** `game/act`、`game/step`、`Task.flow`；待搬的有工具、反射與戰鬥裡的 `gameMode` 呼叫端
+- [ ] **R109. 趕牲畜與畜欄作業中途結束時不收尾，部分結果的回報不準**
+  - **位置** `HerdTask`、`LivestockTask`、`PenDoor`
   - **現況**
-    - 底座已在，戰鬥類以外的任務都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限、條件成立就停、邊等邊做、有進展就續期，`Wait`、`WalkTo`(可接任意導航目標)、`WalkToEntity`(跟著會動的實體重設目標)、`OpenMenu`、`MenuSettle`、拆鷹架 `RemoveScaffold`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。別的任務可以當成一步來跑(`Task.asStep`，地獄門蓋框用)。
-    - 共用的動作有開容器 `OpenBlockMenu`、放方塊 `PlaceBlock`(可指定點擊點)、挖方塊 `BreakBlock`(按住左鍵到那一格換掉，預設最久 30 秒)、對方塊按右鍵 `UseBlock`(等那一格變成呼叫端要的樣子)、對實體按右鍵 `UseEntity`、用手上的物品 `UseItem`(等呼叫端給的條件成立)與 `UseItemAt`(效果落在某一格上，等伺服器回報那一格，倒水用)。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，任務放方塊都經它；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
-    - 近戰(對實體按左鍵)只由 `game/act/Attack` 送出，打活的東西時記一筆等伺服器的受傷封包(`AttackConfirm`)；丟出投擲物、射出上好弦的弩用 `Hands.useOnce`。反射的挖方塊(脫困)與倒水、舀回(防摔)已改用 `BreakBlock`、`UseItemAt`。
-    - 工具仍直接呼叫 `gameMode` 對方塊與物品出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 24，不含 `game/act` 的底座內部；其中出手以外的是讀遊戲模式、創造模式拿物品與容器輸入)。
-  - **待辦** 剩下的出手隨所屬項目補成動作；處理完一列就刪掉。
-
-    | 出手 | 現在的呼叫端 | 還缺什麼 |
-    |---|---|---|
-    | `place_block`、`use_block`、`use_item` 工具 | `ActionTools`、`EntityTools` 直接送出，`place_block` 自己等 `confirmPlacement` | 工具沒有每 tick 驅動動作的地方(R100 的工具定義) |
-  - **完成條件** 上表清空；`OwnershipTracker.confirmPlacement` 的呼叫端只剩 `PlaceBlock`。
-
-- [ ] **R96. 身體控制**
-  - **位置** `game/act/Body`、`game/act/Hands`、`game/act/Occupancy`、`Moves` 的視角、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`
-  - **現況**
-    - 移動鍵(前後左右、跳、潛行、衝刺)已收進 `game/act/Body`：各處每 tick 說要按什麼，tick 結尾一次按下，沒人要的自動放開。換人接手時由 `Reflexes` 與 `TaskRunner` 呼叫 `Agent.handOver` 收掉交出的通道。
-    - 使用鍵已收進 `Hands`：`startUsing` 開始，之後每個還要用的 tick 呼叫 `keepUsing`，沒人續用就在 tick 結尾收掉(拉著的弓取消、不射出去)，換人接手時(`handOver`)立刻收。
-    - 搶佔以通道為單位(移動、視角、手，`core/body/Channel`)：反射在 `Reflexes.Kind` 宣告要哪些通道，步驟用 `Step.uses()` 回答當下用到哪些(沒宣告就是全部)。兩邊有重疊，任務才放棄所有步驟(`Task.suspendForReflex`)、反射結束後從第一步照當下狀態重走；沒有重疊就並行。反射拿著的通道記在 `core/body/Claims`，出口(`Hands`、`Body`、`Walks`、轉頭前的鉤子)在動作前問它：並行中的任務之後要用到被拿走的通道，那一輪就被中斷並暫停到反射結束。目前只有進食收窄成只拿手，只有 `goto` 的走路段宣告「空著手走路」(導航前方 10 步內要挖、要放方塊時不算空著手，`Nav.handsFree`)，所以實際並行的只有邊走邊吃。任務不再有可覆寫的暫停、恢復與收尾(進度尺：任務的暫停與收尾覆寫 0)。反射結束時要交代的事(任務怎麼辦、是不是逃開的)寫在 `Ending`；它拿的通道上的導航、按鍵與手由 `Reflexes.end` 收掉(任務沒有並行時全部收掉)。
-    - 做到一半不能被打斷的動作向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時：吃一口(3 格內有怪時讓出)、舉盾擋苦力怕的爆炸、舉盾預熱、容器點到一半(游標上拿著東西)；態勢在該退或該吃的時候等佔用結束(`Posture.Facts.busy`)，脫困反射也等。保命反射(換氣、離開岩漿、滅火、防摔、躲爆炸、躲龍息)不看佔用。「跑不掉改交自衛」是 `core/combat/Posture` 的態勢。
-    - 主手、副手與快捷列已收進 `game/act/Hands`：各處說要拿什麼、要備什麼，擠掉快捷列哪一格由一條規則決定，任務在 `TaskPolicy.hotbarKeep` 宣告要留的東西(採礦指定的工具、正要蓋的建材)。同一個決策者之內，同一 tick 後說的換掉先說的，各處每次出手前自己再拿一次。進度尺「直接換物品」剩 2 處：`CombatArchery` 射完弩後切走快捷列格、`Inv.unequip` 卸下副手。
-    - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、與對方塊出手(`useOn`、打滅腳邊的火)。
-  - **待辦**
-    1. 視角併入 `Body`、拿掉 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層不能互相引用，轉頭前要停下導航只能靠它)：約 65 個呼叫端有三分之一是只拿得到 `mc` 的靜態方法，等 R100 讓各類別由建構子拿到自己需要的東西時一起做。
-    2. 其餘任務空著手走路的段落逐一宣告通道；其餘反射的通道逐一收窄(防摔只要視角與手、躲爆炸不用手)。各自確認那一段真的用不到那個通道再宣告。
-    3. `Moves` 剩下的對方塊出手併入 R95 的動作。
-  - **完成條件** `Moves` 拆完。
-
-- [ ] **R100. 收尾**
-  - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`core/combat/Approach`、`Combat`
-  - **現況**
-    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 670 行：組裝、進出世界、每 tick 的順序與合成 `PathPolicy`(合成要同時看反射、任務與避怪圈，只有組裝的地方看得到三者，留在這裡)。
-    - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，任務指名的道具由任務宣告、工具的事前檢查讀同一個常數。參數解析、事前檢查與建立任務仍寫在同一個 lambda，參數沒有解析後的記錄；目前沒有要單獨測參數解析或共用解析結果的使用者。
-    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。動作之間共用的出手狀態在 `FightState`，戰鬥紀錄在 `FightRecord`；`Combat.Now` 看得到的事實建立時整理一次，對遠程怪的打法與近戰勝算各是一份問到才算、算好不變的記錄。來襲、站位、盾向與換目標仍記在可變欄位(14 個)，因為它們接在 `reach` 的記帳之後，順序一動行為就變。
-  - **待辦**
-    1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的。
-    2. 工具定義把參數解析成一份記錄(等有要單獨測參數解析或共用解析結果的使用者再做)；`tools-snapshot.json` 逐字不變。
-    5. `Combat.Now` 的來襲、站位、盾向與換目標各自收成算好就不變的結果；`Approach` 的條件視情況改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數。動到記帳順序時以戰鬥標準題庫對照。
-  - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
-
-- [ ] **R93. 以自寫尋路器換掉 Baritone**
-  - **位置** `game/nav/baritone`、7 個 Baritone Mixin、`IronDoorSupport`、`build.gradle` 的 Baritone 相依、`README.md` 安裝步驟、[SPEC.md](SPEC.md) §1
-  - **現況** Baritone 僅用於點對點尋路移動，但修尋路問題時常得反編譯它、推測內部行為；另以 7 個 Mixin 掛在它的內部類別上，其中鐵門通行等於外掛一種新的移動方式。
-  - **原則** 不 fork Baritone(LGPL-3.0)；自寫採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。行為規格來自原版機制([DEV_RULES.md](DEV_RULES.md) §2 的 `javap`)與導航驗收題庫(`NavAcceptance`)。
-  - **待辦**
-    1. `core` 純邏輯尋路：以方塊格快照介面為輸入的 A*，移動方式含平走、斜走、上一格、下一格、墜落、墊高、往下挖、游泳、梯子與藤蔓、門與柵欄門、有開關的鐵門；挖與放的成本、禁區與危險成本全部來自 `PathPolicy`，方塊特性來自知識表。以合成地形做單元測試。
-    2. 世界快照提供不可變的區塊資料供尋路執行緒讀取；路徑分段計算，走進未載入區塊前重算。
-    3. 執行端透過身體控制器的移動、視角、主手與快捷列通道行動，挖與放使用帶結果的動作；偏離路徑或前方變動時重算。
-    4. 開發用設定切換兩個實作，以導航驗收題庫、相關遊戲測試與戰鬥標準題庫並排對照。
-    5. 對照通過後刪除 Baritone 相依、7 個 Mixin、轉接套件與啟動時的類別檢查，更新 `README.md` 與 [SPEC.md](SPEC.md) §1。
-  - **完成條件** 專案不再引用 `baritone.*`；安裝只需本模組與 Fabric API。
+    - 兩個任務被取消、逾時或中途失敗時都不收尾：門可能開著、栓繩可能還牽著、人可能留在欄內(兩個任務都沒有覆寫 `tidy` 與 `beforeTimeout`)。
+    - `herd` 的門關不上時只記在 `stuckGates`，結果完全不提；`livestock` 有 `gate_open=true`。
+    - `herd` 走不出圍欄時整個任務以 `PATH_BLOCKED` 失敗，即使已經帶進去一些。
+    - `livestock` 一隻都沒做成時一律回 `PATH_BLOCKED`，即使原因是食物或剪刀用完。
+    - 下列行為只有程式、沒有遊戲測試：開工前的各種拒絕(`herd` 全部、`livestock` 的宰殺與剪毛)、動物跟丟時的 `lost=`、提前停下的 `stopped=`(只測了 `lead_conflict`)、單隻做不成的 `skipped=`(只測了 `not_ready`)、掉落物彈到欄外的 `drops_left=`、開工時人已在欄內。施工與採礦的同類項目：清場失敗的 `not_cleared=`、裝不上門的 `doors_failed=`、拆不掉的 `scaffold_left=`、連續 20 秒沒進展、逾時前延長拆鷹架、工具中途壞掉、連續走不到的 `trapped`。
+  - **待辦** 實玩遇到時再決定：中途結束要不要關門解繩、`herd` 要不要回報門沒關上、部分成功時該算成功還是失敗、一隻都沒做成時改回報真正原因。沒有測試的行為在出問題時補情境，並視重要性加進 `TaskAcceptance`。
