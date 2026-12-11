@@ -271,11 +271,11 @@ flowchart TD
 - [ ] **R100. 收尾**
   - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`CombatPolicy`、`Combat`、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
-    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 還兼管規劃快照與帳本載入。
+    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 700 行：組裝、進出世界、每 tick 的順序、合成 `PathPolicy`，以及所有權帳本的存讀。
     - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，但參數解析、事前檢查與建立任務仍寫在同一個 lambda：參數沒有解析後的記錄，事前檢查與任務對道具、方塊的需求各寫一次。
     - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，`CombatPolicy` 還留著 42 個函式，約一半是只有一個呼叫端的單一條件判斷，參數最多 10 個。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
   - **待辦**
-    1. 規劃快照與帳本載入移出 `Agent`，讓它只做組裝與生命週期；`Kit`、`ToolHost` 視情況拆小。
+    1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的；`Agent` 裡合成 `PathPolicy` 與帳本存讀視情況移出。
     2. 工具定義把參數解析成一份記錄，事前檢查與任務共用同一份需求宣告(R94 表中的「任務指名的道具與方塊」)；`tools-snapshot.json` 逐字不變。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
     5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
