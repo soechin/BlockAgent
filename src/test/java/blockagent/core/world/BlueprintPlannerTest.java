@@ -1,5 +1,6 @@
 package blockagent.core.world;
 
+import blockagent.core.items.PickupReach;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
@@ -30,6 +31,28 @@ class BlueprintPlannerTest {
 		assertTrue(BlueprintPlanner.overlapsStandingBody(2, 64, 3, 2, 65, 3));
 		assertFalse(BlueprintPlanner.overlapsStandingBody(2, 64, 3, 2, 66, 3));
 		assertFalse(BlueprintPlanner.overlapsStandingBody(2, 64, 3, 3, 64, 3));
+	}
+
+	@Test
+	void bodyOverlapUsesTheRealBoxNotTheFeetBlock() {
+		// 站在 z=-4.25：腳下的方塊格是 z=-5，0.6 寬的身體卻伸進 z=-4 那一格，放不進去
+		assertTrue(standingOverlaps(2.5, -60, -4.25, 2, -60, -4));
+		assertTrue(standingOverlaps(2.5, -60, -4.25, 2, -59, -4));
+		// 站在格子正中央時只佔自己那一欄的腳與頭兩格
+		assertTrue(standingOverlaps(2.5, 64, 3.5, 2, 64, 3));
+		assertTrue(standingOverlaps(2.5, 64, 3.5, 2, 65, 3));
+		assertFalse(standingOverlaps(2.5, 64, 3.5, 2, 66, 3));
+		assertFalse(standingOverlaps(2.5, 64, 3.5, 3, 64, 3));
+		assertFalse(standingOverlaps(2.5, 64, 3.5, 2, 63, 3));
+		// 身體邊緣差一點碰到隔壁格不算；伸進去一點就算
+		assertFalse(standingOverlaps(2.5, 64, 2.69, 2, 64, 3));
+		assertTrue(standingOverlaps(2.5, 64, 2.71, 2, 64, 3));
+	}
+
+	/** 站著的玩家(碰撞箱尺寸見 {@link PickupReach})腳底中心在 (x, y, z) 時，身體有沒有伸進那一格。 */
+	private static boolean standingOverlaps(double x, double y, double z, int cx, int cy, int cz) {
+		double half = PickupReach.PLAYER_WIDTH / 2;
+		return BlueprintPlanner.bodyOverlapsCell(x - half, y, z - half, x + half, y + PickupReach.PLAYER_HEIGHT, z + half, cx, cy, cz);
 	}
 
 	@Test

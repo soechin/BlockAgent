@@ -413,10 +413,7 @@ final class BlueprintPlacer {
 
 	private static PlanChoice findReachablePlanNow(LocalPlayer p, BlockPos pos, List<PlanChoice> plans) {
 		if (!p.onGround() && !p.isInWater() && !p.getAbilities().flying) return null;
-		BlockPos feet = p.blockPosition();
-		if (BlueprintPlanner.overlapsStandingBody(feet.getX(), feet.getY(), feet.getZ(), pos.getX(), pos.getY(), pos.getZ())) {
-			return null;
-		}
+		if (bodyIn(p, pos)) return null;
 		for (PlanChoice c : plans) {
 			BlockPos against = c.plan().hit().getBlockPos();
 			if (Reach.canReach(p, pos) && Reach.canReach(p, against)) return c;
@@ -552,16 +549,19 @@ final class BlueprintPlacer {
 
 	private boolean canReachWithAnyNeighbor(ClientLevel level, LocalPlayer p, BlockPos pos, BuildTarget target) {
 		if (!Reach.canReach(p, pos)) return false;
-		BlockPos feet = p.blockPosition();
-		if (BlueprintPlanner.overlapsStandingBody(feet.getX(), feet.getY(), feet.getZ(), pos.getX(), pos.getY(), pos.getZ())) {
-			return false;
-		}
+		if (bodyIn(p, pos)) return false;
 		if (level.getBlockState(pos).is(target.state().getBlock())) return true;
 		for (Direction d : Direction.values()) {
 			BlockPos n = pos.relative(d);
 			if (Facing.canPlaceAgainst(level, level.getBlockState(n), n, true) && Reach.canReach(p, n)) return true;
 		}
 		return false;
+	}
+
+	/** 自己的身體還壓在這一格裡：放不進去，要先走開。 */
+	private static boolean bodyIn(LocalPlayer p, BlockPos pos) {
+		var box = p.getBoundingBox();
+		return BlueprintPlanner.bodyOverlapsCell(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, pos.getX(), pos.getY(), pos.getZ());
 	}
 
 	private static Coord coord(BlockPos pos) {

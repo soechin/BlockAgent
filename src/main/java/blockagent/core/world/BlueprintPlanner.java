@@ -105,7 +105,17 @@ public final class BlueprintPlanner {
 		return 0.0;
 	}
 
-	/** 站在 {@code stand} 格時，身體兩格(腳與頭)是否重疊目標格 {@code target}。 */
+	/**
+	 * 身體的碰撞箱(min、max)有沒有伸進 {@code (x, y, z)} 這一格：伸進去了，方塊就放不進去。
+	 * 不看腳下的方塊格，因為人站在兩格交界時，腳下那格在牆外，身體仍可能有一半在目標格裡。
+	 * 只碰到格子的面不算(同原版碰撞的判斷)。
+	 */
+	public static boolean bodyOverlapsCell(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+										   int x, int y, int z) {
+		return minX < x + 1 && maxX > x && minY < y + 1 && maxY > y && minZ < z + 1 && maxZ > z;
+	}
+
+	/** 站在 {@code stand} 格正中央時，身體兩格(腳與頭)是否重疊目標格 {@code target}；評估站位用，人實際的位置用 {@link #bodyOverlapsCell}。 */
 	public static boolean overlapsStandingBody(int standX, int standY, int standZ,
 											   int targetX, int targetY, int targetZ) {
 		return standX == targetX && standZ == targetZ && (targetY == standY || targetY == standY + 1);
