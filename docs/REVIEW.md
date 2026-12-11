@@ -81,7 +81,7 @@
 ## 測試穩定度
 
 - [ ] **R101. 部分遊戲測試情境時過時不過**
-  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`、`ItemGameTest/smithing_trim`、`NetherEndGameTest/barter_piglin`、`TaskGameTest/build_wall_clears_natural_terrain`、`TaskGameTest/shear_collects_wool`、`TaskGameTest/herd_lead_into_pen`、`RangedGameTest/bow_button`、`TaskGameTest/farm_fenced_field_through_gate`
+  - **位置** `MobCombatGameTest/mixed_nether`、`evoker_pursuit`、`RangedGameTest/bow_kite_lava`、`DragonGameTest/realistic_end_island`、`DragonGameTest/enderman`、`DragonGameTest/gateway_trip`、`MobCombatGameTest/ghast_no_bow`、`TaskGameTest/livestock_shear_5x5`、`ItemGameTest/composter_feed_and_collect`、`ItemGameTest/smithing_trim`、`NetherEndGameTest/barter_piglin`、`TaskGameTest/build_wall_clears_natural_terrain`、`TaskGameTest/shear_collects_wool`、`TaskGameTest/herd_lead_into_pen`、`RangedGameTest/bow_button`、`TaskGameTest/farm_fenced_field_through_gate`、`MeleeGameTest/flank_melee`、`MobCombatGameTest/piglin`
   - **現況**(完整一輪 13 組約 38 分鐘；以下都是戰況本身的變異，不是測試寫錯)
     - `mixed_nether`：重複 18 次失敗 2 次，完整一輪另失敗過 1 次，三次原因各不相同：舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；打完兩隻後剩一隻沒處理就收手。
     - `evoker_pursuit`：51 場交手(每場 40 秒)有 12 場沒打死喚魔者，牠不追人，活著就繼續召喚。
@@ -103,6 +103,8 @@
     - `melee_crystal_on_pillar`：接在 `realistic_end_island` 後面跑時失敗 1 次(走到站位、放好掩體後停在出手階段，60 秒內沒打掉水晶)，單獨重複 4 次都通過；沒有查原因。
     - `bow_button`：箭落在預期的那一格(任務回報與通過時相同)，按鈕卻沒被觸發。完整一輪失敗過 2 次，單獨重複 32 次失敗 2 次；沒有查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機。
     - `farm_fenced_field_through_gate`：完整一輪失敗過 1 次(25 株小麥沒有全部撿到)，單獨重複 4 次都通過；沒有查原因。
+    - `flank_melee`：戰鬥類別一輪失敗 1 次，單獨重複 17 次失敗 1 次，症狀相同：打完骷髏與殭屍、血沒掉，但被背後著火的殭屍打到 1–2 下而著火。前一個提交重複 12 次都通過；兩版每 tick 算出的事實讀程式看不出差別，沒有查是哪一下沒擋到。
+    - `piglin`：戰鬥類別一輪失敗 1 次(弩手豬布林走到 7.3 格才觸發自衛，應在 8 格外)，單獨重複 5 次都通過；沒有查原因。
   - **待辦**
     1. 防守召喚物與追擊本體怎麼取捨(喚魔者)：決定要不要在惱鬼纏身時仍優先壓本體，以及脫身後放著會持續召喚的怪要怎麼處理。
     2. `evoker_pursuit` 那一場沒交手的原因：等重現時的診斷輸出。
@@ -166,7 +168,7 @@
 | 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 32；階段列舉 0 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 52 處、14 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 43 處、13 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -273,12 +275,12 @@ flowchart TD
   - **現況**
     - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 700 行：組裝、進出世界、每 tick 的順序、合成 `PathPolicy`，以及所有權帳本的存讀。
     - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，但參數解析、事前檢查與建立任務仍寫在同一個 lambda：參數沒有解析後的記錄，事前檢查與任務對道具、方塊的需求各寫一次。
-    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
+    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。動作之間共用的出手狀態在 `FightState`；`Combat.Now` 看得到的事實(距離、視線、戰力、附近的怪、目標護甲)建立時整理一次，但來襲、站位、盾向、打法與換目標仍是問到才算並記在可變欄位(約 20 個)，因為它們接在 `reach` 的記帳之後，順序一動行為就變。`Combat` 另有約 30 個跨 tick 欄位(走不近、看不到、戰鬥紀錄)沒有分組。
   - **待辦**
     1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的；`Agent` 裡合成 `PathPolicy` 與帳本存讀視情況移出。
     2. 工具定義把參數解析成一份記錄，事前檢查與任務共用同一份需求宣告(R94 表中的「任務指名的道具與方塊」)；`tools-snapshot.json` 逐字不變。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
-    5. `Approach` 的條件改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
+    5. `Combat.Now` 裡問到才算的決定(來襲、站位、盾向、打法、換目標)各自收成一份算好就不變的結果，`Combat` 的戰鬥紀錄欄位移出成自己的類別；`Approach` 的條件視情況改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數。動到記帳順序時以戰鬥標準題庫對照。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 - [ ] **R93. 以自寫尋路器換掉 Baritone**
