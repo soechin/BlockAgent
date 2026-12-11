@@ -2,9 +2,10 @@
 """Compare two BlockAgent combat benchmark reports."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
+from statistics import median
 
 
 def load_runs(path):
@@ -64,7 +65,37 @@ def compare(baseline, candidate):
         print("| " + " | ".join(values) + " |")
     print()
     print(", ".join(f"{n} {label}" for label, n in sorted(counts.items())))
+    print()
+    summarize(before, after)
     return 1 if counts["unpaired"] else 0
+
+
+def group(runs):
+    grouped = defaultdict(list)
+    for (seed, scene, _), run in runs.items():
+        grouped[seed, scene].append(run)
+    return grouped
+
+
+def tally(runs, key):
+    """How many of the runs met a yes/no outcome, as met/total."""
+    return f"{sum(bool(run[key]) for run in runs)}/{len(runs)}" if runs else "—"
+
+
+def middle(runs, key):
+    return f"{median(run[key] for run in runs):.1f}" if runs else "—"
+
+
+def summarize(before, after):
+    """One row per scenario over all its repeats: a single fight is mostly luck, so judge repeated runs by these."""
+    base, changed = group(before), group(after)
+    print("| Seed | Scenario | Survived | Objective met | Median min HP | Median end HP | Median seconds |")
+    print("|---|---|---:|---:|---:|---:|---:|")
+    for key in sorted(base.keys() | changed.keys()):
+        old, new = base.get(key, []), changed.get(key, [])
+        cells = [f"{tally(old, name)} → {tally(new, name)}" for name in ("survived", "objectiveMet")]
+        cells += [f"{middle(old, name)} → {middle(new, name)}" for name in ("minHp", "endHp", "secs")]
+        print("| " + " | ".join([*key, *cells]) + " |")
 
 
 def main():
