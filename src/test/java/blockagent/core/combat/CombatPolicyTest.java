@@ -16,13 +16,6 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.shouldWaitInReach(false, false));
 	}
 
-	@Test
-	void preparesShotOnlyWhenClearAndHasBow() {
-		assertTrue(CombatPolicy.canPrepareShot(true, true));
-		assertFalse(CombatPolicy.canPrepareShot(false, true), "屋頂或牆擋住彈道時不可先放盾準備拉弓");
-		assertFalse(CombatPolicy.canPrepareShot(true, false));
-	}
-
 	// ---- 勝算(docs/REVIEW.md R7) ----
 
 	private static CombatPolicy.Fighter fist(float hp, int armor) {

@@ -529,14 +529,6 @@ public final class CombatPolicy {
 		return inReach && hasLineOfSight;
 	}
 
-	/**
-	 * 尚未拉弓時，是否具備放箭前提(視線/彈道沒被屋頂或牆擋住、身上有弓)。
-	 * 必須在放下盾牌之前先檢查，避免屋頂下每 tick 收盾又舉盾。
-	 */
-	public static boolean canPrepareShot(boolean hasClearShot, boolean hasBow) {
-		return hasClearShot && hasBow;
-	}
-
 	// ---- 水裡的目標 ----
 
 	/**
