@@ -97,6 +97,7 @@ public final class Agent {
 	public final OwnershipLedger ledger = new OwnershipLedger();
 	public final Memory memory = new Memory();
 	public final Plan plan = new Plan();
+	final Planning planning;
 	/** 這個世界裡任務之間留下來的東西(熔爐裡的批次、終界之眼的上一擲、沒拆完的鷹架)。 */
 	public final Carryover carry = new Carryover();
 	public final ActionLog log = new ActionLog();
@@ -137,11 +138,6 @@ public final class Agent {
 	private McpServer mcp;
 	private Path runtimeHome;
 	private String runtimeToken;
-	/** 最近的任務失敗和被規則擋下的動作(給規劃快照)。MCP、client、Baritone 執行緒都會寫，用 synchronized。 */
-	private final java.util.ArrayDeque<String> recentProblems = new java.util.ArrayDeque<>();
-	static final int RECENT_PROBLEMS = 6;
-	private volatile Path planFile;
-	private long planRevision; // guarded by plan
 	private long worldEpoch;   // client thread only
 
 	private volatile String worldKey;
@@ -233,9 +229,10 @@ public final class Agent {
 		this.control = new Control(session, config, chatPolicy, events, log, nav::freeLook, this::stopEverything);
 		this.observation = new Observation(this::tick, guard, events, log, this::activity, memory::size);
 		Sense.attackerSource(observation::attacker);
+		this.planning = new Planning(plan, memory, session, observation, chat, events, log, this::planLocation, this::recentTaskLines, this::toolNames);
 		this.kit = new Kit(this::tick, config, claims, body, hands, busy, attack, archery, fills, nav, walks, guard, tracker, log, events, observation,
 			danger, burnEdges, blazeWatch, swingWatch, carry, control::userLooking);
-		this.tasks = new TaskRunner(kit, session, idle, this::noteProblem, this::planSuffix);
+		this.tasks = new TaskRunner(kit, session, idle, this::noteProblem, planning::suffix);
 		this.reflexes = new Reflexes(kit, tasks, session, control::userLooking, config.lockedReflexes);
 		tasks.attach(reflexes);
 		tracker.standing().whenItemSpawned(reflexes::onItemSpawn);
@@ -245,7 +242,7 @@ public final class Agent {
 		this.respawn = new Respawn(this::tick, events, log, this::died);
 		this.hud = new Hud(this);
 		this.recipes = VanillaData.fromClasspath(Agent.class.getClassLoader()).recipes();
-		Tools.registerAll(tools, new ToolHost(kit, tasks, reflexes, session, idle, chat, recipes, memory, plan, this::planChanged, this::planSuffix,
+		Tools.registerAll(tools, new ToolHost(kit, tasks, reflexes, session, idle, chat, recipes, memory, plan, planning::changed, planning::suffix,
 			dataDir.resolve("worlds"), this::worldKey, this::setStatusText, this::recordEventDelivery));
 		events.setOnDrop(ev -> log.log(ActionLog.Source.system, "event_dropped", ActionLog.Ids.event(ev.id()),
 			"type=" + ev.type() + " level=" + ev.level().name()));
@@ -272,13 +269,13 @@ public final class Agent {
 		mcp.setPlanBridge(planToken, new McpServer.PlanBridge() {
 			@Override
 			public JsonObject context() {
-				return planSnapshot();
+				return planning.snapshot();
 			}
 
 			@Override
 			public String accept(JsonObject result) {
 				try {
-					return ClientThread.call(() -> acceptPlan(result, planLocation()));
+					return ClientThread.call(() -> planning.accept(result));
 				} catch (Exception e) {
 					return "game did not respond";
 				}
@@ -353,10 +350,8 @@ public final class Agent {
 		Path dir = dataDir.resolve("worlds").resolve(worldKey);
 		memory.load(dir.resolve("memory.json"));
 		loadLedger(dir.resolve("ownership.json"));
-		loadPlan(dir.resolve("plan.json"));
-		synchronized (recentProblems) {
-			recentProblems.clear();
-		}
+		planning.load(dir.resolve("plan.json"));
+		planning.clearProblems();
 		log.open(dataDir.resolve("logs").resolve(worldKey));
 		log.log(ActionLog.Source.system, "join", worldKey);
 		reflexes.resetEnabled();
@@ -395,13 +390,7 @@ public final class Agent {
 		guard.clearCache();
 		ledger.clearAll();
 		memory.clear();
-		synchronized (plan) {
-			plan.clear();
-			planRevision++;
-		}
-		synchronized (recentProblems) {
-			recentProblems.clear();
-		}
+		planning.reset();
 		reflexes.resetEnabled();
 		observation.resetWorld();
 		danger.clear();
@@ -440,10 +429,7 @@ public final class Agent {
 		tracker.reset();
 		carry.smelting.clear();
 		memory.unload();
-		synchronized (plan) {
-			planFile = null;
-			plan.clear();
-		}
+		planning.unload();
 		archery.disconnect();
 		log.log(ActionLog.Source.system, "disconnect", reason.name() + (disconnectReason != null ? " " + disconnectReason : ""));
 		log.close();
@@ -475,285 +461,24 @@ public final class Agent {
 		}
 	}
 
-	// ---- 計畫與規劃服務 ----
+	// ---- 規劃 ----
 
-	void loadPlan(Path file) {
-		synchronized (plan) {
-			planFile = file;
-			try {
-				plan.loadJson(Files.exists(file) ? JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject() : null);
-			} catch (IOException | RuntimeException e) {
-				BlockAgentMod.LOG.warn("讀取計畫失敗：{}", e.toString());
-				plan.clear();
-			}
-		}
+	private void noteProblem(String line) {
+		planning.noteProblem(line);
 	}
 
-	/** 計畫改了：存檔。呼叫端應持有 {@code synchronized (plan)} 或透過這裡序列化。 */
-	public void planChanged() {
-		synchronized (plan) {
-			planRevision++;
-			Path file = planFile;
-			if (file != null) {
-				try {
-					blockagent.core.AtomicFiles.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(plan.toJson()));
-				} catch (IOException e) {
-					BlockAgentMod.LOG.warn("寫入計畫失敗：{}", e.toString());
-				}
-			}
-		}
-	}
-
-	private static String clip(String s, int max) {
-		String t = ChatPolicy.sanitize(s);
-		return t.codePointCount(0, t.length()) <= max ? t : t.substring(0, t.offsetByCodePoints(0, max));
-	}
-
-	/** 附在事件後面的計畫提醒：{@code " | plan_step=2/5 \"…\""}；沒有計畫時是空字串。 */
-	public String planSuffix() {
-		String r = plan.reminder();
-		return r.isEmpty() ? "" : " | " + r;
-	}
-
-	/** 記下一筆問題(任務失敗、被規則擋下)，只留最近幾筆。 */
-	public void noteProblem(String line) {
-		if (line == null || line.isBlank()) return;
-		String l = line.strip().replace('\n', ' ');
-		if (l.length() > 240) l = l.substring(0, 240);
-		synchronized (recentProblems) {
-			recentProblems.addLast(java.time.LocalTime.now().withNano(0) + " " + l);
-			while (recentProblems.size() > RECENT_PROBLEMS) recentProblems.removeFirst();
-		}
-	}
-
-	java.util.List<String> recentProblems() {
-		synchronized (recentProblems) {
-			return java.util.List.copyOf(recentProblems);
-		}
-	}
-
-	record PlanLocation(long world, String dimension) {
-		JsonObject basis(long revision) {
-			JsonObject out = new JsonObject();
-			out.addProperty("world", world);
-			out.addProperty("revision", revision);
-			out.addProperty("dimension", dimension);
-			return out;
-		}
-	}
-
-	private PlanLocation planLocation() {
+	private Planning.Location planLocation() {
 		Minecraft mc = Minecraft.getInstance();
 		return mc.player == null || mc.level == null || worldKey == null || pendingDisconnect ? null
-			: new PlanLocation(worldEpoch, mc.level.dimension().identifier().toString());
+			: new Planning.Location(worldEpoch, mc.level.dimension().identifier().toString());
 	}
 
-	/** 規劃文字及其依據在同一個 client tick 取樣，避免把已變動的計畫版本附到舊快照。 */
-	private JsonObject planSnapshot() {
-		try {
-			return ClientThread.call(() -> {
-				PlanLocation here = planLocation();
-				JsonObject out = new JsonObject();
-				synchronized (plan) {
-					Minecraft mc = Minecraft.getInstance();
-					out.addProperty("snapshot", planContext(
-						here == null ? "not in a world" : observation.self(mc),
-						here == null ? "none" : observation.surroundings(mc, PLANNER_SURROUNDINGS_RADIUS, false),
-						session.state().name(), plan.render(), memory.all(),
-						recentTaskSummaries(), recentProblems(), recentChatSummaries(),
-						tools.list().stream().map(ToolRegistry.Tool::name).toList(),
-						here == null ? "none" : blockagent.core.AdvancementBook.plannerSummary(Advancements.read(mc))));
-					if (here != null) out.add("basis", here.basis(planRevision));
-				}
-				return out;
-			});
-		} catch (Exception e) {
-			throw new IllegalStateException("could not read planner snapshot", e);
-		}
+	private java.util.List<String> recentTaskLines() {
+		return tasks.recentResults(Planning.RECENT_TASKS).stream().map(r -> r.type() + " " + r.text()).toList();
 	}
 
-	/** 記憶在規劃快照中的字元上限(在 blockagent-planner 12,000 字元總配額內保留給長期記憶)。 */
-	static final int SNAPSHOT_MEMORY_CHARS = 4000;
-	/** 規劃快照附帶的現場掃描半徑(沿用 get_surroundings 預設值，平衡資訊量與 client tick 耗時)。 */
-	static final int PLANNER_SURROUNDINGS_RADIUS = 16;
-	/** 規劃快照附帶的現場環境字元上限(總配額 12,000 字元內，避免單區吃光其餘欄位)。 */
-	static final int SNAPSHOT_SURROUNDINGS_CHARS = 1800;
-	/** 規劃快照附帶的近期任務與公開聊天筆數上限(實測調校：足以看出剛做完的事與對話脈絡，不拉長前綴)。 */
-	static final int RECENT_TASKS = 5;
-	static final int RECENT_CHAT = 6;
-	/** 規劃快照中近期任務與公開聊天各自的字元上限。 */
-	static final int SNAPSHOT_TASKS_CHARS = 800;
-	static final int SNAPSHOT_CHAT_CHARS = 800;
-	/** 單筆任務或聊天摘要的字元上限。 */
-	static final int SNAPSHOT_LINE_CHARS = 160;
-
-	private java.util.List<String> recentTaskSummaries() {
-		var list = tasks.recentResults(RECENT_TASKS);
-		if (list.isEmpty()) return java.util.List.of();
-		var out = new java.util.ArrayList<String>(list.size());
-		for (var r : list) {
-			String text = r.text();
-			int planTag = text.indexOf(" | plan_step=");
-			if (planTag >= 0) text = text.substring(0, planTag);
-			out.add(clip(r.type() + " " + text, SNAPSHOT_LINE_CHARS));
-		}
-		return out;
-	}
-
-	private java.util.List<String> recentChatSummaries() {
-		var lines = chat.recent(RECENT_CHAT);
-		if (lines.isEmpty()) return java.util.List.of();
-		var out = new java.util.ArrayList<String>(lines.size());
-		for (var l : lines) {
-			out.add(l.time() + " " + l.sender() + "=" + blockagent.core.result.Kv.quote(clip(l.text(), SNAPSHOT_LINE_CHARS)));
-		}
-		return out;
-	}
-
-	private static void appendBoundedLines(StringBuilder sb, java.util.List<String> items, int maxChars) {
-		if (items.isEmpty()) {
-			sb.append("\nnone");
-			return;
-		}
-		int used = 0;
-		for (String item : items) {
-			String line = "\n- " + item;
-			if (used + line.length() > maxChars) {
-				sb.append("\n- (more entries omitted)");
-				break;
-			}
-			sb.append(line);
-			used += line.length();
-		}
-	}
-
-	private static String clipBlock(String text, int maxChars) {
-		if (text == null || text.isBlank()) return "none";
-		if (text.length() <= maxChars) return text;
-		String suffix = "\n(truncated)";
-		int usable = Math.max(0, maxChars - suffix.length());
-		int lineEnd = text.lastIndexOf('\n', usable);
-		int end = lineEnd > 0 ? lineEnd : usable;
-		if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-		return text.substring(0, end) + suffix;
-	}
-
-	static String planContext(String self, String surroundings, String state, String planText, java.util.Map<String, String> mem,
-							  java.util.List<String> recentTasks, java.util.List<String> problems, java.util.List<String> recentChat,
-							  java.util.Collection<String> toolNames, String advancements) {
-		StringBuilder sb = new StringBuilder();
-		// 由靜態到動態排列，讓規劃模型的 prompt 前綴盡量不變、提高快取命中
-		sb.append("[player_tools]\n").append(String.join(", ", toolNames));
-		sb.append("\n[memory]");
-		if (mem.isEmpty()) sb.append("\nmemory=none");
-		int used = 0;
-		for (var e : mem.entrySet()) {
-			String line = "\n- " + e.getKey() + "=" + blockagent.core.result.Kv.quote(e.getValue());
-			if (used + line.length() > SNAPSHOT_MEMORY_CHARS) {
-				sb.append("\n- (more entries omitted)");
-				break;
-			}
-			sb.append(line);
-			used += line.length();
-		}
-		// 進度很少變動，放在每次都會變的目前計畫之前
-		sb.append("\n[advancements]\n").append(advancements);
-		sb.append("\n[current_plan]\n").append(planText);
-		sb.append("\n[recent_tasks]");
-		appendBoundedLines(sb, recentTasks, SNAPSHOT_TASKS_CHARS);
-		sb.append("\n[recent_problems]");
-		if (problems.isEmpty()) sb.append("\nnone");
-		for (String p : problems) sb.append("\n- ").append(p);
-		sb.append("\n[recent_chat]");
-		appendBoundedLines(sb, recentChat, SNAPSHOT_CHAT_CHARS);
-		sb.append("\n[self]\n").append(self).append("\nsession=").append(state);
-		sb.append("\n[surroundings]\n").append(clipBlock(surroundings, SNAPSHOT_SURROUNDINGS_CHARS));
-		return sb.toString();
-	}
-
-	/** 規劃服務送回結果(POST /plan/result)：成功時換成新計畫，失敗時只通知 AI。回傳 null 表示接受。 */
-	String acceptPlan(JsonObject r, PlanLocation here) {
-		if (here == null || !memory.loaded()) return "not in a world";
-		String goal = str(r, "goal");
-		if (goal == null || goal.isBlank()) return "goal is required";
-		JsonObject basis = r.has("basis") && r.get("basis").isJsonObject() ? r.getAsJsonObject("basis") : null;
-		try {
-			if (basis != null && basis.get("world").getAsLong() != here.world()) return "snapshot belongs to another world";
-		} catch (RuntimeException e) {
-			return "invalid snapshot basis";
-		}
-		if (r.has("error") && r.get("error").isJsonObject()) {
-			JsonObject e = r.getAsJsonObject("error");
-			String code = str(e, "code"), message = str(e, "message");
-			String c = code == null || !code.matches("[A-Z_]{1,32}") ? "FAILED" : code;
-			String m = message == null ? "" : clip(message, 200);
-			events.add("plan_failed", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("goal", clip(goal, 80)).put("code", c)
-				+ (m.isEmpty() ? "" : " | " + m) + " | hint=go on with what you know; plan(action=set) to write your own plan");
-			log.log(ActionLog.Source.system, "plan_failed", m.isEmpty() ? c : c + " " + m);
-			return null;
-		}
-		if (r.has("recommendation") && !r.get("recommendation").isJsonNull() && str(r, "recommendation") == null) {
-			return "recommendation must be a string";
-		}
-		java.util.List<String> steps = new java.util.ArrayList<>();
-		if (!r.has("steps") || !r.get("steps").isJsonArray()) return "steps must be an array";
-		for (var e : r.getAsJsonArray("steps")) {
-			if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isString()) return "steps must contain only strings";
-			steps.add(e.getAsString());
-		}
-		synchronized (plan) {
-			String stale;
-			try {
-				stale = stalePlanReason(basis, here, planRevision);
-			} catch (RuntimeException e) {
-				return "invalid snapshot basis";
-			}
-			Plan proposed = stale == null ? plan : new Plan();
-			String err = proposed.set(goal, str(r, "recommendation"), steps, "planner");
-			if (err != null) return err;
-			if (stale != null) {
-				events.add("plan_stale", Event.Level.PROMPT, "reason=" + stale + " " + planDetails(proposed)
-					+ " | hint=review these suggestions against the current state; use plan(action=set) to adopt updated steps");
-				log.log(ActionLog.Source.system, "plan_stale", stale + " " + clip(goal, 80));
-				return null;
-			}
-			planChanged();
-			events.add("plan_ready", Event.Level.PROMPT, planEventText(plan));
-			log.log(ActionLog.Source.system, "plan_ready", plan.render());
-		}
-		return null;
-	}
-
-	private static String stalePlanReason(JsonObject basis, PlanLocation here, long revision) {
-		if (basis == null) return "snapshot_unavailable";
-		if (!here.dimension().equals(basis.get("dimension").getAsString())) return "dimension_changed";
-		return basis.get("revision").getAsLong() != revision ? "plan_advanced" : null;
-	}
-
-	/** plan_ready 事件的一行：目標、建議和所有步驟。 */
-	static String planEventText(Plan p) {
-		return planDetails(p) + " | hint=say what you will do, start step 1, and call plan(action=done) each time a step is complete";
-	}
-
-	private static String planDetails(Plan p) {
-		String goal, rendered;
-		synchronized (p) {
-			goal = p.goal();
-			rendered = p.render();
-		}
-		String[] lines = rendered.split("\n");
-		StringBuilder steps = new StringBuilder();
-		String rec = "";
-		for (String l : lines) {
-			if (l.startsWith("recommendation=")) rec = " " + l;
-			else if (!l.startsWith("goal=")) steps.append(steps.isEmpty() ? "" : " ").append(l.replace(" [now] ", " ").replace(" [todo] ", " "));
-		}
-		return blockagent.core.result.Kv.of().put("goal", goal) + rec + " | " + steps;
-	}
-
-	private static String str(JsonObject o, String k) {
-		return o.has(k) && o.get(k).isJsonPrimitive() && o.get(k).getAsJsonPrimitive().isString()
-			? o.get(k).getAsString() : null;
+	private java.util.List<String> toolNames() {
+		return tools.list().stream().map(ToolRegistry.Tool::name).toList();
 	}
 
 	// ---- 工作階段 ----
@@ -766,9 +491,9 @@ public final class Agent {
 				body.takeOver(Minecraft.getInstance());
 				nav.sync();
 				if (from == Session.State.READY) {
-					events.add("session_started", Event.Level.URGENT, "AI started | hint=get_self, get_surroundings, memory_read" + planSuffix());
+					events.add("session_started", Event.Level.URGENT, "AI started | hint=get_self, get_surroundings, memory_read" + planning.suffix());
 				} else {
-					events.add("user_resumed", Event.Level.URGENT, "AI resumed | hint=get_self and get_surroundings again" + planSuffix());
+					events.add("user_resumed", Event.Level.URGENT, "AI resumed | hint=get_self and get_surroundings again" + planning.suffix());
 				}
 				idle.touch();
 			}
@@ -851,7 +576,7 @@ public final class Agent {
 		if (idle.poll(tasks.hasActiveTask())) {
 			String hint;
 			synchronized (plan) {
-				hint = plan.current() != null ? "continue the plan" + planSuffix()
+				hint = plan.current() != null ? "continue the plan" + planning.suffix()
 					: plan.finished() ? "the plan is finished; set a local follow-up with plan(action=set) or pick the next milestone (request_plan without goal if available)"
 					: "set a local goal with plan(action=set) or pick a long-term goal (request_plan without goal if available)";
 			}
