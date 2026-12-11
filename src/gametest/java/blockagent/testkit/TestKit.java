@@ -457,12 +457,15 @@ public final class TestKit {
 			if (skipped || !runCase(caseName)) return;
 			STARTED.add(caseName);
 			System.out.println("[case] " + caseName);
+			CaseTimer timer = new CaseTimer();
 			try {
 				body.run();
 				System.out.println("[pass] " + caseName);
 			} catch (AssertionError | Exception e) {
 				fail(caseName, e);
 			}
+			timer.lap(CaseTimer.Part.BODY);
+			System.out.println(timer.report(caseName));
 		}
 
 		public void test(String caseName, WorldCase body) {
@@ -529,6 +532,7 @@ public final class TestKit {
 				for (int i = 1; i <= repeat; i++) {
 					String tag = repeat > 1 ? caseName + "#" + i + "/" + repeat : caseName;
 					System.out.println("[case] " + tag);
+					CaseTimer timer = new CaseTimer();
 					try {
 						if (k == null) {
 							if (poolKind != null) {
@@ -539,16 +543,24 @@ public final class TestKit {
 								sp = world.create(ctx);
 								k = new TestKit(ctx, sp);
 							}
+							timer.lap(CaseTimer.Part.WORLD);
 							c = setup.open(k);
+							timer.lap(CaseTimer.Part.SETUP);
 						}
+						timer.startBody(k);
 						body.run(k, c);
+						timer.endBody(k);
 						passed++;
 						System.out.println("[pass] " + tag);
 						if (after != null) after.run(k, c);
+						timer.lap(CaseTimer.Part.AFTER);
 					} catch (AssertionError | Exception e) {
+						timer.stop(k);
 						fail(tag, e);
 						discardWorld();
+						timer.lap(CaseTimer.Part.AFTER);
 					}
+					System.out.println(timer.report(tag));
 				}
 				if (repeat > 1) {
 					System.out.println("[repeat-summary] " + caseName + " 通過=" + passed + "/" + repeat);
