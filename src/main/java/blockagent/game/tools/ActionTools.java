@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.game.act.PlaceBlock;
 import blockagent.game.ActionLog;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.nav.Goal;
@@ -11,8 +12,8 @@ import blockagent.game.scan.Reach;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.build.BuildCommands;
-import blockagent.game.build.Facing;
+import blockagent.game.act.FillCommands;
+import blockagent.game.act.Facing;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
@@ -154,7 +155,7 @@ final class ActionTools {
 				boolean replace = g.bool("replace", false);
 				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
 				return act(a, mc -> {
-					boolean direct = BuildCommands.available(mc);
+					boolean direct = FillCommands.available(mc);
 					if (!AreaInspection.validTarget(mc.level, p)) return invalidBlockTarget(p);
 					RuleGuard.Verdict v = a.guard.canBreak(mc.level, p);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint());
@@ -439,10 +440,10 @@ final class ActionTools {
 		// 特殊 BlockItem 和雙格方塊(含 MC 26.3 的 straw_bed、pitcher_plant)會決定附著面或連帶佔用第二格，沿用原版放置。
 		boolean direct = bi.getClass() == BlockItem.class
 			&& RuleGuard.companionCell(bi.getBlock().defaultBlockState(), BlockPos.ZERO) == null
-			&& BuildCommands.available(mc);
+			&& FillCommands.available(mc);
 		if (!AreaInspection.validTarget(mc.level, p)) return CompletableFuture.completedFuture(invalidBlockTarget(p));
 		BlockState cur = mc.level.getBlockState(p);
-		direct &= BuildCommands.directAllowed(mc, cur, bi);
+		direct &= FillCommands.directAllowed(mc, cur, bi);
 		if (!direct && !Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
 		RuleGuard.Verdict v = a.guard.canPlaceInto(mc.level, p);
 		if (!v.allowed()) return CompletableFuture.completedFuture(ToolResult.error(v.code(), Kv.of().put("pos", Fmt.pos(p)), v.reason(), v.hint()));
@@ -488,7 +489,7 @@ final class ActionTools {
 		if (!r.consumesAction()) {
 			var blocked = a.guard.blockedAfter(mark);
 			if (blocked != null) return CompletableFuture.completedFuture(ToolResult.error(blocked.code(), Kv.of().put("pos", Fmt.pos(p)), blocked.reason(), blocked.hint()));
-			if (entityBlocksPlacement(mc, p, bi.getBlock().defaultBlockState())) {
+			if (PlaceBlock.entityBlocksPlacement(mc, p, bi.getBlock().defaultBlockState())) {
 				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)),
 					"position is blocked by your body or another entity", "step back one block and retry"));
 			}
@@ -544,7 +545,7 @@ final class ActionTools {
 		}
 		boolean direct = bi.getClass() == BlockItem.class
 			&& RuleGuard.companionCell(def, BlockPos.ZERO) == null
-			&& BuildCommands.available(mc) && BuildCommands.directAllowed(mc, cur, bi);
+			&& FillCommands.available(mc) && FillCommands.directAllowed(mc, cur, bi);
 		if (direct) {
 			BlockState desired = def;
 			if (facing != null) {

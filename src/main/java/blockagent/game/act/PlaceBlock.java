@@ -92,6 +92,14 @@ public final class PlaceBlock extends Action {
 		return best;
 	}
 
+	/** 這一格(含門、床這類雙格方塊的另一格)是不是被自己或其他實體的碰撞箱擋住，放不下 {@code state}。 */
+	public static boolean entityBlocksPlacement(Minecraft mc, BlockPos pos, BlockState state) {
+		AABB box = new AABB(pos);
+		BlockPos companion = RuleGuard.companionCell(state, pos);
+		if (companion != null) box = box.minmax(new AABB(companion));
+		return !Sense.now(mc).in(Entity.class, box, e -> e.isAlive() && e.blocksBuilding).isEmpty();
+	}
+
 	/** 改點 {@code support} 的 {@code face} 這一面(例如把火把插在牆上)。 */
 	public PlaceBlock against(BlockPos support, Direction face) {
 		this.support = support.immutable();

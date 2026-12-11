@@ -15,8 +15,8 @@ import blockagent.game.act.Body;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Moves;
 import blockagent.game.act.PlaceBlock;
-import blockagent.game.build.BuildTarget;
-import blockagent.game.build.Facing;
+import blockagent.game.scan.BuildTarget;
+import blockagent.game.act.Facing;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
@@ -24,7 +24,6 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
-import blockagent.game.tools.Tools;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import java.util.ArrayList;
@@ -366,7 +365,7 @@ final class BlueprintPlacer {
 		BlockState cur = mc.level.getBlockState(pos);
 		if (!cur.isAir() && !cur.canBeReplaced() && !cur.is(target.state().getBlock())) return RETRY;
 		if (!Reach.canReach(mc.player, pos) || !Reach.canReach(mc.player, plan.hit().getBlockPos())) return RETRY;
-		return Tools.entityBlocksPlacement(mc, pos, plan.predicted()) ? later("entity_blocked") : Outcome.OK;
+		return PlaceBlock.entityBlocksPlacement(mc, pos, plan.predicted()) ? later("entity_blocked") : Outcome.OK;
 	}
 
 	/** 伺服器放下的狀態不合設計：是自己放的就拆掉重放(最多 {@link BlueprintPlanner#MAX_MISPLACE_RETRIES} 次)。 */

@@ -9,7 +9,6 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.Observation;
 import blockagent.game.scan.TaggedBlocks;
-import blockagent.game.world.RuleGuard;
 import blockagent.core.EventQueue;
 import blockagent.core.items.ItemMatcher;
 import blockagent.game.tasks.station.SmeltTask;
@@ -336,14 +335,6 @@ public final class Tools {
 
 	static ToolResult invalidBlockTarget(BlockPos pos) {
 		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(pos)), "position is unloaded or outside the world");
-	}
-
-	/** 放置失敗時檢查目標格(含門/床等雙格方塊的配對格)是否被玩家自己或其他實體碰撞箱擋住。 */
-	public static boolean entityBlocksPlacement(Minecraft mc, BlockPos pos, BlockState state) {
-		var box = new net.minecraft.world.phys.AABB(pos);
-		BlockPos companion = RuleGuard.companionCell(state, pos);
-		if (companion != null) box = box.minmax(new net.minecraft.world.phys.AABB(companion));
-		return !Sense.now(mc).in(Entity.class, box, e -> e.isAlive() && e.blocksBuilding).isEmpty();
 	}
 
 	static ToolResult missingItem(Item item, int have, int need) {

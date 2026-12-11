@@ -1,5 +1,8 @@
 package blockagent.game.build;
 
+import blockagent.game.act.FillCommands;
+import blockagent.game.scan.BuildTarget;
+
 
 import blockagent.game.scan.BuildSite;
 import blockagent.game.Agent;
@@ -224,7 +227,7 @@ public final class BuildPreflight {
 	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉(S4.8c)。
 	 */
 	public static Check inspect(Agent agent, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
-		boolean commands = BuildCommands.available(mc) && commandMaterials(mc, design);
+		boolean commands = FillCommands.available(mc) && commandMaterials(mc, design);
 		Check check = inspect(agent, mc, design, before, commands);
 		// 指令會蓋掉有方塊實體的格子(例如舊版藍圖自己放的箱子)時，整個改用一般施工，保留原版的掉落與方塊實體處理(H5)
 		if (commands && check.targets().keySet().stream().anyMatch(p -> {

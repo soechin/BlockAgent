@@ -107,7 +107,7 @@ public final class ChatGateway {
 
 	/** 系統訊息(S3.5 第 3 點)。overlay 是動作列，不轉交。 */
 	public void onGameMessage(Component message, boolean overlay) {
-		if (!agent.session.inWorldSession() || agent.blockCommands.consumeFeedback(message)) return;
+		if (!agent.session.inWorldSession() || agent.fills.consumeFeedback(message)) return;
 		String text = message.getString();
 		if (overlay) {
 			// 動作列訊息(例如「現在不能睡覺」)不轉交給 AI 的聊天，但讓任務知道失敗原因

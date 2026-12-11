@@ -7,9 +7,9 @@ import blockagent.core.world.CropFacts;
 import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.game.build.BuildCommands;
+import blockagent.game.act.FillCommands;
 import blockagent.game.build.BuildPreflight;
-import blockagent.game.build.BuildTarget;
+import blockagent.game.scan.BuildTarget;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.Crops;
 import blockagent.game.scan.LightScan;
@@ -612,7 +612,7 @@ final class WorldTools {
 		}
 		String summary = Kv.of().put("targets", candidates.size()).add(skipped).toString();
 		// 創造模式挖掉本來就不會掉落，有指令權限時直接用 /fill 換成空氣(只換開工時看到的原狀態)
-		if (BuildCommands.available(mc)) {
+		if (FillCommands.available(mc)) {
 			Map<BlockPos, BlockState> previous = new java.util.LinkedHashMap<>();
 			for (BlockPos pos : candidates.keySet()) {
 				BlockState state = mc.level.getBlockState(pos);

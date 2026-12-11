@@ -1,7 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.game.Agent;
-import blockagent.game.build.BuildCommands;
+import blockagent.game.act.FillCommands;
 import blockagent.game.ChatGateway;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
@@ -166,7 +166,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		var wallArgs = args("from", xyz(from), "to", xyz(to), "height", 1, "material", "oak_planks");
 
 		// 無 op：走 Baritone，懸空應被拒
-		check(ctx.computeOnClient(mc -> Creative.isCreative(mc) && !BuildCommands.available(mc)), "專用伺服器一般玩家沒有 /fill 權限");
+		check(ctx.computeOnClient(mc -> Creative.isCreative(mc) && !FillCommands.available(mc)), "專用伺服器一般玩家沒有 /fill 權限");
 		var denied = ai.call(ctx, "build_wall", wallArgs);
 		check(!denied.ok() && "INVALID_ARGUMENT".equals(denied.code()) && denied.text().contains(":unsupported"), "無權限時應走 Baritone：" + denied.text());
 
@@ -182,8 +182,8 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 
 		// 授與 op：改用 /fill，但保留既有方塊，且未授權的原始 /fill 仍被 Mixin 擋下
 		server.runCommand("op @a");
-		for (int i = 0; i < 40 && !ctx.computeOnClient(BuildCommands::available); i++) ctx.waitTick();
-		check(ctx.computeOnClient(BuildCommands::available), "op 後應取得建造權限");
+		for (int i = 0; i < 40 && !ctx.computeOnClient(FillCommands::available); i++) ctx.waitTick();
+		check(ctx.computeOnClient(FillCommands::available), "op 後應取得建造權限");
 
 		server.runOnServer(s -> s.overworld().setBlock(protectedBlock, Blocks.GLASS.defaultBlockState(), Block.UPDATE_ALL, Block.UPDATE_LIMIT));
 		for (int i = 0; i < 20 && !ctx.computeOnClient(mc -> mc.level.getBlockState(protectedBlock).is(Blocks.GLASS)); i++) ctx.waitTick();

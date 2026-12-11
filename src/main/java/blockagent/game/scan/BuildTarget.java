@@ -1,4 +1,4 @@
-package blockagent.game.build;
+package blockagent.game.scan;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;

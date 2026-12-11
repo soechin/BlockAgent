@@ -18,7 +18,6 @@ import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.LightScan;
-import blockagent.game.tools.Tools;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
@@ -176,7 +175,7 @@ public final class LightAreaTask extends Task {
 	/** 放下去的方塊有碰撞(燈籠)而有生物站在那一格上。 */
 	private boolean occupied(Minecraft mc, BlockPos spot) {
 		BlockState light = block.defaultBlockState();
-		return !light.getCollisionShape(level, spot).isEmpty() && Tools.entityBlocksPlacement(mc, spot, light);
+		return !light.getCollisionShape(level, spot).isEmpty() && PlaceBlock.entityBlocksPlacement(mc, spot, light);
 	}
 
 	/** 自己站在要放的那一格上時先往外讓開；讓開以後還有東西擋著，由 {@link #put} 略過這一格。 */

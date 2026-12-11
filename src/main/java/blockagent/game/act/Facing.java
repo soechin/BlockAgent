@@ -1,4 +1,4 @@
-package blockagent.game.build;
+package blockagent.game.act;
 
 
 import blockagent.game.world.RuleGuard;

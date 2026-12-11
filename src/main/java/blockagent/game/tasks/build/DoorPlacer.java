@@ -14,7 +14,7 @@ import net.minecraft.world.phys.AABB;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.Agent;
-import blockagent.game.build.BuildTarget;
+import blockagent.game.scan.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;

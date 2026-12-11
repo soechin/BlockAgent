@@ -9,13 +9,12 @@ import blockagent.game.Inv;
 import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.act.PlaceBlock;
-import blockagent.game.build.Facing;
+import blockagent.game.act.Facing;
 import blockagent.game.scan.Reach;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
-import blockagent.game.tools.Tools;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -140,7 +139,7 @@ public final class PlaceTask extends Task {
 			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "right-click opened " + RuleGuard.shortId(at(plan.hit().getBlockPos())) + " instead of placing").hint(sneak ? "check that the target face accepts this block" : "use sneak=true, or pick a non-interactive neighbor");
 		}
 		if (click.reply() != null) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "block was not placed; now " + RuleGuard.shortId(click.reply().state()));
-		if (item instanceof BlockItem bi && Tools.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
+		if (item instanceof BlockItem bi && PlaceBlock.entityBlocksPlacement(mc, pos, bi.getBlock().defaultBlockState())) {
 			return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "position is blocked by your body or another entity").hint("step back one block and retry");
 		}
 		return o;

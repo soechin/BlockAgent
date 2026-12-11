@@ -14,7 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import java.util.function.Predicate;
 import blockagent.game.act.Hands;
 import blockagent.game.act.Body;
-import blockagent.game.build.BuildCommands;
+import blockagent.game.act.FillCommands;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.scan.Observation;
 import blockagent.game.tools.Tools;
@@ -101,7 +101,7 @@ public final class Agent {
 	public final blockagent.game.combat.ArcheryLog archery = new blockagent.game.combat.ArcheryLog(log);
 	public final RuleGuard guard;
 	public final OwnershipTracker tracker;
-	public final BuildCommands blockCommands = new BuildCommands(this);
+	public final FillCommands fills = new FillCommands(this::tick);
 	public final ChatGateway chat;
 	public final Control control;
 	/** 身體的通道(移動、視角、手)現在讓給誰：反射拿走的通道，任務不能用。 */

@@ -2,7 +2,7 @@ package blockagent.game.tools;
 
 
 import blockagent.game.build.BuildPreflight;
-import blockagent.game.build.BuildTarget;
+import blockagent.game.scan.BuildTarget;
 import blockagent.game.build.Houses;
 import blockagent.game.world.Creative;
 import blockagent.game.ActionLog;

@@ -3,7 +3,7 @@ package blockagent.mixin;
 import blockagent.core.ChatPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.Agent;
-import blockagent.game.build.BuildCommands;
+import blockagent.game.act.FillCommands;
 import blockagent.game.ChatGateway;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -53,7 +53,7 @@ public abstract class ClientPacketListenerMixin {
 
 	@Unique
 	private static boolean blockagent$dropCommand(String command) {
-		if (!ChatGateway.mustCheckOutgoing() || BuildCommands.isAuthorized(command)) return false;
+		if (!ChatGateway.mustCheckOutgoing() || FillCommands.isAuthorized(command)) return false;
 		Agent a = Agent.get();
 		if (a != null) a.log.log(ActionLog.Source.guard, "command_dropped", "AI 不能送出指令");
 		return true;

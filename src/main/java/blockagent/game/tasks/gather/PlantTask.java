@@ -17,7 +17,6 @@ import blockagent.game.tasks.Task;
 import blockagent.core.world.PlantLayout;
 import blockagent.game.Agent;
 import blockagent.game.Inv;
-import blockagent.game.tools.Tools;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
@@ -192,7 +191,7 @@ public final class PlantTask extends Task {
 	/** 種下去的方塊有碰撞(仙人掌)而有生物站在那一格上。 */
 	private boolean occupied(Minecraft mc, BlockPos cell) {
 		BlockState plant = block.defaultBlockState();
-		return !plant.getCollisionShape(level, cell).isEmpty() && Tools.entityBlocksPlacement(mc, cell, plant);
+		return !plant.getCollisionShape(level, cell).isEmpty() && PlaceBlock.entityBlocksPlacement(mc, cell, plant);
 	}
 
 	/** 自己站在要種的那一格上時先往外讓開；讓開以後還有東西擋著，由 {@link #put} 略過這一格。 */

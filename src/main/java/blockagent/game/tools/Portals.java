@@ -7,7 +7,7 @@ import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.build.BuildPreflight;
-import blockagent.game.build.BuildTarget;
+import blockagent.game.scan.BuildTarget;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.portal.EndPortalPlanner;

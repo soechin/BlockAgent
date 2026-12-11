@@ -16,7 +16,7 @@ import blockagent.core.combat.CrystalCover;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.Agent;
-import blockagent.game.build.Facing;
+import blockagent.game.act.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;

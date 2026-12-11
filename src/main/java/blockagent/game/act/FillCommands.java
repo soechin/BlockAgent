@@ -1,8 +1,6 @@
-package blockagent.game.build;
+package blockagent.game.act;
 
 
-import blockagent.game.act.Confirm;
-import blockagent.game.Agent;
 import blockagent.game.ChatGateway;
 import blockagent.game.world.Creative;
 import net.minecraft.client.Minecraft;
@@ -18,11 +16,12 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.function.LongSupplier;
 
-/** 模組允許的方塊操作指令。 */
-public final class BuildCommands {
+/** 模組允許的方塊操作指令(/fill)的出口：送出、限速與回饋訊息都在這裡。改方塊並等伺服器回報用 {@link Fill}。 */
+public final class FillCommands {
 	private static final ThreadLocal<String> AUTHORIZED_FILL = new ThreadLocal<>();
-	public static final int CONFIRM_TICKS = Confirm.COMMAND_CHANGE.ticks();
+	private static final int CONFIRM_TICKS = Confirm.COMMAND_CHANGE.ticks();
 	/**
 	 * 會被限速時的送出間隔。原版 26.3 {@code ServerGamePacketListenerImpl} 的 commandSpamThrottler 每則指令加 20、每 tick 扣 1，
 	 * 累積到 20 × {@code command-spam-threshold-seconds}(專用伺服器預設 10)就踢人；每秒 1 則永遠不會累積。
@@ -37,7 +36,7 @@ public final class BuildCommands {
 	private static final int BLOCKS_PER_TICK = 16 * 16 * 16;
 	/** 一則 /fill 最多改的格數：不超過每 tick 的總量，也遠低於原版 gamerule max_block_modifications 預設的 32768。 */
 	public static final int MAX_FILL_VOLUME = BLOCKS_PER_TICK;
-	private final Agent agent;
+	private final LongSupplier tick;
 	private WeakReference<ClientPacketListener> lastConnection = new WeakReference<>(null);
 	private long sentAt;
 	private int sentThisTick;
@@ -45,8 +44,12 @@ public final class BuildCommands {
 	/** 還沒收到回饋的 /fill 數量。連續送出時每則各有一則回饋，用計數才不會讓後面的回饋漏進聊天事件(M11)。 */
 	private int awaitingFeedback;
 
-	public BuildCommands(Agent agent) {
-		this.agent = agent;
+	public FillCommands(LongSupplier tick) {
+		this.tick = tick;
+	}
+
+	long now() {
+		return tick.getAsLong();
 	}
 
 	public static boolean available(Minecraft mc) {
@@ -80,13 +83,18 @@ public final class BuildCommands {
 	/** 現在能不能再送一則改 {@code blocks} 格的 /fill。 */
 	public boolean ready(Minecraft mc, int blocks) {
 		if (lastConnection.get() != mc.getConnection()) return true;
-		long since = agent.tick() - sentAt;
+		long since = now() - sentAt;
 		if (!unthrottled(mc)) return since >= SEND_INTERVAL;
 		return since > 0 || sentThisTick < UNTHROTTLED_PER_TICK && blocksThisTick + blocks <= BLOCKS_PER_TICK;
 	}
 
-	public boolean fill(Minecraft mc, BlockPos from, BlockPos to, BlockState previous, BlockState material) {
-		int blocks = (Math.abs(to.getX() - from.getX()) + 1) * (Math.abs(to.getY() - from.getY()) + 1) * (Math.abs(to.getZ() - from.getZ()) + 1);
+	/** 這塊長方體有幾格。 */
+	static int volume(BlockPos from, BlockPos to) {
+		return (Math.abs(to.getX() - from.getX()) + 1) * (Math.abs(to.getY() - from.getY()) + 1) * (Math.abs(to.getZ() - from.getZ()) + 1);
+	}
+
+	boolean fill(Minecraft mc, BlockPos from, BlockPos to, BlockState previous, BlockState material) {
+		int blocks = volume(from, to);
 		if (!available(mc) || !ready(mc, blocks)) return false;
 		var connection = mc.getConnection();
 		String command = "fill " + coordinates(from) + " " + coordinates(to) + " " + BlockStateParser.serialize(material)
@@ -97,15 +105,15 @@ public final class BuildCommands {
 		} finally {
 			AUTHORIZED_FILL.remove();
 		}
-		boolean sameConnection = lastConnection.get() == connection && agent.tick() - sentAt <= CONFIRM_TICKS;
+		boolean sameConnection = lastConnection.get() == connection && now() - sentAt <= CONFIRM_TICKS;
 		lastConnection = new WeakReference<>(connection);
-		if (agent.tick() != sentAt || !sameConnection) {
+		if (now() != sentAt || !sameConnection) {
 			sentThisTick = 0;
 			blocksThisTick = 0;
 		}
 		sentThisTick++;
 		blocksThisTick += blocks;
-		sentAt = agent.tick();
+		sentAt = now();
 		// 換了連線或上一批早就逾時：舊的計數不算
 		if (!sameConnection) awaitingFeedback = 0;
 		awaitingFeedback++;
@@ -114,7 +122,7 @@ public final class BuildCommands {
 
 	public boolean consumeFeedback(Component message) {
 		if (awaitingFeedback <= 0 || lastConnection.get() != Minecraft.getInstance().getConnection()
-			|| agent.tick() - sentAt > CONFIRM_TICKS) {
+			|| now() - sentAt > CONFIRM_TICKS) {
 			awaitingFeedback = 0;
 			return false;
 		}
