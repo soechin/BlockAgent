@@ -9,9 +9,9 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 架構重構 | R94 → R95 → R96 → R98 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R96 建底座(每塊先拿一個領域試做)，R98 把任務搬上去，R100 收尾，R93(換掉 Baritone)排最後。 |
+| 架構重構 | R94 → R95 → R96 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R96 建底座(每塊先拿一個領域試做)，R100 收尾，R93(換掉 Baritone)排最後。 |
 | 測試穩定度 | R101、R105 | 排在架構重構之後：四個戰鬥與終界情境時過時不過，原因都在重構會改到的戰鬥邏輯。在那之前，重構每一項的「完整驗證通過」遇到這四個情境失敗時，重跑該情境並與改動前對照判讀。 戰鬥標準題庫的地獄情境單跑一次不可靠(R105)，動到戰鬥時重複 6 次比死亡次數。 |
-| 後續改善 | R84、R102、R103、R104、R106、R107 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)；挖自己的方塊被伺服器退回後所有權沒有還原；`mine` 找目標與收尾的小缺口；種田與收割偶爾有一格沒種下或卡住；戰鬥估算用的三個怪物數值不準；龍停在噴泉上時近戰一再被龍息打斷。 |
+| 後續改善 | R84、R102、R103、R104、R106、R107、R109 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)；挖自己的方塊被伺服器退回後所有權沒有還原；`mine` 找目標與收尾的小缺口；種田與收割偶爾有一格沒種下或卡住；戰鬥估算用的三個怪物數值不準；龍停在噴泉上時近戰一再被龍息打斷；趕牲畜與畜欄作業中途結束時不收尾、部分結果回報不準。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
 
 ---
@@ -20,7 +20,7 @@
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `LivestockTask.waitGateClear`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
-  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。同樣的症狀也出現在 `livestock_breed_5x5`(完整一輪 2 次、單獨重複 25 次 2 次)與 `livestock_l_shaped_pen`(完整一輪 1 次，單獨重複 5 次都通過)。
+  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。這個測試約 1/12–1/25 場回報 `escaped=1`。同樣的症狀也出現在 `livestock_breed_5x5`(完整一輪 3 次、單獨重複 25 次 2 次)、`livestock_resumes_after_takeover`(欄裡 5 頭牛，單獨重複 3 次 1 次；這個情境不斷言逃出欄)與 `livestock_l_shaped_pen`(完整一輪 1 次，單獨重複 5 次都通過)。
   - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡；修好後讓這個測試穩定通過。
 
 - [ ] **R102. 挖自己的方塊被伺服器退回後，那一格不再算自己的**
@@ -34,7 +34,18 @@
     - 目標的範圍以開工位置為準，掃描卻以人現在的位置為中心：被反射帶離超過 `radius` 後交還，範圍內明明還有目標，卻回報 `NOT_FOUND`。
     - 掉落物不在地面上時(例如浮在水面)一律當成「還在半空」，收尾只等它落地、不會走過去撿，等滿 15 秒就結束(讀程式碼得知，還沒有情境測試)。
     - 任務失敗或逾時不拆鷹架，只記給下一個建造任務。
+    - 走不到、挖不掉、沒有站位三種原因最後都回報成「unreachable for Baritone」，訊息不反映真正原因。
   - **待辦** 掃描改以開工位置為中心(或兩者都掃)；浮在水面的掉落物照常去撿；決定失敗時要不要拆鷹架。
+
+- [ ] **R109. 趕牲畜與畜欄作業中途結束時不收尾，部分結果的回報不準**
+  - **位置** `HerdTask`、`LivestockTask`、`PenDoor`
+  - **現況**
+    - 兩個任務被取消、逾時或中途失敗時都不收尾：門可能開著、栓繩可能還牽著、人可能留在欄內(兩個任務都沒有覆寫 `tidy` 與 `beforeTimeout`)。
+    - `herd` 的門關不上時只記在 `stuckGates`，結果完全不提；`livestock` 有 `gate_open=true`。
+    - `herd` 走不出圍欄時整個任務以 `PATH_BLOCKED` 失敗，即使已經帶進去一些。
+    - `livestock` 一隻都沒做成時一律回 `PATH_BLOCKED`，即使原因是食物或剪刀用完。
+    - 下列行為只有程式、沒有遊戲測試：開工前的各種拒絕(`herd` 全部、`livestock` 的宰殺與剪毛)、動物跟丟時的 `lost=`、提前停下的 `stopped=`(只測了 `lead_conflict`)、單隻做不成的 `skipped=`(只測了 `not_ready`)、掉落物彈到欄外的 `drops_left=`、開工時人已在欄內。施工與採礦的同類項目：清場失敗的 `not_cleared=`、裝不上門的 `doors_failed=`、拆不掉的 `scaffold_left=`、連續 20 秒沒進展、逾時前延長拆鷹架、工具中途壞掉、連續走不到的 `trapped`。
+  - **待辦** 實玩遇到時再決定：中途結束要不要關門解繩、`herd` 要不要回報門沒關上、部分成功時該算成功還是失敗、一隻都沒做成時改回報真正原因。沒有測試的行為在出問題時補情境，並視重要性加進 `TaskAcceptance`。
 
 - [ ] **R67. 藍圖支援床等雙格家具**
   - **位置** `GAMEPLAY.md` §3.6、`build_blueprint`
@@ -86,7 +97,7 @@
     - `livestock_shear_5x5`：完整一輪失敗過 3 次(「不該有羊跑掉或漏撿」)，單獨重複 14 次都通過；最近兩次都緊接在同一輪的 `herd_lead_into_pen` 失敗之後，可能是那個情境失敗後場上留著沒清掉的牛或開著的門，沒有查證；沒有查是不是與 R84 同一個原因。
     - `livestock_breed_5x5`：完整一輪失敗 1 次「配對後圍欄裡應生出小牛」(不是 R84 的逃出欄)，同樣緊接在 `herd_lead_into_pen` 失敗之後；單獨重複 4 次都通過。
     - `smithing_trim`、`barter_piglin`：五組一起跑時分別失敗過 2 次與 1 次(重複紋飾被拒後材料沒算回背包；第二次交易豬布林 20 秒內沒收金錠)，單獨跑與所屬那一組整組重跑都通過(`smithing_trim` 另單獨重複 3 次全過)；沒有查原因。
-    - `build_wall_clears_natural_terrain`：單獨重複 10 次失敗 3 次(改動前的版本 10 次 1 次，症狀相同)：挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束(6/8)。
+    - `build_wall_clears_natural_terrain`：完整一輪失敗過 1 次，單獨重複 10 次失敗 3 次(改動前的版本 10 次 1 次，症狀相同)：挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束(6/8)。
     - `shear_collects_wool`：完整一輪失敗過 1 次(「應該走過去把羊剪了」)，單獨重複 10 次都通過；那一輪前面的 `livestock_shear_5x5` 剛失敗(有羊跑出欄)，沒有查是不是挑到跑出來的那隻。之後又在完整一輪失敗 1 次：羊剪了，掉在 2 格外的羊毛撿不到(`PATH_BLOCKED … drops_left`)，同一輪前面的 `livestock_l_shaped_pen` 也剛有羊跑出欄；單獨重複 5 次都通過。
     - `herd_lead_into_pen`：完整一輪失敗過 1 次，單獨重複 5 次失敗 1 次、較早的版本重複 8 次失敗 2 次，症狀相同：牛沒進圍欄，任務以 `PATH_BLOCKED phase=close followers=0` 結束(關門階段走不到、牛也沒跟著)，全程沒有反射介入；沒有查是牽繩斷了還是關門的站位被牛擋住。之後的版本完整一輪又失敗 1 次、單獨重複 5 次失敗 3 次(都是 `stopped=max_rounds`)；再之後單獨重複 6 次失敗 3 次、8 次失敗 4 次，多數是等待期滿時任務還停在 `settle`、`deliver` 或 `collect`，其餘是上述 `phase=close` 的結束；最近兩次完整一輪都失敗、單獨重複 8 次失敗 4 次。比例偏高，要先查原因。`phase` 這個標記在出欄關門時設成 `close` 後，要到下一輪找動物才會改；收工時判定一隻都沒帶到也是 `PATH_BLOCKED`，所以這個症狀也可能是「牛不在欄裡」而不是「走不到門」，還沒查證。
     - `bow_button`：箭落在預期的那一格(任務回報與通過時相同)，按鈕卻沒被觸發。完整一輪失敗過 2 次，單獨重複 32 次失敗 2 次；沒有查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機。
@@ -175,7 +186,7 @@ flowchart LR
 - **先試做再推廣** 每塊底座先拿一個領域試做，介面站穩才推廣到其他領域；不一次設計到底。
 - **新舊並存與進度尺** 搬遷期間新舊寫法並存。進度以兩個只減不增的測試衡量：`LayeringTest`(回頭引用的組數)與 `LegacyPrimitivesTest`(舊原語的出現次數)。數字變小時把基準檔調低；變大時改程式，不改基準。
 - **對外契約不變** `tools-snapshot.json`、`prompts/`、事件、錯誤碼、反射名稱，以及 [SPEC.md](SPEC.md) 的安全紅線與共用數值(危險距離、停手線、回來線、反射優先序)都不動。
-- **內部決策允許改變** 任務流程(R98)重寫決策方式(威脅應對已照這個方式改完)：先把「這個局面下應該做什麼」整理成情境表並經確認，再照情境表實作，以情境單元測試、底線遊戲測試與基準對照驗收。規格文字需要調整時，在同一項內更新 [SPEC.md](SPEC.md)。
+- **內部決策允許改變** 重寫決策方式時：先把「這個局面下應該做什麼」整理成情境表並經確認，再照情境表實作，以情境單元測試、底線遊戲測試與基準對照驗收。規格文字需要調整時，在同一項內更新 [SPEC.md](SPEC.md)。
 - **每項的驗證** 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build` 與改動相關的 `./gradlew runClientGameTest`；動到戰鬥時另跑標準題庫，用 `bin/compare-combat-benchmark` 對照基準。
 - **文件同步** 每項完成時更新 [ARCHITECTURE.md](ARCHITECTURE.md)、[SPEC.md](SPEC.md)、[DEV_RULES.md](DEV_RULES.md) 裡受影響的路徑、類別名稱與唯一出處，並從本檔清除該項。
 - **新功能的位置** 重構期間的新功能只加在已搬完的領域；途中發現的缺陷另開條目，不混進重構提交。
@@ -256,91 +267,6 @@ flowchart TD
     3. `Moves` 剩下的對方塊出手併入 R95 的動作。
   - **完成條件** `Moves` 拆完。
 
-- [ ] **R98. 任務搬上底座**
-  - **位置** `BuildTask`、`HerdTask`、`LivestockTask`、`MineTask` 與它們的遊戲測試
-  - **現況**
-    - 所有任務都用步驟寫成(`Task.flow`)。`HuntTask`、`DragonTask` 的打鬥是一個每 tick 呼叫 `Combat`/`DragonFight` 的步驟，怎麼打在那兩個類別裡；`ShootTask` 一發一輪(站定、出手、追投射物、收尾)，`CrystalTask` 是挑站位、走、放擋塊、打的迴圈。
-    - `Task` 可覆寫的方法只有生命週期(`start`、`flow`、`result`、`tidy`、`beforeTimeout`)、描述(`describe`、`progress`、`hudProgress`、`logResultText`)與一份宣告 `declare()`；被反射打斷就結束的任務(`ShootTask`)在宣告裡寫 `endsWhenInterrupted`。
-    - 任務對守門員、反射、導航與手上物品的要求是一份 `TaskPolicy`，守門員、反射、Mixin 與 `Agent` 只讀 `agent.tasks.policy()`；世界事件由任務在建構子向 `WorldEvents` 訂閱。宣告裡會隨進度變的項目是判斷式，只在 client thread 被呼叫；尋路執行緒要讀的格子與方塊是不可變的 `WorkSite`，由 `PathPolicy` 帶著。
-    - 任務領域之間不再互相引用，也不再引用 `game/build` 與 `game/tools`。任務這一層的回頭引用還剩 `game/reflex → game/tasks`(1，`Task` 型別)與 `game/tasks → game/reflex`(1)。
-    - 大型任務(`BuildTask`、`HerdTask`、`LivestockTask`、`MineTask`)的情境表已有初稿(下方)，還沒確認。「底線」是絕對不能錯、要有遊戲測試的；「偏好」列出該有的行為，不強制各寫一個遊戲測試。情境欄寫「無」的是目前沒有測試。
-  - **情境表初稿：施工(`build_wall`、`build_blueprint`、`build_house`、`demolish`、傳送門框)**
-
-    | 局面 | 該怎麼做、回報什麼 | 級別 | 情境 |
-    |---|---|---|---|
-    | 開工前就知道做不了(缺料、沒有格子可蓋、剩下的都被擋) | 不開工、不動世界，回報 `MISSING_MATERIALS`、`INVALID_ARGUMENT` 或 `PATH_BLOCKED` 與原因 | 底線 | `build_portal`(缺料)、`creative_build_permissions`(懸空)；牆與藍圖缺料：無 |
-    | 有些格子被別人的方塊佔住，其他格子還能蓋 | 照樣開工，開工回應列出 `skipped=`；別人與自己原有的方塊不動 | 底線 | `build_wall_clears_natural_terrain` |
-    | 清場時某一格走不到、挖不掉或被換成別的方塊 | 那一格不蓋，其餘照做；結果附 `not_cleared=`，任務仍算成功 | 偏好 | 無 |
-    | 逐格放置 | 每一格與設計一致(朝向、上下半)；快捷列沒有建材就從背包補；每格只用一塊料 | 底線 | `build_wall_large`、`build_wall_refill_hotbar`、`blueprint_pitched_roof_high_cleanup`、`blueprint_over_snow` |
-    | 放到一半做不下去(缺料、缺墊腳方塊、剩下的格子被擋) | 不空等 20 秒；先拆鷹架再失敗，訊息列出剩下哪些格子與原因 | 底線 | `blueprint_high_fail_fast_and_resume_cleanup`(缺墊腳方塊)；缺料、被擋：無 |
-    | 連續 20 秒放不下新的一格 | 先拆鷹架，再以 `PATH_BLOCKED` 失敗 | 偏好 | 無 |
-    | 裝門 | 其他格子放完才裝，朝向正確；裝不上的記 `doors_failed=`，任務不失敗 | 底線(裝得上)、偏好(裝不上) | `blueprint_places_door`；裝不上：無 |
-    | 墊腳的鷹架 | 門口、預留的空位與要蓋的格子從不出現鷹架；結束時拆乾淨；拆不掉的列 `scaffold_left=` | 底線 | `blueprint_pitched_roof_high_cleanup`；`scaffold_left=`：無 |
-    | 被反射打斷 | 回來後已放好的不重放，接著放剩下的 | 底線 | `build_resumes_after_takeover`(只測放置階段) |
-    | 被取消(`stop`、使用者接手、死亡) | 鷹架留在原地，同維度的下一個施工任務接手拆掉 | 偏好 | `blueprint_high_fail_fast_and_resume_cleanup`(`stop`) |
-    | 任務逾時而鷹架還在 | 多給 120 秒拆鷹架，再回報 `TIMEOUT` | 偏好 | 無 |
-    | `demolish`、藍圖改版時拆舊版、`build_house` | 只拆自己蓋的；房子照設計蓋好 | 底線 | 無(這三條路沒有任何情境) |
-
-    - 待確認的行為：反射暫停任務時也會把鷹架座標記給「下一個施工任務」(`Task.release` 會呼叫 `tidy`)，任務做完後那份紀錄還留著。下一個施工任務會把這些座標當鷹架；這期間若在那裡放了自己的方塊，可能被拆掉。這是任務改寫成步驟時帶進來的，還沒有用測試重現。
-  - **情境表初稿：採礦(`mine`)**
-
-    | 局面 | 該怎麼做、回報什麼 | 級別 | 情境 |
-    |---|---|---|---|
-    | 開工前就知道做不了(沒有合用的工具、背包全滿、載入範圍內找不到) | 不開工，回報 `MISSING_TOOL`、`MISSING_MATERIALS`、`NOT_FOUND`；礦石的提示是 `dig_tunnel`，其他是 `search=true` | 偏好 | `mine_search_explores_surface`(找不到)；沒工具、背包滿：無 |
-    | 挑工具 | 用合用的工具，必要時從背包換上快捷列；不耗珍貴的附魔工具；`tool_match` 指定的工具只用在目標上 | 底線 | `mine_brings_tool_to_hotbar`、`precious_tool_protection`、`tool_match_mine` |
-    | 一般方塊 | 挖到指定數量並撿回掉落物 | 底線 | `mine_brings_tool_to_hotbar`、`tool_match_mine` |
-    | 砍樹 | 整棵砍完才換下一棵；搭的鷹架拆乾淨；卡在樹冠上的掉落物撿回 | 底線 | `mine_tall_dense_tree` |
-    | 目標被別人的方塊圍住 | 不拆別人的方塊；以 `PATH_BLOCKED` 結束 | 底線 | `mine_respects_friend_wall`(開工前就失敗也算通過，可能空過) |
-    | `search=true` 而附近沒有 | 往外探索到找到為止 | 偏好 | `mine_search_explores_surface` |
-    | 沒有 `search`，載入範圍內的挖完了還不夠 | 以 `NOT_FOUND`「no more」結束 | 偏好 | 無 |
-    | 工具中途壞掉或不見 | 以 `MISSING_TOOL` 結束 | 偏好 | 無 |
-    | 某一格走不到或挖不掉(挖超過 15 秒、被規矩擋下) | 換下一格；連續 5 次走不到又沒離開原地，以 `PATH_BLOCKED`「trapped」結束 | 偏好 | 無 |
-    | 被反射打斷 | 回來後數量保留，重新挑目標接著挖 | 底線 | `mine_resumes_after_takeover` |
-    | 使用者按暫停鍵或接手 | 任務取消，不再送出操作 | 底線 | `pause_stops` |
-    | 創造模式 | 不撿掉落物、不拆鷹架，回應附註方塊不會掉落 | 偏好 | `creative_movement_mining` |
-
-    - 已知缺口見 R103(被帶離開工點後誤報找不到、浮在水面的掉落物不撿、失敗時鷹架不拆)。
-    - 待確認的行為：走不到、挖不掉、沒有站位三種原因最後都回報成「unreachable for Baritone」，訊息不反映真正原因。
-  - **情境表初稿：趕牲畜(`herd`)**
-
-    | 局面 | 該怎麼做、回報什麼 | 級別 | 情境 |
-    |---|---|---|---|
-    | 開工前就知道做不了(沒有可帶的動物、沒有食物或栓繩、圍欄沒有門或柱子、圍欄太遠) | 不開工，回報 `NOT_FOUND`、`MISSING_MATERIALS`、`INVALID_ARGUMENT` 或 `PATH_BLOCKED` | 偏好 | 無 |
-    | 用食物帶 | 動物進欄、關門、人在欄外，之後動物仍在欄內 | 底線 | `herd_sheep_through_gate` |
-    | 用栓繩牽 | 動物進欄、解繩並撿回栓繩、關門、人在欄外 | 底線 | `herd_lead_into_pen`(R101 偶發失敗) |
-    | 綁在柱子上 | 寵物不牽；玩家原本就牽著別的動物時不點柱子，只解開任務自己繫的 | 底線 | `herd_lead_tie_skips_pet`、`herd_tie_preserves_unrelated_lead` |
-    | 動物跟丟(沒跟上、落後、繩斷、卡在門外) | 同一隻跟丟兩次就不再帶牠；結果附 `lost=原因:數量` | 偏好 | 無 |
-    | 提前停下(食物或栓繩用完、沒有動物可帶、輪數用完) | 有帶到的算成功並附 `stopped=`；一隻都沒帶到就以 `PATH_BLOCKED` 失敗 | 偏好 | 只有 `stopped=lead_conflict` |
-    | 走不進圍欄 | 以 `PATH_BLOCKED` 失敗，附已帶到的數量 | 偏好 | 無 |
-    | 走不出圍欄 | 目前整個任務失敗，即使已經帶進去一些 | 待確認 | 無 |
-    | 門關不上 | 目前結果完全不提 | 待確認 | 無 |
-    | 被反射打斷 | 回來後仍牽著或跟著的動物接著帶；已帶到的數量保留 | 底線 | 無 |
-    | 被取消、逾時、被反射結束 | 目前不解繩、不關門 | 待確認 | 無 |
-  - **情境表初稿：畜欄作業(`livestock`)**
-
-    | 局面 | 該怎麼做、回報什麼 | 級別 | 情境 |
-    |---|---|---|---|
-    | 開工前就知道做不了(沒有門、數量不夠、缺剪刀或繁殖食物、種類不對) | 不開工、不開門，回報對應的錯誤碼 | 偏好 | `livestock_breed_precheck`、`livestock_no_gate`；宰殺與剪毛的拒絕：無 |
-    | 進欄 | 不翻欄；開門前收起食物、等門邊的動物讓開；進去後關門 | 底線 | `livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` |
-    | 宰殺 | 留下指定數量的成年動物與所有幼崽；留下的不受傷；撿回掉落物 | 底線 | `livestock_cull_keeps_breeders` |
-    | 剪毛 | 有毛的都剪到，羊毛撿回 | 底線 | `livestock_shear_5x5`、`livestock_l_shaped_pen` |
-    | 繁殖 | 跳過冷卻中的；湊成對才算一對 | 底線 | `livestock_breed_5x5` |
-    | 作業期間 | 動物不逃出欄(結果沒有 `escaped=`) | 底線 | 三個作業情境都斷言；R84、R101 偶發失敗 |
-    | 出欄 | 人在欄外、門關著；門關不上回報 `gate_open=true` | 底線(關門)、偏好(回報) | 四個作業情境；`gate_open=true`：無 |
-    | 開工時人已在欄內 | 不進出，做完留在欄內，只確認門關著 | 偏好 | 無 |
-    | 單隻做不成(走不到、被規矩擋、不見了、打不死) | 略過這隻，結果附 `skipped=原因:數量` | 偏好 | 只有 `not_ready` |
-    | 提前停下(要留種、剪刀或食物用完、沒有配偶) | 結果附 `stopped=` | 偏好 | 無 |
-    | 掉落物彈到欄外 | 不追出去，結果列 `drops_left=` | 偏好 | 無(程式有幾處會漏報) |
-    | 一隻都沒做成 | 目前一律以 `PATH_BLOCKED` 失敗，即使原因是食物或剪刀用完 | 待確認 | 無 |
-    | 被反射打斷 | 回來後已做的不重做(不多殺、不重餵)，接著做完並關門 | 底線 | 無 |
-    | 被取消、逾時、進欄後失敗 | 目前不收尾：門可能開著、人可能留在欄內 | 待確認 | 無 |
-    | 對欄內動物直接用 `hunt` 或 `use_on_entity` | 不開門，回報 `PATH_BLOCKED` 並建議改用 `livestock` | 底線 | `redirect_penned_to_livestock` |
-  - **待辦**
-    1. 確認上面四張表的級別與「待確認」的行為。
-    2. 底線而情境欄是「無」或不完整的補上遊戲測試；`mine_respects_friend_wall` 改成開工前就失敗時不算通過。
-    3. 四張表定案後改成測試端的清單(比照 `NavAcceptance`：一份情境名稱清單，可用 `-PtestCase=@名稱` 整份跑)，並從本檔刪除。
-  - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；大型任務情境表的底線逐條有遊戲測試。
-
 - [ ] **R100. 收尾**
   - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
@@ -354,6 +280,7 @@ flowchart TD
     3. 刪除註解裡的日期、議題編號與經過敘述；章節引用改成現行的 `§` 編號，對不上的刪除。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
     5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
+    6. 任務裡剩下的計時欄位(`DragonTask.missingSince`/`killedTick`、`HuntTask.deathTick`、`ShootTask` 的 `stillTicks`/`goneTicks`/`steadyTicks`、`CrystalTask.idleTicks`、`GotoTask.shoreAttempts`、`DigTunnelTask.stepsSinceTorch`、`SmeltTask.maxReadyTicks`)逐一確認：是等待就改用步驟的等待，是計數就改名。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 - [ ] **R93. 以自寫尋路器換掉 Baritone**
