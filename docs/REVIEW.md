@@ -9,7 +9,7 @@
 
 | 優先度 | 處理順序 | 排序依據 |
 |---|---|---|
-| 架構重構 | R94 → R95 → R96 → R97 → R98 → R108 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R97 建底座(每塊先拿一個領域試做)，R98 把任務搬上去，R108 把戰鬥與反射接上底座(R95–R97 留下的出手、通道與導航)，R100 收尾，R93(換掉 Baritone)排最後。 |
+| 架構重構 | R94 → R95 → R96 → R98 → R108 → R100 → R93 | 依序進行，完整驗證通過才進下一項。R94–R96 建底座(每塊先拿一個領域試做)，R98 把任務搬上去，R108 把戰鬥與反射接上底座(出手、走路、誰先用身體)，R100 收尾，R93(換掉 Baritone)排最後。 |
 | 測試穩定度 | R101、R105 | 排在架構重構之後：四個戰鬥與終界情境時過時不過，原因都在重構會改到的戰鬥邏輯。在那之前，重構每一項的「完整驗證通過」遇到這四個情境失敗時，重跑該情境並與改動前對照判讀。 戰鬥標準題庫的地獄情境單跑一次不可靠(R105)，動到戰鬥時重複 6 次比死亡次數。 |
 | 後續改善 | R84、R102、R103、R104、R106、R107 | 畜欄進出門時，貼在門邊的牲畜偶爾溜出欄(`livestock_cull_keeps_breeders` 偶發失敗)；挖自己的方塊被伺服器退回後所有權沒有還原；`mine` 找目標與收尾的小缺口；種田與收割偶爾有一格沒種下或卡住；戰鬥估算用的三個怪物數值不準；龍停在噴泉上時近戰一再被龍息打斷。 |
 | 基地發展 | R67、R68、R70、R72 | 個別小缺口，依需要挑選。 |
@@ -77,7 +77,7 @@
       - 38 場召喚出惱鬼，這 38 場都轉去防守(`guard_pursuer`、`wait_for_flyer`)，第一下打到本體的時間從 1.5 秒拖到最長 17 秒。
       - 3 場判定打不贏而脫身(`back_off`)，都是打了 10–14 秒、掉 6–8 點血之後。
       - 1 場整整 40 秒沒打到本體、血量維持 20、沒有任何戰鬥摘要，原因不明(情境只斷言「每場都打到本體」，所以只有這一場算失敗)。測試在沒打到本體時會印出喚魔者的位置、目標、視線與該場的行動記錄。
-    - `bow_kite_lava`：3 次失敗 1 次。殭屍全程沒靠近(距離由 8 格拉到 10 格)，十箭射死，沒有機會邊退邊射；沒有量過頻率，也不知道殭屍為什麼不追。
+    - `bow_kite_lava`：3 次失敗 1 次。殭屍全程沒靠近(距離由 8 格拉到 10 格)，十箭射死，沒有機會邊退邊射；沒有量過頻率，也不知道殭屍為什麼不追。同一個情境沒有岩漿的版本 `bow_kite` 也出現過 1 次相同症狀(十一箭全中、沒有 `kite_`)，之後兩個情境各重複 4 次都通過。
     - `realistic_end_island`：約 5 次到達龍戰有 1 次在收尾時被龍拍飛摔死(`doomed to fall by Ender Dragon`，同時龍也被打死)。爬籠柱途中會被龍息打下來，測試最多重爬三次。另有一種：走到射無籠水晶的位置時剛好站進龍息，`shoot` 一開始就被躲龍息反射打斷而結束(0 發)，測試不會重射(53 個情境的一輪出現 1 次，單獨重跑通過)。用 `-PtestRepeat` 重複時第二次起可能因無籠水晶已被前一次射掉而失敗(「終界主島應有無籠水晶」)，不算缺陷。
     - `composter_feed_and_collect`：整組跑時失敗過 3 次，單獨重複 10 次失敗 2 次(第一次或第二次收的骨粉沒進背包)。角色全程站著不動，靠原版自動撿取；骨粉從桶頂彈出的方向是隨機的，推測是落點超出撿取範圍，沒有量過落點。
     - `ghast_no_bow`：完整一輪失敗過 1 次(30 秒內沒有進入自衛，記錄只有自動備戰)，單獨重複 4 次都通過；沒有查地獄幽靈當時有沒有鎖定玩家。
@@ -87,7 +87,7 @@
     - `smithing_trim`、`barter_piglin`：五組一起跑時分別失敗過 2 次與 1 次(重複紋飾被拒後材料沒算回背包；第二次交易豬布林 20 秒內沒收金錠)，單獨跑與所屬那一組整組重跑都通過(`smithing_trim` 另單獨重複 3 次全過)；沒有查原因。
     - `build_wall_clears_natural_terrain`：單獨重複 10 次失敗 3 次(改動前的版本 10 次 1 次，症狀相同)：挖掉最後一欄的石頭後人站在那一欄裡，剩下兩格被判成到不了，`PATH_BLOCKED` 結束(6/8)。
     - `shear_collects_wool`：完整一輪失敗過 1 次(「應該走過去把羊剪了」)，單獨重複 10 次都通過；那一輪前面的 `livestock_shear_5x5` 剛失敗(有羊跑出欄)，沒有查是不是挑到跑出來的那隻。之後又在完整一輪失敗 1 次：羊剪了，掉在 2 格外的羊毛撿不到(`PATH_BLOCKED … drops_left`)，同一輪前面的 `livestock_l_shaped_pen` 也剛有羊跑出欄；單獨重複 5 次都通過。
-    - `herd_lead_into_pen`：完整一輪失敗過 1 次，單獨重複 5 次失敗 1 次、較早的版本重複 8 次失敗 2 次，症狀相同：牛沒進圍欄，任務以 `PATH_BLOCKED phase=close followers=0` 結束(關門階段走不到、牛也沒跟著)，全程沒有反射介入；沒有查是牽繩斷了還是關門的站位被牛擋住。之後的版本完整一輪又失敗 1 次、單獨重複 5 次失敗 3 次(都是 `stopped=max_rounds`)，比例偏高，要先查原因。
+    - `herd_lead_into_pen`：完整一輪失敗過 1 次，單獨重複 5 次失敗 1 次、較早的版本重複 8 次失敗 2 次，症狀相同：牛沒進圍欄，任務以 `PATH_BLOCKED phase=close followers=0` 結束(關門階段走不到、牛也沒跟著)，全程沒有反射介入；沒有查是牽繩斷了還是關門的站位被牛擋住。之後的版本完整一輪又失敗 1 次、單獨重複 5 次失敗 3 次(都是 `stopped=max_rounds`)；再之後單獨重複 6 次失敗 3 次、8 次失敗 4 次，多數是等待期滿時任務還停在 `settle`、`deliver` 或 `collect`，其餘是上述 `phase=close` 的結束。比例偏高，要先查原因。
   - **待辦**
     1. 防守召喚物與追擊本體怎麼取捨(喚魔者)：決定要不要在惱鬼纏身時仍優先壓本體，以及脫身後放著會持續召喚的怪要怎麼處理。
     2. `evoker_pursuit` 那一場沒交手的原因：等重現時的診斷輸出。
@@ -103,7 +103,7 @@
 - [ ] **R105. 戰鬥標準題庫的地獄情境約三次死一次，單跑一次的對照沒有鑑別力**
   - **位置** `NaturalCombatGameTest/nether_mixed_ambush`(`-PtestSeed=standard`)、`bin/compare-combat-benchmark`、`Combat` 對豬布林蠻兵與凋零骷髏的近戰
   - **現況**
-    - 同一個種子重複 6 次，三個版本各死 2 次，都是被豬布林蠻兵打死：改動前的基準、四個戰鬥任務搬上步驟之後、加上來襲時間表與態勢之後。活下來的場次剩血 6–20。動作改照優先序表、目標規則與受威脅控制器收攏之後重複 18 次死 4 次(6 次死 3、接著 12 次死 1)，換目標改成一次評分、態勢管到戰鬥結束之後重複 12 次死 2 次，死法相同；連 6 次的死亡數在 1–3 之間擺動，要 18 次以上才看得出差別。
+    - 同一個種子重複 6 次，三個版本各死 2 次，都是被豬布林蠻兵打死：改動前的基準、四個戰鬥任務搬上步驟之後、加上來襲時間表與態勢之後。活下來的場次剩血 6–20。動作改照優先序表、目標規則與受威脅控制器收攏之後重複 18 次死 4 次(6 次死 3、接著 12 次死 1)，換目標改成一次評分、態勢管到戰鬥結束之後重複 12 次死 2 次，導航改成有擁有者之後重複 18 次死 7 次(6 次死 2、接著 12 次死 5)，死法相同；連 6 次的死亡數在 1–3 之間擺動，要 18 次以上才看得出差別。
     - 死的那幾場都在開打後 4–6 秒內：轉去打先到的凋零骷髏時，蠻兵從盾擋不到的方向補上；蠻兵跑得比人快，判定跑不掉，不會撤退。
     - 題庫預設每個情境只跑一次，死掉的場次仍記成通過(只記數字)，逐場的「improved」與「regressed」多半是運氣。`bin/compare-combat-benchmark` 已另列每個情境的存活次數與中位數，重複幾次由下指令的人用 `-PtestRepeat` 決定。
   - **待辦**
@@ -127,7 +127,7 @@
     - 噴泉凹槽(柱腳，比柱頂低 4 格)在那 4 格內，而且咬不到、也在翅膀範圍下面，龍面向自己時伸手打得到脖子。現在的站位只在頭的周圍找(往下 3 格，凹槽不在範圍內)。
     - 吼叫一開始，預測的噴火範圍罩住站位，`HANDLE_HAZARD` 把人往外帶。之後龍息擋在人和龍之間，`step` 一步一步挑方向繞不過去，停在雲外等約 12 秒；雲散後龍轉向人的新位置，走過去砍 2–5 下又到下一次吼叫。有的場次整段停棲一下都沒砍到，或踩進龍息被 `breath_avoid` 拉出來。
     - `step` 不會跳：走進凹槽後爬不上一格高的邊。
-    - 標準題庫的龍戰(龍從 60 HP 開始、120 秒上限)因此取決於降落前射中幾箭。重複 16 場：降落前就用箭打死的 65–99 秒；有降落的 72–116 秒打死，另有 2 場逾時。威脅應對改寫之前 6 場全打死，之後 10 場打死 8 場，樣本不足以分辨有沒有退步。
+    - 標準題庫的龍戰(龍從 60 HP 開始、120 秒上限)因此取決於降落前射中幾箭。重複 16 場：降落前就用箭打死的 65–99 秒；有降落的 72–116 秒打死，另有 2 場逾時。威脅應對改寫之前 6 場全打死，之後 10 場打死 8 場，導航改成有擁有者之後 8 場打死 5 場(逾時的 3 場都是停棲時砍不到)，樣本不足以分辨有沒有退步。
     - `perch_podium`(只在 `-PtestCase` 點名時跑)重現這個場地。單獨跑過 2 次都通過(各 18 秒)：人碰巧走進凹槽，第一次噴火的 9 秒裡站著打不到，等龍轉過來後連砍 8 下把龍砍到起飛；沒有重複更多次。
   - **待辦**
     1. 停棲時站位先找柱腳的安全區(龍身中心水平 2.5 格內：4 格減挑落腳點的 1.5 格)，往下找到 4 格；排除終界傳送門方塊(龍重生的場次，凹槽裡是啟動的出口門)。
@@ -146,12 +146,12 @@
 | 缺的機制 | 現在怎麼做 | 量測 |
 |---|---|---|
 | 共同的世界認知 | 實體已集中由 `Sense` 查詢；方塊仍是誰需要就自己讀 | 直接讀方塊 303 |
-| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 25；直接換物品 2；直接停尋路 23；任務的暫停與收尾覆寫 0 |
+| 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 24；直接換物品 2；直接停尋路 7；任務的暫停與收尾覆寫 0 |
 | 動作的結果與伺服器確認 | 任務經 `game/act` 的動作送出並等確認；工具、反射與戰鬥送出後各自等、各自判斷成不成 | 隨「直接出手」下降 |
-| 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 48；階段列舉 0 |
+| 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 44；階段列舉 0 |
 | 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
 
-量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 142 處、33 組(`layering-baseline.json`)。
+量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 141 處、33 組(`layering-baseline.json`)。
 
 72 筆修補依標題粗分，約七成落在這五格：種類特判約 15 筆、身體控制權約 12 筆、到不了與卡住約 10 筆、時機門檻約 8 筆、等伺服器約 6 筆。
 
@@ -207,7 +207,7 @@ flowchart TD
     - 快照記著實體清單與「最近打過自己的是誰」；對每隻實體的判斷(算不算威脅、哪一類、距離、看不看得到)記在 `Sighting`，同一 tick 只算一次。
     - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
     - 「還有多久會挨打」已是一張表(`core/combat/Incoming`)：飛來的投射物由 `ShieldGuard` 登記，龍的衝撞與龍火球由 `DragonFight` 登記。另有三處為了別的用途各自從快照過濾投射物：`Footwork` 要箭的軌跡挑閃的方向、`Deflect` 挑打得回去的那一顆、`CombatSensing` 找是誰射的。
-    - 方塊沒有共用的查詢入口，303 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或 R97 的導航)再開。
+    - 方塊沒有共用的查詢入口，303 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或導航)再開。
     - 方塊與物品的種類判斷還有方塊 23 處、物品 45 處(`Portals`、`PortalScan` 的傳送門結構與 `RuleGuard` 的規矩不計)。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
@@ -230,7 +230,7 @@ flowchart TD
     - 底座已在，戰鬥類以外的任務都已改用：結果型別 `core/result/Outcome`；動作 `game/act/Action`(事前檢查、送出、等確認、結果)與期限表 `Confirm`；步驟 `game/step`(`Steps` 的序列、迴圈、重試、期限、條件成立就停、邊等邊做、有進展就續期，`Wait`、`WalkTo`(可接任意導航目標)、`WalkToEntity`(跟著會動的實體重設目標)、`OpenMenu`、`MenuSettle`、拆鷹架 `RemoveScaffold`)；任務在 `Task.flow` 描述步驟，被反射打斷後從第一步照當下狀態重走。別的任務可以當成一步來跑(`Task.asStep`，地獄門蓋框用)。
     - 共用的動作有開容器 `OpenBlockMenu`、放方塊 `PlaceBlock`(可指定點擊點)、挖方塊 `BreakBlock`(按住左鍵到那一格換掉，預設最久 30 秒)、對方塊按右鍵 `UseBlock`(等那一格變成呼叫端要的樣子)、對實體按右鍵 `UseEntity`、用手上的物品 `UseItem`(等呼叫端給的條件成立)與 `UseItemAt`(效果落在某一格上，等伺服器回報那一格，倒水用)。`PlaceBlock` 等 `OwnershipTracker` 回報伺服器那一格的方塊，任務放方塊都經它；寫書、開告示牌編輯畫面、躺上床是任務裡自己繼承 `Action` 的私有類別。
     - 近戰(對實體按左鍵)只由 `game/act/Attack` 送出，打活的東西時記一筆等伺服器的受傷封包(`AttackConfirm`)；丟出投擲物、射出上好弦的弩用 `Hands.useOnce`。反射的挖方塊(脫困)與倒水、舀回(防摔)已改用 `BreakBlock`、`UseItemAt`。
-    - 工具仍直接呼叫 `gameMode` 對方塊與物品出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 25，不含 `game/act` 的底座內部；其中出手以外的是讀遊戲模式、創造模式拿物品與容器輸入)。
+    - 工具仍直接呼叫 `gameMode` 對方塊與物品出手，再各自等伺服器、各自判斷成敗(進度尺：直接出手 24，不含 `game/act` 的底座內部；其中出手以外的是讀遊戲模式、創造模式拿物品與容器輸入)。
   - **待辦** 剩下的出手隨所屬項目補成動作；處理完一列就刪掉。
 
     | 出手 | 現在的呼叫端 | 還缺什麼 |
@@ -243,32 +243,20 @@ flowchart TD
   - **現況**
     - 移動鍵(前後左右、跳、潛行、衝刺)已收進 `game/act/Body`：各處每 tick 說要按什麼，tick 結尾一次按下，沒人要的自動放開。`Body` 還不分誰在說：同一 tick 只有一個決策者在跑(反射進行時任務整個暫停)，換人時由 `Reflexes` 與 `TaskRunner` 呼叫 `handOver`。
     - 使用鍵已收進 `Hands`：`startUsing` 開始，之後每個還要用的 tick 呼叫 `keepUsing`，沒人續用就在 tick 結尾收掉(拉著的弓取消、不射出去)，換人接手時(`handOver`)立刻收。
-    - 搶佔以整個任務為單位：反射開始時任務放棄所有步驟(`Task.suspendForReflex`)，結束後從第一步照當下狀態重走；任務不再有可覆寫的暫停、恢復與收尾(進度尺：任務的暫停與收尾覆寫 0)。`Reflexes.end` 依反射種類分支清理。
+    - 搶佔以整個任務為單位：反射開始時任務放棄所有步驟(`Task.suspendForReflex`)，結束後從第一步照當下狀態重走；任務不再有可覆寫的暫停、恢復與收尾(進度尺：任務的暫停與收尾覆寫 0)。反射結束時要交代的事(任務怎麼辦、是不是逃開的)寫在 `Ending`，導航、按鍵與手由 `Reflexes.end` 一起放掉。
     - 做到一半不能被打斷的動作向 `game/act/Occupancy`(`agent.busy`)宣告佔用到何時：吃一口(3 格內有怪時讓出)、舉盾擋苦力怕的爆炸、舉盾預熱、容器點到一半(游標上拿著東西)；態勢在該退或該吃的時候等佔用結束(`Posture.Facts.busy`)，脫困反射也等。保命反射(換氣、離開岩漿、滅火、防摔、躲爆炸、躲龍息)不看佔用。「跑不掉改交自衛」是 `core/combat/Posture` 的態勢。
     - 主手、副手與快捷列已收進 `game/act/Hands`：各處說要拿什麼、要備什麼，擠掉快捷列哪一格由一條規則決定，任務在 `TaskPolicy.hotbarKeep` 宣告要留的東西(採礦指定的工具、正要蓋的建材)。`Hands` 還不分誰在說：同一 tick 後說的人換掉先說的人手上的東西，各處每次出手前自己再拿一次。進度尺「直接換物品」剩 2 處：`CombatArchery` 射完弩後切走快捷列格、`Inv.unequip` 卸下副手。
-    - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、對方塊出手(`useOn`、打滅腳邊的火)與撿掉落物的尋路目標 `pickupGoal`。
+    - `game/act/Moves` 剩下視角(`lookAt` 等三個方法，設定後立刻生效)、與對方塊出手(`useOn`、打滅腳邊的火)。
   - **待辦**
     1. 搶佔改以通道為單位、視角併入 `Body`：在 R108 做。
     2. `Moves` 剩下的對方塊出手併入 R95 的動作。
   - **完成條件** 搶佔以通道為單位；`Moves` 拆完。
 
-- [ ] **R97. 導航邊界**
-  - **位置** `game/nav`(`Nav`、`Goals`、`PathPolicy`)、`game/nav/baritone`(`BaritoneNav`、`BaritoneGoals`)、`core/nav`(`Goal`、`PathRules`)、`Task.path`、`TaskPolicy`、`Agent.pathPolicy`
-  - **現況**
-    - 目標是自有型別 `core/nav/Goal`，導航是 `Agent` 持有的 `Nav`(`agent.nav`)；`baritone.*` 只剩 `game/nav/baritone` 與 Baritone Mixin 引用。任務對導航的要求在 `TaskPolicy.path` 宣告。
-    - 算路的 4 個 Mixin(`CalculationContextMixin`、`AvoidanceMixin`、`AStarPathFinderMixin`、`PathExecutorMixin`)只讀 `agent.nav.policy()` 這一份 `PathPolicy`，`ToolSetMixin` 另外讀背包挑工具；導航每次出發前與每 tick 結尾自己換上最新的一份。其中「哪些方塊可以順手拆」與「哪些格子不准墊腳」還是兩個會在尋路執行緒被呼叫的判斷，讀 `RuleGuard`、所有權帳本與任務宣告 `TaskPolicy` 裡的判斷式(`keeps`、`clearing`、`pathBreaks`、`noScaffold`)；判斷式仍會讀任務的欄位，還不是不可變的資料(R98 待辦 2)。
-    - 導航驗收題庫是 `NavAcceptance` 列的情境，`-PtestCase=@nav` 跑整份。
-    - 導航沒有擁有者：`nav.stop` 有 23 處呼叫、`nav.busy` 有 20 處，都在反射、戰鬥、戰鬥類任務與 `Task.path`；用步驟寫成的任務只經 `WalkTo`、`WalkToEntity` 使用導航。
-    - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)，視角併入 `Body` 時一起拿掉(R96 待辦 2)。
-  - **待辦**
-    1. 導航有擁有者、拿掉 `Task.path`：在 R108 做。
-  - **完成條件** 任務只經「走到定點」步驟使用導航；導航驗收題庫通過。
-
 - [ ] **R98. 任務搬上底座**
   - **位置** `Task`、`TaskPolicy`、`game/tasks/build` 對 `game/build` 的引用
   - **現況**
     - 所有任務都用步驟寫成(`Task.flow`)。`HuntTask`、`DragonTask` 的打鬥是一個每 tick 呼叫 `Combat`/`DragonFight` 的步驟，怎麼打在那兩個類別裡；`ShootTask` 一發一輪(站定、出手、追投射物、收尾)，`CrystalTask` 是挑站位、走、放擋塊、打的迴圈。
-    - `Task` 可覆寫的方法只有生命週期(`start`、`flow`、`result`、`tidy`、`beforeTimeout`)、描述(`describe`、`progress`、`hudProgress`、`logResultText`)與一份宣告 `declare()`；被反射打斷就結束的任務(`ShootTask`)在宣告裡寫 `endsWhenInterrupted`。`Task.path` 還在：戰鬥任務把它交給 `Combat` 當移動介面(R97 待辦 1)。
+    - `Task` 可覆寫的方法只有生命週期(`start`、`flow`、`result`、`tidy`、`beforeTimeout`)、描述(`describe`、`progress`、`hudProgress`、`logResultText`)與一份宣告 `declare()`；被反射打斷就結束的任務(`ShootTask`)在宣告裡寫 `endsWhenInterrupted`。
     - 任務對守門員、反射、導航與手上物品的要求是一份 `TaskPolicy`，守門員、反射、Mixin 與 `Agent` 只讀 `agent.tasks.policy()`；世界事件由任務在建構子向 `WorldEvents` 訂閱。宣告裡會隨進度變的項目是判斷式，仍會讀任務的欄位，其中 `keeps`、`clearing`、`pathBreaks`、`noScaffold` 會在尋路執行緒被呼叫。
     - 任務領域之間不再互相引用。回頭引用還剩：`game/tasks/build → game/build`(8，`BuildTarget`、`Facing` 兩種建造資料與 `BuildCommands` 的 /fill 節流)、`game/tasks/build → game/tools`(3)、`game/tasks/gather → game/tools`(1)、`game/tasks/combat → game/build`(1)、`game/reflex → game/tasks`(3，`Task` 型別)、`game/tasks → game/reflex`(1)。
     - 大型任務(`BuildTask`、`HerdTask`、`LivestockTask`、`MineTask`)的正常流程、失敗回報與被打斷後怎麼接，目前由遊戲測試的情境涵蓋，沒有逐條對照的情境表。
@@ -279,18 +267,19 @@ flowchart TD
   - **完成條件** 任務不含計時欄位、直接按鍵與直接出手；大型任務的情境表逐條有測試。
 
 - [ ] **R108. 戰鬥與反射接上底座**
-  - **位置** `game/act/Body`、`game/act/Hands`、`game/act/Attack`、`game/nav/Nav`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`、`Task.path`、`Combat.Mover`，以及反射、戰鬥、戰鬥類任務裡的 `nav.stop`、`nav.busy`
+  - **位置** `game/act/Body`、`game/act/Hands`、`Moves` 的視角、`game/nav/Walks`、`Reflexes.begin`/`end`、`TaskRunner.suspend`/`resume`
   - **現況**
-    - R95–R97 的底座蓋好後，任務已搬上去(R98)，戰鬥的決策也已搬進 `core/combat`；戰鬥與反射「怎麼出手、怎麼走、誰先用身體」還是各寫各的。
+    - 底座(動作、身體控制、導航)蓋好後，任務已搬上去(R98)，戰鬥的決策也已搬進 `core/combat`。戰鬥與反射的出手、走路已接上底座；「誰先用身體」還沒有機制。
     - 出手：近戰已收進 `Attack`(見 R95)。
-    - 導航沒有擁有者：`nav.stop` 23 處、`nav.busy` 20 處，分布在 `game/reflex` 的 8 個檔案、`CombatEvasion`、`CoverRoute`、四個戰鬥類任務、`Task.path`，以及 `Agent`、`Control`、`Respawn` 等進入點。每個反射開始與結束時各自停導航；戰鬥經 `Combat.Mover`、龍戰自己記上次算路的時間與目的地。
+    - 走路：導航的目標有擁有者(`game/nav/Walks`)。每個反射、每場戰鬥(`Combat`、`DragonFight`)、每個任務各拿一個 `Walk`，只問得到、也只停得掉自己設的目標；重算的節流只有 `Walk.toward` 一份。換人接手時(`TaskRunner.suspend`、任務結束、`Reflexes.end`)導航與按鍵、手一起放掉。
+    - 不分擁有者的停止與查詢(`Walks.release`、`Walks.any`)只剩進入點(進度尺：直接停尋路 7、直接問尋路狀態 4)：上述三處換手、停下一切(`Control`)、死亡(`Respawn`)、`stop` 工具、轉頭對準前的鉤子，以及浮水、落地與滅火要知道「有沒有人在走」。
+    - 任務自己叫 `walk().to` 的有三處：`GotoTask` 重算同一個目標、`CrystalTask` 走到站位、`HuntTask` 撿掉落物；其餘都經 `WalkTo`、`WalkToEntity`。
     - 搶佔以整個任務為單位：反射開始時任務放棄所有步驟，結束後從第一步重走；只需要手的反射(進食、補圖騰)也會讓走到一半的任務停下來。`Body`、`Hands` 不分誰在說，靠「同一 tick 只有一個決策者在跑」避免互搶。
-    - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子。
+    - 轉頭對準前停下導航靠 `Moves.beforeAim` 這個靜態鉤子(`game/act` 與 `game/nav` 同層，不能互相引用)。
   - **待辦**
-    1. 導航有擁有者：換手(反射開始與結束、任務結束)時由一個地方放掉導航目標，各反射不再自己停；反射與戰鬥改用一個共用的「往那裡走」(重算的節流、到了沒、放掉)，取代各自的 `nav.go`/`stop`/`busy`、`Combat.Mover` 與 `Task.path`。
-    2. `Body`、`Hands` 分出是誰在說(使用者接手、保命反射、威脅應對、任務)，逐通道(移動、視角、手)分配；反射宣告自己要哪些通道。視角併入 `Body`，拿掉 `Moves.beforeAim`。
-    3. 反射沒拿走的通道，任務照常使用；步驟宣告需要的通道，通道被拿走時暫停、歸還時由步驟自行重入。在那之前反射仍暫停整個任務。
-  - **完成條件** 底座以外沒有 `nav.stop`、`nav.busy`，`Task.path` 與 `Combat.Mover` 拿掉；搶佔以通道為單位；完整一輪遊戲測試通過，戰鬥標準題庫不低於基準。
+    1. `Body`、`Hands` 分出是誰在說(使用者接手、保命反射、威脅應對、任務)，逐通道(移動、視角、手)分配；反射宣告自己要哪些通道。視角併入 `Body`，拿掉 `Moves.beforeAim`。
+    2. 反射沒拿走的通道，任務照常使用；步驟宣告需要的通道，通道被拿走時暫停、歸還時由步驟自行重入。在那之前反射仍暫停整個任務。
+  - **完成條件** 搶佔以通道為單位，`Moves.beforeAim` 拿掉；完整一輪遊戲測試通過，戰鬥標準題庫不低於基準。
 
 - [ ] **R100. 收尾**
   - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
@@ -310,7 +299,7 @@ flowchart TD
 - [ ] **R93. 以自寫尋路器換掉 Baritone**
   - **位置** `game/nav/baritone`、7 個 Baritone Mixin、`IronDoorSupport`、`build.gradle` 的 Baritone 相依、`README.md` 安裝步驟、[SPEC.md](SPEC.md) §1
   - **現況** Baritone 僅用於點對點尋路移動，但修尋路問題時常得反編譯它、推測內部行為；另以 7 個 Mixin 掛在它的內部類別上，其中鐵門通行等於外掛一種新的移動方式。
-  - **原則** 不 fork Baritone(LGPL-3.0)；自寫採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。行為規格來自原版機制([DEV_RULES.md](DEV_RULES.md) §2 的 `javap`)與 R97 的導航驗收題庫。
+  - **原則** 不 fork Baritone(LGPL-3.0)；自寫採 clean-room 從頭實作，不複製或對照改寫 Baritone 原始碼。行為規格來自原版機制([DEV_RULES.md](DEV_RULES.md) §2 的 `javap`)與導航驗收題庫(`NavAcceptance`)。
   - **待辦**
     1. `core` 純邏輯尋路：以方塊格快照介面為輸入的 A*，移動方式含平走、斜走、上一格、下一格、墜落、墊高、往下挖、游泳、梯子與藤蔓、門與柵欄門、有開關的鐵門；挖與放的成本、禁區與危險成本全部來自 `PathPolicy`，方塊特性來自知識表。以合成地形做單元測試。
     2. 世界快照提供不可變的區塊資料供尋路執行緒讀取；路徑分段計算，走進未載入區塊前重算。
