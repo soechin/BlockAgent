@@ -91,11 +91,7 @@ final class CombatEvasion {
 
 	/** 正在掩體後埋伏等遠程怪繞過來(容許較長的失去視線時間)。 */
 	private boolean ambushing;
-	/**
-	 * 打不贏，正在脫身(一旦決定就不再改主意，換目標也一樣，免得一下打一下跑)：借掩護擋住射手、
-	 * 往遠離整群怪的方向跑，甩掉整群才收手。
-	 */
-	private boolean outmatched;
+	private final FightState state;
 	/** 脫身時記給 AI 看的戰術：近戰怪是 disengage_outmatched，遠程怪是 back_off。 */
 	private String escapeTactic = "back_off";
 	/** 脫身時連續多少 tick 沒有任何威脅看得到自己。 */
@@ -108,13 +104,14 @@ final class CombatEvasion {
 	private final Bite bite;
 	private long eatWaitFrom = -1;
 
-	CombatEvasion(Kit kit, ActionLog.Source source, String logPrefix, Combat owner) {
+	CombatEvasion(Kit kit, ActionLog.Source source, String logPrefix, Combat owner, FightState state) {
 		this.kit = kit;
 		this.coverRoute = new CoverRoute(owner.walk());
 		this.bite = new Bite(kit.hands);
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.owner = owner;
+		this.state = state;
 	}
 
 	Footwork footwork() {
@@ -133,12 +130,8 @@ final class CombatEvasion {
 				(int) Math.ceil(p.getCurrentItemAttackStrengthDelay()), closeIn);
 	}
 
-	boolean outmatched() {
-		return outmatched;
-	}
-
 	void clearOutmatched() {
-		outmatched = false;
+		state.outmatched(false);
 	}
 
 	String escapeTactic() {
@@ -160,7 +153,7 @@ final class CombatEvasion {
 	void resetOnTargetChange(boolean died) {
 		// 舊目標已死或原本只是避開深水目標時，換目標後重新評估勝算，不沿用舊的脫身狀態。
 		if (Combat.shouldResetOutmatchedOnRetarget(died, escapeTactic)) {
-			outmatched = false;
+			state.outmatched(false);
 			escapeTactic = "disengage_outmatched";
 		}
 		coverRoute.clear();
@@ -230,7 +223,7 @@ final class CombatEvasion {
 	 */
 	void footwork(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (owner.jumpedForCrit() && !p.onGround()) return;
+		if (state.jumpedForCrit() && !p.onGround()) return;
 		if (!p.onGround()) return;
 		LivingEntity target = owner.target();
 		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
@@ -361,12 +354,12 @@ final class CombatEvasion {
 	 *   <li>成片火或打不到的火：走開一格({@link #stepOutOfFire})。</li>
 	 * </ul>
 	 */
-	boolean handleCombatFire(Minecraft mc, boolean guardActive) {
+	boolean handleCombatFire(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		BlockPos feet = p.blockPosition();
 		boolean inFire = CombatSensing.touchingFireBlock(level, p.getBoundingBox()) || HazardScan.isFire(level, feet.below());
-		boolean imminent = guardActive && !owner.strikeGap();
+		boolean imminent = state.guarding() && !owner.strikeGap();
 		if (inFire) {
 			if (!imminent) {
 				if (HazardScan.allTouchingFiresExtinguishable(mc, kit.guard::canSnuff)) {
@@ -435,10 +428,10 @@ final class CombatEvasion {
 	 * 面對高懸頭頂的烈焰使者：優先進掩體斷視線(逼牠停火下降)，無掩體且位於陡峭錐內時水平拉開至安全格擋距離；
 	 * 若火球正迫近，持盾面向來向同時按方向鍵退離正下方，不放盾也不背對火球。
 	 */
-	boolean positionForHighBlaze(Minecraft mc, List<Blaze> overhead, boolean guardActive) {
+	boolean positionForHighBlaze(Minecraft mc, List<Blaze> overhead, boolean guarding) {
 		if (overhead.isEmpty()) return false;
 		LocalPlayer p = mc.player;
-		boolean imminent = guardActive && !owner.strikeGap();
+		boolean imminent = guarding && !owner.strikeGap();
 		double maxSafeDist = 0;
 		boolean steep = false;
 		double cx = 0, cz = 0;
@@ -454,7 +447,7 @@ final class CombatEvasion {
 		cz /= overhead.size();
 
 		if (!imminent) {
-			BlockPos cover = guardActive
+			BlockPos cover = guarding
 				? coverInTime(mc, overhead, owner.incoming().nextRanged())
 				: coverRoute.choose(mc, overhead, kit.tick());
 			if (cover != null && !p.blockPosition().equals(cover)) {
@@ -554,7 +547,7 @@ final class CombatEvasion {
 			Vec3 step = dir.scale(FANG_STEP);
 			if (!Footwork.walkable(mc.level, p, p.position().add(step.scale(0.5)))
 				|| !Footwork.walkable(mc.level, p, p.position().add(step)) || CombatSensing.fangsHit(fangs, body.move(step))) continue;
-			double score = (outmatched ? -1 : 1) * dir.dot(forward) + FANG_KEEP_MOVING * dir.dot(velocity.normalize());
+			double score = (state.outmatched() ? -1 : 1) * dir.dot(forward) + FANG_KEEP_MOVING * dir.dot(velocity.normalize());
 			if (caster != null) score = p.position().add(step).distanceToSqr(caster.position());
 			if (score > best) {
 				best = score;
@@ -626,8 +619,8 @@ final class CombatEvasion {
 	}
 
 	void startEscape(String tactic) {
-		if (outmatched) return;
-		outmatched = true;
+		if (state.outmatched()) return;
+		state.outmatched(true);
 		ambushing = false;
 		escapeTactic = tactic;
 		unseenTicks = 0;

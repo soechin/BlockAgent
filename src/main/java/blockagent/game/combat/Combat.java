@@ -116,12 +116,10 @@ public final class Combat {
 	/** 苦力怕已膨脹過半且在這個距離內時，來不及跑出爆炸範圍，原地舉盾面向牠擋爆({@link #blocksBlast})。 */
 	private static final double CREEPER_SHIELD_DIST = 4.5;
 	private static final float CREEPER_SHIELD_SWELL = 0.5f;
-	/** 對近戰敵對怪起手拉弓的最低距離(格)。 */
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
 	private static final double BLAZE_UNDER = 2.0;
 	/** 原版 SpellcasterIllager 的客戶端同步法術 ID。 */
 	private static final byte SUMMON_VEX = 1;
-	/** 近戰站位的範圍：目標在這個距離內、看得到時用 {@link Footwork} 一步一步走，更遠才交給 Baritone 走過去。 */
 	/** 打中後這麼多 tick 內死掉算自己打死的(箭還在飛、死亡動畫)。 */
 	private static final int KILL_CREDIT_TICKS = 40;
 	private static final int SUBMERGED_MISS_LIMIT = 3;
@@ -154,15 +152,8 @@ public final class Combat {
 	private int hits;
 	private long lastHoldLog = -1000;
 	private boolean prepared;
-	/** 這 tick 在 strike() 裡舉盾等目標出手(先擋再砍)：站位不要再放下盾。 */
-	private boolean blockingSwing;
-	private long shieldRaisedAt = Long.MIN_VALUE / 2;
-	/** 這個 tick 有遠程攻擊需要戒備(擋箭空檔可平砍但不跳劈)。 */
-	private boolean guardActive;
-	/** 為了跳劈起跳了，還沒出手。 */
-	private boolean jumpedForCrit;
-	/** 打苦力怕前先按前進+衝刺一 tick，讓這一下帶衝刺擊退。 */
-	private boolean sprintWindup;
+	/** 各動作互相要知道的出手狀態(跳劈、蓄勢、戒備、打不過)。 */
+	private final FightState state = new FightState();
 	/** 在目標攻擊距離內、還沒看到牠揮手已經等了幾 tick。 */
 	private long lastFrontTick = Long.MIN_VALUE / 2;
 	/** 現在的目標當初被挑中時有多急({@link Targeting#targetPriority})；要比這更急才因為威脅換目標。 */
@@ -195,7 +186,7 @@ public final class Combat {
 		this.terms = terms;
 		this.guard = new ShieldGuard(kit.blazeWatch);
 		this.archery = new CombatArchery(kit, source, logPrefix, this);
-		this.evasion = new CombatEvasion(kit, source, logPrefix, this);
+		this.evasion = new CombatEvasion(kit, source, logPrefix, this, state);
 	}
 
 	// ---- 對外靜態轉發(保留既有簽章) ----
@@ -294,7 +285,7 @@ public final class Combat {
 
 	/** 近戰壓力由戰鬥每 tick 自己判斷，避免反射只依距離換掉遠程目標。 */
 	public boolean handlesPursuer(Minecraft mc, LivingEntity candidate) {
-		if (evasion.outmatched() || target == null || (rangedObjective == null && targetKind(mc, archery.readyToShoot(mc.player)) != ThreatKind.RANGED)) {
+		if (state.outmatched() || target == null || (rangedObjective == null && targetKind(mc, archery.readyToShoot(mc.player)) != ThreatKind.RANGED)) {
 			return false;
 		}
 		ThreatKind kind = Sense.now(mc).sighting(candidate).kind();
@@ -302,7 +293,7 @@ public final class Combat {
 	}
 
 	public boolean resumeRangedPursuit(Minecraft mc) {
-		if (evasion.outmatched() || rangedObjective == null) return false;
+		if (state.outmatched() || rangedObjective == null) return false;
 		LivingEntity ranged = rangedObjective;
 		rangedObjective = null;
 		if (!ranged.isAlive() || mc.level.getEntity(ranged.getId()) != ranged
@@ -330,15 +321,14 @@ public final class Combat {
 		noCloserTicks = 0;
 		lostSightTicks = 0;
 		backoff = 0;
-		jumpedForCrit = false;
-		sprintWindup = false;
+		state.clearWindups();
 		archery.resetForTarget();
-		kit.danger.setIgnoredEntity(evasion.outmatched() ? -1 : e.getId());
+		kit.danger.setIgnoredEntity(state.outmatched() ? -1 : e.getId());
 	}
 
 	/** 打不贏，正在(或剛)拉開距離。 */
 	public boolean outmatched() {
-		return evasion.outmatched();
+		return state.outmatched();
 	}
 
 	/** 打到或射出過至少一次。 */
@@ -375,7 +365,7 @@ public final class Combat {
 		if (k == ThreatKind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + OUT_OF_RANGE_SLACK || lostSightTicks > LOST_SIGHT_TICKS;
 		if (k == ThreatKind.AVOID) return d > FLEE_RANGE;
 		// 脫身要甩掉整群才算結束
-		if (evasion.outmatched()) {
+		if (state.outmatched()) {
 			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, kit, target, FLEE_RANGE), evasion.unseenTicks());
 		}
 		int sightLimit = evasion.ambushing() ? AMBUSH_LOST_SIGHT_TICKS : LOST_SIGHT_TICKS;
@@ -421,9 +411,9 @@ public final class Combat {
 		blocked = null;
 		Now now = new Now(mc);
 		lostSightTicks = now.los ? 0 : lostSightTicks + 1;
-		kit.danger.setIgnoredEntity(evasion.outmatched() ? -1 : target.getId());
+		kit.danger.setIgnoredEntity(state.outmatched() ? -1 : target.getId());
 		archery.beginTick();
-		blockingSwing = false;
+		state.tickBegins();
 		evasion.carryWaterKeys();
 		Tactics.Move move = null;
 		while ((move = Tactics.next(now, move)) != null) {
@@ -434,16 +424,17 @@ public final class Combat {
 	}
 
 	/**
-	 * 這個 tick 的局面：{@link #can} 回答每個動作現在可不可以，{@link #perform} 去做。
-	 * {@link Tactics#next} 只會照優先序由上往下各問一次，所以要到某個動作才需要的觀察(擋不擋、站位、最先到的怪)
-	 * 就寫在問那個動作的地方，前面的動作成立時不會白算。
-	 */
-	/**
 	 * 砍了苦力怕一下之後退開這麼久(tick)：原版 {@code Creeper.tick} 每 tick {@code swell += swellDir}(沒在引爆時是 −1、滿 30 才炸)，
 	 * 膨脹到一半(15)被擊退後 12 tick 內幾乎歸零，再上前才不會馬上炸。
 	 */
 	private static final int BACK_OFF_TICKS = 12;
 
+	/**
+	 * 這個 tick 的局面：{@link #can} 回答每個動作現在可不可以，{@link #perform} 去做。
+	 * 看得到的事實(距離、視線、自己的戰力、附近的射手與近戰怪、目標的護甲)在建立時整理一次，之後不變。
+	 * {@link Tactics#next} 只會照優先序由上往下各問一次，所以跟順序有關的記帳與要搜尋的決定(擋不擋、站位、最先到的怪、打法)
+	 * 寫在問那個動作的地方({@link #reach})，前面的動作成立時不會做。
+	 */
 	private final class Now implements Tactics.Facts, Tactics.Situation, Targeting.Fight {
 		private final Minecraft mc;
 		private final LocalPlayer p;
@@ -452,28 +443,30 @@ public final class Combat {
 		private final boolean hostile;
 		private final boolean bow;
 		private final ThreatKind k;
-		private Creeper swelling;
-		private boolean deepTarget;
+		private final boolean inReach;
+		private final Tactics.Style style;
+		private final Creeper swelling;
+		private final boolean deepTarget;
+		/** 自己的戰力、附近的射手與近戰怪(目標以外)、射手的壓力、目標的護甲：算勝算的幾個動作共用。 */
+		private final Fighter me;
+		private final List<LivingEntity> archers;
+		private final List<Odds.MeleeThreat> meleeNear;
+		private final double shooters;
+		private final int targetArmor;
+		private final double targetToughness;
+		private final boolean overheadBlaze;
+
 		private Footwork.Plan plan = Footwork.Plan.NONE;
 		private LivingEntity front;
 		private int meleeIn = Incoming.NEVER;
 		private int rangedIn = Incoming.NEVER;
 		private ShieldFacing.Choice facing;
 		private boolean facingKnown;
-		private Tactics.Style style;
-		private Fighter me;
-		private List<LivingEntity> archers;
-		/** 目標以外的近戰威脅。 */
-		private List<Odds.MeleeThreat> meleeNear;
 		/** 近戰打法算勝算用的：{@link #meleeNear} 加上會還手的目標。 */
 		private List<Odds.MeleeThreat> meleeAll;
 		private double exposed;
-		private double shooters;
 		private boolean canShoot;
 		private boolean stalled;
-		private int targetArmor;
-		private double targetToughness;
-		private boolean overheadBlaze;
 		private boolean summoning;
 		private boolean shotFailed;
 		private boolean finishShot;
@@ -493,6 +486,17 @@ public final class Combat {
 			this.hostile = target instanceof Enemy;
 			this.bow = hostile && Bow.canShoot(target) && archery.readyToShoot(p);
 			this.k = targetKind(mc, bow);
+			this.inReach = Combat.this.inReach(mc);
+			this.style = styleOf();
+			this.swelling = nearestSwellingCreeper(mc);
+			this.deepTarget = targetInDeepWater();
+			this.me = assessSelf(p);
+			this.archers = CombatSensing.archersSeeingMe(mc, kit, target);
+			this.meleeNear = CombatSensing.meleeThreatsNear(mc, kit, target);
+			this.shooters = CombatSensing.rangedPressure(mc, target, archers, me, false, false);
+			this.targetArmor = Inv.wornArmor(target);
+			this.targetToughness = Inv.armorToughness(target);
+			this.overheadBlaze = target instanceof Blaze && ShieldFacing.isBlazeOverhead(target.getY() - p.getY());
 		}
 
 		@Override
@@ -501,15 +505,13 @@ public final class Combat {
 			return Tactics.allows(move, this);
 		}
 
-		/** 問到這個動作時才做的觀察與記帳：前面的動作成立時不會白算，擋箭的 tick 也不會算進「走不近」。 */
+		/** 問到這個動作時才做的記帳與搜尋：前面的動作成立時不會做，擋箭的 tick 也不會算進「走不近」。 */
 		private void reach(Tactics.Move move) {
 			switch (move) {
-				case AVOID_BLAST -> swelling = nearestSwellingCreeper(mc);
 				// 腳下或腳邊有火：非投射物迫近時直接打滅，迫近中若站火裡則持盾滑出火格
 				case HANDLE_HAZARD -> watchIncoming();
 				case LEAVE_SUBMERGED -> {
 					if (!WaterFloat.needsSurfaceFloat(mc)) evasion.releaseWaterKeys();
-					deepTarget = targetInDeepWater();
 				}
 				case DODGE_SHOT -> planFootwork();
 				case SHIELD_BOTH -> {
@@ -524,9 +526,9 @@ public final class Combat {
 					if (style() == Tactics.Style.RANGED && stance() != RangedStance.AMBUSH) evasion.clearAmbushing();
 				}
 				case STRIKE -> {
-					if (style() == Tactics.Style.CREEPER) sprintWindup = false;
+					if (style() == Tactics.Style.CREEPER) state.windUpDone();
 					if (style() == Tactics.Style.MELEE) evasion.releaseWaterKeys();
-					if (!inReach() || !los) jumpedForCrit = false;
+					if (!inReach() || !los) state.landed();
 				}
 				case HOLD -> {
 					if (style() == Tactics.Style.CREEPER) evasion.releaseMoveKeys();
@@ -534,7 +536,7 @@ public final class Combat {
 				default -> {
 				}
 			}
-			guardActive = Tactics.stillGuards(move, this);
+			state.guarding(Tactics.stillGuards(move, this));
 		}
 
 		@Override
@@ -569,7 +571,7 @@ public final class Combat {
 
 		@Override
 		public boolean outmatched() {
-			return evasion.outmatched();
+			return state.outmatched();
 		}
 
 		@Override
@@ -584,7 +586,7 @@ public final class Combat {
 
 		@Override
 		public boolean guarding() {
-			return guardActive;
+			return state.guarding();
 		}
 
 		@Override
@@ -629,7 +631,7 @@ public final class Combat {
 
 		@Override
 		public long shieldHeldTicks() {
-			return kit.tick() - shieldRaisedAt;
+			return kit.tick() - state.shieldRaisedAt();
 		}
 
 		@Override
@@ -757,7 +759,7 @@ public final class Combat {
 
 		/** 記下現在是哪一隻追兵在壓著自己、從何時開始({@link #pressedFor})；沒有壓力就忘掉。 */
 		private void trackPursuer() {
-			if (terms.keepsTarget() || evasion.outmatched() || detoured() || k != ThreatKind.RANGED) return;
+			if (terms.keepsTarget() || state.outmatched() || detoured() || k != ThreatKind.RANGED) return;
 			Rival nearest = nearestPursuer();
 			if (nearest == null || nearest.score().arrivesIn() >= attackWindow() && !checkNow(nearest)) {
 				pursuer = null;
@@ -890,18 +892,19 @@ public final class Combat {
 
 		@Override
 		public Tactics.Style style() {
-			if (style == null) {
-				style = switch (k) {
-					case EXPLODER -> Tactics.Style.CREEPER;
-					case AVOID -> Tactics.Style.AVOID;
-					// 地獄幽靈飄在半空追不到：站著射，飛近再砍。界伏蚌關殼時護甲很高：舉盾等牠開殼再砍
-					case RANGED -> target instanceof Ghast ? Tactics.Style.FLYER
-						: target instanceof Shulker shulker && shulker.getClientPeekAmount(1f) < SHULKER_SHUT && inReach() && los ? Tactics.Style.SHELLED
-						: Tactics.Style.RANGED;
-					default -> hostile && Threats.flying(target) ? Tactics.Style.FLYER : Tactics.Style.MELEE;
-				};
-			}
 			return style;
+		}
+
+		private Tactics.Style styleOf() {
+			return switch (k) {
+				case EXPLODER -> Tactics.Style.CREEPER;
+				case AVOID -> Tactics.Style.AVOID;
+				// 地獄幽靈飄在半空追不到：站著射，飛近再砍。界伏蚌關殼時護甲很高：舉盾等牠開殼再砍
+				case RANGED -> target instanceof Ghast ? Tactics.Style.FLYER
+					: target instanceof Shulker shulker && shulker.getClientPeekAmount(1f) < SHULKER_SHUT && inReach && los ? Tactics.Style.SHELLED
+					: Tactics.Style.RANGED;
+				default -> hostile && Threats.flying(target) ? Tactics.Style.FLYER : Tactics.Style.MELEE;
+			};
 		}
 
 		@Override
@@ -916,7 +919,7 @@ public final class Combat {
 
 		@Override
 		public boolean inReach() {
-			return Combat.this.inReach(mc);
+			return inReach;
 		}
 
 		@Override
@@ -931,7 +934,7 @@ public final class Combat {
 
 		@Override
 		public boolean worthShooting() {
-			return Combat.this.worthShooting(mc);
+			return Odds.worthShooting(me, target.getHealth(), meleeNear, shooters, targetArmor, targetToughness);
 		}
 
 		@Override
@@ -954,11 +957,9 @@ public final class Combat {
 		/** 對遠程怪的打法，還沒看「躲不躲得了」。彈道被擋、射不出去({@link #shotFailed})之後當成沒有弓重算。 */
 		private void plainStance() {
 			if (plainStance != null) return;
-			sizeUp();
 			canShoot = !shotFailed && me.bow() && los && archery.clearShot(p);
 			stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
 			exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeNear.isEmpty());
-			overheadBlaze = target instanceof Blaze && ShieldFacing.isBlazeOverhead(target.getY() - p.getY());
 			finishShot = canShoot && (overheadBlaze || CombatArchery.keepDrawing(p, d, EARLY_RELEASE_VS_SHOOTER))
 				&& Odds.worthShooting(me, target.getHealth(), meleeNear, shooters, targetArmor, targetToughness);
 			boolean spell = target instanceof Evoker evoker && los && me.hp() >= Survival.recoverHp(me.stopHp())
@@ -975,32 +976,18 @@ public final class Combat {
 			return Tactics.settle(base, finishShot, terms, me.hard(), me.shield(), spell, cornered);
 		}
 
-		/** 自己的戰力、附近的射手與近戰怪、目標的護甲：算勝算的幾個動作共用，一個 tick 只看一次。 */
-		private void sizeUp() {
-			if (me != null) return;
-			me = assessSelf(p);
-			archers = CombatSensing.archersSeeingMe(mc, kit, target);
-			meleeNear = CombatSensing.meleeThreatsNear(mc, kit, target);
-			shooters = CombatSensing.rangedPressure(mc, target, archers, me, false, false);
-			targetArmor = Inv.wornArmor(target);
-			targetToughness = Inv.armorToughness(target);
-		}
-
 		@Override
 		public boolean hardDifficulty() {
-			sizeUp();
 			return me.hard();
 		}
 
 		@Override
 		public boolean belowRecoverHp() {
-			sizeUp();
 			return me.hp() < Survival.recoverHp(me.stopHp());
 		}
 
 		@Override
 		public boolean worthFighting() {
-			sizeUp();
 			meleeAll = meleeNear;
 			// 狩獵牛羊不算牠的傷害；被惹毛會還手的(鐵傀儡)要算
 			if (hostile || !hunting() || Threats.angry(target)) {
@@ -1020,7 +1007,7 @@ public final class Combat {
 
 		@Override
 		public boolean windingUp() {
-			return sprintWindup;
+			return state.windingUp();
 		}
 
 		@Override
@@ -1040,7 +1027,7 @@ public final class Combat {
 
 		@Override
 		public boolean blockingSwing() {
-			return blockingSwing;
+			return state.blockingSwing();
 		}
 
 		@Override
@@ -1071,7 +1058,7 @@ public final class Combat {
 					evasion.avoidExplosion(mc, swelling);
 					yield Outcome.CONTINUE;
 				}
-				case HANDLE_HAZARD -> evasion.handleCombatFire(mc, guardActive) ? Outcome.CONTINUE : null;
+				case HANDLE_HAZARD -> evasion.handleCombatFire(mc) ? Outcome.CONTINUE : null;
 				case EAT -> evasion.eatInGap(mc) ? Outcome.CONTINUE : null;
 				case DEFLECT -> {
 					String deflected = Deflect.tryHit(kit, mc, source);
@@ -1100,8 +1087,7 @@ public final class Combat {
 				case SHIELD_BOTH -> {
 					halt();
 					evasion.releaseMoveKeys();
-					jumpedForCrit = false;
-					sprintWindup = false;
+					state.clearWindups();
 					Moves.lookAt(p, p.getEyePosition().add(facing().x() * 4, 0, facing().z() * 4));
 					raiseShield(mc);
 					tactic(facing().coversAll() ? "shield_both_sides" : "shield_priority");
@@ -1129,7 +1115,7 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case SHIELD -> {
-					if (!evasion.outmatched() && CombatArchery.drawingBow(p) && p.getTicksUsingItem() >= QUICK_RELEASE_DRAW && d > Tactics.BOW_CONTINUE_MIN_DIST && los
+					if (!state.outmatched() && CombatArchery.drawingBow(p) && p.getTicksUsingItem() >= QUICK_RELEASE_DRAW && d > Tactics.BOW_CONTINUE_MIN_DIST && los
 						&& incoming.rangedClearFor(Busy.SHOT_THEN_GUARD) && worthShooting()) {
 						archery.releaseArrow(mc, "bow_before_guard");
 					}
@@ -1179,7 +1165,7 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case BACK_OFF -> {
-					sprintWindup = false;
+					state.windUpDone();
 					evasion.releaseMoveKeys();
 					backoff--;
 					flee(target, BACK_OFF_DISTANCE);
@@ -1223,7 +1209,7 @@ public final class Combat {
 					Moves.lookAt(p, target.getBoundingBox().getCenter());
 					kit.body.press(Body.Key.FORWARD);
 					p.setSprinting(true);
-					sprintWindup = true;
+					state.windUp();
 					yield Outcome.CONTINUE;
 				}
 				case STRIKE -> {
@@ -1241,7 +1227,7 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case HOLD -> {
-					if (blocked == null && style() == Tactics.Style.RANGED && d < GUARD_RANGE && !jumpedForCrit) raiseShield(mc);
+					if (blocked == null && style() == Tactics.Style.RANGED && d < GUARD_RANGE && !state.jumpedForCrit()) raiseShield(mc);
 					if (blocked == null && style() == Tactics.Style.FLYER) {
 						halt();
 						tactic("wait_for_flyer");
@@ -1271,7 +1257,7 @@ public final class Combat {
 		/** 這個 tick 要不要擋(驚慌逃跑時不擋)，以及接下來何時會挨打。 */
 		private void watchIncoming() {
 			boolean panic = k == ThreatKind.AVOID || Tactics.tooCloseToGuard(this);
-			guardActive = !panic && guard.update(mc, kit.tick());
+			state.guarding(!panic && guard.update(mc, kit.tick()));
 			incoming = CombatSensing.incoming(mc, kit, target, guard);
 		}
 
@@ -1288,7 +1274,7 @@ public final class Combat {
 		/** 站位：被擊退或跳劈時人在空中也照算(誰會先打到自己)，只是 footwork() 不按方向鍵。 */
 		private void planFootwork() {
 			// 遠程怪也往前補位：閃箭時挑斜前方，邊閃邊靠近
-			boolean closeIn = los && !Threats.flying(target) && !evasion.outmatched()
+			boolean closeIn = los && !Threats.flying(target) && !state.outmatched()
 				&& (k == ThreatKind.MELEE || k == ThreatKind.NEUTRAL || k == ThreatKind.RANGED);
 			evasion.computePlan(mc, target, closeIn);
 			plan = evasion.plan();
@@ -1349,7 +1335,7 @@ public final class Combat {
 				return null;
 			}
 			if (style() == Tactics.Style.CREEPER) {
-				sprintWindup = false;
+				state.windUpDone();
 				evasion.releaseMoveKeys();
 			}
 			return Outcome.CONTINUE;
@@ -1370,7 +1356,7 @@ public final class Combat {
 			Moves.lookAt(p, target.getBoundingBox().getCenter());
 			if (Approach.shouldWaitInReach(inReach(), los)) {
 				evasion.holdWaterKeys(false);
-				if (hostile && !Threats.bodySlams(target) && d < GUARD_RANGE && !jumpedForCrit) raiseShield(mc);
+				if (hostile && !Threats.bodySlams(target) && d < GUARD_RANGE && !state.jumpedForCrit()) raiseShield(mc);
 				return;
 			}
 			if (d >= GUARD_RANGE) lowerShield(mc);
@@ -1395,7 +1381,7 @@ public final class Combat {
 				}
 				case MELEE -> {
 					// 跳劈滯空中不重新尋路
-					if (jumpedForCrit && !p.onGround()) return;
+					if (state.jumpedForCrit() && !p.onGround()) return;
 					if (d >= GUARD_RANGE) lowerShield(mc);
 					tactic("melee");
 					approach(mc);
@@ -1409,8 +1395,7 @@ public final class Combat {
 	private void holdGuard(Minecraft mc) {
 		halt();
 		evasion.releaseMoveKeys();
-		jumpedForCrit = false;
-		sprintWindup = false;
+		state.clearWindups();
 		beforeRaising(mc);
 		guard.hold(kit.hands, mc);
 		String src = guard.source();
@@ -1449,8 +1434,7 @@ public final class Combat {
 	/** 暫停(例如 HuntTask 被反射暫時接手)：收盾/收弓、放開按鍵、停下移動，但不寫 fight_summary。 */
 	public void suspend(Minecraft mc) {
 		kit.danger.setIgnoredEntity(-1);
-		sprintWindup = false;
-		jumpedForCrit = false;
+		state.clearWindups();
 		if (mc.player != null && mc.gameMode != null) {
 			if (archery.hasBowDraw(mc.player)) archery.cancelDraw(mc, "suspended");
 			else lowerShield(mc);
@@ -1467,8 +1451,7 @@ public final class Combat {
 
 	public void release(Minecraft mc, String how) {
 		kit.danger.setIgnoredEntity(-1);
-		sprintWindup = false;
-		jumpedForCrit = false;
+		state.clearWindups();
 		if (mc.player != null && mc.gameMode != null) {
 			if (archery.hasBowDraw(mc.player)) archery.cancelDraw(mc, targetDied() ? "target_died" : how);
 			else lowerShield(mc);
@@ -1496,7 +1479,7 @@ public final class Combat {
 		String result;
 		if (p.isDeadOrDying()) result = "died";
 		else if (targetDied) result = killed ? "killed" : "target_died";
-		else if (evasion.outmatched()) result = "disengaged";
+		else if (state.outmatched()) result = "disengaged";
 		else result = how;
 		int shots = archery.shots();
 		int arrowHits = archery.arrowHits();
@@ -1538,7 +1521,7 @@ public final class Combat {
 		}
 		if (!hasShield(mc) || Threats.bodySlams(approaching)
 			|| (reachIn >= Busy.STRIKE_THEN_GUARD_VS_SWING && !inMobReach(approaching, p, REACH_SLACK))
-			|| (!approaching.isOnFire() && guardActive && !ShieldGuard.canSafelyStop(mc, approaching.position()))) {
+			|| (!approaching.isOnFire() && state.guarding() && !ShieldGuard.canSafelyStop(mc, approaching.position()))) {
 			return false;
 		}
 		halt();
@@ -1568,7 +1551,7 @@ public final class Combat {
 	}
 
 	private void logOdds(Fighter me, double loss, int melee, double exposed) {
-		if (evasion.outmatched()) return;
+		if (state.outmatched()) return;
 		kit.log.log(source, logPrefix + "_odds", id(target) + " expected_loss=" + fmt(loss) + " hp=" + fmt(me.hp()) + " melee=" + melee
 			+ " ranged_exposed=" + fmt(exposed) + " armor=" + me.armor() + " weapon=" + fmt(me.weaponDamage()) + " shield=" + me.shield()
 			+ " difficulty=" + Minecraft.getInstance().level.getLevelData().getDifficulty().getSerializedName());
@@ -1593,26 +1576,26 @@ public final class Combat {
 	boolean strike(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!inReach(mc) || !p.hasLineOfSight(target)) {
-			jumpedForCrit = false;
+			state.landed();
 			return false;
 		}
 		halt();
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		Swing swing = new Swing(mc, selectMeleeWeapon(mc, target));
 		Strike.Call call = Strike.decide(swing);
-		if (!swing.midJump()) jumpedForCrit = false;
+		if (!swing.midJump()) state.landed();
 		switch (call) {
 			case BLOCK -> {
-				jumpedForCrit = false;
+				state.landed();
 				raiseShield(mc);
-				blockingSwing = true;
+				state.blockSwing();
 				tactic("block_then_hit");
 				return false;
 			}
 			case JUMP -> {
 				lowerShield(mc);
 				p.jumpFromGround();
-				jumpedForCrit = true;
+				state.jumped();
 				return false;
 			}
 			case WAIT -> {
@@ -1624,7 +1607,7 @@ public final class Combat {
 		RuleGuard.Verdict v = kit.guard.canAttack(target);
 		if (!v.allowed()) {
 			blocked = v;
-			jumpedForCrit = false;
+			state.landed();
 			if (!hunting()) {
 				if (kit.tick() - lastHoldLog >= HOLD_LOG_TICKS) {
 					lastHoldLog = kit.tick();
@@ -1651,7 +1634,7 @@ public final class Combat {
 			this.p = mc.player;
 			this.weapon = weapon;
 			this.cooldown = p.getAttackStrengthScale(0);
-			this.midJump = jumpedForCrit && !p.onGround() && !p.isInLiquid() && !p.onClimbable();
+			this.midJump = state.jumpedForCrit() && !p.onGround() && !p.isInLiquid() && !p.onClimbable();
 		}
 
 		@Override
@@ -1703,7 +1686,7 @@ public final class Combat {
 		@Override
 		public boolean ableToJump() {
 			return !(target instanceof Creeper) && Strike.shouldJumpForCrit(p.onGround(), p.isInLiquid(), p.onClimbable(),
-				CombatSensing.headroom(mc), weapon.interval(), cooldown, guardActive);
+				CombatSensing.headroom(mc), weapon.interval(), cooldown, state.guarding());
 		}
 
 		/** 跳起來會照現在的速度漂一段：最先貼上來的那隻要從落點算。 */
@@ -1733,7 +1716,7 @@ public final class Combat {
 		hits++;
 		swings++;
 		if (crit) crits++;
-		jumpedForCrit = false;
+		state.landed();
 		if (opponent == target) {
 			lastHitId = target.getId();
 			lastHitTick = kit.tick();
@@ -1748,13 +1731,6 @@ public final class Combat {
 	private Fighter assessSelf(LocalPlayer p) {
 		Fighter me = assess(p, SurvivalScan.stopHp(Minecraft.getInstance()));
 		return me.bow() && !archery.readyToShoot(p) ? me.withBow(false) : me;
-	}
-
-	private boolean worthShooting(Minecraft mc) {
-		Fighter me = assessSelf(mc.player);
-		return Odds.worthShooting(me, target.getHealth(), CombatSensing.meleeThreatsNear(mc, kit, target),
-			CombatSensing.rangedPressure(mc, target, CombatSensing.archersSeeingMe(mc, kit, target), me, false, false),
-			Inv.wornArmor(target), Inv.armorToughness(target));
 	}
 
 	boolean cannotOutrun(Minecraft mc) {
@@ -1785,13 +1761,8 @@ public final class Combat {
 		return lastHitTick;
 	}
 
-	boolean jumpedForCrit() {
-		return jumpedForCrit;
-	}
-
 	void clearWindups() {
-		jumpedForCrit = false;
-		sprintWindup = false;
+		state.clearWindups();
 	}
 
 	int noCloserTicks() {
@@ -1837,7 +1808,7 @@ public final class Combat {
 
 	/** 舉盾前的記帳：記下舉起的時間(最短舉盾時間用)，拉到一半的弓先收掉。 */
 	void beforeRaising(Minecraft mc) {
-		if (!holdingShield(mc.player)) shieldRaisedAt = kit.tick();
+		if (!holdingShield(mc.player)) state.shieldRaised(kit.tick());
 		if (archery.hasBowDraw(mc.player)) {
 			archery.clearShooting();
 			if (ShieldGuard.hasShield(mc.player)) {
@@ -1853,7 +1824,7 @@ public final class Combat {
 
 	void relaxShield(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && kit.tick() - shieldRaisedAt < Busy.SHIELD_MIN_HOLD) return;
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && kit.tick() - state.shieldRaisedAt() < Busy.SHIELD_MIN_HOLD) return;
 		lowerShield(mc);
 	}
 
@@ -1868,11 +1839,11 @@ public final class Combat {
 			double dy = target.getY() - mc.player.getY();
 			if (ShieldFacing.isBlazeOverhead(dy)) {
 				List<Blaze> overhead = CombatSensing.overheadBlazes(mc, kit, target);
-				if (evasion.positionForHighBlaze(mc, overhead, guardActive)) return;
+				if (evasion.positionForHighBlaze(mc, overhead, state.guarding())) return;
 				halt();
 				tactic("wait_high_blaze");
 				Moves.lookAt(mc.player, target.getBoundingBox().getCenter());
-				if (guardActive) raiseShield(mc);
+				if (state.guarding()) raiseShield(mc);
 				else relaxShield(mc);
 				return;
 			}
