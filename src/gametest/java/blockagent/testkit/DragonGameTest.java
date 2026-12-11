@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.EndPodiumFeature;
 import net.minecraft.world.level.levelgen.feature.EndSpikeFeature;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -54,6 +56,12 @@ public class DragonGameTest implements FabricClientGameTest {
 	/** 墊高到籠柱頂的時限：實測從柱腳墊 15 格約 14 秒，留給重算路徑與被龍息打斷的餘裕。 */
 	private static final int CLIMB_SEC = 90;
 	private static final BlockPos CENTER = new BlockPos(1000, 64, 1000);
+	/** 一次停棲最長的時間：4 輪 × 265 tick = 53 秒(26.3 javap，見 {@link #perchedOnPodium})，加 7 秒餘裕。 */
+	private static final int PERCH_SEC = 60;
+	/** 停著時累計受傷到這麼多就起飛：最大血量 200 的四分之一(26.3 javap EnderDragon.hurt)。 */
+	private static final float PERCH_DAMAGE = 50;
+	/** 停棲期間容許的受傷量：不到一次龍息(HARM 一級 6 點)。 */
+	private static final float PERCH_HURT = 5;
 	/**
 	 * 終界使者測試的起始血量：全鑽石甲普通難度下終界使者停手線為 {@code Survival.BASE_STOP_HP}(6) + 單擊減傷後約 1.89 = 7.89，
 	 * 設為 7 使開戰時已在停手線以下，不依賴是否挨到隨機一下也能穩定驗證不撤退、邊打邊吃與 {@code health_low}。
@@ -80,6 +88,11 @@ public class DragonGameTest implements FabricClientGameTest {
 			arena.test("perch", (k, c) -> {
 				inEnd(k, c);
 				perched(k, c);
+			});
+			// 站位還會讓龍息擋在中間(REVIEW R107)，過不過看運氣：只在 -PtestCase 明講時才跑
+			if (explicitCase("perch_podium")) arena.test("perch_podium", (k, c) -> {
+				inEnd(k, c);
+				perchedOnPodium(k, c);
 			});
 			arena.test("breath", (k, c) -> {
 				inEnd(k, c);
@@ -260,6 +273,50 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(me.getY() >= c.getY() - 1 && Math.abs(me.getX() - c.getX()) <= R && Math.abs(me.getZ() - c.getZ()) <= R,
 			"不該被翅膀甩出場地，位置 " + me);
 		System.out.println("[ok] 龍停著時近戰砍頭(hp=" + dragonHp(k, c) + ")");
+	}
+
+	/**
+	 * 龍停在噴泉的基岩柱頂(比地面高 4 格，原版 EndPodiumFeature)：一次停棲裡把牠砍到起飛或打死，自己不踩進龍息。
+	 * 原版(26.3 javap)：停著時掃視 25 tick、吼叫 40 tick、噴火 200 tick 為一輪，噴滿 4 次起飛；
+	 * 停著時累計受傷超過最大血量的四分之一(50 點)也起飛；頭和脖子都吃全額傷害(EnderDragon.hurt)，鑽石劍一下 7 點，要 8 下。
+	 * 簡化：場地是離主島 1000 格、平的終界石，只有噴泉、沒有柱子與水晶；龍是自己生的，一開始就停在柱頂。
+	 */
+	private void perchedOnPodium(TestKit k, BlockPos c) throws Exception {
+		BlockPos base = c.below();
+		k.onServer(s -> {
+			ServerLevel level = s.getLevel(Level.END);
+			new EndPodiumFeature(false).place(level, level.getChunkSource().getGenerator(), RandomSource.create(), base);
+		});
+		try {
+			realGear(k, 8);
+			placeAt(k, c.offset(-14, 0, 0), false);
+			spawnDragon(k, c, new Vec3(c.getX() + 0.5, base.getY() + EndPodiumFeature.PODIUM_PILLAR_HEIGHT, c.getZ() + 0.5), 90f,
+				EnderDragonPhase.SITTING_SCANNING);
+			int mark = mark(k);
+			var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
+			check(r.ok() && r.text().contains("target=ender_dragon"), "hunt ender_dragon 應開始：" + r.text());
+			float low = 20;
+			boolean sitting = true;
+			int secs = 0;
+			for (; secs < PERCH_SEC && sitting && dragonHp(k, c) > 0; secs++) {
+				k.ctx.waitTicks(20);
+				low = Math.min(low, k.ctx.computeOnClient(mc -> mc.player.getHealth()));
+				sitting = k.server.computeOnServer(s -> s.getLevel(Level.END).getEntitiesOfClass(EnderDragon.class, new AABB(c).inflate(80)).stream()
+					.anyMatch(d -> d.getPhaseManager().getCurrentPhase().isSitting()));
+			}
+			float hp = dragonHp(k, c);
+			String log = since(k, mark);
+			k.ai.call(k.ctx, "stop");
+			System.out.println("[perch_podium] secs=" + secs + " dragon_hp=" + hp + " my_low_hp=" + low + " attacks=" + times(log, "hunt_attack")
+				+ " breath_avoid=" + times(log, "breath_avoid_start"));
+			check(hp <= 200 - PERCH_DAMAGE, "一次停棲應把龍砍到起飛(累計 " + PERCH_DAMAGE + " 點)，hp=" + hp + " secs=" + secs + "：" + log);
+			check(!log.contains("breath_avoid_start"), "打龍時不該踩進龍息：" + log);
+			check(low >= 20 - PERCH_HURT, "停棲期間不該受傷超過 " + PERCH_HURT + " 點，最低 " + low);
+			System.out.println("[ok] 龍停在噴泉柱頂時砍到起飛(hp=" + hp + " " + secs + " 秒)");
+		} finally {
+			end(k, "fill " + (c.getX() - 4) + " " + (base.getY() - 1) + " " + (c.getZ() - 4) + " " + (c.getX() + 4) + " " + (base.getY() - 1) + " "
+				+ (c.getZ() + 4) + " minecraft:air");
+		}
 	}
 
 	/** 照實際會帶的裝備：全套鑽石甲、鑽石劍、弓和 3 支箭、熟牛肉。普通難度，沒有抗性效果。 */
@@ -717,6 +774,10 @@ public class DragonGameTest implements FabricClientGameTest {
 			}
 			return null;
 		});
+	}
+
+	private static int times(String log, String action) {
+		return log.split(action, -1).length - 1;
 	}
 
 	private static boolean explicitCase(String name) {
