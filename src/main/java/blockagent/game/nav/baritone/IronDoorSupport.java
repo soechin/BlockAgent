@@ -1,4 +1,4 @@
-package blockagent.game.world;
+package blockagent.game.nav.baritone;
 
 
 import blockagent.game.scan.Reach;
