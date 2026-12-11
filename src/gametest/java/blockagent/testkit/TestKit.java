@@ -84,6 +84,37 @@ public final class TestKit {
 		cmd("weather clear");
 		cmd("gamerule spawn_monsters false");
 		cmd("gamerule spawn_mobs false");
+		if (fastTicks()) speedUp();
+	}
+
+	/** 原版每秒 20 個 tick。 */
+	private static final int NORMAL_TICK_RATE = 20;
+	/** 量實際 tick 速度時數幾個 tick。 */
+	private static final int RATE_SAMPLE_TICKS = 100;
+
+	/** -PtestTickRate=N：遊戲每秒跑幾個 tick(預設 20)。大於 20 時伺服器與客戶端一起加速，等待與逾時都數 tick，所以情境本身不用改。 */
+	public static int tickRate() {
+		String raw = System.getProperty("blockagent.test.tickRate");
+		if (raw == null || raw.isBlank()) return NORMAL_TICK_RATE;
+		try {
+			return Math.max(NORMAL_TICK_RATE, Integer.parseInt(raw.strip()));
+		} catch (NumberFormatException ignored) {
+			return NORMAL_TICK_RATE;
+		}
+	}
+
+	public static boolean fastTicks() {
+		return tickRate() > NORMAL_TICK_RATE;
+	}
+
+	/** 伺服器用 {@code /tick rate}，客戶端靠測試套件的 Mixin 跟上；關掉垂直同步，免得被螢幕更新率卡住。印出實際跑到的速度。 */
+	private void speedUp() {
+		ctx.runOnClient(mc -> mc.options.enableVsync().set(false));
+		cmd("tick rate " + tickRate());
+		long start = System.nanoTime();
+		ctx.waitTicks(RATE_SAMPLE_TICKS);
+		double seconds = (System.nanoTime() - start) / 1e9;
+		System.out.println("[tick rate] 目標 " + tickRate() + "，實測 " + Math.round(RATE_SAMPLE_TICKS / seconds));
 	}
 
 	/** 共享原版固定種子世界(含結構，供要塞、終界主島與自然地形共用)。 */
