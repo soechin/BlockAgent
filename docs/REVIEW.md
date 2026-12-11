@@ -166,7 +166,7 @@
 | 身體的控制權 | 誰都能按鍵、出手、換快捷列，再各自記得放開 | 直接按鍵 0；直接出手 24；直接換物品 2；直接停尋路 5；任務的暫停與收尾覆寫 0 |
 | 動作的結果與伺服器確認 | 任務經 `game/act` 的動作送出並等確認；工具、反射與戰鬥送出後各自等、各自判斷成不成 | 隨「直接出手」下降 |
 | 時間(計時、重試、放棄) | 任務用 `game/step` 的步驟計時；戰鬥問來襲時間表(`core/combat/Incoming`)，其餘的節流與計數仍自己數 tick | 手寫計時與重試欄位 32；階段列舉 0 |
-| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 45 |
+| 遊戲知識 | 寫成 `if` 與 `instanceof` | 怪的種類特判 108；方塊種類特判 23；物品種類特判 31 |
 
 量測欄是 `LegacyPrimitivesTest` 的計數(基準在 `src/test/resources/blockagent/legacy-primitives.json`)；回頭引用另由 `LayeringTest` 計數，共 43 處、13 組(`layering-baseline.json`)。
 
@@ -225,11 +225,11 @@ flowchart TD
     - 跨 tick 的觀測(`SwingWatch` 的揮手、`BlazeWatch` 的蓄力、`BurnEdges` 的龍息)與給尋路執行緒的清單(`DangerZones`、`BurnEdges`)都在 `game/scan`，由 `Agent.observeWorld` 在決策之前更新，資料來自當 tick 的快照。
     - 「還有多久會挨打」已是一張表(`core/combat/Incoming`)：飛來的投射物由 `ShieldGuard` 登記，龍的衝撞與龍火球由 `DragonFight` 登記。另有三處為了別的用途各自從快照過濾投射物：`Footwork` 要箭的軌跡挑閃的方向、`Deflect` 挑打得回去的那一顆、`CombatSensing` 找是誰射的。
     - 方塊沒有共用的查詢入口，303 處直接讀 `level.getBlockState`；目前沒有需要它的使用者，等第一個要用假世界測試或在背景執行緒讀方塊的項目(R95 的步驟或導航)再開。
-    - 方塊與物品的種類判斷還有方塊 23 處、物品 45 處(`Portals`、`PortalScan` 的傳送門結構與 `RuleGuard` 的規矩不計)。依判斷的對象歸類：
+    - 方塊與物品的種類判斷還有方塊 23 處、物品 31 處(`Portals`、`PortalScan` 的傳送門結構與 `RuleGuard` 的規矩不計)。依判斷的對象歸類：
 
       | 類別 | 方塊 | 物品 | 在判斷什麼 | 去處 |
       |---|---|---|---|---|
-      | 任務指名的道具與方塊 | 4 | 37 | 金錠、栓繩、剪刀、釣竿、書、火把、終界之眼；工具預檢與任務各寫一次 | R100 的工具定義(需求宣告一份，預檢與任務共用) |
+      | 任務指名的道具與方塊 | 4 | 23 | 金錠、栓繩、剪刀、釣竿、火把、終界之眼已由任務宣告一次(`FishTask.ROD` 等)，剩下的是宣告本身與書、桶、打火石等一處一用的判斷 | 隨物品知識表 |
       | 傳送門任務 | 8 | 0 | 三個傳送門任務確認門框與傳送門方塊還在 | 改問 `PortalScan` |
       | 保命裝備 | 0 | 8 | 不死圖騰(補圖騰的 `TotemRefill` 4、`Hands` 挑副手 2、`CombatSensing` 1)、牛奶(`SurvivalScan` 1) | 圖騰與牛奶成為物品知識的一類後改查表 |
       | 互動的對象 | 9 | 0 | 講台、堆肥桶、拉桿(工具)；鐵門(`IronDoorSupport`) | 工具隨 R100；鐵門隨 R93 刪除 |
@@ -271,16 +271,15 @@ flowchart TD
   - **完成條件** `Moves` 拆完。
 
 - [ ] **R100. 收尾**
-  - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`core/combat/Approach`、`Combat`、[DEV_RULES.md](DEV_RULES.md) §1
+  - **位置** `Agent`、`game/step/Kit`、`game/tools`(`ToolHost`、`ToolDef` 與 5 個領域檔)、`core/combat/Approach`、`Combat`
   - **現況**
-    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 700 行：組裝、進出世界、每 tick 的順序、合成 `PathPolicy`，以及所有權帳本的存讀。
-    - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，但參數解析、事前檢查與建立任務仍寫在同一個 lambda：參數沒有解析後的記錄，事前檢查與任務對道具、方塊的需求各寫一次。
-    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。動作之間共用的出手狀態在 `FightState`；`Combat.Now` 看得到的事實(距離、視線、戰力、附近的怪、目標護甲)建立時整理一次，但來襲、站位、盾向、打法與換目標仍是問到才算並記在可變欄位(約 20 個)，因為它們接在 `reach` 的記帳之後，順序一動行為就變。`Combat` 另有約 30 個跨 tick 欄位(走不近、看不到、戰鬥紀錄)沒有分組。
+    - 戰鬥、反射、任務與世界層拿到的是 `game/step/Kit` 或建構子列出的東西，碰不到任務排程、反射仲裁、工具與畫面；工具拿的是 `game/tools/ToolHost`(`Kit` 加任務排程、反射、配方、記憶與計畫)。兩者都是整組給出去(`Kit` 約 20 個底座)，不是每個類別各拿自己需要的。`Agent` 剩約 670 行：組裝、進出世界、每 tick 的順序與合成 `PathPolicy`(合成要同時看反射、任務與避怪圈，只有組裝的地方看得到三者，留在這裡)。
+    - 65 個工具各是一個回傳 `ToolDef` 的方法(最長 63 行)，任務指名的道具由任務宣告、工具的事前檢查讀同一個常數。參數解析、事前檢查與建立任務仍寫在同一個 lambda，參數沒有解析後的記錄；目前沒有要單獨測參數解析或共用解析結果的使用者。
+    - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，純規則依主題分在 `Odds`(勝算)、`RangedStance`、`Strike`、`ShieldFacing`、`Approach`、`FootworkCost`，其中 `Approach` 的 6 個函式仍是只有一個呼叫端、把一長串布林值相與的單一條件判斷(參數最多 9 個)。動作之間共用的出手狀態在 `FightState`，戰鬥紀錄在 `FightRecord`；`Combat.Now` 看得到的事實建立時整理一次，對遠程怪的打法與近戰勝算各是一份問到才算、算好不變的記錄。來襲、站位、盾向與換目標仍記在可變欄位(14 個)，因為它們接在 `reach` 的記帳之後，順序一動行為就變。
   - **待辦**
-    1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的；`Agent` 裡合成 `PathPolicy` 與帳本存讀視情況移出。
-    2. 工具定義把參數解析成一份記錄，事前檢查與任務共用同一份需求宣告(R94 表中的「任務指名的道具與方塊」)；`tools-snapshot.json` 逐字不變。
-    4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
-    5. `Combat.Now` 裡問到才算的決定(來襲、站位、盾向、打法、換目標)各自收成一份算好就不變的結果，`Combat` 的戰鬥紀錄欄位移出成自己的類別；`Approach` 的條件視情況改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數。動到記帳順序時以戰鬥標準題庫對照。
+    1. `Kit`、`ToolHost` 視情況拆小，讓各類別只拿自己需要的。
+    2. 工具定義把參數解析成一份記錄(等有要單獨測參數解析或共用解析結果的使用者再做)；`tools-snapshot.json` 逐字不變。
+    5. `Combat.Now` 的來襲、站位、盾向與換目標各自收成算好就不變的結果；`Approach` 的條件視情況改成讀一份處境(同 `Tactics.Situation`)而不是一長串布林參數。動到記帳順序時以戰鬥標準題庫對照。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
 
 - [ ] **R93. 以自寫尋路器換掉 Baritone**

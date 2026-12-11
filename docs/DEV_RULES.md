@@ -6,6 +6,18 @@
 
 ## 1. 修改前必查呼叫端與實作(杜絕局部視野盲點)
 
+下列條款有幾條已由結構與測試守住，違反時 `./gradlew test` 會失敗，不必靠審查抓：
+
+| 條款 | 守住它的是 |
+|---|---|
+| 任務、戰鬥、反射拿 `Kit`，不拿 `Agent`；任務領域之間不互相引用 | `LayeringTest`(套件不能往上引用)與 `LegacyPrimitivesTest` 的「`Agent.get()`」 |
+| 查周圍實體一律經 `Sense` | `LegacyPrimitivesTest` 的「自行掃實體」 |
+| 移動鍵經 `Body` | `LegacyPrimitivesTest` 的「直接按鍵」 |
+| 任務的流程用步驟寫 | `LegacyPrimitivesTest` 的「階段列舉」「任務的暫停與收尾覆寫」 |
+| `baritone.*` 只出現在 `game/nav/baritone` | `LegacyPrimitivesTest` 的「引用 Baritone」 |
+
+其餘條款(以及表中條款裡測試數不到的部分，例如「不寫我按過什麼的欄位」)仍靠修改前自己查。
+
 - **變更回傳條件或前置假設必 grep 所有呼叫端**：例如在 `Combat.strike()` 加 `!hasLineOfSight` 時，必須逐一檢查 `melee`/`creeper`/`ranged` 的 `if (inReach) return;` 是否因此跳過 `approach()`；變更 `BuildPreflight` 的材料計數規則時，必須同步檢查 `Tools.build` 的錯誤回報公式。
 - **不靠函式名稱猜語意**：呼叫任何既有輔助方法(例如 `Inv.worthDigging`、`RuleGuard.isInteractive`、`TaskRunner.claim`)前，必須先讀其實作確認邊界條件。
 - **注意語句順序與短路**：在 `if/else if` 鏈、早期 `return`(例如 `if (state == null) return TIMEOUT` 之後的容器補救)或狀態轉換前，檢查新分支是否會被前置條件吞掉成為死碼。
@@ -19,6 +31,7 @@
 - **工作站與容器查 `Stations`**：工作台、熔爐、釀造台、鐵砧、箱子這些對應哪些方塊、帶哪個物品去放，在 `core/world/Station` 一種一列，由 `game/scan/Stations` 讀出；「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不要再抄一份方塊清單。
 - **任務、戰鬥、反射拿 `Kit`，不拿 `Agent`**：`game/step/Kit` 是做事用的那一組底座(身體的出口、導航、守門員、紀錄、跨 tick 的觀測)，由 `Agent` 組好交下來；任務排程、反射仲裁、工具、MCP 與畫面不在裡面，要用到它們的東西由建構子另外給(函式或介面)。任務排程與反射仲裁互相要問的事寫在 `game/step` 的 `TaskLink`、`ReflexLink`。這個世界裡要留給之後的任務或工具的東西(熔爐裡的批次、終界之眼的上一擲、沒拆完的鷹架)放 `game/world/Carryover`，不加在 `Agent` 或靜態欄位上。`Agent.get()` 只在 Mixin 裡呼叫；Mixin 轉進來的靜態方法要知道「AI 是不是在控制」，由 Mixin 把 `Agent.aiInControl()` 當參數傳入。
 - **一個工具一份 `ToolDef`**：新增工具是在所屬領域的檔案(`ObserveTools`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`)加一個回傳 `ToolDef` 的方法並列進 `defs`(順序就是給 AI 看的順序)；會開始背景任務的用 `ToolDef.task`，`replace` 與 `wait_sec` 兩個參數由它補上。工具要用的東西從 `ToolHost` 拿，不引用 `Agent`。
+- **任務指名的道具由任務宣告一次**：任務非帶不可的那一樣東西(釣竿、栓繩、剪刀、交易的金錠、終界之眼)在任務類別宣告成一個公開常數(`FishTask.ROD`、`HerdTask.LEAD`)，任務自己與工具的事前檢查都讀它；不在工具裡再寫一次 `Items.X`。
 - **任務的流程用步驟寫**：任務在 `Task.flow` 用 `game/step` 的步驟描述(`Steps.seq`/`loop`/`retry`/`until`/`during`、`Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`)，做到哪裡記在任務欄位上；不自己寫階段列舉與 tick 計數欄位：某件事發生後過了多久用 `Since`，條件連續成立了幾個 tick 用 `Streak`，有限的重試次數用 `Attempts`；任務沒有可覆寫的暫停、恢復與收尾，結束時要收的東西寫在步驟的 `release` 或 `Task.tidy`，被反射打斷就該結束的在 `declare()` 寫 `endsWhenInterrupted`。步驟被放棄後會從頭重做，所以每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。
 - **任務的要求用 `declare()` 宣告，世界事件用 `events` 訂閱**：任務對守門員、反射、導航與手上物品的要求(走路准不准挖放、核准破壞哪些方塊、不准放、正式建造格、要留在快捷列的東西、不當成威脅的對象、自己處理低血進食)覆寫 `Task.declare()` 寫成一份 `game/world/TaskPolicy`。宣告只組一次，會隨任務進度變的項目給判斷式或供給器(只在 client thread 被呼叫)；守門員、反射、Mixin 與 `Agent` 只讀 `TaskRunner.policy()`，不呼叫任務的方法。不准拆、正要清、不准墊腳的格子與尋路可順手開採的方塊不寫成判斷式，放進不可變的 `game/world/WorkSite`：任務的資料有變動就整份換新，宣告的 `site` 交出當下那一份。自己挖掉或放下方塊、伺服器改了方塊、掉落物生成與撿起、愛心粒子、系統訊息、脫身反射結束，在建構子用 `events.when…` 訂閱(`game/world/WorldEvents`)；不在 `Task` 為某一種要求或事件加可覆寫的方法。
 - **任務領域之間不互相引用**：兩個領域都要用的東西依性質下放：純規則與數值放 `core`(掉落物歸屬 `core/entity/Loot`)，讀世界的判斷放 `game/scan`(作物熟了沒 `Crops.status`、畜欄 `Pens`、傳送門框 `PortalScan`、懸空格 `BuildSite`)，規矩放 `RuleGuard`(`clearablePlant`、`clearableNatural`)，共用的流程寫成 `game/step` 的步驟或放任務基底套件 `game/tasks`(進出柵欄門 `FenceRoute`、`PenDoor`)；開工前的編排(檢查、建立任務、組回覆)放 `game/tools`。
@@ -63,7 +76,7 @@
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`Odds`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
   - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)標準題庫使用 `-PtestOnly=NaturalCombatGameTest -PtestSeed=standard -PtestCase=forest_geared_ambush,nether_mixed_ambush,end_dragon_fight`。前後兩輪使用相同題庫與不同 `-PbenchmarkOut`，再用 `bin/compare-combat-benchmark <基準> <候選>` 對照。單場多半是運氣：兩輪都加 `-PtestRepeat=N`(地獄情境至少 6)，以對照表最後那張每個情境的統計(存活次數、達標次數、剩血與耗時的中位數)為準，逐場的 improved/regressed 只用來找要看哪一場的記錄。採樣血量、交戰、達標、揮擊傷害確認、收弓、消耗及反射，並保留每場 ActionLog 供追查。效能變動不當成一般遊戲測試的硬斷言。
-- **加速跑遊戲測試(`-PtestTickRate=N`)**：伺服器用 `/tick rate N`，客戶端靠測試套件的 Mixin 跟上(原版客戶端不會快過每秒 20 tick)，情境裡的等待與逾時都數 tick，不用改。實測上限約每秒 220 tick；建議 100(5 倍)，200(10 倍)可用但失敗較多。加速只用來快速迭代：Baritone 算路、工具的 `wait_sec` 與測試端讀狀態的往返都照真實時間，加速後相對變慢，會多出原速沒有的失敗(倍率越高越多)。已知加速下固定失敗的情境：`pause_stops`、`blueprint_high_fail_fast_and_resume_cleanup`(5 倍起)、`pearl`(10 倍)。加速下失敗的情境以原速單獨重跑為準，不為了加速去改情境或主程式；合併前的完整一輪用原速。
+- **加速跑遊戲測試(`-PtestTickRate=N`)**：伺服器用 `/tick rate N`，客戶端靠測試套件的 Mixin 跟上(原版客戶端不會快過每秒 20 tick)，情境裡的等待與逾時都數 tick，不用改。實測上限約每秒 220 tick；建議 100(5 倍)，200(10 倍)可用但失敗較多。加速只用來快速迭代：Baritone 算路、工具的 `wait_sec` 與測試端讀狀態的往返都照真實時間，加速後相對變慢，會多出原速沒有的失敗(倍率越高越多)。已知加速下固定失敗的情境：`pause_stops`、`blueprint_high_fail_fast_and_resume_cleanup`、`breeze`、`realistic_end_island`(5 倍起)、`pearl`(10 倍)。加速下失敗的情境以原速單獨重跑為準，不為了加速去改情境或主程式；合併前的完整一輪用原速。
 - **導航驗收題庫(`NavAcceptance`)**：換導航的實作或改算路的規矩(`PathPolicy`、`PathRules`、尋路 Mixin)後跑 `./gradlew runClientGameTest -PtestCase=@nav`。題庫是一份情境名稱清單，情境本身留在各測試類別；只看結果(到了沒、世界被動了什麼、人受了什麼傷)，不看路徑與導航內部狀態。`-PtestCase` 點名的情境沒有跑到(改了名、打錯字)會算失敗。
 - **大型任務驗收題庫(`TaskAcceptance`)**：改動施工、採礦、趕牲畜或畜欄作業後跑對應的 `-PtestCase=@build`、`@mine`、`@herd`、`@livestock`(可用逗號並列)。題庫的每一行註解是一條不能錯的底線，後面列驗它的情境；新增底線時在題庫加一行並補上情境。只是偏好的行為(各種部分結果的回報)不進題庫。
 - **跨線改動必對齊共用入口**：像 `TaskRunner.claim()`、`Blueprints.precheckStart()`、`RuleGuard.blockMark()`/`blockedAfter()` 這類跨模組護欄，新增條件時必須同步檢查所有平行入口。
