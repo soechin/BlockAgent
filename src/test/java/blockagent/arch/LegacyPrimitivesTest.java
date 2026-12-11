@@ -53,7 +53,7 @@ class LegacyPrimitivesTest {
 			"\\.setSelectedSlot\\(|ContainerInput\\.SWAP", "game/act/Hands.java"),
 		new Primitive("手寫計時與重試欄位",
 			"^\\s*(?:private|protected) (?:volatile )?(?:int|long) \\w*(?:Tick|Ticks|Until|Deadline|Wait|Timer|Cooldown|Since|Tries|Attempts|Retries)\\w*(?: = [^;]+)?;",
-			"game/act/Action.java", "game/step/"),
+			"game/act/Action.java", "game/step/", "game/tasks/Task.java"),
 		new Primitive("階段列舉", "\\benum \\w*(?:Stage|Phase)\\b"),
 		new Primitive("任務的暫停與收尾覆寫", "\\bvoid (?:onShiftTimers|onResume|onStop)\\("),
 		new Primitive("方塊種類特判", "\\.is\\(Blocks\\.|[=!]= Blocks\\.", KIND_CHECK_EXEMPT),

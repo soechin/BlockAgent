@@ -5,6 +5,7 @@ import blockagent.game.world.TaskPolicy;
 import blockagent.core.body.Channel;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
+import blockagent.game.step.Attempts;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
@@ -95,7 +96,7 @@ public final class GotoTask extends Task {
 	private final Integer targetY;
 	private double bestDistance = Double.POSITIVE_INFINITY;
 	private final ShoreExit shore = new ShoreExit(agent.body, walk());
-	private int shoreAttempts;
+	private final Attempts shoreExits = new Attempts(StuckPolicy.MAX_ATTEMPTS);
 	/** 算好了、下一段要換上的落腳格目標。 */
 	private Goal.Landing pendingLanding;
 	/** 導航走不下去了(停下又沒到)。 */
@@ -356,14 +357,14 @@ public final class GotoTask extends Task {
 
 	/** 只有正常尋路失敗、腳底有支撐的室外淺水，才嘗試沿水面走回最近的乾地。 */
 	private boolean startShoreExit(Minecraft mc) {
-		if (StuckPolicy.isExhausted(shoreAttempts)) return false;
+		if (shoreExits.spent()) return false;
 		BlockPos start = mc.player.blockPosition();
 		// 同樣近的岸邊先找靠近原目標的方向。
 		if (!shore.start(mc, agent.tick() + SHORE_TIMEOUT_TICKS,
 			Comparator.comparingDouble(d -> Goals.distance(goal, start.relative(d))), true)) {
 			return false;
 		}
-		shoreAttempts++;
+		shoreExits.take();
 		markProgress();
 		return true;
 	}

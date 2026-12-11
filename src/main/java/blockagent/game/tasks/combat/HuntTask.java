@@ -4,6 +4,7 @@ package blockagent.game.tasks.combat;
 import blockagent.core.combat.Posture;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
+import blockagent.game.step.Since;
 import blockagent.core.result.Outcome;
 import blockagent.core.entity.Loot;
 import blockagent.game.world.TaskPolicy;
@@ -38,7 +39,8 @@ public final class HuntTask extends Task {
 	/** 打倒之後有沒有看到掉落物(沒有的話不算失敗)。 */
 	private boolean dropsSeen;
 	private final LinkedHashMap<String, Integer> pickedUp = new LinkedHashMap<>();
-	private long deathTick = -1;
+	/** 目標是什麼時候倒下的；還沒倒下就沒記。 */
+	private final Since died = new Since(agent::tick);
 	private boolean attacked;
 	private Combat combat;
 
@@ -58,12 +60,12 @@ public final class HuntTask extends Task {
 
 	@Override
 	public String describe() {
-		return deathTick < 0 ? "狩獵 " + targetName : "撿取 " + targetName + " 的掉落物";
+		return !died.marked() ? "狩獵 " + targetName : "撿取 " + targetName + " 的掉落物";
 	}
 
 	@Override
 	public String progress() {
-		return deathTick < 0 ? "target=" + targetName + " id=" + target.getId() + " at=" + blockagent.game.Fmt.pos(target.blockPosition())
+		return !died.marked() ? "target=" + targetName + " id=" + target.getId() + " at=" + blockagent.game.Fmt.pos(target.blockPosition())
 			: "target=" + targetName + " killed=true picked=" + blockagent.core.result.Kv.counts(pickedUp);
 	}
 
@@ -90,10 +92,10 @@ public final class HuntTask extends Task {
 	private final class Fight implements Step {
 		@Override
 		public Outcome tick(Minecraft mc) {
-			if (deathTick >= 0) return Outcome.OK;
+			if (died.marked()) return Outcome.OK;
 			if (target.isDeadOrDying() && attacked) {
-				deathTick = agent.tick();
-				drops.values().removeIf(drop -> deathTick - drop.spawnTick() > Loot.SPAWN_TICKS
+				died.mark();
+				drops.values().removeIf(drop -> died.at() - drop.spawnTick() > Loot.SPAWN_TICKS
 					|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED);
 				dropsSeen = !drops.isEmpty();
 				markProgress();
@@ -160,18 +162,18 @@ public final class HuntTask extends Task {
 
 	/** 保留交戰後在目標身旁新出現的物品。拾取時仍以守衛的判定為準。 */
 	private void onItemSpawn(ItemEntity item) {
-		if (!attacked || (deathTick >= 0 && agent.tick() - deathTick > Loot.SPAWN_TICKS)) return;
+		if (!attacked || died.past(Loot.SPAWN_TICKS)) return;
 		if (item.distanceToSqr(target) <= Loot.RADIUS_SQUARED) {
-			drops.values().removeIf(drop -> deathTick < 0 && agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS);
+			drops.values().removeIf(drop -> !died.marked() && agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS);
 			drops.put(item.getId(), new Drop(agent.tick(), item.position()));
-			if (deathTick >= 0) dropsSeen = true;
+			if (died.marked()) dropsSeen = true;
 		}
 	}
 
 	private void onItemPickedUp(ItemEntity item, int amount) {
 		Drop drop = drops.get(item.getId());
 		if (drop == null || !target.isDeadOrDying()) return;
-		if (deathTick < 0 && (agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS
+		if (!died.marked() && (agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS
 			|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED)) return;
 		pickedUp.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);
 		markProgress();
@@ -189,7 +191,7 @@ public final class HuntTask extends Task {
 				}
 			}
 		}
-		long sinceDeath = agent.tick() - deathTick;
+		long sinceDeath = died.ticks();
 		if (closest == null) {
 			walk().halt();
 			if (sinceDeath < Loot.SPAWN_TICKS) {

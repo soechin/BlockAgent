@@ -5,6 +5,7 @@ import blockagent.game.ActionLog;
 import blockagent.game.step.Wait;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
+import blockagent.game.step.Streak;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
@@ -273,7 +274,7 @@ public final class CrystalTask extends Task {
 
 	/** 走到站位那一格站穩。 */
 	private final class Walk implements Step {
-		private int idleTicks;
+		private final Streak idle = new Streak();
 
 		@Override
 		public Outcome tick(Minecraft mc) {
@@ -288,10 +289,10 @@ public final class CrystalTask extends Task {
 			}
 			trackApproach(mc, stance);
 			if (walk().active()) {
-				idleTicks = 0;
+				idle.reset();
 				return Outcome.PENDING;
 			}
-			if (++idleTicks > IDLE_TICKS) {
+			if (idle.count(true) > IDLE_TICKS) {
 				return Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot walk to " + Fmt.pos(stance) + " next to the crystal")
 					.hint("goto next to the crystal first, then attack again");
 			}

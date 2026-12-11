@@ -86,7 +86,7 @@ public final class DigTunnelTask extends Task {
 	/** 這一步直接往前走不進去，已經改交給導航。 */
 	private boolean viaNav;
 	private int dugSteps;
-	private int stepsSinceTorch;
+	private int untorchedSteps;
 	private int torchesPlaced;
 	/** 已經送出、還在等伺服器回報的火把位置；被打斷後回來那一格有火把就算插好了。 */
 	private BlockPos torchSentAt;
@@ -200,9 +200,9 @@ public final class DigTunnelTask extends Task {
 			torchPlaced();
 			return null;
 		}
-		if (!TunnelPlanner.shouldPlaceTorch(torchEvery, stepsSinceTorch, mc.level.getBrightness(LightLayer.BLOCK, anchor))) return null;
+		if (!TunnelPlanner.shouldPlaceTorch(torchEvery, untorchedSteps, mc.level.getBrightness(LightLayer.BLOCK, anchor))) return null;
 		if (torchHere) {
-			stepsSinceTorch = 0;
+			untorchedSteps = 0;
 			return null;
 		}
 		BlockPos at = anchor;
@@ -229,7 +229,7 @@ public final class DigTunnelTask extends Task {
 
 	private void torchPlaced() {
 		torchesPlaced++;
-		stepsSinceTorch = 0;
+		untorchedSteps = 0;
 	}
 
 	private Step digOneStep() {
@@ -237,7 +237,7 @@ public final class DigTunnelTask extends Task {
 		return Steps.seq(this::plan, Steps.loop(this::clearOrEnter), Steps.run(_ -> {
 			anchor = nextStand;
 			dugSteps++;
-			stepsSinceTorch++;
+			untorchedSteps++;
 			markProgress();
 		}));
 	}

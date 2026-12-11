@@ -4,6 +4,7 @@ package blockagent.game.tasks.combat;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
+import blockagent.game.step.Streak;
 import blockagent.core.result.Outcome;
 import blockagent.core.combat.RangedFacts.Kind;
 import blockagent.game.scan.RangedItems;
@@ -92,8 +93,10 @@ public final class ShootTask extends Task {
 	private Vec3 landed;
 	private Projectile flying;
 	private Vec3 flyingLast, flyingVel;
-	private int stillTicks;
-	private int goneTicks;
+	/** 投射物連續幾個 tick 沒動。 */
+	private final Streak still = new Streak();
+	/** 投射物消失後等了幾個 tick。 */
+	private final Streak gone = new Streak();
 	private final Set<Integer> before = new HashSet<>();
 	private int targetHurt;
 	private Vec3 pearlFrom;
@@ -479,7 +482,7 @@ public final class ShootTask extends Task {
 	/** 弩：視角連續 2 tick 變化不超過 4° 才發射(原版弩用伺服器上一 tick 的朝向)。 */
 	private final class Steady implements Step {
 		private float aimYaw = Float.NaN, aimPitch = Float.NaN;
-		private int steadyTicks;
+		private final Streak steadyFor = new Streak();
 
 		@Override
 		public Outcome tick(Minecraft mc) {
@@ -491,10 +494,10 @@ public final class ShootTask extends Task {
 			if (!steady) {
 				aimYaw = p.getYRot();
 				aimPitch = p.getXRot();
-				steadyTicks = 0;
+				steadyFor.reset();
 				return Outcome.PENDING;
 			}
-			if (++steadyTicks < CROSSBOW_SETTLE) return Outcome.PENDING;
+			if (steadyFor.count(true) < CROSSBOW_SETTLE) return Outcome.PENDING;
 			Outcome refused = beforeFire(mc, p);
 			if (refused != null) return refused;
 			long mark = agent.guard.blockMark();
@@ -550,8 +553,8 @@ public final class ShootTask extends Task {
 		flying = null;
 		flyingLast = Projectiles.origin(p);
 		flyingVel = null;
-		stillTicks = 0;
-		goneTicks = 0;
+		still.reset();
+		gone.reset();
 		airborne = true;
 		markProgress();
 		return Outcome.OK;
@@ -580,17 +583,17 @@ public final class ShootTask extends Task {
 				}
 				return Outcome.PENDING;
 			}
-			boolean gone = flying.isRemoved();
-			if (!gone) {
+			boolean removed = flying.isRemoved();
+			if (!removed) {
 				Vec3 now = flying.position();
-				stillTicks = now.distanceToSqr(flyingLast) < 1e-4 ? stillTicks + 1 : 0;
+				still.count(now.distanceToSqr(flyingLast) < 1e-4);
 				if (flying.getDeltaMovement().lengthSqr() > 1e-6) flyingVel = flying.getDeltaMovement();
 				flyingLast = now;
 			}
-			boolean stuck = stillTicks >= 3;
+			boolean stuck = still.length() >= 3;
 			boolean timedOut = since > FLIGHT_TICKS;
-			if (shouldWaitImpactSync(gone, stuck, timedOut, target != null, targetHit(), goneTicks)) {
-				if (gone) goneTicks++;
+			if (shouldWaitImpactSync(removed, stuck, timedOut, target != null, targetHit(), gone.length())) {
+				if (removed) gone.count(true);
 				return Outcome.PENDING;
 			}
 			resolve(mc, p, stuck);

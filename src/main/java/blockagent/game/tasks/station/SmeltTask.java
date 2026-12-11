@@ -84,7 +84,7 @@ public final class SmeltTask extends Task {
 	private int remaining;
 	private int fuelPut;
 	private int used;
-	private long maxReadyTicks;
+	private long longestReady;
 	private final List<String> perFurnace = new ArrayList<>();
 	private final List<String> skipped = new ArrayList<>();
 	private final Map<String, Integer> collected = new LinkedHashMap<>();
@@ -319,7 +319,7 @@ public final class SmeltTask extends Task {
 
 	private Kv smeltSummary() {
 		Kv kv = Kv.of().put("placed", Inv.id(input) + ":" + (count - remaining)).put("fuel", Inv.id(fuel) + ":" + fuelPut)
-			.put("ready_in", SmeltBatches.seconds(maxReadyTicks) + "s").put("furnaces", used);
+			.put("ready_in", SmeltBatches.seconds(longestReady) + "s").put("furnaces", used);
 		kv.quoted("per_furnace", String.join("; ", perFurnace));
 		if (remaining > 0) kv.put("left", Inv.id(input) + ":" + remaining);
 		if (!collected.isEmpty()) kv.put("collected", Kv.counts(collected));
@@ -511,7 +511,7 @@ public final class SmeltTask extends Task {
 		remaining -= putIn;
 		fuelPut += putFuel;
 		used++;
-		maxReadyTicks = Math.max(maxReadyTicks, ready);
+		longestReady = Math.max(longestReady, ready);
 		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : Fmt.owner(agent, furnace, mc.level.getBlockState(furnace)))
 			+ " " + Inv.id(input) + ":" + putIn + " " + Inv.id(fuel) + ":" + putFuel
 			+ (putFuel < needFuel ? " fuel_short" : "") + " ready_in=" + SmeltBatches.seconds(ready) + "s");

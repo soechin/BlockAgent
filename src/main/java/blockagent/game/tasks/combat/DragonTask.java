@@ -3,6 +3,7 @@ package blockagent.game.tasks.combat;
 
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
+import blockagent.game.step.Since;
 import blockagent.core.result.Outcome;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.BlockScan;
@@ -37,9 +38,11 @@ public final class DragonTask extends Task {
 	private static final int OUT_OF_VIEW_TICKS = 20 * 60;
 
 	private EnderDragon dragon;
-	private long missingSince = -1;
+	/** 龍從什麼時候起不在視野裡。 */
+	private final Since missing = new Since(agent::tick);
 	private final DragonFight fight;
-	private long killedTick = -1;
+	/** 龍是什麼時候倒下的；還沒倒下就沒記。 */
+	private final Since killed = new Since(agent::tick);
 	private float lastHp;
 	private int lastPhase = -1;
 	private Vec3 lastPos;
@@ -57,12 +60,12 @@ public final class DragonTask extends Task {
 	/** 交戰期間自己依停手線進食、自己處理龍身的走位；打倒後等出口門期間交回反射。 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().onFoot().eatsByItself().dodgesDragon(() -> killedTick < 0);
+		return super.declare().onFoot().eatsByItself().dodgesDragon(() -> !killed.marked());
 	}
 
 	@Override
 	public String describe() {
-		return killedTick < 0 ? "打終界龍" : "等出口傳送門";
+		return !killed.marked() ? "打終界龍" : "等出口傳送門";
 	}
 
 	@Override
@@ -88,22 +91,22 @@ public final class DragonTask extends Task {
 	private final class Fight implements Step {
 		@Override
 		public Outcome tick(Minecraft mc) {
-			if (killedTick >= 0) return Outcome.OK;
+			if (killed.marked()) return Outcome.OK;
 			// 龍飛遠會暫時離開客戶端的追蹤範圍，回來時是新的物件(同一個 id)：跟著換；不見了就站著等牠飛回來
 			EnderDragon seen = mc.level.getEntity(dragon.getId()) instanceof EnderDragon d ? d : DragonFight.findDragon(mc.level);
 			int lastSeenPhase = DragonFight.phase(dragon);
 			if (seen == null) {
 				if (dragon.isDeadOrDying() || lastSeenPhase == DragonPolicy.DYING) return killed(mc);
-				if (missingSince < 0) missingSince = agent.tick();
+				missing.markOnce();
 				fight.waitOutOfView(mc);
 				markProgress();
-				if (agent.tick() - missingSince > OUT_OF_VIEW_TICKS) {
+				if (missing.past(OUT_OF_VIEW_TICKS)) {
 					return Outcome.lost(ErrorCode.NOT_FOUND, "the dragon has been out of view for 60s")
 						.hint("get_surroundings in the End to find it; stand near the main island so it comes back");
 				}
 				return Outcome.PENDING;
 			}
-			missingSince = -1;
+			missing.clear();
 			if (seen != dragon) {
 				dragon = seen;
 				fight.retarget(seen);
@@ -139,7 +142,7 @@ public final class DragonTask extends Task {
 	}
 
 	private Outcome killed(Minecraft mc) {
-		killedTick = agent.tick();
+		killed.mark();
 		fight.release(mc);
 		markProgress();
 		return Outcome.OK;
@@ -151,7 +154,7 @@ public final class DragonTask extends Task {
 		markProgress();
 		BlockPos center = fight.center(mc);
 		List<BlockPos> portal = BlockScan.scan(mc, List.of(Blocks.END_PORTAL), 48, 1, null);
-		if (portal.isEmpty() && agent.tick() - killedTick < PORTAL_WAIT_TICKS) return Outcome.PENDING;
+		if (portal.isEmpty() && killed.ticks() < PORTAL_WAIT_TICKS) return Outcome.PENDING;
 		BlockPos exit = portal.isEmpty() ? center : portal.getFirst();
 		BlockPos gateway = gateway(mc, center);
 		outcome = "killed=true exit_portal=" + Fmt.pos(exit) + (gateway == null ? "" : " gateway=" + Fmt.pos(gateway)) + " " + fight.summary()
