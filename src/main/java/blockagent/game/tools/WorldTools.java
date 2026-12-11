@@ -806,7 +806,7 @@ final class WorldTools {
 		}
 		boolean creative = Creative.isCreative(mc);
 		int torchEstimate = TunnelPlanner.darkTorchEstimate(steps, torchEvery);
-		int torches = Inv.countWithOffhand(mc.player, Items.TORCH);
+		int torches = Inv.countWithOffhand(mc.player, DigTunnelTask.TORCH);
 		if (!creative) {
 			if (torchEvery > 0 && torches == 0) {
 				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", "torch:1").put("torch_est_dark", torchEstimate),

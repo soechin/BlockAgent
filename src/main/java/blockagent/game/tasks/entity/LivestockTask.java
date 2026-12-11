@@ -40,6 +40,7 @@ import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -63,6 +64,8 @@ import java.util.function.Predicate;
  * 蓄滿、非暴擊、在地上、慢速、主手劍才橫掃)。繁殖以伺服器廣播的 {@code EntityEvent.IN_LOVE_HEARTS} 確認發情。
  */
 public final class LivestockTask extends Task {
+	/** 剪毛要帶的剪刀；工具的事前檢查讀同一個。 */
+	public static final Item SHEARS = Items.SHEARS;
 	public enum Action {CULL, SHEAR, BREED}
 
 	/** 走向一隻動物最多花多久(20 秒；經驗值，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
@@ -514,7 +517,7 @@ public final class LivestockTask extends Task {
 
 	/** 走過去 → 拿剪刀剪 → 撿羊毛。 */
 	private Step shear(Animal a) {
-		UseEntity cut = new UseEntity(kit.guard, kit.hands, a).holding(s -> s.is(Items.SHEARS), ErrorCode.MISSING_MATERIALS, "no shears");
+		UseEntity cut = new UseEntity(kit.guard, kit.hands, a).holding(s -> s.is(SHEARS), ErrorCode.MISSING_MATERIALS, "no shears");
 		return Steps.seq(
 			approach(a, ACQUIRE_MAX_TICKS),
 			_ -> a instanceof Sheep sheep && sheep.readyForShearing() ? Outcome.OK : skip("already_sheared"),

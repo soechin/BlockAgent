@@ -195,7 +195,7 @@ public final class Portals {
 				"the frame ring is incomplete; the portal cannot light");
 		}
 		int need = ring.empty().size();
-		int have = Inv.countWithOffhand(p, Items.ENDER_EYE);
+		int have = Inv.countWithOffhand(p, EndPortalTask.EYE);
 		if (have < (Creative.isCreative(mc) ? 1 : need)) {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", "ender_eye:" + (need - have)),
 				"not enough ender eyes for the empty frames", "craft ender_eye (ender_pearl + blaze_powder)");

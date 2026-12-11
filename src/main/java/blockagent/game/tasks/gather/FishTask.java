@@ -27,6 +27,7 @@ import blockagent.mixin.FishingHookAccessor;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -41,6 +42,8 @@ import java.util.Map;
  * 流程寫成步驟({@link #flow})；岸位、已釣到幾尾、收竿後還沒進背包的那一尾記在欄位上，被打斷後回來照當下的狀態接著做。
  */
 public final class FishTask extends Task {
+	/** 釣魚要帶的釣竿；工具的事前檢查讀同一個。 */
+	public static final Item ROD = Items.FISHING_ROD;
 	private record CastSite(BlockPos water, boolean open) {}
 
 	/** Vanilla FishingHook.catchingFish: 100–600 tick 等候，加 20–80 tick 接近。 */
@@ -54,7 +57,7 @@ public final class FishTask extends Task {
 	private static final int CATCH_TICKS = 200;
 	/** 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒；漁獲通常 1 秒內飛到，經驗值)。 */
 	private static final int FETCH_AFTER_TICKS = 30;
-	private static final Predicate<ItemStack> ROD = s -> s.is(Items.FISHING_ROD);
+	private static final Predicate<ItemStack> IS_ROD = s -> s.is(ROD);
 
 	private final int count;
 	private final int maxSec;
@@ -177,12 +180,12 @@ public final class FishTask extends Task {
 	/** 拋竿、等咬鉤、收竿、等漁獲進背包。浮標沒落在水上算落空，連續落空 {@link #MAX_MISSES} 次就放棄；釣竿沒了照實回報。 */
 	private Step castAndReel() {
 		BlockPos spot = water;
-		UseItem retract = new UseItem(kit.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+		UseItem retract = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
-		UseItem cast = new UseItem(kit.hands, ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
+		UseItem cast = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
 			.aiming(p -> aimAt(p, spot))
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not cast");
-		UseItem reel = new UseItem(kit.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+		UseItem reel = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
 		Step attempt = Steps.seq(
 			// 上一竿還在外面：先收回來
@@ -339,11 +342,11 @@ public final class FishTask extends Task {
 
 	private static void reelIn(Minecraft mc) {
 		var p = mc.player;
-		if (p != null && p.fishing != null && ROD.test(p.getMainHandItem())) UseItem.press(mc);
+		if (p != null && p.fishing != null && IS_ROD.test(p.getMainHandItem())) UseItem.press(mc);
 	}
 
 	/** 背包裡釣竿以外的物品總數。釣竿在最後一竿斷掉時總數不變，只看釣竿以外的才算得到那一尾。 */
 	private static int catchTotal(net.minecraft.world.entity.player.Player p) {
-		return Inv.total(p) - Inv.count(p, Items.FISHING_ROD);
+		return Inv.total(p) - Inv.count(p, ROD);
 	}
 }

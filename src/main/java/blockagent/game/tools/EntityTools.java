@@ -19,6 +19,7 @@ import blockagent.game.tasks.gather.FishTask;
 import blockagent.game.tasks.move.FollowTask;
 import blockagent.game.tasks.station.WriteBookTask;
 import blockagent.game.tasks.station.WriteSignTask;
+import blockagent.game.tasks.combat.EndPortalTask;
 import blockagent.game.tasks.combat.EyeThrowTask;
 import blockagent.game.tasks.combat.ShootTask;
 import blockagent.game.tasks.entity.LivestockTask;
@@ -306,7 +307,7 @@ final class EntityTools {
 					return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(item)), "use shoot to throw this",
 						"shoot item=" + Inv.id(item) + " with a target or x,y,z (aims along the real arc and checks the line of fire)");
 				}
-				if (p == null && item == Items.ENDER_EYE) {
+				if (p == null && item == EyeThrowTask.EYE) {
 					ToolResult r = actExclusive(a, "use_item", mc -> throwEye(a, mc, matcher));
 					if (r.isOk() && "running".equals(statusOf(r))) return r.withSuffixHandled(awaitTask(a, "task_wait", "use_item", 20, true, startedTaskId(r)));
 					return r;
@@ -405,7 +406,7 @@ final class EntityTools {
 				Args g = new Args(args);
 				int count = g.integer("count", 1, 1, 16), sec = g.integer("max_sec", 120, FishTask.MIN_SECONDS, 300);
 				return act(a, mc -> {
-					if (Inv.count(mc.player, Items.FISHING_ROD) == 0) {
+					if (Inv.count(mc.player, FishTask.ROD) == 0) {
 						return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "fishing_rod"), "no fishing rod in inventory",
 							"craft fishing_rod (3 stick + 2 string)");
 					}
@@ -417,7 +418,7 @@ final class EntityTools {
 	/** use_on_entity 拿這個物品對這隻動物做的事 livestock 也會的話回對應的 action：剪羊毛、餵成年牲畜繁殖食物；其他回 null。 */
 	private static String livestockAction(Entity e, Item item) {
 		if (item == null || !(e instanceof net.minecraft.world.entity.animal.Animal animal)) return null;
-		if (item == Items.SHEARS && animal instanceof net.minecraft.world.entity.animal.sheep.Sheep) return "shear";
+		if (item == LivestockTask.SHEARS && animal instanceof net.minecraft.world.entity.animal.sheep.Sheep) return "shear";
 		String type = BuiltInRegistries.ENTITY_TYPE.getKey(animal.getType()).getPath();
 		boolean breed = !animal.isBaby() && blockagent.core.entity.LivestockPlan.canBreedType(type) && animal.isFood(new ItemStack(item));
 		return breed ? "breed" : null;
@@ -473,7 +474,7 @@ final class EntityTools {
 		}
 		var lure = HerdTask.lure(s.candidates().getFirst());
 		boolean hasFood = lure != null && Inv.countWithOffhand(p, lure) > 0;
-		int leads = Inv.countWithOffhand(p, Items.LEAD);
+		int leads = Inv.countWithOffhand(p, HerdTask.LEAD);
 		HerdTask.Method method = asked != null ? asked : hasFood || leads == 0 ? HerdTask.Method.FOOD : HerdTask.Method.LEAD;
 		Kv pre = Kv.of().put("target", shortType).put("method", method.name().toLowerCase(java.util.Locale.ROOT));
 		if (method == HerdTask.Method.FOOD) {
@@ -486,7 +487,7 @@ final class EntityTools {
 					"no food in inventory that " + shortType + " follows", "carry one of food=, or bring leads and use method=lead");
 			}
 		} else if (leads == 0) {
-			return missingItem(Items.LEAD, 0, 1);
+			return missingItem(HerdTask.LEAD, 0, 1);
 		}
 		if (tie && pen.post() == null) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, where, "no fence post on the pen edge or inside to tie leads to",
@@ -555,7 +556,7 @@ final class EntityTools {
 				return ToolResult.error(ErrorCode.NOT_FOUND, pre.add(where), "no sheep with wool in the pen",
 					"sheared sheep regrow wool by eating grass; check back later");
 			}
-			if (Inv.countWithOffhand(p, Items.SHEARS) == 0) return missingItem(Items.SHEARS, 0, 1);
+			if (Inv.countWithOffhand(p, LivestockTask.SHEARS) == 0) return missingItem(LivestockTask.SHEARS, 0, 1);
 			wanted = count == null ? c.shearable().size() : Math.min(count, c.shearable().size());
 			pre.put("with_wool", c.shearable().size());
 		} else {
@@ -676,8 +677,8 @@ final class EntityTools {
 	/** barter：確認有金錠、有金甲可穿，再挑成年、不生氣的豬布林(沒指定時先挑手上沒在看別的金錠、最近的)。 */
 	private static ToolResult barter(ToolHost a, Minecraft mc, String target, int count, boolean replace) {
 		LocalPlayer p = mc.player;
-		int gold = Inv.count(p, Items.GOLD_INGOT);
-		if (gold < 1) return missingItem(Items.GOLD_INGOT, 0, count);
+		int gold = Inv.count(p, BarterTask.CURRENCY);
+		if (gold < 1) return missingItem(BarterTask.CURRENCY, 0, count);
 		boolean armored = blockagent.game.scan.Threats.hasPiglinSafeArmor(p);
 		if (!armored && Inv.pickPiglinSafeArmor(p) < 0) {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("armor", "none"),
@@ -724,9 +725,9 @@ final class EntityTools {
 	/** use_item(item=ender_eye) 不給座標：丟出去並跟著它飛，回報方向。 */
 	private static ToolResult throwEye(ToolHost a, Minecraft mc, ItemMatcher matcher) {
 		LocalPlayer p = mc.player;
-		if (Inv.countWithOffhand(p, Items.ENDER_EYE, matcher) == 0) return missingItem(Items.ENDER_EYE, 0, 1, matcher);
+		if (Inv.countWithOffhand(p, EyeThrowTask.EYE, matcher) == 0) return missingItem(EyeThrowTask.EYE, 0, 1, matcher);
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!a.kit.hands.holdBest(mc, Items.ENDER_EYE, matcher)) {
+		if (!a.kit.hands.holdBest(mc, EyeThrowTask.EYE, matcher)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", "ender_eye"), "could not take the item into the hand");
 		}
 		return a.tasks.start(new EyeThrowTask(a.kit), false, null);
@@ -827,7 +828,7 @@ final class EntityTools {
 		String change = Inv.diff(before, Inv.summaryWithOffhand(p));
 		Kv ok = Kv.of("OK used").add(at).put("fluid_target", fluidTarget == null ? null : Fmt.pos(fluidTarget))
 			.putIf(!change.isEmpty(), "inv_change", change);
-		if (item == Items.ENDER_EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(PortalScan.frameStatus(mc.level, pos, true));
+		if (item == EndPortalTask.EYE && was != null && was.is(Blocks.END_PORTAL_FRAME)) ok.raw(PortalScan.frameStatus(mc.level, pos, true));
 		return CompletableFuture.completedFuture(ToolResult.ok(ok));
 	}
 

@@ -24,6 +24,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinArmPose;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 
 import java.util.HashSet;
@@ -38,6 +39,8 @@ import java.util.Set;
  * → {@code throwItemsTowardPlayer})，撿回來再給下一個。全程不對豬布林出手；附近的威脅照常由反射處理。
  */
 public final class BarterTask extends EntityTask {
+	/** 跟豬布林交易付的東西；工具的事前檢查讀同一個。 */
+	public static final Item CURRENCY = Items.GOLD_INGOT;
 	/** 找豬布林與跟著牠的範圍：跟一般怪物的威脅範圍一樣({@link Threats#DEFAULT_RANGE})，再遠就不算在附近，遠路交給 goto。 */
 	public static final double RANGE = Threats.DEFAULT_RANGE;
 
@@ -170,7 +173,7 @@ public final class BarterTask extends EntityTask {
 		var p = mc.player;
 		boolean here = present(mc) && target.distanceTo(p) <= RANGE;
 		boolean angry = kit.tick() >= calmAt && Threats.angry(target);
-		BarterPolicy.Stop s = BarterPolicy.beforeGive(given, wanted, Inv.count(p, Items.GOLD_INGOT), here, angry, Inv.freeSlots(p));
+		BarterPolicy.Stop s = BarterPolicy.beforeGive(given, wanted, Inv.count(p, CURRENCY), here, angry, Inv.freeSlots(p));
 		return s == BarterPolicy.Stop.NONE ? Outcome.OK : stopping(s);
 	}
 
@@ -182,7 +185,7 @@ public final class BarterTask extends EntityTask {
 		Minecraft mc = Minecraft.getInstance();
 		if (stop != null) return null;
 		Piglin piglin = (Piglin) target;
-		if (goldBefore >= 0 && Inv.count(mc.player, Items.GOLD_INGOT) < goldBefore) taken();
+		if (goldBefore >= 0 && Inv.count(mc.player, CURRENCY) < goldBefore) taken();
 		goldBefore = -1;
 		Step give = Steps.seq(
 			Steps.guard(this::keepGoing, Steps.seq(
@@ -191,16 +194,16 @@ public final class BarterTask extends EntityTask {
 				label("give"),
 				// 牠手上正在看別的金錠：等牠看完
 				Wait.until(_ -> !admiring(piglin)).atMost(BUSY_MAX_TICKS).orFail(_ -> stopping(BarterPolicy.Stop.REFUSED)))),
-			Steps.run(m -> goldBefore = Inv.count(m.player, Items.GOLD_INGOT)),
+			Steps.run(m -> goldBefore = Inv.count(m.player, CURRENCY)),
 			label("confirm"),
-			Steps.mapFailure(Steps.perform(use().holding(s -> s.is(Items.GOLD_INGOT), ErrorCode.MISSING_MATERIALS, "no gold_ingot left")
-				.until(Confirm.GOLD_TAKEN, m -> piglin.getOffhandItem().is(Items.GOLD_INGOT) || Inv.count(m.player, Items.GOLD_INGOT) < goldBefore)),
+			Steps.mapFailure(Steps.perform(use().holding(s -> s.is(CURRENCY), ErrorCode.MISSING_MATERIALS, "no gold_ingot left")
+				.until(Confirm.GOLD_TAKEN, m -> piglin.getOffhandItem().is(CURRENCY) || Inv.count(m.player, CURRENCY) < goldBefore)),
 				this::notTaken),
 			Steps.run(_ -> taken()));
 		Step loot = Steps.seq(
 			label("admire"),
 			// 等牠看完金錠；副手空了就是回禮丟出來了(被打斷時金錠會不見，沒有回禮)
-			Wait.until(m -> !present(m) || !piglin.getOffhandItem().is(Items.GOLD_INGOT)).atMost(ADMIRE_MAX_TICKS)
+			Wait.until(m -> !present(m) || !piglin.getOffhandItem().is(CURRENCY)).atMost(ADMIRE_MAX_TICKS)
 				.orFail(_ -> stopping(BarterPolicy.Stop.NO_LOOT)),
 			m -> present(m) ? Outcome.OK : stopping(BarterPolicy.Stop.GONE),
 			label("collect"),

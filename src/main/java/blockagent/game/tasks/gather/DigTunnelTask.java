@@ -29,6 +29,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -55,6 +56,8 @@ import java.util.stream.Collectors;
  * → 走進去。被反射打斷後從「走回來」重新開始，照當下的世界再檢查一次。
  */
 public final class DigTunnelTask extends Task {
+	/** 沿路插的火把；工具回報帶了幾支時讀同一個。 */
+	public static final Item TORCH = Items.TORCH;
 	/** 直接往前走進挖好的下一格最多 2 秒(一格的距離走路不到半秒，上階梯要跳一下；經驗值)，走不進去改交給導航。 */
 	private static final int DIRECT_ENTER_TICKS = 40;
 	/** 導航最多走 6 秒(繞一小段路的時間，經驗值)；到不了就停下，改回直接往前頂。 */
@@ -212,7 +215,7 @@ public final class DigTunnelTask extends Task {
 			missedTorches.add(at);
 			return null;
 		}
-		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(Items.TORCH)).offhandToo()
+		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(TORCH)).offhandToo()
 			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(at),
 				"could not place a torch at " + Fmt.pos(at));
 		Step place = Steps.seq(Steps.run(_ -> torchSentAt = at), Steps.perform(torch), Steps.run(_ -> {

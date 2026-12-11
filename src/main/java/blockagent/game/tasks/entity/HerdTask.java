@@ -53,6 +53,7 @@ import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -74,6 +75,8 @@ import java.util.function.Predicate;
  * 寵物、已經被牽著或綁著的動物不碰；柵欄門照一般門使用。
  */
 public final class HerdTask extends Task {
+	/** 用栓繩牽的時候要帶的栓繩；工具的事前檢查讀同一個。 */
+	public static final Item LEAD = Items.LEAD;
 	public enum Method {FOOD, LEAD}
 
 	/** 找動物的半徑：帶回圍欄的路不要長到一路上頻頻跟丟(經驗值；use_on_entity 找單隻是 48)。 */
@@ -426,7 +429,7 @@ public final class HerdTask extends Task {
 		if (rounds >= count + EXTRA_ROUNDS) return "max_rounds";
 		int want = count - completed();
 		if (method == Method.LEAD) {
-			want = Math.min(want, Inv.countWithOffhand(mc.player, Items.LEAD));
+			want = Math.min(want, Inv.countWithOffhand(mc.player, LEAD));
 			if (want == 0) return "out_of_leads";
 		}
 		if (s.candidates().isEmpty()) return "no_more_animals";
@@ -480,7 +483,7 @@ public final class HerdTask extends Task {
 		Step tieOn = Steps.defer(() -> {
 			Minecraft mc = Minecraft.getInstance();
 			if (!present(seek) || leashedTo(seek, mc.player)) return null;
-			UseEntity click = new UseEntity(kit.guard, kit.hands, seek).holding(s -> s.is(Items.LEAD), ErrorCode.MISSING_MATERIALS, "no lead")
+			UseEntity click = new UseEntity(kit.guard, kit.hands, seek).holding(s -> s.is(LEAD), ErrorCode.MISSING_MATERIALS, "no lead")
 				.until(Confirm.LEASHED, m -> leashedTo(seek, m.player));
 			taskLeads.add(seek.getId());
 			return Steps.mapFailure(Steps.perform(click), o -> {
@@ -670,7 +673,7 @@ public final class HerdTask extends Task {
 		};
 		boolean[] unanswered = {false};
 		// 拿拴繩或空手點柱子：手上是方塊時客戶端會先預測放方塊
-		UseBlock click = new UseBlock(kit.guard, kit.hands, post, _ -> allTied()).holding(s -> s.is(Items.LEAD), ItemStack::isEmpty)
+		UseBlock click = new UseBlock(kit.guard, kit.hands, post, _ -> allTied()).holding(s -> s.is(LEAD), ItemStack::isEmpty)
 			.confirmedWithin(Confirm.LEASH_MOVED);
 		Step knot = Steps.mapFailure(Steps.perform(click), o -> {
 			if (o.kind() == Outcome.Kind.REFUSED) return o;
@@ -717,7 +720,7 @@ public final class HerdTask extends Task {
 			followers.removeIf(f -> !present(f) || !leashedTo(f, p));
 			if (followers.isEmpty()) return null;
 			Entity f = followers.stream().min(Comparator.comparingDouble(e -> e.distanceTo(p))).orElseThrow();
-			UseEntity off = new UseEntity(kit.guard, kit.hands, f).preferring(s -> s.is(Items.LEAD) || s.isEmpty())
+			UseEntity off = new UseEntity(kit.guard, kit.hands, f).preferring(s -> s.is(LEAD) || s.isEmpty())
 				.until(Confirm.LEASH_MOVED, m -> !leashedTo(f, m.player));
 			Step one = Steps.seq(
 				new WalkToEntity(this, f, m -> UseEntity.inReach(m.player, f), _ -> Outcome.OK).unreachable(_ -> SKIP),
@@ -737,7 +740,7 @@ public final class HerdTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		HerdPlan.Pen b = pen.area();
 		AABB box = new AABB(b.minX(), b.minY() - 1, b.minZ(), b.maxX() + 1, b.maxY() + 2, b.maxZ() + 1).inflate(1);
-		ItemEntity lead = Sense.now(mc).in(ItemEntity.class, box, i -> i.isAlive() && i.getItem().is(Items.LEAD)).stream()
+		ItemEntity lead = Sense.now(mc).in(ItemEntity.class, box, i -> i.isAlive() && i.getItem().is(LEAD)).stream()
 			.min(Comparator.comparingDouble(i -> i.distanceTo(mc.player))).orElse(null);
 		if (lead == null) return null;
 		BlockPos at = lead.blockPosition();

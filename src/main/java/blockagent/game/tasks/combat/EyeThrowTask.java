@@ -22,6 +22,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -36,6 +37,8 @@ import java.util.Set;
  * 原版在找不到要塞的維度(地獄、終界)不會丟出去，也不扣眼睛。
  */
 public final class EyeThrowTask extends Task {
+	/** 丟出去找要塞的終界之眼；工具的事前檢查讀同一個。 */
+	public static final Item EYE = Items.ENDER_EYE;
 	/** 眼睛原版飛 80 tick；多留一點給封包延遲。 */
 	private static final int FLIGHT_TICKS = 120;
 	/** 眼睛消失後多久內看掉落物。 */
@@ -75,7 +78,7 @@ public final class EyeThrowTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		for (EyeOfEnder e : Sense.now(mc).around(EyeOfEnder.class, 64, _ -> true)) existing.add(e.getId());
-		eyesBefore = Inv.countWithOffhand(mc.player, Items.ENDER_EYE);
+		eyesBefore = Inv.countWithOffhand(mc.player, EYE);
 	}
 
 	/**
@@ -84,7 +87,7 @@ public final class EyeThrowTask extends Task {
 	 */
 	@Override
 	protected Step flow(Minecraft mc) {
-		UseItem toss = new UseItem(kit.hands, Inv.only(Items.ENDER_EYE), Confirm.EYE_THROWN, this::spotted).guardedBy(kit.guard);
+		UseItem toss = new UseItem(kit.hands, Inv.only(EYE), Confirm.EYE_THROWN, this::spotted).guardedBy(kit.guard);
 		Step thrown = Steps.defer(() -> from != null ? null : Steps.mapFailure(Steps.perform(toss), EyeThrowTask::notThrown));
 		Step flight = Wait.until(_ -> {
 			if (!eye.isRemoved()) last = eye.position();
@@ -145,12 +148,12 @@ public final class EyeThrowTask extends Task {
 	}
 
 	private boolean pickedUp(Minecraft mc) {
-		return Inv.countWithOffhand(mc.player, Items.ENDER_EYE) >= eyesBefore;
+		return Inv.countWithOffhand(mc.player, EYE) >= eyesBefore;
 	}
 
 	private ItemEntity nearbyEye(Minecraft mc, Vec3 at, double r) {
 		for (ItemEntity it : Sense.now(mc).in(ItemEntity.class, new AABB(at, at).inflate(r), _ -> true)) {
-			if (it.getItem().is(Items.ENDER_EYE)) return it;
+			if (it.getItem().is(EYE)) return it;
 		}
 		return null;
 	}
