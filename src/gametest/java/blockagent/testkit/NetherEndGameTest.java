@@ -349,6 +349,14 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		try {
 			k.cmd("execute in minecraft:the_nether run tp @p 60.5 88 0.5");
 			check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
+			// 房間是伺服器剛挖的：等客戶端也看到人和豬布林之間是空的、腳下有地板，尋路才不會照舊的地形算
+			check(k.waitUntil(TestKit.ticks(5), mc -> {
+				for (int x = 61; x <= 67; x++) {
+					if (!mc.level.getBlockState(new BlockPos(x, 88, 0)).isAir()
+						|| !mc.level.getBlockState(new BlockPos(x, 87, 0)).is(Blocks.NETHERRACK)) return false;
+				}
+				return true;
+			}), "客戶端沒看到地獄的小房間");
 			k.give("gold_ingot", 2);
 			k.ctx.waitTicks(4);
 			var noArmor = k.ai.call(k.ctx, "barter", args("count", 1));
@@ -369,8 +377,9 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			check(k.waitUntil(40, mc -> mc.level.getEntity(pid[0]) != null), "客戶端沒看到豬布林");
 			String r = untilDone(k, k.ai.call(k.ctx, "barter", args("count", 3)), 60);
 			System.out.println("[barter_piglin] " + r);
-			check(r.contains("given=2/3") && r.contains("stopped=out_of_gold") && r.contains("wore=golden_helmet") && !r.contains("got=none"),
-				"應穿上金頭盔、給完 2 個金錠並撿到回禮：" + r);
+			// 頭盔可能是交易自己穿的(回報 wore=)，也可能是豬布林一出現備戰就先穿上了；兩種都算，下面看伺服器上有沒有穿
+			check(r.contains("given=2/3") && r.contains("stopped=out_of_gold") && !r.contains("got=none"),
+				"應給完 2 個金錠並撿到回禮：" + r);
 			check(!r.contains("left_on_ground="), "回禮應全部撿回：" + r);
 			k.ctx.waitTicks(TestKit.ticks(3));
 			check(k.server.computeOnServer(s -> {
@@ -392,7 +401,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 				});
 				if (!markedDrops) k.ctx.waitTicks(1);
 			}
-			check(markedDrops, "應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text());
+			if (!markedDrops) {
+				throw new AssertionError("應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text()
+					+ "\n" + k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 0)).text());
+			}
 			String stopped = k.eventsUntil("task_", 20);
 			check(stopped.contains("given=1/2") && stopped.contains("stopped=loot_left_behind") && stopped.contains("left_on_ground="),
 				"回禮撿不回時應停止，不能再付金錠：" + stopped);
@@ -404,8 +416,12 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			System.out.println("[ok] 豬布林以物易物(先穿金甲、金錠用完停下、不傷豬布林)");
 		} finally {
 			k.onServer(s -> {
-				var pg = s.getLevel(Level.NETHER).getEntity(pid[0]);
+				var nether = s.getLevel(Level.NETHER);
+				var pg = nether.getEntity(pid[0]);
 				if (pg != null) pg.discard();
+				// 鎖住撿不回的回禮會留在地上；不清掉的話，同一個世界再跑一次時會被當成新的回禮
+				nether.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+					new net.minecraft.world.phys.AABB(58, 87, -6, 73, 93, 7)).forEach(net.minecraft.world.entity.Entity::discard);
 			});
 			k.clearInventory();
 			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(returnTo));
