@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import java.util.function.Predicate;
 import java.util.Comparator;
@@ -18,7 +19,6 @@ import blockagent.core.nav.PathRules;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -73,8 +73,8 @@ public final class FishTask extends Task {
 	private String stopped;
 	private Map<String, Integer> before;
 
-	public FishTask(Agent agent, int count, int maxSec) {
-		super(agent, "fish");
+	public FishTask(Kit kit, int count, int maxSec) {
+		super(kit, "fish");
 		this.count = count;
 		this.maxSec = maxSec;
 	}
@@ -177,12 +177,12 @@ public final class FishTask extends Task {
 	/** 拋竿、等咬鉤、收竿、等漁獲進背包。浮標沒落在水上算落空，連續落空 {@link #MAX_MISSES} 次就放棄；釣竿沒了照實回報。 */
 	private Step castAndReel() {
 		BlockPos spot = water;
-		UseItem retract = new UseItem(agent.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+		UseItem retract = new UseItem(kit.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
-		UseItem cast = new UseItem(agent.hands, ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
+		UseItem cast = new UseItem(kit.hands, ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
 			.aiming(p -> aimAt(p, spot))
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not cast");
-		UseItem reel = new UseItem(agent.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+		UseItem reel = new UseItem(kit.hands, ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
 		Step attempt = Steps.seq(
 			// 上一竿還在外面：先收回來
@@ -195,7 +195,7 @@ public final class FishTask extends Task {
 				beforeReel = catchTotal(m.player);
 				pendingReel = true;
 				hookAt = m.player.fishing.position();
-				reeledAt = agent.tick();
+				reeledAt = kit.tick();
 			}),
 			// 最後一竿把釣竿用壞、或浮標慢一點才消失，都不影響這一尾算不算數
 			Steps.mapFailure(Steps.perform(reel), _ -> Outcome.OK),
@@ -256,7 +256,7 @@ public final class FishTask extends Task {
 
 	/** 剛釣上來、停在浮標附近的掉落物在哪一格；沒有回 null。 */
 	private BlockPos strandedCatch(Minecraft mc) {
-		long sinceReel = agent.tick() - reeledAt;
+		long sinceReel = kit.tick() - reeledAt;
 		var items = Sense.now(mc).in(mc.player, net.minecraft.world.phys.AABB.ofSize(hookAt, 6, 4, 6),
 			e -> e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount <= sinceReel + 5);
 		return items.isEmpty() ? null : items.getFirst().blockPosition();

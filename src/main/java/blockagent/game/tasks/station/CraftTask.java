@@ -1,5 +1,6 @@
 package blockagent.game.tasks.station;
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
 import blockagent.core.combat.CombatPolicy;
@@ -7,7 +8,6 @@ import blockagent.core.items.Recipes;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.Station;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Confirm;
@@ -78,13 +78,13 @@ public final class CraftTask extends Task {
 	private int takeBefore;
 	private int takeState;
 
-	public CraftTask(Agent agent, Recipes.Plan plan, String target, int count, BlockPos tableNearby) {
-		this(agent, plan, target, count, tableNearby, null);
+	public CraftTask(Kit kit, Recipes.Plan plan, String target, int count, BlockPos tableNearby) {
+		this(kit, plan, target, count, tableNearby, null);
 	}
 
 	/** {@code pullOffhandKeep} 非 null 表示合成會用到副手材料，開工時先換回主背包並避開這些保留物品 ID。 */
-	public CraftTask(Agent agent, Recipes.Plan plan, String target, int count, BlockPos tableNearby, java.util.Set<String> pullOffhandKeep) {
-		super(agent, "craft");
+	public CraftTask(Kit kit, Recipes.Plan plan, String target, int count, BlockPos tableNearby, java.util.Set<String> pullOffhandKeep) {
+		super(kit, "craft");
 		this.plan = plan;
 		this.target = target;
 		this.count = count;
@@ -96,17 +96,17 @@ public final class CraftTask extends Task {
 		return BuiltInRegistries.ITEM.getValue(Identifier.parse(id));
 	}
 
-	public static BlockPos findTable(Agent agent, Minecraft mc) {
+	public static BlockPos findTable(Kit kit, Minecraft mc) {
 		BlockPos reachable = BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 6, 1, p -> tableInReach(mc, p)).stream().findFirst().orElse(null);
 		if (reachable != null) return reachable;
-		if (avoidWalkingForTable(agent, mc)) return null;
-		BlockPos owned = BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, agent.guard::isOwned).stream().findFirst().orElse(null);
+		if (avoidWalkingForTable(kit, mc)) return null;
+		BlockPos owned = BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, kit.guard::isOwned).stream().findFirst().orElse(null);
 		if (owned != null) return owned;
 		return BlockScan.scan(mc, Stations.blocks(Station.CRAFTING_TABLE), 16, 1, null).stream().findFirst().orElse(null);
 	}
 
-	private static boolean avoidWalkingForTable(Agent agent, Minecraft mc) {
-		return !mc.player.getAbilities().invulnerable && agent.observation.danger(mc).level() == CombatPolicy.DangerLevel.HIGH;
+	private static boolean avoidWalkingForTable(Kit kit, Minecraft mc) {
+		return !mc.player.getAbilities().invulnerable && kit.observation.danger(mc).level() == CombatPolicy.DangerLevel.HIGH;
 	}
 
 	private static boolean localPlacementVisible(Minecraft mc, BlockPos pos) {
@@ -143,7 +143,7 @@ public final class CraftTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))) {
+			if (!kit.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed material is in the offhand and the main inventory is full",
 					"drop or store one item, then craft again");
 				return;
@@ -202,9 +202,9 @@ public final class CraftTask extends Task {
 		return Steps.seq(
 			Steps.defer(() -> tableStands(mc()) ? new WalkTo(this, tablePos, m -> tableInReach(m, tablePos),
 				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach the crafting table at " + Fmt.pos(tablePos)))
-				.giveUpWhen(m -> avoidWalkingForTable(agent, m)) : null),
+				.giveUpWhen(m -> avoidWalkingForTable(kit, m)) : null),
 			Steps.defer(() -> tableStands(mc()) && tableInReach(mc(), tablePos) ? null : placeTable(mc())),
-			Steps.defer(() -> new OpenMenu(this, agent.guard, tablePos, menu -> menu instanceof CraftingMenu)
+			Steps.defer(() -> new OpenMenu(this, kit.guard, tablePos, menu -> menu instanceof CraftingMenu)
 				.failing("could not open the crafting table").open()));
 	}
 
@@ -214,14 +214,14 @@ public final class CraftTask extends Task {
 
 	private Step placeTable(Minecraft mc) {
 		MenuOps.close(mc);
-		boolean sheltered = avoidWalkingForTable(agent, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
-		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed()
+		boolean sheltered = avoidWalkingForTable(kit, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed()
 			&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table"));
 		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個
 		tablePos = spot;
 		ownTableUsed = true;
-		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
+		return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.CRAFTING_TABLE)))
 			.unlessAlready(st -> Stations.is(st, Station.CRAFTING_TABLE))
 			.failing(ErrorCode.NO_STATION, "no crafting table in inventory", "could not place the crafting table"));
 	}

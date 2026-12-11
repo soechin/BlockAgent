@@ -1,6 +1,8 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.tasks.TaskRunner;
+import blockagent.game.step.Kit;
 import blockagent.game.ActionLog;
 import blockagent.game.step.Wait;
 import blockagent.game.step.Steps;
@@ -16,7 +18,6 @@ import blockagent.game.tasks.Task;
 import blockagent.core.combat.CrystalCover;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
-import blockagent.game.Agent;
 import blockagent.game.act.Facing;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
@@ -99,8 +100,8 @@ public final class CrystalTask extends Task {
 	private double hpBefore;
 	private double expected;
 
-	private CrystalTask(Agent agent, EndCrystal crystal, CrystalCover.Option option) {
-		super(agent, "attack");
+	private CrystalTask(Kit kit, EndCrystal crystal, CrystalCover.Option option) {
+		super(kit, "attack");
 		this.crystal = crystal;
 		this.option = option;
 	}
@@ -127,13 +128,13 @@ public final class CrystalTask extends Task {
 	}
 
 	/** attack(target=end_crystal) 的入口：先挑好站位，挑不到直接回錯誤；挑到了才開任務。 */
-	public static ToolResult begin(Agent a, Minecraft mc, EndCrystal crystal, Kv who, boolean replace) {
+	public static ToolResult begin(Kit a, TaskRunner tasks, Minecraft mc, EndCrystal crystal, Kv who, boolean replace) {
 		RuleGuard.Verdict spares = a.guard.crystalBlastSpares(mc.player, crystal);
 		if (!spares.allowed()) return ToolResult.error(spares.code(), who, spares.reason(), spares.hint());
 		Plan plan = plan(a, mc, crystal);
 		if (plan.error() != null) return ToolResult.error(plan.error().code(), who, plan.error().reason(), plan.error().hint());
 		CrystalTask task = new CrystalTask(a, crystal, plan.option());
-		return a.tasks.start(task, replace, who.put("stance", cellText(plan.option().stance()))
+		return tasks.start(task, replace, who.put("stance", cellText(plan.option().stance()))
 			.put("cover", plan.option().cover() == null ? "none" : cellText(plan.option().cover()))
 			.put("expected_damage", Math.round(plan.option().taken() * 10) / 10.0).toString());
 	}
@@ -142,7 +143,7 @@ public final class CrystalTask extends Task {
 	}
 
 	/** 挑站位和擋塊；挑不到時 error 說明為什麼。 */
-	private static Plan plan(Agent a, Minecraft mc, EndCrystal crystal) {
+	private static Plan plan(Kit a, Minecraft mc, EndCrystal crystal) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		Item block = coverItem(p, a.nav.scaffoldItems());
@@ -179,13 +180,13 @@ public final class CrystalTask extends Task {
 
 	/** 由世界狀態檢查站位、掩體與爆炸。 */
 	private static final class WorldProbe implements CrystalCover.Probe {
-		private final Agent agent;
+		private final Kit kit;
 		private final Minecraft mc;
 		private final LocalPlayer p;
 		private final EndCrystal crystal;
 
-		WorldProbe(Agent agent, Minecraft mc, EndCrystal crystal) {
-			this.agent = agent;
+		WorldProbe(Kit kit, Minecraft mc, EndCrystal crystal) {
+			this.kit = kit;
 			this.mc = mc;
 			this.p = mc.player;
 			this.crystal = crystal;
@@ -195,7 +196,7 @@ public final class CrystalTask extends Task {
 		public boolean usable(CrystalCover.Cell stance, CrystalCover.Cell cover) {
 			BlockPos feet = pos(stance);
 			Vec3 eye = eyeAt(p, feet);
-			if (cover != null && !placeable(agent, mc, crystal, feet, eye, pos(cover))) return false;
+			if (cover != null && !placeable(kit, mc, crystal, feet, eye, pos(cover))) return false;
 			return aimPoint(p, crystal, eye, cover == null ? null : pos(cover)) != null;
 		}
 
@@ -259,9 +260,9 @@ public final class CrystalTask extends Task {
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not settle at a spot within reach of the crystal")
 				.hint("goto next to the crystal first, then attack again");
 		}
-		RuleGuard.Verdict spares = agent.guard.crystalBlastSpares(mc.player, crystal);
+		RuleGuard.Verdict spares = kit.guard.crystalBlastSpares(mc.player, crystal);
 		if (!spares.allowed()) return Outcome.refused(spares.code(), spares.reason()).hint(spares.hint());
-		Plan plan = plan(agent, mc, crystal);
+		Plan plan = plan(kit, mc, crystal);
 		if (plan.error() != null) return Outcome.unmet(plan.error().code(), plan.error().reason()).hint(plan.error().hint());
 		option = plan.option();
 		needPlan = false;
@@ -325,7 +326,7 @@ public final class CrystalTask extends Task {
 					covered = true;
 					return Outcome.OK;
 				}
-				Item block = coverItem(p, agent.nav.scaffoldItems());
+				Item block = coverItem(p, kit.nav.scaffoldItems());
 				if (block == null) {
 					return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of blocks to put between you and the crystal")
 						.hint("bring throwaway blocks (e.g. cobblestone)");
@@ -335,7 +336,7 @@ public final class CrystalTask extends Task {
 					needPlan = true;
 					return Outcome.OK;
 				}
-				placing = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cover, s -> s.is(block)).offhandToo()
+				placing = new PlaceBlock(kit.guard, kit.tracker, kit.hands, cover, s -> s.is(block)).offhandToo()
 					.against(cover.relative(support), support.getOpposite())
 					.failing(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(block) + " into the hand",
 						"could not place " + Inv.id(block) + " at " + Fmt.pos(cover));
@@ -364,14 +365,14 @@ public final class CrystalTask extends Task {
 		if (aim == null) {
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "a block is between your eyes and the crystal").hint("break it or attack again from another spot");
 		}
-		agent.hands.holdWeapon(mc, _ -> true);
-		RuleGuard.Verdict v = agent.guard.canAttack(crystal);
+		kit.hands.holdWeapon(mc, _ -> true);
+		RuleGuard.Verdict v = kit.guard.canAttack(crystal);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		expected = RuleGuard.crystalBlast(p, crystal, p.getBoundingBox(), null).taken();
 		hpBefore = SurvivalScan.hp(p);
 		swung = true;
 		Moves.lookAt(p, aim);
-		agent.attack.strike(mc, crystal, ActionLog.Source.ai);
+		kit.attack.strike(mc, crystal, ActionLog.Source.ai);
 		markProgress();
 		return Outcome.OK;
 	}
@@ -391,7 +392,7 @@ public final class CrystalTask extends Task {
 	}
 
 	/** 擋塊放得上去：格子是空的(或可替換)，不跟水晶、站位上的自己或其他擋建築的實體重疊，有可以貼的鄰格，站在站位手搆得到，規矩允許。 */
-	private static boolean placeable(Agent agent, Minecraft mc, EndCrystal crystal, BlockPos feet, Vec3 eye, BlockPos cover) {
+	private static boolean placeable(Kit kit, Minecraft mc, EndCrystal crystal, BlockPos feet, Vec3 eye, BlockPos cover) {
 		LocalPlayer p = mc.player;
 		Level level = p.level();
 		BlockState st = level.getBlockState(cover);
@@ -402,7 +403,7 @@ public final class CrystalTask extends Task {
 		if (support(level, cover, feet) == null) return false;
 		var box = new DragonPolicy.Box(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ);
 		if (CrystalCover.pointToBox(eye.x, eye.y, eye.z, box) > p.blockInteractionRange() - REACH_MARGIN) return false;
-		return agent.guard.canPlaceInto(level, cover).allowed();
+		return kit.guard.canPlaceInto(level, cover).allowed();
 	}
 
 	/** 擋塊可以貼的那一面(鄰格是實心、不會被右鍵打開的方塊)；站位的腳和頭兩格不算。 */

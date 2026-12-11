@@ -1,7 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
 import blockagent.game.act.Body;
-import blockagent.game.Agent;
 import blockagent.game.act.Moves;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -20,29 +20,29 @@ public final class Dodge {
 	private boolean dodging;
 
 	/** 有箭要擋而且閃得開(也不會被近戰怪打到)：衝刺閃開並回傳 true；閃不開回傳 false，交給呼叫的人舉盾。 */
-	public boolean tryDodge(Minecraft mc, Agent agent) {
+	public boolean tryDodge(Minecraft mc, Kit kit) {
 		LocalPlayer p = mc.player;
 		if (p.isInWater() || p.isInLava()) return false;
-		Footwork.Plan plan = footwork.plan(mc, CombatSensing.foes(mc, agent, null), null, 0, NO_SWING_TICKS, false);
+		Footwork.Plan plan = footwork.plan(mc, CombatSensing.foes(mc, kit, null), null, 0, NO_SWING_TICKS, false);
 		if (!plan.shotClear() || plan.cornered()) return false;
-		ShieldGuard.lower(agent.hands, mc);
+		ShieldGuard.lower(kit.hands, mc);
 		Vec3 dir = plan.step();
 		if (dir == null) return false;
-		step(mc, agent, dir);
+		step(mc, kit, dir);
 		dodging = true;
 		return true;
 	}
 
 	/** 閃箭的一步(戰鬥與撤退共用)：面向站位挑的方向往前衝(側移比倒退快)。 */
-	public static void step(Minecraft mc, Agent agent, Vec3 dir) {
+	public static void step(Minecraft mc, Kit kit, Vec3 dir) {
 		LocalPlayer p = mc.player;
 		Moves.lookAt(p, p.getEyePosition().add(dir.scale(4)));
-		sprintForward(agent, p);
+		sprintForward(kit, p);
 	}
 
 	/** 這一 tick 按住前進；還能衝刺(夠飽、手上沒在用東西)就衝刺。 */
-	static void sprintForward(Agent agent, LocalPlayer p) {
-		agent.body.press(Body.Key.FORWARD);
+	static void sprintForward(Kit kit, LocalPlayer p) {
+		kit.body.press(Body.Key.FORWARD);
 		if (p.getFoodData().hasEnoughFood() && !p.isUsingItem()) p.setSprinting(true);
 	}
 

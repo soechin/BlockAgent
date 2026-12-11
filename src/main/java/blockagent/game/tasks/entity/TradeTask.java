@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.step.Attempts;
@@ -10,7 +11,6 @@ import blockagent.game.step.Wait;
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.act.MenuOps;
 import blockagent.core.entity.TradeMath;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -68,8 +68,8 @@ public final class TradeTask extends EntityTask {
 	/** 結果已經寫好了(被打斷後回來不再重開畫面)。 */
 	private String resultNote;
 
-	public TradeTask(Agent agent, Entity merchant, Mode mode, int offerNo, int wanted) {
-		super(agent, "trade", merchant);
+	public TradeTask(Kit kit, Entity merchant, Mode mode, int offerNo, int wanted) {
+		super(kit, "trade", merchant);
 		this.mode = mode;
 		this.offerNo = offerNo;
 		this.wanted = wanted;
@@ -147,7 +147,7 @@ public final class TradeTask extends EntityTask {
 				})));
 		Step opened = Steps.mapFailure(press, o -> {
 			if (o.kind() != Outcome.Kind.TIMEOUT) return o;
-			var v = agent.guard.blockedWithin(OPEN_ATTEMPTS * Confirm.MENU_OPENED.ticks());
+			var v = kit.guard.blockedWithin(OPEN_ATTEMPTS * Confirm.MENU_OPENED.ticks());
 			return v != null ? Outcome.refused(v.code(), notOpened + "; blocked by a rule: " + v.reason()) : Outcome.unmet(ErrorCode.NO_STATION, notOpened);
 		});
 		Step inside = Steps.guard(m -> open(m) ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "trading screen was closed"), Steps.seq(

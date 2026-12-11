@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.OpenMenu;
 import blockagent.game.step.Step;
@@ -8,7 +9,6 @@ import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
 import blockagent.core.ActionLogSummary;
 import blockagent.core.items.BookReader;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -25,8 +25,8 @@ public final class LecternReadTask extends Task {
 	private String bookResult;
 	private String bookLogResult;
 
-	public LecternReadTask(Agent agent, BlockPos pos) {
-		super(agent, "use_block");
+	public LecternReadTask(Kit kit, BlockPos pos) {
+		super(kit, "use_block");
 		this.pos = pos.immutable();
 		this.timeoutTicks = 20 * 10;
 	}
@@ -43,7 +43,7 @@ public final class LecternReadTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
-		OpenMenu lectern = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof LecternMenu)
+		OpenMenu lectern = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof LecternMenu)
 			.ready(menu -> !((LecternMenu) menu).getBook().isEmpty())
 			.failing("could not open the lectern at " + Fmt.pos(pos));
 		return Steps.seq(lectern.walkAndOpen(), lectern.whileOpen(this::read));

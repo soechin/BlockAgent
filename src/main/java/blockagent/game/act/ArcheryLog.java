@@ -1,5 +1,6 @@
-package blockagent.game.combat;
+package blockagent.game.act;
 
+import blockagent.game.Fmt;
 import blockagent.game.ActionLog;
 import blockagent.mixin.AbstractArrowAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -17,10 +18,10 @@ import java.util.function.Consumer;
 
 /** 將自動射擊與伺服器生成的箭、傷害和著地封包對上。只在客戶端主執行緒使用。 */
 public final class ArcheryLog {
-	enum Result { HIT, EMBEDDED, UNCONFIRMED }
+	public enum Result { HIT, EMBEDDED, UNCONFIRMED }
 
 	/** 放箭後等伺服器送來箭的生成封包，最多 2 秒；正常是下一兩個 tick 就到，等不到記成 {@code no_projectile}。 */
-	static final int SPAWN_WAIT_TICKS = 40;
+	public static final int SPAWN_WAIT_TICKS = 40;
 	/** 放箭後最多等 10 秒要有結果(命中或插在方塊上)；滿弓的箭飛不了這麼久，等不到記成 {@code timeout}。 */
 	private static final int FLIGHT_WAIT_TICKS = 200;
 	/** 認出哪一支箭是自己剛射的：方向和瞄準方向差不多(夾角餘弦)、在出手點前後這段距離內、離那條線不超過 2 格(平方)。 */
@@ -43,14 +44,14 @@ public final class ArcheryLog {
 		this.log = log;
 	}
 
-	void fired(LocalPlayer player, Entity target, long now, long fight, ActionLog.Source source, String action,
+	public void fired(LocalPlayer player, Entity target, long now, long fight, ActionLog.Source source, String action,
 			   String weapon, int drawTicks, Consumer<Result> resolved) {
 		Shot shot = new Shot(++nextShotId, fight, source, action, target.getId(), player.level(), player.getId(),
 			player.getEyePosition(), player.getViewVector(1.0f), now, resolved);
 		awaitingSpawn.addLast(shot);
-		log.log(source, action + "_shoot", Combat.id(target) + " 距離 " + Combat.fmt(target.distanceTo(player))
+		log.log(source, action + "_shoot", Fmt.entityId(target) + " 距離 " + tenths(target.distanceTo(player))
 			+ keys(shot) + " weapon=" + weapon + " draw_ticks=" + drawTicks
-			+ " shooter_speed=" + Combat.fmt(Math.hypot(player.getX() - player.xo, player.getZ() - player.zo)));
+			+ " shooter_speed=" + tenths(Math.hypot(player.getX() - player.xo, player.getZ() - player.zo)));
 	}
 
 	public void onEntityLoad(Entity entity, long now) {
@@ -67,7 +68,7 @@ public final class ArcheryLog {
 			awaitingSpawn.remove(match);
 			Vec3 velocity = arrow.getDeltaMovement();
 			double dot = Math.clamp(match.direction().dot(velocity.normalize()), -1, 1);
-			String detail = velocity.lengthSqr() > 0 ? " launch_angle_error=" + Combat.fmt(Math.toDegrees(Math.acos(dot))) : "";
+			String detail = velocity.lengthSqr() > 0 ? " launch_angle_error=" + tenths(Math.toDegrees(Math.acos(dot))) : "";
 			flights.put(arrow.getId(), new Flight(match, arrow, detail));
 		}
 	}
@@ -88,7 +89,7 @@ public final class ArcheryLog {
 		flights.remove(projectileId);
 		Entity victim = level.getEntity(victimId);
 		resolve(flight.shot(), Result.HIT, flight.launchDetail() + " victim_id=" + victimId
-			+ (victim == null ? "" : " victim=" + Combat.id(victim)));
+			+ (victim == null ? "" : " victim=" + Fmt.entityId(victim)));
 	}
 
 	public void onEntityData(ClientLevel level, ClientboundSetEntityDataPacket packet) {
@@ -136,5 +137,9 @@ public final class ArcheryLog {
 
 	private static String keys(Shot shot) {
 		return " shot=" + shot.id() + " fight=" + shot.fight() + " target_id=" + shot.targetId();
+	}
+
+	private static String tenths(double d) {
+		return String.format(java.util.Locale.ROOT, "%.1f", d);
 	}
 }

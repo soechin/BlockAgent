@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
@@ -12,7 +13,6 @@ import net.minecraft.world.phys.Vec3;
 import blockagent.game.act.Moves;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -62,8 +62,8 @@ public final class StationTask extends Task {
 	private String failMessage;
 	private String contents;
 
-	public StationTask(Agent agent, Mode mode, BlockPos pos, List<ChestEntry> entries, Predicate<ItemStack> pullOffhandKeep) {
-		super(agent, mode == Mode.SLEEP ? "sleep" : "chest");
+	public StationTask(Kit kit, Mode mode, BlockPos pos, List<ChestEntry> entries, Predicate<ItemStack> pullOffhandKeep) {
+		super(kit, mode == Mode.SLEEP ? "sleep" : "chest");
 		events.whenSystemMessage(this::onSystemMessage);
 		this.mode = mode;
 		this.pos = pos.immutable();
@@ -94,7 +94,7 @@ public final class StationTask extends Task {
 		if (mode == Mode.SLEEP) return;
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
+			if (!kit.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then chest again");
 			}
@@ -106,8 +106,8 @@ public final class StationTask extends Task {
 		if (mode == Mode.SLEEP) {
 			return Steps.seq(Steps.defer(this::walkToBed), Steps.perform(new LieDown()), Steps.run(_ -> asleep = true));
 		}
-		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu)
-			.emptyHanded(agent.hands).failing("chest screen did not open at " + Fmt.pos(pos));
+		OpenMenu chest = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu)
+			.emptyHanded(kit.hands).failing("chest screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(chest.walkAndOpen(), chest.whileOpen(this::moveItems));
 	}
 
@@ -154,7 +154,7 @@ public final class StationTask extends Task {
 
 		@Override
 		protected Outcome send(Minecraft mc) {
-			agent.hands.hold(mc, ItemStack::isEmpty);
+			kit.hands.hold(mc, ItemStack::isEmpty);
 			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
 			mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 			awaitingSleep = true;

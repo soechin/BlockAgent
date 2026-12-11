@@ -2,7 +2,6 @@ package blockagent.game.nav.baritone;
 
 
 import blockagent.game.scan.Reach;
-import blockagent.game.Agent;
 import baritone.utils.BlockStateInterface;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.DoorwayPolicy.Dir;
@@ -56,10 +55,9 @@ public final class IronDoorSupport {
 	 * Baritone {@code MovementTraverse.cost} 查詢目標格挖除成本時呼叫(背景尋路執行緒安全)。
 	 * 回傳 {@code >= 0} 代表這半格鐵門可開門通過而不必破壞；回傳 {@code < 0} 代表交回 Baritone 預設邏輯(無開關維持 COST_INF)。
 	 */
-	public static double traverseDoorMiningCost(BlockStateInterface bsi, int srcX, int srcY, int srcZ,
+	public static double traverseDoorMiningCost(boolean aiInControl, BlockStateInterface bsi, int srcX, int srcY, int srcZ,
 												int blockX, int blockY, int blockZ, BlockState state) {
-		Agent agent = Agent.get();
-		if (agent == null || !agent.session.isRunning() || !state.is(Blocks.IRON_DOOR)) return -1.0d;
+		if (!aiInControl || !state.is(Blocks.IRON_DOOR)) return -1.0d;
 		Dir moveDir = Dir.fromStep(blockX - srcX, blockZ - srcZ);
 		if (moveDir == null) return -1.0d;
 		if (state.getValue(DoorBlock.OPEN)) {
@@ -75,9 +73,8 @@ public final class IronDoorSupport {
 	 * Baritone 執行移動前的 {@code prepared} 與 {@code toBreak} 檢查(client thread 或快照 {@link BlockGetter})。
 	 * 只有已開啟或進門方向有可用開關的鐵門才視為可通過而不嘗試左鍵破壞。
 	 */
-	public static boolean canWalkThroughIronDoor(BlockGetter access, BlockPos src, BlockPos dest, BlockPos checkPos) {
-		Agent agent = Agent.get();
-		if (agent == null || !agent.session.isRunning()) return false;
+	public static boolean canWalkThroughIronDoor(boolean aiInControl, BlockGetter access, BlockPos src, BlockPos dest, BlockPos checkPos) {
+		if (!aiInControl) return false;
 		BlockState state = access.getBlockState(checkPos);
 		if (!state.is(Blocks.IRON_DOOR)) return false;
 		Dir moveDir = Dir.fromStep(dest.getX() - src.getX(), dest.getZ() - src.getZ());

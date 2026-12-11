@@ -1,12 +1,12 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
-import blockagent.game.Agent;
 import blockagent.game.act.Fill;
 import blockagent.game.act.FillCommands;
 import blockagent.game.scan.BuildTarget;
@@ -49,15 +49,15 @@ public final class CommandBuildTask extends Task {
 	private String verb = "built";
 	private String action = "蓋";
 
-	public CommandBuildTask(Agent agent, ClientLevel level, String name, String what, Block material,
+	public CommandBuildTask(Kit kit, ClientLevel level, String name, String what, Block material,
 						Map<BlockPos, BlockState> targets) {
-		this(agent, level, name, what, BuildTarget.uniform(targets.keySet(), material), targets, false, Map.of());
+		this(kit, level, name, what, BuildTarget.uniform(targets.keySet(), material), targets, false, Map.of());
 	}
 
 	/** {@code doors} 在指令填完之後用一般放置裝上，門沒辦法用指令放。 */
-	public CommandBuildTask(Agent agent, ClientLevel level, String name, String what, Map<BlockPos, BuildTarget> targets,
+	public CommandBuildTask(Kit kit, ClientLevel level, String name, String what, Map<BlockPos, BuildTarget> targets,
 							Map<BlockPos, BlockState> original, boolean blueprint, Map<BlockPos, BuildTarget> doors) {
-		super(agent, name);
+		super(kit, name);
 		this.level = level;
 		this.what = what;
 		this.targets = Map.copyOf(targets);
@@ -65,7 +65,7 @@ public final class CommandBuildTask extends Task {
 		this.remaining = new LinkedHashMap<>();
 		for (BlockPos pos : targets.keySet()) this.remaining.put(pos, original.get(pos));
 		this.total = remaining.size();
-		this.doors = new DoorPlacer(agent, doors);
+		this.doors = new DoorPlacer(kit, doors);
 	}
 
 	/** 完成時的結果(給 AI 的 result=，例如 built、demolished)，以及全部做完時要做的事(例如刪掉藍圖紀錄)。 */
@@ -142,7 +142,7 @@ public final class CommandBuildTask extends Task {
 			if (batch.ok()) sent.remove();
 			else if (!batch.pending()) return batch;
 		}
-		while (agent.fills.ready(mc)) {
+		while (kit.fills.ready(mc)) {
 			BlockPos start = nextStart();
 			if (start == null) return Outcome.PENDING;
 			BlockState previous = placeableState(start);
@@ -159,8 +159,8 @@ public final class CommandBuildTask extends Task {
 			var size = FillBoxes.grow(start.getX(), start.getY(), start.getZ(),
 				(x, y, z) -> sameRun(new BlockPos(x, y, z), previous, target), FillCommands.MAX_FILL_VOLUME);
 			BlockPos end = start.offset(size.dx() - 1, size.dy() - 1, size.dz() - 1);
-			if (!agent.fills.ready(mc, size.volume())) return Outcome.PENDING;
-			Fill batch = new Fill(agent.fills, agent.tracker, level, start, end, previous, target.state(), target::matches).onCell(this::confirm);
+			if (!kit.fills.ready(mc, size.volume())) return Outcome.PENDING;
+			Fill batch = new Fill(kit.fills, kit.tracker, level, start, end, previous, target.state(), target::matches).onCell(this::confirm);
 			for (BlockPos pos : BlockPos.betweenClosed(start, end)) inFlight.add(pos.immutable());
 			// 額度剛問過，這一下就會送出去；回來不是「還在等」就是當下送不出去
 			Outcome sending = batch.tick(mc);
@@ -186,7 +186,7 @@ public final class CommandBuildTask extends Task {
 		BlockState current = level.getBlockState(pos);
 		if (blueprint && !level.isUnobstructed(targets.get(pos).state(), pos, CollisionContext.empty())) return null;
 		// 前一批可能已讓相連的花草消失。空氣仍可填，其他新出現的方塊要保留。
-		return (current == expected || current.isAir()) && agent.guard.canPlaceInto(level, pos).allowed() ? current : null;
+		return (current == expected || current.isAir()) && kit.guard.canPlaceInto(level, pos).allowed() ? current : null;
 	}
 
 	private void confirm(BlockPos pos) {

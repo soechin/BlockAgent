@@ -1,6 +1,10 @@
 package blockagent.game;
 
 
+import blockagent.Config;
+import blockagent.core.ChatPolicy;
+import blockagent.core.EventQueue;
+import java.util.function.Consumer;
 import blockagent.core.Event;
 import blockagent.core.Session;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -16,7 +20,13 @@ public final class Control {
 	public static final KeyMapping.Category CATEGORY =
 		KeyMapping.Category.register(Identifier.fromNamespaceAndPath("blockagent", "main"));
 
-	private final Agent agent;
+	private final Session session;
+	private final Config config;
+	private final ChatPolicy chatPolicy;
+	private final EventQueue events;
+	private final ActionLog log;
+	private final Consumer<Boolean> freeLook;
+	private final Consumer<String> stopEverything;
 	public KeyMapping toggleKey;
 	public KeyMapping hudKey;
 	public KeyMapping chatKey;
@@ -29,8 +39,19 @@ public final class Control {
 	/** 使用者轉視角後，這段時間內鏡頭不跟著 AI 走。 */
 	public static final long LOOK_AROUND_MS = 3000;
 
-	Control(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param freeLook       讓不讓導航放開視角(使用者正在看別處時放開)
+	 * @param stopEverything 停下所有動作(參數是原因)
+	 */
+	Control(Session session, Config config, ChatPolicy chatPolicy, EventQueue events, ActionLog log, Consumer<Boolean> freeLook,
+			Consumer<String> stopEverything) {
+		this.session = session;
+		this.config = config;
+		this.chatPolicy = chatPolicy;
+		this.events = events;
+		this.log = log;
+		this.freeLook = freeLook;
+		this.stopEverything = stopEverything;
 	}
 
 	public void registerKeys() {
@@ -53,16 +74,16 @@ public final class Control {
 		while (hudKey.consumeClick()) hudCollapsed = !hudCollapsed;
 		while (cursorKey.consumeClick()) toggleCursor(mc);
 		while (chatKey.consumeClick()) {
-			boolean on = !agent.chatPolicy.enabled();
-			agent.chatPolicy.setEnabled(on);
-			agent.events.add("chat_toggled", Event.Level.PROMPT, on ? "chat=on" : "chat=off | say will be rejected | hint=act without chatting");
-			agent.log.log(ActionLog.Source.user, "chat_toggle", on ? "on" : "off");
+			boolean on = !chatPolicy.enabled();
+			chatPolicy.setEnabled(on);
+			events.add("chat_toggled", Event.Level.PROMPT, on ? "chat=on" : "chat=off | say will be rejected | hint=act without chatting");
+			log.log(ActionLog.Source.user, "chat_toggle", on ? "on" : "off");
 		}
-		if (agent.session.isRunning() && agent.config.takeoverDetection) {
+		if (session.isRunning() && config.takeoverDetection) {
 			String key = pressedPlayKey(mc);
 			if (key != null) takeover(key);
 		}
-		if (agent.session.isRunning()) agent.nav.freeLook(userLooking());
+		if (session.isRunning()) freeLook.accept(userLooking());
 	}
 
 	// ---- 游標與鏡頭 ----
@@ -92,7 +113,7 @@ public final class Control {
 	/** 使用者用滑鼠轉了視角(MouseHandlerMixin)。立刻讓 Baritone 不再轉鏡頭，免得下一個 tick 被轉回去。 */
 	public void onUserTurn() {
 		lastUserTurnMs = System.currentTimeMillis();
-		if (agent.session.isRunning()) agent.nav.freeLook(true);
+		if (session.isRunning()) freeLook.accept(true);
 	}
 
 	/** 使用者最近有沒有在用滑鼠看別的地方。 */
@@ -108,23 +129,23 @@ public final class Control {
 
 	/** 暫停鍵。 */
 	public void onToggle() {
-		Session.State after = agent.session.toggle("暫停鍵");
-		agent.log.log(ActionLog.Source.user, "toggle", after.name());
+		Session.State after = session.toggle("暫停鍵");
+		log.log(ActionLog.Source.user, "toggle", after.name());
 		if (after == Session.State.PAUSED) {
-			stopEverything("paused by user");
+			stopEverything.accept("paused by user");
 			// 暫停時已經試著抓回游標，但那時任務開的容器畫面還開著；關掉之後再抓一次
 			restoreMouse();
-			agent.events.add("user_paused", Event.Level.URGENT, "all actions and reflexes stopped | hint=keep calling wait_events until user_resumed");
+			events.add("user_paused", Event.Level.URGENT, "all actions and reflexes stopped | hint=keep calling wait_events until user_resumed");
 		}
 	}
 
 	/** 使用者接手。 */
 	void takeover(String key) {
-		if (!agent.session.pause("使用者接手")) return;
-		stopEverything("user took over");
+		if (!session.pause("使用者接手")) return;
+		stopEverything.accept("user took over");
 		restoreMouse();
-		agent.log.log(ActionLog.Source.user, "takeover", key);
-		agent.events.add("user_took_over", Event.Level.URGENT, "user is controlling the character | hint=keep calling wait_events until user_resumed");
+		log.log(ActionLog.Source.user, "takeover", key);
+		events.add("user_took_over", Event.Level.URGENT, "user is controlling the character | hint=keep calling wait_events until user_resumed");
 	}
 
 	/** 只在遊戲視窗有焦點且沒有開畫面時，偵測實際按下的角色操作鍵；回傳按鍵名稱(例如 key.use)，沒有就回傳 null。 */
@@ -154,25 +175,6 @@ public final class Control {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player != null && mc.level != null && mc.gui.screen() == null && mc.gui.overlay() == null) {
 			mc.mouseHandler.grabMouse();
-		}
-	}
-
-	/** 停下所有動作。 */
-	public void stopEverything(String reason) {
-		Minecraft mc = Minecraft.getInstance();
-		agent.walks.release();
-		agent.body.surrender();
-		if (mc.gameMode != null) {
-			mc.gameMode.stopDestroyBlock();
-			if (mc.player != null && mc.player.isUsingItem()) agent.hands.surrender(mc);
-		}
-		// 取消任務之後就問不到它開過容器了，要先記下來(原本這個檢查永遠是 false)
-		boolean taskContainer = agent.tasks.openedContainer();
-		// 先透過 stopAll 停下所有反射，再取消任務，避免 tasks.cancel 觸發 dropUnstuck 在斷線時跑未受保護的 end()
-		agent.reflexes.stopAll();
-		agent.tasks.cancel(reason);
-		if (taskContainer && mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu) {
-			mc.player.closeContainer();
 		}
 	}
 }

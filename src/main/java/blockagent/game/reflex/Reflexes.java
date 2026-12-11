@@ -1,5 +1,10 @@
 package blockagent.game.reflex;
 
+import blockagent.game.step.ReflexLink;
+import blockagent.game.step.TaskLink;
+import blockagent.core.Session;
+import java.util.Collection;
+import blockagent.game.step.Kit;
 import java.util.function.BooleanSupplier;
 import blockagent.core.body.Channel;
 import blockagent.core.reflex.ReflexPolicy;
@@ -8,8 +13,6 @@ import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 import blockagent.game.scan.Sighting;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
-import blockagent.game.tasks.Task;
 import blockagent.core.result.Kv;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -30,7 +33,7 @@ import java.util.Set;
  * 每種反射是一個 {@link Reflex}(觸發、動作、結束條件)；不搶佔任務的例行檢查是 {@link Watch}。
  * 只看自己的狀態和環境，不看其他玩家；所有動作都經過守門員，暫停時完全不執行。
  */
-public final class Reflexes {
+public final class Reflexes implements ReflexLink {
 	/**
 	 * 依優先順序排列：保命 > 撤退 > 自衛 > 進食 > 脫困。岩漿排在著火前面：碰到岩漿一定也著火，
 	 * 著火反射只會原地找水，留在岩漿裡會燒死(docs/REVIEW.md C4)。
@@ -91,7 +94,9 @@ public final class Reflexes {
 		}
 	}
 
-	private final Agent agent;
+	private final Kit kit;
+	private final TaskLink tasks;
+	private final Collection<String> locked;
 	private final Map<Kind, Reflex> reflexes = new EnumMap<>(Kind.class);
 	private final DefenseReflex defense;
 	/** 撤退、自衛、進食何時接手由它依態勢決定。 */
@@ -108,25 +113,31 @@ public final class Reflexes {
 	private String interruptedTask;
 	private long affectedTaskId;
 
-	public Reflexes(Agent agent) {
-		this.agent = agent;
-		LongSupplier clock = agent::tick;
-		Predicate<BlockPos> canSnuff = agent.guard::canSnuff;
-		this.defense = new DefenseReflex(agent);
-		this.unstuck = new UnstuckReflex(agent.walks.open(), agent.body, agent.hands, agent.guard, agent.tasks::pulse, agent.control::userLooking, clock);
-		this.totems = new TotemRefill(agent.hands, agent.log, agent.events, agent.session::isRunning, clock);
-		this.watches = List.of(totems, new CombatPrep(agent.hands, agent.log, clock), new FireSnuffer(agent.nav, agent.walks::any, agent.log, canSnuff));
-		reflexes.put(Kind.DROWNING, new DrowningReflex(agent.walks.open(), agent.body));
-		reflexes.put(Kind.LAVA_AVOID, new LavaAvoidReflex(agent.walks.open(), agent.body, canSnuff, agent.tasks::hasRunningTask, clock));
-		reflexes.put(Kind.ON_FIRE, new OnFireReflex(agent.walks.open(), canSnuff));
-		reflexes.put(Kind.FALL, new FallReflex(agent.hands, agent.guard, agent.tracker));
-		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(agent.walks.open()));
-		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(agent.walks.open(), agent.burnEdges,
-			() -> agent.tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
-		RetreatReflex retreat = new RetreatReflex(agent);
-		BooleanSupplier taskEatsByItself = () -> agent.tasks.policy().eatsByItself();
-		EatReflex eat = new EatReflex(agent.hands, taskEatsByItself);
-		this.threat = new ThreatResponse(retreat, defense, eat, k -> enabled.get(k), agent.busy, taskEatsByItself, clock);
+	/**
+	 * @param userLooking 使用者正在動視角(接手的徵兆)
+	 * @param locked      設定檔鎖住、AI 不能關的反射
+	 */
+	public Reflexes(Kit kit, TaskLink tasks, Session session, BooleanSupplier userLooking, Collection<String> locked) {
+		this.kit = kit;
+		this.tasks = tasks;
+		this.locked = locked;
+		LongSupplier clock = kit::tick;
+		Predicate<BlockPos> canSnuff = kit.guard::canSnuff;
+		this.defense = new DefenseReflex(kit, () -> tasks.policy());
+		this.unstuck = new UnstuckReflex(kit.walks.open(), kit.body, kit.hands, kit.guard, tasks::pulse, userLooking, clock);
+		this.totems = new TotemRefill(kit.hands, kit.log, kit.events, session::isRunning, clock);
+		this.watches = List.of(totems, new CombatPrep(kit.hands, kit.log, clock), new FireSnuffer(kit.nav, kit.walks::any, kit.log, canSnuff));
+		reflexes.put(Kind.DROWNING, new DrowningReflex(kit.walks.open(), kit.body));
+		reflexes.put(Kind.LAVA_AVOID, new LavaAvoidReflex(kit.walks.open(), kit.body, canSnuff, tasks::hasRunningTask, clock));
+		reflexes.put(Kind.ON_FIRE, new OnFireReflex(kit.walks.open(), canSnuff));
+		reflexes.put(Kind.FALL, new FallReflex(kit.hands, kit.guard, kit.tracker));
+		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(kit.walks.open()));
+		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(kit.walks.open(), kit.burnEdges,
+			() -> tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
+		RetreatReflex retreat = new RetreatReflex(kit);
+		BooleanSupplier taskEatsByItself = () -> tasks.policy().eatsByItself();
+		EatReflex eat = new EatReflex(kit.hands, taskEatsByItself);
+		this.threat = new ThreatResponse(retreat, defense, eat, k -> enabled.get(k), kit.busy, taskEatsByItself, clock);
 		reflexes.put(Kind.RETREAT, retreat);
 		reflexes.put(Kind.SELF_DEFENSE, defense);
 		reflexes.put(Kind.EAT, eat);
@@ -140,7 +151,7 @@ public final class Reflexes {
 	}
 
 	public boolean isLocked(Kind k) {
-		return agent.config.lockedReflexes.contains(k.id());
+		return locked.contains(k.id());
 	}
 
 	/** 回傳 null 表示成功，否則是錯誤原因。要在 client thread 呼叫(會停下正在執行的反射，C3)。 */
@@ -152,6 +163,7 @@ public final class Reflexes {
 	}
 
 	/** 任務被換掉或取消時，舊任務的脫困反射也結束(不再恢復任何任務)。 */
+	@Override
 	public synchronized void dropUnstuck(Minecraft mc, String how) {
 		if (active != Kind.UNSTUCK) return;
 		suspendedTask = false;
@@ -174,6 +186,12 @@ public final class Reflexes {
 
 	public Kind active() {
 		return active;
+	}
+
+	@Override
+	public String holdingReflex() {
+		Kind k = active;
+		return k == null || k == Kind.UNSTUCK ? null : k.id();
 	}
 
 	/** 追蹤自衛交戰期間於目標或擊殺點附近新生成的戰利品。 */
@@ -213,7 +231,7 @@ public final class Reflexes {
 		if (active != null) {
 			activeTicks++;
 			// 與反射並行的任務走到要用同一個通道的那一步(導航接下來要挖方塊)：這時才暫停
-			if (!suspendedTask && Channel.overlap(active.channels, agent.tasks.uses())) pauseTask();
+			if (!suspendedTask && Channel.overlap(active.channels, tasks.uses())) pauseTask();
 			String how;
 			if (active != Kind.UNSTUCK && invulnerable(p)) {
 				end(mc, "not_needed_in_creative");
@@ -258,7 +276,7 @@ public final class Reflexes {
 		if (k != Kind.UNSTUCK && invulnerable(mc.player)) return null;
 		if (ThreatResponse.decides(k)) return threat.trigger(mc, k);
 		// 脫困不是保命：手上的動作做到一半(一口食物、舉盾、容器點擊)就等它做完
-		if (k == Kind.UNSTUCK && agent.busy.held(agent.tick()) != null) return null;
+		if (k == Kind.UNSTUCK && kit.busy.held(kit.tick()) != null) return null;
 		return reflexes.get(k).trigger(mc, active);
 	}
 
@@ -268,17 +286,17 @@ public final class Reflexes {
 		activeTicks = 0;
 		interruptedTask = null;
 		suspendedTask = false;
-		Task t = agent.tasks.current();
+		TaskLink.Brief t = tasks.brief();
 		affectedTaskId = t == null ? 0 : t.id();
 		if (t != null && k != Kind.UNSTUCK) {
-			interruptedTask = t.name() + " " + t.progress();
-			if (k.cancelsTask) agent.tasks.interrupt(k.id());
-			else if (Channel.overlap(k.channels, t.uses())) suspendedTask = agent.tasks.suspend();
+			interruptedTask = t.summary();
+			if (k.cancelsTask) tasks.interrupt(k.id());
+			else if (Channel.overlap(k.channels, t.uses())) suspendedTask = tasks.suspend();
 		} else if (k == Kind.UNSTUCK && t != null) {
-			suspendedTask = agent.tasks.suspend();
+			suspendedTask = tasks.suspend();
 		}
-		agent.claims.take(k.channels);
-		agent.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
+		kit.claims.take(k.channels);
+		kit.log.log(ActionLog.Source.reflex, k.id() + "_start", ActionLog.Ids.task(affectedTaskId), why);
 		reflexes.get(k).begin(mc, affectedTaskId);
 	}
 
@@ -286,9 +304,10 @@ public final class Reflexes {
 	 * 與反射並行的任務要用反射拿著的通道：暫停它，反射結束後接著做。
 	 * 反射每 tick 先看任務當下那一步的宣告；沒宣告到而在出口被擋下的({@code Preempted})由 {@code TaskRunner} 呼叫。
 	 */
+	@Override
 	public synchronized void pauseTask() {
 		if (active == null || suspendedTask) return;
-		suspendedTask = agent.tasks.suspend();
+		suspendedTask = tasks.suspend();
 	}
 
 	private void end(Minecraft mc, String how) {
@@ -296,15 +315,15 @@ public final class Reflexes {
 		if (k == null) return;
 		active = null;
 		Ending ending = reflexes.get(k).end(mc, how);
-		agent.claims.giveBack();
+		kit.claims.giveBack();
 		// 脫身或撤退後記住剛才那群怪的位置：之後回家的路線看不到牠們也會繞開
 		if (ending.fled() && mc.player != null && mc.level != null) {
-			agent.danger.remember(mc, 32, agent.tick());
+			kit.danger.remember(mc, 32, kit.tick());
 			// 任務恢復時立刻起算第一段路，先發布剛記下的避怪範圍。
-			agent.danger.refresh(mc, agent.tick());
+			kit.danger.refresh(mc, kit.tick());
 		}
 		// 任務與它並行、還在跑：只收這個反射用的通道；否則全部收掉(任務暫停時沒能中斷的那一段路也在這裡停)
-		agent.handOver(mc, agent.tasks.hasRunningTask() ? k.channels : Channel.ALL);
+		kit.handOver(mc, tasks.hasRunningTask() ? k.channels : Channel.ALL);
 		boolean paused = suspendedTask;
 		String text = "reflex=" + k.id() + " kind=" + k.type + " trigger=" + Kv.quote(String.valueOf(activeReason))
 			+ " action=" + ending.action() + " result=" + how + ending.note();
@@ -313,18 +332,18 @@ public final class Reflexes {
 			case RESUME -> {
 			}
 			case CANCEL -> {
-				if (interruptedTask != null) agent.tasks.interrupt(ending.reason());
+				if (interruptedTask != null) tasks.interrupt(ending.reason());
 				suspendedTask = false;
 				cancelTask = true;
 			}
 			case FAIL -> {
 				suspendedTask = false;
-				agent.tasks.interrupt(ending.code(), ending.reason(), ending.hint());
+				tasks.interrupt(ending.code(), ending.reason(), ending.hint());
 			}
 			case FAIL_RESUMED -> {
-				if (suspendedTask) agent.tasks.resume();
+				if (suspendedTask) tasks.resume();
 				suspendedTask = false;
-				agent.tasks.interrupt(ending.code(), ending.reason(), null);
+				tasks.interrupt(ending.code(), ending.reason(), null);
 			}
 		}
 		// 與反射並行、沒被暫停的任務不受影響，不提
@@ -333,30 +352,30 @@ public final class Reflexes {
 		}
 		if (suspendedTask) {
 			if (ending.fled() && (how.equals("done") || how.equals("recovered"))) {
-				agent.tasks.events().escapeEnded();
+				tasks.events().escapeEnded();
 			}
-			agent.tasks.resume();
+			tasks.resume();
 		}
 		suspendedTask = false;
 		long taskId = affectedTaskId;
 		affectedTaskId = 0;
-		long eventId = agent.events.add("reflex", ReflexPolicy.reflexEndLevel(k.urgent(), agent.tasks.hasRunningTask()), text, "reflex");
-		agent.log.log(ActionLog.Source.reflex, k.id() + "_end", ActionLog.Ids.taskEvent(taskId, eventId), how);
+		long eventId = kit.events.add("reflex", ReflexPolicy.reflexEndLevel(k.urgent(), tasks.hasRunningTask()), text, "reflex");
+		kit.log.log(ActionLog.Source.reflex, k.id() + "_end", ActionLog.Ids.taskEvent(taskId, eventId), how);
 	}
 
 	/** 暫停時：反射全部停止，完全交給使用者。 */
 	public synchronized void stopAll() {
 		Minecraft mc = Minecraft.getInstance();
 		if (active != null) {
-			agent.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
+			kit.log.log(ActionLog.Source.reflex, active.id() + "_stopped", ActionLog.Ids.task(affectedTaskId), "暫停");
 			active = null;
 			affectedTaskId = 0;
 		}
-		agent.claims.giveBack();
+		kit.claims.giveBack();
 		suspendedTask = false;
 		for (Reflex r : reflexes.values()) r.stop(mc);
 		for (Watch w : watches) w.stop();
-		agent.body.letGo(mc);
-		agent.hands.letGo(mc);
+		kit.body.letGo(mc);
+		kit.hands.letGo(mc);
 	}
 }

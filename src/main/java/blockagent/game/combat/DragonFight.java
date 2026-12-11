@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
 import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.core.combat.CombatPolicy;
@@ -19,7 +20,6 @@ import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -93,7 +93,7 @@ public final class DragonFight {
 	/** 等待區的半徑(噴泉中心水平 8–20 格的中間)。 */
 	private static final double WAIT_RADIUS = 14;
 
-	private final Agent agent;
+	private final Kit kit;
 	private EnderDragon dragon;
 	private final Walk walk;
 	private final Set<String> used = new LinkedHashSet<>();
@@ -116,11 +116,11 @@ public final class DragonFight {
 	private double centerX, centerZ;
 	private boolean centerKnown;
 
-	public DragonFight(Agent agent, EnderDragon dragon) {
-		this.agent = agent;
+	public DragonFight(Kit kit, EnderDragon dragon) {
+		this.kit = kit;
 		this.dragon = dragon;
-		this.walk = agent.walks.open();
-		this.bite = new Bite(agent.hands);
+		this.walk = kit.walks.open();
+		this.bite = new Bite(kit.hands);
 	}
 
 	// ---- 給工具、觀察用的查詢 ----
@@ -163,7 +163,7 @@ public final class DragonFight {
 
 	/** 龍暫時不在視野裡：放開按鍵、收弓，站著等牠飛回來。 */
 	public void waitOutOfView(Minecraft mc) {
-		agent.body.standStill();
+		kit.body.standStill();
 		cancelDraw(mc);
 		bite.stop(mc);
 		halt();
@@ -196,7 +196,7 @@ public final class DragonFight {
 	// ---- 每 tick ----
 
 	public Outcome tick(Minecraft mc) {
-		agent.hands.keepUsing(mc);
+		kit.hands.keepUsing(mc);
 		blocked = null;
 		moving = false;
 		int phase = phase(dragon);
@@ -362,9 +362,9 @@ public final class DragonFight {
 			return;
 		}
 		if (drawSlot < 0 || !p.isUsingItem() || !RangedItems.isBow(p.getUseItem())) {
-			if (!agent.hands.hold(mc, RangedItems::isBow)) return;
+			if (!kit.hands.hold(mc, RangedItems::isBow)) return;
 			drawSlot = p.getInventory().getSelectedSlot();
-			agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+			kit.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 			tactic("dragon_flying");
 			return;
 		}
@@ -372,16 +372,16 @@ public final class DragonFight {
 		if (p.getTicksUsingItem() < Bow.FULL_DRAW) return;
 		Ballistics.Model model = Projectiles.releaseModel(p);
 		if (model == null || !Bow.hasClearShot(p, aim, model) || !Bow.aim(p, aim, model)) return;
-		if (!agent.guard.canShoot(p, model, p.getUseItem()).allowed()) {
+		if (!kit.guard.canShoot(p, model, p.getUseItem()).allowed()) {
 			tactic("hold_fire_protected_in_line");
 			return;
 		}
 		int drawTicks = p.getTicksUsingItem();
 		p.connection.send(new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
-		agent.hands.stopUsing(mc);
+		kit.hands.stopUsing(mc);
 		drawSlot = -1;
 		arrows++;
-		agent.archery.fired(p, dragon, agent.tick(), 0, ActionLog.Source.ai, "hunt", "bow", drawTicks, _ -> {});
+		kit.archery.fired(p, dragon, kit.tick(), 0, ActionLog.Source.ai, "hunt", "bow", drawTicks, _ -> {});
 	}
 
 	/** 要瞄的部位：頭看得到、射得到就瞄頭；否則最近的、射得到的部位。太遠(箭也飛不到)就不瞄。 */
@@ -426,16 +426,16 @@ public final class DragonFight {
 		EnderDragonPart neck = HazardScan.dragonPart(dragon, "neck", 0);
 		Entity target = parts.head().distanceTo(p.getX(), ey, p.getZ()) <= parts.neck().distanceTo(p.getX(), ey, p.getZ()) ? dragon.head : neck;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
-		agent.hands.holdWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
+		kit.hands.holdWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
 		if (p.getAttackStrengthScale(0) < CombatPolicy.READY_SWING || !p.hasLineOfSight(target)) return;
-		RuleGuard.Verdict v = agent.guard.canAttack(target);
+		RuleGuard.Verdict v = kit.guard.canAttack(target);
 		if (!v.allowed()) {
 			blocked = v;
 			return;
 		}
-		agent.log.log(ActionLog.Source.ai, "hunt_attack", "ender_dragon " + ((EnderDragonPart) target).name + " 距離 "
+		kit.log.log(ActionLog.Source.ai, "hunt_attack", "ender_dragon " + ((EnderDragonPart) target).name + " 距離 "
 			+ Combat.fmt(target.distanceTo(p)));
-		agent.attack.strike(mc, target, dragon, ActionLog.Source.ai);
+		kit.attack.strike(mc, target, dragon, ActionLog.Source.ai);
 		hits++;
 	}
 
@@ -493,7 +493,7 @@ public final class DragonFight {
 			return p.getFoodData().getFoodLevel() >= Posture.REGEN_FOOD ? Outcome.CONTINUE : Outcome.NO_FOOD;
 		}
 		if (bite.start(mc, item)) {
-			agent.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
+			kit.log.log(ActionLog.Source.ai, "hunt_eat", Inv.id(item) + " hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 		}
 		return Outcome.CONTINUE;
 	}
@@ -656,8 +656,8 @@ public final class DragonFight {
 	/** 這一 tick 按方向鍵往 dir(水平)走。 */
 	private void press(Minecraft mc, Vec3 dir, boolean sprint) {
 		LocalPlayer p = mc.player;
-		agent.body.standStill();
-		boolean forward = agent.body.walk(p, dir);
+		kit.body.standStill();
+		boolean forward = kit.body.walk(p, dir);
 		p.setSprinting(sprint && forward && p.getFoodData().hasEnoughFood() && !p.isUsingItem());
 	}
 
@@ -667,8 +667,8 @@ public final class DragonFight {
 
 	private void cancelDraw(Minecraft mc) {
 		if (drawSlot < 0) return;
-		agent.log.log(ActionLog.Source.ai, "hunt_draw_cancel", "target=ender_dragon");
-		agent.hands.cancelUse(mc, drawSlot);
+		kit.log.log(ActionLog.Source.ai, "hunt_draw_cancel", "target=ender_dragon");
+		kit.hands.cancelUse(mc, drawSlot);
 		drawSlot = -1;
 	}
 
@@ -676,12 +676,12 @@ public final class DragonFight {
 		if (t.equals(tactic)) return;
 		tactic = t;
 		used.add(t);
-		agent.log.log(ActionLog.Source.ai, "hunt_tactic", "ender_dragon：" + t);
+		kit.log.log(ActionLog.Source.ai, "hunt_tactic", "ender_dragon：" + t);
 	}
 
 	/** 暫停或結束：放開按鍵、收弓、停下 Baritone。 */
 	public void release(Minecraft mc) {
-		agent.body.standStill();
+		kit.body.standStill();
 		cancelDraw(mc);
 		bite.stop(mc);
 		walk.halt();

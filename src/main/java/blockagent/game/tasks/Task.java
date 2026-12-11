@@ -1,13 +1,13 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.step.Kit;
 import java.util.Set;
 import java.util.function.Supplier;
 import blockagent.core.body.Channel;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Walk;
-import blockagent.game.Agent;
 import blockagent.game.act.MenuOps;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -23,7 +23,7 @@ import net.minecraft.core.BlockPos;
 public abstract class Task implements StepHost {
 	public enum Status {RUNNING, DONE, FAILED, CANCELLED}
 
-	public final Agent agent;
+	public final Kit kit;
 	protected final String name;
 	/** 供 ActionLog 與跨執行緒讀取(Baritone/MCP 執行緒可能查目前任務 ID)。 */
 	volatile long id;
@@ -60,11 +60,11 @@ public abstract class Task implements StepHost {
 	/** 這個任務的走路：步驟與任務自己都經它使用導航。 */
 	private final Walk walk;
 
-	protected Task(Agent agent, String name) {
-		this.agent = agent;
+	protected Task(Kit kit, String name) {
+		this.kit = kit;
 		this.name = name;
-		this.walk = agent.walks.open();
-		this.timeoutTicks = agent.config.taskTimeoutMinutes * 60L * 20L;
+		this.walk = kit.walks.open();
+		this.timeoutTicks = kit.config.taskTimeoutMinutes * 60L * 20L;
 	}
 
 	public String name() {
@@ -241,14 +241,14 @@ public abstract class Task implements StepHost {
 	 * 不要讓 AI 誤以為是方塊本身的問題(回報成 NO_STATION 會被當成「打不開」)。
 	 */
 	protected final void failToOpen(String reason) {
-		var v = agent.guard.blockedWithin(60);
+		var v = kit.guard.blockedWithin(60);
 		if (v != null) fail(v.code(), reason + "; blocked by a rule: " + v.reason());
 		else fail(ErrorCode.NO_STATION, reason);
 	}
 
 	/** 任務有進展時呼叫。 */
 	public final void markProgress() {
-		lastProgressTick = agent.tick();
+		lastProgressTick = kit.tick();
 		progressCount++;
 	}
 
@@ -291,11 +291,11 @@ public abstract class Task implements StepHost {
 	}
 
 	public final long ticksSinceProgress() {
-		return agent.tick() - lastProgressTick;
+		return kit.tick() - lastProgressTick;
 	}
 
 	protected final long elapsed() {
-		return agent.tick() - startTick;
+		return kit.tick() - startTick;
 	}
 
 	public boolean running() {
@@ -331,14 +331,14 @@ public abstract class Task implements StepHost {
 			public Outcome tick(Minecraft mc) {
 				if (!started) {
 					started = true;
-					startTick = agent.tick();
+					startTick = kit.tick();
 					lastProgressTick = startTick;
 					startDim = mc.level.dimension();
 					start(mc);
 				} else if (paused) {
 					paused = false;
 					suspended = false;
-					long away = agent.tick() - suspendedAt;
+					long away = kit.tick() - suspendedAt;
 					startTick += away;
 					lastProgressTick += away;
 				}
@@ -354,7 +354,7 @@ public abstract class Task implements StepHost {
 				if (!started || paused || !running()) return;
 				paused = true;
 				suspended = true;
-				suspendedAt = agent.tick();
+				suspendedAt = kit.tick();
 				suspendForReflex(mc);
 			}
 

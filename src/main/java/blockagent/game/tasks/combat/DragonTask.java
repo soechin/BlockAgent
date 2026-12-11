@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
 import blockagent.game.step.Since;
@@ -9,7 +10,6 @@ import blockagent.game.world.TaskPolicy;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.DragonPolicy;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.combat.DragonFight;
 import blockagent.core.result.ErrorCode;
@@ -39,21 +39,21 @@ public final class DragonTask extends Task {
 
 	private EnderDragon dragon;
 	/** 龍從什麼時候起不在視野裡。 */
-	private final Since missing = new Since(agent::tick);
+	private final Since missing = new Since(kit::tick);
 	private final DragonFight fight;
 	/** 龍是什麼時候倒下的；還沒倒下就沒記。 */
-	private final Since killed = new Since(agent::tick);
+	private final Since killed = new Since(kit::tick);
 	private float lastHp;
 	private int lastPhase = -1;
 	private Vec3 lastPos;
 	/** 打倒並等到出口門之後給 AI 的結果。 */
 	private String outcome = "";
 
-	public DragonTask(Agent agent, EnderDragon dragon) {
-		super(agent, "hunt");
+	public DragonTask(Kit kit, EnderDragon dragon) {
+		super(kit, "hunt");
 		this.dragon = dragon;
 		this.timeoutTicks = 20L * 60 * 20;
-		this.fight = new DragonFight(agent, dragon);
+		this.fight = new DragonFight(kit, dragon);
 		this.lastHp = dragon.getHealth();
 	}
 

@@ -1,9 +1,9 @@
 package blockagent.game.tasks.entity;
 
+import blockagent.game.step.Kit;
 import blockagent.core.entity.Loot;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
@@ -43,8 +43,8 @@ public final class UseEntityTask extends EntityTask {
 	private final Set<Integer> drops = new HashSet<>();
 	private int picked;
 
-	public UseEntityTask(Agent agent, Entity target, Item item) {
-		super(agent, "use_on_entity", target);
+	public UseEntityTask(Kit kit, Entity target, Item item) {
+		super(kit, "use_on_entity", target);
 		events.whenItemSpawned(this::onItemSpawn);
 		events.whenItemPickedUp((drop, _) -> onItemPickedUp(drop));
 		this.item = item;
@@ -146,7 +146,7 @@ public final class UseEntityTask extends EntityTask {
 		}
 		if (afloat(mc, drop)) {
 			return Steps.until(m -> !drop.isAlive() || !afloat(m, drop), m -> {
-				if (agent.control.userLooking()) {
+				if (kit.userLooking()) {
 					tread(false);
 				} else {
 					Moves.lookAt(m.player, drop.position());
@@ -171,7 +171,7 @@ public final class UseEntityTask extends EntityTask {
 
 	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
 	private void tread(boolean forward) {
-		agent.body.press(Body.Key.JUMP);
-		agent.body.press(Body.Key.FORWARD, forward);
+		kit.body.press(Body.Key.JUMP);
+		kit.body.press(Body.Key.FORWARD, forward);
 	}
 }

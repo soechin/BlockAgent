@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
 import blockagent.core.result.Outcome;
@@ -16,7 +17,6 @@ import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.StuckPolicy;
-import blockagent.game.Agent;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
@@ -95,25 +95,25 @@ public final class BuildTask extends Task {
 	private static final int COLLECT_RETARGET_TICKS = 20;
 
 	/** 牆：依 clear_natural 清掉阻擋的花草與天然方塊。 */
-	public BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Set<BlockPos> targets, Block material,
+	public BuildTask(Kit kit, String name, String what, BlockPos min, BlockPos max, Set<BlockPos> targets, Block material,
 					 Map<BlockPos, BlockState> clear, Set<BlockPos> reserved) {
-		this(agent, name, what, min, max, BuildTarget.uniform(targets, material), clear, Set.of(), Map.of(), Set.of(), reserved);
+		this(kit, name, what, min, max, BuildTarget.uniform(targets, material), clear, Set.of(), Map.of(), Set.of(), reserved);
 	}
 
 	/**
 	 * 藍圖。{@code clear} 是要清掉的格子(花草、天然方塊和自己蓋的舊設計，由上往下)，{@code demolish} 是其中屬於舊設計的；
 	 * {@code doors} 最後一扇一扇裝上；{@code protectedCells} 是設計裡的格子，Baritone 不能拆也不能拿來墊腳。
 	 */
-	public BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Map<BlockPos, BuildTarget> targets,
+	public BuildTask(Kit kit, String name, String what, BlockPos min, BlockPos max, Map<BlockPos, BuildTarget> targets,
 					 Map<BlockPos, BlockState> clear, Set<BlockPos> demolish, Map<BlockPos, BuildTarget> doors,
 					 Set<BlockPos> protectedCells) {
-		this(agent, name, what, min, max, targets, clear, protectedCells, doors, demolish, Set.of());
+		this(kit, name, what, min, max, targets, clear, protectedCells, doors, demolish, Set.of());
 	}
 
-	private BuildTask(Agent agent, String name, String what, BlockPos min, BlockPos max, Map<BlockPos, BuildTarget> targets,
+	private BuildTask(Kit kit, String name, String what, BlockPos min, BlockPos max, Map<BlockPos, BuildTarget> targets,
 					  Map<BlockPos, BlockState> clear, Set<BlockPos> protectedCells, Map<BlockPos, BuildTarget> doors,
 					  Set<BlockPos> demolish, Set<BlockPos> reserved) {
-		super(agent, name);
+		super(kit, name);
 		events.whenSelfPlaced((pos, _) -> onSelfPlaced(pos));
 		this.what = what;
 		this.origin = min;
@@ -137,9 +137,9 @@ public final class BuildTask extends Task {
 		this.clearQueue = new ArrayDeque<>(clear.entrySet());
 		this.clearPending = new HashSet<>(clear.keySet());
 		this.demolish = Set.copyOf(demolish);
-		this.doors = new DoorPlacer(agent, doors);
-		this.placer = new BlueprintPlacer(agent, this.targets, this.forbiddenScaffolds, this.reserved, this.doors);
-		this.removal = new RemoveScaffold(this, agent.guard, agent.hands, agent.log, scaffold, this::markProgress);
+		this.doors = new DoorPlacer(kit, doors);
+		this.placer = new BlueprintPlacer(kit, this.targets, this.forbiddenScaffolds, this.reserved, this.doors);
+		this.removal = new RemoveScaffold(this, kit.guard, kit.hands, kit.log, scaffold, this::markProgress);
 		publishSite();
 	}
 
@@ -176,7 +176,7 @@ public final class BuildTask extends Task {
 	/** 這一層正要蓋的建材與快捷列上的墊腳方塊留在快捷列。 */
 	private Predicate<ItemStack> hotbarKeep() {
 		Minecraft mc = Minecraft.getInstance();
-		Item scaffold = mc.player == null ? null : Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems());
+		Item scaffold = mc.player == null ? null : Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems());
 		return s -> staged.contains(s.getItem()) || s.getItem() == scaffold;
 	}
 
@@ -204,8 +204,8 @@ public final class BuildTask extends Task {
 			if (wanted.size() == 8) break;
 		}
 		staged = Set.copyOf(wanted);
-		if (prepareScaffold && !Creative.isCreative(mc)) agent.hands.stageScaffold(mc, _ -> false);
-		for (Item item : wanted) agent.hands.stage(mc, stack -> stack.is(item));
+		if (prepareScaffold && !Creative.isCreative(mc)) kit.hands.stageScaffold(mc, _ -> false);
+		for (Item item : wanted) kit.hands.stage(mc, stack -> stack.is(item));
 	}
 
 	/** 這次建造設計本身要放置的目標格(含門)，供 client thread 分辨正式建造與尋路墊腳。 */
@@ -264,9 +264,9 @@ public final class BuildTask extends Task {
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		publishSite();
-		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, agent.nav.scaffoldItems());
+		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, kit.nav.scaffoldItems());
 		String dim = level.dimension().identifier().toString();
-		for (BlockPos old : agent.takeBuildScaffolds(dim)) {
+		for (BlockPos old : kit.carry.takeScaffolds(dim)) {
 			if (!targets.containsKey(old) && !doors.covers(old)) scaffold.add(old);
 		}
 		stageMaterials(mc, true);
@@ -312,7 +312,7 @@ public final class BuildTask extends Task {
 			BlockPos p = entry.getKey();
 			BlockState seen = entry.getValue();
 			BlockState st = level.getBlockState(p);
-			if (st.isAir() || st.canBeReplaced() && !agent.guard.clearablePlant(level, p, st)) {
+			if (st.isAir() || st.canBeReplaced() && !kit.guard.clearablePlant(level, p, st)) {
 				// 挖掉了(或自己消失)
 				if (st.isAir() && p.equals(clearSent)) cleared(p, seen);
 				dropClear(null);
@@ -323,7 +323,7 @@ public final class BuildTask extends Task {
 				continue;
 			}
 			Step walk = WalkTo.toward(this, Goals.near(p, 2), p, m -> Reach.canReach(m.player, p), _ -> cannotClear("unreachable"));
-			Step dig = Steps.mapFailure(Steps.seq(Steps.run(_ -> clearSent = p), Steps.perform(new BreakBlock(agent.hands, p))),
+			Step dig = Steps.mapFailure(Steps.seq(Steps.run(_ -> clearSent = p), Steps.perform(new BreakBlock(kit.hands, p))),
 				o -> cannotClear(o.kind() == Outcome.Kind.TIMEOUT ? "too_hard" : "rule"));
 			Step one = Steps.seq(walk, dig, Steps.run(_ -> {
 				cleared(p, seen);
@@ -351,7 +351,7 @@ public final class BuildTask extends Task {
 		if (demolish.contains(p)) demolished++;
 		else {
 			dug++;
-			if (!agent.guard.clearablePlant(level, p, seen)) dugSolid = true;
+			if (!kit.guard.clearablePlant(level, p, seen)) dugSolid = true;
 		}
 		clearSent = null;
 		markProgress();
@@ -449,7 +449,7 @@ public final class BuildTask extends Task {
 	protected void tidy(Minecraft mc) {
 		super.tidy(mc);
 		if (!running() && !scaffold.isEmpty() && mc.level != null) {
-			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
+			kit.carry.rememberScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}
 

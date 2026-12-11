@@ -1,9 +1,9 @@
 package blockagent.game.tasks.build;
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
@@ -45,8 +45,8 @@ public final class PlaceTask extends Task {
 	private boolean clicked;
 	private BlockState placed;
 
-	public PlaceTask(Agent agent, ClientLevel level, BlockPos pos, Item item, Direction facing, String half, boolean sneak, Facing.Plan plan) {
-		super(agent, "place_block");
+	public PlaceTask(Kit kit, ClientLevel level, BlockPos pos, Item item, Direction facing, String half, boolean sneak, Facing.Plan plan) {
+		super(kit, "place_block");
 		this.level = level;
 		this.pos = pos.immutable();
 		this.item = item;
@@ -83,7 +83,7 @@ public final class PlaceTask extends Task {
 			// 點下去之後被打斷：回來時那一格已經是要放的方塊，就只剩核對
 			if (clicked && at(pos).is(plan.predicted().getBlock())) return _ -> verify(null);
 			clicked = false;
-			PlaceBlock click = new PlaceBlock(agent.guard, agent.tracker, agent.hands, pos, s -> s.is(item)).hitting(plan.hit())
+			PlaceBlock click = new PlaceBlock(kit.guard, kit.tracker, kit.hands, pos, s -> s.is(item)).hitting(plan.hit())
 				.failing(ErrorCode.INVALID_ARGUMENT, "no " + Inv.id(item) + " in hand", "could not place (that face does not accept it)");
 			return Steps.seq(
 				this::takeInHand,
@@ -96,7 +96,7 @@ public final class PlaceTask extends Task {
 		// 轉向與蹲下要一直維持到點下去的那個 tick
 		Step posture = m -> {
 			Moves.lookAngles(m.player, plan.yaw(), plan.pitch());
-			if (sneak) agent.body.press(Body.Key.SNEAK);
+			if (sneak) kit.body.press(Body.Key.SNEAK);
 			return Outcome.PENDING;
 		};
 		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"),
@@ -115,7 +115,7 @@ public final class PlaceTask extends Task {
 
 	private Outcome takeInHand(Minecraft mc) {
 		if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-		if (agent.hands.holdOrFromOffhand(mc, s -> s.is(item))) return Outcome.OK;
+		if (kit.hands.holdOrFromOffhand(mc, s -> s.is(item))) return Outcome.OK;
 		return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
 	}
 

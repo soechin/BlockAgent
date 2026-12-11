@@ -207,7 +207,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		boolean[] sawEating = {false};
 		int[] reached = {0};
 		int[] held = {0};
-		var task = new blockagent.game.tasks.Task(k.agent(), "test_wait_then_hold") {
+		var task = new blockagent.game.tasks.Task(k.agent().kit, "test_wait_then_hold") {
 			@Override
 			public String describe() {
 				return "測試";

@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.step.Kit;
 import blockagent.core.StuckPolicy;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.items.ItemMatcher;
@@ -9,7 +10,6 @@ import blockagent.core.result.Outcome;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.world.TunnelPlanner.Dir;
 import blockagent.core.world.TunnelPlanner.Mode;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
@@ -97,9 +97,9 @@ public final class DigTunnelTask extends Task {
 	/** 沿途露出礦脈紀錄：key=礦種短名，value=已記錄的礦脈座標集合(去重並保留順序)。 */
 	private final Map<String, Set<BlockPos>> seenOres = new LinkedHashMap<>();
 
-	public DigTunnelTask(Agent agent, Mode mode, Dir dir, int targetSteps, int torchEvery,
+	public DigTunnelTask(Kit kit, Mode mode, Dir dir, int targetSteps, int torchEvery,
 						 Set<Block> stopOnBlocks, ItemMatcher toolMatcher) {
-		super(agent, "dig_tunnel");
+		super(kit, "dig_tunnel");
 		this.mode = mode;
 		this.dir = dir;
 		this.targetSteps = targetSteps;
@@ -208,11 +208,11 @@ public final class DigTunnelTask extends Task {
 		BlockPos at = anchor;
 		BlockPos floor = at.below();
 		if (!cur.isAir() && !cur.canBeReplaced() || !mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
-			|| !agent.guard.canPlaceInto(mc.level, at).allowed()) {
+			|| !kit.guard.canPlaceInto(mc.level, at).allowed()) {
 			missedTorches.add(at);
 			return null;
 		}
-		PlaceBlock torch = new PlaceBlock(agent.guard, agent.tracker, agent.hands, at, s -> s.is(Items.TORCH)).offhandToo()
+		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(Items.TORCH)).offhandToo()
 			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(at),
 				"could not place a torch at " + Fmt.pos(at));
 		Step place = Steps.seq(Steps.run(_ -> torchSentAt = at), Steps.perform(torch), Steps.run(_ -> {
@@ -328,7 +328,7 @@ public final class DigTunnelTask extends Task {
 		if (st.getDestroySpeed(mc.level, bp) < 0) {
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "hit unbreakable block " + RuleGuard.shortId(st) + " at " + Fmt.pos(bp));
 		}
-		RuleGuard.Verdict v = agent.guard.canBreak(mc.level, bp);
+		RuleGuard.Verdict v = kit.guard.canBreak(mc.level, bp);
 		return v.allowed() ? Outcome.OK : Outcome.refused(v.code(), v.reason()).hint(v.hint());
 	}
 
@@ -368,7 +368,7 @@ public final class DigTunnelTask extends Task {
 			if (++digs > sliceCells.size() + MAX_REFILLS) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "falling blocks keep refilling " + Fmt.pos(bp));
 			return breakable(mc, bp, st);
 		};
-		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(agent.hands, bp).tool(toolMatcher).forDrops()), o -> {
+		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(kit.hands, bp).tool(toolMatcher).forDrops()), o -> {
 			if (o.code() != ErrorCode.PATH_BLOCKED) return new Outcome(o.kind(), o.code(), o.reason() + " at " + Fmt.pos(bp), o.hint());
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "block " + Fmt.pos(bp) + " out of reach from " + Fmt.pos(Minecraft.getInstance().player.blockPosition()));
 		});
@@ -402,9 +402,9 @@ public final class DigTunnelTask extends Task {
 		public Outcome tick(Minecraft mc) {
 			Vec3 center = Vec3.atBottomCenterOf(nextStand);
 			Moves.lookAt(mc.player, new Vec3(center.x, mc.player.getEyeY(), center.z));
-			agent.body.press(Body.Key.FORWARD);
+			kit.body.press(Body.Key.FORWARD);
 			boolean climbing = mode == Mode.STAIRS_UP && nextStand.getY() > TunnelPlanner.standY(mc.player.getY());
-			agent.body.press(Body.Key.JUMP, jump && climbing && mc.player.onGround());
+			kit.body.press(Body.Key.JUMP, jump && climbing && mc.player.onGround());
 			return Outcome.PENDING;
 		}
 

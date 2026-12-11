@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.game.step.Kit;
 import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.game.act.Bite;
@@ -11,7 +12,6 @@ import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.combat.Combat;
 import blockagent.game.combat.CoverRoute;
@@ -54,10 +54,10 @@ final class RetreatReflex implements Reflex {
 	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
 	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final Walk walk;
 	private final CoverRoute coverRoute;
-	private final ShieldGuard guard = new ShieldGuard();
+	private final ShieldGuard guard;
 	private final Dodge dodge = new Dodge();
 
 	private int plannedAt;
@@ -76,11 +76,12 @@ final class RetreatReflex implements Reflex {
 	private long lastDodgeLog = Long.MIN_VALUE;
 	private final Bite bite;
 
-	RetreatReflex(Agent agent) {
-		this.agent = agent;
-		this.walk = agent.walks.open();
+	RetreatReflex(Kit kit) {
+		this.kit = kit;
+		this.walk = kit.walks.open();
 		this.coverRoute = new CoverRoute(walk);
-		this.bite = new Bite(agent.hands);
+		this.guard = new ShieldGuard(kit.blazeWatch);
+		this.bite = new Bite(kit.hands);
 	}
 
 	@Override
@@ -101,7 +102,7 @@ final class RetreatReflex implements Reflex {
 
 	/** 剛因為回不了血放棄撤退，之後還沒再被打：這段時間內不再撤。 */
 	boolean gaveUp() {
-		return agent.tick() < quietUntil && agent.observation.lastAttackedTick() <= quietFrom;
+		return kit.tick() < quietUntil && kit.observation.lastAttackedTick() <= quietFrom;
 	}
 
 	@Override
@@ -218,7 +219,7 @@ final class RetreatReflex implements Reflex {
 	@Override
 	public String act(Minecraft mc, int activeTicks) {
 		LocalPlayer p = mc.player;
-		agent.hands.keepUsing(mc);
+		kit.hands.keepUsing(mc);
 		// 保命動作照戰鬥同一張優先序表(Tactics)；撤退會其中四種：避爆、打回投射物、閃箭、舉盾
 		Guarding now = new Guarding(mc, activeTicks);
 		Tactics.Move move = null;
@@ -226,13 +227,13 @@ final class RetreatReflex implements Reflex {
 			if (now.perform(move)) return null;
 		}
 		boolean hard = Combat.hardDifficulty(p);
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(agent.hands, mc);
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND) ShieldGuard.lower(kit.hands, mc);
 		if (stance == Posture.Stance.RETREAT) {
 			if (wanted == Posture.Stance.RECOVER) {
 				stance = Posture.Stance.RECOVER;
 				recoverSince = activeTicks;
 				walk.halt();
-				agent.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
+				kit.log.log(ActionLog.Source.reflex, "retreat_recover", "hp=" + Math.round(p.getHealth()) + " food=" + p.getFoodData().getFoodLevel());
 				return null;
 			}
 			boolean close = !Reflexes.hostiles(mc, hard ? 6 : 4).isEmpty();
@@ -249,7 +250,7 @@ final class RetreatReflex implements Reflex {
 		}
 		if (bite.started()) {
 			if (bite.chew(mc)) return null;
-			agent.hands.stopUsing(mc);
+			kit.hands.stopUsing(mc);
 		}
 		Item food = SurvivalScan.pickFood(mc);
 		if (food != null) bite.start(mc, food);
@@ -295,7 +296,7 @@ final class RetreatReflex implements Reflex {
 		private void watch() {
 			for (Sighting sighting : Sense.now(mc).threats(Combat.hardDifficulty(p) ? 6 : 4)) meleeClose |= sighting.kind() != ThreatKind.RANGED;
 			dodge.release();
-			guarding = guard.update(mc, agent.tick());
+			guarding = guard.update(mc, kit.tick());
 		}
 
 		/** 做這個動作；回傳 false 是沒做成(沒有打得到的投射物、沒有閃得開的方向)，接著問後面的。 */
@@ -303,27 +304,27 @@ final class RetreatReflex implements Reflex {
 			switch (move) {
 				case AVOID_BLAST -> avoidBlast();
 				case DEFLECT -> {
-					String deflected = Deflect.tryHit(agent, mc, ActionLog.Source.reflex);
+					String deflected = Deflect.tryHit(kit, mc, ActionLog.Source.reflex);
 					if (deflected == null) return false;
 					walk.halt();
-					agent.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
+					kit.log.log(ActionLog.Source.reflex, "retreat_deflect", deflected);
 				}
 				case DODGE_SHOT -> {
-					if (!dodge.tryDodge(mc, agent)) return false;
+					if (!dodge.tryDodge(mc, kit)) return false;
 					bite.stop(mc);
 					stance = Posture.Stance.RETREAT;
 					walk.halt();
 					plannedAt = -1000;
-					if (agent.tick() - lastDodgeLog >= LOG_EVERY_TICKS) {
-						lastDodgeLog = agent.tick();
-						agent.log.log(ActionLog.Source.reflex, "retreat_dodge", guard.source());
+					if (kit.tick() - lastDodgeLog >= LOG_EVERY_TICKS) {
+						lastDodgeLog = kit.tick();
+						kit.log.log(ActionLog.Source.reflex, "retreat_dodge", guard.source());
 					}
 				}
 				case SHIELD -> {
 					bite.stop(mc);
 					stance = Posture.Stance.RETREAT;
 					walk.halt();
-					guard.hold(agent.hands, mc);
+					guard.hold(kit.hands, mc);
 					plannedAt = -1000;
 				}
 				default -> throw new IllegalStateException("retreat cannot " + move);
@@ -337,7 +338,7 @@ final class RetreatReflex implements Reflex {
 			dodge.release();
 			stance = Posture.Stance.RETREAT;
 			plannedAt = -1000;
-			Combat.avoidBlast(mc, agent.hands, swelling, walk::halt, distance -> {
+			Combat.avoidBlast(mc, kit.hands, swelling, walk::halt, distance -> {
 				if (!walk.active() || activeTicks % BLAST_REPLAN_TICKS == 0) walk.to(Goals.away(distance, swelling.blockPosition()));
 			});
 		}
@@ -345,7 +346,7 @@ final class RetreatReflex implements Reflex {
 
 	private void releaseControls(Minecraft mc) {
 		bite.stop(mc);
-		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(agent.hands, mc);
+		if (mc.player != null && mc.gameMode != null) ShieldGuard.lower(kit.hands, mc);
 		dodge.release();
 	}
 
@@ -362,8 +363,8 @@ final class RetreatReflex implements Reflex {
 					: "find food or shelter; hp will not come back on its own");
 		}
 		if (how.equals("cannot_heal") || how.startsWith("gave_up")) {
-			quietFrom = agent.tick();
-			quietUntil = agent.tick() + RETREAT_QUIET_TICKS;
+			quietFrom = kit.tick();
+			quietUntil = kit.tick() + RETREAT_QUIET_TICKS;
 		}
 		stance = null;
 		Ending ending = Ending.resume("retreat_from_hostiles").note(suffix.toString()).fled(true);
@@ -410,7 +411,7 @@ final class RetreatReflex implements Reflex {
 		BlockPos here = player.blockPosition();
 		List<Entity> coverThreats = new ArrayList<>(shooters);
 		coverThreats.addAll(groundPursuers);
-		BlockPos cover = tooCloseForCover ? null : coverRoute.choose(mc, coverThreats, agent.tick());
+		BlockPos cover = tooCloseForCover ? null : coverRoute.choose(mc, coverThreats, kit.tick());
 		if (cover != null && !here.equals(cover) && coverGainsDistance(player, cover, groundPursuers)) {
 			walk.to(Goals.at(cover));
 			return;

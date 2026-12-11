@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
 import blockagent.game.nav.Walk;
 import blockagent.game.act.Hands;
 import java.util.function.DoubleConsumer;
@@ -23,7 +24,6 @@ import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
@@ -121,14 +121,14 @@ public final class Combat {
 	private static final int KILL_CREDIT_TICKS = 40;
 	private static final int SUBMERGED_MISS_LIMIT = 3;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final ActionLog.Source source;
 	private final String logPrefix;
 	/** 這場戰鬥自己的走路(接近、拉開、找站位)。 */
 	private final Walk walk;
 	/** true：hunt 主動去打；false：自衛反射。 */
 	private final Posture.Terms terms;
-	private final ShieldGuard guard = new ShieldGuard();
+	private final ShieldGuard guard;
 	private final CombatArchery archery;
 	private final CombatEvasion evasion;
 
@@ -182,20 +182,21 @@ public final class Combat {
 	private long lastHitTick = -1000;
 	private final Set<String> targets = new LinkedHashSet<>();
 
-	public Combat(Agent agent, ActionLog.Source source, String logPrefix, Posture.Terms terms) {
-		this.agent = agent;
+	public Combat(Kit kit, ActionLog.Source source, String logPrefix, Posture.Terms terms) {
+		this.kit = kit;
 		this.source = source;
 		this.logPrefix = logPrefix;
-		this.walk = agent.walks.open();
+		this.walk = kit.walks.open();
 		this.terms = terms;
-		this.archery = new CombatArchery(agent, source, logPrefix, this);
-		this.evasion = new CombatEvasion(agent, source, logPrefix, this);
+		this.guard = new ShieldGuard(kit.blazeWatch);
+		this.archery = new CombatArchery(kit, source, logPrefix, this);
+		this.evasion = new CombatEvasion(kit, source, logPrefix, this);
 	}
 
 	// ---- 對外靜態轉發(保留既有簽章) ----
 
-	public static Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
-		return CombatSensing.pickThreat(mc, a, ignore);
+	public static Threat pickThreat(Minecraft mc, Kit kit, Predicate<Entity> ignore) {
+		return CombatSensing.pickThreat(mc, kit, ignore);
 	}
 
 	public static CombatPolicy.Fighter assess(LocalPlayer p) {
@@ -303,7 +304,7 @@ public final class Combat {
 			|| ranged.distanceTo(mc.player) > Threats.attackRange(ranged)) return false;
 		pursuer = null;
 		engageTarget(ranged);
-		agent.log.log(source, logPrefix + "_retarget", id(ranged) + " resume_ranged");
+		kit.log.log(source, logPrefix + "_retarget", id(ranged) + " resume_ranged");
 		return true;
 	}
 
@@ -327,7 +328,7 @@ public final class Combat {
 		jumpedForCrit = false;
 		sprintWindup = false;
 		archery.resetForTarget();
-		agent.danger.setIgnoredEntity(evasion.outmatched() ? -1 : e.getId());
+		kit.danger.setIgnoredEntity(evasion.outmatched() ? -1 : e.getId());
 	}
 
 	/** 打不贏，正在(或剛)拉開距離。 */
@@ -370,7 +371,7 @@ public final class Combat {
 		if (k == ThreatKind.AVOID) return d > FLEE_RANGE;
 		// 脫身要甩掉整群才算結束
 		if (evasion.outmatched()) {
-			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, agent, target, FLEE_RANGE), evasion.unseenTicks());
+			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, kit, target, FLEE_RANGE), evasion.unseenTicks());
 		}
 		int sightLimit = evasion.ambushing() ? CombatPolicy.AMBUSH_LOST_SIGHT_TICKS : LOST_SIGHT_TICKS;
 		if (d > Threats.attackRange(target) + OUT_OF_RANGE_SLACK || lostSightTicks > sightLimit) return true;
@@ -396,13 +397,13 @@ public final class Combat {
 	public Outcome tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (gone(mc)) return Outcome.GONE;
-		agent.hands.keepUsing(mc);
+		kit.hands.keepUsing(mc);
 		// 舉著盾擋快爆的苦力怕：放下再舉要重新預熱 5 tick，擋完才讓撤退接手
 		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && nearestSwellingCreeper(mc) != null) {
-			agent.busy.claim(Occupancy.BLAST_BLOCK, Occupancy.Grip.FIRM, agent.tick() + 1);
+			kit.busy.claim(Occupancy.BLAST_BLOCK, Occupancy.Grip.FIRM, kit.tick() + 1);
 		}
 		if (startTick < 0) {
-			startTick = agent.tick();
+			startTick = kit.tick();
 			hpStart = p.getHealth();
 			lastHurtTime = p.hurtTime;
 		}
@@ -415,7 +416,7 @@ public final class Combat {
 		blocked = null;
 		Now now = new Now(mc);
 		lostSightTicks = now.los ? 0 : lostSightTicks + 1;
-		agent.danger.setIgnoredEntity(evasion.outmatched() ? -1 : target.getId());
+		kit.danger.setIgnoredEntity(evasion.outmatched() ? -1 : target.getId());
 		archery.beginTick();
 		blockingSwing = false;
 		evasion.carryWaterKeys();
@@ -553,7 +554,7 @@ public final class Combat {
 
 		@Override
 		public double nearestThreat() {
-			return CombatSensing.nearestThreat(mc, agent, target, FLEE_RANGE);
+			return CombatSensing.nearestThreat(mc, kit, target, FLEE_RANGE);
 		}
 
 		@Override
@@ -583,7 +584,7 @@ public final class Combat {
 
 		@Override
 		public boolean meleeOnTop() {
-			return CombatSensing.nearestMelee(mc, agent, target) <= GUARD_RANGE;
+			return CombatSensing.nearestMelee(mc, kit, target) <= GUARD_RANGE;
 		}
 
 		@Override
@@ -623,7 +624,7 @@ public final class Combat {
 
 		@Override
 		public long shieldHeldTicks() {
-			return agent.tick() - shieldRaisedAt;
+			return kit.tick() - shieldRaisedAt;
 		}
 
 		@Override
@@ -668,7 +669,7 @@ public final class Combat {
 
 		@Override
 		public long ticksSinceFrontSwitch() {
-			return agent.tick() - lastFrontTick;
+			return kit.tick() - lastFrontTick;
 		}
 
 		@Override
@@ -711,7 +712,7 @@ public final class Combat {
 			LivingEntity ranged = rangedObjective != null ? rangedObjective : target;
 			List<Entity> close = CombatSensing.threats(mc, target, Targeting.NEARBY);
 			Map<LivingEntity, Rival> seen = new LinkedHashMap<>();
-			for (Rival r : CombatSensing.survey(mc, agent, ignored.get())) seen.put(r.entity(), r);
+			for (Rival r : CombatSensing.survey(mc, kit, ignored.get())) seen.put(r.entity(), r);
 			List<Entity> extra = new ArrayList<>(close);
 			extra.add(front);
 			extra.add(chaser);
@@ -744,7 +745,7 @@ public final class Combat {
 			Vec3 step = evasion.plan().step();
 			if (step != null) {
 				Vec3 next = p.position().add(step.scale(travelSpeed() * Footwork.STEP_TICKS));
-				afterStep = Footwork.arriveTicks(new Footwork.Foe(mob, true, speed, agent.swingWatch.readyIn(mob, agent.tick())), next, p);
+				afterStep = Footwork.arriveTicks(new Footwork.Foe(mob, true, speed, kit.swingWatch.readyIn(mob, kit.tick())), next, p);
 			}
 			return new Targeting.Pursuit(speed, !flying, afterStep);
 		}
@@ -757,7 +758,7 @@ public final class Combat {
 				pursuer = null;
 			} else if (pursuer != nearest.entity()) {
 				pursuer = nearest.entity();
-				pressureSince = agent.tick();
+				pressureSince = kit.tick();
 			}
 		}
 
@@ -783,7 +784,7 @@ public final class Combat {
 			int reachIn = nearest == null ? Integer.MAX_VALUE : nearest.score().arrivesIn();
 			if (detoured()) {
 				int resumeWindow = Math.max(attackWindow(), Busy.STRIKE_THEN_GUARD_VS_SWING + Busy.CRIT_AIR);
-				if (agent.tick() - lastFrontTick < Targeting.FRONT_COOLDOWN || reachIn < resumeWindow) return null;
+				if (kit.tick() - lastFrontTick < Targeting.FRONT_COOLDOWN || reachIn < resumeWindow) return null;
 				return resumeRangedPursuit(mc) ? Outcome.CONTINUE : null;
 			}
 			if (switchReason() == Targeting.Why.PURSUER) {
@@ -813,7 +814,7 @@ public final class Combat {
 
 		@Override
 		public int pressedFor(int rival) {
-			return pursuer != null && pursuer.getId() == rival ? (int) (agent.tick() - pressureSince) : 0;
+			return pursuer != null && pursuer.getId() == rival ? (int) (kit.tick() - pressureSince) : 0;
 		}
 
 		@Override
@@ -973,8 +974,8 @@ public final class Combat {
 		private void sizeUp() {
 			if (me != null) return;
 			me = assessSelf(p);
-			archers = CombatSensing.archersSeeingMe(mc, agent, target);
-			meleeNear = CombatSensing.meleeThreatsNear(mc, agent, target);
+			archers = CombatSensing.archersSeeingMe(mc, kit, target);
+			meleeNear = CombatSensing.meleeThreatsNear(mc, kit, target);
 			shooters = CombatSensing.rangedPressure(mc, target, archers, me, false, false);
 			targetArmor = Inv.wornArmor(target);
 			targetToughness = Inv.armorToughness(target);
@@ -1068,7 +1069,7 @@ public final class Combat {
 				case HANDLE_HAZARD -> evasion.handleCombatFire(mc, guardActive) ? Outcome.CONTINUE : null;
 				case EAT -> evasion.eatInGap(mc) ? Outcome.CONTINUE : null;
 				case DEFLECT -> {
-					String deflected = Deflect.tryHit(agent, mc, source);
+					String deflected = Deflect.tryHit(kit, mc, source);
 					if (deflected == null) yield null;
 					archery.cancelDraw(mc, "deflect");
 					halt();
@@ -1105,14 +1106,14 @@ public final class Combat {
 					Rival to = picked();
 					if (pick.why() == Targeting.Why.MORE_URGENT) {
 						engage(new Threat(to.entity(), to.score().priority(), to.why()));
-						agent.log.log(source, logPrefix + "_retarget", to.why());
+						kit.log.log(source, logPrefix + "_retarget", to.why());
 					} else {
 						retargetFront(to.entity());
 					}
 					yield Outcome.CONTINUE;
 				}
 				case LEAVE_STEEP_FIRE -> {
-					List<Blaze> overhead = CombatSensing.overheadBlazes(mc, agent, target);
+					List<Blaze> overhead = CombatSensing.overheadBlazes(mc, kit, target);
 					yield !overhead.isEmpty() && evasion.positionForHighBlaze(mc, overhead, true) ? Outcome.CONTINUE : null;
 				}
 				case TAKE_COVER -> {
@@ -1215,7 +1216,7 @@ public final class Combat {
 					halt();
 					lowerShield(mc);
 					Moves.lookAt(p, target.getBoundingBox().getCenter());
-					agent.body.press(Body.Key.FORWARD);
+					kit.body.press(Body.Key.FORWARD);
 					p.setSprinting(true);
 					sprintWindup = true;
 					yield Outcome.CONTINUE;
@@ -1265,8 +1266,8 @@ public final class Combat {
 		/** 這個 tick 要不要擋(驚慌逃跑時不擋)，以及接下來何時會挨打。 */
 		private void watchIncoming() {
 			boolean panic = k == ThreatKind.AVOID || Tactics.tooCloseToGuard(this);
-			guardActive = !panic && guard.update(mc, agent.tick());
-			incoming = CombatSensing.incoming(mc, agent, target, guard);
+			guardActive = !panic && guard.update(mc, kit.tick());
+			incoming = CombatSensing.incoming(mc, kit, target, guard);
 		}
 
 		private boolean targetInDeepWater() {
@@ -1406,16 +1407,16 @@ public final class Combat {
 		jumpedForCrit = false;
 		sprintWindup = false;
 		beforeRaising(mc);
-		guard.hold(agent.hands, mc);
+		guard.hold(kit.hands, mc);
 		String src = guard.source();
 		tactic(src.startsWith("arrow") || src.startsWith("trident") || src.endsWith("_drawing") ? "shield_vs_bow" : "shield_block");
 	}
 
 	/** 開打時自動備戰：穿上背包裡的護甲、把盾牌換到副手。 */
 	private boolean prepare(Minecraft mc) {
-		String done = agent.hands.equipForCombat(mc);
+		String done = kit.hands.equipForCombat(mc);
 		if (done.isEmpty()) return false;
-		agent.log.log(source, logPrefix + "_equip", done);
+		kit.log.log(source, logPrefix + "_equip", done);
 		return true;
 	}
 
@@ -1425,7 +1426,7 @@ public final class Combat {
 			hitsTaken++;
 			var src = p.getLastDamageSource();
 			Entity by = src == null ? null : src.getEntity();
-			agent.log.log(source, logPrefix + "_hurt", (src == null ? "?" : src.getMsgId()) + " by=" + (by == null ? "?" : id(by))
+			kit.log.log(source, logPrefix + "_hurt", (src == null ? "?" : src.getMsgId()) + " by=" + (by == null ? "?" : id(by))
 				+ (by == null ? "" : " dist=" + fmt(by.distanceTo(p))) + " shield=" + (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND)
 				+ " tactic=" + tactic + " target=" + id(target));
 		}
@@ -1442,7 +1443,7 @@ public final class Combat {
 
 	/** 暫停(例如 HuntTask 被反射暫時接手)：收盾/收弓、放開按鍵、停下移動，但不寫 fight_summary。 */
 	public void suspend(Minecraft mc) {
-		agent.danger.setIgnoredEntity(-1);
+		kit.danger.setIgnoredEntity(-1);
 		sprintWindup = false;
 		jumpedForCrit = false;
 		if (mc.player != null && mc.gameMode != null) {
@@ -1450,7 +1451,7 @@ public final class Combat {
 			else lowerShield(mc);
 		}
 		evasion.releaseMoveKeys();
-		agent.hands.letGo(mc);
+		kit.hands.letGo(mc);
 		halt();
 	}
 
@@ -1460,7 +1461,7 @@ public final class Combat {
 	}
 
 	public void release(Minecraft mc, String how) {
-		agent.danger.setIgnoredEntity(-1);
+		kit.danger.setIgnoredEntity(-1);
 		sprintWindup = false;
 		jumpedForCrit = false;
 		if (mc.player != null && mc.gameMode != null) {
@@ -1469,7 +1470,7 @@ public final class Combat {
 			summarize(mc, how);
 		}
 		evasion.releaseMoveKeys();
-		agent.hands.letGo(mc);
+		kit.hands.letGo(mc);
 		halt();
 	}
 
@@ -1479,7 +1480,7 @@ public final class Combat {
 
 	/** 只有剛出手的目標才算自己打死的，免得把自然死亡或別人的擊殺算進來。 */
 	private boolean recentlyAttackedTarget() {
-		return target.getId() == lastHitId && agent.tick() - lastHitTick <= KILL_CREDIT_TICKS;
+		return target.getId() == lastHitId && kit.tick() - lastHitTick <= KILL_CREDIT_TICKS;
 	}
 
 	private void summarize(Minecraft mc, String how) {
@@ -1496,7 +1497,7 @@ public final class Combat {
 		int arrowHits = archery.arrowHits();
 		int arrowsEmbedded = archery.arrowsEmbedded();
 		int arrowsUnconfirmed = archery.arrowsUnconfirmed();
-		agent.log.log(source, "fight_summary", "targets=" + String.join(",", targets) + " secs=" + fmt((agent.tick() - startTick) / 20.0)
+		kit.log.log(source, "fight_summary", "targets=" + String.join(",", targets) + " secs=" + fmt((kit.tick() - startTick) / 20.0)
 			+ " tactics=" + summary() + " swings=" + swings + " crits=" + crits + " shots=" + shots
 			+ " kills=" + (kills + (killed ? 1 : 0)) + " hp=" + Math.round(hpStart) + "->" + Math.round(p.getHealth())
 			+ " hits_taken=" + hitsTaken + " shield_blocks=" + shieldBlocks + " fight=" + startTick
@@ -1522,7 +1523,7 @@ public final class Combat {
 		if (p.isWithinEntityInteractionRange(approaching, 0) && p.getAttackStrengthScale(0) >= CombatPolicy.READY_SWING) {
 			archery.cancelDraw(mc, "melee_pressure");
 			selectMeleeWeapon(mc, approaching);
-			if (p.getAttackStrengthScale(0) >= CombatPolicy.READY_SWING && agent.guard.canAttack(approaching).allowed()) {
+			if (p.getAttackStrengthScale(0) >= CombatPolicy.READY_SWING && kit.guard.canAttack(approaching).allowed()) {
 				halt();
 				Moves.lookAt(p, approaching.getBoundingBox().getCenter());
 				attackTarget(mc, approaching, false);
@@ -1543,15 +1544,15 @@ public final class Combat {
 	}
 
 	private void retargetFront(LivingEntity front) {
-		lastFrontTick = agent.tick();
+		lastFrontTick = kit.tick();
 		engageTarget(front);
-		agent.log.log(source, logPrefix + "_retarget", id(front) + " front_runner dist=" + fmt(front.distanceTo(Minecraft.getInstance().player)));
+		kit.log.log(source, logPrefix + "_retarget", id(front) + " front_runner dist=" + fmt(front.distanceTo(Minecraft.getInstance().player)));
 		tactic("front_runner");
 	}
 
 	private LivingEntity pickWinnableMelee(Minecraft mc, List<LivingEntity> archers, CombatPolicy.Fighter me,
 		List<CombatPolicy.MeleeThreat> allMelee) {
-		for (LivingEntity candidate : CombatSensing.nearbyActiveMelee(mc, agent, target)) {
+		for (LivingEntity candidate : CombatSensing.nearbyActiveMelee(mc, kit, target)) {
 			double exposedFacing = CombatSensing.rangedPressure(mc, candidate, archers, me, me.shield(), true);
 			if (Targeting.shouldClearMeleeBeforeRanged(me, candidate.getHealth(), candidate.distanceTo(mc.player),
 				allMelee, exposedFacing, Inv.wornArmor(candidate), Inv.armorToughness(candidate))) {
@@ -1563,7 +1564,7 @@ public final class Combat {
 
 	private void logOdds(CombatPolicy.Fighter me, double loss, int melee, double exposed) {
 		if (evasion.outmatched()) return;
-		agent.log.log(source, logPrefix + "_odds", id(target) + " expected_loss=" + fmt(loss) + " hp=" + fmt(me.hp()) + " melee=" + melee
+		kit.log.log(source, logPrefix + "_odds", id(target) + " expected_loss=" + fmt(loss) + " hp=" + fmt(me.hp()) + " melee=" + melee
 			+ " ranged_exposed=" + fmt(exposed) + " armor=" + me.armor() + " weapon=" + fmt(me.weaponDamage()) + " shield=" + me.shield()
 			+ " difficulty=" + Minecraft.getInstance().level.getLevelData().getDifficulty().getSerializedName());
 	}
@@ -1573,10 +1574,10 @@ public final class Combat {
 	private Inv.Weapon selectMeleeWeapon(Minecraft mc, LivingEntity opponent) {
 		LocalPlayer p = mc.player;
 		if (RuleGuard.protectedNearTarget(p, opponent) != null) {
-			if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.hold(mc, s -> !s.is(ItemTags.SWORDS));
+			if (!kit.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) kit.hands.hold(mc, s -> !s.is(ItemTags.SWORDS));
 			return Inv.bestWeapon(p, s -> s.is(ItemTags.AXES));
 		}
-		agent.hands.holdWeapon(mc, s -> true);
+		kit.hands.holdWeapon(mc, s -> true);
 		return Inv.bestWeapon(p, s -> true);
 	}
 
@@ -1615,14 +1616,14 @@ public final class Combat {
 			default -> {
 			}
 		}
-		RuleGuard.Verdict v = agent.guard.canAttack(target);
+		RuleGuard.Verdict v = kit.guard.canAttack(target);
 		if (!v.allowed()) {
 			blocked = v;
 			jumpedForCrit = false;
 			if (!hunting()) {
-				if (agent.tick() - lastHoldLog >= HOLD_LOG_TICKS) {
-					lastHoldLog = agent.tick();
-					agent.log.log(source, logPrefix + "_hold", v.reason());
+				if (kit.tick() - lastHoldLog >= HOLD_LOG_TICKS) {
+					lastHoldLog = kit.tick();
+					kit.log.log(source, logPrefix + "_hold", v.reason());
 				}
 				flee(target, BACK_OFF_DISTANCE);
 			}
@@ -1707,7 +1708,7 @@ public final class Combat {
 			if (front == null) return Incoming.NEVER;
 			Vec3 v = p.getDeltaMovement();
 			Vec3 landed = p.position().add(v.x * CombatPolicy.CRIT_AIR_DRIFT, 0, v.z * CombatPolicy.CRIT_AIR_DRIFT);
-			return Footwork.arriveTicks(new Footwork.Foe(front, true, Footwork.speedOf(front), agent.swingWatch.readyIn(front, agent.tick())), landed, p);
+			return Footwork.arriveTicks(new Footwork.Foe(front, true, Footwork.speedOf(front), kit.swingWatch.readyIn(front, kit.tick())), landed, p);
 		}
 
 		@Override
@@ -1720,17 +1721,17 @@ public final class Combat {
 		LocalPlayer p = mc.player;
 		lowerShield(mc);
 		if (crit && p.isSprinting()) p.setSprinting(false);
-		int swingNow = agent.swingWatch.readyIn(opponent, agent.tick());
-		agent.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
+		int swingNow = kit.swingWatch.readyIn(opponent, kit.tick());
+		kit.log.log(source, logPrefix + "_attack", id(opponent) + " 距離 " + fmt(opponent.distanceTo(p)) + (crit ? " crit" : "")
 			+ (swingNow >= 0 ? " swing_in=" + swingNow : ""));
-		agent.attack.strike(mc, opponent, source);
+		kit.attack.strike(mc, opponent, source);
 		hits++;
 		swings++;
 		if (crit) crits++;
 		jumpedForCrit = false;
 		if (opponent == target) {
 			lastHitId = target.getId();
-			lastHitTick = agent.tick();
+			lastHitTick = kit.tick();
 			evasion.clearAmbushing();
 			closest = target.distanceTo(p);
 			noCloserTicks = 0;
@@ -1746,8 +1747,8 @@ public final class Combat {
 
 	private boolean worthShooting(Minecraft mc) {
 		CombatPolicy.Fighter me = assessSelf(mc.player);
-		return CombatPolicy.worthShooting(me, target.getHealth(), CombatSensing.meleeThreatsNear(mc, agent, target),
-			CombatSensing.rangedPressure(mc, target, CombatSensing.archersSeeingMe(mc, agent, target), me, false, false),
+		return CombatPolicy.worthShooting(me, target.getHealth(), CombatSensing.meleeThreatsNear(mc, kit, target),
+			CombatSensing.rangedPressure(mc, target, CombatSensing.archersSeeingMe(mc, kit, target), me, false, false),
 			Inv.wornArmor(target), Inv.armorToughness(target));
 	}
 
@@ -1756,7 +1757,7 @@ public final class Combat {
 	}
 
 	List<Footwork.Foe> foes(Minecraft mc) {
-		return CombatSensing.foes(mc, agent, target);
+		return CombatSensing.foes(mc, kit, target);
 	}
 
 	CombatArchery archery() {
@@ -1808,7 +1809,7 @@ public final class Combat {
 	void recordHit(LivingEntity hitTarget) {
 		hits++;
 		lastHitId = hitTarget.getId();
-		lastHitTick = agent.tick();
+		lastHitTick = kit.tick();
 	}
 
 	void forcePath(Goal goal, BlockPos key) {
@@ -1826,12 +1827,12 @@ public final class Combat {
 
 	void raiseShield(Minecraft mc) {
 		beforeRaising(mc);
-		ShieldGuard.raise(agent.hands, mc);
+		ShieldGuard.raise(kit.hands, mc);
 	}
 
 	/** 舉盾前的記帳：記下舉起的時間(最短舉盾時間用)，拉到一半的弓先收掉。 */
 	void beforeRaising(Minecraft mc) {
-		if (!holdingShield(mc.player)) shieldRaisedAt = agent.tick();
+		if (!holdingShield(mc.player)) shieldRaisedAt = kit.tick();
 		if (archery.hasBowDraw(mc.player)) {
 			archery.clearShooting();
 			if (ShieldGuard.hasShield(mc.player)) {
@@ -1842,12 +1843,12 @@ public final class Combat {
 	}
 
 	void lowerShield(Minecraft mc) {
-		ShieldGuard.lower(agent.hands, mc);
+		ShieldGuard.lower(kit.hands, mc);
 	}
 
 	void relaxShield(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && agent.tick() - shieldRaisedAt < Busy.SHIELD_MIN_HOLD) return;
+		if (p.isUsingItem() && p.getUsedItemHand() == InteractionHand.OFF_HAND && kit.tick() - shieldRaisedAt < Busy.SHIELD_MIN_HOLD) return;
 		lowerShield(mc);
 	}
 
@@ -1861,7 +1862,7 @@ public final class Combat {
 		if (target instanceof Blaze && target.getY() > mc.player.getY() + BLAZE_ABOVE) {
 			double dy = target.getY() - mc.player.getY();
 			if (CombatPolicy.isBlazeOverhead(dy)) {
-				List<Blaze> overhead = CombatSensing.overheadBlazes(mc, agent, target);
+				List<Blaze> overhead = CombatSensing.overheadBlazes(mc, kit, target);
 				if (evasion.positionForHighBlaze(mc, overhead, guardActive)) return;
 				halt();
 				tactic("wait_high_blaze");
@@ -1915,7 +1916,7 @@ public final class Combat {
 		if (t.equals(tactic)) return;
 		tactic = t;
 		used.add(t);
-		agent.log.log(source, logPrefix + "_tactic", id(target) + "：" + t);
+		kit.log.log(source, logPrefix + "_tactic", id(target) + "：" + t);
 	}
 
 	static String id(Entity e) {

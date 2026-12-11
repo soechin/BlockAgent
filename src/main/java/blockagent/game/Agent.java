@@ -1,6 +1,8 @@
 package blockagent.game;
 
 
+import blockagent.game.world.Carryover;
+import blockagent.game.step.Kit;
 import blockagent.game.world.WorldEvents;
 import blockagent.core.result.Kv;
 import blockagent.game.act.AttackConfirm;
@@ -62,10 +64,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -98,10 +96,10 @@ public final class Agent {
 	public final OwnershipLedger ledger = new OwnershipLedger();
 	public final Memory memory = new Memory();
 	public final Plan plan = new Plan();
-	/** 放進熔爐還沒收回的批次(只在客戶端執行緒讀寫)。 */
-	public final blockagent.core.items.SmeltBatches smelting = new blockagent.core.items.SmeltBatches();
+	/** 這個世界裡任務之間留下來的東西(熔爐裡的批次、終界之眼的上一擲、沒拆完的鷹架)。 */
+	public final Carryover carry = new Carryover();
 	public final ActionLog log = new ActionLog();
-	public final blockagent.game.combat.ArcheryLog archery = new blockagent.game.combat.ArcheryLog(log);
+	public final blockagent.game.act.ArcheryLog archery = new blockagent.game.act.ArcheryLog(log);
 	public final RuleGuard guard;
 	public final OwnershipTracker tracker;
 	public final FillCommands fills = new FillCommands(this::tick);
@@ -118,6 +116,8 @@ public final class Agent {
 	public final Occupancy busy = new Occupancy();
 	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick, claims);
 	public final Observation observation;
+	/** 交給任務、戰鬥與反射的那一組底座。 */
+	public final Kit kit;
 	public final TaskRunner tasks;
 	public final Reflexes reflexes;
 	/** 送視角給伺服器前避開終界使者的眼睛(§8)。 */
@@ -144,25 +144,35 @@ public final class Agent {
 	private long worldEpoch;   // client thread only
 
 	private volatile String worldKey;
-	/** 這個世界上一次丟終界之眼的起點與方向，跟下一次交叉估計要塞位置；換世界清掉。client thread only。 */
-	public blockagent.core.portal.EyeTrack.Throw lastEyeThrow;
 	/** AI 用 set_status 寫在 HUD 第二行的一句話。 */
 	private volatile String statusText = "";
 	private volatile long tick;
 	/** 斷線原因(由 Mixin 在伺服器斷線時設定)；null 表示使用者自己離開。 */
 	private volatile String disconnectReason;
-	/** 前一輪建造任務因取消、反射或逾時中斷而殘留的鷹架座標，依維度記住供下次續建一併拆除(client thread only)。 */
-	private final Map<String, Set<BlockPos>> pendingScaffolds = new HashMap<>();
-
-	public void rememberBuildScaffolds(String dim, Collection<BlockPos> cells) {
-		if (dim == null || cells.isEmpty()) return;
-		pendingScaffolds.computeIfAbsent(dim, _ -> new LinkedHashSet<>()).addAll(cells);
+	/** 停下所有動作。 */
+	private void stopEverything(String reason) {
+		Minecraft mc = Minecraft.getInstance();
+		walks.release();
+		body.surrender();
+		if (mc.gameMode != null) {
+			mc.gameMode.stopDestroyBlock();
+			if (mc.player != null && mc.player.isUsingItem()) hands.surrender(mc);
+		}
+		// 取消任務之後就問不到它開過容器了，要先記下來
+		boolean opened = tasks.openedContainer();
+		// 先停下所有反射再取消任務：反過來的話，取消任務會去放掉脫困反射，斷線時那段收尾沒有保護
+		reflexes.stopAll();
+		tasks.cancel(reason);
+		if (opened && mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu) {
+			mc.player.closeContainer();
+		}
 	}
 
-	public Set<BlockPos> takeBuildScaffolds(String dim) {
-		if (dim == null) return Set.of();
-		Set<BlockPos> saved = pendingScaffolds.remove(dim);
-		return saved == null ? Set.of() : saved;
+	/** 剛死掉：取消任務，反射也停下，不然按著的跳鍵、使用鍵和盾牌會留到重生後。 */
+	private void died() {
+		tasks.cancel("died");
+		reflexes.stopAll();
+		walks.release();
 	}
 
 	private TaskPolicy taskPolicy() {
@@ -194,6 +204,12 @@ public final class Agent {
 		return instance;
 	}
 
+	/** AI 正在控制角色(工作階段進行中)；給 Mixin 用，還沒建立時是 false。 */
+	public static boolean aiInControl() {
+		Agent a = instance;
+		return a != null && a.session.isRunning();
+	}
+
 	public Agent(Config config, Path gameDir) throws IOException {
 		instance = this;
 		this.config = config;
@@ -212,17 +228,20 @@ public final class Agent {
 		this.guard = new RuleGuard(session, classifier, ledger, this::tick, this::taskPolicy, this::taskId, log, events, this::noteProblem);
 		this.attack = new Attack(attackConfirm, log, this::tick);
 		this.tracker = new OwnershipTracker(ledger, guard, this::tick, events, this::taskEvents, this::otherPlaced);
-		this.chat = new ChatGateway(this);
-		this.control = new Control(this);
+		this.chat = new ChatGateway(session, events, fills::consumeFeedback, this::taskEvents, privateFilter, chatPolicy);
+		this.control = new Control(session, config, chatPolicy, events, log, nav::freeLook, this::stopEverything);
 		this.observation = new Observation(this::tick, guard, events, log, this::activity, memory::size);
 		Sense.attackerSource(observation::attacker);
-		this.tasks = new TaskRunner(this);
-		this.reflexes = new Reflexes(this);
+		this.kit = new Kit(this::tick, config, claims, body, hands, busy, attack, archery, fills, nav, walks, guard, tracker, log, events, observation,
+			danger, burnEdges, blazeWatch, swingWatch, carry, control::userLooking);
+		this.tasks = new TaskRunner(kit, session, idle, this::noteProblem, this::planSuffix);
+		this.reflexes = new Reflexes(kit, tasks, session, control::userLooking, config.lockedReflexes);
+		tasks.attach(reflexes);
 		tracker.standing().whenItemSpawned(reflexes::onItemSpawn);
 		tracker.standing().whenItemPickedUp(reflexes::onItemPickedUp);
 		Moves.beforeAim(this::beforeAim);
-		this.gaze = new blockagent.game.reflex.GazeGuard(this);
-		this.respawn = new Respawn(this);
+		this.gaze = new blockagent.game.reflex.GazeGuard(session, log);
+		this.respawn = new Respawn(this::tick, events, log, this::died);
 		this.hud = new Hud(this);
 		this.recipes = VanillaData.fromClasspath(Agent.class.getClassLoader()).recipes();
 		Tools.registerAll(this);
@@ -326,11 +345,9 @@ public final class Agent {
 		events.takeDroppedCount();
 		tasks.clearResults();
 		tracker.reset();
-		smelting.clear();
+		carry.clear();
 		respawn.reset();
 		guard.clearCache();
-		lastEyeThrow = null;
-		pendingScaffolds.clear();
 		Path dir = dataDir.resolve("worlds").resolve(worldKey);
 		memory.load(dir.resolve("memory.json"));
 		loadLedger(dir.resolve("ownership.json"));
@@ -365,17 +382,15 @@ public final class Agent {
 	 * 在同一個世界內重置代理的所有工作階段與暫態紀錄，回到剛進世界的 {@code READY} 狀態(供共享測試世界池在場地切換時使用)。
 	 */
 	public void resetInWorld() {
-		control.stopEverything("world reset");
+		stopEverything("world reset");
 		worldEpoch++;
 		events.drainAll();
 		events.takeDroppedCount();
 		tasks.clearResults();
 		tracker.reset();
-		smelting.clear();
+		carry.clear();
 		respawn.reset();
 		guard.clearCache();
-		lastEyeThrow = null;
-		pendingScaffolds.clear();
 		ledger.clearAll();
 		memory.clear();
 		synchronized (plan) {
@@ -404,7 +419,7 @@ public final class Agent {
 	public void onDisconnect(Minecraft mc) {
 		// 先停下所有動作；斷線原因由 Mixin 在 onDisconnect 記下，但它和 Fabric 斷線事件的先後不一定，
 		// 所以等下一個 tick 再判斷是「斷線」還是「自己離開」
-		control.stopEverything("session ended");
+		stopEverything("session ended");
 		log.log(ActionLog.Source.system, "disconnect_event", disconnectReason);
 		pendingDisconnect = true;
 		if (disconnectReason != null) finishDisconnect();
@@ -421,7 +436,7 @@ public final class Agent {
 		ledgerFile = null;
 		ledger.clearTransient();
 		tracker.reset();
-		smelting.clear();
+		carry.smelting.clear();
 		memory.unload();
 		synchronized (plan) {
 			planFile = null;
@@ -760,7 +775,7 @@ public final class Agent {
 				nav.sync();
 			}
 			case ENDED -> {
-				control.stopEverything("session ended");
+				stopEverything("session ended");
 				nav.sync();
 				String why = switch (session.endReason()) {
 					case LEFT_WORLD -> "reason=left_world";
@@ -881,11 +896,7 @@ public final class Agent {
 
 	/** 換人接手：收掉這些通道上還按著的東西(腳含導航的目標與移動鍵，手是使用鍵)。 */
 	public void handOver(Minecraft mc, Set<Channel> channels) {
-		if (channels.contains(Channel.MOVE)) {
-			walks.release();
-			body.handOver(mc);
-		}
-		if (channels.contains(Channel.HANDS)) hands.handOver(mc);
+		kit.handOver(mc, channels);
 	}
 
 	private boolean userLooking() {

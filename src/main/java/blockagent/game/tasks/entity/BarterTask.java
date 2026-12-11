@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
@@ -13,7 +14,6 @@ import blockagent.game.step.WalkToEntity;
 import blockagent.game.nav.Goals;
 import blockagent.game.tasks.EntityTask;
 import blockagent.core.entity.BarterPolicy;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.scan.Threats;
 import blockagent.core.result.ErrorCode;
@@ -80,8 +80,8 @@ public final class BarterTask extends EntityTask {
 	private BarterPolicy.Stop stop;
 	private String resultText = "";
 
-	public BarterTask(Agent agent, Piglin piglin, int wanted) {
-		super(agent, "barter", piglin);
+	public BarterTask(Kit kit, Piglin piglin, int wanted) {
+		super(kit, "barter", piglin);
 		events.whenItemSpawned(this::onItemSpawn);
 		events.whenItemPickedUp(this::onItemPickedUp);
 		this.wanted = wanted;
@@ -98,7 +98,7 @@ public final class BarterTask extends EntityTask {
 	 * 牠們的敵意是因為剛才沒穿金甲，等一下就會消。
 	 */
 	private boolean ignoresDefenseThreat(Entity e, Entity attacker) {
-		return e instanceof Piglin && e != attacker && agent.tick() < calmAt;
+		return e instanceof Piglin && e != attacker && kit.tick() < calmAt;
 	}
 
 	@Override
@@ -143,7 +143,7 @@ public final class BarterTask extends EntityTask {
 			return;
 		}
 		wore = name;
-		calmAt = agent.tick() + CALM_TICKS;
+		calmAt = kit.tick() + CALM_TICKS;
 	}
 
 	/** 一個金錠一輪，直到該停為止；停下的原因由 {@link #conclude} 轉成結果。 */
@@ -169,7 +169,7 @@ public final class BarterTask extends EntityTask {
 	private Outcome keepGoing(Minecraft mc) {
 		var p = mc.player;
 		boolean here = present(mc) && target.distanceTo(p) <= RANGE;
-		boolean angry = agent.tick() >= calmAt && Threats.angry(target);
+		boolean angry = kit.tick() >= calmAt && Threats.angry(target);
 		BarterPolicy.Stop s = BarterPolicy.beforeGive(given, wanted, Inv.count(p, Items.GOLD_INGOT), here, angry, Inv.freeSlots(p));
 		return s == BarterPolicy.Stop.NONE ? Outcome.OK : stopping(s);
 	}

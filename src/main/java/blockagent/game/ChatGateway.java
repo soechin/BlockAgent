@@ -1,5 +1,11 @@
 package blockagent.game;
 
+import blockagent.core.Session;
+import blockagent.core.EventQueue;
+import java.util.function.Predicate;
+import blockagent.game.world.WorldEvents;
+import blockagent.core.PrivateMessageFilter;
+import java.util.function.Supplier;
 import blockagent.core.ChatPolicy;
 import blockagent.core.Event;
 import com.mojang.authlib.GameProfile;
@@ -28,11 +34,26 @@ public final class ChatGateway {
 	private static final ThreadLocal<Boolean> AI_SENDING = ThreadLocal.withInitial(() -> false);
 	private static final ThreadLocal<Boolean> USER_SENDING = ThreadLocal.withInitial(() -> false);
 
-	private final Agent agent;
+	private final Session session;
+	private final EventQueue events;
+	private final Predicate<Component> fillFeedback;
+	private final Supplier<WorldEvents> taskEvents;
+	private final PrivateMessageFilter privateFilter;
+	private final ChatPolicy chatPolicy;
 	private final Deque<Line> recent = new ArrayDeque<>();
 
-	ChatGateway(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param fillFeedback 這則系統訊息是自己送的填充指令的回覆(是的話吃掉，不轉交)
+	 * @param taskEvents   目前任務訂閱的世界事件
+	 */
+	ChatGateway(Session session, EventQueue events, Predicate<Component> fillFeedback, Supplier<WorldEvents> taskEvents, PrivateMessageFilter privateFilter,
+			ChatPolicy chatPolicy) {
+		this.session = session;
+		this.events = events;
+		this.fillFeedback = fillFeedback;
+		this.taskEvents = taskEvents;
+		this.privateFilter = privateFilter;
+		this.chatPolicy = chatPolicy;
 	}
 
 	public static boolean aiSending() {
@@ -68,10 +89,8 @@ public final class ChatGateway {
 	 * 最後防線(docs/SPEC.md §3)要不要檢查這則聊天或指令：AI 送的一律檢查；AI 在控制時(RUNNING)，除了使用者自己從畫面送出的，
 	 * 其他來源(沒包 withAiFlag 的程式碼、Baritone、其他模組)也檢查。
 	 */
-	public static boolean mustCheckOutgoing() {
-		if (aiSending()) return true;
-		Agent a = Agent.get();
-		return a != null && a.session.isRunning() && !userSending();
+	public static boolean mustCheckOutgoing(boolean aiInControl) {
+		return aiSending() || aiInControl && !userSending();
 	}
 
 	// ---- 收 ----
@@ -88,7 +107,7 @@ public final class ChatGateway {
 
 	/** 玩家聊天。 */
 	public void onPlayerChat(Component message, PlayerChatMessage signed, GameProfile sender, ChatType.Bound params) {
-		if (!agent.session.inWorldSession()) return;
+		if (!session.inWorldSession()) return;
 		if (!isPublicChatType(params)) return; // 私訊或不認得的類型：丟棄
 		String name = sender != null ? sender.name() : params.name().getString();
 		String text;
@@ -101,23 +120,23 @@ public final class ChatGateway {
 		boolean self = isSelf(sender != null ? sender.id() : signed != null ? signed.sender() : null);
 		add(new Line(LocalTime.now().format(HM), self ? "me" : name, text, self));
 		if (!self) {
-			agent.events.add(new Event("chat", Event.Level.BATCH, name + "=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
+			events.add(new Event("chat", Event.Level.BATCH, name + "=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
 		}
 	}
 
 	/** 系統訊息。overlay 是動作列，不轉交。 */
 	public void onGameMessage(Component message, boolean overlay) {
-		if (!agent.session.inWorldSession() || agent.fills.consumeFeedback(message)) return;
+		if (!session.inWorldSession() || fillFeedback.test(message)) return;
 		String text = message.getString();
 		if (overlay) {
 			// 動作列訊息(例如「現在不能睡覺」)不轉交給 AI 的聊天，但讓任務知道失敗原因
-			agent.tasks.events().systemMessage(text);
+			taskEvents.get().systemMessage(text);
 			return;
 		}
-		if (agent.privateFilter.isPrivate(text)) return;
+		if (privateFilter.isPrivate(text)) return;
 		add(new Line(LocalTime.now().format(HM), "system", text, false));
-		agent.events.add(new Event("chat", Event.Level.BATCH, "system=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
-		agent.tasks.events().systemMessage(text);
+		events.add(new Event("chat", Event.Level.BATCH, "system=" + blockagent.core.result.Kv.quote(text), "chat", System.currentTimeMillis()));
+		taskEvents.get().systemMessage(text);
 	}
 
 	private boolean isSelf(UUID id) {
@@ -143,7 +162,7 @@ public final class ChatGateway {
 
 	/** 在 client thread 呼叫。回傳 null 表示送出成功，否則是被拒絕的結果。 */
 	public ChatPolicy.Rejected say(String raw) {
-		var r = agent.chatPolicy.prepare(raw);
+		var r = chatPolicy.prepare(raw);
 		if (r instanceof ChatPolicy.Rejected rej) return rej;
 		String msg = ((ChatPolicy.Ok) r).message();
 		var conn = Minecraft.getInstance().getConnection();

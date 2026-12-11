@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.step.OpenMenu;
@@ -13,7 +14,6 @@ import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.WorkstationPolicy;
 import blockagent.core.items.WorkstationPolicy.BrewState;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -65,9 +65,9 @@ public final class BrewTask extends Task {
 	private String finishText;
 
 	/** {@code action=brew}；{@code stand} 為 null 時從背包放一座釀造台。 */
-	public BrewTask(Agent agent, BlockPos stand, Item reagent, Predicate<ItemStack> brewable, int count,
+	public BrewTask(Kit kit, BlockPos stand, Item reagent, Predicate<ItemStack> brewable, int count,
 					Predicate<ItemStack> pullOffhandKeep) {
-		super(agent, "brew");
+		super(kit, "brew");
 		this.mode = Mode.BREW;
 		this.stand = stand == null ? null : stand.immutable();
 		this.reagent = reagent;
@@ -77,8 +77,8 @@ public final class BrewTask extends Task {
 	}
 
 	/** {@code action=list|take}。 */
-	public BrewTask(Agent agent, Mode mode, BlockPos stand) {
-		super(agent, "brew");
+	public BrewTask(Kit kit, Mode mode, BlockPos stand) {
+		super(kit, "brew");
 		this.mode = mode;
 		this.stand = stand.immutable();
 		this.reagent = null;
@@ -114,7 +114,7 @@ public final class BrewTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
+			if (!kit.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then brew again");
 			}
@@ -136,19 +136,19 @@ public final class BrewTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (stand != null && (!placedOwn || Stations.is(mc.level.getBlockState(stand), Station.BREWING_STAND))) return null;
 		String hint = "craft brewing_stand (blaze_rod + 3 cobblestone)";
-		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand").hint(hint));
 		stand = spot;
 		placedOwn = true;
-		return Steps.mapFailure(Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))
+		return Steps.mapFailure(Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))
 			.unlessAlready(st -> Stations.is(st, Station.BREWING_STAND))
 			.failing(ErrorCode.NO_STATION, "no brewing_stand in inventory", "could not place the brewing stand")),
 			o -> o.kind() == Outcome.Kind.UNMET ? o.hint(hint) : o);
 	}
 
 	private Step useStand() {
-		OpenMenu screen = new OpenMenu(this, agent.guard, stand, menu -> menu instanceof BrewingStandMenu)
-			.emptyHanded(agent.hands).failing("brewing stand screen did not open at " + Fmt.pos(stand))
+		OpenMenu screen = new OpenMenu(this, kit.guard, stand, menu -> menu instanceof BrewingStandMenu)
+			.emptyHanded(kit.hands).failing("brewing stand screen did not open at " + Fmt.pos(stand))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, loaded
 				? "cannot get back to the brewing stand at " + Fmt.pos(stand) + "; the bottles are in it"
 				: "cannot reach the brewing stand at " + Fmt.pos(stand)))

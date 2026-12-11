@@ -1,5 +1,8 @@
 package blockagent.game.reflex;
 
+import java.util.function.Supplier;
+import blockagent.game.world.TaskPolicy;
+import blockagent.game.step.Kit;
 import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.core.reflex.DefenseLoot;
@@ -8,7 +11,6 @@ import blockagent.game.nav.Goals;
 import blockagent.game.scan.Sense;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.combat.Combat;
 import blockagent.core.result.Kv;
@@ -46,7 +48,8 @@ final class DefenseReflex implements Reflex {
 	/** 撿戰利品的範圍外再多算這麼多格(掉落物會彈開一點)。 */
 	private static final double LOOT_RANGE_SLACK = 2.0;
 
-	private final Agent agent;
+	private final Kit kit;
+	private final Supplier<TaskPolicy> policy;
 	/** 撿戰利品的走路(打的時候由 {@link Combat} 用它自己的)。 */
 	private final Walk walk;
 	private final DefenseCooldown cooldown = new DefenseCooldown();
@@ -61,9 +64,10 @@ final class DefenseReflex implements Reflex {
 	private long lootStartTick;
 	private String tacticsSummary;
 
-	DefenseReflex(Agent agent) {
-		this.agent = agent;
-		this.walk = agent.walks.open();
+	DefenseReflex(Kit kit, Supplier<TaskPolicy> policy) {
+		this.kit = kit;
+		this.policy = policy;
+		this.walk = kit.walks.open();
 	}
 
 	@Override
@@ -92,7 +96,7 @@ final class DefenseReflex implements Reflex {
 	}
 
 	void onItemSpawn(ItemEntity item) {
-		long now = agent.tick();
+		long now = kit.tick();
 		boolean nearTarget = combat != null && combat.engaged() && combat.target() != null
 			&& item.distanceToSqr(combat.target()) <= DROP_RADIUS_SQ;
 		boolean nearKill = false;
@@ -128,10 +132,10 @@ final class DefenseReflex implements Reflex {
 			if (next != null) {
 				stopLootMoving();
 				startCombat(next);
-				agent.log.log(ActionLog.Source.reflex, "self_defense_retarget", next.why());
+				kit.log.log(ActionLog.Source.reflex, "self_defense_retarget", next.why());
 				return false;
 			}
-			long now = agent.tick();
+			long now = kit.tick();
 			long lastKill = latestNearbyKillTick(mc);
 			boolean hasNearbyKill = lastKill >= 0;
 			long ticksSinceKill = hasNearbyKill ? now - lastKill : Long.MAX_VALUE;
@@ -143,7 +147,7 @@ final class DefenseReflex implements Reflex {
 		if (!combat.finished(mc)) return false;
 		if (combat.targetDied()) {
 			if (combat.engaged() && combat.target() != null) {
-				kills.add(new Kill(combat.target().position(), agent.tick()));
+				kills.add(new Kill(combat.target().position(), kit.tick()));
 				dropsSeen = false;
 			}
 			if (combat.resumeRangedPursuit(mc)) return false;
@@ -153,7 +157,7 @@ final class DefenseReflex implements Reflex {
 				return false;
 			}
 			long lastKill = latestNearbyKillTick(mc);
-			boolean hasNearbyRecentKill = lastKill >= 0 && agent.tick() - lastKill < DefenseLoot.SPAWN_TICKS;
+			boolean hasNearbyRecentKill = lastKill >= 0 && kit.tick() - lastKill < DefenseLoot.SPAWN_TICKS;
 			boolean hasEligibleDrop = eligibleDrop(mc) != null;
 			if (DefenseLoot.shouldStart(hasEligibleDrop, hasNearbyRecentKill, Inv.freeSlots(p))) {
 				startLoot(mc);
@@ -187,11 +191,11 @@ final class DefenseReflex implements Reflex {
 
 	private String finishAndReset(Minecraft mc, String how, String baseAction) {
 		if (combat != null && combat.target() != null && combat.target().isAlive()) {
-			cooldown.put(combat.target().getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
+			cooldown.put(combat.target().getId(), kit.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
 			if (combat.outmatched() && mc.player != null) {
 				for (Entity e : Reflexes.hostiles(mc, COOLDOWN_RANGE)) {
-					cooldown.put(e.getId(), agent.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
+					cooldown.put(e.getId(), kit.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
 				}
 			}
 		}
@@ -221,32 +225,32 @@ final class DefenseReflex implements Reflex {
 
 	/** 剛收手、還在冷卻的怪物；只有在冷卻開始之後又打了自己的才提早解除。 */
 	private Predicate<Entity> coolingDown() {
-		long now = agent.tick();
+		long now = kit.tick();
 		cooldown.prune(now);
 		if (cooldown.isEmpty()) return e -> false;
-		int attackerId = agent.observation.lastAttackerId();
-		long attackedAt = agent.observation.lastAttackedTick();
+		int attackerId = kit.observation.lastAttackerId();
+		long attackedAt = kit.observation.lastAttackedTick();
 		return e -> cooldown.isCoolingDown(e.getId(), now, attackerId, attackedAt);
 	}
 
 	private Combat.Threat nextThreat(Minecraft mc) {
-		return Combat.pickThreat(mc, agent, ignored());
+		return Combat.pickThreat(mc, kit, ignored());
 	}
 
 	/** 不算威脅的怪：剛收手還在冷卻的、任務說不必理的。挑對象與戰鬥中換目標都用這一份。 */
 	private Predicate<Entity> ignored() {
 		Entity attacker = Sense.now(Minecraft.getInstance()).attacker();
-		var ignoredByTask = agent.tasks.policy().ignoredThreat();
+		var ignoredByTask = policy.get().ignoredThreat();
 		return coolingDown().or(e -> ignoredByTask.test(e, attacker));
 	}
 
 	private void retarget(Combat.Threat threat) {
 		combat.engage(threat);
-		agent.log.log(ActionLog.Source.reflex, "self_defense_retarget", threat.why());
+		kit.log.log(ActionLog.Source.reflex, "self_defense_retarget", threat.why());
 	}
 
 	private void startCombat(Combat.Threat threat) {
-		combat = new Combat(agent, ActionLog.Source.reflex, "self_defense", Posture.Terms.DEFENCE);
+		combat = new Combat(kit, ActionLog.Source.reflex, "self_defense", Posture.Terms.DEFENCE);
 		combat.ignoring(this::ignored);
 		if (threat != null) combat.engage(threat);
 	}
@@ -272,7 +276,7 @@ final class DefenseReflex implements Reflex {
 			combat = null;
 		}
 		collectingLoot = true;
-		lootStartTick = agent.tick();
+		lootStartTick = kit.tick();
 	}
 
 	private ItemEntity eligibleDrop(Minecraft mc) {

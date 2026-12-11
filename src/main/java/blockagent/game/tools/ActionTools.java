@@ -106,7 +106,7 @@ final class ActionTools {
 				if (g.has("y")) {
 					BlockPos p = new BlockPos(x, g.integer("y"), z);
 					return act(a, mc -> {
-						ToolResult r = a.tasks.start(new GotoTask(a, "goto", Goals.near(p, range), Fmt.pos(p), p), replace, null);
+						ToolResult r = a.tasks.start(new GotoTask(a.kit, "goto", Goals.near(p, range), Fmt.pos(p), p), replace, null);
 						if (r.isOk()) warnHostileDestination(a, mc, x, p.getY(), z);
 						return r;
 					});
@@ -118,7 +118,7 @@ final class ActionTools {
 							"the target is over the void: no block in any column within range",
 							"pick a target on land; walking toward it only reaches the nearest island edge");
 					}
-					ToolResult r = a.tasks.start(new GotoTask(a, "goto", goal, x + ",~," + z, x, null, z), replace, null);
+					ToolResult r = a.tasks.start(new GotoTask(a.kit, "goto", goal, x + ",~," + z, x, null, z), replace, null);
 					if (r.isOk()) warnHostileDestination(a, mc, x, null, z);
 					return r;
 				});
@@ -133,7 +133,7 @@ final class ActionTools {
 					List<BlockPos> found = BlockScan.scan(mc, blocks, r, 1, null);
 					if (found.isEmpty()) return notFoundBlocks(g.str("type"), r, blocks);
 					BlockPos p = found.getFirst();
-					return a.tasks.start(new GotoTask(a, "goto_block", Goals.beside(p), Fmt.pos(p), p), g.bool("replace", false),
+					return a.tasks.start(new GotoTask(a.kit, "goto_block", Goals.beside(p), Fmt.pos(p), p), g.bool("replace", false),
 						Kv.of().put("target", RuleGuard.shortId(mc.level.getBlockState(p))).put("pos", Fmt.pos(p)).toString());
 				});
 			});
@@ -162,7 +162,7 @@ final class ActionTools {
 					BlockState before = mc.level.getBlockState(p);
 					// 容器等方塊保留原版玩家挖掘的物品掉落與方塊實體處理。
 					if (direct && !before.hasBlockEntity()) {
-						return a.tasks.start(new CommandBlockTask(a, mc.level, p, before, Blocks.AIR.defaultBlockState()), replace, null);
+						return a.tasks.start(new CommandBlockTask(a.kit, mc.level, p, before, Blocks.AIR.defaultBlockState()), replace, null);
 					}
 					if (!Reach.canReach(mc.player, p)) return tooFar(p);
 					if (!toolMatcher.isAny() && !Creative.isCreative(mc)
@@ -172,7 +172,7 @@ final class ActionTools {
 							"no suitable tool matching " + toolMatcher.raw() + " in inventory",
 							"equip or craft a matching tool, or omit tool_match");
 					}
-					return a.tasks.start(new BreakTask(a, p, toolMatcher), replace, null);
+					return a.tasks.start(new BreakTask(a.kit, p, toolMatcher), replace, null);
 				});
 			});
 		taskTool(t, a, "place_block", "Place a block item at a position within reach, next to a solid face; waits for server "
@@ -265,7 +265,7 @@ final class ActionTools {
 						ToolResult penned = EntityTools.useLivestock(mc, mob, "cull");
 						if (penned != null) return penned;
 					}
-					return a.tasks.start(new HuntTask(a, mob), replace,
+					return a.tasks.start(new HuntTask(a.kit, mob), replace,
 						Kv.of().put("target", Fmt.entityId(mob)).put("id", mob.getId()).toString());
 				});
 			});
@@ -336,7 +336,7 @@ final class ActionTools {
 		// hunt 不會射水晶，要 AI 先用 shoot 清
 		if (!crystals.isEmpty()) hints.add("hunt does not shoot end crystals; clear them first with shoot (get_surroundings lists end_crystal)");
 		if (!hints.isEmpty()) pre.quoted("hint", String.join("; ", hints));
-		return a.tasks.start(new DragonTask(a, dragon), replace, pre.toString());
+		return a.tasks.start(new DragonTask(a.kit, dragon), replace, pre.toString());
 	}
 
 
@@ -344,7 +344,7 @@ final class ActionTools {
 		if (!Reach.canReach(mc.player, p)) return CompletableFuture.completedFuture(tooFar(p));
 		BlockState st = mc.level.getBlockState(p);
 		if (st.is(Blocks.LECTERN) && st.getValue(LecternBlock.HAS_BOOK)) {
-			return CompletableFuture.completedFuture(a.tasks.start(new LecternReadTask(a, p), false, null));
+			return CompletableFuture.completedFuture(a.tasks.start(new LecternReadTask(a.kit, p), false, null));
 		}
 		Kv at = Kv.of().put("block", RuleGuard.shortId(st)).put("pos", Fmt.pos(p));
 		if (a.tracker.placementPending(p)) {
@@ -454,7 +454,7 @@ final class ActionTools {
 		if (direct) {
 			BlockState desired = bi.getBlock().defaultBlockState();
 			if (cur == desired) return CompletableFuture.completedFuture(ToolResult.ok(Kv.of("OK already").put("item", Inv.id(item)).put("pos", Fmt.pos(p))));
-			return CompletableFuture.completedFuture(a.tasks.start(new CommandBlockTask(a, mc.level, p, cur, desired), replace, null));
+			return CompletableFuture.completedFuture(a.tasks.start(new CommandBlockTask(a.kit, mc.level, p, cur, desired), replace, null));
 		}
 		// 不貼箱子、工作台、門、按鈕這類方塊：沒蹲下右鍵會打開介面或切換方塊(跟 facing 共用判斷)
 		Direction support = null;
@@ -563,7 +563,7 @@ final class ActionTools {
 				}
 			}
 			if (cur == desired) return ToolResult.ok(Kv.of("OK already").add(at));
-			return a.tasks.start(new CommandBlockTask(a, mc.level, p, cur, desired), replace, null);
+			return a.tasks.start(new CommandBlockTask(a.kit, mc.level, p, cur, desired), replace, null);
 		}
 		if (!Reach.canReach(mc.player, p)) return tooFar(p);
 		if (a.tracker.placementPending(p)) {
@@ -571,7 +571,7 @@ final class ActionTools {
 		}
 		if (Inv.countWithOffhand(mc.player, item) == 0) return missingItem(item, 0, 1);
 		return switch (Facing.solve(mc.level, mc.player, p, bi, facing, half, sneak)) {
-			case Facing.Found f -> a.tasks.start(new PlaceTask(a, mc.level, p, item, facing, half, sneak, f.plan()), replace,
+			case Facing.Found f -> a.tasks.start(new PlaceTask(a.kit, mc.level, p, item, facing, half, sneak, f.plan()), replace,
 				Kv.of().put("against", Fmt.pos(f.plan().hit().getBlockPos())).put("click", f.plan().hit().getDirection().getSerializedName()).toString());
 			case Facing.NoFacing _ -> noFacing(at, def);
 			case Facing.NoHalf _ -> noHalf(at, def);
@@ -633,7 +633,7 @@ final class ActionTools {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", Inv.id(chosenItem)),
 				"cannot consume right now (food bar is full)");
 		}
-		return a.tasks.start(new EatTask(a, chosenItem, matcher, consumable), replace, null);
+		return a.tasks.start(new EatTask(a.kit, chosenItem, matcher, consumable), replace, null);
 	}
 
 	/**
@@ -737,7 +737,7 @@ final class ActionTools {
 		Entity e = resolveEntity(mc, target, 16, x -> x instanceof LivingEntity || x instanceof EndCrystal);
 		if (e == null || !e.isAlive()) return entityNotFound(target, 16);
 		Kv who = Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId());
-		if (e instanceof EndCrystal crystal) return CrystalTask.begin(a, mc, crystal, who, replace);
+		if (e instanceof EndCrystal crystal) return CrystalTask.begin(a.kit, a.tasks, mc, crystal, who, replace);
 		RuleGuard.Verdict v = a.guard.canAttack(e);
 		if (!v.allowed()) return ToolResult.error(v.code(), who, v.reason(), v.hint());
 		if (!p.isWithinEntityInteractionRange(e, 0)) {

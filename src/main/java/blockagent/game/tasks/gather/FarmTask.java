@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
@@ -9,7 +10,6 @@ import blockagent.core.result.Outcome;
 import blockagent.core.world.FarmWater;
 import blockagent.core.world.FarmWater.XZ;
 import blockagent.core.world.PlantLayout;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Confirm;
@@ -116,7 +116,7 @@ public final class FarmTask extends Task {
 	public record Irrigation(List<BlockPos> water, int dry, String dryWhy, BlockPos refill) {}
 
 	/** 擋住鋤頭、可以先打掉的天然植物(草、蕨、花、枯灌木、一層雪…)；作物與甜莓叢不動。 */
-	static boolean clearable(Agent a, Level level, BlockPos p, BlockState st) {
+	static boolean clearable(Kit a, Level level, BlockPos p, BlockState st) {
 		return a.guard.clearablePlant(level, p, st) && Crops.plant(st) == null;
 	}
 
@@ -125,7 +125,7 @@ public final class FarmTask extends Task {
 	 * (javap 26.3 {@code BlockTransformers}：{@code TURNS_INTO_FARMLAND} 加上 {@code UP} 是 {@code #air} 才變 {@code FARMLAND})，
 	 * 所以上面有可打掉的植物也算能種；自己的耕地重種；不是天然也不是自己的土不動。
 	 */
-	public static Survey survey(Agent a, Level level, BlockPos c1, BlockPos c2) {
+	public static Survey survey(Kit a, Level level, BlockPos c1, BlockPos c2) {
 		int y = Math.min(c1.getY(), c2.getY());
 		BlockPos min = new BlockPos(Math.min(c1.getX(), c2.getX()), y, Math.min(c1.getZ(), c2.getZ()));
 		BlockPos max = new BlockPos(Math.max(c1.getX(), c2.getX()), y, Math.max(c1.getZ(), c2.getZ()));
@@ -154,7 +154,7 @@ public final class FarmTask extends Task {
 	 * 規劃灌溉：已被水保濕的格子不管，缺水的格子由 {@link FarmWater#plan} 挑放水的地方。
 	 * 身上的水桶倒完後，附近有水源才繼續(空桶回去裝)，否則只放身上那幾桶。
 	 */
-	public static Irrigation irrigation(Agent a, Minecraft mc, Survey s) {
+	public static Irrigation irrigation(Kit a, Minecraft mc, Survey s) {
 		Level level = mc.level;
 		List<XZ> cells = s.cells().stream().map(FarmTask::xz).toList();
 		Set<XZ> dry = new HashSet<>(cells);
@@ -193,7 +193,7 @@ public final class FarmTask extends Task {
 	}
 
 	/** 挖掉這格倒水後水會留在洞裡：自己挖得動，底下和四周都擋得住水。 */
-	static boolean holdsWater(Agent a, Level level, BlockPos p) {
+	static boolean holdsWater(Kit a, Level level, BlockPos p) {
 		if (!a.guard.canBreak(level, p).allowed() || !walls(level.getBlockState(p.below()))) return false;
 		for (Direction d : Direction.Plane.HORIZONTAL) {
 			if (!walls(level.getBlockState(p.relative(d)))) return false;
@@ -292,8 +292,8 @@ public final class FarmTask extends Task {
 	 */
 	private CompletableFuture<OwnershipTracker.Confirmation> tillEcho;
 
-	public FarmTask(Agent agent, ClientLevel level, Survey survey, Irrigation irrigation, Item seed, FenceRoute.Fences fences) {
-		super(agent, "till_and_plant");
+	public FarmTask(Kit kit, ClientLevel level, Survey survey, Irrigation irrigation, Item seed, FenceRoute.Fences fences) {
+		super(kit, "till_and_plant");
 		this.level = level;
 		this.min = survey.min();
 		this.max = survey.max();
@@ -432,8 +432,8 @@ public final class FarmTask extends Task {
 			// 走到岸邊停下才瞄：邊走邊轉頭會打亂導航的走向
 			m -> canRefillAt(m, source) ? Outcome.OK : cannot(WATER_FAILED),
 			Wait.until(m -> aimBucketAt(m, source)).atMost(AIM_SOURCE_TICKS).orFail(_ -> cannot(WATER_FAILED)),
-			Steps.perform(new UseItem(agent.hands, FarmTask::emptyBucket, Confirm.BUCKET_FILLED,
-				m -> Inv.count(m.player, Items.WATER_BUCKET) > bucketsBefore).guardedBy(agent.guard)),
+			Steps.perform(new UseItem(kit.hands, FarmTask::emptyBucket, Confirm.BUCKET_FILLED,
+				m -> Inv.count(m.player, Items.WATER_BUCKET) > bucketsBefore).guardedBy(kit.guard)),
 			Steps.run(_ -> {
 				refillFails = 0;
 				markProgress();
@@ -457,7 +457,7 @@ public final class FarmTask extends Task {
 	/** 拿好空桶(優先單個的，裝滿後留在原格)並瞄準水源；搆不到或瞄不到回 false。 */
 	private boolean aimBucketAt(Minecraft mc, BlockPos source) {
 		if (!Reach.canReach(mc.player, source)) return false;
-		if (!agent.hands.hold(mc, FarmTask::singleBucket) && !agent.hands.hold(mc, FarmTask::emptyBucket)) return false;
+		if (!kit.hands.hold(mc, FarmTask::singleBucket) && !kit.hands.hold(mc, FarmTask::emptyBucket)) return false;
 		if (aimAtSource(mc, source) == null) return false;
 		bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
 		return true;
@@ -479,7 +479,7 @@ public final class FarmTask extends Task {
 		BlockPos up = w.above();
 		BlockState above = level.getBlockState(up);
 		if (!above.isAir()) {
-			if (!clearable(agent, level, up, above)) return Steps.result(cannot(BLOCKED));
+			if (!clearable(kit, level, up, above)) return Steps.result(cannot(BLOCKED));
 			return Steps.mapFailure(clearPlant(up), _ -> cannot(BLOCKED));
 		}
 		for (Direction d : Direction.Plane.HORIZONTAL) {
@@ -487,7 +487,7 @@ public final class FarmTask extends Task {
 				BlockPos nu = n.above();
 				BlockState st = level.getBlockState(nu);
 				if (!field.contains(n) || st.isAir() || stuckPlants.contains(nu) || !Reach.canReach(mc.player, nu)) continue;
-				if (!clearable(agent, level, nu, st)) continue;
+				if (!clearable(kit, level, nu, st)) continue;
 				return Steps.mapFailure(clearPlant(nu), _ -> {
 					stuckPlants.add(nu);
 					return Outcome.OK;
@@ -504,13 +504,13 @@ public final class FarmTask extends Task {
 	}
 
 	private boolean canIrrigate(BlockPos pos) {
-		return holdsWater(agent, level, pos) && !level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, pos);
+		return holdsWater(kit, level, pos) && !level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, pos);
 	}
 
 	/** 把水倒進挖好的洞，等伺服器回報那一格是水源(客戶端會先預測出水，不能憑它計數)。 */
 	private Step pour(BlockPos w) {
 		if (!level.getBlockState(w).isAir() || !canIrrigate(w)) return Steps.result(cannot(BLOCKED));
-		UseItemAt bucket = new UseItemAt(agent.guard, agent.tracker, agent.hands, s -> s.is(Items.WATER_BUCKET), w, FarmTask::isWaterSource)
+		UseItemAt bucket = new UseItemAt(kit.guard, kit.tracker, kit.hands, s -> s.is(Items.WATER_BUCKET), w, FarmTask::isWaterSource)
 			.aiming(m -> aimInto(m, w) != null);
 		return Steps.seq(Steps.run(_ -> poured = true),
 			Steps.mapFailure(Steps.perform(bucket), o -> cannot(o.kind() == Outcome.Kind.REFUSED ? BLOCKED : WATER_FAILED)));
@@ -527,8 +527,8 @@ public final class FarmTask extends Task {
 		if (!Reach.canReach(mc.player, w.below()) || level.getBlockState(w.below()).canBeReplaced()) return Steps.run(m -> missWater(m, WATER_HOLE));
 		// 優先拿原本那種土(先換到手上，放的時候就會用它)，沒有才用泥土
 		Item same = soil.asItem();
-		agent.hands.hold(mc, s -> !s.isEmpty() && s.getItem() == same);
-		PlaceBlock refill = new PlaceBlock(agent.guard, agent.tracker, agent.hands, w, s -> !s.isEmpty() && s.getItem() == same || s.is(Items.DIRT));
+		kit.hands.hold(mc, s -> !s.isEmpty() && s.getItem() == same);
+		PlaceBlock refill = new PlaceBlock(kit.guard, kit.tracker, kit.hands, w, s -> !s.isEmpty() && s.getItem() == same || s.is(Items.DIRT));
 		return Steps.mapFailure(Steps.seq(Steps.perform(refill), Steps.run(m -> missWater(m, reason))), _ -> {
 			missWater(Minecraft.getInstance(), WATER_HOLE);
 			return Outcome.OK;
@@ -623,25 +623,25 @@ public final class FarmTask extends Task {
 		BlockPos up = cell.above();
 		BlockState above = level.getBlockState(up);
 		if (above.isAir() || above.is(crop)) return null;
-		if (!clearable(agent, level, up, above)) return Steps.result(cannot(BLOCKED));
+		if (!clearable(kit, level, up, above)) return Steps.result(cannot(BLOCKED));
 		return Steps.mapFailure(clearPlant(up), _ -> cannot(BLOCKED));
 	}
 
 	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。鋤完等伺服器回送上面那格({@link #tillEcho})。 */
 	private Step till(BlockPos cell) {
 		if (Crops.farmland(level.getBlockState(cell))) return null;
-		UseBlock hoe = new UseBlock(agent.guard, agent.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
+		UseBlock hoe = new UseBlock(kit.guard, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
 		Step swing = Steps.mapFailure(Steps.within(TILL_TICKS, Steps.perform(hoe), _ -> cannot(UNTILLABLE)), o -> {
 			if (o.code() == ErrorCode.MISSING_MATERIALS) return Outcome.unmet(ErrorCode.MISSING_TOOL, "hoe is gone");
 			return cannot(o.code() == ErrorCode.PATH_BLOCKED ? UNREACHABLE : UNTILLABLE);
 		});
 		// 伺服器沒回時由 OwnershipTracker 在 CONFIRM_TICKS 後以 timeout 結束，不會卡住
-		return Steps.seq(Steps.run(_ -> tillEcho = agent.tracker.confirmBlockUpdate(level, cell.above())), swing, Wait.until(_ -> tillEcho.isDone()));
+		return Steps.seq(Steps.run(_ -> tillEcho = kit.tracker.confirmBlockUpdate(level, cell.above())), swing, Wait.until(_ -> tillEcho.isDone()));
 	}
 
 	/** 播種並等伺服器回報作物；被打斷前種下的不重種。 */
 	private Step sow(BlockPos cell) {
-		PlaceBlock seeds = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cell.above(), s -> s.getItem() == seed)
+		PlaceBlock seeds = new PlaceBlock(kit.guard, kit.tracker, kit.hands, cell.above(), s -> s.getItem() == seed)
 			.unlessAlready(st -> st.is(crop));
 		return Steps.mapFailure(Steps.perform(seeds), o -> {
 			if (o.kind() == Outcome.Kind.UNMET) return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(seed));
@@ -653,7 +653,7 @@ public final class FarmTask extends Task {
 
 	/** 挖掉一格；被規矩擋下、搆不到或挖太久({@link HarvestTask#BREAK_GIVE_UP_TICKS})都算失敗，原因由呼叫端決定。 */
 	private Step dig(BlockPos p) {
-		return Steps.within(HarvestTask.BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(agent.hands, p)),
+		return Steps.within(HarvestTask.BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(kit.hands, p)),
 			_ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
 	}
 

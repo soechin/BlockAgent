@@ -1,8 +1,8 @@
 package blockagent.game.tasks.build;
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.step.Step;
@@ -21,12 +21,12 @@ public final class BreakTask extends Task {
 	private boolean started;
 	private boolean broken;
 
-	public BreakTask(Agent agent, BlockPos pos) {
-		this(agent, pos, ItemMatcher.ANY);
+	public BreakTask(Kit kit, BlockPos pos) {
+		this(kit, pos, ItemMatcher.ANY);
 	}
 
-	public BreakTask(Agent agent, BlockPos pos, ItemMatcher toolMatcher) {
-		super(agent, "break_block");
+	public BreakTask(Kit kit, BlockPos pos, ItemMatcher toolMatcher) {
+		super(kit, "break_block");
 		this.pos = pos.immutable();
 		this.toolMatcher = toolMatcher == null ? ItemMatcher.ANY : toolMatcher;
 		this.timeoutTicks = 20 * 30;
@@ -59,7 +59,7 @@ public final class BreakTask extends Task {
 				broken = started;
 				return null;
 			}
-			return Steps.seq(Steps.run(_ -> started = true), Steps.perform(new BreakBlock(agent.hands, pos).tool(toolMatcher)),
+			return Steps.seq(Steps.run(_ -> started = true), Steps.perform(new BreakBlock(kit.hands, pos).tool(toolMatcher)),
 				Steps.run(_ -> broken = true));
 		});
 	}

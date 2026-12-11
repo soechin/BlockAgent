@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.step.WalkTo;
 import blockagent.game.step.Steps;
@@ -15,7 +16,6 @@ import blockagent.core.world.CropFacts;
 import blockagent.game.scan.Crops;
 import blockagent.game.tasks.Task;
 import blockagent.core.world.PlantLayout;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -73,14 +73,14 @@ public final class PlantTask extends Task {
 	}
 
 	/** 開工前的規劃：區域裡每個格點檢查種不種得下去。y 範圍是地面方塊的高度，每欄取範圍內最高的地面。 */
-	public static PlantLayout.Result survey(Agent agent, ClientLevel level, Item item, BlockPos c1, BlockPos c2, int spacing, boolean group) {
+	public static PlantLayout.Result survey(Kit kit, ClientLevel level, Item item, BlockPos c1, BlockPos c2, int spacing, boolean group) {
 		int minY = Math.min(c1.getY(), c2.getY()), maxY = Math.max(c1.getY(), c2.getY());
 		return PlantLayout.layout(Math.min(c1.getX(), c2.getX()), Math.min(c1.getZ(), c2.getZ()),
 			Math.max(c1.getX(), c2.getX()), Math.max(c1.getZ(), c2.getZ()), spacing, group,
-			(x, z) -> probe(agent, level, item, x, z, minY, maxY));
+			(x, z) -> probe(kit, level, item, x, z, minY, maxY));
 	}
 
-	private static PlantLayout.Cell probe(Agent agent, ClientLevel level, Item item, int x, int z, int minY, int maxY) {
+	private static PlantLayout.Cell probe(Kit kit, ClientLevel level, Item item, int x, int z, int minY, int maxY) {
 		if (!level.isLoaded(new BlockPos(x, maxY, z))) return new PlantLayout.Cell(x, maxY + 1, z, UNLOADED);
 		for (int y = maxY; y >= minY; y--) {
 			BlockPos ground = new BlockPos(x, y, z);
@@ -89,18 +89,18 @@ public final class PlantTask extends Task {
 			if (Crops.alreadyPlanted(Crops.ofPlantItem(item), st)) return new PlantLayout.Cell(x, y, z, PlantLayout.ALREADY_PLANTED);
 			// 花、樹苗、火把這類沒有碰撞又不能蓋掉的東西佔著位置，不是地面
 			if (st.getCollisionShape(level, ground).isEmpty() && st.getFluidState().isEmpty()) return new PlantLayout.Cell(x, y, z, OCCUPIED);
-			return new PlantLayout.Cell(x, y + 1, z, check(agent, level, item, ground.above()));
+			return new PlantLayout.Cell(x, y + 1, z, check(kit, level, item, ground.above()));
 		}
 		return new PlantLayout.Cell(x, minY + 1, z, NO_GROUND);
 	}
 
 	/** 這一格現在種不種得下去；null 表示可以。開工前和真的要種之前都問這裡。 */
-	static String check(Agent agent, ClientLevel level, Item item, BlockPos cell) {
+	static String check(Kit kit, ClientLevel level, Item item, BlockPos cell) {
 		BlockState ground = level.getBlockState(cell.below());
 		CropFacts crop = Crops.ofPlantItem(item);
 		if (Crops.alreadyPlanted(crop, level.getBlockState(cell))) return PlantLayout.ALREADY_PLANTED;
 		if (!roomFor(level.getBlockState(cell))) return OCCUPIED;
-		if (!agent.guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
+		if (!kit.guard.canPlaceInto(level, cell).allowed()) return PROTECTED;
 		if (!Crops.sprout(crop).defaultBlockState().canSurvive(level, cell)) return unsurvivableReason(crop, ground);
 		return null;
 	}
@@ -116,8 +116,8 @@ public final class PlantTask extends Task {
 	/** 已經點下去的那一格的序號；被打斷後回來，那一格長出植物就算種好。 */
 	private int sentIdx = -1;
 
-	public PlantTask(Agent agent, ClientLevel level, Item item, List<BlockPos> cells) {
-		super(agent, "plant");
+	public PlantTask(Kit kit, ClientLevel level, Item item, List<BlockPos> cells) {
+		super(kit, "plant");
 		this.level = level;
 		this.item = item;
 		this.block = Crops.sprout(Crops.ofPlantItem(item));
@@ -159,7 +159,7 @@ public final class PlantTask extends Task {
 
 	/** 一格一輪：走到搆得到、讓開、種下去。這一格種不成就記下原因換下一格；種子用完則整個任務失敗。 */
 	private Step nextCell() {
-		if (idx < cells.size() && sentIdx == idx && PlantLayout.ALREADY_PLANTED.equals(check(agent, level, item, cells.get(idx)))) plantedOne();
+		if (idx < cells.size() && sentIdx == idx && PlantLayout.ALREADY_PLANTED.equals(check(kit, level, item, cells.get(idx)))) plantedOne();
 		if (idx >= cells.size()) return null;
 		BlockPos cell = cells.get(idx);
 		BlockPos ground = cell.below();
@@ -198,7 +198,7 @@ public final class PlantTask extends Task {
 	private Step stepAside(BlockPos cell) {
 		Minecraft mc = Minecraft.getInstance();
 		// 等走路或其他格子的時候世界可能變了：真的要種之前再問一次
-		String why = check(agent, level, item, cell);
+		String why = check(kit, level, item, cell);
 		if (why != null) return Steps.result(cannot(why));
 		if (!occupied(mc, cell)) return null;
 		Goal aside = Goals.away(STEP_ASIDE_DISTANCE, cell);
@@ -208,11 +208,11 @@ public final class PlantTask extends Task {
 
 	private Step put(BlockPos cell) {
 		Minecraft mc = Minecraft.getInstance();
-		String why = check(agent, level, item, cell);
+		String why = check(kit, level, item, cell);
 		if (why != null) return Steps.result(cannot(why));
 		if (occupied(mc, cell)) return Steps.result(cannot(BLOCKED_BY_ENTITY));
 		if (!Reach.canReach(mc.player, cell.below())) return Steps.result(cannot(UNREACHABLE));
-		PlaceBlock place = new PlaceBlock(agent.guard, agent.tracker, agent.hands, cell, s -> s.is(item))
+		PlaceBlock place = new PlaceBlock(kit.guard, kit.tracker, kit.hands, cell, s -> s.is(item))
 			.failing(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(item), "could not plant at " + Fmt.pos(cell));
 		return Steps.seq(
 			Steps.run(_ -> sentIdx = idx),

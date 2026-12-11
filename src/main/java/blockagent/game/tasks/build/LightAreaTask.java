@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.game.step.Step;
@@ -14,7 +15,6 @@ import blockagent.game.act.PlaceBlock;
 import blockagent.game.tasks.Task;
 import blockagent.core.world.PlantLayout;
 import blockagent.core.world.SpawnLight;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.scan.LightScan;
@@ -72,8 +72,8 @@ public final class LightAreaTask extends Task {
 	/** 為什麼不再放了(放滿上限、光源用完)；沒有可補的點而結束時是 null。 */
 	private String stopped;
 
-	public LightAreaTask(Agent agent, ClientLevel level, BlockPos min, BlockPos max, Item item, int estimate) {
-		super(agent, "light_area");
+	public LightAreaTask(Kit kit, ClientLevel level, BlockPos min, BlockPos max, Item item, int estimate) {
+		super(kit, "light_area");
 		this.level = level;
 		this.min = min.immutable();
 		this.max = max.immutable();
@@ -115,7 +115,7 @@ public final class LightAreaTask extends Task {
 	/** 回報放了幾盞，以及重新掃描後還剩哪些生怪點、為什麼沒補。 */
 	@Override
 	protected String result(Minecraft mc) {
-		LightScan.Result left = LightScan.scan(agent.guard, level, min, max, block);
+		LightScan.Result left = LightScan.scan(kit.guard, level, min, max, block);
 		BlockPos from = mc.player.blockPosition();
 		Kv kv = Kv.of().put("placed", placed).putIf(stopped != null, "stopped", stopped)
 			.add(LightScan.summary(level, left, from, item, LightScan.estimate(left, from, item)));
@@ -139,7 +139,7 @@ public final class LightAreaTask extends Task {
 			stopped = "max_lights";
 			return null;
 		}
-		LightScan.Result scan = LightScan.scan(agent.guard, level, min, max, block);
+		LightScan.Result scan = LightScan.scan(kit.guard, level, min, max, block);
 		List<SpawnLight.Spot> open = scan.lightable().stream().map(LightScan.Spot::pos).filter(p -> !failed.contains(p)).map(LightScan::point).toList();
 		if (open.isEmpty()) return null;
 		if (Inv.countWithOffhand(mc.player, s -> s.is(item)) == 0) {
@@ -182,7 +182,7 @@ public final class LightAreaTask extends Task {
 	private Step stepAside(BlockPos spot) {
 		Minecraft mc = Minecraft.getInstance();
 		// 等走路的時候世界可能變了：真的要放之前再問一次
-		String why = LightScan.blocker(agent.guard, level, spot, block);
+		String why = LightScan.blocker(kit.guard, level, spot, block);
 		if (why != null) return Steps.result(cannot(why));
 		if (!occupied(mc, spot)) return null;
 		Goal aside = Goals.away(STEP_ASIDE_DISTANCE, spot);
@@ -193,11 +193,11 @@ public final class LightAreaTask extends Task {
 	/** 放下去並等伺服器回報：手上沒有了就回去重新規劃(由它收尾)，其他放不成的原因記下來換別格。 */
 	private Step put(BlockPos spot) {
 		Minecraft mc = Minecraft.getInstance();
-		String why = LightScan.blocker(agent.guard, level, spot, block);
+		String why = LightScan.blocker(kit.guard, level, spot, block);
 		if (why != null) return Steps.result(cannot(why));
 		if (occupied(mc, spot)) return Steps.result(cannot(BLOCKED_BY_ENTITY));
 		if (!Reach.canReach(mc.player, spot.below())) return Steps.result(cannot(UNREACHABLE));
-		PlaceBlock place = new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(item)).offhandToo();
+		PlaceBlock place = new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(item)).offhandToo();
 		return Steps.seq(
 			Steps.run(_ -> sent = spot),
 			Steps.mapFailure(Steps.seq(Steps.perform(place), Steps.run(_ -> {

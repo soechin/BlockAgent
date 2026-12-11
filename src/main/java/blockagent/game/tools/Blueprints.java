@@ -193,9 +193,9 @@ public final class Blueprints {
 			String summary = Kv.of().put("id", blueprint.id()).put("remove", check.digs().size()).put("note", "record is deleted when done").toString();
 			var bounds = bounds(check, design.bounds());
 			var task = check.commands()
-				? new CommandBuildTask(agent, mc.level, "build_blueprint", label, check.targets(), check.previous(), true, Map.of())
+				? new CommandBuildTask(agent.kit, mc.level, "build_blueprint", label, check.targets(), check.previous(), true, Map.of())
 					.onComplete("demolished", forget)
-				: new BuildTask(agent, "build_blueprint", label, bounds.min(), bounds.max(), Map.of(), check.digs(),
+				: new BuildTask(agent.kit, "build_blueprint", label, bounds.min(), bounds.max(), Map.of(), check.digs(),
 					check.demolish(), Map.of(), Set.of()).onComplete("demolished", forget);
 			return agent.tasks.start(task, replace, summary);
 		});
@@ -468,9 +468,9 @@ public final class Blueprints {
 		};
 		var bounds = bounds(check, design.bounds());
 		var task = check.commands()
-			? new CommandBuildTask(agent, mc.level, tool, label, check.targets(), check.previous(), true, check.doors())
+			? new CommandBuildTask(agent.kit, mc.level, tool, label, check.targets(), check.previous(), true, check.doors())
 				.onComplete("built", done)
-			: new BuildTask(agent, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
+			: new BuildTask(agent.kit, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
 		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, agent.nav.scaffoldItems());
 		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());

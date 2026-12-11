@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.PlaceBlock;
@@ -12,7 +13,6 @@ import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -55,8 +55,8 @@ public final class StonecutTask extends Task {
 	private String haltReason;
 	private String stopped;
 
-	public StonecutTask(Agent agent, BlockPos cutter, Item input, Item result, int resultPerCut, int cuts) {
-		super(agent, "stonecut");
+	public StonecutTask(Kit kit, BlockPos cutter, Item input, Item result, int resultPerCut, int cuts) {
+		super(kit, "stonecut");
 		this.cutter = cutter == null ? null : cutter.immutable();
 		this.input = input;
 		this.result = result;
@@ -97,11 +97,11 @@ public final class StonecutTask extends Task {
 	private Step placeCutter() {
 		Minecraft mc = Minecraft.getInstance();
 		if (cutter != null && (!placedOwn || Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER))) return null;
-		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter"));
 		cutter = spot;
 		placedOwn = true;
-		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.STONECUTTER)))
+		return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.STONECUTTER)))
 			.unlessAlready(st -> Stations.is(st, Station.STONECUTTER))
 			.failing(ErrorCode.NO_STATION, "no stonecutter in inventory", "could not place the stonecutter"));
 	}
@@ -109,7 +109,7 @@ public final class StonecutTask extends Task {
 	/** 下一批：確保畫面開著，先把被打斷前取出的那一批對完帳，再切一批。切夠了或停下來了就回傳 null。 */
 	private Step nextBatch() {
 		if (stopped != null || cutsDone >= cuts && !taking) return null;
-		OpenMenu screen = new OpenMenu(this, agent.guard, cutter, menu -> menu instanceof StonecutterMenu)
+		OpenMenu screen = new OpenMenu(this, kit.guard, cutter, menu -> menu instanceof StonecutterMenu)
 			.failing("stonecutter screen did not open at " + Fmt.pos(cutter));
 		Step round = Steps.seq(
 			screen.walkAndOpen(),

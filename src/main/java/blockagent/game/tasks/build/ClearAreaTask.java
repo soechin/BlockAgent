@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.StuckPolicy;
 import blockagent.game.world.TaskPolicy;
@@ -15,7 +16,6 @@ import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
-import blockagent.game.Agent;
 import blockagent.game.world.Creative;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -53,8 +53,8 @@ public final class ClearAreaTask extends Task {
 	private int changed;
 	private int unreachable;
 
-	public ClearAreaTask(Agent agent, ClientLevel level, Map<BlockPos, Block> candidates, int protectedCount) {
-		super(agent, "clear_area");
+	public ClearAreaTask(Kit kit, ClientLevel level, Map<BlockPos, Block> candidates, int protectedCount) {
+		super(kit, "clear_area");
 		events.whenSelfBroke((pos, _) -> onSelfBroke(pos));
 		events.whenServerBlock(this::onServerBlockState);
 		this.level = level;
@@ -119,7 +119,7 @@ public final class ClearAreaTask extends Task {
 		Block block = target.getValue();
 		Step work = Steps.seq(
 			Steps.defer(() -> predicted != null ? null
-				: Steps.seq(approach(pos), Steps.perform(new BreakBlock(agent.hands, pos).inSight()))),
+				: Steps.seq(approach(pos), Steps.perform(new BreakBlock(kit.hands, pos).inSight()))),
 			Wait.until(_ -> confirmed != null).atMost(CONFIRM_TICKS));
 		// 走不到、挖不掉、挖太久都由 settle 照那一格當下的樣子歸類
 		Step attempt = Steps.mapFailure(Steps.within(ATTEMPT_TICKS, work, _ -> Outcome.OK), _ -> Outcome.OK);
@@ -129,7 +129,7 @@ public final class ClearAreaTask extends Task {
 	private boolean stillThere(BlockPos pos, Block block) {
 		if (!AreaInspection.validTarget(level, pos)) return false;
 		BlockState state = level.getBlockState(pos);
-		return state.getBlock() == block && agent.guard.clearableNatural(level, pos, state);
+		return state.getBlock() == block && kit.guard.clearableNatural(level, pos, state);
 	}
 
 	private void settle(BlockPos pos, Block block) {

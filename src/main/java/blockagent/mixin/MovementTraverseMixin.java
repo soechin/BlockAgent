@@ -86,7 +86,7 @@ public abstract class MovementTraverseMixin extends Movement {
 														  BlockState state, boolean includeFalling) {
 		int[] s = blockagent$costSrc.get();
 		if (s[3] != 0) {
-			double doorCost = IronDoorSupport.traverseDoorMiningCost(ctx.bsi, s[0], s[1], s[2], x, y, z, state);
+			double doorCost = IronDoorSupport.traverseDoorMiningCost(Agent.aiInControl(), ctx.bsi, s[0], s[1], s[2], x, y, z, state);
 			if (doorCost >= 0.0d) return doorCost;
 		}
 		return MovementHelper.getMiningDurationTicks(ctx, x, y, z, state, includeFalling);

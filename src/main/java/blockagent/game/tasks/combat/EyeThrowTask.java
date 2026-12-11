@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.Inv;
 import blockagent.game.act.Confirm;
@@ -13,7 +14,6 @@ import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
 import blockagent.core.portal.EyeTrack;
 import blockagent.core.portal.PortalPlanner;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -57,8 +57,8 @@ public final class EyeThrowTask extends Task {
 	/** 眼睛的下場(shattered / dropped / picked_up)；還沒有結果是 null。 */
 	private String fate;
 
-	public EyeThrowTask(Agent agent) {
-		super(agent, "use_item");
+	public EyeThrowTask(Kit kit) {
+		super(kit, "use_item");
 		this.timeoutTicks = 20 * 20;
 	}
 
@@ -84,7 +84,7 @@ public final class EyeThrowTask extends Task {
 	 */
 	@Override
 	protected Step flow(Minecraft mc) {
-		UseItem toss = new UseItem(agent.hands, Inv.only(Items.ENDER_EYE), Confirm.EYE_THROWN, this::spotted).guardedBy(agent.guard);
+		UseItem toss = new UseItem(kit.hands, Inv.only(Items.ENDER_EYE), Confirm.EYE_THROWN, this::spotted).guardedBy(kit.guard);
 		Step thrown = Steps.defer(() -> from != null ? null : Steps.mapFailure(Steps.perform(toss), EyeThrowTask::notThrown));
 		Step flight = Wait.until(_ -> {
 			if (!eye.isRemoved()) last = eye.position();
@@ -171,7 +171,7 @@ public final class EyeThrowTask extends Task {
 			hint = "the eye barely moved; throw again a few blocks away";
 		} else {
 			var now = new EyeTrack.Throw(from.x, from.z, bearing);
-			var prev = overworld ? agent.lastEyeThrow : null;
+			var prev = overworld ? kit.carry.lastEyeThrow : null;
 			var crossing = prev == null ? null : EyeTrack.intersect(prev, now);
 			var rejection = crossing == null ? null : crossing.rejection();
 			if (crossing != null && rejection == null) {
@@ -190,7 +190,7 @@ public final class EyeThrowTask extends Task {
 					? "use the longer side baseline, or first travel toward the latest bearing if the stronghold is far"
 					: "goto side and throw again to try triangulating the stronghold";
 			}
-			if (overworld) agent.lastEyeThrow = rejection == EyeTrack.Rejection.BEHIND_START ? null : now;
+			if (overworld) kit.carry.lastEyeThrow = rejection == EyeTrack.Rejection.BEHIND_START ? null : now;
 		}
 		return kv.quoted("hint", hint).toString();
 	}

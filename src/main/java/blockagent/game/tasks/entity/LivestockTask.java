@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.Pens;
 import blockagent.game.tasks.PenGate;
 import blockagent.game.tasks.PenDoor;
@@ -21,7 +22,6 @@ import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.entity.LivestockPlan;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -140,9 +140,9 @@ public final class LivestockTask extends Task {
 	private boolean gateLeftOpen;
 	private String resultText = "";
 
-	public LivestockTask(Agent agent, ClientLevel level, String type, Pens.Pen pen, Action action, int wanted, int keep,
+	public LivestockTask(Kit kit, ClientLevel level, String type, Pens.Pen pen, Action action, int wanted, int keep,
 						 Predicate<ItemStack> lure, Predicate<ItemStack> food, boolean startedInside, Set<Integer> animalsAtStart) {
-		super(agent, "livestock");
+		super(kit, "livestock");
 		events.whenLoveHearts(this::onLoveHearts);
 		events.whenItemSpawned(this::onItemSpawn);
 		events.whenItemPickedUp(this::onItemPickedUp);
@@ -282,8 +282,8 @@ public final class LivestockTask extends Task {
 	/** 開門前收起動物會跟的主副手食物(原版主手、副手都會引誘，javap 26.3 TemptGoal.shouldFollow)。 */
 	private void putLureAway(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (lure.test(p.getOffhandItem())) agent.hands.emptyOffhand(mc, lure);
-		if (lure.test(p.getMainHandItem())) agent.hands.hold(mc, lure.negate());
+		if (lure.test(p.getOffhandItem())) kit.hands.emptyOffhand(mc, lure);
+		if (lure.test(p.getMainHandItem())) kit.hands.hold(mc, lure.negate());
 	}
 
 	// ---- 進出圍欄 ----
@@ -318,7 +318,7 @@ public final class LivestockTask extends Task {
 		markProgress();
 		if (firstMate == null) {
 			firstMate = confirmed;
-			firstMateAt = agent.tick();
+			firstMateAt = kit.tick();
 		} else {
 			handled++;
 			firstMate = null;
@@ -327,7 +327,7 @@ public final class LivestockTask extends Task {
 
 	private boolean mateWaiting() {
 		return firstMate != null && firstMate.isAlive() && HerdTask.penned(firstMate, pen)
-			&& agent.tick() - firstMateAt <= LivestockPlan.LOVE_MATE_WINDOW_TICKS;
+			&& kit.tick() - firstMateAt <= LivestockPlan.LOVE_MATE_WINDOW_TICKS;
 	}
 
 	/** 下一隻要處理的動物與牠的一輪；做完或沒有可做的回 null。 */
@@ -473,7 +473,7 @@ public final class LivestockTask extends Task {
 		return mc -> {
 			LocalPlayer p = mc.player;
 			if (a.isDeadOrDying() || !p.isWithinEntityInteractionRange(a, 0)) return Outcome.OK;
-			if (!agent.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) agent.hands.holdWeapon(mc, s -> true);
+			if (!kit.hands.holdWeapon(mc, s -> s.is(ItemTags.AXES))) kit.hands.holdWeapon(mc, s -> true);
 			Moves.lookAt(p, a.getBoundingBox().getCenter());
 			float cd = p.getAttackStrengthScale(0);
 			boolean sword = p.getMainHandItem().is(ItemTags.SWORDS);
@@ -497,12 +497,12 @@ public final class LivestockTask extends Task {
 			} else if (cd < 0.9f) {
 				return Outcome.PENDING;
 			}
-			var v = agent.guard.canAttack(a);
+			var v = kit.guard.canAttack(a);
 			if (!v.allowed()) {
-				agent.log.log(blockagent.game.ActionLog.Source.ai, "livestock_hold", v.reason());
+				kit.log.log(blockagent.game.ActionLog.Source.ai, "livestock_hold", v.reason());
 				return skip("blocked");
 			}
-			agent.attack.strike(mc, a, blockagent.game.ActionLog.Source.ai);
+			kit.attack.strike(mc, a, blockagent.game.ActionLog.Source.ai);
 			struck = a;
 			dropsExpected = true;
 			markProgress();
@@ -514,7 +514,7 @@ public final class LivestockTask extends Task {
 
 	/** 走過去 → 拿剪刀剪 → 撿羊毛。 */
 	private Step shear(Animal a) {
-		UseEntity cut = new UseEntity(agent.guard, agent.hands, a).holding(s -> s.is(Items.SHEARS), ErrorCode.MISSING_MATERIALS, "no shears");
+		UseEntity cut = new UseEntity(kit.guard, kit.hands, a).holding(s -> s.is(Items.SHEARS), ErrorCode.MISSING_MATERIALS, "no shears");
 		return Steps.seq(
 			approach(a, ACQUIRE_MAX_TICKS),
 			_ -> a instanceof Sheep sheep && sheep.readyForShearing() ? Outcome.OK : skip("already_sheared"),
@@ -541,7 +541,7 @@ public final class LivestockTask extends Task {
 	 */
 	private Step feed(Animal a) {
 		boolean second = firstMate != null;
-		UseEntity give = new UseEntity(agent.guard, agent.hands, a).holding(food, ErrorCode.MISSING_MATERIALS, "no breeding food")
+		UseEntity give = new UseEntity(kit.guard, kit.hands, a).holding(food, ErrorCode.MISSING_MATERIALS, "no breeding food")
 			.until(Confirm.LOVE_HEARTS, _ -> feeding != a);
 		Step round = Steps.seq(
 			approach(a, BREED_ACQUIRE_MAX_TICKS),

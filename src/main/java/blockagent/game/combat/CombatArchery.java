@@ -1,11 +1,12 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
+import blockagent.game.act.ArcheryLog;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
 import blockagent.game.act.Moves;
@@ -33,7 +34,7 @@ final class CombatArchery {
 	/** 算出來的箭速低於這個值(格/tick)就不射：幾乎沒拉，箭飛不到。 */
 	private static final double MIN_SHOT_SPEED = 0.3;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final ActionLog.Source source;
 	private final String logPrefix;
 	private final Combat owner;
@@ -59,8 +60,8 @@ final class CombatArchery {
 	private int arrowsUnconfirmed;
 	private int drawCancels;
 
-	CombatArchery(Agent agent, ActionLog.Source source, String logPrefix, Combat owner) {
-		this.agent = agent;
+	CombatArchery(Kit kit, ActionLog.Source source, String logPrefix, Combat owner) {
+		this.kit = kit;
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.owner = owner;
@@ -120,10 +121,10 @@ final class CombatArchery {
 		if (!hasBowDraw(mc.player)) return;
 		logDrawCancel(mc.player, reason);
 		if (bowDrawSlot >= 0) {
-			agent.hands.cancelUse(mc, bowDrawSlot);
+			kit.hands.cancelUse(mc, bowDrawSlot);
 			bowDrawSlot = -1;
 		} else {
-			agent.hands.cancelUse(mc);
+			kit.hands.cancelUse(mc);
 		}
 	}
 
@@ -131,7 +132,7 @@ final class CombatArchery {
 		LivingEntity target = owner.target();
 		if (target == null || owner.startTick() < 0) return;
 		drawCancels++;
-		agent.log.log(source, logPrefix + "_draw_cancel", "fight=" + owner.startTick() + " target=" + Combat.id(target)
+		kit.log.log(source, logPrefix + "_draw_cancel", "fight=" + owner.startTick() + " target=" + Combat.id(target)
 			+ " target_id=" + target.getId() + " reason=" + reason + " draw_ticks=" + (drawingBow(player) ? player.getTicksUsingItem() : 0));
 	}
 
@@ -151,7 +152,7 @@ final class CombatArchery {
 
 	int findLoadedCrossbow(LocalPlayer p) {
 		// 發射後，客戶端要等伺服器同步，快捷列上的弩才會從已裝填變成空弩；若有第二把已裝填的弩仍可使用。
-		boolean skipFired = firedCrossbowSlot >= 0 && agent.tick() - crossbowFiredAt <= ArcheryLog.SPAWN_WAIT_TICKS
+		boolean skipFired = firedCrossbowSlot >= 0 && kit.tick() - crossbowFiredAt <= ArcheryLog.SPAWN_WAIT_TICKS
 			&& Bow.loadedArrowCrossbow(p.getInventory().getItem(firedCrossbowSlot));
 		if (!skipFired) firedCrossbowSlot = -1;
 		var inv = p.getInventory();
@@ -212,8 +213,8 @@ final class CombatArchery {
 			if (crossbowSlot >= 9 && firedCrossbowSlot >= 0 && p.getInventory().getSelectedSlot() == firedCrossbowSlot) {
 				p.getInventory().setSelectedSlot((firedCrossbowSlot + 1) % 9);
 			}
-			if (!agent.hands.holdSlot(mc, crossbowSlot)) return false;
-		} else if (!agent.hands.hold(mc, RangedItems::isBow)) {
+			if (!kit.hands.holdSlot(mc, crossbowSlot)) return false;
+		} else if (!kit.hands.hold(mc, RangedItems::isBow)) {
 			return false;
 		}
 		owner.halt();
@@ -221,19 +222,19 @@ final class CombatArchery {
 		owner.tactic(label);
 		if (crossbow) {
 			if (!crossbowAimSettled(p, target)) return true;
-			if (!agent.guard.canShoot(p, model, p.getMainHandItem()).allowed()) {
+			if (!kit.guard.canShoot(p, model, p.getMainHandItem()).allowed()) {
 				owner.tactic("hold_fire_protected_in_line");
 				return false;
 			}
-			if (!agent.hands.useOnce(mc, InteractionHand.MAIN_HAND)) return false;
+			if (!kit.hands.useOnce(mc, InteractionHand.MAIN_HAND)) return false;
 			firedCrossbowSlot = p.getInventory().getSelectedSlot();
-			crossbowFiredAt = agent.tick();
+			crossbowFiredAt = kit.tick();
 			recordShot(p, target, "crossbow", 0);
 			startKite(mc);
 			return true;
 		}
 		bowDrawSlot = p.getInventory().getSelectedSlot();
-		agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+		kit.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 		shooting = drawingBow(p);
 		return shooting;
 	}
@@ -244,7 +245,7 @@ final class CombatArchery {
 
 	/** 原版弩使用伺服器上一個實體 tick 的頭部朝向，先同步視角再等伺服器更新。 */
 	private boolean crossbowAimSettled(LocalPlayer player, LivingEntity target) {
-		long now = agent.tick();
+		long now = kit.tick();
 		if (aimingCrossbowAt != target.getId() || now - crossbowAimTick > 1
 			|| crossbowAimChanged(player.getYRot(), crossbowAimYaw, player.getXRot(), crossbowAimPitch)) {
 			aimingCrossbowAt = target.getId();
@@ -279,7 +280,7 @@ final class CombatArchery {
 			drawStopReason = "trajectory_blocked";
 			return false;
 		}
-		if (!agent.guard.canShoot(p, model, p.getUseItem()).allowed()) {
+		if (!kit.guard.canShoot(p, model, p.getUseItem()).allowed()) {
 			owner.tactic("hold_fire_protected_in_line");
 			drawStopReason = "protected_in_line";
 			return false;
@@ -288,7 +289,7 @@ final class CombatArchery {
 		// 放弓封包沒有視角，先同步瞄準方向再放箭(同 tick 可能立刻轉頭舉盾)。
 		syncShotRotation(p);
 		int drawTicks = p.getTicksUsingItem();
-		agent.hands.stopUsing(mc);
+		kit.hands.stopUsing(mc);
 		bowDrawSlot = -1;
 		recordShot(p, target, "bow", drawTicks);
 		startKite(mc);
@@ -318,15 +319,15 @@ final class CombatArchery {
 	private void startKite(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!p.getFoodData().hasEnoughFood() && !p.getAbilities().mayfly
-			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > KITE_START
+			|| CombatSensing.nearestMelee(mc, kit, owner.target()) > KITE_START
 			|| owner.cannotOutrun(mc)) return;
-		kiteUntil = agent.tick() + KITE_TICKS;
+		kiteUntil = kit.tick() + KITE_TICKS;
 	}
 
 	boolean kiteReposition(Minecraft mc) {
 		if (kiteUntil < 0) return false;
 		LocalPlayer p = mc.player;
-		if (agent.tick() >= kiteUntil || CombatSensing.nearestMelee(mc, agent, owner.target()) > KITE_END
+		if (kit.tick() >= kiteUntil || CombatSensing.nearestMelee(mc, kit, owner.target()) > KITE_END
 			|| !readyToShoot(p) || p.isInWater()) {
 			kiteUntil = -1;
 			return false;
@@ -347,7 +348,7 @@ final class CombatArchery {
 	}
 
 	private void recordShot(LocalPlayer player, LivingEntity target, String weapon, int drawTicks) {
-		agent.archery.fired(player, target, agent.tick(), owner.startTick(), source, logPrefix, weapon, drawTicks, result -> {
+		kit.archery.fired(player, target, kit.tick(), owner.startTick(), source, logPrefix, weapon, drawTicks, result -> {
 			switch (result) {
 				case HIT -> arrowHits++;
 				case EMBEDDED -> arrowsEmbedded++;

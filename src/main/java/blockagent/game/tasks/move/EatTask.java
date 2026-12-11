@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.game.step.Kit;
 import net.minecraft.world.InteractionHand;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
@@ -8,7 +9,6 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -37,12 +37,12 @@ public final class EatTask extends Task {
 	private int startFood;
 	private Map<String, int[]> startEffects = Map.of();
 
-	public EatTask(Agent agent, Item item) {
-		this(agent, item, ItemMatcher.ANY, item.getDefaultInstance().get(DataComponents.CONSUMABLE));
+	public EatTask(Kit kit, Item item) {
+		this(kit, item, ItemMatcher.ANY, item.getDefaultInstance().get(DataComponents.CONSUMABLE));
 	}
 
-	public EatTask(Agent agent, Item item, ItemMatcher matcher, Consumable consumable) {
-		super(agent, "eat");
+	public EatTask(Kit kit, Item item, ItemMatcher matcher, Consumable consumable) {
+		super(kit, "eat");
 		this.item = item;
 		this.matcher = matcher == null ? ItemMatcher.ANY : matcher;
 		this.drink = consumable != null && consumable.animation() == ItemUseAnimation.DRINK;
@@ -79,17 +79,17 @@ public final class EatTask extends Task {
 	protected Step flow(Minecraft mc) {
 		Outcome cannot = Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "could not consume (already full, or not consumable)");
 		Step chew = Steps.seq(
-			m -> agent.hands.holdBest(m, item, matcher) ? Outcome.OK : Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory"),
-			Steps.run(m -> agent.hands.startUsing(m, InteractionHand.MAIN_HAND)),
+			m -> kit.hands.holdBest(m, item, matcher) ? Outcome.OK : Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory"),
+			Steps.run(m -> kit.hands.startUsing(m, InteractionHand.MAIN_HAND)),
 			Wait.until(m -> consumed(m) || m.player.isUsingItem()).atMost(START_TICKS).orFail(_ -> cannot),
 			Steps.guard(m -> consumed(m) || m.player.isUsingItem() ? Outcome.OK : cannot, Wait.until(this::consumed)));
 		Step holding = Steps.during(chew, m -> {
-			agent.hands.keepUsing(m);
+			kit.hands.keepUsing(m);
 			return Outcome.PENDING;
 		});
 		return Steps.seq(
-			Steps.defer(() -> consumed(Minecraft.getInstance()) ? null : Steps.onRelease(holding, agent.hands::stopUsing)),
-			Steps.run(agent.hands::stopUsing),
+			Steps.defer(() -> consumed(Minecraft.getInstance()) ? null : Steps.onRelease(holding, kit.hands::stopUsing)),
+			Steps.run(kit.hands::stopUsing),
 			Wait.until(_ -> true).atLeast(EFFECT_SYNC_TICKS));
 	}
 

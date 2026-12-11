@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.combat.Posture;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
@@ -13,7 +14,6 @@ import blockagent.game.act.Body;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.WaterFloat;
 import blockagent.game.combat.Combat;
@@ -40,12 +40,12 @@ public final class HuntTask extends Task {
 	private boolean dropsSeen;
 	private final LinkedHashMap<String, Integer> pickedUp = new LinkedHashMap<>();
 	/** 目標是什麼時候倒下的；還沒倒下就沒記。 */
-	private final Since died = new Since(agent::tick);
+	private final Since died = new Since(kit::tick);
 	private boolean attacked;
 	private Combat combat;
 
-	public HuntTask(Agent agent, LivingEntity target) {
-		super(agent, "hunt");
+	public HuntTask(Kit kit, LivingEntity target) {
+		super(kit, "hunt");
 		events.whenItemSpawned(this::onItemSpawn);
 		events.whenItemPickedUp(this::onItemPickedUp);
 		this.target = target;
@@ -106,7 +106,7 @@ public final class HuntTask extends Task {
 				return Outcome.lost(ErrorCode.NOT_FOUND, "target left view or died without a confirmed kill");
 			}
 			if (combat == null) {
-				combat = new Combat(agent, ActionLog.Source.ai, "hunt", Posture.Terms.HUNT);
+				combat = new Combat(kit, ActionLog.Source.ai, "hunt", Posture.Terms.HUNT);
 				combat.engage(target);
 			}
 			int before = combat.hits();
@@ -164,8 +164,8 @@ public final class HuntTask extends Task {
 	private void onItemSpawn(ItemEntity item) {
 		if (!attacked || died.past(Loot.SPAWN_TICKS)) return;
 		if (item.distanceToSqr(target) <= Loot.RADIUS_SQUARED) {
-			drops.values().removeIf(drop -> !died.marked() && agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS);
-			drops.put(item.getId(), new Drop(agent.tick(), item.position()));
+			drops.values().removeIf(drop -> !died.marked() && kit.tick() - drop.spawnTick() > Loot.SPAWN_TICKS);
+			drops.put(item.getId(), new Drop(kit.tick(), item.position()));
 			if (died.marked()) dropsSeen = true;
 		}
 	}
@@ -173,7 +173,7 @@ public final class HuntTask extends Task {
 	private void onItemPickedUp(ItemEntity item, int amount) {
 		Drop drop = drops.get(item.getId());
 		if (drop == null || !target.isDeadOrDying()) return;
-		if (!died.marked() && (agent.tick() - drop.spawnTick() > Loot.SPAWN_TICKS
+		if (!died.marked() && (kit.tick() - drop.spawnTick() > Loot.SPAWN_TICKS
 			|| drop.spawnPosition().distanceToSqr(target.position()) > Loot.RADIUS_SQUARED)) return;
 		pickedUp.merge(Inv.id(item.getItem().getItem()), amount, Integer::sum);
 		markProgress();
@@ -207,7 +207,7 @@ public final class HuntTask extends Task {
 		if (WaterFloat.needsSurfaceFloat(mc) && mc.player.hasLineOfSight(closest)
 			&& WaterFloat.isOnWaterSurface(mc.level, closest)) {
 			walk().halt();
-			if (agent.control.userLooking()) {
+			if (kit.userLooking()) {
 				holdSwimKeys(false);
 			} else {
 				Moves.lookAt(mc.player, closest.position());
@@ -222,7 +222,7 @@ public final class HuntTask extends Task {
 
 	/** 這一 tick 踩水浮在水面；{@code forward} 時同時往前游。 */
 	private void holdSwimKeys(boolean forward) {
-		agent.body.press(Body.Key.JUMP);
-		agent.body.press(Body.Key.FORWARD, forward);
+		kit.body.press(Body.Key.JUMP);
+		kit.body.press(Body.Key.FORWARD, forward);
 	}
 }

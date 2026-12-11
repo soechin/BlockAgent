@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.BlockScan;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -16,7 +17,6 @@ import blockagent.core.items.Recipes;
 import blockagent.core.items.Recipes.FurnaceKind;
 import blockagent.core.items.SmeltBatches;
 import blockagent.core.items.WorkstationPolicy;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -40,7 +40,7 @@ import java.util.Set;
 
 /**
  * 熔煉與爐子存取(docs/SPEC.md §4 熔煉)：{@code smelt} 把原料與燃料分批放進附近最多 {@link #MAX_FURNACES} 座熔爐就結束，
- * 不等燒完；放進去的批次記在 {@link Agent#smelting}，之後用 {@code list}/{@code take} 回來查看與收取。
+ * 不等燒完；放進去的批次記在 {@link blockagent.game.world.Carryover#smelting}，之後用 {@code list}/{@code take} 回來查看與收取。
  */
 public final class SmeltTask extends Task {
 	public enum Mode {SMELT, LIST, TAKE}
@@ -100,9 +100,9 @@ public final class SmeltTask extends Task {
 	private String smeltText;
 
 	/** {@code smelt}：{@code furnaces} 為開工時依優先序列出的候選(可空，空時從背包放一座)。 */
-	public SmeltTask(Agent agent, Item input, Item result, int count, Item fuel, List<BlockPos> furnaces,
+	public SmeltTask(Kit kit, Item input, Item result, int count, Item fuel, List<BlockPos> furnaces,
 					 List<FurnaceKind> supported, Set<Item> pullOffhandKeep) {
-		super(agent, "smelt");
+		super(kit, "smelt");
 		this.mode = Mode.SMELT;
 		this.input = input;
 		this.result = result;
@@ -118,8 +118,8 @@ public final class SmeltTask extends Task {
 	}
 
 	/** {@code list}/{@code take}：{@code takeAll} 時依序走訪 {@code targets}(登記過的批次)，否則只看那一座。 */
-	public SmeltTask(Agent agent, Mode mode, List<BlockPos> targets, boolean takeAll) {
-		super(agent, "smelt");
+	public SmeltTask(Kit kit, Mode mode, List<BlockPos> targets, boolean takeAll) {
+		super(kit, "smelt");
 		this.mode = mode;
 		this.input = null;
 		this.result = null;
@@ -137,7 +137,7 @@ public final class SmeltTask extends Task {
 	 * 依配方支援的爐種與優先序列出 {@link #SEARCH_RADIUS} 格內的熔爐；別人的(不是自己的、也沒放著自己的批次)
 	 * 正在燒的不列入(有人在用)。
 	 */
-	public static List<BlockPos> findFurnaces(Agent agent, Minecraft mc, List<FurnaceKind> supported) {
+	public static List<BlockPos> findFurnaces(Kit kit, Minecraft mc, List<FurnaceKind> supported) {
 		List<Block> blocks = new ArrayList<>(supported.size());
 		for (FurnaceKind k : supported) blocks.addAll(Stations.blocks(Station.ofFurnace(k)));
 		List<BlockPos> found = BlockScan.scan(mc, blocks, SEARCH_RADIUS, MAX_CANDIDATES, p -> true);
@@ -148,8 +148,8 @@ public final class SmeltTask extends Task {
 			BlockState st = mc.level.getBlockState(p);
 			FurnaceKind k = Stations.furnaceKind(st);
 			if (k == null) continue;
-			boolean owned = agent.guard.isOwned(p);
-			boolean mine = owned || agent.smelting.get(dim, p.asLong()) != null;
+			boolean owned = kit.guard.isOwned(p);
+			boolean mine = owned || kit.carry.smelting.get(dim, p.asLong()) != null;
 			if (!mine && st.hasProperty(BlockStateProperties.LIT) && st.getValue(BlockStateProperties.LIT)) continue;
 			candidates.add(new Recipes.FurnaceCandidate<>(p.immutable(), k, owned, p.distSqr(me)));
 		}
@@ -192,7 +192,7 @@ public final class SmeltTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(s.getItem()))) {
+			if (!kit.hands.emptyOffhand(mc, s -> pullOffhandKeep.contains(s.getItem()))) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then smelt again");
 				return;
@@ -219,7 +219,7 @@ public final class SmeltTask extends Task {
 	private Step useFurnace() {
 		if (furnace == null) return null;
 		BlockPos pos = furnace;
-		OpenMenu screen = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof AbstractFurnaceMenu)
+		OpenMenu screen = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof AbstractFurnaceMenu)
 			.failing("could not open the furnace at " + Fmt.pos(pos))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach the furnace at " + Fmt.pos(pos)))
 			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "furnace screen was closed at " + Fmt.pos(pos) + closedNote()));
@@ -268,7 +268,7 @@ public final class SmeltTask extends Task {
 			return true;
 		}
 		if (placeFailed || !supported.contains(FurnaceKind.FURNACE) || Inv.count(mc.player, Stations.item(Station.FURNACE)) <= 0) return false;
-		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) {
 			skipped.add("from_inventory no_place_spot");
 			placeFailed = true;
@@ -282,7 +282,7 @@ public final class SmeltTask extends Task {
 	/** 把背包裡的熔爐放到 {@link #furnace}；放不成就不再試(也不再從背包放下一座)。 */
 	private Step placeOwn() {
 		if (!placingOwn) return null;
-		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, furnace, s -> s.is(Stations.item(Station.FURNACE)))
+		Step place = Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, furnace, s -> s.is(Stations.item(Station.FURNACE)))
 			.unlessAlready(st -> Stations.is(st, Station.FURNACE))
 			.failing(ErrorCode.NO_STATION, "no furnace in inventory", "could not place the furnace"));
 		return Steps.seq(
@@ -342,7 +342,7 @@ public final class SmeltTask extends Task {
 			}
 			if (Stations.furnaceKind(mc.level.getBlockState(p)) == null) {
 				if (!takeAll) return Steps.result(Outcome.lost(ErrorCode.NOT_FOUND, "no furnace at " + Fmt.pos(p) + " any more"));
-				agent.smelting.remove(dim, p.asLong());
+				kit.carry.smelting.remove(dim, p.asLong());
 				notVisited.add(Fmt.pos(p) + " gone");
 				continue;
 			}
@@ -418,19 +418,19 @@ public final class SmeltTask extends Task {
 	private SmeltBatches.Batch refreshBatch(Minecraft mc, AbstractFurnaceMenu m) {
 		String dim = RuleGuard.dim(mc.level);
 		long key = furnace.asLong();
-		SmeltBatches.Batch b = agent.smelting.get(dim, key);
+		SmeltBatches.Batch b = kit.carry.smelting.get(dim, key);
 		if (b == null) return null;
 		ItemStack in = m.getSlot(0).getItem();
 		if (in.isEmpty() || !Inv.id(in).equals(b.input())) {
 			// 燒完但產物還在(背包滿或只是查看)：留著登記，下次 take 再收
 			if (in.isEmpty() && !m.getSlot(2).getItem().isEmpty()) return b;
-			agent.smelting.remove(dim, key);
+			kit.carry.smelting.remove(dim, key);
 			return null;
 		}
 		long now = mc.level.getGameTime();
 		SmeltBatches.Batch nb = new SmeltBatches.Batch(dim, key, b.furnace(), b.input(), b.result(), in.getCount(), b.cookTicks(),
 			SmeltBatches.readyAt(now, in.getCount(), b.cookTicks(), m.getBurnProgress()));
-		agent.smelting.put(nb);
+		kit.carry.smelting.put(nb);
 		return nb;
 	}
 
@@ -445,8 +445,8 @@ public final class SmeltTask extends Task {
 
 	private void workSmelt(Minecraft mc, AbstractFurnaceMenu m) {
 		String dim = RuleGuard.dim(mc.level);
-		boolean own = agent.guard.isOwned(furnace) || placedFurnaces.contains(furnace);
-		boolean mine = own || agent.smelting.get(dim, furnace.asLong()) != null;
+		boolean own = kit.guard.isOwned(furnace) || placedFurnaces.contains(furnace);
+		boolean mine = own || kit.carry.smelting.get(dim, furnace.asLong()) != null;
 		ItemStack in = m.getSlot(0).getItem(), f = m.getSlot(1).getItem(), out = m.getSlot(2).getItem();
 		boolean fuelOther = !f.isEmpty() && f.getItem() != fuel;
 		boolean outTakable = mine && canReceive(mc.player, out);
@@ -506,13 +506,13 @@ public final class SmeltTask extends Task {
 		long now = mc.level.getGameTime();
 		long ready = (long) putIn * cook;
 		String furnaceId = RuleGuard.shortId(mc.level.getBlockState(furnace));
-		agent.smelting.put(new SmeltBatches.Batch(dim, furnace.asLong(), furnaceId, Inv.id(input), Inv.id(result), putIn, cook,
+		kit.carry.smelting.put(new SmeltBatches.Batch(dim, furnace.asLong(), furnaceId, Inv.id(input), Inv.id(result), putIn, cook,
 			now + ready));
 		remaining -= putIn;
 		fuelPut += putFuel;
 		used++;
 		longestReady = Math.max(longestReady, ready);
-		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : agent.guard.ownerLabel(furnace, mc.level.getBlockState(furnace)))
+		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : kit.guard.ownerLabel(furnace, mc.level.getBlockState(furnace)))
 			+ " " + Inv.id(input) + ":" + putIn + " " + Inv.id(fuel) + ":" + putFuel
 			+ (putFuel < needFuel ? " fuel_short" : "") + " ready_in=" + SmeltBatches.seconds(ready) + "s");
 		leave(mc);

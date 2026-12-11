@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -13,7 +14,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.AABB;
 import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
-import blockagent.game.Agent;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
@@ -44,14 +44,14 @@ final class DoorPlacer {
 	/** 轉頭之後等伺服器收到新的朝向再放(門的朝向是伺服器照玩家的朝向決定的)。 */
 	private static final int TURN_TICKS = 3;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final Deque<Map.Entry<BlockPos, BuildTarget>> queue;
 	private final Set<BlockPos> cells;
 	private final List<String> failed = new ArrayList<>();
 	private int placed;
 
-	DoorPlacer(Agent agent, Map<BlockPos, BuildTarget> doors) {
-		this.agent = agent;
+	DoorPlacer(Kit kit, Map<BlockPos, BuildTarget> doors) {
+		this.kit = kit;
 		this.queue = new ArrayDeque<>(doors.entrySet());
 		Set<BlockPos> all = new java.util.HashSet<>();
 		for (BlockPos pos : doors.keySet()) {
@@ -133,7 +133,7 @@ final class DoorPlacer {
 			Moves.lookAt(m.player, hit.getLocation());
 			return Outcome.PENDING;
 		});
-		PlaceBlock put = new PlaceBlock(agent.guard, agent.tracker, agent.hands, pos, s -> s.is(item)).hitting(hit);
+		PlaceBlock put = new PlaceBlock(kit.guard, kit.tracker, kit.hands, pos, s -> s.is(item)).hitting(hit);
 		Step place = Steps.mapFailure(Steps.perform(put), o -> switch (o.kind()) {
 			case REFUSED -> skip("rule:" + o.code());
 			case UNMET -> skip("cannot_hold:" + Inv.id(item));
@@ -177,7 +177,7 @@ final class DoorPlacer {
 
 	private void give(BlockPos pos, String reason) {
 		failed.add(blockagent.game.Fmt.pos(pos) + ":" + reason);
-		agent.log.log(blockagent.game.ActionLog.Source.ai, "door_skip", pos.toShortString() + " " + reason);
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "door_skip", pos.toShortString() + " " + reason);
 		if (!queue.isEmpty() && queue.peekFirst().getKey().equals(pos)) queue.pollFirst();
 	}
 }

@@ -1,5 +1,7 @@
 package blockagent.game;
 
+import blockagent.core.EventQueue;
+import java.util.function.LongSupplier;
 import blockagent.core.Event;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -16,14 +18,21 @@ public final class Respawn {
 	/** 按了沒反應時，多久再按一次。 */
 	static final int RETRY_TICKS = 100;
 
-	private final Agent agent;
+	private final LongSupplier tick;
+	private final EventQueue events;
+	private final ActionLog log;
+	private final Runnable died;
 	private long deadSince = -1;
 	private long lastRequest = -1;
 	private BlockPos deathPos;
 	private boolean hardcoreReported;
 
-	Respawn(Agent agent) {
-		this.agent = agent;
+	/** @param died 剛死掉時要做的事(取消任務、停下反射、放開導航) */
+	Respawn(LongSupplier tick, EventQueue events, ActionLog log, Runnable died) {
+		this.tick = tick;
+		this.events = events;
+		this.log = log;
+		this.died = died;
 	}
 
 	/** 換世界時清掉上個世界的死亡狀態。 */
@@ -37,33 +46,30 @@ public final class Respawn {
 	/** 每個 tick 呼叫(只在 RUNNING 時)。回傳 true 表示現在是死的，這個 tick 其他東西都不用跑。 */
 	boolean tick(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		long t = agent.tick();
+		long t = tick.getAsLong();
 		if (p.isDeadOrDying()) {
 			if (deadSince < 0) {
 				deadSince = t;
 				deathPos = p.blockPosition();
-				agent.tasks.cancel("died");
-				// 死掉時反射也停下：不然按著的跳鍵、使用鍵和盾牌會留到重生後
-				agent.reflexes.stopAll();
-				agent.walks.release();
+				died.run();
 			}
 			if (mc.level.getLevelData().isHardcore()) {
 				if (!hardcoreReported) {
 					hardcoreReported = true;
-					agent.events.add("respawn_unavailable", Event.Level.URGENT, "hardcore=true | cannot respawn in a hardcore world | hint=tell the user");
+					events.add("respawn_unavailable", Event.Level.URGENT, "hardcore=true | cannot respawn in a hardcore world | hint=tell the user");
 				}
 				return true;
 			}
 			if (t - deadSince >= DELAY_TICKS && (lastRequest < 0 || t - lastRequest >= RETRY_TICKS)) {
 				lastRequest = t;
-				agent.log.log(ActionLog.Source.system, "respawn", "死在 " + deathPos.toShortString() + "，按重生");
+				log.log(ActionLog.Source.system, "respawn", "死在 " + deathPos.toShortString() + "，按重生");
 				p.respawn();
 			}
 			return true;
 		}
 		if (deadSince >= 0) {
 			if (lastRequest >= 0) {
-				agent.events.add("respawned", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("pos", Fmt.pos(p.blockPosition())).put("death_pos", Fmt.pos(deathPos))
+				events.add("respawned", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("pos", Fmt.pos(p.blockPosition())).put("death_pos", Fmt.pos(deathPos))
 					.toString());
 			}
 			deadSince = -1;

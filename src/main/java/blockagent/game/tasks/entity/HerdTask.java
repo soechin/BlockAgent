@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.Pens;
 import blockagent.game.tasks.PenGate;
 import blockagent.game.tasks.PenDoor;
@@ -23,7 +24,6 @@ import blockagent.game.tasks.Task;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.HerdPlan.Pace;
 import blockagent.core.StuckPolicy;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
@@ -160,9 +160,9 @@ public final class HerdTask extends Task {
 	private String stopped;
 	private String resultText = "";
 
-	public HerdTask(Agent agent, ClientLevel level, String type, Pens.Pen pen, Method method, Predicate<ItemStack> lure, int count,
+	public HerdTask(Kit kit, ClientLevel level, String type, Pens.Pen pen, Method method, Predicate<ItemStack> lure, int count,
 					boolean tie, Set<Integer> pennedAtStart) {
-		super(agent, "herd");
+		super(kit, "herd");
 		this.level = level;
 		this.type = type;
 		this.pen = pen;
@@ -320,7 +320,7 @@ public final class HerdTask extends Task {
 	}
 
 	private boolean holdLure(Minecraft mc) {
-		return lure.test(mc.player.getOffhandItem()) || agent.hands.hold(mc, lure);
+		return lure.test(mc.player.getOffhandItem()) || kit.hands.hold(mc, lure);
 	}
 
 	private boolean present(Entity e) {
@@ -480,7 +480,7 @@ public final class HerdTask extends Task {
 		Step tieOn = Steps.defer(() -> {
 			Minecraft mc = Minecraft.getInstance();
 			if (!present(seek) || leashedTo(seek, mc.player)) return null;
-			UseEntity click = new UseEntity(agent.guard, agent.hands, seek).holding(s -> s.is(Items.LEAD), ErrorCode.MISSING_MATERIALS, "no lead")
+			UseEntity click = new UseEntity(kit.guard, kit.hands, seek).holding(s -> s.is(Items.LEAD), ErrorCode.MISSING_MATERIALS, "no lead")
 				.until(Confirm.LEASHED, m -> leashedTo(seek, m.player));
 			taskLeads.add(seek.getId());
 			return Steps.mapFailure(Steps.perform(click), o -> {
@@ -639,8 +639,8 @@ public final class HerdTask extends Task {
 	}
 
 	private void putLureAway(Minecraft mc) {
-		if (lure.test(mc.player.getOffhandItem())) agent.hands.emptyOffhand(mc, lure);
-		agent.hands.hold(mc, lure.negate());
+		if (lure.test(mc.player.getOffhandItem())) kit.hands.emptyOffhand(mc, lure);
+		kit.hands.hold(mc, lure.negate());
 	}
 
 	// ---- 放開：拴繩 ----
@@ -670,7 +670,7 @@ public final class HerdTask extends Task {
 		};
 		boolean[] unanswered = {false};
 		// 拿拴繩或空手點柱子：手上是方塊時客戶端會先預測放方塊
-		UseBlock click = new UseBlock(agent.guard, agent.hands, post, _ -> allTied()).holding(s -> s.is(Items.LEAD), ItemStack::isEmpty)
+		UseBlock click = new UseBlock(kit.guard, kit.hands, post, _ -> allTied()).holding(s -> s.is(Items.LEAD), ItemStack::isEmpty)
 			.confirmedWithin(Confirm.LEASH_MOVED);
 		Step knot = Steps.mapFailure(Steps.perform(click), o -> {
 			if (o.kind() == Outcome.Kind.REFUSED) return o;
@@ -717,7 +717,7 @@ public final class HerdTask extends Task {
 			followers.removeIf(f -> !present(f) || !leashedTo(f, p));
 			if (followers.isEmpty()) return null;
 			Entity f = followers.stream().min(Comparator.comparingDouble(e -> e.distanceTo(p))).orElseThrow();
-			UseEntity off = new UseEntity(agent.guard, agent.hands, f).preferring(s -> s.is(Items.LEAD) || s.isEmpty())
+			UseEntity off = new UseEntity(kit.guard, kit.hands, f).preferring(s -> s.is(Items.LEAD) || s.isEmpty())
 				.until(Confirm.LEASH_MOVED, m -> !leashedTo(f, m.player));
 			Step one = Steps.seq(
 				new WalkToEntity(this, f, m -> UseEntity.inReach(m.player, f), _ -> Outcome.OK).unreachable(_ -> SKIP),

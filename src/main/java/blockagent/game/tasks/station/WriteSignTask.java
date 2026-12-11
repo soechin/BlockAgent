@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.tasks.TaskRunner;
+import blockagent.game.step.Kit;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
@@ -13,7 +15,6 @@ import blockagent.game.step.WalkTo;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.items.WritingLayout;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
@@ -62,8 +63,8 @@ public final class WriteSignTask extends Task {
 	/** 打開的是另一面、重新找站位的次數。 */
 	private int wrongSide;
 
-	private WriteSignTask(Agent agent, BlockPos pos, SignTextSlot side, WritingLayout.SignLines layout) {
-		super(agent, "write_sign");
+	private WriteSignTask(Kit kit, BlockPos pos, SignTextSlot side, WritingLayout.SignLines layout) {
+		super(kit, "write_sign");
 		this.pos = pos.immutable();
 		this.side = side;
 		this.lines = layout.lines();
@@ -72,7 +73,7 @@ public final class WriteSignTask extends Task {
 	}
 
 	/** write_sign 的事前檢查：要是自己的(或天然的)、沒上蠟、牆上告示牌只有正面、文字排得進 4 行；通過就開工。 */
-	public static ToolResult start(Agent a, Minecraft mc, BlockPos pos, SignTextSlot side, String text, boolean replace) {
+	public static ToolResult start(Kit a, TaskRunner tasks, Minecraft mc, BlockPos pos, SignTextSlot side, String text, boolean replace) {
 		Kv at = Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side));
 		if (!AreaInspection.validTarget(mc.level, pos) || !mc.level.isLoaded(pos)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at, "that block is not loaded", "move closer");
@@ -103,7 +104,7 @@ public final class WriteSignTask extends Task {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("max_width_px", sign.getMaxTextLineWidth()), e.getMessage(),
 				"shorten the text; long lines wrap to the next line automatically");
 		}
-		return a.tasks.start(new WriteSignTask(a, pos, side, layout), replace, null);
+		return tasks.start(new WriteSignTask(a, pos, side, layout), replace, null);
 	}
 
 	private static String sideName(SignTextSlot side) {
@@ -185,9 +186,9 @@ public final class WriteSignTask extends Task {
 
 		@Override
 		protected Outcome send(Minecraft mc) {
-			long mark = agent.guard.blockMark();
+			long mark = kit.guard.blockMark();
 			Moves.useOn(mc, pos, Reach.faceToward(mc.player, pos));
-			RuleGuard.Verdict blocked = agent.guard.blockedAfter(mark);
+			RuleGuard.Verdict blocked = kit.guard.blockedAfter(mark);
 			return blocked == null ? Outcome.OK : Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 		}
 
@@ -295,9 +296,9 @@ public final class WriteSignTask extends Task {
 	 * (拿方塊時規矩檢查會把右鍵當成放方塊)。都沒有時只要不是會塗告示牌的東西就行。
 	 */
 	private boolean emptyHand(Minecraft mc) {
-		if (agent.hands.hold(mc, ItemStack::isEmpty)) return true;
-		if (agent.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator) && !(s.getItem() instanceof BlockItem))) return true;
-		return agent.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator));
+		if (kit.hands.hold(mc, ItemStack::isEmpty)) return true;
+		if (kit.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator) && !(s.getItem() instanceof BlockItem))) return true;
+		return kit.hands.hold(mc, s -> !(s.getItem() instanceof SignApplicator));
 	}
 
 	@Override

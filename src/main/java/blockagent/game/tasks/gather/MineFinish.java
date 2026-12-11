@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.step.Kit;
 import blockagent.core.items.PickupReach;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
@@ -7,7 +8,6 @@ import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
@@ -50,7 +50,7 @@ final class MineFinish {
 	private static final int HIGH_FALL_WAIT_TICKS = 40;
 	private static final int MAX_DROP_AGE_TICKS = 20 * 120;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final MineTask owner;
 
 	/** 拆鷹架：進行中走路不挖不放，這時自己放的方塊也不算鷹架。 */
@@ -66,10 +66,10 @@ final class MineFinish {
 	/** 走過去了還是撿不到的掉落物(用實體 id 記)，留著不撿。 */
 	private final Set<Integer> leftDrops = new HashSet<>();
 
-	MineFinish(Agent agent, MineTask owner) {
-		this.agent = agent;
+	MineFinish(Kit kit, MineTask owner) {
+		this.kit = kit;
 		this.owner = owner;
-		this.removal = new RemoveScaffold(owner, agent.guard, agent.hands, agent.log, owner.scaffolds(), owner::markProgress);
+		this.removal = new RemoveScaffold(owner, kit.guard, kit.hands, kit.log, owner.scaffolds(), owner::markProgress);
 	}
 
 	boolean cleaning() {
@@ -217,12 +217,12 @@ final class MineFinish {
 		Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
 		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
 		BlockState st = mc.level.getBlockState(support);
-		if (st.is(BlockTags.LEAVES) && agent.guard.isNatural(st) && agent.guard.canBreak(mc.level, support).allowed()) {
+		if (st.is(BlockTags.LEAVES) && kit.guard.isNatural(st) && kit.guard.canBreak(mc.level, support).allowed()) {
 			return support;
 		}
 		BlockPos inCell = drop.blockPosition();
 		BlockState cellSt = mc.level.getBlockState(inCell);
-		if (cellSt.is(BlockTags.LEAVES) && agent.guard.isNatural(cellSt) && agent.guard.canBreak(mc.level, inCell).allowed()) {
+		if (cellSt.is(BlockTags.LEAVES) && kit.guard.isNatural(cellSt) && kit.guard.canBreak(mc.level, inCell).allowed()) {
 			return inCell;
 		}
 		return null;

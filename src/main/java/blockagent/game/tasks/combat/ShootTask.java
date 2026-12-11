@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Step;
@@ -11,7 +12,6 @@ import blockagent.game.scan.RangedItems;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.combat.Ballistics;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
@@ -105,8 +105,8 @@ public final class ShootTask extends Task {
 	/** 丟出去的三叉戟有忠誠(會飛回來)。 */
 	private boolean loyal;
 
-	public ShootTask(Agent agent, Item item, blockagent.core.items.ItemMatcher matcher, Entity target, BlockPos block, int count) {
-		super(agent, "shoot");
+	public ShootTask(Kit kit, Item item, blockagent.core.items.ItemMatcher matcher, Entity target, BlockPos block, int count) {
+		super(kit, "shoot");
 		this.item = item;
 		this.kind = RangedItems.kind(item);
 		this.matcher = matcher;
@@ -212,7 +212,7 @@ public final class ShootTask extends Task {
 	}
 
 	/** 開工前的檢查：回 null 表示可以開始；out 收集開工回覆。 */
-	public static blockagent.core.result.ToolResult check(Agent a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
+	public static blockagent.core.result.ToolResult check(Kit a, Minecraft mc, Item item, blockagent.core.items.ItemMatcher matcher, Entity target,
 		BlockPos block, int count, Kv out) {
 		LocalPlayer p = mc.player;
 		Kv at = Kv.of().put("item", Inv.id(item)).put("target", target != null ? Fmt.entityId(target) + " " + target.getId() : Fmt.pos(block));
@@ -344,7 +344,7 @@ public final class ShootTask extends Task {
 	protected void start(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-		if (!agent.hands.holdBest(mc, item, matcher)) {
+		if (!kit.hands.holdBest(mc, item, matcher)) {
 			fail(ErrorCode.INVALID_ARGUMENT, "could not take " + Inv.id(item) + " into the hand");
 			return;
 		}
@@ -383,7 +383,7 @@ public final class ShootTask extends Task {
 			double speed = Math.hypot(p.getX() - p.xo, p.getZ() - p.zo);
 			boolean drifting = p.isInWater() || waited++ >= SETTLE_TICKS;
 			if (speed > 0.01 && !drifting) return Outcome.PENDING;
-			if (!agent.hands.holdBest(mc, item, matcher)) {
+			if (!kit.hands.holdBest(mc, item, matcher)) {
 				return Outcome.lost(ErrorCode.INTERRUPTED, "the " + Inv.id(item) + " is no longer in the inventory");
 			}
 			return Outcome.OK;
@@ -395,7 +395,7 @@ public final class ShootTask extends Task {
 		List<Projectiles.Hit> blockedBy = new ArrayList<>();
 		Plan plan = plan(p, model(item), target, block, Projectiles.shooterVel(p), blockedBy, RuleGuard.harmlessPotion(p.getMainHandItem()));
 		if (plan == null) {
-			agent.hands.cancelUse(Minecraft.getInstance());
+			kit.hands.cancelUse(Minecraft.getInstance());
 			if (blockedBy.isEmpty()) return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "the target moved out of range after " + shots + " shot(s)");
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "the line of fire got blocked at " + describe(blockedBy.getFirst()) + " after " + shots + " shot(s)")
 				.hint("move to where the line of fire is clear");
@@ -407,7 +407,7 @@ public final class ShootTask extends Task {
 
 	/** 使用鍵按到一半被放棄：拉著的弓、上到一半的弩收掉，不放出去。 */
 	private void abandonUse(Minecraft mc) {
-		if (mc.player != null && mc.player.isUsingItem()) agent.hands.cancelUse(mc);
+		if (mc.player != null && mc.player.isUsingItem()) kit.hands.cancelUse(mc);
 	}
 
 	/** 弓拉滿 20 tick、三叉戟拉 10 tick 才放；期間每 tick 重新瞄準。 */
@@ -423,11 +423,11 @@ public final class ShootTask extends Task {
 				if (off != null) return off;
 				started = true;
 				loyal = kind == Kind.TRIDENT && has(p.getMainHandItem(), Enchantments.LOYALTY);
-				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+				kit.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 				return Outcome.PENDING;
 			}
 			ticks++;
-			agent.hands.keepUsing(mc);
+			kit.hands.keepUsing(mc);
 			if (!p.isUsingItem()) {
 				return ticks > 5 ? Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "could not draw the " + Inv.id(item)) : Outcome.PENDING;
 			}
@@ -437,10 +437,10 @@ public final class ShootTask extends Task {
 			if (p.getTicksUsingItem() < need) return Outcome.PENDING;
 			Outcome refused = beforeFire(mc, p);
 			if (refused != null) return refused;
-			long mark = agent.guard.blockMark();
+			long mark = kit.guard.blockMark();
 			// 放弓封包沒有視角，先同步瞄準方向
 			syncRotation(p);
-			agent.hands.stopUsing(mc);
+			kit.hands.stopUsing(mc);
 			Outcome stopped = blocked(mark);
 			return stopped != null ? stopped : fired(p);
 		}
@@ -461,13 +461,13 @@ public final class ShootTask extends Task {
 			LocalPlayer p = mc.player;
 			if (!started) {
 				started = true;
-				agent.hands.startUsing(mc, InteractionHand.MAIN_HAND);
+				kit.hands.startUsing(mc, InteractionHand.MAIN_HAND);
 				return Outcome.PENDING;
 			}
 			ticks++;
-			agent.hands.keepUsing(mc);
+			kit.hands.keepUsing(mc);
 			if (CrossbowItem.isCharged(p.getMainHandItem())) {
-				agent.hands.stopUsing(mc);
+				kit.hands.stopUsing(mc);
 				return Outcome.OK;
 			}
 			return !p.isUsingItem() && ticks > 5 ? Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "could not load the crossbow") : Outcome.PENDING;
@@ -500,8 +500,8 @@ public final class ShootTask extends Task {
 			if (steadyFor.count(true) < CROSSBOW_SETTLE) return Outcome.PENDING;
 			Outcome refused = beforeFire(mc, p);
 			if (refused != null) return refused;
-			long mark = agent.guard.blockMark();
-			boolean used = agent.hands.useOnce(mc, InteractionHand.MAIN_HAND);
+			long mark = kit.guard.blockMark();
+			boolean used = kit.hands.useOnce(mc, InteractionHand.MAIN_HAND);
 			Outcome stopped = blocked(mark);
 			if (stopped != null) return stopped;
 			if (!used) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "the crossbow did not fire");
@@ -517,8 +517,8 @@ public final class ShootTask extends Task {
 		Outcome refused = beforeFire(mc, p);
 		if (refused != null) return refused;
 		if (RangedItems.teleports(item)) pearlFrom = p.position();
-		long mark = agent.guard.blockMark();
-		boolean used = agent.hands.useOnce(mc, InteractionHand.MAIN_HAND);
+		long mark = kit.guard.blockMark();
+		boolean used = kit.hands.useOnce(mc, InteractionHand.MAIN_HAND);
 		Outcome stopped = blocked(mark);
 		if (stopped != null) return stopped;
 		if (!used) return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "throwing the " + Inv.id(item) + " had no effect");
@@ -528,17 +528,17 @@ public final class ShootTask extends Task {
 
 	/** 出手被規矩擋下時回傳那個原因，沒有回傳 null。 */
 	private Outcome blocked(long mark) {
-		var v = agent.guard.blockedAfter(mark);
+		var v = kit.guard.blockedAfter(mark);
 		return v == null ? null : Outcome.refused(v.code(), v.reason() + " (after " + shots + " shot(s))").hint(v.hint());
 	}
 
 	/** 發射前記下附近已有的投射物和目標的受傷狀態，好認出自己這一發；不能射時回傳原因。 */
 	private Outcome beforeFire(Minecraft mc, LocalPlayer p) {
 		if (target instanceof EndCrystal crystal) {
-			var verdict = agent.guard.canShootCrystal(p, crystal);
+			var verdict = kit.guard.canShootCrystal(p, crystal);
 			if (!verdict.allowed()) {
-				agent.guard.reportBlocked("shoot", verdict);
-				agent.hands.cancelUse(mc);
+				kit.guard.reportBlocked("shoot", verdict);
+				kit.hands.cancelUse(mc);
 				return Outcome.refused(verdict.code(), verdict.reason() + " (after " + shots + " shot(s))").hint(verdict.hint());
 			}
 		}
@@ -714,14 +714,14 @@ public final class ShootTask extends Task {
 
 	/** 站定：這一 tick 什麼移動鍵都不按，也不衝刺。 */
 	private void standStill(Minecraft mc) {
-		agent.body.cancelAll();
+		kit.body.cancelAll();
 		if (mc.player != null) mc.player.setSprinting(false);
 	}
 
 	/** 步驟放掉之後使用鍵不留著。 */
 	@Override
 	protected void tidy(Minecraft mc) {
-		agent.hands.letGo(mc);
+		kit.hands.letGo(mc);
 		super.tidy(mc);
 	}
 

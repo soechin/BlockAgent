@@ -100,7 +100,7 @@ final class StationTools {
 						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("pos", Fmt.pos(p)).put("block", RuleGuard.shortId(st)),
 							"not a chest", "find_blocks type=chest,barrel");
 					}
-					return a.tasks.start(new StationTask(a, mode, p, entries, pullOffhandKeep), g.bool("replace", false), null);
+					return a.tasks.start(new StationTask(a.kit, mode, p, entries, pullOffhandKeep), g.bool("replace", false), null);
 				});
 			});
 		taskTool(t, a, "deposit", "Store the main inventory into nearby chests and barrels in one go: each item goes to a chest that "
@@ -136,7 +136,7 @@ final class StationTools {
 				return act(a, mc -> {
 					var toStore = DepositTask.toStore(mc.player.getInventory(), keeps, forces);
 					if (toStore.isEmpty()) return ToolResult.ok(Kv.of("OK nothing to store").put("free_slots", Inv.freeSlots(mc.player)));
-					DepositTask.Found found = DepositTask.find(a, mc, radius, others);
+					DepositTask.Found found = DepositTask.find(a.kit, mc, radius, others);
 					if (found.usable().isEmpty()) {
 						return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", radius).put("others", others)
 								.putIf(!found.skipped().isEmpty(), "lid_blocked", found.skipped().size()),
@@ -147,7 +147,7 @@ final class StationTools {
 					Map<String, Integer> counts = new java.util.LinkedHashMap<>();
 					toStore.forEach(l -> counts.merge(l.id(), l.count(), Integer::sum));
 					String plan = Kv.of().put("chests", found.usable().size()).put("to_store", Kv.counts(counts)).toString();
-					return a.tasks.start(new DepositTask(a, found, keeps, forces, others), g.bool("replace", false), plan);
+					return a.tasks.start(new DepositTask(a.kit, found, keeps, forces, others), g.bool("replace", false), plan);
 				});
 			});
 		taskTool(t, a, "enchant", "Use an enchanting table within 32 blocks (prefers own; omit x,y,z to auto-find). action=preview "
@@ -348,7 +348,7 @@ final class StationTools {
 			pullOffhandKeep = keep;
 		}
 		Kv pre = Kv.of().put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
-		return a.tasks.start(new EnchantTask(a, mode, station, item, matcher, option, pullOffhandKeep), replace, pre.toString());
+		return a.tasks.start(new EnchantTask(a.kit, mode, station, item, matcher, option, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static ToolResult anvil(Agent a, Minecraft mc, AnvilTask.Mode mode, Item item, ItemMatcher matcher,
@@ -376,7 +376,7 @@ final class StationTools {
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry anvil");
 		}
 		Kv pre = Kv.of().put("anvil", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
-		return a.tasks.start(new AnvilTask(a, mode, station, item, matcher, secondItem, secondMatcher, rename, pullOffhandKeep), replace, pre.toString());
+		return a.tasks.start(new AnvilTask(a.kit, mode, station, item, matcher, secondItem, secondMatcher, rename, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static ToolResult grindstone(Agent a, Minecraft mc, Item item, ItemMatcher matcher,
@@ -403,7 +403,7 @@ final class StationTools {
 				"a needed item is in the offhand and the main inventory is full", "drop or store one item, then retry grindstone");
 		}
 		Kv pre = Kv.of().put("grindstone", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
-		return a.tasks.start(new GrindstoneTask(a, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
+		return a.tasks.start(new GrindstoneTask(a.kit, station, item, matcher, secondItem, secondMatcher, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static ToolResult smithing(Agent a, Minecraft mc, SmithingTask.Mode mode, Item item, ItemMatcher matcher,
@@ -464,7 +464,7 @@ final class StationTools {
 		if (!recipe.trim()) pre.put("expect", Recipes.shortId(recipe.result()));
 		if (station != null) pre.put("table", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_table", true);
-		return a.tasks.start(new SmithingTask(a, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
+		return a.tasks.start(new SmithingTask(a.kit, mode, station, item, matcher, template, material, recipe.trim(), pullOffhandKeep),
 			replace, pre.toString());
 	}
 
@@ -519,7 +519,7 @@ final class StationTools {
 		Kv pre = Kv.of().put("input", Inv.id(in)).put("cuts", cuts).put("expect", Fmt.item(new ItemStack(item, cuts * recipe.resultCount())));
 		if (station != null) pre.put("cutter", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_cutter", true);
-		return a.tasks.start(new StonecutTask(a, station, in, item, recipe.resultCount(), cuts), replace, pre.toString());
+		return a.tasks.start(new StonecutTask(a.kit, station, in, item, recipe.resultCount(), cuts), replace, pre.toString());
 	}
 
 	private static String shortIds(List<String> ids) {
@@ -551,7 +551,7 @@ final class StationTools {
 				return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32), "no brewing_stand within 32 blocks");
 			}
 		}
-		return a.tasks.start(new BrewTask(a, mode, station), replace,
+		return a.tasks.start(new BrewTask(a.kit, mode, station), replace,
 			Kv.of().put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station))).toString());
 	}
 
@@ -629,7 +629,7 @@ final class StationTools {
 		Kv pre = Kv.of().put("bottles", want).put("expect", String.join(",", expect));
 		if (station != null) pre.put("stand", Fmt.pos(station)).put("owner", a.guard.ownerLabel(station, mc.level.getBlockState(station)));
 		else pre.put("place_stand", true);
-		return a.tasks.start(new BrewTask(a, station, reagent, brewable, want, pullOffhandKeep), replace, pre.toString());
+		return a.tasks.start(new BrewTask(a.kit, station, reagent, brewable, want, pullOffhandKeep), replace, pre.toString());
 	}
 
 	private static final java.util.function.Predicate<ItemStack> OFFHAND_FULL_SENTINEL = _ -> false;

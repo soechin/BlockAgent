@@ -1,6 +1,6 @@
 package blockagent.game.tasks.move;
 
-import blockagent.game.Agent;
+import blockagent.game.step.Kit;
 import blockagent.game.act.Confirm;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -11,8 +11,8 @@ import net.minecraft.world.item.ItemStack;
 
 /** 坐上船、礦車等載具(mount)。坐上去之後由掌舵的人決定往哪走；這一版不會自己開船。 */
 public final class MountTask extends EntityTask {
-	public MountTask(Agent agent, Entity target) {
-		super(agent, "mount", target);
+	public MountTask(Kit kit, Entity target) {
+		super(kit, "mount", target);
 	}
 
 	@Override

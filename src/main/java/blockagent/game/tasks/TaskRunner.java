@@ -1,6 +1,13 @@
 package blockagent.game.tasks;
 
 
+import blockagent.game.step.TaskLink;
+import blockagent.game.step.ReflexLink;
+import blockagent.game.step.Kit;
+import blockagent.core.Session;
+import blockagent.core.IdleTracker;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import blockagent.game.world.TaskPulse;
 import blockagent.game.world.WorldEvents;
 import blockagent.game.world.TaskPolicy;
@@ -10,7 +17,6 @@ import blockagent.core.body.Preempted;
 import blockagent.core.EventQueue;
 import blockagent.core.TaskResults;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.mcp.ToolRegistry;
@@ -24,11 +30,16 @@ import java.util.Set;
 /**
  * 同一時間只有一個背景任務。
  */
-public final class TaskRunner {
+public final class TaskRunner implements TaskLink {
 	private static final WorldEvents NO_LISTENERS = new WorldEvents();
 	private static final int PROGRESS_INTERVAL_TICKS = 15 * 20;
 
-	private final Agent agent;
+	private final Kit kit;
+	private final Session session;
+	private final IdleTracker idle;
+	private final Consumer<String> problems;
+	private final Supplier<String> planSuffix;
+	private ReflexLink reflexes;
 	private final TaskResults results = new TaskResults();
 	private volatile Task current;
 	// Give waiters a stable identity until the completion event has been queued.
@@ -37,8 +48,21 @@ public final class TaskRunner {
 	private volatile String progressSnapshot = "";
 	private int snapshotProgressCount = -1;
 
-	public TaskRunner(Agent agent) {
-		this.agent = agent;
+	/**
+	 * @param problems   任務失敗時記一行給規劃看
+	 * @param planSuffix 任務結果後面附的目前計畫摘要
+	 */
+	public TaskRunner(Kit kit, Session session, IdleTracker idle, Consumer<String> problems, Supplier<String> planSuffix) {
+		this.kit = kit;
+		this.session = session;
+		this.idle = idle;
+		this.problems = problems;
+		this.planSuffix = planSuffix;
+	}
+
+	/** 接上反射仲裁(兩邊互相需要，反射建立之後再接)。 */
+	public void attach(ReflexLink reflexes) {
+		this.reflexes = reflexes;
 	}
 
 	public boolean hasActiveTask() {
@@ -46,6 +70,7 @@ public final class TaskRunner {
 	}
 
 	/** 是否有正在執行(未被反射暫停)的任務。 */
+	@Override
 	public boolean hasRunningTask() {
 		Task t = current;
 		return t != null && !t.suspended;
@@ -61,6 +86,12 @@ public final class TaskRunner {
 		return current;
 	}
 
+	@Override
+	public Brief brief() {
+		Task t = current;
+		return t == null ? null : new Brief(t.id(), t.name() + " " + t.progress(), t.uses());
+	}
+
 	/** 目前正在執行(未被反射暫停)的任務；無任務或已暫停時為 null。 */
 	public Task runningTask() {
 		Task t = current;
@@ -68,6 +99,7 @@ public final class TaskRunner {
 	}
 
 	/** 正在執行的任務這一 tick 用到身體的哪些通道；沒有任務或已暫停就是都沒用。 */
+	@Override
 	public Set<Channel> uses() {
 		Task t = runningTask();
 		return t == null ? Channel.NONE : t.uses();
@@ -116,15 +148,15 @@ public final class TaskRunner {
 				"another task is running");
 		}
 		stop(Minecraft.getInstance(), Task.Status.CANCELLED, "replaced by " + name);
-		agent.reflexes.dropUnstuck(Minecraft.getInstance(), "task_replaced");
+		reflexes.dropUnstuck(Minecraft.getInstance(), "task_replaced");
 		return null;
 	}
 
 	/** 非脫困反射接手時，不讓工具搶走按鍵、視角或 Baritone。 */
 	public ToolResult reflexBusy() {
-		var reflex = agent.reflexes.active();
-		if (reflex == null || reflex == blockagent.game.reflex.Reflexes.Kind.UNSTUCK) return null;
-		return ToolResult.error(ErrorCode.BUSY, Kv.of().put("reflex", reflex.id()), "the " + reflex.id() + " reflex is running",
+		String reflex = reflexes.holdingReflex();
+		if (reflex == null) return null;
+		return ToolResult.error(ErrorCode.BUSY, Kv.of().put("reflex", reflex), "the " + reflex + " reflex is running",
 			"wait_events a few seconds until the reflex event, then try again");
 	}
 
@@ -139,11 +171,11 @@ public final class TaskRunner {
 		ToolResult busy = claim(t.name(), replace);
 		if (busy != null) return busy;
 		// 舊任務的脫困反射跟著結束，不要繼續跳、挖
-		agent.reflexes.dropUnstuck(mc, "task_replaced");
-		t.id = agent.log.nextTaskId();
+		reflexes.dropUnstuck(mc, "task_replaced");
+		t.id = kit.log.nextTaskId();
 		t.callId = ToolRegistry.currentCallId();
 		ToolRegistry.setCurrentTaskId(t.id);
-		t.startTick = agent.tick();
+		t.startTick = kit.tick();
 		t.lastProgressTick = t.startTick;
 		t.startDim = mc.level == null ? null : mc.level.dimension();
 		current = t;
@@ -155,9 +187,9 @@ public final class TaskRunner {
 		}
 		progressSnapshot = t.progress();
 		snapshotProgressCount = t.progressCount();
-		agent.log.log(ActionLog.Source.ai, "task_start", ActionLog.Ids.callTask(t.callId, t.id),
+		kit.log.log(ActionLog.Source.ai, "task_start", ActionLog.Ids.callTask(t.callId, t.id),
 			t.name() + " " + progressSnapshot);
-		agent.idle.touch();
+		idle.touch();
 		JsonObject data = new JsonObject();
 		data.addProperty("task", t.name());
 		data.addProperty("task_id", t.id);
@@ -186,7 +218,7 @@ public final class TaskRunner {
 			t.fail(ErrorCode.TIMEOUT, "task exceeded " + t.timeoutTicks / 20 + " s");
 		} else {
 			boolean preempted = false;
-			agent.claims.taskTurn(true);
+			kit.claims.taskTurn(true);
 			try {
 				t.tick(mc);
 			} catch (Preempted taken) {
@@ -194,10 +226,10 @@ public final class TaskRunner {
 			} catch (RuntimeException e) {
 				t.fail(ErrorCode.INTERNAL, "error while running: " + e);
 			} finally {
-				agent.claims.taskTurn(false);
+				kit.claims.taskTurn(false);
 			}
 			// 這一步要用反射拿著的通道：這一 tick 不算，暫停到反射結束再從第一步接著做(放掉步驟時已經不在任務那一輪)
-			if (preempted) agent.reflexes.pauseTask();
+			if (preempted) reflexes.pauseTask();
 		}
 		if (!t.running()) {
 			finish(mc, true);
@@ -207,7 +239,7 @@ public final class TaskRunner {
 				snapshotProgressCount = t.progressCount();
 			}
 			if (t.elapsed() > 0 && t.elapsed() % PROGRESS_INTERVAL_TICKS == 0) {
-				agent.events.add(EventQueue.TASK_PROGRESS, Event.Level.BATCH, Kv.of().put("task", t.name()).raw(progressSnapshot).toString());
+				kit.events.add(EventQueue.TASK_PROGRESS, Event.Level.BATCH, Kv.of().put("task", t.name()).raw(progressSnapshot).toString());
 			}
 		}
 	}
@@ -231,32 +263,32 @@ public final class TaskRunner {
 			// 收尾失敗不影響結果回報
 		} finally {
 			// 反射拿著的通道是它在用，不替它收
-			if (agent.session.isRunning() && !t.suspended) agent.handOver(mc, agent.claims.free());
+			if (session.isRunning() && !t.suspended) kit.handOver(mc, kit.claims.free());
 		}
-		agent.idle.touch();
+		idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
-		agent.events.removeType(EventQueue.TASK_PROGRESS);
+		kit.events.removeType(EventQueue.TASK_PROGRESS);
 		// 紀錄寫的就是給 AI 的結果(不含計畫附註，讀書任務排除全文)，並串接 call_id/task_id/event_id
 		switch (t.status) {
 			case DONE -> {
 				String line = doneKv(mc, t).toString();
 				long eventId = recordResult(t, "task_done", line, notify);
 				String logLine = doneLogKv(mc, t).toString();
-				agent.log.log(ActionLog.Source.ai, "task_done", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
+				kit.log.log(ActionLog.Source.ai, "task_done", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case FAILED -> {
 				String line = endLine(mc, t, t.failCode);
 				long eventId = recordResult(t, "task_failed", line, notify);
-				agent.noteProblem("task_failed " + t.name() + " " + t.failCode + " " + t.failReason);
+				problems.accept("task_failed " + t.name() + " " + t.failCode + " " + t.failReason);
 				String logLine = t.logDetail == null || t.logDetail.isBlank() ? line : line + " | " + t.logDetail;
-				agent.log.log(ActionLog.Source.ai, "task_failed", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
+				kit.log.log(ActionLog.Source.ai, "task_failed", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			case CANCELLED -> {
 				String line = endLine(mc, t, null);
 				long eventId = recordResult(t, "task_cancelled", line, notify);
 				long caller = ToolRegistry.currentCallId();
 				String logLine = caller > 0 && caller != t.callId ? line + " | by_call=" + caller : line;
-				agent.log.log(ActionLog.Source.ai, "task_cancelled", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
+				kit.log.log(ActionLog.Source.ai, "task_cancelled", ActionLog.Ids.of(t.callId, t.id, eventId, List.of()), logLine);
 			}
 			default -> {
 			}
@@ -266,9 +298,9 @@ public final class TaskRunner {
 	private long recordResult(Task task, String type, String detail, boolean notify) {
 		int reason = detail.indexOf(" | ");
 		if (reason < 0) reason = detail.length();
-		String text = detail.substring(0, reason) + " task_id=" + task.id + detail.substring(reason) + agent.planSuffix();
+		String text = detail.substring(0, reason) + " task_id=" + task.id + detail.substring(reason) + planSuffix.get();
 		results.remember(task.id, type, text);
-		return notify ? agent.events.add(type, Event.Level.PROMPT, text, Long.toString(task.id)) : 0;
+		return notify ? kit.events.add(type, Event.Level.PROMPT, text, Long.toString(task.id)) : 0;
 	}
 
 	/**
@@ -307,12 +339,13 @@ public final class TaskRunner {
 	/** 取消目前任務(暫停、接手、stop 工具、結束工作階段)。 */
 	public void cancel(String reason) {
 		Minecraft mc = Minecraft.getInstance();
-		agent.reflexes.dropUnstuck(mc, "task_cancelled");
+		reflexes.dropUnstuck(mc, "task_cancelled");
 		if (current == null) return;
 		stop(mc, Task.Status.CANCELLED, reason);
 	}
 
 	/** 被反射打斷而結束(保命、撤退類)。 */
+	@Override
 	public void interrupt(String reflex) {
 		interrupt(ErrorCode.INTERRUPTED, reflex);
 	}
@@ -323,6 +356,7 @@ public final class TaskRunner {
 	}
 
 	/** 反射已確定無法繼續時，回報具體原因及下一步。 */
+	@Override
 	public void interrupt(ErrorCode code, String reason, String hint) {
 		Task t = current;
 		if (t == null) return;
@@ -334,11 +368,12 @@ public final class TaskRunner {
 	}
 
 	/** 反射暫時接手(自衛、進食)，結束後 resume。 */
+	@Override
 	public boolean suspend() {
 		Task t = current;
 		if (t == null || t.suspended) return false;
 		t.suspended = true;
-		t.suspendedAt = agent.tick();
+		t.suspendedAt = kit.tick();
 		Minecraft mc = Minecraft.getInstance();
 		try {
 			t.suspendForReflex(mc);
@@ -346,41 +381,46 @@ public final class TaskRunner {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
 			// 反射已經拿著的通道(任務先前與它並行)是它在用，不替它收
-			agent.handOver(mc, agent.claims.free());
+			kit.handOver(mc, kit.claims.free());
 		}
 		return true;
 	}
 
 	/** 反射結束：暫停的時間不算進逾時和「多久沒進展」；任務下一個 tick 從第一步照當下狀態接著做。 */
+	@Override
 	public void resume() {
 		Task t = current;
 		if (t == null || !t.suspended) return;
 		t.suspended = false;
-		long paused = Math.max(0, agent.tick() - t.suspendedAt);
+		long paused = Math.max(0, kit.tick() - t.suspendedAt);
 		t.startTick += paused;
 		t.lastProgressTick += paused;
 		if (!t.running()) finish(Minecraft.getInstance(), true);
 	}
 
 	/** 目前任務(被反射暫停時也算)的政策宣告；沒有任務時什麼都不限制。 */
+	@Override
 	public TaskPolicy policy() {
 		Task t = current;
 		return t == null ? TaskPolicy.NONE : t.policy();
 	}
 
 	/** 正在執行(沒被反射暫停)的任務的政策宣告。 */
+	@Override
 	public TaskPolicy runningPolicy() {
 		Task t = runningTask();
 		return t == null ? TaskPolicy.NONE : t.policy();
 	}
 
 	/** 目前任務這一刻的脈搏；沒有任務回傳 null。 */
+	@Override
 	public TaskPulse pulse() {
 		Task t = current;
 		return t == null ? null : new TaskPulse(t.id(), t.progressCount(), t.ticksSinceProgress(), t.moves(), t.policy().stuck());
 	}
 
 	/** 目前任務訂閱的世界事件；沒有任務時通知了也沒人聽。 */
+	@Override
 	public WorldEvents events() {
 		Task t = current;
 		return t == null ? NO_LISTENERS : t.events();

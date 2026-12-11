@@ -644,7 +644,7 @@ public class MeleeGameTest implements FabricClientGameTest {
 			k.cmd("item replace entity @e[type=minecraft:skeleton] weapon.mainhand with minecraft:bow");
 			k.ctx.waitTicks(10);
 			Combat combat = k.ctx.computeOnClient(mc -> {
-				var testFight = new Combat(k.agent(), blockagent.game.ActionLog.Source.reflex, "test_escape", Posture.Terms.DEFENCE);
+				var testFight = new Combat(k.agent().kit, blockagent.game.ActionLog.Source.reflex, "test_escape", Posture.Terms.DEFENCE);
 				testFight.engage(mc.level.getEntitiesOfClass(Skeleton.class, mc.player.getBoundingBox().inflate(16),
 					e -> e.getX() > mc.player.getX()).getFirst());
 				testFight.tick(mc);

@@ -1,13 +1,13 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Fill;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
-import blockagent.game.Agent;
 import blockagent.game.act.FillCommands;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
@@ -27,13 +27,13 @@ public final class CommandBlockTask extends Task {
 	private final Fill change;
 	private boolean confirmed;
 
-	public CommandBlockTask(Agent agent, ClientLevel level, BlockPos pos, BlockState before, BlockState after) {
-		super(agent, after.isAir() ? "break_block" : "place_block");
+	public CommandBlockTask(Kit kit, ClientLevel level, BlockPos pos, BlockState before, BlockState after) {
+		super(kit, after.isAir() ? "break_block" : "place_block");
 		this.level = level;
 		this.pos = pos;
 		this.before = before;
 		this.after = after;
-		this.change = new Fill(agent.fills, agent.tracker, level, pos, pos, before, after, s -> s.is(after.getBlock()))
+		this.change = new Fill(kit.fills, kit.tracker, level, pos, pos, before, after, s -> s.is(after.getBlock()))
 			.precheck(this::changeable).onCell(_ -> confirmed = true);
 	}
 
@@ -79,7 +79,7 @@ public final class CommandBlockTask extends Task {
 		if (!AreaInspection.validTarget(level, pos) || level.getBlockState(pos) != before) {
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "target block changed or unloaded");
 		}
-		var verdict = after.isAir() ? agent.guard.canBreak(level, pos) : agent.guard.canPlaceInto(level, pos);
+		var verdict = after.isAir() ? kit.guard.canBreak(level, pos) : kit.guard.canPlaceInto(level, pos);
 		if (!verdict.allowed()) return Outcome.refused(verdict.code(), verdict.reason()).hint(verdict.hint());
 		if (!after.isAir() && (!after.canSurvive(level, pos) || !level.isUnobstructed(after, pos, CollisionContext.empty()))) {
 			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "block cannot stay there (no support, or occupied)");

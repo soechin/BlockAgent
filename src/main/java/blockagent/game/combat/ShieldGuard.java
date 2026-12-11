@@ -44,6 +44,13 @@ import java.util.List;
  * 只做判斷和舉盾；停下移動交給呼叫端。
  */
 public final class ShieldGuard {
+	private final BlazeWatch blazeWatch;
+
+	/** @param blazeWatch 烈焰使者連射的觀測 */
+	public ShieldGuard(BlazeWatch blazeWatch) {
+		this.blazeWatch = blazeWatch;
+	}
+
 	/** 拉弓的射手在這麼多格內才要擋(威脅觸發半徑；原版骷髏的射程 15 格)。 */
 	private static final double DRAW_RANGE = 16;
 	/** 飛行中的投射物在這麼多格內才追蹤：滿弓的箭 3 格/tick，24 格是 8 tick，夠舉盾預熱。 */
@@ -151,25 +158,22 @@ public final class ShieldGuard {
 				source = Combat.id(e) + "_incoming";
 			}
 		}
-		var agent = blockagent.game.Agent.get();
-		if (agent != null) {
-			int soonest = Integer.MAX_VALUE;
-			for (Blaze b : Sense.now(mc).around(Blaze.class, BlazeWatch.RANGE, Blaze::isAlive)) {
-				if (b.distanceToSqr(p) < BLAZE_FIREBALL_MIN_DIST_SQR || !agent.blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
-				holdUntil = Math.max(holdUntil, now + BLAZE_HOLD_SLACK);
-				onlyArrows = false;
-				int next = agent.blazeWatch.nextShotIn(b, now);
-				Vec3 toBlaze = b.position().subtract(p.position());
-				if (CombatPolicy.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
-					steepOverhead = true;
-				}
-				note(b, new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true), toBlaze);
-				if (next >= 0) arrowEta = Math.min(arrowEta, next);
-				if (next >= 0 && next < soonest) {
-					soonest = next;
-					faceAt = b.getEyePosition();
-					source = "blaze_burst";
-				}
+		int soonest = Integer.MAX_VALUE;
+		for (Blaze b : Sense.now(mc).around(Blaze.class, BlazeWatch.RANGE, Blaze::isAlive)) {
+			if (b.distanceToSqr(p) < BLAZE_FIREBALL_MIN_DIST_SQR || !blazeWatch.shouldGuard(b, now) || !p.hasLineOfSight(b)) continue;
+			holdUntil = Math.max(holdUntil, now + BLAZE_HOLD_SLACK);
+			onlyArrows = false;
+			int next = blazeWatch.nextShotIn(b, now);
+			Vec3 toBlaze = b.position().subtract(p.position());
+			if (CombatPolicy.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
+				steepOverhead = true;
+			}
+			note(b, new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true), toBlaze);
+			if (next >= 0) arrowEta = Math.min(arrowEta, next);
+			if (next >= 0 && next < soonest) {
+				soonest = next;
+				faceAt = b.getEyePosition();
+				source = "blaze_burst";
 			}
 		}
 		if (threatNow()) dodgeable = onlyArrows;

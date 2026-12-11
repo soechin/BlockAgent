@@ -2434,7 +2434,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	private void unstuckTrappedInWater(TestKit k, BlockPos c) {
 		enterClosedWaterPit(k, c);
 		int logMark = mark(k);
-		Task stalled = new Task(k.agent(), "stationary_move") {
+		Task stalled = new Task(k.agent().kit, "stationary_move") {
 			@Override
 			public String describe() {
 				return "測試移動";

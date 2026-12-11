@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.step.OpenMenu;
@@ -10,7 +11,6 @@ import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -47,9 +47,9 @@ public final class GrindstoneTask extends Task {
 	private ItemStack expectedResult = ItemStack.EMPTY;
 	private int beforeXp;
 
-	public GrindstoneTask(Agent agent, BlockPos pos, Item item, ItemMatcher matcher,
+	public GrindstoneTask(Kit kit, BlockPos pos, Item item, ItemMatcher matcher,
 						  Item secondItem, ItemMatcher secondMatcher, Predicate<ItemStack> pullOffhandKeep) {
-		super(agent, "grindstone");
+		super(kit, "grindstone");
 		this.pos = pos.immutable();
 		this.item = item;
 		this.matcher = matcher == null ? ItemMatcher.ANY : matcher;
@@ -72,7 +72,7 @@ public final class GrindstoneTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
+			if (!kit.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry grindstone");
 			}
@@ -81,8 +81,8 @@ public final class GrindstoneTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
-		OpenMenu grindstone = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof GrindstoneMenu)
-			.emptyHanded(agent.hands).failing("grindstone screen did not open at " + Fmt.pos(pos));
+		OpenMenu grindstone = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof GrindstoneMenu)
+			.emptyHanded(kit.hands).failing("grindstone screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(
 			grindstone.walkAndOpen(),
 			grindstone.whileOpen(Steps.seq(

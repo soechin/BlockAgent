@@ -1,5 +1,6 @@
 package blockagent.mixin;
 
+import blockagent.game.Agent;
 import baritone.api.utils.BetterBlockPos;
 import baritone.api.utils.IPlayerContext;
 import baritone.pathing.movement.Movement;
@@ -29,7 +30,7 @@ public abstract class MovementMixin {
 	)
 	private boolean blockagent$allowSwitchedIronDoorPrepared(IPlayerContext ctx, BetterBlockPos pos) {
 		if ((Object) this instanceof MovementTraverse mt
-			&& IronDoorSupport.canWalkThroughIronDoor(ctx.world(), mt.getSrc(), mt.getDest(), pos)) {
+			&& IronDoorSupport.canWalkThroughIronDoor(Agent.aiInControl(), ctx.world(), mt.getSrc(), mt.getDest(), pos)) {
 			return true;
 		}
 		return MovementHelper.canWalkThrough(ctx, pos);
@@ -45,7 +46,7 @@ public abstract class MovementMixin {
 	)
 	private boolean blockagent$allowSwitchedIronDoorToBreak(BlockStateInterface bsi, int x, int y, int z) {
 		if ((Object) this instanceof MovementTraverse mt
-			&& IronDoorSupport.canWalkThroughIronDoor(bsi.access, mt.getSrc(), mt.getDest(), new BlockPos(x, y, z))) {
+			&& IronDoorSupport.canWalkThroughIronDoor(Agent.aiInControl(), bsi.access, mt.getSrc(), mt.getDest(), new BlockPos(x, y, z))) {
 			return true;
 		}
 		return MovementHelper.canWalkThrough(bsi, x, y, z);

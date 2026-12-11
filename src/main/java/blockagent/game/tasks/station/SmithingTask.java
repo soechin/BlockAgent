@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.act.PlaceBlock;
@@ -13,7 +14,6 @@ import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -52,9 +52,9 @@ public final class SmithingTask extends Task {
 	private ItemStack expectedResult = ItemStack.EMPTY;
 	private String resultNote;
 
-	public SmithingTask(Agent agent, Mode mode, BlockPos table, Item base, ItemMatcher matcher, Item template, Item material,
+	public SmithingTask(Kit kit, Mode mode, BlockPos table, Item base, ItemMatcher matcher, Item template, Item material,
 						boolean trim, Predicate<ItemStack> pullOffhandKeep) {
-		super(agent, "smithing");
+		super(kit, "smithing");
 		this.mode = mode;
 		this.table = table == null ? null : table.immutable();
 		this.base = base;
@@ -81,7 +81,7 @@ public final class SmithingTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
+			if (!kit.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then retry smithing");
 			}
@@ -102,18 +102,18 @@ public final class SmithingTask extends Task {
 	private Step placeTable() {
 		Minecraft mc = Minecraft.getInstance();
 		if (table != null && (!placedOwn || Stations.is(mc.level.getBlockState(table), Station.SMITHING_TABLE))) return null;
-		BlockPos spot = PlaceBlock.findSpot(mc, p -> agent.guard.canPlaceInto(mc.level, p).allowed());
+		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table"));
 		table = spot;
 		placedOwn = true;
-		return Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))
+		return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))
 			.unlessAlready(st -> Stations.is(st, Station.SMITHING_TABLE))
 			.failing(ErrorCode.NO_STATION, "no smithing_table in inventory", "could not place the smithing table"));
 	}
 
 	private Step useTable() {
-		OpenMenu smithing = new OpenMenu(this, agent.guard, table, menu -> menu instanceof SmithingMenu)
-			.emptyHanded(agent.hands).failing("smithing table screen did not open at " + Fmt.pos(table));
+		OpenMenu smithing = new OpenMenu(this, kit.guard, table, menu -> menu instanceof SmithingMenu)
+			.emptyHanded(kit.hands).failing("smithing table screen did not open at " + Fmt.pos(table));
 		return Steps.seq(
 			smithing.walkAndOpen(),
 			smithing.whileOpen(Steps.seq(

@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.Inv;
 import blockagent.core.result.Outcome;
@@ -16,7 +17,6 @@ import blockagent.game.scan.Reach;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
 import blockagent.core.portal.EndPortalPlanner;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -53,20 +53,20 @@ public final class EndPortalTask extends Task {
 	private ResourceKey<Level> fromDim;
 	private BlockPos fromPos;
 
-	private EndPortalTask(Agent agent, boolean entering, BlockPos center) {
-		super(agent, "portal");
+	private EndPortalTask(Kit kit, boolean entering, BlockPos center) {
+		super(kit, "portal");
 		this.entering = entering;
 		this.center = center.immutable();
 	}
 
 	/** 把眼睛嵌進以 center 為門心的那一圈門框。 */
-	public static EndPortalTask fill(Agent agent, BlockPos center) {
-		return new EndPortalTask(agent, false, center);
+	public static EndPortalTask fill(Kit kit, BlockPos center) {
+		return new EndPortalTask(kit, false, center);
 	}
 
 	/** 走進以 center 為門心的終界門。 */
-	public static EndPortalTask enter(Agent agent, BlockPos center) {
-		return new EndPortalTask(agent, true, center);
+	public static EndPortalTask enter(Kit kit, BlockPos center) {
+		return new EndPortalTask(kit, true, center);
 	}
 
 	@Override
@@ -135,7 +135,7 @@ public final class EndPortalTask extends Task {
 		Step approach = WalkTo.toward(this, Goals.near(next, 2), next, m -> Reach.canReach(m.player, next),
 			_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot get within reach of the frame at " + Fmt.pos(next))
 				.hint("goto next to the portal frames, then portal action=fill again"));
-		UseBlock insert = new UseBlock(agent.guard, agent.hands, next, EndPortalTask::hasEye).holding(Inv.only(Items.ENDER_EYE)).face(Direction.UP);
+		UseBlock insert = new UseBlock(kit.guard, kit.hands, next, EndPortalTask::hasEye).holding(Inv.only(Items.ENDER_EYE)).face(Direction.UP);
 		Step set = Steps.mapFailure(Steps.perform(insert), o -> switch (o.kind()) {
 			case UNMET -> o.code() == ErrorCode.MISSING_MATERIALS
 				? Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of ender eyes with " + eyes() + "/" + EndPortalPlanner.FRAMES + " frames filled")
@@ -177,8 +177,8 @@ public final class EndPortalTask extends Task {
 		}
 		if (crossed(mc)) return Outcome.OK;
 		Moves.lookAtWithPitch(mc.player, Vec3.atCenterOf(center), 0f);
-		agent.body.press(Body.Key.FORWARD);
-		agent.body.press(Body.Key.JUMP);
+		kit.body.press(Body.Key.FORWARD);
+		kit.body.press(Body.Key.JUMP);
 		return Outcome.PENDING;
 	}
 

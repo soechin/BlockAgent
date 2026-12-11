@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.scan.BlockScan;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.OpenMenu;
@@ -13,7 +14,6 @@ import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.StashPlan;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
@@ -96,8 +96,8 @@ public final class DepositTask extends Task {
 	private BlockPos current;
 	private String summaryText;
 
-	public DepositTask(Agent agent, Found found, List<Keep> keeps, List<Force> forces, boolean others) {
-		super(agent, "deposit");
+	public DepositTask(Kit kit, Found found, List<Keep> keeps, List<Force> forces, boolean others) {
+		super(kit, "deposit");
 		this.chests = List.copyOf(found.usable());
 		this.others = others;
 		this.skipped.putAll(found.skipped());
@@ -149,7 +149,7 @@ public final class DepositTask extends Task {
 			current = queue.poll();
 		}
 		BlockPos pos = current;
-		OpenMenu chest = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof ChestMenu).emptyHanded(agent.hands)
+		OpenMenu chest = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof ChestMenu).emptyHanded(kit.hands)
 			.failing("chest screen did not open at " + Fmt.pos(pos))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "unreachable"))
 			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "chest screen was closed at " + Fmt.pos(pos) + "; " + summary(mc))
@@ -163,7 +163,7 @@ public final class DepositTask extends Task {
 		if (current == null) return Outcome.OK;
 		BlockState state = mc.level.getBlockState(current);
 		if (!Stations.sortedStorage(state)) return Outcome.lost(ErrorCode.NOT_FOUND, "gone");
-		if (!others && !ownsStorage(agent, mc.level, current, state)) return Outcome.lost(ErrorCode.NOT_FOUND, "ownership_changed");
+		if (!others && !ownsStorage(kit, mc.level, current, state)) return Outcome.lost(ErrorCode.NOT_FOUND, "ownership_changed");
 		return Outcome.OK;
 	}
 
@@ -322,7 +322,7 @@ public final class DepositTask extends Task {
 		List<String> perChest = new ArrayList<>();
 		storedAt.forEach((p, items) -> {
 			StashPlan.ChestView v = views.get(p);
-			perChest.add(Fmt.pos(p) + " " + agent.guard.ownerLabel(p, mc.level.getBlockState(p)) + " " + Kv.counts(items)
+			perChest.add(Fmt.pos(p) + " " + kit.guard.ownerLabel(p, mc.level.getBlockState(p)) + " " + Kv.counts(items)
 				+ (v == null ? "" : " free=" + v.free()));
 		});
 		List<String> skips = new ArrayList<>();
@@ -422,9 +422,9 @@ public final class DepositTask extends Task {
 	 *
 	 * @param others false 時只用自己放的箱子
 	 */
-	public static Found find(Agent agent, Minecraft mc, int radius, boolean others) {
+	public static Found find(Kit kit, Minecraft mc, int radius, boolean others) {
 		List<BlockPos> scanned = BlockScan.scan(mc, Stations.blocks(Station.sortedStorage()), radius, MAX_CHESTS * 2,
-			others ? null : agent.guard::isOwned);
+			others ? null : kit.guard::isOwned);
 		List<BlockPos> usable = new ArrayList<>();
 		Map<BlockPos, String> skipped = new LinkedHashMap<>();
 		Set<BlockPos> seen = new HashSet<>();
@@ -437,7 +437,7 @@ public final class DepositTask extends Task {
 				seen.add(other);
 				halves.add(other);
 			}
-			if (!others && !ownsStorage(agent, mc.level, p, st)) continue;
+			if (!others && !ownsStorage(kit, mc.level, p, st)) continue;
 			if (st.getBlock() instanceof ChestBlock && halves.stream().anyMatch(h -> ChestBlock.isChestBlockedAt(mc.level, h))) {
 				skipped.put(p, "lid_blocked");
 				continue;
@@ -452,9 +452,9 @@ public final class DepositTask extends Task {
 			? ChestBlock.getConnectedBlockPos(pos, state) : null;
 	}
 
-	private static boolean ownsStorage(Agent agent, Level level, BlockPos pos, BlockState state) {
-		if (!agent.guard.isOwned(level, pos, state)) return false;
+	private static boolean ownsStorage(Kit kit, Level level, BlockPos pos, BlockState state) {
+		if (!kit.guard.isOwned(level, pos, state)) return false;
 		BlockPos other = connectedHalf(pos, state);
-		return other == null || agent.guard.isOwned(level, other);
+		return other == null || kit.guard.isOwned(level, other);
 	}
 }

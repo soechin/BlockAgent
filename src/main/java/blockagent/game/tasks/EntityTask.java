@@ -1,10 +1,10 @@
 package blockagent.game.tasks;
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
-import blockagent.game.Agent;
 import blockagent.game.act.UseEntity;
 import blockagent.game.step.Step;
 import blockagent.game.step.WalkToEntity;
@@ -17,8 +17,8 @@ public abstract class EntityTask extends Task {
 	protected final Entity target;
 	protected final String targetName;
 
-	protected EntityTask(Agent agent, String name, Entity target) {
-		super(agent, name);
+	protected EntityTask(Kit kit, String name, Entity target) {
+		super(kit, name);
 		this.target = target;
 		this.targetName = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType()).getPath() + " id=" + target.getId();
 	}
@@ -47,6 +47,6 @@ public abstract class EntityTask extends Task {
 
 	/** 對目標按右鍵的動作，由任務接著指定手上拿什麼、憑什麼算成功。 */
 	protected UseEntity use() {
-		return new UseEntity(agent.guard, agent.hands, target);
+		return new UseEntity(kit.guard, kit.hands, target);
 	}
 }

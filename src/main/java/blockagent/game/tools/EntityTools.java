@@ -86,7 +86,7 @@ final class EntityTools {
 					if (FollowTask.findPlayer(mc, name) == null) {
 						return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("player", name), "player not nearby", "get_players for names");
 					}
-					return a.tasks.start(new FollowTask(a, name, dist, sec), g.bool("replace", false), null);
+					return a.tasks.start(new FollowTask(a.kit, name, dist, sec), g.bool("replace", false), null);
 				});
 			});
 		taskTool(t, a, "use_on_entity", "Walk to a mob and right-click it holding an item: shear, breed, leash, milk... Omit item "
@@ -108,7 +108,7 @@ final class EntityTools {
 					String livestock = livestockAction(e, item);
 					ToolResult penned = livestock == null ? null : useLivestock(mc, e, livestock);
 					if (penned != null) return penned;
-					return a.tasks.start(new UseEntityTask(a, e, item), g.bool("replace", false),
+					return a.tasks.start(new UseEntityTask(a.kit, e, item), g.bool("replace", false),
 						Kv.of().put("target", Fmt.entityId(e)).put("id", e.getId()).toString());
 				});
 			});
@@ -167,7 +167,7 @@ final class EntityTools {
 					if (mc.player.getVehicle() == e) return ToolResult.ok(Kv.of("OK already_riding").put("target", Fmt.entityId(e)).put("id", e.getId()));
 					var v = a.guard.canInteract(e);
 					if (!v.allowed()) return ToolResult.error(v.code(), Kv.of().put("target", target), v.reason(), v.hint());
-					return a.tasks.start(new MountTask(a, e), g.bool("replace", false), null);
+					return a.tasks.start(new MountTask(a.kit, e), g.bool("replace", false), null);
 				});
 			});
 		taskTool(t, a, "trade", "Trade with a villager or wandering trader within 32 blocks (target = id, type or a villager profession such as "
@@ -241,7 +241,7 @@ final class EntityTools {
 				};
 			});
 		taskTool(t, a, "dismount", "Get off a boat, minecart or similar (usually under 1 s).", Hints.IDEMPOTENT, Schema.object(),
-			args -> act(a, mc -> a.tasks.start(new DismountTask(a), new Args(args).bool("replace", false), null)));
+			args -> act(a, mc -> a.tasks.start(new DismountTask(a.kit), new Args(args).bool("replace", false), null)));
 		t.register("use_item", "Use an item (incl. offhand): on the block at x,y,z within reach (fill/pour bucket, flint_and_steel, "
 				+ "bone_meal, composter, ender_eye into an end_portal_frame), or without x,y,z in the air — or read written_book/writable_book text "
 				+ "directly without opening the book GUI. ender_eye without x,y,z: throws it and reports the flight direction. "
@@ -289,7 +289,7 @@ final class EntityTools {
 				var slot = side.equals("front") ? net.minecraft.world.level.block.entity.SignTextSlot.FRONT
 					: net.minecraft.world.level.block.entity.SignTextSlot.BACK;
 				boolean replace = g.bool("replace", false);
-				return act(a, mc -> WriteSignTask.start(a, mc, p, slot, text, replace));
+				return act(a, mc -> WriteSignTask.start(a.kit, a.tasks, mc, p, slot, text, replace));
 			});
 		taskTool(t, a, "write_book", "Write a writable_book (book and quill) in your inventory: text flows onto pages automatically "
 				+ "(a line with only --- starts a new page; up to 100 pages). title signs it into a written_book with you as author "
@@ -304,7 +304,7 @@ final class EntityTools {
 				String title = g.has("title") ? g.str("title") : null;
 				boolean append = g.bool("append", false);
 				boolean replace = g.bool("replace", false);
-				return act(a, mc -> WriteBookTask.start(a, mc, text, title, append, replace));
+				return act(a, mc -> WriteBookTask.start(a.kit, a.tasks, mc, text, title, append, replace));
 			});
 		taskTool(t, a, "shoot", "Aim and shoot or throw at a mob/end_crystal (target) or a block (x,y,z): bow, crossbow, trident, snowball, egg, "
 				+ "ender_pearl (block only), splash_potion, lingering_potion, experience_bottle. Uses each projectile's real arc (lobs over walls "
@@ -335,9 +335,9 @@ final class EntityTools {
 						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)), "that block is not loaded", "move closer");
 					}
 					Kv plan = Kv.of();
-					ToolResult err = ShootTask.check(a, mc, item, matcher, e, p, count, plan);
+					ToolResult err = ShootTask.check(a.kit, mc, item, matcher, e, p, count, plan);
 					if (err != null) return err;
-					return a.tasks.start(new ShootTask(a, item, matcher, e, p, count), g.bool("replace", false), plan.toString());
+					return a.tasks.start(new ShootTask(a.kit, item, matcher, e, p, count), g.bool("replace", false), plan.toString());
 				});
 			});
 		taskTool(t, a, "fish", "Fish at water within 16 blocks from a reachable shore. Needs a fishing rod. "
@@ -354,7 +354,7 @@ final class EntityTools {
 						return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "fishing_rod"), "no fishing rod in inventory",
 							"craft fishing_rod (3 stick + 2 string)");
 					}
-					return a.tasks.start(new FishTask(a, count, sec), g.bool("replace", false), null);
+					return a.tasks.start(new FishTask(a.kit, count, sec), g.bool("replace", false), null);
 				});
 			});
 
@@ -448,7 +448,7 @@ final class EntityTools {
 		}
 		pre.put("candidates", s.candidates().size()).add(found).putIf(pen.gate() != null, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()))
 			.putIf(tie, "post", pen.post() == null ? null : Fmt.pos(pen.post()));
-		return a.tasks.start(new HerdTask(a, mc.level, type, pen, method, lure, count, tie, s.penned()), replace, pre.toString());
+		return a.tasks.start(new HerdTask(a.kit, mc.level, type, pen, method, lure, count, tie, s.penned()), replace, pre.toString());
 	}
 
 	private static ToolResult livestock(Agent a, Minecraft mc, LivestockTask.Action action, String type, AreaInspection.Region region,
@@ -531,7 +531,7 @@ final class EntityTools {
 		java.util.function.Predicate<ItemStack> avoidAtGate = breedFood == null ? herdLure
 			: herdLure == null ? breedFood : s -> herdLure.test(s) || breedFood.test(s);
 		pre.putIf(!inside, "gate", pen.gate() == null ? null : Fmt.pos(pen.gate()));
-		return a.tasks.start(new LivestockTask(a, mc.level, type, pen, action, wanted, keep, avoidAtGate, breedFood, inside, LivestockTask.animalsInside(mc, pen)),
+		return a.tasks.start(new LivestockTask(a.kit, mc.level, type, pen, action, wanted, keep, avoidAtGate, breedFood, inside, LivestockTask.animalsInside(mc, pen)),
 			replace, pre.toString());
 	}
 
@@ -616,7 +616,7 @@ final class EntityTools {
 					+ "for it to claim it by day");
 		}
 		TradeTask.Mode mode = list ? TradeTask.Mode.LIST : TradeTask.Mode.TRADE;
-		return a.tasks.start(new TradeTask(a, e, mode, offer, count), replace, who.toString());
+		return a.tasks.start(new TradeTask(a.kit, e, mode, offer, count), replace, who.toString());
 	}
 
 	/** barter：確認有金錠、有金甲可穿，再挑成年、不生氣的豬布林(沒指定時先挑手上沒在看別的金錠、最近的)。 */
@@ -659,7 +659,7 @@ final class EntityTools {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, who, "this piglin is angry",
 				"pick a calm piglin; one hurt by a player stays angry for about 30 s");
 		}
-		return a.tasks.start(new BarterTask(a, e, count), replace, who.put("gold", gold).toString());
+		return a.tasks.start(new BarterTask(a.kit, e, count), replace, who.put("gold", gold).toString());
 	}
 
 	/** 還沒穿金甲時豬布林本來就會對你有敵意，穿上後才會消，所以不把牠的敵意算進去(任務穿上後再看)。 */
@@ -675,7 +675,7 @@ final class EntityTools {
 		if (!a.hands.holdBest(mc, Items.ENDER_EYE, matcher)) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("item", "ender_eye"), "could not take the item into the hand");
 		}
-		return a.tasks.start(new EyeThrowTask(a), false, null);
+		return a.tasks.start(new EyeThrowTask(a.kit), false, null);
 	}
 
 	/** use_item：不給座標且為成書/書與羽毛筆時直接讀內容；其餘對方塊用或直接使用(支援副手與 match)。 */

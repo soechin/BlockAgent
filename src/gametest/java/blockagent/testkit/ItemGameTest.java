@@ -763,7 +763,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 */
 	private void smeltResumeAfterPause(TestKit k) {
 		k.clearInventory();
-		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
+		k.ctx.runOnClient(mc -> k.agent().carry.smelting.clear());
 		k.give("minecraft:raw_iron", 2);
 		k.give("minecraft:coal", 1);
 		k.give("minecraft:furnace", 1);
@@ -780,7 +780,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		String ev = k.eventsUntil("task_done: task=smelt", 30);
 		check(ev.contains("task_done: task=smelt") && ev.contains("placed=raw_iron:2"), "放好料就該結束：" + ev);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 0), "放好料就結束，不等燒完");
-		BlockPos fur = k.ctx.computeOnClient(mc -> BlockPos.of(k.agent().smelting.in(blockagent.game.world.RuleGuard.dim(mc.level)).getFirst().pos()));
+		BlockPos fur = k.ctx.computeOnClient(mc -> BlockPos.of(k.agent().carry.smelting.in(blockagent.game.world.RuleGuard.dim(mc.level)).getFirst().pos()));
 		check(waitFor(k, 2 * 200 + 200, () -> furnaceSlot(k, fur, 2).getCount() == 2), "熔爐應燒出 2 個鐵錠");
 		String took = untilTaskDone(k, 30, k.ai.call(k.ctx, "smelt", args("action", "take")));
 		check(took.contains("took=iron_ingot:2") && !took.contains("xp=0"), "take 應收回 2 個鐵錠與經驗：" + took);
@@ -1700,7 +1700,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	private void smeltMultiFurnaceSplit(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
-		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
+		k.ctx.runOnClient(mc -> k.agent().carry.smelting.clear());
 		List<BlockPos> furnaces = List.of(c.east(2), c.east(2).north(2), c.east(2).south(2));
 		for (BlockPos p : furnaces) k.setBlock(p, Blocks.FURNACE.defaultBlockState());
 		k.give("minecraft:raw_iron", 24);
@@ -1764,7 +1764,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	private void smeltTakeLater(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
-		k.ctx.runOnClient(mc -> k.agent().smelting.clear());
+		k.ctx.runOnClient(mc -> k.agent().carry.smelting.clear());
 		k.cmd("xp set @p 0 points");
 		k.cmd("xp set @p 0 levels");
 		List<BlockPos> blasts = List.of(c.north(3), c.north(3).east(2));

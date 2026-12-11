@@ -3,7 +3,7 @@ package blockagent.game.reflex;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Gaze;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
+import blockagent.core.Session;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -25,19 +25,21 @@ public final class GazeGuard {
 	/** 終界使者找盯著牠的玩家的範圍(javap 26.3 {@code Enderman.createAttributes}：{@code FOLLOW_RANGE} 64)。 */
 	private static final double RANGE = 64;
 
-	private final Agent agent;
+	private final Session session;
+	private final ActionLog log;
 	private float savedPitch;
 	private boolean swapped;
 	private boolean avoiding;
 
-	public GazeGuard(Agent agent) {
-		this.agent = agent;
+	public GazeGuard(Session session, ActionLog log) {
+		this.session = session;
+		this.log = log;
 	}
 
 	/** {@code sendPosition} 開頭：需要的話把俯仰角換成避開的角度。 */
 	public void beforeSend(LocalPlayer p) {
 		swapped = false;
-		if (!agent.session.isRunning() || exempt(p)) {
+		if (!session.isRunning() || exempt(p)) {
 			avoiding = false;
 			return;
 		}
@@ -50,7 +52,7 @@ public final class GazeGuard {
 		float safe = eyes.isEmpty() ? pitch : Gaze.safePitch(p.getYRot(), pitch, eyes);
 		boolean now = safe != pitch;
 		if (now && !avoiding) {
-			agent.log.log(ActionLog.Source.reflex, "gaze_avoid", "endermen=" + eyes.size() + " pitch_offset=" + (safe - pitch));
+			log.log(ActionLog.Source.reflex, "gaze_avoid", "endermen=" + eyes.size() + " pitch_offset=" + (safe - pitch));
 		}
 		avoiding = now;
 		if (!now) return;

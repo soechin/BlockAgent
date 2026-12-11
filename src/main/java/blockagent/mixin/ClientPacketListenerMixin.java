@@ -33,7 +33,7 @@ public abstract class ClientPacketListenerMixin {
 	 */
 	@Inject(method = "sendChat", at = @At("HEAD"), cancellable = true)
 	private void blockagent$sendChat(String message, CallbackInfo ci) {
-		if (ChatGateway.mustCheckOutgoing() && !ChatPolicy.isAllowedOutgoing(message)) {
+		if (ChatGateway.mustCheckOutgoing(Agent.aiInControl()) && !ChatPolicy.isAllowedOutgoing(message)) {
 			Agent a = Agent.get();
 			if (a != null) a.log.log(ActionLog.Source.guard, "chat_dropped", "沒有前綴的發言被丟棄");
 			ci.cancel();
@@ -53,7 +53,7 @@ public abstract class ClientPacketListenerMixin {
 
 	@Unique
 	private static boolean blockagent$dropCommand(String command) {
-		if (!ChatGateway.mustCheckOutgoing() || FillCommands.isAuthorized(command)) return false;
+		if (!ChatGateway.mustCheckOutgoing(Agent.aiInControl()) || FillCommands.isAuthorized(command)) return false;
 		Agent a = Agent.get();
 		if (a != null) a.log.log(ActionLog.Source.guard, "command_dropped", "AI 不能送出指令");
 		return true;

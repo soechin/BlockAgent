@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
@@ -9,7 +10,6 @@ import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.CropFacts;
 import blockagent.core.world.PlantLayout;
-import blockagent.game.Agent;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.UseBlock;
@@ -104,13 +104,13 @@ public final class HarvestTask extends Task {
 	}
 
 	/** 開工前掃一遍區域：要收的格子(掃描順序)、各作物株數、還沒熟與別人的株數。 */
-	public static Survey survey(Agent agent, Level level, Iterable<BlockPos> area) {
+	public static Survey survey(Kit kit, Level level, Iterable<BlockPos> area) {
 		List<Target> targets = new ArrayList<>();
 		Map<String, Integer> crops = new TreeMap<>();
 		int unripe = 0, others = 0;
 		for (BlockPos p : area) {
 			BlockState st = level.getBlockState(p);
-			switch (Crops.status(agent.guard::isOwned, level, p, st)) {
+			switch (Crops.status(kit.guard::isOwned, level, p, st)) {
 				case RIPE -> {
 					String crop = RuleGuard.shortId(st);
 					targets.add(new Target(p.immutable(), way(st), crop));
@@ -147,8 +147,8 @@ public final class HarvestTask extends Task {
 	private int columnHeight;
 	private Block harvestedCrop;
 
-	public HarvestTask(Agent agent, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
-		super(agent, "harvest");
+	public HarvestTask(Kit kit, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
+		super(kit, "harvest");
 		this.level = level;
 		this.targets = List.copyOf(targets);
 		this.replant = replant;
@@ -266,21 +266,21 @@ public final class HarvestTask extends Task {
 		if (taken) return null;
 		BlockPos cur = cur();
 		BlockState st = level.getBlockState(cur);
-		if (Crops.status(agent.guard::isOwned, level, cur, st) != Crops.Status.RIPE) return Steps.result(skip(CHANGED));
+		if (Crops.status(kit.guard::isOwned, level, cur, st) != Crops.Status.RIPE) return Steps.result(skip(CHANGED));
 		harvestedCrop = st.getBlock();
 		columnHeight = 1;
 		Step act;
 		if (target().way() == Way.PICK) {
 			// 甜莓叢還沒長滿時拿骨粉右鍵會施肥而不是採收(javap 26.3 SweetBerryBushBlock.useItemOn)；
 			// 優先拿空手或不是方塊的東西，免得守門員把它當成放置來檢查
-			UseBlock pick = new UseBlock(agent.guard, agent.hands, cur, Crops::justPicked)
+			UseBlock pick = new UseBlock(kit.guard, kit.hands, cur, Crops::justPicked)
 				.holding(s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem), s -> !s.is(Items.BONE_MEAL));
 			act = Steps.mapFailure(Steps.perform(pick), o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PICKED));
 		} else {
 			if (target().way() == Way.COLUMN) {
 				while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
 			}
-			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(agent.hands, cur)), _ -> skip(NOT_BROKEN));
+			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(kit.hands, cur)), _ -> skip(NOT_BROKEN));
 			act = Steps.mapFailure(dig, o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_BROKEN));
 		}
 		return Steps.seq(Steps.run(_ -> sent = true), act, Steps.run(_ -> {
@@ -367,7 +367,7 @@ public final class HarvestTask extends Task {
 			unplanted.add(cell(CANNOT_REPLANT));
 			return null;
 		}
-		Step place = Steps.perform(new PlaceBlock(agent.guard, agent.tracker, agent.hands, c, s -> s.is(seed)));
+		Step place = Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, c, s -> s.is(seed)));
 		return Steps.mapFailure(Steps.seq(place, Steps.run(_ -> replanted++)), o -> {
 			unplanted.add(cell(o.kind() == Outcome.Kind.UNMET ? NO_SEED : CANNOT_REPLANT));
 			return Outcome.OK;

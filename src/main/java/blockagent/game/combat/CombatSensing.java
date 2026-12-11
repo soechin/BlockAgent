@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
 import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.Mob;
 import blockagent.core.combat.Targeting;
@@ -12,7 +13,6 @@ import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.scan.SurvivalScan;
@@ -67,8 +67,8 @@ final class CombatSensing {
 	 * 除了要避開的，都要看得到才算(隔著牆的怪物打不到，觸發了只會每隔幾秒打斷任務)。
 	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(只由 hunt(target=ender_dragon) 處理)。
 	 */
-	static Combat.Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
-		List<Combat.Rival> seen = survey(mc, a, ignore);
+	static Combat.Threat pickThreat(Minecraft mc, Kit kit, Predicate<Entity> ignore) {
+		List<Combat.Rival> seen = survey(mc, kit, ignore);
 		List<Targeting.Rival> scores = new ArrayList<>();
 		for (Combat.Rival r : seen) scores.add(r.score());
 		Targeting.Rival best = Targeting.mostUrgent(scores, Inv.bestWeapon(mc.player, s -> true).damage());
@@ -81,7 +81,7 @@ final class CombatSensing {
 	 * 這個 tick 附近每一隻可能要處理的怪與牠的威脅評分({@link Targeting#targetPriority})：挑第一個對象、戰鬥中換目標都讀這一份。
 	 * 16 格內的敵對生物與剛打過自己的，加上射程比 16 格遠而且打得到自己的；{@code ignore} 說不算的不列。
 	 */
-	static List<Combat.Rival> survey(Minecraft mc, Agent a, Predicate<Entity> ignore) {
+	static List<Combat.Rival> survey(Minecraft mc, Kit kit, Predicate<Entity> ignore) {
 		LocalPlayer p = mc.player;
 		WorldSnapshot snapshot = Sense.now(mc);
 		Entity attacker = snapshot.attacker();
@@ -161,7 +161,7 @@ final class CombatSensing {
 	}
 
 	/** 站位要看的怪：16 格內的威脅加上目標；會飛的近戰怪(幻翼、惱鬼)追不到也躲不掉，不算。 */
-	static List<Footwork.Foe> foes(Minecraft mc, Agent agent, LivingEntity target) {
+	static List<Footwork.Foe> foes(Minecraft mc, Kit kit, LivingEntity target) {
 		WorldSnapshot snapshot = Sense.now(mc);
 		Entity attacker = snapshot.attacker();
 		List<Footwork.Foe> out = new ArrayList<>();
@@ -170,7 +170,7 @@ final class CombatSensing {
 			ThreatKind k = snapshot.sighting(e).kind();
 			boolean melee = k != ThreatKind.RANGED && k != ThreatKind.AVOID;
 			if (k == ThreatKind.AVOID || melee && Threats.flying(e)) continue;
-			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? agent.swingWatch.readyIn(le, agent.tick()) : -1));
+			out.add(new Footwork.Foe(le, melee, Footwork.speedOf(le), melee ? kit.swingWatch.readyIn(le, kit.tick()) : -1));
 		}
 		return out;
 	}
@@ -179,7 +179,7 @@ final class CombatSensing {
 	 * 這 tick 的來襲時間表：{@code guard} 看到的遠程攻擊，加上 16 格內每隻會打過來的怪最快幾 tick 打得到站在原地的自己。
 	 * 走過來的怪高低差超過 3 格就走不到，不上表；會飛的另算一種({@link Incoming.Kind#DIVE})。
 	 */
-	static Incoming incoming(Minecraft mc, Agent agent, LivingEntity target, ShieldGuard guard) {
+	static Incoming incoming(Minecraft mc, Kit kit, LivingEntity target, ShieldGuard guard) {
 		LocalPlayer p = mc.player;
 		WorldSnapshot snapshot = Sense.now(mc);
 		Entity attacker = snapshot.attacker();
@@ -191,24 +191,24 @@ final class CombatSensing {
 			boolean flying = Threats.flying(e);
 			if (!flying && Math.abs(e.getY() - p.getY()) > Footwork.SAME_LEVEL) continue;
 			Footwork.Foe foe = new Footwork.Foe(le, true, flying ? Footwork.flyingPursuitSpeed(le) : Footwork.speedOf(le),
-				agent.swingWatch.readyIn(le, agent.tick()));
+				kit.swingWatch.readyIn(le, kit.tick()));
 			Incoming.Kind kind = k == ThreatKind.EXPLODER ? Incoming.Kind.BLAST : flying ? Incoming.Kind.DIVE : Incoming.Kind.MELEE;
 			hits.add(new Incoming.Hit(e.getId(), kind, Footwork.arriveTicks(foe, p.position(), p), false)
 				.from(e.getX() - p.getX(), e.getZ() - p.getZ())
-				.blockable(kind == Incoming.Kind.MELEE && swingBlockable(le, agent))
+				.blockable(kind == Incoming.Kind.MELEE && swingBlockable(le, kit))
 				.ignites(e.isOnFire()));
 		}
 		return Incoming.of(hits);
 	}
 
 	/** 這隻走過來的近戰怪是不是「看牠揮手就知道何時該舉盾」的：用身體撞的、暈眩中的劫毀獸、貼著很久都不揮手的不是。 */
-	private static boolean swingBlockable(LivingEntity e, Agent agent) {
+	private static boolean swingBlockable(LivingEntity e, Kit kit) {
 		return e instanceof Mob && !Threats.bodySlams(e) && !(e instanceof Ravager r && r.getStunnedTick() > 0)
-			&& !agent.swingWatch.silent(e);
+			&& !kit.swingWatch.silent(e);
 	}
 
 	/** 近身({@link Targeting#NEARBY})、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
-	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Agent agent, LivingEntity target) {
+	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Kit kit, LivingEntity target) {
 		LocalPlayer p = mc.player;
 		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
 		for (Sighting sighting : Sense.now(mc).threats(Targeting.NEARBY)) {
@@ -226,7 +226,7 @@ final class CombatSensing {
 	 * 6 格內可見、當下可反擊的近戰怪(地面近戰怪或正在衝鋒/貼身的惱鬼，不含苦力怕與其他高空飛行怪)，
 	 * 依距離由近到遠排序；供追遠程怪被近戰拖累時優先評估是否先清近戰怪再回頭打遠程目標。
 	 */
-	static List<LivingEntity> nearbyActiveMelee(Minecraft mc, Agent agent, LivingEntity exclude) {
+	static List<LivingEntity> nearbyActiveMelee(Minecraft mc, Kit kit, LivingEntity exclude) {
 		LocalPlayer p = mc.player;
 		List<LivingEntity> out = new ArrayList<>();
 		for (Sighting sighting : Sense.now(mc).threats(Survival.MELEE_RANGE)) {
@@ -253,20 +253,20 @@ final class CombatSensing {
 		return out;
 	}
 
-	static double nearestThreat(Minecraft mc, Agent agent, LivingEntity target, double range) {
+	static double nearestThreat(Minecraft mc, Kit kit, LivingEntity target, double range) {
 		double best = Double.MAX_VALUE;
 		for (Entity e : threats(mc, target, range)) best = Math.min(best, Sense.now(mc).sighting(e).distance());
 		return best;
 	}
 
-	static double nearestThreatTo(Minecraft mc, Agent agent, LivingEntity target, BlockPos spot) {
+	static double nearestThreatTo(Minecraft mc, Kit kit, LivingEntity target, BlockPos spot) {
 		Vec3 center = Vec3.atBottomCenterOf(spot);
 		double best = Double.MAX_VALUE;
 		for (Entity e : threats(mc, target, Combat.FLEE_RANGE)) best = Math.min(best, center.distanceTo(e.position()));
 		return best;
 	}
 
-	static double nearestMelee(Minecraft mc, Agent agent, LivingEntity target) {
+	static double nearestMelee(Minecraft mc, Kit kit, LivingEntity target) {
 		double best = Double.MAX_VALUE;
 		WorldSnapshot snapshot = Sense.now(mc);
 		for (Entity e : threats(mc, target, Combat.MELEE_RANGE)) {
@@ -297,13 +297,13 @@ final class CombatSensing {
 		return nearest;
 	}
 
-	static boolean anyThreatSees(Minecraft mc, Agent agent, LivingEntity target) {
+	static boolean anyThreatSees(Minecraft mc, Kit kit, LivingEntity target) {
 		for (Entity e : threats(mc, target, Combat.TRIGGER_RANGE)) if (Sense.now(mc).sighting(e).visible()) return true;
 		return false;
 	}
 
 	/** 在射程內看得到自己的遠程怪；16 格外的(烈焰使者等)要正在攻擊或打過自己才算。 */
-	static List<LivingEntity> archersSeeingMe(Minecraft mc, Agent agent, LivingEntity target) {
+	static List<LivingEntity> archersSeeingMe(Minecraft mc, Kit kit, LivingEntity target) {
 		List<LivingEntity> out = new ArrayList<>();
 		WorldSnapshot snapshot = Sense.now(mc);
 		for (Entity e : threats(mc, target, Threats.MAX_RANGE)) {
@@ -345,7 +345,7 @@ final class CombatSensing {
 	}
 
 	/** 射程內看得到自己的高處烈焰使者(含目前目標，高度達 {@link CombatPolicy#BLAZE_OVERHEAD_DY} 以上)。 */
-	static List<Blaze> overheadBlazes(Minecraft mc, Agent agent, LivingEntity target) {
+	static List<Blaze> overheadBlazes(Minecraft mc, Kit kit, LivingEntity target) {
 		LocalPlayer p = mc.player;
 		WorldSnapshot snapshot = Sense.now(mc);
 		List<Blaze> out = new ArrayList<>();
@@ -353,7 +353,7 @@ final class CombatSensing {
 			if (e instanceof Blaze b && b.isAlive()
 				&& CombatPolicy.isBlazeOverhead(b.getY() - p.getY())
 				&& snapshot.sighting(b).visible()
-				&& (b == target || snapshot.sighting(b).hurtMe() || Threats.angry(b) || agent.blazeWatch.shouldGuard(b, agent.tick()))) {
+				&& (b == target || snapshot.sighting(b).hurtMe() || Threats.angry(b) || kit.blazeWatch.shouldGuard(b, kit.tick()))) {
 				out.add(b);
 			}
 		}

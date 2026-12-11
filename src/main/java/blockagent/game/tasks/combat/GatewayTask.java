@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
@@ -17,7 +18,6 @@ import blockagent.game.tasks.Task;
 import blockagent.core.combat.Ballistics;
 import blockagent.core.portal.GatewayShot;
 import blockagent.core.items.ItemMatcher;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -111,8 +111,8 @@ public final class GatewayTask extends Task {
 	private String returnLands;
 	private boolean returnOnBedrock;
 
-	public GatewayTask(Agent agent, BlockPos gateway) {
-		super(agent, "portal");
+	public GatewayTask(Kit kit, BlockPos gateway) {
+		super(kit, "portal");
 		this.gateway = gateway.immutable();
 	}
 
@@ -234,7 +234,7 @@ public final class GatewayTask extends Task {
 			plan = planFrom(m, Projectiles.origin(m.player));
 			return plan == null ? NEXT_SPOT : Outcome.OK;
 		};
-		Step hold = m -> agent.hands.holdBest(m, Items.ENDER_PEARL, ItemMatcher.ANY) ? Outcome.OK
+		Step hold = m -> kit.hands.holdBest(m, Items.ENDER_PEARL, ItemMatcher.ANY) ? Outcome.OK
 			: Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no ender_pearl to throw").hint("bring ender pearls (1 each way)");
 		Step look = m -> {
 			Moves.lookAngles(m.player, plan.yRot(), plan.xRot());
@@ -243,8 +243,8 @@ public final class GatewayTask extends Task {
 		// 門在珍珠飛到之前都不冷卻、珍珠沒在冷卻才丟
 		Step open = Steps.during(Wait.until(this::canThrow).atMost(OPEN_WAIT)
 			.orFail(_ -> Outcome.timeout(ErrorCode.TIMEOUT, "the gateway stayed on cooldown").hint("try portal action=enter again")), look);
-		UseItem pearl = new UseItem(agent.hands, Inv.only(Items.ENDER_PEARL), Confirm.PEARL_THROWN, GatewayTask::pearlCooling)
-			.aiming(p -> Moves.lookAngles(p, plan.yRot(), plan.xRot())).guardedBy(agent.guard)
+		UseItem pearl = new UseItem(kit.hands, Inv.only(Items.ENDER_PEARL), Confirm.PEARL_THROWN, GatewayTask::pearlCooling)
+			.aiming(p -> Moves.lookAngles(p, plan.yRot(), plan.xRot())).guardedBy(kit.guard)
 			.failing(ErrorCode.INVALID_ARGUMENT, "the ender pearl left the hand", "throwing the ender pearl had no effect");
 		Step round = Steps.seq(
 			Steps.defer(() -> spot != null ? null : Steps.seq(label("picking_spot"), this::pick)),
@@ -281,7 +281,7 @@ public final class GatewayTask extends Task {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		List<Spot> ground = new ArrayList<>(), pillars = new ArrayList<>();
-		int blocks = Inv.count(p, s -> agent.nav.scaffoldItems().contains(s.getItem()));
+		int blocks = Inv.count(p, s -> kit.nav.scaffoldItems().contains(s.getItem()));
 		int gx = gateway.getX(), gy = gateway.getY(), gz = gateway.getZ();
 		for (int dx = -FAR; dx <= FAR; dx++) {
 			for (int dz = -FAR; dz <= FAR; dz++) {

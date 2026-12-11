@@ -1,6 +1,8 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.tasks.TaskRunner;
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Action;
 import blockagent.game.act.Confirm;
@@ -8,7 +10,6 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.tasks.Task;
 import blockagent.core.items.WritingLayout;
-import blockagent.game.Agent;
 import blockagent.game.Inv;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -41,8 +42,8 @@ public final class WriteBookTask extends Task {
 	/** 送出時書所在的格子(快捷列索引或副手 40)；還沒送出是 -1。 */
 	private int slot = -1;
 
-	private WriteBookTask(Agent agent, int bookIdx, List<String> pages, String title, int addedChars) {
-		super(agent, "write_book");
+	private WriteBookTask(Kit kit, int bookIdx, List<String> pages, String title, int addedChars) {
+		super(kit, "write_book");
 		this.bookIdx = bookIdx;
 		this.pages = pages;
 		this.title = title;
@@ -54,7 +55,7 @@ public final class WriteBookTask extends Task {
 	 * write_book 的事前檢查：要有書與羽毛筆(append 時挑已經寫過的，否則挑空白的)，分頁後不超過 100 頁，書名 1–15 字。
 	 * {@code title} 為 null 表示不署名。
 	 */
-	public static ToolResult start(Agent a, Minecraft mc, String text, String title, boolean append, boolean replace) {
+	public static ToolResult start(Kit a, TaskRunner tasks, Minecraft mc, String text, String title, boolean append, boolean replace) {
 		var p = mc.player;
 		int idx = pickBook(mc, append);
 		if (idx < 0) {
@@ -86,7 +87,7 @@ public final class WriteBookTask extends Task {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, "text is empty", "give text, or a title to sign the book as is");
 		}
 		int chars = added.stream().mapToInt(String::length).sum();
-		return a.tasks.start(new WriteBookTask(a, idx, List.copyOf(all), cleanTitle, chars), replace, null);
+		return tasks.start(new WriteBookTask(a, idx, List.copyOf(all), cleanTitle, chars), replace, null);
 	}
 
 	/** 書頁上一段文字會排成幾行：用原版書本編輯框同一個斷行器(javap 26.3 {@code MultilineTextField} 用 {@code StringSplitter.splitLines})。 */
@@ -153,7 +154,7 @@ public final class WriteBookTask extends Task {
 			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
 			if (bookIdx == Inv.OFFHAND_SLOT) {
 				slot = Inv.OFFHAND_SLOT;
-			} else if (agent.hands.holdSlot(mc, bookIdx) && p.getMainHandItem().is(Items.WRITABLE_BOOK)) {
+			} else if (kit.hands.holdSlot(mc, bookIdx) && p.getMainHandItem().is(Items.WRITABLE_BOOK)) {
 				slot = p.getInventory().getSelectedSlot();
 			} else {
 				return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "could not take the writable_book into the hotbar");

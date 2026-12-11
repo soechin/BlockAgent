@@ -157,9 +157,9 @@ public final class PenDoor {
 		Step push = Steps.until(m -> reachedFar(m.player, in) || !PenGate.standingIn(m.player, g) || !PenGate.isOpen(level, g), m -> {
 			task.walk().halt();
 			task.trackApproach(m, cell);
-			if (!task.agent.control.userLooking()) {
+			if (!task.kit.userLooking()) {
 				Moves.lookAtWithPitch(m.player, Vec3.atCenterOf(cell), 0);
-				task.agent.body.press(Body.Key.FORWARD);
+				task.kit.body.press(Body.Key.FORWARD);
 			}
 			return Outcome.PENDING;
 		});
@@ -211,7 +211,7 @@ public final class PenDoor {
 
 	/** 對著門按右鍵，等它變成 {@code open}。 */
 	private Step click(BlockPos g, boolean open) {
-		Step press = Steps.perform(new UseBlock(task.agent.guard, task.agent.hands, g, _ -> PenGate.isOpen(level, g) == open));
+		Step press = Steps.perform(new UseBlock(task.kit.guard, task.kit.hands, g, _ -> PenGate.isOpen(level, g) == open));
 		if (!open) return press;
 		// 開門：這一下沒開成(點到擠在門口的動物)不算失敗，等一下照當下的狀況再來；被規矩擋下才失敗
 		return Steps.seq(Steps.mapFailure(press, o -> o.kind() == Outcome.Kind.REFUSED ? o : Outcome.OK),

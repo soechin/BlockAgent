@@ -1,6 +1,7 @@
 package blockagent.game.tasks.combat;
 
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
 import blockagent.game.Inv;
@@ -16,7 +17,6 @@ import blockagent.core.nav.PathRules;
 import blockagent.game.scan.Reach;
 import blockagent.game.tasks.Task;
 import blockagent.core.portal.PortalPlanner;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -67,9 +67,9 @@ public final class NetherPortalTask extends Task {
 	private ResourceKey<Level> fromDim;
 	private BlockPos fromPos;
 
-	private NetherPortalTask(Agent agent, boolean entering, Task inner, BlockPos base, BlockPos inside, String axis,
+	private NetherPortalTask(Kit kit, boolean entering, Task inner, BlockPos base, BlockPos inside, String axis,
 							 java.util.Set<BlockPos> keep, java.util.List<Ignite> ignites) {
-		super(agent, "portal");
+		super(kit, "portal");
 		events.whenSelfBroke(this::onSelfBroke);
 		events.whenSelfPlaced(this::onSelfPlaced);
 		this.entering = entering;
@@ -87,14 +87,14 @@ public final class NetherPortalTask extends Task {
 	 * @param keep    框架和墊角
 	 * @param ignites 可以點火的框塊和朝門裡的面，依偏好排序
 	 */
-	public static NetherPortalTask build(Agent agent, Task build, BlockPos base, String axis, java.util.Set<BlockPos> keep,
+	public static NetherPortalTask build(Kit kit, Task build, BlockPos base, String axis, java.util.Set<BlockPos> keep,
 										 java.util.List<Ignite> ignites) {
-		return new NetherPortalTask(agent, false, build, base, base.above(), axis, keep, ignites);
+		return new NetherPortalTask(kit, false, build, base, base.above(), axis, keep, ignites);
 	}
 
 	/** 走進 {@code portal} 這一格傳送門。 */
-	public static NetherPortalTask enter(Agent agent, BlockPos portal) {
-		return new NetherPortalTask(agent, true, null, null, portal, null, java.util.Set.of(), java.util.List.of());
+	public static NetherPortalTask enter(Kit kit, BlockPos portal) {
+		return new NetherPortalTask(kit, true, null, null, portal, null, java.util.Set.of(), java.util.List.of());
 	}
 
 	/** 施工階段內含的施工任務；其他階段回 null。 */
@@ -228,7 +228,7 @@ public final class NetherPortalTask extends Task {
 			Ignite at = reachable(mc);
 			if (at == null) return Steps.result(far);
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			return Steps.perform(new UseBlock(agent.guard, agent.hands, at.block(), _ -> lit(Minecraft.getInstance()))
+			return Steps.perform(new UseBlock(kit.guard, kit.hands, at.block(), _ -> lit(Minecraft.getInstance()))
 				.holding(Inv.only(Items.FLINT_AND_STEEL), Inv.only(Items.FIRE_CHARGE)).face(at.face()).confirmedWithin(Confirm.PORTAL_LIT));
 		});
 		return Steps.seq(approach, strike, Steps.run(_ -> markProgress()));

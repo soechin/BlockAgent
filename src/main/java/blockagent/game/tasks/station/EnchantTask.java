@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.step.OpenMenu;
@@ -11,7 +12,6 @@ import blockagent.game.tasks.Task;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.WorkstationPolicy;
-import blockagent.game.Agent;
 import blockagent.game.world.Creative;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -48,9 +48,9 @@ public final class EnchantTask extends Task {
 	private int beforeLapis;
 	private String resultNote;
 
-	public EnchantTask(Agent agent, Mode mode, BlockPos pos, Item item, ItemMatcher matcher, int option,
+	public EnchantTask(Kit kit, Mode mode, BlockPos pos, Item item, ItemMatcher matcher, int option,
 					   Predicate<ItemStack> pullOffhandKeep) {
-		super(agent, "enchant");
+		super(kit, "enchant");
 		this.mode = mode;
 		this.pos = pos.immutable();
 		this.item = item;
@@ -75,7 +75,7 @@ public final class EnchantTask extends Task {
 	protected void start(Minecraft mc) {
 		if (pullOffhandKeep != null && !mc.player.getOffhandItem().isEmpty()) {
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			if (!agent.hands.emptyOffhand(mc, pullOffhandKeep)) {
+			if (!kit.hands.emptyOffhand(mc, pullOffhandKeep)) {
 				fail(ErrorCode.MISSING_MATERIALS, "a needed item is in the offhand and the main inventory is full",
 					"drop or store one item, then enchant again");
 			}
@@ -84,8 +84,8 @@ public final class EnchantTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
-		OpenMenu table = new OpenMenu(this, agent.guard, pos, menu -> menu instanceof EnchantmentMenu)
-			.emptyHanded(agent.hands).failing("enchanting table screen did not open at " + Fmt.pos(pos));
+		OpenMenu table = new OpenMenu(this, kit.guard, pos, menu -> menu instanceof EnchantmentMenu)
+			.emptyHanded(kit.hands).failing("enchanting table screen did not open at " + Fmt.pos(pos));
 		return Steps.seq(
 			table.walkAndOpen(),
 			table.whileOpen(Steps.seq(

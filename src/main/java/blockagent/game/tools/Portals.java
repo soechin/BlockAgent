@@ -124,15 +124,15 @@ public final class Portals {
 		Task frame = null;
 		if (!check.nothingToDo()) {
 			frame = check.commands()
-				? new CommandBuildTask(a, mc.level, "portal", "傳送門框", check.targets(), check.previous(), true, check.doors())
-				: new BuildTask(a, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
+				? new CommandBuildTask(a.kit, mc.level, "portal", "傳送門框", check.targets(), check.previous(), true, check.doors())
+				: new BuildTask(a.kit, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
 		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, a.nav.scaffoldItems()) : null;
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));
-		return a.tasks.start(NetherPortalTask.build(a, frame, base, axisName, keep, ignites(layout, alongX)), replace,
+		return a.tasks.start(NetherPortalTask.build(a.kit, frame, base, axisName, keep, ignites(layout, alongX)), replace,
 			at.raw(check.work()).put("igniter", Inv.id(igniter)).raw(scaffolds).toString());
 	}
 
@@ -147,7 +147,7 @@ public final class Portals {
 			// 折躍門傳送的是珍珠，不看玩家自己的傳送門冷卻
 			ToolResult refused = GatewayTask.check(mc, gateway);
 			if (refused != null) return refused;
-			return a.tasks.start(new GatewayTask(a, gateway), replace, Kv.of().put("portal", Fmt.pos(gateway)).put("kind", "end_gateway").toString());
+			return a.tasks.start(new GatewayTask(a.kit, gateway), replace, Kv.of().put("portal", Fmt.pos(gateway)).put("kind", "end_gateway").toString());
 		}
 		if (p.isOnPortalCooldown()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("portal_cooldown", p.getPortalCooldown()),
@@ -164,7 +164,7 @@ public final class Portals {
 		}
 		if (portal != null && mc.level.getBlockState(portal).is(Blocks.END_PORTAL)) {
 			BlockPos center = PortalScan.endPortalCenter(mc.level, portal);
-			return a.tasks.start(EndPortalTask.enter(a, center), replace, Kv.of().put("portal", Fmt.pos(center)).put("kind", "end").toString());
+			return a.tasks.start(EndPortalTask.enter(a.kit, center), replace, Kv.of().put("portal", Fmt.pos(center)).put("kind", "end").toString());
 		}
 		if (portal == null || !mc.level.getBlockState(portal).is(Blocks.NETHER_PORTAL)) {
 			return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("radius", SEARCH_RADIUS)
@@ -172,7 +172,7 @@ public final class Portals {
 				target == null ? "no lit portal within " + SEARCH_RADIUS + " blocks and no end gateway within " + GatewayTask.SEARCH : "no lit portal or end gateway at " + Fmt.pos(target),
 				"portal action=build (nether) or action=fill (end) first, or goto a known portal");
 		}
-		return a.tasks.start(NetherPortalTask.enter(a, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).put("kind", "nether").toString());
+		return a.tasks.start(NetherPortalTask.enter(a.kit, portal), replace, Kv.of().put("portal", Fmt.pos(portal)).put("kind", "nether").toString());
 	}
 
 	/** fill：把終界之眼嵌進附近一圈門框的空格，等門亮起來。 */
@@ -201,7 +201,7 @@ public final class Portals {
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", "ender_eye:" + (need - have)),
 				"not enough ender eyes for the empty frames", "craft ender_eye (ender_pearl + blaze_powder)");
 		}
-		return a.tasks.start(EndPortalTask.fill(a, center), replace, at.put("to_fill", need).toString());
+		return a.tasks.start(EndPortalTask.fill(a.kit, center), replace, at.put("to_fill", need).toString());
 	}
 
 	/** 每格框塊朝門裡的那一面：底框朝上、頂框朝下、側框朝內。底框排前面(站在地上最好點)。 */

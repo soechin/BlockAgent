@@ -1,6 +1,7 @@
 package blockagent.game.tasks.move;
 
 
+import blockagent.game.step.Kit;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
@@ -10,7 +11,6 @@ import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.tasks.Task;
 import blockagent.core.StuckPolicy;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.core.result.ErrorCode;
 import net.minecraft.client.Minecraft;
@@ -33,8 +33,8 @@ public final class FollowTask extends Task {
 	private double bestDistance = Double.POSITIVE_INFINITY;
 	private boolean reached;
 
-	public FollowTask(Agent agent, String playerName, int distance, int maxSec) {
-		super(agent, "follow");
+	public FollowTask(Kit kit, String playerName, int distance, int maxSec) {
+		super(kit, "follow");
 		this.playerName = playerName;
 		this.distance = distance;
 		this.maxSec = maxSec;

@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
 import blockagent.core.StuckPolicy;
@@ -13,7 +14,6 @@ import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.world.MinePlanner;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
@@ -154,13 +154,13 @@ public final class MineTask extends Task {
 		return MinePlanner.withinRadius(ox, oy, oz, x, y, z, radius);
 	}
 
-	public MineTask(Agent agent, List<Block> blocks, String label, int count, int radius, boolean search) {
-		this(agent, blocks, label, count, radius, search, ItemMatcher.ANY);
+	public MineTask(Kit kit, List<Block> blocks, String label, int count, int radius, boolean search) {
+		this(kit, blocks, label, count, radius, search, ItemMatcher.ANY);
 	}
 
-	public MineTask(Agent agent, List<Block> blocks, String label, int count, int radius, boolean search,
+	public MineTask(Kit kit, List<Block> blocks, String label, int count, int radius, boolean search,
 					ItemMatcher toolMatcher) {
-		super(agent, "mine");
+		super(kit, "mine");
 		events.whenSelfBroke(this::onSelfBroke);
 		events.whenSelfPlaced(this::onSelfPlaced);
 		this.blocks = blocks;
@@ -171,7 +171,7 @@ public final class MineTask extends Task {
 		this.search = search;
 		this.treeTarget = blocks.stream().anyMatch(b -> b.defaultBlockState().is(BlockTags.LOGS));
 		this.toolMatcher = toolMatcher == null ? ItemMatcher.ANY : toolMatcher;
-		this.finish = new MineFinish(agent, this);
+		this.finish = new MineFinish(kit, this);
 		if (search) this.timeoutTicks = Math.min(timeoutTicks, 5 * 60 * 20L + count * 60 * 20L);
 	}
 
@@ -262,7 +262,7 @@ public final class MineTask extends Task {
 	protected void tidy(Minecraft mc) {
 		super.tidy(mc);
 		if (!running() && !scaffold.isEmpty() && mc.level != null) {
-			agent.rememberBuildScaffolds(mc.level.dimension().identifier().toString(), scaffold);
+			kit.carry.rememberScaffolds(mc.level.dimension().identifier().toString(), scaffold);
 		}
 	}
 
@@ -271,8 +271,8 @@ public final class MineTask extends Task {
 	private Step nextRound() {
 		Minecraft mc = Minecraft.getInstance();
 		if (mined >= count) return null;
-		if (roundAt == agent.tick()) return nextTick();
-		roundAt = agent.tick();
+		if (roundAt == kit.tick()) return nextTick();
+		roundAt = kit.tick();
 		exploring = false;
 		Outcome tool = ensureTool(mc);
 		if (tool.failed()) return Steps.result(tool);
@@ -328,7 +328,7 @@ public final class MineTask extends Task {
 	 * 視線被擋住或被推開搆不到不算失敗，下一輪照當下的狀況重來；會失敗的只有指定的工具沒了、這一格挖不掉({@link #CANNOT_DIG})。
 	 */
 	Step dig(BlockPos pos, boolean isTarget) {
-		BreakBlock swing = new BreakBlock(agent.hands, pos).inSight();
+		BreakBlock swing = new BreakBlock(kit.hands, pos).inSight();
 		if (isTarget) swing.tool(toolMatcher);
 		Step timed = Steps.within(MAX_DIG_TICKS, Steps.perform(swing), _ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
 		Step broken = Steps.mapFailure(timed, o -> {
@@ -417,7 +417,7 @@ public final class MineTask extends Task {
 		exploring = true;
 		usingScaffold = false;
 		Step walk = WalkTo.toward(this, new Goal.Column(to.getX(), to.getZ()), to, m -> nearWaypoint(m, to), this::noPath);
-		Step leg = Steps.until(m -> agent.tick() % EXPLORE_SCAN_INTERVAL == 0 && !findLocalAllowed(m, SEARCH_SCAN_RADIUS, 1).isEmpty(),
+		Step leg = Steps.until(m -> kit.tick() % EXPLORE_SCAN_INTERVAL == 0 && !findLocalAllowed(m, SEARCH_SCAN_RADIUS, 1).isEmpty(),
 			Steps.within(EXPLORE_WAYPOINT_TICKS, walk, _ -> Outcome.OK));
 		return Steps.seq(leg, Steps.run(m -> {
 			if (nearWaypoint(m, to)) markProgress();
@@ -643,9 +643,9 @@ public final class MineTask extends Task {
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		usingScaffold = true;
-		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, agent.nav.scaffoldItems());
-		if (Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems()) != null) return true;
-		boolean staged = agent.hands.stageScaffold(mc, _ -> false);
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, kit.nav.scaffoldItems());
+		if (Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems()) != null) return true;
+		boolean staged = kit.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
 		}
@@ -668,7 +668,7 @@ public final class MineTask extends Task {
 	private boolean isTreePassableCell(Level level, BlockPos pos) {
 		BlockState st = level.getBlockState(pos);
 		if (st.getCollisionShape(level, pos).isEmpty() && st.getFluidState().isEmpty()) return true;
-		return st.is(BlockTags.LEAVES) && agent.guard.isNatural(st) && agent.guard.canBreak(level, pos).allowed();
+		return st.is(BlockTags.LEAVES) && kit.guard.isNatural(st) && kit.guard.canBreak(level, pos).allowed();
 	}
 
 	private boolean canReachFromEyeWithOptionalLeaves(Minecraft mc, Vec3 eye, BlockPos targetPos) {
@@ -714,8 +714,8 @@ public final class MineTask extends Task {
 
 	private boolean canBreakObstructor(Minecraft mc, BlockPos pos, BlockState state) {
 		if (state.isAir() || isMineTarget(state)) return false;
-		if (!agent.guard.canPathBreak(pos.getX(), pos.getY(), pos.getZ(), state)) return false;
-		if (!agent.guard.isNatural(state) || !agent.guard.canBreak(mc.level, pos).allowed()) return false;
+		if (!kit.guard.canPathBreak(pos.getX(), pos.getY(), pos.getZ(), state)) return false;
+		if (!kit.guard.isNatural(state) || !kit.guard.canBreak(mc.level, pos).allowed()) return false;
 		if (treeTarget) {
 			return state.is(BlockTags.LEAVES) || state.is(Blocks.VINE) || state.canBeReplaced();
 		}
@@ -749,7 +749,7 @@ public final class MineTask extends Task {
 
 	private List<BlockPos> findLocalAllowed(Minecraft mc, int scanRadius, int cap) {
 		return BlockScan.scan(mc, blocks, scanRadius, cap,
-			p -> inTargetRange(p) && !unreachableSet.contains(p) && agent.guard.canBreak(mc.level, p).allowed());
+			p -> inTargetRange(p) && !unreachableSet.contains(p) && kit.guard.canBreak(mc.level, p).allowed());
 	}
 
 	private boolean inTargetRange(BlockPos p) {
@@ -759,7 +759,7 @@ public final class MineTask extends Task {
 
 	private boolean isStillValidTarget(Minecraft mc, BlockPos pos) {
 		BlockState st = mc.level.getBlockState(pos);
-		return isMineTarget(st) && agent.guard.canBreak(mc.level, pos).allowed();
+		return isMineTarget(st) && kit.guard.canBreak(mc.level, pos).allowed();
 	}
 
 	private void markUnreachable(BlockPos pos) {
@@ -784,7 +784,7 @@ public final class MineTask extends Task {
 				: (search ? "explore another area" : "explore elsewhere, or mine with search=true");
 			return Outcome.unmet(ErrorCode.NOT_FOUND, reason).hint(hint);
 		}
-		var blocked = agent.guard.canBreak(mc.level, nearby.getFirst());
+		var blocked = kit.guard.canBreak(mc.level, nearby.getFirst());
 		return blocked.allowed() ? Outcome.OK : Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 	}
 
@@ -796,11 +796,11 @@ public final class MineTask extends Task {
 			if (Inv.findBestMiningTool(mc.player, st, toolMatcher, false) < 0
 				&& Inv.canMineWithTool(mc.player.getOffhandItem(), st, toolMatcher)) {
 				if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-				agent.hands.emptyOffhand(mc, s -> Inv.canMineWithTool(s, st, toolMatcher));
+				kit.hands.emptyOffhand(mc, s -> Inv.canMineWithTool(s, st, toolMatcher));
 			}
-			return agent.hands.stageTool(mc, st, toolMatcher) < 0 ? noMatchingTool() : Outcome.OK;
+			return kit.hands.stageTool(mc, st, toolMatcher) < 0 ? noMatchingTool() : Outcome.OK;
 		}
-		int slot = agent.hands.stageTool(mc, st);
+		int slot = kit.hands.stageTool(mc, st);
 		if (st.requiresCorrectToolForDrops() && slot < 0
 			&& Inv.find(mc.player, s -> s.isCorrectToolForDrops(st)) < 0) {
 			return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool left for " + label + " (tool broke or missing)")
@@ -821,7 +821,7 @@ public final class MineTask extends Task {
 			BlockPos side = nearest.relative(d);
 			BlockState state = mc.level.getBlockState(side);
 			if (state.getCollisionShape(mc.level, side).isEmpty()) exposed = true;
-			else if (!agent.guard.canPathBreak(side.getX(), side.getY(), side.getZ(), state)) protectedSides++;
+			else if (!kit.guard.canPathBreak(side.getX(), side.getY(), side.getZ(), state)) protectedSides++;
 		}
 		String hint = exposed ? "inspect the route, or goto a clearer approach and retry"
 			: protectedSides == 0 ? "use inspect_area and break_block to expose the vein through nearby natural blocks"
@@ -841,8 +841,8 @@ public final class MineTask extends Task {
 		Set<String> out = new LinkedHashSet<>();
 		for (BlockPos p : BlockPos.betweenClosed(here.offset(-1, 0, -1), here.offset(1, 2, 1))) {
 			BlockState st = mc.level.getBlockState(p);
-			if (st.isAir() || agent.guard.canPathBreak(p.getX(), p.getY(), p.getZ(), st)) continue;
-			out.add(RuleGuard.shortId(st) + "(" + agent.observation.ownerLabel(p, st) + ")");
+			if (st.isAir() || kit.guard.canPathBreak(p.getX(), p.getY(), p.getZ(), st)) continue;
+			out.add(RuleGuard.shortId(st) + "(" + kit.observation.ownerLabel(p, st) + ")");
 			if (out.size() >= 4) break;
 		}
 		return String.join(",", out);

@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.game.step.Kit;
 import blockagent.core.combat.Targeting;
 import blockagent.core.combat.Posture;
 import blockagent.core.combat.Incoming;
@@ -13,7 +14,6 @@ import blockagent.core.combat.CombatPolicy.ThreatKind;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.Inv;
@@ -73,7 +73,7 @@ final class CombatEvasion {
 	private static final int FLEE_REPLAN_NEAR = 10, FLEE_REPLAN_FAR = 30;
 	private static final byte FANGS = 2;
 
-	private final Agent agent;
+	private final Kit kit;
 	private final ActionLog.Source source;
 	private final String logPrefix;
 	private final Combat owner;
@@ -108,10 +108,10 @@ final class CombatEvasion {
 	private final Bite bite;
 	private long eatWaitFrom = -1;
 
-	CombatEvasion(Agent agent, ActionLog.Source source, String logPrefix, Combat owner) {
-		this.agent = agent;
+	CombatEvasion(Kit kit, ActionLog.Source source, String logPrefix, Combat owner) {
+		this.kit = kit;
 		this.coverRoute = new CoverRoute(owner.walk());
-		this.bite = new Bite(agent.hands);
+		this.bite = new Bite(kit.hands);
 		this.source = source;
 		this.logPrefix = logPrefix;
 		this.owner = owner;
@@ -176,33 +176,33 @@ final class CombatEvasion {
 
 	/** 這一 tick 不走動，水中的踩水與前進也停。 */
 	void releaseMoveKeys() {
-		agent.body.standStill();
+		kit.body.standStill();
 		releaseWaterKeys();
 	}
 
 	/** 每 tick 開頭：上一 tick 還在踩水、往前游的話接著按(見 {@link #waterJumpHeld})。 */
 	void carryWaterKeys() {
-		agent.body.press(Body.Key.JUMP, waterJumpHeld);
-		agent.body.press(Body.Key.FORWARD, waterForwardHeld);
+		kit.body.press(Body.Key.JUMP, waterJumpHeld);
+		kit.body.press(Body.Key.FORWARD, waterForwardHeld);
 	}
 
 	void releaseWaterKeys() {
-		if (waterJumpHeld) agent.body.cancel(Body.Key.JUMP);
-		if (waterForwardHeld) agent.body.cancel(Body.Key.FORWARD);
+		if (waterJumpHeld) kit.body.cancel(Body.Key.JUMP);
+		if (waterForwardHeld) kit.body.cancel(Body.Key.FORWARD);
 		waterJumpHeld = false;
 		waterForwardHeld = false;
 	}
 
 	void holdWaterKeys(boolean forward) {
-		agent.body.press(Body.Key.JUMP);
+		kit.body.press(Body.Key.JUMP);
 		waterJumpHeld = true;
-		if (forward) agent.body.press(Body.Key.FORWARD);
-		else agent.body.cancel(Body.Key.FORWARD);
+		if (forward) kit.body.press(Body.Key.FORWARD);
+		else kit.body.cancel(Body.Key.FORWARD);
 		waterForwardHeld = forward;
 	}
 
 	void sprintStepForward(Minecraft mc) {
-		Dodge.sprintForward(agent, mc.player);
+		Dodge.sprintForward(kit, mc.player);
 	}
 
 	/** 朝目標直線前方 0.6 與 1.2 格皆可平穩通行且無火/岩漿時直接衝刺逼近，免除 Baritone 非同步尋路起跑延遲。 */
@@ -250,7 +250,7 @@ final class CombatEvasion {
 			}
 		}
 		// 遠程怪看得到自己、近戰怪還要一陣子才到：先躲到牠們看不到的地方，讓近戰怪跟過來在那裡打(斷視線)
-		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, target);
+		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, kit, target);
 		int meleeIn = owner.incoming().nextMelee();
 		if (!seeing.isEmpty() && meleeIn > Busy.GUARD_TWICE) {
 			BlockPos spot = coverInTime(mc, seeing, meleeIn - Footwork.MARGIN);
@@ -303,14 +303,14 @@ final class CombatEvasion {
 			Moves.lookAt(p, owner.target().getBoundingBox().getCenter());
 			return;
 		}
-		Dodge.step(mc, agent, dir);
+		Dodge.step(mc, kit, dir);
 	}
 
 	/** 這一 tick 按方向鍵往 dir(水平)走。 */
 	void press(Minecraft mc, Vec3 dir) {
 		LocalPlayer p = mc.player;
-		agent.body.standStill();
-		if (agent.body.walk(p, dir) && p.isSprinting()) p.setSprinting(false);
+		kit.body.standStill();
+		if (kit.body.walk(p, dir) && p.isSprinting()) p.setSprinting(false);
 	}
 
 	/**
@@ -326,7 +326,7 @@ final class CombatEvasion {
 				releaseMoveKeys();
 				return true;
 			}
-			eatWaitFrom = agent.tick();
+			eatWaitFrom = kit.tick();
 		}
 		double stop = SurvivalScan.stopHp(mc);
 		resting = Survival.resting(resting, SurvivalScan.hp(p), stop);
@@ -334,12 +334,12 @@ final class CombatEvasion {
 			eatWaitFrom = -1;
 			return false;
 		}
-		if (eatWaitFrom < 0) eatWaitFrom = agent.tick();
+		if (eatWaitFrom < 0) eatWaitFrom = kit.tick();
 		Item food = SurvivalScan.pickFood(p, stop);
 		if (food == null) return false;
-		boolean waited = agent.tick() - eatWaitFrom >= EAT_WAIT_TICKS;
-		boolean gap = (agent.tick() - owner.lastHitTick() <= JUST_HIT_TICKS
-			|| CombatSensing.nearestMelee(mc, agent, owner.target()) > Targeting.POINT_BLANK) && owner.strikeGap();
+		boolean waited = kit.tick() - eatWaitFrom >= EAT_WAIT_TICKS;
+		boolean gap = (kit.tick() - owner.lastHitTick() <= JUST_HIT_TICKS
+			|| CombatSensing.nearestMelee(mc, kit, owner.target()) > Targeting.POINT_BLANK) && owner.strikeGap();
 		if (!gap && !waited) return false;
 		owner.archery().cancelDraw(mc, "eat");
 		owner.lowerShield(mc);
@@ -347,7 +347,7 @@ final class CombatEvasion {
 		releaseMoveKeys();
 		if (!bite.start(mc, food)) return false;
 		owner.tactic("eat_in_gap");
-		agent.log.log(source, logPrefix + "_eat", Inv.id(food) + " hp=" + Combat.fmt(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop)
+		kit.log.log(source, logPrefix + "_eat", Inv.id(food) + " hp=" + Combat.fmt(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop)
 			+ (gap ? "" : " no_gap"));
 		return true;
 	}
@@ -369,13 +369,13 @@ final class CombatEvasion {
 		boolean imminent = guardActive && !owner.strikeGap();
 		if (inFire) {
 			if (!imminent) {
-				if (HazardScan.allTouchingFiresExtinguishable(mc, agent.guard::canSnuff)) {
+				if (HazardScan.allTouchingFiresExtinguishable(mc, kit.guard::canSnuff)) {
 					owner.lowerShield(mc);
 					owner.halt();
 					releaseMoveKeys();
 					BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 					if (ext != null) {
-						agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
+						kit.log.log(source, "extinguish_fire", Fmt.pos(ext));
 						owner.tactic("extinguish_fire");
 						return true;
 					}
@@ -393,13 +393,13 @@ final class CombatEvasion {
 			owner.tactic("shield_step_out_of_fire");
 			return true;
 		}
-		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, agent.guard::canSnuff)) {
+		if (!imminent && !CombatArchery.drawingBow(p) && HazardScan.allTouchingFiresExtinguishable(mc, kit.guard::canSnuff)) {
 			owner.lowerShield(mc);
 			owner.halt();
 			releaseMoveKeys();
 			BlockPos ext = Moves.extinguishOne(mc, HazardScan.touchingFires(level, feet), true);
 			if (ext != null) {
-				agent.log.log(source, "extinguish_fire", Fmt.pos(ext));
+				kit.log.log(source, "extinguish_fire", Fmt.pos(ext));
 				owner.tactic("extinguish_fire");
 				return true;
 			}
@@ -456,7 +456,7 @@ final class CombatEvasion {
 		if (!imminent) {
 			BlockPos cover = guardActive
 				? coverInTime(mc, overhead, owner.incoming().nextRanged())
-				: coverRoute.choose(mc, overhead, agent.tick());
+				: coverRoute.choose(mc, overhead, kit.tick());
 			if (cover != null && !p.blockPosition().equals(cover)) {
 				owner.lowerShield(mc);
 				owner.archery().cancelDraw(mc, "high_blaze_cover");
@@ -507,7 +507,7 @@ final class CombatEvasion {
 
 	/** 在攻擊打到之前走得到的掩體(照走路的速度算，再留 {@link #COVER_SLACK_TICKS})；來不及或沒有回傳 null。 */
 	BlockPos coverInTime(Minecraft mc, List<? extends Entity> from, int impactTicks) {
-		BlockPos spot = coverRoute.choose(mc, from, agent.tick());
+		BlockPos spot = coverRoute.choose(mc, from, kit.tick());
 		if (spot == null || mc.player.blockPosition().equals(spot)) return null;
 		if (impactTicks == Integer.MAX_VALUE) return spot;
 		double ticks = Math.sqrt(mc.player.blockPosition().distSqr(spot)) / Footwork.WALK + COVER_SLACK_TICKS;
@@ -522,7 +522,7 @@ final class CombatEvasion {
 			if (g.getActiveAttackTarget() == p && p.hasLineOfSight(g)) lasers.add(g);
 		}
 		if (!lasers.isEmpty()) {
-			BlockPos spot = coverRoute.choose(mc, lasers, agent.tick());
+			BlockPos spot = coverRoute.choose(mc, lasers, kit.tick());
 			if (spot != null && !p.blockPosition().equals(spot)) {
 				owner.lowerShield(mc);
 				owner.archery().cancelDraw(mc, "laser");
@@ -567,7 +567,7 @@ final class CombatEvasion {
 		releaseWaterKeys();
 		if (move != null) {
 			Moves.lookAt(p, p.getEyePosition().add(move));
-			agent.body.press(Body.Key.FORWARD);
+			kit.body.press(Body.Key.FORWARD);
 			if (p.getFoodData().hasEnoughFood()) p.setSprinting(true);
 		}
 		owner.tactic("dodge_fangs");
@@ -579,7 +579,7 @@ final class CombatEvasion {
 		owner.archery().cancelDraw(mc, "creeper_fuse");
 		owner.clearWindups();
 		releaseMoveKeys();
-		Combat.avoidBlast(mc, agent.hands, creeper, () -> {
+		Combat.avoidBlast(mc, kit.hands, creeper, () -> {
 			owner.tactic("creeper_shield");
 			owner.halt();
 			owner.beforeRaising(mc);
@@ -604,9 +604,9 @@ final class CombatEvasion {
 			return;
 		}
 		if (owner.blocked() != null) return;
-		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, owner.target());
+		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, kit, owner.target());
 		if (!seeing.isEmpty()) {
-			BlockPos spot = coverRoute.choose(mc, seeing, agent.tick());
+			BlockPos spot = coverRoute.choose(mc, seeing, kit.tick());
 			if (spot == null) {
 				// 附近沒有走得到的掩體可以埋伏：重新往前推
 				ambushing = false;
@@ -632,7 +632,7 @@ final class CombatEvasion {
 		escapeTactic = tactic;
 		unseenTicks = 0;
 		coverRoute.clear();
-		agent.danger.setIgnoredEntity(-1);
+		kit.danger.setIgnoredEntity(-1);
 	}
 
 	/**
@@ -642,8 +642,8 @@ final class CombatEvasion {
 	void escape(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		LivingEntity target = owner.target();
-		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, agent, target);
-		unseenTicks = seeing.isEmpty() && !CombatSensing.anyThreatSees(mc, agent, target) ? unseenTicks + 1 : 0;
+		List<LivingEntity> seeing = CombatSensing.archersSeeingMe(mc, kit, target);
+		unseenTicks = seeing.isEmpty() && !CombatSensing.anyThreatSees(mc, kit, target) ? unseenTicks + 1 : 0;
 		if (!CombatSensing.hardDifficulty(p) && !p.isEyeInFluid(FluidTags.WATER) && owner.targetKind(mc, false) == ThreatKind.RANGED) {
 			if (owner.strike(mc)) {
 				owner.tactic("hit_from_cover");
@@ -652,10 +652,10 @@ final class CombatEvasion {
 			if (owner.blocked() != null) return;
 		}
 		owner.lowerShield(mc);
-		double meleeDist = CombatSensing.nearestMelee(mc, agent, target);
+		double meleeDist = CombatSensing.nearestMelee(mc, kit, target);
 		if (!seeing.isEmpty() && meleeDist > Survival.MELEE_RANGE) {
-			BlockPos spot = coverRoute.choose(mc, seeing, agent.tick());
-			if (spot != null && CombatPolicy.shouldUseEscapeCover(meleeDist, CombatSensing.nearestThreatTo(mc, agent, target, spot),
+			BlockPos spot = coverRoute.choose(mc, seeing, kit.tick());
+			if (spot != null && CombatPolicy.shouldUseEscapeCover(meleeDist, CombatSensing.nearestThreatTo(mc, kit, target, spot),
 				Survival.MELEE_RANGE, ESCAPE_COVER_MIN_DIST)) {
 				owner.tactic("hide_from_" + Combat.id(seeing.getFirst()));
 				if (!p.blockPosition().equals(spot)) owner.goTo(Goals.at(spot), spot);
@@ -669,9 +669,9 @@ final class CombatEvasion {
 
 	/** 往遠離 {@link Combat#FLEE_RANGE} 內所有威脅的方向跑；重新規劃有節流({@link #FLEE_REPLAN_NEAR})。 */
 	private void fleeAll(Minecraft mc, double distance) {
-		long now = agent.tick();
+		long now = kit.tick();
 		LivingEntity target = owner.target();
-		int interval = CombatSensing.nearestThreat(mc, agent, target, Combat.GUARD_RANGE) <= Combat.GUARD_RANGE ? FLEE_REPLAN_NEAR : FLEE_REPLAN_FAR;
+		int interval = CombatSensing.nearestThreat(mc, kit, target, Combat.GUARD_RANGE) <= Combat.GUARD_RANGE ? FLEE_REPLAN_NEAR : FLEE_REPLAN_FAR;
 		if (now - lastFleeAllTick < interval && owner.walking()) return;
 		List<BlockPos> from = new ArrayList<>();
 		for (Entity e : CombatSensing.threats(mc, target, Combat.FLEE_RANGE)) from.add(e.blockPosition());

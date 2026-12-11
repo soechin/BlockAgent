@@ -1,5 +1,6 @@
 package blockagent.game.tasks.build;
 
+import blockagent.game.step.Kit;
 import blockagent.core.nav.Goal;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -8,7 +9,6 @@ import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.world.BlueprintPlanner.TargetCandidate;
-import blockagent.game.Agent;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
@@ -61,7 +61,7 @@ final class BlueprintPlacer {
 	/** 這一格這次不做了、也不記原因(點下去之前世界剛好變了)，下一輪重新挑。 */
 	private static final Outcome RETRY = Outcome.changed(ErrorCode.INTERRUPTED, "retry");
 
-	private final Agent agent;
+	private final Kit kit;
 	private final Map<BlockPos, BuildTarget> targets;
 	private final Set<BlockPos> forbiddenScaffolds;
 	private final Set<BlockPos> reserved;
@@ -79,9 +79,9 @@ final class BlueprintPlacer {
 	/** 這個 tick 已經挑過一輪了：一個 tick 只挑一次，免得每輪都瞬間結束時在同一 tick 連掃好幾次。 */
 	private long roundAt = -1;
 
-	BlueprintPlacer(Agent agent, Map<BlockPos, BuildTarget> targets, Set<BlockPos> forbiddenScaffolds,
+	BlueprintPlacer(Kit kit, Map<BlockPos, BuildTarget> targets, Set<BlockPos> forbiddenScaffolds,
 					Set<BlockPos> reserved, DoorPlacer doors) {
-		this.agent = agent;
+		this.kit = kit;
 		this.targets = targets;
 		this.forbiddenScaffolds = forbiddenScaffolds;
 		this.reserved = reserved;
@@ -136,8 +136,8 @@ final class BlueprintPlacer {
 		ClientLevel level = mc.level;
 		LocalPlayer p = mc.player;
 		idle();
-		if (roundAt == agent.tick()) return Wait.until(_ -> true).atLeast(1);
-		roundAt = agent.tick();
+		if (roundAt == kit.tick()) return Wait.until(_ -> true).atLeast(1);
+		roundAt = kit.tick();
 		if (targets.entrySet().stream().allMatch(e -> done(e.getKey(), e.getValue()))) return null;
 		// 1. 先修復剛被誤放(自家方塊且屬性不符)的目標格
 		BlockPos wrong = findOwnMisplacedCell(level, p);
@@ -269,7 +269,7 @@ final class BlueprintPlacer {
 	}
 
 	private boolean ownBreakable(ClientLevel level, BlockPos pos, BlockState state) {
-		return agent.guard.isOwned(level, pos, state) && agent.guard.canBreak(level, pos).allowed();
+		return kit.guard.isOwned(level, pos, state) && kit.guard.canBreak(level, pos).allowed();
 	}
 
 	/** 拆掉自己放錯的那一格(朝向、上下半不對)，之後的輪次會重放。 */
@@ -279,7 +279,7 @@ final class BlueprintPlacer {
 			return cur.isAir() || cur.canBeReplaced() || target.matches(cur);
 		};
 		Step walk = WalkTo.toward(task, Goals.near(pos, 3), pos, m -> Reach.canReach(m.player, pos), _ -> never("unreachable"));
-		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(agent.hands, pos)), o -> never(switch (o.kind()) {
+		Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(kit.hands, pos)), o -> never(switch (o.kind()) {
 			case TIMEOUT -> "too_hard";
 			case REFUSED -> "rule_break";
 			default -> "cannot_break_wrong";
@@ -325,10 +325,10 @@ final class BlueprintPlacer {
 	}
 
 	/** {@code body} 進行期間維持放置方案要的視角與潛行：伺服器用上一次同步的視角與蹲下狀態決定放出來的朝向。 */
-	static Step posed(Agent agent, Facing.Plan plan, boolean sneak, Step body) {
+	static Step posed(Kit kit, Facing.Plan plan, boolean sneak, Step body) {
 		return Steps.during(body, m -> {
 			Moves.lookAngles(m.player, plan.yaw(), plan.pitch());
-			agent.body.press(Body.Key.SNEAK, sneak);
+			kit.body.press(Body.Key.SNEAK, sneak);
 			return Outcome.PENDING;
 		});
 	}
@@ -341,11 +341,11 @@ final class BlueprintPlacer {
 		Item item = target.state().getBlock().asItem();
 		// 有精準屬性或要潛行的方塊，先讓伺服器收到新的視角與蹲下狀態再點；純方塊當下就點
 		boolean sync = !target.properties().isEmpty() || choice.sneak();
-		PlaceBlock put = new PlaceBlock(agent.guard, agent.tracker, agent.hands, pos, s -> s.is(item)).hitting(plan.hit()).offhandToo();
+		PlaceBlock put = new PlaceBlock(kit.guard, kit.tracker, kit.hands, pos, s -> s.is(item)).hitting(plan.hit()).offhandToo();
 		Step act = Steps.seq(
 			m -> {
 				if (m.player.containerMenu != m.player.inventoryMenu) m.player.closeContainer();
-				return agent.hands.holdOrFromOffhand(m, s -> s.is(item)) ? Outcome.OK : later("missing_" + Inv.id(item));
+				return kit.hands.holdOrFromOffhand(m, s -> s.is(item)) ? Outcome.OK : later("missing_" + Inv.id(item));
 			},
 			sync ? Wait.until(_ -> true).atLeast(BlueprintPlanner.TURN_WAIT_TICKS) : Steps.result(Outcome.OK),
 			m -> stillPlaceable(m, pos, target, plan),
@@ -357,7 +357,7 @@ final class BlueprintPlacer {
 				// 伺服器沒回報：照那一格現在的樣子判斷
 				default -> Outcome.OK;
 			}));
-		return Steps.seq(posed(agent, plan, choice.sneak(), act), Steps.defer(() -> settle(task, pos, target, put)));
+		return Steps.seq(posed(kit, plan, choice.sneak(), act), Steps.defer(() -> settle(task, pos, target, put)));
 	}
 
 	/** 等同步的那幾個 tick 裡世界可能變了：點下去之前再確認一次。 */
@@ -472,7 +472,7 @@ final class BlueprintPlacer {
 				BlockPos q = new BlockPos(x, y, z);
 				if (!level.isInWorldBounds(q)) return false;
 				BlockState st = level.getBlockState(q);
-				return (st.isAir() || st.canBeReplaced()) && agent.guard.canPlaceInto(level, q).allowed();
+				return (st.isAir() || st.canBeReplaced()) && kit.guard.canPlaceInto(level, q).allowed();
 			}
 
 			@Override
@@ -511,12 +511,12 @@ final class BlueprintPlacer {
 	}
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
-		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, agent.nav.scaffoldItems());
-		if (Inv.hotbarOrOffhand(mc.player, agent.nav.scaffoldItems()) != null) return true;
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, kit.nav.scaffoldItems());
+		if (Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems()) != null) return true;
 		// 先宣告要墊腳(導航的要求跟著准許放方塊)再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);
-		boolean staged = agent.hands.stageScaffold(mc, stack -> {
+		boolean staged = kit.hands.stageScaffold(mc, stack -> {
 			Item item = stack.getItem();
 			int need = needed.getOrDefault(item, 0);
 			return need > 0 && Inv.count(mc.player, item) <= need;
