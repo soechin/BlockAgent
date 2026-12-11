@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import blockagent.game.scan.Pens;
 import blockagent.core.StuckPolicy;
+import blockagent.core.entity.HerdPlan;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
@@ -10,6 +11,7 @@ import blockagent.game.act.Moves;
 import blockagent.game.act.UseBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
+import blockagent.game.scan.Sense;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
@@ -18,12 +20,17 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.Comparator;
+import java.util.Objects;
 
 /**
  * 穿過圍欄的柵欄門進去或出來，穿過後隨手關門(livestock 進出畜欄、harvest 與 till_and_plant 進出圍起來的田共用)。
  * 走到門外(內)那格、自己點開門、直直穿過門走到門內(外)那格，再從那一側把門關上。關著的門 Baritone 會亂穿(見 {@link PenGate})，
- * 所以門口這一段不交給 Baritone 規劃，由這裡一步一步走。
+ * 所以門口這一段不交給 Baritone 規劃，由這裡一步一步走。往外走前先把擋在門口的欄內動物擠開，免得出門時把牠推出去。
  */
 public final class PenDoor {
 	/** 由使用的任務決定的細節：開門前收起什麼、門口還有什麼要先等。 */
@@ -47,6 +54,13 @@ public final class PenDoor {
 	private static final int DOORWAY_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 關門最多點幾次：點下去門沒關上(點到擠進門板的動物、伺服器沒回)再試一次，還是開著就回報門沒關(經驗值)。 */
 	private static final int CLOSE_TRIES = 2;
+	/**
+	 * 出門前最多擠幾次門口的動物(經驗值)：貼著門內那排、正對門的一隻要往旁邊推兩次才離開門口({@link HerdPlan#shoveRoute})，
+	 * 再留一次給被擠回來或另一隻。
+	 */
+	private static final int SHOVE_TRIES = 3;
+	/** 擠一次(走到牠旁邊再穿過牠，約三四格)最多走多久(3 秒；經驗值)，被牠頂住走不到也照樣接著出門。 */
+	private static final int SHOVE_MAX_TICKS = 60;
 	/** 離門內(外)那格多近算走到門口(格；同 {@link #reachedFar} 判斷出門的距離)。 */
 	private static final double AT_CELL = 1.5;
 
@@ -91,7 +105,7 @@ public final class PenDoor {
 	 * 門關不上不算失敗，記在 {@link #leftOpen}。每一步都看當下的位置與門的開關決定，被打斷後重做一次會接著做完。
 	 */
 	public Step cross(boolean in) {
-		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
+		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.defer(() -> in ? null : clearDoorway()), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
 			task.walk().halt();
 			task.markProgress();
 		}), close(in), Steps.run(_ -> task.markProgress()));
@@ -99,6 +113,48 @@ public final class PenDoor {
 			hooks.beforeGate(mc);
 			return Outcome.PENDING;
 		});
+	}
+
+	// ---- 擠開門口 ----
+
+	/**
+	 * 人在欄內時把擋在門口的欄內動物一隻隻擠開(由離門近的開始)，最多 {@link #SHOVE_TRIES} 次。牽繩帶進來的動物停在拴繩鬆弛的距離內，
+	 * 常停在門內那格；人出門時穿過牠會把牠推出門外(gametest 實測，herd_lead_into_pen)。門開著(herd 進欄時不關門)就先從裡面關上再擠。
+	 * 擠不動或沒有走法就照常出門。
+	 */
+	private Step clearDoorway() {
+		int[] tries = {0};
+		boolean[] shutFirst = {false};
+		return Steps.loop(() -> {
+			LocalPlayer p = Minecraft.getInstance().player;
+			if (tries[0] >= SHOVE_TRIES || !contains(p.blockPosition())) return null;
+			HerdPlan.Shove s = nextShove();
+			// 門開著就先從裡面關上：走去牠旁邊時難免先碰到牠，門板擋著才不會反而把牠推出門外
+			if (s != null && !shutFirst[0] && PenGate.isOpen(level, pen.gate())) {
+				shutFirst[0] = true;
+				return Steps.mapFailure(shut(pen.gate(), true), _ -> Outcome.OK);
+			}
+			if (s == null) return null;
+			tries[0]++;
+			BlockPos from = new BlockPos(s.from().x(), s.from().y(), s.from().z()), to = new BlockPos(s.to().x(), s.to().y(), s.to().z());
+			Step walk = Steps.seq(WalkTo.onto(task, from, m -> m.player.blockPosition().equals(from), _ -> Outcome.OK),
+				WalkTo.onto(task, to, m -> m.player.blockPosition().equals(to), _ -> Outcome.OK));
+			return Steps.seq(Steps.within(SHOVE_MAX_TICKS, walk, _ -> Outcome.OK), Steps.run(_ -> {
+				task.walk().halt();
+				task.markProgress();
+			}));
+		});
+	}
+
+	/** 下一隻要擠開的門口動物的走法；門口沒有動物或都沒有走法回 null。 */
+	private HerdPlan.Shove nextShove() {
+		BlockPos g = pen.gate();
+		HerdPlan.Cell gate = new HerdPlan.Cell(g.getX(), g.getY(), g.getZ());
+		AABB near = new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS);
+		return Sense.now(Minecraft.getInstance()).in(Animal.class, near, a -> a.isAlive() && contains(a.blockPosition()) && HerdPlan.inDoorway(gate, a.getX(), a.getZ()))
+			.stream().sorted(Comparator.comparingDouble(a -> a.distanceToSqr(Vec3.atCenterOf(g))))
+			.map(a -> HerdPlan.shoveRoute(pen.standable(), gate, pen.out(g), new double[]{a.getX(), a.getZ()}))
+			.filter(Objects::nonNull).findFirst().orElse(null);
 	}
 
 	// ---- 穿門 ----

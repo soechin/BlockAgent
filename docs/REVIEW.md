@@ -95,7 +95,7 @@
     | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 |
     | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 |
     | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 |
-    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 3/10)：`PATH_BLOCKED phase=close followers=0`、`stopped=max_rounds` | 原因已查到：用拴繩帶進欄時人走到欄的深處，牛停在拴繩鬆弛的距離內(原版超過約 6 格才拉)，常停在門口內側；解繩後人從門出去時把牛擠出門外，每一輪都一樣直到回合用完。與 R84 同一類，怎麼讓門口的動物讓開一起決定 |
+    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 1/20)：`lost=stuck_outside`、`stopped=out_of_leads`，出門時牛已在門外 | 未查：牛是在帶進欄的途中就沒跟進門，還是等 `settle` 時從開著的門走出去 |
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`，R84)；剪下的羊毛彈出圍欄外而回報 `drops_left=`(任務照設計不追欄外的掉落物，測試卻要求沒有 `drops_left`) | 欄外掉落物要不要追見 R109；決定後讓任務或測試照那個決定 |
     | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 |
     | `TaskGameTest/farm_fenced_field_through_gate` | 有一格沒種下；沒有收完撿齊 | 見 R104 |
@@ -143,8 +143,8 @@
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `LivestockTask.gateCrowded`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
-  - **現況** 開門前會等門邊 2 格內的欄內牲畜走開(最多 5 秒)，但站著不動的牲畜等不走；門開著時牠走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去。關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。`livestock_cull_keeps_breeders`、`livestock_breed_5x5`、`livestock_resumes_after_takeover`、`livestock_l_shaped_pen` 都因此偶爾回報 `escaped=1`。
-  - **待辦** 讓門邊不動的牲畜離開門口(例如進出前把牠擠開或引開)，或關門後發現有牲畜跑出去時把牠趕回欄裡。
+  - **現況** 出門前 `PenDoor` 會把門口(`HerdPlan.DOORWAY_RADIUS` 內)的欄內動物擠開，最多 3 次，門開著就先從裡面關上；開門前再等門口的牲畜走開(最多 5 秒)。擠完仍在門口的牲畜，門開著時走到門板上，人出去後關門前等門板讓開的 2 秒內就晃出去；關上時身體已碰到門板的牲畜也擋不住(原版碰撞略過已重疊的形狀)。加上擠開之後，10 倍速下 `livestock_cull_keeps_breeders` 約 1/10、`livestock_shear_5x5` 與 `livestock_l_shaped_pen` 偶爾仍在 `phase=exit` 回報 `escaped=1`。
+  - **待辦** 失敗時印出出門前擠了幾次、牲畜當時的位置，確認是沒擠開還是被擠回門口；或關門後發現有牲畜跑出去時把牠趕回欄裡。
   - **完成條件** `livestock_cull_keeps_breeders` 重複 25 次都通過。
 
 - [ ] **R102. 挖自己的方塊被伺服器退回後，那一格不再算自己的**

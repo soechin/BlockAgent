@@ -21,6 +21,7 @@ import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
+import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.LivestockPlan;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -85,12 +86,6 @@ public final class LivestockTask extends Task {
 	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)，留一倍餘裕(經驗值)。
 	 */
 	private static final double SWEEP_MARGIN = 1.0;
-	/**
-	 * 開門前等欄內動物離門那格中心至少這麼遠(水平，格；經驗值)：貼在門邊的動物會在門一開時跟人在門口換位子溜出去，
-	 * 關門前等門板讓開的那段時間就走掉了(gametest 實測，溜出去的牛開門時離門中心約 1.15 格，開門時 1.66 格的小牛幾秒內就走到門邊)。
-	 * 2 格涵蓋門內那格與左右兩格。
-	 */
-	private static final double GATE_CLEAR_DISTANCE = 2.0;
 	/** 這一隻不做了、也不記原因(湊對的時限過了、整批做不下去)。 */
 	private static final Outcome DROP = Outcome.changed(ErrorCode.INTERRUPTED, "");
 
@@ -302,11 +297,12 @@ public final class LivestockTask extends Task {
 		return Steps.seq(pass, Steps.run(_ -> gateLeftOpen = door.leftOpen()));
 	}
 
-	/** 門口有欄內的動物貼著：先不開門。 */
+	/** 門口({@link HerdPlan#DOORWAY_RADIUS} 內)有欄內的動物貼著：先不開門。 */
 	private boolean gateCrowded(Minecraft mc, BlockPos g) {
-		double cx = g.getX() + 0.5, cz = g.getZ() + 0.5;
-		return !Sense.now(mc).in(mc.player, new AABB(g).inflate(GATE_CLEAR_DISTANCE, 1, GATE_CLEAR_DISTANCE), e -> e instanceof Animal && e.isAlive()
-			&& HerdTask.penned(e, pen) && Math.hypot(e.getX() - cx, e.getZ() - cz) < GATE_CLEAR_DISTANCE).isEmpty();
+		HerdPlan.Cell gate = new HerdPlan.Cell(g.getX(), g.getY(), g.getZ());
+		double r = HerdPlan.DOORWAY_RADIUS;
+		return !Sense.now(mc).in(mc.player, new AABB(g).inflate(r, 1, r), e -> e instanceof Animal && e.isAlive()
+			&& HerdTask.penned(e, pen) && HerdPlan.inDoorway(gate, e.getX(), e.getZ())).isEmpty();
 	}
 
 	// ---- 宰殺/剪毛/繁殖 ----

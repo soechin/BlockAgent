@@ -36,6 +36,11 @@ public final class HerdPlan {
 	public static final double NUDGE_MARGIN = 0.2;
 	/** 圍欄的上下容許：動物站在半磚、乾草塊或剛跳起來時方塊座標會差一格(碰撞箱高度推導)。 */
 	public static final int PEN_Y_SLACK = 1;
+	/**
+	 * 門口：欄內動物離門那格中心(水平，格)比這近，人進出時會被擠出去或趁門開著走出去(gametest 實測，溜出去的牛開門時離門中心約 1.15 格，
+	 * 開門時 1.66 格的小牛幾秒內就走到門邊；herd 解繩後停在 x≈5.0、正對 x=4 的門的牛被出門的人推出去)。2 格涵蓋門內那格與左右兩格。
+	 */
+	public static final double DOORWAY_RADIUS = 2.0;
 
 	/** 帶隊時現在要走還是停下來等落後的動物。 */
 	public enum Pace {WALK, WAIT}
@@ -262,11 +267,43 @@ public final class HerdPlan {
 		Cell best = null;
 		for (int side : new int[]{1, -1}) {
 			int x = gate.x() - out[0] + side * Math.abs(out[1]), z = gate.z() - out[1] + side * Math.abs(out[0]);
-			Cell c = standable.stream().filter(q -> q.x() == x && q.z() == z)
-				.min(Comparator.comparingInt((Cell q) -> Math.abs(q.y() - gate.y()))).orElse(null);
+			Cell c = cellAt(standable, x, z, gate.y());
 			if (c != null && (best == null || c.distanceSq(herd[0], herd[1]) > best.distanceSq(herd[0], herd[1]))) best = c;
 		}
 		return best;
+	}
+
+	/** 在 {@code (x, z)} 的欄內動物擋在門口({@link #DOORWAY_RADIUS} 內)。 */
+	public static boolean inDoorway(Cell gate, double x, double z) {
+		return gate.distanceSq(x, z) < DOORWAY_RADIUS * DOORWAY_RADIUS;
+	}
+
+	/** 擠開一隻動物的走法：先站到 {@code from}，再穿過牠走到 {@code to}，把牠往 {@code to} 那邊推。 */
+	public record Shove(Cell from, Cell to) {
+	}
+
+	/**
+	 * 把門口那隻動物({@code animal} 是牠的水平座標)擠離門口的走法：人走過會推開動物(gametest 實測)，從牠一側穿過牠走到另一側，
+	 * 牠就被推往人走的方向。優先往欄內深處推，再往左右推(先推往牠偏的那一側)；{@code from} 與 {@code to} 都要站得住，
+	 * {@code to} 要比牠現在離門遠。正對門、貼著門內那排的動物往裡推得從門那格出發，所以只能往旁邊推。{@code out} 是門往外那一步。沒有走法回 null。
+	 */
+	public static Shove shoveRoute(List<Cell> standable, Cell gate, int[] out, double[] animal) {
+		if (out == null) return null;
+		int ax = (int) Math.floor(animal[0]), az = (int) Math.floor(animal[1]);
+		int px = Math.abs(out[1]), pz = Math.abs(out[0]);
+		double side = (animal[0] - gate.x() - 0.5) * px + (animal[1] - gate.z() - 0.5) * pz;
+		int s = side >= 0 ? 1 : -1;
+		double now = gate.distanceSq(animal[0], animal[1]);
+		for (int[] d : new int[][]{{-out[0], -out[1]}, {s * px, s * pz}, {-s * px, -s * pz}}) {
+			Cell from = cellAt(standable, ax - d[0], az - d[1], gate.y()), to = cellAt(standable, ax + d[0], az + d[1], gate.y());
+			if (from != null && to != null && gate.distanceSq(to.x() + 0.5, to.z() + 0.5) > now) return new Shove(from, to);
+		}
+		return null;
+	}
+
+	/** {@code standable} 裡在 {@code (x, z)} 那一柱、高度最接近 {@code y} 的格子；沒有回 null。 */
+	private static Cell cellAt(List<Cell> standable, int x, int z, int y) {
+		return standable.stream().filter(q -> q.x() == x && q.z() == z).min(Comparator.comparingInt((Cell q) -> Math.abs(q.y() - y))).orElse(null);
 	}
 
 	/** 由 {@code start} 出發，每次走向最近的下一個點的拜訪順序(回傳索引)。 */

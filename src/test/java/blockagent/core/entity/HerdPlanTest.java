@@ -110,6 +110,41 @@ class HerdPlanTest {
 		assertNull(HerdPlan.exitSpot(List.of(new Cell(5, 64, 0)), gate, out(pen, gate), new double[]{6.5, 0.5}));
 	}
 
+	/** 4x5 的圍欄內部(x 5..8、z -2..2)，門在西邊 (4, 64, 0)。 */
+	private static List<Cell> westPen() {
+		List<Cell> all = new java.util.ArrayList<>();
+		for (int x = 5; x <= 8; x++) {
+			for (int z = -2; z <= 2; z++) all.add(new Cell(x, 64, z));
+		}
+		return all;
+	}
+
+	@Test
+	void doorwayCoversTheInnerRowNextToTheGate() {
+		Cell gate = new Cell(4, 64, 0);
+		// herd_lead_into_pen 失敗時牛停在 x≈5.0、正對門
+		assertTrue(HerdPlan.inDoorway(gate, 5.0, 0.5));
+		assertTrue(HerdPlan.inDoorway(gate, 5.5, 1.5));
+		assertFalse(HerdPlan.inDoorway(gate, 6.5, 0.5));
+		assertFalse(HerdPlan.inDoorway(gate, 5.5, 2.5));
+	}
+
+	@Test
+	void shoveRouteWalksThroughTheAnimalAwayFromTheGate() {
+		Pen pen = Pen.between(5, 64, -2, 8, 64, 2);
+		Cell gate = new Cell(4, 64, 0);
+		int[] out = out(pen, gate);
+		// 正對門、貼著門內那排：往裡推得從門那格出發，只能往旁邊推，往牠偏的那一側
+		assertEquals(new HerdPlan.Shove(new Cell(5, 64, -1), new Cell(5, 64, 1)), HerdPlan.shoveRoute(westPen(), gate, out, new double[]{5.0, 0.6}));
+		assertEquals(new HerdPlan.Shove(new Cell(5, 64, 1), new Cell(5, 64, -1)), HerdPlan.shoveRoute(westPen(), gate, out, new double[]{5.4, 0.3}));
+		// 第二排：從門內那格穿過牠往裡推
+		assertEquals(new HerdPlan.Shove(new Cell(5, 64, 0), new Cell(7, 64, 0)), HerdPlan.shoveRoute(westPen(), gate, out, new double[]{6.2, 0.5}));
+		// 推一次到了旁邊那格還在門口：再往同一側推，離門更遠
+		assertEquals(new HerdPlan.Shove(new Cell(5, 64, 0), new Cell(5, 64, 2)), HerdPlan.shoveRoute(westPen(), gate, out, new double[]{5.3, 1.5}));
+		// 旁邊站不住：沒有走法
+		assertNull(HerdPlan.shoveRoute(List.of(new Cell(5, 64, 0), new Cell(6, 64, 0)), gate, out, new double[]{5.5, 0.5}));
+	}
+
 	@Test
 	void lureWaitsForStragglersBeforeTheyLeaveTemptRange() {
 		Gait g = HerdPlan.lure();
