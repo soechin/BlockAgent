@@ -83,4 +83,229 @@ class TargetingTest {
 		// 戰鬥自己會當追兵處理的近戰怪：不換，免得丟掉正在追的遠程怪
 		assertFalse(Targeting.takesOver(2, 3, false, false, false, true));
 	}
+
+	// ---- 一次評分後挑一隻(choose) ----
+
+	/** 一場自衛中的近戰：目標 3 格外看得到、滿血，自己的武器一下 6，下一刀 10 tick 後出得了手。 */
+	private static final class Scene implements Targeting.Fight {
+		int engagedPriority = 4;
+		boolean holdingFront;
+		boolean hunting;
+		boolean outmatched;
+		boolean leavingDeepWater;
+		boolean cannotOutrun;
+		boolean rangedPursuit;
+		boolean wantsCover;
+		long ticksSinceFrontSwitch = 100;
+		double distance = 3;
+		boolean sees = true;
+		double targetHp = 20;
+		int nextMelee = 3;
+
+		@Override
+		public int target() {
+			return 1;
+		}
+
+		@Override
+		public boolean targetGone() {
+			return false;
+		}
+
+		@Override
+		public int engagedPriority() {
+			return engagedPriority;
+		}
+
+		@Override
+		public boolean holdingFront() {
+			return holdingFront;
+		}
+
+		@Override
+		public boolean hunting() {
+			return hunting;
+		}
+
+		@Override
+		public boolean outmatched() {
+			return outmatched;
+		}
+
+		@Override
+		public boolean leavingDeepWater() {
+			return leavingDeepWater;
+		}
+
+		@Override
+		public boolean cannotOutrun() {
+			return cannotOutrun;
+		}
+
+		@Override
+		public boolean rangedPursuit() {
+			return rangedPursuit;
+		}
+
+		@Override
+		public boolean wantsCover() {
+			return wantsCover;
+		}
+
+		@Override
+		public long ticksSinceFrontSwitch() {
+			return ticksSinceFrontSwitch;
+		}
+
+		@Override
+		public double distance() {
+			return distance;
+		}
+
+		@Override
+		public boolean sees() {
+			return sees;
+		}
+
+		@Override
+		public double targetHp() {
+			return targetHp;
+		}
+
+		@Override
+		public double weaponDamage() {
+			return 6;
+		}
+
+		@Override
+		public int nextMelee() {
+			return nextMelee;
+		}
+
+		@Override
+		public int strikeWindow() {
+			return 10;
+		}
+
+		Scene with(java.util.function.Consumer<Scene> change) {
+			change.accept(this);
+			return this;
+		}
+	}
+
+	private static final Targeting.Rival TARGET = new Targeting.Rival(1, 4, 3, 20, true);
+
+	private static Targeting.Rival rival(int id, int priority, double hp) {
+		return new Targeting.Rival(id, priority, 4, hp, true);
+	}
+
+	/** 站位算出來最先貼上來的近戰怪(不必另外處理的威脅：優先度與目標同級)。 */
+	private static Targeting.Rival front(int id, double hp) {
+		return new Targeting.Rival(id, 4, 2, hp, true, 3, true, true, false, false);
+	}
+
+	private static Targeting.Rival chaser(int id) {
+		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 5, 20, true, 12, false, false, true, false);
+	}
+
+	private static Targeting.Rival winnable(int id) {
+		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 3, 20, true, 8, false, true, false, true);
+	}
+
+	private static void expect(Targeting.Why why, int id, String scenario, Scene scene, Targeting.Rival... others) {
+		java.util.List<Targeting.Rival> rivals = new java.util.ArrayList<>(java.util.List.of(TARGET));
+		rivals.addAll(java.util.List.of(others));
+		Targeting.Pick pick = Targeting.choose(scene, rivals);
+		if (why == null) {
+			assertNull(pick, scenario);
+			return;
+		}
+		assertNotNull(pick, scenario);
+		assertEquals(why, pick.why(), scenario);
+		assertEquals(id, pick.rival().id(), scenario);
+	}
+
+	private static Scene fight() {
+		return new Scene();
+	}
+
+	@Test
+	void theMostUrgentRivalIsPickedFirst() {
+		var creeper = rival(2, 0, 20);
+		var zombie = rival(3, 4, 20);
+		var ignored = rival(4, Targeting.THREAT_IGNORED, 20);
+		assertEquals(creeper, Targeting.mostUrgent(java.util.List.of(zombie, creeper, ignored), 6));
+		assertNull(Targeting.mostUrgent(java.util.List.of(ignored), 6), "沒有該處理的 → 不挑");
+		// 同級：近的先；差不多近就先打一刀收得掉的
+		var near = new Targeting.Rival(5, 4, 2, 20, true);
+		var far = new Targeting.Rival(6, 4, 9, 20, true);
+		assertEquals(near, Targeting.mostUrgent(java.util.List.of(far, near), 6));
+	}
+
+	@Test
+	void aMoreUrgentThreatTakesOver() {
+		expect(Targeting.Why.MORE_URGENT, 2, "底線：快爆的苦力怕摸過來 → 改處理牠", fight(), rival(2, 0, 20));
+		expect(null, 0, "同樣急 → 不換", fight(), rival(2, 4, 20));
+		expect(null, 0, "主動狩獵只打指定的目標 → 不換", fight().with(s -> s.hunting = true), rival(2, 0, 20));
+		expect(null, 0, "底線：正擋著快打到自己的近戰怪，轉身會被打背 → 一般威脅不換", fight().with(s -> s.holdingFront = true),
+			rival(2, 2, 20));
+		expect(Targeting.Why.MORE_URGENT, 2, "正擋著近戰怪，但來的是快爆的苦力怕 → 換", fight().with(s -> s.holdingFront = true),
+			rival(2, 0, 20));
+		expect(Targeting.Why.MORE_URGENT, 2, "脫身中有更急的 → 照樣換", fight().with(s -> s.outmatched = true), rival(2, 1, 20));
+		expect(null, 0, "追遠程怪時靠過來的近戰怪 → 交給追兵那一套，不整個換過去",
+			fight().with(s -> s.rangedPursuit = true), rival(2, 2, 20));
+		expect(Targeting.Why.MORE_URGENT, 2, "追遠程怪時來的是苦力怕(不是走過來打的)→ 換", fight().with(s -> s.rangedPursuit = true),
+			new Targeting.Rival(2, 0, 4, 20, false));
+	}
+
+	@Test
+	void theFrontRunnerInAMelee() {
+		Scene knockedAway = fight().with(s -> s.distance = 6.5);
+		expect(Targeting.Why.FRONT_RUNNER, 2, "原目標被打飛、別的近戰怪先到 → 改打牠", knockedAway, front(2, 20));
+		expect(Targeting.Why.FRONT_RUNNER, 2, "先到的那隻血明顯較少 → 先收掉牠", fight().with(s -> s.targetHp = 38), front(2, 20));
+		expect(null, 0, "原目標還在身邊、血量相近 → 集火，不輪流砍", fight(), front(2, 20));
+		expect(null, 0, "剛換過(10 tick 前)→ 不再換", fight().with(s -> {
+			s.distance = 6.5;
+			s.ticksSinceFrontSwitch = 10;
+		}), front(2, 20));
+		expect(null, 0, "先到的那隻還要很久才打得到 → 不換", fight().with(s -> {
+			s.distance = 6.5;
+			s.nextMelee = 12;
+		}), front(2, 20));
+		expect(null, 0, "主動狩獵 → 不換", fight().with(s -> {
+			s.distance = 6.5;
+			s.hunting = true;
+		}), front(2, 20));
+		expect(null, 0, "正在追遠程怪 → 近戰壓力當追兵處理，不直接換", fight().with(s -> {
+			s.distance = 6.5;
+			s.rangedPursuit = true;
+		}), front(2, 20));
+	}
+
+	@Test
+	void turningOnAChaserOrClearingMeleeFirst() {
+		Scene fleeing = fight().with(s -> {
+			s.outmatched = true;
+			s.cannotOutrun = true;
+		});
+		expect(Targeting.Why.CHASER, 2, "底線：脫身途中被跑不掉的怪追上 → 回頭打牠", fleeing, chaser(2));
+		expect(null, 0, "跑不掉的那隻看不到 → 沒有對象可換", fleeing, rival(2, Targeting.THREAT_IGNORED, 20));
+		expect(null, 0, "只是放棄深水裡的目標 → 沒有東西在追，不回頭", fight().with(s -> {
+			s.outmatched = true;
+			s.cannotOutrun = true;
+			s.leavingDeepWater = true;
+		}), chaser(2));
+		Scene hiding = fight().with(s -> {
+			s.rangedPursuit = true;
+			s.wantsCover = true;
+		});
+		expect(Targeting.Why.CLEAR_FIRST, 2, "該躲射手、拖住自己的近戰怪打得贏 → 先清牠", hiding, winnable(2));
+		expect(null, 0, "該躲射手、沒有打得贏的近戰怪 → 不換(照打法收手)", hiding, rival(2, Targeting.THREAT_IGNORED, 20));
+		expect(Targeting.Why.CHASER, 3, "該躲射手卻被跑不掉的怪追著 → 回頭打牠，不先清別的", fight().with(s -> {
+			s.rangedPursuit = true;
+			s.wantsCover = true;
+			s.cannotOutrun = true;
+		}), winnable(2), chaser(3));
+		expect(null, 0, "對射或推進中 → 不為近戰怪換目標", fight().with(s -> s.rangedPursuit = true), winnable(2), chaser(3));
+	}
 }

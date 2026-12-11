@@ -41,7 +41,7 @@ class TacticsTest {
 		expect(Move.SHIELD_BOTH, "箭和近戰怪前後腳到 → 挑兩邊都擋得住的朝向，不只對著射手", Move.SHIELD, Move.SHIELD_BOTH);
 		expect(Move.LEAVE_STEEP_FIRE, "烈焰使者在頭頂 → 先離開正下方，不原地舉盾", Move.SHIELD, Move.LEAVE_STEEP_FIRE);
 		expect(Move.TAKE_COVER, "射手從兩邊夾擊、掩體來得及 → 躲進去，不只擋一邊", Move.SHIELD, Move.TAKE_COVER);
-		expect(Move.SWITCH_FRONT, "別的近戰怪先貼上來、沒有箭迫近 → 改打牠", Move.SWITCH_FRONT, Move.SHIELD, Move.STRIKE);
+		expect(Move.SWITCH_TARGET, "別的近戰怪先貼上來、沒有箭迫近 → 改打牠", Move.SWITCH_TARGET, Move.SHIELD, Move.STRIKE);
 		expect(Move.TURN_AND_FIGHT, "脫身途中被跑不掉的怪追近 → 回頭打，不繼續背對牠跑", Move.DISENGAGE, Move.TURN_AND_FIGHT);
 		expect(Move.SHOOT_SUBMERGED, "目標在深水裡、有弓 → 從岸上射", Move.SHOOT_SUBMERGED, Move.STRIKE);
 	}
@@ -102,10 +102,8 @@ class TacticsTest {
 		int nextRanged = Incoming.NEVER;
 		boolean facingFound;
 		boolean facingCoversAll;
-		boolean frontIsOther;
 		boolean rangedPursuit;
-		long ticksSinceFrontSwitch = 100;
-		boolean frontDeservesSwitch;
+		Targeting.Why switchReason;
 		boolean steepOverhead;
 		boolean crossfire;
 		boolean coverReachable;
@@ -118,7 +116,6 @@ class TacticsTest {
 		boolean worthShooting = true;
 		boolean backingOff;
 		CombatPolicy.RangedStance stance = CombatPolicy.RangedStance.CHARGE;
-		boolean winnableMeleeNearby;
 		boolean hardDifficulty;
 		boolean belowRecoverHp;
 		boolean worthFighting = true;
@@ -270,23 +267,13 @@ class TacticsTest {
 		}
 
 		@Override
-		public boolean frontIsOther() {
-			return frontIsOther;
-		}
-
-		@Override
 		public boolean rangedPursuit() {
 			return rangedPursuit;
 		}
 
 		@Override
-		public long ticksSinceFrontSwitch() {
-			return ticksSinceFrontSwitch;
-		}
-
-		@Override
-		public boolean frontDeservesSwitch() {
-			return frontDeservesSwitch;
+		public Targeting.Why switchReason() {
+			return switchReason;
 		}
 
 		@Override
@@ -347,11 +334,6 @@ class TacticsTest {
 		@Override
 		public CombatPolicy.RangedStance stance() {
 			return stance;
-		}
-
-		@Override
-		public boolean winnableMeleeNearby() {
-			return winnableMeleeNearby;
 		}
 
 		@Override
@@ -553,17 +535,17 @@ class TacticsTest {
 	}
 
 	@Test
-	void switchingToTheFrontRunner() {
+	void switchingTargetsFollowsTheTargetLayer() {
 		Consumer<Scene> other = s -> {
 			s.hasFront = true;
-			s.frontIsOther = true;
-			s.frontDeservesSwitch = true;
+			s.switchReason = Targeting.Why.FRONT_RUNNER;
 		};
-		expect(Move.SWITCH_FRONT, "別的近戰怪先貼上來、值得改打 → 改打牠", scene().with(other));
-		expect(Move.CLOSE_IN, "主動狩獵 → 不換目標", scene().with(other).with(s -> s.hunting = true));
-		expect(Move.CLOSE_IN, "剛換過(10 tick 前)→ 不再換", scene().with(other).with(s -> s.ticksSinceFrontSwitch = 10));
-		expect(Move.CLOSE_IN, "原目標快死了、不值得換 → 不換", scene().with(other).with(s -> s.frontDeservesSwitch = false));
-		expect(Move.HANDLE_PURSUER, "正在追遠程怪 → 交給追兵的處理，不直接換", scene().with(other).with(s -> {
+		expect(Move.SWITCH_TARGET, "目標層說別的近戰怪先到 → 改打牠", scene().with(other));
+		expect(Move.SWITCH_TARGET, "目標層說有更急的威脅 → 改打牠", scene().with(s -> s.switchReason = Targeting.Why.MORE_URGENT));
+		expect(Move.CLOSE_IN, "目標層說不必換 → 照打", scene().with(s -> s.hasFront = true));
+		expect(Move.CLOSE_IN, "換的理由是被追上或先清近戰怪 → 輪到那兩個動作才換，這裡不換",
+			scene().with(s -> s.switchReason = Targeting.Why.CHASER));
+		expect(Move.HANDLE_PURSUER, "正在追遠程怪、目標層說不必換 → 近戰壓力交給追兵的處理", scene().with(s -> {
 			s.rangedPursuit = true;
 			s.style = Style.RANGED;
 		}));
@@ -632,13 +614,9 @@ class TacticsTest {
 		expect(Move.SHOOT, "對射 → 射", ranged(RangedStance.SHOOT));
 		expect(Move.AMBUSH, "追不近 → 埋伏", ranged(RangedStance.AMBUSH));
 		expect(Move.GIVE_UP, "底線：打不贏 → 收手找掩體", ranged(RangedStance.COVER).with(targetInFront()));
-		expect(Move.FACE_CHASER, "該躲但被跑不掉的怪追著 → 回頭打牠", ranged(RangedStance.COVER).with(s -> s.cannotOutrun = true));
-		expect(Move.CLEAR_MELEE, "該躲、拖住自己的近戰怪打得贏 → 先清牠", ranged(RangedStance.COVER).with(s -> s.winnableMeleeNearby = true));
-		expect(Move.GIVE_UP, "主動狩獵時不改打別的 → 收手", ranged(RangedStance.COVER).with(s -> {
-			s.hunting = true;
-			s.winnableMeleeNearby = true;
-			s.cannotOutrun = true;
-		}));
+		expect(Move.FACE_CHASER, "該躲但被跑不掉的怪追著 → 回頭打牠", ranged(RangedStance.COVER).with(s -> s.switchReason = Targeting.Why.CHASER));
+		expect(Move.CLEAR_MELEE, "該躲、拖住自己的近戰怪打得贏 → 先清牠", ranged(RangedStance.COVER).with(s -> s.switchReason = Targeting.Why.CLEAR_FIRST));
+		expect(Move.GIVE_UP, "該躲、目標層說沒有該改打的 → 收手", ranged(RangedStance.COVER).with(s -> s.cannotOutrun = true));
 		expect(Move.CLOSE_IN, "推進 → 走過去", ranged(RangedStance.GUARD_ADVANCE));
 		expect(Move.STRIKE, "推進到攻擊距離內 → 砍", ranged(RangedStance.CHARGE).with(targetInFront()));
 		expect(Move.HOLD, "在攻擊距離內等冷卻 → 原地等", ranged(RangedStance.CHARGE).with(targetInFront()).fizzles(Move.STRIKE));
