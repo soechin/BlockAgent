@@ -504,6 +504,8 @@ public class RulesGameTest implements FabricClientGameTest {
 			if (!text.contains("task_failed:")) text += "\n" + k.eventsUntil("task_failed:", 60);
 			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED") && text.contains("unreachable"),
 				"Baritone 應該回報到不了(PATH_BLOCKED)：" + text);
+		} else {
+			check(text.contains("PATH_BLOCKED"), "開工前就拒絕時也要是「被別人的方塊擋住」(PATH_BLOCKED)，不是別的原因：" + text);
 		}
 		boolean intact = k.server.computeOnServer(s -> {
 			for (BlockPos p : BlockPos.betweenClosed(ore.offset(-1, -1, -1), ore.offset(1, 1, 1))) {

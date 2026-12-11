@@ -59,7 +59,8 @@ loom {
 			vmArg "-Dblockagent.home=${project.layout.buildDirectory.dir(homeDir).get().asFile.absolutePath}"
 			// ./gradlew runClientGameTest -PtestOnly=ChatGameTest,RulesGameTest：只跑指定的遊戲測試
 			if (project.hasProperty('testOnly')) vmArg "-Dblockagent.test.only=${project.property('testOnly')}"
-			// -PtestCase=pearl,brew：只跑指定名稱的情境(名稱在各類別的 runTest)；@nav 代表整份導航驗收題庫(NavAcceptance)
+			// -PtestCase=pearl,brew：只跑指定名稱的情境(名稱在各類別的 runTest)；@nav 代表整份導航驗收題庫(NavAcceptance)，
+			// @build、@mine、@herd、@livestock 代表大型任務的驗收題庫(TaskAcceptance)
 			if (project.hasProperty('testCase')) vmArg "-Dblockagent.test.case=${project.property('testCase')}"
 			if (project.hasProperty('testDifficulty')) vmArg "-Dblockagent.test.difficulty=${project.property('testDifficulty')}"
 			// 沒有同意 Minecraft EULA 時 ServerAndCreativeGameTest 整組跳過(專用伺服器起不來)

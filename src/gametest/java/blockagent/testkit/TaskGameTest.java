@@ -144,6 +144,12 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
 			arena.test("build_wall_large", this::buildWallLarge);
 			arena.test("build_resumes_after_takeover", this::buildResumesAfterTakeover);
+			arena.test("build_spares_blocks_where_scaffold_stood", this::buildSparesBlocksWhereScaffoldStood);
+			arena.test("build_wall_missing_materials", this::buildWallMissingMaterials);
+			arena.test("blueprint_update_and_demolish", this::blueprintUpdateAndDemolish);
+			arena.test("build_house_small", this::buildHouseSmall);
+			arena.test("herd_resumes_after_takeover", this::herdResumesAfterTakeover);
+			arena.test("livestock_resumes_after_takeover", this::livestockResumesAfterTakeover);
 		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
@@ -3112,6 +3118,323 @@ public class TaskGameTest implements FabricClientGameTest {
 		} finally {
 			k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to.above()) + " minecraft:air");
 		}
+	}
+
+	/**
+	 * 施工搭著鷹架時被反射接手，回來蓋完並把鷹架拆乾淨；之後在鷹架站過的格子放下自己的方塊，
+	 * 下一個施工任務不能把它當成上一輪留下的鷹架拆掉。
+	 * 簡化：反射接手用 suspend/resume 代替；高處只有一排 4 格樓梯，第二個施工任務是 2 格矮牆。
+	 */
+	private void buildSparesBlocksWhereScaffoldStood(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		int bx = c.getX(), by = c.getY(), bz = c.getZ();
+		String site = (bx - 2) + " " + by + " " + (bz + 1) + " " + (bx + 6) + " " + (by + 9) + " " + (bz + 6);
+		k.cmd("fill " + site + " minecraft:air");
+		k.cmd("fill " + (bx + 3) + " " + by + " " + (bz + 3) + " " + (bx + 3) + " " + (by + 7) + " " + (bz + 3) + " minecraft:stone");
+		k.give("minecraft:oak_stairs", 8);
+		k.give("minecraft:dirt", 32);
+		k.give("minecraft:iron_shovel", 1);
+		k.give("minecraft:cobblestone", 1);
+		k.give("minecraft:stone_bricks", 2);
+		k.ctx.waitTicks(5);
+		k.agent().events.drainAll();
+		BlockPos origin = new BlockPos(bx + 2, by, bz + 3);
+		BlockPos wallFrom = c.north(3).west(1), wallTo = c.north(3);
+		try {
+			var parts = new com.google.gson.JsonArray();
+			parts.add(bpPart("0,7,-1", "0,7,2", "oak_stairs[facing=south,half=bottom]"));
+			var create = McpTestClient.args("action", "create", "name", "被接手的高處屋簷",
+				"origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 0);
+			create.add("parts", parts);
+			var started = k.ai.call(k.ctx, "build_blueprint", create);
+			check(started.ok(), "藍圖沒能開工：" + started.text());
+
+			// 等鷹架搭起來，記下地面那一層的鷹架格，再讓反射接手一下
+			java.util.function.Supplier<BlockPos> groundScaffold = () -> k.ctx.computeOnClient(mc -> {
+				for (BlockPos scan : BlockPos.betweenClosed(origin.offset(-4, 0, -4), origin.offset(4, 0, 4))) {
+					if (mc.level.getBlockState(scan).is(Blocks.DIRT)) return scan.immutable();
+				}
+				return null;
+			});
+			BlockPos stood = null;
+			for (int i = 0; i < 300 && stood == null; i++) {
+				stood = groundScaffold.get();
+				if (stood == null) k.ctx.waitTick();
+			}
+			check(stood != null, "施工期間應該在地面搭起墊腳泥土");
+			check(k.ctx.computeOnClient(mc -> k.agent().tasks.suspend()), "應該在搭著鷹架時被接手");
+			k.ctx.waitTicks(10);
+			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+			String built = k.eventsUntilTaskEnds(180);
+			check(built.contains("task_done:") && built.contains("result=built") && !built.contains("scaffold_left"),
+				"交還後應該蓋完並拆光鷹架：" + built);
+			BlockPos spot = stood;
+			check(k.server.computeOnServer(sv -> sv.overworld().getBlockState(spot).isAir()), "鷹架站過的格子應該已經拆掉：" + spot);
+
+			// 在鷹架站過的那一格放下自己的方塊，再開另一個施工任務
+			k.cmd("tp @p " + TestKit.pos(spot.south(2)));
+			k.ctx.waitTicks(10);
+			String placed = TestKit.untilDone(k, k.ai.call(k.ctx, "place_block",
+				args("item", "cobblestone", "x", spot.getX(), "y", spot.getY(), "z", spot.getZ())), 20);
+			check(k.server.computeOnServer(sv -> sv.overworld().getBlockState(spot).is(Blocks.COBBLESTONE)), "應該放下圓石：" + placed);
+			String wall = TestKit.untilDone(k, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(wallFrom),
+				"to", blockagent.game.Fmt.pos(wallTo), "height", 1, "material", "stone_bricks", "wait_sec", 30)), 60);
+			check(wall.contains("task_done: task=build_wall"), "第二個施工任務應該完成：" + wall);
+			check(k.server.computeOnServer(sv -> sv.overworld().getBlockState(spot).is(Blocks.COBBLESTONE)),
+				"鷹架站過的格子上後來放的圓石不該被下一個施工任務拆掉：" + wall);
+			System.out.println("[ok] 施工被接手後留下的鷹架座標不會讓下一個施工任務拆掉後來放的方塊");
+		} finally {
+			k.cmd("fill " + site + " minecraft:air");
+			k.cmd("fill " + TestKit.pos(wallFrom) + " " + TestKit.pos(wallTo) + " minecraft:air");
+		}
+	}
+
+	/**
+	 * 建材不夠時 build_wall 不開工、不動世界；蓋到一半建材沒了，不乾等到卡住，直接以缺料失敗並說還缺多少。
+	 * 簡化：6x2 的石磚牆；「蓋到一半沒了」用指令清掉背包裡的石磚。
+	 */
+	private void buildWallMissingMaterials(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos from = c.north(3).west(3), to = c.north(3).east(2);
+		java.util.function.Supplier<Integer> placedOnServer = () -> k.server.computeOnServer(sv -> {
+			int n = 0;
+			for (BlockPos p : BlockPos.betweenClosed(from, to.above())) {
+				if (sv.overworld().getBlockState(p).is(Blocks.STONE_BRICKS)) n++;
+			}
+			return n;
+		});
+		var wallArgs = args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "height", 2, "material", "stone_bricks", "wait_sec", 0);
+		try {
+			k.cmd("item replace entity @p hotbar.0 with minecraft:stone_bricks 4");
+			k.ctx.waitTicks(4);
+			var refused = k.ai.call(k.ctx, "build_wall", wallArgs);
+			check(!refused.ok() && refused.text().contains("MISSING_MATERIALS"), "建材不夠時不該開工：" + refused.text());
+			k.ctx.waitTicks(10);
+			check(placedOnServer.get() == 0, "沒開工就不該放下任何方塊：placed=" + placedOnServer.get());
+
+			k.cmd("item replace entity @p hotbar.0 with minecraft:stone_bricks 32");
+			k.ctx.waitTicks(4);
+			k.agent().events.drainAll();
+			var build = k.ai.call(k.ctx, "build_wall", wallArgs);
+			check(build.ok(), "build_wall 沒能開始：" + build.text());
+			int before = 0;
+			for (int i = 0; i < 200 && before < 3; i++) {
+				before = placedOnServer.get();
+				if (before < 3) k.ctx.waitTick();
+			}
+			k.cmd("clear @p minecraft:stone_bricks");
+			long cleared = k.agent().tick();
+			String result = k.eventsUntilTaskEnds(40);
+			long waited = k.agent().tick() - cleared;
+			int placed = placedOnServer.get();
+			check(before >= 3 && placed < 12, "應該在蓋到一半時沒了建材：before=" + before + " placed=" + placed);
+			check(result.contains("task_failed: task=build_wall") && result.contains("MISSING_MATERIALS"), "蓋到一半缺料應該以缺料失敗：" + result);
+			check(waited < StuckPolicy.Category.WORK.ticks(), "缺料應該馬上回報，不該乾等到 20 秒卡住：" + waited + " ticks");
+			System.out.println("[ok] build_wall 建材不夠不開工；蓋到一半沒了建材，" + waited + " tick 內以缺料失敗");
+		} finally {
+			k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to.above()) + " minecraft:air");
+		}
+	}
+
+	/**
+	 * 藍圖改版時拆掉不在新設計裡的自有方塊；demolish 拆光自己蓋的、不動別人放在旁邊的方塊，並刪掉紀錄。
+	 * 簡化：設計只有一排 3 格圓石；「別人的方塊」是指令放的石頭。
+	 */
+	private void blueprintUpdateAndDemolish(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos origin = c.offset(-1, 0, 3);
+		BlockPos foreign = origin.offset(1, 0, 1);
+		String site = TestKit.pos(origin.offset(-1, 0, -1)) + " " + TestKit.pos(origin.offset(4, 2, 2));
+		k.cmd("fill " + site + " minecraft:air");
+		k.give("minecraft:cobblestone", 8);
+		k.give("minecraft:iron_pickaxe", 1);
+		k.ctx.waitTicks(5);
+		java.util.function.Function<BlockPos, String> at = p -> k.server.computeOnServer(sv -> sv.overworld().getBlockState(p).toString());
+		try {
+			var parts = new com.google.gson.JsonArray();
+			parts.add(bpPart("0,0,0", "2,0,0", "cobblestone"));
+			var create = McpTestClient.args("action", "create", "name", "矮牆", "origin", blockagent.game.Fmt.pos(origin).replace(" ", ""), "wait_sec", 30);
+			create.add("parts", parts);
+			var started = k.ai.call(k.ctx, "build_blueprint", create);
+			var idMatcher = java.util.regex.Pattern.compile("\\bid=([0-9a-f-]+)").matcher(started.text());
+			check(idMatcher.find(), "應回傳藍圖 id：" + started.text());
+			String id = idMatcher.group(1);
+			String built = TestKit.untilDone(k, started, 60);
+			check(built.contains("result=built"), "第一版應該蓋好：" + built);
+
+			// 改版：東邊那一格不要了，改成往上疊一格
+			var next = new com.google.gson.JsonArray();
+			next.add(bpPart("0,0,0", "1,0,0", "cobblestone"));
+			next.add(bpPart("0,1,0", "0,1,0", "cobblestone"));
+			var update = McpTestClient.args("action", "update", "id", id, "wait_sec", 30);
+			update.add("parts", next);
+			String updated = TestKit.untilDone(k, k.ai.call(k.ctx, "build_blueprint", update), 60);
+			check(updated.contains("task_done:"), "改版應該完成：" + updated);
+			check(at.apply(origin.east(2)).contains("air"), "不在新設計裡的自有方塊應該拆掉：" + updated);
+			check(at.apply(origin.above()).contains("cobblestone") && at.apply(origin).contains("cobblestone")
+				&& at.apply(origin.east()).contains("cobblestone"), "新設計的 3 格都應該是圓石：" + updated);
+
+			// 拆除：自己蓋的拆光，旁邊別人的石頭不動，紀錄刪掉
+			k.cmd("setblock " + TestKit.pos(foreign) + " minecraft:stone");
+			k.ctx.waitTicks(5);
+			String gone = TestKit.untilDone(k, k.ai.call(k.ctx, "build_blueprint", args("action", "demolish", "id", id, "wait_sec", 30)), 60);
+			check(gone.contains("task_done:") && gone.contains("demolished"), "拆除應該完成：" + gone);
+			check(at.apply(origin).contains("air") && at.apply(origin.east()).contains("air") && at.apply(origin.above()).contains("air"),
+				"自己蓋的 3 格都應該拆掉：" + gone);
+			check(at.apply(foreign).contains("stone"), "別人放在旁邊的方塊不該動：" + gone);
+			String list = k.ai.call(k.ctx, "build_blueprint", args("action", "list")).text();
+			check(!list.contains(id), "拆完後紀錄應該刪掉：" + list);
+			System.out.println("[ok] 藍圖改版拆掉舊版多出來的自有方塊，demolish 拆光自己蓋的並刪掉紀錄");
+		} finally {
+			k.cmd("fill " + site + " minecraft:air");
+		}
+	}
+
+	/**
+	 * build_house 在平地上蓋好一間小屋：四面牆與屋頂都放齊，門口留著，結束時沒有留下鷹架。
+	 * 簡化：外牆 5x5、室內高 3，門是一個開口(door=none)，沒有窗戶也不鋪地板。
+	 */
+	private void buildHouseSmall(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos from = c.offset(-2, 0, 3), to = c.offset(2, 0, 7);
+		String site = TestKit.pos(from.offset(-2, 0, -2)) + " " + TestKit.pos(to.offset(2, 6, 2));
+		k.cmd("fill " + site + " minecraft:air");
+		k.give("minecraft:oak_planks", 64);
+		k.give("minecraft:oak_planks", 64);
+		k.give("minecraft:dirt", 32);
+		k.give("minecraft:iron_shovel", 1);
+		k.ctx.waitTicks(5);
+		try {
+			String built = TestKit.untilDone(k, k.ai.call(k.ctx, "build_house", args("from", blockagent.game.Fmt.pos(from),
+				"to", blockagent.game.Fmt.pos(to), "material", "oak_planks", "height", 3, "door", "none", "wait_sec", 30)), 240);
+			check(built.contains("task_done:") && built.contains("result=built") && !built.contains("scaffold_left"), "小屋應該蓋好並拆光鷹架：" + built);
+			String wrong = k.server.computeOnServer(sv -> {
+				var lvl = sv.overworld();
+				int openings = 0;
+				for (BlockPos p : BlockPos.betweenClosed(from, to.above(2))) {
+					boolean wall = p.getX() == from.getX() || p.getX() == to.getX() || p.getZ() == from.getZ() || p.getZ() == to.getZ();
+					BlockState st = lvl.getBlockState(p);
+					if (!wall) {
+						if (!st.isAir()) return "室內應該是空的：" + p + " " + st;
+					} else if (st.isAir()) {
+						openings++;
+					} else if (!st.is(Blocks.OAK_PLANKS)) {
+						return "牆上有別的方塊：" + p + " " + st;
+					}
+				}
+				if (openings != 2) return "牆上應該只有 2 格高的門口：openings=" + openings;
+				for (BlockPos p : BlockPos.betweenClosed(from.above(3), to.above(3))) {
+					if (!lvl.getBlockState(p).is(Blocks.OAK_PLANKS)) return "屋頂缺一格：" + p;
+				}
+				for (BlockPos p : BlockPos.betweenClosed(from.offset(-2, 0, -2), to.offset(2, 6, 2))) {
+					if (lvl.getBlockState(p).is(Blocks.DIRT)) return "留下了鷹架：" + p;
+				}
+				return "";
+			});
+			check(wrong.isEmpty(), wrong + " " + built);
+			System.out.println("[ok] build_house 蓋好 5x5 小屋：牆、屋頂、門口都對，沒有留下鷹架");
+		} finally {
+			k.cmd("fill " + site + " minecraft:air");
+		}
+	}
+
+	/**
+	 * herd 帶到一半被反射接手：交還後接著把羊帶進圍欄、關門，自己在欄外。
+	 * 簡化：反射接手用 suspend/resume 代替；場地與 herd_sheep_through_gate 相同。
+	 */
+	private void herdResumesAfterTakeover(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(5, 0, -2), to = c.offset(8, 0, 2), gate = c.offset(4, 0, 0);
+		int y = c.getY();
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 3) + " minecraft:oak_fence");
+		k.cmd("fill " + (c.getX() + 5) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 8) + " " + y + " " + (c.getZ() + 2) + " minecraft:air");
+		k.cmd("setblock " + TestKit.pos(gate) + " minecraft:oak_fence_gate[facing=west]");
+		int[] ids = k.server.computeOnServer(s -> new int[]{
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
+		k.cmd("item replace entity @p weapon.offhand with minecraft:wheat 2");
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		var herd = k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
+			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "wait_sec", 0));
+		check(herd.ok(), "herd 沒能開始：" + herd.text());
+		// 等走到羊旁邊(羊開始跟)才接手
+		boolean near = k.waitUntil(400, mc -> {
+			for (int id : ids) {
+				var e = mc.level.getEntity(id);
+				if (e != null && e.distanceToSqr(mc.player) < 16) return true;
+			}
+			return false;
+		});
+		boolean taken = k.ctx.computeOnClient(mc -> k.agent().tasks.suspend());
+		check(near && taken, "應該在走到羊旁邊時被接手：near=" + near + " suspended=" + taken);
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String text = k.eventsUntilTaskEnds(180);
+		boolean inside = k.server.computeOnServer(s -> {
+			for (int id : ids) {
+				var e = s.overworld().getEntity(id);
+				if (e == null) return false;
+				BlockPos b = e.blockPosition();
+				if (b.getX() < from.getX() || b.getX() > to.getX() || b.getZ() < from.getZ() || b.getZ() > to.getZ()) return false;
+			}
+			return true;
+		});
+		check(text.contains("task_done: task=herd") && text.contains("brought=2") && inside, "交還後應該把 2 隻羊都帶進圍欄：inside=" + inside + " " + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> mc.player.getX() < gate.getX() + 1), "自己應在圍欄外：" + text);
+		System.out.println("[ok] herd 帶到一半被接手，交還後接著把羊帶進圍欄並關門");
+	}
+
+	/**
+	 * livestock 宰殺到一半被反射接手：交還後已殺的不重算、不多殺，做完出欄關門。
+	 * 簡化：反射接手用 suspend/resume 代替；5 頭成年牛、殺 2 留 2，多殺會剩不到 3 頭。牛有沒有從門邊溜出去由其他畜欄情境看。
+	 */
+	private void livestockResumesAfterTakeover(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
+		int[] ids = k.server.computeOnServer(s -> {
+			int[] out = new int[5];
+			for (int i = 0; i < 5; i++) {
+				out[i] = net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(6 + i % 3, 0, i / 3), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId();
+			}
+			return out;
+		});
+		java.util.function.Supplier<Integer> alive = () -> k.server.computeOnServer(s -> {
+			int n = 0;
+			for (int id : ids) {
+				if (s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.cow.Cow cow && cow.isAlive()) n++;
+			}
+			return n;
+		});
+		k.give("minecraft:iron_sword", 1);
+		k.ctx.waitTicks(10);
+		k.agent().events.drainAll();
+		var cull = k.ai.call(k.ctx, "livestock", args("action", "cull", "target", "cow", "count", 2, "keep", 2,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)), "wait_sec", 0));
+		check(cull.ok(), "livestock 沒能開始：" + cull.text());
+		int left = 5;
+		for (int i = 0; i < 600 && left == 5; i++) {
+			left = alive.get();
+			if (left == 5) k.ctx.waitTick();
+		}
+		boolean taken = k.ctx.computeOnClient(mc -> k.agent().tasks.suspend());
+		check(left == 4 && taken, "應該在殺了第一頭之後被接手：alive=" + left + " suspended=" + taken);
+		k.ctx.waitTicks(10);
+		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
+		String text = k.eventsUntilTaskEnds(120);
+		int remaining = alive.get();
+		check(text.contains("task_done: task=livestock") && remaining == 3, "交還後應該只再殺 1 頭(共 2 頭、剩 3 頭)：alive=" + remaining + " " + text);
+		check(text.contains("killed=2"), "已殺的數量應該保留：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+			"柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		System.out.println("[ok] livestock 宰殺到一半被接手，交還後不多殺，做完出欄關門");
 	}
 
 	private void buildWallLarge(TestKit k, BlockPos c) {

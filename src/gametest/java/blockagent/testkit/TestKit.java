@@ -289,13 +289,17 @@ public final class TestKit {
 		return run;
 	}
 
-	/** -PtestCase 點名的情境；沒給是 null。{@code @nav} 代表整份導航驗收題庫({@link NavAcceptance})。 */
+	/**
+	 * -PtestCase 點名的情境；沒給是 null。{@code @nav} 代表整份導航驗收題庫({@link NavAcceptance})，
+	 * {@code @build}、{@code @mine}、{@code @herd}、{@code @livestock} 代表大型任務的驗收題庫({@link TaskAcceptance})。
+	 */
 	static Set<String> wantedCases() {
 		String only = System.getProperty("blockagent.test.case");
 		if (only == null || only.isBlank()) return null;
 		Set<String> wanted = new java.util.LinkedHashSet<>();
 		for (String name : only.split(",")) {
 			if (NavAcceptance.GROUP.equals(name)) wanted.addAll(NavAcceptance.CASES);
+			else if (TaskAcceptance.GROUPS.containsKey(name)) wanted.addAll(TaskAcceptance.GROUPS.get(name));
 			else wanted.add(name);
 		}
 		return wanted;
@@ -698,6 +702,16 @@ public final class TestKit {
 			var r = ai.call(ctx, "wait_events", McpTestClient.args("max_wait_sec", 2));
 			all.append(r.text()).append('\n');
 			if (all.indexOf(needle) >= 0) break;
+		}
+		return all.toString();
+	}
+
+	/** 一直讀事件，直到任務結束(task_done 或 task_failed)或逾時；回傳讀到的所有事件文字。中途的 task_progress 不算結束。 */
+	public String eventsUntilTaskEnds(int maxSec) {
+		StringBuilder all = new StringBuilder();
+		long deadline = System.currentTimeMillis() + maxSec * 1000L;
+		while (System.currentTimeMillis() < deadline && all.indexOf("task_done:") < 0 && all.indexOf("task_failed:") < 0) {
+			all.append(ai.call(ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text()).append('\n');
 		}
 		return all.toString();
 	}

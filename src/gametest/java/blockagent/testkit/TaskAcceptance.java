@@ -1,0 +1,70 @@
+package blockagent.testkit;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 大型任務的驗收題庫：改動施工、採礦、趕牲畜或畜欄作業之後，用 {@code -PtestCase=@build}、{@code @mine}、{@code @herd}、
+ * {@code @livestock} 跑對應的那一份。每一行註解是一條不能錯的底線，後面是驗它的情境；情境本身在各個測試類別裡。
+ */
+final class TaskAcceptance {
+	/** 施工({@code build_wall}、{@code build_blueprint}、{@code build_house}、傳送門框)。 */
+	static final List<String> BUILD = List.of(
+		// 開工前就知道做不了(缺料、懸空)：不開工、不動世界
+		"build_wall_missing_materials", "build_portal", "creative_build_permissions",
+		// 有些格子被別人的方塊佔住：其餘照蓋，別人與自己原有的方塊不動
+		"build_wall_clears_natural_terrain",
+		// 每一格與設計一致(朝向、上下半)；快捷列沒有建材就從背包補；每格只用一塊料
+		"build_wall_large", "build_wall_refill_hotbar", "blueprint_pitched_roof_high_cleanup", "blueprint_over_snow",
+		// 放到一半做不下去(缺料、缺墊腳方塊)：不空等，直接失敗並說原因
+		"blueprint_high_fail_fast_and_resume_cleanup",
+		// 門在其他格子放完後裝上，朝向正確
+		"blueprint_places_door",
+		// 門口、預留的空位與要蓋的格子不出現鷹架；結束時拆乾淨；不把後來放的自有方塊當鷹架拆
+		"build_spares_blocks_where_scaffold_stood",
+		// 被反射打斷：回來後已放好的不重放，接著放剩下的
+		"build_resumes_after_takeover",
+		// 藍圖改版只拆自己蓋的舊格子；拆除只拆自己蓋的；房子照設計蓋好
+		"blueprint_update_and_demolish", "build_house_small");
+
+	/** 採礦({@code mine})。 */
+	static final List<String> MINE = List.of(
+		// 用合用的工具，必要時從背包換上快捷列；不耗珍貴的附魔工具；tool_match 指定的工具只用在目標上
+		"mine_brings_tool_to_hotbar", "precious_tool_protection", "tool_match_mine",
+		// 砍樹：整棵砍完、鷹架拆乾淨、卡在樹冠上的掉落物撿回
+		"mine_tall_dense_tree",
+		// 目標被別人的方塊圍住：不拆別人的方塊，回報被擋住
+		"mine_respects_friend_wall",
+		// 被反射打斷：回來後數量保留，重新挑目標接著挖
+		"mine_resumes_after_takeover",
+		// 使用者按暫停鍵或接手：任務取消，不再送出操作
+		"pause_stops");
+
+	/** 趕牲畜({@code herd})。 */
+	static final List<String> HERD = List.of(
+		// 用食物帶：動物進欄、關門、人在欄外
+		"herd_sheep_through_gate",
+		// 用栓繩牽：動物進欄、解繩、關門、人在欄外
+		"herd_lead_into_pen",
+		// 綁在柱子上：寵物不牽；玩家原本牽著的別的動物不受影響
+		"herd_lead_tie_skips_pet", "herd_tie_preserves_unrelated_lead",
+		// 被反射打斷：回來後接著帶完
+		"herd_resumes_after_takeover");
+
+	/** 畜欄作業({@code livestock})。 */
+	static final List<String> LIVESTOCK = List.of(
+		// 進出都走門、進去後與出來後門都關著、動物不逃出欄
+		"livestock_shear_5x5", "livestock_breed_5x5", "livestock_l_shaped_pen",
+		// 宰殺留下指定數量的成年動物與所有幼崽，留下的不受傷
+		"livestock_cull_keeps_breeders",
+		// 被反射打斷：回來後已做的不重做，做完出欄關門
+		"livestock_resumes_after_takeover",
+		// 對欄內動物直接出手的工具不開門，改請 AI 用 livestock
+		"redirect_penned_to_livestock");
+
+	/** {@code -PtestCase} 裡代表整份題庫的名稱。 */
+	static final Map<String, List<String>> GROUPS = Map.of("@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK);
+
+	private TaskAcceptance() {
+	}
+}
