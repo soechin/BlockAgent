@@ -1,5 +1,6 @@
 package blockagent.game.reflex;
 
+import blockagent.core.combat.Posture;
 import blockagent.core.reflex.LavaAvoidPolicy;
 import blockagent.core.reflex.ReflexPolicy;
 import blockagent.game.nav.Goals;
@@ -83,19 +84,19 @@ final class RetreatReflex implements Reflex {
 	@Override
 	public String trigger(Minecraft mc, Reflexes.Kind active) {
 		if (active == Reflexes.Kind.RETREAT) return null;
-		LocalPlayer p = mc.player;
-		// 停手線(ARCHITECTURE §5.1)：6 + 接下來會挨的幾下，上限 14，不分難度
-		double stop = SurvivalScan.stopHp(mc);
-		if (SurvivalScan.hp(p) > stop) return null;
-		if (Reflexes.hostiles(mc, 12).isEmpty() && visibleRangedThreats(mc, Combat.TRIGGER_RANGE) == 0 && longRangeShooters(mc).isEmpty()) {
-			return null;
-		}
-		// 跑不掉(§5.2：8 格內有跟自己差不多快的近戰怪，或終界使者)：不逃，交給自衛原地打、邊打邊吃(R45)
-		if (SurvivalScan.cannotOutrun(mc)) return null;
-		// 剛因為回不了血放棄撤退：這段時間內不再觸發，除非之後又被打
-		long now = agent.tick();
-		if (now < quietUntil && agent.observation.lastAttackedTick() <= quietFrom) return null;
-		return "hp=" + Math.round(SurvivalScan.hp(p)) + " stop=" + Combat.fmt(stop);
+		// 血到停手線、有威脅、跑得掉才撤(ARCHITECTURE §5)；跑不掉時留給自衛原地打、邊打邊吃
+		if (agent.reflexes.stance(mc) != Posture.Stance.RETREAT) return null;
+		return "hp=" + Math.round(SurvivalScan.hp(mc.player)) + " stop=" + Combat.fmt(SurvivalScan.stopHp(mc));
+	}
+
+	/** 附近有會打過來的東西：12 格內的怪、看得到自己的射手、遠處正在瞄自己的射手。 */
+	boolean threatened(Minecraft mc) {
+		return !Reflexes.hostiles(mc, 12).isEmpty() || visibleRangedThreats(mc, Combat.TRIGGER_RANGE) > 0 || !longRangeShooters(mc).isEmpty();
+	}
+
+	/** 剛因為回不了血放棄撤退，之後還沒再被打：這段時間內不再撤。 */
+	boolean gaveUp() {
+		return agent.tick() < quietUntil && agent.observation.lastAttackedTick() <= quietFrom;
 	}
 
 	@Override
