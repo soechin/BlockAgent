@@ -269,16 +269,14 @@ flowchart TD
   - **完成條件** `Moves` 拆完。
 
 - [ ] **R100. 收尾**
-  - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、`src/main` 與 `build.gradle` 的註解、[DEV_RULES.md](DEV_RULES.md) §1
+  - **位置** `Agent`、4 個非 Mixin 檔案中的 `Agent.get()`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`、`ObserveTools` 的 `register`、[DEV_RULES.md](DEV_RULES.md) §1
   - **現況**
     - `Agent` 有 30 多個公開欄位，約 100 個檔案拿到它就能碰到全部；還兼管規劃快照、帳本載入與個別任務的狀態(`lastEyeThrow`、`pendingScaffolds`、`smelting`)。
     - 5 個 `register` 方法各 225–334 行，工具說明、參數結構、參數解析、事前檢查與建立任務都寫在同一個 lambda。
     - 戰鬥的決策已在 `core/combat`(`Posture`、`Tactics`、`Targeting`、`Strike`、`ShieldFacing`、`Incoming`)，`CombatPolicy` 還留著 42 個函式，約一半是只有一個呼叫端的單一條件判斷，參數最多 10 個。`Combat` 的 `outmatched`、`guardActive`、`jumpedForCrit` 等跨 tick 旗標仍由各動作直接讀寫；走到動作表的某一列才做的觀察與記帳集中在 `Combat.Now.reach`，但事實是問到才算，不是每 tick 先整理好的一份不可變資料。
-    - 註解裡有 16 處日期、74 處議題編號(如 `P3-M13`、`R92`)、約 90 處經過敘述，以及指向已不存在章節的引用(如 `S4.3`、`S9.1b`、`S1.5`)。
   - **待辦**
     1. `Agent` 只做組裝與生命週期；各類別由建構子拿自己需要的東西；`Agent.get()` 只留在 Mixin 進入點。
     2. 每個工具一份定義(名稱、說明、參數結構、解析後的參數記錄、處理函式)，依領域分檔；`tools-snapshot.json` 逐字不變。
-    3. 刪除註解裡的日期、議題編號與經過敘述；章節引用改成現行的 `§` 編號，對不上的刪除。
     4. [DEV_RULES.md](DEV_RULES.md) §1 中靠人遵守、現已由結構保證的條款，改寫成對新結構的說明。
     5. `CombatPolicy` 剩下的函式併進使用它的決策(`Tactics`、`Strike`、`Targeting`、`Posture`)或刪除；`Combat` 的跨 tick 旗標收成一份戰鬥狀態，`Combat.Now` 的事實改成每 tick 開頭整理一次。
   - **完成條件** 分層測試的例外清單為空；舊原語計數全部歸零或只剩底座內部；`ToolsSnapshotTest` 通過且快照檔無差異。
