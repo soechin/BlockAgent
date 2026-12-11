@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import net.minecraft.world.entity.monster.Ravager;
+import net.minecraft.world.entity.Mob;
 import blockagent.core.combat.Targeting;
 import blockagent.core.combat.Incoming;
 import blockagent.game.scan.BlazeWatch;
@@ -179,9 +181,18 @@ final class CombatSensing {
 			Footwork.Foe foe = new Footwork.Foe(le, true, flying ? Footwork.flyingPursuitSpeed(le) : Footwork.speedOf(le),
 				agent.swingWatch.readyIn(le, agent.tick()));
 			Incoming.Kind kind = k == ThreatKind.EXPLODER ? Incoming.Kind.BLAST : flying ? Incoming.Kind.DIVE : Incoming.Kind.MELEE;
-			hits.add(new Incoming.Hit(e.getId(), kind, Footwork.arriveTicks(foe, p.position(), p), false));
+			hits.add(new Incoming.Hit(e.getId(), kind, Footwork.arriveTicks(foe, p.position(), p), false)
+				.from(e.getX() - p.getX(), e.getZ() - p.getZ())
+				.blockable(kind == Incoming.Kind.MELEE && swingBlockable(le, agent))
+				.ignites(e.isOnFire()));
 		}
 		return Incoming.of(hits);
+	}
+
+	/** 這隻走過來的近戰怪是不是「看牠揮手就知道何時該舉盾」的：用身體撞的、暈眩中的劫毀獸、貼著很久都不揮手的不是。 */
+	private static boolean swingBlockable(LivingEntity e, Agent agent) {
+		return e instanceof Mob && !Threats.bodySlams(e) && !(e instanceof Ravager r && r.getStunnedTick() > 0)
+			&& !agent.swingWatch.silent(e);
 	}
 
 	/** 6 格內、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
@@ -342,9 +353,7 @@ final class CombatSensing {
 	 * 跟自己的碰撞箱重疊就打得到。是分軸比，所以斜角比正面遠(正面約 1.43 格，斜角約 2.0 格)。margin 是額外留的格數。
 	 */
 	static boolean inMobReach(Entity mob, Entity me, double margin) {
-		double reach = mob.getBbWidth() / 2 + 0.828 + me.getBbWidth() / 2 + margin;
-		return Math.abs(mob.getX() - me.getX()) <= reach && Math.abs(mob.getZ() - me.getZ()) <= reach
-			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
+		return Threats.inMeleeReach(mob, me, margin);
 	}
 
 	/** 頭上兩格內沒有方塊，跳得起來。 */

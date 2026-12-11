@@ -15,9 +15,15 @@ import java.util.Map;
 public final class SwingWatch {
 	static final int COOLDOWN = 20;
 	static final double RANGE = 16;
+	/** 怪貼在打得到自己的距離內這麼久都沒看過牠揮手，就當成不揮手的(用身體撞，或客戶端看不到牠的揮手)：不再等牠揮完才出手。 */
+	static final int SILENT_AFTER = 25;
+	/** 判斷「貼在打得到的距離內」多留的餘裕(格)。 */
+	private static final double REACH_MARGIN = 0.5;
 
 	private final Map<Integer, Long> lastSwing = new HashMap<>();
 	private final Map<Integer, Boolean> swinging = new HashMap<>();
+	/** 貼在打得到自己的距離內、還沒看過揮手，已經連續幾 tick。 */
+	private final Map<Integer, Integer> waiting = new HashMap<>();
 
 	public void tick(Minecraft mc, long now) {
 		if (mc.player == null || mc.level == null) {
@@ -29,7 +35,10 @@ public final class SwingWatch {
 			boolean s = m.isSwinging();
 			if (s && !swinging.getOrDefault(m.getId(), false)) lastSwing.put(m.getId(), now);
 			seen.put(m.getId(), s);
+			if (!lastSwing.containsKey(m.getId()) && Threats.inMeleeReach(m, mc.player, REACH_MARGIN)) waiting.merge(m.getId(), 1, Integer::sum);
+			else waiting.remove(m.getId());
 		}
+		waiting.keySet().retainAll(seen.keySet());
 		swinging.clear();
 		swinging.putAll(seen);
 		lastSwing.keySet().retainAll(seen.keySet());
@@ -38,6 +47,12 @@ public final class SwingWatch {
 	public void clear() {
 		lastSwing.clear();
 		swinging.clear();
+		waiting.clear();
+	}
+
+	/** 這隻怪貼著自己很久({@link #SILENT_AFTER})都沒揮過手：牠的攻擊看不出時機，不必等牠揮完才出手。 */
+	public boolean silent(Entity e) {
+		return waiting.getOrDefault(e.getId(), 0) > SILENT_AFTER;
 	}
 
 	/** 這隻怪還要幾 tick 才能再出手；還沒看過牠揮手回傳 -1。 */

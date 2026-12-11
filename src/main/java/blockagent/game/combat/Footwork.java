@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.ShieldFacing;
 import blockagent.core.combat.Busy;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.CombatPolicy;
@@ -70,8 +71,8 @@ final class Footwork {
 	static final int MARGIN = Busy.RAISE_SHIELD;
 	/** 冷卻還要這麼多 tick 以內才往前補位；冷卻中不往前。 */
 	private static final int CLOSE_IN_TICKS = 8;
-	/** 所有怪要收在盾牌安全格擋角內(同 {@link ShieldGuard#SAFE_ARC_DEGREES})，避免側面擦邊繞盾。 */
-	private static final double FRONT_ARC = ShieldGuard.SAFE_ARC_DEGREES;
+	/** 所有怪要收在盾牌安全格擋角內(同 {@link ShieldFacing#SAFE_ARC_DEGREES})，避免側面擦邊繞盾。 */
+	private static final double FRONT_ARC = ShieldFacing.SAFE_ARC_DEGREES;
 	private static final double W_EXPOSED = 30;
 	private static final double W_EXPOSED_ANGRY = 60;
 	private static final double W_HAZARD = 60;

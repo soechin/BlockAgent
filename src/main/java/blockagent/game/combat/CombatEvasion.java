@@ -1,5 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Incoming;
+import blockagent.core.combat.ShieldFacing;
 import blockagent.game.act.Bite;
 import blockagent.core.combat.Busy;
 import blockagent.game.nav.Goals;
@@ -213,7 +215,7 @@ final class CombatEvasion {
 		LivingEntity target = owner.target();
 		// 最先到的是史萊姆、岩漿怪：盾擋一下就扣一大截耐久、也換不到砍的空檔，照站位退開(Threats.bodySlams)
 		if (owner.hasShield(mc) && plan.front() != null && !Threats.bodySlams(plan.front())) {
-			Vec3 shieldDir = meleeShieldDir(mc, p);
+			Vec3 shieldDir = meleeShieldDir();
 			boolean earlyShield = plan.safeNext() < Busy.SHIELD_WHEN_CORNERED
 				&& (shieldDir != null || SurvivalScan.isFastChaser(p, plan.front(), plan.front().distanceTo(p)));
 			if (plan.cornered() || earlyShield) {
@@ -257,21 +259,16 @@ final class CombatEvasion {
 		owner.tactic(plan.why());
 	}
 
-	/** 兩隻以上近戰怪同時迫近時，用 {@link ShieldGuard#chooseFacing} 挑能同時涵蓋牠們的最佳舉盾朝向。 */
-	private Vec3 meleeShieldDir(Minecraft mc, LocalPlayer p) {
-		List<ShieldGuard.GuardThreat> close = new ArrayList<>();
-		for (Footwork.Foe f : owner.foes(mc)) {
-			if (!f.melee() || Threats.bodySlams(f.e())) continue;
-			int eta = owner.incoming().from(f.e().getId());
-			if (eta > Busy.STRIKE_THEN_GUARD_VS_SWING) continue;
-			Vec3 flat = f.e().position().subtract(p.position()).multiply(1, 0, 1);
-			if (flat.lengthSqr() > 1e-4) {
-				close.add(ShieldGuard.GuardThreat.of(flat.normalize(), eta, ShieldGuard.SEVERITY_MELEE));
-			}
+	/** 兩隻以上近戰怪同時迫近時，讀來襲時間表挑能同時擋住牠們的舉盾朝向({@link ShieldFacing})。 */
+	private Vec3 meleeShieldDir() {
+		List<Incoming.Hit> close = new ArrayList<>();
+		for (Incoming.Hit h : owner.incoming().hits()) {
+			// 著不著火在這裡不分輕重：都是近戰，照先後擋
+			if (h.kind().walks() && h.blockable() && h.hasDirection() && h.eta() <= Busy.STRIKE_THEN_GUARD_VS_SWING) close.add(h.ignites(false));
 		}
 		if (close.size() < 2) return null;
-		ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(close);
-		return choice == null ? null : choice.dir();
+		ShieldFacing.Choice choice = ShieldFacing.choose(close);
+		return choice == null ? null : new Vec3(choice.x(), 0, choice.z());
 	}
 
 	/**

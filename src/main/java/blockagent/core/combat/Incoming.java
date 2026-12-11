@@ -44,13 +44,61 @@ public final class Incoming {
 	/**
 	 * 一次會到的攻擊。
 	 *
-	 * @param source 攻擊者的實體編號；不知道是誰是 -1
-	 * @param eta    幾 tick 後到；連發中、看不出下一發何時來是 {@link #NEVER}
-	 * @param volley 連發中(烈焰使者)：這一發之後緊接著還有，中間沒有空檔可以做別的事
+	 * @param source    攻擊者的實體編號；不知道是誰是 -1
+	 * @param eta       幾 tick 後到；連發中、看不出下一發何時來是 {@link #NEVER}
+	 * @param volley    連發中(烈焰使者)：這一發之後緊接著還有，中間沒有空檔可以做別的事
+	 * @param dx        來向(從自己指向攻擊來的地方)的水平單位向量；不知道是 0
+	 * @param dz        同上
+	 * @param blockable 盾擋得住，而且看得出何時該舉(會揮手的近戰怪、投射物)；用身體撞的、飛撲的、爆炸不算
+	 * @param dodgeable 側移閃得開(直線飛的箭、走過來的怪)；連發、追蹤、飛撲的閃不開
+	 * @param ignites   沒擋下會著火(火球，或著火的怪貼上來)
 	 */
-	public record Hit(int source, Kind kind, int eta, boolean volley) {
+	public record Hit(int source, Kind kind, int eta, boolean volley, double dx, double dz, boolean blockable, boolean dodgeable,
+		boolean ignites) {
+		/** 只知道誰、哪一種、多久到：來向不明，擋不擋得住、閃不閃得開照種類的通例。 */
+		public Hit(int source, Kind kind, int eta, boolean volley) {
+			this(source, kind, eta, volley, 0, 0, kind != Kind.DIVE && kind != Kind.BLAST, kind == Kind.ARROW || kind.walks(),
+				kind == Kind.FIREBALL);
+		}
+
+		/** 補上來向(不必先正規化)；水平分量太小看不出方向就維持不明。 */
+		public Hit from(double x, double z) {
+			double len = Math.hypot(x, z);
+			if (len * len <= 1e-4) return this;
+			return new Hit(source, kind, eta, volley, x / len, z / len, blockable, dodgeable, ignites);
+		}
+
+		public Hit blockable(boolean value) {
+			return new Hit(source, kind, eta, volley, dx, dz, value, dodgeable, ignites);
+		}
+
+		public Hit dodgeable(boolean value) {
+			return new Hit(source, kind, eta, volley, dx, dz, blockable, value, ignites);
+		}
+
+		public Hit ignites(boolean value) {
+			return new Hit(source, kind, eta, volley, dx, dz, blockable, dodgeable, value);
+		}
+
 		public boolean ranged() {
 			return kind.ranged();
+		}
+
+		public boolean hasDirection() {
+			return dx != 0 || dz != 0;
+		}
+
+		/**
+		 * 沒擋下有多痛(挑舉盾朝向用)：火球帶 5 秒點火與地面著火最痛(4)，其次是帶效果的投射物(3)、箭(2)、一般近戰(1)。
+		 * 著火的怪在放盾砍一下的時間內就會貼上來，當成帶效果的投射物。
+		 */
+		public int severity() {
+			return switch (kind) {
+				case FIREBALL -> 4;
+				case HAZARD -> 3;
+				case ARROW -> 2;
+				default -> ignites && eta <= Busy.STRIKE_THEN_GUARD_VS_SWING ? 3 : 1;
+			};
 		}
 	}
 

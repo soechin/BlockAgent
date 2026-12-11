@@ -14,6 +14,9 @@ import java.util.List;
  * </ol>
  */
 public final class Targeting {
+	/** 改打先到的近戰怪之後，這麼久(1 秒，約兩次出手)內不再換，免得兩隻輪流貼上來時每一下換一次、誰也打不死。 */
+	public static final int FRONT_COOLDOWN = 20;
+
 	private Targeting() {
 	}
 

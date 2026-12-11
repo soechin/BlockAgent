@@ -245,7 +245,8 @@ public final class DragonFight {
 					if (!charging) ball = incomingFireball(mc);
 					yield charging || ball != null;
 				}
-				case ENGAGE -> true;
+				case SHOOT -> stance != DragonPolicy.Stance.PERCHED;
+				case STRIKE -> stance == DragonPolicy.Stance.PERCHED;
 				default -> false;
 			};
 		}
@@ -273,14 +274,11 @@ public final class DragonFight {
 						tactic("dodge_dragon_fireball");
 					}
 				}
-				case ENGAGE -> {
-					if (stance != DragonPolicy.Stance.PERCHED) {
-						flying(mc, zones, parts);
-					} else {
-						cancelDraw(mc);
-						perched(mc, zones, parts);
-						if (blocked != null) return Outcome.BLOCKED;
-					}
+				case SHOOT -> flying(mc, zones, parts);
+				case STRIKE -> {
+					cancelDraw(mc);
+					perched(mc, zones, parts);
+					if (blocked != null) return Outcome.BLOCKED;
 				}
 				default -> throw new IllegalStateException("dragon fight cannot " + move);
 			}

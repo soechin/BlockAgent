@@ -1,10 +1,10 @@
 package blockagent.testkit;
 
+import blockagent.core.combat.Tactics;
 import blockagent.core.combat.CombatPolicy;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.Inv;
 
-import blockagent.game.combat.Combat;
 import blockagent.game.scan.Threats;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -347,7 +347,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 拉弓到一半目標跨進起拉門檻({@link Combat#BOW_START_MIN_DIST} = 6 格)但仍在續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)外，
+	 * 拉弓到一半目標跨進起拉門檻({@link Tactics#MELEE_BOW_MIN_DIST} = 6 格)但仍在續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)外，
 	 * 照樣射完這一箭、真的用掉一支箭。
 	 * 簡化：殭屍沒有 AI，用 tp 直接從 10 格移到 5 格。
 	 */
@@ -360,7 +360,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		check(k.waitUntil(100, mc -> mc.player.getUseItem().is(Items.BOW) && mc.player.getTicksUsingItem() >= 8),
 			"應在殭屍進入門檻前先蓄力：" + since(k, mark));
 		int insideStartOutsideContinue = (int) Math.ceil(CombatPolicy.BOW_CONTINUE_MIN_DIST) + 1; // 5 格：介於 3.5 與 6 之間
-		check(insideStartOutsideContinue < Combat.BOW_START_MIN_DIST, "測試距離應小於起拉門檻");
+		check(insideStartOutsideContinue < Tactics.MELEE_BOW_MIN_DIST, "測試距離應小於起拉門檻");
 		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(insideStartOutsideContinue, 0, 0)));
 		check(waitLog(k, mark, "hunt_shoot", 30), "移進起拉門檻後仍應放完這箭：" + since(k, mark));
 		check(waitFor(k, 20, () -> k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.ARROW)) == 15),

@@ -64,11 +64,6 @@ public final class CombatPolicy {
 		}
 	}
 
-	/** 近戰怪還在起手距離之外，或目前的拉弓可以安全完成。 */
-	public static boolean preferBowAgainstMelee(double distance, double startDistance, boolean canFinishDraw) {
-		return distance > startDistance || canFinishDraw;
-	}
-
 	/** 多等一刀的窗口越短，讓怪先貼身接受的代價就越高。 */
 	public static double meleeArrivalCost(int arrival, int need) {
 		double early = Math.max(0.0, (double) need - arrival);
@@ -445,48 +440,9 @@ public final class CombatPolicy {
 	public static final double CRIT_AIR_DRIFT = (1.0 - Math.pow(0.91, Busy.CRIT_AIR)) / (1.0 - 0.91);
 
 	/**
-	 * 持盾近戰時起跳暴擊是否安全：
-	 * <ul>
-	 *   <li>任何近戰威脅的到達時間須達 {@code critSafe}；</li>
-	 *   <li>若有非目標的近戰追兵({@code otherMeleeIn})，跳劈目標無法擊退該追兵，落地後仍需 {@code swingSafe} 預熱舉盾；</li>
-	 *   <li>若目標已在近戰揮擊監視範圍內({@code swingIn >= 0})，起跳加上落地後重舉盾共需 {@code swingSafe + Busy.CRIT_AIR}。</li>
-	 * </ul>
-	 */
-	public static boolean canStartJumpCrit(int safeNow, int otherMeleeIn, int swingIn,
-		int critSafe, int swingSafe, boolean hasShield) {
-		if (Math.min(safeNow, otherMeleeIn) < critSafe) return false;
-		if (hasShield && otherMeleeIn < swingSafe + Busy.CRIT_AIR) return false;
-		return !(hasShield && swingIn >= 0 && swingIn < swingSafe + Busy.CRIT_AIR);
-	}
-
-	/**
-	 * 持盾近戰時是否須提早舉盾以完成原版 5 tick 舉盾預熱：
-	 * 已進怪的近戰警戒圈({@code inMobReach})時照 {@code swingIn < swingSafe} 舉盾；
-	 * 尚未進圈但無法立刻揮擊({@code !canInstantStrike})、且怪將在 {@code swingSafe} 內追上且來不及先出刀
-	 * (在 {@code margin} 內，或將在武器冷卻完成後 2 tick 內命中)時，提前舉盾避免進圈才舉盾來不及預熱。
-	 */
-	public static boolean shouldRaiseEarlyMeleeShield(boolean hasShield, boolean inMobReach, int swingIn,
-		int targetArriveIn, int weaponCooldown, int swingSafe, int margin, boolean canInstantStrike) {
-		if (!hasShield) return false;
-		if (inMobReach) return swingIn >= 0 && swingIn < swingSafe;
-		if (canInstantStrike || targetArriveIn < 0 || targetArriveIn >= swingSafe) return false;
-		return targetArriveIn <= margin || (weaponCooldown > 0 && targetArriveIn <= weaponCooldown + 2);
-	}
-
-	/**
-	 * 跳劈滯空中目標揮擊迫近({@code swingIn < swingSafe})時，是否應放棄跳劈改立刻舉盾：
-	 * 只有當下這一刀暴擊能直接擊殺目標才搶先出手，否則提前舉盾避免 5 tick 預熱來不及擋下。
-	 */
-	public static boolean shouldAbortCritToBlock(int swingIn, int swingSafe, boolean critReady,
-		double targetHp, double critDamage) {
-		if (swingIn < 0 || swingIn >= swingSafe) return false;
-		return !(critReady && targetHp <= critDamage);
-	}
-
-	/**
 	 * 現在要不要起跳準備跳劈：站在地上、不在水裡或梯子上、頭上有空間、武器值得跳(劍、斧)、
 	 * 冷卻回到 0.6 以上(落下時剛好滿)，而且沒有在擋箭。冷卻已經滿了也跳：每一下都把怪擊退，重新貼上時冷卻總是滿的，
-	 * 滿了就不跳的話幾乎打不出暴擊，多等半秒換 1.5 倍傷害划算。持盾時能不能跳另看 {@link #canStartJumpCrit}。
+	 * 滿了就不跳的話幾乎打不出暴擊，多等半秒換 1.5 倍傷害划算。跳起來這段時間會不會挨打另看 {@link Strike}。
 	 */
 	public static boolean shouldJumpForCrit(boolean onGround, boolean inFluid, boolean climbing, boolean headroom,
 		double attackInterval, float cooldown, boolean guarding) {

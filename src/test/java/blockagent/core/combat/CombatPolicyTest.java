@@ -306,13 +306,6 @@ class CombatPolicyTest {
 	}
 
 	@Test
-	void finishSafeBowDrawWithoutStartingAnotherInMeleeRange() {
-		assertTrue(CombatPolicy.preferBowAgainstMelee(7, 6, false));
-		assertTrue(CombatPolicy.preferBowAgainstMelee(5, 6, true));
-		assertFalse(CombatPolicy.preferBowAgainstMelee(6, 6, false));
-	}
-
-	@Test
 	void closeArrivalsAndCrossfireIncreaseFootworkCost() {
 		assertEquals(16.0, CombatPolicy.meleeArrivalCost(5, 9));
 		assertEquals(0.0, CombatPolicy.meleeArrivalCost(9, 9));
@@ -350,30 +343,6 @@ class CombatPolicyTest {
 		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, true, 20, 12, true, "close_in"));
 		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, true, false, 10, 12, true, "close_in"));
 		assertFalse(CombatPolicy.shouldKeepBaritoneApproach(true, false, false, 20, 12, true, "close_in"));
-	}
-
-	@Test
-	void jumpCritAndEarlyShieldRespectWarmupWindow() {
-		// 持盾且目標已在近戰範圍：剩 14 tick(< 9 + 7)起跳落地來不及重舉盾，不應起跳；剛揮完剩 16+ tick 才跳
-		assertFalse(CombatPolicy.canStartJumpCrit(14, Integer.MAX_VALUE, 14, 10, 9, true));
-		assertTrue(CombatPolicy.canStartJumpCrit(16, Integer.MAX_VALUE, 16, 10, 9, true));
-		// 跳劈遠程目標時若側面近戰追兵 12 tick 內到達，跳劈無法擊退追兵，落地來不及預熱舉盾
-		assertFalse(CombatPolicy.canStartJumpCrit(12, 12, -1, 10, 9, true));
-		assertTrue(CombatPolicy.canStartJumpCrit(16, 16, -1, 10, 9, true));
-		// 沒拿盾或無近戰追兵且目標不在揮擊監視內照常依 CRIT_SAFE 判斷
-		assertTrue(CombatPolicy.canStartJumpCrit(12, 12, 12, 10, 9, false));
-		assertTrue(CombatPolicy.canStartJumpCrit(12, Integer.MAX_VALUE, -1, 10, 9, true));
-		// 滯空中剩 7 tick(< 9)：一刀打不死就放棄暴擊改立刻舉盾；一刀能直接收頭才出手
-		assertTrue(CombatPolicy.shouldAbortCritToBlock(7, 9, true, 14.0, 10.5));
-		assertFalse(CombatPolicy.shouldAbortCritToBlock(7, 9, true, 9.0, 10.5));
-		assertTrue(CombatPolicy.shouldAbortCritToBlock(7, 9, false, 5.0, 10.5));
-		assertFalse(CombatPolicy.shouldAbortCritToBlock(9, 9, false, 20.0, 10.5));
-		// 尚未進 0.5 格警戒圈但武器冷卻中、怪 8 tick 內就會打到：提前舉盾以完成 5 tick 預熱
-		assertTrue(CombatPolicy.shouldRaiseEarlyMeleeShield(true, false, -1, 8, 10, 9, 6, false));
-		// 武器剩 2 tick 就好且怪還要 8 tick 才到：等冷卻好直接平砍擊退，不必提早舉盾
-		assertFalse(CombatPolicy.shouldRaiseEarlyMeleeShield(true, false, -1, 8, 2, 9, 6, false));
-		// 當下就能揮擊且尚未進怪警戒圈：直接出手擊退而非舉盾
-		assertFalse(CombatPolicy.shouldRaiseEarlyMeleeShield(true, false, -1, 6, 0, 9, 6, true));
 	}
 
 	@Test

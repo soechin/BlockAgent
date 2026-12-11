@@ -1,6 +1,8 @@
 package blockagent.game.scan;
 
 
+import blockagent.core.combat.Incoming;
+import blockagent.core.combat.ShieldFacing;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.core.combat.CombatPolicy;
@@ -26,7 +28,6 @@ import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -137,7 +138,7 @@ public final class SurvivalScan {
 	private static boolean shieldBlocksRanged(Minecraft mc) {
 		LocalPlayer p = mc.player;
 		if (!ShieldGuard.hasShield(p)) return false;
-		List<ShieldGuard.GuardThreat> guardThreats = new ArrayList<>();
+		List<Incoming.Hit> shots = new ArrayList<>();
 		for (Sighting sighting : Sense.now(mc).threats(Threats.MAX_RANGE)) {
 			Entity e = sighting.entity();
 			double d = sighting.distance();
@@ -147,15 +148,10 @@ public final class SurvivalScan {
 			}
 			if (d > Threats.attackRange(e) || !sighting.visible()) continue;
 			if (!Threats.shieldBlocks(e) || e instanceof Ghast) continue;
-			Vec3 flat = new Vec3(e.getX() - p.getX(), 0, e.getZ() - p.getZ());
-			if (flat.lengthSqr() > 1e-4) {
-				guardThreats.add(ShieldGuard.GuardThreat.of(flat.normalize(), 10, 2));
-			}
+			Incoming.Hit shot = new Incoming.Hit(e.getId(), Incoming.Kind.ARROW, Incoming.NEVER, false).from(e.getX() - p.getX(), e.getZ() - p.getZ());
+			if (shot.hasDirection()) shots.add(shot);
 		}
-		if (guardThreats.isEmpty()) return false;
-		if (guardThreats.size() == 1) return true;
-		ShieldGuard.FacingChoice choice = ShieldGuard.chooseFacing(guardThreats);
-		return choice != null && choice.coversAll();
+		return ShieldFacing.coversAll(shots);
 	}
 
 	/** 實際近戰一下(難度調整前)：拿武器的怪 = 攻擊屬性 + 主手武器加成 + 鋒利附魔；史萊姆、岩漿怪照大小；其他 NaN(照表)。 */

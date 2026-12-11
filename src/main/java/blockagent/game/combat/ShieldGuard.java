@@ -1,7 +1,7 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.ShieldFacing;
 import blockagent.core.combat.Incoming;
-import blockagent.core.combat.Busy;
 import blockagent.game.act.Hands;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.Sighting;
@@ -50,35 +50,12 @@ public final class ShieldGuard {
 	private static final int PREDICT_TICKS = 14;
 	/** 預測火球命中的最大 tick：涵蓋 12–16 格外高處烈焰使者剛射出且仍在加速的小火球。 */
 	private static final int FIREBALL_PREDICT_TICKS = 20;
-	/** 這麼快就到的攻擊排最優先：盾的預熱再留 1 tick 同步緩衝。 */
-	private static final int IMMINENT_TICKS = Busy.RAISE_SHIELD;
-	/** 一般多方向格擋的安全總夾角(度)：左右各 60 度，保留 30 度餘裕給碰撞箱偏角。 */
-	static final double SAFE_ARC_DEGREES = 120;
-	static final double DEFAULT_BLOCK_COS = Math.cos(Math.toRadians(SAFE_ARC_DEGREES / 2));
-	/** 火球角點擦邊最大偏角為 atan2(0.6, 0.6) = 45 度，加上烈焰使者散射與轉頭延遲，限制火球偏角 ≤ 30 度以保 60 度餘裕。 */
-	static final double FIREBALL_BLOCK_COS = Math.cos(Math.toRadians(30));
-	/** 威脅嚴重度(未擋下的後果)：火球帶 5 秒點火與地面著火最痛，其次為特效投射物、箭、一般近戰。 */
-	static final int SEVERITY_MELEE = 1;
-	static final int SEVERITY_ARROW = 2;
-	static final int SEVERITY_HAZARD_PROJECTILE = 3;
-	static final int SEVERITY_FIREBALL = 4;
 	/** 原版 Blaze$BlazeAttackGoal：距離平方 < 4.0(2 格內)只做近戰接觸攻擊、不會射火球也不會熄火。 */
 	private static final double BLAZE_FIREBALL_MIN_DIST_SQR = 4.0;
 	/** 原版 AbstractHurtingProjectile 預設加速度與空氣/水中阻力。 */
 	static final double FIREBALL_ACCEL = 0.1;
 	static final double FIREBALL_INERTIA = 0.95;
 	static final double FIREBALL_LIQUID_INERTIA = 0.8;
-
-	/** 單一可格擋威脅方向：水平單位向量 dir、預計命中 tick(eta)、嚴重度與所需最小餘弦門檻。 */
-	public record GuardThreat(Vec3 dir, int eta, int severity, double minCos) {
-		public static GuardThreat of(Vec3 dir, int eta, int severity) {
-			return new GuardThreat(dir, eta, severity, severity >= SEVERITY_FIREBALL ? FIREBALL_BLOCK_COS : DEFAULT_BLOCK_COS);
-		}
-	}
-
-	/** 盾牌朝向選擇結果：面向的水平單位向量 dir，以及該方向是否能安全涵蓋全部威脅。 */
-	public record FacingChoice(Vec3 dir, boolean coversAll) {
-	}
 
 	private long holdUntil = Long.MIN_VALUE;
 	private Vec3 faceAt;
@@ -93,10 +70,9 @@ public final class ShieldGuard {
 	 */
 	private boolean dodgeable = true;
 	private boolean onlyArrows;
-	/** 這 tick 要擋的攻擊來自哪些生物與對應方向威脅(給掩體、夾擊與優先朝向判斷)。 */
+	/** 這 tick 要擋的攻擊來自哪些生物(給掩體判斷)。 */
 	private final List<Entity> sources = new ArrayList<>();
-	private final List<GuardThreat> threats = new ArrayList<>();
-	/** 這 tick 要擋的攻擊各自何時到(給來襲時間表)。 */
+	/** 這 tick 要擋的攻擊各自何時到、從哪裡來(給來襲時間表；朝向與夾擊都讀它)。 */
 	private final List<Incoming.Hit> hits = new ArrayList<>();
 	private Vec3 lastEye;
 
@@ -107,7 +83,6 @@ public final class ShieldGuard {
 		steepOverhead = false;
 		onlyArrows = true;
 		sources.clear();
-		threats.clear();
 		hits.clear();
 		lastEye = p.getEyePosition();
 		if (!hasShield(p)) {
@@ -124,8 +99,8 @@ public final class ShieldGuard {
 			if (!bow) onlyArrows = false;
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
 			int drawEta = Math.max(0, 20 - le.getTicksUsingItem());
-			note(e, e.position().subtract(p.position()), drawEta, bow ? SEVERITY_ARROW : SEVERITY_HAZARD_PROJECTILE);
-			hits.add(new Incoming.Hit(e.getId(), bow ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, drawEta, false));
+			note(e, new Incoming.Hit(e.getId(), bow ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, drawEta, false).dodgeable(bow),
+				e.position().subtract(p.position()));
 			arrowEta = Math.min(arrowEta, drawEta);
 			if (d < bestDraw) {
 				bestDraw = d;
@@ -141,8 +116,8 @@ public final class ShieldGuard {
 			holdUntil = Math.max(holdUntil, now + eta + 3);
 			if (!(e instanceof AbstractArrow)) onlyArrows = false;
 			Entity owner = ((Projectile) e).getOwner();
-			int sev = e instanceof AbstractHurtingProjectile ? SEVERITY_FIREBALL
-				: e instanceof AbstractArrow ? SEVERITY_ARROW : SEVERITY_HAZARD_PROJECTILE;
+			Incoming.Kind kind = e instanceof AbstractHurtingProjectile ? Incoming.Kind.FIREBALL
+				: e instanceof AbstractArrow ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD;
 			// 26.3 javap LivingEntity.applyItemBlocking 以 (projectile.pos - player.pos) 水平向量判盾，
 			// 優先對齊投射物所在方位(極近中心時才退回反速度方向)
 			Vec3 toProj = e.position().subtract(p.position());
@@ -151,9 +126,8 @@ public final class ShieldGuard {
 				&& CombatPolicy.isBlazeSteep(Math.hypot(toProj.x, toProj.z), e.getY() - p.getY())) {
 				steepOverhead = true;
 			}
-			note(owner instanceof LivingEntity ? owner : null, dir, eta, sev);
-			hits.add(new Incoming.Hit(owner == null ? -1 : owner.getId(), sev == SEVERITY_FIREBALL ? Incoming.Kind.FIREBALL
-				: sev == SEVERITY_ARROW ? Incoming.Kind.ARROW : Incoming.Kind.HAZARD, eta, false));
+			note(owner instanceof LivingEntity ? owner : null,
+				new Incoming.Hit(owner == null ? -1 : owner.getId(), kind, eta, false).dodgeable(e instanceof AbstractArrow), dir);
 			if (eta < arrowEta) {
 				arrowEta = eta;
 				Vec3 flatDir = new Vec3(dir.x, 0, dir.z);
@@ -172,13 +146,11 @@ public final class ShieldGuard {
 				holdUntil = Math.max(holdUntil, now + 4);
 				onlyArrows = false;
 				int next = agent.blazeWatch.nextShotIn(b, now);
-				int blazeEta = next >= 0 ? next : 0;
 				Vec3 toBlaze = b.position().subtract(p.position());
 				if (CombatPolicy.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
 					steepOverhead = true;
 				}
-				note(b, toBlaze, blazeEta, SEVERITY_FIREBALL);
-				hits.add(new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true));
+				note(b, new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true), toBlaze);
 				if (next >= 0) arrowEta = Math.min(arrowEta, next);
 				if (next >= 0 && next < soonest) {
 					soonest = next;
@@ -187,15 +159,14 @@ public final class ShieldGuard {
 				}
 			}
 		}
-		if (!threats.isEmpty()) dodgeable = onlyArrows;
+		if (threatNow()) dodgeable = onlyArrows;
 		else if (now >= holdUntil) dodgeable = true;
 		return now < holdUntil;
 	}
 
-	private void note(Entity from, Vec3 direction, int eta, int severity) {
+	private void note(Entity from, Incoming.Hit hit, Vec3 direction) {
 		if (from != null && !sources.contains(from)) sources.add(from);
-		Vec3 flat = new Vec3(direction.x, 0, direction.z);
-		if (flat.lengthSqr() > 1e-4) threats.add(GuardThreat.of(flat.normalize(), eta, severity));
+		hits.add(hit.from(direction.x, direction.z));
 	}
 
 	/** 要擋的都是拉弓或已經射出的箭：可以改成側移閃開({@link Footwork})。 */
@@ -205,7 +176,8 @@ public final class ShieldGuard {
 
 	/** 這 tick 有看到要擋的攻擊(不是只靠 holdUntil 撐著)。 */
 	public boolean threatNow() {
-		return !threats.isEmpty();
+		for (Incoming.Hit h : hits) if (h.hasDirection()) return true;
+		return false;
 	}
 
 	/** 這 tick 要擋的攻擊來自哪些生物。 */
@@ -213,16 +185,11 @@ public final class ShieldGuard {
 		return sources;
 	}
 
-	/** 這 tick 要擋的所有威脅方向與權重。 */
-	public List<GuardThreat> threats() {
-		return threats;
-	}
-
 	/** 要擋的方向超出安全格擋角：盾無法同時安全擋住全部。 */
 	public boolean spread() {
-		if (threats.size() < 2) return false;
-		FacingChoice choice = chooseFacing(threats);
-		return choice == null || !choice.coversAll();
+		int known = 0;
+		for (Incoming.Hit h : hits) if (h.hasDirection()) known++;
+		return known >= 2 && !ShieldFacing.coversAll(hits);
 	}
 
 	/** 是否有高處烈焰使者或火球落在頭頂陡峭區內(站原地舉盾容易從頭頂後半側穿透)。 */
@@ -230,96 +197,14 @@ public final class ShieldGuard {
 		return steepOverhead;
 	}
 
-	/**
-	 * 挑選最佳舉盾水平朝向：若所有威脅能同時落在各自安全角內({@link GuardThreat#minCos})，回傳最大餘裕的中線；
-	 * 否則挑選能涵蓋「嚴重度 × 急迫度」總分最高子集的方向，同分時取最差餘裕較大者。
-	 */
-	public static FacingChoice chooseFacing(List<GuardThreat> threats) {
-		if (threats.isEmpty()) return null;
-		List<Vec3> candidates = new ArrayList<>();
-		for (GuardThreat t : threats) candidates.add(t.dir());
-		for (int i = 0; i < threats.size(); i++) {
-			GuardThreat a = threats.get(i);
-			for (int j = i + 1; j < threats.size(); j++) {
-				GuardThreat b = threats.get(j);
-				Vec3 sum = a.dir().add(b.dir());
-				if (sum.lengthSqr() > 1e-6) candidates.add(sum.normalize());
-				// 兩威脅安全角不對稱時(例如火球 45 度 + 箭 60 度)，補上貼近嚴格門檻邊界的候選朝向
-				if (Math.abs(a.minCos() - b.minCos()) > 1e-4) {
-					addRotatedCandidate(candidates, a.dir(), b.dir(), Math.acos(a.minCos()));
-					addRotatedCandidate(candidates, b.dir(), a.dir(), Math.acos(b.minCos()));
-				}
-			}
-		}
-		Vec3 bestDir = null;
-		boolean bestCoversAll = false;
-		int bestScore = -1;
-		double bestMargin = -2;
-		for (Vec3 c : candidates) {
-			int covered = 0;
-			int score = 0;
-			double worstMargin = 2;
-			for (GuardThreat t : threats) {
-				double margin = c.dot(t.dir()) - t.minCos();
-				if (margin >= -1e-6) {
-					covered++;
-					score += t.severity() * urgency(t.eta());
-					worstMargin = Math.min(worstMargin, margin);
-				}
-			}
-			if (covered == 0) continue;
-			boolean coversAll = covered == threats.size();
-			if (bestDir == null
-				|| (coversAll && !bestCoversAll)
-				|| (coversAll == bestCoversAll && (score > bestScore || (score == bestScore && worstMargin > bestMargin)))) {
-				bestDir = c;
-				bestCoversAll = coversAll;
-				bestScore = score;
-				bestMargin = worstMargin;
-			}
-		}
-		return bestDir == null ? null : new FacingChoice(bestDir, bestCoversAll);
-	}
-
-	private static void addRotatedCandidate(List<Vec3> out, Vec3 from, Vec3 toward, double maxAngle) {
-		double dot = Math.max(-1, Math.min(1, from.dot(toward)));
-		double angle = Math.acos(dot);
-		if (angle <= 1e-4 || angle <= maxAngle) return;
-		double crossY = from.x * toward.z - from.z * toward.x;
-		double sign = crossY >= 0 ? 1 : -1;
-		double a = sign * (maxAngle - 1e-3);
-		double cos = Math.cos(a), sin = Math.sin(a);
-		out.add(new Vec3(from.x * cos - from.z * sin, 0, from.x * sin + from.z * cos).normalize());
-	}
-
-	private static int urgency(int eta) {
-		if (eta <= IMMINENT_TICKS) return 10;
-		if (eta <= 10) return 2;
-		return 1;
-	}
-
-	/**
-	 * 能同時擋住這些方向的面向：每個方向離它都不超過 {@link #SAFE_ARC_DEGREES}/2。找不到回傳 null。
-	 * 方向是水平單位向量(從自己指向攻擊來源)。
-	 */
-	public static Vec3 bisector(List<Vec3> dirs) {
-		if (dirs.isEmpty()) return null;
-		List<GuardThreat> list = new ArrayList<>(dirs.size());
-		for (Vec3 d : dirs) list.add(new GuardThreat(d, 0, SEVERITY_ARROW, DEFAULT_BLOCK_COS));
-		FacingChoice choice = chooseFacing(list);
-		return choice != null && choice.coversAll() ? choice.dir() : null;
-	}
-
-	/** 目前要對準的位置：依 {@link #chooseFacing} 選出能同時涵蓋全部或最致命威脅的朝向；沒有即時威脅時沿用上次位置。 */
+	/** 目前要對準的位置：依 {@link ShieldFacing#choose} 選出能同時涵蓋全部或最致命威脅的朝向；沒有即時威脅時沿用上次位置。 */
 	public Vec3 faceAt() {
-		if (!threats.isEmpty() && lastEye != null) {
-			FacingChoice choice = chooseFacing(threats);
-			if (choice != null) return lastEye.add(choice.dir().scale(4));
-		}
+		ShieldFacing.Choice choice = lastEye == null ? null : ShieldFacing.choose(hits);
+		if (choice != null) return lastEye.add(choice.x() * 4, 0, choice.z() * 4);
 		return faceAt;
 	}
 
-	/** 這 tick 要擋的攻擊各自何時到：箭、火球、拉弓推算、烈焰使者的連射。 */
+	/** 這 tick 要擋的攻擊各自何時到、從哪裡來：箭、火球、拉弓推算、烈焰使者的連射。 */
 	public List<Incoming.Hit> hits() {
 		return hits;
 	}
@@ -334,7 +219,6 @@ public final class ShieldGuard {
 		faceAt = null;
 		arrowEta = Integer.MAX_VALUE;
 		steepOverhead = false;
-		threats.clear();
 		hits.clear();
 		sources.clear();
 	}

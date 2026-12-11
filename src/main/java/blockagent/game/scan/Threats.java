@@ -191,4 +191,14 @@ public final class Threats {
 		if (kind(e) == ThreatKind.NEUTRAL && angry(e)) return "angry";
 		return "";
 	}
+
+	/**
+	 * 近戰怪打不打得到 {@code me}(原版 {@code Mob.isWithinMeleeAttackRange})：牠的碰撞箱往水平方向各加 0.83 格，
+	 * 跟對方的碰撞箱重疊就打得到。是分軸比，所以斜角比正面遠(正面約 1.43 格，斜角約 2.0 格)。{@code margin} 是多留的餘裕。
+	 */
+	public static boolean inMeleeReach(Entity mob, Entity me, double margin) {
+		double reach = mob.getBbWidth() / 2 + 0.828 + me.getBbWidth() / 2 + margin;
+		return Math.abs(mob.getX() - me.getX()) <= reach && Math.abs(mob.getZ() - me.getZ()) <= reach
+			&& mob.getBoundingBox().minY <= me.getBoundingBox().maxY + margin && me.getBoundingBox().minY <= mob.getBoundingBox().maxY + margin;
+	}
 }
