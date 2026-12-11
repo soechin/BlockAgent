@@ -96,6 +96,9 @@ class TargetingTest {
 		boolean cannotOutrun;
 		boolean rangedPursuit;
 		boolean wantsCover;
+		boolean detoured;
+		int attackWindow = 18;
+		int pressedFor;
 		long ticksSinceFrontSwitch = 100;
 		double distance = 3;
 		boolean sees = true;
@@ -153,6 +156,26 @@ class TargetingTest {
 		}
 
 		@Override
+		public boolean detoured() {
+			return detoured;
+		}
+
+		@Override
+		public int attackWindow() {
+			return attackWindow;
+		}
+
+		@Override
+		public int pressedFor(int rival) {
+			return pressedFor;
+		}
+
+		@Override
+		public double travelSpeed() {
+			return 0.28;
+		}
+
+		@Override
 		public long ticksSinceFrontSwitch() {
 			return ticksSinceFrontSwitch;
 		}
@@ -201,15 +224,15 @@ class TargetingTest {
 
 	/** 站位算出來最先貼上來的近戰怪(不必另外處理的威脅：優先度與目標同級)。 */
 	private static Targeting.Rival front(int id, double hp) {
-		return new Targeting.Rival(id, 4, 2, hp, true, 3, true, true, false, false);
+		return new Targeting.Rival(id, 4, 2, hp, true, 3, true, null, false, false);
 	}
 
 	private static Targeting.Rival chaser(int id) {
-		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 5, 20, true, 12, false, false, true, false);
+		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 5, 20, true, 12, false, null, true, false);
 	}
 
 	private static Targeting.Rival winnable(int id) {
-		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 3, 20, true, 8, false, true, false, true);
+		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 3, 20, true, 8, false, null, false, true);
 	}
 
 	private static void expect(Targeting.Why why, int id, String scenario, Scene scene, Targeting.Rival... others) {
@@ -307,5 +330,31 @@ class TargetingTest {
 			s.cannotOutrun = true;
 		}), winnable(2), chaser(3));
 		expect(null, 0, "對射或推進中 → 不為近戰怪換目標", fight().with(s -> s.rangedPursuit = true), winnable(2), chaser(3));
+	}
+
+	/** 追遠程怪時貼過來的近戰追兵：幾 tick 後打得到、走一步之後幾 tick 後打得到、追來的速度。 */
+	private static Targeting.Rival pursuer(int id, int arrivesIn, int afterStep, double speed) {
+		return new Targeting.Rival(id, Targeting.THREAT_IGNORED, 4, 20, true, arrivesIn, false, new Targeting.Pursuit(speed, true, afterStep),
+			false, false);
+	}
+
+	@Test
+	void aPursuerIsFacedWhenItCannotBeShaken() {
+		java.util.function.Consumer<Scene> chasingArcher = s -> s.rangedPursuit = true;
+		expect(Targeting.Why.PURSUER, 2, "底線：跟自己一樣快的追兵 4 tick 後就打得到、走一步也甩不開 → 先回頭打牠",
+			fight().with(chasingArcher), pursuer(2, 4, 9, 0.30));
+		expect(null, 0, "追兵比自己慢、才剛貼上來 → 繼續追遠程怪", fight().with(chasingArcher), pursuer(2, 4, 9, 0.14));
+		expect(Targeting.Why.PURSUER, 2, "慢的追兵一直封著進攻的方向(14 tick)→ 正面處理", fight().with(chasingArcher).with(s -> s.pressedFor = 14),
+			pursuer(2, 8, 10, 0.14));
+		expect(null, 0, "走一步就拉得開(走完牠還要 20 tick 才到)→ 不必回頭", fight().with(chasingArcher).with(s -> s.pressedFor = 14),
+			pursuer(2, 4, 20, 0.30));
+		expect(null, 0, "追兵還遠(超過出手要的空檔)→ 不理", fight().with(chasingArcher), pursuer(2, 18, 18, 0.30));
+		expect(Targeting.Why.PURSUER, 3, "兩隻追兵 → 處理先到的那一隻", fight().with(chasingArcher), pursuer(2, 6, 9, 0.30), pursuer(3, 4, 9, 0.30));
+		expect(null, 0, "已經回頭在打追兵 → 不再換到別隻追兵", fight().with(chasingArcher).with(s -> s.detoured = true), pursuer(2, 4, 9, 0.30));
+		expect(null, 0, "不是在追遠程怪 → 沒有追兵這回事", fight(), pursuer(2, 4, 9, 0.30));
+		expect(Targeting.Why.PURSUER, 2, "該躲射手、又有甩不開的追兵 → 先打追兵", fight().with(chasingArcher).with(s -> s.wantsCover = true),
+			pursuer(2, 4, 9, 0.30), winnable(3));
+		assertNull(Targeting.nearestPursuer(java.util.List.of(TARGET)), "沒有追兵");
+		assertEquals(3, Targeting.nearestPursuer(java.util.List.of(pursuer(2, 6, 6, 0.14), pursuer(3, 6, 6, 0.30))).id(), "同時到 → 取跑得快的");
 	}
 }

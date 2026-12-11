@@ -59,4 +59,16 @@ class IncomingTest {
 		assertEquals(6, Busy.SHOT_THEN_GUARD);
 		assertEquals(7, Busy.STRIKE_THEN_GUARD);
 	}
+
+	@Test
+	void soonestGivesTheHitItself() {
+		Hit charge = new Hit(1, Kind.DIVE, 20, false).blockable(false).dodgeable(true);
+		Hit fireball = new Hit(2, Kind.FIREBALL, 8, false).blockable(false).dodgeable(true);
+		Hit arrow = new Hit(3, Kind.ARROW, 4, false);
+		Incoming table = Incoming.of(List.of(charge, fireball, arrow));
+		assertEquals(fireball, table.soonest(h -> !h.blockable()), "擋不住的裡面最快到的是火球，不是更早到但擋得住的箭");
+		assertEquals(arrow, table.soonest(h -> true));
+		assertNull(table.soonest(h -> h.kind() == Kind.BLAST), "沒有符合的");
+		assertEquals(charge, Incoming.of(List.of(charge, new Hit(2, Kind.FIREBALL, 20, false))).soonest(h -> true), "同時到取先登記的");
+	}
 }
