@@ -1,6 +1,7 @@
 package blockagent.game.tasks.entity;
 
 
+import blockagent.core.combat.Strike;
 import blockagent.game.step.Kit;
 import blockagent.game.scan.Pens;
 import blockagent.game.tasks.PenGate;
@@ -20,7 +21,6 @@ import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.entity.LivestockPlan;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -483,7 +483,7 @@ public final class LivestockTask extends Task {
 				if (jumpedForCrit[0] && !p.onGround()) {
 					// 掉進水槽或抓到梯子時 fallDistance 歸零等不到暴擊；人不在地上不會橫掃，直接砍
 					boolean noCrit = p.isInLiquid() || p.onClimbable();
-					if (!noCrit && !CombatPolicy.critReady(p.onGround(), p.fallDistance, cd)) return Outcome.PENDING;
+					if (!noCrit && !Strike.critReady(p.onGround(), p.fallDistance, cd)) return Outcome.PENDING;
 					if (noCrit && cd < 0.9f) return Outcome.PENDING;
 				} else {
 					jumpedForCrit[0] = false;

@@ -1,9 +1,9 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Strike;
 import blockagent.game.step.Kit;
 import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.Incoming;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
@@ -427,7 +427,7 @@ public final class DragonFight {
 		Entity target = parts.head().distanceTo(p.getX(), ey, p.getZ()) <= parts.neck().distanceTo(p.getX(), ey, p.getZ()) ? dragon.head : neck;
 		Moves.lookAt(p, target.getBoundingBox().getCenter());
 		kit.hands.holdWeapon(mc, s -> s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES));
-		if (p.getAttackStrengthScale(0) < CombatPolicy.READY_SWING || !p.hasLineOfSight(target)) return;
+		if (p.getAttackStrengthScale(0) < Strike.READY_SWING || !p.hasLineOfSight(target)) return;
 		RuleGuard.Verdict v = kit.guard.canAttack(target);
 		if (!v.allowed()) {
 			blocked = v;

@@ -2,7 +2,7 @@ package blockagent.core.entity;
 
 import blockagent.core.Survival.DamageKind;
 import blockagent.core.Survival.Hit;
-import blockagent.core.combat.CombatPolicy.Difficulty;
+import blockagent.core.combat.Fighter.Difficulty;
 
 /**
  * 一種生物固定不變的特性({@link MobTable} 的一列)。會隨當下狀態變的(生不生氣、手上拿什麼、有沒有綁心臟)不在這裡。

@@ -1,7 +1,7 @@
 package blockagent.testkit;
 
+import blockagent.game.scan.DangerZones;
 import blockagent.core.combat.Posture;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.Survival;
 import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.reflex.Reflexes;
@@ -624,7 +624,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		check(k.agent().tasks.current() == originalTask, "應接回原本的 goto：" + since(k, mark));
 		if (behavior == ShooterBehavior.MOVE_INTO_ROUTE) {
 			// 把骷髏放到恢復路徑前方 AVOID_RANGED_RADIUS(16) 格：遠於當下位置但避怪半徑會蓋到 REPLAN_LOOKAHEAD(12) 內的路徑點，觸發重規劃
-			int placeAhead = CombatPolicy.AVOID_RANGED_RADIUS;
+			int placeAhead = DangerZones.AVOID_RANGED_RADIUS;
 			int minRemaining = Math.max(placeAhead + 2, GotoTask.REPLAN_LOOKAHEAD + 2);
 			check(k.waitUntil(100, mc -> {
 				var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();

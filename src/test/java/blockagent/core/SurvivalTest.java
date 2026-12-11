@@ -1,8 +1,8 @@
 package blockagent.core;
 
 
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.Difficulty;
+import blockagent.core.combat.Odds;
+import blockagent.core.combat.Fighter.Difficulty;
 import blockagent.core.Survival.Bleed;
 import blockagent.core.Survival.Chaser;
 import blockagent.core.Survival.Dot;
@@ -145,9 +145,9 @@ class SurvivalTest {
 		assertEquals(8.61, stop(NORMAL, DIAMOND, DIAMOND_T, List.of(Foe.melee("vex", 2))), 0.01);
 		// 伏守者一下 30 → 上限 14
 		assertEquals(14, stop(NORMAL, DIAMOND, DIAMOND_T, List.of(Foe.melee("warden", 3))), 1e-9);
-		// CombatPolicy 用同一份表
-		assertEquals(2, CombatPolicy.meleeThreatOf("spider").baseHit(), 1e-9);
-		assertEquals(5, CombatPolicy.meleeThreatOf("wither_skeleton").armorPiercing(), 1e-9);
+		// 勝算用同一份表
+		assertEquals(2, Odds.meleeThreatOf("spider").baseHit(), 1e-9);
+		assertEquals(5, Odds.meleeThreatOf("wither_skeleton").armorPiercing(), 1e-9);
 	}
 
 	@Test

@@ -1,7 +1,6 @@
 package blockagent.game.scan;
 
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -16,7 +15,7 @@ import java.util.Set;
 
 /**
  * 尋路要繞開的怪物範圍：看得到(載入中)的威脅，加上脫身或撤退時記下、之後看不到的怪物位置。
- * 遠程怪繞開到射程外({@link CombatPolicy#AVOID_RANGED_RADIUS})，近戰怪和苦力怕 {@link CombatPolicy#AVOID_MELEE_RADIUS}。
+ * 遠程怪繞開到射程外({@link DangerZones#AVOID_RANGED_RADIUS})，近戰怪和苦力怕 {@link DangerZones#AVOID_MELEE_RADIUS}。
  * 活著的威脅來自世界快照({@link WorldSnapshot#threats})。Baritone 在算路線的執行緒讀這份清單(AvoidanceMixin)，
  * 讀到的是主執行緒發布的不可變清單，記憶用 synchronized。
  */
@@ -24,6 +23,13 @@ public final class DangerZones {
 	public record Zone(int entityId, BlockPos center, int radius, String what, String dim, long until) {
 	}
 
+	/** 尋路時要繞開遠程怪多遠(射程外)、近戰怪多遠。 */
+	public static final int AVOID_RANGED_RADIUS = 16;
+	public static final int AVOID_MELEE_RADIUS = 8;
+	/** 尋路經過怪物附近的成本倍數：繞半圈(約 1.6 倍路程)也比穿過去便宜。 */
+	public static final double AVOID_COEFFICIENT = 4.0;
+	/** 脫身時記住的怪物位置要避開多久(tick)。 */
+	public static final int DANGER_MEMORY_TICKS = 60 * 20;
 	private static final double LIVE_RANGE = 64;
 	private static final int MAX_REMEMBERED = 24;
 	private final List<Zone> remembered = new ArrayList<>();
@@ -34,7 +40,7 @@ public final class DangerZones {
 
 	/** 這隻怪要繞開多遠。 */
 	private static int radius(Sighting sighting) {
-		return sighting.kind() == ThreatKind.RANGED ? CombatPolicy.AVOID_RANGED_RADIUS : CombatPolicy.AVOID_MELEE_RADIUS;
+		return sighting.kind() == ThreatKind.RANGED ? AVOID_RANGED_RADIUS : AVOID_MELEE_RADIUS;
 	}
 
 	private static Zone zoneOf(Sighting sighting, String dim, long until) {
@@ -51,12 +57,12 @@ public final class DangerZones {
 		return ignoredEntityId;
 	}
 
-	/** 記下 range 格內所有威脅的位置({@link CombatPolicy#DANGER_MEMORY_TICKS} 內，看不到了也繞開)。 */
+	/** 記下 range 格內所有威脅的位置({@link DangerZones#DANGER_MEMORY_TICKS} 內，看不到了也繞開)。 */
 	public synchronized void remember(Minecraft mc, double range, long now) {
 		if (mc.player == null || mc.level == null) return;
 		String dim = Sense.dimension(mc.level);
 		for (Sighting sighting : Sense.now(mc).threats(range)) {
-			mergeRemembered(remembered, zoneOf(sighting, dim, now + CombatPolicy.DANGER_MEMORY_TICKS), MAX_REMEMBERED);
+			mergeRemembered(remembered, zoneOf(sighting, dim, now + DANGER_MEMORY_TICKS), MAX_REMEMBERED);
 		}
 	}
 

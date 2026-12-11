@@ -1,9 +1,9 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.FootworkCost;
 import blockagent.core.combat.ShieldFacing;
 import blockagent.core.combat.Busy;
 import blockagent.game.scan.RangedItems;
-import blockagent.core.combat.CombatPolicy;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -302,7 +302,7 @@ final class Footwork {
 				} else if (t < second) {
 					second = t;
 				}
-				melee += CombatPolicy.meleeArrivalCost(t, need);
+				melee += FootworkCost.meleeArrivalCost(t, need);
 				double d = to.length();
 				if (d < nearestD) {
 					nearestD = d;
@@ -314,7 +314,7 @@ final class Footwork {
 				if (to.lengthSqr() > 1e-4) dirs.add(to.normalize());
 			}
 		}
-		spread = CombatPolicy.flankingCost(dirs.size() < 2 ? 0 : arc(dirs), FRONT_ARC, arrive, second, swing);
+		spread = FootworkCost.flankingCost(dirs.size() < 2 ? 0 : arc(dirs), FRONT_ARC, arrive, second, swing);
 		BlockPos feet = BlockPos.containing(q.x, p.getY() + 0.1, q.z);
 		if (burnsNear(mc.level, feet)) hazard += W_HAZARD;
 		hazard += Hazards.voidCost(HazardScan.voidDistance(p, q.x, q.z));

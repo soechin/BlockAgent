@@ -8,6 +8,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 出手的情境表：目標在攻擊距離內時，先擋、等、起跳還是砍。目標的實體編號一律是 1。 */
 class StrikeTest {
@@ -189,5 +191,17 @@ class StrikeTest {
 		driftOther.frontIsTarget = false;
 		expect(Call.HIT, "落點離別的近戰怪 12 tick → 不跳", driftOther);
 		expect(Call.WAIT, "冷卻沒好、也不能跳 → 等", scene().cooling(5));
+	}
+
+	@Test
+	void jumpCritOnlyWhenWorthIt() {
+		assertTrue(Strike.shouldJumpForCrit(true, false, false, true, 0.625, 0.7f, false));
+		assertFalse(Strike.shouldJumpForCrit(true, false, false, false, 0.625, 0.7f, false), "頭上沒空間");
+		assertFalse(Strike.shouldJumpForCrit(true, true, false, true, 0.625, 0.7f, false), "在水裡");
+		assertFalse(Strike.shouldJumpForCrit(true, false, false, true, 0.25, 0.7f, false), "空手");
+		assertFalse(Strike.shouldJumpForCrit(true, false, false, true, 0.625, 0.7f, true), "正在擋箭");
+		assertTrue(Strike.shouldJumpForCrit(true, false, false, true, 0.625, 1f, false), "冷卻已滿也跳(擊退後重新貼上時冷卻總是滿的)");
+		assertTrue(Strike.critReady(false, 0.07, 0.95f));
+		assertFalse(Strike.critReady(false, 0, 0.95f), "還在往上跳或剛到最高點");
 	}
 }

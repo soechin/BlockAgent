@@ -1,6 +1,5 @@
 package blockagent.game.scan;
 
-import blockagent.core.combat.CombatPolicy;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
@@ -14,14 +13,14 @@ class DangerZonesTest {
 	@Test
 	void zombieNextToSkeletonDoesNotOverwriteSkeletonRadius() {
 		List<DangerZones.Zone> remembered = new ArrayList<>();
-		var skel = new DangerZones.Zone(10, new BlockPos(10, 64, 10), CombatPolicy.AVOID_RANGED_RADIUS, "skeleton", "minecraft:overworld", 1200);
-		var zomb = new DangerZones.Zone(11, new BlockPos(11, 64, 10), CombatPolicy.AVOID_MELEE_RADIUS, "zombie", "minecraft:overworld", 1200);
+		var skel = new DangerZones.Zone(10, new BlockPos(10, 64, 10), DangerZones.AVOID_RANGED_RADIUS, "skeleton", "minecraft:overworld", 1200);
+		var zomb = new DangerZones.Zone(11, new BlockPos(11, 64, 10), DangerZones.AVOID_MELEE_RADIUS, "zombie", "minecraft:overworld", 1200);
 		DangerZones.mergeRemembered(remembered, skel, 24);
 		DangerZones.mergeRemembered(remembered, zomb, 24);
 
 		assertEquals(2, remembered.size(), "近戰怪不可覆蓋旁邊遠程怪的 16 格避怪圈");
-		assertTrue(remembered.stream().anyMatch(z -> z.what().equals("skeleton") && z.radius() == CombatPolicy.AVOID_RANGED_RADIUS));
-		assertTrue(remembered.stream().anyMatch(z -> z.what().equals("zombie") && z.radius() == CombatPolicy.AVOID_MELEE_RADIUS));
+		assertTrue(remembered.stream().anyMatch(z -> z.what().equals("skeleton") && z.radius() == DangerZones.AVOID_RANGED_RADIUS));
+		assertTrue(remembered.stream().anyMatch(z -> z.what().equals("zombie") && z.radius() == DangerZones.AVOID_MELEE_RADIUS));
 	}
 
 	@Test

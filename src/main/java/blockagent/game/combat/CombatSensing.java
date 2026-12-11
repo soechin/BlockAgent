@@ -1,5 +1,9 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Strike;
+import blockagent.core.combat.ShieldFacing;
+import blockagent.core.combat.Odds;
+import blockagent.core.combat.Fighter;
 import blockagent.game.step.Kit;
 import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.Mob;
@@ -9,8 +13,7 @@ import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
 import blockagent.game.scan.HazardScan;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.core.world.Hazards;
 import blockagent.core.Survival;
 import blockagent.game.Inv;
@@ -131,9 +134,9 @@ final class CombatSensing {
 	}
 
 	/** 勝算用：stopHp 是現在的停手線({@link SurvivalScan#stopHp})，打完要留這麼多血。 */
-	static CombatPolicy.Fighter assess(LocalPlayer p, double stopHp) {
+	static Fighter assess(LocalPlayer p, double stopHp) {
 		Inv.Weapon w = Inv.bestWeapon(p, s -> true);
-		return new CombatPolicy.Fighter((float) SurvivalScan.hp(p), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
+		return new Fighter((float) SurvivalScan.hp(p), w.damage(), w.interval(), Inv.wornArmor(p), canUseShield(p), Bow.ready(p),
 			Inv.hasFood(p), !p.isInLiquid() && !p.onClimbable(), SurvivalScan.difficulty(p), Inv.armorToughness(p), stopHp, Inv.wornProtection(p));
 	}
 
@@ -151,8 +154,8 @@ final class CombatSensing {
 	/** 自己還要幾 tick 才能全力出手(冷卻到 0.9)。 */
 	static int cooldownTicks(LocalPlayer p) {
 		float s = p.getAttackStrengthScale(0);
-		if (s >= CombatPolicy.READY_SWING) return 0;
-		return (int) Math.ceil((CombatPolicy.READY_SWING - s) * p.getCurrentItemAttackStrengthDelay());
+		if (s >= Strike.READY_SWING) return 0;
+		return (int) Math.ceil((Strike.READY_SWING - s) * p.getCurrentItemAttackStrengthDelay());
 	}
 
 	/** 目標會不會還手：怪物、剛打過自己的、已經被激怒的才算；主動去打的溫馴動物不必防。 */
@@ -208,15 +211,15 @@ final class CombatSensing {
 	}
 
 	/** 近身({@link Targeting#NEARBY})、除了目前交戰目標的即時近戰威脅(未衝鋒且未貼身的懸停惱鬼不計入即時 DPS)。 */
-	static List<CombatPolicy.MeleeThreat> meleeThreatsNear(Minecraft mc, Kit kit, LivingEntity target) {
+	static List<Odds.MeleeThreat> meleeThreatsNear(Minecraft mc, Kit kit, LivingEntity target) {
 		LocalPlayer p = mc.player;
-		List<CombatPolicy.MeleeThreat> out = new ArrayList<>();
+		List<Odds.MeleeThreat> out = new ArrayList<>();
 		for (Sighting sighting : Sense.now(mc).threats(Targeting.NEARBY)) {
 			Entity e = sighting.entity();
 			ThreatKind k = sighting.kind();
 			if (e != target && sighting.distance() <= Targeting.NEARBY && k != ThreatKind.RANGED && k != ThreatKind.AVOID
-				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
-				out.add(CombatPolicy.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
+				&& Odds.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
+				out.add(Odds.meleeThreatOf(Combat.id(e), SurvivalScan.meleeHit(e, Combat.id(e))));
 			}
 		}
 		return out;
@@ -235,7 +238,7 @@ final class CombatSensing {
 			if (Threats.flying(e) && !(e instanceof Vex)) continue;
 			ThreatKind k = sighting.kind();
 			if (sighting.distance() <= Survival.MELEE_RANGE && k != ThreatKind.RANGED && k != ThreatKind.AVOID && sighting.visible()
-				&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
+				&& Odds.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex v && v.isCharging(), inMobReach(e, p, Combat.REACH_SLACK))) {
 				out.add(le);
 			}
 		}
@@ -319,7 +322,7 @@ final class CombatSensing {
 	 * 以每 2 秒一發的射手為單位；困難骷髏每秒一箭。困難混戰在揮劍或轉向時會露出空檔，正面射手仍算半數。
 	 */
 	static double rangedPressure(Minecraft mc, LivingEntity target, List<LivingEntity> archers,
-								 CombatPolicy.Fighter me, boolean shield, boolean meleeClose) {
+								 Fighter me, boolean shield, boolean meleeClose) {
 		LocalPlayer p = mc.player;
 		Vec3 facing = target.position().subtract(p.position()).multiply(1, 0, 1);
 		double pressure = 0;
@@ -333,25 +336,25 @@ final class CombatSensing {
 			}
 			Vec3 dir = a.position().subtract(p.position()).multiply(1, 0, 1);
 			// 高處烈焰使者位於正上方陡峭錐內時，原版水平夾角判盾不可靠，不視為盾牌可擋
-			if (a instanceof Blaze && CombatPolicy.isBlazeSteep(Math.hypot(dir.x, dir.z), a.getY() - p.getY())) {
+			if (a instanceof Blaze && ShieldFacing.isBlazeSteep(Math.hypot(dir.x, dir.z), a.getY() - p.getY())) {
 				pressure += rate;
 				continue;
 			}
 			if (facing.lengthSqr() < 1e-4 || dir.lengthSqr() < 1e-4) continue;
-			if (dir.normalize().dot(facing.normalize()) < CombatPolicy.SHIELD_FRONT_COS) pressure += rate;
+			if (dir.normalize().dot(facing.normalize()) < ShieldFacing.SHIELD_FRONT_COS) pressure += rate;
 			else if (me.hard() && (meleeClose || archers.size() > 1)) pressure += rate * SPLIT_GUARD_SHARE;
 		}
 		return pressure;
 	}
 
-	/** 射程內看得到自己的高處烈焰使者(含目前目標，高度達 {@link CombatPolicy#BLAZE_OVERHEAD_DY} 以上)。 */
+	/** 射程內看得到自己的高處烈焰使者(含目前目標，高度達 {@link ShieldFacing#BLAZE_OVERHEAD_DY} 以上)。 */
 	static List<Blaze> overheadBlazes(Minecraft mc, Kit kit, LivingEntity target) {
 		LocalPlayer p = mc.player;
 		WorldSnapshot snapshot = Sense.now(mc);
 		List<Blaze> out = new ArrayList<>();
 		for (Entity e : threats(mc, target, BlazeWatch.RANGE)) {
 			if (e instanceof Blaze b && b.isAlive()
-				&& CombatPolicy.isBlazeOverhead(b.getY() - p.getY())
+				&& ShieldFacing.isBlazeOverhead(b.getY() - p.getY())
 				&& snapshot.sighting(b).visible()
 				&& (b == target || snapshot.sighting(b).hurtMe() || Threats.angry(b) || kit.blazeWatch.shouldGuard(b, kit.tick()))) {
 				out.add(b);

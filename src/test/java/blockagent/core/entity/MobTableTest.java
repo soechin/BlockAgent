@@ -1,6 +1,6 @@
 package blockagent.core.entity;
 
-import blockagent.core.combat.CombatPolicy.Difficulty;
+import blockagent.core.combat.Fighter.Difficulty;
 import blockagent.core.entity.MobFacts.Kind;
 
 import net.minecraft.core.registries.BuiltInRegistries;

@@ -1,6 +1,6 @@
 package blockagent.game.scan;
 
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.core.entity.MobFacts;
 import blockagent.core.entity.MobTable;
 

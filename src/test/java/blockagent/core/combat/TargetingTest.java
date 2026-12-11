@@ -1,5 +1,6 @@
 package blockagent.core.combat;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,17 +23,17 @@ class TargetingTest {
 	void combatPriorityAndDistanceDecideWhichThreatToHandleFirst() {
 		var incoming = new Targeting.ThreatSignals(5, true, false, false, false, true, false, false);
 		var aiming = new Targeting.ThreatSignals(9, true, false, true, false, false, false, false);
-		int creeper = Targeting.targetPriority(CombatPolicy.ThreatKind.EXPLODER, incoming, 8);
-		int archer = Targeting.targetPriority(CombatPolicy.ThreatKind.RANGED, aiming, 8);
+		int creeper = Targeting.targetPriority(ThreatKind.EXPLODER, incoming, 8);
+		int archer = Targeting.targetPriority(ThreatKind.RANGED, aiming, 8);
 		assertFalse(Targeting.ranksBefore(creeper, 5, archer, 9), "單純已膨脹但不接近、也沒有敵意的遠處苦力怕會跳過");
 		var pushing = new Targeting.ThreatSignals(5, true, false, false, true, true, false, false);
-		assertTrue(Targeting.ranksBefore(Targeting.targetPriority(CombatPolicy.ThreatKind.EXPLODER, pushing, 8), 5, archer, 9));
+		assertTrue(Targeting.ranksBefore(Targeting.targetPriority(ThreatKind.EXPLODER, pushing, 8), 5, archer, 9));
 		assertTrue(Targeting.ranksBefore(archer, 8, archer, 9));
 		var hidden = new Targeting.ThreatSignals(2, false, false, true, false, false, false, false);
-		assertEquals(Targeting.THREAT_IGNORED, Targeting.targetPriority(CombatPolicy.ThreatKind.RANGED, hidden, 8));
+		assertEquals(Targeting.THREAT_IGNORED, Targeting.targetPriority(ThreatKind.RANGED, hidden, 8));
 		// 跑不掉的快怪(例如 4 格內的豬布林蠻兵)優先度為 2，不應被 6 格外的遠程怪(優先度 3)搶走目標
 		var brute = new Targeting.ThreatSignals(4.2, true, false, true, true, false, false, false, true);
-		int brutePri = Targeting.targetPriority(CombatPolicy.ThreatKind.MELEE, brute, 8);
+		int brutePri = Targeting.targetPriority(ThreatKind.MELEE, brute, 8);
 		assertEquals(2, brutePri);
 		assertTrue(Targeting.ranksBefore(brutePri, 4.2, 50, archer, 6.0, 20, 6));
 		// 同為貼身優先度時，優先集火明顯較低血的目標(例如 20 HP 凋零骷髏優先於 50 HP 豬布林蠻兵)
@@ -356,5 +357,22 @@ class TargetingTest {
 			pursuer(2, 4, 9, 0.30), winnable(3));
 		assertNull(Targeting.nearestPursuer(java.util.List.of(TARGET)), "沒有追兵");
 		assertEquals(3, Targeting.nearestPursuer(java.util.List.of(pursuer(2, 6, 6, 0.14), pursuer(3, 6, 6, 0.30))).id(), "同時到 → 取跑得快的");
+	}
+
+	@Test
+	void gearedPlayerClearsNearbyMeleeBeforeDisengagingFromRanged() {
+		// 對應 group_geared：普通難度全鐵甲+石劍+盾，面對 2 骷髏(12 格 90°)與 2 殭屍(5 格)，
+		// 硬衝 12 格骷髏會超過停手線，但先清 5 格殭屍完全打得贏
+		var geared = new Fighter(20, 5, 0.625, 15, true, false, false, true,
+			Fighter.Difficulty.NORMAL, 0, 8.5);
+		var twoZombies = List.of(Odds.meleeThreatOf("zombie"), Odds.meleeThreatOf("zombie"));
+		assertEquals(RangedStance.COVER,
+			RangedStance.of(geared, 12, false, false, 20, twoZombies, 1.0, 2.0));
+		assertTrue(Targeting.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 1.0, 0, 0));
+		assertTrue(Targeting.shouldClearMeleeBeforeRanged(geared, 20, 5, twoZombies, 2.0, 0, 0));
+		// 空手(group_cover / ring_unarmed)連近戰也打不贏，仍直接脫身
+		var unarmed = new Fighter(20, 1, 0.25, 0, false, false, false, false,
+			Fighter.Difficulty.NORMAL, 0, 14.0);
+		assertFalse(Targeting.shouldClearMeleeBeforeRanged(unarmed, 20, 5, twoZombies, 2.0, 0, 0));
 	}
 }

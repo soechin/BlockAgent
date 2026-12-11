@@ -1,11 +1,11 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Tactics;
 import blockagent.game.step.Kit;
 import blockagent.game.act.ArcheryLog;
 import blockagent.game.scan.RangedItems;
 import blockagent.core.combat.Ballistics;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.Inv;
 import blockagent.game.world.Projectiles;
@@ -147,7 +147,7 @@ final class CombatArchery {
 	}
 
 	static boolean keepDrawing(LocalPlayer player, double distance, double minimum) {
-		return drawingBow(player) && CombatPolicy.canContinueDraw(distance, minimum, player.getTicksUsingItem());
+		return drawingBow(player) && Tactics.canContinueDraw(distance, minimum, player.getTicksUsingItem());
 	}
 
 	int findLoadedCrossbow(LocalPlayer p) {
@@ -183,7 +183,7 @@ final class CombatArchery {
 		LivingEntity target = owner.target();
 		if (!Bow.canShoot(target)) return false;
 		if (drawingBow(p)) {
-			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= CombatPolicy.WORTH_RELEASING_DRAW && target.distanceTo(p) <= releaseDistance) {
+			if (p.getTicksUsingItem() >= Bow.FULL_DRAW || p.getTicksUsingItem() >= Tactics.WORTH_RELEASING_DRAW && target.distanceTo(p) <= releaseDistance) {
 				return releaseArrow(mc, label);
 			}
 			if (!clearShot(p)) {

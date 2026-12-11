@@ -102,11 +102,11 @@ class CrystalCoverTest {
 		// 腳在 (3,0,0)：離爆炸中心 √10 格，露出 0.4；普通難度、全套鑽石
 		double raw = Hazards.explosionDamage(Hazards.CRYSTAL_POWER, Math.sqrt(10), 0.4);
 		assertEquals(17.0, raw, 0.1);
-		double taken = Survival.taken(CombatPolicy.Difficulty.NORMAL, new Survival.Hit(raw, 0), DIAMOND_ARMOR, DIAMOND_TOUGHNESS,
+		double taken = Survival.taken(Fighter.Difficulty.NORMAL, new Survival.Hit(raw, 0), DIAMOND_ARMOR, DIAMOND_TOUGHNESS,
 			Survival.Protection.NONE, Survival.DamageKind.EXPLOSION);
 		assertEquals(6.3, taken, 0.1);
 		// 身體全部露出、離 3 格：鑽石甲也擋不住
-		double open = Survival.taken(CombatPolicy.Difficulty.NORMAL, new Survival.Hit(Hazards.explosionDamage(Hazards.CRYSTAL_POWER, 3, 1), 0),
+		double open = Survival.taken(Fighter.Difficulty.NORMAL, new Survival.Hit(Hazards.explosionDamage(Hazards.CRYSTAL_POWER, 3, 1), 0),
 			DIAMOND_ARMOR, DIAMOND_TOUGHNESS, Survival.Protection.NONE, Survival.DamageKind.EXPLOSION);
 		assertTrue(open > 20, "全露出應超過 20 血，實際=" + open);
 	}

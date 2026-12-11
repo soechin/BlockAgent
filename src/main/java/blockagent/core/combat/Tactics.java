@@ -83,7 +83,7 @@ public final class Tactics {
 		CREEPER,
 		/** 會飛的：站著射，飛近再砍。 */
 		FLYER,
-		/** 遠程怪：照 {@link CombatPolicy#rangedStance} 的打法推進、對射、埋伏或找掩體。 */
+		/** 遠程怪：照 {@link RangedStance#of} 的打法推進、對射、埋伏或找掩體。 */
 		RANGED,
 		/** 走過來打的。 */
 		MELEE
@@ -217,7 +217,7 @@ public final class Tactics {
 		boolean backingOff();
 
 		/** 對遠程怪現在的打法(已照處境修正，見 {@link #settle})。 */
-		CombatPolicy.RangedStance stance();
+		RangedStance stance();
 
 		/** 人在開放水域，而且目標浮在水面上看得到、或已經在攻擊距離內。 */
 		boolean waterFight();
@@ -277,7 +277,7 @@ public final class Tactics {
 			// 退不退得開要找位置，交給做的人
 			case KITE -> s.style() == Style.MELEE;
 			case SHOOT -> shoots(s);
-			case AMBUSH -> s.style() == Style.RANGED && s.stance() == CombatPolicy.RangedStance.AMBUSH;
+			case AMBUSH -> s.style() == Style.RANGED && s.stance() == RangedStance.AMBUSH;
 			case FACE_CHASER -> covers(s) && s.switchReason() == Targeting.Why.CHASER;
 			case CLEAR_MELEE -> covers(s) && s.switchReason() == Targeting.Why.CLEAR_FIRST;
 			// 對近戰怪打不打得下去由態勢決定(跑得掉、算下來不值得打就脫身)
@@ -297,13 +297,13 @@ public final class Tactics {
 		};
 	}
 
-	/** 現在開弓：各種目標的最短距離不同；弓已經拉到一半時，目標還沒貼到 {@link CombatPolicy#BOW_CONTINUE_MIN_DIST} 就拉完。 */
+	/** 現在開弓：各種目標的最短距離不同；弓已經拉到一半時，目標還沒貼到 {@link Tactics#BOW_CONTINUE_MIN_DIST} 就拉完。 */
 	private static boolean shoots(Situation s) {
 		return switch (s.style()) {
-			case RANGED -> s.stance() == CombatPolicy.RangedStance.SHOOT;
-			case FLYER -> bowAt(s, s.distance() > FLYER_BOW_MIN_DIST || s.drawCanFinish(CombatPolicy.BOW_CONTINUE_MIN_DIST));
-			case CREEPER -> bowAt(s, s.distance() >= CREEPER_BOW_MIN_DIST || s.drawCanFinish(CombatPolicy.BOW_CONTINUE_MIN_DIST));
-			case MELEE -> bowAt(s, s.distance() > MELEE_BOW_MIN_DIST || s.drawCanFinish(CombatPolicy.BOW_CONTINUE_MIN_DIST));
+			case RANGED -> s.stance() == RangedStance.SHOOT;
+			case FLYER -> bowAt(s, s.distance() > FLYER_BOW_MIN_DIST || s.drawCanFinish(BOW_CONTINUE_MIN_DIST));
+			case CREEPER -> bowAt(s, s.distance() >= CREEPER_BOW_MIN_DIST || s.drawCanFinish(BOW_CONTINUE_MIN_DIST));
+			case MELEE -> bowAt(s, s.distance() > MELEE_BOW_MIN_DIST || s.drawCanFinish(BOW_CONTINUE_MIN_DIST));
 			default -> false;
 		};
 	}
@@ -313,11 +313,11 @@ public final class Tactics {
 	}
 
 	private static boolean covers(Situation s) {
-		return s.style() == Style.RANGED && s.stance() == CombatPolicy.RangedStance.COVER;
+		return s.style() == Style.RANGED && s.stance() == RangedStance.COVER;
 	}
 
 	/**
-	 * 對遠程怪的打法照處境修正({@code base} 是 {@link CombatPolicy#rangedStance} 照勝算算出來的)：
+	 * 對遠程怪的打法照處境修正({@code base} 是 {@link RangedStance#of} 照勝算算出來的)：
 	 * <ul>
 	 *   <li>{@code finishShot}：射得到，而且弓已經拉到一半(或烈焰使者在頭頂、砍不到)又值得射 → 射。</li>
 	 *   <li>該找掩體，但這一方不看勝算照打({@link Posture.Terms#presses}，主動狩獵)而且不是困難難度 → 不躲，推進。</li>
@@ -326,13 +326,13 @@ public final class Tactics {
 	 * </ul>
 	 * 推進時有盾就舉著走。
 	 */
-	public static CombatPolicy.RangedStance settle(CombatPolicy.RangedStance base, boolean finishShot, Posture.Terms terms, boolean hard,
+	public static RangedStance settle(RangedStance base, boolean finishShot, Posture.Terms terms, boolean hard,
 		boolean shield, boolean summoning, boolean cornered) {
-		CombatPolicy.RangedStance advance = shield ? CombatPolicy.RangedStance.GUARD_ADVANCE : CombatPolicy.RangedStance.CHARGE;
-		CombatPolicy.RangedStance st = finishShot ? CombatPolicy.RangedStance.SHOOT : base;
-		if (st == CombatPolicy.RangedStance.COVER && terms.presses() && !hard) st = advance;
-		if (summoning && st != CombatPolicy.RangedStance.SHOOT && st != CombatPolicy.RangedStance.COVER) st = CombatPolicy.RangedStance.CHARGE;
-		if (st == CombatPolicy.RangedStance.COVER && cornered) st = advance;
+		RangedStance advance = shield ? RangedStance.GUARD_ADVANCE : RangedStance.CHARGE;
+		RangedStance st = finishShot ? RangedStance.SHOOT : base;
+		if (st == RangedStance.COVER && terms.presses() && !hard) st = advance;
+		if (summoning && st != RangedStance.SHOOT && st != RangedStance.COVER) st = RangedStance.CHARGE;
+		if (st == RangedStance.COVER && cornered) st = advance;
 		return st;
 	}
 
@@ -399,5 +399,16 @@ public final class Tactics {
 			if (facts.can(ORDER[i])) return ORDER[i];
 		}
 		return null;
+	}
+
+	/** 弓拉到這麼多 tick 的箭值得放完、不取消重拉：滿弓 20 tick 的七成，箭速約滿弓的六成。 */
+	public static final int WORTH_RELEASING_DRAW = 14;
+
+	/** 拉弓中途目標貼近時，仍允許把已拉一段的箭放完的最低距離(近戰攻擊距離外再留半格緩衝)。 */
+	public static final double BOW_CONTINUE_MIN_DIST = Odds.MELEE_REACH + 0.5;
+
+	/** 跨過開始拉弓的門檻後，保留一段緩衝距離，或在安全時放出已經拉了一段的箭。 */
+	public static boolean canContinueDraw(double distance, double preferredMinimum, int drawTicks) {
+		return distance > preferredMinimum || (distance > BOW_CONTINUE_MIN_DIST && drawTicks >= WORTH_RELEASING_DRAW);
 	}
 }

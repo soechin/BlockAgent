@@ -1,6 +1,5 @@
 package blockagent.core.combat;
 
-import blockagent.core.combat.CombatPolicy.RangedStance;
 import blockagent.core.combat.Tactics.Move;
 import blockagent.core.combat.Tactics.Style;
 import java.util.ArrayList;
@@ -115,7 +114,7 @@ class TacticsTest {
 		boolean drawCanFinish;
 		boolean worthShooting = true;
 		boolean backingOff;
-		CombatPolicy.RangedStance stance = CombatPolicy.RangedStance.CHARGE;
+		RangedStance stance = RangedStance.CHARGE;
 		boolean hardDifficulty;
 		boolean belowRecoverHp;
 		boolean worthFighting = true;
@@ -342,7 +341,7 @@ class TacticsTest {
 		}
 
 		@Override
-		public CombatPolicy.RangedStance stance() {
+		public RangedStance stance() {
 			return stance;
 		}
 

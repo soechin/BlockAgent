@@ -44,7 +44,7 @@ public final class Reflexes implements ReflexLink {
 		BLAST_AVOID("survival", false),
 		// 終界龍危險的觸發、選位與退出距離見 SPEC §7.1。
 		BREATH_AVOID("survival", false),
-		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消(CombatPolicy.retreatOutcome)
+		// 撤退：血到停手線、跑得掉才撤(ARCHITECTURE §5)；暫停任務，回到回來線後接著做；同一個任務撤退第二次或回不了血才取消
 		RETREAT("retreat", false, 60), SELF_DEFENSE("defense", false),
 		// 進食只用手：任務當下那一步用不到手(空著手走路)就照常進行
 		EAT("eat", false, 30, Set.of(Channel.HANDS)), UNSTUCK("unstuck", false);

@@ -1,5 +1,6 @@
 package blockagent.game.combat;
 
+import blockagent.core.combat.Approach;
 import blockagent.game.step.Kit;
 import blockagent.core.combat.Targeting;
 import blockagent.core.combat.Posture;
@@ -9,8 +10,7 @@ import blockagent.game.act.Bite;
 import blockagent.core.combat.Busy;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.core.StuckPolicy;
 import blockagent.core.Survival;
 import blockagent.game.ActionLog;
@@ -263,7 +263,7 @@ final class CombatEvasion {
 		}
 		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
 		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷
-		boolean keepApproach = CombatPolicy.shouldKeepBaritoneApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
+		boolean keepApproach = Approach.shouldKeepBaritoneApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
 			meleeIn, Busy.GUARD_TWICE, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
 			&& owner.incoming().meleeClearFor(Busy.GUARD_TWICE))) {
@@ -445,8 +445,8 @@ final class CombatEvasion {
 		for (Blaze b : overhead) {
 			double dy = b.getY() - p.getY();
 			double h = Math.hypot(b.getX() - p.getX(), b.getZ() - p.getZ());
-			maxSafeDist = Math.max(maxSafeDist, CombatPolicy.blazeSafeHorizontalDist(dy));
-			if (CombatPolicy.isBlazeSteep(h, dy)) steep = true;
+			maxSafeDist = Math.max(maxSafeDist, ShieldFacing.blazeSafeHorizontalDist(dy));
+			if (ShieldFacing.isBlazeSteep(h, dy)) steep = true;
 			cx += b.getX();
 			cz += b.getZ();
 		}
@@ -655,7 +655,7 @@ final class CombatEvasion {
 		double meleeDist = CombatSensing.nearestMelee(mc, kit, target);
 		if (!seeing.isEmpty() && meleeDist > Survival.MELEE_RANGE) {
 			BlockPos spot = coverRoute.choose(mc, seeing, kit.tick());
-			if (spot != null && CombatPolicy.shouldUseEscapeCover(meleeDist, CombatSensing.nearestThreatTo(mc, kit, target, spot),
+			if (spot != null && Approach.shouldUseEscapeCover(meleeDist, CombatSensing.nearestThreatTo(mc, kit, target, spot),
 				Survival.MELEE_RANGE, ESCAPE_COVER_MIN_DIST)) {
 				owner.tactic("hide_from_" + Combat.id(seeing.getFirst()));
 				if (!p.blockPosition().equals(spot)) owner.goTo(Goals.at(spot), spot);

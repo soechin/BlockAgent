@@ -1,12 +1,12 @@
 package blockagent.game.scan;
 
 
+import blockagent.core.combat.Fighter;
 import blockagent.core.combat.Incoming;
 import blockagent.core.combat.ShieldFacing;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import blockagent.game.combat.ShieldGuard;
@@ -54,12 +54,12 @@ public final class SurvivalScan {
 	private static final WorldSnapshot.Key<Double> STOP_HP = new WorldSnapshot.Key<>();
 	private static final WorldSnapshot.Key<LivingEntity> OUTRUN_CHASER = new WorldSnapshot.Key<>();
 
-	public static CombatPolicy.Difficulty difficulty(LocalPlayer p) {
+	public static Fighter.Difficulty difficulty(LocalPlayer p) {
 		return switch (p.level().getLevelData().getDifficulty()) {
-			case PEACEFUL -> CombatPolicy.Difficulty.PEACEFUL;
-			case EASY -> CombatPolicy.Difficulty.EASY;
-			case NORMAL -> CombatPolicy.Difficulty.NORMAL;
-			case HARD -> CombatPolicy.Difficulty.HARD;
+			case PEACEFUL -> Fighter.Difficulty.PEACEFUL;
+			case EASY -> Fighter.Difficulty.EASY;
+			case NORMAL -> Fighter.Difficulty.NORMAL;
+			case HARD -> Fighter.Difficulty.HARD;
 		};
 	}
 

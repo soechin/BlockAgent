@@ -1,9 +1,9 @@
 package blockagent.core;
 
 
-import blockagent.core.combat.CombatPolicy;
+import blockagent.core.combat.Odds;
 import blockagent.core.entity.MobTable;
-import blockagent.core.combat.CombatPolicy.Difficulty;
+import blockagent.core.combat.Fighter.Difficulty;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -297,7 +297,7 @@ public final class Survival {
 
 	/** 挨一下實際掉多少：照難度調整、扣護甲後再套用保護附魔({@link DamageKind#SONIC} 不受保護減傷)。 */
 	public static double taken(Difficulty difficulty, Hit hit, int armor, double toughness, Protection prot, DamageKind kind) {
-		double raw = CombatPolicy.damageAfterArmor(difficulty.scaledHit(hit.armored()), armor, toughness)
+		double raw = Odds.damageAfterArmor(difficulty.scaledHit(hit.armored()), armor, toughness)
 			+ difficulty.scaledHit(hit.unarmored());
 		return damageAfterProtection(raw, (prot == null ? Protection.NONE : prot).epf(kind));
 	}

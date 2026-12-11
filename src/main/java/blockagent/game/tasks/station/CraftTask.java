@@ -1,9 +1,9 @@
 package blockagent.game.tasks.station;
 
+import blockagent.core.combat.Danger;
 import blockagent.game.step.Kit;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Reach;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.items.Recipes;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
@@ -106,7 +106,7 @@ public final class CraftTask extends Task {
 	}
 
 	private static boolean avoidWalkingForTable(Kit kit, Minecraft mc) {
-		return !mc.player.getAbilities().invulnerable && kit.observation.danger(mc).level() == CombatPolicy.DangerLevel.HIGH;
+		return !mc.player.getAbilities().invulnerable && kit.observation.danger(mc).level() == Danger.Level.HIGH;
 	}
 
 	private static boolean localPlacementVisible(Minecraft mc, BlockPos pos) {

@@ -111,4 +111,62 @@ public final class ShieldFacing {
 		if (h.eta() <= Busy.RAISE_SHIELD || h.eta() == Incoming.NEVER && h.volley()) return URGENCY_IMMINENT;
 		return h.eta() <= SOON_TICKS ? URGENCY_SOON : 1;
 	}
+
+	/** 盾牌只擋正面：跟面對的方向差超過這個角度(cos 值)的射手擋不到。 */
+	public static final double SHIELD_FRONT_COS = 0.0;
+
+	/** 箭的速度大約 1.6 格/tick。 */
+	private static final double ARROW_SPEED = 1.6;
+
+	/** 骷髏放箭後盾牌至少舉這麼久，以及箭的飛行時間外再留的餘裕(放箭到箭出現在客戶端的延遲)。 */
+	private static final int ARROW_HOLD_MIN = 8, ARROW_HOLD_SLACK = 4;
+
+	/** 骷髏放箭後盾牌還要舉幾 tick：箭飛過來的時間再留一點餘裕，最少 8 tick。 */
+	public static int shieldHoldTicks(double distance) {
+		return Math.max(ARROW_HOLD_MIN, (int) Math.ceil(distance / ARROW_SPEED) + ARROW_HOLD_SLACK);
+	}
+
+	/**
+	 * 烈焰使者高出腳底此高度(格)以上時，在正下方已揮不到(眼高 1.62 + 近戰伸手 3.0，再扣碰撞箱餘裕)，
+	 * 且火球幾乎垂直落下。26.3 javap {@code LivingEntity.applyItemBlocking} 以投射物命中座標與玩家腳部的
+	 * 水平向量夾角 ≤ 90° 判盾，站在正下方時火球散射極易打中頭頂後半側而穿透盾牌。
+	 */
+	public static final double BLAZE_OVERHEAD_DY = 3.5;
+	/** 高處烈焰使者的最小安全水平拉開距離(格)：避免落入正下方垂直火球與多隻 360° 夾擊。 */
+	public static final double BLAZE_SAFE_MIN_DIST = 4.5;
+	/** 高處烈焰使者的安全水平/垂直比：水平 ≥ dy × 0.85(入射仰角 ≤ ~50°)確保火球從正面碰撞箱入射並收斂多隻威脅方向。 */
+	public static final double BLAZE_SAFE_SLOPE = 0.85;
+
+	/** 烈焰使者是否高懸在近戰揮不到、正下方舉盾不可靠的高處。 */
+	public static boolean isBlazeOverhead(double dy) {
+		return dy >= BLAZE_OVERHEAD_DY;
+	}
+
+	/** 面對高出腳底 {@code dy} 格的烈焰使者，可穩定舉盾格擋的最小水平距離(格)；低於高處門檻回傳 0。 */
+	public static double blazeSafeHorizontalDist(double dy) {
+		return dy < BLAZE_OVERHEAD_DY ? 0.0 : Math.max(BLAZE_SAFE_MIN_DIST, dy * BLAZE_SAFE_SLOPE);
+	}
+
+	/** 玩家是否正處於高處烈焰使者下方「舉盾不可靠」的陡峭錐內。 */
+	public static boolean isBlazeSteep(double horizDist, double dy) {
+		return isBlazeOverhead(dy) && horizDist < blazeSafeHorizontalDist(dy);
+	}
+
+	/**
+	 * 脫身或撤退時，停下舉盾面向 {@code (faceDx, faceDz)} 安不安全：
+	 * 如果有其他看得到自己的遠程怪在側面/背後(跟舉盾方向夾角超過 90 度)，停下來只會背對牠們挨射，應該繼續跑。
+	 *
+	 * @param archerOffsets 各個看得到自己的遠程怪相對於自己的水平向量 {@code {dx, dz}}
+	 */
+	public static boolean canSafelyStopToShield(double faceDx, double faceDz, List<double[]> archerOffsets) {
+		double fLen = Math.hypot(faceDx, faceDz);
+		if (fLen < 1e-4) return true;
+		double fx = faceDx / fLen, fz = faceDz / fLen;
+		for (double[] a : archerOffsets) {
+			double aLen = Math.hypot(a[0], a[1]);
+			if (aLen < 1e-4) continue;
+			if ((a[0] * fx + a[1] * fz) / aLen < SHIELD_FRONT_COS) return false;
+		}
+		return true;
+	}
 }

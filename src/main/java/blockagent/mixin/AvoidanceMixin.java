@@ -1,7 +1,6 @@
 package blockagent.mixin;
 
 import blockagent.game.nav.PathPolicy;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.game.Agent;
 import blockagent.game.scan.DangerZones;
 import net.minecraft.core.BlockPos;
@@ -55,7 +54,7 @@ public abstract class AvoidanceMixin {
 			}
 			// 只讀主執行緒合成的那一份：保命、撤退或戰鬥時它不帶避怪圈，交戰中的目標也已經排除
 			for (DangerZones.Zone z : policy.threats()) {
-				out.add(ctor.newInstance(z.center(), CombatPolicy.AVOID_COEFFICIENT, z.radius()));
+				out.add(ctor.newInstance(z.center(), DangerZones.AVOID_COEFFICIENT, z.radius()));
 			}
 			for (var cost : policy.burnCosts().entrySet()) {
 				out.add(ctor.newInstance(cost.getKey(), cost.getValue(), 0));

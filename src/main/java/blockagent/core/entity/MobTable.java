@@ -3,7 +3,7 @@ package blockagent.core.entity;
 import blockagent.core.Survival;
 import blockagent.core.Survival.DamageKind;
 import blockagent.core.Survival.Hit;
-import blockagent.core.combat.CombatPolicy.Difficulty;
+import blockagent.core.combat.Fighter.Difficulty;
 import blockagent.core.entity.MobFacts.Kind;
 import blockagent.core.entity.MobFacts.Ranged;
 import blockagent.core.world.Hazards;

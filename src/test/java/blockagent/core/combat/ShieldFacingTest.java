@@ -88,4 +88,40 @@ class ShieldFacingTest {
 		assertNull(ShieldFacing.choose(List.of(new Hit(1, Kind.ARROW, 3, false))), "不知道來向的不算");
 		assertFalse(ShieldFacing.coversAll(List.of()));
 	}
+
+	@Test
+	void shieldHeldThroughArrowFlight() {
+		assertTrue(ShieldFacing.shieldHoldTicks(10) >= 10, "10 格箭要飛 7 tick，盾要舉到箭到");
+		assertEquals(8, ShieldFacing.shieldHoldTicks(1));
+	}
+
+	@Test
+	void stopToShieldWhileEscapingOnlyWhenNoFlankingArchers() {
+		// 單方向射手(正面)與兩隻都在正面扇形：可以停步舉盾
+		assertTrue(ShieldFacing.canSafelyStopToShield(10, 0, java.util.List.of(new double[]{10, 0})));
+		assertTrue(ShieldFacing.canSafelyStopToShield(10, 0, java.util.List.of(new double[]{10, 3}, new double[]{8, -4})));
+		// 背後或超過 90 度側翼有另一隻射手(例如三隻相隔 120 度包圍)：不可停步舉盾，優先跑出射程
+		assertFalse(ShieldFacing.canSafelyStopToShield(0, -12, java.util.List.of(
+			new double[]{0, -12}, new double[]{10, 6}, new double[]{-10, 6})));
+		assertFalse(ShieldFacing.canSafelyStopToShield(10, 0, java.util.List.of(
+			new double[]{10, 0}, new double[]{-10, 0})));
+	}
+
+	@Test
+	void highBlazeOverheadRequiresSafeHorizontalStandoff() {
+		// 低於高處門檻(例如高 3 格、很快落地可砍)：不視為頭頂陡峭區
+		assertFalse(ShieldFacing.isBlazeOverhead(3.0));
+		assertEquals(0.0, ShieldFacing.blazeSafeHorizontalDist(3.0), 1e-9);
+		assertFalse(ShieldFacing.isBlazeSteep(1.5, 3.0));
+		// 高 4 格以上：至少拉開 BLAZE_SAFE_MIN_DIST(4.5 格)
+		assertTrue(ShieldFacing.isBlazeOverhead(4.0));
+		assertEquals(ShieldFacing.BLAZE_SAFE_MIN_DIST, ShieldFacing.blazeSafeHorizontalDist(4.0), 1e-9);
+		assertTrue(ShieldFacing.isBlazeSteep(2.0, 4.0));
+		assertFalse(ShieldFacing.isBlazeSteep(5.0, 4.0));
+		// 高 9 格(生怪磚高懸)：安全水平距離隨高度放大至 9 × 0.85 = 7.65 格
+		assertEquals(9.0 * ShieldFacing.BLAZE_SAFE_SLOPE, ShieldFacing.blazeSafeHorizontalDist(9.0), 1e-9);
+		assertTrue(ShieldFacing.isBlazeSteep(2.0, 9.0));
+		assertTrue(ShieldFacing.isBlazeSteep(6.0, 9.0));
+		assertFalse(ShieldFacing.isBlazeSteep(8.0, 9.0));
+	}
 }

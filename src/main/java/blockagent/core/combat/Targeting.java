@@ -220,11 +220,11 @@ public final class Targeting {
 	}
 
 	/** 先處理要引爆、正在貼身或已攻擊的怪；沒有射線時只有避險類的怪值得處理。 */
-	public static int targetPriority(CombatPolicy.ThreatKind kind, ThreatSignals s, double meleeRange) {
-		if (!s.sees() && (kind != CombatPolicy.ThreatKind.AVOID || s.ghast())) return THREAT_IGNORED;
+	public static int targetPriority(ThreatKind kind, ThreatSignals s, double meleeRange) {
+		if (!s.sees() && (kind != ThreatKind.AVOID || s.ghast())) return THREAT_IGNORED;
 		double d = s.distance();
 		boolean hostile = s.attacked() || s.angry();
-		boolean close = d <= CombatPolicy.MELEE_REACH || (s.fastChaser() && d <= Survival.MELEE_RANGE);
+		boolean close = d <= Odds.MELEE_REACH || (s.fastChaser() && d <= Survival.MELEE_RANGE);
 		return switch (kind) {
 			case EXPLODER -> d <= POINT_BLANK || d <= NEARBY && (hostile || s.approaching())
 				? (s.swelling() ? SWELLING : URGENT) : THREAT_IGNORED;
@@ -272,7 +272,7 @@ public final class Targeting {
 	private static final int SWELLING = 0, URGENT = 1, CLOSE = 2, SHOOTER = 3, APPROACHING = 4;
 
 	/** 貼身：近戰攻擊距離外半格以內，怪下一步就打得到。 */
-	public static final double POINT_BLANK = CombatPolicy.BOW_CONTINUE_MIN_DIST;
+	public static final double POINT_BLANK = Tactics.BOW_CONTINUE_MIN_DIST;
 
 	/** 近身：走路的怪(0.23 格/tick 上下)一秒多就貼上來的距離；算近戰壓力、清近戰怪也看這個範圍。 */
 	public static final double NEARBY = 6;
@@ -316,12 +316,12 @@ public final class Targeting {
 	}
 
 	/**
-	 * 追擊遠程怪因周圍近戰怪過多而算出 {@link CombatPolicy.RangedStance#COVER} 時，是否可改先清除貼身近戰怪(而非整群脫身)：
-	 * 面向該近戰怪、計入全部 6 格內近戰怪與側後方未擋住射手後仍符合 {@link CombatPolicy#worthFighting} 才切過去先打。
+	 * 追擊遠程怪因周圍近戰怪過多而算出 {@link RangedStance#COVER} 時，是否可改先清除貼身近戰怪(而非整群脫身)：
+	 * 面向該近戰怪、計入全部 6 格內近戰怪與側後方未擋住射手後仍符合 {@link Odds#worthFighting} 才切過去先打。
 	 */
-	public static boolean shouldClearMeleeBeforeRanged(CombatPolicy.Fighter me, double meleeHp, double meleeDist,
-		List<CombatPolicy.MeleeThreat> allMelee, double exposedFacingMelee, int meleeArmor, double meleeToughness) {
+	public static boolean shouldClearMeleeBeforeRanged(Fighter me, double meleeHp, double meleeDist,
+		List<Odds.MeleeThreat> allMelee, double exposedFacingMelee, int meleeArmor, double meleeToughness) {
 		return !allMelee.isEmpty()
-			&& CombatPolicy.worthFighting(me, meleeHp, meleeDist, allMelee, exposedFacingMelee, false, meleeArmor, meleeToughness);
+			&& Odds.worthFighting(me, meleeHp, meleeDist, allMelee, exposedFacingMelee, false, meleeArmor, meleeToughness);
 	}
 }

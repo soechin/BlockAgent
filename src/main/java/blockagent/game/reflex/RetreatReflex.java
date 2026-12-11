@@ -10,7 +10,7 @@ import blockagent.core.reflex.ReflexPolicy;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.WorldSnapshot;
 import blockagent.game.scan.Sighting;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.game.ActionLog;
 import blockagent.game.scan.SurvivalScan;
 import blockagent.game.combat.Combat;

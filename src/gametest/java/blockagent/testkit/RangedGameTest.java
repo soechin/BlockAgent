@@ -1,7 +1,6 @@
 package blockagent.testkit;
 
 import blockagent.core.combat.Tactics;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.Inv;
 
@@ -347,7 +346,7 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 拉弓到一半目標跨進起拉門檻({@link Tactics#MELEE_BOW_MIN_DIST} = 6 格)但仍在續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)外，
+	 * 拉弓到一半目標跨進起拉門檻({@link Tactics#MELEE_BOW_MIN_DIST} = 6 格)但仍在續拉下限({@link Tactics#BOW_CONTINUE_MIN_DIST} = 3.5 格)外，
 	 * 照樣射完這一箭、真的用掉一支箭。
 	 * 簡化：殭屍沒有 AI，用 tp 直接從 10 格移到 5 格。
 	 */
@@ -359,7 +358,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "hunt", args("target", "zombie", "wait_sec", 0));
 		check(k.waitUntil(100, mc -> mc.player.getUseItem().is(Items.BOW) && mc.player.getTicksUsingItem() >= 8),
 			"應在殭屍進入門檻前先蓄力：" + since(k, mark));
-		int insideStartOutsideContinue = (int) Math.ceil(CombatPolicy.BOW_CONTINUE_MIN_DIST) + 1; // 5 格：介於 3.5 與 6 之間
+		int insideStartOutsideContinue = (int) Math.ceil(Tactics.BOW_CONTINUE_MIN_DIST) + 1; // 5 格：介於 3.5 與 6 之間
 		check(insideStartOutsideContinue < Tactics.MELEE_BOW_MIN_DIST, "測試距離應小於起拉門檻");
 		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(insideStartOutsideContinue, 0, 0)));
 		check(waitLog(k, mark, "hunt_shoot", 30), "移進起拉門檻後仍應放完這箭：" + since(k, mark));
@@ -407,12 +406,12 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 拉弓時目標貼進續拉下限({@link CombatPolicy#BOW_CONTINUE_MIN_DIST} = 3.5 格)內：收弓並記下原因，不算一次射擊。
+	 * 拉弓時目標貼進續拉下限({@link Tactics#BOW_CONTINUE_MIN_DIST} = 3.5 格)內：收弓並記下原因，不算一次射擊。
 	 * 簡化：殭屍沒有 AI，用 tp 直接貼過來。
 	 */
 	private void logDrawCancelWhenTargetCloses(TestKit k, BlockPos c) throws Exception {
 		int mark = startDrawingAtZombie(k, c, false);
-		int tooClose = (int) Math.floor(CombatPolicy.BOW_CONTINUE_MIN_DIST) - 1; // 2 格 < 3.5 格
+		int tooClose = (int) Math.floor(Tactics.BOW_CONTINUE_MIN_DIST) - 1; // 2 格 < 3.5 格
 		k.cmd("tp @e[type=minecraft:zombie] " + TestKit.pos(c.offset(tooClose, 0, 0)));
 		check(waitLog(k, mark, "reason=target_too_close", 40), "目標貼近應留下收弓原因：" + since(k, mark));
 		check(!since(k, mark).contains("hunt_shoot"), "貼近而收弓時不應計一次射擊：" + since(k, mark));

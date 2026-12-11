@@ -7,8 +7,7 @@ import blockagent.game.act.Hands;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.Sighting;
 import blockagent.game.scan.RangedItems;
-import blockagent.core.combat.CombatPolicy;
-import blockagent.core.combat.CombatPolicy.ThreatKind;
+import blockagent.core.combat.ThreatKind;
 import blockagent.game.scan.Threats;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.Minecraft;
@@ -34,7 +33,7 @@ import java.util.List;
  * 盾牌守備：每 tick 檢查遠程拉弓、飛來投射物與烈焰使者連射，決定是否舉盾及最佳朝向。
  * <ul>
  *   <li>16 格內看得到自己的遠程怪拉弓 10 tick 以上才開始擋(骷髏 20 tick 放箭、盾要舉 5 tick 生效，再留伺服器延遲)。</li>
- *   <li>放箭之後盾牌照樣舉著，直到箭飛到({@link CombatPolicy#shieldHoldTicks})；不會在箭還在空中時收盾。</li>
+ *   <li>放箭之後盾牌照樣舉著，直到箭飛到({@link ShieldFacing#shieldHoldTicks})；不會在箭還在空中時收盾。</li>
  *   <li>24 格內非自己射出的箭、三叉戟、火球或界伏蚌子彈，依原版加速度/重力模擬 {@link #PREDICT_TICKS} tick 內會進碰撞箱即擋。</li>
  *   <li>看得到自己的烈焰使者快射或正在連射({@link BlazeWatch})：第一發前 8 tick 舉盾至熄火，連射與飛來火球一律舉盾格擋不放盾閃避。</li>
  *   <li>原版盾牌水平格擋角為視線左右各 90 度({@code LivingEntity.applyItemBlocking})，且判定點為投射物命中座標而非射手中心；
@@ -115,7 +114,7 @@ public final class ShieldGuard {
 			LivingEntity le = (LivingEntity) e;
 			double d = e.distanceTo(p);
 			if (d > DRAW_RANGE || le.getTicksUsingItem() < DRAW_TICKS || !p.hasLineOfSight(e)) continue;
-			holdUntil = Math.max(holdUntil, now + CombatPolicy.shieldHoldTicks(d));
+			holdUntil = Math.max(holdUntil, now + ShieldFacing.shieldHoldTicks(d));
 			boolean bow = RangedItems.isBow(le.getUseItem());
 			if (!bow) onlyArrows = false;
 			// 骷髏拉滿 20 tick 放箭：推算還有幾 tick
@@ -144,7 +143,7 @@ public final class ShieldGuard {
 			Vec3 toProj = e.position().subtract(p.position());
 			Vec3 dir = new Vec3(toProj.x, 0, toProj.z).lengthSqr() > 1e-4 ? toProj : e.getDeltaMovement().scale(-1);
 			if (e instanceof AbstractHurtingProjectile
-				&& CombatPolicy.isBlazeSteep(Math.hypot(toProj.x, toProj.z), e.getY() - p.getY())) {
+				&& ShieldFacing.isBlazeSteep(Math.hypot(toProj.x, toProj.z), e.getY() - p.getY())) {
 				steepOverhead = true;
 			}
 			note(owner instanceof LivingEntity ? owner : null,
@@ -165,7 +164,7 @@ public final class ShieldGuard {
 			onlyArrows = false;
 			int next = blazeWatch.nextShotIn(b, now);
 			Vec3 toBlaze = b.position().subtract(p.position());
-			if (CombatPolicy.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
+			if (ShieldFacing.isBlazeSteep(Math.hypot(toBlaze.x, toBlaze.z), b.getY() - p.getY())) {
 				steepOverhead = true;
 			}
 			note(b, new Incoming.Hit(b.getId(), Incoming.Kind.FIREBALL, next >= 0 ? next : Incoming.NEVER, true), toBlaze);
@@ -322,7 +321,7 @@ public final class ShieldGuard {
 			if (!Threats.shieldBlocks(e)) return false;
 			offsets.add(new double[]{e.getX() - p.getX(), e.getZ() - p.getZ()});
 		}
-		return CombatPolicy.canSafelyStopToShield(faceDx, faceDz, offsets);
+		return ShieldFacing.canSafelyStopToShield(faceDx, faceDz, offsets);
 	}
 
 	/** 舉盾擋的做法(戰鬥與撤退共用)：對準這個 tick 要擋的來向({@link #faceAt})再舉盾。 */

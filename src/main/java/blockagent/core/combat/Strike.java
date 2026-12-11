@@ -109,4 +109,32 @@ public final class Strike {
 		if (!f.frontIsTarget() && f.frontAtLanding() < land) return false;
 		return !(swing != null && f.targetInItsReach() && swing.eta() < land);
 	}
+
+	/** 攻擊冷卻回到這個比例才出手：原版冷卻比例超過 0.9 才算蓄滿，能暴擊與橫掃(javap 26.3 {@code Player.attack} 的 0.9F)。 */
+	public static final float READY_SWING = 0.9f;
+
+	/** 冷卻回到這個比例就起跳：跳劈滯空 {@link Busy#CRIT_AIR} tick，劍(冷卻 12.5 tick)剩下的四成是 5 tick，落下時已經回滿。 */
+	public static final float JUMP_SWING = 0.6f;
+
+	/** 原版空中水平阻力 0.91 累計 {@link Busy#CRIT_AIR} tick 的水平位移倍率：(1 - 0.91^7) / (1 - 0.91)。 */
+	public static final double CRIT_AIR_DRIFT = (1.0 - Math.pow(0.91, Busy.CRIT_AIR)) / (1.0 - 0.91);
+
+	/**
+	 * 現在要不要起跳準備跳劈：站在地上、不在水裡或梯子上、頭上有空間、武器值得跳(劍、斧)、
+	 * 冷卻回到 0.6 以上(落下時剛好滿)，而且沒有在擋箭。冷卻已經滿了也跳：每一下都把怪擊退，重新貼上時冷卻總是滿的，
+	 * 滿了就不跳的話幾乎打不出暴擊，多等半秒換 1.5 倍傷害划算。跳起來這段時間會不會挨打另看 {@link Strike}。
+	 */
+	public static boolean shouldJumpForCrit(boolean onGround, boolean inFluid, boolean climbing, boolean headroom,
+		double attackInterval, float cooldown, boolean guarding) {
+		return onGround && !inFluid && !climbing && headroom && attackInterval >= Fighter.CRIT_MIN_INTERVAL && cooldown >= JUMP_SWING
+			&& !guarding;
+	}
+
+	/**
+	 * 跳起來之後什麼時候砍：已經往下掉了一段而且冷卻滿了。原版暴擊要 {@code fallDistance > 0}
+	 * (javap 26.3 {@code Player.canCriticalAttack})；剛轉成往下的那一 tick 速度已是負的但還沒往下移，那時砍不會暴擊(gametest 實測)。
+	 */
+	public static boolean critReady(boolean onGround, double fallDistance, float cooldown) {
+		return !onGround && fallDistance > 0 && cooldown >= READY_SWING;
+	}
 }

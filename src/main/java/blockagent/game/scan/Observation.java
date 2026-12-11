@@ -1,6 +1,8 @@
 package blockagent.game.scan;
 
 
+import blockagent.core.combat.Readiness;
+import blockagent.core.combat.Danger;
 import blockagent.core.EventQueue;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -12,7 +14,6 @@ import blockagent.game.Inv;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.items.BookReader;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.DayClock;
 import blockagent.core.Event;
 import blockagent.core.result.Kv;
@@ -250,11 +251,11 @@ public final class Observation {
 		return new LocalLight(feet, outdoors, blockLight, skyLight, dark);
 	}
 
-	public CombatPolicy.Danger danger(Minecraft mc) {
-		return danger(mc, CombatPolicy.readiness(Combat.assess(mc.player)), localLight(mc));
+	public Danger danger(Minecraft mc) {
+		return danger(mc, Readiness.of(Combat.assess(mc.player)), localLight(mc));
 	}
 
-	private CombatPolicy.Danger danger(Minecraft mc, CombatPolicy.Readiness r, LocalLight light) {
+	private Danger danger(Minecraft mc, Readiness r, LocalLight light) {
 		LocalPlayer p = mc.player;
 		int hostiles = 0;
 		for (Sighting sighting : Sense.now(mc).threats(24)) {
@@ -262,16 +263,16 @@ public final class Observation {
 		}
 		// 血還沒回到回來線(停手線 + 6，ARCHITECTURE §5.1)就算 hp_low
 		boolean hpLow = SurvivalScan.hp(p) < SurvivalScan.recoverHp(mc);
-		return CombatPolicy.danger(light.dark(), light.outdoors(), hostiles, hpLow, r.gear());
+		return Danger.of(light.dark(), light.outdoors(), hostiles, hpLow, r.gear());
 	}
 
 	private Kv dangerKv(Minecraft mc) {
 		LocalLight light = localLight(mc);
-		CombatPolicy.Readiness r = CombatPolicy.readiness(Combat.assess(mc.player));
+		Readiness r = Readiness.of(Combat.assess(mc.player));
 		return dangerKv(danger(mc, r, light), r, light);
 	}
 
-	private static Kv dangerKv(CombatPolicy.Danger d, CombatPolicy.Readiness r, LocalLight light) {
+	private static Kv dangerKv(Danger d, Readiness r, LocalLight light) {
 		return Kv.of().put("danger", d.label()).put("reasons", d.reasons().isEmpty() ? "none" : String.join(",", d.reasons()))
 			.put("gear", r.label()).put("missing", r.missing().isEmpty() ? "none" : String.join(",", r.missing()))
 			.add(light.values());
@@ -893,7 +894,7 @@ public final class Observation {
 				// 黃昏開始：離地表生怪約 1 分鐘，晴天 12542 起可以睡
 				nightReported = true;
 				String sleepIn = DayClock.sleepCountdown(clock);
-				CombatPolicy.Readiness r = CombatPolicy.readiness(Combat.assess(p));
+				Readiness r = Readiness.of(Combat.assess(p));
 				events.add("night_falling", Event.Level.BATCH,
 					DayClock.describe(clock) + (sleepIn != null ? " " + sleepIn : "") + " " + Kv.of().put("gear", r.label())
 						.put("missing", r.missing().isEmpty() ? "none" : String.join(",", r.missing()))
@@ -946,16 +947,16 @@ public final class Observation {
 		boolean lightNotice = darkSince >= 0 && tick - darkSince == LOW_LIGHT_NOTICE_TICKS;
 		if (!lightNotice && tick % DANGER_CHECK_INTERVAL_TICKS != 0) return;
 
-		CombatPolicy.Readiness readiness = CombatPolicy.readiness(Combat.assess(mc.player));
-		CombatPolicy.Danger danger = danger(mc, readiness, light);
-		if (danger.level() == CombatPolicy.DangerLevel.LOW) {
+		Readiness readiness = Readiness.of(Combat.assess(mc.player));
+		Danger danger = danger(mc, readiness, light);
+		if (danger.level() == Danger.Level.LOW) {
 			dangerReported = false;
 			return;
 		}
 
 		String type;
 		String hint;
-		if (danger.level() == CombatPolicy.DangerLevel.HIGH) {
+		if (danger.level() == Danger.Level.HIGH) {
 			if (dangerReported) return;
 			dangerReported = true;
 			type = "danger_rising";

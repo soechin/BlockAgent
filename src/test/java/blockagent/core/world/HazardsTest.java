@@ -1,8 +1,8 @@
 package blockagent.core.world;
 
 
+import blockagent.core.combat.Fighter;
 import blockagent.core.Survival;
-import blockagent.core.combat.CombatPolicy;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.combat.DragonPolicy.Cloud;
 import org.junit.jupiter.api.Test;
@@ -263,9 +263,9 @@ class HazardsTest {
 		double raw = Hazards.explosionDamage(Hazards.CREEPER_POWER, 2.5, 1);
 		assertEquals(20.40, raw, 0.01);
 		// 全鐵普通扣甲後 16.48(滿血也剩不到 4)，全鑽普通 8.24，全鐵困難 26.92 直接死
-		assertEquals(16.48, Survival.taken(CombatPolicy.Difficulty.NORMAL, new Survival.Hit(raw, 0), 15, 0), 0.01);
-		assertEquals(8.24, Survival.taken(CombatPolicy.Difficulty.NORMAL, new Survival.Hit(raw, 0), 20, 8), 0.01);
-		assertEquals(26.92, Survival.taken(CombatPolicy.Difficulty.HARD, new Survival.Hit(raw, 0), 15, 0), 0.01);
+		assertEquals(16.48, Survival.taken(Fighter.Difficulty.NORMAL, new Survival.Hit(raw, 0), 15, 0), 0.01);
+		assertEquals(8.24, Survival.taken(Fighter.Difficulty.NORMAL, new Survival.Hit(raw, 0), 20, 8), 0.01);
+		assertEquals(26.92, Survival.taken(Fighter.Difficulty.HARD, new Survival.Hit(raw, 0), 15, 0), 0.01);
 		// 貼身 43，6 格整還有 1，6.01 格外 0：碰到是 ≤ 6，落腳點與算離開是 6 格外
 		assertEquals(43, Hazards.explosionDamage(Hazards.CREEPER_POWER, 0, 1), 1e-9);
 		assertEquals(1, Hazards.explosionDamage(Hazards.CREEPER_POWER, 6, 1), 1e-9);
