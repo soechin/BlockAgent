@@ -1,17 +1,13 @@
 package blockagent.core.combat;
 
+import java.util.function.Predicate;
 import blockagent.core.Survival;
 import java.util.List;
 
 /**
- * 現在該對付誰。換目標的理由只有下面這幾種，由上往下越來越不急；每一種的條件都寫在這個類別：
- * <ol>
- *   <li>更急的威脅：每隻看得到的怪照 {@link #targetPriority} 排優先度(數字越小越急)，同級再照 {@link #ranksBefore} 排；
- *       自衛每半秒重看一次，照 {@link #takesOver} 決定要不要換過去。</li>
- *   <li>先到的近戰怪：混戰中別的近戰怪會比自己下一刀更早打到({@link #shouldSwitchMeleeFront})。</li>
- *   <li>追兵：追遠程怪途中被近戰怪貼上({@link #shouldFightPursuer}、{@link #shouldCheckPursuer})，處理完再回頭追。</li>
- *   <li>先清近戰怪：遠程怪身邊近戰怪太多時，打得贏就先清掉貼身的({@link #shouldClearMeleeBeforeRanged})。</li>
- * </ol>
+ * 現在該對付誰。每個 tick 把附近每一隻怪(包含現在的目標)整理成同一份評分資料({@link Rival})，由 {@link #choose} 一次決定
+ * 要不要換目標、為什麼換({@link Why})；還沒開打時挑第一個對象({@link #mostUrgent})用的也是同一份資料。
+ * 追遠程怪途中被近戰怪貼上時何時回頭打牠另看 {@link #shouldFightPursuer}、{@link #shouldCheckPursuer}(處理完再回頭追)。
  */
 public final class Targeting {
 	/** 改打先到的近戰怪之後，這麼久(1 秒，約兩次出手)內不再換，免得兩隻輪流貼上來時每一下換一次、誰也打不死。 */
@@ -21,7 +17,140 @@ public final class Targeting {
 	}
 
 	/**
-	 * 自衛重看威脅時，挑到的那一隻要不要取代現在的目標。
+	 * 附近的一隻怪這個 tick 的評分資料。每一隻(包含現在的目標)都是同一份，換不換目標只看這些。
+	 *
+	 * @param priority   有多急({@link #targetPriority}，數字越小越急)；不必處理是 {@link #THREAT_IGNORED}
+	 * @param distance   離自己幾格
+	 * @param walks      走過來打的(近戰怪、被惹毛的中立生物)
+	 * @param arrivesIn  幾 tick 後打得到自己(來襲時間表)；不在表上是 {@link Incoming#NEVER}
+	 * @param front      站位算出來最先貼上來的那一隻
+	 * @param pursues    追遠程怪時算追兵的：6 格內、看得到、同一層、正在貼近的近戰怪
+	 * @param unshakable 跑不掉、而且看得到的追兵
+	 * @param winnable   拖住自己的近戰怪，算過勝算打得贏
+	 */
+	public record Rival(int id, int priority, double distance, double hp, boolean walks, int arrivesIn, boolean front, boolean pursues,
+		boolean unshakable, boolean winnable) {
+		/** 只有威脅評分、沒有戰鬥中的站位資訊(還沒開打時挑第一個對象用)。 */
+		public Rival(int id, int priority, double distance, double hp, boolean walks) {
+			this(id, priority, distance, hp, walks, Incoming.NEVER, false, false, false, false);
+		}
+	}
+
+	/** 換目標的理由。 */
+	public enum Why {
+		/** 有比當初挑中現在目標時更急的威脅。 */
+		MORE_URGENT,
+		/** 混戰中別的近戰怪會比自己下一刀更早打到。 */
+		FRONT_RUNNER,
+		/** 想拉開距離(脫身、找掩體)卻被跑不掉的怪追著：回頭先打牠。 */
+		CHASER,
+		/** 遠程怪身邊的近戰怪拖住自己，而那隻打得贏：先清掉牠。 */
+		CLEAR_FIRST
+	}
+
+	/** 改打誰、為什麼。 */
+	public record Pick(Rival rival, Why why) {
+	}
+
+	/** 目前這場戰鬥的狀態：{@link #choose} 看的事實，問到才算。 */
+	public interface Fight {
+		/** 現在目標的實體編號。 */
+		int target();
+
+		/** 現在的目標已經死了或不見了。 */
+		boolean targetGone();
+
+		/** 現在的目標當初被挑中時有多急；要比這更急才值得換。 */
+		int engagedPriority();
+
+		/** 現在的目標是會在自己下一刀前後打到自己的近戰怪：這時轉身會被牠從背後打。 */
+		boolean holdingFront();
+
+		/** 主動狩獵：只打指定的目標，不換。 */
+		boolean hunting();
+
+		/** 正在脫身。 */
+		boolean outmatched();
+
+		/** 脫身只是因為放棄深水裡的目標。 */
+		boolean leavingDeepWater();
+
+		/** 附近有跑不掉的怪。 */
+		boolean cannotOutrun();
+
+		/** 正在追遠程怪(目標是遠程怪，或為了處理追兵暫時放下的遠程怪還在)。 */
+		boolean rangedPursuit();
+
+		/** 對遠程怪算下來該找掩體。 */
+		boolean wantsCover();
+
+		/** 上次改打先到的近戰怪之後過了幾 tick。 */
+		long ticksSinceFrontSwitch();
+
+		/** 離現在的目標幾格。 */
+		double distance();
+
+		/** 看得到現在的目標。 */
+		boolean sees();
+
+		double targetHp();
+
+		/** 手上最好的武器一下的傷害。 */
+		double weaponDamage();
+
+		/** 走過來的近戰怪最快幾 tick 後打得到自己。 */
+		int nextMelee();
+
+		/** 自己下一刀出得了手的時間(冷卻加上舉盾的餘裕)：近戰怪比這更早到才算「先到」。 */
+		int strikeWindow();
+	}
+
+	/** 最該處理的那一隻(還沒開打時就是第一個對象)；沒有該處理的回傳 null。 */
+	public static Rival mostUrgent(List<Rival> rivals, double weaponDamage) {
+		Rival best = null;
+		for (Rival r : rivals) {
+			if (r.priority() == THREAT_IGNORED) continue;
+			if (best == null || ranksBefore(r.priority(), r.distance(), r.hp(), best.priority(), best.distance(), best.hp(), weaponDamage)) best = r;
+		}
+		return best;
+	}
+
+	/**
+	 * 這個 tick 要不要改打別隻；不換回傳 null。主動狩獵不換。其餘照下面的順序，第一個成立的算數：
+	 * <ol>
+	 *   <li>更急的威脅({@link #takesOver})：脫身中也會換。</li>
+	 *   <li>脫身中：被跑不掉的怪追著就回頭打牠(只是放棄深水目標時沒有東西在追，不回頭)。</li>
+	 *   <li>追遠程怪：算下來該找掩體時，被跑不掉的怪追著就回頭打牠，否則拖住自己的近戰怪打得贏就先清牠。
+	 *       其餘的近戰壓力當追兵處理({@link #shouldFightPursuer})。</li>
+	 *   <li>近戰混戰：別的近戰怪先到、值得換({@link #shouldSwitchMeleeFront})，而且離上次這樣換已經過了 {@link #FRONT_COOLDOWN}。</li>
+	 * </ol>
+	 */
+	public static Pick choose(Fight f, List<Rival> rivals) {
+		if (f.hunting()) return null;
+		Rival urgent = mostUrgent(rivals, f.weaponDamage());
+		// 追遠程怪時的近戰怪由追兵那一套處理，不因為牠靠近就整個換過去
+		if (urgent != null && takesOver(urgent.priority(), f.engagedPriority(), urgent.id() == f.target(), f.targetGone(), f.holdingFront(),
+			f.rangedPursuit() && !f.outmatched() && urgent.walks())) {
+			return new Pick(urgent, Why.MORE_URGENT);
+		}
+		if (f.outmatched()) return !f.leavingDeepWater() && f.cannotOutrun() ? first(f, rivals, Rival::unshakable, Why.CHASER) : null;
+		if (f.rangedPursuit()) {
+			if (!f.wantsCover()) return null;
+			return f.cannotOutrun() ? first(f, rivals, Rival::unshakable, Why.CHASER) : first(f, rivals, Rival::winnable, Why.CLEAR_FIRST);
+		}
+		Pick front = first(f, rivals, Rival::front, Why.FRONT_RUNNER);
+		if (front == null || f.ticksSinceFrontSwitch() < FRONT_COOLDOWN) return null;
+		return shouldSwitchMeleeFront(f.distance(), f.sees(), f.targetHp(), front.rival().hp(), f.weaponDamage(), f.nextMelee(), f.strikeWindow())
+			? front : null;
+	}
+
+	private static Pick first(Fight f, List<Rival> rivals, Predicate<Rival> which, Why why) {
+		for (Rival r : rivals) if (r.id() != f.target() && which.test(r)) return new Pick(r, why);
+		return null;
+	}
+
+	/**
+	 * 最該處理的那一隻要不要取代現在的目標。
 	 * 現在的目標沒了就換；否則要比當初挑中現在目標時更急才換。兩種情況不換：
 	 * 現在的目標是快打到自己的近戰怪({@code holdingFront})，只有快爆的苦力怕或要躲的(優先度 0、1)才值得轉身；
 	 * 候選是戰鬥自己會當追兵處理的近戰怪({@code handledAsPursuer})。

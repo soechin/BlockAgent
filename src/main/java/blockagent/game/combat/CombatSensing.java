@@ -63,14 +63,25 @@ final class CombatSensing {
 	 * 不是敵對生物、但剛打過自己的(狼、蜜蜂、鐵傀儡…)也算，受保護的寵物除外。終界龍不挑(S4.2o：只由 hunt(target=ender_dragon) 處理)。
 	 */
 	static Combat.Threat pickThreat(Minecraft mc, Agent a, Predicate<Entity> ignore) {
+		List<Combat.Rival> seen = survey(mc, a, ignore);
+		List<Targeting.Rival> scores = new ArrayList<>();
+		for (Combat.Rival r : seen) scores.add(r.score());
+		Targeting.Rival best = Targeting.mostUrgent(scores, Inv.bestWeapon(mc.player, s -> true).damage());
+		if (best == null) return null;
+		Combat.Rival pick = seen.get(scores.indexOf(best));
+		return new Combat.Threat(pick.entity(), best.priority(), pick.why());
+	}
+
+	/**
+	 * 這個 tick 附近每一隻可能要處理的怪與牠的威脅評分({@link Targeting#targetPriority})：挑第一個對象、戰鬥中換目標都讀這一份。
+	 * 16 格內的敵對生物與剛打過自己的，加上射程比 16 格遠而且打得到自己的；{@code ignore} 說不算的不列。
+	 */
+	static List<Combat.Rival> survey(Minecraft mc, Agent a, Predicate<Entity> ignore) {
 		LocalPlayer p = mc.player;
 		WorldSnapshot snapshot = Sense.now(mc);
 		Entity attacker = snapshot.attacker();
 		boolean bow = Bow.ready(p);
-		double weaponDamage = Inv.bestWeapon(p, s -> true).damage();
-		Combat.Threat best = null;
-		double bestD = Double.MAX_VALUE;
-		double bestHp = Double.MAX_VALUE;
+		List<Combat.Rival> out = new ArrayList<>();
 		List<Entity> candidates = new ArrayList<>(snapshot.around(Combat.TRIGGER_RANGE, e -> e instanceof LivingEntity && e.isAlive() && !(e instanceof EnderDragon)
 				&& (e instanceof Enemy || (e == attacker && !RuleGuard.isProtectedEntity(e)))));
 		// 射程比 16 格遠的怪(地獄幽靈、烈焰使者、旋風人、界伏蚌)：在牠打得到自己的距離內就要處理
@@ -101,9 +112,6 @@ final class CombatSensing {
 			boolean fastChaser = (kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL) && SurvivalScan.isFastChaser(p, le, d);
 			int priority = Targeting.targetPriority(kind, new Targeting.ThreatSignals(d, los, hurtMe, angry, approaching, swelling,
 				e instanceof Ghast, canAnswer, fastChaser), Combat.MELEE_RANGE);
-			double hp = le.getHealth();
-			if (priority == Targeting.THREAT_IGNORED
-				|| best != null && !Targeting.ranksBefore(priority, d, hp, best.priority(), bestD, bestHp, weaponDamage)) continue;
 			String reason = switch (kind) {
 				case EXPLODER -> swelling ? "swelling" : "approaching";
 				case AVOID -> e instanceof Ghast ? "targeting_you" : "to_avoid";
@@ -111,11 +119,10 @@ final class CombatSensing {
 				case NEUTRAL -> "angry";
 				case MELEE -> "close";
 			};
-			best = new Combat.Threat(le, priority, Combat.id(e) + " " + reason + " dist=" + Combat.fmt(d));
-			bestD = d;
-			bestHp = hp;
+			out.add(new Combat.Rival(le, new Targeting.Rival(e.getId(), priority, d, le.getHealth(),
+				kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL), Combat.id(e) + " " + reason + " dist=" + Combat.fmt(d)));
 		}
-		return best;
+		return out;
 	}
 
 	/** 勝算用：stopHp 是現在的停手線({@link SurvivalScan#stopHp})，打完要留這麼多血。 */

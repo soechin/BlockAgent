@@ -23,8 +23,8 @@ public final class Tactics {
 		DODGE_SHOT,
 		/** 遠程攻擊與近戰怪前後腳到：挑一個兩邊都擋得住的朝向舉盾。 */
 		SHIELD_BOTH,
-		/** 別的近戰怪先貼上來：改打牠。 */
-		SWITCH_FRONT,
+		/** 有更該打的(更急的威脅，或別的近戰怪先貼上來)：改打牠。 */
+		SWITCH_TARGET,
 		/** 烈焰使者在頭頂，盾擋不到：找掩體或水平拉開。 */
 		LEAVE_STEEP_FIRE,
 		/** 射手從兩邊夾擊，盾只擋得住一邊：來得及就躲進掩體。 */
@@ -180,17 +180,11 @@ public final class Tactics {
 		/** 那個朝向同時擋得住遠程攻擊與最先到的近戰怪。 */
 		boolean facingCoversAll();
 
-		/** 最先貼上來的近戰怪不是現在的目標。 */
-		boolean frontIsOther();
-
 		/** 正在追遠程怪(目標是遠程怪，或為了處理追兵暫時放下的遠程怪還在)。 */
 		boolean rangedPursuit();
 
-		/** 上次改打先到的近戰怪之後過了幾 tick。 */
-		long ticksSinceFrontSwitch();
-
-		/** 先到的那隻值得改打({@link Targeting#shouldSwitchMeleeFront})。 */
-		boolean frontDeservesSwitch();
+		/** 這個 tick 目標層說該改打別隻的理由({@link Targeting#choose})；不必換是 null。 */
+		Targeting.Why switchReason();
 
 		/** 烈焰使者在頭頂的陡峭區內，盾擋不到。 */
 		boolean steepOverhead();
@@ -229,9 +223,6 @@ public final class Tactics {
 
 		/** 對遠程怪現在的打法(已照處境修正，見 {@link #settle})。 */
 		CombatPolicy.RangedStance stance();
-
-		/** 附近有一隻拖住自己、而且打得贏的近戰怪。 */
-		boolean winnableMeleeNearby();
 
 		/** 困難難度。 */
 		boolean hardDifficulty();
@@ -285,8 +276,7 @@ public final class Tactics {
 			case LEAVE_SUBMERGED -> s.targetSubmerged() && !s.outmatched() && !s.canShootSubmerged();
 			case DODGE_SHOT -> dodgesInsteadOfShielding(s) && !strikesNow(s);
 			case SHIELD_BOTH -> shieldsBothWays(s);
-			case SWITCH_FRONT -> !s.hunting() && !s.outmatched() && !s.rangedPursuit() && s.frontIsOther()
-				&& s.ticksSinceFrontSwitch() >= Targeting.FRONT_COOLDOWN && s.frontDeservesSwitch();
+			case SWITCH_TARGET -> s.switchReason() == Targeting.Why.MORE_URGENT || s.switchReason() == Targeting.Why.FRONT_RUNNER;
 			case LEAVE_STEEP_FIRE -> s.guarding() && !s.outmatched() && s.steepOverhead();
 			case TAKE_COVER -> s.guarding() && !s.outmatched() && s.crossfire() && s.coverReachable();
 			case SHIELD -> s.guarding() && !strikesNow(s);
@@ -302,8 +292,8 @@ public final class Tactics {
 			case KITE -> s.style() == Style.MELEE;
 			case SHOOT -> shoots(s);
 			case AMBUSH -> s.style() == Style.RANGED && s.stance() == CombatPolicy.RangedStance.AMBUSH;
-			case FACE_CHASER -> covers(s) && !s.hunting() && s.cannotOutrun();
-			case CLEAR_MELEE -> covers(s) && !s.hunting() && s.winnableMeleeNearby();
+			case FACE_CHASER -> covers(s) && s.switchReason() == Targeting.Why.CHASER;
+			case CLEAR_MELEE -> covers(s) && s.switchReason() == Targeting.Why.CLEAR_FIRST;
 			case GIVE_UP -> covers(s) || s.style() == Style.MELEE && oddsAgainst(s);
 			case WATER_FIGHT -> s.style() == Style.MELEE && s.waterFight();
 			case WIND_UP -> s.style() == Style.CREEPER && !s.windingUp() && s.sees() && s.inReach() && s.ableToSprintOff() && s.windUpGap();
@@ -387,7 +377,7 @@ public final class Tactics {
 		return switch (reached) {
 			case DODGE_SHOT -> !tooCloseToGuard(s);
 			case SHIELD_BOTH -> !s.outmatched() || s.safeToStop();
-			case SWITCH_FRONT -> !(bothWaysDue(s) && s.strikeGap());
+			case SWITCH_TARGET -> !(bothWaysDue(s) && s.strikeGap());
 			default -> true;
 		};
 	}

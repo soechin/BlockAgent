@@ -1,6 +1,5 @@
 package blockagent.game.reflex;
 
-import blockagent.core.combat.Targeting;
 import blockagent.core.reflex.DefenseLoot;
 import blockagent.core.reflex.DefenseCooldown;
 import blockagent.core.nav.Goal;
@@ -48,8 +47,6 @@ final class DefenseReflex implements Reflex {
 
 	private Combat combat;
 	private Combat.Threat pendingThreat;
-	/** 目前目標被挑中時的優先度(越小越危險)，換目標時比較用。 */
-	private int engagedPriority;
 	private boolean dropsSeen;
 	private boolean collectingLoot;
 	private long lootStartTick;
@@ -160,24 +157,16 @@ final class DefenseReflex implements Reflex {
 
 	@Override
 	public String act(Minecraft mc, int activeTicks) {
-		fight(mc, activeTicks);
+		fight(mc);
 		return null;
 	}
 
-	private void fight(Minecraft mc, int activeTicks) {
+	private void fight(Minecraft mc) {
 		if (collectingLoot) {
 			actLoot(mc);
 			return;
 		}
 		if (combat == null) return;
-		// 每半秒重新看一次：更危險的(例如苦力怕摸過來)就先處理
-		if (activeTicks % 10 == 0) {
-			Combat.Threat t = nextThreat(mc);
-			if (t != null && Targeting.takesOver(t.priority(), engagedPriority, t.entity() == combat.target(),
-				combat.target() == null || !combat.target().isAlive(), combat.holdingFront(), combat.handlesPursuer(mc, t.entity()))) {
-				retarget(t);
-			}
-		}
 		combat.tick(mc);
 	}
 
@@ -234,16 +223,18 @@ final class DefenseReflex implements Reflex {
 	}
 
 	private Combat.Threat nextThreat(Minecraft mc) {
-		var ignore = coolingDown();
-		Entity attacker = Sense.now(mc).attacker();
+		return Combat.pickThreat(mc, agent, ignored());
+	}
+
+	/** 不算威脅的怪：剛收手還在冷卻的、任務說不必理的。挑對象與戰鬥中換目標都用這一份。 */
+	private Predicate<Entity> ignored() {
+		Entity attacker = Sense.now(Minecraft.getInstance()).attacker();
 		var ignoredByTask = agent.tasks.policy().ignoredThreat();
-		ignore = ignore.or(e -> ignoredByTask.test(e, attacker));
-		return Combat.pickThreat(mc, agent, ignore);
+		return coolingDown().or(e -> ignoredByTask.test(e, attacker));
 	}
 
 	private void retarget(Combat.Threat threat) {
-		combat.engage(threat.entity());
-		engagedPriority = threat.priority();
+		combat.engage(threat);
 		agent.log.log(ActionLog.Source.reflex, "self_defense_retarget", threat.why());
 	}
 
@@ -259,10 +250,8 @@ final class DefenseReflex implements Reflex {
 				agent.nav.stop();
 			}
 		}, false);
-		if (threat != null) {
-			combat.engage(threat.entity());
-			engagedPriority = threat.priority();
-		}
+		combat.ignoring(this::ignored);
+		if (threat != null) combat.engage(threat);
 	}
 
 	private long latestNearbyKillTick(Minecraft mc) {

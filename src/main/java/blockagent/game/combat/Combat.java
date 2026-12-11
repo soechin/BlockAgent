@@ -1,5 +1,8 @@
 package blockagent.game.combat;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.Supplier;
 import blockagent.core.combat.ShieldFacing;
 import blockagent.core.combat.Strike;
 import blockagent.core.combat.Targeting;
@@ -70,6 +73,10 @@ public final class Combat {
 	public record Threat(LivingEntity entity, int priority, String why) {
 	}
 
+	/** 附近的一隻怪：牠本身、這個 tick 的評分資料({@link Targeting.Rival})、給紀錄看的說明。 */
+	public record Rival(LivingEntity entity, Targeting.Rival score, String why) {
+	}
+
 	public static final double TRIGGER_RANGE = Threats.DEFAULT_RANGE;
 	/** 近戰怪超過這個距離就收手(沒有弓時)；觸發條件也用同一個距離，免得一開始就結束、馬上又觸發。 */
 	public static final double MELEE_RANGE = 8;
@@ -126,6 +133,10 @@ public final class Combat {
 	private boolean sprintWindup;
 	/** 在目標攻擊距離內、還沒看到牠揮手已經等了幾 tick。 */
 	private long lastFrontTick = Long.MIN_VALUE / 2;
+	/** 現在的目標當初被挑中時有多急({@link Targeting#targetPriority})；要比這更急才因為威脅換目標。 */
+	private int engagedPriority = Targeting.THREAT_IGNORED;
+	/** 自衛時哪些怪不算威脅(剛收手還在冷卻的、任務說不必理的)。 */
+	private Supplier<Predicate<Entity>> ignored = () -> e -> false;
 
 	// ---- 戰鬥紀錄(fight_summary) ----
 	private long startTick = -1;
@@ -209,6 +220,17 @@ public final class Combat {
 		Footwork.Plan plan = evasion.plan();
 		return p != null && plan.front() != null && plan.front() == target
 			&& !incoming.meleeClearFor(CombatSensing.cooldownTicks(p) + 2 * Footwork.MARGIN);
+	}
+
+	/** 指定對象，連同牠被挑中時有多急(之後要比這更急才因為威脅換目標)。 */
+	public void engage(Threat threat) {
+		engage(threat.entity());
+		engagedPriority = threat.priority();
+	}
+
+	/** 自衛時哪些怪不算威脅(每個 tick 問一次)。 */
+	public void ignoring(Supplier<Predicate<Entity>> ignored) {
+		this.ignored = ignored;
 	}
 
 	/** 換目標(或第一次指定)。 */
@@ -366,7 +388,7 @@ public final class Combat {
 	/** 砍了苦力怕一下之後退開這麼久(tick)：原版引信每 tick 退 1，膨脹到一半(15)被擊退後 12 tick 內幾乎歸零，再上前才不會馬上炸。 */
 	private static final int BACK_OFF_TICKS = 12;
 
-	private final class Now implements Tactics.Facts, Tactics.Situation {
+	private final class Now implements Tactics.Facts, Tactics.Situation, Targeting.Fight {
 		private final Minecraft mc;
 		private final LocalPlayer p;
 		private final double d;
@@ -397,10 +419,14 @@ public final class Combat {
 		private double targetToughness;
 		private boolean overheadBlaze;
 		private boolean summoning;
+		private boolean shotFailed;
+		private boolean finishShot;
+		/** 還沒看「躲不躲得了」的打法；{@link #stance} 是看過之後的。 */
+		private CombatPolicy.RangedStance plainStance;
 		private CombatPolicy.RangedStance stance;
-		private LivingEntity chaser;
-		private LivingEntity clearFirst;
-		private boolean clearFirstKnown;
+		private List<Rival> rivals;
+		private Targeting.Pick pick;
+		private boolean picked;
 		private BlockPos cover;
 
 		Now(Minecraft mc) {
@@ -576,11 +602,6 @@ public final class Combat {
 		}
 
 		@Override
-		public boolean frontIsOther() {
-			return front != null && front != target;
-		}
-
-		@Override
 		public boolean rangedPursuit() {
 			return rangedObjective != null || k == ThreatKind.RANGED;
 		}
@@ -590,11 +611,111 @@ public final class Combat {
 			return agent.tick() - lastFrontTick;
 		}
 
+		@Override
+		public Targeting.Why switchReason() {
+			return pick() == null ? null : pick().why();
+		}
+
+		/** 目標層這個 tick 的決定：附近每一隻怪整理成同一份評分資料，問一次 {@link Targeting#choose}。 */
+		private Targeting.Pick pick() {
+			if (!picked) {
+				picked = true;
+				pick = hunting ? null : Targeting.choose(this, scores());
+			}
+			return pick;
+		}
+
+		private List<Targeting.Rival> scores() {
+			List<Targeting.Rival> out = new ArrayList<>();
+			for (Rival r : rivals()) out.add(r.score());
+			return out;
+		}
+
+		/** {@link #pick} 挑中的那一隻。 */
+		private Rival picked() {
+			for (Rival r : rivals()) if (r.score() == pick.rival()) return r;
+			throw new IllegalStateException("picked rival is not in this tick's list");
+		}
+
+		/**
+		 * 這個 tick 附近的怪：威脅評分({@link CombatSensing#survey})，加上戰鬥中才知道的——幾 tick 後打得到、是不是站位算出來最先到的、
+		 * 算不算追兵、是不是跑不掉的那隻、是不是打得贏而該先清掉的那隻。
+		 */
+		private List<Rival> rivals() {
+			if (rivals != null) return rivals;
+			LivingEntity near = SurvivalScan.cannotOutrunChaser(mc);
+			LivingEntity chaser = near != null && p.hasLineOfSight(near) ? near : null;
+			LivingEntity winnable = wantsCover() && chaser == null && near == null && !meleeNear.isEmpty()
+				? pickWinnableMelee(mc, archers, me, meleeNear) : null;
+			LivingEntity ranged = rangedObjective != null ? rangedObjective : target;
+			List<Entity> close = CombatSensing.threats(mc, target, 6);
+			Map<LivingEntity, Rival> seen = new LinkedHashMap<>();
+			for (Rival r : CombatSensing.survey(mc, agent, ignored.get())) seen.put(r.entity(), r);
+			List<Entity> extra = new ArrayList<>(close);
+			extra.add(front);
+			extra.add(chaser);
+			extra.add(winnable);
+			for (Entity e : extra) {
+				if (!(e instanceof LivingEntity mob) || seen.containsKey(mob)) continue;
+				ThreatKind kind = Sense.now(mc).sighting(mob).kind();
+				seen.put(mob, new Rival(mob, new Targeting.Rival(mob.getId(), Targeting.THREAT_IGNORED, mob.distanceTo(p), mob.getHealth(),
+					kind == ThreatKind.MELEE || kind == ThreatKind.NEUTRAL), id(mob)));
+			}
+			rivals = new ArrayList<>();
+			for (Rival r : seen.values()) {
+				LivingEntity e = r.entity();
+				Targeting.Rival score = r.score();
+				int arrivesIn = incoming.from(e.getId());
+				boolean pursues = e != ranged && close.contains(e) && !(e instanceof Creeper) && handlesPursuer(mc, e)
+					&& p.hasLineOfSight(e) && Math.abs(e.getY() - p.getY()) <= 3 && arrivesIn != Incoming.NEVER
+					&& CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex vex && vex.isCharging(), inMobReach(e, p, 0.5));
+				rivals.add(new Rival(e, new Targeting.Rival(score.id(), score.priority(), score.distance(), score.hp(), score.walks(), arrivesIn,
+					e == front, pursues, e == chaser, e == winnable), r.why()));
+			}
+			return rivals;
+		}
+
+		@Override
+		public int target() {
+			return target.getId();
+		}
+
+		@Override
+		public boolean targetGone() {
+			return !target.isAlive();
+		}
+
+		@Override
+		public int engagedPriority() {
+			return engagedPriority;
+		}
+
+		@Override
+		public boolean holdingFront() {
+			return Combat.this.holdingFront();
+		}
+
+		@Override
+		public boolean wantsCover() {
+			if (style() != Tactics.Style.RANGED) return false;
+			plainStance();
+			return plainStance == CombatPolicy.RangedStance.COVER;
+		}
+
+		@Override
+		public double targetHp() {
+			return target.getHealth();
+		}
+
+		@Override
+		public double weaponDamage() {
+			return Inv.bestWeapon(p, stack -> true).damage();
+		}
+
 		// 近戰交手優先集火收頭，僅在原目標已拉遠或新貼近怪明顯更容易擊殺時轉火(避免輪流揮劍 0 擊殺)。
 		@Override
-		public boolean frontDeservesSwitch() {
-			return Targeting.shouldSwitchMeleeFront(d, los, target.getHealth(), front.getHealth(), Inv.bestWeapon(p, s -> true).damage(),
-				meleeIn, CombatSensing.cooldownTicks(p) + Footwork.MARGIN);
+		public int strikeWindow() {
+			return CombatSensing.cooldownTicks(p) + Footwork.MARGIN;
 		}
 
 		// 高處烈焰使者在正上方陡峭區內：舉盾容易從頭頂後半側穿透，先找掩體或水平退離正下方(R77)
@@ -669,32 +790,37 @@ public final class Combat {
 		@Override
 		public CombatPolicy.RangedStance stance() {
 			if (stance == null) {
-				sizeUp();
-				canShoot = me.bow() && los && archery.clearShot(p);
-				stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
-				exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeNear.isEmpty());
-				overheadBlaze = target instanceof Blaze && CombatPolicy.isBlazeOverhead(target.getY() - p.getY());
-				boolean finishShot = canShoot && (overheadBlaze || CombatArchery.keepDrawing(p, d, 5))
-					&& CombatPolicy.worthShooting(me, target.getHealth(), meleeNear, shooters, targetArmor, targetToughness);
-				boolean spell = target instanceof Evoker evoker && los && me.hp() >= Survival.recoverHp(me.stopHp())
-					&& CombatSensing.evokerSpell(evoker) == SUMMON_VEX;
-				CombatPolicy.RangedStance plain = settled(canShoot, finishShot, false);
-				summoning = spell && plain != CombatPolicy.RangedStance.SHOOT && plain != CombatPolicy.RangedStance.COVER;
-				stance = summoning ? settled(canShoot, finishShot, true) : plain;
+				plainStance();
+				// 該找掩體卻被跑不掉的怪追著：看得到牠就回頭打牠(FACE_CHASER)，找不到牠就躲不了，只好推進
+				boolean cornered = plainStance == CombatPolicy.RangedStance.COVER && !hunting && Combat.this.cannotOutrun(mc)
+					&& switchReason() != Targeting.Why.CHASER;
+				stance = cornered ? settled(false, true) : plainStance;
 			}
 			return stance;
 		}
 
-		/** 對遠程怪的打法：照勝算算出基本打法，再照處境修正({@link Tactics#settle})。 */
-		private CombatPolicy.RangedStance settled(boolean shotPossible, boolean finishShot, boolean spell) {
-			CombatPolicy.RangedStance base = CombatPolicy.rangedStance(me, d, shotPossible, stalled, target.getHealth(),
+		/** 對遠程怪的打法，還沒看「躲不躲得了」。彈道被擋、射不出去({@link #shotFailed})之後當成沒有弓重算。 */
+		private void plainStance() {
+			if (plainStance != null) return;
+			sizeUp();
+			canShoot = !shotFailed && me.bow() && los && archery.clearShot(p);
+			stalled = StuckPolicy.isStalled(StuckPolicy.Category.COMBAT, noCloserTicks);
+			exposed = CombatSensing.rangedPressure(mc, target, archers, me, me.shield(), !meleeNear.isEmpty());
+			overheadBlaze = target instanceof Blaze && CombatPolicy.isBlazeOverhead(target.getY() - p.getY());
+			finishShot = canShoot && (overheadBlaze || CombatArchery.keepDrawing(p, d, 5))
+				&& CombatPolicy.worthShooting(me, target.getHealth(), meleeNear, shooters, targetArmor, targetToughness);
+			boolean spell = target instanceof Evoker evoker && los && me.hp() >= Survival.recoverHp(me.stopHp())
+				&& CombatSensing.evokerSpell(evoker) == SUMMON_VEX;
+			CombatPolicy.RangedStance plain = settled(false, false);
+			summoning = spell && plain != CombatPolicy.RangedStance.SHOOT && plain != CombatPolicy.RangedStance.COVER;
+			plainStance = summoning ? settled(true, false) : plain;
+		}
+
+		/** 照勝算算出基本打法，再照處境修正({@link Tactics#settle})。 */
+		private CombatPolicy.RangedStance settled(boolean spell, boolean cornered) {
+			CombatPolicy.RangedStance base = CombatPolicy.rangedStance(me, d, canShoot, stalled, target.getHealth(),
 				meleeNear, exposed, shooters, targetArmor, targetToughness);
-			CombatPolicy.RangedStance st = Tactics.settle(base, finishShot, hunting, me.hard(), me.shield(), spell, false);
-			if (st != CombatPolicy.RangedStance.COVER || hunting || !Combat.this.cannotOutrun(mc)) return st;
-			// 該找掩體卻被跑不掉的怪追著：看得到牠就回頭打牠(FACE_CHASER)，找不到牠就只好推進
-			LivingEntity near = SurvivalScan.cannotOutrunChaser(mc);
-			chaser = near != null && near != target && p.hasLineOfSight(near) ? near : null;
-			return Tactics.settle(base, finishShot, hunting, me.hard(), me.shield(), spell, chaser == null);
+			return Tactics.settle(base, finishShot, hunting, me.hard(), me.shield(), spell, cornered);
 		}
 
 		/** 自己的戰力、附近的射手與近戰怪、目標的護甲：算勝算的幾個動作共用，一個 tick 只看一次。 */
@@ -706,15 +832,6 @@ public final class Combat {
 			shooters = CombatSensing.rangedPressure(mc, target, archers, me, false, false);
 			targetArmor = Inv.wornArmor(target);
 			targetToughness = Inv.armorToughness(target);
-		}
-
-		@Override
-		public boolean winnableMeleeNearby() {
-			if (!clearFirstKnown) {
-				clearFirstKnown = true;
-				clearFirst = meleeNear.isEmpty() ? null : pickWinnableMelee(mc, archers, me, meleeNear);
-			}
-			return clearFirst != null;
 		}
 
 		@Override
@@ -838,8 +955,14 @@ public final class Combat {
 					tactic(facing().coversAll() ? "shield_both_sides" : "shield_priority");
 					yield Outcome.CONTINUE;
 				}
-				case SWITCH_FRONT -> {
-					retargetFront(front);
+				case SWITCH_TARGET -> {
+					Rival to = picked();
+					if (pick.why() == Targeting.Why.MORE_URGENT) {
+						engage(new Threat(to.entity(), to.score().priority(), to.why()));
+						agent.log.log(source, logPrefix + "_retarget", to.why());
+					} else {
+						retargetFront(to.entity());
+					}
 					yield Outcome.CONTINUE;
 				}
 				case LEAVE_STEEP_FIRE -> {
@@ -861,13 +984,13 @@ public final class Combat {
 					holdGuard(mc);
 					yield Outcome.CONTINUE;
 				}
-				case HANDLE_PURSUER -> handlePursuitPressure(mc, bow, los) ? Outcome.CONTINUE : null;
+				case HANDLE_PURSUER -> handlePursuitPressure(mc, bow, los, rivals()) ? Outcome.CONTINUE : null;
 				// 脫身途中被跑不掉的快怪追近：不再背對牠逃，改回正面應戰(ARCHITECTURE §5.2)。
 				case TURN_AND_FIGHT -> {
+					boolean chased = switchReason() == Targeting.Why.CHASER;
 					evasion.clearOutmatched();
-					LivingEntity chaser = SurvivalScan.cannotOutrunChaser(mc);
-					if (chaser == null || chaser == target || !p.hasLineOfSight(chaser)) yield null;
-					retargetFront(chaser);
+					if (!chased) yield null;
+					retargetFront(picked().entity());
 					yield Outcome.CONTINUE;
 				}
 				case DISENGAGE -> {
@@ -917,12 +1040,13 @@ public final class Combat {
 					yield Outcome.CONTINUE;
 				}
 				case FACE_CHASER -> {
-					retargetFront(chaser);
+					retargetFront(picked().entity());
 					yield Outcome.CONTINUE;
 				}
 				case CLEAR_MELEE -> {
-					if (clearFirst instanceof Vex) rangedObjective = target;
-					retargetFront(clearFirst);
+					LivingEntity first = picked().entity();
+					if (first instanceof Vex) rangedObjective = target;
+					retargetFront(first);
 					yield Outcome.CONTINUE;
 				}
 				case GIVE_UP -> {
@@ -1063,7 +1187,13 @@ public final class Combat {
 				default -> archery.shoot(mc, "bow_first", 4.5);
 			};
 			if (!shot) {
-				if (style() == Tactics.Style.RANGED) stance = settled(false, false, false);
+				if (style() == Tactics.Style.RANGED) {
+					shotFailed = true;
+					plainStance = null;
+					stance = null;
+					rivals = null;
+					picked = false;
+				}
 				return null;
 			}
 			if (style() == Tactics.Style.CREEPER) {
@@ -1249,7 +1379,7 @@ public final class Combat {
 		return incoming;
 	}
 
-	private boolean handlePursuitPressure(Minecraft mc, boolean bow, boolean los) {
+	private boolean handlePursuitPressure(Minecraft mc, boolean bow, boolean los, List<Rival> rivals) {
 		LocalPlayer p = mc.player;
 		LivingEntity ranged = rangedObjective != null ? rangedObjective : target;
 		double travelSpeed = Footwork.travelSpeed(p);
@@ -1258,14 +1388,11 @@ public final class Combat {
 		int window = Targeting.pursuitWindow(CombatSensing.cooldownTicks(p), (int) Math.ceil(neededDistance / travelSpeed), Footwork.MARGIN);
 		Footwork.Foe nearest = null;
 		int reachIn = Integer.MAX_VALUE;
-		for (Entity e : CombatSensing.threats(mc, target, 6)) {
-			if (!(e instanceof LivingEntity mob) || e == ranged || e instanceof Creeper || !handlesPursuer(mc, mob)
-				|| !p.hasLineOfSight(e) || Math.abs(e.getY() - p.getY()) > 3) continue;
-			boolean flying = Threats.flying(e);
-			if (!CombatPolicy.isActiveMeleeThreat(e instanceof Vex, e instanceof Vex vex && vex.isCharging(), inMobReach(e, p, 0.5))) continue;
-			int arrival = incoming.from(mob.getId());
-			if (arrival == Incoming.NEVER) continue;
-			double speed = flying ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
+		for (Rival r : rivals) {
+			if (!r.score().pursues()) continue;
+			LivingEntity mob = r.entity();
+			int arrival = r.score().arrivesIn();
+			double speed = Threats.flying(mob) ? Footwork.flyingPursuitSpeed(mob) : Footwork.speedOf(mob);
 			var foe = new Footwork.Foe(mob, true, speed, agent.swingWatch.readyIn(mob, agent.tick()));
 			if (arrival < reachIn || (arrival == reachIn && nearest != null && speed > nearest.speed())) {
 				nearest = foe;
