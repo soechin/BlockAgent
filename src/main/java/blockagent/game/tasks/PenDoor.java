@@ -55,11 +55,11 @@ public final class PenDoor {
 	/** 關門最多點幾次：點下去門沒關上(點到擠進門板的動物、伺服器沒回)再試一次，還是開著就回報門沒關(經驗值)。 */
 	private static final int CLOSE_TRIES = 2;
 	/**
-	 * 出門前最多擠幾次門口的動物(經驗值)：貼著門內那排、正對門的一隻要往旁邊推兩次才離開門口({@link HerdPlan#shoveRoute})，
-	 * 再留一次給被擠回來或另一隻。
+	 * 出門前最多擠幾次門口的動物：貼著門內那排、正對門的一隻要往旁邊推兩次才離開門口(gametest 實測 herd_lead_into_pen，
+	 * 每次推約 0.6–1 格)，再留一次給被擠回來或另一隻。
 	 */
 	private static final int SHOVE_TRIES = 3;
-	/** 擠一次(走到牠旁邊再穿過牠，約三四格)最多走多久(3 秒；經驗值)，被牠頂住走不到也照樣接著出門。 */
+	/** 擠一次(走到牠旁邊再穿過牠，約三四格)最多走多久(3 秒；未驗證，照走路每秒約 4 格估的)，被牠頂住走不到也照樣接著出門。 */
 	private static final int SHOVE_MAX_TICKS = 60;
 	/** 離門內(外)那格多近算走到門口(格；同 {@link #reachedFar} 判斷出門的距離)。 */
 	private static final double AT_CELL = 1.5;
