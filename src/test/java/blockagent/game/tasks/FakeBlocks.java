@@ -1,0 +1,277 @@
+package blockagent.game.tasks;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static blockagent.game.tasks.Blank.blank;
+
+/** {@link FakeClient} 的方塊：客戶端與伺服器各一份世界、右鍵點方塊與挖方塊的預測、伺服器的處理與回送、ack 結算。時序的依據見 {@link FakeClient}。 */
+final class FakeBlocks {
+	private final FakeClient c;
+
+	final Map<BlockPos, BlockState> client = new HashMap<>();
+	private final Map<BlockPos, BlockState> server = new HashMap<>();
+	/** 有預測、還沒被 ack 結算的格子。 */
+	private final Map<BlockPos, Prediction> predicted = new HashMap<>();
+	private final Set<BlockPos> refused = new HashSet<>();
+	private final Set<BlockPos> ignored = new HashSet<>();
+	private final List<Use> inFlight = new ArrayList<>();
+	private final List<long[]> acks = new ArrayList<>();
+	private int sequence;
+	/** 正在挖的那一格、累積的進度、挖掉一格後還要停幾個 tick。 */
+	private BlockPos digging;
+	private float digProgress;
+	private int digDelay;
+	private final Map<Block, ItemStack> loot = new HashMap<>();
+	final FakeWorld serverLevel;
+
+	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子。 */
+	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking) {}
+
+	/** 一格的預測：最後一次預測的序號，以及結算時要套用的狀態(最後收到的伺服器狀態，沒收到就是預測前的樣子)。 */
+	private static final class Prediction {
+		int sequence;
+		BlockState settle;
+	}
+
+	FakeBlocks(FakeClient c) {
+		this.c = c;
+		serverLevel = blank(FakeWorld.class);
+		serverLevel.blocks = server;
+		serverLevel.entities = new ArrayList<>();
+	}
+
+	/** 開場的地形：客戶端與伺服器都有。 */
+	public void block(BlockPos pos, Block block) {
+		client.put(pos.immutable(), block.defaultBlockState());
+		server.put(pos.immutable(), block.defaultBlockState());
+	}
+
+	/** 伺服器拒絕之後點在這一格上的操作：自己的世界不改，照樣回送那兩格與 ack。 */
+	public void refuse(BlockPos clicked) {
+		refused.add(clicked.immutable());
+	}
+
+	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */
+	public void ignore(BlockPos clicked) {
+		ignored.add(clicked.immutable());
+	}
+
+	/** 別的玩家或世界自己改了這一格：伺服器的世界立刻改變，更新在這個 tick 到客戶端。 */
+	public void serverSets(BlockPos pos, BlockState state) {
+		server.put(pos.immutable(), state);
+		receive(pos.immutable());
+	}
+
+	public BlockState clientBlock(BlockPos pos) {
+		return client.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+	}
+
+	public BlockState serverBlock(BlockPos pos) {
+		return server.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+	}
+
+	/** 伺服器處理到達的那幾下、回送方塊更新，然後結算到達的 ack。 */
+	void tick() {
+		for (Use use : List.copyOf(inFlight)) {
+			if (use.arrives() > c.harness.tick) continue;
+			inFlight.remove(use);
+			if (ignored.contains(use.clicked())) continue;
+			if (use.breaking()) {
+				if (!refused.contains(use.clicked())) serverBreaks(use.clicked(), use.held());
+				receive(use.clicked());
+				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
+				continue;
+			}
+			if (c.chests.has(use.clicked())) {
+				if (!refused.contains(use.clicked())) c.chests.open(use.clicked());
+				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
+				continue;
+			}
+			if (!refused.contains(use.clicked())) server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
+			receive(use.clicked());
+			receive(use.clicked().relative(use.face()));
+			acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
+		}
+		for (long[] ack : List.copyOf(acks)) {
+			if (ack[0] > c.harness.tick) continue;
+			acks.remove(ack);
+			settle((int) ack[1]);
+		}
+	}
+
+	/** 伺服器挖掉這種方塊時掉什麼；沒設定的掉方塊自己的物品。 */
+	public void drops(Block block, Item item, int count) {
+		loot.put(block, new ItemStack(item, count));
+	}
+
+	/** 照 {@code MultiPlayerGameModeMixin}：規矩不准挖就回報並擋下。 */
+	boolean denyBreak(BlockPos pos) {
+		var guard = c.harness.kit.guard;
+		if (!guard.active()) return false;
+		if (!c.harness.runner.policy().mayBreak().test(pos)) return true;
+		var verdict = guard.canBreak(c.level, pos);
+		if (verdict.allowed()) return false;
+		guard.reportBlocked("break_block", verdict);
+		return true;
+	}
+
+	boolean startBreak(BlockPos pos) {
+		if (denyBreak(pos)) return false;
+		if (digging != null && !digging.equals(pos)) c.sent.add("t" + c.harness.tick + " abort_break " + digging.toShortString());
+		BlockState at = clientBlock(pos);
+		c.sent.add("t" + c.harness.tick + " start_break " + pos.toShortString());
+		if (!at.isAir() && at.getDestroyProgress(c.player, c.level, pos) >= 1) {
+			digging = null;
+			breakNow(pos, false);
+		} else {
+			digging = pos.immutable();
+			digProgress = 0;
+		}
+		return true;
+	}
+
+	boolean continueBreak(BlockPos pos) {
+		if (denyBreak(pos)) {
+			stopBreak();
+			return false;
+		}
+		if (digDelay > 0) {
+			digDelay--;
+			return true;
+		}
+		if (!pos.equals(digging)) return startBreak(pos);
+		BlockState at = clientBlock(pos);
+		if (at.isAir()) {
+			digging = null;
+			return false;
+		}
+		digProgress += at.getDestroyProgress(c.player, c.level, pos);
+		if (digProgress >= 1) {
+			digging = null;
+			digProgress = 0;
+			digDelay = 5;
+			breakNow(pos, true);
+		}
+		return true;
+	}
+
+	void stopBreak() {
+		if (digging == null) return;
+		c.sent.add("t" + c.harness.tick + " abort_break " + digging.toShortString());
+		digging = null;
+		digProgress = 0;
+	}
+
+	/** 客戶端預測這一格被挖掉，並把那一下送給伺服器({@code destroyBlock} 加上 Mixin 在它返回時通知所有權追蹤)。 */
+	void breakNow(BlockPos pos, boolean stop) {
+		BlockPos at = pos.immutable();
+		BlockState before = clientBlock(at);
+		int seq = ++sequence;
+		if (stop) c.sent.add("t" + c.harness.tick + " stop_break " + at.toShortString());
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, at, Direction.UP, c.inventory.getSelectedItem().copy(), true));
+		Prediction pending = predicted.computeIfAbsent(at, _ -> new Prediction());
+		if (pending.settle == null) pending.settle = before;
+		pending.sequence = seq;
+		client.put(at, before.getFluidState().createLegacyBlock());
+		c.harness.kit.tracker.onSelfBroke(at, before);
+	}
+
+	void serverBreaks(BlockPos pos, ItemStack held) {
+		BlockState before = serverBlock(pos);
+		if (before.isAir()) return;
+		server.put(pos, before.getFluidState().createLegacyBlock());
+		if (before.requiresCorrectToolForDrops() && !held.isCorrectToolForDrops(before)) return;
+		ItemStack stack = loot.containsKey(before.getBlock()) ? loot.get(before.getBlock()).copy() : new ItemStack(before.getBlock().asItem());
+		if (stack.isEmpty()) return;
+		c.entities.dropAt(stack, pos);
+	}
+
+	/** 客戶端收到伺服器送來這一格現在的狀態。 */
+	void receive(BlockPos pos) {
+		BlockState state = serverBlock(pos);
+		Prediction pending = predicted.get(pos);
+		if (pending != null) {
+			pending.settle = state;
+			return;
+		}
+		apply(pos, state);
+	}
+
+	/** ack 到了：序號不超過它的預測結算成最後收到的伺服器狀態。 */
+	void settle(int upTo) {
+		for (BlockPos pos : List.copyOf(predicted.keySet())) {
+			Prediction p = predicted.get(pos);
+			if (p.sequence > upTo) continue;
+			predicted.remove(pos);
+			apply(pos, p.settle);
+		}
+		c.harness.kit.tracker.onBlockChangedAck(c.level, upTo);
+	}
+
+	void apply(BlockPos pos, BlockState state) {
+		client.put(pos, state);
+		c.harness.kit.tracker.onServerBlockState(c.level, pos, state);
+	}
+
+	/** 這一下在 {@code world} 裡會改變哪些格子(客戶端預測與伺服器處理用同一套規則，各看各的世界)。 */
+	static Map<BlockPos, BlockState> effect(FakeWorld world, ItemStack held, BlockPos pos, Direction face) {
+		BlockState at = world.getBlockState(pos);
+		if (at.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock) {
+			return Map.of(pos, at.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN));
+		}
+		if (held.is(ItemTags.HOES)) {
+			boolean tills = face != Direction.DOWN && at.is(BlockTags.TURNS_INTO_FARMLAND) && world.getBlockState(pos.above()).isAir();
+			return tills ? Map.of(pos, Blocks.FARMLAND.defaultBlockState()) : Map.of();
+		}
+		if (held.getItem() instanceof BlockItem item) {
+			BlockPos target = pos.relative(face);
+			BlockState placed = item.getBlock().defaultBlockState();
+			return world.getBlockState(target).canBeReplaced() && placed.canSurvive(world, target) ? Map.of(target, placed) : Map.of();
+		}
+		return Map.of();
+	}
+
+	InteractionResult useItemOn(BlockHitResult hit) {
+		ItemStack held = c.inventory.getSelectedItem();
+		BlockPos pos = hit.getBlockPos().immutable();
+		Direction face = hit.getDirection();
+		BlockState at = clientBlock(pos);
+		int seq = ++sequence;
+		c.sent.add("t" + c.harness.tick + " use " + blockagent.game.Inv.id(held) + " on " + pos.toShortString() + " " + face);
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false));
+		// 箱子在客戶端只回報這一下有效，畫面由伺服器開(javap 26.3 ChestBlock.useWithoutItem：c.level 不是 ServerLevel 就回 SUCCESS)
+		if (c.chests.has(pos)) return InteractionResult.SUCCESS;
+		Map<BlockPos, BlockState> change = effect(c.world, held, pos, face);
+		if (change.isEmpty()) return InteractionResult.PASS;
+		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算
+		boolean placing = held.getItem() instanceof BlockItem && !change.containsKey(pos);
+		boolean owned = placing || c.harness.kit.guard.isNatural(at) || c.harness.kit.guard.isOwned(c.level, pos, at);
+		if (placing) held.shrink(1);
+		change.forEach((p, state) -> {
+			Prediction pending = predicted.computeIfAbsent(p, _ -> new Prediction());
+			if (pending.settle == null) pending.settle = clientBlock(p);
+			pending.sequence = seq;
+			client.put(p, state);
+			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state);
+		});
+		return InteractionResult.SUCCESS;
+	}
+}

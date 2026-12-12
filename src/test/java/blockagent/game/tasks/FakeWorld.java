@@ -1,0 +1,211 @@
+package blockagent.game.tasks;
+
+import net.minecraft.client.multiplayer.ClientChunkCache;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+import static blockagent.game.tasks.Blank.blank;
+
+/** 假的世界：方塊照一張表、實體照一份清單，每個區塊都算載入了。客戶端看到的世界與伺服器的世界各一個。 */
+class FakeWorld extends ClientLevel {
+	Map<BlockPos, BlockState> blocks;
+	Chunks chunks;
+	List<Entity> entities;
+	/** 固定種子：原版建構式要的亂數(例如生物的初始朝向)每次都一樣。 */
+	net.minecraft.util.RandomSource dice;
+
+	@Override
+	public Iterable<Entity> entitiesForRendering() {
+		return entities;
+	}
+
+	@Override
+	public net.minecraft.world.flag.FeatureFlagSet enabledFeatures() {
+		return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
+	}
+
+	@Override
+	public net.minecraft.util.RandomSource getRandom() {
+		return dice;
+	}
+
+	@Override
+	public Entity getEntity(int id) {
+		for (Entity e : entities) if (e.getId() == id) return e;
+		return null;
+	}
+
+	@Override
+	public ClientChunkCache getChunkSource() {
+		return chunks;
+	}
+
+	FakeWorld() {
+		super(null, null, null, null, 0, 0, null, false, 0, 0);
+	}
+
+	@Override
+	public BlockState getBlockState(BlockPos pos) {
+		return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+	}
+
+	@Override
+	public FluidState getFluidState(BlockPos pos) {
+		return getBlockState(pos).getFluidState();
+	}
+
+	@Override
+	public ResourceKey<Level> dimension() {
+		return Level.OVERWORLD;
+	}
+
+	@Override
+	public boolean isClientSide() {
+		return true;
+	}
+
+	@Override
+	public boolean isLoaded(BlockPos pos) {
+		return true;
+	}
+
+	@Override
+	public int getMinY() {
+		return -64;
+	}
+
+	@Override
+	public int getHeight() {
+		return 384;
+	}
+
+	@Override
+	public int getRawBrightness(BlockPos pos, int darkening) {
+		return 15;
+	}
+
+	@Override
+	public long getOverworldClockTime() {
+		return 1000;
+	}
+
+	@Override
+	public List<Entity> getEntities(Entity except, AABB box, Predicate<? super Entity> keep) {
+		return entities.stream().filter(e -> e != except && e.getBoundingBox().intersects(box) && keep.test(e)).toList();
+	}
+
+	@Override
+	public <T extends Entity> List<T> getEntities(EntityTypeTest<Entity, T> type, AABB box, Predicate<? super T> keep) {
+		List<T> found = new ArrayList<>();
+		for (Entity e : entities) {
+			T cast = type.tryCast(e);
+			if (cast != null && e.getBoundingBox().intersects(box) && keep.test(cast)) found.add(cast);
+		}
+		return found;
+	}
+
+	/** 每個區塊都算載入了，內容照佈置的方塊。 */
+	static class Chunks extends ClientChunkCache {
+		FakeWorld world;
+
+		Chunks() {
+			super(null, 0);
+		}
+
+		@Override
+		public LevelChunk getChunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status, boolean create) {
+			return getChunkNow(x, z);
+		}
+
+		@Override
+		public LevelChunk getChunkNow(int x, int z) {
+			Column column = blank(Column.class);
+			column.world = world;
+			column.cornerX = x << 4;
+			column.cornerZ = z << 4;
+			column.parts = new LevelChunkSection[world.getHeight() >> 4];
+			for (int i = 0; i < column.parts.length; i++) {
+				Part part = blank(Part.class);
+				part.world = world;
+				part.corner = new BlockPos(x << 4, world.getMinY() + (i << 4), z << 4);
+				column.parts[i] = part;
+			}
+			return column;
+		}
+	}
+
+	static class Column extends LevelChunk {
+		LevelChunkSection[] parts;
+		FakeWorld world;
+		int cornerX;
+		int cornerZ;
+
+		/**
+		 * 這一柱最高的非空氣方塊的高度(javap 26.3 {@code ChunkAccess.getHeight} 回 {@code getFirstAvailable - 1}，{@code Level.getHeight} 再加一)；
+		 * 各種高度圖在佈置出來的小場地上沒有差別，整柱是空的回最低高度減一。
+		 */
+		@Override
+		public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+			int top = world.getMinY() - 1;
+			for (BlockPos p : world.blocks.keySet()) {
+				if (p.getX() == cornerX + (x & 15) && p.getZ() == cornerZ + (z & 15) && p.getY() > top && !world.blocks.get(p).isAir()) top = p.getY();
+			}
+			return top;
+		}
+
+		Column() {
+			super((Level) null, (net.minecraft.world.level.ChunkPos) null);
+		}
+
+		@Override
+		public LevelChunkSection[] getSections() {
+			return parts;
+		}
+
+		@Override
+		public int getMinSectionY() {
+			return -4;
+		}
+	}
+
+	/** 一個 16 格見方的區段：不建調色盤，每格直接問世界。 */
+	static class Part extends LevelChunkSection {
+		FakeWorld world;
+		BlockPos corner;
+
+		Part() {
+			super((PalettedContainerFactory) null);
+		}
+
+		@Override
+		public BlockState getBlockState(int x, int y, int z) {
+			return world.getBlockState(corner.offset(x, y, z));
+		}
+
+		@Override
+		public boolean hasOnlyAir() {
+			return false;
+		}
+
+		@Override
+		public boolean maybeHas(Predicate<BlockState> wanted) {
+			return true;
+		}
+	}
+}

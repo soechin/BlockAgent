@@ -1,0 +1,160 @@
+package blockagent.game.tasks;
+
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.food.FoodData;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
+
+/** 假的玩家：背包、主手與位置是真的原版物件，需要連線或鍵盤的地方覆寫掉；出手交給 {@link Clicks} 轉到 {@link FakeClient} 的各部分。 */
+class FakePlayer extends LocalPlayer {
+	FakeWorld world;
+	Inventory items;
+	FakeClient owner;
+
+	FakePlayer() {
+		super(null, null, null, null, null, null, false, null, null);
+	}
+
+	@Override
+	public Level level() {
+		return world;
+	}
+
+	@Override
+	public Inventory getInventory() {
+		return items;
+	}
+
+	@Override
+	public ItemStack getMainHandItem() {
+		return items.getSelectedItem();
+	}
+
+	@Override
+	public ItemStack getOffhandItem() {
+		return ItemStack.EMPTY;
+	}
+
+	@Override
+	public float getHealth() {
+		return 20;
+	}
+
+	@Override
+	public FoodData getFoodData() {
+		return new FoodData();
+	}
+
+	@Override
+	public boolean swing(InteractionHand hand, SwingAnimation how, boolean send) {
+		return true;
+	}
+
+	/** 眼睛所在那一格的流體(原版看的是眼睛高度有沒有低於液面，這裡整格都算)。 */
+	@Override
+	public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {
+		return world.getFluidState(BlockPos.containing(getEyePosition())).is(fluid);
+	}
+
+	/** 原版在這裡通知新手教學，需要真的 Minecraft。 */
+	@Override
+	public void updateTutorialInventoryAction(ItemStack carried, ItemStack clicked, net.minecraft.world.inventory.ClickAction action) {
+	}
+
+	@Override
+	public void closeContainer() {
+		owner.chests.close();
+	}
+
+	/** 原地跳：之後每個 tick 的高度由 {@link FakeWalking#tickJump} 算。 */
+	@Override
+	public void jumpFromGround() {
+		if (onGround()) owner.walking.jump();
+	}
+
+	/** 原版問的是連線的玩家名單；這裡固定是生存模式。 */
+	@Override
+	public boolean isSpectator() {
+		return false;
+	}
+
+	@Override
+	public boolean isCreative() {
+		return false;
+	}
+
+	/** 原版讀的是鍵盤輸入；視線檢查({@code CollisionContext.of})會問。 */
+	@Override
+	public boolean isShiftKeyDown() {
+		return false;
+	}
+
+	/** 連線：原版自己送的封包(換快捷列格子、轉頭)收下不處理；會改變世界的操作都走 {@link Clicks}。 */
+	static class Net extends net.minecraft.client.multiplayer.ClientPacketListener {
+		Net() {
+			super(null, null, null);
+		}
+
+		@Override
+		public void send(net.minecraft.network.protocol.Packet<?> packet) {
+		}
+	}
+
+	static class Clicks extends MultiPlayerGameMode {
+		FakeClient owner;
+
+		Clicks() {
+			super(null, null);
+		}
+
+		@Override
+		public InteractionResult useItemOn(LocalPlayer p, InteractionHand hand, BlockHitResult hit) {
+			return owner.blocks.useItemOn(hit);
+		}
+
+		@Override
+		public InteractionResult useItem(Player p, InteractionHand hand) {
+			return owner.fishing.useItem();
+		}
+
+		@Override
+		public InteractionResult interact(Player p, Entity target, net.minecraft.world.phys.EntityHitResult hit, InteractionHand hand) {
+			return owner.entities.interact(target);
+		}
+
+		@Override
+		public void handleContainerInput(int containerId, int slot, int button, net.minecraft.world.inventory.ContainerInput type, Player p) {
+			owner.chests.click(slot, button, type);
+		}
+
+		@Override
+		public void attack(Player p, Entity target) {
+			owner.entities.attack(target);
+		}
+
+		@Override
+		public boolean startDestroyBlock(BlockPos pos, Direction face) {
+			return owner.blocks.startBreak(pos);
+		}
+
+		@Override
+		public boolean continueDestroyBlock(BlockPos pos, Direction face) {
+			return owner.blocks.continueBreak(pos);
+		}
+
+		@Override
+		public void stopDestroyBlock() {
+			owner.blocks.stopBreak();
+		}
+	}
+}
