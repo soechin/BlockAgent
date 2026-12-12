@@ -236,17 +236,25 @@ public final class HerdPlan {
 			.thenComparing(Comparator.comparingDouble((Cell c) -> c.distanceSq(center[0], center[1])).reversed())).orElse(null);
 	}
 
+	/** 原版 26.3 TemptGoal.tick 用 Entity.distanceToSqr 比腳底的三維距離。站位取候選格底面中心。 */
+	public record Position(double x, double y, double z) {
+		private double distanceTo(Cell c) {
+			double dy = y - c.y();
+			return Math.sqrt(c.distanceSq(x, z) + dy * dy);
+		}
+	}
+
 	/**
 	 * 動物擠在門口時站哪一格：離 {@code keep} 那隻在 {@link #TEMPT_STOP_DISTANCE} 內(牠停下來讓路)，
 	 * 離其他隻都在那之外(牠們繼續往裡擠)，兩邊都至少留 {@link #NUDGE_MARGIN}，挑差距最大的。
 	 * 兩隻並排時一左一右，各自頂在兩旁柵欄伸向門的連接段上，誰也進不來(gametest 實測)。沒有合適的格子回 null。
 	 */
-	public static Cell nudgeSpot(List<Cell> standable, double[] keep, List<double[]> others) {
+	public static Cell nudgeSpot(List<Cell> standable, Position keep, List<Position> others) {
 		Cell best = null;
 		double bestMargin = NUDGE_MARGIN;
 		for (Cell c : standable) {
-			double near = TEMPT_STOP_DISTANCE - Math.sqrt(c.distanceSq(keep[0], keep[1]));
-			double far = others.stream().mapToDouble(o -> Math.sqrt(c.distanceSq(o[0], o[1]))).min().orElse(Double.POSITIVE_INFINITY)
+			double near = TEMPT_STOP_DISTANCE - keep.distanceTo(c);
+			double far = others.stream().mapToDouble(o -> o.distanceTo(c)).min().orElse(Double.POSITIVE_INFINITY)
 				- TEMPT_STOP_DISTANCE;
 			double margin = Math.min(near, far);
 			if (margin >= bestMargin) {

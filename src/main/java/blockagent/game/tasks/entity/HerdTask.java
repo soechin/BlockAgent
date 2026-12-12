@@ -577,6 +577,10 @@ public final class HerdTask extends Task {
 		return Steps.seq(Steps.run(_ -> jamFrom.clear()), Steps.progressing(JAM_TICKS, moved, 0, Wait.until(_ -> false), _ -> Outcome.OK));
 	}
 
+	private static HerdPlan.Position feetPosition(Entity animal) {
+		return new HerdPlan.Position(animal.getX(), animal.getY(), animal.getZ());
+	}
+
 	/** 走到站在 {@code cell} 上；走不到就留在原地。 */
 	private Step standOn(BlockPos cell) {
 		return WalkTo.onto(this, cell, m -> m.player.blockPosition().equals(cell), _ -> Outcome.OK);
@@ -595,8 +599,8 @@ public final class HerdTask extends Task {
 				List<Entity> out = outside();
 				HerdPlan.Cell cell = null;
 				for (Entity keep : out) {
-					List<double[]> others = out.stream().filter(f -> f != keep).map(f -> new double[]{f.getX(), f.getZ()}).toList();
-					cell = HerdPlan.nudgeSpot(pen.standable(), new double[]{keep.getX(), keep.getZ()}, others);
+					var others = out.stream().filter(f -> f != keep).map(HerdTask::feetPosition).toList();
+					cell = HerdPlan.nudgeSpot(pen.standable(), feetPosition(keep), others);
 					if (cell != null) break;
 				}
 				if (cell == null) return null;

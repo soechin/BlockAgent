@@ -4,6 +4,7 @@ import blockagent.core.entity.HerdPlan.Cell;
 import blockagent.core.entity.HerdPlan.Gait;
 import blockagent.core.entity.HerdPlan.Pace;
 import blockagent.core.entity.HerdPlan.Pen;
+import blockagent.core.entity.HerdPlan.Position;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -87,13 +88,25 @@ class HerdPlanTest {
 		for (int x = 5; x <= 8; x++) {
 			for (int z = -2; z <= 2; z++) inside.add(new Cell(x, 64, z));
 		}
-		double[] a = {3.93, 0.05}, b = {3.93, 0.95};
-		Cell c = HerdPlan.nudgeSpot(inside, a, List.<double[]>of(b));
-		assertTrue(Math.sqrt(c.distanceSq(a[0], a[1])) <= HerdPlan.TEMPT_STOP_DISTANCE - HerdPlan.NUDGE_MARGIN);
-		assertTrue(Math.sqrt(c.distanceSq(b[0], b[1])) >= HerdPlan.TEMPT_STOP_DISTANCE + HerdPlan.NUDGE_MARGIN);
+		Position a = new Position(3.93, 64, 0.05), b = new Position(3.93, 64, 0.95);
+		Cell c = HerdPlan.nudgeSpot(inside, a, List.of(b));
+		assertTrue(Math.sqrt(c.distanceSq(a.x(), a.z())) <= HerdPlan.TEMPT_STOP_DISTANCE - HerdPlan.NUDGE_MARGIN);
+		assertTrue(Math.sqrt(c.distanceSq(b.x(), b.z())) >= HerdPlan.TEMPT_STOP_DISTANCE + HerdPlan.NUDGE_MARGIN);
 		assertEquals(-2, c.z());
 		// 只有正對門那一排可以站：兩隻離得一樣遠，分不出誰停誰走
-		assertNull(HerdPlan.nudgeSpot(List.of(new Cell(5, 64, 0), new Cell(6, 64, 0)), a, List.<double[]>of(b)));
+		assertNull(HerdPlan.nudgeSpot(List.of(new Cell(5, 64, 0), new Cell(6, 64, 0)), a, List.of(b)));
+	}
+
+	@Test
+	void nudgeUsesHeightForBothTheStoppedAndTheFollowingAnimal() {
+		Cell feet = new Cell(0, 64, 0);
+		double x = 0.5 + HerdPlan.TEMPT_STOP_DISTANCE - HerdPlan.NUDGE_MARGIN;
+		Position near = new Position(x, feet.y(), 0.5);
+		Position above = new Position(x, feet.y() + 1, 0.5);
+		Position other = new Position(0.5 + HerdPlan.TEMPT_STOP_DISTANCE + HerdPlan.NUDGE_MARGIN, feet.y(), 0.5);
+		assertEquals(feet, HerdPlan.nudgeSpot(List.of(feet), near, List.of(other)));
+		assertNull(HerdPlan.nudgeSpot(List.of(feet), above, List.of(other)));
+		assertEquals(feet, HerdPlan.nudgeSpot(List.of(feet), near, List.of(new Position(x, feet.y() - 2, 0.5))));
 	}
 
 	@Test
