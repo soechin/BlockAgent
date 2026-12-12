@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍(撤退的案例是困難難度三隻)，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
+ * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍(撤退的案例是困難難度三隻；另有一個在深水裡游去打浮在水面的羊)，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  */
 class HuntTaskFlowTest {
@@ -202,5 +202,38 @@ class HuntTaskFlowTest {
 		assertEquals(List.of(), c.sent);
 		assertEquals(List.of(), c.hits);
 		for (Zombie zombie : zombies) assertTrue(zombie.distanceTo(c.player) > Posture.HARD_CLEAR_RANGE, zombie.distanceTo(c.player) + " " + done.text());
+	}
+
+	@Test
+	void inDeepWaterItSwimsToASheepOnTheSurfaceAndPicksUpTheMutton() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		// 四格深的池子，玩家浮在西邊的水裡，羊浮在東邊的水面上
+		c.floor(-30, -30, 30, 30, 59, Blocks.STONE);
+		for (int y = 60; y <= 63; y++) c.floor(-8, -4, 8, 4, y, Blocks.WATER);
+		c.floor(-30, -30, 30, -5, 63, Blocks.STONE);
+		c.floor(-30, 5, 30, 30, 63, Blocks.STONE);
+		c.standAt(-3.5, 62.6, 0.5);
+		c.give(0, Items.IRON_SWORD, 1);
+		var sheep = c.spawn(EntityTypes.SHEEP, 3.5, 64, 0.5);
+		c.whenAttacked(sheep, _ -> {
+			sheep.setHealth(0);
+			c.dropAt(new ItemStack(Items.MUTTON, 1), sheep.blockPosition());
+			c.remove(sheep);
+		});
+		HuntTask task = new HuntTask(h.kit, sheep);
+		assertTrue(h.start(task).isOk());
+		double lowest = c.player.getY();
+		for (int i = 0; i < 400 && h.runner.hasActiveTask(); i++) {
+			h.tick();
+			lowest = Math.min(lowest, c.player.getY());
+		}
+
+		assertFalse(h.runner.hasActiveTask());
+		Event done = h.drain().stream().filter(e -> e.type().equals("task_done")).findFirst().orElseThrow();
+		assertTrue(done.text().startsWith("task=hunt target=Sheep killed=true picked=mutton:1 "), done.text());
+		assertEquals(List.of("t47 attack sheep with iron_sword"), c.sent);
+		// 一路按著跳躍鍵踩水，沒有沉下去(水面在 63.89，池底在 60)
+		assertTrue(lowest > 62.4, "lowest=" + lowest);
 	}
 }

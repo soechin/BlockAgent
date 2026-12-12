@@ -60,8 +60,12 @@ final class FakeBlocks {
 
 	/** 開場的地形：客戶端與伺服器都有。 */
 	public void block(BlockPos pos, Block block) {
-		client.put(pos.immutable(), block.defaultBlockState());
-		server.put(pos.immutable(), block.defaultBlockState());
+		block(pos, block.defaultBlockState());
+	}
+
+	public void block(BlockPos pos, BlockState state) {
+		client.put(pos.immutable(), state);
+		server.put(pos.immutable(), state);
 	}
 
 	/** 伺服器拒絕之後點在這一格上的操作：自己的世界不改，照樣回送那兩格與 ack。 */

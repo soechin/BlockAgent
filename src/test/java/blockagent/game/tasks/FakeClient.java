@@ -57,7 +57,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭({@link #archer})，
  *     箭照原版飛行，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
- * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階(見 {@link FakeWalking#move})；
+ * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階、在水裡游、爬梯子(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
@@ -223,6 +223,11 @@ public final class FakeClient {
 	/** 開場的地形：客戶端與伺服器都有。 */
 	public void block(BlockPos pos, Block block) {
 		blocks.block(pos, block);
+	}
+
+	/** 開場的地形，指定方塊狀態(朝向、半磚上下等)。 */
+	public void block(BlockPos pos, BlockState state) {
+		blocks.block(pos, state);
 	}
 
 	/** 一片平地：{@code y} 那一層從 (x1, z1) 到 (x2, z2)。 */

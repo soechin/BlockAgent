@@ -53,6 +53,8 @@ final class FakeEntities {
 		drop.stack = stack;
 		drop.born = c.harness.tick;
 		number(drop);
+		// 和生物一樣在同一個世界裡(原版的視線判斷先比對兩者的世界)
+		set(Entity.class, drop, "level", c.level);
 		set(Entity.class, drop, "onGround", true);
 		BlockPos rest = pos;
 		while (rest.getY() > c.level.getMinY() && c.blocks.serverBlock(rest.below()).isAir()) rest = rest.below();

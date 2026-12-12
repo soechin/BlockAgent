@@ -218,5 +218,11 @@ class FakeWorld extends ClientLevel {
 		public boolean maybeHas(Predicate<BlockState> wanted) {
 			return true;
 		}
+
+		/** 原版查流體前先問區段有沒有流體(沒建調色盤，一律說有，再逐格問世界)。 */
+		@Override
+		public boolean hasFluid() {
+			return true;
+		}
 	}
 }
