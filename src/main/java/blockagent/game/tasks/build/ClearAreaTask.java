@@ -35,7 +35,10 @@ import java.util.Map;
  * 每格最多試 {@link #ATTEMPT_TICKS}；客戶端挖掉後等伺服器回報才計數，期間只准挖正在處理的那一格，也不准放方塊。
  */
 public final class ClearAreaTask extends Task {
-	/** 一格從走過去到挖掉共用一次 Confirm.BLOCK_BROKEN 的 30 秒預算(未驗證，走路會壓縮可挖時間)，超過就算清不到。 */
+	/**
+	 * 一格從走過去到挖掉合計最多 30 秒(同 {@code Confirm.BLOCK_BROKEN} 挖一格的預算)，超過就算清不到。設計取捨：走路與挖共用一個期限，
+	 * 走得久會壓縮可挖的時間。量測(clear_thin_snow 10 格，10 倍速)：每格 18 tick；要走遠或挖硬方塊的情況沒有量。
+	 */
 	private static final int ATTEMPT_TICKS = 20 * 30;
 	/** 客戶端挖掉後等伺服器回報最多 5 秒(同指令改方塊的確認期限，涵蓋多人伺服器的延遲)。 */
 	private static final int CONFIRM_TICKS = 20 * 5;

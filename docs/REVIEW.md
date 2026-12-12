@@ -6,7 +6,7 @@
 
 ## 順序
 
-1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R120(遊戲驗證的耗時)、R122(畜欄卡門待重現、撿拾等待未單獨驗證)、R119(未驗證常數的依據)。R118(任務流程不進遊戲的測試)不排進順序，遇到遊戲裡難重現的時序問題時再擴充。
+1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R120(遊戲驗證的耗時)、R122(畜欄卡門待重現、撿拾等待未單獨驗證)、R123(查常數依據時留下的未決事項)。R118(任務流程不進遊戲的測試)不排進順序，遇到遊戲裡難重現的時序問題時再擴充。
 2. **架構重構**：R93(換掉 Baritone)。R94–R96、R100 各剩幾個小項，隨 R93 或在它之後處理。
 3. **重構之後**：處理 R101 與戰鬥的缺口(R105–R107)，用 `bin/flaky-rate` 量修前修後的通過率。
 4. **依需要挑**：R84、R102、R103、R109、R110。
@@ -42,32 +42,20 @@
     4. 倒水的出口(小介面，由測試安排伺服器接不接受)，測 `nextWell` 的可能缺陷。
   - **完成條件** 未定的行為與 `nextWell` 的可能缺陷都有結論並有測試；`tillConfirmed` 的註解與實際機制一致。
 
-- [ ] **R119. 標「未驗證」的常數還沒有找依據**
-  - **位置** `src/main` 中註解含「未驗證」的常數(26 處，`grep -rn "未驗證" src/main/java`)
-  - **現況**
-    - 已查過原版(javap 26.3)並把依據寫回註解的不再標「未驗證」：挖掘期限(`HarvestTask.BREAK_GIVE_UP_TICKS`、`MineTask.MAX_DIG_TICKS`)、引誘與拴繩的停等距離(`HerdPlan`)、繁殖的走近期限、釣魚收竿後的等待、掉落物的歸屬範圍與時間(`Loot`)、放置前的等待(`PlaceTask`)、`FillCommands` 與 `LightAreaTask` 的上限、撿掉落物的等待(`MineFinish`、`HarvestTask.SIDE_PICKUP_MAX_TICKS`)。
-    - 量測後改了數值的一處：`UseEntityTask.COLLECT_TICKS` 從 60 改成 100 tick。`shear_collects_wool` 在 60 tick 時 38/40 通過，失敗都是羊毛掉在推不動的羊另一側、繞過去超過期限；改成 100 後 80/80。
-    - 查到與原本註解不符的一處：挖掘期限的註解說留了餘裕給「跳著或泡在水裡挖」，但原版離地或頭在水裡各慢 5 倍，`BREAK_GIVE_UP_TICKS`(100 tick)與 `MAX_DIG_TICKS`(15 秒)都撐不到，遇到就會放棄。註解已改成實際涵蓋的範圍；期限要不要放寬、或開挖前先確認站在地上，還沒決定。
-    - 畜欄門的期限(`PenDoor`、`PenGate`)量過實際用量並寫回註解：8 個穿門情境各 15 次，往前擠、擠開動物、關門重試、開門後的觀察都沒有一次到期或用到。開門前等動物離開的 5 秒經對照後拿掉了：等與不等各 160 次，通過 153 對 155、動物跑掉 5 對 3，而等的時候門口有動物的 47 次裡 32 次等滿期限；拿掉後 `livestock_breed_5x5` 的中位數從 289 tick 降到 158 tick。
-    - 帶動物與畜牧的期限(`HerdTask`、`LivestockTask` 的走向動物、打一隻、撿掉落物、撿回拴繩)量過實際用量：9 個情境各 20 次，沒有一次到期，用量多在期限的六分之一以下；只有撿回拴繩(`HerdTask.COLLECT_MAX_TICKS`)最久用到期限的三分之二。這些都是在 5×5 的小圍欄量的，大圍欄沒有量。停下來等落後動物的期限(`HerdTask.WAIT_MAX_TICKS`)在這些情境裡沒有走到，仍未驗證。
-    - 釣魚的四個期限(`FishTask`)量過：浮標 4 tick 落水、漁獲收竿後 9 tick 進背包(與原版初速推導的 10 tick 相符)，沒有一次到期，也沒有一次要走去撿。挖隧道直接走進下一格(`DigTunnelTask.DIRECT_ENTER_TICKS`)399 步最久 9 tick，從沒到期。
-    - 沒有任何情境會走到的路徑，期限因此量不到、仍標「未驗證」：挖隧道走不進下一格後改交給導航的那一段(`NAV_ENTER_TICKS`、`LANDING_TICKS`)，以及帶動物時停下來等落後動物(`HerdTask.WAIT_MAX_TICKS`)。這兩條路徑本身也就沒有遊戲測試在驗；要先補會走到它們的場地(隧道前方有落差或障礙、動物被地形拖慢)。
-    - 純粹的參數範圍、數量上限與回報長度(`PenScan.MAX_CELLS`、`PlantLayout`、`LightScan`、`SpawnLight`、`PlantTask`、`FarmTask` 的找水半徑與次數、`DepositTask`、`HerdTask` 的半徑與批次、`BlueprintPlacer`、`RemoveScaffold`)改標設計取捨並寫明代價；其中沒量過的地方照實註明(存 24 箱花多久、一批幾隻會堵住門口、帶多遠開始常跟丟、挑光源位置的評分成本)。
-    - 查到與原本註解不符的第二處：`BarterPolicy.PER_INGOT_TICKS` 的註解說各段「湊成 15 秒」，實際加起來是 379 tick(約 19 秒)。註解已改成實際的算法；數值沒動，整件事的逾時在多個金錠都拖到期限時會比個別步驟先到。
-    - `PenScan.MAX_DROP` = 3 對上原版：沒有攻擊目標的生物尋路時最多願意往下走 3 格(`Mob.getMaxFallDistance`)。
-    - 剩下 26 處：
-      - 還沒量或量不到的期限：`HerdTask` 的停等、卡門與換站位、`DigTunnelTask` 的導航後備與回填上限、`FarmTask` 的找視角與收尾、`ClearAreaTask`、`BarterTask`、`TradeTask`、`CrystalTask.SETTLE_TICKS`、`Confirm.LEASH_MOVED`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
-      - 距離與站位的餘裕：`HerdPlan.LURE_RESUME`、`NUDGE_MARGIN`、兩處 `RETARGET_DISTANCE`、`LivestockTask.SWEEP_MARGIN`、`CrystalTask.REACH_MARGIN`、`WriteSignTask` 的兩個餘裕、`FarmTask.SWEEP_MARGIN`。
-      - 評分權重與門檻：`CrystalCover.STEP_COST`、`GatewayTask` 的出手位置排序、`Hazards.SMALL_FIRE_MAX`。
-  - **待辦** 逐一分類並處理，每個常數的註解寫明屬於哪一類與依據([DEV_RULES.md](DEV_RULES.md) §9)：
-    1. 原版有對應的規則：引用類別與方法，數值改成直接讀原版或與之一致。
-    2. 能用幾何或物理推導：寫出公式，補邊界測試。
-    3. 等待、逾時、重試的期限：先看能不能改成等一個可驗證的結果(確認成功、明確拒絕、世界變了)而不是等時間；不能的用不進遊戲的測試掃過各種延遲與順序，找出互相衝突或永遠用不上的。
-    4. 取決於動物、戰況等實際互動：用 `bin/flaky-rate` 或 無圖形伺服器的 `PenExperiment`([DEV_RULES.md](DEV_RULES.md) §4)量，寫下量到的數字。
-    5. 純粹的策略或顯示取捨：寫明目標與代價，改標「設計取捨」。
-
-    下一批：站位的餘裕(對照導航實際停下的偏差，可以從既有情境量)，以及替沒測到的兩條路徑補場地。只換標籤不算處理。
-  - **完成條件** `src/main` 沒有標「未驗證」的常數：每個不是有原版出處、公式或量測數字，就是標明為設計取捨。
+- [ ] **R123. 查常數依據時留下的未決事項**
+  - **位置** `MineTask.MAX_DIG_TICKS`、`HarvestTask.BREAK_GIVE_UP_TICKS`、`BarterPolicy.PER_INGOT_TICKS`、`CrystalTask.REACH_MARGIN`、`DigTunnelTask` 走不進下一格後的後備、`HerdTask` 停下來等落後動物
+  - **現況** `src/main` 的常數都寫了原版出處、公式、量測數字或設計取捨(含代價與沒量過的地方)。過程中發現、還沒處理的：
+    - 挖一格的期限撐不到離地或頭在水裡挖：原版這兩種情況各慢 5 倍(`Player.getDestroySpeed`)，空手挖石頭要 37.5 秒、挖竹子要 150 tick，都超過期限(15 秒、100 tick)，會當成挖不動而放棄。
+    - 以物易物每個金錠算 15 秒(300 tick)，但各步驟的期限加起來是 379 tick；多個金錠都拖到期限時，整件事的逾時會比個別步驟先到。
+    - 水晶近戰挑站位時只扣 0.2 格的偏差，量到人被判定到達時離格心中位數 0.46、最遠 0.67 格(12 個情境 67 次)。到站後搆不到會重新挑站位，所以不會打空，但可能多繞幾次；和 R101 的 `melee_crystal_on_pillar`(停在出手階段)有沒有關係沒查。
+    - 兩段程式沒有任何遊戲測試會走到，裡面的期限也就量不到：挖隧道直接走不進下一格後改交給導航(`NAV_ENTER_TICKS`、`LANDING_TICKS`；直接走在 399 步裡沒失敗過)、帶動物時停下來等落後的動物(`WAIT_MAX_TICKS`)。
+    - `herd_resumes_after_takeover` 在 120 次裡失敗過 1 次(交還後羊沒有都進圍欄，`inside=false`)，沒查原因，也還沒記進 R101。
+  - **待辦**
+    1. 決定挖掘期限怎麼處理：依當下是否離地、頭是否在水裡放寬期限，或開挖前先站穩。
+    2. 決定 `PER_INGOT_TICKS` 要不要改成各步驟期限的總和。
+    3. 用 `bin/flaky-rate` 量 `melee_crystal_on_pillar` 的通過率，失敗時看停下的位置離格心多遠；有關就把 `REACH_MARGIN` 改成量到的偏差。
+    4. 補兩個場地：隧道前方有落差或障礙(走不進下一格)、動物被地形拖慢(要停下來等)，補上後量那幾個期限的用量。
+  - **完成條件** 上面四項各有結論(改了、或寫明不改的理由)；兩段後備路徑各有一個會走到它的情境。
 
 - [ ] **R120. 遊戲驗證一輪要 5 到 12 分鐘，時間幾乎都在情境本體**
   - **位置** `bin/verify`、`runClientGameTest`、`TestKit`

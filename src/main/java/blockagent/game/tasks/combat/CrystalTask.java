@@ -70,7 +70,10 @@ public final class CrystalTask extends Task {
 	static final int STANCE_BELOW = 3, STANCE_ABOVE = 1;
 	/** 最多算幾個站位：每個站位最多算 1 + 2 × 9 次露出比例(擋塊候選，對角 4 格時)，每次 45 條射線，一 tick 內算得完。 */
 	static final int MAX_STANCES = 24;
-	/** 挑站位時手長扣掉這麼多(格)：假設 Baritone 停在離格心 0.2 格內，預留偏差會排除極限站位(未驗證)。 */
+	/**
+	 * 挑站位時手長扣掉這麼多(格)，留給人沒有停在格心的偏差。量測(12 個情境各 5 次裡 67 次走到目標格，10 倍速)：判定到達的那一刻人離格心的水平距離中位數 0.46、最遠 0.67 格，
+	 * 比這裡扣的 0.2 大。設計取捨：扣得少，極限距離的站位也選得到；代價是到站後可能搆不到，由出手前的距離檢查發現並重新挑站位。
+	 */
 	private static final double REACH_MARGIN = 0.2;
 	/** 看水晶的點：碰撞箱中心，以及往上、往下各半格(擋塊可能擋住其中一條線)。 */
 	private static final double[] AIM_OFFSETS = {0, 0.5, -0.5};
@@ -80,7 +83,7 @@ public final class CrystalTask extends Task {
 	private static final int IDLE_TICKS = 100;
 	/** 打下去後等水晶消失的上限(tick)：攻擊封包、爆炸、移除實體來回一趟(同上)。 */
 	private static final int BREAK_TICKS = 20;
-	/** 水晶消失後再等四分之一秒讀血量，預留移除實體與扣血封包的到達間隔(未驗證，多留幾 tick)。 */
+	/** 水晶消失後再等 5 tick 才讀血量。設計取捨：移除實體與扣血是兩個封包，留 250 ms 給它們先後到達；延遲更高時回報的扣血會少算，不影響水晶有沒有打掉。 */
 	private static final int SETTLE_TICKS = 5;
 
 	private final EndCrystal crystal;

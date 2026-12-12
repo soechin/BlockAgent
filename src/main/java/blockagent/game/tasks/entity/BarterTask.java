@@ -49,7 +49,7 @@ public final class BarterTask extends EntityTask {
 	 * (javap 26.3 {@code Sensor.DEFAULT_SCAN_RATE})，看到金甲後才放棄攻擊目標，再加同步留 1 秒。
 	 */
 	private static final int CALM_TICKS = 40;
-	/** 看金錠的時間再多等 2 秒才放棄等回禮：裝備同步與伺服器 tick 延遲(未驗證)。 */
+	/** 看金錠的時間再多等 2 秒才放棄等回禮。量測(barter_piglin 19 個金錠，10 倍速)：每次都是 121 tick 副手清空，比 {@code ADMIRE_TICKS} 多 2 tick；多留的 40 tick 還剩 38。 */
 	private static final int ADMIRE_MAX_TICKS = BarterPolicy.ADMIRE_TICKS + 40;
 	/** 牠手上正在看別的金錠時，最多等一整輪看金錠的時間再給。 */
 	private static final int BUSY_MAX_TICKS = ADMIRE_MAX_TICKS;

@@ -48,9 +48,12 @@ public final class WriteSignTask extends Task {
 
 	/** 找站位時，水平往外找幾格(伸手距離 4.5 格，3 格內一定碰得到告示牌)。 */
 	private static final int STAND_RADIUS = 3;
-	/** 站位離告示牌那一面的最短距離(格)：站在側面時稍微移動就會跑到另一面，所以要明顯站在那一面(未驗證)。 */
+	/** 站位格心離告示牌那一面的最短距離(格)：格心離那個面至少半格，整格就都在那一面(告示牌正對座標軸時的幾何推導)，人停在格內哪裡都不會跑到另一面。 */
 	private static final double SIDE_MARGIN = 0.5;
-	/** 站位要離伸手距離留這麼多：Baritone 停下來的位置跟格子中心可能差半格(未驗證)。 */
+	/**
+	 * 站位要離伸手距離留這麼多：人在格內離格心每個軸最多半格(幾何推導)。量測(12 個情境各 5 次裡 67 次走到目標格，10 倍速)：判定到達的那一刻人離格心的水平距離中位數 0.46、最遠 0.67 格，
+	 * 斜角時會超過 0.5；到站後另以實際位置確認寫得到。
+	 */
 	private static final double REACH_MARGIN = 0.5;
 	private final BlockPos pos;
 	private final SignTextSlot side;

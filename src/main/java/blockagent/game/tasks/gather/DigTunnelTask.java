@@ -63,13 +63,16 @@ public final class DigTunnelTask extends Task {
 	 * 399 步中位數 5 tick、最久 9 tick，沒有一次到期；期限約是最久的 4 倍。
 	 */
 	private static final int DIRECT_ENTER_TICKS = 40;
-	/** 導航最多走 6 秒(繞一小段路的時間，未驗證)；到不了就停下，改回直接往前頂。 */
+	/**
+	 * 導航最多走 6 秒，到不了就停下，改回直接往前頂。照走路每 tick 約 0.22 格({@code Survival.WALK_SPEED})夠走 26 格，
+	 * 下一格就在面前，這是留給繞路的。沒有遊戲測試會走到這一段(docs/REVIEW.md R123)：直接走進下一格在 399 步裡沒有失敗過。
+	 */
 	private static final int NAV_ENTER_TICKS = 120;
-	/** 導航停下後給一次起跳與落地一秒緩衝，超過就交還控制(未驗證)。 */
+	/** 導航停下後最多再等 1 秒落地，超過就交還控制。原地跳一下從起跳到落地約 12 tick(原版跳躍初速 0.42、重力每 tick 0.08)，留到 20；同上，沒有遊戲測試走到。 */
 	private static final int LANDING_TICKS = 20;
 	/** 這一步的格子清空後，上面還有落沙在掉就最多等 1 秒讓它落定(落沙每 tick 加速 0.04 格，1 秒掉 7 格以上)。 */
 	private static final int FALL_SETTLE_TICKS = 20;
-	/** 同一步被落沙、礫石回填最多再挖 32 次(一整柱礫石的量級，未驗證)；再多就是有東西一直補進來。 */
+	/** 同一步被落沙、礫石回填最多再挖 32 次。設計取捨：容得下一整柱 32 格高的礫石；更高的柱子會被當成有東西一直補進來而停下。 */
 	private static final int MAX_REFILLS = 32;
 	/** 決定停下時用來中斷這一輪的結果；{@link #flow} 看到 {@link #stopNote} 有值就不當成失敗。 */
 	private static final Outcome STOP = Outcome.changed(ErrorCode.INTERRUPTED, "stopped");

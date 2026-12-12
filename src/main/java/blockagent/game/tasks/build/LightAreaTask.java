@@ -43,7 +43,7 @@ public final class LightAreaTask extends Task {
 	public static final int MAX_LIGHTS = 64;
 	/**
 	 * 放下後最多等這麼久讓客戶端光照更新：26.3 {@code ClientLevel.update} 每畫格才跑 {@code runLightUpdates}，
-	 * 等到光源那格的方塊光等於光源亮度就繼續；給光照傳播一秒緩衝，低畫格率下可能還沒更新(未驗證)。
+	 * 等到光源那格的方塊光等於光源亮度就繼續；最多等一秒。量測(light_area_skips_others_build 5 次，10 倍速)：都在下一個 tick 就更新；畫格率很低時夠不夠沒有量；不夠時下一盞會照還沒更新的亮度挑位置。
 	 */
 	private static final int LIGHT_SETTLE_MAX_TICKS = 20;
 	/** 自己站在要放燈籠的格子上時往外讓開的距離：離開那一格又仍在觸及範圍內(幾何推導，同 plant)。 */

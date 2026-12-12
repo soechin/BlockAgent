@@ -46,7 +46,7 @@ public final class TradeTask extends EntityTask {
 	private static final int OPEN_ATTEMPTS = 3;
 	/** 選交易後至少等這麼多 tick 才拿產物：伺服器搬付款、算產物再同步回來要來回一趟(同鍛造台、鐵砧)。 */
 	private static final int RESULT_MIN_TICKS = 3;
-	/** 拿完一份等伺服器扣付款、重算下一份產物的時間(未驗證，同 RESULT_MIN_TICKS 的來回一趟)。 */
+	/** 拿完一份後固定等 3 tick 再選下一份。設計取捨：讓伺服器扣付款、重算產物的結果先同步回來(同 {@link #RESULT_MIN_TICKS} 的來回一趟)；少等會怎樣沒有量過。 */
 	private static final int TAKE_GAP_TICKS = 3;
 	/** 產物格空了就重選一次交易補付款；連續重選這麼多次都沒換到就停。 */
 	private static final int MAX_RESELECTS = 2;

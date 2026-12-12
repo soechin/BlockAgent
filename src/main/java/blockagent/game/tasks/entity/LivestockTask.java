@@ -87,13 +87,13 @@ public final class LivestockTask extends Task {
 	 * 量測(9 個帶動物與畜牧情境各 20 次，5×5 的圍欄，10 倍速)：140 次裡整批撿完最久 54 tick，沒有一次到期；留下掉落物的 2 次都是走不到，不是時間到。
 	 */
 	private static final int COLLECT_MAX_TICKS = 200;
-	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，同 herd，容許一格移動加一格抖動，減少重新尋路但可能追到舊位置)。 */
+	/** 目標動物移動超過這麼遠才換目的地(格)。設計取捨：容許一格移動加一格抖動，減少重新尋路；代價是最多追到牠 2 格前的位置，比伸手距離短，到了仍碰得到。 */
 	private static final double RETARGET_DISTANCE = 2;
 	/** 原版橫掃的範圍：目標碰撞箱往旁邊放大 1 格、上下 0.25 格(同 {@link RuleGuard#protectedNearTarget})。 */
 	private static final double SWEEP_XZ = 1.0, SWEEP_Y = 0.25;
 	/**
 	 * 看旁邊有沒有會被橫掃到的動物時再多看這麼遠(格)：客戶端看到的動物位置落後伺服器幾 tick，受驚亂跑的牛在客戶端離目標 1.43 格、
-	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)，留一倍餘裕(未驗證)。
+	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)。設計取捨：取實測差距的兩倍；放寬會讓旁邊有動物時更常改用跳起來砍(人不在地上不會橫掃)，一隻要打比較久。
 	 */
 	private static final double SWEEP_MARGIN = 1.0;
 	/** 這一隻不做了、也不記原因(湊對的時限過了、整批做不下去)。 */

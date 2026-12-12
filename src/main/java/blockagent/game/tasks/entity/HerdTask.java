@@ -87,7 +87,7 @@ public final class HerdTask extends Task {
 	public static final int MAX_PEN_DISTANCE = 64;
 	/** 同一隻跟丟幾次就放棄牠。設計取捨：容許一次暫時被擋，第二次還跟丟就換目標；代價是只是運氣不好跟丟兩次的動物會被留下，回報裡列為 lost。 */
 	private static final int MAX_LOSSES = 2;
-	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，容許一格移動加一格抖動，減少重算但可能追到舊位置)。 */
+	/** 目標動物移動超過這麼遠才換目的地(格)。設計取捨：容許一格移動加一格抖動，減少重算；代價是最多追到牠 2 格前的位置，比伸手距離短，到了仍碰得到。 */
 	private static final double RETARGET_DISTANCE = 2;
 	/**
 	 * 走向一隻動物並讓牠跟上最多花多久(20 秒)：要容得下引誘中斷後原版的冷靜期({@link HerdPlan#TEMPT_CALM_DOWN_TICKS} = 100 tick)再重來一次。
@@ -96,7 +96,7 @@ public final class HerdTask extends Task {
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/**
 	 * 停下來等落後的動物最多多久，再久多半被地形卡住，算跟丟：取脫困反射判定走路卡住門檻的 4/5(8 秒)，
-	 * 站著等時才不會被當成卡住(未驗證)。
+	 * 要比那個門檻短，站著等時才由任務自己算跟丟，不會先被當成卡住。沒有遊戲測試會走到這一段(docs/REVIEW.md R123)，等多久合適沒有量過。
 	 */
 	private static final int WAIT_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 進圍欄後等跟隨的動物進門最多多久(同上，短於脫困反射的門檻)。 */
@@ -108,13 +108,13 @@ public final class HerdTask extends Task {
 	private static final int COLLECT_MAX_TICKS = 100;
 	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：設計取捨，額外留三輪給跟丟後重找，限制走不通時的空轉；用完就以 max_rounds 停下。 */
 	private static final int EXTRA_ROUNDS = 3;
-	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒，給短暫推擠一秒恢復，太短會頻繁換邊(未驗證)。 */
+	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒。設計取捨：太短會把短暫的推擠當成卡住而頻繁換邊，太長則每次卡住多等；沒有量過。 */
 	private static final int JAM_TICKS = 20;
 	/** 「幾乎沒動」：{@link #JAM_TICKS} 內移動不到這麼遠(格)，頂在柵欄上的抖動約 0.1 格(gametest 實測)。 */
 	private static final double JAM_MOVE = 0.3;
 	/** 站到門內一側後停多久讓另一側的動物擠過門(遊戲 tick)：2 秒，羊走過門約半秒(gametest 實測)。 */
 	private static final int NUDGE_HOLD_TICKS = 40;
-	/** 以兩側各一次加一次重試估算換位上限，實際位置由當下距離決定，打不開僵局就照原本的逾時算 stuck_outside(未驗證)。 */
+	/** 每次進圍欄最多換幾次站位。設計取捨：兩側各一次加一次重試；用完還打不開僵局就照原本的逾時算 stuck_outside。 */
 	private static final int MAX_NUDGES = 3;
 
 	static final String GONE = "gone";

@@ -84,7 +84,10 @@ public final class FarmTask extends Task {
 	public static final String DRY_NO_BUCKET_SPACE = "no_bucket_space";
 	public static final String DRY_NO_SPOT = "no_spot";
 
-	/** 走到水邊停下後最多再試 2 秒找裝得到水的視角(人還在滑、水面被岸邊擋住；未驗證)，找不到就換下一個水源。 */
+	/**
+	 * 走到水邊停下後最多再試 2 秒找裝得到水的視角(人還在滑、水面被岸邊擋住)，找不到就換下一個水源。
+	 * 量測(till_refills_bucket 等 3 個情境共 5 次裝水，10 倍速)：都在第 1 個 tick 就瞄到；水面被岸邊擋住的情況沒有量到。
+	 */
 	private static final int AIM_SOURCE_TICKS = 40;
 	/** 找水源的半徑(16 格，約一個區塊)。設計取捨：不為了裝一桶水走太遠；代價是水源在更遠處時剩下的田缺水，要 AI 自己先把水帶來。 */
 	public static final int REFILL_RADIUS = 16;
@@ -100,11 +103,14 @@ public final class FarmTask extends Task {
 	private static final double WALL_AIM_RAISE = 0.3;
 	/** 瞄水源水面的高度：原版水源的流體高度 8/9≈0.89 格，往下留一點才不會擦過水面邊緣(幾何推導)。 */
 	private static final double SOURCE_SURFACE_AIM = 0.85;
-	/** 收尾撿掉落物的範圍：田外再 2 格(打掉的草、挖起的土會彈出一點距離，未驗證)。 */
+	/**
+	 * 收尾撿掉落物的範圍：田外再 2 格。掉落物生成時水平初速每 tick 最多 0.1 格(javap 26.3 {@code ItemEntity} 建構式)，
+	 * 落地前飄不到 1 格；取 2 格是設計取捨，再遠的不撿。
+	 */
 	private static final int SWEEP_MARGIN = 2;
 	/** 撿一個掉落物最多 3 秒，撿不到就留著(同 harvest 站旁邊撿的時限)。 */
 	private static final int SWEEP_ITEM_TICKS = HarvestTask.SIDE_PICKUP_MAX_TICKS;
-	/** 收尾撿東西合計最多 20 秒(未驗證：一片 9x9 的草打掉約掉十來顆種子)。 */
+	/** 收尾撿東西合計最多 20 秒。量測(4 個種田情境共 20 次收尾，10 倍速)：最久 155 tick，沒有一次到期；期限約是最久的 2.5 倍。 */
 	private static final int SWEEP_TICKS = 400;
 
 	/** 開工前的整地檢查：能種的格子(含要放水的)、其中上面有植物要先打掉的、略過的格子與原因。 */

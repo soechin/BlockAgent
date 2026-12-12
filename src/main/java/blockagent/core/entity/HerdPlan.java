@@ -19,7 +19,10 @@ public final class HerdPlan {
 	 * {@code Goal.reducedTickDelay} 除以 2 向上取整，需 50 次 {@code canUse} 遞減。按每兩個遊戲 tick 檢查一次估算，實際還受排程與其他目標影響。
 	 */
 	public static final int TEMPT_CALM_DOWN_TICKS = 100;
-	/** 被引誘的動物追上來後最遠離玩家多遠才繼續走：停止距離再加 1.5 格，容下排在後面的那幾隻(未驗證)。 */
+	/**
+	 * 被引誘的動物追上來後最遠離玩家多遠才繼續走：牠停在 {@link #TEMPT_STOP_DISTANCE}，排在牠後面的一隻再遠一個身位。
+	 * 設計取捨：加 1.5 格(羊、牛的碰撞箱寬 0.9 格，加上牠們之間的間隔)，容得下第二排；更多隻排成三排以上時前面的會等不到最後一排。
+	 */
 	public static final double LURE_RESUME = TEMPT_STOP_DISTANCE + 1.5;
 	/**
 	 * 被引誘的動物落後超過這麼遠就停下來等：超過 10 格牠就不再被引誘(javap 26.3 {@code Attributes.TEMPT_RANGE} 預設 10.0)。
@@ -39,7 +42,7 @@ public final class HerdPlan {
 	 * 中心要過門內第一格的中心(門 + 1.5 格)，2.5 + 1.5 = 4(幾何推導)。
 	 */
 	public static final int LANE_MIN_CELLS = (int) Math.ceil(TEMPT_STOP_DISTANCE + 1.5);
-	/** 擠在門口時換站位，離引誘停止距離兩邊至少留這麼多(格)：動物一兩步的晃動不會改變誰停誰走(未驗證)。 */
+	/** 擠在門口時換站位，離引誘停止距離兩邊至少留這麼多(格)：設計取捨，動物小幅晃動時不會改變誰停誰走；留越多，合適的站位越少。 */
 	public static final double NUDGE_MARGIN = 0.2;
 	/** 圍欄的上下容許：動物站在半磚、乾草塊或剛跳起來時方塊座標會差一格(碰撞箱高度推導)。 */
 	public static final int PEN_Y_SLACK = 1;
