@@ -51,17 +51,17 @@ public final class DepositTask extends Task {
 	/** 關上一個箱子後隔幾個 tick 再去開下一個：讓伺服器先收到關閉，下一次右鍵才不會被當成還開著畫面(1 tick 即足夠)。 */
 	private static final int BETWEEN_CHESTS_TICKS = 1;
 
-	/** 預設找多遠的箱子(格)：與 craft 找自己工作台同半徑，一般據點的倉庫在這範圍內(經驗值)。 */
+	/** 預設找多遠的箱子(格)：與 craft 找自己工作台同半徑，一般據點的倉庫在這範圍內(未驗證)。 */
 	public static final int DEFAULT_RADIUS = 16;
-	/** 最遠找多遠：與 enchant、anvil 找工作站的上限相同(經驗值)。 */
+	/** 最遠找多遠：與 enchant、anvil 找工作站的上限相同(未驗證)。 */
 	public static final int MAX_RADIUS = 32;
 	/** 最少找多遠：比伸手可及(約 4.5 格)稍遠，身邊的箱子一定找得到(幾何推導)。 */
 	public static final int MIN_RADIUS = 4;
-	/** 最多用幾個箱子：每箱開兩次約 1 秒，連同走路一分鐘內收得完(經驗值)。 */
+	/** 最多用幾個箱子：每箱開兩次約 1 秒，連同走路一分鐘內收得完(未驗證)。 */
 	public static final int MAX_CHESTS = 24;
 	/**
 	 * 存放最多幾輪：第一輪照開箱讀到的內容分配；箱子或背包在存放前變動，或排定的箱子開不了時，
-	 * 第二輪依重新讀到的容量再分配(經驗值，避免來回開箱拖太久)。
+	 * 第二輪依重新讀到的容量再分配(未驗證，避免來回開箱拖太久)。
 	 */
 	static final int MAX_STORE_ROUNDS = 2;
 

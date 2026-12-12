@@ -79,36 +79,36 @@ public final class HerdTask extends Task {
 	public static final Item LEAD = Items.LEAD;
 	public enum Method {FOOD, LEAD}
 
-	/** 找動物的半徑：帶回圍欄的路不要長到一路上頻頻跟丟(經驗值；use_on_entity 找單隻是 48)。 */
+	/** 找動物的半徑：帶回圍欄的路不要長到一路上頻頻跟丟(未驗證；use_on_entity 找單隻是 48)。 */
 	public static final int SEARCH_RANGE = 32;
-	/** 一次最多帶幾隻(經驗值：一群太大時擠在門口與窄路上容易卡住，分次呼叫)。 */
+	/** 一次最多帶幾隻(未驗證：單批先限 16 隻，減少門口擁擠，代價是多跑幾趟)。 */
 	public static final int MAX_COUNT = 16;
-	/** 圍欄離玩家最遠多遠：帶隊步調慢，太遠的圍欄分段 goto 過去再叫(經驗值)。 */
+	/** 圍欄離玩家最遠多遠：帶隊步調慢，太遠的圍欄分段 goto 過去再叫(未驗證)。 */
 	public static final int MAX_PEN_DISTANCE = 64;
-	/** 同一隻跟丟幾次就放棄(經驗值：第二次還跟丟多半是地形卡住或牠不吃這套)。 */
+	/** 容許一次暫時被擋，再跟丟就換目標(未驗證：第二次還跟丟多半是地形卡住或牠不吃這套)。 */
 	private static final int MAX_LOSSES = 2;
-	/** 目標動物移動超過這麼遠才換目的地(格；經驗值，避免每 tick 重新尋路)。 */
+	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，容許一格移動加一格抖動，減少重算但可能追到舊位置)。 */
 	private static final double RETARGET_DISTANCE = 2;
-	/** 走向一隻動物最多花多久(20 秒)：含被引誘中斷後原版的冷靜期(經驗值)。 */
+	/** 走向一隻動物最多花多久(20 秒)：含被引誘中斷後原版的冷靜期(未驗證)。 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/**
 	 * 停下來等落後的動物最多多久，再久多半被地形卡住，算跟丟：取脫困反射判定走路卡住門檻的 4/5(8 秒)，
-	 * 站著等時才不會被當成卡住(經驗值)。
+	 * 站著等時才不會被當成卡住(未驗證)。
 	 */
 	private static final int WAIT_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 進圍欄後等跟隨的動物進門最多多久(同上，短於脫困反射的門檻)。 */
 	private static final int SETTLE_MAX_TICKS = WAIT_MAX_TICKS;
-	/** 撿解下來的拴繩最多花多久(5 秒；經驗值)。 */
+	/** 拴繩通常在腳邊，給半個走路卡住期限撿回(5 秒；未驗證)，逾時留在地上。 */
 	private static final int COLLECT_MAX_TICKS = 100;
-	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：要帶的數量再加幾輪補跟丟的(經驗值)。 */
+	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：額外留三輪給跟丟後重找，限制走不通時的空轉(未驗證)。 */
 	private static final int EXTRA_ROUNDS = 3;
-	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒，被引誘的動物每 tick 都在走(經驗值)。 */
+	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒，給短暫推擠一秒恢復，太短會頻繁換邊(未驗證)。 */
 	private static final int JAM_TICKS = 20;
 	/** 「幾乎沒動」：{@link #JAM_TICKS} 內移動不到這麼遠(格)，頂在柵欄上的抖動約 0.1 格(gametest 實測)。 */
 	private static final double JAM_MOVE = 0.3;
 	/** 站到門內一側後停多久讓另一側的動物擠過門(遊戲 tick)：2 秒，羊走過門約半秒(gametest 實測)。 */
 	private static final int NUDGE_HOLD_TICKS = 40;
-	/** 每次進圍欄最多換邊幾次，打不開僵局就照原本的逾時算 stuck_outside(經驗值)。 */
+	/** 以兩側各一次加一次重試估算換位上限，實際位置由當下距離決定，打不開僵局就照原本的逾時算 stuck_outside(未驗證)。 */
 	private static final int MAX_NUDGES = 3;
 
 	static final String GONE = "gone";

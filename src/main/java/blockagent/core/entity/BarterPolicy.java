@@ -11,7 +11,7 @@ public final class BarterPolicy {
 	public static final int ADMIRE_TICKS = 119;
 	/**
 	 * 每個金錠最多花多久：給出去等確認 1 秒、看金錠 {@link #ADMIRE_TICKS} 加 2 秒緩衝、撿回禮 8 秒，
-	 * 再留 2 秒走近，湊成 15 秒(經驗值，取整數方便估算)。
+	 * 再留 2 秒走近，湊成 15 秒(未驗證，取整數方便估算)。
 	 */
 	public static final int PER_INGOT_TICKS = 15 * 20;
 	/** 整件事的逾時另外加的 1 分鐘：走到第一隻豬布林與反射接手的空檔(同熔煉的 60 秒緩衝)。 */

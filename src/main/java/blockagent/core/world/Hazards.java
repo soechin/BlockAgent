@@ -188,7 +188,7 @@ public final class Hazards {
 
 	/**
 	 * 可就地左鍵打滅的小撮火上限(格數)：1–3 格零星火(火球落地、打火石)可於 1–3 tick 內打滅而不中斷戰鬥或任務；
-	 * 4 格以上(例如 2×2 火海)視為成片的火，交由 {@code lava_avoid} 撤離(經驗值，docs/SPEC.md §7.1)。
+	 * 4 格以上(例如 2×2 火海)視為成片的火，交由 {@code lava_avoid} 撤離(未驗證，docs/SPEC.md §7.1)。
 	 */
 	public static final int SMALL_FIRE_MAX = 3;
 

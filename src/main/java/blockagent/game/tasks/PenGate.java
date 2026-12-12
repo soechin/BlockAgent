@@ -14,7 +14,7 @@ import net.minecraft.world.phys.AABB;
  * 只有直走會開門、斜走不會，貼著門板走到門那一格時又以為已經過門(gametest 實測)，開過的門也不會關。
  */
 public final class PenGate {
-	/** 按下柵欄門後等方塊更新多久(1 秒；經驗值)。 */
+	/** 開門失敗後額外觀察一秒，留給遲到的更新，避免立即連點(未驗證)。 */
 	public static final int CONFIRM_TICKS = 20;
 
 	private PenGate() {

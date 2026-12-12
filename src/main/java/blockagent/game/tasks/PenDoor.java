@@ -48,11 +48,11 @@ public final class PenDoor {
 	private static final Hooks NO_HOOKS = new Hooks() {
 	};
 
-	/** 開門前最多等門口的動物走開多久(5 秒；經驗值)，之後照開。 */
+	/** 開門前給動物半個走路卡住期限自行離開(5 秒；未驗證)，再等會拖長進出欄時間。 */
 	private static final int HOLD_MAX_TICKS = 100;
-	/** 卡在門格裡往前擠最多多久：取脫困反射判定走路卡住門檻的 4/5(8 秒；經驗值，同 herd 等落後動物)。 */
+	/** 卡在門格裡往前擠最多多久：取脫困反射判定走路卡住門檻的 4/5(8 秒；未驗證，同 herd 等落後動物)。 */
 	private static final int DOORWAY_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
-	/** 關門最多點幾次：點下去門沒關上(點到擠進門板的動物、伺服器沒回)再試一次，還是開著就回報門沒關(經驗值)。 */
+	/** 關門最多點幾次：點下去門沒關上(點到擠進門板的動物、伺服器沒回)再試一次，還是開著就回報門沒關(未驗證)。 */
 	private static final int CLOSE_TRIES = 2;
 	/**
 	 * 出門前最多擠幾次門口的動物：貼著門內那排、正對門的一隻要往旁邊推兩次才離開門口(gametest 實測 herd_lead_into_pen，

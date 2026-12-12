@@ -75,10 +75,10 @@ public final class HarvestTask extends Task {
 
 	/**
 	 * 挖一格最多等 5 秒：竹子硬度 1.0 不需工具，空手要 hardness×30 = 30 tick(原版挖掘公式)，
-	 * 留 3 倍以上給跳著或泡在水裡挖的減速(經驗值)。
+	 * 留 3 倍以上給跳著或泡在水裡挖的減速(未驗證)。
 	 */
 	static final int BREAK_GIVE_UP_TICKS = 100;
-	/** 整株挖掉後走到那一格撿掉落物最多 1 秒(作物沒有碰撞箱，站上去就撿得到；撿拾延遲 10 tick 加走一兩格，經驗值)。 */
+	/** 整株挖掉後走到那一格撿掉落物最多 1 秒(作物沒有碰撞箱，站上去就撿得到；撿拾延遲 10 tick 加走一兩格，未驗證)。 */
 	static final int BREAK_PICKUP_TICKS = 20;
 	/**
 	 * 掉落物生成後 10 tick 才撿得起來(javap 26.3 {@code Block.popResource} → {@code ItemEntity.setDefaultPickUpDelay}=10)；
@@ -87,7 +87,7 @@ public final class HarvestTask extends Task {
 	static final int ITEM_PICKUP_DELAY_TICKS = 10;
 	/**
 	 * 站在旁邊撿直立作物與甜莓最多 3 秒：過了撿拾延遲還在附近的掉落物是彈出撿拾範圍的，走到撿得到的位置去撿；
-	 * 3 秒夠走一兩格(經驗值)，再撿不到就留著。
+	 * 3 秒夠走一兩格(未驗證)，再撿不到就留著。
 	 */
 	static final int SIDE_PICKUP_MAX_TICKS = 60;
 

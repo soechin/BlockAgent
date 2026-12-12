@@ -58,15 +58,15 @@ import java.util.stream.Collectors;
 public final class DigTunnelTask extends Task {
 	/** 沿路插的火把；工具回報帶了幾支時讀同一個。 */
 	public static final Item TORCH = Items.TORCH;
-	/** 直接往前走進挖好的下一格最多 2 秒(一格的距離走路不到半秒，上階梯要跳一下；經驗值)，走不進去改交給導航。 */
+	/** 直接往前走進挖好的下一格最多 2 秒(一格的距離走路不到半秒，上階梯要跳一下；未驗證)，走不進去改交給導航。 */
 	private static final int DIRECT_ENTER_TICKS = 40;
-	/** 導航最多走 6 秒(繞一小段路的時間，經驗值)；到不了就停下，改回直接往前頂。 */
+	/** 導航最多走 6 秒(繞一小段路的時間，未驗證)；到不了就停下，改回直接往前頂。 */
 	private static final int NAV_ENTER_TICKS = 120;
-	/** 導航停下後人還在半空中時多等 1 秒落地(經驗值)。 */
+	/** 導航停下後給一次起跳與落地一秒緩衝，超過就交還控制(未驗證)。 */
 	private static final int LANDING_TICKS = 20;
 	/** 這一步的格子清空後，上面還有落沙在掉就最多等 1 秒讓它落定(落沙每 tick 加速 0.04 格，1 秒掉 7 格以上)。 */
 	private static final int FALL_SETTLE_TICKS = 20;
-	/** 同一步被落沙、礫石回填最多再挖 32 次(一整柱礫石的量級，經驗值)；再多就是有東西一直補進來。 */
+	/** 同一步被落沙、礫石回填最多再挖 32 次(一整柱礫石的量級，未驗證)；再多就是有東西一直補進來。 */
 	private static final int MAX_REFILLS = 32;
 	/** 決定停下時用來中斷這一輪的結果；{@link #flow} 看到 {@link #stopNote} 有值就不當成失敗。 */
 	private static final Outcome STOP = Outcome.changed(ErrorCode.INTERRUPTED, "stopped");

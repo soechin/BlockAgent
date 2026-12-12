@@ -24,7 +24,7 @@ public final class SpawnLight {
 	public static final int NIGHT_SKY_DARKEN = 11;
 	/** 白天(天空光未減)：26.3 {@code day.json} 白天 {@code sky_light_level} 乘 1.0，{@code skyDarken} 為 0。 */
 	public static final int DAY_SKY_DARKEN = 0;
-	/** 每盞光源最多從幾個候選點裡挑：只看離玩家最近的這些，讓每次挑點在 client thread 上維持毫秒級(經驗值；挑點每放一盞才做一次)。 */
+	/** 每盞光源最多從幾個候選點裡挑：只看離玩家最近的這些，限制 client thread 每次評分的成本，可能漏掉遠處較佳的位置(未驗證；挑點每放一盞才做一次)。 */
 	public static final int MAX_CANDIDATES = 256;
 
 	/** 這一格會不會因為亮度生怪。 */

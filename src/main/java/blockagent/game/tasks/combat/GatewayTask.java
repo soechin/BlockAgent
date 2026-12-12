@@ -69,7 +69,7 @@ public final class GatewayTask extends Task {
 	/** 墊高最多幾格(往下找地面的範圍；超過就不算這個位置，要帶的方塊是墊高格數 + 1)。 */
 	static final int PILLAR_MAX = 24;
 	/**
-	 * 出手位置排序(經驗值，分數越低越先試)：高度離「門格下 {@link #PILLAR_FEET} 格」每差 1 格 +{@link #HEIGHT_COST}、
+	 * 出手位置排序(未驗證，分數越低越先試)：高度離「門格下 {@link #PILLAR_FEET} 格」每差 1 格 +{@link #HEIGHT_COST}、
 	 * 水平距離離 {@link #BEST_DIST} 格每差 1 格 +{@link #DIST_COST}(模擬裡這附近能選的角度最多)、從現在的位置每走
 	 * {@link #WALK_PER_POINT} 格 +1；墊高的位置一律排在地面位置後面(+{@link #PILLAR_COST} 再加墊高格數)，靠近虛空的 +{@link #VOID_PENALTY}。
 	 */

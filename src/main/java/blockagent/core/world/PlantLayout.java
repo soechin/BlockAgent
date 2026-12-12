@@ -17,7 +17,7 @@ public final class PlantLayout {
 	public static final String INCOMPLETE_2X2 = "incomplete_2x2";
 	/** 2x2 的 4 格地面高度不同：原版找 2x2 樹苗只看同一層(javap 26.3 {@code TreeGrower.getSurroundingBlockStates} 用 {@code offset(x, 0, z)})。 */
 	public static final String UNEVEN_2X2 = "uneven_2x2";
-	/** 回報時每種原因最多列幾個座標，其餘只算數量：一行回應保持精簡，又足以讓 AI 找到要處理的格子(經驗值)。 */
+	/** 回報時每種原因最多列幾個座標，其餘只算數量：一行回應保持精簡，又足以讓 AI 找到要處理的格子(未驗證)。 */
 	public static final int SAMPLES_PER_REASON = 4;
 
 	/** 一格的檢查結果：y 是種下去的那一格(地面上一格)；reason 為 null 表示能種。 */

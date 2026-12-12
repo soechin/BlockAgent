@@ -69,21 +69,21 @@ public final class LivestockTask extends Task {
 	public static final Item SHEARS = Items.SHEARS;
 	public enum Action {CULL, SHEAR, BREED}
 
-	/** 走向一隻動物最多花多久(20 秒；經驗值，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
+	/** 走向一隻動物最多花多久(20 秒；未驗證，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
-	/** 繁殖時走向一隻動物最多花多久(10 秒；經驗值，短於原版發情 30 秒，免得第 2 隻走太久錯過第 1 隻)。 */
+	/** 繁殖時走向一隻動物最多花多久(10 秒；未驗證，以 LivestockPlan.LOVE_DURATION_TICKS 的三分之一為上限，免得第 2 隻走太久錯過第 1 隻)。 */
 	private static final int BREED_ACQUIRE_MAX_TICKS = 200;
-	/** 打一隻最多花多久(20 秒；經驗值)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
+	/** 打一隻最多花多久(20 秒；未驗證)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
 	private static final int STRIKE_MAX_TICKS = 400;
-	/** 撿一批掉落物最多花多久(10 秒；經驗值)，撿到一個就重算；只算真的在撿的時間，不含開關門。 */
+	/** 撿一批掉落物最多花多久(10 秒；未驗證)，撿到一個就重算；只算真的在撿的時間，不含開關門。 */
 	private static final int COLLECT_MAX_TICKS = 200;
-	/** 目標動物移動超過這麼遠才換目的地(格；經驗值，同 herd，避免每 tick 重新尋路打斷走路)。 */
+	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，同 herd，容許一格移動加一格抖動，減少重新尋路但可能追到舊位置)。 */
 	private static final double RETARGET_DISTANCE = 2;
 	/** 原版橫掃的範圍：目標碰撞箱往旁邊放大 1 格、上下 0.25 格(同 {@link RuleGuard#protectedNearTarget})。 */
 	private static final double SWEEP_XZ = 1.0, SWEEP_Y = 0.25;
 	/**
 	 * 看旁邊有沒有會被橫掃到的動物時再多看這麼遠(格)：客戶端看到的動物位置落後伺服器幾 tick，受驚亂跑的牛在客戶端離目標 1.43 格、
-	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)，留一倍餘裕(經驗值)。
+	 * 伺服器端已在 1 格內被掃到(gametest 實測差約半格)，留一倍餘裕(未驗證)。
 	 */
 	private static final double SWEEP_MARGIN = 1.0;
 	/** 這一隻不做了、也不記原因(湊對的時限過了、整批做不下去)。 */

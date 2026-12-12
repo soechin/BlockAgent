@@ -30,7 +30,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** 對生物用手上的物品(use_on_entity)：剪羊毛、餵食繁殖、拴繩、擠奶…，用完撿起掉在旁邊的東西。 */
 public final class UseEntityTask extends EntityTask {
-	/** 連續這麼久沒撿到新的掉落物就不撿了(3 秒；經驗值)，撿到一個就重算。 */
+	/** 連續這麼久沒撿到新的掉落物就不撿了(3 秒；未驗證)，撿到一個就重算。 */
 	private static final int COLLECT_TICKS = 60;
 
 	private final Item item; // null=空手

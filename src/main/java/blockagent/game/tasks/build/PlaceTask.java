@@ -31,7 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * 所以先轉向/按住蹲下鍵等 3 tick 讓狀態送出去，再點；伺服器確認後讀方塊狀態驗證。
  */
 public final class PlaceTask extends Task {
-	/** 轉向、蹲下後等 3 tick 再點：移動封包每 tick 送一次，留兩個 tick 的餘裕讓伺服器收到新的視角與蹲下狀態(經驗值)。 */
+	/** 轉向、蹲下後等 3 tick 再點：移動封包每 tick 送一次，留兩個 tick 的餘裕讓伺服器收到新的視角與蹲下狀態(未驗證)。 */
 	private static final int TURN_TICKS = 3;
 
 	private final ClientLevel level;

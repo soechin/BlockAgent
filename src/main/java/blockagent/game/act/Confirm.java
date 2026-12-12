@@ -70,7 +70,7 @@ public enum Confirm {
 	LOVE_HEARTS(20),
 	/** 對動物用拴繩：伺服器同步牠被自己牽著。20 tick(1 秒；涵蓋一般延遲)沒牽上就是這種動物不能牽。 */
 	LEASHED(20),
-	/** 把牽著的動物綁到柵欄柱上、或解開拴繩：伺服器同步拴繩換了地方。40 tick(2 秒；經驗值)。 */
+	/** 綁到柵欄柱或解開拴繩等伺服器同步，沿用 TEXT_SAVED 的來回預算 40 tick(未驗證)。 */
 	LEASH_MOVED(40);
 
 	private final int ticks;

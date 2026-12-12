@@ -56,7 +56,7 @@ final class BlueprintPlacer {
 	private record PlanChoice(Facing.Plan plan, boolean sneak) {
 	}
 
-	/** 一次最多給導航幾個站位當目標，免得算路太久(經驗值)。 */
+	/** 限制每輪導航要比對的候選站位，只試排序靠前的站位，可能略過排名後段的可達位置(未驗證)。 */
 	private static final int MAX_GOAL_CANDIDATES = 16;
 	/** 身體壓在要放的格子上時往外讓開的距離：離開那一格又仍在觸及範圍內(幾何推導，同 light_area、plant)。 */
 	private static final double STEP_ASIDE_DISTANCE = 2;

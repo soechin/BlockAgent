@@ -48,14 +48,14 @@ public final class FishTask extends Task {
 
 	/** Vanilla FishingHook.catchingFish: 100–600 tick 等候，加 20–80 tick 接近。 */
 	public static final int MIN_SECONDS = 10;
-	/** 走到岸位最多花這麼久(30 秒)：岸位都在 16 格內的水面旁邊，走不到就換一個(經驗值)。 */
+	/** 走到岸位最多花這麼久(30 秒)：岸位都在 16 格內的水面旁邊，走不到就換一個(未驗證)。 */
 	private static final int WALK_TICKS = 30 * 20;
 	private static final int MAX_MISSES = 3;
-	/** 拋竿後浮標這麼久還沒落在水上，就當這一竿落空(3 秒，浮標飛行加落水的時間；經驗值)。 */
+	/** 拋竿後浮標這麼久還沒落在水上，就當這一竿落空(3 秒，浮標飛行加落水的時間；未驗證)。 */
 	private static final int LANDING_TICKS = 60;
-	/** 收竿後等漁獲飛進背包的時間(10 秒)；時間到了就不等這一尾(經驗值)。 */
+	/** 收竿後等漁獲飛進背包或走去撿，給一個走路卡住期限(10 秒)；時間到了就不等這一尾(未驗證)。 */
 	private static final int CATCH_TICKS = 200;
-	/** 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒；漁獲通常 1 秒內飛到，經驗值)。 */
+	/** 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒；假設漁獲約一秒飛到，另留半秒同步，未驗證)。 */
 	private static final int FETCH_AFTER_TICKS = 30;
 	private static final Predicate<ItemStack> IS_ROD = s -> s.is(ROD);
 

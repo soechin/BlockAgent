@@ -20,6 +20,23 @@ class FarmTaskTest {
 	}
 
 	@Test
+	void eitherOrderRequiresBothUpdatesThroughoutTheWindow() {
+		int window = Confirm.BLOCK_USED.ticks();
+		for (int tick = 1; tick <= window; tick++) {
+			for (boolean first : new boolean[]{false, true}) {
+				var echo = new CompletableFuture<Confirmation>();
+				boolean[] farmland = {first};
+				var till = FarmTask.tillConfirmed(_ -> farmland[0] ? Outcome.OK : Outcome.PENDING, echo);
+				if (!first) echo.complete(new Confirmation(null, 0, 0, "updated"));
+				for (int i = 0; i < tick; i++) assertTrue(till.tick(null).pending());
+				if (first) echo.complete(new Confirmation(null, 0, tick, "updated"));
+				else farmland[0] = true;
+				assertTrue(till.tick(null).ok());
+			}
+		}
+	}
+
+	@Test
 	void clientPredictionAloneIsNotConfirmation() {
 		var echo = new CompletableFuture<Confirmation>();
 		var till = FarmTask.tillConfirmed(_ -> Outcome.OK, echo);

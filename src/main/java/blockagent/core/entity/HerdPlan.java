@@ -16,23 +16,23 @@ public final class HerdPlan {
 	public static final double TEMPT_STOP_DISTANCE = 2.5;
 	/**
 	 * 引誘中斷後多久才會再被引誘(遊戲 tick)：{@code TemptGoal.stop} 設 {@code calmDown = reducedTickDelay(100)}，
-	 * 在 {@code canUse} 裡遞減；沒在跑的目標每 2 tick 才檢查一次 {@code canUse}，所以換算回遊戲 tick 是 100。
+	 * {@code Goal.reducedTickDelay} 除以 2 向上取整，需 50 次 {@code canUse} 遞減。按每兩個遊戲 tick 檢查一次估算，實際還受排程與其他目標影響。
 	 */
 	public static final int TEMPT_CALM_DOWN_TICKS = 100;
-	/** 被引誘的動物追上來後最遠離玩家多遠才繼續走：停止距離再加 1.5 格，容下排在後面的那幾隻(經驗值)。 */
+	/** 被引誘的動物追上來後最遠離玩家多遠才繼續走：停止距離再加 1.5 格，容下排在後面的那幾隻(未驗證)。 */
 	public static final double LURE_RESUME = TEMPT_STOP_DISTANCE + 1.5;
-	/** 被引誘的動物落後超過這麼遠就停下來等：離原版引誘範圍(10 格)留 3 格，停下前多走的一兩步不會甩掉牠(經驗值)。 */
+	/** 被引誘的動物落後超過這麼遠就停下來等：原版 26.3 Attributes.TEMPT_RANGE 預設 10 格，預留 3 格給煞車(未驗證，留越多越常停)。 */
 	public static final double LURE_PAUSE = 7;
 	/** 拴繩牽著時，彈性距離外 1 格內就算跟上：拴繩在彈性距離內是鬆的，不會再把牠往前拉(幾何推導)。 */
 	public static final double LEAD_RESUME_SLACK = 1;
-	/** 拴繩牽著時，離斷線距離還有這麼多就停下來等：玩家停下前多走的一兩步與拉力回彈不會扯斷拴繩(經驗值)。 */
+	/** 拴繩牽著時，離斷線距離還有這麼多就停下來等：26.3 Leashable.leashSnapDistance 預設 12 格，先保留四分之一給慣性和回彈(未驗證)。 */
 	public static final double LEAD_PAUSE_MARGIN = 3;
 	/**
 	 * 站在正對門那條直線上至少要離門幾格，跟進來的動物才會停在圍欄裡：動物停在離玩家 {@link #TEMPT_STOP_DISTANCE} 處，
 	 * 中心要過門內第一格的中心(門 + 1.5 格)，2.5 + 1.5 = 4(幾何推導)。
 	 */
 	public static final int LANE_MIN_CELLS = (int) Math.ceil(TEMPT_STOP_DISTANCE + 1.5);
-	/** 擠在門口時換站位，離引誘停止距離兩邊至少留這麼多(格)：動物一兩步的晃動不會改變誰停誰走(經驗值)。 */
+	/** 擠在門口時換站位，離引誘停止距離兩邊至少留這麼多(格)：動物一兩步的晃動不會改變誰停誰走(未驗證)。 */
 	public static final double NUDGE_MARGIN = 0.2;
 	/** 圍欄的上下容許：動物站在半磚、乾草塊或剛跳起來時方塊座標會差一格(碰撞箱高度推導)。 */
 	public static final int PEN_Y_SLACK = 1;

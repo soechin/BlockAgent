@@ -30,7 +30,7 @@ public final class FillCommands {
 	/**
 	 * 不會被限速時每 tick 最多送幾則、合計最多改幾格。原版 detectRateSpam 不踢 OP 和單人世界房主，
 	 * 單人世界的 IntegratedServer.getCommandSpamThresholdSeconds() 是 0(門檻 0 = 不限)。
-	 * 每 tick 最多改一個區段(16×16×16)的格數，是實測不讓單人世界明顯卡頓的經驗值。
+	 * 每 tick 最多改一個區段(16×16×16)的格數，以單區段限制每輪方塊更新量，降低卡頓風險(未驗證，未量幀時間)。
 	 */
 	private static final int UNTHROTTLED_PER_TICK = 8;
 	private static final int BLOCKS_PER_TICK = 16 * 16 * 16;

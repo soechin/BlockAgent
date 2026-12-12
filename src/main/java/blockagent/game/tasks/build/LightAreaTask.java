@@ -39,11 +39,11 @@ import java.util.Set;
  * 只放在自己或天然的地板上(見 {@link LightScan#blocker})，放置照常經守門員檢查並記成自己的方塊。
  */
 public final class LightAreaTask extends Task {
-	/** 一次最多放幾盞：一組 64 個光源(原版火把與燈籠的堆疊上限)，更大的區域分次呼叫(經驗值)。 */
+	/** 一次最多放幾盞：一組 64 個光源(原版火把與燈籠的堆疊上限)，更大的區域分次呼叫(未驗證)。 */
 	public static final int MAX_LIGHTS = 64;
 	/**
 	 * 放下後最多等這麼久讓客戶端光照更新：26.3 {@code ClientLevel.update} 每畫格才跑 {@code runLightUpdates}，
-	 * 等到光源那格的方塊光等於光源亮度就繼續；1 秒足以涵蓋低畫格率(經驗值)。
+	 * 等到光源那格的方塊光等於光源亮度就繼續；給光照傳播一秒緩衝，低畫格率下可能還沒更新(未驗證)。
 	 */
 	private static final int LIGHT_SETTLE_MAX_TICKS = 20;
 	/** 自己站在要放燈籠的格子上時往外讓開的距離：離開那一格又仍在觸及範圍內(幾何推導，同 plant)。 */

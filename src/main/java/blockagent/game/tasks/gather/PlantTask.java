@@ -37,7 +37,7 @@ import java.util.List;
  * 走不到的格子在尋路停下 2 秒後略過({@code WalkTo})。
  */
 public final class PlantTask extends Task {
-	/** 間距上限：樹場常見間距 2–5 格，16 格已是一個區塊寬，更稀疏的種法分次呼叫比較好排(經驗值)。 */
+	/** 間距上限：樹場常見間距 2–5 格，16 格已是一個區塊寬，更稀疏的種法分次呼叫比較好排(未驗證)。 */
 	public static final int MAX_SPACING = 16;
 	/** 自己站在要種仙人掌的格子上時往外讓開的距離：離開那一格又仍在 4.5 格觸及範圍內(幾何推導)。 */
 	private static final double STEP_ASIDE_DISTANCE = 2;
