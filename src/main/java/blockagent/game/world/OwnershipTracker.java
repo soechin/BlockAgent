@@ -147,6 +147,12 @@ public final class OwnershipTracker {
 		return pending != null && !pending.result().isDone();
 	}
 
+	/** 這一格還在等伺服器回報的放置；沒有就是 null。給被打斷後重來的動作接回先前送出的那一下。 */
+	public CompletableFuture<Confirmation> pendingPlacement(BlockPos pos) {
+		Placement pending = placements.get(pos);
+		return pending == null || pending.result().isDone() ? null : pending.result();
+	}
+
 	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
 	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos, Block expected) {
 		finishPending(pos, "overwritten");

@@ -267,4 +267,88 @@ class FarmTaskFlowTest {
 		assertTrue(f.h.drain().stream().noneMatch(e -> e.type().startsWith("task_")));
 		assertEquals(List.of("t1" + HOE), f.c.sent, "取消後不再出手");
 	}
+
+	/** 播種送出後、伺服器回報前被接管一個 tick。 */
+	private static Field sownThenTakenOverBriefly(Field f) {
+		f.start();
+		f.h.ticks(1);
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.h.ticks(1);
+		f.h.reflexEnds();
+		return f;
+	}
+
+	@Test
+	void ownUnconfirmedCropAfterHandbackIsNotCountedWhenTheServerRefuses() {
+		Field f = sownThenTakenOverBriefly(new Field().ownFarmland());
+		f.c.refuse(CELL);
+
+		assertTrue(f.c.clientBlock(CROP).is(Blocks.WHEAT), "交還時客戶端看到的是自己還沒確認的預測");
+		Event done = f.finish(200);
+
+		assertTrue(done.text().contains("planted=0/1"), done.text());
+		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
+		assertEquals(List.of("t1" + SEEDS), f.c.sent, "接回先前那一下等結果，不再點一次");
+	}
+
+	@Test
+	void ownUnconfirmedCropAfterHandbackIsNotCountedWhenTheServerNeverAnswers() {
+		Field f = sownThenTakenOverBriefly(new Field().ownFarmland());
+		f.c.ignore(CELL);
+
+		f.h.ticks(10);
+		assertTrue(f.h.runner.hasActiveTask(), "還在等伺服器回報");
+		Event done = f.finish(300);
+
+		assertTrue(done.text().contains("planted=0/1"), done.text());
+		assertEquals(List.of("t1" + SEEDS), f.c.sent);
+	}
+
+	@Test
+	void ownUnconfirmedCropAfterHandbackIsCountedOnceTheServerConfirms() {
+		Field f = sownThenTakenOverBriefly(new Field().ownFarmland());
+
+		assertEquals("planted=0/1", f.task.progress(), "確認前不算");
+		Event done = f.finish(200);
+
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertEquals(List.of("t1" + SEEDS), f.c.sent);
+		assertTrue(f.h.kit.guard.isOwned(f.c.level, CROP));
+	}
+
+	@Test
+	void sowingRefusedWhileTakenOverIsTriedAgainAfterHandback() {
+		Field f = new Field().ownFarmland();
+		f.c.refuse(CELL);
+		f.start();
+		f.h.ticks(1);
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.h.ticks(20);
+		assertTrue(f.c.clientBlock(CROP).isAir(), "被接管的期間伺服器已經拒絕");
+		f.h.reflexEnds();
+
+		Event done = f.finish(200);
+
+		assertTrue(done.text().contains("planted=0/1"), done.text());
+		assertEquals(List.of("t1" + SEEDS, "t22" + SEEDS), f.c.sent);
+	}
+
+	/** 現有行為：格子上已經有要種的作物就算這一格完成，不分是誰種的；作物不記成自己的。 */
+	@Test
+	void cropSomeoneElsePlantedWhileTakenOverCountsAsDoneButIsNotOwned() {
+		Field f = new Field().ownFarmland();
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.start();
+		f.h.ticks(3);
+		f.c.serverSets(CROP, Blocks.WHEAT.defaultBlockState());
+		f.h.ticks(3);
+		f.h.reflexEnds();
+
+		Event done = f.finish(200);
+
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertTrue(f.c.sent.isEmpty());
+		assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
+		assertFalse(f.h.kit.guard.isOwned(f.c.level, CROP));
+	}
 }

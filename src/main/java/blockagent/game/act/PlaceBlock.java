@@ -46,6 +46,7 @@ public final class PlaceBlock extends Action {
 	private String missingReason = "nothing to place in inventory";
 	private String failedReason;
 	private CompletableFuture<OwnershipTracker.Confirmation> pending;
+	private CompletableFuture<OwnershipTracker.Confirmation> unconfirmed;
 	private OwnershipTracker.Confirmation reply;
 	private long attempted = -1;
 
@@ -162,6 +163,11 @@ public final class PlaceBlock extends Action {
 
 	@Override
 	protected boolean alreadyDone(Minecraft mc) {
+		return there(mc) && tracker.pendingPlacement(spot) == null;
+	}
+
+	/** 那一格看起來已經是要的樣子(可能只是客戶端的預測)。 */
+	private boolean there(Minecraft mc) {
 		return already.test(mc.level.getBlockState(spot));
 	}
 
@@ -170,6 +176,9 @@ public final class PlaceBlock extends Action {
 		attempted = -1;
 		reply = null;
 		openedMenu = false;
+		// 那裡已經是要的方塊，但只是先前送出的那一下的客戶端預測(被打斷後重來)：不再點，接回去等伺服器回報
+		unconfirmed = there(mc) ? tracker.pendingPlacement(spot) : null;
+		if (unconfirmed != null) return Outcome.OK;
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		boolean inHand = offhandToo ? hands.holdOrFromOffhand(mc, item) : hands.hold(mc, item);
@@ -181,6 +190,10 @@ public final class PlaceBlock extends Action {
 		long mark = guard.blockMark();
 		attempted = tracker.actionTick();
 		menuBefore = mc.player.containerMenu;
+		if (unconfirmed != null) {
+			pending = unconfirmed;
+			return Outcome.OK;
+		}
 		if (!click(mc).consumesAction()) {
 			RuleGuard.Verdict blocked = guard.blockedAfter(mark);
 			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
