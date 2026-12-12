@@ -443,4 +443,22 @@ class FarmTaskFlowTest {
 		assertTrue(f.c.serverBlock(DryField.WELL).isAir());
 		assertTrue(f.c.serverBlock(DryField.SOURCE).is(Blocks.WATER), "伺服器上的水源沒被撈走");
 	}
+
+	@Test
+	void aPourTheServerRefusesIsFilledBackWithSpareDirtAndPlanted() {
+		DryField f = new DryField();
+		f.c.refuseBuckets = true;
+		f.c.give(3, Items.DIRT, 1);
+		f.start();
+
+		Event done = f.finish(2000);
+
+		// 身上帶著土：把水洞填回去、鋤好、種下，那一格也算進田裡(同遊戲情境 till_restores_well_after_rejected_water)
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=9/9 water=0/1 water_missed=1 dry=9 "), done.text());
+		assertFalse(done.text().contains("water_hole"), done.text());
+		assertTrue(f.c.serverBlock(DryField.WELL).is(Blocks.FARMLAND));
+		assertTrue(f.c.serverBlock(DryField.WELL.above()).is(Blocks.WHEAT));
+		assertEquals(0, f.c.count(Items.DIRT));
+	}
 }
