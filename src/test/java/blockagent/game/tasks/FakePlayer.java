@@ -111,14 +111,17 @@ class FakePlayer extends LocalPlayer {
 		return false;
 	}
 
-	/** 連線：原版自己送的封包(換快捷列格子、轉頭)收下不處理；會改變世界的操作都走 {@link Clicks}。 */
+	/** 連線：書本編輯交給 {@link FakeWriting}；原版自己送的其他封包(換快捷列格子、轉頭)收下不處理，會改變世界的操作都走 {@link Clicks}。 */
 	static class Net extends net.minecraft.client.multiplayer.ClientPacketListener {
+		FakeClient owner;
+
 		Net() {
 			super(null, null, null);
 		}
 
 		@Override
 		public void send(net.minecraft.network.protocol.Packet<?> packet) {
+			if (packet instanceof net.minecraft.network.protocol.game.ServerboundEditBookPacket edit) owner.writing.send(edit);
 		}
 	}
 

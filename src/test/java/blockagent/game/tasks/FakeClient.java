@@ -69,6 +69,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>切石機({@link #stonecutter})：客戶端的選項清單照 {@link #knows} 給的切石配方建(只有顯示)，按選項送出按鈕
  *     ({@code handleInventoryButtonClick})，產物由伺服器算；Shift 取出同合成。</li>
  * <li>書台({@link #lectern})：開畫面就看得到書。</li>
+ * <li>寫書：書本編輯封包({@code ServerboundEditBookPacket})到了伺服器才改書或署名成成書(見 {@link FakeWriting})；
+ *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
@@ -147,6 +149,7 @@ public final class FakeClient {
 	final FakeEntities entities = new FakeEntities(this);
 	final FakeFishing fishing = new FakeFishing(this);
 	final FakeChests chests = new FakeChests(this);
+	final FakeWriting writing = new FakeWriting(this);
 	final FakeWalking walking = new FakeWalking(this);
 	final FakeRoutes routes = new FakeRoutes(this);
 	final FakeShooting shooting = new FakeShooting(this);
@@ -202,6 +205,7 @@ public final class FakeClient {
 		FakePlayer.Clicks clicks = blank(FakePlayer.Clicks.class);
 		clicks.owner = this;
 		FakePlayer.Net net = blank(FakePlayer.Net.class);
+		net.owner = this;
 		set(LocalPlayer.class, body, "connection", net);
 		set(MultiPlayerGameMode.class, clicks, "connection", net);
 		// 伺服器送來的配方資料：屬性集是空的(熔爐畫面 Shift 點背包的東西不會進原料格)，沒有切石機配方
@@ -209,6 +213,7 @@ public final class FakeClient {
 		set(ClientLevel.class, world, "connection", net);
 		mc = blank(Minecraft.class);
 		set(MultiPlayerGameMode.class, clicks, "minecraft", mc);
+		set(Minecraft.class, mc, "font", FakeFont.create());
 		// 真的原版按鍵物件：正式的 Body 照常按，FakeWalking 每個 tick 讀它們移動玩家
 		var options = blank(Options.class);
 		String[] names = {"keyUp", "keyLeft", "keyDown", "keyRight", "keyJump", "keyShift", "keySprint", "keyUse", "keyAttack"};
@@ -516,6 +521,7 @@ public final class FakeClient {
 		if (player.hurtTime > 0) player.hurtTime--;
 		blocks.tick();
 		chests.tick();
+		writing.tick();
 		Vec3 from = player.position();
 		walking.tick();
 		((FakePlayer) player).moved = player.position().subtract(from);
