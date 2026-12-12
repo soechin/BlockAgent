@@ -68,6 +68,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>鍛造台({@link #smithingTable})：產物由伺服器照 {@link #knows} 給的鍛造配方算；裝飾紋樣配方要的動態登錄表沒有。</li>
  * <li>切石機({@link #stonecutter})：客戶端的選項清單照 {@link #knows} 給的切石配方建(只有顯示)，按選項送出按鈕
  *     ({@code handleInventoryButtonClick})，產物由伺服器算；Shift 取出同合成。</li>
+ * <li>書台({@link #lectern})：開畫面就看得到書。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
@@ -409,6 +410,12 @@ public final class FakeClient {
 	/** 在這一格放一座鍛造台(產物照 {@link #knows} 給的鍛造配方，由伺服器算)。 */
 	public void smithingTable(BlockPos pos) {
 		chests.station(pos, Blocks.SMITHING_TABLE, id -> new net.minecraft.world.inventory.SmithingMenu(id, inventory), chests.smithingResult, 0, 1, 2);
+	}
+
+	/** 在這一格放一座書台，上面擺著這本書(按右鍵開原版的 {@code LecternMenu}，書在它唯一的一格；翻頁沒有做)。 */
+	public void lectern(BlockPos pos, ItemStack book) {
+		var shelf = new net.minecraft.world.SimpleContainer(book);
+		chests.station(pos, Blocks.LECTERN, id -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
 	}
 
 	/** 在這一格放一座切石機(產物照 {@link #knows} 給的切石配方，由伺服器算)。 */
