@@ -28,7 +28,6 @@ import net.minecraft.world.entity.Shearable;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 /** 對生物用手上的物品(use_on_entity)：剪羊毛、餵食繁殖、拴繩、擠奶…，用完撿起掉在旁邊的東西。 */
 public final class UseEntityTask extends EntityTask {
@@ -112,7 +111,7 @@ public final class UseEntityTask extends EntityTask {
 	 * 不在伺服器端就回 {@code CONSUME})，所以要自己先看；剪過沒有由實體資料同步，客戶端看得到。
 	 */
 	private boolean nothingToShear() {
-		return item == Items.SHEARS && target instanceof Shearable shearable && !shearable.readyForShearing();
+		return item == LivestockTask.SHEARS && target instanceof Shearable shearable && !shearable.readyForShearing();
 	}
 
 	private void onItemSpawn(ItemEntity item) {
