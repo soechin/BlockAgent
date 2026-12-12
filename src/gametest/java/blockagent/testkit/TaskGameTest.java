@@ -1376,7 +1376,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 		int before = held(k, Items.WHEAT);
 		text = finishTask(k, 150, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
-		check(text.contains("crops=wheat:25") && !text.contains("gate_open"), "應收完 25 株小麥：" + text);
+		check(text.contains("crops=wheat:25") && text.contains("replanted=25") && !text.contains("gate_open"), "應收完並補種 25 株小麥：" + text);
 		check(held(k, Items.WHEAT) >= before + 25, "每株至少掉 1 個小麥，應都撿到：" + text);
 		check(gateShut.get(), "收完柵欄門應關上：" + text);
 		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "收完自己應在田外：" + text);

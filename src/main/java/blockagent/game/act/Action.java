@@ -34,7 +34,17 @@ public abstract class Action {
 		return waitedTicks;
 	}
 
+	/** 讓有診斷紀錄的動作在步驟改寫原因前記下失敗。 */
+	protected void failed(Outcome outcome) {
+	}
+
 	public final Outcome tick(Minecraft mc) {
+		Outcome result = advance(mc);
+		if (result.failed()) failed(result);
+		return result;
+	}
+
+	private Outcome advance(Minecraft mc) {
 		if (!sent) {
 			if (alreadyDone(mc)) return Outcome.OK;
 			Outcome ready = check(mc);

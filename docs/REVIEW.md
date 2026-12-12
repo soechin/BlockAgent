@@ -6,7 +6,7 @@
 
 ## 順序
 
-1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R104(確認時序)、R116(無圖形伺服器，限時)。
+1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R116(無圖形伺服器，限時)。
 2. **架構重構**：R93(換掉 Baritone)。R94–R96、R100 各剩幾個小項，隨 R93 或在它之後處理。
 3. **重構之後**：處理 R101 與戰鬥的缺口(R105–R107)，用 `bin/flaky-rate` 量修前修後的通過率。
 4. **依需要挑**：R84、R102、R103、R109、R110。
@@ -117,7 +117,6 @@
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`)；剪下的羊毛落在柵欄頂上而回報 `drops_left=`(約 1/40，例 `10,-59,1`) | 跑掉的見 R84；落在柵欄頂上的羊毛從欄內撿不撿得到未查，撿不到的話讓測試接受這種 `drops_left` |
     | `TaskGameTest/precious_tool_protection` | 10 倍速下單獨跑每次都失敗(挖地獄岩沒有優先用鐵鎬，或附魔鑽石鎬有損耗)；接在 `@mine` 其他情境後面時第 1 次通過、重複的幾次失敗 | 未查；先確認原速下會不會失敗，只在加速下失敗就列進 [DEV_RULES.md](DEV_RULES.md) §4 |
     | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 |
-    | `TaskGameTest/farm_fenced_field_through_gate` | 有一格沒種下；沒有收完撿齊 | 見 R104 |
 
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 
@@ -179,16 +178,6 @@
     - 任務失敗或逾時不拆鷹架，只記給下一個建造任務。
     - 走不到、挖不掉、沒有站位三種原因最後都回報成「unreachable for Baritone」，訊息不反映真正原因。
   - **待辦** 掃描改以開工位置為中心(或兩者都掃)；浮在水面的掉落物照常去撿；決定失敗時要不要拆鷹架；走不到、沒有站位、挖不掉各自回報(後兩種是任務自己的原因，換掉 Baritone 也不會自動分開)。
-
-- [ ] **R104. 種田與收割偶爾有一格沒種下、補種不成或卡住**
-  - **位置** `FarmTask.sow`、`HarvestTask` 的補種、`game/act/PlaceBlock`、`PenDoor.shut`、`TaskGameTest/farm_fenced_field_through_gate`、`harvest_resumes_after_takeover`
-  - **現況** 症狀有三種：
-    - `till_and_plant` 回報 `planted=24/25 skipped=1 not_planted=<一格>`(每次不同格)：那一格鋤好了但播種的 `PlaceBlock` 沒有得到確認。
-    - `harvest` 回報 `cannot_replant=<幾格>`；其中一次任務回報正常結束、沒有 `gate_open`，結束後約 60 毫秒伺服器上的柵欄門還開著。
-    - `harvest` 30 秒內沒有收完撿齊(停在 `harvested=24/25`)。
-    - 沒有查過是哪一種：伺服器沒收到那一下右鍵、拒絕了它，還是回報先後順序讓確認對錯了對象。行動記錄只有任務的開始與結果，沒有每一下動作的確認時序。
-  - **待辦** 先讓 `PlaceBlock`、`UseBlock` 確認失敗時把送出與回報的時序寫進行動記錄，重複跑到重現後依記錄判斷原因再修；關門的確認改看伺服器回報的方塊，不看客戶端預測的狀態。
-  - **完成條件** `farm_fenced_field_through_gate` 重複 20 次都通過。
 
 - [ ] **R109. 趕牲畜與畜欄作業中途結束時不收尾，部分結果的回報不準**
   - **位置** `HerdTask`、`LivestockTask`、`PenDoor`

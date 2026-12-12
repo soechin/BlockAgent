@@ -49,6 +49,15 @@ class HarvestTaskTest {
 	}
 
 	@Test
+	void restoreOnlyBareDirtAfterAFieldDries() {
+		var dirt = Blocks.DIRT.defaultBlockState();
+		assertTrue(new Crops.Plot(dirt, AIR).bareDirt());
+		assertFalse(new Crops.Plot(dirt, Blocks.WHEAT.defaultBlockState()).bareDirt());
+		assertFalse(new Crops.Plot(Blocks.FARMLAND.defaultBlockState(), AIR).bareDirt());
+		assertFalse(new Crops.Plot(SAND, AIR).bareDirt());
+	}
+
+	@Test
 	void farmlandCropsRipenAtMaxAge() {
 		CropBlock crop = (CropBlock) Blocks.WHEAT;
 		assertEquals(Status.RIPE, Crops.classify(wheat(crop.getMaxAge()), AIR, AIR, true));

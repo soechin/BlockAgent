@@ -78,8 +78,11 @@ public final class HarvestTask extends Task {
 	 * 留 3 倍以上給跳著或泡在水裡挖的減速(未驗證)。
 	 */
 	static final int BREAK_GIVE_UP_TICKS = 100;
-	/** 整株挖掉後走到那一格撿掉落物最多 1 秒(作物沒有碰撞箱，站上去就撿得到；撿拾延遲 10 tick 加走一兩格，未驗證)。 */
-	static final int BREAK_PICKUP_TICKS = 20;
+	/**
+	 * farm_fenced_field_through_gate：20 tick 時 2/20 沒撿齊，40 tick 與補種、出門修正一起測為 0/20，
+	 * 未單獨驗證。留撿拾延遲加上從互動距離邊緣走近的時間，沒掉落物就提早結束。
+	 */
+	static final int BREAK_PICKUP_TICKS = 40;
 	/**
 	 * 掉落物生成後 10 tick 才撿得起來(javap 26.3 {@code Block.popResource} → {@code ItemEntity.setDefaultPickUpDelay}=10)；
 	 * 在那之前附近看不到掉落物也可能只是伺服器還沒送到，不算撿完。
@@ -146,6 +149,7 @@ public final class HarvestTask extends Task {
 	/** 直立作物這次要斷掉的高度(含挖的那格)；撿東西時用來判斷整段斷完沒。 */
 	private int columnHeight;
 	private Block harvestedCrop;
+	private boolean wasFarmland;
 
 	public HarvestTask(Kit kit, ClientLevel level, List<Target> targets, boolean replant, FenceRoute.Fences fences) {
 		super(kit, "harvest");
@@ -268,12 +272,13 @@ public final class HarvestTask extends Task {
 		BlockState st = level.getBlockState(cur);
 		if (Crops.status(kit.guard::isOwned, level, cur, st) != Crops.Status.RIPE) return Steps.result(skip(CHANGED));
 		harvestedCrop = st.getBlock();
+		wasFarmland = Crops.farmlandAt(level, cur.below());
 		columnHeight = 1;
 		Step act;
 		if (target().way() == Way.PICK) {
 			// 甜莓叢還沒長滿時拿骨粉右鍵會施肥而不是採收(javap 26.3 SweetBerryBushBlock.useItemOn)；
 			// 優先拿空手或不是方塊的東西，免得守門員把它當成放置來檢查
-			UseBlock pick = new UseBlock(kit.guard, kit.hands, cur, Crops::justPicked)
+			UseBlock pick = new UseBlock(kit.guard, kit.tracker, kit.hands, cur, Crops::justPicked)
 				.holding(s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem), s -> !s.is(Items.BONE_MEAL));
 			act = Steps.mapFailure(Steps.perform(pick), o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PICKED));
 		} else {
@@ -363,13 +368,14 @@ public final class HarvestTask extends Task {
 		Item seed = replant ? seedOf(harvestedCrop) : null;
 		if (seed == null) return null;
 		BlockPos c = cur();
-		if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) {
-			unplanted.add(cell(CANNOT_REPLANT));
-			return null;
-		}
-		Step place = Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, c, s -> s.is(seed)));
+		// 只復原自己剛收割的乾田。其他作物(地獄疙瘩)不鋤地。
+		java.util.function.Supplier<Step> plant = () -> {
+			if (!harvestedCrop.defaultBlockState().canSurvive(level, c)) return Steps.result(skip(CANNOT_REPLANT));
+			return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, c, s -> s.is(seed)));
+		};
+		Step place = wasFarmland ? FarmTask.seedFarmland(kit, level, c.below(), plant) : plant.get();
 		return Steps.mapFailure(Steps.seq(place, Steps.run(_ -> replanted++)), o -> {
-			unplanted.add(cell(o.kind() == Outcome.Kind.UNMET ? NO_SEED : CANNOT_REPLANT));
+			unplanted.add(cell(o.kind() == Outcome.Kind.UNMET && o.code() != ErrorCode.MISSING_TOOL ? NO_SEED : CANNOT_REPLANT));
 			return Outcome.OK;
 		});
 	}

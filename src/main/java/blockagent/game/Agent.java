@@ -222,7 +222,8 @@ public final class Agent {
 		this.classifier = BlockClassifier.fromJson(Agent.class.getResourceAsStream("/blockagent/natural_blocks.json"));
 		this.guard = new RuleGuard(session, classifier, ledger, this::tick, this::taskPolicy, this::taskId, log, events, this::noteProblem);
 		this.attack = new Attack(attackConfirm, log, this::tick);
-		this.tracker = new OwnershipTracker(ledger, guard, this::tick, events, this::taskEvents, this::otherPlaced);
+		this.tracker = new OwnershipTracker(ledger, guard, this::tick, events, this::taskEvents, this::otherPlaced,
+			note -> log.log(ActionLog.Source.ai, "block_action_failed", ActionLog.Ids.task(taskId()), note));
 		this.chat = new ChatGateway(session, events, fills::consumeFeedback, this::taskEvents, privateFilter, chatPolicy);
 		this.control = new Control(session, config, chatPolicy, events, log, nav::freeLook, this::stopEverything);
 		this.observation = new Observation(this::tick, guard, events, log, this::activity, memory::size);

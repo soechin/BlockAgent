@@ -677,7 +677,7 @@ public final class HerdTask extends Task {
 		};
 		boolean[] unanswered = {false};
 		// 拿拴繩或空手點柱子：手上是方塊時客戶端會先預測放方塊
-		UseBlock click = new UseBlock(kit.guard, kit.hands, post, _ -> allTied()).holding(s -> s.is(LEAD), ItemStack::isEmpty)
+		UseBlock click = new UseBlock(kit.guard, kit.tracker, kit.hands, post, _ -> allTied()).holding(s -> s.is(LEAD), ItemStack::isEmpty)
 			.confirmedWithin(Confirm.LEASH_MOVED);
 		Step knot = Steps.mapFailure(Steps.perform(click), o -> {
 			if (o.kind() == Outcome.Kind.REFUSED) return o;

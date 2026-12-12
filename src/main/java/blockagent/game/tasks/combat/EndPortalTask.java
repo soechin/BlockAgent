@@ -138,7 +138,7 @@ public final class EndPortalTask extends Task {
 		Step approach = WalkTo.toward(this, Goals.near(next, 2), next, m -> Reach.canReach(m.player, next),
 			_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot get within reach of the frame at " + Fmt.pos(next))
 				.hint("goto next to the portal frames, then portal action=fill again"));
-		UseBlock insert = new UseBlock(kit.guard, kit.hands, next, EndPortalTask::hasEye).holding(Inv.only(EYE)).face(Direction.UP);
+		UseBlock insert = new UseBlock(kit.guard, kit.tracker, kit.hands, next, EndPortalTask::hasEye).holding(Inv.only(EYE)).face(Direction.UP);
 		Step set = Steps.mapFailure(Steps.perform(insert), o -> switch (o.kind()) {
 			case UNMET -> o.code() == ErrorCode.MISSING_MATERIALS
 				? Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of ender eyes with " + eyes() + "/" + EndPortalPlanner.FRAMES + " frames filled")

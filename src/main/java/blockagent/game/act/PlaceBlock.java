@@ -47,6 +47,7 @@ public final class PlaceBlock extends Action {
 	private String failedReason;
 	private CompletableFuture<OwnershipTracker.Confirmation> pending;
 	private OwnershipTracker.Confirmation reply;
+	private long attempted = -1;
 
 	/** 放到 {@code spot}；預設點它下面那一格的頂面。 */
 	public PlaceBlock(RuleGuard guard, OwnershipTracker tracker, Hands hands, BlockPos spot, Predicate<ItemStack> item) {
@@ -166,6 +167,9 @@ public final class PlaceBlock extends Action {
 
 	@Override
 	protected Outcome check(Minecraft mc) {
+		attempted = -1;
+		reply = null;
+		openedMenu = false;
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		boolean inHand = offhandToo ? hands.holdOrFromOffhand(mc, item) : hands.hold(mc, item);
@@ -175,14 +179,13 @@ public final class PlaceBlock extends Action {
 	@Override
 	protected Outcome send(Minecraft mc) {
 		long mark = guard.blockMark();
+		attempted = tracker.actionTick();
 		menuBefore = mc.player.containerMenu;
 		if (!click(mc).consumesAction()) {
 			RuleGuard.Verdict blocked = guard.blockedAfter(mark);
 			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 			return Outcome.rejected(failCode, failedReason);
 		}
-		reply = null;
-		openedMenu = false;
 		// 放出來的方塊不一定是物品自己(種子放出作物、火把貼牆變牆上火把)：等的是客戶端這一下預測放出的那種。
 		// 這一下沒放出東西(null)就是被點到的方塊吃掉了，由 confirm 等它的畫面打開
 		pending = tracker.confirmAttempt(mc.level, spot);
@@ -214,6 +217,11 @@ public final class PlaceBlock extends Action {
 	@Override
 	protected Outcome expired(Minecraft mc) {
 		return pending == null ? Outcome.rejected(failCode, failedReason) : unanswered();
+	}
+
+	@Override
+	protected void failed(Outcome outcome) {
+		tracker.logFailure("place", spot, outcome, attempted, reply);
 	}
 
 	private Outcome unanswered() {

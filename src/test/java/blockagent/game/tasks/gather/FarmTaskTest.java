@@ -1,6 +1,8 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
+import blockagent.game.step.Steps;
 import blockagent.game.act.Confirm;
 import blockagent.game.world.OwnershipTracker.Confirmation;
 import java.util.concurrent.CompletableFuture;
@@ -9,6 +11,23 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FarmTaskTest {
+	@Test
+	void onlyRetryARejectedSeedOnBareDirtAndOnlyOnce() {
+		var rejected = Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "server shows air");
+		for (var result : java.util.List.of(rejected, Outcome.refused(ErrorCode.INVALID_ARGUMENT, "protected"),
+			Outcome.timeout(ErrorCode.TIMEOUT, "no reply"), Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no seed"))) {
+			for (boolean dry : new boolean[]{false, true}) {
+				var actions = new StringBuilder();
+				var sow = FarmTask.seedFarmland(() -> dry && !actions.isEmpty(), Steps.run(_ -> actions.append("hoe ")), () -> _ -> {
+					actions.append("seed ");
+					return result;
+				});
+				org.junit.jupiter.api.Assertions.assertEquals(result, sow.tick(null));
+				org.junit.jupiter.api.Assertions.assertEquals(dry && result == rejected ? "seed hoe seed " : "seed ", actions.toString());
+			}
+		}
+	}
+
 	@Test
 	void lateButValidEchoStillAllowsSowing() {
 		var reply = new CompletableFuture<Confirmation>();

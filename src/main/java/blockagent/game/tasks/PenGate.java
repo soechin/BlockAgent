@@ -22,7 +22,11 @@ public final class PenGate {
 
 	public static boolean isOpen(Level level, BlockPos g) {
 		BlockState st = level.getBlockState(g);
-		return st.is(BlockTags.FENCE_GATES) && st.getValue(FenceGateBlock.OPEN);
+		return matches(st, true);
+	}
+
+	public static boolean matches(BlockState st, boolean open) {
+		return st.is(BlockTags.FENCE_GATES) && st.getValue(FenceGateBlock.OPEN) == open;
 	}
 
 	/** 身體還碰到門那一格：在這裡關門會把自己卡在門裡，Baritone 也不會開自己腳下的門。 */

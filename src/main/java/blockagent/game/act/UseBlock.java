@@ -4,6 +4,8 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.scan.Reach;
 import blockagent.game.world.RuleGuard;
+import blockagent.game.world.OwnershipTracker;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -15,12 +17,16 @@ import java.util.function.Predicate;
 
 /**
  * 對搆得到的方塊按右鍵(採甜莓這類不開畫面的)，等那一格變成呼叫端要的樣子。
- * 失敗分四種：搆不到、手上沒有能拿來按的東西({@code UNMET})、被規矩擋下({@code REFUSED})、這一下沒被接受({@code REJECTED})、
+ * 失敗分五種：搆不到、手上沒有能拿來按的東西({@code UNMET})、被規矩擋下({@code REFUSED})、這一下沒被接受({@code REJECTED})、
  * 期限內那一格沒變({@code TIMEOUT})。
  */
 public final class UseBlock extends Action {
 	private final RuleGuard guard;
 	private final Hands hands;
+	private final OwnershipTracker tracker;
+	private boolean serverUpdate;
+	private long attempted = -1;
+	private CompletableFuture<OwnershipTracker.Confirmation> pending;
 	private final BlockPos pos;
 	private final Predicate<BlockState> changed;
 	private List<Predicate<ItemStack>> holding = List.of();
@@ -29,11 +35,18 @@ public final class UseBlock extends Action {
 	private Confirm confirmation = Confirm.BLOCK_USED;
 
 	/** @param changed 那一格變成這樣就算按成了；送出前就成立表示不必再按 */
-	public UseBlock(RuleGuard guard, Hands hands, BlockPos pos, Predicate<BlockState> changed) {
+	public UseBlock(RuleGuard guard, OwnershipTracker tracker, Hands hands, BlockPos pos, Predicate<BlockState> changed) {
 		this.guard = guard;
+		this.tracker = tracker;
 		this.hands = hands;
 		this.pos = pos.immutable();
 		this.changed = changed;
+	}
+
+	/** 開關門必須等伺服器送回這格的狀態，不能只看點擊當下的本機預測。 */
+	public UseBlock serverConfirmed() {
+		serverUpdate = true;
+		return this;
 	}
 
 	/** 按的時候主手要拿什麼：依序試，第一個拿得到的就用(手上的東西會決定按下去的效果，例如骨粉是施肥)。沒給就不換手上的東西。 */
@@ -73,6 +86,8 @@ public final class UseBlock extends Action {
 
 	@Override
 	protected Outcome check(Minecraft mc) {
+		attempted = -1;
+		pending = null;
 		if (!Reach.canReach(mc.player, pos)) return Outcome.unmet(ErrorCode.PATH_BLOCKED, "out of reach; goto closer first");
 		if (holding.isEmpty()) return Outcome.OK;
 		for (Predicate<ItemStack> preference : holding) {
@@ -83,10 +98,14 @@ public final class UseBlock extends Action {
 
 	@Override
 	protected Outcome send(Minecraft mc) {
+		attempted = tracker.actionTick();
 		long mark = guard.blockMark();
 		Direction side = face != null ? face : Reach.faceToward(mc.player, pos);
 		InteractionResult r = pastShield ? hands.useOnPastShield(mc, pos, side) : Moves.useOn(mc, pos, side);
-		if (r.consumesAction()) return Outcome.OK;
+		if (r.consumesAction()) {
+			pending = tracker.observeUse(mc.level, pos);
+			return Outcome.OK;
+		}
 		RuleGuard.Verdict v = guard.blockedAfter(mark);
 		if (v != null) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		return Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "using the block had no effect");
@@ -94,7 +113,19 @@ public final class UseBlock extends Action {
 
 	@Override
 	protected Outcome confirm(Minecraft mc) {
-		return alreadyDone(mc) ? Outcome.OK : Outcome.PENDING;
+		if (!serverUpdate) return alreadyDone(mc) ? Outcome.OK : Outcome.PENDING;
+		return serverResult(pending.getNow(null), changed);
+	}
+
+	static Outcome serverResult(OwnershipTracker.Confirmation reply, Predicate<BlockState> changed) {
+		if (reply == null) return Outcome.PENDING;
+		if (reply.state() == null) return Outcome.timeout(ErrorCode.TIMEOUT, "no server update: " + reply.outcome());
+		return changed.test(reply.state()) ? Outcome.OK : Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "server rejected the change");
+	}
+
+	@Override
+	protected void failed(Outcome outcome) {
+		tracker.logFailure("use", pos, outcome, attempted, pending == null ? null : pending.getNow(null));
 	}
 
 	@Override

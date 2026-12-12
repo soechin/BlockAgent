@@ -130,9 +130,10 @@ public final class FarmTask extends Task {
 		List<BlockPos> cells = new ArrayList<>(), clear = new ArrayList<>();
 		List<PlantLayout.Cell> skipped = new ArrayList<>();
 		for (BlockPos p : BlockPos.betweenClosed(min, max)) {
-			BlockState st = level.getBlockState(p);
+			var plot = Crops.plot(level, p);
+			BlockState st = plot.ground();
 			BlockPos up = p.above();
-			BlockState above = level.getBlockState(up);
+			BlockState above = plot.above();
 			boolean farmland = Crops.farmland(st), owned = a.guard.isOwned(level, p);
 			String why = null;
 			if (!Crops.tillable(st)) why = NOT_SOIL;
@@ -597,7 +598,7 @@ public final class FarmTask extends Task {
 		BlockPos cell = cur();
 		Step round = Steps.seq(
 			route.walk(Goals.near(cell, 2), cell.above(), m -> Reach.canReach(m.player, cell), _ -> cannot(UNREACHABLE)),
-			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> till(cell)), Steps.defer(() -> sow(cell)),
+			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> till(kit, level, cell)), Steps.defer(() -> sow(cell)),
 			Steps.run(_ -> {
 				doneCount++;
 				planted.add(cell);
@@ -620,9 +621,9 @@ public final class FarmTask extends Task {
 	}
 
 	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。 */
-	private Step till(BlockPos cell) {
-		if (Crops.farmland(level.getBlockState(cell))) return null;
-		UseBlock hoe = new UseBlock(kit.guard, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
+	private static Step till(Kit kit, ClientLevel level, BlockPos cell) {
+		if (Crops.farmlandAt(level, cell)) return null;
+		UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
 		return Steps.defer(() -> tillConfirmed(Steps.perform(hoe), kit.tracker.confirmBlockUpdate(level, cell.above())));
 	}
 
@@ -644,11 +645,31 @@ public final class FarmTask extends Task {
 		});
 	}
 
+	/** FarmlandBlock.randomTick：乾田在鋤完或收割到種下之間可能退回泥土。
+	 * 只在確實退回且上方空著時補鋤一次。逾時、被規矩拒絕或缺材料不重送。 */
+	static Step seedFarmland(Kit kit, ClientLevel level, BlockPos cell, java.util.function.Supplier<Step> plant) {
+		return seedFarmland(() -> Crops.plot(level, cell).bareDirt(),
+			Steps.defer(() -> till(kit, level, cell)), plant);
+	}
+
+	static Step seedFarmland(java.util.function.BooleanSupplier bareDirt, Step hoe, java.util.function.Supplier<Step> plant) {
+		Step restore = Steps.seq(hoe, Steps.defer(plant));
+		if (bareDirt.getAsBoolean()) return restore;
+		boolean[] dried = {false};
+		Step first = Steps.mapFailure(plant.get(), o -> {
+			if (o.kind() != Outcome.Kind.REJECTED || !bareDirt.getAsBoolean()) return o;
+			dried[0] = true;
+			return Outcome.OK;
+		});
+		return Steps.seq(first, Steps.defer(() -> dried[0] ? restore : null));
+	}
+
 	/** 播種並等伺服器回報作物；被打斷前種下的不重種。 */
 	private Step sow(BlockPos cell) {
-		PlaceBlock seeds = new PlaceBlock(kit.guard, kit.tracker, kit.hands, cell.above(), s -> s.getItem() == seed)
-			.unlessAlready(st -> st.is(crop));
-		return Steps.mapFailure(Steps.perform(seeds), o -> {
+		Step plant = seedFarmland(kit, level, cell, () -> Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, cell.above(), s -> s.getItem() == seed)
+			.unlessAlready(st -> st.is(crop))));
+		return Steps.mapFailure(plant, o -> {
+			if (o.code() == ErrorCode.MISSING_TOOL) return o;
 			if (o.kind() == Outcome.Kind.UNMET) return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of " + Inv.id(seed));
 			return cannot(NOT_PLANTED);
 		});

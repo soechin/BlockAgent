@@ -152,6 +152,21 @@ public final class Crops {
 		return farmland(state) || state.is(BlockTags.TURNS_INTO_FARMLAND);
 	}
 
+	/** 一格田與它正上方的狀態，勘查田地和補鋤前都要一起看。 */
+	public record Plot(BlockState ground, BlockState above) {
+		public boolean bareDirt() {
+			return is(ground, "dirt") && above.isAir();
+		}
+	}
+
+	public static Plot plot(Level level, BlockPos cell) {
+		return new Plot(level.getBlockState(cell), level.getBlockState(cell.above()));
+	}
+
+	public static boolean farmlandAt(Level level, BlockPos cell) {
+		return farmland(level.getBlockState(cell));
+	}
+
 	public static boolean farmland(BlockState state) {
 		return state.is(net.minecraft.world.level.block.Blocks.FARMLAND);
 	}

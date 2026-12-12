@@ -228,7 +228,7 @@ public final class NetherPortalTask extends Task {
 			Ignite at = reachable(mc);
 			if (at == null) return Steps.result(far);
 			if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-			return Steps.perform(new UseBlock(kit.guard, kit.hands, at.block(), _ -> lit(Minecraft.getInstance()))
+			return Steps.perform(new UseBlock(kit.guard, kit.tracker, kit.hands, at.block(), _ -> lit(Minecraft.getInstance()))
 				.holding(Inv.only(Items.FLINT_AND_STEEL), Inv.only(Items.FIRE_CHARGE)).face(at.face()).confirmedWithin(Confirm.PORTAL_LIT));
 		});
 		return Steps.seq(approach, strike, Steps.run(_ -> markProgress()));

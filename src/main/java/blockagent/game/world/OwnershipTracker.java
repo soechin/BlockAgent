@@ -65,10 +65,13 @@ public final class OwnershipTracker {
 	private final EventQueue events;
 	private final Supplier<WorldEvents> taskEvents;
 	private final Consumer<BlockPos> otherPlaced;
+	private final Consumer<String> failureLog;
 	/** 不分任務、一直都在的訂閱(反射用)；任務自己的訂閱跟著任務走。 */
 	private final WorldEvents standing = new WorldEvents();
 	private final Map<Key, Long> selfCaused = new HashMap<>();
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
+	// 旁聽點擊格的第一筆更新，不佔用放置確認，也不影響所有權。
+	private final Map<BlockPos, Placement> uses = new HashMap<>();
 	private Attempt lastAttempt;
 	private final List<AckWait> ackWaits = new ArrayList<>();
 	private final Map<BlockPos, CommandChange> commandChanges = new HashMap<>();
@@ -82,15 +85,17 @@ public final class OwnershipTracker {
 	 * @param tick        現在是第幾 tick
 	 * @param taskEvents  目前任務訂閱的世界事件
 	 * @param otherPlaced 別人在某一格放了方塊時通知
+	 * @param failureLog 右鍵失敗時記錄確認時序
 	 */
 	public OwnershipTracker(OwnershipLedger ledger, RuleGuard guard, LongSupplier tick, EventQueue events, Supplier<WorldEvents> taskEvents,
-			Consumer<BlockPos> otherPlaced) {
+			Consumer<BlockPos> otherPlaced, Consumer<String> failureLog) {
 		this.ledger = ledger;
 		this.guard = guard;
 		this.tick = tick;
 		this.events = events;
 		this.taskEvents = taskEvents;
 		this.otherPlaced = otherPlaced;
+		this.failureLog = failureLog;
 	}
 
 	/** 不分任務、一直都在的訂閱。 */
@@ -100,6 +105,19 @@ public final class OwnershipTracker {
 
 	private long now() {
 		return tick.getAsLong();
+	}
+
+	/** 只記失敗的那一下；送出前遭拒不捏造封包時間，沒有回報也不當成確認。 */
+	public void logFailure(String action, BlockPos pos, blockagent.core.result.Outcome outcome, long sent, Confirmation reply) {
+		String timing = reply == null ? "confirm_sent=" + (sent < 0 ? "none" : sent) + " confirm_recv=none"
+			: reply.logNote(null, null);
+		failureLog.accept(action + " pos=" + Fmt.pos(pos) + " " + timing + " finished=" + now()
+			+ " kind=" + outcome.kind() + " code=" + outcome.code() + " reason=" + outcome.reason());
+	}
+
+	/** 與伺服器回報配對的客戶端 tick。 */
+	public long actionTick() {
+		return now();
 	}
 
 	// ---- 方塊 ----
@@ -145,6 +163,13 @@ public final class OwnershipTracker {
 		Attempt a = lastAttempt;
 		if (a == null || a.tick() != now() || !a.pos().equals(pos)) return null;
 		return confirmPlacement(level, pos, a.block());
+	}
+
+	public CompletableFuture<Confirmation> observeUse(ClientLevel level, BlockPos pos) {
+		var result = new CompletableFuture<Confirmation>();
+		Placement old = uses.put(pos.immutable(), new Placement(level, now(), null, result));
+		if (old != null) old.result().complete(new Confirmation(null, old.sentTick(), now(), "overwritten"));
+		return result;
 	}
 
 	public CompletableFuture<Confirmation> confirmBlockUpdate(ClientLevel level, BlockPos pos) {
@@ -196,6 +221,11 @@ public final class OwnershipTracker {
 	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
 		if (level != Minecraft.getInstance().level) return;
 		String dim = RuleGuard.dim(level);
+		Placement use = uses.remove(pos);
+		if (use != null) {
+			boolean valid = use.level() == level && OwnershipLedger.withinConfirmationWindow(use.sentTick(), now());
+			use.result().complete(new Confirmation(valid ? state : null, use.sentTick(), now(), valid ? "updated" : "expired"));
+		}
 		CommandChange command = commandChanges.get(pos);
 		if (command != null && command.level() == level && now() <= command.deadline() && command.matches().test(state)) {
 			commandChanges.remove(pos);
@@ -276,6 +306,8 @@ public final class OwnershipTracker {
 		selfCaused.clear();
 		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();
+		uses.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
+		uses.clear();
 		ackWaits.forEach(w -> w.result().complete(false));
 		ackWaits.clear();
 		commandChanges.clear();
@@ -289,14 +321,8 @@ public final class OwnershipTracker {
 		long t = now();
 		ledger.expireTick(t);
 		selfCaused.values().removeIf(v -> t - v > 40);
-		var it = placements.values().iterator();
-		while (it.hasNext()) {
-			Placement p = it.next();
-			if (p.level() != mc.level || !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) {
-				it.remove();
-				p.result().complete(new Confirmation(null, p.sentTick(), t, p.level() == mc.level ? "timeout" : "reset"));
-			}
-		}
+		expire(placements, mc.level, t);
+		expire(uses, mc.level, t);
 		var ackIt = ackWaits.iterator();
 		while (ackIt.hasNext()) {
 			AckWait w = ackIt.next();
@@ -319,6 +345,17 @@ public final class OwnershipTracker {
 			events.add("died", Event.Level.URGENT, kv + " | items were dropped there");
 			deathTick = -1;
 			deathMessage = null;
+		}
+	}
+
+	private static void expire(Map<BlockPos, Placement> pending, ClientLevel level, long t) {
+		var it = pending.values().iterator();
+		while (it.hasNext()) {
+			Placement p = it.next();
+			if (p.level() != level || !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) {
+				it.remove();
+				p.result().complete(new Confirmation(null, p.sentTick(), t, p.level() == level ? "timeout" : "reset"));
+			}
 		}
 	}
 }

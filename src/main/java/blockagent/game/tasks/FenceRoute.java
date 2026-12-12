@@ -127,7 +127,13 @@ public final class FenceRoute {
 	public Step exit() {
 		return Steps.loop(() -> {
 			if (current != null) return resumeDoor();
-			PenDoor here = startedOutside ? doorAt(Minecraft.getInstance().player.blockPosition()) : null;
+			if (!startedOutside) return null;
+			var player = Minecraft.getInstance().player;
+			// 門格不在圍欄內部。撿東西追到門格時，仍須走到外面再關門。
+			for (PenDoor door : doors) {
+				if (!door.leftOpen() && PenGate.isOpen(player.level(), door.pen().gate()) && PenGate.standingIn(player, door.pen().gate())) return throughDoor(door, false);
+			}
+			PenDoor here = doorAt(player.blockPosition());
 			return here == null ? null : throughDoor(here, false);
 		});
 	}

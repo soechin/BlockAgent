@@ -171,7 +171,7 @@ flowchart TD
 |---|---|---|
 | 把背包裡的方塊放到一格 | `PlaceBlock` | `OwnershipTracker` 回報伺服器那一格與客戶端預測的相同 |
 | 挖一格 | `BreakBlock` | 那一格換成別的方塊 |
-| 對方塊按右鍵 | `UseBlock` | 那一格變成呼叫端要的樣子 |
+| 對方塊按右鍵 | `UseBlock` | 那一格變成呼叫端要的樣子。柵欄門用 `serverConfirmed()` 等伺服器回報，`UseBlock` 與 `PlaceBlock` 失敗時都會記下確認時序 |
 | 對實體按右鍵、用手上的物品 | `UseEntity`、`UseItem` | 呼叫端給的條件成立 |
 | 用物品而效果落在某一格(倒水) | `UseItemAt` | 伺服器回報那一格是要的樣子 |
 | 開容器 | `OpenBlockMenu` | 畫面開了而且內容同步 |
