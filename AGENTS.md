@@ -16,4 +16,4 @@
 
 ## 驗證指令
 
-改動完成後執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build`，並視改動範圍跑對應的 `./gradlew runClientGameTest`。
+改動完成後執行 `bin/verify changed`，已提交的改動用 `--base <修改前的提交>`。完整回歸用 `bin/verify full`，用法見 [DEV_RULES.md](docs/DEV_RULES.md) §4。

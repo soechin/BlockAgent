@@ -313,6 +313,7 @@ public final class TestKit {
 
 	/** -Dblockagent.test.case=a,b 時，類別裡只跑列出的情境；沒給就全部跑。 */
 	public static boolean runCase(String name) {
+		if (DEFERRED.contains(name)) return false;
 		Set<String> wanted = wantedCases();
 		if (wanted == null) return true;
 		boolean run = wanted.contains(name);
@@ -336,11 +337,19 @@ public final class TestKit {
 		return wanted;
 	}
 
+	/** 交給下一輪原速驗證。 */
+	static final Set<String> DEFERRED = deferred();
+
+	private static Set<String> deferred() {
+		String names = System.getProperty("blockagent.test.defer", "");
+		return names.isBlank() ? Set.of() : Set.of(names.split(","));
+	}
+
 	/** -PtestCase 點名了、這次卻沒有跑到的情境(名稱打錯、改了名，或所在的類別被 -PtestOnly 排除)。 */
 	static List<String> casesNotRun() {
 		Set<String> wanted = wantedCases();
 		if (wanted == null) return List.of();
-		return wanted.stream().filter(name -> !STARTED.contains(name)).toList();
+		return wanted.stream().filter(name -> !STARTED.contains(name) && !DEFERRED.contains(name)).toList();
 	}
 
 	/** 耗時的情境要明講才跑：-PtestOnly 列了這個類別、給了 -PtestCase，或 -PcombatTest=true。 */

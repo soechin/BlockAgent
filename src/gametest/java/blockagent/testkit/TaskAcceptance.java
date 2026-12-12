@@ -63,7 +63,24 @@ final class TaskAcceptance {
 		"redirect_penned_to_livestock");
 
 	/** {@code -PtestCase} 裡代表整份題庫的名稱。 */
-	static final Map<String, List<String>> GROUPS = Map.of("@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK);
+	static final Map<String, List<String>> GROUPS = Map.of(
+		"@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK,
+		"@farm", List.of("farm_melon", "till_clears_grass_and_waters", "till_refills_bucket", "till_skips_leaking_well",
+			"till_restores_well_after_rejected_water", "till_preserves_flowing_water_supply", "till_skips_refill_when_inventory_full",
+			"till_resumes_after_takeover", "plant_sugar_cane_water", "plant_dark_oak_2x2", "plant_repairs_2x2",
+			"plant_nether_wart_soil", "plant_cactus_walks_and_steps_aside", "harvest_columns_keep_base", "harvest_berries_and_wart",
+			"harvest_cactus_keeps_base", "harvest_resumes_after_takeover", "farm_fenced_field_through_gate"),
+		"@combat", List.of("crit", "shield", "mixed", "group_cover", "bow_duel", "bow_cancel_shield", "ranged_enderman",
+			"creeper", "evoker", "blaze_combat_fire", "breath", "perch", "hunt_keeps_target", "defense_no_scaffold"),
+		"@reflex", List.of("eat_while_walking", "eat_pauses_digging_walk", "fall_keeps_task", "totem_refill",
+			"lava_avoid_no_path", "extinguish_small_fire", "retreat", "resume_home", "paused_no_reflex", "movement_handoff_releases_keys"),
+		"@inventory", List.of("chest_take_by_attr", "offhand_materials", "equip_armor_swap", "craft_in_batches",
+			"deposit_sorts_into_own_chests", "smelt_resume_after_pause", "brew", "anvil", "grindstone", "smithing_trim",
+			"enchant", "stonecut_full_result", "write_sign_and_book", "read_lectern_and_book", "trade_villager"),
+		"@ownership", List.of("protect_others_blocks", "own_block_lifecycle", "stale_ownership", "placement_confirmation_window",
+			"stale_update_before_ack", "path_keeps_own_wall", "path_keeps_own_natural_wall", "mine_respects_friend_wall"),
+		"@session", List.of("loads", "pause_stops", "pause_cancels_bow", "end_session_handback", "task_result_overflow",
+			"left_world", "disconnected_by_kick", "server_survival_latency"));
 
 	private TaskAcceptance() {
 	}

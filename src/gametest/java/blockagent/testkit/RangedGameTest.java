@@ -150,6 +150,21 @@ public class RangedGameTest implements FabricClientGameTest {
 	 * 簡化：落點是 10 格外的平地；岩漿只有一格；沒有怪。
 	 */
 	private void pearlTeleportsAndRefusesLava(TestKit k, BlockPos c) {
+		// MCP 等到結案才回來，量傷害期間避免自然回血蓋掉落地時的扣血。
+		int food = k.server.computeOnServer(s -> k.me(s).getFoodData().getFoodLevel());
+		float saturation = k.server.computeOnServer(s -> k.me(s).getFoodData().getSaturationLevel());
+		TestKit.disableNaturalRegen(k);
+		try {
+			checkPearl(k, c);
+		} finally {
+			k.onServer(s -> {
+				k.me(s).getFoodData().setFoodLevel(food);
+				k.me(s).getFoodData().setSaturation(saturation);
+			});
+		}
+	}
+
+	private void checkPearl(TestKit k, BlockPos c) {
 		k.give("ender_pearl", 2);
 		BlockPos lava = c.offset(-8, -1, 0);
 		k.setBlock(lava, Blocks.LAVA.defaultBlockState());

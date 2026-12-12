@@ -36,6 +36,7 @@
 
 ## 4. 可測試性與分批驗證
 
+- **驗證入口**：`bin/verify changed` 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build`，再依工作區相對於 HEAD 的改動(含暫存與未追蹤檔案)選遊戲題庫。可用 `--base <提交>` 指定比較起點、`--dry-run` 預覽。只有文件或單元測試時略過遊戲；不明範圍或無差異時跑完整回歸。`bin/verify full` 包含耗時情境(仍須另點名的龍戰除外)。`bin/verify cases @farm,@inventory` 可指定情境或題庫，另有 `@reflex`、`@combat`、`@ownership`、`@session`。已知加速固定失敗情境分開用原速跑。專用伺服器題須先有本機 EULA 設定。`bin/verify failed` 只重跑最近一次遊戲驗證的失敗情境，結果和歷次記錄在 `build/verify/latest.json`，未跑完時請重跑原題庫。
 - **三層測試各司其職**：
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`Odds`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。

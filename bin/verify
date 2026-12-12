@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Select verification by package, preserve trial logs and rerun failures."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+from game_results import Results
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build" / "verify"
+CHECKS = "test spotlessCheck pmdMain pmdTest pmdGametest build".split()
+# Shared packages include every family that lives in the package.
+GROUPS = {
+    "game/tasks/entity": "@herd @livestock barter_piglin trade_villager shear_collects_wool mount_and_dismount_boat",
+    "game/tasks/gather": "@mine @farm fish_reachable_shore dig_tunnel_guards dig_tunnel_stairs dig_tunnel_refill_and_takeover",
+    "game/tasks/build": "@build light_area_skips_others_build",
+    "game/build": "@build", "game/tasks/station": "@inventory", "core/items": "@inventory @mine",
+    "game/tasks/move": "@nav follow_unreachable_floor enter_portal",
+    "game/nav": "@nav", "game/nav/baritone": "@nav", "core/nav": "@nav",
+    "game/reflex": "@reflex @combat", "core/reflex": "@reflex @combat",
+    "game/combat": "@combat @reflex", "core/combat": "@combat @reflex", "game/tasks/combat": "@combat end_portal",
+    "core/entity": "@herd @livestock barter_piglin @farm",
+    "game/world": "@ownership @nav @session @build @mine @farm",
+    "mcp": "@session",
+}
+# DEV_RULES §4 records which cases depend on wall time.
+NORMAL = 20
+FAST = 200
+SENSITIVE = {"pause_stops", "blueprint_high_fail_fast_and_resume_cleanup", "pearl"}
+
+
+def changed(base):
+    paths = set()
+    for command in (["diff", "--name-only", "--no-renames", "-z", base, "--"],
+                    ["ls-files", "--others", "--exclude-standard", "-z"]):
+        data = subprocess.check_output(["git", *command], cwd=ROOT)
+        paths.update(p.decode() for p in data.split(b"\0") if p)
+    return paths
+
+
+def select(paths):
+    cases = set()
+    for path in paths:
+        if path.startswith(("docs/", "src/test/java/", "src/test/python/")) or path in {"AGENTS.md", "CLAUDE.md"}:
+            continue
+        match = re.fullmatch(r"src/main/java/blockagent/(.+)/[^/]+\.java", path)
+        if not match or match[1] not in GROUPS:
+            return None
+        cases.update(GROUPS[match[1]].split())
+    return sorted(cases) if paths else None
+
+
+def run(cases, rate, directory, defer=False):
+    log = directory / f"{rate}.log"
+    cmd = ["./gradlew", "runClientGameTest", f"-PtestTickRate={rate}"]
+    if cases is None:
+        cmd.append("-PcombatTest=true")
+    else:
+        cmd.append("-PtestCase=" + ",".join(cases))
+    if defer:
+        cmd.append("-PtestDefer=" + ",".join(sorted(SENSITIVE)))
+    print(" ".join(cmd), log, flush=True)
+    with log.open("w") as out:
+        code = subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT).returncode
+    result = Results(log)
+    delayed = re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace"))
+    errors = result.errors.copy()
+    if not result.complete or code and not result.failed:
+        errors.append("Gradle 或遊戲測試未正常結束")
+    return dict(log=str(log), rate=rate, exit=code, failed=result.failed, errors=errors,
+                started=sum(result.started.values()), passed=sum(result.passed.values())), delayed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["changed", "full", "failed", "cases"], nargs="?", default="changed")
+    parser.add_argument("names", nargs="?", help="cases 模式的題庫或情境名稱，以逗號分隔")
+    parser.add_argument("--base", default="HEAD")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    latest = OUT / "latest.json"
+    history = []
+    cases = None
+    if args.mode == "changed":
+        cases = select(changed(args.base))
+    elif args.mode == "failed":
+        if not latest.exists():
+            parser.error("找不到上次驗證報告")
+        history = json.loads(latest.read_text())
+        if any(r["errors"] for r in history[-1]["runs"]):
+            parser.error("前次驗證未完成，請重跑原題庫")
+        cases = sorted({n for r in history[-1]["runs"] for n in r["failed"]})
+        if not cases:
+            print("沒有失敗情境")
+            return 0
+    elif args.mode == "cases":
+        if not args.names:
+            parser.error("請指定情境")
+        cases = args.names.split(",")
+    if args.names and args.mode != "cases":
+        parser.error("只有 cases 模式能指定情境")
+    print("驗證範圍", cases if cases is not None else "完整回歸", flush=True)
+    if args.dry_run:
+        return 0
+    started = time.monotonic()
+    if args.mode != "failed":
+        subprocess.run(["./gradlew", *CHECKS], cwd=ROOT, check=True)
+    if cases == []:
+        return 0
+    directory = OUT / str(time.time_ns())
+    directory.mkdir(parents=True)
+    runs = []
+    if cases and set(cases) <= SENSITIVE:
+        delayed = cases
+    else:
+        result, delayed = run(cases, FAST, directory, True)
+        runs.append(result)
+    if delayed:
+        runs.append(run(delayed, NORMAL, directory)[0])
+    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs))
+    report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
+    (directory / "report.json").write_text(report)
+    latest.write_text(report)
+    print(report)
+    return int(any(r["failed"] or r["errors"] or r["exit"] for r in runs))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

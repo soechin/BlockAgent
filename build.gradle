@@ -61,6 +61,7 @@ loom {
 			if (project.hasProperty('testOnly')) vmArg "-Dblockagent.test.only=${project.property('testOnly')}"
 			// -PtestCase=pearl,brew：只跑指定名稱的情境(名稱在各類別的 runTest)；@nav 代表整份導航驗收題庫(NavAcceptance)，
 			// @build、@mine、@herd、@livestock 代表大型任務的驗收題庫(TaskAcceptance)
+			if (project.hasProperty('testDefer')) vmArg "-Dblockagent.test.defer=${project.property('testDefer')}"
 			if (project.hasProperty('testCase')) vmArg "-Dblockagent.test.case=${project.property('testCase')}"
 			if (project.hasProperty('testDifficulty')) vmArg "-Dblockagent.test.difficulty=${project.property('testDifficulty')}"
 			// 沒有同意 Minecraft EULA 時 ServerAndCreativeGameTest 整組跳過(專用伺服器起不來)
@@ -171,7 +172,7 @@ test {
 // 規劃服務(bin/blockagent-planner)的 Python 測試，跟著 ./gradlew test 一起跑。要 Python 3.11 以上(bin/python311 找)。
 tasks.register('pythonTest', Exec) {
 	inputs.dir('src/test/python')
-	inputs.files('bin/flaky-rate', 'bin/game_results.py', 'bin/blockagent', 'bin/models.default.json', 'bin/blockagent-claude', 'bin/blockagent-codex',
+	inputs.files('bin/verify', 'bin/flaky-rate', 'bin/game_results.py', 'bin/blockagent', 'bin/models.default.json', 'bin/blockagent-claude', 'bin/blockagent-codex',
 		'bin/codex-config', 'bin/compact-hook', 'bin/blockagent-planner', 'bin/codex-restrictions.toml', 'bin/python311')
 	outputs.upToDateWhen { false }
 	environment 'PYTHONDONTWRITEBYTECODE', '1'

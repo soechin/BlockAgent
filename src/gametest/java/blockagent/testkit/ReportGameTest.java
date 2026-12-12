@@ -14,7 +14,10 @@ public class ReportGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		var wanted = TestKit.wantedCases();
-		if (wanted != null) System.out.println("[plan] " + TestKit.repeatCount() + " " + String.join(",", wanted));
+		for (String name : TestKit.DEFERRED) {
+			if (wanted == null || wanted.remove(name)) System.out.println("[defer] " + name);
+		}
+		if (wanted != null && !wanted.isEmpty()) System.out.println("[plan] " + TestKit.repeatCount() + " " + String.join(",", wanted));
 		List<FabricClientGameTest> suites = List.of(
 			new SmokeGameTest(),
 			new ReflexGameTest(),
