@@ -37,6 +37,10 @@ final class FakeChests {
 	final List<CraftingRecipe> recipes = new ArrayList<>();
 	/** 伺服器認得的切石配方(原版的配方物件，由測試給；客戶端的選項清單照同樣的順序，見 {@link FakeClient#knows})。 */
 	final List<net.minecraft.world.item.crafting.StonecutterRecipe> cuts = new ArrayList<>();
+	/** 伺服器認得的鍛造配方(原版的配方物件，由測試給)。 */
+	final List<net.minecraft.world.item.crafting.SmithingRecipe> smithing = new ArrayList<>();
+	/** 鍛造台的產物格：第 3 格照樣板、底材、材料三格比對 {@link #smithing}(原版 {@code SmithingMenu.createResult} 只在伺服器端查配方)。 */
+	final ServerResult smithingResult = new ServerResult(3, this::smith);
 	/** 工作台與背包 2×2 合成格的產物格：第 0 格照 {@link #recipes} 算。 */
 	final ServerResult crafting = new ServerResult(0, m -> assemble((AbstractCraftingMenu) m));
 	/**
@@ -137,6 +141,14 @@ final class FakeChests {
 		}
 		slot.set(arrival.result().compute().apply(menu));
 		menu.incrementStateId();
+	}
+
+	private ItemStack smith(AbstractContainerMenu m) {
+		var input = new net.minecraft.world.item.crafting.SmithingRecipeInput(m.getSlot(0).getItem(), m.getSlot(1).getItem(), m.getSlot(2).getItem());
+		for (var recipe : smithing) {
+			if (recipe.matches(input, c.level)) return recipe.assemble(input);
+		}
+		return ItemStack.EMPTY;
 	}
 
 	/** 伺服器照合成格現在的內容比對配方(原版 {@code CraftingRecipe.matches}、{@code assemble})，沒有相符的回傳空。 */

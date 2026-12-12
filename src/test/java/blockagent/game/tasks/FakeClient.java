@@ -61,10 +61,11 @@ import static blockagent.game.tasks.Blank.set;
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
- *     客戶端的配方資料是空的(配方屬性集與切石機配方都沒有)。</li>
+ *     客戶端的配方資料只有 {@link #knows} 給的鍛造與切石配方(見 {@link #sendRecipes})。</li>
  * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，點擊到了伺服器才照測試給的原版配方({@link #knows})回送；
  *     Shift 點產物格時客戶端只預測得到一份，伺服器照原版的 QUICK_MOVE 迴圈做到產物換了或背包滿了為止。
  *     關工作台時合成格剩下的東西由伺服器放回背包(見 {@link FakeChests})。</li>
+ * <li>鍛造台({@link #smithingTable})：產物由伺服器照 {@link #knows} 給的鍛造配方算；裝飾紋樣配方要的動態登錄表沒有。</li>
  * <li>切石機({@link #stonecutter})：客戶端的選項清單照 {@link #knows} 給的切石配方建(只有顯示)，按選項送出按鈕
  *     ({@code handleInventoryButtonClick})，產物由伺服器算；Shift 取出同合成。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
@@ -377,9 +378,37 @@ public final class FakeClient {
 	 */
 	public void knows(net.minecraft.world.item.crafting.StonecutterRecipe... recipes) {
 		chests.cuts.addAll(List.of(recipes));
+		sendRecipes();
+	}
+
+	/** 伺服器認得這些鍛造配方(原版的 {@code SmithingTransformRecipe} 這類物件)；客戶端的鍛造格放得進什麼跟著換(見 {@link #sendRecipes})。 */
+	public void knows(net.minecraft.world.item.crafting.SmithingRecipe... recipes) {
+		chests.smithing.addAll(List.of(recipes));
+		sendRecipes();
+	}
+
+	/**
+	 * 伺服器把客戶端需要的配方資料送過來(原版 {@code ClientboundUpdateRecipesPacket})：鍛造台三格各放得進什麼
+	 * (屬性集 {@code SMITHING_TEMPLATE}、{@code SMITHING_BASE}、{@code SMITHING_ADDITION}，原版 {@code RecipeManager} 由鍛造配方的三種材料建)，
+	 * 與切石機的選項(材料與產物的顯示，不含配方本體)。其他屬性集(熔爐原料、釀造材料)是空的。
+	 */
+	private void sendRecipes() {
+		var smithing = chests.smithing;
+		var sets = java.util.Map.of(
+			net.minecraft.world.item.crafting.RecipePropertySet.SMITHING_TEMPLATE,
+			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().flatMap(r -> r.templateIngredient().stream()).toList()),
+			net.minecraft.world.item.crafting.RecipePropertySet.SMITHING_BASE,
+			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().map(r -> r.baseIngredient()).toList()),
+			net.minecraft.world.item.crafting.RecipePropertySet.SMITHING_ADDITION,
+			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().flatMap(r -> r.additionIngredient().stream()).toList()));
 		var options = chests.cuts.stream().map(r -> new SelectableRecipe.SingleInputEntry<net.minecraft.world.item.crafting.StonecutterRecipe>(r.input(),
 			new SelectableRecipe<>(r.resultDisplay(), java.util.Optional.empty()))).toList();
-		set(ClientPacketListener.class, player.connection, "recipes", new ClientRecipeContainer(java.util.Map.of(), new SelectableRecipe.SingleInputSet<>(options)));
+		set(ClientPacketListener.class, player.connection, "recipes", new ClientRecipeContainer(sets, new SelectableRecipe.SingleInputSet<>(options)));
+	}
+
+	/** 在這一格放一座鍛造台(產物照 {@link #knows} 給的鍛造配方，由伺服器算)。 */
+	public void smithingTable(BlockPos pos) {
+		chests.station(pos, Blocks.SMITHING_TABLE, id -> new net.minecraft.world.inventory.SmithingMenu(id, inventory), chests.smithingResult, 0, 1, 2);
 	}
 
 	/** 在這一格放一座切石機(產物照 {@link #knows} 給的切石配方，由伺服器算)。 */
