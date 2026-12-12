@@ -6,7 +6,7 @@
 
 ## 順序
 
-1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R121(驗證入口的缺口)、R122(畜欄卡門待重現、撿拾等待未單獨驗證)、R119(未驗證常數的依據)、R120(完整回歸的耗時)。R118(任務流程不進遊戲的測試)不排進順序，遇到遊戲裡難重現的時序問題時再擴充。
+1. **測試成本**(先於重構：跑遊戲測試的時間是開發的主要成本)：依序 R122(畜欄卡門待重現、撿拾等待未單獨驗證)、R119(未驗證常數的依據)、R120(完整回歸的耗時)。R118(任務流程不進遊戲的測試)不排進順序，遇到遊戲裡難重現的時序問題時再擴充。
 2. **架構重構**：R93(換掉 Baritone)。R94–R96、R100 各剩幾個小項，隨 R93 或在它之後處理。
 3. **重構之後**：處理 R101 與戰鬥的缺口(R105–R107)，用 `bin/flaky-rate` 量修前修後的通過率。
 4. **依需要挑**：R84、R102、R103、R109、R110。
@@ -61,18 +61,6 @@
     2. 用 2 個客戶端簡單跑一輪完整回歸，記下總時間、各自的 tick 速度與失敗數，寫進 [DEV_RULES.md](DEV_RULES.md) §4 的用法說明，不要求閒置時的嚴格量測。
     3. 本體耗時前十名的情境逐一看時間花在哪，能縮短而不削弱驗證的就改。
   - **完成條件** `bin/verify` 有同時跑多個客戶端的選項且跑得完；文件有一輪實測的數字；耗時前十名的情境都看過。
-
-- [ ] **R121. `bin/verify` 的對應表涵蓋不到底層，失敗不會自動重跑**
-  - **位置** `bin/verify` 的 `GROUPS`、`failed` 模式
-  - **現況**
-    - 只有 17 個套件有對應的題庫。改到 `game/act`、`game/step`、`game/scan`、`game/tools`、`game/tasks` 根目錄(如 `PenDoor`)、`core/world`、`core/body`、`mixin`、測試程式或建置設定都退回完整回歸。
-    - 有情境失敗時要再手動執行 `bin/verify failed`；報告不分已知偶發(R101)與新失敗。
-    - `bin/verify full` 沒有實際跑完的紀錄，延後到原速的情境在完整回歸裡是否正常還沒看過。
-  - **待辦**
-    1. 上列套件各自決定對應哪些題庫；底層(`game/act`、`game/step`)對應到用得到它的幾份題庫的聯集，確實無法界定的才留給完整回歸。
-    2. 失敗的情境自動重跑一次，報告分開列首次失敗、重跑結果，以及它是否在 R101 的已知清單裡。
-    3. 跑一次 `bin/verify full` 並確認報告。
-  - **完成條件** 改動 `game/act` 或 `game/tasks` 根目錄的檔案時不必跑完整回歸；失敗的報告看得出是已知偶發還是新失敗；`bin/verify full` 跑完且沒有已知的加速失敗。
 
 - [ ] **R122. `livestock` 偶爾卡在門格走不出畜欄，原因不明；撿收成的等待沒有單獨驗證**
   - **位置** `PenDoor.toFarSide` 與 `cannotPass`、`UseBlock.serverConfirmed`、`HarvestTask.BREAK_PICKUP_TICKS`、`TaskGameTest/livestock_shear_5x5`
@@ -171,6 +159,7 @@
     | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 |
     | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 |
     | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 |
+    | `MobCombatGameTest/ravager` | 40 秒內沒打死劫毀獸(完整回歸裡 1 次，重跑通過) | 未查 |
     | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 1/20)：`lost=stuck_outside`、`stopped=out_of_leads`，出門時牛已在門外 | 未查：牛是在帶進欄的途中就沒跟進門，還是等 `settle` 時從開著的門走出去 |
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`)；剪下的羊毛落在柵欄頂上而回報 `drops_left=`(約 1/40，例 `10,-59,1`) | 跑掉的見 R84；落在柵欄頂上的羊毛從欄內撿不撿得到未查，撿不到的話讓測試接受這種 `drops_left` |
     | `TaskGameTest/precious_tool_protection` | 10 倍速下單獨跑每次都失敗(挖地獄岩沒有優先用鐵鎬，或附魔鑽石鎬有損耗)；接在 `@mine` 其他情境後面時第 1 次通過、重複的幾次失敗 | 未查；先確認原速下會不會失敗，只在加速下失敗就列進 [DEV_RULES.md](DEV_RULES.md) §4 |

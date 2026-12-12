@@ -17,6 +17,7 @@ import blockagent.game.act.AttackConfirm;
 import blockagent.game.act.Body;
 import blockagent.game.act.FillCommands;
 import blockagent.game.act.Hands;
+import blockagent.game.act.Moves;
 import blockagent.game.act.Occupancy;
 import blockagent.game.nav.FakeNav;
 import blockagent.game.nav.Walks;
@@ -79,8 +80,14 @@ public final class TaskHarness {
 		RuleGuard guard = new RuleGuard(session, naturalBlocks(), ledger, () -> tick, this::policy, this::taskId, log, events, problems::add);
 		OwnershipTracker tracker = new OwnershipTracker(ledger, guard, () -> tick, events, this::taskEvents, _ -> { }, _ -> { });
 		Occupancy busy = new Occupancy();
+		Walks walks = new Walks(nav, () -> tick, claims);
+		// 轉頭前的鉤子是全域的(正式由 Agent 設)：接到這個骨架上，否則會留著別的測試設的那一個
+		Moves.beforeAim(() -> {
+			claims.need(Channel.LOOK);
+			if (walks.any()) walks.release();
+		});
 		kit = new Kit(() -> tick, config, claims, new Body(claims), new Hands(() -> _ -> false, List::of, () -> false, busy, () -> tick, claims), busy,
-			new Attack(new AttackConfirm(), log, () -> tick), new ArcheryLog(log), new FillCommands(() -> tick), nav, new Walks(nav, () -> tick, claims),
+			new Attack(new AttackConfirm(), log, () -> tick), new ArcheryLog(log), new FillCommands(() -> tick), nav, walks,
 			guard, tracker, log, events, new Observation(() -> tick, guard, events, log, () -> "", () -> 0),
 			new DangerZones(), new BurnEdges(), new BlazeWatch(), new SwingWatch(), new Carryover(), () -> false);
 		runner = new TaskRunner(kit, new World(), session, new IdleTracker(() -> tick * 50, 60_000), problems::add, () -> "");

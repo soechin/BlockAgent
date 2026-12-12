@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select verification by package, preserve trial logs and rerun failures."""
+"""Select verification by package, rerun failures once and sort them into known and new."""
 import argparse
 import json
 from pathlib import Path
@@ -13,20 +13,31 @@ from game_results import Results
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "verify"
 CHECKS = "test spotlessCheck pmdMain pmdTest pmdGametest build".split()
+REVIEW = ROOT / "docs" / "REVIEW.md"
+ENTITY = "@herd @livestock barter_piglin trade_villager shear_collects_wool mount_and_dismount_boat"
+GATHER = "@mine @farm fish_reachable_shore dig_tunnel_guards dig_tunnel_stairs dig_tunnel_refill_and_takeover"
+BUILD = "@build light_area_skips_others_build"
+MOVE = "@nav follow_unreachable_floor enter_portal"
+PEN = "@herd @livestock farm_fenced_field_through_gate"
+# Every acceptance suite: the answer for layers that all tasks, reflexes and combat share.
+EVERY = f"{ENTITY} {GATHER} {BUILD} {MOVE} @inventory @ownership @session @reflex @combat end_portal"
 # Shared packages include every family that lives in the package.
 GROUPS = {
-    "game/tasks/entity": "@herd @livestock barter_piglin trade_villager shear_collects_wool mount_and_dismount_boat",
-    "game/tasks/gather": "@mine @farm fish_reachable_shore dig_tunnel_guards dig_tunnel_stairs dig_tunnel_refill_and_takeover",
-    "game/tasks/build": "@build light_area_skips_others_build",
+    "game/tasks/entity": ENTITY, "game/tasks/gather": GATHER, "game/tasks/build": BUILD,
     "game/build": "@build", "game/tasks/station": "@inventory", "core/items": "@inventory @mine",
-    "game/tasks/move": "@nav follow_unreachable_floor enter_portal",
+    "game/tasks/move": MOVE,
     "game/nav": "@nav", "game/nav/baritone": "@nav", "core/nav": "@nav",
     "game/reflex": "@reflex @combat", "core/reflex": "@reflex @combat",
     "game/combat": "@combat @reflex", "core/combat": "@combat @reflex", "game/tasks/combat": "@combat end_portal",
     "core/entity": "@herd @livestock barter_piglin @farm",
     "game/world": "@ownership @nav @session @build @mine @farm",
+    "core/portal": "enter_portal end_portal",
     "mcp": "@session",
+    "game/tasks": EVERY, "game/step": EVERY, "game/act": EVERY, "game/scan": EVERY, "game/tools": EVERY,
+    "core/world": EVERY, "core/body": EVERY, "core/result": EVERY,
 }
+# Files narrower than their package.
+FILES = {f"game/tasks/{name}.java": PEN for name in ("PenDoor", "PenGate", "FenceRoute")}
 # DEV_RULES §4 records which cases depend on wall time.
 NORMAL = 20
 FAST = 200
@@ -47,10 +58,10 @@ def select(paths):
     for path in paths:
         if path.startswith(("docs/", "src/test/java/", "src/test/python/")) or path in {"AGENTS.md", "CLAUDE.md"}:
             continue
-        match = re.fullmatch(r"src/main/java/blockagent/(.+)/[^/]+\.java", path)
-        if not match or match[1] not in GROUPS:
+        match = re.fullmatch(r"src/main/java/blockagent/((.+)/[^/]+\.java)", path)
+        if not match or match[1] not in FILES and match[2] not in GROUPS:
             return None
-        cases.update(GROUPS[match[1]].split())
+        cases.update((FILES.get(match[1]) or GROUPS[match[2]]).split())
     return sorted(cases) if paths else None
 
 
@@ -75,6 +86,46 @@ def run(cases, rate, directory, defer=False):
                 started=sum(result.started.values()), passed=sum(result.passed.values())), delayed
 
 
+def rounds(cases, directory):
+    """Fast run, then the wall-time cases at normal speed."""
+    directory.mkdir(parents=True)
+    runs = []
+    if cases and set(cases) <= SENSITIVE:
+        delayed = cases
+    else:
+        result, delayed = run(cases, FAST, directory, True)
+        runs.append(result)
+    if delayed:
+        runs.append(run(delayed, NORMAL, directory)[0])
+    return runs
+
+
+def known_flaky():
+    """Cases REVIEW.md R101 lists as failing now and then without a change."""
+    text = REVIEW.read_text(encoding="utf-8") if REVIEW.exists() else ""
+    entry = re.search(r"\*\*R101\..*?(?=\n- \[ \] \*\*R\d|\Z)", text, re.S)
+    rows = re.findall(r"^\s*\| (`[^|]*) \|", entry[0], re.M) if entry else []
+    return {name for row in rows for name in re.findall(r"`(?:\w+/)?(\w+)`", row)}
+
+
+def verdicts(first, retry, known):
+    """One line per case that failed: what it said, whether one more try passed, whether R101 knows it."""
+    again = {n for r in retry for n in r["failed"]}
+    broken = any(r["errors"] or r["exit"] and not r["failed"] for r in retry)
+    out = {}
+    for name, reasons in sorted((n, v) for r in first for n, v in r["failed"].items()):
+        if name in again or broken or not retry:
+            kind = "failed"
+        else:
+            kind = "known_flaky" if name in known else "new_flaky"
+        out[name] = dict(kind=kind, first=reasons[0], known=name in known)
+    return out
+
+
+LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，不在 R101 的已知清單(新的偶發，要查)",
+          "known_flaky": "重跑通過，R101 已知的偶發"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["changed", "full", "failed", "cases"], nargs="?", default="changed")
@@ -93,7 +144,9 @@ def main():
         history = json.loads(latest.read_text())
         if any(r["errors"] for r in history[-1]["runs"]):
             parser.error("前次驗證未完成，請重跑原題庫")
-        cases = sorted({n for r in history[-1]["runs"] for n in r["failed"]})
+        last = history[-1]
+        cases = sorted(n for n, v in last["verdicts"].items() if v["kind"] == "failed") if "verdicts" in last \
+            else sorted({n for r in last["runs"] for n in r["failed"]})
         if not cases:
             print("沒有失敗情境")
             return 0
@@ -112,21 +165,22 @@ def main():
     if cases == []:
         return 0
     directory = OUT / str(time.time_ns())
-    directory.mkdir(parents=True)
-    runs = []
-    if cases and set(cases) <= SENSITIVE:
-        delayed = cases
-    else:
-        result, delayed = run(cases, FAST, directory, True)
-        runs.append(result)
-    if delayed:
-        runs.append(run(delayed, NORMAL, directory)[0])
-    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs))
+    runs = rounds(cases, directory)
+    stuck = any(r["errors"] or r["exit"] and not r["failed"] for r in runs)
+    failed = sorted({n for r in runs for n in r["failed"]})
+    retry = rounds(failed, directory / "retry") if failed and not stuck else []
+    found = verdicts(runs, retry, known_flaky())
+    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs, retry=retry, verdicts=found))
     report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
     (directory / "report.json").write_text(report)
     latest.write_text(report)
     print(report)
-    return int(any(r["failed"] or r["errors"] or r["exit"] for r in runs))
+    for name, v in found.items():
+        listed = "(R101 已列)" if v["kind"] == "failed" and v["known"] else ""
+        print(f"{name}：{LABELS[v['kind']]}{listed}；首次：{v['first']}")
+    if stuck:
+        print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
+    return int(stuck or any(v["kind"] != "known_flaky" for v in found.values()))
 
 
 if __name__ == "__main__":
