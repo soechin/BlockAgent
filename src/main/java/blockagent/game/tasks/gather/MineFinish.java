@@ -235,7 +235,7 @@ final class MineFinish {
 			// 臨時鷹架稍後會被拆掉，不可當作永久可站撿物點，否則收尾提早拆柱會把掉落物重新困在高處樹葉上
 			if (level.getBlockState(below).is(BlockTags.LEAVES) || owner.scaffolds().contains(below)) continue;
 			var cell = new PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (PickupReach.reaches(cell, drop.getX(), drop.getY(), drop.getZ()) && HazardScan.standable(level, q)) {
+			if (PickupReach.reachesNearMiddle(cell, drop.getX(), drop.getY(), drop.getZ()) && HazardScan.standable(level, q)) {
 				return true;
 			}
 		}

@@ -73,8 +73,9 @@ public final class Goals {
 	}
 
 	/**
-	 * 撿掉落物的目標：附近站得住、站在格內任何位置都撿得到它的任一格({@link PickupReach})，
-	 * 讓導航挑走得到又最近的那格；一格都沒有才站上掉落物那一格。
+	 * 撿掉落物的目標：附近站得住、站在格內任何位置都撿得到它的任一格({@link PickupReach#reaches})，讓導航挑走得到又最近的那格；
+	 * 沒有這種格子(掉落物貼在柵欄外側、落在柱頂)時退而用站在格子中央附近撿得到的格子({@link PickupReach#reachesNearMiddle})；
+	 * 再沒有才站上掉落物那一格。
 	 */
 	public static Goal pickup(Level level, ItemEntity item) {
 		return pickup(level, item, _ -> true);
@@ -83,14 +84,15 @@ public final class Goals {
 	/** 同上，只站 {@code allowed} 的格子(例如只在圍欄裡)；一格都沒有、掉落物那格也不准站時回 null。 */
 	public static Goal pickup(Level level, ItemEntity item, Predicate<BlockPos> allowed) {
 		BlockPos at = item.blockPosition();
-		List<Goal> goals = new ArrayList<>();
+		List<Goal> sure = new ArrayList<>(), loose = new ArrayList<>();
 		// 水平只有相鄰格撿得到(見 PickupReach)；上下：身高 1.8 加放大 0.5，腳最多比掉落物那格低 2 格、高 1 格
 		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
 			var cell = new PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (allowed.test(q) && PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ()) && HazardScan.standable(level, q)) {
-				goals.add(at(q));
-			}
+			if (!allowed.test(q) || !PickupReach.reachesNearMiddle(cell, item.getX(), item.getY(), item.getZ()) || !HazardScan.standable(level, q)) continue;
+			loose.add(at(q));
+			if (PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())) sure.add(at(q));
 		}
+		List<Goal> goals = sure.isEmpty() ? loose : sure;
 		if (goals.isEmpty()) return allowed.test(at) ? near(at, 0) : null;
 		return new Goal.AnyOf(goals);
 	}
