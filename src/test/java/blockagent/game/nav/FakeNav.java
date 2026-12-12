@@ -3,6 +3,7 @@ package blockagent.game.nav;
 import blockagent.core.nav.Goal;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -16,6 +17,8 @@ public final class FakeNav implements Nav {
 	/** 當下那一步不能安全中斷：{@link #stop} 之後還在走。 */
 	public boolean midStep;
 	public boolean handsFree;
+	/** 導航這一下是在墊腳({@link #placing} 回報的)。 */
+	public boolean scaffolding;
 
 	@Override
 	public void go(Goal goal) {
@@ -87,12 +90,13 @@ public final class FakeNav implements Nav {
 
 	@Override
 	public boolean placing(BlockPos pos) {
-		return false;
+		return scaffolding;
 	}
 
+	/** Baritone 1.20.0 {@code acceptableThrowawayItems} 的預設值(javap {@code baritone.api.Settings})。 */
 	@Override
 	public List<Item> scaffoldItems() {
-		return List.of();
+		return List.of(Items.DIRT, Items.COBBLESTONE, Items.NETHERRACK, Items.STONE);
 	}
 
 	@Override

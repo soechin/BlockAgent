@@ -124,6 +124,30 @@ class MineTaskFlowTest {
 	}
 
 	@Test
+	void aLogOutOfReachIsReachedByPillaringUpAndThePillarIsTakenDownAfterwards() {
+		Site s = new Site();
+		BlockPos log = new BlockPos(6, 72, 0);
+		s.c.block(log, Blocks.OAK_LOG);
+		s.c.give(1, Items.DIRT, 16);
+		s.c.give(2, Items.IRON_AXE, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.OAK_LOG), "oak_log", 1, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=oak_log mined=1/1 "), done.text());
+		// 站在地上搆不到：導航每段最多墊兩格(在腳下放泥土)，墊兩段後伸手砍原木(鐵斧每 tick 6 / 2 / 30，第 10 下)；
+		// 收尾由上往下拆掉自己墊的四格(泥土每 tick 1 / 0.5 / 30，15 下，加上原版挖掉前一格後的 5 tick 冷卻)
+		assertEquals(List.of("t27 use dirt on 4, 63, 0 up", "t32 use dirt on 4, 64, 0 up", "t39 use dirt on 4, 65, 0 up", "t44 use dirt on 4, 66, 0 up",
+			"t45 start_break 6, 72, 0", "t55 stop_break 6, 72, 0",
+			"t58 start_break 4, 67, 0", "t78 stop_break 4, 67, 0", "t83 start_break 4, 66, 0", "t103 stop_break 4, 66, 0",
+			"t108 start_break 4, 65, 0", "t128 stop_break 4, 65, 0", "t133 start_break 4, 64, 0", "t153 stop_break 4, 64, 0"), s.c.sent);
+		assertEquals(1, s.c.count(Items.OAK_LOG));
+		for (int y = 64; y <= 67; y++) assertTrue(s.c.clientBlock(new BlockPos(4, y, 0)).isAir(), "鷹架拆乾淨：y=" + y);
+	}
+
+	@Test
 	void minesASecondOreAfterTheBreakDelay() {
 		Site s = new Site();
 		s.c.block(new BlockPos(6, 64, 3), Blocks.IRON_ORE);

@@ -10,7 +10,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import static blockagent.game.tasks.Blank.set;
@@ -25,6 +27,8 @@ final class FakeWalking {
 	private Vec3 walkTo;
 	/** 導航正在挖的那一格。 */
 	private BlockPos digging;
+	/** 這一趟路線上還沒墊的格子：人升到它正上方時在它這裡放方塊。 */
+	private Set<BlockPos> scaffold = new HashSet<>();
 	/** 這一趟導航還沒走到的站；null 是這一趟沒有路(導航停下)。 */
 	private List<Vec3> route;
 	/** 上一次替導航開門是哪個 tick；門沒開的話隔 {@link #DOOR_RETRY_TICKS} 再按一次。 */
@@ -81,8 +85,9 @@ final class FakeWalking {
 			c.harness.nav.busy = false;
 		} else if (c.ticksPerBlock >= 0) {
 			if (c.harness.tick == navStartedAt) {
-				List<Vec3> found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable());
-				route = found == null ? null : new ArrayList<>(found);
+				var found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable(), pillars());
+				route = found == null ? null : new ArrayList<>(found.stops());
+				scaffold = found == null ? new HashSet<>() : new HashSet<>(found.scaffold());
 			}
 			if (route == null) {
 				// 走得到的地方沒有目標：跟找不到路一樣，導航停下
@@ -106,6 +111,40 @@ final class FakeWalking {
 		};
 	}
 
+	/** 導航可以原地墊高嗎：執行中任務的路徑規則准放方塊({@code PathRules.places})，快捷列有墊腳方塊(Baritone 只從快捷列拿)。 */
+	private boolean pillars() {
+		return c.harness.runner.runningPolicy().path().get().places() && throwawaySlot() >= 0;
+	}
+
+	/** 快捷列第一個墊腳方塊({@code Nav.scaffoldItems})的格子；沒有回 -1。 */
+	private int throwawaySlot() {
+		for (int slot = 0; slot < 9; slot++) {
+			if (c.harness.nav.scaffoldItems().contains(c.inventory.getItem(slot).getItem())) return slot;
+		}
+		return -1;
+	}
+
+	/**
+	 * 在 {@code cell} 墊一個方塊(人已經升到它正上方)：換上快捷列的墊腳方塊，對著下面那格的頂面按右鍵
+	 * ({@code MultiPlayerGameMode.useItemOn})；按的時候導航回報自己在墊腳({@code Nav.placing})，所有權記成尋路墊腳。
+	 * 墊腳方塊用完了導航就停下。
+	 */
+	private void pillar(BlockPos cell) {
+		int slot = throwawaySlot();
+		if (slot < 0) {
+			c.harness.nav.busy = false;
+			return;
+		}
+		c.inventory.setSelectedSlot(slot);
+		BlockPos below = cell.below();
+		c.harness.nav.scaffolding = true;
+		try {
+			c.mc.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(below).add(0, 0.5, 0), Direction.UP, below, false));
+		} finally {
+			c.harness.nav.scaffolding = false;
+		}
+	}
+
 	/**
 	 * 挖掉擋路的方塊(Baritone 挖路)：換上快捷列裡挖這個方塊最快的工具(Baritone 預設 {@code autoTool})，按住左鍵照原版的進度挖
 	 * (第一下 {@code MultiPlayerGameMode.startDestroyBlock}，之後按著不放每個 tick {@code continueDestroyBlock}，
@@ -125,7 +164,8 @@ final class FakeWalking {
 
 	/**
 	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick，上下也算)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
-	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。下一站有准挖的方塊擋著就先挖掉(見 {@link #dig})。
+	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。下一站有准挖的方塊擋著就先挖掉(見 {@link #dig})，
+	 * 升到要墊的格子正上方就在腳下放方塊(見 {@link #pillar})。
 	 */
 	private void follow() {
 		double left = c.ticksPerBlock == 0 ? Double.MAX_VALUE : 1.0 / c.ticksPerBlock;
@@ -158,6 +198,11 @@ final class FakeWalking {
 			carry(stop);
 			left -= gap;
 			route.remove(0);
+			BlockPos under = cell.below();
+			if (scaffold.remove(under)) {
+				pillar(under);
+				return;
+			}
 		}
 		c.harness.nav.busy = false;
 		// 走到了就放開左鍵(挖掉的那一下原版已經送出 STOP_DESTROY_BLOCK)

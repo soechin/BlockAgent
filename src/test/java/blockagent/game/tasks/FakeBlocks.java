@@ -303,7 +303,8 @@ final class FakeBlocks {
 			if (pending.settle == null) pending.settle = clientBlock(p);
 			pending.sequence = seq;
 			client.put(p, state);
-			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state);
+			// 照 MultiPlayerGameModeMixin：導航順手墊的記成尋路墊腳
+			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state, placing && c.harness.kit.guard.active() && c.harness.nav.placing(p));
 		});
 		return InteractionResult.SUCCESS;
 	}

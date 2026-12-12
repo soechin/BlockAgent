@@ -31,6 +31,12 @@ final class FakeRoutes {
 	static final int MAX_DROP = 3;
 	/** 挖路時挖一個方塊比走一格多出的代價(測試用的取捨：挖遠比走貴，不是 Baritone 的數值)。 */
 	private static final int DIG_COST = 8;
+	/** 墊一個方塊比走一格多出的代價(同上，只取「墊高比走貴」)。 */
+	private static final int PLACE_COST = 8;
+
+	/** 玩家導航的路線：依序要走的點，與路上要在腳下墊方塊的格子(走到那一格正上方時放)。 */
+	record Route(List<Vec3> stops, Set<BlockPos> scaffold) {
+	}
 
 	private final FakeClient c;
 	/** 找路時當成挖得掉的方塊(導航挖路時用)；null 表示不挖。 */
@@ -72,26 +78,31 @@ final class FakeRoutes {
 	}
 
 	/**
-	 * 玩家導航到 {@code goal} 的路線：先找不必挖的；沒有而 {@code digs} 不是 null 時，再找把 {@code digs} 接受的方塊挖掉的路線
-	 * (見 {@link #digRoute}；Baritone 照代價挑路，挖方塊的代價比繞一段路高得多，這裡簡化成走不到才挖)。都沒有回 null。
+	 * 玩家導航到 {@code goal} 的路線：先找不必挖也不必墊的；沒有時，再找把 {@code digs} 接受的方塊挖掉({@code digs} 是 null 就不挖)、
+	 * {@code pillars} 時原地墊高的路線(見 {@link #workRoute}；Baritone 照代價挑路，挖與墊的代價比繞一段路高得多，這裡簡化成走不到才挖、才墊)。
+	 * 都沒有回 null。
 	 */
-	List<Vec3> playerRoute(Entity player, blockagent.core.nav.Goal goal, Predicate<BlockPos> digs) {
+	Route playerRoute(Entity player, blockagent.core.nav.Goal goal, Predicate<BlockPos> digs, boolean pillars) {
 		Vec3 to = nearestGoal(player, goal);
-		if (to != null) return route(player, to, true);
-		if (digs == null) return null;
-		this.digs = digs;
+		if (to != null) {
+			List<Vec3> walk = route(player, to, true);
+			return walk == null ? null : new Route(walk, Set.of());
+		}
+		if (digs == null && !pillars) return null;
+		this.digs = digs == null ? _ -> false : digs;
 		try {
-			return digRoute(player, goal);
+			return workRoute(player, goal, pillars);
 		} finally {
 			this.digs = null;
 		}
 	}
 
 	/**
-	 * 挖路的路線：照 {@link #route} 同樣的走法，每走一格代價 1、每挖一個方塊另加 {@link #DIG_COST}，找到代價最小的目標格
-	 * (Baritone 的做法：走一格約 4.6 tick，挖方塊照挖的時間再加懲罰，這裡只取「挖遠比走貴」)。{@link #RANGE} 格內沒有回 null。
+	 * 要挖或墊的路線：照 {@link #route} 同樣的走法，再加上 {@code pillars} 時原地墊高一格(Baritone {@code MovementPillar}：跳起來在腳下放方塊)。
+	 * 每走一格代價 1，每挖一個方塊另加 {@link #DIG_COST}、每墊一個另加 {@link #PLACE_COST}，找到代價最小的目標格
+	 * (Baritone 的做法：走一格約 4.6 tick，挖與放照花的時間再加懲罰，這裡只取「挖、墊都遠比走貴」)。{@link #RANGE} 格內沒有回 null。
 	 */
-	private List<Vec3> digRoute(Entity player, blockagent.core.nav.Goal goal) {
+	private Route workRoute(Entity player, blockagent.core.nav.Goal goal, boolean pillars) {
 		BlockPos start = player.blockPosition();
 		Map<BlockPos, Integer> cost = new HashMap<>(Map.of(start, 0));
 		Map<BlockPos, BlockPos> parent = new HashMap<>();
@@ -102,7 +113,22 @@ final class FakeRoutes {
 			if (goal.reached(at.getX(), at.getY(), at.getZ())) {
 				List<BlockPos> cells = new ArrayList<>(List.of(at));
 				while (parent.containsKey(cells.getFirst())) cells.addFirst(parent.get(cells.getFirst()));
-				return stops(cells, Vec3.atBottomCenterOf(at));
+				Set<BlockPos> scaffold = new HashSet<>();
+				for (int i = 1; i < cells.size(); i++) {
+					if (cells.get(i).equals(cells.get(i - 1).above())) scaffold.add(cells.get(i - 1));
+				}
+				return new Route(stops(cells, Vec3.atBottomCenterOf(at)), scaffold);
+			}
+			BlockPos up = at.above();
+			// 原地墊高：腳下這一格放方塊，人升到上面一格(頭頂擋著的照樣挖)
+			if (pillars && up.distManhattan(start) <= RANGE && c.blocks.clientBlock(at).canBeReplaced() && fits(player, Vec3.atBottomCenterOf(up))) {
+				int step = cost.get(at) + 1 + PLACE_COST + DIG_COST * blocking(box(player, Vec3.atBottomCenterOf(up))).size();
+				if (step < cost.getOrDefault(up, Integer.MAX_VALUE)) {
+					cost.put(up, step);
+					parent.put(up, at);
+					open.remove(up);
+					open.add(up);
+				}
 			}
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				for (int rise = 1; rise >= -MAX_DROP; rise--) {
@@ -181,8 +207,9 @@ final class FakeRoutes {
 		List<Vec3> stops = new ArrayList<>();
 		for (int i = 1; i < cells.size(); i++) {
 			BlockPos from = cells.get(i - 1), at = cells.get(i);
-			// 上台階先在原地升上去，往下跳先走到正上方
-			if (at.getY() > from.getY()) stops.add(Vec3.atBottomCenterOf(from.above(at.getY() - from.getY())));
+			boolean pillar = at.equals(from.above());
+			// 上台階先在原地升上去，往下跳先走到正上方(原地墊高本來就在同一欄)
+			if (at.getY() > from.getY() && !pillar) stops.add(Vec3.atBottomCenterOf(from.above(at.getY() - from.getY())));
 			if (at.getY() < from.getY()) stops.add(Vec3.atBottomCenterOf(at.above(from.getY() - at.getY())));
 			if (i < cells.size() - 1) stops.add(Vec3.atBottomCenterOf(at));
 		}
