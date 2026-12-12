@@ -158,6 +158,11 @@ class FakePlayer extends LocalPlayer {
 		}
 
 		@Override
+		public void handleInventoryButtonClick(int containerId, int buttonId) {
+			owner.chests.button(buttonId);
+		}
+
+		@Override
 		public void attack(Player p, Entity target) {
 			owner.entities.attack(target);
 		}

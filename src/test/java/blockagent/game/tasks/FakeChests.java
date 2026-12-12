@@ -16,10 +16,11 @@ import java.util.Map;
 import java.util.function.IntFunction;
 
 /**
- * {@link FakeClient} 的箱子、熔爐與合成格：伺服器開畫面、容器點擊的預測與彈回、關畫面。時序的依據見 {@link FakeClient}。
+ * {@link FakeClient} 的容器與工作站：伺服器開畫面、容器點擊的預測與彈回、關畫面。時序的依據見 {@link FakeClient}。
  * 熔爐只有畫面與三格內容，不會自己燒(燃燒與進度由測試照原版的 {@code ContainerData} 四個值設定)。
- * 合成格(工作台與背包的 2×2)的產物格只有伺服器會算(原版 {@code CraftingMenu.slotsChanged} 與 {@code InventoryMenu.slotsChanged}
- * 只在伺服器端呼叫 {@code slotChangedCraftingGrid})：點擊到了伺服器，才照測試給的原版配方({@link #recipes})比對、回送產物格。
+ * 有些畫面的產物格只有伺服器會算(合成格：原版 {@code CraftingMenu.slotsChanged} 與 {@code InventoryMenu.slotsChanged}
+ * 只在伺服器端呼叫 {@code slotChangedCraftingGrid}；切石機與鍛造台：客戶端沒有配方本體)：點擊到了伺服器，
+ * 才照測試給的原版配方算、回送產物格(見 {@link ServerResult})。
  */
 final class FakeChests {
 	private final FakeClient c;
@@ -28,20 +29,41 @@ final class FakeChests {
 	private final Map<BlockPos, Station> stations = new HashMap<>();
 	/** 開著的畫面關上時伺服器退回背包的格子(工作台、砂輪、鐵砧這類材料格不存在方塊裡的)。 */
 	private int[] returnedOnClose = new int[0];
+	/** 開著的畫面裡伺服器才算得出的產物格(沒有則 null)。 */
+	private ServerResult openResult;
 	private final List<Bounce> bounces = new ArrayList<>();
-	private final List<Craft> crafts = new ArrayList<>();
+	private final List<Arrival> arrivals = new ArrayList<>();
 	/** 伺服器認得的合成配方(原版的配方物件，由測試給)。 */
 	final List<CraftingRecipe> recipes = new ArrayList<>();
+	/** 伺服器認得的切石配方(原版的配方物件，由測試給；客戶端的選項清單照同樣的順序，見 {@link FakeClient#knows})。 */
+	final List<net.minecraft.world.item.crafting.StonecutterRecipe> cuts = new ArrayList<>();
+	/** 工作台與背包 2×2 合成格的產物格：第 0 格照 {@link #recipes} 算。 */
+	final ServerResult crafting = new ServerResult(0, m -> assemble((AbstractCraftingMenu) m));
+	/**
+	 * 切石機的產物格：第 1 格。伺服器照材料挑出可切的配方(與客戶端清單同順序)，取選中的那一個
+	 * (原版 {@code StonecutterMenu.setupResultSlot}；客戶端的選項沒有配方本體，算不出產物)。
+	 */
+	final ServerResult stonecutting = new ServerResult(1, m -> {
+		var menu = (net.minecraft.world.inventory.StonecutterMenu) m;
+		ItemStack input = menu.getSlot(0).getItem();
+		var options = cuts.stream().filter(r -> r.input().test(input)).toList();
+		int index = menu.getSelectedRecipeIndex();
+		if (index < 0 || index >= options.size()) return ItemStack.EMPTY;
+		return options.get(index).assemble(new net.minecraft.world.item.crafting.SingleRecipeInput(input));
+	});
 	private int menuId;
 
 	/** 伺服器改回或補送的東西：到客戶端的 tick，與到了以後怎麼改(被拒絕的點擊改回點之前的樣子、關工作台時放回背包的材料)。 */
 	private record Bounce(long arrives, Runnable restore) {}
 
-	/** 伺服器開的原版畫面(參數是畫面編號)，與關畫面時退回背包的格子。 */
-	private record Station(IntFunction<AbstractContainerMenu> menu, int[] returned) {}
+	/** 伺服器開的原版畫面(參數是畫面編號)、伺服器才算得出的產物格(沒有則 null)，與關畫面時退回背包的格子。 */
+	private record Station(IntFunction<AbstractContainerMenu> menu, ServerResult result, int[] returned) {}
 
-	/** 合成畫面上的一下點擊到了伺服器的時刻；Shift 點產物格時記下客戶端拿走的產物，伺服器照它繼續做。 */
-	private record Craft(long arrives, AbstractCraftingMenu menu, boolean quickCraft, ItemStack taken) {}
+	/** 只有伺服器算得出的產物格：第幾格，與伺服器照畫面現在的內容算出的產物(算不出來是空)。 */
+	record ServerResult(int slot, java.util.function.Function<AbstractContainerMenu, ItemStack> compute) {}
+
+	/** 一下點擊或按鈕到了伺服器的時刻；Shift 點產物格時記下客戶端拿走的產物，伺服器照它繼續做。 */
+	private record Arrival(long arrives, AbstractContainerMenu menu, ServerResult result, boolean quickTake, ItemStack taken) {}
 
 	FakeChests(FakeClient c) {
 		this.c = c;
@@ -68,9 +90,15 @@ final class FakeChests {
 	 * (原版各畫面的 {@code removed} 透過位置存取呼叫 {@code clearContainer}，只在伺服器端做)。
 	 */
 	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, int... returned) {
-		c.block(pos, block);
-		stations.put(pos.immutable(), new Station(menu, returned));
+		station(pos, block, menu, null, returned);
 	}
+
+	/** 同 {@link #station(BlockPos, net.minecraft.world.level.block.Block, IntFunction, int...)}，產物格由伺服器照 {@code result} 算。 */
+	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, ServerResult result, int... returned) {
+		c.block(pos, block);
+		stations.put(pos.immutable(), new Station(menu, result, returned));
+	}
+
 
 	boolean has(BlockPos pos) {
 		return stations.containsKey(pos);
@@ -83,30 +111,31 @@ final class FakeChests {
 			bounces.remove(bounce);
 			bounce.restore().run();
 		}
-		for (Craft craft : List.copyOf(crafts)) {
-			if (craft.arrives() > c.harness.tick) continue;
-			crafts.remove(craft);
-			serverCrafts(craft);
+		for (Arrival arrival : List.copyOf(arrivals)) {
+			if (arrival.arrives() > c.harness.tick) continue;
+			arrivals.remove(arrival);
+			serverResult(arrival);
 		}
 	}
 
 	/**
-	 * 伺服器處理合成畫面上的一下點擊：Shift 點產物格時照原版 {@code AbstractContainerMenu.doClick} 的 QUICK_MOVE 迴圈，
+	 * 伺服器處理產物格只有它算得出的畫面上的一下點擊：Shift 點產物格時照原版 {@code AbstractContainerMenu.doClick} 的 QUICK_MOVE 迴圈，
 	 * 產物格重算後還是同一種就繼續取(客戶端預測時產物格已經空了，只拿得到一份)；最後回送重算的產物格，狀態編號跟著換
 	 * ({@code ClientboundContainerSetSlotPacket})。畫面已經不是這一個(關掉或換了)就不回送。
 	 */
-	private void serverCrafts(Craft craft) {
-		AbstractCraftingMenu menu = craft.menu();
+	private void serverResult(Arrival arrival) {
+		AbstractContainerMenu menu = arrival.menu();
 		if (c.player.containerMenu != menu) return;
-		if (craft.quickCraft() && !craft.taken().isEmpty()) {
+		var slot = menu.getSlot(arrival.result().slot());
+		if (arrival.quickTake() && !arrival.taken().isEmpty()) {
 			for (int guard = 0; guard < 64; guard++) {
-				ItemStack result = assemble(menu);
-				if (result.isEmpty() || !ItemStack.isSameItem(result, craft.taken())) break;
-				menu.getResultSlot().set(result);
-				if (menu.quickMoveStack(c.player, menu.getResultSlot().index).isEmpty()) break;
+				ItemStack result = arrival.result().compute().apply(menu);
+				if (result.isEmpty() || !ItemStack.isSameItem(result, arrival.taken())) break;
+				slot.set(result);
+				if (menu.quickMoveStack(c.player, slot.index).isEmpty()) break;
 			}
 		}
-		menu.getResultSlot().set(assemble(menu));
+		slot.set(arrival.result().compute().apply(menu));
 		menu.incrementStateId();
 	}
 
@@ -125,6 +154,7 @@ final class FakeChests {
 		Station station = stations.get(pos);
 		AbstractContainerMenu menu = station.menu().apply(++menuId);
 		returnedOnClose = station.returned();
+		openResult = station.result();
 		// 內容封包帶的狀態編號(ClientboundContainerSetContentPacket)：不是 0 才代表內容到了
 		List<ItemStack> items = new ArrayList<>();
 		for (var each : menu.slots) items.add(each.getItem());
@@ -148,11 +178,22 @@ final class FakeChests {
 				menu.initializeContents(menu.getStateId() + 1, before.stream().map(ItemStack::copy).toList(), carried.copy());
 			}));
 		}
-		ItemStack taken = slot == 0 && menu instanceof AbstractCraftingMenu ? menu.getSlot(0).getItem().copy() : ItemStack.EMPTY;
+		ServerResult result = menu == c.player.inventoryMenu ? crafting : openResult;
+		ItemStack taken = result != null && slot == result.slot() ? menu.getSlot(slot).getItem().copy() : ItemStack.EMPTY;
 		menu.clicked(slot, button, type, c.player);
-		if (menu instanceof AbstractCraftingMenu crafting && !c.bounceClicks) {
-			crafts.add(new Craft(c.harness.tick + c.serverDelay, crafting, slot == 0 && type == ContainerInput.QUICK_MOVE, taken));
+		if (result != null && !c.bounceClicks) {
+			arrivals.add(new Arrival(c.harness.tick + c.serverDelay, menu, result, slot == result.slot() && type == ContainerInput.QUICK_MOVE, taken));
 		}
+	}
+
+	/**
+	 * 按畫面上的按鈕(切石機選產物這類)：客戶端已經自己呼叫過 {@code clickMenuButton}，這裡只送出
+	 * ({@code MultiPlayerGameMode.handleInventoryButtonClick})；產物格由伺服器算的畫面在送達時回送產物格。
+	 */
+	void button(int id) {
+		c.sent.add("t" + c.harness.tick + " button " + id);
+		AbstractContainerMenu menu = c.player.containerMenu;
+		if (openResult != null) arrivals.add(new Arrival(c.harness.tick + c.serverDelay, menu, openResult, false, ItemStack.EMPTY));
 	}
 
 	/**
@@ -169,6 +210,7 @@ final class FakeChests {
 			menu.getSlot(slot).set(ItemStack.EMPTY);
 		}
 		returnedOnClose = new int[0];
+		openResult = null;
 		if (!left.isEmpty()) bounces.add(new Bounce(c.harness.tick + c.serverDelay, () -> left.forEach(c.inventory::add)));
 		menu.removed(c.player);
 		c.player.containerMenu = c.player.inventoryMenu;

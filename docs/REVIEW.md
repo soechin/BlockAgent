@@ -12,7 +12,7 @@
 ## 測試成本
 
 - [ ] **R118. 補齊離線任務測試還缺的替身**
-  - **其他**　釀造台、附魔台、鍛造台、切石機、書台、寫書與告示牌、採礦的地下與搭鷹架。把遊戲情境裡只驗決策的部分移到離線，例如 `fish_reachable_shore` 等滿 60 秒的逾時回報。
+  - **其他**　釀造台、附魔台、鍛造台、書台、寫書與告示牌、採礦的地下與搭鷹架。把遊戲情境裡只驗決策的部分移到離線，例如 `fish_reachable_shore` 等滿 60 秒的逾時回報。
   - **種田**　先定三項行為：伺服器拒絕鋤地回 `untillable` 還是 `not_planted`，接管期間別人種的作物要不要計入 `planted`，取消、逾時或倒水被拒絕後是否撿拾、出欄、補水洞(倒水被拒絕時挖出的土掉在洞底撿不到，洞填不回去只回報 `water_hole`，見 `FarmTaskFlowTest.aPourTheServerRefusesIsNotCountedAsWaterPlaced`)。進遊戲記錄方塊更新與 ack 的順序，修正 `tillConfirmed` 的註解。
   - **驗收**　種田三項行為有結論。
 

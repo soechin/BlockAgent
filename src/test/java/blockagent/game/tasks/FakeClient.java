@@ -65,6 +65,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，點擊到了伺服器才照測試給的原版配方({@link #knows})回送；
  *     Shift 點產物格時客戶端只預測得到一份，伺服器照原版的 QUICK_MOVE 迴圈做到產物換了或背包滿了為止。
  *     關工作台時合成格剩下的東西由伺服器放回背包(見 {@link FakeChests})。</li>
+ * <li>切石機({@link #stonecutter})：客戶端的選項清單照 {@link #knows} 給的切石配方建(只有顯示)，按選項送出按鈕
+ *     ({@code handleInventoryButtonClick})，產物由伺服器算；Shift 取出同合成。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
@@ -351,7 +353,7 @@ public final class FakeClient {
 
 	/** 在這一格放一張工作台(合成格的產物照 {@link #knows} 給的配方算)。 */
 	public void craftingTable(BlockPos pos) {
-		chests.station(pos, Blocks.CRAFTING_TABLE, id -> new net.minecraft.world.inventory.CraftingMenu(id, inventory), 1, 2, 3, 4, 5, 6, 7, 8, 9);
+		chests.station(pos, Blocks.CRAFTING_TABLE, id -> new net.minecraft.world.inventory.CraftingMenu(id, inventory), chests.crafting, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 	}
 
 	/** 在這一格放一座砂輪(原版 {@code GrindstoneMenu} 的產物客戶端自己算)。 */
@@ -367,6 +369,22 @@ public final class FakeClient {
 	/** 伺服器認得這些合成配方(原版的 {@code ShapedRecipe}、{@code ShapelessRecipe} 物件)；沒給的配方放上合成格也不會出產物。 */
 	public void knows(net.minecraft.world.item.crafting.CraftingRecipe... recipes) {
 		chests.recipes.addAll(List.of(recipes));
+	}
+
+	/**
+	 * 伺服器認得這些切石配方。客戶端的選項清單跟著換：進遊戲時伺服器把切石機的選項(材料與產物的顯示，不含配方本體)
+	 * 送給客戶端(原版 {@code ClientboundUpdateRecipesPacket} 的 {@code stonecutterRecipes})。
+	 */
+	public void knows(net.minecraft.world.item.crafting.StonecutterRecipe... recipes) {
+		chests.cuts.addAll(List.of(recipes));
+		var options = chests.cuts.stream().map(r -> new SelectableRecipe.SingleInputEntry<net.minecraft.world.item.crafting.StonecutterRecipe>(r.input(),
+			new SelectableRecipe<>(r.resultDisplay(), java.util.Optional.empty()))).toList();
+		set(ClientPacketListener.class, player.connection, "recipes", new ClientRecipeContainer(java.util.Map.of(), new SelectableRecipe.SingleInputSet<>(options)));
+	}
+
+	/** 在這一格放一座切石機(產物照 {@link #knows} 給的切石配方，由伺服器算)。 */
+	public void stonecutter(BlockPos pos) {
+		chests.station(pos, Blocks.STONECUTTER, id -> new net.minecraft.world.inventory.StonecutterMenu(id, inventory), chests.stonecutting, 0);
 	}
 
 	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器與客戶端看同一份；不會自己燒)。 */
