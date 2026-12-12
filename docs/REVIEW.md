@@ -12,9 +12,9 @@
 ## 測試成本
 
 - [ ] **R118. 補齊離線任務測試還缺的替身**
-  - **其他**　裝水倒水、箱子以外的站台、採礦的地下與搭鷹架。把遊戲情境裡只驗決策的部分移到離線，例如 `fish_reachable_shore` 等滿 60 秒的逾時回報。
-  - **種田**　先定三項行為：伺服器拒絕鋤地回 `untillable` 還是 `not_planted`，接管期間別人種的作物要不要計入 `planted`，取消或逾時後是否撿拾、出欄、補水洞。進遊戲記錄方塊更新與 ack 的順序，修正 `tillConfirmed` 的註解。測 `nextWell` 會不會把未確認的水計入 `water_placed`。
-  - **驗收**　種田三項行為與 `nextWell` 有結論。
+  - **其他**　箱子以外的站台、採礦的地下與搭鷹架。把遊戲情境裡只驗決策的部分移到離線，例如 `fish_reachable_shore` 等滿 60 秒的逾時回報。
+  - **種田**　先定三項行為：伺服器拒絕鋤地回 `untillable` 還是 `not_planted`，接管期間別人種的作物要不要計入 `planted`，取消、逾時或倒水被拒絕後是否撿拾、出欄、補水洞(倒水被拒絕時挖出的土掉在洞底撿不到，洞填不回去只回報 `water_hole`，見 `FarmTaskFlowTest.aPourTheServerRefusesIsNotCountedAsWaterPlaced`)。進遊戲記錄方塊更新與 ack 的順序，修正 `tillConfirmed` 的註解。
+  - **驗收**　種田三項行為有結論。
 
 - [ ] **R120. 去掉驗證流程裡明顯的浪費**
   - **火場**　`goto_fire_edge_outside_scan` 與 `goto_new_fire_edge` 用 `tick freeze` 凍住火與岩漿，加速那一輪實測只有 20 TPS。查能否保留火場的驗收並恢復加速。

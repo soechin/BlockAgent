@@ -4,13 +4,19 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemUtils;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 
 import java.util.ArrayList;
@@ -42,8 +48,8 @@ final class FakeBlocks {
 	private final Map<Block, ItemStack> loot = new HashMap<>();
 	final FakeWorld serverLevel;
 
-	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子。 */
-	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking) {}
+	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子；{@code bucket} 是對著視線用桶子({@code useItem})，點到的格子是客戶端算的。 */
+	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking, boolean bucket) {}
 
 	/** 一格的預測：最後一次預測的序號，以及結算時要套用的狀態(最後收到的伺服器狀態，沒收到就是預測前的樣子)。 */
 	private static final class Prediction {
@@ -110,8 +116,13 @@ final class FakeBlocks {
 				continue;
 			}
 			// 點柵欄：伺服器把牽著的動物綁上去(javap 26.3 FenceBlock.useWithoutItem；拿拴繩或空手，客戶端都回 PASS、不預測)
-			if (!refused.contains(use.clicked())) {
-				if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());
+			if (use.bucket() || !refused.contains(use.clicked())) {
+				if (use.bucket()) {
+					// 桶子的落點在點擊面旁邊：拒絕點擊格或落點都算拒絕
+					boolean no = c.refuseBuckets || refused.contains(use.clicked()) || refused.contains(use.clicked().relative(use.face()));
+					if (!no) server.putAll(bucketEffect(serverLevel, use.held(), use.clicked(), use.face()));
+				}
+				else if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());
 				else server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
 			}
 			receive(use.clicked());
@@ -194,7 +205,7 @@ final class FakeBlocks {
 		BlockState before = clientBlock(at);
 		int seq = ++sequence;
 		if (stop) c.sent.add("t" + c.harness.tick + " stop_break " + at.toShortString());
-		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, at, Direction.UP, c.inventory.getSelectedItem().copy(), true));
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, at, Direction.UP, c.inventory.getSelectedItem().copy(), true, false));
 		Prediction pending = predicted.computeIfAbsent(at, _ -> new Prediction());
 		if (pending.settle == null) pending.settle = before;
 		pending.sequence = seq;
@@ -264,7 +275,7 @@ final class FakeBlocks {
 		BlockState at = clientBlock(pos);
 		int seq = ++sequence;
 		c.sent.add("t" + c.harness.tick + " use " + blockagent.game.Inv.id(held) + " on " + pos.toShortString() + " " + face);
-		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false));
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, false));
 		// 箱子在客戶端只回報這一下有效，畫面由伺服器開(javap 26.3 ChestBlock.useWithoutItem：c.level 不是 ServerLevel 就回 SUCCESS)
 		if (c.chests.has(pos)) return InteractionResult.SUCCESS;
 		Map<BlockPos, BlockState> change = effect(c.world, held, pos, face);
@@ -281,5 +292,52 @@ final class FakeBlocks {
 			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state);
 		});
 		return InteractionResult.SUCCESS;
+	}
+
+	/**
+	 * 對著視線用手上的桶子({@code MultiPlayerGameMode.useItem} 在預測裡呼叫 {@code BucketItem.use})：照原版的
+	 * {@code Item.getPlayerPOVHitResult} 找點到的格子(空桶只看流體源頭，滿桶略過流體)，客戶端預測撈起或倒出、手上的桶子換掉
+	 * ({@code ItemUtils.createFilledResult}、{@code BucketItem.getEmptySuccessItem})，並把這一下送給伺服器。沒點到方塊就什麼都不做。
+	 */
+	InteractionResult useBucket(InteractionHand hand) {
+		var player = c.player;
+		ItemStack held = player.getItemInHand(hand);
+		boolean empty = ((BucketItem) held.getItem()).getContent() == Fluids.EMPTY;
+		c.sent.add("t" + c.harness.tick + " use_item " + blockagent.game.Inv.id(held) + " " + hand);
+		var fluid = empty ? net.minecraft.world.level.ClipContext.Fluid.SOURCE_ONLY : net.minecraft.world.level.ClipContext.Fluid.NONE;
+		BlockHitResult hit = (BlockHitResult) Blank.call(Item.class, null, "getPlayerPOVHitResult",
+			new Class<?>[]{net.minecraft.world.level.Level.class, net.minecraft.world.entity.player.Player.class, net.minecraft.world.level.ClipContext.Fluid.class}, c.level, player, fluid);
+		if (hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) return InteractionResult.PASS;
+		BlockPos pos = hit.getBlockPos().immutable();
+		Direction face = hit.getDirection();
+		int seq = ++sequence;
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, true));
+		Map<BlockPos, BlockState> change = bucketEffect(c.world, held, pos, face);
+		if (change.isEmpty()) return InteractionResult.FAIL;
+		ItemStack result = empty ? new ItemStack(clientBlock(pos).getFluidState().getType().getBucket()) : new ItemStack(Items.BUCKET);
+		change.forEach((p, state) -> {
+			Prediction pending = predicted.computeIfAbsent(p, _ -> new Prediction());
+			if (pending.settle == null) pending.settle = clientBlock(p);
+			pending.sequence = seq;
+			client.put(p, state);
+		});
+		player.setItemInHand(hand, empty ? ItemUtils.createFilledResult(held, player, result) : result);
+		return InteractionResult.SUCCESS;
+	}
+
+	/**
+	 * 桶子在 {@code world} 裡會改變哪些格子：空桶撈起點到的水源({@code LiquidBlock.pickupBlock}，變成空氣)；
+	 * 滿桶倒在點擊面旁邊那格，那格要是空氣或能被這種液體取代({@code BucketItem.emptyContents})。倒進可含水的方塊沒有做。
+	 */
+	static Map<BlockPos, BlockState> bucketEffect(FakeWorld world, ItemStack held, BlockPos pos, Direction face) {
+		var content = ((BucketItem) held.getItem()).getContent();
+		BlockState at = world.getBlockState(pos);
+		if (content == Fluids.EMPTY) {
+			return at.getBlock() instanceof LiquidBlock && at.getFluidState().isSource() ? Map.of(pos, Blocks.AIR.defaultBlockState()) : Map.of();
+		}
+		BlockPos target = pos.relative(face);
+		BlockState there = world.getBlockState(target);
+		if (!there.isAir() && !there.canBeReplaced(content)) return Map.of();
+		return Map.of(target, content.defaultFluidState().createLegacyBlock());
 	}
 }

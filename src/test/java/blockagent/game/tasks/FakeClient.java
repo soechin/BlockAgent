@@ -42,6 +42,8 @@ import static blockagent.game.tasks.Blank.set;
  *     或方塊物品(放在點擊面旁邊那格的預設狀態，能不能留在那裡問原版的 {@code BlockState.canSurvive})；
  *     點的是柵欄門就開關它({@code FenceGateBlock.useWithoutItem} 兩端都會切換 {@code OPEN}，手上拿什麼都一樣)。</li>
  * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
+ * <li>對著視線用桶子({@code useItem})：照原版的視線找點到的格子，空桶撈起水源、滿桶倒在點擊面旁邊，客戶端先預測、伺服器到時照自己的世界處理
+ *     (見 {@link FakeBlocks#useBucket})；伺服器可以不准({@link #refuseBuckets})。倒進可含水的方塊沒有做。</li>
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
@@ -141,6 +143,9 @@ public final class FakeClient {
 	/** 伺服器不接受容器裡的點擊：每一下都在 {@link #serverDelay} tick 後被改回去。 */
 	public boolean bounceClicks;
 
+	/** 伺服器不准用桶子(例如領地不准)：裝水、倒水都不改伺服器的世界，照樣回送點擊格與落點兩格和 ack。 */
+	public boolean refuseBuckets;
+
 	public FakeClient(TaskHarness harness) {
 		this.harness = harness;
 		world = blank(FakeWorld.class);
@@ -155,6 +160,8 @@ public final class FakeClient {
 		set(Level.class, world, "levelData", data);
 		// 世界邊界用原版預設(邊長六千萬格)：原版的碰撞會問玩家是不是貼著邊界
 		set(ClientLevel.class, world, "worldBorder", new net.minecraft.world.level.border.WorldBorder());
+		// 沒有維度與生態域的環境屬性：每一項都是預設值(主世界的值，例如水不會蒸發)
+		set(ClientLevel.class, world, "environmentAttributes", net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build());
 		FakePlayer body = blank(FakePlayer.class);
 		body.world = world;
 		// 主手那一格讀的是背包選中的格子(原版玩家用的就是這個類別)

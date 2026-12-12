@@ -369,4 +369,78 @@ class FarmTaskFlowTest {
 		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
 		assertEquals(List.of("t1" + SEEDS), f.c.sent);
 	}
+
+	/** 3×3 的乾泥土田(2..4, -1..1)，保濕範圍外西邊有一格水源，玩家身上只有一個空桶。 */
+	private static final class DryField {
+		static final BlockPos MIN = new BlockPos(2, 63, -1), MAX = new BlockPos(4, 63, 1), SOURCE = new BlockPos(-8, 63, 0), WELL = new BlockPos(3, 63, 0);
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		FarmTask task;
+
+		DryField() {
+			c.floor(-14, -6, 10, 6, 62, Blocks.DIRT);
+			c.floor(-14, -6, 10, 6, 63, Blocks.DIRT);
+			c.block(SOURCE, Blocks.WATER);
+			c.give(0, Items.IRON_HOE, 1);
+			c.give(1, Items.WHEAT_SEEDS, 9);
+			c.give(2, Items.BUCKET, 1);
+			c.ticksPerBlock = 5;
+		}
+
+		void start() {
+			var survey = FarmTask.survey(h.kit, c.level, MIN, MAX);
+			var irrigation = FarmTask.irrigation(h.kit, c.mc, survey);
+			var fences = FarmTask.fences(c.level, survey, c.player.blockPosition());
+			task = new FarmTask(h.kit, c.level, survey, irrigation, Items.WHEAT_SEEDS, fences);
+			assertTrue(h.start(task).isOk());
+		}
+
+		Event finish(int limit) {
+			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress() + " sent=" + c.sent);
+			return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
+		}
+	}
+
+	@Test
+	void fetchesWaterDigsAWellPoursItAndPlantsTheRest() {
+		DryField f = new DryField();
+		f.start();
+		f.h.ticks(96);
+		// 倒水那一下(t94)客戶端已經預測出水，伺服器還沒處理到，不算放好
+		assertTrue(f.c.clientBlock(DryField.WELL).is(Blocks.WATER));
+		assertTrue(f.task.progress().contains("water=0/1"), f.task.progress());
+		f.h.ticks(1);
+		assertTrue(f.task.progress().contains("water=1/1"), f.task.progress());
+
+		Event done = f.finish(400);
+
+		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=1/1 water_placed=1 "), done.text());
+		// 走到西邊的水源裝一桶，回來在田中央挖洞倒水，再鋤地播種其餘八格
+		assertEquals(List.of("t35 use_item bucket MAIN_HAND", "t78 start_break 3, 63, 0", "t93 stop_break 3, 63, 0", "t94 use_item water_bucket MAIN_HAND"),
+			f.c.sent.subList(0, 4));
+		assertTrue(f.c.serverBlock(DryField.WELL).is(Blocks.WATER));
+		assertTrue(f.c.serverBlock(DryField.SOURCE).isAir(), "裝水把水源撈走了");
+		assertEquals(1, f.c.count(Items.BUCKET));
+		assertEquals(0, f.c.count(Items.WATER_BUCKET));
+	}
+
+	@Test
+	void aPourTheServerRefusesIsNotCountedAsWaterPlaced() {
+		DryField f = new DryField();
+		// 伺服器不准用桶子(挖洞照常)：裝水與倒水都只是客戶端的預測
+		f.c.refuseBuckets = true;
+		f.start();
+
+		Event done = f.finish(1500);
+
+		// 客戶端預測出的水被伺服器改回空氣：不算放好，那一格的田記成缺水
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=0/1 water_missed=1 dry=8 "), done.text());
+		assertFalse(done.text().contains("water_placed"), done.text());
+		// 挖出來的土掉在洞底撿不到，身上沒有土可以填，洞留著並回報
+		assertTrue(done.text().contains(" water_hole=3,63,0 "), done.text());
+		assertTrue(f.c.serverBlock(DryField.WELL).isAir());
+		assertTrue(f.c.serverBlock(DryField.SOURCE).is(Blocks.WATER), "伺服器上的水源沒被撈走");
+	}
 }
