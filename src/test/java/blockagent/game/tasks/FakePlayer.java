@@ -111,7 +111,36 @@ class FakePlayer extends LocalPlayer {
 		return false;
 	}
 
-	/** 連線：書本編輯交給 {@link FakeWriting}；原版自己送的其他封包(換快捷列格子、轉頭)收下不處理，會改變世界的操作都走 {@link Clicks}。 */
+	/** 這個帳號沒有開文字過濾(原版問帳號的設定)。 */
+	@Override
+	public boolean isTextFilteringEnabled() {
+		return false;
+	}
+
+	/**
+	 * 畫面：只記住目前開著哪個畫面。換畫面照原版 {@code Gui.setScreen} 先呼叫舊畫面的 {@code removed}(告示牌編輯畫面在這時送出文字)；
+	 * 沒有視窗，新畫面不排版(不呼叫 {@code init})。
+	 */
+	static class Screens extends net.minecraft.client.gui.Gui {
+		private net.minecraft.client.gui.screens.Screen open;
+
+		Screens() {
+			super(null, null, null);
+		}
+
+		@Override
+		public net.minecraft.client.gui.screens.Screen screen() {
+			return open;
+		}
+
+		@Override
+		public void setScreen(net.minecraft.client.gui.screens.Screen next) {
+			if (open != null) open.removed();
+			open = next;
+		}
+	}
+
+	/** 連線：書本編輯與告示牌文字交給 {@link FakeWriting}；原版自己送的其他封包(換快捷列格子、轉頭)收下不處理，會改變世界的操作都走 {@link Clicks}。 */
 	static class Net extends net.minecraft.client.multiplayer.ClientPacketListener {
 		FakeClient owner;
 
@@ -122,6 +151,7 @@ class FakePlayer extends LocalPlayer {
 		@Override
 		public void send(net.minecraft.network.protocol.Packet<?> packet) {
 			if (packet instanceof net.minecraft.network.protocol.game.ServerboundEditBookPacket edit) owner.writing.send(edit);
+			if (packet instanceof net.minecraft.network.protocol.game.ServerboundSignUpdatePacket update) owner.writing.send(update);
 		}
 	}
 

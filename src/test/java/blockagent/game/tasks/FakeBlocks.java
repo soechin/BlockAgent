@@ -63,6 +63,7 @@ final class FakeBlocks {
 		serverLevel.blocks = server;
 		serverLevel.entities = new ArrayList<>();
 		serverLevel.dice = net.minecraft.util.RandomSource.create(0);
+		serverLevel.blockEntities = new HashMap<>();
 	}
 
 	/** 開場的地形：客戶端與伺服器都有。 */
@@ -108,6 +109,11 @@ final class FakeBlocks {
 			if (use.breaking()) {
 				if (!refused.contains(use.clicked())) serverBreaks(use.clicked(), use.held());
 				receive(use.clicked());
+				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
+				continue;
+			}
+			if (c.writing.hasSign(use.clicked())) {
+				if (!refused.contains(use.clicked())) c.writing.openSign(use.clicked());
 				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
 				continue;
 			}
@@ -279,6 +285,8 @@ final class FakeBlocks {
 		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, false));
 		// 箱子在客戶端只回報這一下有效，畫面由伺服器開(javap 26.3 ChestBlock.useWithoutItem：c.level 不是 ServerLevel 就回 SUCCESS)
 		if (c.chests.has(pos)) return InteractionResult.SUCCESS;
+		// 告示牌：手上不是塗告示牌的東西時客戶端回 CONSUME，編輯畫面由伺服器開(javap 26.3 SignBlock.useItemOn：c.level 不是 ServerLevel)
+		if (c.writing.hasSign(pos)) return InteractionResult.CONSUME;
 		Map<BlockPos, BlockState> change = effect(c.world, held, pos, face);
 		if (change.isEmpty()) return InteractionResult.PASS;
 		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算

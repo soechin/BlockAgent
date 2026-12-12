@@ -22,9 +22,11 @@ import java.util.function.Predicate;
 
 import static blockagent.game.tasks.Blank.blank;
 
-/** 假的世界：方塊照一張表、實體照一份清單，每個區塊都算載入了。客戶端看到的世界與伺服器的世界各一個。 */
+/** 假的世界：方塊照一張表、方塊實體與實體各一份，每個區塊都算載入了。客戶端看到的世界與伺服器的世界各一個。 */
 class FakeWorld extends ClientLevel {
 	Map<BlockPos, BlockState> blocks;
+	/** 方塊實體(告示牌這類)：方塊被換掉時不會跟著消失。 */
+	Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities;
 	Chunks chunks;
 	List<Entity> entities;
 	/** 固定種子：原版建構式要的亂數(例如生物的初始朝向)每次都一樣。 */
@@ -63,6 +65,21 @@ class FakeWorld extends ClientLevel {
 	@Override
 	public BlockState getBlockState(BlockPos pos) {
 		return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+	}
+
+	@Override
+	public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos) {
+		return blockEntities.get(pos);
+	}
+
+	/** 區塊不用存檔(原版在這裡把方塊實體所在的區塊標成要存)。 */
+	@Override
+	public void blockEntityChanged(BlockPos pos) {
+	}
+
+	/** 沒有畫面要重畫(原版客戶端在這裡通知畫面，伺服器在這裡把方塊與方塊實體送給玩家：後者由各個替身自己送)。 */
+	@Override
+	public void sendBlockUpdated(BlockPos pos, BlockState before, BlockState after, int flags) {
 	}
 
 	@Override

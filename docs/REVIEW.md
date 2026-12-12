@@ -12,7 +12,7 @@
 ## 測試成本
 
 - [ ] **R118. 補齊離線任務測試還缺的替身**
-  - **其他**　告示牌、採礦的地下與搭鷹架。
+  - **其他**　採礦的地下與搭鷹架。
   - **種田**　先定三項行為：伺服器拒絕鋤地回 `untillable` 還是 `not_planted`，接管期間別人種的作物要不要計入 `planted`，取消、逾時或倒水被拒絕後是否撿拾、出欄、補水洞(倒水被拒絕時挖出的土掉在洞底撿不到，洞填不回去只回報 `water_hole`，見 `FarmTaskFlowTest.aPourTheServerRefusesIsNotCountedAsWaterPlaced`)。進遊戲記錄方塊更新與 ack 的順序，修正 `tillConfirmed` 的註解。
   - **驗收**　種田三項行為有結論。
 

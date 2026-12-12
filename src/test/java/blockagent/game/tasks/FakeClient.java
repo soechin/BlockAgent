@@ -71,6 +71,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>書台({@link #lectern})：開畫面就看得到書。</li>
  * <li>寫書：書本編輯封包({@code ServerboundEditBookPacket})到了伺服器才改書或署名成成書(見 {@link FakeWriting})；
  *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
+ * <li>告示牌({@link #sign})：伺服器與客戶端各一份方塊實體；伺服器照原版開編輯畫面(畫面只記在 {@code mc.gui}，不排版)，
+ *     關畫面送出的文字由原版的 {@code SignBlockEntity.updateSignText} 收下，同一刻同步回客戶端(見 {@link FakeWriting})。</li>
  * <li>附魔台({@link #enchantingTable})：三個選項與附魔在點擊、按鈕到了伺服器時照原版程式算(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})。</li>
  * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
@@ -172,6 +174,7 @@ public final class FakeClient {
 		world.chunks = blank(FakeWorld.Chunks.class);
 		world.chunks.world = world;
 		world.entities = new ArrayList<>();
+		world.blockEntities = new HashMap<>();
 		world.dice = net.minecraft.util.RandomSource.create(0);
 		// 世界資料(難度普通、非極限、非超平坦)：生成怪物與算傷害時原版會問難度
 		var data = new ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false);
@@ -219,6 +222,9 @@ public final class FakeClient {
 		mc = blank(Minecraft.class);
 		set(MultiPlayerGameMode.class, clicks, "minecraft", mc);
 		set(Minecraft.class, mc, "font", FakeFont.create());
+		set(Minecraft.class, mc, "gui", blank(FakePlayer.Screens.class));
+		// 輸入法管理：沒開過輸入就不碰視窗(原版 stopTextInput 只在畫面是開著輸入的那一個時才動)
+		set(Minecraft.class, mc, "textInputManager", blank(com.mojang.blaze3d.platform.TextInputManager.class));
 		// 真的原版按鍵物件：正式的 Body 照常按，FakeWalking 每個 tick 讀它們移動玩家
 		var options = blank(Options.class);
 		String[] names = {"keyUp", "keyLeft", "keyDown", "keyRight", "keyJump", "keyShift", "keySprint", "keyUse", "keyAttack"};
@@ -386,6 +392,14 @@ public final class FakeClient {
 	/** 玩家的附魔種子(原版每次附魔後重抽)：同一個種子、同樣的物品與書櫃，三個選項每次都一樣。 */
 	public void enchantmentSeed(int seed) {
 		set(Player.class, player, "enchantmentSeed", seed);
+	}
+
+	/**
+	 * 在這一格放一塊告示牌(例如 {@code Blocks.OAK_SIGN} 的某個朝向)，回傳伺服器的那一份方塊實體，客戶端的世界另有一份。
+	 * 空手按右鍵，伺服器照原版開編輯畫面、收到文字照原版改字，再把內容送回客戶端(見 {@link FakeWriting#openSign})。
+	 */
+	public net.minecraft.world.level.block.entity.SignBlockEntity sign(BlockPos pos, BlockState state) {
+		return writing.sign(pos, state);
 	}
 
 	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；用完不會碎裂)。 */
