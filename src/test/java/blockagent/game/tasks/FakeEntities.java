@@ -293,8 +293,54 @@ final class FakeEntities {
 				Vec3 toward = holder.position().subtract(mob.position()).normalize().scale(Math.max(gap - 2, 0));
 				if (gap > 2) walkToward(mob, mob.position().add(toward), step);
 			}
-			drift(mob);
 		}
+	}
+
+	/**
+	 * 碰在一起的互相推開，之後每隻生物照自己的速度滑動({@link #drift})。推的力道照原版 {@code Entity.push(Entity)}(javap 26.3)：
+	 * 兩者水平距離取 x、z 較大的那一軸 d(小於 0.01 不推)，往遠離對方的方向推 0.05 × 位移 ÷ √d ÷ max(√d, 1)。
+	 * 碰在一起是兩個碰撞箱相交({@code Level.getPushableEntities})，只算還活著的生物與玩家({@code isPushable})。
+	 * <ul>
+	 * <li>伺服器：每隻生物與玩家各自的 {@code pushEntities} 都推一次碰到的(兩邊一起推開)，所以每一對每 tick 推兩次；
+	 *     伺服器上玩家被推的那份不會同步回客戶端，這裡不動玩家。</li>
+	 * <li>客戶端：生物只推本機玩家({@code EntitySelector.pushableBy})，每隻碰到玩家的生物每 tick 把玩家推開一次，
+	 *     玩家下一 tick 照速度移動({@link FakeWalking#move})。</li>
+	 * </ul>
+	 * 實體塞太多受傷({@code maxEntityCramming})與隊伍的碰撞規則沒有做。
+	 */
+	void tickPushes() {
+		List<LivingEntity> mobs = new ArrayList<>();
+		for (Entity e : c.world.entities) {
+			if (e instanceof LivingEntity mob && mob != c.player && mob.isPushable()) mobs.add(mob);
+		}
+		Map<Entity, Vec3> pushed = new HashMap<>();
+		for (int i = 0; i < mobs.size(); i++) {
+			LivingEntity a = mobs.get(i);
+			for (int j = i + 1; j < mobs.size(); j++) {
+				LivingEntity b = mobs.get(j);
+				if (!a.getBoundingBox().intersects(b.getBoundingBox())) continue;
+				Vec3 away = push(b, a);
+				pushed.merge(a, away.scale(2), Vec3::add);
+				pushed.merge(b, away.scale(-2), Vec3::add);
+			}
+			if (c.player.isPushable() && a.getBoundingBox().intersects(c.player.getBoundingBox())) {
+				Vec3 away = push(c.player, a);
+				pushed.merge(a, away.scale(2), Vec3::add);
+				c.player.setDeltaMovement(c.player.getDeltaMovement().subtract(away));
+			}
+		}
+		pushed.forEach((mob, v) -> mob.setDeltaMovement(mob.getDeltaMovement().add(v)));
+		for (LivingEntity mob : mobs) drift(mob);
+	}
+
+	/** {@code target} 被 {@code from} 推開的速度(原版 {@code Entity.push(Entity)} 的公式)；太近(水平差小於 0.01)是零。 */
+	private static Vec3 push(Entity from, Entity target) {
+		double dx = target.getX() - from.getX(), dz = target.getZ() - from.getZ();
+		double d = Math.max(Math.abs(dx), Math.abs(dz));
+		if (d < 0.01) return Vec3.ZERO;
+		d = Math.sqrt(d);
+		double scale = Math.min(1 / d, 1) / d * 0.05;
+		return new Vec3(dx * scale, 0, dz * scale);
 	}
 
 	/** 照生物現在的速度移動這一 tick(只算水平、帶方塊碰撞)，之後速度乘地面的摩擦 0.546，撞到方塊的那一軸歸零。 */

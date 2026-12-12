@@ -54,6 +54,7 @@ import static blockagent.game.tasks.Blank.set;
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
+ * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭({@link #archer})，
  *     箭照原版飛行，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
  * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階(見 {@link FakeWalking#move})；
@@ -403,6 +404,7 @@ public final class FakeClient {
 		shooting.tickArrows();
 		shooting.tickArchers();
 		scripts.forEach(Runnable::run);
+		entities.tickPushes();
 		entities.tickDrops();
 		// 攻擊蓄力每 tick 加一(LivingEntity.tick)
 		set(LivingEntity.class, player, "attackStrengthTicker", (int) get(LivingEntity.class, player, "attackStrengthTicker") + 1);

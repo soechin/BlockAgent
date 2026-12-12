@@ -51,10 +51,18 @@ class HerdTaskFlowTest {
 		Pens.Pen pen;
 		HerdTask task;
 
+		/** 圍欄東西向的內部長度(門在西邊 x=3)。 */
+		final int depth;
+
 		Yard() {
-			c.floor(-20, -8, 12, 8, 63, Blocks.GRASS_BLOCK);
-			for (BlockPos p : BlockPos.betweenClosed(3, 64, -3, 9, 64, 3)) {
-				boolean edge = p.getX() == 3 || p.getX() == 9 || p.getZ() == -3 || p.getZ() == 3;
+			this(5);
+		}
+
+		Yard(int depth) {
+			this.depth = depth;
+			c.floor(-20, -8, 12 + depth, 8, 63, Blocks.GRASS_BLOCK);
+			for (BlockPos p : BlockPos.betweenClosed(3, 64, -3, 4 + depth, 64, 3)) {
+				boolean edge = p.getX() == 3 || p.getX() == 4 + depth || p.getZ() == -3 || p.getZ() == 3;
 				if (edge) c.block(p, p.equals(GATE) ? Blocks.OAK_FENCE_GATE : Blocks.OAK_FENCE);
 			}
 			c.give(0, Items.WHEAT, 4);
@@ -74,7 +82,7 @@ class HerdTaskFlowTest {
 		}
 
 		void start(int count, HerdTask.Method method, boolean tie) {
-			var located = Pens.locate(c.level, HerdPlan.Pen.between(4, 64, -2, 8, 64, 2));
+			var located = Pens.locate(c.level, HerdPlan.Pen.between(4, 64, -2, 3 + depth, 64, 2));
 			pen = Pens.inspect(c.level, located.pen(), c.player.blockPosition());
 			var survey = HerdTask.survey(c.mc, "minecraft:sheep", pen, Set.of());
 			task = new HerdTask(h.kit, c.level, "minecraft:sheep", pen, method, HerdTask.lure(survey.candidates().getFirst()), count, tie,
@@ -120,7 +128,7 @@ class HerdTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
 		// 開門帶進去、羊都進來後從裡面關上、收起小麥開門出去、在外面關上
-		assertEquals(List.of("t9 use wheat on 3, 64, 0 west", "t71 use wheat on 3, 64, 0 east", "t143 use air on 3, 64, 0 up", "t158 use air on 3, 64, 0 up"),
+		assertEquals(List.of("t9 use wheat on 3, 64, 0 west", "t77 use wheat on 3, 64, 0 east", "t139 use air on 3, 64, 0 south", "t160 use air on 3, 64, 0 up"),
 			y.c.sent);
 		assertEquals(2, y.inside());
 		assertFalse(y.gateOpen());
@@ -164,7 +172,8 @@ class HerdTaskFlowTest {
 
 	@Test
 	void leadsBothSheepThroughTheGateAndTakesTheLeadsBack() {
-		Yard y = new Yard();
+		// 圍欄深一點：解開的羊停在離門遠的地方，出門時不會被推出去(門邊的情況見 REVIEW R133)
+		Yard y = new Yard(10);
 		y.leads(2);
 		y.sheep(-4.5, 0.5, 0);
 		y.sheep(-5.5, 2.5, 0);
@@ -218,7 +227,8 @@ class HerdTaskFlowTest {
 		Event done = y.finish(2400);
 
 		assertTrue(moved[0]);
-		assertEquals(3, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), "斷了之後回頭再牽一次：" + y.c.sent);
+		// 斷了之後回頭再牽一次；那一隻帶進去解開後，玩家出門時把牠推出門外(REVIEW R133)，又牽了一次
+		assertEquals(4, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
 		assertEquals(0, y.leashed());
@@ -226,5 +236,20 @@ class HerdTaskFlowTest {
 		assertEquals(1, y.c.count(Items.LEAD), y.c.sent.toString());
 		assertEquals(List.of(new BlockPos(-16, 64, 0)), y.c.dropsOnGround());
 		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void aSheepThatWalksIntoTheStandingPlayerPushesItAside() {
+		Yard y = new Yard();
+		Sheep sheep = y.sheep(-1.5, 0.3, 0);
+		// 羊每 tick 往東走 0.05 格，穿過站在原地(0.5, 0.5)的玩家
+		y.c.eachTick(() -> y.c.move(sheep, sheep.getX() + 0.05, 64, sheep.getZ()));
+
+		y.h.ticks(40);
+
+		// 碰在一起時玩家被往遠離羊的方向推(羊在西南邊，玩家往東北)，羊被推往反方向
+		assertTrue(y.c.player.getX() > 0.6, "x=" + y.c.player.getX());
+		assertTrue(y.c.player.getZ() > 0.5, "z=" + y.c.player.getZ());
+		assertTrue(sheep.getZ() < 0.3, "z=" + sheep.getZ());
 	}
 }
