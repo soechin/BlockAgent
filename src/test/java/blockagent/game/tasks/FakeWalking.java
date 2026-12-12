@@ -11,6 +11,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 import static blockagent.game.tasks.Blank.set;
 
@@ -22,7 +23,9 @@ final class FakeWalking {
 	private long navStartedAt;
 	private int walkTicks = -1;
 	private Vec3 walkTo;
-	/** 這一趟導航還沒走到的站(平地上找得到路時)；null 是照時間直接站到終點。 */
+	/** 導航正在挖的那一格。 */
+	private BlockPos digging;
+	/** 這一趟導航還沒走到的站；null 是這一趟沒有路(導航停下)。 */
 	private List<Vec3> route;
 	/** 上一次替導航開門是哪個 tick；門沒開的話隔 {@link #DOOR_RETRY_TICKS} 再按一次。 */
 	private long doorUsedAt = Long.MIN_VALUE / 2;
@@ -64,7 +67,12 @@ final class FakeWalking {
 			navStarted = c.harness.nav.started;
 			navStartedAt = c.harness.tick;
 		}
-		if (!c.harness.nav.busy) return;
+		if (!c.harness.nav.busy) {
+			// 導航被停下時還按著左鍵挖它那一格就放開；任務接著自己挖別的格子時不能替它放開
+			if (digging != null && digging.equals(c.blocks.digging())) c.mc.gameMode.stopDestroyBlock();
+			digging = null;
+			return;
+		}
 		if (c.noPath) {
 			c.harness.nav.busy = false;
 		} else if (walkTo != null) {
@@ -73,8 +81,7 @@ final class FakeWalking {
 			c.harness.nav.busy = false;
 		} else if (c.ticksPerBlock >= 0) {
 			if (c.harness.tick == navStartedAt) {
-				Vec3 goal = c.routes.nearestGoal(c.player, c.harness.nav.goal);
-				List<Vec3> found = goal == null ? null : c.routes.route(c.player, goal, true);
+				List<Vec3> found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable());
 				route = found == null ? null : new ArrayList<>(found);
 			}
 			if (route == null) {
@@ -87,8 +94,38 @@ final class FakeWalking {
 	}
 
 	/**
+	 * 導航可以挖哪些方塊開路：照執行中任務的路徑規則({@code PathRules.breaks})與規矩({@code RuleGuard.canPathBreak})，
+	 * 原版挖得動的(硬度不是 -1)。不准挖回 null。
+	 */
+	private Predicate<BlockPos> diggable() {
+		if (!c.harness.runner.runningPolicy().path().get().breaks()) return null;
+		var site = c.harness.runner.policy().site().get();
+		return cell -> {
+			var state = c.blocks.clientBlock(cell);
+			return state.getDestroySpeed(c.level, cell) >= 0 && c.harness.kit.guard.canPathBreak(site, cell.getX(), cell.getY(), cell.getZ(), state);
+		};
+	}
+
+	/**
+	 * 挖掉擋路的方塊(Baritone 挖路)：換上快捷列裡挖這個方塊最快的工具(Baritone 預設 {@code autoTool})，按住左鍵照原版的進度挖
+	 * (第一下 {@code MultiPlayerGameMode.startDestroyBlock}，之後按著不放每個 tick {@code continueDestroyBlock}，
+	 * 挖掉一格後的冷卻與換下一格都在它裡面，同原版 {@code Minecraft.continueAttack})。重新規劃路線不放開左鍵，挖到一半的進度留著。
+	 */
+	private void dig(BlockPos block) {
+		var state = c.blocks.clientBlock(block);
+		int best = c.inventory.getSelectedSlot();
+		for (int slot = 0; slot < 9; slot++) {
+			if (c.inventory.getItem(slot).getDestroySpeed(state) > c.inventory.getItem(best).getDestroySpeed(state)) best = slot;
+		}
+		c.inventory.setSelectedSlot(best);
+		if (digging == null) c.mc.gameMode.startDestroyBlock(block, Direction.UP);
+		else c.mc.gameMode.continueDestroyBlock(block, Direction.UP);
+		digging = block;
+	}
+
+	/**
 	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick，上下也算)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
-	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。
+	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。下一站有准挖的方塊擋著就先挖掉(見 {@link #dig})。
 	 */
 	private void follow() {
 		double left = c.ticksPerBlock == 0 ? Double.MAX_VALUE : 1.0 / c.ticksPerBlock;
@@ -99,6 +136,12 @@ final class FakeWalking {
 		while (!route.isEmpty()) {
 			Vec3 stop = route.get(0), at = c.player.position();
 			BlockPos cell = BlockPos.containing(stop.x, stop.y, stop.z);
+			BlockPos blocked = c.routes.firstBlocking(c.player, stop);
+			var digs = blocked == null || c.routes.closedDoor(blocked) ? null : diggable();
+			if (digs != null && digs.test(blocked)) {
+				dig(blocked);
+				return;
+			}
 			if (c.routes.closedDoor(cell)) {
 				if (c.harness.tick >= doorUsedAt + DOOR_RETRY_TICKS) {
 					doorUsedAt = c.harness.tick;
@@ -117,6 +160,8 @@ final class FakeWalking {
 			route.remove(0);
 		}
 		c.harness.nav.busy = false;
+		// 走到了就放開左鍵(挖掉的那一下原版已經送出 STOP_DESTROY_BLOCK)
+		digging = null;
 	}
 
 	/** 導航把玩家帶到這裡；腳下沒東西踩(升上台階、走到要跳下去的那一格上方)時不讓重力把他拉下去，那一段由導航帶著走。 */

@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MineTaskFlowTest {
 	private static final BlockPos ORE = new BlockPos(6, 64, 0);
+	private static final BlockPos BURIED = new BlockPos(6, 61, 0);
 
 	@BeforeAll
 	static void boot() {
@@ -76,6 +77,50 @@ class MineTaskFlowTest {
 		assertEquals(2, s.h.nav.started, "走近一次、走去撿一次");
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.dropsOnGround().isEmpty());
+	}
+
+	/** 地表下四層石頭，鐵礦埋在 {@code (6, 61, 0)}，四周都是石頭；{@code cover} 不是 null 時最上面兩層(地表與它下面一層)換成它。 */
+	private static Site buried(net.minecraft.world.level.block.Block cover) {
+		Site s = new Site();
+		s.c.block(ORE, Blocks.STONE);
+		for (int y = 59; y <= 62; y++) s.c.floor(-8, -8, 12, 8, y, Blocks.STONE);
+		if (cover != null) {
+			s.c.floor(-8, -8, 12, 8, 62, cover);
+			s.c.floor(-8, -8, 12, 8, 63, cover);
+		}
+		s.c.block(BURIED, Blocks.IRON_ORE);
+		return s;
+	}
+
+	@Test
+	void theNavigationDigsDownToABuriedOre() {
+		Site s = buried(null);
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		// 導航走到礦上方旁邊，往下挖穿兩格石頭(石鎬每 tick 4 / 1.5 / 30，第 12 下挖掉；挖掉一格後原版停 5 tick)站到礦旁；
+		// 任務接著挖礦，左鍵一直沒放開，所以先等完那 5 tick 的冷卻才開始累積(23 下)
+		assertEquals(List.of("t27 start_break 5, 62, 0", "t39 stop_break 5, 62, 0", "t45 start_break 5, 61, 0", "t57 stop_break 5, 61, 0",
+			"t64 start_break 6, 61, 0", "t92 stop_break 6, 61, 0"), s.c.sent);
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.clientBlock(new BlockPos(5, 61, 0)).isAir() && s.c.clientBlock(new BlockPos(5, 62, 0)).isAir());
+	}
+
+	@Test
+	void theNavigationDoesNotDigThroughBlocksSomeoneElsePlaced() {
+		Site s = buried(Blocks.STONE_BRICKS);
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		// 礦在石頭裡，但要下去得先挖穿地表的磚(別人放的，規矩不准尋路拆)，導航找不到路；走路一步閒置超過 40 tick 就放棄
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), done.text());
+		assertEquals(42, s.h.tick);
+		assertTrue(s.c.sent.isEmpty(), "別人的方塊不挖：" + s.c.sent);
 	}
 
 	@Test

@@ -11,9 +11,14 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * {@link FakeClient} 裡找路：直線上沒有東西擋就走直線，否則沿格子中心繞過去(四個方向的最短路，像原版與導航沿路徑節點走)。
@@ -24,18 +29,103 @@ final class FakeRoutes {
 	static final int RANGE = 24;
 	/** 導航最多往下跳幾格(Baritone {@code maxFallHeightNoWater} 的預設值)。 */
 	static final int MAX_DROP = 3;
+	/** 挖路時挖一個方塊比走一格多出的代價(測試用的取捨：挖遠比走貴，不是 Baritone 的數值)。 */
+	private static final int DIG_COST = 8;
 
 	private final FakeClient c;
+	/** 找路時當成挖得掉的方塊(導航挖路時用)；null 表示不挖。 */
+	private Predicate<BlockPos> digs;
 
 	FakeRoutes(FakeClient c) {
 		this.c = c;
 	}
 
-	/** 這個實體的包圍盒放在 {@code at}(腳底)會不會卡到方塊。 */
+	/** 這個實體的包圍盒放在 {@code at}(腳底)會不會卡到方塊(找挖路的路線時，挖得掉的不算)。 */
 	boolean fits(Entity mob, Vec3 at) {
+		AABB box = box(mob, at);
+		if (digs == null) return !c.level.getBlockCollisions(null, box).iterator().hasNext();
+		for (BlockPos cell : blocking(box)) {
+			if (!digs.test(cell)) return false;
+		}
+		return true;
+	}
+
+	/** 實體放在 {@code at} 時卡到的第一個方塊(由上往下)；沒有回 null。 */
+	BlockPos firstBlocking(Entity mob, Vec3 at) {
+		List<BlockPos> cells = blocking(box(mob, at));
+		return cells.isEmpty() ? null : cells.getLast();
+	}
+
+	private static AABB box(Entity mob, Vec3 at) {
 		double half = mob.getBbWidth() / 2;
-		AABB box = new AABB(at.x - half, at.y, at.z - half, at.x + half, at.y + mob.getBbHeight(), at.z + half).deflate(1e-4);
-		return !c.level.getBlockCollisions(null, box).iterator().hasNext();
+		return new AABB(at.x - half, at.y, at.z - half, at.x + half, at.y + mob.getBbHeight(), at.z + half).deflate(1e-4);
+	}
+
+	/** 和這個包圍盒重疊、有碰撞形狀的方塊(包圍盒在格子中心時只佔一欄，依序由下往上)。 */
+	private List<BlockPos> blocking(AABB box) {
+		List<BlockPos> cells = new ArrayList<>();
+		for (BlockPos cell : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ), BlockPos.containing(box.maxX, box.maxY, box.maxZ))) {
+			var shape = c.blocks.clientBlock(cell).getCollisionShape(c.level, cell);
+			if (!shape.isEmpty() && shape.move(cell).toAabbs().stream().anyMatch(box::intersects)) cells.add(cell.immutable());
+		}
+		return cells;
+	}
+
+	/**
+	 * 玩家導航到 {@code goal} 的路線：先找不必挖的；沒有而 {@code digs} 不是 null 時，再找把 {@code digs} 接受的方塊挖掉的路線
+	 * (見 {@link #digRoute}；Baritone 照代價挑路，挖方塊的代價比繞一段路高得多，這裡簡化成走不到才挖)。都沒有回 null。
+	 */
+	List<Vec3> playerRoute(Entity player, blockagent.core.nav.Goal goal, Predicate<BlockPos> digs) {
+		Vec3 to = nearestGoal(player, goal);
+		if (to != null) return route(player, to, true);
+		if (digs == null) return null;
+		this.digs = digs;
+		try {
+			return digRoute(player, goal);
+		} finally {
+			this.digs = null;
+		}
+	}
+
+	/**
+	 * 挖路的路線：照 {@link #route} 同樣的走法，每走一格代價 1、每挖一個方塊另加 {@link #DIG_COST}，找到代價最小的目標格
+	 * (Baritone 的做法：走一格約 4.6 tick，挖方塊照挖的時間再加懲罰，這裡只取「挖遠比走貴」)。{@link #RANGE} 格內沒有回 null。
+	 */
+	private List<Vec3> digRoute(Entity player, blockagent.core.nav.Goal goal) {
+		BlockPos start = player.blockPosition();
+		Map<BlockPos, Integer> cost = new HashMap<>(Map.of(start, 0));
+		Map<BlockPos, BlockPos> parent = new HashMap<>();
+		PriorityQueue<BlockPos> open = new PriorityQueue<>(Comparator.comparingInt(cost::get));
+		open.add(start);
+		while (!open.isEmpty()) {
+			BlockPos at = open.poll();
+			if (goal.reached(at.getX(), at.getY(), at.getZ())) {
+				List<BlockPos> cells = new ArrayList<>(List.of(at));
+				while (parent.containsKey(cells.getFirst())) cells.addFirst(parent.get(cells.getFirst()));
+				return stops(cells, Vec3.atBottomCenterOf(at));
+			}
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				for (int rise = 1; rise >= -MAX_DROP; rise--) {
+					BlockPos next = at.relative(side).above(rise);
+					if (next.distManhattan(start) > RANGE || !stands(player, next, start, true) || !passes(player, at, next, rise)) continue;
+					int step = cost.get(at) + 1 + DIG_COST * dug(player, at, next, rise);
+					if (step >= cost.getOrDefault(next, Integer.MAX_VALUE)) continue;
+					cost.put(next, step);
+					parent.put(next, at);
+					open.remove(next);
+					open.add(next);
+				}
+			}
+		}
+		return null;
+	}
+
+	/** 從 {@code from} 換到相鄰、高 {@code rise} 格的 {@code to} 要挖掉幾個方塊(升上去的那一格頭頂、往下跳經過的格子與落點)。 */
+	private int dug(Entity mob, BlockPos from, BlockPos to, int rise) {
+		Set<BlockPos> cells = new HashSet<>(blocking(box(mob, Vec3.atBottomCenterOf(to))));
+		if (rise > 0) cells.addAll(blocking(box(mob, Vec3.atBottomCenterOf(from.above(rise)))));
+		for (int k = 1; k <= -rise; k++) cells.addAll(blocking(box(mob, Vec3.atBottomCenterOf(to.above(k)))));
+		return cells.size();
 	}
 
 	/** 關著的門或柵欄門。 */
@@ -81,15 +171,20 @@ final class FakeRoutes {
 			}
 		}
 		if (!toward.containsKey(start)) return null;
+		List<BlockPos> cells = new ArrayList<>(List.of(start));
+		for (BlockPos at = toward.get(start); !at.equals(cells.getLast()); at = toward.get(at)) cells.add(at);
+		return stops(cells, to);
+	}
+
+	/** 依序經過這些相鄰的格子(第一格是起點、最後一格是終點)要走的點，最後一個是 {@code to}。 */
+	private static List<Vec3> stops(List<BlockPos> cells, Vec3 to) {
 		List<Vec3> stops = new ArrayList<>();
-		BlockPos from = start;
-		for (BlockPos at = toward.get(start); ; at = toward.get(at)) {
+		for (int i = 1; i < cells.size(); i++) {
+			BlockPos from = cells.get(i - 1), at = cells.get(i);
 			// 上台階先在原地升上去，往下跳先走到正上方
 			if (at.getY() > from.getY()) stops.add(Vec3.atBottomCenterOf(from.above(at.getY() - from.getY())));
 			if (at.getY() < from.getY()) stops.add(Vec3.atBottomCenterOf(at.above(from.getY() - at.getY())));
-			if (at.equals(goal)) break;
-			stops.add(Vec3.atBottomCenterOf(at));
-			from = at;
+			if (i < cells.size() - 1) stops.add(Vec3.atBottomCenterOf(at));
 		}
 		stops.add(to);
 		return stops;
@@ -100,9 +195,9 @@ final class FakeRoutes {
 	 * 走得到的格子，其中算是到了目標、離玩家直線最近的那一格的腳底中心；走得到的都不是目標就回 null
 	 * (Baritone 找的是走得到的目標格，走不到的目標不算；同樣走得到時挑直線最近的，是代價的近似)。
 	 */
-	Vec3 nearestGoal(Entity player, blockagent.core.nav.Goal goal) {
+	private Vec3 nearestGoal(Entity player, blockagent.core.nav.Goal goal) {
 		BlockPos start = player.blockPosition();
-		java.util.Set<BlockPos> seen = new java.util.HashSet<>(List.of(start));
+		Set<BlockPos> seen = new HashSet<>(List.of(start));
 		ArrayDeque<BlockPos> open = new ArrayDeque<>(List.of(start));
 		BlockPos best = null;
 		while (!open.isEmpty()) {

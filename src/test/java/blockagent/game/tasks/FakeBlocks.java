@@ -159,6 +159,11 @@ final class FakeBlocks {
 		return true;
 	}
 
+	/** 左鍵正在挖的那一格({@code MultiPlayerGameMode.destroyBlockPos}，沒在挖時是 null)。 */
+	BlockPos digging() {
+		return digging;
+	}
+
 	boolean startBreak(BlockPos pos) {
 		if (denyBreak(pos)) return false;
 		if (digging != null && !digging.equals(pos)) c.sent.add("t" + c.harness.tick + " abort_break " + digging.toShortString());
