@@ -239,7 +239,8 @@ public final class PenDoor {
 
 	/**
 	 * 把圍欄邊上的門 {@code g} 關上：先退到搆得到、身體不碰到門的地方({@code fromInside} 時往欄內退，否則往外退)，
-	 * 等擋在門板上的動物讓開(最多 {@link PenGate#CLEAR_MAX_TICKS})再關。門本來就關著就不動；走不到或關不上就失敗。
+	 * 站好就關，不等擋在門板上的動物讓開：10 倍速下 5 個 livestock 情境各 50 次的 A/B，關門前等牠讓開(最多 2 秒)時有動物溜出去 11 次、
+	 * 不等 4 次(各 250 次)，等待沒有幫助。門本來就關著就不動；走不到或關不上就失敗。
 	 */
 	public Step shut(BlockPos g, boolean fromInside) {
 		Step stepBack = Steps.loop(() -> {
@@ -256,7 +257,6 @@ public final class PenDoor {
 		return Steps.defer(() -> !PenGate.isOpen(level, g) ? null : Steps.seq(
 			stepBack,
 			Steps.run(_ -> task.walk().halt()),
-			Wait.until(m -> !PenGate.panelBlocked(m, g)).atMost(PenGate.CLEAR_MAX_TICKS),
 			Steps.retry(CLOSE_TRIES, () -> click(g, false))));
 	}
 
