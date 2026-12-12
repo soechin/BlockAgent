@@ -95,6 +95,7 @@
     | `TaskGameTest/herd_lead_into_pen` | 出門時牛已在欄外 | 區分進門時沒跟上與等待時逃出 | `應把牛牽進圍欄` |
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 牲畜逃出或柵欄頂羊毛漏撿 | 逃出見 R84。確認羊毛是否可及，再決定是否接受 `drops_left` | `不該有羊跑掉` `不該有牛跑出去` `留 2 頭成年牛與小牛` |
     | `TaskGameTest/livestock_breed_5x5` | 配對後未見小牛 | 查餵食數與兩頭牛能否靠近 | `配對後圍欄裡應生出小牛` |
+    | `RulesGameTest/own_block_lifecycle` | 放好銅方塊 5 tick 後拿蜂巢點它，伺服器端沒上蠟(11 次出現 1 次) | 失敗時印出那一下的回報與伺服器收到的方塊，分辨是沒送出還是被規矩擋下 | `自己的銅方塊應該上蠟成功` |
 
   - **驗收**　程式未改動時，完整的 `./gradlew runClientGameTest` 連續數輪全數通過。
 
