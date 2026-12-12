@@ -22,8 +22,6 @@ final class FakeWalking {
 	private long navStartedAt;
 	private int walkTicks = -1;
 	private Vec3 walkTo;
-	private Vec3 walkGoal;
-	private long walkGoalAt;
 	/** 這一趟導航還沒走到的站(平地上找得到路時)；null 是照時間直接站到終點。 */
 	private List<Vec3> route;
 	/** 上一次替導航開門是哪個 tick；門沒開的話隔 {@link #DOOR_RETRY_TICKS} 再按一次。 */
@@ -75,18 +73,16 @@ final class FakeWalking {
 			c.harness.nav.busy = false;
 		} else if (c.ticksPerBlock >= 0) {
 			if (c.harness.tick == navStartedAt) {
-				walkGoal = nearestReached(c.harness.nav.goal);
-				walkGoalAt = walkGoal == null ? Long.MAX_VALUE : c.harness.tick + (long) Math.ceil(walkGoal.distanceTo(c.player.position()) * c.ticksPerBlock);
-				route = walkGoal == null ? null : c.routes.route(c.player, walkGoal, true);
-				if (route != null) route = new ArrayList<>(route);
+				Vec3 goal = c.routes.nearestGoal(c.player, c.harness.nav.goal);
+				List<Vec3> found = goal == null ? null : c.routes.route(c.player, goal, true);
+				route = found == null ? null : new ArrayList<>(found);
 			}
-			if (route != null) {
-				follow();
+			if (route == null) {
+				// 走得到的地方沒有目標：跟找不到路一樣，導航停下
+				c.harness.nav.busy = false;
 				return;
 			}
-			if (c.harness.tick < walkGoalAt) return;
-			c.standAt(walkGoal.x, walkGoal.y, walkGoal.z);
-			c.harness.nav.busy = false;
+			follow();
 		}
 	}
 
@@ -129,19 +125,6 @@ final class FakeWalking {
 		if (c.level.getBlockCollisions(null, c.player.getBoundingBox().deflate(1e-4, 0, 1e-4).move(0, -0.01, 0)).iterator().hasNext()) return;
 		Vec3 v = c.player.getDeltaMovement();
 		c.player.setDeltaMovement(v.x, 0, v.z);
-	}
-
-	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；{@link FakeRoutes#RANGE} 格內沒有回 null。不看中間有沒有路。 */
-	Vec3 nearestReached(blockagent.core.nav.Goal goal) {
-		BlockPos feet = c.player.blockPosition();
-		BlockPos best = null;
-		int r = FakeRoutes.RANGE;
-		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-r, -r, -r), feet.offset(r, r, r))) {
-			if (!goal.reached(at.getX(), at.getY(), at.getZ())) continue;
-			if (!c.blocks.clientBlock(at).isAir() || !c.blocks.clientBlock(at.above()).isAir() || c.blocks.clientBlock(at.below()).isAir()) continue;
-			if (best == null || at.distSqr(feet) < best.distSqr(feet)) best = at.immutable();
-		}
-		return best == null ? null : Vec3.atBottomCenterOf(best);
 	}
 
 	/** 照 {@code LivingEntity.jumpFromGround}：垂直速度變成 0.42，衝刺中再往面朝的方向加 0.2。 */

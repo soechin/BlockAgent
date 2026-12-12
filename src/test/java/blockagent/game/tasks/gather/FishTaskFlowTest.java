@@ -180,6 +180,33 @@ class FishTaskFlowTest {
 		assertEquals(1, s.h.nav.started, "到了以後不再叫導航");
 	}
 
+	/** 頭上 6 格有一座石頭圍起來的懸空水池(走不到)，東邊低一格有一片走得到的水：走到下層水池拋竿，60 秒到了回報已釣到的部分。 */
+	@Test
+	void walksToTheShoreItCanReachAndReportsThePartialCatchAtTimeUp() {
+		Shore s = new Shore();
+		for (BlockPos p : BlockPos.betweenClosed(POND.offset(-1, 0, -1), POND.offset(1, 0, 1))) s.c.block(p, Blocks.DIRT);
+		BlockPos suspended = new BlockPos(0, 70, -2), lower = new BlockPos(11, 63, 0);
+		for (BlockPos b : BlockPos.betweenClosed(suspended.offset(-2, -1, -2), suspended.offset(2, 0, 2))) {
+			boolean pool = b.getY() == suspended.getY() && Math.abs(b.getX() - suspended.getX()) <= 1 && Math.abs(b.getZ() - suspended.getZ()) <= 1;
+			s.c.block(b.immutable(), pool ? Blocks.WATER : Blocks.STONE);
+		}
+		for (BlockPos b : BlockPos.betweenClosed(lower.offset(-1, 0, -2), lower.offset(2, 0, 2))) s.c.block(b.immutable(), Blocks.WATER);
+		s.c.standAt(0.5, 64, 0.5);
+		s.c.ticksPerBlock = 5;
+		s.c.biteAfter = 200;
+		s.start(16, 60);
+		s.h.ticks(2);
+		assertTrue(s.h.nav.goal.reached(-2, 71, -2), "懸空水池的岸位也在目標裡，挑哪個由導航走不走得到決定：" + s.h.nav.goal);
+
+		Event done = s.finish(1400);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=5/16 water=11,63,0 stopped=time_up inv_change=cod:+5 "), done.text());
+		assertEquals(1201, s.h.tick, "60 秒一到就停");
+		assertEquals(1, s.h.nav.started, "一次就走到下層水池");
+		assertEquals("t30 use fishing_rod", s.c.sent.get(0), "走到才拋竿");
+	}
+
 	@Test
 	void withoutARodItReportsTheMissingTool() {
 		Shore s = new Shore();

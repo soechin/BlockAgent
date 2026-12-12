@@ -2714,9 +2714,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(reply.ok(), "應開始尋找可達岸位：" + reply.text());
 		check(k.waitUntil(240, mc -> mc.player.fishing != null
 			&& mc.player.fishing.blockPosition().distManhattan(accessible) <= 5), "應到可達的下層水池拋竿：" + k.myPos());
-		String result = k.eventsUntil("stopped=time_up", 70);
-		check(result.contains("task_done") && result.contains("stopped=time_up") && result.contains("inv_change="),
-			"指定 16 尾而時限到時應回傳已收取的部分漁獲：" + result);
+		// 時間到回報部分漁獲由離線的 FishTaskFlowTest 驗
+		k.ai.call(k.ctx, "stop");
 	}
 
 	/** 雪層提供可站立的地板但頂面無完整支撐。首個缺位保留回報，後一步補插成功。 */

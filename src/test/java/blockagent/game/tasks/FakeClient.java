@@ -56,9 +56,9 @@ import static blockagent.game.tasks.Blank.set;
  *     被玩家打中會照原版的力道往後滑。生物之間不會互相擋。</li>
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
  *     被拴住的生物跟著牽的人或柱子走、拉遠了被拉、太遠了繩子斷(見 {@link FakeEntities#tickLeashes})。</li>
- * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})：
- *     找得到路就沿路線逐格走(會上一格台階、往下跳最多 3 格)、遇到關著的門或柵欄門先開(正式的導航也會)，找不到路的時間到就站到終點；
- *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
+ * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick({@link #ticksPerBlock})沿路線逐格走到走得到的達標格裡離玩家最近的那一格
+ *     (會上一格台階、往下跳最多 3 格，遇到關著的門或柵欄門先開，正式的導航也會)；走得到的地方沒有達標格就跟找不到路一樣，導航馬上停下(見 {@code FakeRoutes.nearestGoal})。
+ *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也可由測試指定。</li>
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
  *     客戶端的配方資料只有 {@link #knows} 給的鍛造與切石配方(見 {@link #sendRecipes})。</li>

@@ -95,6 +95,32 @@ final class FakeRoutes {
 		return stops;
 	}
 
+	/**
+	 * 玩家導航的目標：從玩家所在的格子照 {@link #route} 同樣的走法(平走、上一格台階、往下跳最多 {@link #MAX_DROP} 格)找出 {@link #RANGE} 格內
+	 * 走得到的格子，其中算是到了目標、離玩家直線最近的那一格的腳底中心；走得到的都不是目標就回 null
+	 * (Baritone 找的是走得到的目標格，走不到的目標不算；同樣走得到時挑直線最近的，是代價的近似)。
+	 */
+	Vec3 nearestGoal(Entity player, blockagent.core.nav.Goal goal) {
+		BlockPos start = player.blockPosition();
+		java.util.Set<BlockPos> seen = new java.util.HashSet<>(List.of(start));
+		ArrayDeque<BlockPos> open = new ArrayDeque<>(List.of(start));
+		BlockPos best = null;
+		while (!open.isEmpty()) {
+			BlockPos at = open.poll();
+			if (goal.reached(at.getX(), at.getY(), at.getZ()) && (best == null || at.distSqr(start) < best.distSqr(start))) best = at;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				for (int rise = 1; rise >= -MAX_DROP; rise--) {
+					BlockPos next = at.relative(side).above(rise);
+					if (seen.contains(next) || next.distManhattan(start) > RANGE) continue;
+					if (!stands(player, next, start, true) || !passes(player, at, next, rise)) continue;
+					seen.add(next);
+					open.add(next);
+				}
+			}
+		}
+		return best == null ? null : Vec3.atBottomCenterOf(best);
+	}
+
 	/** 這一格站得住：起點、(玩家導航)關著的門，或包圍盒放得下而且(玩家導航)腳下有東西踩。 */
 	private boolean stands(Entity mob, BlockPos cell, BlockPos start, boolean playerNav) {
 		if (cell.equals(start) || playerNav && closedDoor(cell)) return true;
