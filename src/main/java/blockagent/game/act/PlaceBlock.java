@@ -163,7 +163,7 @@ public final class PlaceBlock extends Action {
 
 	@Override
 	protected boolean alreadyDone(Minecraft mc) {
-		return there(mc) && tracker.pendingPlacement(spot) == null;
+		return there(mc) && tracker.pendingPlacement(spot) == null && !tracker.placementUnanswered(spot);
 	}
 
 	/** 那一格看起來已經是要的樣子(可能只是客戶端的預測)。 */
@@ -179,6 +179,8 @@ public final class PlaceBlock extends Action {
 		// 那裡已經是要的方塊，但只是先前送出的那一下的客戶端預測(被打斷後重來)：不再點，接回去等伺服器回報
 		unconfirmed = there(mc) ? tracker.pendingPlacement(spot) : null;
 		if (unconfirmed != null) return Outcome.OK;
+		// 先前那一下等到期限伺服器都沒回報，畫面上留著的預測不能當成放好了
+		if (tracker.placementUnanswered(spot) && there(mc)) return Outcome.timeout(failCode, failedReason);
 		RuleGuard.Verdict v = guard.canPlaceInto(mc.level, spot);
 		if (!v.allowed()) return Outcome.refused(v.code(), v.reason()).hint(v.hint());
 		boolean inHand = offhandToo ? hands.holdOrFromOffhand(mc, item) : hands.hold(mc, item);

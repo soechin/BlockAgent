@@ -17,8 +17,10 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -70,6 +72,8 @@ public final class OwnershipTracker {
 	private final WorldEvents standing = new WorldEvents();
 	private final Map<Key, Long> selfCaused = new HashMap<>();
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
+	// 放置等到期限伺服器都沒回報的格子：客戶端的預測還留在畫面上，收到這一格的伺服器狀態才知道真假
+	private final Set<BlockPos> unanswered = new HashSet<>();
 	// 旁聽點擊格的第一筆更新，不佔用放置確認，也不影響所有權。
 	private final Map<BlockPos, Placement> uses = new HashMap<>();
 	private Attempt lastAttempt;
@@ -153,6 +157,11 @@ public final class OwnershipTracker {
 		return pending == null || pending.result().isDone() ? null : pending.result();
 	}
 
+	/** 這一格先前的放置等到期限都沒有回報，之後也還沒收到伺服器的狀態：客戶端看到的仍是沒人確認的預測。 */
+	public boolean placementUnanswered(BlockPos pos) {
+		return unanswered.contains(pos);
+	}
+
 	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
 	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos, Block expected) {
 		finishPending(pos, "overwritten");
@@ -226,6 +235,7 @@ public final class OwnershipTracker {
 	/** 收到伺服器確認的方塊狀態。 */
 	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
 		if (level != Minecraft.getInstance().level) return;
+		unanswered.remove(pos);
 		String dim = RuleGuard.dim(level);
 		Placement use = uses.remove(pos);
 		if (use != null) {
@@ -309,6 +319,7 @@ public final class OwnershipTracker {
 	/** 換世界時清掉上個世界留下的暫存狀態，免得把舊世界的 died 事件帶過來。 */
 	public void reset() {
 		long t = now();
+		unanswered.clear();
 		selfCaused.clear();
 		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();
@@ -327,6 +338,9 @@ public final class OwnershipTracker {
 		long t = now();
 		ledger.expireTick(t);
 		selfCaused.values().removeIf(v -> t - v > 40);
+		placements.forEach((pos, p) -> {
+			if (p.level() == mc.level && p.expected() != null && !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) unanswered.add(pos);
+		});
 		expire(placements, mc.level, t);
 		expire(uses, mc.level, t);
 		var ackIt = ackWaits.iterator();

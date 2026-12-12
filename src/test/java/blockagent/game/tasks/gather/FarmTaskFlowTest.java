@@ -351,4 +351,22 @@ class FarmTaskFlowTest {
 		assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
 		assertFalse(f.h.kit.guard.isOwned(f.c.level, CROP));
 	}
+
+	@Test
+	void ownCropTheServerNeverAnsweredIsNotCountedAfterALongTakeover() {
+		Field f = new Field().ownFarmland();
+		f.c.ignore(CELL);
+		f.start();
+		f.h.ticks(1);
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.h.ticks(150);
+		assertTrue(f.c.clientBlock(CROP).is(Blocks.WHEAT), "伺服器沒回應，客戶端的預測一直留著");
+		f.h.reflexEnds();
+
+		Event done = f.finish(200);
+
+		assertTrue(done.text().contains("planted=0/1"), done.text());
+		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
+		assertEquals(List.of("t1" + SEEDS), f.c.sent);
+	}
 }
