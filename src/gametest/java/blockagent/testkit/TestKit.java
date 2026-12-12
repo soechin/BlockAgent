@@ -313,7 +313,7 @@ public final class TestKit {
 
 	/** -Dblockagent.test.case=a,b 時，類別裡只跑列出的情境；沒給就全部跑。 */
 	public static boolean runCase(String name) {
-		if (DEFERRED.contains(name)) return false;
+		if (DEFERRED.contains(name) || !inShard(name)) return false;
 		Set<String> wanted = wantedCases();
 		if (wanted == null) return true;
 		boolean run = wanted.contains(name);
@@ -334,7 +334,19 @@ public final class TestKit {
 			else if (TaskAcceptance.GROUPS.containsKey(name)) wanted.addAll(TaskAcceptance.GROUPS.get(name));
 			else wanted.add(name);
 		}
+		wanted.removeIf(name -> !inShard(name));
 		return wanted;
+	}
+
+	/**
+	 * -PtestShard=i/n：同時開 n 個客戶端分攤情境時，這個客戶端是第 i 個(從 0 起)，只跑名稱雜湊落在自己這一份的情境。
+	 * 沒給就全部都是自己的。
+	 */
+	static boolean inShard(String name) {
+		String shard = System.getProperty("blockagent.test.shard");
+		if (shard == null || shard.isBlank()) return true;
+		String[] parts = shard.split("/");
+		return Math.floorMod(name.hashCode(), Integer.parseInt(parts[1])) == Integer.parseInt(parts[0]);
 	}
 
 	/** 交給下一輪原速驗證。 */

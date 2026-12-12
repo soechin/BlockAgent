@@ -65,8 +65,7 @@ def select(paths):
     return sorted(cases) if paths else None
 
 
-def run(cases, rate, directory, defer=False):
-    log = directory / f"{rate}.log"
+def launch(cases, rate, log, defer, shard=None):
     cmd = ["./gradlew", "runClientGameTest", f"-PtestTickRate={rate}"]
     if cases is None:
         cmd.append("-PcombatTest=true")
@@ -74,26 +73,48 @@ def run(cases, rate, directory, defer=False):
         cmd.append("-PtestCase=" + ",".join(cases))
     if defer:
         cmd.append("-PtestDefer=" + ",".join(sorted(SENSITIVE)))
+    if shard:
+        cmd.append("-PtestShard=" + shard)
     print(" ".join(cmd), log, flush=True)
-    with log.open("w") as out:
-        code = subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT).returncode
-    result = Results(log)
-    delayed = re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace"))
-    errors = result.errors.copy()
-    if not result.complete or code and not result.failed:
-        errors.append("Gradle 或遊戲測試未正常結束")
-    return dict(log=str(log), rate=rate, exit=code, failed=result.failed, errors=errors,
-                started=sum(result.started.values()), passed=sum(result.passed.values())), delayed
+    out = log.open("w")
+    return subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT), out
 
 
-def rounds(cases, directory):
+def run(cases, rate, directory, defer=False, clients=1):
+    """One game run, or `clients` games at once that split the cases between them; one merged record."""
+    shards = [None] if clients == 1 else [f"{i}/{clients}" for i in range(clients)]
+    logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard[0]}.log") for shard in shards]
+    began = time.monotonic()
+    games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
+    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], started=0, passed=0)
+    delayed = set()
+    for (game, out), log in zip(games, logs):
+        code = game.wait()
+        out.close()
+        result = Results(log)
+        delayed.update(re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace")))
+        idle = clients > 1 and not result.started and result.complete and not code
+        errors = [] if idle else result.errors.copy()
+        if not idle and (not result.complete or code and not result.failed):
+            errors.append("Gradle 或遊戲測試未正常結束")
+        record["exit"] = record["exit"] or code
+        record["failed"].update(result.failed)
+        record["errors"] += errors if clients == 1 else [f"{log.name}: {e}" for e in errors]
+        record["started"] += sum(result.started.values())
+        record["passed"] += sum(result.passed.values())
+    if clients > 1:
+        record.update(logs=[str(log) for log in logs], clients=clients, seconds=round(time.monotonic() - began, 1))
+    return record, sorted(delayed)
+
+
+def rounds(cases, directory, clients=1):
     """Fast run, then the wall-time cases at normal speed."""
     directory.mkdir(parents=True)
     runs = []
     if cases and set(cases) <= SENSITIVE:
         delayed = cases
     else:
-        result, delayed = run(cases, FAST, directory, True)
+        result, delayed = run(cases, FAST, directory, True, clients)
         runs.append(result)
     if delayed:
         runs.append(run(delayed, NORMAL, directory)[0])
@@ -138,6 +159,7 @@ def main():
     parser.add_argument("names", nargs="?", help="cases 模式的題庫或情境名稱，以逗號分隔")
     parser.add_argument("--base", default="HEAD")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--clients", type=int, default=1, help="同時開幾個遊戲客戶端分攤加速的情境(預設 1)")
     args = parser.parse_args()
     latest = OUT / "latest.json"
     history = []
@@ -171,7 +193,7 @@ def main():
     if cases == []:
         return 0
     directory = OUT / str(time.time_ns())
-    runs = rounds(cases, directory)
+    runs = rounds(cases, directory, max(1, args.clients))
     stuck = any(r["errors"] or r["exit"] and not r["failed"] for r in runs)
     failed = sorted({n for r in runs for n in r["failed"]})
     retry = rounds(failed, directory / "retry") if failed and not stuck else []

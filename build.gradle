@@ -56,7 +56,14 @@ loom {
 		configureEach {
 			// 測試與開發執行時，runtime.json 寫在 build 目錄，不蓋掉使用者真正在玩時的 ~/.blockagent。
 			// 遊戲測試用另一個資料夾，開著 runClient 時跑測試也不會蓋掉(或刪掉)它的 runtime.json。
-			def homeDir = name.toLowerCase().contains('gametest') ? 'blockagent-home-test' : 'blockagent-home'
+			// -PtestShard=i/n：同時開 n 個客戶端分攤情境(bin/verify --clients n)，各自的遊戲目錄與 runtime.json，互不覆蓋。
+			def shard = project.hasProperty('testShard') ? project.property('testShard').toString() : null
+			def shardSuffix = shard == null ? '' : "-${shard.split('/')[0]}"
+			if (shard != null && name == 'clientGameTest') {
+				vmArg "-Dblockagent.test.shard=${shard}"
+				runDir "build/run/clientGameTest${shardSuffix}"
+			}
+			def homeDir = (name.toLowerCase().contains('gametest') ? 'blockagent-home-test' : 'blockagent-home') + shardSuffix
 			vmArg "-Dblockagent.home=${project.layout.buildDirectory.dir(homeDir).get().asFile.absolutePath}"
 			// ./gradlew runClientGameTest -PtestOnly=ChatGameTest,RulesGameTest：只跑指定的遊戲測試
 			if (project.hasProperty('testOnly')) vmArg "-Dblockagent.test.only=${project.property('testOnly')}"
