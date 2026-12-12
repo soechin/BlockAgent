@@ -71,7 +71,10 @@ public final class LivestockTask extends Task {
 
 	/** 走向一隻動物最多花多久(20 秒；未驗證，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
-	/** 繁殖時走向一隻動物最多花多久(10 秒；未驗證，以 LivestockPlan.LOVE_DURATION_TICKS 的三分之一為上限，免得第 2 隻走太久錯過第 1 隻)。 */
+	/**
+	 * 繁殖時走向一隻動物最多花多久(10 秒)：餵過的動物求偶 600 tick(javap 26.3 {@code Animal.setInLove}，同 {@code LivestockPlan.LOVE_DURATION_TICKS})。
+	 * 設計取捨：取三分之一，第 2 隻最慢在第 1 隻的求偶剩 400 tick 時餵到，兩隻還有時間走到一起。
+	 */
 	private static final int BREED_ACQUIRE_MAX_TICKS = 200;
 	/** 打一隻最多花多久(20 秒；未驗證)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
 	private static final int STRIKE_MAX_TICKS = 400;

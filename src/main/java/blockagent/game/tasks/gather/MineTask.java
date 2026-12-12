@@ -69,7 +69,11 @@ public final class MineTask extends Task {
 	private static final int TREE_SCAN_CAP = 512;
 	private static final int LOCAL_SCAN_CAP = 64;
 	static final int MAX_STAND_GOALS = 16;
-	/** 一格最多挖 15 秒(未驗證)：以空手挖石頭約 7.5 秒的兩倍估算，超過多半是挖不動的。 */
+	/**
+	 * 一格最多挖 15 秒：空手挖石頭(硬度 1.5、工具不對)要 1.5×100 = 150 tick = 7.5 秒
+	 * (javap 26.3 {@code BlockBehaviour.getDestroyProgress}：工具不對時除以 100)，取兩倍。
+	 * 設計取捨：超過多半是挖不動的；離地或頭在水裡各再慢 5 倍({@code Player.getDestroySpeed})時空手挖石頭會超過這個期限。
+	 */
 	private static final int MAX_DIG_TICKS = 15 * 20;
 	/** 導航單次搭鷹架柱上限高度：BLOCK_PLACEMENT_PENALTY=68 下一次疊 4 格穿透樹葉易超過 2 秒 A* 逾時，每次最多墊 2 格。 */
 	private static final int MAX_SCAFFOLD_STEP_HEIGHT = 2;

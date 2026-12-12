@@ -21,11 +21,18 @@ public final class HerdPlan {
 	public static final int TEMPT_CALM_DOWN_TICKS = 100;
 	/** 被引誘的動物追上來後最遠離玩家多遠才繼續走：停止距離再加 1.5 格，容下排在後面的那幾隻(未驗證)。 */
 	public static final double LURE_RESUME = TEMPT_STOP_DISTANCE + 1.5;
-	/** 被引誘的動物落後超過這麼遠就停下來等：原版 26.3 Attributes.TEMPT_RANGE 預設 10 格，預留 3 格給煞車(未驗證，留越多越常停)。 */
+	/**
+	 * 被引誘的動物落後超過這麼遠就停下來等：超過 10 格牠就不再被引誘(javap 26.3 {@code Attributes.TEMPT_RANGE} 預設 10.0)。
+	 * 設計取捨：預留 3 格給人停下來前多走的距離，留越多越常停；3 格沒有量過。
+	 */
 	public static final double LURE_PAUSE = 7;
 	/** 拴繩牽著時，彈性距離外 1 格內就算跟上：拴繩在彈性距離內是鬆的，不會再把牠往前拉(幾何推導)。 */
 	public static final double LEAD_RESUME_SLACK = 1;
-	/** 拴繩牽著時，離斷線距離還有這麼多就停下來等：26.3 Leashable.leashSnapDistance 預設 12 格，先保留四分之一給慣性和回彈(未驗證)。 */
+	/**
+	 * 拴繩牽著時，離斷線距離還有這麼多就停下來等：超過 12 格拴繩就斷、6 格內是鬆的
+	 * (javap 26.3 {@code Leashable.leashSnapDistance} = 12.0、{@code leashElasticDistance} = 6.0)。
+	 * 設計取捨：保留斷線距離的四分之一給人的慣性與動物被拉回的回彈；3 格沒有量過。
+	 */
 	public static final double LEAD_PAUSE_MARGIN = 3;
 	/**
 	 * 站在正對門那條直線上至少要離門幾格，跟進來的動物才會停在圍欄裡：動物停在離玩家 {@link #TEMPT_STOP_DISTANCE} 處，

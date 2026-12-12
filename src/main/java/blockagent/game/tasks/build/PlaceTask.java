@@ -31,7 +31,11 @@ import net.minecraft.world.level.block.state.BlockState;
  * 所以先轉向/按住蹲下鍵等 3 tick 讓狀態送出去，再點；伺服器確認後讀方塊狀態驗證。
  */
 public final class PlaceTask extends Task {
-	/** 轉向、蹲下後等 3 tick 再點：移動封包每 tick 送一次，留兩個 tick 的餘裕讓伺服器收到新的視角與蹲下狀態(未驗證)。 */
+	/**
+	 * 轉向、蹲下後等 3 tick 再點：視角與蹲下狀態在玩家每 tick 的更新裡才送出
+	 * (javap 26.3 {@code LocalPlayer.tick} 送 {@code ServerboundPlayerInputPacket} 並呼叫 {@code sendPosition})，同一個 tick 就點的話點擊封包會排在它們前面。
+	 * 封包照順序到，等 1 tick 就夠；多留 2 tick 是設計取捨，沒有量過少等會不會出錯。
+	 */
 	private static final int TURN_TICKS = 3;
 
 	private final ClientLevel level;

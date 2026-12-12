@@ -55,7 +55,11 @@ public final class FishTask extends Task {
 	private static final int LANDING_TICKS = 60;
 	/** 收竿後等漁獲飛進背包或走去撿，給一個走路卡住期限(10 秒)；時間到了就不等這一尾(未驗證)。 */
 	private static final int CATCH_TICKS = 200;
-	/** 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒；假設漁獲約一秒飛到，另留半秒同步，未驗證)。 */
+	/**
+	 * 收竿後這麼久漁獲還沒進背包，就走過去撿(1.5 秒)。漁獲從浮標飛向人：每 tick 的水平初速是兩者距離的 0.1 倍
+	 * (javap 26.3 {@code FishingHook.retrieve})，不計阻力 10 tick 飛到，而且沒有撿拾延遲(直接 {@code new ItemEntity}，{@code DEFAULT_PICKUP_DELAY} = 0)。
+	 * 取三倍：阻力讓它落在人前面一點、被地形擋住時不會太早走過去，也不會等太久。
+	 */
 	private static final int FETCH_AFTER_TICKS = 30;
 	private static final Predicate<ItemStack> IS_ROD = s -> s.is(ROD);
 
