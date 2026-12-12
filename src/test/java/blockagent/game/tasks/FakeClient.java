@@ -71,6 +71,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>書台({@link #lectern})：開畫面就看得到書。</li>
  * <li>寫書：書本編輯封包({@code ServerboundEditBookPacket})到了伺服器才改書或署名成成書(見 {@link FakeWriting})；
  *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
+ * <li>附魔台({@link #enchantingTable})：三個選項與附魔在點擊、按鈕到了伺服器時照原版程式算(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})。</li>
  * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
@@ -176,6 +177,9 @@ public final class FakeClient {
 		var data = new ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false);
 		set(ClientLevel.class, world, "clientLevelData", data);
 		set(Level.class, world, "levelData", data);
+		// 原版資料載入的註冊表(附魔這類資料驅動的也有)，客戶端與伺服器的世界同一套
+		set(Level.class, world, "registryAccess", blockagent.Vanilla.registries());
+		set(Level.class, blocks.serverLevel, "registryAccess", blockagent.Vanilla.registries());
 		// 世界邊界用原版預設(邊長六千萬格)：原版的碰撞會問玩家是不是貼著邊界
 		set(ClientLevel.class, world, "worldBorder", new net.minecraft.world.level.border.WorldBorder());
 		// 沒有維度與生態域的環境屬性：每一項都是預設值(主世界的值，例如水不會蒸發)
@@ -367,6 +371,21 @@ public final class FakeClient {
 	/** 在這一格放一座砂輪(原版 {@code GrindstoneMenu} 的產物客戶端自己算)。 */
 	public void grindstone(BlockPos pos) {
 		chests.station(pos, Blocks.GRINDSTONE, id -> new net.minecraft.world.inventory.GrindstoneMenu(id, inventory), 0, 1);
+	}
+
+	/**
+	 * 在這一格放一座附魔台(原版 {@code EnchantmentMenu})。三個選項與附魔只在伺服器做(原版的 {@code slotsChanged} 與 {@code clickMenuButton}
+	 * 透過位置存取，只在伺服器端執行)：點擊或按鈕到了伺服器，照伺服器世界的這一格(周圍的書櫃)跑原版的程式，結果同一刻到客戶端。
+	 * 選項由玩家的附魔種子決定(見 {@link #enchantmentSeed})。關畫面時物品與青金石退回背包。
+	 */
+	public void enchantingTable(BlockPos pos) {
+		chests.station(pos, Blocks.ENCHANTING_TABLE, id -> new net.minecraft.world.inventory.EnchantmentMenu(id, inventory),
+			(menu, button) -> chests.enchantOnServer(pos, menu, button), 0, 1);
+	}
+
+	/** 玩家的附魔種子(原版每次附魔後重抽)：同一個種子、同樣的物品與書櫃，三個選項每次都一樣。 */
+	public void enchantmentSeed(int seed) {
+		set(Player.class, player, "enchantmentSeed", seed);
 	}
 
 	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；用完不會碎裂)。 */

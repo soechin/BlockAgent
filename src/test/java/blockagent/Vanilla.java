@@ -30,6 +30,8 @@ import java.util.List;
  */
 public final class Vanilla {
 	private static boolean booted;
+	/** 伺服器載入世界後的註冊表(內建加上資料驅動的，例如附魔)。 */
+	private static RegistryAccess registries;
 
 	private Vanilla() {
 	}
@@ -49,9 +51,14 @@ public final class Vanilla {
 			RegistryAccess.Frozen world = RegistryDataLoader.load(data, TagLoader.buildUpdatedLookups(layers.getAccessForLoading(RegistryLayer.WORLD), tags),
 				RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
 			tags.forEach(Registry.PendingTags::apply);
-			BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(layers.replaceFrom(RegistryLayer.WORLD, world).compositeAccess())
-				.forEach(DataComponentInitializers.PendingComponents::apply);
+			registries = layers.replaceFrom(RegistryLayer.WORLD, world).compositeAccess();
+			BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries).forEach(DataComponentInitializers.PendingComponents::apply);
 		}
 		booted = true;
+	}
+
+	/** {@link #boot} 載入的註冊表，給假世界的 {@code Level.registryAccess()} 用(客戶端從伺服器收到的也是同一套)。 */
+	public static RegistryAccess registries() {
+		return registries;
 	}
 }

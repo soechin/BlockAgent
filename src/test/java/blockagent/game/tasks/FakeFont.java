@@ -78,6 +78,8 @@ final class FakeFont {
 	private static Map<Integer, Float> asciiAdvances() {
 		BufferedImage image;
 		try (InputStream in = FakeFont.class.getClassLoader().getResourceAsStream("assets/minecraft/textures/font/ascii.png")) {
+			// 不用暫存檔當快取：系統暫存目錄不一定寫得進去(例如沙箱裡)，圖只有幾 KB
+			javax.imageio.ImageIO.setUseCache(false);
 			image = javax.imageio.ImageIO.read(in);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);

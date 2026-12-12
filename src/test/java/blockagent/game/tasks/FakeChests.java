@@ -20,7 +20,7 @@ import java.util.function.IntFunction;
  * 熔爐只有畫面與三格內容，不會自己燒(燃燒與進度由測試照原版的 {@code ContainerData} 四個值設定)。
  * 有些畫面的產物格只有伺服器會算(合成格：原版 {@code CraftingMenu.slotsChanged} 與 {@code InventoryMenu.slotsChanged}
  * 只在伺服器端呼叫 {@code slotChangedCraftingGrid}；切石機與鍛造台：客戶端沒有配方本體)：點擊到了伺服器，
- * 才照測試給的原版配方算、回送產物格(見 {@link ServerResult})。
+ * 才照測試給的原版配方算、回送產物格(見 {@link ServerResult})。附魔台的選項與附魔也只在伺服器做，點擊與按鈕到了伺服器才跑原版的程式(見 {@link #enchantOnServer})。
  */
 final class FakeChests {
 	private final FakeClient c;
@@ -31,6 +31,8 @@ final class FakeChests {
 	private int[] returnedOnClose = new int[0];
 	/** 開著的畫面裡伺服器才算得出的產物格(沒有則 null)。 */
 	private ServerResult openResult;
+	/** 開著的畫面裡點擊或按鈕到了伺服器時還要做的事(沒有則 null)。 */
+	private ServerHook openHook;
 	private final List<Bounce> bounces = new ArrayList<>();
 	private final List<Arrival> arrivals = new ArrayList<>();
 	/** 伺服器認得的合成配方(原版的配方物件，由測試給)。 */
@@ -63,14 +65,19 @@ final class FakeChests {
 	/** 伺服器改回或補送的東西：到客戶端的 tick，與到了以後怎麼改(被拒絕的點擊改回點之前的樣子、關工作台時放回背包的材料)。 */
 	private record Bounce(long arrives, Runnable restore) {}
 
-	/** 伺服器開的原版畫面(參數是畫面編號)、伺服器才算得出的產物格(沒有則 null)，與關畫面時退回背包的格子。 */
-	private record Station(IntFunction<AbstractContainerMenu> menu, ServerResult result, int[] returned) {}
+	/** 伺服器開的原版畫面(參數是畫面編號)、伺服器才算得出的產物格與點擊到了伺服器時要做的事(沒有則 null)，與關畫面時退回背包的格子。 */
+	private record Station(IntFunction<AbstractContainerMenu> menu, ServerResult result, ServerHook hook, int[] returned) {}
+
+	/** 畫面上只在伺服器做的事：一下點擊(按鈕編號是 -1)或按鈕到了伺服器時做。 */
+	interface ServerHook {
+		void arrived(AbstractContainerMenu menu, int button);
+	}
 
 	/** 只有伺服器算得出的產物格：第幾格，與伺服器照畫面現在的內容算出的產物(算不出來是空)。 */
 	record ServerResult(int slot, java.util.function.Function<AbstractContainerMenu, ItemStack> compute) {}
 
-	/** 一下點擊或按鈕到了伺服器的時刻；Shift 點產物格時記下客戶端拿走的產物，伺服器照它繼續做。 */
-	private record Arrival(long arrives, AbstractContainerMenu menu, ServerResult result, boolean quickTake, ItemStack taken) {}
+	/** 一下點擊或按鈕到了伺服器的時刻，與伺服器在那時做的事。 */
+	private record Arrival(long arrives, Runnable server) {}
 
 	FakeChests(FakeClient c) {
 		this.c = c;
@@ -97,13 +104,41 @@ final class FakeChests {
 	 * (原版各畫面的 {@code removed} 透過位置存取呼叫 {@code clearContainer}，只在伺服器端做)。
 	 */
 	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, int... returned) {
-		station(pos, block, menu, null, returned);
+		station(pos, block, menu, null, null, returned);
 	}
 
 	/** 同 {@link #station(BlockPos, net.minecraft.world.level.block.Block, IntFunction, int...)}，產物格由伺服器照 {@code result} 算。 */
 	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, ServerResult result, int... returned) {
+		station(pos, block, menu, result, null, returned);
+	}
+
+	/** 同 {@link #station(BlockPos, net.minecraft.world.level.block.Block, IntFunction, int...)}，點擊與按鈕到了伺服器時再做 {@code hook}。 */
+	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, ServerHook hook, int... returned) {
+		station(pos, block, menu, null, hook, returned);
+	}
+
+	private void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, ServerResult result,
+		ServerHook hook, int... returned) {
 		c.block(pos, block);
-		stations.put(pos.immutable(), new Station(menu, result, returned));
+		stations.put(pos.immutable(), new Station(menu, result, hook, returned));
+	}
+
+	/**
+	 * 附魔台的點擊或按鈕到了伺服器：畫面的位置存取暫時換成伺服器世界的這一格，跑原版的程式
+	 * (點擊：{@code slotsChanged} 照書櫃與種子算三個選項；按鈕：{@code clickMenuButton} 檢查青金石與等級、附魔、扣等級與青金石)。
+	 * 畫面已經不是這一個就不做。
+	 */
+	void enchantOnServer(BlockPos pos, AbstractContainerMenu m, int button) {
+		if (c.player.containerMenu != m) return;
+		var menu = (net.minecraft.world.inventory.EnchantmentMenu) m;
+		Blank.set(net.minecraft.world.inventory.EnchantmentMenu.class, menu, "access",
+			net.minecraft.world.inventory.ContainerLevelAccess.create(c.blocks.serverLevel, pos));
+		try {
+			if (button < 0) menu.slotsChanged(menu.getSlot(0).container);
+			else menu.clickMenuButton(c.player, button);
+		} finally {
+			Blank.set(net.minecraft.world.inventory.EnchantmentMenu.class, menu, "access", net.minecraft.world.inventory.ContainerLevelAccess.NULL);
+		}
 	}
 
 
@@ -130,7 +165,7 @@ final class FakeChests {
 		for (Arrival arrival : List.copyOf(arrivals)) {
 			if (arrival.arrives() > c.harness.tick) continue;
 			arrivals.remove(arrival);
-			serverResult(arrival);
+			arrival.server().run();
 		}
 	}
 
@@ -139,19 +174,18 @@ final class FakeChests {
 	 * 產物格重算後還是同一種就繼續取(客戶端預測時產物格已經空了，只拿得到一份)；最後回送重算的產物格，狀態編號跟著換
 	 * ({@code ClientboundContainerSetSlotPacket})。畫面已經不是這一個(關掉或換了)就不回送。
 	 */
-	private void serverResult(Arrival arrival) {
-		AbstractContainerMenu menu = arrival.menu();
+	private void serverResult(AbstractContainerMenu menu, ServerResult result, boolean quickTake, ItemStack taken) {
 		if (c.player.containerMenu != menu) return;
-		var slot = menu.getSlot(arrival.result().slot());
-		if (arrival.quickTake() && !arrival.taken().isEmpty()) {
+		var slot = menu.getSlot(result.slot());
+		if (quickTake && !taken.isEmpty()) {
 			for (int guard = 0; guard < 64; guard++) {
-				ItemStack result = arrival.result().compute().apply(menu);
-				if (result.isEmpty() || !ItemStack.isSameItem(result, arrival.taken())) break;
-				slot.set(result);
+				ItemStack made = result.compute().apply(menu);
+				if (made.isEmpty() || !ItemStack.isSameItem(made, taken)) break;
+				slot.set(made);
 				if (menu.quickMoveStack(c.player, slot.index).isEmpty()) break;
 			}
 		}
-		slot.set(arrival.result().compute().apply(menu));
+		slot.set(result.compute().apply(menu));
 		menu.incrementStateId();
 	}
 
@@ -179,6 +213,7 @@ final class FakeChests {
 		AbstractContainerMenu menu = station.menu().apply(++menuId);
 		returnedOnClose = station.returned();
 		openResult = station.result();
+		openHook = station.hook();
 		// 內容封包帶的狀態編號(ClientboundContainerSetContentPacket)：不是 0 才代表內容到了
 		List<ItemStack> items = new ArrayList<>();
 		for (var each : menu.slots) items.add(each.getItem());
@@ -205,9 +240,13 @@ final class FakeChests {
 		ServerResult result = menu == c.player.inventoryMenu ? crafting : openResult;
 		ItemStack taken = result != null && slot == result.slot() ? menu.getSlot(slot).getItem().copy() : ItemStack.EMPTY;
 		menu.clicked(slot, button, type, c.player);
-		if (result != null && !c.bounceClicks) {
-			arrivals.add(new Arrival(c.harness.tick + c.serverDelay, menu, result, slot == result.slot() && type == ContainerInput.QUICK_MOVE, taken));
+		if (c.bounceClicks) return;
+		if (result != null) {
+			boolean quickTake = slot == result.slot() && type == ContainerInput.QUICK_MOVE;
+			arrivals.add(new Arrival(c.harness.tick + c.serverDelay, () -> serverResult(menu, result, quickTake, taken)));
 		}
+		ServerHook hook = menu == c.player.inventoryMenu ? null : openHook;
+		if (hook != null) arrivals.add(new Arrival(c.harness.tick + c.serverDelay, () -> hook.arrived(menu, -1)));
 	}
 
 	/**
@@ -217,7 +256,10 @@ final class FakeChests {
 	void button(int id) {
 		c.sent.add("t" + c.harness.tick + " button " + id);
 		AbstractContainerMenu menu = c.player.containerMenu;
-		if (openResult != null) arrivals.add(new Arrival(c.harness.tick + c.serverDelay, menu, openResult, false, ItemStack.EMPTY));
+		ServerResult result = openResult;
+		ServerHook hook = openHook;
+		if (result != null) arrivals.add(new Arrival(c.harness.tick + c.serverDelay, () -> serverResult(menu, result, false, ItemStack.EMPTY)));
+		if (hook != null) arrivals.add(new Arrival(c.harness.tick + c.serverDelay, () -> hook.arrived(menu, id)));
 	}
 
 	/**
@@ -235,6 +277,7 @@ final class FakeChests {
 		}
 		returnedOnClose = new int[0];
 		openResult = null;
+		openHook = null;
 		if (!left.isEmpty()) bounces.add(new Bounce(c.harness.tick + c.serverDelay, () -> left.forEach(c.inventory::add)));
 		menu.removed(c.player);
 		c.player.containerMenu = c.player.inventoryMenu;

@@ -100,6 +100,12 @@ class FakeWorld extends ClientLevel {
 		return 15;
 	}
 
+	/** 假的世界沒有聲音。 */
+	@Override
+	public void playSound(Entity source, double x, double y, double z, net.minecraft.sounds.SoundEvent sound, net.minecraft.sounds.SoundSource category,
+		float volume, float pitch) {
+	}
+
 	@Override
 	public long getOverworldClockTime() {
 		return 1000;
