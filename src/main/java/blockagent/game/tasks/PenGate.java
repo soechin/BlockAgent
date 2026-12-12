@@ -14,7 +14,10 @@ import net.minecraft.world.phys.AABB;
  * 只有直走會開門、斜走不會，貼著門板走到門那一格時又以為已經過門(gametest 實測)，開過的門也不會關。
  */
 public final class PenGate {
-	/** 開門失敗後額外觀察一秒，留給遲到的更新，避免立即連點(未驗證)。 */
+	/**
+	 * 點開門之後最多再看一秒門有沒有開，沒開就由呼叫端照當下的狀況再點。量測(8 個穿門情境各 15 次，10 倍速)：329 次開門都在點完的下一個 tick 就開了，
+	 * 這一秒沒有用到過；留著當兩次點擊之間的間隔。
+	 */
 	public static final int CONFIRM_TICKS = 20;
 
 	private PenGate() {
