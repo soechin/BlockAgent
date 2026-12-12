@@ -14,7 +14,7 @@ import java.util.List;
 
 import static blockagent.game.tasks.Blank.set;
 
-/** {@link FakeClient} 的移動：導航走到(平地上沿路線逐格走、會開門；有高低差的時間到就站到終點)，以及依按鍵照原版公式的走動、跳躍與落下。 */
+/** {@link FakeClient} 的移動：導航走到(沿路線逐格走，會上一格台階、往下跳、開門；找不到路的時間到就站到終點)，以及依按鍵照原版公式的走動、跳躍與落下。 */
 final class FakeWalking {
 	private final FakeClient c;
 
@@ -77,7 +77,7 @@ final class FakeWalking {
 			if (c.harness.tick == navStartedAt) {
 				walkGoal = nearestReached(c.harness.nav.goal);
 				walkGoalAt = walkGoal == null ? Long.MAX_VALUE : c.harness.tick + (long) Math.ceil(walkGoal.distanceTo(c.player.position()) * c.ticksPerBlock);
-				route = walkGoal == null || walkGoal.y != c.player.getY() ? null : c.routes.route(c.player, walkGoal, true);
+				route = walkGoal == null ? null : c.routes.route(c.player, walkGoal, true);
 				if (route != null) route = new ArrayList<>(route);
 			}
 			if (route != null) {
@@ -91,12 +91,15 @@ final class FakeWalking {
 	}
 
 	/**
-	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
+	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick，上下也算)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
 	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。
 	 */
 	private void follow() {
 		double left = c.ticksPerBlock == 0 ? Double.MAX_VALUE : 1.0 / c.ticksPerBlock;
-		if (c.harness.tick == navStartedAt && !route.get(route.size() - 1).equals(c.player.position())) return;
+		if (c.harness.tick == navStartedAt && !route.get(route.size() - 1).equals(c.player.position())) {
+			carry(c.player.position());
+			return;
+		}
 		while (!route.isEmpty()) {
 			Vec3 stop = route.get(0), at = c.player.position();
 			BlockPos cell = BlockPos.containing(stop.x, stop.y, stop.z);
@@ -110,14 +113,22 @@ final class FakeWalking {
 			double gap = stop.distanceTo(at);
 			if (gap > left) {
 				Vec3 to = at.add(stop.subtract(at).scale(left / gap));
-				c.standAt(to.x, to.y, to.z);
+				carry(to);
 				return;
 			}
-			c.standAt(stop.x, stop.y, stop.z);
+			carry(stop);
 			left -= gap;
 			route.remove(0);
 		}
 		c.harness.nav.busy = false;
+	}
+
+	/** 導航把玩家帶到這裡；腳下沒東西踩(升上台階、走到要跳下去的那一格上方)時不讓重力把他拉下去，那一段由導航帶著走。 */
+	private void carry(Vec3 to) {
+		c.standAt(to.x, to.y, to.z);
+		if (c.level.getBlockCollisions(null, c.player.getBoundingBox().deflate(1e-4, 0, 1e-4).move(0, -0.01, 0)).iterator().hasNext()) return;
+		Vec3 v = c.player.getDeltaMovement();
+		c.player.setDeltaMovement(v.x, 0, v.z);
 	}
 
 	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；{@link FakeRoutes#RANGE} 格內沒有回 null。不看中間有沒有路。 */
@@ -156,7 +167,7 @@ final class FakeWalking {
 	 *     移動後水平速度乘 0.8(衝刺 0.9)、垂直乘 0.8，再減重力的 1/16(往下慢慢沉；接近靜止時固定 -0.003)；撞到牆而且往上 0.6 格空著就往上跳出水面(0.3)。</li>
 	 * </ul>
 	 * 碰撞與跨台階交給原版({@code Entity.collide}，玩家 {@code maxUpStep} 0.6 格)。往下掉的距離累積成 {@code fallDistance}，落地、在水裡或在梯子上歸零。
-	 * 沒有的：水流推動、衝刺游泳的姿勢、深海探索者與海豚的恩典以外的附魔效果、岩漿、使用物品時減速。導航走路不經過這裡，直接站到定點。
+	 * 沒有的：水流推動、衝刺游泳的姿勢、深海探索者與海豚的恩典、岩漿、使用物品時減速。導航走路不經過這裡，直接站到定點。
 	 */
 	void move() {
 		var player = c.player;

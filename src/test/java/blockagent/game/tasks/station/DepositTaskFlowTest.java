@@ -9,6 +9,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -92,6 +93,37 @@ class DepositTaskFlowTest {
 		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(12, Store.count(s.empty, Items.WHEAT));
 		assertEquals(0, s.c.count(Items.COBBLESTONE) + s.c.count(Items.WHEAT));
+	}
+
+	@Test
+	void walksOverABankToTheChestsAStepAtATime() {
+		Store s = new Store();
+		// 玩家在西邊，中間隔著一道土堤：先上一格(x=-3)、再上一格(x=-2)，再往下跳兩格回到地面
+		s.c.floor(-14, -6, -1, 8, 63, Blocks.STONE);
+		for (int z = -6; z <= 8; z++) {
+			s.c.block(new BlockPos(-3, 64, z), Blocks.DIRT);
+			s.c.block(new BlockPos(-2, 64, z), Blocks.DIRT);
+			s.c.block(new BlockPos(-2, 65, z), Blocks.DIRT);
+		}
+		s.c.standAt(-6.5, 64, 0.5);
+		s.start();
+		double top = 0, longest = 0;
+		Vec3 last = s.c.player.position();
+		for (int i = 0; i < 60; i++) {
+			s.h.tick();
+			Vec3 at = s.c.player.position();
+			top = Math.max(top, at.y);
+			longest = Math.max(longest, at.distanceTo(last));
+			last = at;
+		}
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
+		// 翻過堤頂(腳底 66)，每 tick 最多走 1/5 格(上下也算)，沒有瞬間移動
+		assertEquals(66, top, 1e-9);
+		assertTrue(longest <= 0.2 + 1e-9, "longest=" + longest);
 	}
 
 	@Test

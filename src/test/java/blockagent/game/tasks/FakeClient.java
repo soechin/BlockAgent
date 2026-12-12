@@ -50,7 +50,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
  *     被拴住的生物跟著牽的人或柱子走、拉遠了被拉、太遠了繩子斷(見 {@link FakeEntities#tickLeashes})。</li>
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})：
- *     同一層找得到路就沿路線逐格走、遇到關著的門或柵欄門先開(正式的導航也會)，有高低差的時間到就站到終點；
+ *     找得到路就沿路線逐格走(會上一格台階、往下跳最多 3 格)、遇到關著的門或柵欄門先開(正式的導航也會)，找不到路的時間到就站到終點；
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
