@@ -153,6 +153,26 @@ class HuntTaskFlowTest {
 	}
 
 	@Test
+	void aRowOfSlabsOnTheWayIsSteppedUpOntoWithoutJumping() {
+		Field f = new Field();
+		for (int z = -8; z <= 8; z++) {
+			for (int x = 2; x <= 4; x++) f.c.block(new net.minecraft.core.BlockPos(x, 64, z), Blocks.STONE_SLAB);
+		}
+		f.start();
+		boolean jumped = false;
+		for (int i = 0; i < 20; i++) {
+			f.h.tick();
+			jumped |= f.c.mc.options.keyJump.isDown();
+		}
+
+		// 半格高的台階不用跳：原版站在地上撞到 0.6 格以內的高度就直接墊上去。站上去之後站位不再往前(REVIEW R132)，這裡只看墊上去
+		assertEquals(64.5, f.c.player.getY(), 1e-9);
+		assertTrue(f.c.player.getX() > 1.4, "x=" + f.c.player.getX());
+		assertTrue(f.c.player.onGround());
+		assertFalse(jumped);
+	}
+
+	@Test
 	void onHardItWithdrawsFromThreeZombiesAndEndsOnceItHasShakenThemOff() {
 		TaskHarness h = new TaskHarness();
 		FakeClient c = new FakeClient(h);

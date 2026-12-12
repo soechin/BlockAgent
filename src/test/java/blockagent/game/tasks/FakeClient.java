@@ -56,7 +56,7 @@ import static blockagent.game.tasks.Blank.set;
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭({@link #archer})，
  *     箭照原版飛行，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
- * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆(見 {@link FakeWalking#move})；
+ * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
@@ -151,6 +151,8 @@ public final class FakeClient {
 		var data = new ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false);
 		set(ClientLevel.class, world, "clientLevelData", data);
 		set(Level.class, world, "levelData", data);
+		// 世界邊界用原版預設(邊長六千萬格)：原版的碰撞會問玩家是不是貼著邊界
+		set(ClientLevel.class, world, "worldBorder", new net.minecraft.world.level.border.WorldBorder());
 		FakePlayer body = blank(FakePlayer.class);
 		body.world = world;
 		// 主手那一格讀的是背包選中的格子(原版玩家用的就是這個類別)

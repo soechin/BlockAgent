@@ -129,10 +129,10 @@ final class FakeWalking {
 	 * 玩家這一 tick 的移動，照原版在地面與空中的公式(javap 26.3 {@code KeyboardInput.tick}、{@code LivingEntity.aiStep}、
 	 * {@code travelInAir}、{@code getFrictionInfluencedSpeed}、{@code jumpFromGround})：
 	 * 前後左右鍵合成單位向量，潛行乘 0.3、兩軸再各乘 0.98；地面上加速度是移動速度屬性(0.1，衝刺 0.13)乘 0.216/摩擦³，空中是 0.02；
-	 * 加到速度上、照視角轉向，帶著原版的碰撞({@code Entity.collideBoundingBox})移動；之後水平速度乘摩擦(地面是腳下方塊的摩擦 × 0.91，
+	 * 加到速度上、照視角轉向，帶著原版的碰撞與跨台階({@code Entity.collide}，玩家 {@code maxUpStep} 0.6 格)移動；之後水平速度乘摩擦(地面是腳下方塊的摩擦 × 0.91，
 	 * 空中 0.91)，垂直速度減重力 0.08 再乘 0.98。按著跳躍鍵且站在地上就起跳，兩次起跳至少隔 10 tick。
 	 * 往下掉的距離累積成 {@code fallDistance}，落地歸零。
-	 * 沒有的：跨上半格高的台階、被生物推擠、水與梯子、使用物品時減速。導航走路不經過這裡，直接站到定點。
+	 * 沒有的：被生物推擠、水與梯子、使用物品時減速。導航走路不經過這裡，直接站到定點。
 	 */
 	void move() {
 		var player = c.player;
@@ -156,7 +156,8 @@ final class FakeWalking {
 		input = input.scale((sneaking ? 0.3 : 1) * 0.98 * push);
 		double yaw = Math.toRadians(player.getYRot());
 		Vec3 v = player.getDeltaMovement().add(input.x * Math.cos(yaw) - input.z * Math.sin(yaw), 0, input.z * Math.cos(yaw) + input.x * Math.sin(yaw));
-		Vec3 moved = Entity.collideBoundingBox((Entity) null, v, player.getBoundingBox(), c.level, List.of());
+		// 碰撞與跨上台階都交給原版(Entity.collide：站在地上撞到 maxUpStep 0.6 格以內的高度就墊上去)
+		Vec3 moved = (Vec3) Blank.call(Entity.class, player, "collide", new Class<?>[]{Vec3.class}, v);
 		boolean landed = v.y < 0 && moved.y != v.y;
 		if (moved.y < 0) player.fallDistance -= moved.y;
 		if (landed) player.fallDistance = 0;

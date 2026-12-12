@@ -50,4 +50,15 @@ final class Blank {
 			throw new IllegalStateException(e);
 		}
 	}
+
+	/** 呼叫原版的私有方法。 */
+	static Object call(Class<?> owner, Object target, String name, Class<?>[] types, Object... args) {
+		try {
+			var method = owner.getDeclaredMethod(name, types);
+			method.setAccessible(true);
+			return method.invoke(target, args);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+	}
 }
