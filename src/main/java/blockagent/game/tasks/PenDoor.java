@@ -33,26 +33,16 @@ import java.util.Objects;
  * 所以門口這一段不交給 Baritone 規劃，由這裡一步一步走。往外走前先把擋在門口的欄內動物擠開，免得出門時把牠推出去。
  */
 public final class PenDoor {
-	/** 由使用的任務決定的細節：開門前收起什麼、門口還有什麼要先等。 */
+	/** 由使用的任務決定的細節：開門前收起什麼。 */
 	public interface Hooks {
 		/** 穿門期間每 tick 開始時(開關門與穿門前)。 */
 		default void beforeGate(Minecraft mc) {
-		}
-
-		/** 門還關著、人已在門口時，回 true 就先不開門(例如等貼在門邊的動物走開)；最多等 {@link #HOLD_MAX_TICKS}。 */
-		default boolean holdGate(Minecraft mc) {
-			return false;
 		}
 	}
 
 	private static final Hooks NO_HOOKS = new Hooks() {
 	};
 
-	/**
-	 * 開門前最多等動物自行離開門口多久(5 秒，半個走路卡住期限)。量測(8 個穿門情境各 15 次，10 倍速)：livestock 的 120 次開門裡 47 次門口有動物，
-	 * 其中 15 次牠在 2–66 tick 內走開、32 次等到期限還在(照樣開門)。設計取捨：再等會拖長進出欄時間；等不等對動物跑掉的比例有沒有影響沒有量過。
-	 */
-	private static final int HOLD_MAX_TICKS = 100;
 	/**
 	 * 卡在門格裡往前擠最多多久：取脫困反射判定走路卡住門檻的 4/5(8 秒)，要比那個門檻短，才由任務自己回報過不了門。
 	 * 量測(8 個穿門情境各 15 次，10 倍速)：292 次過門最久 52 tick、九成在 13 tick 內，沒有一次到期。
@@ -203,12 +193,7 @@ public final class PenDoor {
 				WalkTo.toward(task, Goals.at(cell), cell, m -> atDoor(m.player, in), _ -> in
 					? blocked("cannot reach the gate at " + Fmt.pos(g), "check the way to the pen with inspect_area")
 					: blocked("cannot walk back to the gate at " + Fmt.pos(g), "check the gate with inspect_area")),
-				// 等待是刻意的：別讓脫困反射當成卡住
-				Steps.run(_ -> {
-					task.walk().halt();
-					task.markProgress();
-				}),
-				Wait.until(m -> !hooks.holdGate(m)).atMost(HOLD_MAX_TICKS),
+				Steps.run(_ -> task.walk().halt()),
 				click(g, true),
 				Steps.run(_ -> task.markProgress()));
 		}

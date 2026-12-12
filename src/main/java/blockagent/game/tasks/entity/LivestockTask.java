@@ -21,7 +21,6 @@ import blockagent.game.nav.Goals;
 import blockagent.core.nav.PathRules;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.Task;
-import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.LivestockPlan;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -43,7 +42,6 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -161,11 +159,6 @@ public final class LivestockTask extends Task {
 			@Override
 			public void beforeGate(Minecraft mc) {
 				putLureAway(mc);
-			}
-
-			@Override
-			public boolean holdGate(Minecraft mc) {
-				return gateCrowded(mc, pen.gate());
 			}
 		});
 		state = startedInside ? "work" : "enter";
@@ -298,14 +291,6 @@ public final class LivestockTask extends Task {
 		state = startedInside ? "close" : "exit";
 		Step pass = Steps.mapFailure(door.cross(startedInside), o -> new Outcome(o.kind(), o.code(), o.reason() + "; " + summary(mc), o.hint()));
 		return Steps.seq(pass, Steps.run(_ -> gateLeftOpen = door.leftOpen()));
-	}
-
-	/** 門口({@link HerdPlan#DOORWAY_RADIUS} 內)有欄內的動物貼著：先不開門。 */
-	private boolean gateCrowded(Minecraft mc, BlockPos g) {
-		HerdPlan.Cell gate = new HerdPlan.Cell(g.getX(), g.getY(), g.getZ());
-		double r = HerdPlan.DOORWAY_RADIUS;
-		return !Sense.now(mc).in(mc.player, new AABB(g).inflate(r, 1, r), e -> e instanceof Animal && e.isAlive()
-			&& HerdTask.penned(e, pen) && HerdPlan.inDoorway(gate, e.getX(), e.getZ())).isEmpty();
 	}
 
 	// ---- 宰殺/剪毛/繁殖 ----

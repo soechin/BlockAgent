@@ -48,7 +48,7 @@
     - 已查過原版(javap 26.3)並把依據寫回註解的不再標「未驗證」：挖掘期限(`HarvestTask.BREAK_GIVE_UP_TICKS`、`MineTask.MAX_DIG_TICKS`)、引誘與拴繩的停等距離(`HerdPlan`)、繁殖的走近期限、釣魚收竿後的等待、掉落物的歸屬範圍與時間(`Loot`)、放置前的等待(`PlaceTask`)、`FillCommands` 與 `LightAreaTask` 的上限、撿掉落物的等待(`MineFinish`、`HarvestTask.SIDE_PICKUP_MAX_TICKS`)。
     - 量測後改了數值的一處：`UseEntityTask.COLLECT_TICKS` 從 60 改成 100 tick。`shear_collects_wool` 在 60 tick 時 38/40 通過，失敗都是羊毛掉在推不動的羊另一側、繞過去超過期限；改成 100 後 80/80。
     - 查到與原本註解不符的一處：挖掘期限的註解說留了餘裕給「跳著或泡在水裡挖」，但原版離地或頭在水裡各慢 5 倍，`BREAK_GIVE_UP_TICKS`(100 tick)與 `MAX_DIG_TICKS`(15 秒)都撐不到，遇到就會放棄。註解已改成實際涵蓋的範圍；期限要不要放寬、或開挖前先確認站在地上，還沒決定。
-    - 畜欄門的五個期限(`PenDoor`、`PenGate`)量過實際用量並寫回註解：8 個穿門情境各 15 次，往前擠、擠開動物、關門重試、開門後的觀察都沒有一次到期或用到；只有開門前等動物離開(`HOLD_MAX_TICKS`)常等到期限(門口有動物的 47 次裡 32 次)。等不等對動物跑掉(R84)有沒有影響還沒量：要把期限設成 0 與現值各跑一輪 `livestock_*` 比 `escaped`。
+    - 畜欄門的期限(`PenDoor`、`PenGate`)量過實際用量並寫回註解：8 個穿門情境各 15 次，往前擠、擠開動物、關門重試、開門後的觀察都沒有一次到期或用到。開門前等動物離開的 5 秒經對照後拿掉了：等與不等各 160 次，通過 153 對 155、動物跑掉 5 對 3，而等的時候門口有動物的 47 次裡 32 次等滿期限；拿掉後 `livestock_breed_5x5` 的中位數從 289 tick 降到 158 tick。
     - 剩下 55 處依處理方式大致分成：
       - 等待、逾時、重試的期限(約 26 處)：`HerdTask`、`LivestockTask`、`DigTunnelTask`、`FishTask`、`FarmTask`、`BarterTask`、`TradeTask`、`ClearAreaTask`、`CrystalTask`、`Confirm.LEASH`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
       - 距離、半徑、站位的餘裕(約 15 處)：`HerdPlan.LURE_RESUME`、`NUDGE_MARGIN`、`HerdTask` 的找動物半徑與換目的地距離、`LivestockTask.SWEEP_MARGIN`、`CrystalTask`、`WriteSignTask`、`FarmTask` 的找水與撿拾範圍、`DepositTask` 的找箱子半徑、`PenScan`。
@@ -227,8 +227,8 @@
 ## 已知缺陷
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
-  - **位置** `LivestockTask.gateCrowded`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
-  - **現況** 出門前 `PenDoor` 會把門口(`HerdPlan.DOORWAY_RADIUS` 內)的欄內動物擠開，最多 3 次，門開著就先從裡面關上；開門前再等門口的牲畜走開(最多 5 秒)；人過門後站好就關門。10 倍速下 5 個 `livestock_*` 情境 250 次裡仍有 4 次回報 `escaped=1`，看到的兩種：進欄時人從外面開門走進來，欄內的牛走進門那一格再出去(人在欄外擠不到牠)；出欄時羊在門旁的角落，另一側是柵欄，沒有擠開牠的走法，門一開牠就走進門格。關上時身體已碰到門板的牲畜擋不住(程式註解引 `VoxelShape.collideX`，未再核對)。
+  - **位置** `PenDoor.clearDoorway`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
+  - **現況** 出門前 `PenDoor` 會把門口(`HerdPlan.DOORWAY_RADIUS` 內)的欄內動物擠開，最多 3 次，門開著就先從裡面關上；人過門後站好就關門。開門前不等門口的牲畜走開：等 5 秒與不等各跑 4 個 `livestock_*` 情境 160 次，`escaped=1` 是 5 次對 3 次，沒有差別。10 倍速下 5 個 `livestock_*` 情境 250 次裡仍有 4 次回報 `escaped=1`，看到的兩種：進欄時人從外面開門走進來，欄內的牛走進門那一格再出去(人在欄外擠不到牠)；出欄時羊在門旁的角落，另一側是柵欄，沒有擠開牠的走法，門一開牠就走進門格。關上時身體已碰到門板的牲畜擋不住(程式註解引 `VoxelShape.collideX`，未再核對)。
   - **待辦** 關門後發現開工時在欄內的牲畜到了門外，就把牠帶回欄裡(進欄、出欄兩種都接得住)。
   - **完成條件** `livestock_cull_keeps_breeders` 重複 25 次都通過。
 
