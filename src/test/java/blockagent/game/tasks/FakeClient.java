@@ -61,6 +61,9 @@ import static blockagent.game.tasks.Blank.set;
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
  *     客戶端的配方資料是空的(配方屬性集與切石機配方都沒有)。</li>
+ * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，點擊到了伺服器才照測試給的原版配方({@link #knows})回送；
+ *     Shift 點產物格時客戶端只預測得到一份，伺服器照原版的 QUICK_MOVE 迴圈做到產物換了或背包滿了為止。
+ *     關工作台時合成格剩下的東西由伺服器放回背包(見 {@link FakeChests})。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
  *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
@@ -68,7 +71,7 @@ import static blockagent.game.tasks.Blank.set;
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
- * 其他物品、箱子與熔爐以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * 其他物品、箱子、熔爐與工作台以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -337,6 +340,16 @@ public final class FakeClient {
 	 * (剩餘燃燒時間、這份燃料的總燃燒時間、燒了多久、要燒多久；{@code AbstractFurnaceBlockEntity.dataAccess})。
 	 */
 	public record Furnace(net.minecraft.world.SimpleContainer slots, net.minecraft.world.inventory.SimpleContainerData data) {}
+
+	/** 在這一格放一張工作台(合成格的產物照 {@link #knows} 給的配方算)。 */
+	public void craftingTable(BlockPos pos) {
+		chests.craftingTable(pos);
+	}
+
+	/** 伺服器認得這些合成配方(原版的 {@code ShapedRecipe}、{@code ShapelessRecipe} 物件)；沒給的配方放上合成格也不會出產物。 */
+	public void knows(net.minecraft.world.item.crafting.CraftingRecipe... recipes) {
+		chests.recipes.addAll(List.of(recipes));
+	}
 
 	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器與客戶端看同一份；不會自己燒)。 */
 	public Furnace furnace(BlockPos pos) {
