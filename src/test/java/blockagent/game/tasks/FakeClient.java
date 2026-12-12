@@ -16,6 +16,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.player.Inventory;
@@ -52,11 +53,17 @@ import java.util.function.Predicate;
  * 不進遊戲時給任務用的客戶端：任務、步驟、動作、所有權追蹤與規矩都是正式程式，照常讀 {@link Minecraft} 的世界與玩家、
  * 照常經 {@code mc.gameMode} 出手；這裡只提供它們背後的東西，不替任務做判斷。
  *
- * <p><b>支援的範圍</b>：右鍵點方塊({@code useItemOn})，手上是鋤頭(把 {@code #turns_into_farmland} 且上面是空氣的方塊變成耕地，
- * javap 26.3 {@code BlockTransformers})或方塊物品(放在點擊面旁邊那格的預設狀態，能不能留在那裡問原版的 {@code BlockState.canSurvive})。
- * 右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。走路由測試指定幾個 tick 後到哪裡({@link #walkArrives})。
- * 區塊掃描({@code BlockScan})讀得到佈置的方塊。其他物品、其他出手方式、浮標以外的實體都沒有；
- * 沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * <p><b>支援的範圍</b>：
+ * <ul>
+ * <li>右鍵點方塊({@code useItemOn})：手上是鋤頭(把 {@code #turns_into_farmland} 且上面是空氣的方塊變成耕地，javap 26.3 {@code BlockTransformers})
+ *     或方塊物品(放在點擊面旁邊那格的預設狀態，能不能留在那裡問原版的 {@code BlockState.canSurvive})。</li>
+ * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
+ * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
+ * <li>生物({@link #spawn}，走原版的建構式)與對牠按右鍵({@code interact})：伺服器怎麼反應由測試給({@link #whenUsed})。</li>
+ * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})。不看中間有沒有路。</li>
+ * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
+ * </ul>
+ * 其他物品、攻擊、容器都沒有；生物不會自己動；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -69,6 +76,14 @@ import java.util.function.Predicate;
  *     沒有預測的格子立刻套用({@code ClientLevel.setServerVerifiedBlockState}、{@code handleBlockChangedAck})。
  *     兩種都在套用時經 {@code OwnershipTracker.onServerBlockState} 通知，與 {@code ClientLevelMixin} 相同。</li>
  * <li>背包不會自己同步：預測消耗的東西被伺服器拒絕後要不要回來，由測試用 {@link #give} 安排。</li>
+ * <li>挖方塊照 {@code MultiPlayerGameMode}：進度每 tick 加 {@code BlockState.getDestroyProgress}(原版算的，含工具與是否站在地上)，
+ *     滿 1 那一下客戶端預測方塊消失並送出停手，之後停 5 tick 才累積下一格；開挖當下進度就滿 1 的立刻挖掉。換格子或放開左鍵送出中止。
+ *     出手前的規矩檢查與挖掉後通知所有權追蹤照 {@code MultiPlayerGameModeMixin}。停手那一下到伺服器時方塊才真的消失、
+ *     生成掉落物(要正確工具才掉的方塊沒拿對就不掉)，再回送那一格與 ack；伺服器不驗挖得夠不夠久。</li>
+ * <li>掉落物：出現時通知所有權追蹤({@code onEntityLoad})；出現 10 tick 後({@code ItemEntity.setDefaultPickUpDelay})玩家的包圍盒往外
+ *     水平 1 格、上下 0.5 格碰到就進背包({@code Player.aiStep})，並通知 {@code onTakeItem}。掉落物直接落在正下方的地面，不會彈也不會滾。</li>
+ * <li>對生物按右鍵：客戶端回傳原版 {@code Player.interactOn} 在客戶端算出的結果(例如拿剪刀點羊一律是 {@code CONSUME})，
+ *     那一下 {@link #serverDelay} 個 tick 後到伺服器，執行測試給的反應。</li>
  * <li>釣竿：客戶端不預測，{@code Player.fishing} 只跟著伺服器的浮標出現與消失變({@code FishingRodItem.use} 只在伺服器端生成浮標與
  *     {@code retrieve}；客戶端由 {@code FishingHook.setOwner}、{@code onClientRemoval} 更新)。這一下 {@link #serverDelay} 個 tick 後到伺服器：
  *     沒有浮標就拋出，有就收回。浮標從眼睛的高度、往前 0.3 格出發，初速照 {@code FishingHook(Player, Level, int, int)}
@@ -101,6 +116,8 @@ public final class FakeClient {
 	public int catchDelay = 9;
 	/** 釣上來的東西。 */
 	public Item catches = Items.COD;
+	/** 導航收到目標後每走一格要幾個 tick；負數是走不到(除非用 {@link #walkArrives} 指定)。原版走路每 tick 約 0.216 格。 */
+	public int ticksPerBlock = -1;
 	public final Minecraft mc;
 	public final ClientLevel level;
 	public final LocalPlayer player;
@@ -116,6 +133,7 @@ public final class FakeClient {
 	private final List<long[]> acks = new ArrayList<>();
 	private final Inventory inventory;
 	private int sequence;
+	private int entityIds;
 	/** 用釣竿的那幾下各自到伺服器的 tick。 */
 	private final List<Long> rodUses = new ArrayList<>();
 	/** 還在飛向玩家的漁獲各自進背包的 tick。 */
@@ -128,9 +146,21 @@ public final class FakeClient {
 	private long navStartedAt;
 	private int walkTicks = -1;
 	private Vec3 walkTo;
+	private Vec3 walkGoal;
+	private long walkGoalAt;
+	/** 正在挖的那一格、累積的進度、挖掉一格後還要停幾個 tick。 */
+	private BlockPos digging;
+	private float digProgress;
+	private int digDelay;
+	private final Map<Block, ItemStack> loot = new HashMap<>();
+	private final Map<Integer, java.util.function.Consumer<ItemStack>> usedEffects = new HashMap<>();
+	private final List<EntityUse> entityUses = new ArrayList<>();
+
+	/** 對實體按右鍵的那一下：到伺服器的 tick、對象、送出當下手上的東西。 */
+	private record EntityUse(long arrives, Entity target, ItemStack held) {}
 
 	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子。 */
-	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held) {}
+	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking) {}
 
 	/** 一格的預測：最後一次預測的序號，以及結算時要套用的狀態(最後收到的伺服器狀態，沒收到就是預測前的樣子)。 */
 	private static final class Prediction {
@@ -144,18 +174,35 @@ public final class FakeClient {
 		world.blocks = client;
 		world.chunks = blank(Chunks.class);
 		world.chunks.world = world;
+		world.entities = new ArrayList<>();
+		world.dice = net.minecraft.util.RandomSource.create(0);
 		serverLevel = blank(World.class);
 		serverLevel.blocks = server;
+		serverLevel.entities = new ArrayList<>();
 		Body body = blank(Body.class);
 		body.world = world;
-		inventory = new Inventory(body, new EntityEquipment());
+		// 主手那一格讀的是背包選中的格子(原版玩家用的就是這個類別)
+		EntityEquipment equipment = new net.minecraft.world.entity.player.PlayerEquipment(body);
+		set(LivingEntity.class, body, "equipment", equipment);
+		inventory = new Inventory(body, equipment);
 		body.items = inventory;
+		set(Player.class, body, "inventory", inventory);
+		set(LivingEntity.class, body, "activeEffects", new HashMap<>());
+		set(Player.class, body, "abilities", new net.minecraft.world.entity.player.Abilities());
 		set(LivingEntity.class, body, "attributes", new AttributeMap(Player.createAttributes().build()));
 		set(Entity.class, body, "eyeHeight", 1.62f);
 		set(Entity.class, body, "onGround", true);
+		number(body);
+		var menu = new net.minecraft.world.inventory.InventoryMenu(inventory, true, body);
+		set(Player.class, body, "inventoryMenu", menu);
+		body.containerMenu = menu;
 		Clicks clicks = blank(Clicks.class);
 		clicks.owner = this;
+		Net net = blank(Net.class);
+		set(LocalPlayer.class, body, "connection", net);
+		set(MultiPlayerGameMode.class, clicks, "connection", net);
 		mc = blank(Minecraft.class);
+		set(MultiPlayerGameMode.class, clicks, "minecraft", mc);
 		mc.level = world;
 		mc.player = body;
 		mc.gameMode = clicks;
@@ -269,6 +316,12 @@ public final class FakeClient {
 			if (use.arrives() > harness.tick) continue;
 			inFlight.remove(use);
 			if (ignored.contains(use.clicked())) continue;
+			if (use.breaking()) {
+				if (!refused.contains(use.clicked())) serverBreaks(use.clicked(), use.held());
+				receive(use.clicked());
+				acks.add(new long[]{harness.tick + ackDelay, use.sequence()});
+				continue;
+			}
 			if (!refused.contains(use.clicked())) server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
 			receive(use.clicked());
 			receive(use.clicked().relative(use.face()));
@@ -281,6 +334,8 @@ public final class FakeClient {
 		}
 		walk();
 		fish();
+		tickEntityUses();
+		tickDrops();
 		harness.kit.tracker.tick(mc);
 	}
 
@@ -289,9 +344,199 @@ public final class FakeClient {
 			navStarted = harness.nav.started;
 			navStartedAt = harness.tick;
 		}
-		if (walkTo == null || !harness.nav.busy || harness.tick - navStartedAt < walkTicks) return;
-		standAt(walkTo.x, walkTo.y, walkTo.z);
-		harness.nav.busy = false;
+		if (!harness.nav.busy) return;
+		if (walkTo != null) {
+			if (harness.tick - navStartedAt < walkTicks) return;
+			standAt(walkTo.x, walkTo.y, walkTo.z);
+			harness.nav.busy = false;
+		} else if (ticksPerBlock >= 0) {
+			if (harness.tick == navStartedAt) {
+				walkGoal = nearestReached(harness.nav.goal);
+				walkGoalAt = walkGoal == null ? Long.MAX_VALUE : harness.tick + (long) Math.ceil(walkGoal.distanceTo(player.position()) * ticksPerBlock);
+			}
+			if (harness.tick < walkGoalAt) return;
+			standAt(walkGoal.x, walkGoal.y, walkGoal.z);
+			harness.nav.busy = false;
+		}
+	}
+
+	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；16 格內沒有回 null。不看中間有沒有路。 */
+	private Vec3 nearestReached(blockagent.core.nav.Goal goal) {
+		BlockPos feet = player.blockPosition();
+		BlockPos best = null;
+		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-16, -16, -16), feet.offset(16, 16, 16))) {
+			if (!goal.reached(at.getX(), at.getY(), at.getZ())) continue;
+			if (!clientBlock(at).isAir() || !clientBlock(at.above()).isAir() || clientBlock(at.below()).isAir()) continue;
+			if (best == null || at.distSqr(feet) < best.distSqr(feet)) best = at.immutable();
+		}
+		return best == null ? null : Vec3.atBottomCenterOf(best);
+	}
+
+	// ---- 挖方塊 ----
+
+	/** 伺服器挖掉這種方塊時掉什麼；沒設定的掉方塊自己的物品。 */
+	public void drops(Block block, Item item, int count) {
+		loot.put(block, new ItemStack(item, count));
+	}
+
+	/** 地上的掉落物各在哪一格。 */
+	public List<BlockPos> dropsOnGround() {
+		return ((World) level).entities.stream().filter(e -> e instanceof Drop).map(Entity::blockPosition).toList();
+	}
+
+	/** 照 {@code MultiPlayerGameModeMixin}：規矩不准挖就回報並擋下。 */
+	private boolean denyBreak(BlockPos pos) {
+		var guard = harness.kit.guard;
+		if (!guard.active()) return false;
+		if (!harness.runner.policy().mayBreak().test(pos)) return true;
+		var verdict = guard.canBreak(level, pos);
+		if (verdict.allowed()) return false;
+		guard.reportBlocked("break_block", verdict);
+		return true;
+	}
+
+	private boolean startBreak(BlockPos pos) {
+		if (denyBreak(pos)) return false;
+		if (digging != null && !digging.equals(pos)) sent.add("t" + harness.tick + " abort_break " + digging.toShortString());
+		BlockState at = clientBlock(pos);
+		sent.add("t" + harness.tick + " start_break " + pos.toShortString());
+		if (!at.isAir() && at.getDestroyProgress(player, level, pos) >= 1) {
+			digging = null;
+			breakNow(pos, false);
+		} else {
+			digging = pos.immutable();
+			digProgress = 0;
+		}
+		return true;
+	}
+
+	private boolean continueBreak(BlockPos pos) {
+		if (denyBreak(pos)) {
+			stopBreak();
+			return false;
+		}
+		if (digDelay > 0) {
+			digDelay--;
+			return true;
+		}
+		if (!pos.equals(digging)) return startBreak(pos);
+		BlockState at = clientBlock(pos);
+		if (at.isAir()) {
+			digging = null;
+			return false;
+		}
+		digProgress += at.getDestroyProgress(player, level, pos);
+		if (digProgress >= 1) {
+			digging = null;
+			digProgress = 0;
+			digDelay = 5;
+			breakNow(pos, true);
+		}
+		return true;
+	}
+
+	private void stopBreak() {
+		if (digging == null) return;
+		sent.add("t" + harness.tick + " abort_break " + digging.toShortString());
+		digging = null;
+		digProgress = 0;
+	}
+
+	/** 客戶端預測這一格被挖掉，並把那一下送給伺服器({@code destroyBlock} 加上 Mixin 在它返回時通知所有權追蹤)。 */
+	private void breakNow(BlockPos pos, boolean stop) {
+		BlockPos at = pos.immutable();
+		BlockState before = clientBlock(at);
+		int seq = ++sequence;
+		if (stop) sent.add("t" + harness.tick + " stop_break " + at.toShortString());
+		inFlight.add(new Use(harness.tick + serverDelay, seq, at, Direction.UP, inventory.getSelectedItem().copy(), true));
+		Prediction pending = predicted.computeIfAbsent(at, _ -> new Prediction());
+		if (pending.settle == null) pending.settle = before;
+		pending.sequence = seq;
+		client.put(at, before.getFluidState().createLegacyBlock());
+		harness.kit.tracker.onSelfBroke(at, before);
+	}
+
+	private void serverBreaks(BlockPos pos, ItemStack held) {
+		BlockState before = serverBlock(pos);
+		if (before.isAir()) return;
+		server.put(pos, before.getFluidState().createLegacyBlock());
+		if (before.requiresCorrectToolForDrops() && !held.isCorrectToolForDrops(before)) return;
+		ItemStack stack = loot.containsKey(before.getBlock()) ? loot.get(before.getBlock()).copy() : new ItemStack(before.getBlock().asItem());
+		if (stack.isEmpty()) return;
+		dropAt(stack, pos);
+	}
+
+	/** 伺服器在這一格生成掉落物：落在正下方第一個不是空氣的方塊上，客戶端同一 tick 看到。 */
+	public void dropAt(ItemStack stack, BlockPos pos) {
+		Drop drop = blank(Drop.class);
+		drop.stack = stack;
+		drop.born = harness.tick;
+		number(drop);
+		set(Entity.class, drop, "onGround", true);
+		BlockPos rest = pos;
+		while (rest.getY() > level.getMinY() && serverBlock(rest.below()).isAir()) rest = rest.below();
+		Vec3 center = Vec3.atBottomCenterOf(rest);
+		set(Entity.class, drop, "position", center);
+		set(Entity.class, drop, "blockPosition", rest);
+		set(Entity.class, drop, "bb", new AABB(center.x - 0.125, center.y, center.z - 0.125, center.x + 0.125, center.y + 0.25, center.z + 0.125));
+		appear(drop);
+	}
+
+	/** 伺服器生成一隻這種生物(走原版的建構式，狀態之後用原版的方法改)，客戶端同一 tick 看到。 */
+	public <T extends Entity> T spawn(EntityType<T> type, double x, double y, double z) {
+		T entity = type.create(level, net.minecraft.world.entity.EntitySpawnReason.LOAD);
+		number(entity);
+		entity.setPos(x, y, z);
+		appear(entity);
+		return entity;
+	}
+
+	/** 對這隻生物按右鍵的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
+	public void whenUsed(Entity target, java.util.function.Consumer<ItemStack> effect) {
+		usedEffects.put(target.getId(), effect);
+	}
+
+	/** 伺服器移除這個實體。 */
+	public void remove(Entity entity) {
+		((World) level).entities.remove(entity);
+		entity.setRemoved(Entity.RemovalReason.DISCARDED);
+	}
+
+	/** 客戶端收到新實體：照 {@code ClientLevelMixin} 通知所有權追蹤。 */
+	private void appear(Entity entity) {
+		((World) level).entities.add(entity);
+		harness.kit.tracker.onEntityLoad(entity);
+	}
+
+	private InteractionResult interact(Entity target) {
+		ItemStack held = inventory.getSelectedItem().copy();
+		sent.add("t" + harness.tick + " interact " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
+		entityUses.add(new EntityUse(harness.tick + serverDelay, target, held));
+		return player.interactOn(target, InteractionHand.MAIN_HAND, target.position());
+	}
+
+	private void tickEntityUses() {
+		for (EntityUse use : List.copyOf(entityUses)) {
+			if (use.arrives() > harness.tick) continue;
+			entityUses.remove(use);
+			var effect = usedEffects.get(use.target().getId());
+			if (effect != null && use.target().isAlive()) effect.accept(use.held());
+		}
+	}
+
+	/** 掉落物出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來。 */
+	private void tickDrops() {
+		List<Entity> all = ((World) level).entities;
+		AABB touch = player.getBoundingBox().inflate(1, 0.5, 1);
+		for (Entity e : List.copyOf(all)) {
+			if (!(e instanceof Drop drop)) continue;
+			drop.tickCount = (int) (harness.tick - drop.born);
+			if (drop.tickCount < 10 || !touch.intersects(drop.getBoundingBox())) continue;
+			harness.kit.tracker.onTakeItem(drop.getId(), player.getId(), drop.stack.getCount());
+			all.remove(drop);
+			set(Entity.class, drop, "removalReason", Entity.RemovalReason.DISCARDED);
+			receive(drop.stack.getItem(), drop.stack.getCount());
+		}
 	}
 
 	/** 伺服器這一 tick 的釣魚：浮標先動，再處理到達的那幾下，最後把飛到的漁獲放進背包。 */
@@ -314,6 +559,7 @@ public final class FakeClient {
 		double yaw = Math.toRadians(player.getYRot()), pitch = Math.toRadians(player.getXRot());
 		Vec3 heading = new Vec3(-Math.sin(yaw), Math.clamp(-Math.tan(pitch), -5, 5), Math.cos(yaw));
 		hook = blank(Hook.class);
+		number(hook);
 		hookVelocity = heading.scale(0.6 / heading.length() + 0.5);
 		hookLanded = -1;
 		moveHook(new Vec3(player.getX() - Math.sin(yaw) * 0.3, player.getEyeY(), player.getZ() + Math.cos(yaw) * 0.3));
@@ -345,6 +591,11 @@ public final class FakeClient {
 		} else {
 			hookVelocity = null;
 		}
+	}
+
+	/** 略過建構式的實體沒有編號，原版讀編號時會丟例外。 */
+	private void number(Entity entity) {
+		entity.setId(++entityIds);
 	}
 
 	private void moveHook(Vec3 to) {
@@ -409,7 +660,7 @@ public final class FakeClient {
 		BlockState at = clientBlock(pos);
 		int seq = ++sequence;
 		sent.add("t" + harness.tick + " use " + blockagent.game.Inv.id(held) + " on " + pos.toShortString() + " " + face);
-		inFlight.add(new Use(harness.tick + serverDelay, seq, pos, face, held.copy()));
+		inFlight.add(new Use(harness.tick + serverDelay, seq, pos, face, held.copy(), false));
 		Map<BlockPos, BlockState> change = effect((World) level, held, pos, face);
 		if (change.isEmpty()) return InteractionResult.PASS;
 		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算
@@ -462,6 +713,30 @@ public final class FakeClient {
 	private static class World extends ClientLevel {
 		Map<BlockPos, BlockState> blocks;
 		Chunks chunks;
+		List<Entity> entities;
+		/** 固定種子：原版建構式要的亂數(例如生物的初始朝向)每次都一樣。 */
+		net.minecraft.util.RandomSource dice;
+
+		@Override
+		public Iterable<Entity> entitiesForRendering() {
+			return entities;
+		}
+
+		@Override
+		public net.minecraft.world.flag.FeatureFlagSet enabledFeatures() {
+			return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
+		}
+
+		@Override
+		public net.minecraft.util.RandomSource getRandom() {
+			return dice;
+		}
+
+		@Override
+		public Entity getEntity(int id) {
+			for (Entity e : entities) if (e.getId() == id) return e;
+			return null;
+		}
 
 		@Override
 		public ClientChunkCache getChunkSource() {
@@ -519,12 +794,17 @@ public final class FakeClient {
 
 		@Override
 		public List<Entity> getEntities(Entity except, AABB box, Predicate<? super Entity> keep) {
-			return List.of();
+			return entities.stream().filter(e -> e != except && e.getBoundingBox().intersects(box) && keep.test(e)).toList();
 		}
 
 		@Override
 		public <T extends Entity> List<T> getEntities(EntityTypeTest<Entity, T> type, AABB box, Predicate<? super T> keep) {
-			return List.of();
+			List<T> found = new ArrayList<>();
+			for (Entity e : entities) {
+				T cast = type.tryCast(e);
+				if (cast != null && e.getBoundingBox().intersects(box) && keep.test(cast)) found.add(cast);
+			}
+			return found;
 		}
 	}
 
@@ -593,6 +873,21 @@ public final class FakeClient {
 		}
 	}
 
+	/** 地上的掉落物：出現時就落在被挖掉那一格正下方第一個不是空氣的方塊上，之後不會動。 */
+	private static class Drop extends ItemEntity {
+		ItemStack stack;
+		long born;
+
+		Drop() {
+			super((EntityType<? extends ItemEntity>) null, (Level) null);
+		}
+
+		@Override
+		public ItemStack getItem() {
+			return stack;
+		}
+	}
+
 	/** 浮標：位置由 {@link FakeClient#tickHook} 決定；咬鉤與否走正式程式讀的那個介面(遊戲裡由 Mixin 接到 {@code biting} 欄位)。 */
 	private static class Hook extends FishingHook implements FishingHookAccessor {
 		boolean bitten;
@@ -650,10 +945,38 @@ public final class FakeClient {
 			return true;
 		}
 
+		/** 眼睛所在那一格的流體(原版看的是眼睛高度有沒有低於液面，這裡整格都算)。 */
+		@Override
+		public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {
+			return world.getFluidState(BlockPos.containing(getEyePosition())).is(fluid);
+		}
+
+		/** 原版問的是連線的玩家名單；這裡固定是生存模式。 */
+		@Override
+		public boolean isSpectator() {
+			return false;
+		}
+
+		@Override
+		public boolean isCreative() {
+			return false;
+		}
+
 		/** 原版讀的是鍵盤輸入；視線檢查({@code CollisionContext.of})會問。 */
 		@Override
 		public boolean isShiftKeyDown() {
 			return false;
+		}
+	}
+
+	/** 連線：原版自己送的封包(換快捷列格子、轉頭)收下不處理；會改變世界的操作都走 {@link Clicks}。 */
+	private static class Net extends net.minecraft.client.multiplayer.ClientPacketListener {
+		Net() {
+			super(null, null, null);
+		}
+
+		@Override
+		public void send(net.minecraft.network.protocol.Packet<?> packet) {
 		}
 	}
 
@@ -672,6 +995,26 @@ public final class FakeClient {
 		@Override
 		public InteractionResult useItem(Player p, InteractionHand hand) {
 			return owner.useItem();
+		}
+
+		@Override
+		public InteractionResult interact(Player p, Entity target, net.minecraft.world.phys.EntityHitResult hit, InteractionHand hand) {
+			return owner.interact(target);
+		}
+
+		@Override
+		public boolean startDestroyBlock(BlockPos pos, Direction face) {
+			return owner.startBreak(pos);
+		}
+
+		@Override
+		public boolean continueDestroyBlock(BlockPos pos, Direction face) {
+			return owner.continueBreak(pos);
+		}
+
+		@Override
+		public void stopDestroyBlock() {
+			owner.stopBreak();
 		}
 	}
 }

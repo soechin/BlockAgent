@@ -1,0 +1,124 @@
+package blockagent.game.tasks.gather;
+
+import blockagent.core.Event;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真正的 {@link MineTask} 不進遊戲從開工跑到結案：石頭平地上露著一塊鐵礦，玩家拿著石鎬站在幾格外。
+ * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ */
+class MineTaskFlowTest {
+	private static final BlockPos ORE = new BlockPos(6, 64, 0);
+
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	private static final class Site {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		MineTask task;
+
+		Site() {
+			c.floor(-8, -8, 12, 8, 63, Blocks.STONE);
+			c.block(ORE, Blocks.IRON_ORE);
+			c.drops(Blocks.IRON_ORE, Items.RAW_IRON, 1);
+			c.give(0, Items.STONE_PICKAXE, 1);
+			c.ticksPerBlock = 5;
+		}
+
+		void start(int count) {
+			task = new MineTask(h.kit, List.of(Blocks.IRON_ORE), "iron_ore", count, 16, false);
+			assertTrue(h.start(task).isOk());
+		}
+
+		Event finish(int limit) {
+			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress() + " sent=" + c.sent);
+			List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+			assertEquals(1, ended.size(), "結案只回報一次");
+			return ended.get(0);
+		}
+	}
+
+	@Test
+	void walksToTheOreDigsItAndPicksUpTheDrop() {
+		Site s = new Site();
+		s.start(1);
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		// 石鎬挖鐵礦每 tick 4 / 3 / 30，第 23 下挖掉
+		assertEquals(List.of("t12 start_break 6, 64, 0", "t35 stop_break 6, 64, 0"), s.c.sent);
+		assertEquals(2, s.h.nav.started, "走近一次、走去撿一次");
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.dropsOnGround().isEmpty());
+	}
+
+	@Test
+	void minesASecondOreAfterTheBreakDelay() {
+		Site s = new Site();
+		s.c.block(new BlockPos(6, 64, 3), Blocks.IRON_ORE);
+		s.start(2);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
+		// 挖掉一格後原版停 5 tick 才累積下一格的進度
+		assertEquals(List.of("t12 start_break 6, 64, 0", "t35 stop_break 6, 64, 0", "t36 start_break 6, 64, 3", "t64 stop_break 6, 64, 3"), s.c.sent);
+		assertEquals(2, s.c.count(Items.RAW_IRON));
+	}
+
+	@Test
+	void aReflexMidDigLetsGoAndTheDigStartsOverAfterwards() {
+		Site s = new Site();
+		s.start(1);
+		s.h.ticks(20);
+		s.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		s.h.ticks(30);
+		assertEquals(List.of("t12 start_break 6, 64, 0", "t20 abort_break 6, 64, 0"), s.c.sent, "被接手時放開左鍵");
+		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
+		s.h.reflexEnds();
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(List.of("t51 start_break 6, 64, 0", "t74 stop_break 6, 64, 0"), s.c.sent.subList(2, 4), "進度不保留，重新挖 23 下");
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+	}
+
+	@Test
+	void withoutAToolThatYieldsTheDropItDoesNotDig() {
+		Site s = new Site();
+		s.c.give(0, Items.AIR, 0);
+		s.start(1);
+
+		Event failed = s.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(s.c.sent.isEmpty());
+	}
+}
