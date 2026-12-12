@@ -143,27 +143,27 @@
 ## 測試穩定度
 
 - [ ] **R101. 時過時不過的遊戲測試情境**
-  - **現況** 下列情境在沒有改動時也會偶爾失敗，多數是戰況本身的變異。加速下固定失敗的情境另列在 [DEV_RULES.md](DEV_RULES.md) §4。通過率用 `bin/flaky-rate <情境> --repeat 10` 量。
+  - **現況** 下列情境在沒有改動時也會偶爾失敗，多數是戰況本身的變異。加速下固定失敗的情境另列在 [DEV_RULES.md](DEV_RULES.md) §4。通過率用 `bin/flaky-rate <情境> --repeat 10` 量。`bin/verify` 讀這張表：失敗的情境重跑通過，而且首次的失敗訊息含有該列最後一欄的任一段文字，才算已知的偶發；同一個情境出現表裡沒有的失敗訊息算新的偶發。新增一列時從失敗訊息抄一段固定的文字(斷言的說明)填進最後一欄。
 
-    | 情境 | 失敗時的症狀 | 線索與待辦 |
-    |---|---|---|
-    | `MobCombatGameTest/mixed_nether` | 舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；剩一隻沒處理就收手 | 三種各自是戰術缺口還是可接受的變異；可接受的改成統計式斷言(重複數次、要求通過率) |
-    | `MobCombatGameTest/evoker_pursuit` | 沒打死喚魔者：惱鬼一出現就轉去防守(`guard_pursuer`、`wait_for_flyer`)，打到本體的時間拖得很長；或打一陣子後判定打不贏而脫身。另有整場沒打到本體、原因不明的一種 | 惱鬼纏身時要不要仍優先壓本體；脫身後放著會持續召喚的怪怎麼處理；沒交手的那種等測試印出的診斷(喚魔者的位置、目標、視線與行動記錄) |
-    | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍全程沒靠近，沒有機會邊退邊射 | 查殭屍為什麼不追 |
-    | `DragonGameTest/realistic_end_island` | 收尾時被龍拍飛摔死；走到射無籠水晶的位置時站進龍息，`shoot` 一開始就被躲龍息反射打斷，測試不會重射 | 收尾時離龍的距離與落點。用 `-PtestRepeat` 重複時第二次起無籠水晶已被射掉而失敗，不算缺陷 |
-    | `DragonGameTest/enderman` | 低血開局先進食，60 秒內沒打死 | 失敗時印出終界使者的位置與交手記錄 |
-    | `DragonGameTest/gateway_trip` | 用 `-PtestRepeat` 在同一個世界重跑時，第二次起要墊高到門下的站位卻原地卡住，被脫困反射(`stuck_10s`、`unstuck_failed=3`)打斷 | Baritone 的走位，隨 R93 |
-    | `DragonGameTest/melee_crystal_on_pillar` | 放好掩體後停在出手階段，60 秒內沒打掉水晶 | 未查 |
-    | `MobCombatGameTest/ghast_no_bow` | 30 秒內沒有進入自衛 | 失敗時印出地獄幽靈的目標與距離 |
-    | `MobCombatGameTest/piglin` | 弩手豬布林走到 7.3 格才觸發自衛(應在 8 格外) | 未查 |
-    | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 |
-    | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 |
-    | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 |
-    | `MobCombatGameTest/ravager` | 40 秒內沒打死劫毀獸(完整回歸裡 1 次，重跑通過) | 未查 |
-    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 1/20)：`lost=stuck_outside`、`stopped=out_of_leads`，出門時牛已在門外 | 未查：牛是在帶進欄的途中就沒跟進門，還是等 `settle` 時從開著的門走出去 |
-    | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`)；剪下的羊毛落在柵欄頂上而回報 `drops_left=`(約 1/40，例 `10,-59,1`) | 跑掉的見 R84；落在柵欄頂上的羊毛從欄內撿不撿得到未查，撿不到的話讓測試接受這種 `drops_left` |
-    | `TaskGameTest/precious_tool_protection` | 10 倍速下單獨跑每次都失敗(挖地獄岩沒有優先用鐵鎬，或附魔鑽石鎬有損耗)；接在 `@mine` 其他情境後面時第 1 次通過、重複的幾次失敗 | 未查；先確認原速下會不會失敗，只在加速下失敗就列進 [DEV_RULES.md](DEV_RULES.md) §4 |
-    | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 |
+    | 情境 | 失敗時的症狀 | 線索與待辦 | 失敗訊息(判定已知偶發時比對) |
+    |---|---|---|---|
+    | `MobCombatGameTest/mixed_nether` | 舉盾時仍被烈焰使者的火球點燃；被著火的殭屍打到而著火；剩一隻沒處理就收手 | 三種各自是戰術缺口還是可接受的變異；可接受的改成統計式斷言(重複數次、要求通過率) | `混戰不應著火` `混戰應活下來並打死全部` |
+    | `MobCombatGameTest/evoker_pursuit` | 沒打死喚魔者：惱鬼一出現就轉去防守(`guard_pursuer`、`wait_for_flyer`)，打到本體的時間拖得很長；或打一陣子後判定打不贏而脫身。另有整場沒打到本體、原因不明的一種 | 惱鬼纏身時要不要仍優先壓本體；脫身後放著會持續召喚的怪怎麼處理；沒交手的那種等測試印出的診斷(喚魔者的位置、目標、視線與行動記錄) | `喚魔者交手應每場都打到本體` |
+    | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍全程沒靠近，沒有機會邊退邊射 | 查殭屍為什麼不追 | `被殭屍追時應邊拉弓邊退` |
+    | `DragonGameTest/realistic_end_island` | 收尾時被龍拍飛摔死；走到射無籠水晶的位置時站進龍息，`shoot` 一開始就被躲龍息反射打斷，測試不會重射；墊高到籠柱頂試了 3 次都沒上去(未查) | 收尾時離龍的距離與落點。用 `-PtestRepeat` 重複時第二次起無籠水晶已被射掉而失敗，不算缺陷 | `應用弓射爆無籠終界水晶` `reflex=breath_avoid` `應墊高到籠柱頂` |
+    | `DragonGameTest/enderman` | 低血開局先進食，60 秒內沒打死 | 失敗時印出終界使者的位置與交手記錄 | `秒內應打死惹毛的終界使者` |
+    | `DragonGameTest/gateway_trip` | 用 `-PtestRepeat` 在同一個世界重跑時，第二次起要墊高到門下的站位卻原地卡住，被脫困反射(`stuck_10s`、`unstuck_failed=3`)打斷 | Baritone 的走位，隨 R93 | `應穿過主島的門到外圍島` |
+    | `DragonGameTest/melee_crystal_on_pillar` | 放好掩體後停在出手階段，60 秒內沒打掉水晶 | 未查 | `應放掩體後近戰打掉水晶` |
+    | `MobCombatGameTest/ghast_no_bow` | 30 秒內沒有進入自衛 | 失敗時印出地獄幽靈的目標與距離 | `沒弓被地獄幽靈攻擊時應舉盾` |
+    | `MobCombatGameTest/piglin` | 弩手豬布林走到 7.3 格才觸發自衛(應在 8 格外) | 未查 | `遠程豬布林弩手應在近戰範圍` |
+    | `MeleeGameTest/flank_melee` | 打完骷髏與殭屍後，被背後著火的殭屍打到而著火 | 查是哪一下沒擋到 | `背後著火的殭屍不應打到自己` |
+    | `RangedGameTest/bow_button` | 箭落在預期的那一格，按鈕卻沒被觸發 | 查是箭擦過按鈕的碰撞箱，還是測試看按鈕狀態的時機 | `按鈕應被箭按下` |
+    | `ItemGameTest/smithing_trim` | 重複紋飾被拒後材料沒算回背包(多組一起跑時) | 未查 | `失敗時東西應收回背包` |
+    | `MobCombatGameTest/ravager` | 40 秒內沒打死劫毀獸(完整回歸裡 1 次，重跑通過) | 未查 | `秒內應打死劫毀獸` |
+    | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 1/20)：`lost=stuck_outside`、`stopped=out_of_leads`，出門時牛已在門外 | 未查：牛是在帶進欄的途中就沒跟進門，還是等 `settle` 時從開著的門走出去 | `應把牛牽進圍欄` |
+    | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`)；剪下的羊毛落在柵欄頂上而回報 `drops_left=`(約 1/40，例 `10,-59,1`) | 跑掉的見 R84；落在柵欄頂上的羊毛從欄內撿不撿得到未查，撿不到的話讓測試接受這種 `drops_left` | `不該有羊跑掉` `不該有牛跑出去` `留 2 頭成年牛與小牛` |
+    | `TaskGameTest/precious_tool_protection` | 10 倍速下單獨跑每次都失敗(挖地獄岩沒有優先用鐵鎬，或附魔鑽石鎬有損耗)；接在 `@mine` 其他情境後面時第 1 次通過、重複的幾次失敗 | 未查；先確認原速下會不會失敗，只在加速下失敗就列進 [DEV_RULES.md](DEV_RULES.md) §4 | `挖地獄岩應優先用鐵鎬` |
+    | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 | `應該走過去把羊剪了` |
 
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 

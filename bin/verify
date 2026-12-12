@@ -101,28 +101,34 @@ def rounds(cases, directory):
 
 
 def known_flaky():
-    """Cases REVIEW.md R101 lists as failing now and then without a change."""
+    """REVIEW.md R101: for each case that fails now and then, the failure messages already on record."""
     text = REVIEW.read_text(encoding="utf-8") if REVIEW.exists() else ""
     entry = re.search(r"\*\*R101\..*?(?=\n- \[ \] \*\*R\d|\Z)", text, re.S)
-    rows = re.findall(r"^\s*\| (`[^|]*) \|", entry[0], re.M) if entry else []
-    return {name for row in rows for name in re.findall(r"`(?:\w+/)?(\w+)`", row)}
+    known = {}
+    for row in re.findall(r"^\s*\| (`.*) \|$", entry[0], re.M) if entry else []:
+        cells = row.split(" | ")
+        marks = re.findall(r"`([^`]+)`", cells[-1]) if len(cells) > 3 else []
+        for name in re.findall(r"`(?:\w+/)?(\w+)`", cells[0]):
+            known.setdefault(name, []).extend(marks)
+    return known
 
 
 def verdicts(first, retry, known):
-    """One line per case that failed: what it said, whether one more try passed, whether R101 knows it."""
+    """One line per case that failed: what it said, whether one more try passed, whether R101 has that message."""
     again = {n for r in retry for n in r["failed"]}
     broken = any(r["errors"] or r["exit"] and not r["failed"] for r in retry)
     out = {}
     for name, reasons in sorted((n, v) for r in first for n, v in r["failed"].items()):
+        listed = any(mark in reasons[0] for mark in known.get(name, []))
         if name in again or broken or not retry:
             kind = "failed"
         else:
-            kind = "known_flaky" if name in known else "new_flaky"
-        out[name] = dict(kind=kind, first=reasons[0], known=name in known)
+            kind = "known_flaky" if listed else "new_flaky"
+        out[name] = dict(kind=kind, first=reasons[0], known=listed)
     return out
 
 
-LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，不在 R101 的已知清單(新的偶發，要查)",
+LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，R101 沒有這種失敗訊息(新的偶發，要查)",
           "known_flaky": "重跑通過，R101 已知的偶發"}
 
 
@@ -176,7 +182,7 @@ def main():
     latest.write_text(report)
     print(report)
     for name, v in found.items():
-        listed = "(R101 已列)" if v["kind"] == "failed" and v["known"] else ""
+        listed = "(R101 有這種失敗訊息)" if v["kind"] == "failed" and v["known"] else ""
         print(f"{name}：{LABELS[v['kind']]}{listed}；首次：{v['first']}")
     if stuck:
         print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
