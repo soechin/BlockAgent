@@ -12,6 +12,8 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -83,10 +85,10 @@ class DepositTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=deposit stored=cobblestone:40,wheat:12 left=none kept=none chests=2 "
 			+ "per_chest=\"4,64,0 other cobblestone:40 free=26; 4,64,3 other wheat:12 free=26\" "), done.text());
-		// 先各開一次看內容，再各開一次放東西；鵝卵石併進已經有鵝卵石的那一箱
+		// 先各開一次看內容，再各開一次放東西，放完等伺服器沒有改回去才關；鵝卵石併進已經有鵝卵石的那一箱
 		assertEquals(List.of("t1 use air on 4, 64, 0 west", "t7 close", "t8 use air on 4, 64, 3 west", "t14 close",
-			"t15 use air on 4, 64, 0 west", "t21 click slot 27 button 0 PICKUP", "t21 click slot 0 button 0 PICKUP", "t21 close",
-			"t22 use air on 4, 64, 3 west", "t28 click slot 28 button 0 PICKUP", "t28 click slot 0 button 0 PICKUP", "t28 close"), s.c.sent);
+			"t15 use air on 4, 64, 0 west", "t21 click slot 27 button 0 PICKUP", "t21 click slot 0 button 0 PICKUP", "t27 close",
+			"t28 use air on 4, 64, 3 west", "t34 click slot 28 button 0 PICKUP", "t34 click slot 0 button 0 PICKUP", "t40 close"), s.c.sent);
 		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(12, Store.count(s.empty, Items.WHEAT));
 		assertEquals(0, s.c.count(Items.COBBLESTONE) + s.c.count(Items.WHEAT));
@@ -101,9 +103,7 @@ class DepositTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		// 同一箱裡兩種物品的先後不固定，只比箱數、空格與跳過的原因
-		assertTrue(done.text().contains(" chests=1 per_chest=\"4,64,3 other "), done.text());
-		assertTrue(done.text().contains(" free=25\" skipped=\"4,64,0 cannot_open\" "), done.text());
+		assertTrue(done.text().contains(" chests=1 per_chest=\"4,64,3 other cobblestone:40,wheat:12 free=25\" skipped=\"4,64,0 cannot_open\" "), done.text());
 		assertEquals(List.of("t1 use air on 4, 64, 0 west", "t21 use air on 4, 64, 0 west", "t41 use air on 4, 64, 0 west"), s.c.sent.subList(0, 3));
 		assertEquals(10, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(40, Store.count(s.empty, Items.COBBLESTONE));
@@ -120,5 +120,23 @@ class DepositTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(12, Store.count(s.empty, Items.WHEAT));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {0, 1, 3, DepositTask.STORE_SETTLE_TICKS})
+	void clicksTheServerBouncesAreNotCountedAsStored(int serverDelay) {
+		Store s = new Store();
+		s.c.bounceClicks = true;
+		s.c.serverDelay = serverDelay;
+		s.start();
+
+		Event failed = s.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=deposit code=NO_STATION stored=none "), failed.text());
+		assertTrue(failed.text().contains("| stored nothing: the server put the items back; left=cobblestone:40,wheat:12 kept=none chests=2 "), failed.text());
+		assertEquals(10, Store.count(s.stones, Items.COBBLESTONE));
+		assertEquals(40, s.c.count(Items.COBBLESTONE));
+		assertEquals(12, s.c.count(Items.WHEAT));
 	}
 }

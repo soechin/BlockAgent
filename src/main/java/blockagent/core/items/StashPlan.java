@@ -4,6 +4,7 @@ package blockagent.core.items;
 import blockagent.core.Survival;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -160,8 +161,9 @@ public final class StashPlan {
 			fill(key, order, left, stackOf.get(key), free, room, counts, out);
 		}
 		List<Map<StackKey, Integer>> perChest = new ArrayList<>(n);
-		for (Map<StackKey, Integer> m : out) perChest.add(Map.copyOf(m));
-		return new Plan(List.copyOf(perChest), Map.copyOf(left));
+		// 保留照背包順序分配的先後：任務照這個順序放，回報的物品順序才每次一樣
+		for (Map<StackKey, Integer> m : out) perChest.add(Collections.unmodifiableMap(m));
+		return new Plan(List.copyOf(perChest), Collections.unmodifiableMap(left));
 	}
 
 	/** 分數 &gt; 0 的箱子，分數高的先、同分照原順序。 */

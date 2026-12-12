@@ -136,7 +136,6 @@
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
   - **驗收**　目標仍在但無路時，`BarterTask.conclude` 回 `PATH_BLOCKED` 並提示清路或走近。目標消失或超出範圍才回 `NOT_FOUND`。
 
-- [ ] **R126. 伺服器彈回容器點擊時，存放仍回報已存入**
-  - `DepositTask.putSlot` 點完當下就讀箱子格子的數量，那是客戶端自己的預測。伺服器不接受(例如箱子受保護)時稍後整個畫面被改回去，任務仍回 `stored=...`，還會再排一輪重存。離線重現：`FakeClient.bounceClicks = true` 跑 `DepositTaskFlowTest` 的場地，箱子與背包都沒變卻回 `stored=cobblestone:80,wheat:12`。
-  - 放完後等畫面靜下來(`MenuSettle`)再以箱子實際的增減計數。先量本機與遠端伺服器重送畫面要幾個 tick，確認 `MenuSettle.QUIET_TICKS` 夠不夠。同一箱裡各物品的回報順序每次不同，一併固定。
-  - **驗收**　點擊被彈回時 `stored` 不含沒存進去的數量，剩下的列在 `left`。有離線測試。
+- [ ] **R126. 量遠端伺服器彈回容器點擊要幾個 tick**
+  - `DepositTask.STORE_SETTLE_TICKS` 是 6 tick，依一個來回的時間推算，遠端伺服器沒有量過。彈回比它晚到時，存放仍會算成已存入。
+  - **驗收**　在有延遲的伺服器上量畫面被重送的 tick 數，據此保留或調整數值，結果寫回註解。

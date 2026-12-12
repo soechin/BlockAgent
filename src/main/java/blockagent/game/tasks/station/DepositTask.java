@@ -50,6 +50,13 @@ import java.util.Set;
 public final class DepositTask extends Task {
 	/** 關上一個箱子後隔幾個 tick 再去開下一個：讓伺服器先收到關閉，下一次右鍵才不會被當成還開著畫面(1 tick 即足夠)。 */
 	private static final int BETWEEN_CHESTS_TICKS = 1;
+	/**
+	 * 放完東西等幾個 tick 再數箱子裡實際多了多少。伺服器接受點擊時不會回應，不接受才重送整個畫面
+	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handleContainerClick} 的 {@code sendAllDataToRemote})，所以只能等一個來回的時間：
+	 * 送出到伺服器處理最多 1 tick，加上來回的網路延遲。6 tick(0.3 秒)涵蓋到約 250 毫秒的延遲；更慢的伺服器彈回時仍會算成已存入。
+	 * 遠端伺服器實際要幾個 tick 沒有量過。
+	 */
+	static final int STORE_SETTLE_TICKS = 6;
 
 	/** 預設找多遠的箱子(16 格)。設計取捨：只收身邊這一區的倉庫；更遠的由 AI 給 radius(上限 {@link #MAX_RADIUS})。 */
 	public static final int DEFAULT_RADIUS = 16;
@@ -84,6 +91,8 @@ public final class DepositTask extends Task {
 	private final Map<BlockPos, StashPlan.ChestView> views = new LinkedHashMap<>();
 	private final Map<BlockPos, String> skipped = new LinkedHashMap<>();
 	private final Map<BlockPos, Map<String, Integer>> storedAt = new LinkedHashMap<>();
+	/** 放進箱子的東西有被伺服器改回去的。 */
+	private boolean undone;
 	private final Map<String, Integer> stored = new LinkedHashMap<>();
 	private final Deque<BlockPos> queue = new ArrayDeque<>();
 	private Map<BlockPos, Map<StashPlan.StackKey, Integer>> assigned = Map.of();
@@ -154,7 +163,7 @@ public final class DepositTask extends Task {
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "unreachable"))
 			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "chest screen was closed at " + Fmt.pos(pos) + "; " + summary(mc))
 				.hint("call deposit again"));
-		Step visit = Steps.guard(this::stillUsable, Steps.seq(chest.walkAndOpen(), chest.whileOpen(this::work)));
+		Step visit = Steps.guard(this::stillUsable, Steps.seq(chest.walkAndOpen(), chest.whileOpen(work())));
 		return Steps.seq(Steps.mapFailure(visit, this::skipUnusable), Wait.until(_ -> true).atLeast(BETWEEN_CHESTS_TICKS));
 	}
 
@@ -198,10 +207,35 @@ public final class DepositTask extends Task {
 		return true;
 	}
 
-	/** 箱子開著：存放階段先把分到的放進去，再記下它現在的內容，關上。 */
-	private Outcome work(Minecraft mc) {
+	/**
+	 * 箱子開著：存放階段先把分到的放進去，等畫面與伺服器對齊，再以箱子實際多出來的數量計數；最後記下它現在的內容，關上。
+	 * 點完當下看到的只是客戶端自己的預測，伺服器不接受時(例如箱子受保護)會把整個畫面改回去。
+	 */
+	private Step work() {
+		Map<String, Integer> before = new LinkedHashMap<>();
+		Map<String, Integer> put = new LinkedHashMap<>();
+		return Steps.seq(
+			Steps.run(mc -> {
+				if (!storing) return;
+				AbstractContainerMenu m = mc.player.containerMenu;
+				before.putAll(view(m).counts());
+				store(mc, m, assigned.getOrDefault(current, Map.of()), put);
+			}),
+			Steps.defer(() -> put.isEmpty() ? null : Wait.until(_ -> true).atLeast(STORE_SETTLE_TICKS)),
+			mc -> record(mc, before, put));
+	}
+
+	/** 這一箱實際存進去的：每種物品取「放進去的數量」與「箱子多出來的數量」較小者。 */
+	private Outcome record(Minecraft mc, Map<String, Integer> before, Map<String, Integer> put) {
 		AbstractContainerMenu m = mc.player.containerMenu;
-		if (storing) store(mc, m, assigned.getOrDefault(current, Map.of()));
+		Map<String, Integer> now = view(m).counts();
+		put.forEach((id, amount) -> {
+			int kept = Math.min(amount, now.getOrDefault(id, 0) - before.getOrDefault(id, 0));
+			if (kept < amount) undone = true;
+			if (kept <= 0) return;
+			storedAt.computeIfAbsent(current, _ -> new LinkedHashMap<>()).merge(id, kept, Integer::sum);
+			stored.merge(id, kept, Integer::sum);
+		});
 		views.put(current, view(m));
 		visited++;
 		markProgress();
@@ -210,10 +244,9 @@ public final class DepositTask extends Task {
 		return Outcome.OK;
 	}
 
-	/** 把分到這個箱子的物品放進去：每格只動該存的數量，先補未滿的堆疊再用空格。 */
-	private void store(Minecraft mc, AbstractContainerMenu m, Map<StashPlan.StackKey, Integer> want) {
+	/** 把分到這個箱子的物品放進去：每格只動該存的數量，先補未滿的堆疊再用空格。放了多少(客戶端的預測)記在 {@code put}。 */
+	private void store(Minecraft mc, AbstractContainerMenu m, Map<StashPlan.StackKey, Integer> want, Map<String, Integer> put) {
 		Inventory inv = mc.player.getInventory();
-		Map<String, Integer> here = storedAt.computeIfAbsent(current, _ -> new LinkedHashMap<>());
 		for (var e : want.entrySet()) {
 			int left = e.getValue();
 			int[] amounts = storeAmounts(mainStacks(inv), keeps, forces);
@@ -224,11 +257,9 @@ public final class DepositTask extends Task {
 				int moved = putSlot(mc, m, slot, Math.min(left, amounts[i]));
 				if (moved <= 0) continue;
 				left -= moved;
-				here.merge(e.getKey().id(), moved, Integer::sum);
-				stored.merge(e.getKey().id(), moved, Integer::sum);
+				put.merge(e.getKey().id(), moved, Integer::sum);
 			}
 		}
-		if (here.isEmpty()) storedAt.remove(current);
 	}
 
 	/**
@@ -297,6 +328,10 @@ public final class DepositTask extends Task {
 
 	private Outcome finish(Minecraft mc) {
 		summaryText = summary(mc);
+		if (stored.isEmpty() && undone) {
+			return Outcome.rejected(ErrorCode.NO_STATION, "stored nothing: the server put the items back; " + summaryText)
+				.hint("these chests do not accept items from you (they may be protected): use other chests");
+		}
 		if (stored.isEmpty() && !loads(mc.player.getInventory()).isEmpty()) {
 			return Outcome.unmet(ErrorCode.NO_STATION, "stored nothing; " + summaryText)
 				.hint("the chests are full or could not be opened: place another chest nearby, or drop junk");
