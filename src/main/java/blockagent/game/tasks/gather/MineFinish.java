@@ -40,11 +40,15 @@ import net.minecraft.world.phys.AABB;
  * 每一段都有自己的時限，做不完就往下一段走，不算失敗。
  */
 final class MineFinish {
-	/** 在地面撿掉落物給一次挖掘的時間(15 秒；未驗證)，避免為了零星掉落物停留過久。 */
+	/** 在地面撿掉落物合計最多 15 秒。設計取捨：不為了零星掉落物停留過久，代價是散得遠或要繞路的掉落物會留在地上(回報裡會列出)。 */
 	private static final int PICKUP_TICKS = 15 * 20;
 	/** 高處樹葉卡掉落物時可能需分段搭柱並逐層打破樹葉，收尾上限放寬至 30 秒。 */
 	private static final int PICKUP_HIGH_TICKS = 30 * 20;
-	/** 最後一格挖掉後多等 6 tick(約 300 ms 的同步緩衝；未驗證)，更晚到的物品可能漏撿。 */
+	/**
+	 * 最後一格挖掉後最多等 6 tick 讓掉落物出現，看到就不等。伺服器在挖掉方塊的同一次處理裡生成掉落物
+	 * (javap 26.3 {@code ServerPlayerGameMode.destroyBlock} → {@code Block.playerDestroy} → {@code dropResources})，客戶端晚一個來回看到。
+	 * 設計取捨：6 tick 涵蓋 300 ms 的來回延遲，更慢的連線會漏撿最後一格的掉落物。
+	 */
 	private static final int PICKUP_SPAWN_WAIT_TICKS = 6;
 	/** 打掉樹葉後等掉落物落下，一次最多 2 秒。 */
 	private static final int HIGH_FALL_WAIT_TICKS = 40;

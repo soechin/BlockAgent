@@ -92,7 +92,7 @@ public final class HarvestTask extends Task {
 	static final int ITEM_PICKUP_DELAY_TICKS = 10;
 	/**
 	 * 站在旁邊撿直立作物與甜莓最多 3 秒：過了撿拾延遲還在附近的掉落物是彈出撿拾範圍的，走到撿得到的位置去撿；
-	 * 3 秒夠走一兩格(未驗證)，再撿不到就留著。
+	 * 走路每 tick 約 0.22 格({@code Survival.WALK_SPEED})，走一兩格只要十 tick 左右；3 秒是設計取捨，留給起步與繞過作物，再撿不到就留著。
 	 */
 	static final int SIDE_PICKUP_MAX_TICKS = 60;
 

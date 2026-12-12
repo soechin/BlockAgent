@@ -30,8 +30,13 @@ import net.minecraft.world.item.ItemStack;
 
 /** 對生物用手上的物品(use_on_entity)：剪羊毛、餵食繁殖、拴繩、擠奶…，用完撿起掉在旁邊的東西。 */
 public final class UseEntityTask extends EntityTask {
-	/** 連續這麼久沒撿到新的掉落物就不撿了(3 秒；未驗證)，撿到一個就重算。 */
-	private static final int COLLECT_TICKS = 60;
+	/**
+	 * 連續這麼久沒撿到新的掉落物就不撿了(5 秒)，撿到一個就重算。下限是撿拾延遲 10 tick
+	 * (javap 26.3 {@code Entity.spawnAtLocation} → {@code ItemEntity.setDefaultPickUpDelay})加上走 {@link Loot#RADIUS_SQUARED} 那 2.5 格的十幾 tick。
+	 * 量測(shear_collects_wool，10 倍速)：羊毛掉在推不動的羊另一側時要繞過去，80 次裡 5 次整個情境多花約 45 tick；
+	 * 期限 60 tick 時 38/40 通過(失敗都是這種情況)，放寬後 80/80。取 100 tick，比量到最慢的多留約一半。
+	 */
+	private static final int COLLECT_TICKS = 100;
 
 	private final Item item; // null=空手
 	private Map<String, Integer> before;

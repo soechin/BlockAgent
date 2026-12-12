@@ -43,12 +43,13 @@
   - **完成條件** 未定的行為與 `nextWell` 的可能缺陷都有結論並有測試；`tillConfirmed` 的註解與實際機制一致。
 
 - [ ] **R119. 標「未驗證」的常數還沒有找依據**
-  - **位置** `src/main` 中註解含「未驗證」的常數(64 處，`grep -rn "未驗證" src/main/java`)
+  - **位置** `src/main` 中註解含「未驗證」的常數(60 處，`grep -rn "未驗證" src/main/java`)
   - **現況**
-    - 已查過原版(javap 26.3)並把依據寫回註解的不再標「未驗證」：挖掘期限(`HarvestTask.BREAK_GIVE_UP_TICKS`、`MineTask.MAX_DIG_TICKS`)、引誘與拴繩的停等距離(`HerdPlan`)、繁殖的走近期限、釣魚收竿後的等待、掉落物的歸屬範圍與時間(`Loot`)、放置前的等待(`PlaceTask`)、`FillCommands` 與 `LightAreaTask` 的上限。
+    - 已查過原版(javap 26.3)並把依據寫回註解的不再標「未驗證」：挖掘期限(`HarvestTask.BREAK_GIVE_UP_TICKS`、`MineTask.MAX_DIG_TICKS`)、引誘與拴繩的停等距離(`HerdPlan`)、繁殖的走近期限、釣魚收竿後的等待、掉落物的歸屬範圍與時間(`Loot`)、放置前的等待(`PlaceTask`)、`FillCommands` 與 `LightAreaTask` 的上限、撿掉落物的等待(`MineFinish`、`HarvestTask.SIDE_PICKUP_MAX_TICKS`)。
+    - 量測後改了數值的一處：`UseEntityTask.COLLECT_TICKS` 從 60 改成 100 tick。`shear_collects_wool` 在 60 tick 時 38/40 通過，失敗都是羊毛掉在推不動的羊另一側、繞過去超過期限；改成 100 後 80/80。
     - 查到與原本註解不符的一處：挖掘期限的註解說留了餘裕給「跳著或泡在水裡挖」，但原版離地或頭在水裡各慢 5 倍，`BREAK_GIVE_UP_TICKS`(100 tick)與 `MAX_DIG_TICKS`(15 秒)都撐不到，遇到就會放棄。註解已改成實際涵蓋的範圍；期限要不要放寬、或開挖前先確認站在地上，還沒決定。
-    - 剩下 64 處依處理方式大致分成：
-      - 等待、逾時、重試的期限(約 35 處)：`PenDoor`、`PenGate`、`HerdTask`、`LivestockTask`、`DigTunnelTask`、`FishTask`、`FarmTask`、`MineFinish`、`UseEntityTask`、`BarterTask`、`TradeTask`、`ClearAreaTask`、`CrystalTask`、`Confirm.LEASH`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
+    - 剩下 60 處依處理方式大致分成：
+      - 等待、逾時、重試的期限(約 31 處)：`PenDoor`、`PenGate`、`HerdTask`、`LivestockTask`、`DigTunnelTask`、`FishTask`、`FarmTask`、`BarterTask`、`TradeTask`、`ClearAreaTask`、`CrystalTask`、`Confirm.LEASH`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
       - 距離、半徑、站位的餘裕(約 15 處)：`HerdPlan.LURE_RESUME`、`NUDGE_MARGIN`、`HerdTask` 的找動物半徑與換目的地距離、`LivestockTask.SWEEP_MARGIN`、`CrystalTask`、`WriteSignTask`、`FarmTask` 的找水與撿拾範圍、`DepositTask` 的找箱子半徑、`PenScan`。
       - 數量上限與回報長度(約 10 處)：`HerdTask` 的批次與輪數、`DepositTask`、`PlantLayout`、`LightScan`、`SpawnLight`、`BlueprintPlacer`、`RemoveScaffold`、`PlantTask`。
       - 評分權重(約 4 處)：`CrystalCover`、`GatewayTask`、`Hazards` 的成片火門檻。
@@ -59,7 +60,7 @@
     4. 取決於動物、戰況等實際互動：用 `bin/flaky-rate` 或 無圖形伺服器的 `PenExperiment`([DEV_RULES.md](DEV_RULES.md) §4)量，寫下量到的數字。
     5. 純粹的策略或顯示取捨：寫明目標與代價，改標「設計取捨」。
 
-    下一批先做偶發情境會經過的路徑：`PenDoor` 與 `PenGate` 的期限(R122)、`HerdTask` 的停等與卡門判定、`MineFinish` 與 `UseEntityTask` 的撿拾等待(對照 `ItemEntity.setDefaultPickUpDelay` = 10)。只換標籤不算處理。
+    下一批先做偶發情境會經過的路徑：`PenDoor` 與 `PenGate` 的期限(R122)、`HerdTask` 的停等與卡門判定。這些取決於動物怎麼動，要用 `bin/flaky-rate` 做改值前後的對照，不能只查原版。只換標籤不算處理。
   - **完成條件** `src/main` 沒有標「未驗證」的常數：每個不是有原版出處、公式或量測數字，就是標明為設計取捨。
 
 - [ ] **R120. 遊戲驗證一輪要 5 到 12 分鐘，時間幾乎都在情境本體**
@@ -182,7 +183,6 @@
     | `TaskGameTest/herd_lead_into_pen` | 牛沒進圍欄(約 1/20)：`lost=stuck_outside`、`stopped=out_of_leads`，出門時牛已在門外 | 未查：牛是在帶進欄的途中就沒跟進門，還是等 `settle` 時從開著的門走出去 | `應把牛牽進圍欄` |
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 有動物跑掉(`escaped=1`)；剪下的羊毛落在柵欄頂上而回報 `drops_left=`(約 1/40，例 `10,-59,1`) | 跑掉的見 R84；落在柵欄頂上的羊毛從欄內撿不撿得到未查，撿不到的話讓測試接受這種 `drops_left` | `不該有羊跑掉` `不該有牛跑出去` `留 2 頭成年牛與小牛` |
     | `TaskGameTest/livestock_breed_5x5` | 任務結束後測試等不到欄裡出現小牛(10 倍速，兩天內 5 次，重跑通過) | 未查：是沒餵到兩頭、還是餵了但兩頭走不到一起 | `配對後圍欄裡應生出小牛` |
-    | `TaskGameTest/shear_collects_wool` | 剪下的羊毛掉在羊的斜後方，3 秒內沒撿到就以 `PATH_BLOCKED` 結束(原速也會，約 1/10) | 未確定：測試把羊設成 `NoAi`(推不動)，推測人被羊擋住繞不過去 | `應該走過去把羊剪了` |
 
   - **完成條件** 完整的 `./gradlew runClientGameTest` 在沒有改動時連續數輪全數通過。
 
