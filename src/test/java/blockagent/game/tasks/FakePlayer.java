@@ -20,6 +20,7 @@ class FakePlayer extends LocalPlayer {
 	FakeWorld world;
 	Inventory items;
 	FakeClient owner;
+	float health;
 
 	FakePlayer() {
 		super(null, null, null, null, null, null, false, null, null);
@@ -45,9 +46,10 @@ class FakePlayer extends LocalPlayer {
 		return ItemStack.EMPTY;
 	}
 
+	/** 伺服器同步過來的血量。 */
 	@Override
 	public float getHealth() {
-		return 20;
+		return health;
 	}
 
 	@Override

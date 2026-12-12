@@ -85,7 +85,7 @@ class UseEntityTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=use_on_entity target=sheep id=2 state=collecting inv_change=white_wool:+2 "), done.text());
-		assertEquals(List.of("t27 interact sheep with shears"), m.c.sent);
+		assertEquals(List.of("t15 interact sheep with shears"), m.c.sent);
 		assertTrue(m.sheep.isSheared());
 		assertTrue(m.c.dropsOnGround().isEmpty());
 	}

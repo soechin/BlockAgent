@@ -72,7 +72,7 @@ class MineTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
 		// 石鎬挖鐵礦每 tick 4 / 3 / 30，第 23 下挖掉
-		assertEquals(List.of("t12 start_break 6, 64, 0", "t35 stop_break 6, 64, 0"), s.c.sent);
+		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0"), s.c.sent);
 		assertEquals(2, s.h.nav.started, "走近一次、走去撿一次");
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.dropsOnGround().isEmpty());
@@ -89,7 +89,7 @@ class MineTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
 		// 挖掉一格後原版停 5 tick 才累積下一格的進度
-		assertEquals(List.of("t12 start_break 6, 64, 0", "t35 stop_break 6, 64, 0", "t36 start_break 6, 64, 3", "t64 stop_break 6, 64, 3"), s.c.sent);
+		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0", "t36 start_break 6, 64, 3", "t64 stop_break 6, 64, 3"), s.c.sent);
 		assertEquals(2, s.c.count(Items.RAW_IRON));
 	}
 
@@ -100,7 +100,7 @@ class MineTaskFlowTest {
 		s.h.ticks(20);
 		s.h.reflexBegins(blockagent.core.body.Channel.ALL);
 		s.h.ticks(30);
-		assertEquals(List.of("t12 start_break 6, 64, 0", "t20 abort_break 6, 64, 0"), s.c.sent, "被接手時放開左鍵");
+		assertEquals(List.of("t8 start_break 6, 64, 0", "t20 abort_break 6, 64, 0"), s.c.sent, "被接手時放開左鍵");
 		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
 		s.h.reflexEnds();
 

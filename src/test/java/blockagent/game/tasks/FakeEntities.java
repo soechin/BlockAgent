@@ -25,6 +25,8 @@ final class FakeEntities {
 	private final FakeClient c;
 
 	private int entityIds;
+	/** 被擊退、還在滑的生物與剩下的水平速度。 */
+	private final Map<Entity, Vec3> knocked = new HashMap<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> usedEffects = new HashMap<>();
 	private final List<EntityUse> entityUses = new ArrayList<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> attackedEffects = new HashMap<>();
@@ -81,6 +83,66 @@ final class FakeEntities {
 		entity.setPos(x, y, z);
 	}
 
+	/**
+	 * 這隻生物每個 tick 往 {@code to} 走 {@code step} 格(水平)，帶著原版的方塊碰撞，並面向前進的方向；被擋住就繞路({@link FakeRoutes})，
+	 * 不會開門、不跳、不被別的生物擋住。
+	 * 原版生物的走路速度：加速度是(速度屬性 × 目標的速度倍率)²，摩擦 0.546，穩定後每 tick 走那個平方 × 0.98 ÷ 0.454 格
+	 * (javap 26.3 {@code MoveControl.tick} 把速度同時設成 {@code speed} 與前進量；殭屍 0.23 約 0.114 格，被食物吸引的羊 0.23 × 1.1 約 0.138 格)。
+	 */
+	void walkToward(Entity mob, Vec3 to, double step) {
+		List<Vec3> route = c.routes.route(mob, to, false);
+		if (route == null) return;
+		Vec3 stop = route.get(0);
+		Vec3 gap = new Vec3(stop.x - mob.getX(), 0, stop.z - mob.getZ());
+		if (gap.lengthSqr() < 1e-6) return;
+		Vec3 want = gap.normalize().scale(Math.min(step, gap.length()));
+		Vec3 moved = Entity.collideBoundingBox((Entity) null, want, mob.getBoundingBox(), c.level, List.of());
+		mob.setPos(mob.getX() + moved.x, mob.getY(), mob.getZ() + moved.z);
+		mob.setYRot((float) Math.toDegrees(Math.atan2(-gap.x, gap.z)));
+	}
+
+	/**
+	 * 這隻生物追著玩家打：每個 tick 往玩家走 {@code step} 格，水平距離在 {@code reach} 內就停下，每 {@code cooldown} 個 tick 打一下。
+	 * 原版近戰是 20 tick 一下({@code MeleeAttackGoal})。
+	 */
+	void chases(Entity mob, double step, double reach, float damage, int cooldown) {
+		long[] next = {0};
+		c.eachTick(() -> {
+			if (!mob.isAlive() || c.player.getHealth() <= 0) return;
+			double gap = Math.hypot(c.player.getX() - mob.getX(), c.player.getZ() - mob.getZ());
+			if (gap > reach) {
+				walkToward(mob, c.player.position(), step);
+			} else if (c.harness.tick >= next[0]) {
+				next[0] = c.harness.tick + cooldown;
+				hurt(mob, damage);
+			}
+		});
+	}
+
+	/**
+	 * 這隻生物被玩家手上的食物吸引：玩家在 10 格內(速度屬性 {@code TEMPT_RANGE} 的預設值)而且主手是 {@code food}，就每個 tick 往玩家走
+	 * {@code step} 格，走到 2.5 格內停下(javap 26.3 {@code TemptGoal} 的 {@code DEFAULT_STOP_DISTANCE})。
+	 */
+	void tempted(Entity mob, java.util.function.Predicate<ItemStack> food, double step) {
+		c.eachTick(() -> {
+			if (!mob.isAlive() || !food.test(c.inventory.getSelectedItem())) return;
+			double gap = mob.position().distanceTo(c.player.position());
+			if (gap <= 10 && gap > 2.5) walkToward(mob, c.player.position(), step);
+		});
+	}
+
+	/** 伺服器判定這隻生物打中玩家：扣血(不算護甲與盾)，客戶端同一 tick 看到受傷。 */
+	void hurt(Entity by, float amount) {
+		FakePlayer player = (FakePlayer) c.player;
+		player.health = Math.max(0, player.health - amount);
+		player.hurtTime = 10;
+		player.hurtDuration = 10;
+		var type = net.minecraft.core.Holder.direct(new net.minecraft.world.damagesource.DamageType("mob", 0.1f));
+		set(LivingEntity.class, player, "lastDamageSource", new net.minecraft.world.damagesource.DamageSource(type, by));
+		set(LivingEntity.class, player, "lastDamageStamp", c.level.getGameTime());
+		c.hits.add("t" + c.harness.tick + " " + EntityType.getKey(by.getType()).getPath() + " hits " + amount);
+	}
+
 	/** 伺服器移除這個實體。 */
 	public void remove(Entity entity) {
 		c.world.entities.remove(entity);
@@ -114,6 +176,32 @@ final class FakeEntities {
 			entityUses.remove(use);
 			var effect = (use.attack() ? attackedEffects : usedEffects).get(use.target().getId());
 			if (effect != null && use.target().isAlive()) effect.accept(use.held());
+			if (use.attack() && use.target() instanceof LivingEntity && use.target().isAlive()) knockBack(use.target());
+		}
+		slide();
+	}
+
+	/**
+	 * 被玩家打中的生物往遠離玩家的方向得到 0.4 的水平速度(原版受傷時的擊退力道；{@code LivingEntity.knockback} 把原速度減半再加上去，
+	 * 這裡的生物本來沒有速度)。擊退抗性、衝刺攻擊多出來的擊退都沒有。
+	 */
+	private void knockBack(Entity target) {
+		Vec3 away = new Vec3(target.getX() - c.player.getX(), 0, target.getZ() - c.player.getZ());
+		if (away.lengthSqr() < 1e-6) return;
+		knocked.put(target, away.normalize().scale(0.4));
+	}
+
+	/** 被擊退的生物每個 tick 照剩下的速度滑動(帶方塊碰撞)，速度乘地面摩擦 0.546，總共約 0.88 格。 */
+	private void slide() {
+		for (Entity mob : List.copyOf(knocked.keySet())) {
+			Vec3 v = knocked.get(mob);
+			if (!mob.isAlive() || v.lengthSqr() < 1e-4) {
+				knocked.remove(mob);
+				continue;
+			}
+			Vec3 moved = Entity.collideBoundingBox((Entity) null, v, mob.getBoundingBox(), c.level, List.of());
+			mob.setPos(mob.getX() + moved.x, mob.getY(), mob.getZ() + moved.z);
+			knocked.put(mob, v.scale(0.546));
 		}
 	}
 

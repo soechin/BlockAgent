@@ -44,8 +44,11 @@ import static blockagent.game.tasks.Blank.set;
  * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
- *     ({@link #whenUsed}、{@link #whenAttacked})；生物不會自己動，要動由測試每個 tick 來移({@link #eachTick}、{@link #move})。</li>
- * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})，不看中間有沒有路；
+ *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
+ *     追著玩家打({@link #chases}，玩家會扣血，不算護甲與盾)、被食物吸引({@link #tempted})，帶方塊碰撞、被擋住會繞路({@link FakeRoutes})；
+ *     被玩家打中會照原版的力道往後滑。生物之間不會互相擋。</li>
+ * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})：
+ *     同一層找得到路就沿路線逐格走、遇到關著的門或柵欄門先開(正式的導航也會)，有高低差的時間到就站到終點；
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
@@ -98,6 +101,8 @@ public final class FakeClient {
 	public int ackDelay;
 	/** 送往伺服器的操作，照送出的順序：{@code t<tick> use <item> on <x, y, z> <face>}。 */
 	public final List<String> sent = new ArrayList<>();
+	/** 玩家挨的每一下：{@code t<tick> <生物> hits <傷害>}。 */
+	public final List<String> hits = new ArrayList<>();
 	/** 浮標落水後幾個 tick 咬鉤；負數是一直不咬。 */
 	public int biteAfter = -1;
 	/** 咬住幾個 tick 後放掉(原版 20–40 隨機，取最短的)。 */
@@ -106,7 +111,7 @@ public final class FakeClient {
 	public int catchDelay = 9;
 	/** 釣上來的東西。 */
 	public Item catches = Items.COD;
-	/** 導航收到目標後每走一格要幾個 tick；負數是走不到(除非用 {@link #walkArrives} 指定)。原版走路每 tick 約 0.216 格。 */
+	/** 導航收到目標後每走一格要幾個 tick，玩家每個 tick 沿路線前進；負數是走不到(除非用 {@link #walkArrives} 指定)。原版走路每 tick 約 0.216 格。 */
 	public int ticksPerBlock = -1;
 	/** 導航找不到路：收到目標的下一個 tick 就停下來，玩家不動。沒設這個也沒設走法時，導航一直在走卻到不了(中途卡住)。 */
 	public boolean noPath;
@@ -121,6 +126,7 @@ public final class FakeClient {
 	final FakeFishing fishing = new FakeFishing(this);
 	final FakeChests chests = new FakeChests(this);
 	final FakeWalking walking = new FakeWalking(this);
+	final FakeRoutes routes = new FakeRoutes(this);
 	private final List<Runnable> scripts = new ArrayList<>();
 	/** 上一個 tick 主手拿的東西。 */
 	private ItemStack wielded = ItemStack.EMPTY;
@@ -148,6 +154,7 @@ public final class FakeClient {
 		inventory = new Inventory(body, equipment);
 		body.items = inventory;
 		body.owner = this;
+		body.health = 20;
 		set(Player.class, body, "inventory", inventory);
 		set(LivingEntity.class, body, "activeEffects", new HashMap<>());
 		set(Player.class, body, "abilities", new net.minecraft.world.entity.player.Abilities());
@@ -334,6 +341,16 @@ public final class FakeClient {
 		entities.move(entity, x, y, z);
 	}
 
+	/** 這隻生物追著玩家打：每 tick 走 {@code step} 格，水平 {@code reach} 格內每 {@code cooldown} tick 打一下，扣 {@code damage} 點血。打中的記在 {@link #hits}。 */
+	public void chases(Entity mob, double step, double reach, float damage, int cooldown) {
+		entities.chases(mob, step, reach, damage, cooldown);
+	}
+
+	/** 這隻生物被玩家主手上的食物吸引：10 格內就每 tick 往玩家走 {@code step} 格，走到 2.5 格內停下。 */
+	public void tempted(Entity mob, java.util.function.Predicate<ItemStack> food, double step) {
+		entities.tempted(mob, food, step);
+	}
+
 	/** 伺服器移除這個實體。 */
 	public void remove(Entity entity) {
 		entities.remove(entity);
@@ -361,6 +378,7 @@ public final class FakeClient {
 	/** 每個 tick 任務之前：伺服器處理到達的操作並回送，世界往前走一步。 */
 	private void beforeTick() {
 		wield();
+		if (player.hurtTime > 0) player.hurtTime--;
 		blocks.tick();
 		chests.tick();
 		walking.tick();

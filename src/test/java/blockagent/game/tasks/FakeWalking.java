@@ -1,14 +1,18 @@
 package blockagent.game.tasks;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static blockagent.game.tasks.Blank.set;
 
-/** {@link FakeClient} 的移動：導航走到(不看中間有沒有路)，以及依按鍵照原版公式的走動、跳躍與落下。 */
+/** {@link FakeClient} 的移動：導航走到(平地上沿路線逐格走、會開門；有高低差的時間到就站到終點)，以及依按鍵照原版公式的走動、跳躍與落下。 */
 final class FakeWalking {
 	private final FakeClient c;
 
@@ -18,6 +22,11 @@ final class FakeWalking {
 	private Vec3 walkTo;
 	private Vec3 walkGoal;
 	private long walkGoalAt;
+	/** 這一趟導航還沒走到的站(平地上找得到路時)；null 是照時間直接站到終點。 */
+	private List<Vec3> route;
+	/** 上一次替導航開門是哪個 tick；門沒開的話隔 {@link #DOOR_RETRY_TICKS} 再按一次。 */
+	private long doorUsedAt = Long.MIN_VALUE / 2;
+	private static final int DOOR_RETRY_TICKS = 10;
 	/** 起跳後還要幾個 tick 才能再跳。 */
 	private int jumpWait;
 
@@ -52,11 +61,47 @@ final class FakeWalking {
 			if (c.harness.tick == navStartedAt) {
 				walkGoal = nearestReached(c.harness.nav.goal);
 				walkGoalAt = walkGoal == null ? Long.MAX_VALUE : c.harness.tick + (long) Math.ceil(walkGoal.distanceTo(c.player.position()) * c.ticksPerBlock);
+				route = walkGoal == null || walkGoal.y != c.player.getY() ? null : c.routes.route(c.player, walkGoal, true);
+				if (route != null) route = new ArrayList<>(route);
+			}
+			if (route != null) {
+				follow();
+				return;
 			}
 			if (c.harness.tick < walkGoalAt) return;
 			c.standAt(walkGoal.x, walkGoal.y, walkGoal.z);
 			c.harness.nav.busy = false;
 		}
+	}
+
+	/**
+	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
+	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。
+	 */
+	private void follow() {
+		double left = c.ticksPerBlock == 0 ? Double.MAX_VALUE : 1.0 / c.ticksPerBlock;
+		if (c.harness.tick == navStartedAt && !route.get(route.size() - 1).equals(c.player.position())) return;
+		while (!route.isEmpty()) {
+			Vec3 stop = route.get(0), at = c.player.position();
+			BlockPos cell = BlockPos.containing(stop.x, stop.y, stop.z);
+			if (c.routes.closedDoor(cell)) {
+				if (c.harness.tick >= doorUsedAt + DOOR_RETRY_TICKS) {
+					doorUsedAt = c.harness.tick;
+					c.mc.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(cell), Direction.UP, cell, false));
+				}
+				return;
+			}
+			double gap = stop.distanceTo(at);
+			if (gap > left) {
+				Vec3 to = at.add(stop.subtract(at).scale(left / gap));
+				c.standAt(to.x, to.y, to.z);
+				return;
+			}
+			c.standAt(stop.x, stop.y, stop.z);
+			left -= gap;
+			route.remove(0);
+		}
+		c.harness.nav.busy = false;
 	}
 
 	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；16 格內沒有回 null。不看中間有沒有路。 */

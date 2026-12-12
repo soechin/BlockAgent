@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
- * 殭屍不會自己動也不會打人，要動由測試給劇本。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  */
 class HuntTaskFlowTest {
 	@BeforeAll
@@ -34,6 +34,9 @@ class HuntTaskFlowTest {
 		FakeClient.release();
 	}
 
+	/** 殭屍每 tick 走的格數(速度屬性 0.23 的平方 × 0.98 ÷ 0.454)與打得到的水平距離(兩個包圍盒半寬 0.3 + 0.3 再加原版近戰的餘裕)。 */
+	private static final double ZOMBIE_STEP = 0.114, ZOMBIE_REACH = 1.4;
+
 	private static final class Field {
 		final TaskHarness h = new TaskHarness();
 		final FakeClient c = new FakeClient(h);
@@ -45,9 +48,9 @@ class HuntTaskFlowTest {
 			c.give(0, Items.IRON_SWORD, 1);
 			c.ticksPerBlock = 5;
 			zombie = c.spawn(EntityTypes.ZOMBIE, 6.5, 64, 0.5);
-			// 鐵劍一下 6 點加蓄滿的基礎 1 點；殭屍 20 點血，三下死
-			c.whenAttacked(zombie, _ -> {
-				zombie.setHealth(zombie.getHealth() - 7);
+			// 鐵劍一下 6 點加蓄滿的基礎 1 點，空手只有 1 點；殭屍 20 點血
+			c.whenAttacked(zombie, held -> {
+				zombie.setHealth(zombie.getHealth() - (held.is(Items.IRON_SWORD) ? 7 : 1));
 				if (zombie.getHealth() > 0) return;
 				c.dropAt(new ItemStack(Items.ROTTEN_FLESH, 1), zombie.blockPosition());
 				c.remove(zombie);
@@ -97,19 +100,36 @@ class HuntTaskFlowTest {
 	}
 
 	@Test
-	void aTargetThatKeepsBackingAwayIsChasedAndKilled() {
+	void aZombieThatComesAtThePlayerIsKilledBeforeItGetsAHitIn() {
 		Field f = new Field();
-		// 第一下之後殭屍每 tick 退 0.1 格(比玩家走路慢)，退到場地邊緣為止
-		f.c.eachTick(() -> {
-			if (f.zombie.isAlive() && f.zombie.getHealth() < 20 && f.zombie.getX() < 12) f.c.move(f.zombie, f.zombie.getX() + 0.1, 64, 0.5);
-		});
+		f.c.chases(f.zombie, ZOMBIE_STEP, ZOMBIE_REACH, 3, 20);
 		f.start();
 
-		Event done = f.finish(600);
+		Event done = f.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true "), done.text());
-		assertEquals(3, f.c.sent.stream().filter(line -> line.contains(" attack ")).count(), f.c.sent.toString());
+		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true picked=rotten_flesh:1 hp=20/20 "), done.text());
+		// 劍搆得比殭屍遠，每一下又把牠擊退：三下都在牠貼上來之前
+		assertEquals(3, f.c.sent.size(), f.c.sent.toString());
+		assertEquals(List.of(), f.c.hits);
+	}
+
+	@Test
+	void aSecondZombieBehindOnlyLandsAHitWhileTheDropIsPickedUp() {
+		Field f = new Field();
+		f.c.chases(f.zombie, ZOMBIE_STEP, ZOMBIE_REACH, 3, 20);
+		Zombie other = f.c.spawn(EntityTypes.ZOMBIE, -3.5, 64, 0.5);
+		f.c.chases(other, ZOMBIE_STEP, ZOMBIE_REACH, 3, 20);
+		f.start();
+
+		Event done = f.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true picked=rotten_flesh:1 hp=17/20 "), done.text());
+		assertEquals(List.of("t17 attack zombie with iron_sword", "t29 attack zombie with iron_sword", "t41 attack zombie with iron_sword"), f.c.sent);
+		// 打的時候站位把兩隻都留在前方；目標死後走去撿掉落物，背後那隻追上來打到一下
+		assertEquals(List.of("t63 zombie hits 3.0"), f.c.hits);
+		assertEquals(20, other.getHealth());
 	}
 
 	@Test
@@ -127,4 +147,5 @@ class HuntTaskFlowTest {
 		assertTrue(f.c.player.getX() <= 2.7 + 1e-6, "x=" + f.c.player.getX());
 		assertTrue(f.c.sent.isEmpty(), "隔著牆搆不到：" + f.c.sent);
 	}
+
 }

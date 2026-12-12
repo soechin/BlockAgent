@@ -105,8 +105,8 @@ class LivestockTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock action=shear target=sheep sheared=2/2 phase=exit sheared=2 requested=2 picked=white_wool:2 "), done.text());
 		// 開門進去、關門、剪兩隻、開門出來、關門
-		assertEquals(List.of("t12 use shears on 3, 64, 0 up", "t26 use shears on 3, 64, 0 up", "t29 interact sheep with shears",
-			"t50 interact sheep with shears", "t71 use shears on 3, 64, 0 up", "t85 use shears on 3, 64, 0 up"), y.c.sent);
+		assertEquals(List.of("t10 use shears on 3, 64, 0 west", "t26 use shears on 3, 64, 0 up", "t29 interact sheep with shears",
+			"t50 interact sheep with shears", "t71 use shears on 3, 64, 0 east", "t86 use shears on 3, 64, 0 up"), y.c.sent);
 		assertFalse(y.gateOpen());
 		assertEquals(2, y.c.count(wool()));
 		assertEquals(new BlockPos(2, 64, 0), y.c.player.blockPosition());
