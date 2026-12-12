@@ -1,0 +1,130 @@
+package blockagent.game.tasks.combat;
+
+import blockagent.core.Event;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
+ * 殭屍不會自己動也不會打人，要動由測試給劇本。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ */
+class HuntTaskFlowTest {
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	private static final class Field {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		final Zombie zombie;
+		HuntTask task;
+
+		Field() {
+			c.floor(-8, -8, 14, 8, 63, Blocks.STONE);
+			c.give(0, Items.IRON_SWORD, 1);
+			c.ticksPerBlock = 5;
+			zombie = c.spawn(EntityTypes.ZOMBIE, 6.5, 64, 0.5);
+			// 鐵劍一下 6 點加蓄滿的基礎 1 點；殭屍 20 點血，三下死
+			c.whenAttacked(zombie, _ -> {
+				zombie.setHealth(zombie.getHealth() - 7);
+				if (zombie.getHealth() > 0) return;
+				c.dropAt(new ItemStack(Items.ROTTEN_FLESH, 1), zombie.blockPosition());
+				c.remove(zombie);
+			});
+		}
+
+		void start() {
+			task = new HuntTask(h.kit, zombie);
+			assertTrue(h.start(task).isOk());
+		}
+
+		Event finish(int limit) {
+			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress() + " sent=" + c.sent);
+			List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+			assertEquals(1, ended.size(), "結案只回報一次");
+			return ended.get(0);
+		}
+	}
+
+	@Test
+	void walksUpStrikesAtTheSwordsPaceAndPicksUpTheDrop() {
+		Field f = new Field();
+		f.start();
+
+		Event done = f.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true picked=rotten_flesh:1 "), done.text());
+		// 走到搆得到才出手；鐵劍攻擊速度 1.6，蓄滿約 12 tick 一下
+		assertEquals(List.of("t18 attack zombie with iron_sword", "t30 attack zombie with iron_sword", "t42 attack zombie with iron_sword"), f.c.sent);
+	}
+
+	@Test
+	void walkingTowardTheTargetFollowsTheVanillaWalkingSpeed() {
+		Field f = new Field();
+		f.start();
+
+		f.h.ticks(11);
+
+		// 原版走路：每 tick 加速 0.098、摩擦 0.546，速度趨近 0.098 × 0.546 / (1 − 0.546) = 0.1179(每 tick 走 0.2159 格)
+		Vec3 v = f.c.player.getDeltaMovement();
+		assertEquals(0.1179, v.x, 0.003);
+		assertEquals(0.5, f.c.player.getZ(), 1e-9);
+		assertTrue(f.c.player.getX() > 1.5 && f.c.player.getX() < 2.6, "x=" + f.c.player.getX());
+		assertTrue(f.c.player.onGround());
+	}
+
+	@Test
+	void aTargetThatKeepsBackingAwayIsChasedAndKilled() {
+		Field f = new Field();
+		// 第一下之後殭屍每 tick 退 0.1 格(比玩家走路慢)，退到場地邊緣為止
+		f.c.eachTick(() -> {
+			if (f.zombie.isAlive() && f.zombie.getHealth() < 20 && f.zombie.getX() < 12) f.c.move(f.zombie, f.zombie.getX() + 0.1, 64, 0.5);
+		});
+		f.start();
+
+		Event done = f.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true "), done.text());
+		assertEquals(3, f.c.sent.stream().filter(line -> line.contains(" attack ")).count(), f.c.sent.toString());
+	}
+
+	@Test
+	void aWallInTheWayStopsTheWalk() {
+		Field f = new Field();
+		for (int z = -8; z <= 8; z++) {
+			f.c.block(new net.minecraft.core.BlockPos(3, 64, z), Blocks.STONE);
+			f.c.block(new net.minecraft.core.BlockPos(3, 65, z), Blocks.STONE);
+		}
+		f.start();
+
+		f.h.ticks(60);
+
+		// 玩家的包圍盒半寬 0.3，貼到牆(x=3)就停
+		assertTrue(f.c.player.getX() <= 2.7 + 1e-6, "x=" + f.c.player.getX());
+		assertTrue(f.c.sent.isEmpty(), "隔著牆搆不到：" + f.c.sent);
+	}
+}

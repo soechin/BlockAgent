@@ -131,8 +131,8 @@ class LivestockTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock action=cull target=sheep killed=1/1 phase=exit killed=1 requested=1 picked=mutton:1 adults_left=1 "), done.text());
 		List<String> hits = y.c.sent.stream().filter(line -> line.contains(" attack ")).toList();
-		// 兩下之間隔著落地、等蓄力、再起跳到開始下墜
-		assertEquals(List.of("t36 attack sheep with stone_sword", "t48 attack sheep with stone_sword"), hits);
+		// 兩下之間隔著落地、等石劍的蓄力(攻擊速度 1.6，約 12 tick)、再起跳到開始下墜
+		assertEquals(List.of("t36 attack sheep with stone_sword", "t55 attack sheep with stone_sword"), hits);
 		assertFalse(y.gateOpen());
 		assertEquals(1, y.flock.stream().filter(Sheep::isAlive).count());
 	}

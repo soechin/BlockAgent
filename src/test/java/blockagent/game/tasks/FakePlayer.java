@@ -76,10 +76,10 @@ class FakePlayer extends LocalPlayer {
 		owner.chests.close();
 	}
 
-	/** 原地跳：之後每個 tick 的高度由 {@link FakeWalking#tickJump} 算。 */
+	/** 起跳只改速度，之後每個 tick 的位置由 {@link FakeWalking#move} 算。 */
 	@Override
 	public void jumpFromGround() {
-		if (onGround()) owner.walking.jump();
+		owner.walking.jump();
 	}
 
 	/** 原版問的是連線的玩家名單；這裡固定是生存模式。 */

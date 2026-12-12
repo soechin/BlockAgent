@@ -1,6 +1,9 @@
 package blockagent.game.tasks;
 
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.OptionInstance;
+import net.minecraft.client.Options;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
@@ -46,7 +49,8 @@ import static blockagent.game.tasks.Blank.set;
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
- * <li>原地跳({@code jumpFromGround})：初速 0.42、重力 0.08、阻力 0.98，約 12 tick 落回原地；其他的移動都沒有物理。</li>
+ * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆(見 {@link FakeWalking#move})；
+ *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
  * 其他物品、箱子以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
@@ -118,6 +122,8 @@ public final class FakeClient {
 	final FakeChests chests = new FakeChests(this);
 	final FakeWalking walking = new FakeWalking(this);
 	private final List<Runnable> scripts = new ArrayList<>();
+	/** 上一個 tick 主手拿的東西。 */
+	private ItemStack wielded = ItemStack.EMPTY;
 
 	/** 伺服器不接受容器裡的點擊：每一下都在 {@link #serverDelay} tick 後被改回去。 */
 	public boolean bounceClicks;
@@ -163,12 +169,26 @@ public final class FakeClient {
 		set(MultiPlayerGameMode.class, clicks, "connection", net);
 		mc = blank(Minecraft.class);
 		set(MultiPlayerGameMode.class, clicks, "minecraft", mc);
+		// 真的原版按鍵物件：正式的 Body 照常按，FakeWalking 每個 tick 讀它們移動玩家
+		var options = blank(Options.class);
+		String[] names = {"keyUp", "keyLeft", "keyDown", "keyRight", "keyJump", "keyShift", "keySprint", "keyUse", "keyAttack"};
+		for (int i = 0; i < names.length; i++) {
+			set(Options.class, options, names[i],
+				new KeyMapping("test." + names[i], 320 + i, KeyMapping.Category.MOVEMENT));
+		}
+		// 潛行與衝刺是按住模式(原版預設)
+		for (String toggle : new String[]{"toggleCrouch", "toggleSprint"}) {
+			set(Options.class, options, toggle, OptionInstance.createBoolean("test." + toggle, false));
+		}
+		set(Minecraft.class, mc, "options", options);
 		mc.level = world;
 		mc.player = body;
 		mc.gameMode = clicks;
 		level = world;
 		player = body;
 		standAt(0.5, 64, 0.5);
+		// 站著不動時的速度：每 tick 被重力往下拉一點、又被地面擋住(原版 (0 − 0.08) × 0.98)
+		body.setDeltaMovement(0, -0.0784, 0);
 		if (active == null) before = (Minecraft) get(Minecraft.class, null, "instance");
 		active = this;
 		set(Minecraft.class, null, "instance", mc);
@@ -319,8 +339,28 @@ public final class FakeClient {
 		entities.remove(entity);
 	}
 
+	/**
+	 * 主手換了東西就換掉它帶的屬性加成(武器的攻擊速度與傷害)：原版每個 tick 在 {@code LivingEntity.collectEquipmentChanges} 做這件事，
+	 * 沒做的話攻擊蓄力會照空手的速度算。
+	 */
+	private void wield() {
+		ItemStack now = inventory.getSelectedItem();
+		if (ItemStack.matches(now, wielded)) return;
+		var attributes = player.getAttributes();
+		wielded.forEachModifier(net.minecraft.world.entity.EquipmentSlot.MAINHAND, (attribute, modifier) -> {
+			var instance = attributes.getInstance(attribute);
+			if (instance != null) instance.removeModifier(modifier);
+		});
+		now.forEachModifier(net.minecraft.world.entity.EquipmentSlot.MAINHAND, (attribute, modifier) -> {
+			var instance = attributes.getInstance(attribute);
+			if (instance != null) instance.addOrUpdateTransientModifier(modifier);
+		});
+		wielded = now.copy();
+	}
+
 	/** 每個 tick 任務之前：伺服器處理到達的操作並回送，世界往前走一步。 */
 	private void beforeTick() {
+		wield();
 		blocks.tick();
 		chests.tick();
 		walking.tick();

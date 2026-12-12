@@ -173,6 +173,17 @@ class FakeWorld extends ClientLevel {
 			super((Level) null, (net.minecraft.world.level.ChunkPos) null);
 		}
 
+		/** 原版的碰撞直接問區塊柱。 */
+		@Override
+		public BlockState getBlockState(BlockPos pos) {
+			return world.getBlockState(pos);
+		}
+
+		@Override
+		public FluidState getFluidState(BlockPos pos) {
+			return world.getFluidState(pos);
+		}
+
 		@Override
 		public LevelChunkSection[] getSections() {
 			return parts;

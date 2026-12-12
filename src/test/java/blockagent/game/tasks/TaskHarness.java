@@ -127,6 +127,8 @@ public final class TaskHarness {
 		tick++;
 		beforeTick.run();
 		runner.tick(client);
+		// 與 Agent 的 tick 結尾相同：這一 tick 要按的移動鍵一次按下，沒人要的放開
+		if (client != null) kit.body.commit(client);
 	}
 
 	public void ticks(int n) {
