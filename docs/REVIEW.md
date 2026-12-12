@@ -46,13 +46,12 @@
   - **位置** `MineTask.MAX_DIG_TICKS`、`HarvestTask.BREAK_GIVE_UP_TICKS`、`BarterPolicy.PER_INGOT_TICKS`、`CrystalTask.REACH_MARGIN`、`DigTunnelTask` 走不進下一格後的後備、`HerdTask` 停下來等落後動物
   - **現況** `src/main` 的常數都寫了原版出處、公式、量測數字或設計取捨(含代價與沒量過的地方)。過程中發現、還沒處理的：
     - 挖一格的期限撐不到離地或頭在水裡挖：原版這兩種情況各慢 5 倍(`Player.getDestroySpeed`)，空手挖石頭要 37.5 秒、挖竹子要 150 tick，都超過期限(15 秒、100 tick)，會當成挖不動而放棄。
-    - 以物易物每個金錠算 15 秒(300 tick)，但各步驟的期限加起來是 379 tick；多個金錠都拖到期限時，整件事的逾時會比個別步驟先到。
+    - 以物易物每個金錠算 15 秒(300 tick)，這個數字沒有對應到各步驟實際的期限：走近豬布林那一步沒有時間上限(`WalkToEntity` 沒設 `unreachable`，會一直試，見 R110)，其餘有期限的步驟(等牠看完別的金錠 159、給出去等確認 20、等牠看完 159、撿回禮 160 tick)加起來是 498 tick。量到的正常情況是看金錠 121 tick。
     - 水晶近戰挑站位時只扣 0.2 格的偏差，量到人被判定到達時離格心中位數 0.46、最遠 0.67 格(12 個情境 67 次)。到站後搆不到會重新挑站位，所以不會打空，但可能多繞幾次；和 R101 的 `melee_crystal_on_pillar`(停在出手階段)有沒有關係沒查。
     - 兩段程式沒有任何遊戲測試會走到，裡面的期限也就量不到：挖隧道直接走不進下一格後改交給導航(`NAV_ENTER_TICKS`、`LANDING_TICKS`；直接走在 399 步裡沒失敗過)、帶動物時停下來等落後的動物(`WAIT_MAX_TICKS`)。
-    - `herd_resumes_after_takeover` 在 120 次裡失敗過 1 次(交還後羊沒有都進圍欄，`inside=false`)，沒查原因，也還沒記進 R101。
   - **待辦**
     1. 決定挖掘期限怎麼處理：依當下是否離地、頭是否在水裡放寬期限，或開挖前先站穩。
-    2. 決定 `PER_INGOT_TICKS` 要不要改成各步驟期限的總和。
+    2. 量以物易物各階段正常要多久(走近、給、看、撿)，並先替走近補上終止條件(R110)，再決定 `PER_INGOT_TICKS`；不直接改成步驟期限的總和。
     3. 用 `bin/flaky-rate` 量 `melee_crystal_on_pillar` 的通過率，失敗時看停下的位置離格心多遠；有關就把 `REACH_MARGIN` 改成量到的偏差。
     4. 補兩個場地：隧道前方有落差或障礙(走不進下一格)、動物被地形拖慢(要停下來等)，補上後量那幾個期限的用量。
   - **完成條件** 上面四項各有結論(改了、或寫明不改的理由)；兩段後備路徑各有一個會走到它的情境。
@@ -76,15 +75,16 @@
     5. `group_geared`、`breeze`、`nether_bed_refused` 三個新的偶發重複跑量通過率，確定是偶發再記進 R101。
   - **完成條件** 改到共用底層時的一輪驗證在 3 分鐘內；`--clients 2` 的結果與 1 個客戶端一致；耗時前十名的情境都看過。
 
-- [ ] **R122. `livestock` 偶爾卡在門格走不出畜欄，原因不明；撿收成的等待沒有單獨驗證**
-  - **位置** `PenDoor.toFarSide` 與 `cannotPass`、`UseBlock.serverConfirmed`、`HarvestTask.BREAK_PICKUP_TICKS`、`TaskGameTest/livestock_shear_5x5`
+- [ ] **R122. `livestock` 與 `herd` 偶爾卡在門格走不出畜欄，原因不明；撿收成的等待沒有單獨驗證**
+  - **位置** `PenDoor.toFarSide` 與 `cannotPass`、`UseBlock.serverConfirmed`、`HarvestTask.BREAK_PICKUP_TICKS`、`TaskGameTest/livestock_shear_5x5`、`herd_resumes_after_takeover`
   - **現況**
     - `livestock_shear_5x5` 在 10 倍速下偶爾(49 次裡 2 次，之後 120 次沒有再出現)在出欄時以 `PATH_BLOCKED`、`phase=exit`、「cannot walk out of the pen through the gate」結束，人停在門那一格，門開著(門沒關是後果，R109)。位置與訊息符合 `PenDoor.toFarSide` 裡「身體已在門格、自己按前進鍵往前擠」那一段滿 `DOORWAY_MAX_TICKS` 仍沒過去。`LivestockTask` 的出欄與種田共用 `PenDoor.cross`，不缺門格的處理。
+    - `herd_resumes_after_takeover` 在 120 次裡有 1 次同樣的結束方式：`PATH_BLOCKED`、`phase=exit`、同一句訊息，人停在門格(`pos=4,-60,0`，門也在那一格)。任務結束時回報 `brought=2/2 inside=2`，但測試隨後向伺服器查到羊沒有都在圍欄裡(`inside=false`)。確定的只有人出不了門；羊是趁門開著又走出去，還是客戶端與伺服器看到的位置不同，沒有證據。帶動物進欄的行動記錄測試不會印出來，那一次沒有 `gate_blocked` 可看。
     - 原因沒有證據。兩個假設：被門格裡的動物擋住；身體偏一邊、肩膀頂在門旁的柵欄上(開著的柵欄門沒有碰撞，兩旁的柵欄有，javap 26.3 `FenceGateBlock.getCollisionShape`)。試過「還沒過門中線且身體超出開口時先對準門心」的走法，60 次對 60 次看不出差別，沒有採用。
     - 過不了門時行動記錄會多一筆 `gate_blocked`(卡在 `approach` 或 `push`、人的位置、門格裡的動物數)，`livestock_shear_5x5` 失敗時測試會印出當次的行動記錄。
     - `HarvestTask.BREAK_PICKUP_TICKS` 從 20 加到 40 tick 是與補鋤、出門的修正一起測的，分不出小麥沒撿齊是哪一項解決的。
   - **待辦**
-    1. 不主動追卡門：下次出現時看 `gate_blocked` 那一筆，`animals_in_gate` 大於 0 就是被動物擋住(併入 R84 的處理)，等於 0 且位置貼著門格邊緣就是卡柵欄(改走法並補不進遊戲的測試)。
+    1. `herd_resumes_after_takeover` 失敗時也印出當次的行動記錄(同 `livestock_shear_5x5`)。不主動追卡門：下次出現時看 `gate_blocked` 那一筆，`animals_in_gate` 大於 0 就是被動物擋住(併入 R84 的處理)，等於 0 且位置貼著門格邊緣就是卡柵欄(改走法並補不進遊戲的測試)。
     2. `BREAK_PICKUP_TICKS` 改回 20 重複跑 `farm_fenced_field_through_gate` 20 次，確認沒撿齊是否重現；需要 40 就寫下量到的數字，不需要就改回。
   - **完成條件** 卡門的原因有 `gate_blocked` 的紀錄佐證並已處理，或連續三次完整回歸都沒有出現後刪除該項；`BREAK_PICKUP_TICKS` 的註解有單獨量測的數字。
 
@@ -221,7 +221,7 @@
 
 - [ ] **R84. 畜欄進出門時貼在門邊的牲畜偶爾溜出欄**
   - **位置** `PenDoor.clearDoorway`、`PenDoor.close`、`PenGate`、`TaskGameTest/livestock_cull_keeps_breeders`
-  - **現況** 出門前 `PenDoor` 會把門口(`HerdPlan.DOORWAY_RADIUS` 內)的欄內動物擠開，最多 3 次，門開著就先從裡面關上；人過門後站好就關門。開門前不等門口的牲畜走開：等 5 秒與不等各跑 4 個 `livestock_*` 情境 160 次，`escaped=1` 是 5 次對 3 次，沒有差別。10 倍速下 5 個 `livestock_*` 情境 250 次裡仍有 4 次回報 `escaped=1`，看到的兩種：進欄時人從外面開門走進來，欄內的牛走進門那一格再出去(人在欄外擠不到牠)；出欄時羊在門旁的角落，另一側是柵欄，沒有擠開牠的走法，門一開牠就走進門格。關上時身體已碰到門板的牲畜擋不住(程式註解引 `VoxelShape.collideX`，未再核對)。
+  - **現況** 出門前 `PenDoor` 會把門口(`HerdPlan.DOORWAY_RADIUS` 內)的欄內動物擠開，最多 3 次，門開著就先從裡面關上；人過門後站好就關門。開門前不等門口的牲畜走開：等 5 秒與不等各跑 4 個 `livestock_*` 情境 160 次，`escaped=1` 是 6 次對 3 次，看不出等待有保護效果(樣本不足以說不等比較好)；情境本體的總耗時少了約兩成。10 倍速下 5 個 `livestock_*` 情境 250 次裡仍有 4 次回報 `escaped=1`，看到的兩種：進欄時人從外面開門走進來，欄內的牛走進門那一格再出去(人在欄外擠不到牠)；出欄時羊在門旁的角落，另一側是柵欄，沒有擠開牠的走法，門一開牠就走進門格。關上時身體已碰到門板的牲畜擋不住(程式註解引 `VoxelShape.collideX`，未再核對)。
   - **待辦** 關門後發現開工時在欄內的牲畜到了門外，就把牠帶回欄裡(進欄、出欄兩種都接得住)。
   - **完成條件** `livestock_cull_keeps_breeders` 重複 25 次都通過。
 
