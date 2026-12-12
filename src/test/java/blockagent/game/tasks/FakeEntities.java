@@ -34,6 +34,18 @@ final class FakeEntities {
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> usedEffects = new HashMap<>();
 	private final List<EntityUse> entityUses = new ArrayList<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> attackedEffects = new HashMap<>();
+	/** 每隻生物最後一次被玩家打中的 tick(替身世界的遊戲時間不走，原版 {@code lastDamageStamp} 的用途由這裡代替)。 */
+	private final Map<Entity, Long> hurtAt = new HashMap<>();
+	/** 驚慌持續多久：最後一次受傷後這麼多 tick 內還會再挑下一個點跑(javap 26.3 {@code LivingEntity.getLastDamageSource()} 的 40)。 */
+	private static final int PANIC_TICKS = 40;
+	/** 驚慌時挑點的水平範圍(javap 26.3 {@code PanicGoal.findRandomPosition} 呼叫 {@code DefaultRandomPos.getPos(mob, 5, 4)})。 */
+	private static final int PANIC_RANGE = 5;
+	/** 挑點最多試幾次({@code RandomPos.generateRandomPos} 的 10 次)。 */
+	private static final int PANIC_TRIES = 10;
+	/** 引誘中斷後多久不再被引誘({@code TemptGoal.stop} 設 {@code reducedTickDelay(100)}，每兩個 tick 才檢查一次，合起來 100 tick)。 */
+	static final int CALM_DOWN_TICKS = 100;
+	/** 引誘的範圍(速度屬性 {@code TEMPT_RANGE} 的預設值)與停下的距離({@code TemptGoal} 的 {@code DEFAULT_STOP_DISTANCE})。 */
+	private static final double TEMPT_RANGE = 10, TEMPT_STOP = 2.5;
 
 	/** 對實體按右鍵的那一下：到伺服器的 tick、對象、送出當下手上的東西。 */
 	private record EntityUse(long arrives, Entity target, ItemStack held, boolean attack) {}
@@ -126,15 +138,60 @@ final class FakeEntities {
 	}
 
 	/**
-	 * 這隻生物被玩家手上的食物吸引：玩家在 10 格內(速度屬性 {@code TEMPT_RANGE} 的預設值)而且主手是 {@code food}，就每個 tick 往玩家走
-	 * {@code step} 格，走到 2.5 格內停下(javap 26.3 {@code TemptGoal} 的 {@code DEFAULT_STOP_DISTANCE})。
+	 * 這隻生物被玩家手上的食物吸引(javap 26.3 {@code TemptGoal})：玩家在 {@link #TEMPT_RANGE} 格內而且主手或副手拿著 {@code food}
+	 * ({@code shouldFollow})，就每個 tick 往玩家走 {@code step} 格，走到 {@link #TEMPT_STOP} 格內停下。跟著的途中玩家換掉手上的食物或走遠了，
+	 * 之後 {@link #CALM_DOWN_TICKS} 個 tick 內不再被引誘({@code stop} 設的 {@code calmDown})。
 	 */
 	void tempted(Entity mob, java.util.function.Predicate<ItemStack> food, double step) {
+		boolean[] following = {false};
+		int[] calm = {0};
 		c.eachTick(() -> {
-			if (!mob.isAlive() || !food.test(c.inventory.getSelectedItem())) return;
+			if (!mob.isAlive()) return;
 			double gap = mob.position().distanceTo(c.player.position());
-			if (gap <= 10 && gap > 2.5) walkToward(mob, c.player.position(), step);
+			boolean lured = gap <= TEMPT_RANGE && (food.test(c.player.getMainHandItem()) || food.test(c.player.getOffhandItem()));
+			if (!following[0] && calm[0] > 0) {
+				calm[0]--;
+				return;
+			}
+			if (following[0] && !lured) calm[0] = CALM_DOWN_TICKS;
+			following[0] = lured;
+			if (lured && gap > TEMPT_STOP) walkToward(mob, c.player.position(), step);
 		});
+	}
+
+	/**
+	 * 這隻生物被玩家打中後驚慌亂跑(javap 26.3 {@code PanicGoal})：在身邊水平 {@link #PANIC_RANGE} 格內隨機挑一個站得住、走得到的點
+	 * (只挑同一層)，每 tick 跑 {@code step} 格過去；跑到了而且最後一次受傷還在 {@link #PANIC_TICKS} 個 tick 內就再挑一個，否則停下。
+	 * 亂數以實體編號為種子，同一個案例每次跑法一樣。原版的羊、豬、牛驚慌時的速度倍率是 1.25、1.25、2.0。
+	 */
+	void panics(Entity mob, double step) {
+		var random = net.minecraft.util.RandomSource.create(mob.getId());
+		Vec3[] spot = {null};
+		c.eachTick(() -> {
+			if (!mob.isAlive()) return;
+			if (spot[0] != null && Math.hypot(spot[0].x - mob.getX(), spot[0].z - mob.getZ()) < 1e-3) spot[0] = null;
+			if (spot[0] == null) {
+				Long at = hurtAt.get(mob);
+				if (at == null || c.harness.tick - at > PANIC_TICKS) return;
+				spot[0] = panicSpot(mob, random);
+				if (spot[0] == null) return;
+			}
+			Vec3 before = mob.position();
+			walkToward(mob, spot[0], step);
+			// 走不過去(被擋住)就換一個點
+			if (mob.position().equals(before)) spot[0] = null;
+		});
+	}
+
+	private Vec3 panicSpot(Entity mob, net.minecraft.util.RandomSource random) {
+		for (int i = 0; i < PANIC_TRIES; i++) {
+			int dx = random.nextInt(2 * PANIC_RANGE + 1) - PANIC_RANGE, dz = random.nextInt(2 * PANIC_RANGE + 1) - PANIC_RANGE;
+			BlockPos cell = mob.blockPosition().offset(dx, 0, dz);
+			Vec3 to = Vec3.atBottomCenterOf(cell);
+			if (c.blocks.serverBlock(cell.below()).isAir() || !c.routes.fits(mob, to) || c.routes.route(mob, to, false) == null) continue;
+			return to;
+		}
+		return null;
 	}
 
 	/** 伺服器判定這隻生物打中玩家：扣血(不算護甲與盾)，客戶端同一 tick 看到受傷。 */
@@ -188,7 +245,10 @@ final class FakeEntities {
 			if (!use.attack() && leash(use)) continue;
 			var effect = (use.attack() ? attackedEffects : usedEffects).get(use.target().getId());
 			if (effect != null && use.target().isAlive()) effect.accept(use.held());
-			if (use.attack() && use.target() instanceof LivingEntity && use.target().isAlive()) knockBack(use.target());
+			if (use.attack() && use.target() instanceof LivingEntity && use.target().isAlive()) {
+				hurtAt.put(use.target(), c.harness.tick);
+				knockBack(use.target());
+			}
 		}
 		slide();
 	}

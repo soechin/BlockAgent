@@ -236,4 +236,34 @@ class HuntTaskFlowTest {
 		// 一路按著跳躍鍵踩水，沒有沉下去(水面在 63.89，池底在 60)
 		assertTrue(lowest > 62.4, "lowest=" + lowest);
 	}
+
+	@Test
+	void aSheepThatPanicsAfterTheFirstHitIsChasedDownAndFinished() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-30, -30, 30, 30, 63, Blocks.STONE);
+		c.give(0, Items.IRON_SWORD, 1);
+		c.ticksPerBlock = 5;
+		var sheep = c.spawn(EntityTypes.SHEEP, 5.5, 64, 0.5);
+		// 羊 8 點血，鐵劍一下 7 點：第一下之後驚慌亂跑(速度屬性 0.23 × 1.25，每 tick 0.178 格)
+		c.panics(sheep, 0.2875 * 0.2875 * 0.98 / 0.454);
+		List<Vec3> hitAt = new ArrayList<>();
+		c.whenAttacked(sheep, held -> {
+			hitAt.add(sheep.position());
+			sheep.setHealth(sheep.getHealth() - 7);
+			if (sheep.getHealth() > 0) return;
+			c.dropAt(new ItemStack(Items.MUTTON, 1), sheep.blockPosition());
+			c.remove(sheep);
+		});
+		HuntTask task = new HuntTask(h.kit, sheep);
+		assertTrue(h.start(task).isOk());
+		for (int i = 0; i < 400 && h.runner.hasActiveTask(); i++) h.tick();
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		Event done = h.drain().stream().filter(e -> e.type().equals("task_done")).findFirst().orElseThrow();
+		assertTrue(done.text().startsWith("task=hunt target=Sheep killed=true picked=mutton:1 "), done.text());
+		// 第二下是追上亂跑的羊之後才打到的
+		assertEquals(2, hitAt.size(), c.sent.toString());
+		assertTrue(hitAt.get(1).distanceTo(hitAt.get(0)) > 1, hitAt.toString());
+	}
 }

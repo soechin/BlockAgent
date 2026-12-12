@@ -45,7 +45,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
- *     追著玩家打({@link #chases}，玩家會扣血，不算護甲與盾)、被食物吸引({@link #tempted})，帶方塊碰撞、被擋住會繞路({@link FakeRoutes})；
+ *     追著玩家打({@link #chases}，玩家會扣血，不算護甲與盾)、被食物吸引({@link #tempted}，引誘中斷後冷靜 100 tick)、
+ *     被打後驚慌亂跑({@link #panics})，帶方塊碰撞、被擋住會繞路({@link FakeRoutes})；
  *     被玩家打中會照原版的力道往後滑。生物之間不會互相擋。</li>
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
  *     被拴住的生物跟著牽的人或柱子走、拉遠了被拉、太遠了繩子斷(見 {@link FakeEntities#tickLeashes})。</li>
@@ -55,8 +56,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
- * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭({@link #archer})，
- *     箭照原版飛行，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
+ * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
+ *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
  * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階、在水裡游、爬梯子(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
@@ -359,9 +360,14 @@ public final class FakeClient {
 		entities.chases(mob, step, reach, damage, cooldown);
 	}
 
-	/** 這隻生物被玩家主手上的食物吸引：10 格內就每 tick 往玩家走 {@code step} 格，走到 2.5 格內停下。 */
+	/** 這隻生物被玩家手上(主手或副手)的食物吸引：10 格內就每 tick 往玩家走 {@code step} 格，走到 2.5 格內停下；跟著時食物沒了，100 tick 內不再被吸引。 */
 	public void tempted(Entity mob, java.util.function.Predicate<ItemStack> food, double step) {
 		entities.tempted(mob, food, step);
+	}
+
+	/** 這隻生物被玩家打中後驚慌亂跑：身邊 5 格內挑點、每 tick 跑 {@code step} 格，最後一次被打後 40 tick 內跑完一段就再挑一段。 */
+	public void panics(Entity mob, double step) {
+		entities.panics(mob, step);
 	}
 
 	/** 這隻生物(主手要有弓)照原版骷髏的節奏拉弓射玩家；{@code interval} 是射完到再拉弓的 tick 數(骷髏一般難度 40)。 */
