@@ -75,7 +75,8 @@ public final class WalkTo implements Step {
 			return Outcome.PENDING;
 		}
 		host.trackApproach(mc, target);
-		if (!host.walk().active() && idleTicks++ > IDLE_LIMIT_TICKS) {
+		if (host.walk().active()) idleTicks = 0;
+		else if (++idleTicks > IDLE_LIMIT_TICKS) {
 			halt();
 			return unreachable.apply(mc);
 		}

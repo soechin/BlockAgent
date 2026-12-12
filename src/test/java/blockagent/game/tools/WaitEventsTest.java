@@ -27,6 +27,17 @@ class WaitEventsTest {
 	}
 
 	@Test
+	void conclusionWinsWhileFinishIsStillLogging() {
+		var queue = new EventQueue(blockagent.core.Clock.SYSTEM);
+		queue.add("task_done", Event.Level.PROMPT, "task=mine", "7");
+		queue.add("user_paused", Event.Level.URGENT, "paused");
+		var delivery = queue.drain();
+		assertEquals(Tools.WaitState.DELIVERED, Tools.waitState(7, delivery, true));
+		assertEquals(Tools.WaitState.RUNNING, Tools.waitState(8, delivery, true));
+		assertEquals(Tools.WaitState.LOOK_UP, Tools.waitState(8, delivery, false));
+	}
+
+	@Test
 	void waitEventsResponseLeavesQueuedEventsAlone() throws Exception {
 		Agent a = new Agent(new Config(), tmp);
 		a.events.add(EventQueue.TASK_PROGRESS, Event.Level.BATCH, "task=mine mined=2/8");

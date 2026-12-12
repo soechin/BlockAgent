@@ -86,8 +86,6 @@ public final class FarmTask extends Task {
 
 	/** 走到水邊停下後最多再試 2 秒找裝得到水的視角(人還在滑、水面被岸邊擋住；經驗值)，找不到就換下一個水源。 */
 	private static final int AIM_SOURCE_TICKS = 40;
-	/** 鋤下去後等耕地出現：伺服器一來一回加客戶端預測，0.5 秒還沒變就是鋤不動(經驗值)。 */
-	private static final int TILL_TICKS = 10;
 	/** 不為了裝一桶水走太遠：身邊 16 格(約一個區塊)找不到水源，剩下的田就缺水(經驗值)。 */
 	public static final int REFILL_RADIUS = 16;
 	/** 連續 3 個水源裝不到水(視線被擋或走不到)就不再找(經驗值)。 */
@@ -285,12 +283,6 @@ public final class FarmTask extends Task {
 	/** 開工時田邊就有的掉落物(不是這次掉的，不撿)。 */
 	private final Set<Integer> oldItems = new HashSet<>();
 	private final Set<Integer> leftItems = new HashSet<>();
-	/**
-	 * 鋤地後等伺服器回送耕地上方那格才播種。原版 ServerGamePacketListenerImpl.handleUseItemOn 處理完點擊，
-	 * 會立刻回送點擊格與 clickedPos.relative(face) 兩格的方塊更新；若照客戶端預測的耕地搶先播種，
-	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
-	 */
-	private CompletableFuture<OwnershipTracker.Confirmation> tillEcho;
 
 	public FarmTask(Kit kit, ClientLevel level, Survey survey, Irrigation irrigation, Item seed, FenceRoute.Fences fences) {
 		super(kit, "till_and_plant");
@@ -627,16 +619,29 @@ public final class FarmTask extends Task {
 		return Steps.mapFailure(clearPlant(up), _ -> cannot(BLOCKED));
 	}
 
-	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。鋤完等伺服器回送上面那格({@link #tillEcho})。 */
+	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。 */
 	private Step till(BlockPos cell) {
 		if (Crops.farmland(level.getBlockState(cell))) return null;
 		UseBlock hoe = new UseBlock(kit.guard, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
-		Step swing = Steps.mapFailure(Steps.within(TILL_TICKS, Steps.perform(hoe), _ -> cannot(UNTILLABLE)), o -> {
+		return Steps.defer(() -> tillConfirmed(Steps.perform(hoe), kit.tracker.confirmBlockUpdate(level, cell.above())));
+	}
+
+	/**
+	 * 鋤地後等伺服器回送耕地上方那格才播種。原版 ServerGamePacketListenerImpl.handleUseItemOn 處理完點擊，
+	 * 會立刻回送點擊格與 clickedPos.relative(face) 兩格的方塊更新；若照客戶端預測的耕地搶先播種，
+	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
+	 */
+	static Step tillConfirmed(Step use, CompletableFuture<OwnershipTracker.Confirmation> echo) {
+		Step swing = Steps.mapFailure(use, o -> {
 			if (o.code() == ErrorCode.MISSING_MATERIALS) return Outcome.unmet(ErrorCode.MISSING_TOOL, "hoe is gone");
 			return cannot(o.code() == ErrorCode.PATH_BLOCKED ? UNREACHABLE : UNTILLABLE);
 		});
 		// 伺服器沒回時由 OwnershipTracker 在 CONFIRM_TICKS 後以 timeout 結束，不會卡住
-		return Steps.seq(Steps.run(_ -> tillEcho = kit.tracker.confirmBlockUpdate(level, cell.above())), swing, Wait.until(_ -> tillEcho.isDone()));
+		return Steps.seq(swing, _ -> {
+			var reply = echo.getNow(null);
+			if (reply == null) return Outcome.PENDING;
+			return "updated".equals(reply.outcome()) ? Outcome.OK : cannot(UNTILLABLE);
+		});
 	}
 
 	/** 播種並等伺服器回報作物；被打斷前種下的不重種。 */

@@ -94,6 +94,19 @@ class WalkToTest {
 	}
 
 	@Test
+	void recoveredNavigationStartsANewIdleWindow() {
+		FakeHost host = new FakeHost();
+		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);
+		walk.tick(null);
+		for (int gap = 0; gap < 2; gap++) {
+			host.nav.busy = false;
+			for (int i = 0; i < WalkTo.IDLE_LIMIT_TICKS; i++) assertTrue(walk.tick(null).pending());
+			host.nav.busy = true;
+			assertTrue(walk.tick(null).pending());
+		}
+	}
+
+	@Test
 	void idlePathingBecomesUnreachable() {
 		FakeHost host = new FakeHost();
 		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);

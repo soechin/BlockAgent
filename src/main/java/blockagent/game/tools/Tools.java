@@ -151,20 +151,27 @@ public final class Tools {
 			: a.kit.events.awaitDelivery(sec * 1000L, keepWaiting, _ -> true);
 		String text = a.deliveries.record(via, toolName, delivery);
 		// 任務可能在這幾行之間結束(client thread)：只讀一次，回「還在跑」或「結案」其中之一，不會兩個都漏掉
-		boolean running = taskOnly && keepWaiting.getAsBoolean();
-		if (taskOnly && !running && id > 0) {
-			String taskGroup = Long.toString(id);
-			boolean delivered = delivery.events().stream().anyMatch(e -> EventQueue.taskConclusion(e) && taskGroup.equals(e.group()));
-			var result = delivered ? null : a.tasks.result(id);
+		var state = waitState(id, delivery, taskOnly && keepWaiting.getAsBoolean());
+		if (taskOnly && state == WaitState.LOOK_UP && id > 0) {
+			var result = a.tasks.result(id);
 			if (result != null) return text.isEmpty() ? "OK " + result.line() : "OK " + result.line() + "\n" + text;
 		}
-		if (running) {
+		if (state == WaitState.RUNNING) {
 			String wait = waitRunningLine(task.name(), id, a.tasks.progressSnapshot(), text.isEmpty() ? sec : -1, a.reflexes.unstuckAttempts());
 			String hint = " | hint=wait_events task_only=true to keep waiting";
 			return text.isEmpty() ? wait + hint : text + "\n" + wait + hint;
 		}
 		if (!text.isEmpty()) return text;
 		return taskOnly ? "OK no_task" : Kv.of("OK no_events").put("waited", sec + "s").toString();
+	}
+
+	enum WaitState {DELIVERED, RUNNING, LOOK_UP}
+
+	/** 結案入列後，client thread 可能還在寫行動記錄，尚未清掉 pendingResult。 */
+	static WaitState waitState(long id, EventQueue.Delivery delivery, boolean pending) {
+		String group = Long.toString(id);
+		if (delivery.events().stream().anyMatch(e -> EventQueue.taskConclusion(e) && group.equals(e.group()))) return WaitState.DELIVERED;
+		return pending ? WaitState.RUNNING : WaitState.LOOK_UP;
 	}
 
 	/** WAIT task_running 摘要與任務 ID 供輪詢及補查。 */
