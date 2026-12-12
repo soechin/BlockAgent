@@ -19,11 +19,14 @@ import java.util.Set;
  * 不依賴 Minecraft 類別。
  */
 public final class PenScan {
-	/** 畜欄最多幾格地板：約 32×32，再大多半是整片基地或村莊被圍牆圍住，不是畜欄(未驗證)。 */
+	/** 畜欄最多幾格地板(約 32×32)。設計取捨：再大多半是整片基地或村莊被圍牆圍住，不當成畜欄；代價是真的更大的牧場要分區才認得。 */
 	public static final int MAX_CELLS = 1024;
 	/** 離起點水平最遠幾格(同 herd 找動物的範圍 32 格)。 */
 	public static final int MAX_RADIUS = 32;
-	/** 往下找落腳處最多幾格：再深就當成動物掉得出去的崖邊或洞(未驗證)。 */
+	/**
+	 * 往下找落腳處最多幾格：沒有攻擊目標的生物尋路時最多願意往下走 3 格(javap 26.3 {@code Mob.getMaxFallDistance})，
+	 * 3 格內的落差牠走得下去，算圍欄的一部分；再深牠不會自己下去，當成邊界。
+	 */
 	public static final int MAX_DROP = 3;
 
 	private static final int[][] SIDES = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};

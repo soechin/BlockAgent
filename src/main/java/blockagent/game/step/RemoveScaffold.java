@@ -30,7 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class RemoveScaffold {
 	/** 拆掉腳下那格後最多等這麼久落地：半空中挖掘速度只剩五分之一，尋路的起點也會懸空。從 3 格高掉下來約 16 tick。 */
 	private static final int FALL_SETTLE_TICKS = 20;
-	/** 限制每輪導航要比對的候選站位，優先試近處，可能略過較遠但可達的位置(未驗證)。 */
+	/** 每輪交給導航比對的候選站位上限，優先試近處。設計取捨：限制尋路每個節點要比對的目標數；代價是只有較遠的站位走得到時這一格拆不到。 */
 	private static final int MAX_REACH_GOALS = 24;
 
 	private final StepHost host;

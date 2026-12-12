@@ -86,9 +86,9 @@ public final class FarmTask extends Task {
 
 	/** 走到水邊停下後最多再試 2 秒找裝得到水的視角(人還在滑、水面被岸邊擋住；未驗證)，找不到就換下一個水源。 */
 	private static final int AIM_SOURCE_TICKS = 40;
-	/** 不為了裝一桶水走太遠：身邊 16 格(約一個區塊)找不到水源，剩下的田就缺水(未驗證)。 */
+	/** 找水源的半徑(16 格，約一個區塊)。設計取捨：不為了裝一桶水走太遠；代價是水源在更遠處時剩下的田缺水，要 AI 自己先把水帶來。 */
 	public static final int REFILL_RADIUS = 16;
-	/** 連續 3 個水源裝不到水(視線被擋或走不到)就不再找(未驗證)。 */
+	/** 連續幾個水源裝不到水(視線被擋或走不到)就不再找。設計取捨：3 個都不行多半是整片水域都搆不到，不逐一試完；代價是第 4 個才行的地形會回報缺水。 */
 	private static final int REFILL_TRIES = 3;
 	/** 每次最多沿幾格流動水回溯水源(約一個區塊截面體積)。超出上限就放棄補水，避免掃描佔住 client thread。 */
 	private static final int MAX_FLOW_TRACE = 4096;

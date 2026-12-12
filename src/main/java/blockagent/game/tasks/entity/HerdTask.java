@@ -79,13 +79,13 @@ public final class HerdTask extends Task {
 	public static final Item LEAD = Items.LEAD;
 	public enum Method {FOOD, LEAD}
 
-	/** 找動物的半徑：帶回圍欄的路不要長到一路上頻頻跟丟(未驗證；use_on_entity 找單隻是 48)。 */
+	/** 找動物的半徑(32 格)。設計取捨：帶回圍欄的路越長越容易跟丟；多遠開始常跟丟沒有量過，更遠的動物要 AI 先走近再叫。 */
 	public static final int SEARCH_RANGE = 32;
-	/** 一次最多帶幾隻(未驗證：單批先限 16 隻，減少門口擁擠，代價是多跑幾趟)。 */
+	/** 一次最多帶幾隻。設計取捨：限 16 隻以減少門口擁擠，代價是多跑幾趟；幾隻開始會堵住門口沒有量過(測試一次只帶 1–2 隻)。 */
 	public static final int MAX_COUNT = 16;
-	/** 圍欄離玩家最遠多遠：帶隊步調慢，太遠的圍欄分段 goto 過去再叫(未驗證)。 */
+	/** 圍欄離玩家最遠多遠(64 格)。設計取捨：帶隊步調慢，太遠的圍欄要 AI 先 goto 過去再叫；純粹是參數範圍。 */
 	public static final int MAX_PEN_DISTANCE = 64;
-	/** 容許一次暫時被擋，再跟丟就換目標(未驗證：第二次還跟丟多半是地形卡住或牠不吃這套)。 */
+	/** 同一隻跟丟幾次就放棄牠。設計取捨：容許一次暫時被擋，第二次還跟丟就換目標；代價是只是運氣不好跟丟兩次的動物會被留下，回報裡列為 lost。 */
 	private static final int MAX_LOSSES = 2;
 	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，容許一格移動加一格抖動，減少重算但可能追到舊位置)。 */
 	private static final double RETARGET_DISTANCE = 2;
@@ -106,7 +106,7 @@ public final class HerdTask extends Task {
 	 * 有 4 次要 62–66 tick，沒有一次到期；期限是量到最久的 1.5 倍，是這一組期限裡餘裕最小的。
 	 */
 	private static final int COLLECT_MAX_TICKS = 100;
-	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：額外留三輪給跟丟後重找，限制走不通時的空轉(未驗證)。 */
+	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：設計取捨，額外留三輪給跟丟後重找，限制走不通時的空轉；用完就以 max_rounds 停下。 */
 	private static final int EXTRA_ROUNDS = 3;
 	/** 圍欄外的跟隨動物這麼久(遊戲 tick)幾乎沒動就算卡在門口：1 秒，給短暫推擠一秒恢復，太短會頻繁換邊(未驗證)。 */
 	private static final int JAM_TICKS = 20;

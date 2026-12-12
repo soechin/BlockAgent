@@ -10,8 +10,9 @@ public final class BarterPolicy {
 	/** 豬布林拿到金錠後看多久才丟回禮(javap 26.3 {@code PiglinAi.ADMIRE_DURATION})。 */
 	public static final int ADMIRE_TICKS = 119;
 	/**
-	 * 每個金錠最多花多久：給出去等確認 1 秒、看金錠 {@link #ADMIRE_TICKS} 加 2 秒緩衝、撿回禮 8 秒，
-	 * 再留 2 秒走近，湊成 15 秒(未驗證，取整數方便估算)。
+	 * 估整件事的逾時時每個金錠算多久(15 秒)。各步驟自己的期限加起來比這個長：給出去等確認 20 tick、看金錠
+	 * {@link #ADMIRE_TICKS} 加 40 tick、撿回禮 160 tick、走近 40 tick，共 379 tick。設計取捨：照一般情況(看完金錠約 120 tick 加撿回禮)估，
+	 * 不照每一步都拖到期限估；多個金錠都拖到期限時，整件事的逾時會比個別步驟先到({@link #TIMEOUT_SLACK_TICKS} 可吸收約 15 個)。
 	 */
 	public static final int PER_INGOT_TICKS = 15 * 20;
 	/** 整件事的逾時另外加的 1 分鐘：走到第一隻豬布林與反射接手的空檔(同熔煉的 60 秒緩衝)。 */

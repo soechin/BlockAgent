@@ -43,7 +43,7 @@
   - **完成條件** 未定的行為與 `nextWell` 的可能缺陷都有結論並有測試；`tillConfirmed` 的註解與實際機制一致。
 
 - [ ] **R119. 標「未驗證」的常數還沒有找依據**
-  - **位置** `src/main` 中註解含「未驗證」的常數(46 處，`grep -rn "未驗證" src/main/java`)
+  - **位置** `src/main` 中註解含「未驗證」的常數(26 處，`grep -rn "未驗證" src/main/java`)
   - **現況**
     - 已查過原版(javap 26.3)並把依據寫回註解的不再標「未驗證」：挖掘期限(`HarvestTask.BREAK_GIVE_UP_TICKS`、`MineTask.MAX_DIG_TICKS`)、引誘與拴繩的停等距離(`HerdPlan`)、繁殖的走近期限、釣魚收竿後的等待、掉落物的歸屬範圍與時間(`Loot`)、放置前的等待(`PlaceTask`)、`FillCommands` 與 `LightAreaTask` 的上限、撿掉落物的等待(`MineFinish`、`HarvestTask.SIDE_PICKUP_MAX_TICKS`)。
     - 量測後改了數值的一處：`UseEntityTask.COLLECT_TICKS` 從 60 改成 100 tick。`shear_collects_wool` 在 60 tick 時 38/40 通過，失敗都是羊毛掉在推不動的羊另一側、繞過去超過期限；改成 100 後 80/80。
@@ -52,11 +52,13 @@
     - 帶動物與畜牧的期限(`HerdTask`、`LivestockTask` 的走向動物、打一隻、撿掉落物、撿回拴繩)量過實際用量：9 個情境各 20 次，沒有一次到期，用量多在期限的六分之一以下；只有撿回拴繩(`HerdTask.COLLECT_MAX_TICKS`)最久用到期限的三分之二。這些都是在 5×5 的小圍欄量的，大圍欄沒有量。停下來等落後動物的期限(`HerdTask.WAIT_MAX_TICKS`)在這些情境裡沒有走到，仍未驗證。
     - 釣魚的四個期限(`FishTask`)量過：浮標 4 tick 落水、漁獲收竿後 9 tick 進背包(與原版初速推導的 10 tick 相符)，沒有一次到期，也沒有一次要走去撿。挖隧道直接走進下一格(`DigTunnelTask.DIRECT_ENTER_TICKS`)399 步最久 9 tick，從沒到期。
     - 沒有任何情境會走到的路徑，期限因此量不到、仍標「未驗證」：挖隧道走不進下一格後改交給導航的那一段(`NAV_ENTER_TICKS`、`LANDING_TICKS`)，以及帶動物時停下來等落後動物(`HerdTask.WAIT_MAX_TICKS`)。這兩條路徑本身也就沒有遊戲測試在驗；要先補會走到它們的場地(隧道前方有落差或障礙、動物被地形拖慢)。
-    - 剩下 46 處依處理方式大致分成：
-      - 等待、逾時、重試的期限(約 17 處)：`HerdTask` 的停等與卡門、`DigTunnelTask`、`FarmTask`、`BarterTask`、`TradeTask`、`ClearAreaTask`、`CrystalTask`、`Confirm.LEASH`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
-      - 距離、半徑、站位的餘裕(約 15 處)：`HerdPlan.LURE_RESUME`、`NUDGE_MARGIN`、`HerdTask` 的找動物半徑與換目的地距離、`LivestockTask.SWEEP_MARGIN`、`CrystalTask`、`WriteSignTask`、`FarmTask` 的找水與撿拾範圍、`DepositTask` 的找箱子半徑、`PenScan`。
-      - 數量上限與回報長度(約 10 處)：`HerdTask` 的批次與輪數、`DepositTask`、`PlantLayout`、`LightScan`、`SpawnLight`、`BlueprintPlacer`、`RemoveScaffold`、`PlantTask`。
-      - 評分權重(約 4 處)：`CrystalCover`、`GatewayTask`、`Hazards` 的成片火門檻。
+    - 純粹的參數範圍、數量上限與回報長度(`PenScan.MAX_CELLS`、`PlantLayout`、`LightScan`、`SpawnLight`、`PlantTask`、`FarmTask` 的找水半徑與次數、`DepositTask`、`HerdTask` 的半徑與批次、`BlueprintPlacer`、`RemoveScaffold`)改標設計取捨並寫明代價；其中沒量過的地方照實註明(存 24 箱花多久、一批幾隻會堵住門口、帶多遠開始常跟丟、挑光源位置的評分成本)。
+    - 查到與原本註解不符的第二處：`BarterPolicy.PER_INGOT_TICKS` 的註解說各段「湊成 15 秒」，實際加起來是 379 tick(約 19 秒)。註解已改成實際的算法；數值沒動，整件事的逾時在多個金錠都拖到期限時會比個別步驟先到。
+    - `PenScan.MAX_DROP` = 3 對上原版：沒有攻擊目標的生物尋路時最多願意往下走 3 格(`Mob.getMaxFallDistance`)。
+    - 剩下 26 處：
+      - 還沒量或量不到的期限：`HerdTask` 的停等、卡門與換站位、`DigTunnelTask` 的導航後備與回填上限、`FarmTask` 的找視角與收尾、`ClearAreaTask`、`BarterTask`、`TradeTask`、`CrystalTask.SETTLE_TICKS`、`Confirm.LEASH_MOVED`、`LightAreaTask.LIGHT_SETTLE_MAX_TICKS`。
+      - 距離與站位的餘裕：`HerdPlan.LURE_RESUME`、`NUDGE_MARGIN`、兩處 `RETARGET_DISTANCE`、`LivestockTask.SWEEP_MARGIN`、`CrystalTask.REACH_MARGIN`、`WriteSignTask` 的兩個餘裕、`FarmTask.SWEEP_MARGIN`。
+      - 評分權重與門檻：`CrystalCover.STEP_COST`、`GatewayTask` 的出手位置排序、`Hazards.SMALL_FIRE_MAX`。
   - **待辦** 逐一分類並處理，每個常數的註解寫明屬於哪一類與依據([DEV_RULES.md](DEV_RULES.md) §9)：
     1. 原版有對應的規則：引用類別與方法，數值改成直接讀原版或與之一致。
     2. 能用幾何或物理推導：寫出公式，補邊界測試。
@@ -64,7 +66,7 @@
     4. 取決於動物、戰況等實際互動：用 `bin/flaky-rate` 或 無圖形伺服器的 `PenExperiment`([DEV_RULES.md](DEV_RULES.md) §4)量，寫下量到的數字。
     5. 純粹的策略或顯示取捨：寫明目標與代價，改標「設計取捨」。
 
-    下一批：距離與站位的餘裕、數量上限、評分權重這三類(多半是寫明目標與代價的設計取捨)，以及替上面兩條沒測到的路徑補場地。這些取決於動物怎麼動，要用 `bin/flaky-rate` 做改值前後的對照，不能只查原版。只換標籤不算處理。
+    下一批：站位的餘裕(對照導航實際停下的偏差，可以從既有情境量)，以及替沒測到的兩條路徑補場地。只換標籤不算處理。
   - **完成條件** `src/main` 沒有標「未驗證」的常數：每個不是有原版出處、公式或量測數字，就是標明為設計取捨。
 
 - [ ] **R120. 遊戲驗證一輪要 5 到 12 分鐘，時間幾乎都在情境本體**

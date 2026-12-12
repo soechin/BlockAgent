@@ -40,7 +40,7 @@ public final class LightScan {
 
 	/** 能拿來補光、放在地板上的光源(亮度由方塊狀態的 {@code getLightEmission} 讀)。 */
 	public static final List<Item> LIGHTS = List.of(Items.TORCH, Items.SOUL_TORCH, Items.COPPER_TORCH, Items.LANTERN, Items.SOUL_LANTERN);
-	/** 每種暴露程度最多列幾個座標：列最近的，足以讓 AI 找到暗處又不讓一行回應太長(未驗證)。 */
+	/** 每種暴露程度最多列幾個座標，列最近的。設計取捨：不讓一行回應太長；代價是暗處多於 12 個時較遠的只算進數量。 */
 	public static final int SPOT_SAMPLES = 12;
 
 	// 不能自動補光的原因(回報給 AI 的鍵名)
