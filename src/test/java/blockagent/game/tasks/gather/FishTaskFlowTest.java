@@ -1,0 +1,193 @@
+package blockagent.game.tasks.gather;
+
+import blockagent.core.Event;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真正的 {@link FishTask} 不進遊戲從開工跑到結案：一片泥土地中間有 3×3 的水池，玩家拿著釣竿站在池邊。
+ * 世界、玩家、浮標與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ */
+class FishTaskFlowTest {
+	private static final BlockPos POND = new BlockPos(4, 63, 0);
+
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	private static final class Shore {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		FishTask task;
+
+		Shore() {
+			c.floor(-8, -8, 12, 8, 63, Blocks.DIRT);
+			for (BlockPos p : BlockPos.betweenClosed(POND.offset(-1, 0, -1), POND.offset(1, 0, 1))) c.block(p, Blocks.WATER);
+			c.give(0, Items.FISHING_ROD, 1);
+		}
+
+		void start(int count, int maxSec) {
+			task = new FishTask(h.kit, count, maxSec);
+			assertTrue(h.start(task).isOk());
+		}
+
+		/** 跑到任務結案(最多 {@code limit} 個 tick)，回傳結案事件。 */
+		Event finish(int limit) {
+			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress() + " sent=" + c.sent);
+			List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+			assertEquals(1, ended.size(), "結案只回報一次");
+			return ended.get(0);
+		}
+	}
+
+	@Test
+	void castsOntoTheOpenWaterReelsOnTheBiteAndCountsTheCatch() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.start(2, 60);
+
+		s.h.ticks(20);
+		assertEquals(POND, s.c.bobber(), "俯仰角要讓浮標落在挑中的那格開闊水面");
+
+		Event done = s.finish(400);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=2/2 water=4,63,0 inv_change=cod:+2 "), done.text());
+		// 拋竿 3 tick 後浮標出現、再 4 tick 落水，40 tick 後咬鉤的那個 tick 收竿；收竿 3 tick 後到伺服器，漁獲再 9 tick 進背包才拋下一竿
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod", "t60 use fishing_rod", "t107 use fishing_rod"), s.c.sent);
+	}
+
+	@Test
+	void timeUpReportsThePartialCatchAndReelsTheBobberIn() {
+		Shore s = new Shore();
+		s.c.biteAfter = 200;
+		s.start(16, 60);
+
+		Event done = s.finish(1300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=5/16 water=4,63,0 stopped=time_up inv_change=cod:+5 "), done.text());
+		assertEquals(1201, s.h.tick, "60 秒一到就停");
+		s.h.ticks(5);
+		assertNull(s.c.bobber(), "收尾要把還在外面的浮標收回來");
+	}
+
+	@Test
+	void timeUpWithNothingCaughtIsATimeout() {
+		Shore s = new Shore();
+		s.start(16, 10);
+
+		Event failed = s.finish(300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=TIMEOUT caught=0/16 "), failed.text());
+		assertTrue(failed.text().contains("| time_up: caught nothing"), failed.text());
+		s.h.ticks(5);
+		assertNull(s.c.bobber());
+	}
+
+	@Test
+	void aCatchStillInTheAirAtTimeUpIsWaitedForAndCounted() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.c.catchDelay = 30;
+		s.start(16, 3);
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=1/16 water=4,63,0 stopped=time_up inv_change=cod:+1 "), done.text());
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod"), s.c.sent, "時間到了不再拋下一竿");
+	}
+
+	@Test
+	void aCatchThatArrivesWhileAReflexHoldsTheBodyIsCounted() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.start(1, 60);
+		s.h.ticks(52);
+		assertEquals(2, s.c.sent.size(), "已經收竿：" + s.c.sent);
+		assertNull(s.c.bobber(), "伺服器已經把浮標收走");
+
+		s.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		s.h.ticks(40);
+		assertEquals(1, s.c.count(Items.COD), "漁獲在任務被暫停的期間進了背包");
+		assertTrue(s.h.runner.hasActiveTask());
+		s.h.reflexEnds();
+
+		Event done = s.finish(20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=1/1 "), done.text());
+		assertEquals(2, s.c.sent.size(), "恢復後不重拋：" + s.c.sent);
+	}
+
+	@Test
+	void givesUpOnACatchThatNeverArrivesAndCastsAgain() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.c.catchDelay = -1;
+		s.start(1, 60);
+		s.h.ticks(260);
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod", "t250 use fishing_rod"), s.c.sent, "等滿 200 tick 才放棄那一尾");
+
+		s.c.catchDelay = 9;
+		Event done = s.finish(100);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=1/1 "), done.text());
+	}
+
+	@Test
+	void walksToAShoreBeforeCasting() {
+		Shore s = new Shore();
+		s.c.standAt(-6.5, 64, 0.5);
+		s.c.biteAfter = 40;
+		s.c.walkArrives(20, 0.5, 64, 0.5);
+		s.start(1, 60);
+
+		s.h.ticks(20);
+		assertEquals(1, s.h.nav.started);
+		assertTrue(s.h.nav.goal.reached(0, 64, 0), "目標包含拋得到開闊水面的岸位：" + s.h.nav.goal);
+		assertTrue(s.c.sent.isEmpty(), "還沒走到不拋竿");
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals("t22 use fishing_rod", s.c.sent.get(0), "走到的那個 tick 就拋竿");
+		assertEquals(1, s.h.nav.started, "到了以後不再叫導航");
+	}
+
+	@Test
+	void withoutARodItReportsTheMissingTool() {
+		Shore s = new Shore();
+		s.c.give(0, Items.AIR, 0);
+		s.start(1, 60);
+
+		Event failed = s.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=MISSING_TOOL "), failed.text());
+		assertTrue(s.c.sent.isEmpty());
+	}
+}
