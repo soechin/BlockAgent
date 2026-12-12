@@ -44,15 +44,16 @@ class FakePlayer extends LocalPlayer {
 		return items.getSelectedItem();
 	}
 
-	@Override
-	public ItemStack getOffhandItem() {
-		return ItemStack.EMPTY;
-	}
-
 	/** 伺服器同步過來的血量。 */
 	@Override
 	public float getHealth() {
 		return health;
+	}
+
+	/** 測試設定伺服器同步過來的血量。 */
+	@Override
+	public void setHealth(float health) {
+		this.health = health;
 	}
 
 	/** 伺服器眼中的速度是客戶端回報的這一 tick 位移(javap 26.3 {@code ServerPlayer.getKnownMovement} 讀 {@code lastKnownClientMovement})。 */
@@ -133,9 +134,16 @@ class FakePlayer extends LocalPlayer {
 			return owner.blocks.useItemOn(hit);
 		}
 
+		/** 手上是盾這類用了會舉著的東西交給 {@link FakeShooting}，其餘當釣竿。 */
 		@Override
 		public InteractionResult useItem(Player p, InteractionHand hand) {
+			if (p.getItemInHand(hand).has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS)) return owner.shooting.useItem(hand);
 			return owner.fishing.useItem();
+		}
+
+		@Override
+		public void releaseUsingItem(Player p) {
+			owner.shooting.releaseUsingItem();
 		}
 
 		@Override

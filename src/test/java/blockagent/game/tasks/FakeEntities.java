@@ -137,14 +137,19 @@ final class FakeEntities {
 
 	/** 伺服器判定這隻生物打中玩家：扣血(不算護甲與盾)，客戶端同一 tick 看到受傷。 */
 	void hurt(Entity by, float amount) {
+		var type = net.minecraft.core.Holder.direct(new net.minecraft.world.damagesource.DamageType("mob", 0.1f));
+		hurt(new net.minecraft.world.damagesource.DamageSource(type, by), EntityType.getKey(by.getType()).getPath(), amount);
+	}
+
+	/** 伺服器判定玩家被 {@code source} 打中：扣血(不算護甲)，客戶端同一 tick 看到受傷。{@link FakeClient#hits} 記成 {@code t<tick> <who> hits <傷害>}。 */
+	void hurt(net.minecraft.world.damagesource.DamageSource source, String who, float amount) {
 		FakePlayer player = (FakePlayer) c.player;
 		player.health = Math.max(0, player.health - amount);
 		player.hurtTime = 10;
 		player.hurtDuration = 10;
-		var type = net.minecraft.core.Holder.direct(new net.minecraft.world.damagesource.DamageType("mob", 0.1f));
-		set(LivingEntity.class, player, "lastDamageSource", new net.minecraft.world.damagesource.DamageSource(type, by));
+		set(LivingEntity.class, player, "lastDamageSource", source);
 		set(LivingEntity.class, player, "lastDamageStamp", c.level.getGameTime());
-		c.hits.add("t" + c.harness.tick + " " + EntityType.getKey(by.getType()).getPath() + " hits " + amount);
+		c.hits.add("t" + c.harness.tick + " " + who + " hits " + amount);
 	}
 
 	/** 伺服器移除這個實體。 */

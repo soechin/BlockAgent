@@ -54,6 +54,8 @@ import static blockagent.game.tasks.Blank.set;
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
  *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
+ * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭({@link #archer})，
+ *     箭照原版飛行，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
  * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
@@ -129,6 +131,7 @@ public final class FakeClient {
 	final FakeChests chests = new FakeChests(this);
 	final FakeWalking walking = new FakeWalking(this);
 	final FakeRoutes routes = new FakeRoutes(this);
+	final FakeShooting shooting = new FakeShooting(this);
 	private final List<Runnable> scripts = new ArrayList<>();
 	/** 上一個 tick 主手拿的東西。 */
 	private ItemStack wielded = ItemStack.EMPTY;
@@ -353,6 +356,11 @@ public final class FakeClient {
 		entities.tempted(mob, food, step);
 	}
 
+	/** 這隻生物(主手要有弓)照原版骷髏的節奏拉弓射玩家；{@code interval} 是射完到再拉弓的 tick 數(骷髏一般難度 40)。 */
+	public void archer(net.minecraft.world.entity.Mob mob, int interval) {
+		shooting.archer(mob, interval);
+	}
+
 	/** 伺服器移除這個實體。 */
 	public void remove(Entity entity) {
 		entities.remove(entity);
@@ -380,6 +388,7 @@ public final class FakeClient {
 	/** 每個 tick 任務之前：伺服器處理到達的操作並回送，世界往前走一步。 */
 	private void beforeTick() {
 		wield();
+		shooting.tickPlayer();
 		if (player.hurtTime > 0) player.hurtTime--;
 		blocks.tick();
 		chests.tick();
@@ -389,6 +398,8 @@ public final class FakeClient {
 		fishing.tick();
 		entities.tickUses();
 		entities.tickLeashes();
+		shooting.tickArrows();
+		shooting.tickArchers();
 		scripts.forEach(Runnable::run);
 		entities.tickDrops();
 		// 攻擊蓄力每 tick 加一(LivingEntity.tick)

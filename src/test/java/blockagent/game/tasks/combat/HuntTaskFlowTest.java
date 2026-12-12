@@ -1,8 +1,11 @@
 package blockagent.game.tasks.combat;
 
 import blockagent.core.Event;
+import blockagent.core.combat.Posture;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
@@ -13,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
+ * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍(撤退的案例是困難難度三隻)，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  */
 class HuntTaskFlowTest {
@@ -148,4 +152,35 @@ class HuntTaskFlowTest {
 		assertTrue(f.c.sent.isEmpty(), "隔著牆搆不到：" + f.c.sent);
 	}
 
+	@Test
+	void onHardItWithdrawsFromThreeZombiesAndEndsOnceItHasShakenThemOff() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		((ClientLevel.ClientLevelData) c.level.getLevelData()).setDifficulty(Difficulty.HARD);
+		// 往後跑要 20 格以上才算甩掉：地板鋪大，虛空也在站位扣分的範圍外
+		c.floor(-60, -30, 30, 30, 63, Blocks.STONE);
+		c.give(0, Items.IRON_SWORD, 1);
+		c.ticksPerBlock = 5;
+		List<Zombie> zombies = new ArrayList<>();
+		for (double z : new double[]{0.5, 2.5, -1.5}) {
+			Zombie zombie = c.spawn(EntityTypes.ZOMBIE, 6.5, 64, z);
+			c.chases(zombie, ZOMBIE_STEP, ZOMBIE_REACH, 3, 20);
+			zombies.add(zombie);
+		}
+		HuntTask task = new HuntTask(h.kit, zombies.getFirst());
+		assertTrue(h.start(task).isOk());
+
+		for (int i = 0; i < 400 && h.runner.hasActiveTask(); i++) h.tick();
+
+		assertFalse(h.runner.hasActiveTask(), task.progress());
+		List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+		assertEquals(1, ended.size(), ended.toString());
+		Event done = ended.getFirst();
+		// 困難難度滿血也看勝算：三隻殭屍打不過，一刀都不砍就往後跑，甩開 20 格、好一陣子沒被看到才結案
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains(" code=INTERRUPTED ") && done.text().contains("withdrew from an unsafe fight"), done.text());
+		assertEquals(List.of(), c.sent);
+		assertEquals(List.of(), c.hits);
+		for (Zombie zombie : zombies) assertTrue(zombie.distanceTo(c.player) > Posture.HARD_CLEAR_RANGE, zombie.distanceTo(c.player) + " " + done.text());
+	}
 }
