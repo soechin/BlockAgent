@@ -23,6 +23,7 @@ import net.minecraft.world.item.crafting.SelectableRecipe;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -64,6 +65,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，點擊到了伺服器才照測試給的原版配方({@link #knows})回送；
  *     Shift 點產物格時客戶端只預測得到一份，伺服器照原版的 QUICK_MOVE 迴圈做到產物換了或背包滿了為止。
  *     關工作台時合成格剩下的東西由伺服器放回背包(見 {@link FakeChests})。</li>
+ * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
+ *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
  *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
@@ -71,7 +74,7 @@ import static blockagent.game.tasks.Blank.set;
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
- * 其他物品、箱子、熔爐與工作台以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * 其他物品、上面沒列的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -265,6 +268,11 @@ public final class FakeClient {
 		inventory.setItem(slot, new ItemStack(item, count));
 	}
 
+	/** 背包第 {@code slot} 格放這一疊(帶耐久、附魔這類元件的東西)。 */
+	public void give(int slot, ItemStack stack) {
+		inventory.setItem(slot, stack);
+	}
+
 	/** 伺服器同步背包：多了這些東西(先疊到同種的那一格，疊不下放進第一個空格)。 */
 	public void receive(Item item, int count) {
 		for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
@@ -343,7 +351,17 @@ public final class FakeClient {
 
 	/** 在這一格放一張工作台(合成格的產物照 {@link #knows} 給的配方算)。 */
 	public void craftingTable(BlockPos pos) {
-		chests.craftingTable(pos);
+		chests.station(pos, Blocks.CRAFTING_TABLE, id -> new net.minecraft.world.inventory.CraftingMenu(id, inventory), 1, 2, 3, 4, 5, 6, 7, 8, 9);
+	}
+
+	/** 在這一格放一座砂輪(原版 {@code GrindstoneMenu} 的產物客戶端自己算)。 */
+	public void grindstone(BlockPos pos) {
+		chests.station(pos, Blocks.GRINDSTONE, id -> new net.minecraft.world.inventory.GrindstoneMenu(id, inventory), 0, 1);
+	}
+
+	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；用完不會碎裂)。 */
+	public void anvil(BlockPos pos) {
+		chests.station(pos, Blocks.ANVIL, id -> new net.minecraft.world.inventory.AnvilMenu(id, inventory), 0, 1);
 	}
 
 	/** 伺服器認得這些合成配方(原版的 {@code ShapedRecipe}、{@code ShapelessRecipe} 物件)；沒給的配方放上合成格也不會出產物。 */

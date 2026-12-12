@@ -4,7 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.inventory.ContainerInput;
-import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
@@ -12,10 +11,9 @@ import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.function.IntFunction;
 
 /**
  * {@link FakeClient} 的箱子、熔爐與合成格：伺服器開畫面、容器點擊的預測與彈回、關畫面。時序的依據見 {@link FakeClient}。
@@ -26,9 +24,10 @@ import java.util.Set;
 final class FakeChests {
 	private final FakeClient c;
 
-	private final Map<BlockPos, net.minecraft.world.SimpleContainer> chests = new HashMap<>();
-	private final Map<BlockPos, FakeClient.Furnace> furnaces = new HashMap<>();
-	private final Set<BlockPos> tables = new HashSet<>();
+	/** 按右鍵會開畫面的方塊：位置 → 伺服器開的畫面。 */
+	private final Map<BlockPos, Station> stations = new HashMap<>();
+	/** 開著的畫面關上時伺服器退回背包的格子(工作台、砂輪、鐵砧這類材料格不存在方塊裡的)。 */
+	private int[] returnedOnClose = new int[0];
 	private final List<Bounce> bounces = new ArrayList<>();
 	private final List<Craft> crafts = new ArrayList<>();
 	/** 伺服器認得的合成配方(原版的配方物件，由測試給)。 */
@@ -37,6 +36,9 @@ final class FakeChests {
 
 	/** 伺服器改回或補送的東西：到客戶端的 tick，與到了以後怎麼改(被拒絕的點擊改回點之前的樣子、關工作台時放回背包的材料)。 */
 	private record Bounce(long arrives, Runnable restore) {}
+
+	/** 伺服器開的原版畫面(參數是畫面編號)，與關畫面時退回背包的格子。 */
+	private record Station(IntFunction<AbstractContainerMenu> menu, int[] returned) {}
 
 	/** 合成畫面上的一下點擊到了伺服器的時刻；Shift 點產物格時記下客戶端拿走的產物，伺服器照它繼續做。 */
 	private record Craft(long arrives, AbstractCraftingMenu menu, boolean quickCraft, ItemStack taken) {}
@@ -47,28 +49,31 @@ final class FakeChests {
 
 	/** 在這一格放一座熔爐(伺服器與客戶端看同一份內容)。對它按右鍵，伺服器收到時開原版的 {@code FurnaceMenu}；{@link FakeClient#refuse} 的打不開。 */
 	public FakeClient.Furnace furnace(BlockPos pos) {
-		c.block(pos, Blocks.FURNACE);
 		FakeClient.Furnace furnace = new FakeClient.Furnace(new net.minecraft.world.SimpleContainer(3), new net.minecraft.world.inventory.SimpleContainerData(4));
-		furnaces.put(pos.immutable(), furnace);
+		station(pos, Blocks.FURNACE, id -> new net.minecraft.world.inventory.FurnaceMenu(id, c.inventory, furnace.slots(), furnace.data()));
 		return furnace;
 	}
 
 	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器與客戶端看同一份)。對它按右鍵，伺服器收到時開畫面；{@link FakeClient#refuse} 的箱子打不開。 */
 	public net.minecraft.world.SimpleContainer chest(BlockPos pos) {
-		c.block(pos, Blocks.CHEST);
 		net.minecraft.world.SimpleContainer contents = new net.minecraft.world.SimpleContainer(27);
-		chests.put(pos.immutable(), contents);
+		station(pos, Blocks.CHEST, id -> net.minecraft.world.inventory.ChestMenu.threeRows(id, c.inventory, contents));
 		return contents;
 	}
 
-	/** 在這一格放一張工作台。對它按右鍵，伺服器收到時開原版的 {@code CraftingMenu}；{@link FakeClient#refuse} 的打不開。 */
-	void craftingTable(BlockPos pos) {
-		c.block(pos, Blocks.CRAFTING_TABLE);
-		tables.add(pos.immutable());
+	/**
+	 * 在這一格放一個按右鍵會開畫面的方塊，伺服器收到右鍵時開 {@code menu} 給的原版畫面；{@link FakeClient#refuse} 的打不開。
+	 * 例如工作台開 {@code CraftingMenu}、砂輪開 {@code GrindstoneMenu}：這些畫面的位置存取是空的({@code ContainerLevelAccess.NULL})，
+	 * 跟客戶端自己建的一樣，只在伺服器端做的事由這裡補：合成格的產物，與關畫面時把 {@code returned} 這幾格退回背包
+	 * (原版各畫面的 {@code removed} 透過位置存取呼叫 {@code clearContainer}，只在伺服器端做)。
+	 */
+	void station(BlockPos pos, net.minecraft.world.level.block.Block block, IntFunction<AbstractContainerMenu> menu, int... returned) {
+		c.block(pos, block);
+		stations.put(pos.immutable(), new Station(menu, returned));
 	}
 
 	boolean has(BlockPos pos) {
-		return chests.containsKey(pos) || furnaces.containsKey(pos) || tables.contains(pos);
+		return stations.containsKey(pos);
 	}
 
 	/** 被伺服器彈回的點擊到了。同一 tick 的幾下各存了一份點之前的樣子：倒著套用，最後留下的是最早那一份(伺服器的樣子)。 */
@@ -115,12 +120,11 @@ final class FakeChests {
 		return ItemStack.EMPTY;
 	}
 
-	/** 伺服器開箱子或熔爐：開畫面與內容同一個 tick 到客戶端。 */
+	/** 伺服器開畫面：開畫面與內容同一個 tick 到客戶端。 */
 	void open(BlockPos pos) {
-		FakeClient.Furnace furnace = furnaces.get(pos);
-		AbstractContainerMenu menu = tables.contains(pos) ? new CraftingMenu(++menuId, c.inventory)
-			: furnace != null ? new net.minecraft.world.inventory.FurnaceMenu(++menuId, c.inventory, furnace.slots(), furnace.data())
-			: net.minecraft.world.inventory.ChestMenu.threeRows(++menuId, c.inventory, chests.get(pos));
+		Station station = stations.get(pos);
+		AbstractContainerMenu menu = station.menu().apply(++menuId);
+		returnedOnClose = station.returned();
 		// 內容封包帶的狀態編號(ClientboundContainerSetContentPacket)：不是 0 才代表內容到了
 		List<ItemStack> items = new ArrayList<>();
 		for (var each : menu.slots) items.add(each.getItem());
@@ -152,17 +156,20 @@ final class FakeChests {
 	}
 
 	/**
-	 * 關畫面。工作台合成格裡剩下的東西由伺服器放回背包(原版 {@code CraftingMenu.removed} 的 {@code clearContainer} 只在伺服器端做；背包滿了丟在地上的那部分沒做)，
+	 * 關畫面。材料格裡剩下的東西由伺服器放回背包(見 {@link #station}；背包滿了丟在地上的那部分沒做)，
 	 * {@link FakeClient#serverDelay} tick 後才到客戶端。
 	 */
 	void close() {
 		c.sent.add("t" + c.harness.tick + " close");
 		AbstractContainerMenu menu = c.player.containerMenu;
-		if (menu instanceof CraftingMenu table) {
-			List<ItemStack> left = table.getInputGridSlots().stream().map(s -> s.getItem().copy()).filter(s -> !s.isEmpty()).toList();
-			table.getInputGridSlots().forEach(s -> s.set(ItemStack.EMPTY));
-			if (!left.isEmpty()) bounces.add(new Bounce(c.harness.tick + c.serverDelay, () -> left.forEach(c.inventory::add)));
+		List<ItemStack> left = new ArrayList<>();
+		for (int slot : returnedOnClose) {
+			ItemStack item = menu.getSlot(slot).getItem();
+			if (!item.isEmpty()) left.add(item.copy());
+			menu.getSlot(slot).set(ItemStack.EMPTY);
 		}
+		returnedOnClose = new int[0];
+		if (!left.isEmpty()) bounces.add(new Bounce(c.harness.tick + c.serverDelay, () -> left.forEach(c.inventory::add)));
 		menu.removed(c.player);
 		c.player.containerMenu = c.player.inventoryMenu;
 	}
