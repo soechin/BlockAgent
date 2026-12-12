@@ -109,6 +109,7 @@ public final class BreakBlock extends Action {
 		BlockHitResult hit = aim(mc, null);
 		face = hit.getDirection();
 		Moves.lookAt(mc.player, hit.getLocation());
+		hands.syncHeld(mc);
 		if (!mc.gameMode.startDestroyBlock(pos, face)) {
 			return Outcome.refused(ErrorCode.RULE_PROTECTED_BLOCK, "this block may not be broken (likely someone else's; see the rule_blocked event)");
 		}

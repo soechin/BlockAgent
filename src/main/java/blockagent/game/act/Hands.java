@@ -295,6 +295,15 @@ public final class Hands {
 		return hold(mc, s -> s == target);
 	}
 
+	/**
+	 * 把剛換的快捷列格立刻告訴伺服器。原版的 {@code startDestroyBlock} 不會先送換格封包(javap 26.3：只有 {@code continueDestroyBlock}、
+	 * {@code useItemOn}、{@code attack} 等與每 tick 的 {@code tick} 會呼叫 {@code ensureHasSentCarriedItem})，
+	 * 換格後同一個 tick 就開挖時，伺服器會用換格前手上的東西算這一下：那把夠快的話方塊當場就碎，耗損也記在它身上。
+	 */
+	public void syncHeld(Minecraft mc) {
+		if (mc.gameMode != null) ((MultiPlayerGameModeInvoker) mc.gameMode).blockagent$ensureHasSentCarriedItem();
+	}
+
 	/** 把挖這種方塊的預設最佳工具拿到主手；沒有合適的工具回傳 false，手上的東西不動。 */
 	public boolean holdTool(Minecraft mc, BlockState state) {
 		claims.need(Channel.HANDS);

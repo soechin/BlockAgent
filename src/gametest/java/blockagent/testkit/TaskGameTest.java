@@ -1908,17 +1908,18 @@ public class TaskGameTest implements FabricClientGameTest {
 		String mineRack = finishTask(k, 25, k.ai.call(k.ctx, "mine",
 			args("block", "netherrack", "count", 2, "radius", 16)));
 		check(mineRack.contains("mined=2/2"), "預設 mine 地獄岩應成功：" + mineRack);
-		check(k.server.computeOnServer(s -> {
+		String picks = k.server.computeOnServer(s -> {
 			var p = k.me(s);
-			int ironDmg = -1;
-			int diaDmg = -1;
+			StringBuilder found = new StringBuilder();
 			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
 				ItemStack st = p.getInventory().getItem(i);
-				if (st.is(Items.IRON_PICKAXE)) ironDmg = st.getDamageValue();
-				if (st.is(Items.DIAMOND_PICKAXE)) diaDmg = st.getDamageValue();
+				if (st.is(Items.IRON_PICKAXE)) found.append("iron@").append(i).append('=').append(st.getDamageValue()).append(' ');
+				if (st.is(Items.DIAMOND_PICKAXE)) found.append("diamond@").append(i).append('=').append(st.getDamageValue()).append(' ');
 			}
-			return ironDmg == 3 && diaDmg == 0;
-		}), "挖地獄岩應優先用鐵鎬並讓附魔鑽石鎬無損");
+			return found.toString().strip();
+		});
+		check(picks.matches(".*diamond@\\d+=0.*") && picks.matches(".*iron@\\d+=3.*"),
+			"挖地獄岩應優先用鐵鎬並讓附魔鑽石鎬無損：" + picks + " | " + brkRack + " | " + mineRack);
 
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.setBlock(rack0, Blocks.OBSIDIAN.defaultBlockState());
