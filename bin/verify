@@ -83,7 +83,7 @@ def launch(cases, rate, log, defer, shard=None):
 def run(cases, rate, directory, defer=False, clients=1):
     """One game run, or `clients` games at once that split the cases between them; one merged record."""
     shards = [None] if clients == 1 else [f"{i}/{clients}" for i in range(clients)]
-    logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard[0]}.log") for shard in shards]
+    logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard.split('/')[0]}.log") for shard in shards]
     began = time.monotonic()
     games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
     record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], started=0, passed=0)

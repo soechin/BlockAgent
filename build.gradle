@@ -82,9 +82,9 @@ loom {
 			if (project.hasProperty('testRepeat')) vmArg "-Dblockagent.test.repeat=${project.property('testRepeat')}"
 			// -PtestTickRate=100：遊戲每秒跑幾個 tick(預設 20)，伺服器與客戶端一起加速(TestKit.speedUp)
 			if (project.hasProperty('testTickRate')) vmArg "-Dblockagent.test.tickRate=${project.property('testTickRate')}"
-			// -PbenchmarkOut=path：NaturalCombatGameTest 結構化基準輸出路徑(預設 build/reports/combat-benchmark.json)
+			// -PbenchmarkOut=path：NaturalCombatGameTest 結構化基準輸出路徑(預設 build/reports/combat-benchmark.json；分片時各寫 combat-benchmark-<i>.json)
 			def benchOut = project.hasProperty('benchmarkOut') ? project.file(project.property('benchmarkOut')).absolutePath
-				: project.layout.buildDirectory.file('reports/combat-benchmark.json').get().asFile.absolutePath
+				: project.layout.buildDirectory.file("reports/combat-benchmark${shardSuffix}.json").get().asFile.absolutePath
 			vmArg "-Dblockagent.test.benchmarkOut=${benchOut}"
 		}
 	}

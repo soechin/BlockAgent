@@ -1894,6 +1894,9 @@ public class TaskGameTest implements FabricClientGameTest {
 			p.getInventory().setItem(0, enchDia);
 			p.getInventory().setItem(15, new ItemStack(Items.IRON_PICKAXE));
 		});
+		// 手上先拿著附魔鑽石鎬：第一下開挖前要換到鐵鎬那一格，換格沒先送到伺服器的話這一下會記在鑽石鎬上
+		k.ctx.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+		k.ctx.waitTicks(2);
 		BlockPos rack0 = c.east(2);
 		BlockPos rack1 = c.west(2);
 		BlockPos rack2 = c.west(2).above();
@@ -1918,7 +1921,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			return found.toString().strip();
 		});
-		check(picks.matches(".*diamond@\\d+=0.*") && picks.matches(".*iron@\\d+=3.*"),
+		check(picks.matches("(.* )?diamond@\\d+=0( .*)?") && picks.matches("(.* )?iron@\\d+=3( .*)?"),
 			"挖地獄岩應優先用鐵鎬並讓附魔鑽石鎬無損：" + picks + " | " + brkRack + " | " + mineRack);
 
 		k.cmd("tp @p " + TestKit.pos(c));
