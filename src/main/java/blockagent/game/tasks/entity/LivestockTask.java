@@ -67,16 +67,25 @@ public final class LivestockTask extends Task {
 	public static final Item SHEARS = Items.SHEARS;
 	public enum Action {CULL, SHEAR, BREED}
 
-	/** 走向一隻動物最多花多久(20 秒；未驗證，同 herd)，再久多半被別的動物或地形擋住，換下一隻。 */
+	/**
+	 * 走向一隻動物最多花多久(20 秒)，再久多半被別的動物或地形擋住，換下一隻。量測(9 個帶動物與畜牧情境各 20 次，5×5 的圍欄，10 倍速)：140 次最久 17 tick，沒有一次到期。
+	 * 設計取捨：期限是給大圍欄留的，照走路每 tick 約 0.22 格({@code Survival.WALK_SPEED})夠走 80 多格；大圍欄裡沒有量過。
+	 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/**
 	 * 繁殖時走向一隻動物最多花多久(10 秒)：餵過的動物求偶 600 tick(javap 26.3 {@code Animal.setInLove}，同 {@code LivestockPlan.LOVE_DURATION_TICKS})。
 	 * 設計取捨：取三分之一，第 2 隻最慢在第 1 隻的求偶剩 400 tick 時餵到，兩隻還有時間走到一起。
 	 */
 	private static final int BREED_ACQUIRE_MAX_TICKS = 200;
-	/** 打一隻最多花多久(20 秒；未驗證)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。 */
+	/**
+	 * 打一隻最多花多久(20 秒)：受驚亂跑的動物在圍欄裡追得到，打不死多半是被規矩擋下或打不到。
+	 * 量測(9 個帶動物與畜牧情境各 20 次，5×5 的圍欄，10 倍速)：40 次中位數 29 tick、最久 66 tick，沒有一次到期；期限約是最久的 6 倍。
+	 */
 	private static final int STRIKE_MAX_TICKS = 400;
-	/** 撿一批掉落物最多花多久(10 秒；未驗證)，撿到一個就重算；只算真的在撿的時間，不含開關門。 */
+	/**
+	 * 連續多久沒撿到新的掉落物就不撿了(10 秒)，撿到一個就重算；只算真的在撿的時間，不含開關門。
+	 * 量測(9 個帶動物與畜牧情境各 20 次，5×5 的圍欄，10 倍速)：140 次裡整批撿完最久 54 tick，沒有一次到期；留下掉落物的 2 次都是走不到，不是時間到。
+	 */
 	private static final int COLLECT_MAX_TICKS = 200;
 	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，同 herd，容許一格移動加一格抖動，減少重新尋路但可能追到舊位置)。 */
 	private static final double RETARGET_DISTANCE = 2;

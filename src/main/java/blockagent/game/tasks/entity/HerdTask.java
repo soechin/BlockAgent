@@ -89,7 +89,10 @@ public final class HerdTask extends Task {
 	private static final int MAX_LOSSES = 2;
 	/** 目標動物移動超過這麼遠才換目的地(格；未驗證，容許一格移動加一格抖動，減少重算但可能追到舊位置)。 */
 	private static final double RETARGET_DISTANCE = 2;
-	/** 走向一隻動物最多花多久(20 秒)：含被引誘中斷後原版的冷靜期(未驗證)。 */
+	/**
+	 * 走向一隻動物並讓牠跟上最多花多久(20 秒)：要容得下引誘中斷後原版的冷靜期({@link HerdPlan#TEMPT_CALM_DOWN_TICKS} = 100 tick)再重來一次。
+	 * 量測(9 個帶動物與畜牧情境各 20 次，5×5 的圍欄，10 倍速)：145 次最久 26 tick，沒有一次到期，也沒有遇到冷靜期。
+	 */
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/**
 	 * 停下來等落後的動物最多多久，再久多半被地形卡住，算跟丟：取脫困反射判定走路卡住門檻的 4/5(8 秒)，
@@ -98,7 +101,10 @@ public final class HerdTask extends Task {
 	private static final int WAIT_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 進圍欄後等跟隨的動物進門最多多久(同上，短於脫困反射的門檻)。 */
 	private static final int SETTLE_MAX_TICKS = WAIT_MAX_TICKS;
-	/** 拴繩通常在腳邊，給半個走路卡住期限撿回(5 秒；未驗證)，逾時留在地上。 */
+	/**
+	 * 撿回解下的拴繩合計最多多久(5 秒)，逾時留在地上。量測(牽繩的情境 45 次，10 倍速)：多數在 18 tick 內，
+	 * 有 4 次要 62–66 tick，沒有一次到期；期限是量到最久的 1.5 倍，是這一組期限裡餘裕最小的。
+	 */
 	private static final int COLLECT_MAX_TICKS = 100;
 	/** 一次呼叫最多跑幾輪(帶一批進圍欄算一輪)：額外留三輪給跟丟後重找，限制走不通時的空轉(未驗證)。 */
 	private static final int EXTRA_ROUNDS = 3;
