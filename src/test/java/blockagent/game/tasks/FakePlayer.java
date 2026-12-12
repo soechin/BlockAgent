@@ -14,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** 假的玩家：背包、主手與位置是真的原版物件，需要連線或鍵盤的地方覆寫掉；出手交給 {@link Clicks} 轉到 {@link FakeClient} 的各部分。 */
 class FakePlayer extends LocalPlayer {
@@ -21,6 +22,8 @@ class FakePlayer extends LocalPlayer {
 	Inventory items;
 	FakeClient owner;
 	float health;
+	/** 上一個 tick 移動了多少(導航走的與按鍵走的都算)。 */
+	Vec3 moved = Vec3.ZERO;
 
 	FakePlayer() {
 		super(null, null, null, null, null, null, false, null, null);
@@ -50,6 +53,12 @@ class FakePlayer extends LocalPlayer {
 	@Override
 	public float getHealth() {
 		return health;
+	}
+
+	/** 伺服器眼中的速度是客戶端回報的這一 tick 位移(javap 26.3 {@code ServerPlayer.getKnownMovement} 讀 {@code lastKnownClientMovement})。 */
+	@Override
+	public Vec3 getKnownMovement() {
+		return moved;
 	}
 
 	@Override

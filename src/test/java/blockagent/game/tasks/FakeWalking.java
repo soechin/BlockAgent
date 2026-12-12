@@ -104,11 +104,12 @@ final class FakeWalking {
 		c.harness.nav.busy = false;
 	}
 
-	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；16 格內沒有回 null。不看中間有沒有路。 */
+	/** 離玩家最近、算是到了目標、站得住(腳和頭是空的、腳下不是空的)的那一格的腳底中心；{@link FakeRoutes#RANGE} 格內沒有回 null。不看中間有沒有路。 */
 	Vec3 nearestReached(blockagent.core.nav.Goal goal) {
 		BlockPos feet = c.player.blockPosition();
 		BlockPos best = null;
-		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-16, -16, -16), feet.offset(16, 16, 16))) {
+		int r = FakeRoutes.RANGE;
+		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-r, -r, -r), feet.offset(r, r, r))) {
 			if (!goal.reached(at.getX(), at.getY(), at.getZ())) continue;
 			if (!c.blocks.clientBlock(at).isAir() || !c.blocks.clientBlock(at.above()).isAir() || c.blocks.clientBlock(at.below()).isAir()) continue;
 			if (best == null || at.distSqr(feet) < best.distSqr(feet)) best = at.immutable();

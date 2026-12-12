@@ -24,8 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真正的 {@link HerdTask} 不進遊戲從開工跑到結案：草地上一個 5×5 的圍欄(柵欄圍一圈、西側一個柵欄門)，羊在圍欄外，玩家拿著小麥。
- * 羊沒有原版的 AI：看到玩家手上的小麥就照給的速度跟過來({@link FakeClient#tempted})，被柵欄擋住會繞過門。
+ * 真正的 {@link HerdTask} 不進遊戲從開工跑到結案：草地上一個 5×5 的圍欄(柵欄圍一圈、西側一個柵欄門)，羊在圍欄外，玩家拿著小麥或拴繩。
+ * 羊沒有原版的 AI：看到玩家手上的小麥就照給的速度跟過來({@link FakeClient#tempted})，被柵欄擋住會繞過門；
+ * 被拴繩牽著時照原版跟著走與被拉(替身內建)。
  * 世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  */
 class HerdTaskFlowTest {
@@ -69,12 +70,25 @@ class HerdTaskFlowTest {
 		}
 
 		void start(int count) {
+			start(count, HerdTask.Method.FOOD, false);
+		}
+
+		void start(int count, HerdTask.Method method, boolean tie) {
 			var located = Pens.locate(c.level, HerdPlan.Pen.between(4, 64, -2, 8, 64, 2));
 			pen = Pens.inspect(c.level, located.pen(), c.player.blockPosition());
 			var survey = HerdTask.survey(c.mc, "minecraft:sheep", pen, Set.of());
-			task = new HerdTask(h.kit, c.level, "minecraft:sheep", pen, HerdTask.Method.FOOD, HerdTask.lure(survey.candidates().getFirst()), count, false,
+			task = new HerdTask(h.kit, c.level, "minecraft:sheep", pen, method, HerdTask.lure(survey.candidates().getFirst()), count, tie,
 				survey.penned());
 			assertTrue(h.start(task).isOk());
+		}
+
+		/** 改拿拴繩(不拿小麥)。 */
+		void leads(int count) {
+			c.give(0, Items.LEAD, count);
+		}
+
+		long leashed() {
+			return flock.stream().filter(Sheep::isLeashed).count();
 		}
 
 		boolean gateOpen() {
@@ -145,6 +159,72 @@ class HerdTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=1 requested=2 inside=1 lost=fell_behind:1 stopped=no_more_animals "), done.text());
 		assertEquals(1, y.inside());
+		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void leadsBothSheepThroughTheGateAndTakesTheLeadsBack() {
+		Yard y = new Yard();
+		y.leads(2);
+		y.sheep(-4.5, 0.5, 0);
+		y.sheep(-5.5, 2.5, 0);
+		y.start(2, HerdTask.Method.LEAD, false);
+
+		Event done = y.finish(1200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
+		assertEquals(2, y.inside());
+		assertEquals(0, y.leashed(), "解開了拴繩");
+		assertEquals(2, y.c.count(Items.LEAD), "拴繩撿回來了：" + y.c.sent);
+		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void tiesBothSheepToTheFencePost() {
+		Yard y = new Yard();
+		y.leads(2);
+		y.sheep(-4.5, 0.5, 0);
+		y.sheep(-5.5, 2.5, 0);
+		y.start(2, HerdTask.Method.LEAD, true);
+
+		Event done = y.finish(1200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" tied=2 "), done.text());
+		for (Sheep s : y.flock) {
+			assertTrue(s.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(y.pen.post()),
+				"綁在柱子上：" + s.getLeashHolder());
+		}
+		assertEquals(0, y.c.count(Items.LEAD), "兩條拴繩都綁在柱子上");
+		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void fetchesASheepAgainAfterItsLeashSnaps() {
+		Yard y = new Yard();
+		y.leads(2);
+		y.sheep(-4.5, 0.5, 0);
+		Sheep carried = y.sheep(-5.5, 2.5, 0);
+		// 帶隊途中牠一下子被帶到 12 格外(例如被水沖走)：拴繩斷掉、掉在牠腳下
+		boolean[] moved = {false};
+		y.c.eachTick(() -> {
+			if (moved[0] || y.task == null || !y.task.progress().contains("phase=deliver")) return;
+			moved[0] = true;
+			y.c.move(carried, -15.5, 64, 0.5);
+		});
+		y.start(2, HerdTask.Method.LEAD, false);
+
+		Event done = y.finish(2400);
+
+		assertTrue(moved[0]);
+		assertEquals(3, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), "斷了之後回頭再牽一次：" + y.c.sent);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
+		assertEquals(0, y.leashed());
+		// 解開的拴繩從圍欄裡撿回來；斷掉的那條留在斷掉的地方(只撿圍欄裡的)
+		assertEquals(1, y.c.count(Items.LEAD), y.c.sent.toString());
+		assertEquals(List.of(new BlockPos(-16, 64, 0)), y.c.dropsOnGround());
 		assertFalse(y.gateOpen());
 	}
 }

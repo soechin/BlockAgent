@@ -5,9 +5,13 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -174,6 +178,7 @@ final class FakeEntities {
 		for (EntityUse use : List.copyOf(entityUses)) {
 			if (use.arrives() > c.harness.tick) continue;
 			entityUses.remove(use);
+			if (!use.attack() && leash(use)) continue;
 			var effect = (use.attack() ? attackedEffects : usedEffects).get(use.target().getId());
 			if (effect != null && use.target().isAlive()) effect.accept(use.held());
 			if (use.attack() && use.target() instanceof LivingEntity && use.target().isAlive()) knockBack(use.target());
@@ -203,6 +208,101 @@ final class FakeEntities {
 			mob.setPos(mob.getX() + moved.x, mob.getY(), mob.getZ() + moved.z);
 			knocked.put(mob, v.scale(0.546));
 		}
+	}
+
+	/**
+	 * 對生物按右鍵的那一下到伺服器時先照原版處理拴繩(javap 26.3 {@code Entity.interact} 在伺服器端的分支)，處理了回 true，
+	 * 不再跑測試給的反應：牠被這個玩家牽著就解開，拴繩掉在牠腳下({@code dropLeash})；手上是拴繩、牠不是被玩家牽著、
+	 * 繩子搆得到({@code canHaveALeashAttachedTo})就牽到玩家手上(原本綁在柱子上的拴繩先掉下來)，用掉一條拴繩。
+	 * 用掉的拴繩在同一 tick 從背包扣掉(原版由背包同步送回)。潛行時把附近的動物綁到牠身上、剪刀剪斷拴繩都沒有做。
+	 */
+	private boolean leash(EntityUse use) {
+		if (!(use.target() instanceof Leashable leashed) || !use.target().isAlive()) return false;
+		if (leashed.getLeashHolder() == c.player) {
+			leashed.dropLeash();
+			dropAt(new ItemStack(Items.LEAD), use.target().blockPosition());
+			return true;
+		}
+		if (!use.held().is(Items.LEAD) || leashed.getLeashHolder() instanceof Player || !leashed.canHaveALeashAttachedTo(c.player)) return false;
+		if (leashed.isLeashed()) {
+			leashed.dropLeash();
+			dropAt(new ItemStack(Items.LEAD), use.target().blockPosition());
+		}
+		leashed.setLeashedTo(c.player, false);
+		ItemStack hand = c.inventory.getSelectedItem();
+		if (hand.is(Items.LEAD)) {
+			hand.shrink(1);
+		} else {
+			int slot = c.inventory.findSlotMatchingItem(new ItemStack(Items.LEAD));
+			if (slot >= 0) c.inventory.getItem(slot).shrink(1);
+		}
+		return true;
+	}
+
+	/**
+	 * 照原版 {@code LeadItem.bindPlayerMobs}(點柵欄時伺服器端不論手上拿什麼都會跑)：柱子附近被這個玩家牽著、繩子搆得到柱子上繩結的，
+	 * 都改綁到繩結上；柱子上還沒有繩結就新建一個，一隻都沒綁上就不留。
+	 */
+	void bind(BlockPos post) {
+		var mine = Leashable.leashableInArea(c.level, Vec3.atCenterOf(post), l -> l.getLeashHolder() == c.player);
+		if (mine.isEmpty()) return;
+		var existing = LeashFenceKnotEntity.getKnot(c.level, post);
+		LeashFenceKnotEntity knot = existing.orElseGet(() -> new LeashFenceKnotEntity(c.level, post));
+		boolean tied = false;
+		for (Leashable l : mine) {
+			if (!l.canHaveALeashAttachedTo(knot)) continue;
+			l.setLeashedTo(knot, false);
+			tied = true;
+		}
+		if (!tied || existing.isPresent()) return;
+		number(knot);
+		appear(knot);
+	}
+
+	/**
+	 * 被拴住的生物每個 tick 照原版 {@code Leashable.tickLeash}(javap 26.3)：牽的東西(玩家或柵欄上的繩結)離牠超過
+	 * {@code leashSnapDistance}(12 格，量碰撞箱中心)繩子就斷，拴繩掉在牠腳下；超過 {@code leashElasticDistance}(6 格)減去兩者的碰撞箱寬，
+	 * 就呼叫原版的 {@code checkElasticInteractions} 把拉力加到牠的速度上；否則照 {@code PathfinderMob.closeRangeLeashBehaviour}
+	 * 走向牽的東西、停在離它 2 格處，走路速度是 {@code followLeashSpeed}(1.0)乘牠的移動速度屬性(換算見 {@link #walkToward})。
+	 * 被拉的時候原版的導航還走著上一段路線，這裡同樣繼續往牽的東西走。
+	 * 速度每 tick 帶著方塊碰撞移動，再乘地面的摩擦 0.546；只算水平方向，拉力往上的分量與重力都沒有做。繩子讓牠轉身({@code angularMomentum})也沒有做。
+	 * 玩家當牽的人時，原版拿客戶端回報的這一 tick 位移當它的速度({@code ServerPlayer.getKnownMovement})，這裡用 {@link FakePlayer#moved}。
+	 */
+	void tickLeashes() {
+		for (Entity e : List.copyOf(c.world.entities)) {
+			if (!(e instanceof net.minecraft.world.entity.PathfinderMob mob) || !(e instanceof Leashable leashed) || !mob.isAlive()) continue;
+			Entity holder = leashed.getLeashHolder();
+			if (holder == null) continue;
+			if (leashed.leashDistanceTo(holder) > leashed.leashSnapDistance()) {
+				leashed.dropLeash();
+				dropAt(new ItemStack(Items.LEAD), mob.blockPosition());
+				continue;
+			}
+			double speed = mob.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+			double step = speed * speed * 0.98 / 0.454;
+			if (leashed.leashDistanceTo(holder) > leashed.leashElasticDistance() - holder.getBbWidth() - mob.getBbWidth()) {
+				leashed.checkElasticInteractions(holder, leashed.getLeashData());
+				walkToward(mob, holder.position(), step);
+			} else {
+				double gap = mob.distanceTo(holder);
+				Vec3 toward = holder.position().subtract(mob.position()).normalize().scale(Math.max(gap - 2, 0));
+				if (gap > 2) walkToward(mob, mob.position().add(toward), step);
+			}
+			drift(mob);
+		}
+	}
+
+	/** 照生物現在的速度移動這一 tick(只算水平、帶方塊碰撞)，之後速度乘地面的摩擦 0.546，撞到方塊的那一軸歸零。 */
+	private void drift(Entity mob) {
+		Vec3 v = mob.getDeltaMovement();
+		Vec3 flat = new Vec3(v.x, 0, v.z);
+		if (flat.lengthSqr() < 1e-8) {
+			mob.setDeltaMovement(Vec3.ZERO);
+			return;
+		}
+		Vec3 moved = Entity.collideBoundingBox((Entity) null, flat, mob.getBoundingBox(), c.level, List.of());
+		mob.setPos(mob.getX() + moved.x, mob.getY(), mob.getZ() + moved.z);
+		mob.setDeltaMovement(moved.x != flat.x ? 0 : flat.x * 0.546, 0, moved.z != flat.z ? 0 : flat.z * 0.546);
 	}
 
 	/** 掉落物出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來。 */

@@ -105,7 +105,11 @@ final class FakeBlocks {
 				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
 				continue;
 			}
-			if (!refused.contains(use.clicked())) server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
+			// 點柵欄：伺服器把牽著的動物綁上去(javap 26.3 FenceBlock.useWithoutItem；拿拴繩或空手，客戶端都回 PASS、不預測)
+			if (!refused.contains(use.clicked())) {
+				if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());
+				else server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
+			}
 			receive(use.clicked());
 			receive(use.clicked().relative(use.face()));
 			acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});

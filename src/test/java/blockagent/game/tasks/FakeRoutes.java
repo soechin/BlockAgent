@@ -20,8 +20,8 @@ import java.util.Map;
  * 不上下坡、不跳、不游泳。
  */
 final class FakeRoutes {
-	/** 繞路最多看多遠(格)：測試場地的大小，不是原版的數值。 */
-	private static final int RANGE = 24;
+	/** 繞路與導航找目標格最多看多遠(格)：測試場地的大小，不是原版的數值。 */
+	static final int RANGE = 24;
 
 	private final FakeClient c;
 
