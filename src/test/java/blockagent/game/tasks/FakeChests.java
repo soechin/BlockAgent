@@ -37,6 +37,9 @@ final class FakeChests {
 	final List<CraftingRecipe> recipes = new ArrayList<>();
 	/** 伺服器認得的切石配方(原版的配方物件，由測試給；客戶端的選項清單照同樣的順序，見 {@link FakeClient#knows})。 */
 	final List<net.minecraft.world.item.crafting.StonecutterRecipe> cuts = new ArrayList<>();
+	/** 伺服器認得的釀造配方(原版的配方物件，由測試給)與放著的釀造台(每個 tick 在伺服器那側跑)。 */
+	final List<net.minecraft.world.item.crafting.BrewingRecipe> brewing = new ArrayList<>();
+	private final List<FakeBrewing> stands = new ArrayList<>();
 	/** 伺服器認得的鍛造配方(原版的配方物件，由測試給)。 */
 	final List<net.minecraft.world.item.crafting.SmithingRecipe> smithing = new ArrayList<>();
 	/** 鍛造台的產物格：第 3 格照樣板、底材、材料三格比對 {@link #smithing}(原版 {@code SmithingMenu.createResult} 只在伺服器端查配方)。 */
@@ -104,12 +107,21 @@ final class FakeChests {
 	}
 
 
+	/** 在這一格放一座釀造台(見 {@link FakeBrewing})，回傳它的五格內容。 */
+	net.minecraft.world.SimpleContainer brewingStand(BlockPos pos) {
+		FakeBrewing stand = new FakeBrewing(brewing);
+		stands.add(stand);
+		station(pos, Blocks.BREWING_STAND, id -> new net.minecraft.world.inventory.BrewingStandMenu(id, c.inventory, stand.slots, stand.data));
+		return stand.slots;
+	}
+
 	boolean has(BlockPos pos) {
 		return stations.containsKey(pos);
 	}
 
 	/** 被伺服器彈回的點擊到了。同一 tick 的幾下各存了一份點之前的樣子：倒著套用，最後留下的是最早那一份(伺服器的樣子)。 */
 	void tick() {
+		stands.forEach(FakeBrewing::tick);
 		for (Bounce bounce : List.copyOf(bounces).reversed()) {
 			if (bounce.arrives() > c.harness.tick) continue;
 			bounces.remove(bounce);

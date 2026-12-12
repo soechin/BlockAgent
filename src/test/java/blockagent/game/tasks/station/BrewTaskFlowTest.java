@@ -1,0 +1,76 @@
+package blockagent.game.tasks.station;
+
+import blockagent.core.Event;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.crafting.BrewingRecipe;
+import net.minecraft.world.item.crafting.PotionIngredient;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 真正的 {@link BrewTask} 不進遊戲從開工跑到結案：石地上一座釀造台，伺服器那側照原版每個 tick 釀(見 {@link FakeClient#brewingStand})。 */
+class BrewTaskFlowTest {
+	private static final BlockPos STAND = new BlockPos(3, 64, 0);
+
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	@Test
+	void brewsThreeAwkwardPotionsFromWaterAndNetherWart() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+		c.brewingStand(STAND);
+		// 原版的粗製藥水是水瓶加地獄疙瘩；這裡的配方不限瓶裡是哪種藥水(背包只有水瓶)
+		c.knows(new BrewingRecipe(PotionIngredient.of(Items.POTION), PotionIngredient.of(Items.NETHER_WART),
+			new ItemStackTemplate(Items.POTION, DataComponentPatch.builder().set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.AWKWARD)).build())));
+		for (int i = 0; i < 3; i++) c.give(i, water());
+		c.give(3, Items.NETHER_WART, 1);
+		c.give(4, Items.BLAZE_POWDER, 1);
+		c.ticksPerBlock = 5;
+		BrewTask task = new BrewTask(h.kit, STAND, Items.NETHER_WART, s -> s.is(Items.POTION), 3, null);
+		assertTrue(h.start(task).isOk());
+		for (int i = 0; i < 600 && h.runner.hasActiveTask(); i++) h.tick();
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		Event done = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" stand=3,64,0 brewed=\"potion[potion=awkward],potion[potion=awkward],potion[potion=awkward]\" fuel=19 "), done.text());
+		// 先放烈焰粉，再放三個瓶子、藥材；伺服器下一個 tick 花一次燃料開始釀，釀 400 tick 後三瓶一起變，Shift 取出
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 36 button 0 PICKUP", "t7 click slot 4 button 0 PICKUP",
+			"t7 click slot 32 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP", "t7 click slot 33 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP",
+			"t7 click slot 34 button 0 PICKUP", "t7 click slot 2 button 0 PICKUP", "t7 click slot 35 button 0 PICKUP", "t7 click slot 3 button 0 PICKUP",
+			"t408 click slot 0 button 0 QUICK_MOVE", "t408 click slot 1 button 0 QUICK_MOVE", "t408 click slot 2 button 0 QUICK_MOVE", "t409 close"), c.sent);
+		assertEquals(3, c.count(Items.POTION));
+		assertEquals(0, c.count(Items.NETHER_WART));
+	}
+
+	private static ItemStack water() {
+		ItemStack bottle = new ItemStack(Items.POTION);
+		bottle.set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.WATER));
+		return bottle;
+	}
+}

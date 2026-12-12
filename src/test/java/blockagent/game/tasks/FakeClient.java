@@ -71,6 +71,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>書台({@link #lectern})：開畫面就看得到書。</li>
  * <li>寫書：書本編輯封包({@code ServerboundEditBookPacket})到了伺服器才改書或署名成成書(見 {@link FakeWriting})；
  *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
+ * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
@@ -394,9 +395,9 @@ public final class FakeClient {
 	}
 
 	/**
-	 * 伺服器把客戶端需要的配方資料送過來(原版 {@code ClientboundUpdateRecipesPacket})：鍛造台三格各放得進什麼
-	 * (屬性集 {@code SMITHING_TEMPLATE}、{@code SMITHING_BASE}、{@code SMITHING_ADDITION}，原版 {@code RecipeManager} 由鍛造配方的三種材料建)，
-	 * 與切石機的選項(材料與產物的顯示，不含配方本體)。其他屬性集(熔爐原料、釀造材料)是空的。
+	 * 伺服器把客戶端需要的配方資料送過來(原版 {@code ClientboundUpdateRecipesPacket})：鍛造台三格與釀造台瓶子格、藥材格各放得進什麼
+	 * (屬性集 {@code SMITHING_TEMPLATE}、{@code SMITHING_BASE}、{@code SMITHING_ADDITION}、{@code BREWING_INPUTS}、{@code BREWING_REAGENTS}，
+	 * 原版 {@code RecipeManager} 由配方的材料建)，與切石機的選項(材料與產物的顯示，不含配方本體)。熔爐原料的屬性集是空的。
 	 */
 	private void sendRecipes() {
 		var smithing = chests.smithing;
@@ -406,7 +407,11 @@ public final class FakeClient {
 			net.minecraft.world.item.crafting.RecipePropertySet.SMITHING_BASE,
 			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().map(r -> r.baseIngredient()).toList()),
 			net.minecraft.world.item.crafting.RecipePropertySet.SMITHING_ADDITION,
-			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().flatMap(r -> r.additionIngredient().stream()).toList()));
+			net.minecraft.world.item.crafting.RecipePropertySet.create(smithing.stream().flatMap(r -> r.additionIngredient().stream()).toList()),
+			net.minecraft.world.item.crafting.RecipePropertySet.BREWING_INPUTS,
+			net.minecraft.world.item.crafting.RecipePropertySet.create(chests.brewing.stream().map(r -> r.getInput().ingredient()).toList()),
+			net.minecraft.world.item.crafting.RecipePropertySet.BREWING_REAGENTS,
+			net.minecraft.world.item.crafting.RecipePropertySet.create(chests.brewing.stream().map(r -> r.getReagent().ingredient()).toList()));
 		var options = chests.cuts.stream().map(r -> new SelectableRecipe.SingleInputEntry<net.minecraft.world.item.crafting.StonecutterRecipe>(r.input(),
 			new SelectableRecipe<>(r.resultDisplay(), java.util.Optional.empty()))).toList();
 		set(ClientPacketListener.class, player.connection, "recipes", new ClientRecipeContainer(sets, new SelectableRecipe.SingleInputSet<>(options)));
@@ -421,6 +426,17 @@ public final class FakeClient {
 	public void lectern(BlockPos pos, ItemStack book) {
 		var shelf = new net.minecraft.world.SimpleContainer(book);
 		chests.station(pos, Blocks.LECTERN, id -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
+	}
+
+	/** 伺服器認得這些釀造配方(原版的 {@code BrewingRecipe})；客戶端的瓶子格與藥材格放得進什麼跟著換(見 {@link #sendRecipes})。 */
+	public void knows(net.minecraft.world.item.crafting.BrewingRecipe... recipes) {
+		chests.brewing.addAll(List.of(recipes));
+		sendRecipes();
+	}
+
+	/** 在這一格放一座釀造台，回傳它的五格內容(0–2 瓶子、3 藥材、4 燃料)；伺服器那側照原版每個 tick 釀(見 {@link FakeBrewing})。 */
+	public net.minecraft.world.SimpleContainer brewingStand(BlockPos pos) {
+		return chests.brewingStand(pos);
 	}
 
 	/** 在這一格放一座切石機(產物照 {@link #knows} 給的切石配方，由伺服器算)。 */
