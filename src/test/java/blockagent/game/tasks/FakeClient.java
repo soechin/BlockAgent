@@ -64,10 +64,12 @@ import java.util.function.Predicate;
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物不會自己動，要動由測試每個 tick 來移({@link #eachTick}、{@link #move})。</li>
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})，不看中間有沒有路；
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
+ * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
+ *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
  * <li>原地跳({@code jumpFromGround})：初速 0.42、重力 0.08、阻力 0.98，約 12 tick 落回原地；其他的移動都沒有物理。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
- * 其他物品、容器都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * 其他物品、箱子以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -163,6 +165,11 @@ public final class FakeClient {
 	private final List<EntityUse> entityUses = new ArrayList<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> attackedEffects = new HashMap<>();
 	private final List<Runnable> scripts = new ArrayList<>();
+	private final Map<BlockPos, net.minecraft.world.SimpleContainer> chests = new HashMap<>();
+	private final List<Bounce> bounces = new ArrayList<>();
+	private int menuId;
+	/** 伺服器不接受容器裡的點擊：每一下都在 {@link #serverDelay} tick 後被改回去。 */
+	public boolean bounceClicks;
 	private double jumpFrom;
 	private double jumpSpeed;
 
@@ -170,6 +177,8 @@ public final class FakeClient {
 	private record EntityUse(long arrives, Entity target, ItemStack held, boolean attack) {}
 
 	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子。 */
+	private record Bounce(long arrives, Runnable restore) {}
+
 	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking) {}
 
 	/** 一格的預測：最後一次預測的序號，以及結算時要套用的狀態(最後收到的伺服器狀態，沒收到就是預測前的樣子)。 */
@@ -337,6 +346,11 @@ public final class FakeClient {
 				acks.add(new long[]{harness.tick + ackDelay, use.sequence()});
 				continue;
 			}
+			if (chests.containsKey(use.clicked())) {
+				if (!refused.contains(use.clicked())) open(chests.get(use.clicked()));
+				acks.add(new long[]{harness.tick + ackDelay, use.sequence()});
+				continue;
+			}
 			if (!refused.contains(use.clicked())) server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
 			receive(use.clicked());
 			receive(use.clicked().relative(use.face()));
@@ -346,6 +360,12 @@ public final class FakeClient {
 			if (ack[0] > harness.tick) continue;
 			acks.remove(ack);
 			settle((int) ack[1]);
+		}
+		// 同一 tick 的幾下各存了一份點之前的樣子：倒著套用，最後留下的是最早那一份(伺服器的樣子)
+		for (Bounce bounce : List.copyOf(bounces).reversed()) {
+			if (bounce.arrives() > harness.tick) continue;
+			bounces.remove(bounce);
+			bounce.restore().run();
 		}
 		walk();
 		tickJump();
@@ -517,6 +537,14 @@ public final class FakeClient {
 		usedEffects.put(target.getId(), effect);
 	}
 
+	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器與客戶端看同一份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */
+	public net.minecraft.world.SimpleContainer chest(BlockPos pos) {
+		block(pos, Blocks.CHEST);
+		net.minecraft.world.SimpleContainer contents = new net.minecraft.world.SimpleContainer(27);
+		chests.put(pos.immutable(), contents);
+		return contents;
+	}
+
 	/** 打這隻生物的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
 	public void whenAttacked(Entity target, java.util.function.Consumer<ItemStack> effect) {
 		attackedEffects.put(target.getId(), effect);
@@ -557,6 +585,41 @@ public final class FakeClient {
 		sent.add("t" + harness.tick + " attack " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
 		entityUses.add(new EntityUse(harness.tick + serverDelay, target, held, true));
 		set(LivingEntity.class, player, "attackStrengthTicker", 0);
+	}
+
+	/** 伺服器開箱：開畫面與內容同一個 tick 到客戶端。 */
+	private void open(net.minecraft.world.SimpleContainer chest) {
+		var menu = net.minecraft.world.inventory.ChestMenu.threeRows(++menuId, inventory, chest);
+		// 內容封包帶的狀態編號(ClientboundContainerSetContentPacket)：不是 0 才代表內容到了
+		List<ItemStack> items = new ArrayList<>();
+		for (var each : menu.slots) items.add(each.getItem());
+		menu.initializeContents(1, items, ItemStack.EMPTY);
+		player.containerMenu = menu;
+	}
+
+	/**
+	 * 點容器的一格：照原版在客戶端先套用({@code MultiPlayerGameMode.handleContainerInput} 呼叫 {@code menu.clicked})。
+	 * 設了 {@link #bounceClicks} 時伺服器不接受，{@link #serverDelay} tick 後把箱子、背包與游標改回點之前的樣子。
+	 */
+	private void click(int slot, int button, net.minecraft.world.inventory.ContainerInput type) {
+		var menu = player.containerMenu;
+		sent.add("t" + harness.tick + " click slot " + slot + " button " + button + " " + type);
+		if (bounceClicks) {
+			List<ItemStack> before = new ArrayList<>();
+			for (var each : menu.slots) before.add(each.getItem().copy());
+			ItemStack carried = menu.getCarried().copy();
+			bounces.add(new Bounce(harness.tick + serverDelay, () -> {
+				// 伺服器重送整個畫面的內容，狀態編號跟著換(ClientboundContainerSetContentPacket)
+				menu.initializeContents(menu.getStateId() + 1, before.stream().map(ItemStack::copy).toList(), carried.copy());
+			}));
+		}
+		menu.clicked(slot, button, type, player);
+	}
+
+	private void closeMenu() {
+		sent.add("t" + harness.tick + " close");
+		player.containerMenu.removed(player);
+		player.containerMenu = player.inventoryMenu;
 	}
 
 	private void jump() {
@@ -728,6 +791,8 @@ public final class FakeClient {
 		int seq = ++sequence;
 		sent.add("t" + harness.tick + " use " + blockagent.game.Inv.id(held) + " on " + pos.toShortString() + " " + face);
 		inFlight.add(new Use(harness.tick + serverDelay, seq, pos, face, held.copy(), false));
+		// 箱子在客戶端只回報這一下有效，畫面由伺服器開(javap 26.3 ChestBlock.useWithoutItem：level 不是 ServerLevel 就回 SUCCESS)
+		if (chests.containsKey(pos)) return InteractionResult.SUCCESS;
 		Map<BlockPos, BlockState> change = effect((World) level, held, pos, face);
 		if (change.isEmpty()) return InteractionResult.PASS;
 		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算
@@ -1033,6 +1098,16 @@ public final class FakeClient {
 			return world.getFluidState(BlockPos.containing(getEyePosition())).is(fluid);
 		}
 
+		/** 原版在這裡通知新手教學，需要真的 Minecraft。 */
+		@Override
+		public void updateTutorialInventoryAction(ItemStack carried, ItemStack clicked, net.minecraft.world.inventory.ClickAction action) {
+		}
+
+		@Override
+		public void closeContainer() {
+			owner.closeMenu();
+		}
+
 		/** 原地跳：之後每個 tick 的高度由 {@link FakeClient#tickJump} 算。 */
 		@Override
 		public void jumpFromGround() {
@@ -1088,6 +1163,11 @@ public final class FakeClient {
 		@Override
 		public InteractionResult interact(Player p, Entity target, net.minecraft.world.phys.EntityHitResult hit, InteractionHand hand) {
 			return owner.interact(target);
+		}
+
+		@Override
+		public void handleContainerInput(int containerId, int slot, int button, net.minecraft.world.inventory.ContainerInput type, Player p) {
+			owner.click(slot, button, type);
 		}
 
 		@Override
