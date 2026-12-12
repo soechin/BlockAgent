@@ -459,6 +459,9 @@ public final class TestKit {
 			System.out.println("[case] " + caseName);
 			CaseTimer timer = new CaseTimer();
 			try {
+				if (repeatCount() > 1) {
+					throw new IllegalArgumentException(caseName + " 會改變世界或連線，不能在同一個環境重複跑，請分次執行");
+				}
 				body.run();
 				System.out.println("[pass] " + caseName);
 			} catch (AssertionError | Exception e) {
@@ -501,6 +504,7 @@ public final class TestKit {
 			private final Setup setup;
 			private final boolean optIn;
 			private boolean optInNoted;
+			private boolean fresh;
 			private Case after;
 			private TestSingleplayerContext sp;
 			private TestKit k;
@@ -519,6 +523,12 @@ public final class TestKit {
 				return this;
 			}
 
+			/** 要驗證剛進世界的狀態時，重複前先關掉上一個世界。 */
+			public Arena freshOnRepeat() {
+				fresh = true;
+				return this;
+			}
+
 			public void test(String caseName, Case body) {
 				if (skipped || !runCase(caseName)) return;
 				if (optIn && !optedIn()) {
@@ -534,6 +544,7 @@ public final class TestKit {
 					System.out.println("[case] " + tag);
 					CaseTimer timer = new CaseTimer();
 					try {
+						if (fresh && i > 1) discardWorld();
 						if (k == null) {
 							if (poolKind != null) {
 								k = WorldPool.acquire(ctx, poolKind);
@@ -550,9 +561,9 @@ public final class TestKit {
 						timer.startBody(k);
 						body.run(k, c);
 						timer.endBody(k);
+						if (after != null) after.run(k, c);
 						passed++;
 						System.out.println("[pass] " + tag);
-						if (after != null) after.run(k, c);
 						timer.lap(CaseTimer.Part.AFTER);
 					} catch (AssertionError | Exception e) {
 						timer.stop(k);

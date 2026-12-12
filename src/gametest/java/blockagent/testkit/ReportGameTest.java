@@ -13,6 +13,8 @@ import java.util.List;
 public class ReportGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
+		var wanted = TestKit.wantedCases();
+		if (wanted != null) System.out.println("[plan] " + TestKit.repeatCount() + " " + String.join(",", wanted));
 		List<FabricClientGameTest> suites = List.of(
 			new SmokeGameTest(),
 			new ReflexGameTest(),
@@ -37,6 +39,7 @@ public class ReportGameTest implements FabricClientGameTest {
 			TestKit.closeWorldPool();
 		}
 		for (String missing : TestKit.casesNotRun()) TestKit.FAILURES.add("-PtestCase 點名的情境沒有跑到：" + missing);
+		System.out.println("[complete] failures=" + TestKit.FAILURES.size());
 		if (TestKit.FAILURES.isEmpty()) {
 			System.out.println("[report] 全部通過");
 			return;

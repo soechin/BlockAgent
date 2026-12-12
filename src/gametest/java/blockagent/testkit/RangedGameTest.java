@@ -87,7 +87,7 @@ public class RangedGameTest implements FabricClientGameTest {
 			arena.test("bow_embedded", (k, c) -> logArrowAfterLaunch(k, c, false));
 			arena.test("bow_unconfirmed", (k, c) -> logArrowAfterLaunch(k, c, true));
 			arena.test("bow_roof", (k, c) -> turnToMeleeWhenShotIsBlocked(k, c));
-			arena.test("enderman", (k, c) -> doNotShootEnderman(k, c));
+			arena.test("ranged_enderman", (k, c) -> doNotShootEnderman(k, c));
 			arena.test("crossbow", (k, c) -> useLoadedCrossbow(k, c));
 			arena.test("ghast_far", (k, _) -> shootGhastFromAfar(k));
 		}

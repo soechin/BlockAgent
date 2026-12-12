@@ -15,7 +15,7 @@ public class SmokeGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "SmokeGameTest");
-		try (var arena = suite.arena(TestKit::myPos)) {
+		try (var arena = suite.arena(TestKit::myPos).freshOnRepeat()) {
 			arena.test("loads", (k, c) -> loads(k.ctx));
 		}
 		suite.finish();

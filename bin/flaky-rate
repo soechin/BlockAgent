@@ -8,7 +8,8 @@
 """
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
+from game_results import Results
 from pathlib import Path
 import re
 from statistics import median
@@ -16,9 +17,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-LINE = re.compile(r"\[STDOUT\]: \[(case|pass|FAIL|time)\] (.*)$")
-TAG = re.compile(r"^([A-Za-z0-9_]+)(?:#\d+/\d+)?")
-BODY = re.compile(r"\bbody=([\d.]+)s")
 # 失敗訊息只留前面一段當特徵，數字換成 # 讓同一種失敗歸在一起
 SIGNATURE_CHARS = 90
 
@@ -26,8 +24,9 @@ SIGNATURE_CHARS = 90
 def run(cases, repeat, rate, log):
     cmd = ["./gradlew", "runClientGameTest", f"-PtestCase={cases}", f"-PtestRepeat={repeat}", f"-PtestTickRate={rate}"]
     print("執行：" + " ".join(cmd), file=sys.stderr)
+    Path(log).parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w", encoding="utf-8") as out:
-        subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, check=False)
+        return subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, check=False).returncode
 
 
 def signature(message):
@@ -37,40 +36,15 @@ def signature(message):
     return text[:SIGNATURE_CHARS]
 
 
-def parse(log):
-    started = Counter()
-    passed = Counter()
-    failures = defaultdict(Counter)
-    bodies = defaultdict(list)
-    for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines():
-        m = LINE.search(line)
-        if not m:
-            continue
-        kind, rest = m.groups()
-        name_match = TAG.match(rest)
-        if not name_match:
-            continue
-        name = name_match.group(1)
-        if kind == "case":
-            started[name] += 1
-        elif kind == "pass":
-            passed[name] += 1
-        elif kind == "FAIL" and "：" in rest and " 有 " not in rest.split("：", 1)[0]:
-            failures[name][signature(rest.split("：", 1)[1])] += 1
-        elif kind == "time":
-            b = BODY.search(rest)
-            if b:
-                bodies[name].append(float(b.group(1)))
-    return started, passed, failures, bodies
-
-
-def table(started, passed, failures, bodies):
-    rows = ["| 情境 | 通過 | 本體中位數 | 失敗特徵(次數) |", "|---|---|---|---|"]
-    order = sorted(started, key=lambda n: (passed[n] / started[n], n))
-    for name in order:
-        sig = "<br>".join(f"{s} ({c})" for s, c in failures[name].most_common())
-        body = f"{median(bodies[name]):.1f}s" if bodies[name] else "—"
-        rows.append(f"| `{name}` | {passed[name]}/{started[name]} | {body} | {sig.replace('|', '/')} |")
+def table(result):
+    rows = ["| 情境 | 要求 | 開始 | 完成 | 通過 | 本體中位數 | 失敗特徵(次數) |", "|---|---|---|---|---|---|---|"]
+    names = result.requested.keys() | result.started.keys()
+    for name in sorted(names, key=lambda n: (result.passed[n] / max(1, result.started[n]), n)):
+        failures = Counter(map(signature, result.failed.get(name, [])))
+        sig = "<br>".join(f"{s} ({c})" for s, c in failures.most_common())
+        body = f"{median(result.bodies[name]):.1f}s" if result.bodies[name] else "—"
+        rows.append(f"| `{name}` | {result.requested[name]} | {result.started[name]} | {result.finished(name)} "
+                    f"| {result.passed[name]}/{result.started[name]} | {body} | {sig.replace('|', '/')} |")
     return "\n".join(rows)
 
 
@@ -82,17 +56,22 @@ def main():
     p.add_argument("--log", default=str(ROOT / "build" / "flaky-rate.log"))
     p.add_argument("--parse", metavar="LOG", help="不跑，只整理這份 log")
     args = p.parse_args()
+    code = 0
+    if args.repeat < 1:
+        p.error("--repeat 必須為正數")
     if args.parse:
         log = args.parse
     elif args.cases:
         log = args.log
-        run(args.cases, args.repeat, args.rate, log)
+        code = run(args.cases, args.repeat, args.rate, log)
     else:
         p.error("要給情境名稱或 --parse")
-    started, passed, failures, bodies = parse(log)
-    if not started:
-        sys.exit(f"{log} 裡沒有跑到任何情境")
-    print(table(started, passed, failures, bodies))
+    result = Results(log)
+    print(table(result))
+    if result.errors or (not args.parse and not result.complete):
+        sys.exit(f"{log} 測試未完成 {result.errors}")
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":
