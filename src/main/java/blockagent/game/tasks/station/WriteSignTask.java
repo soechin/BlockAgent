@@ -140,8 +140,8 @@ public final class WriteSignTask extends Task {
 
 	@Override
 	protected String result(Minecraft mc) {
-		return Kv.of().put("pos", Fmt.pos(pos)).put("side", sideName(side)).put("lines", new WritingLayout.SignLines(lines, wrapped).used())
-			.putIf(wrapped, "wrapped", true).toString();
+		// 位置與哪一面已經在進度裡(結案訊息是進度接著結果)
+		return Kv.of().put("lines", new WritingLayout.SignLines(lines, wrapped).used()).putIf(wrapped, "wrapped", true).toString();
 	}
 
 	private Outcome signStands(Minecraft mc) {
