@@ -35,6 +35,7 @@ public final class TaskRunner implements TaskLink {
 	private static final int PROGRESS_INTERVAL_TICKS = 15 * 20;
 
 	private final Kit kit;
+	private final TaskWorld world;
 	private final Session session;
 	private final IdleTracker idle;
 	private final Consumer<String> problems;
@@ -49,11 +50,13 @@ public final class TaskRunner implements TaskLink {
 	private int snapshotProgressCount = -1;
 
 	/**
+	 * @param world      向遊戲問的事與交還身體的出口
 	 * @param problems   任務失敗時記一行給規劃看
 	 * @param planSuffix 任務結果後面附的目前計畫摘要
 	 */
-	public TaskRunner(Kit kit, Session session, IdleTracker idle, Consumer<String> problems, Supplier<String> planSuffix) {
+	public TaskRunner(Kit kit, TaskWorld world, Session session, IdleTracker idle, Consumer<String> problems, Supplier<String> planSuffix) {
 		this.kit = kit;
+		this.world = world;
 		this.session = session;
 		this.idle = idle;
 		this.problems = problems;
@@ -147,8 +150,8 @@ public final class TaskRunner implements TaskLink {
 			return ToolResult.error(ErrorCode.BUSY, Kv.of().put("task", current.name()).raw(current.progress()),
 				"another task is running");
 		}
-		stop(Minecraft.getInstance(), Task.Status.CANCELLED, "replaced by " + name);
-		reflexes.dropUnstuck(Minecraft.getInstance(), "task_replaced");
+		stop(world.client(), Task.Status.CANCELLED, "replaced by " + name);
+		reflexes.dropUnstuck(world.client(), "task_replaced");
 		return null;
 	}
 
@@ -162,10 +165,11 @@ public final class TaskRunner implements TaskLink {
 
 	/** 開始一個任務(client thread)。preflight 已經在呼叫前做完。 */
 	public ToolResult start(Task t, boolean replace, String preflightText) {
-		Minecraft mc = Minecraft.getInstance();
+		Minecraft mc = world.client();
 		// 先檢查會不會被拒絕，再取消舊任務(坐在載具上時 replace=true 不該白白取消舊任務)
-		if (t.policy().onFoot() && mc.player != null && mc.player.getVehicle() != null) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", blockagent.game.Fmt.entityId(mc.player.getVehicle())),
+		String riding = t.policy().onFoot() ? world.riding() : null;
+		if (riding != null) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", riding),
 				"cannot start a walking task while riding", "dismount first");
 		}
 		ToolResult busy = claim(t.name(), replace);
@@ -177,7 +181,7 @@ public final class TaskRunner implements TaskLink {
 		ToolRegistry.setCurrentTaskId(t.id);
 		t.startTick = kit.tick();
 		t.lastProgressTick = t.startTick;
-		t.startDim = mc.level == null ? null : mc.level.dimension();
+		t.startDim = world.dimension();
 		current = t;
 		pendingResult = t;
 		try {
@@ -210,9 +214,10 @@ public final class TaskRunner implements TaskLink {
 	public void tick(Minecraft mc) {
 		Task t = current;
 		if (t == null || t.suspended) return;
-		if (!t.policy().crossesDimensions() && t.startDim != null && mc.level != null && !mc.level.dimension().equals(t.startDim)) {
+		var dim = world.dimension();
+		if (!t.policy().crossesDimensions() && t.startDim != null && dim != null && !dim.equals(t.startDim)) {
 			// 誤穿傳送門或被傳送：原本的座標和目標在新維度都不適用了
-			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + mc.level.dimension().identifier() + ")",
+			t.fail(ErrorCode.INTERRUPTED, "moved to another dimension (" + dim.identifier() + ")",
 				"targets from the previous dimension no longer apply; check get_surroundings before the next step");
 		} else if (t.elapsed() > t.timeoutTicks && !t.beforeTimeout(mc)) {
 			t.fail(ErrorCode.TIMEOUT, "task exceeded " + t.timeoutTicks / 20 + " s");
@@ -263,7 +268,7 @@ public final class TaskRunner implements TaskLink {
 			// 收尾失敗不影響結果回報
 		} finally {
 			// 反射拿著的通道是它在用，不替它收
-			if (session.isRunning() && !t.suspended) kit.handOver(mc, kit.claims.free());
+			if (session.isRunning() && !t.suspended) world.handOver(kit.claims.free());
 		}
 		idle.touch();
 		// 結果事件已附上最後的進度，還沒送出的進度事件都過時了
@@ -338,7 +343,7 @@ public final class TaskRunner implements TaskLink {
 
 	/** 取消目前任務(暫停、接手、stop 工具、結束工作階段)。 */
 	public void cancel(String reason) {
-		Minecraft mc = Minecraft.getInstance();
+		Minecraft mc = world.client();
 		reflexes.dropUnstuck(mc, "task_cancelled");
 		if (current == null) return;
 		stop(mc, Task.Status.CANCELLED, reason);
@@ -364,7 +369,7 @@ public final class TaskRunner implements TaskLink {
 		t.failCode = code;
 		t.failReason = reason;
 		t.failHint = hint;
-		finish(Minecraft.getInstance(), true);
+		finish(world.client(), true);
 	}
 
 	/** 反射暫時接手(自衛、進食)，結束後 resume。 */
@@ -374,14 +379,14 @@ public final class TaskRunner implements TaskLink {
 		if (t == null || t.suspended) return false;
 		t.suspended = true;
 		t.suspendedAt = kit.tick();
-		Minecraft mc = Minecraft.getInstance();
+		Minecraft mc = world.client();
 		try {
 			t.suspendForReflex(mc);
 		} catch (RuntimeException e) {
 			t.fail(ErrorCode.INTERNAL, "error while pausing for a reflex: " + e);
 		} finally {
 			// 反射已經拿著的通道(任務先前與它並行)是它在用，不替它收
-			kit.handOver(mc, kit.claims.free());
+			world.handOver(kit.claims.free());
 		}
 		return true;
 	}
@@ -395,7 +400,7 @@ public final class TaskRunner implements TaskLink {
 		long paused = Math.max(0, kit.tick() - t.suspendedAt);
 		t.startTick += paused;
 		t.lastProgressTick += paused;
-		if (!t.running()) finish(Minecraft.getInstance(), true);
+		if (!t.running()) finish(world.client(), true);
 	}
 
 	/** 目前任務(被反射暫停時也算)的政策宣告；沒有任務時什麼都不限制。 */

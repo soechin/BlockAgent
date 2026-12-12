@@ -38,6 +38,8 @@
 
 - **驗證入口**：`bin/verify changed` 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build`，再依工作區相對於 HEAD 的改動(含暫存與未追蹤檔案)選遊戲題庫。可用 `--base <提交>` 指定比較起點、`--dry-run` 預覽。只有文件或單元測試時略過遊戲；不明範圍或無差異時跑完整回歸。`bin/verify full` 包含耗時情境(仍須另點名的龍戰除外)。`bin/verify cases @farm,@inventory` 可指定情境或題庫，另有 `@reflex`、`@combat`、`@ownership`、`@session`。已知加速固定失敗情境分開用原速跑。專用伺服器題須先有本機 EULA 設定。`bin/verify failed` 只重跑最近一次遊戲驗證的失敗情境，結果和歷次記錄在 `build/verify/latest.json`，未跑完時請重跑原題庫。
 - **任務決策測試**：先用實際的決策程式碼重現邊界條件(延遲與拒絕、接管與恢復、取消、材料用完)，只替換時鐘、導航、伺服器回應或世界。原版可直接呼叫的類別與演算法優先沿用，替身要能對應原版機制或實際時序。保留遊戲測試核對真實互動。
+  - **排程與生命週期**：`src/test` 的 `TaskHarness` 用正式的 `TaskRunner`、`Kit`、通道與事件佇列跑任務，只換掉時鐘、導航(`FakeNav`)、`TaskWorld` 與反射仲裁；`tick()` 過一個 tick，`reflexBegins`/`reflexEnds` 安排反射接手與交還，`drain()` 取出送給 AI 的事件。只想驗排程行為時用 `ProbeTask`(一步的任務，每個 tick 的結果由測試決定)。
+  - **原版資料**：測試要用標籤(`state.is(BlockTags.X)`)或 `new ItemStack(Items.X)` 時在 `@BeforeAll` 呼叫 `blockagent.Vanilla.boot()`；只做 `Bootstrap.bootStrap()` 時標籤與物品元件都沒有綁定。
 - **三層測試各司其職**：
   - **純邏輯單元測試(`src/test`)**：高風險狀態決策與演算法權重(冷卻時間、戰術切換、盾向/走位評分、掩體搜尋、掃描上限、體積溢位、停滯判斷、時間切點等不依賴 `Minecraft.getInstance()` 的邏輯)優先放在 `blockagent.core`(如 `DayClock`、`Odds`、`OwnershipLedger`)或 package-private 純靜態方法，以毫秒級 JUnit 驗證精確邊界與權重。
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。

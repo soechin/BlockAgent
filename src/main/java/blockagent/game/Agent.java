@@ -51,6 +51,7 @@ import blockagent.core.VanillaData;
 import blockagent.core.Session;
 import blockagent.game.reflex.Reflexes;
 import blockagent.game.tasks.TaskRunner;
+import blockagent.game.tasks.TaskWorld;
 import blockagent.mcp.AiPresence;
 import blockagent.mcp.McpServer;
 import blockagent.mcp.RuntimeFile;
@@ -231,7 +232,7 @@ public final class Agent {
 		this.planning = new Planning(plan, memory, session, observation, chat, events, log, this::planLocation, this::recentTaskLines, this::toolNames);
 		this.kit = new Kit(this::tick, config, claims, body, hands, busy, attack, archery, fills, nav, walks, guard, tracker, log, events, observation,
 			danger, burnEdges, blazeWatch, swingWatch, carry, control::userLooking);
-		this.tasks = new TaskRunner(kit, session, idle, this::noteProblem, planning::suffix);
+		this.tasks = new TaskRunner(kit, TaskWorld.game(kit), session, idle, this::noteProblem, planning::suffix);
 		this.reflexes = new Reflexes(kit, tasks, session, control::userLooking, config.lockedReflexes);
 		tasks.attach(reflexes);
 		tracker.standing().whenItemSpawned(reflexes::onItemSpawn);
