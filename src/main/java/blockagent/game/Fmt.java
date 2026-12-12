@@ -80,7 +80,7 @@ public final class Fmt {
 	}
 
 	/**
-	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔、藥水、盔甲紋飾(紋樣:材料)、書名、自訂名稱。
+	 * 一件物品：id，數量大於 1 加 :數量，再加上耐久、附魔(照名稱排)、藥水、盔甲紋飾(紋樣:材料)、書名、自訂名稱。
 	 * 例如 {@code iron_pickaxe[dur=200/250;ench=efficiency:3+unbreaking:2]}。空的寫 none。
 	 */
 	public static String item(ItemStack s) {
@@ -121,6 +121,8 @@ public final class Fmt {
 		if (e == null || e.isEmpty()) return null;
 		List<String> parts = new ArrayList<>();
 		for (var en : e.entrySet()) parts.add(shortName(en.getKey()) + ":" + en.getIntValue());
+		// 照名稱排：原版的附魔表是雜湊表，鍵的雜湊是物件識別碼，直接列的話同一件東西每次啟動遊戲順序都不同
+		parts.sort(null);
 		return String.join("+", parts);
 	}
 
