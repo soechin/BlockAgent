@@ -56,15 +56,18 @@ import java.util.function.Predicate;
  * <p><b>支援的範圍</b>：
  * <ul>
  * <li>右鍵點方塊({@code useItemOn})：手上是鋤頭(把 {@code #turns_into_farmland} 且上面是空氣的方塊變成耕地，javap 26.3 {@code BlockTransformers})
- *     或方塊物品(放在點擊面旁邊那格的預設狀態，能不能留在那裡問原版的 {@code BlockState.canSurvive})。</li>
+ *     或方塊物品(放在點擊面旁邊那格的預設狀態，能不能留在那裡問原版的 {@code BlockState.canSurvive})；
+ *     點的是柵欄門就開關它({@code FenceGateBlock.useWithoutItem} 兩端都會切換 {@code OPEN}，手上拿什麼都一樣)。</li>
  * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
- * <li>生物({@link #spawn}，走原版的建構式)與對牠按右鍵({@code interact})：伺服器怎麼反應由測試給({@link #whenUsed})。</li>
+ * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
+ *     ({@link #whenUsed}、{@link #whenAttacked})；生物不會自己動，要動由測試每個 tick 來移({@link #eachTick}、{@link #move})。</li>
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})，不看中間有沒有路；
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
+ * <li>原地跳({@code jumpFromGround})：初速 0.42、重力 0.08、阻力 0.98，約 12 tick 落回原地；其他的移動都沒有物理。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
- * 其他物品、攻擊、容器都沒有；生物不會自己動；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * 其他物品、容器都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -158,9 +161,13 @@ public final class FakeClient {
 	private final Map<Block, ItemStack> loot = new HashMap<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> usedEffects = new HashMap<>();
 	private final List<EntityUse> entityUses = new ArrayList<>();
+	private final Map<Integer, java.util.function.Consumer<ItemStack>> attackedEffects = new HashMap<>();
+	private final List<Runnable> scripts = new ArrayList<>();
+	private double jumpFrom;
+	private double jumpSpeed;
 
 	/** 對實體按右鍵的那一下：到伺服器的 tick、對象、送出當下手上的東西。 */
-	private record EntityUse(long arrives, Entity target, ItemStack held) {}
+	private record EntityUse(long arrives, Entity target, ItemStack held, boolean attack) {}
 
 	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子。 */
 	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking) {}
@@ -189,6 +196,7 @@ public final class FakeClient {
 		set(LivingEntity.class, body, "equipment", equipment);
 		inventory = new Inventory(body, equipment);
 		body.items = inventory;
+		body.owner = this;
 		set(Player.class, body, "inventory", inventory);
 		set(LivingEntity.class, body, "activeEffects", new HashMap<>());
 		set(Player.class, body, "abilities", new net.minecraft.world.entity.player.Abilities());
@@ -196,6 +204,10 @@ public final class FakeClient {
 		set(Entity.class, body, "eyeHeight", 1.62f);
 		set(Entity.class, body, "onGround", true);
 		number(body);
+		// 其餘還空著的欄位(同步資料、亂數、流體狀態、冷卻…)借一個走原版建構式的玩家的：玩家各層類別的欄位定義與 LocalPlayer 相同
+		var twin = new net.minecraft.client.player.RemotePlayer(world, new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "test"));
+		set(net.minecraft.network.syncher.SynchedEntityData.class, twin.getEntityData(), "entity", body);
+		for (Class<?> layer = Player.class; layer != Object.class; layer = layer.getSuperclass()) borrow(layer, twin, body);
 		var menu = new net.minecraft.world.inventory.InventoryMenu(inventory, true, body);
 		set(Player.class, body, "inventoryMenu", menu);
 		body.containerMenu = menu;
@@ -336,9 +348,13 @@ public final class FakeClient {
 			settle((int) ack[1]);
 		}
 		walk();
+		tickJump();
 		fish();
 		tickEntityUses();
+		scripts.forEach(Runnable::run);
 		tickDrops();
+		// 攻擊蓄力每 tick 加一(LivingEntity.tick)
+		set(LivingEntity.class, player, "attackStrengthTicker", (int) get(LivingEntity.class, player, "attackStrengthTicker") + 1);
 		harness.kit.tracker.tick(mc);
 	}
 
@@ -501,6 +517,21 @@ public final class FakeClient {
 		usedEffects.put(target.getId(), effect);
 	}
 
+	/** 打這隻生物的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
+	public void whenAttacked(Entity target, java.util.function.Consumer<ItemStack> effect) {
+		attackedEffects.put(target.getId(), effect);
+	}
+
+	/** 每個 tick 伺服器處理完玩家的操作之後要做的事(例如照劇本移動生物)。 */
+	public void eachTick(Runnable script) {
+		scripts.add(script);
+	}
+
+	/** 伺服器把這個實體移到這裡(腳底)，客戶端同一 tick 看到。生物不會自己動，要動由測試每個 tick 來移。 */
+	public void move(Entity entity, double x, double y, double z) {
+		entity.setPos(x, y, z);
+	}
+
 	/** 伺服器移除這個實體。 */
 	public void remove(Entity entity) {
 		((World) level).entities.remove(entity);
@@ -516,15 +547,43 @@ public final class FakeClient {
 	private InteractionResult interact(Entity target) {
 		ItemStack held = inventory.getSelectedItem().copy();
 		sent.add("t" + harness.tick + " interact " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
-		entityUses.add(new EntityUse(harness.tick + serverDelay, target, held));
+		entityUses.add(new EntityUse(harness.tick + serverDelay, target, held, false));
 		return player.interactOn(target, InteractionHand.MAIN_HAND, target.position());
+	}
+
+	/** 照 {@code MultiPlayerGameMode.attack}：送出攻擊，蓄力歸零({@code Player.attack} 結尾的 {@code resetAttackStrengthTicker})。 */
+	private void attack(Entity target) {
+		ItemStack held = inventory.getSelectedItem().copy();
+		sent.add("t" + harness.tick + " attack " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
+		entityUses.add(new EntityUse(harness.tick + serverDelay, target, held, true));
+		set(LivingEntity.class, player, "attackStrengthTicker", 0);
+	}
+
+	private void jump() {
+		jumpFrom = player.getY();
+		jumpSpeed = 0.42;
+		set(Entity.class, player, "onGround", false);
+	}
+
+	/** 跳起來之後照 {@code LivingEntity.travel}：每 tick 先移動，再減重力 0.08、乘 0.98；往下掉的距離累積成 {@code fallDistance}，回到起跳的高度就落地。 */
+	private void tickJump() {
+		if (player.onGround()) return;
+		double y = player.getY() + jumpSpeed;
+		if (jumpSpeed < 0) player.fallDistance -= jumpSpeed;
+		jumpSpeed = (jumpSpeed - 0.08) * 0.98;
+		if (y <= jumpFrom) {
+			y = jumpFrom;
+			player.fallDistance = 0;
+			set(Entity.class, player, "onGround", true);
+		}
+		standAt(player.getX(), y, player.getZ());
 	}
 
 	private void tickEntityUses() {
 		for (EntityUse use : List.copyOf(entityUses)) {
 			if (use.arrives() > harness.tick) continue;
 			entityUses.remove(use);
-			var effect = usedEffects.get(use.target().getId());
+			var effect = (use.attack() ? attackedEffects : usedEffects).get(use.target().getId());
 			if (effect != null && use.target().isAlive()) effect.accept(use.held());
 		}
 	}
@@ -646,6 +705,9 @@ public final class FakeClient {
 	/** 這一下在 {@code world} 裡會改變哪些格子(客戶端預測與伺服器處理用同一套規則，各看各的世界)。 */
 	private static Map<BlockPos, BlockState> effect(World world, ItemStack held, BlockPos pos, Direction face) {
 		BlockState at = world.getBlockState(pos);
+		if (at.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock) {
+			return Map.of(pos, at.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN));
+		}
 		if (held.is(ItemTags.HOES)) {
 			boolean tills = face != Direction.DOWN && at.is(BlockTags.TURNS_INTO_FARMLAND) && world.getBlockState(pos.above()).isAir();
 			return tills ? Map.of(pos, Blocks.FARMLAND.defaultBlockState()) : Map.of();
@@ -669,8 +731,9 @@ public final class FakeClient {
 		Map<BlockPos, BlockState> change = effect((World) level, held, pos, face);
 		if (change.isEmpty()) return InteractionResult.PASS;
 		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算
-		boolean owned = held.getItem() instanceof BlockItem || harness.kit.guard.isNatural(at) || harness.kit.guard.isOwned(level, pos, at);
-		if (held.getItem() instanceof BlockItem) held.shrink(1);
+		boolean placing = held.getItem() instanceof BlockItem && !change.containsKey(pos);
+		boolean owned = placing || harness.kit.guard.isNatural(at) || harness.kit.guard.isOwned(level, pos, at);
+		if (placing) held.shrink(1);
 		change.forEach((p, state) -> {
 			Prediction pending = predicted.computeIfAbsent(p, _ -> new Prediction());
 			if (pending.settle == null) pending.settle = clientBlock(p);
@@ -690,6 +753,19 @@ public final class FakeClient {
 			var field = unsafe.getDeclaredField("theUnsafe");
 			field.setAccessible(true);
 			return (T) unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** {@code to} 在這一層類別裡還是 null 的物件欄位，填上 {@code from} 的。 */
+	private static void borrow(Class<?> layer, Object from, Object to) {
+		try {
+			for (var field : layer.getDeclaredFields()) {
+				if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+				field.setAccessible(true);
+				if (field.get(to) == null && field.get(from) != null) field.set(to, field.get(from));
+			}
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException(e);
 		}
@@ -910,6 +986,7 @@ public final class FakeClient {
 	private static class Body extends LocalPlayer {
 		World world;
 		Inventory items;
+		FakeClient owner;
 
 		Body() {
 			super(null, null, null, null, null, null, false, null, null);
@@ -954,6 +1031,12 @@ public final class FakeClient {
 		@Override
 		public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {
 			return world.getFluidState(BlockPos.containing(getEyePosition())).is(fluid);
+		}
+
+		/** 原地跳：之後每個 tick 的高度由 {@link FakeClient#tickJump} 算。 */
+		@Override
+		public void jumpFromGround() {
+			if (onGround()) owner.jump();
 		}
 
 		/** 原版問的是連線的玩家名單；這裡固定是生存模式。 */
@@ -1005,6 +1088,11 @@ public final class FakeClient {
 		@Override
 		public InteractionResult interact(Player p, Entity target, net.minecraft.world.phys.EntityHitResult hit, InteractionHand hand) {
 			return owner.interact(target);
+		}
+
+		@Override
+		public void attack(Player p, Entity target) {
+			owner.attack(target);
 		}
 
 		@Override
