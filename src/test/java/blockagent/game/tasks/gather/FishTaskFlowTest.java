@@ -286,4 +286,19 @@ class FishTaskFlowTest {
 			}
 		}
 	}
+
+	@Test
+	void aBobberLeftOutBeforeTheTaskIsReeledInWhenCancelledBeforeTheFirstPress() {
+		Shore s = new Shore();
+		s.c.mc.gameMode.useItem(s.c.player, net.minecraft.world.InteractionHand.MAIN_HAND);
+		s.h.ticks(10);
+		assertTrue(s.c.player.fishing != null, "開工前浮標已經在外面");
+		s.c.sent.clear();
+		s.start(1, 60);
+		s.h.runner.cancel("test");
+		s.h.ticks(20);
+
+		assertEquals(1, s.c.sent.size(), "只按一下收竿：" + s.c.sent);
+		assertTrue(s.c.player.fishing == null, "取消後浮標要收回來：" + s.c.sent);
+	}
 }

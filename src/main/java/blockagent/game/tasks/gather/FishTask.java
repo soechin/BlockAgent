@@ -85,8 +85,8 @@ public final class FishTask extends Task {
 	private long reeledAt;
 	private String stopped;
 	private Map<String, Integer> before;
-	/** 最近一次按釣竿的 tick，與那一下之後浮標該不該在外面；伺服器處理完之前 {@code player.fishing} 還是舊的。 */
-	private long pressedAt = Long.MIN_VALUE;
+	/** 最近一次按釣竿的 tick(還沒按過是 -1)，與那一下之後浮標該不該在外面；伺服器處理完之前 {@code player.fishing} 還是舊的。 */
+	private long pressedAt = -1;
 	private boolean outAfterPress;
 
 	public FishTask(Kit kit, int count, int maxSec) {
@@ -161,7 +161,7 @@ public final class FishTask extends Task {
 	 */
 	private boolean bobberWillBeOut(Minecraft mc) {
 		boolean out = mc.player.fishing != null;
-		boolean pending = out != outAfterPress && kit.tick() - pressedAt <= Confirm.BOBBER_CAST.ticks();
+		boolean pending = pressedAt >= 0 && out != outAfterPress && kit.tick() - pressedAt <= Confirm.BOBBER_CAST.ticks();
 		return pending ? outAfterPress : out;
 	}
 

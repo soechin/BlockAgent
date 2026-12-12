@@ -9,6 +9,8 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -164,5 +166,35 @@ class MineTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {0, 3, 8})
+	void theLastOreAroundIsNotCountedWhenTheServerPutsItBack(int serverDelay) {
+		Site s = new Site();
+		s.c.serverDelay = serverDelay;
+		s.c.refuse(ORE);
+		s.start(10);
+
+		Event failed = s.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/10 "), failed.text());
+		assertTrue(failed.text().contains("| the server put 1 broken iron_ore back"), failed.text());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {0, 1, 3, 8})
+	void finishingDoesNotWaitLongerThanTheServerTakesToAnswer(int serverDelay) {
+		Site s = new Site();
+		s.c.serverDelay = serverDelay;
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		// 挖完(35)、撿起來、等回送：伺服器慢幾個 tick 就晚幾個 tick，不會等到確認期限
+		assertTrue(s.h.tick <= 58 + serverDelay, "tick=" + s.h.tick);
+		assertEquals(2, s.c.sent.size(), "只挖一次：" + s.c.sent);
 	}
 }

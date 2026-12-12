@@ -240,6 +240,14 @@ public final class MineTask extends Task {
 	private void onSelfBroke(BlockPos pos, BlockState before) {
 		if (!blockSet.contains(before.getBlock())) return;
 		BlockPos imm = pos.immutable();
+		if (unsettled.remove(imm) != null) {
+			// 上一次挖它還沒結算又挖到同一格：上一次是被伺服器放回來的，退掉，這一次也不算
+			mined--;
+			minedPositions.remove(imm);
+			giveUpOn(imm);
+			return;
+		}
+		if (putBack.contains(imm)) return;
 		mined++;
 		minedPositions.add(imm);
 		Minecraft mc = Minecraft.getInstance();
@@ -287,7 +295,7 @@ public final class MineTask extends Task {
 
 	private Step nextRound() {
 		Minecraft mc = Minecraft.getInstance();
-		settleBreaks();
+		settleBreaks(mc);
 		// 數量夠了還要等最後幾格的回送：被放回來的不算
 		if (mined >= count) return unsettled.isEmpty() ? null : nextTick();
 		if (roundAt == kit.tick()) return nextTick();
@@ -305,6 +313,8 @@ public final class MineTask extends Task {
 		}
 		if (target == null) {
 			if (search && (exploreGoal != null || !exploreInitialized || !exploreQueue.isEmpty())) return explore();
+			// 剛挖掉的還沒結算就先等：被伺服器放回來的要退掉，才知道到底挖了幾個、為什麼沒得挖
+			if (!unsettled.isEmpty()) return nextTick();
 			Outcome end = exhausted(mc);
 			return end.ok() ? null : Steps.result(end);
 		}
@@ -323,24 +333,36 @@ public final class MineTask extends Task {
 			return o;
 		});
 		// 走到一半目標沒了(別人挖走、導航順手挖掉)或數量夠了，這一輪就到這裡
-		return Steps.until(m -> mined >= count || !isStillValidTarget(m, t), handled);
+		return Steps.until(m -> {
+			settleBreaks(m);
+			return mined >= count || !isStillValidTarget(m, t);
+		}, handled);
 	}
 
-	/** 伺服器回送了的那幾格：還是原來的目標方塊就是被放回來了，退掉並且不再挑它。等不到回送的照預測算。 */
-	private void settleBreaks() {
+	/**
+	 * 還沒結算的那幾格：那一格又是目標方塊就是被伺服器放回來了，退掉並且不再挑它；收到別的回送或等不到回送就照預測算。
+	 * 看那一格現在的樣子而不只看回送的內容：伺服器回得快時，回送可能比登記等待還早到。
+	 */
+	private void settleBreaks(Minecraft mc) {
 		var it = unsettled.entrySet().iterator();
 		while (it.hasNext()) {
 			var entry = it.next();
-			OwnershipTracker.Confirmation reply = entry.getValue().getNow(null);
-			if (reply == null) continue;
+			BlockPos pos = entry.getKey();
+			boolean back = targetAt(mc, pos);
+			if (!back && !entry.getValue().isDone()) continue;
 			it.remove();
-			if (reply.state() == null || !blockSet.contains(reply.state().getBlock())) continue;
+			if (!back) continue;
 			mined--;
-			putBack.add(entry.getKey());
-			minedPositions.remove(entry.getKey());
-			activeCluster.remove(entry.getKey());
-			if (entry.getKey().equals(target)) target = null;
+			minedPositions.remove(pos);
+			giveUpOn(pos);
 		}
+	}
+
+	/** 這一格伺服器不讓挖：這次任務不再挑它。 */
+	private void giveUpOn(BlockPos pos) {
+		putBack.add(pos);
+		activeCluster.remove(pos);
+		if (pos.equals(target)) target = null;
 	}
 
 	private static Step nextTick() {
@@ -795,8 +817,12 @@ public final class MineTask extends Task {
 	}
 
 	private boolean isStillValidTarget(Minecraft mc, BlockPos pos) {
-		BlockState st = mc.level.getBlockState(pos);
-		return isMineTarget(st) && !putBack.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
+		return targetAt(mc, pos) && !putBack.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
+	}
+
+	/** 那一格現在是不是要挖的方塊。 */
+	private boolean targetAt(Minecraft mc, BlockPos pos) {
+		return isMineTarget(mc.level.getBlockState(pos));
 	}
 
 	private void markUnreachable(BlockPos pos) {
