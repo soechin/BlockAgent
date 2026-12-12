@@ -361,8 +361,12 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		try {
 			k.cmd("execute in minecraft:the_end run tp @p " + TestKit.pos(site));
 			check(k.waitUntil(240, mc -> mc.level.dimension().equals(Level.END)), "應進入終界");
-			check(TestKit.waitFor(k, TestKit.ticks(20), () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty())),
-				"原版主島應生成龍");
+			java.util.function.BooleanSupplier hasDragon = () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty());
+			if (!TestKit.waitFor(k, TestKit.ticks(20), hasDragon)) {
+				// 同一個世界裡前面的終界情境可能已經把原版的龍清掉：自己生一隻，這一題只要主島上有龍
+				DragonGameTest.spawnHoldingDragon(k);
+			}
+			check(TestKit.waitFor(k, TestKit.ticks(5), hasDragon), "主島應有終界龍");
 			int dragon = k.server.computeOnServer(s -> {
 				var end = s.getLevel(Level.END);
 				end.getEntities(EntityTypes.END_CRYSTAL, e -> true).forEach(net.minecraft.world.entity.Entity::discard);

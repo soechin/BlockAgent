@@ -88,7 +88,7 @@
     | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍全程沒靠近，沒有機會邊退邊射 | 查殭屍為什麼不追 |
     | `DragonGameTest/realistic_end_island` | 收尾時被龍拍飛摔死；走到射無籠水晶的位置時站進龍息，`shoot` 一開始就被躲龍息反射打斷，測試不會重射 | 收尾時離龍的距離與落點。用 `-PtestRepeat` 重複時第二次起無籠水晶已被射掉而失敗，不算缺陷 |
     | `DragonGameTest/enderman` | 低血開局先進食，60 秒內沒打死 | 失敗時印出終界使者的位置與交手記錄 |
-    | `DragonGameTest/gateway_trip` | 接在會移除龍的情境後面時，殺龍後沒有生出折躍門；在同一個世界重跑時，第二次起要墊高到門下的站位卻原地卡住，被脫困反射(`stuck_10s`、`unstuck_failed=3`)打斷 | 備門改用不依賴殺龍時序的方式(例如 `place feature minecraft:end_gateway_delayed`)；卡住的那種是 Baritone 的走位，隨 R93 |
+    | `DragonGameTest/gateway_trip` | 用 `-PtestRepeat` 在同一個世界重跑時，第二次起要墊高到門下的站位卻原地卡住，被脫困反射(`stuck_10s`、`unstuck_failed=3`)打斷 | Baritone 的走位，隨 R93 |
     | `DragonGameTest/melee_crystal_on_pillar` | 放好掩體後停在出手階段，60 秒內沒打掉水晶 | 未查 |
     | `MobCombatGameTest/ghast_no_bow` | 30 秒內沒有進入自衛 | 失敗時印出地獄幽靈的目標與距離 |
     | `MobCombatGameTest/piglin` | 弩手豬布林走到 7.3 格才觸發自衛(應在 8 格外) | 未查 |

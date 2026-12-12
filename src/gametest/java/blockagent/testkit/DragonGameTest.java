@@ -230,6 +230,11 @@ public class DragonGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 	}
 
+	/** 主島沒有龍時生一隻在上空盤旋(同一個世界裡前面的情境可能把原版的龍打倒、清掉，或人離開主島後牠跟著區塊卸載)。 */
+	static void spawnHoldingDragon(TestKit k) {
+		spawnDragon(k, BlockPos.ZERO, new Vec3(0.5, 100, 0.5), 0, EnderDragonPhase.HOLDING_PATTERN);
+	}
+
 	private static void spawnDragon(TestKit k, BlockPos fightOrigin, Vec3 at, float yaw, EnderDragonPhase<?> phase) {
 		k.onServer(s -> {
 			ServerLevel level = s.getLevel(Level.END);
@@ -692,11 +697,29 @@ public class DragonGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 貼近真實環境：原版終界主島，指令殺掉龍讓原版生出折躍門(之前殺過就用現有的)，人放在門往主島方向的地面上。
+	 * 貼近真實環境：原版終界主島，用指令放一座原版的折躍門(已經有就用現有的)，人放在門往主島方向的地面上。
 	 * portal enter 不給座標：自己找門、挑位置(多半要墊高)、丟珍珠到外圍島；再用回報的回程門回到主島的門旁邊。
-	 * 簡化：龍用指令殺；直接 tp 上主島；頭戴南瓜，終界使者不會被看一眼惹毛。普通難度、會生怪，不給抗性。
+	 * 簡化：門用指令放、龍在情境期間定住不動(NoAI，結束後恢復)；直接 tp 上主島；頭戴南瓜，終界使者不會被看一眼惹毛。
+	 * 普通難度、會生怪，不給抗性。
 	 */
 	private void gatewayTrip(TestKit k) {
+		try {
+			gatewayTripBody(k);
+		} finally {
+			freezeDragons(k, false);
+		}
+	}
+
+	/**
+	 * 定住或放開終界的龍(javap 26.3 {@code EnderDragon.aiStep} 會看 {@code isNoAi})。人剛到主島時龍所在的區塊可能還沒載入，
+	 * 先等牠出現(最多 3 秒)；一直沒出現就不動牠。
+	 */
+	private static void freezeDragons(TestKit k, boolean frozen) {
+		TestKit.waitFor(k, TestKit.ticks(3), () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty()));
+		k.onServer(s -> s.getLevel(Level.END).getDragons().forEach(d -> d.setNoAi(frozen)));
+	}
+
+	private void gatewayTripBody(TestKit k) {
 		k.ai.call(k.ctx, "stop");
 		k.clearInventory();
 		k.cmd("effect clear @p");
@@ -716,13 +739,21 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(k.waitUntil(200, mc -> mc.level.dimension().equals(Level.END)), "客戶端應到終界");
 		BlockPos gw = mainGateway(k);
 		if (gw == null) {
-			boolean dragon = TestKit.waitFor(k, TestKit.ticks(60), () -> k.server.computeOnServer(s -> !s.getLevel(Level.END).getDragons().isEmpty()));
-			check(dragon, "主島應有終界龍");
-			end(k, "kill @e[type=minecraft:ender_dragon]");
-			// 龍死的動畫 200 tick 後原版才生門
-			check(TestKit.waitFor(k, TestKit.ticks(30), () -> mainGateway(k) != null), "殺龍後主島應生出折躍門");
+			// 直接放一座原版殺龍後生的那種門(第一個門位)。不殺龍：同一個世界裡後面的情境還要原版的龍，殺龍後生門的時序也不穩
+			// place 要區塊載入到可以放方塊的程度：先強制載入，載好前指令回「That position is not loaded」，所以放到成功為止
+			String chunk = FIRST_GATEWAY.getX() + " " + FIRST_GATEWAY.getZ();
+			end(k, "forceload add " + chunk);
+			try {
+				check(TestKit.waitFor(k, TestKit.ticks(10), () -> {
+					end(k, "place feature minecraft:end_gateway_delayed " + TestKit.pos(FIRST_GATEWAY));
+					return mainGateway(k) != null;
+				}), "主島外圈應放得出折躍門");
+			} finally {
+				end(k, "forceload remove " + chunk);
+			}
 			gw = mainGateway(k);
 		}
+		freezeDragons(k, true);
 		BlockPos gateway = gw;
 		// 從門往主島中心找第一欄有地面的地方，再往內 4 格
 		BlockPos spot = k.server.computeOnServer(s -> {
@@ -761,6 +792,9 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(TestKit.alive(k), "回到主島應存活");
 		System.out.println("[ok] 回到主島 " + me.toShortString());
 	}
+
+	/** 原版主島外圈 20 個折躍門位的第一個(javap 26.3 {@code EnderDragonFight.spawnNewGateway}：半徑 96、y=75，角度由 -2π 起)。 */
+	private static final BlockPos FIRST_GATEWAY = new BlockPos(96, 75, 0);
 
 	/** 主島上原版折躍門的 20 個位置(半徑 96、y=75)裡已經生出來的第一座；沒有回 null。 */
 	private static BlockPos mainGateway(TestKit k) {
