@@ -195,6 +195,10 @@ public final class FakeClient {
 		world.chunks.world = world;
 		world.entities = new ArrayList<>();
 		world.dice = net.minecraft.util.RandomSource.create(0);
+		// 世界資料(難度普通、非極限、非超平坦)：生成怪物與算傷害時原版會問難度
+		var data = new ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false);
+		set(ClientLevel.class, world, "clientLevelData", data);
+		set(Level.class, world, "levelData", data);
 		serverLevel = blank(World.class);
 		serverLevel.blocks = server;
 		serverLevel.entities = new ArrayList<>();
@@ -963,8 +967,16 @@ public final class FakeClient {
 		}
 
 		@Override
+		public LevelChunk getChunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status, boolean create) {
+			return getChunkNow(x, z);
+		}
+
+		@Override
 		public LevelChunk getChunkNow(int x, int z) {
 			Column column = blank(Column.class);
+			column.world = world;
+			column.cornerX = x << 4;
+			column.cornerZ = z << 4;
 			column.parts = new LevelChunkSection[world.getHeight() >> 4];
 			for (int i = 0; i < column.parts.length; i++) {
 				Part part = blank(Part.class);
@@ -978,6 +990,22 @@ public final class FakeClient {
 
 	private static class Column extends LevelChunk {
 		LevelChunkSection[] parts;
+		World world;
+		int cornerX;
+		int cornerZ;
+
+		/**
+		 * 這一柱最高的非空氣方塊的高度(javap 26.3 {@code ChunkAccess.getHeight} 回 {@code getFirstAvailable - 1}，{@code Level.getHeight} 再加一)；
+		 * 各種高度圖在佈置出來的小場地上沒有差別，整柱是空的回最低高度減一。
+		 */
+		@Override
+		public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+			int top = world.getMinY() - 1;
+			for (BlockPos p : world.blocks.keySet()) {
+				if (p.getX() == cornerX + (x & 15) && p.getZ() == cornerZ + (z & 15) && p.getY() > top && !world.blocks.get(p).isAir()) top = p.getY();
+			}
+			return top;
+		}
 
 		Column() {
 			super((Level) null, (net.minecraft.world.level.ChunkPos) null);
