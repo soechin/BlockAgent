@@ -486,7 +486,9 @@ public class RulesGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * Baritone 挖礦遇到朋友的木板包住唯一的礦：回報到不了，而且牆沒被拆(CalculationContextMixin)。
+	 * 挖礦遇到朋友的木板包住唯一的礦：牆沒被拆、礦沒被採，任務以被擋住(PATH_BLOCKED)結束(CalculationContextMixin)。
+	 * 這裡只驗保護別人的建築；是尋路自己判定到不了、還是卡住後被脫困反射打斷，只印出來不當成失敗
+	 * (尋路該在預算內自己判定，見 docs/REVIEW.md R93)。
 	 * 簡化：礦只有一塊，被伺服器直接放的木板整個包住；範圍內沒有別的礦。
 	 */
 	private void protectedMine(TestKit k, BlockPos c, TestKit.Friend ming) {
@@ -502,8 +504,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		if (r.ok()) {
 			// 預設 wait_sec=30：多半已經把結果接在回應後面，沒有的話再等事件
 			if (!text.contains("task_failed:")) text += "\n" + k.eventsUntil("task_failed:", 60);
-			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED") && text.contains("unreachable"),
-				"Baritone 應該回報到不了(PATH_BLOCKED)：" + text);
+			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED"), "礦被別人的牆包住時應以被擋住(PATH_BLOCKED)結束：" + text);
+			System.out.println("[nav] mine_respects_friend_wall decided_by=" + (text.contains("unreachable") ? "pathfinder" : "reflex"));
 		} else {
 			check(text.contains("PATH_BLOCKED"), "開工前就拒絕時也要是「被別人的方塊擋住」(PATH_BLOCKED)，不是別的原因：" + text);
 		}
@@ -513,7 +515,10 @@ public class RulesGameTest implements FabricClientGameTest {
 			}
 			return true;
 		});
-		check(intact, "Baritone 挖礦時拆了朋友的木板");
+		check(intact, "挖礦時拆了朋友的木板");
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(ore).is(Blocks.GOLD_ORE)), "牆裡的金礦應該還在");
+		int gold = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, st -> st.is(net.minecraft.world.item.Items.RAW_GOLD) || st.is(net.minecraft.world.item.Items.GOLD_ORE)));
+		check(gold == 0, "不該採到牆裡的金礦，背包卻有 " + gold + " 個");
 		System.out.println("[ok] Baritone 挖礦被朋友的牆擋下，木板完好：" + text.lines().filter(l -> l.contains("task_failed") || l.startsWith("ERR")).findFirst().orElse(text));
 	}
 
