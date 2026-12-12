@@ -1,0 +1,96 @@
+package blockagent.game.tasks.station;
+
+import blockagent.core.Event;
+import blockagent.core.items.Recipes.FurnaceKind;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真正的 {@link SmeltTask} 不進遊戲從開工跑到結案：石地上一座熔爐，玩家背包裡有生鐵與煤炭。
+ * 世界、玩家、熔爐畫面與伺服器的回應由 {@link FakeClient} 提供(熔爐不會自己燒)，其餘都是正式程式。
+ */
+class SmeltTaskFlowTest {
+	private static final BlockPos FURNACE = new BlockPos(3, 64, 0);
+
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	@Test
+	void putsTheOreAndJustEnoughFuelInAndLeaves() {
+		Kitchen k = new Kitchen();
+		k.c.give(0, Items.RAW_IRON, 8);
+		k.c.give(1, Items.COAL, 3);
+		SmeltTask task = new SmeltTask(k.h.kit, Items.RAW_IRON, Items.IRON_INGOT, 8, Items.COAL, List.of(FURNACE), List.of(FurnaceKind.FURNACE), null);
+
+		Event done = k.run(task);
+
+		// 一塊煤燒 1600 tick、一個生鐵 200 tick(原版 FuelValues 與 SmeltingRecipe)：八個生鐵只放一塊煤
+		assertTrue(done.text().startsWith("task=smelt input=raw_iron placed=raw_iron:8 fuel=coal:1 ready_in=80s furnaces=1 "), done.text());
+		// 一次右鍵開爐，原料整疊放進原料格，煤炭用右鍵一次放一塊，關爐
+		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t7 click slot 30 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP",
+			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 1 PICKUP", "t7 click slot 31 button 0 PICKUP", "t7 close"), k.c.sent);
+		assertEquals(8, k.furnace.slots().getItem(0).getCount());
+		assertEquals(1, k.furnace.slots().getItem(1).getCount());
+		assertEquals(2, k.c.count(Items.COAL));
+		assertEquals(0, k.c.count(Items.RAW_IRON));
+	}
+
+	@Test
+	void takeCollectsTheIngotsAndReportsWhatIsStillCooking() {
+		Kitchen k = new Kitchen();
+		k.furnace.slots().setItem(0, new ItemStack(Items.RAW_IRON, 2));
+		k.furnace.slots().setItem(1, new ItemStack(Items.COAL, 1));
+		k.furnace.slots().setItem(2, new ItemStack(Items.IRON_INGOT, 6));
+
+		Event done = k.run(new SmeltTask(k.h.kit, SmeltTask.Mode.TAKE, List.of(FURNACE), false));
+
+		// 經驗由伺服器生成經驗球給(FurnaceResultSlot 只在伺服器端給)，替身沒有經驗球，所以 xp=0
+		assertTrue(done.text().startsWith("task=smelt action=take pos=3,64,0 furnace=furnace took=iron_ingot:6 in=raw_iron:2 fuel=coal out=none lit=false xp=0 "),
+			done.text());
+		// 空手右鍵開爐，Shift 點產物格收進背包，關爐；還在燒的原料與燃料留著
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 2 button 0 QUICK_MOVE", "t7 close"), k.c.sent);
+		assertEquals(6, k.c.count(Items.IRON_INGOT));
+		assertEquals(2, k.furnace.slots().getItem(0).getCount());
+		assertTrue(k.furnace.slots().getItem(2).isEmpty());
+	}
+
+	/** 石地上一座熔爐，玩家站在西邊三格。 */
+	private static final class Kitchen {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		final FakeClient.Furnace furnace;
+
+		Kitchen() {
+			c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+			furnace = c.furnace(FURNACE);
+			c.ticksPerBlock = 5;
+		}
+
+		Event run(SmeltTask task) {
+			assertTrue(h.start(task).isOk());
+			for (int i = 0; i < 300 && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+			return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
+		}
+	}
+}

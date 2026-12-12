@@ -9,11 +9,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** {@link FakeClient} 的箱子：伺服器開畫面、容器點擊的預測與彈回、關畫面。時序的依據見 {@link FakeClient}。 */
+/**
+ * {@link FakeClient} 的箱子與熔爐：伺服器開畫面、容器點擊的預測與彈回、關畫面。時序的依據見 {@link FakeClient}。
+ * 熔爐只有畫面與三格內容，不會自己燒(燃燒與進度由測試照原版的 {@code ContainerData} 四個值設定)。
+ */
 final class FakeChests {
 	private final FakeClient c;
 
 	private final Map<BlockPos, net.minecraft.world.SimpleContainer> chests = new HashMap<>();
+	private final Map<BlockPos, FakeClient.Furnace> furnaces = new HashMap<>();
 	private final List<Bounce> bounces = new ArrayList<>();
 	private int menuId;
 
@@ -22,6 +26,14 @@ final class FakeChests {
 
 	FakeChests(FakeClient c) {
 		this.c = c;
+	}
+
+	/** 在這一格放一座熔爐(伺服器與客戶端看同一份內容)。對它按右鍵，伺服器收到時開原版的 {@code FurnaceMenu}；{@link FakeClient#refuse} 的打不開。 */
+	public FakeClient.Furnace furnace(BlockPos pos) {
+		c.block(pos, Blocks.FURNACE);
+		FakeClient.Furnace furnace = new FakeClient.Furnace(new net.minecraft.world.SimpleContainer(3), new net.minecraft.world.inventory.SimpleContainerData(4));
+		furnaces.put(pos.immutable(), furnace);
+		return furnace;
 	}
 
 	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器與客戶端看同一份)。對它按右鍵，伺服器收到時開畫面；{@link FakeClient#refuse} 的箱子打不開。 */
@@ -33,7 +45,7 @@ final class FakeChests {
 	}
 
 	boolean has(BlockPos pos) {
-		return chests.containsKey(pos);
+		return chests.containsKey(pos) || furnaces.containsKey(pos);
 	}
 
 	/** 被伺服器彈回的點擊到了。同一 tick 的幾下各存了一份點之前的樣子：倒著套用，最後留下的是最早那一份(伺服器的樣子)。 */
@@ -45,10 +57,12 @@ final class FakeChests {
 		}
 	}
 
-	/** 伺服器開箱：開畫面與內容同一個 tick 到客戶端。 */
+	/** 伺服器開箱子或熔爐：開畫面與內容同一個 tick 到客戶端。 */
 	void open(BlockPos pos) {
-		net.minecraft.world.SimpleContainer chest = chests.get(pos);
-		var menu = net.minecraft.world.inventory.ChestMenu.threeRows(++menuId, c.inventory, chest);
+		FakeClient.Furnace furnace = furnaces.get(pos);
+		net.minecraft.world.inventory.AbstractContainerMenu menu = furnace != null
+			? new net.minecraft.world.inventory.FurnaceMenu(++menuId, c.inventory, furnace.slots(), furnace.data())
+			: net.minecraft.world.inventory.ChestMenu.threeRows(++menuId, c.inventory, chests.get(pos));
 		// 內容封包帶的狀態編號(ClientboundContainerSetContentPacket)：不是 0 才代表內容到了
 		List<ItemStack> items = new ArrayList<>();
 		for (var each : menu.slots) items.add(each.getItem());

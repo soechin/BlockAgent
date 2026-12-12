@@ -5,6 +5,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ClientRecipeContainer;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -17,6 +19,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.SelectableRecipe;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -55,8 +58,9 @@ import static blockagent.game.tasks.Blank.set;
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})：
  *     找得到路就沿路線逐格走(會上一格台階、往下跳最多 3 格)、遇到關著的門或柵欄門先開(正式的導航也會)，找不到路的時間到就站到終點；
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
- * <li>箱子({@link #chest})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu})，點格子照原版在客戶端先套用，
- *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。</li>
+ * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})，點格子照原版在客戶端先套用，
+ *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
+ *     客戶端的配方資料是空的(配方屬性集與切石機配方都沒有)。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
  *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
@@ -64,7 +68,7 @@ import static blockagent.game.tasks.Blank.set;
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
- * 其他物品、箱子以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
+ * 其他物品、箱子與熔爐以外的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
  * <p><b>時序照原版</b>(javap 26.3)：
  * <ul>
@@ -190,6 +194,9 @@ public final class FakeClient {
 		FakePlayer.Net net = blank(FakePlayer.Net.class);
 		set(LocalPlayer.class, body, "connection", net);
 		set(MultiPlayerGameMode.class, clicks, "connection", net);
+		// 伺服器送來的配方資料：屬性集是空的(熔爐畫面 Shift 點背包的東西不會進原料格)，沒有切石機配方
+		set(ClientPacketListener.class, net, "recipes", new ClientRecipeContainer(java.util.Map.of(), SelectableRecipe.SingleInputSet.empty()));
+		set(ClientLevel.class, world, "connection", net);
 		mc = blank(Minecraft.class);
 		set(MultiPlayerGameMode.class, clicks, "minecraft", mc);
 		// 真的原版按鍵物件：正式的 Body 照常按，FakeWalking 每個 tick 讀它們移動玩家
@@ -323,6 +330,17 @@ public final class FakeClient {
 	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器與客戶端看同一份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */
 	public net.minecraft.world.SimpleContainer chest(BlockPos pos) {
 		return chests.chest(pos);
+	}
+
+	/**
+	 * 一座熔爐：原料、燃料、產物三格({@code AbstractFurnaceBlockEntity} 的 0、1、2 格)，與畫面同步的四個值
+	 * (剩餘燃燒時間、這份燃料的總燃燒時間、燒了多久、要燒多久；{@code AbstractFurnaceBlockEntity.dataAccess})。
+	 */
+	public record Furnace(net.minecraft.world.SimpleContainer slots, net.minecraft.world.inventory.SimpleContainerData data) {}
+
+	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器與客戶端看同一份；不會自己燒)。 */
+	public Furnace furnace(BlockPos pos) {
+		return chests.furnace(pos);
 	}
 
 	// ---- 實體 ----
