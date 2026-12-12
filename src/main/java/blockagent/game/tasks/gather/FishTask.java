@@ -85,6 +85,9 @@ public final class FishTask extends Task {
 	private long reeledAt;
 	private String stopped;
 	private Map<String, Integer> before;
+	/** 最近一次按釣竿的 tick，與那一下之後浮標該不該在外面；伺服器處理完之前 {@code player.fishing} 還是舊的。 */
+	private long pressedAt = Long.MIN_VALUE;
+	private boolean outAfterPress;
 
 	public FishTask(Kit kit, int count, int maxSec) {
 		super(kit, "fish");
@@ -139,6 +142,29 @@ public final class FishTask extends Task {
 		super.tidy(mc);
 	}
 
+	/** 浮標在外面(或即將出現)就按一下收回來。斷線時沒有玩家，什麼都不做。 */
+	private void reelIn(Minecraft mc) {
+		if (mc.player == null || !bobberWillBeOut(mc) || !IS_ROD.test(mc.player.getMainHandItem())) return;
+		UseItem.press(mc);
+		pressed(false);
+	}
+
+	private void pressed(boolean bobberOut) {
+		pressedAt = kit.tick();
+		outAfterPress = bobberOut;
+	}
+
+	/**
+	 * 伺服器處理完已經送出的那幾下之後，浮標在不在外面。剛按的那一下還沒生效時({@code player.fishing} 與預期不符)照預期算：
+	 * 拋竿還沒生效就再按一下，伺服器依序處理，浮標一出現就被收回；收竿還沒生效就不能再按，否則第二下會變成拋竿。
+	 * 那一下等了 {@link Confirm#BOBBER_CAST} 的期限還沒生效就當它沒送到。
+	 */
+	private boolean bobberWillBeOut(Minecraft mc) {
+		boolean out = mc.player.fishing != null;
+		boolean pending = out != outAfterPress && kit.tick() - pressedAt <= Confirm.BOBBER_CAST.ticks();
+		return pending ? outAfterPress : out;
+	}
+
 	/**
 	 * 每 tick 先結算剛收竿的那一尾(釣到的東西可能要一兩秒才飛進背包，也可能在被打斷期間才進來)；
 	 * 釣夠了，或時間到而且不在等漁獲進背包，就停。
@@ -159,6 +185,8 @@ public final class FishTask extends Task {
 	/** 一竿一輪。被打斷前已經收竿的，先等那一尾。 */
 	private Step nextCast() {
 		if (pendingReel) return awaitCatch();
+		// 時間到了不再拋竿：這個 tick 的結算已經過了，等下一個 tick 收工
+		if (elapsed() >= maxSec * 20L) return Wait.until(_ -> true).atLeast(1);
 		return Steps.seq(Steps.defer(this::toShore), Steps.defer(this::castAndReel));
 	}
 
@@ -191,11 +219,14 @@ public final class FishTask extends Task {
 	private Step castAndReel() {
 		BlockPos spot = water;
 		UseItem retract = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+			.whenSent(() -> pressed(false))
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
 		UseItem cast = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_CAST, m -> m.player.fishing != null)
 			.aiming(p -> aimAt(p, spot))
+			.whenSent(() -> pressed(true))
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not cast");
 		UseItem reel = new UseItem(kit.hands, IS_ROD, Confirm.BOBBER_REELED, m -> m.player.fishing == null)
+			.whenSent(() -> pressed(false))
 			.failing(ErrorCode.MISSING_TOOL, "fishing rod is gone", "bobber was not reeled in");
 		Step attempt = Steps.seq(
 			// 上一竿還在外面：先收回來
@@ -348,11 +379,6 @@ public final class FishTask extends Task {
 			}
 		}
 		return best;
-	}
-
-	private static void reelIn(Minecraft mc) {
-		var p = mc.player;
-		if (p != null && p.fishing != null && IS_ROD.test(p.getMainHandItem())) UseItem.press(mc);
 	}
 
 	/** 背包裡釣竿以外的物品總數。釣竿在最後一竿斷掉時總數不變，只看釣竿以外的才算得到那一尾。 */

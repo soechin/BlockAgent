@@ -60,7 +60,8 @@ import java.util.function.Predicate;
  * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)與對牠按右鍵({@code interact})：伺服器怎麼反應由測試給({@link #whenUsed})。</li>
- * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})。不看中間有沒有路。</li>
+ * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick、走到離玩家最近的達標格({@link #ticksPerBlock})，不看中間有沒有路；
+ *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也由測試決定。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * </ul>
  * 其他物品、攻擊、容器都沒有；生物不會自己動；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
@@ -118,6 +119,8 @@ public final class FakeClient {
 	public Item catches = Items.COD;
 	/** 導航收到目標後每走一格要幾個 tick；負數是走不到(除非用 {@link #walkArrives} 指定)。原版走路每 tick 約 0.216 格。 */
 	public int ticksPerBlock = -1;
+	/** 導航找不到路：收到目標的下一個 tick 就停下來，玩家不動。沒設這個也沒設走法時，導航一直在走卻到不了(中途卡住)。 */
+	public boolean noPath;
 	public final Minecraft mc;
 	public final ClientLevel level;
 	public final LocalPlayer player;
@@ -345,7 +348,9 @@ public final class FakeClient {
 			navStartedAt = harness.tick;
 		}
 		if (!harness.nav.busy) return;
-		if (walkTo != null) {
+		if (noPath) {
+			harness.nav.busy = false;
+		} else if (walkTo != null) {
 			if (harness.tick - navStartedAt < walkTicks) return;
 			standAt(walkTo.x, walkTo.y, walkTo.z);
 			harness.nav.busy = false;

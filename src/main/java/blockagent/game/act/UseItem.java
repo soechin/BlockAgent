@@ -27,6 +27,7 @@ public final class UseItem extends Action {
 	private ErrorCode failCode = ErrorCode.INVALID_ARGUMENT;
 	private String missingReason = "nothing to use in inventory";
 	private String failedReason = "using the item had no effect";
+	private Runnable sent = () -> {};
 
 	/**
 	 * @param confirm 憑什麼算完成、最多等多久
@@ -63,6 +64,12 @@ public final class UseItem extends Action {
 		return this;
 	}
 
+	/** 這一下被接受、送給伺服器時通知(結果還要幾個 tick 才回來；呼叫端要記得自己按過)。 */
+	public UseItem whenSent(Runnable sent) {
+		this.sent = sent;
+		return this;
+	}
+
 	/** 用主手上的東西按一下右鍵，不等結果(收尾時把拋出去的浮標收回來)。斷線時沒有玩家，什麼都不做。 */
 	public static void press(Minecraft mc) {
 		if (mc.player == null || mc.gameMode == null) return;
@@ -93,6 +100,7 @@ public final class UseItem extends Action {
 		RuleGuard.Verdict blocked = guard == null ? null : guard.blockedAfter(mark);
 		if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 		if (!accepted) return Outcome.rejected(failCode, failedReason);
+		sent.run();
 		p.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
 		return Outcome.OK;
 	}

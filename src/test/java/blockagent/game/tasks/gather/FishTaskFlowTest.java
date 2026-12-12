@@ -9,6 +9,8 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -189,5 +191,99 @@ class FishTaskFlowTest {
 		assertEquals("task_failed", failed.type(), failed.text());
 		assertTrue(failed.text().startsWith("task=fish code=MISSING_TOOL "), failed.text());
 		assertTrue(s.c.sent.isEmpty());
+	}
+
+	@Test
+	void whenNoPathLeadsToAnyShoreItSaysSo() {
+		Shore s = new Shore();
+		s.c.standAt(-6.5, 64, 0.5);
+		s.c.noPath = true;
+		s.start(1, 600);
+
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=PATH_BLOCKED caught=0/1 "), failed.text());
+		assertTrue(failed.text().contains("| cannot reach a shore from which to cast"), failed.text());
+		assertEquals(2, s.h.nav.started, "先試開闊水面的岸位，再試其他岸位");
+	}
+
+	@Test
+	void aWalkThatNeverArrivesIsGivenUpAfterTheWalkLimit() {
+		Shore s = new Shore();
+		s.c.standAt(-6.5, 64, 0.5);
+		s.start(1, 600);
+
+		Event failed = s.finish(1300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=PATH_BLOCKED caught=0/1 "), failed.text());
+		assertEquals(1199, s.h.tick, "兩組岸位各走滿 30 秒");
+	}
+
+	@Test
+	void afterGivingUpTheLastCatchAtTimeUpItDoesNotCastAgain() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.c.catchDelay = -1;
+		s.start(16, 20);
+
+		Event failed = s.finish(700);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod", "t250 use fishing_rod", "t297 use fishing_rod"), s.c.sent);
+		s.h.ticks(10);
+		assertNull(s.c.bobber());
+	}
+
+	@Test
+	void aReflexWhileTheReelIsStillOnItsWayDoesNotPressAgain() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.start(1, 60);
+		s.h.ticks(50);
+
+		s.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		s.h.ticks(20);
+
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod"), s.c.sent, "收竿還沒生效，再按一下會變成拋竿");
+		assertNull(s.c.bobber());
+	}
+
+	/** 不論伺服器慢幾個 tick、任務在哪個 tick 被取消，取消後浮標都不會留在外面。 */
+	@ParameterizedTest
+	@ValueSource(ints = {0, 1, 2, 3, 5, 8})
+	void cancellingAtAnyTickLeavesNoBobberOut(int delay) {
+		for (int at = 1; at <= 120; at++) {
+			Shore s = new Shore();
+			s.c.serverDelay = delay;
+			s.c.biteAfter = 40;
+			s.start(16, 60);
+			s.h.ticks(at);
+			s.h.runner.cancel("test");
+			s.h.ticks(2 * delay + 5);
+			assertNull(s.c.bobber(), "serverDelay=" + delay + " 在第 " + at + " tick 取消：" + s.c.sent);
+			FakeClient.release();
+		}
+	}
+
+	/** 不論時間在一竿的哪個階段到，結案後浮標都不會留在外面。 */
+	@ParameterizedTest
+	@ValueSource(ints = {0, 3, 8})
+	void timeUpAtAnyPhaseLeavesNoBobberOut(int delay) {
+		for (int bite = 5; bite <= 65; bite += 3) {
+			for (int arrive : new int[]{-1, 9, 30}) {
+				Shore s = new Shore();
+				s.c.serverDelay = delay;
+				s.c.biteAfter = bite;
+				s.c.catchDelay = arrive;
+				s.start(16, 5);
+				for (int i = 0; i < 1000 && s.h.runner.hasActiveTask(); i++) s.h.tick();
+				assertFalse(s.h.runner.hasActiveTask());
+				s.h.ticks(2 * delay + 5);
+				assertNull(s.c.bobber(), "serverDelay=" + delay + " biteAfter=" + bite + " catchDelay=" + arrive + "：" + s.c.sent);
+				FakeClient.release();
+			}
+		}
 	}
 }
