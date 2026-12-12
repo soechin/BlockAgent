@@ -5,6 +5,9 @@
   "name": "BlockAgent Testkit(只在開發環境)",
   "environment": "*",
   "entrypoints": {
+    "fabric-gametest": [
+      "blockagent.testkit.PenExperiment"
+    ],
     "fabric-client-gametest": [
       "blockagent.testkit.ReportGameTest"
     ]

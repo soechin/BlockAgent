@@ -43,7 +43,8 @@ fabricApi {
 	configureTests {
 		createSourceSet = true
 		modId = 'blockagent-testkit'
-		enableGameTests = false
+		// 只在量原版動物行為時啟動伺服器，日常 check 不啟動遊戲。
+		enableGameTests = project.hasProperty('penTest')
 		enableClientGameTests = true
 		// ServerAndCreativeGameTest 需要啟動專用伺服器，要先同意 Minecraft EULA(見上方 eulaAgreed)。
 		eula = eulaAgreed
