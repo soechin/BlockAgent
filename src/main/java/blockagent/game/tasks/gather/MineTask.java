@@ -28,15 +28,19 @@ import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.Task;
 import blockagent.game.world.Creative;
+import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
@@ -123,6 +127,13 @@ public final class MineTask extends Task {
 
 	private volatile BlockPos origin;
 	private int mined;
+	/**
+	 * 客戶端預測挖掉、伺服器還沒回送的目標。伺服器不接受時會把那一格放回來
+	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handlePlayerAction} 回送那一格)，所以預測的那一刻先算進 {@link #mined}，回送是原來的方塊再退掉。
+	 */
+	private final Map<BlockPos, CompletableFuture<OwnershipTracker.Confirmation>> unsettled = new HashMap<>();
+	/** 被伺服器放回來的目標：這次任務不再挑。 */
+	private final Set<BlockPos> putBack = new HashSet<>();
 
 	// 局部挖掘與整棵樹砍伐狀態
 	private final Set<BlockPos> activeCluster = new LinkedHashSet<>();
@@ -231,6 +242,8 @@ public final class MineTask extends Task {
 		BlockPos imm = pos.immutable();
 		mined++;
 		minedPositions.add(imm);
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level != null) unsettled.put(imm, kit.tracker.confirmBlockUpdate(mc.level, imm));
 		activeCluster.remove(imm);
 		// 每挖掉一格目標可能打開新視線或站上新高度，清空先前暫時走不到的高處清單以重新評估
 		unreachableSet.clear();
@@ -274,7 +287,9 @@ public final class MineTask extends Task {
 
 	private Step nextRound() {
 		Minecraft mc = Minecraft.getInstance();
-		if (mined >= count) return null;
+		settleBreaks();
+		// 數量夠了還要等最後幾格的回送：被放回來的不算
+		if (mined >= count) return unsettled.isEmpty() ? null : nextTick();
 		if (roundAt == kit.tick()) return nextTick();
 		roundAt = kit.tick();
 		exploring = false;
@@ -309,6 +324,23 @@ public final class MineTask extends Task {
 		});
 		// 走到一半目標沒了(別人挖走、導航順手挖掉)或數量夠了，這一輪就到這裡
 		return Steps.until(m -> mined >= count || !isStillValidTarget(m, t), handled);
+	}
+
+	/** 伺服器回送了的那幾格：還是原來的目標方塊就是被放回來了，退掉並且不再挑它。等不到回送的照預測算。 */
+	private void settleBreaks() {
+		var it = unsettled.entrySet().iterator();
+		while (it.hasNext()) {
+			var entry = it.next();
+			OwnershipTracker.Confirmation reply = entry.getValue().getNow(null);
+			if (reply == null) continue;
+			it.remove();
+			if (reply.state() == null || !blockSet.contains(reply.state().getBlock())) continue;
+			mined--;
+			putBack.add(entry.getKey());
+			minedPositions.remove(entry.getKey());
+			activeCluster.remove(entry.getKey());
+			if (entry.getKey().equals(target)) target = null;
+		}
 	}
 
 	private static Step nextTick() {
@@ -758,12 +790,13 @@ public final class MineTask extends Task {
 
 	private boolean inTargetRange(BlockPos p) {
 		BlockPos o = origin;
+		if (putBack.contains(p)) return false;
 		return search || o == null || withinRadius(o.getX(), o.getY(), o.getZ(), p.getX(), p.getY(), p.getZ(), radius);
 	}
 
 	private boolean isStillValidTarget(Minecraft mc, BlockPos pos) {
 		BlockState st = mc.level.getBlockState(pos);
-		return isMineTarget(st) && kit.guard.canBreak(mc.level, pos).allowed();
+		return isMineTarget(st) && !putBack.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
 	}
 
 	private void markUnreachable(BlockPos pos) {
@@ -775,6 +808,10 @@ public final class MineTask extends Task {
 
 	/** 附近再也挑不出目標時的結果：有走不到的回報走不到，一個都沒有回報找不到，被規矩擋下照規矩的原因；都不是就以目前的數量收工。 */
 	private Outcome exhausted(Minecraft mc) {
+		if (!putBack.isEmpty()) {
+			return Outcome.rejected(ErrorCode.PATH_BLOCKED, "the server put " + putBack.size() + " broken " + label + " back; it does not allow breaking here")
+				.hint("mine somewhere else (this area may be protected)");
+		}
 		if (!unreachableTargets.isEmpty()) return unreachable(mc, unreachableTargets.getFirst());
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
 		var nearby = BlockScan.scan(mc, blocks, scanR, 1, this::inTargetRange);

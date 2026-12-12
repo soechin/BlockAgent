@@ -136,4 +136,19 @@ class UseEntityTaskFlowTest {
 		assertTrue(failed.text().startsWith("task=use_on_entity code=MISSING_MATERIALS target=sheep id=2 "), failed.text());
 		assertTrue(m.c.sent.isEmpty());
 	}
+
+	@Test
+	void aSheepAlreadyShearedIsReportedAsNoEffectWithoutClicking() {
+		Meadow m = new Meadow();
+		m.sheep.setSheared(true);
+		m.shearable(2);
+		m.start();
+
+		Event failed = m.finish(100);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=use_on_entity code=INVALID_ARGUMENT target=sheep id=2 "), failed.text());
+		assertTrue(failed.text().contains("had no effect (already sheared, or a baby)"), failed.text());
+		assertTrue(m.c.sent.isEmpty(), "不必按下去：" + m.c.sent);
+	}
 }

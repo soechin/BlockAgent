@@ -24,9 +24,11 @@ import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Shearable;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /** 對生物用手上的物品(use_on_entity)：剪羊毛、餵食繁殖、拴繩、擠奶…，用完撿起掉在旁邊的東西。 */
 public final class UseEntityTask extends EntityTask {
@@ -87,6 +89,8 @@ public final class UseEntityTask extends EntityTask {
 		else click.holding(s -> s.is(item), ErrorCode.MISSING_MATERIALS, "no " + Inv.id(item) + " in inventory");
 		Step use = Steps.defer(() -> used ? null : Steps.seq(
 			approach(),
+			Steps.defer(() -> nothingToShear() ? Steps.result(Outcome.rejected(ErrorCode.INVALID_ARGUMENT,
+				"using " + whatId() + " on " + targetName + " had no effect (already sheared, or a baby)")) : null),
 			// 掉落物可能跟這一下的結果同一個 tick 到：先開始記
 			Steps.run(_ -> dropsExpected = true),
 			Steps.perform(click),
@@ -101,6 +105,14 @@ public final class UseEntityTask extends EntityTask {
 	protected String result(Minecraft mc) {
 		String change = Inv.diff(before, Inv.summary(mc.player));
 		return change.isEmpty() ? "" : "inv_change=" + change;
+	}
+
+	/**
+	 * 拿剪刀點現在剪不了的生物。客戶端對剪刀一律回報這一下有效(javap 26.3 {@code Sheep.mobInteract}：手上是剪刀時，
+	 * 不在伺服器端就回 {@code CONSUME})，所以要自己先看；剪過沒有由實體資料同步，客戶端看得到。
+	 */
+	private boolean nothingToShear() {
+		return item == Items.SHEARS && target instanceof Shearable shearable && !shearable.readyForShearing();
 	}
 
 	private void onItemSpawn(ItemEntity item) {

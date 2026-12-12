@@ -121,4 +121,48 @@ class MineTaskFlowTest {
 		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore mined=0/1 "), failed.text());
 		assertTrue(s.c.sent.isEmpty());
 	}
+
+	@Test
+	void anOreTheServerPutsBackIsNotCounted() {
+		Site s = new Site();
+		s.c.refuse(ORE);
+		s.start(1);
+
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().contains("| the server put 1 broken iron_ore back"), failed.text());
+		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
+		assertEquals(2, s.c.sent.size(), "放回來的那一格不再挖：" + s.c.sent);
+	}
+
+	@Test
+	void anOreTheServerPutsBackIsSkippedForTheNextOne() {
+		Site s = new Site();
+		BlockPos other = new BlockPos(6, 64, 3);
+		s.c.block(other, Blocks.IRON_ORE);
+		s.c.refuse(ORE);
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
+		assertTrue(s.c.clientBlock(other).isAir());
+	}
+
+	@Test
+	void whenTheServerNeverAnswersTheBreakCountsAfterTheConfirmationWindow() {
+		Site s = new Site();
+		s.c.ignore(ORE);
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+	}
 }

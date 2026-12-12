@@ -7,7 +7,7 @@
 1. [測試成本](#測試成本)　先做 R118，R120、R122、R123 隨後處理。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
-4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R125。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -121,8 +121,7 @@
 
 - [ ] **R102. 挖掘被伺服器退回後遺失所有權**
   - `MultiPlayerGameModeMixin.blockagent$destroyReturn` 與 `OwnershipTracker.onSelfBroke` 在本機預測成功時就移除所有權。改成等伺服器確認，或在原方塊退回時還原。
-  - **誤算**　伺服器退回挖掘時，`MineTask` 仍把那一格算進 `mined` 並回報 `task_done`(`BreakBlock.confirm` 看的是客戶端預測)。重現：`MineTaskFlowTest` 的佈置加 `refuse(ORE)`。
-  - **驗收**　以 `harvest_resumes_after_takeover` 的挖掘後傳送情境驗證，退回的自有作物仍可收割。退回的那一格不計入 `mined`，有離線測試。
+  - **驗收**　以 `harvest_resumes_after_takeover` 的挖掘後傳送情境驗證，退回的自有作物仍可收割。
 
 - [ ] **R103. 採礦離開範圍後漏找目標，收尾與失敗原因不完整**
   - `MineTask.pickNextLocalTarget` 掃描須涵蓋開工位置。`MineFinish.nextGroundDrop` 應主動撿水面掉落物。決定失敗或逾時時是否拆鷹架。
@@ -135,8 +134,3 @@
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
   - **驗收**　目標仍在但無路時，`BarterTask.conclude` 回 `PATH_BLOCKED` 並提示清路或走近。目標消失或超出範圍才回 `NOT_FOUND`。
-
-- [ ] **R125. 對剪過毛的羊用剪刀仍回報完成**
-  - `UseEntityTask` 靠客戶端的互動結果判斷有沒有效，但拿剪刀點羊在客戶端一律是 `CONSUME`，「already sheared」的失敗原因不會出現，任務回 `task_done` 而沒有 `inv_change`。
-  - **重現**　`UseEntityTaskFlowTest` 的佈置，開始前 `sheep.setSheared(true)`。
-  - **驗收**　開始前羊已剪過就回報沒有效果，有離線測試。
