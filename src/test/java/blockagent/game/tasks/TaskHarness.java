@@ -47,19 +47,23 @@ import java.util.Set;
  * 反射開始時通道與任務重疊就暫停任務({@link #reflexBegins})；原本並行、任務後來要用反射拿著的通道時，
  * 出口丟出 {@code Preempted}，排程器回頭要求暫停({@link ReflexLink#pauseTask})。
  */
-final class TaskHarness {
+public final class TaskHarness {
 	/** 現在是第幾 tick；{@link #tick()} 每次加一，測試也可以直接往前撥(任務被暫停的期間)。 */
-	long tick;
+	public long tick;
+	/** 每個 tick 在排程器推進之前要做的事(假客戶端在這裡送達伺服器的回應)。 */
+	public Runnable beforeTick = () -> { };
 	/** 排程器與任務對外做的事，照發生的順序。 */
-	final List<String> calls = new ArrayList<>();
+	public final List<String> calls = new ArrayList<>();
 	/** 任務失敗時記給規劃看的那一行。 */
 	final List<String> problems = new ArrayList<>();
 	final Session session = new Session();
 	final EventQueue events = new EventQueue(() -> tick * 50);
-	final FakeNav nav = new FakeNav();
+	public final FakeNav nav = new FakeNav();
 	final Claims claims = new Claims();
-	final Kit kit;
-	final TaskRunner runner;
+	public final Kit kit;
+	public final TaskRunner runner;
+	/** 交給任務與步驟的客戶端；只驗排程時是 null。 */
+	public Minecraft client;
 	/** 玩家坐著的載具；null 是沒坐著。 */
 	String riding;
 	ResourceKey<Level> dimension = Level.OVERWORLD;
@@ -68,11 +72,11 @@ final class TaskHarness {
 	private boolean reflexActive;
 	private boolean reflexPausedTask;
 
-	TaskHarness() {
+	public TaskHarness() {
 		Config config = new Config();
 		ActionLog log = new ActionLog();
 		OwnershipLedger ledger = new OwnershipLedger();
-		RuleGuard guard = new RuleGuard(session, new BlockClassifier(List.of()), ledger, () -> tick, this::policy, this::taskId, log, events, problems::add);
+		RuleGuard guard = new RuleGuard(session, naturalBlocks(), ledger, () -> tick, this::policy, this::taskId, log, events, problems::add);
 		OwnershipTracker tracker = new OwnershipTracker(ledger, guard, () -> tick, events, this::taskEvents, _ -> { }, _ -> { });
 		Occupancy busy = new Occupancy();
 		kit = new Kit(() -> tick, config, claims, new Body(claims), new Hands(() -> _ -> false, List::of, () -> false, busy, () -> tick, claims), busy,
@@ -83,6 +87,15 @@ final class TaskHarness {
 		runner.attach(new Reflex());
 		session.enterWorld();
 		session.toggle("test");
+	}
+
+	/** 正式的天然方塊清單：規矩用它分辨天然地形與別人蓋的東西。 */
+	private static BlockClassifier naturalBlocks() {
+		try (var in = TaskHarness.class.getResourceAsStream("/blockagent/natural_blocks.json")) {
+			return BlockClassifier.fromJson(in);
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
 	}
 
 	private blockagent.game.world.TaskPolicy policy() {
@@ -98,34 +111,35 @@ final class TaskHarness {
 		return runner.events();
 	}
 
-	ToolResult start(Task task) {
+	public ToolResult start(Task task) {
 		return runner.start(task, false, "");
 	}
 
 	/** 過一個 tick：排程器推進目前的任務。 */
-	void tick() {
+	public void tick() {
 		tick++;
-		runner.tick(null);
+		beforeTick.run();
+		runner.tick(client);
 	}
 
-	void ticks(int n) {
+	public void ticks(int n) {
 		for (int i = 0; i < n; i++) tick();
 	}
 
 	/** 佇列裡的事件全部取出(之後再呼叫只會拿到新的)。 */
-	List<Event> drain() {
+	public List<Event> drain() {
 		return events.drainAll();
 	}
 
 	/** 反射開始並拿走這些通道：與任務這一 tick 用的通道重疊就暫停任務。 */
-	void reflexBegins(Set<Channel> channels) {
+	public void reflexBegins(Set<Channel> channels) {
 		reflexActive = true;
 		claims.take(channels);
 		if (Channel.overlap(channels, runner.uses())) reflexPausedTask = runner.suspend();
 	}
 
 	/** 反射結束：通道還回來，被它暫停的任務恢復。 */
-	void reflexEnds() {
+	public void reflexEnds() {
 		reflexActive = false;
 		claims.giveBack();
 		if (reflexPausedTask) runner.resume();
@@ -135,7 +149,7 @@ final class TaskHarness {
 	private final class World implements TaskWorld {
 		@Override
 		public Minecraft client() {
-			return null;
+			return client;
 		}
 
 		@Override
