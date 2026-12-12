@@ -1396,8 +1396,10 @@ public class TaskGameTest implements FabricClientGameTest {
 			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(7, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
 		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
+		int mark = TestKit.mark(k);
 		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "shear",
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		if (text.contains("task_failed")) System.out.println(TestKit.since(k, mark));
 		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
 		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
 		check(wool >= 3, "每隻羊至少掉 1 塊羊毛，應都撿到(現有 " + wool + ")：" + text);

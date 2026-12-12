@@ -201,12 +201,10 @@ public final class PenDoor {
 				Steps.run(_ -> task.markProgress()));
 		}
 		BlockPos cell = in ? inner : pen.outside();
-		Outcome cannotPass = blocked("cannot walk " + (in ? "into" : "out of") + " the pen through the gate at " + Fmt.pos(g),
-			"something may be crowding the gate; check the gate with inspect_area");
 		if (!PenGate.standingIn(mc.player, g)) {
 			// 還沒進門格：由 Baritone 走到門口
 			return Steps.until(m -> reachedFar(m.player, in) || PenGate.standingIn(m.player, g) || !PenGate.isOpen(level, g),
-				WalkTo.toward(task, Goals.at(cell), cell, _ -> false, _ -> cannotPass));
+				WalkTo.toward(task, Goals.at(cell), cell, _ -> false, m -> cannotPass(m, in, "approach")));
 		}
 		// 身體已在門格裡：看著那格自己往前走，把擋在門口的動物擠開
 		// (Baritone 不把動物當障礙，被擋住或被擠到門格側邊就規劃不出路，gametest 實測)
@@ -219,7 +217,22 @@ public final class PenDoor {
 			}
 			return Outcome.PENDING;
 		});
-		return Steps.within(DOORWAY_MAX_TICKS, push, _ -> cannotPass);
+		return Steps.within(DOORWAY_MAX_TICKS, push, m -> cannotPass(m, in, "push"));
+	}
+
+	/**
+	 * 過不了門：回報給 AI 的原因不變，卡在哪一段(走向門口的 approach、門格裡往前擠的 push)、
+	 * 人的位置與門格裡有幾隻動物只寫進行動記錄，供事後分辨是被動物擋住還是卡在門旁的柵欄。
+	 */
+	private Outcome cannotPass(Minecraft mc, boolean in, String stage) {
+		BlockPos g = pen.gate();
+		Vec3 at = mc.player.position();
+		int animals = Sense.now(mc).in(Animal.class, new AABB(g), Animal::isAlive).size();
+		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "gate_blocked", blockagent.game.ActionLog.Ids.task(task.id()),
+			String.format(java.util.Locale.ROOT, "gate=%s dir=%s stage=%s player=%.2f,%.2f,%.2f animals_in_gate=%d",
+				Fmt.pos(g), in ? "in" : "out", stage, at.x, at.y, at.z, animals));
+		return blocked("cannot walk " + (in ? "into" : "out of") + " the pen through the gate at " + Fmt.pos(g),
+			"something may be crowding the gate; check the gate with inspect_area");
 	}
 
 	// ---- 關門 ----
