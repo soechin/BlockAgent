@@ -8,7 +8,7 @@
 
 [測試成本](#測試成本)的 R142 暫緩，不排進順序。
 
-1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先補完 R152(會弄丟藍圖紀錄)，再做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
+1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145、R148。
 4. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144、R161、R162。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
@@ -203,11 +203,6 @@
   - 離線重現：`BreakTaskFlowTest.aBreakTheServerPutsBackLeavesTheStoneOnBothSides`(`refuse`)，任務回報 `task_done state=broken`，石頭在兩邊都還在；案例目前只驗石頭還在與只挖一次。所有權在預測時就移除是 R102，另一件事。
   - 改成等那一格的伺服器回送(`OwnershipTracker.confirmBlockUpdate`，`MineTask` 的做法)再判斷；伺服器放回時以失敗回報，期限內沒回送以未確認回報。
   - **驗收**　上述案例回報失敗並加上回報的斷言；伺服器不回應(`ignore`)時不回報 `state=broken`。
-
-- [ ] **R152. 拆藍圖還沒等到伺服器確認就重拆一次，預檢把客戶端的預測當成已經拆掉、刪掉藍圖紀錄(剩下這一項)**
-  - 清場、拆舊設計、拆鷹架已改成等伺服器回送才計數，區塊沒載入與認不出自己的方塊時紀錄留著。還有一條路徑(讀程式看出來的，沒有重現)：等回送的狀態(`BuildTask.clearBreaks`)只在那一次任務裡；重新下拆除指令時 `BuildPreflight.inspect` 直接讀客戶端世界，那一格還是預測的空氣，就沒有東西要拆、也沒有阻擋，`Blueprints.demolish` 直接刪藍圖檔。
-  - 兩個佈置：伺服器會拒絕拆除，回送到之前取消任務(或 `replace=true`)再拆一次；伺服器完全不回應，第一次以 `unconfirmed` 結案後再拆一次。現有的 `BlueprintsFlowTest.demolishingAgainAfterTheServerRefusedKeepsTheRecord` 在兩次之間多等了 `serverDelay`，沒有涵蓋。
-  - **驗收**　上述兩個佈置各有離線案例(走 `Blueprints` 入口、驗藍圖檔還在)。重現得了就修到紀錄留著；重現不了就寫明是哪個機制保住了紀錄。只處理藍圖紀錄這一條，不擴大成另一輪確認機制的審查。
 
 - [ ] **R153. 伺服器一直不回應時，放置與挖掘到期後照預測算成功**
   - `BlueprintPlacer` 在 `PlaceBlock` 逾時時走 `default -> Outcome.OK`，`settle` 在回報沒有狀態時改讀客戶端世界，客戶端還留著預測就算放好；之後每一輪 `done()` 都讀客戶端世界，`BuildTask` 回報 `result=built`。`MineTask.settleBreaks` 在回送等到期限(`OwnershipLedger.CONFIRM_TICKS`)時「等不到回送就照預測算」，`mined` 照算。
