@@ -5,12 +5,16 @@ import blockagent.core.combat.Posture;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -28,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗走近與出劍的節奏、撿掉落物、被追時先出手、背後的第二隻只在撿東西時打到、困難難度撤退後甩開才結案、
- * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法。殭屍與羊沒有原版 AI，
+ * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法，
+ * 以及只收目標身旁、倒下後生成期限內的掉落物，看到掉落物卻一個都沒撿到、撿不到時到期結案。殭屍與羊沒有原版 AI，
  * 挖牆的代價是替身自訂的，tick 只代表替身。原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標由遊戲情境守
  * ({@code MeleeGameTest}、{@code MobCombatGameTest}、驗收題庫 {@code @combat})。
  */
@@ -51,6 +56,9 @@ class HuntTaskFlowTest {
 		final FakeClient c = new FakeClient(h);
 		final Zombie zombie;
 		HuntTask task;
+		/** 殭屍在伺服器上倒下的 tick 與位置；還沒倒下是 -1。 */
+		long diedAt = -1;
+		BlockPos diedPos;
 
 		Field() {
 			c.floor(-8, -8, 14, 8, 63, Blocks.STONE);
@@ -61,6 +69,8 @@ class HuntTaskFlowTest {
 			c.whenAttacked(zombie, held -> {
 				zombie.setHealth(zombie.getHealth() - (held.is(Items.IRON_SWORD) ? 7 : 1));
 				if (zombie.getHealth() > 0) return;
+				diedAt = h.tick;
+				diedPos = zombie.blockPosition();
 				c.dropAt(new ItemStack(Items.ROTTEN_FLESH, 1), zombie.blockPosition());
 				c.remove(zombie);
 			});
@@ -287,5 +297,75 @@ class HuntTaskFlowTest {
 		assertTrue(failed.text().startsWith("task=hunt code=NOT_FOUND target=Zombie "), failed.text());
 		assertTrue(failed.text().contains("| target left view or died without a confirmed kill"), failed.text());
 		assertTrue(f.c.sent.isEmpty(), "沒有出手：" + f.c.sent);
+	}
+	/** 地上這些掉落物裡，離玩家水平 2 格內的移到 {@code x} 那一側的另一頭(像被水流或別的玩家撥走)。 */
+	private static void keepAway(Field f, Item item) {
+		for (ItemEntity drop : f.c.level.getEntitiesOfClass(ItemEntity.class, new AABB(-8, 60, -8, 14, 70, 8), e -> e.getItem().is(item))) {
+			if (Math.abs(drop.getX() - f.c.player.getX()) < 2 && Math.abs(drop.getZ() - f.c.player.getZ()) < 2) {
+				f.c.move(drop, f.c.player.getX() < 6.5 ? 10.5 : 2.5, 64, drop.getZ());
+			}
+		}
+	}
+
+	/**
+	 * 殭屍倒下的同時 4 格外多了一根骨頭(太遠，不是牠掉的)，倒下 25 tick 後牠身旁又多了一支箭(過了生成的期限 {@code Loot.SPAWN_TICKS})；
+	 * 腐肉一開始撿不到、倒下 40 tick 後才撿得到。只撿腐肉，骨頭與箭都不去撿。
+	 */
+	@Test
+	void onlyDropsBesideTheTargetRightAfterItDiesAreCollected() {
+		Field f = new Field();
+		f.c.eachTick(() -> {
+			if (f.diedAt < 0) return;
+			long since = f.h.tick - f.diedAt;
+			if (since == 0) f.c.dropAt(new ItemStack(Items.BONE), f.diedPos.offset(0, 0, -4));
+			if (since == 25) f.c.dropAt(new ItemStack(Items.ARROW), f.diedPos.offset(0, 0, 2));
+			if (since < 40) keepAway(f, Items.ROTTEN_FLESH);
+		});
+		f.start();
+
+		Event done = f.finish(400);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true picked=rotten_flesh:1 "), done.text());
+		assertEquals(1, f.c.count(Items.ROTTEN_FLESH));
+		assertEquals(0, f.c.count(Items.BONE) + f.c.count(Items.ARROW));
+		assertEquals(2, f.c.dropsOnGround().size(), "骨頭與箭留在地上");
+	}
+
+	/** 殭屍掉的腐肉在玩家撿到前被別的東西拿走(別的玩家、漏斗)：看到了掉落物卻一個都沒撿到，照實回報。 */
+	@Test
+	void dropsSeenButNoneCollectedAreReported() {
+		Field f = new Field();
+		f.c.eachTick(() -> {
+			if (f.diedAt < 0 || f.h.tick - f.diedAt != 3) return;
+			for (ItemEntity drop : f.c.level.getEntitiesOfClass(ItemEntity.class, new AABB(-8, 60, -8, 14, 70, 8))) f.c.remove(drop);
+		});
+		f.start();
+
+		Event failed = f.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=hunt code=NOT_FOUND target=Zombie killed=true "), failed.text());
+		assertTrue(failed.text().contains("| killed the target but picked up no keepable drops"), failed.text());
+		assertEquals(0, f.c.count(Items.ROTTEN_FLESH));
+	}
+
+	/** 腐肉一直撿不到：倒下後 {@code PICKUP_TIMEOUT_TICKS}(160 tick)還有沒撿到的就結案，回報有掉落物撿不到。 */
+	@Test
+	void aDropThatCannotBePickedUpTimesOut() {
+		Field f = new Field();
+		f.c.eachTick(() -> {
+			if (f.diedAt >= 0) keepAway(f, Items.ROTTEN_FLESH);
+		});
+		f.start();
+
+		Event failed = f.finish(600);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=hunt code=PATH_BLOCKED target=Zombie killed=true "), failed.text());
+		assertTrue(failed.text().contains("| killed the target but some drops could not be picked up"), failed.text());
+		long since = f.h.tick - f.diedAt;
+		assertTrue(since >= 160 && since <= 165, "倒下後 " + since + " tick 結案");
+		assertEquals(1, f.c.dropsOnGround().size());
 	}
 }

@@ -10,7 +10,7 @@
 2. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136 連同 R141 找到的一起處理。
 3. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 4. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145。
-5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144、R146。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144、R146、R147。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -217,6 +217,12 @@
   - 離線重現(`DepositTaskFlowTest`)：`aTakeoverWhileWaitingOnTheServerAfterStoringStillFinishesTheRest` 的佈置回報 `stored=wheat:12`、`per_chest` 只有小麥那一箱，鵝卵石其實已經在箱子裡(50 個)、背包是空的。`theChestScreenClosedByTheServerEndsTheTask` 的佈置改成在存放的點擊之後(第一個 `click` 後 4 tick)關畫面，回報 `stored=none`、`left=wheat:12`，鵝卵石同樣已經在箱子裡。
   - 決定怎麼算：被打斷時先照箱子的實際內容(或重開後讀到的增量)補記，或在回報裡標出那一箱沒有確認。
   - **驗收**　上面兩個情境回報 `stored` 含 `cobblestone:40`，第一個案例補上回報數量的斷言，第二個情境補成案例。
+
+- [ ] **R147. 拋竿後 1 秒內浮標消失，釣魚重拋時自己把浮標收回來，連續三竿判成沒拋出去**
+  - `FishTask.bobberWillBeOut` 只看 `player.fishing` 與上一下的預期是否相符、距離上一下有沒有超過 `Confirm.BOBBER_CAST`(20 tick)，不記得那一下其實已經生效過。拋竿生效、浮標又在 20 tick 內消失時，`miss` 裡的 `reelIn` 把它當成拋竿還沒生效、照預期浮標在外面而按一下；伺服器收到時沒有浮標就變成拋竿，緊接著任務自己重拋的那一下又把它收回。重拋的確認 20 tick 到期時，期限用的是 `<=`，同樣的事每一竿重演，最後以 `PATH_BLOCKED`「bobber was not cast (3 times in a row)」結案。
+  - 離線重現(`FishTaskFlowTest.aBobberRemovedWhileWaitingForABiteIsCastAgain` 的佈置)：把移除浮標的時間從第 30 tick 改到第 20 tick(拋竿在第 1 tick 送出)，送出 `t21 use`×2、`t41 use`×2、`t61 use` 後結案失敗；改到第 12 tick 也一樣(`t13`、`t33` 各兩下)。第 20 tick 的佈置只把 `<=` 改成 `<` 就會在第二竿恢復。原版浮標在 1 秒內消失的情況(落進岩漿、被別的外掛清掉)多常見沒有量過；拋竿確認真的到期(伺服器慢於 1 秒)時會不會同樣卡住也沒有驗。
+  - 記下那一下已經生效過(看到 `player.fishing` 變過)就不再當成還沒生效；期限的邊界與 `UseItem` 的確認期限對齊。
+  - **驗收**　上面的佈置在第 12 與第 20 tick 移除浮標時照常重拋並釣起來，並有離線案例。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。

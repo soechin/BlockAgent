@@ -237,7 +237,9 @@ final class FakeEntities {
 	/** 伺服器移除這個實體。 */
 	public void remove(Entity entity) {
 		c.world.entities.remove(entity);
-		entity.setRemoved(Entity.RemovalReason.DISCARDED);
+		// 掉落物略過了建構式，原版的 setRemoved 會讀沒初始化的乘客清單
+		if (entity instanceof Drop) set(Entity.class, entity, "removalReason", Entity.RemovalReason.DISCARDED);
+		else entity.setRemoved(Entity.RemovalReason.DISCARDED);
 	}
 
 	/** 客戶端收到新實體：照 {@code ClientLevelMixin} 通知所有權追蹤。 */
