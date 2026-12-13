@@ -17,8 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真正的 {@link FarmTask} 不進遊戲從開工跑到結案：一格搆得到的田，旁邊有水。
- * 世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * 真正的 {@link FarmTask} 不進遊戲從開工跑到結案。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗決策與時序：鋤地與播種等哪一份回送、伺服器拒絕或不回應(鋤地、播種、裝水、倒水)、連續鋤不了就結案、
+ * 被接管後交還時接回先前那一下、別人的作物、取消與逾時不收拾並回報開著的洞、材料用完、水洞放不成時填回或改種、
+ * 開工前的整地檢查與背包滿時不裝水。
+ * <p>
+ * 遊戲情境(驗收題庫 {@code @farm})守這裡驗不到的：原版的水流與耕地保濕、伺服器真的拒絕、真的水桶、兩格高的草、
+ * 柵欄門、被傳送走後用真的導航走回來。案例裡的 tick 與走法是替身的(直線走、不看腳下)，不代表遊戲裡的時間。
  */
 class FarmTaskFlowTest {
 	private static final BlockPos CELL = new BlockPos(2, 63, 0);
@@ -296,6 +302,58 @@ class FarmTaskFlowTest {
 		assertTrue(f.c.serverBlock(CROP).isAir());
 	}
 
+	/** 鋤地被接受、播種被伺服器拒絕(只擋播種的插件)：地面是耕地不補鋤，以 not_planted 略過、不重送。 */
+	@Test
+	void tilledButSowingRefusedIsReportedAsNotPlanted() {
+		Field f = new Field();
+		f.c.refuseUsing(s -> s.is(Items.WHEAT_SEEDS));
+		f.start();
+
+		Event done = f.finish(200);
+
+		assertEquals("task_done", done.type());
+		assertTrue(done.text().contains("planted=0/1"), done.text());
+		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
+		assertFalse(done.text().contains("untillable"), done.text());
+		assertEquals(List.of("t1" + HOE, "t4" + SEEDS), f.c.sent, "耕地沒退回泥土，不補鋤、不重播");
+		assertTrue(f.c.serverBlock(CELL).is(Blocks.FARMLAND));
+		assertTrue(f.c.serverBlock(CROP).isAir());
+	}
+
+	/** 格子上有一叢草：先打掉再鋤地播種，回報 cleared。 */
+	@Test
+	void grassOnTheCellIsClearedBeforeTilling() {
+		Field f = new Field();
+		f.c.block(CROP, Blocks.SHORT_GRASS);
+		f.start();
+
+		Event done = f.finish(200);
+
+		assertEquals("task_done", done.type());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 cleared=1 "), done.text());
+		assertTrue(f.c.sent.getFirst().contains("break 2, 64, 0"), "先打掉草：" + f.c.sent);
+		assertTrue(f.c.serverBlock(CELL).is(Blocks.FARMLAND));
+		assertTrue(f.c.serverBlock(CROP).is(Blocks.WHEAT));
+	}
+
+	/** 格子上是別人放的木板：開工前的整地檢查就以 blocked 略過(由工具在開工時回報)，那一格不碰；其餘照種。 */
+	@Test
+	void aBlockSomeoneElsePlacedAboveIsReportedBlockedAndLeftAlone() {
+		Field f = new Field();
+		f.c.block(CROP, Blocks.OAK_PLANKS);
+		var survey = FarmTask.survey(f.h.kit, f.c.level, CELL.west(), CELL);
+		assertEquals(List.of(new blockagent.core.world.PlantLayout.Cell(2, 63, 0, FarmTask.BLOCKED)), survey.skipped());
+		f.start(CELL.west(), CELL);
+
+		Event done = f.finish(200);
+
+		assertEquals("task_done", done.type());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertTrue(f.c.sent.stream().noneMatch(s -> s.contains("2, 63, 0") || s.contains("2, 64, 0")), "那一格不碰：" + f.c.sent);
+		assertTrue(f.c.serverBlock(CROP).is(Blocks.OAK_PLANKS));
+		assertTrue(f.c.serverBlock(CELL).is(Blocks.DIRT));
+	}
+
 	@Test
 	void sowingTheServerNeverAnswersIsReportedAsNotPlanted() {
 		Field f = new Field().ownFarmland();
@@ -551,6 +609,46 @@ class FarmTaskFlowTest {
 		assertTrue(f.c.serverBlock(DryField.SOURCE).isAir(), "裝水把水源撈走了");
 		assertEquals(1, f.c.count(Items.BUCKET));
 		assertEquals(0, f.c.count(Items.WATER_BUCKET));
+	}
+
+	/** 開工後水洞底下那格被拿掉(同遊戲情境 till_skips_leaking_well)：洞留不住水就不挖，那一格改成照常種，回報 water_missed。 */
+	@Test
+	void aWellThatLosesItsFloorIsNotDugAndTheCellIsPlanted() {
+		DryField f = new DryField();
+		f.c.give(2, Items.WATER_BUCKET, 1);
+		f.start();
+		f.c.serverSets(DryField.WELL.below(), Blocks.AIR.defaultBlockState());
+
+		Event done = f.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=9/9 water=0/1 water_missed=1 "), done.text());
+		assertFalse(done.text().contains("water_placed"), done.text());
+		assertTrue(f.c.sent.stream().noneMatch(s -> s.contains("break 3, 63, 0") || s.contains("water_bucket")), "不挖洞、不倒水：" + f.c.sent);
+		assertTrue(f.c.serverBlock(DryField.WELL.above()).is(Blocks.WHEAT));
+		assertEquals(1, f.c.count(Items.WATER_BUCKET));
+	}
+
+	/**
+	 * 主背包滿了、空桶成疊(同遊戲情境 till_skips_refill_when_inventory_full)：裝好的水桶沒地方放
+	 * (原版 ItemUtils.createFilledResult 成疊時要另一格)，開工前就判定缺水，不去裝水，田照常種。
+	 */
+	@Test
+	void aFullInventoryWithStackedBucketsSkipsTheRefill() {
+		DryField f = new DryField();
+		f.c.give(2, Items.BUCKET, 2);
+		for (int i = 3; i < blockagent.game.Inv.MAIN_SIZE; i++) f.c.give(i, Items.COBBLESTONE, 64);
+		var survey = FarmTask.survey(f.h.kit, f.c.level, DryField.MIN, DryField.MAX);
+		assertEquals(FarmTask.DRY_NO_BUCKET_SPACE, FarmTask.irrigation(f.h.kit, f.c.mc, survey).dryWhy());
+		f.start();
+
+		Event done = f.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=9/9 dry=9 "), done.text());
+		assertTrue(f.c.sent.stream().noneMatch(s -> s.contains("bucket")), "不去裝水：" + f.c.sent);
+		assertEquals(2, f.c.count(Items.BUCKET));
+		assertTrue(f.c.serverBlock(DryField.SOURCE).is(Blocks.WATER), "水源沒被撈走");
 	}
 
 	@Test

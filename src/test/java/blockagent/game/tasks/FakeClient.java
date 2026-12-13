@@ -116,7 +116,7 @@ import static blockagent.game.tasks.Blank.set;
  *     {@link #catchDelay} 個 tick 後進背包；釣竿不會磨損。</li>
  * </ul>
  *
- * <p>伺服器要不要接受由測試決定({@link #refuse}、{@link #ignore})；別的玩家改了世界用 {@link #serverSets}。
+ * <p>伺服器要不要接受由測試決定({@link #refuse}、{@link #refuseUsing}、{@link #ignore})；別的玩家改了世界用 {@link #serverSets}。
  * 原版的 {@code ClientLevel}、{@code LocalPlayer}、{@code MultiPlayerGameMode} 與 {@code Minecraft} 沒有連線建不出來，這裡略過建構式配置出實例。
  * 同一時間只能有一個：新的會取代舊的，測試結束時呼叫 {@link #release} 還原全域的 {@code Minecraft} 實例。
  */
@@ -341,6 +341,14 @@ public final class FakeClient {
 	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */
 	public void ignore(BlockPos clicked) {
 		blocks.ignore(clicked);
+	}
+
+	/**
+	 * 伺服器拒絕之後拿著這種東西對方塊按的右鍵(例如只准鋤地、不准播種的插件)：自己的世界不改，照樣回送那兩格與 ack，
+	 * 同遊戲情境用伺服器端 {@code UseBlockCallback} 回 {@code FAIL}。
+	 */
+	public void refuseUsing(java.util.function.Predicate<ItemStack> held) {
+		blocks.refuseUsing(held);
 	}
 
 	/** 別的玩家或世界自己改了這一格：伺服器的世界立刻改變，更新在這個 tick 到客戶端。 */

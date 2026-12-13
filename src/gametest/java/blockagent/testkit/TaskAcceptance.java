@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 大型任務的驗收題庫：改動施工、採礦、趕牲畜或畜欄作業之後，用 {@code -PtestCase=@build}、{@code @mine}、{@code @herd}、
- * {@code @livestock} 跑對應的那一份。每一行註解是一條不能錯的底線，後面是驗它的情境；情境本身在各個測試類別裡。
+ * 大型任務的驗收題庫：改動施工、採礦、趕牲畜、畜欄作業或種田之後，用 {@code -PtestCase=@build}、{@code @mine}、{@code @herd}、
+ * {@code @livestock}、{@code @farm} 跑對應的那一份。每一行註解是一條不能錯的底線，後面是驗它的情境；情境本身在各個測試類別裡。
  */
 final class TaskAcceptance {
 	/** 施工({@code build_wall}、{@code build_blueprint}、{@code build_house}、傳送門框)。 */
@@ -62,15 +62,43 @@ final class TaskAcceptance {
 		// 對欄內動物直接出手的工具不開門，改請 AI 用 livestock
 		"redirect_penned_to_livestock");
 
+	/**
+	 * 種田、種植與收成({@code till_and_plant}、{@code plant}、{@code harvest})。
+	 * <ul>
+	 * <li>{@code till_and_plant} 的決策與時序(確認的等待、伺服器拒絕或不回應、被接管後交還、取消與逾時、材料用完、水洞放不成)
+	 *     由離線的 {@code FarmTaskFlowTest} 驗；這裡的情境守離線驗不到的：原版的水流與耕地保濕、伺服器真的拒絕、真的水桶、
+	 *     兩格高的草、柵欄門、被傳送走後用真的導航走回來。</li>
+	 * <li>{@code plant}、{@code harvest} 沒有離線流程測試，只有這裡的情境驗。</li>
+	 * </ul>
+	 */
+	static final List<String> FARM = List.of(
+		// 打掉擋路的天然草花(含兩格高的草)，別人的方塊與它底下那格不動；挖洞倒水後原版耕地都被保濕
+		"till_clears_grass_and_waters",
+		// 只有空桶：去不供應水道的水源裝水(原版水流)，回田裡挖洞倒水，整片種下不缺水
+		"till_preserves_flowing_water_supply",
+		// 伺服器真的拒絕鋤地：以 untillable 略過、只鋤一次不播種；連續被拒絕到門檻就結案
+		"till_reports_refused_tilling", "till_stops_after_refused_tilling_in_a_row",
+		// 伺服器真的拒絕倒水：不算放好，身上有土就把洞填回去改種
+		"till_restores_well_after_rejected_water",
+		// 伺服器改了世界(洞底被拆、背包被填滿)：客戶端讀到後不挖洞、不裝水，照常種
+		"till_skips_leaking_well", "till_skips_refill_when_inventory_full",
+		// 被接手、人被傳送走：交還後走回來，已鋤、已種、已收的不重做，其餘做完
+		"till_resumes_after_takeover", "harvest_resumes_after_takeover",
+		// 柵欄圍起來的田：種田與收成都從柵欄門進出、隨手關門，做完人在田外，收成的小麥撿齊
+		"farm_fenced_field_through_gate",
+		// 種下的西瓜記成自己的；結果後只收果實、留藤蔓
+		"farm_melon",
+		// plant 只種在原版准種的地方(甘蔗靠水、地獄疙瘩在靈魂沙、樹苗整組 2x2、缺格只補缺的)，其餘回報原因；缺料不開工
+		"plant_sugar_cane_water", "plant_nether_wart_soil", "plant_dark_oak_2x2", "plant_repairs_2x2",
+		// plant 站在要種的格子上先讓開，搆不到的走過去種
+		"plant_cactus_walks_and_steps_aside",
+		// harvest 只收自己的：柱狀作物留底格、甜莓留植株、地獄疙瘩補種，掉落物撿回，不被仙人掌刺傷
+		"harvest_columns_keep_base", "harvest_berries_and_wart", "harvest_cactus_keeps_base");
+
 	/** {@code -PtestCase} 裡代表整份題庫的名稱。 */
 	static final Map<String, List<String>> GROUPS = Map.of(
 		"@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK,
-		"@farm", List.of("farm_melon", "till_clears_grass_and_waters", "till_refills_bucket", "till_skips_leaking_well",
-			"till_restores_well_after_rejected_water", "till_reports_refused_tilling", "till_stops_after_refused_tilling_in_a_row",
-			"till_preserves_flowing_water_supply", "till_skips_refill_when_inventory_full",
-			"till_resumes_after_takeover", "plant_sugar_cane_water", "plant_dark_oak_2x2", "plant_repairs_2x2",
-			"plant_nether_wart_soil", "plant_cactus_walks_and_steps_aside", "harvest_columns_keep_base", "harvest_berries_and_wart",
-			"harvest_cactus_keeps_base", "harvest_resumes_after_takeover", "farm_fenced_field_through_gate"),
+		"@farm", FARM,
 		"@combat", List.of("crit", "shield", "mixed", "group_cover", "bow_duel", "bow_cancel_shield", "ranged_enderman",
 			"creeper", "evoker", "blaze_combat_fire", "breath", "perch", "hunt_keeps_target", "defense_no_scaffold"),
 		"@reflex", List.of("eat_while_walking", "eat_pauses_digging_walk", "fall_keeps_task", "totem_refill",

@@ -37,6 +37,8 @@ final class FakeBlocks {
 	/** 有預測、還沒被 ack 結算的格子。 */
 	private final Map<BlockPos, Prediction> predicted = new HashMap<>();
 	private final Set<BlockPos> refused = new HashSet<>();
+	/** 伺服器不接受拿著這種東西對方塊按右鍵(桶子另有開關)。 */
+	private java.util.function.Predicate<ItemStack> refusedHeld = _ -> false;
 	private final Set<BlockPos> ignored = new HashSet<>();
 	private final List<Use> inFlight = new ArrayList<>();
 	private final List<long[]> acks = new ArrayList<>();
@@ -88,6 +90,11 @@ final class FakeBlocks {
 		ignored.add(clicked.immutable());
 	}
 
+	/** 伺服器拒絕之後拿著這種東西對方塊按的右鍵：自己的世界不改，照樣回送那兩格與 ack。 */
+	public void refuseUsing(java.util.function.Predicate<ItemStack> held) {
+		refusedHeld = held;
+	}
+
 	/** 別的玩家或世界自己改了這一格：伺服器的世界立刻改變，更新在這個 tick 到客戶端。 */
 	public void serverSets(BlockPos pos, BlockState state) {
 		server.put(pos.immutable(), state);
@@ -125,7 +132,7 @@ final class FakeBlocks {
 				continue;
 			}
 			// 點柵欄：伺服器把牽著的動物綁上去(javap 26.3 FenceBlock.useWithoutItem；拿拴繩或空手，客戶端都回 PASS、不預測)
-			if (use.bucket() || !refused.contains(use.clicked())) {
+			if (use.bucket() || !refused.contains(use.clicked()) && !refusedHeld.test(use.held())) {
 				if (use.bucket()) {
 					// 桶子的落點在點擊面旁邊：拒絕點擊格或落點都算拒絕
 					boolean pour = !use.held().is(Items.BUCKET);

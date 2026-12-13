@@ -89,7 +89,6 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
 			arena.test("farm_melon", this::farmMelon);
 			arena.test("till_clears_grass_and_waters", this::tillClearsGrassAndWaters);
-			arena.test("till_refills_bucket", this::tillRefillsBucket);
 			arena.test("till_skips_leaking_well", this::tillSkipsLeakingWell);
 			arena.test("till_restores_well_after_rejected_water", this::tillRestoresWellAfterRejectedWater);
 			arena.test("till_reports_refused_tilling", this::tillReportsRefusedTilling);
@@ -704,38 +703,17 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * till_and_plant 身上只有空桶：先去附近的池塘裝水，再回田中央挖洞倒水；池塘離田夠遠，裝走一格也不會讓田變乾。
-	 * 簡化：田是指令鋪的 5x5 草方塊、上面沒有植物；池塘是嵌在石頭地板裡的 3x3 水。
+	 * 開工後拆掉水洞底部：伺服器改的方塊傳到客戶端，任務據此不挖洞、不放水，原本那格照常種。
+	 * 這條決策由離線的 {@code aWellThatLosesItsFloorIsNotDugAndTheCellIsPlanted} 驗；這裡守伺服器改世界與真的鋤地播種。
+	 * 簡化：3x3 的泥土田(最小會排水洞的田)，身上一桶水。
 	 */
-	private void tillRefillsBucket(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		BlockPos from = c.offset(-2, -1, 2), to = c.offset(2, -1, 6), well = c.offset(0, -1, 4);
-		BlockPos pondFrom = c.offset(9, -1, 3), pondTo = c.offset(11, -1, 5);
-		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
-		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:grass_block");
-		k.cmd("fill " + TestKit.pos(pondFrom.below()) + " " + TestKit.pos(pondTo.below()) + " minecraft:stone");
-		k.cmd("fill " + TestKit.pos(pondFrom) + " " + TestKit.pos(pondTo) + " minecraft:water");
-		k.give("minecraft:stone_hoe", 1);
-		k.give("minecraft:wheat_seeds", 24);
-		k.give("minecraft:bucket", 1);
-		String text = finishTask(k, 120, k.ai.call(k.ctx, "till_and_plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
-		check(text.contains("plant=24") && text.contains("water=1") && text.contains("refill_from="),
-			"開工應排 1 格水並指出去哪裡裝水：" + text);
-		check(text.contains("task_done: task=till_and_plant") && text.contains("planted=24/24") && text.contains("water_placed=1")
-			&& !text.contains("dry="), "應裝水回來倒在田中央且沒有缺水的格子：" + text);
-		check(k.server.computeOnServer(s -> s.overworld().getFluidState(well).isSource()), "田中央應是水源：" + text);
-		System.out.println("[ok] till_and_plant 只有空桶時先去池塘裝水再灌溉");
-	}
-
-	/** 平地田在開工後拆掉水洞底部，驗證原本那格仍可種且不放水。 */
 	private void tillSkipsLeakingWell(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
-		BlockPos from = c.offset(-2, -1, 9), to = c.offset(2, -1, 13), well = c.offset(0, -1, 11);
+		BlockPos from = c.offset(-1, -1, 10), to = c.offset(1, -1, 12), well = c.offset(0, -1, 11);
 		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
 		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
 		k.give("minecraft:stone_hoe", 1);
-		k.give("minecraft:wheat_seeds", 25);
+		k.give("minecraft:wheat_seeds", 9);
 		k.give("minecraft:water_bucket", 1);
 		var result = k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to),
 			"seed", "wheat_seeds", "wait_sec", 0));
@@ -847,7 +825,12 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] till_and_plant 連續被拒絕鋤地時提早結案");
 	}
 
-	/** 指令準備平地、水道與獨立水源。較近的水源在保濕範圍外，但它流出的水能保濕。 */
+	/**
+	 * 身上只有空桶：去附近的水源裝一桶，回田裡挖洞倒水，整片種下且沒有缺水的格子。較近的水源在保濕範圍外，
+	 * 但它流出的水保濕著田，所以不拿它，改去裝不供應水道的那一格。只有遊戲驗得到原版的水流與真的水桶；
+	 * 裝水、挖洞、倒水的順序與確認另由離線的 {@code fetchesWaterDigsAWellPoursItAndPlantsTheRest} 驗。
+	 * 簡化：指令準備平地、水道與獨立水源。
+	 */
 	private void tillPreservesFlowingWaterSupply(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos from = c.offset(-2, -1, 3), to = c.offset(2, -1, 7);
@@ -868,6 +851,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
 		check(text.contains("refill_from=" + blockagent.game.Fmt.pos(spare)) && text.contains("water_placed=1"),
 			"應從不供應水道的水源補水：" + text);
+		check(text.contains("task_done: task=till_and_plant") && text.contains("planted=24/24") && !text.contains("dry="),
+			"裝水回來倒在田裡，整片種下且沒有缺水的格子：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getFluidState(supply).isSource()),
 			"原本供應水道的水源應保留");
 	}
