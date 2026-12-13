@@ -98,7 +98,9 @@ public final class HerdTask extends Task {
 	 * 停下來等落後的動物最多多久，再久多半被地形卡住，算跟丟：取脫困反射判定走路卡住門檻的 4/5(8 秒)，
 	 * 要比那個門檻短，站著等時才由任務自己算跟丟，不會先被當成卡住。這段期限只在 8 秒內最遠那隻連 1 格都沒走近時才到：
 	 * 實測(herd_sheep_through_gate 原速 5 次，暫時把羊放到離圍欄約 30 格處)，用小麥帶的原版羊每次都落後到 7 格外停下兩次，
-	 * 每次 24 tick 就走回 4 格內(1 秒走近約 2.5 格)，沒有一次到期；拴繩牽的牛(herd_lead_into_pen，同樣放遠 5 次)被繩子拉著，沒有停下來等過。到期的只有不跟了或被地形卡住的；
+	 * 每次 24 tick 就走回 4 格內(1 秒走近約 2.5 格)，沒有一次到期；拴繩牽的牛(herd_lead_into_pen，同樣放遠 5 次)被繩子拉著，沒有停下來等過。
+	 * 常駐的 herd_waits_for_stragglers(羊翻過 3 格高的土丘時落後)原速 8 次每次停下等 1 次、30–42 tick，10 倍速 10 次共 17 次、25–42 tick，
+	 * 都跟上了；期限約是最久的 4 倍，不調。到期的只有不跟了或被地形卡住的；
 	 * 原版引誘中斷後冷靜 100 tick 才會再跟({@code TemptGoal.stop} 的 {@code reducedTickDelay(100)}，目標每 2 tick 檢查一次)，也在期限內。
 	 */
 	private static final int WAIT_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
@@ -372,19 +374,29 @@ public final class HerdTask extends Task {
 	/**
 	 * 照跟隨動物的步調走到 {@code arrived}：落後太遠就停下來等牠靠近，跟上了再走。
 	 * 等了 {@link #WAIT_MAX_TICKS} 牠都沒有再靠近 1 格：食物引誘就把牠算跟丟；拴繩則繼續等，拉得過來就跟上，扯斷了算 leash_broke。
+	 * 每次停下等都寫一行 {@code herd_wait} 進行動記錄(等了幾 tick、最遠那隻開始與結束時多遠、跟上了還是到期)，回報給 AI 的不變。
 	 */
 	private Step paced(Predicate<Minecraft> arrived, Supplier<Step> walk) {
 		return Steps.loop(() -> {
 			Minecraft mc = Minecraft.getInstance();
 			if (arrived.test(mc)) return null;
 			if (paceNow(mc) == Pace.WALK) return Steps.until(m -> arrived.test(m) || paceNow(m) == Pace.WAIT, walk.get());
-			return Steps.progressing(WAIT_MAX_TICKS, marking(m -> -farthest(m), 1), 1, Wait.until(m -> paceNow(m) == Pace.WALK), m -> {
+			long start = mc.level.getGameTime();
+			double from = farthest(mc);
+			Step caughtUp = Steps.seq(Wait.until(m -> paceNow(m) == Pace.WALK), Steps.run(m -> logWait(m, start, from, "caught_up")));
+			return Steps.progressing(WAIT_MAX_TICKS, marking(m -> -farthest(m), 1), 1, caughtUp, m -> {
+				logWait(m, start, from, "expired");
 				Entity far = followers.stream().max(Comparator.comparingDouble(f -> f.distanceTo(m.player))).orElse(null);
 				if (method == Method.FOOD && far != null) lose(far, FELL_BEHIND);
 				pace = Pace.WALK;
 				return Outcome.OK;
 			});
 		});
+	}
+
+	private void logWait(Minecraft mc, long start, double from, String end) {
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "herd_wait", blockagent.game.ActionLog.Ids.task(id()),
+			String.format(java.util.Locale.ROOT, "ticks=%d farthest_from=%.2f farthest_to=%.2f end=%s", mc.level.getGameTime() - start, from, farthest(mc), end));
 	}
 
 	// ---- 一輪 ----

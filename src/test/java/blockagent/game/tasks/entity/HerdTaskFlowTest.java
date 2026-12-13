@@ -14,6 +14,8 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +73,15 @@ class HerdTaskFlowTest {
 			}
 			c.give(0, Items.WHEAT, 4);
 			c.ticksPerBlock = 5;
+		}
+
+		/** 行動記錄裡每次停下等的 herd_wait 結果(要先 {@code h.kit.log.open}；Gson 會跳脫等號)。 */
+		List<String> waits() {
+			try {
+				return java.nio.file.Files.readAllLines(h.kit.log.file()).stream().filter(l -> l.contains("\"herd_wait\"")).toList();
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
 		}
 
 		/** 一隻羊；{@code step} 是牠跟著小麥每 tick 走的格數，0 是不理會食物。 */
@@ -139,7 +150,7 @@ class HerdTaskFlowTest {
 	}
 
 	@Test
-	void stopsAndWaitsForASheepThatWalksSlowly() {
+	void stopsAndWaitsForASheepThatWalksSlowly(@TempDir Path logs) {
 		Yard y = new Yard();
 		Sheep slow = y.sheep(-4.5, 0.5, 0.04);
 		y.sheep(-5.5, 2.5, SHEEP_STEP);
@@ -147,6 +158,7 @@ class HerdTaskFlowTest {
 		y.c.eachTick(() -> {
 			if (y.task != null && y.task.progress().contains("phase=deliver")) farthest[0] = Math.max(farthest[0], slow.distanceTo(y.c.player));
 		});
+		y.h.kit.log.open(logs);
 		y.start(2);
 
 		Event done = y.finish(900);
@@ -155,21 +167,26 @@ class HerdTaskFlowTest {
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
 		// 玩家走得比牠快五倍：不等的話牠會落到食物吸引的範圍(10 格)外
 		assertTrue(farthest[0] < 10, "帶隊時最遠離牠 " + farthest[0] + " 格");
+		List<String> waits = y.waits();
+		assertFalse(waits.isEmpty(), "停下等過要寫進行動記錄");
+		assertTrue(waits.stream().allMatch(w -> w.contains("end\\u003dcaught_up")), waits.toString());
 		assertEquals(2, y.inside());
 		assertFalse(y.gateOpen());
 	}
 
 	@Test
-	void aSheepThatIgnoresTheFoodIsReportedAsFallenBehind() {
+	void aSheepThatIgnoresTheFoodIsReportedAsFallenBehind(@TempDir Path logs) {
 		Yard y = new Yard();
 		y.sheep(-4.5, 0.5, SHEEP_STEP);
 		y.sheep(-5.5, 2.5, 0);
+		y.h.kit.log.open(logs);
 		y.start(2);
 
 		Event done = y.finish(1500);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=1 requested=2 inside=1 lost=fell_behind:1 stopped=no_more_animals "), done.text());
+		assertTrue(y.waits().stream().anyMatch(w -> w.contains("end\\u003dexpired")), y.waits().toString());
 		assertEquals(1, y.inside());
 		assertFalse(y.gateOpen());
 	}

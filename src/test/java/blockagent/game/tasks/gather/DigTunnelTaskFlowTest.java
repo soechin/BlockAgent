@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 這裡驗直接走不進下一格時改交給導航的後備：導航挖開走進去，或導航到不了、再頂一次仍進不去就失敗。
  * 擋住的是規劃後才出現在原本空著的格子裡的方塊(要挖的清單裡沒有它)；落差走不到這段：落腳處下面是空的在規劃時就停下回報 {@code gap_at}，
  * 下半磚這種矮一點的地板在人還有一半踩在原地時就算走到了。
- * 導航走到的 tick 只代表替身(沒有 Baritone 算路的時間)；挖掘、落沙回填、岩漿與水、火把、礦脈與被接管由 {@code TaskGameTest} 的 {@code dig_tunnel_*} 情境守。
+ * 導航走到的 tick 只代表替身(沒有 Baritone 算路的時間)，真的導航接手由 {@code dig_tunnel_gravel_after_planning} 守；挖掘、落沙回填、岩漿與水、火把、礦脈與被接管由 {@code TaskGameTest} 的 {@code dig_tunnel_*} 情境守。
  */
 class DigTunnelTaskFlowTest {
 	@BeforeAll

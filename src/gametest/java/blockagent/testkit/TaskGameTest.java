@@ -108,6 +108,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("farm_fenced_field_through_gate", this::farmFencedFieldThroughGate);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
 			arena.test("herd_sheep_through_gate", this::herdSheepThroughGate);
+			arena.test("herd_waits_for_stragglers", this::herdWaitsForStragglers);
 			arena.test("herd_lead_into_pen", this::herdLeadIntoPen);
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
 			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
@@ -139,6 +140,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("tunnel_missed_torch", this::tunnelMissedTorch);
 			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
 			arena.test("dig_tunnel_refill_and_takeover", this::digTunnelRefillAndTakeover);
+			arena.test("dig_tunnel_gravel_after_planning", this::digTunnelGravelAfterPlanning);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
@@ -1329,7 +1331,29 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：平地上用指令圍的 4x5 圍欄，柵欄與門不是自己放的(柵欄門照一般門使用)；附近沒有其他動物。
 	 */
 	private void herdSheepThroughGate(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
+		herdSheepIntoPen(k, c, 0, -6, false);
+	}
+
+	/**
+	 * herd 用小麥帶的羊翻過土丘時落後，人停下來等，等到牠們跟上再走，最後照樣帶進圍欄、關門、人在欄外。停下等過從行動記錄的 {@code herd_wait} 看。
+	 * 簡化：場地與 {@code herd_sheep_through_gate} 相同，人與圍欄之間多一道 1、2、3、2、1 格高的土丘，羊從丘的另一邊 10 格外出發。
+	 * 原版的羊一格一格跳上坡比人慢，在丘上落到 7 格外；同樣的距離拿掉土丘就不會停下等(原速 2 次都沒有)。
+	 */
+	private void herdWaitsForStragglers(TestKit k, BlockPos c) {
+		int[] heights = {1, 2, 3, 2, 1};
+		for (int i = 0; i < heights.length; i++) {
+			k.cmd("fill " + TestKit.pos(c.offset(-6 + i, 0, -5)) + " " + TestKit.pos(c.offset(-6 + i, heights[i] - 1, 5)) + " minecraft:dirt");
+		}
+		try {
+			herdSheepIntoPen(k, c, 0, -10, true);
+		} finally {
+			k.cmd("fill " + TestKit.pos(c.offset(-6, 0, -5)) + " " + TestKit.pos(c.offset(-2, 2, 5)) + " minecraft:air");
+		}
+	}
+
+	/** 把 2 隻羊從 {@code sheepDx} 帶進 c 東邊的圍欄，人從 {@code playerDx} 出發；{@code mustWait} 時還要在行動記錄看到停下等過。 */
+	private void herdSheepIntoPen(TestKit k, BlockPos c, int playerDx, int sheepDx, boolean mustWait) {
+		k.cmd("tp @p " + TestKit.pos(c.offset(playerDx, 0, 0)));
 		BlockPos from = c.offset(5, 0, -2), to = c.offset(8, 0, 2), gate = c.offset(4, 0, 0);
 		int y = c.getY();
 		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 3) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() - 3) + " minecraft:oak_fence");
@@ -1338,10 +1362,11 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("fill " + (c.getX() + 9) + " " + y + " " + (c.getZ() - 2) + " " + (c.getX() + 9) + " " + y + " " + (c.getZ() + 2) + " minecraft:oak_fence");
 		k.cmd("setblock " + TestKit.pos(gate) + " minecraft:oak_fence_gate[facing=west]");
 		int[] ids = k.server.computeOnServer(s -> new int[]{
-			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
-			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(-6, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(sheepDx, 0, -2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId(),
+			net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(sheepDx, 0, 2), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId()});
 		k.cmd("item replace entity @p weapon.offhand with minecraft:wheat 2");
 		k.ctx.waitTicks(10);
+		int mark = mark(k);
 		String text = finishTask(k, 150, k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
 			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
 		java.util.function.Predicate<net.minecraft.server.MinecraftServer> sheepInside = s -> {
@@ -1353,14 +1378,19 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			return true;
 		};
+		boolean inside = k.server.computeOnServer(sheepInside::test);
+		List<String> waits = since(k, mark).lines().filter(l -> l.contains("\"herd_wait\"")).toList();
+		// 失敗時印出當次行動記錄
+		if (!text.contains("brought=2") || !inside || mustWait && waits.isEmpty()) System.out.println(since(k, mark));
 		check(text.contains("brought=2"), "應帶進 2 隻羊：" + text);
-		check(k.server.computeOnServer(sheepInside::test), "兩隻羊都應在圍欄裡：" + text);
+		check(inside, "兩隻羊都應在圍欄裡：" + text);
+		check(!mustWait || !waits.isEmpty(), "羊落後時應該停下來等過：" + text);
 		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);
 		check(k.ctx.computeOnClient(mc -> mc.player.getX() < gate.getX() + 1), "自己應在圍欄外：" + text);
 		k.ctx.waitTicks(TestKit.ticks(5));
 		check(k.server.computeOnServer(sheepInside::test), "關門後羊不該跑出來");
-		System.out.println("[ok] herd 用小麥把羊帶進圍欄並關門");
+		System.out.println("[ok] herd 用小麥把羊帶進圍欄並關門" + (mustWait ? "，途中停下等落後的羊 " + waits.size() + " 次" : ""));
 	}
 
 	/**
@@ -2275,6 +2305,53 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(result.contains("task_done: task=dig_tunnel") && result.contains("dug=5/5"), "交還後應該走回隧道位置挖完 5 格：" + result);
 		check(Math.abs(endX - (base.getX() + 5.5)) < 0.5, "挖完應該站在第 5 格：x=" + fmtD(endX));
 		System.out.println("[ok] dig_tunnel 礫石回填會再挖，被接手帶走後走回來接著挖完");
+	}
+
+	/**
+	 * dig_tunnel 規劃後才落進下一格的礫石：直接往前頂進不去，改交給真的導航挖開走進去，接著照常挖完下一步。
+	 * <p>只有「障礙」走得到改用導航這條路：下一步要挖的格子在規劃時就記下，規劃時是空的、之後才有東西掉進來的格子任務自己不挖。
+	 * 「落差」走不到：落腳處底下空了在規劃時就停下回報 {@code gap_at}、{@code drop_at}，不會走進去；下半磚的地板算已經到了。
+	 * <p>簡化：第 1 步的兩格事先挖空；礫石是用指令生成、先不受重力的落下方塊，放在第 1 步腳下那格，任務開始後才讓它掉下來，
+	 * 規劃時那一格是空的，走進去前任務等它落定。第 2 步是石頭，照常直接挖。導航有沒有接手從 Baritone 有沒有在跑看。
+	 */
+	private void digTunnelGravelAfterPlanning(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.give("minecraft:diamond_pickaxe", 1);
+		BlockPos base = c.offset(0, 4, 10);
+		BlockPos first = base.east();
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(5, 5, 2)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(base) + " " + TestKit.pos(first.above()) + " minecraft:air");
+		k.cmd("tp @p " + TestKit.pos(base));
+		k.ctx.waitTicks(6);
+		k.cmd(String.format(java.util.Locale.ROOT, "summon minecraft:falling_block %.1f %.1f %.1f {BlockState:\"minecraft:gravel\",Time:1,NoGravity:1b,Tags:[\"tunnel_gravel\"]}",
+			first.getX() + 0.5, first.getY() + 0.6, first.getZ() + 0.5));
+		k.ctx.waitTicks(2);
+		k.agent().events.drainAll();
+		int mark = mark(k);
+
+		var dig = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 2, "torch_every", 0, "wait_sec", 0));
+		check(dig.ok(), "dig_tunnel 沒能開始：" + dig.text());
+		k.cmd("data merge entity @e[type=minecraft:falling_block,tag=tunnel_gravel,limit=1] {NoGravity:0b}");
+		boolean navUsed = false;
+		boolean ended = false;
+		for (int t = 0; t < 400 && !ended; t++) {
+			navUsed |= k.ctx.computeOnClient(mc -> k.agent().nav.busy());
+			ended = !k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask());
+			k.ctx.waitTick();
+		}
+		String result = k.eventsUntil("task_", 5);
+		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
+		boolean cleared = k.server.computeOnServer(s -> s.overworld().getBlockState(first).isAir());
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(5, 5, 2)) + " minecraft:air");
+		boolean done = ended && result.contains("task_done: task=dig_tunnel") && result.contains("dug=2/2");
+		// 失敗時印出當次行動記錄
+		if (!done || !navUsed || !cleared) System.out.println(since(k, mark));
+		check(done, "應該挖完 2 步：" + result);
+		check(navUsed, "礫石擋住第 1 步時應該改交給導航：" + result);
+		check(cleared, "落下的礫石應該被挖開");
+		check(Math.abs(endX - (base.getX() + 2.5)) < 0.5, "挖完應該站在第 2 步：x=" + fmtD(endX));
+		System.out.println("[ok] dig_tunnel 規劃後落下的礫石交給導航挖開走進去，接著挖完");
 	}
 
 	/**
