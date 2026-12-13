@@ -6,6 +6,7 @@ import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.sheep.Sheep;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -24,7 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link UseEntityTask} 不進遊戲從開工跑到結案：草地上一隻羊，玩家拿著剪刀站在幾格外。
  * 世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗走近後只按一下、被接管後不重按只接著撿、羊在途中不見、缺剪刀、已剪過的不按、客戶端算出沒作用時回報且不重按。羊毛落在測試指定的格子(噴到羊另一側與側邊也撿得回來)，
+ * 這裡驗走近後只按一下、被接管後不重按只接著撿、羊在途中不見、缺剪刀、要空手卻騰不出空格、已剪過的不按、客戶端算出沒作用時回報且不重按、
+ * 羊毛撿不到時回報 {@code drops_left}。羊毛落在測試指定的格子(噴到羊另一側與側邊也撿得回來)，
  * 不彈不滾，伺服器的反應由測試給；玩家不會被羊擋住。原版的剪毛與噴出的羊毛由遊戲情境 {@code shear_collects_wool} 守，欄內的動物改請 AI 用 livestock
  * 由 {@code redirect_penned_to_livestock} 守。
  */
@@ -193,5 +195,47 @@ class UseEntityTaskFlowTest {
 		assertTrue(failed.text().contains("| using carrot on sheep id=2 had no effect (already sheared, wrong food, cooldown, or a baby)"), failed.text());
 		assertEquals(List.of("t15 interact sheep with carrot"), m.c.sent);
 		assertEquals(1, m.c.count(Items.CARROT));
+	}
+	/** 要空手對羊按右鍵，但背包每一格都有東西、騰不出空手：回報背包沒空格，不走過去按。 */
+	@Test
+	void anEmptyHandWithNoFreeSlotIsReportedWithoutClicking() {
+		Meadow s = new Meadow();
+		for (int slot = 0; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.task = new UseEntityTask(s.h.kit, s.sheep, null);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event failed = s.finish(100);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("code=INVALID_ARGUMENT"), failed.text());
+		assertTrue(failed.text().contains("| need an empty hand but the inventory has no free slot"), failed.text());
+		assertTrue(s.c.sent.stream().noneMatch(x -> x.contains("interact")), s.c.sent.toString());
+	}
+
+	/**
+	 * 剪下的羊毛一直撿不到(玩家走近就被撥到另一邊)：撿東西連續 {@code COLLECT_TICKS} 沒有進展就結案，
+	 * 回報剪過了但有東西沒撿到，附上 {@code drops_left} 的位置與提示。
+	 */
+	@Test
+	void woolThatCannotBePickedUpIsReportedAsDropsLeft() {
+		Meadow s = new Meadow();
+		s.shearable(2);
+		s.c.eachTick(() -> {
+			for (ItemEntity drop : s.c.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(-8, 60, -8, 12, 70, 8))) {
+				if (Math.abs(drop.getX() - s.c.player.getX()) < 2.5) s.c.move(drop, s.c.player.getX() < 6.5 ? 10.5 : 2.5, 64, 0.5);
+			}
+		});
+		s.start();
+
+		Event failed = s.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("code=PATH_BLOCKED"), failed.text());
+		assertTrue(failed.text().contains("| used shears on "), failed.text());
+		assertTrue(failed.text().contains(" but some drops could not be picked up; drops_left="), failed.text());
+		assertTrue(failed.text().contains("walk to drops_left"), failed.text());
+		assertTrue(s.sheep.isSheared());
+		assertEquals(0, s.c.count(wool()));
+		assertEquals(1, s.c.dropsOnGround().size());
 	}
 }
