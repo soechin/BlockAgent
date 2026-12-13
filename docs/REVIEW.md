@@ -10,7 +10,7 @@
 2. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136 連同 R141 找到的一起處理。
 3. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 4. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145。
-5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144、R146。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -203,12 +203,20 @@
 - [ ] **R143. 採礦挖太久放棄時回報成走不到**
   - `MineTask.dig` 把挖太久(`TIMEOUT`)與被規矩擋下都轉成 `CANNOT_DIG`，`nextRound` 再把它當成走不到記進 `unreachableTargets`，結案回報 `PATH_BLOCKED`「… is unreachable for Baritone」與清路的提示。離線重現：`MineTaskFlowTest.obsidianUnderWaterTakesFiveTimesLongerAndIsStillDug` 的佈置在挖掘期限沒有照水下速度換算時，第 300 tick 放開左鍵，結案回報 `PATH_BLOCKED`「obsidian is unreachable for Baritone」；現在把 `MAX_DIG_TICKS` 暫時調小就能重現。
   - 挖不動與走不到分開記，結案照原因回報(挖太久提示換工具，被擋下照規矩的原因)。
+  - 挖太久放棄已有離線案例 `MineTaskFlowTest.aBlockThatTakesTooLongIsLetGoAtTheDigDeadline`(中了挖礦疲勞的石鎬挖鐵礦)，現在只驗到期放手、礦還在；修好時補上回報原因與提示的斷言。
   - **驗收**　挖太久放棄與被規矩擋下各有離線案例，回報的原因與提示和實際情況一致。
 
 - [ ] **R144. 挖掘期限沒有算進挖礦疲勞**
   - `BreakBlock.stancePace` 只照原版 `Player.getDestroySpeed` 換算頭在水裡與離地；同一個方法裡的挖礦疲勞(`MINING_FATIGUE`，乘 0.3 的「等級+1」次方，海底神殿的遠古守衛者給 III 級時約 0.0027 倍)沒有算進去，期限照站穩時計，挖一格多半到期放棄並誤報(見 R143)。
+  - 替身的玩家可以直接 `addEffect` 挖礦疲勞(見上面 R143 的案例)。
   - 決定疲勞時要不要放寬期限：放寬就挖得完但可能拖很久；不放寬就到期時回報是因為挖礦疲勞並提示先解掉(牛奶、離開守衛者範圍)。
   - **驗收**　照決定改，並有挖礦疲勞下的離線案例。
+
+- [ ] **R146. 存放被打斷時，已放進箱子的東西沒算進回報**
+  - `DepositTask.work` 放完東西後等 `STORE_SETTLE_TICKS` 再由 `record` 計數；這段期間被反射接手或畫面被關掉，`record` 沒跑，那一箱放進去的東西不算進 `stored` 與 `per_chest`。被接手的話回來時 `current` 還是那一箱，重開後背包已經沒有那些東西，`put` 是空的，就此跳過。
+  - 離線重現(`DepositTaskFlowTest`)：`aTakeoverWhileWaitingOnTheServerAfterStoringStillFinishesTheRest` 的佈置回報 `stored=wheat:12`、`per_chest` 只有小麥那一箱，鵝卵石其實已經在箱子裡(50 個)、背包是空的。`theChestScreenClosedByTheServerEndsTheTask` 的佈置改成在存放的點擊之後(第一個 `click` 後 4 tick)關畫面，回報 `stored=none`、`left=wheat:12`，鵝卵石同樣已經在箱子裡。
+  - 決定怎麼算：被打斷時先照箱子的實際內容(或重開後讀到的增量)補記，或在回報裡標出那一箱沒有確認。
+  - **驗收**　上面兩個情境回報 `stored` 含 `cobblestone:40`，第一個案例補上回報數量的斷言，第二個情境補成案例。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
