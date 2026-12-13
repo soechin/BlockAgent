@@ -285,7 +285,7 @@ flowchart TD
 | `StonecutTask` | 材料格清空 | — | 一批只切一個時，被彈回也回報切好 | R157 |
 | `WriteBookTask` | 伺服器同步回來的書 | — | — | — |
 | `WriteSignTask` | 伺服器同步回來的告示牌 | — | — | — |
-| `BarterTask` | 金錠減少(客戶端不預測，`GOLD_TAKEN`)、撿起封包 | 短暫接手可能少算一顆 | — | — |
+| `BarterTask` | 金錠減少(客戶端不預測，`GOLD_TAKEN`)、撿起封包 | 金錠送出後、記數前被接手：那一顆不算進 `given`，回來多給一顆 | — | R158 |
 | `HerdTask` | 伺服器同步的位置與拴繩 | 牽繩還沒同步就再按，把繩解開；關門同 `PenDoor` | — | R154、R158 |
 | `LivestockTask` | 剪毛：`Confirm.ENTITY_ACCEPTED`；宰殺：血量；繁殖：愛心粒子 | 關門同 `PenDoor` | 剪毛被拒也算剪了 | R154、R159 |
 | `TradeTask` | 點下交易當下就計數 | — | 被彈回也計數 | R160 |

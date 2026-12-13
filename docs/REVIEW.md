@@ -261,10 +261,11 @@
     - `EnchantTask` 按下選項後被接手：伺服器已附魔、扣了等級，回來從頭放料，把已附魔的那件放上去，以「already enchanted」失敗。背包另有可附魔的同種物品時可能再附魔一次(讀程式推得，案例裡沒有發生)。
     - `CraftTask` 在 3×3 工作台 Shift 取產物後被接手：`tidy` 照預測把合成格「剩下」的料搬回背包再關畫面，伺服器的更正被丟掉，回來照過期的背包以「inventory is full: crafted 1 of 2」結案。背包畫面的 2×2 不關畫面，不會這樣。
     - `HerdTask.leash` 送出牽繩後被接手、在拴繩同步前交還：`tieOn` 看到還沒牽上就再按，伺服器收到時已經牽上就變成解開，違反 SPEC §4「沒等到確認就重做有副作用的操作」。
+    - `BarterTask` 給金錠後、`taken()` 記數前被接手(讀程式推得，沒有重現)：金錠已經給出去，`given` 沒加、`lootOwed` 沒設，回來從頭再給一顆。結果比要求的多換一顆，回報的 `given` 少一顆，那一顆的回禮也可能沒去撿。
   - 離線重現：`EnchantTaskFlowTest.aTakeoverRightAfterTheButtonDoesNotEnchantTwice`(以失敗結案，實際附魔成功、扣 1 級)、`CraftTaskFlowTest.aTakeoverRightAfterTheShiftClickAtTheTableLeavesBothPickaxesOnTheServer`(伺服器兩把木鎬、材料用完；客戶端一把木鎬加 3 塊木板、2 根木棍)、`HerdTaskFlowTest.aTakeoverBeforeTheLeashSyncsStillEndsTheTask`(`serverDelay` 6，牽繩送出 t10、t14、t20、t172 共四下，最後 `brought=0`、`lost=leash_broke:1`)。案例目前只驗伺服器那邊：按鈕一次與等級、伺服器背包；牽繩的案例驗按了四下、羊最後沒被牽著也不在欄裡、兩條拴繩剩一條。
   - 鍛造台與砂輪取產物後被接手同樣沒有記，但 `SmithingTaskFlowTest` 的同一種佈置(取產物下一個 tick 接手)結果正確，沒有重現；砂輪沒有試。
   - 記下送出了哪一下，回來先等它的結果(或重開後照實際內容對帳，`StonecutTask` 的 `settleAfterReopen` 是現成的做法)再決定要不要再做。
-  - **驗收**　上述三個案例回報與實際一致、牽繩只按一次，並加上斷言。
+  - **驗收**　上述三個案例回報與實際一致、牽繩只按一次，並加上斷言。`BarterTask` 那一處有離線案例(給的顆數等於要求的、`given` 與實際相符)，或寫明替身為什麼做不到。
 
 - [ ] **R159. 剪毛與對生物用拴繩、食物等，伺服器沒反應時照樣算成**
   - `LivestockTask.shear` 的 `UseEntity` 沒有 `until`(`Confirm.ENTITY_ACCEPTED`)，客戶端接受這一下就 `handled++`；伺服器沒剪時回報 `sheared=2/2`，同一行的 `unsheared=2`(從伺服器同步的實體算)才是對的。`UseEntityTask` 除了剪刀以外的用法(拴繩、食物、命名牌、桶子擠奶、染料)也一樣，R136 只寫了剪刀。
