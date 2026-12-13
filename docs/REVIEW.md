@@ -4,19 +4,12 @@
 
 ## 順序
 
-1. [測試成本](#測試成本)　R118 等種田三項行為定案，先做 R120，R122、R123 隨後處理。
+1. [測試成本](#測試成本)　先做 R120，R122、R123 隨後處理。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
 4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
-
-- [ ] **R118. 補齊離線任務測試還缺的替身**
-  - **種田**　三項行為等決定，下面是建議：
-    - **拒絕鋤地**　建議回 `untillable`。現在 `tillConfirmed` 只等上方那格的回送，被拒絕時地面仍是客戶端預測的耕地，於是播種前才發現退回泥土、補鋤一次再播，最後回 `not_planted`，多送一次鋤地與一次播種，也和伺服器沒回應時的 `untillable` 不一致(`FarmTaskFlowTest` 的 `tillingTheServerRefusesIsTriedOnceMoreThenTheCellIsSkipped`)。改法是等客戶端的預測結算後再看地面，不是耕地就略過；等待條件取決於方塊更新與 ack 的先後，先進遊戲記錄這個順序，再修正 `tillConfirmed` 的註解。
-    - **接管期間別人種的作物**　建議不計入 `planted`，以既有的 `others` 回報。現在 `clearAbove` 與 `unlessAlready` 把它當成完成，回 `planted=1/1` 卻不記成自己的(`cropSomeoneElsePlantedWhileTakenOverCountsAsDoneButIsNotOwned`)，之後收割會被當成別人的作物擋下，回報前後矛盾。
-    - **收拾**　建議取消與逾時都不撿拾、不出欄、不補洞，留下的洞與身在柵欄內交給回報；半路失敗後關門見 R109。倒水被拒絕維持現狀：身上有土就填回去改種；挖出來的土掉在洞底，站在洞旁撿不到，身上沒土時洞留著只回報 `water_hole`(兩個倒水被拒絕案例)。走進洞裡撿土再填要另寫路徑與遊戲測試，等田裡留洞成了問題再做。
-  - **驗收**　三項行為定案並照結論修改程式與測試；收拾的結論寫進 `FarmTask` 的說明。
 
 - [ ] **R120. 去掉驗證流程裡明顯的浪費**
   - **排查**　重跑 `group_geared`、`breeze`、`nether_bed_refused`，確認偶發後才列入 R101。
@@ -77,11 +70,12 @@
     | `MobCombatGameTest/mixed_nether` | 混戰著火或未清場 | 分辨戰術缺口與可接受變異，後者改驗通過率 | `混戰不應著火` `混戰應活下來並打死全部` |
     | `MobCombatGameTest/evoker_pursuit` | 遭惱鬼牽制、脫身或未打到喚魔者 | 查目標、視線與行動記錄，決定何時優先攻擊本體 | `喚魔者交手應每場都打到本體` |
     | `RangedGameTest/bow_kite_lava`、`bow_kite` | 殭屍不追，無法驗證邊退邊射 | 查追蹤條件 | `被殭屍追時應邊拉弓邊退` |
-    | `DragonGameTest/realistic_end_island` | 摔落、龍息打斷射擊或登柱失敗 | 查落點、射擊重試與墊高。同世界重跑須排除水晶已被摧毀的影響 | `應用弓射爆無籠終界水晶` `reflex=breath_avoid` `應墊高到籠柱頂` |
+    | `DragonGameTest/realistic_end_island` | 摔落、龍息打斷射擊或登柱失敗 | 查落點、射擊重試與墊高。同世界重跑須排除水晶已被摧毀的影響 | `應用弓射爆無籠終界水晶` `reflex=breath_avoid` `應墊高到籠柱頂` `墊高到籠柱頂應存活` |
     | `DragonGameTest/enderman` | 低血開局進食後超時 | 記錄終界使者位置與交手過程 | `秒內應打死惹毛的終界使者` |
     | `DragonGameTest/gateway_trip` | 同世界重跑時墊高卡住 | 隨 R93 查門下站位與脫困 | `應穿過主島的門到外圍島` |
     | `DragonGameTest/melee_crystal_on_pillar` | 放掩體後停在出手階段 | 見 R123 站位偏差 | `應放掩體後近戰打掉水晶` |
     | `MobCombatGameTest/ghast_no_bow` | 未進入自衛 | 記錄地獄幽靈的目標與距離 | `沒弓被地獄幽靈攻擊時應舉盾` |
+    | `MobCombatGameTest/ghast_deflect` | 備戰後沒把火球打回去打死地獄幽靈 | 記錄火球飛行與揮擊時機 | `應把火球打回去打死地獄幽靈` |
     | `MobCombatGameTest/piglin` | 弩手逼近 8 格內才觸發自衛 | 查觸發距離 | `遠程豬布林弩手應在近戰範圍` |
     | `MeleeGameTest/flank_melee` | 背後著火的殭屍點燃玩家 | 查漏擋哪一擊 | `背後著火的殭屍不應打到自己` |
     | `RangedGameTest/bow_button` | 箭落在按鈕格卻未觸發 | 核對碰撞箱與讀取時機 | `按鈕應被箭按下` |
