@@ -748,7 +748,7 @@ public final class FarmTask extends Task {
 
 	/** 挖掉一格；被規矩擋下、搆不到或挖太久({@link HarvestTask#BREAK_GIVE_UP_TICKS})都算失敗，原因由呼叫端決定。 */
 	private Step dig(BlockPos p) {
-		return Steps.within(HarvestTask.BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(kit.hands, p)),
+		return Steps.within(HarvestTask.BREAK_GIVE_UP_TICKS, BreakBlock::stancePace, Steps.perform(new BreakBlock(kit.hands, p)),
 			_ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
 	}
 

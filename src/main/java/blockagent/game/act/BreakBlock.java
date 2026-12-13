@@ -10,7 +10,10 @@ import blockagent.game.scan.Reach;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
@@ -21,8 +24,12 @@ import net.minecraft.world.phys.BlockHitResult;
  * 挖掉搆得到的一格：拿好工具、對著它按住左鍵，直到那一格換成別的方塊。守門員在 {@code MultiPlayerGameMode} 層擋下不能挖的方塊。
  * 失敗分四種：搆不到、看不到或沒有指定的工具({@code UNMET})、被規矩擋下({@code REFUSED})、挖太久({@code TIMEOUT})、
  * 挖到一半視線被擋住({@code CHANGED}，要先 {@link #inSight})。
+ * 挖太久的期限照當下的挖掘速度計時({@link #stancePace})：泡在水裡或離地時原版挖得慢，期限跟著放寬。
  */
 public final class BreakBlock extends Action {
+	/** {@link #stancePace} 的下限：預設屬性下最慢的情況(頭在水裡又離地，0.2 ÷ 5)。屬性被改成 0 時挖不動，期限仍會在 25 倍內到。 */
+	private static final double SLOWEST_PACE = 0.2 / 5;
+
 	private final Hands hands;
 	private final BlockPos pos;
 	private ItemMatcher tool = ItemMatcher.ANY;
@@ -60,6 +67,18 @@ public final class BreakBlock extends Action {
 		return Reach.hit(pos, side != null ? side : Reach.faceToward(mc.player, pos));
 	}
 
+	/**
+	 * 這一 tick 的挖掘速度是站在地上、頭在水面上時的幾倍，用來把挖一格的期限換算成站穩時的 tick。原版 26.3 {@code Player.getDestroySpeed}：
+	 * 眼睛在水裡乘 {@code SUBMERGED_MINING_SPEED} 屬性(預設 0.2，水下速掘提高它)、不在地上除以 5；兩者都和工具、方塊無關。
+	 * 水下挖掘屬性高於 1 時仍算 1：期限不比站穩時短。
+	 */
+	public static double stancePace(Minecraft mc) {
+		Player p = mc.player;
+		double pace = p.isEyeInFluid(FluidTags.WATER) ? Math.min(1, p.getAttributeValue(Attributes.SUBMERGED_MINING_SPEED)) : 1;
+		if (!p.onGround()) pace /= 5;
+		return Math.max(SLOWEST_PACE, pace);
+	}
+
 	/** 換上挖這個方塊的預設最佳工具(優先無附魔普通工具，保留鑽石/附魔/低耐久珍貴工具)。 */
 	public static void equipBestTool(Hands hands, Minecraft mc, BlockState state) {
 		// 以徒手為基準：只有比徒手快、或掉落需要正確工具時才拿工具；速度一樣就不拿會耗損耐久的東西，
@@ -73,6 +92,11 @@ public final class BreakBlock extends Action {
 	@Override
 	protected Confirm confirmation() {
 		return Confirm.BLOCK_BROKEN;
+	}
+
+	@Override
+	protected double pace(Minecraft mc) {
+		return stancePace(mc);
 	}
 
 	@Override
@@ -133,7 +157,7 @@ public final class BreakBlock extends Action {
 
 	@Override
 	protected Outcome expired(Minecraft mc) {
-		return Outcome.timeout(ErrorCode.TIMEOUT, "the block did not break within " + Confirm.BLOCK_BROKEN.ticks() / 20 + " s");
+		return Outcome.timeout(ErrorCode.TIMEOUT, "the block did not break within " + Confirm.BLOCK_BROKEN.ticks() / 20 + " s of full-speed digging");
 	}
 
 	/** 挖到一半不挖了：放開左鍵。斷線時沒有 {@code gameMode}。 */

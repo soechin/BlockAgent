@@ -136,7 +136,15 @@ public final class Steps {
 
 	/** {@code body} 必須在 {@code ticks} 個 tick 內做完，否則以 {@code late} 的結果失敗。 */
 	public static Step within(int ticks, Step body, Function<Minecraft, Outcome> late) {
-		return new Deadline(ticks, body, late);
+		return new Deadline(ticks, _ -> 1, body, late);
+	}
+
+	/**
+	 * 同 {@link #within(int, Step, Function)}，但每 tick 只算 {@code pace} 個 tick：要等的事當下照原版變慢時(例如泡在水裡挖)，
+	 * {@code pace} 回傳小於 1 的比例，期限跟著放寬。
+	 */
+	public static Step within(int ticks, ToDoubleFunction<Minecraft> pace, Step body, Function<Minecraft, Outcome> late) {
+		return new Deadline(ticks, pace, body, late);
 	}
 
 	/**
@@ -495,12 +503,14 @@ public final class Steps {
 
 	private static final class Deadline implements Step {
 		private final int limit;
+		private final ToDoubleFunction<Minecraft> pace;
 		private final Step body;
 		private final Function<Minecraft, Outcome> late;
-		private int elapsed;
+		private double elapsed;
 
-		Deadline(int limit, Step body, Function<Minecraft, Outcome> late) {
+		Deadline(int limit, ToDoubleFunction<Minecraft> pace, Step body, Function<Minecraft, Outcome> late) {
 			this.limit = limit;
+			this.pace = pace;
 			this.body = body;
 			this.late = late;
 		}
@@ -512,7 +522,8 @@ public final class Steps {
 				elapsed = 0;
 				return o;
 			}
-			if (++elapsed < limit) return o;
+			elapsed += pace.applyAsDouble(mc);
+			if (elapsed < limit) return o;
 			elapsed = 0;
 			body.release(mc);
 			return late.apply(mc);

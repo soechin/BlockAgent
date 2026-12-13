@@ -153,6 +153,31 @@ class MineTaskFlowTest {
 		for (int y = 64; y <= 67; y++) assertTrue(s.c.clientBlock(new BlockPos(4, y, 0)).isAir(), "鷹架拆乾淨：y=" + y);
 	}
 
+	/**
+	 * 水池底的黑曜石：玩家站在兩格深的水底，頭在水裡，挖掘慢 5 倍(原版 {@code Player.getDestroySpeed} 乘水下挖掘速度 0.2)。
+	 * 鑽石鎬站穩時每 tick 8 / 50 / 30，188 下；在水裡要 938 tick，超過挖一格與等確認的期限，但這兩個期限照當下的挖掘速度計時，照樣挖完。
+	 */
+	@Test
+	void obsidianUnderWaterTakesFiveTimesLongerAndIsStillDug() {
+		Site s = new Site();
+		BlockPos obsidian = new BlockPos(2, 63, 0);
+		s.c.block(ORE, Blocks.STONE);
+		s.c.floor(-8, -8, 12, 8, 62, Blocks.STONE);
+		s.c.block(obsidian, Blocks.OBSIDIAN);
+		s.c.drops(Blocks.OBSIDIAN, Items.OBSIDIAN, 1);
+		for (int y = 64; y <= 65; y++) s.c.floor(-8, -8, 12, 8, y, Blocks.WATER);
+		s.c.give(0, Items.DIAMOND_PICKAXE, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.OBSIDIAN), "obsidian", 1, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(1200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=obsidian mined=1/1 "), done.text());
+		assertEquals(List.of("t1 start_break 2, 63, 0", "t939 stop_break 2, 63, 0"), s.c.sent.subList(0, 2));
+		assertEquals(1, s.c.count(Items.OBSIDIAN));
+	}
+
 	@Test
 	void minesASecondOreAfterTheBreakDelay() {
 		Site s = new Site();

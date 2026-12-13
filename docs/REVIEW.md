@@ -10,12 +10,11 @@
 2. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136 連同 R141 找到的一起處理。
 3. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 4. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
-5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
 - [ ] **R123. 驗證挖掘、交易、站位與後備路徑的限制**
-  - **挖掘**　離地或頭在水中時，挖掘可能超過 `MineTask.MAX_DIG_TICKS` 或 `HarvestTask.BREAK_GIVE_UP_TICKS`。決定先站穩或依狀態延長期限。
   - **以物易物**　先處理 R110 的走近終止條件，再量走近、給金錠、欣賞與撿回禮各需多久，據此決定 `BarterPolicy.PER_INGOT_TICKS`。
   - **水晶站位**　用 `bin/flaky-rate` 重跑 `melee_crystal_on_pillar`。失敗時比對距格心偏差與 `CrystalTask.REACH_MARGIN`，確認相關再調整。
   - **後備路徑**　讓 `DigTunnelTask` 因落差或障礙改走導航，讓 `HerdTask` 因動物落後停下等待。分別量 `NAV_ENTER_TICKS`、`LANDING_TICKS`、`WAIT_MAX_TICKS` 的實際用量。
@@ -199,6 +198,11 @@
   - **每個任務回答**　成功與數量根據什麼算(伺服器同步過來的狀態，還是客戶端預測)；客戶端會不會先預測；伺服器拒絕時會不會還原、任務看不看得到；確認還沒回來時被接管、取消、逾時或關畫面，會怎樣；最後回報的成果可不可能和伺服器的實際狀態不同。
   - **做法**　先讀程式列表，再用離線流程測試重現有疑慮的(替身的 `refuse`、`refuseUsing`、`bounceClicks`、`ackDelay`、`serverDelay` 與接管)。只找出來並登記，不在這一項裡修。
   - **驗收**　每個任務有結論：以伺服器確認為準，或有離線重現並各自登記編號；重現不了的寫明為什麼替身做不到。
+
+- [ ] **R143. 採礦挖太久放棄時回報成走不到**
+  - `MineTask.dig` 把挖太久(`TIMEOUT`)與被規矩擋下都轉成 `CANNOT_DIG`，`nextRound` 再把它當成走不到記進 `unreachableTargets`，結案回報 `PATH_BLOCKED`「… is unreachable for Baritone」與清路的提示。離線重現：`MineTaskFlowTest.obsidianUnderWaterTakesFiveTimesLongerAndIsStillDug` 的佈置在挖掘期限沒有照水下速度換算時，第 300 tick 放開左鍵，結案回報 `PATH_BLOCKED`「obsidian is unreachable for Baritone」；現在把 `MAX_DIG_TICKS` 暫時調小就能重現。
+  - 挖不動與走不到分開記，結案照原因回報(挖太久提示換工具，被擋下照規矩的原因)。
+  - **驗收**　挖太久放棄與被規矩擋下各有離線案例，回報的原因與提示和實際情況一致。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。

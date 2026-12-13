@@ -10,6 +10,8 @@ import net.minecraft.client.Minecraft;
 public abstract class Action {
 	private boolean sent;
 	private int waitedTicks;
+	/** 確認期限用掉多少：每 tick 加上 {@link #pace}。 */
+	private double windowUsed;
 
 	/** 這個動作憑什麼算完成、最多等多久。 */
 	protected abstract Confirm confirmation();
@@ -28,6 +30,13 @@ public abstract class Action {
 
 	/** 期限到了還沒等到確認時的結果。 */
 	protected abstract Outcome expired(Minecraft mc);
+
+	/**
+	 * 這一 tick 算確認期限的幾個 tick。預設 1；要等的事當下照原版變慢時(例如泡在水裡挖)回傳小於 1 的比例，期限跟著放寬。
+	 */
+	protected double pace(Minecraft mc) {
+		return 1;
+	}
 
 	/** 送出後過了幾個 tick。 */
 	protected final int waitedTicks() {
@@ -53,13 +62,15 @@ public abstract class Action {
 			if (!sending.ok()) return sending;
 			sent = true;
 			waitedTicks = 0;
+			windowUsed = 0;
 			// 送出的這個 tick 看到的是客戶端自己的預測，不算伺服器確認
 			return Outcome.PENDING;
 		}
 		waitedTicks++;
+		windowUsed += pace(mc);
 		Outcome seen = confirm(mc);
 		if (!seen.pending()) return seen;
-		return waitedTicks >= confirmation().ticks() ? expired(mc) : Outcome.PENDING;
+		return windowUsed >= confirmation().ticks() ? expired(mc) : Outcome.PENDING;
 	}
 
 	/** 送出以後不再繼續(有了結果，或被放棄)時收手，例如放開按住的左鍵。預設沒有要收的。 */
@@ -71,5 +82,6 @@ public abstract class Action {
 		if (sent) abandoned();
 		sent = false;
 		waitedTicks = 0;
+		windowUsed = 0;
 	}
 }

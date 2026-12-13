@@ -74,10 +74,10 @@ public final class HarvestTask extends Task {
 	static final String CANNOT_REPLANT = "cannot_replant";
 
 	/**
-	 * 挖一格最多等 5 秒：竹子硬度 1.0 不需工具，空手要 hardness×30 = 30 tick
+	 * 挖一格最多等 5 秒(站穩時的 tick)：竹子硬度 1.0 不需工具，空手要 hardness×30 = 30 tick
 	 * (javap 26.3 {@code BlockBehaviour.getDestroyProgress}：掉落不需工具或工具對時除以 30，否則除以 100)。
-	 * 設計取捨：只留 3.3 倍，涵蓋站在地上、頭不在水裡的情況；離地或頭在水裡各再慢 5 倍
-	 * ({@code Player.getDestroySpeed}：{@code !onGround} 除以 5，{@code SUBMERGED_MINING_SPEED} 預設 0.2)要 150 tick，會超過這個期限而放棄。
+	 * 設計取捨：留 3.3 倍。離地或頭在水裡各再慢 5 倍({@code Player.getDestroySpeed}：{@code !onGround} 除以 5，
+	 * {@code SUBMERGED_MINING_SPEED} 預設 0.2)，期限照 {@link BreakBlock#stancePace} 換算，不會因此放棄。
 	 */
 	static final int BREAK_GIVE_UP_TICKS = 100;
 	/**
@@ -289,7 +289,7 @@ public final class HarvestTask extends Task {
 			if (target().way() == Way.COLUMN) {
 				while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
 			}
-			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, Steps.perform(new BreakBlock(kit.hands, cur)), _ -> skip(NOT_BROKEN));
+			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, BreakBlock::stancePace, Steps.perform(new BreakBlock(kit.hands, cur)), _ -> skip(NOT_BROKEN));
 			act = Steps.mapFailure(dig, o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_BROKEN));
 		}
 		return Steps.seq(Steps.run(_ -> sent = true), act, Steps.run(_ -> {
