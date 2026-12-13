@@ -40,6 +40,9 @@ import static blockagent.testkit.TestKit.waitLog;
  * 射擊與投擲：弓射按鈕、射死目標就停、珍珠傳送與落點是岩漿時不丟、朋友在線上時不丟、
  * 有害藥水附近有村民時不丟而治療藥水可以丟給朋友、use_item 不直接丟雪球而指向 shoot、終界水晶太近不射，退遠再射；
  * 戰鬥場地裡 hunt 和自衛用弓、弩：對射舉盾、射苦力怕、邊拉邊退、收弓的原因、箭的結果、射不到時改近戰。
+ * <p>
+ * hunt 用弓與弩沒有離線案例。離線的 {@code RangedHuntFlowTest} 只驗拿劍打拿弓的骷髏(閃箭與舉盾)，它的箭、舉盾延遲與
+ * 使用物品時的走速和原版不同，不能頂替這裡；這裡守真的箭、拉弓與收弓、原版的怪。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class RangedGameTest implements FabricClientGameTest {

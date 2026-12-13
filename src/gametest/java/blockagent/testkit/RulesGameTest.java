@@ -214,6 +214,7 @@ public class RulesGameTest implements FabricClientGameTest {
 	/**
 	 * deposit 掃過自有單箱後，箱子若接上他人的半箱就整組略過。
 	 * 簡化：用伺服器更新兩半模擬他人接箱，並由帳本先標記原有的自有單箱。
+	 * 走訪中途所有權改變沒有離線案例；離線的存放一律把別人的箱子也算進來。
 	 */
 	private void depositSkipsChestJoinedDuringScan(TestKit k, BlockPos c) {
 		k.start();

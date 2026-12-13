@@ -38,6 +38,8 @@ import static blockagent.testkit.TestKit.watchFire;
 /**
  * 特定怪物機制與投射物反彈：苦力怕、豬布林、烈焰使者、地獄幽靈、旋風人、界伏蚌、衛道士、劫毀獸、嘎枝、鐵傀儡、蜘蛛、岩漿怪、深海守衛、喚魔者與反彈安全。
  * 全部是耗時的情境，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑。
+ * <p>
+ * 這裡經 hunt 的情境(烈焰使者、劫毀獸、嘎枝、鐵傀儡)驗特定怪物的原版機制，沒有離線案例；hunt 的一般流程見 {@code HuntTaskFlowTest}。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class MobCombatGameTest implements FabricClientGameTest {

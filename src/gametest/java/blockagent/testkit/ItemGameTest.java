@@ -378,6 +378,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 普通圓石的部分堆疊只收普通圓石，改名且堆疊上限為 1 的圓石改放另一個空箱。
 	 * 簡化：伺服器直接準備箱子與物品元件，客戶端帳本標記兩箱為自有。
+	 * 元件不同的同種物品不併入，沒有離線案例。
 	 */
 	private void depositUsesEmptyChestForIncompatibleStack(TestKit k, BlockPos c) {
 		BlockPos near = c.south(2), spare = c.north(3);
@@ -423,6 +424,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * smelt 優先用高爐燒鐵礦、煙燻爐烤肉，以及 action=list/take。
 	 * 簡化：熔爐、高爐、煙燻爐用指令放在身邊；list/take 用的產物直接塞進熔爐。
+	 * 高爐與煙燻爐優先、list 沒有離線案例；給座標的單座 take 另由離線的 {@code SmeltTaskFlowTest} 驗。
 	 */
 	private void testSmeltFastAndListTake(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -741,6 +743,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 合成被打斷兩次：材料放到一半時暫停(合成格清回背包、工作台畫面關掉)，恢復後重新打開同一座工作台把這一批做完；
 	 * 成品到手後、任務結束前再暫停一次，恢復後不得多做一批。
 	 * 簡化：「被暫停」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射；工作台與木板直接給。
+	 * 暫停時清合成格、恢復後不多做、只放一座工作台都沒有離線案例；離線的合成沒有整包重送，驗不到這些時序。
 	 */
 	private void craftResumeAfterPause(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -836,6 +839,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 材料在副手時 craft 會換回主背包來合成；equip(mainhand) 能直接換到主手。
 	 * 簡化：原木直接給，背包裡沒有別的東西。
+	 * 副手材料換回主背包再合成沒有離線案例。
 	 */
 	private void offhandCraftAndEquip(TestKit k) {
 		k.clearInventory();
@@ -865,6 +869,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * smelt 開工時預告的熔爐(自己的)就是實際用的那座。
 	 * 簡化：兩座熔爐用指令放；「自己的」那座用 markOwned 直接標記，不是自己放的。
+	 * 預報的熔爐就是實際點燃的那座，要看原版熔爐真的燒，沒有離線案例。
 	 */
 	private void smeltUsesAnnouncedFurnace(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1137,6 +1142,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 鍛造台升級獄髓劍：身上兩把鑽石劍，用 match 指定有鋒利 V、用過的那把；先 preview 不消耗，再 apply。
 	 * 升級後附魔與已用掉的耐久原樣保留，模板和獄髓錠各用掉 1 個，另一把鑽石劍沒動到。獄髓錠放副手。
 	 * 簡化：鍛造台用指令放(owner=other)；裝備、模板與獄髓錠直接給。
+	 * 升級後的回報另由離線的 {@code SmithingTaskFlowTest} 驗；預覽不消耗、真的保留附魔與耐久、match 挑對、副手材料只有這裡。
 	 */
 	private void smithingNetherite(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1240,6 +1246,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 缺模板、缺獄髓錠、材料不對、裝備穿在身上：都在動手前拒絕並說明缺什麼，不走去鍛造台也不動背包。
 	 * 簡化：鍛造台用指令放；東西直接給。
+	 * 這些是工具層的開工前檢查，離線流程測試直接建任務、不經工具層。
 	 */
 	private void smithingMissing(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1288,6 +1295,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 一座鍛造台、2 個升級模板與 2 個獄髓錠。先升級手上的劍；再升級胸甲：穿著時被拒絕、卸下、升級、穿回去。
 	 * 每步之間空檔幾秒，最後再觀察 10 秒仍活著、東西都在。普通難度、會生怪、有晝夜。
 	 * 簡化：裝備與材料用指令給(原版的模板要從堡壘遺跡拿，模組前提是玩家給)；起點用指令 tp 到出生點地表。
+	 * 原版地表上從頭到尾的整合，沒有離線案例。
 	 */
 	private void realisticSmithingUpgrade(TestKit k) {
 		k.ai.call(k.ctx, "stop");
@@ -1493,6 +1501,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 切石機：附近沒有就從背包放一座(owner=own)，石頭切石磚半磚(1 切 2)；省略 input 時挑身上最多的材料；
 	 * 用朋友的切石機把 70 個圓石切成樓梯(超過一組要分兩批)；切不了的東西和材料不夠直接拒絕。
 	 * 簡化：材料和切石機直接給，朋友的切石機用指令放。
+	 * 一次 Shift 切完整批另由離線的 {@code StonecutTaskFlowTest} 驗；從背包放切石機、一切二、超過一組分批與工具層的拒絕只有這裡。
 	 */
 	private void stonecutPlaceAndBatches(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1566,7 +1575,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 在拿到成品與更新切石計數中間，以任務反射使用的接口暫停。 */
+	/**
+	 * 在拿到成品與更新切石計數中間，以任務反射使用的接口暫停。
+	 * 暫停後重開時對帳沒有離線案例。
+	 */
 	private void stonecutSuspendAfterTake(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.clearInventory();
@@ -1690,6 +1702,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 只帶原木燒木炭：剩下的原木自動當燃料，放進熔爐就結束。
 	 * 簡化：熔爐用指令放在身邊；背包只有 6 個原木。
+	 * 原料兼作燃料沒有離線案例。
 	 */
 	private void smeltFuelFallback(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1713,6 +1726,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 24 個粗鐵配 3 個煤：以一個煤 8 件為一批分到三座熔爐同時燒，放完就結束；list 不給座標回報三座的預估。
 	 * 簡化：三座熔爐用指令放在身邊(不是自己放的)。
+	 * 多座熔爐分配原料與燃料沒有離線案例；一塊煤配八件另由離線的 {@code SmeltTaskFlowTest} 驗。
 	 */
 	private void smeltMultiFurnaceSplit(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1742,6 +1756,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 別人正在用的熔爐不動：原料格有別人的東西、產物格有別人的成品、正在燒別人原料的都略過；
 	 * 自己的熔爐裡上次燒好的成品先收走再放新料。
 	 * 簡化：熔爐用指令放，內容由伺服器直接塞；「自己的」用 markOwned 標記；「正在燒」的是放了沙子和煤讓它真的燒起來。
+	 * 略過別人的與正在燒的熔爐、先收自己的舊成品沒有離線案例。
 	 */
 	private void smeltSkipsBusyFurnaces(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1777,6 +1792,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 6 個粗鐵用木板當燃料：以 3 件(剛好 2 塊木板)一批分到兩座高爐，放完走開；燒好後 take 不給座標走回去收 6 個鐵錠與經驗。
 	 * 簡化：高爐用指令放在身邊；「走開」是直接 tp。
+	 * 不給座標走訪多座收成品與經驗沒有離線案例；離線的熔爐不會燒、沒有經驗。
 	 */
 	private void smeltTakeLater(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1901,6 +1917,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 晚上外面有怪時，在避難屋裡原地放工作台合成；開始時的進度從 0 算起。
 	 * 簡化：「避難屋」只是頭上 2 格的一片 5×5 木板屋頂，沒有牆；殭屍沒有 AI、站在 10 格外；晚上是用 /time set 直接跳。
+	 * 危險時原地放一座新工作台沒有離線案例。
 	 */
 	private void craftInShelter(TestKit k, BlockPos c) throws Exception {
 		k.cmd("tp @p " + TestKit.pos(c));

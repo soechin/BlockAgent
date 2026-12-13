@@ -43,6 +43,9 @@ import static blockagent.testkit.TestKit.watchFire;
  * 通用近戰、舉盾、群戰、脫戰與地形避讓：自衛與 hunt 的一般接敵流程。夜裡在平地放真的怪，從遊戲狀態和 ActionLog 驗證。
  * 特定怪物的專項機制與投射物反彈見 {@link MobCombatGameTest}。
  * 全部是耗時的情境，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑。
+ * <p>
+ * hunt 的走近、出劍節奏、撿掉落物、被追時先出手、困難難度撤退、游去打水面上的目標，另由離線的 {@code HuntTaskFlowTest} 驗；
+ * 它的怪沒有原版 AI、玩家受傷不回血，不能頂替這裡。這裡守原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class MeleeGameTest implements FabricClientGameTest {

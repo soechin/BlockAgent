@@ -27,7 +27,15 @@ final class TaskAcceptance {
 		// 藍圖改版只拆自己蓋的舊格子；拆除只拆自己蓋的；房子照設計蓋好
 		"blueprint_update_and_demolish", "build_house_small");
 
-	/** 採礦({@code mine})。 */
+	/**
+	 * 採礦({@code mine})。
+	 * <ul>
+	 * <li>伺服器放回或不回應挖掉的方塊、挖到一半被接管或取消、缺工具、連挖兩格的間隔、不挖別人放的方塊，
+	 *     由離線的 {@code MineTaskFlowTest} 驗；它的導航往下挖與墊高靠替身的挖墊代價且不受重力，走到的 tick 只代表替身。</li>
+	 * <li>這裡守離線驗不到的：工具層的開工前檢查與提醒、真的工具耐久與附魔、原版的樹與掉落物(卡在樹葉上)、
+	 *     真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵。</li>
+	 * </ul>
+	 */
 	static final List<String> MINE = List.of(
 		// 用合用的工具，必要時從背包換上快捷列；不耗珍貴的附魔工具；tool_match 指定的工具只用在目標上
 		"mine_brings_tool_to_hotbar", "precious_tool_protection", "tool_match_mine",
@@ -40,7 +48,14 @@ final class TaskAcceptance {
 		// 使用者按暫停鍵或接手：任務取消，不再送出操作
 		"pause_stops");
 
-	/** 趕牲畜({@code herd})。 */
+	/**
+	 * 趕牲畜({@code herd})。
+	 * <ul>
+	 * <li>動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、拴繩斷了再牽、逐下開關門的順序，
+	 *     由離線的 {@code HerdTaskFlowTest} 驗；它的引誘、拴繩與推擠是替身做的，tick 只代表替身。</li>
+	 * <li>這裡守離線驗不到的：原版動物 AI 的引誘與推擠、真的拴繩與繩結、寵物與別的拴繩、被傳送走後走回來、工具層的開工前檢查。</li>
+	 * </ul>
+	 */
 	static final List<String> HERD = List.of(
 		// 用食物帶：動物進欄、關門、人在欄外
 		"herd_sheep_through_gate",
@@ -51,7 +66,16 @@ final class TaskAcceptance {
 		// 被反射打斷：回來後接著帶完
 		"herd_resumes_after_takeover");
 
-	/** 畜欄作業({@code livestock})。 */
+	/**
+	 * 畜欄作業({@code livestock})。
+	 * <ul>
+	 * <li>剪毛與宰殺的進出門順序、跳劈的節奏、門開著時溜出去的回報 {@code escaped}，由離線的 {@code LivestockTaskFlowTest} 驗；
+	 *     它的動物不會自己動、沒有繁殖與橫掃，tick 只代表替身。</li>
+	 * <li>這裡守離線驗不到的：原版動物 AI 與推擠、繁殖出小牛、橫掃不傷留下的動物、L 形畜欄與隔間門、被傳送走後走回來、
+	 *     改請 AI 用 livestock 的工具層判斷。工具層的開工前檢查另由不在題庫的 {@code livestock_breed_precheck}、
+	 *     {@code livestock_no_gate} 驗。</li>
+	 * </ul>
+	 */
 	static final List<String> LIVESTOCK = List.of(
 		// 進出都走門、進去後與出來後門都關著、動物不逃出欄
 		"livestock_shear_5x5", "livestock_breed_5x5", "livestock_l_shaped_pen",
@@ -95,6 +119,39 @@ final class TaskAcceptance {
 		// harvest 只收自己的：柱狀作物留底格、甜莓留植株、地獄疙瘩補種，掉落物撿回，不被仙人掌刺傷
 		"harvest_columns_keep_base", "harvest_berries_and_wart", "harvest_cactus_keeps_base");
 
+	/**
+	 * 背包、容器與站台。
+	 * <ul>
+	 * <li>站台(合成、熔爐、鐵砧、砂輪、切石機、鍛造台、附魔台、釀造台)的離線流程測試驗點擊的順序與失敗後收回；
+	 *     它的客戶端與伺服器共用同一個畫面、沒有整包重送，熔爐不會自己燒、沒有經驗，不能頂替這裡。
+	 *     這裡守真的容器同步、伺服器算的產物與花費、經驗與等級、站台從背包放下、工具層的開工前檢查。</li>
+	 * <li>存放、寫書、告示牌與講台各自的分工見 {@code DepositTaskFlowTest}、{@code WriteBookTaskFlowTest}、
+	 *     {@code WriteSignTaskFlowTest}、{@code LecternReadTaskFlowTest} 的類別說明。</li>
+	 * </ul>
+	 */
+	static final List<String> INVENTORY = List.of(
+		// 依物品屬性從箱子精準取物；換護甲時舊的回背包
+		"chest_take_by_attr", "equip_armor_swap",
+		// 材料在副手也照常存放、丟棄、放置與熔煉
+		"offhand_materials",
+		// 合成依堆疊上限分批，數量正確
+		"craft_in_batches",
+		// 存放只用自己的箱子、同類併在一起、空箱收雜物，隨身物品與 keep 留著，別人的箱子不動
+		"deposit_sorts_into_own_chests",
+		// 熔爐：從背包放下、暫停後重開、放好料就結束不等燒完，之後收成品與經驗、收完不再登記
+		"smelt_resume_after_pause",
+		// 站台用真的容器做出原版的產物：釀造、鐵砧(合書、修補、改名、太貴拒絕)、砂輪(拆附魔得經驗、合修)、
+		// 鍛造紋飾(沒有產物時東西收回)、附魔(書櫃決定上限、等級不足拒絕)
+		"brew", "anvil", "grindstone", "smithing_trim", "enchant",
+		// 切石機成品只放得下一部分時停下，多的不丟在地上
+		"stonecut_full_result",
+		// 告示牌：放下時自動開的編輯畫面關掉、兩面分開寫、上蠟與別人的拒寫；書：分頁、接著寫、署名後伺服器上的內容
+		"write_sign_and_book",
+		// 讀講台上的書(讀完關畫面)與背包裡的成書(分頁)
+		"read_lectern_and_book",
+		// 跟村民交易：清單、換到材料不夠為止、沒貨拒絕、畫面關掉
+		"trade_villager");
+
 	/** {@code -PtestCase} 裡代表整份題庫的名稱。 */
 	static final Map<String, List<String>> GROUPS = Map.of(
 		"@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK,
@@ -103,9 +160,7 @@ final class TaskAcceptance {
 			"creeper", "evoker", "blaze_combat_fire", "breath", "perch", "hunt_keeps_target", "defense_no_scaffold"),
 		"@reflex", List.of("eat_while_walking", "eat_pauses_digging_walk", "fall_keeps_task", "totem_refill",
 			"lava_avoid_no_path", "extinguish_small_fire", "retreat", "resume_home", "paused_no_reflex", "movement_handoff_releases_keys"),
-		"@inventory", List.of("chest_take_by_attr", "offhand_materials", "equip_armor_swap", "craft_in_batches",
-			"deposit_sorts_into_own_chests", "smelt_resume_after_pause", "brew", "anvil", "grindstone", "smithing_trim",
-			"enchant", "stonecut_full_result", "write_sign_and_book", "read_lectern_and_book", "trade_villager"),
+		"@inventory", INVENTORY,
 		"@ownership", List.of("protect_others_blocks", "own_block_lifecycle", "stale_ownership", "placement_confirmation_window",
 			"stale_update_before_ack", "path_keeps_own_wall", "path_keeps_own_natural_wall", "mine_respects_friend_wall"),
 		"@session", List.of("loads", "pause_stops", "pause_cancels_bow", "end_session_handback", "task_result_overflow",

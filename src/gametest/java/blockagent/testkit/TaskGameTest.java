@@ -1556,7 +1556,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] livestock 進 5x5 圍欄略過冷卻牛、成功繁殖生出小牛並關門");
 	}
 
-	/** livestock(action=breed) 事前檢查：不支援的動物、成年不足 2 隻、食物不足 2 個都直接拒絕不開門。 */
+	/**
+	 * livestock(action=breed) 事前檢查：不支援的動物、成年不足 2 隻、食物不足 2 個都直接拒絕不開門。
+	 * 這些是工具層的開工前檢查，離線流程測試直接建任務、不經工具層。
+	 */
 	private void livestockBreedPrecheck(TestKit k, BlockPos c) {
 		fivePen(k, c, true);
 		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
@@ -1577,7 +1580,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] livestock breed 事前檢查正確擋下不支援種類、缺牛與缺糧");
 	}
 
-	/** livestock：圍欄沒有柵欄門而自己在外面，直接回 PATH_BLOCKED，不墊方塊翻進去。 */
+	/**
+	 * livestock：圍欄沒有柵欄門而自己在外面，直接回 PATH_BLOCKED，不墊方塊翻進去。
+	 * 這是工具層的開工前檢查，離線流程測試直接建任務、不經工具層。
+	 */
 	private void livestockNoGate(TestKit k, BlockPos c) {
 		fivePen(k, c, false);
 		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, 0)));
@@ -1669,6 +1675,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	/**
 	 * 對幾格外的羊用剪刀：走過去剪，把掉在旁邊的羊毛撿起來才算完成。
 	 * 簡化：羊沒有 AI，站著不動；平地、沒有圍欄。
+	 * 走近、只按一下、撿回掉落物另由離線的 {@code UseEntityTaskFlowTest} 驗(那裡的羊毛落在羊那一格)；這裡守原版的剪毛與噴出去的羊毛。
 	 */
 	private void shearCollectsWool(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -1727,6 +1734,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	/**
 	 * 沒有斧頭也能挖原木，但先提醒。
 	 * 簡化：只有一塊原木，不是一棵樹(沒有樹葉、沒有其他原木)。
+	 * 這是工具層的提醒，離線流程測試直接建任務、不經工具層。
 	 */
 	private void mineLogWithoutAxe(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -2753,7 +2761,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop");
 		return min;
 	}
-	/** 平地上的定距水池；近池架高、下池與地面相接。拋竿和咬鉤皆使用原版。 */
+	/**
+	 * 平地上的定距水池；近池架高、下池與地面相接。拋竿和咬鉤皆使用原版。
+	 * 只走到拋得到的岸邊另由離線的 {@code FishTaskFlowTest} 驗；這裡守原版的浮標落點、咬鉤與漁獲飛回背包。
+	 */
 	private void fishReachableShore(TestKit k, BlockPos c) {
 		BlockPos suspended = c.offset(0, 6, -2), accessible = c.offset(11, -1, 0);
 		k.give("fishing_rod", 1);
@@ -3102,6 +3113,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 1. NOT_FOUND 提示依目標類型分流：礦石引導用 dig_tunnel，地表資源才建議 search=true。
 	 * 2. mine(search=true) 在地表找不到半徑 48 格內目標時，沿水平探索航點走出並找到、採收超過 48 格外的地表方塊。
 	 * 簡化：在平地往東鋪一條 3 格寬步道至 +56 格，於 +53/+54 放兩格紅沙(超過 48 格掃描半徑)。
+	 * 找不到時的提示來自工具層，search 往外探索沒有離線案例。
 	 */
 	private void mineSearchExploresSurface(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
