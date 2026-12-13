@@ -56,7 +56,11 @@ class FarmTaskFlowTest {
 
 		/** 照工具的做法：整地檢查、灌溉規劃、找圍欄，再開始任務。 */
 		void start() {
-			var survey = FarmTask.survey(h.kit, c.level, CELL, CELL);
+			start(CELL, CELL);
+		}
+
+		void start(BlockPos from, BlockPos to) {
+			var survey = FarmTask.survey(h.kit, c.level, from, to);
 			var irrigation = FarmTask.irrigation(h.kit, c.mc, survey);
 			var fences = FarmTask.fences(c.level, survey, c.player.blockPosition());
 			task = new FarmTask(h.kit, c.level, survey, irrigation, Items.WHEAT_SEEDS, fences);
@@ -146,24 +150,108 @@ class FarmTaskFlowTest {
 		assertEquals(List.of("t1" + HOE), f.c.sent, "沒等到回應不重送、也不播種");
 	}
 
-	/**
-	 * 伺服器拒絕鋤地、兩格的回送與 ack 在同一個 tick 到：鋤地的等待只看上方那格的回送有沒有到，
-	 * 地面被改回泥土要到播種前才發現，於是補鋤一次、試著播種，最後以播不下去回報。
-	 */
+	/** ack 比兩格的回送晚到：上方那格已經回送，地面仍是沒結算的預測，等到 ack 才播種。 */
 	@Test
-	void tillingTheServerRefusesIsTriedOnceMoreThenTheCellIsSkipped() {
+	void tillingWaitsForTheAckBeforeSowing() {
 		Field f = new Field();
-		f.c.refuse(CELL);
+		f.c.ackDelay = 4;
 		f.start();
+
+		f.h.ticks(7);
+		assertEquals(List.of("t1" + HOE), f.c.sent, "回送(t4)到了、ack(t8)還沒到，不播種");
+
+		Event done = f.finish(40);
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertEquals(List.of("t1" + HOE, "t8" + SEEDS), f.c.sent);
+	}
+
+	/** 伺服器拒絕鋤地：等 ack 把客戶端預測的耕地結算回泥土，這一格以鋤不了略過，不再鋤也不播種(ack 和回送同時到或晚到都一樣)。 */
+	@Test
+	void tillingTheServerRefusesIsSkippedAsUntillable() {
+		for (int ackDelay : new int[]{0, 4}) {
+			Field f = new Field();
+			f.c.ackDelay = ackDelay;
+			f.c.refuse(CELL);
+			f.start();
+
+			Event done = f.finish(200);
+
+			assertEquals("task_done", done.type());
+			assertTrue(done.text().contains("planted=0/1"), done.text());
+			assertTrue(done.text().contains("untillable=2,63,0"), done.text());
+			assertFalse(done.text().contains("not_planted"), done.text());
+			assertEquals(List.of("t1" + HOE), f.c.sent, "ackDelay=" + ackDelay);
+			assertTrue(f.c.clientBlock(CELL).is(Blocks.DIRT), "ack 把客戶端的預測結算回泥土");
+			assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
+			FakeClient.release();
+		}
+	}
+
+	/** 鋤好、伺服器確認之後耕地乾掉退回泥土(原版沒水的耕地會自己退回)：播種被拒絕後補鋤一次再播，照常算種下。 */
+	@Test
+	void farmlandThatDriesBackToDirtBeforeSowingIsTilledOnceMore() {
+		Field f = new Field();
+		f.start();
+		f.h.ticks(4);
+		assertEquals(List.of("t1" + HOE, "t4" + SEEDS), f.c.sent);
+		f.c.serverSets(CELL, Blocks.DIRT.defaultBlockState());
 
 		Event done = f.finish(200);
 
 		assertEquals("task_done", done.type());
-		assertTrue(done.text().contains("planted=0/1"), done.text());
-		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
-		assertEquals(List.of("t1" + HOE, "t4" + HOE, "t7" + SEEDS), f.c.sent);
-		assertTrue(f.c.clientBlock(CELL).is(Blocks.DIRT), "ack 把客戶端的預測結算回泥土");
-		assertTrue(f.c.serverBlock(CROP).isAir());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertEquals(4, f.c.sent.size(), f.c.sent.toString());
+		assertEquals(List.of(HOE, SEEDS), f.c.sent.subList(2, 4).stream().map(s -> s.substring(s.indexOf(' '))).toList(),
+			"播種被拒絕後補鋤一次、再播一次");
+		assertTrue(f.c.serverBlock(CELL).is(Blocks.FARMLAND));
+		assertTrue(f.c.serverBlock(CROP).is(Blocks.WHEAT));
+	}
+
+	/** 一排六格(0..5, 63, -1)，鋤頭搆得到的要走過去。 */
+	private static final BlockPos ROW_FROM = new BlockPos(0, 63, -1), ROW_TO = new BlockPos(5, 63, -1);
+
+	private static String hoeOn(int x) {
+		return " use iron_hoe on " + x + ", 63, -1 up";
+	}
+
+	/** 整排都被伺服器拒絕鋤地：連續到門檻就當成這裡不准鋤地結案，不再走去鋤其餘的格子。 */
+	@Test
+	void tillingRefusedOnSeveralCellsInARowEndsTheTask() {
+		Field f = new Field();
+		f.c.ticksPerBlock = 5;
+		for (int x = ROW_FROM.getX(); x <= ROW_TO.getX(); x++) f.c.refuse(new BlockPos(x, 63, -1));
+		f.start(ROW_FROM, ROW_TO);
+
+		Event failed = f.finish(400);
+
+		assertEquals("task_failed", failed.type());
+		assertTrue(failed.text().contains("code=INVALID_ARGUMENT"), failed.text());
+		assertTrue(failed.text().contains("planted=0/6"), failed.text());
+		assertTrue(failed.text().contains("untillable=0,63,-1;1,63,-1;2,63,-1"), failed.text());
+		assertTrue(failed.text().contains(FarmTask.UNTILLABLE_IN_ROW + " cells in a row"), failed.text());
+		assertTrue(failed.text().contains("hint=tilling is likely not allowed here"), failed.text());
+		List<String> hoes = f.c.sent.stream().filter(s -> s.contains("iron_hoe")).toList();
+		assertEquals(FarmTask.UNTILLABLE_IN_ROW, hoes.size(), "只鋤到門檻那一格：" + f.c.sent);
+		assertEquals(f.c.sent.size(), hoes.size(), "沒有播種：" + f.c.sent);
+	}
+
+	/** 中間有一格鋤成就重新計數：拒絕、拒絕、成、拒絕、拒絕、成，做完整排。 */
+	@Test
+	void aSuccessfulTillingInBetweenRestartsTheRefusalCount() {
+		Field f = new Field();
+		f.c.ticksPerBlock = 5;
+		for (int x : new int[]{0, 1, 3, 4}) f.c.refuse(new BlockPos(x, 63, -1));
+		f.start(ROW_FROM, ROW_TO);
+
+		Event done = f.finish(800);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=2/6 "), done.text());
+		assertTrue(done.text().contains("untillable=0,63,-1;1,63,-1;3,63,-1;4,63,-1"), done.text());
+		for (int x = ROW_FROM.getX(); x <= ROW_TO.getX(); x++) {
+			int at = x;
+			assertTrue(f.c.sent.stream().anyMatch(s -> s.endsWith(hoeOn(at))), "每一格都鋤過：" + f.c.sent);
+		}
 	}
 
 	@Test
@@ -333,9 +421,9 @@ class FarmTaskFlowTest {
 		assertEquals(List.of("t1" + SEEDS, "t22" + SEEDS), f.c.sent);
 	}
 
-	/** 現有行為：格子上已經有要種的作物就算這一格完成，不分是誰種的；作物不記成自己的。 */
+	/** 被接管期間別人在這一格種了同一種作物：不算自己種下，以 others 回報；不出手、作物不記成自己的。 */
 	@Test
-	void cropSomeoneElsePlantedWhileTakenOverCountsAsDoneButIsNotOwned() {
+	void cropSomeoneElsePlantedWhileTakenOverIsReportedAsOthers() {
 		Field f = new Field().ownFarmland();
 		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
 		f.start();
@@ -346,7 +434,9 @@ class FarmTaskFlowTest {
 
 		Event done = f.finish(200);
 
-		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertEquals("task_done", done.type());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=0/1 "), done.text());
+		assertTrue(done.text().contains("others=2,63,0"), done.text());
 		assertTrue(f.c.sent.isEmpty());
 		assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
 		assertFalse(f.h.kit.guard.isOwned(f.c.level, CROP));
@@ -436,13 +526,60 @@ class FarmTaskFlowTest {
 
 		// 客戶端預測出的水被伺服器改回空氣：不算放好，那一格的田記成缺水
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=0/1 water_missed=1 dry=8 "), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=0/1 water_hole=3,63,0 water_missed=1 dry=8 "), done.text());
 		assertFalse(done.text().contains("water_placed"), done.text());
-		// 挖出來的土掉在洞底撿不到，身上沒有土可以填，洞留著並回報
-		assertTrue(done.text().contains(" water_hole=3,63,0 "), done.text());
+		// 挖出來的土掉在洞底撿不到，身上沒有土可以填，洞留著並回報(只列一次)
+		assertEquals(1, done.text().split("water_hole=", -1).length - 1, done.text());
 		assertTrue(f.c.serverBlock(DryField.WELL).isAir());
 		assertTrue(f.c.serverBlock(DryField.SOURCE).is(Blocks.WATER), "伺服器上的水源沒被撈走");
 	}
+
+	/** 洞挖好、倒水還沒等到伺服器回報時被取消：停在當下，不撿洞底的土、不補洞、不再出手；回報列出開著的洞。 */
+	@Test
+	void cancelledWhileThePourIsPendingLeavesTheHoleAndReportsIt() {
+		DryField f = new DryField();
+		f.c.refuseBuckets = true;
+		f.start();
+		f.h.ticks(95);
+		assertEquals("t94 use_item water_bucket MAIN_HAND", f.c.sent.getLast(), "倒水剛送出");
+
+		f.h.runner.cancel("stopped by the user");
+		List<String> before = List.copyOf(f.c.sent);
+		Event ended = f.finish(1);
+		f.h.ticks(SETTLE_TICKS);
+
+		assertEquals("task_cancelled", ended.type());
+		assertTrue(ended.text().contains(" water_hole=3,63,0 "), ended.text());
+		assertTrue(ended.text().contains(" pos="), "人在哪裡看位置：" + ended.text());
+		assertEquals(before, f.c.sent, "取消後不再出手");
+		assertTrue(f.c.serverBlock(DryField.WELL).isAir(), "洞留著");
+		assertEquals(List.of(DryField.WELL), f.c.dropsOnGround(), "挖出來的土(伺服器在取消後才處理到那一下)留在洞底，沒去撿");
+	}
+
+	/** 倒水被拒絕、洞填不回去之後逾時：一樣停在當下，回報列出開著的洞。 */
+	@Test
+	void timedOutAfterTheRefusedPourLeavesTheHoleAndReportsIt() {
+		DryField f = new DryField();
+		f.c.refuseBuckets = true;
+		f.start();
+		f.h.ticks(100);
+		assertTrue(f.task.progress().contains("water=0/1"), f.task.progress());
+
+		f.h.expire(f.task);
+		Event ended = f.finish(1);
+		List<String> before = List.copyOf(f.c.sent);
+		f.h.ticks(SETTLE_TICKS);
+
+		assertEquals("task_failed", ended.type());
+		assertTrue(ended.text().contains("code=TIMEOUT"), ended.text());
+		assertTrue(ended.text().contains(" water_hole=3,63,0 "), ended.text());
+		assertEquals(before, f.c.sent, "逾時後不再出手");
+		assertTrue(f.c.serverBlock(DryField.WELL).isAir(), "洞留著");
+		assertEquals(List.of(DryField.WELL), f.c.dropsOnGround(), "掉落物留著");
+	}
+
+	/** 結案後再看多久有沒有多餘的動作(比單次確認的期限長)。 */
+	private static final int SETTLE_TICKS = blockagent.core.OwnershipLedger.CONFIRM_TICKS * 2;
 
 	@Test
 	void aPourTheServerRefusesIsFilledBackWithSpareDirtAndPlanted() {

@@ -122,6 +122,11 @@ public final class TaskHarness {
 		return runner.start(task, false, "");
 	}
 
+	/** 把任務的期限縮到現在：下一個 tick 照正式的逾時流程結案(設定檔的期限以分鐘計，測試不必真的等那麼久)。 */
+	public void expire(Task task) {
+		task.timeoutTicks = 0;
+	}
+
 	/** 過一個 tick：排程器推進目前的任務。 */
 	public void tick() {
 		tick++;
