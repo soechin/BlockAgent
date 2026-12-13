@@ -33,7 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 玩家拿著剪刀站在欄外。世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗剪毛時進出門的順序與停在門外、宰殺的跳劈節奏與留下的數量、門開著時溜出去的回報 {@code escaped}，
- * 以及繁殖以伺服器的愛心確認餵成(還在冷卻的沒有愛心就略過、第一隻沒了就不配)。
+ * 以及繁殖以伺服器的愛心確認餵成(還在冷卻的沒有愛心就略過、第一隻沒了就不配)；
+ * 開工就在欄裡時不碰門、收工從裡面關門，出了門後被接手不再進出，一隻都沒剪到照樣關門以失敗結案，
+ * 羊毛飛出柵欄撿不到時回報 {@code drops_left}。
  * 羊不會自己動、沒有求偶，剪毛、受傷與餵食的反應(愛心見 {@link FakeClient#loveHearts})由測試給，tick 只代表替身；
  * 沒有生出幼崽(只影響回報的 {@code babies_left})。原版動物 AI、求偶生出幼崽、L 形畜欄、被傳送走後走回來由驗收題庫 {@code @livestock} 守。
  */
@@ -103,10 +105,15 @@ class LivestockTaskFlowTest {
 		}
 
 		void start(LivestockTask.Action action, int wanted, int keep) {
+			start(action, wanted, keep, false);
+		}
+
+		/** {@code inside}：開工時玩家已經在畜欄裡。 */
+		void start(LivestockTask.Action action, int wanted, int keep, boolean inside) {
 			var located = Pens.locate(c.level, HerdPlan.Pen.between(4, 64, -1, 6, 64, 1));
 			Pens.Pen pen = Pens.inspect(c.level, located.pen(), c.player.blockPosition());
 			task = new LivestockTask(h.kit, c.level, "minecraft:sheep", pen, action, wanted, keep,
-				null, null, false, LivestockTask.animalsInside(c.mc, pen));
+				null, null, inside, LivestockTask.animalsInside(c.mc, pen));
 			assertTrue(h.start(task).isOk());
 		}
 
@@ -270,5 +277,89 @@ class LivestockTaskFlowTest {
 			"t32 use wheat on 3, 64, 0 east", "t47 use wheat on 3, 64, 0 up"), y.c.sent);
 		assertEquals(3, y.c.count(Items.WHEAT));
 		assertTrue(second.isAlive());
+	}
+	/** 開工時人已經在畜欄裡、門開著：開工時不碰門，先剪完兩隻，收工時才從裡面把門關上，人留在欄裡。 */
+	@Test
+	void startingInsideThePenShearsFirstAndOnlyClosesTheGateFromInside() {
+		Yard y = new Yard();
+		y.c.block(GATE, y.c.serverBlock(GATE).setValue(FenceGateBlock.OPEN, true));
+		y.c.standAt(4.5, 64, 0.5);
+		y.start(LivestockTask.Action.SHEAR, 2, 0, true);
+
+		Event done = y.finish(400);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" sheared=2 requested=2 picked=white_wool:2 "), done.text());
+		List<String> gate = y.c.sent.stream().filter(op -> op.contains("on 3, 64, 0")).toList();
+		assertEquals(1, gate.size(), "只在收工時關一次門：" + y.c.sent);
+		List<String> shears = y.c.sent.stream().filter(op -> op.contains("interact sheep")).toList();
+		assertTrue(y.c.sent.indexOf(gate.getFirst()) > y.c.sent.indexOf(shears.getLast()), "剪完才關門：" + y.c.sent);
+		assertFalse(y.gateOpen());
+		BlockPos at = y.c.player.blockPosition();
+		assertTrue(at.getX() >= 4 && at.getX() <= 6 && Math.abs(at.getZ()) <= 1, "人還在欄裡：" + at);
+	}
+
+	/**
+	 * 剪完出了門、關門那一下剛送出就被反射接手，接手期間伺服器關好了門：交還後人在外面、門關著，不再進出，直接結案。
+	 * 收工時「人在欄外、門關著就不出門」那個判斷拿掉也一樣過：{@code PenDoor.cross} 已經在那一側時只關門，門關著就什麼都不做。
+	 */
+	@Test
+	void aTakeoverAfterLeavingDoesNotGoThroughTheGateAgain() {
+		Yard y = new Yard();
+		y.start(LivestockTask.Action.SHEAR, 2, 0);
+		for (int i = 0; i < 400 && y.c.sent.stream().filter(op -> op.contains("on 3, 64, 0")).count() < 4; i++) y.h.tick();
+		assertTrue(y.h.runner.hasActiveTask(), "關門那一下剛送出，還沒結案");
+		y.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		y.h.ticks(20);
+		assertFalse(y.gateOpen(), "伺服器在接手期間關好了門");
+		int before = y.c.sent.size();
+		y.h.reflexEnds();
+
+		Event done = y.finish(100);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" sheared=2 requested=2 "), done.text());
+		assertEquals(before, y.c.sent.size(), "交還後沒有再開門：" + y.c.sent);
+		assertFalse(y.gateOpen());
+	}
+
+	/** 進了畜欄後兩隻羊都被別人剪掉了：一隻都沒剪到，照樣出來關門，以失敗結案。 */
+	@Test
+	void shearingNoneEndsAsAFailureAfterClosingTheGate() {
+		Yard y = new Yard();
+		y.c.eachTick(() -> {
+			if (y.c.sent.stream().filter(op -> op.contains("on 3, 64, 0")).count() >= 2) y.flock.forEach(sheep -> sheep.setSheared(true));
+		});
+		y.start(LivestockTask.Action.SHEAR, 2, 0);
+
+		Event failed = y.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("code=PATH_BLOCKED"), failed.text());
+		assertTrue(failed.text().contains("| sheared none; sheared=0 requested=2 "), failed.text());
+		assertTrue(y.c.sent.stream().noneMatch(op -> op.contains("interact")), y.c.sent.toString());
+		assertFalse(y.gateOpen());
+		assertEquals(new BlockPos(2, 64, 0), y.c.player.blockPosition());
+	}
+
+	/** 一隻羊的羊毛噴過柵欄、落在欄外兩格處：從欄裡撿不到，不繞出去追，回報 {@code drops_left} 與那一格。 */
+	@Test
+	void woolThatFliesOverTheFenceIsReportedAsDropsLeft() {
+		Yard y = new Yard();
+		Sheep over = y.flock.get(1);
+		y.c.whenUsed(over, held -> {
+			if (!held.is(Items.SHEARS) || over.isSheared()) return;
+			over.setSheared(true);
+			y.c.dropAt(new ItemStack(wool(), 1), new BlockPos(5, 64, 3));
+		});
+		y.start(LivestockTask.Action.SHEAR, 2, 0);
+
+		Event done = y.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" sheared=2 requested=2 picked=white_wool:1 "), done.text());
+		assertTrue(done.text().contains(" drops_left=5,64,3"), done.text());
+		assertEquals(List.of(new BlockPos(5, 64, 3)), y.c.dropsOnGround());
+		assertFalse(y.gateOpen());
 	}
 }
