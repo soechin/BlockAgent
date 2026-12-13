@@ -8,6 +8,7 @@ import blockagent.game.Inv;
 import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -42,6 +43,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
@@ -50,6 +52,7 @@ import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gotoArgs;
 import static blockagent.testkit.TestKit.mark;
 import static blockagent.testkit.TestKit.since;
+import static blockagent.testkit.TestKit.untilDone;
 
 /**
  * 工作類工具：goto、mine、follow、clear_area、build_blueprint、build_wall、place_block、種田收成、dig_tunnel，以及挑工具；
@@ -89,6 +92,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("till_refills_bucket", this::tillRefillsBucket);
 			arena.test("till_skips_leaking_well", this::tillSkipsLeakingWell);
 			arena.test("till_restores_well_after_rejected_water", this::tillRestoresWellAfterRejectedWater);
+			arena.test("till_reports_refused_tilling", this::tillReportsRefusedTilling);
+			arena.test("till_stops_after_refused_tilling_in_a_row", this::tillStopsAfterRefusedTillingInARow);
 			arena.test("till_preserves_flowing_water_supply", this::tillPreservesFlowingWaterSupply);
 			arena.test("till_skips_refill_when_inventory_full", this::tillSkipsRefillWhenInventoryFull);
 			arena.test("till_resumes_after_takeover", this::tillResumesAfterTakeover);
@@ -771,6 +776,75 @@ public class TaskGameTest implements FabricClientGameTest {
 		} finally {
 			reject.set(false);
 		}
+	}
+
+	/** 伺服器端拒絕鋤地的手段(同出生點保護或領地外掛在伺服器擋下點擊)：客戶端照原版預測，伺服器不改世界，照常回送與 ack。 */
+	private static final class RefuseTilling implements AutoCloseable {
+		final AtomicBoolean on = new AtomicBoolean(true);
+		final AtomicInteger hoes = new AtomicInteger();
+		final AtomicInteger seeds = new AtomicInteger();
+
+		RefuseTilling() {
+			// Fabric 的事件註冊後拿不掉：收尾時關掉開關，之後的情境照常
+			UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+				if (!on.get() || !(world instanceof ServerLevel)) return InteractionResult.PASS;
+				ItemStack held = player.getItemInHand(hand);
+				if (held.is(Items.WHEAT_SEEDS)) seeds.incrementAndGet();
+				if (!held.is(net.minecraft.tags.ItemTags.HOES)) return InteractionResult.PASS;
+				hoes.incrementAndGet();
+				return InteractionResult.FAIL;
+			});
+		}
+
+		@Override
+		public void close() {
+			on.set(false);
+		}
+	}
+
+	/**
+	 * 伺服器拒絕鋤一格：等客戶端預測的耕地被 ack 結算回泥土，以 untillable 略過，只鋤一次、不播種、種子不少。
+	 * 簡化：一格泥土田，旁邊沒水(照常回報缺水)。
+	 */
+	private void tillReportsRefusedTilling(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos cell = c.offset(0, -1, 2);
+		k.setBlock(cell.below(), Blocks.STONE.defaultBlockState());
+		k.setBlock(cell, Blocks.DIRT.defaultBlockState());
+		k.setBlock(cell.above(), Blocks.AIR.defaultBlockState());
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 4);
+		try (RefuseTilling refuse = new RefuseTilling()) {
+			String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+				args("from", blockagent.game.Fmt.pos(cell), "to", blockagent.game.Fmt.pos(cell), "seed", "wheat_seeds")), 30);
+			check(text.contains("task_done:") && text.contains("planted=0/1") && text.contains("untillable=" + blockagent.game.Fmt.pos(cell))
+				&& !text.contains("not_planted"), "伺服器拒絕鋤地應以 untillable 略過：" + text);
+			check(refuse.hoes.get() == 1 && refuse.seeds.get() == 0, "只鋤一次、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
+			check(k.server.computeOnServer(s -> s.overworld().getBlockState(cell).is(Blocks.DIRT)
+				&& Inv.count(k.me(s), Items.WHEAT_SEEDS) == 4), "地面仍是泥土、種子不少：" + text);
+			check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(cell).is(Blocks.DIRT)), "客戶端的預測應結算回泥土");
+		}
+		System.out.println("[ok] till_and_plant 伺服器拒絕鋤地時以 untillable 略過");
+	}
+
+	/** 整排都被伺服器拒絕鋤地：連續到門檻就當成這裡不准鋤地結案，不再去鋤其餘的格子。簡化：一排五格泥土田，旁邊沒水。 */
+	private void tillStopsAfterRefusedTillingInARow(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		BlockPos from = c.offset(-2, -1, 2), to = c.offset(2, -1, 2);
+		k.cmd("fill " + TestKit.pos(from.below()) + " " + TestKit.pos(to.below()) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:dirt");
+		k.cmd("fill " + TestKit.pos(from.above()) + " " + TestKit.pos(to.above()) + " minecraft:air");
+		k.give("minecraft:stone_hoe", 1);
+		k.give("minecraft:wheat_seeds", 5);
+		try (RefuseTilling refuse = new RefuseTilling()) {
+			String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+				args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 45);
+			check(text.contains("task_failed:") && text.contains("code=INVALID_ARGUMENT") && text.contains("planted=0/5"),
+				"連續被拒絕鋤地應以 INVALID_ARGUMENT 結案：" + text);
+			check(refuse.hoes.get() == blockagent.game.tasks.gather.FarmTask.UNTILLABLE_IN_ROW && refuse.seeds.get() == 0,
+				"鋤地次數應等於門檻、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
+		}
+		System.out.println("[ok] till_and_plant 連續被拒絕鋤地時提早結案");
 	}
 
 	/** 指令準備平地、水道與獨立水源。較近的水源在保濕範圍外，但它流出的水能保濕。 */

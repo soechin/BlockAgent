@@ -254,6 +254,26 @@ class FarmTaskFlowTest {
 		}
 	}
 
+	/** 本來就是自己耕地的格子種下了也算這裡准動：拒絕、已是耕地種成、拒絕、拒絕、其餘正常，做完整排。 */
+	@Test
+	void sowingAnExistingFarmlandCellAlsoRestartsTheRefusalCount() {
+		Field f = new Field();
+		f.c.ticksPerBlock = 5;
+		BlockPos farmland = new BlockPos(1, 63, -1);
+		f.c.block(farmland, Blocks.FARMLAND);
+		f.h.kit.tracker.markOwned(farmland, Blocks.FARMLAND.defaultBlockState());
+		for (int x : new int[]{0, 2, 3}) f.c.refuse(new BlockPos(x, 63, -1));
+		f.start(ROW_FROM, ROW_TO);
+
+		Event done = f.finish(800);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=3/6 "), done.text());
+		assertTrue(done.text().contains("untillable=0,63,-1;2,63,-1;3,63,-1"), done.text());
+		assertFalse(f.c.sent.stream().anyMatch(s -> s.endsWith(hoeOn(1))), "已是耕地的格子不鋤：" + f.c.sent);
+		for (int x : new int[]{4, 5}) assertTrue(f.c.sent.stream().anyMatch(s -> s.endsWith(hoeOn(x))), "其餘格子照常鋤：" + f.c.sent);
+	}
+
 	@Test
 	void sowingTheServerRefusesIsReportedAsNotPlanted() {
 		Field f = new Field().ownFarmland();
@@ -440,6 +460,24 @@ class FarmTaskFlowTest {
 		assertTrue(f.c.sent.isEmpty());
 		assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
 		assertFalse(f.h.kit.guard.isOwned(f.c.level, CROP));
+	}
+
+	/** 反向：被接管期間伺服器確認了自己先前送出的播種(作物已在帳本名下)，交還後照常算種下、不再出手、不回 others。 */
+	@Test
+	void ownCropConfirmedWhileTakenOverIsCountedAsPlanted() {
+		Field f = new Field().ownFarmland();
+		f.start();
+		f.h.ticks(1);
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.h.ticks(20);
+		assertTrue(f.h.kit.guard.isOwned(f.c.level, CROP), "被接管期間伺服器已確認，作物記在自己名下");
+		f.h.reflexEnds();
+
+		Event done = f.finish(200);
+
+		assertTrue(done.text().startsWith("task=till_and_plant planted=1/1 "), done.text());
+		assertFalse(done.text().contains("others"), done.text());
+		assertEquals(List.of("t1" + SEEDS), f.c.sent);
 	}
 
 	@Test

@@ -66,7 +66,8 @@ final class TaskAcceptance {
 	static final Map<String, List<String>> GROUPS = Map.of(
 		"@build", BUILD, "@mine", MINE, "@herd", HERD, "@livestock", LIVESTOCK,
 		"@farm", List.of("farm_melon", "till_clears_grass_and_waters", "till_refills_bucket", "till_skips_leaking_well",
-			"till_restores_well_after_rejected_water", "till_preserves_flowing_water_supply", "till_skips_refill_when_inventory_full",
+			"till_restores_well_after_rejected_water", "till_reports_refused_tilling", "till_stops_after_refused_tilling_in_a_row",
+			"till_preserves_flowing_water_supply", "till_skips_refill_when_inventory_full",
 			"till_resumes_after_takeover", "plant_sugar_cane_water", "plant_dark_oak_2x2", "plant_repairs_2x2",
 			"plant_nether_wart_soil", "plant_cactus_walks_and_steps_aside", "harvest_columns_keep_base", "harvest_berries_and_wart",
 			"harvest_cactus_keeps_base", "harvest_resumes_after_takeover", "farm_fenced_field_through_gate"),
