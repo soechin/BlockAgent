@@ -65,7 +65,7 @@ import java.util.concurrent.CompletableFuture;
  * 回報的座標都是地面那一格。田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  * <p>
  * 只算自己種下而且伺服器確認的作物：鋤地被伺服器拒絕的格子回報 {@code untillable}，格子上已經有別人種的作物回報 {@code others}。
- * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
+ * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了、中間沒有一格種下(本來就是耕地的格子種下也算)，就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
  * <p>
  * 收拾只在流程走完時做(撿掉落物、出柵欄)。被取消或逾時就停在當下：不撿掉落物、不出柵欄、不補挖好的洞，留下的東西由 AI 看回報與周遭處理；
  * 開著的洞列在進度的 {@code water_hole}(結案回報都帶進度)，人在不在柵欄裡看回報的 {@code pos}。
@@ -119,11 +119,11 @@ public final class FarmTask extends Task {
 	/** 撿一個掉落物最多 3 秒，撿不到就留著(同 harvest 站旁邊撿的時限)。 */
 	private static final int SWEEP_ITEM_TICKS = HarvestTask.SIDE_PICKUP_MAX_TICKS;
 	/**
-	 * 連續幾格鋤不了(中間沒有一格鋤成)就整個結案。伺服器拒絕鋤地多半是整片都不准動(出生點保護、領地外掛)，不必每一格都走過去試。
+	 * 連續幾格鋤不了(中間沒有一格種下)就整個結案。伺服器拒絕鋤地多半是整片都不准動(出生點保護、領地外掛)，不必每一格都走過去試。
 	 * 設計取捨，沒有量過：3 格大致排除單格的偶然(那格被別人動過、一下封包遺失)；代價是田裡剛好連著 3 格不准鋤、後面的卻可以時會提早結案，
 	 * 要 AI 換範圍重下。伺服器完全不回應時每格要等滿確認期限({@code OwnershipLedger.CONFIRM_TICKS})，3 格約 15 秒。
 	 */
-	static final int UNTILLABLE_IN_ROW = 3;
+	public static final int UNTILLABLE_IN_ROW = 3;
 	/** 收尾撿東西合計最多 20 秒。量測(4 個種田情境共 20 次收尾，10 倍速)：最久 155 tick，沒有一次到期；期限約是最久的 2.5 倍。 */
 	private static final int SWEEP_TICKS = 400;
 
@@ -284,7 +284,7 @@ public final class FarmTask extends Task {
 	private int idx;
 	private int doneCount;
 	private int cleared;
-	/** 從上一次鋤成以來，連續幾格鋤不了。 */
+	/** 從上一次種下一格以來，連續幾格鋤不了。 */
 	private int untillableInRow;
 	private int waterPlaced;
 	private int waterMissed;
@@ -637,13 +637,12 @@ public final class FarmTask extends Task {
 		BlockPos cell = cur();
 		Step round = Steps.seq(
 			route.walk(Goals.near(cell, 2), cell.above(), m -> Reach.canReach(m.player, cell), _ -> cannot(UNREACHABLE)),
-			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> {
-				Step hoe = till(kit, level, cell);
-				return hoe == null ? null : Steps.seq(hoe, Steps.run(_ -> untillableInRow = 0));
-			}), Steps.defer(() -> sow(cell)),
+			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> till(kit, level, cell)), Steps.defer(() -> sow(cell)),
 			// 作物已經在那裡、不是自己種的(被接管或等回送時別人種下)：不算種下，記成別人的
 			_ -> kit.guard.isOwned(level, cell.above()) ? Outcome.OK : cannot(OTHERS),
 			Steps.run(_ -> {
+				// 伺服器接受了這一格的動作，這裡准動
+				untillableInRow = 0;
 				doneCount++;
 				planted.add(cell);
 				markProgress();
