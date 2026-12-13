@@ -65,10 +65,15 @@ public final class DigTunnelTask extends Task {
 	private static final int DIRECT_ENTER_TICKS = 40;
 	/**
 	 * 導航最多走 6 秒，到不了就停下，改回直接往前頂。照走路每 tick 約 0.22 格({@code Survival.WALK_SPEED})夠走 26 格，
-	 * 下一格就在面前，這是留給繞路的。沒有遊戲測試會走到這一段(docs/REVIEW.md R123)：直接走進下一格在 399 步裡沒有失敗過。
+	 * 下一格就在面前，這是留給繞路、挖開擋路的方塊與算路的。離線量測({@code DigTunnelTaskFlowTest}，替身沒有 Baritone 算路的時間)：
+	 * 規劃後掉進頭部那格的礫石，導航挖開(18 tick)再走進去共 22 tick；真的導航另加算路，這段在遊戲裡沒有量過。
 	 */
 	private static final int NAV_ENTER_TICKS = 120;
-	/** 導航停下後最多再等 1 秒落地，超過就交還控制。原地跳一下從起跳到落地約 12 tick(原版跳躍初速 0.42、重力每 tick 0.08)，留到 20；同上，沒有遊戲測試走到。 */
+	/**
+	 * 導航停下、再頂一次之後人還在半空中就最多再等 1 秒落地，超過就交還控制。原版物理(跳躍初速 0.42、每 tick 先移動再減重力 0.08 乘阻力 0.98)：
+	 * 原地跳一下 12 tick 落地，從靜止掉 1、2 格要 6、8 tick(礦道的落差最多 {@code TunnelPlanner.MAX_SAFE_DROP} 格)，留到 20。
+	 * 離線案例走到這裡時人都站在地上，用了 0 tick。
+	 */
 	private static final int LANDING_TICKS = 20;
 	/** 這一步的格子清空後，上面還有落沙在掉就最多等 1 秒讓它落定(落沙每 tick 加速 0.04 格，1 秒掉 7 格以上)。 */
 	private static final int FALL_SETTLE_TICKS = 20;

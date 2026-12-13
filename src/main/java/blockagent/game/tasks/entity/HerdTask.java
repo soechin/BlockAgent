@@ -96,7 +96,10 @@ public final class HerdTask extends Task {
 	private static final int ACQUIRE_MAX_TICKS = 400;
 	/**
 	 * 停下來等落後的動物最多多久，再久多半被地形卡住，算跟丟：取脫困反射判定走路卡住門檻的 4/5(8 秒)，
-	 * 要比那個門檻短，站著等時才由任務自己算跟丟，不會先被當成卡住。沒有遊戲測試會走到這一段(docs/REVIEW.md R123)，等多久合適沒有量過。
+	 * 要比那個門檻短，站著等時才由任務自己算跟丟，不會先被當成卡住。這段期限只在 8 秒內最遠那隻連 1 格都沒走近時才到：
+	 * 實測(herd_sheep_through_gate 原速 5 次，暫時把羊放到離圍欄約 30 格處)，用小麥帶的原版羊每次都落後到 7 格外停下兩次，
+	 * 每次 24 tick 就走回 4 格內(1 秒走近約 2.5 格)，沒有一次到期；拴繩牽的牛(herd_lead_into_pen，同樣放遠 5 次)被繩子拉著，沒有停下來等過。到期的只有不跟了或被地形卡住的；
+	 * 原版引誘中斷後冷靜 100 tick 才會再跟({@code TemptGoal.stop} 的 {@code reducedTickDelay(100)}，目標每 2 tick 檢查一次)，也在期限內。
 	 */
 	private static final int WAIT_MAX_TICKS = StuckPolicy.Category.WALK.ticks() * 4 / 5;
 	/** 進圍欄後等跟隨的動物進門最多多久(同上，短於脫困反射的門檻)。 */

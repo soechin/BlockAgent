@@ -1,0 +1,116 @@
+package blockagent.game.tasks.gather;
+
+import blockagent.core.Event;
+import blockagent.core.items.ItemMatcher;
+import blockagent.core.world.TunnelPlanner;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真正的 {@link DigTunnelTask} 不進遊戲跑：實心石頭裡，玩家拿著石鎬站在挖好的一格裡往東挖水平礦道。
+ * 世界、玩家、導航與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗直接走不進下一格時改交給導航的後備：導航挖開走進去，或導航到不了、再頂一次仍進不去就失敗。
+ * 擋住的是規劃後才出現在原本空著的格子裡的方塊(要挖的清單裡沒有它)；落差走不到這段：落腳處下面是空的在規劃時就停下回報 {@code gap_at}，
+ * 下半磚這種矮一點的地板在人還有一半踩在原地時就算走到了。
+ * 導航走到的 tick 只代表替身(沒有 Baritone 算路的時間)；挖掘、落沙回填、岩漿與水、火把、礦脈與被接管由 {@code TaskGameTest} 的 {@code dig_tunnel_*} 情境守。
+ */
+class DigTunnelTaskFlowTest {
+	@BeforeAll
+	static void boot() {
+		blockagent.Vanilla.boot();
+	}
+
+	@AfterEach
+	void release() {
+		FakeClient.release();
+	}
+
+	private static final class Mine {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient c = new FakeClient(h);
+		DigTunnelTask task;
+
+		Mine() {
+			for (int y = 60; y <= 67; y++) c.floor(-4, -4, 12, 4, y, Blocks.STONE);
+			open(0);
+			c.give(0, Items.STONE_PICKAXE, 1);
+			c.ticksPerBlock = 5;
+		}
+
+		/** 挖開 x 那一格的腳與頭(礦道高 2 格)。 */
+		void open(int x) {
+			c.block(new BlockPos(x, 64, 0), Blocks.AIR);
+			c.block(new BlockPos(x, 65, 0), Blocks.AIR);
+		}
+
+		void start(int steps) {
+			task = new DigTunnelTask(h.kit, TunnelPlanner.Mode.FLAT, TunnelPlanner.Dir.EAST, steps, 0, Set.of(), ItemMatcher.ANY);
+			assertTrue(h.start(task).isOk());
+		}
+
+		Event finish(int limit) {
+			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress() + " sent=" + c.sent);
+			List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+			assertEquals(1, ended.size(), "結案只回報一次");
+			return ended.get(0);
+		}
+	}
+
+	/**
+	 * 下一格開工前就挖開了(接著挖舊礦道)，規劃完後上面的礫石掉進頭部那格：這一步要挖的清單是空的，直接往前頂被擋住，
+	 * 頂滿 {@code DIRECT_ENTER_TICKS}(40)改交給導航；導航照路徑規則挖開礫石(石鎬不是礫石的工具，空手速度 1 / 0.6 / 30，18 下)再走進去。
+	 */
+	@Test
+	void gravelThatFallsIntoTheOpenedCellAfterPlanningIsHandedToTheNavigation() {
+		Mine m = new Mine();
+		m.open(1);
+		m.start(1);
+		m.h.tick();
+		m.c.block(new BlockPos(1, 65, 0), Blocks.GRAVEL);
+
+		Event done = m.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=dig_tunnel mode=flat dug=1/1 "), done.text());
+		assertEquals(1, m.h.nav.started, "改交給導航一次");
+		assertEquals(List.of("t42 start_break 1, 65, 0", "t60 stop_break 1, 65, 0"), m.c.sent, "直接頂滿 40 tick 才交給導航");
+		assertEquals(64, m.h.tick, "導航挖開、走進去用了 22 tick，在 NAV_ENTER_TICKS(120)內");
+	}
+
+	/**
+	 * 同上，但擋住的是別人放的方塊：導航照規矩不拆，找不到路就停下，{@code WalkTo} 再等 40 tick 判定到不了；
+	 * 再直接往前頂 40 tick，人在地上不必等落地({@code LANDING_TICKS} 用 0)，第 120 tick 以 {@code PATH_BLOCKED} 結案。
+	 */
+	@Test
+	void aBlockSomeoneElsePutInTheOpenedCellEndsTheStepAfterTheNavigationGivesUp() {
+		Mine m = new Mine();
+		m.open(1);
+		m.start(1);
+		m.h.tick();
+		m.c.serverSets(new BlockPos(1, 65, 0), Blocks.COBBLESTONE.defaultBlockState());
+
+		Event done = m.finish(300);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=dig_tunnel code=PATH_BLOCKED mode=flat dug=0/1 "), done.text());
+		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
+		assertEquals(1, m.h.nav.started);
+		assertTrue(m.c.sent.isEmpty(), "別人的方塊不挖：" + m.c.sent);
+		assertEquals(120, m.h.tick);
+	}
+}

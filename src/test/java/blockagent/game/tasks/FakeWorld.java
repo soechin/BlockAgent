@@ -67,6 +67,12 @@ class FakeWorld extends ClientLevel {
 		return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
 	}
 
+	/** 沒有光照引擎：方塊光與天空光一律 0，像沒有光源的地底；放了火把也不會變亮。 */
+	@Override
+	public int getBrightness(net.minecraft.world.level.LightLayer layer, BlockPos pos) {
+		return 0;
+	}
+
 	/**
 	 * 只有伺服器的世界有：原版程式改了伺服器的一格(例如 {@code AnvilMenu.onTake} 讓鐵砧受損或碎掉)時，照方塊更新送到客戶端。
 	 * 客戶端的世界不設，{@link #setBlock} 照舊交給原版(假的區塊不存方塊，客戶端的預測由 {@code FakeBlocks} 自己記)。
