@@ -3444,6 +3444,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("item replace entity @p weapon.offhand with minecraft:wheat 2");
 		k.ctx.waitTicks(10);
 		k.agent().events.drainAll();
+		int mark = TestKit.mark(k);
 		var herd = k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
 			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "wait_sec", 0));
 		check(herd.ok(), "herd 沒能開始：" + herd.text());
@@ -3469,6 +3470,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			return true;
 		});
+		// 失敗時印出當次行動記錄：過不了門時有 gate_blocked(卡在哪一段、人的位置、門格裡的動物數)
+		if (!text.contains("task_done: task=herd") || !inside) System.out.println(TestKit.since(k, mark));
 		check(text.contains("task_done: task=herd") && text.contains("brought=2") && inside, "交還後應該把 2 隻羊都帶進圍欄：inside=" + inside + " " + text);
 		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);

@@ -16,7 +16,11 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -162,6 +166,30 @@ class LivestockTaskFlowTest {
 		assertTrue(y.flock.stream().filter(Sheep::isAlive).allMatch(s -> s.getHealth() == s.getMaxHealth()));
 		assertFalse(y.gateOpen());
 		assertEquals(1, y.flock.stream().filter(Sheep::isAlive).count());
+	}
+
+	/**
+	 * 出欄時門內那格一直有羊(劇本每 tick 把牠放回去，代表不肯讓開的動物)：人被牠頂到門旁的柵欄上，往前擠滿期限後以 PATH_BLOCKED 結案。
+	 * 羊不在門格裡，行動記錄的 gate_blocked 靠 animals_touching 才看得出是動物擋住，而不是單純卡在柵欄。
+	 */
+	@Test
+	void aSheepThatWillNotLeaveTheInnerDoorwayCellIsLoggedAsTouching(@TempDir Path logs) throws IOException {
+		Yard y = new Yard();
+		Sheep blocker = y.flock.get(1);
+		y.c.eachTick(() -> {
+			if (y.flock.stream().allMatch(Sheep::isSheared)) y.c.move(blocker, 4.5, 64, 0.5);
+		});
+		y.h.kit.log.open(logs);
+		y.start(LivestockTask.Action.SHEAR, 2, 0);
+
+		Event done = y.finish(600);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=PATH_BLOCKED") && done.text().contains("phase=exit"), done.text());
+		List<String> blocked = Files.readAllLines(y.h.kit.log.file()).stream().filter(l -> l.contains("\"gate_blocked\"")).toList();
+		assertEquals(1, blocked.size(), blocked.toString());
+		assertTrue(blocked.get(0).contains("stage\\u003dpush") && blocked.get(0).contains("animals_in_gate\\u003d0")
+			&& blocked.get(0).contains("animals_touching\\u003d1"), blocked.get(0));
 	}
 
 	@Test

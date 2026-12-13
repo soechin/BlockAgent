@@ -6,18 +6,13 @@
 
 新發現的問題照樣登記，不自動排到前面；只有會弄丟資料、有安全風險，或擋住手上工作的才插隊。
 
-1. [測試成本](#測試成本)　先做 R122、R123，然後 R137。R142 暫緩，不排進順序。
+1. [測試成本](#測試成本)　先做 R123，然後 R137。R142 暫緩，不排進順序。
 2. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136 連同 R141 找到的一起處理。
 3. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 4. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
 5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
-
-- [ ] **R122. 查明出欄卡門原因**
-  - **卡門**　`livestock_shear_5x5` 和 `herd_resumes_after_takeover` 都可能在門格以 `phase=exit`、`PATH_BLOCKED` 結束。後者曾回報 `inside=2`，隨後伺服器卻查到 `inside=false`。讓它失敗時也印出當次行動記錄。
-  - **再發時**　查 `PenDoor.toFarSide` 的 `gate_blocked`，區分 `approach` 和 `push`。用玩家位置與 `animals_in_gate` 查證是動物推擠(R84)或碰到門旁柵欄。若要改走法，補離線測試。中途失敗後關門見 R109。
-  - **驗收**　卡門有記錄佐證且已處理，或連續三次完整回歸未再發生即可移除卡門項。
 
 - [ ] **R123. 驗證挖掘、交易、站位與後備路徑的限制**
   - **挖掘**　離地或頭在水中時，挖掘可能超過 `MineTask.MAX_DIG_TICKS` 或 `HarvestTask.BREAK_GIVE_UP_TICKS`。決定先站穩或依狀態延長期限。
@@ -124,6 +119,8 @@
 
 - [ ] **R84. 牲畜趁進出欄時溜出門**
   - `PenDoor` 關門後比對開工時在欄內的動物，將逃出的帶回。涵蓋進門時牛往外走、出門時羊貼在柵欄角落兩種情況。
+  - 門口的動物也會讓人出不了欄：門內那格有不讓開的羊時，人被牠頂到門旁的柵欄上，往前擠滿 `PenDoor.DOORWAY_MAX_TICKS` 後以 `PATH_BLOCKED`、`phase=exit` 結案(離線重現 `LivestockTaskFlowTest.aSheepThatWillNotLeaveTheInnerDoorwayCellIsLoggedAsTouching`，劇本每 tick 把羊放回門內那格；原版的羊會被人推開，真遊戲裡多常這樣沒有量過)。`livestock_shear_5x5` 曾在 10 倍速下以同樣的結案失敗，原因當時沒有記錄。再發時看行動記錄的 `gate_blocked`：羊不在門格裡，`animals_in_gate` 是 0，要看 `animals_touching`。
+  - `herd_resumes_after_takeover` 曾回報帶進 2 隻，隨後伺服器查到羊不在欄內；情境失敗時會印出當次行動記錄。
   - **驗收**　進出欄都能找回逃出的動物，`livestock_cull_keeps_breeders` 連續 25 次通過。
 
 - [ ] **R102. 挖掘被伺服器退回後遺失所有權**

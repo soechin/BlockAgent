@@ -63,6 +63,11 @@ public final class PenDoor {
 	 * 量測(8 個穿門情境各 15 次，10 倍速)：153 次裡中位數 18 tick、最久 32 tick，期限約是最久的兩倍。
 	 */
 	private static final int SHOVE_MAX_TICKS = 60;
+	/**
+	 * 記錄過不了門時，離人的包圍盒多近的動物算碰著人(格)：原版互相推擠每 tick 各推 0.05 格
+	 * (javap 26.3 {@code Entity.push(Entity)} 乘 0.05)，兩邊一起推一個 tick 最多分開 0.1 格，記錄的那一刻未必還重疊。
+	 */
+	private static final double TOUCH_MARGIN = 0.1;
 	/** 離門內(外)那格多近算走到門口(格；同 {@link #reachedFar} 判斷出門的距離)。 */
 	private static final double AT_CELL = 1.5;
 
@@ -219,15 +224,18 @@ public final class PenDoor {
 
 	/**
 	 * 過不了門：回報給 AI 的原因不變，卡在哪一段(走向門口的 approach、門格裡往前擠的 push)、
-	 * 人的位置與門格裡有幾隻動物只寫進行動記錄，供事後分辨是被動物擋住還是卡在門旁的柵欄。
+	 * 人的位置、門格裡有幾隻動物與碰著人的動物只寫進行動記錄，供事後分辨是被動物擋住還是卡在門旁的柵欄。
+	 * 碰著人的動物照原版推擠的範圍算(javap 26.3 {@code LivingEntity.pushEntities} 取 {@code getBoundingBox()})再放寬 {@link #TOUCH_MARGIN}：
+	 * 站在門內那格的動物不在門格裡，也能把人頂到門旁的柵欄上(離線重現，{@code LivestockTaskFlowTest})。
 	 */
 	private Outcome cannotPass(Minecraft mc, boolean in, String stage) {
 		BlockPos g = pen.gate();
 		Vec3 at = mc.player.position();
 		int animals = Sense.now(mc).in(Animal.class, new AABB(g), Animal::isAlive).size();
+		int touching = Sense.now(mc).in(Animal.class, mc.player.getBoundingBox().inflate(TOUCH_MARGIN, 0, TOUCH_MARGIN), Animal::isAlive).size();
 		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "gate_blocked", blockagent.game.ActionLog.Ids.task(task.id()),
-			String.format(java.util.Locale.ROOT, "gate=%s dir=%s stage=%s player=%.2f,%.2f,%.2f animals_in_gate=%d",
-				Fmt.pos(g), in ? "in" : "out", stage, at.x, at.y, at.z, animals));
+			String.format(java.util.Locale.ROOT, "gate=%s dir=%s stage=%s player=%.2f,%.2f,%.2f animals_in_gate=%d animals_touching=%d",
+				Fmt.pos(g), in ? "in" : "out", stage, at.x, at.y, at.z, animals, touching));
 		return blocked("cannot walk " + (in ? "into" : "out of") + " the pen through the gate at " + Fmt.pos(g),
 			"something may be crowding the gate; check the gate with inspect_area");
 	}
