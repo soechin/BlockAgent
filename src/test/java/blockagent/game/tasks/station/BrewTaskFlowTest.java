@@ -135,4 +135,27 @@ class BrewTaskFlowTest {
 		bottle.set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.WATER));
 		return bottle;
 	}
+
+	/**
+	 * 台上三瓶藥水，伺服器把取瓶的點擊彈回：瓶子留在台上，伺服器那份背包沒有。任務取完下一個 tick 就關畫面，
+	 * 現在照預測回報 {@code took=potion,potion,potion}，客戶端背包也多了三瓶，是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 */
+	@Test
+	void takingBottlesTheServerBouncesLeavesThemOnTheStand() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+		var stand = c.brewingStand(STAND);
+		for (int i = 0; i < 3; i++) stand.setItem(i, new ItemStack(Items.POTION));
+		c.ticksPerBlock = 5;
+		c.bounceClicks = true;
+		BrewTask task = new BrewTask(h.kit, BrewTask.Mode.TAKE, STAND);
+		assertTrue(h.start(task).isOk());
+		for (int i = 0; i < 300 && h.runner.hasActiveTask(); i++) h.tick();
+		h.ticks(c.serverDelay);
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		assertEquals(3, stand.countItem(Items.POTION));
+		assertEquals(0, c.serverCount(Items.POTION));
+	}
 }

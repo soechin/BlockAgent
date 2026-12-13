@@ -238,4 +238,23 @@ class UseEntityTaskFlowTest {
 		assertEquals(0, s.c.count(wool()));
 		assertEquals(1, s.c.dropsOnGround().size());
 	}
+
+	/**
+	 * 拿拴繩對羊按右鍵，伺服器不理(領地插件)：羊沒被牽上，拴繩還在手上。任務以客戶端接受這一下就算成功，現在以 {@code task_done} 結案，
+	 * 是 docs/REVIEW.md R159(剪刀的同一件事是 R136)，這裡不驗回報。
+	 */
+	@Test
+	void aLeadTheServerIgnoresLeavesTheSheepFree() {
+		Meadow m = new Meadow();
+		m.c.give(1, Items.LEAD, 1);
+		m.c.refuseUses(m.sheep);
+		m.task = new UseEntityTask(m.h.kit, m.sheep, Items.LEAD);
+		assertTrue(m.h.start(m.task).isOk());
+
+		m.finish(300);
+
+		assertEquals(1, m.c.sent.size(), m.c.sent.toString());
+		assertFalse(m.sheep.isLeashed());
+		assertEquals(1, m.c.count(Items.LEAD));
+	}
 }

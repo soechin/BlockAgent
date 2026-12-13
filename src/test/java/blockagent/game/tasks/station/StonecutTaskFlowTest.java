@@ -102,4 +102,33 @@ class StonecutTaskFlowTest {
 		assertEquals(10, c.count(Items.STONE_BRICKS));
 		assertEquals(0, c.count(Items.STONE));
 	}
+
+	/**
+	 * 只切一塊：客戶端預測切那一下就把材料格清空，任務等到材料格空了就計數、再一個 tick 關畫面，早於伺服器處理取產物。
+	 * 伺服器把取產物那一下彈回時伺服器那份背包是一塊石頭、沒有石磚；任務現在照預測回報 {@code result=stone_bricks}，
+	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 */
+	@Test
+	void cuttingOneWhoseTakeTheServerBouncesLeavesTheStoneOnTheServer() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+		c.stonecutter(CUTTER);
+		Recipe.CommonInfo show = new Recipe.CommonInfo(true);
+		c.knows(new StonecutterRecipe(show, Ingredient.of(Items.STONE), new ItemStackTemplate(Items.STONE_SLAB, 2)),
+			new StonecutterRecipe(show, Ingredient.of(Items.STONE), new ItemStackTemplate(Items.STONE_BRICKS)),
+			new StonecutterRecipe(show, Ingredient.of(Items.STONE), new ItemStackTemplate(Items.STONE_STAIRS)));
+		c.give(0, Items.STONE, 1);
+		c.ticksPerBlock = 5;
+		// 按下選項之後的點擊(取產物)伺服器不接受
+		c.eachTick(() -> c.bounceClicks = c.sent.stream().anyMatch(op -> op.endsWith(" button 1")));
+		StonecutTask task = new StonecutTask(h.kit, CUTTER, Items.STONE, Items.STONE_BRICKS, 1, 1);
+		assertTrue(h.start(task).isOk());
+		for (int i = 0; i < 300 && h.runner.hasActiveTask(); i++) h.tick();
+		h.ticks(c.serverDelay);
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		assertEquals(1, c.serverCount(Items.STONE));
+		assertEquals(0, c.serverCount(Items.STONE_BRICKS));
+	}
 }

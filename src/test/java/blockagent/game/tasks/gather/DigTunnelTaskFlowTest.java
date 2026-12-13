@@ -154,4 +154,23 @@ class DigTunnelTaskFlowTest {
 			if (m.h.tick == 119) m.c.player.jumpFromGround();
 		});
 	}
+
+	/**
+	 * 伺服器 8 tick 才回、而且不讓挖腳那一格：玩家在 ack 到之前就走進去了，石頭被放回來。任務現在照預測以 {@code dug=1/1} 結案，
+	 * 是 docs/REVIEW.md R156，這裡不驗回報，只驗那一格在兩邊最後都是石頭。
+	 */
+	@Test
+	void aStepTheServerPutsBackAfterThePlayerWalkedInIsStillStone() {
+		Mine m = new Mine();
+		m.c.serverDelay = 8;
+		BlockPos feet = new BlockPos(1, 64, 0);
+		m.c.refuse(feet);
+		m.start(1);
+
+		m.finish(300);
+		m.h.ticks(m.c.serverDelay);
+
+		assertTrue(m.c.serverBlock(feet).is(Blocks.STONE));
+		assertTrue(m.c.clientBlock(feet).is(Blocks.STONE));
+	}
 }

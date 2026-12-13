@@ -434,4 +434,26 @@ class HerdTaskFlowTest {
 		assertTrue(y.c.player.getZ() > 0.5, "z=" + y.c.player.getZ());
 		assertTrue(sheep.getZ() < 0.3, "z=" + sheep.getZ());
 	}
+
+	/**
+	 * 伺服器 6 tick 才回，送出牽繩的下一個 tick 反射接手、2 tick 後交還：回來時拴繩還沒同步，任務再按一下，
+	 * 伺服器收到時羊已經牽上就變成解開(原版對牽著的動物按右鍵是解繩)。這是 docs/REVIEW.md R158；任務現在多按好幾下、
+	 * 最後沒帶到羊，這裡不驗次數與回報，只驗任務會結案。
+	 */
+	@Test
+	void aTakeoverBeforeTheLeashSyncsStillEndsTheTask() {
+		Yard y = new Yard(10);
+		y.leads(2);
+		y.sheep(-4.5, 0.5, 0);
+		y.c.serverDelay = 6;
+		long[] leashed = {-1};
+		y.c.eachTick(() -> {
+			if (leashed[0] < 0 && y.c.sent.stream().anyMatch(op -> op.endsWith("interact sheep with lead"))) leashed[0] = y.h.tick;
+			if (leashed[0] >= 0 && y.h.tick == leashed[0] + 1) y.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (leashed[0] >= 0 && y.h.tick == leashed[0] + 3) y.h.reflexEnds();
+		});
+		y.start(1, HerdTask.Method.LEAD, false);
+
+		y.finish(2000);
+	}
 }

@@ -147,6 +147,32 @@ class CraftTaskFlowTest {
 	}
 
 	/** 石地上的工作檯面。 */
+	/**
+	 * 在工作台一批做兩把木鎬，Shift 點產物格的下一個 tick 反射接手(關畫面)、十個 tick 後交還：伺服器做完兩把、材料用完。
+	 * 任務收拾時照預測把合成格「剩下」的料搬回背包，伺服器的更正因畫面已關被丟掉，現在以「inventory is full: crafted 1 of 2」結案，
+	 * 客戶端背包也停在預測(一把木鎬加上已用掉的料)，是 docs/REVIEW.md R158，這裡不驗回報與客戶端背包。
+	 */
+	@Test
+	void aTakeoverRightAfterTheShiftClickAtTheTableLeavesBothPickaxesOnTheServer() {
+		Bench b = new Bench();
+		b.c.craftingTable(TABLE);
+		b.c.give(0, Items.OAK_PLANKS, 6);
+		b.c.give(1, Items.STICK, 4);
+		long[] took = {-1};
+		b.c.eachTick(() -> {
+			if (took[0] < 0 && b.c.sent.stream().anyMatch(op -> op.endsWith("click slot 0 button 0 QUICK_MOVE"))) took[0] = b.h.tick;
+			if (took[0] >= 0 && b.h.tick == took[0] + 1) b.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (took[0] >= 0 && b.h.tick == took[0] + 11) b.h.reflexEnds();
+		});
+
+		b.craft("minecraft:wooden_pickaxe", 2, Map.of("minecraft:oak_planks", 6, "minecraft:stick", 4), TABLE);
+		b.h.ticks(b.c.serverDelay);
+
+		assertEquals(2, b.c.serverCount(Items.WOODEN_PICKAXE));
+		assertEquals(0, b.c.serverCount(Items.OAK_PLANKS));
+		assertEquals(0, b.c.serverCount(Items.STICK));
+	}
+
 	private static final class Bench {
 		final TaskHarness h = new TaskHarness();
 		final FakeClient c = new FakeClient(h);

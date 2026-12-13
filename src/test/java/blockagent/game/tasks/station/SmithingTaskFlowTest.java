@@ -62,6 +62,27 @@ class SmithingTaskFlowTest {
 		assertEquals(0, f.c.count(Items.NETHERITE_INGOT));
 	}
 
+	/**
+	 * 放料照常，伺服器把取產物那一下彈回：伺服器那份背包還是鑽石劍，沒有獄髓劍。任務現在照預測回報升級成功、{@code consumed=…}，
+	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 */
+	@Test
+	void aTakeTheServerBouncesLeavesTheDiamondSwordOnTheServer() {
+		Forge f = new Forge();
+		f.c.give(0, Items.DIAMOND_SWORD, 1);
+		f.c.give(1, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1);
+		f.c.give(2, Items.NETHERITE_INGOT, 1);
+		// 前七下是開台與放料，之後的點擊(取產物)伺服器不接受
+		f.c.eachTick(() -> f.c.bounceClicks = f.c.sent.size() >= 7);
+
+		f.run(new SmithingTask(f.h.kit, SmithingTask.Mode.APPLY, TABLE, Items.DIAMOND_SWORD, null,
+			Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, Items.NETHERITE_INGOT, false, null));
+		f.h.ticks(f.c.serverDelay);
+
+		assertEquals(1, f.c.serverCount(Items.DIAMOND_SWORD));
+		assertEquals(0, f.c.serverCount(Items.NETHERITE_SWORD));
+	}
+
 	/** 石地上一座鍛造台，伺服器認得原版的 netherite_sword_smithing。 */
 	private static final class Forge {
 		final TaskHarness h = new TaskHarness();

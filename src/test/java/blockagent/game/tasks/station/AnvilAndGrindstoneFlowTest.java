@@ -150,6 +150,25 @@ class AnvilAndGrindstoneFlowTest {
 	}
 
 	/** 石地上一座鐵砧、一座砂輪，玩家站在西邊。 */
+	/**
+	 * 放料照常，伺服器把取產物那一下彈回：伺服器那份背包還是兩把磨損的劍(關畫面時從砂輪退回)，沒有合成的那把。
+	 * 任務取完只等客戶端預測的產物格變空就關畫面，現在照預測回報 {@code result=iron_sword[dur=162/250]}，客戶端背包也留著那把預測的劍，
+	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 */
+	@Test
+	void aTakeTheServerBouncesLeavesBothWornSwordsOnTheServer() {
+		Shop s = new Shop();
+		s.c.give(0, worn(Items.IRON_SWORD, 200));
+		s.c.give(1, worn(Items.IRON_SWORD, 150));
+		// 前四下是放料，之後的點擊(取產物)伺服器不接受
+		s.c.eachTick(() -> s.c.bounceClicks = s.c.sent.size() >= 5);
+
+		s.run(new GrindstoneTask(s.h.kit, GRINDSTONE, Items.IRON_SWORD, null, Items.IRON_SWORD, null, null));
+		s.h.ticks(s.c.serverDelay);
+
+		assertEquals(2, s.c.serverCount(Items.IRON_SWORD));
+	}
+
 	private static final class Shop {
 		final TaskHarness h = new TaskHarness();
 		final FakeClient c = new FakeClient(h);
