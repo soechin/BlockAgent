@@ -41,6 +41,8 @@ final class FakeBlocks {
 	private final List<Use> inFlight = new ArrayList<>();
 	private final List<long[]> acks = new ArrayList<>();
 	private int sequence;
+	/** 上一次裝水被伺服器拒絕：伺服器上的桶子還是空的，客戶端手上那桶水只是預測。 */
+	private boolean unfilled;
 	/** 正在挖的那一格、累積的進度、挖掉一格後還要停幾個 tick。 */
 	private BlockPos digging;
 	private float digProgress;
@@ -126,7 +128,12 @@ final class FakeBlocks {
 			if (use.bucket() || !refused.contains(use.clicked())) {
 				if (use.bucket()) {
 					// 桶子的落點在點擊面旁邊：拒絕點擊格或落點都算拒絕
-					boolean no = c.refuseBuckets || refused.contains(use.clicked()) || refused.contains(use.clicked().relative(use.face()));
+					boolean pour = !use.held().is(Items.BUCKET);
+					// 裝水被拒絕時伺服器上的桶子還是空的(原版 ServerPlayerGameMode.useItem 物品沒變就不重送背包，客戶端留著預測出的水桶)：
+					// 拿那一桶倒水，伺服器上是對著洞用空桶，什麼都不會發生
+					boolean no = c.refuseBuckets || pour && (c.refusePours || unfilled) || refused.contains(use.clicked())
+						|| refused.contains(use.clicked().relative(use.face()));
+					if (!pour) unfilled = no;
 					if (!no) server.putAll(bucketEffect(serverLevel, use.held(), use.clicked(), use.face()));
 				}
 				else if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());

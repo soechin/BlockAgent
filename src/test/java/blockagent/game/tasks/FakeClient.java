@@ -47,7 +47,7 @@ import static blockagent.game.tasks.Blank.set;
  *     點的是柵欄門就開關它({@code FenceGateBlock.useWithoutItem} 兩端都會切換 {@code OPEN}，手上拿什麼都一樣)。</li>
  * <li>挖方塊({@code startDestroyBlock}、{@code continueDestroyBlock}、{@code stopDestroyBlock})與掉落物。</li>
  * <li>對著視線用桶子({@code useItem})：照原版的視線找點到的格子，空桶撈起水源、滿桶倒在點擊面旁邊，客戶端先預測、伺服器到時照自己的世界處理
- *     (見 {@link FakeBlocks#useBucket})；伺服器可以不准({@link #refuseBuckets})。倒進可含水的方塊沒有做。</li>
+ *     (見 {@link FakeBlocks#useBucket})；伺服器可以不准({@link #refuseBuckets}、{@link #refusePours})。倒進可含水的方塊沒有做。</li>
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
@@ -167,6 +167,8 @@ public final class FakeClient {
 
 	/** 伺服器不准用桶子(例如領地不准)：裝水、倒水都不改伺服器的世界，照樣回送點擊格與落點兩格和 ack。 */
 	public boolean refuseBuckets;
+	/** 伺服器只不准倒水(裝水照常)：倒水不改伺服器的世界，照樣回送兩格和 ack。 */
+	public boolean refusePours;
 
 	public FakeClient(TaskHarness harness) {
 		this.harness = harness;

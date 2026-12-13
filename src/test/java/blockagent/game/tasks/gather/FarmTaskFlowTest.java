@@ -556,8 +556,8 @@ class FarmTaskFlowTest {
 	@Test
 	void aPourTheServerRefusesIsNotCountedAsWaterPlaced() {
 		DryField f = new DryField();
-		// 伺服器不准用桶子(挖洞照常)：裝水與倒水都只是客戶端的預測
-		f.c.refuseBuckets = true;
+		// 伺服器准裝水、不准倒水(挖洞照常)：倒出來的水只是客戶端的預測
+		f.c.refusePours = true;
 		f.start();
 
 		Event done = f.finish(1500);
@@ -569,14 +569,96 @@ class FarmTaskFlowTest {
 		// 挖出來的土掉在洞底撿不到，身上沒有土可以填，洞留著並回報(只列一次)
 		assertEquals(1, done.text().split("water_hole=", -1).length - 1, done.text());
 		assertTrue(f.c.serverBlock(DryField.WELL).isAir());
+		assertTrue(f.c.serverBlock(DryField.SOURCE).isAir(), "水裝起來了");
+	}
+
+	/** 連裝水都被伺服器拒絕：客戶端手上那桶水只是預測(原版不重送背包)，拿去倒一樣不成，結果同倒水被拒絕。 */
+	@Test
+	void aFillTheServerRefusesLeavesOnlyAPredictedBucketAndThePourFailsToo() {
+		DryField f = new DryField();
+		f.c.refuseBuckets = true;
+		f.start();
+
+		Event done = f.finish(1500);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=0/1 water_hole=3,63,0 water_missed=1 dry=8 "), done.text());
+		assertFalse(done.text().contains("water_placed"), done.text());
+		assertTrue(f.c.serverBlock(DryField.WELL).isAir());
 		assertTrue(f.c.serverBlock(DryField.SOURCE).is(Blocks.WATER), "伺服器上的水源沒被撈走");
+	}
+
+	/** 倒水送出後、伺服器回報前被反射接管，回報還沒到就交還：客戶端看到的水只是預測，等到伺服器拒絕才算，不記成放好。 */
+	@Test
+	void aRefusedPourIsNotCountedWhenTakenOverBeforeTheServerAnswers() {
+		for (int ackDelay : new int[]{0, 4}) {
+			DryField f = new DryField();
+			f.c.refusePours = true;
+			f.c.ackDelay = ackDelay;
+			f.start();
+			f.h.ticks(95);
+			assertEquals("t94 use_item water_bucket MAIN_HAND", f.c.sent.getLast(), "倒水剛送出");
+			f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			f.h.ticks(1);
+			f.h.reflexEnds();
+			assertTrue(f.c.clientBlock(DryField.WELL).is(Blocks.WATER), "交還時客戶端還看得到預測的水");
+			f.h.ticks(1);
+			assertTrue(f.task.progress().contains("water=0/1"), "交還後的第一個 tick 不能憑預測記成放好：" + f.task.progress());
+
+			Event done = f.finish(1500);
+
+			assertEquals("task_done", done.type(), done.text());
+			assertTrue(done.text().contains(" water=0/1 water_hole=3,63,0 water_missed=1 "), "ackDelay=" + ackDelay + " " + done.text());
+			assertFalse(done.text().contains("water_placed"), done.text());
+			assertTrue(f.c.serverBlock(DryField.WELL).isAir());
+			assertEquals(1, f.c.sent.stream().filter(op -> op.contains("use_item water_bucket")).count(), "不再倒第二次：" + f.c.sent);
+			FakeClient.release();
+		}
+	}
+
+	/** 同樣被接管，伺服器接受了倒水：交還後等到回報才算放好，只算一次、不再倒。 */
+	@Test
+	void anAcceptedPourIsCountedOnceWhenTakenOverBeforeTheServerAnswers() {
+		DryField f = new DryField();
+		f.start();
+		f.h.ticks(95);
+		f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+		f.h.ticks(1);
+		f.h.reflexEnds();
+
+		Event done = f.finish(400);
+
+		assertTrue(done.text().startsWith("task=till_and_plant planted=8/8 water=1/1 water_placed=1 "), done.text());
+		assertEquals(1, f.c.sent.stream().filter(op -> op.contains("use_item water_bucket")).count(), f.c.sent.toString());
+		assertTrue(f.c.serverBlock(DryField.WELL).is(Blocks.WATER));
+	}
+
+	/** 接管久到伺服器的回報在接管期間就到了：交還後照那個回報算，不必再等。 */
+	@Test
+	void aPourAnsweredDuringALongTakeoverIsSettledFromThatAnswer() {
+		for (boolean refused : new boolean[]{false, true}) {
+			DryField f = new DryField();
+			f.c.refusePours = refused;
+			f.start();
+			f.h.ticks(95);
+			f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			f.h.ticks(20);
+			f.h.reflexEnds();
+			f.h.ticks(2);
+
+			assertTrue(f.task.progress().contains(refused ? "water=0/1" : "water=1/1"), "refused=" + refused + " " + f.task.progress());
+			Event done = f.finish(1500);
+			assertEquals(!refused, done.text().contains("water_placed=1"), done.text());
+			assertEquals(1, f.c.sent.stream().filter(op -> op.contains("use_item water_bucket")).count(), f.c.sent.toString());
+			FakeClient.release();
+		}
 	}
 
 	/** 洞挖好、倒水還沒等到伺服器回報時被取消：停在當下，不撿洞底的土、不補洞、不再出手；回報列出開著的洞。 */
 	@Test
 	void cancelledWhileThePourIsPendingLeavesTheHoleAndReportsIt() {
 		DryField f = new DryField();
-		f.c.refuseBuckets = true;
+		f.c.refusePours = true;
 		f.start();
 		f.h.ticks(95);
 		assertEquals("t94 use_item water_bucket MAIN_HAND", f.c.sent.getLast(), "倒水剛送出");
@@ -598,7 +680,7 @@ class FarmTaskFlowTest {
 	@Test
 	void timedOutAfterTheRefusedPourLeavesTheHoleAndReportsIt() {
 		DryField f = new DryField();
-		f.c.refuseBuckets = true;
+		f.c.refusePours = true;
 		f.start();
 		f.h.ticks(100);
 		assertTrue(f.task.progress().contains("water=0/1"), f.task.progress());
@@ -622,7 +704,7 @@ class FarmTaskFlowTest {
 	@Test
 	void aPourTheServerRefusesIsFilledBackWithSpareDirtAndPlanted() {
 		DryField f = new DryField();
-		f.c.refuseBuckets = true;
+		f.c.refusePours = true;
 		f.c.give(3, Items.DIRT, 1);
 		f.start();
 

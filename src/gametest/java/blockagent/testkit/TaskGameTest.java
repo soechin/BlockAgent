@@ -2784,12 +2784,14 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 		});
 		k.ctx.waitTicks(10);
-		var reply = k.ai.call(k.ctx, "fish", args("count", 16, "max_sec", 60, "wait_sec", 0));
+		var reply = k.ai.call(k.ctx, "fish", args("count", 1, "max_sec", 60, "wait_sec", 0));
 		check(reply.ok(), "應開始尋找可達岸位：" + reply.text());
 		check(k.waitUntil(240, mc -> mc.player.fishing != null
 			&& mc.player.fishing.blockPosition().distManhattan(accessible) <= 5), "應到可達的下層水池拋竿：" + k.myPos());
-		// 時間到回報部分漁獲由離線的 FishTaskFlowTest 驗
-		k.ai.call(k.ctx, "stop");
+		// 原版的咬鉤、收竿、漁獲進背包只有遊戲裡驗得到；時間到回報部分漁獲由離線的 FishTaskFlowTest 驗
+		String result = k.eventsUntilTaskEnds(70);
+		check(result.contains("task_done") && result.contains("caught=1/1") && result.contains("inv_change="),
+			"應等到原版的魚咬鉤、收竿，漁獲進背包：" + result);
 	}
 
 	/** 雪層提供可站立的地板但頂面無完整支撐。首個缺位保留回報，後一步補插成功。 */
