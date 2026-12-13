@@ -14,11 +14,10 @@
 
 ## 測試成本
 
-- [ ] **R122. 查明出欄卡門原因，單獨驗證收割撿拾期限**
+- [ ] **R122. 查明出欄卡門原因**
   - **卡門**　`livestock_shear_5x5` 和 `herd_resumes_after_takeover` 都可能在門格以 `phase=exit`、`PATH_BLOCKED` 結束。後者曾回報 `inside=2`，隨後伺服器卻查到 `inside=false`。讓它失敗時也印出當次行動記錄。
   - **再發時**　查 `PenDoor.toFarSide` 的 `gate_blocked`，區分 `approach` 和 `push`。用玩家位置與 `animals_in_gate` 查證是動物推擠(R84)或碰到門旁柵欄。若要改走法，補離線測試。中途失敗後關門見 R109。
-  - **撿拾**　只把 `HarvestTask.BREAK_PICKUP_TICKS` 從 40 改回 20，跑 `farm_fenced_field_through_gate` 20 次。依小麥是否撿齊決定保留哪個值，將單獨量測結果寫回註解。
-  - **驗收**　卡門有記錄佐證且已處理，或連續三次完整回歸未再發生即可移除卡門項。撿拾期限另行驗收。
+  - **驗收**　卡門有記錄佐證且已處理，或連續三次完整回歸未再發生即可移除卡門項。
 
 - [ ] **R123. 驗證挖掘、交易、站位與後備路徑的限制**
   - **挖掘**　離地或頭在水中時，挖掘可能超過 `MineTask.MAX_DIG_TICKS` 或 `HarvestTask.BREAK_GIVE_UP_TICKS`。決定先站穩或依狀態延長期限。
@@ -97,6 +96,7 @@
     | `MobCombatGameTest/ravager` | 40 秒內未打死劫毀獸 | 查交手過程 | `秒內應打死劫毀獸` |
     | `TaskGameTest/herd_lead_into_pen` | 出門時牛已在欄外 | 區分進門時沒跟上與等待時逃出 | `應把牛牽進圍欄` |
     | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_cull_keeps_breeders` | 牲畜逃出或柵欄頂羊毛漏撿 | 逃出見 R84。確認羊毛是否可及，再決定是否接受 `drops_left` | `不該有羊跑掉` `不該有牛跑出去` `留 2 頭成年牛與小牛` |
+    | `TaskGameTest/farm_fenced_field_through_gate` | 種田時一格回報 `untillable` 跳過(原速 20 次 1 次，`till_and_plant` 回 `planted=24/25 skipped=1 untillable=…`) | 失敗時印出行動記錄，查那一格當時的方塊與鋤地有沒有送出、伺服器怎麼回 | `應從柵欄門進出並整片種完` |
     | `TaskGameTest/livestock_breed_5x5` | 配對後未見小牛 | 查餵食數與兩頭牛能否靠近 | `配對後圍欄裡應生出小牛` |
     | `MeleeGameTest/chase` | 自衛接手時殭屍已貼到 1.6 格，第一個 tick 選了近戰揮兩下，勝算算完才改脫身(`Posture.fighting` 在 `cannotOutrun` 或 `worthFighting` 時留下來打) | 決定被貼身時該不該先還手：該還手就把斷言改成只看勝算算出打不贏之後；不該就查貼身時的 `cannotOutrun` | `打不贏不應該出手` |
     | `MobCombatGameTest/breeze` | 10 倍速下沒打死旋風人，約一半失敗(重跑 5 次失敗 3 次)，加速的失敗重跑也常再失敗；原速 5 次全過 | 查加速下的交手過程，分辨是戰術缺口還是只在加速下失敗(後者照 DEV_RULES §4 的加速固定失敗處理) | `應打死旋風人` |

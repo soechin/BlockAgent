@@ -81,8 +81,10 @@ public final class HarvestTask extends Task {
 	 */
 	static final int BREAK_GIVE_UP_TICKS = 100;
 	/**
-	 * farm_fenced_field_through_gate：20 tick 時 2/20 沒撿齊，40 tick 與補種、出門修正一起測為 0/20，
-	 * 未單獨驗證。留撿拾延遲加上從互動距離邊緣走近的時間，沒掉落物就提早結束。
+	 * 整株挖掉後等掉落物進背包最多 2 秒，沒掉落物就提早結束。實測調校值(farm_fenced_field_through_gate 原速，每次 25 株小麥，
+	 * 從開始等算起)：40 tick 時 19 次 475 株，384 株在撿拾延遲一過(10 tick)就撿完，最久撿完的 36 tick，26 株要超過 20 tick；
+	 * 到期還有掉落物的 4 株都是最後收的幾株(掉落物落在哪沒有查)，19 次小麥都撿齊。
+	 * 20 tick 時 20 次 500 株有 40 株到期，2 次失敗(一次小麥少撿、一次一格沒補種)。
 	 */
 	static final int BREAK_PICKUP_TICKS = 40;
 	/**
