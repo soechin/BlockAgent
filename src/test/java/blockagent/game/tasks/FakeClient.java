@@ -60,10 +60,11 @@ import static blockagent.game.tasks.Blank.set;
  *     (會上一格台階、往下跳最多 3 格，遇到關著的門或柵欄門先開，正式的導航也會)。不挖不墊就走不到時，照任務的路徑規則與規矩挖穿擋路的方塊
  *     (換上最快的工具、照原版的進度挖)、用快捷列的墊腳方塊原地墊高(Baritone 預設的 {@code acceptableThrowawayItems})；還是沒有達標格就跟找不到路一樣，導航馬上停下(見 {@code FakeRoutes.playerRoute})。
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也可由測試指定。</li>
- * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})，點格子照原版在客戶端先套用，
- *     伺服器可以不接受({@link #bounceClicks})；{@code closeContainer} 關畫面。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
+ * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})。客戶端與伺服器各一份畫面，
+ *     伺服器另有一份背包：點格子照原版在客戶端先套用，狀態編號過期的點擊到了伺服器整包重送，伺服器可以不接受({@link #bounceClicks})；
+ *     {@code closeContainer} 關畫面，游標上的東西與材料格由伺服器放回背包(見 {@link FakeChests})。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
  *     客戶端的配方資料只有 {@link #knows} 給的鍛造與切石配方(見 {@link #sendRecipes})。</li>
- * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，點擊到了伺服器才照測試給的原版配方({@link #knows})回送；
+ * <li>合成(工作台 {@link #craftingTable} 與背包的 2×2)：產物格照原版只有伺服器會算，伺服器的合成格一變就照測試給的原版配方({@link #knows})算、回送產物格；
  *     Shift 點產物格時客戶端只預測得到一份，伺服器照原版的 QUICK_MOVE 迴圈做到產物換了或背包滿了為止。
  *     關工作台時合成格剩下的東西由伺服器放回背包(見 {@link FakeChests})。</li>
  * <li>鍛造台({@link #smithingTable})：產物由伺服器照 {@link #knows} 給的鍛造配方算；裝飾紋樣配方要的動態登錄表沒有。</li>
@@ -74,7 +75,7 @@ import static blockagent.game.tasks.Blank.set;
  *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
  * <li>告示牌({@link #sign})：伺服器與客戶端各一份方塊實體；伺服器照原版開編輯畫面(畫面只記在 {@code mc.gui}，不排版)，
  *     關畫面送出的文字由原版的 {@code SignBlockEntity.updateSignText} 收下，同一刻同步回客戶端(見 {@link FakeWriting})。</li>
- * <li>附魔台({@link #enchantingTable})：三個選項與附魔在點擊、按鈕到了伺服器時照原版程式算(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})。</li>
+ * <li>附魔台({@link #enchantingTable})：伺服器的畫面照原版程式算三個選項與附魔(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})，扣的等級同步回客戶端。</li>
  * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
@@ -98,7 +99,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>客戶端收到方塊更新：有預測的格子只記下伺服器的狀態、不套用，等 ack 才結算成最後收到的狀態(沒收到就是預測前的樣子)；
  *     沒有預測的格子立刻套用({@code ClientLevel.setServerVerifiedBlockState}、{@code handleBlockChangedAck})。
  *     兩種都在套用時經 {@code OwnershipTracker.onServerBlockState} 通知，與 {@code ClientLevelMixin} 相同。</li>
- * <li>背包不會自己同步：預測消耗的東西被伺服器拒絕後要不要回來，由測試用 {@link #give} 安排。</li>
+ * <li>背包只在容器畫面裡同步(見 {@link FakeChests})：其他預測消耗的東西被伺服器拒絕後要不要回來，由測試用 {@link #give} 安排。</li>
  * <li>挖方塊照 {@code MultiPlayerGameMode}：進度每 tick 加 {@code BlockState.getDestroyProgress}(原版算的，含工具與是否站在地上)，
  *     滿 1 那一下客戶端預測方塊消失並送出停手，之後停 5 tick 才累積下一格；開挖當下進度就滿 1 的立刻挖掉。換格子或放開左鍵送出中止。
  *     出手前的規矩檢查與挖掉後通知所有權追蹤照 {@code MultiPlayerGameModeMixin}。停手那一下到伺服器時方塊才真的消失、
@@ -164,7 +165,7 @@ public final class FakeClient {
 	/** 上一個 tick 主手拿的東西。 */
 	private ItemStack wielded = ItemStack.EMPTY;
 
-	/** 伺服器不接受容器裡的點擊：每一下都在 {@link #serverDelay} tick 後被改回去。 */
+	/** 伺服器不接受容器裡的點擊：每一下到了伺服器都不套用，整包重送畫面的內容(客戶端的預測被改回去)。 */
 	public boolean bounceClicks;
 
 	/** 伺服器不准用桶子(例如領地不准)：裝水、倒水都不改伺服器的世界，照樣回送點擊格與落點兩格和 ack。 */
@@ -290,12 +291,13 @@ public final class FakeClient {
 
 	/** 背包第 {@code slot} 格(0–8 是快捷列)變成這樣；開場佈置與伺服器同步背包都用它。 */
 	public void give(int slot, Item item, int count) {
-		inventory.setItem(slot, new ItemStack(item, count));
+		give(slot, new ItemStack(item, count));
 	}
 
 	/** 背包第 {@code slot} 格放這一疊(帶耐久、附魔這類元件的東西)。 */
 	public void give(int slot, ItemStack stack) {
 		inventory.setItem(slot, stack);
+		chests.gave(slot);
 	}
 
 	/** 伺服器同步背包：多了這些東西(先疊到同種的那一格，疊不下放進第一個空格)。 */
@@ -304,12 +306,13 @@ public final class FakeClient {
 			ItemStack at = inventory.getItem(i);
 			if (at.is(item) && at.getCount() + count <= at.getMaxStackSize()) {
 				at.grow(count);
+				chests.gave(i);
 				return;
 			}
 		}
 		for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
 			if (inventory.getItem(i).isEmpty()) {
-				inventory.setItem(i, new ItemStack(item, count));
+				give(i, new ItemStack(item, count));
 				return;
 			}
 		}
@@ -371,7 +374,7 @@ public final class FakeClient {
 		blocks.drops(block, item, count);
 	}
 
-	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器與客戶端看同一份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */
+	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器那份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */
 	public net.minecraft.world.SimpleContainer chest(BlockPos pos) {
 		return chests.chest(pos);
 	}
@@ -384,12 +387,12 @@ public final class FakeClient {
 
 	/** 在這一格放一張工作台(合成格的產物照 {@link #knows} 給的配方算)。 */
 	public void craftingTable(BlockPos pos) {
-		chests.station(pos, Blocks.CRAFTING_TABLE, id -> new net.minecraft.world.inventory.CraftingMenu(id, inventory), chests.crafting, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+		chests.craftingTable(pos);
 	}
 
 	/** 在這一格放一座砂輪(原版 {@code GrindstoneMenu} 的產物客戶端自己算)。 */
 	public void grindstone(BlockPos pos) {
-		chests.station(pos, Blocks.GRINDSTONE, id -> new net.minecraft.world.inventory.GrindstoneMenu(id, inventory), 0, 1);
+		chests.station(pos, Blocks.GRINDSTONE, (id, items) -> new net.minecraft.world.inventory.GrindstoneMenu(id, items), 0, 1);
 	}
 
 	/**
@@ -398,8 +401,7 @@ public final class FakeClient {
 	 * 選項由玩家的附魔種子決定(見 {@link #enchantmentSeed})。關畫面時物品與青金石退回背包。
 	 */
 	public void enchantingTable(BlockPos pos) {
-		chests.station(pos, Blocks.ENCHANTING_TABLE, id -> new net.minecraft.world.inventory.EnchantmentMenu(id, inventory),
-			(menu, button) -> chests.enchantOnServer(pos, menu, button), 0, 1);
+		chests.station(pos, Blocks.ENCHANTING_TABLE, (id, items) -> new net.minecraft.world.inventory.EnchantmentMenu(id, items, chests.access(pos)), 0, 1);
 	}
 
 	/** 玩家的附魔種子(原版每次附魔後重抽)：同一個種子、同樣的物品與書櫃，三個選項每次都一樣。 */
@@ -417,7 +419,7 @@ public final class FakeClient {
 
 	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；用完不會碎裂)。 */
 	public void anvil(BlockPos pos) {
-		chests.station(pos, Blocks.ANVIL, id -> new net.minecraft.world.inventory.AnvilMenu(id, inventory), 0, 1);
+		chests.station(pos, Blocks.ANVIL, (id, items) -> new net.minecraft.world.inventory.AnvilMenu(id, items), 0, 1);
 	}
 
 	/** 伺服器認得這些合成配方(原版的 {@code ShapedRecipe}、{@code ShapelessRecipe} 物件)；沒給的配方放上合成格也不會出產物。 */
@@ -465,13 +467,13 @@ public final class FakeClient {
 
 	/** 在這一格放一座鍛造台(產物照 {@link #knows} 給的鍛造配方，由伺服器算)。 */
 	public void smithingTable(BlockPos pos) {
-		chests.station(pos, Blocks.SMITHING_TABLE, id -> new net.minecraft.world.inventory.SmithingMenu(id, inventory), chests.smithingResult, 0, 1, 2);
+		chests.station(pos, Blocks.SMITHING_TABLE, (id, items) -> new net.minecraft.world.inventory.SmithingMenu(id, items), chests.smithingResult, 0, 1, 2);
 	}
 
 	/** 在這一格放一座書台，上面擺著這本書(按右鍵開原版的 {@code LecternMenu}，書在它唯一的一格；翻頁沒有做)。 */
 	public void lectern(BlockPos pos, ItemStack book) {
 		var shelf = new net.minecraft.world.SimpleContainer(book);
-		chests.station(pos, Blocks.LECTERN, id -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
+		chests.station(pos, Blocks.LECTERN, (id, items) -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
 	}
 
 	/** 伺服器認得這些釀造配方(原版的 {@code BrewingRecipe})；客戶端的瓶子格與藥材格放得進什麼跟著換(見 {@link #sendRecipes})。 */
@@ -487,10 +489,10 @@ public final class FakeClient {
 
 	/** 在這一格放一座切石機(產物照 {@link #knows} 給的切石配方，由伺服器算)。 */
 	public void stonecutter(BlockPos pos) {
-		chests.station(pos, Blocks.STONECUTTER, id -> new net.minecraft.world.inventory.StonecutterMenu(id, inventory), chests.stonecutting, 0);
+		chests.station(pos, Blocks.STONECUTTER, (id, items) -> new net.minecraft.world.inventory.StonecutterMenu(id, items), chests.stonecutting, 0);
 	}
 
-	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器與客戶端看同一份；不會自己燒)。 */
+	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器那份；不會自己燒)。 */
 	public Furnace furnace(BlockPos pos) {
 		return chests.furnace(pos);
 	}

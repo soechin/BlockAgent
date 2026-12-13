@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link SmithingTask} 不進遊戲從開工跑到結案：石地上一座鍛造台，產物由伺服器照原版的鍛造配方算(見 {@link FakeClient#smithingTable})。
  * <p>
- * 這裡驗三格依序放料、取產物的順序與升級後的回報。客戶端與伺服器共用同一個畫面，沒有紋飾配方要的登錄表；
+ * 這裡驗三格依序放料、取產物的順序與升級後的回報。沒有紋飾配方要的登錄表；
  * 預覽、紋飾、真的保留附魔與耐久、工具層的開工前檢查由遊戲情境({@code smithing_trim}、{@code smithing_netherite}、{@code smithing_missing})守。
  */
 class SmithingTaskFlowTest {

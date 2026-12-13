@@ -16,7 +16,7 @@ import java.util.Optional;
  * {@code BrewingStandBlockEntity.serverTick}(javap 26.3)跑：燃料用完時吃一份燃料，釀著的倒數，倒數到 0 而且還釀得成就把每個瓶子換成配方的產物、
  * 藥材少一個；藥材換了或釀不成就停；沒在釀而釀得成、還有燃料就花一次燃料開始釀。
  * 原版的 {@code serverTick} 只收 {@code ServerLevel}，所以照它的步驟寫在這裡，配方比對用原版的 {@link BrewingRecipe}。
- * 客戶端與伺服器看同一份內容。燃料的剩餘物(原版沒有燃料有)、瓶子的方塊外觀沒有做。
+ * 這些是伺服器那份，客戶端的畫面每個 tick 由 {@link FakeChests} 同步。燃料的剩餘物(原版沒有燃料有)、瓶子的方塊外觀沒有做。
  */
 final class FakeBrewing {
 	/** 一份燃料能釀幾次(原版 {@code BrewingStandBlockEntity.DEFAULT_FUEL_USES}；烈焰粉的資料也是 20)。 */

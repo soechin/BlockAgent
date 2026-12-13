@@ -7,7 +7,7 @@
 1. [測試成本](#測試成本)　先做 R134 與 R137，R120、R122、R123 隨後處理。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
-4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R136。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R136、R138。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -31,10 +31,7 @@
   - **驗收**　四項各有調整或維持原值的理由，兩條後備路徑各有可觸發的測試。
 
 - [ ] **R134. 離線替身和原版不一樣的地方，會讓流程測試的結論失真**
-  - **容器**(`FakeChests`)
-    - 客戶端與伺服器共用同一個畫面物件，沒有「點擊帶的狀態編號過期就整包重送」(`ServerGamePacketListenerImpl.handleContainerClick` 的 `broadcastFullState`)。`CraftTask` 靠 `MenuSettle` 防的回滾在離線永遠不發生，拿掉 `MenuSettle` 案例多半照過。
-    - 任何一下點擊到達都把狀態編號加一。原版合成只在合成格變了才加(`CraftingMenu.slotChangedCraftingGrid`)，切石機與鍛造台只在內容和客戶端不同時才送。
-    - `open` 在已有畫面開著時不先關，舊畫面材料格的東西消失；`close` 不把游標上的東西放回(`AbstractContainerMenu.removed`)。
+  - **容器的驗收待決定**　拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗，但只失敗在點擊的時間線，結案與數量都對；舊替身也是這樣。`CraftTask` 不等時一批點擊在同一個 tick 送出，回應一起到，撞不上整包重送；有 `MenuSettle` 時兩次放料隔兩個 tick，第一次的回應整包重送會暫時蓋掉第二次的預測，它等到重送停了才往下做(`FakeChestsTest` 驗了這個時序)。延遲 6 tick 以上時拿掉它改成等不到產物格(R138)。這條驗收照字面已經成立，要不要改成驗別的由使用者決定。
   - **走路與找路**(`FakeRoutes`、`FakeWalking.follow`、`FakeEntities.walkToward`)
     - 直線上沒有方塊擋就直接走，不看腳下有沒有地板，導航帶著走時也不受重力，會飄過坑洞；生物同樣。
     - 鐵門被當成手開得了的門。挖路與墊高的代價、每段墊幾格是替身自訂的，不是 Baritone 的；案例裡釘住的 tick 只代表替身。
@@ -49,7 +46,7 @@
     - 動物沒有繁殖(愛心、配對、生出幼崽)，`LivestockTask` 的繁殖沒有離線案例；攻擊沒有橫掃，宰殺時留下的動物不受傷驗不到；剪毛等掉落物落在正下方，原版會噴出去(`UseEntityTask` 註解記的羊毛掉到羊另一側重現不了)。
     - 熔爐不會自己燒、沒有經驗球，鐵砧不會碎：`SmeltTaskFlowTest.putsTheOreAndJustEnoughFuelInAndLeaves` 的燃料格還剩 1 塊、`takeCollectsTheIngotsAndReportsWhatIsStillCooking` 與砂輪案例的 `xp=0` 只在替身成立。
   - **容器改好之後要補的站台案例**　站台任務在畫面裡的分支現在只能進遊戲，也還沒有遊戲情境：副手材料換不回主背包、放不進去、產物取不走(背包滿)、畫面中途被關，合成的補料不夠與 `GRID_STUCK`，熔爐清掉別種燃料與多座走訪時打不開或走不到，釀造沒有燃料或瓶子不夠，切石機重開畫面後對帳。
-  - **做法**　先做會改變結論的：射擊的延遲與減速(R129、R130 的數字)、整包重送(`MenuSettle`)、直線走路看腳下。每改一項，受影響案例的期望值跟著重算；改不了的寫進那個替身的類別註解「沒有的」清單(`FakeChests`、`FakeEntities` 現在沒有這份清單)。
+  - **做法**　先做會改變結論的：直線走路看腳下。每改一項，受影響案例的期望值跟著重算；改不了的寫進那個替身的類別註解「沒有的」清單(`FakeEntities` 現在沒有這份清單)。
   - **驗收**　上列各項已照原版改。不改的，只在不影響任何案例通過與否時才以類別註解寫明了事；會影響的，相關案例的斷言縮到替身可信的範圍，或改由遊戲情境驗。拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗；兩個佈置矛盾的案例改成原版成立的佈置。容器改好之後上列站台案例補齊。
 
 - [ ] **R137. 補齊遊戲與離線都沒驗、離線做得到的任務分支**
@@ -196,6 +193,11 @@
   - `UseEntity` 的確認以客戶端接受為準(`Confirm.ENTITY_ACCEPTED`)，原版客戶端對剪刀一律判有作用，所以伺服器沒剪(例如領地插件擋下)時 `UseEntityTask` 照樣以 `task_done`、`state=collecting` 結案，只是沒有 `inv_change`。離線重現：`UseEntityTaskFlowTest` 的場地不設 `whenUsed` 時就是這個結果。
   - 剪刀這類看得到結果的用法，改成等伺服器同步過來的狀態(羊的 `isSheared`)或掉落物出現才算成功，期限內沒看到就以 `TIMEOUT` 回報。
   - **驗收**　伺服器沒有反應時回報失敗，並有離線案例。
+
+- [ ] **R138. 合成等產物格只等 5 tick，伺服器慢一點就誤報配方不成立**
+  - `CraftTask.takeResult` 等產物格用 `Confirm.RESULT_SLOT`(5 tick)，它的說明寫客戶端自己會算；原版合成格的產物只有伺服器算(javap 26.3：`CraftingMenu.slotsChanged` 透過位置存取、`InventoryMenu.slotsChanged` 只在 `ServerLevel` 呼叫 `slotChangedCraftingGrid`)，要等一趟來回。離線重現：`CraftTaskFlowTest` 做得出來的兩個案例在 `serverDelay` 8 tick 時以 `MISSING_MATERIALS`「grid did not produce」結案；7 tick 以內做得出來，是因為前一步 `MenuSettle` 多等了幾個 tick，拿掉它 6 tick 就誤報。替身的回程是 0 tick，真的伺服器來回更長。
+  - 合成的產物格改用等伺服器的期限(`SERVER_RESULT`，或照量到的來回時間)，`RESULT_SLOT` 的說明照原版改正；其他地方沒有用到 `RESULT_SLOT`。
+  - **驗收**　`serverDelay` 8 tick 時兩個案例照樣做出來，並有離線案例。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。

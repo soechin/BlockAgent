@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link BrewTask} 不進遊戲從開工跑到結案：石地上一座釀造台，伺服器那側照原版每個 tick 釀(見 {@link FakeClient#brewingStand})。
  * <p>
- * 這裡驗補燃料、放瓶子與藥材、釀好取出的順序。客戶端與伺服器共用同一個畫面，不能頂替遊戲情境 {@code brew}
+ * 這裡驗補燃料、放瓶子與藥材、釀好取出的順序，不能頂替遊戲情境 {@code brew}
  * (從背包放釀造台、兩步釀到抗火、list 與 take、工具層的開工前檢查)。
  */
 class BrewTaskFlowTest {
@@ -64,11 +64,11 @@ class BrewTaskFlowTest {
 		Event done = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" stand=3,64,0 brewed=\"potion[potion=awkward],potion[potion=awkward],potion[potion=awkward]\" fuel=19 "), done.text());
-		// 先放烈焰粉，再放三個瓶子、藥材；伺服器下一個 tick 花一次燃料開始釀，釀 400 tick 後三瓶一起變，Shift 取出
+		// 先放烈焰粉，再放三個瓶子、藥材；點擊 t10 到伺服器，下一個 tick 花一次燃料開始釀，釀 400 tick 後三瓶一起變、同一個 tick 同步到客戶端，Shift 取出
 		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 36 button 0 PICKUP", "t7 click slot 4 button 0 PICKUP",
 			"t7 click slot 32 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP", "t7 click slot 33 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP",
 			"t7 click slot 34 button 0 PICKUP", "t7 click slot 2 button 0 PICKUP", "t7 click slot 35 button 0 PICKUP", "t7 click slot 3 button 0 PICKUP",
-			"t408 click slot 0 button 0 QUICK_MOVE", "t408 click slot 1 button 0 QUICK_MOVE", "t408 click slot 2 button 0 QUICK_MOVE", "t409 close"), c.sent);
+			"t411 click slot 0 button 0 QUICK_MOVE", "t411 click slot 1 button 0 QUICK_MOVE", "t411 click slot 2 button 0 QUICK_MOVE", "t412 close"), c.sent);
 		assertEquals(3, c.count(Items.POTION));
 		assertEquals(0, c.count(Items.NETHER_WART));
 	}

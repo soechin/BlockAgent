@@ -743,7 +743,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	 * 合成被打斷兩次：材料放到一半時暫停(合成格清回背包、工作台畫面關掉)，恢復後重新打開同一座工作台把這一批做完；
 	 * 成品到手後、任務結束前再暫停一次，恢復後不得多做一批。
 	 * 簡化：「被暫停」是直接呼叫 tasks.suspend/resume 模擬反射接手，沒有真的反射；工作台與木板直接給。
-	 * 暫停時清合成格、恢復後不多做、只放一座工作台都沒有離線案例；離線的合成沒有整包重送，驗不到這些時序。
+	 * 暫停時清合成格、恢復後不多做、只放一座工作台都沒有離線案例。
 	 */
 	private void craftResumeAfterPause(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));

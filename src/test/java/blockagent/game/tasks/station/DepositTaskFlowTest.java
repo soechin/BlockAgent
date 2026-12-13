@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 世界、玩家、箱子畫面與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗先看過每個箱子再分配、打不開的箱子按三次就略過、伺服器慢只延後、點擊被彈回不算存進、箱子滿了存不進或只放得下一部分。案例一律把別人的箱子也算進來、
- * 不經工具層；彈回是整包還原點擊前的內容，不是原版狀態編號過期的重送，{@code walksOverABankToTheChestsAStepAtATime} 的高度與位移
+ * 不經工具層；彈回是伺服器不套用點擊、整包重送畫面的內容，{@code walksOverABankToTheChestsAStepAtATime} 的高度與位移
  * 驗的是替身的走法。只用自己的箱子、同類併箱、keep、改名物品不併入、走訪中所有權改變由遊戲情境 {@code deposit_sorts_into_own_chests}、
  * {@code deposit_uses_empty_chest_for_incompatible_stack}、{@code deposit_skips_chest_joined_during_scan} 守。
  */

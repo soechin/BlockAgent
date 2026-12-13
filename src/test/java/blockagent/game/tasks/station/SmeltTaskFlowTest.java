@@ -93,6 +93,8 @@ class SmeltTaskFlowTest {
 			assertTrue(h.start(task).isOk());
 			for (int i = 0; i < 300 && h.runner.hasActiveTask(); i++) h.tick();
 			assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+			// 結案時最後幾下點擊還在路上：等伺服器收到再看爐子
+			for (int i = 0; i < c.serverDelay; i++) h.tick();
 			return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
 		}
 	}

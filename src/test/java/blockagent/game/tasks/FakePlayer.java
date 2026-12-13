@@ -84,6 +84,13 @@ class FakePlayer extends LocalPlayer {
 	public void updateTutorialInventoryAction(ItemStack carried, ItemStack clicked, net.minecraft.world.inventory.ClickAction action) {
 	}
 
+	/** 伺服器丟出背包放不下的東西(原版 {@code placeItemBackInInventory} 呼叫)：落在腳下，見 {@link FakeEntities#dropAt}。 */
+	@Override
+	public net.minecraft.world.entity.item.ItemEntity drop(ItemStack stack, boolean randomly, net.minecraft.util.Prediction prediction) {
+		owner.entities.dropAt(stack.copy(), blockPosition());
+		return null;
+	}
+
 	@Override
 	public void closeContainer() {
 		owner.chests.close();
@@ -141,7 +148,7 @@ class FakePlayer extends LocalPlayer {
 		}
 	}
 
-	/** 連線：書本編輯與告示牌文字交給 {@link FakeWriting}；原版自己送的其他封包(換快捷列格子、轉頭)收下不處理，會改變世界的操作都走 {@link Clicks}。 */
+	/** 連線：書本編輯與告示牌文字交給 {@link FakeWriting}，鐵砧改名交給 {@link FakeChests#rename}；原版自己送的其他封包(換快捷列格子、轉頭)收下不處理，會改變世界的操作都走 {@link Clicks}。 */
 	static class Net extends net.minecraft.client.multiplayer.ClientPacketListener {
 		FakeClient owner;
 
@@ -153,6 +160,7 @@ class FakePlayer extends LocalPlayer {
 		public void send(net.minecraft.network.protocol.Packet<?> packet) {
 			if (packet instanceof net.minecraft.network.protocol.game.ServerboundEditBookPacket edit) owner.writing.send(edit);
 			if (packet instanceof net.minecraft.network.protocol.game.ServerboundSignUpdatePacket update) owner.writing.send(update);
+			if (packet instanceof net.minecraft.network.protocol.game.ServerboundRenameItemPacket rename) owner.chests.rename(rename.getName());
 		}
 	}
 
