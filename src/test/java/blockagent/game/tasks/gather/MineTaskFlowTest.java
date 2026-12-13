@@ -4,6 +4,9 @@ import blockagent.core.Event;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
+import blockagent.core.items.ItemMatcher;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
@@ -22,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link MineTask} 不進遊戲從開工跑到結案：石頭平地上露著一塊鐵礦，玩家拿著石鎬站在幾格外。
  * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊。
+ * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊，
+ * 以及一格挖太久就放手、連續幾個目標走不到以受困結案、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、
+ * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下。
  * 導航往下挖與墊高靠替身自訂的挖墊代價，而且不受重力，走到的 tick 只代表替身；工具層的開工前檢查與提醒、真的工具耐久與附魔、
  * 原版的樹與掉落物、真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵由驗收題庫 {@code @mine} 守。
  */
@@ -315,5 +320,163 @@ class MineTaskFlowTest {
 		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
 		assertTrue(s.c.serverBlock(ORE).is(Blocks.IRON_ORE));
 		assertEquals(0, s.c.count(Items.RAW_IRON));
+	}
+	/**
+	 * 中了挖礦疲勞 III(海底神殿的遠古守衛者給的)的石鎬挖鐵礦：原版挖掘速度乘 0.3⁴，要幾千下，超過一格的挖掘期限 {@code MAX_DIG_TICKS}(300 tick)。
+	 * 期限到了放開左鍵、這一格不再挖，礦還在。結案的原因現在誤報成走不到(R143)，期限沒算進疲勞(R144)，這裡都不驗。
+	 */
+	@Test
+	void aBlockThatTakesTooLongIsLetGoAtTheDigDeadline() {
+		Site s = new Site();
+		s.c.player.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.MINING_FATIGUE, 100_000, 2));
+		s.start(1);
+
+		Event failed = s.finish(600);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code="), failed.text());
+		assertTrue(failed.text().contains(" mined=0/1 "), failed.text());
+		assertEquals(2, s.c.sent.size(), "挖一次、到期放開，不再挖：" + s.c.sent);
+		assertTrue(s.c.sent.get(1).contains("abort_break 6, 64, 0"), s.c.sent.toString());
+		// 開挖那一 tick 算第 1 個，第 300 個 tick(站穩時的 MAX_DIG_TICKS)放手
+		assertEquals(299, tickOf(s.c.sent.get(1)) - tickOf(s.c.sent.get(0)));
+		assertTrue(s.c.serverBlock(ORE).is(Blocks.IRON_ORE));
+	}
+
+	private static long tickOf(String sent) {
+		return Long.parseLong(sent.substring(1, sent.indexOf(' ')));
+	}
+
+	/**
+	 * 附近五塊鐵礦都走不到(導航找不到路)，人一直沒離開原地：連續 {@link MineTask#STRANDED_TARGETS} 個目標走不到就以受困結案，
+	 * 不再一個一個試、也不回報成「最近那塊走不到」。
+	 */
+	@Test
+	void fiveTargetsInARowWithNoPathEndAsTrapped() {
+		Site s = new Site();
+		for (int z = 1; z < MineTask.STRANDED_TARGETS; z++) s.c.block(new BlockPos(6, 64, 2 * z), Blocks.IRON_ORE);
+		s.c.ticksPerBlock = -1;
+		s.c.noPath = true;
+		s.start(MineTask.STRANDED_TARGETS);
+
+		Event failed = s.finish(600);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/5 "), failed.text());
+		assertTrue(failed.text().contains("trapped with no path to iron_ore"), failed.text());
+		assertEquals(MineTask.STRANDED_TARGETS, s.h.nav.started, "每個目標試走一次");
+		assertTrue(s.c.sent.isEmpty());
+	}
+
+	/** 只有四塊走不到時沒到受困的次數：試完四塊，回報最近那塊走不到(對照上一個案例)。 */
+	@Test
+	void fewerUnreachableTargetsThanTheTrappedCountReportTheNearestOne() {
+		Site s = new Site();
+		for (int z = 1; z < MineTask.STRANDED_TARGETS - 1; z++) s.c.block(new BlockPos(6, 64, 2 * z), Blocks.IRON_ORE);
+		s.c.ticksPerBlock = -1;
+		s.c.noPath = true;
+		s.start(MineTask.STRANDED_TARGETS);
+
+		Event failed = s.finish(600);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("iron_ore is unreachable"), failed.text());
+		assertFalse(failed.text().contains("trapped"), failed.text());
+		assertEquals(MineTask.STRANDED_TARGETS - 1, s.h.nav.started);
+	}
+
+	/** 走向最近那塊鐵礦的途中它被別人挖走：這一輪就到這裡，回頭去挖另一邊那塊，不再往原本的方向走。 */
+	@Test
+	void anOreSomeoneElseDigsMidWalkIsDroppedForTheNextOne() {
+		Site s = new Site();
+		BlockPos near = new BlockPos(11, 64, 0);
+		BlockPos other = new BlockPos(-7, 64, 0);
+		s.c.standAt(3.5, 64, 0.5);
+		s.c.block(ORE, Blocks.STONE);
+		s.c.block(near, Blocks.IRON_ORE);
+		s.c.block(other, Blocks.IRON_ORE);
+		double[] farthest = {0};
+		s.c.eachTick(() -> farthest[0] = Math.max(farthest[0], s.c.player.getX()));
+		s.start(1);
+		for (int i = 0; i < 40 && s.c.player.getX() < 4.5; i++) s.h.tick();
+		assertTrue(s.c.sent.isEmpty() && s.c.player.getX() >= 4.5, "先往近的那塊走：x=" + s.c.player.getX() + " " + s.c.sent);
+		s.c.serverSets(near, Blocks.AIR.defaultBlockState());
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(s.c.clientBlock(other).isAir(), "挖的是另一塊");
+		assertTrue(s.c.sent.stream().noneMatch(x -> x.contains("11, 64, 0")), s.c.sent.toString());
+		assertTrue(farthest[0] < 5.5, "被挖走後就不再往那邊走：最遠到 x=" + farthest[0]);
+	}
+
+	/** {@code tool_match} 指定的鎬子挖完第一塊就壞了：第二塊不改用背包裡的石鎬，以缺工具結案，挖到的那一塊照算。 */
+	@Test
+	void theMatchingToolBreakingAfterTheFirstOreEndsAsMissingTool() {
+		Site s = new Site();
+		BlockPos second = new BlockPos(6, 64, 3);
+		s.c.block(second, Blocks.IRON_ORE);
+		ItemStack lucky = new ItemStack(Items.IRON_PICKAXE);
+		lucky.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Lucky"));
+		s.c.give(0, lucky);
+		s.c.give(1, Items.STONE_PICKAXE, 1);
+		boolean[] broke = {false};
+		s.c.eachTick(() -> {
+			if (!broke[0] && s.c.sent.stream().anyMatch(x -> x.contains("stop_break"))) {
+				broke[0] = true;
+				s.c.give(0, Items.AIR, 0);
+			}
+		});
+		s.task = new MineTask(s.h.kit, List.of(Blocks.IRON_ORE), "iron_ore", 2, 16, false, ItemMatcher.parse("name=lucky"));
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore mined=1/2 "), failed.text());
+		assertTrue(failed.text().contains("matching name=lucky"), failed.text());
+		assertEquals(2, s.c.sent.size(), "第二塊不挖：" + s.c.sent);
+		assertTrue(s.c.serverBlock(second).is(Blocks.IRON_ORE));
+	}
+
+	/** 背包滿了：挖完不走去撿(撿不起來)，掉落物留在地上，馬上結案。 */
+	@Test
+	void aFullInventoryDoesNotWalkToTheDrop() {
+		Site s = new Site();
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.start(1);
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(1, s.h.nav.started, "只走近礦，不走去撿");
+		assertEquals(0, s.c.count(Items.RAW_IRON));
+		assertEquals(1, s.c.dropsOnGround().size());
+	}
+
+	/**
+	 * 掉落物一直撿不到(玩家走近就被移到另一邊，像被水流或別的玩家撥走)：地面撿東西最多 {@code PICKUP_TICKS}(300 tick)，
+	 * 時間到就收工，不算失敗，東西留在地上。
+	 */
+	@Test
+	void aDropThatKeepsGettingAwayIsLeftAfterThePickupDeadline() {
+		Site s = new Site();
+		long[] brokenAt = {-1};
+		s.c.eachTick(() -> {
+			if (brokenAt[0] < 0 && s.c.sent.stream().anyMatch(x -> x.contains("stop_break"))) brokenAt[0] = s.h.tick;
+			for (ItemEntity drop : s.c.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(-8, 60, -8, 12, 70, 8))) {
+				if (Math.abs(drop.getX() - s.c.player.getX()) < 2.5) s.c.move(drop, s.c.player.getX() < 6.5 ? 9.5 : 3.5, 64, 0.5);
+			}
+		});
+		s.start(1);
+
+		Event done = s.finish(800);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(0, s.c.count(Items.RAW_IRON));
+		assertEquals(1, s.c.dropsOnGround().size());
+		long spent = s.h.tick - brokenAt[0];
+		assertTrue(spent >= 300 && spent <= 300 + 20, "挖掉後在地面撿了 " + spent + " tick");
 	}
 }

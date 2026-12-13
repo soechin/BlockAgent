@@ -129,9 +129,10 @@ final class FakeEntities {
 		attackedEffects.put(target.getId(), effect);
 	}
 
-	/** 伺服器把這個實體移到這裡(腳底)，客戶端同一 tick 看到。生物不會自己動，要動由測試每個 tick 來移。 */
+	/** 伺服器把這個實體(生物或掉落物)移到這裡(腳底)，客戶端同一 tick 看到。生物不會自己動，要動由測試每個 tick 來移。 */
 	public void move(Entity entity, double x, double y, double z) {
-		entity.setPos(x, y, z);
+		if (entity instanceof Drop drop) place(drop, new Vec3(x, y, z));
+		else entity.setPos(x, y, z);
 	}
 
 	/**
