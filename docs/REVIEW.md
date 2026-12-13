@@ -15,7 +15,6 @@
 ## 測試成本
 
 - [ ] **R123. 驗證挖掘、交易、站位與後備路徑的限制**
-  - **水晶站位**　用 `bin/flaky-rate` 重跑 `melee_crystal_on_pillar`。失敗時比對距格心偏差與 `CrystalTask.REACH_MARGIN`，確認相關再調整。
   - **後備路徑**　讓 `DigTunnelTask` 因落差或障礙改走導航，讓 `HerdTask` 因動物落後停下等待。分別量 `NAV_ENTER_TICKS`、`LANDING_TICKS`、`WAIT_MAX_TICKS` 的實際用量。
   - **驗收**　四項各有調整或維持原值的理由，兩條後備路徑各有可觸發的測試。
 
@@ -80,7 +79,7 @@
     | `DragonGameTest/enderman` | 低血開局進食後超時 | 記錄終界使者位置與交手過程 | `秒內應打死惹毛的終界使者` |
     | `DragonGameTest/gateway_trip` | 同世界重跑時墊高卡住 | 隨 R93 查門下站位與脫困 | `應穿過主島的門到外圍島` |
     | `NetherEndGameTest/barter_piglin` | 第二次交易時豬布林 20 tick 內沒收下金錠(原速 5 次 1 次，`given=0/2`「the piglin did not take the gold」)，情境等不到回禮可鎖 | 失敗時印出豬布林的副手、記憶(`ADMIRING_DISABLED`、`ADMIRING_ITEM`)與上一輪的回禮去向，對照原版 `PiglinAi.mobInteract` 的收下條件 | `應在原版回禮的撿取延遲中鎖住回禮` |
-    | `DragonGameTest/melee_crystal_on_pillar` | 放掩體後停在出手階段 | 見 R123 站位偏差 | `應放掩體後近戰打掉水晶` |
+    | `DragonGameTest/melee_crystal_on_pillar` | 水晶任務還在 `state=hit` 時情境就判失敗：`attacked` 這類緊急事件提早叫醒等待，同一批事件夾著前一個情境(回主世界的出口傳送門)留下的 `task_done: task=portal`，`TestKit.untilDone` 看到任何一個 `task_done:` 就不再等(近期報告 4 次都是這樣)。單獨重複跑時(10 倍速 10 次 1 次)開場躲龍息反射正在跑，`attack` 回 `BUSY`。開場就站在站位那一格，出手時離格心 0、離水晶 2.0 格(手長 3.0)，失敗和站位偏差無關 | `untilDone` 只認自己那個 `task_id` 的結案(其他用它的情境也可能被別的任務的結案騙到)；開場等反射結束再下指令 | `應放掩體後近戰打掉水晶` `應找到安全的近戰站位` |
     | `MobCombatGameTest/ghast_no_bow` | 未進入自衛 | 記錄地獄幽靈的目標與距離 | `沒弓被地獄幽靈攻擊時應舉盾` |
     | `MobCombatGameTest/ghast_deflect` | 備戰後沒把火球打回去打死地獄幽靈 | 記錄火球飛行與揮擊時機 | `應把火球打回去打死地獄幽靈` |
     | `MobCombatGameTest/piglin` | 弩手逼近 8 格內才觸發自衛 | 查觸發距離 | `遠程豬布林弩手應在近戰範圍` |
