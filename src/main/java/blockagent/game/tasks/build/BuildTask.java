@@ -1,12 +1,14 @@
 package blockagent.game.tasks.build;
 
 
+import blockagent.core.OwnershipLedger;
 import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
 import blockagent.core.result.Outcome;
 import blockagent.game.step.RemoveScaffold;
 import blockagent.game.step.Steps;
+import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.step.Step;
 import blockagent.game.act.BreakBlock;
@@ -20,6 +22,7 @@ import blockagent.core.StuckPolicy;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.world.Creative;
 import blockagent.game.Inv;
+import blockagent.game.world.OwnershipTracker.Confirmation;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.result.ErrorCode;
 import blockagent.game.scan.Sense;
@@ -36,16 +39,18 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * 蓋牆或藍圖(統一由 {@link BlueprintPlacer} 逐格施工，僅以 Baritone 負責點對點尋路移動)。
- * 開始蓋之前，先由上往下清掉擋在位置上的天然花草、藍圖要換掉的天然方塊與舊設計，生存模式挖完撿起掉落物；
+ * 開始蓋之前，先由上往下清掉擋在位置上的天然花草、藍圖要換掉的天然方塊與舊設計(每一格等伺服器回送才算清掉)，生存模式挖完撿起掉落物；
  * 施工期間(生存與創造)記錄所有自家墊腳方塊，完工、失敗或逾時前由上往下拆掉，最後裝門。
  */
 public final class BuildTask extends Task {
@@ -71,8 +76,8 @@ public final class BuildTask extends Task {
 	private final DoorPlacer doors;
 	private final BlueprintPlacer placer;
 	private final List<String> notCleared = new ArrayList<>();
-	/** 已經動手挖的那一格清除目標；被打斷後回來，那一格空了就算自己挖掉的。 */
-	private BlockPos clearSent;
+	/** 挖下去了(客戶端預測挖掉)、等伺服器回送的清除目標；被打斷後回來接著等同一下，不看客戶端那一格。 */
+	private final Map<BlockPos, CompletableFuture<Confirmation>> clearBreaks = new HashMap<>();
 	private int dug;
 	private boolean dugSolid;
 	private int demolished;
@@ -115,6 +120,7 @@ public final class BuildTask extends Task {
 					  Set<BlockPos> demolish, Set<BlockPos> reserved) {
 		super(kit, name);
 		events.whenSelfPlaced((pos, _) -> onSelfPlaced(pos));
+		events.whenSelfBroke((pos, _) -> onSelfBroke(pos));
 		this.what = what;
 		this.origin = min;
 		this.sx = max.getX() - min.getX() + 1;
@@ -139,7 +145,7 @@ public final class BuildTask extends Task {
 		this.demolish = Set.copyOf(demolish);
 		this.doors = new DoorPlacer(kit, doors);
 		this.placer = new BlueprintPlacer(kit, this.targets, this.forbiddenScaffolds, this.reserved, this.doors);
-		this.removal = new RemoveScaffold(this, kit.guard, kit.hands, kit.log, scaffold, this::markProgress);
+		this.removal = new RemoveScaffold(this, kit, events, scaffold, this::markProgress);
 		publishSite();
 	}
 
@@ -157,7 +163,10 @@ public final class BuildTask extends Task {
 		site = new WorkSite(kept, "kept by the current build (doorway or existing block)", clearPending, Set.of(), noScaffold);
 	}
 
-	/** 完成時的說法(例如「拆好了」)，以及全部做完、沒有略過任何格子時要做的事(例如刪掉藍圖紀錄)。 */
+	/**
+	 * 完成時的說法(例如「拆好了」)，以及全部做完、沒有略過任何格子時要做的事(例如刪掉藍圖紀錄)。
+	 * 有格子沒清掉(含伺服器放回、沒確認)時不做，回報 {@code result=unfinished}。
+	 */
 	public BuildTask onComplete(String verb, Runnable action) {
 		this.verb = verb;
 		this.onComplete = action;
@@ -272,6 +281,13 @@ public final class BuildTask extends Task {
 		stageMaterials(mc, true);
 	}
 
+	/** 自己挖掉一格清除目標(客戶端預測，尋路順手挖的也算)：等那一格的伺服器回送。拆鷹架期間由 {@link RemoveScaffold} 自己登記。 */
+	private void onSelfBroke(BlockPos pos) {
+		if (level == null || removal.active() || !clearPending.contains(pos)) return;
+		BlockPos cell = pos.immutable();
+		clearBreaks.put(cell, kit.tracker.confirmBlockUpdate(level, cell));
+	}
+
 	private void onSelfPlaced(BlockPos pos) {
 		if (!removal.active() && !targets.containsKey(pos) && !doors.covers(pos)
 			&& (!occupiedDoorways.contains(pos) || reserved.contains(pos))) {
@@ -305,16 +321,24 @@ public final class BuildTask extends Task {
 	/**
 	 * 先清掉擋在位置上的方塊，由上往下：花草一下就打掉，天然方塊和自己蓋的舊設計用最快的工具挖。
 	 * 挖之前再確認一次還是開工時看到的那種方塊(被別人換掉就不動)；走不到、挖不動、被規矩擋下的記下原因，那一格就不蓋了。
+	 * 挖下去只是客戶端的預測：等那一格的伺服器回送才算清掉，伺服器放回或期限內沒有回送都記成沒清掉。
 	 */
 	private Step nextClear() {
 		while (!clearQueue.isEmpty()) {
 			var entry = clearQueue.peekFirst();
 			BlockPos p = entry.getKey();
 			BlockState seen = entry.getValue();
+			CompletableFuture<Confirmation> reply = clearBreaks.get(p);
+			if (reply != null) {
+				// 所有權追蹤到期會以逾時結算，這裡等它
+				if (!reply.isDone()) return Wait.until(_ -> reply.isDone()).atMost(OwnershipLedger.CONFIRM_TICKS + 1);
+				clearBreaks.remove(p);
+				settleClear(p, seen, reply.join());
+				continue;
+			}
 			BlockState st = level.getBlockState(p);
 			if (st.isAir() || st.canBeReplaced() && !kit.guard.clearablePlant(level, p, st)) {
-				// 挖掉了(或自己消失)
-				if (st.isAir() && p.equals(clearSent)) cleared(p, seen);
+				// 不是自己挖掉的(自己消失或被別人挖走)：不用清了，也不算自己清掉的
 				dropClear(null);
 				continue;
 			}
@@ -323,12 +347,10 @@ public final class BuildTask extends Task {
 				continue;
 			}
 			Step walk = WalkTo.toward(this, Goals.near(p, 2), p, m -> Reach.canReach(m.player, p), _ -> cannotClear("unreachable"));
-			Step dig = Steps.mapFailure(Steps.seq(Steps.run(_ -> clearSent = p), Steps.perform(new BreakBlock(kit.hands, p))),
+			// 挖掉後下一輪等那一格的回送再結算
+			Step dig = Steps.mapFailure(Steps.perform(new BreakBlock(kit.hands, p)),
 				o -> cannotClear(o.kind() == Outcome.Kind.TIMEOUT ? "too_hard" : "rule"));
-			Step one = Steps.seq(walk, dig, Steps.run(_ -> {
-				cleared(p, seen);
-				dropClear(null);
-			}));
+			Step one = Steps.seq(walk, dig);
 			// 走過去的途中被換成別種方塊就不動它
 			Step same = Steps.guard(_ -> {
 				BlockState now = level.getBlockState(p);
@@ -343,6 +365,18 @@ public final class BuildTask extends Task {
 		return null;
 	}
 
+	/** 那一格的伺服器回送到了(或到期)：換成別的方塊才算清掉；還是開工時那種方塊是伺服器放回來了，沒有回送是沒確認。 */
+	private void settleClear(BlockPos p, BlockState seen, Confirmation reply) {
+		if (reply.state() == null) {
+			dropClear("unconfirmed");
+		} else if (reply.state().is(seen.getBlock())) {
+			dropClear("server_refused");
+		} else {
+			cleared(p, seen);
+			dropClear(null);
+		}
+	}
+
 	private static Outcome cannotClear(String reason) {
 		return Outcome.changed(ErrorCode.PATH_BLOCKED, reason);
 	}
@@ -353,7 +387,6 @@ public final class BuildTask extends Task {
 			dug++;
 			if (!kit.guard.clearablePlant(level, p, seen)) dugSolid = true;
 		}
-		clearSent = null;
 		markProgress();
 	}
 
@@ -416,10 +449,12 @@ public final class BuildTask extends Task {
 		}
 		if (end != null) return new Outcome(end.kind(), end.code(), end.reason() + note, end.hint());
 		boolean missing = placed(mc) < targets.size();
+		boolean finished = !missing && notCleared.isEmpty() && doors.failed().isEmpty();
 		// 拆鷹架的過程中少了目標格(不應該發生，但發生了要老實說)
 		if (missing) note += " missing_now=true " + remaining(mc);
-		else if (onComplete != null && notCleared.isEmpty() && doors.failed().isEmpty()) onComplete.run();
-		resultText = ("result=" + verb + summary() + note).strip();
+		else if (finished && onComplete != null) onComplete.run();
+		// 完成後的動作沒做(例如拆除被伺服器擋下、紀錄留著)時不用完成的說法
+		resultText = ("result=" + (finished || onComplete == null ? verb : "unfinished") + summary() + note).strip();
 		return Outcome.OK;
 	}
 

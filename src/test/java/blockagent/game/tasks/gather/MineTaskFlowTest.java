@@ -156,6 +156,31 @@ class MineTaskFlowTest {
 			"t108 start_break 4, 65, 0", "t128 stop_break 4, 65, 0", "t133 start_break 4, 64, 0", "t153 stop_break 4, 64, 0"), s.c.sent);
 		assertEquals(1, s.c.count(Items.OAK_LOG));
 		for (int y = 64; y <= 67; y++) assertTrue(s.c.clientBlock(new BlockPos(4, y, 0)).isAir(), "鷹架拆乾淨：y=" + y);
+		assertEquals(java.util.Set.of(), s.h.kit.carry.takeScaffolds(s.c.level.dimension().identifier().toString()));
+	}
+
+	/**
+	 * 同上，但伺服器對拆最上面那格鷹架一直不回應：客戶端預測挖掉、人照樣往下掉，其餘三格照常拆掉。
+	 * 等到期限沒有那一格的回送就不算拆掉，交給下一個建造任務接手；伺服器上那格泥土還在。
+	 */
+	@Test
+	void aPillarBlockTheServerNeverAnswersIsLeftForTheNextTask() {
+		Site s = new Site();
+		BlockPos log = new BlockPos(6, 72, 0);
+		BlockPos top = new BlockPos(4, 67, 0);
+		s.c.block(log, Blocks.OAK_LOG);
+		s.c.give(1, Items.DIRT, 16);
+		s.c.give(2, Items.IRON_AXE, 1);
+		s.c.ignore(top);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.OAK_LOG), "oak_log", 1, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(s.c.serverBlock(top).is(Blocks.DIRT));
+		for (int y = 64; y <= 66; y++) assertTrue(s.c.serverBlock(new BlockPos(4, y, 0)).isAir(), "其餘鷹架拆掉：y=" + y);
+		assertEquals(java.util.Set.of(top), s.h.kit.carry.takeScaffolds(s.c.level.dimension().identifier().toString()));
 	}
 
 	/**

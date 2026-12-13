@@ -1,5 +1,6 @@
 package blockagent.game.step;
 
+import blockagent.core.OwnershipLedger;
 import blockagent.core.nav.Goal;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
@@ -11,11 +12,16 @@ import blockagent.game.act.Hands;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
+import blockagent.game.world.OwnershipTracker.Confirmation;
 import blockagent.game.world.RuleGuard;
+import blockagent.game.world.WorldEvents;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -26,6 +32,9 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * 由上往下拆掉任務自己墊的鷹架(蓋東西、砍樹收尾共用)：先拆搆得到、正上方已經清空的最高那一格，搆不到就走到搆得到的站位；
  * 踩著的那格拆掉後等落地再拆下一格。走不到或拆不掉的留著並記下來，全部最多花 {@link BlueprintPlanner#CLEAN_MAX_TICKS}。
+ * <p>
+ * 挖掉只是客戶端的預測：等那一格的伺服器回送(所有權追蹤的 {@code confirmBlockUpdate})才算拆掉。伺服器放回原本的方塊、
+ * 或期限內沒有回送的，算沒拆掉、留在原地；拆完時沒拆掉的記進 {@code Carryover}，下一個建造任務接手。判斷只看回送，不看所有權帳本。
  */
 public final class RemoveScaffold {
 	/** 拆掉腳下那格後最多等這麼久落地：半空中挖掘速度只剩五分之一，尋路的起點也會懸空。從 3 格高掉下來約 16 tick。 */
@@ -33,11 +42,18 @@ public final class RemoveScaffold {
 	/** 每輪交給導航比對的候選站位上限，優先試近處。設計取捨：限制尋路每個節點要比對的目標數；代價是只有較遠的站位走得到時這一格拆不到。 */
 	private static final int MAX_REACH_GOALS = 24;
 
+	/** 挖下去(客戶端預測挖掉)、還沒結算的一格：挖之前是什麼方塊，與那一格的伺服器回送。 */
+	private record Sent(BlockState before, CompletableFuture<Confirmation> reply) {
+	}
+
 	private final StepHost host;
+	private final Kit kit;
 	private final RuleGuard guard;
 	private final Hands hands;
 	private final ActionLog log;
 	private final Set<BlockPos> scaffold;
+	/** 挖下去了、等伺服器回送的鷹架格(被打斷後回來接著等同一下)。 */
+	private final Map<BlockPos, Sent> sent = new HashMap<>();
 	private final Runnable progressed;
 	private final List<BlockPos> left = new ArrayList<>();
 	private int removed;
@@ -45,16 +61,27 @@ public final class RemoveScaffold {
 	private boolean waitedForPending;
 
 	/**
+	 * @param events     任務的世界事件：拆的期間自己挖掉鷹架時登記等那一格的回送
 	 * @param scaffold   任務記下來的鷹架格；拆掉的、不再是自己的會從裡面移除，結束時清空
 	 * @param progressed 每拆掉一格呼叫一次(任務記進度)
 	 */
-	public RemoveScaffold(StepHost host, RuleGuard guard, Hands hands, ActionLog log, Set<BlockPos> scaffold, Runnable progressed) {
+	public RemoveScaffold(StepHost host, Kit kit, WorldEvents events, Set<BlockPos> scaffold, Runnable progressed) {
 		this.host = host;
-		this.guard = guard;
-		this.hands = hands;
-		this.log = log;
+		this.kit = kit;
+		this.guard = kit.guard;
+		this.hands = kit.hands;
+		this.log = kit.log;
 		this.scaffold = scaffold;
 		this.progressed = progressed;
+		events.whenSelfBroke(this::onSelfBroke);
+	}
+
+	/** 拆的期間自己挖掉一格鷹架(客戶端預測)：等那一格的伺服器回送才算數。只在拆的期間登記，不和任務自己的等待搶同一格。 */
+	private void onSelfBroke(BlockPos pos, BlockState before) {
+		Minecraft mc = Minecraft.getInstance();
+		if (!active || mc.level == null || !scaffold.contains(pos)) return;
+		BlockPos cell = pos.immutable();
+		sent.put(cell, new Sent(before, kit.tracker.confirmBlockUpdate(mc.level, cell)));
 	}
 
 	/** 正在拆(任務據此要求導航只走路、不挖不放)。 */
@@ -67,7 +94,7 @@ public final class RemoveScaffold {
 		return removed;
 	}
 
-	/** 沒拆掉、還立在那裡的鷹架。 */
+	/** 沒拆掉、還立在那裡(或伺服器沒確認拆掉)的鷹架。 */
 	public List<BlockPos> left() {
 		return left;
 	}
@@ -78,9 +105,14 @@ public final class RemoveScaffold {
 			waitedForPending = false;
 			Step all = Steps.within(BlueprintPlanner.CLEAN_MAX_TICKS, Steps.loop(this::next), _ -> Outcome.OK);
 			Step whole = Steps.seq(Steps.run(_ -> active = true), all, Steps.run(mc -> {
-				for (BlockPos b : scaffold) if (standing(mc, b)) left.add(b);
+				settle();
+				// 期限到了還沒回送的：沒確認拆掉，照沒拆掉算
+				for (BlockPos b : List.copyOf(sent.keySet())) keep(b, "unconfirmed");
+				sent.clear();
+				for (BlockPos b : scaffold) if (standing(mc, b)) addLeft(b);
 				scaffold.clear();
 				active = false;
+				if (!left.isEmpty()) kit.carry.rememberScaffolds(mc.level.dimension().identifier().toString(), left);
 			}));
 			return Steps.onRelease(whole, _ -> active = false);
 		});
@@ -89,16 +121,17 @@ public final class RemoveScaffold {
 	private Step next() {
 		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer p = mc.player;
-		int before = scaffold.size();
-		scaffold.removeIf(b -> !retain(mc, b));
-		if (scaffold.size() < before) {
-			removed += before - scaffold.size();
-			progressed.run();
-		}
+		settle();
+		// 不是這裡挖掉的(或不再是自己的)只移出名單，不算拆掉
+		scaffold.removeIf(b -> !sent.containsKey(b) && !retain(mc, b));
 		if (scaffold.isEmpty()) return null;
 		List<Coord> standing = new ArrayList<>();
 		for (BlockPos b : scaffold) {
-			if (standing(mc, b)) standing.add(new Coord(b.getX(), b.getY(), b.getZ()));
+			if (!sent.containsKey(b) && standing(mc, b)) standing.add(new Coord(b.getX(), b.getY(), b.getZ()));
+		}
+		if (standing.isEmpty() && !sent.isEmpty()) {
+			// 剩下的都挖下去了、還在等回送；所有權追蹤到期會以逾時結算
+			return Wait.until(_ -> sent.values().stream().anyMatch(s -> s.reply().isDone())).atMost(OwnershipLedger.CONFIRM_TICKS + 1);
 		}
 		if (standing.isEmpty()) {
 			// 剩下的都還在等伺服器確認放置：等一下，還是沒有確認就不拆了
@@ -119,6 +152,41 @@ public final class RemoveScaffold {
 			Wait.until(m -> m.player.onGround() || m.player.isInWater() || m.player.getAbilities().flying).atMost(FALL_SETTLE_TICKS));
 	}
 
+	/**
+	 * 結算已經有回送的那幾格：伺服器那格換掉了才算拆掉；回送的還是挖之前的方塊就是伺服器放回來了，期限內沒有回送算沒確認，
+	 * 兩種都留在原地。之後又在那一格出手(回送被蓋掉)的不在這裡判斷，交給下一輪照世界重看。
+	 */
+	private void settle() {
+		var it = sent.entrySet().iterator();
+		while (it.hasNext()) {
+			var entry = it.next();
+			if (!entry.getValue().reply().isDone()) continue;
+			it.remove();
+			BlockPos b = entry.getKey();
+			Confirmation reply = entry.getValue().reply().join();
+			if (reply.state() == null) {
+				if (!"overwritten".equals(reply.outcome())) keep(b, "unconfirmed");
+			} else if (reply.state().is(entry.getValue().before().getBlock())) {
+				keep(b, "server_refused");
+			} else {
+				scaffold.remove(b);
+				removed++;
+				progressed.run();
+			}
+		}
+	}
+
+	/** 這一格沒拆掉(伺服器放回或沒確認)：移出名單、記下來，不再試。 */
+	private void keep(BlockPos b, String why) {
+		log.log(ActionLog.Source.ai, "scaffold_kept", b.toShortString() + " " + why);
+		scaffold.remove(b);
+		addLeft(b);
+	}
+
+	private void addLeft(BlockPos b) {
+		if (!left.contains(b)) left.add(b);
+	}
+
 	/** 還是自己墊的鷹架(或剛放下、正等伺服器確認)；已經被拆掉或換掉的才移出名單。 */
 	private boolean retain(Minecraft mc, BlockPos b) {
 		BlockState st = mc.level.getBlockState(b);
@@ -137,7 +205,7 @@ public final class RemoveScaffold {
 		LocalPlayer p = mc.player;
 		log.log(ActionLog.Source.ai, "scaffold_skip", cell.toShortString() + " " + why + "；站在 " + Fmt.pos(p.blockPosition()));
 		scaffold.remove(cell);
-		left.add(cell);
+		addLeft(cell);
 		return Outcome.OK;
 	}
 

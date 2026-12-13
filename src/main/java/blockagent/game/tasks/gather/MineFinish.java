@@ -73,7 +73,7 @@ final class MineFinish {
 	MineFinish(Kit kit, MineTask owner) {
 		this.kit = kit;
 		this.owner = owner;
-		this.removal = new RemoveScaffold(owner, kit.guard, kit.hands, kit.log, owner.scaffolds(), owner::markProgress);
+		this.removal = new RemoveScaffold(owner, kit, owner.events(), owner.scaffolds(), owner::markProgress);
 	}
 
 	boolean cleaning() {
