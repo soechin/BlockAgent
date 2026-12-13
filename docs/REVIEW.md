@@ -8,7 +8,7 @@
 
 [測試成本](#測試成本)的 R142 暫緩，不排進順序。
 
-1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R152(會弄丟藍圖紀錄，插隊)，補完 R141，再做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
+1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R152(會弄丟藍圖紀錄，插隊)，再做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145、R148。
 4. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
@@ -182,13 +182,6 @@
   - 離線案例：`AnvilAndGrindstoneFlowTest.aChippedAnvilThatBreaksOnTheTakeIsGoneOnBothSides`(種子挑中碎裂)，取產物 t10 送出、t13 伺服器碎掉鐵砧，任務 t12 已結案，回報沒有 `anvil_broken`；案例目前只驗兩邊的方塊都沒了。
   - **驗收**　等伺服器確認取產物(或鐵砧的方塊更新)再判斷，上述案例回報 `anvil_broken=true` 並加上斷言。
 
-- [ ] **R141. 逐一檢查任務的成功是不是以伺服器確認為準(剩下兩項)**
-  - 審查已做完，找到的登記為 R151–R160，`Confirm` 的分類在 R150。原驗收還有兩項沒做到：
-  - **逐任務的結論沒有留在專案裡**　46 個任務的對照表只在會話筆記。精簡後放進 [ARCHITECTURE.md](ARCHITECTURE.md) §4 的附表：每個任務的成功依據、被接手後怎樣、沒等到確認時怎樣、對應編號。不留調查過程。
-  - **R154 有六處只有讀程式的推論**　`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`DigTunnelTask.torchIfDue`、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till`、`PenDoor`：各補離線重現，或逐一寫明替身為什麼做不到。
-  - 重現案例裡只驗「任務會結案」的(`HerdTaskFlowTest.aTakeoverBeforeTheLeashSyncsStillEndsTheTask`)補上伺服器那邊的實況(羊最後有沒有被牽著、在不在欄裡)；`BuildTaskFlowTest.demolishingABlockTheServerPutsBackLeavesItInPlace` 記下完成後的動作有沒有跑，寫在註解與 R152。
-  - **驗收**　附表涵蓋 `game/tasks` 的每個任務；R154 列的每一處有離線案例或寫明原因。
-
 - [ ] **R150. 確認期限照伺服器延遲預算統一**
   - [SPEC.md §4](SPEC.md) 訂了延遲預算 10 tick，`Confirm` 現在各列假設的延遲不一致：容器點擊後結算 6 tick(`CLICK_ROUND_TRIP`)、合成結果格 5 tick(`RESULT_SLOT`，見 R138)，其他多半 20 或 40 tick。
   - 在 `Confirm` 定一個延遲預算的常數，照下面的分類改：伺服器接受時不回應的那一類改成「預算 + 1 tick」；機制要時間的寫成「機制時間 + 預算」；有確認訊號的不必縮短，註解寫明屬於哪一類。R138 的期限一併處理。
@@ -212,7 +205,7 @@
 
 - [ ] **R152. 施工清場、拆舊設計與拆鷹架照預測計數，拆除模式照樣刪掉藍圖紀錄**
   - `BuildTask.nextClear` 在 `BreakBlock` 回 OK 時就 `cleared`(`dug`/`demolished` 加一)並把那格移出佇列；被打斷後回來看到空氣也算。`RemoveScaffold` 在客戶端那格變空氣時就移出名單、`removed` 加一，伺服器放回的鷹架不進 `scaffold_left`，也不交給 `Carryover.rememberScaffolds`。`MineFinish` 拆鷹架也用 `RemoveScaffold`。拆除模式(沒有目標格)沒有後續檢查，`conclude` 照樣執行 `onComplete`(刪掉藍圖紀錄)。
-  - 離線重現：`BuildTaskFlowTest.demolishingABlockTheServerPutsBackLeavesItInPlace`(`refuse`)回報 `result=demolished demolished=1`、完成後的動作照跑，木板在兩邊都還在；`aScaffoldTheServerPutsBackIsStillThere` 回報 `scaffold_removed=1`、沒有 `scaffold_left`，`Carryover` 裡也沒有那格，泥土還在。兩個案例目前只驗方塊還在。
+  - 離線重現：`BuildTaskFlowTest.demolishingABlockTheServerPutsBackLeavesItInPlace`(`refuse`)回報 `result=demolished demolished=1`，木板在兩邊都還在，完成後的動作照跑(案例用旗標記下，現在斷言它跑了，修好後要改成沒跑)；`aScaffoldTheServerPutsBackIsStillThere` 回報 `scaffold_removed=1`、沒有 `scaffold_left`，`Carryover` 裡也沒有那格，泥土還在。兩個案例目前只驗方塊還在與完成後的動作有跑。
   - **不用伺服器拒絕也會刪掉藍圖紀錄**(讀程式看出來的，沒有重現)：
     - 建築所在的區塊沒載入：`BuildPreflight.inspect` 對只在舊版出現的格子，沒載入就 `continue`；`Blueprints.demolish` 看到 `check.digs()` 是空的就直接刪藍圖檔，回報「no own blocks left to remove」。人離建築很遠時下拆除指令，建築原封不動、紀錄沒了。只有一部分載入時，拆完載入的那部分也會刪掉整份紀錄。`withSaved` 只檢查維度，沒有要求區域已載入。
     - 所有權不見了：`ownOldDesign` 要求 `guard.isOwned(pos)`。R102(預測挖掉時就移除所有權)讓第一次被伺服器拒絕的拆除留下「方塊還在、所有權沒了」的格子，第二次拆除時預檢認不出它們，`digs()` 是空的，同樣刪掉紀錄。
@@ -228,9 +221,16 @@
 
 - [ ] **R154. 被反射打斷後回來，看到客戶端還留著的預測就當成已經確認**
   - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`DigTunnelTask.torchIfDue` 的 `sentHere && torchHere`、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
-  - 離線重現(都是點下去的下一個 tick 接手、再下一個 tick 交還，伺服器 8 tick 後拒絕)：`BuildTaskFlowTest.aTakeoverBeforeTheServerRefusesThePlacementLeavesTheSpotEmpty` 回報 `task_done state=cobblestone`；`PlantTaskFlowTest.aTakeoverBeforeTheServerRefusesTheSaplingLeavesTheCellEmpty` 回報 `planted=1/1`。兩格在兩邊最後都是空的；案例目前只驗點一次與那格是空的。其餘各處是讀程式推得；`LightAreaTask` 那處離線重現不了，替身沒有光照引擎、亮度一律 0。
+  - 離線重現(都是點下去的下一個 tick 接手、再下一個 tick 交還，伺服器 8 tick 後拒絕)，案例目前只驗伺服器那邊的實況，不驗回報：
+    - `BuildTaskFlowTest.aTakeoverBeforeTheServerRefusesThePlacementLeavesTheSpotEmpty`(`PlaceTask`)回報 `task_done state=cobblestone`；`aBlueprintCellTheServerRefusesDuringATakeoverIsNotOnTheServer`(`BlueprintPlacer.done`)回報 `blocks=1/1 result=built`；`aDoorTheServerRefusesDuringATakeoverIsNotOnTheServer`(`DoorPlacer.nextDoor`)回報 `doors=1 result=built`。三格在兩邊最後都是空的、各只點一次。替身放方塊只放預設狀態(門朝北、不放上半、不照視角算朝向)，門的案例因此設計成朝北的門。
+    - `PlantTaskFlowTest.aTakeoverBeforeTheServerRefusesTheSaplingLeavesTheCellEmpty` 回報 `planted=1/1`，那格在兩邊都是空的。
+    - `DigTunnelTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer`(`torchIfDue`，每一步插一支)回報 `torches_placed=2`，伺服器上只有第二支。
+    - `HarvestTaskFlowTest.aTakeoverBeforeTheServerRefusesTheHarvestLeavesTheWheatStanding`(`sent && tookEffect`)回報 `harvested=1/1 crops=wheat:1`，小麥在兩邊都還在；不接手時同樣照預測算(R155)，這處要和 R155 一起改。右鍵採(甜莓叢)替身沒有做，測不到。
+    - `FarmTaskFlowTest.aTakeoverBeforeTheServerRefusesTheTillingSowsOnThePrediction`(`till`)：回來看到預測的耕地就在伺服器回答前播種，拒絕到了以後把泥土當成乾掉退回、又鋤一次，回報 `not_planted` 而不是 `untillable`；第二次鋤地也違反 SPEC §4「沒等到確認就重做有副作用的操作」。
+    - `HerdTaskFlowTest.aGateCloseTheServerRefusesDuringATakeoverLetsASheepOut`(`PenDoor.shut`)：羊進欄後從裡面關門被拒，回來看到預測的「已關」就往下做，門開著的期間一隻羊走出欄外，任務多帶一輪；最後兩隻都在欄裡、門關著。替身用 `refuse` 加 `allow` 只拒絕這一下。
+  - `LightAreaTask` 那處(回來讀送出那一格的亮度)離線重現不了：替身沒有光照引擎、亮度一律 0。
   - 統一成接回還在等的那一下(或等它的回報結算)再判斷；伺服器不回應就照 R153 回報未確認。
-  - **驗收**　上述兩個案例回報失敗並加上斷言；其餘各處有離線案例或寫明替身做不到的原因。
+  - **驗收**　上述案例回報失敗(或不再提前播種、不再多鋤、門關上前不往下做)並加上斷言；`LightAreaTask` 照同一個做法改。
 
 - [ ] **R155. 收割(`harvest`)照預測算收成**
   - `HarvestTask` 的挖與砍(BREAK、COLUMN)在 `BreakBlock` 回 OK 時就設 `taken`；`pickUp` 等掉落物到時限後不論結果都 `doneCount++`、記進 `crops`。採摘(PICK)的 `UseBlock` 沒有 `serverConfirmed()`。全程沒看那一格的伺服器回送，也沒看撿起事件。
@@ -261,7 +261,7 @@
     - `EnchantTask` 按下選項後被接手：伺服器已附魔、扣了等級，回來從頭放料，把已附魔的那件放上去，以「already enchanted」失敗。背包另有可附魔的同種物品時可能再附魔一次(讀程式推得，案例裡沒有發生)。
     - `CraftTask` 在 3×3 工作台 Shift 取產物後被接手：`tidy` 照預測把合成格「剩下」的料搬回背包再關畫面，伺服器的更正被丟掉，回來照過期的背包以「inventory is full: crafted 1 of 2」結案。背包畫面的 2×2 不關畫面，不會這樣。
     - `HerdTask.leash` 送出牽繩後被接手、在拴繩同步前交還：`tieOn` 看到還沒牽上就再按，伺服器收到時已經牽上就變成解開，違反 SPEC §4「沒等到確認就重做有副作用的操作」。
-  - 離線重現：`EnchantTaskFlowTest.aTakeoverRightAfterTheButtonDoesNotEnchantTwice`(以失敗結案，實際附魔成功、扣 1 級)、`CraftTaskFlowTest.aTakeoverRightAfterTheShiftClickAtTheTableLeavesBothPickaxesOnTheServer`(伺服器兩把木鎬、材料用完；客戶端一把木鎬加 3 塊木板、2 根木棍)、`HerdTaskFlowTest.aTakeoverBeforeTheLeashSyncsStillEndsTheTask`(`serverDelay` 6，牽繩送出 t10、t14、t20、t172 共四下，最後 `brought=0`、`lost=leash_broke:1`)。案例目前只驗按鈕一次與等級、伺服器背包、任務會結案。
+  - 離線重現：`EnchantTaskFlowTest.aTakeoverRightAfterTheButtonDoesNotEnchantTwice`(以失敗結案，實際附魔成功、扣 1 級)、`CraftTaskFlowTest.aTakeoverRightAfterTheShiftClickAtTheTableLeavesBothPickaxesOnTheServer`(伺服器兩把木鎬、材料用完；客戶端一把木鎬加 3 塊木板、2 根木棍)、`HerdTaskFlowTest.aTakeoverBeforeTheLeashSyncsStillEndsTheTask`(`serverDelay` 6，牽繩送出 t10、t14、t20、t172 共四下，最後 `brought=0`、`lost=leash_broke:1`)。案例目前只驗伺服器那邊：按鈕一次與等級、伺服器背包；牽繩的案例驗按了四下、羊最後沒被牽著也不在欄裡、兩條拴繩剩一條。
   - 鍛造台與砂輪取產物後被接手同樣沒有記，但 `SmithingTaskFlowTest` 的同一種佈置(取產物下一個 tick 接手)結果正確，沒有重現；砂輪沒有試。
   - 記下送出了哪一下，回來先等它的結果(或重開後照實際內容對帳，`StonecutTask` 的 `settleAfterReopen` 是現成的做法)再決定要不要再做。
   - **驗收**　上述三個案例回報與實際一致、牽繩只按一次，並加上斷言。

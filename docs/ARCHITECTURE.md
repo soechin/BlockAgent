@@ -245,3 +245,58 @@ flowchart TD
 - 一個工具是一份 `ToolDef`：在所屬領域的檔案(`ObserveTools`、`ActionTools`、`WorldTools`、`EntityTools`、`StationTools`)加一個回傳 `ToolDef` 的方法並列進 `defs`，順序就是給 AI 看的順序。會開始背景任務的用 `ToolDef.task`，`replace` 與 `wait_sec` 兩個參數由它補上。
 - 工具要用的東西從 `ToolHost` 拿，不引用 `Agent`。
 - 工具的名稱、說明與參數以 `tools-snapshot.json` 為準(`ToolsSnapshotTest` 比對)，錯誤碼以 `core/result/ErrorCode` 為準。
+
+### 4.12 附表：各任務憑什麼算成
+
+`game/tasks` 每個任務拿什麼當成功依據、被反射接手後回來怎麼接、伺服器沒在期限內回答時怎麼算，對照 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。「—」表示沒有另外的情況：被接手照 §4.6 從第一步重看當下狀態，讀到的是伺服器同步來的東西，或這一步本來就不必等伺服器。取消時每個任務都一樣：不再出手，照當下算到的回報，還在等的那一下不結算。編號是 [REVIEW.md](REVIEW.md) 裡還沒修的缺陷，修好時一併改這一列。
+
+| 任務 | 成功依據 | 被接手後怎樣 | 沒等到確認時怎樣 | 編號 |
+|---|---|---|---|---|
+| `Task`(基底) | 最後一步做完後晚 1 tick 回報並關畫面 | 放棄所有步驟，`tidy` 收畫面，恢復後從第一步重看 | 晚的那 1 tick 不夠一個來回，之後到的更正被丟掉 | R150、R157 |
+| `StationTask`(箱子、睡覺) | 箱子：點完當下畫面裡的內容(預測)；睡覺：伺服器同步的躺下 | — | 被彈回的點擊仍回報搬了 | R157 |
+| `EntityTask`(基底) | `use()` 沒給條件時是 `Confirm.ENTITY_ACCEPTED`(客戶端接受) | 由子類別決定 | 見 `UseEntityTask` | R136、R159 |
+| `BreakTask` | `BreakBlock` 回 OK(預測) | 重看那一格，空了就算 | 伺服器放回也回報挖掉 | R151 |
+| `BuildTask` | 放置：`BlueprintPlacer`、`DoorPlacer` 用 `PlaceBlock`；清場、拆舊設計、拆鷹架：`BreakBlock` 的預測 | 放置：讀客戶端那一格對了就算放好；清場：看到空氣就算 | 放置等滿期限照預測算；被拒的拆除照樣計數、照樣執行完成後的動作 | R152、R153、R154 |
+| `ClearAreaTask` | `events.whenServerBlock` 等那一格的伺服器回送 | — | 100 tick 沒回送就記成 `unreachable` | R150 |
+| `CommandBlockTask` | `Fill` 伺服器逐格回報 | — | — | — |
+| `CommandBuildTask` | `Fill` 伺服器逐格回報；門用 `DoorPlacer` | 門同 `BuildTask` | — | R154 |
+| `LightAreaTask` | `PlaceBlock` 放火把 | 回來讀送出那一格的亮度就算(預測的火把也算亮) | 照 `PlaceBlock` | R154 |
+| `PlaceTask` | `PlaceBlock` | 回來看到客戶端那一格對了就結案 | 等滿期限照預測算 | R153、R154 |
+| `DigTunnelTask` | 每一步：`BreakBlock` 的預測加走進那一格；火把：`PlaceBlock` | 火把：回來看到預測的火把就算插好 | 伺服器放回的方塊照樣算挖好 | R154、R156 |
+| `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
+| `FishTask` | 背包總數(伺服器同步) | — | — | R147 |
+| `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |
+| `MineTask` | 預測挖掉先記，`confirmBlockUpdate` 回送時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold` | — | 等不到回送照預測算；拆鷹架照預測計數 | R152、R153 |
+| `PlantTask` | `PlaceBlock` | 回來看到客戶端的作物或樹苗就算種下 | 照 `PlaceBlock` | R153、R154 |
+| `DismountTask` | `getVehicle()`(伺服器同步) | — | — | — |
+| `EatTask` | 手上的食物減少(客戶端)，再等 2 tick 讀效果 | — | 效果只等 2 tick | R150、R160 |
+| `FollowTask` | 玩家位置，不改世界 | — | — | — |
+| `GotoTask` | 玩家位置，不改世界 | — | — | — |
+| `MountTask` | 伺服器的乘客封包 | — | — | — |
+| `AnvilTask` | 取產物照客戶端的預測 | — | 被彈回也回報做好 | R140 |
+| `BrewTask` | 釀好：伺服器同步的釀造台；取瓶：預測 | — | 取瓶被彈回仍回報取走 | R157 |
+| `CraftTask` | 狀態編號變了以後照背包 | 工作台取產物後被接手，照過期的背包再做 | — | R138、R158 |
+| `DepositTask` | 點完等 `Confirm.CLICK_ROUND_TRIP`，照實際內容算 | 被打斷時漏算已送出的點擊 | — | R146、R150 |
+| `EnchantTask` | 伺服器同步的物品與等級 | 按下選項後被接手，回來重新放料，回報失敗(其實已附魔) | — | R158 |
+| `GrindstoneTask` | 預測的產物 | — | 被彈回也回報做好 | R157 |
+| `LecternReadTask` | 等書的內容同步，不改世界 | — | — | — |
+| `SmeltTask` | 點完等 `Confirm.CLICK_ROUND_TRIP`，照實際內容算 | 等伺服器時被接手，回來開不了爐 | — | R149 |
+| `SmithingTask` | 結果格清空(`Confirm.RESULT_TAKEN`) | — | 被彈回也回報做好 | R157 |
+| `StonecutTask` | 材料格清空 | — | 一批只切一個時，被彈回也回報切好 | R157 |
+| `WriteBookTask` | 伺服器同步回來的書 | — | — | — |
+| `WriteSignTask` | 伺服器同步回來的告示牌 | — | — | — |
+| `BarterTask` | 金錠減少(客戶端不預測，`GOLD_TAKEN`)、撿起封包 | 短暫接手可能少算一顆 | — | — |
+| `HerdTask` | 伺服器同步的位置與拴繩 | 牽繩還沒同步就再按，把繩解開；關門同 `PenDoor` | — | R154、R158 |
+| `LivestockTask` | 剪毛：`Confirm.ENTITY_ACCEPTED`；宰殺：血量；繁殖：愛心粒子 | 關門同 `PenDoor` | 剪毛被拒也算剪了 | R154、R159 |
+| `TradeTask` | 點下交易當下就計數 | — | 被彈回也計數 | R160 |
+| `UseEntityTask` | `Confirm.ENTITY_ACCEPTED` | — | 伺服器不理也回報完成 | R136、R159 |
+| `CrystalTask` | 水晶實體移除、`PlaceBlock` | — | 扣血只等 5 tick | R150 |
+| `DragonTask` | 伺服器同步的血量與階段 | — | — | — |
+| `EndPortalTask` | 框架的 `HAS_EYE`(客戶端不預測放眼) | — | — | — |
+| `EyeThrowTask` | 伺服器生成的終界之眼 | 回來可能再丟一顆 | — | R160 |
+| `GatewayTask` | 冷卻(客戶端)加傳送(伺服器) | — | 冷卻的期限 | R150 |
+| `HuntTask` | 伺服器同步的血量 | — | — | — |
+| `NetherPortalTask` | 伺服器同步的傳送門方塊 | — | — | — |
+| `ShootTask` | 伺服器生成的投射物 | — | — | — |
+
+`PenDoor`(進出圍欄的任務共用)關門後被接手，回來看到客戶端預測的「已關」就往下做；伺服器沒關時門開著(R154)。
