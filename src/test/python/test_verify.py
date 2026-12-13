@@ -181,7 +181,9 @@ class GametestSelectionTest(unittest.TestCase):
         path = "src/gametest/java/blockagent/testkit/RangedGameTest.java"
         real = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
         tree = dict(base={path: real}, others={})
-        changed = real.replace("弓射按鈕應完成一發：", "弓射按鈕應只射一發：")
+        head = "private void bowPressesButton(TestKit k, BlockPos c) {"
+        self.assertEqual(1, real.count(head))
+        changed = real.replace(head, head + "\n\t\tk.ctx.waitTicks(1);")
         self.assertEqual(["bow_button"], self.pick({path: changed}, [path], **tree)[0])
 
 
