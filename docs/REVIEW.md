@@ -8,10 +8,10 @@
 
 [測試成本](#測試成本)的 R142 暫緩，不排進順序。
 
-1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R152(會弄丟藍圖紀錄，插隊)，再做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
+1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R150。其餘照共同原因分組處理，不逐項各修各的：方塊確認 R102、R151、R153–R156；容器確認 R138、R140、R146、R149、R157；接手與生物互動 R136、R147、R158–R160。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145、R148。
-4. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+4. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144、R161、R162。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -80,6 +80,7 @@
     | `MeleeGameTest/chase` | 自衛接手時殭屍已貼到 1.6 格，第一個 tick 選了近戰揮兩下，勝算算完才改脫身(`Posture.fighting` 在 `cannotOutrun` 或 `worthFighting` 時留下來打) | 決定被貼身時該不該先還手：該還手就把斷言改成只看勝算算出打不贏之後；不該就查貼身時的 `cannotOutrun` | `打不贏不應該出手` |
     | `MobCombatGameTest/breeze` | 10 倍速下沒打死旋風人，約一半失敗(重跑 5 次失敗 3 次)，加速的失敗重跑也常再失敗；原速 5 次全過 | 查加速下的交手過程，分辨是戰術缺口還是只在加速下失敗(後者照 DEV_RULES §4 的加速固定失敗處理) | `應打死旋風人` |
     | `MeleeGameTest/group_geared` | 全副武裝對骷髏與殭屍時勝算判成脫身(10 倍速 5 次失敗 1 次；原速 5 次全過) | 失敗時對照 `expected_loss`、`ranged_exposed` 與血量，分辨評估偏差或加速影響 | `全副武裝不應該決定脫身` |
+    | `TaskGameTest/mine_tall_dense_tree` | 砍樹砍到 9/10 時判一根原木走不到，以 `PATH_BLOCKED`「oak_log is unreachable for Baritone」結案(10 倍速 1 次，重跑通過；還沒進收尾拆鷹架) | 失敗時印出行動記錄，查那根原木當時的站位與導航為什麼放棄 | `砍高大茂密樹應順利完成` |
     | `RulesGameTest/own_block_lifecycle` | 拿蜂巢點自己的銅方塊，伺服器端沒上蠟 | 失敗時印出那一下的回報，分辨沒送出或被規矩擋下 | `自己的銅方塊應該上蠟成功` |
 
   - **驗收**　程式未改動時，完整的 `./gradlew runClientGameTest` 連續數輪全數通過。
@@ -191,7 +192,7 @@
     - 有確認訊號：`BLOCK_PLACED`(102)、`BLOCK_USED`(100)、`COMMAND_CHANGE`(100)、`MOUNTED`(100)、`MENU_OPENED`(20)、`SERVER_RESULT`(25)、`TEXT_SAVED`(40)、`SLEEP_STARTED`(40)、`PORTAL_LIT`(40)、`EYE_THROWN`(20)、`BOBBER_CAST`(20)、`BOBBER_REELED`(20)、`GOLD_TAKEN`(20；javap 26.3 `Piglin.mobInteract` 在客戶端不扣金錠，背包少一個也是伺服器同步的)、`LOVE_HEARTS`(20)、`LEASHED`(20)、`LEASH_MOVED`(40)。期限都不短於預算，只缺註解寫明類別。
     - 有確認訊號但對不上：`MENU_CONTENT`(40)到期後照畫面上現有的內容做(`OpenMenu.open` 的 `Wait` 沒有 `orFail`)，不是回報未確認；`RESULT_SLOT`(5)短於預算(R138)；`BUCKET_FILLED`(100)等的條件是背包多一個水桶，但 javap 26.3 `BucketItem.use` 在客戶端也呼叫 `pickupBlock` 與 `ItemUtils.createFilledResult`，那是預測(`FarmTaskFlowTest.aFillTheServerRefusesLeavesOnlyAPredictedBucketAndThePourFailsToo` 已經看得到)。
     - 容器點擊：`CLICK_ROUND_TRIP`(6)短於 11；`MENU_QUIET`(20)與 `QUICK_MOVE`(40)長於 11(不會算錯，只是多等)；`RESULT_TAKEN`(12)等的是客戶端預測的結果格變空，點下去當下就成立，實際只等 1 tick(R157)。`MenuSettle.QUIET_TICKS`(2)也不是一個來回。
-    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器，見 R151、R152、R155、R156)。
+    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R151、R155、R156 還沒有)。
     - 不屬於三類、以客戶端接受或預測為準：`ENTITY_ACCEPTED`(1，R136、R159)、`PEARL_THROWN`(1，客戶端丟出當下就開始冷卻；`GatewayTask` 之後等真的被傳送走才算成，沒有誤報)。要歸到上面某一類或寫明為什麼例外。
   - **`Confirm` 以外的期限**(`Confirm` 說全專案的確認期限都列在那裡，這些沒有)：`OwnershipLedger.CONFIRM_TICKS`(100，`BLOCK_PLACED`、`BLOCK_USED` 跟著它)、`ClearAreaTask.CONFIRM_TICKS`(100)、`AttackConfirm.ATTACK_CONFIRM_TICKS`(10，只寫行動記錄，等於預算但沒加 1 tick)。讀伺服器結果前的最短等待短於 11 tick：`GrindstoneTask.RESULT_MIN_TICKS`(2)、`AnvilTask`、`SmithingTask`、`StonecutTask`、`TradeTask` 的 `RESULT_MIN_TICKS`(3)、`TradeTask.TAKE_GAP_TICKS`(3)、`EnchantTask.OFFERS_MIN_TICKS`(2)、`CraftTask.TAKE_MIN_TICKS`(3)、`EatTask.EFFECT_SYNC_TICKS`(2，吃完只等 2 tick 就讀狀態效果)、`CrystalTask.SETTLE_TICKS`(5，讀扣了多少血)。砂輪與鐵砧的產物在客戶端就算得出來，最短等待一過就取產物，這時伺服器可能還沒處理放料。`Task` 最後一步做完只晚 1 tick 就回報並關畫面，不是一個來回(R157 的共同原因)。`PenGate.CONFIRM_TICKS`(20)是開門確認之後再點一次前的間隔、`ShootTask.IMPACT_SYNC_TICKS`(3)是等兩個伺服器封包的先後，都不是確認期限。
   - 改 `game/act` 的共用底層，收尾跑全部題庫。
@@ -202,16 +203,6 @@
   - 離線重現：`BreakTaskFlowTest.aBreakTheServerPutsBackLeavesTheStoneOnBothSides`(`refuse`)，任務回報 `task_done state=broken`，石頭在兩邊都還在；案例目前只驗石頭還在與只挖一次。所有權在預測時就移除是 R102，另一件事。
   - 改成等那一格的伺服器回送(`OwnershipTracker.confirmBlockUpdate`，`MineTask` 的做法)再判斷；伺服器放回時以失敗回報，期限內沒回送以未確認回報。
   - **驗收**　上述案例回報失敗並加上回報的斷言；伺服器不回應(`ignore`)時不回報 `state=broken`。
-
-- [ ] **R152. 施工清場、拆舊設計與拆鷹架照預測計數，拆除模式照樣刪掉藍圖紀錄**
-  - `BuildTask.nextClear` 在 `BreakBlock` 回 OK 時就 `cleared`(`dug`/`demolished` 加一)並把那格移出佇列；被打斷後回來看到空氣也算。`RemoveScaffold` 在客戶端那格變空氣時就移出名單、`removed` 加一，伺服器放回的鷹架不進 `scaffold_left`，也不交給 `Carryover.rememberScaffolds`。`MineFinish` 拆鷹架也用 `RemoveScaffold`。拆除模式(沒有目標格)沒有後續檢查，`conclude` 照樣執行 `onComplete`(刪掉藍圖紀錄)。
-  - 離線重現：`BuildTaskFlowTest.demolishingABlockTheServerPutsBackLeavesItInPlace`(`refuse`)回報 `result=demolished demolished=1`，木板在兩邊都還在，完成後的動作照跑(案例用旗標記下，現在斷言它跑了，修好後要改成沒跑)；`aScaffoldTheServerPutsBackIsStillThere` 回報 `scaffold_removed=1`、沒有 `scaffold_left`，`Carryover` 裡也沒有那格，泥土還在。兩個案例目前只驗方塊還在與完成後的動作有跑。
-  - **不用伺服器拒絕也會刪掉藍圖紀錄**(讀程式看出來的，沒有重現)：
-    - 建築所在的區塊沒載入：`BuildPreflight.inspect` 對只在舊版出現的格子，沒載入就 `continue`；`Blueprints.demolish` 看到 `check.digs()` 是空的就直接刪藍圖檔，回報「no own blocks left to remove」。人離建築很遠時下拆除指令，建築原封不動、紀錄沒了。只有一部分載入時，拆完載入的那部分也會刪掉整份紀錄。`withSaved` 只檢查維度，沒有要求區域已載入。
-    - 所有權不見了：`ownOldDesign` 要求 `guard.isOwned(pos)`。R102(預測挖掉時就移除所有權)讓第一次被伺服器拒絕的拆除留下「方塊還在、所有權沒了」的格子，第二次拆除時預檢認不出它們，`digs()` 是空的，同樣刪掉紀錄。
-  - 清場與拆鷹架改成等伺服器回送才計數與移出名單；伺服器放回的照實回報(`not_cleared`、`scaffold_left`)，拆除模式沒拆完不執行 `onComplete`。R102 修好之後這兩個情境仍要成立。
-  - 拆除前檢查藍圖的每一格都已載入，有沒載入的就不開工、不刪紀錄，回報要先走近；「沒有東西要拆就刪紀錄」只在每一格都看得到時才成立。所有權不見的格子不能讓紀錄被刪：要嘛留著紀錄並回報哪些格子認不出來，要嘛先修 R102 讓它不會發生，做的時候決定並寫明。
-  - **驗收**　上述兩個案例的回報、`onComplete` 與 `Carryover` 和伺服器一致，並加上斷言。另有案例：整個區域沒載入、只有一部分載入、伺服器拒絕後再拆一次，三種情況藍圖紀錄都還在；確實全部拆完才刪。
 
 - [ ] **R153. 伺服器一直不回應時，放置與挖掘到期後照預測算成功**
   - `BlueprintPlacer` 在 `PlaceBlock` 逾時時走 `default -> Outcome.OK`，`settle` 在回報沒有狀態時改讀客戶端世界，客戶端還留著預測就算放好；之後每一輪 `done()` 都讀客戶端世界，`BuildTask` 回報 `result=built`。`MineTask.settleBreaks` 在回送等到期限(`OwnershipLedger.CONFIRM_TICKS`)時「等不到回送就照預測算」，`mined` 照算。
@@ -318,3 +309,12 @@
   - 離線重現：平地上殭屍被打兩下後每 tick 退 0.1 格、退到 x=12 停住，玩家停在離牠約 3.4 格(劍差 0.1 格搆不到)，戰術在 `hold_ground` 與 `close_in` 之間來回，6000 tick 沒有出手也沒有結案。`Footwork.eval` 裡再走近一步的代價(怪更早貼身)大於 `W_CLOSE_IN` 的好處，站位是在等怪自己過來。
   - 進遊戲確認會不會發生(白天的蜘蛛、目標是別人的殭屍、被地形卡住的怪)。會的話決定怪多久沒靠近就改成走過去打，或結案回報。
   - **驗收**　上述情境有離線流程測試，玩家出手或任務在期限內結案並說明原因。
+
+- [ ] **R161. 藍圖舊版的格子在世界邊界外時，預檢略過、紀錄照樣當成處理完**
+  - `BuildPreflight.inspect` 對只在舊版出現的格子，`isInWorldBounds` 或 `getWorldBorder().isWithinBounds` 不成立就 `continue`，不列為阻擋。世界邊界在建好之後縮小時，邊界外的自有方塊還在，`demolish` 拆完邊界內的就刪紀錄，續建也會把舊版本從紀錄拿掉(讀程式推得，沒有重現；替身的世界邊界是原版預設)。區塊沒載入與相符卻不是自己的方塊已經列為阻擋，這是另一個觸發。
+  - 決定邊界外的格子怎麼算：列為阻擋(紀錄留著、回報哪幾格)，或回報後照樣當成處理完。
+  - **驗收**　有離線案例(替身縮小世界邊界)，邊界外還有自有方塊時紀錄照決定處理並回報。
+
+- [ ] **R162. 採礦收尾沒拆掉的鷹架不回報**
+  - `MineFinish` 用 `RemoveScaffold` 拆鷹架，但 `MineTask` 的回報不看 `RemoveScaffold.left()`：走不到、伺服器放回或沒確認的鷹架留在原地，只記進 `Carryover` 給下一個建造任務，AI 從回報看不出來(`BuildTask` 回報 `scaffold_left`)。離線重現：`MineTaskFlowTest.aPillarBlockTheServerNeverAnswersIsLeftForTheNextTask`，回報是 `task=mine block=oak_log mined=1/1`，沒有那一格。
+  - **驗收**　上述案例回報留下的鷹架(例如 `scaffold_left`)並加上斷言。
