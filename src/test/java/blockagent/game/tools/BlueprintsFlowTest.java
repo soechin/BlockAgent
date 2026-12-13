@@ -78,9 +78,28 @@ class BlueprintsFlowTest {
 	}
 
 	private ToolResult call(String action) {
+		return call(action, false);
+	}
+
+	private ToolResult call(String action, boolean replace) {
 		JsonObject args = new JsonObject();
 		args.addProperty("id", ID);
+		if (replace) args.addProperty("replace", true);
 		return Blueprints.run(host, c.mc, new Args(args), action);
+	}
+
+	/** 一格自己的木板，伺服器 20 tick 後才回、而且不讓拆；開始拆除，過到客戶端預測挖掉(伺服器還沒回)為止。 */
+	private BlockPos demolishUntilPredicted() throws IOException {
+		BlockPos a = new BlockPos(2, 64, 0);
+		own(a);
+		c.serverDelay = 20;
+		c.refuse(a);
+		save(a, 1, null);
+		assertTrue(call("demolish").isOk());
+		for (int i = 0; i < 600 && !c.clientBlock(a).isAir(); i++) h.tick();
+		assertTrue(c.clientBlock(a).isAir(), "客戶端應該預測挖掉了");
+		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS), "伺服器還沒處理");
+		return a;
 	}
 
 	private Event finish(int limit) {
@@ -175,6 +194,84 @@ class BlueprintsFlowTest {
 
 		assertTrue(Files.exists(file()), "再拆一次後紀錄還在：" + again.text());
 		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS));
+	}
+
+	/**
+	 * 客戶端預測挖掉、伺服器還沒回(之後會拒絕)時取消任務，馬上再下一次拆除：那一格在客戶端是預測的空氣，不能當成拆掉了，
+	 * 紀錄留著。等伺服器的拒絕到了，木板在兩邊都還在。
+	 */
+	@Test
+	void demolishingAgainAfterCancellingBeforeTheServerAnswersKeepsTheRecord() throws IOException {
+		site();
+		BlockPos a = demolishUntilPredicted();
+		h.runner.cancel("test");
+
+		ToolResult again = call("demolish");
+
+		assertTrue(Files.exists(file()), "伺服器還沒回答就重拆，紀錄要留著：" + again.text());
+		assertEquals("TIMEOUT", again.code(), again.text());
+		assertTrue(again.text().contains("unconfirmed=2,64,0"), again.text());
+		h.ticks(c.serverDelay + 2);
+		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS) && c.clientBlock(a).is(Blocks.OAK_PLANKS));
+		assertTrue(Files.exists(file()));
+	}
+
+	/** 同上，但第一次的任務還在跑時用 {@code replace=true} 再拆一次(預檢在舊任務被取代之前就讀世界)。 */
+	@Test
+	void demolishingAgainWithReplaceBeforeTheServerAnswersKeepsTheRecord() throws IOException {
+		site();
+		BlockPos a = demolishUntilPredicted();
+
+		ToolResult again = call("demolish", true);
+		for (int i = 0; i < 600 && h.runner.hasActiveTask(); i++) h.tick();
+
+		assertTrue(Files.exists(file()), "伺服器還沒回答就重拆，紀錄要留著：" + again.text());
+		assertEquals("TIMEOUT", again.code(), again.text());
+		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS));
+	}
+
+	/** 伺服器對拆除完全不回應：第一次以 {@code unconfirmed} 結案，客戶端留著預測的空氣；馬上再拆一次，紀錄留著。 */
+	@Test
+	void demolishingAgainAfterAnUnconfirmedDemolitionKeepsTheRecord() throws IOException {
+		site();
+		BlockPos a = new BlockPos(2, 64, 0);
+		own(a);
+		c.ignore(a);
+		save(a, 1, null);
+		assertTrue(call("demolish").isOk());
+		Event first = finish(1500);
+		assertTrue(first.text().contains("not_cleared=2,64,0:unconfirmed"), first.text());
+		assertTrue(c.clientBlock(a).isAir(), "客戶端還是預測的空氣");
+
+		ToolResult again = call("demolish");
+
+		assertTrue(Files.exists(file()), "沒確認的拆除不能讓紀錄被刪：" + again.text());
+		assertEquals("TIMEOUT", again.code(), again.text());
+		assertTrue(again.text().contains("unconfirmed=2,64,0"), again.text());
+		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS));
+	}
+
+	/**
+	 * 續建也一樣：改版後新設計已經蓋好，舊版本多出來的那格剛被拆除挖下去、伺服器還沒回答(之後會拒絕)時續建，
+	 * 不能把舊版本從紀錄裡拿掉。
+	 */
+	@Test
+	void resumingBeforeTheServerAnswersAnOldCellsDemolitionKeepsTheOldVersion() throws IOException {
+		site();
+		BlockPos a = new BlockPos(2, 64, 0), old = new BlockPos(4, 64, 0);
+		own(a);
+		own(old);
+		c.serverDelay = 20;
+		c.refuse(old);
+		save(a, 1, "[{\"origin\":\"4,64,0\",\"parts\":[{\"from\":\"0,0,0\",\"block\":\"oak_planks\"}]}]");
+		assertTrue(call("resume").isOk());
+		for (int i = 0; i < 600 && !c.clientBlock(old).isAir(); i++) h.tick();
+		assertTrue(c.clientBlock(old).isAir(), "客戶端應該預測挖掉了");
+		h.runner.cancel("test");
+
+		ToolResult again = call("resume");
+
+		assertTrue(Files.readString(file()).contains("\"previous\""), "舊版本還在紀錄裡：" + again.text());
 	}
 
 	/**

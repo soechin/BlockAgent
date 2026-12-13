@@ -186,7 +186,7 @@ public final class Blueprints {
 			var design = parse(mc, blueprint);
 			design.cells().forEach((pos, target) -> built.computeIfAbsent(pos, ignored -> new ArrayList<>()).add(target));
 			var empty = new BuildPreflight.Design(Map.of(), design.bounds(), null, Set.of());
-			var check = BuildPreflight.inspect(agent.kit.guard, mc, empty, built);
+			var check = BuildPreflight.inspect(agent.kit.guard, mc, empty, built, agent.kit.tracker::breakUnanswered);
 			String label = blueprint.name();
 			var unloaded = check.blockers().stream().filter(cell -> cell.state() == BuildPreflight.State.UNLOADED).toList();
 			if (!unloaded.isEmpty()) {
@@ -195,6 +195,12 @@ public final class Blueprints {
 					"goto near origin " + blueprint.origin().replace(" ", "") + " until every cell is loaded, then demolish again");
 			}
 			Kv kept = keptCells(check.blockers());
+			var unconfirmed = check.blockers().stream().filter(cell -> BuildPreflight.UNCONFIRMED.equals(cell.reason())).toList();
+			if (check.digs().isEmpty() && !unconfirmed.isEmpty()) {
+				return error(blueprint, ErrorCode.TIMEOUT, kept,
+					"the server has not answered an earlier break of " + unconfirmed.size() + " cell(s); nothing was removed and the record is kept",
+					"wait a few seconds, then demolish again");
+			}
 			if (check.digs().isEmpty()) {
 				if (!check.blockers().isEmpty()) {
 					return error(blueprint, ErrorCode.RULE_PROTECTED_BLOCK, kept,
@@ -208,7 +214,7 @@ public final class Blueprints {
 			Runnable forget = complete ? () -> deleteQuietly(agent, directory, blueprint.id()) : () -> {
 			};
 			String summary = Kv.of().put("id", blueprint.id()).put("remove", check.digs().size()).add(kept)
-				.put("note", complete ? "record is deleted when every block is removed" : "record is kept: blocks not recorded as yours remain").toString();
+				.put("note", complete ? "record is deleted when every block is removed" : "record is kept: some cells cannot be removed now").toString();
 			var bounds = bounds(check, design.bounds());
 			var task = check.commands()
 				? new CommandBuildTask(agent.kit, mc.level, "build_blueprint", label, check.targets(), check.previous(), true, Map.of())
@@ -225,11 +231,17 @@ public final class Blueprints {
 		return String.join(";", shown) + (cells.size() > shown.size() ? ";...+" + (cells.size() - shown.size()) : "");
 	}
 
-	/** 拆除時認不出來、不能拆的格子：{@code not_own=...}(帳本不是自己的)與 {@code protected=...}(規矩不准拆)。 */
+	/**
+	 * 拆除時不能算拆完的格子：{@code unconfirmed=...}(先前挖下去伺服器還沒回答)、{@code not_own=...}(帳本不是自己的)
+	 * 與 {@code protected=...}(規矩不准拆)。
+	 */
 	private static Kv keptCells(List<BuildPreflight.Cell> blockers) {
+		var unconfirmed = blockers.stream().filter(cell -> BuildPreflight.UNCONFIRMED.equals(cell.reason())).toList();
 		var notOwn = blockers.stream().filter(cell -> BuildPreflight.NOT_OWN.equals(cell.reason())).toList();
-		var other = blockers.stream().filter(cell -> !BuildPreflight.NOT_OWN.equals(cell.reason())).toList();
-		return Kv.of().putIf(!notOwn.isEmpty(), "not_own", cellList(notOwn)).putIf(!other.isEmpty(), "protected", cellList(other));
+		var other = blockers.stream().filter(cell -> !BuildPreflight.UNCONFIRMED.equals(cell.reason())
+			&& !BuildPreflight.NOT_OWN.equals(cell.reason())).toList();
+		return Kv.of().putIf(!unconfirmed.isEmpty(), "unconfirmed", cellList(unconfirmed)).putIf(!notOwn.isEmpty(), "not_own", cellList(notOwn))
+			.putIf(!other.isEmpty(), "protected", cellList(other));
 	}
 
 	private static ToolResult delete(ToolHost agent, Minecraft mc, Args args) throws IOException {
@@ -242,7 +254,7 @@ public final class Blueprints {
 
 	private static ToolResult show(ToolHost agent, Minecraft mc, Saved blueprint, int offset) {
 		var design = parse(mc, blueprint);
-		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before(mc, blueprint));
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before(mc, blueprint), agent.kit.tracker::breakUnanswered);
 		StringBuilder text = new StringBuilder(head(blueprint).toString());
 		if (blueprint.source() != null) text.append("\nhouse_params=").append(GSON.toJson(blueprint.source()));
 		if (blueprint.previous() != null) text.append("\nnote=\"unfinished revision; resume also removes own blocks from the old design\"");
@@ -267,7 +279,7 @@ public final class Blueprints {
 				else if (spec.has("origin") || spec.has("name")) {
 					throw new Args.BadArgument("with id, preview a change by giving parts or add_parts");
 				}
-				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, target), before(mc, target))
+				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, target), before(mc, target), agent.kit.tracker::breakUnanswered)
 					.preview(Kv.of().put("design", "blueprint").put("id", target.id()).quoted("name", target.name()).toString(), offset);
 			});
 		} catch (IOException | com.google.gson.JsonParseException e) {
@@ -319,7 +331,7 @@ public final class Blueprints {
 		try {
 			return withSaved(agent, mc, spec.str("id"), old -> {
 				Saved next = regenerated(agent, mc, old, spec).saved();
-				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, next), before(mc, next))
+				return BuildPreflight.inspect(agent.kit.guard, mc, parse(mc, next), before(mc, next), agent.kit.tracker::breakUnanswered)
 					.preview(Kv.of().put("design", "house").put("id", next.id()).quoted("name", next.name())
 						.put("origin", next.origin().replace(" ", "")).toString(), offset);
 			});
@@ -466,7 +478,7 @@ public final class Blueprints {
 	/** 寫入藍圖檔前的載具預檢：坐載具時直接以 BuildPreflight.inspect 判斷會不會建立需要走路的任務(與 start() 單一來源對齊)。 */
 	private static ToolResult precheckRiding(ToolHost agent, Minecraft mc, BuildPreflight.Design design, Map<BlockPos, List<BuildTarget>> before) {
 		if (mc.player == null || mc.player.getVehicle() == null) return null;
-		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before);
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before, agent.kit.tracker::breakUnanswered);
 		if (check.nothingToDo() || (check.commands() && check.doors().isEmpty())) return null;
 		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("riding", Fmt.entityId(mc.player.getVehicle())),
 			"cannot start a walking build while riding; nothing was saved", "dismount first");
@@ -477,7 +489,7 @@ public final class Blueprints {
 		if (agent.tasks.hasActiveTask() && !replace) {
 			return error(blueprint, ErrorCode.BUSY, "a background task is running; resume with the same id after it ends", null);
 		}
-		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before);
+		var check = BuildPreflight.inspect(agent.kit.guard, mc, design, before, agent.kit.tracker::breakUnanswered);
 		String label = blueprint.name();
 		String summary = Kv.of().put("id", blueprint.id()).put("origin", blueprint.origin().replace(" ", ""))
 			.put("matching", check.existing() + "/" + design.cells().size())

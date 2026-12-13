@@ -74,6 +74,9 @@ public final class OwnershipTracker {
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
 	// 放置等到期限伺服器都沒回報的格子：客戶端的預測還留在畫面上，收到這一格的伺服器狀態才知道真假
 	private final Set<BlockPos> unanswered = new HashSet<>();
+	// 自己挖掉(客戶端預測)、還沒收到這一格伺服器狀態的格子：客戶端看到的是預測，原版的預測也一直留到伺服器的 ack 才結算。
+	// 跨任務都留著(只在這裡記)，給之後的預檢分辨預測與實況；收到伺服器狀態或換世界才移除
+	private final Set<BlockPos> unansweredBreaks = new HashSet<>();
 	// 旁聽點擊格的第一筆更新，不佔用放置確認，也不影響所有權。
 	private final Map<BlockPos, Placement> uses = new HashMap<>();
 	private Attempt lastAttempt;
@@ -162,6 +165,11 @@ public final class OwnershipTracker {
 		return unanswered.contains(pos);
 	}
 
+	/** 這一格先前自己挖掉(客戶端預測)，伺服器到現在都還沒回這一格：客戶端看到的空氣不一定是真的。 */
+	public boolean breakUnanswered(BlockPos pos) {
+		return unansweredBreaks.contains(pos);
+	}
+
 	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
 	public CompletableFuture<Confirmation> confirmPlacement(ClientLevel level, BlockPos pos, Block expected) {
 		finishPending(pos, "overwritten");
@@ -236,6 +244,7 @@ public final class OwnershipTracker {
 	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
 		if (level != Minecraft.getInstance().level) return;
 		unanswered.remove(pos);
+		unansweredBreaks.remove(pos);
 		String dim = RuleGuard.dim(level);
 		Placement use = uses.remove(pos);
 		if (use != null) {
@@ -277,6 +286,7 @@ public final class OwnershipTracker {
 		String dim = RuleGuard.currentDim();
 		long p = pos.asLong();
 		finishPending(pos, "overwritten");
+		unansweredBreaks.add(pos.immutable());
 		selfCaused.put(new Key(dim, p), now());
 		ledger.onSelfBroke(dim, p);
 		taskEvents.get().selfBroke(pos, before);
@@ -320,6 +330,7 @@ public final class OwnershipTracker {
 	public void reset() {
 		long t = now();
 		unanswered.clear();
+		unansweredBreaks.clear();
 		selfCaused.clear();
 		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();

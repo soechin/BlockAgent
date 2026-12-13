@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 
 /** Reads the current world and inventory for both preview and construction. */
 public final class BuildPreflight {
@@ -46,6 +47,8 @@ public final class BuildPreflight {
 	public static final BuildTarget AIR = new BuildTarget(Blocks.AIR.defaultBlockState(), Set.of());
 	/** 阻擋原因：舊版本在這格的方塊還在，帳本卻不是自己的(所有權不見了，或是別人放的)，認不出能不能拆。 */
 	public static final String NOT_OWN = "not_own";
+	/** 阻擋原因：舊版本的這格先前自己挖下去了，伺服器還沒回答，客戶端看到的空氣只是預測。 */
+	public static final String UNCONFIRMED = "unconfirmed";
 
 	public record Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved,
 				  boolean clearNatural) {
@@ -225,23 +228,25 @@ public final class BuildPreflight {
 	}
 
 	public static Check inspect(RuleGuard guard, Minecraft mc, Design design) {
-		return inspect(guard, mc, design, Map.of());
+		return inspect(guard, mc, design, Map.of(), _ -> false);
 	}
 
 	/**
 	 * 逐格比對設計和現場。{@code before} 是這份藍圖還沒施工完成的舊版本，每格列出各版的目標(沒有舊版本就是空的)。
-	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉；這種格子沒載入(看不到)，或方塊和舊版相符卻不是自己的(認不出來)時
-	 * 列為阻擋，呼叫端才不會把舊版本當成處理完了(拆除時刪紀錄、續建時把舊版本從紀錄拿掉)。
+	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉；這種格子沒載入(看不到)、先前自己挖下去伺服器還沒回答
+	 * ({@code unanswered}，看到的是預測)，或方塊和舊版相符卻不是自己的(認不出來)時列為阻擋，
+	 * 呼叫端才不會把舊版本當成處理完了(拆除時刪紀錄、續建時把舊版本從紀錄拿掉)。
 	 */
-	public static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
+	public static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before,
+								Predicate<BlockPos> unanswered) {
 		boolean commands = FillCommands.available(mc) && commandMaterials(mc, design);
-		Check check = inspect(guard, mc, design, before, commands);
+		Check check = inspect(guard, mc, design, before, unanswered, commands);
 		// 指令會蓋掉有方塊實體的格子(例如舊版藍圖自己放的箱子)時，整個改用一般施工，保留原版的掉落與方塊實體處理
 		if (commands && check.targets().keySet().stream().anyMatch(p -> {
 			BlockState prev = check.previous().get(p);
 			return prev != null && prev.hasBlockEntity();
 		})) {
-			return inspect(guard, mc, design, before, false);
+			return inspect(guard, mc, design, before, unanswered, false);
 		}
 		return check;
 	}
@@ -257,7 +262,8 @@ public final class BuildPreflight {
 		return true;
 	}
 
-	private static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before, boolean commands) {
+	private static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before,
+								 Predicate<BlockPos> unanswered, boolean commands) {
 		var level = mc.level;
 		Map<BlockPos, BuildTarget> targets = new LinkedHashMap<>();
 		Map<BlockPos, BlockState> previous = new LinkedHashMap<>();
@@ -283,6 +289,10 @@ public final class BuildPreflight {
 					continue;
 				}
 				BlockState current = level.getBlockState(pos);
+				if (unanswered.test(pos)) {
+					issues.put(pos, new Cell(pos, current, State.OCCUPIED, UNCONFIRMED));
+					continue;
+				}
 				if (ownOldDesign(guard, level, pos, current, before.get(pos))) {
 					digs.put(pos, current);
 					demolish.add(pos);
