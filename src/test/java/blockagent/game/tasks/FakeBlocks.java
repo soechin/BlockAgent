@@ -282,6 +282,15 @@ final class FakeBlocks {
 		if (at.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock) {
 			return Map.of(pos, at.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN));
 		}
+		// 門(javap 26.3 DoorBlock.useWithoutItem)：手開得了的切換 OPEN，另一半跟著換(updateShape)；鐵門回 PASS，照手上的東西往下處理
+		if (at.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand()) {
+			var half = net.minecraft.world.level.block.DoorBlock.HALF;
+			var open = net.minecraft.world.level.block.DoorBlock.OPEN;
+			BlockState flipped = at.cycle(open);
+			BlockPos other = at.getValue(half) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER ? pos.above() : pos.below();
+			BlockState pair = world.getBlockState(other);
+			return pair.is(at.getBlock()) ? Map.of(pos, flipped, other, pair.setValue(open, flipped.getValue(open))) : Map.of(pos, flipped);
+		}
 		if (held.is(ItemTags.HOES)) {
 			boolean tills = face != Direction.DOWN && at.is(BlockTags.TURNS_INTO_FARMLAND) && world.getBlockState(pos.above()).isAir();
 			return tills ? Map.of(pos, Blocks.FARMLAND.defaultBlockState()) : Map.of();

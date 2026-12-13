@@ -70,11 +70,37 @@ final class FakeEntities {
 		set(Entity.class, drop, "onGround", true);
 		BlockPos rest = pos;
 		while (rest.getY() > c.level.getMinY() && c.blocks.serverBlock(rest.below()).isAir()) rest = rest.below();
-		Vec3 center = Vec3.atBottomCenterOf(rest);
-		set(Entity.class, drop, "position", center);
-		set(Entity.class, drop, "blockPosition", rest);
-		set(Entity.class, drop, "bb", new AABB(center.x - 0.125, center.y, center.z - 0.125, center.x + 0.125, center.y + 0.25, center.z + 0.125));
+		place(drop, Vec3.atBottomCenterOf(rest));
+		drop.setDeltaMovement(Vec3.ZERO);
 		appear(drop);
+	}
+
+	private static void place(Drop drop, Vec3 at) {
+		set(Entity.class, drop, "position", at);
+		set(Entity.class, drop, "blockPosition", BlockPos.containing(at));
+		set(Entity.class, drop, "bb", new AABB(at.x - 0.125, at.y, at.z - 0.125, at.x + 0.125, at.y + 0.25, at.z + 0.125));
+	}
+
+	/**
+	 * 掉落物腳下的方塊不見了就往下掉，照原版伺服器那一側的 {@code ItemEntity.tick}(javap 26.3)：重力 {@code getDefaultGravity} 0.04、
+	 * 帶著方塊碰撞移動、空氣阻力 0.98，碰到地面停下。水平方向不動(出現時沒有初速，見 {@link #dropAt})。
+	 * 沒有的：水裡的浮力({@code setUnderwaterMovement})，碰到液體就停在那裡，當成浮在水面。
+	 */
+	private void fall(Drop drop) {
+		AABB box = drop.getBoundingBox();
+		double vy = drop.getDeltaMovement().y;
+		BlockPos at = drop.blockPosition();
+		if (!c.level.getFluidState(at).isEmpty() || !c.level.getFluidState(at.below()).isEmpty() && box.minY - at.getY() < 0.01) {
+			drop.setDeltaMovement(Vec3.ZERO);
+			return;
+		}
+		if (vy == 0 && c.level.getBlockCollisions(null, box.move(0, -0.01, 0)).iterator().hasNext()) return;
+		vy -= 0.04;
+		Vec3 moved = Entity.collideBoundingBox((Entity) null, new Vec3(0, vy, 0), box, c.level, List.of());
+		place(drop, drop.position().add(0, moved.y, 0));
+		boolean landed = moved.y != vy && vy < 0;
+		set(Entity.class, drop, "onGround", landed);
+		drop.setDeltaMovement(0, landed ? 0 : moved.y * 0.98, 0);
 	}
 
 	/** 伺服器生成一隻這種生物(走原版的建構式，狀態之後用原版的方法改)，客戶端同一 tick 看到。 */
@@ -408,12 +434,13 @@ final class FakeEntities {
 		mob.setDeltaMovement(moved.x != flat.x ? 0 : flat.x * 0.546, 0, moved.z != flat.z ? 0 : flat.z * 0.546);
 	}
 
-	/** 掉落物出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來。 */
+	/** 掉落物腳下空了就往下掉(見 {@link #fall})；出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來。 */
 	void tickDrops() {
 		List<Entity> all = c.world.entities;
 		AABB touch = c.player.getBoundingBox().inflate(1, 0.5, 1);
 		for (Entity e : List.copyOf(all)) {
 			if (!(e instanceof Drop drop)) continue;
+			fall(drop);
 			drop.tickCount = (int) (c.harness.tick - drop.born);
 			if (drop.tickCount < 10 || !touch.intersects(drop.getBoundingBox())) continue;
 			c.harness.kit.tracker.onTakeItem(drop.getId(), c.player.getId(), drop.stack.getCount());
@@ -428,7 +455,7 @@ final class FakeEntities {
 		entity.setId(++entityIds);
 	}
 
-	/** 地上的掉落物：出現時就落在被挖掉那一格正下方第一個不是空氣的方塊上，之後不會動。 */
+	/** 地上的掉落物：出現時就落在被挖掉那一格正下方第一個不是空氣的方塊上；之後腳下的方塊被挖掉才會往下掉。 */
 	static class Drop extends ItemEntity {
 		ItemStack stack;
 		long born;

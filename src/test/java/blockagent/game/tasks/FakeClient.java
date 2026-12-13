@@ -57,7 +57,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
  *     被拴住的生物跟著牽的人或柱子走、拉遠了被拉、太遠了繩子斷(見 {@link FakeEntities#tickLeashes})。</li>
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick({@link #ticksPerBlock})沿路線逐格走到走得到的達標格裡離玩家最近的那一格
- *     (會上一格台階、往下跳最多 3 格，遇到關著的門或柵欄門先開，正式的導航也會)。不挖不墊就走不到時，照任務的路徑規則與規矩挖穿擋路的方塊
+ *     (會上一格台階、往下跳最多 3 格，一路腳下要有東西踩，遇到關著、手開得了的門或柵欄門先開，正式的導航也會；鐵門當成牆)。
+ *     走到一半地板被挖掉就照重力掉下去，落地後重新找路。不挖不墊就走不到時，照任務的路徑規則與規矩挖穿擋路的方塊
  *     (換上最快的工具、照原版的進度挖)、用快捷列的墊腳方塊原地墊高(Baritone 預設的 {@code acceptableThrowawayItems})；還是沒有達標格就跟找不到路一樣，導航馬上停下(見 {@code FakeRoutes.playerRoute})。
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也可由測試指定。</li>
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})。客戶端與伺服器各一份畫面，
@@ -105,7 +106,8 @@ import static blockagent.game.tasks.Blank.set;
  *     出手前的規矩檢查與挖掉後通知所有權追蹤照 {@code MultiPlayerGameModeMixin}。停手那一下到伺服器時方塊才真的消失、
  *     生成掉落物(要正確工具才掉的方塊沒拿對就不掉)，再回送那一格與 ack；伺服器不驗挖得夠不夠久。</li>
  * <li>掉落物：出現時通知所有權追蹤({@code onEntityLoad})；出現 10 tick 後({@code ItemEntity.setDefaultPickUpDelay})玩家的包圍盒往外
- *     水平 1 格、上下 0.5 格碰到就進背包({@code Player.aiStep})，並通知 {@code onTakeItem}。掉落物直接落在正下方的地面，不會彈也不會滾。</li>
+ *     水平 1 格、上下 0.5 格碰到就進背包({@code Player.aiStep})，並通知 {@code onTakeItem}。掉落物直接落在正下方的地面，不會彈也不會滾；
+ *     腳下的方塊被挖掉才照原版的重力往下掉(碰到水就停在那裡)。</li>
  * <li>對生物按右鍵：客戶端回傳原版 {@code Player.interactOn} 在客戶端算出的結果(例如拿剪刀點羊一律是 {@code CONSUME})，
  *     那一下 {@link #serverDelay} 個 tick 後到伺服器，執行測試給的反應。</li>
  * <li>釣竿：客戶端不預測，{@code Player.fishing} 只跟著伺服器的浮標出現與消失變({@code FishingRodItem.use} 只在伺服器端生成浮標與

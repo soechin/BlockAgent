@@ -105,12 +105,14 @@ class MineTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
-		// 導航走到礦上方旁邊，往下挖穿兩格石頭(石鎬每 tick 4 / 1.5 / 30，第 12 下挖掉；挖掉一格後原版停 5 tick)站到礦旁；
-		// 任務接著挖礦，左鍵一直沒放開，所以先等完那 5 tick 的冷卻才開始累積(23 下)
-		assertEquals(List.of("t27 start_break 5, 62, 0", "t39 stop_break 5, 62, 0", "t45 start_break 5, 61, 0", "t57 stop_break 5, 61, 0",
-			"t64 start_break 6, 61, 0", "t92 stop_break 6, 61, 0"), s.c.sent);
+		// 導航走到礦上方旁邊(5, 64)，往下挖穿腳下的地表石頭(5, 63；石鎬每 tick 4 / 1.5 / 30，第 12 下挖掉)掉下一格，站在 5, 62 上。
+		// 這時礦已在伸手距離內，任務停下導航，從上面先挖掉擋視線的 6, 63、6, 62 再挖礦(挖掉一格後原版停 5 tick，左鍵沒放開接著累積)。
+		// 礦掉在坑底，走過去撿要先挖開 6, 64 的頭頂空間(玩家高 1.8 格)
+		assertEquals(List.of("t27 start_break 5, 63, 0", "t39 stop_break 5, 63, 0", "t43 start_break 6, 63, 0", "t56 stop_break 6, 63, 0",
+			"t57 start_break 6, 62, 0", "t74 stop_break 6, 62, 0", "t75 start_break 6, 61, 0", "t103 stop_break 6, 61, 0",
+			"t112 start_break 6, 64, 0", "t129 stop_break 6, 64, 0"), s.c.sent);
 		assertEquals(1, s.c.count(Items.RAW_IRON));
-		assertTrue(s.c.clientBlock(new BlockPos(5, 61, 0)).isAir() && s.c.clientBlock(new BlockPos(5, 62, 0)).isAir());
+		assertTrue(s.c.clientBlock(new BlockPos(5, 63, 0)).isAir() && s.c.clientBlock(new BlockPos(6, 63, 0)).isAir());
 	}
 
 	@Test

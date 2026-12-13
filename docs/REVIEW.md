@@ -32,9 +32,6 @@
 
 - [ ] **R134. 離線替身和原版不一樣的地方，會讓流程測試的結論失真**
   - **容器的驗收待決定**　拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗，但只失敗在點擊的時間線，結案與數量都對；舊替身也是這樣。`CraftTask` 不等時一批點擊在同一個 tick 送出，回應一起到，撞不上整包重送；有 `MenuSettle` 時兩次放料隔兩個 tick，第一次的回應整包重送會暫時蓋掉第二次的預測，它等到重送停了才往下做(`FakeChestsTest` 驗了這個時序)。延遲 6 tick 以上時拿掉它改成等不到產物格(R138)。這條驗收照字面已經成立，要不要改成驗別的由使用者決定。
-  - **走路與找路**(`FakeRoutes`、`FakeWalking.follow`、`FakeEntities.walkToward`)
-    - 直線上沒有方塊擋就直接走，不看腳下有沒有地板，導航帶著走時也不受重力，會飄過坑洞；生物同樣。
-    - 鐵門被當成手開得了的門。挖路與墊高的代價、每段墊幾格是替身自訂的，不是 Baritone 的；案例裡釘住的 tick 只代表替身。
   - **佈置和原版矛盾的案例**
     - `FakeClient.lectern` 放的是 `has_book=false` 的書台卻打得開(`LecternBlock.useWithoutItem` 這時不開畫面，`ActionTools` 也先看 `HAS_BOOK`)。
     - `aSignSomeoneElseIsEditingDoesNotOpen` 拿隨機 UUID 當編輯者，原版 `SignBlockEntity.tick` 找不到那個玩家就清掉；替身的告示牌與編輯畫面都不 tick。
@@ -46,7 +43,7 @@
     - 動物沒有繁殖(愛心、配對、生出幼崽)，`LivestockTask` 的繁殖沒有離線案例；攻擊沒有橫掃，宰殺時留下的動物不受傷驗不到；剪毛等掉落物落在正下方，原版會噴出去(`UseEntityTask` 註解記的羊毛掉到羊另一側重現不了)。
     - 熔爐不會自己燒、沒有經驗球，鐵砧不會碎：`SmeltTaskFlowTest.putsTheOreAndJustEnoughFuelInAndLeaves` 的燃料格還剩 1 塊、`takeCollectsTheIngotsAndReportsWhatIsStillCooking` 與砂輪案例的 `xp=0` 只在替身成立。
   - **容器改好之後要補的站台案例**　站台任務在畫面裡的分支現在只能進遊戲，也還沒有遊戲情境：副手材料換不回主背包、放不進去、產物取不走(背包滿)、畫面中途被關，合成的補料不夠與 `GRID_STUCK`，熔爐清掉別種燃料與多座走訪時打不開或走不到，釀造沒有燃料或瓶子不夠，切石機重開畫面後對帳。
-  - **做法**　先做會改變結論的：直線走路看腳下。每改一項，受影響案例的期望值跟著重算；改不了的寫進那個替身的類別註解「沒有的」清單(`FakeEntities` 現在沒有這份清單)。
+  - **做法**　每改一項，受影響案例的期望值跟著重算；改不了的寫進那個替身的類別註解「沒有的」清單(`FakeEntities` 現在沒有這份清單)。
   - **驗收**　上列各項已照原版改。不改的，只在不影響任何案例通過與否時才以類別註解寫明了事；會影響的，相關案例的斷言縮到替身可信的範圍，或改由遊戲情境驗。拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗；兩個佈置矛盾的案例改成原版成立的佈置。容器改好之後上列站台案例補齊。
 
 - [ ] **R137. 補齊遊戲與離線都沒驗、離線做得到的任務分支**

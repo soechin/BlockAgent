@@ -38,6 +38,12 @@ final class FakeWalking {
 	/** 上一次替導航開門是哪個 tick；門沒開的話隔 {@link #DOOR_RETRY_TICKS} 再按一次。 */
 	private long doorUsedAt = Long.MIN_VALUE / 2;
 	private static final int DOOR_RETRY_TICKS = 10;
+	/** 導航帶著走時腳下的地板不見了，正在往下掉(落地後重新找路)。 */
+	private boolean falling;
+	/** 剛走完的那一段是在原地升上去(上台階、墊高)：接著橫著走過去的那一段懸空是路線本來的樣子。 */
+	private boolean rose;
+	/** 導航上一次把玩家放到的高度(出發點或剛走到的那一站)：下一站不在這個高度就是路線本來要升降。 */
+	private double level;
 	/** 起跳後還要幾個 tick 才能再跳(按著跳躍鍵時)。 */
 	private int jumpWait;
 	/** 移動輸入的縮放({@code LocalPlayer.modifyInput} 的 0.98F)。 */
@@ -92,6 +98,8 @@ final class FakeWalking {
 		} else if (c.ticksPerBlock >= 0) {
 			if (c.harness.tick == navStartedAt) {
 				var found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable(), pillars());
+				rose = false;
+				level = c.player.getY();
 				route = found == null ? null : new ArrayList<>(found.stops());
 				scaffold = found == null ? new HashSet<>() : new HashSet<>(found.scaffold());
 			}
@@ -171,7 +179,8 @@ final class FakeWalking {
 	/**
 	 * 沿路線走這一 tick 的距離(每格 {@code ticksPerBlock} 個 tick，上下也算)，走到最後一站導航就停下。下一站是關著的門或柵欄門就先對它按右鍵
 	 * (正式的導航也會自己開門)，等客戶端看到它開了再走；不會隨手關上。下一站有准挖的方塊擋著就先挖掉(見 {@link #dig})，
-	 * 升到要墊的格子正上方就在腳下放方塊(見 {@link #pillar})。
+	 * 升到要墊的格子正上方就在腳下放方塊(見 {@link #pillar})。腳下懸空而這一段不是上台階或往下跳(例如地板被挖掉)時不帶著走，
+	 * 由 {@link #move} 的重力讓玩家掉下去，落地後照新的位置重新找路(Baritone 走偏了也會重算)。
 	 */
 	private void follow() {
 		double left = c.ticksPerBlock == 0 ? Double.MAX_VALUE : 1.0 / c.ticksPerBlock;
@@ -179,10 +188,26 @@ final class FakeWalking {
 			carry(c.player.position());
 			return;
 		}
+		if (!route.isEmpty() && !floorWithin(0.5) && !climbingOrDropping()) {
+			falling = true;
+			return;
+		}
+		if (falling) {
+			falling = false;
+			var found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable(), pillars());
+			if (found == null) {
+				c.harness.nav.busy = false;
+				return;
+			}
+			route = new ArrayList<>(found.stops());
+			scaffold = new HashSet<>(found.scaffold());
+			rose = false;
+			level = c.player.getY();
+		}
 		while (!route.isEmpty()) {
 			Vec3 stop = route.get(0), at = c.player.position();
 			BlockPos cell = BlockPos.containing(stop.x, stop.y, stop.z);
-			BlockPos blocked = c.routes.firstBlocking(c.player, stop);
+			BlockPos blocked = c.routes.firstBlocking(c.player, at, stop);
 			var digs = blocked == null || c.routes.closedDoor(blocked) ? null : diggable();
 			if (digs != null && digs.test(blocked)) {
 				dig(blocked);
@@ -203,6 +228,8 @@ final class FakeWalking {
 			}
 			carry(stop);
 			left -= gap;
+			rose = stop.y > at.y + 1e-6;
+			level = stop.y;
 			route.remove(0);
 			BlockPos under = cell.below();
 			if (scaffold.remove(under)) {
@@ -218,9 +245,31 @@ final class FakeWalking {
 	/** 導航把玩家帶到這裡；腳下沒東西踩(升上台階、走到要跳下去的那一格上方)時不讓重力把他拉下去，那一段由導航帶著走。 */
 	private void carry(Vec3 to) {
 		c.standAt(to.x, to.y, to.z);
-		if (c.level.getBlockCollisions(null, c.player.getBoundingBox().deflate(1e-4, 0, 1e-4).move(0, -0.01, 0)).iterator().hasNext()) return;
+		if (supported()) return;
 		Vec3 v = c.player.getDeltaMovement();
 		c.player.setDeltaMovement(v.x, 0, v.z);
+	}
+
+	/** 玩家腳下有東西踩。 */
+	private boolean supported() {
+		return floorWithin(0.01);
+	}
+
+	/** 玩家腳下 {@code depth} 格內碰得到方塊(導航把人放在整數高度，踩在耕地、半磚上會懸空一點點，那不算地板不見了)。 */
+	private boolean floorWithin(double depth) {
+		var box = c.player.getBoundingBox().deflate(1e-4, 0, 1e-4);
+		return c.level.getBlockCollisions(null, new net.minecraft.world.phys.AABB(box.minX, box.minY - depth, box.minZ, box.maxX, box.minY, box.maxZ)).iterator().hasNext();
+	}
+
+	/** 路線的這一段本來就懸空：正在升降(上台階、墊高、落下)、剛升上來要橫著走過去，或正走向要往下跳的那一格上方。 */
+	private boolean climbingOrDropping() {
+		Vec3 stop = route.get(0);
+		if (rose || Math.abs(stop.y - level) > 1e-6) return true;
+		return route.size() > 1 && sameColumn(stop, route.get(1)) && route.get(1).y < stop.y;
+	}
+
+	private static boolean sameColumn(Vec3 a, Vec3 b) {
+		return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.z - b.z) < 1e-6;
 	}
 
 	/** 照 {@code LivingEntity.jumpFromGround}：垂直速度變成 0.42，衝刺中再往面朝的方向加 0.2；伺服器記上跳躍的飢餓消耗({@link FakeHealth})。 */

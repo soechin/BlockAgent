@@ -21,8 +21,11 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * {@link FakeClient} 裡找路：直線上沒有東西擋就走直線，否則沿格子中心繞過去(四個方向的最短路，像原版與導航沿路徑節點走)。
- * 生物只在同一層走；玩家的導航會上一格台階、往下跳最多 {@link #MAX_DROP} 格，腳下要有東西踩。不跳過缺口、不游泳、不爬梯子。
+ * {@link FakeClient} 裡找路：直線上沒有東西擋、一路腳下都有東西踩就走直線，否則沿格子中心繞過去(四個方向的最短路，像原版與導航沿路徑節點走)。
+ * 每一格都要腳下有東西踩(原版 {@code WalkNodeEvaluator} 與 Baritone 都不走懸空的格子)。生物只在同一層走；玩家的導航會上一格台階、
+ * 往下跳最多 {@link #MAX_DROP} 格，關著的門只有手開得了的才當成走得過去(鐵門不行，原版 {@code BlockSetType.canOpenByHand})。
+ * 不跳過缺口、不游泳、不爬梯子。挖路與墊高的代價({@link #DIG_COST}、{@link #PLACE_COST})與「走不到才挖、才墊」是替身自訂的，
+ * 不是 Baritone 的：案例裡釘住的挖路、墊高路線與 tick 只代表替身。
  */
 final class FakeRoutes {
 	/** 繞路與導航找目標格最多看多遠(格)：測試場地的大小，不是原版的數值。 */
@@ -56,9 +59,9 @@ final class FakeRoutes {
 		return true;
 	}
 
-	/** 實體放在 {@code at} 時卡到的第一個方塊(由上往下)；沒有回 null。 */
-	BlockPos firstBlocking(Entity mob, Vec3 at) {
-		List<BlockPos> cells = blocking(box(mob, at));
+	/** 包圍盒從 {@code from} 移到相鄰一站 {@code to} 一路上會卡到的方塊中最上面那一個(往下跳時就是腳下最近的那一格)；沒有回 null。 */
+	BlockPos firstBlocking(Entity mob, Vec3 from, Vec3 to) {
+		List<BlockPos> cells = blocking(box(mob, from).minmax(box(mob, to)));
 		return cells.isEmpty() ? null : cells.getLast();
 	}
 
@@ -133,7 +136,7 @@ final class FakeRoutes {
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				for (int rise = 1; rise >= -MAX_DROP; rise--) {
 					BlockPos next = at.relative(side).above(rise);
-					if (next.distManhattan(start) > RANGE || !stands(player, next, start, true) || !passes(player, at, next, rise)) continue;
+					if (next.distManhattan(start) > RANGE || !stands(player, next, start, true) || !passes(player, at, next, rise, true)) continue;
 					int step = cost.get(at) + 1 + DIG_COST * dug(player, at, next, rise);
 					if (step >= cost.getOrDefault(next, Integer.MAX_VALUE)) continue;
 					cost.put(next, step);
@@ -154,19 +157,26 @@ final class FakeRoutes {
 		return cells.size();
 	}
 
-	/** 關著的門或柵欄門。 */
+	/** 關著、手開得了的門或柵欄門(鐵門要紅石才開，javap 26.3 {@code DoorBlock.useWithoutItem} 先看 {@code BlockSetType.canOpenByHand})。 */
 	boolean closedDoor(BlockPos pos) {
 		BlockState state = c.blocks.clientBlock(pos);
 		if (state.getBlock() instanceof FenceGateBlock) return !state.getValue(FenceGateBlock.OPEN);
-		return state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN);
+		return state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand() && !state.getValue(DoorBlock.OPEN);
 	}
 
-	/** 從 {@code from} 直線走到 {@code to}，一路上包圍盒都不會卡到方塊。 */
+	/** 實體放在 {@code at}(腳底)時腳下有東西踩：包圍盒正下方半格內碰得到方塊(站在邊緣、一部分懸空也算)。 */
+	private boolean floored(Entity mob, Vec3 at) {
+		AABB box = box(mob, at);
+		return c.level.getBlockCollisions(null, new AABB(box.minX, at.y - 0.5, box.minZ, box.maxX, at.y, box.maxZ)).iterator().hasNext();
+	}
+
+	/** 從 {@code from} 直線走到 {@code to}，一路上包圍盒都不會卡到方塊，腳下都有東西踩。 */
 	private boolean clear(Entity mob, Vec3 from, Vec3 to) {
 		int parts = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 0.25));
 		for (int i = 1; i <= parts; i++) {
 			double t = (double) i / parts;
-			if (!fits(mob, new Vec3(from.x + (to.x - from.x) * t, from.y, from.z + (to.z - from.z) * t))) return false;
+			Vec3 at = new Vec3(from.x + (to.x - from.x) * t, from.y, from.z + (to.z - from.z) * t);
+			if (!fits(mob, at) || !floored(mob, at)) return false;
 		}
 		return true;
 	}
@@ -190,7 +200,7 @@ final class FakeRoutes {
 				for (int rise = playerNav ? 1 : 0; rise >= (playerNav ? -MAX_DROP : 0); rise--) {
 					BlockPos next = at.relative(side).below(rise);
 					if (toward.containsKey(next) || next.distManhattan(start) > RANGE) continue;
-					if (!stands(mob, next, start, playerNav) || !passes(mob, next, at, rise)) continue;
+					if (!stands(mob, next, start, playerNav) || !passes(mob, next, at, rise, playerNav)) continue;
 					toward.put(next, at);
 					open.add(next);
 				}
@@ -234,7 +244,7 @@ final class FakeRoutes {
 				for (int rise = 1; rise >= -MAX_DROP; rise--) {
 					BlockPos next = at.relative(side).above(rise);
 					if (seen.contains(next) || next.distManhattan(start) > RANGE) continue;
-					if (!stands(player, next, start, true) || !passes(player, at, next, rise)) continue;
+					if (!stands(player, next, start, true) || !passes(player, at, next, rise, true)) continue;
 					seen.add(next);
 					open.add(next);
 				}
@@ -243,18 +253,26 @@ final class FakeRoutes {
 		return best == null ? null : Vec3.atBottomCenterOf(best);
 	}
 
-	/** 這一格站得住：起點、(玩家導航)關著的門，或包圍盒放得下而且(玩家導航)腳下有東西踩。 */
+	/** 這一格站得住：起點、(玩家導航)手開得了的關著的門，或包圍盒放得下而且腳下有東西踩。 */
 	private boolean stands(Entity mob, BlockPos cell, BlockPos start, boolean playerNav) {
 		if (cell.equals(start) || playerNav && closedDoor(cell)) return true;
 		if (!fits(mob, Vec3.atBottomCenterOf(cell))) return false;
-		return !playerNav || !c.blocks.clientBlock(cell.below()).getCollisionShape(c.level, cell.below()).isEmpty();
+		return !c.blocks.clientBlock(cell.below()).getCollisionShape(c.level, cell.below()).isEmpty();
 	}
 
-	/** 從 {@code from} 換到相鄰、高 {@code rise} 格的 {@code to}：上台階要 from 頭上有空間，往下跳要 to 上方一路空著。 */
-	private boolean passes(Entity mob, BlockPos from, BlockPos to, int rise) {
-		if (rise > 0) return fits(mob, Vec3.atBottomCenterOf(from.above(rise)));
+	/**
+	 * 從 {@code from} 換到相鄰、高 {@code rise} 格的 {@code to}：上台階要 from 頭上有空間，往下跳要 to 上方一路空著，
+	 * 橫著過去的那一段包圍盒掃過的地方也不能卡到方塊(門板、柵欄這類只佔格子一邊的方塊，兩端都放得下也過不去)。
+	 * 玩家導航的關著、手開得了的門不算擋。
+	 */
+	private boolean passes(Entity mob, BlockPos from, BlockPos to, int rise, boolean playerNav) {
+		if (rise > 0 && !fits(mob, Vec3.atBottomCenterOf(from.above(rise)))) return false;
 		for (int k = 1; k <= -rise; k++) {
 			if (!fits(mob, Vec3.atBottomCenterOf(to.above(k)))) return false;
+		}
+		BlockPos a = rise > 0 ? from.above(rise) : from, b = rise > 0 ? to : to.above(-rise);
+		for (BlockPos cell : blocking(box(mob, Vec3.atBottomCenterOf(a)).minmax(box(mob, Vec3.atBottomCenterOf(b))))) {
+			if (!(playerNav && closedDoor(cell)) && (digs == null || !digs.test(cell))) return false;
 		}
 		return true;
 	}
