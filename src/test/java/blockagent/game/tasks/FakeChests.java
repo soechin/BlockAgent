@@ -138,6 +138,9 @@ final class FakeChests {
 					craftResult(this);
 				}
 			};
+			// 背包畫面的合成格(開場佈置留在客戶端的)伺服器也有一份
+			var grid = c.player.inventoryMenu.getCraftSlots();
+			for (int i = 0; i < grid.getContainerSize(); i++) inventoryMenu.getCraftSlots().setItem(i, grid.getItem(i).copy());
 			// 伺服器的背包畫面早在進遊戲時就同步過了：裝上同步器但不重送，狀態編號接著客戶端的
 			Sync sync = new Sync();
 			sync.mute = true;

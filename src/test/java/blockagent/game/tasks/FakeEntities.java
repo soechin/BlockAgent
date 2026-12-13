@@ -25,7 +25,13 @@ import static blockagent.game.tasks.Blank.blank;
 import static blockagent.game.tasks.Blank.call;
 import static blockagent.game.tasks.Blank.set;
 
-/** {@link FakeClient} 的實體：生物、掉落物、對生物按右鍵與攻擊。時序的依據見 {@link FakeClient}。 */
+/**
+ * {@link FakeClient} 的實體：生物、掉落物、對生物按右鍵與攻擊。時序的依據見 {@link FakeClient}。
+ * <p>
+ * <b>沒有的</b>(都不影響現有案例的結果)：生物自己的 AI(閒晃、吃草、求偶配對、生出幼崽)，只有被打後驚慌、被食物引誘與案例指定的追擊；
+ * 繁殖的愛心由案例在餵食時注入({@link FakeClient#loveHearts})。生物之間不互相推擠。掉落物不合併、不消失、在水裡沒有浮力；
+ * 擊殺與熔爐、砂輪不生成經驗球(案例需要時自己生成並 {@link FakeClient#awardXp})。橫掃不排除盔甲座與同隊的生物。
+ */
 final class FakeEntities {
 	private final FakeClient c;
 

@@ -62,6 +62,8 @@ public final class TaskHarness {
 	public final FakeNav nav = new FakeNav();
 	final Claims claims = new Claims();
 	public final Kit kit;
+	/** 自己放的方塊的帳(正式由放置確認寫入)：案例要「這座是自己放的」時直接記一筆。 */
+	public final OwnershipLedger ledger;
 	public final TaskRunner runner;
 	/** 交給任務與步驟的客戶端；只驗排程時是 null。 */
 	public Minecraft client;
@@ -76,7 +78,7 @@ public final class TaskHarness {
 	public TaskHarness() {
 		Config config = new Config();
 		ActionLog log = new ActionLog();
-		OwnershipLedger ledger = new OwnershipLedger();
+		ledger = new OwnershipLedger();
 		RuleGuard guard = new RuleGuard(session, naturalBlocks(), ledger, () -> tick, this::policy, this::taskId, log, events, problems::add);
 		OwnershipTracker tracker = new OwnershipTracker(ledger, guard, () -> tick, events, this::taskEvents, _ -> { }, _ -> { });
 		Occupancy busy = new Occupancy();

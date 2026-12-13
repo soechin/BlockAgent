@@ -351,6 +351,11 @@ public final class FakeClient {
 		blocks.refuse(clicked);
 	}
 
+	/** 伺服器自己關掉開著的畫面並通知客戶端(例如別的外掛或指令關的)，這個 tick 生效。 */
+	public void serverClosesScreen() {
+		chests.serverCloses();
+	}
+
 	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */
 	public void ignore(BlockPos clicked) {
 		blocks.ignore(clicked);

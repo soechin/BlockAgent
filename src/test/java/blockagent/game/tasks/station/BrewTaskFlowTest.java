@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link BrewTask} 不進遊戲從開工跑到結案：石地上一座釀造台，伺服器那側照原版每個 tick 釀(見 {@link FakeClient#brewingStand})。
  * <p>
- * 這裡驗補燃料、放瓶子與藥材、釀好取出的順序，不能頂替遊戲情境 {@code brew}
+ * 這裡驗補燃料、放瓶子與藥材、釀好取出的順序，沒有燃料與瓶子不夠時結案，不能頂替遊戲情境 {@code brew}
  * (從背包放釀造台、兩步釀到抗火、list 與 take、工具層的開工前檢查)。
  */
 class BrewTaskFlowTest {
@@ -71,6 +71,63 @@ class BrewTaskFlowTest {
 			"t411 click slot 0 button 0 QUICK_MOVE", "t411 click slot 1 button 0 QUICK_MOVE", "t411 click slot 2 button 0 QUICK_MOVE", "t412 close"), c.sent);
 		assertEquals(3, c.count(Items.POTION));
 		assertEquals(0, c.count(Items.NETHER_WART));
+	}
+
+	@Test
+	void aStandWithNoFuelAndNoBlazePowderIsReported() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = lab(h);
+		for (int i = 0; i < 3; i++) c.give(i, water());
+		c.give(3, Items.NETHER_WART, 1);
+
+		Event done = brew(h, c, 3);
+
+		// 開了畫面看到燃料是 0、燃料格空、背包沒有烈焰粉：什麼都不放就關
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=MISSING_MATERIALS action=brew pos=3,64,0 ingredient=nether_wart phase=fuel "), done.text());
+		assertTrue(done.text().contains("| the brewing stand has no fuel and there is no blaze_powder in inventory |"), done.text());
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 close"), c.sent);
+	}
+
+	@Test
+	void twoBottlesForThreeAreTakenBackAndReported() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = lab(h);
+		for (int i = 0; i < 2; i++) c.give(i, water());
+		c.give(3, Items.NETHER_WART, 1);
+		c.give(4, Items.BLAZE_POWDER, 1);
+
+		Event done = brew(h, c, 3);
+
+		// 放了燃料與兩瓶，第三瓶沒有：兩瓶收回背包(燃料留在台上)，藥材不放
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains(" phase=bottles "), done.text());
+		assertTrue(done.text().contains("| could only put 2/3 bottles into the brewing stand |"), done.text());
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 36 button 0 PICKUP", "t7 click slot 4 button 0 PICKUP",
+			"t7 click slot 32 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP", "t7 click slot 33 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP",
+			"t7 click slot 0 button 0 QUICK_MOVE", "t7 click slot 1 button 0 QUICK_MOVE", "t7 close"), c.sent);
+		assertEquals(2, c.count(Items.POTION));
+		assertEquals(1, c.count(Items.NETHER_WART));
+	}
+
+	/** 石地上一座釀造台，伺服器認得粗製藥水的配方。 */
+	private static FakeClient lab(TaskHarness h) {
+		FakeClient c = new FakeClient(h);
+		c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+		c.brewingStand(STAND);
+		c.knows(new BrewingRecipe(PotionIngredient.of(Items.POTION), PotionIngredient.of(Items.NETHER_WART),
+			new ItemStackTemplate(Items.POTION, DataComponentPatch.builder().set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.AWKWARD)).build())));
+		c.ticksPerBlock = 5;
+		return c;
+	}
+
+	private static Event brew(TaskHarness h, FakeClient c, int bottles) {
+		BrewTask task = new BrewTask(h.kit, STAND, Items.NETHER_WART, s -> s.is(Items.POTION), bottles, null);
+		assertTrue(h.start(task).isOk());
+		for (int i = 0; i < 600 && h.runner.hasActiveTask(); i++) h.tick();
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		for (int i = 0; i < c.serverDelay; i++) h.tick();
+		return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
 	}
 
 	private static ItemStack water() {
