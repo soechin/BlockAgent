@@ -63,6 +63,14 @@ import java.util.concurrent.CompletableFuture;
  * till_and_plant：整地、灌溉，再鋤地播種耕地作物(收成見 {@link HarvestTask})。
  * 先在缺水的地方挖一格倒水源，再逐格打掉擋住鋤頭的天然植物、鋤地、播種，最後撿回這段時間掉在田邊的東西。
  * 回報的座標都是地面那一格。田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
+ * <p>
+ * 只算自己種下而且伺服器確認的作物：鋤地被伺服器拒絕的格子回報 {@code untillable}，格子上已經有別人種的作物回報 {@code others}。
+ * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
+ * <p>
+ * 收拾只在流程走完時做(撿掉落物、出柵欄)。被取消或逾時就停在當下：不撿掉落物、不出柵欄、不補挖好的洞，留下的東西由 AI 看回報與周遭處理；
+ * 開著的洞列在進度的 {@code water_hole}(結案回報都帶進度)，人在不在柵欄裡看回報的 {@code pos}。
+ * 倒水被伺服器拒絕時，身上有原本的土或泥土就把洞填回去照常鋤地播種；沒有就留著洞回報 {@code water_hole}
+ * (挖出來的土掉在洞底，站在洞旁撿不到)。
  */
 public final class FarmTask extends Task {
 	// 略過原因(回報給 AI 的鍵名)
@@ -110,6 +118,12 @@ public final class FarmTask extends Task {
 	private static final int SWEEP_MARGIN = 2;
 	/** 撿一個掉落物最多 3 秒，撿不到就留著(同 harvest 站旁邊撿的時限)。 */
 	private static final int SWEEP_ITEM_TICKS = HarvestTask.SIDE_PICKUP_MAX_TICKS;
+	/**
+	 * 連續幾格鋤不了(中間沒有一格鋤成)就整個結案。伺服器拒絕鋤地多半是整片都不准動(出生點保護、領地外掛)，不必每一格都走過去試。
+	 * 設計取捨，沒有量過：3 格大致排除單格的偶然(那格被別人動過、一下封包遺失)；代價是田裡剛好連著 3 格不准鋤、後面的卻可以時會提早結案，
+	 * 要 AI 換範圍重下。伺服器完全不回應時每格要等滿確認期限({@code OwnershipLedger.CONFIRM_TICKS})，3 格約 15 秒。
+	 */
+	static final int UNTILLABLE_IN_ROW = 3;
 	/** 收尾撿東西合計最多 20 秒。量測(4 個種田情境共 20 次收尾，10 倍速)：最久 155 tick，沒有一次到期；期限約是最久的 2.5 倍。 */
 	private static final int SWEEP_TICKS = 400;
 
@@ -270,6 +284,8 @@ public final class FarmTask extends Task {
 	private int idx;
 	private int doneCount;
 	private int cleared;
+	/** 從上一次鋤成以來，連續幾格鋤不了。 */
+	private int untillableInRow;
 	private int waterPlaced;
 	private int waterMissed;
 	// 這個水格做到哪了；被反射打斷後回來，從這裡接著做
@@ -332,7 +348,22 @@ public final class FarmTask extends Task {
 
 	@Override
 	public String progress() {
-		return "planted=" + doneCount + "/" + targets.size() + (water.isEmpty() ? "" : " water=" + waterPlaced + "/" + water.size());
+		String holes = PlantLayout.reasons(openHoles()).get(WATER_HOLE);
+		return "planted=" + doneCount + "/" + targets.size() + (water.isEmpty() ? "" : " water=" + waterPlaced + "/" + water.size())
+			+ (holes == null ? "" : " " + WATER_HOLE + "=" + holes);
+	}
+
+	/**
+	 * 現在開著、沒有水的洞：放棄時填不回去的，加上正在做的水格已經挖好、還沒等到水的那一個(倒水還沒確認也算，被拒絕時洞就開著)。
+	 * 放在進度裡，被取消、逾時或半路失敗的回報也看得到。
+	 */
+	private List<PlantLayout.Cell> openHoles() {
+		List<PlantLayout.Cell> holes = new ArrayList<>(skipped.stream().filter(c -> WATER_HOLE.equals(c.reason())).toList());
+		if (wellSoil != null && widx < water.size()) {
+			BlockPos w = water.get(widx);
+			holes.add(new PlantLayout.Cell(w.getX(), w.getY(), w.getZ(), WATER_HOLE));
+		}
+		return holes;
 	}
 
 	@Override
@@ -403,6 +434,7 @@ public final class FarmTask extends Task {
 	}
 
 	private void wellFilled() {
+		wellSoil = null;
 		waterPlaced++;
 		markProgress();
 	}
@@ -558,6 +590,7 @@ public final class FarmTask extends Task {
 	 * {@code reason} 為 null 表示沒水可倒，後面的水格一起放棄。
 	 */
 	private void missWater(Minecraft mc, String reason) {
+		wellSoil = null; // 洞填回去了，或已記成略過的 water_hole
 		int last = reason == null ? water.size() : widx + 1;
 		for (int i = widx; i < last; i++) {
 			BlockPos w = water.get(i);
@@ -604,7 +637,12 @@ public final class FarmTask extends Task {
 		BlockPos cell = cur();
 		Step round = Steps.seq(
 			route.walk(Goals.near(cell, 2), cell.above(), m -> Reach.canReach(m.player, cell), _ -> cannot(UNREACHABLE)),
-			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> till(kit, level, cell)), Steps.defer(() -> sow(cell)),
+			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> {
+				Step hoe = till(kit, level, cell);
+				return hoe == null ? null : Steps.seq(hoe, Steps.run(_ -> untillableInRow = 0));
+			}), Steps.defer(() -> sow(cell)),
+			// 作物已經在那裡、不是自己種的(被接管或等回送時別人種下)：不算種下，記成別人的
+			_ -> kit.guard.isOwned(level, cell.above()) ? Outcome.OK : cannot(OTHERS),
 			Steps.run(_ -> {
 				doneCount++;
 				planted.add(cell);
@@ -613,11 +651,13 @@ public final class FarmTask extends Task {
 		return Steps.seq(Steps.mapFailure(round, o -> {
 			if (o.kind() != Outcome.Kind.CHANGED) return o;
 			skip(cell, o.reason());
-			return Outcome.OK;
+			if (!UNTILLABLE.equals(o.reason()) || ++untillableInRow < UNTILLABLE_IN_ROW) return Outcome.OK;
+			return Outcome.unmet(ErrorCode.INVALID_ARGUMENT, "tilling was refused or unanswered on " + untillableInRow + " cells in a row; "
+				+ summary()).hint("tilling is likely not allowed here (spawn protection or a land claim): pick another area or check build permission");
 		}), Steps.run(_ -> idx++));
 	}
 
-	/** 上面還有東西就打掉一個；空了(或已經是這次種下的作物)就結束。 */
+	/** 上面還有東西就打掉一個；空了或已經有這種作物就結束(作物是不是自己種的，播種後再看)。 */
 	private Step clearAbove(BlockPos cell) {
 		BlockPos up = cell.above();
 		BlockState above = level.getBlockState(up);
@@ -629,14 +669,22 @@ public final class FarmTask extends Task {
 	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。 */
 	private static Step till(Kit kit, ClientLevel level, BlockPos cell) {
 		if (Crops.farmlandAt(level, cell)) return null;
-		UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield();
+		UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield()
+			.serverConfirmed();
 		return Steps.defer(() -> tillConfirmed(Steps.perform(hoe), kit.tracker.confirmBlockUpdate(level, cell.above())));
 	}
 
 	/**
-	 * 鋤地後等伺服器回送耕地上方那格才播種。原版 ServerGamePacketListenerImpl.handleUseItemOn 處理完點擊，
-	 * 會立刻回送點擊格與 clickedPos.relative(face) 兩格的方塊更新；若照客戶端預測的耕地搶先播種，
-	 * 鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
+	 * 鋤地要等客戶端的預測結算、上方那格也收到回送，才看地面、播種(javap 26.3)：
+	 * <ul>
+	 * <li>客戶端照樣預測出耕地({@code BlockTransformer.transformBlock} 不分兩端都 {@code setBlock})，預測期間點擊格的回送只記下、不套用。</li>
+	 * <li>伺服器 {@code ServerGamePacketListenerImpl.handleUseItemOn} 處理完點擊立刻回送點擊格與 {@code clickedPos.relative(face)} 兩格，
+	 *     ack 則在同一個伺服器 tick 的 {@code ServerGamePacketListenerImpl.tick} 才送，所以兩格的回送一定先到。</li>
+	 * <li>上方那格沒有預測，回送到了就套用；點擊格要等 ack 由 {@code BlockStatePredictionHandler.endPredictionsUpTo} 呼叫
+	 *     {@code syncBlockState} 才換成伺服器的狀態。ack 可能比回送晚一個以上的客戶端 tick 才處理，不能只看上方那格。</li>
+	 * </ul>
+	 * 所以鋤頭那一下用 {@link UseBlock#serverConfirmed} 等點擊格結算出來的狀態：被拒絕時是泥土，這一格以 {@code untillable} 略過，
+	 * 不再鋤、不播種。上方那格的回送也等：照客戶端的預測搶先播種，鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
 	 */
 	static Step tillConfirmed(Step use, CompletableFuture<OwnershipTracker.Confirmation> echo) {
 		Step swing = Steps.mapFailure(use, o -> {
@@ -732,7 +780,8 @@ public final class FarmTask extends Task {
 		Kv kv = Kv.of().putIf(cleared > 0, "cleared", cleared).putIf(waterPlaced > 0, "water_placed", waterPlaced)
 			.putIf(waterMissed > 0, "water_missed", waterMissed).putIf(dry > 0, "dry", dry)
 			.putIf(!skipped.isEmpty(), "skipped", skipped.size());
-		PlantLayout.reasons(skipped).forEach(kv::put);
+		// 開著的洞已經在進度裡(water_hole)，這裡不重複
+		PlantLayout.reasons(skipped.stream().filter(c -> !WATER_HOLE.equals(c.reason())).toList()).forEach(kv::put);
 		return kv.add(route.report()).toString();
 	}
 }

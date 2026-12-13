@@ -358,7 +358,10 @@ final class WorldTools {
 	private static ToolDef tillAndPlantTool(ToolHost a) {
 		return ToolDef.task("till_and_plant", "Till natural dirt or grass and plant seeds. Use ground-level y. Clears natural grass and flowers "
 				+ "in the way, and digs one-block water holes where the field is out of reach of water (uses water buckets, "
-				+ "refilling empty ones from nearby water). Reports cells left dry and why cells were skipped. "
+				+ "refilling empty ones from nearby water). Reports cells left dry and why cells were skipped: others means the cell "
+				+ "already holds someone else's crop and needs no replanting. Open water holes it could not fill are listed as "
+				+ "water_hole, also when stopped early. Stops with INVALID_ARGUMENT when tilling is refused on several cells in a row "
+				+ "(likely a protected area). "
 				+ "Leave an empty adjacent cell over soil for melons/pumpkins to grow.",
 			Hints.ACTION, area(Schema.object()).enumString("seed", null, true,
 				Crops.tilledPlantItems().stream().map(Inv::id).toArray(String[]::new)),
