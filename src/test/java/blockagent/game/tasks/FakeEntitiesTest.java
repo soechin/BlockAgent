@@ -9,6 +9,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,5 +64,45 @@ class FakeEntitiesTest {
 		c.harness.ticks(5);
 
 		assertTrue(sheep.getX() < 8.5, "x=" + sheep.getX());
+	}
+
+	@Test
+	void aFullStrengthSwordHitOnTheGroundSweepsTheSheepBesideTheTarget() {
+		FakeClient c = new FakeClient(new TaskHarness());
+		c.floor(-8, -8, 8, 8, 63, Blocks.GRASS_BLOCK);
+		c.give(0, Items.STONE_SWORD, 1);
+		Sheep target = c.spawn(EntityTypes.SHEEP, 2.5, 64, 0.5);
+		Sheep beside = c.spawn(EntityTypes.SHEEP, 2.5, 64, 1.5);
+		c.standAt(0.5, 64, 0.5);
+		Blank.set(net.minecraft.world.entity.Entity.class, c.player, "onGround", true);
+		c.harness.ticks(20);
+
+		// 蓄力滿、站在地上、不動、拿劍：原版這一下是橫掃，旁邊那隻受 1 點
+		c.mc.gameMode.attack(c.player, target);
+		c.harness.ticks(c.serverDelay);
+
+		assertEquals(List.of("t23 sheep"), c.swept);
+		assertEquals(beside.getMaxHealth() - 1, beside.getHealth());
+	}
+
+	@Test
+	void aHitWhileFallingIsACriticalAndDoesNotSweep() {
+		FakeClient c = new FakeClient(new TaskHarness());
+		c.floor(-8, -8, 8, 8, 63, Blocks.GRASS_BLOCK);
+		c.give(0, Items.STONE_SWORD, 1);
+		Sheep target = c.spawn(EntityTypes.SHEEP, 2.5, 64, 0.5);
+		Sheep beside = c.spawn(EntityTypes.SHEEP, 2.5, 64, 1.5);
+		c.standAt(0.5, 64.5, 0.5);
+		c.harness.ticks(20);
+		// 跳起來往下掉的時候打：暴擊不橫掃
+		c.standAt(0.5, 64.5, 0.5);
+		Blank.set(net.minecraft.world.entity.Entity.class, c.player, "onGround", false);
+		c.player.fallDistance = 0.5;
+
+		c.mc.gameMode.attack(c.player, target);
+		c.harness.ticks(c.serverDelay);
+
+		assertTrue(c.swept.isEmpty(), c.swept.toString());
+		assertEquals(beside.getMaxHealth(), beside.getHealth());
 	}
 }

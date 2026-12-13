@@ -68,6 +68,7 @@ final class FakeBlocks {
 		serverLevel.entities = new ArrayList<>();
 		serverLevel.dice = net.minecraft.util.RandomSource.create(0);
 		serverLevel.blockEntities = new HashMap<>();
+		serverLevel.changed = this::receive;
 	}
 
 	/** 開場的地形：客戶端與伺服器都有。 */

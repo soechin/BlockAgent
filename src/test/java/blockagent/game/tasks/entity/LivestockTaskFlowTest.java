@@ -28,9 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link LivestockTask} 不進遊戲從開工跑到結案：草地上一圈柵欄圍出 3×3 的畜欄，西側中間是柵欄門，裡面兩隻羊，
  * 玩家拿著剪刀站在欄外。世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗剪毛時進出門的順序與停在門外、宰殺的跳劈節奏與留下的數量、門開著時溜出去的回報 {@code escaped}。
- * 羊不會自己動、沒有繁殖與橫掃，剪毛與受傷的反應由測試給，tick 只代表替身；原版動物 AI、繁殖、橫掃不傷留下的動物、L 形畜欄、
- * 被傳送走後走回來由驗收題庫 {@code @livestock} 守。
+ * 這裡驗剪毛時進出門的順序與停在門外、宰殺的跳劈節奏與留下的數量、門開著時溜出去的回報 {@code escaped}，
+ * 以及繁殖以伺服器的愛心確認餵成(還在冷卻的沒有愛心就略過、第一隻沒了就不配)。
+ * 羊不會自己動、沒有求偶，剪毛、受傷與餵食的反應(愛心見 {@link FakeClient#loveHearts})由測試給，tick 只代表替身；
+ * 沒有生出幼崽(只影響回報的 {@code babies_left})。原版動物 AI、求偶生出幼崽、L 形畜欄、被傳送走後走回來由驗收題庫 {@code @livestock} 守。
  */
 class LivestockTaskFlowTest {
 	private static final BlockPos GATE = new BlockPos(3, 64, 0);
@@ -76,6 +77,25 @@ class LivestockTaskFlowTest {
 				sheep.setSheared(true);
 				c.dropAt(new ItemStack(wool(), 1), sheep.blockPosition());
 			});
+		}
+
+		/** 拿小麥餵還在求偶冷卻外的羊：伺服器吃掉一個小麥、廣播愛心；{@code cooling} 裡的羊吃不下(原版 {@code canFallInLove} 不成立，小麥不扣、沒有愛心)。 */
+		void breedable(java.util.Set<Sheep> cooling) {
+			for (Sheep sheep : flock) {
+				c.whenUsed(sheep, held -> {
+					if (!held.is(Items.WHEAT) || cooling.contains(sheep)) return;
+					c.player.getMainHandItem().shrink(1);
+					c.loveHearts(sheep);
+				});
+			}
+		}
+
+		void startBreeding(int pairs) {
+			var located = Pens.locate(c.level, HerdPlan.Pen.between(4, 64, -1, 6, 64, 1));
+			Pens.Pen pen = Pens.inspect(c.level, located.pen(), c.player.blockPosition());
+			task = new LivestockTask(h.kit, c.level, "minecraft:sheep", pen, LivestockTask.Action.BREED, pairs, 0,
+				null, s -> s.is(Items.WHEAT), false, LivestockTask.animalsInside(c.mc, pen));
+			assertTrue(h.start(task).isOk());
 		}
 
 		void start(LivestockTask.Action action, int wanted, int keep) {
@@ -137,6 +157,9 @@ class LivestockTaskFlowTest {
 		List<String> hits = y.c.sent.stream().filter(line -> line.contains(" attack ")).toList();
 		// 兩下之間隔著落地、等石劍的蓄力(攻擊速度 1.6，約 12 tick)、再起跳到開始下墜
 		assertEquals(List.of("t36 attack sheep with stone_sword", "t55 attack sheep with stone_sword"), hits);
+		// 每一下都是跳起來往下掉時的暴擊，原版不橫掃：留下的那隻沒受傷
+		assertTrue(y.c.swept.isEmpty(), y.c.swept.toString());
+		assertTrue(y.flock.stream().filter(Sheep::isAlive).allMatch(s -> s.getHealth() == s.getMaxHealth()));
 		assertFalse(y.gateOpen());
 		assertEquals(1, y.flock.stream().filter(Sheep::isAlive).count());
 	}
@@ -157,5 +180,67 @@ class LivestockTaskFlowTest {
 		assertTrue(done.text().contains(" escaped=1 stopped=no_more_to_shear "), done.text());
 		assertFalse(runner.isSheared());
 		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void feedsBothSheepAndCountsThePairOnTheLoveHearts() {
+		Yard y = new Yard();
+		y.c.give(0, Items.WHEAT, 4);
+		y.breedable(java.util.Set.of());
+		y.startBreeding(1);
+
+		Event done = y.finish(400);
+
+		// 伺服器回了愛心才算餵成；兩隻都餵成就是一對，出欄關門
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=livestock action=breed target=sheep pairs=1/1 phase=exit pairs=1 requested=1 adults_left=2 babies_left=0 "), done.text());
+		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
+			"t35 use wheat on 3, 64, 0 east", "t50 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(2, y.c.count(Items.WHEAT));
+		assertFalse(y.gateOpen());
+	}
+
+	@Test
+	void aSheepStillCoolingDownGivesNoHeartsAndIsSkipped() {
+		Yard y = new Yard();
+		y.c.give(0, Items.WHEAT, 4);
+		y.breedable(java.util.Set.of(y.flock.get(1)));
+		y.startBreeding(1);
+
+		Event done = y.finish(600);
+
+		// 第二隻吃不下：客戶端照樣回報這一下被接受，但等了 20 tick 沒有愛心就算 not_ready；找不到別的配偶，這一對作罷
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=livestock code=PATH_BLOCKED action=breed target=sheep pairs=0/1 phase=exit "), done.text());
+		assertTrue(done.text().contains("| bred no pairs; pairs=0 requested=1 fed=1 adults_left=2 babies_left=0 skipped=not_ready:1 stopped=no_mate_ready | "), done.text());
+		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
+			"t52 use wheat on 3, 64, 0 east", "t67 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(3, y.c.count(Items.WHEAT));
+	}
+
+	@Test
+	void whenTheFirstMateIsGoneBeforeTheSecondIsFedThePairIsDropped() {
+		Yard y = new Yard();
+		y.c.give(0, Items.WHEAT, 4);
+		Sheep first = y.flock.get(0), second = y.flock.get(1);
+		y.breedable(java.util.Set.of());
+		// 第一隻吃下小麥、冒出愛心之後馬上被別人殺掉
+		y.c.whenUsed(first, held -> {
+			if (!held.is(Items.WHEAT)) return;
+			y.c.player.getMainHandItem().shrink(1);
+			y.c.loveHearts(first);
+			y.c.remove(first);
+		});
+		y.startBreeding(1);
+
+		Event done = y.finish(600);
+
+		// 剩一隻成年的配不成對：不再餵第二隻，出欄
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("| bred no pairs; pairs=0 requested=1 fed=1 adults_left=1 babies_left=0 stopped=no_more_adults | "), done.text());
+		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat",
+			"t32 use wheat on 3, 64, 0 east", "t47 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(3, y.c.count(Items.WHEAT));
+		assertTrue(second.isAlive());
 	}
 }

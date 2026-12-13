@@ -67,6 +67,21 @@ class FakeWorld extends ClientLevel {
 		return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
 	}
 
+	/**
+	 * 只有伺服器的世界有：原版程式改了伺服器的一格(例如 {@code AnvilMenu.onTake} 讓鐵砧受損或碎掉)時，照方塊更新送到客戶端。
+	 * 客戶端的世界不設，{@link #setBlock} 照舊交給原版(假的區塊不存方塊，客戶端的預測由 {@code FakeBlocks} 自己記)。
+	 */
+	java.util.function.Consumer<BlockPos> changed;
+
+	@Override
+	public boolean setBlock(BlockPos pos, BlockState state, int flags, int recursion) {
+		if (changed == null) return super.setBlock(pos, state, flags, recursion);
+		if (getBlockState(pos) == state) return false;
+		blocks.put(pos.immutable(), state);
+		changed.accept(pos.immutable());
+		return true;
+	}
+
 	@Override
 	public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos) {
 		return blockEntities.get(pos);
@@ -115,6 +130,11 @@ class FakeWorld extends ClientLevel {
 	@Override
 	public int getRawBrightness(BlockPos pos, int darkening) {
 		return 15;
+	}
+
+	/** 假的世界沒有聲音與粒子(世界事件，例如鐵砧碎裂的聲音 1029)。 */
+	@Override
+	public void levelEvent(Entity source, int type, BlockPos pos, int data) {
 	}
 
 	/** 假的世界沒有聲音。 */

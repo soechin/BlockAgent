@@ -80,7 +80,8 @@ final class FakeFishing {
 	}
 
 	void reel() {
-		if (hook.bitten && c.catchDelay >= 0) catchesInFlight.add(c.harness.tick + c.catchDelay);
+		if (hook.bitten && c.catchLandsAt != null) c.entities.dropAt(new ItemStack(c.catches), c.catchLandsAt);
+		else if (hook.bitten) catchesInFlight.add(c.harness.tick + c.catchDelay);
 		hook = null;
 		c.player.fishing = null;
 	}

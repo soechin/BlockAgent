@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static blockagent.game.tasks.Blank.blank;
+import static blockagent.game.tasks.Blank.call;
 import static blockagent.game.tasks.Blank.set;
 
 /** {@link FakeClient} 的實體：生物、掉落物、對生物按右鍵與攻擊。時序的依據見 {@link FakeClient}。 */
@@ -48,7 +49,7 @@ final class FakeEntities {
 	private static final double TEMPT_RANGE = 10, TEMPT_STOP = 2.5;
 
 	/** 對實體按右鍵的那一下：到伺服器的 tick、對象、送出當下手上的東西。 */
-	private record EntityUse(long arrives, Entity target, ItemStack held, boolean attack) {}
+	private record EntityUse(long arrives, Entity target, ItemStack held, boolean attack, boolean sweep) {}
 
 	FakeEntities(FakeClient c) {
 		this.c = c;
@@ -241,15 +242,25 @@ final class FakeEntities {
 	InteractionResult interact(Entity target) {
 		ItemStack held = c.inventory.getSelectedItem().copy();
 		c.sent.add("t" + c.harness.tick + " interact " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
-		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, false));
+		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, false, false));
 		return c.player.interactOn(target, InteractionHand.MAIN_HAND, target.position());
 	}
 
-	/** 照 {@code MultiPlayerGameMode.attack}：送出攻擊，蓄力歸零({@code Player.attack} 結尾的 {@code resetAttackStrengthTicker})。 */
+	/**
+	 * 照 {@code MultiPlayerGameMode.attack}：送出攻擊，蓄力歸零({@code Player.attack} 結尾的 {@code resetAttackStrengthTicker})。
+	 * 這一下會不會橫掃照原版 {@code Player.attack} 的判斷(javap 26.3：蓄力 {@code getAttackStrengthScale(0.5)} 過 0.9、不是暴擊
+	 * {@code canCriticalAttack}、不是衝刺擊退，交給 {@code isSweepAttack} 看在地上、走得夠慢、主手是劍)，用送出當下客戶端的狀態算。
+	 */
 	void attack(Entity target) {
 		ItemStack held = c.inventory.getSelectedItem().copy();
 		c.sent.add("t" + c.harness.tick + " attack " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
-		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, true));
+		var player = c.player;
+		boolean full = player.getAttackStrengthScale(0.5F) > 0.9F;
+		boolean crit = full && (boolean) call(net.minecraft.world.entity.player.Player.class, player, "canCriticalAttack", new Class<?>[]{Entity.class}, target);
+		boolean knock = full && player.isSprinting();
+		boolean sweep = (boolean) call(net.minecraft.world.entity.player.Player.class, player, "isSweepAttack",
+			new Class<?>[]{boolean.class, boolean.class, boolean.class}, full, crit, knock);
+		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, true, sweep));
 		set(LivingEntity.class, c.player, "attackStrengthTicker", 0);
 		c.health.food.addExhaustion(FakeHealth.ATTACK);
 	}
@@ -265,8 +276,23 @@ final class FakeEntities {
 				hurtAt.put(use.target(), c.harness.tick);
 				knockBack(use.target());
 			}
+			if (use.sweep()) sweep(use.target());
 		}
 		slide();
+	}
+
+	/**
+	 * 橫掃(javap 26.3 {@code Player.doSweepAttack})：目標的包圍盒水平外擴 1、上下 0.25 格內、離玩家 3 格內的其他生物各受 1 點
+	 * (沒有橫掃之刃時 {@code 1 + SWEEPING_DAMAGE_RATIO × 傷害} 就是 1)，並被擊退。盔甲座、同隊的判斷沒有做。
+	 */
+	private void sweep(Entity target) {
+		for (LivingEntity mob : c.level.getEntitiesOfClass(LivingEntity.class, target.getBoundingBox().inflate(1, 0.25, 1))) {
+			if (mob == c.player || mob == target || !mob.isAlive() || mob.distanceToSqr(c.player) >= 9) continue;
+			c.swept.add("t" + c.harness.tick + " " + EntityType.getKey(mob.getType()).getPath());
+			mob.setHealth(mob.getHealth() - 1);
+			hurtAt.put(mob, c.harness.tick);
+			knockBack(mob);
+		}
 	}
 
 	/**

@@ -4,9 +4,15 @@ import blockagent.core.Event;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.AnvilBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.item.enchantment.Enchantments;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link AnvilTask} 與 {@link GrindstoneTask} 不進遊戲從開工跑到結案：石地上一座鐵砧與一座砂輪，
  * 產物與花費照原版畫面在客戶端算(見 {@link FakeClient#anvil}、{@link FakeClient#grindstone})。
  * <p>
- * 這裡驗放料、取產物、關畫面的順序，以及等級不夠時材料收回。鐵砧不會碎、砂輪沒有經驗，
- * 不能頂替遊戲情境 {@code anvil}、{@code grindstone}(合書、太貴拒絕、拆附魔得經驗)。
+ * 這裡驗放料、取產物、關畫面的順序，等級不夠時材料收回，鐵砧在伺服器取產物時照原版擲碎裂({@link FakeClient#seed} 挑結果)，
+ * 砂輪等經驗球吸收完才算經驗(經驗球由案例注入)。不能頂替遊戲情境 {@code anvil}、{@code grindstone}(合書、太貴拒絕、拆附魔得經驗)。
  */
 class AnvilAndGrindstoneFlowTest {
 	private static final BlockPos ANVIL = new BlockPos(3, 64, 0);
@@ -54,6 +60,25 @@ class AnvilAndGrindstoneFlowTest {
 			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP", "t10 click slot 2 button 0 QUICK_MOVE", "t12 close"), s.c.sent);
 		assertEquals(0, s.c.count(Items.IRON_INGOT));
 		assertEquals(0, s.c.player.experienceLevel);
+	}
+
+	@Test
+	void aChippedAnvilThatBreaksOnTheTakeIsGoneOnBothSides() {
+		Shop s = new Shop();
+		s.c.block(ANVIL, Blocks.DAMAGED_ANVIL.defaultBlockState().setValue(AnvilBlock.FACING, Direction.NORTH));
+		// 這個種子讓伺服器取產物時那 12% 擲中(AnvilMenu.onTake)；受損的鐵砧再壞一級就碎掉
+		s.c.seed(15 * 1_000_003L);
+		s.c.give(0, worn(Items.IRON_SWORD, 200));
+		s.c.give(1, Items.IRON_INGOT, 4);
+		s.c.player.experienceLevel = 5;
+
+		Event done = s.run(new AnvilTask(s.h.kit, AnvilTask.Mode.APPLY, ANVIL, Items.IRON_SWORD, null, Items.IRON_INGOT, null, "Edge", null));
+
+		// 產物照樣拿到；回報沒有 anvil_broken 是 R140(任務在伺服器處理取產物之前就關畫面看鐵砧)，這裡不驗
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(1, s.c.count(Items.IRON_SWORD));
+		assertTrue(s.c.serverBlock(ANVIL).isAir());
+		assertTrue(s.c.level.getBlockState(ANVIL).isAir());
 	}
 
 	@Test
@@ -90,6 +115,34 @@ class AnvilAndGrindstoneFlowTest {
 		assertEquals(1, s.c.count(Items.IRON_SWORD));
 	}
 
+	@Test
+	void waitsForTheExperienceOrbBeforeCountingWhatTheGrindstoneGave() {
+		Shop s = new Shop();
+		ItemStack sword = new ItemStack(Items.IRON_SWORD);
+		sword.enchant(s.c.level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SHARPNESS), 1);
+		s.c.give(0, sword);
+		// 伺服器取產物時在砂輪上生成經驗球(GrindstoneMenu 的產物格 onTake → ExperienceOrb.award)，八個 tick 後飛到身上被吸收：
+		// 鋒利 I 的最低花費 1，經驗 ceil(1 / 2) + nextInt(1) = 1 點
+		long[] orbAt = {-1};
+		ExperienceOrb[] orb = {null};
+		s.c.eachTick(() -> {
+			if (orbAt[0] < 0) {
+				String take = s.c.sent.stream().filter(line -> line.endsWith("QUICK_MOVE")).findFirst().orElse(null);
+				if (take == null || s.h.tick != Long.parseLong(take.substring(1, take.indexOf(' '))) + s.c.serverDelay) return;
+				orbAt[0] = s.h.tick;
+				orb[0] = s.c.spawn(EntityTypes.EXPERIENCE_ORB, 3.5, 64.2, 2.5);
+			} else if (orb[0].isAlive() && s.h.tick == orbAt[0] + 8) {
+				s.c.remove(orb[0]);
+				s.c.awardXp(1);
+			}
+		});
+
+		Event done = s.run(new GrindstoneTask(s.h.kit, GRINDSTONE, Items.IRON_SWORD, null, null, null, null));
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" xp_gained=1 "), done.text());
+	}
+
 	private static ItemStack worn(net.minecraft.world.item.Item item, int damage) {
 		ItemStack stack = new ItemStack(item);
 		stack.setDamageValue(damage);
@@ -112,6 +165,8 @@ class AnvilAndGrindstoneFlowTest {
 			assertTrue(h.start(task).isOk());
 			for (int i = 0; i < 300 && h.runner.hasActiveTask(); i++) h.tick();
 			assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+			// 結案時最後幾下點擊還在路上：等伺服器收到
+			for (int i = 0; i < c.serverDelay; i++) h.tick();
 			return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
 		}
 	}

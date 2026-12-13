@@ -308,6 +308,18 @@ final class FakeChests {
 		return clientOpen != null ? clientOpen : c.player.containerMenu;
 	}
 
+	/** 伺服器給玩家這麼多經驗(例如吸收了經驗球)，照 {@code ClientboundSetExperiencePacket} 同步給客戶端。 */
+	void awardXp(int points) {
+		if (server == null) {
+			c.player.giveExperiencePoints(points);
+			return;
+		}
+		onServer(() -> {
+			c.player.giveExperiencePoints(points);
+			return null;
+		});
+	}
+
 	/**
 	 * 在伺服器那側做一件事：玩家的背包、裝備、背包畫面、開著的畫面與經驗暫時換成伺服器那份；做完換回來，
 	 * 伺服器的經驗變了就照 {@code ClientboundSetExperiencePacket} 同步給客戶端。

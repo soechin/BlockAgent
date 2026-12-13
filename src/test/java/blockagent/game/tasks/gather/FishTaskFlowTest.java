@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 世界、玩家、浮標與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗拋竿與收竿的時機、時間到回報部分漁獲或沒釣到、漁獲還在空中時等它、被接管時到的漁獲照算、漁獲不來就重拋、
- * 缺釣竿或等咬鉤時釣竿不見、附近沒有水、走到拋得到的岸邊、走不到或沒有路、取消與逾時不留浮標。浮標沒有隨機初速，漁獲直接進背包、沒有掉在地上的物品，所以
- * 「漁獲被擋住時走過去撿」在這裡永遠空等；原版的浮標落點、咬鉤與漁獲飛回背包由遊戲情境 {@code fish_reachable_shore} 守。
+ * 缺釣竿或等咬鉤時釣竿不見、附近沒有水、走到拋得到的岸邊、走不到或沒有路、取消與逾時不留浮標，以及漁獲沒飛回來時走過去撿、撿不到就放棄
+ * (漁獲掉在哪一格由測試指定，見 {@link FakeClient#catchLandsAt})。浮標沒有隨機初速；原版的浮標落點、咬鉤與漁獲飛回背包由遊戲情境 {@code fish_reachable_shore} 守。
  */
 class FishTaskFlowTest {
 	private static final BlockPos POND = new BlockPos(4, 63, 0);
@@ -152,12 +152,14 @@ class FishTaskFlowTest {
 	void givesUpOnACatchThatNeverArrivesAndCastsAgain() {
 		Shore s = new Shore();
 		s.c.biteAfter = 40;
-		s.c.catchDelay = -1;
+		// 漁獲浮在水上，走不過去撿
+		s.c.ticksPerBlock = 5;
+		s.c.catchLandsAt = new BlockPos(5, 64, 1);
 		s.start(1, 60);
 		s.h.ticks(260);
 		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod", "t250 use fishing_rod"), s.c.sent, "等滿 200 tick 才放棄那一尾");
 
-		s.c.catchDelay = 9;
+		s.c.catchLandsAt = null;
 		Event done = s.finish(100);
 
 		assertEquals("task_done", done.type(), done.text());
@@ -256,7 +258,8 @@ class FishTaskFlowTest {
 	void afterGivingUpTheLastCatchAtTimeUpItDoesNotCastAgain() {
 		Shore s = new Shore();
 		s.c.biteAfter = 40;
-		s.c.catchDelay = -1;
+		s.c.ticksPerBlock = 5;
+		s.c.catchLandsAt = new BlockPos(5, 64, 1);
 		s.start(16, 20);
 
 		Event failed = s.finish(700);
@@ -366,5 +369,43 @@ class FishTaskFlowTest {
 		assertTrue(failed.text().contains("| fishing rod is gone"), failed.text());
 		assertEquals(List.of("t1 use fishing_rod"), s.c.sent, "沒有釣竿就不再按");
 		assertNull(s.c.bobber());
+	}
+
+	@Test
+	void aCatchThatLandsOnTheShoreIsWalkedToAndPickedUp() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.c.ticksPerBlock = 5;
+		s.c.catchLandsAt = new BlockPos(6, 64, 2);
+		s.start(1, 60);
+
+		Event done = s.finish(400);
+
+		// 收竿 3 tick 後到伺服器，漁獲掉在岸上(6, 64, 2)：先等 30 tick 看它會不會自己進來(FETCH_AFTER_TICKS)，再走過去撿，進了背包才結案
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=1/1 water=4,63,0 inv_change=cod:+1 "), done.text());
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod"), s.c.sent);
+		assertTrue(s.c.dropsOnGround().isEmpty());
+		assertTrue(s.h.nav.started > 0, "走過去撿");
+	}
+
+	@Test
+	void aCatchLeftFloatingOnTheWaterIsGivenUpAndTheRodCastAgain() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.c.ticksPerBlock = 5;
+		s.c.catchLandsAt = new BlockPos(5, 64, 1);
+		s.start(1, 30);
+
+		Event done = s.finish(800);
+
+		// 漁獲浮在水上(5, 64, 1)走不過去：一直找路到收竿後 200 tick(CATCH_TICKS)就不等這一尾、重拋；
+		// 時間到(600 tick)時還在等最後一尾，等滿才結案，三尾都留在水上
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish code=TIMEOUT caught=0/1 "), done.text());
+		assertEquals(List.of("t1 use fishing_rod", "t48 use fishing_rod", "t250 use fishing_rod", "t297 use fishing_rod", "t499 use fishing_rod",
+			"t546 use fishing_rod"), s.c.sent);
+		assertEquals(749, s.h.tick);
+		assertEquals(3, s.c.dropsOnGround().size());
 	}
 }

@@ -3,6 +3,7 @@ package blockagent.game.tasks.entity;
 import blockagent.core.Event;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.Item;
@@ -23,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link UseEntityTask} 不進遊戲從開工跑到結案：草地上一隻羊，玩家拿著剪刀站在幾格外。
  * 世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗走近後只按一下、被接管後不重按只接著撿、羊在途中不見、缺剪刀、已剪過的不按、客戶端算出沒作用時回報且不重按。羊毛落在羊那一格不彈不滾，
- * 伺服器的反應由測試給；原版的剪毛與噴出的羊毛由遊戲情境 {@code shear_collects_wool} 守，欄內的動物改請 AI 用 livestock
+ * 這裡驗走近後只按一下、被接管後不重按只接著撿、羊在途中不見、缺剪刀、已剪過的不按、客戶端算出沒作用時回報且不重按。羊毛落在測試指定的格子(噴到羊另一側與側邊也撿得回來)，
+ * 不彈不滾，伺服器的反應由測試給；玩家不會被羊擋住。原版的剪毛與噴出的羊毛由遊戲情境 {@code shear_collects_wool} 守，欄內的動物改請 AI 用 livestock
  * 由 {@code redirect_penned_to_livestock} 守。
  */
 class UseEntityTaskFlowTest {
@@ -91,6 +92,27 @@ class UseEntityTaskFlowTest {
 		assertTrue(done.text().startsWith("task=use_on_entity target=sheep id=2 state=collecting inv_change=white_wool:+2 "), done.text());
 		assertEquals(List.of("t15 interact sheep with shears"), m.c.sent);
 		assertTrue(m.sheep.isSheared());
+		assertTrue(m.c.dropsOnGround().isEmpty());
+	}
+
+	@Test
+	void woolThatFliesPastTheSheepIsCollectedFromEachCell() {
+		Meadow m = new Meadow();
+		// 原版剪下的羊毛帶著隨機速度噴出去(Sheep.shear → spawnAtLocation 再加隨機速度)：一塊落在羊的另一側、一塊落在側邊
+		m.c.whenUsed(m.sheep, held -> {
+			if (!held.is(Items.SHEARS) || m.sheep.isSheared()) return;
+			m.sheep.setSheared(true);
+			m.c.dropAt(new ItemStack(wool(), 1), new BlockPos(8, 64, 0));
+			m.c.dropAt(new ItemStack(wool(), 1), new BlockPos(6, 64, 2));
+		});
+		m.start();
+
+		Event done = m.finish(300);
+
+		// 兩塊都在撿拾範圍外：照最近的一塊一塊走過去撿(玩家穿過羊是替身的走法，原版要繞過推不動的羊)
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=use_on_entity target=sheep id=2 state=collecting inv_change=white_wool:+2 "), done.text());
+		assertEquals(List.of("t15 interact sheep with shears"), m.c.sent);
 		assertTrue(m.c.dropsOnGround().isEmpty());
 	}
 

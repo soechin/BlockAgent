@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link SmeltTask} 不進遊戲從開工跑到結案：石地上一座熔爐，玩家背包裡有生鐵與煤炭。
  * 世界、玩家、熔爐畫面與伺服器的回應由 {@link FakeClient} 提供(熔爐不會自己燒)，其餘都是正式程式。
  * <p>
- * 這裡驗放原料與剛好夠的燃料、收成品的點擊順序。熔爐不會自己燒、沒有經驗，燃料格與 {@code xp=0} 只在替身成立；
- * 多座熔爐、高爐與煙燻爐優先、從背包放熔爐、暫停後重開、真的燒與經驗由遊戲情境({@code smelt_resume_after_pause} 等)守。
+ * 這裡驗放原料與剛好夠的燃料、收成品的點擊順序、回報實際拿到的經驗。熔爐不會自己燒(爐裡的燃料格不驗)，
+ * 經驗由測試在產物被取走時給({@link FakeClient#awardXp})；多座熔爐、高爐與煙燻爐優先、從背包放熔爐、暫停後重開、真的燒與經驗由遊戲情境({@code smelt_resume_after_pause} 等)守。
  */
 class SmeltTaskFlowTest {
 	private static final BlockPos FURNACE = new BlockPos(3, 64, 0);
@@ -52,8 +52,8 @@ class SmeltTaskFlowTest {
 		// 一次右鍵開爐，原料整疊放進原料格，煤炭用右鍵一次放一塊，關爐
 		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t7 click slot 30 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP",
 			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 1 PICKUP", "t7 click slot 31 button 0 PICKUP", "t7 close"), k.c.sent);
+		// 爐子不會自己燒(原版放進去那一刻就把煤點著、燃料格變空)：爐裡剩多少不驗，背包留下兩塊
 		assertEquals(8, k.furnace.slots().getItem(0).getCount());
-		assertEquals(1, k.furnace.slots().getItem(1).getCount());
 		assertEquals(2, k.c.count(Items.COAL));
 		assertEquals(0, k.c.count(Items.RAW_IRON));
 	}
@@ -64,11 +64,18 @@ class SmeltTaskFlowTest {
 		k.furnace.slots().setItem(0, new ItemStack(Items.RAW_IRON, 2));
 		k.furnace.slots().setItem(1, new ItemStack(Items.COAL, 1));
 		k.furnace.slots().setItem(2, new ItemStack(Items.IRON_INGOT, 6));
+		// 產物被取走時伺服器給經驗(原版六個鐵錠 0.7 × 6 = 4.2，取 4；經驗球飛到身上才加，這裡直接加)
+		boolean[] given = {false};
+		k.c.eachTick(() -> {
+			if (given[0] || !k.furnace.slots().getItem(2).isEmpty()) return;
+			given[0] = true;
+			k.c.awardXp(4);
+		});
 
 		Event done = k.run(new SmeltTask(k.h.kit, SmeltTask.Mode.TAKE, List.of(FURNACE), false));
 
-		// 經驗由伺服器生成經驗球給(FurnaceResultSlot 只在伺服器端給)，替身沒有經驗球，所以 xp=0
-		assertTrue(done.text().startsWith("task=smelt action=take pos=3,64,0 furnace=furnace took=iron_ingot:6 in=raw_iron:2 fuel=coal out=none lit=false xp=0 "),
+		// 取完等經驗球吸收完才結案，回報的是實際拿到的經驗
+		assertTrue(done.text().startsWith("task=smelt action=take pos=3,64,0 furnace=furnace took=iron_ingot:6 in=raw_iron:2 fuel=coal out=none lit=false xp=4 "),
 			done.text());
 		// 空手右鍵開爐，Shift 點產物格收進背包，關爐；還在燒的原料與燃料留著
 		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 2 button 0 QUICK_MOVE", "t7 close"), k.c.sent);

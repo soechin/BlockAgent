@@ -10,6 +10,7 @@ import net.minecraft.client.multiplayer.ClientRecipeContainer;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.EntityType;
@@ -53,7 +54,7 @@ import static blockagent.game.tasks.Blank.set;
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
  *     追著玩家打({@link #chases}，照 {@link FakeHealth} 扣血)、被食物吸引({@link #tempted}，引誘中斷後冷靜 100 tick)、
  *     被打後驚慌亂跑({@link #panics})，帶方塊碰撞、被擋住會繞路({@link FakeRoutes})；
- *     被玩家打中會照原版的力道往後滑。生物之間不會互相擋。</li>
+ *     被玩家打中會照原版的力道往後滑，照原版的條件橫掃旁邊的生物({@link #swept})。生物之間不會互相擋。</li>
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
  *     被拴住的生物跟著牽的人或柱子走、拉遠了被拉、太遠了繩子斷(見 {@link FakeEntities#tickLeashes})。</li>
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick({@link #ticksPerBlock})沿路線逐格走到走得到的達標格裡離玩家最近的那一格
@@ -79,7 +80,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>附魔台({@link #enchantingTable})：伺服器的畫面照原版程式算三個選項與附魔(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})，扣的等級同步回客戶端。</li>
  * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。
- *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
+ *     伺服器取產物時照原版 {@code AnvilMenu.onTake} 擲碎裂(玩家的隨機數見 {@link #seed})；砂輪給的經驗球沒有(案例自己生成、{@link #awardXp})。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
  *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下；生物看到的是伺服器上晚 {@link #serverDelay} 的玩家(見 {@link FakeShooting})。</li>
@@ -117,7 +118,7 @@ import static blockagent.game.tasks.Blank.set;
  *     進到水的那一格就停在那裡，撞到實心方塊停在前一個位置。原版初速有一點隨機({@code triangle(0.5, 0.0103365)})，這裡沒有。</li>
  * <li>咬鉤：浮標落水 {@link #biteAfter} 個 tick 後咬住 {@link #nibbleTicks} 個 tick，放掉後照同樣的間隔再來(原版的等待是隨機的，
  *     咬住 20–40 tick：{@code FishingHook.catchingFish})。咬住時收竿才有漁獲({@code retrieve} 看 {@code nibble > 0})，
- *     {@link #catchDelay} 個 tick 後進背包；釣竿不會磨損。</li>
+ *     {@link #catchDelay} 個 tick 後進背包，或由測試指定掉在地上({@link #catchLandsAt})；釣竿不會磨損。</li>
  * </ul>
  *
  * <p>伺服器要不要接受由測試決定({@link #refuse}、{@link #refuseUsing}、{@link #ignore})；別的玩家改了世界用 {@link #serverSets}。
@@ -136,12 +137,16 @@ public final class FakeClient {
 	public final List<String> sent = new ArrayList<>();
 	/** 玩家挨的每一下：{@code t<tick> <生物> hits <傷害>}。 */
 	public final List<String> hits = new ArrayList<>();
+	/** 玩家橫掃打到的每一隻(不是打的那隻)：{@code t<tick> <生物>}，見 {@code FakeEntities.attack}。 */
+	public final List<String> swept = new ArrayList<>();
 	/** 浮標落水後幾個 tick 咬鉤；負數是一直不咬。 */
 	public int biteAfter = -1;
 	/** 咬住幾個 tick 後放掉(原版 20–40 隨機，取最短的)。 */
 	public int nibbleTicks = 20;
-	/** 咬住時收竿，漁獲幾個 tick 後進背包；負數是不會自己進來(被地形擋住)。量測 fish_reachable_shore 20 次：48 尾都是 9 tick。 */
+	/** 咬住時收竿，漁獲幾個 tick 後進背包。量測 fish_reachable_shore 20 次：48 尾都是 9 tick。 */
 	public int catchDelay = 9;
+	/** 咬住時收竿，漁獲沒飛回來、掉在這一格(被岸邊擋住、停在水邊；原版的漁獲是朝玩家拋出的掉落物)；null 是照 {@link #catchDelay} 飛進背包。 */
+	public BlockPos catchLandsAt;
 	/** 釣上來的東西。 */
 	public Item catches = Items.COD;
 	/** 導航收到目標後每走一格要幾個 tick，玩家每個 tick 沿路線前進；負數是走不到(除非用 {@link #walkArrives} 指定)。原版走路每 tick 約 0.216 格。 */
@@ -250,6 +255,7 @@ public final class FakeClient {
 		mc.gameMode = clicks;
 		level = world;
 		player = body;
+		seed(0);
 		standAt(0.5, 64, 0.5);
 		// 站著不動時的速度：每 tick 被重力往下拉一點、又被地面擋住(原版 (0 − 0.08) × 0.98)
 		body.setDeltaMovement(0, -0.0784, 0);
@@ -419,9 +425,9 @@ public final class FakeClient {
 		return writing.sign(pos, state);
 	}
 
-	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；用完不會碎裂)。 */
+	/** 在這一格放一座鐵砧(原版 {@code AnvilMenu} 的產物與花費客戶端自己算；伺服器的畫面有位置存取，取產物時照原版受損或碎掉，改的方塊送到客戶端)。 */
 	public void anvil(BlockPos pos) {
-		chests.station(pos, Blocks.ANVIL, (id, items) -> new net.minecraft.world.inventory.AnvilMenu(id, items), 0, 1);
+		chests.station(pos, Blocks.ANVIL, (id, items) -> new net.minecraft.world.inventory.AnvilMenu(id, items, chests.access(pos)), 0, 1);
 	}
 
 	/** 伺服器認得這些合成配方(原版的 {@code ShapedRecipe}、{@code ShapelessRecipe} 物件)；沒給的配方放上合成格也不會出產物。 */
@@ -501,8 +507,24 @@ public final class FakeClient {
 	}
 
 	/** 在這一格放一座熔爐，回傳它的三格內容與燃燒狀態(伺服器那份；不會自己燒)。 */
+	/**
+	 * 玩家的隨機數換成這個種子(原版 {@code Entity.random} 是不帶種子的 {@code RandomSource.create()}；替身預設種子 0)。
+	 * 伺服器照它擲的結果(例如鐵砧用完碎裂，{@code AnvilMenu.onTake} 的 12%)因此每次一樣，案例可以挑出要的結果。
+	 */
+	public void seed(long seed) {
+		set(Entity.class, player, "random", RandomSource.create(seed));
+	}
+
 	public Furnace furnace(BlockPos pos) {
 		return chests.furnace(pos);
+	}
+
+	/**
+	 * 伺服器給玩家這麼多經驗，客戶端同一 tick 看到。經驗球沒有做：原版熔爐取出產物時伺服器生成經驗球({@code FurnaceResultSlot} →
+	 * {@code awardUsedRecipesAndPopExperience})，飛到玩家身上才加經驗，要給多少、什麼時候給由測試決定。
+	 */
+	public void awardXp(int points) {
+		chests.awardXp(points);
 	}
 
 	// ---- 實體 ----
@@ -530,6 +552,14 @@ public final class FakeClient {
 	/** 打這隻生物的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
 	public void whenAttacked(Entity target, java.util.function.Consumer<ItemStack> effect) {
 		entities.whenAttacked(target, effect);
+	}
+
+	/**
+	 * 伺服器廣播這隻動物冒出發情的愛心({@code EntityEvent.IN_LOVE_HEARTS}，原版 {@code Animal.setInLove} 之後 {@code broadcastEntityEvent})，
+	 * 客戶端同一 tick 收到。動物的求偶、配對與生出幼崽沒有做，要發生什麼由測試在 {@link #whenUsed} 裡決定。
+	 */
+	public void loveHearts(Entity animal) {
+		harness.runner.events().loveHearts(animal);
 	}
 
 	/** 每個 tick 伺服器處理完玩家的操作之後要做的事(例如照劇本移動生物)。 */
