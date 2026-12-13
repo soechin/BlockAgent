@@ -18,9 +18,10 @@
   - **驗收**　其餘任務各自對照完並照結論做完，或另列編號。
 
 - [ ] **R120. 去掉驗證流程裡明顯的浪費**
+  - **挑情境**　`bin/verify changed` 遇到 `src/gametest` 的任何改動都選完整回歸。讓它認得只改了個別情境(情境的方法與題庫登記)時只跑那些情境；改到共用的方法、場地、啟動與收尾才跑完整回歸。`src/test/resources`(例如 `tools-snapshot.json`)也被當成認不得的改動而選完整回歸，應該和 `src/test/java` 一樣略過遊戲。分不清時寧可多跑。
   - **排查**　重跑 `group_geared`、`breeze`、`nether_bed_refused`，確認偶發後才列入 R101。
   - **暫緩**　依歷史耗時分片、跳過沒分到情境的類別、原速情境沿用已啟動的遊戲、比較客戶端數。機器負載不固定，整輪之間的差異量不準，不設整輪時間目標。失敗重跑維持另開遊戲。
-  - **驗收**　三個偶發已確認或列入 R101。
+  - **驗收**　三個偶發已確認或列入 R101；只改一個遊戲情境時 `bin/verify changed --dry-run` 選出的是那個情境，並有 `test_verify.py` 的案例。
 
 - [ ] **R122. 查明出欄卡門原因，單獨驗證收割撿拾期限**
   - **卡門**　`livestock_shear_5x5` 和 `herd_resumes_after_takeover` 都可能在門格以 `phase=exit`、`PATH_BLOCKED` 結束。後者曾回報 `inside=2`，隨後伺服器卻查到 `inside=false`。讓它失敗時也印出當次行動記錄。

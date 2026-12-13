@@ -16,4 +16,9 @@
 
 ## 驗證指令
 
-改動完成後執行 `bin/verify changed`，已提交的改動用 `--base <修改前的提交>`。完整回歸用 `bin/verify full`，用法見 [DEV_RULES.md](docs/DEV_RULES.md) §4。
+驗證範圍照改了什麼決定，分級表見 [DEV_RULES.md](docs/DEV_RULES.md) §4：
+
+- 只改文件、註解：不開遊戲。只改 `src/test`：跑非遊戲檢查(`./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build`)。
+- 只改個別遊戲情境：`bin/verify cases <情境或題庫>`。
+- 改 `src/main`：`bin/verify changed`，已提交的改動用 `--base <修改前的提交>`；先用 `--dry-run` 看它選了什麼。
+- 完整回歸(`bin/verify full`，或 `bin/verify changed` 選出完整回歸)只用在動到遊戲測試的共用底座、全域 Mixin、建置設定，以及大型重構做完或整體驗收時。不是每次提交都跑。

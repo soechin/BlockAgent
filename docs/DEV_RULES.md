@@ -36,6 +36,19 @@
 
 ## 4. 可測試性與分批驗證
 
+- **驗證範圍照改了什麼決定**：開遊戲前先回答三件事：這次改動要驗什麼、離線測試為什麼驗不到、選的情境有沒有涵蓋受影響的範圍。改決策時用離線流程測試反覆跑，遊戲只驗需要真 Minecraft 的部分。提交是版本管理的單位，一次提交不等於一輪完整回歸。
+
+  | 改了什麼 | 改的過程中 | 收尾 |
+  |---|---|---|
+  | 文件、註解 | 不開遊戲 | 不開遊戲 |
+  | `src/test`(單元測試、替身) | 相關的測試類別(`./gradlew test --tests`) | 全部非遊戲檢查 |
+  | 個別遊戲情境(`src/gametest` 裡某幾個情境的方法與它在題庫的登記) | `bin/verify cases <情境>` | 同左；動到好幾個同類情境時跑那個題庫 |
+  | 任務的決策(`src/main` 某個任務或套件) | 離線流程測試 | `bin/verify changed` 選出的題庫 |
+  | 好幾個任務共用的出手、步驟、掃描 | 離線測試加代表情境 | `bin/verify changed` 選出的題庫 |
+  | 遊戲測試的共用底座(`TestKit`、場地、啟動與收尾)、全域 Mixin、`bin/`、建置設定 | 代表情境 | 完整回歸 |
+  | 大型重構做完、整體驗收 | 分段照上面各列 | 完整回歸 |
+
+  `bin/verify changed` 對 `src/gametest` 一律選完整回歸，分不出只改了個別情境([REVIEW.md](REVIEW.md) R120)。只改個別情境時直接用 `bin/verify cases` 點名，它一樣先跑非遊戲檢查；同時改了 `src/main` 時，把 `bin/verify changed --dry-run` 對 `src/main` 那部分選出的題庫一起點名。
 - **驗證入口**：`bin/verify changed` 執行 `./gradlew test spotlessCheck pmdMain pmdTest pmdGametest build`，再依工作區相對於 HEAD 的改動(含暫存與未追蹤檔案)選遊戲題庫。可用 `--base <提交>` 指定比較起點、`--dry-run` 預覽。只有文件或單元測試時略過遊戲。對應表在 `bin/verify` 的 `GROUPS`(依套件)與 `FILES`(比所在套件窄的檔案)：任務、反射、戰鬥共用的底層(`game/act`、`game/step`、`game/scan`、`game/tools`、`game/tasks` 根目錄、`core/world`、`core/body`、`core/result`)跑全部題庫，不跑完整回歸；`mixin`、`game` 與 `core` 根目錄、`src/gametest`、`bin/`、建置設定與無差異時跑完整回歸。新增套件時在 `GROUPS` 補上對應。`bin/verify full` 包含耗時情境(仍須另點名的龍戰除外)。`bin/verify cases @farm,@inventory` 可指定情境或題庫，另有 `@reflex`、`@combat`、`@ownership`、`@session`。已知加速固定失敗情境分開用原速跑。`--clients N` 同時開 N 個遊戲客戶端分攤加速的情境(各自的遊戲目錄 `build/run/clientGameTest-<i>`、記錄檔與戰鬥基準 `build/reports/combat-benchmark-<i>.json`；通過與失敗的報告合併成一份，戰鬥基準不合併)，預設 1；電腦同時在跑另一個 Minecraft 時實測，2 個時加速那一段從約 250 秒降到約 180 秒，3 個反而變慢且偶發失敗變多(機器閒置時的結果沒有量過)([REVIEW.md](REVIEW.md) R120)。專用伺服器題須先有本機 EULA 設定。有情境失敗時自動重跑一次，報告的 `verdicts` 把每個失敗分成三種：`failed`(重跑仍失敗)、`new_flaky`(重跑通過，但 [REVIEW.md](REVIEW.md) R101 的表裡沒有這個情境的這種失敗訊息，要查原因或記進 R101)、`known_flaky`(重跑通過，且首次的失敗訊息含有 R101 該列最後一欄的文字)；只有全部是 `known_flaky` 時結束碼才是 0。同一個情境換了一種失敗方式不算已知。`bin/verify failed` 只重跑最近一次驗證裡重跑仍失敗的情境，結果和歷次記錄在 `build/verify/latest.json`，未跑完時請重跑原題庫。
 - **任務決策測試**：先用實際的決策程式碼重現邊界條件(延遲與拒絕、接管與恢復、取消、材料用完)，只替換時鐘、導航、伺服器回應或世界。原版可直接呼叫的類別與演算法優先沿用，替身要能對應原版機制或實際時序。保留遊戲測試核對真實互動。
   - **排程與生命週期**：`src/test` 的 `TaskHarness` 用正式的 `TaskRunner`、`Kit`、通道與事件佇列跑任務，只換掉時鐘、導航(`FakeNav`)、`TaskWorld` 與反射仲裁；`tick()` 過一個 tick，`reflexBegins`/`reflexEnds` 安排反射接手與交還，`drain()` 取出送給 AI 的事件。只想驗排程行為時用 `ProbeTask`(一步的任務，每個 tick 的結果由測試決定)。
