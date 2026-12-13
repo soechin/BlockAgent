@@ -185,10 +185,21 @@ def _registry(before, after):
 
     if skeleton(before) != skeleton(after):
         return None, "題庫的結構有改動"
+    def suites(src, name):
+        """Case names per suite: a member holding several suites keys each list with an "@name" string."""
+        found, key = {}, ""
+        for b, e in src.spans.get(name, []):
+            for s in re.findall(r'"(@?\w+)"', src.code[b:e]):
+                if s.startswith("@"):
+                    key = s
+                found.setdefault(key, set()).add(s)
+        return found
+
     added = set()
-    for name, spans in after.spans.items():
-        old = {s for b, e in before.spans.get(name, []) for s in re.findall(r'"(@?\w+)"', before.code[b:e])}
-        added |= {s for b, e in spans for s in re.findall(r'"(@?\w+)"', after.code[b:e])} - old
+    for name in after.spans:
+        old = suites(before, name)
+        for key, cases in suites(after, name).items():
+            added |= cases - old.get(key, set())
     if not added:
         return set(), "只改註解、排版或刪掉項目，不需開遊戲"
     return added, "題庫新增 " + "、".join(sorted(added))

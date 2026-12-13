@@ -155,6 +155,15 @@ class GametestSelectionTest(unittest.TestCase):
         self.assertIsNone(self.pick({fresh: FOO}, [fresh])[0])
         self.assertIsNone(self.pick({}, ["src/gametest/resources/fabric.mod.json"])[0])
 
+    def test_a_case_moved_to_another_suite_of_the_same_member_runs(self):
+        suite = "src/gametest/java/blockagent/testkit/TaskAcceptance.java"
+        text = 'final class TaskAcceptance {\n\tstatic final Map<String, List<String>> GROUPS = Map.of(\n\t\t"@combat", List.of(%s),\n\t\t"@reflex", List.of(%s));\n}\n'
+        old = text % ('"crit", "shield"', '"eat"')
+        moved = text % ('"shield"', '"eat", "crit"')
+        self.assertEqual(["crit"], self.pick({suite: moved}, [suite], base={suite: old})[0])
+        reordered = text % ('"shield", "crit"', '"eat"')
+        self.assertEqual([], self.pick({suite: reordered}, [suite], base={suite: old})[0])
+
     def test_a_suite_entry_runs_the_case_it_adds(self):
         suite = "src/gametest/java/blockagent/testkit/TaskAcceptance.java"
         old = 'final class TaskAcceptance {\n\tstatic final List<String> MINE = List.of(\n\t\t// rule\n\t\t"a", "b");\n}\n'
