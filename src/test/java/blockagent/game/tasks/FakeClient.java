@@ -76,7 +76,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>寫書：書本編輯封包({@code ServerboundEditBookPacket})到了伺服器才改書或署名成成書(見 {@link FakeWriting})；
  *     {@code mc.font} 是原版 {@code Font}，字寬照原版預設字型的 ASCII 點陣圖量(見 {@link FakeFont})。</li>
  * <li>告示牌({@link #sign})：伺服器與客戶端各一份方塊實體；伺服器照原版開編輯畫面(畫面只記在 {@code mc.gui}，不排版)，
- *     關畫面送出的文字由原版的 {@code SignBlockEntity.updateSignText} 收下，同一刻同步回客戶端(見 {@link FakeWriting})。</li>
+ *     關畫面送出的文字由原版的 {@code SignBlockEntity.updateSignText} 收下，同一刻同步回客戶端(見 {@link FakeWriting})。
+ *     那一格被換成別的方塊(例如 {@link #serverSets} 拆掉)，客戶端就讀不到它的方塊實體(照原版 {@code LevelChunk.setBlockState})。</li>
  * <li>附魔台({@link #enchantingTable})：伺服器的畫面照原版程式算三個選項與附魔(書櫃看伺服器的世界，選項看 {@link #enchantmentSeed})，扣的等級同步回客戶端。</li>
  * <li>釀造台({@link #brewingStand})：伺服器那側照原版每個 tick 吃燃料、倒數、釀好換瓶子(見 {@link FakeBrewing})，配方照 {@link #knows}。</li>
  * <li>鐵砧({@link #anvil})與砂輪({@link #grindstone})：開原版畫面，產物與花費照原版在客戶端算；關畫面時材料格由伺服器退回背包。

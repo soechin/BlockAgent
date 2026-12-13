@@ -4,9 +4,11 @@ import blockagent.core.Event;
 import blockagent.core.result.ToolResult;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StandingSignBlock;
 import net.minecraft.world.level.block.WallSignBlock;
@@ -27,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link WriteSignTask} 不進遊戲從開工跑到結案：石地上一塊自己的橡木告示牌，正面朝西(朝著玩家)。
  * 編輯畫面由伺服器開、文字由伺服器改(見 {@link FakeClient#sign})。
  * <p>
- * 這裡驗站著就寫得到的那面不走路、背面要先繞過去、打不開編輯畫面時不重按(右鍵送出時剛好被上蠟)、開工前檢查(上了蠟、牆上告示牌的背面)。
+ * 這裡驗站著就寫得到的那面不走路、背面要先繞過去、打不開編輯畫面時不重按(右鍵送出時剛好被上蠟)、開工前檢查(上了蠟、牆上告示牌的背面)，
+ * 伺服器沒確認文字就逾時、途中告示牌被拆、那一面沒有站位或走不到、主手拿蜂巢先換到空格。
  * 別人正在編輯要有另一個在旁邊的玩家(原版 {@code SignBlockEntity.tick} 找不到編輯者就清掉)，替身只有一個玩家，不做。
  * 繞到背面的 tick 是替身的走法。放下時自動開的編輯畫面、去掉格式碼與別人的告示牌拒寫由遊戲情境 {@code write_sign_and_book} 守。
  */
@@ -126,6 +129,85 @@ class WriteSignTaskFlowTest {
 		assertEquals(0, h.nav.started);
 		assertEquals(List.of(), c.sent);
 		assertEquals(List.of("", "", "", ""), lines(sign, SignTextSlot.BACK));
+	}
+
+	/** 編輯畫面開了、文字送出後伺服器一直沒同步回來(來回超過 2 秒)：等滿 {@code TEXT_SAVED}(40 tick)以逾時結案，不重送。 */
+	@Test
+	void textTheServerNeverConfirmsTimesOut() {
+		Post p = new Post();
+		p.c.eachTick(() -> {
+			if (p.c.mc.gui.screen() instanceof AbstractSignEditScreen) p.c.serverDelay = 100;
+		});
+
+		Event failed = p.write(SignTextSlot.FRONT, "Welcome", 200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=write_sign code=TIMEOUT pos=3,64,0 side=front phase=confirm "), failed.text());
+		assertTrue(failed.text().contains("| the server did not confirm the new text | hint=inspect_area at the sign to check"), failed.text());
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t4 sign_update 3, 64, 0 front [Welcome, , , ]"), p.c.sent, "只送一次");
+		assertEquals(44, p.h.tick, "第 4 tick 送出，等 40 tick");
+	}
+
+	/** 繞去背面的路上告示牌被拆了：不再走、不再按，以告示牌不見了結案。 */
+	@Test
+	void aSignBrokenOnTheWayEndsTheTask() {
+		Post p = new Post();
+		p.c.eachTick(() -> {
+			if (p.h.tick == 8) p.c.serverSets(SIGN, Blocks.AIR.defaultBlockState());
+		});
+
+		Event failed = p.write(SignTextSlot.BACK, "Welcome", 200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=write_sign code=NOT_FOUND pos=3,64,0 side=back phase=walk "), failed.text());
+		assertTrue(failed.text().contains("| the sign is gone"), failed.text());
+		assertEquals(8, p.h.tick, "拆掉的那一 tick 就停");
+		assertEquals(List.of(), p.c.sent);
+	}
+
+	/** 背面那一側一圈都是牆，沒有站得住又碰得到的格子：不走路，直接回沒有站位。 */
+	@Test
+	void noSpotToStandOnThatSideIsReported() {
+		Post p = new Post();
+		for (BlockPos q : BlockPos.betweenClosed(4, 64, -4, 7, 66, 4)) p.c.block(q, Blocks.STONE);
+
+		Event failed = p.write(SignTextSlot.BACK, "Welcome", 200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=write_sign code=PATH_BLOCKED pos=3,64,0 side=back phase=start "), failed.text());
+		assertTrue(failed.text().contains("| no spot to stand on the back side of the sign | hint=clear a standing spot in front of that side"), failed.text());
+		assertEquals(0, p.h.nav.started);
+		assertEquals(List.of(), p.c.sent);
+	}
+
+	/** 背面有站位但導航找不到路：走不到那一面就失敗，什麼都不按。 */
+	@Test
+	void aSideThatCannotBeReachedIsReported() {
+		Post p = new Post();
+		p.c.noPath = true;
+
+		Event failed = p.write(SignTextSlot.BACK, "Welcome", 300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=write_sign code=PATH_BLOCKED pos=3,64,0 side=back phase=walk "), failed.text());
+		assertTrue(failed.text().contains("| could not reach the back side of the sign"), failed.text());
+		assertEquals(1, p.h.nav.started);
+		assertEquals(List.of(), p.c.sent);
+	}
+
+	/** 主手拿著蜂巢(原版會改成替告示牌上蠟)：先換到空格，空手按開編輯畫面。 */
+	@Test
+	void honeycombInTheMainHandIsPutAwayBeforeOpening() {
+		Post p = new Post();
+		p.c.give(0, Items.HONEYCOMB, 4);
+
+		Event done = p.write(SignTextSlot.FRONT, "Welcome", 100);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t4 sign_update 3, 64, 0 front [Welcome, , , ]"), p.c.sent, "空手按");
+		assertFalse(p.sign.isWaxed(), "沒有被蜂巢上蠟");
+		assertEquals(4, p.c.player.getInventory().getItem(0).getCount(), "蜂巢留在原格");
+		assertEquals(List.of("Welcome", "", "", ""), lines(p.sign, SignTextSlot.FRONT));
 	}
 
 	private static List<String> lines(SignBlockEntity sign, SignTextSlot side) {

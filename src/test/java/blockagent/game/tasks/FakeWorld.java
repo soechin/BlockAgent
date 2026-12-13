@@ -88,9 +88,11 @@ class FakeWorld extends ClientLevel {
 		return true;
 	}
 
+	/** 方塊換成不帶這個方塊實體的就沒有了(原版 {@code LevelChunk.setBlockState} 在新方塊不合 {@code isValidBlockState} 時 {@code removeBlockEntity})。 */
 	@Override
 	public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos) {
-		return blockEntities.get(pos);
+		var entity = blockEntities.get(pos);
+		return entity != null && entity.isValidBlockState(getBlockState(pos)) ? entity : null;
 	}
 
 	/** 區塊不用存檔(原版在這裡把方塊實體所在的區塊標成要存)。 */
