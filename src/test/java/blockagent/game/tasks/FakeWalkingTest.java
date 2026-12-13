@@ -2,6 +2,8 @@ package blockagent.game.tasks;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
 import org.junit.jupiter.api.AfterEach;
@@ -9,10 +11,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link FakeWalking} 在正式程式不會自己按鍵的地方(梯子由導航爬)照原版的數字移動，讓走到那裡的流程測試可信。
+ * {@link FakeWalking} 在正式程式不會自己按鍵的地方(梯子由導航爬)與流程測試少見的組合(舉著盾走)照原版的數字移動，讓走到那裡的流程測試可信。
  */
 class FakeWalkingTest {
 	@BeforeAll
@@ -73,5 +76,23 @@ class FakeWalkingTest {
 
 		// 放開之後往下滑，每 tick 最多 0.15 格
 		assertTrue(c.player.getY() < held && c.player.getY() >= held - 0.15 * 5 - 1e-9, "from " + held + " to " + c.player.getY());
+	}
+
+	@Test
+	void walkingBehindARaisedShieldGoesAtAFifthOfTheSpeedAndCannotStartASprint() {
+		FakeClient c = new FakeClient(new TaskHarness());
+		c.floor(-4, -40, 4, 40, 63, Blocks.STONE);
+		c.give(40, Items.SHIELD, 1);
+		c.mc.options.keyUse.setDown(true);
+		c.mc.gameMode.useItem(c.player, InteractionHand.OFF_HAND);
+		c.mc.options.keyUp.setDown(true);
+		c.mc.options.keySprint.setDown(true);
+
+		c.harness.ticks(30);
+
+		// 輸入 0.98 × 0.2，地面加速度 0.1：穩定後每 tick 0.0196 × 0.546 ÷ 0.454 格(不用盾時是 0.1179)
+		assertTrue(c.player.isUsingItem());
+		assertFalse(c.player.isSprinting());
+		assertEquals(0.0196 * 0.546 / 0.454, c.player.getDeltaMovement().z, 1e-4);
 	}
 }

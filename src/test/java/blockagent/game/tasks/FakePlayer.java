@@ -62,9 +62,10 @@ class FakePlayer extends LocalPlayer {
 		return moved;
 	}
 
+	/** 伺服器同步過來的飢餓值與飽和度(見 {@link FakeHealth})。 */
 	@Override
 	public FoodData getFoodData() {
-		return new FoodData();
+		return owner.health.food;
 	}
 
 	@Override

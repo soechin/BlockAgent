@@ -31,13 +31,6 @@
   - **驗收**　四項各有調整或維持原值的理由，兩條後備路徑各有可觸發的測試。
 
 - [ ] **R134. 離線替身和原版不一樣的地方，會讓流程測試的結論失真**
-  - **射擊與受傷**(`FakeShooting`、`FakeWalking.move`、`FakeEntities.hurt`)
-    - 箭的命中範圍固定外擴 0.3 格。原版 `ProjectileUtil.computeMargin` 是 `max(0, min(0.3, (tickCount - 2) / 20))`，前 3 個 tick 是 0。
-    - 舉盾、放盾隔 `serverDelay` 才到伺服器，玩家位置與骷髏拉弓卻是即時的；`blocks()` 讀客戶端的 `getUseItem()`，一放開就不擋，原版伺服器在封包到之前照擋。合起來偏向「閃得開、舉盾來不及」。
-    - 使用物品時不減速、照樣衝刺。原版 `LocalPlayer.modifyInput` 乘 `UseEffects.DEFAULT` 的 0.2，且不能衝刺。`RangedHuntFlowTest` 走廊案例的時間線是全速走出來的。
-    - 骷髏橫移碰牆後只往玩家走。原版 `MoveControl.isWalkable` 失敗才改成往前，側向被方塊擋住時照樣後退。
-    - 玩家受傷沒有無敵時間(`LivingEntity.hurtServer` 的 `damageCooldownTime`、`lastHurt`)、不依難度縮放(`Player.hurtServer`)，也不會自然回血(`FoodData.tick`)、摔落不扣血。
-    - 擋箭角度用箭上一 tick 的位置，原版 `stepMoveAndHit` 先移到命中點。
   - **容器**(`FakeChests`)
     - 客戶端與伺服器共用同一個畫面物件，沒有「點擊帶的狀態編號過期就整包重送」(`ServerGamePacketListenerImpl.handleContainerClick` 的 `broadcastFullState`)。`CraftTask` 靠 `MenuSettle` 防的回滾在離線永遠不發生，拿掉 `MenuSettle` 案例多半照過。
     - 任何一下點擊到達都把狀態編號加一。原版合成只在合成格變了才加(`CraftingMenu.slotChangedCraftingGrid`)，切石機與鍛造台只在內容和客戶端不同時才送。
@@ -170,17 +163,17 @@
   - **驗收**　上述情境有離線流程測試，任務在期限內結案並回報那一隻沒帶到的原因。
 
 - [ ] **R129. 沒有盾時遇到拉弓的骷髏不閃箭**
-  - 離線重現(`RangedHuntFlowTest` 的場地拿掉盾)：玩家直線衝向 12 格外的骷髏，兩箭都中(各 4 點)。`Tactics.dodgesInsteadOfShielding` 要 `s.guarding()`，而 `ShieldGuard.update` 沒盾就回 false，所以沒盾時連來箭都沒登記，`Footwork` 的閃箭用不上。
+  - 離線重現(`RangedHuntFlowTest` 的場地拿掉盾)：玩家直線衝向 12 格外的骷髏，第一箭(t21 放)在 t25 打中 4 點，第二箭射偏；伺服器延遲 0–5 tick 時第一箭都中，延遲 0、1、4、5 tick 時第二箭也中。`Tactics.dodgesInsteadOfShielding` 要 `s.guarding()`，而 `ShieldGuard.update` 沒盾就回 false，所以沒盾時連來箭都沒登記，`Footwork` 的閃箭用不上。
   - 決定沒盾時要不要照站位閃箭，以及閃箭的判斷要不要從 `ShieldGuard` 拆出來。
   - **驗收**　沒盾的同一個情境，骷髏放第一箭時玩家已經跑開，沒有被打中。
 
 - [ ] **R130. 逼近拉弓的骷髏時，閃不開了才舉盾，來不及擋**
-  - 離線重現(`RangedHuntFlowTest` 開闊地的案例)：第二輪骷髏拉弓時玩家邊閃邊往前，離牠約 2 格時才算出閃不開，改成舉盾，那時離放箭只剩 4 tick；伺服器 3 tick 後才收到舉盾，舉不滿 5 tick，被打中 4 點。`dodgesInsteadOfShielding` 在還沒舉盾、箭還沒射出時「不必閃得乾淨，先動起來」，沒有留舉盾要的時間。「離 2 格、差 4 tick 被打中」這組數字疊了替身的偏差(R134 的射擊各項)，單人遊戲裡落在邊界上，要進遊戲確認會不會被打中。
+  - 離線重現(`RangedHuntFlowTest` 開闊地的案例)：第二輪骷髏拉弓時玩家邊閃邊往前，拉到第 12 tick(t74)才算出閃不開而舉盾。伺服器延遲 3 tick(替身預設)時伺服器 t77 收到、t82 舉滿 5 tick，正好是放箭的那一刻，t84 擋下；延遲 0–2 tick 也擋下。延遲 4 tick 時第二箭 t83 打中 4 點，6 tick 時 t84 打中 4 點。延遲 3 tick 以內擋得住，4 tick(200 ms)以上擋不住：`dodgesInsteadOfShielding` 在還沒舉盾、箭還沒射出時「不必閃得乾淨，先動起來」，沒有留舉盾到伺服器、再舉滿 5 tick 的時間。
   - 決定還要閃多久才該改舉盾(例如放箭前少於 `Busy.RAISE_SHIELD` 加延遲就不再賭閃得開)。
   - **驗收**　同一個情境第二箭被擋下或閃開，第一箭照樣閃開。
 
 - [ ] **R131. 一般難度狩獵脫身後不會結案**
-  - 離線重現(一般難度、6 點血、三隻殭屍)：狩獵算出打不過就脫身，跑到 20 格外(已經甩掉)後仍一直跑，1500 tick 沒有結案，只會等到 10 分鐘的任務逾時。`DISENGAGE` 只有困難難度才在甩掉後回 `OUTMATCHED`；`Posture.fighting` 甩掉時回的 `CALM` 沒有人接，血回上來也不會回頭打(讀程式推得，替身不回血，沒有測到)。真實遊戲裡血量低到停手線時撤退反射會先接手，這只發生在血量介於停手線與回來線之間的時候。
+  - 離線重現(一般難度、6 點血、三隻殭屍)：狩獵算出打不過就脫身，跑到 20 格外(已經甩掉)後仍一直跑，1500 tick 沒有結案，只會等到 10 分鐘的任務逾時。`DISENGAGE` 只有困難難度才在甩掉後回 `OUTMATCHED`；`Posture.fighting` 甩掉時回的 `CALM` 沒有人接，血回上來也不會回頭打(讀程式推得，沒有測到；替身照原版回血，離線測得到)。真實遊戲裡血量低到停手線時撤退反射會先接手，這只發生在血量介於停手線與回來線之間的時候。
   - 決定一般難度甩掉後怎麼做：像困難難度一樣結案回報，或血回到回來線後回頭再打。
   - **驗收**　同一個情境在期限內結案或回頭打完，並有離線流程測試。
 

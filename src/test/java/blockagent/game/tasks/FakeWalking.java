@@ -1,12 +1,16 @@
 package blockagent.game.tasks;
 
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.component.UseEffects;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -36,6 +40,8 @@ final class FakeWalking {
 	private static final int DOOR_RETRY_TICKS = 10;
 	/** 起跳後還要幾個 tick 才能再跳(按著跳躍鍵時)。 */
 	private int jumpWait;
+	/** 移動輸入的縮放({@code LocalPlayer.modifyInput} 的 0.98F)。 */
+	private static final float INPUT_SCALE = 0.98f;
 	/** 重力(玩家 {@code GRAVITY} 屬性的預設值)。 */
 	private static final double GRAVITY = 0.08;
 	/** 水裡按跳躍鍵往上、按潛行往下的速度({@code jumpInLiquid}、{@code goDownInWater})。 */
@@ -217,19 +223,23 @@ final class FakeWalking {
 		c.player.setDeltaMovement(v.x, 0, v.z);
 	}
 
-	/** 照 {@code LivingEntity.jumpFromGround}：垂直速度變成 0.42，衝刺中再往面朝的方向加 0.2。 */
+	/** 照 {@code LivingEntity.jumpFromGround}：垂直速度變成 0.42，衝刺中再往面朝的方向加 0.2；伺服器記上跳躍的飢餓消耗({@link FakeHealth})。 */
 	void jump() {
 		Vec3 v = c.player.getDeltaMovement();
 		double yaw = Math.toRadians(c.player.getYRot());
 		Vec3 boost = c.player.isSprinting() ? new Vec3(-Math.sin(yaw) * 0.2, 0, Math.cos(yaw) * 0.2) : Vec3.ZERO;
 		c.player.setDeltaMovement(v.x + boost.x, Math.max(0.42, v.y), v.z + boost.z);
+		c.health.food.addExhaustion(c.player.isSprinting() ? FakeHealth.SPRINT_JUMP : FakeHealth.JUMP);
 	}
 
 	/**
 	 * 玩家這一 tick 的移動，照原版的公式(javap 26.3 {@code KeyboardInput.tick}、{@code LocalPlayer.aiStep}、{@code LivingEntity.aiStep}、
 	 * {@code travelInAir}、{@code travelInWater}、{@code handleOnClimbable}、{@code getFrictionInfluencedSpeed}、{@code jumpFromGround})：
 	 * <ul>
-	 * <li>輸入：前後左右鍵各 ±1，潛行乘 0.3、兩軸再各乘 0.98，長度超過 1 才正規化；照視角轉向後乘上加速度加到速度上。</li>
+	 * <li>輸入照 {@code LocalPlayer.modifyInput}：前後左右鍵各 ±1，乘 0.98；正在用物品時乘它的 {@code USE_EFFECTS}(預設 {@code UseEffects.DEFAULT} 的 0.2)，
+	 *     潛行乘 {@code SNEAKING_SPEED} 屬性(0.3)，再照 {@code modifyInputSpeedForSquareMovement} 把斜向的輸入拉到方形邊界；照視角轉向後乘上加速度加到速度上。</li>
+	 * <li>衝刺：按著衝刺鍵往前走時開始衝刺，正在用的物品不准衝刺時({@code UseEffects.canSprint}，預設不准)不能開始({@code LocalPlayer.canStartSprinting})；
+	 *     已經在衝刺的不會因為開始用物品而停下({@code shouldStopRunSprinting} 不看它)。不往前或潛行時停下。</li>
 	 * <li>跳躍鍵：在水裡(腳沒踩地，或水深超過 0.4 格)每 tick 往上加 0.04；否則站在地上就起跳，按著不放的話兩次起跳至少隔 10 tick。
 	 *     在水裡按潛行每 tick 往下加 0.04。</li>
 	 * <li>地面與空中：地面的加速度是移動速度屬性(0.1，衝刺 0.13)乘 0.216/摩擦³，空中 0.02(衝刺 0.026)。移動後水平速度乘摩擦
@@ -239,8 +249,9 @@ final class FakeWalking {
 	 * <li>水裡({@code EntityFluidInteraction} 算出碰到水，每 tick 用原版的計算更新 {@code isInWater} 與 {@code isEyeInFluid})：加速度 0.02，
 	 *     移動後水平速度乘 0.8(衝刺 0.9)、垂直乘 0.8，再減重力的 1/16(往下慢慢沉；接近靜止時固定 -0.003)；撞到牆而且往上 0.6 格空著就往上跳出水面(0.3)。</li>
 	 * </ul>
-	 * 碰撞與跨台階交給原版({@code Entity.collide}，玩家 {@code maxUpStep} 0.6 格)。往下掉的距離累積成 {@code fallDistance}，落地、在水裡或在梯子上歸零。
-	 * 沒有的：水流推動、衝刺游泳的姿勢、深海探索者與海豚的恩典、岩漿、使用物品時減速。導航走路不經過這裡，直接站到定點。
+	 * 碰撞與跨台階交給原版({@code Entity.collide}，玩家 {@code maxUpStep} 0.6 格)。往下掉的距離累積成 {@code fallDistance}，落地、在水裡或在梯子上歸零；
+	 * 落地時照原版扣摔落傷害({@link FakeHealth#fell})，在地上衝刺記上飢餓消耗。
+	 * 沒有的：水流推動、衝刺游泳的姿勢、深海探索者與海豚的恩典、岩漿、撞牆時停止衝刺。導航走路不經過這裡，直接站到定點。
 	 */
 	void move() {
 		var player = c.player;
@@ -248,8 +259,9 @@ final class FakeWalking {
 		float forward = (keys.keyUp.isDown() ? 1 : 0) - (keys.keyDown.isDown() ? 1 : 0);
 		float strafe = (keys.keyLeft.isDown() ? 1 : 0) - (keys.keyRight.isDown() ? 1 : 0);
 		boolean sneaking = keys.keyShift.isDown(), jumping = keys.keyJump.isDown();
+		var use = player.isUsingItem() ? player.getUseItem().getOrDefault(DataComponents.USE_EFFECTS, UseEffects.DEFAULT) : null;
 		if (forward <= 0 || sneaking) player.setSprinting(false);
-		else if (keys.keySprint.isDown()) player.setSprinting(true);
+		else if (keys.keySprint.isDown() && (use == null || use.canSprint())) player.setSprinting(true);
 		boolean water = touchWater();
 		boolean grounded = player.onGround();
 		if (water && sneaking) player.setDeltaMovement(player.getDeltaMovement().add(0, -WATER_PADDLE, 0));
@@ -262,7 +274,14 @@ final class FakeWalking {
 			jump();
 			jumpWait = 10;
 		}
-		Vec3 input = new Vec3(strafe, 0, forward).scale((sneaking ? 0.3 : 1) * 0.98);
+		Vec2 keyed = new Vec2(strafe, forward);
+		if (keyed.lengthSquared() > 0) {
+			keyed = keyed.scale(INPUT_SCALE);
+			if (use != null) keyed = keyed.scale(use.speedMultiplier());
+			if (sneaking) keyed = keyed.scale((float) player.getAttributeValue(Attributes.SNEAKING_SPEED));
+			keyed = (Vec2) Blank.call(LocalPlayer.class, null, "modifyInputSpeedForSquareMovement", new Class<?>[]{Vec2.class}, keyed);
+		}
+		Vec3 input = new Vec3(keyed.x, 0, keyed.y);
 		if (input.lengthSqr() > 1) input = input.normalize();
 		double speed = player.getAttributeValue(Attributes.MOVEMENT_SPEED);
 		float slip = grounded ? c.blocks.clientBlock(BlockPos.containing(player.getX(), player.getY() - 0.5, player.getZ())).getBlock().getFriction() : 1;
@@ -283,10 +302,13 @@ final class FakeWalking {
 		Vec3 moved = (Vec3) Blank.call(Entity.class, player, "collide", new Class<?>[]{Vec3.class}, v);
 		boolean landed = v.y < 0 && moved.y != v.y;
 		if (moved.y < 0) player.fallDistance -= moved.y;
+		if (landed && !water && player.fallDistance > 0) c.health.fell(player.fallDistance);
 		if (landed || water) player.fallDistance = 0;
 		set(Entity.class, player, "onGround", landed);
 		player.horizontalCollision = moved.x != v.x || moved.z != v.z;
 		c.standAt(player.getX() + moved.x, player.getY() + moved.y, player.getZ() + moved.z);
+		int cm = Math.round((float) Math.sqrt(moved.x * moved.x + moved.z * moved.z) * 100);
+		if (landed && player.isSprinting() && cm > 0) c.health.food.addExhaustion(FakeHealth.SPRINT_PER_CM * cm);
 		Vec3 after = new Vec3(moved.x != v.x ? 0 : v.x, moved.y != v.y ? 0 : v.y, moved.z != v.z ? 0 : v.z);
 		if (water) {
 			if (player.horizontalCollision && player.onClimbable()) after = new Vec3(after.x, CLIMB_UP, after.z);

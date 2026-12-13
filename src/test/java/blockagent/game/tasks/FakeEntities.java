@@ -120,12 +120,12 @@ final class FakeEntities {
 	}
 
 	/**
-	 * 這隻生物追著玩家打：每個 tick 往玩家走 {@code step} 格，水平距離在 {@code reach} 內就停下，每 {@code cooldown} 個 tick 打一下。
-	 * 原版近戰是 20 tick 一下({@code MeleeAttackGoal})。
+	 * 這隻生物追著玩家打：每個 tick 往伺服器上的玩家(見 {@link FakeShooting#onServer})走 {@code step} 格，水平距離在 {@code reach} 內就停下，
+	 * 每 {@code cooldown} 個 tick 打一下(照 {@link #hurt(Entity, float)} 扣血)。原版近戰是 20 tick 一下({@code MeleeAttackGoal})。
 	 */
 	void chases(Entity mob, double step, double reach, float damage, int cooldown) {
 		long[] next = {0};
-		c.eachTick(() -> {
+		c.eachTick(() -> c.shooting.onServer(() -> {
 			if (!mob.isAlive() || c.player.getHealth() <= 0) return;
 			double gap = Math.hypot(c.player.getX() - mob.getX(), c.player.getZ() - mob.getZ());
 			if (gap > reach) {
@@ -134,7 +134,7 @@ final class FakeEntities {
 				next[0] = c.harness.tick + cooldown;
 				hurt(mob, damage);
 			}
-		});
+		}));
 	}
 
 	/**
@@ -194,21 +194,10 @@ final class FakeEntities {
 		return null;
 	}
 
-	/** 伺服器判定這隻生物打中玩家：扣血(不算護甲與盾)，客戶端同一 tick 看到受傷。 */
+	/** 伺服器判定這隻生物近戰打中玩家 {@code amount} 點(難度縮放前，來源是原版 {@code DamageSources.mobAttack})，照 {@link FakeHealth#hurt} 扣血。 */
 	void hurt(Entity by, float amount) {
-		var type = net.minecraft.core.Holder.direct(new net.minecraft.world.damagesource.DamageType("mob", 0.1f));
-		hurt(new net.minecraft.world.damagesource.DamageSource(type, by), EntityType.getKey(by.getType()).getPath(), amount);
-	}
-
-	/** 伺服器判定玩家被 {@code source} 打中：扣血(不算護甲)，客戶端同一 tick 看到受傷。{@link FakeClient#hits} 記成 {@code t<tick> <who> hits <傷害>}。 */
-	void hurt(net.minecraft.world.damagesource.DamageSource source, String who, float amount) {
-		FakePlayer player = (FakePlayer) c.player;
-		player.health = Math.max(0, player.health - amount);
-		player.hurtTime = 10;
-		player.hurtDuration = 10;
-		set(LivingEntity.class, player, "lastDamageSource", source);
-		set(LivingEntity.class, player, "lastDamageStamp", c.level.getGameTime());
-		c.hits.add("t" + c.harness.tick + " " + who + " hits " + amount);
+		var source = by instanceof LivingEntity living ? c.health.sources.mobAttack(living) : c.health.sources.generic();
+		c.health.hurt(source, EntityType.getKey(by.getType()).getPath(), amount);
 	}
 
 	/** 伺服器移除這個實體。 */
@@ -236,6 +225,7 @@ final class FakeEntities {
 		c.sent.add("t" + c.harness.tick + " attack " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
 		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, true));
 		set(LivingEntity.class, c.player, "attackStrengthTicker", 0);
+		c.health.food.addExhaustion(FakeHealth.ATTACK);
 	}
 
 	void tickUses() {

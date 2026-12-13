@@ -51,7 +51,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>右鍵用手上的釣竿({@code useItem})：拋竿、浮標飛行與落水、咬鉤、收竿、漁獲進背包。</li>
  * <li>生物({@link #spawn}，走原版的建構式)、對牠按右鍵({@code interact})與打牠({@code attack})：伺服器怎麼反應由測試給
  *     ({@link #whenUsed}、{@link #whenAttacked})；生物沒有原版的 AI，要動由測試給：照劇本移({@link #eachTick}、{@link #move})、
- *     追著玩家打({@link #chases}，玩家會扣血，不算護甲與盾)、被食物吸引({@link #tempted}，引誘中斷後冷靜 100 tick)、
+ *     追著玩家打({@link #chases}，照 {@link FakeHealth} 扣血)、被食物吸引({@link #tempted}，引誘中斷後冷靜 100 tick)、
  *     被打後驚慌亂跑({@link #panics})，帶方塊碰撞、被擋住會繞路({@link FakeRoutes})；
  *     被玩家打中會照原版的力道往後滑。生物之間不會互相擋。</li>
  * <li>拴繩：拿拴繩對生物按右鍵牽到手上、對牽著的按右鍵解開，點柵欄把牽著的綁到柱子上，伺服器端照原版處理(見 {@code FakeEntities.leash}、{@link FakeEntities#bind})；
@@ -80,7 +80,8 @@ import static blockagent.game.tasks.Blank.set;
  *     鐵砧用完不會碎裂，砂輪給的經驗球沒有。</li>
  * <li>推擠：碰在一起的生物互相推開，生物碰到玩家時玩家被推開，被推的照速度帶著碰撞滑動(見 {@link FakeEntities#tickPushes})。</li>
  * <li>舉盾與弓箭：右鍵用手上的盾會舉起、放開使用鍵就放下；拿弓的生物照原版骷髏的節奏拉弓放箭、邊射邊走近、後退、橫移({@link #archer})，
- *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下(見 {@link FakeShooting})。</li>
+ *     箭照原版飛行、帶著隨機偏差，打中玩家扣血、伺服器上舉著盾而且面對它就擋下；生物看到的是伺服器上晚 {@link #serverDelay} 的玩家(見 {@link FakeShooting})。</li>
+ * <li>玩家血量：受傷照原版的難度縮放、盾、受傷冷卻，會自然回血、會餓，摔落會受傷(見 {@link FakeHealth})。</li>
  * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階、在水裡游、爬梯子(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
@@ -158,6 +159,7 @@ public final class FakeClient {
 	final FakeWalking walking = new FakeWalking(this);
 	final FakeRoutes routes = new FakeRoutes(this);
 	final FakeShooting shooting = new FakeShooting(this);
+	final FakeHealth health = new FakeHealth(this);
 	private final List<Runnable> scripts = new ArrayList<>();
 	/** 上一個 tick 主手拿的東西。 */
 	private ItemStack wielded = ItemStack.EMPTY;
@@ -585,11 +587,15 @@ public final class FakeClient {
 		Vec3 from = player.position();
 		walking.tick();
 		((FakePlayer) player).moved = player.position().subtract(from);
+		shooting.sendPose();
+		health.tick();
 		fishing.tick();
 		entities.tickUses();
 		entities.tickLeashes();
-		shooting.tickArrows();
-		shooting.tickArchers();
+		shooting.onServer(() -> {
+			shooting.tickArrows();
+			shooting.tickArchers();
+		});
 		scripts.forEach(Runnable::run);
 		entities.tickPushes();
 		entities.tickDrops();

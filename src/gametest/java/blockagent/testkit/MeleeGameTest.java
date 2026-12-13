@@ -45,7 +45,7 @@ import static blockagent.testkit.TestKit.watchFire;
  * 全部是耗時的情境，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑。
  * <p>
  * hunt 的走近、出劍節奏、撿掉落物、被追時先出手、困難難度撤退、游去打水面上的目標，另由離線的 {@code HuntTaskFlowTest} 驗；
- * 它的怪沒有原版 AI、玩家受傷不回血，不能頂替這裡。這裡守原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標。
+ * 它的怪沒有原版 AI，不能頂替這裡。這裡守原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class MeleeGameTest implements FabricClientGameTest {

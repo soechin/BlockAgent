@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗走近與出劍的節奏、撿掉落物、被追時先出手、背後的第二隻只在撿東西時打到、困難難度撤退後甩開才結案、
- * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法。殭屍與羊沒有原版 AI，玩家受傷不回血、
+ * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法。殭屍與羊沒有原版 AI，
  * 挖牆的代價是替身自訂的，tick 只代表替身。原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標由遊戲情境守
  * ({@code MeleeGameTest}、{@code MobCombatGameTest}、驗收題庫 {@code @combat})。
  */
@@ -136,8 +136,8 @@ class HuntTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=hunt target=Zombie killed=true picked=rotten_flesh:1 hp=17/20 "), done.text());
 		assertEquals(List.of("t17 attack zombie with iron_sword", "t29 attack zombie with iron_sword", "t41 attack zombie with iron_sword"), f.c.sent);
-		// 打的時候站位把兩隻都留在前方；目標死後走去撿掉落物，背後那隻追上來打到一下
-		assertEquals(List.of("t63 zombie hits 3.0"), f.c.hits);
+		// 打的時候站位把兩隻都留在前方；目標死後走去撿掉落物，背後那隻追上來打到一下(牠追的是伺服器上晚兩 tick 的位置)
+		assertEquals(List.of("t64 zombie hits 3.0"), f.c.hits);
 		assertEquals(20, other.getHealth());
 	}
 
