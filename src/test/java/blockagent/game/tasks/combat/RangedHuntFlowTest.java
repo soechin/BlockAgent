@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link HuntTask} 打一隻拿弓的骷髏，不進遊戲從開工跑到結案：玩家拿鐵劍、副手拿盾，骷髏在 12 格外照原版的節奏拉弓放箭
  * ({@link FakeClient#archer})，照原版邊射邊走近、後退、橫移，箭照原版飛行、帶著隨機偏差(固定種子)，舉盾滿 5 tick 而且面對它才擋得住。
  * 地板鋪得夠大，讓虛空在站位扣分的 24 格外。
+ * <p>
+ * 這裡驗開闊地閃開第一箭、走廊裡閃不開時舉盾擋箭的決策。箭的命中範圍、舉盾放盾的延遲、使用物品時不減速與骷髏碰牆後的走法
+ * 和原版不同，時間線只代表替身；hunt 從沒在遊戲裡打過骷髏，自衛時的閃箭與舉盾由遊戲情境 {@code shield}、{@code bow_duel} 守，
+ * hunt 用弓與弩見 {@code RangedGameTest}。
  */
 class RangedHuntFlowTest {
 	/** 骷髏一般難度射完到再拉弓的 tick 數({@code AbstractSkeleton.getAttackInterval})。 */

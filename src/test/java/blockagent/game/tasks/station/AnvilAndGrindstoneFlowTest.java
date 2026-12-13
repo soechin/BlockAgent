@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link AnvilTask} 與 {@link GrindstoneTask} 不進遊戲從開工跑到結案：石地上一座鐵砧與一座砂輪，
  * 產物與花費照原版畫面在客戶端算(見 {@link FakeClient#anvil}、{@link FakeClient#grindstone})。
+ * <p>
+ * 這裡驗放料、取產物、關畫面的順序，以及等級不夠時材料收回。客戶端與伺服器共用同一個畫面，鐵砧不會碎、砂輪沒有經驗，
+ * 不能頂替遊戲情境 {@code anvil}、{@code grindstone}(真的容器同步、合書、太貴拒絕、拆附魔得經驗)。
  */
 class AnvilAndGrindstoneFlowTest {
 	private static final BlockPos ANVIL = new BlockPos(3, 64, 0);

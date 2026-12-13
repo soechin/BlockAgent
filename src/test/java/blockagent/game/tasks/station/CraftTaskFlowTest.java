@@ -30,6 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link CraftTask} 不進遊戲從開工跑到結案：計畫照 jar 內建的原版配方排(與正式的 {@code craft} 工具相同)，
  * 伺服器那一側的產物格照測試給的原版配方物件算(見 {@link FakeClient#knows})。
+ * <p>
+ * 這裡驗背包 2×2 與工作台合成的點擊順序、伺服器不認得配方時合成格收回。客戶端與伺服器共用同一個畫面、沒有整包重送，
+ * 任何一下點擊都讓狀態編號加一，{@code MenuSettle} 防的回滾在這裡不會發生，不能頂替遊戲情境
+ * ({@code craft_in_batches}、{@code craft_resume_after_pause}、{@code craft_in_place}、{@code offhand_craft_equip})。
  */
 class CraftTaskFlowTest {
 	private static final BlockPos TABLE = new BlockPos(3, 64, 0);

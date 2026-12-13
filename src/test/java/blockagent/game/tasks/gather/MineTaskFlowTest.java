@@ -21,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link MineTask} 不進遊戲從開工跑到結案：石頭平地上露著一塊鐵礦，玩家拿著石鎬站在幾格外。
  * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊。
+ * 導航往下挖與墊高靠替身自訂的挖墊代價，而且不受重力，走到的 tick 只代表替身；工具層的開工前檢查與提醒、真的工具耐久與附魔、
+ * 原版的樹與掉落物、真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵由驗收題庫 {@code @mine} 守。
  */
 class MineTaskFlowTest {
 	private static final BlockPos ORE = new BlockPos(6, 64, 0);
@@ -265,5 +269,24 @@ class MineTaskFlowTest {
 		// 挖完(35)、撿起來、等回送：伺服器慢幾個 tick 就晚幾個 tick，不會等到確認期限
 		assertTrue(s.h.tick <= 58 + serverDelay, "tick=" + s.h.tick);
 		assertEquals(2, s.c.sent.size(), "只挖一次：" + s.c.sent);
+	}
+
+	/** 挖到一半被取消：放開左鍵，之後不再出手，礦還在，結案只回報一次。 */
+	@Test
+	void cancellingMidDigLetsGoAndDoesNothingMore() {
+		Site s = new Site();
+		s.start(1);
+		s.h.ticks(20);
+
+		s.h.runner.cancel("stopped by the user");
+		Event ended = s.finish(1);
+
+		assertEquals("task_cancelled", ended.type(), ended.text());
+		s.h.ticks(20);
+		assertTrue(s.h.drain().stream().noneMatch(e -> e.type().startsWith("task_")));
+		assertEquals(List.of("t8 start_break 6, 64, 0", "t20 abort_break 6, 64, 0"), s.c.sent, "放開左鍵後不再出手");
+		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
+		assertTrue(s.c.serverBlock(ORE).is(Blocks.IRON_ORE));
+		assertEquals(0, s.c.count(Items.RAW_IRON));
 	}
 }

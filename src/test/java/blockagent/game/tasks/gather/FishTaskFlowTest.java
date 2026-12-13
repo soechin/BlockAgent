@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link FishTask} 不進遊戲從開工跑到結案：一片泥土地中間有 3×3 的水池，玩家拿著釣竿站在池邊。
  * 世界、玩家、浮標與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗拋竿與收竿的時機、時間到回報部分漁獲或沒釣到、漁獲還在空中時等它、被接管時到的漁獲照算、漁獲不來就重拋、
+ * 缺釣竿或等咬鉤時釣竿不見、附近沒有水、走到拋得到的岸邊、走不到或沒有路、取消與逾時不留浮標。浮標沒有隨機初速，漁獲直接進背包、沒有掉在地上的物品，所以
+ * 「漁獲被擋住時走過去撿」在這裡永遠空等；原版的浮標落點、咬鉤與漁獲飛回背包由遊戲情境 {@code fish_reachable_shore} 守。
  */
 class FishTaskFlowTest {
 	private static final BlockPos POND = new BlockPos(4, 63, 0);
@@ -327,5 +331,40 @@ class FishTaskFlowTest {
 
 		assertEquals(1, s.c.sent.size(), "只按一下收竿：" + s.c.sent);
 		assertTrue(s.c.player.fishing == null, "取消後浮標要收回來：" + s.c.sent);
+	}
+
+	/** 16 格內沒有水面：一開工就回找不到水，不走路、不拋竿。 */
+	@Test
+	void withoutWaterNearbyItSaysSo() {
+		Shore s = new Shore();
+		for (BlockPos p : BlockPos.betweenClosed(POND.offset(-1, 0, -1), POND.offset(1, 0, 1))) s.c.block(p, Blocks.DIRT);
+		s.start(1, 60);
+
+		Event failed = s.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=NOT_FOUND caught=0/1 "), failed.text());
+		assertTrue(failed.text().contains("| no water surface within 16 blocks"), failed.text());
+		assertEquals(0, s.h.nav.started);
+		assertTrue(s.c.sent.isEmpty());
+	}
+
+	/** 拋竿後、咬鉤前釣竿從背包不見：伺服器照原版收掉浮標，任務回報釣竿沒了，不再拋竿。 */
+	@Test
+	void aRodThatIsGoneWhileWaitingForABiteIsReported() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.start(1, 60);
+		s.h.ticks(20);
+		assertEquals(POND, s.c.bobber(), "浮標已經落在水上");
+
+		s.c.give(0, Items.AIR, 0);
+		Event failed = s.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=MISSING_TOOL caught=0/1 water=4,63,0 "), failed.text());
+		assertTrue(failed.text().contains("| fishing rod is gone"), failed.text());
+		assertEquals(List.of("t1 use fishing_rod"), s.c.sent, "沒有釣竿就不再按");
+		assertNull(s.c.bobber());
 	}
 }

@@ -27,6 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link LivestockTask} 不進遊戲從開工跑到結案：草地上一圈柵欄圍出 3×3 的畜欄，西側中間是柵欄門，裡面兩隻羊，
  * 玩家拿著剪刀站在欄外。世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗剪毛時進出門的順序與停在門外、宰殺的跳劈節奏與留下的數量、門開著時溜出去的回報 {@code escaped}。
+ * 羊不會自己動、沒有繁殖與橫掃，剪毛與受傷的反應由測試給，tick 只代表替身；原版動物 AI、繁殖、橫掃不傷留下的動物、L 形畜欄、
+ * 被傳送走後走回來由驗收題庫 {@code @livestock} 守。
  */
 class LivestockTaskFlowTest {
 	private static final BlockPos GATE = new BlockPos(3, 64, 0);

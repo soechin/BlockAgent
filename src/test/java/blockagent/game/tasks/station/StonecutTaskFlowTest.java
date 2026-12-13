@@ -23,6 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link StonecutTask} 不進遊戲從開工跑到結案：石地上一座切石機，伺服器認得石頭的三種切法
  * (客戶端只有選項清單，產物由伺服器算，見 {@link FakeClient#knows})。
+ * <p>
+ * 這裡驗放料、選切法、一次 Shift 切完整批的順序。伺服器的切法直接改共用的畫面；從背包放切石機、一切二、
+ * 超過一組分批、成品只放得下一部分時停下、暫停後對帳由遊戲情境({@code stonecut_full_result} 等)守。
  */
 class StonecutTaskFlowTest {
 	private static final BlockPos CUTTER = new BlockPos(3, 64, 0);

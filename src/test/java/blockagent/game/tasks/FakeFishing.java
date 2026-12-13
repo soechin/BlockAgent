@@ -42,6 +42,10 @@ final class FakeFishing {
 
 	/** 伺服器這一 tick 的釣魚：浮標先動，再處理到達的那幾下，最後把飛到的漁獲放進背包。 */
 	void tick() {
+		if (hook != null && rodPutAway()) {
+			hook = null;
+			c.player.fishing = null;
+		}
 		if (hook != null) tickHook();
 		for (Long arrives : List.copyOf(rodUses)) {
 			if (arrives > c.harness.tick) continue;
@@ -54,6 +58,14 @@ final class FakeFishing {
 			catchesInFlight.remove(arrives);
 			c.receive(c.catches, 1);
 		}
+	}
+
+	/**
+	 * 主手與副手都沒拿釣竿：伺服器的浮標每 tick 先問這個，成立就把自己移除(javap 26.3 {@code FishingHook.tick} → {@code shouldStopFishing})，
+	 * 客戶端跟著清掉 {@code Player.fishing}。原版同時看玩家能不能互動與距離超過 32 格，這裡沒有做。
+	 */
+	private boolean rodPutAway() {
+		return !c.player.getMainHandItem().is(Items.FISHING_ROD) && !c.player.getOffhandItem().is(Items.FISHING_ROD);
 	}
 
 	void cast() {

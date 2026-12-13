@@ -1,12 +1,15 @@
 package blockagent.game.tasks.station;
 
 import blockagent.core.Event;
+import blockagent.core.result.ToolResult;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StandingSignBlock;
+import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignTextSlot;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link WriteSignTask} 不進遊戲從開工跑到結案：石地上一塊自己的橡木告示牌，正面朝西(朝著玩家)。
  * 編輯畫面由伺服器開、文字由伺服器改(見 {@link FakeClient#sign})。
+ * <p>
+ * 這裡驗站著就寫得到的那面不走路、背面要先繞過去、打不開編輯畫面時不重按、開工前檢查。
+ * {@code aSignSomeoneElseIsEditingDoesNotOpen} 拿不存在的玩家當編輯者，替身的告示牌不 tick 才留得住(原版會清掉)，驗的其實是「打不開就失敗」；
+ * 繞到背面的 tick 是替身的走法。放下時自動開的編輯畫面、去掉格式碼、上蠟與別人的告示牌拒寫由遊戲情境 {@code write_sign_and_book} 守。
  */
 class WriteSignTaskFlowTest {
 	private static final BlockPos SIGN = new BlockPos(3, 64, 0);
@@ -81,6 +88,27 @@ class WriteSignTaskFlowTest {
 		assertTrue(failed.text().contains("| the sign did not open for editing | hint=it may be waxed, or someone else is editing it"), failed.text());
 		assertEquals(List.of("t1 use air on 3, 64, 0 west"), p.c.sent);
 		assertEquals(List.of("", "", "", ""), lines(p.sign, SignTextSlot.FRONT));
+	}
+
+	/** 牆上的告示牌只有正面：要寫背面在開工前就回參數錯誤，不走路、什麼都不送。 */
+	@Test
+	void theBackOfAWallSignIsRefusedBeforeStarting() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-6, -6, 8, 6, 63, Blocks.STONE);
+		c.block(SIGN.east(), Blocks.STONE);
+		// 掛在東邊那塊石頭的西面，正面朝西(朝著玩家)
+		var state = Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.WEST);
+		SignBlockEntity sign = c.sign(SIGN, state);
+		h.kit.tracker.markOwned(SIGN, state);
+
+		ToolResult r = WriteSignTask.start(h.kit, h.runner, c.mc, SIGN, SignTextSlot.BACK, "Welcome", false);
+
+		assertTrue(r.text().startsWith("ERR INVALID_ARGUMENT pos=3,64,0 side=back block=oak_wall_sign | a wall sign only shows its front | "), r.text());
+		assertFalse(h.runner.hasActiveTask());
+		assertEquals(0, h.nav.started);
+		assertEquals(List.of(), c.sent);
+		assertEquals(List.of("", "", "", ""), lines(sign, SignTextSlot.BACK));
 	}
 
 	private static List<String> lines(SignBlockEntity sign, SignTextSlot side) {

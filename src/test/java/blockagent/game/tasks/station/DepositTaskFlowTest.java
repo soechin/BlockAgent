@@ -25,6 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link DepositTask} 不進遊戲從開工跑到結案：石地上兩個箱子，一個已經放了鵝卵石，一個是空的，玩家背包裡有鵝卵石與小麥。
  * 世界、玩家、箱子畫面與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗先看過每個箱子再分配、打不開的箱子按三次就略過、伺服器慢只延後、點擊被彈回不算存進、箱子滿了存不進或只放得下一部分。案例一律把別人的箱子也算進來、
+ * 不經工具層；彈回是整包還原點擊前的內容，不是原版狀態編號過期的重送，{@code walksOverABankToTheChestsAStepAtATime} 的高度與位移
+ * 驗的是替身的走法。只用自己的箱子、同類併箱、keep、改名物品不併入、走訪中所有權改變由遊戲情境 {@code deposit_sorts_into_own_chests}、
+ * {@code deposit_uses_empty_chest_for_incompatible_stack}、{@code deposit_skips_chest_joined_during_scan} 守。
  */
 class DepositTaskFlowTest {
 	private static final BlockPos STONES = new BlockPos(4, 64, 0);
@@ -170,5 +175,46 @@ class DepositTaskFlowTest {
 		assertEquals(10, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(40, s.c.count(Items.COBBLESTONE));
 		assertEquals(12, s.c.count(Items.WHEAT));
+	}
+
+	/** 兩個箱子都塞滿了泥土：什麼都存不進去，回報沒存到東西，背包不變。 */
+	@Test
+	void chestsFullOfSomethingElseStoreNothing() {
+		Store s = new Store();
+		fill(s.stones, 0);
+		fill(s.empty, 0);
+		s.start();
+
+		Event failed = s.finish(300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=deposit code=NO_STATION stored=none "), failed.text());
+		assertTrue(failed.text().contains("| stored nothing; left=cobblestone:40,wheat:12 kept=none chests=2 "), failed.text());
+		assertEquals(40, s.c.count(Items.COBBLESTONE));
+		assertEquals(12, s.c.count(Items.WHEAT));
+		assertEquals(0, Store.count(s.stones, Items.COBBLESTONE) + Store.count(s.empty, Items.COBBLESTONE));
+	}
+
+	/** 只有鵝卵石那一箱的鵝卵石堆還有空間，其他格子都塞滿泥土：鵝卵石存進去，小麥放不下列在 left。 */
+	@Test
+	void whatDoesNotFitIsListedAsLeft() {
+		Store s = new Store();
+		fill(s.stones, 1);
+		fill(s.empty, 0);
+		s.start();
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=deposit stored=cobblestone:40 left=wheat:12 kept=none chests=2 "
+			+ "per_chest=\"4,64,0 other cobblestone:40 free=0\" "), done.text());
+		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
+		assertEquals(0, s.c.count(Items.COBBLESTONE));
+		assertEquals(12, s.c.count(Items.WHEAT));
+	}
+
+	/** 箱子從第 {@code from} 格起每格都放一組 64 個泥土。 */
+	private static void fill(SimpleContainer chest, int from) {
+		for (int i = from; i < chest.getContainerSize(); i++) chest.setItem(i, new ItemStack(Items.DIRT, 64));
 	}
 }

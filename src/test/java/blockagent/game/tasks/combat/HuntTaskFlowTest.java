@@ -26,6 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link HuntTask} 不進遊戲從開工跑到結案：石地上一隻殭屍(撤退的案例是困難難度三隻；另有一個在深水裡游去打浮在水面的羊)，玩家拿著鐵劍。玩家照正式程式按的移動鍵、依原版的公式走動；
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗走近與出劍的節奏、撿掉落物、被追時先出手、背後的第二隻只在撿東西時打到、困難難度撤退後甩開才結案、
+ * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法。殭屍與羊沒有原版 AI，玩家受傷不回血、
+ * 挖牆的代價是替身自訂的，tick 只代表替身。原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標由遊戲情境守
+ * ({@code MeleeGameTest}、{@code MobCombatGameTest}、驗收題庫 {@code @combat})。
  */
 class HuntTaskFlowTest {
 	@BeforeAll
@@ -266,5 +271,21 @@ class HuntTaskFlowTest {
 		// 第二下是追上亂跑的羊之後才打到的
 		assertEquals(2, hitAt.size(), c.sent.toString());
 		assertTrue(hitAt.get(1).distanceTo(hitAt.get(0)) > 1, hitAt.toString());
+	}
+
+	/** 走過去的途中目標從世界消失：回報目標不見了，沒有出手。 */
+	@Test
+	void aTargetThatDisappearsOnTheWayIsReportedAsGone() {
+		Field f = new Field();
+		f.start();
+		f.h.ticks(10);
+		f.c.remove(f.zombie);
+
+		Event failed = f.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=hunt code=NOT_FOUND target=Zombie "), failed.text());
+		assertTrue(failed.text().contains("| target left view or died without a confirmed kill"), failed.text());
+		assertTrue(f.c.sent.isEmpty(), "沒有出手：" + f.c.sent);
 	}
 }

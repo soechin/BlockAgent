@@ -24,7 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 真正的 {@link BrewTask} 不進遊戲從開工跑到結案：石地上一座釀造台，伺服器那側照原版每個 tick 釀(見 {@link FakeClient#brewingStand})。 */
+/**
+ * 真正的 {@link BrewTask} 不進遊戲從開工跑到結案：石地上一座釀造台，伺服器那側照原版每個 tick 釀(見 {@link FakeClient#brewingStand})。
+ * <p>
+ * 這裡驗補燃料、放瓶子與藥材、釀好取出的順序。客戶端與伺服器共用同一個畫面，不能頂替遊戲情境 {@code brew}
+ * (從背包放釀造台、兩步釀到抗火、list 與 take、工具層的開工前檢查)。
+ */
 class BrewTaskFlowTest {
 	private static final BlockPos STAND = new BlockPos(3, 64, 0);
 

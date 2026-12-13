@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link UseEntityTask} 不進遊戲從開工跑到結案：草地上一隻羊，玩家拿著剪刀站在幾格外。
  * 世界、玩家、羊、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗走近後只按一下、被接管後不重按只接著撿、羊在途中不見、缺剪刀、已剪過的不按、客戶端算出沒作用時回報且不重按。羊毛落在羊那一格不彈不滾，
+ * 伺服器的反應由測試給；原版的剪毛與噴出的羊毛由遊戲情境 {@code shear_collects_wool} 守，欄內的動物改請 AI 用 livestock
+ * 由 {@code redirect_penned_to_livestock} 守。
  */
 class UseEntityTaskFlowTest {
 	/** 白羊毛；要等原版註冊完才能問，不能放在靜態欄位。 */
@@ -150,5 +154,22 @@ class UseEntityTaskFlowTest {
 		assertTrue(failed.text().startsWith("task=use_on_entity code=INVALID_ARGUMENT target=sheep id=2 "), failed.text());
 		assertTrue(failed.text().contains("had no effect (already sheared, or a baby)"), failed.text());
 		assertTrue(m.c.sent.isEmpty(), "不必按下去：" + m.c.sent);
+	}
+
+	/** 拿羊不吃的胡蘿蔔點羊：客戶端照原版算出這一下沒作用，回報沒有效果，只按一下不重按。 */
+	@Test
+	void aClickTheClientRejectsIsReportedAsNoEffectAndNotRepeated() {
+		Meadow m = new Meadow();
+		m.c.give(0, Items.CARROT, 1);
+		m.task = new UseEntityTask(m.h.kit, m.sheep, Items.CARROT);
+		assertTrue(m.h.start(m.task).isOk());
+
+		Event failed = m.finish(100);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=use_on_entity code=INVALID_ARGUMENT target=sheep id=2 "), failed.text());
+		assertTrue(failed.text().contains("| using carrot on sheep id=2 had no effect (already sheared, wrong food, cooldown, or a baby)"), failed.text());
+		assertEquals(List.of("t15 interact sheep with carrot"), m.c.sent);
+		assertEquals(1, m.c.count(Items.CARROT));
 	}
 }

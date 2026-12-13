@@ -21,7 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 真正的 {@link LecternReadTask} 不進遊戲從開工跑到結案：石地上一座書台，擺著一本成書。 */
+/**
+ * 真正的 {@link LecternReadTask} 不進遊戲從開工跑到結案：石地上一座書台，擺著一本成書。
+ * <p>
+ * 這裡驗讀出的書名、作者、頁數與內文格式，以及讀完就關。書台是 {@code has_book=false} 卻打得開(和原版矛盾)，
+ * 任務也不經 {@code use_block} 的分流；真的放著書的書台由遊戲情境 {@code read_lectern_and_book} 守。
+ */
 class LecternReadTaskFlowTest {
 	private static final BlockPos LECTERN = new BlockPos(3, 64, 0);
 

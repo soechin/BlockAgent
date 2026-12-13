@@ -28,6 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 羊沒有原版的 AI：看到玩家手上的小麥就照給的速度跟過來({@link FakeClient#tempted})，被柵欄擋住會繞過門；
  * 被拴繩牽著時照原版跟著走與被拉(替身內建)。
  * 世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * <p>
+ * 這裡驗逐下開門、關門的順序、動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、牽進欄後解繩收回、綁柱、拴繩斷了再牽。
+ * 引誘、拴繩與推擠是替身做的，tick 只代表替身；原版動物 AI、寵物與別的拴繩、被傳送走後走回來、工具層的開工前檢查由驗收題庫 {@code @herd} 守。
+ * {@code aSheepThatWalksIntoTheStandingPlayerPushesItAside} 只驗替身的推擠，不跑任務。
  */
 class HerdTaskFlowTest {
 	private static final BlockPos GATE = new BlockPos(3, 64, 0);

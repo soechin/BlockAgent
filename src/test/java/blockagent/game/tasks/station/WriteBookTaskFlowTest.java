@@ -1,6 +1,7 @@
 package blockagent.game.tasks.station;
 
 import blockagent.core.Event;
+import blockagent.core.result.ToolResult;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.component.DataComponents;
@@ -20,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link WriteBookTask} 不進遊戲從事前檢查跑到結案：分頁用原版字型的字寬(見 {@code FakeFont})，
  * 伺服器收到書本編輯封包才改書(見 {@code FakeWriting})。
+ * <p>
+ * 這裡驗照原版字寬分頁、換頁丟掉空白、只送一個封包、開工前檢查。伺服器收下與背包同步在同一刻，不做文字過濾；
+ * 書名過長、明確換頁、接著寫、伺服器上的作者由遊戲情境 {@code write_sign_and_book} 守。
  */
 class WriteBookTaskFlowTest {
 	@BeforeAll
@@ -55,5 +59,52 @@ class WriteBookTaskFlowTest {
 		var pages = content.getPages(false).stream().map(Component::getString).toList();
 		assertEquals(note.repeat(10) + "Iron vein", pages.get(0));
 		assertEquals("at 120,16,-40. " + note.repeat(9).strip(), pages.get(1));
+	}
+
+	/** 背包裡沒有書與羽毛筆：開工前就回缺材料，什麼都不送。 */
+	@Test
+	void noWritableBookIsRefusedBeforeStarting() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-4, -4, 4, 4, 63, Blocks.STONE);
+		c.give(3, Items.BOOK, 1);
+
+		ToolResult r = WriteBookTask.start(h.kit, h.runner, c.mc, "Iron vein", "Notes", false, false);
+
+		assertTrue(r.text().startsWith("ERR MISSING_MATERIALS need=writable_book | no writable_book in inventory | "), r.text());
+		assertFalse(h.runner.hasActiveTask());
+		assertEquals(List.of(), c.sent);
+	}
+
+	/** 分頁後超過一本書的 100 頁：開工前就回放不下，書不變、什麼都不送。 */
+	@Test
+	void textLongerThanOneBookIsRefusedBeforeStarting() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-4, -4, 4, 4, 63, Blocks.STONE);
+		c.give(3, Items.WRITABLE_BOOK, 1);
+
+		// 每段後面單獨一行 --- 強制換頁，101 段就是 101 頁
+		ToolResult r = WriteBookTask.start(h.kit, h.runner, c.mc, "Iron vein\n---\n".repeat(101), null, false, false);
+
+		assertTrue(r.text().startsWith("ERR INVALID_ARGUMENT pages=101 max=100 | text does not fit in one book | "), r.text());
+		assertFalse(h.runner.hasActiveTask());
+		assertEquals(List.of(), c.sent);
+		assertEquals(Items.WRITABLE_BOOK, c.player.getInventory().getItem(3).getItem());
+	}
+
+	/** 沒有內文也沒有書名：沒有東西可寫，開工前就回文字是空的，什麼都不送。 */
+	@Test
+	void noTextAndNoTitleIsRefusedBeforeStarting() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-4, -4, 4, 4, 63, Blocks.STONE);
+		c.give(3, Items.WRITABLE_BOOK, 1);
+
+		ToolResult r = WriteBookTask.start(h.kit, h.runner, c.mc, "", null, false, false);
+
+		assertTrue(r.text().startsWith("ERR INVALID_ARGUMENT | text is empty | "), r.text());
+		assertFalse(h.runner.hasActiveTask());
+		assertEquals(List.of(), c.sent);
 	}
 }

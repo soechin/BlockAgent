@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link SmeltTask} 不進遊戲從開工跑到結案：石地上一座熔爐，玩家背包裡有生鐵與煤炭。
  * 世界、玩家、熔爐畫面與伺服器的回應由 {@link FakeClient} 提供(熔爐不會自己燒)，其餘都是正式程式。
+ * <p>
+ * 這裡驗放原料與剛好夠的燃料、收成品的點擊順序。熔爐不會自己燒、沒有經驗，燃料格與 {@code xp=0} 只在替身成立；
+ * 多座熔爐、高爐與煙燻爐優先、從背包放熔爐、暫停後重開、真的燒與經驗由遊戲情境({@code smelt_resume_after_pause} 等)守。
  */
 class SmeltTaskFlowTest {
 	private static final BlockPos FURNACE = new BlockPos(3, 64, 0);
