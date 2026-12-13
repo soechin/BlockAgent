@@ -1792,7 +1792,7 @@ public class ItemGameTest implements FabricClientGameTest {
 	/**
 	 * 6 個粗鐵用木板當燃料：以 3 件(剛好 2 塊木板)一批分到兩座高爐，放完走開；燒好後 take 不給座標走回去收 6 個鐵錠與經驗。
 	 * 簡化：高爐用指令放在身邊；「走開」是直接 tp。
-	 * 不給座標走訪多座收成品與經驗沒有離線案例；離線的熔爐不會燒、沒有經驗。
+	 * 不給座標走訪多座收成品與經驗沒有離線案例；離線的熔爐不會燒，經驗要案例自己給。
 	 */
 	private void smeltTakeLater(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));

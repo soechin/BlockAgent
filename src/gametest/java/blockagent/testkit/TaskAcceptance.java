@@ -123,7 +123,7 @@ final class TaskAcceptance {
 	 * 背包、容器與站台。
 	 * <ul>
 	 * <li>站台(合成、熔爐、鐵砧、砂輪、切石機、鍛造台、附魔台、釀造台)的離線流程測試驗點擊的順序與失敗後收回；
-	 *     它的熔爐不會自己燒、沒有經驗，鐵砧不會碎，不能頂替這裡。
+	 *     它的熔爐不會自己燒，經驗球由案例自己生成與給經驗(鐵砧照原版擲碎裂)，不能頂替這裡。
 	 *     這裡守真的容器同步、伺服器算的產物與花費、經驗與等級、站台從背包放下、工具層的開工前檢查。</li>
 	 * <li>存放、寫書、告示牌與講台各自的分工見 {@code DepositTaskFlowTest}、{@code WriteBookTaskFlowTest}、
 	 *     {@code WriteSignTaskFlowTest}、{@code LecternReadTaskFlowTest} 的類別說明。</li>

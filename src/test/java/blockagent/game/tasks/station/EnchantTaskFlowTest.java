@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 真正的 {@link EnchantTask} 不進遊戲從開工跑到結案：石地上一座附魔台，選項與附魔由伺服器照原版算(見 {@link FakeClient#enchantingTable})。
  * <p>
- * 這裡驗預覽的選項、附魔的點擊順序、等級不夠時物品收回。選項與附魔在點擊到的那一刻就出現在共用的畫面上，沒有回程延遲；
+ * 這裡驗預覽的選項、附魔的點擊順序、等級不夠時物品收回。選項與附魔在點擊到了伺服器時算好，同一個 tick 同步到客戶端(回程沒有延遲)；
  * 書櫃決定的上限與真的容器同步由遊戲情境 {@code enchant} 守。
  */
 class EnchantTaskFlowTest {
