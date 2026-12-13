@@ -9,18 +9,195 @@ sys.path.insert(0, str(BIN))
 verify = runpy.run_path(str(BIN / "verify"))
 
 
+GAME = "src/gametest/java/blockagent/testkit/FooGameTest.java"
+FOO = """package blockagent.testkit;
+
+import java.util.List;
+
+/** Two cases sharing a helper. */
+public class FooGameTest implements FabricClientGameTest {
+	private static final int REACH = 4;
+
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		TestKit.Suite suite = new TestKit.Suite(ctx, "FooGameTest");
+		try (var arena = suite.arena(k -> k.myPos())) {
+			arena.test("alpha", this::alpha);
+			arena.test("beta", (k, c) -> beta(k, c, REACH));
+			arena.test("beta_far", (k, c) -> beta(k, c, 8));
+		}
+		suite.finish();
+	}
+
+	/** Only alpha calls it. */
+	private static String note(TestKit k) {
+		return k.toString();
+	}
+
+	private static void shared(TestKit k) {
+		k.cmd("time set day");
+	}
+
+	private void alpha(TestKit k, BlockPos c) {
+		shared(k);
+		check(note(k) != null, "alpha");
+	}
+
+	private void beta(TestKit k, BlockPos c, int far) {
+		shared(k);
+		check(far > 0, "beta {");
+	}
+}
+"""
+
+
+class Tree:
+    """`select`'s view of the files: FOO at the base, `now` as it is now, and the other game-test sources."""
+
+    def __init__(self, now=None, base=None, others=None):
+        self.now = now or {}
+        self.base = base or {}
+        self.others = others or {}
+
+    def before(self, path):
+        return self.base.get(path, FOO if path == GAME else None)
+
+    def after(self, path):
+        return self.now.get(path, self.before(path))
+
+    def gametest(self):
+        return {**self.others, **{p: t for p, t in {GAME: self.after(GAME), **self.now}.items() if p.startswith("src/gametest/") and t}}
+
+
+def edit(old, new, text=FOO):
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+class GametestSelectionTest(unittest.TestCase):
+    def pick(self, now, paths=(GAME,), **tree):
+        cases, reasons = verify["select"](set(paths), Tree(now, **tree))
+        self.assertEqual(len(paths), len(reasons))
+        return cases, " ".join(reasons)
+
+    def test_a_case_method_body_runs_that_case(self):
+        cases, why = self.pick({GAME: edit('"alpha");', '"alpha changed");')})
+        self.assertEqual(["alpha"], cases)
+        self.assertIn("alpha → alpha", why)
+
+    def test_a_registration_runs_that_case(self):
+        self.assertEqual(["beta_far"], self.pick({GAME: edit("beta(k, c, 8)", "beta(k, c, 9)")})[0])
+
+    def test_a_method_two_registrations_call_runs_both(self):
+        self.assertEqual(["beta", "beta_far"], self.pick({GAME: edit("far > 0", "far > 1")})[0])
+
+    def test_a_helper_only_one_case_reaches_runs_that_case(self):
+        self.assertEqual(["alpha"], self.pick({GAME: edit("return k.toString();", "return k.name();")})[0])
+
+    def test_a_new_case_runs_only_itself(self):
+        added = edit('\t\t}\n\t\tsuite.finish();', '\t\t\tarena.test("gamma", this::gamma);\n\t\t}\n\t\tsuite.finish();')
+        added = edit("\n}\n", "\n\n\tprivate void gamma(TestKit k, BlockPos c) {\n\t\tcheck(true, \"g\");\n\t}\n}\n", added)
+        cases, why = self.pick({GAME: added})
+        self.assertEqual(["gamma"], cases)
+        self.assertIn("登記 gamma", why)
+
+    def test_a_deleted_case_needs_no_game(self):
+        gone = edit('\t\t\tarena.test("alpha", this::alpha);\n', "")
+        gone = edit("\tprivate void alpha(TestKit k, BlockPos c) {\n\t\tshared(k);\n\t\tcheck(note(k) != null, \"alpha\");\n\t}\n", "", gone)
+        gone = edit("\t/** Only alpha calls it. */\n\tprivate static String note(TestKit k) {\n\t\treturn k.toString();\n\t}\n", "", gone)
+        cases, why = self.pick({GAME: gone})
+        self.assertEqual([], cases)
+        self.assertIn("刪掉的情境 alpha", why)
+
+    def test_comments_layout_and_imports_need_no_game(self):
+        text = edit("/** Only alpha calls it. */", "/** Alpha's own helper. */")
+        text = edit("\t\tshared(k);\n\t\tcheck(note(k)", "\t\t// set the time first\n\t\tshared( k );\n\t\tcheck(note(k)", text)
+        text = edit("import java.util.List;", "import java.util.List;\nimport java.util.Map;", text)
+        cases, why = self.pick({GAME: text})
+        self.assertEqual([], cases)
+        self.assertIn("不需開遊戲", why)
+
+    def test_a_helper_several_cases_share_runs_everything(self):
+        cases, why = self.pick({GAME: edit('"time set day"', '"time set noon"')})
+        self.assertIsNone(cases)
+        self.assertIn("shared 由 alpha、beta 共用", why)
+
+    def test_a_case_and_a_shared_helper_in_one_file_run_everything(self):
+        both = edit('"alpha");', '"alpha changed");', edit('"time set day"', '"time set noon"'))
+        self.assertIsNone(self.pick({GAME: both})[0])
+
+    def test_the_registering_method_outside_its_registrations_runs_everything(self):
+        cases, why = self.pick({GAME: edit("suite.arena(k -> k.myPos())", "suite.vanillaArena(k -> k.myPos())")})
+        self.assertIsNone(cases)
+        self.assertIn("登記情境的 runTest 在登記以外的部分有改動", why)
+        self.assertIsNone(self.pick({GAME: edit('new TestKit.Suite(ctx, "FooGameTest")', 'new TestKit.Suite(ctx, "Foo")')})[0])
+
+    def test_a_constant_only_one_registration_reads_runs_that_case(self):
+        self.assertEqual(["beta"], self.pick({GAME: edit("REACH = 4", "REACH = 5")})[0])
+
+    def test_reordered_cases_run_everything(self):
+        moved = edit('\t\t\tarena.test("alpha", this::alpha);\n', "")
+        moved = edit("\t\t}\n\t\tsuite.finish();", '\t\t\tarena.test("alpha", this::alpha);\n\t\t}\n\t\tsuite.finish();', moved)
+        self.assertIsNone(self.pick({GAME: moved})[0])
+
+    def test_a_member_another_test_file_names_runs_everything(self):
+        other = {"src/gametest/java/blockagent/testkit/BarGameTest.java": "class Bar { void x() { FooGameTest.note(null); } }"}
+        cases, why = self.pick({GAME: edit("return k.toString();", "return k.name();")}, others=other)
+        self.assertIsNone(cases)
+        self.assertIn("別的測試檔", why)
+
+    def test_shared_test_code_new_and_deleted_files_run_everything(self):
+        kit = "src/gametest/java/blockagent/testkit/TestKit.java"
+        self.assertIsNone(self.pick({kit: "class TestKit { void a() { b(); } }"}, [kit],
+                                    base={kit: "class TestKit { void a() { } }"})[0])
+        self.assertIsNone(self.pick({GAME: None})[0])
+        fresh = "src/gametest/java/blockagent/testkit/NewGameTest.java"
+        self.assertIsNone(self.pick({fresh: FOO}, [fresh])[0])
+        self.assertIsNone(self.pick({}, ["src/gametest/resources/fabric.mod.json"])[0])
+
+    def test_a_suite_entry_runs_the_case_it_adds(self):
+        suite = "src/gametest/java/blockagent/testkit/TaskAcceptance.java"
+        old = 'final class TaskAcceptance {\n\tstatic final List<String> MINE = List.of(\n\t\t// rule\n\t\t"a", "b");\n}\n'
+        cases, why = self.pick({suite: old.replace('"b");', '"b", "c");')}, [suite], base={suite: old})
+        self.assertEqual(["c"], cases)
+        self.assertEqual([], self.pick({suite: old.replace("// rule", "// a rule")}, [suite], base={suite: old})[0])
+        self.assertEqual([], self.pick({suite: old.replace('"a", ', "")}, [suite], base={suite: old})[0])
+        self.assertIsNone(self.pick({suite: old.replace("List.of(", "Set.of(")}, [suite], base={suite: old})[0])
+
+    def test_with_main_changes_both_selections_merge(self):
+        herd = "src/main/java/blockagent/game/tasks/entity/HerdTask.java"
+        cases, why = self.pick({GAME: edit('"alpha");', '"alpha changed");')}, [GAME, herd])
+        self.assertIn("alpha", cases)
+        self.assertIn("@herd", cases)
+        self.assertNotIn("beta", cases)
+
+    def test_test_resources_skip_the_game_unless_a_game_test_reads_them(self):
+        self.assertEqual(["loads"], self.pick({}, ["src/test/resources/blockagent/tools-snapshot.json"])[0])
+        self.assertEqual([], self.pick({}, ["src/test/resources/blockagent/layering-baseline.json"])[0])
+        reads = {"src/gametest/java/blockagent/testkit/BarGameTest.java": 'class Bar { String f = "odd.json"; }'}
+        self.assertIsNone(self.pick({}, ["src/test/resources/blockagent/odd.json"], others=reads)[0])
+
+    def test_one_real_case_selects_just_that_case(self):
+        path = "src/gametest/java/blockagent/testkit/RangedGameTest.java"
+        real = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
+        tree = dict(base={path: real}, others={})
+        changed = real.replace("弓射按鈕應完成一發：", "弓射按鈕應只射一發：")
+        self.assertEqual(["bow_button"], self.pick({path: changed}, [path], **tree)[0])
+
+
 class VerifyTest(unittest.TestCase):
     def test_selection(self):
         select = verify["select"]
         herd = "src/main/java/blockagent/game/tasks/entity/HerdTask.java"
         farm = "src/main/java/blockagent/game/tasks/gather/FarmTask.java"
-        self.assertTrue({"@herd", "@livestock", "@farm", "@mine"}.issubset(select([herd, farm])))
-        self.assertIsNone(select([herd, "build.gradle"]))
-        self.assertIsNone(select([]))
-        self.assertEqual([], select(["docs/REVIEW.md", "src/test/java/SomeTest.java"]))
+        self.assertTrue({"@herd", "@livestock", "@farm", "@mine"}.issubset(select([herd, farm])[0]))
+        self.assertIsNone(select([herd, "build.gradle"])[0])
+        self.assertIsNone(select([])[0])
+        self.assertEqual([], select(["docs/REVIEW.md", "src/test/java/SomeTest.java"])[0])
 
     def test_shared_layers_run_every_suite_instead_of_everything(self):
-        select = verify["select"]
+        def select(paths):
+            return verify["select"](paths, Tree())[0]
         act = select(["src/main/java/blockagent/game/act/PlaceBlock.java"])
         self.assertTrue({"@farm", "@build", "@inventory", "@reflex", "@combat", "@nav", "@session"}.issubset(act))
         self.assertEqual(act, select(["src/main/java/blockagent/game/tasks/TaskRunner.java"]))
