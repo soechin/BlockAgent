@@ -15,7 +15,6 @@
 ## 測試成本
 
 - [ ] **R123. 驗證挖掘、交易、站位與後備路徑的限制**
-  - **以物易物**　先處理 R110 的走近終止條件，再量走近、給金錠、欣賞與撿回禮各需多久，據此決定 `BarterPolicy.PER_INGOT_TICKS`。
   - **水晶站位**　用 `bin/flaky-rate` 重跑 `melee_crystal_on_pillar`。失敗時比對距格心偏差與 `CrystalTask.REACH_MARGIN`，確認相關再調整。
   - **後備路徑**　讓 `DigTunnelTask` 因落差或障礙改走導航，讓 `HerdTask` 因動物落後停下等待。分別量 `NAV_ENTER_TICKS`、`LANDING_TICKS`、`WAIT_MAX_TICKS` 的實際用量。
   - **驗收**　四項各有調整或維持原值的理由，兩條後備路徑各有可觸發的測試。
@@ -80,6 +79,7 @@
     | `DragonGameTest/realistic_end_island` | 摔落、龍息打斷射擊或登柱失敗 | 查落點、射擊重試與墊高。同世界重跑須排除水晶已被摧毀的影響 | `應用弓射爆無籠終界水晶` `reflex=breath_avoid` `應墊高到籠柱頂` `墊高到籠柱頂應存活` |
     | `DragonGameTest/enderman` | 低血開局進食後超時 | 記錄終界使者位置與交手過程 | `秒內應打死惹毛的終界使者` |
     | `DragonGameTest/gateway_trip` | 同世界重跑時墊高卡住 | 隨 R93 查門下站位與脫困 | `應穿過主島的門到外圍島` |
+    | `NetherEndGameTest/barter_piglin` | 第二次交易時豬布林 20 tick 內沒收下金錠(原速 5 次 1 次，`given=0/2`「the piglin did not take the gold」)，情境等不到回禮可鎖 | 失敗時印出豬布林的副手、記憶(`ADMIRING_DISABLED`、`ADMIRING_ITEM`)與上一輪的回禮去向，對照原版 `PiglinAi.mobInteract` 的收下條件 | `應在原版回禮的撿取延遲中鎖住回禮` |
     | `DragonGameTest/melee_crystal_on_pillar` | 放掩體後停在出手階段 | 見 R123 站位偏差 | `應放掩體後近戰打掉水晶` |
     | `MobCombatGameTest/ghast_no_bow` | 未進入自衛 | 記錄地獄幽靈的目標與距離 | `沒弓被地獄幽靈攻擊時應舉盾` |
     | `MobCombatGameTest/ghast_deflect` | 備戰後沒把火球打回去打死地獄幽靈 | 記錄火球飛行與揮擊時機 | `應把火球打回去打死地獄幽靈` |
