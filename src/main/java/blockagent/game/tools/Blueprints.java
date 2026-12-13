@@ -170,7 +170,11 @@ public final class Blueprints {
 		});
 	}
 
-	/** 拆掉現場跟這份藍圖相符、而且是自己放的方塊；全部拆完才刪紀錄。 */
+	/**
+	 * 拆掉現場跟這份藍圖相符、而且是自己放的方塊；全部拆完才刪紀錄。「沒有東西要拆」只有每一格都看得到、也沒有認不出來的相符方塊
+	 * (預檢的阻擋)時才算拆完：有格子沒載入就不開工、要先走近；有相符卻不是自己的方塊(所有權不見了，或是別人放的)就拆自己的、紀錄留著。
+	 * 任務那邊每一格等伺服器回送才算拆掉，沒拆掉的不執行刪紀錄。
+	 */
 	private static ToolResult demolish(ToolHost agent, Minecraft mc, Args args) throws IOException {
 		Path directory = directory(agent, mc);
 		boolean replace = args.bool("replace", false);
@@ -184,12 +188,27 @@ public final class Blueprints {
 			var empty = new BuildPreflight.Design(Map.of(), design.bounds(), null, Set.of());
 			var check = BuildPreflight.inspect(agent.kit.guard, mc, empty, built);
 			String label = blueprint.name();
+			var unloaded = check.blockers().stream().filter(cell -> cell.state() == BuildPreflight.State.UNLOADED).toList();
+			if (!unloaded.isEmpty()) {
+				return error(blueprint, ErrorCode.PATH_BLOCKED, Kv.of().put("unloaded", unloaded.size()).put("unloaded_at", cellList(unloaded)),
+					"part of the blueprint is not loaded; nothing was removed and the record is kept",
+					"goto near origin " + blueprint.origin().replace(" ", "") + " until every cell is loaded, then demolish again");
+			}
+			Kv kept = keptCells(check.blockers());
 			if (check.digs().isEmpty()) {
+				if (!check.blockers().isEmpty()) {
+					return error(blueprint, ErrorCode.RULE_PROTECTED_BLOCK, kept,
+						"blocks matching the blueprint remain but are not recorded as yours; the record is kept",
+						"they may be someone else's; delete forgets the record without touching blocks");
+				}
 				Files.deleteIfExists(directory.resolve(blueprint.id() + ".json"));
 				return ToolResult.ok(Kv.of("OK deleted").put("id", blueprint.id()).put("removed", 0).put("note", "no own blocks left to remove"));
 			}
-			Runnable forget = () -> deleteQuietly(agent, directory, blueprint.id());
-			String summary = Kv.of().put("id", blueprint.id()).put("remove", check.digs().size()).put("note", "record is deleted when done").toString();
+			boolean complete = check.blockers().isEmpty();
+			Runnable forget = complete ? () -> deleteQuietly(agent, directory, blueprint.id()) : () -> {
+			};
+			String summary = Kv.of().put("id", blueprint.id()).put("remove", check.digs().size()).add(kept)
+				.put("note", complete ? "record is deleted when every block is removed" : "record is kept: blocks not recorded as yours remain").toString();
 			var bounds = bounds(check, design.bounds());
 			var task = check.commands()
 				? new CommandBuildTask(agent.kit, mc.level, "build_blueprint", label, check.targets(), check.previous(), true, Map.of())
@@ -198,6 +217,19 @@ public final class Blueprints {
 					check.demolish(), Map.of(), Set.of()).onComplete("demolished", forget);
 			return agent.tasks.start(task, replace, summary);
 		});
+	}
+
+	/** 預檢的阻擋格寫成 {@code x,y,z;x,y,z;...}(最多 6 格)。 */
+	private static String cellList(List<BuildPreflight.Cell> cells) {
+		var shown = cells.stream().limit(6).map(cell -> Fmt.pos(cell.pos())).toList();
+		return String.join(";", shown) + (cells.size() > shown.size() ? ";...+" + (cells.size() - shown.size()) : "");
+	}
+
+	/** 拆除時認不出來、不能拆的格子：{@code not_own=...}(帳本不是自己的)與 {@code protected=...}(規矩不准拆)。 */
+	private static Kv keptCells(List<BuildPreflight.Cell> blockers) {
+		var notOwn = blockers.stream().filter(cell -> BuildPreflight.NOT_OWN.equals(cell.reason())).toList();
+		var other = blockers.stream().filter(cell -> !BuildPreflight.NOT_OWN.equals(cell.reason())).toList();
+		return Kv.of().putIf(!notOwn.isEmpty(), "not_own", cellList(notOwn)).putIf(!other.isEmpty(), "protected", cellList(other));
 	}
 
 	private static ToolResult delete(ToolHost agent, Minecraft mc, Args args) throws IOException {
@@ -455,7 +487,12 @@ public final class Blueprints {
 			if (blueprint.previous() != null) updateQuietly(agent, directory, blueprint.withPrevious(null));
 		};
 		if (check.nothingToDo()) {
-			if (!check.blockers().isEmpty()) return error(blueprint, ErrorCode.PATH_BLOCKED, Kv.of().raw(summary), "every remaining cell is blocked", "show the blueprint, clear the blockers, then resume");
+			if (!check.blockers().isEmpty()) {
+				boolean unloaded = check.blockers().stream().anyMatch(cell -> cell.state() == BuildPreflight.State.UNLOADED);
+				return error(blueprint, ErrorCode.PATH_BLOCKED, Kv.of().raw(summary), "every remaining cell is blocked",
+					unloaded ? "goto near origin " + blueprint.origin().replace(" ", "") + " until every cell is loaded, then resume"
+						: "show the blueprint, clear the blockers, then resume");
+			}
 			applied.run();
 			return ToolResult.ok(Kv.of("OK done").put("task", tool).put("note", "site already matches the blueprint").raw(summary));
 		}

@@ -44,6 +44,8 @@ public final class BuildPreflight {
 	private static final Comparator<BlockPos> DIG_ORDER = Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed()
 		.thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX);
 	public static final BuildTarget AIR = new BuildTarget(Blocks.AIR.defaultBlockState(), Set.of());
+	/** 阻擋原因：舊版本在這格的方塊還在，帳本卻不是自己的(所有權不見了，或是別人放的)，認不出能不能拆。 */
+	public static final String NOT_OWN = "not_own";
 
 	public record Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved,
 				  boolean clearNatural) {
@@ -211,8 +213,13 @@ public final class BuildPreflight {
 
 	/** 這份藍圖的舊版本在這格蓋的、而且是自己放的方塊。舊版本可能有好幾版，符合其中一版就算。 */
 	private static boolean ownOldDesign(RuleGuard guard, Level level, BlockPos pos, BlockState current, List<BuildTarget> old) {
-		if (old == null || !guard.isOwned(pos) || current.getDestroySpeed(level, pos) < 0
-			|| !guard.canBreak(level, pos).allowed()) return false;
+		return matchesOld(current, old) && guard.isOwned(pos) && current.getDestroySpeed(level, pos) >= 0
+			&& guard.canBreak(level, pos).allowed();
+	}
+
+	/** 這格現在的方塊和舊版本其中一版在這格的方塊相符(不管是誰放的)。 */
+	private static boolean matchesOld(BlockState current, List<BuildTarget> old) {
+		if (old == null) return false;
 		for (BuildTarget target : old) if (!target.state().isAir() && target.matches(current)) return true;
 		return false;
 	}
@@ -223,7 +230,8 @@ public final class BuildPreflight {
 
 	/**
 	 * 逐格比對設計和現場。{@code before} 是這份藍圖還沒施工完成的舊版本，每格列出各版的目標(沒有舊版本就是空的)。
-	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉。
+	 * 只在舊版本有、這一版沒有的格子，自己蓋的舊方塊也要拆掉；這種格子沒載入(看不到)，或方塊和舊版相符卻不是自己的(認不出來)時
+	 * 列為阻擋，呼叫端才不會把舊版本當成處理完了(拆除時刪紀錄、續建時把舊版本從紀錄拿掉)。
 	 */
 	public static Check inspect(RuleGuard guard, Minecraft mc, Design design, Map<BlockPos, List<BuildTarget>> before) {
 		boolean commands = FillCommands.available(mc) && commandMaterials(mc, design);
@@ -268,14 +276,20 @@ public final class BuildPreflight {
 			var target = design.cells().get(pos);
 			boolean valid = level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos);
 			if (target == null) {
-				// 只在上一版出現的格子：自己蓋的舊方塊拆掉，其他的不管
-				if (!valid || !AreaInspection.loaded(level, pos)) continue;
+				// 只在上一版出現的格子：自己蓋的舊方塊拆掉；看不到的、相符卻認不出是自己的列為阻擋；其他的不管
+				if (!valid) continue;
+				if (!AreaInspection.loaded(level, pos)) {
+					issues.put(pos, new Cell(pos, null, State.UNLOADED, State.UNLOADED.label));
+					continue;
+				}
 				BlockState current = level.getBlockState(pos);
 				if (ownOldDesign(guard, level, pos, current, before.get(pos))) {
 					digs.put(pos, current);
 					demolish.add(pos);
 					previous.put(pos, current);
 					if (commands) targets.put(pos, AIR);
+				} else if (matchesOld(current, before.get(pos))) {
+					issues.put(pos, new Cell(pos, current, State.OCCUPIED, guard.isOwned(pos) ? "protected" : NOT_OWN));
 				}
 				continue;
 			}

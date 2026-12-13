@@ -89,6 +89,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>按鍵移動：正式的 {@code Body} 按的移動鍵是真的原版按鍵物件，玩家依它們照原版公式走動、跳躍、落下、撞牆、跨上半格台階、在水裡游、爬梯子(見 {@link FakeWalking#move})；
  *     主手武器的攻擊速度與傷害加成照原版每個 tick 更新。</li>
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
+ * <li>區塊載入：預設每個區塊都載入了；{@link #unload} 讓客戶端那一柱照原版的空區塊讀成 {@code VOID_AIR}、{@code isLoaded} 為 false，伺服器的世界不變。</li>
  * <li>亮度：沒有光照引擎，方塊光與天空光一律 0(見 {@code FakeWorld.getBrightness})。</li>
  * </ul>
  * 其他物品、上面沒列的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
@@ -367,6 +368,15 @@ public final class FakeClient {
 	/** 伺服器自己關掉開著的畫面並通知客戶端(例如別的外掛或指令關的)，這個 tick 生效。 */
 	public void serverClosesScreen() {
 		chests.serverCloses();
+	}
+
+	/**
+	 * 客戶端沒載入這一格所在的區塊(人走遠了，伺服器沒送或已經卸載)：客戶端讀到 {@code VOID_AIR}、{@code isLoaded} 是 false；
+	 * 伺服器的世界不變。見 {@code FakeWorld.unloaded}。
+	 */
+	public void unload(BlockPos inChunk) {
+		if (world.unloaded == null) world.unloaded = new java.util.HashSet<>();
+		world.unloaded.add(net.minecraft.world.level.ChunkPos.pack(inChunk));
 	}
 
 	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */

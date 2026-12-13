@@ -22,12 +22,20 @@ import java.util.function.Predicate;
 
 import static blockagent.game.tasks.Blank.blank;
 
-/** 假的世界：方塊照一張表、方塊實體與實體各一份，每個區塊都算載入了。客戶端看到的世界與伺服器的世界各一個。 */
+/**
+ * 假的世界：方塊照一張表、方塊實體與實體各一份，除了 {@link #unloaded} 列出的區塊都算載入了。客戶端看到的世界與伺服器的世界各一個。
+ */
 class FakeWorld extends ClientLevel {
 	Map<BlockPos, BlockState> blocks;
 	/** 方塊實體(告示牌這類)：方塊被換掉時不會跟著消失。 */
 	Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities;
 	Chunks chunks;
+	/**
+	 * 客戶端沒載入的區塊(ChunkPos 的 long 值)，null 是全部載入。照原版：{@code Level.getBlockState} 經 {@code getChunk(x, z)} 拿到
+	 * {@code ClientChunkCache} 的空區塊，讀到 {@code VOID_AIR}(javap 26.3 {@code EmptyLevelChunk.getBlockState})；
+	 * {@code getChunk(x, z, status, false)} 回 null，所以 {@code isLoaded}、{@code hasChunk}、{@code getChunkNow} 都說沒有。
+	 */
+	java.util.Set<Long> unloaded;
 	List<Entity> entities;
 	/** 固定種子：原版建構式要的亂數(例如生物的初始朝向)每次都一樣。 */
 	net.minecraft.util.RandomSource dice;
@@ -64,7 +72,12 @@ class FakeWorld extends ClientLevel {
 
 	@Override
 	public BlockState getBlockState(BlockPos pos) {
+		if (!chunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return Blocks.VOID_AIR.defaultBlockState();
 		return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+	}
+
+	boolean chunkLoaded(int x, int z) {
+		return unloaded == null || !unloaded.contains(net.minecraft.world.level.ChunkPos.pack(x, z));
 	}
 
 	/** 沒有光照引擎：方塊光與天空光一律 0，像沒有光源的地底；放了火把也不會變亮。 */
@@ -122,7 +135,7 @@ class FakeWorld extends ClientLevel {
 
 	@Override
 	public boolean isLoaded(BlockPos pos) {
-		return true;
+		return chunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
 	}
 
 	@Override
@@ -171,7 +184,7 @@ class FakeWorld extends ClientLevel {
 		return found;
 	}
 
-	/** 每個區塊都算載入了，內容照佈置的方塊。 */
+	/** 沒列在 {@link #unloaded} 的區塊都算載入了，內容照佈置的方塊；沒載入的照原版 {@code ClientChunkCache.getChunk}：要建就給空區塊，不建回 null。 */
 	static class Chunks extends ClientChunkCache {
 		FakeWorld world;
 
@@ -181,11 +194,16 @@ class FakeWorld extends ClientLevel {
 
 		@Override
 		public LevelChunk getChunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status, boolean create) {
-			return getChunkNow(x, z);
+			return create ? column(x, z) : getChunkNow(x, z);
 		}
 
 		@Override
 		public LevelChunk getChunkNow(int x, int z) {
+			return world.chunkLoaded(x, z) ? column(x, z) : null;
+		}
+
+		/** 一柱區塊；沒載入的那柱每格讀到的是 {@code VOID_AIR}(世界的 {@code getBlockState} 決定)，當成原版的空區塊。 */
+		private LevelChunk column(int x, int z) {
 			Column column = blank(Column.class);
 			column.world = world;
 			column.cornerX = x << 4;
