@@ -4,10 +4,11 @@
 
 ## 順序
 
-1. [測試成本](#測試成本)　先做 R137，R120、R122、R123 隨後處理。
-2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
-3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
-4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R136、R138、R139、R140。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136 連同 R141 找到的一起處理。
+2. [測試成本](#測試成本)　先做 R137，R120、R122、R123 隨後處理。
+3. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
+4. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
+5. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -178,7 +179,8 @@
 - [ ] **R138. 合成等產物格只等 5 tick，伺服器慢一點就誤報配方不成立**
   - `CraftTask.takeResult` 等產物格用 `Confirm.RESULT_SLOT`(5 tick)，它的說明寫客戶端自己會算；原版合成格的產物只有伺服器算(javap 26.3：`CraftingMenu.slotsChanged` 透過位置存取、`InventoryMenu.slotsChanged` 只在 `ServerLevel` 呼叫 `slotChangedCraftingGrid`)，要等一趟來回。離線重現：`CraftTaskFlowTest` 做得出來的兩個案例在 `serverDelay` 8 tick 時以 `MISSING_MATERIALS`「grid did not produce」結案；7 tick 以內做得出來，是因為前一步 `MenuSettle` 多等了幾個 tick，拿掉它 6 tick 就誤報。替身的回程是 0 tick，真的伺服器來回更長。
   - 合成的產物格改用等伺服器的期限(`SERVER_RESULT`，或照量到的來回時間)，`RESULT_SLOT` 的說明照原版改正；其他地方沒有用到 `RESULT_SLOT`。
-  - **驗收**　`serverDelay` 8 tick 時兩個案例照樣做出來，並有離線案例。
+  - **`MenuSettle` 到底擋了什麼**　拿掉 `CraftTask` 的 `MenuSettle` 時 `CraftTaskFlowTest` 只有點擊的時間線變了，結案與數量都對；它目前看得到的作用只是多等幾個 tick，剛好蓋住上面的期限太短。整包重送蓋掉預測(`FakeChestsTest` 驗了替身會這樣)會不會讓合成放錯格、多放或少拿，還沒有案例證明。
+  - **驗收**　`serverDelay` 8 tick 時兩個案例照樣做出來，並有離線案例。另有一個離線案例，拿掉 `MenuSettle` 時結果(產物數量、背包或回報)是錯的；找不到這樣的情境，就把 `MenuSettle` 從 `CraftTask` 拿掉。
 
 - [ ] **R139. 熔爐點完馬上關畫面，伺服器沒照做時背包與回報都照預測算**
   - `SmeltTask.takeOutput` 用客戶端預測的背包增量當取到的數量，同一個 tick 就關畫面(`leave`)。產物在點擊送到前被別人拿走(漏斗、另一個玩家)時，伺服器照原版處理(javap 26.3)：先把客戶端宣稱的格子記成已同步，`broadcastChanges` 送出更正；但客戶端已經關了畫面，`containerId` 對不上就丟掉。伺服器關畫面時 `inventoryMenu.transferState` 接收的是已更正的同步狀態，背包畫面也不會再送。結果客戶端背包留著那疊產物，回報 `took=` 照算。
@@ -190,6 +192,13 @@
   - `AnvilTask` 取產物後只等客戶端預測的產物格變空(`RESULT_TAKEN`，至少 1 tick)就關畫面，`finishApply` 用客戶端世界判斷鐵砧還在不在。原版的碎裂在伺服器處理取產物時才擲(javap 26.3 `AnvilMenu.onTake` 透過位置存取 12% 受損，受損到底就 `removeBlock`)，方塊更新要一趟來回才到，任務看的時候鐵砧都還在，`anvil_broken` 實際上報不出來。取到的數量同樣只看預測，跟 R139 同一類。
   - 離線案例：`AnvilAndGrindstoneFlowTest.aChippedAnvilThatBreaksOnTheTakeIsGoneOnBothSides`(種子挑中碎裂)，取產物 t10 送出、t13 伺服器碎掉鐵砧，任務 t12 已結案，回報沒有 `anvil_broken`；案例目前只驗兩邊的方塊都沒了。
   - **驗收**　等伺服器確認取產物(或鐵砧的方塊更新)再判斷，上述案例回報 `anvil_broken=true` 並加上斷言。
+
+- [ ] **R141. 逐一檢查會改變世界、背包、容器與生物的任務，成功是不是以伺服器確認為準**
+  - **目的**　同一類缺陷一再出現：正式程式把客戶端的預測當成伺服器已經接受。修過的有挖掘、播種、灌溉、存放；還開著的有 R102、R136、R139、R140。一次找出其餘的，不再一個任務一個任務碰到才修。
+  - **範圍**　`src/main/java/blockagent/game/tasks` 的每個任務，與它們用到的出手和確認(`game/act`、`game/step`、`Confirm`)。`Confirm.ENTITY_ACCEPTED` 這類以客戶端接受為準的確認逐一看呼叫端。
+  - **每個任務回答**　成功與數量根據什麼算(伺服器同步過來的狀態，還是客戶端預測)；客戶端會不會先預測；伺服器拒絕時會不會還原、任務看不看得到；確認還沒回來時被接管、取消、逾時或關畫面，會怎樣；最後回報的成果可不可能和伺服器的實際狀態不同。
+  - **做法**　先讀程式列表，再用離線流程測試重現有疑慮的(替身的 `refuse`、`refuseUsing`、`bounceClicks`、`ackDelay`、`serverDelay` 與接管)。只找出來並登記，不在這一項裡修。
+  - **驗收**　每個任務有結論：以伺服器確認為準，或有離線重現並各自登記編號；重現不了的寫明為什麼替身做不到。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
