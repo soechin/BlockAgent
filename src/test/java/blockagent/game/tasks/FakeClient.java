@@ -110,7 +110,8 @@ import static blockagent.game.tasks.Blank.set;
  * <li>掉落物：出現時通知所有權追蹤({@code onEntityLoad})；出現 10 tick 後({@code ItemEntity.setDefaultPickUpDelay})玩家的包圍盒往外
  *     水平 1 格、上下 0.5 格碰到就進背包({@code Player.aiStep})，並通知 {@code onTakeItem}。掉落物直接落在正下方的地面，不會彈也不會滾；
  *     腳下的方塊被挖掉才照原版的重力往下掉(碰到水就停在那裡)。</li>
- * <li>對生物按右鍵：客戶端回傳原版 {@code Player.interactOn} 在客戶端算出的結果(例如拿剪刀點羊一律是 {@code CONSUME})，
+ * <li>對生物按右鍵：出手前照 {@code MultiPlayerGameModeMixin} 在 {@code interact} 開頭問規矩({@code RuleGuard.canInteract})，擋下就不送出；
+ *     客戶端回傳原版 {@code Player.interactOn} 在客戶端算出的結果(例如拿剪刀點羊一律是 {@code CONSUME})，
  *     那一下 {@link #serverDelay} 個 tick 後到伺服器，執行測試給的反應。</li>
  * <li>釣竿：客戶端不預測，{@code Player.fishing} 只跟著伺服器的浮標出現與消失變({@code FishingRodItem.use} 只在伺服器端生成浮標與
  *     {@code retrieve}；客戶端由 {@code FishingHook.setOwner}、{@code onClientRemoval} 更新)。這一下 {@link #serverDelay} 個 tick 後到伺服器：
@@ -122,7 +123,7 @@ import static blockagent.game.tasks.Blank.set;
  *     {@link #catchDelay} 個 tick 後進背包，或由測試指定掉在地上({@link #catchLandsAt})；釣竿不會磨損。</li>
  * </ul>
  *
- * <p>伺服器要不要接受由測試決定({@link #refuse}、{@link #refuseUsing}、{@link #ignore})；別的玩家改了世界用 {@link #serverSets}。
+ * <p>伺服器要不要接受由測試決定({@link #refuse}、{@link #refuseUsing}、{@link #ignore}、{@link #refuseUses})；別的玩家改了世界用 {@link #serverSets}。
  * 原版的 {@code ClientLevel}、{@code LocalPlayer}、{@code MultiPlayerGameMode} 與 {@code Minecraft} 沒有連線建不出來，這裡略過建構式配置出實例。
  * 同一時間只能有一個：新的會取代舊的，測試結束時呼叫 {@link #release} 還原全域的 {@code Minecraft} 實例。
  */
@@ -561,6 +562,11 @@ public final class FakeClient {
 	/** 對這隻生物按右鍵的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
 	public void whenUsed(Entity target, java.util.function.Consumer<ItemStack> effect) {
 		entities.whenUsed(target, effect);
+	}
+
+	/** 伺服器不處理對這隻生物按右鍵(例如領地插件擋下)：拴繩不牽也不解、{@link #whenUsed} 的反應不發生；客戶端照樣算自己的結果。 */
+	public void refuseUses(Entity target) {
+		entities.refuseUses(target);
 	}
 
 	/** 打這隻生物的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */

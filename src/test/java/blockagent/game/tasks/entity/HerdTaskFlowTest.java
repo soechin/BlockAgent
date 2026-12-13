@@ -31,7 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 被拴繩牽著時照原版跟著走與被拉(替身內建)。
  * 世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗逐下開門、關門的順序、動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、牽進欄後解繩收回、綁柱、拴繩斷了再牽。
+ * 這裡驗逐下開門、關門的順序、動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、牽進欄後解繩收回、綁柱、拴繩斷了再牽，
+ * 以及食物或拴繩用完、輪數用完、走近逾時({@code not_following}、{@code unreachable})、上拴繩失敗的分類({@code cannot_leash}、{@code blocked}、拿不出拴繩不算)、
+ * 一隻都沒帶進去時以失敗結案。
  * 引誘、拴繩與推擠是替身做的，tick 只代表替身；原版動物 AI、寵物與別的拴繩、被傳送走後走回來、工具層的開工前檢查由驗收題庫 {@code @herd} 守。
  * {@code aSheepThatWalksIntoTheStandingPlayerPushesItAside} 只驗替身的推擠，不跑任務。
  */
@@ -257,6 +259,165 @@ class HerdTaskFlowTest {
 		assertEquals(1, y.c.count(Items.LEAD), y.c.sent.toString());
 		assertEquals(List.of(new BlockPos(-16, 64, 0)), y.c.dropsOnGround());
 		assertFalse(y.gateOpen());
+	}
+
+	/** 帶羊走向圍欄的途中小麥沒了(被吃掉、被拿走)：不再帶，一隻都沒帶進去就以失敗結案，說明停在食物用完。 */
+	@Test
+	void runningOutOfFoodOnTheWayBringsNoneAndSaysWhy() {
+		Yard y = new Yard();
+		y.sheep(-4.5, 0.5, SHEEP_STEP);
+		boolean[] eaten = {false};
+		y.c.eachTick(() -> {
+			if (eaten[0] || y.task == null || !y.task.progress().contains("phase=deliver")) return;
+			eaten[0] = true;
+			y.c.give(0, Items.AIR, 0);
+		});
+		y.start(1);
+
+		Event failed = y.finish(600);
+
+		assertTrue(eaten[0]);
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("code=PATH_BLOCKED"), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; brought=0 requested=1 inside=0 stopped=out_of_food"), failed.text());
+		assertEquals(0, y.inside());
+	}
+
+	/** 一條拴繩、要綁兩隻：第一隻綁上柱子後拴繩用完，第二輪不再去牽，回報綁了一隻、停在拴繩用完。 */
+	@Test
+	void tyingUpTheOnlyLeadStopsAsOutOfLeads() {
+		Yard y = new Yard();
+		y.leads(1);
+		y.sheep(-4.5, 0.5, 0);
+		y.sheep(-5.5, 2.5, 0);
+		y.start(2, HerdTask.Method.LEAD, true);
+
+		Event done = y.finish(1200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" tied=1 ") && done.text().contains(" stopped=out_of_leads"), done.text());
+		assertEquals(1, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
+	}
+
+	/** 羊每次被帶進去、人出來關上門後又跑出圍欄(例如柵欄有缺口)：一輪一輪重帶，到 count + 3 輪就停在 {@code max_rounds}，最後一隻都不在裡面。 */
+	@Test
+	void aSheepThatKeepsGettingOutStopsAtTheRoundLimit() {
+		Yard y = new Yard();
+		Sheep sheep = y.sheep(-4.5, 0.5, SHEEP_STEP);
+		int[] escapes = {0};
+		y.c.eachTick(() -> {
+			if (y.pen == null || !HerdTask.penned(sheep, y.pen) || y.gateOpen()) return;
+			if (y.pen.area().contains(y.c.player.getBlockX(), y.c.player.getBlockY(), y.c.player.getBlockZ())) return;
+			escapes[0]++;
+			y.c.move(sheep, -4.5, 64, 0.5);
+		});
+		y.start(1);
+
+		Event failed = y.finish(3000);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; ") && failed.text().contains(" stopped=max_rounds"), failed.text());
+		assertEquals(4, escapes[0], "帶進去四次");
+	}
+
+	/** 羊一看到玩家走近就跑到另一頭(不跟著食物)：每次走近 {@code ACQUIRE_MAX_TICKS} 都沒跟上算 {@code not_following}，第二次就放棄牠。 */
+	@Test
+	void aSheepThatKeepsRunningOffIsReportedAsNotFollowing() {
+		Yard y = new Yard();
+		Sheep sheep = y.sheep(-4.5, 0.5, 0);
+		y.c.eachTick(() -> {
+			if (sheep.distanceTo(y.c.player) < 6) y.c.move(sheep, y.c.player.getX() < -8 ? -2.5 : -17.5, 64, 0.5);
+		});
+		y.start(1);
+
+		Event failed = y.finish(2000);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; ") && failed.text().contains(" lost=not_following:1 stopped=no_more_animals"),
+			failed.text());
+		assertTrue(failed.text().contains("not_following = hold a food it likes"), failed.text());
+	}
+
+	/** 用拴繩牽，但導航找不到路走到羊旁邊：算 {@code unreachable}，兩次後放棄，一隻都沒牽到。 */
+	@Test
+	void aSheepWithNoPathToItIsReportedAsUnreachable() {
+		Yard y = new Yard();
+		y.leads(1);
+		y.sheep(-4.5, 0.5, 0);
+		y.c.ticksPerBlock = -1;
+		y.c.noPath = true;
+		y.start(1, HerdTask.Method.LEAD, false);
+
+		Event failed = y.finish(1200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; ") && failed.text().contains(" lost=unreachable:1 stopped=no_more_animals"),
+			failed.text());
+		assertTrue(y.c.sent.stream().noneMatch(op -> op.contains("interact")), y.c.sent.toString());
+	}
+
+	/** 伺服器不接受對這隻羊上拴繩(領地插件擋下)：等不到牠被牽著，算 {@code cannot_leash}，兩次後放棄；拴繩沒有用掉。 */
+	@Test
+	void aLeadTheServerNeverAttachesIsReportedAsCannotLeash() {
+		Yard y = new Yard();
+		y.leads(1);
+		Sheep sheep = y.sheep(-4.5, 0.5, 0);
+		y.c.refuseUses(sheep);
+		y.start(1, HerdTask.Method.LEAD, false);
+
+		Event failed = y.finish(1200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; ") && failed.text().contains(" lost=cannot_leash:1 stopped=no_more_animals"),
+			failed.text());
+		assertEquals(2, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
+		assertEquals(0, y.leashed());
+		assertEquals(1, y.c.count(Items.LEAD));
+	}
+
+	/** 走去牽羊的途中拴繩不見了：拿不出拴繩不算跟丟那隻羊，下一輪因為拴繩用完而停下，回報裡沒有 {@code lost}。 */
+	@Test
+	void aLeadGoneBeforeTheClickIsNotCountedAgainstTheSheep() {
+		Yard y = new Yard();
+		y.leads(1);
+		Sheep sheep = y.sheep(-6.5, 0.5, 0);
+		boolean[] gone = {false};
+		y.c.eachTick(() -> {
+			if (gone[0] || sheep.distanceTo(y.c.player) > 5) return;
+			gone[0] = true;
+			y.c.give(0, Items.AIR, 0);
+		});
+		y.start(1, HerdTask.Method.LEAD, false);
+
+		Event failed = y.finish(1200);
+
+		assertTrue(gone[0]);
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; brought=0 requested=1 inside=0 stopped=out_of_leads"), failed.text());
+		assertTrue(y.c.sent.stream().noneMatch(op -> op.contains("interact")), y.c.sent.toString());
+	}
+
+	/** 走去牽一匹馬的途中牠被別的玩家馴服了(成了寵物)：規矩擋下這一下拴繩，算 {@code blocked}，之後不再碰牠。 */
+	@Test
+	void aHorseTamedByAnotherPlayerOnTheWayIsReportedAsBlocked() {
+		Yard y = new Yard();
+		y.leads(1);
+		var horse = y.c.spawn(EntityTypes.HORSE, -6.5, 64, 0.5);
+		y.c.eachTick(() -> {
+			if (!horse.isTamed() && horse.distanceTo(y.c.player) < 4) horse.setTamed(true);
+		});
+		var located = Pens.locate(y.c.level, HerdPlan.Pen.between(4, 64, -2, 3 + y.depth, 64, 2));
+		y.pen = Pens.inspect(y.c.level, located.pen(), y.c.player.blockPosition());
+		y.task = new HerdTask(y.h.kit, y.c.level, "minecraft:horse", y.pen, HerdTask.Method.LEAD, HerdTask.lure(horse), 1, false, Set.of());
+		assertTrue(y.h.start(y.task).isOk());
+
+		Event failed = y.finish(1200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("| brought none into the pen; ") && failed.text().contains(" lost=blocked:1 stopped=no_more_animals"),
+			failed.text());
+		assertTrue(y.c.sent.stream().noneMatch(op -> op.contains("interact")), "被擋下的不送出：" + y.c.sent);
+		assertFalse(horse.isLeashed());
 	}
 
 	@Test

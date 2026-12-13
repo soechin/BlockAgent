@@ -41,6 +41,8 @@ final class FakeEntities {
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> usedEffects = new HashMap<>();
 	private final List<EntityUse> entityUses = new ArrayList<>();
 	private final Map<Integer, java.util.function.Consumer<ItemStack>> attackedEffects = new HashMap<>();
+	/** 伺服器不處理對牠們按右鍵的生物編號(見 {@link FakeClient#refuseUses})。 */
+	private final java.util.Set<Integer> refusedUses = new java.util.HashSet<>();
 	/** 每隻生物最後一次被玩家打中的 tick(替身世界的遊戲時間不走，原版 {@code lastDamageStamp} 的用途由這裡代替)。 */
 	private final Map<Entity, Long> hurtAt = new HashMap<>();
 	/** 驚慌持續多久：最後一次受傷後這麼多 tick 內還會再挑下一個點跑(javap 26.3 {@code LivingEntity.getLastDamageSource()} 的 40)。 */
@@ -122,6 +124,11 @@ final class FakeEntities {
 	/** 對這隻生物按右鍵的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
 	public void whenUsed(Entity target, java.util.function.Consumer<ItemStack> effect) {
 		usedEffects.put(target.getId(), effect);
+	}
+
+	/** 伺服器不處理對這隻生物按右鍵(見 {@link FakeClient#refuseUses})。 */
+	void refuseUses(Entity target) {
+		refusedUses.add(target.getId());
 	}
 
 	/** 打這隻生物的那一下到伺服器時要發生什麼(參數是送出當下手上的東西)；沒設定就什麼都不發生。 */
@@ -248,7 +255,16 @@ final class FakeEntities {
 		c.harness.kit.tracker.onEntityLoad(entity);
 	}
 
+	/** 對生物按右鍵：先照 {@code MultiPlayerGameModeMixin} 在 {@code interact} 開頭問規矩，擋下就不送出、回 {@code FAIL}。 */
 	InteractionResult interact(Entity target) {
+		var guard = c.harness.kit.guard;
+		if (guard.active()) {
+			var verdict = guard.canInteract(target);
+			if (!verdict.allowed()) {
+				guard.reportBlocked("interact_entity", verdict);
+				return InteractionResult.FAIL;
+			}
+		}
 		ItemStack held = c.inventory.getSelectedItem().copy();
 		c.sent.add("t" + c.harness.tick + " interact " + EntityType.getKey(target.getType()).getPath() + " with " + blockagent.game.Inv.id(held));
 		entityUses.add(new EntityUse(c.harness.tick + c.serverDelay, target, held, false, false));
@@ -278,6 +294,7 @@ final class FakeEntities {
 		for (EntityUse use : List.copyOf(entityUses)) {
 			if (use.arrives() > c.harness.tick) continue;
 			entityUses.remove(use);
+			if (!use.attack() && refusedUses.contains(use.target().getId())) continue;
 			if (!use.attack() && leash(use)) continue;
 			var effect = (use.attack() ? attackedEffects : usedEffects).get(use.target().getId());
 			if (effect != null && use.target().isAlive()) effect.accept(use.held());
