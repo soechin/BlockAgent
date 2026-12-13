@@ -4,6 +4,7 @@ package blockagent.game.tasks.station;
 import blockagent.game.step.Kit;
 import blockagent.game.scan.BlockScan;
 import blockagent.core.result.Outcome;
+import blockagent.game.act.Confirm;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.step.OpenMenu;
 import blockagent.game.step.Step;
@@ -28,6 +29,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -98,6 +100,14 @@ public final class SmeltTask extends Task {
 	private boolean outputLeft;
 	private String finishText;
 	private String smeltText;
+
+	// 走訪一座爐子期間
+	/** 點了還沒結算的那一輪；下一輪開頭(或被打斷後重開這座爐子時)照爐子與背包的實際內容結算。 */
+	private Clicks unconfirmed;
+	/** 這次開爐已經收過產物(與清過燃料)：還收不走就不再點。 */
+	private boolean tried;
+	/** take 這次開爐實際收到的，例如 {@code iron_ingot:6}。 */
+	private String tookText;
 
 	/** {@code smelt}：{@code furnaces} 為開工時依優先序列出的候選(可空，空時從背包放一座)。 */
 	public SmeltTask(Kit kit, Item input, Item result, int count, Item fuel, List<BlockPos> furnaces,
@@ -223,14 +233,19 @@ public final class SmeltTask extends Task {
 			.failing("could not open the furnace at " + Fmt.pos(pos))
 			.unreachable(() -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "cannot reach the furnace at " + Fmt.pos(pos)))
 			.closed(() -> Outcome.changed(ErrorCode.INTERRUPTED, "furnace screen was closed at " + Fmt.pos(pos) + closedNote()));
-		Step visit = Steps.mapFailure(Steps.seq(screen.walkAndOpen(), screen.whileOpen(this::work)), this::skipVisit);
+		Step visit = Steps.mapFailure(Steps.seq(screen.walkAndOpen(), screen.whileOpen(Steps.defer(this::work))), this::skipVisit);
 		return Steps.seq(visit, Wait.until(_ -> true).atLeast(BETWEEN_FURNACES_TICKS));
 	}
 
-	/** 畫面中途被關掉時，附上已經做到哪裡。 */
+	/** 畫面中途被關掉時，附上已經做到哪裡，與還沒等到伺服器處理完的那一輪。 */
 	private String closedNote() {
-		if (mode == Mode.SMELT) return used > 0 ? "; already loaded: " + smeltSummary().toString() : "";
-		return took.isEmpty() ? "" : "; took=" + Kv.counts(took);
+		String unsure = switch (unconfirmed) {
+			case Load l -> "; not confirmed: " + Inv.id(input) + ":" + l.putIn() + " " + Inv.id(fuel) + ":" + l.putFuel() + " sent";
+			case Collect c when c.predicted() > 0 -> "; not confirmed: took " + Inv.id(c.item()) + ":" + c.predicted();
+			case null, default -> "";
+		};
+		if (mode == Mode.SMELT) return (used > 0 ? "; already loaded: " + smeltSummary().toString() : "") + unsure;
+		return (took.isEmpty() ? "" : "; took=" + Kv.counts(took)) + unsure;
 	}
 
 	/** 這座去不了或開不了：多座走訪時記下原因換下一座，只看一座時就是任務失敗。畫面中途被關掉一律失敗。 */
@@ -243,10 +258,11 @@ public final class SmeltTask extends Task {
 		return Outcome.OK;
 	}
 
-	/** 這座處理完了：關上畫面，下一輪換下一座。 */
+	/** 這座處理完了(或不去了)：關上畫面，下一輪換下一座。 */
 	private void leave(Minecraft mc) {
 		closeOwnMenu(mc);
 		furnace = null;
+		unconfirmed = null;
 	}
 
 	// ---- smelt：找爐、放爐 ----
@@ -364,33 +380,75 @@ public final class SmeltTask extends Task {
 		return kv.toString();
 	}
 
-	/** 爐子的畫面開著：照模式查看、取出或放料，做完就關上。 */
-	private Outcome work(Minecraft mc) {
-		AbstractFurnaceMenu m = (AbstractFurnaceMenu) mc.player.containerMenu;
-		switch (mode) {
-			case LIST -> {
-				finishText = furnaceSnapshot(mc, m, null).toString();
-				refreshBatch(mc, m);
-				leave(mc);
-			}
-			case TAKE -> workTake(mc, m);
-			case SMELT -> workSmelt(mc, m);
+	/**
+	 * 爐子的畫面開著：查看就照畫面回報並關上。取出與放料一輪一輪做：每輪點完先等伺服器處理完({@link Confirm#CLICK_ROUND_TRIP})，
+	 * 下一輪開頭照爐子與背包的實際內容結算、決定下一步，做完才關上。點完就關畫面的話，伺服器沒照做時送來的更正
+	 * 因畫面編號對不上被丟掉，客戶端背包與回報就停在預測。
+	 */
+	private Step work() {
+		if (mode == Mode.LIST) return Steps.run(mc -> {
+			AbstractFurnaceMenu m = (AbstractFurnaceMenu) mc.player.containerMenu;
+			finishText = furnaceSnapshot(mc, m, null).toString();
+			refreshBatch(mc, m);
+			leave(mc);
+		});
+		return Steps.seq(
+			Steps.run(_ -> {
+				tried = false;
+				tookText = "none";
+			}),
+			// 每一輪不是點出一輪(之後等伺服器)就是關上這座，迴圈不會空轉
+			Steps.loop(() -> furnace == null ? null : Steps.seq(
+				Steps.run(mc -> {
+					AbstractFurnaceMenu m = (AbstractFurnaceMenu) mc.player.containerMenu;
+					if (mode == Mode.TAKE) workTake(mc, m);
+					else workSmelt(mc, m);
+				}),
+				Steps.defer(() -> unconfirmed == null ? null : Wait.until(_ -> true).atLeast(Confirm.CLICK_ROUND_TRIP.ticks())))));
+	}
+
+	/** 點了還沒結算的一輪。 */
+	private sealed interface Clicks permits Collect, Load, Unload {
+	}
+
+	/**
+	 * Shift 收產物格(只清燃料、沒收產物時是 {@link #NONE})：收的是什麼、點之前背包有幾個、客戶端預測收到幾個。
+	 * 原版 {@code FurnaceResultSlot} 取出時一併給經驗。
+	 */
+	private record Collect(Item item, int before, int predicted) implements Clicks {
+		static final Collect NONE = new Collect(Items.AIR, 0, 0);
+
+		/** 伺服器處理完之後實際進背包的數量：背包實際多出來的，但不超過點擊當下預測的。 */
+		int confirmed(Minecraft mc) {
+			if (predicted <= 0) return 0;
+			return Math.clamp(Inv.count(mc.player, item) - before, 0, predicted);
 		}
-		return Outcome.OK;
+	}
+
+	/** 放原料與燃料：點之前背包有幾個燃料、預測放進去的原料與燃料、這批要的燃料。燃料放不進去時原料已預測拿回來({@code putFuel} 是 0)。 */
+	private record Load(int fuelBefore, int putIn, int putFuel, int needFuel) implements Clicks {
+	}
+
+	/** 原料進去了、燃料沒有：把原料拿回來。 */
+	private record Unload() implements Clicks {
 	}
 
 	private void workTake(Minecraft mc, AbstractFurnaceMenu m) {
-		String tookText = "none";
-		ItemStack out = m.getSlot(2).getItem();
-		if (!out.isEmpty()) {
-			Item outItem = out.getItem();
-			int got = takeOutput(mc, m);
+		if (unconfirmed instanceof Collect c) {
+			int got = c.confirmed(mc);
 			if (got > 0) {
-				took.merge(Inv.id(outItem), got, Integer::sum);
-				tookText = Inv.id(outItem) + ":" + got;
+				took.merge(Inv.id(c.item()), got, Integer::sum);
+				tookText = Inv.id(c.item()) + ":" + got;
 			}
-			if (!m.getSlot(2).getItem().isEmpty()) outputLeft = true;
 		}
+		unconfirmed = null;
+		if (!tried && !m.getSlot(2).getItem().isEmpty()) {
+			tried = true;
+			unconfirmed = takeOutput(mc, m);
+			return;
+		}
+		boolean left = tried && !m.getSlot(2).getItem().isEmpty();
+		if (left) outputLeft = true;
 		SmeltBatches.Batch b = refreshBatch(mc, m);
 		if (takeAll) {
 			if (b != null) pending.add(batchText(b, mc.level.getGameTime()));
@@ -398,17 +456,17 @@ public final class SmeltTask extends Task {
 			return;
 		}
 		Kv kv = furnaceSnapshot(mc, m, tookText);
-		if (!m.getSlot(2).getItem().isEmpty() && !out.isEmpty()) kv.put("note", "inventory full; some output remains");
+		if (left) kv.put("note", "inventory full; some output remains");
 		finishText = kv.toString();
 		leave(mc);
 	}
 
-	/** Shift 取出產物格(原版 FurnaceResultSlot 取出時一併給經驗)，回傳實際進背包的數量。 */
-	private static int takeOutput(Minecraft mc, AbstractFurnaceMenu m) {
+	/** Shift 點產物格收進背包；收到幾個等伺服器處理完再結算({@link Collect#confirmed})。 */
+	private static Collect takeOutput(Minecraft mc, AbstractFurnaceMenu m) {
 		Item outItem = m.getSlot(2).getItem().getItem();
 		int before = Inv.count(mc.player, outItem);
 		MenuOps.quickMove(mc, m, 2);
-		return Math.max(0, Inv.count(mc.player, outItem) - before);
+		return new Collect(outItem, before, Math.max(0, Inv.count(mc.player, outItem) - before));
 	}
 
 	/**
@@ -443,29 +501,52 @@ public final class SmeltTask extends Task {
 
 	// ---- smelt：檢查一座並放料 ----
 
+	/**
+	 * 放料的一輪：先結算上一輪。第一輪看這座能不能用，自己的爐子裡有上次的產物或別種殘留燃料就先收走，等伺服器處理完再看一次；
+	 * 能用就放原料與剛好夠的燃料，等伺服器處理完，下一輪照爐子與背包的實際內容記成一批({@link #finishLoad})。
+	 */
 	private void workSmelt(Minecraft mc, AbstractFurnaceMenu m) {
+		Clicks last = unconfirmed;
+		unconfirmed = null;
+		switch (last) {
+			case Load l -> {
+				finishLoad(mc, m, l);
+				return;
+			}
+			case Unload _ -> {
+				skipped.add(describeBusy(furnace, "fuel_rejected", m.getSlot(0).getItem(), m.getSlot(1).getItem(), m.getSlot(2).getItem()));
+				leave(mc);
+				return;
+			}
+			case Collect c -> {
+				int got = c.confirmed(mc);
+				if (got > 0) collected.merge(Inv.id(c.item()), got, Integer::sum);
+			}
+			case null -> {
+			}
+		}
 		String dim = RuleGuard.dim(mc.level);
 		boolean own = kit.guard.isOwned(furnace) || placedFurnaces.contains(furnace);
 		boolean mine = own || kit.carry.smelting.get(dim, furnace.asLong()) != null;
 		ItemStack in = m.getSlot(0).getItem(), f = m.getSlot(1).getItem(), out = m.getSlot(2).getItem();
 		boolean fuelOther = !f.isEmpty() && f.getItem() != fuel;
-		boolean outTakable = mine && canReceive(mc.player, out);
-		// 產物會先收走，所以產物格「收得走」也算空
-		boolean clearFuel = fuelOther && canClearOwnLeftoverFuel(own, m.isLit(), in.isEmpty(), out.isEmpty() || outTakable, true,
-			canReceive(mc.player, f));
-		String busy = WorkstationPolicy.furnaceBusyReason(mine, m.isLit(), in.isEmpty(), out.isEmpty(), outTakable, !fuelOther || clearFuel);
-		if (busy == null && !out.isEmpty()) {
-			// 自己的爐子裡上次燒好的東西：先收走再放新的
-			Item outItem = out.getItem();
-			int got = takeOutput(mc, m);
-			if (got > 0) collected.merge(Inv.id(outItem), got, Integer::sum);
-			out = m.getSlot(2).getItem();
-			if (!out.isEmpty()) busy = "output";
-		}
-		if (busy == null && clearFuel) {
-			MenuOps.quickMove(mc, m, 1);
-			f = m.getSlot(1).getItem();
-			if (!f.isEmpty()) busy = "fuel";
+		String busy;
+		if (tried) {
+			// 這次開爐已經收過：產物或別種燃料還在就是收不走
+			busy = WorkstationPolicy.furnaceBusyReason(mine, m.isLit(), in.isEmpty(), out.isEmpty(), false, !fuelOther);
+		} else {
+			boolean outTakable = mine && canReceive(mc.player, out);
+			// 產物會先收走，所以產物格「收得走」也算空
+			boolean clearFuel = fuelOther && canClearOwnLeftoverFuel(own, m.isLit(), in.isEmpty(), out.isEmpty() || outTakable, true,
+				canReceive(mc.player, f));
+			busy = WorkstationPolicy.furnaceBusyReason(mine, m.isLit(), in.isEmpty(), out.isEmpty(), outTakable, !fuelOther || clearFuel);
+			if (busy == null && (!out.isEmpty() || clearFuel)) {
+				// 自己的爐子裡上次燒好的東西、上次留下的別種燃料：先收走，等伺服器處理完再放新的
+				tried = true;
+				unconfirmed = out.isEmpty() ? Collect.NONE : takeOutput(mc, m);
+				if (clearFuel) MenuOps.quickMove(mc, m, 1);
+				return;
+			}
 		}
 		if (busy != null) {
 			skipped.add(describeBusy(furnace, busy, in, f, out));
@@ -487,6 +568,7 @@ public final class SmeltTask extends Task {
 			leave(mc);
 			return;
 		}
+		int fuelBefore = Inv.count(mc.player, fuel);
 		int putIn = MenuOps.placeInto(mc, m, 0, s -> s.getItem() == input, allot);
 		if (putIn <= 0) {
 			skipped.add(Fmt.pos(furnace) + " input_rejected");
@@ -495,26 +577,49 @@ public final class SmeltTask extends Task {
 		}
 		int needFuel = fuelNeeded(fuel, putIn);
 		int putFuel = MenuOps.placeInto(mc, m, 1, s -> s.getItem() == fuel, needFuel);
-		if (putFuel <= 0) {
-			// 燃料放不進去：原料拿回來，不留一爐沒燃料的原料
-			MenuOps.quickMove(mc, m, 0);
-			skipped.add(describeBusy(furnace, "fuel_rejected", in, f, out));
+		// 燃料放不進去：原料拿回來，不留一爐沒燃料的原料
+		if (putFuel <= 0) MenuOps.quickMove(mc, m, 0);
+		unconfirmed = new Load(fuelBefore, putIn, putFuel, needFuel);
+	}
+
+	/**
+	 * 放料等到伺服器處理完之後結算：原料以爐子原料格實際的數量為準，燃料以背包實際少掉的為準(原版熔爐有原料時，
+	 * 放進燃料的下一個伺服器 tick 就點火吃掉一個，燃料格不準)，都不超過預測。原料沒進去就略過這座；原料進去了燃料沒有，
+	 * 就把原料拿回來。被打斷後重開這座時讀到的也是伺服器送來的內容，那時原料可能已經燒掉一些，算少的部分分給下一座。
+	 */
+	private void finishLoad(Minecraft mc, AbstractFurnaceMenu m, Load l) {
+		ItemStack inNow = m.getSlot(0).getItem();
+		int putIn = inNow.getItem() == input ? Math.min(inNow.getCount(), l.putIn()) : 0;
+		int spent = l.fuelBefore() - Inv.count(mc.player, fuel) - (fuel == input ? putIn : 0);
+		int putFuel = Math.clamp(spent, 0, l.putFuel());
+		if (putIn <= 0) {
+			skipped.add(l.putFuel() > 0 ? Fmt.pos(furnace) + " input_rejected"
+				: describeBusy(furnace, "fuel_rejected", inNow, m.getSlot(1).getItem(), m.getSlot(2).getItem()));
+			if (placedFurnaces.contains(furnace)) placeFailed = true;
 			leave(mc);
 			return;
 		}
-		int cook = cookTicks(kind);
+		if (putFuel <= 0) {
+			MenuOps.quickMove(mc, m, 0);
+			unconfirmed = new Unload();
+			return;
+		}
+		String dim = RuleGuard.dim(mc.level);
+		boolean own = kit.guard.isOwned(furnace) || placedFurnaces.contains(furnace);
+		BlockState state = mc.level.getBlockState(furnace);
+		int cook = cookTicks(Stations.furnaceKind(state));
 		long now = mc.level.getGameTime();
 		long ready = (long) putIn * cook;
-		String furnaceId = RuleGuard.shortId(mc.level.getBlockState(furnace));
+		String furnaceId = RuleGuard.shortId(state);
 		kit.carry.smelting.put(new SmeltBatches.Batch(dim, furnace.asLong(), furnaceId, Inv.id(input), Inv.id(result), putIn, cook,
 			now + ready));
 		remaining -= putIn;
 		fuelPut += putFuel;
 		used++;
 		longestReady = Math.max(longestReady, ready);
-		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : kit.guard.ownerLabel(furnace, mc.level.getBlockState(furnace)))
+		perFurnace.add(Fmt.pos(furnace) + " " + furnaceId + " " + (own ? "own" : kit.guard.ownerLabel(furnace, state))
 			+ " " + Inv.id(input) + ":" + putIn + " " + Inv.id(fuel) + ":" + putFuel
-			+ (putFuel < needFuel ? " fuel_short" : "") + " ready_in=" + SmeltBatches.seconds(ready) + "s");
+			+ (putFuel < l.needFuel() ? " fuel_short" : "") + " ready_in=" + SmeltBatches.seconds(ready) + "s");
 		leave(mc);
 	}
 

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
 
@@ -154,8 +154,13 @@ class DepositTaskFlowTest {
 		assertEquals(12, Store.count(s.empty, Items.WHEAT));
 	}
 
+	/** 彈回的點擊在路上走多久：同一個 tick 到最多到放完等的時間({@link DepositTask#STORE_SETTLE_TICKS})。 */
+	static java.util.stream.IntStream bounceDelays() {
+		return java.util.stream.IntStream.of(0, 1, 3, DepositTask.STORE_SETTLE_TICKS);
+	}
+
 	@ParameterizedTest
-	@ValueSource(ints = {0, 1, 3, DepositTask.STORE_SETTLE_TICKS})
+	@MethodSource("bounceDelays")
 	void clicksTheServerBouncesAreNotCountedAsStored(int serverDelay) {
 		Store s = new Store();
 		s.c.bounceClicks = true;

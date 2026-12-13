@@ -15,6 +15,14 @@ public enum Confirm {
 	MENU_CONTENT(40),
 	/** 點了格子以後游標清空、狀態編號不再變動。20 tick(1 秒)還沒靜下來就主動把游標上的東西放回背包。 */
 	MENU_QUIET(20),
+	/**
+	 * 容器裡點完格子後等伺服器處理完，再照畫面的實際內容結算。伺服器接受點擊時不回應，不接受或內容和客戶端的預測不同時才送更正
+	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handleContainerClick}：狀態編號不同就 {@code broadcastFullState}，
+	 * 否則 {@code broadcastChanges} 只送和客戶端宣稱不同的格子)，所以只能等一個來回的時間：送出到伺服器處理最多 1 tick，
+	 * 加上來回的網路延遲。6 tick(0.3 秒)涵蓋到約 250 毫秒的延遲；更慢的伺服器送來的更正會晚於結算。遠端伺服器實際要幾個 tick 沒有量過。
+	 * {@code MenuSettle} 只等狀態編號安靜 2 tick，伺服器接受時什麼都不送，短於一個來回，不能當成這裡的確認。
+	 */
+	CLICK_ROUND_TRIP(6),
 	/** 合成格、切石機這類畫面算出結果格。客戶端自己就會算，5 tick 還沒出現就是配方不成立。 */
 	RESULT_SLOT(5),
 	/** 鐵砧、砂輪、鍛造台的結果格與附魔台的選項：由伺服器算好送來，通常 1–2 tick。25 tick 沒到就是這組材料沒有結果。 */

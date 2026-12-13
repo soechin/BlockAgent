@@ -11,6 +11,7 @@ import blockagent.game.step.Wait;
 import blockagent.core.world.Station;
 import blockagent.game.scan.Stations;
 import blockagent.game.tasks.Task;
+import blockagent.game.act.Confirm;
 import blockagent.game.act.MenuOps;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.StashPlan;
@@ -50,13 +51,8 @@ import java.util.Set;
 public final class DepositTask extends Task {
 	/** 關上一個箱子後隔幾個 tick 再去開下一個：讓伺服器先收到關閉，下一次右鍵才不會被當成還開著畫面(1 tick 即足夠)。 */
 	private static final int BETWEEN_CHESTS_TICKS = 1;
-	/**
-	 * 放完東西等幾個 tick 再數箱子裡實際多了多少。伺服器接受點擊時不會回應，不接受才重送整個畫面
-	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handleContainerClick} 的 {@code sendAllDataToRemote})，所以只能等一個來回的時間：
-	 * 送出到伺服器處理最多 1 tick，加上來回的網路延遲。6 tick(0.3 秒)涵蓋到約 250 毫秒的延遲；更慢的伺服器彈回時仍會算成已存入。
-	 * 遠端伺服器實際要幾個 tick 沒有量過。
-	 */
-	static final int STORE_SETTLE_TICKS = 6;
+	/** 放完東西等幾個 tick 再數箱子裡實際多了多少：等伺服器處理完點擊的一個來回({@link Confirm#CLICK_ROUND_TRIP})。 */
+	static final int STORE_SETTLE_TICKS = Confirm.CLICK_ROUND_TRIP.ticks();
 
 	/** 預設找多遠的箱子(16 格)。設計取捨：只收身邊這一區的倉庫；更遠的由 AI 給 radius(上限 {@link #MAX_RADIUS})。 */
 	public static final int DEFAULT_RADIUS = 16;
