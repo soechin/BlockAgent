@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link DigTunnelTask} 不進遊戲跑：實心石頭裡，玩家拿著石鎬站在挖好的一格裡往東挖水平礦道。
  * 世界、玩家、導航與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
- * 這裡驗直接走不進下一格時改交給導航的後備：導航挖開走進去，或導航到不了、再頂一次仍進不去就失敗。
+ * 這裡驗直接走不進下一格時改交給導航的後備：導航挖開走進去，或導航到不了、再頂一次仍進不去就失敗；頂完時人在半空就先等落地再結案。
  * 擋住的是規劃後才出現在原本空著的格子裡的方塊(要挖的清單裡沒有它)；落差走不到這段：落腳處下面是空的在規劃時就停下回報 {@code gap_at}，
  * 下半磚這種矮一點的地板在人還有一半踩在原地時就算走到了。
  * 導航走到的 tick 只代表替身(沒有 Baritone 算路的時間)，真的導航接手由 {@code dig_tunnel_gravel_after_planning} 守；挖掘、落沙回填、岩漿與水、火把、礦脈與被接管由 {@code TaskGameTest} 的 {@code dig_tunnel_*} 情境守。
@@ -112,5 +112,46 @@ class DigTunnelTaskFlowTest {
 		assertEquals(1, m.h.nav.started);
 		assertTrue(m.c.sent.isEmpty(), "別人的方塊不挖：" + m.c.sent);
 		assertEquals(120, m.h.tick);
+	}
+
+	/** 同上，往前頂的最後一 tick(第 119 tick)人跳了起來：礦道只有 2 格高，頭撞到頂，第 122 tick 落地，等落地用了 2 tick 才結案。 */
+	@Test
+	void aJumpInTheTunnelAsThePushEndsIsWaitedOutBeforeGivingUp() {
+		Mine m = new Mine();
+		jumpAsThePushEnds(m);
+
+		Event done = m.finish(300);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
+		assertTrue(m.c.player.onGround());
+		assertEquals(122, m.h.tick, "跳起來的那 3 tick 裡有 2 tick 落在等落地這一段");
+	}
+
+	/** 同上，但人頭上還有 2 格空間：整個跳躍 12 tick，第 131 tick 落地才結案，等落地用了 11 tick，在 {@code LANDING_TICKS}(20)內。 */
+	@Test
+	void aFullJumpAsThePushEndsIsWaitedOutBeforeGivingUp() {
+		Mine m = new Mine();
+		m.c.block(new BlockPos(0, 66, 0), Blocks.AIR);
+		m.c.block(new BlockPos(0, 67, 0), Blocks.AIR);
+		jumpAsThePushEnds(m);
+
+		Event done = m.finish(300);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
+		assertTrue(m.c.player.onGround());
+		assertEquals(131, m.h.tick);
+	}
+
+	/** 別人在挖開的下一格放了方塊(導航放棄、再往前頂 40 tick)，頂到最後一 tick 時玩家起跳。 */
+	private static void jumpAsThePushEnds(Mine m) {
+		m.open(1);
+		m.start(1);
+		m.h.tick();
+		m.c.serverSets(new BlockPos(1, 65, 0), Blocks.COBBLESTONE.defaultBlockState());
+		m.c.eachTick(() -> {
+			if (m.h.tick == 119) m.c.player.jumpFromGround();
+		});
 	}
 }
