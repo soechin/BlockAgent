@@ -8,7 +8,7 @@
 
 [測試成本](#測試成本)的 R142 暫緩，不排進順序。
 
-1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R139，再做 R141；R138、R140、R136、R146、R147 連同 R141 找到的一起處理。
+1. [已知缺陷](#已知缺陷)裡把預測當成伺服器確認的那一類　先做 R141；R138、R140、R136、R146、R147、R149 連同 R141 找到的一起處理。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107、R145、R148。
 4. [已知缺陷](#已知缺陷)的其餘項目　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135、R143、R144。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
@@ -177,19 +177,13 @@
   - **`MenuSettle` 到底擋了什麼**　拿掉 `CraftTask` 的 `MenuSettle` 時 `CraftTaskFlowTest` 只有點擊的時間線變了，結案與數量都對；它目前看得到的作用只是多等幾個 tick，剛好蓋住上面的期限太短。整包重送蓋掉預測(`FakeChestsTest` 驗了替身會這樣)會不會讓合成放錯格、多放或少拿，還沒有案例證明。
   - **驗收**　`serverDelay` 8 tick 時兩個案例照樣做出來，並有離線案例。另有一個離線案例，拿掉 `MenuSettle` 時結果(產物數量、背包或回報)是錯的；找不到這樣的情境，就把 `MenuSettle` 從 `CraftTask` 拿掉。
 
-- [ ] **R139. 熔爐點完馬上關畫面，伺服器沒照做時背包與回報都照預測算**
-  - `SmeltTask.takeOutput` 用客戶端預測的背包增量當取到的數量，同一個 tick 就關畫面(`leave`)。產物在點擊送到前被別人拿走(漏斗、另一個玩家)時，伺服器照原版處理(javap 26.3)：先把客戶端宣稱的格子記成已同步，`broadcastChanges` 送出更正；但客戶端已經關了畫面，`containerId` 對不上就丟掉。伺服器關畫面時 `inventoryMenu.transferState` 接收的是已更正的同步狀態，背包畫面也不會再送。結果客戶端背包留著那疊產物，回報 `took=` 照算。
-  - 離線重現(做替身時發現，案例沒有提交)：`SmeltTaskFlowTest` 的 TAKE 案例在第 8 tick(點擊 t7 送出、t10 到)把伺服器的產物格清空，結案回報 `took=iron_ingot:6`，客戶端背包有 6 個鐵錠，伺服器的背包沒有。
-  - 放料也一樣：`workSmelt` 放完原料與燃料同一個 tick 就關畫面，`placed=` 用的是 `placeInto` 預測的數量。離線重現：`putsTheOreAndJustEnoughFuelInAndLeaves` 的佈置加上 `bounceClicks`(伺服器不接受點擊)，結案回報 `placed=raw_iron:8 fuel=coal:1`，爐子是空的，客戶端背包少了八個生鐵與一塊煤，伺服器的背包都還在。
-  - **驗收**　放料與取產物後等伺服器確認(例如 `MenuSettle`)才關畫面，並以確認後的爐子與背包算數量；上述兩個情境分別回報 `took=none`、沒有放進去(不算已放)，客戶端背包與伺服器一致，並各有離線案例(放不進去的案例也是站台案例裡唯一還沒補的一項，修好時補上斷言)。
-
 - [ ] **R140. 鐵砧用到碎掉時回報沒有 `anvil_broken`**
-  - `AnvilTask` 取產物後只等客戶端預測的產物格變空(`RESULT_TAKEN`，至少 1 tick)就關畫面，`finishApply` 用客戶端世界判斷鐵砧還在不在。原版的碎裂在伺服器處理取產物時才擲(javap 26.3 `AnvilMenu.onTake` 透過位置存取 12% 受損，受損到底就 `removeBlock`)，方塊更新要一趟來回才到，任務看的時候鐵砧都還在，`anvil_broken` 實際上報不出來。取到的數量同樣只看預測，跟 R139 同一類。
+  - `AnvilTask` 取產物後只等客戶端預測的產物格變空(`RESULT_TAKEN`，至少 1 tick)就關畫面，`finishApply` 用客戶端世界判斷鐵砧還在不在。原版的碎裂在伺服器處理取產物時才擲(javap 26.3 `AnvilMenu.onTake` 透過位置存取 12% 受損，受損到底就 `removeBlock`)，方塊更新要一趟來回才到，任務看的時候鐵砧都還在，`anvil_broken` 實際上報不出來。取到的數量同樣只看預測(熔爐的做法：`SmeltTask` 點完等 `Confirm.CLICK_ROUND_TRIP` 再照實際內容結算)。
   - 離線案例：`AnvilAndGrindstoneFlowTest.aChippedAnvilThatBreaksOnTheTakeIsGoneOnBothSides`(種子挑中碎裂)，取產物 t10 送出、t13 伺服器碎掉鐵砧，任務 t12 已結案，回報沒有 `anvil_broken`；案例目前只驗兩邊的方塊都沒了。
   - **驗收**　等伺服器確認取產物(或鐵砧的方塊更新)再判斷，上述案例回報 `anvil_broken=true` 並加上斷言。
 
 - [ ] **R141. 逐一檢查會改變世界、背包、容器與生物的任務，成功是不是以伺服器確認為準**
-  - **目的**　同一類缺陷一再出現：正式程式把客戶端的預測當成伺服器已經接受。修過的有挖掘、播種、灌溉、存放；還開著的有 R102、R136、R139、R140。一次找出其餘的，不再一個任務一個任務碰到才修。
+  - **目的**　同一類缺陷一再出現：正式程式把客戶端的預測當成伺服器已經接受。修過的有挖掘、播種、灌溉、存放、熔煉；還開著的有 R102、R136、R140、R149。一次找出其餘的，不再一個任務一個任務碰到才修。
   - **範圍**　`src/main/java/blockagent/game/tasks` 的每個任務，與它們用到的出手和確認(`game/act`、`game/step`、`Confirm`)。`Confirm.ENTITY_ACCEPTED` 這類以客戶端接受為準的確認逐一看呼叫端。
   - **每個任務回答**　成功與數量根據什麼算(伺服器同步過來的狀態，還是客戶端預測)；客戶端會不會先預測；伺服器拒絕時會不會還原、任務看不看得到；確認還沒回來時被接管、取消、逾時或關畫面，會怎樣；最後回報的成果可不可能和伺服器的實際狀態不同。
   - **做法**　先讀程式列表，再用離線流程測試重現有疑慮的(替身的 `refuse`、`refuseUsing`、`bounceClicks`、`ackDelay`、`serverDelay` 與接管)。只找出來並登記，不在這一項裡修。
@@ -218,6 +212,12 @@
   - 離線重現(`FishTaskFlowTest.aBobberRemovedWhileWaitingForABiteIsCastAgain` 的佈置)：把移除浮標的時間從第 30 tick 改到第 20 tick(拋竿在第 1 tick 送出)，送出 `t21 use`×2、`t41 use`×2、`t61 use` 後結案失敗；改到第 12 tick 也一樣(`t13`、`t33` 各兩下)。第 20 tick 的佈置只把 `<=` 改成 `<` 就會在第二竿恢復。原版浮標在 1 秒內消失的情況(落進岩漿、被別的外掛清掉)多常見沒有量過；拋竿確認真的到期(伺服器慢於 1 秒)時會不會同樣卡住也沒有驗。
   - 記下那一下已經生效過(看到 `player.fishing` 變過)就不再當成還沒生效；期限的邊界與 `UseItem` 的確認期限對齊。
   - **驗收**　上面的佈置在第 12 與第 20 tick 移除浮標時照常重拋並釣起來，並有離線案例。
+
+- [ ] **R149. 熔煉放料後等伺服器期間被接手，回來開不了那座爐子時，背包停在預測、回報也沒提**
+  - `SmeltTask` 放完料等 `Confirm.CLICK_ROUND_TRIP` 期間被反射接手，`Task.tidy` 關畫面；伺服器送來的更正因畫面編號對不上被丟掉，客戶端背包停在預測。回來重開那座爐子時照伺服器送來的內容結算(`unconfirmed`)，但重開不了(`cannot_open`、`unreachable`)時 `skipVisit` 經 `leave` 把未結算的那一輪丟掉，背包也沒有機會重新同步。
+  - 離線重現(案例沒有提交)：`SmeltTaskFlowTest.aTakeoverWhileWaitingOnTheServerAfterLoadingCountsWhatTheFurnaceHolds` 的佈置加上 `bounceClicks`，交還前 `refuse(FURNACE)`：以 `NO_STATION`「nearby furnaces are busy (3,64,0 cannot_open)」結案，客戶端背包生鐵 0、煤 2，伺服器生鐵 8、煤 3，爐子是空的。伺服器接受了點擊的版本(不設 `bounceClicks`)則是料已在爐裡，卻沒算進 `placed` 也沒登記批次。
+  - 決定怎麼處理：開不了那座時讓背包重新同步(例如開背包畫面讓伺服器重送)再照背包結算，或在回報裡標出那一輪沒有確認。
+  - **驗收**　上面兩種佈置的回報與客戶端背包都和伺服器一致(或回報明白標出沒有確認的那一輪)，並有離線案例。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
