@@ -24,7 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 世界、玩家、浮標與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗拋竿與收竿的時機、時間到回報部分漁獲或沒釣到、漁獲還在空中時等它、被接管時到的漁獲照算、漁獲不來就重拋、
- * 缺釣竿或等咬鉤時釣竿不見、附近沒有水、走到拋得到的岸邊、走不到或沒有路、取消與逾時不留浮標，以及漁獲沒飛回來時走過去撿、撿不到就放棄
+ * 缺釣竿或等咬鉤時釣竿不見、附近沒有水、有水但沒有拋得到的岸位、走到拋得到的岸邊、走不到或沒有路、取消與逾時不留浮標、連續落空三竿就放棄、
+ * 等咬鉤時浮標被移除就重拋，以及漁獲沒飛回來時走過去撿、撿不到就放棄
  * (漁獲掉在哪一格由測試指定，見 {@link FakeClient#catchLandsAt})。浮標沒有隨機初速；原版的浮標落點、咬鉤與漁獲飛回背包由遊戲情境 {@code fish_reachable_shore} 守。
  */
 class FishTaskFlowTest {
@@ -407,5 +408,75 @@ class FishTaskFlowTest {
 			"t546 use fishing_rod"), s.c.sent);
 		assertEquals(749, s.h.tick);
 		assertEquals(3, s.c.dropsOnGround().size());
+	}
+	/**
+	 * 浮標在外面的期間池面都是冰(每次拋出去都落不到水上)：每一竿等 {@code LANDING_TICKS} 沒落水就收回重拋，
+	 * 連續落空 {@code MAX_MISSES}(3)次就放棄，回報落在什麼上面並提示找開闊的水面，不留浮標。
+	 */
+	@Test
+	void threeCastsInARowThatMissTheWaterGiveUp() {
+		Shore s = new Shore();
+		s.c.biteAfter = 10;
+		s.c.eachTick(() -> {
+			var surface = s.c.bobber() != null ? Blocks.ICE : Blocks.WATER;
+			for (BlockPos p : BlockPos.betweenClosed(POND.offset(-1, 0, -1), POND.offset(1, 0, 1))) {
+				if (!s.c.serverBlock(p).is(surface)) s.c.serverSets(p.immutable(), surface.defaultBlockState());
+			}
+		});
+		s.start(1, 60);
+
+		Event failed = s.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=PATH_BLOCKED caught=0/1 "), failed.text());
+		assertTrue(failed.text().contains("| bobber landed on ice at "), failed.text());
+		assertTrue(failed.text().contains("(3 times in a row); try a more open water surface"), failed.text());
+		// 拋、收各三次；最後收竿那一下 serverDelay 後到伺服器
+		assertEquals(6, s.c.sent.stream().filter(x -> x.contains("use fishing_rod")).count(), s.c.sent.toString());
+		s.h.ticks(s.c.serverDelay);
+		assertNull(s.c.bobber());
+	}
+
+	/**
+	 * 等咬鉤時浮標被伺服器移除(釣竿還在手上)：這一竿算落空，重拋一竿，咬鉤後照常釣起來。
+	 * 移除在拋竿後 {@code Confirm.BOBBER_CAST}(20 tick)之後；20 tick 內移除時重拋會被自己多按的一下收回(R147)。
+	 */
+	@Test
+	void aBobberRemovedWhileWaitingForABiteIsCastAgain() {
+		Shore s = new Shore();
+		s.c.biteAfter = 40;
+		s.start(1, 60);
+		s.h.ticks(30);
+		assertEquals(POND, s.c.bobber(), "浮標已經落在水上");
+
+		s.c.removeBobber();
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=fish caught=1/1 "), done.text());
+		assertEquals(3, s.c.sent.stream().filter(x -> x.contains("use fishing_rod")).count(), "拋、重拋、收竿：" + s.c.sent);
+		assertEquals(1, s.c.count(Items.COD));
+	}
+
+	/** 池子四周圍了兩格高的牆：有水面，但沒有一個站得住的岸位拋得到，開工就回報，不走也不拋。 */
+	@Test
+	void waterWithNoShoreThatCanCastOnItSaysSo() {
+		Shore s = new Shore();
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dz = -2; dz <= 2; dz++) {
+				if (Math.max(Math.abs(dx), Math.abs(dz)) != 2) continue;
+				s.c.block(POND.offset(dx, 1, dz), Blocks.STONE);
+				s.c.block(POND.offset(dx, 2, dz), Blocks.STONE);
+			}
+		}
+		s.start(1, 60);
+
+		Event failed = s.finish(20);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=fish code=PATH_BLOCKED caught=0/1 "), failed.text());
+		assertTrue(failed.text().contains("| no shore with a clear cast to nearby water"), failed.text());
+		assertEquals(0, s.h.nav.started);
+		assertTrue(s.c.sent.isEmpty());
 	}
 }

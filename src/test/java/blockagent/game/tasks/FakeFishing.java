@@ -68,6 +68,12 @@ final class FakeFishing {
 		return !c.player.getMainHandItem().is(Items.FISHING_ROD) && !c.player.getOffhandItem().is(Items.FISHING_ROD);
 	}
 
+	/** 伺服器把浮標移除，客戶端跟著清掉 {@code Player.fishing}(見 {@link FakeClient#removeBobber})。 */
+	void removeHook() {
+		hook = null;
+		c.player.fishing = null;
+	}
+
 	void cast() {
 		double yaw = Math.toRadians(c.player.getYRot()), pitch = Math.toRadians(c.player.getXRot());
 		Vec3 heading = new Vec3(-Math.sin(yaw), Math.clamp(-Math.tan(pitch), -5, 5), Math.cos(yaw));

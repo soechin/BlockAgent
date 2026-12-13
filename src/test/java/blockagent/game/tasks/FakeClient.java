@@ -535,6 +535,14 @@ public final class FakeClient {
 
 	// ---- 實體 ----
 
+	/**
+	 * 伺服器在這個 tick 把浮標移除，客戶端同一 tick 清掉 {@code Player.fishing}。原版 {@code FishingHook.shouldStopFishing} 在玩家不能互動、
+	 * 離浮標超過 32 格時移除浮標，這裡的替身只做了沒拿釣竿那一條(見 {@code FakeFishing.rodPutAway})，其他原因由測試用這個注入。
+	 */
+	public void removeBobber() {
+		fishing.removeHook();
+	}
+
 	/** 地上的掉落物各在哪一格。 */
 	public List<BlockPos> dropsOnGround() {
 		return entities.dropsOnGround();
@@ -598,7 +606,7 @@ public final class FakeClient {
 		shooting.archer(mob, interval);
 	}
 
-	/** 伺服器移除這個實體。 */
+	/** 伺服器移除這個實體(生物或掉落物)，客戶端同一 tick 看到。 */
 	public void remove(Entity entity) {
 		entities.remove(entity);
 	}
