@@ -30,11 +30,12 @@ final class TaskAcceptance {
 	/**
 	 * 採礦({@code mine}、{@code dig_tunnel})。
 	 * <ul>
-	 * <li>伺服器放回或不回應挖掉的方塊、挖到一半被接管或取消、缺工具、連挖兩格的間隔、不挖別人放的方塊，
+	 * <li>伺服器放回或不回應挖掉的方塊、挖到一半被接管或取消、缺工具、連挖兩格的間隔、不挖別人放的方塊、
+	 *     單格挖太久、連續走不到就結案、目標被別人挖走、{@code tool_match} 的工具中途壞掉、收尾背包滿不撿與撿東西的時限，
 	 *     由離線的 {@code MineTaskFlowTest} 驗；它的導航往下挖與墊高靠替身的挖墊代價且不受重力，走到的 tick 只代表替身。</li>
 	 * <li>這裡守離線驗不到的：工具層的開工前檢查與提醒、真的工具耐久與附魔、原版的樹與掉落物(卡在樹葉上)、
 	 *     真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵。</li>
-	 * <li>{@code dig_tunnel} 的挖掘順序與交給導航的時機由離線的 {@code DigTunnelTaskFlowTest} 驗；這裡只收真的導航接手那一條，
+	 * <li>{@code dig_tunnel} 的挖掘順序、交給導航的時機與頂完時人在半空先等落地由離線的 {@code DigTunnelTaskFlowTest} 驗；這裡只收真的導航接手那一條，
 	 *     其餘挖隧道情境由 {@code bin/verify} 的採集範圍點名。</li>
 	 * </ul>
 	 */
@@ -55,7 +56,8 @@ final class TaskAcceptance {
 	/**
 	 * 趕牲畜({@code herd})。
 	 * <ul>
-	 * <li>動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、拴繩斷了再牽、逐下開關門的順序，
+	 * <li>動物跟得慢時停下來等、不理食物的回報 {@code fell_behind}、拴繩斷了再牽、逐下開關門的順序、
+	 *     食物或拴繩用完、輪數用完、走近逾時({@code not_following}、{@code unreachable})、上拴繩失敗的分類、一隻都沒帶進去，
 	 *     由離線的 {@code HerdTaskFlowTest} 驗；它的引誘、拴繩與推擠是替身做的，tick 只代表替身。</li>
 	 * <li>這裡守離線驗不到的：原版動物 AI 的引誘與推擠、真的拴繩與繩結、寵物與別的拴繩、被傳送走後走回來、工具層的開工前檢查。</li>
 	 * </ul>
@@ -75,7 +77,8 @@ final class TaskAcceptance {
 	/**
 	 * 畜欄作業({@code livestock})。
 	 * <ul>
-	 * <li>剪毛與宰殺的進出門順序、跳劈的節奏、門開著時溜出去的回報 {@code escaped}，由離線的 {@code LivestockTaskFlowTest} 驗；
+	 * <li>剪毛與宰殺的進出門順序、跳劈的節奏、門開著時溜出去的回報 {@code escaped}、開工就在欄裡、出了門後被接管不再進出、
+	 *     一隻都沒處理到、掉落物撿不到的回報 {@code drops_left}，由離線的 {@code LivestockTaskFlowTest} 驗；
 	 *     它的動物不會自己動、沒有繁殖與橫掃，tick 只代表替身。</li>
 	 * <li>這裡守離線驗不到的：原版動物 AI 與推擠、繁殖出小牛、橫掃不傷留下的動物、L 形畜欄與隔間門、被傳送走後走回來、
 	 *     改請 AI 用 livestock 的工具層判斷。工具層的開工前檢查另由不在題庫的 {@code livestock_breed_precheck}、
