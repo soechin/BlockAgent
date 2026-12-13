@@ -65,7 +65,7 @@ import java.util.concurrent.CompletableFuture;
  * 回報的座標都是地面那一格。田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  * <p>
  * 只算自己種下而且伺服器確認的作物：鋤地被伺服器拒絕的格子回報 {@code untillable}，格子上已經有別人種的作物回報 {@code others}。
- * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了、中間沒有一格種下(本來就是耕地的格子種下也算)，就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
+ * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了、中間沒有一格鋤成或種下(本來就是耕地的格子種下也算)，就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
  * <p>
  * 收拾只在流程走完時做(撿掉落物、出柵欄)。被取消或逾時就停在當下：不撿掉落物、不出柵欄、不補挖好的洞，留下的東西由 AI 看回報與周遭處理；
  * 開著的洞列在進度的 {@code water_hole}(結案回報都帶進度)，人在不在柵欄裡看回報的 {@code pos}。
@@ -119,7 +119,7 @@ public final class FarmTask extends Task {
 	/** 撿一個掉落物最多 3 秒，撿不到就留著(同 harvest 站旁邊撿的時限)。 */
 	private static final int SWEEP_ITEM_TICKS = HarvestTask.SIDE_PICKUP_MAX_TICKS;
 	/**
-	 * 連續幾格鋤不了(中間沒有一格種下)就整個結案。伺服器拒絕鋤地多半是整片都不准動(出生點保護、領地外掛)，不必每一格都走過去試。
+	 * 連續幾格鋤不了(中間沒有一格鋤成或種下)就整個結案。伺服器拒絕鋤地多半是整片都不准動(出生點保護、領地外掛)，不必每一格都走過去試。
 	 * 設計取捨，沒有量過：3 格大致排除單格的偶然(那格被別人動過、一下封包遺失)；代價是田裡剛好連著 3 格不准鋤、後面的卻可以時會提早結案，
 	 * 要 AI 換範圍重下。伺服器完全不回應時每格要等滿確認期限({@code OwnershipLedger.CONFIRM_TICKS})，3 格約 15 秒。
 	 */
@@ -284,15 +284,15 @@ public final class FarmTask extends Task {
 	private int idx;
 	private int doneCount;
 	private int cleared;
-	/** 從上一次種下一格以來，連續幾格鋤不了。 */
+	/** 從上一次鋤成或種下一格以來，連續幾格鋤不了。 */
 	private int untillableInRow;
 	private int waterPlaced;
 	private int waterMissed;
 	// 這個水格做到哪了；被反射打斷後回來，從這裡接著做
 	/** 這個水格的洞是自己挖的：原本的土。放棄時拿它(或泥土)填回去。 */
 	private Block wellSoil;
-	/** 已經倒水了，還沒等到伺服器回報；回來時洞裡有水就算倒成了。 */
-	private boolean poured;
+	/** 這個水格倒水的那一下；送出後被打斷，回來時憑它的回報({@link UseItemAt#report})判斷倒成了沒有。 */
+	private UseItemAt pouring;
 	/** 這個水格放不成的原因；有值就進收拾。 */
 	private String wellFailure;
 	private final List<BlockPos> planted = new ArrayList<>();
@@ -411,11 +411,9 @@ public final class FarmTask extends Task {
 	private Step nextWell() {
 		if (widx >= water.size()) return null;
 		BlockPos w = water.get(widx);
-		if (level.getFluidState(w).is(FluidTags.WATER)) { // 已經有水了(被打斷前倒的那一下成了)
-			if (poured) wellFilled();
-			return Steps.run(_ -> wellDone());
-		}
-		poured = false;
+		if (pouring != null && pouring.report() != null) return pourSettled(w, pouring.report());
+		if (level.getFluidState(w).is(FluidTags.WATER)) return Steps.run(_ -> wellDone()); // 本來就有水，不是這次倒的
+		pouring = null;
 		wellFailure = null;
 		Step fill = Steps.seq(
 			Steps.loop(() -> bucketOrRefill(Minecraft.getInstance())),
@@ -433,6 +431,20 @@ public final class FarmTask extends Task {
 		return Steps.seq(tried, Steps.defer(() -> wellFailure == null ? null : giveUpWell(w, wellFailure)), Steps.run(_ -> wellDone()));
 	}
 
+	/**
+	 * 倒水那一下送出後被打斷(反射接管)，回來時接著等伺服器對那一格的回報：客戶端看到的水可能只是預測，被拒絕時晚一點才消失。
+	 * 回報是水源才算放好；不是，或一直沒回報，就照倒水失敗處理(補洞或回報空洞)。
+	 */
+	private Step pourSettled(BlockPos w, CompletableFuture<OwnershipTracker.Confirmation> report) {
+		return Steps.seq(_ -> {
+			if (!report.isDone()) return Outcome.PENDING;
+			BlockState state = report.join().state();
+			if (state != null && isWaterSource(state)) wellFilled();
+			else wellFailure = WATER_FAILED;
+			return Outcome.OK;
+		}, Steps.defer(() -> wellFailure == null ? null : giveUpWell(w, wellFailure)), Steps.run(_ -> wellDone()));
+	}
+
 	private void wellFilled() {
 		wellSoil = null;
 		waterPlaced++;
@@ -442,7 +454,7 @@ public final class FarmTask extends Task {
 	private void wellDone() {
 		widx++;
 		wellSoil = null;
-		poured = false;
+		pouring = null;
 		wellFailure = null;
 	}
 
@@ -543,7 +555,7 @@ public final class FarmTask extends Task {
 		if (!level.getBlockState(w).isAir() || !canIrrigate(w)) return Steps.result(cannot(BLOCKED));
 		UseItemAt bucket = new UseItemAt(kit.guard, kit.tracker, kit.hands, s -> s.is(Items.WATER_BUCKET), w, FarmTask::isWaterSource)
 			.aiming(m -> aimInto(m, w) != null);
-		return Steps.seq(Steps.run(_ -> poured = true),
+		return Steps.seq(Steps.run(_ -> pouring = bucket),
 			Steps.mapFailure(Steps.perform(bucket), o -> cannot(o.kind() == Outcome.Kind.REFUSED ? BLOCKED : WATER_FAILED)));
 	}
 
@@ -637,11 +649,15 @@ public final class FarmTask extends Task {
 		BlockPos cell = cur();
 		Step round = Steps.seq(
 			route.walk(Goals.near(cell, 2), cell.above(), m -> Reach.canReach(m.player, cell), _ -> cannot(UNREACHABLE)),
-			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> till(kit, level, cell)), Steps.defer(() -> sow(cell)),
+			Steps.loop(() -> clearAbove(cell)), Steps.defer(() -> {
+				Step hoe = till(kit, level, cell);
+				// 伺服器接受了這一下鋤地，這裡准鋤
+				return hoe == null ? null : Steps.seq(hoe, Steps.run(_ -> untillableInRow = 0));
+			}), Steps.defer(() -> sow(cell)),
 			// 作物已經在那裡、不是自己種的(被接管或等回送時別人種下)：不算種下，記成別人的
 			_ -> kit.guard.isOwned(level, cell.above()) ? Outcome.OK : cannot(OTHERS),
 			Steps.run(_ -> {
-				// 伺服器接受了這一格的動作，這裡准動
+				// 本來就是耕地的格子沒有鋤，種下了也是這裡准動的證據
 				untillableInRow = 0;
 				doneCount++;
 				planted.add(cell);

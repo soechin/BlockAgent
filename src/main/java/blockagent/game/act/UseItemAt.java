@@ -46,6 +46,11 @@ public final class UseItemAt extends Action {
 		return this;
 	}
 
+	/** 這一下送出後伺服器對那一格的回報；還沒送出是 null。動作被打斷後，呼叫端憑它等到結果，不看客戶端的預測。 */
+	public CompletableFuture<OwnershipTracker.Confirmation> report() {
+		return pending;
+	}
+
 	@Override
 	protected Confirm confirmation() {
 		return Confirm.BLOCK_PLACED;
