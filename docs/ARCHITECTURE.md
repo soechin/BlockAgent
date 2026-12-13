@@ -170,14 +170,16 @@ flowchart TD
 | 要做的事 | 用什麼 | 憑什麼算成 |
 |---|---|---|
 | 把背包裡的方塊放到一格 | `PlaceBlock` | `OwnershipTracker` 回報伺服器那一格與客戶端預測的相同 |
-| 挖一格 | `BreakBlock` | 那一格換成別的方塊 |
-| 對方塊按右鍵 | `UseBlock` | 那一格變成呼叫端要的樣子。柵欄門用 `serverConfirmed()` 等伺服器回報，`UseBlock` 與 `PlaceBlock` 失敗時都會記下確認時序 |
-| 對實體按右鍵、用手上的物品 | `UseEntity`、`UseItem` | 呼叫端給的條件成立 |
+| 挖一格 | `BreakBlock` | 客戶端那一格換成別的方塊(預測) |
+| 對方塊按右鍵 | `UseBlock` | 客戶端那一格變成呼叫端要的樣子(可能是預測)；`serverConfirmed()` 才等伺服器回報。柵欄門用 `serverConfirmed()` 等伺服器回報，`UseBlock` 與 `PlaceBlock` 失敗時都會記下確認時序 |
+| 對實體按右鍵、用手上的物品 | `UseEntity`、`UseItem` | 呼叫端給的條件成立；`UseEntity` 沒給條件時客戶端接受這一下就算(`Confirm.ENTITY_ACCEPTED`) |
 | 用物品而效果落在某一格(倒水) | `UseItemAt` | 伺服器回報那一格是要的樣子 |
 | 開容器 | `OpenBlockMenu` | 畫面開了而且內容同步 |
 | 近戰打實體 | `Attack` | 打活的東西時等伺服器的受傷封包(`AttackConfirm`)；准不准打先問 `RuleGuard.canAttack` |
 | 丟投擲物、射上好弦的弩 | `Hands.useOnce` | — |
 | 創造模式用 `/fill` 改方塊 | `Fill` | 伺服器逐格回報；送出與限速在 `FillCommands` |
+
+表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`ClearAreaTask`)，掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
 
 任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
 
