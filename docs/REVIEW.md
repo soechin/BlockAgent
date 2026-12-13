@@ -4,10 +4,10 @@
 
 ## 順序
 
-1. [測試成本](#測試成本)　先做 R120，R122、R123 隨後處理。
+1. [測試成本](#測試成本)　先做 R120，R122、R123、R134 隨後處理。
 2. [架構重構](#架構重構)　先做 R93，R94–R96、R100 隨後處理。
 3. [測試穩定度](#測試穩定度)　重構後處理 R101、R105–R107。
-4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
+4. [已知缺陷](#已知缺陷)　按需要處理 R84、R102、R103、R109、R110、R126、R127、R128、R129、R130、R131、R132、R133、R135。玩法缺口另見 [GAMEPLAY.md](GAMEPLAY.md)。
 
 ## 測試成本
 
@@ -28,6 +28,30 @@
   - **水晶站位**　用 `bin/flaky-rate` 重跑 `melee_crystal_on_pillar`。失敗時比對距格心偏差與 `CrystalTask.REACH_MARGIN`，確認相關再調整。
   - **後備路徑**　讓 `DigTunnelTask` 因落差或障礙改走導航，讓 `HerdTask` 因動物落後停下等待。分別量 `NAV_ENTER_TICKS`、`LANDING_TICKS`、`WAIT_MAX_TICKS` 的實際用量。
   - **驗收**　四項各有調整或維持原值的理由，兩條後備路徑各有可觸發的測試。
+
+- [ ] **R134. 離線替身和原版不一樣的地方，會讓流程測試的結論失真**
+  - **射擊與受傷**(`FakeShooting`、`FakeWalking.move`、`FakeEntities.hurt`)
+    - 箭的命中範圍固定外擴 0.3 格。原版 `ProjectileUtil.computeMargin` 是 `max(0, min(0.3, (tickCount - 2) / 20))`，前 3 個 tick 是 0。
+    - 舉盾、放盾隔 `serverDelay` 才到伺服器，玩家位置與骷髏拉弓卻是即時的；`blocks()` 讀客戶端的 `getUseItem()`，一放開就不擋，原版伺服器在封包到之前照擋。合起來偏向「閃得開、舉盾來不及」。
+    - 使用物品時不減速、照樣衝刺。原版 `LocalPlayer.modifyInput` 乘 `UseEffects.DEFAULT` 的 0.2，且不能衝刺。`RangedHuntFlowTest` 走廊案例的時間線是全速走出來的。
+    - 骷髏橫移碰牆後只往玩家走。原版 `MoveControl.isWalkable` 失敗才改成往前，側向被方塊擋住時照樣後退。
+    - 玩家受傷沒有無敵時間(`LivingEntity.hurtServer` 的 `damageCooldownTime`、`lastHurt`)、不依難度縮放(`Player.hurtServer`)，也不會自然回血(`FoodData.tick`)、摔落不扣血。
+    - 擋箭角度用箭上一 tick 的位置，原版 `stepMoveAndHit` 先移到命中點。
+  - **容器**(`FakeChests`)
+    - 客戶端與伺服器共用同一個畫面物件，沒有「點擊帶的狀態編號過期就整包重送」(`ServerGamePacketListenerImpl.handleContainerClick` 的 `broadcastFullState`)。`CraftTask` 靠 `MenuSettle` 防的回滾在離線永遠不發生，拿掉 `MenuSettle` 案例多半照過。
+    - 任何一下點擊到達都把狀態編號加一。原版合成只在合成格變了才加(`CraftingMenu.slotChangedCraftingGrid`)，切石機與鍛造台只在內容和客戶端不同時才送。
+    - `open` 在已有畫面開著時不先關，舊畫面材料格的東西消失；`close` 不把游標上的東西放回(`AbstractContainerMenu.removed`)。
+  - **走路與找路**(`FakeRoutes`、`FakeWalking.follow`、`FakeEntities.walkToward`)
+    - 直線上沒有方塊擋就直接走，不看腳下有沒有地板，導航帶著走時也不受重力，會飄過坑洞；生物同樣。
+    - 鐵門被當成手開得了的門。挖路與墊高的代價、每段墊幾格是替身自訂的，不是 Baritone 的；案例裡釘住的 tick 只代表替身。
+  - **佈置和原版矛盾的案例**
+    - `FakeClient.lectern` 放的是 `has_book=false` 的書台卻打得開(`LecternBlock.useWithoutItem` 這時不開畫面，`ActionTools` 也先看 `HAS_BOOK`)。
+    - `aSignSomeoneElseIsEditingDoesNotOpen` 拿隨機 UUID 當編輯者，原版 `SignBlockEntity.tick` 找不到那個玩家就清掉；替身的告示牌與編輯畫面都不 tick。
+  - **斷言驗的不是正式程式，或太鬆**
+    - `RangedHuntFlowTest` 開闊地案例只看第一次揮劍前沒被打中，箭自己射偏也會過；補上閃箭真的發生(戰術紀錄)與結案時的血量。
+    - `DepositTaskFlowTest.walksOverABankToTheChestsAStepAtATime` 的堤頂高度與每 tick 位移驗的是替身的走法；`WriteSignTaskFlowTest` 連兩個 `startsWith`，前一個是後一個的前綴。
+  - **做法**　先做會改變結論的：射擊的延遲與減速(R129、R130 的數字)、整包重送(`MenuSettle`)、直線走路看腳下。每改一項，受影響案例的期望值跟著重算；改不了的寫進那個替身的類別註解「沒有的」清單。
+  - **驗收**　上列各項已照原版改，或在類別註解寫明沒有做；拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗；兩個佈置矛盾的案例改成原版成立的佈置。
 
 ## 架構重構
 
@@ -133,17 +157,17 @@
   - **驗收**　沒盾的同一個情境，骷髏放第一箭時玩家已經跑開，沒有被打中。
 
 - [ ] **R130. 逼近拉弓的骷髏時，閃不開了才舉盾，來不及擋**
-  - 離線重現(`RangedHuntFlowTest` 開闊地的案例)：第二輪骷髏拉弓時玩家邊閃邊往前，離牠約 2 格時才算出閃不開，改成舉盾，那時離放箭只剩 4 tick；伺服器 3 tick 後才收到舉盾，舉不滿 5 tick，被打中 4 點。`dodgesInsteadOfShielding` 在還沒舉盾、箭還沒射出時「不必閃得乾淨，先動起來」，沒有留舉盾要的時間。替身的骷髏不會後退橫移，箭也沒有隨機偏差，要進遊戲確認。
+  - 離線重現(`RangedHuntFlowTest` 開闊地的案例)：第二輪骷髏拉弓時玩家邊閃邊往前，離牠約 2 格時才算出閃不開，改成舉盾，那時離放箭只剩 4 tick；伺服器 3 tick 後才收到舉盾，舉不滿 5 tick，被打中 4 點。`dodgesInsteadOfShielding` 在還沒舉盾、箭還沒射出時「不必閃得乾淨，先動起來」，沒有留舉盾要的時間。「離 2 格、差 4 tick 被打中」這組數字疊了替身的偏差(R134 的射擊各項)，單人遊戲裡落在邊界上，要進遊戲確認會不會被打中。
   - 決定還要閃多久才該改舉盾(例如放箭前少於 `Busy.RAISE_SHIELD` 加延遲就不再賭閃得開)。
   - **驗收**　同一個情境第二箭被擋下或閃開，第一箭照樣閃開。
 
 - [ ] **R131. 一般難度狩獵脫身後不會結案**
-  - 離線重現(一般難度、6 點血、三隻殭屍)：狩獵算出打不過就脫身，跑到 20 格外(已經甩掉)後仍一直跑，1500 tick 沒有結案，只會等到 10 分鐘的任務逾時。`DISENGAGE` 只有困難難度才在甩掉後回 `OUTMATCHED`；`Posture.fighting` 甩掉時回的 `CALM` 沒有人接，血回上來也不會回頭打。真實遊戲裡血量低到停手線時撤退反射會先接手，這只發生在血量介於停手線與回來線之間的時候。
+  - 離線重現(一般難度、6 點血、三隻殭屍)：狩獵算出打不過就脫身，跑到 20 格外(已經甩掉)後仍一直跑，1500 tick 沒有結案，只會等到 10 分鐘的任務逾時。`DISENGAGE` 只有困難難度才在甩掉後回 `OUTMATCHED`；`Posture.fighting` 甩掉時回的 `CALM` 沒有人接，血回上來也不會回頭打(讀程式推得，替身不回血，沒有測到)。真實遊戲裡血量低到停手線時撤退反射會先接手，這只發生在血量介於停手線與回來線之間的時候。
   - 決定一般難度甩掉後怎麼做：像困難難度一樣結案回報，或血回到回來線後回頭再打。
   - **驗收**　同一個情境在期限內結案或回頭打完，並有離線流程測試。
 
 - [ ] **R132. 站在半磚上時近戰站位哪裡都不走**
-  - 離線重現(`HuntTaskFlowTest` 的平地鋪一排半磚，殭屍站在半磚後面不動)：玩家走上半磚後戰術一直是 `hold_ground`，300 tick 沒有出手。`Footwork.walkable` 拿 `p.getY() + 0.1` 那一格當腳的格子，站在半磚上時那一格就是半磚本身，碰撞箱不空，八個方向全被判成走不過去；殭屍估計很快會到(`meleeClearFor` 不成立)，也不改用導航靠近。站在靈魂沙這類不滿一格高的方塊上同理。
+  - 離線重現(`HuntTaskFlowTest` 的平地鋪一排半磚，殭屍站在半磚後面不動)：玩家走上半磚後戰術一直是 `hold_ground`，300 tick 沒有出手(案例裡的殭屍不會動，真的殭屍會走過來)。`Footwork.walkable` 拿 `p.getY() + 0.1` 那一格當腳的格子，站在半磚上時那一格就是半磚本身，碰撞箱不空，八個方向全被判成走不過去；殭屍估計很快會到(`meleeClearFor` 不成立)，也不改用導航靠近。站在靈魂沙這類不滿一格高的方塊上同理。
   - 改成用玩家的碰撞箱放在那個位置會不會卡到方塊來判斷，並確認下坡一格、上半格台階的情況。
   - **驗收**　同一個情境走到殭屍面前砍死牠，`FootworkTest` 補站在半磚與靈魂沙上的案例。
 
@@ -151,6 +175,11 @@
   - 離線重現(`HerdTaskFlowTest` 的 5 格深圍欄、拴繩帶兩隻羊)：第二隻羊跟在第一隻後面，停在門內約 1 格處就解開；玩家從門走出去時碰到牠，原版的推擠把牠推出門外，任務又去牽牠，來回到 `max_rounds` 只帶進一隻。`fetchesASheepAgainAfterItsLeashSnaps` 也因此多牽一次。原版的羊解開後會亂走，可能更常停在門邊。
   - 決定怎麼避免：帶到圍欄深處再解開、出門前等門口沒有動物，或出門後馬上關門前先確認。誘餌引誘時有沒有同樣的情況一起看。
   - **驗收**　5 格深圍欄拴繩帶兩隻羊都留在裡面，`fetchesASheepAgainAfterItsLeashSnaps` 回到牽三次。
+
+- [ ] **R135. 狩獵時隔著牆，導航拿手上的劍挖牆**
+  - 離線重現(`HuntTaskFlowTest.aWallInTheWayStopsTheWalk`)：殭屍在石牆後面，狩獵沒有限制導航挖路，玩家拿著鐵劍從頭部那一格開始挖石牆；案例現在斷言送出 `start_break`，名稱仍是「停下來」。
+  - 決定狩獵時准不准導航挖路：不准就讓狩獵的路徑規則關掉挖掘，繞不過去時結案回報；准就限定只在有對的工具時挖。
+  - **驗收**　照決定改路徑規則，案例的名稱與斷言和決定一致。
 
 - [ ] **R110. 走不到豬布林時誤報目標離開**
   - `BarterTask.nextGold` 的 `WalkToEntity` 缺少不可達的終止條件。區分走不到與目標消失，避免一直重試到整體逾時。
