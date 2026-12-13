@@ -419,6 +419,33 @@ class FarmTaskFlowTest {
 		assertEquals(List.of("t1" + HOE, "t23" + SEEDS), f.c.sent, "交還後不重鋤，只播種");
 	}
 
+	/**
+	 * 鋤下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時 {@code till} 看到客戶端預測的耕地就不再等，
+	 * 在伺服器回答前播種；拒絕到了以後把那片泥土當成乾掉退回，又鋤一次(也被拒絕)。現在回報 {@code not_planted=2,63,0}
+	 * 而不是 {@code untillable}，是 docs/REVIEW.md R154，這裡不驗回報，只驗出手的順序與那一格在伺服器上仍是泥土、上面是空的。
+	 */
+	@Test
+	void aTakeoverBeforeTheServerRefusesTheTillingSowsOnThePrediction() {
+		Field f = new Field();
+		f.c.serverDelay = 8;
+		f.c.refuse(CELL);
+		long[] hoed = {-1};
+		f.c.eachTick(() -> {
+			if (hoed[0] < 0 && !f.c.sent.isEmpty()) hoed[0] = f.h.tick;
+			if (hoed[0] >= 0 && f.h.tick == hoed[0] + 1) f.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (hoed[0] >= 0 && f.h.tick == hoed[0] + 2) f.h.reflexEnds();
+		});
+		f.start();
+
+		f.finish(400);
+		f.h.ticks(f.c.serverDelay);
+
+		assertEquals(List.of(HOE, SEEDS, HOE), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), f.c.sent.toString());
+		assertTrue(f.c.serverBlock(CELL).is(Blocks.DIRT));
+		assertTrue(f.c.serverBlock(CROP).isAir());
+		assertTrue(f.c.clientBlock(CROP).isAir());
+	}
+
 	@Test
 	void cancelWhileWaitingConcludesOnce() {
 		Field f = new Field();

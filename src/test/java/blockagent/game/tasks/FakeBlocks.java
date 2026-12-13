@@ -86,6 +86,11 @@ final class FakeBlocks {
 		refused.add(clicked.immutable());
 	}
 
+	/** 撤銷 {@link #refuse}：伺服器之後處理到的、點在這一格上的操作照常接受。 */
+	public void allow(BlockPos clicked) {
+		refused.remove(clicked.immutable());
+	}
+
 	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */
 	public void ignore(BlockPos clicked) {
 		ignored.add(clicked.immutable());

@@ -437,8 +437,9 @@ class HerdTaskFlowTest {
 
 	/**
 	 * 伺服器 6 tick 才回，送出牽繩的下一個 tick 反射接手、2 tick 後交還：回來時拴繩還沒同步，任務再按一下，
-	 * 伺服器收到時羊已經牽上就變成解開(原版對牽著的動物按右鍵是解繩)。這是 docs/REVIEW.md R158；任務現在多按好幾下、
-	 * 最後沒帶到羊，這裡不驗次數與回報，只驗任務會結案。
+	 * 伺服器收到時羊已經牽上就變成解開(原版對牽著的動物按右鍵是解繩)。這是 docs/REVIEW.md R158；任務現在以
+	 * {@code brought=0 lost=leash_broke:1} 失敗結案。這裡不驗回報，驗伺服器那邊的實況：拴繩按了 4 下(替身固定，不代表遊戲裡的次數)、
+	 * 羊最後沒被牽著也不在欄裡、兩條拴繩只剩一條。
 	 */
 	@Test
 	void aTakeoverBeforeTheLeashSyncsStillEndsTheTask() {
@@ -455,5 +456,46 @@ class HerdTaskFlowTest {
 		y.start(1, HerdTask.Method.LEAD, false);
 
 		y.finish(2000);
+		y.h.ticks(y.c.serverDelay);
+
+		assertEquals(4, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
+		assertEquals(0, y.leashed());
+		assertEquals(0, y.inside());
+		assertEquals(1, y.c.count(Items.LEAD));
+	}
+
+	/**
+	 * 羊都進欄後從裡面關門，伺服器 8 tick 才回而且拒絕這一下，點下去的下一個 tick 反射接手、再下一個 tick 交還：
+	 * {@code PenDoor.shut} 回來時看到客戶端預測的「已關」就往下做，伺服器把門留著開，這段時間有一隻羊走出欄外，
+	 * 任務要再帶一輪。這是 docs/REVIEW.md R154；最後兩隻都在欄裡、門關著，回報 {@code brought=2}。
+	 * 這裡驗伺服器那邊的實況：接手交還後、下一次點門之前，伺服器的門開著，欄裡的羊少了一隻；收工時兩隻在欄裡、門關著。
+	 */
+	@Test
+	void aGateCloseTheServerRefusesDuringATakeoverLetsASheepOut() {
+		Yard y = new Yard();
+		y.sheep(-4.5, 0.5, SHEEP_STEP);
+		y.sheep(-5.5, 2.5, SHEEP_STEP);
+		y.c.serverDelay = 8;
+		long[] closed = {-1};
+		boolean[] escaped = {false};
+		y.c.eachTick(() -> {
+			if (closed[0] < 0 && y.c.sent.size() == 2) {
+				closed[0] = y.h.tick;
+				y.c.refuse(GATE);
+			}
+			if (closed[0] < 0) return;
+			if (y.h.tick == closed[0] + 1) y.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (y.h.tick == closed[0] + 2) y.h.reflexEnds();
+			if (y.h.tick == closed[0] + y.c.serverDelay + 1) y.c.allow(GATE);
+			if (y.c.sent.size() == 2 && y.gateOpen() && y.inside() < 2) escaped[0] = true;
+		});
+		y.start(2);
+
+		y.finish(900);
+		y.h.ticks(y.c.serverDelay);
+
+		assertTrue(escaped[0], "關門被拒後、下一次點門前有羊走出去：" + y.c.sent);
+		assertEquals(2, y.inside());
+		assertFalse(y.gateOpen());
 	}
 }

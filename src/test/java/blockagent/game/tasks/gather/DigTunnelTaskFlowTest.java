@@ -173,4 +173,35 @@ class DigTunnelTaskFlowTest {
 		assertTrue(m.c.serverBlock(feet).is(Blocks.STONE));
 		assertTrue(m.c.clientBlock(feet).is(Blocks.STONE));
 	}
+
+	/**
+	 * 每一步插一支火把，第一支點下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時
+	 * {@code torchIfDue} 看到客戶端預測的火把就算插好，現在回報 {@code torches_placed=2}，是 docs/REVIEW.md R154，
+	 * 這裡不驗回報，只驗兩支火把各點一次、第一格在兩邊最後都沒有火把、第二格在伺服器上有。
+	 * 替身沒有光照引擎(亮度一律 0)，所以每一步都夠暗。
+	 */
+	@Test
+	void aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer() {
+		Mine m = new Mine();
+		m.c.give(1, Items.TORCH, 8);
+		m.c.serverDelay = 8;
+		BlockPos first = new BlockPos(1, 64, 0), second = new BlockPos(2, 64, 0);
+		m.c.refuse(first.below());
+		long[] lit = {-1};
+		m.c.eachTick(() -> {
+			if (lit[0] < 0 && m.c.sent.stream().anyMatch(op -> op.contains("use torch"))) lit[0] = m.h.tick;
+			if (lit[0] >= 0 && m.h.tick == lit[0] + 1) m.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (lit[0] >= 0 && m.h.tick == lit[0] + 2) m.h.reflexEnds();
+		});
+		m.task = new DigTunnelTask(m.h.kit, TunnelPlanner.Mode.FLAT, TunnelPlanner.Dir.EAST, 2, 1, Set.of(), ItemMatcher.ANY);
+		assertTrue(m.h.start(m.task).isOk());
+
+		m.finish(600);
+		m.h.ticks(m.c.serverDelay);
+
+		assertEquals(2, m.c.sent.stream().filter(op -> op.contains("use torch")).count(), m.c.sent.toString());
+		assertTrue(m.c.serverBlock(first).isAir());
+		assertTrue(m.c.clientBlock(first).isAir());
+		assertTrue(m.c.serverBlock(second).is(Blocks.TORCH));
+	}
 }

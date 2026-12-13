@@ -359,6 +359,11 @@ public final class FakeClient {
 		blocks.refuse(clicked);
 	}
 
+	/** 撤銷 {@link #refuse}：伺服器之後處理到的、點在這一格上的操作照常接受(只拒絕其中一下時用)。 */
+	public void allow(BlockPos clicked) {
+		blocks.allow(clicked);
+	}
+
 	/** 伺服器自己關掉開著的畫面並通知客戶端(例如別的外掛或指令關的)，這個 tick 生效。 */
 	public void serverClosesScreen() {
 		chests.serverCloses();
