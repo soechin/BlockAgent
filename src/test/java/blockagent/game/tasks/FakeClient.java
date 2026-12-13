@@ -472,10 +472,16 @@ public final class FakeClient {
 		chests.station(pos, Blocks.SMITHING_TABLE, (id, items) -> new net.minecraft.world.inventory.SmithingMenu(id, items), chests.smithingResult, 0, 1, 2);
 	}
 
-	/** 在這一格放一座書台，上面擺著這本書(按右鍵開原版的 {@code LecternMenu}，書在它唯一的一格；翻頁沒有做)。 */
+	/**
+	 * 在這一格放一座書台，上面擺著這本書({@code has_book=true}，按右鍵開原版的 {@code LecternMenu}，書在它唯一的一格；翻頁沒有做)。
+	 * 書是空的就是空書台({@code has_book=false})：原版 {@code LecternBlock.useWithoutItem} 這時不開畫面，這裡也不開。
+	 */
 	public void lectern(BlockPos pos, ItemStack book) {
 		var shelf = new net.minecraft.world.SimpleContainer(book);
-		chests.station(pos, Blocks.LECTERN, (id, items) -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
+		if (!book.isEmpty()) {
+			chests.station(pos, Blocks.LECTERN, (id, items) -> new net.minecraft.world.inventory.LecternMenu(id, shelf, new net.minecraft.world.inventory.SimpleContainerData(1)));
+		}
+		block(pos, Blocks.LECTERN.defaultBlockState().setValue(net.minecraft.world.level.block.LecternBlock.HAS_BOOK, !book.isEmpty()));
 	}
 
 	/** 伺服器認得這些釀造配方(原版的 {@code BrewingRecipe})；客戶端的瓶子格與藥材格放得進什麼跟著換(見 {@link #sendRecipes})。 */

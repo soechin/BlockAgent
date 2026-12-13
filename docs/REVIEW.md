@@ -32,12 +32,6 @@
 
 - [ ] **R134. 離線替身和原版不一樣的地方，會讓流程測試的結論失真**
   - **容器的驗收待決定**　拿掉 `MenuSettle` 時 `CraftTaskFlowTest` 會失敗，但只失敗在點擊的時間線，結案與數量都對；舊替身也是這樣。`CraftTask` 不等時一批點擊在同一個 tick 送出，回應一起到，撞不上整包重送；有 `MenuSettle` 時兩次放料隔兩個 tick，第一次的回應整包重送會暫時蓋掉第二次的預測，它等到重送停了才往下做(`FakeChestsTest` 驗了這個時序)。延遲 6 tick 以上時拿掉它改成等不到產物格(R138)。這條驗收照字面已經成立，要不要改成驗別的由使用者決定。
-  - **佈置和原版矛盾的案例**
-    - `FakeClient.lectern` 放的是 `has_book=false` 的書台卻打得開(`LecternBlock.useWithoutItem` 這時不開畫面，`ActionTools` 也先看 `HAS_BOOK`)。
-    - `aSignSomeoneElseIsEditingDoesNotOpen` 拿隨機 UUID 當編輯者，原版 `SignBlockEntity.tick` 找不到那個玩家就清掉；替身的告示牌與編輯畫面都不 tick。
-  - **斷言驗的不是正式程式，或太鬆**
-    - `RangedHuntFlowTest` 開闊地案例只看第一次揮劍前沒被打中，箭自己射偏也會過；補上閃箭真的發生(戰術紀錄)與結案時的血量。
-    - `DepositTaskFlowTest.walksOverABankToTheChestsAStepAtATime` 的堤頂高度與每 tick 位移驗的是替身的走法；`WriteSignTaskFlowTest` 連兩個 `startsWith`，前一個是後一個的前綴。
   - **釣魚、動物與站台的世界**
     - `FakeFishing` 的浮標沒有隨機初速；漁獲直接進背包，沒有掉在地上的物品。`FishTask` 漁獲被擋住時走過去撿的分支離線測不到，`givesUpOnACatchThatNeverArrivesAndCastsAgain`、`afterGivingUpTheLastCatchAtTimeUpItDoesNotCastAgain` 等滿 200 tick 才重拋的時間線只在替身成立。
     - 動物沒有繁殖(愛心、配對、生出幼崽)，`LivestockTask` 的繁殖沒有離線案例；攻擊沒有橫掃，宰殺時留下的動物不受傷驗不到；剪毛等掉落物落在正下方，原版會噴出去(`UseEntityTask` 註解記的羊毛掉到羊另一側重現不了)。

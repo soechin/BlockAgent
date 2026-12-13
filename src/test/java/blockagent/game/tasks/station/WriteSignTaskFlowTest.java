@@ -27,9 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真正的 {@link WriteSignTask} 不進遊戲從開工跑到結案：石地上一塊自己的橡木告示牌，正面朝西(朝著玩家)。
  * 編輯畫面由伺服器開、文字由伺服器改(見 {@link FakeClient#sign})。
  * <p>
- * 這裡驗站著就寫得到的那面不走路、背面要先繞過去、打不開編輯畫面時不重按、開工前檢查。
- * {@code aSignSomeoneElseIsEditingDoesNotOpen} 拿不存在的玩家當編輯者，替身的告示牌不 tick 才留得住(原版會清掉)，驗的其實是「打不開就失敗」；
- * 繞到背面的 tick 是替身的走法。放下時自動開的編輯畫面、去掉格式碼、上蠟與別人的告示牌拒寫由遊戲情境 {@code write_sign_and_book} 守。
+ * 這裡驗站著就寫得到的那面不走路、背面要先繞過去、打不開編輯畫面時不重按(右鍵送出時剛好被上蠟)、開工前檢查(上了蠟、牆上告示牌的背面)。
+ * 別人正在編輯要有另一個在旁邊的玩家(原版 {@code SignBlockEntity.tick} 找不到編輯者就清掉)，替身只有一個玩家，不做。
+ * 繞到背面的 tick 是替身的走法。放下時自動開的編輯畫面、去掉格式碼與別人的告示牌拒寫由遊戲情境 {@code write_sign_and_book} 守。
  */
 class WriteSignTaskFlowTest {
 	private static final BlockPos SIGN = new BlockPos(3, 64, 0);
@@ -51,7 +51,6 @@ class WriteSignTaskFlowTest {
 		Event done = p.write(SignTextSlot.FRONT, "Iron vein at 120,16,-40", 100);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=write_sign pos=3,64,0 side=front phase=confirm "), done.text());
 		assertTrue(done.text().startsWith("task=write_sign pos=3,64,0 side=front phase=confirm lines=2 wrapped=true "),
 			"一行寫不下，在字詞間折成兩行；位置與哪一面只寫一次：" + done.text());
 		// 伺服器開正面的編輯畫面，填好關掉就送出(原版 AbstractSignEditScreen.removed)；伺服器收下後同步回來才結案
@@ -77,17 +76,35 @@ class WriteSignTaskFlowTest {
 	}
 
 	@Test
-	void aSignSomeoneElseIsEditingDoesNotOpen() {
+	void aSignWaxedJustAsItIsUsedDoesNotOpen() {
 		Post p = new Post();
-		p.sign.setAllowedPlayerEditor(java.util.UUID.randomUUID());
+		assertTrue(WriteSignTask.start(p.h.kit, p.h.runner, p.c.mc, SIGN, SignTextSlot.FRONT, "Welcome", false).isOk());
+		p.h.tick();
+		// 右鍵送出的同一 tick 有人替它上了蠟：伺服器的方塊實體改了，同步給客戶端(原版 setWaxed 之後 sendBlockUpdated)
+		p.sign.setWaxed(true);
+		((SignBlockEntity) p.c.level.getBlockEntity(SIGN)).setWaxed(true);
 
-		Event failed = p.write(SignTextSlot.FRONT, "Welcome", 100);
+		Event failed = p.finish(100);
 
-		// 原版 SignBlock.useWithoutItem：別人正在編輯時伺服器不開編輯畫面
+		// 原版 SignBlock.useWithoutItem：上了蠟的伺服器不開編輯畫面；任務等不到畫面就失敗，不重按
 		assertEquals("task_failed", failed.type(), failed.text());
 		assertTrue(failed.text().contains("| the sign did not open for editing | hint=it may be waxed, or someone else is editing it"), failed.text());
 		assertEquals(List.of("t1 use air on 3, 64, 0 west"), p.c.sent);
 		assertEquals(List.of("", "", "", ""), lines(p.sign, SignTextSlot.FRONT));
+	}
+
+	@Test
+	void aWaxedSignIsRefusedBeforeStarting() {
+		Post p = new Post();
+		p.sign.setWaxed(true);
+		((SignBlockEntity) p.c.level.getBlockEntity(SIGN)).setWaxed(true);
+
+		ToolResult r = WriteSignTask.start(p.h.kit, p.h.runner, p.c.mc, SIGN, SignTextSlot.FRONT, "Welcome", false);
+
+		// 客戶端看得到上了蠟(原版的方塊實體資料帶著 is_waxed)：開工前就擋下，不走路、不按
+		assertTrue(r.text().startsWith("ERR INVALID_ARGUMENT pos=3,64,0 side=front block=oak_sign | this sign is waxed and can no longer be edited | "), r.text());
+		assertFalse(p.h.runner.hasActiveTask());
+		assertEquals(List.of(), p.c.sent);
 	}
 
 	/** 牆上的告示牌只有正面：要寫背面在開工前就回參數錯誤，不走路、什麼都不送。 */
@@ -131,6 +148,10 @@ class WriteSignTaskFlowTest {
 
 		Event write(SignTextSlot side, String text, int limit) {
 			assertTrue(WriteSignTask.start(h.kit, h.runner, c.mc, SIGN, side, text, false).isOk());
+			return finish(limit);
+		}
+
+		Event finish(int limit) {
 			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
 			assertFalse(h.runner.hasActiveTask(), "sent=" + c.sent);
 			return h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).findFirst().orElseThrow();
