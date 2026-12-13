@@ -349,6 +349,11 @@ public final class FakeClient {
 
 	// ---- 伺服器 ----
 
+	/** 伺服器那份背包裡有幾個這種東西(容器點擊沒照客戶端的預測時，兩邊會不同；見 {@link FakeChests})。 */
+	public int serverCount(Item item) {
+		return chests.serverCount(item);
+	}
+
 	/** 伺服器拒絕之後點在這一格上的操作：自己的世界不改，照樣回送那兩格與 ack。 */
 	public void refuse(BlockPos clicked) {
 		blocks.refuse(clicked);

@@ -251,6 +251,16 @@ final class FakeChests {
 		return stand.slots;
 	}
 
+	/** 伺服器那份背包裡有幾個這種東西；伺服器沒有另一份(兩邊已經一樣)時就是客戶端的數量。 */
+	int serverCount(net.minecraft.world.item.Item item) {
+		Inventory inventory = server == null ? c.inventory : server.inventory;
+		int n = 0;
+		for (int i = 0; i < inventory.getContainerSize(); i++) {
+			if (inventory.getItem(i).is(item)) n += inventory.getItem(i).getCount();
+		}
+		return n;
+	}
+
 	boolean has(BlockPos pos) {
 		return stations.containsKey(pos);
 	}
