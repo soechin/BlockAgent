@@ -121,6 +121,7 @@
   - `PenDoor` 關門後比對開工時在欄內的動物，將逃出的帶回。涵蓋進門時牛往外走、出門時羊貼在柵欄角落兩種情況。
   - 門口的動物也會讓人出不了欄：門內那格有不讓開的羊時，人被牠頂到門旁的柵欄上，往前擠滿 `PenDoor.DOORWAY_MAX_TICKS` 後以 `PATH_BLOCKED`、`phase=exit` 結案(離線重現 `LivestockTaskFlowTest.aSheepThatWillNotLeaveTheInnerDoorwayCellIsLoggedAsTouching`，劇本每 tick 把羊放回門內那格；原版的羊會被人推開，真遊戲裡多常這樣沒有量過)。`livestock_shear_5x5` 曾在 10 倍速下以同樣的結案失敗，原因當時沒有記錄。再發時看行動記錄的 `gate_blocked`：羊不在門格裡，`animals_in_gate` 是 0，要看 `animals_touching`。
   - `herd_resumes_after_takeover` 曾回報帶進 2 隻，隨後伺服器查到羊不在欄內；情境失敗時會印出當次行動記錄。
+  - `herd_resumes_after_takeover` 只在任務沒做完或羊不在欄內時印行動記錄；`brought` 數量不對、柵欄門沒關、人沒出欄而失敗時不會印。處理這一項時改成任何一條驗收沒過都印。
   - **驗收**　進出欄都能找回逃出的動物，`livestock_cull_keeps_breeders` 連續 25 次通過。
 
 - [ ] **R102. 挖掘被伺服器退回後遺失所有權**
