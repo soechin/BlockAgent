@@ -283,6 +283,90 @@ class RouteSearchTest {
 		return g;
 	}
 
+	/** 河谷：指定高度時走下谷底再爬上對岸、不搭橋橫越；只給水平位置時，谷中央那一欄走到谷底就算到。 */
+	@Test
+	void valleyWithAndWithoutHeight() {
+		Run farRim = run(valley(), 0, 1, 0, new Goal.Block(40, 1, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.REACHED, farRim.status());
+		assertEquals(0, farRim.changes(), "有坡可走就不搭橋");
+		assertTrue(farRim.result().steps().stream().anyMatch(st -> st.toY() == VALLEY_FLOOR), "走谷底過去");
+
+		Run column = run(valley(), 0, 1, 0, new Goal.Column(20, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.REACHED, column.status());
+		assertEquals(0, column.changes());
+		assertEquals(VALLEY_FLOOR, lastStep(column).toY(), "只給水平位置時走到谷底那一欄");
+
+		Run floor = run(valley(), 0, 1, 0, new Goal.Block(20, VALLEY_FLOOR, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.REACHED, floor.status());
+		assertEquals(0, floor.changes());
+		assertEquals(VALLEY_FLOOR, lastStep(floor).toY(), "指定高度就到那個高度");
+
+		// 指定谷中央、和兩岸同高的懸空位置(離谷底 6 格、離岸 10 格)：要自己搭過去，預算內找不到時不能說成無路
+		Run midAir = run(valley(), 0, 1, 0, new Goal.Block(20, 1, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertTrue(midAir.status() == SearchResult.Status.REACHED || midAir.status() == SearchResult.Status.BUDGET_EXHAUSTED,
+			midAir.status().toString());
+		System.out.printf(Locale.ROOT, "[valley] far_rim wait=%d steps=%d | column wait=%d steps=%d | mid_air %s wait=%d p2=%d plc=%d%n",
+			farRim.rounds(), farRim.result().steps().size(), column.rounds(), column.result().steps().size(), midAir.status(),
+			midAir.rounds(), midAir.result().stats().phase2Expanded(), midAir.result().placeCount());
+	}
+
+	private static final int VALLEY_FLOOR = -5;
+
+	private static PathStep lastStep(Run r) {
+		return r.result().steps().get(r.result().steps().size() - 1);
+	}
+
+	/** x=10–30 一道沿 z 延伸 80 格的河谷：兩岸一格一階往下，谷底比兩岸低 6 格。 */
+	private static SyntheticGrid valley() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -40);
+		for (int x = 10; x <= 30; x++) {
+			int depth = Math.min(6, Math.min(x - 9, 31 - x));
+			g.fill(x, 1 - depth, -40, x, 0, 40, Cell.AIR);
+		}
+		return g;
+	}
+
+	/**
+	 * 終界的兩座島中間隔著虛空。對岸已載入、材料夠：指定高度或只給水平位置都搭橋過去；材料不夠就說缺材料。
+	 * 對岸還沒載入：固定目的地的走法不往看不到的地方搭橋，照實回報未載入。
+	 */
+	@Test
+	void voidGapWithAndWithoutHeight() {
+		for (Goal goal : List.of(new Goal.Block(25, 1, 0), new Goal.Column(25, 0))) {
+			Run enough = run(twoIslands(false), 0, 1, 0, goal, PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+			assertEquals(SearchResult.Status.REACHED, enough.status(), goal.toString());
+			assertEquals(9, enough.result().placeCount(), goal + " 只補缺口那 9 格");
+
+			Run tooFew = run(twoIslands(false), 0, 1, 0, goal, PathRules.FREE, 3, SearchConfig.defaults(), ROUND);
+			assertEquals(SearchResult.Status.MISSING_MATERIALS, tooFew.status(), goal.toString());
+			assertTrue(tooFew.result().steps().isEmpty(), "材料不夠就不搭半截");
+
+			Run unseen = run(twoIslands(true), 0, 1, 0, goal, PathRules.FREE.approach(true), 64, SearchConfig.defaults(), ROUND);
+			// 走到這一側的島邊為止(那幾步回得來)，之後從島邊再算就照實回報未載入
+			assertEquals(SearchResult.Status.PARTIAL, unseen.status(), goal.toString());
+			assertEquals(0, unseen.changes(), goal + " 不往沒載入的虛空搭橋");
+			PathStep edge = lastStep(unseen);
+			assertTrue(edge.toX() <= 10 && edge.toY() == 1, "停在這一側的島上：" + edge);
+			Run atEdge = run(twoIslands(true), edge.toX(), edge.toY(), edge.toZ(), goal, PathRules.FREE.approach(true), 64,
+				SearchConfig.defaults(), ROUND);
+			assertEquals(SearchResult.Status.CHUNK_UNLOADED, atEdge.status(), goal.toString());
+			assertTrue(atEdge.result().steps().isEmpty(), goal + " 島邊再算也不搭橋");
+			System.out.printf(Locale.ROOT, "[void-gap] %s enough wait=%d | too_few wait=%d | unseen wait=%d steps=%d then wait=%d%n", goal,
+				enough.rounds(), tooFew.rounds(), unseen.rounds(), unseen.result().steps().size(), atEdge.rounds());
+		}
+	}
+
+	/** 兩座懸空的島(x=-5–10 與 x=20–30)，中間 9 格虛空；{@code farUnloaded} 時 x ≥ 16 都還沒載入。 */
+	private static SyntheticGrid twoIslands(boolean farUnloaded) {
+		SyntheticGrid g = new SyntheticGrid().floor(-5, -5, 10, 5, 0).floor(20, -5, 30, 5, 0);
+		if (farUnloaded) {
+			for (int x = 16; x <= 32; x++) {
+				for (int z = -8; z <= 8; z++) g.unloadColumn(x, z, -8, 8);
+			}
+		}
+		return g;
+	}
+
 	/** 圍牆裡的地板比外面高一格：兩格高的圍牆(從外面算)，門在沿牆 {@code gateAt} 格外，門口有一階台階。 */
 	private static SyntheticGrid raisedYard(int gateAt) {
 		SyntheticGrid g = field();

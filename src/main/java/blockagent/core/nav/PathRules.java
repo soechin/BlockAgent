@@ -34,6 +34,12 @@ public record PathRules(boolean breaks, boolean places, boolean sprints, int max
 		return new PathRules(breaks, places, sprints, Math.max(maxFall, blocks), cheapScaffold, portals, approach);
 	}
 
+	/** 摔落上限收緊到最多 {@code blocks} 格。 */
+	public PathRules fallAtMost(int blocks) {
+		int limit = maxFall == DEFAULT_FALL ? blocks : Math.min(maxFall, blocks);
+		return new PathRules(breaks, places, sprints, limit, cheapScaffold, portals, approach);
+	}
+
 	public PathRules cheapScaffold(boolean cheap) {
 		return new PathRules(breaks, places, sprints, maxFall, cheap, portals, approach);
 	}

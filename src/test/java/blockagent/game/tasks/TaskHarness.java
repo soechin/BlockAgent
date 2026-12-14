@@ -20,6 +20,7 @@ import blockagent.game.act.Hands;
 import blockagent.game.act.Moves;
 import blockagent.game.act.Occupancy;
 import blockagent.game.nav.FakeNav;
+import blockagent.game.nav.Nav;
 import blockagent.game.nav.Walks;
 import blockagent.game.scan.BlazeWatch;
 import blockagent.game.scan.BurnEdges;
@@ -75,14 +76,31 @@ public final class TaskHarness {
 	private boolean reflexActive;
 	private boolean reflexPausedTask;
 
+	/** 用正式導航跑任務流程時，拿骨架的零件建出導航。 */
+	@FunctionalInterface
+	public interface NavFactory {
+		Nav create(Claims claims, Body body, Hands hands, RuleGuard guard, OwnershipTracker tracker, ActionLog log);
+	}
+
+	/** 任務推進之後、按鍵送出之前要做的事(接了正式導航時在這裡推進它)。 */
+	public Runnable afterTasks = () -> { };
+
 	public TaskHarness() {
+		this(null);
+	}
+
+	/** {@code realNav} 不是 null 時，任務走的是它建出來的導航，{@link #nav} 這個腳本化的替身不會被用到。 */
+	public TaskHarness(NavFactory realNav) {
 		Config config = new Config();
 		ActionLog log = new ActionLog();
 		ledger = new OwnershipLedger();
 		RuleGuard guard = new RuleGuard(session, naturalBlocks(), ledger, () -> tick, this::policy, this::taskId, log, events, problems::add);
 		OwnershipTracker tracker = new OwnershipTracker(ledger, guard, () -> tick, events, this::taskEvents, _ -> { }, _ -> { });
 		Occupancy busy = new Occupancy();
-		Walks walks = new Walks(nav, () -> tick, claims);
+		Body body = new Body(claims);
+		Hands hands = new Hands(() -> _ -> false, List::of, () -> false, busy, () -> tick, claims);
+		Nav walker = realNav == null ? nav : realNav.create(claims, body, hands, guard, tracker, log);
+		Walks walks = new Walks(walker, () -> tick, claims);
 		// 轉頭前的鉤子是全域的(正式由 Agent 設)：接到這個骨架上，否則會留著別的測試設的那一個
 		Moves.beforeAim(() -> {
 			claims.need(Channel.LOOK);
@@ -92,8 +110,8 @@ public final class TaskHarness {
 			claims.need(Channel.LOOK);
 			return walks.isCurrent(holder, version);
 		});
-		kit = new Kit(() -> tick, config, claims, new Body(claims), new Hands(() -> _ -> false, List::of, () -> false, busy, () -> tick, claims), busy,
-			new Attack(new AttackConfirm(), log, () -> tick), new ArcheryLog(log), new FillCommands(() -> tick), nav, walks,
+		kit = new Kit(() -> tick, config, claims, body, hands, busy,
+			new Attack(new AttackConfirm(), log, () -> tick), new ArcheryLog(log), new FillCommands(() -> tick), walker, walks,
 			guard, tracker, log, events, new Observation(() -> tick, guard, events, log, () -> "", () -> 0),
 			new DangerZones(), new BurnEdges(), new BlazeWatch(), new SwingWatch(), new Carryover(), () -> false);
 		runner = new TaskRunner(kit, new World(), session, new IdleTracker(() -> tick * 50, 60_000), problems::add, () -> "");
@@ -138,6 +156,7 @@ public final class TaskHarness {
 		tick++;
 		beforeTick.run();
 		runner.tick(client);
+		afterTasks.run();
 		// 與 Agent 的 tick 結尾相同：這一 tick 要按的移動鍵一次按下，沒人要的放開
 		if (client != null) kit.body.commit(client);
 	}

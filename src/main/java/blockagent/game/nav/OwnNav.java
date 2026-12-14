@@ -120,6 +120,11 @@ public final class OwnNav implements Nav {
 	private int returnBudgetLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
 	/** 最近一次搜尋裡各種搜尋各做了多少。 */
 	private RouteSearch.Tally lastTally;
+	/** 這次搜尋從哪個 tick 開始算；最近一次搜尋算了幾個 tick 才有結果。 */
+	private long searchBeganClock;
+	private long lastSearchTook;
+	/** 併在一起沒有單獨記錄的搜尋裡，等最久的那一次等了幾個 tick。 */
+	private long coalescedSlowest;
 	private NavWindow searchWindow;
 	private int searchStartX, searchStartY, searchStartZ;
 	private PathRules searchRules;
@@ -485,6 +490,7 @@ public final class OwnNav implements Nav {
 			}
 			SearchResult result = searchSession.result();
 			lastTally = searchSession.tally();
+			lastSearchTook = Math.max(0, clock.getAsLong() - searchBeganClock);
 			returnBudgetLeft = Math.max(0, returnBudgetLeft - lastTally.returnTrip());
 			searchSession = null;
 			if (!adoptSearchResult(mc, result)) {
@@ -539,6 +545,7 @@ public final class OwnNav implements Nav {
 		searchScaffold = availableScaffold(mc);
 		searchConfig = buildConfig();
 		searchWindow = window;
+		searchBeganClock = clock.getAsLong();
 		searchSession = RouteSearch.start(searchWindow, searchStartX, searchStartY, searchStartZ,
 			activeGoal, searchRules, searchScaffold, searchConfig);
 	}
@@ -1042,6 +1049,7 @@ public final class OwnNav implements Nav {
 		long now = clock.getAsLong();
 		if (!important && now - lastSearchLogClock < LOG_COALESCE_INTERVAL) {
 			coalescedSearchCount++;
+			coalescedSlowest = Math.max(coalescedSlowest, lastSearchTook);
 			return;
 		}
 		lastSearchLogClock = now;
@@ -1052,7 +1060,9 @@ public final class OwnNav implements Nav {
 			.put("status", res.status().name().toLowerCase(Locale.ROOT))
 			.put("phase", res.phase());
 		if (res.phase1StopReason() != null) kv.put("p1_stop", res.phase1StopReason());
+		if (res.undiagnosed()) kv.put("undiagnosed", true);
 		kv.put("source", lastTally.source().name().toLowerCase(Locale.ROOT))
+			.put("wait", lastSearchTook)
 			.put("expanded", st.expandedNodes())
 			.put("budget", st.budget())
 			.put("len", res.steps().size())
@@ -1070,8 +1080,9 @@ public final class OwnNav implements Nav {
 		if (st.rejectedFallLimit() > 0) kv.put("rej_fall", st.rejectedFallLimit());
 		if (!res.missingDrivers().isEmpty()) kv.put("missing_driver", res.missingDrivers().toString());
 		if (coalescedSearchCount > 0) {
-			kv.put("coalesced", coalescedSearchCount);
+			kv.put("coalesced", coalescedSearchCount).put("coalesced_wait", coalescedSlowest);
 			coalescedSearchCount = 0;
+			coalescedSlowest = 0;
 		}
 		log.log(ActionLog.Source.system, "nav_search", kv.toString());
 	}
@@ -1087,8 +1098,9 @@ public final class OwnNav implements Nav {
 			.put("pos", pos.getX() + "," + pos.getY() + "," + pos.getZ())
 			.raw(out.summary());
 		if (coalescedSearchCount > 0) {
-			kv.put("coalesced", coalescedSearchCount);
+			kv.put("coalesced", coalescedSearchCount).put("coalesced_wait", coalescedSlowest);
 			coalescedSearchCount = 0;
+			coalescedSlowest = 0;
 		}
 		log.log(ActionLog.Source.system, failure ? "nav_trip_failed" : "nav_trip", kv.toString());
 	}

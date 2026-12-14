@@ -57,7 +57,9 @@ public record NavOutcome(
 			case MISSING_MATERIALS -> "insufficient scaffold materials";
 			case BUDGET_EXHAUSTED -> "search budget exhausted (" + res.stats().expandedNodes() + "/" + res.stats().budget() + ")";
 			case UNLOADED_CHUNK -> "path blocked by unloaded chunk";
-			case NO_PATH -> "no reachable path";
+			case NO_PATH -> res.undiagnosed()
+				? "no reachable path (could not tell whether a missing move or more scaffold would help: that check ran out of budget)"
+				: "no reachable path";
 			default -> r.name().toLowerCase(java.util.Locale.ROOT);
 		};
 		return new NavOutcome(goalVersion, r, "pathfinder", res.stats().expandedNodes(), res.phase(),

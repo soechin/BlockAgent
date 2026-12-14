@@ -68,6 +68,8 @@ public final class Pathfinder {
 		FOLLOW_OBSTACLES,
 		/** 第一階段已由目標端反查證明走不到：直接看能不能開闢新通道。 */
 		PHASE_ONE_CLOSED,
+		/** 同 {@link #PHASE_ONE_CLOSED}，結果不執行、只看到不到得了。 */
+		DIAGNOSTIC_CLOSED,
 		/** 一開始就開放開闢新通道，估計值乘 {@link #SECOND_PASS_WEIGHT}。 */
 		SECOND_PASS
 	}
@@ -176,6 +178,10 @@ public final class Pathfinder {
 		private final Mode mode;
 		private final boolean zeroHeuristic;
 		private final boolean singlePhaseNewPassage;
+		/** 第一階段已經另外證明走不到，從第二階段找起。 */
+		private final boolean phaseOneClosed;
+		/** 無路之後的診斷搜尋有一次沒查完。 */
+		private boolean undiagnosed;
 		private final Heuristic.Prepared heuristic;
 		/** 第二階段的施工估計；知道終點高度、進了第二階段才有。 */
 		private ConstructionEstimate construction;
@@ -230,6 +236,7 @@ public final class Pathfinder {
 			this.config = config;
 			this.zeroHeuristic = mode == Mode.EXACT || mode == Mode.EXACT_NEW_PASSAGE;
 			this.singlePhaseNewPassage = mode == Mode.EXACT_NEW_PASSAGE || mode == Mode.SECOND_PASS;
+			this.phaseOneClosed = mode == Mode.PHASE_ONE_CLOSED || mode == Mode.DIAGNOSTIC_CLOSED;
 			this.heuristic = Heuristic.prepare(goal, rules.sprints());
 			this.startH = evalH(startX, startY, startZ);
 			this.phase1Cap = config.phase1DetourCapEnabled()
@@ -250,7 +257,7 @@ public final class Pathfinder {
 				concludeNoPath(1);
 				return;
 			}
-			if (mode == Mode.PHASE_ONE_CLOSED) {
+			if (phaseOneClosed) {
 				phase1StopReason = "reverse_closed";
 				if (canEscalateToPhase2()) beginPhase(2);
 				else concludeNoPath(1);
@@ -266,8 +273,7 @@ public final class Pathfinder {
 			touchedUnloadedInPhase = false;
 			bestBoundaryNode = null;
 			bestBudgetNode = null;
-			if (targetPhase == 2 && construction == null
-				&& (mode == Mode.STANDARD || mode == Mode.DIAGNOSTIC || mode == Mode.PHASE_ONE_CLOSED)) {
+			if (targetPhase == 2 && construction == null && (mode == Mode.STANDARD || mode == Mode.DIAGNOSTIC || phaseOneClosed)) {
 				construction = ConstructionEstimate.prepare(grid, goal, rules, startY);
 			}
 			phaseStartH = evalH(startX, startY, startZ);
@@ -427,18 +433,19 @@ public final class Pathfinder {
 			}
 
 			// 第一階段完整搜完且沒碰到未載入邊界：看能不能升級第二階段
+			// 材料候選數上限截斷過：這個階段沒有真的搜完，不能說無路，也不能據此開闢新通道
+			if (frontierTruncated) {
+				if (phase == 1 && !singlePhaseNewPassage) phase1StopReason = "candidates_truncated";
+				finished = buildResult(SearchResult.Status.BUDGET_EXHAUSTED, phase, phase1StopReason, List.of(), 0.0, Set.of());
+				return;
+			}
+
 			if (phase == 1 && !singlePhaseNewPassage) {
 				phase1StopReason = phase1PrunedByCap ? "detour_cap" : "no_existing_path";
 				if (mode != Mode.FOLLOW_OBSTACLES && canEscalateToPhase2()) {
 					beginPhase(2);
 					return;
 				}
-			}
-
-			// 若因材料候選數上限截斷，不能宣稱證明無路，降級成預算耗盡
-			if (frontierTruncated) {
-				finished = buildResult(SearchResult.Status.BUDGET_EXHAUSTED, phase, phase1StopReason, List.of(), 0.0, Set.of());
-				return;
 			}
 
 			concludeNoPath(phase);
@@ -485,7 +492,7 @@ public final class Pathfinder {
 					.withDrivers(EnumSet.allOf(MoveKind.class))
 					.withDiagnosticRelaxation(false)
 					.withPartial(false, false);
-				beginSide(Side.DRIVERS, Mode.DIAGNOSTIC, relaxed, availableScaffold);
+				beginSide(Side.DRIVERS, diagnosticMode(), relaxed, availableScaffold);
 				return;
 			}
 			afterDriverDiagnostic();
@@ -494,10 +501,20 @@ public final class Pathfinder {
 		private void afterDriverDiagnostic() {
 			if (rej.missingMaterial > 0 && config.enableDiagnosticRelaxation()) {
 				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false);
-				beginSide(Side.MATERIALS, Mode.DIAGNOSTIC, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
+				beginSide(Side.MATERIALS, diagnosticMode(), sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
 				return;
 			}
 			finished = buildResult(SearchResult.Status.NO_PATH, noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
+		}
+
+		/** 診斷搜尋沿用主搜尋對第一階段的結論：反查已經證明走不到時，不再從第一階段找起。 */
+		private Mode diagnosticMode() {
+			return phaseOneClosed ? Mode.DIAGNOSTIC_CLOSED : Mode.DIAGNOSTIC;
+		}
+
+		/** 診斷搜尋是不是沒查完：預算用完、碰到未載入而停下時，不能拿它的「沒找到」當成「補上也沒用」。 */
+		private static boolean inconclusive(SearchResult diagnosis) {
+			return diagnosis.status() == SearchResult.Status.BUDGET_EXHAUSTED || diagnosis.status() == SearchResult.Status.CHUNK_UNLOADED;
 		}
 
 		/**
@@ -549,6 +566,8 @@ public final class Pathfinder {
 				finished = buildResult(SearchResult.Status.REACHED, 2, phase1StopReason, taken.steps(), taken.totalCost(), Set.of());
 				return;
 			}
+			// 診斷沒查完：現有驅動與材料下無路是確定的，但缺的是不是驅動或材料沒有答案，結果要帶著這個記號
+			if (inconclusive(found)) undiagnosed = true;
 			if (kind == Side.MATERIALS) {
 				finished = buildResult(reached ? SearchResult.Status.MISSING_MATERIALS : SearchResult.Status.NO_PATH,
 					noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
@@ -700,7 +719,8 @@ public final class Pathfinder {
 				rej.protectedBlock, rej.noScaffold, rej.danger, rej.unloaded,
 				rej.fallLimit, rej.missingMaterial,
 				steps.size(), breaks, places);
-			return new SearchResult(status, endedPhase, p1Reason, steps, cost, missing, stats);
+			return new SearchResult(status, endedPhase, p1Reason, steps, cost, missing,
+				undiagnosed && status == SearchResult.Status.NO_PATH, stats);
 		}
 	}
 

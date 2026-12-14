@@ -5,6 +5,9 @@ import java.util.Set;
 
 /**
  * 單次搜尋的結構化結果與診斷統計。
+ *
+ * @param undiagnosed {@link Status#NO_PATH} 時才會是 true：現有驅動與材料下無路已經確定，
+ *                    但補上驅動或材料到不到得了，診斷搜尋沒有查完(預算用完或碰到未載入)
  */
 public record SearchResult(
 	Status status,
@@ -13,6 +16,7 @@ public record SearchResult(
 	List<PathStep> steps,
 	double totalCost,
 	Set<MoveKind> missingDrivers,
+	boolean undiagnosed,
 	SearchStats stats
 ) {
 	public enum Status {

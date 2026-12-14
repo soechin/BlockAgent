@@ -15,6 +15,9 @@ import java.util.function.IntUnaryOperator;
  *   <li>選出的路線有挖放、而且動手之後又往下走(或那一步本身沒有升高)時，另找一條完全不挖不放的路，
  *       成本不超過原路加上平地跑 {@link #DETOUR_ALLOWANCE_BLOCKS} 格的時間就改走它。</li>
  *   <li>預算用完而規則准許先靠近({@link PathRules#approach})時，交出一段確認回得來的部分路徑。</li>
+ *   <li>規則准許先靠近時，正向搜尋交出的部分路徑(走向未載入邊界的那一段)也要確認回得來才走：
+ *       先一步一步反著問，有一步不行就從停點另找不挖不放的回程；還是回不來就另找一條不挖不放、落差不超過一格的走法，
+ *       再不行退到已經確認的位置，一步都不能走就照未載入或預算用完回報。</li>
  * </ol>
  * 「一輪」是 {@link #ROUND_NODES} 個節點的運算量，也就是預設的每 tick 配額；排程只數節點、不讀時鐘，
  * 所以分幾次推進結果都一樣。預算用完先走一段的身分(反射與戰鬥，{@link SearchConfig#allowBudgetPartial})只做正向搜尋。
@@ -93,10 +96,19 @@ public final class RouteSearch {
 	private SearchResult candidate;
 	private Source candidateSource;
 	/** 沒有完整路線時要回報的結果(先靠近不成就照它)。 */
-	private SearchResult shortfall;
+	/** 要確認回得來才走的那一段路，以及一步都不能走時照什麼回報。 */
 	private List<PathStep> approach = List.of();
+	private SearchResult shortfall;
 	/** {@link #approach} 的前幾步已經確認反過來走得回去。 */
 	private int steppedBack;
+	/** 採用 {@link #approach} 時記成哪一種來源。 */
+	private Source approachSource = Source.APPROACH;
+	/** 這段路是走向未載入邊界的那一段：回不來時還可以另找一次落差不超過一格的走法。 */
+	private boolean mayFindGentlerRoute;
+	/** 另找的走法也不能走時，退而求其次走原路已經確認的這幾步。 */
+	private List<PathStep> verifiedPrefix = List.of();
+	/** 已經結束的回程搜尋用掉的節點數。 */
+	private int returnNodesSpent;
 
 	private SearchResult finished;
 	private Source source = Source.FORWARD;
@@ -145,7 +157,7 @@ public final class RouteSearch {
 	public Tally tally() {
 		return new Tally(source, forward.expandedNodes(), follow == null ? 0 : follow.expandedNodes(),
 			probe == null ? 0 : probe.work(), afterClosed == null ? 0 : afterClosed.expandedNodes(),
-			plain == null ? 0 : plain.expandedNodes(), returnTrip == null ? 0 : returnTrip.expandedNodes());
+			plain == null ? 0 : plain.expandedNodes(), returnNodesSpent + (returnTrip == null ? 0 : returnTrip.expandedNodes()));
 	}
 
 	/** 最多做 {@code maxNodes} 個節點的運算量；結束時回傳結果，還沒結束回傳 null。 */
@@ -205,6 +217,14 @@ public final class RouteSearch {
 		SearchResult r = forward.result();
 		if (r.status() == SearchResult.Status.REACHED) {
 			consider(r, Source.FORWARD);
+			return true;
+		}
+		if (r.status() == SearchResult.Status.PARTIAL && staged && rules.approach()) {
+			// 走向未載入邊界的那一段也要回得來才走；一步都不能走時照「未載入」或「預算用完」回報
+			boolean ranOut = r.stats().expandedNodes() >= r.stats().budget();
+			SearchResult none = withPath(r, ranOut ? SearchResult.Status.BUDGET_EXHAUSTED : SearchResult.Status.CHUNK_UNLOADED, List.of());
+			source = Source.FORWARD;
+			verifyReturn(r.steps(), none, Source.FORWARD, true);
 			return true;
 		}
 		if (r.status() != SearchResult.Status.BUDGET_EXHAUSTED || !staged) {
@@ -326,13 +346,27 @@ public final class RouteSearch {
 
 	/** 沒有完整路線、也證明不了無路：規則准許就先安全靠近，否則照 {@code result} 回報。 */
 	private void giveUp(SearchResult result, Source from) {
-		approach = rules.approach() ? forward.approachPath() : List.of();
-		if (approach.isEmpty()) {
+		List<PathStep> closer = rules.approach() ? forward.approachPath() : List.of();
+		if (closer.isEmpty()) {
 			finish(result, from);
 			return;
 		}
-		shortfall = result;
 		source = from;
+		verifyReturn(closer, result, Source.APPROACH, false);
+	}
+
+	/**
+	 * 確認 {@code path} 回得來才走：先一步一步反著問，有一步不行就從停點另找不挖不放的回程。
+	 *
+	 * @param ifNone       一步都不能走時照它回報
+	 * @param takenAs      走了(整段或前幾步)時記成哪一種來源
+	 * @param gentlerRoute 回不來時要不要另找一次落差不超過一格的走法
+	 */
+	private void verifyReturn(List<PathStep> path, SearchResult ifNone, Source takenAs, boolean gentlerRoute) {
+		approach = path;
+		shortfall = ifNone;
+		approachSource = takenAs;
+		mayFindGentlerRoute = gentlerRoute;
 		steppedBack = 0;
 		advance = this::advanceStepBack;
 	}
@@ -350,12 +384,13 @@ public final class RouteSearch {
 		}
 		if (used == left) return used;
 		// 有一步反過來走不通：從停點另找不挖不放的回程，額度整趟導航共用
-		if (config.returnNodeBudget() <= 0) {
-			finishApproach(verifiedStop());
+		int budget = config.returnNodeBudget() - returnNodesSpent;
+		if (budget <= 0) {
+			noWayBack();
 			return used + 1;
 		}
 		PathStep last = approach.get(approach.size() - 1);
-		SearchConfig cfg = config.withBudget(config.returnNodeBudget(), config.perTickNodeQuota())
+		SearchConfig cfg = config.withBudget(budget, config.perTickNodeQuota())
 			.withPartial(false, false).withDiagnosticRelaxation(false);
 		returnTrip = Pathfinder.start(grid, last.toX(), last.toY(), last.toZ(), new Goal.Block(startX, startY, startZ),
 			rules.walkOnly().approach(false), 0, cfg);
@@ -377,7 +412,46 @@ public final class RouteSearch {
 		returnTrip.step(left);
 		if (returnTrip.isDone()) {
 			boolean returns = returnTrip.result().status() == SearchResult.Status.REACHED;
-			finishApproach(returns ? approach.size() : verifiedStop());
+			returnNodesSpent += returnTrip.expandedNodes();
+			returnTrip = null;
+			if (returns) finishApproach(approach.size());
+			else noWayBack();
+		}
+		return left;
+	}
+
+	/**
+	 * 整段路確認不了回程。走向未載入邊界的那一段先另找一次不挖不放、落差不超過一格的走法
+	 * (額度同 {@link #PLAIN_DETOUR_NODES})；其餘退到已經確認的位置。
+	 */
+	private void noWayBack() {
+		int verified = verifiedStop();
+		if (!mayFindGentlerRoute) {
+			finishApproach(verified);
+			return;
+		}
+		mayFindGentlerRoute = false;
+		verifiedPrefix = List.copyOf(approach.subList(0, verified));
+		SearchConfig cfg = config.withBudget(PLAIN_DETOUR_NODES, config.perTickNodeQuota())
+			.withPartial(false, true).withDiagnosticRelaxation(false);
+		plain = Pathfinder.start(grid, startX, startY, startZ, goal, rules.walkOnly().fallAtMost(1).approach(false), 0, cfg);
+		advance = this::advanceGentlerRoute;
+	}
+
+	private int advanceGentlerRoute(int left) {
+		plain.step(left);
+		if (plain.isDone()) {
+			SearchResult r = plain.result();
+			if (r.status() == SearchResult.Status.REACHED) {
+				finish(r, Source.PLAIN_DETOUR);
+			} else if (r.status() == SearchResult.Status.PARTIAL) {
+				approach = r.steps();
+				approachSource = Source.PLAIN_DETOUR;
+				steppedBack = 0;
+				advance = this::advanceStepBack;
+			} else {
+				finishApproach(0);
+			}
 		}
 		return left;
 	}
@@ -398,13 +472,15 @@ public final class RouteSearch {
 		return 0;
 	}
 
-	/** 走 {@link #approach} 的前 {@code steps} 步；0 步就照沒有完整路線回報。 */
+	/** 走 {@link #approach} 的前 {@code steps} 步；0 步就走原路確認過的那幾步，也沒有就照 {@link #shortfall} 回報。 */
 	private void finishApproach(int steps) {
-		if (steps == 0) {
+		if (steps > 0) {
+			finish(withPath(shortfall, SearchResult.Status.PARTIAL, approach.subList(0, steps)), approachSource);
+		} else if (!verifiedPrefix.isEmpty()) {
+			finish(withPath(shortfall, SearchResult.Status.PARTIAL, verifiedPrefix), Source.FORWARD);
+		} else {
 			finish(shortfall, source);
-			return;
 		}
-		finish(withPath(shortfall, SearchResult.Status.PARTIAL, approach.subList(0, steps)), Source.APPROACH);
 	}
 
 	// ---- 收尾 ----
@@ -428,6 +504,6 @@ public final class RouteSearch {
 			b.expandedNodes(), b.phase1Expanded(), b.phase2Expanded(), b.budget(), b.maxFrontierPerCell(), b.frontierTruncated(),
 			b.rejectedProtected(), b.rejectedNoScaffold(), b.rejectedDanger(), b.rejectedUnloaded(), b.rejectedFallLimit(),
 			b.rejectedMissingMaterial(), steps.size(), breaks, places);
-		return new SearchResult(status, base.phase(), base.phase1StopReason(), steps, cost, Set.of(), stats);
+		return new SearchResult(status, base.phase(), base.phase1StopReason(), steps, cost, Set.of(), false, stats);
 	}
 }

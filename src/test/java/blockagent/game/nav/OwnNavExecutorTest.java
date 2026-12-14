@@ -1260,6 +1260,49 @@ class OwnNavExecutorTest {
 		}
 	}
 
+	/** 一道 241 格長、兩格高的牆擋在正前方：繞過去的搜尋要算 5 tick 以上。 */
+	private static void wallAcross241(FakeClient fc) {
+		fc.floor(-2, -126, 24, 126, 63, Blocks.STONE);
+		for (int z = -120; z <= 120; z++) {
+			fc.block(new BlockPos(10, 64, z), Blocks.STONE);
+			fc.block(new BlockPos(10, 65, z), Blocks.STONE);
+		}
+	}
+
+	/**
+	 * 任務身分追會動的對象時，對象每換一格、最快每 {@link Walk#REPATH_TICKS} tick 就重新下達目標，進行中的搜尋跟著丟掉。
+	 * 對象不動時這道牆繞得過去；對象在牆後每 5 tick 換一格時，搜尋永遠算不完、一條路線都不會採用。
+	 * 後半是已知缺陷的重現(docs/REVIEW.md 的尋路器條目)，修好時改成斷言有採用路線。
+	 */
+	@Test
+	void movingTargetBehindALongWallRestartsTheSearchEveryTime() {
+		try (Rig r = new Rig()) {
+			wallAcross241(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(16, 64, 0));
+			int firstRouteTick = -1;
+			for (int i = 1; i <= 200 && firstRouteTick < 0; i++) {
+				r.stepOneTick();
+				if (r.nav.routesAdopted() > 0) firstRouteTick = i;
+			}
+			System.out.printf(Locale.ROOT, "[moving-target] static target: first route at tick %d%n", firstRouteTick);
+			assertTrue(firstRouteTick > Walk.REPATH_TICKS, "不動的對象要算超過 5 tick 才有路線：" + firstRouteTick);
+		}
+		try (Rig r = new Rig()) {
+			wallAcross241(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			int ticks = 600;
+			for (int i = 0; i < ticks; i++) {
+				if (i % Walk.REPATH_TICKS == 0) r.startAsTask(walk, new Goal.Block(16, 64, (i / Walk.REPATH_TICKS) % 2));
+				r.stepOneTick();
+			}
+			assertEquals(0, r.nav.routesAdopted(), ticks + " tick 內一條路線都沒有採用");
+			assertTrue(r.fc.player.getX() < 1.5, "人還在原地：x=" + r.fc.player.getX());
+		}
+	}
+
 	/** 一道長牆擋在起點與終點之間：繞過去的搜尋要展開的節點超過一個 tick 的配額。 */
 	private static void longWallDetour(FakeClient fc) {
 		fc.floor(-2, -30, 24, 30, 63, Blocks.STONE);
