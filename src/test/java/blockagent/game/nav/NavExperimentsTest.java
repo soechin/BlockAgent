@@ -8,6 +8,7 @@ import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.Pathfinder;
 import blockagent.core.nav.ReverseProbe;
+import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
 import blockagent.game.tasks.FakeClient;
@@ -134,7 +135,7 @@ class NavExperimentsTest {
 					Goal goal = routeEnd != null ? new Goal.Block(routeEnd.getX(), routeEnd.getY(), routeEnd.getZ())
 						: new Goal.Near(start.getX() + 6, start.getY(), start.getZ(), 1);
 					SearchConfig cfg = SearchConfig.defaults();
-					Pathfinder.Session session = Pathfinder.start(grid, start.getX(), start.getY(), start.getZ(),
+					RouteSearch session = RouteSearch.start(grid, start.getX(), start.getY(), start.getZ(),
 						goal, rules, scaffold, cfg);
 
 					int ticks = 0;
@@ -152,8 +153,8 @@ class NavExperimentsTest {
 					SearchResult res = session.result();
 					mapsChecked.add(baseName);
 					System.out.printf(Locale.ROOT,
-						"[map-bench] %-48s status=%-16s phase=%d exp=%-5d ticks=%-2d ms=%.2f sec=%d cells=%d len=%d brk=%d plc=%d%n",
-						baseName, res.status(), res.phase(), res.stats().expandedNodes(), ticks,
+						"[map-bench] %-48s status=%-16s source=%-16s phase=%d exp=%-5d ticks=%-2d ms=%.2f sec=%d cells=%d len=%d brk=%d plc=%d%n",
+						baseName, res.status(), session.tally().source(), res.phase(), res.stats().expandedNodes(), ticks,
 						totalNs / 1_000_000.0, win.cachedSectionCount(), win.cachedCellCount(),
 						res.steps().size(), res.breakCount(), res.placeCount());
 
@@ -305,7 +306,7 @@ class NavExperimentsTest {
 					SearchConfig cfg = SearchConfig.defaults()
 						.withBudget(40_000, 1_000)
 						.withDetourCap(cs.enabled, cs.mult, cs.slack);
-					SearchResult res = Pathfinder.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, cfg);
+					SearchResult res = RouteSearch.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, cfg);
 					System.out.printf(Locale.ROOT,
 						"[exp1-mine] tunnelLen=%-3d cap=%-9s status=%-16s phase=%d p1stop=%-16s exp=%-5d brk=%d plc=%d%n",
 						len, cs.label, res.status(), res.phase(), String.valueOf(res.phase1StopReason()),
@@ -331,7 +332,7 @@ class NavExperimentsTest {
 					SearchConfig cfg = SearchConfig.defaults()
 						.withBudget(40_000, 1_000)
 						.withDetourCap(cs.enabled, cs.mult, cs.slack);
-					SearchResult res = Pathfinder.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 16, cfg);
+					SearchResult res = RouteSearch.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 16, cfg);
 					System.out.printf(Locale.ROOT,
 						"[exp1-cave] detour=%-4d cap=%-9s status=%-16s phase=%d p1stop=%-16s exp=%-5d brk=%d plc=%d%n",
 						detour, cs.label, res.status(), res.phase(), String.valueOf(res.phase1StopReason()),
@@ -384,7 +385,7 @@ class NavExperimentsTest {
 				PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
 					(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 				NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
-				SearchResult res = Pathfinder.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, SearchConfig.defaults());
+				SearchResult res = RouteSearch.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, SearchConfig.defaults());
 				boolean dugStorageFloor = res.steps().stream()
 					.flatMap(s -> s.changes().stream())
 					.anyMatch(c -> c.kind() == PathStep.BlockChange.ChangeKind.BREAK
@@ -430,21 +431,28 @@ class NavExperimentsTest {
 			PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
 				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 			NavWindow win = new NavWindow(fc1.level, policy, null, CellClassifier.snapshotTools(fc1.player), Map.of());
-			SearchResult res = Pathfinder.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
+			SearchResult res = RouteSearch.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
 			assertEquals(SearchResult.Status.REACHED, res.status());
 			assertEquals(1, res.phase());
 			assertEquals(0, res.breakCount(), "基地有門時不得挖天然石牆");
 			assertEquals(0, res.placeCount(), "基地有門時不得墊腳");
 
-			// 同一座基地縮小預算或卸載門口區塊 -> 絕不改挖牆
-			SearchResult tinyBudget = Pathfinder.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16,
+			// 同一座基地縮小預算或卸載門口區塊 -> 絕不改挖牆。正向預算不夠時由目標端反查接回起點，一樣走門
+			SearchResult tinyBudget = RouteSearch.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16,
 				SearchConfig.defaults().withBudget(30, 30));
-			assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tinyBudget.status());
+			assertEquals(SearchResult.Status.REACHED, tinyBudget.status());
+			assertEquals(1, tinyBudget.phase());
 			assertEquals(0, tinyBudget.breakCount());
+			assertEquals(0, tinyBudget.placeCount());
+			// 只做正向搜尋時回報預算用完，同樣不挖
+			SearchResult forwardOnly = Pathfinder.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16,
+				SearchConfig.defaults().withBudget(30, 30));
+			assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, forwardOnly.status());
+			assertEquals(0, forwardOnly.breakCount());
 
 			fc1.unload(new BlockPos(2, 64, 16));
 			NavWindow winUnloaded = new NavWindow(fc1.level, policy, null, CellClassifier.snapshotTools(fc1.player), Map.of());
-			SearchResult unloaded = Pathfinder.find(winUnloaded, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
+			SearchResult unloaded = RouteSearch.find(winUnloaded, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
 			assertEquals(1, unloaded.phase(), "門口區塊未載入時不得升級第二階段改挖牆");
 			assertEquals(0, unloaded.breakCount());
 		} finally {
@@ -461,11 +469,11 @@ class NavExperimentsTest {
 				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 			NavWindow win = new NavWindow(fc2.level, policy, null, CellClassifier::handBreakTicks, Map.of());
 
-			SearchResult enough = Pathfinder.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 5, SearchConfig.defaults());
+			SearchResult enough = RouteSearch.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 5, SearchConfig.defaults());
 			assertEquals(SearchResult.Status.REACHED, enough.status());
 			assertEquals(4, enough.placeCount());
 
-			SearchResult shortMat = Pathfinder.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 3, SearchConfig.defaults());
+			SearchResult shortMat = RouteSearch.find(win, 0, 64, 0, new Goal.Block(5, 64, 0), PathRules.FREE, 3, SearchConfig.defaults());
 			assertEquals(SearchResult.Status.MISSING_MATERIALS, shortMat.status());
 			assertTrue(shortMat.steps().isEmpty());
 		} finally {
@@ -603,7 +611,7 @@ class NavExperimentsTest {
 			PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
 				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 			NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
-			return Pathfinder.find(win, 2, 64, 0, new Goal.Block(4, 65, 0), PathRules.FREE, 0, cfg);
+			return RouteSearch.find(win, 2, 64, 0, new Goal.Block(4, 65, 0), PathRules.FREE, 0, cfg);
 		} finally {
 			FakeClient.release();
 		}
@@ -631,7 +639,7 @@ class NavExperimentsTest {
 			PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
 				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 			NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
-			return Pathfinder.find(win, 1, 64, 0, new Goal.Block(3, 64, 0), PathRules.FREE, 0, cfg);
+			return RouteSearch.find(win, 1, 64, 0, new Goal.Block(3, 64, 0), PathRules.FREE, 0, cfg);
 		} finally {
 			FakeClient.release();
 		}
@@ -650,7 +658,7 @@ class NavExperimentsTest {
 				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
 			for (int i = 0; i < 3; i++) {
 				NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
-				Pathfinder.find(win, 0, 64, 10, new Goal.Block(20, 64, 10), PathRules.FREE, 8, SearchConfig.defaults());
+				RouteSearch.find(win, 0, 64, 10, new Goal.Block(20, 64, 10), PathRules.FREE, 8, SearchConfig.defaults());
 			}
 		} finally {
 			FakeClient.release();
@@ -740,6 +748,7 @@ class NavExperimentsTest {
 			o.get("sprints").getAsBoolean(),
 			o.get("maxFall").getAsInt(),
 			o.get("cheapScaffold").getAsBoolean(),
-			o.get("portals").getAsBoolean());
+			o.get("portals").getAsBoolean(),
+			false);
 	}
 }

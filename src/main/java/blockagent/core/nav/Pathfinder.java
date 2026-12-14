@@ -20,6 +20,7 @@ import java.util.Set;
  *   <li>狀態為 {@code (x, y, z, scaffoldUsed)}，同一格依 Pareto 支配保留不輸彼此的候選。</li>
  *   <li>支援每次呼叫推進固定節點數({@link Session#step(int)})，也可一口氣跑到結束({@link Session#runToCompletion()})。</li>
  * </ul>
+ * 任務的算路走 {@link RouteSearch}：它在這個搜尋之外另排沿障礙物的搜尋、目標端反查與修整或繞路的比較。
  */
 public final class Pathfinder {
 	private static final double EPS = 1e-9;
@@ -28,12 +29,47 @@ public final class Pathfinder {
 	 */
 	private static final int DIAGNOSTIC_EXTRA_SCAFFOLD = 64;
 
-	/** 無路之後接著跑的診斷搜尋種類。 */
-	private enum Diagnostic {
-		/** 放寬成全部驅動，看是不是缺驅動。 */
+	/**
+	 * 第二階段第二次嘗試的估計值倍數(實測調校：{@code RouteSearchTest} 的墊高與山邊搭橋場景，
+	 * 原估計值乘 5 在 3,000 個節點內找得到比「照施工估計」更省材料的路；乘 1 時搜不完)。
+	 */
+	static final double SECOND_PASS_WEIGHT = 5.0;
+	/** 第二階段第二次嘗試最多多展開幾個節點(實測調校，同上一項：等於最多多等 6 tick)。 */
+	static final int SECOND_PASS_NODES = 3_000;
+
+	/**
+	 * 第二階段先照下界版的估計值展開幾個節點，還沒找到才換成施工估計(實測調校：{@code NavExperimentsTest} 的坍塌礦道，
+	 * 落石 1、2、4 格時下界版在第二階段不到 350 個節點就找到「只清落石、接回礦道」的最便宜路線，
+	 * 直接用施工估計則會鑿穿正上方儲藏室的地板；取 1,000 個留餘裕，代價是純垂直施工多等 2 tick)。
+	 */
+	static final int PHASE_TWO_EXACT_NODES = 1_000;
+
+	/** 主搜尋之外接著跑的附屬搜尋種類。 */
+	private enum Side {
+		/** 無路之後放寬成全部驅動，看是不是缺驅動。 */
 		DRIVERS,
-		/** 多給墊腳材料，看是不是缺材料。 */
-		MATERIALS
+		/** 無路之後多給墊腳材料，看是不是缺材料。 */
+		MATERIALS,
+		/** 往上蓋的路找到之後，換一種估計值再找一次，看有沒有更便宜的。 */
+		SECOND_PASS
+	}
+
+	/** 這一次搜尋的做法。 */
+	enum Mode {
+		/** 兩階段：先只用既有通道與局部修整，上限內搜完無路才開闢新通道。 */
+		STANDARD,
+		/** 同 {@link #STANDARD}，結果不執行、只看到不到得了，所以找到路之後不再找更便宜的。 */
+		DIAGNOSTIC,
+		/** 估計值一律為 0 的兩階段搜尋(離線對照用)。 */
+		EXACT,
+		/** 估計值一律為 0、一開始就開放開闢新通道(離線對照用)。 */
+		EXACT_NEW_PASSAGE,
+		/** 只做第一階段，沿著障礙物的移動提前展開；只用來找完整路線，它的排序不能拿來判定無路或選停點。 */
+		FOLLOW_OBSTACLES,
+		/** 第一階段已由目標端反查證明走不到：直接看能不能開闢新通道。 */
+		PHASE_ONE_CLOSED,
+		/** 一開始就開放開闢新通道，估計值乘 {@link #SECOND_PASS_WEIGHT}。 */
+		SECOND_PASS
 	}
 
 	private Pathfinder() {
@@ -42,7 +78,13 @@ public final class Pathfinder {
 	/** 建立可分次推進的搜尋工作階段。 */
 	public static Session start(NavGrid grid, int startX, int startY, int startZ,
 								Goal goal, PathRules rules, int availableScaffold, SearchConfig config) {
-		return new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), config, false, false);
+		return new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), config, Mode.STANDARD);
+	}
+
+	/** 照 {@code mode} 的做法建立搜尋({@link RouteSearch} 排程用)。 */
+	static Session start(NavGrid grid, int startX, int startY, int startZ,
+						 Goal goal, PathRules rules, int availableScaffold, SearchConfig config, Mode mode) {
+		return new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), config, mode);
 	}
 
 	/** 一次性搜尋(離線測試便利方法)。 */
@@ -59,7 +101,8 @@ public final class Pathfinder {
 										SearchConfig config, boolean allowNewPassage) {
 		SearchConfig noCap = config.withDetourCap(false, 1.0, Double.POSITIVE_INFINITY)
 			.withDiagnosticRelaxation(false);
-		Session s = new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), noCap, true, allowNewPassage);
+		Session s = new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), noCap,
+			allowNewPassage ? Mode.EXACT_NEW_PASSAGE : Mode.EXACT);
 		return s.runToCompletion();
 	}
 
@@ -78,11 +121,11 @@ public final class Pathfinder {
 		final boolean arrivedOnSolid;
 		/** 走到這裡的路上有沒有挖放或超過一格的墜落：有的話走過去不一定回得來。 */
 		final boolean committed;
-		/** 離線實驗用：排序時從 f 扣掉的量({@link StepBias} 沿路累計)，不影響路線成本。 */
-		double bias;
+		/** 排序時從 f 扣掉的量({@link Mode#FOLLOW_OBSTACLES} 沿路累計)，不影響路線成本。 */
+		final double bias;
 
 		Node(int x, int y, int z, int scaffoldUsed, double g, double h, long seq,
-			 Node parent, PathStep via, boolean arrivedOnSolid) {
+			 Node parent, PathStep via, boolean arrivedOnSolid, double bias) {
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -94,6 +137,7 @@ public final class Pathfinder {
 			this.parent = parent;
 			this.via = via;
 			this.arrivedOnSolid = arrivedOnSolid;
+			this.bias = bias;
 			this.committed = parent != null && (parent.committed || !via.changes().isEmpty() || via.fromY() - via.toY() > 1);
 		}
 	}
@@ -106,17 +150,22 @@ public final class Pathfinder {
 		return Long.compare(a.seq, b.seq);
 	};
 
+	/**
+	 * (x, y, z) 這個站位旁邊有沒有障礙物：四個正方向裡有一格的腳與頭兩格都被擋住。
+	 * 矮坎、半磚這些一步跨得上去的不算。
+	 */
+	static boolean besideObstacle(NavGrid grid, int x, int y, int z) {
+		return blocksBody(grid, x + 1, y, z) || blocksBody(grid, x - 1, y, z)
+			|| blocksBody(grid, x, y, z + 1) || blocksBody(grid, x, y, z - 1);
+	}
+
+	private static boolean blocksBody(NavGrid grid, int x, int y, int z) {
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		return feet.isKnown() && head.isKnown() && !feet.passable() && !head.passable();
+	}
+
 	/** 可分次推進的單次搜尋工作階段。 */
-	/** 離線實驗用的估計值替換：{@code base} 是原本的估計值。 */
-	interface HeuristicOverride {
-		double estimate(int x, int y, int z, double base);
-	}
-
-	/** 離線實驗用：這一步在展開順序上要提前多少(tick)。只改先查哪裡，路線成本照實際算。 */
-	interface StepBias {
-		double advance(PathStep step, double hFrom, double hTo);
-	}
-
 	public static final class Session {
 		private final NavGrid grid;
 		private final int startX, startY, startZ;
@@ -124,11 +173,18 @@ public final class Pathfinder {
 		private final PathRules rules;
 		private final int availableScaffold;
 		private final SearchConfig config;
+		private final Mode mode;
 		private final boolean zeroHeuristic;
 		private final boolean singlePhaseNewPassage;
 		private final Heuristic.Prepared heuristic;
-		private final HeuristicOverride heuristicOverride;
+		/** 第二階段的施工估計；知道終點高度、進了第二階段才有。 */
+		private ConstructionEstimate construction;
+		/** 第二階段已經換成施工估計(先照下界版展開 {@link #PHASE_TWO_EXACT_NODES} 個節點還沒找到)。 */
+		private boolean constructionActive;
+		/** 起點到目標的估計值(第一階段的下界版)。 */
 		private final double startH;
+		/** 這個階段根節點的估計值(第二階段用施工估計時和 {@link #startH} 不同)。 */
+		private double phaseStartH;
 		private final double phase1Cap;
 
 		private final ActionRules.Rejections rej = new ActionRules.Rejections();
@@ -149,36 +205,21 @@ public final class Pathfinder {
 
 		private Node bestBoundaryNode;
 		private Node bestBudgetNode;
+		/** 先安全靠近的停點：路上不挖放、沒有超過一格的墜落、比出發時更靠近目標，其中離目標最近的。 */
+		private Node bestApproachNode;
 		private SearchResult finished;
 		/** 目標的每一格都在未載入範圍：已載入的地形裡不可能到，只剩走到邊界這一種結果。 */
 		private final boolean goalBeyondLoaded;
-		/** 無路之後正在分次推進的診斷搜尋(不執行它的路徑，只用來分辨原因)。 */
-		private Session diagnostic;
-		private Diagnostic diagnosticKind;
+		/** 正在分次推進的附屬搜尋：無路之後的診斷(不執行它的路徑，只用來分辨原因)，或往上蓋的第二次嘗試。 */
+		private Session side;
+		private Side sideKind;
 		private int noPathPhase;
-		/**
-		 * 離線實驗用：預算用完時的停點改成只挑路上不挖放、沒有超過一格墜落、比出發時更靠近目標的候選，
-		 * 再從裡面挑離目標最近的。
-		 */
-		boolean safeApproachStops;
-		/** 離線實驗用：不是 null 時，每一步照它的回傳值提前展開。 */
-		StepBias stepBias;
-		/** 離線實驗用：目標在未載入範圍時，不因為「輪到的節點比邊界候選差」就提前結束。 */
-		boolean noEarlyBoundaryExit;
-		/** 離線實驗用：回傳 true 的步驟不展開。 */
-		java.util.function.Predicate<PathStep> stepVeto;
+		/** 第二次嘗試還在找時，先找到的那條路。 */
+		private SearchResult firstPass;
 
 		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
-				PathRules rules, int availableScaffold, SearchConfig config,
-				boolean zeroHeuristic, boolean singlePhaseNewPassage) {
-			this(grid, startX, startY, startZ, goal, rules, availableScaffold, config, zeroHeuristic, singlePhaseNewPassage, null);
-		}
-
-		/** 離線實驗用：{@code heuristicOverride} 不是 null 時，節點的估計值改由它決定。 */
-		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
-				PathRules rules, int availableScaffold, SearchConfig config,
-				boolean zeroHeuristic, boolean singlePhaseNewPassage, HeuristicOverride heuristicOverride) {
-			this.heuristicOverride = heuristicOverride;
+				PathRules rules, int availableScaffold, SearchConfig config, Mode mode) {
+			this.mode = mode;
 			this.grid = grid;
 			this.startX = startX;
 			this.startY = startY;
@@ -187,8 +228,8 @@ public final class Pathfinder {
 			this.rules = rules;
 			this.availableScaffold = availableScaffold;
 			this.config = config;
-			this.zeroHeuristic = zeroHeuristic;
-			this.singlePhaseNewPassage = singlePhaseNewPassage;
+			this.zeroHeuristic = mode == Mode.EXACT || mode == Mode.EXACT_NEW_PASSAGE;
+			this.singlePhaseNewPassage = mode == Mode.EXACT_NEW_PASSAGE || mode == Mode.SECOND_PASS;
 			this.heuristic = Heuristic.prepare(goal, rules.sprints());
 			this.startH = evalH(startX, startY, startZ);
 			this.phase1Cap = config.phase1DetourCapEnabled()
@@ -209,6 +250,12 @@ public final class Pathfinder {
 				concludeNoPath(1);
 				return;
 			}
+			if (mode == Mode.PHASE_ONE_CLOSED) {
+				phase1StopReason = "reverse_closed";
+				if (canEscalateToPhase2()) beginPhase(2);
+				else concludeNoPath(1);
+				return;
+			}
 			beginPhase(singlePhaseNewPassage ? 2 : 1);
 		}
 
@@ -219,7 +266,12 @@ public final class Pathfinder {
 			touchedUnloadedInPhase = false;
 			bestBoundaryNode = null;
 			bestBudgetNode = null;
-			Node root = new Node(startX, startY, startZ, 0, 0.0, startH, nextSeq(), null, null, false);
+			if (targetPhase == 2 && construction == null
+				&& (mode == Mode.STANDARD || mode == Mode.DIAGNOSTIC || mode == Mode.PHASE_ONE_CLOSED)) {
+				construction = ConstructionEstimate.prepare(grid, goal, rules, startY);
+			}
+			phaseStartH = evalH(startX, startY, startZ);
+			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null, false, 0.0);
 			insertFrontier(Goal.key(startX, startY, startZ), 0, 0.0);
 			open.add(root);
 		}
@@ -236,10 +288,12 @@ public final class Pathfinder {
 			return totalExpanded;
 		}
 
-		/** 離線實驗用：還沒展開的候選裡最小的 f，也就是最佳路線成本的下界(只在照 f 排序時成立)。 */
-		double frontierMinF() {
-			Node head = open.peek();
-			return head == null ? Double.POSITIVE_INFINITY : head.f;
+		/**
+		 * 先安全靠近可以走的那一段：路上不挖放、沒有超過一格的墜落，停點站得住、准許停下，而且比出發時更靠近目標。
+		 * 規則沒有准許先靠近({@link PathRules#approach})或沒有這種停點時是空的。
+		 */
+		List<PathStep> approachPath() {
+			return bestApproachNode == null ? List.of() : reconstruct(bestApproachNode);
 		}
 
 		public int currentPhase() {
@@ -261,8 +315,8 @@ public final class Pathfinder {
 			int doneThisStep = 0;
 
 			while (doneThisStep < quota && finished == null) {
-				if (diagnostic != null) {
-					doneThisStep += advanceDiagnostic(quota - doneThisStep);
+				if (side != null) {
+					doneThisStep += advanceSide(quota - doneThisStep);
 					continue;
 				}
 				if (totalExpanded >= config.totalNodeBudget()) {
@@ -277,7 +331,7 @@ public final class Pathfinder {
 				if (isStale(cur)) continue;
 
 				// 目標整個在未載入範圍：優先佇列按 f 遞增，輪到的節點已經比邊界候選差，候選不會再被換掉
-				if (!noEarlyBoundaryExit && goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
+				if (goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
 					finished = boundaryPartial();
 					break;
 				}
@@ -292,8 +346,16 @@ public final class Pathfinder {
 
 				if (ActionRules.reaches(goal, grid.cell(cur.x, cur.y, cur.z), cur.x, cur.y, cur.z)) {
 					List<PathStep> path = reconstruct(cur);
-					finished = buildResult(SearchResult.Status.REACHED, phase, phase1StopReason, path, cur.g, Set.of());
-					break;
+					SearchResult found = buildResult(SearchResult.Status.REACHED, phase, phase1StopReason, path, cur.g, Set.of());
+					if (!beginSecondPass(found)) finished = found;
+					continue;
+				}
+
+				// 下界版在這麼多節點內沒有找到路：換成施工估計，第二階段從起點重新展開
+				if (phase == 2 && construction != null && !constructionActive && phase2Expanded >= PHASE_TWO_EXACT_NODES) {
+					constructionActive = true;
+					beginPhase(2);
+					continue;
 				}
 
 				totalExpanded++;
@@ -316,10 +378,14 @@ public final class Pathfinder {
 				if (config.allowBudgetPartial()) {
 					considerBudgetCandidate(cur);
 				}
+				// 第一階段在上限內搜完才會進第二階段，不挖放走得到的停點那時都看過了
+				if (rules.approach() && phase == 1 && mode == Mode.STANDARD) {
+					considerApproachCandidate(cur);
+				}
+				boolean curBeside = mode == Mode.FOLLOW_OBSTACLES && besideObstacle(grid, cur.x, cur.y, cur.z);
 
 				for (int i = 0; i < scratch.size(); i++) {
 					PathStep st = scratch.get(i);
-					if (stepVeto != null && stepVeto.test(st)) continue;
 					int nextUsed = cur.scaffoldUsed + st.scaffoldUsed();
 					if (nextUsed > availableScaffold) {
 						rej.missingMaterial++;
@@ -338,9 +404,12 @@ public final class Pathfinder {
 
 					// 挖放類動作的終點靠這一步改出來的地形支撐；落進水裡的終點照水裡的規則展開
 					boolean solidLand = landsOnSolid(st.kind()) && !grid.cell(st.toX(), st.toY(), st.toZ()).isWater();
-					Node next = new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand);
-					if (stepBias != null) next.bias = cur.bias + stepBias.advance(st, cur.h, nh);
-					open.add(next);
+					// 沿著障礙物、不改地形的一步：排序時免計這一步與它遠離目標的代價
+					double bias = cur.bias;
+					if (curBeside && st.changes().isEmpty() && besideObstacle(grid, st.toX(), st.toY(), st.toZ())) {
+						bias += st.costTicks() + Math.max(0.0, nh - cur.h);
+					}
+					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand, bias));
 				}
 			}
 			return finished;
@@ -360,7 +429,7 @@ public final class Pathfinder {
 			// 第一階段完整搜完且沒碰到未載入邊界：看能不能升級第二階段
 			if (phase == 1 && !singlePhaseNewPassage) {
 				phase1StopReason = phase1PrunedByCap ? "detour_cap" : "no_existing_path";
-				if (canEscalateToPhase2()) {
+				if (mode != Mode.FOLLOW_OBSTACLES && canEscalateToPhase2()) {
 					beginPhase(2);
 					return;
 				}
@@ -398,7 +467,7 @@ public final class Pathfinder {
 			}
 			// 碰過未載入邊界：已載入的範圍通常遠大於預算，搜不完不代表沒有路，先走到邊界候選再接著算。
 			// 候選比起點離目標更遠時不走(未載入的那一側背對目標，走過去多半白走)
-			if (config.allowBoundaryPartial() && bestBoundaryNode != null && bestBoundaryNode.h < startH - EPS) {
+			if (config.allowBoundaryPartial() && bestBoundaryNode != null && bestBoundaryNode.h < phaseStartH - EPS) {
 				return boundaryPartial();
 			}
 			return buildResult(SearchResult.Status.BUDGET_EXHAUSTED, phase, phase1StopReason, List.of(), 0.0, Set.of());
@@ -416,7 +485,7 @@ public final class Pathfinder {
 					.withDrivers(EnumSet.allOf(MoveKind.class))
 					.withDiagnosticRelaxation(false)
 					.withPartial(false, false);
-				beginDiagnostic(Diagnostic.DRIVERS, relaxed, availableScaffold);
+				beginSide(Side.DRIVERS, Mode.DIAGNOSTIC, relaxed, availableScaffold);
 				return;
 			}
 			afterDriverDiagnostic();
@@ -425,35 +494,62 @@ public final class Pathfinder {
 		private void afterDriverDiagnostic() {
 			if (rej.missingMaterial > 0 && config.enableDiagnosticRelaxation()) {
 				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false);
-				beginDiagnostic(Diagnostic.MATERIALS, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
+				beginSide(Side.MATERIALS, Mode.DIAGNOSTIC, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
 				return;
 			}
 			finished = buildResult(SearchResult.Status.NO_PATH, noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
 		}
 
-		private void beginDiagnostic(Diagnostic kind, SearchConfig cfg, int scaffold) {
-			diagnosticKind = kind;
-			diagnostic = new Session(grid, startX, startY, startZ, goal, rules, scaffold, cfg, false, false);
-			if (diagnostic.isDone()) finishDiagnostic();
+		/**
+		 * 往上蓋的路找到之後再找一次：施工估計找得快，但會沿著目標那一柱直直墊上去；
+		 * 換成原估計值乘 {@link #SECOND_PASS_WEIGHT}、在剩餘預算內最多 {@link #SECOND_PASS_NODES} 個節點，有更便宜的才換。
+		 * 回傳有沒有開始找。
+		 */
+		private boolean beginSecondPass(SearchResult found) {
+			if (phase != 2 || !constructionActive || !construction.buildsUpFrom(startY)) return false;
+			if (mode != Mode.STANDARD && mode != Mode.PHASE_ONE_CLOSED) return false;
+			int nodes = Math.min(SECOND_PASS_NODES, config.totalNodeBudget() - totalExpanded);
+			if (nodes <= 0) return false;
+			firstPass = found;
+			SearchConfig cfg = config.withBudget(nodes, config.perTickNodeQuota())
+				.withDiagnosticRelaxation(false).withPartial(false, false);
+			beginSide(Side.SECOND_PASS, Mode.SECOND_PASS, cfg, availableScaffold);
+			return true;
 		}
 
-		/** 推進診斷搜尋最多 {@code quota} 個節點，回傳這次用掉幾個(至少算 1，免得外層空轉)。 */
-		private int advanceDiagnostic(int quota) {
-			Session running = diagnostic;
+		private void beginSide(Side kind, Mode sideMode, SearchConfig cfg, int scaffold) {
+			sideKind = kind;
+			side = new Session(grid, startX, startY, startZ, goal, rules, scaffold, cfg, sideMode);
+			if (side.isDone()) finishSide();
+		}
+
+		/** 推進附屬搜尋最多 {@code quota} 個節點，回傳這次用掉幾個(至少算 1，免得外層空轉)。 */
+		private int advanceSide(int quota) {
+			Session running = side;
 			int before = running.expandedNodes();
 			running.step(quota);
 			int used = running.expandedNodes() - before;
-			if (running.isDone()) finishDiagnostic();
+			if (running.isDone()) finishSide();
 			return Math.max(1, used);
 		}
 
-		private void finishDiagnostic() {
-			SearchResult found = diagnostic.result();
-			Diagnostic kind = diagnosticKind;
-			diagnostic = null;
-			diagnosticKind = null;
+		private void finishSide() {
+			SearchResult found = side.result();
+			Side kind = sideKind;
+			side = null;
+			sideKind = null;
 			boolean reached = found.status() == SearchResult.Status.REACHED;
-			if (kind == Diagnostic.MATERIALS) {
+			if (kind == Side.SECOND_PASS) {
+				// 第二次嘗試的節點併進這次搜尋的統計
+				totalExpanded += found.stats().expandedNodes();
+				phase2Expanded += found.stats().expandedNodes();
+				boolean cheaper = reached && found.totalCost() < firstPass.totalCost() - EPS;
+				SearchResult taken = cheaper ? found : firstPass;
+				firstPass = null;
+				finished = buildResult(SearchResult.Status.REACHED, 2, phase1StopReason, taken.steps(), taken.totalCost(), Set.of());
+				return;
+			}
+			if (kind == Side.MATERIALS) {
 				finished = buildResult(reached ? SearchResult.Status.MISSING_MATERIALS : SearchResult.Status.NO_PATH,
 					noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
 				return;
@@ -482,17 +578,17 @@ public final class Pathfinder {
 		private void considerBudgetCandidate(Node node) {
 			if (node.parent == null) return;
 			if (!isValidPartialStop(node)) return;
-			if (safeApproachStops) {
-				if (node.committed || node.h >= startH) return;
-				if (bestBudgetNode == null || node.h < bestBudgetNode.h
-					|| (node.h == bestBudgetNode.h && node.g < bestBudgetNode.g)) {
-					bestBudgetNode = node;
-				}
-				return;
-			}
 			if (bestBudgetNode == null || betterPartial(node, bestBudgetNode)) {
 				bestBudgetNode = node;
 			}
+		}
+
+		private void considerApproachCandidate(Node node) {
+			if (node.parent == null || node.committed || node.h >= startH - EPS) return;
+			Node best = bestApproachNode;
+			if (best != null && (node.h > best.h || (node.h == best.h && node.g >= best.g))) return;
+			if (!isValidPartialStop(node)) return;
+			bestApproachNode = node;
 		}
 
 		private boolean isValidPartialStop(Node node) {
@@ -523,7 +619,8 @@ public final class Pathfinder {
 		private double evalH(int x, int y, int z) {
 			if (zeroHeuristic) return 0.0;
 			double base = heuristic.estimate(x, y, z);
-			return heuristicOverride == null ? base : heuristicOverride.estimate(x, y, z, base);
+			if (mode == Mode.SECOND_PASS) return base * SECOND_PASS_WEIGHT;
+			return phase == 2 && constructionActive ? construction.estimate(x, y, z, base) : base;
 		}
 
 		private long nextSeq() {
@@ -670,7 +767,7 @@ public final class Pathfinder {
 			return true;
 		}
 
-		private static boolean enumerateTargets(Goal goal, List<int[]> out) {
+		static boolean enumerateTargets(Goal goal, List<int[]> out) {
 			return switch (goal) {
 				case Goal.Block b -> add(out, b.x(), b.y(), b.z());
 				case Goal.Beside b -> {

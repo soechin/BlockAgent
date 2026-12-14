@@ -1,0 +1,922 @@
+package blockagent.core.nav;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 算路正式入口({@link RouteSearch})的離線回歸：開闊地的長牆與城牆、長屋遠門、迷宮、封死的房間與洞穴、垂直施工、
+ * 山坡與圍牆的成對場景、先安全靠近。
+ * 每個場景的起點都在一片沒有邊界的平地上({@link SyntheticGrid#ground})，任何做法都碰不到邊。
+ * 表格印在標準輸出，是 {@link RouteSearch} 各項額度的量測紀錄：「輪」是一個 tick 的運算量。
+ */
+class RouteSearchTest {
+	private static final int ROUND = SearchConfig.DEFAULT_PER_TICK_QUOTA;
+	/** 反查分次測試給的額度。 */
+	private static final int REVERSE_BUDGET = SearchConfig.DEFAULT_TOTAL_BUDGET / 2;
+	/**
+	 * 從設目標到有結果最多等幾輪：正向 15,000 個節點(並行時每輪 300 個)、反查 3,000 次(每輪 166 次)、
+	 * 之後開闢新通道 5,000 個節點或回程 2,000 個節點，加起來不到 70 輪。
+	 */
+	private static final int LONGEST_WAIT_ROUNDS = 70;
+
+	private record Run(SearchResult result, RouteSearch.Tally tally, int rounds) {
+		int changes() {
+			return result.breakCount() + result.placeCount();
+		}
+
+		SearchResult.Status status() {
+			return result.status();
+		}
+
+		RouteSearch.Source source() {
+			return tally.source();
+		}
+	}
+
+	/** 照每 tick 的配額分次推進到結束。 */
+	private static Run run(NavGrid g, int sx, int sy, int sz, Goal goal, PathRules rules, int scaffold, SearchConfig cfg, int quota) {
+		RouteSearch search = RouteSearch.start(g, sx, sy, sz, goal, rules, scaffold, cfg);
+		int rounds = 0;
+		while (!search.isDone()) {
+			search.step(quota);
+			rounds++;
+		}
+		return new Run(search.result(), search.tally(), rounds);
+	}
+
+	private static Run run(Scenario s) {
+		return run(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults(), ROUND);
+	}
+
+	private static int rounds(int nodes) {
+		return Math.max(1, (nodes + ROUND - 1) / ROUND);
+	}
+
+	private static List<Scenario> openTerrain() {
+		PathRules free = PathRules.FREE;
+		Goal.Block behind = new Goal.Block(7, 1, 0);
+		List<Scenario> all = new ArrayList<>(scenarios().values());
+		all.add(new Scenario("wall3_gate_-100", () -> wallWithGate(3, -100), behind, free, 0, true));
+		all.add(new Scenario("wall3_gate_40", () -> wallWithGate(3, 40), behind, free, 0, true));
+		all.add(new Scenario("wall2_gate_40", () -> wallWithGate(2, 40), behind, free, 64, true));
+		all.add(new Scenario("wall2_gate_150", () -> wallWithGate(2, 150), behind, free, 64, true));
+		all.add(new Scenario("castle6x4_gate_100", () -> castleWall(6, 4, 100), new Goal.Block(12, 1, 0), free, 64, true));
+		all.add(new Scenario("compound_corner", RouteSearchTest::compoundWithSideGate, behind, free, 0, true));
+		all.add(new Scenario("gate_unloaded", RouteSearchTest::wallWithUnloadedGate, behind, free, 0, true));
+		all.add(new Scenario("parallel_wall", RouteSearchTest::wallBesideTheWay, new Goal.Block(60, 1, 0), free, 0, true));
+		all.add(new Scenario("plain_60", RouteSearchTest::field, new Goal.Block(60, 1, 20), free, 0, true));
+		all.add(new Scenario("forest_60", RouteSearchTest::forest, new Goal.Block(60, 1, 20), free, 0, true));
+		all.add(new Scenario("maze_41", () -> maze(41, 11), new Goal.Block(80, 1, 80), free, 0, true));
+		all.add(new Scenario("maze_41_b", () -> maze(41, 23), new Goal.Block(80, 1, 40), free, 0, true));
+		all.add(new Scenario("maze_81", () -> maze(81, 7), new Goal.Block(160, 1, 160), free, 0, true));
+		all.add(new Scenario("maze_81_b", () -> maze(81, 19), new Goal.Block(160, 1, 80), free, 0, true));
+		all.add(new Scenario("stones_at_25", () -> wallWithSteppingStones(25), new Goal.Block(12, 1, 0), free, 64, false));
+		all.add(new Scenario("terrace_gate_25", () -> terraceOnTheWayToTheGate(25), new Goal.Block(12, 1, 0), free, 64, true));
+		all.add(new Scenario("wall_halfway_30", () -> wallHalfway(30), new Goal.Block(100, 1, 0), free, 64, true));
+		return all;
+	}
+
+	/**
+	 * 正式入口和只做正向搜尋對照：原本找得到的不弄丟，原本 6 輪內找到的不變慢(同一條路、同一輪交出來，
+	 * 除非另找到不挖不放的路)，正向有結論(無路、缺材料、走到邊界)時照它的結論。
+	 */
+	@Test
+	void keepsWhatTheForwardSearchFinds() {
+		System.out.printf(Locale.ROOT, "%-19s | %-17s %6s %4s | %-17s %-16s %5s %6s %6s %5s %6s %6s %3s %3s%n",
+			"scenario", "forward_only", "nodes", "wait", "formal", "source", "wait", "fwd", "follow", "rev", "closed", "detour", "brk", "plc");
+		Map<String, Run> runs = new LinkedHashMap<>();
+		for (Scenario s : openTerrain()) {
+			SearchResult alone = Pathfinder.find(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults());
+			Run r = run(s);
+			runs.put(s.name(), r);
+			RouteSearch.Tally t = r.tally();
+			System.out.printf(Locale.ROOT, "%-19s | %-17s %6d %4d | %-17s %-16s %5d %6d %6d %5d %6d %6d %3d %3d%n",
+				s.name(), alone.status(), alone.stats().expandedNodes(), rounds(alone.stats().expandedNodes()),
+				r.status(), r.source(), r.rounds(), t.forward(), t.follow(), t.reverse(), t.afterClosed(), t.plainDetour(),
+				r.result().breakCount(), r.result().placeCount());
+
+			assertTrue(r.rounds() <= LONGEST_WAIT_ROUNDS, s.name() + " 等太久：" + r.rounds());
+			boolean aloneReached = alone.status() == SearchResult.Status.REACHED;
+			if (aloneReached) assertEquals(SearchResult.Status.REACHED, r.status(), s.name());
+			if (!aloneReached && alone.status() != SearchResult.Status.BUDGET_EXHAUSTED) {
+				assertEquals(alone.status(), r.status(), s.name());
+				assertEquals(alone.steps(), r.result().steps(), s.name());
+			}
+			if (aloneReached && alone.stats().expandedNodes() <= RouteSearch.SOLO_ROUNDS * ROUND) {
+				assertEquals(alone.stats().expandedNodes(), t.forward(), s.name());
+				if (r.source() == RouteSearch.Source.FORWARD) {
+					// 同一條路；多等的只有和不挖不放的路比較的那幾輪
+					assertEquals(alone.steps(), r.result().steps(), s.name());
+					assertTrue(r.rounds() <= rounds(alone.stats().expandedNodes()) + rounds(t.plainDetour()) + 1, s.name());
+					if (t.plainDetour() == 0) assertEquals(rounds(alone.stats().expandedNodes()), r.rounds(), s.name());
+				} else {
+					assertEquals(RouteSearch.Source.PLAIN_DETOUR, r.source(), s.name());
+				}
+			}
+			if (r.status() == SearchResult.Status.REACHED) {
+				assertTrue(PathValidator.isValid(s.grid().get(), r.result().steps(), s.rules(), SearchConfig.defaults(), s.scaffold()),
+					s.name() + " 交出來的路要通過重查");
+			}
+		}
+
+		// 兩邊開闊的長牆：正向搜不完，沿障礙物找到門
+		for (String name : List.of("wall3_gate_100", "wall3_gate_-100", "castle6x4_gate_100")) {
+			Run r = runs.get(name);
+			assertEquals(SearchResult.Status.REACHED, r.status(), name);
+			assertEquals(RouteSearch.Source.FOLLOW_OBSTACLES, r.source(), name);
+			assertEquals(0, r.changes(), name);
+		}
+		// 封死的房間：反查證明走不到，接著才挖
+		for (String name : List.of("house_sealed", "sealed_hut")) {
+			Run r = runs.get(name);
+			assertEquals(SearchResult.Status.REACHED, r.status(), name);
+			assertEquals(2, r.result().phase(), name);
+		}
+		assertEquals(RouteSearch.Source.AFTER_CLOSED, runs.get("house_sealed").source());
+		assertEquals("reverse_closed", runs.get("house_sealed").result().phase1StopReason());
+		// 門口還沒讀到、台地大到繞不完：不能證明封閉，也不能挖
+		for (String name : List.of("gate_unloaded", "house_unloaded", "plateau_large", "cave_large")) {
+			assertFalse(runs.get(name).status() == SearchResult.Status.NO_PATH, name);
+			assertEquals(0, runs.get(name).changes(), name);
+		}
+		// 有現成通道、走過去不遠的不挖放
+		for (String name : List.of("house_door_30", "house_door_50", "house_door_100", "house_door_150", "house_in_lane",
+			"cave_small", "wall3_gate_40", "wall2_gate_40", "compound_corner", "parallel_wall", "plain_60", "forest_60",
+			"maze_41", "maze_41_b", "maze_81", "maze_81_b")) {
+			Run r = runs.get(name);
+			assertEquals(SearchResult.Status.REACHED, r.status(), name);
+			assertEquals(0, r.changes(), name);
+		}
+	}
+
+	/** 分幾次推進都得到同一個結果、同樣的各路展開數。 */
+	@Test
+	void sameResultHoweverItIsSliced() {
+		Map<String, Scenario> all = new LinkedHashMap<>();
+		for (Scenario s : openTerrain()) all.put(s.name(), s);
+		for (String name : List.of("wall3_gate_100", "house_sealed", "house_door_150", "wall2_gate_150", "maze_41", "plateau_large",
+			"gate_unloaded", "pillar_10")) {
+			Scenario s = all.get(name);
+			Run whole = run(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults(), Integer.MAX_VALUE);
+			for (int quota : new int[]{ROUND, 137, 1}) {
+				Run sliced = run(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults(), quota);
+				assertEquals(whole.status(), sliced.status(), name + " quota=" + quota);
+				assertEquals(whole.result().steps(), sliced.result().steps(), name + " quota=" + quota);
+				assertEquals(whole.tally(), sliced.tally(), name + " quota=" + quota);
+			}
+		}
+	}
+
+	/** 反射與戰鬥的小預算只做正向搜尋：用完先走一段，不排其他搜尋。 */
+	@Test
+	void smallBudgetIdentitiesOnlySearchForward() {
+		Scenario s = scenarios().get("wall3_gate_100");
+		SearchConfig reflex = SearchConfig.forReflex(1L);
+		SearchResult alone = Pathfinder.find(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), reflex);
+		Run r = run(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), reflex, reflex.perTickNodeQuota());
+		assertEquals(SearchResult.Status.PARTIAL, r.status());
+		assertEquals(alone.steps(), r.result().steps());
+		assertEquals(RouteSearch.Source.FORWARD, r.source());
+		assertEquals(0, r.tally().follow() + r.tally().reverse() + r.tally().plainDetour());
+	}
+
+	/** 目標在未載入的那一側：走到邊界的停點由正向搜尋選，沿障礙物的搜尋不改它。 */
+	@Test
+	void boundaryStopComesFromTheForwardSearch() {
+		Goal goal = new Goal.Column(160, -150);
+		SearchResult alone = Pathfinder.find(twoWaysToTheBoundary(), 0, 1, 0, goal, PathRules.FREE, 0, SearchConfig.defaults());
+		Run r = run(twoWaysToTheBoundary(), 0, 1, 0, goal, PathRules.FREE, 0, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.PARTIAL, alone.status());
+		assertEquals(SearchResult.Status.PARTIAL, r.status());
+		assertEquals(alone.steps(), r.result().steps());
+		assertEquals(RouteSearch.Source.FORWARD, r.source());
+	}
+
+	/**
+	 * 成對場景：山坡上修整一格能少繞三十格時就地修整，圍牆的門多走三十格時走門。
+	 * 每個場景各跑一次指定高度的目標與只給水平位置的目標。
+	 */
+	@Test
+	void shapeOnSlopesButWalkAroundWalls() {
+		List<Pair> pairs = List.of(
+			new Pair("slope_stairs_2", () -> slopeWithNaturalStairs(2), new Goal.Block(12, 3, 0), "走台階"),
+			new Pair("slope_stairs_17", () -> slopeWithNaturalStairs(17), new Goal.Block(12, 3, 0), "修整"),
+			new Pair("slope_no_stairs", () -> slopeWithNaturalStairs(-1), new Goal.Block(12, 3, 0), "修整"),
+			new Pair("three_terraces", RouteSearchTest::threeTerraces, new Goal.Block(30, 7, 0), "修整"),
+			new Pair("goal_on_wall", () -> thickWall(1, 30), new Goal.Block(5, 3, 0), "修整"),
+			new Pair("plateau2_top", RouteSearchTest::lowPlateau, new Goal.Block(12, 3, 0), "修整"),
+			new Pair("wall2_gate_30", () -> thickWall(1, 30), new Goal.Block(12, 1, 0), "不動地形"),
+			new Pair("thick12_gate_30", () -> thickWall(12, 30), new Goal.Block(20, 1, 0), "不動地形"),
+			new Pair("zigzag2_gate_30", () -> zigzagWall(30), new Goal.Block(12, 1, 0), "不動地形"),
+			new Pair("wall2_gate_100", () -> thickWall(1, 100), new Goal.Block(12, 1, 0), "修整"),
+			new Pair("hill_around_15", () -> hillInTheWay(15), new Goal.Block(30, 1, 0), "不動地形"),
+			new Pair("hill_around_60", () -> hillInTheWay(60), new Goal.Block(30, 1, 0), "修整"),
+			new Pair("raised_yard_gate_30", () -> raisedYard(30), new Goal.Block(12, 2, 0), "不動地形"),
+			new Pair("sunken_yard_gate_30", () -> sunkenYard(30), new Goal.Block(12, 0, 0), "不動地形"),
+			new Pair("rolling_slope", RouteSearchTest::rollingSlope, new Goal.Block(40, 9, 0), "修整"),
+			new Pair("valley_far_behind", RouteSearchTest::valleyFarBehindTheRidge, new Goal.Block(90, 1, 0), "修整"));
+
+		System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5s %7s %3s %3s %6s %6s | %-8s%n",
+			"scenario", "goal", "source", "wait", "cost", "brk", "plc", "fwd", "detour", "expected");
+		for (Pair pair : pairs) {
+			for (boolean knowsHeight : new boolean[]{true, false}) {
+				Goal goal = knowsHeight ? pair.goal() : new Goal.Column(pair.goal().x(), pair.goal().z());
+				Run r = run(pair.grid().get(), 0, 1, 0, goal, PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+				String label = pair.name() + (knowsHeight ? " XYZ" : " XZ");
+				System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5d %7.1f %3d %3d %6d %6d | %-8s%n", pair.name(),
+					knowsHeight ? "XYZ" : "XZ", r.source(), r.rounds(), r.result().totalCost(), r.result().breakCount(),
+					r.result().placeCount(), r.tally().forward(), r.tally().plainDetour(), pair.expected());
+				assertEquals(SearchResult.Status.REACHED, r.status(), label);
+				switch (pair.expected()) {
+					case "修整" -> assertTrue(r.changes() > 0, label + " 應該就地修整");
+					case "走台階" -> {
+						assertEquals(0, r.changes(), label);
+						assertEquals(0, r.tally().plainDetour(), label + " 第一條路就不動地形");
+					}
+					default -> {
+						assertEquals(0, r.changes(), label + " 應該走現成的入口");
+						assertEquals(RouteSearch.Source.PLAIN_DETOUR, r.source(), label);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * 同一個水平位置有地表也有地下室：指定高度的目標要走階梯下到地下室那一層，只給水平位置的目標走到地表就算到。
+	 * 兩種都不挖。
+	 */
+	@Test
+	void sameColumnWithAndWithoutHeight() {
+		Run cellar = run(cellarUnderTheSurface(), 0, 1, 0, new Goal.Block(30, -4, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.REACHED, cellar.status());
+		assertEquals(0, cellar.changes(), "有階梯就不往下挖");
+		PathStep lastDown = cellar.result().steps().get(cellar.result().steps().size() - 1);
+		assertEquals(-4, lastDown.toY(), "要到地下室那一層");
+
+		Run surface = run(cellarUnderTheSurface(), 0, 1, 0, new Goal.Column(30, 0), PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.REACHED, surface.status());
+		assertEquals(0, surface.changes());
+		assertTrue(surface.result().steps().stream().allMatch(st -> st.toY() == 1), "只給水平位置時留在地表");
+		System.out.printf(Locale.ROOT, "[same-column] cellar: wait=%d steps=%d | surface: wait=%d steps=%d%n",
+			cellar.rounds(), cellar.result().steps().size(), surface.rounds(), surface.result().steps().size());
+	}
+
+	/** 地表下面一間地下室(站位在 y=-4)，入口是起點旁一道往下的階梯，接一條走道通到地下室。 */
+	private static SyntheticGrid cellarUnderTheSurface() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		for (int i = 1; i <= 5; i++) {
+			g.fill(3 + i, 1 - i, 0, 3 + i, 0, 0, Cell.AIR);
+		}
+		g.fill(9, -4, 0, 27, -3, 0, Cell.AIR_INDOOR);
+		g.fill(28, -4, -2, 32, -2, 2, Cell.AIR_INDOOR);
+		return g;
+	}
+
+	/** 圍牆裡的地板比外面高一格：兩格高的圍牆(從外面算)，門在沿牆 {@code gateAt} 格外，門口有一階台階。 */
+	private static SyntheticGrid raisedYard(int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(6, 1, -190, 190, 1, 190, Cell.solid(15.0, true, true));
+		g.fill(5, 1, -190, 5, 2, 190, Cell.solid(15.0, true, true));
+		g.set(5, 2, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 圍牆裡的地板比外面低一格：兩格高的圍牆，門在沿牆 {@code gateAt} 格外，門後有一階往下的台階。 */
+	private static SyntheticGrid sunkenYard(int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 5, 2, 190, Cell.solid(15.0, true, true));
+		g.fill(5, 1, gateAt, 5, 2, gateAt, Cell.AIR);
+		g.fill(7, 0, -190, 190, 0, 190, Cell.AIR);
+		g.fill(7, -1, -190, 190, -1, 190, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/**
+	 * 連續起伏的山坡：整體往 +x 升高，每 8 格一道兩格高的直壁，直壁之間的坡面有一格深的淺溝。
+	 * 上到一層之後會先下一格再往上，但都比墊腳的那一步高。
+	 */
+	private static SyntheticGrid rollingSlope() {
+		SyntheticGrid g = field();
+		for (int i = 1; i <= 4; i++) {
+			g.fill(8 * i, 1, -190, 190, 2 * i, 190, Cell.solid(15.0, true, true));
+		}
+		for (int i = 1; i <= 3; i++) {
+			g.fill(8 * i + 4, 2 * i, -190, 8 * i + 5, 2 * i, 190, Cell.AIR);
+		}
+		return g;
+	}
+
+	/** 墊一步上兩格高的台地之後，在台地上走 60 格才從緩坡下到另一邊的谷地；繞過台地要沿著它走 150 格。 */
+	private static SyntheticGrid valleyFarBehindTheRidge() {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -150, 65, 2, 150, Cell.solid(15.0, true, true));
+		g.fill(64, 2, -150, 65, 2, 150, Cell.AIR);
+		g.fill(65, 1, -150, 65, 1, 150, Cell.AIR);
+		g.fill(64, 1, -150, 64, 1, 150, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/**
+	 * 垂直施工：往上墊、往下挖、挖進有空腔的地下室、山邊搭橋。量展開節點數、等待輪數與挖放量。
+	 * 交出來的路都要通過重查，挖放量不超過垂直距離的合理倍數。
+	 */
+	@Test
+	void buildsUpAndDigsDownWithinBudget() {
+		PathRules free = PathRules.FREE;
+		PathRules deepFall = free.fallUpTo(5);
+		Map<String, Scenario> all = scenarios();
+		List<Scenario> picked = new ArrayList<>();
+		for (String name : List.of("pillar_5", "pillar_10", "dig_down_5", "dig_down_10", "plateau_small")) {
+			picked.add(all.get(name));
+		}
+		picked.add(new Scenario("pillar_20", RouteSearchTest::field, new Goal.Block(0, 21, 0), free, 64, false));
+		picked.add(new Scenario("dig_down_20", () -> thickGround(40), new Goal.Block(0, -19, 0), free, 0, false));
+		picked.add(new Scenario("dig_diag_20", () -> thickGround(60), new Goal.Block(30, -19, 10), free, 0, false));
+		picked.add(new Scenario("dig_soft_top", () -> layered(5.0, 15.0), new Goal.Block(0, -29, 0), free, 0, false));
+		for (int height : new int[]{2, 3, 4, 6}) {
+			picked.add(new Scenario("room_h" + height, () -> buriedHut(height), new Goal.Block(0, -9, 0), free, 0, false));
+		}
+		picked.add(new Scenario("room_h3_fall5", () -> buriedHut(3), new Goal.Block(0, -9, 0), deepFall, 0, false));
+		picked.add(new Scenario("room_h3_corner", () -> buriedHut(3), new Goal.Block(2, -9, 2), free, 0, false));
+		picked.add(new Scenario("hill_bridge_2", () -> hillBesideTarget(6), new Goal.Block(1, 7, 0), free, 64, false));
+		picked.add(new Scenario("hill_bridge_4", () -> hillBesideTarget(6), new Goal.Block(3, 7, 0), free, 64, false));
+		picked.add(new Scenario("hill_bridge_6", () -> hillBesideTarget(6), new Goal.Block(5, 7, 0), free, 64, false));
+		picked.add(new Scenario("hill12_bridge2", () -> hillBesideTarget(12), new Goal.Block(1, 13, 0), free, 64, false));
+
+		System.out.printf(Locale.ROOT, "%-15s %-17s %-12s %5s %6s %6s %8s %4s %4s%n",
+			"scenario", "status", "source", "wait", "p1", "p2", "cost", "brk", "plc");
+		for (Scenario s : picked) {
+			Run r = run(s);
+			SearchResult.SearchStats st = r.result().stats();
+			System.out.printf(Locale.ROOT, "%-15s %-17s %-12s %5d %6d %6d %8.1f %4d %4d%n", s.name(), r.status(), r.source(),
+				r.rounds(), st.phase1Expanded(), st.phase2Expanded(), r.result().totalCost(), r.result().breakCount(),
+				r.result().placeCount());
+			assertEquals(SearchResult.Status.REACHED, r.status(), s.name());
+			assertTrue(PathValidator.isValid(s.grid().get(), r.result().steps(), s.rules(), SearchConfig.defaults(), s.scaffold()),
+				s.name());
+			assertTrue(r.rounds() <= LONGEST_WAIT_ROUNDS, s.name() + " 等太久：" + r.rounds());
+			Goal.Block goal = (Goal.Block) s.goal();
+			int vertical = Math.abs(goal.y() - 1);
+			int horizontal = Math.abs(goal.x()) + Math.abs(goal.z());
+			assertTrue(r.changes() <= 2 * vertical + horizontal + 4, s.name() + " 挖放太多：" + r.changes());
+		}
+	}
+
+	/**
+	 * 先安全靠近：規則准許時，預算用完先走一段不挖放、沒有超過一格的墜落、確認回得來而且更靠近的路，
+	 * 走到後從那裡重新找；回程額度整趟共用。找得到完整路線時不先靠近；沒有准許的任務預算用完就停。
+	 */
+	@Test
+	void approachesOnlyWhereItCanReturn() {
+		List<Approach> cases = List.of(
+			new Approach("plateau_far", () -> plateau(120), -60, 1, 0, new Goal.Block(8, 4, 0)),
+			new Approach("house_door_100", () -> longHouse(100), 0, 1, 0, new Goal.Block(7, 1, 0)),
+			new Approach("house_back_100", () -> houseWithBackDoor(100), 0, 1, 0, new Goal.Block(7, 1, 0)),
+			new Approach("pit_on_the_way", RouteSearchTest::pitOnTheWay, 0, 1, 0, new Goal.Block(12, -2, 0)),
+			new Approach("mine_below", RouteSearchTest::mineBelowStoreroom, 0, -5, 0, new Goal.Block(0, 1, 0)),
+			new Approach("ledge_no_way_back", () -> slabLedgeFacingPlateau(false), 0, 2, 0, new Goal.Block(62, 4, 0)),
+			new Approach("ledge_stairs", () -> slabLedgeFacingPlateau(true), 0, 2, 0, new Goal.Block(62, 4, 0)));
+		PathRules walker = PathRules.FREE.places(false).approach(true);
+		System.out.printf(Locale.ROOT, "%-18s %5s %-17s %-16s %5s %-14s %6s %5s %6s %6s%n",
+			"scenario", "round", "status", "source", "wait", "stop", "h_left", "steps", "return", "left");
+		Map<String, List<Run>> trips = new LinkedHashMap<>();
+		for (Approach a : cases) {
+			SyntheticGrid g = a.grid().get();
+			int x = a.sx(), y = a.sy(), z = a.sz();
+			double h0 = Heuristic.estimate(a.goal(), x, y, z, true);
+			int returnLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
+			List<Run> trip = new ArrayList<>();
+			trips.put(a.name(), trip);
+			for (int round = 1; round <= 8; round++) {
+				Run r = run(g, x, y, z, a.goal(), walker, 0, SearchConfig.defaults().withReturnBudget(returnLeft), ROUND);
+				trip.add(r);
+				returnLeft -= r.tally().returnTrip();
+				List<PathStep> steps = r.result().steps();
+				PathStep last = steps.isEmpty() ? null : steps.get(steps.size() - 1);
+				double before = Heuristic.estimate(a.goal(), x, y, z, true);
+				double after = last == null ? before : Heuristic.estimate(a.goal(), last.toX(), last.toY(), last.toZ(), true);
+				System.out.printf(Locale.ROOT, "%-18s %5d %-17s %-16s %5d %-14s %5.0f%% %5d %6d %6d%n", a.name(), round, r.status(),
+					r.source(), r.rounds(), last == null ? "-" : last.toX() + "," + last.toY() + "," + last.toZ(), 100.0 * after / h0,
+					steps.size(), r.tally().returnTrip(), returnLeft);
+				assertTrue(returnLeft >= 0, a.name() + " 回程額度不能超用");
+				assertTrue(r.rounds() <= LONGEST_WAIT_ROUNDS, a.name() + " 等太久：" + r.rounds());
+				if (r.status() != SearchResult.Status.PARTIAL) break;
+				// 靠近的那一段：不挖放、沒有超過一格的墜落、停在更靠近的地方，而且真的走得回這一輪的起點
+				assertEquals(RouteSearch.Source.APPROACH, r.source(), a.name());
+				assertEquals(0, r.changes(), a.name());
+				assertTrue(steps.stream().noneMatch(st -> st.fromY() - st.toY() > 1), a.name() + " 不能有超過一格的墜落");
+				assertTrue(after < before, a.name() + " 要更靠近");
+				SearchResult back = Pathfinder.find(g, last.toX(), last.toY(), last.toZ(), new Goal.Block(x, y, z),
+					walker.walkOnly().approach(false), 0, SearchConfig.defaults().withBudget(200_000, 200_000));
+				assertEquals(SearchResult.Status.REACHED, back.status(), a.name() + " 停點要走得回去");
+				x = last.toX();
+				y = last.toY();
+				z = last.toZ();
+			}
+			Run end = trip.get(trip.size() - 1);
+			assertFalse(end.status() == SearchResult.Status.PARTIAL, a.name() + " 不能一直來回走");
+		}
+
+		// 繞不完的台地：先走到台地腳下，之後照實回報預算用完，不當成抵達
+		List<Run> plateau = trips.get("plateau_far");
+		assertEquals(SearchResult.Status.PARTIAL, plateau.get(0).status());
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, plateau.get(plateau.size() - 1).status());
+		// 找得到完整路線的不先靠近
+		assertEquals(SearchResult.Status.REACHED, trips.get("house_door_100").get(0).status());
+		// 半磚高台：走下去那一步反過來走不通。沒有回頭路時不走下去；繞得回去的由搜尋確認後才走
+		List<Run> stuck = trips.get("ledge_no_way_back");
+		assertTrue(stuck.stream().anyMatch(r -> r.tally().returnTrip() > 0), "要找過回程");
+		assertTrue(stuck.stream().flatMap(r -> r.result().steps().stream()).noneMatch(st -> st.toY() < 2), "沒有回頭路時不走下高台");
+		Run down = trips.get("ledge_stairs").get(0);
+		assertTrue(down.tally().returnTrip() > 0, "繞得回去的要靠搜尋確認");
+		assertTrue(down.result().steps().stream().anyMatch(st -> st.toY() < 2), "確認回得來就走下高台");
+
+		// 沒有准許先靠近的任務：預算用完就停
+		Approach far = cases.get(0);
+		Run plain = run(far.grid().get(), far.sx(), far.sy(), far.sz(), far.goal(), PathRules.FREE.places(false), 0,
+			SearchConfig.defaults(), ROUND);
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, plain.status());
+		assertTrue(plain.result().steps().isEmpty());
+	}
+
+	/** 回程額度用完之後：只走已經逐步驗證過、反過來走得回去的那幾步。 */
+	@Test
+	void withoutReturnBudgetOnlyTakesVerifiedSteps() {
+		PathRules walker = PathRules.FREE.places(false).approach(true);
+		Goal.Block goal = new Goal.Block(62, 4, 0);
+		Run verified = run(slabLedgeFacingPlateau(true), 0, 2, 0, goal, walker, 0, SearchConfig.defaults().withReturnBudget(0), ROUND);
+		assertEquals(SearchResult.Status.PARTIAL, verified.status());
+		assertEquals(0, verified.tally().returnTrip());
+		for (PathStep st : verified.result().steps()) {
+			assertTrue(st.toY() >= 2, "沒有驗證過回程時不走下高台：" + st);
+		}
+	}
+
+	/**
+	 * 起點在一片鋪了半磚的高台上(站面比地面高一格半)，目標在 60 格外一片三格高、繞不完的台地上：預算內找不到完整路線，
+	 * 要靠近就得走下高台。走下去只差一格，但一格半跳不回去：只擋「超過一格的墜落」擋不住，要靠回程檢查。
+	 * {@code stairs} 為真時高台邊多一塊墊腳的方塊，走下去之後繞三格就上得來。
+	 */
+	private static SyntheticGrid slabLedgeFacingPlateau(boolean stairs) {
+		SyntheticGrid g = field();
+		g.fill(-20, 1, -20, 5, 1, 20, Cell.solid(15.0, true, false));
+		for (int x = -20; x <= 5; x++) {
+			for (int z = -20; z <= 20; z++) g.bottomSlab(x, 2, z);
+		}
+		if (stairs) g.set(6, 1, 3, Cell.solid(15.0, true, true));
+		g.fill(60, 1, -150, 360, 3, 150, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	private record Scenario(String name, Supplier<SyntheticGrid> grid, Goal goal, PathRules rules, int scaffold,
+							boolean hasPassage, int[] via) {
+		Scenario(String name, Supplier<SyntheticGrid> grid, Goal goal, PathRules rules, int scaffold, boolean hasPassage) {
+			this(name, grid, goal, rules, scaffold, hasPassage, null);
+		}
+	}
+
+	private static SyntheticGrid field() {
+		return new SyntheticGrid().ground(0, 0);
+	}
+
+	/** 平地下面再鋪 {@code depth} 層可挖的地層。 */
+	private static SyntheticGrid thickGround(int depth) {
+		return new SyntheticGrid().ground(0, -depth);
+	}
+
+	/** 兩種材質的地層：最上面三層(含地表)每格挖 {@code topTicks}，再往下每格挖 {@code deepTicks}。 */
+	private static SyntheticGrid layered(double topTicks, double deepTicks) {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -60);
+		g.fill(-70, -59, -70, 70, -3, 70, Cell.solid(deepTicks, true, false));
+		g.fill(-70, -2, -70, 70, -1, 70, Cell.solid(topTicks, true, false));
+		g.fill(-70, 0, -70, 70, 0, 70, Cell.solid(topTicks, true, true));
+		return g;
+	}
+
+	/** 地下 10 格一間 5×5、{@code height} 格高的空房間，目標在房間地板上；正上方往下挖會從天花板掉進去。 */
+	private static SyntheticGrid buriedHut(int height) {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -40);
+		g.fill(-2, -9, -2, 2, -10 + height, 2, Cell.AIR_INDOOR);
+		return g;
+	}
+
+	/** 7 格外一間 3×3 的密室，四面與屋頂都是可挖的石頭。 */
+	private static SyntheticGrid sealedHut() {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -2, 9, 3, 2, Cell.solid(15.0, true, true));
+		g.fill(6, 1, -1, 8, 2, 1, Cell.AIR_INDOOR);
+		return g;
+	}
+
+	/**
+	 * 一棟長屋：屋內是 3 格寬、沿 z 軸延伸的走道，牆與屋頂是可挖的天然石頭。起點正對著牆，目標就在牆後。
+	 * 唯一的門(一格寬、兩格高的缺口)開在面向起點的那面牆上、沿牆走 {@code doorAt} 格的地方；傳負數就不開門。
+	 */
+	private static SyntheticGrid longHouse(int doorAt) {
+		int half = 190;
+		SyntheticGrid g = field();
+		g.fill(5, 1, -half, 9, 3, half, Cell.solid(15.0, true, true));
+		g.fill(5, 4, -half, 9, 4, half, Cell.solid(15.0, true, true));
+		g.fill(6, 1, -half + 1, 8, 3, half - 1, Cell.AIR_INDOOR);
+		if (doorAt >= 0) {
+			g.set(5, 1, doorAt, Cell.AIR_INDOOR);
+			g.set(5, 2, doorAt, Cell.AIR_INDOOR);
+		}
+		return g;
+	}
+
+	/** 門在 100 格外的長屋，但門口那一帶還沒讀到。 */
+	private static SyntheticGrid houseWithUnloadedDoor(int doorAt) {
+		SyntheticGrid g = longHouse(doorAt);
+		for (int x = 3; x <= 6; x++) {
+			for (int z = doorAt - 2; z <= doorAt + 2; z++) {
+				for (int y = 0; y <= 3; y++) g.unload(x, y, z);
+			}
+		}
+		return g;
+	}
+
+	/** 長屋外面再一道平行的高牆，起點在兩道牆之間 7 格寬的巷子裡：正向搜尋也被限制住。 */
+	private static SyntheticGrid houseInLane(int doorAt) {
+		SyntheticGrid g = longHouse(doorAt);
+		g.fill(-3, 1, -190, -3, 4, 190, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/**
+	 * 起點正下方 10 格的洞穴，目標在洞穴地板上。洞穴往 +x 接一條一格寬、三格高的礦道，走 {@code tunnel} 格後沿階梯上到地面。
+	 * {@code halfWidth} 是洞穴的半邊長。
+	 */
+	private static SyntheticGrid cave(int halfWidth, int tunnel) {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(-halfWidth, -10, -halfWidth, halfWidth, -8, halfWidth, Cell.AIR_INDOOR);
+		g.fill(halfWidth + 1, -10, 0, halfWidth + tunnel, -8, 0, Cell.AIR_INDOOR);
+		for (int i = 1; i <= 10; i++) {
+			g.fill(halfWidth + tunnel + i, -10 + i, 0, halfWidth + tunnel + i, -8 + i, 0, Cell.AIR_INDOOR);
+		}
+		return g;
+	}
+
+	/** 兩層各高兩格的台階地形，目標在第二層上：每上一層要墊一格，共要兩格材料。 */
+	private static SyntheticGrid twoTerraces() {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -60, 80, 2, 60, Cell.solid(15.0, true, true));
+		g.fill(10, 3, -60, 80, 4, 60, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/** 3 格高的台地：x ≥ 6 的整片地面墊高 3 格，邊緣是直壁，沒有坡道。{@code halfWidth} 是台地沿 z 軸的半寬。 */
+	private static SyntheticGrid plateau(int halfWidth) {
+		SyntheticGrid g = field();
+		g.fill(6, 1, -halfWidth, 6 + 2 * halfWidth, 3, halfWidth, Cell.solid(15.0, true, false));
+		g.fill(6, 3, -halfWidth, 6 + 2 * halfWidth, 3, halfWidth, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	private static Map<String, Scenario> scenarios() {
+		Map<String, Scenario> m = new LinkedHashMap<>();
+		PathRules free = PathRules.FREE;
+		add(m, new Scenario("pillar_5", RouteSearchTest::field, new Goal.Block(3, 6, 0), free, 64, false));
+		add(m, new Scenario("pillar_10", RouteSearchTest::field, new Goal.Block(0, 11, 0), free, 64, false));
+		add(m, new Scenario("sealed_hut", RouteSearchTest::sealedHut, new Goal.Block(7, 1, 0), free, 0, false));
+		add(m, new Scenario("dig_down_5", () -> thickGround(30), new Goal.Block(0, -4, 0), free, 0, false));
+		add(m, new Scenario("dig_down_10", () -> thickGround(30), new Goal.Block(0, -9, 0), free, 0, false));
+		for (int d : new int[]{30, 50, 100, 150}) {
+			add(m, new Scenario("house_door_" + d, () -> longHouse(d), new Goal.Block(7, 1, 0), free, 0, true, new int[]{5, 1, d}));
+		}
+		add(m, new Scenario("house_unloaded", () -> houseWithUnloadedDoor(100), new Goal.Block(7, 1, 0), free, 0, true));
+		add(m, new Scenario("house_in_lane", () -> houseInLane(100), new Goal.Block(7, 1, 0), free, 0, true, new int[]{5, 1, 100}));
+		add(m, new Scenario("cave_small", () -> cave(2, 100), new Goal.Block(0, -10, 0), free, 0, true, new int[]{50, -10, 0}));
+		add(m, new Scenario("cave_large", () -> cave(40, 100), new Goal.Block(0, -10, 0), free, 0, true, new int[]{50, -10, 0}));
+		add(m, new Scenario("wall3_gate_100", () -> wallWithGate(3, 100), new Goal.Block(7, 1, 0), free, 0, true, new int[]{5, 1, 100}));
+		add(m, new Scenario("terraces_mat_1", RouteSearchTest::twoTerraces, new Goal.Block(12, 5, 0), free, 1, false));
+		add(m, new Scenario("terraces_mat_2", RouteSearchTest::twoTerraces, new Goal.Block(12, 5, 0), free, 2, false));
+		add(m, new Scenario("house_sealed", () -> longHouse(-1), new Goal.Block(7, 1, 0), free, 0, false));
+		add(m, new Scenario("plateau_small", () -> plateau(4), new Goal.Block(8, 4, 0), free, 64, false));
+		add(m, new Scenario("plateau_large", () -> plateau(120), new Goal.Block(8, 4, 0), free, 64, false));
+		return m;
+	}
+
+	private static void add(Map<String, Scenario> m, Scenario s) {
+		m.put(s.name(), s);
+	}
+
+	/**
+	 * 起點旁一座現成的天然階梯，頂端站位高 {@code top} 格、緊鄰 x=0 這一排。目標懸在階梯頂往外幾格的地方：
+	 * 繞去爬階梯再搭橋，比原地墊高便宜。垂直距離照施工算時會高估的反例。
+	 */
+	private static SyntheticGrid hillBesideTarget(int top) {
+		SyntheticGrid g = field();
+		for (int i = 1; i <= top; i++) {
+			g.fill(-1 - top + i, 1, -1, -1, i, 1, Cell.solid(15.0, true, true));
+		}
+		return g;
+	}
+
+	private record Approach(String name, Supplier<SyntheticGrid> grid, int sx, int sy, int sz, Goal.Block goal) {
+	}
+
+	/** 長屋唯一的門開在背對起點的那面牆上。 */
+	private static SyntheticGrid houseWithBackDoor(int doorAt) {
+		SyntheticGrid g = longHouse(-1);
+		g.set(9, 1, doorAt, Cell.AIR_INDOOR);
+		g.set(9, 2, doorAt, Cell.AIR_INDOOR);
+		return g;
+	}
+
+	/** 目標在地下的密室裡，直線上有一個三格深、跳下去就爬不出來的坑，坑底比地面更靠近目標。 */
+	private static SyntheticGrid pitOnTheWay() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -8);
+		g.fill(7, -2, -1, 9, 0, 1, Cell.AIR);
+		g.set(12, -2, 0, Cell.AIR_INDOOR);
+		g.set(12, -1, 0, Cell.AIR_INDOOR);
+		return g;
+	}
+
+	/**
+	 * 起點在礦道裡，儲藏室就在正上方 6 格的地面上、門朝 +x。礦道往 +x 走 60 格後沿階梯上到地面。
+	 * 完整路線要先背對目標走。
+	 */
+	private static SyntheticGrid mineBelowStoreroom() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(-3, 1, -3, 3, 4, 3, Cell.solid(15.0, true, true));
+		g.fill(-2, 1, -2, 2, 3, 2, Cell.AIR_INDOOR);
+		g.set(3, 1, 0, Cell.AIR_INDOOR);
+		g.set(3, 2, 0, Cell.AIR_INDOOR);
+		g.fill(0, -5, 0, 60, -3, 0, Cell.AIR_INDOOR);
+		for (int i = 1; i <= 6; i++) {
+			g.fill(60 + i, -5 + i, 0, 60 + i, -3 + i, 0, Cell.AIR_INDOOR);
+		}
+		return g;
+	}
+
+	/** 反查照每 tick 的配額分次做：每一次不超過配額、結論和一次做完相同，並量每 tick 實際花多久。 */
+	@Test
+	void reverseProbeRunsInTickSizedSlices() {
+		Scenario s = scenarios().get("house_door_150");
+		SyntheticGrid g = s.grid().get();
+		Goal.Block target = (Goal.Block) s.goal();
+		ReverseProbe whole = new ReverseProbe(g, s.rules(), SearchConfig.defaults(), 0, 1, 0).guidedTowardStart();
+		whole.addTarget(target, target.x(), target.y(), target.z());
+		assertEquals(ReverseProbe.Verdict.REACHES_START, whole.run(REVERSE_BUDGET));
+
+		for (int quota : new int[]{SearchConfig.DEFAULT_PER_TICK_QUOTA, 250, 150}) {
+			double worstMs = 0.0, totalMs = 0.0;
+			int ticks = 0;
+			ReverseProbe sliced = null;
+			// 第一輪讓 JIT 暖機，只記第二輪
+			for (int pass = 0; pass < 2; pass++) {
+				sliced = new ReverseProbe(g, s.rules(), SearchConfig.defaults(), 0, 1, 0).guidedTowardStart();
+				sliced.addTarget(target, target.x(), target.y(), target.z());
+				worstMs = 0.0;
+				totalMs = 0.0;
+				ticks = 0;
+				ReverseProbe.Verdict verdict = ReverseProbe.Verdict.UNDECIDED;
+				while (verdict == ReverseProbe.Verdict.UNDECIDED && sliced.work() < REVERSE_BUDGET) {
+					int before = sliced.work();
+					long t0 = System.nanoTime();
+					verdict = sliced.run(quota);
+					double ms = (System.nanoTime() - t0) / 1_000_000.0;
+					assertTrue(sliced.work() - before <= quota + 1, "一次不能超過配額：" + (sliced.work() - before));
+					worstMs = Math.max(worstMs, ms);
+					totalMs += ms;
+					ticks++;
+				}
+				assertEquals(ReverseProbe.Verdict.REACHES_START, verdict);
+			}
+			assertEquals(whole.work(), sliced.work());
+			assertEquals(whole.costFromStart(), sliced.costFromStart(), 1e-9);
+			System.out.printf(Locale.ROOT, "[slices] reverse quota=%d ticks=%d avg=%.2fms worst=%.2fms%n",
+				quota, ticks, totalMs / ticks, worstMs);
+		}
+
+		// 對照：正向搜尋同一張圖每 tick 花多久
+		Pathfinder.Session forward = Pathfinder.start(g, 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults());
+		double forwardWorst = 0.0, forwardTotal = 0.0;
+		int forwardTicks = 0;
+		while (!forward.isDone()) {
+			long t0 = System.nanoTime();
+			forward.step(SearchConfig.DEFAULT_PER_TICK_QUOTA);
+			double ms = (System.nanoTime() - t0) / 1_000_000.0;
+			forwardWorst = Math.max(forwardWorst, ms);
+			forwardTotal += ms;
+			forwardTicks++;
+		}
+		System.out.printf(Locale.ROOT, "[slices] forward quota=%d ticks=%d avg=%.2fms worst=%.2fms%n",
+			SearchConfig.DEFAULT_PER_TICK_QUOTA, forwardTicks, forwardTotal / forwardTicks, forwardWorst);
+	}
+
+	/** 一道很長的天然材質圍牆，高 {@code height} 格，缺口(門)開在沿牆 {@code gateAt} 格的地方。目標就在牆後。 */
+	private static SyntheticGrid wallWithGate(int height, int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 5, height, 190, Cell.solid(15.0, true, true));
+		for (int y = 1; y <= height; y++) g.set(5, y, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 四面三格高圍牆圍起來的院子(x 5–45、z -60–60)，唯一的門在北牆、過了轉角才看得到。 */
+	private static SyntheticGrid compoundWithSideGate() {
+		SyntheticGrid g = field();
+		Cell wall = Cell.solid(15.0, true, true);
+		g.fill(5, 1, -60, 5, 3, 60, wall);
+		g.fill(45, 1, -60, 45, 3, 60, wall);
+		g.fill(5, 1, -60, 45, 3, -60, wall);
+		g.fill(5, 1, 60, 45, 3, 60, wall);
+		for (int y = 1; y <= 3; y++) g.set(30, y, 60, Cell.AIR);
+		return g;
+	}
+
+	/** 門在 100 格外的三格圍牆，門口那一帶還沒讀到。 */
+	private static SyntheticGrid wallWithUnloadedGate() {
+		SyntheticGrid g = wallWithGate(3, 100);
+		for (int x = 3; x <= 7; x++) {
+			for (int z = 97; z <= 103; z++) {
+				for (int y = 0; y <= 4; y++) g.unload(x, y, z);
+			}
+		}
+		return g;
+	}
+
+	/** 平地上零星的五格高樹幹(約 6%)：到處都是障礙物，但沒有一個擋路。 */
+	private static SyntheticGrid forest() {
+		SyntheticGrid g = field();
+		java.util.Random rnd = new java.util.Random(7);
+		for (int x = -40; x <= 100; x++) {
+			for (int z = -60; z <= 60; z++) {
+				if (rnd.nextInt(100) >= 6) continue;
+				if (Math.abs(x) <= 1 && Math.abs(z) <= 1) continue;
+				if (Math.abs(x - 60) <= 1 && Math.abs(z - 20) <= 1) continue;
+				g.fill(x, 1, z, x, 5, z, Cell.solid(40.0, true, true));
+			}
+		}
+		return g;
+	}
+
+	/** 一道和去路平行的長牆，緊貼著起點到目標的直線，但不擋路。 */
+	private static SyntheticGrid wallBesideTheWay() {
+		SyntheticGrid g = field();
+		g.fill(-190, 1, 2, 190, 3, 2, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/**
+	 * 隨機迷宮：{@code cells}×{@code cells} 個房格，走道一格寬、牆三格高，起點在 (0,1,0) 那一格。
+	 * 每個站位都貼著牆，用來看「沿障礙物優先」在到處都是牆的地方會不會亂走。
+	 */
+	private static SyntheticGrid maze(int cells, long seed) {
+		SyntheticGrid g = field();
+		int size = 2 * cells - 1;
+		g.fill(-1, 1, -1, size, 3, size, Cell.solid(15.0, true, true));
+		java.util.Random rnd = new java.util.Random(seed);
+		boolean[][] seen = new boolean[cells][cells];
+		java.util.ArrayDeque<int[]> stack = new java.util.ArrayDeque<>();
+		stack.push(new int[]{0, 0});
+		seen[0][0] = true;
+		carve(g, 0, 0);
+		int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+		while (!stack.isEmpty()) {
+			int[] cur = stack.peek();
+			List<int[]> options = new ArrayList<>();
+			for (int[] d : dirs) {
+				int nx = cur[0] + d[0], nz = cur[1] + d[1];
+				if (nx >= 0 && nz >= 0 && nx < cells && nz < cells && !seen[nx][nz]) options.add(d);
+			}
+			if (options.isEmpty()) {
+				stack.pop();
+				continue;
+			}
+			int[] d = options.get(rnd.nextInt(options.size()));
+			carve(g, 2 * cur[0] + d[0], 2 * cur[1] + d[1]);
+			carve(g, 2 * (cur[0] + d[0]), 2 * (cur[1] + d[1]));
+			seen[cur[0] + d[0]][cur[1] + d[1]] = true;
+			stack.push(new int[]{cur[0] + d[0], cur[1] + d[1]});
+		}
+		// 多打通一些牆，讓迷宮有不只一條路
+		for (int i = 0; i < cells * 3; i++) {
+			int x = 1 + 2 * rnd.nextInt(cells - 1), z = 2 * rnd.nextInt(cells);
+			carve(g, x, z);
+		}
+		return g;
+	}
+
+	private static void carve(SyntheticGrid g, int x, int z) {
+		for (int y = 1; y <= 3; y++) g.set(x, y, z, Cell.AIR);
+	}
+
+	/** 兩格高、{@code thick} 格厚的長牆，門在沿牆 {@code gateAt} 格外(負數表示沒有門)。 */
+	private static SyntheticGrid thickWall(int thick, int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 4 + thick, 2, 190, Cell.solid(15.0, true, true));
+		if (gateAt >= 0) g.fill(5, 1, gateAt, 4 + thick, 2, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 兩格高的台地：x ≥ 5 整片墊高，上去之後一路都在高處。 */
+	private static SyntheticGrid lowPlateau() {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 200, 2, 190, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/**
+	 * 兩格高的圍牆，門在沿牆 {@code gateAt} 格外；但 z ≥ 20 整片是高兩格的台階，去門口一定要墊腳上台階。
+	 * 圍牆在台階上一樣比地面高兩格，門開在台階那一層。
+	 */
+	private static SyntheticGrid terraceOnTheWayToTheGate(int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(-190, 1, 20, 190, 2, 190, Cell.solid(15.0, true, true));
+		g.fill(5, 1, -190, 5, 2, 19, Cell.solid(15.0, true, true));
+		g.fill(5, 3, 20, 5, 4, 190, Cell.solid(15.0, true, true));
+		g.fill(5, 3, gateAt, 5, 4, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/**
+	 * x ≥ 60 還沒載入，目標在更遠的東南方。起點北側貼著一道東西向的長牆，南側是一道一格高的矮坎。
+	 * 照成本算，該先跨過矮坎往東南斜走，到邊界時離目標最近；沿著牆往東也到得了邊界，但那裡離目標遠得多。
+	 */
+	private static SyntheticGrid twoWaysToTheBoundary() {
+		SyntheticGrid g = field();
+		g.fill(-190, 1, 1, 58, 3, 1, Cell.solid(15.0, true, true));
+		g.fill(-190, 1, -1, 58, 1, -1, Cell.solid(15.0, true, true));
+		for (int x = 60; x <= 61; x++) {
+			for (int z = -200; z <= 200; z++) {
+				for (int y = -1; y <= 5; y++) g.unload(x, y, z);
+			}
+		}
+		for (int y = -1; y <= 5; y++) g.unload(160, y, -150);
+		return g;
+	}
+
+	/** {@code height} 格高、{@code thick} 格厚的城牆，門在沿牆 {@code gateAt} 格外，兩邊開闊。 */
+	private static SyntheticGrid castleWall(int height, int thick, int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 4 + thick, height, 190, Cell.solid(15.0, true, true));
+		g.fill(5, 1, gateAt, 4 + thick, 2, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 兩格高的圍牆，沿牆每三格前後錯開一格(鋸齒狀)，門在 {@code gateAt} 格外。 */
+	private static SyntheticGrid zigzagWall(int gateAt) {
+		SyntheticGrid g = field();
+		for (int z = -190; z <= 190; z++) {
+			int x = 5 + (Math.floorDiv(z, 3) & 1);
+			g.fill(x, 1, z, x, 2, z, Cell.solid(15.0, true, true));
+			if (Math.floorMod(z, 3) == 0) g.fill(5, 1, z, 6, 2, z, Cell.solid(15.0, true, true));
+		}
+		g.fill(5, 1, gateAt, 6, 2, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 兩格高的圍牆沒有門，但 {@code stairsAt} 格外兩側各有一塊一格高的墊腳石，跳兩下就能翻過去。 */
+	private static SyntheticGrid wallWithSteppingStones(int stairsAt) {
+		SyntheticGrid g = thickWall(1, -1);
+		g.set(4, 1, stairsAt, Cell.solid(15.0, true, true));
+		g.set(6, 1, stairsAt, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/** 兩格高的圍牆橫在去遠處目標的半路上(x=50)，門在沿牆 {@code gateAt} 格外(負數表示沒有門)。 */
+	private static SyntheticGrid wallHalfway(int gateAt) {
+		SyntheticGrid g = field();
+		g.fill(50, 1, -190, 50, 2, 190, Cell.solid(15.0, true, true));
+		if (gateAt >= 0) g.fill(50, 1, gateAt, 50, 2, gateAt, Cell.AIR);
+		return g;
+	}
+
+	/** 兩格高的山坡(x ≥ 5 整片墊高)。{@code stairsAt} 格外的坡腳有一塊一格高的天然台階，負數表示沒有。 */
+	private static SyntheticGrid slopeWithNaturalStairs(int stairsAt) {
+		SyntheticGrid g = lowPlateau();
+		if (stairsAt >= 0) g.set(4, 1, stairsAt, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/** 三層梯田，每層高兩格、深十格，沒有天然台階。 */
+	private static SyntheticGrid threeTerraces() {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -190, 200, 2, 190, Cell.solid(15.0, true, true));
+		g.fill(15, 3, -190, 200, 4, 190, Cell.solid(15.0, true, true));
+		g.fill(25, 5, -190, 200, 6, 190, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	/** 兩格高、二十格寬的小丘橫在路上，南北各延伸 {@code halfLength} 格，目標在小丘後面的平地。 */
+	private static SyntheticGrid hillInTheWay(int halfLength) {
+		SyntheticGrid g = field();
+		g.fill(5, 1, -halfLength, 24, 2, halfLength, Cell.solid(15.0, true, true));
+		return g;
+	}
+
+	private record Pair(String name, Supplier<SyntheticGrid> grid, Goal.Block goal, String expected) {
+	}}

@@ -23,6 +23,7 @@ public final class WalkTo implements Step {
 	private Predicate<Minecraft> giveUp = _ -> false;
 	private boolean walking;
 	private int idleTicks;
+	private NavOutcome failure;
 
 	/**
 	 * 走到能對 {@code target} 動手的地方(它旁邊)。
@@ -56,6 +57,11 @@ public final class WalkTo implements Step {
 		return new WalkTo(host, goal, toward, arrived, unreachable);
 	}
 
+	/** 導航回報走不到的原因；還沒失敗，或導航只是停下、沒有交代原因時是 null。 */
+	public NavOutcome failure() {
+		return failure;
+	}
+
 	/** 還沒到而 {@code condition} 成立時就不走了，當成這一步做完，由下一步決定怎麼辦(例如太危險改成就地放一個)。 */
 	public WalkTo giveUpWhen(Predicate<Minecraft> condition) {
 		giveUp = condition;
@@ -70,6 +76,7 @@ public final class WalkTo implements Step {
 		}
 		if (!walking) {
 			walking = true;
+			failure = null;
 			idleTicks = 0;
 			host.resetApproach();
 			host.walk().to(goal);
@@ -81,6 +88,7 @@ public final class WalkTo implements Step {
 		} else {
 			NavOutcome outcome = host.walk().outcome();
 			if (outcome != null && outcome.isFailure()) {
+				failure = outcome;
 				halt();
 				return unreachable.apply(mc);
 			}

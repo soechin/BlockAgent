@@ -1,6 +1,7 @@
 package blockagent.game.nav;
 
 import blockagent.Vanilla;
+import blockagent.core.StuckPolicy;
 import blockagent.core.body.Channel;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.nav.Goal;
@@ -1196,6 +1197,66 @@ class OwnNavExecutorTest {
 
 			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
 			assertFalse(steppedOnHot, "走近後要重算，繞開貼著火的那一格");
+		}
+	}
+
+	/** 一大片平地，x ≥ 100 是三格高、沒有坡道的高台，寬到搜尋預算內繞不完也查不完。 */
+	private static void plateauAcrossTheField(FakeClient fc) {
+		fc.floor(-10, -75, 150, 75, 63, Blocks.STONE);
+		for (int x = 100; x <= 150; x++) {
+			for (int z = -75; z <= 75; z++) {
+				for (int y = 64; y <= 66; y++) fc.block(new BlockPos(x, y, z), Blocks.STONE);
+			}
+		}
+	}
+
+	private static PathPolicy walkOnlyPolicy(boolean approach) {
+		return new PathPolicy(PathRules.FREE.walkOnly().approach(approach), (_, _, _) -> false, (_, _, _, _) -> false,
+			List.of(), Map.of(), List.of(), false);
+	}
+
+	/** 准許先靠近的一趟：算不出完整路線時先走到高台腳下，之後照實回報預算用完；靠近不算抵達，也不來回走。 */
+	@Test
+	void approachWalksCloserThenReportsTheBudgetRanOut() {
+		try (Rig r = new Rig()) {
+			plateauAcrossTheField(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			r.policyRef.set(walkOnlyPolicy(true));
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(105, 67, 0));
+			int firstMoveTick = -1;
+			double farthest = 0.0;
+			for (int i = 0; i < 2000 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				if (firstMoveTick < 0 && r.fc.player.getX() > 1.5) firstMoveTick = i + 1;
+				farthest = Math.max(farthest, r.fc.player.getX());
+			}
+			System.out.printf(Locale.ROOT, "[approach] first_move_tick=%d end_x=%.1f routes=%d outcome=%s%n",
+				firstMoveTick, r.fc.player.getX(), r.nav.routesAdopted(), walk.outcome());
+
+			assertFalse(r.nav.busy(), "要有結論");
+			assertEquals(NavOutcome.Reason.BUDGET_EXHAUSTED, walk.outcome().reason(), walk.outcome().toString());
+			assertEquals(1, r.nav.routesAdopted(), "只靠近一次，不來回走");
+			assertTrue(r.fc.player.getX() > 97.0, "要走到高台腳下：x=" + r.fc.player.getX());
+			assertEquals(r.fc.player.getX(), farthest, 1.0, "停在走到的最近處，沒有折返");
+			assertTrue(firstMoveTick > 0 && firstMoveTick < StuckPolicy.Category.WALK.ticks(), "踏出第一步前等了 " + firstMoveTick + " tick");
+		}
+	}
+
+	/** 沒有准許先靠近的一趟：同一張地圖，預算用完就停在原地。 */
+	@Test
+	void withoutApproachTheWalkStopsWhereItIs() {
+		try (Rig r = new Rig()) {
+			plateauAcrossTheField(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			r.policyRef.set(walkOnlyPolicy(false));
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(105, 67, 0));
+			r.runUntilDone(400);
+
+			assertEquals(NavOutcome.Reason.BUDGET_EXHAUSTED, walk.outcome().reason(), walk.outcome().toString());
+			assertEquals(0, r.nav.routesAdopted());
+			assertTrue(r.fc.player.getX() < 1.5, "沒有路線就不動：x=" + r.fc.player.getX());
 		}
 	}
 

@@ -13,6 +13,7 @@ import blockagent.game.step.WalkTo;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.game.step.ShoreExit;
 import blockagent.game.tasks.Task;
@@ -101,6 +102,8 @@ public final class GotoTask extends Task {
 	private Goal.Landing pendingLanding;
 	/** 導航走不下去了(停下又沒到)。 */
 	private boolean stranded;
+	/** 最近這一段路的走路步驟(走不到時向它問原因)。 */
+	private WalkTo leg;
 	/** 剛脫身：接下來一段路要留意追兵有沒有移到路線上。 */
 	private boolean escapeArmed;
 	private int escapeReplans;
@@ -153,7 +156,8 @@ public final class GotoTask extends Task {
 
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().path(() -> PathRules.FREE.cheapScaffold(cheapScaffold));
+		// 目的地固定：算不出完整路線時先走到確認回得來、更靠近的地方
+		return super.declare().path(() -> PathRules.FREE.cheapScaffold(cheapScaffold).approach(true));
 	}
 
 	@Override
@@ -240,10 +244,11 @@ public final class GotoTask extends Task {
 		}
 		if (reached(mc)) return null;
 		BlockPos toward = new BlockPos(targetX, targetY != null ? targetY : mc.player.getBlockY(), targetZ);
-		Step walk = WalkTo.toward(this, goal, toward, m -> reached(m) || pendingLanding != null, _ -> {
+		WalkTo walk = WalkTo.toward(this, goal, toward, m -> reached(m) || pendingLanding != null, _ -> {
 			stranded = true;
 			return Outcome.OK;
 		});
+		leg = walk;
 		Step progress = m -> {
 			double left = Goals.distance(goal, m.player.blockPosition());
 			if (left + PROGRESS_BLOCKS < bestDistance) {
@@ -271,7 +276,16 @@ public final class GotoTask extends Task {
 		if (startShoreExit(mc)) return shoreWalk();
 		if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
 		if (retryTallClimb(mc)) return null;
-		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "no path to " + where + " (blocked, too far, or chunks not loaded)"));
+		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc)));
+	}
+
+	/** 走不到的說明：導航有交代原因時附上原因、停在哪裡、離目的地還有幾格(先靠近了一段也不算抵達)。 */
+	private String noPath(Minecraft mc) {
+		NavOutcome why = leg == null ? null : leg.failure();
+		if (why == null) return "no path to " + where + " (blocked, too far, or chunks not loaded)";
+		BlockPos at = mc.player.blockPosition();
+		return "no path to " + where + ": " + why.detail() + "; stopped at " + at.toShortString() + ", "
+			+ distanceBlocks(at.getX(), at.getY(), at.getZ(), targetX, targetY, targetZ) + " blocks away";
 	}
 
 	/** 路線前方新出現會燒到的格子(岩漿流過來、火燒過來)就重算；每 {@link #BURN_REPLAN_INTERVAL} 看一次。 */

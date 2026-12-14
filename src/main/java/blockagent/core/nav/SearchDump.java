@@ -37,7 +37,7 @@ public final class SearchDump {
 	) {
 		/** 直接用同一份輸入重跑尋路器，供離線重播比對。 */
 		public SearchResult replay() {
-			return Pathfinder.find(grid, startX, startY, startZ, goal, rules, availableScaffold, config);
+			return RouteSearch.find(grid, startX, startY, startZ, goal, rules, availableScaffold, config);
 		}
 	}
 
@@ -353,6 +353,7 @@ public final class SearchDump {
 		m.put("maxFall", r.maxFall());
 		m.put("cheapScaffold", r.cheapScaffold());
 		m.put("portals", r.portals());
+		m.put("approach", r.approach());
 		return m;
 	}
 
@@ -363,7 +364,8 @@ public final class SearchDump {
 			o.get("sprints").getAsBoolean(),
 			o.get("maxFall").getAsInt(),
 			o.get("cheapScaffold").getAsBoolean(),
-			o.get("portals").getAsBoolean());
+			o.get("portals").getAsBoolean(),
+			o.get("approach").getAsBoolean());
 	}
 
 	private static Map<String, Object> encodeConfig(SearchConfig c) {
@@ -379,6 +381,7 @@ public final class SearchDump {
 		m.put("allowBoundaryPartial", c.allowBoundaryPartial());
 		m.put("enableDiagnosticRelaxation", c.enableDiagnosticRelaxation());
 		m.put("enabledDrivers", c.enabledDrivers().stream().map(Enum::name).sorted().toList());
+		m.put("returnNodeBudget", c.returnNodeBudget());
 		return m;
 	}
 
@@ -399,7 +402,8 @@ public final class SearchDump {
 			o.get("allowBoundaryPartial").getAsBoolean(),
 			o.get("enableDiagnosticRelaxation").getAsBoolean(),
 			drivers,
-			version);
+			version,
+			o.get("returnNodeBudget").getAsInt());
 	}
 
 	private static Map<String, Object> encodeEntry(RecordedGrid.CellEntry e) {

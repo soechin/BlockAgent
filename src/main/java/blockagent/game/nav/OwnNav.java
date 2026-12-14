@@ -12,7 +12,7 @@ import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.PathValidator;
-import blockagent.core.nav.Pathfinder;
+import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
 import blockagent.core.nav.SegmentTracker;
@@ -115,7 +115,11 @@ public final class OwnNav implements Nav {
 	private NavOutcome terminalOutcome;
 
 	// 搜尋工作階段
-	private Pathfinder.Session searchSession;
+	private RouteSearch searchSession;
+	/** 這一趟驗證回程還能用幾個節點(先安全靠近時用，整趟共用)。 */
+	private int returnBudgetLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
+	/** 最近一次搜尋裡各種搜尋各做了多少。 */
+	private RouteSearch.Tally lastTally;
 	private NavWindow searchWindow;
 	private int searchStartX, searchStartY, searchStartZ;
 	private PathRules searchRules;
@@ -205,6 +209,7 @@ public final class OwnNav implements Nav {
 		lastRejectedStep = null;
 		transientPenalties.clear();
 		segments.reset();
+		returnBudgetLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
 		route = List.of();
 		routeWindow = null;
 		stepIndex = 0;
@@ -479,6 +484,8 @@ public final class OwnNav implements Nav {
 				return false;
 			}
 			SearchResult result = searchSession.result();
+			lastTally = searchSession.tally();
+			returnBudgetLeft = Math.max(0, returnBudgetLeft - lastTally.returnTrip());
 			searchSession = null;
 			if (!adoptSearchResult(mc, result)) {
 				return false;
@@ -532,7 +539,7 @@ public final class OwnNav implements Nav {
 		searchScaffold = availableScaffold(mc);
 		searchConfig = buildConfig();
 		searchWindow = window;
-		searchSession = Pathfinder.start(searchWindow, searchStartX, searchStartY, searchStartZ,
+		searchSession = RouteSearch.start(searchWindow, searchStartX, searchStartY, searchStartZ,
 			activeGoal, searchRules, searchScaffold, searchConfig);
 	}
 
@@ -586,7 +593,8 @@ public final class OwnNav implements Nav {
 		}
 		return SearchConfig.defaults()
 			.withDrivers(drivers.keySet())
-			.withGoalVersion(activeVersion);
+			.withGoalVersion(activeVersion)
+			.withReturnBudget(returnBudgetLeft);
 	}
 
 	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
@@ -1044,11 +1052,17 @@ public final class OwnNav implements Nav {
 			.put("status", res.status().name().toLowerCase(Locale.ROOT))
 			.put("phase", res.phase());
 		if (res.phase1StopReason() != null) kv.put("p1_stop", res.phase1StopReason());
-		kv.put("expanded", st.expandedNodes())
+		kv.put("source", lastTally.source().name().toLowerCase(Locale.ROOT))
+			.put("expanded", st.expandedNodes())
 			.put("budget", st.budget())
 			.put("len", res.steps().size())
 			.put("breaks", res.breakCount())
 			.put("places", res.placeCount());
+		if (lastTally.follow() > 0) kv.put("follow_nodes", lastTally.follow());
+		if (lastTally.reverse() > 0) kv.put("reverse_work", lastTally.reverse());
+		if (lastTally.afterClosed() > 0) kv.put("closed_nodes", lastTally.afterClosed());
+		if (lastTally.plainDetour() > 0) kv.put("detour_nodes", lastTally.plainDetour());
+		if (lastTally.returnTrip() > 0) kv.put("return_nodes", lastTally.returnTrip());
 		if (st.rejectedProtected() > 0) kv.put("rej_protected", st.rejectedProtected());
 		if (st.rejectedNoScaffold() > 0) kv.put("rej_no_scaffold", st.rejectedNoScaffold());
 		if (st.rejectedDanger() > 0) kv.put("rej_danger", st.rejectedDanger());

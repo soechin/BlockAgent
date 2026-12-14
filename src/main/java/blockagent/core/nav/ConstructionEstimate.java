@@ -1,0 +1,103 @@
+package blockagent.core.nav;
+
+/**
+ * 第二階段(開闢新通道)用的估計值：垂直距離照施工算，不照走路算。
+ * <p>
+ * 往上每一層算一次原地墊高。往下照目標那一柱各層的材質累計挖掘時間：地層大致是水平的，那一柱可以代表附近；
+ * 那一層本來就是空的只算走下一階。那一柱裡有空腔、鑿開頂板後的落差(空腔高度加一)超過摔落上限時，
+ * 不能直接掉下去，超出上限的每一層按挖階梯要挖的兩格加計。
+ * <p>
+ * 它只決定第二階段先展開哪裡，不是下界，不能拿來證明無路。只有 XZ 的目標不知道終點高度，不用它。
+ */
+final class ConstructionEstimate {
+	/**
+	 * 起點上方再多算幾層(設計取捨：山坡上的站位會比起點高，多算 8 層；更高的站位照最高那一層算，代價是估計偏低)。
+	 */
+	private static final int LEVELS_ABOVE_START = 8;
+
+	private final int targetX, targetY, targetZ;
+	/** 離目標多近就算到了(格)；估計時水平與垂直距離都先扣掉它。 */
+	private final int slack;
+	private final double flatTicks;
+	private final double upTicks;
+	/** {@code downTo[i]}：從比終點高 i 層的站位往下挖到終點高度的成本。 */
+	private final double[] downTo;
+
+	private ConstructionEstimate(int targetX, int targetY, int targetZ, int slack, double flatTicks, double upTicks, double[] downTo) {
+		this.targetX = targetX;
+		this.targetY = targetY;
+		this.targetZ = targetZ;
+		this.slack = slack;
+		this.flatTicks = flatTicks;
+		this.upTicks = upTicks;
+		this.downTo = downTo;
+	}
+
+	/** 目標有確定的終點高度時建立估計；沒有(只有 XZ、多個目標擇一、要遠離某處)時回 null。 */
+	static ConstructionEstimate prepare(NavGrid grid, Goal goal, PathRules rules, int startY) {
+		int x, y, z, slack;
+		switch (goal) {
+			case Goal.Block b -> {
+				x = b.x();
+				y = b.y();
+				z = b.z();
+				slack = 0;
+			}
+			case Goal.Near n -> {
+				x = n.x();
+				y = n.y();
+				z = n.z();
+				slack = n.range();
+			}
+			case Goal.Landing l -> {
+				x = l.x();
+				y = l.layerY();
+				z = l.z();
+				slack = l.range();
+			}
+			default -> {
+				return null;
+			}
+		}
+		int maxFall = rules.maxFall() > 0 ? rules.maxFall() : NavCosts.DEFAULT_MAX_FALL;
+		int levels = Math.max(1, Math.max(startY, y) + LEVELS_ABOVE_START - y + 1);
+		double[] step = new double[levels];
+		int airRun = 0;
+		for (int i = 1; i < levels; i++) {
+			// 第 i 層：從比終點高 i 層的站位下一層，要處理的是腳下那一格
+			Cell under = grid.cell(x, y + i - 1, z);
+			boolean solid = under.isKnown() && !under.passable();
+			step[i] = NavCosts.STEP_DOWN_EXTRA_TICKS;
+			if (!solid) {
+				airRun++;
+				continue;
+			}
+			double dig = NavCosts.BREAK_PENALTY_TICKS + under.breakTicks();
+			step[i] += dig;
+			// 這一格是空腔的頂板：鑿開後的落差是空腔高度加一
+			int over = airRun + 1 - maxFall;
+			for (int k = 1; k <= over && i - k >= 1; k++) step[i - k] += 2.0 * dig;
+			airRun = 0;
+		}
+		double[] downTo = new double[levels];
+		for (int i = 1; i < levels; i++) downTo[i] = downTo[i - 1] + step[i];
+		double up = NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold());
+		return new ConstructionEstimate(x, y, z, slack, NavCosts.flatOneBlockTicks(rules.sprints()), up, downTo);
+	}
+
+	/** 終點比 {@code startY} 高：這一趟是往上蓋。 */
+	boolean buildsUpFrom(int startY) {
+		return targetY - slack > startY;
+	}
+
+	/** (x, y, z) 到目標的施工估計(tick)；{@code base} 是走路的下界，已經到了(0)就照它。 */
+	double estimate(int x, int y, int z, double base) {
+		if (base <= 0.0) return 0.0;
+		int ax = Math.abs(targetX - x), az = Math.abs(targetZ - z);
+		double horizontal = Math.max(0.0, Math.max(ax, az) + (NavCosts.DIAGONAL_FACTOR - 1.0) * Math.min(ax, az) - slack) * flatTicks;
+		int rise = targetY - y;
+		if (rise > slack) return horizontal + (rise - slack) * upTicks;
+		if (-rise > slack) return horizontal + downTo[Math.min(-rise - slack, downTo.length - 1)];
+		return horizontal;
+	}
+}

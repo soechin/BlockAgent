@@ -18,7 +18,8 @@ public record SearchConfig(
 	boolean allowBoundaryPartial,
 	boolean enableDiagnosticRelaxation,
 	Set<MoveKind> enabledDrivers,
-	long goalVersion
+	long goalVersion,
+	int returnNodeBudget
 ) {
 	/** 預設整趟展開節點預算(設計取捨：500/tick × 30 tick = 15,000，最多等 30 tick，遠小於 StuckPolicy 判定卡住的時間)。 */
 	public static final int DEFAULT_TOTAL_BUDGET = 15_000;
@@ -35,6 +36,11 @@ public record SearchConfig(
 
 	/** 反射與戰鬥使用的較小預算(快速先走一段安全路線)。 */
 	public static final int REFLEX_TOTAL_BUDGET = 2_000;
+	/**
+	 * 一趟導航驗證回程可用的節點數(實測調校：{@code RouteSearchTest} 的遠方台地、長屋、深坑與半磚高台，
+	 * 多數停點沿原路逐步驗證就走得回去、不必搜尋；要搜尋的半磚高台在 2,000 個節點內找到繞回去的路，等於多等 4 tick)。
+	 */
+	public static final int DEFAULT_RETURN_BUDGET = 2_000;
 
 	public SearchConfig {
 		enabledDrivers = enabledDrivers == null ? EnumSet.allOf(MoveKind.class) : Set.copyOf(enabledDrivers);
@@ -53,7 +59,8 @@ public record SearchConfig(
 			true,
 			true,
 			EnumSet.allOf(MoveKind.class),
-			1L
+			1L,
+			DEFAULT_RETURN_BUDGET
 		);
 	}
 
@@ -71,55 +78,63 @@ public record SearchConfig(
 			true,
 			false,
 			EnumSet.allOf(MoveKind.class),
-			goalVersion
+			goalVersion,
+			0
 		);
 	}
 
 	public SearchConfig withBudget(int totalBudget, int perTick) {
 		return new SearchConfig(totalBudget, perTick, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial,
-			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion);
+			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion, returnNodeBudget);
 	}
 
 	public SearchConfig withDetourCap(boolean enabled, double multiplier, double slackTicks) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, multiplier, slackTicks, enabled,
 			localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial, allowBoundaryPartial,
-			enableDiagnosticRelaxation, enabledDrivers, goalVersion);
+			enableDiagnosticRelaxation, enabledDrivers, goalVersion, returnNodeBudget);
 	}
 
 	public SearchConfig withLocalShapingOpenSky(boolean openSkyOnly) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, openSkyOnly, maxCandidatesPerCell, allowBudgetPartial, allowBoundaryPartial,
-			enableDiagnosticRelaxation, enabledDrivers, goalVersion);
+			enableDiagnosticRelaxation, enabledDrivers, goalVersion, returnNodeBudget);
 	}
 
 	public SearchConfig withDrivers(Set<MoveKind> drivers) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial,
-			allowBoundaryPartial, enableDiagnosticRelaxation, drivers, goalVersion);
+			allowBoundaryPartial, enableDiagnosticRelaxation, drivers, goalVersion, returnNodeBudget);
 	}
 
 	public SearchConfig withGoalVersion(long version) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial,
-			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, version);
+			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, version, returnNodeBudget);
 	}
 
 	public SearchConfig withMaxCandidates(int maxCandidates) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidates, allowBudgetPartial,
-			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion);
+			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion, returnNodeBudget);
 	}
 
 	public SearchConfig withPartial(boolean budgetPartial, boolean boundaryPartial) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, budgetPartial,
-			boundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion);
+			boundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion, returnNodeBudget);
+	}
+
+	/** 這次搜尋驗證回程還能用幾個節點(同一趟導航共用一份，由導航扣掉用過的)。 */
+	public SearchConfig withReturnBudget(int nodes) {
+		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
+			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial,
+			allowBoundaryPartial, enableDiagnosticRelaxation, enabledDrivers, goalVersion, Math.max(0, nodes));
 	}
 
 	public SearchConfig withDiagnosticRelaxation(boolean enabled) {
 		return new SearchConfig(totalNodeBudget, perTickNodeQuota, phase1DetourMultiplier, phase1DetourSlackTicks,
 			phase1DetourCapEnabled, localShapingRequiresOpenSky, maxCandidatesPerCell, allowBudgetPartial,
-			allowBoundaryPartial, enabled, enabledDrivers, goalVersion);
+			allowBoundaryPartial, enabled, enabledDrivers, goalVersion, returnNodeBudget);
 	}
 }
