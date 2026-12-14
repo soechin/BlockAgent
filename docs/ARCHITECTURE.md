@@ -203,6 +203,9 @@ flowchart TD
   - 站位算在哪一格只有一個定義：`Cell.lowFloor`(半磚、地毯這類低地板，站位是它自己那一格)與 `Cell.floorBelowFeet`(其餘可站的方塊，站位是它上面那一格)。`ActionRules.standSurfaceY`、`OwnNav.feet` 與驅動用的 `NavWindow.liveStandSurfaceY` 都照它，不另寫高度門檻。
   - 到了沒有問 `ActionRules.reaches`：站在低地板上時，目標寫的是低地板那格或它上面那格都算。
   - 成本與估計值的常數在 `NavCosts`，搜尋預算與繞路上限在 `SearchConfig`，各動作的逾時與類別在 `MoveKind`。
+  - 算路的入口是 `RouteSearch`，`OwnNav` 與傾印重播(`SearchDump.Snapshot.replay`)都走它。它在正向的兩階段搜尋(`Pathfinder`)之外，照固定順序排進沿障礙物的搜尋、目標端反查(`ReverseProbe`)、「修整或繞路」的比較與先安全靠近，各有自己的節點額度；額度的常數與量法寫在 `RouteSearch`。`Pathfinder.find` 只做正向搜尋，留給離線對照。
+  - 反射與戰鬥的小預算(`SearchConfig.forReflex`)只做正向搜尋，用完先走一段。先安全靠近由走路的一方用 `PathRules.approach` 開啟(只有 `GotoTask`)；驗證回程的節點額度一趟共用，由 `OwnNav` 經 `SearchConfig.returnNodeBudget` 傳進每次搜尋並扣掉用過的。
+  - 第二階段(開闢新通道)先照下界版的估計值找一小段，沒找到才換成施工估計(`ConstructionEstimate`)；倍數與節點數的常數在 `Pathfinder`。
   - 政策(`PathPolicy`)裡的危險只經 `NavWindow` 進搜尋：落腳格的成本倍數 `dangerOf`、龍息擋住的移動 `breathBlocked`、部分路徑能不能停 `partialStopAllowed`。走路途中由 `OwnNav.upcomingHazard` 每個 tick 用同一組函式重查前方路段。
 
 ### 4.8 地形、生存與卡住
