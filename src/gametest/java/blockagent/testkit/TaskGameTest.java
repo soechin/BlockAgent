@@ -2,7 +2,6 @@ package blockagent.testkit;
 
 import blockagent.core.StuckPolicy;
 import blockagent.core.world.TunnelPlanner;
-import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
 import blockagent.game.tasks.Task;
@@ -2789,10 +2788,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			check(k.ai.call(k.ctx, "goto", args("x", to.getX(), "y", to.getY(), "z", to.getZ(), "range", 0, "wait_sec", 0)).ok(),
 				"避火 goto 未啟動");
-			check(k.waitUntil(50, mc -> {
-				var path = BaritoneNav.baritone().getPathingBehavior().getCurrent();
-				return path != null && path.getPath().positions().contains(edge);
-			}), "原始路線未經過待測落腳點");
+			check(k.waitUntil(50, mc -> k.agent().nav.routeAhead(BurnEdges.RANGE + 16).contains(edge)), "原始路線未經過待測落腳點");
 			if (!outsideScan) {
 				k.setBlock(source.below(), Blocks.NETHERRACK.defaultBlockState());
 				k.setBlock(source, Blocks.FIRE.defaultBlockState());
@@ -2998,29 +2994,27 @@ public class TaskGameTest implements FabricClientGameTest {
 		}), msg);
 	}
 
-	/** 執行 goto 並回傳 [門開關切換次數, Baritone 按下 CLICK_RIGHT 的 tick 數]。 */
+	/** 執行 goto 並回傳 [門開關切換次數, 期間送出的方塊互動等操作封包數]。 */
 	private static int[] walkThroughDoor(TestKit k, BlockPos door, BlockPos target) {
+		int actionsBefore = TestKit.ACTIONS.get();
 		var started = k.ai.call(k.ctx, "goto", gotoArgs(target, 0));
 		check(started.ok(), "goto 啟動失敗：" + started.text());
 		int openChanges = 0;
 		boolean lastOpen = false;
-		int rightClicks = 0;
 		for (int t = 0; t < 20 * 12; t++) {
 			boolean[] st = k.ctx.computeOnClient(mc -> {
 				var ds = mc.level.getBlockState(door);
 				boolean open = ds.hasProperty(net.minecraft.world.level.block.DoorBlock.OPEN)
 					&& ds.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
-				boolean rc = BaritoneNav.baritone().getInputOverrideHandler().isInputForcedDown(baritone.api.utils.input.Input.CLICK_RIGHT);
-				return new boolean[]{open, rc, k.agent().tasks.hasActiveTask()};
+				return new boolean[]{open, k.agent().tasks.hasActiveTask()};
 			});
 			if (t > 0 && st[0] != lastOpen) openChanges++;
 			lastOpen = st[0];
-			if (st[1]) rightClicks++;
-			if (!st[2]) break;
+			if (!st[1]) break;
 			k.ctx.waitTick();
 		}
 		k.ai.call(k.ctx, "stop");
-		return new int[]{openChanges, rightClicks};
+		return new int[]{openChanges, TestKit.ACTIONS.get() - actionsBefore};
 	}
 
 	/**

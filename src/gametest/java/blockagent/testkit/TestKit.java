@@ -580,13 +580,16 @@ public final class TestKit {
 							timer.lap(CaseTimer.Part.SETUP);
 						}
 						timer.startBody(k);
+						NavBaseline.beginCase(caseName, k);
 						body.run(k, c);
+						NavBaseline.endCase(caseName, k, true, null);
 						timer.endBody(k);
 						if (after != null) after.run(k, c);
 						passed++;
 						System.out.println("[pass] " + tag);
 						timer.lap(CaseTimer.Part.AFTER);
 					} catch (AssertionError | Exception e) {
+						NavBaseline.endCase(caseName, k, false, e.toString());
 						timer.stop(k);
 						fail(tag, e);
 						discardWorld();

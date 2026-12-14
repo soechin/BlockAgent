@@ -96,11 +96,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 進出地獄送維度事件；地獄的 get_self 有傳送門冷卻、沒有天色；Baritone 不用水桶跳落，地獄墜落不倒水。
+	 * 進出地獄送維度事件；地獄的 get_self 有傳送門冷卻、沒有天色；地獄墜落不倒水。
 	 * 簡化：用 tp 進出地獄，不是走門；地獄裡的落腳處是伺服器在 y=87 鋪的石頭平台；墜落是 tp 到 10 格高。
 	 */
 	private void dimensionEvents(TestKit k, BlockPos returnTo) throws Exception {
-		check(!baritone.api.BaritoneAPI.getSettings().allowWaterBucketFall.value, "應關閉 Baritone 水桶跳落");
 		k.onServer(s -> {
 			var nether = s.getLevel(Level.NETHER);
 			nether.getChunk(0, 0);

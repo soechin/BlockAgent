@@ -3,7 +3,6 @@ package blockagent.testkit;
 import blockagent.game.scan.DangerZones;
 import blockagent.core.combat.Posture;
 import blockagent.core.Survival;
-import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.reflex.Reflexes;
 import blockagent.game.tasks.move.GotoTask;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -626,14 +625,8 @@ public class ReflexGameTest implements FabricClientGameTest {
 			// 把骷髏放到恢復路徑前方 AVOID_RANGED_RADIUS(16) 格：遠於當下位置但避怪半徑會蓋到 REPLAN_LOOKAHEAD(12) 內的路徑點，觸發重規劃
 			int placeAhead = DangerZones.AVOID_RANGED_RADIUS;
 			int minRemaining = Math.max(placeAhead + 2, GotoTask.REPLAN_LOOKAHEAD + 2);
-			check(k.waitUntil(100, mc -> {
-				var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();
-				return executor != null && executor.getPath().length() - executor.getPosition() > minRemaining;
-			}), "應先算出恢復後的路徑");
-			BlockPos acrossRoute = k.ctx.computeOnClient(mc -> {
-				var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();
-				return executor.getPath().positions().get(executor.getPosition() + placeAhead);
-			});
+			check(k.waitUntil(100, mc -> k.agent().nav.routeAhead(minRemaining).size() >= minRemaining), "應先算出恢復後的路徑");
+			BlockPos acrossRoute = k.ctx.computeOnClient(mc -> k.agent().nav.routeAhead(placeAhead).get(placeAhead - 1));
 			k.cmd("tp @e[type=minecraft:skeleton,limit=1,sort=nearest] " + TestKit.pos(acrossRoute));
 		}
 		double closestToEncounter = Double.MAX_VALUE;
@@ -791,12 +784,14 @@ public class ReflexGameTest implements FabricClientGameTest {
 			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
 			k.ctx.waitTicks(5);
 			lowHealth(k);
-			boolean coverGoal = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT
-				&& BaritoneNav.baritone().getPathingBehavior().getGoal() instanceof baritone.api.pathing.goals.GoalBlock);
+			boolean retreating = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT && k.agent().nav.hasGoal());
 			boolean escaped = k.waitUntil(140, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class,
 				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty());
-			System.out.println("[pursuit] retreat_corner cover_goal=" + coverGoal + " escaped=" + escaped + " " + summaries(since(k, mark)));
-			check(coverGoal && escaped && alive(k), "近戰追兵附近應選能拉遠距離並切斷視線的轉角");
+			BlockPos end = k.myPos();
+			boolean behindWall = end.getX() < wall.getX() && end.distManhattan(c) <= 10;
+			System.out.println("[pursuit] retreat_corner retreating=" + retreating + " escaped=" + escaped + " behind_wall=" + behindWall
+				+ " end=" + end.toShortString() + " " + summaries(since(k, mark)));
+			check(retreating && escaped && behindWall && alive(k), "近戰追兵附近應選能拉遠距離並切斷視線的轉角");
 		} finally {
 			k.cmd("fill " + TestKit.pos(wall.north(1)) + " " + TestKit.pos(wall.south(1).above(2)) + " minecraft:air");
 		}

@@ -39,6 +39,7 @@ public class ReportGameTest implements FabricClientGameTest {
 				suite.runTest(ctx);
 			}
 		} finally {
+			NavBaseline.finish();
 			TestKit.closeWorldPool();
 		}
 		for (String missing : TestKit.casesNotRun()) TestKit.FAILURES.add("-PtestCase 點名的情境沒有跑到：" + missing);

@@ -1,0 +1,120 @@
+{
+  "case": "forest_geared_ambush",
+  "inNavAcceptance": false,
+  "passed": true,
+  "dimension": "minecraft:overworld",
+  "origin": [
+    -488,
+    66,
+    -232
+  ],
+  "size": [
+    49,
+    17,
+    49
+  ],
+  "start": [
+    -464,
+    72,
+    -208
+  ],
+  "routeEnd": [
+    -465,
+    71,
+    -209
+  ],
+  "scaffoldCount": 0,
+  "pathRules": {
+    "breaks": false,
+    "places": false,
+    "sprints": true,
+    "maxFall": 0,
+    "cheapScaffold": false,
+    "portals": false
+  },
+  "ownedBlocks": [],
+  "loadedChunks": [
+    [
+      -31,
+      -15
+    ],
+    [
+      -31,
+      -14
+    ],
+    [
+      -31,
+      -13
+    ],
+    [
+      -31,
+      -12
+    ],
+    [
+      -30,
+      -15
+    ],
+    [
+      -30,
+      -14
+    ],
+    [
+      -30,
+      -13
+    ],
+    [
+      -30,
+      -12
+    ],
+    [
+      -29,
+      -15
+    ],
+    [
+      -29,
+      -14
+    ],
+    [
+      -29,
+      -13
+    ],
+    [
+      -29,
+      -12
+    ],
+    [
+      -28,
+      -15
+    ],
+    [
+      -28,
+      -14
+    ],
+    [
+      -28,
+      -13
+    ],
+    [
+      -28,
+      -12
+    ]
+  ],
+  "movements": {
+    "MovementAscend": 2,
+    "MovementDescend": 4,
+    "MovementDiagonal": 5,
+    "MovementTraverse": 9
+  },
+  "blocksBroken": 0,
+  "blocksPlaced": 0,
+  "visitedBoundsMin": [
+    -470,
+    65,
+    -218
+  ],
+  "visitedBoundsMax": [
+    -240,
+    72,
+    48
+  ]
+}

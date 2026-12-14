@@ -1,0 +1,120 @@
+{
+  "case": "hills_geared_trek",
+  "inNavAcceptance": false,
+  "passed": true,
+  "dimension": "minecraft:overworld",
+  "origin": [
+    -296,
+    80,
+    824
+  ],
+  "size": [
+    49,
+    17,
+    49
+  ],
+  "start": [
+    -272,
+    86,
+    848
+  ],
+  "routeEnd": [
+    -227,
+    80,
+    850
+  ],
+  "scaffoldCount": 0,
+  "pathRules": {
+    "breaks": true,
+    "places": true,
+    "sprints": true,
+    "maxFall": 0,
+    "cheapScaffold": false,
+    "portals": false
+  },
+  "ownedBlocks": [],
+  "loadedChunks": [
+    [
+      -19,
+      51
+    ],
+    [
+      -19,
+      52
+    ],
+    [
+      -19,
+      53
+    ],
+    [
+      -19,
+      54
+    ],
+    [
+      -18,
+      51
+    ],
+    [
+      -18,
+      52
+    ],
+    [
+      -18,
+      53
+    ],
+    [
+      -18,
+      54
+    ],
+    [
+      -17,
+      51
+    ],
+    [
+      -17,
+      52
+    ],
+    [
+      -17,
+      53
+    ],
+    [
+      -17,
+      54
+    ],
+    [
+      -16,
+      51
+    ],
+    [
+      -16,
+      52
+    ],
+    [
+      -16,
+      53
+    ],
+    [
+      -16,
+      54
+    ]
+  ],
+  "movements": {
+    "MovementAscend": 1,
+    "MovementDescend": 7,
+    "MovementDiagonal": 43,
+    "MovementTraverse": 76
+  },
+  "blocksBroken": 0,
+  "blocksPlaced": 0,
+  "visitedBoundsMin": [
+    -272,
+    65,
+    48
+  ],
+  "visitedBoundsMax": [
+    -200,
+    86,
+    876
+  ]
+}

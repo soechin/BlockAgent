@@ -1,0 +1,117 @@
+{
+  "case": "goto_breaks_wall_with_tool",
+  "inNavAcceptance": true,
+  "passed": true,
+  "dimension": "minecraft:overworld",
+  "origin": [
+    -24,
+    -64,
+    -24
+  ],
+  "size": [
+    49,
+    15,
+    49
+  ],
+  "start": [
+    0,
+    -60,
+    0
+  ],
+  "routeEnd": [
+    3,
+    -60,
+    0
+  ],
+  "scaffoldCount": 0,
+  "pathRules": {
+    "breaks": true,
+    "places": true,
+    "sprints": true,
+    "maxFall": 0,
+    "cheapScaffold": false,
+    "portals": false
+  },
+  "ownedBlocks": [],
+  "loadedChunks": [
+    [
+      -2,
+      -2
+    ],
+    [
+      -2,
+      -1
+    ],
+    [
+      -2,
+      0
+    ],
+    [
+      -2,
+      1
+    ],
+    [
+      -1,
+      -2
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      -1,
+      1
+    ],
+    [
+      0,
+      -2
+    ],
+    [
+      0,
+      -1
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      -2
+    ],
+    [
+      1,
+      -1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "movements": {
+    "MovementTraverse": 3
+  },
+  "blocksBroken": 2,
+  "blocksPlaced": 0,
+  "visitedBoundsMin": [
+    0,
+    -60,
+    0
+  ],
+  "visitedBoundsMax": [
+    3,
+    -60,
+    0
+  ]
+}

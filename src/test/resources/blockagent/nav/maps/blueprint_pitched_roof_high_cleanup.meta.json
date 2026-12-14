@@ -1,0 +1,139 @@
+{
+  "case": "blueprint_pitched_roof_high_cleanup",
+  "inNavAcceptance": true,
+  "passed": true,
+  "dimension": "minecraft:overworld",
+  "origin": [
+    -24,
+    -64,
+    -24
+  ],
+  "size": [
+    49,
+    15,
+    49
+  ],
+  "start": [
+    0,
+    -60,
+    0
+  ],
+  "routeEnd": [
+    0,
+    -60,
+    1
+  ],
+  "scaffoldCount": 64,
+  "pathRules": {
+    "breaks": true,
+    "places": false,
+    "sprints": true,
+    "maxFall": 0,
+    "cheapScaffold": false,
+    "portals": false
+  },
+  "ownedBlocks": [
+    [
+      -2,
+      -60,
+      4
+    ],
+    [
+      -1,
+      -60,
+      4
+    ],
+    [
+      1,
+      -60,
+      4
+    ],
+    [
+      2,
+      -60,
+      4
+    ]
+  ],
+  "loadedChunks": [
+    [
+      -2,
+      -2
+    ],
+    [
+      -2,
+      -1
+    ],
+    [
+      -2,
+      0
+    ],
+    [
+      -2,
+      1
+    ],
+    [
+      -1,
+      -2
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      -1,
+      1
+    ],
+    [
+      0,
+      -2
+    ],
+    [
+      0,
+      -1
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      -2
+    ],
+    [
+      1,
+      -1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "movements": {
+    "MovementAscend": 1,
+    "MovementTraverse": 14
+  },
+  "blocksBroken": 0,
+  "blocksPlaced": 103,
+  "visitedBoundsMin": [
+    0,
+    -60,
+    0
+  ],
+  "visitedBoundsMax": [
+    3,
+    -59,
+    7
+  ]
+}

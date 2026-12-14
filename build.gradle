@@ -86,6 +86,10 @@ loom {
 			def benchOut = project.hasProperty('benchmarkOut') ? project.file(project.property('benchmarkOut')).absolutePath
 				: project.layout.buildDirectory.file("reports/combat-benchmark${shardSuffix}.json").get().asFile.absolutePath
 			vmArg "-Dblockagent.test.benchmarkOut=${benchOut}"
+			// -PnavBaselineOut=dir：R93 導航基準量測與地形擷取輸出目錄
+			if (project.hasProperty('navBaselineOut')) {
+				vmArg "-Dblockagent.test.navBaselineOut=${project.file(project.property('navBaselineOut')).absolutePath}"
+			}
 		}
 	}
 }

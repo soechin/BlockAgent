@@ -1,0 +1,117 @@
+{
+  "case": "goto_out_of_water",
+  "inNavAcceptance": true,
+  "passed": true,
+  "dimension": "minecraft:overworld",
+  "origin": [
+    -24,
+    -64,
+    -10
+  ],
+  "size": [
+    49,
+    15,
+    49
+  ],
+  "start": [
+    0,
+    -60,
+    14
+  ],
+  "routeEnd": [
+    10,
+    -60,
+    14
+  ],
+  "scaffoldCount": 0,
+  "pathRules": {
+    "breaks": true,
+    "places": true,
+    "sprints": true,
+    "maxFall": 0,
+    "cheapScaffold": false,
+    "portals": false
+  },
+  "ownedBlocks": [],
+  "loadedChunks": [
+    [
+      -2,
+      -1
+    ],
+    [
+      -2,
+      0
+    ],
+    [
+      -2,
+      1
+    ],
+    [
+      -2,
+      2
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      -1,
+      1
+    ],
+    [
+      -1,
+      2
+    ],
+    [
+      0,
+      -1
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      2
+    ],
+    [
+      1,
+      -1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      2
+    ]
+  ],
+  "movements": {
+    "MovementTraverse": 9
+  },
+  "blocksBroken": 0,
+  "blocksPlaced": 61,
+  "visitedBoundsMin": [
+    0,
+    -60,
+    -12
+  ],
+  "visitedBoundsMax": [
+    10,
+    -59,
+    14
+  ]
+}

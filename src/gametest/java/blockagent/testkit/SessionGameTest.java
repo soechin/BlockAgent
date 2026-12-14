@@ -1,8 +1,6 @@
 package blockagent.testkit;
 
-import baritone.api.BaritoneAPI;
 import blockagent.game.ActionLog;
-import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.game.Control;
 import blockagent.testkit.mixin.WindowInvoker;
 import com.google.gson.JsonObject;
@@ -147,7 +145,7 @@ public class SessionGameTest implements FabricClientGameTest {
 		check(k.waitUntil(20, mc -> Math.abs(mc.player.getYRot() - yaw) > 2), "滑鼠移動沒有轉動視角");
 		k.ctx.waitTicks(2);
 		check(k.agent().session.isRunning(), "單純轉動視角不應暫停 AI");
-		check(k.agent().control.userLooking() && BaritoneAPI.getSettings().freeLook.value, "使用者轉視角時 Baritone 不應轉鏡頭");
+		check(k.agent().control.userLooking(), "使用者轉視角時應維持自由視角");
 
 		// 游標鍵：放開、再抓住、再放開
 		k.ctx.getInput().pressKey(k.agent().control.cursorKey);
@@ -177,7 +175,7 @@ public class SessionGameTest implements FabricClientGameTest {
 		// 使用者停止轉視角超過 Control.LOOK_AROUND_MS(3 秒)後，鏡頭跟著前進方向(視線與速度夾角小於約 37 度，cos > 0.8)
 		int waitLookTicks = (int) (Control.LOOK_AROUND_MS / 50) + TestKit.ticks(3);
 		check(k.waitUntil(waitLookTicks, mc -> {
-			if (k.agent().control.userLooking() || BaritoneAPI.getSettings().freeLook.value) return false;
+			if (k.agent().control.userLooking()) return false;
 			var v = mc.player.getDeltaMovement();
 			double len = Math.sqrt(v.x * v.x + v.z * v.z);
 			if (len < 0.05) return false;
@@ -192,8 +190,8 @@ public class SessionGameTest implements FabricClientGameTest {
 		boolean stopped = k.ctx.computeOnClient(mc -> !k.agent().nav.busy()
 			&& !mc.options.keyUp.isDown() && !mc.options.keyJump.isDown() && !mc.options.keyAttack.isDown() && !mc.options.keyUse.isDown()
 			&& !mc.gameMode.isDestroying() && mc.player.getDeltaMovement().horizontalDistanceSqr() < 0.0001);
-		String detail = k.ctx.computeOnClient(mc -> "busy=" + k.agent().nav.busy() + " pathing=" + BaritoneNav.baritone().getPathingBehavior().isPathing()
-			+ " goal=" + BaritoneNav.baritone().getCustomGoalProcess().isActive()
+		String detail = k.ctx.computeOnClient(mc -> "busy=" + k.agent().nav.busy() + " route=" + k.agent().nav.hasRoute()
+			+ " goal=" + k.agent().nav.hasGoal()
 			+ " up=" + mc.options.keyUp.isDown() + " jump=" + mc.options.keyJump.isDown() + " attack=" + mc.options.keyAttack.isDown()
 			+ " use=" + mc.options.keyUse.isDown() + " destroying=" + mc.gameMode.isDestroying()
 			+ " v=" + mc.player.getDeltaMovement().horizontalDistanceSqr());
