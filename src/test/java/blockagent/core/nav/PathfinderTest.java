@@ -1,0 +1,468 @@
+package blockagent.core.nav;
+
+import blockagent.core.world.DoorwayPolicy;
+import org.junit.jupiter.api.Test;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * R93 第 2 期合成地形測試：涵蓋 REVIEW.md 列出的全部 6 組反例、三類動作、材料狀態、
+ * 決定性分次推進、傾印重播、目標端預檢、規則零違反與 Dijkstra 精確對照。
+ */
+class PathfinderTest {
+	private static final Set<MoveKind> WALK_AND_DOOR_DRIVERS = EnumSet.of(
+		MoveKind.WALK, MoveKind.DIAGONAL, MoveKind.STEP_UP, MoveKind.STEP_DOWN, MoveKind.FALL,
+		MoveKind.SWIM, MoveKind.EXIT_WATER, MoveKind.CLIMB_UP, MoveKind.CLIMB_DOWN,
+		MoveKind.PASS_DOOR, MoveKind.PASS_IRON_DOOR);
+
+	// ---- 反例 1 & 2：有繞路時保牆；封死走廊後有驅動進第二階段挖牆、無驅動回報缺驅動且不執行 ----
+
+	@Test
+	void prefersDetourOverWallEvenWhenBreakingAllowedWithAndWithoutDigDriver() {
+		// 起點 (0,1,0)，終點 (4,1,0)，中間 x=2 是可破壞的天然 2 格高牆(z=-1..10)，z=-2 有敞開走廊繞過去
+		SyntheticGrid g = new SyntheticGrid().floor(-2, -6, 8, 12, 0);
+		g.fill(2, 1, -1, 2, 2, 10, Cell.solid(10.0, true, true));
+
+		Goal goal = new Goal.Block(4, 1, 0);
+		SearchConfig withDig = SearchConfig.defaults();
+		SearchConfig withoutDig = SearchConfig.defaults().withDrivers(WALK_AND_DOOR_DRIVERS);
+
+		SearchResult r1 = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, withDig);
+		SearchResult r2 = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, withoutDig);
+
+		assertEquals(SearchResult.Status.REACHED, r1.status());
+		assertEquals(1, r1.phase(), "繞路在第一階段上限內，不應升級第二階段");
+		assertEquals(0, r1.breakCount(), "有繞路時牆應保持完整");
+		assertEquals(0, r1.placeCount());
+
+		assertEquals(SearchResult.Status.REACHED, r2.status());
+		assertEquals(1, r2.phase());
+		assertEquals(0, r2.breakCount());
+	}
+
+	@Test
+	void sealedCorridorDigsInPhase2OrReportsMissingDriverWithoutExecuting() {
+		// 封閉房間：只有挖穿 x=2 的 2 格高牆才到得了 (4,1,0)
+		SyntheticGrid g = new SyntheticGrid().floor(-2, -3, 6, 3, 0);
+		// 四周基岩封頂與外牆
+		g.fill(-2, 1, -3, 6, 3, -3, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		g.fill(-2, 1, 3, 6, 3, 3, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		g.fill(-2, 1, -3, -2, 3, 3, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		g.fill(6, 1, -3, 6, 3, 3, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		g.fill(-2, 3, -3, 6, 3, 3, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		// 中間 x=2 是 2 格高天然可挖石牆
+		g.fill(2, 1, -2, 2, 2, 2, Cell.solid(15.0, true, false));
+
+		Goal goal = new Goal.Block(4, 1, 0);
+		SearchResult withDig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, withDig.status());
+		assertEquals(2, withDig.phase(), "走廊封死後應進入第二階段開闢通道");
+		assertEquals("no_existing_path", withDig.phase1StopReason());
+		assertEquals(2, withDig.breakCount(), "應挖開 2 格高的牆");
+		assertTrue(PathValidator.isValid(g, withDig.steps(), PathRules.FREE, SearchConfig.defaults(), 16));
+
+		// 沒有挖掘驅動：只在診斷搜尋放寬驅動，回報 MISSING_DRIVER 且不產出可執行步驟
+		SearchConfig noDig = SearchConfig.defaults().withDrivers(WALK_AND_DOOR_DRIVERS);
+		SearchResult withoutDig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, noDig);
+		assertEquals(SearchResult.Status.MISSING_DRIVER, withoutDig.status());
+		assertTrue(withoutDig.steps().isEmpty(), "診斷路線不得交給執行器");
+		assertTrue(withoutDig.missingDrivers().contains(MoveKind.DIG_HORIZONTAL),
+			"應指明缺少挖掘驅動：" + withoutDig.missingDrivers());
+	}
+
+	// ---- 反例 3：三格橋採用前重查(原始支撐存在通過，支撐被拆時失敗重算) ----
+
+	@Test
+	void threeBlockBridgePreAdoptionValidationDependsOnAnchorSupport() {
+		SyntheticGrid g = new SyntheticGrid();
+		// 起點平台 x=0、終點平台 x=4，中間 x=1..3 為 3 格虛空
+		g.stone(0, 0, 0);
+		g.stone(4, 0, 0);
+
+		SearchConfig cfg = SearchConfig.defaults();
+		SearchResult res = Pathfinder.find(g, 0, 1, 0, new Goal.Block(4, 1, 0), PathRules.FREE, 5, cfg);
+		assertEquals(SearchResult.Status.REACHED, res.status());
+		assertEquals(2, res.phase());
+		assertEquals(3, res.placeCount(), "三格虛空應搭三格橋");
+		assertTrue(PathValidator.isValid(g, res.steps(), PathRules.FREE, cfg, 5),
+			"原始支撐仍在時，後一步靠前一步放的方塊支撐應通過採用前重查");
+
+		// 算路途中原始支撐 (0,0,0) 被拆掉 -> 採用前重查必須失敗
+		g.air(0, 0, 0);
+		assertEquals(0, PathValidator.firstInvalidStep(g, res.steps(), PathRules.FREE, cfg, 5),
+			"原始支撐被拆掉時應在第 0 步重查失敗");
+	}
+
+	// ---- 反例 4：U 型圍牆(預算夠繞出；預算不夠報耗盡且不走死角；未載入分段載入/持續未載入/折返) ----
+
+	@Test
+	void uWallBudgetEnoughVsExhaustedAndUnloadedSegmentTracking() {
+		SyntheticGrid g = new SyntheticGrid().floor(-15, -10, 15, 10, 0);
+		// U 型牆(3 格高)包住起點 (0,1,0)，目標在東邊 (10,1,0)，出口背對目標在西邊 x=-8
+		g.fill(3, 1, -4, 3, 3, 4, Cell.solid(15.0, true, true));     // 東牆
+		g.fill(-7, 1, -4, 3, 3, -4, Cell.solid(15.0, true, true));   // 北牆
+		g.fill(-7, 1, 4, 3, 3, 4, Cell.solid(15.0, true, true));     // 南牆
+
+		PathRules walkOnly = PathRules.FREE.walkOnly();
+		Goal goal = new Goal.Block(10, 1, 0);
+
+		SearchResult enough = Pathfinder.find(g, 0, 1, 0, goal, walkOnly, 0, SearchConfig.defaults().withBudget(5000, 500));
+		assertEquals(SearchResult.Status.REACHED, enough.status());
+		assertEquals(0, enough.breakCount());
+
+		SearchResult tiny = Pathfinder.find(g, 0, 1, 0, goal, walkOnly, 0, SearchConfig.defaults().withBudget(40, 40));
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tiny.status());
+		assertTrue(tiny.steps().isEmpty(), "已載入地形預算用完應回報預算耗盡，不得往死角走部分路徑");
+
+		// 預算不足即使開啟允許挖放，也不得因此升級第二階段去挖牆
+		SearchResult tinyFree = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 10, SearchConfig.defaults().withBudget(40, 40));
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tinyFree.status());
+		assertEquals(1, tinyFree.phase(), "預算不足不能成為升級第二階段開挖的理由");
+		assertEquals(0, tinyFree.breakCount());
+
+		// 未載入邊界版本：x <= -5 尚未載入
+		for (int z = -10; z <= 10; z++) g.unloadColumn(-5, z, -1, 4);
+		SearchResult partial = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 10, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.PARTIAL, partial.status(), "未載入邊界應走第一階段部分路徑");
+		assertEquals(1, partial.phase(), "遇未載入邊界不得升級第二階段開挖");
+		assertEquals(0, partial.breakCount());
+		PathStep last = partial.steps().get(partial.steps().size() - 1);
+
+		// SegmentTracker：邊界如期載入後可繼續；若始終未載入且重複終點，第二次應停止
+		SegmentTracker tracker = new SegmentTracker();
+		tracker.recordChunk(0, 0);
+		assertTrue(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), true));
+		// 未載入新區塊、同一個分段終點重訪 -> 應停止
+		assertFalse(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), false));
+
+		// 模擬邊界載入後重搜 -> 成功抵達
+		for (int z = -10; z <= 10; z++) {
+			g.stone(-5, 0, z);
+			g.air(-5, 1, z);
+			g.air(-5, 2, z);
+		}
+		SearchResult afterLoad = Pathfinder.find(g, last.toX(), last.toY(), last.toZ(), goal, walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, afterLoad.status());
+	}
+
+	// ---- 反例 5：材料感知與 Pareto 候選取捨 ----
+
+	@Test
+	void materialAwareAvoidsThreeBlockBridgeWhenOnlyTwoBlocksAndPreservesSlowerRouteWithMoreMaterial() {
+		// 情境 A：只有 2 塊材料，直走需搭 3 格橋，旁邊有繞路 -> 放第一塊前就選繞路
+		SyntheticGrid g1 = new SyntheticGrid();
+		g1.stone(0, 0, 0);
+		g1.stone(4, 0, 0);
+		// 旁邊繞路 z=1..2，全部有地板(但路比較長)
+		for (int z = 0; z <= 3; z++) {
+			g1.stone(0, 0, z);
+			g1.stone(4, 0, z);
+		}
+		for (int x = 0; x <= 4; x++) g1.stone(x, 0, 3);
+
+		SearchResult r1 = Pathfinder.find(g1, 0, 1, 0, new Goal.Block(4, 1, 0), PathRules.FREE, 2, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, r1.status());
+		assertEquals(0, r1.placeCount(), "只有兩塊料過不了三格橋，應直接走繞路一塊都不放");
+
+		// 情境 B：兩條路在 (3,1,0) 會合後都必須再搭 3 格橋(x=4,5,6)才能到 (7,1,0)。
+		// 快路：從 (0,1,0) 補 1 格缺口(x=1,2)直達 (3,1,0)，耗 1 塊料(剩 2 塊，過不了後段 3 格橋)；
+		// 慢路：繞 10 格遠路到 (3,1,0)，耗 0 塊料(剩 3 塊，過得了後段 3 格橋)。
+		SyntheticGrid g2 = new SyntheticGrid();
+		g2.stone(0, 0, 0);
+		// 快路：x=1 缺一格(耗 1 料可過)，x=2,3 有地
+		g2.stone(2, 0, 0);
+		g2.stone(3, 0, 0);
+		// 慢路：z=1..6 的 U 型實地繞路(完全不耗料)接到 (3,0,0)
+		for (int z = 0; z <= 6; z++) {
+			g2.stone(0, 0, z);
+			g2.stone(3, 0, z);
+		}
+		for (int x = 0; x <= 3; x++) g2.stone(x, 0, 6);
+		// 會合點 (3,1,0) 往東三格虛空 x=4,5,6，終點 (7,1,0)
+		g2.stone(7, 0, 0);
+
+		PathRules cheap = PathRules.FREE.cheapScaffold(true);
+		SearchResult r2 = Pathfinder.find(g2, 0, 1, 0, new Goal.Block(7, 1, 0), cheap, 3, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, r2.status(), "慢路剩餘材料夠過三格橋，不得被快路淘汰");
+		assertEquals(3, r2.placeCount(), "總共只應在後段三格橋放 3 塊料");
+		assertTrue(r2.stats().maxFrontierPerCell() >= 2, "會合點應保留多個材料候選");
+
+		// 只有 2 塊料時完全過不了三格橋 -> 應明確回報 MISSING_MATERIALS
+		SearchResult rMissing = Pathfinder.find(g2, 0, 1, 0, new Goal.Block(7, 1, 0), cheap, 2, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.MISSING_MATERIALS, rMissing.status());
+
+		// 若材料候選上限設為 1 造成截斷且因此找不到路 -> 降級成 BUDGET_EXHAUSTED 而非 NO_PATH
+		SearchResult truncated = Pathfinder.find(g2, 0, 1, 0, new Goal.Block(7, 1, 0), cheap, 3,
+			SearchConfig.defaults().withMaxCandidates(1));
+		if (truncated.stats().frontierTruncated() && !truncated.isReached()) {
+			assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, truncated.status());
+		}
+	}
+
+	// ---- 反例 6：分次推進決定性、遠處改方塊不失效、路徑下拆地板立即失效 ----
+
+	@Test
+	void incrementalStepDeterminismAndLocalVsDistantMutationValidation() {
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 12, 4, 0);
+		g.fill(6, 1, 0, 6, 2, 2, Cell.solid(15.0, true, true));
+
+		Goal goal = new Goal.Block(11, 1, 0);
+		SearchConfig cfg = SearchConfig.defaults().withGoalVersion(42L);
+		SearchResult full = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
+
+		Pathfinder.Session session = Pathfinder.start(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
+		SearchResult stepped = null;
+		int ticks = 0;
+		while (stepped == null) {
+			stepped = session.step(3);
+			ticks++;
+		}
+		assertTrue(ticks > 1);
+		assertEquals(full.status(), stepped.status());
+		assertEquals(full.steps(), stepped.steps());
+		assertEquals(full.totalCost(), stepped.totalCost(), 1e-9);
+		assertEquals(full.stats().expandedNodes(), stepped.stats().expandedNodes());
+		assertEquals(42L, stepped.stats().goalVersion());
+
+		// 遠處改一格：路徑重查仍合法
+		g.stone(12, 1, 4);
+		assertTrue(PathValidator.isValid(g, full.steps(), PathRules.FREE.walkOnly(), cfg, 0));
+
+		// 拆掉路徑正下方的地板：重查必須失效
+		PathStep mid = full.steps().get(full.steps().size() / 2);
+		g.air(mid.toX(), mid.toY() - 1, mid.toZ());
+		assertFalse(PathValidator.isValid(g, full.steps(), PathRules.FREE.walkOnly(), cfg, 0));
+	}
+
+	// ---- 全部動作規則(水、梯、門、鐵門、斜走不擠縫、局部修整、下挖、墊高) ----
+
+	@Test
+	void coversAllMovementTypesAndIronDoorSwitchContract() {
+		// 1. 斜走寬敞可走，放柵欄縮窄轉角則改繞路不擠縫
+		SyntheticGrid diag = new SyntheticGrid().floor(0, 0, 3, 3, 0);
+		SearchResult wide = Pathfinder.find(diag, 0, 1, 0, new Goal.Block(1, 1, 1), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, wide.status());
+		assertEquals(MoveKind.DIAGONAL, wide.steps().get(0).kind());
+
+		diag.fence(1, 1, 0);
+		SearchResult narrow = Pathfinder.find(diag, 0, 1, 0, new Goal.Block(1, 1, 1), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, narrow.status());
+		assertTrue(narrow.steps().stream().noneMatch(s -> s.kind() == MoveKind.DIAGONAL), "轉角有柵欄時不得斜走擠縫");
+
+		// 2. 鐵門(封閉房間)：無開關不通且不挖；有開關可通過
+		SyntheticGrid iron = new SyntheticGrid().floor(0, -1, 5, 1, 0);
+		iron.fill(2, 1, -2, 2, 3, 2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.fill(5, 1, -2, 5, 3, 2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.fill(2, 1, -2, 5, 3, -2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.fill(2, 1, 2, 5, 3, 2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.fill(2, 3, -2, 5, 3, 2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.fill(2, 0, -2, 5, 0, 2, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		iron.ironDoor(2, 1, 0, DoorwayPolicy.Dir.EAST, false);
+		SearchResult locked = Pathfinder.find(iron, 0, 1, 0, new Goal.Block(4, 1, 0), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.NO_PATH, locked.status());
+		assertEquals(0, locked.breakCount());
+
+		iron.ironSwitch(1, 1, 0, 2, 1, 0);
+		SearchResult unlocked = Pathfinder.find(iron, 0, 1, 0, new Goal.Block(4, 1, 0), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, unlocked.status());
+		assertTrue(unlocked.steps().stream().anyMatch(s -> s.kind() == MoveKind.PASS_IRON_DOOR));
+
+		// 3. 游泳 + 上岸
+		SyntheticGrid water = new SyntheticGrid().floor(0, 0, 5, 0, 0);
+		water.water(1, 1, 0).water(2, 1, 0).water(3, 1, 0);
+		water.stone(4, 1, 0).stone(5, 1, 0);
+		SearchResult swimRes = Pathfinder.find(water, 0, 1, 0, new Goal.Block(5, 2, 0), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, swimRes.status());
+		assertTrue(swimRes.steps().stream().anyMatch(s -> s.kind() == MoveKind.SWIM));
+		assertTrue(swimRes.steps().stream().anyMatch(s -> s.kind() == MoveKind.EXIT_WATER));
+
+		// 4. 梯子攀爬
+		SyntheticGrid ladder = new SyntheticGrid().floor(0, 0, 3, 0, 0);
+		ladder.ladder(1, 1, 0).ladder(1, 2, 0).ladder(1, 3, 0);
+		ladder.stone(2, 3, 0);
+		SearchResult climbRes = Pathfinder.find(ladder, 0, 1, 0, new Goal.Block(2, 4, 0), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, climbRes.status());
+		assertTrue(climbRes.steps().stream().anyMatch(s -> s.kind() == MoveKind.CLIMB_UP));
+
+		// 5. 局部修整：山坡削 1 格省去 35 格繞路；多走 3 格的自然階梯不修整
+		SyntheticGrid hill = new SyntheticGrid().floor(0, -1, 6, 40, 0);
+		// 北側 z=-1 封死，高台在 x=3..5, y=1，x=2 處 y=3 有一格突出岩石擋住跨上 (3,2,0)
+		hill.fill(0, 1, -1, 6, 3, -1, Cell.solid(Double.POSITIVE_INFINITY, false, true));
+		hill.fill(3, 1, 0, 5, 1, 40, Cell.solid(15.0, true, true));
+		hill.stone(2, 3, 0); // 頭頂突出一格
+		// 把 z=1..34 的 x=2 都用不可破壁擋住，僅 z=35 留自然階梯
+		hill.fill(2, 1, 1, 2, 3, 34, Cell.solid(Double.POSITIVE_INFINITY, false, true));
+		SearchResult shave = Pathfinder.find(hill, 2, 1, 0, new Goal.Block(4, 2, 0), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, shave.status());
+		assertEquals(1, shave.phase(), "單格突出應以第一階段局部修整處理");
+		assertTrue(shave.steps().stream().anyMatch(s -> s.kind() == MoveKind.SHAVE_AND_STEP));
+
+		// 若僅多走 3 格(z=2)就有自然階梯 -> 不修整
+		hill.air(2, 1, 2).air(2, 2, 2).air(2, 3, 2);
+		SearchResult natural = Pathfinder.find(hill, 2, 1, 0, new Goal.Block(4, 2, 0), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, natural.status());
+		assertEquals(0, natural.breakCount(), "僅多走幾格就有自然階梯時不得削塊");
+
+		// 6. 連續墊高 3 格
+		SyntheticGrid tower = new SyntheticGrid().stone(0, 0, 0).stone(1, 3, 0);
+		SearchResult pillar = Pathfinder.find(tower, 0, 1, 0, new Goal.Block(1, 4, 0), PathRules.FREE.cheapScaffold(true), 4, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, pillar.status());
+		assertEquals(2, pillar.phase());
+		assertTrue(pillar.steps().stream().anyMatch(s -> s.kind() == MoveKind.PILLAR_UP));
+		assertTrue(PathValidator.isValid(tower, pillar.steps(), PathRules.FREE.cheapScaffold(true), SearchConfig.defaults(), 4));
+	}
+
+	// ---- 目標端預檢 ----
+
+	@Test
+	void goalPrecheckProvesSealedRoomWithZeroExpansionsButSkipsUnknownAndInfiniteGoals() {
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 10, 10, 0);
+		// 把 (8,1,8) 用不可破基岩完全封死
+		g.fill(7, 1, 7, 9, 3, 9, Cell.solid(Double.POSITIVE_INFINITY, false, false));
+		g.air(8, 1, 8).air(8, 2, 8);
+
+		SearchResult sealed = Pathfinder.find(g, 1, 1, 1, new Goal.Block(8, 1, 8), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.NO_PATH, sealed.status());
+		assertEquals(0, sealed.stats().expandedNodes(), "完全已知且封死時目標端預檢應 0 展開直接排除");
+
+		// 拿掉一面牆換成未載入 -> 預檢不能誤判，必須交回正常搜尋
+		g.unload(7, 1, 8);
+		SearchResult withUnknown = Pathfinder.find(g, 1, 1, 1, new Goal.Block(8, 1, 8), PathRules.FREE, 0, SearchConfig.defaults());
+		assertTrue(withUnknown.stats().expandedNodes() > 0, "目標旁有未知格時預檢不得誤排除");
+	}
+
+	// ---- 傾印與重播 ----
+
+	@Test
+	void dumpAndReplayMatchStatusExpandedCountCostAndSteps() {
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 8, 4, 0);
+		g.fill(4, 1, 0, 4, 2, 2, Cell.solid(15.0, true, true));
+		g.protect(4, 1, 1);
+		g.transientPenalty(4, 1, 3, 50.0);
+
+		Goal goal = new Goal.Block(7, 1, 0);
+		SearchConfig cfg = SearchConfig.defaults().withGoalVersion(77L);
+		SearchResult orig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
+
+		String json = SearchDump.dumpBox(g, -1, -1, -1, 9, 4, 5, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg, orig);
+		SearchDump.Snapshot snap = SearchDump.fromJson(json);
+		SearchResult replayed = snap.replay();
+
+		assertNotNull(replayed);
+		assertEquals(orig.status(), replayed.status());
+		assertEquals(orig.stats().expandedNodes(), replayed.stats().expandedNodes());
+		assertEquals(orig.totalCost(), replayed.totalCost(), 1e-9);
+		assertEquals(orig.steps(), replayed.steps());
+	}
+
+	// ---- 隨機合成地形：規則零違反 + 與精確 Dijkstra 對照可達性與最低成本 ----
+
+	@Test
+	void randomTerrainsMatchDijkstraOptimalityAndNeverViolateRules() {
+		Random rng = new Random(20261214L);
+		Goal[] goalKinds = {
+			new Goal.Block(7, 1, 7),
+			new Goal.Near(7, 1, 7, 1),
+			new Goal.Beside(7, 1, 7),
+			new Goal.Column(7, 7),
+			new Goal.NearColumn(7, 7, 1),
+			new Goal.Away(List.of(new Goal.Spot(0, 0)), 6.0),
+			new Goal.AnyOf(List.of(new Goal.Block(7, 1, 1), new Goal.Block(1, 1, 7)))
+		};
+
+		for (int trial = 0; trial < 40; trial++) {
+			SyntheticGrid g = new SyntheticGrid().floor(0, 0, 8, 8, 0);
+			// 隨機高度變化、牆、水、岩漿、半磚、受保護格與禁墊腳格
+			for (int x = 0; x <= 8; x++) {
+				for (int z = 0; z <= 8; z++) {
+					if ((x == 0 && z == 0) || (x == 7 && z == 7)) continue;
+					int roll = rng.nextInt(100);
+					if (roll < 15) {
+						g.stone(x, 1, z).stone(x, 2, z);
+						if (rng.nextBoolean()) g.protect(x, 1, z);
+					} else if (roll < 25) {
+						g.stone(x, 1, z); // 1 格台階
+					} else if (roll < 32) {
+						g.bottomSlab(x, 1, z);
+					} else if (roll < 37) {
+						g.air(x, 0, z); // 1 格坑
+						g.stone(x, -1, z);
+					} else if (roll < 41) {
+						g.lava(x, 0, z);
+					} else if (roll < 45) {
+						g.water(x, 0, z);
+					}
+					if (rng.nextInt(10) == 0) g.noScaffold(x, 0, z);
+				}
+			}
+			Goal goal = goalKinds[trial % goalKinds.length];
+			boolean allowEdit = (trial % 2 == 0);
+			PathRules rules = allowEdit ? PathRules.FREE : PathRules.FREE.walkOnly();
+			int scaffold = allowEdit ? 3 : 0;
+			// 關閉繞路上限、單用第一階段對照 Dijkstra(確保兩邊圖完全一致)
+			SearchConfig cfg = SearchConfig.defaults()
+				.withDetourCap(false, 1.0, Double.POSITIVE_INFINITY)
+				.withBudget(10_000, 10_000)
+				.withDiagnosticRelaxation(false);
+			// 若允許編輯，直接測第一階段或兩階段對照
+			SearchResult astar = Pathfinder.find(g, 0, 1, 0, goal, rules, scaffold, cfg);
+			boolean useNew = (astar.phase() == 2);
+			SearchResult dijk = Pathfinder.dijkstra(g, 0, 1, 0, goal, rules, scaffold, cfg, useNew);
+
+			// 可達性一致
+			if (!allowEdit) {
+				assertEquals(dijk.isReached(), astar.isReached(), "trial=" + trial + " goal=" + goal);
+			}
+			if (astar.isReached() && dijk.isReached()) {
+				assertEquals(dijk.totalCost(), astar.totalCost(), 1e-6,
+					"A* 啟發式必須可容許，成本不得大於 Dijkstra (trial=" + trial + " goal=" + goal + ")");
+			}
+			// 規則零違反檢查
+			int used = 0;
+			for (PathStep step : astar.steps()) {
+				used += step.scaffoldUsed();
+				assertTrue(used <= scaffold, "不得超用墊腳材料");
+				assertFalse(g.cell(step.toX(), step.toY(), step.toZ()).isLava(), "不得踏入岩漿");
+				assertFalse(g.cell(step.toX(), step.toY() - 1, step.toZ()).isLava(), "不得踩在岩漿上");
+				for (PathStep.BlockChange ch : step.changes()) {
+					if (ch.kind() == PathStep.BlockChange.ChangeKind.BREAK) {
+						assertTrue(rules.breaks(), "禁挖規則下不得挖方塊");
+						assertTrue(g.canBreak(ch.x(), ch.y(), ch.z()), "不得挖受保護方塊");
+					} else {
+						assertTrue(rules.places(), "禁放規則下不得放方塊");
+						assertTrue(g.canPlace(ch.x(), ch.y(), ch.z()), "不得在禁墊腳格放方塊");
+					}
+				}
+			}
+		}
+	}
+
+	// ---- 反射小預算部分路徑 + 安全條件過濾 ----
+
+	@Test
+	void reflexBudgetPartialHonorsSafetyFilter() {
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 30, 0, 0);
+		Goal goal = new Goal.Block(30, 1, 0);
+
+		// 預算只夠展開 5 格，安全條件只認 x >= 3
+		SearchConfig cfg = SearchConfig.forReflex((x, y, z) -> x >= 3, 1L).withBudget(5, 5);
+		SearchResult partial = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
+		assertEquals(SearchResult.Status.PARTIAL, partial.status());
+		PathStep last = partial.steps().get(partial.steps().size() - 1);
+		assertTrue(last.toX() >= 3, "部分路徑終點必須符合反射安全條件");
+
+		// 沒有任何安全候選 -> 交還上層(BUDGET_EXHAUSTED)
+		SearchConfig impossible = SearchConfig.forReflex((x, y, z) -> x >= 25, 2L).withBudget(5, 5);
+		SearchResult none = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, impossible);
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, none.status());
+		assertTrue(none.steps().isEmpty());
+	}
+}

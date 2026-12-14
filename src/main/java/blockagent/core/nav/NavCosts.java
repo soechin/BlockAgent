@@ -1,0 +1,126 @@
+package blockagent.core.nav;
+
+/**
+ * 尋路成本與原版物理常數(單位：tick)。每個數值皆依 DEV_RULES §9 標明原版 26.3 位元碼出處、物理推導或沿用依據。
+ */
+public final class NavCosts {
+	private NavCosts() {
+	}
+
+	/** 原版玩家預設走路速度(26.3 javap {@code Player.createAttributes}：{@code MOVEMENT_SPEED = 0.1}，穩態約 4.317 格/秒 → 4.633 tick/格)。 */
+	public static final double WALK_ONE_BLOCK_TICKS = 20.0 / 4.317;
+	/** 原版玩家衝刺速度(走路 × 1.3 ≈ 5.612 格/秒 → 3.564 tick/格)。 */
+	public static final double SPRINT_ONE_BLOCK_TICKS = 20.0 / 5.612;
+	/** 原版玩家潛行速度(走路 × 0.3 ≈ 1.295 格/秒 → 15.44 tick/格；搭橋時需潛行至邊緣)。 */
+	public static final double SNEAK_ONE_BLOCK_TICKS = 20.0 / 1.295;
+	/** 對角線長度倍率(幾何推導：sqrt(2))。 */
+	public static final double DIAGONAL_FACTOR = Math.sqrt(2.0);
+
+	/** 原版玩家自動跨台階高度上限(26.3 javap {@code Attributes.STEP_HEIGHT} 預設值 0.6 格)。 */
+	public static final double MAX_AUTO_STEP_HEIGHT = 0.6;
+	/**
+	 * 原版玩家跳躍最高上升量(26.3 javap {@code Attributes.JUMP_STRENGTH = 0.42f}、{@code GRAVITY = 0.08}、
+	 * 垂直阻力 0.98：第 6 tick 達頂點 1.2522 格；保留些許餘裕取 1.25 格)。
+	 */
+	public static final double MAX_JUMP_HEIGHT = 1.25;
+	/** 原版玩家碰撞箱半寬(26.3 {@code Avatar.STANDING_DIMENSIONS} 寬 0.6 → 半寬 0.3)。 */
+	public static final double PLAYER_HALF_WIDTH = 0.3;
+	/** 原版玩家站立高度(26.3 {@code Avatar.STANDING_DIMENSIONS} 高 1.8)。 */
+	public static final double PLAYER_HEIGHT = 1.8;
+	/**
+	 * 動作規則不擠縫餘裕(設計取捨：兩側預留額外淨空，排除需要極限對齊才過得去的擦牆縫，
+	 * 同時保留開著的門旁 0.0125 格餘裕——門格單獨由 {@code DoorwayPolicy} 對齊中線通行)。
+	 */
+	public static final double SQUEEZE_MARGIN = 0.05;
+
+	/** 自動跨上半格台階/樓梯的額外成本(物理推導：幾乎不減速，加 0.5 tick 確保上坡啟發式嚴格一致)。 */
+	public static final double AUTO_STEP_EXTRA_TICKS = 0.5;
+	/** 啟發式估計每上升一格的嚴格下界(對應 {@link #AUTO_STEP_EXTRA_TICKS}，同時小於攀爬與起跳成本)。 */
+	public static final double HEURISTIC_UP_EXTRA_PER_BLOCK = AUTO_STEP_EXTRA_TICKS;
+	/** 跳上一格全高台階的額外時間(物理推導：起跳到越過 1.0 格需 3 tick、落地約 5–6 tick，取 4.0 tick 加水平成本)。 */
+	public static final double JUMP_UP_EXTRA_TICKS = 4.0;
+	/** 走下一格台階的額外時間(物理推導：墜落 1 格約 4.5 tick，連同水平步進加 1.5 tick)。 */
+	public static final double STEP_DOWN_EXTRA_TICKS = 1.5;
+
+	/** 水中水平移動基礎成本(原版水中涉水/游泳速度約 2.2 格/秒 → 9.1 tick/格，保守估算)。 */
+	public static final double SWIM_ONE_BLOCK_TICKS = 9.1;
+	/** 從水裡跳上岸邊格的成本(物理推導：{@code jumpOutOfFluid} 垂直速度 0.3 需對準上岸，約 11 tick)。 */
+	public static final double EXIT_WATER_TICKS = 11.0;
+	/** 梯子/藤蔓往上爬一格(26.3 {@code LivingEntity.travelInAir} 爬升速度 0.2 格/tick → 5.0 tick/格)。 */
+	public static final double CLIMB_UP_TICKS = 5.0;
+	/** 梯子/藤蔓往下爬一格(26.3 {@code LivingEntity.handleOnClimbable} 下滑上限 0.15 格/tick → 6.67 tick/格)。 */
+	public static final double CLIMB_DOWN_TICKS = 1.0 / 0.15;
+
+	/** 走過需手開木門或柵欄門的額外開門時間(實測/設計取捨：瞄準、點擊與伺服器同步約 6 tick)。 */
+	public static final double WOOD_DOOR_OPEN_EXTRA_TICKS = 6.0;
+	/** 走過需觸發壓力板/按鈕/拉桿的鐵門額外成本(沿用 {@code IronDoorSupport} 兩半格合計 +6 tick，再加對準開關取 8 tick)。 */
+	public static final double IRON_DOOR_SWITCH_EXTRA_TICKS = 8.0;
+
+	/** 尋路預設最大無水安全摔落高度(原版 26.3 {@code Attributes.SAFE_FALL_DISTANCE = 3.0}：掉 3 格不扣血)。 */
+	public static final int DEFAULT_MAX_FALL = 3;
+
+	/**
+	 * 破塊額外加價(沿用 Baritone 現行設定 {@code BaritoneNav.BLOCK_BREAK_ADDITIONAL_PENALTY = 65.0}，
+	 * 約等同平走 14 格、衝刺 18 格；第 3 期實驗後依需要再校)。
+	 */
+	public static final double BREAK_PENALTY_TICKS = 65.0;
+	/**
+	 * 放置墊腳方塊額外加價(沿用 Baritone 現行設定 {@code BaritoneNav.BLOCK_PLACEMENT_PENALTY = 68.0}，
+	 * 略高於破塊 3 tick，確保無路時自然取捨)。
+	 */
+	public static final double PLACE_PENALTY_TICKS = 68.0;
+	/** {@code PathRules.cheapScaffold} 啟用時的放置加價(沿用 Baritone 預設 {@code blockPlacementPenalty = 20.0})。 */
+	public static final double CHEAP_PLACE_PENALTY_TICKS = 20.0;
+	/** 放置動作本身的操作與確認開銷(設計取捨：選槽、對準、右鍵、等伺服器確認約 6 tick)。 */
+	public static final double PLACE_ACTION_TICKS = 6.0;
+
+	/** 原版重力加速度(26.3 javap {@code Attributes.GRAVITY = 0.08})。 */
+	private static final double GRAVITY = 0.08;
+	/** 原版空氣垂直阻力(26.3 {@code LivingEntity.travelInAir}：每 tick 乘 0.98)。 */
+	private static final double AIR_DRAG = 0.98;
+	/** 終端下落速度(0.08 × 0.98 / 0.02 = 3.92 格/tick)。 */
+	public static final double TERMINAL_FALL_SPEED = GRAVITY * AIR_DRAG / (1.0 - AIR_DRAG);
+	private static final int FALL_TABLE_MAX = 256;
+	private static final double[] FALL_TICKS = buildFallTable();
+
+	private static double[] buildFallTable() {
+		double[] table = new double[FALL_TABLE_MAX + 1];
+		table[0] = 0.0;
+		double y = 0.0;
+		double vy = 0.0;
+		int tick = 0;
+		int dist = 1;
+		while (dist <= FALL_TABLE_MAX) {
+			double prevY = y;
+			vy = (vy - GRAVITY) * AIR_DRAG;
+			y += -vy; // 下落距離(正數)
+			tick++;
+			while (dist <= FALL_TABLE_MAX && y >= dist) {
+				double frac = (dist - prevY) / (y - prevY);
+				table[dist] = (tick - 1) + frac;
+				dist++;
+			}
+		}
+		return table;
+	}
+
+	/**
+	 * 從靜止開始自由落體掉落 {@code blocks} 格所需的精確 tick 數(凹函數且過原點，
+	 * 滿足次可加性 {@code fallTicks(a+b) <= fallTicks(a) + fallTicks(b)}，供啟發式與墜落成本共用)。
+	 */
+	public static double fallTicks(int blocks) {
+		if (blocks <= 0) return 0.0;
+		if (blocks <= FALL_TABLE_MAX) return FALL_TICKS[blocks];
+		return FALL_TICKS[FALL_TABLE_MAX] + (blocks - FALL_TABLE_MAX) / TERMINAL_FALL_SPEED;
+	}
+
+	/** 依是否允許衝刺回傳平走一格的基準 tick 成本。 */
+	public static double flatOneBlockTicks(boolean sprint) {
+		return sprint ? SPRINT_ONE_BLOCK_TICKS : WALK_ONE_BLOCK_TICKS;
+	}
+
+	/** 依是否啟用 {@code cheapScaffold} 回傳放置一格墊腳的總附加成本(含動作時間)。 */
+	public static double placeExtraTicks(boolean cheapScaffold) {
+		return PLACE_ACTION_TICKS + (cheapScaffold ? CHEAP_PLACE_PENALTY_TICKS : PLACE_PENALTY_TICKS);
+	}
+}

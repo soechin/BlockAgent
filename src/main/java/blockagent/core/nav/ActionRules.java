@@ -1,0 +1,1043 @@
+package blockagent.core.nav;
+
+import blockagent.core.world.DoorwayPolicy;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 動作展開與驗證規則(純邏輯)：依固定方向與順序產生合法的 {@link PathStep}，
+ * 並供 {@link Pathfinder} 與採用前重查共用同一套前提與成本計算。
+ */
+public final class ActionRules {
+	/** 固定水平四方位順序：北、東、南、西(保證決定性)。 */
+	public static final int[][] CARDINALS = {
+		{0, -1}, {1, 0}, {0, 1}, {-1, 0}
+	};
+	/** 固定斜向四方位順序：東北、東南、西南、西北。 */
+	public static final int[][] DIAGONALS = {
+		{1, -1}, {1, 1}, {-1, 1}, {-1, -1}
+	};
+
+	/** 搜尋中的各類拒絕計數(單次搜尋執行緒本地累加)。 */
+	public static final class Rejections {
+		public int protectedBlock;
+		public int noScaffold;
+		public int danger;
+		public int unloaded;
+		public int fallLimit;
+		public int missingMaterial;
+	}
+
+	private ActionRules() {
+	}
+
+	/**
+	 * 從 (x, y, z) 展開所有合法鄰居步驟，依固定順序加入 {@code out}。
+	 *
+	 * @param allowNewPassage 是否允許第三類動作(第二階段搜尋為 true，第一階段為 false)
+	 */
+	public static void expand(NavGrid grid, PathRules rules, SearchConfig config,
+							  int x, int y, int z, int scaffoldUsed, int availableScaffold,
+							  boolean allowNewPassage, boolean arrivedOnSolid, Set<MoveKind> drivers,
+							  Rejections rej, List<PathStep> out) {
+		Cell feet = grid.cell(x, y, z);
+		if (!feet.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		int maxFall = rules.maxFall() > 0 ? rules.maxFall() : NavCosts.DEFAULT_MAX_FALL;
+		boolean sprint = rules.sprints();
+		double flatTick = NavCosts.flatOneBlockTicks(sprint);
+		boolean inWater = feet.isWater();
+		boolean onClimb = feet.isClimbable();
+		double startSurfaceY = standSurfaceY(grid, x, y, z);
+		boolean originallyStanding = !Double.isNaN(startSurfaceY);
+		boolean standingSolid = originallyStanding || arrivedOnSolid;
+
+		// 1. 攀爬(梯子/藤蔓)
+		if (onClimb) {
+			if (drivers.contains(MoveKind.CLIMB_UP)) {
+				tryClimbUp(grid, rules, x, y, z, rej, out);
+			}
+			if (drivers.contains(MoveKind.CLIMB_DOWN)) {
+				tryClimbDown(grid, rules, x, y, z, rej, out);
+			}
+		}
+
+		// 2. 水中移動與上岸
+		if (inWater) {
+			if (drivers.contains(MoveKind.SWIM)) {
+				trySwim(grid, rules, x, y, z, rej, out);
+			}
+			if (drivers.contains(MoveKind.EXIT_WATER)) {
+				tryExitWater(grid, rules, x, y, z, rej, out);
+			}
+		}
+
+		// 3. 水平四向：平走、過門、上台階、下台階、墜落、局部修整、開闢新通道
+		if (standingSolid || onClimb) {
+			double baseY = originallyStanding ? startSurfaceY : y;
+			for (int[] d : CARDINALS) {
+				int dx = d[0], dz = d[1];
+				int nx = x + dx, nz = z + dz;
+				// 先檢查進/出門
+				boolean doorHandled = tryDoorStep(grid, rules, drivers, x, y, z, nx, y, nz, dx, dz, flatTick, rej, out);
+				if (!doorHandled) {
+					if (drivers.contains(MoveKind.WALK)) {
+						tryWalk(grid, rules, x, y, z, baseY, nx, y, nz, flatTick, rej, out);
+					}
+				}
+				if (drivers.contains(MoveKind.STEP_UP)) {
+					tryStepUp(grid, rules, x, y, z, baseY, !originallyStanding, nx, y + 1, nz, flatTick, rej, out);
+				}
+				if (drivers.contains(MoveKind.STEP_DOWN)) {
+					tryStepDown(grid, rules, x, y, z, baseY, nx, y - 1, nz, flatTick, rej, out);
+				}
+				if (drivers.contains(MoveKind.FALL)) {
+					tryFall(grid, rules, x, y, z, nx, nz, maxFall, flatTick, rej, out);
+				}
+				// 走進相鄰水域
+				if (drivers.contains(MoveKind.SWIM)) {
+					tryEnterWater(grid, rules, x, y, z, nx, y, nz, rej, out);
+					tryEnterWater(grid, rules, x, y, z, nx, y - 1, nz, rej, out);
+				}
+				// 第二類：局部修整地形(一、二階段皆可用，walkOnly 時自動關閉；兩端必須立於未改過的既有方塊)
+				if (originallyStanding) {
+					if (rules.breaks() && drivers.contains(MoveKind.SHAVE_AND_STEP)) {
+						tryShaveAndStep(grid, rules, config, x, y, z, baseY, nx, nz, flatTick, rej, out);
+					}
+					if (rules.places() && drivers.contains(MoveKind.STEP_PILLAR_TO_LEDGE)) {
+						tryStepPillarToLedge(grid, rules, config, x, y, z, nx, nz, scaffoldUsed, availableScaffold, flatTick, rej, out);
+					}
+					if (rules.places() && drivers.contains(MoveKind.FILL_GAP_AND_CROSS)) {
+						tryFillGapAndCross(grid, rules, config, x, y, z, dx, dz, scaffoldUsed, availableScaffold, flatTick, rej, out);
+					}
+				}
+				// 第三類：開闢新通道(僅第二階段)
+				if (allowNewPassage && standingSolid) {
+					if (rules.breaks() && drivers.contains(MoveKind.DIG_HORIZONTAL)) {
+						tryDigHorizontal(grid, rules, x, y, z, nx, y, nz, flatTick, rej, out);
+					}
+					if (rules.breaks() && drivers.contains(MoveKind.DIG_ASCEND)) {
+						tryDigAscend(grid, rules, x, y, z, nx, y + 1, nz, flatTick, rej, out);
+					}
+					if (rules.breaks() && drivers.contains(MoveKind.DIG_DESCEND)) {
+						tryDigDescend(grid, rules, x, y, z, nx, y - 1, nz, flatTick, rej, out);
+					}
+					if (rules.places() && drivers.contains(MoveKind.BRIDGE)) {
+						tryBridge(grid, rules, x, y, z, nx, y, nz, scaffoldUsed, availableScaffold, rej, out);
+					}
+				}
+			}
+
+			// 4. 斜走(四角淨空 + 不擠縫)
+			if (standingSolid && drivers.contains(MoveKind.DIAGONAL)) {
+				for (int[] d : DIAGONALS) {
+					tryDiagonal(grid, rules, x, y, z, baseY, x + d[0], y, z + d[1], d[0], d[1], flatTick, rej, out);
+				}
+			}
+
+			// 5. 垂直開闢(僅第二階段：往下挖、原地墊高)
+			if (allowNewPassage && standingSolid) {
+				if (rules.breaks() && drivers.contains(MoveKind.DIG_DOWN)) {
+					tryDigDown(grid, rules, x, y, z, maxFall, rej, out);
+				}
+				if (rules.places() && drivers.contains(MoveKind.PILLAR_UP)) {
+					tryPillarUp(grid, rules, x, y, z, !originallyStanding, scaffoldUsed, availableScaffold, rej, out);
+				}
+			}
+		}
+	}
+
+	/**
+	 * 驗證單一步驟在目前(可能帶疊加層的) {@code grid}、{@code rules} 與剩餘材料下是否仍然合法。
+	 * 供採用前重查呼叫，確保與展開使用完全同一套規則。
+	 */
+	public static boolean validateStep(NavGrid grid, PathRules rules, SearchConfig config,
+									   PathStep step, int availableScaffold) {
+		if (step.scaffoldUsed() > availableScaffold) return false;
+		if (step.kind().requiresBreak() && !rules.breaks()) return false;
+		if (step.kind().requiresPlace() && !rules.places()) return false;
+		if (step.kind().category() == MoveKind.Category.LOCAL_SHAPING && !rules.breaks() && !rules.places()) return false;
+		List<PathStep> candidates = new ArrayList<>(16);
+		Rejections rej = new Rejections();
+		boolean allowNew = step.kind().category() == MoveKind.Category.NEW_PASSAGE;
+		expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
+			allowNew, false, Set.of(step.kind()), rej, candidates);
+		for (PathStep c : candidates) {
+			if (c.kind() == step.kind()
+				&& c.toX() == step.toX() && c.toY() == step.toY() && c.toZ() == step.toZ()
+				&& c.changes().equals(step.changes())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// ---- 站立與淨空判斷 ----
+
+	/**
+	 * 腳在 (x, y, z) 站立時的實際站面世界 Y 座標；站不住(空氣下無支撐、撞頭、浸水、危險、未載入)回傳 NaN。
+	 */
+	public static double standSurfaceY(NavGrid grid, int x, int y, int z) {
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		Cell below = grid.cell(x, y - 1, z);
+		if (!feet.isKnown() || !head.isKnown() || !below.isKnown()) return Double.NaN;
+		if (feet.isWater() || feet.isLava() || head.isWater() || head.isLava()) return Double.NaN;
+		if (feet.isHarmful() || head.isHarmful()) return Double.NaN;
+		if (below.isHarmful() || below.isLava()) return Double.NaN;
+
+		double surfaceY;
+		if (feet.solidSupport() && !feet.isDoorLike() && feet.maxY() <= 0.5 + 1e-6) {
+			// 半磚、地毯、薄雪等低方塊：腳就在這格之內
+			surfaceY = y + feet.maxY();
+		} else if ((feet.passable() || feet.isDoorLike()) && below.solidSupport() && !below.isDoorLike()) {
+			surfaceY = (y - 1) + below.maxY();
+		} else {
+			return Double.NaN;
+		}
+		return hasHeadroom(grid, x, y, z, surfaceY, true) ? surfaceY : Double.NaN;
+	}
+
+	/** 檢查站面 {@code surfaceY} 上方 1.8 格玩家碰撞箱是否不撞到 (x, y..y+2, z) 的碰撞箱(門格由門規則另判)。 */
+	public static boolean hasHeadroom(NavGrid grid, int x, int y, int z, double surfaceY, boolean allowOpenDoor) {
+		double ax0 = x + 0.5 - NavCosts.PLAYER_HALF_WIDTH;
+		double ax1 = x + 0.5 + NavCosts.PLAYER_HALF_WIDTH;
+		double az0 = z + 0.5 - NavCosts.PLAYER_HALF_WIDTH;
+		double az1 = z + 0.5 + NavCosts.PLAYER_HALF_WIDTH;
+		double ay0 = surfaceY + 1e-4;
+		double ay1 = surfaceY + NavCosts.PLAYER_HEIGHT - 1e-4;
+		int maxYCell = (int) Math.floor(ay1);
+		for (int cy = y; cy <= maxYCell; cy++) {
+			Cell c = grid.cell(x, cy, z);
+			if (!c.isKnown()) return false;
+			if (c.isHarmful() || c.isLava()) return false;
+			if (allowOpenDoor && c.isDoorLike()) continue;
+			for (Box3 box : c.boxes()) {
+				if (box.intersectsShifted(x, cy, z, ax0, ay0, az0, ax1, ay1, az1)) return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean portalBlocked(Cell c, PathRules rules) {
+		return !rules.portals() && c.hazard() == Cell.HazardKind.PORTAL;
+	}
+
+	private static boolean canEnterCell(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej) {
+		Cell c = grid.cell(x, y, z);
+		if (!c.isKnown()) {
+			rej.unloaded++;
+			return false;
+		}
+		if (c.isHarmful() || c.isLava() || portalBlocked(c, rules)) {
+			rej.danger++;
+			return false;
+		}
+		return c.passable();
+	}
+
+	private static boolean canStandDestination(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej) {
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		Cell below = grid.cell(x, y - 1, z);
+		if (!feet.isKnown() || !head.isKnown() || !below.isKnown()) {
+			rej.unloaded++;
+			return false;
+		}
+		if (portalBlocked(feet, rules) || portalBlocked(head, rules)
+			|| feet.isHarmful() || head.isHarmful() || below.isHarmful()) {
+			rej.danger++;
+			return false;
+		}
+		return !Double.isNaN(standSurfaceY(grid, x, y, z));
+	}
+
+	private static boolean breathClear(NavGrid grid, int ax, int ay, int az, int bx, int by, int bz, Rejections rej) {
+		if (grid.breathBlocked(ax, ay, az, bx, by, bz)) {
+			rej.danger++;
+			return false;
+		}
+		return true;
+	}
+
+	private static double applyCostModifiers(NavGrid grid, int toX, int toY, int toZ, double baseCost) {
+		double mult = Math.max(1.0, grid.dangerMultiplier(toX, toY, toZ));
+		return baseCost * mult + Math.max(0.0, grid.transientPenalty(toX, toY, toZ));
+	}
+
+	private static boolean canBreakSafely(NavGrid grid, int x, int y, int z, Rejections rej) {
+		Cell c = grid.cell(x, y, z);
+		if (!c.isKnown()) {
+			rej.unloaded++;
+			return false;
+		}
+		if (!c.breakable() || !Double.isFinite(c.breakTicks())) {
+			rej.protectedBlock++;
+			return false;
+		}
+		if (!grid.canBreak(x, y, z)) {
+			rej.protectedBlock++;
+			return false;
+		}
+		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入
+		for (int[] d : CARDINALS) {
+			if (grid.cell(x + d[0], y, z + d[1]).isLava()) {
+				rej.danger++;
+				return false;
+			}
+		}
+		if (grid.cell(x, y + 1, z).isLava()) {
+			rej.danger++;
+			return false;
+		}
+		return true;
+	}
+
+	private static boolean canPlaceScaffold(NavGrid grid, int x, int y, int z,
+											int scaffoldUsed, int availableScaffold, Rejections rej) {
+		Cell c = grid.cell(x, y, z);
+		if (!c.isKnown()) {
+			rej.unloaded++;
+			return false;
+		}
+		if (!c.replaceable() || c.isLava()) {
+			rej.danger++;
+			return false;
+		}
+		if (!grid.canPlace(x, y, z)) {
+			rej.noScaffold++;
+			return false;
+		}
+		if (scaffoldUsed + 1 > availableScaffold) {
+			rej.missingMaterial++;
+			return false;
+		}
+		return true;
+	}
+
+	// ---- 第一類：既有通道 ----
+
+	private static void tryWalk(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
+								int nx, int ny, int nz, double flatTick, Rejections rej, List<PathStep> out) {
+		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		double destY = standSurfaceY(grid, nx, ny, nz);
+		double rise = destY - baseY;
+		if (rise > NavCosts.MAX_JUMP_HEIGHT) return;
+		if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT && !hasHeadroom(grid, x, y, z, baseY + rise, true)) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double extra = rise > NavCosts.MAX_AUTO_STEP_HEIGHT ? NavCosts.JUMP_UP_EXTRA_TICKS
+			: (rise > 1e-3 ? NavCosts.AUTO_STEP_EXTRA_TICKS : 0.0);
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + extra);
+		out.add(new PathStep(MoveKind.WALK, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.WALK.defaultTimeoutTicks(), false, true));
+	}
+
+	private static boolean tryDoorStep(NavGrid grid, PathRules rules, Set<MoveKind> drivers,
+									   int x, int y, int z, int nx, int ny, int nz, int dx, int dz,
+									   double flatTick, Rejections rej, List<PathStep> out) {
+		Cell srcFeet = grid.cell(x, y, z);
+		Cell destFeet = grid.cell(nx, ny, nz);
+		Cell destHead = grid.cell(nx, ny + 1, nz);
+		Cell destBelow = grid.cell(nx, ny - 1, nz);
+		boolean involvesDoor = srcFeet.isDoorLike() || destFeet.isDoorLike() || destHead.isDoorLike();
+		if (!involvesDoor) return false;
+		if (!destFeet.isKnown() || !destHead.isKnown() || !destBelow.isKnown()) {
+			rej.unloaded++;
+			return true;
+		}
+		if (!destBelow.solidSupport() || destBelow.isHarmful() || destFeet.isHarmful() || destHead.isHarmful()) {
+			rej.danger++;
+			return true;
+		}
+		if (portalBlocked(destFeet, rules) || portalBlocked(destHead, rules)) {
+			rej.danger++;
+			return true;
+		}
+		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(dx, dz);
+		if (moveDir == null) return true;
+
+		boolean needsWoodAction = false;
+		boolean needsIronAction = false;
+
+		// 檢查離開目前門格是否被門板擋住
+		if (srcFeet.isDoorLike()) {
+			if (!checkDoorExit(grid, x, y, z, srcFeet, moveDir)) return true;
+			if (isDoorExitBlocked(srcFeet, moveDir)) {
+				if (srcFeet.door() == Cell.DoorKind.IRON_DOOR) needsIronAction = true;
+				else needsWoodAction = true;
+			}
+		}
+
+		// 檢查進入目標門格
+		if (destFeet.isDoorLike()) {
+			if (!checkDoorEntry(grid, x, y, z, nx, ny, nz, destFeet, moveDir)) return true;
+			if (isDoorEntryBlocked(destFeet, moveDir)) {
+				if (destFeet.door() == Cell.DoorKind.IRON_DOOR) needsIronAction = true;
+				else needsWoodAction = true;
+			}
+			// 若下格是雙格門，上格也必須是門或可通過
+			if (destFeet.door() != Cell.DoorKind.FENCE_GATE && !destHead.isDoorLike() && !destHead.passable()) {
+				return true;
+			}
+			if (destFeet.door() == Cell.DoorKind.FENCE_GATE && !destHead.passable()) {
+				return true;
+			}
+		} else if (!destFeet.passable()) {
+			return true;
+		} else if (destHead.isDoorLike()) {
+			if (!checkDoorEntry(grid, x, y, z, nx, ny + 1, nz, destHead, moveDir)) return true;
+			if (isDoorEntryBlocked(destHead, moveDir)) {
+				if (destHead.door() == Cell.DoorKind.IRON_DOOR) needsIronAction = true;
+				else needsWoodAction = true;
+			}
+		} else if (!destHead.passable()) {
+			return true;
+		}
+
+		MoveKind kind = needsIronAction ? MoveKind.PASS_IRON_DOOR
+			: (needsWoodAction ? MoveKind.PASS_DOOR : MoveKind.WALK);
+		if (!drivers.contains(kind)) return true;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return true;
+
+		double extra = switch (kind) {
+			case PASS_IRON_DOOR -> NavCosts.IRON_DOOR_SWITCH_EXTRA_TICKS;
+			case PASS_DOOR -> grid.hasPressurePlate(x, y, z) ? 2.0 : NavCosts.WOOD_DOOR_OPEN_EXTRA_TICKS;
+			default -> 0.0;
+		};
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + extra);
+		boolean hands = kind == MoveKind.PASS_IRON_DOOR
+			|| (kind == MoveKind.PASS_DOOR && !grid.hasPressurePlate(x, y, z));
+		out.add(new PathStep(kind, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			kind.defaultTimeoutTicks(), hands, true));
+		return true;
+	}
+
+	private static boolean isDoorEntryBlocked(Cell door, DoorwayPolicy.Dir moveDir) {
+		if (door.door() == Cell.DoorKind.FENCE_GATE) return !door.doorOpen();
+		if (door.doorFacing() == null) return !door.doorOpen();
+		return DoorwayPolicy.doorBlocksEntry(door.doorFacing(), door.doorRightHinge(), door.doorOpen(), moveDir);
+	}
+
+	private static boolean isDoorExitBlocked(Cell door, DoorwayPolicy.Dir moveDir) {
+		if (door.door() == Cell.DoorKind.FENCE_GATE) return !door.doorOpen();
+		if (door.doorFacing() == null) return !door.doorOpen();
+		return DoorwayPolicy.doorBlocksExit(door.doorFacing(), door.doorRightHinge(), door.doorOpen(), moveDir);
+	}
+
+	private static boolean checkDoorEntry(NavGrid grid, int fromX, int fromY, int fromZ,
+										  int doorX, int doorY, int doorZ, Cell door, DoorwayPolicy.Dir moveDir) {
+		if (!isDoorEntryBlocked(door, moveDir)) return true;
+		if (door.door() == Cell.DoorKind.WOOD_DOOR || door.door() == Cell.DoorKind.FENCE_GATE) return true;
+		// 鐵門只有在這一側有可觸發的紅石開關時才可通行
+		return door.door() == Cell.DoorKind.IRON_DOOR
+			&& grid.hasIronDoorSwitch(fromX, fromY, fromZ, doorX, doorY, doorZ);
+	}
+
+	private static boolean checkDoorExit(NavGrid grid, int x, int y, int z, Cell door, DoorwayPolicy.Dir moveDir) {
+		if (!isDoorExitBlocked(door, moveDir)) return true;
+		if (door.door() == Cell.DoorKind.WOOD_DOOR || door.door() == Cell.DoorKind.FENCE_GATE) return true;
+		return door.door() == Cell.DoorKind.IRON_DOOR
+			&& grid.hasIronDoorSwitch(x, y, z, x, y, z);
+	}
+
+	private static void tryDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
+									int nx, int ny, int nz, int dx, int dz, double flatTick,
+									Rejections rej, List<PathStep> out) {
+		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		double destY = standSurfaceY(grid, nx, ny, nz);
+		// 斜走限平地或自動跨台階高度內，避免擦角跳躍
+		if (Math.abs(destY - baseY) > NavCosts.MAX_AUTO_STEP_HEIGHT) return;
+
+		// 兩個轉角格都必須完全暢通且符合不擠縫餘裕(排除斜角穿門與擦牆縫)
+		if (!isDiagonalCornerClear(grid, rules, x + dx, y, z, baseY, rej)) return;
+		if (!isDiagonalCornerClear(grid, rules, x, y, z + dz, baseY, rej)) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+
+		double extra = destY > baseY + 1e-3 ? NavCosts.AUTO_STEP_EXTRA_TICKS : 0.0;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick * NavCosts.DIAGONAL_FACTOR + extra);
+		out.add(new PathStep(MoveKind.DIAGONAL, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.DIAGONAL.defaultTimeoutTicks(), false, true));
+	}
+
+	/** 斜走轉角淨空檢查：不允許任何門、危險方塊，且在擴張 {@link NavCosts#SQUEEZE_MARGIN} 後無碰撞箱突入。 */
+	private static boolean isDiagonalCornerClear(NavGrid grid, PathRules rules, int cx, int cy, int cz,
+												 double baseY, Rejections rej) {
+		Cell feet = grid.cell(cx, cy, cz);
+		Cell head = grid.cell(cx, cy + 1, cz);
+		if (!feet.isKnown() || !head.isKnown()) {
+			rej.unloaded++;
+			return false;
+		}
+		if (feet.isHarmful() || head.isHarmful() || feet.isLava() || head.isLava()
+			|| portalBlocked(feet, rules) || portalBlocked(head, rules)) {
+			rej.danger++;
+			return false;
+		}
+		if (feet.isDoorLike() || head.isDoorLike()) return false;
+		if (feet.isWater() || head.isWater()) return false;
+		double hw = NavCosts.PLAYER_HALF_WIDTH + NavCosts.SQUEEZE_MARGIN;
+		double ax0 = cx + 0.5 - hw, ax1 = cx + 0.5 + hw;
+		double az0 = cz + 0.5 - hw, az1 = cz + 0.5 + hw;
+		double ay0 = baseY + NavCosts.MAX_AUTO_STEP_HEIGHT + 1e-4;
+		double ay1 = baseY + NavCosts.PLAYER_HEIGHT - 1e-4;
+		// 檢查轉角柱從地板到頭頂：若有超過自動跨高的碰撞箱擋住斜線即不走
+		for (int yy = cy; yy <= cy + 1; yy++) {
+			Cell c = yy == cy ? feet : head;
+			for (Box3 box : c.boxes()) {
+				if (box.intersectsShifted(cx, yy, cz, ax0, ay0, az0, ax1, ay1, az1)) return false;
+				// 任何佔據 > 0.1 高度的低矮障礙(非薄地毯/裝飾)若擋在轉角腳下也排除
+				if (yy == cy && box.maxY() > 0.1 && box.intersectsShifted(cx, yy, cz, ax0, baseY + 0.1, az0, ax1, ay1, az1)) {
+					return false;
+				}
+			}
+		}
+		// 轉角下方若是致命岩漿/尖刺且非完整地板，也檢查下方無危險
+		Cell below = grid.cell(cx, cy - 1, cz);
+		if (below.isKnown() && below.isLava()) {
+			rej.danger++;
+			return false;
+		}
+		return true;
+	}
+
+	private static void tryStepUp(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
+								  boolean dugStart, int nx, int ny, int nz, double flatTick,
+								  Rejections rej, List<PathStep> out) {
+		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		double destY = standSurfaceY(grid, nx, ny, nz);
+		double rise = destY - baseY;
+		if (rise <= 0.0 || rise > NavCosts.MAX_JUMP_HEIGHT) return;
+		// 起跳頭頂淨空：起點上方需要容納起跳後高度(若剛挖進起點，起點腳/頭已清空，只需驗 y+2)
+		if (dugStart) {
+			Cell aboveHead = grid.cell(x, y + 2, z);
+			if (!aboveHead.isKnown() || !aboveHead.passable() || aboveHead.isHarmful() || aboveHead.isLava()) return;
+		} else if (!hasHeadroom(grid, x, y, z, destY, true)) {
+			return;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+
+		boolean autoStep = rise <= NavCosts.MAX_AUTO_STEP_HEIGHT;
+		double extra = autoStep ? NavCosts.AUTO_STEP_EXTRA_TICKS : NavCosts.JUMP_UP_EXTRA_TICKS;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + extra);
+		out.add(new PathStep(MoveKind.STEP_UP, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.STEP_UP.defaultTimeoutTicks(), false, autoStep));
+	}
+
+	private static void tryStepDown(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
+									int nx, int ny, int nz, double flatTick, Rejections rej, List<PathStep> out) {
+		// 跨出去那一格(nx, y, nz)與頭(nx, y+1, nz)必須暢通
+		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
+		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		double destY = standSurfaceY(grid, nx, ny, nz);
+		if (baseY - destY > NavCosts.DEFAULT_MAX_FALL) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS);
+		out.add(new PathStep(MoveKind.STEP_DOWN, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.STEP_DOWN.defaultTimeoutTicks(), false, false));
+	}
+
+	private static void tryFall(NavGrid grid, PathRules rules, int x, int y, int z, int nx, int nz,
+								int maxFall, double flatTick, Rejections rej, List<PathStep> out) {
+		if (maxFall < 2) return;
+		// 水平跨入柱子頂端 (nx, y, nz) 與 (nx, y+1, nz) 必須暢通
+		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
+		// 檢查 (nx, y-1, nz) 必須為空(若為實心則是 STEP_DOWN/WALK)
+		Cell firstDrop = grid.cell(nx, y - 1, nz);
+		if (!firstDrop.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (!firstDrop.passable() || firstDrop.isHarmful() || firstDrop.isLava() || firstDrop.isWater()) return;
+
+		// 往下掃到第一個落腳面(最多掃到 maxFall + 10 格以辨別是否超過摔落上限或有水接)
+		int scanLimit = Math.max(maxFall, 20);
+		for (int drop = 2; drop <= scanLimit; drop++) {
+			int ly = y - drop;
+			Cell feet = grid.cell(nx, ly, nz);
+			if (!feet.isKnown()) {
+				rej.unloaded++;
+				return;
+			}
+			if (feet.isLava() || feet.isHarmful() || portalBlocked(feet, rules)) {
+				rej.danger++;
+				return;
+			}
+			if (feet.isWater()) {
+				// 落進安全水域不計摔落傷害
+				if (!breathClear(grid, x, y, z, nx, ly, nz, rej)) return;
+				double cost = applyCostModifiers(grid, nx, ly, nz, flatTick + NavCosts.fallTicks(drop) + 2.0);
+				out.add(new PathStep(MoveKind.FALL, x, y, z, nx, ly, nz, List.of(), 0, cost,
+					MoveKind.FALL.defaultTimeoutTicks(), false, false));
+				return;
+			}
+			if (!feet.passable()) {
+				// 撞到半磚等障礙物，檢查能否站在上面(ly)或不能
+				return;
+			}
+			Cell below = grid.cell(nx, ly - 1, nz);
+			if (!below.isKnown()) {
+				rej.unloaded++;
+				return;
+			}
+			if (below.solidSupport()) {
+				if (below.isHarmful() || below.isLava()) {
+					rej.danger++;
+					return;
+				}
+				if (drop > maxFall) {
+					rej.fallLimit++;
+					return;
+				}
+				if (!canStandDestination(grid, rules, nx, ly, nz, rej)) return;
+				if (!breathClear(grid, x, y, z, nx, ly, nz, rej)) return;
+				double cost = applyCostModifiers(grid, nx, ly, nz, flatTick + NavCosts.fallTicks(drop));
+				out.add(new PathStep(MoveKind.FALL, x, y, z, nx, ly, nz, List.of(), 0, cost,
+					MoveKind.FALL.defaultTimeoutTicks(), false, false));
+				return;
+			}
+		}
+		rej.fallLimit++;
+	}
+
+	private static void trySwim(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		for (int[] d : CARDINALS) {
+			trySwimTo(grid, rules, x, y, z, x + d[0], y, z + d[1], NavCosts.SWIM_ONE_BLOCK_TICKS, rej, out);
+		}
+		// 水中上浮一格
+		trySwimTo(grid, rules, x, y, z, x, y + 1, z, NavCosts.SWIM_ONE_BLOCK_TICKS, rej, out);
+		// 水中下潛一格
+		trySwimTo(grid, rules, x, y, z, x, y - 1, z, NavCosts.SWIM_ONE_BLOCK_TICKS, rej, out);
+	}
+
+	private static void trySwimTo(NavGrid grid, PathRules rules, int x, int y, int z,
+								  int nx, int ny, int nz, double baseTicks, Rejections rej, List<PathStep> out) {
+		Cell nf = grid.cell(nx, ny, nz);
+		Cell nh = grid.cell(nx, ny + 1, nz);
+		if (!nf.isKnown() || !nh.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (!nf.isWater() || nf.hasCollision() || nh.hasCollision()) return;
+		if (nf.isHarmful() || nh.isHarmful() || nh.isLava() || portalBlocked(nf, rules) || portalBlocked(nh, rules)) {
+			rej.danger++;
+			return;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, ny, nz, baseTicks);
+		out.add(new PathStep(MoveKind.SWIM, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.SWIM.defaultTimeoutTicks(), false, true));
+	}
+
+	private static void tryEnterWater(NavGrid grid, PathRules rules, int x, int y, int z,
+									  int nx, int ny, int nz, Rejections rej, List<PathStep> out) {
+		Cell nf = grid.cell(nx, ny, nz);
+		Cell nh = grid.cell(nx, ny + 1, nz);
+		if (!nf.isKnown() || !nh.isKnown()) return;
+		if (!nf.isWater() || nf.hasCollision() || nh.hasCollision()) return;
+		if (ny < y && (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej))) return;
+		if (nf.isHarmful() || nh.isHarmful() || nh.isLava() || portalBlocked(nf, rules) || portalBlocked(nh, rules)) {
+			rej.danger++;
+			return;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, ny, nz, NavCosts.SWIM_ONE_BLOCK_TICKS);
+		out.add(new PathStep(MoveKind.SWIM, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.SWIM.defaultTimeoutTicks(), false, true));
+	}
+
+	private static void tryExitWater(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		Cell head = grid.cell(x, y + 1, z);
+		if (!head.isKnown() || head.hasCollision()) return;
+		for (int[] d : CARDINALS) {
+			int nx = x + d[0], nz = z + d[1];
+			// 同高度上岸
+			if (canStandDestination(grid, rules, nx, y, nz, rej) && breathClear(grid, x, y, z, nx, y, nz, rej)) {
+				double cost = applyCostModifiers(grid, nx, y, nz, NavCosts.EXIT_WATER_TICKS);
+				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y, nz, List.of(), 0, cost,
+					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
+			}
+			// 向上跳一格上岸(需頭頂暢通)
+			Cell aboveHead = grid.cell(x, y + 2, z);
+			if (aboveHead.isKnown() && aboveHead.passable() && !aboveHead.isWater()
+				&& canStandDestination(grid, rules, nx, y + 1, nz, rej)
+				&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
+				double cost = applyCostModifiers(grid, nx, y + 1, nz, NavCosts.EXIT_WATER_TICKS + 2.0);
+				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y + 1, nz, List.of(), 0, cost,
+					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
+			}
+		}
+	}
+
+	private static void tryClimbUp(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		Cell upFeet = grid.cell(x, y + 1, z);
+		Cell upHead = grid.cell(x, y + 2, z);
+		if (!upFeet.isKnown() || !upHead.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (upFeet.isHarmful() || upHead.isHarmful() || portalBlocked(upFeet, rules) || portalBlocked(upHead, rules)) {
+			rej.danger++;
+			return;
+		}
+		if (!upFeet.passable() || !upHead.passable()) return;
+		if (!upFeet.isClimbable()) return;
+		if (!breathClear(grid, x, y, z, x, y + 1, z, rej)) return;
+		double cost = applyCostModifiers(grid, x, y + 1, z, NavCosts.CLIMB_UP_TICKS);
+		out.add(new PathStep(MoveKind.CLIMB_UP, x, y, z, x, y + 1, z, List.of(), 0, cost,
+			MoveKind.CLIMB_UP.defaultTimeoutTicks(), false, true));
+	}
+
+	private static void tryClimbDown(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		Cell downFeet = grid.cell(x, y - 1, z);
+		if (!downFeet.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (downFeet.isHarmful() || downFeet.isLava() || portalBlocked(downFeet, rules)) {
+			rej.danger++;
+			return;
+		}
+		if (!downFeet.passable()) return;
+		if (!downFeet.isClimbable() && Double.isNaN(standSurfaceY(grid, x, y - 1, z))) return;
+		if (!breathClear(grid, x, y, z, x, y - 1, z, rej)) return;
+		double cost = applyCostModifiers(grid, x, y - 1, z, NavCosts.CLIMB_DOWN_TICKS);
+		out.add(new PathStep(MoveKind.CLIMB_DOWN, x, y, z, x, y - 1, z, List.of(), 0, cost,
+			MoveKind.CLIMB_DOWN.defaultTimeoutTicks(), false, true));
+	}
+
+	// ---- 第二類：局部修整地形(每條邊最多改 1 格、不動腳下支撐、兩端立於既有方塊) ----
+
+	private static void tryShaveAndStep(NavGrid grid, PathRules rules, SearchConfig config,
+										int x, int y, int z, double baseY, int nx, int nz,
+										double flatTick, Rejections rej, List<PathStep> out) {
+		// 樣板 1A：平走但目標格只有腳或頭其中一格被單塊擋住(目標地板已是既有實心)
+		Cell floor = grid.cell(nx, y - 1, nz);
+		Cell nf = grid.cell(nx, y, nz);
+		Cell nh = grid.cell(nx, y + 1, nz);
+		if (floor.isKnown() && floor.solidSupport() && !floor.isHarmful() && !floor.isDoorLike()
+			&& nf.isKnown() && nh.isKnown()
+			&& !nf.isWater() && !nh.isWater() && !nf.isDoorLike() && !nh.isDoorLike()
+			&& !portalBlocked(nf, rules) && !portalBlocked(nh, rules)) {
+			boolean feetBlocked = !nf.passable();
+			boolean headBlocked = !nh.passable();
+			if (feetBlocked ^ headBlocked) {
+				int by = feetBlocked ? y : y + 1;
+				Cell target = feetBlocked ? nf : nh;
+				if ((!config.localShapingRequiresOpenSky() || target.openSky())
+					&& canBreakSafely(grid, nx, by, nz, rej)
+					&& breathClear(grid, x, y, z, nx, y, nz, rej)) {
+					double cost = applyCostModifiers(grid, nx, y, nz, flatTick + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+					out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y, nz,
+						List.of(PathStep.BlockChange.breakBlock(nx, by, nz)), 0, cost,
+						MoveKind.SHAVE_AND_STEP.defaultTimeoutTicks(), true, false));
+				}
+			}
+		}
+
+		// 樣板 1B：上台階至 (nx, y+1, nz)，目標地板 (nx, y, nz) 已是既有實心、目標腳 (nx, y+1, nz) 已空，
+		// 僅頭頂 (x, y+2, z) 或目標頭 (nx, y+2, nz) 其中一格被單塊突出擋住
+		Cell stepFloor = grid.cell(nx, y, nz);
+		Cell stepFeet = grid.cell(nx, y + 1, nz);
+		Cell stepHead = grid.cell(nx, y + 2, nz);
+		Cell jumpHead = grid.cell(x, y + 2, z);
+		if (stepFloor.isKnown() && stepFloor.solidSupport() && !stepFloor.isHarmful() && !stepFloor.isDoorLike()
+			&& stepFeet.isKnown() && stepFeet.passable() && !stepFeet.isWater() && !stepFeet.isHarmful() && !portalBlocked(stepFeet, rules)
+			&& stepHead.isKnown() && jumpHead.isKnown()
+			&& !stepHead.isWater() && !jumpHead.isWater() && !stepHead.isDoorLike() && !jumpHead.isDoorLike()
+			&& !portalBlocked(stepHead, rules)) {
+			double destY = y + stepFloor.maxY();
+			if (destY - baseY <= NavCosts.MAX_JUMP_HEIGHT) {
+				boolean jumpBlocked = !jumpHead.passable();
+				boolean topBlocked = !stepHead.passable();
+				if (jumpBlocked ^ topBlocked) {
+					int bx = jumpBlocked ? x : nx;
+					int bz = jumpBlocked ? z : nz;
+					Cell target = jumpBlocked ? jumpHead : stepHead;
+					if ((!config.localShapingRequiresOpenSky() || target.openSky())
+						&& canBreakSafely(grid, bx, y + 2, bz, rej)
+						&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
+						double cost = applyCostModifiers(grid, nx, y + 1, nz,
+							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+						out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y + 1, nz,
+							List.of(PathStep.BlockChange.breakBlock(bx, y + 2, bz)), 0, cost,
+							MoveKind.SHAVE_AND_STEP.defaultTimeoutTicks(), true, false));
+					}
+				}
+			}
+		}
+	}
+
+	/** 樣板 2：在腳下墊 1 格 (x, y, z) 再跨上相鄰既有 2 格高地 (nx, y+2, nz)。 */
+	private static void tryStepPillarToLedge(NavGrid grid, PathRules rules, SearchConfig config,
+											 int x, int y, int z, int nx, int nz,
+											 int scaffoldUsed, int availableScaffold, double flatTick,
+											 Rejections rej, List<PathStep> out) {
+		// 終點必須是原本就站得住的 2 格高地(未改過的地板 (nx, y+1, nz))
+		if (!canStandDestination(grid, rules, nx, y + 2, nz, rej)) return;
+		// 墊高一步時起點頭頂 (x, y+2, z) 必須暢通(起跳上升到 y+1 後頭在 y+2，並從 y+1 跨到 y+2 需 y+3 淨空)
+		if (!canEnterCell(grid, rules, x, y + 2, z, rej) || !canEnterCell(grid, rules, x, y + 3, z, rej)) return;
+		Cell placeAt = grid.cell(x, y, z);
+		if (config.localShapingRequiresOpenSky() && !placeAt.openSky()) return;
+		if (!canPlaceScaffold(grid, x, y, z, scaffoldUsed, availableScaffold, rej)) return;
+		if (!breathClear(grid, x, y, z, nx, y + 2, nz, rej)) return;
+
+		double cost = applyCostModifiers(grid, nx, y + 2, nz,
+			flatTick + NavCosts.JUMP_UP_EXTRA_TICKS * 2.0 + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+		out.add(new PathStep(MoveKind.STEP_PILLAR_TO_LEDGE, x, y, z, nx, y + 2, nz,
+			List.of(PathStep.BlockChange.placeBlock(x, y, z, x, y - 1, z)), 1, cost,
+			MoveKind.STEP_PILLAR_TO_LEDGE.defaultTimeoutTicks(), true, false));
+	}
+
+	/** 樣板 3：補起前方 1 格缺口 (x+dx, y-1, z+dz) 並直接走過至對岸既有平地 (x+2*dx, y, z+2*dz)。 */
+	private static void tryFillGapAndCross(NavGrid grid, PathRules rules, SearchConfig config,
+										   int x, int y, int z, int dx, int dz,
+										   int scaffoldUsed, int availableScaffold, double flatTick,
+										   Rejections rej, List<PathStep> out) {
+		int gx = x + dx, gz = z + dz;
+		int lx = x + 2 * dx, lz = z + 2 * dz;
+		Cell gapFloor = grid.cell(gx, y - 1, gz);
+		if (!gapFloor.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		// 缺口下方原本不能站，且必須可替換
+		if (gapFloor.solidSupport() || !gapFloor.replaceable() || gapFloor.isLava()) return;
+		if (config.localShapingRequiresOpenSky() && !gapFloor.openSky()) return;
+		// 缺口上方通道暢通、對岸已是既有可站平地
+		if (!canEnterCell(grid, rules, gx, y, gz, rej) || !canEnterCell(grid, rules, gx, y + 1, gz, rej)) return;
+		if (!canStandDestination(grid, rules, lx, y, lz, rej)) return;
+		if (!canPlaceScaffold(grid, gx, y - 1, gz, scaffoldUsed, availableScaffold, rej)) return;
+		if (!breathClear(grid, x, y, z, lx, y, lz, rej)) return;
+
+		double cost = applyCostModifiers(grid, lx, y, lz,
+			NavCosts.SNEAK_ONE_BLOCK_TICKS + flatTick + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+		out.add(new PathStep(MoveKind.FILL_GAP_AND_CROSS, x, y, z, lx, y, lz,
+			List.of(PathStep.BlockChange.placeBlock(gx, y - 1, gz, x, y - 1, z)), 1, cost,
+			MoveKind.FILL_GAP_AND_CROSS.defaultTimeoutTicks(), true, false));
+	}
+
+	// ---- 第三類：開闢新通道(僅第二階段) ----
+
+	private static void tryDigHorizontal(NavGrid grid, PathRules rules, int x, int y, int z,
+										 int nx, int ny, int nz, double flatTick,
+										 Rejections rej, List<PathStep> out) {
+		Cell floor = grid.cell(nx, ny - 1, nz);
+		if (!floor.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (!floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		Cell nf = grid.cell(nx, ny, nz);
+		Cell nh = grid.cell(nx, ny + 1, nz);
+		if (!nf.isKnown() || !nh.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (nf.isWater() || nh.isWater() || nf.door() == Cell.DoorKind.IRON_DOOR || nh.door() == Cell.DoorKind.IRON_DOOR
+			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
+		if (nf.passable() && nh.passable()) return; // 不需挖，交給 WALK
+
+		List<PathStep.BlockChange> breaks = new ArrayList<>(2);
+		double breakTicks = 0.0;
+		if (!nh.passable()) {
+			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
+			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!nf.passable()) {
+			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + breakTicks);
+		out.add(new PathStep(MoveKind.DIG_HORIZONTAL, x, y, z, nx, ny, nz, breaks, 0, cost,
+			MoveKind.DIG_HORIZONTAL.defaultTimeoutTicks(), true, false));
+	}
+
+	private static void tryDigAscend(NavGrid grid, PathRules rules, int x, int y, int z,
+									 int nx, int ny, int nz, double flatTick,
+									 Rejections rej, List<PathStep> out) {
+		Cell floor = grid.cell(nx, ny - 1, nz);
+		if (!floor.isKnown() || !floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		Cell jumpHead = grid.cell(x, y + 2, z);
+		Cell nf = grid.cell(nx, ny, nz);
+		Cell nh = grid.cell(nx, ny + 1, nz);
+		if (!jumpHead.isKnown() || !nf.isKnown() || !nh.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (jumpHead.isWater() || nf.isWater() || nh.isWater()
+			|| jumpHead.door() == Cell.DoorKind.IRON_DOOR || nf.door() == Cell.DoorKind.IRON_DOOR || nh.door() == Cell.DoorKind.IRON_DOOR
+			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
+		if (jumpHead.passable() && nf.passable() && nh.passable()) return; // 交給 STEP_UP
+
+		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		double breakTicks = 0.0;
+		if (!jumpHead.passable()) {
+			if (!canBreakSafely(grid, x, y + 2, z, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
+			breakTicks += jumpHead.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!nh.passable()) {
+			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
+			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!nf.passable()) {
+			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + breakTicks);
+		out.add(new PathStep(MoveKind.DIG_ASCEND, x, y, z, nx, ny, nz, breaks, 0, cost,
+			MoveKind.DIG_ASCEND.defaultTimeoutTicks(), true, false));
+	}
+
+	private static void tryDigDescend(NavGrid grid, PathRules rules, int x, int y, int z,
+									  int nx, int ny, int nz, double flatTick,
+									  Rejections rej, List<PathStep> out) {
+		Cell floor = grid.cell(nx, ny - 1, nz);
+		if (!floor.isKnown() || !floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		Cell top = grid.cell(nx, y + 1, nz);
+		Cell mid = grid.cell(nx, y, nz);
+		Cell bot = grid.cell(nx, ny, nz);
+		if (!top.isKnown() || !mid.isKnown() || !bot.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (top.isWater() || mid.isWater() || bot.isWater()
+			|| top.door() == Cell.DoorKind.IRON_DOOR || mid.door() == Cell.DoorKind.IRON_DOOR || bot.door() == Cell.DoorKind.IRON_DOOR
+			|| portalBlocked(mid, rules) || portalBlocked(bot, rules)) return;
+		if (top.passable() && mid.passable() && bot.passable()) return; // 交給 STEP_DOWN
+
+		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		double breakTicks = 0.0;
+		if (!top.passable()) {
+			if (!canBreakSafely(grid, nx, y + 1, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 1, nz));
+			breakTicks += top.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!mid.passable()) {
+			if (!canBreakSafely(grid, nx, y, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, y, nz));
+			breakTicks += mid.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!bot.passable()) {
+			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			breakTicks += bot.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS + breakTicks);
+		out.add(new PathStep(MoveKind.DIG_DESCEND, x, y, z, nx, ny, nz, breaks, 0, cost,
+			MoveKind.DIG_DESCEND.defaultTimeoutTicks(), true, false));
+	}
+
+	private static void tryDigDown(NavGrid grid, PathRules rules, int x, int y, int z,
+								   int maxFall, Rejections rej, List<PathStep> out) {
+		Cell floor = grid.cell(x, y - 1, z);
+		if (!floor.isKnown() || !floor.solidSupport()) return;
+		if (!canBreakSafely(grid, x, y - 1, z, rej)) return;
+		// 確認挖掉腳下這格後，下方安全(直接踩穩 y-2，或安全掉落 maxFall 格內，絕不直落岩漿或無底洞)
+		Cell under = grid.cell(x, y - 2, z);
+		if (!under.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (under.isLava() || under.isHarmful() || portalBlocked(under, rules)) {
+			rej.danger++;
+			return;
+		}
+		if (!under.solidSupport() && !under.isWater()) {
+			// 下方是空的，檢查安全掉落深度
+			boolean safeDrop = false;
+			for (int d = 2; d <= maxFall; d++) {
+				Cell c = grid.cell(x, y - 1 - d, z);
+				if (!c.isKnown() || c.isLava() || c.isHarmful()) {
+					rej.danger++;
+					return;
+				}
+				if (c.solidSupport() || c.isWater()) {
+					safeDrop = true;
+					break;
+				}
+			}
+			if (!safeDrop) {
+				rej.fallLimit++;
+				return;
+			}
+		}
+		if (!breathClear(grid, x, y, z, x, y - 1, z, rej)) return;
+		double cost = applyCostModifiers(grid, x, y - 1, z,
+			NavCosts.STEP_DOWN_EXTRA_TICKS + floor.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+		out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, y - 1, z,
+			List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
+			MoveKind.DIG_DOWN.defaultTimeoutTicks(), true, false));
+	}
+
+	private static void tryPillarUp(NavGrid grid, PathRules rules, int x, int y, int z, boolean dugStart,
+									int scaffoldUsed, int availableScaffold,
+									Rejections rej, List<PathStep> out) {
+		Cell aboveHead = grid.cell(x, y + 2, z);
+		if (!aboveHead.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (aboveHead.isWater() || aboveHead.isLava() || portalBlocked(aboveHead, rules)) {
+			rej.danger++;
+			return;
+		}
+		List<PathStep.BlockChange> changes = new ArrayList<>(2);
+		double extraBreak = 0.0;
+		if (!aboveHead.passable()) {
+			if (!rules.breaks() || !canBreakSafely(grid, x, y + 2, z, rej)) return;
+			changes.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
+			extraBreak = aboveHead.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+		}
+		if (dugStart) {
+			if (!grid.canPlace(x, y, z)) {
+				rej.noScaffold++;
+				return;
+			}
+			if (scaffoldUsed + 1 > availableScaffold) {
+				rej.missingMaterial++;
+				return;
+			}
+		} else if (!canPlaceScaffold(grid, x, y, z, scaffoldUsed, availableScaffold, rej)) {
+			return;
+		}
+		if (!breathClear(grid, x, y, z, x, y + 1, z, rej)) return;
+		changes.add(PathStep.BlockChange.placeBlock(x, y, z, x, y - 1, z));
+		double cost = applyCostModifiers(grid, x, y + 1, z,
+			NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold()) + extraBreak);
+		out.add(new PathStep(MoveKind.PILLAR_UP, x, y, z, x, y + 1, z, changes, 1, cost,
+			MoveKind.PILLAR_UP.defaultTimeoutTicks(), true, false));
+	}
+
+	private static void tryBridge(NavGrid grid, PathRules rules, int x, int y, int z,
+								  int nx, int ny, int nz, int scaffoldUsed, int availableScaffold,
+								  Rejections rej, List<PathStep> out) {
+		Cell floor = grid.cell(nx, ny - 1, nz);
+		if (!floor.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (floor.solidSupport()) return; // 已有地板，不需搭橋
+		if (!canEnterCell(grid, rules, nx, ny, nz, rej) || !canEnterCell(grid, rules, nx, ny + 1, nz, rej)) return;
+		if (!canPlaceScaffold(grid, nx, ny - 1, nz, scaffoldUsed, availableScaffold, rej)) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+
+		double cost = applyCostModifiers(grid, nx, ny, nz,
+			NavCosts.SNEAK_ONE_BLOCK_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+		out.add(new PathStep(MoveKind.BRIDGE, x, y, z, nx, ny, nz,
+			List.of(PathStep.BlockChange.placeBlock(nx, ny - 1, nz, x, y - 1, z)), 1, cost,
+			MoveKind.BRIDGE.defaultTimeoutTicks(), true, false));
+	}
+}
