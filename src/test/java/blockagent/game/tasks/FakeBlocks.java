@@ -138,6 +138,7 @@ final class FakeBlocks {
 				continue;
 			}
 			// 點柵欄：伺服器把牽著的動物綁上去(javap 26.3 FenceBlock.useWithoutItem；拿拴繩或空手，客戶端都回 PASS、不預測)
+			Map<BlockPos, BlockState> changed = Map.of();
 			if (use.bucket() || !refused.contains(use.clicked()) && !refusedHeld.test(use.held())) {
 				if (use.bucket()) {
 					// 桶子的落點在點擊面旁邊：拒絕點擊格或落點都算拒絕
@@ -147,13 +148,22 @@ final class FakeBlocks {
 					boolean no = c.refuseBuckets || pour && (c.refusePours || unfilled) || refused.contains(use.clicked())
 						|| refused.contains(use.clicked().relative(use.face()));
 					if (!pour) unfilled = no;
-					if (!no) server.putAll(bucketEffect(serverLevel, use.held(), use.clicked(), use.face()));
+					if (!no) {
+						changed = bucketEffect(serverLevel, use.held(), use.clicked(), use.face());
+						server.putAll(changed);
+					}
 				}
 				else if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());
-				else server.putAll(effect(serverLevel, use.held(), use.clicked(), use.face()));
+				else {
+					changed = effect(serverLevel, use.held(), use.clicked(), use.face());
+					server.putAll(changed);
+				}
 			}
 			receive(use.clicked());
 			receive(use.clicked().relative(use.face()));
+			for (BlockPos pos : changed.keySet()) {
+				if (!pos.equals(use.clicked()) && !pos.equals(use.clicked().relative(use.face()))) receive(pos);
+			}
 			acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
 		}
 		for (long[] ack : List.copyOf(acks)) {

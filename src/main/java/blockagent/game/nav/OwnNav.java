@@ -161,6 +161,7 @@ public final class OwnNav implements Nav {
 	static Map<MoveKind, StepDriver> defaultDrivers() {
 		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.drivers());
 		map.putAll(WaterClimbDrivers.drivers());
+		map.putAll(DigDrivers.drivers());
 		return map;
 	}
 
@@ -463,8 +464,9 @@ public final class OwnNav implements Nav {
 			return executeCurrentStep(mc);
 		}
 
-		// 檢查是否已經到達目標
+		// 檢查是否已經到達目標(若有尚未收到伺服器確認的方塊改動，須等驅動確認完才結案)
 		if (atGoal(mc, activeGoal)
+			&& !hasUnconfirmedStepChange()
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return false;
@@ -902,6 +904,17 @@ public final class OwnNav implements Nav {
 	}
 
 	// ---- 偏離與重算判斷 ----
+
+	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉卻尚未收到伺服器確認的。 */
+	private boolean hasUnconfirmedStepChange() {
+		if (!hasRoute() || tracker == null) return false;
+		PathStep step = route.get(stepIndex);
+		for (PathStep.BlockChange ch : step.changes()) {
+			BlockPos pos = new BlockPos(ch.x(), ch.y(), ch.z());
+			if (tracker.breakUnanswered(pos) || tracker.pendingPlacement(pos) != null) return true;
+		}
+		return false;
+	}
 
 	private boolean isOffPath(Minecraft mc, PathStep step) {
 		LocalPlayer p = mc.player;

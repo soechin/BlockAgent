@@ -208,6 +208,7 @@ flowchart TD
   - 無路的結論分三種：缺驅動(`MISSING_DRIVER`)、缺材料(`MISSING_MATERIALS`)、兩者都不是(`NO_PATH`)。分辨前兩種的診斷搜尋沒查完時回報 `NO_PATH` 並帶 `SearchResult.undiagnosed`，失敗訊息與 `nav_search` 紀錄都會寫出來。`nav_search` 的 `wait` 是那次搜尋算了幾個 tick。
   - 第二階段(開闢新通道)先照下界版的估計值找一小段，沒找到才換成施工估計(`ConstructionEstimate`)；倍數與節點數的常數在 `Pathfinder`。
   - 政策(`PathPolicy`)裡的危險只經 `NavWindow` 進搜尋：落腳格的成本倍數 `dangerOf`、龍息擋住的移動 `breathBlocked`、部分路徑能不能停 `partialStopAllowed`。走路途中由 `OwnNav.upcomingHazard` 每個 tick 用同一組函式重查前方路段。
+  - 執行器驅動集中在 `OwnNav.defaultDrivers()`：移動與木門/柵欄門(`WalkDrivers`)、游泳與攀爬(`WaterClimbDrivers`)、只挖不放的挖掘(`DigDrivers`：`DIG_HORIZONTAL`、`DIG_DESCEND`、`DIG_DOWN`、`DIG_ASCEND`、`SHAVE_AND_STEP`)。挖掘透過 `BreakBlock` 在 `Moves.asNavAim` 下指定座標與面出手，不讀準星，送出後經 `OwnershipTracker.confirmBlockUpdate` 等伺服器結算並核對通道清空才踏入；被拒絕或逾時無回送就以執行受阻結案，沙礫下落回填則重挖。`CellClassifier` 對需要對應工具才有掉落的方塊，背包沒有對應工具時不視為可開挖。
 
 ### 4.8 地形、生存與卡住
 

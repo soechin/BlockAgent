@@ -244,4 +244,47 @@ class RouteSearchGuardsTest {
 		assertTrue(builder.undiagnosed(), "多給材料的檢查沒查完要說出來");
 		assertTrue(NavOutcome.fromSearch(1L, builder).detail().contains("could not tell"), NavOutcome.fromSearch(1L, builder).detail());
 	}
+
+	/**
+	 * 量測：帶著鎬、允許挖掘({@code PathRules.FREE.places(false).approach(true)})走向未載入邊界前遇到單向落差時，
+	 * 現行「回程一律用不挖不放({@code walkOnly})」與「改照任務自己的挖掘規則算回程」的差異(數據帶給使用者決定，不更動現行規則)。
+	 */
+	@Test
+	void pickaxeApproachAtUnloadedBoundaryDropMeasurement() {
+		PathRules withPickaxe = PathRules.FREE.places(false).approach(true);
+		Goal pitGoal = new Goal.Block(5, -2, 0);
+		Goal cliffGoal = new Goal.Block(31, -2, 0);
+
+		// 1) 平台下三格深坑，坑底往東未載入：現行回程 walkOnly 不跳；若照任務規則允許挖掘，坑壁只有一格寬沒有階梯空間仍須墊腳或挖不出
+		RouteSearch.Tally[] pitTally = new RouteSearch.Tally[1];
+		SearchResult pitNow = route(platformAbovePit(), pitGoal, withPickaxe, 0, SearchConfig.defaults(), pitTally);
+		SearchResult pitDigReturn = Pathfinder.find(platformAbovePit(), 3, -2, 0, new Goal.Block(0, 1, 0),
+			withPickaxe.approach(false), 0, SearchConfig.defaults().withBudget(SearchConfig.DEFAULT_RETURN_BUDGET, 500));
+		System.out.printf(Locale.ROOT,
+			"[pickaxe-boundary] pit-only: now=%s steps=%d return_walk=%d | if-dig-return=%s nodes=%d brk=%d%n",
+			pitNow.status(), pitNow.steps().size(), pitTally[0].returnTrip(),
+			pitDigReturn.status(), pitDigReturn.stats().expandedNodes(), pitDigReturn.breakCount());
+		assertEquals(SearchResult.Status.CHUNK_UNLOADED, pitNow.status());
+		assertTrue(pitNow.steps().isEmpty());
+
+		// 2) 三格高石崖(無坡)通往未載入邊界：現行 walkOnly 回程會讓帶鎬玩家停在崖上；改照挖掘規則算回程則可靠 DIG_ASCEND 挖階梯回崖上
+		for (int rampAt : new int[]{60, -1}) {
+			SyntheticGrid g = cliffBeforeTheBoundary(rampAt);
+			RouteSearch.Tally[] cliffTally = new RouteSearch.Tally[1];
+			SearchResult cliffNow = route(g, cliffGoal, withPickaxe, 0, SearchConfig.defaults(), cliffTally);
+			PathStep lastNow = cliffNow.steps().isEmpty() ? null : cliffNow.steps().get(cliffNow.steps().size() - 1);
+			// 若改照任務規則(允許挖掘、不允許放置)從崖底邊界 (29, -2, 0) 算回起點 (0, 1, 0)
+			SearchResult digReturn = Pathfinder.find(g, 29, -2, 0, new Goal.Block(0, 1, 0),
+				withPickaxe.approach(false), 0, SearchConfig.defaults().withBudget(SearchConfig.DEFAULT_RETURN_BUDGET, 500));
+			System.out.printf(Locale.ROOT,
+				"[pickaxe-boundary] cliff ramp=%d: now=%s steps=%d last=%s drop=%s return_walk=%d | if-dig-return=%s nodes=%d brk=%d phase=%d%n",
+				rampAt, cliffNow.status(), cliffNow.steps().size(),
+				lastNow == null ? "-" : lastNow.toX() + "," + lastNow.toY() + "," + lastNow.toZ(),
+				dropsMoreThanOne(cliffNow), cliffTally[0].returnTrip(),
+				digReturn.status(), digReturn.stats().expandedNodes(), digReturn.breakCount(), digReturn.phase());
+			assertEquals(SearchResult.Status.PARTIAL, cliffNow.status());
+			assertFalse(dropsMoreThanOne(cliffNow), "現行回程一律 walkOnly，帶鎬仍停在崖上");
+			assertEquals(1, lastNow.toY());
+		}
+	}
 }

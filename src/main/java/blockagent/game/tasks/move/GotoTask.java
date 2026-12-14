@@ -273,8 +273,14 @@ public final class GotoTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (!stranded) return null;
 		stranded = false;
-		if (startShoreExit(mc)) return shoreWalk();
-		if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
+		NavOutcome why = leg == null ? null : leg.failure();
+		// 導航自己已因搜尋預算用完或區塊未載入停在可撤回的水流格，不退回岸邊重來避免來回進出水流
+		boolean navReachedLimit = why != null
+			&& (why.reason() == NavOutcome.Reason.BUDGET_EXHAUSTED || why.reason() == NavOutcome.Reason.UNLOADED_CHUNK);
+		if (!navReachedLimit) {
+			if (startShoreExit(mc)) return shoreWalk();
+			if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
+		}
 		if (retryTallClimb(mc)) return null;
 		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc)));
 	}

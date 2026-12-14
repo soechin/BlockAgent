@@ -34,7 +34,7 @@ import java.util.Set;
  */
 final class WalkDrivers {
 	/** 轉彎或終點的水平到達容許半徑(格)。 */
-	private static final double TIGHT_ARRIVAL = 0.22;
+	static final double TIGHT_ARRIVAL = 0.22;
 	/** 連續同方向直走時的水平切換半徑(格)，減少每格煞車停頓。 */
 	private static final double SMOOTH_ARRIVAL = 0.34;
 	/** 過門時垂直於前進軸的對齊容許誤差(格；開著的門板旁餘裕約 0.0125 格，進門前須收斂到此門檻內)。 */
@@ -46,7 +46,7 @@ final class WalkDrivers {
 	/** 原版開始衝刺的最低飢餓值(26.3 {@code LocalPlayer.hasEnoughFoodToSprint}：food > 6)。 */
 	private static final int MIN_SPRINT_FOOD = 6;
 	/** 判斷高度差超過原版自動跨上上限({@link NavCosts#MAX_AUTO_STEP_HEIGHT})時留的餘裕(格；站面高度有浮點誤差)。 */
-	private static final double AUTO_STEP_EPS = 0.02;
+	static final double AUTO_STEP_EPS = 0.02;
 	/** 走到終點前最後這段距離(格)內放開衝刺，免得衝過頭。 */
 	private static final double SPRINT_RELEASE_DIST = 0.45;
 	/** 沿前進方向離起點格心不到這麼遠(格)算還在門前，偏離中線時先橫移對齊。 */
@@ -56,29 +56,29 @@ final class WalkDrivers {
 	/** 離目標的距離一個 tick 至少要縮短這麼多(格)才算有進展。 */
 	private static final double STALL_PROGRESS_EPS = 0.03;
 	/** 平走、斜走、過門算到達時，高度與終點站面的容許差(格；涵蓋半磚與自動跨上的 0.6 格)。 */
-	private static final double ARRIVAL_Y_TOL = 0.65;
+	static final double ARRIVAL_Y_TOL = 0.65;
 	/** 平走遇到要跳的高度差時，離終點格心這麼近(格)才起跳。 */
-	private static final double WALK_JUMP_DIST = 1.1;
+	static final double WALK_JUMP_DIST = 1.1;
 	/** 上台階的到達半徑比 {@link #TIGHT_ARRIVAL} 多放寬的量(格)。 */
-	private static final double STEP_UP_ARRIVAL_SLACK = 0.06;
+	static final double STEP_UP_ARRIVAL_SLACK = 0.06;
 	/** 上台階算到達時，高度可以比終點站面低多少(格)。 */
-	private static final double STEP_UP_Y_SLACK = 0.08;
+	static final double STEP_UP_Y_SLACK = 0.08;
 	/** 還差這麼高(格)以上才需要按跳(爬過梯子頂緣、卡在台階邊緣)。 */
-	private static final double MIN_RISE_TO_JUMP = 0.05;
+	static final double MIN_RISE_TO_JUMP = 0.05;
 	/** 上台階時離終點格心這麼近(格)才起跳。 */
-	private static final double STEP_UP_JUMP_DIST = 1.25;
+	static final double STEP_UP_JUMP_DIST = 1.25;
 	/** 下台階的到達半徑比 {@link #TIGHT_ARRIVAL} 多放寬的量(格)。 */
-	private static final double STEP_DOWN_ARRIVAL_SLACK = 0.08;
+	static final double STEP_DOWN_ARRIVAL_SLACK = 0.08;
 	/** 下台階算到達時，高度可以比終點站面高多少(格)。 */
-	private static final double STEP_DOWN_Y_SLACK = 0.2;
+	static final double STEP_DOWN_Y_SLACK = 0.2;
 	/** 墜落前還站在起點那一層的高度容許差(格)；低於這個就當成已經離地，要落完才能重算。 */
-	private static final double FALL_EDGE_Y_SLACK = 0.25;
+	static final double FALL_EDGE_Y_SLACK = 0.25;
 	/** 墜落落地的水平到達半徑(格)。 */
-	private static final double FALL_ARRIVAL = 0.35;
+	static final double FALL_ARRIVAL = 0.35;
 	/** 墜落算到達時，高度可以比終點站面高多少(格)。 */
-	private static final double FALL_Y_SLACK = 0.25;
+	static final double FALL_Y_SLACK = 0.25;
 	/** 落地處比預期的站面低這麼多(格)以上，表示原本的地板不見了，要重算。 */
-	private static final double FELL_PAST_DEPTH = 0.8;
+	static final double FELL_PAST_DEPTH = 0.8;
 
 	private WalkDrivers() {
 	}
@@ -140,7 +140,7 @@ final class WalkDrivers {
 		return Double.isNaN(y) ? step.toY() : y;
 	}
 
-	private static boolean blockedByEntity(StepDriver.Context ctx, PathStep step) {
+	static boolean blockedByEntity(StepDriver.Context ctx, PathStep step) {
 		LocalPlayer p = ctx.mc().player;
 		if (p == null) return false;
 		AABB box = new AABB(step.toX(), step.toY(), step.toZ(),

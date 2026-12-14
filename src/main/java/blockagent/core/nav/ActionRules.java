@@ -303,15 +303,20 @@ public final class ActionRules {
 			rej.protectedBlock++;
 			return false;
 		}
-		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入
+		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)
 		for (int[] d : CARDINALS) {
 			if (grid.cell(x + d[0], y, z + d[1]).isLava()) {
 				rej.danger++;
 				return false;
 			}
 		}
-		if (grid.cell(x, y + 1, z).isLava()) {
+		Cell above = grid.cell(x, y + 1, z);
+		if (above.isLava()) {
 			rej.danger++;
+			return false;
+		}
+		if (above.isDoorLike()) {
+			rej.protectedBlock++;
 			return false;
 		}
 		return true;
@@ -464,10 +469,34 @@ public final class ActionRules {
 			&& grid.hasIronDoorSwitch(x, y, z, x, y, z);
 	}
 
+	/**
+	 * 非開門動作(斜走、上下台階、墜落、上岸、局部修整)能否以 (x, y, z) 當落腳終點：
+	 * 絕不允許直接穿進關著的門、柵欄門或鐵門；若目標格是已開的門，也須確認門板不擋此前進方向。
+	 */
+	private static boolean canEnterNonDoorStep(NavGrid grid, PathRules rules, int x, int y, int z,
+											   DoorwayPolicy.Dir moveDir, Rejections rej) {
+		if (!canStandDestination(grid, rules, x, y, z, rej)) return false;
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		if (feet.isDoorLike() && (moveDir == null || isDoorEntryBlocked(feet, moveDir))) return false;
+		if (head.isDoorLike() && (moveDir == null || isDoorEntryBlocked(head, moveDir))) return false;
+		return true;
+	}
+
+	/** 離開目前格進行非開門動作(上下台階、墜落)時，若起點是門格，確認門板沒擋住這個離開方向。 */
+	private static boolean canExitNonDoorStep(NavGrid grid, int x, int y, int z, DoorwayPolicy.Dir moveDir) {
+		Cell srcFeet = grid.cell(x, y, z);
+		Cell srcHead = grid.cell(x, y + 1, z);
+		if (srcFeet.isDoorLike() && (moveDir == null || isDoorExitBlocked(srcFeet, moveDir))) return false;
+		if (srcHead.isDoorLike() && (moveDir == null || isDoorExitBlocked(srcHead, moveDir))) return false;
+		return true;
+	}
+
 	private static void tryDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 									int nx, int ny, int nz, int dx, int dz, double flatTick,
 									Rejections rej, List<PathStep> out) {
-		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, null, rej)) return;
+		if (grid.cell(x, y, z).isDoorLike() || grid.cell(x, y + 1, z).isDoorLike()) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		// 斜走限平地或自動跨台階高度內，避免擦角跳躍
 		if (Math.abs(destY - baseY) > NavCosts.MAX_AUTO_STEP_HEIGHT) return;
@@ -527,7 +556,9 @@ public final class ActionRules {
 	private static void tryStepUp(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 								  boolean dugStart, int nx, int ny, int nz, double flatTick,
 								  Rejections rej, List<PathStep> out) {
-		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
+		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
+		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, moveDir, rej)) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		double rise = destY - baseY;
 		if (rise <= 0.0 || rise > NavCosts.MAX_JUMP_HEIGHT) return;
@@ -549,9 +580,11 @@ public final class ActionRules {
 
 	private static void tryStepDown(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 									int nx, int ny, int nz, double flatTick, Rejections rej, List<PathStep> out) {
+		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
+		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
 		// 跨出去那一格(nx, y, nz)與頭(nx, y+1, nz)必須暢通
 		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
-		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
+		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, moveDir, rej)) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		if (baseY - destY > NavCosts.DEFAULT_MAX_FALL) return;
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
@@ -564,6 +597,8 @@ public final class ActionRules {
 	private static void tryFall(NavGrid grid, PathRules rules, int x, int y, int z, int nx, int nz,
 								int maxFall, double flatTick, Rejections rej, List<PathStep> out) {
 		if (maxFall < 2) return;
+		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
+		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
 		// 水平跨入柱子頂端 (nx, y, nz) 與 (nx, y+1, nz) 必須暢通
 		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
 		// 檢查 (nx, y-1, nz) 必須為空(若為實心則是 STEP_DOWN/WALK)
@@ -615,7 +650,7 @@ public final class ActionRules {
 					rej.fallLimit++;
 					return;
 				}
-				if (!canStandDestination(grid, rules, nx, ly, nz, rej)) return;
+				if (!canEnterNonDoorStep(grid, rules, nx, ly, nz, moveDir, rej)) return;
 				if (!breathClear(grid, x, y, z, nx, ly, nz, rej)) return;
 				double cost = applyCostModifiers(grid, nx, ly, nz, flatTick + NavCosts.fallTicks(drop));
 				out.add(new PathStep(MoveKind.FALL, x, y, z, nx, ly, nz, List.of(), 0, cost,
@@ -677,16 +712,18 @@ public final class ActionRules {
 		if (!head.isKnown() || head.hasCollision()) return;
 		for (int[] d : CARDINALS) {
 			int nx = x + d[0], nz = z + d[1];
+			DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(d[0], d[1]);
 			// 同高度上岸
-			if (canStandDestination(grid, rules, nx, y, nz, rej) && breathClear(grid, x, y, z, nx, y, nz, rej)) {
+			if (canEnterNonDoorStep(grid, rules, nx, y, nz, moveDir, rej) && breathClear(grid, x, y, z, nx, y, nz, rej)) {
 				double cost = applyCostModifiers(grid, nx, y, nz, NavCosts.EXIT_WATER_TICKS);
 				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y, nz, List.of(), 0, cost,
 					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
 			}
-			// 向上跳一格上岸(需頭頂暢通)
+			// 向上跳一格上岸(需頭頂暢通，且目標站面不超過水面上一格：1.5 格高的下層半磚從水裡跳不上去)
 			Cell aboveHead = grid.cell(x, y + 2, z);
 			if (aboveHead.isKnown() && aboveHead.passable() && !aboveHead.isWater()
-				&& canStandDestination(grid, rules, nx, y + 1, nz, rej)
+				&& canEnterNonDoorStep(grid, rules, nx, y + 1, nz, moveDir, rej)
+				&& standSurfaceY(grid, nx, y + 1, nz) <= y + 1.0 + 1e-6
 				&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
 				double cost = applyCostModifiers(grid, nx, y + 1, nz, NavCosts.EXIT_WATER_TICKS + NavCosts.EXIT_WATER_JUMP_EXTRA_TICKS);
 				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y + 1, nz, List.of(), 0, cost,
@@ -765,6 +802,22 @@ public final class ActionRules {
 
 	// ---- 第二類：局部修整地形(每條邊最多改 1 格、不動腳下支撐、兩端立於既有方塊) ----
 
+	/** 挖掘動作的單步逾時餘裕(tick；涵蓋對位、移動與 OwnershipLedger.CONFIRM_TICKS 100 tick 確認視窗)。 */
+	private static final int DIG_TIMEOUT_SLACK_TICKS = 140;
+	/** 挖掘動作將預期挖掘時間乘以此倍數當單步逾時下限，涵蓋短暫離地降速與網路延遲。 */
+	private static final double DIG_TIMEOUT_MULTIPLIER = 2.0;
+
+	private static int digTimeoutTicks(MoveKind kind, double rawBreakTicks) {
+		int estimated = (int) Math.ceil(rawBreakTicks * DIG_TIMEOUT_MULTIPLIER) + DIG_TIMEOUT_SLACK_TICKS;
+		return Math.max(kind.defaultTimeoutTicks(), estimated);
+	}
+
+	/**
+	 * 同分打破常數(tick)：平走削一格(樣板 1A)與削頭頂上台階(樣板 1B)總成本相同時，優先削頭頂直接上高地，
+	 * 保留坡面地板不挖出凹槽，也避免 1A 的平走削格被誤判成還回高度而改走超長繞路。
+	 */
+	private static final double SHAVE_FLAT_TIEBREAK_TICKS = 0.01;
+
 	private static void tryShaveAndStep(NavGrid grid, PathRules rules, SearchConfig config,
 										int x, int y, int z, double baseY, int nx, int nz,
 										double flatTick, Rejections rej, List<PathStep> out) {
@@ -784,10 +837,11 @@ public final class ActionRules {
 				if ((!config.localShapingRequiresOpenSky() || target.openSky())
 					&& canBreakSafely(grid, nx, by, nz, rej)
 					&& breathClear(grid, x, y, z, nx, y, nz, rej)) {
-					double cost = applyCostModifiers(grid, nx, y, nz, flatTick + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+					double cost = applyCostModifiers(grid, nx, y, nz,
+						flatTick + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS + SHAVE_FLAT_TIEBREAK_TICKS);
 					out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y, nz,
 						List.of(PathStep.BlockChange.breakBlock(nx, by, nz)), 0, cost,
-						MoveKind.SHAVE_AND_STEP.defaultTimeoutTicks(), true, false));
+						digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
 				}
 			}
 		}
@@ -818,7 +872,7 @@ public final class ActionRules {
 							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
 						out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y + 1, nz,
 							List.of(PathStep.BlockChange.breakBlock(bx, y + 2, bz)), 0, cost,
-							MoveKind.SHAVE_AND_STEP.defaultTimeoutTicks(), true, false));
+							digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
 					}
 				}
 			}
@@ -831,7 +885,7 @@ public final class ActionRules {
 											 int scaffoldUsed, int availableScaffold, double flatTick,
 											 Rejections rej, List<PathStep> out) {
 		// 終點必須是原本就站得住的 2 格高地(未改過的地板 (nx, y+1, nz))
-		if (!canStandDestination(grid, rules, nx, y + 2, nz, rej)) return;
+		if (!canEnterNonDoorStep(grid, rules, nx, y + 2, nz, null, rej)) return;
 		// 墊高一步時起點頭頂 (x, y+2, z) 必須暢通(起跳上升到 y+1 後頭在 y+2，並從 y+1 跨到 y+2 需 y+3 淨空)
 		if (!canEnterCell(grid, rules, x, y + 2, z, rej) || !canEnterCell(grid, rules, x, y + 3, z, rej)) return;
 		Cell placeAt = grid.cell(x, y, z);
@@ -863,7 +917,7 @@ public final class ActionRules {
 		if (config.localShapingRequiresOpenSky() && !gapFloor.openSky()) return;
 		// 缺口上方通道暢通、對岸已是既有可站平地
 		if (!canEnterCell(grid, rules, gx, y, gz, rej) || !canEnterCell(grid, rules, gx, y + 1, gz, rej)) return;
-		if (!canStandDestination(grid, rules, lx, y, lz, rej)) return;
+		if (!canEnterNonDoorStep(grid, rules, lx, y, lz, null, rej)) return;
 		if (!canPlaceScaffold(grid, gx, y - 1, gz, scaffoldUsed, availableScaffold, rej)) return;
 		if (!breathClear(grid, x, y, z, lx, y, lz, rej)) return;
 
@@ -896,21 +950,24 @@ public final class ActionRules {
 		if (nf.passable() && nh.passable()) return; // 不需挖，交給 WALK
 
 		List<PathStep.BlockChange> breaks = new ArrayList<>(2);
+		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!nh.passable()) {
 			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
+			rawBreakTicks += nh.breakTicks();
 			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!nf.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			rawBreakTicks += nf.breakTicks();
 			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + breakTicks);
 		out.add(new PathStep(MoveKind.DIG_HORIZONTAL, x, y, z, nx, ny, nz, breaks, 0, cost,
-			MoveKind.DIG_HORIZONTAL.defaultTimeoutTicks(), true, false));
+			digTimeoutTicks(MoveKind.DIG_HORIZONTAL, rawBreakTicks), true, false));
 	}
 
 	private static void tryDigAscend(NavGrid grid, PathRules rules, int x, int y, int z,
@@ -931,26 +988,30 @@ public final class ActionRules {
 		if (jumpHead.passable() && nf.passable() && nh.passable()) return; // 交給 STEP_UP
 
 		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!jumpHead.passable()) {
 			if (!canBreakSafely(grid, x, y + 2, z, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
+			rawBreakTicks += jumpHead.breakTicks();
 			breakTicks += jumpHead.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!nh.passable()) {
 			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
+			rawBreakTicks += nh.breakTicks();
 			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!nf.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			rawBreakTicks += nf.breakTicks();
 			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + breakTicks);
 		out.add(new PathStep(MoveKind.DIG_ASCEND, x, y, z, nx, ny, nz, breaks, 0, cost,
-			MoveKind.DIG_ASCEND.defaultTimeoutTicks(), true, false));
+			digTimeoutTicks(MoveKind.DIG_ASCEND, rawBreakTicks), true, false));
 	}
 
 	private static void tryDigDescend(NavGrid grid, PathRules rules, int x, int y, int z,
@@ -971,26 +1032,30 @@ public final class ActionRules {
 		if (top.passable() && mid.passable() && bot.passable()) return; // 交給 STEP_DOWN
 
 		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!top.passable()) {
 			if (!canBreakSafely(grid, nx, y + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 1, nz));
+			rawBreakTicks += top.breakTicks();
 			breakTicks += top.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!mid.passable()) {
 			if (!canBreakSafely(grid, nx, y, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y, nz));
+			rawBreakTicks += mid.breakTicks();
 			breakTicks += mid.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!bot.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
+			rawBreakTicks += bot.breakTicks();
 			breakTicks += bot.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS + breakTicks);
 		out.add(new PathStep(MoveKind.DIG_DESCEND, x, y, z, nx, ny, nz, breaks, 0, cost,
-			MoveKind.DIG_DESCEND.defaultTimeoutTicks(), true, false));
+			digTimeoutTicks(MoveKind.DIG_DESCEND, rawBreakTicks), true, false));
 	}
 
 	/**
@@ -1046,7 +1111,7 @@ public final class ActionRules {
 				descend + floor.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
 			out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, ly, z,
 				List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
-				MoveKind.DIG_DOWN.defaultTimeoutTicks(), true, false));
+				digTimeoutTicks(MoveKind.DIG_DOWN, floor.breakTicks()), true, false));
 			return;
 		}
 		rej.fallLimit++;

@@ -25,6 +25,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -1414,6 +1415,425 @@ class OwnNavExecutorTest {
 			SearchResult replayed = snapshot.replay();
 			assertEquals(SearchResult.Status.NO_PATH, replayed.status(), "少了龍息的阻擋，離線會算出一條遊戲裡不存在的路");
 			assertEquals(snapshot.expectedExpanded(), replayed.stats().expandedNodes());
+		}
+	}
+
+	// ---- 只挖不放的執行器：水平挖、削一格、往上挖階梯、往下挖、伺服器確認與亂轉視角 ----
+
+	private static PathPolicy digPolicy(PathPolicy.BreakRule breaks) {
+		return new PathPolicy(PathRules.FREE, (_, _, _) -> false, breaks, List.of(), Map.of(), List.of(), false);
+	}
+
+	@Test
+	void digHorizontalBreaksWallWithToolFromInventoryAndAvoidsProtectedBlocks() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			// 三面與屋頂用基岩圍起，只剩東側 x=1 是一層天然地獄岩牆(與 goto_breaks_wall_with_tool 同佈置)
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			// 快捷列塞滿非工具(含劍)，主背包第 15 格才有鐵鎬
+			r.fc.give(0, Items.IRON_BOOTS, 1);
+			r.fc.give(1, Items.COOKED_MUTTON, 2);
+			r.fc.give(2, Items.IRON_SWORD, 1);
+			r.fc.give(3, Items.STONE_SWORD, 1);
+			r.fc.give(4, Items.SOUL_SOIL, 4);
+			r.fc.give(5, Items.FISHING_ROD, 1);
+			r.fc.give(6, Items.COAL, 4);
+			r.fc.give(7, Items.COOKED_SALMON, 2);
+			r.fc.give(8, Items.OAK_PLANKS, 3);
+			r.fc.give(14, Items.STONE_PICKAXE, 1);
+			r.fc.give(15, Items.IRON_PICKAXE, 1);
+
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+
+			int ticks = r.runUntilDone(240);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-wall] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應自動換上背包鐵鎬挖穿地獄岩牆：" + out);
+			assertEquals(new BlockPos(3, 64, 0), r.nav.feet());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(1, 64, 0)).isAir());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(1, 65, 0)).isAir());
+			boolean ironPickInHotbar = false;
+			for (int slot = 0; slot < 9; slot++) {
+				if (r.fc.player.getInventory().getItem(slot).is(Items.IRON_PICKAXE)) ironPickInHotbar = true;
+			}
+			assertTrue(ironPickInHotbar, "鐵鎬應從主背包被換進快捷列使用");
+		}
+	}
+
+	@Test
+	void shaveAndStepCutsExposedOverhangWhenDetourLongAndWalksNaturalStairsWhenShort() {
+		// (A) 露天山坡單格泥土突出擋路，繞行須 30 格 -> 就地削掉那 1 格再跨上
+		try (Rig r = new Rig()) {
+			r.fc.floor(0, -1, 6, 35, 63, Blocks.STONE);
+			for (int x = 0; x <= 6; x++) {
+				for (int y = 64; y <= 68; y++) r.fc.block(new BlockPos(x, y, -1), Blocks.BEDROCK);
+			}
+			for (int z = 0; z <= 35; z++) {
+				for (int x = 3; x <= 5; x++) r.fc.block(new BlockPos(x, 64, z), Blocks.DIRT);
+			}
+			BlockPos overhang = new BlockPos(2, 66, 0);
+			r.fc.block(overhang, Blocks.DIRT);
+			for (int z = 1; z <= 29; z++) {
+				for (int y = 64; y <= 67; y++) r.fc.block(new BlockPos(2, y, z), Blocks.BEDROCK);
+			}
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(2.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 65, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-shave-long] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "繞行 30 格時應就地削掉單格突出物：" + out);
+			assertTrue(r.fc.level.getBlockState(overhang).isAir(), "擋路的一格泥土應被削掉");
+			assertEquals(Blocks.DIRT, r.fc.level.getBlockState(new BlockPos(3, 64, 0)).getBlock(), "高台本體地板應保持完整");
+		}
+
+		// (B) 同段山坡只多走 3 格就有自然階梯 -> 不挖放，直接走自然階梯
+		try (Rig r = new Rig()) {
+			r.fc.floor(0, -1, 6, 8, 63, Blocks.STONE);
+			for (int x = 0; x <= 6; x++) {
+				for (int y = 64; y <= 68; y++) r.fc.block(new BlockPos(x, y, -1), Blocks.BEDROCK);
+			}
+			for (int z = 0; z <= 8; z++) {
+				for (int x = 3; x <= 5; x++) r.fc.block(new BlockPos(x, 64, z), Blocks.DIRT);
+			}
+			BlockPos overhang = new BlockPos(2, 66, 0);
+			r.fc.block(overhang, Blocks.DIRT);
+			for (int z = 1; z <= 2; z++) {
+				for (int y = 64; y <= 67; y++) r.fc.block(new BlockPos(2, y, z), Blocks.BEDROCK);
+			}
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(2.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 65, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-shave-short] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "多走 3 格就有自然階梯時應走階梯：" + out);
+			assertEquals(Blocks.DIRT, r.fc.level.getBlockState(overhang).getBlock(), "自然階梯很近時不應削掉突出物");
+		}
+	}
+
+	@Test
+	void digAscendEscapesFourBlockDeepPitWithoutExit() {
+		try (Rig r = new Rig()) {
+			// y=60 坑底，四周 y=61..64 全是天然泥土，只有起點 (0,61,0) 上方是 1×1 坑口，目標在地面 (6,65,0)
+			for (int x = -3; x <= 9; x++) {
+				for (int z = -3; z <= 3; z++) {
+					r.fc.block(new BlockPos(x, 60, z), Blocks.STONE);
+					for (int y = 61; y <= 64; y++) {
+						if (x == 0 && z == 0) continue;
+						r.fc.block(new BlockPos(x, y, z), Blocks.DIRT);
+					}
+				}
+			}
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 61.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 65, 0));
+			int ticks = r.runUntilDone(400);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-ascend-pit] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "沒有出口的坑應靠往上挖階梯脫困：" + out);
+			assertEquals(new BlockPos(6, 65, 0), r.nav.feet());
+		}
+	}
+
+	@Test
+	void digDescendAndDigDownRespectMaxFallWithoutDamage() {
+		// (A) 6 格高土台下到地面(與 goto_keeps_fall_limit 同佈置)，不可超過 3 格摔落、零傷害
+		try (Rig r = new Rig()) {
+			r.fc.floor(-6, -6, 10, 6, 63, Blocks.STONE);
+			for (int x = -1; x <= 1; x++) {
+				for (int z = -1; z <= 1; z++) {
+					for (int y = 64; y <= 69; y++) r.fc.block(new BlockPos(x, y, z), Blocks.DIRT);
+				}
+			}
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 70.0, 0.5);
+
+			float hpBefore = r.fc.player.getHealth();
+			double top = 70.0;
+			double worstDrop = 0.0;
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 0));
+
+			int ticks = 0;
+			for (; ticks < 400 && r.nav.busy(); ticks++) {
+				r.stepOneTick();
+				if (r.fc.player.onGround()) top = r.fc.player.getY();
+				else worstDrop = Math.max(worstDrop, top - r.fc.player.getY());
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-fall-limit] ticks=%d worstDrop=%.2f hp=%.1f out=%s%n",
+				ticks, worstDrop, r.fc.player.getHealth(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應從 6 格高土台安全挖下到地面：" + out);
+			assertEquals(new BlockPos(5, 64, 0), r.nav.feet());
+			assertTrue(worstDrop <= 3.05, "單次摔落不應超過 3 格，實際 worstDrop=" + worstDrop);
+			assertEquals(hpBefore, r.fc.player.getHealth(), "下台不應受到摔落傷害");
+		}
+
+		// (B) 純 DIG_DOWN：封閉 1×1 房間地板下就是下層房間，挖掉腳下 1 格直接落下抵達
+		try (Rig r = new Rig()) {
+			for (int x = -1; x <= 1; x++) {
+				for (int z = -1; z <= 1; z++) {
+					r.fc.block(new BlockPos(x, 60, z), Blocks.BEDROCK);
+					for (int y = 61; y <= 66; y++) {
+						if (x == 0 && z == 0) continue;
+						r.fc.block(new BlockPos(x, y, z), Blocks.BEDROCK);
+					}
+				}
+			}
+			// 上下兩層之間只有 (0,63,0) 一塊泥土地板
+			r.fc.block(new BlockPos(0, 63, 0), Blocks.DIRT);
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			// 故意站在靠近邊緣的 (0.82, 64.0, 0.5)，驗證會先居中再挖腳下
+			r.fc.standAt(0.82, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 61, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-down-shaft] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應居中挖掉腳下地板並落到下層：" + out);
+			assertEquals(new BlockPos(0, 61, 0), r.nav.feet());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(0, 63, 0)).isAir());
+		}
+	}
+
+	@Test
+	void digWaitsForServerConfirmHandlesRefusalIgnoreAndRandomCameraRotation() {
+		// (A) serverDelay=4 + 每 2 tick 亂轉視角：依然準確挖掉地獄岩牆並抵達
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 4;
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.STONE : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			Random rng = new Random(606);
+			int ticks = 0;
+			for (; ticks < 260 && r.nav.busy(); ticks++) {
+				if (ticks % 2 == 0) {
+					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
+					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
+				}
+				r.stepOneTick();
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-random-cam] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "每 2 tick 亂轉視角仍應準確挖通目標格：" + out);
+			assertEquals(new BlockPos(3, 64, 0), r.nav.feet());
+		}
+
+		// (B) 伺服器拒絕挖掘(refuse)：不踏入未確認格、不無限重挖，明確失敗結案
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 4;
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.DIRT : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.refuse(new BlockPos(1, 65, 0));
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			int ticks = r.runUntilDone(120);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-refused] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.EXECUTION_BLOCKED, out.reason(), "伺服器拒絕挖掘應立即回報執行受阻：" + out);
+			assertEquals(Blocks.DIRT, r.fc.level.getBlockState(new BlockPos(1, 65, 0)).getBlock());
+			assertTrue(r.fc.player.getX() < 1.0, "伺服器退回的方塊前不應往前踏出");
+		}
+
+		// (C) 伺服器對挖掘完全不回應(ignore)：絕不當成挖掉踏進，確認視窗到期回報受阻
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 4;
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.DIRT : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.ignore(new BlockPos(1, 65, 0));
+			r.fc.give(0, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-ignored] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.EXECUTION_BLOCKED, out.reason(), "伺服器不回應挖掘時不得當成成功：" + out);
+			assertTrue(r.fc.player.getX() < 1.0, "未收到伺服器確認前不得往前踏出");
+		}
+	}
+
+	@Test
+	void digInCollapsedMineTunnelClearsOnlyCollapseAndPreservesStorageFloor() {
+		try (Rig r = new Rig()) {
+			int half = 16;
+			// 建置與 NavExperimentsTest 相同的礦坑(y=60) + 正上方儲藏室(y=65) + 中段 2 格礫石坍塌
+			for (int x = -2; x <= half + 6; x++) {
+				for (int z = -2; z <= 3; z++) {
+					for (int y = 59; y <= 68; y++) r.fc.block(new BlockPos(x, y, z), Blocks.STONE);
+				}
+			}
+			for (int x = 0; x <= half; x++) {
+				r.fc.block(new BlockPos(x, 60, 0), Blocks.AIR);
+				r.fc.block(new BlockPos(x, 61, 0), Blocks.AIR);
+			}
+			r.fc.block(new BlockPos(half, 62, 0), Blocks.AIR);
+			BlockState stairEast = Blocks.COBBLESTONE_STAIRS.defaultBlockState()
+				.setValue(StairBlock.FACING, Direction.EAST).setValue(StairBlock.HALF, Half.BOTTOM);
+			for (int step = 0; step < 5; step++) {
+				int sx = half + 1 + step, sy = 60 + step;
+				r.fc.block(new BlockPos(sx, sy, 0), stairEast);
+				for (int clear = 1; clear <= 3; clear++) r.fc.block(new BlockPos(sx, sy + clear, 0), Blocks.AIR);
+			}
+			for (int x = 0; x <= half + 5; x++) {
+				r.fc.block(new BlockPos(x, 65, 1), Blocks.AIR);
+				r.fc.block(new BlockPos(x, 66, 1), Blocks.AIR);
+			}
+			r.fc.block(new BlockPos(half + 5, 65, 0), Blocks.AIR);
+			r.fc.block(new BlockPos(half + 5, 66, 0), Blocks.AIR);
+			for (int x = -1; x <= 1; x++) {
+				for (int z = -1; z <= 1; z++) {
+					r.fc.block(new BlockPos(x, 65, z), Blocks.AIR);
+					r.fc.block(new BlockPos(x, 66, z), Blocks.AIR);
+				}
+			}
+			placeDoor(r.fc, 2, 65, 1, Direction.WEST, DoorHingeSide.LEFT, false);
+			int mid = half / 2;
+			r.fc.block(new BlockPos(mid, 60, 0), Blocks.GRAVEL);
+			r.fc.block(new BlockPos(mid, 61, 0), Blocks.GRAVEL);
+
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.fc.give(1, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 60.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 65, 0));
+			int ticks = r.runUntilDone(600);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-collapsed-mine] ticks=%d pos=(%.2f,%.2f,%.2f) door=%s/%s sent=%s out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(),
+				r.fc.level.getBlockState(new BlockPos(2, 65, 1)),
+				r.fc.level.getBlockState(new BlockPos(2, 66, 1)),
+				r.fc.sent, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "局部坍塌礦道應清掉阻塞後沿礦道進門回儲藏室：" + out);
+			assertEquals(new BlockPos(0, 65, 0), r.nav.feet());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(mid, 60, 0)).isAir());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(mid, 61, 0)).isAir());
+			// 儲藏室正下方地板與礦道頂板 (y=62..64) 必須完全完好
+			for (int x = -1; x <= 1; x++) {
+				for (int z = -1; z <= 1; z++) {
+					for (int y = 62; y <= 64; y++) {
+						assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(x, y, z)).getBlock(),
+							"儲藏室地板不可被挖穿：" + x + "," + y + "," + z);
+					}
+				}
+			}
+		}
+	}
+
+	@Test
+	void sealedIronDoorHouseWithoutToolReturnsNoPathAndNeverBreaksDoorSupport() {
+		// 重現 TaskGameTest.goto_iron_door_switches 後半的精確佈置：無開關鐵門 + 他人木板牆 + 無鎬
+		try (Rig r = new Rig()) {
+			r.fc.floor(-8, -8, 12, 8, 60, Blocks.BEDROCK);
+			r.fc.floor(-8, -8, 12, 8, 61, Blocks.DIRT);
+			r.fc.floor(-8, -8, 12, 8, 62, Blocks.DIRT);
+			r.fc.floor(-8, -8, 12, 8, 63, Blocks.STONE);
+			for (int x = 2; x <= 7; x++) {
+				for (int z = -3; z <= 3; z++) {
+					for (int y = 64; y <= 67; y++) {
+						boolean wall = x == 2 || x == 7 || z == -3 || z == 3 || y == 67;
+						if (wall) r.fc.block(new BlockPos(x, y, z), Blocks.OAK_PLANKS);
+					}
+				}
+			}
+			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+				.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			r.fc.block(new BlockPos(2, 64, 0), lower);
+			r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+
+			r.fc.give(0, Items.OAK_PLANKS, 8);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(-1.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 0));
+			int ticks = r.runUntilDone(120);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[iron-house-sealed] ticks=%d out=%s%n", ticks, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.NO_PATH, out.reason(), "無開關鐵門屋且無鎬時應回報無路，不破牆也不空手挖石頭：" + out);
+			assertEquals("pathfinder", out.decidedBy());
+			assertEquals(Blocks.IRON_DOOR, r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getBlock());
+			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(2, 63, 0)).getBlock());
 		}
 	}
 }

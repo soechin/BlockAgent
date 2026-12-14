@@ -1,6 +1,9 @@
 package blockagent.testkit;
 
+import blockagent.core.nav.NavOutcome;
+import blockagent.core.nav.SearchConfig;
 import blockagent.game.ChatGateway;
+import blockagent.game.nav.OwnNav;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
@@ -500,13 +503,28 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.setBlock(ore, Blocks.GOLD_ORE.defaultBlockState());
 		k.give("minecraft:iron_pickaxe", 1);
 		k.ctx.waitTicks(5);
+		int logMark = TestKit.mark(k);
 		var r = k.ai.call(k.ctx, "mine", args("block", "gold_ore", "count", 1, "radius", 24));
 		String text = r.text();
 		if (r.ok()) {
 			// 預設 wait_sec=30：多半已經把結果接在回應後面，沒有的話再等事件
 			if (!text.contains("task_failed:")) text += "\n" + k.eventsUntil("task_failed:", 60);
 			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED"), "礦被別人的牆包住時應以被擋住(PATH_BLOCKED)結束：" + text);
-			System.out.println("[nav] mine_respects_friend_wall decided_by=" + (text.contains("unreachable") ? "pathfinder" : "reflex"));
+			if (k.agent().nav instanceof OwnNav own) {
+				NavOutcome outcome = own.lastOutcome();
+				String logText = TestKit.since(k, logMark);
+				check(outcome != null, "own 模式下應留下尋路結案結果：" + logText);
+				check("pathfinder".equals(outcome.decidedBy()),
+					"own 模式下應由尋路器判定無路(decided_by=pathfinder)，實際：" + outcome.summary());
+				check(outcome.reason() == NavOutcome.Reason.NO_PATH,
+					"own 模式下尋路器應回報 NO_PATH，不該是預算耗盡或其他失敗：" + outcome.summary());
+				check(outcome.expandedNodes() <= SearchConfig.DEFAULT_TOTAL_BUDGET,
+					"own 模式下展開節點應在預算內：" + outcome.summary());
+				check(!logText.contains("unstuck_start"), "不應由脫困反射中斷：" + logText);
+				System.out.println("[nav] mine_respects_friend_wall " + outcome.summary());
+			} else {
+				System.out.println("[nav] mine_respects_friend_wall decided_by=" + (text.contains("unreachable") ? "pathfinder" : "reflex"));
+			}
 		} else {
 			check(text.contains("PATH_BLOCKED"), "開工前就拒絕時也要是「被別人的方塊擋住」(PATH_BLOCKED)，不是別的原因：" + text);
 		}

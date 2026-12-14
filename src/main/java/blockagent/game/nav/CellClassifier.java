@@ -86,6 +86,9 @@ public final class CellClassifier {
 				bestCorrect = corr;
 			}
 		}
+		// 需要正確工具才掉落且挖得動的硬方塊(如石頭、深板岩、地獄岩、黑曜石)：沒帶合適工具時尋路不空手硬敲
+		// (26.3 javap BlockBehaviour.getDestroyProgress：無正確工具時除數為 100，石頭需 7.5 秒且不掉物)
+		if (state.requiresCorrectToolForDrops() && !bestCorrect) return Double.POSITIVE_INFINITY;
 		// 26.3 javap BlockBehaviour.getDestroyProgress: speed / hardness / (correctTool ? 30 : 100)
 		double divisor = bestCorrect ? 30.0 : 100.0;
 		double progressPerTick = bestSpeed / (hardness * divisor);

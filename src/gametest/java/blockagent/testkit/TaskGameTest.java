@@ -145,6 +145,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("dig_tunnel_gravel_after_planning", this::digTunnelGravelAfterPlanning);
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
+			arena.test("goto_water_flow_approach", this::gotoWaterFlowApproach);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
 			arena.test("goto_ladder_and_vine", this::gotoLadderAndVine);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
@@ -2593,6 +2594,145 @@ public class TaskGameTest implements FabricClientGameTest {
 
 		var result = k.ai.call(k.ctx, "goto", gotoArgs(destination, 8));
 		checkWaterExitFailure(result.text());
+	}
+
+	/**
+	 * 水流裡的安全靠近(第 5.5 期)：原路能退、須繞回、無法確認回程三種佈置。
+	 * 簡化：東側封閉基岩水池使反查在額度內不封閉而觸發先安全靠近；西側為 1 格深真實水流渠道與下層半磚高台。
+	 */
+	private void gotoWaterFlowApproach(TestKit k, BlockPos c) {
+		k.flatArena(c, 24);
+		k.clearInventory();
+		k.cmd("time set 1000");
+
+		// 東側封閉基岩水池(內 18×17×15 = 4,590 格水，超過反查額度 4,000)：目標在池內，水道東端 (c+8, y, 0) 離目標最近(8 格)
+		BlockPos target = c.offset(16, 2, 0);
+		BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
+		BlockState water = Blocks.WATER.defaultBlockState();
+		BlockState stone = Blocks.STONE.defaultBlockState();
+		BlockState air = Blocks.AIR.defaultBlockState();
+		BlockState bottomSlab = Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (int dx = 9; dx <= 28; dx++) {
+				for (int dy = 0; dy <= 16; dy++) {
+					for (int dz = -9; dz <= 9; dz++) {
+						boolean shell = dx == 9 || dx == 28 || dy == 0 || dy == 16 || dz == -9 || dz == 9;
+						lvl.setBlock(c.offset(dx, dy, dz), shell ? bedrock : water, 2);
+					}
+				}
+			}
+		});
+		boolean isOwn = k.agent().nav instanceof OwnNav;
+		try {
+			// 1) 原路能退：水道下沉 1 格(y-1)、兩側 3 格高石壁(y..y+2)，乾燥起點 c 不被水溢流沖離；順流靠近後以 PATH_BLOCKED 結案，再逆流游回起點
+			k.onServer(s -> {
+				var lvl = s.overworld();
+				for (int dx = 1; dx <= 8; dx++) {
+					lvl.setBlockAndUpdate(c.offset(dx, -2, 0), stone);
+					lvl.setBlockAndUpdate(c.offset(dx, -1, 0), air);
+					for (int dy = 0; dy <= 2; dy++) {
+						lvl.setBlockAndUpdate(c.offset(dx, dy, -1), stone);
+						lvl.setBlockAndUpdate(c.offset(dx, dy, 1), stone);
+					}
+				}
+				lvl.setBlockAndUpdate(c.offset(1, -1, 0), water);
+			});
+			check(k.waitUntil(180, mc -> mc.level.getFluidState(c.offset(8, -1, 0)).is(FluidTags.WATER)),
+				"下沉水道的水流尚未流到盡頭");
+			teleport(k, c);
+			int m1 = mark(k);
+			String r1 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
+			check(!r1.contains("task_done:") && r1.contains("code=PATH_BLOCKED"),
+				"水流原路能退不應誤報抵達且應回報 PATH_BLOCKED：" + r1);
+			if (isOwn) {
+				String log1 = since(k, m1);
+				check(log1.contains("source=approach"), "原路能退應進入先安全靠近：" + log1);
+				check(k.myPos().getX() >= c.getX() + 5,
+					"原路能退應順水流靠近目標：停在 " + k.myPos() + "，紀錄：" + log1);
+				String back1 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(c, 20)), 20);
+				check(back1.contains("task_done: task=goto") && k.myPos().distManhattan(c) <= 1,
+					"停在水道後應能原路游回起點：" + back1 + "，位置：" + k.myPos());
+			}
+
+			// 2) 須繞回：站在半磚高台(頂高 y+1.5)往東下到水道(y)，高台底座擋住西端不溢水；直接游不回高台，南側留 1 格高石岸與步道繞回
+			k.onServer(s -> {
+				var lvl = s.overworld();
+				for (int dx = 1; dx <= 8; dx++) {
+					lvl.setBlockAndUpdate(c.offset(dx, -1, 0), stone);
+					lvl.setBlockAndUpdate(c.offset(dx, 0, 0), air);
+				}
+				for (int dx = -1; dx <= 0; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						lvl.setBlockAndUpdate(c.offset(dx, 0, dz), stone);
+						lvl.setBlockAndUpdate(c.offset(dx, 1, dz), bottomSlab);
+					}
+				}
+				lvl.setBlockAndUpdate(c.offset(1, 0, 0), water);
+				lvl.setBlockAndUpdate(c.offset(2, 1, 1), air);
+				lvl.setBlockAndUpdate(c.offset(2, 2, 1), air);
+				lvl.setBlockAndUpdate(c.offset(2, 0, 2), stone);
+				lvl.setBlockAndUpdate(c.offset(1, 0, 2), stone);
+				lvl.setBlockAndUpdate(c.offset(0, 0, 2), stone);
+			});
+			check(k.waitUntil(180, mc -> mc.level.getFluidState(c.offset(8, 0, 0)).is(FluidTags.WATER)),
+				"高台前水道的水流尚未流到盡頭");
+			BlockPos ledgeStart = c.offset(-1, 1, 0);
+			k.cmd("tp @p " + (c.getX() - 0.5) + " " + (c.getY() + 1.5) + " " + (c.getZ() + 0.5));
+			check(k.waitUntil(40, mc -> mc.player.onGround() && mc.player.blockPosition().equals(ledgeStart)), "應先站上半磚高台");
+			int m2 = mark(k);
+			String r2 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
+			check(!r2.contains("task_done:") && r2.contains("code=PATH_BLOCKED"),
+				"水流須繞回不應誤報抵達且應回報 PATH_BLOCKED：" + r2);
+			if (isOwn) {
+				String log2 = since(k, m2);
+				check(log2.contains("return_nodes="), "須繞回應經回程搜尋確認：" + log2);
+				check(k.myPos().getX() >= c.getX() + 5 && k.myPos().getY() == c.getY(),
+					"確認有路繞回後應下水靠近目標：停在 " + k.myPos() + "，紀錄：" + log2);
+				String back2 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(ledgeStart, 25)), 25);
+				check(back2.contains("task_done: task=goto") && k.myPos().getY() == ledgeStart.getY()
+					&& k.myPos().distManhattan(ledgeStart) <= 1,
+					"停在水道後應能從南側步道繞回半磚高台：" + back2 + "，位置：" + k.myPos());
+			}
+
+			// 3) 無法確認回程：封掉南側繞回通道，下到水流或平地後完全上不回半磚高台，必須留在高台上不落水
+			k.onServer(s -> {
+				var lvl = s.overworld();
+				lvl.setBlockAndUpdate(c.offset(2, 1, 1), stone);
+				lvl.setBlockAndUpdate(c.offset(2, 2, 1), stone);
+				lvl.setBlockAndUpdate(c.offset(2, 0, 2), air);
+				lvl.setBlockAndUpdate(c.offset(1, 0, 2), air);
+				lvl.setBlockAndUpdate(c.offset(0, 0, 2), air);
+			});
+			k.cmd("tp @p " + (c.getX() - 0.5) + " " + (c.getY() + 1.5) + " " + (c.getZ() + 0.5));
+			check(k.waitUntil(40, mc -> mc.player.onGround() && mc.player.blockPosition().equals(ledgeStart)), "應先回到半磚高台");
+			int m3 = mark(k);
+			String r3 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
+			check(!r3.contains("task_done:") && r3.contains("code=PATH_BLOCKED"),
+				"無法確認回程不應誤報抵達且應回報 PATH_BLOCKED：" + r3);
+			if (isOwn) {
+				String log3 = since(k, m3);
+				check(log3.contains("return_nodes="), "無法確認回程應嘗試找過回程：" + log3);
+				check(k.myPos().getY() >= c.getY() + 1 && k.myPos().getX() <= c.getX(),
+					"無法確認回程時必須留在高台上、不可下進水流：停在 " + k.myPos() + "，紀錄：" + log3);
+			}
+			System.out.println("[ok] 水流安全靠近(原路能退、須繞回、無法確認回程)");
+		} finally {
+			k.onServer(s -> {
+				var lvl = s.overworld();
+				for (int dx = 1; dx <= 8; dx++) {
+					lvl.setBlock(c.offset(dx, -1, 0), stone, 2);
+				}
+				for (int dx = -2; dx <= 29; dx++) {
+					for (int dy = 0; dy <= 16; dy++) {
+						for (int dz = -10; dz <= 10; dz++) {
+							lvl.setBlock(c.offset(dx, dy, dz), air, 2);
+						}
+					}
+				}
+			});
+			teleport(k, c);
+		}
 	}
 
 	/** 用原版水和無進展的移動任務觸發反射，避免全域尋路先結案而跳過脫困分支。 */
