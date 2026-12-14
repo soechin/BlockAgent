@@ -50,7 +50,7 @@ public final class GotoTask extends Task {
 	private static final int LANDING_RETRY_TICKS = 20;
 	/**
 	 * 走路時往前看幾步導航用不用手：這幾步都不挖、不放方塊，手才讓給只要手的反射(邊走邊吃)。
-	 * 取 10 步(約 2–3 秒內會走到的距離)兼顧邊走邊吃與提前切換通道。
+	 * 設計取捨：10 步，衝刺約 2 秒內會走到；放大會更少機會邊走邊吃，縮小會在快要挖或放時才把手收回來。
 	 */
 	private static final int HANDS_FREE_STEPS = 10;
 	/**

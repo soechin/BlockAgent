@@ -73,11 +73,20 @@ public final class NavCosts {
 	/** 尋路預設最大無水安全摔落高度(原版 26.3 {@code Attributes.SAFE_FALL_DISTANCE = 3.0}：掉 3 格不扣血)。 */
 	public static final int DEFAULT_MAX_FALL = 3;
 
-	/** 破塊額外加價(實測調校值 65 tick，約等同平走 14 格、衝刺 18 格，讓尋路優先繞門而不破牆)。 */
+	/**
+	 * 破塊額外加價(設計取捨：挖一格除了挖的時間再加 65 tick，約等同平走 14 格、衝刺 18 格，有路可繞時不破牆。
+	 * 未驗證：沒有量過這個值；放大會繞更遠才肯挖，縮小會更常破牆抄近路)。
+	 */
 	public static final double BREAK_PENALTY_TICKS = 65.0;
-	/** 放置墊腳方塊額外加價(實測調校值 68 tick，略高於破塊 3 tick，確保無路時自然取捨)。 */
+	/**
+	 * 放置墊腳方塊額外加價(設計取捨：比破塊多 3 tick，挖和放都行得通時先挖，不花材料。
+	 * 未驗證：沒有量過這個值)。
+	 */
 	public static final double PLACE_PENALTY_TICKS = 68.0;
-	/** {@code PathRules.cheapScaffold} 啟用時的放置加價(實測調校值 20 tick，供高處攀升縮短搜尋)。 */
+	/**
+	 * {@code PathRules.cheapScaffold} 啟用時的放置加價(設計取捨：確定只能靠墊高才到得了時降到 20 tick，
+	 * 搜尋不必先把繞路的可能找完。未驗證：沒有量過這個值)。
+	 */
 	public static final double CHEAP_PLACE_PENALTY_TICKS = 20.0;
 	/** 放置動作本身的操作與確認開銷(設計取捨：選槽、對準、右鍵、等伺服器確認約 6 tick)。 */
 	public static final double PLACE_ACTION_TICKS = 6.0;
