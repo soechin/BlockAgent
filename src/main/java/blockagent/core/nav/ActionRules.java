@@ -103,6 +103,10 @@ public final class ActionRules {
 					tryEnterWater(grid, rules, x, y, z, nx, y, nz, rej, out);
 					tryEnterWater(grid, rules, x, y, z, nx, y - 1, nz, rej, out);
 				}
+				// 走上相鄰懸空梯子/藤蔓，或從平台跨進往下延伸的梯井
+				if (drivers.contains(MoveKind.CLIMB_UP) || drivers.contains(MoveKind.CLIMB_DOWN)) {
+					tryEnterClimb(grid, rules, drivers, x, y, z, nx, nz, flatTick, rej, out);
+				}
 				// 第二類：局部修整地形(一、二階段皆可用，walkOnly 時自動關閉；兩端必須立於未改過的既有方塊)
 				if (originallyStanding) {
 					if (rules.breaks() && drivers.contains(MoveKind.SHAVE_AND_STEP)) {
@@ -708,6 +712,37 @@ public final class ActionRules {
 		double cost = applyCostModifiers(grid, x, y - 1, z, NavCosts.CLIMB_DOWN_TICKS);
 		out.add(new PathStep(MoveKind.CLIMB_DOWN, x, y, z, x, y - 1, z, List.of(), 0, cost,
 			MoveKind.CLIMB_DOWN.defaultTimeoutTicks(), false, true));
+	}
+
+	/** 從陸地或平台水平踏上懸空梯子/藤蔓，或跨入下方梯子/藤蔓井頂。 */
+	private static void tryEnterClimb(NavGrid grid, PathRules rules, Set<MoveKind> drivers,
+									  int x, int y, int z, int nx, int nz, double flatTick,
+									  Rejections rej, List<PathStep> out) {
+		// 1. 水平踏入沒有地板的梯子/藤蔓(有地板的已由 tryWalk 展開)
+		Cell nf = grid.cell(nx, y, nz);
+		Cell nh = grid.cell(nx, y + 1, nz);
+		if (nf.isKnown() && nh.isKnown() && nf.isClimbable() && nf.passable() && nh.passable()
+			&& !nf.isHarmful() && !nh.isHarmful() && !portalBlocked(nf, rules) && !portalBlocked(nh, rules)
+			&& Double.isNaN(standSurfaceY(grid, nx, y, nz))
+			&& breathClear(grid, x, y, z, nx, y, nz, rej)
+			&& drivers.contains(MoveKind.WALK)) {
+			double cost = applyCostModifiers(grid, nx, y, nz, flatTick + 2.0);
+			out.add(new PathStep(MoveKind.WALK, x, y, z, nx, y, nz, List.of(), 0, cost,
+				MoveKind.WALK.defaultTimeoutTicks(), false, true));
+		}
+		// 2. 從平台跨入下方為梯子/藤蔓的井頂 (nx, y-1, nz)
+		if (!drivers.contains(MoveKind.CLIMB_DOWN)) return;
+		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
+		Cell down = grid.cell(nx, y - 1, nz);
+		if (!down.isKnown() || !down.isClimbable() || !down.passable()
+			|| down.isHarmful() || down.isLava() || portalBlocked(down, rules)) {
+			return;
+		}
+		if (!Double.isNaN(standSurfaceY(grid, nx, y - 1, nz))) return; // 已由 tryStepDown 處理
+		if (!breathClear(grid, x, y, z, nx, y - 1, nz, rej)) return;
+		double cost = applyCostModifiers(grid, nx, y - 1, nz, flatTick + NavCosts.CLIMB_DOWN_TICKS);
+		out.add(new PathStep(MoveKind.CLIMB_DOWN, x, y, z, nx, y - 1, nz, List.of(), 0, cost,
+			MoveKind.CLIMB_DOWN.defaultTimeoutTicks(), false, false));
 	}
 
 	// ---- 第二類：局部修整地形(每條邊最多改 1 格、不動腳下支撐、兩端立於既有方塊) ----

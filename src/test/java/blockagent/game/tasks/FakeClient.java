@@ -298,6 +298,8 @@ public final class FakeClient {
 	public void standAt(double x, double y, double z) {
 		set(Entity.class, player, "position", new Vec3(x, y, z));
 		set(Entity.class, player, "blockPosition", BlockPos.containing(x, y, z));
+		// 照原版 Entity.setPosRaw：移動後清掉快取的 inBlockState，避免 onClimbable 等呼叫讀到舊格
+		set(Entity.class, player, "inBlockState", null);
 		set(Entity.class, player, "bb", new AABB(x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3));
 	}
 

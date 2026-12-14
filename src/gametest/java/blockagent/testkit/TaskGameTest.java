@@ -4,6 +4,7 @@ import blockagent.core.StuckPolicy;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
+import blockagent.game.nav.OwnNav;
 import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -30,9 +31,11 @@ import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FarmlandBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -143,6 +146,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_out_of_water", this::outdoorWaterGoto);
 			arena.test("goto_trapped_in_water", this::gotoTrappedInWater);
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
+			arena.test("goto_ladder_and_vine", this::gotoLadderAndVine);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
 			arena.test("goto_iron_door_switches", this::gotoIronDoorWithSwitches);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
@@ -2567,13 +2571,18 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(100, mc -> mc.level.getFluidState(dip.east(2)).is(FluidTags.WATER)), "水窪尚未形成");
 		assertGotoFrom(k, dip, dip.east(5).above());
 
-		// 屋內積水留在原有範圍外；這裡用遮蔽起點驗證不搶走原本的失敗行為。
+		// 屋內積水留在原有範圍外；Baritone 無法從水流尋路故走原失敗，自寫尋路器直接原生游出抵達。
 		k.setBlock(source.above(3), Blocks.STONE.defaultBlockState());
 		teleport(k, source);
 		check(k.waitUntil(20, mc -> !mc.level.canSeeSky(source.above())), "測試起點應被遮蔽");
 		var covered = k.ai.call(k.ctx, "goto", gotoArgs(destination, 15));
-		check(covered.text().contains("code=PATH_BLOCKED") && !covered.text().contains("could not reach dry ground"),
-			"有屋頂的起點沿用正常尋路：" + covered.text());
+		if (k.agent().nav instanceof OwnNav) {
+			check(covered.ok() && covered.text().contains("task_done: task=goto") && k.myPos().equals(destination),
+				"有屋頂的起點自寫尋路器應原生游出抵達：" + covered.text());
+		} else {
+			check(covered.text().contains("code=PATH_BLOCKED") && !covered.text().contains("could not reach dry ground"),
+				"有屋頂的起點沿用正常尋路：" + covered.text());
+		}
 		System.out.println("[ok] 室外淺水可從水源中央、水流中與較高的岸上岸，停止後放開按鍵");
 	}
 
@@ -2656,6 +2665,61 @@ public class TaskGameTest implements FabricClientGameTest {
 		var arrived = k.ai.call(k.ctx, "goto", gotoArgs(end, 15));
 		check(arrived.ok() && arrived.text().contains("task_done: task=goto") && k.myPos().equals(end),
 			"goto 應抵達乾地(" + TestKit.pos(start) + " → " + TestKit.pos(end) + ")：" + arrived.text());
+	}
+
+	/** 梯子與藤蔓上下攀爬對照情境(與離線 OwnNavExecutorTest 同佈置，核對原版行為與 tick 數)。 */
+	private void gotoLadderAndVine(TestKit k, BlockPos c) {
+		k.flatArena(c, 16);
+		k.clearInventory();
+		// 5 格高石頭平台(x=c.x+4..c.x+7, y=c.y..c.y+4)，西側貼梯子(x=c.x+3, z=c.z)
+		k.cmd("fill " + TestKit.pos(c.offset(4, 0, -1)) + " " + TestKit.pos(c.offset(7, 4, 1)) + " minecraft:stone");
+		BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST);
+		for (int dy = 0; dy < 5; dy++) k.setBlock(c.offset(3, dy, 0), ladder);
+		k.ctx.waitTicks(2);
+
+		BlockPos ground = c;
+		BlockPos ladderTop = c.offset(6, 5, 0);
+		teleport(k, ground);
+		long t0 = k.agent().tick();
+		var upLadder = k.ai.call(k.ctx, "goto", gotoArgs(ladderTop, 20));
+		long ladderUpTicks = k.agent().tick() - t0;
+		check(upLadder.ok() && upLadder.text().contains("task_done: task=goto") && k.myPos().equals(ladderTop),
+			"應沿 5 格梯子爬上平台：" + upLadder.text());
+
+		float hpBefore = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		t0 = k.agent().tick();
+		var downLadder = k.ai.call(k.ctx, "goto", gotoArgs(ground, 20));
+		long ladderDownTicks = k.agent().tick() - t0;
+		float hpAfter = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		check(downLadder.ok() && downLadder.text().contains("task_done: task=goto") && k.myPos().equals(ground),
+			"應沿 5 格梯子安全爬下：" + downLadder.text());
+		check(hpAfter >= hpBefore, "沿梯子爬下不應受摔落傷害：before=" + hpBefore + " after=" + hpAfter);
+
+		// 換成 4 格高平台 + 藤蔓(x=c.x+3, z=c.z+6)
+		BlockPos vBase = c.south(6);
+		k.cmd("fill " + TestKit.pos(vBase.offset(4, 0, -1)) + " " + TestKit.pos(vBase.offset(7, 3, 1)) + " minecraft:stone");
+		BlockState vine = Blocks.VINE.defaultBlockState().setValue(VineBlock.EAST, true);
+		for (int dy = 0; dy < 4; dy++) k.setBlock(vBase.offset(3, dy, 0), vine);
+		k.ctx.waitTicks(2);
+
+		BlockPos vineTop = vBase.offset(6, 4, 0);
+		teleport(k, vBase);
+		t0 = k.agent().tick();
+		var upVine = k.ai.call(k.ctx, "goto", gotoArgs(vineTop, 20));
+		long vineUpTicks = k.agent().tick() - t0;
+		check(upVine.ok() && upVine.text().contains("task_done: task=goto") && k.myPos().equals(vineTop),
+			"應沿 4 格藤蔓爬上平台：" + upVine.text());
+
+		hpBefore = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		t0 = k.agent().tick();
+		var downVine = k.ai.call(k.ctx, "goto", gotoArgs(vBase, 20));
+		long vineDownTicks = k.agent().tick() - t0;
+		hpAfter = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+		check(downVine.ok() && downVine.text().contains("task_done: task=goto") && k.myPos().equals(vBase),
+			"應沿 4 格藤蔓安全爬下：" + downVine.text());
+		check(hpAfter >= hpBefore, "沿藤蔓爬下不應受摔落傷害：before=" + hpBefore + " after=" + hpAfter);
+		System.out.printf("[ok] 梯子與藤蔓上下攀爬通過：ladderUp=%d ladderDown=%d vineUp=%d vineDown=%d%n",
+			ladderUpTicks, ladderDownTicks, vineUpTicks, vineDownTicks);
 	}
 
 	private static void teleport(TestKit k, BlockPos pos) {

@@ -20,7 +20,9 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -678,6 +680,192 @@ class OwnNavExecutorTest {
 			assertEquals(0, h.nav.started, "Task.start 內不得啟動導航(須在 taskTurn 的 tick 內啟動)");
 		} finally {
 			FakeClient.release();
+		}
+	}
+
+	// ---- 第 5 期：游泳、上岸、梯子與藤蔓 ----
+
+	@Test
+	void swimAcrossDeepPoolAndExitOntoHigherBank() {
+		try (Rig r = new Rig()) {
+			// y=60 池底，x=1..6, z=-1..1 灌 3 格深水(y=61..63)，x=7..10 為 y=63 實心高岸(腳在 y=64)
+			r.fc.floor(-1, -2, 11, 2, 60, Blocks.STONE);
+			for (int x = -1; x <= 11; x++) {
+				for (int z = -2; z <= 2; z++) {
+					boolean inPool = x >= 1 && x <= 6 && z >= -1 && z <= 1;
+					for (int y = 61; y <= 63; y++) {
+						r.fc.block(new BlockPos(x, y, z), inPool ? Blocks.WATER : Blocks.STONE);
+					}
+				}
+			}
+			// 玩家在水面下(y=62)起步，游過深水池再跳上高一格的 y=64 岸邊
+			r.fc.standAt(2.5, 62.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(9, 64, 0));
+
+			int ticks = r.runUntilDone(300);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-swim-bank] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應游過深水池並跳上高一格岸邊：" + out);
+			assertEquals(new BlockPos(9, 64, 0), r.nav.feet());
+		}
+	}
+
+	@Test
+	void shallowWaterExitOntoFlatDryGround() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 9, 2, 63, Blocks.STONE);
+			for (int x = 0; x <= 4; x++) {
+				for (int z = -1; z <= 1; z++) {
+					r.fc.block(new BlockPos(x, 64, z), Blocks.WATER);
+				}
+			}
+			r.fc.standAt(1.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(7, 64, 0));
+
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-shallow] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應從淺水直接走上同高度乾地：" + out);
+			assertEquals(new BlockPos(7, 64, 0), r.nav.feet());
+		}
+	}
+
+	@Test
+	void trappedInBedrockWaterPitReportsNoPathImmediately() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -1, 5, 5, 60, Blocks.BEDROCK);
+			for (int x = 0; x <= 4; x++) {
+				for (int z = 0; z <= 4; z++) {
+					boolean wall = x == 0 || x == 4 || z == 0 || z == 4;
+					for (int y = 61; y <= 65; y++) {
+						if (wall) r.fc.block(new BlockPos(x, y, z), Blocks.BEDROCK);
+						else if (y <= 62) r.fc.block(new BlockPos(x, y, z), Blocks.WATER);
+					}
+				}
+			}
+			r.fc.floor(7, 0, 10, 4, 65, Blocks.STONE);
+			r.fc.standAt(2.5, 62.0, 2.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(8, 66, 2));
+
+			int ticks = r.runUntilDone(60);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.NO_PATH, out.reason(), "被高牆水井困住應由尋路器回報無路：" + out);
+			assertEquals("pathfinder", out.decidedBy());
+			assertTrue(ticks < 20, "應快速收斂為 NO_PATH，ticks=" + ticks);
+		}
+	}
+
+	@Test
+	void climbUpLadderAndStepOntoTopPlatform() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			// x=4 建高 5 格的塔牆(y=64..68)，x=4..7 頂部為平台(腳在 y=69)
+			for (int x = 4; x <= 7; x++) {
+				for (int y = 64; y <= 68; y++) {
+					for (int z = -1; z <= 1; z++) {
+						r.fc.block(new BlockPos(x, y, z), Blocks.STONE);
+					}
+				}
+			}
+			// 在 x=3, z=0 貼滿朝西的梯子(y=64..68)
+			BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST);
+			for (int y = 64; y <= 68; y++) {
+				r.fc.block(new BlockPos(3, y, 0), ladder);
+			}
+
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 69, 0));
+
+			int ticks = r.runUntilDone(260);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-ladder-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應爬上 5 格梯子並踏上頂部平台：" + out);
+			assertEquals(new BlockPos(6, 69, 0), r.nav.feet());
+		}
+	}
+
+	@Test
+	void climbDownLadderFromTopPlatformWithoutFallDamage() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			for (int x = 4; x <= 7; x++) {
+				for (int y = 64; y <= 68; y++) {
+					for (int z = -1; z <= 1; z++) {
+						r.fc.block(new BlockPos(x, y, z), Blocks.STONE);
+					}
+				}
+			}
+			BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST);
+			for (int y = 64; y <= 68; y++) {
+				r.fc.block(new BlockPos(3, y, 0), ladder);
+			}
+
+			r.fc.standAt(6.5, 69.0, 0.5);
+			float hpBefore = r.fc.player.getHealth();
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 64, 0));
+
+			int ticks = r.runUntilDone(260);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-ladder-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.player.getHealth(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應沿 5 格梯子安全爬下到地面：" + out);
+			assertEquals(new BlockPos(0, 64, 0), r.nav.feet());
+			assertEquals(hpBefore, r.fc.player.getHealth(), "沿梯子爬下不應受摔落傷害");
+		}
+	}
+
+	@Test
+	void climbUpAndDownVines() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			for (int x = 4; x <= 7; x++) {
+				for (int y = 64; y <= 67; y++) {
+					for (int z = -1; z <= 1; z++) {
+						r.fc.block(new BlockPos(x, y, z), Blocks.STONE);
+					}
+				}
+			}
+			// 在 x=3, z=0 貼附在東側牆面上的藤蔓(y=64..67)
+			BlockState vine = Blocks.VINE.defaultBlockState().setValue(VineBlock.EAST, true);
+			for (int y = 64; y <= 67; y++) {
+				r.fc.block(new BlockPos(3, y, 0), vine);
+			}
+
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 68, 0));
+
+			int upTicks = r.runUntilDone(260);
+			NavOutcome upOut = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-vine-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				upTicks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), upOut);
+			assertNotNull(upOut);
+			assertEquals(NavOutcome.Reason.ARRIVED, upOut.reason(), "應沿藤蔓爬上頂部平台：" + upOut);
+			assertEquals(new BlockPos(6, 68, 0), r.nav.feet());
+
+			float hpBefore = r.fc.player.getHealth();
+			r.startAsTask(walk, new Goal.Block(0, 64, 0));
+			int downTicks = r.runUntilDone(260);
+			NavOutcome downOut = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase5-vine-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
+				downTicks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.player.getHealth(), downOut);
+			assertNotNull(downOut);
+			assertEquals(NavOutcome.Reason.ARRIVED, downOut.reason(), "應沿藤蔓安全爬下地面：" + downOut);
+			assertEquals(new BlockPos(0, 64, 0), r.nav.feet());
+			assertEquals(hpBefore, r.fc.player.getHealth(), "沿藤蔓爬下不應受摔落傷害");
 		}
 	}
 }

@@ -132,7 +132,13 @@ public final class OwnNav implements Nav {
 				  Claims claims, Body body, Hands hands, RuleGuard guard, OwnershipTracker tracker,
 				  ActionLog log, Predicate<BlockPos> plannedCell, Consumer<Minecraft> beforePath, NavTrace trace) {
 		this(policySource, userLookingSource, clock, claims, body, hands, guard, tracker,
-			log, plannedCell, beforePath, trace, WalkDrivers.phase4Drivers());
+			log, plannedCell, beforePath, trace, defaultDrivers());
+	}
+
+	private static Map<MoveKind, StepDriver> defaultDrivers() {
+		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.phase4Drivers());
+		map.putAll(WaterClimbDrivers.phase5Drivers());
+		return map;
 	}
 
 	public OwnNav(Supplier<PathPolicy> policySource, BooleanSupplier userLookingSource, LongSupplier clock,
@@ -819,7 +825,7 @@ public final class OwnNav implements Nav {
 		double dTo = Math.hypot(p.getX() - (step.toX() + 0.5), p.getZ() - (step.toZ() + 0.5));
 		if (Math.min(dFrom, dTo) > OFF_PATH_HORIZONTAL) return true;
 		int minY = Math.min(step.fromY(), step.toY());
-		return p.onGround() && p.getY() < minY - 1.5;
+		return p.onGround() && !p.isInWater() && !p.onClimbable() && p.getY() < minY - 1.5;
 	}
 
 	private boolean hasUpcomingBlockChange(Minecraft mc) {

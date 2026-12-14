@@ -7,6 +7,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 /**
  * 水面漂浮與開放水面判斷(供待機漂浮、溺水反射、水中近戰與撿物共用)。
@@ -46,5 +47,12 @@ public final class WaterFloat {
 		BlockPos at = entity.blockPosition();
 		boolean inOrOnWater = entity.isInWater() || level.getFluidState(at.below()).is(FluidTags.WATER);
 		return inOrOnWater && !level.getFluidState(at.above()).is(FluidTags.WATER);
+	}
+
+	/** 腳在一格深淺水內且正下方有實心落腳面、頭上無水(站定不會溺水，無須待機跳動漂浮)。 */
+	public static boolean hasShallowFooting(Level level, BlockPos feet) {
+		if (!level.getFluidState(feet.above()).isEmpty()) return false;
+		BlockPos below = feet.below();
+		return level.getBlockCollisions(null, new AABB(below)).iterator().hasNext();
 	}
 }

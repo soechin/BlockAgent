@@ -533,7 +533,7 @@
   "minecraft:jungle_wood": "y\u003d[0.000..1.000] b\u003d1 sup\u003d1 pass\u003d0 repl\u003d0 fl\u003dNONE cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",
   "minecraft:kelp": "y\u003d[0.000..0.000] b\u003d0 sup\u003d0 pass\u003d1 repl\u003d0 fl\u003dWATER cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",
   "minecraft:kelp_plant": "y\u003d[0.000..0.000] b\u003d0 sup\u003d0 pass\u003d1 repl\u003d0 fl\u003dWATER cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",
-  "minecraft:ladder": "y\u003d[0.000..1.000] b\u003d1 sup\u003d0 pass\u003d0 repl\u003d0 fl\u003dNONE cl\u003dLADDER door\u003dNONE haz\u003dNONE brk\u003d1",
+  "minecraft:ladder": "y\u003d[0.000..1.000] b\u003d1 sup\u003d0 pass\u003d1 repl\u003d0 fl\u003dNONE cl\u003dLADDER door\u003dNONE haz\u003dNONE brk\u003d1",
   "minecraft:lantern": "y\u003d[0.000..0.563] b\u003d2 sup\u003d0 pass\u003d0 repl\u003d0 fl\u003dNONE cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",
   "minecraft:lapis_block": "y\u003d[0.000..1.000] b\u003d1 sup\u003d1 pass\u003d0 repl\u003d0 fl\u003dNONE cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",
   "minecraft:lapis_ore": "y\u003d[0.000..1.000] b\u003d1 sup\u003d1 pass\u003d0 repl\u003d0 fl\u003dNONE cl\u003dNONE door\u003dNONE haz\u003dNONE brk\u003d1",

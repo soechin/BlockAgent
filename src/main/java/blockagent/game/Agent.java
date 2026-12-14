@@ -663,7 +663,9 @@ public final class Agent {
 		if (p == null || mc.level == null || mc.options == null) return;
 		boolean movementOwned = claims.taken().contains(Channel.MOVE) || walks.any() || tasks.hasRunningMovingTask();
 		boolean openSurface = p.isInWater() && WaterFloat.hasOpenSurfaceAbove(mc.level, p.blockPosition());
-		if (DrowningPolicy.shouldKeepAfloat(p.isInWater(), p.onGround(),
+		boolean groundedOrShallow = p.onGround()
+			|| (p.isInWater() && WaterFloat.hasShallowFooting(mc.level, p.blockPosition()));
+		if (DrowningPolicy.shouldKeepAfloat(p.isInWater(), groundedOrShallow,
 			p.isEyeInFluid(net.minecraft.tags.FluidTags.WATER), p.isPassenger(), p.getAbilities().flying,
 			openSurface, movementOwned)) {
 			body.press(Body.Key.JUMP);

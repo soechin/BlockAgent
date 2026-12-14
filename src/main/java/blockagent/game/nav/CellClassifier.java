@@ -160,6 +160,9 @@ public final class CellClassifier {
 			passable = false;
 		} else if (door != Cell.DoorKind.NONE) {
 			passable = doorOpen;
+		} else if (climb == Cell.ClimbKind.LADDER) {
+			// 梯子貼在單側牆面(厚 3/16 = 0.1875)，格心 [0.2, 0.8] 完全可容納玩家碰撞箱(寬 0.6)
+			passable = true;
 		} else if (boxes.isEmpty()) {
 			passable = true;
 		} else {

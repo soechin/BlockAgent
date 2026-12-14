@@ -62,7 +62,7 @@ final class WalkDrivers {
 
 	// ---- 共用幾何與轉向 ----
 
-	private static Set<Channel> moveChannels(StepDriver.Context ctx) {
+	static Set<Channel> moveChannels(StepDriver.Context ctx) {
 		return ctx.userLooking() ? Set.of(Channel.MOVE) : Channel.WALKING;
 	}
 
@@ -100,7 +100,7 @@ final class WalkDrivers {
 		return ctx.stepIndex() == ctx.route().size() - 1 && step.kind() == MoveKind.WALK && hDist > 0.45;
 	}
 
-	private static double expectedDestY(StepDriver.Context ctx, PathStep step) {
+	static double expectedDestY(StepDriver.Context ctx, PathStep step) {
 		double y = NavWindow.liveStandSurfaceY(ctx.mc().level, step.toX(), step.toY(), step.toZ());
 		return Double.isNaN(y) ? step.toY() : y;
 	}
@@ -115,7 +115,7 @@ final class WalkDrivers {
 		return !blockers.isEmpty();
 	}
 
-	private static void steerHorizontal(StepDriver.Context ctx, double targetX, double targetZ, boolean sprint) {
+	static void steerHorizontal(StepDriver.Context ctx, double targetX, double targetZ, boolean sprint) {
 		LocalPlayer p = ctx.mc().player;
 		double dx = targetX - p.getX();
 		double dz = targetZ - p.getZ();
@@ -328,6 +328,11 @@ final class WalkDrivers {
 
 			steerHorizontal(ctx, tx, tz, false);
 			double rise = destY - p.getY();
+			// 在梯子或藤蔓頂端要跨上高一格平台時持續按住 JUMP 爬過頂緣
+			if (p.onClimbable() && rise > 0.05) {
+				ctx.body().press(Body.Key.JUMP);
+				return StepOutcome.RUNNING;
+			}
 			// 自動跨高(<= 0.6 格，如樓梯與半磚台階)不跳躍，避免低天花板撞頭；高於 0.6 格或卡在邊緣時起跳
 			boolean needsJump = rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS
 				|| (p.horizontalCollision && rise > 0.05);
