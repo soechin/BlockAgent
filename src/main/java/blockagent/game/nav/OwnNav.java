@@ -16,6 +16,7 @@ import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
 import blockagent.core.nav.SegmentTracker;
+import blockagent.core.nav.WalkReach;
 import blockagent.core.result.Kv;
 import blockagent.core.world.Hazards;
 import blockagent.game.ActionLog;
@@ -79,8 +80,28 @@ public final class OwnNav implements Nav {
 	private static final int LOG_COALESCE_INTERVAL = 20;
 	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 &lt;= 0.5 留在原格)。 */
 	private static final double FEET_OFFSET = 0.1251;
-	/** 移動中怪物的威脅圈(低於灼傷倍數)觸發重算前至少先走完的步數(實測調校：避免追兵移動時每秒中斷衝刺繞圈)。 */
+	/**
+	 * 因為怪物的威脅圈(低於灼傷倍數)移到路上而重算之後，至少再走完這麼多步才為同一類原因重算
+	 * (設計取捨：追兵一直在動，每次都重算會每秒打斷衝刺；衝刺每步約 3.6 tick，8 步約 1.5 秒。
+	 * 未驗證：沒有留下量測紀錄，放大會更晚避開新靠近的怪，縮小會更常停下來重算)。
+	 */
 	private static final int THREAT_REPLAN_MIN_STEPS = 8;
+	/**
+	 * 目標在搜尋途中或走路途中換過時，舊的路線還值不值得走：走完它之後離新目標的距離，至多是現在的一半
+	 * (設計取捨：追會動的對象時對象只挪了幾格，舊路線照走；對象換了方向或換了一個，就丟掉重算)。
+	 */
+	private static final int STALE_ROUTE_GAIN = 2;
+	/**
+	 * 算出來的結果對換過的目標沒有用時，最多替現在的目標重搜幾次
+	 * (設計取捨：重搜一次給現在的目標一個機會；再過期就照過期的結果結案，否則追一個到不了又一直在動的對象永遠不會回報)。
+	 */
+	private static final int MAX_STALE_RESTARTS = 1;
+	/**
+	 * 人被關住的判定：不挖不放走得到的落腳格不到這麼多格就走完了
+	 * (設計取捨：取搜尋一個 tick 的節點配額，判定本身不會比平常一個 tick 的搜尋慢；
+	 * 比這大的地方算是還有地方可走，不放行徒手慢挖)。
+	 */
+	private static final int WALLED_IN_CELLS = SearchConfig.DEFAULT_PER_TICK_QUOTA;
 
 	private final Supplier<PathPolicy> policySource;
 	private final BooleanSupplier userLookingSource;
@@ -102,6 +123,8 @@ public final class OwnNav implements Nav {
 	private Object activeHolder;
 	private long activeVersion;
 	private boolean taskOwned;
+	/** 這次下達的目標是不是同一個任務接著上一個還沒結案的目標下的({@link #prepareGoal} 記下，{@link #go} 讀一次)。 */
+	private boolean followUp;
 	private long tripSeq;
 	private long currentTripId;
 	private long tripStartClock;
@@ -111,6 +134,12 @@ public final class OwnNav implements Nav {
 
 	// 搜尋工作階段
 	private RouteSearch searchSession;
+	/** 進行中(或剛算完)的搜尋是替哪個目標算的；目標在搜尋途中換過時跟 {@link #activeGoal} 不同。 */
+	private Goal searchGoal;
+	/** 這一趟替換過的目標重搜了幾次。 */
+	private int staleRestarts;
+	/** 這一趟已經確認人被關住，沒有對的工具也照挖(見 {@link CellClassifier#snapshotTools})。 */
+	private boolean slowDigAllowed;
 	/** 這一趟驗證回程還能用幾個節點(先安全靠近時用，整趟共用)。 */
 	private int returnBudgetLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
 	/** 最近一次搜尋裡各種搜尋各做了多少。 */
@@ -139,6 +168,8 @@ public final class OwnNav implements Nav {
 	private boolean pendingReplan;
 	private int entityBlockCount;
 	private int consecutiveReplans;
+	/** 上次因為危險成本上升而重算之後走完了幾步。 */
+	private int stepsAfterThreatReplan = THREAT_REPLAN_MIN_STEPS;
 	/** 上一次採用前重查沒過的那一步；重搜之後還是卡在同一步就不再重搜。 */
 	private PathStep lastRejectedStep;
 	private final SegmentTracker segments = new SegmentTracker();
@@ -184,6 +215,7 @@ public final class OwnNav implements Nav {
 	@Override
 	public void prepareGoal(Object holder, long goalVersion, boolean taskOwned) {
 		boolean sameHolder = holder != null && holder == activeHolder && activeGoal != null;
+		this.followUp = sameHolder && this.taskOwned && taskOwned;
 		this.activeHolder = holder;
 		this.activeVersion = goalVersion;
 		this.taskOwned = taskOwned;
@@ -203,6 +235,12 @@ public final class OwnNav implements Nav {
 		}
 		sync();
 		Minecraft mc = Minecraft.getInstance();
+		boolean follows = followUp;
+		followUp = false;
+		if (follows && keepsCurrentPlan(mc, goal)) {
+			activeGoal = goal;
+			return;
+		}
 		resetDriver(mc);
 		terminalOutcome = null;
 		pendingCancel = false;
@@ -210,6 +248,9 @@ public final class OwnNav implements Nav {
 		entityBlockCount = 0;
 		consecutiveReplans = 0;
 		lastRejectedStep = null;
+		staleRestarts = 0;
+		slowDigAllowed = false;
+		stepsAfterThreatReplan = THREAT_REPLAN_MIN_STEPS;
 		transientPenalties.clear();
 		segments.reset();
 		returnBudgetLeft = SearchConfig.DEFAULT_RETURN_BUDGET;
@@ -233,6 +274,36 @@ public final class OwnNav implements Nav {
 			beforePath.accept(mc);
 			beginSearch(mc);
 		}
+	}
+
+	/**
+	 * 同一個任務接著下達的目標(追會動的對象)要不要沿用手上的搜尋或路線，而不是從頭算。
+	 * 搜尋還沒算完就沿用：每次都丟掉重算的話，算得比重設目標慢的搜尋永遠算不完；算完再看結果對新目標有沒有用
+	 * ({@link #staleAndUseless})。正在走的路線，算它花的時間不比重設目標的最短間隔({@link Walk#REPATH_TICKS})短、
+	 * 終點又還朝著新目標時沿用，走完再從那裡接著算；算得快的照舊每次重算。
+	 * 反射與戰鬥不沿用：它們同一個持有者會從靠近改成逃開，要立刻照新目標算。
+	 */
+	private boolean keepsCurrentPlan(Minecraft mc, Goal goal) {
+		if (activeGoal == null || pendingCancel || mc == null || mc.player == null || mc.level == null) return false;
+		if (searchSession != null) return true;
+		if (!hasRoute() || lastSearchTook < Walk.REPATH_TICKS) return false;
+		PathStep last = route.get(route.size() - 1);
+		return leadsToward(mc, goal, last.toX(), last.toY(), last.toZ());
+	}
+
+	/** 走到 (x, y, z) 對 {@code goal} 還有沒有用：到得了，或把現在離它的距離至少砍到 1/{@link #STALE_ROUTE_GAIN}。 */
+	private static boolean leadsToward(Minecraft mc, Goal goal, int x, int y, int z) {
+		if (goal.reached(x, y, z)) return true;
+		BlockPos f = feet(mc);
+		return goal.distance(x, y, z) * STALE_ROUTE_GAIN <= goal.distance(f.getX(), f.getY(), f.getZ());
+	}
+
+	/** 搜尋途中目標換過，而且算出來的結果對現在的目標沒有用：沒有路線，或路線的終點不朝著現在的目標。 */
+	private boolean staleAndUseless(Minecraft mc, SearchResult res) {
+		if (searchGoal == null || searchGoal.equals(activeGoal) || staleRestarts >= MAX_STALE_RESTARTS) return false;
+		if (res.steps().isEmpty()) return true;
+		PathStep last = res.steps().get(res.steps().size() - 1);
+		return !leadsToward(mc, activeGoal, last.toX(), last.toY(), last.toZ());
 	}
 
 	@Override
@@ -460,6 +531,11 @@ public final class OwnNav implements Nav {
 			lastSearchTook = Math.max(0, clock.getAsLong() - searchBeganClock);
 			returnBudgetLeft = Math.max(0, returnBudgetLeft - lastTally.returnTrip());
 			searchSession = null;
+			if (staleAndUseless(mc, result)) {
+				staleRestarts++;
+				beginSearch(mc);
+				return false;
+			}
 			if (!adoptSearchResult(mc, result)) {
 				return false;
 			}
@@ -483,6 +559,7 @@ public final class OwnNav implements Nav {
 			// 危險是外界在變(龍息雲每個 tick 變大、怪在移動)，連續重算不代表卡住，不計入重算上限
 			String hazard = upcomingHazard();
 			if (hazard != null) {
+				stepsAfterThreatReplan = 0;
 				boolean replanNow = canReroute();
 				requestReplan(mc, hazard);
 				if (replanNow) return false;
@@ -513,6 +590,7 @@ public final class OwnNav implements Nav {
 		searchConfig = buildConfig();
 		searchWindow = window;
 		searchBeganClock = clock.getAsLong();
+		searchGoal = activeGoal;
 		searchSession = RouteSearch.start(searchWindow, searchStartX, searchStartY, searchStartZ,
 			activeGoal, searchRules, searchScaffold, searchConfig);
 	}
@@ -571,7 +649,7 @@ public final class OwnNav implements Nav {
 	}
 
 	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
-		CellClassifier.BreakEstimator estimator = CellClassifier.snapshotTools(mc.player);
+		CellClassifier.BreakEstimator estimator = CellClassifier.snapshotTools(mc.player, slowDigAllowed);
 		return new NavWindow(mc.level, pol, tracker, estimator, transientPenalties);
 	}
 
@@ -595,6 +673,13 @@ public final class OwnNav implements Nav {
 		logSearchResult(res);
 
 		if (res.status() != SearchResult.Status.REACHED && res.status() != SearchResult.Status.PARTIAL) {
+			if (walledIn(res)) {
+				// 人被關住又沒有對的工具：放行徒手慢挖再搜一次，這一趟之後的重算也照挖
+				slowDigAllowed = true;
+				tripReplanTotal++;
+				beginSearch(mc);
+				return false;
+			}
 			NavOutcome out = NavOutcome.fromSearch(activeVersion, res);
 			captureSearchFailure(out.reason().name().toLowerCase(Locale.ROOT), res);
 			conclude(mc, out, true);
@@ -655,9 +740,20 @@ public final class OwnNav implements Nav {
 		routeWindow = searchWindow;
 		stepIndex = 0;
 		stepAge = 0;
+		staleRestarts = 0;
 		routesAdopted++;
 		beginStepDriver(mc);
 		return true;
+	}
+
+	/**
+	 * 搜尋沒找到路，而且人被關在一小塊地方裡(不挖不放哪裡都去不了)：這時才放行沒有對的工具的慢挖。
+	 * 平常不放行，免得有路可繞時徒手去鑿石頭牆。
+	 */
+	private boolean walledIn(SearchResult res) {
+		if (slowDigAllowed || searchWindow == null || !searchRules.breaks()) return false;
+		if (res.status() != SearchResult.Status.NO_PATH && res.status() != SearchResult.Status.MISSING_MATERIALS) return false;
+		return WalkReach.enclosed(searchWindow, searchRules, searchConfig, searchStartX, searchStartY, searchStartZ, WALLED_IN_CELLS);
 	}
 
 	/** 啟動以來採用過幾條路線；同一個終點重算出來的也各算一條(基準量測用來數重算次數)。 */
@@ -773,6 +869,7 @@ public final class OwnNav implements Nav {
 		resetDriver(mc);
 		stepIndex++;
 		stepAge = 0;
+		stepsAfterThreatReplan++;
 		consecutiveReplans = 0;
 		entityBlockCount = 0;
 		// 走不完的那一步收尾了：先前延後的停下或重算在這裡兌現，不開始下一步(下一步可能是挖或放)
@@ -870,7 +967,7 @@ public final class OwnNav implements Nav {
 
 	// ---- 偏離與重算判斷 ----
 
-	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉或放上卻尚未收到伺服器確認的。 */
+	/** 人已經踩進最後一步的終點格，那一步的驅動還在往格心收斂。 */
 	private boolean isCenteringFinalGoal(Minecraft mc) {
 		if (!hasRoute() || stepIndex != route.size() - 1) return false;
 		PathStep last = route.get(stepIndex);
@@ -878,6 +975,7 @@ public final class OwnNav implements Nav {
 		return last.toX() == feet.getX() && last.toY() == feet.getY() && last.toZ() == feet.getZ();
 	}
 
+	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉或放上卻尚未收到伺服器確認的。 */
 	private boolean hasUnconfirmedStepChange() {
 		if (!hasRoute() || tracker == null) return false;
 		PathStep step = route.get(stepIndex);
@@ -926,7 +1024,8 @@ public final class OwnNav implements Nav {
 	/**
 	 * 前方 {@link #LOOKAHEAD_STEPS} 步照現在的政策還走不走得：穿過龍息雲，或落腳格的危險倍數比算這條路時高，回傳重算的原因；沒事回 null。
 	 * 每個 tick 都查而不是只在政策變動時查：變動當下還在前瞻範圍外的危險，人走近時政策不一定會再變。
-	 * 危險倍數只是成本、不是禁行，重算卻要停下來：剛採用的路線走完第一步之後才比，威脅一直在動時也是每重算一次至少前進一步。
+	 * 危險倍數只是成本、不是禁行，重算卻要停下來：剛採用的路線走完第一步之後才比，威脅一直在動時也是每重算一次至少前進一步；
+	 * 低於灼傷倍數的上升(怪物的威脅圈)另外隔 {@link #THREAT_REPLAN_MIN_STEPS} 步才再重算一次，跨路線計。
 	 */
 	private String upcomingHazard() {
 		PathPolicy now = activePolicy;
@@ -943,7 +1042,7 @@ public final class OwnNav implements Nav {
 				double nowDanger = NavWindow.dangerOf(now, s.toX(), s.toY(), s.toZ());
 				double oldDanger = routeWindow.dangerMultiplier(s.toX(), s.toY(), s.toZ());
 				if (nowDanger > oldDanger + DANGER_EPS
-					&& (nowDanger >= Hazards.BURN_COST || stepIndex >= THREAT_REPLAN_MIN_STEPS)) {
+					&& (nowDanger >= Hazards.BURN_COST || stepsAfterThreatReplan >= THREAT_REPLAN_MIN_STEPS)) {
 					return "hazard_cost_increased";
 				}
 			}

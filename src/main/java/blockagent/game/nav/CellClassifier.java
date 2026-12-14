@@ -44,9 +44,10 @@ public final class CellClassifier {
 	/** 單格支撐面容許的最高高度(排除柵欄/石牆 1.5 格高)。 */
 	private static final double SUPPORT_MAX_Y = 1.0 + 1e-6;
 	/**
-	 * 沒有正確工具時仍准許徒手開挖的單格時間上限(tick，不含冷卻)：
-	 * 26.3 原版 {@code BlockBehaviour.getDestroyProgress} 無正確工具除數為 100，地獄岩(硬度 0.4)為 40 tick 准許空手挖，
-	 * 石頭(硬度 1.5)為 150 tick、圓石 200 tick、深板岩 300 tick 以上則拒絕徒手硬敲。
+	 * 沒有正確工具時平常還肯挖的單格時間上限(tick，不含冷卻)。設計取捨：有路可繞時不徒手去鑿石頭牆。
+	 * 26.3 原版 {@code BlockBehaviour.getDestroyProgress} 無正確工具除數為 100：地獄岩(硬度 0.4)40 tick 在上限內，
+	 * 石頭(硬度 1.5)150 tick、圓石 200 tick、深板岩 300 tick 都超過；上限落在 40 與 150 之間哪裡結果都一樣。
+	 * 人被關住時不套這個上限(見 {@link #snapshotTools(Player, boolean)})。
 	 */
 	private static final double MAX_WRONG_TOOL_BREAK_TICKS = 60.0;
 
@@ -62,21 +63,31 @@ public final class CellClassifier {
 
 	/** 建立以目前玩家背包最佳預設工具(不拿珍貴/附魔工具、不拿劍)為基準的不可變估算器。 */
 	public static BreakEstimator snapshotTools(Player player) {
-		if (player == null) return CellClassifier::handBreakTicks;
+		return snapshotTools(player, false);
+	}
+
+	/**
+	 * 同 {@link #snapshotTools(Player)}；{@code slowDig} 為 true 時沒有正確工具的方塊不管要挖多久都照實估，
+	 * 只在人被關住、不挖就哪裡都去不了時用。
+	 */
+	public static BreakEstimator snapshotTools(Player player, boolean slowDig) {
 		List<ItemStack> tools = new ArrayList<>();
-		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
-			ItemStack s = player.getInventory().getItem(i);
-			if (!s.isEmpty()) tools.add(s.copy());
+		if (player != null) {
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+				ItemStack s = player.getInventory().getItem(i);
+				if (!s.isEmpty()) tools.add(s.copy());
+			}
 		}
-		return (level, pos, state) -> estimateWithStacks(level, pos, state, tools);
+		return (level, pos, state) -> estimateWithStacks(level, pos, state, tools, slowDig);
 	}
 
 	/** 只用徒手的預設估算器(供離線快照與無玩家測試用)。 */
 	public static double handBreakTicks(BlockGetter level, BlockPos pos, BlockState state) {
-		return estimateWithStacks(level, pos, state, List.of());
+		return estimateWithStacks(level, pos, state, List.of(), false);
 	}
 
-	private static double estimateWithStacks(BlockGetter level, BlockPos pos, BlockState state, List<ItemStack> stacks) {
+	private static double estimateWithStacks(BlockGetter level, BlockPos pos, BlockState state, List<ItemStack> stacks,
+											 boolean slowDig) {
 		float hardness = state.getDestroySpeed(level, pos);
 		if (hardness < 0.0f) return Double.POSITIVE_INFINITY;
 		if (hardness == 0.0f) return 1.0;
@@ -97,7 +108,7 @@ public final class CellClassifier {
 		double progressPerTick = bestSpeed / (hardness * divisor);
 		if (progressPerTick <= 0.0) return Double.POSITIVE_INFINITY;
 		double rawTicks = Math.ceil(1.0 / progressPerTick);
-		if (state.requiresCorrectToolForDrops() && !bestCorrect && rawTicks > MAX_WRONG_TOOL_BREAK_TICKS) {
+		if (!slowDig && state.requiresCorrectToolForDrops() && !bestCorrect && rawTicks > MAX_WRONG_TOOL_BREAK_TICKS) {
 			return Double.POSITIVE_INFINITY;
 		}
 		return rawTicks + DESTROY_COOLDOWN_TICKS;

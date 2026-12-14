@@ -180,6 +180,10 @@ final class DigDrivers {
 			if (live.fallingBlock() && refillCount >= MAX_FALLING_REFILLS) {
 				return StepOutcome.replan("falling_block_refill_limit");
 			}
+			// 規劃時查的是當時那一塊：上面掉下來補進這一格的可能是不准尋路拆的(自己用沙、礫石、混凝土粉末蓋的)
+			if (!ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), NavWindow.liveState(mc.level, pos))) {
+				return StepOutcome.replan("dig_target_protected");
+			}
 
 			// 往下挖前先對齊起點格心，避免挖掉腳下後身體還掛在鄰格上掉不下去
 			if (step.kind() == MoveKind.DIG_DOWN) {

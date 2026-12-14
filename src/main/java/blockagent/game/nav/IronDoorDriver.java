@@ -104,28 +104,25 @@ final class IronDoorDriver implements StepDriver {
 		}
 
 		// 1) 壓力板供電：對齊壓力板中心站定等鐵門開，絕不按右鍵
+		int dx = Integer.compare(step.toX(), step.fromX());
+		int dz = Integer.compare(step.toZ(), step.fromZ());
 		if (info.plateWillPower()) {
-			double plateCx = step.fromX() + 0.5;
-			double plateCz = step.fromZ() + 0.5;
-			int dx = Integer.compare(step.toX(), step.fromX());
-			int dz = Integer.compare(step.toZ(), step.fromZ());
-			double along = (p.getX() - plateCx) * dx + (p.getZ() - plateCz) * dz;
-			double perp = Math.abs(dx != 0 ? p.getZ() - plateCz : p.getX() - plateCx);
-			boolean onPlate = along >= -DoorwayPolicy.PLATE_CENTER_MARGIN && along <= DoorwayPolicy.PLATE_CENTER_MARGIN
-				&& perp <= DoorwayPolicy.PLATE_CENTER_MARGIN;
-			if (!onPlate) {
-				WalkDrivers.steerHorizontal(ctx, plateCx, plateCz, false);
-			} else {
-				ctx.body().standStill();
-			}
+			standOnPlate(ctx, p, step.fromX(), step.fromZ());
 			return StepOutcome.running("wait_iron_plate");
 		}
 
 		// 2) 手動開關(按鈕或拉桿)
 		NavWindow.ManualSwitch sw = NavWindow.findReachableManualSwitch(mc.level, p, info.pos(), info.moveDir(), info.exitDoor());
 		if (sw == null) {
-			// 先確認這一側是否還有開關(可能玩家離格心稍遠導致觸及不到)
 			BlockPos doorLower = info.pos();
+			// 人在關著的門格裡，開這扇門的壓力板在身後那一格(踩板進門後門又關上，或一開始就站在門格裡)：
+			// 退回去踩板，門開了再照上面的分支穿過去
+			BlockPos behind = new BlockPos(step.fromX() - dx, step.fromY(), step.fromZ() - dz);
+			if (doorLower != null && info.exitDoor() && NavWindow.platePowersDoor(mc.level, behind, doorLower)) {
+				standOnPlate(ctx, p, behind.getX(), behind.getZ());
+				return StepOutcome.running("back_to_iron_plate");
+			}
+			// 先確認這一側是否還有開關(可能玩家離格心稍遠導致觸及不到)
 			if (doorLower != null && NavWindow.hasAccessibleSwitch(mc.level, step.fromX(), step.fromY(), step.fromZ(), doorLower, info.moveDir())) {
 				WalkDrivers.steerHorizontal(ctx, step.fromX() + 0.5, step.fromZ() + 0.5, false);
 				return StepOutcome.running("approach_iron_switch");
@@ -147,6 +144,15 @@ final class IronDoorDriver implements StepDriver {
 			.face(sw.face())
 			.serverConfirmed();
 		return awaitSwitch(ctx, step);
+	}
+
+	/** 走到 (plateX, plateZ) 那一格壓力板的中心站定，等鐵門開；不按右鍵。 */
+	private static void standOnPlate(Context ctx, LocalPlayer p, int plateX, int plateZ) {
+		double cx = plateX + 0.5, cz = plateZ + 0.5;
+		boolean onPlate = Math.abs(p.getX() - cx) <= DoorwayPolicy.PLATE_CENTER_MARGIN
+			&& Math.abs(p.getZ() - cz) <= DoorwayPolicy.PLATE_CENTER_MARGIN;
+		if (onPlate) ctx.body().standStill();
+		else WalkDrivers.steerHorizontal(ctx, cx, cz, false);
 	}
 
 	private StepOutcome awaitSwitch(Context ctx, PathStep step) {

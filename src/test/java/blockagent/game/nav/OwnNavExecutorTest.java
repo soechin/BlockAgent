@@ -1272,12 +1272,11 @@ class OwnNavExecutorTest {
 	}
 
 	/**
-	 * 任務身分追會動的對象時，對象每換一格、最快每 {@link Walk#REPATH_TICKS} tick 就重新下達目標，進行中的搜尋跟著丟掉。
-	 * 對象不動時這道牆繞得過去；對象在牆後每 5 tick 換一格時，搜尋永遠算不完、一條路線都不會採用。
-	 * 後半是已知缺陷的重現(docs/REVIEW.md 的尋路器條目)，修好時改成斷言有採用路線。
+	 * 任務身分追會動的對象時，對象每換一格、最快每 {@link Walk#REPATH_TICKS} tick 就重新下達目標。
+	 * 繞過這道牆的搜尋要算超過 5 tick：進行中的搜尋不跟著丟掉，算出來的路線也不是走幾個 tick 就丟掉重算，人照樣繞到牆後。
 	 */
 	@Test
-	void movingTargetBehindALongWallRestartsTheSearchEveryTime() {
+	void movingTargetBehindALongWallIsStillReached() {
 		try (Rig r = new Rig()) {
 			wallAcross241(r.fc);
 			r.fc.standAt(0.5, 64.0, 0.5);
@@ -1289,19 +1288,86 @@ class OwnNavExecutorTest {
 				if (r.nav.routesAdopted() > 0) firstRouteTick = i;
 			}
 			System.out.printf(Locale.ROOT, "[moving-target] static target: first route at tick %d%n", firstRouteTick);
-			assertTrue(firstRouteTick > Walk.REPATH_TICKS, "不動的對象要算超過 5 tick 才有路線：" + firstRouteTick);
+			assertTrue(firstRouteTick > Walk.REPATH_TICKS, "前提：不動的對象要算超過 5 tick 才有路線：" + firstRouteTick);
 		}
 		try (Rig r = new Rig()) {
 			wallAcross241(r.fc);
 			r.fc.standAt(0.5, 64.0, 0.5);
 			Walk walk = r.walks.open();
-			int ticks = 600;
-			for (int i = 0; i < ticks; i++) {
-				if (i % Walk.REPATH_TICKS == 0) r.startAsTask(walk, new Goal.Block(16, 64, (i / Walk.REPATH_TICKS) % 2));
+			int ticks = 0;
+			for (; ticks < 3000 && (ticks == 0 || r.nav.state().active()); ticks++) {
+				if (ticks % Walk.REPATH_TICKS == 0) {
+					r.startAsTask(walk, new Goal.Block(16, 64, (ticks / Walk.REPATH_TICKS) % 2));
+				}
 				r.stepOneTick();
 			}
-			assertEquals(0, r.nav.routesAdopted(), ticks + " tick 內一條路線都沒有採用");
-			assertTrue(r.fc.player.getX() < 1.5, "人還在原地：x=" + r.fc.player.getX());
+			System.out.printf(Locale.ROOT, "[moving-target] moving target: ticks=%d routes=%d pos=(%.2f,%.2f) out=%s%n",
+				ticks, r.nav.routesAdopted(), r.fc.player.getX(), r.fc.player.getZ(), walk.outcome());
+			assertNotNull(walk.outcome(), "對象在牆後每 5 tick 換一格，人也要繞得過去：x=" + r.fc.player.getX());
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertTrue(r.fc.player.getX() > 15.0, "人到了牆後：x=" + r.fc.player.getX());
+			// 繞牆那一條路線照走到底，只有靠近對象之後才為它挪的那一格重算；每 5 tick 重算一次的話會是幾百條
+			assertTrue(r.nav.routesAdopted() <= 10, "採用了 " + r.nav.routesAdopted() + " 條路線");
+		}
+	}
+
+	/** 同一個任務把目標換到別的方向：算到一半的結果不採用、走到一半的路線不照走，立刻照新目標算。 */
+	@Test
+	void sameTaskTurningElsewhereDropsTheStaleSearchAndRoute() {
+		// 搜尋還在算的時候換目標：舊目標的結果算出來也不走
+		try (Rig r = new Rig()) {
+			wallAcross241(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(16, 64, 0));
+			r.stepOneTick();
+			r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：換目標時搜尋還沒算完");
+			r.startAsTask(walk, new Goal.Block(0, 64, -40));
+			int ticks = r.runUntilDone(600);
+			assertNotNull(walk.outcome(), "ticks=" + ticks);
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertEquals(new BlockPos(0, 64, -40), r.nav.feet());
+			assertEquals(1, r.nav.routesAdopted(), "往牆後那條過期的路線不該被採用");
+		}
+		// 繞牆的路走到一半，目標換回起點：不把繞牆的路走完
+		try (Rig r = new Rig()) {
+			wallAcross241(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(16, 64, 0));
+			for (int i = 0; i < 400 && Math.abs(r.fc.player.getZ()) < 12.0; i++) r.stepOneTick();
+			assertTrue(Math.abs(r.fc.player.getZ()) >= 12.0, "前提：已經沿著牆走出去一段：z=" + r.fc.player.getZ());
+			r.startAsTask(walk, new Goal.Block(0, 64, 0));
+			int ticks = r.runUntilDone(200);
+			assertNotNull(walk.outcome(), "200 tick 內要走回起點(繞牆的路還剩一千多 tick)：ticks=" + ticks);
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertEquals(new BlockPos(0, 64, 0), r.nav.feet());
+		}
+	}
+
+	/** 路線不到 8 步：採用之後怪物的威脅圈才移到路上，走完第一步就要重算，不能照原路走進去。 */
+	@Test
+	void shortRouteReplansWhenAThreatZoneMovesOntoIt() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -6, 10, 6, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			r.policyRef.set(walkOnlyPolicy(false));
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 64, 0));
+			for (int i = 0; i < 40 && r.fc.player.getX() < 1.6; i++) r.stepOneTick();
+			assertEquals(1, r.nav.routesAdopted(), "前提：第一條路線走完第一步，還沒重算過");
+			assertTrue(r.nav.state().active(), "前提：還在路上");
+
+			r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
+				List.of(new DangerZones.Zone(7, new BlockPos(4, 64, 0), 1, "zombie", "overworld", Long.MAX_VALUE)),
+				Map.of(), List.of(), false));
+			for (int i = 0; i < 3; i++) r.stepOneTick();
+			assertEquals(2, r.nav.routesAdopted(), "威脅圈蓋到前方的路，要重算一條");
+
+			int ticks = r.runUntilDone(200);
+			assertNotNull(walk.outcome(), "ticks=" + ticks);
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
 		}
 	}
 
@@ -1800,31 +1866,36 @@ class OwnNavExecutorTest {
 		}
 	}
 
-	@Test
-	void sealedIronDoorHouseWithoutToolReturnsNoPathAndNeverBreaksDoorSupport() {
-		// 重現 TaskGameTest.goto_iron_door_switches 後半的精確佈置：無開關鐵門 + 他人木板牆 + 無鎬
-		try (Rig r = new Rig()) {
-			r.fc.floor(-8, -8, 12, 8, 60, Blocks.BEDROCK);
-			r.fc.floor(-8, -8, 12, 8, 61, Blocks.DIRT);
-			r.fc.floor(-8, -8, 12, 8, 62, Blocks.DIRT);
-			r.fc.floor(-8, -8, 12, 8, 63, Blocks.STONE);
-			for (int x = 2; x <= 7; x++) {
-				for (int z = -3; z <= 3; z++) {
-					for (int y = 64; y <= 67; y++) {
-						boolean wall = x == 2 || x == 7 || z == -3 || z == 3 || y == 67;
-						if (wall) r.fc.block(new BlockPos(x, y, z), Blocks.OAK_PLANKS);
-					}
+	/**
+	 * TaskGameTest.goto_iron_door_switches 後半的佈置：沒有開關的鐵門、別人的木板牆、石頭地面底下是泥土。
+	 * 平地比受困判定看的範圍大，人在屋外不算被關住。
+	 */
+	private static void sealedIronDoorHouse(Rig r) {
+		r.fc.floor(-16, -16, 20, 16, 60, Blocks.BEDROCK);
+		r.fc.floor(-16, -16, 20, 16, 61, Blocks.DIRT);
+		r.fc.floor(-16, -16, 20, 16, 62, Blocks.DIRT);
+		r.fc.floor(-16, -16, 20, 16, 63, Blocks.STONE);
+		for (int x = 2; x <= 7; x++) {
+			for (int z = -3; z <= 3; z++) {
+				for (int y = 64; y <= 67; y++) {
+					boolean wall = x == 2 || x == 7 || z == -3 || z == 3 || y == 67;
+					if (wall) r.fc.block(new BlockPos(x, y, z), Blocks.OAK_PLANKS);
 				}
 			}
-			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
-				.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
-			r.fc.block(new BlockPos(2, 64, 0), lower);
-			r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+		}
+		BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+			.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+		r.fc.block(new BlockPos(2, 64, 0), lower);
+		r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+		r.fc.give(0, Items.OAK_PLANKS, 8);
+		r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+		r.fc.standAt(-1.5, 64.0, 0.5);
+	}
 
-			r.fc.give(0, Items.OAK_PLANKS, 8);
-			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
-			r.fc.standAt(-1.5, 64.0, 0.5);
-
+	@Test
+	void sealedIronDoorHouseWithoutToolReturnsNoPathAndNeverBreaksDoorSupport() {
+		try (Rig r = new Rig()) {
+			sealedIronDoorHouse(r);
 			Walk walk = r.walks.open();
 			r.startAsTask(walk, new Goal.Block(5, 64, 0));
 			int ticks = r.runUntilDone(120);
@@ -1835,6 +1906,132 @@ class OwnNavExecutorTest {
 			assertEquals("pathfinder", out.decidedBy());
 			assertEquals(Blocks.IRON_DOOR, r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getBlock());
 			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(2, 63, 0)).getBlock());
+		}
+	}
+
+	/** 同一間屋子、身上有鎬：從天然地面底下挖進去，門和別人的牆照樣不碰。 */
+	@Test
+	void sealedIronDoorHouseWithPickaxeNeverBreaksDoorOrWalls() {
+		try (Rig r = new Rig()) {
+			sealedIronDoorHouse(r);
+			r.fc.give(1, Items.IRON_PICKAXE, 1);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 0));
+			int ticks = r.runUntilDone(600);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[iron-house-pickaxe] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			// 門不通、牆不能拆，但石頭地面和底下的泥土是天然地形：有鎬就從地面底下挖進屋裡
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), out.toString());
+			assertEquals(Blocks.IRON_DOOR, r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getBlock());
+			for (int x = 2; x <= 7; x++) {
+				for (int z = -3; z <= 3; z++) {
+					for (int y = 64; y <= 67; y++) {
+						boolean wall = x == 2 || x == 7 || z == -3 || z == 3 || y == 67;
+						if (!wall || (x == 2 && z == 0 && y <= 65)) continue;
+						assertEquals(Blocks.OAK_PLANKS, r.fc.level.getBlockState(new BlockPos(x, y, z)).getBlock(),
+							"別人的牆不可挖：" + x + "," + y + "," + z);
+					}
+				}
+			}
+		}
+	}
+
+	/** 空手掉在三格深的石頭坑裡：不挖哪裡都去不了，這時才徒手慢慢挖出去。 */
+	@Test
+	void bareHandedInAStonePitDigsOutSlowly() {
+		try (Rig r = new Rig()) {
+			for (int y = 60; y <= 64; y++) r.fc.floor(-6, -6, 8, 6, y, Blocks.STONE);
+			for (int y = 62; y <= 64; y++) r.fc.block(new BlockPos(0, y, 0), Blocks.AIR);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 62.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 65, 0));
+			int ticks = r.runUntilDone(6000);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[pit-bare-hand] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "被關在坑裡時要徒手挖出去：" + out);
+			assertEquals(new BlockPos(5, 65, 0), r.nav.feet());
+		}
+	}
+
+	/** 挖開的那一格被上面掉下來的方塊補滿，而那一塊不准尋路拆：不照挖，重算。 */
+	@Test
+	void digDoesNotBreakAProtectedBlockThatRefillsTheTarget() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.fc.give(1, Items.IRON_SHOVEL, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> st.is(Blocks.NETHERRACK)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+
+			// 替身世界不模擬落沙：牆的上半格挖開、伺服器也確認之後(下半格還沒挖)，在那一格補上一塊沙，當成上面掉下來的
+			BlockPos upper = new BlockPos(1, 65, 0);
+			BlockPos lower = new BlockPos(1, 64, 0);
+			int airTicks = 0;
+			boolean refilled = false;
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				airTicks = r.fc.level.getBlockState(upper).isAir() ? airTicks + 1 : 0;
+				if (airTicks >= 2 && r.fc.level.getBlockState(lower).is(Blocks.NETHERRACK)) {
+					r.fc.block(upper, Blocks.SAND);
+					refilled = true;
+				}
+			}
+			System.out.printf(Locale.ROOT, "[dig-refill-protected] refilled=%s sent=%s out=%s%n", refilled, r.fc.sent, walk.outcome());
+			assertTrue(refilled, "前提：牆的上半格被挖開過");
+			assertNotNull(walk.outcome());
+			assertEquals(1, r.fc.sent.stream().filter(sent -> sent.contains("start_break 1, 65, 0")).count(),
+				"補進來的沙不准尋路拆，不可以再挖那一格：" + r.fc.sent);
+			assertEquals(Blocks.SAND, r.fc.level.getBlockState(upper).getBlock());
+		}
+	}
+
+	/** 人站在關著的鐵門格裡，開門的壓力板在身後：退回去踩板，門開了再穿過去。 */
+	@Test
+	void standingInAClosedIronDoorwayStepsBackOntoThePlate() {
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-3, -3, 6, 3, 63, Blocks.STONE);
+			for (int z = -3; z <= 3; z++) {
+				for (int y = 64; y <= 66; y++) {
+					if (z == 0 && y <= 65) continue;
+					r.fc.block(new BlockPos(2, y, z), Blocks.OAK_PLANKS);
+				}
+			}
+			// 門板在門格東緣：從西邊進門格不受阻，要往東出去才被擋住
+			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+				.setValue(DoorBlock.FACING, Direction.WEST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			r.fc.block(new BlockPos(2, 64, 0), lower);
+			r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			r.fc.block(new BlockPos(1, 64, 0), Blocks.STONE_PRESSURE_PLATE);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(2.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+			int ticks = r.runUntilDone(240);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[iron-doorway-start] ticks=%d sent=%s out=%s%n", ticks, r.fc.sent, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "站在關著的鐵門格裡也要出得去：" + out);
+			assertEquals(new BlockPos(4, 64, 0), r.nav.feet());
+			assertTrue(r.fc.sent.stream().noneMatch(sent -> sent.contains(" use ")), "壓力板鐵門不應按右鍵：" + r.fc.sent);
 		}
 	}
 
