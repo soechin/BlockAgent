@@ -403,6 +403,10 @@ public final class ActionRules {
 			if (isDoorEntryBlocked(destFeet, moveDir)) {
 				if (destFeet.door() == Cell.DoorKind.IRON_DOOR) needsIronAction = true;
 				else needsWoodAction = true;
+			} else if (destFeet.door() == Cell.DoorKind.IRON_DOOR && !destFeet.doorOpen()
+				&& grid.hasIronDoorSwitch(x, y, z, nx, ny, nz)) {
+				// 從門板背側進關著的鐵門時，若這一側有壓力板/按鈕/拉桿就先在此處開門再進門洞
+				needsIronAction = true;
 			}
 			// 若下格是雙格門，上格也必須是門或可通過
 			if (destFeet.door() != Cell.DoorKind.FENCE_GATE && !destHead.isDoorLike() && !destHead.passable()) {
@@ -465,8 +469,9 @@ public final class ActionRules {
 	private static boolean checkDoorExit(NavGrid grid, int x, int y, int z, Cell door, DoorwayPolicy.Dir moveDir) {
 		if (!isDoorExitBlocked(door, moveDir)) return true;
 		if (door.door() == Cell.DoorKind.WOOD_DOOR || door.door() == Cell.DoorKind.FENCE_GATE) return true;
+		// 離開門格往 moveDir 走時，來處的開關位於門格反方向那一側
 		return door.door() == Cell.DoorKind.IRON_DOOR
-			&& grid.hasIronDoorSwitch(x, y, z, x, y, z);
+			&& grid.hasIronDoorSwitch(x - moveDir.dx, y, z - moveDir.dz, x, y, z);
 	}
 
 	/**

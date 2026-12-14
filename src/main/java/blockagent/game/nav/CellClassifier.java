@@ -43,6 +43,12 @@ public final class CellClassifier {
 	private static final double SUPPORT_CENTER_MAX = 0.75;
 	/** 單格支撐面容許的最高高度(排除柵欄/石牆 1.5 格高)。 */
 	private static final double SUPPORT_MAX_Y = 1.0 + 1e-6;
+	/**
+	 * 沒有正確工具時仍准許徒手開挖的單格時間上限(tick，不含冷卻)：
+	 * 26.3 原版 {@code BlockBehaviour.getDestroyProgress} 無正確工具除數為 100，地獄岩(硬度 0.4)為 40 tick 准許空手挖，
+	 * 石頭(硬度 1.5)為 150 tick、圓石 200 tick、深板岩 300 tick 以上則拒絕徒手硬敲。
+	 */
+	private static final double MAX_WRONG_TOOL_BREAK_TICKS = 60.0;
 
 	private CellClassifier() {
 	}
@@ -86,14 +92,15 @@ public final class CellClassifier {
 				bestCorrect = corr;
 			}
 		}
-		// 需要正確工具才掉落且挖得動的硬方塊(如石頭、深板岩、地獄岩、黑曜石)：沒帶合適工具時尋路不空手硬敲
-		// (26.3 javap BlockBehaviour.getDestroyProgress：無正確工具時除數為 100，石頭需 7.5 秒且不掉物)
-		if (state.requiresCorrectToolForDrops() && !bestCorrect) return Double.POSITIVE_INFINITY;
 		// 26.3 javap BlockBehaviour.getDestroyProgress: speed / hardness / (correctTool ? 30 : 100)
 		double divisor = bestCorrect ? 30.0 : 100.0;
 		double progressPerTick = bestSpeed / (hardness * divisor);
 		if (progressPerTick <= 0.0) return Double.POSITIVE_INFINITY;
-		return Math.ceil(1.0 / progressPerTick) + DESTROY_COOLDOWN_TICKS;
+		double rawTicks = Math.ceil(1.0 / progressPerTick);
+		if (state.requiresCorrectToolForDrops() && !bestCorrect && rawTicks > MAX_WRONG_TOOL_BREAK_TICKS) {
+			return Double.POSITIVE_INFINITY;
+		}
+		return rawTicks + DESTROY_COOLDOWN_TICKS;
 	}
 
 	/** 依原版碰撞形狀、流體、標籤與危險規則分類單一方塊。 */

@@ -3527,7 +3527,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			k.ctx.waitTicks(10);
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
 			String built = k.eventsUntilTaskEnds(180);
-			check(built.contains("task_done:") && built.contains("result=built") && !built.contains("scaffold_left"),
+			String doneLine = built.lines().filter(l -> l.contains("task_done:")).findFirst().orElse("");
+			check(doneLine.contains("result=built") && !doneLine.contains("scaffold_left"),
 				"交還後應該蓋完並拆光鷹架：" + built);
 			BlockPos spot = stood;
 			check(k.server.computeOnServer(sv -> sv.overworld().getBlockState(spot).isAir()), "鷹架站過的格子應該已經拆掉：" + spot);

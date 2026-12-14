@@ -1,0 +1,518 @@
+package blockagent.game.nav;
+
+import blockagent.core.body.Channel;
+import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.NavCosts;
+import blockagent.core.nav.PathStep;
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Body;
+import blockagent.game.act.BreakBlock;
+import blockagent.game.act.Moves;
+import blockagent.game.act.PlaceBlock;
+import blockagent.game.scan.Reach;
+import blockagent.game.world.OwnershipTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.EnumMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * 尋路放方塊動作的執行器驅動：墊高({@link MoveKind#PILLAR_UP})、墊一格上高地({@link MoveKind#STEP_PILLAR_TO_LEDGE})、
+ * 搭橋({@link MoveKind#BRIDGE})、補一格缺口再過({@link MoveKind#FILL_GAP_AND_CROSS})。
+ * <p>
+ * 全部透過 {@link PlaceBlock}(與 {@link BreakBlock})在 {@link Moves#asNavAim} 範圍內以明確座標出手、不讀準星；
+ * 放置一律等待 {@link PlaceBlock} 收到伺服器確認並重查實心支撐才踏上或結束，被伺服器拒絕或逾時無回送絕不踏出。
+ */
+final class PlaceDrivers {
+	/** 墊高起跳前對齊起點格心的水平容差(格；須確保玩家碰撞箱落在支撐格正上方)。 */
+	private static final double PILLAR_CENTER_TOL = 0.22;
+	/** 墊高跳起後允許放置腳下方塊的高度餘裕(格；原版起跳第 3–8 tick 高於 +1.001，碰撞箱不重疊放置格)。 */
+	private static final double PILLAR_CLEAR_EPS = 0.005;
+	/** 搭橋蹲下探向支撐側邊的偏移量(格；蹲下防墜落並露出支撐側面)。 */
+	private static final double BRIDGE_EDGE_OFFSET = 0.34;
+	/** 搭橋準備放方塊時離邊緣目標點的水平容差(格)。 */
+	private static final double BRIDGE_EDGE_TOL = 0.26;
+	/** 墊高完成後判定穩站於目標高度的 Y 容差(格)。 */
+	private static final double PILLAR_LAND_Y_SLACK = 0.08;
+	/** 頭頂方塊挖除後遭遇落沙/礫石回填的重挖上限(同 DigDrivers)。 */
+	private static final int MAX_FALLING_REFILLS = 8;
+
+	private PlaceDrivers() {
+	}
+
+	static Map<MoveKind, StepDriver> drivers() {
+		Map<MoveKind, StepDriver> map = new EnumMap<>(MoveKind.class);
+		map.put(MoveKind.PILLAR_UP, new PillarDriver(false));
+		map.put(MoveKind.STEP_PILLAR_TO_LEDGE, new PillarDriver(true));
+		map.put(MoveKind.BRIDGE, new BridgeDriver());
+		map.put(MoveKind.FILL_GAP_AND_CROSS, new BridgeDriver());
+		return map;
+	}
+
+	/** 尋路可拿來墊腳與搭橋的方塊(與 {@link OwnNav#SCAFFOLD_ITEMS} 共用同一份表)。 */
+	static boolean isScaffold(ItemStack stack) {
+		return !stack.isEmpty() && OwnNav.SCAFFOLD_ITEMS.contains(stack.getItem());
+	}
+
+	private static boolean stepPlacesAt(PathStep step, BlockPos pos) {
+		if (pos == null) return false;
+		for (PathStep.BlockChange ch : step.changes()) {
+			if (ch.kind() == PathStep.BlockChange.ChangeKind.PLACE
+				&& ch.x() == pos.getX() && ch.y() == pos.getY() && ch.z() == pos.getZ()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static PathStep.BlockChange firstChange(PathStep step, PathStep.BlockChange.ChangeKind kind) {
+		for (PathStep.BlockChange ch : step.changes()) {
+			if (ch.kind() == kind) return ch;
+		}
+		return null;
+	}
+
+	private static Direction placementFace(PathStep.BlockChange ch) {
+		if (ch.supportFaceY() > 0) return Direction.UP;
+		if (ch.supportFaceY() < 0) return Direction.DOWN;
+		if (ch.supportFaceHoriz() == null) return Direction.UP;
+		return switch (ch.supportFaceHoriz()) {
+			case NORTH -> Direction.NORTH;
+			case SOUTH -> Direction.SOUTH;
+			case EAST -> Direction.EAST;
+			case WEST -> Direction.WEST;
+		};
+	}
+
+	private static boolean confirmedSolidSupport(Level level, OwnershipTracker tracker, BlockPos pos) {
+		if (!NavWindow.liveCell(level, pos).solidSupport()) return false;
+		return tracker.pendingPlacement(pos) == null && !tracker.placementUnanswered(pos);
+	}
+
+	private static boolean confirmedPassable(Level level, OwnershipTracker tracker, BlockPos pos) {
+		return NavWindow.liveCell(level, pos).passable() && !tracker.breakUnanswered(pos);
+	}
+
+	// ---- 1. PILLAR_UP 與 STEP_PILLAR_TO_LEDGE ----
+
+	private static final class PillarDriver implements StepDriver {
+		private final boolean stepToLedge;
+		private BreakBlock breaking;
+		private BlockPos breakingPos;
+		private CompletableFuture<OwnershipTracker.Confirmation> breakConfirm;
+		private int refillCount;
+		private PlaceBlock placing;
+		private boolean placedConfirmed;
+
+		PillarDriver(boolean stepToLedge) {
+			this.stepToLedge = stepToLedge;
+		}
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			if (placedConfirmed) return WalkDrivers.moveChannels(ctx);
+			return Channel.ALL;
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			if (breakConfirm != null || placing != null) return false;
+			LocalPlayer p = ctx.mc().player;
+			return p == null || p.onGround();
+		}
+
+		@Override
+		public boolean placing(Context ctx, PathStep step, BlockPos pos) {
+			return stepPlacesAt(step, pos);
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			clearState(ctx.mc());
+		}
+
+		@Override
+		public void reset(Minecraft mc) {
+			clearState(mc);
+		}
+
+		private void clearState(Minecraft mc) {
+			if (breaking != null && mc != null) breaking.reset();
+			breaking = null;
+			breakingPos = null;
+			breakConfirm = null;
+			refillCount = 0;
+			if (placing != null) placing.reset();
+			placing = null;
+			placedConfirmed = false;
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			Minecraft mc = ctx.mc();
+			LocalPlayer p = mc.player;
+			Level level = mc.level;
+			if (p == null || level == null) return StepOutcome.RUNNING;
+
+			// 1) PILLAR_UP 若需先挖掉頭頂方塊 (x, y+2, z)，比照 DigDrivers 挖完並等伺服器確認清空
+			PathStep.BlockChange digChange = firstChange(step, PathStep.BlockChange.ChangeKind.BREAK);
+			if (digChange != null) {
+				BlockPos digPos = new BlockPos(digChange.x(), digChange.y(), digChange.z());
+				if (breakConfirm != null) return pollBreakConfirm(ctx, digPos);
+				if (!confirmedPassable(level, ctx.tracker(), digPos)) {
+					return digOverhead(ctx, digPos);
+				}
+			}
+
+			PathStep.BlockChange placeChange = firstChange(step, PathStep.BlockChange.ChangeKind.PLACE);
+			if (placeChange == null) return StepOutcome.replan("pillar_no_place_target");
+			BlockPos spot = new BlockPos(placeChange.x(), placeChange.y(), placeChange.z());
+			BlockPos support = new BlockPos(placeChange.supportX(), placeChange.supportY(), placeChange.supportZ());
+
+			// 2) 若尚未確認放妥，先推進已送出的 PlaceBlock 或起跳送出新放置
+			if (!placedConfirmed) {
+				if (placing != null) return pollPlace(ctx, spot);
+				if (confirmedSolidSupport(level, ctx.tracker(), spot)) {
+					placedConfirmed = true;
+				} else {
+					return jumpAndPlace(ctx, step, spot, support);
+				}
+			}
+
+			// 3) 放置已由伺服器確認：PILLAR_UP 穩站於 (x, y+1, z)；STEP_PILLAR_TO_LEDGE 跨上相鄰高地 (toX, toY, toZ)
+			if (!stepToLedge) {
+				double cx = step.toX() + 0.5;
+				double cz = step.toZ() + 0.5;
+				double hDist = Math.hypot(cx - p.getX(), cz - p.getZ());
+				if (p.onGround() && p.getY() >= step.toY() - PILLAR_LAND_Y_SLACK && hDist <= WalkDrivers.TIGHT_ARRIVAL + 0.15) {
+					return StepOutcome.DONE;
+				}
+				if (hDist > PILLAR_CENTER_TOL) {
+					WalkDrivers.steerHorizontal(ctx, cx, cz, false);
+				} else {
+					ctx.body().standStill();
+				}
+				return StepOutcome.running("pillar_land");
+			}
+
+			// STEP_PILLAR_TO_LEDGE：先等落到剛墊上的 y+1，再跨上 y+2 平台
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = WalkDrivers.expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+			if (hDist <= WalkDrivers.TIGHT_ARRIVAL + WalkDrivers.STEP_UP_ARRIVAL_SLACK
+				&& p.getY() >= destY - WalkDrivers.STEP_UP_Y_SLACK && p.onGround()) {
+				return StepOutcome.DONE;
+			}
+			// 剛放完腳下方塊、人還沒落回墊塊頂面之前，先收在柱心避免飛歪
+			if (!p.onGround() && p.getY() < spot.getY() + 1.0 - PILLAR_LAND_Y_SLACK) {
+				WalkDrivers.steerHorizontal(ctx, step.fromX() + 0.5, step.fromZ() + 0.5, false);
+				return StepOutcome.running("pillar_settle");
+			}
+			WalkDrivers.steerHorizontal(ctx, tx, tz, false);
+			double rise = destY - p.getY();
+			if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT + WalkDrivers.AUTO_STEP_EPS
+				&& p.onGround() && hDist <= WalkDrivers.STEP_UP_JUMP_DIST) {
+				ctx.body().press(Body.Key.JUMP);
+			}
+			return StepOutcome.running("pillar_step_ledge");
+		}
+
+		private StepOutcome digOverhead(Context ctx, BlockPos pos) {
+			Minecraft mc = ctx.mc();
+			if (!mc.player.onGround()) {
+				ctx.body().standStill();
+				return StepOutcome.running("wait_ground_dig");
+			}
+			if (ctx.tracker().breakUnanswered(pos)) {
+				breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
+				return pollBreakConfirm(ctx, pos);
+			}
+			if (!Reach.canReach(mc.player, pos)) {
+				return StepOutcome.replan("pillar_overhead_out_of_reach");
+			}
+			if (breaking == null || !pos.equals(breakingPos)) {
+				if (breaking != null) breaking.reset();
+				breakingPos = pos;
+				breaking = new BreakBlock(ctx.hands(), pos);
+			}
+			ctx.body().standStill();
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> breaking.tick(mc), null);
+			if (out == null) {
+				breaking.reset();
+				breaking = null;
+				breakingPos = null;
+				return StepOutcome.replan("stale_nav_aim");
+			}
+			if (out.pending()) return StepOutcome.running("pillar_dig_overhead");
+			breaking = null;
+			breakingPos = null;
+			if (out.ok()) {
+				if (ctx.tracker().breakUnanswered(pos)) {
+					breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
+					return pollBreakConfirm(ctx, pos);
+				}
+				return StepOutcome.running("pillar_overhead_cleared");
+			}
+			if (out.kind() == Outcome.Kind.REFUSED) {
+				return StepOutcome.failed("break_refused:" + out.reason());
+			}
+			return StepOutcome.replan("pillar_dig_" + out.kind().name().toLowerCase(Locale.ROOT));
+		}
+
+		private StepOutcome pollBreakConfirm(Context ctx, BlockPos pos) {
+			ctx.body().standStill();
+			if (!breakConfirm.isDone()) return StepOutcome.running("pillar_dig_confirm");
+			OwnershipTracker.Confirmation conf = breakConfirm.join();
+			breakConfirm = null;
+			if (conf.state() == null) return StepOutcome.failed("break_unconfirmed:" + conf.outcome());
+			if (!NavWindow.liveCell(ctx.mc().level, pos).passable()) {
+				if (refillCount < MAX_FALLING_REFILLS && NavWindow.liveCell(ctx.mc().level, pos).breakable()
+					&& ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), conf.state())) {
+					refillCount++;
+					return StepOutcome.running("pillar_dig_refill");
+				}
+				return StepOutcome.failed("break_refused_by_server");
+			}
+			return StepOutcome.running("pillar_overhead_confirmed");
+		}
+
+		private StepOutcome jumpAndPlace(Context ctx, PathStep step, BlockPos spot, BlockPos support) {
+			Minecraft mc = ctx.mc();
+			LocalPlayer p = mc.player;
+			double cx = step.fromX() + 0.5;
+			double cz = step.fromZ() + 0.5;
+			double hDist = Math.hypot(cx - p.getX(), cz - p.getZ());
+
+			// 若先前送出的放置還在等確認，直接接回來等
+			if (ctx.tracker().pendingPlacement(spot) != null) {
+				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+					.against(support, Direction.UP)
+					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				return pollPlace(ctx, spot);
+			}
+
+			// 地面對齊格心再起跳，同時把墊腳方塊備到主手
+			if (p.onGround()) {
+				if (hDist > PILLAR_CENTER_TOL) {
+					WalkDrivers.steerHorizontal(ctx, cx, cz, false);
+					return StepOutcome.running("pillar_center");
+				}
+				if (!ctx.hands().hold(mc, PlaceDrivers::isScaffold)) {
+					return StepOutcome.replan("missing_scaffold");
+				}
+				ctx.body().standStill();
+				ctx.body().press(Body.Key.JUMP);
+				return StepOutcome.running("pillar_jump");
+			}
+
+			// 空中：保持接近格心；腳底高於放置格頂面即刻送出放置
+			if (hDist > PILLAR_CENTER_TOL) {
+				WalkDrivers.steerHorizontal(ctx, cx, cz, false);
+			} else {
+				ctx.body().standStill();
+			}
+			if (p.getY() >= spot.getY() + 1.0 + PILLAR_CLEAR_EPS) {
+				BlockState sample = mc.player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem bi
+					? bi.getBlock().defaultBlockState() : net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+				if (PlaceBlock.entityBlocksPlacement(mc, spot, sample)) {
+					return StepOutcome.entityBlocked("entity_blocking_pillar");
+				}
+				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+					.against(support, Direction.UP)
+					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				return pollPlace(ctx, spot);
+			}
+			return StepOutcome.running("pillar_rising");
+		}
+
+		private StepOutcome pollPlace(Context ctx, BlockPos spot) {
+			Minecraft mc = ctx.mc();
+			ctx.body().standStill();
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> placing.tick(mc), null);
+			if (out == null) {
+				placing.reset();
+				placing = null;
+				return StepOutcome.replan("stale_nav_aim");
+			}
+			if (out.pending()) return StepOutcome.running("pillar_place_confirm");
+			placing = null;
+			if (out.ok()) {
+				if (!NavWindow.liveCell(mc.level, spot).solidSupport()) {
+					return StepOutcome.failed("place_support_missing");
+				}
+				placedConfirmed = true;
+				return StepOutcome.running("pillar_placed");
+			}
+			if (out.kind() == Outcome.Kind.UNMET) {
+				return StepOutcome.replan("missing_scaffold");
+			}
+			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
+		}
+	}
+
+	// ---- 2. BRIDGE 與 FILL_GAP_AND_CROSS ----
+
+	private static final class BridgeDriver implements StepDriver {
+		private PlaceBlock placing;
+		private boolean placedConfirmed;
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			if (placedConfirmed) return WalkDrivers.moveChannels(ctx);
+			return Channel.ALL;
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			if (placing != null) return false;
+			LocalPlayer p = ctx.mc().player;
+			return p == null || p.onGround();
+		}
+
+		@Override
+		public boolean placing(Context ctx, PathStep step, BlockPos pos) {
+			return stepPlacesAt(step, pos);
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			clearState();
+		}
+
+		@Override
+		public void reset(Minecraft mc) {
+			clearState();
+		}
+
+		private void clearState() {
+			if (placing != null) placing.reset();
+			placing = null;
+			placedConfirmed = false;
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			Minecraft mc = ctx.mc();
+			LocalPlayer p = mc.player;
+			Level level = mc.level;
+			if (p == null || level == null) return StepOutcome.RUNNING;
+
+			PathStep.BlockChange placeChange = firstChange(step, PathStep.BlockChange.ChangeKind.PLACE);
+			if (placeChange == null) return StepOutcome.replan("bridge_no_place_target");
+			BlockPos spot = new BlockPos(placeChange.x(), placeChange.y(), placeChange.z());
+			BlockPos support = new BlockPos(placeChange.supportX(), placeChange.supportY(), placeChange.supportZ());
+			Direction face = placementFace(placeChange);
+
+			// 1) 等待伺服器確認期間保持蹲下站定，絕不踏上未確認的橋格
+			if (!placedConfirmed) {
+				if (placing != null) return pollPlace(ctx, spot);
+				if (confirmedSolidSupport(level, ctx.tracker(), spot)) {
+					placedConfirmed = true;
+				} else {
+					return sneakAndPlace(ctx, step, spot, support, face);
+				}
+			}
+
+			// 2) 伺服器已確認橋格到位：走到目標格
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = WalkDrivers.expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+			if (hDist <= WalkDrivers.TIGHT_ARRIVAL && Math.abs(p.getY() - destY) <= WalkDrivers.ARRIVAL_Y_TOL && p.onGround()) {
+				return StepOutcome.DONE;
+			}
+			// 走過去之前再次確保橋格仍在(避免剛確認完立刻被外力挖走)
+			if (!NavWindow.liveCell(level, spot).solidSupport()) {
+				ctx.body().press(Body.Key.SNEAK);
+				ctx.body().standStill();
+				return StepOutcome.replan("bridge_block_vanished");
+			}
+			WalkDrivers.steerHorizontal(ctx, tx, tz, false);
+			return StepOutcome.running("bridge_cross");
+		}
+
+		private StepOutcome sneakAndPlace(Context ctx, PathStep step, BlockPos spot, BlockPos support, Direction face) {
+			Minecraft mc = ctx.mc();
+			LocalPlayer p = mc.player;
+			ctx.body().press(Body.Key.SNEAK);
+
+			if (ctx.tracker().pendingPlacement(spot) != null) {
+				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+					.against(support, face)
+					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				return pollPlace(ctx, spot);
+			}
+
+			if (!p.onGround()) {
+				ctx.body().standStill();
+				return StepOutcome.running("bridge_wait_ground");
+			}
+
+			int dx = Integer.compare(spot.getX(), support.getX());
+			int dz = Integer.compare(spot.getZ(), support.getZ());
+			double edgeX = step.fromX() + 0.5 + dx * BRIDGE_EDGE_OFFSET;
+			double edgeZ = step.fromZ() + 0.5 + dz * BRIDGE_EDGE_OFFSET;
+			double dist = Math.hypot(edgeX - p.getX(), edgeZ - p.getZ());
+			if (dist > BRIDGE_EDGE_TOL) {
+				WalkDrivers.steerHorizontal(ctx, edgeX, edgeZ, false);
+				ctx.body().press(Body.Key.SNEAK);
+				return StepOutcome.running("bridge_edge");
+			}
+
+			if (!ctx.hands().hold(mc, PlaceDrivers::isScaffold)) {
+				ctx.body().standStill();
+				return StepOutcome.replan("missing_scaffold");
+			}
+			if (!Reach.canReach(p, support)) {
+				ctx.body().standStill();
+				return StepOutcome.replan("bridge_support_out_of_reach");
+			}
+			BlockState sample = p.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem bi
+				? bi.getBlock().defaultBlockState() : net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+			if (PlaceBlock.entityBlocksPlacement(mc, spot, sample)) {
+				ctx.body().standStill();
+				return StepOutcome.entityBlocked("entity_blocking_bridge");
+			}
+
+			placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+				.against(support, face)
+				.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+			return pollPlace(ctx, spot);
+		}
+
+		private StepOutcome pollPlace(Context ctx, BlockPos spot) {
+			Minecraft mc = ctx.mc();
+			ctx.body().press(Body.Key.SNEAK);
+			ctx.body().standStill();
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> placing.tick(mc), null);
+			if (out == null) {
+				placing.reset();
+				placing = null;
+				return StepOutcome.replan("stale_nav_aim");
+			}
+			if (out.pending()) return StepOutcome.running("bridge_place_confirm");
+			placing = null;
+			if (out.ok()) {
+				if (!NavWindow.liveCell(mc.level, spot).solidSupport()) {
+					return StepOutcome.failed("place_support_missing");
+				}
+				placedConfirmed = true;
+				return StepOutcome.running("bridge_placed");
+			}
+			if (out.kind() == Outcome.Kind.UNMET) {
+				return StepOutcome.replan("missing_scaffold");
+			}
+			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
+		}
+	}
+}

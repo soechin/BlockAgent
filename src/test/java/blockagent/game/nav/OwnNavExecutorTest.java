@@ -95,6 +95,7 @@ class OwnNavExecutorTest {
 			this.nav = new OwnNav(policyRef::get, () -> userLooking, () -> h.tick,
 				h.kit.claims, h.kit.body, h.kit.hands, h.kit.guard, h.kit.tracker,
 				h.kit.log, _ -> false, _ -> {}, trace, drivers);
+			this.fc.navPlacing(this.nav::placing);
 			this.walks = new Walks(nav, () -> h.tick, h.kit.claims);
 			Moves.beforeAim(() -> {
 				h.kit.claims.need(Channel.LOOK);
@@ -1834,6 +1835,256 @@ class OwnNavExecutorTest {
 			assertEquals("pathfinder", out.decidedBy());
 			assertEquals(Blocks.IRON_DOOR, r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getBlock());
 			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(2, 63, 0)).getBlock());
+		}
+	}
+
+	private static PathPolicy fullPolicy(PathPolicy.BreakRule breaks) {
+		return new PathPolicy(PathRules.FREE, (_, _, _) -> false, breaks, List.of(), Map.of(), List.of(), false);
+	}
+
+	@Test
+	void pillarUpFromClosedPitMarksPathScaffoldAndCanBreakOwnScaffold() {
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-4, -4, 6, 8, 63, Blocks.STONE);
+			// 無門 1×1、3 格高封閉井 (x=0, z=0, y=64..66)
+			for (int dy = 0; dy < 3; dy++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) continue;
+						BlockPos wp = new BlockPos(dx, 64 + dy, dz);
+						r.fc.block(wp, Blocks.TUFF);
+						r.h.kit.tracker.markOwned(wp, Blocks.TUFF.defaultBlockState());
+					}
+				}
+			}
+			r.fc.give(0, Items.DIRT, 16);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> r.h.kit.guard.canPathBreak(x, y, z, st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 64, 4));
+			int ticks = r.runUntilDone(300);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[place-pillar-pit] ticks=%d pos=(%.2f,%.2f,%.2f) dirt=%d out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(),
+				r.fc.player.getInventory().countItem(Items.DIRT), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "無門封閉井應墊土脫困並抵達目標：" + out);
+			assertEquals(new BlockPos(0, 64, 4), r.nav.feet());
+			String dim = blockagent.game.world.RuleGuard.dim(r.fc.level);
+			int placed = 0;
+			for (int y = 64; y <= 66; y++) {
+				BlockPos sp = new BlockPos(0, y, 0);
+				if (r.fc.level.getBlockState(sp).is(Blocks.DIRT)) {
+					placed++;
+					assertTrue(r.h.ledger.isOwned(dim, sp.asLong()), "墊腳土應入帳為自有");
+					assertTrue(r.h.ledger.isPathScaffold(dim, sp.asLong()), "墊腳土應標記為尋路墊腳");
+					assertTrue(r.h.kit.guard.canPathBreak(0, y, 0, Blocks.DIRT.defaultBlockState()), "尋路墊腳後續應可拆");
+				}
+			}
+			assertEquals(2, placed, "3 格深井墊出 2 格泥土即可跳出井緣");
+			assertFalse(r.h.ledger.isPathScaffold(dim, new BlockPos(1, 64, 0).asLong()), "正式凝灰岩牆不應標為尋路墊腳");
+		}
+	}
+
+	@Test
+	void stepPillarToLedgeBringsScaffoldFromMainInventoryAndKeepsEssentials() {
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			// 重現 goto_brings_scaffold_to_hotbar：基岩走廊內 2 格高石台，快捷列 0..7 生存物資 + 8 木板 + 主背包 9 圓石
+			for (int x = -2; x <= 6; x++) {
+				for (int y = 63; y <= 69; y++) {
+					for (int z = -1; z <= 1; z++) r.fc.block(new BlockPos(x, y, z), Blocks.BEDROCK);
+				}
+			}
+			for (int x = -1; x <= 0; x++) {
+				for (int y = 64; y <= 68; y++) r.fc.block(new BlockPos(x, y, 0), Blocks.AIR);
+			}
+			for (int x = 1; x <= 5; x++) {
+				for (int y = 64; y <= 65; y++) r.fc.block(new BlockPos(x, y, 0), Blocks.STONE);
+				for (int y = 66; y <= 68; y++) r.fc.block(new BlockPos(x, y, 0), Blocks.AIR);
+			}
+			net.minecraft.world.item.Item[] essentials = {Items.IRON_PICKAXE, Items.IRON_SWORD, Items.TORCH, Items.COOKED_CHICKEN,
+				Items.WATER_BUCKET, Items.BOW, Items.COPPER_TORCH, Items.SHEARS};
+			for (int i = 0; i < essentials.length; i++) r.fc.give(i, essentials[i], 1);
+			r.fc.give(8, Items.OAK_PLANKS, 1);
+			r.fc.give(9, Items.COBBLESTONE, 1);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 66, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			var inv = r.fc.player.getInventory();
+			System.out.printf(Locale.ROOT, "[place-ledge] ticks=%d pos=(%.2f,%.2f,%.2f) slot8=%s slot9=%s out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(),
+				inv.getItem(8), inv.getItem(9), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應從主背包取出圓石墊上 2 格高石台：" + out);
+			assertEquals(new BlockPos(5, 66, 0), r.nav.feet());
+			for (int i = 0; i < essentials.length; i++) {
+				assertTrue(inv.getItem(i).is(essentials[i]), "快捷列生存物資不應被換掉：slot=" + i);
+			}
+			assertTrue(inv.getItem(9).is(Items.OAK_PLANKS), "應與第 8 格木板交換取出圓石");
+			assertTrue(r.fc.level.getBlockState(new BlockPos(0, 64, 0)).is(Blocks.COBBLESTONE)
+				|| r.fc.level.getBlockState(new BlockPos(-1, 64, 0)).is(Blocks.COBBLESTONE), "低側應放下圓石");
+		}
+	}
+
+	@Test
+	void bridgeAndFillGapCrossVoidAndNeverStepOnRefusedOrIgnoredBlock() {
+		// (A) 兩島相隔 3 格虛空 + serverDelay=3 + 每 2 tick 亂轉視角：搭橋抵達且不掉落
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 3;
+			r.fc.floor(-2, -1, 0, 1, 63, Blocks.STONE);
+			r.fc.floor(4, -1, 6, 1, 63, Blocks.STONE);
+			r.fc.give(0, Items.COBBLESTONE, 16);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 0));
+			Random rng = new Random(707);
+			int ticks = 0;
+			for (; ticks < 300 && r.nav.busy(); ticks++) {
+				if (ticks % 2 == 0) {
+					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
+					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
+				}
+				r.stepOneTick();
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[place-bridge-cam] ticks=%d pos=(%.2f,%.2f,%.2f) left=%d out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(),
+				r.fc.player.getInventory().countItem(Items.COBBLESTONE), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "亂轉視角下仍應安全搭橋過虛空：" + out);
+			assertEquals(new BlockPos(5, 64, 0), r.nav.feet());
+			assertEquals(Blocks.COBBLESTONE, r.fc.level.getBlockState(new BlockPos(1, 63, 0)).getBlock());
+			assertEquals(Blocks.COBBLESTONE, r.fc.level.getBlockState(new BlockPos(2, 63, 0)).getBlock());
+			assertEquals(Blocks.COBBLESTONE, r.fc.level.getBlockState(new BlockPos(3, 63, 0)).getBlock());
+		}
+
+		// (B) 伺服器拒絕放第一格(refuse)：絕不踏出去、絕不放第二格，立刻以執行受阻結案
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 4;
+			r.fc.floor(-2, -1, 0, 1, 63, Blocks.STONE);
+			r.fc.floor(4, -1, 6, 1, 63, Blocks.STONE);
+			r.fc.refuse(new BlockPos(0, 63, 0));
+			r.fc.give(0, Items.COBBLESTONE, 16);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 0));
+			int ticks = r.runUntilDone(120);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[place-bridge-refused] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.EXECUTION_BLOCKED, out.reason(), "伺服器拒絕放第一格應立刻失敗：" + out);
+			assertTrue(r.fc.player.getX() < 1.0 && r.fc.player.getY() >= 63.9, "不得踏出未確認的橋格");
+			assertTrue(r.fc.level.getBlockState(new BlockPos(1, 63, 0)).isAir());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(2, 63, 0)).isAir(), "絕不接著放第二格");
+		}
+
+		// (C) 補 1 格缺口(FILL_GAP_AND_CROSS)
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-1, -1, 0, 1, 63, Blocks.STONE);
+			r.fc.floor(2, -1, 4, 1, 63, Blocks.STONE);
+			r.fc.give(0, Items.DIRT, 4);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			int ticks = r.runUntilDone(140);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[place-fill-gap] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應補起 1 格缺口走過對岸：" + out);
+			assertEquals(new BlockPos(3, 64, 0), r.nav.feet());
+			assertEquals(Blocks.DIRT, r.fc.level.getBlockState(new BlockPos(1, 63, 0)).getBlock());
+		}
+	}
+
+	@Test
+	void ironDoorPassesViaPressurePlateButtonAndLeverWithoutSpendingHeldBlocks() {
+		// (A) 壓力板鐵門：站上壓力板開門通過，全程 0 次右鍵點擊
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-3, -3, 6, 3, 63, Blocks.STONE);
+			for (int z = -3; z <= 3; z++) {
+				for (int y = 64; y <= 66; y++) {
+					if (z == 0 && y <= 65) continue;
+					r.fc.block(new BlockPos(2, y, z), Blocks.OAK_PLANKS);
+				}
+			}
+			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+				.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			r.fc.block(new BlockPos(2, 64, 0), lower);
+			r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			r.fc.block(new BlockPos(1, 64, 0), Blocks.STONE_PRESSURE_PLATE);
+			r.fc.give(0, Items.OAK_PLANKS, 8);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(-1.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+			int ticks = r.runUntilDone(180);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[iron-plate] ticks=%d sent=%s out=%s%n", ticks, r.fc.sent, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "壓力板鐵門應順利通過：" + out);
+			assertEquals(new BlockPos(4, 64, 0), r.nav.feet());
+			assertTrue(r.fc.sent.stream().noneMatch(s -> s.contains(" use ")), "壓力板鐵門不應按右鍵：" + r.fc.sent);
+			assertEquals(8, r.fc.player.getInventory().countItem(Items.OAK_PLANKS), "不應誤放手上的木板");
+		}
+
+		// (B) 門外石頭按鈕 + 門內拉桿 + 手持木板 + 每 2 tick 亂轉視角
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-3, -3, 6, 3, 63, Blocks.STONE);
+			for (int z = -3; z <= 3; z++) {
+				for (int y = 64; y <= 66; y++) {
+					if (z == 0 && y <= 65) continue;
+					r.fc.block(new BlockPos(2, y, z), Blocks.OAK_PLANKS);
+				}
+			}
+			BlockState lower = Blocks.IRON_DOOR.defaultBlockState()
+				.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+			r.fc.block(new BlockPos(2, 64, 0), lower);
+			r.fc.block(new BlockPos(2, 65, 0), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			r.fc.block(new BlockPos(2, 65, 1), Blocks.STONE_BRICKS);
+			r.fc.block(new BlockPos(1, 65, 1), Blocks.STONE_BUTTON.defaultBlockState()
+				.setValue(net.minecraft.world.level.block.ButtonBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.WALL)
+				.setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, Direction.WEST));
+			r.fc.give(0, Items.OAK_PLANKS, 8);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> false));
+			r.fc.standAt(-1.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+			Random rng = new Random(708);
+			int ticks = 0;
+			for (; ticks < 200 && r.nav.busy(); ticks++) {
+				if (ticks % 2 == 0) {
+					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
+					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
+				}
+				r.stepOneTick();
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[iron-button-cam] ticks=%d planks=%d sent=%s out=%s%n",
+				ticks, r.fc.player.getInventory().countItem(Items.OAK_PLANKS), r.fc.sent, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "亂轉視角下仍應按按鈕通過鐵門：" + out);
+			assertEquals(new BlockPos(4, 64, 0), r.nav.feet());
+			assertEquals(8, r.fc.player.getInventory().countItem(Items.OAK_PLANKS), "手持木板按按鈕不應消耗木板");
 		}
 	}
 }

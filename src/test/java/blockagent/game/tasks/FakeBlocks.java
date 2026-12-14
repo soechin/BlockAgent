@@ -40,6 +40,8 @@ final class FakeBlocks {
 	/** 伺服器不接受拿著這種東西對方塊按右鍵(桶子另有開關)。 */
 	private java.util.function.Predicate<ItemStack> refusedHeld = _ -> false;
 	private final Set<BlockPos> ignored = new HashSet<>();
+	private java.util.function.Predicate<BlockPos> navPlacing;
+	private final Map<BlockPos, Long> plateHoldUntil = new HashMap<>();
 	private final List<Use> inFlight = new ArrayList<>();
 	private final List<long[]> acks = new ArrayList<>();
 	private int sequence;
@@ -171,11 +173,79 @@ final class FakeBlocks {
 			acks.remove(ack);
 			settle((int) ack[1]);
 		}
+		tickPressurePlates();
+	}
+
+	/** 簡化壓力板紅石模擬：玩家站在壓力板格內即供電開啟相鄰鐵門，離開後比照原版維持 20 tick 再關閉。 */
+	private void tickPressurePlates() {
+		if (c.player == null) return;
+		BlockPos feet = c.player.blockPosition();
+		long now = c.harness.tick;
+		for (Map.Entry<BlockPos, BlockState> entry : List.copyOf(server.entrySet())) {
+			BlockPos pos = entry.getKey();
+			BlockState st = entry.getValue();
+			if (!(st.getBlock() instanceof net.minecraft.world.level.block.BasePressurePlateBlock)) continue;
+			boolean onPlate = pos.equals(feet);
+			Long until = plateHoldUntil.get(pos);
+			boolean wasActive = until != null;
+			if (onPlate) {
+				plateHoldUntil.put(pos, now + 20);
+				if (!wasActive) {
+					Map<BlockPos, BlockState> doors = powerAdjacentIronDoors(serverLevel, pos, pos.below(), true);
+					if (!doors.isEmpty()) {
+						server.putAll(doors);
+						doors.keySet().forEach(this::receive);
+					}
+				}
+			} else if (wasActive && now >= until) {
+				plateHoldUntil.remove(pos);
+				Map<BlockPos, BlockState> doors = powerAdjacentIronDoors(serverLevel, pos, pos.below(), false);
+				if (!doors.isEmpty()) {
+					server.putAll(doors);
+					doors.keySet().forEach(this::receive);
+				}
+			}
+		}
+	}
+
+	private static Map<BlockPos, BlockState> powerAdjacentIronDoors(FakeWorld world, BlockPos source, BlockPos support, boolean open) {
+		Map<BlockPos, BlockState> out = new HashMap<>();
+		List<BlockPos> origins = new ArrayList<>(2);
+		origins.add(source);
+		if (support != null && world.getBlockState(support).isRedstoneConductor(world, support)) {
+			origins.add(support);
+		}
+		for (BlockPos origin : origins) {
+			for (Direction d : Direction.values()) {
+				BlockPos nb = origin.relative(d);
+				BlockState st = world.getBlockState(nb);
+				if (!st.is(Blocks.IRON_DOOR)) continue;
+				var half = net.minecraft.world.level.block.DoorBlock.HALF;
+				BlockPos lower = st.getValue(half) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER ? nb.below() : nb;
+				BlockPos upper = lower.above();
+				BlockState ls = world.getBlockState(lower);
+				BlockState us = world.getBlockState(upper);
+				if (ls.is(Blocks.IRON_DOOR)) {
+					out.put(lower, ls.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, open)
+						.setValue(net.minecraft.world.level.block.DoorBlock.POWERED, open));
+				}
+				if (us.is(Blocks.IRON_DOOR)) {
+					out.put(upper, us.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, open)
+						.setValue(net.minecraft.world.level.block.DoorBlock.POWERED, open));
+				}
+			}
+		}
+		return out;
 	}
 
 	/** 伺服器挖掉這種方塊時掉什麼；沒設定的掉方塊自己的物品。 */
 	public void drops(Block block, Item item, int count) {
 		loot.put(block, new ItemStack(item, count));
+	}
+
+	/** 供外部導航測試接上自己的 {@code nav.placing}，讓替身標記尋路墊腳。 */
+	public void navPlacing(java.util.function.Predicate<BlockPos> predicate) {
+		navPlacing = predicate;
 	}
 
 	/** 照 {@code MultiPlayerGameModeMixin}：規矩不准挖就回報並擋下。 */
@@ -307,6 +377,23 @@ final class FakeBlocks {
 			BlockState pair = world.getBlockState(other);
 			return pair.is(at.getBlock()) ? Map.of(pos, flipped, other, pair.setValue(open, flipped.getValue(open))) : Map.of(pos, flipped);
 		}
+		// 按鈕與拉桿：切換 POWERED 並開關相鄰或透過背牆導體供電的鐵門(不消耗手上方塊)
+		if (at.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock
+			|| at.getBlock() instanceof net.minecraft.world.level.block.LeverBlock) {
+			boolean isButton = at.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock;
+			boolean nowPowered = isButton || !at.getValue(net.minecraft.world.level.block.LeverBlock.POWERED);
+			BlockState updated = isButton
+				? at.setValue(net.minecraft.world.level.block.ButtonBlock.POWERED, true)
+				: at.setValue(net.minecraft.world.level.block.LeverBlock.POWERED, nowPowered);
+			Direction outward = switch (at.getValue(net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock.FACE)) {
+				case CEILING -> Direction.DOWN;
+				case FLOOR -> Direction.UP;
+				case WALL -> at.getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING);
+			};
+			Map<BlockPos, BlockState> out = new HashMap<>(powerAdjacentIronDoors(world, pos, pos.relative(outward.getOpposite()), nowPowered));
+			out.put(pos, updated);
+			return out;
+		}
 		if (held.is(ItemTags.HOES)) {
 			boolean tills = face != Direction.DOWN && at.is(BlockTags.TURNS_INTO_FARMLAND) && world.getBlockState(pos.above()).isAir();
 			return tills ? Map.of(pos, Blocks.FARMLAND.defaultBlockState()) : Map.of();
@@ -343,7 +430,9 @@ final class FakeBlocks {
 			pending.sequence = seq;
 			client.put(p, state);
 			// 照 MultiPlayerGameModeMixin：導航順手墊的記成尋路墊腳
-			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state, placing && c.harness.kit.guard.active() && c.harness.nav.placing(p));
+			boolean isNavPlacing = placing && c.harness.kit.guard.active()
+				&& (navPlacing != null ? navPlacing.test(p) : c.harness.nav.placing(p));
+			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state, isNavPlacing);
 		});
 		return InteractionResult.SUCCESS;
 	}

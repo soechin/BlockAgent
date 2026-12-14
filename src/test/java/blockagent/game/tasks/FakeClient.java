@@ -412,6 +412,11 @@ public final class FakeClient {
 		blocks.drops(block, item, count);
 	}
 
+	/** 供外部導航測試接上自己的 {@code nav.placing}，讓替身標記尋路墊腳。 */
+	public void navPlacing(java.util.function.Predicate<BlockPos> predicate) {
+		blocks.navPlacing(predicate);
+	}
+
 	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器那份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */
 	public net.minecraft.world.SimpleContainer chest(BlockPos pos) {
 		return chests.chest(pos);

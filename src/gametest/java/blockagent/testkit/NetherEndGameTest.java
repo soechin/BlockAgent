@@ -294,7 +294,8 @@ public class NetherEndGameTest implements FabricClientGameTest {
 	 */
 	private void dimensionChangeEndsTask(TestKit k, BlockPos c) {
 		k.agent().events.drainAll();
-		var r = k.ai.call(k.ctx, "goto", args("x", 60, "y", 88, "z", 0, "wait_sec", 0));
+		// 省略 y 避免猜中地獄半空中的座標在跨維度前就由目標預檢秒回無路
+		var r = k.ai.call(k.ctx, "goto", args("x", 60, "z", 0, "wait_sec", 0));
 		check(r.ok(), "goto 應能開始：" + r.text());
 		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
 		check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");

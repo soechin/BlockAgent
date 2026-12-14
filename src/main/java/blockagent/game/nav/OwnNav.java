@@ -19,6 +19,7 @@ import blockagent.core.nav.SegmentTracker;
 import blockagent.core.result.Kv;
 import blockagent.core.world.Hazards;
 import blockagent.game.ActionLog;
+import blockagent.game.Inv;
 import blockagent.game.act.Body;
 import blockagent.game.act.Hands;
 import blockagent.game.act.Moves;
@@ -37,6 +38,7 @@ import net.minecraft.world.level.Level;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -162,6 +164,8 @@ public final class OwnNav implements Nav {
 		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.drivers());
 		map.putAll(WaterClimbDrivers.drivers());
 		map.putAll(DigDrivers.drivers());
+		map.putAll(PlaceDrivers.drivers());
+		map.putAll(IronDoorDriver.drivers());
 		return map;
 	}
 
@@ -561,9 +565,8 @@ public final class OwnNav implements Nav {
 		if (isNode(window, f.getX(), f.getY(), f.getZ())) return f;
 		LocalPlayer p = mc.player;
 		if (!p.onGround() && !p.isInWater() && !p.onClimbable()) {
-			// 受重力往下落的人一定會落地；飛行、滑翔、漂浮、騎乘時不會，照現在的位置算
-			boolean willLand = !p.getAbilities().flying && !p.isFallFlying() && !p.isPassenger()
-				&& !p.hasEffect(MobEffects.LEVITATION);
+			// 受重力往下落(含創造飛行剛要關閉落地)的人會落地；滑翔、漂浮、騎乘時不會，照現在的位置算
+			boolean willLand = !p.isFallFlying() && !p.isPassenger() && !p.hasEffect(MobEffects.LEVITATION);
 			return willLand ? null : f;
 		}
 		int x0 = Mth.floor(p.getX() - NavCosts.PLAYER_HALF_WIDTH), x1 = Mth.floor(p.getX() + NavCosts.PLAYER_HALF_WIDTH);
@@ -615,7 +618,8 @@ public final class OwnNav implements Nav {
 		if (mc == null || mc.player == null) return 0;
 		var inv = mc.player.getInventory();
 		int total = 0;
-		for (int i = 0; i < inv.getContainerSize(); i++) {
+		int limit = Math.min(Inv.MAIN_SIZE, inv.getContainerSize());
+		for (int i = 0; i < limit; i++) {
 			ItemStack stack = inv.getItem(i);
 			if (!stack.isEmpty() && SCAFFOLD_ITEMS.contains(stack.getItem())) {
 				total += stack.getCount();
@@ -905,13 +909,15 @@ public final class OwnNav implements Nav {
 
 	// ---- 偏離與重算判斷 ----
 
-	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉卻尚未收到伺服器確認的。 */
+	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉或放上卻尚未收到伺服器確認的。 */
 	private boolean hasUnconfirmedStepChange() {
 		if (!hasRoute() || tracker == null) return false;
 		PathStep step = route.get(stepIndex);
 		for (PathStep.BlockChange ch : step.changes()) {
 			BlockPos pos = new BlockPos(ch.x(), ch.y(), ch.z());
-			if (tracker.breakUnanswered(pos) || tracker.pendingPlacement(pos) != null) return true;
+			if (tracker.breakUnanswered(pos) || tracker.pendingPlacement(pos) != null || tracker.placementUnanswered(pos)) {
+				return true;
+			}
 		}
 		return false;
 	}
@@ -927,8 +933,22 @@ public final class OwnNav implements Nav {
 
 	private boolean hasUpcomingBlockChange(Minecraft mc) {
 		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
+		Set<Long> planned = null;
 		for (int i = stepIndex; i < limit; i++) {
-			if (!NavWindow.isUpcomingStepValid(mc.level, route.get(i), routeWindow)) {
+			PathStep step = route.get(i);
+			if (!step.changes().isEmpty()) {
+				if (planned == null) planned = new HashSet<>();
+				for (PathStep.BlockChange ch : step.changes()) {
+					planned.add(Goal.key(ch.x(), ch.y(), ch.z()));
+				}
+				continue;
+			}
+			if (planned != null && (planned.contains(Goal.key(step.toX(), step.toY(), step.toZ()))
+				|| planned.contains(Goal.key(step.toX(), step.toY() + 1, step.toZ()))
+				|| planned.contains(Goal.key(step.toX(), step.toY() - 1, step.toZ())))) {
+				continue;
+			}
+			if (!NavWindow.isUpcomingStepValid(mc.level, step, routeWindow)) {
 				return true;
 			}
 		}

@@ -9,7 +9,9 @@ import blockagent.core.nav.SearchDump;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.scan.DangerZones;
+import blockagent.game.scan.Reach;
 import blockagent.game.world.OwnershipTracker;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
@@ -29,6 +31,8 @@ import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -341,7 +345,72 @@ public final class NavWindow implements NavGrid {
 		return false;
 	}
 
-	private static boolean platePowersDoor(BlockGetter access, BlockPos platePos, BlockPos doorLower) {
+	/** 執行期找到的可觸發鐵門手動開關(按鈕或拉桿)。 */
+	record ManualSwitch(BlockPos pos, boolean isButton, boolean powered, Direction face) {
+	}
+
+	/** 檢查按鈕或拉桿當下是否已處於供電狀態。 */
+	static boolean isSwitchPowered(BlockState state) {
+		Block b = state.getBlock();
+		if (b instanceof ButtonBlock) return state.getValue(ButtonBlock.POWERED);
+		if (b instanceof LeverBlock) return state.getValue(LeverBlock.POWERED);
+		return false;
+	}
+
+	/** 執行期尋找玩家觸及範圍內、位於正確一側且會供電給鐵門的手動開關(按鈕優先於拉桿)。 */
+	static ManualSwitch findReachableManualSwitch(Level level, LocalPlayer player, BlockPos doorPos,
+												  DoorwayPolicy.Dir moveDir, boolean exiting) {
+		if (level == null || player == null || doorPos == null || moveDir == null) return null;
+		BlockState doorState = level.getBlockState(doorPos);
+		BlockPos doorLower = (doorState.hasProperty(DoorBlock.HALF) && doorState.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER)
+			? doorPos.below() : doorPos;
+		BlockPos doorUpper = doorLower.above();
+		Vec3 eye = player.getEyePosition();
+
+		ManualSwitch best = null;
+		double bestScore = Double.MAX_VALUE;
+		BlockPos.MutableBlockPos sw = new BlockPos.MutableBlockPos();
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dy = -1; dy <= 3; dy++) {
+				for (int dz = -2; dz <= 2; dz++) {
+					int sx = doorLower.getX() + dx;
+					int sy = doorLower.getY() + dy;
+					int sz = doorLower.getZ() + dz;
+					if (sx == doorLower.getX() && sz == doorLower.getZ()
+						&& (sy == doorLower.getY() || sy == doorUpper.getY())) {
+						continue;
+					}
+					sw.set(sx, sy, sz);
+					BlockState swState = level.getBlockState(sw);
+					Block b = swState.getBlock();
+					boolean isButton = b instanceof ButtonBlock;
+					boolean isLever = b instanceof LeverBlock;
+					if (!isButton && !isLever) continue;
+					boolean powered = isSwitchPowered(swState);
+					// 拉桿已開著卻仍未開門多半接錯或反向，不亂扳開著的拉桿；按鈕已按下時可回傳等待門同步
+					if (isLever && powered) continue;
+					AttachFace attach = swState.getValue(FaceAttachedHorizontalDirectionalBlock.FACE);
+					DoorwayPolicy.Dir wallFacing = CellClassifier.toDir(swState.getValue(HorizontalDirectionalBlock.FACING));
+					if (!exiting && !DoorwayPolicy.isSwitchReachableSide(doorLower.getX(), doorLower.getZ(), sx, sz,
+						moveDir, attach == AttachFace.WALL, wallFacing)) {
+						continue;
+					}
+					if (!manualSwitchPowersDoor(level, sw, swState, doorLower, doorUpper)) continue;
+					if (!Reach.canReach(player, sw)) continue;
+					BlockHitResult hit = Reach.sightLine(level, player, eye, sw);
+					if (hit == null) continue;
+					double score = eye.distanceToSqr(hit.getLocation()) + (isButton ? 0.0 : 1.0);
+					if (score < bestScore) {
+						bestScore = score;
+						best = new ManualSwitch(sw.immutable(), isButton, powered, hit.getDirection());
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	static boolean platePowersDoor(BlockGetter access, BlockPos platePos, BlockPos doorLower) {
 		BlockState plate = access.getBlockState(platePos);
 		if (!(plate.getBlock() instanceof BasePressurePlateBlock)) return false;
 		BlockPos doorUpper = doorLower.above();

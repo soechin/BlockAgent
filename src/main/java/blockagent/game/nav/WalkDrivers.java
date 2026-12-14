@@ -36,7 +36,7 @@ final class WalkDrivers {
 	/** 轉彎或終點的水平到達容許半徑(格)。 */
 	static final double TIGHT_ARRIVAL = 0.22;
 	/** 連續同方向直走時的水平切換半徑(格)，減少每格煞車停頓。 */
-	private static final double SMOOTH_ARRIVAL = 0.34;
+	static final double SMOOTH_ARRIVAL = 0.34;
 	/** 過門時垂直於前進軸的對齊容許誤差(格；開著的門板旁餘裕約 0.0125 格，進門前須收斂到此門檻內)。 */
 	private static final double DOOR_CENTER_TOL = 0.018;
 	/** 過門進入前先在門前中線對齊的鬆門檻(超過就先橫移對中線)。 */
@@ -105,7 +105,7 @@ final class WalkDrivers {
 		return (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90f;
 	}
 
-	private static boolean isStraightContinuation(StepDriver.Context ctx, PathStep step) {
+	static boolean isStraightContinuation(StepDriver.Context ctx, PathStep step) {
 		List<PathStep> route = ctx.route();
 		int nextIdx = ctx.stepIndex() + 1;
 		if (nextIdx >= route.size()) return false;
@@ -124,7 +124,7 @@ final class WalkDrivers {
 		return dx1 * dx2 + dz1 * dz2 > 0;
 	}
 
-	private static boolean canSprintNow(StepDriver.Context ctx, PathStep step, boolean nearDoor, double hDist) {
+	static boolean canSprintNow(StepDriver.Context ctx, PathStep step, boolean nearDoor, double hDist) {
 		if (nearDoor) return false;
 		PathPolicy policy = ctx.policy();
 		if (policy == null || !policy.rules().sprints()) return false;
@@ -168,7 +168,7 @@ final class WalkDrivers {
 	 * 沿門口中線導引：進門前若偏離中線超過容許值，先純橫向拉回中線，
 	 * 再沿中線前進並對殘餘偏移做強修正，避免卡在開著的門板邊緣(0.0125 格餘裕)。
 	 */
-	private static void steerThroughDoorway(StepDriver.Context ctx, PathStep step, boolean allowAdvance, boolean allowSprint) {
+	static void steerThroughDoorway(StepDriver.Context ctx, PathStep step, boolean allowAdvance, boolean allowSprint) {
 		LocalPlayer p = ctx.mc().player;
 		int dx = Integer.compare(step.toX(), step.fromX());
 		int dz = Integer.compare(step.toZ(), step.fromZ());
@@ -205,7 +205,7 @@ final class WalkDrivers {
 	}
 
 	/** 共用實體阻擋追蹤器(不以 LegacyPrimitivesTest 禁止的欄位命名)。 */
-	private static final class StallMonitor {
+	static final class StallMonitor {
 		private double lastDist = Double.POSITIVE_INFINITY;
 		private int noProgressCount;
 
