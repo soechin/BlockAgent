@@ -38,7 +38,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * R93 第 1 期基準量測與地形擷取：不新增 Mixin，從 {@link BaritoneNav} 與客戶端世界記錄
+ * 導航基準量測與地形擷取：不新增 Mixin，從 {@link BaritoneNav} 與客戶端世界記錄
  * 每個情境的到達狀態、耗時、重算次數、實際使用的走法、挖放格數、非完整方塊接觸紀錄，
  * 並以原版結構檔({@code .nbt})與中繼資料({@code .meta.json})保存起訖一帶的地形。
  * 僅在設定 {@code -Dblockagent.test.navBaselineOut=<dir>} 時啟用。

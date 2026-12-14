@@ -21,15 +21,15 @@ public record SearchConfig(
 	CellPredicate partialFilter,
 	long goalVersion
 ) {
-	/** 預設整趟展開節點預算(第 3 期量測定案：500/tick × 30 tick = 15,000，等待上限 30 tick 落在 20–40 tick 區間且遠小於 StuckPolicy)。 */
+	/** 預設整趟展開節點預算(設計取捨：500/tick × 30 tick = 15,000，最多等 30 tick，遠小於 StuckPolicy 判定卡住的時間)。 */
 	public static final int DEFAULT_TOTAL_BUDGET = 15_000;
-	/** 預設每 tick 展開節點配額(第 3 期單執行緒實測約 85 節點/ms，500 節點 P50 ≈ 4.6ms、P95 < 10ms，無需移至背景執行緒)。 */
+	/** 預設每 tick 展開節點配額(實測調校：{@code NavExperimentsTest} 單執行緒約 85 節點/ms，500 節點 P50 ≈ 4.6ms、P95 &lt; 10ms，留在主執行緒算)。 */
 	public static final int DEFAULT_PER_TICK_QUOTA = 500;
-	/** 第一階段繞路上限：直線估計倍率(第 3 期 D16 實驗 1 定案：4x+1500 保住 350 格暢通礦道且封閉洞穴 130 節點即切第二階段)。 */
+	/** 第一階段繞路上限：直線估計倍率(實測調校：{@code NavExperimentsTest} 用 4x+1500 時 350 格暢通礦道仍走既有通道，封閉洞穴 130 節點就切第二階段)。 */
 	public static final double DEFAULT_DETOUR_MULTIPLIER = 4.0;
-	/** 第一階段繞路上限：固定寬容值(tick，第 3 期 D16 實驗 1 定案，約等同 350–400 格暢通礦道)。 */
+	/** 第一階段繞路上限：固定寬容值(tick；實測調校，同上一項，約等同 350–400 格暢通礦道)。 */
 	public static final double DEFAULT_DETOUR_SLACK_TICKS = 1500.0;
-	/** 局部修整限於露天(第 3 期 D16 實驗 2 定案：以保住室內矮牆與建築結構為先，避免室內誤拆；露天含樹冠下因使用 MOTION_BLOCKING_NO_LEAVES)。 */
+	/** 局部修整限於露天(設計取捨：以保住室內矮牆與建築結構為先，避免室內誤拆；樹冠下也算露天，因為高度圖用 MOTION_BLOCKING_NO_LEAVES)。 */
 	public static final boolean DEFAULT_LOCAL_SHAPING_OPEN_SKY = true;
 	/** 同一座標最多保留的 Pareto 材料候選數(防高材料數造成記憶體膨脹)。 */
 	public static final int DEFAULT_MAX_CANDIDATES_PER_CELL = 16;

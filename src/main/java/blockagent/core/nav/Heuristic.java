@@ -2,7 +2,7 @@ package blockagent.core.nav;
 
 /**
  * 以 tick 計的可容許(admissible)啟發式下界：對所有 {@link Goal} 型別回傳不大於實際最小成本的估計值，
- * 達標格一律為 0；證明不了下界時回傳 0。往下移動以原版自由落體表({@link NavCosts#fallTicks})計算。
+ * 達標格(含 {@link ActionRules#reaches} 認定的低地板站位)一律為 0；證明不了下界時回傳 0。往下移動用 {@link NavCosts#descentLowerBoundTicks}(逐階走下與自由落體取小)。
  */
 public final class Heuristic {
 	private Heuristic() {
@@ -42,10 +42,10 @@ public final class Heuristic {
 		return (max + (NavCosts.DIAGONAL_FACTOR - 1.0) * min) * hRate;
 	}
 
-	/** 從 y 到 gy 的垂直移動時間下界(往上用最小額外上坡下界，往下用自由落體時間)。 */
+	/** 從 y 到 gy 的垂直移動時間下界(往上用最小額外上坡下界，往下用逐階走下與自由落體取小)。 */
 	private static double verticalTicks(int y, int gy) {
-		if (gy > y) return (gy - y) * NavCosts.HEURISTIC_UP_EXTRA_PER_BLOCK;
-		if (y > gy) return NavCosts.fallTicks(y - gy);
+		if (gy > y) return NavCosts.ascentLowerBoundTicks(gy - y);
+		if (y > gy) return NavCosts.descentLowerBoundTicks(y - gy);
 		return 0.0;
 	}
 
@@ -64,8 +64,8 @@ public final class Heuristic {
 			if (dx * dx + dy * dy + dz * dz <= (long) range * range) return 0.0;
 			double horiz = Math.max(0.0, Math.hypot(dx, dz) - range);
 			double vert = 0.0;
-			if (y < gy - range) vert = ((gy - range) - y) * NavCosts.HEURISTIC_UP_EXTRA_PER_BLOCK;
-			else if (y > gy + range) vert = NavCosts.fallTicks(y - (gy + range));
+			if (y < gy - range) vert = NavCosts.ascentLowerBoundTicks((gy - range) - y);
+			else if (y > gy + range) vert = NavCosts.descentLowerBoundTicks(y - (gy + range));
 			return horiz * hRate + vert;
 		}
 	}
@@ -73,7 +73,7 @@ public final class Heuristic {
 	private static final class BesideH implements Prepared {
 		private final int gx, gy, gz;
 		private final double hRate;
-		// Goal.Beside 定義的所有合法達標格(10 個)
+		// Goal.Beside 定義的所有合法達標格(12 個)
 		private final int[][] targets;
 
 		BesideH(int gx, int gy, int gz, double hRate) {
@@ -180,8 +180,8 @@ public final class Heuristic {
 			int dx = x < minX ? minX - x : (x > maxX ? x - maxX : 0);
 			int dz = z < minZ ? minZ - z : (z > maxZ ? z - maxZ : 0);
 			double vert = 0.0;
-			if (y < minY) vert = (minY - y) * NavCosts.HEURISTIC_UP_EXTRA_PER_BLOCK;
-			else if (y > maxY) vert = NavCosts.fallTicks(y - maxY);
+			if (y < minY) vert = NavCosts.ascentLowerBoundTicks(minY - y);
+			else if (y > maxY) vert = NavCosts.descentLowerBoundTicks(y - maxY);
 			return octileTicks(dx, dz, hRate) + vert;
 		}
 

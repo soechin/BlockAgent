@@ -4,6 +4,9 @@ package blockagent.core.nav;
  * 尋路動作的契約清單：每種走法歸屬三類之一，並明確宣告是否要挖/放、是否用手、
  * 途中能否安全中斷、以及執行逾時上限(tick)。搜尋展開、採用前重查、執行器與 {@code handsFree}/{@code canReroute}
  * 全部讀這張表。
+ *
+ * <p>逾時上限是設計取捨：取這個動作正常耗時的好幾倍(平走一格約 4 tick 給 30；要挖的動作照最慢的可挖方塊加上換工具)，
+ * 只用來發現卡住，超過就加短暫懲罰重算。各值沒有對照實際耗時分布量過(未驗證)。
  */
 public enum MoveKind {
 	// ---- 第一類：利用既有通道(一、二階段皆可用) ----
@@ -35,7 +38,7 @@ public enum MoveKind {
 	PILLAR_UP(Category.NEW_PASSAGE, false, true, true, false, true, 140),
 	BRIDGE(Category.NEW_PASSAGE, false, true, true, false, true, 140);
 
-	/** 三類動作分層(R93 D16)。 */
+	/** 三類動作分層。 */
 	public enum Category {
 		/** 利用既有通道：平走、斜走、上下台階、墜落、游泳、攀爬、過門。 */
 		EXISTING,

@@ -37,6 +37,14 @@ public final class NavCosts {
 	public static final double AUTO_STEP_EXTRA_TICKS = 0.5;
 	/** 啟發式估計每上升一格的嚴格下界(對應 {@link #AUTO_STEP_EXTRA_TICKS}，同時小於攀爬與起跳成本)。 */
 	public static final double HEURISTIC_UP_EXTRA_PER_BLOCK = AUTO_STEP_EXTRA_TICKS;
+
+	/**
+	 * 往上 {@code blocks} 格在水平成本之外至少要多花的 tick。少算一格：目標格正下方若是低地板，
+	 * 站在低地板那一格就算到了({@link ActionRules#reaches})，實際要爬的格數可能少一格。
+	 */
+	public static double ascentLowerBoundTicks(int blocks) {
+		return blocks <= 1 ? 0.0 : (blocks - 1) * HEURISTIC_UP_EXTRA_PER_BLOCK;
+	}
 	/** 跳上一格全高台階的額外時間(物理推導：起跳到越過 1.0 格需 3 tick、落地約 5–6 tick，取 4.0 tick 加水平成本)。 */
 	public static final double JUMP_UP_EXTRA_TICKS = 4.0;
 	/** 走下一格台階的額外時間(物理推導：墜落 1 格約 4.5 tick，連同水平步進加 1.5 tick)。 */
@@ -46,6 +54,12 @@ public final class NavCosts {
 	public static final double SWIM_ONE_BLOCK_TICKS = 9.1;
 	/** 從水裡跳上岸邊格的成本(物理推導：{@code jumpOutOfFluid} 垂直速度 0.3 需對準上岸，約 11 tick)。 */
 	public static final double EXIT_WATER_TICKS = 11.0;
+	/** 落進水裡多算的時間(未驗證的估計：入水後減速、浮回水面再開始游)。 */
+	public static final double WATER_ENTRY_EXTRA_TICKS = 2.0;
+	/** 從水裡往上跳一格上岸比同高度上岸多算的時間(未驗證的估計：多一次出水跳躍)。 */
+	public static final double EXIT_WATER_JUMP_EXTRA_TICKS = 2.0;
+	/** 從平台橫向踏上沒有地板的梯子或藤蔓多算的時間(未驗證的估計：貼上去抓穩才開始爬)。 */
+	public static final double GRAB_CLIMB_EXTRA_TICKS = 2.0;
 	/** 梯子/藤蔓往上爬一格(26.3 {@code LivingEntity.travelInAir} 爬升速度 0.2 格/tick → 5.0 tick/格)。 */
 	public static final double CLIMB_UP_TICKS = 5.0;
 	/** 梯子/藤蔓往下爬一格(26.3 {@code LivingEntity.handleOnClimbable} 下滑上限 0.15 格/tick → 6.67 tick/格)。 */
@@ -61,7 +75,7 @@ public final class NavCosts {
 
 	/**
 	 * 破塊額外加價(沿用 Baritone 現行設定 {@code BaritoneNav.BLOCK_BREAK_ADDITIONAL_PENALTY = 65.0}，
-	 * 約等同平走 14 格、衝刺 18 格；第 3 期實驗後依需要再校)。
+	 * 約等同平走 14 格、衝刺 18 格)。
 	 */
 	public static final double BREAK_PENALTY_TICKS = 65.0;
 	/**
@@ -106,12 +120,22 @@ public final class NavCosts {
 
 	/**
 	 * 從靜止開始自由落體掉落 {@code blocks} 格所需的精確 tick 數(凹函數且過原點，
-	 * 滿足次可加性 {@code fallTicks(a+b) <= fallTicks(a) + fallTicks(b)}，供啟發式與墜落成本共用)。
+	 * 滿足次可加性 {@code fallTicks(a+b) <= fallTicks(a) + fallTicks(b)}，供墜落成本與 {@link #descentLowerBoundTicks} 共用)。
 	 */
 	public static double fallTicks(int blocks) {
 		if (blocks <= 0) return 0.0;
 		if (blocks <= FALL_TABLE_MAX) return FALL_TICKS[blocks];
 		return FALL_TICKS[FALL_TABLE_MAX] + (blocks - FALL_TABLE_MAX) / TERMINAL_FALL_SPEED;
+	}
+
+	/**
+	 * 往下 {@code blocks} 格在水平成本之外至少要多花的 tick：逐階走下(每階 {@link #STEP_DOWN_EXTRA_TICKS})與
+	 * 自由落體({@link #fallTicks})兩者取小。往下的動作裡這兩種的垂直成本最低(爬梯、下潛、往下挖都更貴)；
+	 * 兩者都是過原點的凹函數，取小之後仍然次可加，啟發式用它才不會高估。
+	 */
+	public static double descentLowerBoundTicks(int blocks) {
+		if (blocks <= 0) return 0.0;
+		return Math.min(blocks * STEP_DOWN_EXTRA_TICKS, fallTicks(blocks));
 	}
 
 	/** 依是否允許衝刺回傳平走一格的基準 tick 成本。 */

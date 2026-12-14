@@ -199,6 +199,10 @@ flowchart TD
 - **算路時要避開什麼**是 `game/nav/PathPolicy`：`Agent.pathPolicy` 把走路的要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份，導航每次出發前與每 tick 結尾自己換上最新的，任務與反射改了要求不用通知它。AI 沒在執行時它是 null，導航與 Mixin 都不介入。
 - **尋路執行緒讀到的東西**：`PathPolicy` 裡的清單與對照表不可變。`breaks`(`RuleGuard.canPathBreak`)與 `noScaffold` 兩個判斷會在尋路執行緒被呼叫：任務標的格子由合成當下那一份 `WorkSite` 回答，不讀任務的欄位，也不呼叫 `TaskPolicy` 的判斷式；`breaks` 另外讀所有權帳本(執行緒安全)與目前世界的傳送門框。
 - **引擎**：導航介面是 `game/nav/Nav`(`kit.nav`)，需要導航多回答一件事時加在介面上。Baritone 的實作(`BaritoneNav`)、目標轉換與強制設定(`BaritoneNav.sync`)只在 `game/nav/baritone`；其他地方不引用 `baritone.*`(測試守住)，也不直接呼叫 `kit.nav.go`、`stop`、`busy`。不分是誰的 `Walks.release`、`Walks.any` 只給換人接手與停下一切的進入點用。尋路必守的限制見 [SPEC.md](SPEC.md) §1。
+- **自寫引擎**(`-Dblockagent.nav=own`，預設是 Baritone)：搜尋、動作規則與成本在 `core/nav`，不引用 Minecraft；格子分類(`CellClassifier`)、每次搜尋的視窗(`NavWindow`)、執行器(`OwnNav` 與各動作的驅動)、失敗傾印(`NavTrace`)在 `game/nav`。
+  - 站位算在哪一格只有一個定義：`Cell.lowFloor`(半磚、地毯這類低地板，站位是它自己那一格)與 `Cell.floorBelowFeet`(其餘可站的方塊，站位是它上面那一格)。`ActionRules.standSurfaceY`、`OwnNav.feet` 與驅動用的 `NavWindow.liveStandSurfaceY` 都照它，不另寫高度門檻。
+  - 到了沒有問 `ActionRules.reaches`：站在低地板上時，目標寫的是低地板那格或它上面那格都算。
+  - 成本與估計值的常數在 `NavCosts`，搜尋預算與繞路上限在 `SearchConfig`，各動作的逾時與類別在 `MoveKind`。
 
 ### 4.8 地形、生存與卡住
 

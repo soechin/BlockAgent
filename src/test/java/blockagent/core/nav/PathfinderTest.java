@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R93 第 2 期合成地形測試：涵蓋 REVIEW.md 列出的全部 6 組反例、三類動作、材料狀態、
+ * 合成地形測試：涵蓋尋路器的 6 組反例、三類動作、材料狀態、
  * 決定性分次推進、傾印重播、目標端預檢、規則零違反與 Dijkstra 精確對照。
  */
 class PathfinderTest {
@@ -352,7 +352,17 @@ class PathfinderTest {
 		SearchConfig cfg = SearchConfig.defaults().withGoalVersion(77L);
 		SearchResult orig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
 
-		String json = SearchDump.dumpBox(g, -1, -1, -1, 9, 4, 5, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg, orig);
+		SearchDump.RecordedGrid recorded = new SearchDump.RecordedGrid();
+		for (int x = -1; x <= 9; x++) {
+			for (int y = -1; y <= 4; y++) {
+				for (int z = -1; z <= 5; z++) {
+					recorded.put(x, y, z, g.cell(x, y, z), g.canBreak(x, y, z), g.canPlace(x, y, z),
+						g.dangerMultiplier(x, y, z), g.transientPenalty(x, y, z));
+				}
+			}
+		}
+		String json = SearchDump.toJson(new SearchDump.Snapshot(cfg.goalVersion(), 0, 1, 0, goal,
+			PathRules.FREE.walkOnly(), 0, cfg, recorded, orig.status().name(), orig.stats().expandedNodes()));
 		SearchDump.Snapshot snap = SearchDump.fromJson(json);
 		SearchResult replayed = snap.replay();
 
@@ -464,5 +474,168 @@ class PathfinderTest {
 		SearchResult none = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, impossible);
 		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, none.status());
 		assertTrue(none.steps().isEmpty());
+	}
+	// ---- 目標在未載入範圍：走到載入邊界，不因預算用完而放棄 ----
+
+	@Test
+	void farGoalBeyondLoadedAreaWalksToBoundaryInsteadOfExhaustingBudget() {
+		// 已載入 61×61 的平地，其餘全部未載入；目標在東邊 300 格外
+		SyntheticGrid g = new SyntheticGrid().defaultCell(Cell.UNLOADED);
+		g.fill(-30, -3, -30, 30, 0, 30, Cell.solid(15.0, true, true));
+		g.fill(-30, 1, -30, 30, 4, 30, Cell.AIR);
+		Goal goal = new Goal.Block(300, 1, 0);
+		PathRules walkOnly = PathRules.FREE.walkOnly();
+
+		// 預算比已載入的範圍小：要回走到邊界的部分路徑
+		SearchResult tight = Pathfinder.find(g, 0, 1, 0, goal, walkOnly, 0, SearchConfig.defaults().withBudget(400, 400));
+		assertEquals(SearchResult.Status.PARTIAL, tight.status(), "碰過未載入邊界後預算用完，應走到邊界再接著算");
+		PathStep tightLast = tight.steps().get(tight.steps().size() - 1);
+		assertTrue(tightLast.toX() >= 29, "部分路徑應朝目標走到東邊的載入邊界：" + tightLast);
+
+		// 預算充足：邊界候選確定之後就收斂，不把整片已載入的地形搜完
+		SearchResult roomy = Pathfinder.find(g, 0, 1, 0, goal, walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.PARTIAL, roomy.status());
+		PathStep roomyLast = roomy.steps().get(roomy.steps().size() - 1);
+		assertEquals(30, roomyLast.toX());
+		assertTrue(roomy.stats().expandedNodes() < 200,
+			"目標整個在未載入範圍時不該搜完 3,721 格平地，expanded=" + roomy.stats().expandedNodes());
+	}
+
+	@Test
+	void budgetExhaustedDoesNotWalkToBoundaryFartherFromGoal() {
+		// U 型牆包住起點，目標在東邊(已載入)；未載入的邊界在背對目標的西邊
+		SyntheticGrid g = new SyntheticGrid().floor(-15, -10, 15, 10, 0);
+		g.fill(3, 1, -4, 3, 3, 4, Cell.solid(15.0, true, true));
+		g.fill(-7, 1, -4, 3, 3, -4, Cell.solid(15.0, true, true));
+		g.fill(-7, 1, 4, 3, 3, 4, Cell.solid(15.0, true, true));
+		for (int z = -10; z <= 10; z++) g.unloadColumn(-5, z, -1, 4);
+
+		SearchResult tiny = Pathfinder.find(g, 0, 1, 0, new Goal.Block(10, 1, 0), PathRules.FREE.walkOnly(), 0,
+			SearchConfig.defaults().withBudget(45, 45));
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tiny.status(),
+			"預算用完時，比起點離目標更遠的邊界不值得走過去");
+		assertTrue(tiny.steps().isEmpty());
+	}
+
+	// ---- 無路之後的診斷搜尋照每次呼叫的配額分次推進 ----
+
+	@Test
+	void noPathDiagnosticsAdvanceWithinPerCallQuota() {
+		SyntheticGrid g = new SyntheticGrid().floor(-2, -3, 6, 3, 0);
+		Cell bedrock = Cell.solid(Double.POSITIVE_INFINITY, false, false);
+		g.fill(-2, 1, -3, 6, 3, -3, bedrock);
+		g.fill(-2, 1, 3, 6, 3, 3, bedrock);
+		g.fill(-2, 1, -3, -2, 3, 3, bedrock);
+		g.fill(6, 1, -3, 6, 3, 3, bedrock);
+		g.fill(-2, 3, -3, 6, 3, 3, bedrock);
+		g.fill(2, 1, -2, 2, 2, 2, Cell.solid(15.0, true, false));
+		Goal goal = new Goal.Block(4, 1, 0);
+		SearchConfig noDig = SearchConfig.defaults().withDrivers(WALK_AND_DOOR_DRIVERS);
+
+		SearchResult oneShot = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, noDig);
+		assertEquals(SearchResult.Status.MISSING_DRIVER, oneShot.status());
+		int mainNodes = oneShot.stats().expandedNodes();
+		int diagnosticNodes = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16,
+			noDig.withDrivers(EnumSet.allOf(MoveKind.class)).withDiagnosticRelaxation(false).withPartial(false, false, null))
+			.stats().expandedNodes();
+		assertTrue(diagnosticNodes > 0);
+
+		int quota = 3;
+		Pathfinder.Session session = Pathfinder.start(g, 0, 1, 0, goal, PathRules.FREE, 16, noDig);
+		int calls = 0;
+		while (!session.isDone()) {
+			session.step(quota);
+			calls++;
+			assertTrue(calls < 10_000, "搜尋沒有收斂");
+		}
+		assertEquals(SearchResult.Status.MISSING_DRIVER, session.result().status());
+		assertEquals(oneShot.missingDrivers(), session.result().missingDrivers());
+		assertTrue(calls * quota >= mainNodes + diagnosticNodes,
+			"診斷搜尋的節點也要算在每次呼叫的配額裡：calls=" + calls + " main=" + mainNodes + " diagnostic=" + diagnosticNodes);
+	}
+
+	// ---- 往下挖：腳下那格底下是空腔時，終點是實際落到的那一格 ----
+
+	@Test
+	void digDownOverCavityEndsAtActualLandingCell() {
+		// 站在單一方塊上，四周兩格高的基岩擋住；腳下方塊底下懸空 2 格才是地板
+		SyntheticGrid g = new SyntheticGrid();
+		g.stone(0, 0, 0);
+		for (int[] d : ActionRules.CARDINALS) {
+			g.bedrock(d[0], 1, d[1]).bedrock(d[0], 2, d[1]);
+		}
+		g.floor(-2, -2, 2, 2, -3);
+
+		SearchConfig cfg = SearchConfig.defaults();
+		SearchResult res = Pathfinder.find(g, 0, 1, 0, new Goal.Block(0, -2, 0), PathRules.FREE, 0, cfg);
+		assertEquals(SearchResult.Status.REACHED, res.status());
+		assertEquals(1, res.steps().size());
+		PathStep dig = res.steps().get(0);
+		assertEquals(MoveKind.DIG_DOWN, dig.kind());
+		assertEquals(List.of(0, -2, 0), List.of(dig.toX(), dig.toY(), dig.toZ()), "終點應是挖穿後落到的地板上一格");
+		assertTrue(PathValidator.isValid(g, res.steps(), PathRules.FREE, cfg, 0), "採用前重查應接受這一步");
+
+		// 底下的落差超過摔落上限(3 格)就不往下挖
+		SyntheticGrid deep = new SyntheticGrid();
+		deep.stone(0, 0, 0);
+		for (int[] d : ActionRules.CARDINALS) {
+			deep.bedrock(d[0], 1, d[1]).bedrock(d[0], 2, d[1]);
+		}
+		deep.floor(-2, -2, 2, 2, -6);
+		SearchResult tooDeep = Pathfinder.find(deep, 0, 1, 0, new Goal.Block(0, -5, 0), PathRules.FREE, 0, cfg);
+		assertFalse(tooDeep.isReached(), "落差 6 格超過摔落上限，不得往下挖");
+	}
+
+	// ---- 啟發式在下坡不得高估：階梯逐階走下比自由落體便宜 ----
+
+	@Test
+	void heuristicStaysAdmissibleOnDescendingStairsWithSideDrops() {
+		PathRules walkOnly = PathRules.FREE.walkOnly();
+		SearchConfig cfg = SearchConfig.defaults()
+			.withDetourCap(false, 1.0, Double.POSITIVE_INFINITY)
+			.withDiagnosticRelaxation(false);
+		for (int depth = 1; depth <= 8; depth++) {
+			// 沿 +x 逐階往下的階梯(每階一格)，階梯兩側是 y=-1 的平地，可以從階梯側邊跳下去
+			SyntheticGrid g = new SyntheticGrid().floor(-2, -3, depth + 3, 3, -1);
+			for (int i = 0; i < depth; i++) {
+				for (int y = 0; y <= depth - i - 1; y++) g.stone(i, y, 0);
+			}
+			Goal goal = new Goal.Block(depth, 0, 1);
+			SearchResult astar = Pathfinder.find(g, 0, depth, 0, goal, walkOnly, 0, cfg);
+			SearchResult exact = Pathfinder.dijkstra(g, 0, depth, 0, goal, walkOnly, 0, cfg, false);
+			assertTrue(astar.isReached() && exact.isReached(), "depth=" + depth);
+			assertEquals(exact.totalCost(), astar.totalCost(), 1e-6, "下坡不得因估計值高估而選到較貴的路(depth=" + depth + ")");
+			assertTrue(Heuristic.estimate(goal, 0, depth, 0, true) <= exact.totalCost() + 1e-9,
+				"起點的估計值不得高於實際最低成本(depth=" + depth + ")");
+		}
+	}
+
+	// ---- 低地板：站位只有低地板那一格，目標寫它上面那格也算到了 ----
+
+	@Test
+	void lowFloorIsOneStandingNodeAndSatisfiesGoalWrittenAboveIt() {
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 6, 0, 0);
+		g.bottomSlab(5, 1, 0);
+		assertEquals(1.5, ActionRules.standSurfaceY(g, 5, 1, 0), 1e-9);
+		assertTrue(Double.isNaN(ActionRules.standSurfaceY(g, 5, 2, 0)), "半磚上面那一格本身不是站位");
+
+		PathRules walkOnly = PathRules.FREE.walkOnly();
+		SearchResult above = Pathfinder.find(g, 0, 1, 0, new Goal.Block(5, 2, 0), walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, above.status(), "目標寫在半磚上面那格時，站上半磚就算到了");
+		PathStep last = above.steps().get(above.steps().size() - 1);
+		assertEquals(List.of(5, 1, 0), List.of(last.toX(), last.toY(), last.toZ()));
+
+		SearchResult inside = Pathfinder.find(g, 0, 1, 0, new Goal.Block(5, 1, 0), walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, inside.status());
+		assertEquals(above.totalCost(), inside.totalCost(), 1e-9);
+
+		// 從高處落在半磚上：落點是半磚那一格
+		SyntheticGrid drop = new SyntheticGrid().floor(-1, -1, 3, 1, -1);
+		for (int y = 0; y <= 2; y++) drop.stone(0, y, 0);
+		drop.bottomSlab(1, 0, 0);
+		SearchResult fall = Pathfinder.find(drop, 0, 3, 0, new Goal.Block(1, 0, 0), walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, fall.status());
+		assertEquals(1, fall.steps().size());
+		assertEquals(MoveKind.FALL, fall.steps().get(0).kind());
 	}
 }

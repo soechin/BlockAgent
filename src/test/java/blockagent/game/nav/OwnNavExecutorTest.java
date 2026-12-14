@@ -5,6 +5,8 @@ import blockagent.core.body.Channel;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.SearchDump;
+import blockagent.core.nav.SearchResult;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Moves;
@@ -30,6 +32,11 @@ import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +44,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R93 第 4 期離線執行器驗證(共用 {@link FakeClient} 真實原版碰撞與 {@code FakeWalking} 按鍵物理)：
+ * 離線執行器驗證(共用 {@link FakeClient} 真實原版碰撞與 {@code FakeWalking} 按鍵物理)：
  * 涵蓋基本移動、斜走牆角、上下台階、墜落、低天花板樓梯、偏離中線過門、木門/柵欄門/壓力板、
  * 邊吃邊走遇門搶佔、暫停中確認不重送、任務/反射身分、導航瞄準不取消自己的路、
  * 每兩 tick 亂轉視角、Walk 帶原因結果與 WalkTo 立即結案、實體阻擋短暫懲罰與 Task.start 守衛。
@@ -64,12 +72,15 @@ class OwnNavExecutorTest {
 			new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
 				List.of(), Map.of(), List.of(), false));
 		boolean userLooking;
-		final NavTrace trace = new NavTrace(null);
 		final OwnNav nav;
 		final Walks walks;
 		int preemptions;
 
 		Rig() {
+			this(new NavTrace(null));
+		}
+
+		Rig(NavTrace trace) {
 			this.nav = new OwnNav(policyRef::get, () -> userLooking, () -> h.tick,
 				h.kit.claims, h.kit.body, h.kit.hands, h.kit.guard, h.kit.tracker,
 				h.kit.log, _ -> false, _ -> {}, trace);
@@ -158,7 +169,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(300);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase4-basic] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-basic] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應順利完成平走+上台階+墜落+斜走：" + out);
@@ -193,7 +204,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(200);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase4-stairs] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-stairs] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "低天花板樓梯應不拆頂順利走上：" + out);
@@ -237,7 +248,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(260);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase4-doors] ticks=%d pos=(%.2f,%.2f,%.2f) sent=%s out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-doors] ticks=%d pos=(%.2f,%.2f,%.2f) sent=%s out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.sent, out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應偏離中線仍穿過開著的門、開關著的木門與柵欄門：" + out);
@@ -658,7 +669,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(5, 64, 1));
 			int ticks = r.runUntilDone(260);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase4-entity] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-entity] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "實體堵死近門後應以短暫懲罰重算繞走另一通道：" + out);
@@ -683,7 +694,7 @@ class OwnNavExecutorTest {
 		}
 	}
 
-	// ---- 第 5 期：游泳、上岸、梯子與藤蔓 ----
+	// ---- 游泳、上岸、梯子與藤蔓 ----
 
 	@Test
 	void swimAcrossDeepPoolAndExitOntoHigherBank() {
@@ -705,7 +716,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(300);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-swim-bank] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-swim-bank] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應游過深水池並跳上高一格岸邊：" + out);
@@ -728,7 +739,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(200);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-shallow] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-shallow] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應從淺水直接走上同高度乾地：" + out);
@@ -787,7 +798,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(260);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-ladder-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-ladder-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應爬上 5 格梯子並踏上頂部平台：" + out);
@@ -818,7 +829,7 @@ class OwnNavExecutorTest {
 
 			int ticks = r.runUntilDone(260);
 			NavOutcome out = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-ladder-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-ladder-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.player.getHealth(), out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應沿 5 格梯子安全爬下到地面：" + out);
@@ -850,7 +861,7 @@ class OwnNavExecutorTest {
 
 			int upTicks = r.runUntilDone(260);
 			NavOutcome upOut = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-vine-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-vine-up] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				upTicks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), upOut);
 			assertNotNull(upOut);
 			assertEquals(NavOutcome.Reason.ARRIVED, upOut.reason(), "應沿藤蔓爬上頂部平台：" + upOut);
@@ -860,12 +871,166 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(0, 64, 0));
 			int downTicks = r.runUntilDone(260);
 			NavOutcome downOut = walk.outcome();
-			System.out.printf(Locale.ROOT, "[phase5-vine-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
+			System.out.printf(Locale.ROOT, "[nav-vine-down] ticks=%d pos=(%.2f,%.2f,%.2f) hp=%.1f out=%s%n",
 				downTicks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.player.getHealth(), downOut);
 			assertNotNull(downOut);
 			assertEquals(NavOutcome.Reason.ARRIVED, downOut.reason(), "應沿藤蔓安全爬下地面：" + downOut);
 			assertEquals(new BlockPos(0, 64, 0), r.nav.feet());
 			assertEquals(hpBefore, r.fc.player.getHealth(), "沿藤蔓爬下不應受摔落傷害");
+		}
+	}
+	// ---- 起點不是可站格：站在方塊邊緣、人在半空、踩在比半格高的方塊上 ----
+
+	@Test
+	void startsFromBlockEdgeWhereCenterHangsOverTheDrop() {
+		try (Rig r = new Rig()) {
+			// x < 1 沒有地板；人的中心在 x=0 那一格(懸空)，碰撞箱還踩著 x=1 的方塊
+			r.fc.floor(1, -2, 8, 2, 63, Blocks.STONE);
+			r.fc.standAt(0.8, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 64, 0));
+
+			r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "站在方塊邊緣起步應從踩著的那一格算路：" + out);
+			assertEquals(new BlockPos(6, 64, 0), r.nav.feet());
+		}
+	}
+
+	@Test
+	void goalSetWhileFallingWaitsForLandingThenWalks() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 8, 2, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 67.0, 0.5);
+			r.fc.player.setOnGround(false);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 64, 0));
+			assertNull(walk.outcome(), "人在半空時設目標不該立刻回報無路");
+
+			r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "落地之後應照常算路走到：" + out);
+		}
+	}
+
+	@Test
+	void startsOnTallPartialBlockAndArrivesAtGoalWrittenAboveSlab() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 8, 2, 63, Blocks.STONE);
+			// 切石機頂面 0.5625 格：站在上面時站位算在它上面那一格
+			r.fc.block(new BlockPos(0, 64, 0), Blocks.STONECUTTER);
+			r.fc.block(new BlockPos(6, 64, 0), Blocks.STONE_SLAB);
+			r.fc.standAt(0.5, 64.5625, 0.5);
+			assertEquals(new BlockPos(0, 65, 0), r.nav.feet());
+			assertFalse(r.nav.feetInFloor(r.fc.mc.level, new BlockPos(0, 64, 0)));
+			assertTrue(r.nav.feetInFloor(r.fc.mc.level, new BlockPos(6, 64, 0)));
+
+			// 目標寫的是半磚上面那一格(呼叫端挑落腳格常用「方塊的上面那格」)
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 65, 0));
+			r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應從切石機上走下來並站上半磚：" + out);
+			assertEquals(new BlockPos(6, 64, 0), r.nav.feet(), "站在半磚上時站位算在半磚那一格");
+		}
+	}
+
+	// ---- 從平台橫向踏上底下懸空的梯子 ----
+
+	@Test
+	void stepsFromPlatformOntoLadderWithNoFloorBelowAndClimbs() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			// 中層平台 x=0..2(腳在 y=67)；塔牆 x=4..7、y=64..70；梯子貼在 x=3、y=67..70，最底下那格底下是空的
+			for (int x = 0; x <= 2; x++) {
+				for (int z = -1; z <= 1; z++) r.fc.block(new BlockPos(x, 66, z), Blocks.STONE);
+			}
+			for (int x = 4; x <= 7; x++) {
+				for (int y = 64; y <= 70; y++) {
+					for (int z = -1; z <= 1; z++) r.fc.block(new BlockPos(x, y, z), Blocks.STONE);
+				}
+			}
+			BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST);
+			for (int y = 67; y <= 70; y++) r.fc.block(new BlockPos(3, y, 0), ladder);
+
+			r.fc.standAt(0.5, 67.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 71, 0));
+
+			r.runUntilDone(300);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out, "踏上懸空的梯子不該一直重算");
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應踏上梯子爬到塔頂：" + out);
+			assertEquals(new BlockPos(6, 71, 0), r.nav.feet());
+		}
+	}
+
+	// ---- 一直被推離路線：重算有上限 ----
+
+	@Test
+	void beingMovedOffRouteEveryTimeEndsWithPathInvalidatedInsteadOfReplanningForever() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -12, 30, 12, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(28, 64, 0));
+
+			// 每次路線開始走就把人搬到 8 格外：永遠偏離路線，沒有任何一步走得完
+			boolean north = true;
+			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				if (r.nav.hasRoute()) {
+					r.fc.standAt(0.5, 64.0, north ? 8.5 : -8.5);
+					north = !north;
+				}
+			}
+			NavOutcome out = walk.outcome();
+			assertNotNull(out, "連續重算應該有上限");
+			assertEquals(NavOutcome.Reason.PATH_INVALIDATED, out.reason(), out.toString());
+			assertTrue(out.detail().contains("replan_limit:off_path"), out.toString());
+		}
+	}
+
+	// ---- 失敗傾印：只記搜尋讀過的格子，離線重播結果與遊戲裡一致 ----
+
+	@Test
+	void searchFailureDumpReplaysToSameResult(@TempDir Path dir) throws IOException {
+		try (Rig r = new Rig(new NavTrace(dir, Runnable::run))) {
+			r.fc.floor(-1, -1, 5, 5, 60, Blocks.BEDROCK);
+			for (int x = 0; x <= 4; x++) {
+				for (int z = 0; z <= 4; z++) {
+					boolean wall = x == 0 || x == 4 || z == 0 || z == 4;
+					for (int y = 61; y <= 65; y++) {
+						if (wall) r.fc.block(new BlockPos(x, y, z), Blocks.BEDROCK);
+						else if (y <= 62) r.fc.block(new BlockPos(x, y, z), Blocks.WATER);
+					}
+				}
+			}
+			r.fc.floor(7, 0, 10, 4, 65, Blocks.STONE);
+			r.fc.standAt(2.5, 62.0, 2.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(8, 66, 2));
+			r.runUntilDone(60);
+			assertEquals(NavOutcome.Reason.NO_PATH, walk.outcome().reason());
+
+			List<Path> files;
+			try (Stream<Path> listed = Files.list(dir)) {
+				files = listed.toList();
+			}
+			List<Path> searches = files.stream().filter(f -> f.getFileName().toString().endsWith(".search.json")).toList();
+			assertEquals(1, searches.size(), files.toString());
+			assertEquals(2, files.size(), "一次失敗是搜尋傾印加逐 tick 紀錄兩個檔：" + files);
+
+			SearchDump.Snapshot snapshot = SearchDump.fromJson(Files.readString(searches.get(0)));
+			assertTrue(snapshot.grid().entries().size() < 2_000,
+				"只記搜尋讀過的格子，cells=" + snapshot.grid().entries().size());
+			SearchResult replayed = snapshot.replay();
+			assertEquals(SearchResult.Status.NO_PATH, replayed.status());
+			assertEquals(snapshot.expectedStatus(), replayed.status().name());
+			assertEquals(snapshot.expectedExpanded(), replayed.stats().expandedNodes(), "離線重播展開的節點數應與遊戲裡相同");
 		}
 	}
 }

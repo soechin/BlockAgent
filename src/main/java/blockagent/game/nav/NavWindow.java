@@ -1,9 +1,11 @@
 package blockagent.game.nav;
 
+import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathStep;
+import blockagent.core.nav.SearchDump;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.scan.DangerZones;
@@ -28,8 +30,11 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 單次搜尋專用的分區快取視窗：實作 {@link NavGrid}，第一次讀到某個 16×16×16 區段內的格子時
@@ -43,6 +48,8 @@ public final class NavWindow implements NavGrid {
 	private static final double PLAYER_EYE_HEIGHT = 1.62;
 	/** 逃出龍息雲時雲內落腳格的成本倍數(SPEC §7.1)。 */
 	private static final double ESCAPING_BREATH_MULT = 10.0;
+	/** 一個 16³ 區段的格子數。 */
+	private static final int SECTION_CELLS = 16 * 16 * 16;
 	/** 頭頂有遮蔽的純空氣快取實例(避免重複配置)。 */
 	private static final Cell AIR_COVERED = Cell.AIR.withOpenSky(false);
 
@@ -71,14 +78,59 @@ public final class NavWindow implements NavGrid {
 		this.maxY = level.getMaxY();
 	}
 
-	/** 這個視窗目前已分類快取的區段數(供第 3 期記憶體與建立成本量測)。 */
+	/** 這個視窗目前已分類快取的區段數(量記憶體與建立成本用)。 */
 	public int cachedSectionCount() {
 		return sections.size();
 	}
 
-	/** 這個視窗目前已分類快取的格子數(供第 3 期量測)。 */
+	/** 這個視窗目前已分類快取的格子數(量記憶體與建立成本用)。 */
 	public int cachedCellCount() {
 		return cachedCellCount;
+	}
+
+	/**
+	 * 這個視窗到目前為止讀過的格子(一次搜尋實際用到的輸入)。在主執行緒呼叫，只複製參考與查鐵門開關；
+	 * 回傳的供給器不再碰世界，可以拿到別的執行緒轉成 {@link SearchDump.RecordedGrid}。
+	 */
+	Supplier<SearchDump.RecordedGrid> snapshotReadCells() {
+		List<SectionCache> owners = new ArrayList<>(sections.size());
+		List<Entry[]> copies = new ArrayList<>(sections.size());
+		List<int[]> ironSwitches = new ArrayList<>();
+		for (SectionCache sec : sections.values()) {
+			if (sec.entries == null) continue;
+			Entry[] copy = sec.entries.clone();
+			owners.add(sec);
+			copies.add(copy);
+			for (int i = 0; i < copy.length; i++) {
+				Entry e = copy[i];
+				if (e == null || e.cell.door() != Cell.DoorKind.IRON_DOOR) continue;
+				int x = (sec.sx << 4) | (i & 15), y = (sec.sy << 4) | (i >> 8), z = (sec.sz << 4) | ((i >> 4) & 15);
+				for (int[] d : ActionRules.CARDINALS) {
+					if (hasIronDoorSwitch(x + d[0], y, z + d[1], x, y, z)) {
+						ironSwitches.add(new int[]{x + d[0], y, z + d[1], x, y, z});
+					}
+				}
+			}
+		}
+		Map<Long, Double> penalties = transientPenalties;
+		return () -> {
+			SearchDump.RecordedGrid rec = new SearchDump.RecordedGrid();
+			rec.worldHeight(minY, maxY);
+			for (int s = 0; s < copies.size(); s++) {
+				SectionCache sec = owners.get(s);
+				Entry[] copy = copies.get(s);
+				for (int i = 0; i < copy.length; i++) {
+					Entry e = copy[i];
+					if (e == null || e.cell.isUnloaded()) continue;
+					int x = (sec.sx << 4) | (i & 15), y = (sec.sy << 4) | (i >> 8), z = (sec.sz << 4) | ((i >> 4) & 15);
+					rec.put(x, y, z, e.cell, e.canBreak, e.canPlace, e.danger,
+						penalties.getOrDefault(Goal.key(x, y, z), 0.0));
+					if (e.pressurePlate) rec.addPressurePlate(x, y, z);
+				}
+			}
+			for (int[] sw : ironSwitches) rec.addIronSwitch(sw[0], sw[1], sw[2], sw[3], sw[4], sw[5]);
+			return rec;
+		};
 	}
 
 	private static long sectionKey(int sx, int sy, int sz) {
@@ -95,13 +147,13 @@ public final class NavWindow implements NavGrid {
 		SectionCache cache = sections.get(sk);
 		if (cache != null) return cache;
 		LevelChunk chunk = level.getChunkSource().getChunkNow(sx, sz);
-		cache = new SectionCache(chunk);
+		cache = new SectionCache(chunk, sx, sy, sz);
 		sections.put(sk, cache);
 		return cache;
 	}
 
 	private Entry entry(int x, int y, int z) {
-		if (y < minY || y > maxY) return Entry.UNLOADED;
+		if (y < minY || y > maxY) return Entry.OUTSIDE_WORLD;
 		SectionCache sec = section(x, y, z);
 		if (sec.chunk == null) return Entry.UNLOADED;
 		int idx = localIndex(x, y, z);
@@ -298,16 +350,20 @@ public final class NavWindow implements NavGrid {
 		return level.getBlockState(pos);
 	}
 
-	/** 讀取 (x, y, z) 在即時世界的實際站面 Y；若無支撐回傳 NaN。 */
+	/** 即時世界裡 {@code pos} 這一格的分類(不看露天、挖掘時間用空手估)。 */
+	static Cell liveCell(Level level, BlockPos pos) {
+		return CellClassifier.classify(level, pos, level.getBlockState(pos), false, CellClassifier::handBreakTicks);
+	}
+
+	/** 讀取 (x, y, z) 在即時世界的實際站面 Y(站位的定義同 {@link ActionRules#standSurfaceY}，不看頭頂淨空)；若無支撐回傳 NaN。 */
 	static double liveStandSurfaceY(Level level, int x, int y, int z) {
 		BlockPos feetPos = new BlockPos(x, y, z);
-		Cell feet = CellClassifier.classify(level, feetPos, level.getBlockState(feetPos), false, CellClassifier::handBreakTicks);
-		if (feet.solidSupport() && !feet.isDoorLike() && feet.maxY() <= 0.5 + 1e-6) {
+		Cell feet = liveCell(level, feetPos);
+		if (feet.lowFloor()) {
 			return y + feet.maxY();
 		}
-		BlockPos belowPos = feetPos.below();
-		Cell below = CellClassifier.classify(level, belowPos, level.getBlockState(belowPos), false, CellClassifier::handBreakTicks);
-		if (below.solidSupport() && !below.isDoorLike()) {
+		Cell below = liveCell(level, feetPos.below());
+		if (below.floorBelowFeet()) {
 			return (y - 1) + below.maxY();
 		}
 		return Double.NaN;
@@ -399,26 +455,24 @@ public final class NavWindow implements NavGrid {
 		BlockPos toFeet = new BlockPos(step.toX(), step.toY(), step.toZ());
 		BlockPos toHead = toFeet.above();
 		BlockPos toBelow = toFeet.below();
-		Cell feetNow = CellClassifier.classify(level, toFeet, level.getBlockState(toFeet), false, CellClassifier::handBreakTicks);
-		Cell headNow = CellClassifier.classify(level, toHead, level.getBlockState(toHead), false, CellClassifier::handBreakTicks);
-		Cell belowNow = CellClassifier.classify(level, toBelow, level.getBlockState(toBelow), false, CellClassifier::handBreakTicks);
+		Cell feetNow = liveCell(level, toFeet);
+		Cell headNow = liveCell(level, toHead);
+		Cell belowNow = liveCell(level, toBelow);
 		if (feetNow.isHarmful() || feetNow.isLava() || headNow.isHarmful() || headNow.isLava()
 			|| belowNow.isHarmful() || belowNow.isLava()) {
 			return false;
 		}
 		// 目的地原本可通行/門格，現在突然變成無法通過的實心方塊
-		if (!feetNow.passable() && !feetNow.isDoorLike() && !feetNow.isWater()
-			&& !(feetNow.solidSupport() && feetNow.maxY() <= 0.5 + 1e-6)) {
+		if (!feetNow.passable() && !feetNow.isDoorLike() && !feetNow.isWater() && !feetNow.lowFloor()) {
 			return false;
 		}
 		if (!headNow.passable() && !headNow.isDoorLike() && !headNow.isWater()) {
 			return false;
 		}
-		// 原本要站立的步，腳下支撐消失
+		// 原本要站立的步，腳下支撐消失(終點是梯子或藤蔓時人掛在上面，本來就不需要地板)
 		switch (step.kind()) {
 			case WALK, DIAGONAL, STEP_UP, STEP_DOWN, FALL, PASS_DOOR, PASS_IRON_DOOR -> {
-				boolean lowFloor = feetNow.solidSupport() && !feetNow.isDoorLike() && feetNow.maxY() <= 0.5 + 1e-6;
-				if (!lowFloor && !belowNow.solidSupport() && !feetNow.isWater()) return false;
+				if (!feetNow.lowFloor() && !belowNow.solidSupport() && !feetNow.isWater() && !feetNow.isClimbable()) return false;
 			}
 			default -> {
 			}
@@ -435,16 +489,25 @@ public final class NavWindow implements NavGrid {
 
 	private static final class SectionCache {
 		final LevelChunk chunk;
+		final int sx, sy, sz;
 		final Entry[] entries;
 
-		SectionCache(LevelChunk chunk) {
+		SectionCache(LevelChunk chunk, int sx, int sy, int sz) {
 			this.chunk = chunk;
-			this.entries = chunk != null ? new Entry[4096] : null;
+			this.sx = sx;
+			this.sy = sy;
+			this.sz = sz;
+			this.entries = chunk != null ? new Entry[SECTION_CELLS] : null;
 		}
 	}
 
 	private record Entry(Cell cell, boolean canBreak, boolean canPlace, double danger, boolean pressurePlate) {
 		static final Entry UNLOADED = new Entry(Cell.UNLOADED, false, false, 1.0, false);
+		/**
+		 * 世界高度範圍外：確定是空的，不能挖也不能放。不當成未載入，
+		 * 否則貼著世界底層或頂層走的每一步都會被算成碰到未載入邊界。
+		 */
+		static final Entry OUTSIDE_WORLD = new Entry(AIR_COVERED, false, false, 1.0, false);
 		static final Entry UNCONFIRMED = new Entry(Cell.UNCONFIRMED, false, false, 1.0, false);
 	}
 }

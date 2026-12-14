@@ -16,6 +16,12 @@ public final class ActionRules {
 		{0, -1}, {1, 0}, {0, 1}, {-1, 0}
 	};
 	/** 固定斜向四方位順序：東北、東南、西南、西北。 */
+	/**
+	 * 往下找落腳面時至少掃幾格(設計取捨：落進水裡不受摔落上限限制，掃得比上限深才找得到水；
+	 * 20 格以內的落水點夠用，更深的當成沒有落點)。
+	 */
+	private static final int WATER_LANDING_SCAN_BLOCKS = 20;
+
 	public static final int[][] DIAGONALS = {
 		{1, -1}, {1, 1}, {-1, 1}, {-1, -1}
 	};
@@ -168,8 +174,9 @@ public final class ActionRules {
 		List<PathStep> candidates = new ArrayList<>(16);
 		Rejections rej = new Rejections();
 		boolean allowNew = step.kind().category() == MoveKind.Category.NEW_PASSAGE;
+		// 用搜尋時同一份驅動清單展開：有些動作要別種驅動也在才會出現(踏上懸空的梯子要有攀爬驅動)
 		expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
-			allowNew, false, Set.of(step.kind()), rej, candidates);
+			allowNew, false, config.enabledDrivers(), rej, candidates);
 		for (PathStep c : candidates) {
 			if (c.kind() == step.kind()
 				&& c.toX() == step.toX() && c.toY() == step.toY() && c.toZ() == step.toZ()
@@ -184,6 +191,7 @@ public final class ActionRules {
 
 	/**
 	 * 腳在 (x, y, z) 站立時的實際站面世界 Y 座標；站不住(空氣下無支撐、撞頭、浸水、危險、未載入)回傳 NaN。
+	 * 同一個站位只對應一格：踩在半磚、地毯這類可踏入的低方塊上時，腳算在低方塊那一格，它上面那格不是站位。
 	 */
 	public static double standSurfaceY(NavGrid grid, int x, int y, int z) {
 		Cell feet = grid.cell(x, y, z);
@@ -195,15 +203,23 @@ public final class ActionRules {
 		if (below.isHarmful() || below.isLava()) return Double.NaN;
 
 		double surfaceY;
-		if (feet.solidSupport() && !feet.isDoorLike() && feet.maxY() <= 0.5 + 1e-6) {
-			// 半磚、地毯、薄雪等低方塊：腳就在這格之內
+		if (feet.lowFloor()) {
 			surfaceY = y + feet.maxY();
-		} else if ((feet.passable() || feet.isDoorLike()) && below.solidSupport() && !below.isDoorLike()) {
+		} else if ((feet.passable() || feet.isDoorLike()) && below.floorBelowFeet()) {
 			surfaceY = (y - 1) + below.maxY();
 		} else {
 			return Double.NaN;
 		}
 		return hasHeadroom(grid, x, y, z, surfaceY, true) ? surfaceY : Double.NaN;
+	}
+
+	/**
+	 * 腳在 (x, y, z)、腳那格是 {@code feet} 時算不算到了 {@code goal}。
+	 * 踩在低地板上時身體同時佔著上面那格，目標寫的是低地板這格或它上面那格都算到了
+	 * (呼叫端挑落腳格時常用「實心方塊的上面那格」，半磚與地毯上面那格本身不是站位)。
+	 */
+	public static boolean reaches(Goal goal, Cell feet, int x, int y, int z) {
+		return goal.reached(x, y, z) || (feet.lowFloor() && goal.reached(x, y + 1, z));
 	}
 
 	/** 檢查站面 {@code surfaceY} 上方 1.8 格玩家碰撞箱是否不撞到 (x, y..y+2, z) 的碰撞箱(門格由門規則另判)。 */
@@ -558,8 +574,8 @@ public final class ActionRules {
 		}
 		if (!firstDrop.passable() || firstDrop.isHarmful() || firstDrop.isLava() || firstDrop.isWater()) return;
 
-		// 往下掃到第一個落腳面(最多掃到 maxFall + 10 格以辨別是否超過摔落上限或有水接)
-		int scanLimit = Math.max(maxFall, 20);
+		// 往下掃到第一個落腳面(掃得比摔落上限深，才看得到底下有水接著)
+		int scanLimit = Math.max(maxFall, WATER_LANDING_SCAN_BLOCKS);
 		for (int drop = 2; drop <= scanLimit; drop++) {
 			int ly = y - drop;
 			Cell feet = grid.cell(nx, ly, nz);
@@ -574,13 +590,14 @@ public final class ActionRules {
 			if (feet.isWater()) {
 				// 落進安全水域不計摔落傷害
 				if (!breathClear(grid, x, y, z, nx, ly, nz, rej)) return;
-				double cost = applyCostModifiers(grid, nx, ly, nz, flatTick + NavCosts.fallTicks(drop) + 2.0);
+				double cost = applyCostModifiers(grid, nx, ly, nz,
+					flatTick + NavCosts.fallTicks(drop) + NavCosts.WATER_ENTRY_EXTRA_TICKS);
 				out.add(new PathStep(MoveKind.FALL, x, y, z, nx, ly, nz, List.of(), 0, cost,
 					MoveKind.FALL.defaultTimeoutTicks(), false, false));
 				return;
 			}
 			if (!feet.passable()) {
-				// 撞到半磚等障礙物，檢查能否站在上面(ly)或不能
+				// 柵欄、石牆這類站不上去的碰撞箱擋在落下的路上
 				return;
 			}
 			Cell below = grid.cell(nx, ly - 1, nz);
@@ -588,7 +605,8 @@ public final class ActionRules {
 				rej.unloaded++;
 				return;
 			}
-			if (below.solidSupport()) {
+			// 落在低地板上時站位就是這一格；否則要等腳下那格是地板
+			if (feet.lowFloor() || below.floorBelowFeet()) {
 				if (below.isHarmful() || below.isLava()) {
 					rej.danger++;
 					return;
@@ -670,7 +688,7 @@ public final class ActionRules {
 			if (aboveHead.isKnown() && aboveHead.passable() && !aboveHead.isWater()
 				&& canStandDestination(grid, rules, nx, y + 1, nz, rej)
 				&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
-				double cost = applyCostModifiers(grid, nx, y + 1, nz, NavCosts.EXIT_WATER_TICKS + 2.0);
+				double cost = applyCostModifiers(grid, nx, y + 1, nz, NavCosts.EXIT_WATER_TICKS + NavCosts.EXIT_WATER_JUMP_EXTRA_TICKS);
 				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y + 1, nz, List.of(), 0, cost,
 					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
 			}
@@ -726,7 +744,7 @@ public final class ActionRules {
 			&& Double.isNaN(standSurfaceY(grid, nx, y, nz))
 			&& breathClear(grid, x, y, z, nx, y, nz, rej)
 			&& drivers.contains(MoveKind.WALK)) {
-			double cost = applyCostModifiers(grid, nx, y, nz, flatTick + 2.0);
+			double cost = applyCostModifiers(grid, nx, y, nz, flatTick + NavCosts.GRAB_CLIMB_EXTRA_TICKS);
 			out.add(new PathStep(MoveKind.WALK, x, y, z, nx, y, nz, List.of(), 0, cost,
 				MoveKind.WALK.defaultTimeoutTicks(), false, true));
 		}
@@ -754,7 +772,7 @@ public final class ActionRules {
 		Cell floor = grid.cell(nx, y - 1, nz);
 		Cell nf = grid.cell(nx, y, nz);
 		Cell nh = grid.cell(nx, y + 1, nz);
-		if (floor.isKnown() && floor.solidSupport() && !floor.isHarmful() && !floor.isDoorLike()
+		if (floor.isKnown() && floor.floorBelowFeet() && !floor.isHarmful()
 			&& nf.isKnown() && nh.isKnown()
 			&& !nf.isWater() && !nh.isWater() && !nf.isDoorLike() && !nh.isDoorLike()
 			&& !portalBlocked(nf, rules) && !portalBlocked(nh, rules)) {
@@ -780,7 +798,7 @@ public final class ActionRules {
 		Cell stepFeet = grid.cell(nx, y + 1, nz);
 		Cell stepHead = grid.cell(nx, y + 2, nz);
 		Cell jumpHead = grid.cell(x, y + 2, z);
-		if (stepFloor.isKnown() && stepFloor.solidSupport() && !stepFloor.isHarmful() && !stepFloor.isDoorLike()
+		if (stepFloor.isKnown() && stepFloor.floorBelowFeet() && !stepFloor.isHarmful()
 			&& stepFeet.isKnown() && stepFeet.passable() && !stepFeet.isWater() && !stepFeet.isHarmful() && !portalBlocked(stepFeet, rules)
 			&& stepHead.isKnown() && jumpHead.isKnown()
 			&& !stepHead.isWater() && !jumpHead.isWater() && !stepHead.isDoorLike() && !jumpHead.isDoorLike()
@@ -866,7 +884,7 @@ public final class ActionRules {
 			rej.unloaded++;
 			return;
 		}
-		if (!floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
 		if (!nf.isKnown() || !nh.isKnown()) {
@@ -899,7 +917,7 @@ public final class ActionRules {
 									 int nx, int ny, int nz, double flatTick,
 									 Rejections rej, List<PathStep> out) {
 		Cell floor = grid.cell(nx, ny - 1, nz);
-		if (!floor.isKnown() || !floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
 		Cell jumpHead = grid.cell(x, y + 2, z);
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
@@ -939,7 +957,7 @@ public final class ActionRules {
 									  int nx, int ny, int nz, double flatTick,
 									  Rejections rej, List<PathStep> out) {
 		Cell floor = grid.cell(nx, ny - 1, nz);
-		if (!floor.isKnown() || !floor.solidSupport() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
 		Cell top = grid.cell(nx, y + 1, nz);
 		Cell mid = grid.cell(nx, y, nz);
 		Cell bot = grid.cell(nx, ny, nz);
@@ -975,46 +993,63 @@ public final class ActionRules {
 			MoveKind.DIG_DESCEND.defaultTimeoutTicks(), true, false));
 	}
 
+	/**
+	 * 挖掉腳下那格往下走。終點是挖完之後實際停下來的那一格：下面緊接著地板就停在 y-1，
+	 * 下面是空的就沿著豎井落到第一個落腳面(低地板、地板的上一格或水)，落差受 {@code maxFall} 限制。
+	 */
 	private static void tryDigDown(NavGrid grid, PathRules rules, int x, int y, int z,
 								   int maxFall, Rejections rej, List<PathStep> out) {
 		Cell floor = grid.cell(x, y - 1, z);
-		if (!floor.isKnown() || !floor.solidSupport()) return;
+		// 站在低地板上時，挖掉下面那格人不會往下
+		if (!floor.isKnown() || !floor.floorBelowFeet() || grid.cell(x, y, z).lowFloor()) return;
 		if (!canBreakSafely(grid, x, y - 1, z, rej)) return;
-		// 確認挖掉腳下這格後，下方安全(直接踩穩 y-2，或安全掉落 maxFall 格內，絕不直落岩漿或無底洞)
-		Cell under = grid.cell(x, y - 2, z);
-		if (!under.isKnown()) {
-			rej.unloaded++;
-			return;
-		}
-		if (under.isLava() || under.isHarmful() || portalBlocked(under, rules)) {
-			rej.danger++;
-			return;
-		}
-		if (!under.solidSupport() && !under.isWater()) {
-			// 下方是空的，檢查安全掉落深度
-			boolean safeDrop = false;
-			for (int d = 2; d <= maxFall; d++) {
-				Cell c = grid.cell(x, y - 1 - d, z);
-				if (!c.isKnown() || c.isLava() || c.isHarmful()) {
+		int scanLimit = Math.max(maxFall, WATER_LANDING_SCAN_BLOCKS);
+		for (int drop = 1; drop <= scanLimit; drop++) {
+			int ly = y - drop;
+			boolean water = false;
+			boolean lowFloor = false;
+			// drop 1 是剛挖空的那一格，往下才是世界上原有的格子
+			if (drop > 1) {
+				Cell feet = grid.cell(x, ly, z);
+				if (!feet.isKnown()) {
+					rej.unloaded++;
+					return;
+				}
+				if (feet.isLava() || feet.isHarmful() || portalBlocked(feet, rules)) {
 					rej.danger++;
 					return;
 				}
-				if (c.solidSupport() || c.isWater()) {
-					safeDrop = true;
-					break;
+				water = feet.isWater();
+				lowFloor = feet.lowFloor();
+				if (!water && !feet.passable()) return;
+			}
+			if (!water && !lowFloor) {
+				Cell below = grid.cell(x, ly - 1, z);
+				if (!below.isKnown()) {
+					rej.unloaded++;
+					return;
+				}
+				if (!below.floorBelowFeet()) continue;
+				if (below.isHarmful() || below.isLava()) {
+					rej.danger++;
+					return;
 				}
 			}
-			if (!safeDrop) {
+			if (!water && drop > maxFall) {
 				rej.fallLimit++;
 				return;
 			}
+			if (!breathClear(grid, x, y, z, x, ly, z, rej)) return;
+			double descend = drop == 1 ? NavCosts.STEP_DOWN_EXTRA_TICKS : NavCosts.fallTicks(drop);
+			if (water) descend += NavCosts.WATER_ENTRY_EXTRA_TICKS;
+			double cost = applyCostModifiers(grid, x, ly, z,
+				descend + floor.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+			out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, ly, z,
+				List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
+				MoveKind.DIG_DOWN.defaultTimeoutTicks(), true, false));
+			return;
 		}
-		if (!breathClear(grid, x, y, z, x, y - 1, z, rej)) return;
-		double cost = applyCostModifiers(grid, x, y - 1, z,
-			NavCosts.STEP_DOWN_EXTRA_TICKS + floor.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
-		out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, y - 1, z,
-			List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
-			MoveKind.DIG_DOWN.defaultTimeoutTicks(), true, false));
+		rej.fallLimit++;
 	}
 
 	private static void tryPillarUp(NavGrid grid, PathRules rules, int x, int y, int z, boolean dugStart,

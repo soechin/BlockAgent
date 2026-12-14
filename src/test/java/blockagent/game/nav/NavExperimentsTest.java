@@ -41,10 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R93 第 3 期離線實驗與量測：
+ * 尋路器的離線實驗與量測：
  * <ul>
  *   <li>M1：單執行緒吞吐量、每 tick 配額耗時(P50/P95/P99/Max)、視窗區段快取成本與等待上限量測。</li>
- *   <li>M2：第 1 期擷取之 10 份專案測試地圖(.nbt)離線搜尋驗證與材料計算。</li>
+ *   <li>M2：{@code NavBaseline} 擷取的 10 份專案測試地圖(.nbt)離線搜尋驗證與材料計算。</li>
  *   <li>D16 實驗 1：第一階段繞路上限掃描(礦坑→正上方儲藏室 vs 開闊地隔壁洞穴採礦 vs 基地走廊延長)。</li>
  *   <li>D16 實驗 2：局部修整是否限於露天(露天山坡、橋下山坡、天然洞穴、室內矮牆)。</li>
  *   <li>D16 實驗 3：坍塌的礦道(暢通 vs 1/2/4 格坍塌，記錄清阻塞回礦道或直挖儲藏室地板)。</li>

@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R93 第 3 期碰撞形狀健全性檢查：
+ * 碰撞形狀健全性檢查：
  * <ol>
  *   <li>第一批：樓梯通道淨空矩陣(起點與目標上方放空氣、整格、下半磚、上半磚、倒樓梯)，對照 {@code FakeWalking} 實際物理。</li>
  *   <li>第二批：全部原版方塊依碰撞箱形狀去重後，搜尋說能走的每一步都交給 {@code FakeWalking} 走一遍，零誤放行。</li>

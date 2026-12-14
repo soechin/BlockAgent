@@ -105,6 +105,22 @@ public record Cell(
 		return solid(15.0, true, openSky);
 	}
 
+	/**
+	 * 低地板的頂面高度上限(原版機制：下半磚頂面 0.5 格；玩家站在上面時 {@code y + 0.5} 仍在這一格內，
+	 * 而且高度不超過自動跨上的 0.6 格，可以直接踏進這一格)。
+	 */
+	public static final double LOW_FLOOR_MAX_Y = 0.5 + 1e-6;
+
+	/** 低地板(半磚、地毯、薄雪)：站在它上面時，站位算在它自己這一格。 */
+	public boolean lowFloor() {
+		return solidSupport && !isDoorLike() && maxY <= LOW_FLOOR_MAX_Y;
+	}
+
+	/** 腳下的地板(頂面高於半格的可站方塊)：站在它上面時，站位算在它上面那一格。 */
+	public boolean floorBelowFeet() {
+		return solidSupport && !isDoorLike() && maxY > LOW_FLOOR_MAX_Y;
+	}
+
 	public boolean isKnown() {
 		return state == StateKind.KNOWN;
 	}

@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * 尋路失敗傾印與離線重播(純邏輯，不引用 Minecraft 類別)。
- * 將格子視窗、規則、起訖、可用材料、節點預算、目標版本、短暫實體阻擋成本與預期結果序列化成 JSON，
+ * 將搜尋讀過的格子、規則、起訖、可用材料、節點預算、目標版本、短暫實體阻擋成本與預期結果序列化成 JSON，
  * {@code core} 的單元測試可直接載入重跑並比對結果與展開數。
  */
 public final class SearchDump {
@@ -41,11 +41,13 @@ public final class SearchDump {
 		}
 	}
 
-	/** 傾印自帶的離線網格(未記錄的格子一律視為 {@link Cell#UNLOADED})。 */
+	/** 傾印自帶的離線網格(世界高度範圍外是空的，範圍內未記錄的格子一律視為 {@link Cell#UNLOADED})。 */
 	public static final class RecordedGrid implements NavGrid {
 		private final Map<Long, CellEntry> entries = new HashMap<>();
 		private final Set<String> ironSwitches = new java.util.HashSet<>();
 		private final Set<Long> pressurePlates = new java.util.HashSet<>();
+		private int worldMinY = Integer.MIN_VALUE;
+		private int worldMaxY = Integer.MAX_VALUE;
 
 		public record CellEntry(int x, int y, int z, Cell cell, boolean canBreak, boolean canPlace,
 								double dangerMultiplier, double transientPenalty) {
@@ -54,6 +56,16 @@ public final class SearchDump {
 		public void put(int x, int y, int z, Cell cell, boolean canBreak, boolean canPlace,
 						double dangerMultiplier, double transientPenalty) {
 			entries.put(Goal.key(x, y, z), new CellEntry(x, y, z, cell, canBreak, canPlace, dangerMultiplier, transientPenalty));
+		}
+
+		/** 世界的高度範圍(含兩端)；範圍外的格子確定是空的，不能挖也不能放。 */
+		public void worldHeight(int minY, int maxY) {
+			worldMinY = minY;
+			worldMaxY = maxY;
+		}
+
+		private boolean outsideWorld(int y) {
+			return y < worldMinY || y > worldMaxY;
 		}
 
 		public void addIronSwitch(int fx, int fy, int fz, int dx, int dy, int dz) {
@@ -70,6 +82,7 @@ public final class SearchDump {
 
 		@Override
 		public Cell cell(int x, int y, int z) {
+			if (outsideWorld(y)) return Cell.AIR_INDOOR;
 			CellEntry e = entries.get(Goal.key(x, y, z));
 			return e == null ? Cell.UNLOADED : e.cell();
 		}
@@ -112,34 +125,7 @@ public final class SearchDump {
 	private SearchDump() {
 	}
 
-	/** 擷取盒狀範圍內的網格並序列化為 JSON。 */
-	public static String dumpBox(NavGrid grid, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
-								 int startX, int startY, int startZ, Goal goal, PathRules rules,
-								 int availableScaffold, SearchConfig config, SearchResult result) {
-		RecordedGrid rec = new RecordedGrid();
-		for (int x = minX; x <= maxX; x++) {
-			for (int y = minY; y <= maxY; y++) {
-				for (int z = minZ; z <= maxZ; z++) {
-					Cell c = grid.cell(x, y, z);
-					if (c.isUnloaded()) continue;
-					rec.put(x, y, z, c, grid.canBreak(x, y, z), grid.canPlace(x, y, z),
-						grid.dangerMultiplier(x, y, z), grid.transientPenalty(x, y, z));
-					if (grid.hasPressurePlate(x, y, z)) rec.addPressurePlate(x, y, z);
-					if (c.door() == Cell.DoorKind.IRON_DOOR) {
-						for (int[] d : ActionRules.CARDINALS) {
-							int fx = x + d[0], fz = z + d[1];
-							if (grid.hasIronDoorSwitch(fx, y, fz, x, y, z)) rec.addIronSwitch(fx, y, fz, x, y, z);
-						}
-					}
-				}
-			}
-		}
-		return toJson(new Snapshot(config.goalVersion(), startX, startY, startZ, goal, rules,
-			availableScaffold, config, rec,
-			result == null ? null : result.status().name(),
-			result == null ? -1 : result.stats().expandedNodes()));
-	}
-
+	/** 把一次搜尋的輸入與預期結果序列化成 JSON。 */
 	public static String toJson(Snapshot s) {
 		Map<String, Object> root = new LinkedHashMap<>();
 		root.put("goalVersion", s.goalVersion());
@@ -161,6 +147,9 @@ public final class SearchDump {
 			})
 			.forEach(e -> cells.add(encodeEntry(e)));
 		root.put("cells", cells);
+		if (s.grid().worldMinY != Integer.MIN_VALUE || s.grid().worldMaxY != Integer.MAX_VALUE) {
+			root.put("worldHeight", List.of(s.grid().worldMinY, s.grid().worldMaxY));
+		}
 		if (!s.grid().ironSwitches.isEmpty()) root.put("ironSwitches", s.grid().ironSwitches.stream().sorted().toList());
 		if (!s.grid().pressurePlates.isEmpty()) {
 			List<List<Integer>> plates = new ArrayList<>();
@@ -187,6 +176,10 @@ public final class SearchDump {
 		RecordedGrid grid = new RecordedGrid();
 		for (JsonElement el : o.getAsJsonArray("cells")) {
 			decodeEntry(el.getAsJsonObject(), grid);
+		}
+		if (o.has("worldHeight")) {
+			JsonArray h = o.getAsJsonArray("worldHeight");
+			grid.worldHeight(h.get(0).getAsInt(), h.get(1).getAsInt());
 		}
 		if (o.has("ironSwitches")) {
 			for (JsonElement el : o.getAsJsonArray("ironSwitches")) {

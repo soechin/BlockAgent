@@ -14,6 +14,8 @@ import java.util.Set;
  * 兩階段正向 A* 尋路器(純邏輯，不引用 Minecraft 類別，不讀系統時鐘)。
  * <ul>
  *   <li>第一階段：只用既有通道與局部修整，只展開 {@code f <= phase1Cap} 的節點；預算用完或遇未載入邊界都不升級第二階段。</li>
+ *   <li>未載入邊界：碰過邊界後，open 清空、預算用完，或目標整個在未載入範圍而剩下的節點都不可能比邊界候選好時，
+ *       回傳走到邊界候選的部分路徑。</li>
  *   <li>第二階段：第一階段在上限內徹底搜完無路且規則允許挖/放時，才開放開闢新通道。</li>
  *   <li>狀態為 {@code (x, y, z, scaffoldUsed)}，同一格依 Pareto 支配保留不輸彼此的候選。</li>
  *   <li>支援每次呼叫推進固定節點數({@link Session#step(int)})，也可一口氣跑到結束({@link Session#runToCompletion()})。</li>
@@ -21,6 +23,18 @@ import java.util.Set;
  */
 public final class Pathfinder {
 	private static final double EPS = 1e-9;
+	/**
+	 * 缺材料診斷多給的墊腳數(設計取捨：一組方塊的數量；路上要墊的格數超過一組時仍回報無路，代價是原因少了「缺材料」)。
+	 */
+	private static final int DIAGNOSTIC_EXTRA_SCAFFOLD = 64;
+
+	/** 無路之後接著跑的診斷搜尋種類。 */
+	private enum Diagnostic {
+		/** 放寬成全部驅動，看是不是缺驅動。 */
+		DRIVERS,
+		/** 多給墊腳材料，看是不是缺材料。 */
+		MATERIALS
+	}
 
 	private Pathfinder() {
 	}
@@ -120,6 +134,12 @@ public final class Pathfinder {
 		private Node bestBoundaryNode;
 		private Node bestBudgetNode;
 		private SearchResult finished;
+		/** 目標的每一格都在未載入範圍：已載入的地形裡不可能到，只剩走到邊界這一種結果。 */
+		private final boolean goalBeyondLoaded;
+		/** 無路之後正在分次推進的診斷搜尋(不執行它的路徑，只用來分辨原因)。 */
+		private Session diagnostic;
+		private Diagnostic diagnosticKind;
+		private int noPathPhase;
 
 		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
 				PathRules rules, int availableScaffold, SearchConfig config,
@@ -139,18 +159,19 @@ public final class Pathfinder {
 			this.phase1Cap = config.phase1DetourCapEnabled()
 				? startH * config.phase1DetourMultiplier() + config.phase1DetourSlackTicks()
 				: Double.POSITIVE_INFINITY;
+			this.goalBeyondLoaded = config.allowBoundaryPartial() && GoalPrecheck.isBeyondLoaded(grid, startY, goal);
 
 			initStart();
 		}
 
 		private void initStart() {
-			if (goal.reached(startX, startY, startZ)) {
+			if (ActionRules.reaches(goal, grid.cell(startX, startY, startZ), startX, startY, startZ)) {
 				finished = buildResult(SearchResult.Status.REACHED, 1, null, List.of(), 0.0, Set.of());
 				return;
 			}
 			// 目標端預檢：僅做能嚴格證明的排除
 			if (!singlePhaseNewPassage && !zeroHeuristic && GoalPrecheck.isProvablyUnreachable(grid, startX, startY, startZ, goal, rules, availableScaffold)) {
-				finished = concludeNoPath(1);
+				concludeNoPath(1);
 				return;
 			}
 			beginPhase(singlePhaseNewPassage ? 2 : 1);
@@ -199,6 +220,10 @@ public final class Pathfinder {
 			int doneThisStep = 0;
 
 			while (doneThisStep < quota && finished == null) {
+				if (diagnostic != null) {
+					doneThisStep += advanceDiagnostic(quota - doneThisStep);
+					continue;
+				}
 				if (totalExpanded >= config.totalNodeBudget()) {
 					finished = concludeBudgetExhausted();
 					break;
@@ -210,6 +235,12 @@ public final class Pathfinder {
 				}
 				if (isStale(cur)) continue;
 
+				// 目標整個在未載入範圍：優先佇列按 f 遞增，輪到的節點已經比邊界候選差，候選不會再被換掉
+				if (goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
+					finished = boundaryPartial();
+					break;
+				}
+
 				// 第一階段繞路上限檢查(優先佇列按 f 遞增，超過上限後剩餘節點全部超過)
 				if (phase == 1 && !singlePhaseNewPassage && cur.f > phase1Cap + EPS) {
 					phase1PrunedByCap = true;
@@ -218,7 +249,7 @@ public final class Pathfinder {
 					continue;
 				}
 
-				if (goal.reached(cur.x, cur.y, cur.z)) {
+				if (ActionRules.reaches(goal, grid.cell(cur.x, cur.y, cur.z), cur.x, cur.y, cur.z)) {
 					List<PathStep> path = reconstruct(cur);
 					finished = buildResult(SearchResult.Status.REACHED, phase, phase1StopReason, path, cur.g, Set.of());
 					break;
@@ -263,7 +294,8 @@ public final class Pathfinder {
 					}
 					if (!insertFrontier(nKey, nextUsed, ng)) continue;
 
-					boolean solidLand = landsOnSolid(st.kind());
+					// 挖放類動作的終點靠這一步改出來的地形支撐；落進水裡的終點照水裡的規則展開
+					boolean solidLand = landsOnSolid(st.kind()) && !grid.cell(st.toX(), st.toY(), st.toZ()).isWater();
 					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand));
 				}
 			}
@@ -274,8 +306,7 @@ public final class Pathfinder {
 			// 未載入邊界：先走部分路徑或回報 CHUNK_UNLOADED，絕不因此升級第二階段
 			if (touchedUnloadedInPhase) {
 				if (config.allowBoundaryPartial() && bestBoundaryNode != null) {
-					List<PathStep> path = reconstruct(bestBoundaryNode);
-					finished = buildResult(SearchResult.Status.PARTIAL, phase, phase1StopReason, path, bestBoundaryNode.g, Set.of());
+					finished = boundaryPartial();
 				} else {
 					finished = buildResult(SearchResult.Status.CHUNK_UNLOADED, phase, phase1StopReason, List.of(), 0.0, Set.of());
 				}
@@ -297,7 +328,12 @@ public final class Pathfinder {
 				return;
 			}
 
-			finished = concludeNoPath(phase);
+			concludeNoPath(phase);
+		}
+
+		private SearchResult boundaryPartial() {
+			List<PathStep> path = reconstruct(bestBoundaryNode);
+			return buildResult(SearchResult.Status.PARTIAL, phase, phase1StopReason, path, bestBoundaryNode.g, Set.of());
 		}
 
 		private boolean canEscalateToPhase2() {
@@ -316,35 +352,79 @@ public final class Pathfinder {
 				List<PathStep> path = reconstruct(bestBudgetNode);
 				return buildResult(SearchResult.Status.PARTIAL, phase, phase1StopReason, path, bestBudgetNode.g, Set.of());
 			}
+			// 碰過未載入邊界：已載入的範圍通常遠大於預算，搜不完不代表沒有路，先走到邊界候選再接著算。
+			// 候選比起點離目標更遠時不走(未載入的那一側背對目標，走過去多半白走)
+			if (config.allowBoundaryPartial() && bestBoundaryNode != null && bestBoundaryNode.h < startH - EPS) {
+				return boundaryPartial();
+			}
 			return buildResult(SearchResult.Status.BUDGET_EXHAUSTED, phase, phase1StopReason, List.of(), 0.0, Set.of());
 		}
 
-		private SearchResult concludeNoPath(int endedPhase) {
-			// 若驅動清單未啟用全部動作，且未因預算/未載入中止，才放寬驅動跑診斷搜尋(結果不執行)
+		/**
+		 * 現有驅動與材料下無路：先分辨是不是缺驅動、缺材料，都不是才回報無路。
+		 * 診斷搜尋跟主搜尋一樣由 {@link #step(int)} 分次推進，不在一次呼叫裡跑完。
+		 */
+		private void concludeNoPath(int endedPhase) {
+			noPathPhase = endedPhase;
+			// 驅動清單沒有啟用全部動作時，放寬驅動再搜一次(規則、材料與保護不變；結果不執行)
 			if (config.enableDiagnosticRelaxation() && config.enabledDrivers().size() < MoveKind.values().length) {
-				SearchConfig diagCfg = config
+				SearchConfig relaxed = config
 					.withDrivers(EnumSet.allOf(MoveKind.class))
 					.withDiagnosticRelaxation(false)
 					.withPartial(false, false, null);
-				SearchResult diag = find(grid, startX, startY, startZ, goal, rules, availableScaffold, diagCfg);
-				if (diag.status() == SearchResult.Status.REACHED) {
-					EnumSet<MoveKind> missing = EnumSet.noneOf(MoveKind.class);
-					for (PathStep st : diag.steps()) {
-						if (!config.enabledDrivers().contains(st.kind())) missing.add(st.kind());
-					}
-					if (!missing.isEmpty()) {
-						return buildResult(SearchResult.Status.MISSING_DRIVER, endedPhase, phase1StopReason, List.of(), 0.0, missing);
-					}
-				}
+				beginDiagnostic(Diagnostic.DRIVERS, relaxed, availableScaffold);
+				return;
 			}
+			afterDriverDiagnostic();
+		}
+
+		private void afterDriverDiagnostic() {
 			if (rej.missingMaterial > 0 && config.enableDiagnosticRelaxation()) {
-				SearchConfig matCfg = config.withDiagnosticRelaxation(false).withPartial(false, false, null);
-				SearchResult withMat = find(grid, startX, startY, startZ, goal, rules, Math.max(availableScaffold + 64, 64), matCfg);
-				if (withMat.status() == SearchResult.Status.REACHED) {
-					return buildResult(SearchResult.Status.MISSING_MATERIALS, endedPhase, phase1StopReason, List.of(), 0.0, Set.of());
+				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false, null);
+				beginDiagnostic(Diagnostic.MATERIALS, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
+				return;
+			}
+			finished = buildResult(SearchResult.Status.NO_PATH, noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
+		}
+
+		private void beginDiagnostic(Diagnostic kind, SearchConfig cfg, int scaffold) {
+			diagnosticKind = kind;
+			diagnostic = new Session(grid, startX, startY, startZ, goal, rules, scaffold, cfg, false, false);
+			if (diagnostic.isDone()) finishDiagnostic();
+		}
+
+		/** 推進診斷搜尋最多 {@code quota} 個節點，回傳這次用掉幾個(至少算 1，免得外層空轉)。 */
+		private int advanceDiagnostic(int quota) {
+			Session running = diagnostic;
+			int before = running.expandedNodes();
+			running.step(quota);
+			int used = running.expandedNodes() - before;
+			if (running.isDone()) finishDiagnostic();
+			return Math.max(1, used);
+		}
+
+		private void finishDiagnostic() {
+			SearchResult found = diagnostic.result();
+			Diagnostic kind = diagnosticKind;
+			diagnostic = null;
+			diagnosticKind = null;
+			boolean reached = found.status() == SearchResult.Status.REACHED;
+			if (kind == Diagnostic.MATERIALS) {
+				finished = buildResult(reached ? SearchResult.Status.MISSING_MATERIALS : SearchResult.Status.NO_PATH,
+					noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
+				return;
+			}
+			if (reached) {
+				EnumSet<MoveKind> missing = EnumSet.noneOf(MoveKind.class);
+				for (PathStep st : found.steps()) {
+					if (!config.enabledDrivers().contains(st.kind())) missing.add(st.kind());
+				}
+				if (!missing.isEmpty()) {
+					finished = buildResult(SearchResult.Status.MISSING_DRIVER, noPathPhase, phase1StopReason, List.of(), 0.0, missing);
+					return;
 				}
 			}
-			return buildResult(SearchResult.Status.NO_PATH, endedPhase, phase1StopReason, List.of(), 0.0, Set.of());
+			afterDriverDiagnostic();
 		}
 
 		private void considerBoundaryCandidate(Node node) {
@@ -476,7 +556,12 @@ public final class Pathfinder {
 
 	/** 目標端預檢：只對列舉得完的有限目標做嚴格可證明的不可達排除；有任何未知格或無法列舉時交回正常搜尋。 */
 	static final class GoalPrecheck {
+		/** 逐格列舉的目標格數上限(設計取捨：預檢每格要查周圍十幾格，超過就交回正常搜尋，代價是那種目標沒有預檢)。 */
 		private static final int MAX_ENUMERATED_TARGETS = 64;
+		/** {@link Goal.Near} 逐格列舉的半徑上限(半徑 2 的球是 33 格，在 {@link #MAX_ENUMERATED_TARGETS} 內；半徑 3 是 123 格)。 */
+		private static final int MAX_ENUMERATED_RANGE = 2;
+		/** 逐欄查未載入的半徑上限(設計取捨：半徑 16 是 33×33 = 1,089 欄，一次搜尋只查一次；更大的範圍當成不確定)。 */
+		private static final int MAX_PROBED_RANGE = 16;
 
 		private GoalPrecheck() {
 		}
@@ -495,6 +580,43 @@ public final class Pathfinder {
 			return true;
 		}
 
+		/**
+		 * 目標的每一格是不是都在未載入範圍。只回答確定的情況：列舉得完的目標逐格看，
+		 * 整欄的目標在 {@code probeY} 這一層看那一欄(未載入的欄每一層都未載入)；範圍太大或列舉不完時回 false。
+		 */
+		static boolean isBeyondLoaded(NavGrid grid, int probeY, Goal goal) {
+			return switch (goal) {
+				case Goal.Column c -> grid.cell(c.x(), probeY, c.z()).isUnloaded();
+				case Goal.NearColumn nc -> columnsUnloaded(grid, probeY, nc.x(), nc.z(), nc.range());
+				case Goal.Near n when n.range() > MAX_ENUMERATED_RANGE -> columnsUnloaded(grid, n.y(), n.x(), n.z(), n.range());
+				case Goal.AnyOf any -> {
+					for (Goal part : any.goals()) if (!isBeyondLoaded(grid, probeY, part)) yield false;
+					yield true;
+				}
+				case Goal.Within w -> isBeyondLoaded(grid, probeY, w.goal());
+				case Goal.Away _ -> false;
+				case Goal.Block _, Goal.Beside _, Goal.Near _, Goal.Landing _ -> {
+					List<int[]> targets = new ArrayList<>();
+					if (!enumerateTargets(goal, targets) || targets.isEmpty()) yield false;
+					for (int[] t : targets) {
+						if (!grid.cell(t[0], t[1], t[2]).isUnloaded()) yield false;
+					}
+					yield true;
+				}
+			};
+		}
+
+		/** 以 (cx, cz) 為中心、半徑 {@code range} 的方形範圍內，每一欄在 {@code y} 這一層是不是都未載入。 */
+		private static boolean columnsUnloaded(NavGrid grid, int y, int cx, int cz, int range) {
+			if (range > MAX_PROBED_RANGE) return false;
+			for (int x = cx - range; x <= cx + range; x++) {
+				for (int z = cz - range; z <= cz + range; z++) {
+					if (!grid.cell(x, y, z).isUnloaded()) return false;
+				}
+			}
+			return true;
+		}
+
 		private static boolean enumerateTargets(Goal goal, List<int[]> out) {
 			return switch (goal) {
 				case Goal.Block b -> add(out, b.x(), b.y(), b.z());
@@ -509,7 +631,7 @@ public final class Pathfinder {
 					yield true;
 				}
 				case Goal.Near n -> {
-					if (n.range() > 2) yield false;
+					if (n.range() > MAX_ENUMERATED_RANGE) yield false;
 					int r = n.range();
 					for (int dx = -r; dx <= r; dx++) {
 						for (int dy = -r; dy <= r; dy++) {
@@ -562,7 +684,7 @@ public final class Pathfinder {
 			if (!canBecomePassable(grid, x, y, z, feet, rules)) return true;
 			if (!canBecomePassable(grid, x, y + 1, z, head, rules)) return true;
 			// 腳下無支撐、不能墊腳、且本身非水非梯，則無法落腳
-			if (!feet.isWater() && !feet.isClimbable() && !(feet.solidSupport() && feet.maxY() <= 0.5 + 1e-6)) {
+			if (!feet.isWater() && !feet.isClimbable() && !feet.lowFloor()) {
 				boolean floorOk = below.solidSupport() && !below.isHarmful() && !below.isLava();
 				boolean canBuildFloor = rules.places() && availableScaffold > 0 && below.replaceable() && grid.canPlace(x, y - 1, z);
 				if (!floorOk && !canBuildFloor) return true;

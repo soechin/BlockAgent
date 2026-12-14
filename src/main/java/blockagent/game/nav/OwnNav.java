@@ -4,9 +4,11 @@ import blockagent.core.body.Channel;
 import blockagent.core.body.Claims;
 import blockagent.core.body.Preempted;
 import blockagent.core.combat.DragonPolicy;
+import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
@@ -27,6 +29,8 @@ import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -64,11 +68,17 @@ public final class OwnNav implements Nav {
 	private static final int MAX_ENTITY_RETRIES = 2;
 	/** 實體阻擋時對該格施加的當趟短暫懲罰(tick；相當於多走約 9 格，足以引導繞開擋路實體)。 */
 	private static final double ENTITY_TRANSIENT_PENALTY = 40.0;
-	/** 連續未推進步驟即重算的上限(避免方塊反覆變化造成無窮重算)。 */
+	/**
+	 * 連續重算而中間沒有走完任何一步的次數上限，超過就以路徑失效結案
+	 * (設計取捨：方塊反覆變化、一直被推離路線或規劃與執行對同一步看法不一致時，不能無止盡重算；
+	 * 8 次重算以每次搜尋幾個 tick 計約 1–2 秒)。
+	 */
 	private static final int MAX_CONSECUTIVE_REPLANS = 8;
+	/** 判斷碰撞箱踩在哪一格站面上的高度容許誤差(格；站在地上時玩家的 y 就是站面高度，只留浮點誤差)。 */
+	private static final double STAND_SURFACE_TOLERANCE = 1e-3;
 	/** 移動目標快速重算時合併搜尋紀錄的間隔(tick)。 */
 	private static final int LOG_COALESCE_INTERVAL = 20;
-	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 <= 0.5 留在原格)。 */
+	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 &lt;= 0.5 留在原格)。 */
 	private static final double FEET_OFFSET = 0.1251;
 
 	/** BlockAgent 尋路可拿來墊腳的常見便宜方塊清單(唯讀)。 */
@@ -124,6 +134,8 @@ public final class OwnNav implements Nav {
 	private boolean pendingReplan;
 	private int entityBlockCount;
 	private int consecutiveReplans;
+	/** 上一次採用前重查沒過的那一步；重搜之後還是卡在同一步就不再重搜。 */
+	private PathStep lastRejectedStep;
 	private final SegmentTracker segments = new SegmentTracker();
 	private final Map<Long, Double> transientPenalties = new HashMap<>();
 	private StepDriver activeDriver;
@@ -136,8 +148,8 @@ public final class OwnNav implements Nav {
 	}
 
 	private static Map<MoveKind, StepDriver> defaultDrivers() {
-		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.phase4Drivers());
-		map.putAll(WaterClimbDrivers.phase5Drivers());
+		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.drivers());
+		map.putAll(WaterClimbDrivers.drivers());
 		return map;
 	}
 
@@ -158,11 +170,6 @@ public final class OwnNav implements Nav {
 		this.beforePath = beforePath == null ? _ -> {} : beforePath;
 		this.trace = trace == null ? new NavTrace(null) : trace;
 		this.drivers = new EnumMap<>(drivers);
-	}
-
-	/** 暴露追蹤與傾印器供測試與診斷使用。 */
-	public NavTrace trace() {
-		return trace;
 	}
 
 	@Override
@@ -193,6 +200,7 @@ public final class OwnNav implements Nav {
 		pendingReplan = false;
 		entityBlockCount = 0;
 		consecutiveReplans = 0;
+		lastRejectedStep = null;
 		transientPenalties.clear();
 		segments.reset();
 		route = List.of();
@@ -208,8 +216,7 @@ public final class OwnNav implements Nav {
 		}
 
 		if (mc != null && mc.player != null && mc.level != null) {
-			BlockPos f = feet(mc);
-			if (goal.reached(f.getX(), f.getY(), f.getZ())) {
+			if (atGoal(mc, goal)) {
 				conclude(mc, NavOutcome.arrived(activeVersion, 0, 1), false);
 				return;
 			}
@@ -322,17 +329,27 @@ public final class OwnNav implements Nav {
 		return feet(Minecraft.getInstance());
 	}
 
+	/**
+	 * 站位所在的格子，與尋路節點的定義({@link ActionRules#standSurfaceY})一致：
+	 * 踩在低地板上算在低地板那一格；踩在頂面高於半格的方塊上(床、附魔台、樓梯的下半階)算在它上面那一格。
+	 */
 	private static BlockPos feet(Minecraft mc) {
 		if (mc == null || mc.player == null) return BlockPos.ZERO;
 		LocalPlayer p = mc.player;
-		return BlockPos.containing(p.getX(), p.getY() + FEET_OFFSET, p.getZ());
+		BlockPos base = BlockPos.containing(p.getX(), p.getY() + FEET_OFFSET, p.getZ());
+		if (mc.level == null) return base;
+		return NavWindow.liveCell(mc.level, base).floorBelowFeet() ? base.above() : base;
+	}
+
+	/** 現在的站位算不算到了 {@code goal}(低地板站位的認定見 {@link ActionRules#reaches})。 */
+	private static boolean atGoal(Minecraft mc, Goal goal) {
+		BlockPos f = feet(mc);
+		return ActionRules.reaches(goal, NavWindow.liveCell(mc.level, f), f.getX(), f.getY(), f.getZ());
 	}
 
 	@Override
 	public boolean feetInFloor(Level level, BlockPos floor) {
-		if (level == null || floor == null) return false;
-		Cell c = CellClassifier.classify(level, floor, NavWindow.liveState(level, floor), false, CellClassifier::handBreakTicks);
-		return c.solidSupport() && !c.isDoorLike() && c.maxY() <= 0.5 + 1e-6;
+		return level != null && floor != null && NavWindow.liveCell(level, floor).lowFloor();
 	}
 
 	@Override
@@ -454,8 +471,7 @@ public final class OwnNav implements Nav {
 		}
 
 		// 檢查是否已經到達目標
-		BlockPos nowFeet = feet(mc);
-		if (activeGoal.reached(nowFeet.getX(), nowFeet.getY(), nowFeet.getZ())
+		if (atGoal(mc, activeGoal)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return false;
@@ -492,12 +508,12 @@ public final class OwnNav implements Nav {
 		PathStep current = route.get(stepIndex);
 		if (isOffPath(mc, current)) {
 			if (canReroute()) {
-				triggerReplan(mc, "off_path");
+				replanCounted(mc, current, "off_path");
 				return false;
 			}
 		} else if (hasUpcomingBlockChange(mc)) {
 			if (canReroute()) {
-				triggerReplan(mc, "block_changed_ahead");
+				replanCounted(mc, current, "block_changed_ahead");
 				return false;
 			}
 		}
@@ -510,16 +526,64 @@ public final class OwnNav implements Nav {
 	private void beginSearch(Minecraft mc) {
 		PathPolicy pol = activePolicy;
 		if (pol == null || activeGoal == null || mc.player == null || mc.level == null) return;
-		BlockPos start = feet(mc);
+		NavWindow window = createWindow(mc, pol);
+		BlockPos start = searchStart(mc, window);
+		if (start == null) {
+			// 人在半空：這一 tick 不算，tick() 每個 tick 會再來問一次
+			searchSession = null;
+			searchWindow = null;
+			return;
+		}
 		searchStartX = start.getX();
 		searchStartY = start.getY();
 		searchStartZ = start.getZ();
 		searchRules = pol.rules();
 		searchScaffold = availableScaffold(mc);
 		searchConfig = buildConfig();
-		searchWindow = createWindow(mc, pol);
+		searchWindow = window;
 		searchSession = Pathfinder.start(searchWindow, searchStartX, searchStartY, searchStartZ,
 			activeGoal, searchRules, searchScaffold, searchConfig);
+	}
+
+	/**
+	 * 算路的起點：尋路節點要是站得住的格子(或水、梯子)，玩家中心所在的那一格不一定是。
+	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格。
+	 */
+	private BlockPos searchStart(Minecraft mc, NavWindow window) {
+		BlockPos f = feet(mc);
+		if (isNode(window, f.getX(), f.getY(), f.getZ())) return f;
+		LocalPlayer p = mc.player;
+		if (!p.onGround() && !p.isInWater() && !p.onClimbable()) {
+			// 受重力往下落的人一定會落地；飛行、滑翔、漂浮、騎乘時不會，照現在的位置算
+			boolean willLand = !p.getAbilities().flying && !p.isFallFlying() && !p.isPassenger()
+				&& !p.hasEffect(MobEffects.LEVITATION);
+			return willLand ? null : f;
+		}
+		int x0 = Mth.floor(p.getX() - NavCosts.PLAYER_HALF_WIDTH), x1 = Mth.floor(p.getX() + NavCosts.PLAYER_HALF_WIDTH);
+		int z0 = Mth.floor(p.getZ() - NavCosts.PLAYER_HALF_WIDTH), z1 = Mth.floor(p.getZ() + NavCosts.PLAYER_HALF_WIDTH);
+		BlockPos best = null;
+		double bestDistSq = Double.POSITIVE_INFINITY;
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0; z <= z1; z++) {
+				for (int y = f.getY() - 1; y <= f.getY() + 1; y++) {
+					double surface = ActionRules.standSurfaceY(window, x, y, z);
+					if (Double.isNaN(surface) || Math.abs(surface - p.getY()) > STAND_SURFACE_TOLERANCE) continue;
+					double dx = x + 0.5 - p.getX(), dz = z + 0.5 - p.getZ();
+					double distSq = dx * dx + dz * dz;
+					if (distSq < bestDistSq) {
+						bestDistSq = distSq;
+						best = new BlockPos(x, y, z);
+					}
+				}
+			}
+		}
+		return best != null ? best : f;
+	}
+
+	/** (x, y, z) 是不是尋路會展開的節點：站得住，或在水裡、梯子或藤蔓上。 */
+	private static boolean isNode(NavWindow window, int x, int y, int z) {
+		Cell c = window.cell(x, y, z);
+		return c.isWater() || c.isClimbable() || !Double.isNaN(ActionRules.standSurfaceY(window, x, y, z));
 	}
 
 	private SearchConfig buildConfig() {
@@ -559,16 +623,13 @@ public final class OwnNav implements Nav {
 
 		if (res.status() != SearchResult.Status.REACHED && res.status() != SearchResult.Status.PARTIAL) {
 			NavOutcome out = NavOutcome.fromSearch(activeVersion, res);
-			trace.captureFailure(currentTripId, out.reason().name().toLowerCase(Locale.ROOT),
-				searchWindow, searchStartX, searchStartY, searchStartZ, activeGoal,
-				searchRules, searchScaffold, searchConfig, activeVersion, res);
+			captureSearchFailure(out.reason().name().toLowerCase(Locale.ROOT), res);
 			conclude(mc, out, true);
 			return false;
 		}
 
 		if (res.steps().isEmpty()) {
-			BlockPos f = feet(mc);
-			if (activeGoal.reached(f.getX(), f.getY(), f.getZ())) {
+			if (atGoal(mc, activeGoal)) {
 				conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			} else {
 				NavOutcome out = NavOutcome.fromSearch(activeVersion, res);
@@ -582,20 +643,22 @@ public final class OwnNav implements Nav {
 		int badIdx = PathValidator.firstInvalidStep(verifyWin, res.steps(),
 			activePolicy.rules(), searchConfig, availableScaffold(mc));
 		if (badIdx >= 0) {
-			if (++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
+			PathStep bad = res.steps().get(Math.min(badIdx, res.steps().size() - 1));
+			// 算路途中世界變了就重搜一次；重搜出來還是卡在同一步，表示不是世界變了，再搜也一樣
+			boolean sameStepAgain = bad.equals(lastRejectedStep);
+			lastRejectedStep = bad;
+			if (!sameStepAgain && ++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
 				tripReplanTotal++;
 				beginSearch(mc);
 				return false;
 			}
-			PathStep bad = res.steps().get(Math.min(badIdx, res.steps().size() - 1));
 			NavOutcome out = NavOutcome.pathInvalidated(activeVersion, bad.toX(), bad.toY(), bad.toZ(),
-				"adoption_recheck_failed_at_" + badIdx);
-			trace.captureFailure(currentTripId, "path_invalidated", verifyWin,
-				searchStartX, searchStartY, searchStartZ, activeGoal,
-				searchRules, searchScaffold, searchConfig, activeVersion, res);
+				(sameStepAgain ? "adoption_recheck_repeated_at_" : "adoption_recheck_failed_at_") + badIdx);
+			captureSearchFailure("path_invalidated", res);
 			conclude(mc, out, true);
 			return false;
 		}
+		lastRejectedStep = null;
 
 		// 分段路徑循環偵測
 		if (res.status() == SearchResult.Status.PARTIAL) {
@@ -609,9 +672,7 @@ public final class OwnNav implements Nav {
 				NavOutcome out = new NavOutcome(activeVersion, reason, "pathfinder",
 					res.stats().expandedNodes(), res.phase(), null, null,
 					last.toX(), last.toY(), last.toZ(), "partial_segment_loop");
-				trace.captureFailure(currentTripId, "partial_loop", searchWindow,
-					searchStartX, searchStartY, searchStartZ, activeGoal,
-					searchRules, searchScaffold, searchConfig, activeVersion, res);
+				captureSearchFailure("partial_loop", res);
 				conclude(mc, out, true);
 				return false;
 			}
@@ -682,20 +743,13 @@ public final class OwnNav implements Nav {
 					return false;
 				}
 				case REPLAN -> {
-					if (++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
-						triggerReplan(mc, result.note());
-					} else {
-						NavOutcome out = NavOutcome.pathInvalidated(activeVersion, step.toX(), step.toY(), step.toZ(),
-							"replan_limit:" + result.note());
-						captureExecFailure(mc, "path_invalidated");
-						conclude(mc, out, true);
-					}
+					replanCounted(mc, step, result.note());
 					return false;
 				}
 				case FAILED -> {
 					NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
 						step.toX(), step.toY(), step.toZ(), result.note());
-					captureExecFailure(mc, "execution_blocked");
+					captureExecFailure("execution_blocked");
 					conclude(mc, out, true);
 					return false;
 				}
@@ -713,7 +767,7 @@ public final class OwnNav implements Nav {
 		}
 		NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
 			step.toX(), step.toY(), step.toZ(), "step_timeout:" + step.kind() + " ticks=" + stepAge);
-		captureExecFailure(mc, "step_timeout");
+		captureExecFailure("step_timeout");
 		conclude(mc, out, true);
 		return false;
 	}
@@ -727,7 +781,7 @@ public final class OwnNav implements Nav {
 		}
 		NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
 			step.toX(), step.toY(), step.toZ(), note);
-		captureExecFailure(mc, "entity_blocked");
+		captureExecFailure("entity_blocked");
 		conclude(mc, out, true);
 	}
 
@@ -754,8 +808,7 @@ public final class OwnNav implements Nav {
 			pendingCancel = false;
 			return;
 		}
-		BlockPos f = feet(mc);
-		if (activeGoal != null && activeGoal.reached(f.getX(), f.getY(), f.getZ())) {
+		if (activeGoal != null && atGoal(mc, activeGoal)) {
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return;
 		}
@@ -795,6 +848,18 @@ public final class OwnNav implements Nav {
 			return;
 		}
 		triggerReplan(mc, reason);
+	}
+
+	/** 重算；連續重算超過 {@link #MAX_CONSECUTIVE_REPLANS} 次而沒有走完任何一步時，以路徑失效結案。 */
+	private void replanCounted(Minecraft mc, PathStep step, String reason) {
+		if (++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
+			triggerReplan(mc, reason);
+			return;
+		}
+		NavOutcome out = NavOutcome.pathInvalidated(activeVersion, step.toX(), step.toY(), step.toZ(),
+			"replan_limit:" + reason);
+		captureExecFailure("path_invalidated");
+		conclude(mc, out, true);
 	}
 
 	private void triggerReplan(Minecraft mc, String reason) {
@@ -957,18 +1022,19 @@ public final class OwnNav implements Nav {
 			p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.horizontalCollision, action, note);
 	}
 
-	private void captureExecFailure(Minecraft mc, String reason) {
-		if (mc == null || mc.level == null) return;
-		NavWindow win = createWindow(mc, activePolicy);
-		BlockPos f = feet(mc);
-		SearchResult dummy = new SearchResult(SearchResult.Status.EXECUTION_BLOCKED, lastSearchPhase, null,
-			List.of(), 0.0, Set.of(),
-			new SearchResult.SearchStats(activeVersion, f.getX(), f.getY(), f.getZ(),
-				lastExpandedNodes, 0, 0, searchConfig == null ? 0 : searchConfig.totalNodeBudget(),
-				0, false, 0, 0, 0, 0, 0, 0, 0, 0, 0));
-		trace.captureFailure(currentTripId, reason, win, f.getX(), f.getY(), f.getZ(),
-			activeGoal, activePolicy.rules(), availableScaffold(mc),
-			searchConfig != null ? searchConfig : buildConfig(), activeVersion, dummy);
+	/** 搜尋沒有給出能走的路：連同這次搜尋讀過的格子一起傾印，離線可以重跑同一次搜尋。 */
+	private void captureSearchFailure(String reason, SearchResult res) {
+		NavTrace.SearchInput input = searchWindow == null || searchConfig == null ? null
+			: new NavTrace.SearchInput(searchWindow.snapshotReadCells(), searchStartX, searchStartY, searchStartZ,
+				activeGoal, searchRules, searchScaffold, searchConfig.withGoalVersion(activeVersion), res);
+		// 起點與展開數都相同，表示讀到的地形和上一次一樣(例如被圍住時威脅每動一格就換一個逃跑目標)，不重複寫
+		trace.captureFailure(currentTripId, reason,
+			reason + "|" + searchStartX + "," + searchStartY + "," + searchStartZ + "|" + res.stats().expandedNodes(), input);
+	}
+
+	/** 路算出來了但走不下去：搜尋本身沒有問題，只傾印這一趟的逐 tick 紀錄。 */
+	private void captureExecFailure(String reason) {
+		trace.captureFailure(currentTripId, reason, reason + "|" + feet().toShortString(), null);
 	}
 
 	private void logSearchResult(SearchResult res) {

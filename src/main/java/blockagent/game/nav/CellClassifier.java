@@ -41,8 +41,6 @@ public final class CellClassifier {
 	/** 玩家站立於單格頂面時，方塊頂面中央至少要覆蓋的最小半寬(排除柵欄/鐵欄杆/玻璃片等窄條)。 */
 	private static final double SUPPORT_CENTER_MIN = 0.25;
 	private static final double SUPPORT_CENTER_MAX = 0.75;
-	/** 可在格內直接站立/跨入的低地板最大高度(半磚 = 0.5)。 */
-	private static final double LOW_FLOOR_MAX_Y = 0.5 + 1e-6;
 	/** 單格支撐面容許的最高高度(排除柵欄/石牆 1.5 格高)。 */
 	private static final double SUPPORT_MAX_Y = 1.0 + 1e-6;
 
@@ -167,7 +165,7 @@ public final class CellClassifier {
 			passable = true;
 		} else {
 			// 半磚、地毯、2–5 層雪等低方塊(maxY <= 0.5 且有穩定頂面)可踏入並在格內站立
-			passable = solidSupport && maxY <= LOW_FLOOR_MAX_Y;
+			passable = solidSupport && maxY <= Cell.LOW_FLOOR_MAX_Y;
 		}
 
 		boolean replaceable = state.canBeReplaced() && fluid != Cell.FluidKind.LAVA;

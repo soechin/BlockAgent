@@ -25,9 +25,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * R93 第 4 期基本移動與木門／柵欄門執行驅動：
+ * 基本移動與木門、柵欄門的執行驅動：
  * {@link MoveKind#WALK}、{@link MoveKind#DIAGONAL}、{@link MoveKind#STEP_UP}、
  * {@link MoveKind#STEP_DOWN}、{@link MoveKind#FALL}、{@link MoveKind#PASS_DOOR}。
+ *
+ * <p>到達半徑、高度容許值與起跳距離這些門檻是對著離線執行器測試(原版碰撞與按鍵物理)調出來的，
+ * 沒有逐一量過邊界，也沒有在實機量過(未驗證)；有原版依據的另外註明。
  */
 final class WalkDrivers {
 	/** 轉彎或終點的水平到達容許半徑(格)。 */
@@ -42,14 +45,46 @@ final class WalkDrivers {
 	private static final int ENTITY_STALL_LIMIT = 10;
 	/** 原版開始衝刺的最低飢餓值(26.3 {@code LocalPlayer.hasEnoughFoodToSprint}：food > 6)。 */
 	private static final int MIN_SPRINT_FOOD = 6;
-	/** 兩格高度差在原版自動跨台階上限內(26.3 {@code Attributes.STEP_HEIGHT} = 0.6)。 */
+	/** 判斷高度差超過原版自動跨上上限({@link NavCosts#MAX_AUTO_STEP_HEIGHT})時留的餘裕(格；站面高度有浮點誤差)。 */
 	private static final double AUTO_STEP_EPS = 0.02;
+	/** 走到終點前最後這段距離(格)內放開衝刺，免得衝過頭。 */
+	private static final double SPRINT_RELEASE_DIST = 0.45;
+	/** 沿前進方向離起點格心不到這麼遠(格)算還在門前，偏離中線時先橫移對齊。 */
+	private static final double DOOR_APPROACH_ALONG = 0.15;
+	/** 過門時把橫向偏移放大幾倍當成瞄準點的修正量。 */
+	private static final double DOOR_LATERAL_GAIN = 2.5;
+	/** 離目標的距離一個 tick 至少要縮短這麼多(格)才算有進展。 */
+	private static final double STALL_PROGRESS_EPS = 0.03;
+	/** 平走、斜走、過門算到達時，高度與終點站面的容許差(格；涵蓋半磚與自動跨上的 0.6 格)。 */
+	private static final double ARRIVAL_Y_TOL = 0.65;
+	/** 平走遇到要跳的高度差時，離終點格心這麼近(格)才起跳。 */
+	private static final double WALK_JUMP_DIST = 1.1;
+	/** 上台階的到達半徑比 {@link #TIGHT_ARRIVAL} 多放寬的量(格)。 */
+	private static final double STEP_UP_ARRIVAL_SLACK = 0.06;
+	/** 上台階算到達時，高度可以比終點站面低多少(格)。 */
+	private static final double STEP_UP_Y_SLACK = 0.08;
+	/** 還差這麼高(格)以上才需要按跳(爬過梯子頂緣、卡在台階邊緣)。 */
+	private static final double MIN_RISE_TO_JUMP = 0.05;
+	/** 上台階時離終點格心這麼近(格)才起跳。 */
+	private static final double STEP_UP_JUMP_DIST = 1.25;
+	/** 下台階的到達半徑比 {@link #TIGHT_ARRIVAL} 多放寬的量(格)。 */
+	private static final double STEP_DOWN_ARRIVAL_SLACK = 0.08;
+	/** 下台階算到達時，高度可以比終點站面高多少(格)。 */
+	private static final double STEP_DOWN_Y_SLACK = 0.2;
+	/** 墜落前還站在起點那一層的高度容許差(格)；低於這個就當成已經離地，要落完才能重算。 */
+	private static final double FALL_EDGE_Y_SLACK = 0.25;
+	/** 墜落落地的水平到達半徑(格)。 */
+	private static final double FALL_ARRIVAL = 0.35;
+	/** 墜落算到達時，高度可以比終點站面高多少(格)。 */
+	private static final double FALL_Y_SLACK = 0.25;
+	/** 落地處比預期的站面低這麼多(格)以上，表示原本的地板不見了，要重算。 */
+	private static final double FELL_PAST_DEPTH = 0.8;
 
 	private WalkDrivers() {
 	}
 
-	/** 建立第 4 期支援的驅動映射表。 */
-	static Map<MoveKind, StepDriver> phase4Drivers() {
+	/** 這個檔案提供的驅動。 */
+	static Map<MoveKind, StepDriver> drivers() {
 		Map<MoveKind, StepDriver> map = new EnumMap<>(MoveKind.class);
 		map.put(MoveKind.WALK, new WalkDriver());
 		map.put(MoveKind.DIAGONAL, new DiagonalDriver());
@@ -96,8 +131,8 @@ final class WalkDrivers {
 		LocalPlayer p = ctx.mc().player;
 		if (p == null || p.getFoodData().getFoodLevel() <= MIN_SPRINT_FOOD) return false;
 		if (isStraightContinuation(ctx, step)) return true;
-		// 終點前最後一段直走，距離仍 > 0.45 格時維持衝刺加速，最後 0.45 格內收油避免衝過頭
-		return ctx.stepIndex() == ctx.route().size() - 1 && step.kind() == MoveKind.WALK && hDist > 0.45;
+		// 終點前最後一段直走維持衝刺，最後一小段收油避免衝過頭
+		return ctx.stepIndex() == ctx.route().size() - 1 && step.kind() == MoveKind.WALK && hDist > SPRINT_RELEASE_DIST;
 	}
 
 	static double expectedDestY(StepDriver.Context ctx, PathStep step) {
@@ -148,7 +183,7 @@ final class WalkDrivers {
 		double absPerp = Math.abs(perp);
 
 		// 還沒進門格且偏移偏大，或是撞到門框且還偏離中線：先純對齊中線
-		boolean beforeDoor = along < 0.15;
+		boolean beforeDoor = along < DOOR_APPROACH_ALONG;
 		boolean needSideAlign = (beforeDoor && absPerp > DOOR_PREALIGN_TOL)
 			|| (p.horizontalCollision && absPerp > DOOR_CENTER_TOL)
 			|| (!allowAdvance && absPerp > DOOR_CENTER_TOL);
@@ -164,8 +199,8 @@ final class WalkDrivers {
 			return;
 		}
 		// 朝目標中線前進，若仍有微小橫向偏移則加強橫向修正；已對齊中線且前方暢通直走時允許衝刺
-		double aimX = dx != 0 ? toCx : (toCx - perp * 2.5);
-		double aimZ = dz != 0 ? toCz : (toCz - perp * 2.5);
+		double aimX = dx != 0 ? toCx : (toCx - perp * DOOR_LATERAL_GAIN);
+		double aimZ = dz != 0 ? toCz : (toCz - perp * DOOR_LATERAL_GAIN);
 		steerHorizontal(ctx, aimX, aimZ, allowSprint && absPerp <= DOOR_PREALIGN_TOL);
 	}
 
@@ -180,7 +215,7 @@ final class WalkDrivers {
 		}
 
 		boolean updateStalled(double distToTarget) {
-			if (distToTarget + 0.03 < lastDist) {
+			if (distToTarget + STALL_PROGRESS_EPS < lastDist) {
 				lastDist = distToTarget;
 				noProgressCount = 0;
 				return false;
@@ -231,7 +266,7 @@ final class WalkDrivers {
 			// 已經在開著的門格往外走到開闊平地時，不再限速
 			boolean clearedExitDoor = fromDoor && !toDoor;
 			double tol = (!doorway || clearedExitDoor) && isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
-			if (hDist <= tol && Math.abs(p.getY() - destY) <= 0.65) {
+			if (hDist <= tol && Math.abs(p.getY() - destY) <= ARRIVAL_Y_TOL) {
 				return StepOutcome.DONE;
 			}
 
@@ -244,7 +279,7 @@ final class WalkDrivers {
 			} else {
 				steerHorizontal(ctx, tx, tz, canSprintNow(ctx, step, false, hDist));
 				double rise = destY - p.getY();
-				if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS && p.onGround() && hDist < 1.1) {
+				if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS && p.onGround() && hDist < WALK_JUMP_DIST) {
 					ctx.body().press(Body.Key.JUMP);
 				}
 			}
@@ -280,7 +315,7 @@ final class WalkDrivers {
 			double destY = expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 			double tol = isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
-			if (hDist <= tol && Math.abs(p.getY() - destY) <= 0.65) {
+			if (hDist <= tol && Math.abs(p.getY() - destY) <= ARRIVAL_Y_TOL) {
 				return StepOutcome.DONE;
 			}
 			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
@@ -319,7 +354,7 @@ final class WalkDrivers {
 			double destY = expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 
-			if (hDist <= TIGHT_ARRIVAL + 0.06 && p.getY() >= destY - 0.08 && p.onGround()) {
+			if (hDist <= TIGHT_ARRIVAL + STEP_UP_ARRIVAL_SLACK && p.getY() >= destY - STEP_UP_Y_SLACK && p.onGround()) {
 				return StepOutcome.DONE;
 			}
 			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
@@ -329,14 +364,14 @@ final class WalkDrivers {
 			steerHorizontal(ctx, tx, tz, false);
 			double rise = destY - p.getY();
 			// 在梯子或藤蔓頂端要跨上高一格平台時持續按住 JUMP 爬過頂緣
-			if (p.onClimbable() && rise > 0.05) {
+			if (p.onClimbable() && rise > MIN_RISE_TO_JUMP) {
 				ctx.body().press(Body.Key.JUMP);
 				return StepOutcome.RUNNING;
 			}
 			// 自動跨高(<= 0.6 格，如樓梯與半磚台階)不跳躍，避免低天花板撞頭；高於 0.6 格或卡在邊緣時起跳
 			boolean needsJump = rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS
-				|| (p.horizontalCollision && rise > 0.05);
-			if (needsJump && p.onGround() && hDist <= 1.25) {
+				|| (p.horizontalCollision && rise > MIN_RISE_TO_JUMP);
+			if (needsJump && p.onGround() && hDist <= STEP_UP_JUMP_DIST) {
 				ctx.body().press(Body.Key.JUMP);
 			}
 			return StepOutcome.RUNNING;
@@ -371,7 +406,7 @@ final class WalkDrivers {
 			double destY = expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 
-			if (hDist <= TIGHT_ARRIVAL + 0.08 && p.getY() <= destY + 0.2 && (p.onGround() || p.isInWater())) {
+			if (hDist <= TIGHT_ARRIVAL + STEP_DOWN_ARRIVAL_SLACK && p.getY() <= destY + STEP_DOWN_Y_SLACK && (p.onGround() || p.isInWater())) {
 				return StepOutcome.DONE;
 			}
 			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
@@ -395,7 +430,7 @@ final class WalkDrivers {
 			LocalPlayer p = ctx.mc().player;
 			if (p == null) return true;
 			// 還沒跨出邊緣且站在起點地面上時可以安全重算，一旦離地就必須落完
-			return p.onGround() && p.getY() >= step.fromY() - 0.25;
+			return p.onGround() && p.getY() >= step.fromY() - FALL_EDGE_Y_SLACK;
 		}
 
 		@Override
@@ -406,11 +441,11 @@ final class WalkDrivers {
 			double destY = expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 
-			if (hDist <= 0.35 && p.getY() <= destY + 0.25 && (p.onGround() || p.isInWater())) {
+			if (hDist <= FALL_ARRIVAL && p.getY() <= destY + FALL_Y_SLACK && (p.onGround() || p.isInWater())) {
 				return StepOutcome.DONE;
 			}
 			// 落得比預期還深(地板消失)：落地後立刻重算
-			if (p.onGround() && p.getY() < destY - 0.8) {
+			if (p.onGround() && p.getY() < destY - FELL_PAST_DEPTH) {
 				return StepOutcome.replan("fell_past_destination");
 			}
 			steerHorizontal(ctx, tx, tz, false);
@@ -475,7 +510,7 @@ final class WalkDrivers {
 				opening = null;
 				openingPos = null;
 				double tol = isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
-				if (hDist <= tol && Math.abs(p.getY() - step.toY()) <= 0.65) {
+				if (hDist <= tol && Math.abs(p.getY() - step.toY()) <= ARRIVAL_Y_TOL) {
 					return StepOutcome.DONE;
 				}
 				if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
