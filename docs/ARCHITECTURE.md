@@ -204,7 +204,8 @@ flowchart TD
   - 到了沒有問 `ActionRules.reaches`：站在低地板上時，目標寫的是低地板那格或它上面那格都算。
   - 成本與估計值的常數在 `NavCosts`，搜尋預算與繞路上限在 `SearchConfig`，各動作的逾時與類別在 `MoveKind`。
   - 算路的入口是 `RouteSearch`，`OwnNav` 與傾印重播(`SearchDump.Snapshot.replay`)都走它。它在正向的兩階段搜尋(`Pathfinder`)之外，照固定順序排進沿障礙物的搜尋、目標端反查(`ReverseProbe`)、「修整或繞路」的比較與先安全靠近，各有自己的節點額度；額度的常數與量法寫在 `RouteSearch`。`Pathfinder.find` 只做正向搜尋，留給離線對照。
-  - 反射與戰鬥的小預算(`SearchConfig.forReflex`)只做正向搜尋，用完先走一段。先安全靠近由走路的一方用 `PathRules.approach` 開啟(只有 `GotoTask`)；驗證回程的節點額度一趟共用，由 `OwnNav` 經 `SearchConfig.returnNodeBudget` 傳進每次搜尋並扣掉用過的。
+  - 反射與戰鬥的小預算(`SearchConfig.forReflex`)只做正向搜尋，用完先走一段、不檢查回程。先安全靠近由走路的一方用 `PathRules.approach` 開啟(只有 `GotoTask`)；開啟後，預算用完時先走的那一段與走向未載入邊界的那一段都要確認回得來才走。驗證回程的節點額度一趟共用，由 `OwnNav` 經 `SearchConfig.returnNodeBudget` 傳進每次搜尋並扣掉用過的。
+  - 無路的結論分三種：缺驅動(`MISSING_DRIVER`)、缺材料(`MISSING_MATERIALS`)、兩者都不是(`NO_PATH`)。分辨前兩種的診斷搜尋沒查完時回報 `NO_PATH` 並帶 `SearchResult.undiagnosed`，失敗訊息與 `nav_search` 紀錄都會寫出來。`nav_search` 的 `wait` 是那次搜尋算了幾個 tick。
   - 第二階段(開闢新通道)先照下界版的估計值找一小段，沒找到才換成施工估計(`ConstructionEstimate`)；倍數與節點數的常數在 `Pathfinder`。
   - 政策(`PathPolicy`)裡的危險只經 `NavWindow` 進搜尋：落腳格的成本倍數 `dangerOf`、龍息擋住的移動 `breathBlocked`、部分路徑能不能停 `partialStopAllowed`。走路途中由 `OwnNav.upcomingHazard` 每個 tick 用同一組函式重查前方路段。
 
