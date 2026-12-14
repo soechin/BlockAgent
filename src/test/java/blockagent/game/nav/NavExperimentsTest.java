@@ -7,6 +7,7 @@ import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.Pathfinder;
+import blockagent.core.nav.ReverseProbe;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
 import blockagent.game.tasks.FakeClient;
@@ -155,6 +156,20 @@ class NavExperimentsTest {
 						baseName, res.status(), res.phase(), res.stats().expandedNodes(), ticks,
 						totalNs / 1_000_000.0, win.cachedSectionCount(), win.cachedCellCount(),
 						res.steps().size(), res.breakCount(), res.placeCount());
+
+					if (goal instanceof Goal.Block target) {
+						// 目標端反查的對照：正向在第一階段走得到的地圖，反查不能說走不到
+						ReverseProbe probe = new ReverseProbe(grid, rules, cfg, start.getX(), start.getY(), start.getZ())
+							.guidedTowardStart();
+						probe.addTarget(target, target.x(), target.y(), target.z());
+						ReverseProbe.Verdict verdict = probe.run(cfg.totalNodeBudget() / 2);
+						System.out.printf(Locale.ROOT, "[map-reverse] %-48s forward=%s/p%d p1=%d p2=%d reverse=%s work=%d region=%d%n",
+							baseName, res.status(), res.phase(), res.stats().phase1Expanded(), res.stats().phase2Expanded(),
+							verdict, probe.work(), probe.regionSize());
+						if (res.status() == SearchResult.Status.REACHED && res.phase() == 1) {
+							assertTrue(verdict != ReverseProbe.Verdict.CLOSED, baseName + "：有現成通道，反查不能判成走不到");
+						}
+					}
 
 					MapExpectation want = MAP_EXPECTATIONS.get(baseName);
 					assertTrue(want != null, "地圖 " + baseName + " 沒有登記預期結果");

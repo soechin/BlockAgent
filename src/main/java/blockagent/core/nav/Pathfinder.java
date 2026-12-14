@@ -76,6 +76,10 @@ public final class Pathfinder {
 		final Node parent;
 		final PathStep via;
 		final boolean arrivedOnSolid;
+		/** 走到這裡的路上有沒有挖放或超過一格的墜落：有的話走過去不一定回得來。 */
+		final boolean committed;
+		/** 離線實驗用：排序時從 f 扣掉的量({@link StepBias} 沿路累計)，不影響路線成本。 */
+		double bias;
 
 		Node(int x, int y, int z, int scaffoldUsed, double g, double h, long seq,
 			 Node parent, PathStep via, boolean arrivedOnSolid) {
@@ -90,11 +94,12 @@ public final class Pathfinder {
 			this.parent = parent;
 			this.via = via;
 			this.arrivedOnSolid = arrivedOnSolid;
+			this.committed = parent != null && (parent.committed || !via.changes().isEmpty() || via.fromY() - via.toY() > 1);
 		}
 	}
 
 	private static final Comparator<Node> NODE_ORDER = (a, b) -> {
-		int c = Double.compare(a.f, b.f);
+		int c = Double.compare(a.f - a.bias, b.f - b.bias);
 		if (c != 0) return c;
 		c = Double.compare(a.h, b.h);
 		if (c != 0) return c;
@@ -102,6 +107,16 @@ public final class Pathfinder {
 	};
 
 	/** 可分次推進的單次搜尋工作階段。 */
+	/** 離線實驗用的估計值替換：{@code base} 是原本的估計值。 */
+	interface HeuristicOverride {
+		double estimate(int x, int y, int z, double base);
+	}
+
+	/** 離線實驗用：這一步在展開順序上要提前多少(tick)。只改先查哪裡，路線成本照實際算。 */
+	interface StepBias {
+		double advance(PathStep step, double hFrom, double hTo);
+	}
+
 	public static final class Session {
 		private final NavGrid grid;
 		private final int startX, startY, startZ;
@@ -112,6 +127,7 @@ public final class Pathfinder {
 		private final boolean zeroHeuristic;
 		private final boolean singlePhaseNewPassage;
 		private final Heuristic.Prepared heuristic;
+		private final HeuristicOverride heuristicOverride;
 		private final double startH;
 		private final double phase1Cap;
 
@@ -140,10 +156,29 @@ public final class Pathfinder {
 		private Session diagnostic;
 		private Diagnostic diagnosticKind;
 		private int noPathPhase;
+		/**
+		 * 離線實驗用：預算用完時的停點改成只挑路上不挖放、沒有超過一格墜落、比出發時更靠近目標的候選，
+		 * 再從裡面挑離目標最近的。
+		 */
+		boolean safeApproachStops;
+		/** 離線實驗用：不是 null 時，每一步照它的回傳值提前展開。 */
+		StepBias stepBias;
+		/** 離線實驗用：目標在未載入範圍時，不因為「輪到的節點比邊界候選差」就提前結束。 */
+		boolean noEarlyBoundaryExit;
+		/** 離線實驗用：回傳 true 的步驟不展開。 */
+		java.util.function.Predicate<PathStep> stepVeto;
 
 		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
 				PathRules rules, int availableScaffold, SearchConfig config,
 				boolean zeroHeuristic, boolean singlePhaseNewPassage) {
+			this(grid, startX, startY, startZ, goal, rules, availableScaffold, config, zeroHeuristic, singlePhaseNewPassage, null);
+		}
+
+		/** 離線實驗用：{@code heuristicOverride} 不是 null 時，節點的估計值改由它決定。 */
+		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
+				PathRules rules, int availableScaffold, SearchConfig config,
+				boolean zeroHeuristic, boolean singlePhaseNewPassage, HeuristicOverride heuristicOverride) {
+			this.heuristicOverride = heuristicOverride;
 			this.grid = grid;
 			this.startX = startX;
 			this.startY = startY;
@@ -201,6 +236,12 @@ public final class Pathfinder {
 			return totalExpanded;
 		}
 
+		/** 離線實驗用：還沒展開的候選裡最小的 f，也就是最佳路線成本的下界(只在照 f 排序時成立)。 */
+		double frontierMinF() {
+			Node head = open.peek();
+			return head == null ? Double.POSITIVE_INFINITY : head.f;
+		}
+
 		public int currentPhase() {
 			return phase;
 		}
@@ -236,7 +277,7 @@ public final class Pathfinder {
 				if (isStale(cur)) continue;
 
 				// 目標整個在未載入範圍：優先佇列按 f 遞增，輪到的節點已經比邊界候選差，候選不會再被換掉
-				if (goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
+				if (!noEarlyBoundaryExit && goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
 					finished = boundaryPartial();
 					break;
 				}
@@ -278,6 +319,7 @@ public final class Pathfinder {
 
 				for (int i = 0; i < scratch.size(); i++) {
 					PathStep st = scratch.get(i);
+					if (stepVeto != null && stepVeto.test(st)) continue;
 					int nextUsed = cur.scaffoldUsed + st.scaffoldUsed();
 					if (nextUsed > availableScaffold) {
 						rej.missingMaterial++;
@@ -296,7 +338,9 @@ public final class Pathfinder {
 
 					// 挖放類動作的終點靠這一步改出來的地形支撐；落進水裡的終點照水裡的規則展開
 					boolean solidLand = landsOnSolid(st.kind()) && !grid.cell(st.toX(), st.toY(), st.toZ()).isWater();
-					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand));
+					Node next = new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand);
+					if (stepBias != null) next.bias = cur.bias + stepBias.advance(st, cur.h, nh);
+					open.add(next);
 				}
 			}
 			return finished;
@@ -438,6 +482,14 @@ public final class Pathfinder {
 		private void considerBudgetCandidate(Node node) {
 			if (node.parent == null) return;
 			if (!isValidPartialStop(node)) return;
+			if (safeApproachStops) {
+				if (node.committed || node.h >= startH) return;
+				if (bestBudgetNode == null || node.h < bestBudgetNode.h
+					|| (node.h == bestBudgetNode.h && node.g < bestBudgetNode.g)) {
+					bestBudgetNode = node;
+				}
+				return;
+			}
 			if (bestBudgetNode == null || betterPartial(node, bestBudgetNode)) {
 				bestBudgetNode = node;
 			}
@@ -461,7 +513,7 @@ public final class Pathfinder {
 			return a.seq < b.seq;
 		}
 
-		private static boolean landsOnSolid(MoveKind kind) {
+		static boolean landsOnSolid(MoveKind kind) {
 			return switch (kind) {
 				case SHAVE_AND_STEP, DIG_HORIZONTAL, DIG_ASCEND, DIG_DESCEND, DIG_DOWN, PILLAR_UP, BRIDGE -> true;
 				default -> false;
@@ -469,7 +521,9 @@ public final class Pathfinder {
 		}
 
 		private double evalH(int x, int y, int z) {
-			return zeroHeuristic ? 0.0 : heuristic.estimate(x, y, z);
+			if (zeroHeuristic) return 0.0;
+			double base = heuristic.estimate(x, y, z);
+			return heuristicOverride == null ? base : heuristicOverride.estimate(x, y, z, base);
 		}
 
 		private long nextSeq() {

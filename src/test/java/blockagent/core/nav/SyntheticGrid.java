@@ -21,10 +21,25 @@ final class SyntheticGrid implements NavGrid {
 	private final Set<Long> unloaded = new HashSet<>();
 	private final Set<String> breathEdges = new HashSet<>();
 	private Predicate<int[]> partialStop = _ -> true;
+	private static final Cell GROUND_SURFACE = Cell.solid(15.0, true, true);
+	private static final Cell GROUND_BELOW = Cell.solid(15.0, true, false);
+
 	private Cell defaultCell = Cell.AIR;
+	private int groundTop = Integer.MIN_VALUE;
+	private int groundBottom = Integer.MAX_VALUE;
 
 	SyntheticGrid defaultCell(Cell c) {
 		this.defaultCell = c;
+		return this;
+	}
+
+	/**
+	 * 鋪一片沒有邊界的地層：沒有另外設定的格子，{@code bottomY}–{@code topY} 之間一律是可挖的實心方塊。
+	 * 不佔記憶體，給需要大片平地的實驗用。
+	 */
+	SyntheticGrid ground(int topY, int bottomY) {
+		this.groundTop = topY;
+		this.groundBottom = bottomY;
 		return this;
 	}
 
@@ -177,7 +192,10 @@ final class SyntheticGrid implements NavGrid {
 	public Cell cell(int x, int y, int z) {
 		long k = Goal.key(x, y, z);
 		if (unloaded.contains(k)) return Cell.UNLOADED;
-		return cells.getOrDefault(k, defaultCell);
+		Cell c = cells.get(k);
+		if (c != null) return c;
+		if (y <= groundTop && y >= groundBottom) return y == groundTop ? GROUND_SURFACE : GROUND_BELOW;
+		return defaultCell;
 	}
 
 	@Override
