@@ -124,7 +124,7 @@ public final class Reflexes implements ReflexLink {
 		LongSupplier clock = kit::tick;
 		Predicate<BlockPos> canSnuff = kit.guard::canSnuff;
 		this.defense = new DefenseReflex(kit, () -> tasks.policy());
-		this.unstuck = new UnstuckReflex(kit.walks.open(), kit.body, kit.hands, kit.guard, tasks::pulse, userLooking, clock);
+		this.unstuck = new UnstuckReflex(kit.walks.open(), kit.body, kit.hands, kit.guard, tasks::pulse, userLooking, kit.nav::isSearching, clock);
 		this.totems = new TotemRefill(kit.hands, kit.log, kit.events, session::isRunning, clock);
 		this.watches = List.of(totems, new CombatPrep(kit.hands, kit.log, clock), new FireSnuffer(kit.nav, kit.walks::any, kit.log, canSnuff));
 		reflexes.put(Kind.DROWNING, new DrowningReflex(kit.walks.open(), kit.body));

@@ -43,6 +43,8 @@ import blockagent.core.nav.PathRules;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.act.Moves;
 import blockagent.game.nav.Nav;
+import blockagent.game.nav.NavTrace;
+import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.Walks;
 import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.core.PrivateMessageFilter;
@@ -111,11 +113,11 @@ public final class Agent {
 	/** 移動鍵的唯一出口：這一 tick 誰要按什麼，tick 結尾一次按下。 */
 	public final Body body = new Body(claims);
 
-	public final Nav nav = new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
-	public final Walks walks = new Walks(nav, this::tick, claims);
+	public final Nav nav;
+	public final Walks walks;
 	/** 不可打斷的動作宣告的佔用；反射仲裁時看。 */
 	public final Occupancy busy = new Occupancy();
-	public final Hands hands = new Hands(this::taskHotbarKeep, nav::scaffoldItems, () -> pathRules().places(), busy, this::tick, claims);
+	public final Hands hands;
 	public final Observation observation;
 	/** 交給任務、戰鬥與反射的那一組底座。 */
 	public final Kit kit;
@@ -225,6 +227,9 @@ public final class Agent {
 		this.attack = new Attack(attackConfirm, log, this::tick);
 		this.tracker = new OwnershipTracker(ledger, guard, this::tick, events, this::taskEvents, this::otherPlaced,
 			note -> log.log(ActionLog.Source.ai, "block_action_failed", ActionLog.Ids.task(taskId()), note));
+		this.hands = new Hands(this::taskHotbarKeep, this::navScaffoldItems, () -> pathRules().places(), busy, this::tick, claims);
+		this.nav = createNav();
+		this.walks = new Walks(nav, this::tick, claims);
 		this.chat = new ChatGateway(session, events, fills::consumeFeedback, this::taskEvents, privateFilter, chatPolicy);
 		this.control = new Control(session, config, chatPolicy, events, log, nav::freeLook, this::stopEverything);
 		this.observation = new Observation(this::tick, guard, events, log, this::activity, memory::size);
@@ -238,6 +243,7 @@ public final class Agent {
 		tracker.standing().whenItemSpawned(reflexes::onItemSpawn);
 		tracker.standing().whenItemPickedUp(reflexes::onItemPickedUp);
 		Moves.beforeAim(this::beforeAim);
+		Moves.navAimValidator(this::allowNavAim);
 		this.gaze = new blockagent.game.reflex.GazeGuard(session, log);
 		this.respawn = new Respawn(this::tick, events, log, this::died);
 		this.hud = new Hud(this);
@@ -365,7 +371,7 @@ public final class Agent {
 		setStatusText("");
 		session.enterWorld();
 		nav.sync();
-		if (!BaritoneNav.mixinTargetsPresent() && mc.player != null) {
+		if (nav instanceof BaritoneNav && !BaritoneNav.mixinTargetsPresent() && mc.player != null) {
 			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效：在聊天欄提醒使用者(只顯示在自己的畫面)
 			mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
 				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
@@ -538,6 +544,8 @@ public final class Agent {
 			reflexes.tick(mc);
 			tasks.tick(mc);
 			blockagent.game.tasks.station.WriteSignTask.closeStrayEditor(mc, tasks.current());
+			nav.sync();
+			if (nav.tick(mc)) reflexes.pauseTask();
 			landIfFlying(mc);
 			keepAfloat(mc);
 		} finally {
@@ -593,6 +601,27 @@ public final class Agent {
 	private void beforeAim() {
 		claims.need(Channel.LOOK);
 		if (walks.any()) walks.release();
+	}
+
+	/** 導航自己瞄準時驗證通道與持有者版本，仍有效才保留路徑。 */
+	private boolean allowNavAim(Object holder, long version) {
+		claims.need(Channel.LOOK);
+		return walks.isCurrent(holder, version);
+	}
+
+	private List<net.minecraft.world.item.Item> navScaffoldItems() {
+		return nav.scaffoldItems();
+	}
+
+	/** 依開發設定 {@code -Dblockagent.nav=baritone|own} 建立尋路器(預設 baritone，不做自動退回)。 */
+	private Nav createNav() {
+		String engine = System.getProperty("blockagent.nav", "baritone").strip().toLowerCase(java.util.Locale.ROOT);
+		return switch (engine) {
+			case "baritone" -> new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
+			case "own" -> new OwnNav(this::pathPolicy, this::userLooking, this::tick, claims, body, hands, guard, tracker,
+				log, this::taskPlans, this::beforePath, new NavTrace(dataDir.resolve("nav-dumps")));
+			default -> throw new IllegalArgumentException("不支援的 blockagent.nav 引擎設定：" + engine + "(僅接受 baritone 或 own)");
+		};
 	}
 
 	/** 換人接手：收掉這些通道上還按著的東西(腳含導航的目標與移動鍵，手是使用鍵)。 */

@@ -41,6 +41,11 @@ public final class Claims {
 		taskTurn = on;
 	}
 
+	/** 現在是不是任務的那一輪(供 {@code Walks.go} 記錄該趟導航的身分)。 */
+	public boolean isTaskTurn() {
+		return taskTurn;
+	}
+
 	/** 出口在動作前呼叫：任務這一輪要用反射拿著的通道時丟出 {@link Preempted}。 */
 	public void need(Channel channel) {
 		if (taskTurn && taken.contains(channel)) throw new Preempted(channel);

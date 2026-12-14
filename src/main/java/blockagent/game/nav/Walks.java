@@ -3,6 +3,7 @@ package blockagent.game.nav;
 import blockagent.core.body.Channel;
 import blockagent.core.body.Claims;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 
 import java.util.function.LongSupplier;
 
@@ -15,6 +16,7 @@ public final class Walks {
 	private final LongSupplier clock;
 	private final Claims claims;
 	private Walk holder;
+	private long goalVersion;
 
 	/** @param claims 通道現在讓給誰；任務在反射拿著腳的時候設目標會被擋下 */
 	public Walks(Nav nav, LongSupplier clock, Claims claims) {
@@ -33,12 +35,18 @@ public final class Walks {
 		return nav.busy();
 	}
 
+	/** 檢查 (holder, version) 是否仍是目前有效的導航目標(供 {@code Moves} 導航瞄準驗證)。 */
+	public boolean isCurrent(Object candidate, long version) {
+		return candidate != null && holder == candidate && goalVersion == version && nav.busy();
+	}
+
 	/**
 	 * 不管是誰設的：停下來、放掉目標。導航正在做的那一步不能安全中斷時(人在半空、被擠動)會把那一步走完才停，
 	 * 這段沒人認領的殘路任何人都可以用 {@link Walk#halt} 再停一次。
 	 */
 	public void release() {
 		holder = null;
+		goalVersion++;
 		try {
 			nav.stop();
 		} catch (RuntimeException ignored) {
@@ -46,14 +54,24 @@ public final class Walks {
 		}
 	}
 
-	void go(Walk walk, Goal goal) {
+	long go(Walk walk, Goal goal) {
 		claims.need(Channel.MOVE);
 		holder = walk;
+		long v = ++goalVersion;
+		nav.prepareGoal(walk, v, claims.isTaskTurn());
 		nav.go(goal);
+		return v;
 	}
 
 	boolean walking(Walk walk) {
 		return holder == walk && nav.busy();
+	}
+
+	/** 回傳 {@code walk} 最近這趟目標的結案結果；換目標、被接手或還沒結案時回 null。 */
+	NavOutcome outcome(Walk walk, long expectedVersion) {
+		if (holder != walk || expectedVersion <= 0 || goalVersion != expectedVersion) return null;
+		NavOutcome out = nav.lastOutcome();
+		return out != null && out.goalVersion() == expectedVersion ? out : null;
 	}
 
 	void halt(Walk walk) {

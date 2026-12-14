@@ -3,6 +3,7 @@ package blockagent.game.nav;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavGrid;
+import blockagent.core.nav.PathStep;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.Hazards;
 import blockagent.game.scan.DangerZones;
@@ -17,10 +18,12 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -286,6 +289,148 @@ public final class NavWindow implements NavGrid {
 
 	private static boolean isSixNeighbor(BlockPos a, BlockPos b) {
 		return Math.abs(a.getX() - b.getX()) + Math.abs(a.getY() - b.getY()) + Math.abs(a.getZ() - b.getZ()) == 1;
+	}
+
+	// ---- 執行期即時世界檢查(集中於 NavWindow，讓執行器不直接呼叫 level.getBlockState) ----
+
+	/** 讀取目前即時世界方塊狀態(供執行器與門控檢查使用)。 */
+	static BlockState liveState(Level level, BlockPos pos) {
+		return level.getBlockState(pos);
+	}
+
+	/** 讀取 (x, y, z) 在即時世界的實際站面 Y；若無支撐回傳 NaN。 */
+	static double liveStandSurfaceY(Level level, int x, int y, int z) {
+		BlockPos feetPos = new BlockPos(x, y, z);
+		Cell feet = CellClassifier.classify(level, feetPos, level.getBlockState(feetPos), false, CellClassifier::handBreakTicks);
+		if (feet.solidSupport() && !feet.isDoorLike() && feet.maxY() <= 0.5 + 1e-6) {
+			return y + feet.maxY();
+		}
+		BlockPos belowPos = feetPos.below();
+		Cell below = CellClassifier.classify(level, belowPos, level.getBlockState(belowPos), false, CellClassifier::handBreakTicks);
+		if (below.solidSupport() && !below.isDoorLike()) {
+			return (y - 1) + below.maxY();
+		}
+		return Double.NaN;
+	}
+
+	/** 檢查 (x, y, z) 即時方塊是否為門或柵欄門(即使已開也要對齊門口中線)。 */
+	static boolean isDoorOrGate(Level level, int x, int y, int z) {
+		Block b = level.getBlockState(new BlockPos(x, y, z)).getBlock();
+		return b instanceof DoorBlock || b instanceof FenceGateBlock;
+	}
+
+	/** 門或柵欄門當下是否擋路的快照。 */
+	record DoorInfo(BlockPos pos, boolean exitDoor, DoorwayPolicy.Dir moveDir, boolean blocked,
+					boolean canOpenByHand, boolean open, boolean powered, boolean plateWillPower) {
+		static final DoorInfo NONE = new DoorInfo(null, false, null, false, false, true, false, false);
+	}
+
+	/** 檢查從 (from) 走到 (to) 的過程中，出口門或入口門是否擋路與是否有壓力板。 */
+	static DoorInfo inspectDoorway(Level level, int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(toX - fromX, toZ - fromZ);
+		if (moveDir == null) return DoorInfo.NONE;
+
+		BlockPos fromPos = new BlockPos(fromX, fromY, fromZ);
+		BlockState fromState = level.getBlockState(fromPos);
+		DoorInfo exit = doorInfoAt(level, fromPos, fromState, fromPos, true, moveDir);
+		if (exit.blocked()) return exit;
+
+		BlockPos toPos = new BlockPos(toX, toY, toZ);
+		BlockState toState = level.getBlockState(toPos);
+		DoorInfo entry = doorInfoAt(level, toPos, toState, fromPos, false, moveDir);
+		if (entry.pos() != null) return entry;
+
+		BlockPos toHead = toPos.above();
+		BlockState headState = level.getBlockState(toHead);
+		DoorInfo headEntry = doorInfoAt(level, toHead, headState, fromPos, false, moveDir);
+		if (headEntry.pos() != null) return headEntry;
+
+		return exit;
+	}
+
+	private static DoorInfo doorInfoAt(Level level, BlockPos pos, BlockState state, BlockPos platePos,
+									   boolean isExit, DoorwayPolicy.Dir moveDir) {
+		Block b = state.getBlock();
+		if (b instanceof FenceGateBlock) {
+			boolean open = state.getValue(FenceGateBlock.OPEN);
+			boolean powered = state.getValue(FenceGateBlock.POWERED);
+			boolean plate = !isExit && platePowersDoor(level, platePos, pos);
+			return new DoorInfo(pos, isExit, moveDir, !open, true, open, powered, plate);
+		}
+		if (b instanceof DoorBlock door) {
+			BlockPos lower = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.below() : pos;
+			BlockState ls = lower.equals(pos) ? state : level.getBlockState(lower);
+			if (!(ls.getBlock() instanceof DoorBlock)) return DoorInfo.NONE;
+			boolean open = ls.getValue(DoorBlock.OPEN);
+			boolean powered = ls.getValue(DoorBlock.POWERED);
+			DoorwayPolicy.Dir facing = CellClassifier.toDir(ls.getValue(DoorBlock.FACING));
+			boolean rightHinge = ls.getValue(DoorBlock.HINGE) == DoorHingeSide.RIGHT;
+			boolean blocked = isExit
+				? DoorwayPolicy.doorBlocksExit(facing, rightHinge, open, moveDir)
+				: DoorwayPolicy.doorBlocksEntry(facing, rightHinge, open, moveDir);
+			boolean plate = !isExit && platePowersDoor(level, platePos, lower);
+			return new DoorInfo(lower, isExit, moveDir, blocked, door.type().canOpenByHand(), open, powered, plate);
+		}
+		return DoorInfo.NONE;
+	}
+
+	/** 供 {@code UseBlock} 確認門或柵欄門是否已經不再擋路。 */
+	static boolean isDoorCleared(BlockState state, boolean isExit, DoorwayPolicy.Dir moveDir) {
+		Block b = state.getBlock();
+		if (b instanceof FenceGateBlock) {
+			return state.getValue(FenceGateBlock.OPEN);
+		}
+		if (b instanceof DoorBlock) {
+			boolean open = state.getValue(DoorBlock.OPEN);
+			DoorwayPolicy.Dir facing = CellClassifier.toDir(state.getValue(DoorBlock.FACING));
+			boolean rightHinge = state.getValue(DoorBlock.HINGE) == DoorHingeSide.RIGHT;
+			return isExit
+				? !DoorwayPolicy.doorBlocksExit(facing, rightHinge, open, moveDir)
+				: !DoorwayPolicy.doorBlocksEntry(facing, rightHinge, open, moveDir);
+		}
+		return true;
+	}
+
+	/** 檢查路徑上未來某一步的關鍵方塊(落腳支撐、腳格、頭格)是否仍與規劃當時相容(偵測方塊更新重算)。 */
+	static boolean isUpcomingStepValid(Level level, PathStep step, NavWindow planWindow) {
+		if (!level.getChunkSource().hasChunk(step.toX() >> 4, step.toZ() >> 4)) return false;
+		// 若此步本身要改方塊，留給執行器或完整驗證處理；這裡專抓純通行步的新增障礙/地板消失/致命危險
+		if (!step.changes().isEmpty()) return true;
+		BlockPos toFeet = new BlockPos(step.toX(), step.toY(), step.toZ());
+		BlockPos toHead = toFeet.above();
+		BlockPos toBelow = toFeet.below();
+		Cell feetNow = CellClassifier.classify(level, toFeet, level.getBlockState(toFeet), false, CellClassifier::handBreakTicks);
+		Cell headNow = CellClassifier.classify(level, toHead, level.getBlockState(toHead), false, CellClassifier::handBreakTicks);
+		Cell belowNow = CellClassifier.classify(level, toBelow, level.getBlockState(toBelow), false, CellClassifier::handBreakTicks);
+		if (feetNow.isHarmful() || feetNow.isLava() || headNow.isHarmful() || headNow.isLava()
+			|| belowNow.isHarmful() || belowNow.isLava()) {
+			return false;
+		}
+		// 目的地原本可通行/門格，現在突然變成無法通過的實心方塊
+		if (!feetNow.passable() && !feetNow.isDoorLike() && !feetNow.isWater()
+			&& !(feetNow.solidSupport() && feetNow.maxY() <= 0.5 + 1e-6)) {
+			return false;
+		}
+		if (!headNow.passable() && !headNow.isDoorLike() && !headNow.isWater()) {
+			return false;
+		}
+		// 原本要站立的步，腳下支撐消失
+		switch (step.kind()) {
+			case WALK, DIAGONAL, STEP_UP, STEP_DOWN, FALL, PASS_DOOR, PASS_IRON_DOOR -> {
+				boolean lowFloor = feetNow.solidSupport() && !feetNow.isDoorLike() && feetNow.maxY() <= 0.5 + 1e-6;
+				if (!lowFloor && !belowNow.solidSupport() && !feetNow.isWater()) return false;
+			}
+			default -> {
+			}
+		}
+		// 原本沒擋路的門如果後來被關成無法手開的鐵門，也要重算
+		if (planWindow != null) {
+			Cell plannedFeet = planWindow.cell(step.toX(), step.toY(), step.toZ());
+			if (plannedFeet.isKnown() && !plannedFeet.isDoorLike() && feetNow.door() == Cell.DoorKind.IRON_DOOR) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static final class SectionCache {

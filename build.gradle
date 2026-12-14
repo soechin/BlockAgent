@@ -90,6 +90,10 @@ loom {
 			if (project.hasProperty('navBaselineOut')) {
 				vmArg "-Dblockagent.test.navBaselineOut=${project.file(project.property('navBaselineOut')).absolutePath}"
 			}
+			// -PnavEngine=baritone|own：R93 導航引擎開發切換(預設 baritone，不做自動退回)
+			if (project.hasProperty('navEngine')) {
+				vmArg "-Dblockagent.nav=${project.property('navEngine')}"
+			}
 		}
 	}
 }

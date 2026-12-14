@@ -1,6 +1,7 @@
 package blockagent.game.nav;
 
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import net.minecraft.core.BlockPos;
 
 /**
@@ -18,6 +19,7 @@ public final class Walk {
 	private final Walks walks;
 	private BlockPos key;
 	private long plannedAt = LONG_AGO;
+	private long activeVersion;
 
 	Walk(Walks walks) {
 		this.walks = walks;
@@ -25,7 +27,7 @@ public final class Walk {
 
 	/** 往 {@code goal} 走；已經有目標就換成這個。 */
 	public void to(Goal goal) {
-		walks.go(this, goal);
+		activeVersion = walks.go(this, goal);
 	}
 
 	/** 往 {@code goal} 走並記下這次的目的地是 {@code key}，不等節流。 */
@@ -71,12 +73,18 @@ public final class Walk {
 		return walks.walking(this);
 	}
 
+	/** 最近這一趟目標的結案結果與原因；還在走、已換目標或引擎不提供明確原因時回 null。 */
+	public NavOutcome outcome() {
+		return walks.outcome(this, activeVersion);
+	}
+
 	/**
 	 * 放掉自己設的目標並停下來，先前放掉卻還沒停住的殘路也再停一次(見 {@link Walks#release})；
 	 * 目標是別人設的就只忘掉記下的目的地。
 	 */
 	public void halt() {
 		key = null;
+		activeVersion = 0;
 		walks.halt(this);
 	}
 }

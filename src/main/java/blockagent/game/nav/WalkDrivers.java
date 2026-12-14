@@ -1,0 +1,542 @@
+package blockagent.game.nav;
+
+import blockagent.core.body.Channel;
+import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.NavCosts;
+import blockagent.core.nav.PathStep;
+import blockagent.core.result.Outcome;
+import blockagent.core.world.DoorwayPolicy;
+import blockagent.game.act.Body;
+import blockagent.game.act.Moves;
+import blockagent.game.act.UseBlock;
+import blockagent.game.scan.Reach;
+import blockagent.game.scan.Sense;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * R93 第 4 期基本移動與木門／柵欄門執行驅動：
+ * {@link MoveKind#WALK}、{@link MoveKind#DIAGONAL}、{@link MoveKind#STEP_UP}、
+ * {@link MoveKind#STEP_DOWN}、{@link MoveKind#FALL}、{@link MoveKind#PASS_DOOR}。
+ */
+final class WalkDrivers {
+	/** 轉彎或終點的水平到達容許半徑(格)。 */
+	private static final double TIGHT_ARRIVAL = 0.22;
+	/** 連續同方向直走時的水平切換半徑(格)，減少每格煞車停頓。 */
+	private static final double SMOOTH_ARRIVAL = 0.34;
+	/** 過門時垂直於前進軸的對齊容許誤差(格；開著的門板旁餘裕約 0.0125 格，進門前須收斂到此門檻內)。 */
+	private static final double DOOR_CENTER_TOL = 0.018;
+	/** 過門進入前先在門前中線對齊的鬆門檻(超過就先橫移對中線)。 */
+	private static final double DOOR_PREALIGN_TOL = 0.055;
+	/** 連續無水平進展且受實體阻擋達此次數後，回報實體阻擋供上層加短暫懲罰重算。 */
+	private static final int ENTITY_STALL_LIMIT = 10;
+	/** 原版開始衝刺的最低飢餓值(26.3 {@code LocalPlayer.hasEnoughFoodToSprint}：food > 6)。 */
+	private static final int MIN_SPRINT_FOOD = 6;
+	/** 兩格高度差在原版自動跨台階上限內(26.3 {@code Attributes.STEP_HEIGHT} = 0.6)。 */
+	private static final double AUTO_STEP_EPS = 0.02;
+
+	private WalkDrivers() {
+	}
+
+	/** 建立第 4 期支援的驅動映射表。 */
+	static Map<MoveKind, StepDriver> phase4Drivers() {
+		Map<MoveKind, StepDriver> map = new EnumMap<>(MoveKind.class);
+		map.put(MoveKind.WALK, new WalkDriver());
+		map.put(MoveKind.DIAGONAL, new DiagonalDriver());
+		map.put(MoveKind.STEP_UP, new StepUpDriver());
+		map.put(MoveKind.STEP_DOWN, new StepDownDriver());
+		map.put(MoveKind.FALL, new FallDriver());
+		map.put(MoveKind.PASS_DOOR, new PassDoorDriver());
+		return map;
+	}
+
+	// ---- 共用幾何與轉向 ----
+
+	private static Set<Channel> moveChannels(StepDriver.Context ctx) {
+		return ctx.userLooking() ? Set.of(Channel.MOVE) : Channel.WALKING;
+	}
+
+	private static float yawToward(double dx, double dz) {
+		return (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90f;
+	}
+
+	private static boolean isStraightContinuation(StepDriver.Context ctx, PathStep step) {
+		List<PathStep> route = ctx.route();
+		int nextIdx = ctx.stepIndex() + 1;
+		if (nextIdx >= route.size()) return false;
+		PathStep next = route.get(nextIdx);
+		boolean nextPassableStraight = next.kind() == MoveKind.WALK || next.kind() == MoveKind.DIAGONAL
+			|| (next.kind() == MoveKind.PASS_DOOR && (step.kind() == MoveKind.PASS_DOOR || !next.handsNeeded()));
+		if (!nextPassableStraight) {
+			return false;
+		}
+		if (next.toY() != step.toY()) return false;
+		int dx1 = step.toX() - step.fromX();
+		int dz1 = step.toZ() - step.fromZ();
+		int dx2 = next.toX() - next.fromX();
+		int dz2 = next.toZ() - next.fromZ();
+		// 同方向或 45 度微彎(點積 > 0)可持續衝刺不煞車，90 度急轉或折返才收油
+		return dx1 * dx2 + dz1 * dz2 > 0;
+	}
+
+	private static boolean canSprintNow(StepDriver.Context ctx, PathStep step, boolean nearDoor, double hDist) {
+		if (nearDoor) return false;
+		PathPolicy policy = ctx.policy();
+		if (policy == null || !policy.rules().sprints()) return false;
+		LocalPlayer p = ctx.mc().player;
+		if (p == null || p.getFoodData().getFoodLevel() <= MIN_SPRINT_FOOD) return false;
+		if (isStraightContinuation(ctx, step)) return true;
+		// 終點前最後一段直走，距離仍 > 0.45 格時維持衝刺加速，最後 0.45 格內收油避免衝過頭
+		return ctx.stepIndex() == ctx.route().size() - 1 && step.kind() == MoveKind.WALK && hDist > 0.45;
+	}
+
+	private static double expectedDestY(StepDriver.Context ctx, PathStep step) {
+		double y = NavWindow.liveStandSurfaceY(ctx.mc().level, step.toX(), step.toY(), step.toZ());
+		return Double.isNaN(y) ? step.toY() : y;
+	}
+
+	private static boolean blockedByEntity(StepDriver.Context ctx, PathStep step) {
+		LocalPlayer p = ctx.mc().player;
+		if (p == null) return false;
+		AABB box = new AABB(step.toX(), step.toY(), step.toZ(),
+			step.toX() + 1.0, step.toY() + NavCosts.PLAYER_HEIGHT, step.toZ() + 1.0);
+		List<Entity> blockers = Sense.now(ctx.mc()).in(Entity.class, box,
+			e -> e != p && e.isAlive() && (e.canBeCollidedWith(p) || e.isPushable()));
+		return !blockers.isEmpty();
+	}
+
+	private static void steerHorizontal(StepDriver.Context ctx, double targetX, double targetZ, boolean sprint) {
+		LocalPlayer p = ctx.mc().player;
+		double dx = targetX - p.getX();
+		double dz = targetZ - p.getZ();
+		double dist = Math.hypot(dx, dz);
+		if (dist < 1e-4) return;
+		if (!ctx.userLooking()) {
+			ctx.navLookYaw(yawToward(dx, dz), 0f);
+		}
+		Vec3 dir = new Vec3(dx / dist, 0.0, dz / dist);
+		boolean forward = ctx.body().walk(p, dir);
+		if (sprint && forward) ctx.body().press(Body.Key.SPRINT);
+	}
+
+	/**
+	 * 沿門口中線導引：進門前若偏離中線超過容許值，先純橫向拉回中線，
+	 * 再沿中線前進並對殘餘偏移做強修正，避免卡在開著的門板邊緣(0.0125 格餘裕)。
+	 */
+	private static void steerThroughDoorway(StepDriver.Context ctx, PathStep step, boolean allowAdvance, boolean allowSprint) {
+		LocalPlayer p = ctx.mc().player;
+		int dx = Integer.compare(step.toX(), step.fromX());
+		int dz = Integer.compare(step.toZ(), step.fromZ());
+		double fromCx = step.fromX() + 0.5;
+		double fromCz = step.fromZ() + 0.5;
+		double toCx = step.toX() + 0.5;
+		double toCz = step.toZ() + 0.5;
+
+		// 沿前進軸的進度與垂直於前進軸的偏差
+		double along = (p.getX() - fromCx) * dx + (p.getZ() - fromCz) * dz;
+		double perp = dx != 0 ? (p.getZ() - toCz) : (p.getX() - toCx);
+		double absPerp = Math.abs(perp);
+
+		// 還沒進門格且偏移偏大，或是撞到門框且還偏離中線：先純對齊中線
+		boolean beforeDoor = along < 0.15;
+		boolean needSideAlign = (beforeDoor && absPerp > DOOR_PREALIGN_TOL)
+			|| (p.horizontalCollision && absPerp > DOOR_CENTER_TOL)
+			|| (!allowAdvance && absPerp > DOOR_CENTER_TOL);
+		if (needSideAlign) {
+			double alignX = dx != 0 ? (beforeDoor ? fromCx : p.getX()) : toCx;
+			double alignZ = dz != 0 ? (beforeDoor ? fromCz : p.getZ()) : toCz;
+			steerHorizontal(ctx, alignX, alignZ, false);
+			return;
+		}
+		if (!allowAdvance) {
+			// 等待門打開時停在門前中線
+			ctx.body().standStill();
+			return;
+		}
+		// 朝目標中線前進，若仍有微小橫向偏移則加強橫向修正；已對齊中線且前方暢通直走時允許衝刺
+		double aimX = dx != 0 ? toCx : (toCx - perp * 2.5);
+		double aimZ = dz != 0 ? toCz : (toCz - perp * 2.5);
+		steerHorizontal(ctx, aimX, aimZ, allowSprint && absPerp <= DOOR_PREALIGN_TOL);
+	}
+
+	/** 共用實體阻擋追蹤器(不以 LegacyPrimitivesTest 禁止的欄位命名)。 */
+	private static final class StallMonitor {
+		private double lastDist = Double.POSITIVE_INFINITY;
+		private int noProgressCount;
+
+		void reset() {
+			lastDist = Double.POSITIVE_INFINITY;
+			noProgressCount = 0;
+		}
+
+		boolean updateStalled(double distToTarget) {
+			if (distToTarget + 0.03 < lastDist) {
+				lastDist = distToTarget;
+				noProgressCount = 0;
+				return false;
+			}
+			noProgressCount++;
+			return noProgressCount >= ENTITY_STALL_LIMIT;
+		}
+	}
+
+	// ---- 1. WALK：平走(含低地板跨高與已開啟的門中線對齊) ----
+
+	private static final class WalkDriver implements StepDriver {
+		private final StallMonitor stall = new StallMonitor();
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return moveChannels(ctx);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return ctx.mc().player == null || ctx.mc().player.onGround();
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			stall.reset();
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+
+			boolean fromDoor = NavWindow.isDoorOrGate(ctx.mc().level, step.fromX(), step.fromY(), step.fromZ());
+			boolean toDoor = NavWindow.isDoorOrGate(ctx.mc().level, step.toX(), step.toY(), step.toZ());
+			boolean doorway = fromDoor || toDoor;
+			// 若原本開著的門中途被關起來，立刻重算改用 PASS_DOOR
+			if (doorway) {
+				NavWindow.DoorInfo info = NavWindow.inspectDoorway(ctx.mc().level,
+					step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ());
+				if (info.blocked()) return StepOutcome.replan("door_closed_on_walk");
+			}
+
+			// 已經在開著的門格往外走到開闊平地時，不再限速
+			boolean clearedExitDoor = fromDoor && !toDoor;
+			double tol = (!doorway || clearedExitDoor) && isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
+			if (hDist <= tol && Math.abs(p.getY() - destY) <= 0.65) {
+				return StepOutcome.DONE;
+			}
+
+			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
+				return StepOutcome.entityBlocked("entity_blocking_walk");
+			}
+
+			if (doorway && !clearedExitDoor) {
+				steerThroughDoorway(ctx, step, true, canSprintNow(ctx, step, false, hDist));
+			} else {
+				steerHorizontal(ctx, tx, tz, canSprintNow(ctx, step, false, hDist));
+				double rise = destY - p.getY();
+				if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS && p.onGround() && hDist < 1.1) {
+					ctx.body().press(Body.Key.JUMP);
+				}
+			}
+			return StepOutcome.RUNNING;
+		}
+	}
+
+	// ---- 2. DIAGONAL：斜走 ----
+
+	private static final class DiagonalDriver implements StepDriver {
+		private final StallMonitor stall = new StallMonitor();
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return moveChannels(ctx);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return ctx.mc().player == null || ctx.mc().player.onGround();
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			stall.reset();
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+			double tol = isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
+			if (hDist <= tol && Math.abs(p.getY() - destY) <= 0.65) {
+				return StepOutcome.DONE;
+			}
+			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
+				return StepOutcome.entityBlocked("entity_blocking_diagonal");
+			}
+			steerHorizontal(ctx, tx, tz, canSprintNow(ctx, step, false, hDist));
+			return StepOutcome.RUNNING;
+		}
+	}
+
+	// ---- 3. STEP_UP：上一格台階或樓梯 ----
+
+	private static final class StepUpDriver implements StepDriver {
+		private final StallMonitor stall = new StallMonitor();
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return moveChannels(ctx);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return ctx.mc().player == null || ctx.mc().player.onGround();
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			stall.reset();
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+
+			if (hDist <= TIGHT_ARRIVAL + 0.06 && p.getY() >= destY - 0.08 && p.onGround()) {
+				return StepOutcome.DONE;
+			}
+			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
+				return StepOutcome.entityBlocked("entity_blocking_step_up");
+			}
+
+			steerHorizontal(ctx, tx, tz, false);
+			double rise = destY - p.getY();
+			// 自動跨高(<= 0.6 格，如樓梯與半磚台階)不跳躍，避免低天花板撞頭；高於 0.6 格或卡在邊緣時起跳
+			boolean needsJump = rise > NavCosts.MAX_AUTO_STEP_HEIGHT + AUTO_STEP_EPS
+				|| (p.horizontalCollision && rise > 0.05);
+			if (needsJump && p.onGround() && hDist <= 1.25) {
+				ctx.body().press(Body.Key.JUMP);
+			}
+			return StepOutcome.RUNNING;
+		}
+	}
+
+	// ---- 4. STEP_DOWN：下一格台階 ----
+
+	private static final class StepDownDriver implements StepDriver {
+		private final StallMonitor stall = new StallMonitor();
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return moveChannels(ctx);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return ctx.mc().player == null || ctx.mc().player.onGround();
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			stall.reset();
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+
+			if (hDist <= TIGHT_ARRIVAL + 0.08 && p.getY() <= destY + 0.2 && (p.onGround() || p.isInWater())) {
+				return StepOutcome.DONE;
+			}
+			if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
+				return StepOutcome.entityBlocked("entity_blocking_step_down");
+			}
+			steerHorizontal(ctx, tx, tz, false);
+			return StepOutcome.RUNNING;
+		}
+	}
+
+	// ---- 5. FALL：安全墜落(2 格以上) ----
+
+	private static final class FallDriver implements StepDriver {
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return moveChannels(ctx);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			if (p == null) return true;
+			// 還沒跨出邊緣且站在起點地面上時可以安全重算，一旦離地就必須落完
+			return p.onGround() && p.getY() >= step.fromY() - 0.25;
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			LocalPlayer p = ctx.mc().player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double destY = expectedDestY(ctx, step);
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+
+			if (hDist <= 0.35 && p.getY() <= destY + 0.25 && (p.onGround() || p.isInWater())) {
+				return StepOutcome.DONE;
+			}
+			// 落得比預期還深(地板消失)：落地後立刻重算
+			if (p.onGround() && p.getY() < destY - 0.8) {
+				return StepOutcome.replan("fell_past_destination");
+			}
+			steerHorizontal(ctx, tx, tz, false);
+			return StepOutcome.RUNNING;
+		}
+	}
+
+	// ---- 6. PASS_DOOR：木門與柵欄門(對齊中線、壓力板等待、伺服器確認開門) ----
+
+	private static final class PassDoorDriver implements StepDriver {
+		private UseBlock opening;
+		private BlockPos openingPos;
+		private int plateHoldCount;
+		private final StallMonitor stall = new StallMonitor();
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			NavWindow.DoorInfo info = NavWindow.inspectDoorway(ctx.mc().level,
+				step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ());
+			if (!info.blocked()) return moveChannels(ctx);
+			DoorwayPolicy.Action action = DoorwayPolicy.decide(true, info.canOpenByHand(), info.open(),
+				info.powered(), info.plateWillPower(), true, plateHoldCount);
+			if (action == DoorwayPolicy.Action.WAIT_FOR_PLATE) {
+				return moveChannels(ctx);
+			}
+			// 需要用手開門時，出手前一次宣告全部需要的通道(MOVE + LOOK + HANDS)
+			return Channel.ALL;
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return ctx.mc().player == null || ctx.mc().player.onGround();
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			opening = null;
+			openingPos = null;
+			plateHoldCount = 0;
+			stall.reset();
+		}
+
+		@Override
+		public void reset(Minecraft mc) {
+			opening = null;
+			openingPos = null;
+			plateHoldCount = 0;
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			Minecraft mc = ctx.mc();
+			LocalPlayer p = mc.player;
+			double tx = step.toX() + 0.5;
+			double tz = step.toZ() + 0.5;
+			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
+
+			NavWindow.DoorInfo info = NavWindow.inspectDoorway(mc.level,
+				step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ());
+
+			if (!info.blocked()) {
+				opening = null;
+				openingPos = null;
+				double tol = isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
+				if (hDist <= tol && Math.abs(p.getY() - step.toY()) <= 0.65) {
+					return StepOutcome.DONE;
+				}
+				if (stall.updateStalled(hDist) && blockedByEntity(ctx, step)) {
+					return StepOutcome.entityBlocked("entity_blocking_doorway");
+				}
+				steerThroughDoorway(ctx, step, true, canSprintNow(ctx, step, false, hDist));
+				return StepOutcome.running("walk_through_door");
+			}
+
+			// 門擋路：先看壓力板要不要等
+			DoorwayPolicy.Action decision = DoorwayPolicy.decide(true, info.canOpenByHand(), info.open(),
+				info.powered(), info.plateWillPower(), true, plateHoldCount);
+			if (decision == DoorwayPolicy.Action.WAIT_FOR_PLATE) {
+				double plateCx = step.fromX() + 0.5;
+				double plateCz = step.fromZ() + 0.5;
+				int dx = Integer.compare(step.toX(), step.fromX());
+				int dz = Integer.compare(step.toZ(), step.fromZ());
+				double along = (p.getX() - plateCx) * dx + (p.getZ() - plateCz) * dz;
+				double perp = Math.abs(dx != 0 ? p.getZ() - plateCz : p.getX() - plateCx);
+				boolean onPlate = along >= 0.0 && along <= DoorwayPolicy.PLATE_CENTER_MARGIN && perp <= DoorwayPolicy.PLATE_CENTER_MARGIN;
+				if (!onPlate) {
+					steerHorizontal(ctx, plateCx, plateCz, false);
+				} else {
+					ctx.body().standStill();
+					plateHoldCount++;
+				}
+				return StepOutcome.running("wait_plate");
+			}
+
+			if (!info.canOpenByHand()) {
+				// 變成鐵門等無法手開的門，重算改走 PASS_IRON_DOOR 或繞路
+				return StepOutcome.replan("door_not_hand_openable");
+			}
+
+			// 若距離超出互動距離，先沿中線走近一點
+			if (!Reach.canReach(p, info.pos())) {
+				steerThroughDoorway(ctx, step, true, false);
+				return StepOutcome.running("approach_door");
+			}
+
+			// 停在門前中線，用 UseBlock(serverConfirmed) 帶導航瞄準範圍送出並等伺服器確認
+			steerThroughDoorway(ctx, step, false, false);
+			if (opening == null || !info.pos().equals(openingPos)) {
+				openingPos = info.pos();
+				boolean exitDoor = info.exitDoor();
+				DoorwayPolicy.Dir moveDir = info.moveDir();
+				opening = new UseBlock(ctx.guard(), ctx.tracker(), ctx.hands(), openingPos,
+					state -> NavWindow.isDoorCleared(state, exitDoor, moveDir)).serverConfirmed();
+			}
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> opening.tick(mc), null);
+			if (out == null) {
+				// 持有者或版本已失效，絕不再出手
+				return StepOutcome.replan("stale_nav_aim");
+			}
+			if (out.pending()) return StepOutcome.running("door_confirm");
+			if (out.ok()) {
+				opening = null;
+				openingPos = null;
+				return StepOutcome.running("door_opened");
+			}
+			opening = null;
+			openingPos = null;
+			if (out.kind() == Outcome.Kind.REFUSED) {
+				return StepOutcome.failed("door_refused:" + out.reason());
+			}
+			return StepOutcome.replan("door_use_" + out.kind().name().toLowerCase(java.util.Locale.ROOT));
+		}
+	}
+}

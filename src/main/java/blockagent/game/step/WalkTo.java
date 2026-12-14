@@ -1,6 +1,7 @@
 package blockagent.game.step;
 
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.game.nav.Goals;
 import blockagent.core.result.Outcome;
 import net.minecraft.client.Minecraft;
@@ -75,10 +76,18 @@ public final class WalkTo implements Step {
 			return Outcome.PENDING;
 		}
 		host.trackApproach(mc, target);
-		if (host.walk().active()) idleTicks = 0;
-		else if (++idleTicks > IDLE_LIMIT_TICKS) {
-			halt();
-			return unreachable.apply(mc);
+		if (host.walk().active()) {
+			idleTicks = 0;
+		} else {
+			NavOutcome outcome = host.walk().outcome();
+			if (outcome != null && outcome.isFailure()) {
+				halt();
+				return unreachable.apply(mc);
+			}
+			if (++idleTicks > IDLE_LIMIT_TICKS) {
+				halt();
+				return unreachable.apply(mc);
+			}
 		}
 		return Outcome.PENDING;
 	}

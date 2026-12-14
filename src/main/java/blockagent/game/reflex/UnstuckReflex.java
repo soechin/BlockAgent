@@ -34,6 +34,7 @@ final class UnstuckReflex implements Reflex {
 	private final RuleGuard guard;
 	private final Supplier<TaskPulse> task;
 	private final BooleanSupplier userLooking;
+	private final BooleanSupplier navSearching;
 	private final LongSupplier clock;
 	private final ShoreExit shore;
 	private final StuckPolicy.PositionHistory history = new StuckPolicy.PositionHistory();
@@ -53,13 +54,15 @@ final class UnstuckReflex implements Reflex {
 	/** 正在挖頭前擋路的那一格。 */
 	private BreakBlock digging;
 
-	UnstuckReflex(Walk walk, Body body, Hands hands, RuleGuard guard, Supplier<TaskPulse> task, BooleanSupplier userLooking, LongSupplier clock) {
+	UnstuckReflex(Walk walk, Body body, Hands hands, RuleGuard guard, Supplier<TaskPulse> task,
+				  BooleanSupplier userLooking, BooleanSupplier navSearching, LongSupplier clock) {
 		this.walk = walk;
 		this.body = body;
 		this.hands = hands;
 		this.guard = guard;
 		this.task = task;
 		this.userLooking = userLooking;
+		this.navSearching = navSearching;
 		this.clock = clock;
 		this.shore = new ShoreExit(body, walk);
 	}
@@ -91,11 +94,13 @@ final class UnstuckReflex implements Reflex {
 			attempts = 0;
 			progressCount = cur.progressCount();
 		}
+		if (navSearching.getAsBoolean()) return;
 		history.add(p.getX(), p.getY(), p.getZ());
 	}
 
 	@Override
 	public String trigger(Minecraft mc, Reflexes.Kind active) {
+		if (navSearching.getAsBoolean()) return null;
 		TaskPulse t = task.get();
 		// 站著不動但任務有進展不算卡住；無進展且困在小範圍或原地繞圈/折返時觸發(走路 10 秒、破塊或施工挖掘 20 秒，StuckPolicy)
 		if (t != null && t.moving() && !mc.player.isPassenger() && !history.isEmpty()) {

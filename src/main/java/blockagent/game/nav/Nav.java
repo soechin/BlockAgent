@@ -1,6 +1,8 @@
 package blockagent.game.nav;
 
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
@@ -79,4 +81,23 @@ public interface Nav {
 	 * 走路時鏡頭跟著前進方向；使用者用滑鼠看別的地方時傳 true，導航只改移動方向、不動鏡頭。
 	 */
 	void freeLook(boolean userLooking);
+
+	/** 在 {@link #go} 之前由 {@link Walks} 登記目標持有者、目標版本與身分(是不是任務那一輪)。 */
+	default void prepareGoal(Object holder, long goalVersion, boolean taskOwned) {
+	}
+
+	/** 每個 client tick 推進一次搜尋與執行；若任務身分的這一步遭反射搶佔通道，不出手並回傳 true 由上層暫停任務。 */
+	default boolean tick(Minecraft mc) {
+		return false;
+	}
+
+	/** 最近一趟導航的結案結果與原因；還在進行中、被外部取消或引擎不提供明確原因(Baritone)時回 null。 */
+	default NavOutcome lastOutcome() {
+		return null;
+	}
+
+	/** 正在分次推進搜尋、尚未踏出下一步(算路期間人站著，不應被脫困反射判成停滯)。 */
+	default boolean isSearching() {
+		return false;
+	}
 }

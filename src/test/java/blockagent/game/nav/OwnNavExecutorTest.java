@@ -1,0 +1,683 @@
+package blockagent.game.nav;
+
+import blockagent.Vanilla;
+import blockagent.core.body.Channel;
+import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
+import blockagent.core.nav.PathRules;
+import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Outcome;
+import blockagent.game.act.Moves;
+import blockagent.game.step.StepHost;
+import blockagent.game.step.WalkTo;
+import blockagent.game.tasks.FakeClient;
+import blockagent.game.tasks.TaskHarness;
+import blockagent.game.tasks.move.GotoTask;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoorHingeSide;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * R93 第 4 期離線執行器驗證(共用 {@link FakeClient} 真實原版碰撞與 {@code FakeWalking} 按鍵物理)：
+ * 涵蓋基本移動、斜走牆角、上下台階、墜落、低天花板樓梯、偏離中線過門、木門/柵欄門/壓力板、
+ * 邊吃邊走遇門搶佔、暫停中確認不重送、任務/反射身分、導航瞄準不取消自己的路、
+ * 每兩 tick 亂轉視角、Walk 帶原因結果與 WalkTo 立即結案、實體阻擋短暫懲罰與 Task.start 守衛。
+ */
+class OwnNavExecutorTest {
+	@BeforeAll
+	static void boot() {
+		Vanilla.boot();
+	}
+
+	/** 建置接上正式 {@link OwnNav}、{@link Walks}、{@link Moves} 與 {@link FakeClient} 的離線執行環境。 */
+	private static final class Rig implements AutoCloseable {
+		final TaskHarness h = new TaskHarness();
+		final FakeClient fc = new FakeClient(h);
+		final AtomicReference<PathPolicy> policyRef = new AtomicReference<>(
+			new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
+				List.of(), Map.of(), List.of(), false));
+		boolean userLooking;
+		final NavTrace trace = new NavTrace(null);
+		final OwnNav nav;
+		final Walks walks;
+		int preemptions;
+
+		Rig() {
+			this.nav = new OwnNav(policyRef::get, () -> userLooking, () -> h.tick,
+				h.kit.claims, h.kit.body, h.kit.hands, h.kit.guard, h.kit.tracker,
+				h.kit.log, _ -> false, _ -> {}, trace);
+			this.walks = new Walks(nav, () -> h.tick, h.kit.claims);
+			Moves.beforeAim(() -> {
+				h.kit.claims.need(Channel.LOOK);
+				if (walks.any()) walks.release();
+			});
+			Moves.navAimValidator((holder, version) -> {
+				h.kit.claims.need(Channel.LOOK);
+				return walks.isCurrent(holder, version);
+			});
+		}
+
+		void stepOneTick() {
+			h.tick++;
+			h.beforeTick.run();
+			nav.sync();
+			if (nav.tick(fc.mc)) {
+				preemptions++;
+			}
+			h.kit.body.commit(fc.mc);
+			h.kit.hands.commit(fc.mc);
+		}
+
+		int runUntilDone(int maxTicks) {
+			for (int i = 0; i < maxTicks; i++) {
+				stepOneTick();
+				if (!nav.busy()) return i + 1;
+			}
+			return maxTicks;
+		}
+
+		void startAsTask(Walk walk, Goal goal) {
+			h.kit.claims.taskTurn(true);
+			try {
+				walk.to(goal);
+			} finally {
+				h.kit.claims.taskTurn(false);
+			}
+		}
+
+		void startAsReflex(Walk walk, Goal goal) {
+			h.kit.claims.taskTurn(false);
+			walk.to(goal);
+		}
+
+		@Override
+		public void close() {
+			FakeClient.release();
+		}
+	}
+
+	private static void placeDoor(FakeClient fc, int x, int y, int z, Direction facing, DoorHingeSide hinge, boolean open) {
+		BlockState lower = Blocks.OAK_DOOR.defaultBlockState()
+			.setValue(DoorBlock.FACING, facing)
+			.setValue(DoorBlock.HINGE, hinge)
+			.setValue(DoorBlock.OPEN, open)
+			.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+		BlockState upper = lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
+		fc.block(new BlockPos(x, y, z), lower);
+		fc.block(new BlockPos(x, y + 1, z), upper);
+	}
+
+	// ---- 1. 基本移動、斜走、上下台階、墜落 ----
+
+	@Test
+	void basicWalkDiagonalStepUpStepDownAndFall() {
+		try (Rig r = new Rig()) {
+			// 平走 6 格 -> 上 1 格台階 -> 再走 3 格 -> 墜落 3 格落地 -> 斜走 3 格
+			r.fc.floor(-2, -2, 16, 10, 63, Blocks.STONE);
+			// x=7..10 高台 y=64 (從 x=6 上 1 格到 x=7)
+			for (int x = 7; x <= 10; x++) {
+				for (int z = -2; z <= 10; z++) r.fc.block(new BlockPos(x, 64, z), Blocks.STONE);
+			}
+			// x=11..15 降回 y=62 (從 x=10,y=65 墜落 2 格到 x=11,y=63；挖掉 y=63 讓落地在 y=62)
+			for (int x = 11; x <= 16; x++) {
+				for (int z = -2; z <= 10; z++) {
+					r.fc.block(new BlockPos(x, 63, z), Blocks.AIR);
+					r.fc.block(new BlockPos(x, 62, z), Blocks.STONE);
+				}
+			}
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(14, 63, 3));
+
+			int ticks = r.runUntilDone(300);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase4-basic] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應順利完成平走+上台階+墜落+斜走：" + out);
+			assertEquals(new BlockPos(14, 63, 3), r.nav.feet());
+		}
+	}
+
+	// ---- 2. 低天花板樓梯(對照 FakeWalking，不撞頭不拆頂) ----
+
+	@Test
+	void lowCeilingStairsClimbsSmoothlyWithoutBreakingCeiling() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -1, 10, 2, 63, Blocks.STONE);
+			// 3 格淨空標準地下室樓梯：x=2,3,4,5 上升，上方留 3 格空間
+			for (int i = 0; i < 4; i++) {
+				int sx = 2 + i;
+				int sy = 64 + i;
+				for (int y = 63; y < sy; y++) r.fc.block(new BlockPos(sx, y, 0), Blocks.STONE);
+				r.fc.block(new BlockPos(sx, sy, 0), Blocks.OAK_STAIRS.defaultBlockState()
+					.setValue(StairBlock.FACING, Direction.EAST)
+					.setValue(StairBlock.HALF, Half.BOTTOM));
+				// 樓梯格在 sy，玩家站上後腳在 sy+1；標準 3 格淨空(sy+1, sy+2, sy+3 空)天花板落在 sy+4
+				r.fc.block(new BlockPos(sx, sy + 4, 0), Blocks.STONE);
+			}
+			// 頂部平台 x=6..8, y=67 地板
+			for (int x = 6; x <= 8; x++) {
+				for (int y = 63; y <= 67; y++) r.fc.block(new BlockPos(x, y, 0), Blocks.STONE);
+			}
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(7, 68, 0));
+
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase4-stairs] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "低天花板樓梯應不拆頂順利走上：" + out);
+			assertEquals(new BlockPos(7, 68, 0), r.nav.feet());
+		}
+	}
+
+	// ---- 3. 偏離中線過門(開門狀態 0.0125 格餘裕 + 關門狀態木門 + 柵欄門) ----
+
+	@Test
+	void offCenterDoorwayEntryClearsOpenLeafAndClosedDoorAndFenceGate() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 10, 2, 63, Blocks.STONE);
+			// x=3 一道完整牆，只在 z=0 留開著的木門(向右開，門板貼在北側或南側，旁僅剩 0.0125 格餘裕)
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(3, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 3, 64, 0, Direction.EAST, DoorHingeSide.LEFT, true);
+
+			// x=6 另一道牆，z=0 留關著的木門
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(6, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 6, 64, 0, Direction.EAST, DoorHingeSide.RIGHT, false);
+
+			// x=8 另一道牆，z=0 留關著的柵欄門
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(8, y, z), Blocks.OAK_FENCE);
+			}
+			r.fc.block(new BlockPos(8, 64, 0), Blocks.OAK_FENCE_GATE.defaultBlockState()
+				.setValue(FenceGateBlock.FACING, Direction.EAST)
+				.setValue(FenceGateBlock.OPEN, false));
+
+			// 故意偏離中線起步(z=0.92，偏向門板那一側)
+			r.fc.standAt(2.3, 64.0, 0.92);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(9, 64, 0));
+
+			int ticks = r.runUntilDone(260);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase4-doors] ticks=%d pos=(%.2f,%.2f,%.2f) sent=%s out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), r.fc.sent, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應偏離中線仍穿過開著的門、開關著的木門與柵欄門：" + out);
+			assertEquals(new BlockPos(9, 64, 0), r.nav.feet());
+			assertTrue(r.fc.level.getBlockState(new BlockPos(6, 64, 0)).getValue(DoorBlock.OPEN), "關著的木門應已開啟");
+			assertTrue(r.fc.level.getBlockState(new BlockPos(8, 64, 0)).getValue(FenceGateBlock.OPEN), "關著的柵欄門應已開啟");
+		}
+	}
+
+	// ---- 4. 斜走牆角：寬敞時斜走，窄縫時繞過不撞角 ----
+
+	@Test
+	void diagonalCornerWideVsNarrowClearsWithoutSnagging() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -1, 8, 8, 63, Blocks.STONE);
+			// 在 (2,64,1) 與 (1,64,2) 設兩根柱子構成窄斜縫，只能從 z=0..3 外側繞行
+			for (int y = 64; y <= 65; y++) {
+				r.fc.block(new BlockPos(2, y, 1), Blocks.STONE);
+				r.fc.block(new BlockPos(1, y, 2), Blocks.STONE);
+			}
+			r.fc.standAt(1.5, 64.0, 1.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 4));
+
+			r.runUntilDone(180);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "窄斜縫應自動繞過不卡角：" + out);
+			assertEquals(new BlockPos(4, 64, 4), r.nav.feet());
+		}
+	}
+
+	// ---- 5. 壓力板木門：等紅石開門不搶點右鍵 ----
+
+	@Test
+	void pressurePlateDoorWaitsForRedstoneWithoutClicking() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-4, -2, 7, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(2, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 2, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.block(new BlockPos(3, 64, 0), Blocks.OAK_PRESSURE_PLATE);
+			r.fc.standAt(5.5, 64.0, 0.5);
+
+			// 模擬原版木壓力板：第一次踩上時開啟並排程 20 tick 後檢查(若已離開就關門)
+			int openAt = -1;
+			int plateScheduledCheck = -1;
+			int openChanges = 0;
+			boolean lastOpen = false;
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(-2, 64, 0));
+
+			for (int i = 0; i < 160 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				double px = r.fc.player.getX();
+				boolean touchingPlate = px + 0.3 > 3.0625 && px - 0.3 < 3.9375;
+				if (touchingPlate && openAt < 0) {
+					openAt = i + 2;
+					plateScheduledCheck = i + 20;
+				}
+				if (openAt == i) {
+					BlockState openLower = Blocks.OAK_DOOR.defaultBlockState()
+						.setValue(DoorBlock.FACING, Direction.EAST)
+						.setValue(DoorBlock.HINGE, DoorHingeSide.LEFT)
+						.setValue(DoorBlock.OPEN, true)
+						.setValue(DoorBlock.POWERED, true)
+						.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+					r.fc.serverSets(new BlockPos(2, 64, 0), openLower);
+					r.fc.serverSets(new BlockPos(2, 65, 0), openLower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+				}
+				if (plateScheduledCheck == i && !touchingPlate) {
+					BlockState closedLower = Blocks.OAK_DOOR.defaultBlockState()
+						.setValue(DoorBlock.FACING, Direction.EAST)
+						.setValue(DoorBlock.HINGE, DoorHingeSide.LEFT)
+						.setValue(DoorBlock.OPEN, false)
+						.setValue(DoorBlock.POWERED, false)
+						.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+					r.fc.serverSets(new BlockPos(2, 64, 0), closedLower);
+					r.fc.serverSets(new BlockPos(2, 65, 0), closedLower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+				}
+				boolean nowOpen = r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getValue(DoorBlock.OPEN);
+				if (nowOpen != lastOpen) openChanges++;
+				lastOpen = nowOpen;
+			}
+
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應由壓力板開門通過：" + out);
+			assertTrue(r.fc.sent.isEmpty(), "壓力板開門期間不應搶先送右鍵：" + r.fc.sent);
+			assertEquals(1, openChanges, "離開壓力板後應在 20 tick 關門前抵達終點(openChanges=1)");
+		}
+	}
+
+	// ---- 6. 進食與純走路並行，遇關門立刻讓出不轉頭不點擊不失敗，交還後重算抵達 ----
+
+	@Test
+	void eatWhileWalkingYieldsAtClosedDoorWithoutClickingOrFailingThenResumes() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(4, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 4, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			// 進食反射拿著 HANDS，MOVE 與 LOOK 自由
+			r.h.kit.claims.take(Set.of(Channel.HANDS));
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(6, 64, 0));
+
+			int flatWalkTicks = 0;
+			boolean preemptedAtDoor = false;
+			float yawBeforePreempt = r.fc.player.getYRot();
+			for (int i = 0; i < 120; i++) {
+				yawBeforePreempt = r.fc.player.getYRot();
+				r.stepOneTick();
+				if (r.preemptions > 0) {
+					preemptedAtDoor = true;
+					break;
+				}
+				flatWalkTicks++;
+			}
+
+			assertTrue(flatWalkTicks >= 4, "純走路段應與進食並行推進，flatWalkTicks=" + flatWalkTicks);
+			assertTrue(preemptedAtDoor, "走到關著的門需要 HANDS 時，應回報遭搶佔而非硬點門");
+			assertTrue(r.fc.sent.isEmpty(), "被進食搶佔時不可先點門：" + r.fc.sent);
+			assertEquals(yawBeforePreempt, r.fc.player.getYRot(), 1e-4f, "被搶佔的當 tick 不可先轉頭");
+			assertNull(walk.outcome(), "遭搶佔時不應結案為受阻");
+
+			// 模擬 Agent 呼叫 reflexes.pauseTask() 暫停任務、進食結束交還 HANDS 後任務恢復並重算
+			r.walks.release();
+			r.h.kit.claims.giveBack();
+			r.startAsTask(walk, new Goal.Block(6, 64, 0));
+			r.runUntilDone(160);
+
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "交還 HANDS 後應順利開門抵達：" + out);
+			assertEquals(new BlockPos(6, 64, 0), r.nav.feet());
+		}
+	}
+
+	// ---- 7. 暫停期間收到的伺服器確認，恢復後不重送 ----
+
+	@Test
+	void confirmationArrivingDuringPauseDoesNotResendClickOnResume() {
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 4;
+			r.fc.floor(-1, -2, 6, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(2, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 2, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.standAt(1.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+
+			// 跑到送出第一次開門點擊
+			for (int i = 0; i < 30 && r.fc.sent.isEmpty(); i++) r.stepOneTick();
+			assertEquals(1, r.fc.sent.size(), "應已送出一次開門點擊：" + r.fc.sent);
+
+			// 立刻暫停導航，讓伺服器確認在暫停期間送達客戶端
+			r.walks.release();
+			for (int i = 0; i < 6; i++) {
+				r.h.tick++;
+				r.h.beforeTick.run();
+			}
+			assertTrue(r.fc.level.getBlockState(new BlockPos(2, 64, 0)).getValue(DoorBlock.OPEN),
+				"暫停期間伺服器應已確認開門");
+
+			// 恢復後繼續走到終點：不可再送第二次點擊
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+			r.runUntilDone(120);
+
+			assertEquals(1, r.fc.sent.size(), "暫停期間已確認開門，恢復後絕不可重送點擊：" + r.fc.sent);
+			assertNotNull(walk.outcome());
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason());
+		}
+	}
+
+	// ---- 8. 狩獵任務 vs 自衛反射身分 ----
+
+	@Test
+	void taskIdentityPreemptedWhileReflexIdentityProceeds() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 6, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(2, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 2, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.standAt(1.5, 64.0, 0.5);
+
+			// 通道被反射拿走 HANDS
+			r.h.kit.claims.take(Set.of(Channel.HANDS));
+
+			// (a) 任務身分(例如狩獵任務)在門口應遭搶佔
+			Walk taskWalk = r.walks.open();
+			r.startAsTask(taskWalk, new Goal.Block(4, 64, 0));
+			for (int i = 0; i < 10 && r.preemptions == 0; i++) r.stepOneTick();
+			assertTrue(r.preemptions > 0, "任務身分的走路在反射拿著 HANDS 時應遭搶佔");
+			assertTrue(r.fc.sent.isEmpty());
+			r.walks.release();
+
+			// (b) 反射身分(例如自衛反射)自己走路不應被自己的 claims.taken() 擋下
+			r.preemptions = 0;
+			Walk reflexWalk = r.walks.open();
+			r.startAsReflex(reflexWalk, new Goal.Block(4, 64, 0));
+			r.runUntilDone(120);
+			assertEquals(0, r.preemptions, "反射身分的走路不應被搶佔");
+			assertNotNull(reflexWalk.outcome());
+			assertEquals(NavOutcome.Reason.ARRIVED, reflexWalk.outcome().reason());
+		}
+	}
+
+	// ---- 9. 導航瞄準不取消自己的路 vs 外部 Moves.lookAt 停走 vs 舊版本不得再出手 ----
+
+	@Test
+	void navAimPreservesOwnRouteExternalAimStopsRouteAndStaleVersionRefused() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -1, 12, 2, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(10, 64, 0));
+
+			// 跑 2 tick 讓導航開始走並自己瞄準方向
+			r.stepOneTick();
+			r.stepOneTick();
+			assertTrue(walk.active(), "導航自己瞄準時應保留路徑");
+
+			// 記下目前版本後，外部任務呼叫 Moves.lookAt 應觸發 beforeAim 停走
+			long staleVersion = 1L;
+			Moves.lookAt(r.fc.player, new Vec3(0.5, 65.0, 5.5));
+			assertFalse(walk.active(), "任務外部呼叫 Moves.lookAt 仍應停走");
+
+			// 取消後舊持有者與舊版本呼叫 Moves.navLookAngles 必須被拒絕且不轉頭
+			float yawAfterStop = r.fc.player.getYRot();
+			boolean allowed = Moves.navLookAngles(r.fc.player, yawAfterStop + 90f, 10f, walk, staleVersion);
+			assertFalse(allowed, "取消後的舊版本不得再瞄準");
+			assertEquals(yawAfterStop, r.fc.player.getYRot(), 1e-4f);
+		}
+	}
+
+	// ---- 10. 每兩個 tick 之間亂轉視角，開木門與柵欄門仍點準預期格子 ----
+
+	@Test
+	void randomCameraRotationEveryTwoTicksStillClicksExactDoorAndGate() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 8, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(3, y, z), Blocks.STONE);
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(6, y, z), Blocks.OAK_FENCE);
+			}
+			placeDoor(r.fc, 3, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.block(new BlockPos(6, 64, 0), Blocks.OAK_FENCE_GATE.defaultBlockState()
+				.setValue(FenceGateBlock.FACING, Direction.EAST)
+				.setValue(FenceGateBlock.OPEN, false));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			// 即使使用者正在轉視角也不等待、不點錯格
+			r.userLooking = true;
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(7, 64, 0));
+
+			Random rng = new Random(42);
+			for (int i = 0; i < 240 && r.nav.busy(); i++) {
+				if (i % 2 == 0) {
+					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
+					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
+				}
+				r.stepOneTick();
+			}
+
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "每兩 tick 亂轉視角仍應開門並抵達：" + out);
+			assertEquals(new BlockPos(7, 64, 0), r.nav.feet());
+			assertTrue(r.fc.sent.stream().allMatch(s -> s.contains("3, 64, 0") || s.contains("6, 64, 0")),
+				"所有右鍵點擊必須落在目標門或柵欄門，不得點錯格：" + r.fc.sent);
+		}
+	}
+
+	// ---- 11. Walk 帶原因結果、WalkTo 立即結案(不等 40 tick)、換目標不收到舊失敗 ----
+
+	@Test
+	void walkOutcomeDeliversReasonImmediatelyToWalkToAndClearsOnNewGoal() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -1, 10, 4, 63, Blocks.STONE);
+			// 封閉基岩牆隔開目標
+			for (int z = -1; z <= 4; z++) {
+				for (int y = 64; y <= 67; y++) r.fc.block(new BlockPos(4, y, z), Blocks.BEDROCK);
+			}
+			for (int x = -1; x <= 4; x++) {
+				for (int y = 64; y <= 67; y++) {
+					r.fc.block(new BlockPos(x, y, -1), Blocks.BEDROCK);
+					r.fc.block(new BlockPos(x, y, 4), Blocks.BEDROCK);
+				}
+			}
+			for (int z = -1; z <= 4; z++) {
+				for (int y = 64; y <= 67; y++) r.fc.block(new BlockPos(-1, y, z), Blocks.BEDROCK);
+			}
+			r.fc.standAt(1.5, 64.0, 1.5);
+
+			Walk walk = r.walks.open();
+			StepHost host = new StepHost() {
+				@Override
+				public Walk walk() {
+					return walk;
+				}
+
+				@Override
+				public void resetApproach() {
+				}
+
+				@Override
+				public void trackApproach(Minecraft mc, BlockPos target) {
+				}
+
+				@Override
+				public void markOpenedContainer(boolean opened) {
+				}
+			};
+			WalkTo step = WalkTo.onto(host, new BlockPos(8, 64, 1),
+				m -> m.player.blockPosition().equals(new BlockPos(8, 64, 1)),
+				_ -> Outcome.unmet(ErrorCode.PATH_BLOCKED, "blocked"));
+
+			Outcome result = Outcome.PENDING;
+			int elapsed = 0;
+			for (int i = 0; i < 30; i++) {
+				r.h.tick++;
+				r.h.beforeTick.run();
+				r.h.kit.claims.taskTurn(true);
+				try {
+					result = step.tick(r.fc.mc);
+				} finally {
+					r.h.kit.claims.taskTurn(false);
+				}
+				r.nav.sync();
+				r.nav.tick(r.fc.mc);
+				r.h.kit.body.commit(r.fc.mc);
+				elapsed++;
+				if (!result.pending()) break;
+			}
+
+			assertFalse(result.pending(), "OwnNav 明確回報 NO_PATH 時，WalkTo 應立即結案不必等 40 tick");
+			assertEquals(Outcome.Kind.UNMET, result.kind());
+			assertTrue(elapsed < 10, "應在遠小於 IDLE_LIMIT_TICKS(40) 內結案，實際 elapsed=" + elapsed);
+
+			// 驗證換新目標後不會收到上一趟的失敗
+			r.startAsTask(walk, new Goal.Block(2, 64, 1));
+			assertNull(walk.outcome(), "換新目標後應清掉上一趟的失敗結果");
+			r.runUntilDone(60);
+			assertNotNull(walk.outcome());
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason());
+		}
+	}
+
+	// ---- 12. 連續換上等效 PathPolicy 不會中斷進行中的搜尋 ----
+
+	@Test
+	void equivalentPolicyRefreshDoesNotRestartActiveSearch() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(0, 0, 50, 50, 63, Blocks.STONE);
+			for (int i = 0; i <= 50; i++) {
+				for (int y = 64; y <= 66; y++) {
+					r.fc.block(new BlockPos(i, y, 0), Blocks.BEDROCK);
+					r.fc.block(new BlockPos(i, y, 50), Blocks.BEDROCK);
+					r.fc.block(new BlockPos(0, y, i), Blocks.BEDROCK);
+					r.fc.block(new BlockPos(50, y, i), Blocks.BEDROCK);
+				}
+			}
+			r.fc.floor(60, 23, 64, 27, 63, Blocks.STONE);
+			r.fc.standAt(25.5, 64.0, 25.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(62, 64, 25));
+
+			int ticks = 0;
+			while (r.nav.busy() && ticks < 40) {
+				// 模擬 Agent.pathPolicy 每 tick 建立新的等效 PathPolicy 物件
+				r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false,
+					(_, _, _, _) -> false, List.of(), Map.of(), List.of(), false));
+				r.stepOneTick();
+				ticks++;
+			}
+
+			assertFalse(r.nav.busy(), "連續換上等效 PathPolicy 搜尋仍應在有限 tick 內完成");
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.NO_PATH, out.reason());
+			assertEquals("pathfinder", out.decidedBy());
+		}
+	}
+
+	// ---- 13. 實體阻擋門口時施加短暫懲罰重算改走替代通道 ----
+
+	@Test
+	void entityBlockingNarrowGapAddsTransientPenaltyAndReroutes() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(0, -1, 8, 5, 63, Blocks.STONE);
+			// x=3 一道牆，留 z=1(近)與 z=4(繞遠一點)兩個 1 格通道
+			for (int z = -1; z <= 5; z++) {
+				if (z == 1 || z == 4) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(3, y, z), Blocks.STONE);
+			}
+			// 在較近的 z=1 通道塞一頭不會讓開的牛(每 tick 固定在 (3.5, 64, 1.5))
+			var cow = r.fc.spawn(EntityTypes.COW, 3.5, 64.0, 1.5);
+			r.fc.eachTick(() -> cow.setPos(3.5, 64.0, 1.5));
+			r.fc.standAt(1.5, 64.0, 1.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(5, 64, 1));
+			int ticks = r.runUntilDone(260);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[phase4-entity] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "實體堵死近門後應以短暫懲罰重算繞走另一通道：" + out);
+			assertEquals(new BlockPos(5, 64, 1), r.nav.feet());
+		}
+	}
+
+	// ---- 14. 守衛測試：Task.start 不啟動導航 ----
+
+	@Test
+	void taskStartDoesNotInvokeNavigationBeforeFirstTick() {
+		TaskHarness h = new TaskHarness();
+		FakeClient fc = new FakeClient(h);
+		try {
+			fc.floor(0, 0, 10, 10, 63, Blocks.STONE);
+			fc.standAt(0.5, 64.0, 0.5);
+			GotoTask task = new GotoTask(h.kit, "goto", new Goal.Block(8, 64, 0), "8,64,0", new BlockPos(8, 64, 0));
+			assertTrue(h.start(task).isOk());
+			assertEquals(0, h.nav.started, "Task.start 內不得啟動導航(須在 taskTurn 的 tick 內啟動)");
+		} finally {
+			FakeClient.release();
+		}
+	}
+}

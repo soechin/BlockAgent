@@ -1,0 +1,1019 @@
+package blockagent.game.nav;
+
+import blockagent.core.body.Channel;
+import blockagent.core.body.Claims;
+import blockagent.core.body.Preempted;
+import blockagent.core.combat.DragonPolicy;
+import blockagent.core.nav.Cell;
+import blockagent.core.nav.Goal;
+import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.NavOutcome;
+import blockagent.core.nav.PathRules;
+import blockagent.core.nav.PathStep;
+import blockagent.core.nav.PathValidator;
+import blockagent.core.nav.Pathfinder;
+import blockagent.core.nav.SearchConfig;
+import blockagent.core.nav.SearchResult;
+import blockagent.core.nav.SegmentTracker;
+import blockagent.core.result.Kv;
+import blockagent.core.world.Hazards;
+import blockagent.game.ActionLog;
+import blockagent.game.act.Body;
+import blockagent.game.act.Hands;
+import blockagent.game.act.Moves;
+import blockagent.game.scan.DangerZones;
+import blockagent.game.world.OwnershipTracker;
+import blockagent.game.world.RuleGuard;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+/**
+ * BlockAgent 自寫尋路器({@link Nav} 實作)：
+ * 單執行緒 client-tick 分次推進正向兩階段 A*({@link Pathfinder})，經 {@link NavWindow} 讀取凍結世界快照，
+ * 採用前以 {@link PathValidator} 依序重查每一步，並由 {@link StepDriver} 透過 {@link Body}、{@link Hands}
+ * 與 {@code game/act} 執行。
+ */
+public final class OwnNav implements Nav {
+	/** 反射與戰鬥使用的較小搜尋總預算(節點數；每 tick 500 節點，最多 3 tick 即出結果)。 */
+	static final int REFLEX_TOTAL_BUDGET = 1_500;
+	/** 反射與戰鬥每 tick 節點配額。 */
+	static final int REFLEX_PER_TICK_QUOTA = SearchConfig.DEFAULT_PER_TICK_QUOTA;
+	/** 路徑前方即時方塊變更與成本重查的前瞻步數。 */
+	private static final int LOOKAHEAD_STEPS = 12;
+	/** 偏離路徑重算的水平距離門檻(格)。 */
+	private static final double OFF_PATH_HORIZONTAL = 2.6;
+	/** 實體阻擋重試次數上限(超過即回報執行受阻)。 */
+	private static final int MAX_ENTITY_RETRIES = 2;
+	/** 實體阻擋時對該格施加的當趟短暫懲罰(tick；相當於多走約 9 格，足以引導繞開擋路實體)。 */
+	private static final double ENTITY_TRANSIENT_PENALTY = 40.0;
+	/** 連續未推進步驟即重算的上限(避免方塊反覆變化造成無窮重算)。 */
+	private static final int MAX_CONSECUTIVE_REPLANS = 8;
+	/** 移動目標快速重算時合併搜尋紀錄的間隔(tick)。 */
+	private static final int LOG_COALESCE_INTERVAL = 20;
+	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 <= 0.5 留在原格)。 */
+	private static final double FEET_OFFSET = 0.1251;
+
+	/** BlockAgent 尋路可拿來墊腳的常見便宜方塊清單(唯讀)。 */
+	public static final List<Item> SCAFFOLD_ITEMS = List.of(
+		Items.DIRT, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.NETHERRACK, Items.STONE,
+		Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.SANDSTONE, Items.END_STONE
+	);
+
+	private final Supplier<PathPolicy> policySource;
+	private final BooleanSupplier userLookingSource;
+	private final LongSupplier clock;
+	private final Claims claims;
+	private final Body body;
+	private final Hands hands;
+	private final RuleGuard guard;
+	private final OwnershipTracker tracker;
+	private final ActionLog log;
+	private final Predicate<BlockPos> plannedCell;
+	private final Consumer<Minecraft> beforePath;
+	private final NavTrace trace;
+	private final Map<MoveKind, StepDriver> drivers;
+
+	private volatile PathPolicy activePolicy;
+	private boolean freeLookFlag;
+	private Goal activeGoal;
+	private Object activeHolder;
+	private long activeVersion;
+	private boolean taskOwned;
+	private long tripSeq;
+	private long currentTripId;
+	private long tripStartClock;
+	private int tripReplanTotal;
+	private NavOutcome terminalOutcome;
+
+	// 搜尋工作階段
+	private Pathfinder.Session searchSession;
+	private NavWindow searchWindow;
+	private int searchStartX, searchStartY, searchStartZ;
+	private PathRules searchRules;
+	private int searchScaffold;
+	private SearchConfig searchConfig;
+	private int lastExpandedNodes;
+	private int lastSearchPhase;
+	private long lastSearchLogClock = Long.MIN_VALUE / 2;
+	private int coalescedSearchCount;
+
+	// 執行中的路徑
+	private List<PathStep> route = List.of();
+	private NavWindow routeWindow;
+	private int stepIndex;
+	private int stepAge;
+	private boolean pendingCancel;
+	private boolean pendingReplan;
+	private int entityBlockCount;
+	private int consecutiveReplans;
+	private final SegmentTracker segments = new SegmentTracker();
+	private final Map<Long, Double> transientPenalties = new HashMap<>();
+	private StepDriver activeDriver;
+
+	public OwnNav(Supplier<PathPolicy> policySource, BooleanSupplier userLookingSource, LongSupplier clock,
+				  Claims claims, Body body, Hands hands, RuleGuard guard, OwnershipTracker tracker,
+				  ActionLog log, Predicate<BlockPos> plannedCell, Consumer<Minecraft> beforePath, NavTrace trace) {
+		this(policySource, userLookingSource, clock, claims, body, hands, guard, tracker,
+			log, plannedCell, beforePath, trace, WalkDrivers.phase4Drivers());
+	}
+
+	public OwnNav(Supplier<PathPolicy> policySource, BooleanSupplier userLookingSource, LongSupplier clock,
+				  Claims claims, Body body, Hands hands, RuleGuard guard, OwnershipTracker tracker,
+				  ActionLog log, Predicate<BlockPos> plannedCell, Consumer<Minecraft> beforePath,
+				  NavTrace trace, Map<MoveKind, StepDriver> drivers) {
+		this.policySource = policySource;
+		this.userLookingSource = userLookingSource;
+		this.clock = clock;
+		this.claims = claims;
+		this.body = body;
+		this.hands = hands;
+		this.guard = guard;
+		this.tracker = tracker;
+		this.log = log;
+		this.plannedCell = plannedCell == null ? _ -> false : plannedCell;
+		this.beforePath = beforePath == null ? _ -> {} : beforePath;
+		this.trace = trace == null ? new NavTrace(null) : trace;
+		this.drivers = new EnumMap<>(drivers);
+	}
+
+	/** 暴露追蹤與傾印器供測試與診斷使用。 */
+	public NavTrace trace() {
+		return trace;
+	}
+
+	@Override
+	public void prepareGoal(Object holder, long goalVersion, boolean taskOwned) {
+		boolean sameHolder = holder != null && holder == activeHolder && activeGoal != null;
+		this.activeHolder = holder;
+		this.activeVersion = goalVersion;
+		this.taskOwned = taskOwned;
+		if (!sameHolder) {
+			this.currentTripId = ++tripSeq;
+			this.tripStartClock = clock.getAsLong();
+			this.tripReplanTotal = 0;
+			this.coalescedSearchCount = 0;
+		}
+	}
+
+	@Override
+	public void go(Goal goal) {
+		if (goal == null) {
+			stop();
+			return;
+		}
+		sync();
+		Minecraft mc = Minecraft.getInstance();
+		resetDriver(mc);
+		terminalOutcome = null;
+		pendingCancel = false;
+		pendingReplan = false;
+		entityBlockCount = 0;
+		consecutiveReplans = 0;
+		transientPenalties.clear();
+		segments.reset();
+		route = List.of();
+		routeWindow = null;
+		stepIndex = 0;
+		stepAge = 0;
+		searchSession = null;
+		searchWindow = null;
+		activeGoal = goal;
+		if (currentTripId == 0) {
+			currentTripId = ++tripSeq;
+			tripStartClock = clock.getAsLong();
+		}
+
+		if (mc != null && mc.player != null && mc.level != null) {
+			BlockPos f = feet(mc);
+			if (goal.reached(f.getX(), f.getY(), f.getZ())) {
+				conclude(mc, NavOutcome.arrived(activeVersion, 0, 1), false);
+				return;
+			}
+			beforePath.accept(mc);
+			beginSearch(mc);
+		}
+	}
+
+	@Override
+	public void stop() {
+		Minecraft mc = Minecraft.getInstance();
+		searchSession = null;
+		searchWindow = null;
+		activeGoal = null;
+		pendingReplan = false;
+		if (hasRoute() && !canReroute()) {
+			// 半空中或墜落途中不能立刻中斷：保留當前一步直到落地才完全停下
+			pendingCancel = true;
+			return;
+		}
+		clearRouteState(mc);
+		pendingCancel = false;
+	}
+
+	@Override
+	public boolean busy() {
+		return activeGoal != null || hasRoute() || searchSession != null;
+	}
+
+	@Override
+	public boolean hasGoal() {
+		return activeGoal != null;
+	}
+
+	@Override
+	public boolean planning() {
+		return busy();
+	}
+
+	@Override
+	public boolean isSearching() {
+		return searchSession != null && !hasRoute();
+	}
+
+	@Override
+	public boolean hasRoute() {
+		return !route.isEmpty() && stepIndex < route.size();
+	}
+
+	@Override
+	public BlockPos routeEnd() {
+		if (!hasRoute()) return null;
+		PathStep last = route.get(route.size() - 1);
+		return new BlockPos(last.toX(), last.toY(), last.toZ());
+	}
+
+	@Override
+	public List<BlockPos> routeAhead(int steps) {
+		if (!hasRoute() || steps <= 0) return List.of();
+		int limit = Math.min(route.size(), stepIndex + steps);
+		List<BlockPos> out = new ArrayList<>(limit - stepIndex);
+		for (int i = stepIndex; i < limit; i++) {
+			PathStep s = route.get(i);
+			out.add(new BlockPos(s.toX(), s.toY(), s.toZ()));
+		}
+		return out;
+	}
+
+	@Override
+	public boolean canReroute() {
+		if (!hasRoute()) return false;
+		PathStep step = route.get(stepIndex);
+		StepDriver drv = drivers.get(step.kind());
+		if (drv == null) return step.safeToCancel();
+		return drv.canReroute(driverContext(Minecraft.getInstance()), step);
+	}
+
+	@Override
+	public boolean handsFree(int steps) {
+		if (!hasRoute()) return false;
+		int limit = Math.min(route.size(), stepIndex + Math.max(1, steps));
+		for (int i = stepIndex; i < limit; i++) {
+			PathStep s = route.get(i);
+			if (s.handsNeeded() || s.kind().requiresBreak() || s.kind().requiresPlace()) return false;
+		}
+		return true;
+	}
+
+	@Override
+	public boolean cancel() {
+		if (!hasRoute()) {
+			searchSession = null;
+			searchWindow = null;
+			return true;
+		}
+		if (!canReroute()) {
+			pendingReplan = true;
+			return false;
+		}
+		Minecraft mc = Minecraft.getInstance();
+		clearRouteState(mc);
+		if (activeGoal != null && mc != null && mc.player != null && mc.level != null) {
+			beginSearch(mc);
+		}
+		return true;
+	}
+
+	@Override
+	public BlockPos feet() {
+		return feet(Minecraft.getInstance());
+	}
+
+	private static BlockPos feet(Minecraft mc) {
+		if (mc == null || mc.player == null) return BlockPos.ZERO;
+		LocalPlayer p = mc.player;
+		return BlockPos.containing(p.getX(), p.getY() + FEET_OFFSET, p.getZ());
+	}
+
+	@Override
+	public boolean feetInFloor(Level level, BlockPos floor) {
+		if (level == null || floor == null) return false;
+		Cell c = CellClassifier.classify(level, floor, NavWindow.liveState(level, floor), false, CellClassifier::handBreakTicks);
+		return c.solidSupport() && !c.isDoorLike() && c.maxY() <= 0.5 + 1e-6;
+	}
+
+	@Override
+	public boolean placing(BlockPos pos) {
+		if (pos == null || !hasRoute() || plannedCell.test(pos)) return false;
+		PathStep step = route.get(stepIndex);
+		StepDriver drv = drivers.get(step.kind());
+		return drv != null && drv.placing(driverContext(Minecraft.getInstance()), step, pos);
+	}
+
+	@Override
+	public List<Item> scaffoldItems() {
+		return SCAFFOLD_ITEMS;
+	}
+
+	@Override
+	public PathPolicy policy() {
+		return activePolicy;
+	}
+
+	@Override
+	public void freeLook(boolean userLooking) {
+		this.freeLookFlag = userLooking;
+	}
+
+	@Override
+	public NavOutcome lastOutcome() {
+		return terminalOutcome;
+	}
+
+	@Override
+	public void sync() {
+		PathPolicy prev = activePolicy;
+		PathPolicy next = policySource == null ? null : policySource.get();
+		activePolicy = next;
+		if (next == null) {
+			if (busy()) {
+				Minecraft mc = Minecraft.getInstance();
+				clearRouteState(mc);
+				searchSession = null;
+				searchWindow = null;
+				activeGoal = null;
+				pendingCancel = false;
+				pendingReplan = false;
+			}
+			return;
+		}
+		if (prev == null || !busy()) return;
+
+		// 依規則內容比對(Agent.pathPolicy 每次建新物件，不可只比參考相等)
+		boolean rulesChanged = !next.rules().equals(prev.rules());
+		boolean escapingChanged = next.escapingBreath() != prev.escapingBreath();
+		boolean cloudsChanged = !next.clouds().equals(prev.clouds());
+		boolean burnChanged = !next.burnCosts().equals(prev.burnCosts());
+		boolean threatsChanged = !next.threats().equals(prev.threats());
+
+		if (!rulesChanged && !escapingChanged && !cloudsChanged && !burnChanged && !threatsChanged) {
+			return;
+		}
+
+		// 若搜尋仍在進行中，只有硬規則或龍息規則實質改變才重開搜尋(連續換上等效規則不中斷搜尋)
+		if (searchSession != null && (rulesChanged || escapingChanged || cloudsChanged)) {
+			Minecraft mc = Minecraft.getInstance();
+			if (mc != null && mc.player != null && mc.level != null && activeGoal != null) {
+				beginSearch(mc);
+			}
+		}
+
+		if (!hasRoute()) return;
+
+		Minecraft mc = Minecraft.getInstance();
+		if (mc == null || mc.level == null || mc.player == null) return;
+
+		// 1. 龍息雲變化：立即檢查剩餘路徑是否穿過雲
+		if (cloudsChanged || escapingChanged) {
+			if (remainingRouteHitsClouds(next.clouds(), next.escapingBreath())) {
+				requestReplan(mc, "breath_cloud_changed");
+				return;
+			}
+		}
+
+		// 2. 禁挖、禁放、摔落上限或傳送門規則變嚴：以新視窗驗證剩餘路徑
+		if (rulesChanged) {
+			NavWindow fresh = createWindow(mc, next);
+			List<PathStep> remaining = route.subList(stepIndex, route.size());
+			int badIdx = PathValidator.firstInvalidStep(fresh, remaining, next.rules(),
+				searchConfig != null ? searchConfig : buildConfig(), availableScaffold(mc));
+			if (badIdx >= 0) {
+				requestReplan(mc, "rules_invalidated_at_" + badIdx);
+				return;
+			}
+		}
+
+		// 3. 成本(燒傷邊緣、威脅圈)改變：僅當前瞻路線受新增成本影響時才重算
+		if (burnChanged || threatsChanged) {
+			if (upcomingCostIncreased(prev, next)) {
+				requestReplan(mc, "hazard_cost_increased");
+			}
+		}
+	}
+
+	@Override
+	public boolean tick(Minecraft mc) {
+		if (mc == null || mc.player == null || mc.level == null) return false;
+		if (activeGoal == null && !pendingCancel) return false;
+		if (activePolicy == null) {
+			sync();
+			if (activePolicy == null) return false;
+		}
+
+		// 延後取消(落地後立刻收尾)
+		if (pendingCancel) {
+			if (!hasRoute() || canReroute()) {
+				clearRouteState(mc);
+				pendingCancel = false;
+				return false;
+			}
+			return executeCurrentStep(mc);
+		}
+
+		// 檢查是否已經到達目標
+		BlockPos nowFeet = feet(mc);
+		if (activeGoal.reached(nowFeet.getX(), nowFeet.getY(), nowFeet.getZ())
+			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
+			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
+			return false;
+		}
+
+		// 延後重算(等到可安全中斷的那一 tick 才重算)
+		if (pendingReplan && (!hasRoute() || canReroute())) {
+			pendingReplan = false;
+			triggerReplan(mc, "deferred_replan");
+		}
+
+		// 若尚無路線且未在搜尋，啟動新一輪搜尋
+		if (!hasRoute() && searchSession == null && activeGoal != null) {
+			beginSearch(mc);
+		}
+
+		// 分次推進搜尋(單執行緒固定節點配額)
+		if (searchSession != null) {
+			searchSession.step(searchConfig.perTickNodeQuota());
+			if (!searchSession.isDone()) {
+				recordTick(mc, null, "searching", "in_progress");
+				return false;
+			}
+			SearchResult result = searchSession.result();
+			searchSession = null;
+			if (!adoptSearchResult(mc, result)) {
+				return false;
+			}
+		}
+
+		if (!hasRoute()) return false;
+
+		// 檢查偏離路徑與前方方塊變更
+		PathStep current = route.get(stepIndex);
+		if (isOffPath(mc, current)) {
+			if (canReroute()) {
+				triggerReplan(mc, "off_path");
+				return false;
+			}
+		} else if (hasUpcomingBlockChange(mc)) {
+			if (canReroute()) {
+				triggerReplan(mc, "block_changed_ahead");
+				return false;
+			}
+		}
+
+		return executeCurrentStep(mc);
+	}
+
+	// ---- 搜尋與結果採用 ----
+
+	private void beginSearch(Minecraft mc) {
+		PathPolicy pol = activePolicy;
+		if (pol == null || activeGoal == null || mc.player == null || mc.level == null) return;
+		BlockPos start = feet(mc);
+		searchStartX = start.getX();
+		searchStartY = start.getY();
+		searchStartZ = start.getZ();
+		searchRules = pol.rules();
+		searchScaffold = availableScaffold(mc);
+		searchConfig = buildConfig();
+		searchWindow = createWindow(mc, pol);
+		searchSession = Pathfinder.start(searchWindow, searchStartX, searchStartY, searchStartZ,
+			activeGoal, searchRules, searchScaffold, searchConfig);
+	}
+
+	private SearchConfig buildConfig() {
+		if (!taskOwned) {
+			// 反射與戰鬥用較小預算，用完先走一段安全部分路徑
+			return SearchConfig.forReflex(null, activeVersion)
+				.withBudget(REFLEX_TOTAL_BUDGET, REFLEX_PER_TICK_QUOTA)
+				.withDrivers(drivers.keySet());
+		}
+		return SearchConfig.defaults()
+			.withDrivers(drivers.keySet())
+			.withGoalVersion(activeVersion);
+	}
+
+	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
+		CellClassifier.BreakEstimator estimator = CellClassifier.snapshotTools(mc.player);
+		return new NavWindow(mc.level, pol, tracker, estimator, transientPenalties);
+	}
+
+	private int availableScaffold(Minecraft mc) {
+		if (mc == null || mc.player == null) return 0;
+		var inv = mc.player.getInventory();
+		int total = 0;
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			ItemStack stack = inv.getItem(i);
+			if (!stack.isEmpty() && SCAFFOLD_ITEMS.contains(stack.getItem())) {
+				total += stack.getCount();
+			}
+		}
+		return total;
+	}
+
+	private boolean adoptSearchResult(Minecraft mc, SearchResult res) {
+		lastExpandedNodes = res.stats().expandedNodes();
+		lastSearchPhase = res.phase();
+		logSearchResult(res);
+
+		if (res.status() != SearchResult.Status.REACHED && res.status() != SearchResult.Status.PARTIAL) {
+			NavOutcome out = NavOutcome.fromSearch(activeVersion, res);
+			trace.captureFailure(currentTripId, out.reason().name().toLowerCase(Locale.ROOT),
+				searchWindow, searchStartX, searchStartY, searchStartZ, activeGoal,
+				searchRules, searchScaffold, searchConfig, activeVersion, res);
+			conclude(mc, out, true);
+			return false;
+		}
+
+		if (res.steps().isEmpty()) {
+			BlockPos f = feet(mc);
+			if (activeGoal.reached(f.getX(), f.getY(), f.getZ())) {
+				conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
+			} else {
+				NavOutcome out = NavOutcome.fromSearch(activeVersion, res);
+				conclude(mc, out, true);
+			}
+			return false;
+		}
+
+		// 採用前沿選定路徑依序重查每一步的前提、規則與材料(以即時視窗驗證)
+		NavWindow verifyWin = createWindow(mc, activePolicy);
+		int badIdx = PathValidator.firstInvalidStep(verifyWin, res.steps(),
+			activePolicy.rules(), searchConfig, availableScaffold(mc));
+		if (badIdx >= 0) {
+			if (++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
+				tripReplanTotal++;
+				beginSearch(mc);
+				return false;
+			}
+			PathStep bad = res.steps().get(Math.min(badIdx, res.steps().size() - 1));
+			NavOutcome out = NavOutcome.pathInvalidated(activeVersion, bad.toX(), bad.toY(), bad.toZ(),
+				"adoption_recheck_failed_at_" + badIdx);
+			trace.captureFailure(currentTripId, "path_invalidated", verifyWin,
+				searchStartX, searchStartY, searchStartZ, activeGoal,
+				searchRules, searchScaffold, searchConfig, activeVersion, res);
+			conclude(mc, out, true);
+			return false;
+		}
+
+		// 分段路徑循環偵測
+		if (res.status() == SearchResult.Status.PARTIAL) {
+			PathStep last = res.steps().get(res.steps().size() - 1);
+			double dist = activeGoal.distance(last.toX(), last.toY(), last.toZ());
+			boolean newChunk = segments.recordChunk(last.toX() >> 4, last.toZ() >> 4);
+			boolean accepted = segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
+			if (!accepted) {
+				NavOutcome.Reason reason = res.stats().rejectedUnloaded() > 0
+					? NavOutcome.Reason.UNLOADED_CHUNK : NavOutcome.Reason.BUDGET_EXHAUSTED;
+				NavOutcome out = new NavOutcome(activeVersion, reason, "pathfinder",
+					res.stats().expandedNodes(), res.phase(), null, null,
+					last.toX(), last.toY(), last.toZ(), "partial_segment_loop");
+				trace.captureFailure(currentTripId, "partial_loop", searchWindow,
+					searchStartX, searchStartY, searchStartZ, activeGoal,
+					searchRules, searchScaffold, searchConfig, activeVersion, res);
+				conclude(mc, out, true);
+				return false;
+			}
+		}
+
+		route = res.steps();
+		routeWindow = searchWindow;
+		stepIndex = 0;
+		stepAge = 0;
+		beginStepDriver(mc);
+		return true;
+	}
+
+	// ---- 執行單步 ----
+
+	private boolean executeCurrentStep(Minecraft mc) {
+		// 單步完成時在同一 tick 立刻推進下一步，避免每格交界空出一 tick 放開 W/SPRINT 造成每格煞車
+		for (int transitions = 0; transitions < 3 && hasRoute(); transitions++) {
+			PathStep step = route.get(stepIndex);
+			StepDriver drv = drivers.get(step.kind());
+			if (drv == null) {
+				NavOutcome out = new NavOutcome(activeVersion, NavOutcome.Reason.MISSING_DRIVER, "executor",
+					lastExpandedNodes, lastSearchPhase, step.kind(), step.kind(),
+					step.toX(), step.toY(), step.toZ(), "no driver for " + step.kind());
+				conclude(mc, out, true);
+				return false;
+			}
+
+			StepDriver.Context ctx = driverContext(mc);
+			// 出手前一次檢查這一步全部需要的通道；任務身分若遭反射搶佔則不出手、不結案，回傳 true 請 Agent 暫停任務
+			Set<Channel> needed = drv.requiredChannels(ctx, step);
+			if (taskOwned && Channel.overlap(needed, claims.taken())) {
+				recordTick(mc, step.kind(), "preempted", "needed=" + needed + " taken=" + claims.taken());
+				return true;
+			}
+
+			// 檢查單步 tick 期限
+			if (stepAge >= step.timeoutTicks()) {
+				return handleStepTimeout(mc, step);
+			}
+
+			StepDriver.StepOutcome result;
+			boolean prevTurn = claims.isTaskTurn();
+			claims.taskTurn(taskOwned);
+			try {
+				result = drv.tick(ctx, step);
+			} catch (Preempted p) {
+				recordTick(mc, step.kind(), "preempted_exit", p.getMessage());
+				return true;
+			} finally {
+				claims.taskTurn(prevTurn);
+			}
+
+			recordTick(mc, step.kind(), result.kind().name().toLowerCase(Locale.ROOT), result.note());
+
+			switch (result.kind()) {
+				case RUNNING -> {
+					stepAge++;
+					return false;
+				}
+				case DONE -> {
+					advanceStep(mc);
+					// 若剛走完最後一步已結案或重算中，跳出迴圈
+					if (!hasRoute()) return false;
+				}
+				case ENTITY_BLOCKED -> {
+					handleEntityBlocked(mc, step, result.note());
+					return false;
+				}
+				case REPLAN -> {
+					if (++consecutiveReplans <= MAX_CONSECUTIVE_REPLANS) {
+						triggerReplan(mc, result.note());
+					} else {
+						NavOutcome out = NavOutcome.pathInvalidated(activeVersion, step.toX(), step.toY(), step.toZ(),
+							"replan_limit:" + result.note());
+						captureExecFailure(mc, "path_invalidated");
+						conclude(mc, out, true);
+					}
+					return false;
+				}
+				case FAILED -> {
+					NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
+						step.toX(), step.toY(), step.toZ(), result.note());
+					captureExecFailure(mc, "execution_blocked");
+					conclude(mc, out, true);
+					return false;
+				}
+			}
+		}
+		return false;
+	}
+
+	private boolean handleStepTimeout(Minecraft mc, PathStep step) {
+		if (entityBlockCount < MAX_ENTITY_RETRIES) {
+			entityBlockCount++;
+			addTransientPenalty(step.toX(), step.toY(), step.toZ());
+			triggerReplan(mc, "step_timeout_retry_" + entityBlockCount);
+			return false;
+		}
+		NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
+			step.toX(), step.toY(), step.toZ(), "step_timeout:" + step.kind() + " ticks=" + stepAge);
+		captureExecFailure(mc, "step_timeout");
+		conclude(mc, out, true);
+		return false;
+	}
+
+	private void handleEntityBlocked(Minecraft mc, PathStep step, String note) {
+		if (entityBlockCount < MAX_ENTITY_RETRIES) {
+			entityBlockCount++;
+			addTransientPenalty(step.toX(), step.toY(), step.toZ());
+			triggerReplan(mc, "entity_blocked_retry_" + entityBlockCount);
+			return;
+		}
+		NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
+			step.toX(), step.toY(), step.toZ(), note);
+		captureExecFailure(mc, "entity_blocked");
+		conclude(mc, out, true);
+	}
+
+	private void addTransientPenalty(int x, int y, int z) {
+		long key = Goal.key(x, y, z);
+		transientPenalties.merge(key, ENTITY_TRANSIENT_PENALTY, Double::sum);
+	}
+
+	private void advanceStep(Minecraft mc) {
+		resetDriver(mc);
+		stepIndex++;
+		stepAge = 0;
+		consecutiveReplans = 0;
+		entityBlockCount = 0;
+		if (stepIndex < route.size()) {
+			beginStepDriver(mc);
+			return;
+		}
+		// 走完整條(或整段)路徑
+		route = List.of();
+		routeWindow = null;
+		stepIndex = 0;
+		if (pendingCancel) {
+			pendingCancel = false;
+			return;
+		}
+		BlockPos f = feet(mc);
+		if (activeGoal != null && activeGoal.reached(f.getX(), f.getY(), f.getZ())) {
+			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
+			return;
+		}
+		if (activeGoal != null) {
+			// 分段路徑走完或落地偏差未完全達標，從現況重算下一段
+			beginSearch(mc);
+		}
+	}
+
+	private void beginStepDriver(Minecraft mc) {
+		if (!hasRoute()) return;
+		PathStep step = route.get(stepIndex);
+		activeDriver = drivers.get(step.kind());
+		if (activeDriver != null) {
+			activeDriver.begin(driverContext(mc), step);
+		}
+	}
+
+	private void resetDriver(Minecraft mc) {
+		if (activeDriver != null) {
+			activeDriver.reset(mc);
+			activeDriver = null;
+		}
+	}
+
+	private void clearRouteState(Minecraft mc) {
+		resetDriver(mc);
+		route = List.of();
+		routeWindow = null;
+		stepIndex = 0;
+		stepAge = 0;
+	}
+
+	private void requestReplan(Minecraft mc, String reason) {
+		if (!canReroute()) {
+			pendingReplan = true;
+			return;
+		}
+		triggerReplan(mc, reason);
+	}
+
+	private void triggerReplan(Minecraft mc, String reason) {
+		tripReplanTotal++;
+		clearRouteState(mc);
+		recordTick(mc, null, "replan", reason);
+		if (activeGoal != null) {
+			beginSearch(mc);
+		}
+	}
+
+	private void conclude(Minecraft mc, NavOutcome out, boolean failure) {
+		terminalOutcome = out;
+		clearRouteState(mc);
+		searchSession = null;
+		searchWindow = null;
+		activeGoal = null;
+		pendingCancel = false;
+		pendingReplan = false;
+		logTripEnd(mc, out, failure);
+	}
+
+	// ---- 偏離與重算判斷 ----
+
+	private boolean isOffPath(Minecraft mc, PathStep step) {
+		LocalPlayer p = mc.player;
+		double dFrom = Math.hypot(p.getX() - (step.fromX() + 0.5), p.getZ() - (step.fromZ() + 0.5));
+		double dTo = Math.hypot(p.getX() - (step.toX() + 0.5), p.getZ() - (step.toZ() + 0.5));
+		if (Math.min(dFrom, dTo) > OFF_PATH_HORIZONTAL) return true;
+		int minY = Math.min(step.fromY(), step.toY());
+		return p.onGround() && p.getY() < minY - 1.5;
+	}
+
+	private boolean hasUpcomingBlockChange(Minecraft mc) {
+		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
+		for (int i = stepIndex; i < limit; i++) {
+			if (!NavWindow.isUpcomingStepValid(mc.level, route.get(i), routeWindow)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean remainingRouteHitsClouds(List<DragonPolicy.Cloud> clouds, boolean escaping) {
+		if (clouds.isEmpty()) return false;
+		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
+		for (int i = stepIndex; i < limit; i++) {
+			PathStep s = route.get(i);
+			if (Hazards.breathPathBlocked(s.fromX() + 0.5, s.fromY(), s.fromZ() + 0.5,
+				s.toX() + 0.5, s.toY(), s.toZ() + 0.5, clouds, escaping)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean upcomingCostIncreased(PathPolicy prev, PathPolicy next) {
+		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
+		for (int i = stepIndex; i < limit; i++) {
+			PathStep s = route.get(i);
+			BlockPos to = new BlockPos(s.toX(), s.toY(), s.toZ());
+			double prevBurn = prev.burnCosts().getOrDefault(to, 1.0);
+			double nextBurn = next.burnCosts().getOrDefault(to, 1.0);
+			if (nextBurn > prevBurn + 1e-6) return true;
+			if (threatApplies(next.threats(), s.toX(), s.toZ()) && !threatApplies(prev.threats(), s.toX(), s.toZ())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean threatApplies(List<DangerZones.Zone> zones, int x, int z) {
+		for (DangerZones.Zone zc : zones) {
+			double dx = x - zc.center().getX();
+			double dz = z - zc.center().getZ();
+			double r = zc.radius();
+			if (dx * dx + dz * dz <= r * r) return true;
+		}
+		return false;
+	}
+
+	// ---- 驅動上下文、紀錄與傾印 ----
+
+	private StepDriver.Context driverContext(Minecraft mc) {
+		boolean uLook = freeLookFlag || (userLookingSource != null && userLookingSource.getAsBoolean());
+		return new StepDriver.Context() {
+			@Override
+			public Minecraft mc() {
+				return mc;
+			}
+
+			@Override
+			public Body body() {
+				return body;
+			}
+
+			@Override
+			public Hands hands() {
+				return hands;
+			}
+
+			@Override
+			public RuleGuard guard() {
+				return guard;
+			}
+
+			@Override
+			public OwnershipTracker tracker() {
+				return tracker;
+			}
+
+			@Override
+			public PathPolicy policy() {
+				return activePolicy;
+			}
+
+			@Override
+			public Object goalHolder() {
+				return activeHolder;
+			}
+
+			@Override
+			public long goalVersion() {
+				return activeVersion;
+			}
+
+			@Override
+			public boolean userLooking() {
+				return uLook;
+			}
+
+			@Override
+			public List<PathStep> route() {
+				return route;
+			}
+
+			@Override
+			public int stepIndex() {
+				return stepIndex;
+			}
+
+			@Override
+			public int stepElapsed() {
+				return stepAge;
+			}
+
+			@Override
+			public boolean navLookYaw(float yaw, float pitch) {
+				if (uLook || mc == null || mc.player == null) return false;
+				return Moves.navLookAngles(mc.player, yaw, pitch, activeHolder, activeVersion);
+			}
+		};
+	}
+
+	private void recordTick(Minecraft mc, MoveKind kind, String action, String note) {
+		if (mc == null || mc.player == null) return;
+		LocalPlayer p = mc.player;
+		var v = p.getDeltaMovement();
+		trace.recordTick(clock.getAsLong(), currentTripId, stepIndex, kind,
+			p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.horizontalCollision, action, note);
+	}
+
+	private void captureExecFailure(Minecraft mc, String reason) {
+		if (mc == null || mc.level == null) return;
+		NavWindow win = createWindow(mc, activePolicy);
+		BlockPos f = feet(mc);
+		SearchResult dummy = new SearchResult(SearchResult.Status.EXECUTION_BLOCKED, lastSearchPhase, null,
+			List.of(), 0.0, Set.of(),
+			new SearchResult.SearchStats(activeVersion, f.getX(), f.getY(), f.getZ(),
+				lastExpandedNodes, 0, 0, searchConfig == null ? 0 : searchConfig.totalNodeBudget(),
+				0, false, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+		trace.captureFailure(currentTripId, reason, win, f.getX(), f.getY(), f.getZ(),
+			activeGoal, activePolicy.rules(), availableScaffold(mc),
+			searchConfig != null ? searchConfig : buildConfig(), activeVersion, dummy);
+	}
+
+	private void logSearchResult(SearchResult res) {
+		if (log == null) return;
+		boolean important = (res.status() != SearchResult.Status.REACHED && res.status() != SearchResult.Status.PARTIAL)
+			|| res.phase() == 2;
+		long now = clock.getAsLong();
+		if (!important && now - lastSearchLogClock < LOG_COALESCE_INTERVAL) {
+			coalescedSearchCount++;
+			return;
+		}
+		lastSearchLogClock = now;
+		SearchResult.SearchStats st = res.stats();
+		Kv kv = Kv.of()
+			.put("trip", currentTripId)
+			.put("start", searchStartX + "," + searchStartY + "," + searchStartZ)
+			.put("status", res.status().name().toLowerCase(Locale.ROOT))
+			.put("phase", res.phase());
+		if (res.phase1StopReason() != null) kv.put("p1_stop", res.phase1StopReason());
+		kv.put("expanded", st.expandedNodes())
+			.put("budget", st.budget())
+			.put("len", res.steps().size())
+			.put("breaks", res.breakCount())
+			.put("places", res.placeCount());
+		if (st.rejectedProtected() > 0) kv.put("rej_protected", st.rejectedProtected());
+		if (st.rejectedNoScaffold() > 0) kv.put("rej_no_scaffold", st.rejectedNoScaffold());
+		if (st.rejectedDanger() > 0) kv.put("rej_danger", st.rejectedDanger());
+		if (st.rejectedUnloaded() > 0) kv.put("rej_unloaded", st.rejectedUnloaded());
+		if (st.rejectedFallLimit() > 0) kv.put("rej_fall", st.rejectedFallLimit());
+		if (!res.missingDrivers().isEmpty()) kv.put("missing_driver", res.missingDrivers().toString());
+		if (coalescedSearchCount > 0) {
+			kv.put("coalesced", coalescedSearchCount);
+			coalescedSearchCount = 0;
+		}
+		log.log(ActionLog.Source.system, "nav_search", kv.toString());
+	}
+
+	private void logTripEnd(Minecraft mc, NavOutcome out, boolean failure) {
+		if (log == null) return;
+		long elapsed = Math.max(0, clock.getAsLong() - tripStartClock);
+		BlockPos pos = feet(mc);
+		Kv kv = Kv.of()
+			.put("trip", currentTripId)
+			.put("ticks", elapsed)
+			.put("replans", tripReplanTotal)
+			.put("pos", pos.getX() + "," + pos.getY() + "," + pos.getZ())
+			.raw(out.summary());
+		if (coalescedSearchCount > 0) {
+			kv.put("coalesced", coalescedSearchCount);
+			coalescedSearchCount = 0;
+		}
+		log.log(ActionLog.Source.system, failure ? "nav_trip_failed" : "nav_trip", kv.toString());
+	}
+}

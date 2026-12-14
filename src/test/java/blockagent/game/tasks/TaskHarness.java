@@ -88,6 +88,10 @@ public final class TaskHarness {
 			claims.need(Channel.LOOK);
 			if (walks.any()) walks.release();
 		});
+		Moves.navAimValidator((holder, version) -> {
+			claims.need(Channel.LOOK);
+			return walks.isCurrent(holder, version);
+		});
 		kit = new Kit(() -> tick, config, claims, new Body(claims), new Hands(() -> _ -> false, List::of, () -> false, busy, () -> tick, claims), busy,
 			new Attack(new AttackConfirm(), log, () -> tick), new ArcheryLog(log), new FillCommands(() -> tick), nav, walks,
 			guard, tracker, log, events, new Observation(() -> tick, guard, events, log, () -> "", () -> 0),

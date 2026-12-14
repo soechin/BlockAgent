@@ -153,7 +153,7 @@ final class NavBaseline {
 			long navPassed = navOnly.stream().filter(r -> Boolean.TRUE.equals(r.get("passed"))).count();
 
 			Map<String, Object> summary = new LinkedHashMap<>();
-			summary.put("engine", "baritone");
+			summary.put("engine", System.getProperty("blockagent.nav", "baritone"));
 			summary.put("totalCases", RECORDS.size());
 			summary.put("navAcceptanceCount", navOnly.size());
 			summary.put("navAcceptancePassed", navPassed);
@@ -230,7 +230,7 @@ final class NavBaseline {
 		boolean busy = agent.nav.busy();
 		if (busy) cur.navBusyTicks++;
 
-		var executor = BaritoneNav.baritone().getPathingBehavior().getCurrent();
+		var executor = agent.nav instanceof BaritoneNav ? BaritoneNav.baritone().getPathingBehavior().getCurrent() : null;
 		if (executor != null) {
 			var path = executor.getPath();
 			int pathId = System.identityHashCode(path);
@@ -245,6 +245,13 @@ final class NavBaseline {
 				cur.lastStepIndex = posIdx;
 				String moveName = moves.get(posIdx).getClass().getSimpleName();
 				cur.movements.merge(moveName, 1, Integer::sum);
+			}
+		} else if (agent.nav.hasRoute()) {
+			BlockPos end = agent.nav.routeEnd();
+			int pathId = end == null ? 0 : end.hashCode();
+			if (pathId != 0 && pathId != cur.lastPathId) {
+				cur.pathCount++;
+				cur.lastPathId = pathId;
 			}
 		}
 
