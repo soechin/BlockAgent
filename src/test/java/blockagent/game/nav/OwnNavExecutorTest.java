@@ -2,16 +2,21 @@ package blockagent.game.nav;
 
 import blockagent.Vanilla;
 import blockagent.core.body.Channel;
+import blockagent.core.combat.DragonPolicy;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.PathStep;
 import blockagent.core.nav.SearchDump;
 import blockagent.core.nav.SearchResult;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
+import blockagent.core.world.Hazards;
 import blockagent.game.act.Moves;
 import blockagent.game.step.StepHost;
 import blockagent.game.step.WalkTo;
+import blockagent.game.scan.DangerZones;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.game.tasks.move.GotoTask;
@@ -37,7 +42,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -81,9 +86,13 @@ class OwnNavExecutorTest {
 		}
 
 		Rig(NavTrace trace) {
+			this(trace, OwnNav.defaultDrivers());
+		}
+
+		Rig(NavTrace trace, Map<MoveKind, StepDriver> drivers) {
 			this.nav = new OwnNav(policyRef::get, () -> userLooking, () -> h.tick,
 				h.kit.claims, h.kit.body, h.kit.hands, h.kit.guard, h.kit.tracker,
-				h.kit.log, _ -> false, _ -> {}, trace);
+				h.kit.log, _ -> false, _ -> {}, trace, drivers);
 			this.walks = new Walks(nav, () -> h.tick, h.kit.claims);
 			Moves.beforeAim(() -> {
 				h.kit.claims.need(Channel.LOOK);
@@ -132,6 +141,47 @@ class OwnNavExecutorTest {
 		public void close() {
 			FakeClient.release();
 		}
+	}
+
+	/** 照原本的驅動執行，另外數 {@link #tick} 被呼叫了幾次。 */
+	private static final class CountingDriver implements StepDriver {
+		private final StepDriver delegate;
+		int ticks;
+
+		CountingDriver(StepDriver delegate) {
+			this.delegate = delegate;
+		}
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			return delegate.requiredChannels(ctx, step);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			return delegate.canReroute(ctx, step);
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			delegate.begin(ctx, step);
+		}
+
+		@Override
+		public void reset(Minecraft mc) {
+			delegate.reset(mc);
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			ticks++;
+			return delegate.tick(ctx, step);
+		}
+	}
+
+	private static PathPolicy walkOnlyPolicy(Map<BlockPos, Double> burnCosts, List<DragonPolicy.Cloud> clouds) {
+		return new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
+			List.of(), burnCosts, clouds, false);
 	}
 
 	private static void placeDoor(FakeClient fc, int x, int y, int z, Direction facing, DoorHingeSide hinge, boolean open) {
@@ -1031,6 +1081,235 @@ class OwnNavExecutorTest {
 			assertEquals(SearchResult.Status.NO_PATH, replayed.status());
 			assertEquals(snapshot.expectedStatus(), replayed.status().name());
 			assertEquals(snapshot.expectedExpanded(), replayed.stats().expandedNodes(), "離線重播展開的節點數應與遊戲裡相同");
+		}
+	}
+
+	// ---- 開門等伺服器回覆、停下不多走一步、走近時重查危險、禁停格與龍息的傾印 ----
+
+	@Test
+	void doorRefusedByServerIsNeverWalkedIntoOnTheClientPrediction() {
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 6;
+			r.fc.floor(-1, -2, 6, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(2, y, z), Blocks.STONE);
+			}
+			placeDoor(r.fc, 2, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			r.fc.refuse(new BlockPos(2, 64, 0));
+			r.fc.refuse(new BlockPos(2, 65, 0));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(4, 64, 0));
+			double maxX = r.fc.player.getX();
+			for (int i = 0; i < 600 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				maxX = Math.max(maxX, r.fc.player.getX());
+			}
+
+			assertFalse(r.fc.sent.isEmpty(), "應該點過門");
+			assertFalse(r.fc.serverBlock(new BlockPos(2, 64, 0)).getValue(DoorBlock.OPEN), "伺服器上門一直是關的");
+			assertTrue(maxX < 2.0, "本機先把門畫成開的那幾個 tick 不該往門裡走，最遠到 x=" + maxX);
+			assertFalse(r.nav.busy(), "被拒絕後要在有限次數內結案");
+			assertNotNull(walk.outcome());
+			assertFalse(walk.outcome().reason() == NavOutcome.Reason.ARRIVED, "門沒開不可能到：" + walk.outcome());
+		}
+	}
+
+	@Test
+	void stopWhileFallingEndsAtLandingWithoutStartingTheNextStep() {
+		Map<MoveKind, StepDriver> drivers = new EnumMap<>(OwnNav.defaultDrivers());
+		CountingDriver walking = new CountingDriver(drivers.get(MoveKind.WALK));
+		drivers.put(MoveKind.WALK, walking);
+		try (Rig r = new Rig(new NavTrace(null), drivers)) {
+			r.fc.floor(-2, -2, 12, 2, 63, Blocks.STONE);
+			// x=-2..2 是高 2 格的台子，從台緣掉下去之後還要再走 6 格
+			for (int x = -2; x <= 2; x++) {
+				for (int z = -2; z <= 2; z++) {
+					r.fc.block(new BlockPos(x, 64, z), Blocks.STONE);
+					r.fc.block(new BlockPos(x, 65, z), Blocks.STONE);
+				}
+			}
+			r.fc.standAt(0.5, 66.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(9, 64, 0));
+
+			boolean falling = false;
+			for (int i = 0; i < 100 && !falling; i++) {
+				r.stepOneTick();
+				falling = !r.fc.player.onGround() && r.fc.player.getY() < 65.7;
+			}
+			assertTrue(falling, "應該走到台緣開始往下掉，pos=" + r.fc.player.position());
+
+			r.walks.release();
+			int walkTicksAtStop = walking.ticks;
+			for (int i = 0; i < 40; i++) r.stepOneTick();
+
+			assertTrue(r.fc.player.onGround(), "停下的要求要等落地才兌現");
+			assertEquals(walkTicksAtStop, walking.ticks, "落地後不該開始下一步");
+			assertFalse(r.nav.busy());
+		}
+	}
+
+	@Test
+	void breathCloudBeyondLookaheadIsAvoidedOnceThePlayerGetsNear() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -8, 34, 8, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(30, 64, 0));
+			for (int i = 0; i < 8; i++) r.stepOneTick();
+			assertTrue(r.fc.player.getX() < 4.0, "還在起點附近：x=" + r.fc.player.getX());
+
+			// 路走到一半才出現龍息雲，落在前方十幾步之外；之後政策不再變
+			List<DragonPolicy.Cloud> clouds = List.of(new DragonPolicy.Cloud(20.5, 64.0, 0.5, 3.0));
+			r.policyRef.set(walkOnlyPolicy(Map.of(), clouds));
+			double closest = Double.POSITIVE_INFINITY;
+			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				closest = Math.min(closest, Hazards.breathEdge(r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), clouds));
+			}
+
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertTrue(closest > 0, "人不該走進龍息雲，離雲邊最近 " + closest);
+		}
+	}
+
+	@Test
+	void burnCostAddedBeyondLookaheadIsAvoidedOnceThePlayerGetsNear() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -8, 34, 8, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(30, 64, 0));
+			for (int i = 0; i < 8; i++) r.stepOneTick();
+
+			// 直線上十幾步之外的一格變成貼著火的落腳格；之後政策不再變
+			BlockPos hot = new BlockPos(20, 64, 0);
+			r.policyRef.set(walkOnlyPolicy(Map.of(hot, 10.0), List.of()));
+			boolean steppedOnHot = false;
+			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+				r.stepOneTick();
+				steppedOnHot |= r.fc.player.blockPosition().equals(hot);
+			}
+
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertFalse(steppedOnHot, "走近後要重算，繞開貼著火的那一格");
+		}
+	}
+
+	/** 一道長牆擋在起點與終點之間：繞過去的搜尋要展開的節點超過一個 tick 的配額。 */
+	private static void longWallDetour(FakeClient fc) {
+		fc.floor(-2, -30, 24, 30, 63, Blocks.STONE);
+		for (int z = -28; z <= 28; z++) {
+			fc.block(new BlockPos(10, 64, z), Blocks.STONE);
+			fc.block(new BlockPos(10, 65, z), Blocks.STONE);
+		}
+	}
+
+	@Test
+	void searchSpanningSeveralTicksFinishesWhileBreathCloudKeepsGrowing() {
+		try (Rig r = new Rig()) {
+			longWallDetour(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(20, 64, 0));
+			r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：這次搜尋一個 tick 算不完");
+
+			// 遠處的龍息雲每個 tick 變大一點，從頭到尾不擋路
+			for (int i = 0; i < 1500 && r.nav.busy(); i++) {
+				r.policyRef.set(walkOnlyPolicy(Map.of(),
+					List.of(new DragonPolicy.Cloud(-40.5, 64.0, 0.5, 3.0 + i * 0.005))));
+				r.stepOneTick();
+			}
+
+			assertNotNull(walk.outcome(), "雲每個 tick 都在變，搜尋不能每個 tick 從頭來：x=" + r.fc.player.getX());
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+		}
+	}
+
+	@Test
+	void routeKeepsMovingWhileThreatZonesKeepShifting() {
+		try (Rig r = new Rig()) {
+			longWallDetour(r.fc);
+			// 起點在一格寬的走廊裡：頭幾步只有一種走法，繞不開威脅圈
+			for (int x = -1; x <= 6; x++) {
+				for (int y = 64; y <= 65; y++) {
+					r.fc.block(new BlockPos(x, y, -1), Blocks.STONE);
+					r.fc.block(new BlockPos(x, y, 1), Blocks.STONE);
+				}
+			}
+			r.fc.block(new BlockPos(-1, 64, 0), Blocks.STONE);
+			r.fc.block(new BlockPos(-1, 65, 0), Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(20, 64, 0));
+			r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：這次搜尋一個 tick 算不完");
+
+			// 威脅圈每個 tick 換到走廊裡的另一格：算路那一刻沒蓋到的格子，算完時多半已經蓋到
+			for (int i = 0; i < 1500 && r.nav.busy(); i++) {
+				BlockPos center = new BlockPos(2 + i % 3, 64, 0);
+				r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
+					List.of(new DangerZones.Zone(7, center, 0, "zombie", "overworld", Long.MAX_VALUE)),
+					Map.of(), List.of(), false));
+				r.stepOneTick();
+			}
+
+			assertNotNull(walk.outcome(), "成本一直在變，也不能一直重算而原地不動：x=" + r.fc.player.getX());
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			// 威脅圈只落在 x=2–4：人從 x=0 走到 x=4 是四步，每走完一步最多重算一次，加上第一條路線
+			assertTrue(r.nav.routesAdopted() <= 5, "每條路線至少要走完一步才再因成本重算，採用了 " + r.nav.routesAdopted() + " 條");
+		}
+	}
+
+	@Test
+	void partialPathsMayNotStopBesideBreathOrFire() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 20, 2, 63, Blocks.STONE);
+			PathPolicy policy = walkOnlyPolicy(Map.of(new BlockPos(3, 64, 0), 10.0),
+				List.of(new DragonPolicy.Cloud(10.5, 64.0, 0.5, 2.0)));
+			NavWindow window = new NavWindow(r.fc.level, policy, r.h.kit.tracker,
+				CellClassifier.snapshotTools(r.fc.player), Map.of());
+
+			assertFalse(window.partialStopAllowed(3, 64, 0), "貼著火的落腳格");
+			assertFalse(window.partialStopAllowed(13, 64, 0), "離雲邊 1 格，不到落腳要的 1.5 格");
+			assertTrue(window.partialStopAllowed(15, 64, 0), "離雲邊 3 格");
+			assertTrue(window.partialStopAllowed(0, 64, 0));
+		}
+	}
+
+	@Test
+	void searchBlockedByBreathReplaysToSameResult(@TempDir Path dir) throws IOException {
+		try (Rig r = new Rig(new NavTrace(dir, Runnable::run))) {
+			// 兩側是牆的走道，中段被龍息雲整個擋住
+			r.fc.floor(-1, -1, 12, 1, 63, Blocks.STONE);
+			for (int x = -1; x <= 12; x++) {
+				for (int y = 64; y <= 65; y++) {
+					r.fc.block(new BlockPos(x, y, -1), Blocks.STONE);
+					r.fc.block(new BlockPos(x, y, 1), Blocks.STONE);
+				}
+			}
+			for (int y = 64; y <= 65; y++) r.fc.block(new BlockPos(-1, y, 0), Blocks.STONE);
+			r.policyRef.set(walkOnlyPolicy(Map.of(), List.of(new DragonPolicy.Cloud(6.5, 64.0, 0.5, 2.0))));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(11, 64, 0));
+			r.runUntilDone(60);
+			assertEquals(NavOutcome.Reason.NO_PATH, walk.outcome().reason(), walk.outcome().toString());
+
+			Path search;
+			try (Stream<Path> listed = Files.list(dir)) {
+				search = listed.filter(f -> f.getFileName().toString().endsWith(".search.json")).findFirst().orElseThrow();
+			}
+			String json = Files.readString(search);
+			assertTrue(json.contains("\"breathBlocked\""), "傾印要記下被龍息擋住的移動");
+			SearchDump.Snapshot snapshot = SearchDump.fromJson(json);
+			SearchResult replayed = snapshot.replay();
+			assertEquals(SearchResult.Status.NO_PATH, replayed.status(), "少了龍息的阻擋，離線會算出一條遊戲裡不存在的路");
+			assertEquals(snapshot.expectedExpanded(), replayed.stats().expandedNodes());
 		}
 	}
 }

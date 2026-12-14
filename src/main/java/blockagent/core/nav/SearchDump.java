@@ -46,6 +46,8 @@ public final class SearchDump {
 		private final Map<Long, CellEntry> entries = new HashMap<>();
 		private final Set<String> ironSwitches = new java.util.HashSet<>();
 		private final Set<Long> pressurePlates = new java.util.HashSet<>();
+		private final Set<Long> noPartialStop = new java.util.HashSet<>();
+		private final Set<List<Integer>> breathBlocked = new java.util.HashSet<>();
 		private int worldMinY = Integer.MIN_VALUE;
 		private int worldMaxY = Integer.MAX_VALUE;
 
@@ -76,6 +78,16 @@ public final class SearchDump {
 			pressurePlates.add(Goal.key(x, y, z));
 		}
 
+		/** 部分路徑不准停在這一格。 */
+		public void forbidPartialStop(int x, int y, int z) {
+			noPartialStop.add(Goal.key(x, y, z));
+		}
+
+		/** 從 a 走到 b 會穿過禁入的龍息雲。沒記下的移動視為不穿過，所以只有重播同一次搜尋時才準。 */
+		public void addBreathBlocked(int ax, int ay, int az, int bx, int by, int bz) {
+			breathBlocked.add(List.of(ax, ay, az, bx, by, bz));
+		}
+
 		public Map<Long, CellEntry> entries() {
 			return entries;
 		}
@@ -103,6 +115,16 @@ public final class SearchDump {
 		public double dangerMultiplier(int x, int y, int z) {
 			CellEntry e = entries.get(Goal.key(x, y, z));
 			return e == null ? 1.0 : e.dangerMultiplier();
+		}
+
+		@Override
+		public boolean partialStopAllowed(int x, int y, int z) {
+			return !noPartialStop.contains(Goal.key(x, y, z));
+		}
+
+		@Override
+		public boolean breathBlocked(int ax, int ay, int az, int bx, int by, int bz) {
+			return !breathBlocked.isEmpty() && breathBlocked.contains(List.of(ax, ay, az, bx, by, bz));
 		}
 
 		@Override
@@ -154,9 +176,18 @@ public final class SearchDump {
 		if (!s.grid().pressurePlates.isEmpty()) {
 			List<List<Integer>> plates = new ArrayList<>();
 			for (long k : s.grid().pressurePlates) {
-				plates.add(List.of((int) (k >> 38), (int) (k << 52 >> 52), (int) (k << 26 >> 38)));
+				plates.add(decodeKey(k));
 			}
 			root.put("pressurePlates", plates);
+		}
+		if (!s.grid().noPartialStop.isEmpty()) {
+			List<List<Integer>> stops = new ArrayList<>();
+			for (long k : s.grid().noPartialStop) stops.add(decodeKey(k));
+			stops.sort(SearchDump::compareInts);
+			root.put("noPartialStop", stops);
+		}
+		if (!s.grid().breathBlocked.isEmpty()) {
+			root.put("breathBlocked", s.grid().breathBlocked.stream().sorted(SearchDump::compareInts).toList());
 		}
 		return GSON.toJson(root) + "\n";
 	}
@@ -196,7 +227,33 @@ public final class SearchDump {
 				grid.addPressurePlate(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
 			}
 		}
+		if (o.has("noPartialStop")) {
+			for (JsonElement el : o.getAsJsonArray("noPartialStop")) {
+				JsonArray p = el.getAsJsonArray();
+				grid.forbidPartialStop(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
+			}
+		}
+		if (o.has("breathBlocked")) {
+			for (JsonElement el : o.getAsJsonArray("breathBlocked")) {
+				JsonArray e = el.getAsJsonArray();
+				grid.addBreathBlocked(e.get(0).getAsInt(), e.get(1).getAsInt(), e.get(2).getAsInt(),
+					e.get(3).getAsInt(), e.get(4).getAsInt(), e.get(5).getAsInt());
+			}
+		}
 		return new Snapshot(version, sx, sy, sz, goal, rules, scaffold, cfg, grid, expStatus, expExpanded);
+	}
+
+	/** {@link Goal#key} 的反解。 */
+	private static List<Integer> decodeKey(long k) {
+		return List.of((int) (k >> 38), (int) (k << 52 >> 52), (int) (k << 26 >> 38));
+	}
+
+	private static int compareInts(List<Integer> a, List<Integer> b) {
+		for (int i = 0; i < a.size(); i++) {
+			int c = Integer.compare(a.get(i), b.get(i));
+			if (c != 0) return c;
+		}
+		return 0;
 	}
 
 	private static Map<String, Object> encodeGoal(Goal goal) {
@@ -342,7 +399,6 @@ public final class SearchDump {
 			o.get("allowBoundaryPartial").getAsBoolean(),
 			o.get("enableDiagnosticRelaxation").getAsBoolean(),
 			drivers,
-			null,
 			version);
 	}
 

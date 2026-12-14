@@ -373,6 +373,42 @@ class PathfinderTest {
 		assertEquals(orig.steps(), replayed.steps());
 	}
 
+	@Test
+	void dumpKeepsPartialStopRuleAndBreathBlockedMoves() {
+		// 反射的小預算：部分路徑不准停在 x < 3；直線上 (5→6) 被龍息擋住，要從旁邊繞
+		SyntheticGrid g = new SyntheticGrid().floor(0, -2, 30, 2, 0).partialStop(c -> c[0] >= 3);
+		g.breathAcross(5, 1, 0, 6, 1, 0);
+		Goal goal = new Goal.Block(30, 1, 0);
+		SearchConfig cfg = SearchConfig.forReflex(5L).withBudget(12, 12);
+		SearchResult orig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
+		assertEquals(SearchResult.Status.PARTIAL, orig.status());
+
+		SearchDump.RecordedGrid recorded = new SearchDump.RecordedGrid();
+		for (int x = -1; x <= 31; x++) {
+			for (int y = -1; y <= 3; y++) {
+				for (int z = -3; z <= 3; z++) {
+					recorded.put(x, y, z, g.cell(x, y, z), g.canBreak(x, y, z), g.canPlace(x, y, z), 1.0, 0.0);
+					if (!g.partialStopAllowed(x, y, z)) recorded.forbidPartialStop(x, y, z);
+				}
+			}
+		}
+		recorded.addBreathBlocked(5, 1, 0, 6, 1, 0);
+		SearchDump.Snapshot snap = SearchDump.fromJson(SearchDump.toJson(new SearchDump.Snapshot(cfg.goalVersion(),
+			0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg, recorded, orig.status().name(), orig.stats().expandedNodes())));
+
+		assertFalse(snap.grid().partialStopAllowed(2, 1, 0));
+		assertTrue(snap.grid().partialStopAllowed(3, 1, 0));
+		assertTrue(snap.grid().breathBlocked(5, 1, 0, 6, 1, 0));
+		assertFalse(snap.grid().breathBlocked(6, 1, 0, 5, 1, 0));
+		SearchResult replayed = snap.replay();
+		assertEquals(orig.status(), replayed.status());
+		assertEquals(orig.stats().expandedNodes(), replayed.stats().expandedNodes());
+		assertEquals(orig.steps(), replayed.steps());
+		for (PathStep step : replayed.steps()) {
+			assertFalse(step.fromX() == 5 && step.fromZ() == 0 && step.toX() == 6 && step.toZ() == 0, "不走被龍息擋住的那一步");
+		}
+	}
+
 	// ---- 隨機合成地形：規則零違反 + 與精確 Dijkstra 對照可達性與最低成本 ----
 
 	@Test
@@ -459,18 +495,19 @@ class PathfinderTest {
 
 	@Test
 	void reflexBudgetPartialHonorsSafetyFilter() {
-		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 30, 0, 0);
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 30, 0, 0).partialStop(c -> c[0] >= 3);
 		Goal goal = new Goal.Block(30, 1, 0);
 
 		// 預算只夠展開 5 格，安全條件只認 x >= 3
-		SearchConfig cfg = SearchConfig.forReflex((x, y, z) -> x >= 3, 1L).withBudget(5, 5);
+		SearchConfig cfg = SearchConfig.forReflex(1L).withBudget(5, 5);
 		SearchResult partial = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, cfg);
 		assertEquals(SearchResult.Status.PARTIAL, partial.status());
 		PathStep last = partial.steps().get(partial.steps().size() - 1);
 		assertTrue(last.toX() >= 3, "部分路徑終點必須符合反射安全條件");
 
 		// 沒有任何安全候選 -> 交還上層(BUDGET_EXHAUSTED)
-		SearchConfig impossible = SearchConfig.forReflex((x, y, z) -> x >= 25, 2L).withBudget(5, 5);
+		g.partialStop(c -> c[0] >= 25);
+		SearchConfig impossible = SearchConfig.forReflex(2L).withBudget(5, 5);
 		SearchResult none = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, impossible);
 		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, none.status());
 		assertTrue(none.steps().isEmpty());
@@ -536,7 +573,7 @@ class PathfinderTest {
 		assertEquals(SearchResult.Status.MISSING_DRIVER, oneShot.status());
 		int mainNodes = oneShot.stats().expandedNodes();
 		int diagnosticNodes = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16,
-			noDig.withDrivers(EnumSet.allOf(MoveKind.class)).withDiagnosticRelaxation(false).withPartial(false, false, null))
+			noDig.withDrivers(EnumSet.allOf(MoveKind.class)).withDiagnosticRelaxation(false).withPartial(false, false))
 			.stats().expandedNodes();
 		assertTrue(diagnosticNodes > 0);
 

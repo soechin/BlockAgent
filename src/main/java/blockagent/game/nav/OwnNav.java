@@ -3,7 +3,6 @@ package blockagent.game.nav;
 import blockagent.core.body.Channel;
 import blockagent.core.body.Claims;
 import blockagent.core.body.Preempted;
-import blockagent.core.combat.DragonPolicy;
 import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
@@ -23,7 +22,6 @@ import blockagent.game.ActionLog;
 import blockagent.game.act.Body;
 import blockagent.game.act.Hands;
 import blockagent.game.act.Moves;
-import blockagent.game.scan.DangerZones;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
@@ -62,6 +60,8 @@ public final class OwnNav implements Nav {
 	static final int REFLEX_PER_TICK_QUOTA = SearchConfig.DEFAULT_PER_TICK_QUOTA;
 	/** 路徑前方即時方塊變更與成本重查的前瞻步數。 */
 	private static final int LOOKAHEAD_STEPS = 12;
+	/** 比較危險倍數時的浮點誤差容許值。 */
+	private static final double DANGER_EPS = 1e-6;
 	/** 偏離路徑重算的水平距離門檻(格)。 */
 	private static final double OFF_PATH_HORIZONTAL = 2.6;
 	/** 實體阻擋重試次數上限(超過即回報執行受阻)。 */
@@ -111,6 +111,7 @@ public final class OwnNav implements Nav {
 	private long currentTripId;
 	private long tripStartClock;
 	private int tripReplanTotal;
+	private int routesAdopted;
 	private NavOutcome terminalOutcome;
 
 	// 搜尋工作階段
@@ -147,7 +148,8 @@ public final class OwnNav implements Nav {
 			log, plannedCell, beforePath, trace, defaultDrivers());
 	}
 
-	private static Map<MoveKind, StepDriver> defaultDrivers() {
+	/** 每種動作的正式驅動。 */
+	static Map<MoveKind, StepDriver> defaultDrivers() {
 		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.drivers());
 		map.putAll(WaterClimbDrivers.drivers());
 		return map;
@@ -402,52 +404,33 @@ public final class OwnNav implements Nav {
 		// 依規則內容比對(Agent.pathPolicy 每次建新物件，不可只比參考相等)
 		boolean rulesChanged = !next.rules().equals(prev.rules());
 		boolean escapingChanged = next.escapingBreath() != prev.escapingBreath();
-		boolean cloudsChanged = !next.clouds().equals(prev.clouds());
-		boolean burnChanged = !next.burnCosts().equals(prev.burnCosts());
-		boolean threatsChanged = !next.threats().equals(prev.threats());
 
-		if (!rulesChanged && !escapingChanged && !cloudsChanged && !burnChanged && !threatsChanged) {
+		if (!rulesChanged && !escapingChanged) {
 			return;
 		}
 
-		// 若搜尋仍在進行中，只有硬規則或龍息規則實質改變才重開搜尋(連續換上等效規則不中斷搜尋)
-		if (searchSession != null && (rulesChanged || escapingChanged || cloudsChanged)) {
+		// 搜尋還在進行：規則或「正在逃出龍息」變了才重開。龍息雲的範圍每個 tick 都在變，為它重開的話，
+		// 超過一個 tick 配額的搜尋永遠算不完；算路途中雲的變化由採用前的重查(adoptSearchResult)接住
+		if (searchSession != null) {
 			Minecraft mc = Minecraft.getInstance();
 			if (mc != null && mc.player != null && mc.level != null && activeGoal != null) {
 				beginSearch(mc);
 			}
 		}
 
-		if (!hasRoute()) return;
+		if (!hasRoute() || !rulesChanged) return;
 
 		Minecraft mc = Minecraft.getInstance();
 		if (mc == null || mc.level == null || mc.player == null) return;
 
-		// 1. 龍息雲變化：立即檢查剩餘路徑是否穿過雲
-		if (cloudsChanged || escapingChanged) {
-			if (remainingRouteHitsClouds(next.clouds(), next.escapingBreath())) {
-				requestReplan(mc, "breath_cloud_changed");
-				return;
-			}
-		}
-
-		// 2. 禁挖、禁放、摔落上限或傳送門規則變嚴：以新視窗驗證剩餘路徑
-		if (rulesChanged) {
-			NavWindow fresh = createWindow(mc, next);
-			List<PathStep> remaining = route.subList(stepIndex, route.size());
-			int badIdx = PathValidator.firstInvalidStep(fresh, remaining, next.rules(),
-				searchConfig != null ? searchConfig : buildConfig(), availableScaffold(mc));
-			if (badIdx >= 0) {
-				requestReplan(mc, "rules_invalidated_at_" + badIdx);
-				return;
-			}
-		}
-
-		// 3. 成本(燒傷邊緣、威脅圈)改變：僅當前瞻路線受新增成本影響時才重算
-		if (burnChanged || threatsChanged) {
-			if (upcomingCostIncreased(prev, next)) {
-				requestReplan(mc, "hazard_cost_increased");
-			}
+		// 禁挖、禁放、摔落上限或傳送門規則變嚴：以新視窗驗證剩餘路徑。
+		// 龍息雲與危險成本(燒傷邊緣、威脅圈)不在這裡查：tick() 每個 tick 照現在的政策查前方路段(upcomingHazard)
+		NavWindow fresh = createWindow(mc, next);
+		List<PathStep> remaining = route.subList(stepIndex, route.size());
+		int badIdx = PathValidator.firstInvalidStep(fresh, remaining, next.rules(),
+			searchConfig != null ? searchConfig : buildConfig(), availableScaffold(mc));
+		if (badIdx >= 0) {
+			requestReplan(mc, "rules_invalidated_at_" + badIdx);
 		}
 	}
 
@@ -515,6 +498,14 @@ public final class OwnNav implements Nav {
 			if (canReroute()) {
 				replanCounted(mc, current, "block_changed_ahead");
 				return false;
+			}
+		} else {
+			// 危險是外界在變(龍息雲每個 tick 變大、怪在移動)，連續重算不代表卡住，不計入重算上限
+			String hazard = upcomingHazard();
+			if (hazard != null) {
+				boolean replanNow = canReroute();
+				requestReplan(mc, hazard);
+				if (replanNow) return false;
 			}
 		}
 
@@ -589,7 +580,7 @@ public final class OwnNav implements Nav {
 	private SearchConfig buildConfig() {
 		if (!taskOwned) {
 			// 反射與戰鬥用較小預算，用完先走一段安全部分路徑
-			return SearchConfig.forReflex(null, activeVersion)
+			return SearchConfig.forReflex(activeVersion)
 				.withBudget(REFLEX_TOTAL_BUDGET, REFLEX_PER_TICK_QUOTA)
 				.withDrivers(drivers.keySet());
 		}
@@ -682,8 +673,14 @@ public final class OwnNav implements Nav {
 		routeWindow = searchWindow;
 		stepIndex = 0;
 		stepAge = 0;
+		routesAdopted++;
 		beginStepDriver(mc);
 		return true;
+	}
+
+	/** 啟動以來採用過幾條路線；同一個終點重算出來的也各算一條(基準量測用來數重算次數)。 */
+	public int routesAdopted() {
+		return routesAdopted;
 	}
 
 	// ---- 執行單步 ----
@@ -796,6 +793,17 @@ public final class OwnNav implements Nav {
 		stepAge = 0;
 		consecutiveReplans = 0;
 		entityBlockCount = 0;
+		// 走不完的那一步收尾了：先前延後的停下或重算在這裡兌現，不開始下一步(下一步可能是挖或放)
+		if (pendingCancel) {
+			clearRouteState(mc);
+			pendingCancel = false;
+			return;
+		}
+		if (pendingReplan && stepIndex < route.size()) {
+			pendingReplan = false;
+			triggerReplan(mc, "deferred_replan");
+			return;
+		}
 		if (stepIndex < route.size()) {
 			beginStepDriver(mc);
 			return;
@@ -804,10 +812,6 @@ public final class OwnNav implements Nav {
 		route = List.of();
 		routeWindow = null;
 		stepIndex = 0;
-		if (pendingCancel) {
-			pendingCancel = false;
-			return;
-		}
 		if (activeGoal != null && atGoal(mc, activeGoal)) {
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return;
@@ -903,42 +907,28 @@ public final class OwnNav implements Nav {
 		return false;
 	}
 
-	private boolean remainingRouteHitsClouds(List<DragonPolicy.Cloud> clouds, boolean escaping) {
-		if (clouds.isEmpty()) return false;
+	/**
+	 * 前方 {@link #LOOKAHEAD_STEPS} 步照現在的政策還走不走得：穿過龍息雲，或落腳格的危險倍數比算這條路時高，回傳重算的原因；沒事回 null。
+	 * 每個 tick 都查而不是只在政策變動時查：變動當下還在前瞻範圍外的危險，人走近時政策不一定會再變。
+	 * 危險倍數只是成本、不是禁行，重算卻要停下來：剛採用的路線走完第一步之後才比，威脅一直在動時也是每重算一次至少前進一步。
+	 */
+	private String upcomingHazard() {
+		PathPolicy now = activePolicy;
+		if (now == null || routeWindow == null) return null;
+		boolean compareCost = stepIndex > 0;
 		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
 		for (int i = stepIndex; i < limit; i++) {
 			PathStep s = route.get(i);
-			if (Hazards.breathPathBlocked(s.fromX() + 0.5, s.fromY(), s.fromZ() + 0.5,
-				s.toX() + 0.5, s.toY(), s.toZ() + 0.5, clouds, escaping)) {
-				return true;
+			if (!now.clouds().isEmpty() && Hazards.breathPathBlocked(s.fromX() + 0.5, s.fromY(), s.fromZ() + 0.5,
+				s.toX() + 0.5, s.toY(), s.toZ() + 0.5, now.clouds(), now.escapingBreath())) {
+				return "breath_cloud_ahead";
+			}
+			if (compareCost && NavWindow.dangerOf(now, s.toX(), s.toY(), s.toZ())
+				> routeWindow.dangerMultiplier(s.toX(), s.toY(), s.toZ()) + DANGER_EPS) {
+				return "hazard_cost_increased";
 			}
 		}
-		return false;
-	}
-
-	private boolean upcomingCostIncreased(PathPolicy prev, PathPolicy next) {
-		int limit = Math.min(route.size(), stepIndex + LOOKAHEAD_STEPS);
-		for (int i = stepIndex; i < limit; i++) {
-			PathStep s = route.get(i);
-			BlockPos to = new BlockPos(s.toX(), s.toY(), s.toZ());
-			double prevBurn = prev.burnCosts().getOrDefault(to, 1.0);
-			double nextBurn = next.burnCosts().getOrDefault(to, 1.0);
-			if (nextBurn > prevBurn + 1e-6) return true;
-			if (threatApplies(next.threats(), s.toX(), s.toZ()) && !threatApplies(prev.threats(), s.toX(), s.toZ())) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static boolean threatApplies(List<DangerZones.Zone> zones, int x, int z) {
-		for (DangerZones.Zone zc : zones) {
-			double dx = x - zc.center().getX();
-			double dz = z - zc.center().getZ();
-			double r = zc.radius();
-			if (dx * dx + dz * dz <= r * r) return true;
-		}
-		return false;
+		return null;
 	}
 
 	// ---- 驅動上下文、紀錄與傾印 ----

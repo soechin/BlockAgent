@@ -371,7 +371,7 @@ public final class Pathfinder {
 				SearchConfig relaxed = config
 					.withDrivers(EnumSet.allOf(MoveKind.class))
 					.withDiagnosticRelaxation(false)
-					.withPartial(false, false, null);
+					.withPartial(false, false);
 				beginDiagnostic(Diagnostic.DRIVERS, relaxed, availableScaffold);
 				return;
 			}
@@ -380,7 +380,7 @@ public final class Pathfinder {
 
 		private void afterDriverDiagnostic() {
 			if (rej.missingMaterial > 0 && config.enableDiagnosticRelaxation()) {
-				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false, null);
+				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false);
 				beginDiagnostic(Diagnostic.MATERIALS, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
 				return;
 			}
@@ -449,8 +449,7 @@ public final class Pathfinder {
 			boolean stable = !Double.isNaN(ActionRules.standSurfaceY(grid, node.x, node.y, node.z))
 				|| feet.isWater() || feet.isClimbable() || node.arrivedOnSolid;
 			if (!stable) return false;
-			if (config.partialFilter() != null && !config.partialFilter().test(node.x, node.y, node.z)) return false;
-			return true;
+			return grid.partialStopAllowed(node.x, node.y, node.z);
 		}
 
 		/** 部分路徑候選排序：先比「已走成本加估計值」(f)最小，再比估計值(h)最小，最後比展開序號(固定順序)。 */

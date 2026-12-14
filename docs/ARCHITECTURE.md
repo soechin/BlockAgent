@@ -203,6 +203,7 @@ flowchart TD
   - 站位算在哪一格只有一個定義：`Cell.lowFloor`(半磚、地毯這類低地板，站位是它自己那一格)與 `Cell.floorBelowFeet`(其餘可站的方塊，站位是它上面那一格)。`ActionRules.standSurfaceY`、`OwnNav.feet` 與驅動用的 `NavWindow.liveStandSurfaceY` 都照它，不另寫高度門檻。
   - 到了沒有問 `ActionRules.reaches`：站在低地板上時，目標寫的是低地板那格或它上面那格都算。
   - 成本與估計值的常數在 `NavCosts`，搜尋預算與繞路上限在 `SearchConfig`，各動作的逾時與類別在 `MoveKind`。
+  - 政策(`PathPolicy`)裡的危險只經 `NavWindow` 進搜尋：落腳格的成本倍數 `dangerOf`、龍息擋住的移動 `breathBlocked`、部分路徑能不能停 `partialStopAllowed`。走路途中由 `OwnNav.upcomingHazard` 每個 tick 用同一組函式重查前方路段。
 
 ### 4.8 地形、生存與卡住
 

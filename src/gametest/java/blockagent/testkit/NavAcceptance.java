@@ -24,8 +24,8 @@ final class NavAcceptance {
 		"breath", "breath_narrow",
 		// 繞開怪的射程；不穿過傳送門
 		"route", "walk_around_portal",
-		// 上得了岸
-		"goto_out_of_water", "goto_trapped_in_water",
+		// 上得了岸；爬得了梯子與藤蔓
+		"goto_out_of_water", "goto_trapped_in_water", "goto_ladder_and_vine",
 		// 不超過摔落上限
 		"goto_keeps_fall_limit",
 		// 走到一半被接手，交還後接著走

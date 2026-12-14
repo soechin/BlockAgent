@@ -4,6 +4,7 @@ import baritone.api.pathing.movement.IMovement;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.nav.PathRules;
 import blockagent.game.Agent;
+import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.nav.baritone.BaritoneNav;
 import com.google.gson.Gson;
@@ -246,13 +247,10 @@ final class NavBaseline {
 				String moveName = moves.get(posIdx).getClass().getSimpleName();
 				cur.movements.merge(moveName, 1, Integer::sum);
 			}
-		} else if (agent.nav.hasRoute()) {
-			BlockPos end = agent.nav.routeEnd();
-			int pathId = end == null ? 0 : end.hashCode();
-			if (pathId != 0 && pathId != cur.lastPathId) {
-				cur.pathCount++;
-				cur.lastPathId = pathId;
-			}
+		} else if (agent.nav instanceof OwnNav own) {
+			// 終點相同的重算也要數到，所以數引擎採用過的路線，不比終點座標
+			if (cur.ownRoutesAtStart < 0) cur.ownRoutesAtStart = own.routesAdopted();
+			cur.pathCount = own.routesAdopted() - cur.ownRoutesAtStart;
 		}
 
 		// 第一次導航啟動時擷取起始地形(此時測試場地的牆壁、門、水、岩漿都已佈置完成)
@@ -297,6 +295,8 @@ final class NavBaseline {
 		int ticks;
 		int navBusyTicks;
 		int pathCount;
+		/** 自寫引擎在這個情境開始時已採用過的路線數；還沒記是 -1。 */
+		int ownRoutesAtStart = -1;
 		int lastPathId;
 		int lastStepIndex = -1;
 		float lastHp = -1;

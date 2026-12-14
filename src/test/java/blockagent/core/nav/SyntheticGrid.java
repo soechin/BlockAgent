@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** 合成地形建構器(純 {@code core} 測試輔助，不引用 Minecraft 類別)。 */
 final class SyntheticGrid implements NavGrid {
@@ -18,6 +19,8 @@ final class SyntheticGrid implements NavGrid {
 	private final Set<String> ironSwitches = new HashSet<>();
 	private final Set<Long> pressurePlates = new HashSet<>();
 	private final Set<Long> unloaded = new HashSet<>();
+	private final Set<String> breathEdges = new HashSet<>();
+	private Predicate<int[]> partialStop = _ -> true;
 	private Cell defaultCell = Cell.AIR;
 
 	SyntheticGrid defaultCell(Cell c) {
@@ -153,6 +156,18 @@ final class SyntheticGrid implements NavGrid {
 		return this;
 	}
 
+	/** 部分路徑只准停在符合條件的格子(參數是 {x, y, z})。 */
+	SyntheticGrid partialStop(Predicate<int[]> allowed) {
+		partialStop = allowed;
+		return this;
+	}
+
+	/** 從 a 走到 b 會穿過龍息雲。 */
+	SyntheticGrid breathAcross(int ax, int ay, int az, int bx, int by, int bz) {
+		breathEdges.add(ax + "," + ay + "," + az + ">" + bx + "," + by + "," + bz);
+		return this;
+	}
+
 	SyntheticGrid transientPenalty(int x, int y, int z, double penalty) {
 		transientPen.put(Goal.key(x, y, z), penalty);
 		return this;
@@ -178,6 +193,16 @@ final class SyntheticGrid implements NavGrid {
 	@Override
 	public double dangerMultiplier(int x, int y, int z) {
 		return dangerMult.getOrDefault(Goal.key(x, y, z), 1.0);
+	}
+
+	@Override
+	public boolean partialStopAllowed(int x, int y, int z) {
+		return partialStop.test(new int[]{x, y, z});
+	}
+
+	@Override
+	public boolean breathBlocked(int ax, int ay, int az, int bx, int by, int bz) {
+		return breathEdges.contains(ax + "," + ay + "," + az + ">" + bx + "," + by + "," + bz);
 	}
 
 	@Override

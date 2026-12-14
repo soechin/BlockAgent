@@ -32,8 +32,10 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -63,6 +65,8 @@ public final class NavWindow implements NavGrid {
 	private final int maxY;
 	private final Map<Long, SectionCache> sections = new HashMap<>();
 	private final Map<Long, Integer> columnSurfaceY = new HashMap<>();
+	/** 這個視窗回答過「會穿過龍息雲」的移動(ax, ay, az, bx, by, bz)，傾印時一起寫出，離線才重播得出同樣的結果。 */
+	private final Set<List<Integer>> breathBlockedSeen = new HashSet<>();
 	private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 	private int cachedCellCount;
 
@@ -89,7 +93,7 @@ public final class NavWindow implements NavGrid {
 	}
 
 	/**
-	 * 這個視窗到目前為止讀過的格子(一次搜尋實際用到的輸入)。在主執行緒呼叫，只複製參考與查鐵門開關；
+	 * 這個視窗到目前為止讀過的格子與回答過的龍息阻擋(一次搜尋實際用到的輸入)。在主執行緒呼叫，只複製參考與查鐵門開關；
 	 * 回傳的供給器不再碰世界，可以拿到別的執行緒轉成 {@link SearchDump.RecordedGrid}。
 	 */
 	Supplier<SearchDump.RecordedGrid> snapshotReadCells() {
@@ -113,6 +117,8 @@ public final class NavWindow implements NavGrid {
 			}
 		}
 		Map<Long, Double> penalties = transientPenalties;
+		List<List<Integer>> breathEdges = List.copyOf(breathBlockedSeen);
+		PathPolicy pol = policy;
 		return () -> {
 			SearchDump.RecordedGrid rec = new SearchDump.RecordedGrid();
 			rec.worldHeight(minY, maxY);
@@ -126,9 +132,13 @@ public final class NavWindow implements NavGrid {
 					rec.put(x, y, z, e.cell, e.canBreak, e.canPlace, e.danger,
 						penalties.getOrDefault(Goal.key(x, y, z), 0.0));
 					if (e.pressurePlate) rec.addPressurePlate(x, y, z);
+					if (!partialStopAllowed(pol, x, y, z)) rec.forbidPartialStop(x, y, z);
 				}
 			}
 			for (int[] sw : ironSwitches) rec.addIronSwitch(sw[0], sw[1], sw[2], sw[3], sw[4], sw[5]);
+			for (List<Integer> b : breathEdges) {
+				rec.addBreathBlocked(b.get(0), b.get(1), b.get(2), b.get(3), b.get(4), b.get(5));
+			}
 			return rec;
 		};
 	}
@@ -189,7 +199,7 @@ public final class NavWindow implements NavGrid {
 			canPlace = cell.replaceable();
 		}
 
-		double danger = computeDanger(x, y, z);
+		double danger = dangerOf(policy, x, y, z);
 		boolean plate = !state.isAir() && state.is(BlockTags.PRESSURE_PLATES);
 		return new Entry(cell, canBreak, canPlace, danger, plate);
 	}
@@ -203,7 +213,8 @@ public final class NavWindow implements NavGrid {
 		return h;
 	}
 
-	private double computeDanger(int x, int y, int z) {
+	/** (x, y, z) 這個落腳格照 {@code policy} 的危險成本倍數(貼著火與岩漿、威脅圈、逃出龍息時還在雲裡)；沒有危險是 1。 */
+	static double dangerOf(PathPolicy policy, int x, int y, int z) {
 		if (policy == null) return 1.0;
 		double mult = 1.0;
 		Double burn = policy.burnCosts().get(new BlockPos(x, y, z));
@@ -248,8 +259,22 @@ public final class NavWindow implements NavGrid {
 	@Override
 	public boolean breathBlocked(int ax, int ay, int az, int bx, int by, int bz) {
 		if (policy == null || policy.clouds().isEmpty()) return false;
-		return Hazards.breathPathBlocked(ax + 0.5, ay, az + 0.5, bx + 0.5, by, bz + 0.5,
+		boolean blocked = Hazards.breathPathBlocked(ax + 0.5, ay, az + 0.5, bx + 0.5, by, bz + 0.5,
 			policy.clouds(), policy.escapingBreath());
+		if (blocked) breathBlockedSeen.add(List.of(ax, ay, az, bx, by, bz));
+		return blocked;
+	}
+
+	/** 部分路徑不停在龍息雲邊(離雲邊不到落腳的距離)，也不停在貼著火與岩漿的格子。 */
+	@Override
+	public boolean partialStopAllowed(int x, int y, int z) {
+		return partialStopAllowed(policy, x, y, z);
+	}
+
+	private static boolean partialStopAllowed(PathPolicy policy, int x, int y, int z) {
+		if (policy == null) return true;
+		return Hazards.breathFoothold(x + 0.5, y, z + 0.5, policy.clouds())
+			&& !policy.burnCosts().containsKey(new BlockPos(x, y, z));
 	}
 
 	@Override

@@ -57,6 +57,29 @@ class NavExperimentsTest {
 		Vanilla.boot();
 	}
 
+	/** 一張專案地圖離線搜尋的預期：結果、出自第幾階段、路線挖與放的格數。 */
+	private record MapExpectation(SearchResult.Status status, int phase, int breaks, int places) {
+		static MapExpectation walks() {
+			return new MapExpectation(SearchResult.Status.REACHED, 1, 0, 0);
+		}
+	}
+
+	/**
+	 * 每張地圖的預期。搜尋是決定性的，所以逐項比對；新增地圖沒登記預期時測試失敗。
+	 * {@code hills_geared_trek} 的終點在擷取範圍外，只能走到範圍邊界(部分路徑)；別的原因造成的部分路徑不接受。
+	 */
+	private static final Map<String, MapExpectation> MAP_EXPECTATIONS = Map.ofEntries(
+		Map.entry("blueprint_pitched_roof_high_cleanup", MapExpectation.walks()),
+		Map.entry("farm_fenced_field_through_gate", MapExpectation.walks()),
+		Map.entry("forest_geared_ambush", MapExpectation.walks()),
+		Map.entry("goto_breaks_wall_with_tool", new MapExpectation(SearchResult.Status.REACHED, 2, 2, 0)),
+		Map.entry("goto_door_pressure_plate", MapExpectation.walks()),
+		Map.entry("goto_iron_door_switches", MapExpectation.walks()),
+		Map.entry("goto_out_of_water", MapExpectation.walks()),
+		Map.entry("goto_past_lava", MapExpectation.walks()),
+		Map.entry("hills_geared_trek", new MapExpectation(SearchResult.Status.PARTIAL, 1, 0, 0)),
+		Map.entry("path_prefers_gate_over_pillaring_and_tracks_scaffold", MapExpectation.walks()));
+
 	// ---- M1 & M2：專案地圖離線驗證 + 單執行緒吞吐量與每 tick 配額耗時量測 ----
 
 	@Test
@@ -67,7 +90,7 @@ class NavExperimentsTest {
 		// 預熱 JIT(涵蓋一、二階段與 NavWindow 分類)，避免首次編譯干擾吞吐量量測
 		runSimpleWarmup();
 
-		int mapsLoaded = 0;
+		Set<String> mapsChecked = new HashSet<>();
 		double[] tickDurationsMs = new double[200];
 		int tickSampleCount = 0;
 
@@ -111,7 +134,7 @@ class NavExperimentsTest {
 						: new Goal.Near(start.getX() + 6, start.getY(), start.getZ(), 1);
 					SearchConfig cfg = SearchConfig.defaults();
 					Pathfinder.Session session = Pathfinder.start(grid, start.getX(), start.getY(), start.getZ(),
-						goal, rules, Math.max(scaffold, 8), cfg);
+						goal, rules, scaffold, cfg);
 
 					int ticks = 0;
 					long totalNs = 0;
@@ -126,17 +149,33 @@ class NavExperimentsTest {
 						ticks++;
 					}
 					SearchResult res = session.result();
-					mapsLoaded++;
+					mapsChecked.add(baseName);
 					System.out.printf(Locale.ROOT,
 						"[map-bench] %-48s status=%-16s phase=%d exp=%-5d ticks=%-2d ms=%.2f sec=%d cells=%d len=%d brk=%d plc=%d%n",
 						baseName, res.status(), res.phase(), res.stats().expandedNodes(), ticks,
 						totalNs / 1_000_000.0, win.cachedSectionCount(), win.cachedCellCount(),
 						res.steps().size(), res.breakCount(), res.placeCount());
+
+					MapExpectation want = MAP_EXPECTATIONS.get(baseName);
+					assertTrue(want != null, "地圖 " + baseName + " 沒有登記預期結果");
+					assertEquals(want.status(), res.status(), baseName);
+					assertEquals(want.phase(), res.phase(), baseName + " 出自第幾階段");
+					assertEquals(want.breaks(), res.breakCount(), baseName + " 挖的格數");
+					assertEquals(want.places(), res.placeCount(), baseName + " 放的格數");
+					assertTrue(res.placeCount() <= scaffold, baseName + " 放的格數不能超過地圖記錄的墊腳材料 " + scaffold);
+					if (want.status() == SearchResult.Status.PARTIAL) {
+						assertTrue(routeEnd != null && !map.contains(routeEnd),
+							baseName + " 的部分路徑只接受終點在擷取範圍外這一種原因");
+						PathStep last = res.steps().get(res.steps().size() - 1);
+						assertTrue(routeEnd.distManhattan(new BlockPos(last.toX(), last.toY(), last.toZ()))
+							< routeEnd.distManhattan(start), baseName + " 的部分路徑要往終點靠近");
+					}
 				} finally {
 					FakeClient.release();
 				}
 			}
 		}
+		assertEquals(MAP_EXPECTATIONS.keySet(), mapsChecked, "登記了預期的地圖都要驗到");
 
 		// 大型 160 格礦道壓測每 tick 配額 (quota = 1000 nodes/tick)
 		TaskHarness hBig = new TaskHarness();
@@ -221,7 +260,6 @@ class NavExperimentsTest {
 			"[tick-quota-latency] samples=%d quota=%d/tick P50=%.2fms P95=%.2fms P99=%.2fms Max=%.2fms%n",
 			samples.length, SearchConfig.DEFAULT_PER_TICK_QUOTA, p50, p95, p99, max);
 
-		assertTrue(mapsLoaded >= 10);
 		assertTrue(p95 < 15.0, "單執行緒每 tick " + SearchConfig.DEFAULT_PER_TICK_QUOTA
 			+ " 節點配額 P95 應遠低於單 tick(50ms)，實際 P95=" + p95 + "ms");
 	}

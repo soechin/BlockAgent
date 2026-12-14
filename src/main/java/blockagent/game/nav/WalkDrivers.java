@@ -456,13 +456,15 @@ final class WalkDrivers {
 	// ---- 6. PASS_DOOR：木門與柵欄門(對齊中線、壓力板等待、伺服器確認開門) ----
 
 	private static final class PassDoorDriver implements StepDriver {
+		/** 已建立而還沒有結果的開門動作；不是 null 表示在等伺服器回覆。 */
 		private UseBlock opening;
-		private BlockPos openingPos;
 		private int plateHoldCount;
 		private final StallMonitor stall = new StallMonitor();
 
 		@Override
 		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			// 點擊已送出、在等伺服器回覆：只站著等，不再用手也不轉頭
+			if (opening != null) return moveChannels(ctx);
 			NavWindow.DoorInfo info = NavWindow.inspectDoorway(ctx.mc().level,
 				step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ());
 			if (!info.blocked()) return moveChannels(ctx);
@@ -483,7 +485,6 @@ final class WalkDrivers {
 		@Override
 		public void begin(Context ctx, PathStep step) {
 			opening = null;
-			openingPos = null;
 			plateHoldCount = 0;
 			stall.reset();
 		}
@@ -491,7 +492,6 @@ final class WalkDrivers {
 		@Override
 		public void reset(Minecraft mc) {
 			opening = null;
-			openingPos = null;
 			plateHoldCount = 0;
 		}
 
@@ -503,12 +503,13 @@ final class WalkDrivers {
 			double tz = step.toZ() + 0.5;
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 
+			// 點擊送出後本機會先把門畫成開的；伺服器回覆前不照本機的樣子往前走，被拒絕時人才不會撞上去
+			if (opening != null) return awaitDoor(ctx, step);
+
 			NavWindow.DoorInfo info = NavWindow.inspectDoorway(mc.level,
 				step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ());
 
 			if (!info.blocked()) {
-				opening = null;
-				openingPos = null;
 				double tol = isStraightContinuation(ctx, step) ? SMOOTH_ARRIVAL : TIGHT_ARRIVAL;
 				if (hDist <= tol && Math.abs(p.getY() - step.toY()) <= ARRIVAL_Y_TOL) {
 					return StepOutcome.DONE;
@@ -551,28 +552,26 @@ final class WalkDrivers {
 				return StepOutcome.running("approach_door");
 			}
 
-			// 停在門前中線，用 UseBlock(serverConfirmed) 帶導航瞄準範圍送出並等伺服器確認
+			BlockPos doorPos = info.pos();
+			boolean exitDoor = info.exitDoor();
+			DoorwayPolicy.Dir moveDir = info.moveDir();
+			opening = new UseBlock(ctx.guard(), ctx.tracker(), ctx.hands(), doorPos,
+				state -> NavWindow.isDoorCleared(state, exitDoor, moveDir)).serverConfirmed();
+			return awaitDoor(ctx, step);
+		}
+
+		/** 停在門前中線，帶導航瞄準範圍送出開門並等伺服器確認；有了結果才放掉 {@link #opening}。 */
+		private StepOutcome awaitDoor(Context ctx, PathStep step) {
 			steerThroughDoorway(ctx, step, false, false);
-			if (opening == null || !info.pos().equals(openingPos)) {
-				openingPos = info.pos();
-				boolean exitDoor = info.exitDoor();
-				DoorwayPolicy.Dir moveDir = info.moveDir();
-				opening = new UseBlock(ctx.guard(), ctx.tracker(), ctx.hands(), openingPos,
-					state -> NavWindow.isDoorCleared(state, exitDoor, moveDir)).serverConfirmed();
-			}
-			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> opening.tick(mc), null);
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> opening.tick(ctx.mc()), null);
 			if (out == null) {
 				// 持有者或版本已失效，絕不再出手
+				opening = null;
 				return StepOutcome.replan("stale_nav_aim");
 			}
 			if (out.pending()) return StepOutcome.running("door_confirm");
-			if (out.ok()) {
-				opening = null;
-				openingPos = null;
-				return StepOutcome.running("door_opened");
-			}
 			opening = null;
-			openingPos = null;
+			if (out.ok()) return StepOutcome.running("door_opened");
 			if (out.kind() == Outcome.Kind.REFUSED) {
 				return StepOutcome.failed("door_refused:" + out.reason());
 			}

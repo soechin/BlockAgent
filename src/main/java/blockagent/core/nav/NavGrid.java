@@ -24,6 +24,14 @@ public interface NavGrid {
 		return false;
 	}
 
+	/**
+	 * 部分路徑(未載入邊界前、反射與戰鬥的小預算用完時先走的一段)能不能停在 (x, y, z)：上層的安全條件，
+	 * 例如不停在龍息雲邊、不停在貼著火與岩漿的格子。沒有准許停下的候選時不走部分路徑。
+	 */
+	default boolean partialStopAllowed(int x, int y, int z) {
+		return true;
+	}
+
 	/** 執行受阻時針對這一格加上的短暫成本(同一趟導航重算用，會一起進傾印)。 */
 	default double transientPenalty(int x, int y, int z) {
 		return 0.0;
