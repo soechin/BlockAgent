@@ -9,7 +9,7 @@ public final class Approach {
 	private static final double EVOKER_RUSH_RANGE = 14.0, EVOKER_RUSH_MAX_DY = 1.0;
 
 	/**
-	 * 追擊喚魔者且視線暢通、同高平地時直接朝目標衝刺逼近，略過 Baritone 非同步尋路起跑與重算延遲，
+	 * 追擊喚魔者且視線暢通、同高平地時直接朝目標衝刺逼近，略過尋路起跑與重算延遲，
 	 * 爭取在 {@code EvokerSummonSpellGoal} 20 tick 召出惱鬼前後即切入近戰距離。
 	 */
 	public static boolean shouldDirectSprintPursuit(boolean isEvoker, boolean los, boolean inWater, boolean inLava,
@@ -19,13 +19,13 @@ public final class Approach {
 	}
 
 	/**
-	 * 近戰走位({@code Footwork})遇到高差、水邊或障礙交給 Baritone 接近後，是否維持由 Baritone 繼續走：
+	 * 近戰走位({@code Footwork})遇到高差、水邊或障礙交給導航接近後，是否維持由導航繼續走：
 	 * 還沒進攻擊距離、近戰安全餘裕夠，且走位沒有更緊急的防禦需求(只有 {@code hold_ground} 或單步 {@code close_in})時，
-	 * 不得立刻中斷剛起步的 Baritone，避免岸邊/門檻反覆 {@code melee -> close_in -> hold_ground} 僵持。
+	 * 不得立刻中斷剛起步的導航，避免岸邊/門檻反覆 {@code melee -> close_in -> hold_ground} 僵持。
 	 */
-	public static boolean shouldKeepBaritoneApproach(boolean approaching, boolean bariBusy, boolean inReach,
+	public static boolean shouldKeepNavApproach(boolean approaching, boolean navActive, boolean inReach,
 		int safeNow, int minSafe, boolean hasStep, String why) {
-		return approaching && bariBusy && !inReach && safeNow >= minSafe
+		return approaching && navActive && !inReach && safeNow >= minSafe
 			&& (!hasStep || "close_in".equals(why));
 	}
 
@@ -60,7 +60,7 @@ public final class Approach {
 	}
 
 	/**
-	 * 近戰在開放水域中是否直接由戰鬥邏輯按住空白鍵浮在水面(需要接近時同時按前進)，而不叫 Baritone 尋路。
+	 * 近戰在開放水域中是否直接由戰鬥邏輯按住空白鍵浮在水面(需要接近時同時按前進)，而不叫導航尋路。
 	 */
 	public static boolean shouldDirectWaterChase(boolean playerInOpenWater, boolean hasLineOfSight,
 		boolean targetOnWaterSurface) {

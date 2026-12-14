@@ -46,7 +46,6 @@ import blockagent.game.nav.Nav;
 import blockagent.game.nav.NavTrace;
 import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.Walks;
-import blockagent.game.nav.baritone.BaritoneNav;
 import blockagent.core.PrivateMessageFilter;
 import blockagent.core.items.Recipes;
 import blockagent.core.VanillaData;
@@ -305,7 +304,6 @@ public final class Agent {
 		if (runtimeHome != null) RuntimeFile.delete(runtimeHome, runtimeToken);
 		ledgerFile.save();
 		log.close();
-		BaritoneNav.shutdownExecutor();
 	}
 
 	/** AI 端在不在，給 HUD 用。 */
@@ -371,12 +369,6 @@ public final class Agent {
 		setStatusText("");
 		session.enterWorld();
 		nav.sync();
-		if (nav instanceof BaritoneNav && !BaritoneNav.mixinTargetsPresent() && mc.player != null) {
-			// 混淆版 Baritone 會讓模組的 Baritone Mixin 靜默失效：在聊天欄提醒使用者(只顯示在自己的畫面)
-			mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-				"[BlockAgent] 裝的 Baritone 可能是混淆版，尋路時不會避開別人的方塊。請改裝 baritone-unoptimized-fabric。")
-				.withStyle(net.minecraft.ChatFormatting.RED));
-		}
 		events.add("world_joined", Event.Level.PROMPT, blockagent.core.result.Kv.of().put("world", worldKey).put("memory", memory.size())
 			+ " | AI not started yet | hint=wait_events until session_started" + (memory.size() > 0 ? ", then memory_read" : ""));
 	}
@@ -513,8 +505,7 @@ public final class Agent {
 	}
 
 	/**
-	 * 感知：決策之前先更新跨 tick 的觀測(揮手、烈焰使者蓄力、龍息)，並每 10 tick 發布一次給尋路執行緒的避怪範圍與燒傷邊緣
-	 * (Baritone 在背景執行緒算路線，只讀這裡發布的不可變清單)。
+	 * 感知：決策之前先更新跨 tick 的觀測(揮手、烈焰使者蓄力、龍息)，並每 10 tick 發布一次給導航使用的避怪範圍與燒傷邊緣。
 	 */
 	private void observeWorld(Minecraft mc) {
 		blazeWatch.tick(mc, tick);
@@ -610,18 +601,12 @@ public final class Agent {
 	}
 
 	private List<net.minecraft.world.item.Item> navScaffoldItems() {
-		return nav.scaffoldItems();
+		return Nav.SCAFFOLD_ITEMS;
 	}
 
-	/** 依開發設定 {@code -Dblockagent.nav=baritone|own} 建立尋路器(預設 baritone，不做自動退回)。 */
 	private Nav createNav() {
-		String engine = System.getProperty("blockagent.nav", "baritone").strip().toLowerCase(java.util.Locale.ROOT);
-		return switch (engine) {
-			case "baritone" -> new BaritoneNav(this::pathPolicy, this::userLooking, this::taskPlans, this::beforePath);
-			case "own" -> new OwnNav(this::pathPolicy, this::userLooking, this::tick, claims, body, hands, guard, tracker,
-				log, this::taskPlans, this::beforePath, new NavTrace(dataDir.resolve("nav-dumps")));
-			default -> throw new IllegalArgumentException("不支援的 blockagent.nav 引擎設定：" + engine + "(僅接受 baritone 或 own)");
-		};
+		return new OwnNav(this::pathPolicy, this::userLooking, this::tick, claims, body, hands, guard, tracker,
+			log, this::taskPlans, this::beforePath, new NavTrace(dataDir.resolve("nav-dumps")));
 	}
 
 	/** 換人接手：收掉這些通道上還按著的東西(腳含導航的目標與移動鍵，手是使用鍵)。 */
@@ -644,7 +629,7 @@ public final class Agent {
 	}
 
 	/**
-	 * 創造模式飛行中要移動時先落地：Baritone 只會走路，飛行時照走路的方式按鍵會快得不正常。
+	 * 創造模式飛行中要移動時先落地：導航只會走路，飛行時照走路的方式按鍵會快得不正常。
 	 * 跟玩家連按兩下空白鍵關掉飛行一樣(LocalPlayer.aiStep 的做法)。
 	 */
 	private void landIfFlying(Minecraft mc) {

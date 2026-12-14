@@ -51,7 +51,7 @@ final class RetreatReflex implements Reflex {
 	private static final double RUN_DISTANCE = 20, RUN_FARTHER = 4;
 	/** 有追兵時掩體最遠只找到這麼近(6 格，平方)：再遠會在路上被追到。 */
 	private static final double COVER_MAX_DIST_SQ = 6 * 6;
-	/** 撤退 RUN 階段 Baritone 閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
+	/** 撤退 RUN 階段導航閒置這麼久(0.3 秒，同 {@code LavaAvoidPolicy.IDLE_TICKS})即立即重規劃，避免停在短程掩體後發呆。 */
 	private static final int RETREAT_IDLE_REPLAN_TICKS = LavaAvoidPolicy.IDLE_TICKS;
 
 	private final Kit kit;

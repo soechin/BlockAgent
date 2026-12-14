@@ -18,6 +18,7 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
@@ -93,10 +94,9 @@ public final class MineTask extends Task {
 	/** 邊探索邊找目標：每 10 tick 掃一次(掃 48 格半徑不便宜，半秒一次夠即時)。 */
 	private static final int EXPLORE_SCAN_INTERVAL = 10;
 	/**
-	 * 連續這麼多個目標(或探索航點)導航都走不到、人沒離開原地、也沒挖到東西，就當作受困。
-	 * 每個走不到的目標導航先試 {@link WalkTo#IDLE_LIMIT_TICKS}，加起來等於走路的卡住門檻(10 秒)。
+	 * 連續這麼多個目標(或探索航點)導航都走不到、人沒離開原地、也沒挖到東西，就當作受困(實測值：連續 5 個目標皆不可達即切換或結束)。
 	 */
-	public static final int STRANDED_TARGETS = StuckPolicy.Category.WALK.ticks() / WalkTo.IDLE_LIMIT_TICKS;
+	public static final int STRANDED_TARGETS = 5;
 	/** 沒有站位可走，也搭不了鷹架上去。 */
 	static final Outcome NO_STAND = Outcome.changed(ErrorCode.PATH_BLOCKED, "no place to stand");
 	/** 導航試過了走不到。 */
@@ -702,8 +702,8 @@ public final class MineTask extends Task {
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		usingScaffold = true;
-		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, kit.nav.scaffoldItems());
-		if (Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems()) != null) return true;
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, Nav.SCAFFOLD_ITEMS);
+		if (Inv.hotbarOrOffhand(mc.player, Nav.SCAFFOLD_ITEMS) != null) return true;
 		boolean staged = kit.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
@@ -895,7 +895,7 @@ public final class MineTask extends Task {
 			: protectedSides == 0 ? "use inspect_area and break_block to expose the vein through nearby natural blocks"
 			: protectedSides == Direction.values().length ? "the vein is surrounded by protected blocks; choose another deposit"
 			: "use inspect_area and approach the vein from a side without protected blocks";
-		return Outcome.unmet(ErrorCode.PATH_BLOCKED, label + " is unreachable for Baritone; nearest=" + Fmt.pos(nearest)
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, label + " is unreachable; nearest=" + Fmt.pos(nearest)
 			+ " exposed=" + exposed + " protected_sides=" + protectedSides + "; " + miningPosition(mc)).hint(hint);
 	}
 

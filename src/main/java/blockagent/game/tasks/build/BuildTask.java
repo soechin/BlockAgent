@@ -13,6 +13,7 @@ import blockagent.game.step.WalkTo;
 import blockagent.game.step.Step;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
+import blockagent.game.nav.Nav;
 import blockagent.core.nav.PathRules;
 import java.util.function.Predicate;
 import blockagent.game.scan.Reach;
@@ -185,7 +186,7 @@ public final class BuildTask extends Task {
 	/** 這一層正要蓋的建材與快捷列上的墊腳方塊留在快捷列。 */
 	private Predicate<ItemStack> hotbarKeep() {
 		Minecraft mc = Minecraft.getInstance();
-		Item scaffold = mc.player == null ? null : Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems());
+		Item scaffold = mc.player == null ? null : Inv.hotbarOrOffhand(mc.player, Nav.SCAFFOLD_ITEMS);
 		return s -> staged.contains(s.getItem()) || s.getItem() == scaffold;
 	}
 
@@ -273,7 +274,7 @@ public final class BuildTask extends Task {
 		occupiedDoorways = reserved.stream().filter(pos -> !level.getBlockState(pos).isAir())
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		publishSite();
-		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, kit.nav.scaffoldItems());
+		if (Creative.isCreative(mc)) Creative.stageScaffold(mc, Nav.SCAFFOLD_ITEMS);
 		String dim = level.dimension().identifier().toString();
 		for (BlockPos old : kit.carry.takeScaffolds(dim)) {
 			if (!targets.containsKey(old) && !doors.covers(old)) scaffold.add(old);

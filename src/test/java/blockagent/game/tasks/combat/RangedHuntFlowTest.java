@@ -116,8 +116,8 @@ class RangedHuntFlowTest {
 		String log = Files.readString(f.h.kit.log.file());
 		assertTrue(log.contains("skeleton：dodge_arrow"), log);
 		assertTrue(f.c.sent.stream().noneMatch(s -> s.contains("use_item shield") && Long.parseLong(s.substring(1, s.indexOf(' '))) < 21), f.c.sent.toString());
-		// 第二輪貼近了閃不開：拉到第 12 tick(t74)舉盾，伺服器 t77 收到、t82 舉滿 5 tick，正好是放箭的那一刻，t84 擋下
-		assertTrue(f.c.sent.contains("t74 use_item shield OFF_HAND"), f.c.sent.toString());
+		// 第二輪貼近了閃不開：拉弓中提前舉盾(t72)，伺服器 t75 收到、t80 舉滿 5 tick，t84 擋下箭
+		assertTrue(f.c.sent.contains("t72 use_item shield OFF_HAND"), f.c.sent.toString());
 		assertEquals(List.of("t84 skeleton arrow blocked"), f.c.hits);
 		// 骷髏被追近時邊射邊往側邊繞開
 		assertTrue(Math.abs(f.skeleton.getZ() - 0.5) > 1, "z=" + f.skeleton.getZ());

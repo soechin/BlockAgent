@@ -112,10 +112,10 @@ class MineTaskFlowTest {
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
 		// 導航走到礦上方旁邊(5, 64)，往下挖穿腳下的地表石頭(5, 63；石鎬每 tick 4 / 1.5 / 30，第 12 下挖掉)掉下一格，站在 5, 62 上。
 		// 這時礦已在伸手距離內，任務停下導航，從上面先挖掉擋視線的 6, 63、6, 62 再挖礦(挖掉一格後原版停 5 tick，左鍵沒放開接著累積)。
-		// 礦掉在坑底，走過去撿要先挖開 6, 64 的頭頂空間(玩家高 1.8 格)
-		assertEquals(List.of("t27 start_break 5, 63, 0", "t39 stop_break 5, 63, 0", "t43 start_break 6, 63, 0", "t56 stop_break 6, 63, 0",
-			"t57 start_break 6, 62, 0", "t74 stop_break 6, 62, 0", "t75 start_break 6, 61, 0", "t103 stop_break 6, 61, 0",
-			"t112 start_break 6, 64, 0", "t129 stop_break 6, 64, 0"), s.c.sent);
+		// 礦掉在坑底，走過去撿會往下開一格台階(5, 62, 0)進坑
+		assertEquals(List.of("t27 start_break 5, 63, 0", "t39 stop_break 5, 63, 0", "t44 start_break 6, 63, 0", "t60 stop_break 6, 63, 0",
+			"t61 start_break 6, 62, 0", "t78 stop_break 6, 62, 0", "t79 start_break 6, 61, 0", "t107 stop_break 6, 61, 0",
+			"t116 start_break 5, 62, 0", "t133 stop_break 5, 62, 0"), s.c.sent);
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.clientBlock(new BlockPos(5, 63, 0)).isAir() && s.c.clientBlock(new BlockPos(6, 63, 0)).isAir());
 	}
@@ -127,10 +127,10 @@ class MineTaskFlowTest {
 
 		Event done = s.finish(300);
 
-		// 礦在石頭裡，但要下去得先挖穿地表的磚(別人放的，規矩不准尋路拆)，導航找不到路；走路一步閒置超過 40 tick 就放棄
+		// 礦在石頭裡，但要下去得先挖穿地表的磚(別人放的，規矩不准尋路拆)，導航找不到路就立即放棄
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), done.text());
-		assertEquals(42, s.h.tick);
+		assertEquals(2, s.h.tick);
 		assertTrue(s.c.sent.isEmpty(), "別人的方塊不挖：" + s.c.sent);
 	}
 
@@ -219,7 +219,7 @@ class MineTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
 		// 挖掉一格後原版停 5 tick 才累積下一格的進度
-		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0", "t36 start_break 6, 64, 3", "t64 stop_break 6, 64, 3"), s.c.sent);
+		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0", "t37 start_break 6, 64, 3", "t65 stop_break 6, 64, 3"), s.c.sent);
 		assertEquals(2, s.c.count(Items.RAW_IRON));
 	}
 

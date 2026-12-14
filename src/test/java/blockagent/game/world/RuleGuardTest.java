@@ -1,12 +1,12 @@
 package blockagent.game.world;
 
 
-import blockagent.game.nav.baritone.BaritoneNav;
+import blockagent.core.nav.NavCosts;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 尋路破塊防護與 Baritone 放置懲罰配置測試(R89)。 */
+/** 尋路破塊防護與放置懲罰配置測試(R89)。 */
 class RuleGuardTest {
 	@Test
 	void pathBreakProtectsFormalNaturalBuildsButAllowsScaffoldsAndClearing() {
@@ -30,9 +30,9 @@ class RuleGuardTest {
 
 	@Test
 	void placementPenaltyExceedsBreakPenaltyWithinConfiguredRange() {
-		assertTrue(BaritoneNav.BLOCK_PLACEMENT_PENALTY >= 60.0d && BaritoneNav.BLOCK_PLACEMENT_PENALTY <= 80.0d,
-			"blockPlacementPenalty 應落在 60–80 區間：" + BaritoneNav.BLOCK_PLACEMENT_PENALTY);
-		assertTrue(BaritoneNav.BLOCK_PLACEMENT_PENALTY > BaritoneNav.BLOCK_BREAK_ADDITIONAL_PENALTY,
+		assertTrue(NavCosts.PLACE_PENALTY_TICKS >= 60.0d && NavCosts.PLACE_PENALTY_TICKS <= 80.0d,
+			"PLACE_PENALTY_TICKS 應落在 60–80 區間：" + NavCosts.PLACE_PENALTY_TICKS);
+		assertTrue(NavCosts.PLACE_PENALTY_TICKS > NavCosts.BREAK_PENALTY_TICKS,
 			"放置代價應高於破塊額外懲罰");
 	}
 }

@@ -26,16 +26,6 @@ abstract class BuildTime implements org.gradle.api.provider.ValueSource<String, 
 version = providers.of(BuildTime) {}.get()
 
 repositories {
-	// Baritone 官方 release(GitHub)，docs/SPEC.md §1
-	ivy {
-		name = 'BaritoneReleases'
-		url = 'https://github.com/cabaletta/baritone/releases/download/'
-		patternLayout {
-			artifact 'v[revision]/[module]-[revision].[ext]'
-		}
-		metadataSources { artifact() }
-		content { includeGroup 'cabaletta' }
-	}
 	mavenCentral()
 }
 
@@ -86,13 +76,9 @@ loom {
 			def benchOut = project.hasProperty('benchmarkOut') ? project.file(project.property('benchmarkOut')).absolutePath
 				: project.layout.buildDirectory.file("reports/combat-benchmark${shardSuffix}.json").get().asFile.absolutePath
 			vmArg "-Dblockagent.test.benchmarkOut=${benchOut}"
-			// -PnavBaselineOut=dir：R93 導航基準量測與地形擷取輸出目錄
+			// -PnavBaselineOut=dir：導航基準量測與地形擷取輸出目錄
 			if (project.hasProperty('navBaselineOut')) {
 				vmArg "-Dblockagent.test.navBaselineOut=${project.file(project.property('navBaselineOut')).absolutePath}"
-			}
-			// -PnavEngine=baritone|own：R93 導航引擎開發切換(預設 baritone，不做自動退回)
-			if (project.hasProperty('navEngine')) {
-				vmArg "-Dblockagent.nav=${project.property('navEngine')}"
 			}
 		}
 	}
@@ -103,15 +89,10 @@ dependencies {
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	// Baritone：尋路 Mixin 使用未混淆版的內部類別，正式版由外部提供同一個 jar。
-	compileOnly "cabaletta:baritone-unoptimized-fabric:${project.baritone_version}"
-	runtimeOnly "cabaletta:baritone-unoptimized-fabric:${project.baritone_version}"
-
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 	testImplementation platform('org.junit:junit-bom:5.13.4')
 	testImplementation 'org.junit.jupiter:junit-jupiter'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-	testImplementation "cabaletta:baritone-api-fabric:${project.baritone_version}"
 }
 
 processResources {

@@ -30,10 +30,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -82,12 +79,8 @@ public final class OwnNav implements Nav {
 	private static final int LOG_COALESCE_INTERVAL = 20;
 	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 &lt;= 0.5 留在原格)。 */
 	private static final double FEET_OFFSET = 0.1251;
-
-	/** BlockAgent 尋路可拿來墊腳的常見便宜方塊清單(唯讀)。 */
-	public static final List<Item> SCAFFOLD_ITEMS = List.of(
-		Items.DIRT, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.NETHERRACK, Items.STONE,
-		Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.SANDSTONE, Items.END_STONE
-	);
+	/** 移動中怪物的威脅圈(低於灼傷倍數)觸發重算前至少先走完的步數(實測調校：避免追兵移動時每秒中斷衝刺繞圈)。 */
+	private static final int THREAT_REPLAN_MIN_STEPS = 8;
 
 	private final Supplier<PathPolicy> policySource;
 	private final BooleanSupplier userLookingSource;
@@ -259,27 +252,17 @@ public final class OwnNav implements Nav {
 	}
 
 	@Override
-	public boolean busy() {
+	public State state() {
+		Activity act = hasRoute() ? Activity.WALKING
+			: (activeGoal != null || searchSession != null ? Activity.SEARCHING : Activity.IDLE);
+		return new State(act, terminalOutcome);
+	}
+
+	private boolean busy() {
 		return activeGoal != null || hasRoute() || searchSession != null;
 	}
 
-	@Override
-	public boolean hasGoal() {
-		return activeGoal != null;
-	}
-
-	@Override
-	public boolean planning() {
-		return busy();
-	}
-
-	@Override
-	public boolean isSearching() {
-		return searchSession != null && !hasRoute();
-	}
-
-	@Override
-	public boolean hasRoute() {
+	private boolean hasRoute() {
 		return !route.isEmpty() && stepIndex < route.size();
 	}
 
@@ -364,25 +347,7 @@ public final class OwnNav implements Nav {
 		return ActionRules.reaches(goal, NavWindow.liveCell(mc.level, f), f.getX(), f.getY(), f.getZ());
 	}
 
-	@Override
-	public boolean feetInFloor(Level level, BlockPos floor) {
-		return level != null && floor != null && NavWindow.liveCell(level, floor).lowFloor();
-	}
-
-	@Override
-	public boolean placing(BlockPos pos) {
-		if (pos == null || !hasRoute() || plannedCell.test(pos)) return false;
-		PathStep step = route.get(stepIndex);
-		StepDriver drv = drivers.get(step.kind());
-		return drv != null && drv.placing(driverContext(Minecraft.getInstance()), step, pos);
-	}
-
-	@Override
-	public List<Item> scaffoldItems() {
-		return SCAFFOLD_ITEMS;
-	}
-
-	@Override
+	/** 現在套用的尋路政策(供基準擷取檢視；AI 沒在執行時為 null)。 */
 	public PathPolicy policy() {
 		return activePolicy;
 	}
@@ -390,11 +355,6 @@ public final class OwnNav implements Nav {
 	@Override
 	public void freeLook(boolean userLooking) {
 		this.freeLookFlag = userLooking;
-	}
-
-	@Override
-	public NavOutcome lastOutcome() {
-		return terminalOutcome;
 	}
 
 	@Override
@@ -468,9 +428,10 @@ public final class OwnNav implements Nav {
 			return executeCurrentStep(mc);
 		}
 
-		// 檢查是否已經到達目標(若有尚未收到伺服器確認的方塊改動，須等驅動確認完才結案)
+		// 檢查是否已經到達目標(若最後一步正往目標格心收斂或尚有未確認方塊改動，須等該步驅動收尾才結案)
 		if (atGoal(mc, activeGoal)
 			&& !hasUnconfirmedStepChange()
+			&& !isCenteringFinalGoal(mc)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return false;
@@ -621,7 +582,7 @@ public final class OwnNav implements Nav {
 		int limit = Math.min(Inv.MAIN_SIZE, inv.getContainerSize());
 		for (int i = 0; i < limit; i++) {
 			ItemStack stack = inv.getItem(i);
-			if (!stack.isEmpty() && SCAFFOLD_ITEMS.contains(stack.getItem())) {
+			if (!stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem())) {
 				total += stack.getCount();
 			}
 		}
@@ -910,6 +871,13 @@ public final class OwnNav implements Nav {
 	// ---- 偏離與重算判斷 ----
 
 	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉或放上卻尚未收到伺服器確認的。 */
+	private boolean isCenteringFinalGoal(Minecraft mc) {
+		if (!hasRoute() || stepIndex != route.size() - 1) return false;
+		PathStep last = route.get(stepIndex);
+		BlockPos feet = feet(mc);
+		return last.toX() == feet.getX() && last.toY() == feet.getY() && last.toZ() == feet.getZ();
+	}
+
 	private boolean hasUnconfirmedStepChange() {
 		if (!hasRoute() || tracker == null) return false;
 		PathStep step = route.get(stepIndex);
@@ -971,9 +939,13 @@ public final class OwnNav implements Nav {
 				s.toX() + 0.5, s.toY(), s.toZ() + 0.5, now.clouds(), now.escapingBreath())) {
 				return "breath_cloud_ahead";
 			}
-			if (compareCost && NavWindow.dangerOf(now, s.toX(), s.toY(), s.toZ())
-				> routeWindow.dangerMultiplier(s.toX(), s.toY(), s.toZ()) + DANGER_EPS) {
-				return "hazard_cost_increased";
+			if (compareCost) {
+				double nowDanger = NavWindow.dangerOf(now, s.toX(), s.toY(), s.toZ());
+				double oldDanger = routeWindow.dangerMultiplier(s.toX(), s.toY(), s.toZ());
+				if (nowDanger > oldDanger + DANGER_EPS
+					&& (nowDanger >= Hazards.BURN_COST || stepIndex >= THREAT_REPLAN_MIN_STEPS)) {
+					return "hazard_cost_increased";
+				}
 			}
 		}
 		return null;
@@ -1048,6 +1020,11 @@ public final class OwnNav implements Nav {
 			public boolean navLookYaw(float yaw, float pitch) {
 				if (uLook || mc == null || mc.player == null) return false;
 				return Moves.navLookAngles(mc.player, yaw, pitch, activeHolder, activeVersion);
+			}
+
+			@Override
+			public boolean isPlannedCell(BlockPos pos) {
+				return pos != null && plannedCell.test(pos);
 			}
 		};
 	}

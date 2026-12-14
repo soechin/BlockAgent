@@ -71,9 +71,8 @@ public final class DoorwayPolicy {
 	public static final int PRESSURE_PLATE_WAIT_TICKS = 12;
 
 	/**
-	 * 點過按鈕或拉桿後等待伺服器同步開門的冷卻(tick)。Baritone {@code BlockPlaceHelper.rightClickSpeed=4}
-	 * 代表連點間隔約 3 tick，加上單機/區網 1–2 tick 紅石同步；取 6 tick 確保不會對拉桿連點兩下開了又關，
-	 * 若那一下剛好被其他冷卻吞掉也能在 0.3 秒後重試。
+	 * 點過按鈕或拉桿後等待伺服器同步開門的冷卻(tick)。右鍵連點間隔約 3–4 tick，加上單機/區網 1–2 tick 紅石同步；
+	 * 取 6 tick 確保不會對拉桿連點兩下開了又關，若那一下剛好被其他冷卻吞掉也能在 0.3 秒後重試。
 	 */
 	public static final int SWITCH_CLICK_COOLDOWN_TICKS = 6;
 

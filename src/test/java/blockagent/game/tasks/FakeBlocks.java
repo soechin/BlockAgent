@@ -40,7 +40,6 @@ final class FakeBlocks {
 	/** 伺服器不接受拿著這種東西對方塊按右鍵(桶子另有開關)。 */
 	private java.util.function.Predicate<ItemStack> refusedHeld = _ -> false;
 	private final Set<BlockPos> ignored = new HashSet<>();
-	private java.util.function.Predicate<BlockPos> navPlacing;
 	private final Map<BlockPos, Long> plateHoldUntil = new HashMap<>();
 	private final List<Use> inFlight = new ArrayList<>();
 	private final List<long[]> acks = new ArrayList<>();
@@ -243,11 +242,6 @@ final class FakeBlocks {
 		loot.put(block, new ItemStack(item, count));
 	}
 
-	/** 供外部導航測試接上自己的 {@code nav.placing}，讓替身標記尋路墊腳。 */
-	public void navPlacing(java.util.function.Predicate<BlockPos> predicate) {
-		navPlacing = predicate;
-	}
-
 	/** 照 {@code MultiPlayerGameModeMixin}：規矩不准挖就回報並擋下。 */
 	boolean denyBreak(BlockPos pos) {
 		var guard = c.harness.kit.guard;
@@ -430,8 +424,7 @@ final class FakeBlocks {
 			pending.sequence = seq;
 			client.put(p, state);
 			// 照 MultiPlayerGameModeMixin：導航順手墊的記成尋路墊腳
-			boolean isNavPlacing = placing && c.harness.kit.guard.active()
-				&& (navPlacing != null ? navPlacing.test(p) : c.harness.nav.placing(p));
+			boolean isNavPlacing = placing && c.harness.kit.guard.active() && c.harness.kit.tracker.isPlacingPathScaffold();
 			if (owned) c.harness.kit.tracker.onPlaceAttempt(p, state, isNavPlacing);
 		});
 		return InteractionResult.SUCCESS;

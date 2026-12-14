@@ -134,7 +134,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		var walk = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(13), 0));
 		check(walk.ok(), "goto 無法啟動：" + walk.text());
 		var task = k.agent().tasks.current();
-		check(k.waitUntil(60, mc -> k.agent().nav.hasRoute()), "goto 沒有起步");
+		check(k.waitUntil(60, mc -> k.agent().nav.state().walking()), "goto 沒有起步");
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
 		check(k.waitUntil(100, mc -> k.agent().reflexes.active() == blockagent.game.reflex.Reflexes.Kind.EAT),
 			"走路途中餓了應該觸發進食反射");
@@ -178,7 +178,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.agent().events.drainAll();
 		var walk = k.ai.call(k.ctx, "goto", TestKit.gotoArgs(c.east(4), 0));
 		check(walk.ok(), "goto 無法啟動：" + walk.text());
-		check(k.waitUntil(60, mc -> k.agent().nav.hasRoute()), "goto 沒有起步");
+		check(k.waitUntil(60, mc -> k.agent().nav.state().walking()), "goto 沒有起步");
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
 		String events = k.eventsUntil("task_done:", 40);
 		check(events.contains("task_done:"), "吃完應該接著挖穿牆走到：" + events);
@@ -784,7 +784,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			k.cmd("summon minecraft:zombie " + TestKit.pos(c.east(3)) + " {NoAI:1b,PersistenceRequired:1b}");
 			k.ctx.waitTicks(5);
 			lowHealth(k);
-			boolean retreating = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT && k.agent().nav.hasGoal());
+			boolean retreating = k.waitUntil(40, mc -> k.agent().reflexes.active() == Reflexes.Kind.RETREAT && k.agent().nav.state().active());
 			boolean escaped = k.waitUntil(140, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class,
 				mc.player.getBoundingBox().inflate(16), mc.player::hasLineOfSight).isEmpty());
 			BlockPos end = k.myPos();

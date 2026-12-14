@@ -2,7 +2,7 @@ package blockagent.game.tasks.move;
 
 import blockagent.core.nav.Goal;
 import blockagent.core.world.Hazards;
-import blockagent.game.nav.Nav;
+import blockagent.game.nav.NavWindow;
 import blockagent.game.scan.HazardScan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -39,7 +39,7 @@ public final class LandingSpots {
 	}
 
 	/** 客戶端世界的 {@link Probe}(主執行緒)。 */
-	public static Probe probe(Level level, Nav nav) {
+	public static Probe probe(Level level) {
 		GotoTask.ColumnProbe columns = GotoTask.columns(level);
 		Hazards.Terrain terrain = HazardScan.terrain(level);
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
@@ -61,7 +61,7 @@ public final class LandingSpots {
 
 			@Override
 			public boolean thinFloor(int x, int y, int z) {
-				return nav.feetInFloor(level, m.set(x, y, z));
+				return NavWindow.isLowFloor(level, m.set(x, y, z));
 			}
 		};
 	}

@@ -165,10 +165,10 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		BlockPos protectedBlock = from.east(2);
 		var wallArgs = args("from", xyz(from), "to", xyz(to), "height", 1, "material", "oak_planks");
 
-		// 無 op：走 Baritone，懸空應被拒
+		// 無 op：走導航，懸空應被拒
 		check(ctx.computeOnClient(mc -> Creative.isCreative(mc) && !FillCommands.available(mc)), "專用伺服器一般玩家沒有 /fill 權限");
 		var denied = ai.call(ctx, "build_wall", wallArgs);
-		check(!denied.ok() && "INVALID_ARGUMENT".equals(denied.code()) && denied.text().contains(":unsupported"), "無權限時應走 Baritone：" + denied.text());
+		check(!denied.ok() && "INVALID_ARGUMENT".equals(denied.code()) && denied.text().contains(":unsupported"), "無權限時應走導航：" + denied.text());
 
 		// 創造模式不用指令時，每種材料有 1 個就夠
 		server.runCommand("give @a oak_planks 1");
@@ -176,7 +176,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		BlockPos ground = c.offset(-5, 0, -5);
 		var preview = ai.call(ctx, "build_wall", args("from", xyz(ground), "to", xyz(ground.east(3)), "height", 1,
 			"material", "oak_planks", "dry_run", true));
-		check(preview.ok() && preview.text().contains("method=baritone") && preview.text().contains("buildable=4")
+		check(preview.ok() && preview.text().contains("method=nav") && preview.text().contains("buildable=4")
 			&& preview.text().contains("missing=none"), "創造模式 1 個木板應該夠蓋 4 格的牆：" + preview.text());
 		server.runCommand("clear @a");
 

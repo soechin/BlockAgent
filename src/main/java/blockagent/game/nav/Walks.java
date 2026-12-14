@@ -32,12 +32,12 @@ public final class Walks {
 
 	/** 不管是誰設的：導航有目標還沒放掉，或正在照路徑走。 */
 	public boolean any() {
-		return nav.busy();
+		return nav.state().active();
 	}
 
 	/** 檢查 (holder, version) 是否仍是目前有效的導航目標(供 {@code Moves} 導航瞄準驗證)。 */
 	public boolean isCurrent(Object candidate, long version) {
-		return candidate != null && holder == candidate && goalVersion == version && nav.busy();
+		return candidate != null && holder == candidate && goalVersion == version && nav.state().active();
 	}
 
 	/**
@@ -64,18 +64,18 @@ public final class Walks {
 	}
 
 	boolean walking(Walk walk) {
-		return holder == walk && nav.busy();
+		return holder == walk && nav.state().active();
 	}
 
 	/** 回傳 {@code walk} 最近這趟目標的結案結果；換目標、被接手或還沒結案時回 null。 */
 	NavOutcome outcome(Walk walk, long expectedVersion) {
 		if (holder != walk || expectedVersion <= 0 || goalVersion != expectedVersion) return null;
-		NavOutcome out = nav.lastOutcome();
+		NavOutcome out = nav.state().outcome();
 		return out != null && out.goalVersion() == expectedVersion ? out : null;
 	}
 
 	void halt(Walk walk) {
-		if (holder == walk || (holder == null && nav.busy())) release();
+		if (holder == walk || (holder == null && nav.state().active())) release();
 	}
 
 	long now() {

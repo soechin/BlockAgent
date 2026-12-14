@@ -60,7 +60,7 @@ class LegacyPrimitivesTest {
 		new Primitive("物品種類特判", "\\.is\\(Items\\.|[=!]= Items\\.|" + ITEM_CLASS_CHECK, KIND_CHECK_EXEMPT),
 		new Primitive("直接停尋路", "\\bnav\\.stop\\(|\\bwalks\\.release\\(", "game/nav/"),
 		new Primitive("直接問尋路狀態", "\\bnav\\.busy\\(|\\bwalks(\\.|::)any\\b", "game/nav/"),
-		new Primitive("引用 Baritone", "\\bbaritone\\.[a-z]", "game/nav/baritone/", "mixin/"),
+		new Primitive("引用 Baritone", "\\bbaritone\\.[a-z]"),
 		new Primitive("Agent.get()", "Agent\\.get\\(\\)", "mixin/"));
 
 	@Test

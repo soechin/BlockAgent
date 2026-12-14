@@ -151,7 +151,7 @@ public final class BuildPreflight {
 		 * 各高度的施工條件一行一層，阻擋明細每頁最多 32 格。
 		 */
 		public ToolResult preview(String label, int offset) {
-			StringBuilder text = new StringBuilder(Kv.of("DRY_RUN").raw(label).put("method", commands ? "commands" : "baritone")
+			StringBuilder text = new StringBuilder(Kv.of("DRY_RUN").raw(label).put("method", commands ? "commands" : "nav")
 				.put("existing", existing).put("buildable", workCells()).put("blocked", blockers.size()).toString());
 			text.append("\n").append(Kv.of("work").raw(work()).putIf(!plants.isEmpty(), "plants_first", plants.size()));
 			for (var layer : layers.entrySet()) {

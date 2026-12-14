@@ -16,7 +16,7 @@ public final class StuckPolicy {
 	public static final double CONFINED_SPAN = 2.5;
 	/** 視窗內「活動直徑 / 累積路徑長」小於此比值即視為原地繞圈或折返來回(圓圈 1 圈約 0.318、單次 180° 折彎繞路約 0.50)。 */
 	public static final double LOOP_SPAN_RATIO = 0.38;
-	/** Baritone 流程停止(非忙碌)後的確認緩衝(tick = 1 秒)，避免切換路徑瞬間誤判無路。 */
+	/** 導航停下後的確認緩衝(tick = 1 秒)，供戰鬥走位判斷是否改交給導航接近。 */
 	public static final int IDLE_CONFIRM_TICKS = 20;
 	/** 陸地脫困挖頭前方塊的上限(70 tick = 3.5 秒，足以徒手砍斷原木)。 */
 	public static final int UNSTUCK_DIG_LIMIT_TICKS = 70;

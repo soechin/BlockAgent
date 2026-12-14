@@ -449,6 +449,11 @@ public final class NavWindow implements NavGrid {
 		return CellClassifier.classify(level, pos, level.getBlockState(pos), false, CellClassifier::handBreakTicks);
 	}
 
+	/** 站在 {@code floor} 這格地板上時，導航是不是認定腳就在地板這格(半磚、地毯這類低地板)。 */
+	public static boolean isLowFloor(Level level, BlockPos floor) {
+		return level != null && floor != null && liveCell(level, floor).lowFloor();
+	}
+
 	/** 讀取 (x, y, z) 在即時世界的實際站面 Y(站位的定義同 {@link ActionRules#standSurfaceY}，不看頭頂淨空)；若無支撐回傳 NaN。 */
 	static double liveStandSurfaceY(Level level, int x, int y, int z) {
 		BlockPos feetPos = new BlockPos(x, y, z);

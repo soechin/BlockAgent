@@ -16,6 +16,8 @@ import net.minecraft.world.entity.Entity;
 public final class WalkToEntity implements Step {
 	/** 重新設目標的最短間隔：生物每 tick 都在動，每 5 tick(四分之一秒)才重算一次路，免得導航一直重新起步。 */
 	private static final int REPATH_INTERVAL = 5;
+	/** 追擊會動的目標時，導航停下又沒到、持續這麼多 tick(2 秒)仍走不到才宣告失敗。 */
+	private static final int UNREACHABLE_LIMIT_TICKS = 40;
 
 	private final StepHost host;
 	private final Entity target;
@@ -49,7 +51,7 @@ public final class WalkToEntity implements Step {
 		return this;
 	}
 
-	/** 導航停下又沒到、持續 {@link WalkTo#IDLE_LIMIT_TICKS} 就以 {@code outcome} 失敗；沒指定就一直試。 */
+	/** 導航停下又沒到、持續 {@link #UNREACHABLE_LIMIT_TICKS} 就以 {@code outcome} 失敗；沒指定就一直試。 */
 	public WalkToEntity unreachable(Function<Minecraft, Outcome> outcome) {
 		this.unreachable = outcome;
 		return this;
@@ -75,7 +77,7 @@ public final class WalkToEntity implements Step {
 		else host.trackApproach(mc, at);
 		if (host.walk().active()) {
 			idle = 0;
-		} else if (unreachable != null && ++idle > WalkTo.IDLE_LIMIT_TICKS) {
+		} else if (unreachable != null && ++idle > UNREACHABLE_LIMIT_TICKS) {
 			halt();
 			return unreachable.apply(mc);
 		}

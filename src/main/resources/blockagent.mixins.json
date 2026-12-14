@@ -4,10 +4,7 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "AbstractArrowAccessor",
-    "AStarPathFinderMixin",
-    "AvoidanceMixin",
     "BlockItemInvoker",
-    "CalculationContextMixin",
     "ChatScreenMixin",
     "ClientCommonPacketListenerMixin",
     "ClientLevelAccessor",
@@ -21,16 +18,12 @@
     "MinecraftAccessor",
     "MinecraftMixin",
     "MouseHandlerMixin",
-    "MovementMixin",
-    "MovementTraverseMixin",
-    "PathExecutorMixin",
     "MultiPlayerGameModeInvoker",
     "MultiPlayerGameModeMixin",
     "ScreenMixin",
     "SignEditScreenAccessor",
     "SpellcasterIllagerAccessor",
-    "ToggleKeyMappingInvoker",
-    "ToolSetMixin"
+    "ToggleKeyMappingInvoker"
   ],
   "injectors": { "defaultRequire": 1 }
 }

@@ -41,6 +41,7 @@ public final class PlaceBlock extends Action {
 	private AbstractContainerMenu menuBefore;
 	private boolean openedMenu;
 	private boolean offhandToo;
+	private boolean pathScaffold;
 	private Predicate<BlockState> already = _ -> false;
 	private ErrorCode failCode = ErrorCode.INVALID_ARGUMENT;
 	private String missingReason = "nothing to place in inventory";
@@ -123,6 +124,12 @@ public final class PlaceBlock extends Action {
 		return this;
 	}
 
+	/** 標記這一次放置為尋路順手墊腳，入帳後後續尋路遇阻時可再拆掉。 */
+	public PlaceBlock asPathScaffold() {
+		pathScaffold = true;
+		return this;
+	}
+
 	/** 那一格已經是這個樣子就不必再放(被打斷後回來)。 */
 	public PlaceBlock unlessAlready(Predicate<BlockState> placed) {
 		already = placed;
@@ -196,7 +203,14 @@ public final class PlaceBlock extends Action {
 			pending = unconfirmed;
 			return Outcome.OK;
 		}
-		if (!click(mc).consumesAction()) {
+		InteractionResult res;
+		if (pathScaffold) tracker.markNextPathScaffold(true);
+		try {
+			res = click(mc);
+		} finally {
+			if (pathScaffold) tracker.markNextPathScaffold(false);
+		}
+		if (!res.consumesAction()) {
 			RuleGuard.Verdict blocked = guard.blockedAfter(mark);
 			if (blocked != null) return Outcome.refused(blocked.code(), blocked.reason()).hint(blocked.hint());
 			return Outcome.rejected(failCode, failedReason);

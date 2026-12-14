@@ -1,5 +1,15 @@
 package blockagent.game.tasks;
 
+import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.PathRules;
+import blockagent.core.nav.PathStep;
+import blockagent.core.nav.RouteSearch;
+import blockagent.core.nav.SearchConfig;
+import blockagent.core.nav.SearchResult;
+import blockagent.game.nav.CellClassifier;
+import blockagent.game.nav.Nav;
+import blockagent.game.nav.NavWindow;
+import blockagent.game.nav.PathPolicy;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -14,8 +24,10 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -23,6 +35,14 @@ import static blockagent.game.tasks.Blank.set;
 
 /** {@link FakeClient} 的移動：導航走到(沿路線逐格走，會上一格台階、往下跳、開門；找不到路的時間到就站到終點)，以及依按鍵照原版公式的走動、跳躍與落下。 */
 final class FakeWalking {
+	private static final Set<MoveKind> FAKE_DRIVERS = EnumSet.of(
+		MoveKind.WALK, MoveKind.STEP_UP, MoveKind.STEP_DOWN, MoveKind.FALL, MoveKind.PASS_DOOR,
+		MoveKind.SWIM, MoveKind.EXIT_WATER,
+		MoveKind.DIG_HORIZONTAL, MoveKind.DIG_ASCEND, MoveKind.DIG_DESCEND, MoveKind.DIG_DOWN, MoveKind.PILLAR_UP);
+
+	private record PlannedRoute(List<Vec3> stops, Set<BlockPos> scaffold) {
+	}
+
 	private final FakeClient c;
 
 	private int navStarted;
@@ -97,7 +117,7 @@ final class FakeWalking {
 			c.harness.nav.busy = false;
 		} else if (c.ticksPerBlock >= 0) {
 			if (c.harness.tick == navStartedAt) {
-				var found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable(), pillars());
+				var found = searchRoute();
 				rose = false;
 				level = c.player.getY();
 				route = found == null ? null : new ArrayList<>(found.stops());
@@ -110,6 +130,45 @@ final class FakeWalking {
 			}
 			follow();
 		}
+	}
+
+	/** 用正式尋路器({@link RouteSearch})在替身世界算出一條替身可逐步走完的路線。 */
+	private PlannedRoute searchRoute() {
+		PathRules rules = c.harness.runner.runningPolicy().path().get();
+		var site = c.harness.runner.policy().site().get();
+		PathPolicy policy = new PathPolicy(rules, site::noScaffoldAt,
+			(x, y, z, state) -> c.harness.kit.guard.canPathBreak(site, x, y, z, state),
+			List.of(), Map.of(), List.of(), false);
+		NavWindow win = new NavWindow(c.level, policy, c.harness.kit.tracker, CellClassifier.snapshotTools(c.player), Map.of());
+		int scaffolds = 0;
+		for (int slot = 0; slot < 9; slot++) {
+			var stack = c.inventory.getItem(slot);
+			if (!stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem())) scaffolds += stack.getCount();
+		}
+		BlockPos start = c.player.blockPosition();
+		SearchResult res = RouteSearch.find(win, start.getX(), start.getY(), start.getZ(),
+			c.harness.nav.goal, rules, scaffolds, SearchConfig.defaults().withDrivers(FAKE_DRIVERS));
+		if (res.status() != SearchResult.Status.REACHED) return null;
+		if (res.steps().isEmpty()) return new PlannedRoute(List.of(Vec3.atBottomCenterOf(start)), Set.of());
+		PathStep last = res.steps().getLast();
+		Vec3 dest = Vec3.atBottomCenterOf(new BlockPos(last.toX(), last.toY(), last.toZ()));
+		boolean flatWalkOnly = res.steps().stream().allMatch(s -> s.kind() == MoveKind.WALK || s.kind() == MoveKind.SWIM);
+		if (flatWalkOnly && c.player.getY() == dest.y && c.routes.clear(c.player, c.player.position(), dest)) {
+			return new PlannedRoute(List.of(dest), Set.of());
+		}
+		List<Vec3> stops = new ArrayList<>();
+		Set<BlockPos> placeAt = new HashSet<>();
+		for (PathStep step : res.steps()) {
+			if (step.kind() == MoveKind.PILLAR_UP) {
+				placeAt.add(new BlockPos(step.fromX(), step.fromY(), step.fromZ()));
+			} else if (step.toY() > step.fromY()) {
+				stops.add(Vec3.atBottomCenterOf(new BlockPos(step.fromX(), step.toY(), step.fromZ())));
+			} else if (step.toY() < step.fromY() && (step.toX() != step.fromX() || step.toZ() != step.fromZ())) {
+				stops.add(Vec3.atBottomCenterOf(new BlockPos(step.toX(), step.fromY(), step.toZ())));
+			}
+			stops.add(Vec3.atBottomCenterOf(new BlockPos(step.toX(), step.toY(), step.toZ())));
+		}
+		return new PlannedRoute(stops, placeAt);
 	}
 
 	/**
@@ -125,22 +184,17 @@ final class FakeWalking {
 		};
 	}
 
-	/** 導航可以原地墊高嗎：執行中任務的路徑規則准放方塊({@code PathRules.places})，快捷列有墊腳方塊(Baritone 只從快捷列拿)。 */
-	private boolean pillars() {
-		return c.harness.runner.runningPolicy().path().get().places() && throwawaySlot() >= 0;
-	}
-
-	/** 快捷列第一個墊腳方塊({@code Nav.scaffoldItems})的格子；沒有回 -1。 */
+	/** 快捷列第一個墊腳方塊({@code Nav.SCAFFOLD_ITEMS})的格子；沒有回 -1。 */
 	private int throwawaySlot() {
 		for (int slot = 0; slot < 9; slot++) {
-			if (c.harness.nav.scaffoldItems().contains(c.inventory.getItem(slot).getItem())) return slot;
+			if (blockagent.game.nav.Nav.SCAFFOLD_ITEMS.contains(c.inventory.getItem(slot).getItem())) return slot;
 		}
 		return -1;
 	}
 
 	/**
 	 * 在 {@code cell} 墊一個方塊(人已經升到它正上方)：換上快捷列的墊腳方塊，對著下面那格的頂面按右鍵
-	 * ({@code MultiPlayerGameMode.useItemOn})；按的時候導航回報自己在墊腳({@code Nav.placing})，所有權記成尋路墊腳。
+	 * ({@code MultiPlayerGameMode.useItemOn})；按的時候標記尋路墊腳，所有權記成尋路墊腳。
 	 * 墊腳方塊用完了導航就停下。
 	 */
 	private void pillar(BlockPos cell) {
@@ -151,11 +205,11 @@ final class FakeWalking {
 		}
 		c.inventory.setSelectedSlot(slot);
 		BlockPos below = cell.below();
-		c.harness.nav.scaffolding = true;
+		c.harness.kit.tracker.markNextPathScaffold(true);
 		try {
 			c.mc.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(below).add(0, 0.5, 0), Direction.UP, below, false));
 		} finally {
-			c.harness.nav.scaffolding = false;
+			c.harness.kit.tracker.markNextPathScaffold(false);
 		}
 	}
 
@@ -194,7 +248,7 @@ final class FakeWalking {
 		}
 		if (falling) {
 			falling = false;
-			var found = c.routes.playerRoute(c.player, c.harness.nav.goal, diggable(), pillars());
+			var found = searchRoute();
 			if (found == null) {
 				c.harness.nav.busy = false;
 				return;

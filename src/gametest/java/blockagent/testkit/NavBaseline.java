@@ -1,12 +1,11 @@
 package blockagent.testkit;
 
-import baritone.api.pathing.movement.IMovement;
 import blockagent.core.OwnershipLedger;
 import blockagent.core.nav.PathRules;
 import blockagent.game.Agent;
+import blockagent.game.nav.Nav;
 import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
-import blockagent.game.nav.baritone.BaritoneNav;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -39,7 +38,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 導航基準量測與地形擷取：不新增 Mixin，從 {@link BaritoneNav} 與客戶端世界記錄
+ * 導航基準量測與地形擷取：不新增 Mixin，從 {@link OwnNav} 與客戶端世界記錄
  * 每個情境的到達狀態、耗時、重算次數、實際使用的走法、挖放格數、非完整方塊接觸紀錄，
  * 並以原版結構檔({@code .nbt})與中繼資料({@code .meta.json})保存起訖一帶的地形。
  * 僅在設定 {@code -Dblockagent.test.navBaselineOut=<dir>} 時啟用。
@@ -154,7 +153,7 @@ final class NavBaseline {
 			long navPassed = navOnly.stream().filter(r -> Boolean.TRUE.equals(r.get("passed"))).count();
 
 			Map<String, Object> summary = new LinkedHashMap<>();
-			summary.put("engine", System.getProperty("blockagent.nav", "baritone"));
+			summary.put("engine", "own");
 			summary.put("totalCases", RECORDS.size());
 			summary.put("navAcceptanceCount", navOnly.size());
 			summary.put("navAcceptancePassed", navPassed);
@@ -228,38 +227,22 @@ final class NavBaseline {
 		boolean moved = cur.lastFeet != null && !feet.equals(cur.lastFeet);
 		cur.lastFeet = feet;
 
-		boolean busy = agent.nav.busy();
+		boolean busy = agent.nav.state().active();
 		if (busy) cur.navBusyTicks++;
 
-		var executor = agent.nav instanceof BaritoneNav ? BaritoneNav.baritone().getPathingBehavior().getCurrent() : null;
-		if (executor != null) {
-			var path = executor.getPath();
-			int pathId = System.identityHashCode(path);
-			if (pathId != cur.lastPathId) {
-				cur.pathCount++;
-				cur.lastPathId = pathId;
-				cur.lastStepIndex = -1;
-			}
-			int posIdx = executor.getPosition();
-			List<IMovement> moves = path.movements();
-			if (posIdx >= 0 && posIdx < moves.size() && posIdx != cur.lastStepIndex) {
-				cur.lastStepIndex = posIdx;
-				String moveName = moves.get(posIdx).getClass().getSimpleName();
-				cur.movements.merge(moveName, 1, Integer::sum);
-			}
-		} else if (agent.nav instanceof OwnNav own) {
+		if (agent.nav instanceof OwnNav own) {
 			// 終點相同的重算也要數到，所以數引擎採用過的路線，不比終點座標
 			if (cur.ownRoutesAtStart < 0) cur.ownRoutesAtStart = own.routesAdopted();
 			cur.pathCount = own.routesAdopted() - cur.ownRoutesAtStart;
 		}
 
 		// 第一次導航啟動時擷取起始地形(此時測試場地的牆壁、門、水、岩漿都已佈置完成)
-		if (!cur.captured && (busy || executor != null)) {
-			BlockPos rawDest = executor != null ? executor.getPath().getDest() : agent.nav.routeEnd();
+		if (!cur.captured && busy) {
+			BlockPos rawDest = agent.nav.routeEnd();
 			BlockPos dest = rawDest == null ? null : new BlockPos(rawDest.getX(), rawDest.getY(), rawDest.getZ());
 			cur.captureInitial(mc, agent, feet, dest);
-		} else if (cur.captured && cur.captureGoal == null && executor != null) {
-			BlockPos rawDest = executor.getPath().getDest();
+		} else if (cur.captured && cur.captureGoal == null && busy) {
+			BlockPos rawDest = agent.nav.routeEnd();
 			if (rawDest != null) cur.captureGoal = new BlockPos(rawDest.getX(), rawDest.getY(), rawDest.getZ());
 		}
 
@@ -417,12 +400,12 @@ final class NavBaseline {
 			}
 
 			int sc = 0;
-			for (Item item : agent.nav.scaffoldItems()) {
+			for (Item item : Nav.SCAFFOLD_ITEMS) {
 				sc += mc.player.getInventory().countItem(item);
 			}
 			scaffoldCount = sc;
 
-			PathPolicy policy = agent.nav.policy();
+			PathPolicy policy = agent.nav instanceof OwnNav own ? own.policy() : null;
 			PathRules rules = policy == null ? PathRules.FREE : policy.rules();
 			pathRulesSummary = new LinkedHashMap<>();
 			pathRulesSummary.put("breaks", rules.breaks());

@@ -82,6 +82,9 @@ interface StepDriver {
 
 		/** 導航自己水平轉向(帶著持有者與目標版本驗證，不取消路徑；若使用者轉視角或無視角通道則略過)。 */
 		boolean navLookYaw(float yaw, float pitch);
+
+		/** 這一格是否為任務預計要蓋的藍圖/牆體格子(是的話不標為尋路墊腳)。 */
+		boolean isPlannedCell(BlockPos pos);
 	}
 
 	/** 這一步這一 tick 全部需要用到的通道(出手前一次檢查)。 */
@@ -89,11 +92,6 @@ interface StepDriver {
 
 	/** 這一步當下是否可安全中斷並重算(半空中、墜落途中不可)。 */
 	boolean canReroute(Context ctx, PathStep step);
-
-	/** 這一步是否正在於 {@code pos} 放置尋路墊腳方塊。 */
-	default boolean placing(Context ctx, PathStep step, BlockPos pos) {
-		return false;
-	}
 
 	/** 切換到這一步時重置驅動內部狀態。 */
 	default void begin(Context ctx, PathStep step) {

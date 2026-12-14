@@ -10,11 +10,8 @@ import net.minecraft.core.BlockPos;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** 走到定點。已經在那裡就當場完成；尋路停下來還沒到，等一下仍沒動靜就算到不了。 */
+/** 走到定點。已經在那裡就當場完成；尋路結案或停下來還沒到就立即判定到不了。 */
 public final class WalkTo implements Step {
-	/** 尋路停下後再等幾個 tick 才判定到不了：Baritone 重新規劃路徑時會短暫停下，40 tick(2 秒)足夠它重新起步。 */
-	public static final int IDLE_LIMIT_TICKS = 40;
-
 	private final StepHost host;
 	private final Goal goal;
 	private final BlockPos target;
@@ -22,7 +19,6 @@ public final class WalkTo implements Step {
 	private final Function<Minecraft, Outcome> unreachable;
 	private Predicate<Minecraft> giveUp = _ -> false;
 	private boolean walking;
-	private int idleTicks;
 	private NavOutcome failure;
 
 	/**
@@ -77,25 +73,16 @@ public final class WalkTo implements Step {
 		if (!walking) {
 			walking = true;
 			failure = null;
-			idleTicks = 0;
 			host.resetApproach();
 			host.walk().to(goal);
 			return Outcome.PENDING;
 		}
 		host.trackApproach(mc, target);
-		if (host.walk().active()) {
-			idleTicks = 0;
-		} else {
+		if (!host.walk().active()) {
 			NavOutcome outcome = host.walk().outcome();
-			if (outcome != null && outcome.isFailure()) {
-				failure = outcome;
-				halt();
-				return unreachable.apply(mc);
-			}
-			if (++idleTicks > IDLE_LIMIT_TICKS) {
-				halt();
-				return unreachable.apply(mc);
-			}
+			if (outcome != null && outcome.isFailure()) failure = outcome;
+			halt();
+			return unreachable.apply(mc);
 		}
 		return Outcome.PENDING;
 	}
@@ -103,7 +90,6 @@ public final class WalkTo implements Step {
 	private void halt() {
 		if (walking) host.walk().halt();
 		walking = false;
-		idleTicks = 0;
 	}
 
 	@Override

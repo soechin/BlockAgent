@@ -82,6 +82,7 @@ public final class OwnershipTracker {
 	private Attempt lastAttempt;
 	private final List<AckWait> ackWaits = new ArrayList<>();
 	private final Map<BlockPos, CommandChange> commandChanges = new HashMap<>();
+	private boolean nextPathScaffold;
 	private boolean wasDead;
 	/** 死掉的那一 tick；等死亡訊息最多 10 tick 再送 died 事件。 */
 	private long deathTick = -1;
@@ -134,7 +135,17 @@ public final class OwnershipTracker {
 		onPlaceAttempt(pos, expected, false);
 	}
 
-	/** 同上，並記錄是否為 Baritone 尋路順手墊腳放置。 */
+	/** 標記下一次緊接送出的放置動作是否為尋路順手墊腳(由 {@code PlaceBlock} 在點擊前後成對設清)。 */
+	public void markNextPathScaffold(boolean pathScaffold) {
+		this.nextPathScaffold = pathScaffold;
+	}
+
+	/** 目前送出的這一下放置是否由尋路墊腳發起。 */
+	public boolean isPlacingPathScaffold() {
+		return nextPathScaffold;
+	}
+
+	/** 同上，並記錄是否為尋路順手墊腳放置。 */
 	public void onPlaceAttempt(BlockPos pos, BlockState expected, boolean pathScaffold) {
 		String dim = RuleGuard.currentDim();
 		expect(dim, pos, expected, pathScaffold);

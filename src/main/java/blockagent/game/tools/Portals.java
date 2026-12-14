@@ -6,6 +6,7 @@ import blockagent.game.scan.PortalScan;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.build.BuildPreflight;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.scan.AreaInspection;
 import blockagent.core.items.ItemMatcher;
@@ -127,7 +128,7 @@ public final class Portals {
 				: new BuildTask(a.kit, "portal", "傳送門框", min, max, check.targets(), check.clearing(), check.demolish(),
 					check.doors(), cells.keySet());
 		}
-		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, a.kit.nav.scaffoldItems()) : null;
+		String scaffolds = frame instanceof BuildTask ? Creative.scaffoldPlan(mc, Nav.SCAFFOLD_ITEMS) : null;
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));

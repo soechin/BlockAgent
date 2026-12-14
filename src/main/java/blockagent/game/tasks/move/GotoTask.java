@@ -31,7 +31,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
-/** 走到某處(Baritone CustomGoalProcess)。 */
+/** 走到某處(委由 {@link blockagent.game.nav.Nav} 尋路與執行)。 */
 public final class GotoTask extends Task {
 	private static final int SHORE_TIMEOUT_TICKS = 160;
 	private static final int ESCAPE_WATCH_TICKS = 20 * 30;
@@ -50,7 +50,7 @@ public final class GotoTask extends Task {
 	private static final int LANDING_RETRY_TICKS = 20;
 	/**
 	 * 走路時往前看幾步導航用不用手：這幾步都不挖、不放方塊，手才讓給只要手的反射(邊走邊吃)。
-	 * 10 步是 Baritone 每 tick 重新整理「這一步要挖、要放哪些格子」的範圍(現在位置前後 10 步)，再遠的清單可能過時。
+	 * 取 10 步(約 2–3 秒內會走到的距離)兼顧邊走邊吃與提前切換通道。
 	 */
 	private static final int HANDS_FREE_STEPS = 10;
 	/**
@@ -112,7 +112,7 @@ public final class GotoTask extends Task {
 	/** 上一次想重算路線時導航當下不能改道：下一個 tick 就再看一次。 */
 	private boolean burnCheckSoon;
 	private boolean threatCheckSoon;
-	/** 往正上方的高處墊不上去時改用 Baritone 預設的放方塊成本再算一次(見 {@link #isTallClimb})。 */
+	/** 往正上方的高處墊不上去時改用較低的放方塊成本再算一次(見 {@link #isTallClimb})。 */
 	private boolean cheapScaffold;
 
 	public GotoTask(Kit kit, String name, Goal goal, String where, BlockPos target) {
@@ -198,7 +198,7 @@ public final class GotoTask extends Task {
 	/** 算落腳格；中心那欄還沒載入就算不出來，先照水平目標走，稍後再試。 */
 	private void resolveLanding(Minecraft mc) {
 		Goal.NearColumn xz = (Goal.NearColumn) goal;
-		pendingLanding = LandingSpots.resolve(xz.x(), xz.z(), xz.range(), kit.nav.feet().getY(), mc.level.getMinY(), LandingSpots.probe(mc.level, kit.nav));
+		pendingLanding = LandingSpots.resolve(xz.x(), xz.z(), xz.range(), kit.nav.feet().getY(), mc.level.getMinY(), LandingSpots.probe(mc.level));
 	}
 
 	@Override
@@ -207,14 +207,14 @@ public final class GotoTask extends Task {
 	}
 
 	private boolean reached(Minecraft mc) {
-		// 落腳格照 Baritone 認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
+		// 落腳格照導航認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
 		BlockPos feet = goal instanceof Goal.Landing ? kit.nav.feet() : mc.player.blockPosition();
 		return Goals.reached(goal, feet);
 	}
 
 	/**
 	 * 一段一段走到目標：每段交給導航走，同時監看路線(前方新出現會燒到的格子、剛脫身後追兵移到路線上就重算)。
-	 * 省略 y 的目標走近後換成只接受現有落腳格的目標再走一段，避免 Baritone 挖洞或爬上牆頂交差。
+	 * 省略 y 的目標走近後換成只接受現有落腳格的目標再走一段，避免尋路挖洞或爬上牆頂交差。
 	 * 導航走不下去時：人在室外淺水裡就先沿水面走回岸邊；目標在頭頂高處就改用便宜的墊方塊成本再算一次；都不行才失敗。
 	 */
 	@Override
@@ -299,7 +299,7 @@ public final class GotoTask extends Task {
 		return Steps.loop(() -> Steps.seq(
 			Wait.until(m -> {
 				Set<BlockPos> edges = kit.burnEdges.snapshot();
-				return m.player.onGround() && !edges.isEmpty() && edges != routeBurnEdges && kit.nav.hasRoute();
+				return m.player.onGround() && !edges.isEmpty() && edges != routeBurnEdges && kit.nav.state().walking();
 			}),
 			Steps.run(_ -> burnCheckSoon = replanIfBurnEdgeAppeared()),
 			Steps.defer(() -> Wait.until(_ -> true).atLeast(burnCheckSoon ? 1 : BURN_REPLAN_INTERVAL))));
@@ -322,7 +322,7 @@ public final class GotoTask extends Task {
 	private boolean restartPath() {
 		boolean cancelled = kit.nav.cancel();
 		if (cancelled) routeBurnEdges = kit.burnEdges.snapshot();
-		// Baritone 可能清掉流程、保留當前一步，這時也要交回原目標。
+		// 取消後立刻把原目標交回導航重新算路
 		walk().to(goal);
 		return cancelled;
 	}
@@ -334,7 +334,7 @@ public final class GotoTask extends Task {
 	private Step threatWatch() {
 		Step check = Steps.seq(
 			Steps.defer(() -> Wait.until(_ -> true).atLeast(threatCheckSoon ? 1 : ESCAPE_REPLAN_INTERVAL)),
-			Wait.until(m -> m.player.onGround() && kit.nav.hasRoute()),
+			Wait.until(m -> m.player.onGround() && kit.nav.state().walking()),
 			Steps.run(m -> threatCheckSoon = replanIfThreatMoved(m)));
 		Step window = Steps.within(ESCAPE_WATCH_TICKS, Steps.loop(() -> escapeReplans >= ESCAPE_REPLAN_LIMIT ? null : check), _ -> Outcome.OK);
 		return Steps.loop(() -> Steps.seq(

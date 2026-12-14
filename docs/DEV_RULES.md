@@ -28,7 +28,7 @@
 
 ## 3. 跨執行緒邊界顯式化
 
-三條執行緒的分工與尋路執行緒讀得到什麼，見 [ARCHITECTURE.md](ARCHITECTURE.md) §3、§4.7。
+兩條執行緒的分工與交接見 [ARCHITECTURE.md](ARCHITECTURE.md) §3。
 
 **規則**：凡是背景執行緒會讀取的欄位，禁止直接讀普通 `HashMap`/`LinkedHashMap`/`ArrayList`；必須改用 `volatile` 不可變快照、`ConcurrentHashMap`(或 `newKeySet()`)、或 `synchronized`，並在欄位註解標明哪條執行緒會讀取。MCP HTTP thread 操作遊戲狀態一律經 `ClientThread.call(...)`。
 
@@ -60,14 +60,14 @@
   - **遊戲測試(`src/gametest`)**：保持簡單直接、單一案例只驗一個清晰意圖，**只守「絕對不能錯」的行為底線**(例如切斷視線且存活、不誤傷保護目標)，不鎖死單一座標、路徑或內部白箱呼叫。環境採貼近實玩的設定：原版地形、normal 難度、照常生怪、有晝夜，用原版機制產生的物件(真的龍火球、真的水晶)，物資照實際量，流程含任務間空檔並觀察後續一段時間是否再出事；不得已簡化時於測試註明簡化了什麼及實玩風險。
   - **多場基準評測(`NaturalCombatGameTest`)**：沒有單一標準答案的連續最佳化指標(勝率、剩血、耗時、動作乾淨度)標準題庫使用 `-PtestOnly=NaturalCombatGameTest -PtestSeed=standard -PtestCase=forest_geared_ambush,nether_mixed_ambush,end_dragon_fight`。前後兩輪使用相同題庫與不同 `-PbenchmarkOut`，再用 `bin/compare-combat-benchmark <基準> <候選>` 對照。單場多半是運氣：兩輪都加 `-PtestRepeat=N`(地獄情境至少 6)，以對照表最後那張每個情境的統計(存活次數、達標次數、剩血與耗時的中位數)為準，逐場的 improved/regressed 只用來找要看哪一場的記錄。採樣血量、交戰、達標、揮擊傷害確認、收弓、消耗及反射，並保留每場 ActionLog 供追查。效能變動不當成一般遊戲測試的硬斷言。
 - **只觀察原版動物**：`./gradlew -PpenTest runGameTest` 用 Fabric 無圖形伺服器執行 `PenExperiment`(同樣需要同意 EULA)。搜尋 `[pen]` 看觀察期間的實際 TPS 與牛最後距離門格北邊界的 Z 偏移。假玩家按腳本開門、拿小麥與退後，無法驗證客戶端任務與尋路。偶發失敗先核對原版機制(§2)，再考慮調整等待、容錯或重試。
-- **加速跑遊戲測試(`-PtestTickRate=N`)**：伺服器用 `/tick rate N`，客戶端靠測試套件的 Mixin 跟上(原版客戶端不會快過每秒 20 tick)，情境裡的等待與逾時都數 tick，不用改。實測上限約每秒 220 tick；建議 100(5 倍)，200(10 倍)可用但失敗較多。加速只用來快速迭代：Baritone 算路、工具的 `wait_sec` 與測試端讀狀態的往返都照真實時間，加速後相對變慢，會多出原速沒有的失敗(倍率越高越多)。已知加速下固定失敗的情境：`pause_stops`、`blueprint_high_fail_fast_and_resume_cleanup`(5 倍起)、`pearl`(10 倍)。加速下失敗的情境要確認時以原速單獨重跑為準，不為了加速去改情境或主程式。
+- **加速跑遊戲測試(`-PtestTickRate=N`)**：伺服器用 `/tick rate N`，客戶端靠測試套件的 Mixin 跟上(原版客戶端不會快過每秒 20 tick)，情境裡的等待與逾時都數 tick，不用改。實測上限約每秒 220 tick；建議 100(5 倍)，200(10 倍)可用但失敗較多。加速只用來快速迭代：工具的 `wait_sec` 與測試端讀狀態的往返都照真實時間，加速後相對變慢，會多出原速沒有的失敗(倍率越高越多)。已知加速下固定失敗的情境：`pause_stops`、`blueprint_high_fail_fast_and_resume_cleanup`(5 倍起)、`pearl`(10 倍)。加速下失敗的情境要確認時以原速單獨重跑為準，不為了加速去改情境或主程式。
 - **量偶發情境的通過率(`bin/flaky-rate`)**：`bin/flaky-rate <情境,…> --repeat N` 用 `-PtestRepeat` 重複跑並整理成通過率表(失敗訊息的特徵、本體耗時)；預設 10 倍速，`--rate 20` 是原速，`--parse <log>` 只整理已跑完的 log。修偶發情境前後各量一次，以通過率為準。離開世界與專用伺服器情境會改變連線或共用場地，請分次執行，不接受重複。表中區分要求、開始、結束與通過次數，未跑完回非零狀態。同一個場地重複時情境之間不重置，情境要自己收掉留下的東西(掉落物、生出的怪)。每個情境結束時 log 會印一行 `[time]`(建世界、場地、本體、收拾各花幾秒與本體實際的 tick 速度)，`rate` 遠低於設定的倍率表示時間花在不隨加速變快的地方。
 - **重複跑幾次由要回答的問題決定**：每次情境都要花時間，次數夠回答問題就停，不統一跑同一個數字。
   - **看一個期限或等待實際用了多少**：先跑 5 次看分布。每次數值都一樣(差在一兩個 tick 內)就停；有變動的才加到 20 次看最久的那幾次。
   - **確認偶發失敗修好了**：以連續通過約 3/p 次當工程上的參考(p 是修之前的失敗率；5% 是 60 次、10% 是 30 次)：失敗率若沒變，連續通過這麼多次的機率不到 5%，所以這個結果和「沒修好」不太相容。它不等於「有九成五的機率修好了」：各次共用世界與場地、未必獨立，p 本身也常只來自少量樣本。基準的失敗率先量一次，或取 [REVIEW.md](REVIEW.md) R101 記的比例。量到的分布已能算出修正夠不夠時(例如最慢的一次仍在新期限內)，不必再重跑一輪確認。
   - **比較兩種設定下罕見事件的比例**：事件比例只有百分之幾時，每邊一兩百次分不出小差異；先找用量、位置這類每次都量得到的證據，分不出來就照實寫「看不出差別」，不為了分出差別跑到上千次。
   - **和手上工作無關的偶發**：記下失敗訊息就好，不順手重複跑。
-- **導航驗收題庫(`NavAcceptance`)**：換導航的實作或改算路的規矩(`PathPolicy`、`PathRules`、尋路 Mixin)後跑 `./gradlew runClientGameTest -PtestCase=@nav`。題庫是一份情境名稱清單，情境本身留在各測試類別；只看結果(到了沒、世界被動了什麼、人受了什麼傷)，不看路徑與導航內部狀態。`-PtestCase` 點名的情境沒有跑到(改了名、打錯字)會算失敗。
+- **導航驗收題庫(`NavAcceptance`)**：改導航的實作或算路的規矩(`PathPolicy`、`PathRules`)後跑 `./gradlew runClientGameTest -PtestCase=@nav`。題庫是一份情境名稱清單，情境本身留在各測試類別；只看結果(到了沒、世界被動了什麼、人受了什麼傷)，不看路徑與導航內部狀態。`-PtestCase` 點名的情境沒有跑到(改了名、打錯字)會算失敗。
 - **大型任務驗收題庫(`TaskAcceptance`)**：改動施工、採礦、趕牲畜或畜欄作業後跑對應的 `-PtestCase=@build`、`@mine`、`@herd`、`@livestock`(可用逗號並列)。題庫的每一行註解是一條不能錯的底線，後面列驗它的情境；新增底線時在題庫加一行並補上情境。只是偏好的行為(各種部分結果的回報)不進題庫。
 - **結構的進度尺(`src/test/java/blockagent/arch`)**：`LayeringTest` 數回頭引用(層級表在測試裡，新增套件要先登記)，`LegacyPrimitivesTest` 數各處自己掃世界、按鍵、出手、計時、判斷種類的寫法(方塊與物品的種類判斷不計 `Portals` 與 `RuleGuard`，那兩處是傳送門結構與規矩的唯一出處；計時欄位不計 `game/act/Action`、`game/step` 與 `game/tasks/Task`，那是代替各任務計時的底座)。基準檔在 `src/test/resources/blockagent/`，數字只能變小：變小時把基準調低，變大時改程式而不是改基準。
 - **小步驗證**：每個子系統改完立刻執行 `./gradlew test`；涉及安全防線、容器恢復或 Mixin 時，補齊對應 `RulesGameTest`/`SessionGameTest` 回歸案例並執行 `./gradlew build`(驗證 `verifyReleaseJar`)與改動相關的 `./gradlew runClientGameTest`。

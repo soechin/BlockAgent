@@ -131,7 +131,7 @@ public final class GatewayTask extends Task {
 		return "state=" + state + " gateway=" + Fmt.pos(gateway) + (spot == null ? "" : " spot=" + Fmt.pos(spot.feet()));
 	}
 
-	/** 選到要從地面墊上去的高處時，尋路放方塊改用 Baritone 的預設成本；否則搜尋會逾時(見 {@link Nav#TALL_CLIMB_BLOCKS})。 */
+	/** 選到要從地面墊上去的高處時，尋路放方塊改用較低成本({@code NavCosts.CHEAP_PLACE_PENALTY_TICKS})；否則搜尋會逾時(見 {@link Nav#TALL_CLIMB_BLOCKS})。 */
 	private PathRules pathRules() {
 		Spot chosen = spot;
 		return PathRules.FREE.cheapScaffold(chosen != null && chosen.pillar() >= Nav.TALL_CLIMB_BLOCKS);
@@ -281,7 +281,7 @@ public final class GatewayTask extends Task {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
 		List<Spot> ground = new ArrayList<>(), pillars = new ArrayList<>();
-		int blocks = Inv.count(p, s -> kit.nav.scaffoldItems().contains(s.getItem()));
+		int blocks = Inv.count(p, s -> Nav.SCAFFOLD_ITEMS.contains(s.getItem()));
 		int gx = gateway.getX(), gy = gateway.getY(), gz = gateway.getZ();
 		for (int dx = -FAR; dx <= FAR; dx++) {
 			for (int dz = -FAR; dz <= FAR; dz++) {

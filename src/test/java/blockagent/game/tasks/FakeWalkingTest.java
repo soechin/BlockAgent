@@ -1,7 +1,5 @@
 package blockagent.game.tasks;
 
-import java.util.List;
-
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
@@ -201,9 +199,8 @@ class FakeWalkingTest {
 	void anIronDoorIsAWallToTheNavigation() {
 		FakeClient c = doorway(Blocks.IRON_DOOR);
 
-		// 鐵門手開不了(BlockSetType.canOpenByHand 是 false)：當成牆，不去按它；沒有任務時導航照預設准挖路，
-		// 改成挖開門旁邊的石牆(徒手挖石頭很慢，60 tick 內還沒挖穿)，人還在牆的西邊
-		assertEquals(List.of("t26 start_break 2, 65, -1"), c.sent);
+		// 鐵門手開不了(BlockSetType.canOpenByHand 是 false)：當成牆，不去按它；沒有鎬子也不徒手鑿石牆，人留在牆的西邊
+		assertTrue(c.sent.isEmpty(), c.sent.toString());
 		assertFalse(c.clientBlock(new BlockPos(2, 64, 0)).getValue(DoorBlock.OPEN));
 		assertTrue(c.player.getX() < 2, "x=" + c.player.getX());
 	}

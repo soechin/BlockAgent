@@ -105,14 +105,14 @@ class ActionLogSummaryTest {
 		assertFalse(is.contains("SIGN_SECRET"), is);
 
 		String dryRun = """
-			DRY_RUN design=wall method=baritone existing=2 buildable=10 blocked=1
+			DRY_RUN design=wall method=nav existing=2 buildable=10 blocked=1
 			work place=10
 			layer y=64 existing=2 buildable=10 occupied=1
 			missing=cobblestone:4
 			- 5,64,5 block=oak_planks why=protected
 			next_offset=32""";
 		String ds = ActionLogSummary.formatToolCall("build_wall", true, dryRun, null, null, null);
-		assertTrue(ds.contains("DRY_RUN design=wall method=baritone existing=2 buildable=10 blocked=1"), ds);
+		assertTrue(ds.contains("DRY_RUN design=wall method=nav existing=2 buildable=10 blocked=1"), ds);
 		assertTrue(ds.contains("work place=10 missing=cobblestone:4 truncated=true next_offset=32"), ds);
 	}
 

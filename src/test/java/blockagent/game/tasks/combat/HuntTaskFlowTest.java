@@ -162,10 +162,9 @@ class HuntTaskFlowTest {
 
 		f.h.ticks(60);
 
-		// 玩家的包圍盒半寬 0.3，貼到牆(x=3)就停。打獵不限制導航挖路，導航從頭部那一格開始挖牆；鐵劍挖石頭不是對的工具，
-		// 每 tick 1 / 1.5 / 100，要 150 下，這段時間內挖不開，隔著牆也沒有出手
+		// 玩家的包圍盒半寬 0.3，貼到牆(x=3)就停；沒有鎬子不會拿鐵劍硬鑿石牆，隔著牆也沒有出手
 		assertTrue(f.c.player.getX() <= 2.7 + 1e-6, "x=" + f.c.player.getX());
-		assertEquals(List.of("t18 start_break 3, 65, 0"), f.c.sent, "隔著牆搆不到");
+		assertTrue(f.c.sent.isEmpty(), "隔著牆搆不到：" + f.c.sent);
 	}
 
 	@Test

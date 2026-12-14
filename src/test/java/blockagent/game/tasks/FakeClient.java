@@ -60,7 +60,7 @@ import static blockagent.game.tasks.Blank.set;
  * <li>走路：測試指定幾個 tick 後到哪裡({@link #walkArrives})，或每格幾個 tick({@link #ticksPerBlock})沿路線逐格走到走得到的達標格裡離玩家最近的那一格
  *     (會上一格台階、往下跳最多 3 格，一路腳下要有東西踩，遇到關著、手開得了的門或柵欄門先開，正式的導航也會；鐵門當成牆)。
  *     走到一半地板被挖掉就照重力掉下去，落地後重新找路。不挖不墊就走不到時，照任務的路徑規則與規矩挖穿擋路的方塊
- *     (換上最快的工具、照原版的進度挖)、用快捷列的墊腳方塊原地墊高(Baritone 預設的 {@code acceptableThrowawayItems})；還是沒有達標格就跟找不到路一樣，導航馬上停下(見 {@code FakeRoutes.playerRoute})。
+ *     (換上最快的工具、照原版的進度挖)、用快捷列的墊腳方塊原地墊高({@code Nav.SCAFFOLD_ITEMS})；還是沒有達標格就跟找不到路一樣，導航馬上停下(以正式尋路器 {@code RouteSearch} 算路)。
  *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也可由測試指定。</li>
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})。客戶端與伺服器各一份畫面，
  *     伺服器另有一份背包：點格子照原版在客戶端先套用，狀態編號過期的點擊到了伺服器整包重送，伺服器可以不接受({@link #bounceClicks})；
@@ -410,11 +410,6 @@ public final class FakeClient {
 	/** 伺服器挖掉這種方塊時掉什麼；沒設定的掉方塊自己的物品。 */
 	public void drops(Block block, Item item, int count) {
 		blocks.drops(block, item, count);
-	}
-
-	/** 供外部導航測試接上自己的 {@code nav.placing}，讓替身標記尋路墊腳。 */
-	public void navPlacing(java.util.function.Predicate<BlockPos> predicate) {
-		blocks.navPlacing(predicate);
 	}
 
 	/** 在這一格放一個箱子，回傳它的 27 格內容(伺服器那份)。對它按右鍵，伺服器收到時開畫面；{@link #refuse} 的箱子打不開。 */

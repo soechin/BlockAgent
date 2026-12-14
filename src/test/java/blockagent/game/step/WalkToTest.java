@@ -2,6 +2,7 @@ package blockagent.game.step;
 
 import blockagent.core.body.Claims;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.game.nav.FakeNav;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Walk;
@@ -94,32 +95,24 @@ class WalkToTest {
 	}
 
 	@Test
-	void recoveredNavigationStartsANewIdleWindow() {
+	void failedOutcomeIsRecordedAndFailsImmediately() {
 		FakeHost host = new FakeHost();
 		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);
 		walk.tick(null);
-		for (int gap = 0; gap < 2; gap++) {
-			host.nav.busy = false;
-			for (int i = 0; i < WalkTo.IDLE_LIMIT_TICKS; i++) assertTrue(walk.tick(null).pending());
-			host.nav.busy = true;
-			assertTrue(walk.tick(null).pending());
-		}
+		NavOutcome fail = new NavOutcome(1, NavOutcome.Reason.NO_PATH, "pathfinder", 50, 1, null, null, 0, 0, 0, "blocked");
+		host.nav.outcome = fail;
+		host.nav.busy = false;
+		assertSame(UNREACHABLE, walk.tick(null));
+		assertEquals(fail, walk.failure());
 	}
 
 	@Test
-	void idlePathingBecomesUnreachable() {
+	void stoppedPathingBecomesUnreachableImmediately() {
 		FakeHost host = new FakeHost();
 		WalkTo walk = new WalkTo(host, TARGET, _ -> false, _ -> UNREACHABLE);
 		walk.tick(null);
 		host.nav.busy = false;
-		Outcome o = Outcome.PENDING;
-		int idle = 0;
-		while (o.pending()) {
-			o = walk.tick(null);
-			idle++;
-		}
-		assertSame(UNREACHABLE, o);
-		assertTrue(idle > WalkTo.IDLE_LIMIT_TICKS, "尋路停下後要等滿期限才判定到不了");
+		assertSame(UNREACHABLE, walk.tick(null), "導航停下且未抵達時應立即判定到不了，不再空等");
 	}
 
 	@Test

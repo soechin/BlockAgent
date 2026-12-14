@@ -18,6 +18,7 @@ import blockagent.game.act.PlaceBlock;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.act.Facing;
 import blockagent.game.nav.Goals;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.step.Step;
@@ -514,8 +515,8 @@ final class BlueprintPlacer {
 	}
 
 	private boolean ensureScaffoldReady(Minecraft mc) {
-		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, kit.nav.scaffoldItems());
-		if (Inv.hotbarOrOffhand(mc.player, kit.nav.scaffoldItems()) != null) return true;
+		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, Nav.SCAFFOLD_ITEMS);
+		if (Inv.hotbarOrOffhand(mc.player, Nav.SCAFFOLD_ITEMS) != null) return true;
 		// 先宣告要墊腳(導航的要求跟著准許放方塊)再補墊腳方塊，同時保護藍圖還需要的建材
 		usingScaffoldPath = true;
 		Map<Item, Integer> needed = remainingItemNeeds(mc.level);

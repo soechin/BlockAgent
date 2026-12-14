@@ -67,9 +67,8 @@ flowchart TD
 
 | 執行緒 | 做什麼 | 與別的執行緒怎麼交接 |
 |---|---|---|
-| Minecraft client thread | 遊戲狀態與每 tick 的決策 | — |
+| Minecraft client thread | 遊戲狀態、尋路搜尋與每 tick 的決策 | — |
 | MCP HTTP thread | 解析工具參數 | 操作遊戲狀態一律經 `ClientThread.call(...)` 轉到 client thread，逾時 5 秒 |
-| 尋路背景執行緒(Baritone) | 算路線 | 只透過 `Nav.policy()` 讀一份 `PathPolicy`(§4.7)；另外 `ToolSetMixin` 估挖掘速度時讀背包 |
 
 背景執行緒會讀的欄位怎麼寫，見 [DEV_RULES.md](DEV_RULES.md) §3。
 
@@ -102,7 +101,6 @@ flowchart TD
 - 只能往下引用；同層互不引用，共用的東西下放一層。任務的領域套件(`game/tasks/build`、`combat`、`entity`、`gather`、`move`、`station`)可以引用任務基底套件 `game/tasks`，領域之間不互相引用。
 - `core` 不引用 Minecraft 的類別，全部以 JUnit 驗證。
 - `mixin` 的 `*Accessor`、`*Invoker` 與 `Config` 是葉節點，任何層都可引用；其他 Mixin 只引用別人、不被引用。
-- `baritone.*` 只出現在 `game/nav/baritone` 與 Baritone Mixin。
 - 層級表在 `LayeringTest`，新增套件要先登記；還沒消掉的回頭引用記在 `layering-baseline.json`，只能變少([DEV_RULES.md](DEV_RULES.md) §4)。
 
 **兩個領域都要用的東西放哪裡**：純規則與數值放 `core`；讀世界的判斷放 `game/scan`；規矩放 `RuleGuard`；共用的流程寫成 `game/step` 的步驟或放 `game/tasks`；開工前的編排(檢查、建立任務、組回覆)放 `game/tools`。
@@ -193,14 +191,12 @@ flowchart TD
 
 ### 4.7 導航
 
-- **走去哪裡**用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給自己那一個 `game/nav/Walk`：反射、戰鬥用 `kit.walks.open()` 開一個，任務用 `walk()`。`to` 設目標，`toward` 設目標並節流重算，`active` 問自己設的目標還在不在走，`halt` 放掉。別人設的目標問不到也停不掉。任務的步驟用 `WalkTo`、`WalkToEntity`。
+- **走去哪裡**用 `core/nav/Goal` 描述(有遊戲座標時用 `game/nav/Goals` 建)，交給自己那一個 `game/nav/Walk`：反射、戰鬥用 `kit.walks.open()` 開一個，任務用 `walk()`。`to` 設目標，`toward` 設目標並節流重算，`active` 問自己設的目標還在不在走，`outcome` 取這一趟的結案結果(`NavOutcome`)，`halt` 放掉。別人設的目標問不到也停不掉。任務的步驟用 `WalkTo`(導航停下或回報失敗即結案)、`WalkToEntity`。
 - **停下之後自己按鍵走位**的地方每個 tick 都再 `halt` 一次：導航當下那一步不能安全中斷時(人在半空、被擠動)會走完那一步才停。
-- **走路時准不准挖、放、衝刺、摔多高**是 `core/nav/PathRules`，只能由任務在 `Task.declare()` 的 `path(...)` 宣告(供給器照任務當下的狀態算)；反射只有 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)。不直接改 Baritone 的設定。
-- **算路時要避開什麼**是 `game/nav/PathPolicy`：`Agent.pathPolicy` 把走路的要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份，導航每次出發前與每 tick 結尾自己換上最新的，任務與反射改了要求不用通知它。AI 沒在執行時它是 null，導航與 Mixin 都不介入。
-- **尋路執行緒讀到的東西**：`PathPolicy` 裡的清單與對照表不可變。`breaks`(`RuleGuard.canPathBreak`)與 `noScaffold` 兩個判斷會在尋路執行緒被呼叫：任務標的格子由合成當下那一份 `WorkSite` 回答，不讀任務的欄位，也不呼叫 `TaskPolicy` 的判斷式；`breaks` 另外讀所有權帳本(執行緒安全)與目前世界的傳送門框。
-- **引擎**：導航介面是 `game/nav/Nav`(`kit.nav`)，需要導航多回答一件事時加在介面上。Baritone 的實作(`BaritoneNav`)、目標轉換與強制設定(`BaritoneNav.sync`)只在 `game/nav/baritone`；其他地方不引用 `baritone.*`(測試守住)，也不直接呼叫 `kit.nav.go`、`stop`、`busy`。不分是誰的 `Walks.release`、`Walks.any` 只給換人接手與停下一切的進入點用。尋路必守的限制見 [SPEC.md](SPEC.md) §1。
-- **自寫引擎**(`-Dblockagent.nav=own`，預設是 Baritone)：搜尋、動作規則與成本在 `core/nav`，不引用 Minecraft；格子分類(`CellClassifier`)、每次搜尋的視窗(`NavWindow`)、執行器(`OwnNav` 與各動作的驅動)、失敗傾印(`NavTrace`)在 `game/nav`。
-  - 站位算在哪一格只有一個定義：`Cell.lowFloor`(半磚、地毯這類低地板，站位是它自己那一格)與 `Cell.floorBelowFeet`(其餘可站的方塊，站位是它上面那一格)。`ActionRules.standSurfaceY`、`OwnNav.feet` 與驅動用的 `NavWindow.liveStandSurfaceY` 都照它，不另寫高度門檻。
+- **走路時准不准挖、放、衝刺、摔多高**是 `core/nav/PathRules`，只能由任務在 `Task.declare()` 的 `path(...)` 宣告(供給器照任務當下的狀態算)；反射只有 `Reflexes.Kind.walksOnly`(自衛、撤退只用走的)。
+- **算路時要避開什麼**是 `game/nav/PathPolicy`：`Agent.pathPolicy` 把走路的要求、禁墊腳格、可拆規則、避怪圈、灼傷邊緣與龍息雲合成一份不可變快照，導航每次出發前與每 tick 結尾自己換上最新的，任務與反射改了要求不用通知它。AI 沒在執行時它是 null，導航不介入。
+- **介面與實作**：導航介面是 `game/nav/Nav`(`kit.nav`)，狀態統一以 `Nav.state()` 回傳 `Nav.State(Activity, NavOutcome)`，墊腳方塊清單統一在 `Nav.SCAFFOLD_ITEMS`。不分是誰的 `Walks.release`、`Walks.any` 只給換人接手與停下一切的進入點用；其他地方不直接呼叫 `kit.nav.go`、`stop`。搜尋、動作規則與成本在 `core/nav`，不引用 Minecraft；格子分類(`CellClassifier`)、每次搜尋的視窗(`NavWindow`)、執行器(`OwnNav` 與各動作的驅動)、失敗傾印(`NavTrace`)在 `game/nav`。尋路必守的限制見 [SPEC.md](SPEC.md) §1。
+  - 站位算在哪一格只有一個定義：`Cell.lowFloor`(半磚、地毯這類低地板，站位是它自己那一格)與 `Cell.floorBelowFeet`(其餘可站的方塊，站位是它上面那一格)。`ActionRules.standSurfaceY`、`OwnNav.feet`、`NavWindow.isLowFloor` 與驅動用的 `NavWindow.liveStandSurfaceY` 都照它，不另寫高度門檻。
   - 到了沒有問 `ActionRules.reaches`：站在低地板上時，目標寫的是低地板那格或它上面那格都算。
   - 成本與估計值的常數在 `NavCosts`，搜尋預算與繞路上限在 `SearchConfig`，各動作的逾時與類別在 `MoveKind`。
   - 算路的入口是 `RouteSearch`，`OwnNav` 與傾印重播(`SearchDump.Snapshot.replay`)都走它。它在正向的兩階段搜尋(`Pathfinder`)之外，照固定順序排進沿障礙物的搜尋、目標端反查(`ReverseProbe`)、「修整或繞路」的比較與先安全靠近，各有自己的節點額度；額度的常數與量法寫在 `RouteSearch`。`Pathfinder.find` 只做正向搜尋，留給離線對照。
@@ -208,7 +204,7 @@ flowchart TD
   - 無路的結論分三種：缺驅動(`MISSING_DRIVER`)、缺材料(`MISSING_MATERIALS`)、兩者都不是(`NO_PATH`)。分辨前兩種的診斷搜尋沒查完時回報 `NO_PATH` 並帶 `SearchResult.undiagnosed`，失敗訊息與 `nav_search` 紀錄都會寫出來。`nav_search` 的 `wait` 是那次搜尋算了幾個 tick。
   - 第二階段(開闢新通道)先照下界版的估計值找一小段，沒找到才換成施工估計(`ConstructionEstimate`)；倍數與節點數的常數在 `Pathfinder`。
   - 政策(`PathPolicy`)裡的危險只經 `NavWindow` 進搜尋：落腳格的成本倍數 `dangerOf`、龍息擋住的移動 `breathBlocked`、部分路徑能不能停 `partialStopAllowed`。走路途中由 `OwnNav.upcomingHazard` 每個 tick 用同一組函式重查前方路段。
-  - 執行器驅動集中在 `OwnNav.defaultDrivers()`：移動與木門/柵欄門(`WalkDrivers`)、游泳與攀爬(`WaterClimbDrivers`)、只挖不放的挖掘(`DigDrivers`：`DIG_HORIZONTAL`、`DIG_DESCEND`、`DIG_DOWN`、`DIG_ASCEND`、`SHAVE_AND_STEP`)。挖掘透過 `BreakBlock` 在 `Moves.asNavAim` 下指定座標與面出手，不讀準星，送出後經 `OwnershipTracker.confirmBlockUpdate` 等伺服器結算並核對通道清空才踏入；被拒絕或逾時無回送就以執行受阻結案，沙礫下落回填則重挖。`CellClassifier` 對需要對應工具才有掉落的方塊，背包沒有對應工具時不視為可開挖。
+  - 執行器驅動集中在 `OwnNav.defaultDrivers()`：移動與木門/柵欄門(`WalkDrivers`)、游泳與攀爬(`WaterClimbDrivers`)、只挖不放的挖掘(`DigDrivers`：`DIG_HORIZONTAL`、`DIG_DESCEND`、`DIG_DOWN`、`DIG_ASCEND`、`SHAVE_AND_STEP`)、放方塊(`PlaceDrivers`：`PILLAR_UP`、`STEP_PILLAR_TO_LEDGE`、`BRIDGE`、`FILL_GAP_AND_CROSS`)、有開關的鐵門(`IronDoorDriver`：`PASS_IRON_DOOR`)。挖掘與放置分別透過 `BreakBlock`、`PlaceBlock` 在 `Moves.asNavAim` 下指定座標與面出手，不讀準星，等伺服器確認後才踏入；非藍圖規劃格的墊腳透過 `PlaceBlock.asPathScaffold()` 標記，由 `OwnershipTracker` 記成尋路墊腳。`CellClassifier` 對需要對應工具才有掉落且徒手耗時超過 60 tick 的方塊，背包沒有對應工具時不視為可開挖。
 
 ### 4.8 地形、生存與卡住
 

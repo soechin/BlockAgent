@@ -65,7 +65,7 @@ public final class OwnershipLedger {
 		return o == null ? null : o.blockId();
 	}
 
-	/** 此格是否為 Baritone 尋路墊腳放置的方塊(尋路遇阻時仍可拆掉，正式建造方塊則禁拆)。 */
+	/** 此格是否為尋路墊腳放置的方塊(尋路遇阻時仍可拆掉，正式建造方塊則禁拆)。 */
 	public synchronized boolean isPathScaffold(String dim, long pos) {
 		Map<Long, Owned> m = ownedBlocks.get(dim);
 		Owned o = m == null ? null : m.get(pos);

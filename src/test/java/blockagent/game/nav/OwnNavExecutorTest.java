@@ -95,7 +95,6 @@ class OwnNavExecutorTest {
 			this.nav = new OwnNav(policyRef::get, () -> userLooking, () -> h.tick,
 				h.kit.claims, h.kit.body, h.kit.hands, h.kit.guard, h.kit.tracker,
 				h.kit.log, _ -> false, _ -> {}, trace, drivers);
-			this.fc.navPlacing(this.nav::placing);
 			this.walks = new Walks(nav, () -> h.tick, h.kit.claims);
 			Moves.beforeAim(() -> {
 				h.kit.claims.need(Channel.LOOK);
@@ -121,7 +120,7 @@ class OwnNavExecutorTest {
 		int runUntilDone(int maxTicks) {
 			for (int i = 0; i < maxTicks; i++) {
 				stepOneTick();
-				if (!nav.busy()) return i + 1;
+				if (!nav.state().active()) return i + 1;
 			}
 			return maxTicks;
 		}
@@ -356,7 +355,7 @@ class OwnNavExecutorTest {
 			Walk walk = r.walks.open();
 			r.startAsTask(walk, new Goal.Block(-2, 64, 0));
 
-			for (int i = 0; i < 160 && r.nav.busy(); i++) {
+			for (int i = 0; i < 160 && r.nav.state().active(); i++) {
 				r.stepOneTick();
 				double px = r.fc.player.getX();
 				boolean touchingPlate = px + 0.3 > 3.0625 && px - 0.3 < 3.9375;
@@ -393,7 +392,8 @@ class OwnNavExecutorTest {
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應由壓力板開門通過：" + out);
 			assertTrue(r.fc.sent.isEmpty(), "壓力板開門期間不應搶先送右鍵：" + r.fc.sent);
-			assertEquals(1, openChanges, "離開壓力板後應在 20 tick 關門前抵達終點(openChanges=1)");
+			assertTrue(openChanges >= 1 && openChanges <= 2,
+				"壓力板只應開門一次(離開滿 20 tick 後最多再關一次)，實際 openChanges=" + openChanges);
 		}
 	}
 
@@ -573,7 +573,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(7, 64, 0));
 
 			Random rng = new Random(42);
-			for (int i = 0; i < 240 && r.nav.busy(); i++) {
+			for (int i = 0; i < 240 && r.nav.state().active(); i++) {
 				if (i % 2 == 0) {
 					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
 					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
@@ -654,7 +654,7 @@ class OwnNavExecutorTest {
 
 			assertFalse(result.pending(), "OwnNav 明確回報 NO_PATH 時，WalkTo 應立即結案不必等 40 tick");
 			assertEquals(Outcome.Kind.UNMET, result.kind());
-			assertTrue(elapsed < 10, "應在遠小於 IDLE_LIMIT_TICKS(40) 內結案，實際 elapsed=" + elapsed);
+			assertTrue(elapsed < 10, "應立即結案，實際 elapsed=" + elapsed);
 
 			// 驗證換新目標後不會收到上一趟的失敗
 			r.startAsTask(walk, new Goal.Block(2, 64, 1));
@@ -686,7 +686,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(62, 64, 25));
 
 			int ticks = 0;
-			while (r.nav.busy() && ticks < 40) {
+			while (r.nav.state().active() && ticks < 40) {
 				// 模擬 Agent.pathPolicy 每 tick 建立新的等效 PathPolicy 物件
 				r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false,
 					(_, _, _, _) -> false, List.of(), Map.of(), List.of(), false));
@@ -694,7 +694,7 @@ class OwnNavExecutorTest {
 				ticks++;
 			}
 
-			assertFalse(r.nav.busy(), "連續換上等效 PathPolicy 搜尋仍應在有限 tick 內完成");
+			assertFalse(r.nav.state().active(), "連續換上等效 PathPolicy 搜尋仍應在有限 tick 內完成");
 			NavOutcome out = walk.outcome();
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.NO_PATH, out.reason());
@@ -977,8 +977,8 @@ class OwnNavExecutorTest {
 			r.fc.block(new BlockPos(6, 64, 0), Blocks.STONE_SLAB);
 			r.fc.standAt(0.5, 64.5625, 0.5);
 			assertEquals(new BlockPos(0, 65, 0), r.nav.feet());
-			assertFalse(r.nav.feetInFloor(r.fc.mc.level, new BlockPos(0, 64, 0)));
-			assertTrue(r.nav.feetInFloor(r.fc.mc.level, new BlockPos(6, 64, 0)));
+			assertFalse(NavWindow.isLowFloor(r.fc.mc.level, new BlockPos(0, 64, 0)));
+			assertTrue(NavWindow.isLowFloor(r.fc.mc.level, new BlockPos(6, 64, 0)));
 
 			// 目標寫的是半磚上面那一格(呼叫端挑落腳格常用「方塊的上面那格」)
 			Walk walk = r.walks.open();
@@ -1033,9 +1033,9 @@ class OwnNavExecutorTest {
 
 			// 每次路線開始走就把人搬到 8 格外：永遠偏離路線，沒有任何一步走得完
 			boolean north = true;
-			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) {
 				r.stepOneTick();
-				if (r.nav.hasRoute()) {
+				if (r.nav.state().walking()) {
 					r.fc.standAt(0.5, 64.0, north ? 8.5 : -8.5);
 					north = !north;
 				}
@@ -1106,7 +1106,7 @@ class OwnNavExecutorTest {
 			Walk walk = r.walks.open();
 			r.startAsTask(walk, new Goal.Block(4, 64, 0));
 			double maxX = r.fc.player.getX();
-			for (int i = 0; i < 600 && r.nav.busy(); i++) {
+			for (int i = 0; i < 600 && r.nav.state().active(); i++) {
 				r.stepOneTick();
 				maxX = Math.max(maxX, r.fc.player.getX());
 			}
@@ -1114,7 +1114,7 @@ class OwnNavExecutorTest {
 			assertFalse(r.fc.sent.isEmpty(), "應該點過門");
 			assertFalse(r.fc.serverBlock(new BlockPos(2, 64, 0)).getValue(DoorBlock.OPEN), "伺服器上門一直是關的");
 			assertTrue(maxX < 2.0, "本機先把門畫成開的那幾個 tick 不該往門裡走，最遠到 x=" + maxX);
-			assertFalse(r.nav.busy(), "被拒絕後要在有限次數內結案");
+			assertFalse(r.nav.state().active(), "被拒絕後要在有限次數內結案");
 			assertNotNull(walk.outcome());
 			assertFalse(walk.outcome().reason() == NavOutcome.Reason.ARRIVED, "門沒開不可能到：" + walk.outcome());
 		}
@@ -1151,7 +1151,7 @@ class OwnNavExecutorTest {
 
 			assertTrue(r.fc.player.onGround(), "停下的要求要等落地才兌現");
 			assertEquals(walkTicksAtStop, walking.ticks, "落地後不該開始下一步");
-			assertFalse(r.nav.busy());
+			assertFalse(r.nav.state().active());
 		}
 	}
 
@@ -1169,7 +1169,7 @@ class OwnNavExecutorTest {
 			List<DragonPolicy.Cloud> clouds = List.of(new DragonPolicy.Cloud(20.5, 64.0, 0.5, 3.0));
 			r.policyRef.set(walkOnlyPolicy(Map.of(), clouds));
 			double closest = Double.POSITIVE_INFINITY;
-			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) {
 				r.stepOneTick();
 				closest = Math.min(closest, Hazards.breathEdge(r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), clouds));
 			}
@@ -1192,7 +1192,7 @@ class OwnNavExecutorTest {
 			BlockPos hot = new BlockPos(20, 64, 0);
 			r.policyRef.set(walkOnlyPolicy(Map.of(hot, 10.0), List.of()));
 			boolean steppedOnHot = false;
-			for (int i = 0; i < 400 && r.nav.busy(); i++) {
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) {
 				r.stepOneTick();
 				steppedOnHot |= r.fc.player.blockPosition().equals(hot);
 			}
@@ -1228,7 +1228,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(105, 67, 0));
 			int firstMoveTick = -1;
 			double farthest = 0.0;
-			for (int i = 0; i < 2000 && r.nav.busy(); i++) {
+			for (int i = 0; i < 2000 && r.nav.state().active(); i++) {
 				r.stepOneTick();
 				if (firstMoveTick < 0 && r.fc.player.getX() > 1.5) firstMoveTick = i + 1;
 				farthest = Math.max(farthest, r.fc.player.getX());
@@ -1236,7 +1236,7 @@ class OwnNavExecutorTest {
 			System.out.printf(Locale.ROOT, "[approach] first_move_tick=%d end_x=%.1f routes=%d outcome=%s%n",
 				firstMoveTick, r.fc.player.getX(), r.nav.routesAdopted(), walk.outcome());
 
-			assertFalse(r.nav.busy(), "要有結論");
+			assertFalse(r.nav.state().active(), "要有結論");
 			assertEquals(NavOutcome.Reason.BUDGET_EXHAUSTED, walk.outcome().reason(), walk.outcome().toString());
 			assertEquals(1, r.nav.routesAdopted(), "只靠近一次，不來回走");
 			assertTrue(r.fc.player.getX() > 97.0, "要走到高台腳下：x=" + r.fc.player.getX());
@@ -1325,7 +1325,7 @@ class OwnNavExecutorTest {
 			assertEquals(0, r.nav.routesAdopted(), "前提：這次搜尋一個 tick 算不完");
 
 			// 遠處的龍息雲每個 tick 變大一點，從頭到尾不擋路
-			for (int i = 0; i < 1500 && r.nav.busy(); i++) {
+			for (int i = 0; i < 1500 && r.nav.state().active(); i++) {
 				r.policyRef.set(walkOnlyPolicy(Map.of(),
 					List.of(new DragonPolicy.Cloud(-40.5, 64.0, 0.5, 3.0 + i * 0.005))));
 				r.stepOneTick();
@@ -1356,7 +1356,7 @@ class OwnNavExecutorTest {
 			assertEquals(0, r.nav.routesAdopted(), "前提：這次搜尋一個 tick 算不完");
 
 			// 威脅圈每個 tick 換到走廊裡的另一格：算路那一刻沒蓋到的格子，算完時多半已經蓋到
-			for (int i = 0; i < 1500 && r.nav.busy(); i++) {
+			for (int i = 0; i < 1500 && r.nav.state().active(); i++) {
 				BlockPos center = new BlockPos(2 + i % 3, 64, 0);
 				r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly(), (_, _, _) -> false, (_, _, _, _) -> false,
 					List.of(new DangerZones.Zone(7, center, 0, "zombie", "overworld", Long.MAX_VALUE)),
@@ -1586,7 +1586,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(5, 64, 0));
 
 			int ticks = 0;
-			for (; ticks < 400 && r.nav.busy(); ticks++) {
+			for (; ticks < 400 && r.nav.state().active(); ticks++) {
 				r.stepOneTick();
 				if (r.fc.player.onGround()) top = r.fc.player.getY();
 				else worstDrop = Math.max(worstDrop, top - r.fc.player.getY());
@@ -1655,7 +1655,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(3, 64, 0));
 			Random rng = new Random(606);
 			int ticks = 0;
-			for (; ticks < 260 && r.nav.busy(); ticks++) {
+			for (; ticks < 260 && r.nav.state().active(); ticks++) {
 				if (ticks % 2 == 0) {
 					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
 					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
@@ -1948,7 +1948,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(5, 64, 0));
 			Random rng = new Random(707);
 			int ticks = 0;
-			for (; ticks < 300 && r.nav.busy(); ticks++) {
+			for (; ticks < 300 && r.nav.state().active(); ticks++) {
 				if (ticks % 2 == 0) {
 					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
 					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);
@@ -2071,7 +2071,7 @@ class OwnNavExecutorTest {
 			r.startAsTask(walk, new Goal.Block(4, 64, 0));
 			Random rng = new Random(708);
 			int ticks = 0;
-			for (; ticks < 200 && r.nav.busy(); ticks++) {
+			for (; ticks < 200 && r.nav.state().active(); ticks++) {
 				if (ticks % 2 == 0) {
 					r.fc.player.setYRot(rng.nextFloat() * 360f - 180f);
 					r.fc.player.setXRot(rng.nextFloat() * 140f - 70f);

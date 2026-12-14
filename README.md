@@ -14,7 +14,6 @@ AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)�
 
 - Minecraft Java 26.3、Java 25
 - Fabric Loader 0.20.1 以上、Fabric API `0.166.2+26.3`
-- Baritone `baritone-unoptimized-fabric-1.20.0.jar`([官方 release](https://github.com/cabaletta/baritone/releases/tag/v1.20.0)；必須使用 unoptimized 版)
 - Claude Code 2.1.331 或 codex-cli 0.172.0(其他版本啟動時會警告)
 
 ## 建置與安裝
@@ -23,7 +22,7 @@ AI 啟動時會帶上提示詞 [prompts/how-to-play.md](prompts/how-to-play.md)�
 ./gradlew build
 ```
 
-把 `build/libs/blockagent-<版本>.jar`(版本號為建置時的日期與時間，例如 `blockagent-2026.11.22-1853.jar`)、Fabric API、Baritone 三個 jar 放進 `.minecraft/mods/`。
+把 `build/libs/blockagent-<版本>.jar`(版本號為建置時的日期與時間，例如 `blockagent-2026.11.22-1853.jar`)與 Fabric API 兩個 jar 放進 `.minecraft/mods/`。
 
 ## 使用
 

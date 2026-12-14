@@ -254,9 +254,9 @@ final class CombatEvasion {
 				return;
 			}
 		}
-		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給 Baritone 繞過去；
-		// 一旦交給 Baritone 接近，在安全且走位無防禦需求前維持由 Baritone 走完，不因岸邊微調的 close_in 立刻中斷
-		boolean keepApproach = Approach.shouldKeepBaritoneApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
+		// 一步一步走不近(目標站在高一格、中間有坑或淺水)，而且近戰怪暫時打不到自己：交給導航繞過去；
+		// 一旦交給導航接近，在安全且走位無防禦需求前維持由導航走完，不因岸邊微調的 close_in 立刻中斷
+		boolean keepApproach = Approach.shouldKeepNavApproach(owner.isApproaching(), owner.walking(), owner.inReach(mc),
 			meleeIn, Busy.GUARD_TWICE, plan.step() != null, plan.why());
 		if (keepApproach || (plan.step() == null && !owner.inReach(mc) && owner.noCloserTicks() >= StuckPolicy.IDLE_CONFIRM_TICKS
 			&& owner.incoming().meleeClearFor(Busy.GUARD_TWICE))) {

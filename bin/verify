@@ -27,7 +27,7 @@ GROUPS = {
     "game/tasks/entity": ENTITY, "game/tasks/gather": GATHER, "game/tasks/build": BUILD,
     "game/build": "@build", "game/tasks/station": "@inventory", "core/items": "@inventory @mine",
     "game/tasks/move": MOVE,
-    "game/nav": "@nav", "game/nav/baritone": "@nav", "core/nav": "@nav",
+    "game/nav": "@nav", "core/nav": "@nav",
     "game/reflex": "@reflex @combat", "core/reflex": "@reflex @combat",
     "game/combat": "@combat @reflex", "core/combat": "@combat @reflex", "game/tasks/combat": "@combat end_portal",
     "core/entity": "@herd @livestock barter_piglin @farm",

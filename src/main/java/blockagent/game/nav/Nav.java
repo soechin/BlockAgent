@@ -5,7 +5,7 @@ import blockagent.core.nav.NavOutcome;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.level.Level;
+import net.minecraft.world.item.Items;
 
 import java.util.List;
 
@@ -20,23 +20,47 @@ public interface Nav {
 	 */
 	int TALL_CLIMB_BLOCKS = 5;
 
+	/** 導航可拿來墊腳與搭橋的常見便宜方塊清單(唯讀)。 */
+	List<Item> SCAFFOLD_ITEMS = List.of(
+		Items.DIRT, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.NETHERRACK, Items.STONE,
+		Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.SANDSTONE, Items.END_STONE
+	);
+
+	/** 導航目前的運作狀態。 */
+	enum Activity {
+		IDLE,
+		SEARCHING,
+		WALKING
+	}
+
+	/** 導航的當下狀態與最近一趟的結案原因。 */
+	record State(Activity activity, NavOutcome outcome) {
+		public static final State IDLE = new State(Activity.IDLE, null);
+
+		/** 有目標還沒放掉，或正在照路徑走。 */
+		public boolean active() {
+			return activity != Activity.IDLE;
+		}
+
+		/** 正在分次推進搜尋、尚未踏出下一步(算路期間人站著，不應被脫困反射判成停滯)。 */
+		public boolean searching() {
+			return activity == Activity.SEARCHING;
+		}
+
+		/** 正在照一條算好的路徑走。 */
+		public boolean walking() {
+			return activity == Activity.WALKING;
+		}
+	}
+
 	/** 往 {@code goal} 走；已經有目標就換成這個。 */
 	void go(Goal goal);
 
 	/** 停下來、放掉目標，並放開導航按著的鍵。 */
 	void stop();
 
-	/** 有目標還沒放掉，或正在照路徑走。 */
-	boolean busy();
-
-	/** 有目標還沒放掉(到了或確定到不了會自己放掉)。 */
-	boolean hasGoal();
-
-	/** {@link #busy} 之外，已經算好路或正在背景算路也算。 */
-	boolean planning();
-
-	/** 正在照一條算好的路徑走。 */
-	boolean hasRoute();
+	/** 導航當下的狀態與最近一趟結案結果。 */
+	State state();
 
 	/** 正在走的這條路徑的終點；沒有路徑回 null。 */
 	BlockPos routeEnd();
@@ -59,23 +83,11 @@ public interface Nav {
 	/** 導航認定腳在哪一格(薄地板、半磚上與 {@code player.blockPosition()} 可能差一格)。 */
 	BlockPos feet();
 
-	/** 站在 {@code floor} 這格地板上時，導航是不是認定腳就在地板這格(地毯、床這類薄地板)。 */
-	boolean feetInFloor(Level level, BlockPos floor);
-
-	/** 導航現在正自己按右鍵墊腳，而且 {@code pos} 不是任務預計要蓋的格子。 */
-	boolean placing(BlockPos pos);
-
-	/** 導航可以拿來墊腳的物品(唯讀)。 */
-	List<Item> scaffoldItems();
-
 	/**
 	 * 換上最新的一份 {@link PathPolicy} 並照它設定自己。每次 {@link #go} 之前導航自己會做；
 	 * {@code Agent} 另外在每個 tick 結尾、進世界與工作階段改變時呼叫。任務與反射改了要求不用自己呼叫。
 	 */
 	void sync();
-
-	/** 現在套用的那一份；AI 沒在執行時是 null。尋路執行緒也會讀。 */
-	PathPolicy policy();
 
 	/**
 	 * 走路時鏡頭跟著前進方向；使用者用滑鼠看別的地方時傳 true，導航只改移動方向、不動鏡頭。
@@ -88,16 +100,6 @@ public interface Nav {
 
 	/** 每個 client tick 推進一次搜尋與執行；若任務身分的這一步遭反射搶佔通道，不出手並回傳 true 由上層暫停任務。 */
 	default boolean tick(Minecraft mc) {
-		return false;
-	}
-
-	/** 最近一趟導航的結案結果與原因；還在進行中、被外部取消或引擎不提供明確原因(Baritone)時回 null。 */
-	default NavOutcome lastOutcome() {
-		return null;
-	}
-
-	/** 正在分次推進搜尋、尚未踏出下一步(算路期間人站著，不應被脫困反射判成停滯)。 */
-	default boolean isSearching() {
 		return false;
 	}
 }

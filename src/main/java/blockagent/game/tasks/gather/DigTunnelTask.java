@@ -65,9 +65,9 @@ public final class DigTunnelTask extends Task {
 	private static final int DIRECT_ENTER_TICKS = 40;
 	/**
 	 * 導航最多走 6 秒，到不了就停下，改回直接往前頂。照走路每 tick 約 0.22 格({@code Survival.WALK_SPEED})夠走 26 格，
-	 * 下一格就在面前，這是留給繞路、挖開擋路的方塊與算路的。離線量測({@code DigTunnelTaskFlowTest}，替身沒有 Baritone 算路的時間)：
+	 * 下一格就在面前，這是留給繞路、挖開擋路的方塊與算路的。離線量測({@code DigTunnelTaskFlowTest})：
 	 * 規劃後掉進頭部那格的礫石，導航挖開(18 tick)再走進去共 22 tick。遊戲裡(dig_tunnel_gravel_after_planning，礫石規劃後落進腳下那格，
-	 * 真的 Baritone 算路、鑽石鎬挖開再走進去)原速 5 次 25–29 tick、10 倍速 10 次 24–29 tick，沒有一次到期；期限約是最久的 4 倍，
+	 * 實測算路、鑽石鎬挖開再走進去)原速 5 次 25–29 tick、10 倍速 10 次 24–29 tick，沒有一次到期；期限約是最久的 4 倍，
 	 * 和 {@link #DIRECT_ENTER_TICKS} 一樣，留給要繞路或挖較硬方塊的情形，不調。
 	 */
 	private static final int NAV_ENTER_TICKS = 120;

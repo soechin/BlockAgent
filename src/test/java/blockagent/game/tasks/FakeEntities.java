@@ -149,7 +149,7 @@ final class FakeEntities {
 	 * (javap 26.3 {@code MoveControl.tick} 把速度同時設成 {@code speed} 與前進量；殭屍 0.23 約 0.114 格，被食物吸引的羊 0.23 × 1.1 約 0.138 格)。
 	 */
 	void walkToward(Entity mob, Vec3 to, double step) {
-		List<Vec3> route = c.routes.route(mob, to, false);
+		List<Vec3> route = c.routes.route(mob, to);
 		if (route == null) return;
 		Vec3 stop = route.get(0);
 		Vec3 gap = new Vec3(stop.x - mob.getX(), 0, stop.z - mob.getZ());
@@ -229,7 +229,7 @@ final class FakeEntities {
 			int dx = random.nextInt(2 * PANIC_RANGE + 1) - PANIC_RANGE, dz = random.nextInt(2 * PANIC_RANGE + 1) - PANIC_RANGE;
 			BlockPos cell = mob.blockPosition().offset(dx, 0, dz);
 			Vec3 to = Vec3.atBottomCenterOf(cell);
-			if (c.blocks.serverBlock(cell.below()).isAir() || !c.routes.fits(mob, to) || c.routes.route(mob, to, false) == null) continue;
+			if (c.blocks.serverBlock(cell.below()).isAir() || !c.routes.fits(mob, to) || c.routes.route(mob, to) == null) continue;
 			return to;
 		}
 		return null;

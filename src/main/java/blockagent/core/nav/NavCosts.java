@@ -67,23 +67,17 @@ public final class NavCosts {
 
 	/** 走過需手開木門或柵欄門的額外開門時間(實測/設計取捨：瞄準、點擊與伺服器同步約 6 tick)。 */
 	public static final double WOOD_DOOR_OPEN_EXTRA_TICKS = 6.0;
-	/** 走過需觸發壓力板/按鈕/拉桿的鐵門額外成本(沿用 {@code IronDoorSupport} 兩半格合計 +6 tick，再加對準開關取 8 tick)。 */
+	/** 走過需觸發壓力板/按鈕/拉桿的鐵門額外成本(設計取捨：進出兩格 + 對準開關取 8 tick)。 */
 	public static final double IRON_DOOR_SWITCH_EXTRA_TICKS = 8.0;
 
 	/** 尋路預設最大無水安全摔落高度(原版 26.3 {@code Attributes.SAFE_FALL_DISTANCE = 3.0}：掉 3 格不扣血)。 */
 	public static final int DEFAULT_MAX_FALL = 3;
 
-	/**
-	 * 破塊額外加價(沿用 Baritone 現行設定 {@code BaritoneNav.BLOCK_BREAK_ADDITIONAL_PENALTY = 65.0}，
-	 * 約等同平走 14 格、衝刺 18 格)。
-	 */
+	/** 破塊額外加價(實測調校值 65 tick，約等同平走 14 格、衝刺 18 格，讓尋路優先繞門而不破牆)。 */
 	public static final double BREAK_PENALTY_TICKS = 65.0;
-	/**
-	 * 放置墊腳方塊額外加價(沿用 Baritone 現行設定 {@code BaritoneNav.BLOCK_PLACEMENT_PENALTY = 68.0}，
-	 * 略高於破塊 3 tick，確保無路時自然取捨)。
-	 */
+	/** 放置墊腳方塊額外加價(實測調校值 68 tick，略高於破塊 3 tick，確保無路時自然取捨)。 */
 	public static final double PLACE_PENALTY_TICKS = 68.0;
-	/** {@code PathRules.cheapScaffold} 啟用時的放置加價(沿用 Baritone 預設 {@code blockPlacementPenalty = 20.0})。 */
+	/** {@code PathRules.cheapScaffold} 啟用時的放置加價(實測調校值 20 tick，供高處攀升縮短搜尋)。 */
 	public static final double CHEAP_PLACE_PENALTY_TICKS = 20.0;
 	/** 放置動作本身的操作與確認開銷(設計取捨：選槽、對準、右鍵、等伺服器確認約 6 tick)。 */
 	public static final double PLACE_ACTION_TICKS = 6.0;

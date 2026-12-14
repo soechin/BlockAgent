@@ -299,8 +299,8 @@ class SmeltTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" furnaces=1 per_furnace=\"3,64,0 furnace other raw_iron:8 coal:1 ready_in=80s\" skipped=\"20,64,0 unreachable\" "),
 			done.text());
-		assertEquals(List.of("t43 use raw_iron on 3, 64, 0 west", "t49 click slot 30 button 0 PICKUP", "t49 click slot 0 button 0 PICKUP",
-			"t49 click slot 31 button 0 PICKUP", "t49 click slot 1 button 1 PICKUP", "t49 click slot 31 button 0 PICKUP", "t55 close"), k.c.sent);
+		assertEquals(List.of("t3 use raw_iron on 3, 64, 0 west", "t9 click slot 30 button 0 PICKUP", "t9 click slot 0 button 0 PICKUP",
+			"t9 click slot 31 button 0 PICKUP", "t9 click slot 1 button 1 PICKUP", "t9 click slot 31 button 0 PICKUP", "t15 close"), k.c.sent);
 	}
 
 	/** 石地上一座熔爐，玩家站在西邊三格。 */

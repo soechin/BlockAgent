@@ -8,6 +8,7 @@ import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.FillCommands;
 import blockagent.game.build.BuildPreflight;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.scan.AreaInspection;
 import blockagent.game.scan.Crops;
@@ -710,7 +711,7 @@ final class WorldTools {
 		if (check.commands()) {
 			return a.tasks.start(new CommandBuildTask(a.kit, mc.level, name, what, block, check.previous()), replace, summary.raw(skipped).toString());
 		}
-		String scaffolds = Creative.scaffoldPlan(mc, a.kit.nav.scaffoldItems());
+		String scaffolds = Creative.scaffoldPlan(mc, Nav.SCAFFOLD_ITEMS);
 		return a.tasks.start(new BuildTask(a.kit, name, what, design.bounds().min(), design.bounds().max(),
 			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());

@@ -2,6 +2,7 @@ package blockagent.game.tools;
 
 
 import blockagent.game.build.BuildPreflight;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.BuildTarget;
 import blockagent.game.build.Houses;
 import blockagent.game.world.Creative;
@@ -520,7 +521,7 @@ public final class Blueprints {
 				.onComplete("built", done)
 			: new BuildTask(agent.kit, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
-		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, agent.kit.nav.scaffoldItems());
+		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, Nav.SCAFFOLD_ITEMS);
 		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
 	}
 

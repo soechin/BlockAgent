@@ -4,7 +4,6 @@ import blockagent.core.StuckPolicy;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.game.scan.BurnEdges;
 import blockagent.game.Inv;
-import blockagent.game.nav.OwnNav;
 import blockagent.game.tasks.Task;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -2339,7 +2338,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		boolean navUsed = false;
 		boolean ended = false;
 		for (int t = 0; t < 400 && !ended; t++) {
-			navUsed |= k.ctx.computeOnClient(mc -> k.agent().nav.busy());
+			navUsed |= k.ctx.computeOnClient(mc -> k.agent().nav.state().active());
 			ended = !k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask());
 			k.ctx.waitTick();
 		}
@@ -2572,18 +2571,13 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(100, mc -> mc.level.getFluidState(dip.east(2)).is(FluidTags.WATER)), "水窪尚未形成");
 		assertGotoFrom(k, dip, dip.east(5).above());
 
-		// 屋內積水留在原有範圍外；Baritone 無法從水流尋路故走原失敗，自寫尋路器直接原生游出抵達。
+		// 屋內積水也能原生從水流游出抵達
 		k.setBlock(source.above(3), Blocks.STONE.defaultBlockState());
 		teleport(k, source);
 		check(k.waitUntil(20, mc -> !mc.level.canSeeSky(source.above())), "測試起點應被遮蔽");
 		var covered = k.ai.call(k.ctx, "goto", gotoArgs(destination, 15));
-		if (k.agent().nav instanceof OwnNav) {
-			check(covered.ok() && covered.text().contains("task_done: task=goto") && k.myPos().equals(destination),
-				"有屋頂的起點自寫尋路器應原生游出抵達：" + covered.text());
-		} else {
-			check(covered.text().contains("code=PATH_BLOCKED") && !covered.text().contains("could not reach dry ground"),
-				"有屋頂的起點沿用正常尋路：" + covered.text());
-		}
+		check(covered.ok() && covered.text().contains("task_done: task=goto") && k.myPos().equals(destination),
+			"有屋頂的起點應原生游出抵達：" + covered.text());
 		System.out.println("[ok] 室外淺水可從水源中央、水流中與較高的岸上岸，停止後放開按鍵");
 	}
 
@@ -2623,7 +2617,6 @@ public class TaskGameTest implements FabricClientGameTest {
 				}
 			}
 		});
-		boolean isOwn = k.agent().nav instanceof OwnNav;
 		try {
 			// 1) 原路能退：水道下沉 1 格(y-1)、兩側 3 格高石壁(y..y+2)，乾燥起點 c 不被水溢流沖離；順流靠近後以 PATH_BLOCKED 結案，再逆流游回起點
 			k.onServer(s -> {
@@ -2645,15 +2638,13 @@ public class TaskGameTest implements FabricClientGameTest {
 			String r1 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
 			check(!r1.contains("task_done:") && r1.contains("code=PATH_BLOCKED"),
 				"水流原路能退不應誤報抵達且應回報 PATH_BLOCKED：" + r1);
-			if (isOwn) {
-				String log1 = since(k, m1);
-				check(log1.contains("source=approach"), "原路能退應進入先安全靠近：" + log1);
-				check(k.myPos().getX() >= c.getX() + 5,
-					"原路能退應順水流靠近目標：停在 " + k.myPos() + "，紀錄：" + log1);
-				String back1 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(c, 20)), 20);
-				check(back1.contains("task_done: task=goto") && k.myPos().distManhattan(c) <= 1,
-					"停在水道後應能原路游回起點：" + back1 + "，位置：" + k.myPos());
-			}
+			String log1 = since(k, m1);
+			check(log1.contains("source=approach"), "原路能退應進入先安全靠近：" + log1);
+			check(k.myPos().getX() >= c.getX() + 5,
+				"原路能退應順水流靠近目標：停在 " + k.myPos() + "，紀錄：" + log1);
+			String back1 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(c, 20)), 20);
+			check(back1.contains("task_done: task=goto") && k.myPos().distManhattan(c) <= 1,
+				"停在水道後應能原路游回起點：" + back1 + "，位置：" + k.myPos());
 
 			// 2) 須繞回：站在半磚高台(頂高 y+1.5)往東下到水道(y)，高台底座擋住西端不溢水；直接游不回高台，南側留 1 格高石岸與步道繞回
 			k.onServer(s -> {
@@ -2684,16 +2675,14 @@ public class TaskGameTest implements FabricClientGameTest {
 			String r2 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
 			check(!r2.contains("task_done:") && r2.contains("code=PATH_BLOCKED"),
 				"水流須繞回不應誤報抵達且應回報 PATH_BLOCKED：" + r2);
-			if (isOwn) {
-				String log2 = since(k, m2);
-				check(log2.contains("return_nodes="), "須繞回應經回程搜尋確認：" + log2);
-				check(k.myPos().getX() >= c.getX() + 5 && k.myPos().getY() == c.getY(),
-					"確認有路繞回後應下水靠近目標：停在 " + k.myPos() + "，紀錄：" + log2);
-				String back2 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(ledgeStart, 25)), 25);
-				check(back2.contains("task_done: task=goto") && k.myPos().getY() == ledgeStart.getY()
-					&& k.myPos().distManhattan(ledgeStart) <= 1,
-					"停在水道後應能從南側步道繞回半磚高台：" + back2 + "，位置：" + k.myPos());
-			}
+			String log2 = since(k, m2);
+			check(log2.contains("return_nodes="), "須繞回應經回程搜尋確認：" + log2);
+			check(k.myPos().getX() >= c.getX() + 5 && k.myPos().getY() == c.getY(),
+				"確認有路繞回後應下水靠近目標：停在 " + k.myPos() + "，紀錄：" + log2);
+			String back2 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(ledgeStart, 25)), 25);
+			check(back2.contains("task_done: task=goto") && k.myPos().getY() == ledgeStart.getY()
+				&& k.myPos().distManhattan(ledgeStart) <= 1,
+				"停在水道後應能從南側步道繞回半磚高台：" + back2 + "，位置：" + k.myPos());
 
 			// 3) 無法確認回程：封掉南側繞回通道，下到水流或平地後完全上不回半磚高台，必須留在高台上不落水
 			k.onServer(s -> {
@@ -2710,12 +2699,10 @@ public class TaskGameTest implements FabricClientGameTest {
 			String r3 = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(target, 25)), 25);
 			check(!r3.contains("task_done:") && r3.contains("code=PATH_BLOCKED"),
 				"無法確認回程不應誤報抵達且應回報 PATH_BLOCKED：" + r3);
-			if (isOwn) {
-				String log3 = since(k, m3);
-				check(log3.contains("return_nodes="), "無法確認回程應嘗試找過回程：" + log3);
-				check(k.myPos().getY() >= c.getY() + 1 && k.myPos().getX() <= c.getX(),
-					"無法確認回程時必須留在高台上、不可下進水流：停在 " + k.myPos() + "，紀錄：" + log3);
-			}
+			String log3 = since(k, m3);
+			check(log3.contains("return_nodes="), "無法確認回程應嘗試找過回程：" + log3);
+			check(k.myPos().getY() >= c.getY() + 1 && k.myPos().getX() <= c.getX(),
+				"無法確認回程時必須留在高台上、不可下進水流：停在 " + k.myPos() + "，紀錄：" + log3);
 			System.out.println("[ok] 水流安全靠近(原路能退、須繞回、無法確認回程)");
 		} finally {
 			k.onServer(s -> {

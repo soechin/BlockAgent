@@ -56,11 +56,12 @@ public final class ActionRules {
 		int maxFall = rules.maxFall() > 0 ? rules.maxFall() : NavCosts.DEFAULT_MAX_FALL;
 		boolean sprint = rules.sprints();
 		double flatTick = NavCosts.flatOneBlockTicks(sprint);
-		boolean inWater = feet.isWater();
+		Cell head = grid.cell(x, y + 1, z);
 		boolean onClimb = feet.isClimbable();
 		double startSurfaceY = standSurfaceY(grid, x, y, z);
 		boolean originallyStanding = !Double.isNaN(startSurfaceY);
 		boolean standingSolid = originallyStanding || arrivedOnSolid;
+		boolean inWater = feet.isWater() || (originallyStanding && head.isKnown() && head.isWater());
 
 		// 1. 攀爬(梯子/藤蔓)
 		if (onClimb) {
@@ -684,7 +685,10 @@ public final class ActionRules {
 			rej.unloaded++;
 			return;
 		}
-		if (!nf.isWater() || nf.hasCollision() || nh.hasCollision()) return;
+		boolean dropIntoSeafloorPocket = nx == x && nz == z && ny == y - 1
+			&& nf.passable() && !nf.isLava() && nh.isWater()
+			&& grid.cell(nx, ny - 1, nz).floorBelowFeet();
+		if ((!nf.isWater() && !dropIntoSeafloorPocket) || nf.hasCollision() || nh.hasCollision()) return;
 		if (nf.isHarmful() || nh.isHarmful() || nh.isLava() || portalBlocked(nf, rules) || portalBlocked(nh, rules)) {
 			rej.danger++;
 			return;

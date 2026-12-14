@@ -261,16 +261,14 @@ public final class Hazards {
 	public static final String CACTUS = "cactus";
 
 	/**
-	 * 碰到才傷人的方塊裡，Baritone 尋路沒擋的(baritone-unoptimized-fabric 1.20.0 javap MovementHelper：
-	 * canWalkThroughBlockState 對甜莓叢、細雪回 NO；avoidWalkingInto 擋岩漿塊(allowWalkOnMagmaBlocks 預設 false)、仙人掌、甜莓叢、火)：
-	 * 凋零玫瑰、點著的營火。
+	 * 碰到才傷人的方塊裡，需要對周圍相鄰格也提高尋路避讓成本的種類：凋零玫瑰、點著的營火。
 	 */
 	public static final Set<String> PATH_UNGUARDED = Set.of("wither_rose", "campfire", "soul_campfire");
 
 	/**
 	 * 尋路成本用：腳在 (x,y,z) 時，腳或頭那層的周圍 8 格(含自己、斜角)有 {@link #PATH_UNGUARDED}，或前後左右有仙人掌。
-	 * 只算那一格不夠：Baritone 繞過一排凋零玫瑰的排尾時切角，腳在旁邊那格、身體(寬 0.6)擦進玫瑰那格就被凋零(遊戲測試 contact_path)，
-	 * 跟岩漿、火一樣要算到相鄰 1 格。仙人掌照 {@link #contactTouches}：Baritone 只擋走進仙人掌那格，不擋貼著走。
+	 * 只算那一格不夠：繞過一排凋零玫瑰的排尾時切角，腳在旁邊那格、身體(寬 0.6)擦進玫瑰那格就被凋零(遊戲測試 contact_path)，
+	 * 跟岩漿、火一樣要算到相鄰 1 格。仙人掌照 {@link #contactTouches}：貼著相鄰 4 格走也需提高避讓成本。
 	 */
 	public static boolean pathContact(Blocks b, int x, int y, int z) {
 		for (int dy = 0; dy <= 1; dy++) {
@@ -541,7 +539,7 @@ public final class Hazards {
 
 	// ---- 尋路成本 ----
 
-	/** 不能走的成本，和 Baritone {@code ActionCosts.COST_INF} 同值(baritone-api-fabric 1.20.0 javap：1000000.0)。 */
+	/** 不能走的成本上限(設計取捨：遠大於任何合法路徑成本 1,000,000)。 */
 	public static final double COST_INF = 1_000_000;
 	/** 會燒的方塊旁邊的落腳格成本倍數：有離遠一點的路就走那條，只有貼著才過得去時才貼著。 */
 	public static final double BURN_COST = 10;
@@ -550,7 +548,7 @@ public final class Hazards {
 	 * 走到一格落腳格的成本倍數。
 	 *
 	 * @param burning  這格碰到岩漿或火({@link #burnTouches})：×10。地獄到處是岩漿，完全禁止會讓很多路走不通
-	 * @param contact  碰到 Baritone 沒擋的碰到才傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌旁)：跟岩漿、火一樣 ×10
+	 * @param contact  碰到需對相鄰格提高避讓成本的傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌旁)：跟岩漿、火一樣 ×10
 	 */
 	public static double pathCost(boolean burning, boolean contact) {
 		return burning || contact ? BURN_COST : 1;

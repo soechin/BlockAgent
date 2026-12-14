@@ -3,7 +3,6 @@ package blockagent.testkit;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.SearchConfig;
 import blockagent.game.ChatGateway;
-import blockagent.game.nav.OwnNav;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
@@ -510,21 +509,17 @@ public class RulesGameTest implements FabricClientGameTest {
 			// 預設 wait_sec=30：多半已經把結果接在回應後面，沒有的話再等事件
 			if (!text.contains("task_failed:")) text += "\n" + k.eventsUntil("task_failed:", 60);
 			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED"), "礦被別人的牆包住時應以被擋住(PATH_BLOCKED)結束：" + text);
-			if (k.agent().nav instanceof OwnNav own) {
-				NavOutcome outcome = own.lastOutcome();
-				String logText = TestKit.since(k, logMark);
-				check(outcome != null, "own 模式下應留下尋路結案結果：" + logText);
-				check("pathfinder".equals(outcome.decidedBy()),
-					"own 模式下應由尋路器判定無路(decided_by=pathfinder)，實際：" + outcome.summary());
-				check(outcome.reason() == NavOutcome.Reason.NO_PATH,
-					"own 模式下尋路器應回報 NO_PATH，不該是預算耗盡或其他失敗：" + outcome.summary());
-				check(outcome.expandedNodes() <= SearchConfig.DEFAULT_TOTAL_BUDGET,
-					"own 模式下展開節點應在預算內：" + outcome.summary());
-				check(!logText.contains("unstuck_start"), "不應由脫困反射中斷：" + logText);
-				System.out.println("[nav] mine_respects_friend_wall " + outcome.summary());
-			} else {
-				System.out.println("[nav] mine_respects_friend_wall decided_by=" + (text.contains("unreachable") ? "pathfinder" : "reflex"));
-			}
+			NavOutcome outcome = k.agent().nav.state().outcome();
+			String logText = TestKit.since(k, logMark);
+			check(outcome != null, "應留下尋路結案結果：" + logText);
+			check("pathfinder".equals(outcome.decidedBy()),
+				"應由尋路器判定無路(decided_by=pathfinder)，實際：" + outcome.summary());
+			check(outcome.reason() == NavOutcome.Reason.NO_PATH,
+				"尋路器應回報 NO_PATH，不該是預算耗盡或其他失敗：" + outcome.summary());
+			check(outcome.expandedNodes() <= SearchConfig.DEFAULT_TOTAL_BUDGET,
+				"展開節點應在預算內：" + outcome.summary());
+			check(!logText.contains("unstuck_start"), "不應由脫困反射中斷：" + logText);
+			System.out.println("[nav] mine_respects_friend_wall " + outcome.summary());
 		} else {
 			check(text.contains("PATH_BLOCKED"), "開工前就拒絕時也要是「被別人的方塊擋住」(PATH_BLOCKED)，不是別的原因：" + text);
 		}
@@ -538,7 +533,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(ore).is(Blocks.GOLD_ORE)), "牆裡的金礦應該還在");
 		int gold = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, st -> st.is(net.minecraft.world.item.Items.RAW_GOLD) || st.is(net.minecraft.world.item.Items.GOLD_ORE)));
 		check(gold == 0, "不該採到牆裡的金礦，背包卻有 " + gold + " 個");
-		System.out.println("[ok] Baritone 挖礦被朋友的牆擋下，木板完好：" + text.lines().filter(l -> l.contains("task_failed") || l.startsWith("ERR")).findFirst().orElse(text));
+		System.out.println("[ok] 挖礦被朋友的牆擋下，木板完好：" + text.lines().filter(l -> l.contains("task_failed") || l.startsWith("ERR")).findFirst().orElse(text));
 	}
 
 	/**
@@ -787,7 +782,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		// (b) 說話後模組沒有自動做任何事
 		k.ctx.waitTicks(20);
 		check(TestKit.ACTIONS.get() == before, "朋友說話後模組送出了 " + (TestKit.ACTIONS.get() - before) + " 個操作");
-		check(!k.ctx.computeOnClient(mc -> k.agent().nav.busy()), "Baritone 不應該啟動");
+		check(!k.ctx.computeOnClient(mc -> k.agent().nav.state().active()), "導航不應該啟動");
 		check(!k.agent().tasks.hasActiveTask(), "不應該有任務");
 
 		// (c) 三種私訊都不會進到事件佇列或聊天紀錄

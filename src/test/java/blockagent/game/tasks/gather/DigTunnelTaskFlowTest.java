@@ -93,8 +93,8 @@ class DigTunnelTaskFlowTest {
 	}
 
 	/**
-	 * 同上，但擋住的是別人放的方塊：導航照規矩不拆，找不到路就停下，{@code WalkTo} 再等 40 tick 判定到不了；
-	 * 再直接往前頂 40 tick，人在地上不必等落地({@code LANDING_TICKS} 用 0)，第 120 tick 以 {@code PATH_BLOCKED} 結案。
+	 * 同上，但擋住的是別人放的方塊：導航照規矩不拆，找不到路就停下，{@code WalkTo} 立即判定到不了；
+	 * 再直接往前頂 40 tick，人在地上不必等落地({@code LANDING_TICKS} 用 0)，第 80 tick 以 {@code PATH_BLOCKED} 結案。
 	 */
 	@Test
 	void aBlockSomeoneElsePutInTheOpenedCellEndsTheStepAfterTheNavigationGivesUp() {
@@ -111,10 +111,10 @@ class DigTunnelTaskFlowTest {
 		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
 		assertEquals(1, m.h.nav.started);
 		assertTrue(m.c.sent.isEmpty(), "別人的方塊不挖：" + m.c.sent);
-		assertEquals(120, m.h.tick);
+		assertEquals(80, m.h.tick);
 	}
 
-	/** 同上，往前頂的最後一 tick(第 119 tick)人跳了起來：礦道只有 2 格高，頭撞到頂，第 122 tick 落地，等落地用了 2 tick 才結案。 */
+	/** 同上，往前頂的最後一 tick(第 79 tick)人跳了起來：礦道只有 2 格高，頭撞到頂，第 82 tick 落地，等落地用了 2 tick 才結案。 */
 	@Test
 	void aJumpInTheTunnelAsThePushEndsIsWaitedOutBeforeGivingUp() {
 		Mine m = new Mine();
@@ -125,10 +125,10 @@ class DigTunnelTaskFlowTest {
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
 		assertTrue(m.c.player.onGround());
-		assertEquals(122, m.h.tick, "跳起來的那 3 tick 裡有 2 tick 落在等落地這一段");
+		assertEquals(82, m.h.tick, "跳起來的那 3 tick 裡有 2 tick 落在等落地這一段");
 	}
 
-	/** 同上，但人頭上還有 2 格空間：整個跳躍 12 tick，第 131 tick 落地才結案，等落地用了 11 tick，在 {@code LANDING_TICKS}(20)內。 */
+	/** 同上，但人頭上還有 2 格空間：整個跳躍 12 tick，第 91 tick 落地才結案，等落地用了 11 tick，在 {@code LANDING_TICKS}(20)內。 */
 	@Test
 	void aFullJumpAsThePushEndsIsWaitedOutBeforeGivingUp() {
 		Mine m = new Mine();
@@ -141,7 +141,7 @@ class DigTunnelTaskFlowTest {
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().contains("| could not step into 1,64,0 "), done.text());
 		assertTrue(m.c.player.onGround());
-		assertEquals(131, m.h.tick);
+		assertEquals(91, m.h.tick);
 	}
 
 	/** 別人在挖開的下一格放了方塊(導航放棄、再往前頂 40 tick)，頂到最後一 tick 時玩家起跳。 */
@@ -151,7 +151,7 @@ class DigTunnelTaskFlowTest {
 		m.h.tick();
 		m.c.serverSets(new BlockPos(1, 65, 0), Blocks.COBBLESTONE.defaultBlockState());
 		m.c.eachTick(() -> {
-			if (m.h.tick == 119) m.c.player.jumpFromGround();
+			if (m.h.tick == 79) m.c.player.jumpFromGround();
 		});
 	}
 

@@ -10,6 +10,7 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Streak;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.nav.Goals;
+import blockagent.game.nav.Nav;
 import blockagent.game.scan.Reach;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.PlaceBlock;
@@ -150,7 +151,7 @@ public final class CrystalTask extends Task {
 	private static Plan plan(Kit a, Minecraft mc, EndCrystal crystal) {
 		LocalPlayer p = mc.player;
 		Level level = mc.level;
-		Item block = coverItem(p, a.nav.scaffoldItems());
+		Item block = coverItem(p, Nav.SCAFFOLD_ITEMS);
 		BlockPos k = crystal.blockPosition();
 		List<CrystalCover.Cell> stances = new ArrayList<>();
 		CrystalCover.Cell from = cell(p.blockPosition());
@@ -330,7 +331,7 @@ public final class CrystalTask extends Task {
 					covered = true;
 					return Outcome.OK;
 				}
-				Item block = coverItem(p, kit.nav.scaffoldItems());
+				Item block = coverItem(p, Nav.SCAFFOLD_ITEMS);
 				if (block == null) {
 					return Outcome.unmet(ErrorCode.MISSING_MATERIALS, "ran out of blocks to put between you and the crystal")
 						.hint("bring throwaway blocks (e.g. cobblestone)");

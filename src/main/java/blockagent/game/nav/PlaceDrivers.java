@@ -41,6 +41,8 @@ final class PlaceDrivers {
 	private static final double BRIDGE_EDGE_OFFSET = 0.34;
 	/** 搭橋準備放方塊時離邊緣目標點的水平容差(格)。 */
 	private static final double BRIDGE_EDGE_TOL = 0.26;
+	/** 搭橋站上新方塊後的收斂水平容差(格；須小於 {@code BlueprintPlanner.REACH_MARGIN = 0.25} 並確保穩站格心)。 */
+	private static final double BRIDGE_ARRIVAL = 0.15;
 	/** 墊高完成後判定穩站於目標高度的 Y 容差(格)。 */
 	private static final double PILLAR_LAND_Y_SLACK = 0.08;
 	/** 頭頂方塊挖除後遭遇落沙/礫石回填的重挖上限(同 DigDrivers)。 */
@@ -58,20 +60,16 @@ final class PlaceDrivers {
 		return map;
 	}
 
-	/** 尋路可拿來墊腳與搭橋的方塊(與 {@link OwnNav#SCAFFOLD_ITEMS} 共用同一份表)。 */
+	/** 尋路可拿來墊腳與搭橋的方塊(與 {@link Nav#SCAFFOLD_ITEMS} 共用同一份表)。 */
 	static boolean isScaffold(ItemStack stack) {
-		return !stack.isEmpty() && OwnNav.SCAFFOLD_ITEMS.contains(stack.getItem());
+		return !stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem());
 	}
 
-	private static boolean stepPlacesAt(PathStep step, BlockPos pos) {
-		if (pos == null) return false;
-		for (PathStep.BlockChange ch : step.changes()) {
-			if (ch.kind() == PathStep.BlockChange.ChangeKind.PLACE
-				&& ch.x() == pos.getX() && ch.y() == pos.getY() && ch.z() == pos.getZ()) {
-				return true;
-			}
-		}
-		return false;
+	private static PlaceBlock newScaffoldPlace(StepDriver.Context ctx, BlockPos spot, BlockPos support, Direction face) {
+		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+			.against(support, face)
+			.unlessAlready(st -> NavWindow.liveCell(ctx.mc().level, spot).solidSupport());
+		return ctx.isPlannedCell(spot) ? pb : pb.asPathScaffold();
 	}
 
 	private static PathStep.BlockChange firstChange(PathStep step, PathStep.BlockChange.ChangeKind kind) {
@@ -128,11 +126,6 @@ final class PlaceDrivers {
 			if (breakConfirm != null || placing != null) return false;
 			LocalPlayer p = ctx.mc().player;
 			return p == null || p.onGround();
-		}
-
-		@Override
-		public boolean placing(Context ctx, PathStep step, BlockPos pos) {
-			return stepPlacesAt(step, pos);
 		}
 
 		@Override
@@ -193,7 +186,7 @@ final class PlaceDrivers {
 				double cx = step.toX() + 0.5;
 				double cz = step.toZ() + 0.5;
 				double hDist = Math.hypot(cx - p.getX(), cz - p.getZ());
-				if (p.onGround() && p.getY() >= step.toY() - PILLAR_LAND_Y_SLACK && hDist <= WalkDrivers.TIGHT_ARRIVAL + 0.15) {
+				if (p.onGround() && p.getY() >= step.toY() - PILLAR_LAND_Y_SLACK && hDist <= PILLAR_CENTER_TOL) {
 					return StepOutcome.DONE;
 				}
 				if (hDist > PILLAR_CENTER_TOL) {
@@ -295,9 +288,7 @@ final class PlaceDrivers {
 
 			// 若先前送出的放置還在等確認，直接接回來等
 			if (ctx.tracker().pendingPlacement(spot) != null) {
-				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
-					.against(support, Direction.UP)
-					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				placing = newScaffoldPlace(ctx, spot, support, Direction.UP);
 				return pollPlace(ctx, spot);
 			}
 
@@ -327,9 +318,7 @@ final class PlaceDrivers {
 				if (PlaceBlock.entityBlocksPlacement(mc, spot, sample)) {
 					return StepOutcome.entityBlocked("entity_blocking_pillar");
 				}
-				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
-					.against(support, Direction.UP)
-					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				placing = newScaffoldPlace(ctx, spot, support, Direction.UP);
 				return pollPlace(ctx, spot);
 			}
 			return StepOutcome.running("pillar_rising");
@@ -380,11 +369,6 @@ final class PlaceDrivers {
 		}
 
 		@Override
-		public boolean placing(Context ctx, PathStep step, BlockPos pos) {
-			return stepPlacesAt(step, pos);
-		}
-
-		@Override
 		public void begin(Context ctx, PathStep step) {
 			clearState();
 		}
@@ -428,7 +412,8 @@ final class PlaceDrivers {
 			double tz = step.toZ() + 0.5;
 			double destY = WalkDrivers.expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
-			if (hDist <= WalkDrivers.TIGHT_ARRIVAL && Math.abs(p.getY() - destY) <= WalkDrivers.ARRIVAL_Y_TOL && p.onGround()) {
+			if (hDist <= BRIDGE_ARRIVAL && Math.abs(p.getY() - destY) <= WalkDrivers.ARRIVAL_Y_TOL
+				&& p.onGround() && !p.isCrouching()) {
 				return StepOutcome.DONE;
 			}
 			// 走過去之前再次確保橋格仍在(避免剛確認完立刻被外力挖走)
@@ -437,7 +422,11 @@ final class PlaceDrivers {
 				ctx.body().standStill();
 				return StepOutcome.replan("bridge_block_vanished");
 			}
-			WalkDrivers.steerHorizontal(ctx, tx, tz, false);
+			if (hDist <= BRIDGE_ARRIVAL) {
+				ctx.body().standStill();
+			} else {
+				WalkDrivers.steerHorizontal(ctx, tx, tz, false);
+			}
 			return StepOutcome.running("bridge_cross");
 		}
 
@@ -447,9 +436,7 @@ final class PlaceDrivers {
 			ctx.body().press(Body.Key.SNEAK);
 
 			if (ctx.tracker().pendingPlacement(spot) != null) {
-				placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
-					.against(support, face)
-					.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+				placing = newScaffoldPlace(ctx, spot, support, face);
 				return pollPlace(ctx, spot);
 			}
 
@@ -484,9 +471,7 @@ final class PlaceDrivers {
 				return StepOutcome.entityBlocked("entity_blocking_bridge");
 			}
 
-			placing = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
-				.against(support, face)
-				.unlessAlready(st -> NavWindow.liveCell(mc.level, spot).solidSupport());
+			placing = newScaffoldPlace(ctx, spot, support, face);
 			return pollPlace(ctx, spot);
 		}
 

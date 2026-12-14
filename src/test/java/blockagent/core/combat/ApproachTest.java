@@ -49,16 +49,16 @@ class ApproachTest {
 	}
 
 	@Test
-	void keepBaritoneApproachUntilInReachOrDefensiveFootworkNeeded() {
-		// 還沒進攻擊距離、安全且走位只有 close_in 或 hold_ground：不中斷正在走的 Baritone
-		assertTrue(Approach.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "close_in"));
-		assertTrue(Approach.shouldKeepBaritoneApproach(true, true, false, 20, 12, false, "hold_ground"));
+	void keepNavApproachUntilInReachOrDefensiveFootworkNeeded() {
+		// 還沒進攻擊距離、安全且走位只有 close_in 或 hold_ground：不中斷正在走的導航
+		assertTrue(Approach.shouldKeepNavApproach(true, true, false, 20, 12, true, "close_in"));
+		assertTrue(Approach.shouldKeepNavApproach(true, true, false, 20, 12, false, "hold_ground"));
 		// 已有防禦性走位需求(閃箭、退離危險、拉開距離)、進攻擊距離或安全餘裕不足：立刻交回走位
-		assertFalse(Approach.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "keep_distance"));
-		assertFalse(Approach.shouldKeepBaritoneApproach(true, true, false, 20, 12, true, "step_off_hazard"));
-		assertFalse(Approach.shouldKeepBaritoneApproach(true, true, true, 20, 12, true, "close_in"));
-		assertFalse(Approach.shouldKeepBaritoneApproach(true, true, false, 10, 12, true, "close_in"));
-		assertFalse(Approach.shouldKeepBaritoneApproach(true, false, false, 20, 12, true, "close_in"));
+		assertFalse(Approach.shouldKeepNavApproach(true, true, false, 20, 12, true, "keep_distance"));
+		assertFalse(Approach.shouldKeepNavApproach(true, true, false, 20, 12, true, "step_off_hazard"));
+		assertFalse(Approach.shouldKeepNavApproach(true, true, true, 20, 12, true, "close_in"));
+		assertFalse(Approach.shouldKeepNavApproach(true, true, false, 10, 12, true, "close_in"));
+		assertFalse(Approach.shouldKeepNavApproach(true, false, false, 20, 12, true, "close_in"));
 	}
 
 	@Test
