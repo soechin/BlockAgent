@@ -187,6 +187,7 @@ class FakeWorld extends ClientLevel {
 	/** 沒列在 {@link #unloaded} 的區塊都算載入了，內容照佈置的方塊；沒載入的照原版 {@code ClientChunkCache.getChunk}：要建就給空區塊，不建回 null。 */
 	static class Chunks extends ClientChunkCache {
 		FakeWorld world;
+		Map<Long, Column> cache;
 
 		Chunks() {
 			super(null, 0);
@@ -204,6 +205,10 @@ class FakeWorld extends ClientLevel {
 
 		/** 一柱區塊；沒載入的那柱每格讀到的是 {@code VOID_AIR}(世界的 {@code getBlockState} 決定)，當成原版的空區塊。 */
 		private LevelChunk column(int x, int z) {
+			if (cache == null) cache = new java.util.HashMap<>();
+			long key = net.minecraft.world.level.ChunkPos.pack(x, z);
+			Column existing = cache.get(key);
+			if (existing != null) return existing;
 			Column column = blank(Column.class);
 			column.world = world;
 			column.cornerX = x << 4;
@@ -215,6 +220,7 @@ class FakeWorld extends ClientLevel {
 				part.corner = new BlockPos(x << 4, world.getMinY() + (i << 4), z << 4);
 				column.parts[i] = part;
 			}
+			cache.put(key, column);
 			return column;
 		}
 	}
@@ -231,9 +237,19 @@ class FakeWorld extends ClientLevel {
 		 */
 		@Override
 		public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+			int wx = cornerX + (x & 15), wz = cornerZ + (z & 15);
+			var pred = type.isOpaque();
 			int top = world.getMinY() - 1;
-			for (BlockPos p : world.blocks.keySet()) {
-				if (p.getX() == cornerX + (x & 15) && p.getZ() == cornerZ + (z & 15) && p.getY() > top && !world.blocks.get(p).isAir()) top = p.getY();
+			if (world.blocks.size() <= 256) {
+				for (BlockPos p : world.blocks.keySet()) {
+					if (p.getX() == wx && p.getZ() == wz && p.getY() > top && pred.test(world.blocks.get(p))) top = p.getY();
+				}
+				return top;
+			}
+			BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+			for (int y = world.getMinY() + world.getHeight() - 1; y >= world.getMinY(); y--) {
+				BlockState st = world.blocks.get(m.set(wx, y, wz));
+				if (st != null && pred.test(st)) return y;
 			}
 			return top;
 		}

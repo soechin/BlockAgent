@@ -30,7 +30,7 @@ class LayeringTest {
 	private static final String TASKS = "game/tasks";
 	private static final String TOOLS = "game/tools";
 	private static final String GAME_ROOT = "game(根)";
-	private static final int ENTRY_LAYER = 8;
+	private static final int ENTRY_LAYER = 9;
 
 	/** 各單元的層級，數字小的在下面。{@code mcp} 不在這條梯子上：它只引用 core，只被工具層與進入點引用。 */
 	private static final Map<String, Integer> LAYERS = Map.ofEntries(
@@ -38,15 +38,15 @@ class LayeringTest {
 		Map.entry("game/scan", 1),
 		Map.entry("game/world", 2),
 		Map.entry(GAME_ROOT, 3),
-		// 身體控制與導航：game 根套件的工具類別(Inv、Control)會逐步搬進這兩個套件，搬完之前它們可以引用還留在根套件的
+		// 身體控制與帶結果的動作；導航在動作之上、步驟之下(R93)
 		Map.entry("game/act", 4),
-		Map.entry("game/nav", 4),
-		Map.entry("game/step", 5),
-		Map.entry(TASKS, 6),
-		Map.entry("game/combat", 6),
-		Map.entry("game/reflex", 6),
-		Map.entry("game/build", 6),
-		Map.entry(TOOLS, 7),
+		Map.entry("game/nav", 5),
+		Map.entry("game/step", 6),
+		Map.entry(TASKS, 7),
+		Map.entry("game/combat", 7),
+		Map.entry("game/reflex", 7),
+		Map.entry("game/build", 7),
+		Map.entry(TOOLS, 8),
 		Map.entry("進入點", ENTRY_LAYER));
 
 	/** game 根套件裡屬於進入點的類別；其餘是底層工具類別。 */

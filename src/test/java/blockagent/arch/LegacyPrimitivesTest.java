@@ -46,7 +46,7 @@ class LegacyPrimitivesTest {
 	private static final List<Primitive> PRIMITIVES = List.of(
 		new Primitive("自行掃實體", "\\.getEntities\\(|\\.getEntitiesOfClass\\(|\\.entitiesForRendering\\(",
 			"game/scan/Sense.java", "game/scan/WorldSnapshot.java"),
-		new Primitive("直接讀方塊", "\\.getBlockState\\("),
+		new Primitive("直接讀方塊", "\\.getBlockState\\(", "game/nav/NavWindow.java"),
 		new Primitive("直接按鍵", "\\.setDown\\(|KeyMapping\\.releaseAll\\(", "game/act/Body.java", "game/act/Hands.java"),
 		new Primitive("直接出手", "\\bgameMode\\."),
 		new Primitive("直接換物品",

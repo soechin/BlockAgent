@@ -384,7 +384,7 @@ public final class Pathfinder {
 
 		private static boolean landsOnSolid(MoveKind kind) {
 			return switch (kind) {
-				case DIG_HORIZONTAL, DIG_ASCEND, DIG_DESCEND, DIG_DOWN, PILLAR_UP, BRIDGE -> true;
+				case SHAVE_AND_STEP, DIG_HORIZONTAL, DIG_ASCEND, DIG_DESCEND, DIG_DOWN, PILLAR_UP, BRIDGE -> true;
 				default -> false;
 			};
 		}
