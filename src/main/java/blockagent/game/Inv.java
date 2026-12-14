@@ -192,16 +192,6 @@ public final class Inv {
 		return 0;
 	}
 
-	/**
-	 * 判斷是否應從主背包把 {@code main*} 工具換上快捷列：快捷列沒有合格工具({@code hasHotbar == false})時一律補上；
-	 * 已有合格工具時，主背包那把依 {@link #compareDefaultMiningTools} 嚴格更優先(保護層級更低，或同層更快，例如鐵鎬取代石鎬)才換。
-	 */
-	static boolean shouldPullMainDefaultTool(boolean hasHotbar, int hotbarTier, boolean hotbarPreciousMat, float hotbarSpeed,
-											 int mainTier, boolean mainPreciousMat, float mainSpeed) {
-		if (!hasHotbar) return true;
-		return compareDefaultMiningTools(mainTier, mainPreciousMat, mainSpeed, hotbarTier, hotbarPreciousMat, hotbarSpeed) < 0;
-	}
-
 	private record DefaultToolScore(int slot, int tier, boolean preciousMaterial, float speed) {}
 
 	private static DefaultToolScore scoreDefaultMiningTool(int slot, ItemStack s, BlockState state) {
@@ -498,33 +488,6 @@ public final class Inv {
 			}
 		}
 		return -1;
-	}
-
-	/**
-	 * 主背包(9–35)裡比快捷列現有工具更該拿來挖 {@code state} 的預設工具在哪一格：快捷列沒有合格工具({@code hotbarSlot < 0})，
-	 * 或主背包那把依預設保護規則更優先(例如快捷列只有附魔鑽石鎬或石鎬、主背包有無附魔鐵鎬)時回傳它的格子，否則回傳 -1。
-	 */
-	public static int betterMainTool(Player p, BlockState state, int hotbarSlot) {
-		Inventory inv = p.getInventory();
-		DefaultToolScore mainBest = findBestDefaultMiningToolInRange(inv, state, 9, MAIN_SIZE);
-		if (mainBest == null) return -1;
-		DefaultToolScore cur = hotbarSlot >= 0 ? scoreDefaultMiningTool(hotbarSlot, inv.getItem(hotbarSlot), state) : null;
-		if (cur != null && !shouldPullMainDefaultTool(true, cur.tier(), cur.preciousMaterial(), cur.speed(),
-			mainBest.tier(), mainBest.preciousMaterial(), mainBest.speed())) {
-			return -1;
-		}
-		return mainBest.slot();
-	}
-
-	/** 快捷列裡挖東西不會耗損的格子：優先空格，其次不會耗損的物品；都沒有回傳 -1。 */
-	public static int spareHotbarSlot(Player p) {
-		int fallback = -1;
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			if (s.isEmpty()) return i;
-			if (fallback < 0 && !s.isDamageableItem()) fallback = i;
-		}
-		return fallback;
 	}
 
 	/** 背包前後的差異，例如 {@code white_wool:+2,wheat:-1}；沒有變化回傳空字串。 */

@@ -425,43 +425,6 @@ public final class Hands {
 	}
 
 	/**
-	 * 尋路開路要挖 {@code state}：快捷列沒有合格工具({@code hotbarSlot < 0})，或主背包有依預設保護規則更優先的合格工具時，
-	 * 把主背包那把換上快捷列並回傳它的格子；不需要或不能換時回傳 -1。不擠掉任務宣告要留的工具。
-	 */
-	public int stageBetterTool(Minecraft mc, BlockState state, int hotbarSlot) {
-		claims.need(Channel.HANDS);
-		Player p = mc.player;
-		if (hotbarSlot >= Inventory.SELECTION_SIZE || p.containerMenu != p.inventoryMenu
-			|| !p.inventoryMenu.getCarried().isEmpty()) return -1;
-		int better = Inv.betterMainTool(p, state, hotbarSlot);
-		if (better < 0) return -1;
-		int prefer = hotbarSlot >= 0 ? hotbarSlot : p.getInventory().getSelectedSlot();
-		return bringToHotbar(mc, better, Cost.DAMAGEABLE, prefer, NOTHING);
-	}
-
-	/**
-	 * 快捷列全是會耗損的東西時，從主背包把空格或不會耗損的東西換到 {@code hotbarSlot}，免得拿工具去挖不需要工具的方塊。
-	 * 開著其他介面時不換。回傳是否換成功。
-	 */
-	public boolean stageSpare(Minecraft mc, int hotbarSlot) {
-		claims.need(Channel.HANDS);
-		Player p = mc.player;
-		if (p.containerMenu != p.inventoryMenu) return false;
-		int idx = -1;
-		for (int i = Inventory.SELECTION_SIZE; i < Inv.MAIN_SIZE; i++) {
-			ItemStack s = p.getInventory().getItem(i);
-			if (s.isEmpty()) {
-				idx = i;
-				break;
-			}
-			if (idx < 0 && !s.isDamageableItem()) idx = i;
-		}
-		if (idx < 0) return false;
-		Inv.click(mc, p.inventoryMenu, Inv.menuSlot(idx), hotbarSlot, ContainerInput.SWAP);
-		return !p.getInventory().getItem(hotbarSlot).isDamageableItem();
-	}
-
-	/**
 	 * 尋路准許放方塊、而快捷列與副手都沒有墊腳方塊時，從主背包換一疊上來，讓導航第一次算路就讀得到。
 	 * 只佔空格或換掉一般物品。回傳這次是否換了。
 	 *

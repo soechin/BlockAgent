@@ -71,23 +71,12 @@ public final class DoorwayPolicy {
 	public static final int PRESSURE_PLATE_WAIT_TICKS = 12;
 
 	/**
-	 * 點過按鈕或拉桿後等待伺服器同步開門的冷卻(tick)。右鍵連點間隔約 3–4 tick，加上單機/區網 1–2 tick 紅石同步；
-	 * 取 6 tick 確保不會對拉桿連點兩下開了又關，若那一下剛好被其他冷卻吞掉也能在 0.3 秒後重試。
-	 */
-	public static final int SWITCH_CLICK_COOLDOWN_TICKS = 6;
-
-	/**
 	 * 走上壓力板等待時，沿前進軸離壓力板中心這麼遠以內(或已過中心)且已踩中感應區，
 	 * 就停在板上對準門口等開門，避免貼近凹入側門板時誤踏進門格或回頭轉身。
 	 * 幾何推導：原版 {@code BasePressurePlateBlock.TOUCH_AABB} 為 14×4×14/16 格(內縮 1/16)，
 	 * 玩家碰撞箱半寬 0.3 格；中心 ±0.15 格內玩家完全覆蓋感應區，且不會過早跨進下一格。
 	 */
 	public static final double PLATE_CENTER_MARGIN = 0.15;
-
-	/** 原版 {@code BasePressurePlateBlock.TOUCH_AABB} 水平內縮(26.3 javap：{@code Block.column(14, 0, 4)})。 */
-	public static final double PLATE_INSET = 1.0 / 16.0;
-	/** 原版 {@code BasePressurePlateBlock.TOUCH_AABB} 感應高度(26.3 javap：{@code Block.column(14, 0, 4)})。 */
-	public static final double PLATE_HEIGHT = 4.0 / 16.0;
 
 	/**
 	 * 門板實際占據該格的哪一面(26.3 javap {@code DoorBlock.getShape} 與 {@code SHAPES})：

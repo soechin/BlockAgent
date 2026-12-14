@@ -346,7 +346,7 @@ public final class NavWindow implements NavGrid {
 	}
 
 	/** 執行期找到的可觸發鐵門手動開關(按鈕或拉桿)。 */
-	record ManualSwitch(BlockPos pos, boolean isButton, boolean powered, Direction face) {
+	record ManualSwitch(BlockPos pos, boolean powered, Direction face) {
 	}
 
 	/** 檢查按鈕或拉桿當下是否已處於供電狀態。 */
@@ -402,7 +402,7 @@ public final class NavWindow implements NavGrid {
 					double score = eye.distanceToSqr(hit.getLocation()) + (isButton ? 0.0 : 1.0);
 					if (score < bestScore) {
 						bestScore = score;
-						best = new ManualSwitch(sw.immutable(), isButton, powered, hit.getDirection());
+						best = new ManualSwitch(sw.immutable(), powered, hit.getDirection());
 					}
 				}
 			}
