@@ -1,6 +1,7 @@
 package blockagent.game.nav;
 
 import blockagent.core.body.Channel;
+import blockagent.core.nav.Cell;
 import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.PathStep;
@@ -164,6 +165,11 @@ final class PlaceDrivers {
 				if (!confirmedPassable(level, ctx.tracker(), digPos)) {
 					return digOverhead(ctx, digPos);
 				}
+				if (breaking != null) {
+					breaking.reset();
+					breaking = null;
+					breakingPos = null;
+				}
 			}
 
 			PathStep.BlockChange placeChange = firstChange(step, PathStep.BlockChange.ChangeKind.PLACE);
@@ -222,15 +228,42 @@ final class PlaceDrivers {
 
 		private StepOutcome digOverhead(Context ctx, BlockPos pos) {
 			Minecraft mc = ctx.mc();
+			if (ctx.tracker().breakUnanswered(pos)) {
+				breaking = null;
+				breakingPos = null;
+				breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
+				return pollBreakConfirm(ctx, pos);
+			}
+			// 開挖前與挖掘途中每個 tick 都共用 DigDrivers 的即時保護與安全檢查，絕不拆正式建材或危險方塊
+			String denied = DigDrivers.checkBreakAllowed(ctx, pos);
+			if (denied != null) {
+				if (breaking != null) {
+					breaking.reset();
+					breaking = null;
+					breakingPos = null;
+				}
+				ctx.body().standStill();
+				return StepOutcome.replan(denied);
+			}
+			if (NavWindow.liveCell(mc.level, pos).fallingBlock() && refillCount >= MAX_FALLING_REFILLS) {
+				if (breaking != null) {
+					breaking.reset();
+					breaking = null;
+					breakingPos = null;
+				}
+				ctx.body().standStill();
+				return StepOutcome.replan("falling_block_refill_limit");
+			}
 			if (!mc.player.onGround()) {
 				ctx.body().standStill();
 				return StepOutcome.running("wait_ground_dig");
 			}
-			if (ctx.tracker().breakUnanswered(pos)) {
-				breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
-				return pollBreakConfirm(ctx, pos);
-			}
 			if (!Reach.canReach(mc.player, pos)) {
+				if (breaking != null) {
+					breaking.reset();
+					breaking = null;
+					breakingPos = null;
+				}
 				return StepOutcome.replan("pillar_overhead_out_of_reach");
 			}
 			if (breaking == null || !pos.equals(breakingPos)) {
@@ -268,9 +301,10 @@ final class PlaceDrivers {
 			OwnershipTracker.Confirmation conf = breakConfirm.join();
 			breakConfirm = null;
 			if (conf.state() == null) return StepOutcome.failed("break_unconfirmed:" + conf.outcome());
-			if (!NavWindow.liveCell(ctx.mc().level, pos).passable()) {
-				if (refillCount < MAX_FALLING_REFILLS && NavWindow.liveCell(ctx.mc().level, pos).breakable()
-					&& ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), conf.state())) {
+			Cell live = NavWindow.liveCell(ctx.mc().level, pos);
+			if (!live.passable()) {
+				if (live.fallingBlock() && refillCount < MAX_FALLING_REFILLS
+					&& DigDrivers.checkBreakAllowed(ctx, pos) == null) {
 					refillCount++;
 					return StepOutcome.running("pillar_dig_refill");
 				}

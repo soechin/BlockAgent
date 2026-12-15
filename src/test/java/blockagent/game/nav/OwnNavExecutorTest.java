@@ -2284,4 +2284,271 @@ class OwnNavExecutorTest {
 			assertEquals(8, r.fc.player.getInventory().countItem(Items.OAK_PLANKS), "手持木板按按鈕不應消耗木板");
 		}
 	}
+
+	/** 往下挖途中落腳處消失或變成岩漿：每個 tick 都要重查，條件失效立刻收手不摔落。 */
+	@Test
+	void digDownAbortsImmediatelyWhenLandingFloorDisappearsOrBecomesLavaMidDig() {
+		// (A) 開始挖 (0, 63, 0) 後把 (0, 62, 0) 挖空，底下是 10 格深井 (y=53)
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 2, 2, 53, Blocks.STONE);
+			for (int y = 54; y <= 65; y++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) continue;
+						r.fc.block(new BlockPos(dx, y, dz), Blocks.BEDROCK);
+					}
+				}
+			}
+			r.fc.block(new BlockPos(0, 63, 0), Blocks.STONE);
+			r.fc.block(new BlockPos(0, 62, 0), Blocks.STONE);
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 63, 0));
+			boolean removedFloor = false;
+			for (int i = 0; i < 120 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				if (!removedFloor && r.fc.sent.stream().anyMatch(s -> s.contains("start_break 0, 63, 0"))) {
+					r.fc.block(new BlockPos(0, 62, 0), Blocks.AIR);
+					removedFloor = true;
+				}
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-down-floor-gone] removed=%s y=%.2f block63=%s sent=%s out=%s%n",
+				removedFloor, r.fc.player.getY(), r.fc.level.getBlockState(new BlockPos(0, 63, 0)), r.fc.sent, out);
+			assertTrue(removedFloor, "前提：已開始挖腳下方塊 (0, 63, 0)");
+			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(0, 63, 0)).getBlock(),
+				"落腳處消失後應立即中止挖掘，不得挖穿腳下石頭");
+			assertTrue(r.fc.player.getY() >= 63.9, "玩家不可掉入深坑：y=" + r.fc.player.getY());
+			assertNotNull(out);
+			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "落腳處消失後不該回報抵達：" + out);
+		}
+
+		// (B) 開始挖 (0, 63, 0) 後把落腳格 (0, 62, 0) 換成岩漿
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 2, 2, 61, Blocks.BEDROCK);
+			for (int y = 62; y <= 65; y++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) continue;
+						r.fc.block(new BlockPos(dx, y, dz), Blocks.BEDROCK);
+					}
+				}
+			}
+			r.fc.block(new BlockPos(0, 63, 0), Blocks.STONE);
+			r.fc.block(new BlockPos(0, 62, 0), Blocks.STONE);
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 63, 0));
+			boolean turnedLava = false;
+			for (int i = 0; i < 120 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				if (!turnedLava && r.fc.sent.stream().anyMatch(s -> s.contains("start_break 0, 63, 0"))) {
+					r.fc.block(new BlockPos(0, 62, 0), Blocks.LAVA);
+					turnedLava = true;
+				}
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-down-floor-lava] turned=%s y=%.2f block63=%s out=%s%n",
+				turnedLava, r.fc.player.getY(), r.fc.level.getBlockState(new BlockPos(0, 63, 0)), out);
+			assertTrue(turnedLava, "前提：已開始挖腳下方塊 (0, 63, 0)");
+			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(0, 63, 0)).getBlock(),
+				"落腳處變成岩漿後應立即中止挖掘");
+			assertTrue(r.fc.player.getY() >= 63.9, "玩家不可掉入岩漿：y=" + r.fc.player.getY());
+			assertNotNull(out);
+			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "落腳處變成岩漿後不該回報抵達：" + out);
+		}
+	}
+
+	/** 墊高挖頭頂方塊前與途中，方塊換成正式建材(canPathBreak=false)：不得開挖也不得繼續挖完。 */
+	@Test
+	void pillarOverheadDigAbortsWhenTargetBecomesProtectedFormalBlock() {
+		// (A) 路線採用後(墊第一格前)把頭頂可挖地獄石換成受保護的自有凝灰岩
+		try (Rig r = new Rig()) {
+			r.fc.serverDelay = 2;
+			r.fc.floor(-2, -2, 2, 2, 63, Blocks.BEDROCK);
+			for (int y = 64; y <= 68; y++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) continue;
+						r.fc.block(new BlockPos(dx, y, dz), Blocks.BEDROCK);
+					}
+				}
+			}
+			BlockPos overhead = new BlockPos(0, 67, 0);
+			r.fc.block(overhead, Blocks.NETHERRACK);
+			r.fc.give(0, Items.DIRT, 16);
+			r.fc.give(1, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> r.h.kit.guard.canPathBreak(x, y, z, st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 66, 0));
+			boolean swapped = false;
+			for (int i = 0; i < 200 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				if (!swapped && r.nav.routesAdopted() > 0) {
+					r.fc.block(overhead, Blocks.TUFF);
+					r.h.kit.tracker.markOwned(overhead, Blocks.TUFF.defaultBlockState());
+					assertFalse(r.h.kit.guard.canPathBreak(0, 67, 0, Blocks.TUFF.defaultBlockState()),
+						"前提：凝灰岩已登記為正式建材，不可被尋路拆除");
+					swapped = true;
+				}
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[pillar-overhead-protected] swapped=%s block=%s sent=%s out=%s%n",
+				swapped, r.fc.level.getBlockState(overhead), r.fc.sent, out);
+			assertTrue(swapped, "前提：路線採用後已將頭頂換成受保護的凝灰岩");
+			assertEquals(Blocks.TUFF, r.fc.level.getBlockState(overhead).getBlock(),
+				"墊高時絕不可拆除受保護的正式建材");
+			assertTrue(r.fc.sent.stream().noneMatch(s -> s.contains("start_break 0, 67, 0")),
+				"不可對受保護的頭頂建材送出開挖：" + r.fc.sent);
+			assertNotNull(out);
+			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "受保護建材擋路時不可抵達：" + out);
+		}
+
+		// (B) 已經開始挖頭頂石頭後，於挖掘途中將該格登記為受保護正式建材：立刻收手不挖完
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 2, 2, 63, Blocks.BEDROCK);
+			for (int y = 64; y <= 67; y++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) continue;
+						r.fc.block(new BlockPos(dx, y, dz), Blocks.BEDROCK);
+					}
+				}
+			}
+			BlockPos overhead = new BlockPos(0, 66, 0);
+			r.fc.block(overhead, Blocks.STONE);
+			r.fc.give(0, Items.DIRT, 16);
+			r.fc.give(1, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(fullPolicy((x, y, z, st) -> r.h.kit.guard.canPathBreak(x, y, z, st)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(0, 65, 0));
+			boolean protectedMidDig = false;
+			for (int i = 0; i < 120 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				if (!protectedMidDig && r.fc.sent.stream().anyMatch(s -> s.contains("start_break 0, 66, 0"))) {
+					r.fc.block(overhead, Blocks.TUFF);
+					r.h.kit.tracker.markOwned(overhead, Blocks.TUFF.defaultBlockState());
+					protectedMidDig = true;
+				}
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[pillar-overhead-mid-dig] protected=%s block=%s out=%s%n",
+				protectedMidDig, r.fc.level.getBlockState(overhead), out);
+			assertTrue(protectedMidDig, "前提：已開始挖頭頂方塊 (0, 66, 0)");
+			assertEquals(Blocks.TUFF, r.fc.level.getBlockState(overhead).getBlock(),
+				"挖掘途中轉為受保護建材後應立即中止，不得挖完");
+			assertNotNull(out);
+			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "頭頂受保護建材擋路時不可抵達：" + out);
+		}
+	}
+
+	/** 兩道 241 格長牆夾住起點：左右牆後目標各自都要搜尋數個 tick 才能繞過。 */
+	private static void twoLongWalls(FakeClient fc) {
+		fc.floor(-24, -126, 24, 126, 63, Blocks.STONE);
+		for (int z = -120; z <= 120; z++) {
+			fc.block(new BlockPos(10, 64, z), Blocks.STONE);
+			fc.block(new BlockPos(10, 65, z), Blocks.STONE);
+			fc.block(new BlockPos(-10, 64, z), Blocks.STONE);
+			fc.block(new BlockPos(-10, 65, z), Blocks.STONE);
+		}
+	}
+
+	/**
+	 * 搜尋期間連續把目標換到完全不同的方向：
+	 * (A) 具座標的目標應立即捨棄不相關的舊搜尋並直接走到最新目標 (0, 64, 3)；
+	 * (B) 即使透過非單點目標耗盡過期重搜上限，也絕不採用往錯方向繞牆的過期路線。
+	 */
+	@Test
+	void repeatedTargetSwitchesNeverAdoptStaleWrongDirectionRoute() {
+		// 先量一次繞過單側長牆的搜尋需要幾個 tick，確保後續換目標都落在搜尋進行中
+		int wallSearchTicks = -1;
+		try (Rig r = new Rig()) {
+			twoLongWalls(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(16, 64, 0));
+			for (int i = 1; i <= 200 && wallSearchTicks < 0; i++) {
+				r.stepOneTick();
+				if (r.nav.routesAdopted() > 0) wallSearchTicks = i;
+			}
+			assertTrue(wallSearchTicks > Walk.REPATH_TICKS,
+				"前提：繞長牆搜尋要超過 Walk.REPATH_TICKS tick：" + wallSearchTicks);
+		}
+
+		// (A) 依序下達三個目標：右牆後 -> 左牆後 -> 正前方三格 (0, 64, 3)
+		try (Rig r = new Rig()) {
+			twoLongWalls(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(16, 64, 0));
+			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：第一次換目標時搜尋尚未完成");
+
+			r.startAsTask(walk, new Goal.Block(-16, 64, 0));
+			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：第二次換目標時左牆搜尋尚未完成");
+
+			r.startAsTask(walk, new Goal.Block(0, 64, 3));
+			double maxAbsX = 0.0;
+			double maxZ = 0.0;
+			int ticks = 0;
+			for (; ticks < 120 && r.nav.state().active(); ticks++) {
+				r.stepOneTick();
+				maxAbsX = Math.max(maxAbsX, Math.abs(r.fc.player.getX() - 0.5));
+				maxZ = Math.max(maxZ, r.fc.player.getZ());
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[retarget-3-goals] ticks=%d routes=%d maxAbsX=%.2f maxZ=%.2f pos=(%.2f,%.2f) out=%s%n",
+				ticks, r.nav.routesAdopted(), maxAbsX, maxZ, r.fc.player.getX(), r.fc.player.getZ(), out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "換成正前方三格後應直接抵達：" + out);
+			assertEquals(new BlockPos(0, 64, 3), r.nav.feet());
+			assertTrue(maxAbsX < 1.5 && maxZ <= 4.5,
+				"絕不可走上往左牆繞路的過期路線：maxAbsX=" + maxAbsX + " maxZ=" + maxZ);
+		}
+
+		// (B) 使用 Goal.AnyOf 讓進行中搜尋保留到算完，連續兩次過期耗盡 MAX_STALE_RESTARTS：仍絕不採用錯方向路線
+		try (Rig r = new Rig()) {
+			twoLongWalls(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(16, 64, 0))));
+			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
+			// 第 1 次換目標：右牆後 -> 左牆後(等右牆搜尋算完後會觸發第 1 次重搜)
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(-16, 64, 0))));
+			int waitUntilSecondSearch = wallSearchTicks - Walk.REPATH_TICKS + 2;
+			for (int i = 0; i < waitUntilSecondSearch; i++) r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：右牆搜尋結果過期未採用，正重搜左牆");
+
+			// 第 2 次換目標：左牆後 -> 正前方三格 (0, 64, 3)(耗盡重搜上限後，左牆結果也不可被採用)
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(0, 64, 3))));
+			double maxAbsX = 0.0;
+			double maxAbsZ = 0.0;
+			int ticks = 0;
+			for (; ticks < 120 && r.nav.state().active(); ticks++) {
+				r.stepOneTick();
+				maxAbsX = Math.max(maxAbsX, Math.abs(r.fc.player.getX() - 0.5));
+				maxAbsZ = Math.max(maxAbsZ, Math.abs(r.fc.player.getZ() - 0.5));
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[retarget-stale-cap] ticks=%d routes=%d maxAbsX=%.2f maxAbsZ=%.2f out=%s%n",
+				ticks, r.nav.routesAdopted(), maxAbsX, maxAbsZ, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.PATH_INVALIDATED, out.reason(),
+				"達重搜上限後對新目標無用的舊路線應拒絕並交還呼叫端：" + out);
+			assertEquals(0, r.nav.routesAdopted(), "絕不可採用朝舊目標繞牆的路線");
+			assertTrue(maxAbsX < 1.0 && maxAbsZ < 1.0,
+				"拒絕過期路線時角色不應朝錯誤方向移動：maxAbsX=" + maxAbsX + " maxAbsZ=" + maxAbsZ);
+		}
+	}
 }

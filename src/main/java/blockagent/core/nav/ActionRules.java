@@ -20,7 +20,7 @@ public final class ActionRules {
 	 * 往下找落腳面時至少掃幾格(設計取捨：落進水裡不受摔落上限限制，掃得比上限深才找得到水；
 	 * 20 格以內的落水點夠用，更深的當成沒有落點)。
 	 */
-	static final int WATER_LANDING_SCAN_BLOCKS = 20;
+	public static final int WATER_LANDING_SCAN_BLOCKS = 20;
 
 	public static final int[][] DIAGONALS = {
 		{1, -1}, {1, 1}, {-1, 1}, {-1, -1}

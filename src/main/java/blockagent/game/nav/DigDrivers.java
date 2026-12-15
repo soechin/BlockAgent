@@ -1,6 +1,7 @@
 package blockagent.game.nav;
 
 import blockagent.core.body.Channel;
+import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavCosts;
@@ -14,6 +15,7 @@ import blockagent.game.world.OwnershipTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 
 import java.util.EnumMap;
@@ -55,6 +57,115 @@ final class DigDrivers {
 		map.put(MoveKind.DIG_DESCEND, new DigAndMoveDriver());
 		map.put(MoveKind.DIG_DOWN, new DigAndMoveDriver());
 		return map;
+	}
+
+	/**
+	 * 挖掘出手前與挖掘途中的共用即時安全檢查({@link DigDrivers} 與 {@link PlaceDrivers} 墊高挖頭頂共用)：
+	 * 區塊已載入、方塊仍可挖且非危險／岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
+	 * 允許開挖回 {@code null}，否則回傳重算原因。
+	 */
+	static String checkBreakAllowed(StepDriver.Context ctx, BlockPos pos) {
+		Level level = ctx.mc().level;
+		if (level == null || !level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+			return "dig_target_unloaded";
+		}
+		Cell live = NavWindow.liveCell(level, pos);
+		if (live.isHarmful() || live.isLava() || !live.breakable()) {
+			return "dig_target_invalid";
+		}
+		if (!ctx.policy().rules().breaks()
+			|| !ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), NavWindow.liveState(level, pos))) {
+			return "dig_target_protected";
+		}
+		// 與 ActionRules.canBreakSafely 一致：避免挖開相鄰岩漿或抽掉門類正下方支撐
+		for (int[] d : ActionRules.CARDINALS) {
+			if (NavWindow.liveCell(level, pos.offset(d[0], 0, d[1])).isLava()) {
+				return "dig_adjacent_lava";
+			}
+		}
+		Cell above = NavWindow.liveCell(level, pos.above());
+		if (above.isLava()) {
+			return "dig_adjacent_lava";
+		}
+		if (above.isDoorLike()) {
+			return "dig_door_support";
+		}
+		return null;
+	}
+
+	/**
+	 * 挖掘前、挖掘途中每個 tick 與踏入前，即時重查這一步挖完後的落腳處、落差上限與危險方塊。
+	 * 安全回 {@code null}，否則回傳重算原因，避免腳下或前方支撐消失後仍繼續挖而摔落或踏入危險。
+	 */
+	private static String checkLandingSafe(StepDriver.Context ctx, PathStep step) {
+		Level level = ctx.mc().level;
+		if (level == null) return "dig_landing_unloaded";
+		if (step.kind() == MoveKind.DIG_DOWN) {
+			return checkDigDownLandingSafe(ctx, level, step);
+		}
+		int tx = step.toX(), ty = step.toY(), tz = step.toZ();
+		if (!level.getChunkSource().hasChunk(tx >> 4, tz >> 4)) {
+			return "dig_landing_unloaded";
+		}
+		Cell to = NavWindow.liveCell(level, new BlockPos(tx, ty, tz));
+		Cell head = NavWindow.liveCell(level, new BlockPos(tx, ty + 1, tz));
+		if (to.isLava() || to.isHarmful() || head.isLava() || head.isHarmful()) {
+			return "dig_landing_danger";
+		}
+		if (!to.lowFloor()) {
+			Cell below = NavWindow.liveCell(level, new BlockPos(tx, ty - 1, tz));
+			if (!below.floorBelowFeet()) {
+				return "dig_landing_no_floor";
+			}
+			if (below.isHarmful() || below.isLava()) {
+				return "dig_landing_danger";
+			}
+		}
+		return null;
+	}
+
+	/** 對應 {@link ActionRules} 的往下挖掃描：重算挖空 (fromX, fromY-1, fromZ) 後實際會落到哪裡、是否超限或碰危險。 */
+	private static String checkDigDownLandingSafe(StepDriver.Context ctx, Level level, PathStep step) {
+		int x = step.fromX(), y = step.fromY(), z = step.fromZ();
+		if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+			return "dig_down_unloaded";
+		}
+		int ruleFall = ctx.policy().rules().maxFall();
+		int maxFall = ruleFall > 0 ? ruleFall : NavCosts.DEFAULT_MAX_FALL;
+		boolean allowPortal = ctx.policy().rules().portals();
+		int scanLimit = Math.max(maxFall, ActionRules.WATER_LANDING_SCAN_BLOCKS);
+		for (int drop = 1; drop <= scanLimit; drop++) {
+			int ly = y - drop;
+			boolean water = false;
+			boolean lowFloor = false;
+			if (drop > 1) {
+				Cell feet = NavWindow.liveCell(level, new BlockPos(x, ly, z));
+				if (feet.isLava() || feet.isHarmful()
+					|| (!allowPortal && feet.hazard() == Cell.HazardKind.PORTAL)) {
+					return "dig_down_landing_danger";
+				}
+				water = feet.isWater();
+				lowFloor = feet.lowFloor();
+				if (!water && !feet.passable()) {
+					return "dig_down_landing_blocked";
+				}
+			}
+			if (!water && !lowFloor) {
+				Cell below = NavWindow.liveCell(level, new BlockPos(x, ly - 1, z));
+				if (!below.floorBelowFeet()) continue;
+				if (below.isHarmful() || below.isLava()) {
+					return "dig_down_landing_danger";
+				}
+			}
+			if (!water && drop > maxFall) {
+				return "dig_down_fall_limit";
+			}
+			if (ly != step.toY()) {
+				return "dig_down_landing_changed";
+			}
+			return null;
+		}
+		return "dig_down_no_landing";
 	}
 
 	/**
@@ -173,16 +284,17 @@ final class DigDrivers {
 				return StepOutcome.running("dig_confirm_resume");
 			}
 
-			Cell live = NavWindow.liveCell(mc.level, pos);
-			if (live.isHarmful() || live.isLava() || !live.breakable()) {
-				return StepOutcome.replan("dig_target_invalid");
+			String landingIssue = checkLandingSafe(ctx, step);
+			if (landingIssue != null) {
+				return StepOutcome.replan(landingIssue);
 			}
+			String denied = checkBreakAllowed(ctx, pos);
+			if (denied != null) {
+				return StepOutcome.replan(denied);
+			}
+			Cell live = NavWindow.liveCell(mc.level, pos);
 			if (live.fallingBlock() && refillCount >= MAX_FALLING_REFILLS) {
 				return StepOutcome.replan("falling_block_refill_limit");
-			}
-			// 規劃時查的是當時那一塊：上面掉下來補進這一格的可能是不准尋路拆的(自己用沙、礫石、混凝土粉末蓋的)
-			if (!ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), NavWindow.liveState(mc.level, pos))) {
-				return StepOutcome.replan("dig_target_protected");
 			}
 
 			// 往下挖前先對齊起點格心，避免挖掉腳下後身體還掛在鄰格上掉不下去
@@ -214,16 +326,29 @@ final class DigDrivers {
 			return tickBreaking(ctx, step);
 		}
 
-		/** 站穩並在導航瞄準範圍內推進 {@link BreakBlock}。 */
+		/** 站穩並在導航瞄準範圍內推進 {@link BreakBlock}；每個 tick 先重查落腳處與目標方塊的即時保護規則。 */
 		private StepOutcome tickBreaking(Context ctx, PathStep step) {
 			Minecraft mc = ctx.mc();
 			ctx.body().standStill();
+
+			// 方塊還沒被挖開前，每個 tick 出手前都重查落腳處與目標方塊的即時保護規則；
+			// 若前一 tick 剛完成本地破壞(passable)，交給 breaking.tick(mc) 結算並進入伺服器確認，不誤判成目標失效
+			if (!NavWindow.liveCell(mc.level, breakingPos).passable()) {
+				String landingIssue = checkLandingSafe(ctx, step);
+				if (landingIssue != null) {
+					abortBreak();
+					return StepOutcome.replan(landingIssue);
+				}
+				String denied = checkBreakAllowed(ctx, breakingPos);
+				if (denied != null) {
+					abortBreak();
+					return StepOutcome.replan(denied);
+				}
+			}
+
 			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> breaking.tick(mc), null);
 			if (out == null) {
-				breaking.reset();
-				breaking = null;
-				breakingPos = null;
-				breakingOriginal = null;
+				abortBreak();
 				return StepOutcome.replan("stale_nav_aim");
 			}
 			if (out.pending()) {
@@ -305,8 +430,24 @@ final class DigDrivers {
 			return StepOutcome.failed("break_not_cleared:" + serverBlock);
 		}
 
+		private void abortBreak() {
+			if (breaking != null) {
+				breaking.reset();
+			}
+			breaking = null;
+			breakingPos = null;
+			breakingOriginal = null;
+		}
+
 		/** 全部目標格已確認清空後的移動階段(依動作種類：平走、上台階、下台階或垂直下落)。 */
 		private StepOutcome tickMove(Context ctx, PathStep step) {
+			if (step.kind() != MoveKind.DIG_DOWN) {
+				String landingIssue = checkLandingSafe(ctx, step);
+				if (landingIssue != null) {
+					ctx.body().standStill();
+					return StepOutcome.replan(landingIssue);
+				}
+			}
 			return switch (step.kind()) {
 				case SHAVE_AND_STEP -> step.toY() > step.fromY() ? moveStepUp(ctx, step) : moveFlat(ctx, step);
 				case DIG_HORIZONTAL -> moveFlat(ctx, step);

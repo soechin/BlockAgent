@@ -278,17 +278,33 @@ public final class OwnNav implements Nav {
 
 	/**
 	 * 同一個任務接著下達的目標(追會動的對象)要不要沿用手上的搜尋或路線，而不是從頭算。
-	 * 搜尋還沒算完就沿用：每次都丟掉重算的話，算得比重設目標慢的搜尋永遠算不完；算完再看結果對新目標有沒有用
-	 * ({@link #staleAndUseless})。正在走的路線，算它花的時間不比重設目標的最短間隔({@link Walk#REPATH_TICKS})短、
+	 * 搜尋還沒算完且原搜尋目標仍朝著新目標時才沿用：避免目標只移動一兩格時搜得慢永遠算不完，
+	 * 同時在目標大幅換方向時立刻捨棄無關的舊搜尋；算完仍會以 {@link #staleAndUseless} 複查結果對新目標有沒有用。
+	 * 正在走的路線，算它花的時間不比重設目標的最短間隔({@link Walk#REPATH_TICKS})短、
 	 * 終點又還朝著新目標時沿用，走完再從那裡接著算；算得快的照舊每次重算。
 	 * 反射與戰鬥不沿用：它們同一個持有者會從靠近改成逃開，要立刻照新目標算。
 	 */
 	private boolean keepsCurrentPlan(Minecraft mc, Goal goal) {
 		if (activeGoal == null || pendingCancel || mc == null || mc.player == null || mc.level == null) return false;
-		if (searchSession != null) return true;
+		if (searchSession != null) return stillRelevant(mc, searchGoal, goal);
 		if (!hasRoute() || lastSearchTook < Walk.REPATH_TICKS) return false;
 		PathStep last = route.get(route.size() - 1);
 		return leadsToward(mc, goal, last.toX(), last.toY(), last.toZ());
+	}
+
+	/** 進行中搜尋的原本目標 {@code oldGoal} 對新目標 {@code newGoal} 還有沒有方向相關性。 */
+	private static boolean stillRelevant(Minecraft mc, Goal oldGoal, Goal newGoal) {
+		if (oldGoal == null || oldGoal.equals(newGoal)) return true;
+		return switch (oldGoal) {
+			case Goal.Block b -> leadsToward(mc, newGoal, b.x(), b.y(), b.z());
+			case Goal.Near n -> leadsToward(mc, newGoal, n.x(), n.y(), n.z());
+			case Goal.Beside b -> leadsToward(mc, newGoal, b.x(), b.y(), b.z());
+			case Goal.Column c -> leadsToward(mc, newGoal, c.x(), feet(mc).getY(), c.z());
+			case Goal.NearColumn c -> leadsToward(mc, newGoal, c.x(), feet(mc).getY(), c.z());
+			case Goal.Landing l -> leadsToward(mc, newGoal, l.x(), l.layerY(), l.z());
+			case Goal.Within w -> stillRelevant(mc, w.goal(), newGoal);
+			case Goal.AnyOf _, Goal.Away _ -> true;
+		};
 	}
 
 	/** 走到 (x, y, z) 對 {@code goal} 還有沒有用：到得了，或把現在離它的距離至少砍到 1/{@link #STALE_ROUTE_GAIN}。 */
@@ -300,7 +316,7 @@ public final class OwnNav implements Nav {
 
 	/** 搜尋途中目標換過，而且算出來的結果對現在的目標沒有用：沒有路線，或路線的終點不朝著現在的目標。 */
 	private boolean staleAndUseless(Minecraft mc, SearchResult res) {
-		if (searchGoal == null || searchGoal.equals(activeGoal) || staleRestarts >= MAX_STALE_RESTARTS) return false;
+		if (searchGoal == null || searchGoal.equals(activeGoal)) return false;
 		if (res.steps().isEmpty()) return true;
 		PathStep last = res.steps().get(res.steps().size() - 1);
 		return !leadsToward(mc, activeGoal, last.toX(), last.toY(), last.toZ());
@@ -532,8 +548,18 @@ public final class OwnNav implements Nav {
 			returnBudgetLeft = Math.max(0, returnBudgetLeft - lastTally.returnTrip());
 			searchSession = null;
 			if (staleAndUseless(mc, result)) {
-				staleRestarts++;
-				beginSearch(mc);
+				if (staleRestarts < MAX_STALE_RESTARTS) {
+					staleRestarts++;
+					beginSearch(mc);
+					return false;
+				}
+				// 已達重搜上限仍只算出對新目標無用的舊結果：絕不採用往錯方向走的路線，交還呼叫端處理
+				logSearchResult(result);
+				BlockPos f = feet(mc);
+				NavOutcome out = result.steps().isEmpty()
+					? NavOutcome.fromSearch(activeVersion, result)
+					: NavOutcome.pathInvalidated(activeVersion, f.getX(), f.getY(), f.getZ(), "stale_route_rejected");
+				conclude(mc, out, true);
 				return false;
 			}
 			if (!adoptSearchResult(mc, result)) {
