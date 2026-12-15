@@ -34,6 +34,7 @@ class SummarizeTest(unittest.TestCase):
     def test_refused_is_an_error_code_not_ok(self):
         self.assertTrue(summarize.refused(row("ai", "craft", "MISSING_MATERIALS not enough materials")))
         self.assertFalse(summarize.refused(row("ai", "craft", "ok")))
+        self.assertFalse(summarize.refused(row("ai", "mine", "OK started task=mine task_id=1")))
         self.assertFalse(summarize.refused(row("ai", "plan", "done step 4")))
         self.assertFalse(summarize.refused(row("ai", "get_self")))
 

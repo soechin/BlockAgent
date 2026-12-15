@@ -33,7 +33,7 @@ def newest(path):
     files = glob.glob(os.path.join(path, "**", "*.jsonl"), recursive=True)
     if not files:
         sys.exit(f"找不到紀錄：{path}")
-    return max(files, key=os.path.getmtime)
+    return max(files, key=os.path.basename)  # 檔名是開始時間；複製過的紀錄修改時間不可靠
 
 
 def load(path):
@@ -75,7 +75,7 @@ def is_call(r):
 
 def refused(r):
     result = r.get("result")
-    return isinstance(result, str) and bool(ERROR.match(result)) and not result.startswith("ok")
+    return isinstance(result, str) and bool(ERROR.match(result)) and result.split(None, 1)[0].lower() != "ok"
 
 
 def deaths(rows):

@@ -32,7 +32,8 @@ public class ReportGameTest implements FabricClientGameTest {
 			new NetherEndGameTest(),
 			new NaturalCombatGameTest(),
 			new SessionGameTest(),
-			new ServerAndCreativeGameTest()
+			new ServerAndCreativeGameTest(),
+			new BaselineGameTest()
 		);
 		try {
 			for (FabricClientGameTest suite : suites) {

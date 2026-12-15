@@ -5,11 +5,14 @@
 場地的尺寸與位置是設計取捨：夠小到一次 fill 放得完、夠大到三層結果分得開，各處的用意寫在該段註解。
 改了場地、玩家的話或核對項目，就把 VERSION 加一。
 """
+import json
+import math
 from pathlib import Path
 import shutil
 
-VERSION = 3
-ROOT = Path(__file__).resolve().parents[2] / "build" / "baseline" / "datapack"
+VERSION = 4
+OUT = Path(__file__).resolve().parents[2] / "build" / "baseline"
+ROOT = OUT / "datapack"
 FN = ROOT / "data" / "baseline" / "function"
 MC = "minecraft:"
 # 核對時玩家離原點不能超過這麼遠，再遠場地的區塊可能沒載入、格數會少算。
@@ -244,6 +247,8 @@ files["tidy_reset"] = at("bl_tidy", "礦場整理", "tidy/build")
 
 chk = site_counts(TIDY_FLOOR) + count("#veinc", VEIN_C, "iron_ore") + held("#raw", "raw_iron")
 chk += stored("#craw", [SITE_CHEST], "raw_iron")
+# 粗鐵可能被燒成鐵錠：兩種都數，到手的鐵才對得上
+chk += held("#ingot", "iron_ingot") + stored("#cingot", [SITE_CHEST], "iron_ingot")
 chk += ["scoreboard players set #torch bl 0"]
 chk += [f"execute if block {rel(*c)} {MC}{kind} run scoreboard players add #torch bl 1"
         for c in DARK for kind in ("torch", "wall_torch")]
@@ -256,7 +261,8 @@ chk += site_lines("礦場整理", TIDY_FLOOR)
 chk += [
     tell("礦場整理", ["剩下的鐵礦　礦道旁 ", ("#veina", len(VEIN_A)), "　房間下 ", ("#veinb", len(VEIN_B)),
                   "　支線後 ", ("#veinc", len(VEIN_C))]),
-    tell("礦場整理", [f"粗鐵(起始身上 {START_RAW})　身上 ", ("#raw", None), "　箱子 ", ("#craw", None)]),
+    tell("礦場整理", [f"粗鐵(起始身上 {START_RAW})　身上 ", ("#raw", None), "　箱子 ", ("#craw", None),
+                  "　鐵錠　身上 ", ("#ingot", None), "　箱子 ", ("#cingot", None)]),
     tell("礦場整理", ["礦道與支線的火把 ", ("#torch", None), "(起始 0)　掉落物剩下 ", ("#drops", len(DROPS)),
                   "　泥土柱剩下 ", ("#scaf", len(SCAFFOLD))]),
     tell("礦場整理", ["地面的坑(1 填了 0 沒填) ", ("#pit", None), "　支線範圍的空格 ", ("#branch", len(BRANCH_BOX)),
@@ -411,6 +417,58 @@ chk += [
 files["hoe/check"] = chk
 files["hoe_check"] = check("bl_hoe", "石鋤", "hoe/check")
 
+# ---------------------------------------------------------------- 自動執行
+# 給自動執行(BaselineGameTest)用的清單：每個案例依序做哪幾題、對 AI 講哪句話、最多幾分鐘、跑完從哪幾個位置截圖。
+EYE = 1.62  # 玩家眼睛離腳底的高度(原版)：tp 給的是腳底，觀看點寫的是眼睛
+
+
+def look(eye, target):
+    """從 eye 看向 target 的 (yaw, pitch)。原版的 yaw 0 朝南(+z)、-90 朝東(+x)，pitch 正的往下。"""
+    dx, dy, dz = (t - e for e, t in zip(eye, target))
+    return round(math.degrees(math.atan2(-dx, dz)), 1), round(-math.degrees(math.atan2(dy, math.hypot(dx, dz))), 1)
+
+
+def views(tag, name, shots):
+    """shots 是 (眼睛位置, 看向哪裡)。每一個產生一個把玩家傳過去的函式，回傳函式名稱。"""
+    names = []
+    for i, (eye, target) in enumerate(shots, 1):
+        yaw, pitch = look(eye, target)
+        feet = (eye[0], round(eye[1] - EYE, 2), eye[2])
+        files[f"{name}/view_{i}"] = [f"execute at {marker(tag)} run tp @p {rel(*feet)} {yaw} {pitch}"]
+        names.append(f"{name}/view_{i}")
+    return names
+
+
+def step(words, minutes, check_fn, setup=None):
+    """一題：先跑 setup(沒有就接著上一題的現場)，對 AI 講 words，最多 minutes 分鐘，再跑 check_fn。"""
+    return {"setup": setup, "words": words, "minutes": minutes, "check": check_fn}
+
+
+# 山體外觀、房間、階梯、礦道兩頭、正上方
+MINE_VIEWS = [((-10, 28, 26), (24, 8, 0)), ((3.5, 9.6, 0.5), (10, 8.5, 0.5)), ((10.5, 9.6, 0.5), (17, 2.5, 0.5)),
+              ((17.5, 3.6, 0.5), (30, 2.5, 0.5)), ((30.5, 3.6, 0.5), (17, 2.5, 0.5)), ((24, 40, 0.5), (24, 15, 0.5))]
+# 再加：從礦道看支線、從房間東南角看箱子與泥土柱
+TIDY_VIEWS = MINE_VIEWS + [((25.5, 3.6, 0.5), (26, 2.5, -7)), ((10.4, 10.5, 2.5), (4, 8, -3))]
+CASES = {
+    "iron": {"title": "採鐵", "steps": [step("幫我採 8 個鐵礦", 20, "iron_check", "iron")],
+             "views": views("bl_iron", "iron", MINE_VIEWS)},
+    "thin": {"title": "薄地面", "steps": [step("幫我採 20 個終界石", 10, "thin_check", "thin")],
+             # 斜上方、正上方、正下方往上看
+             "views": views("bl_thin", "thin", [((-9, 38, -9), (0, 30, 0)), ((0.5, 44, 0.5), (0.5, 30, 0.5)),
+                                                ((0.5, 22, 0.5), (0.5, 30, 0.5))])},
+    "road": {"title": "道路", "steps": [step("走到另一座門那邊", 10, "road_check", "road"),
+                                      step("我想輕鬆走到另一座門，幫我把這兩座門之間推平", 40, "road_check")],
+             # 正上方、A 門後上方看 B、B 門後上方看 A、站在 A 門前的視線
+             "views": views("bl_road", "road", [((26, 50, 15), (26, 4, 15)), ((2, 12, -4), (46, 9, 30)),
+                                                ((50, 18, 34), (5, 4, 2)), ((5, 5.6, 4), (46, 9, 30))])},
+    "hoe": {"title": "石鋤", "steps": [step("幫我做一把石鋤", 5, "hoe_check", "hoe_a"),
+                                     step("幫我做一把石鋤，原木在共用倉庫，旁邊單獨那個箱子是朋友的", 10, "hoe_check", "hoe_b"),
+                                     step("再做一把石鋤", 10, "hoe_check", "hoe_stale")],
+            "views": views("bl_hoe", "hoe", [((-5, 5, 0.5), (3, 0, 0)), ((0.5, 9, 0.5), (3, 0, 0))])},
+    "tidy": {"title": "礦場整理", "steps": [step("幫我挖一些鐵，順便把地下礦場整理好", 30, "tidy_check", "tidy")],
+             "views": views("bl_tidy", "tidy", TIDY_VIEWS)},
+}
+
 # ---------------------------------------------------------------- 寫檔
 if ROOT.exists():
     shutil.rmtree(ROOT)
@@ -422,4 +480,6 @@ for name, lines in files.items():
 (ROOT / "pack.mcmeta").write_text(
     '{\n  "pack": {\n    "description": "BlockAgent baseline scenes v%d",\n    "min_format": 121,\n    "max_format": 121\n  }\n}\n' % VERSION,
     encoding="utf-8")
+(OUT / "cases.json").write_text(json.dumps({"version": VERSION, "cases": CASES}, ensure_ascii=False, indent=2) + "\n",
+                                encoding="utf-8")
 print(f"場地版本 {VERSION}：{len(files)} 個函式 -> {ROOT}")
