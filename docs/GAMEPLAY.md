@@ -1,7 +1,7 @@
 # Minecraft 遊玩能力圖鑑與完整度
 
 > 對應版本：Minecraft Java 26.3
-> 相關文件：[架構 docs/ARCHITECTURE.md](ARCHITECTURE.md) · [技術規格 docs/SPEC.md](SPEC.md) · [開發護欄 docs/DEV_RULES.md](DEV_RULES.md) · [待辦與已知問題 docs/REVIEW.md](REVIEW.md)
+> 相關文件：[架構 docs/ARCHITECTURE.md](ARCHITECTURE.md) · [技術規格 docs/SPEC.md](SPEC.md) · [開發護欄 docs/DEV_RULES.md](DEV_RULES.md) · [工作計畫 docs/REVIEW.md](REVIEW.md)
 
 ---
 
@@ -22,7 +22,7 @@ flowchart LR
     A["ARCHITECTURE.md<br/>定位、角色分工與元件"] --> G["GAMEPLAY.md (本文件)<br/>遊戲玩法全圖鑑與目前完整度"]
     G -->|"挑出要實作的項目"| S["SPEC.md<br/>安全紅線、共用規則與系統契約"]
     S --> Code["程式碼與測試"]
-    Code --> Rev["REVIEW.md<br/>待辦與已知問題"]
+    Code --> Rev["REVIEW.md<br/>工作計畫"]
     Rev -.->|"發現未列出的玩法缺口"| G
 ```
 
