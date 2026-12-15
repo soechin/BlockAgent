@@ -42,7 +42,7 @@ final class WalkDrivers {
 	/** 過門進入前先在門前中線對齊的鬆門檻(超過就先橫移對中線)。 */
 	private static final double DOOR_PREALIGN_TOL = 0.055;
 	/** 連續無水平進展且受實體阻擋達此次數後，回報實體阻擋供上層加短暫懲罰重算。 */
-	private static final int ENTITY_STALL_LIMIT = 10;
+	static final int ENTITY_STALL_LIMIT = 10;
 	/** 原版開始衝刺的最低飢餓值(26.3 {@code LocalPlayer.hasEnoughFoodToSprint}：food > 6)。 */
 	private static final int MIN_SPRINT_FOOD = 6;
 	/** 判斷高度差超過原版自動跨上上限({@link NavCosts#MAX_AUTO_STEP_HEIGHT})時留的餘裕(格；站面高度有浮點誤差)。 */
@@ -54,7 +54,7 @@ final class WalkDrivers {
 	/** 過門時把橫向偏移放大幾倍當成瞄準點的修正量。 */
 	private static final double DOOR_LATERAL_GAIN = 2.5;
 	/** 離目標的距離一個 tick 至少要縮短這麼多(格)才算有進展。 */
-	private static final double STALL_PROGRESS_EPS = 0.03;
+	static final double STALL_PROGRESS_EPS = 0.03;
 	/** 平走、斜走、過門算到達時，高度與終點站面的容許差(格；涵蓋半磚與自動跨上的 0.6 格)。 */
 	static final double ARRIVAL_Y_TOL = 0.65;
 	/** 平走遇到要跳的高度差時，離終點格心這麼近(格)才起跳。 */

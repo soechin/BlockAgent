@@ -93,7 +93,8 @@ public final class OwnNav implements Nav {
 	private static final int STALE_ROUTE_GAIN = 2;
 	/**
 	 * 算出來的結果對換過的目標沒有用時，最多替現在的目標重搜幾次
-	 * (設計取捨：重搜一次給現在的目標一個機會；再過期就照過期的結果結案，否則追一個到不了又一直在動的對象永遠不會回報)。
+	 * (設計取捨：重搜一次給現在的目標一個機會；再過期時無路線照搜尋結果結案、有路線則以 {@code PATH_INVALIDATED} 拒絕，
+	 * 既不往錯方向走，也不會因目標持續移動而無止盡重搜)。
 	 */
 	private static final int MAX_STALE_RESTARTS = 1;
 	/**

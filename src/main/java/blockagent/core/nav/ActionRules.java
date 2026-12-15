@@ -53,7 +53,7 @@ public final class ActionRules {
 			rej.unloaded++;
 			return;
 		}
-		int maxFall = rules.maxFall() > 0 ? rules.maxFall() : NavCosts.DEFAULT_MAX_FALL;
+		int maxFall = maxFall(rules);
 		boolean sprint = rules.sprints();
 		double flatTick = NavCosts.flatOneBlockTicks(sprint);
 		Cell head = grid.cell(x, y + 1, z);
@@ -244,7 +244,13 @@ public final class ActionRules {
 		return true;
 	}
 
-	private static boolean portalBlocked(Cell c, PathRules rules) {
+	/** 依走路規則算出實際允許的無水摔落上限(格)；規則為 {@link PathRules#DEFAULT_FALL} 時改用導航預設上限。 */
+	public static int maxFall(PathRules rules) {
+		return rules.maxFall() > 0 ? rules.maxFall() : NavCosts.DEFAULT_MAX_FALL;
+	}
+
+	/** 規則不允許進傳送門且目標格是傳送門方塊時回 {@code true}。 */
+	public static boolean portalBlocked(Cell c, PathRules rules) {
 		return !rules.portals() && c.hazard() == Cell.HazardKind.PORTAL;
 	}
 

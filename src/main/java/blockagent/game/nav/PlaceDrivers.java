@@ -32,6 +32,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>
  * 全部透過 {@link PlaceBlock}(與 {@link BreakBlock})在 {@link Moves#asNavAim} 範圍內以明確座標出手、不讀準星；
  * 放置一律等待 {@link PlaceBlock} 收到伺服器確認並重查實心支撐才踏上或結束，被伺服器拒絕或逾時無回送絕不踏出。
+ * 水平對齊與高度容差為依離線執行器測試調出的值，沒有逐一量過實機邊界(未驗證)；有原版或幾何依據的另外註明。
  */
 final class PlaceDrivers {
 	/** 墊高起跳前對齊起點格心的水平容差(格；須確保玩家碰撞箱落在支撐格正上方)。 */
@@ -46,8 +47,6 @@ final class PlaceDrivers {
 	private static final double BRIDGE_ARRIVAL = 0.15;
 	/** 墊高完成後判定穩站於目標高度的 Y 容差(格)。 */
 	private static final double PILLAR_LAND_Y_SLACK = 0.08;
-	/** 頭頂方塊挖除後遭遇落沙/礫石回填的重挖上限(同 DigDrivers)。 */
-	private static final int MAX_FALLING_REFILLS = 8;
 
 	private PlaceDrivers() {
 	}
@@ -165,11 +164,7 @@ final class PlaceDrivers {
 				if (!confirmedPassable(level, ctx.tracker(), digPos)) {
 					return digOverhead(ctx, digPos);
 				}
-				if (breaking != null) {
-					breaking.reset();
-					breaking = null;
-					breakingPos = null;
-				}
+				abortBreak();
 			}
 
 			PathStep.BlockChange placeChange = firstChange(step, PathStep.BlockChange.ChangeKind.PLACE);
@@ -226,6 +221,14 @@ final class PlaceDrivers {
 			return StepOutcome.running("pillar_step_ledge");
 		}
 
+		private void abortBreak() {
+			if (breaking != null) {
+				breaking.reset();
+			}
+			breaking = null;
+			breakingPos = null;
+		}
+
 		private StepOutcome digOverhead(Context ctx, BlockPos pos) {
 			Minecraft mc = ctx.mc();
 			if (ctx.tracker().breakUnanswered(pos)) {
@@ -237,20 +240,12 @@ final class PlaceDrivers {
 			// 開挖前與挖掘途中每個 tick 都共用 DigDrivers 的即時保護與安全檢查，絕不拆正式建材或危險方塊
 			String denied = DigDrivers.checkBreakAllowed(ctx, pos);
 			if (denied != null) {
-				if (breaking != null) {
-					breaking.reset();
-					breaking = null;
-					breakingPos = null;
-				}
+				abortBreak();
 				ctx.body().standStill();
 				return StepOutcome.replan(denied);
 			}
-			if (NavWindow.liveCell(mc.level, pos).fallingBlock() && refillCount >= MAX_FALLING_REFILLS) {
-				if (breaking != null) {
-					breaking.reset();
-					breaking = null;
-					breakingPos = null;
-				}
+			if (NavWindow.liveCell(mc.level, pos).fallingBlock() && refillCount >= DigDrivers.MAX_FALLING_REFILLS) {
+				abortBreak();
 				ctx.body().standStill();
 				return StepOutcome.replan("falling_block_refill_limit");
 			}
@@ -259,24 +254,18 @@ final class PlaceDrivers {
 				return StepOutcome.running("wait_ground_dig");
 			}
 			if (!Reach.canReach(mc.player, pos)) {
-				if (breaking != null) {
-					breaking.reset();
-					breaking = null;
-					breakingPos = null;
-				}
+				abortBreak();
 				return StepOutcome.replan("pillar_overhead_out_of_reach");
 			}
 			if (breaking == null || !pos.equals(breakingPos)) {
-				if (breaking != null) breaking.reset();
+				abortBreak();
 				breakingPos = pos;
 				breaking = new BreakBlock(ctx.hands(), pos);
 			}
 			ctx.body().standStill();
 			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> breaking.tick(mc), null);
 			if (out == null) {
-				breaking.reset();
-				breaking = null;
-				breakingPos = null;
+				abortBreak();
 				return StepOutcome.replan("stale_nav_aim");
 			}
 			if (out.pending()) return StepOutcome.running("pillar_dig_overhead");
@@ -303,7 +292,7 @@ final class PlaceDrivers {
 			if (conf.state() == null) return StepOutcome.failed("break_unconfirmed:" + conf.outcome());
 			Cell live = NavWindow.liveCell(ctx.mc().level, pos);
 			if (!live.passable()) {
-				if (live.fallingBlock() && refillCount < MAX_FALLING_REFILLS
+				if (live.fallingBlock() && refillCount < DigDrivers.MAX_FALLING_REFILLS
 					&& DigDrivers.checkBreakAllowed(ctx, pos) == null) {
 					refillCount++;
 					return StepOutcome.running("pillar_dig_refill");

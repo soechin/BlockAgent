@@ -5,6 +5,7 @@ import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavCosts;
+import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Body;
@@ -32,7 +33,8 @@ import java.util.concurrent.CompletableFuture;
  *
  * <p>每個目標格都經 {@link BreakBlock}(帶導航瞄準範圍 {@link Moves#asNavAim})與
  * {@link OwnershipTracker#confirmBlockUpdate} 等伺服器確認清空後，才執行移動進入終點；
- * 伺服器拒絕或逾時未回報時絕不踏入未確認的空間。
+ * 伺服器拒絕或逾時未回報時絕不踏入未確認的空間。水平對齊與到達半徑為依離線執行器測試調出的值，
+ * 沒有逐一量過實機邊界(未驗證)；有幾何或設計依據的另外註明。
  */
 final class DigDrivers {
 	/**
@@ -40,10 +42,12 @@ final class DigDrivers {
 	 * 挖空腳下後不會卡在相鄰方塊上緣)。
 	 */
 	private static final double DIG_DOWN_CENTER_TOL = 0.18;
-	/** 往下挖落地後的水平對齊容許半徑(格；沿用墜落落地半徑 {@link WalkDrivers#FALL_ARRIVAL} 再留 0.07 格餘裕)。 */
+	/** 往下挖已挖空腳下後、在洞口邊緣稍微拉回格心的水平門檻(格；比 {@link #DIG_DOWN_CENTER_TOL} 更收斂以利垂直下落，未驗證)。 */
+	private static final double DIG_DOWN_DROP_CENTER_TOL = 0.11;
+	/** 往下挖落地後的水平對齊容許半徑(格；沿用墜落落地半徑 {@link WalkDrivers#FALL_ARRIVAL} 再放寬 0.07 格，未驗證)。 */
 	private static final double DIG_DOWN_ARRIVAL = WalkDrivers.FALL_ARRIVAL + 0.07;
-	/** 同一步遇到上方落沙或礫石補填時，最多重挖幾次(設計取捨：足以清掉一般沙礫堆，超過就重算繞開)。 */
-	private static final int MAX_FALLING_REFILLS = 8;
+	/** 同一步遇到上方落沙/礫石補填時，最多重挖幾次(設計取捨：足以清掉一般沙礫堆，超過就重算繞開；{@link PlaceDrivers} 共用)。 */
+	static final int MAX_FALLING_REFILLS = 8;
 
 	private DigDrivers() {
 	}
@@ -61,7 +65,7 @@ final class DigDrivers {
 
 	/**
 	 * 挖掘出手前與挖掘途中的共用即時安全檢查({@link DigDrivers} 與 {@link PlaceDrivers} 墊高挖頭頂共用)：
-	 * 區塊已載入、方塊仍可挖且非危險／岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
+	 * 區塊已載入、方塊仍可挖且非危險/岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
 	 * 允許開挖回 {@code null}，否則回傳重算原因。
 	 */
 	static String checkBreakAllowed(StepDriver.Context ctx, BlockPos pos) {
@@ -130,9 +134,8 @@ final class DigDrivers {
 		if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
 			return "dig_down_unloaded";
 		}
-		int ruleFall = ctx.policy().rules().maxFall();
-		int maxFall = ruleFall > 0 ? ruleFall : NavCosts.DEFAULT_MAX_FALL;
-		boolean allowPortal = ctx.policy().rules().portals();
+		PathRules rules = ctx.policy().rules();
+		int maxFall = ActionRules.maxFall(rules);
 		int scanLimit = Math.max(maxFall, ActionRules.WATER_LANDING_SCAN_BLOCKS);
 		for (int drop = 1; drop <= scanLimit; drop++) {
 			int ly = y - drop;
@@ -140,8 +143,7 @@ final class DigDrivers {
 			boolean lowFloor = false;
 			if (drop > 1) {
 				Cell feet = NavWindow.liveCell(level, new BlockPos(x, ly, z));
-				if (feet.isLava() || feet.isHarmful()
-					|| (!allowPortal && feet.hazard() == Cell.HazardKind.PORTAL)) {
+				if (feet.isLava() || feet.isHarmful() || ActionRules.portalBlocked(feet, rules)) {
 					return "dig_down_landing_danger";
 				}
 				water = feet.isWater();
@@ -181,14 +183,10 @@ final class DigDrivers {
 		/** 已送出預測挖掉、正在等伺服器回報那一格狀態的期約。 */
 		private CompletableFuture<OwnershipTracker.Confirmation> confirmFuture;
 		private BlockPos confirmPos;
-		/** 同一步因上方落沙／礫石掉下補填而重挖的次數(避免與 LegacyPrimitivesTest 計時欄位樣式衝突)。 */
+		/** 同一步因上方落沙/礫石掉下補填而重挖的次數。 */
 		private int refillCount;
 		private double lastMoveDist = Double.POSITIVE_INFINITY;
 		private int stallCount;
-		/** 離目標距離一個 tick 至少縮短這麼多才算有進展(同 {@code WalkDrivers.STALL_PROGRESS_EPS})。 */
-		private static final double PROGRESS_EPS = 0.03;
-		/** 連續無進展且受實體阻擋達此次數即回報實體阻擋(同 {@code WalkDrivers.ENTITY_STALL_LIMIT})。 */
-		private static final int ENTITY_BLOCK_LIMIT = 10;
 
 		@Override
 		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
@@ -203,7 +201,7 @@ final class DigDrivers {
 		public boolean canReroute(Context ctx, PathStep step) {
 			LocalPlayer p = ctx.mc().player;
 			if (p == null) return true;
-			// 還在等伺服器確認剛挖掉的那一格，或已經離地跳躍／下落時，不可中斷
+			// 還在等伺服器確認剛挖掉的那一格，或已經離地跳躍/下落時，不可中斷
 			if (confirmFuture != null) return false;
 			if (step.kind() == MoveKind.DIG_DOWN && p.getY() < step.fromY() - WalkDrivers.FALL_EDGE_Y_SLACK) {
 				return false;
@@ -423,7 +421,7 @@ final class DigDrivers {
 			if (orig != null && serverBlock == orig && !live.fallingBlock()) {
 				return StepOutcome.failed("break_refused_by_server");
 			}
-			// 上方沙子／礫石掉下來補滿同一格：計數後重挖
+			// 上方沙子/礫石掉下來補滿同一格：計數後重挖
 			if (live.fallingBlock() && ++refillCount <= MAX_FALLING_REFILLS) {
 				return StepOutcome.running("dig_refilled_falling_block");
 			}
@@ -459,13 +457,13 @@ final class DigDrivers {
 		}
 
 		private boolean checkEntityStall(Context ctx, PathStep step, double dist) {
-			if (dist + PROGRESS_EPS < lastMoveDist) {
+			if (dist + WalkDrivers.STALL_PROGRESS_EPS < lastMoveDist) {
 				lastMoveDist = dist;
 				stallCount = 0;
 				return false;
 			}
 			stallCount++;
-			return stallCount >= ENTITY_BLOCK_LIMIT && WalkDrivers.blockedByEntity(ctx, step);
+			return stallCount >= WalkDrivers.ENTITY_STALL_LIMIT && WalkDrivers.blockedByEntity(ctx, step);
 		}
 
 		private StepOutcome moveFlat(Context ctx, PathStep step) {
@@ -547,7 +545,7 @@ final class DigDrivers {
 				return StepOutcome.replan("dig_down_fell_past");
 			}
 			// 若仍靠在洞口邊緣稍微拉回格心，讓重力把人垂直帶下去
-			if (hDist > DIG_DOWN_CENTER_TOL * 0.6) {
+			if (hDist > DIG_DOWN_DROP_CENTER_TOL) {
 				WalkDrivers.steerHorizontal(ctx, tx, tz, false);
 			} else {
 				ctx.body().standStill();

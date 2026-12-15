@@ -55,6 +55,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -2288,7 +2289,7 @@ class OwnNavExecutorTest {
 	/** 往下挖途中落腳處消失或變成岩漿：每個 tick 都要重查，條件失效立刻收手不摔落。 */
 	@Test
 	void digDownAbortsImmediatelyWhenLandingFloorDisappearsOrBecomesLavaMidDig() {
-		// (A) 開始挖 (0, 63, 0) 後把 (0, 62, 0) 挖空，底下是 10 格深井 (y=53)
+		// (A) 開始挖 (0, 63, 0) 後把 (0, 62, 0) 挖空，底下是 10 格深井(y=53)
 		try (Rig r = new Rig()) {
 			r.fc.floor(-2, -2, 2, 2, 53, Blocks.STONE);
 			for (int y = 54; y <= 65; y++) {
@@ -2302,7 +2303,7 @@ class OwnNavExecutorTest {
 			r.fc.block(new BlockPos(0, 63, 0), Blocks.STONE);
 			r.fc.block(new BlockPos(0, 62, 0), Blocks.STONE);
 			r.fc.give(0, Items.IRON_PICKAXE, 1);
-			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.policyRef.set(digPolicy((_, _, _, st) -> r.h.kit.guard.isNatural(st)));
 			r.fc.standAt(0.5, 64.0, 0.5);
 
 			Walk walk = r.walks.open();
@@ -2323,7 +2324,7 @@ class OwnNavExecutorTest {
 				"落腳處消失後應立即中止挖掘，不得挖穿腳下石頭");
 			assertTrue(r.fc.player.getY() >= 63.9, "玩家不可掉入深坑：y=" + r.fc.player.getY());
 			assertNotNull(out);
-			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "落腳處消失後不該回報抵達：" + out);
+			assertNotEquals(NavOutcome.Reason.ARRIVED, out.reason(), "落腳處消失後不該回報抵達：" + out);
 		}
 
 		// (B) 開始挖 (0, 63, 0) 後把落腳格 (0, 62, 0) 換成岩漿
@@ -2340,7 +2341,7 @@ class OwnNavExecutorTest {
 			r.fc.block(new BlockPos(0, 63, 0), Blocks.STONE);
 			r.fc.block(new BlockPos(0, 62, 0), Blocks.STONE);
 			r.fc.give(0, Items.IRON_PICKAXE, 1);
-			r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+			r.policyRef.set(digPolicy((_, _, _, st) -> r.h.kit.guard.isNatural(st)));
 			r.fc.standAt(0.5, 64.0, 0.5);
 
 			Walk walk = r.walks.open();
@@ -2361,7 +2362,7 @@ class OwnNavExecutorTest {
 				"落腳處變成岩漿後應立即中止挖掘");
 			assertTrue(r.fc.player.getY() >= 63.9, "玩家不可掉入岩漿：y=" + r.fc.player.getY());
 			assertNotNull(out);
-			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "落腳處變成岩漿後不該回報抵達：" + out);
+			assertNotEquals(NavOutcome.Reason.ARRIVED, out.reason(), "落腳處變成岩漿後不該回報抵達：" + out);
 		}
 	}
 
@@ -2409,7 +2410,7 @@ class OwnNavExecutorTest {
 			assertTrue(r.fc.sent.stream().noneMatch(s -> s.contains("start_break 0, 67, 0")),
 				"不可對受保護的頭頂建材送出開挖：" + r.fc.sent);
 			assertNotNull(out);
-			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "受保護建材擋路時不可抵達：" + out);
+			assertNotEquals(NavOutcome.Reason.ARRIVED, out.reason(), "受保護建材擋路時不可抵達：" + out);
 		}
 
 		// (B) 已經開始挖頭頂石頭後，於挖掘途中將該格登記為受保護正式建材：立刻收手不挖完
@@ -2448,7 +2449,7 @@ class OwnNavExecutorTest {
 			assertEquals(Blocks.TUFF, r.fc.level.getBlockState(overhead).getBlock(),
 				"挖掘途中轉為受保護建材後應立即中止，不得挖完");
 			assertNotNull(out);
-			assertFalse(out.reason() == NavOutcome.Reason.ARRIVED, "頭頂受保護建材擋路時不可抵達：" + out);
+			assertNotEquals(NavOutcome.Reason.ARRIVED, out.reason(), "頭頂受保護建材擋路時不可抵達：" + out);
 		}
 	}
 
@@ -2485,7 +2486,7 @@ class OwnNavExecutorTest {
 				"前提：繞長牆搜尋要超過 Walk.REPATH_TICKS tick：" + wallSearchTicks);
 		}
 
-		// (A) 依序下達三個目標：右牆後 -> 左牆後 -> 正前方三格 (0, 64, 3)
+		// (A) 依序下達三個目標：右牆後 → 左牆後 → 正前方三格 (0, 64, 3)
 		try (Rig r = new Rig()) {
 			twoLongWalls(r.fc);
 			r.fc.standAt(0.5, 64.0, 0.5);
@@ -2524,13 +2525,14 @@ class OwnNavExecutorTest {
 			Walk walk = r.walks.open();
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(16, 64, 0))));
 			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
-			// 第 1 次換目標：右牆後 -> 左牆後(等右牆搜尋算完後會觸發第 1 次重搜)
+			// 第 1 次換目標：右牆後 → 左牆後(等右牆搜尋算完後會觸發第 1 次重搜)
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(-16, 64, 0))));
+			// 多等 2 tick 確保第一次過期重搜已經啟動，第二次換目標才落在第二輪搜尋期間
 			int waitUntilSecondSearch = wallSearchTicks - Walk.REPATH_TICKS + 2;
 			for (int i = 0; i < waitUntilSecondSearch; i++) r.stepOneTick();
 			assertEquals(0, r.nav.routesAdopted(), "前提：右牆搜尋結果過期未採用，正重搜左牆");
 
-			// 第 2 次換目標：左牆後 -> 正前方三格 (0, 64, 3)(耗盡重搜上限後，左牆結果也不可被採用)
+			// 第 2 次換目標：左牆後 → 正前方三格 (0, 64, 3)(耗盡重搜上限後，左牆結果也不可被採用)
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(0, 64, 3))));
 			double maxAbsX = 0.0;
 			double maxAbsZ = 0.0;
