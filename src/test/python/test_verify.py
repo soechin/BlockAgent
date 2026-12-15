@@ -218,7 +218,7 @@ class VerifyTest(unittest.TestCase):
         self.assertIsNone(select(["src/main/java/blockagent/game/Agent.java"]))
         self.assertIsNone(select(["src/gametest/java/blockagent/testkit/TestKit.java"]))
 
-    def test_known_flaky_comes_from_the_review_table(self):
+    def test_known_flaky_comes_from_the_failure_table(self):
         known = verify["known_flaky"]()
         self.assertIn("應把牛牽進圍欄", known["herd_lead_into_pen"])
         self.assertIn("不該有羊跑掉", known["livestock_breed_5x5"])

@@ -14,7 +14,7 @@ import gametest_diff
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "verify"
 CHECKS = "test spotlessCheck pmdMain pmdTest pmdGametest build".split()
-REVIEW = ROOT / "docs" / "REVIEW.md"
+FLAKY_TABLE = ROOT / "docs" / "KNOWN_FLAKY.md"
 ENTITY = "@herd @livestock barter_piglin trade_villager shear_collects_wool mount_and_dismount_boat"
 GATHER = "@mine @farm fish_reachable_shore dig_tunnel_guards dig_tunnel_stairs dig_tunnel_refill_and_takeover"
 BUILD = "@build light_area_skips_others_build"
@@ -170,11 +170,10 @@ def rounds(cases, directory, clients=1):
 
 
 def known_flaky():
-    """REVIEW.md R101: for each case that fails now and then, the failure messages already on record."""
-    text = REVIEW.read_text(encoding="utf-8") if REVIEW.exists() else ""
-    entry = re.search(r"\*\*R101\..*?(?=\n- \[ \] \*\*R\d|\Z)", text, re.S)
+    """Map each known flaky case to its recorded failure message fragments."""
+    text = FLAKY_TABLE.read_text(encoding="utf-8")
     known = {}
-    for row in re.findall(r"^\s*\| (`.*) \|$", entry[0], re.M) if entry else []:
+    for row in re.findall(r"^\s*\| (`.*) \|$", text, re.M):
         cells = row.split(" | ")
         marks = re.findall(r"`([^`]+)`", cells[-1]) if len(cells) > 3 else []
         for name in re.findall(r"`(?:\w+/)?(\w+)`", cells[0]):
@@ -183,7 +182,7 @@ def known_flaky():
 
 
 def verdicts(first, retry, known):
-    """One line per case that failed: what it said, whether one more try passed, whether R101 has that message."""
+    """One line per case that failed: what it said, whether one more try passed, whether the failure is known."""
     again = {n for r in retry for n in r["failed"]}
     broken = any(r["errors"] or r["exit"] and not r["failed"] for r in retry)
     out = {}
@@ -197,8 +196,8 @@ def verdicts(first, retry, known):
     return out
 
 
-LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，R101 沒有這種失敗訊息(新的偶發，要查)",
-          "known_flaky": "重跑通過，R101 已知的偶發"}
+LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，偶發失敗表未收錄這個訊息",
+          "known_flaky": "重跑通過，已知的偶發"}
 
 
 def main():
@@ -253,7 +252,7 @@ def main():
     latest.write_text(report)
     print(report)
     for name, v in found.items():
-        listed = "(R101 有這種失敗訊息)" if v["kind"] == "failed" and v["known"] else ""
+        listed = "(偶發失敗表已有這個訊息)" if v["kind"] == "failed" and v["known"] else ""
         print(f"{name}：{LABELS[v['kind']]}{listed}；首次：{v['first']}")
     if stuck:
         print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
