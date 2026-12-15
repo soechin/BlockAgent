@@ -65,8 +65,9 @@ final class DigDrivers {
 
 	/**
 	 * 挖掘出手前與挖掘途中的共用即時安全檢查({@link DigDrivers} 與 {@link PlaceDrivers} 墊高挖頭頂共用)：
-	 * 區塊已載入、方塊仍可挖且非危險/岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
-	 * 允許開挖回 {@code null}，否則回傳重算原因。
+	 * 區塊已載入、方塊仍可挖且不是岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
+	 * 碰了會受傷但挖得掉的方塊(岩漿塊、蜘蛛網、甜莓叢)照挖：搜尋就是這樣排的({@code ActionRules.canBreakSafely} 不看這個)，
+	 * 這裡擋下來只會重算出同一步。允許開挖回 {@code null}，否則回傳重算原因。
 	 */
 	static String checkBreakAllowed(StepDriver.Context ctx, BlockPos pos) {
 		Level level = ctx.mc().level;
@@ -74,7 +75,7 @@ final class DigDrivers {
 			return "dig_target_unloaded";
 		}
 		Cell live = NavWindow.liveCell(level, pos);
-		if (live.isHarmful() || live.isLava() || !live.breakable()) {
+		if (live.isLava() || !live.breakable()) {
 			return "dig_target_invalid";
 		}
 		if (!ctx.policy().rules().breaks()
@@ -100,8 +101,10 @@ final class DigDrivers {
 	/**
 	 * 挖掘前、挖掘途中每個 tick 與踏入前，即時重查這一步挖完後的落腳處、落差上限與危險方塊。
 	 * 安全回 {@code null}，否則回傳重算原因，避免腳下或前方支撐消失後仍繼續挖而摔落或踏入危險。
+	 * {@code beforeEntering} 是 false 表示還在挖：這一步正要挖掉的那一格本身會傷人不算危險(挖開之前不會踏進去)；
+	 * 踏入前({@code true})終點兩格裡還有會傷人的方塊就不走。岩漿任何時候都算。
 	 */
-	private static String checkLandingSafe(StepDriver.Context ctx, PathStep step) {
+	private static String checkLandingSafe(StepDriver.Context ctx, PathStep step, boolean beforeEntering) {
 		Level level = ctx.mc().level;
 		if (level == null) return "dig_landing_unloaded";
 		if (step.kind() == MoveKind.DIG_DOWN) {
@@ -113,7 +116,7 @@ final class DigDrivers {
 		}
 		Cell to = NavWindow.liveCell(level, new BlockPos(tx, ty, tz));
 		Cell head = NavWindow.liveCell(level, new BlockPos(tx, ty + 1, tz));
-		if (to.isLava() || to.isHarmful() || head.isLava() || head.isHarmful()) {
+		if (hurtsToEnter(step, to, tx, ty, tz, beforeEntering) || hurtsToEnter(step, head, tx, ty + 1, tz, beforeEntering)) {
 			return "dig_landing_danger";
 		}
 		if (!to.lowFloor()) {
@@ -126,6 +129,20 @@ final class DigDrivers {
 			}
 		}
 		return null;
+	}
+
+	/** 終點的 (x, y, z) 這一格現在踏進去會不會受傷；還在挖的時候，這一步要挖掉的格子只看是不是岩漿。 */
+	private static boolean hurtsToEnter(PathStep step, Cell cell, int x, int y, int z, boolean beforeEntering) {
+		if (cell.isLava()) return true;
+		return cell.isHarmful() && (beforeEntering || !breaksCell(step, x, y, z));
+	}
+
+	/** (x, y, z) 是不是這一步規劃要挖掉的格子。 */
+	private static boolean breaksCell(PathStep step, int x, int y, int z) {
+		for (PathStep.BlockChange ch : step.changes()) {
+			if (ch.kind() == PathStep.BlockChange.ChangeKind.BREAK && ch.x() == x && ch.y() == y && ch.z() == z) return true;
+		}
+		return false;
 	}
 
 	/** 對應 {@link ActionRules} 的往下挖掃描：重算挖空 (fromX, fromY-1, fromZ) 後實際會落到哪裡、是否超限或碰危險。 */
@@ -282,7 +299,7 @@ final class DigDrivers {
 				return StepOutcome.running("dig_confirm_resume");
 			}
 
-			String landingIssue = checkLandingSafe(ctx, step);
+			String landingIssue = checkLandingSafe(ctx, step, false);
 			if (landingIssue != null) {
 				return StepOutcome.replan(landingIssue);
 			}
@@ -332,7 +349,7 @@ final class DigDrivers {
 			// 方塊還沒被挖開前，每個 tick 出手前都重查落腳處與目標方塊的即時保護規則；
 			// 若前一 tick 剛完成本地破壞(passable)，交給 breaking.tick(mc) 結算並進入伺服器確認，不誤判成目標失效
 			if (!NavWindow.liveCell(mc.level, breakingPos).passable()) {
-				String landingIssue = checkLandingSafe(ctx, step);
+				String landingIssue = checkLandingSafe(ctx, step, false);
 				if (landingIssue != null) {
 					abortBreak();
 					return StepOutcome.replan(landingIssue);
@@ -440,7 +457,7 @@ final class DigDrivers {
 		/** 全部目標格已確認清空後的移動階段(依動作種類：平走、上台階、下台階或垂直下落)。 */
 		private StepOutcome tickMove(Context ctx, PathStep step) {
 			if (step.kind() != MoveKind.DIG_DOWN) {
-				String landingIssue = checkLandingSafe(ctx, step);
+				String landingIssue = checkLandingSafe(ctx, step, true);
 				if (landingIssue != null) {
 					ctx.body().standStill();
 					return StepOutcome.replan(landingIssue);

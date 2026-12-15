@@ -1492,6 +1492,81 @@ class OwnNavExecutorTest {
 		return new PathPolicy(PathRules.FREE, (_, _, _) -> false, breaks, List.of(), Map.of(), List.of(), false);
 	}
 
+	/**
+	 * 唯一的出口被碰了會受傷、但挖得掉的方塊擋住(岩漿塊、蜘蛛網、甜莓叢)：搜尋排的是挖掉它，
+	 * 執行端要照挖，挖開、確認清空之後才走過去，不能一下都不挖就重算到路徑失效。
+	 */
+	@Test
+	void digsThroughHarmfulButBreakableBlocksInsteadOfReplanningForever() {
+		for (var wallBlock : List.of(Blocks.MAGMA_BLOCK, Blocks.COBWEB, Blocks.SWEET_BERRY_BUSH)) {
+			try (Rig r = new Rig()) {
+				r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+				// 三面與屋頂用基岩圍起，只剩東側 x=1 兩格高的牆
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+						if (dx == 0 && dz == 0) continue;
+						var wall = dx == 1 && dz == 0 ? wallBlock : Blocks.BEDROCK;
+						r.fc.block(new BlockPos(dx, 64, dz), wall);
+						r.fc.block(new BlockPos(dx, 65, dz), wall);
+					}
+				}
+				r.fc.give(0, Items.IRON_PICKAXE, 1);
+				r.fc.give(1, Items.IRON_SWORD, 1);
+				r.policyRef.set(digPolicy((_, _, _, st) -> r.h.kit.guard.isNatural(st)));
+				r.fc.standAt(0.5, 64.0, 0.5);
+				Walk walk = r.walks.open();
+				r.startAsTask(walk, new Goal.Block(3, 64, 0));
+
+				// 走進牆那一格的每個 tick，那一格都要已經挖開：不踏進還會傷人的方塊
+				boolean enteredWhileHarmful = false;
+				int ticks = 0;
+				for (; ticks < 400 && r.nav.state().active(); ticks++) {
+					r.stepOneTick();
+					boolean inWallCell = r.fc.player.getX() > 0.7 && r.fc.player.getX() < 2.3;
+					if (inWallCell && !r.fc.level.getBlockState(new BlockPos(1, 64, 0)).isAir()) enteredWhileHarmful = true;
+				}
+				NavOutcome out = walk.outcome();
+				System.out.printf(Locale.ROOT, "[dig-harmful] wall=%s ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
+					wallBlock, ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
+				assertNotNull(out, wallBlock.toString());
+				assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), wallBlock + " 應該挖開走過去：" + out);
+				assertEquals(new BlockPos(3, 64, 0), r.nav.feet(), wallBlock.toString());
+				assertTrue(r.fc.level.getBlockState(new BlockPos(1, 64, 0)).isAir(), wallBlock + " 腳的那一格應該挖掉");
+				assertTrue(r.fc.level.getBlockState(new BlockPos(1, 65, 0)).isAir(), wallBlock + " 頭的那一格應該挖掉");
+				assertFalse(enteredWhileHarmful, wallBlock + " 還沒挖開就踏進去了");
+			}
+		}
+	}
+
+	/** 出口是岩漿：岩漿不是挖得掉的東西，搜尋就回報無路，不送出任何挖掘。 */
+	@Test
+	void lavaInTheOnlyExitIsNeverDug() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.LAVA : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(digPolicy((_, _, _, _) -> true));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.NO_PATH, out.reason(), out.toString());
+			assertTrue(r.fc.sent.stream().noneMatch(s -> s.contains("start_break")), "不可對岩漿出手：" + r.fc.sent);
+			assertEquals(new BlockPos(0, 64, 0), r.nav.feet());
+		}
+	}
+
 	@Test
 	void digHorizontalBreaksWallWithToolFromInventoryAndAvoidsProtectedBlocks() {
 		try (Rig r = new Rig()) {
@@ -2467,7 +2542,8 @@ class OwnNavExecutorTest {
 	/**
 	 * 搜尋期間連續把目標換到完全不同的方向：
 	 * (A) 具座標的目標應立即捨棄不相關的舊搜尋並直接走到最新目標 (0, 64, 3)；
-	 * (B) 即使透過非單點目標耗盡過期重搜上限，也絕不採用往錯方向繞牆的過期路線。
+	 * (B) 非單點目標連續兩次算出對新目標沒用的結果時，不採用往錯方向繞牆的路線，再替最新的目標搜一次並走到；
+	 * (C) 連最後那一次也在途中換了目標、結果仍然沒有用，才以路徑失效交還呼叫端。
 	 */
 	@Test
 	void repeatedTargetSwitchesNeverAdoptStaleWrongDirectionRoute() {
@@ -2518,21 +2594,57 @@ class OwnNavExecutorTest {
 				"絕不可走上往左牆繞路的過期路線：maxAbsX=" + maxAbsX + " maxZ=" + maxZ);
 		}
 
-		// (B) 使用 Goal.AnyOf 讓進行中搜尋保留到算完，連續兩次過期耗盡 MAX_STALE_RESTARTS：仍絕不採用錯方向路線
+		// (B) 用 Goal.AnyOf 讓進行中的搜尋留到算完，連續兩次算出對新目標沒用的結果：
+		// 不採用往錯方向繞牆的路線，再替最新的目標搜最後一次，走到正前方三格
 		try (Rig r = new Rig()) {
 			twoLongWalls(r.fc);
 			r.fc.standAt(0.5, 64.0, 0.5);
 			Walk walk = r.walks.open();
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(16, 64, 0))));
 			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
-			// 第 1 次換目標：右牆後 → 左牆後(等右牆搜尋算完後會觸發第 1 次重搜)
+			// 第 1 次換目標：右牆後 → 左牆後(右牆搜尋算完後會觸發第 1 次重搜)
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(-16, 64, 0))));
 			// 多等 2 tick 確保第一次過期重搜已經啟動，第二次換目標才落在第二輪搜尋期間
 			int waitUntilSecondSearch = wallSearchTicks - Walk.REPATH_TICKS + 2;
 			for (int i = 0; i < waitUntilSecondSearch; i++) r.stepOneTick();
 			assertEquals(0, r.nav.routesAdopted(), "前提：右牆搜尋結果過期未採用，正重搜左牆");
 
-			// 第 2 次換目標：左牆後 → 正前方三格 (0, 64, 3)(耗盡重搜上限後，左牆結果也不可被採用)
+			// 第 2 次換目標：左牆後 → 正前方三格 (0, 64, 3)
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(0, 64, 3))));
+			double maxAbsX = 0.0;
+			double maxZ = 0.0;
+			int ticks = 0;
+			for (; ticks < 120 && r.nav.state().active(); ticks++) {
+				r.stepOneTick();
+				maxAbsX = Math.max(maxAbsX, Math.abs(r.fc.player.getX() - 0.5));
+				maxZ = Math.max(maxZ, r.fc.player.getZ());
+			}
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[retarget-latest-goal] ticks=%d routes=%d maxAbsX=%.2f maxZ=%.2f out=%s%n",
+				ticks, r.nav.routesAdopted(), maxAbsX, maxZ, out);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "最新的目標就在正前方三格，應該替它搜一次並走到：" + out);
+			assertEquals(new BlockPos(0, 64, 3), r.nav.feet());
+			assertEquals(1, r.nav.routesAdopted(), "只採用替最新目標算的那一條路線");
+			assertTrue(maxAbsX < 1.5 && maxZ <= 4.5,
+				"不可走上往左右牆繞路的過期路線：maxAbsX=" + maxAbsX + " maxZ=" + maxZ);
+		}
+
+		// (C) 替最新目標搜的最後一次途中目標又換、結果仍然沒有用：交還呼叫端，一步都不往錯的方向走
+		try (Rig r = new Rig()) {
+			twoLongWalls(r.fc);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(16, 64, 0))));
+			for (int i = 0; i < Walk.REPATH_TICKS; i++) r.stepOneTick();
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(-16, 64, 0))));
+			for (int i = 0; i < wallSearchTicks - Walk.REPATH_TICKS + 2; i++) r.stepOneTick();
+			// 第 2 次換目標：左牆後 → 又回到右牆後(左牆搜尋算完後觸發第 2 次、也是最後一次重搜)
+			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(16, 64, 0))));
+			for (int i = 0; i < wallSearchTicks; i++) r.stepOneTick();
+			assertEquals(0, r.nav.routesAdopted(), "前提：左牆搜尋結果過期未採用，正替右牆搜最後一次");
+
+			// 第 3 次換目標落在最後一次搜尋途中
 			r.startAsTask(walk, new Goal.AnyOf(List.of(new Goal.Block(0, 64, 3))));
 			double maxAbsX = 0.0;
 			double maxAbsZ = 0.0;
@@ -2547,10 +2659,10 @@ class OwnNavExecutorTest {
 				ticks, r.nav.routesAdopted(), maxAbsX, maxAbsZ, out);
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.PATH_INVALIDATED, out.reason(),
-				"達重搜上限後對新目標無用的舊路線應拒絕並交還呼叫端：" + out);
-			assertEquals(0, r.nav.routesAdopted(), "絕不可採用朝舊目標繞牆的路線");
+				"最後一次搜尋的結果對又換過的目標沒有用，應拒絕並交還呼叫端：" + out);
+			assertEquals(0, r.nav.routesAdopted(), "不可採用朝舊目標繞牆的路線");
 			assertTrue(maxAbsX < 1.0 && maxAbsZ < 1.0,
-				"拒絕過期路線時角色不應朝錯誤方向移動：maxAbsX=" + maxAbsX + " maxAbsZ=" + maxAbsZ);
+				"拒絕過期路線時不應朝錯誤方向移動：maxAbsX=" + maxAbsX + " maxAbsZ=" + maxAbsZ);
 		}
 	}
 }

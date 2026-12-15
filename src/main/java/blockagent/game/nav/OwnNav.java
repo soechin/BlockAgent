@@ -93,10 +93,11 @@ public final class OwnNav implements Nav {
 	private static final int STALE_ROUTE_GAIN = 2;
 	/**
 	 * 算出來的結果對換過的目標沒有用時，最多替現在的目標重搜幾次
-	 * (設計取捨：重搜一次給現在的目標一個機會；再過期時無路線照搜尋結果結案、有路線則以 {@code PATH_INVALIDATED} 拒絕，
-	 * 既不往錯方向走，也不會因目標持續移動而無止盡重搜)。
+	 * (設計取捨：第一次重搜給換過的目標一個機會；重搜途中目標又換、結果又沒有用時，再替最新的目標搜最後一次，
+	 * 免得最新的目標一次都沒搜過就放棄。最後這一次途中目標再換、結果仍然沒有用才結案：沒有路線照搜尋結果，
+	 * 有路線以 {@code PATH_INVALIDATED} 拒絕。既不往錯方向走，也不會因為目標一直在動而無止盡重搜)。
 	 */
-	private static final int MAX_STALE_RESTARTS = 1;
+	private static final int MAX_STALE_RESTARTS = 2;
 	/**
 	 * 人被關住的判定：不挖不放走得到的落腳格不到這麼多格就走完了
 	 * (設計取捨：取搜尋一個 tick 的節點配額，判定本身不會比平常一個 tick 的搜尋慢；
@@ -554,7 +555,7 @@ public final class OwnNav implements Nav {
 					beginSearch(mc);
 					return false;
 				}
-				// 已達重搜上限仍只算出對新目標無用的舊結果：絕不採用往錯方向走的路線，交還呼叫端處理
+				// 替最新目標搜的最後一次，途中目標又換、結果仍然沒有用：不採用往錯方向走的路線，交還呼叫端處理
 				logSearchResult(result);
 				BlockPos f = feet(mc);
 				NavOutcome out = result.steps().isEmpty()
