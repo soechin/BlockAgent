@@ -134,7 +134,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> k.agent().tasks.runningTask() == task), "進食只用手，不應該暫停空著手走路的 goto");
 		double walked = k.ctx.computeOnClient(mc -> mc.player.getX()) - startX;
 		check(walked > 0.5, "吃的時候應該繼續往前走：只走了 " + walked + " 格");
-		String events = k.eventsUntil("task_done:", 20);
+		String events = TestKit.untilEnds(k, walk.text(), 20);
 		check(events.contains("task_done:"), "goto 應該走到：" + events);
 		check(events.contains("reflex=eat") && !events.contains("task_resumed="), "任務沒有被暫停，進食事件不該提到任務：" + events);
 		int carrots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.CARROT));
@@ -170,7 +170,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		check(walk.ok(), "goto 無法啟動：" + walk.text());
 		check(k.waitUntil(60, mc -> k.agent().nav.state().walking()), "goto 沒有起步");
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
-		String events = k.eventsUntil("task_done:", 40);
+		String events = TestKit.untilEnds(k, walk.text(), 40);
 		check(events.contains("task_done:"), "吃完應該接著挖穿牆走到：" + events);
 		check(events.contains("reflex=eat") && events.contains("task_resumed="), "導航要用手時，進食應該先暫停 goto：" + events);
 		int carrots = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.CARROT));
@@ -224,7 +224,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 		var started = k.ctx.computeOnClient(mc -> k.agent().tasks.start(task, false, ""));
 		check(started.isOk(), "測試任務無法啟動：" + started.text());
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
-		String events = k.eventsUntil("task_done:", 20);
+		String events = TestKit.untilEnds(k, started.text(), 20);
 		check(events.contains("task_done:"), "吃完後任務應該接著做完：" + events);
 		check(events.contains("reflex=eat") && events.contains("task_resumed="), "任務要動手時應該被暫停到吃完：" + events);
 		check(reached[0] == 2 && held[0] == 1, "第一次動手應該被擋下、吃完後才拿得到：到達 " + reached[0] + " 次，拿到 " + held[0] + " 次");

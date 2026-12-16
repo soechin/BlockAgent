@@ -707,7 +707,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			"from", grass2.getX() + "," + grass2.getY() + "," + grass2.getZ(),
 			"to", grass2.getX() + "," + grass2.getY() + "," + grass2.getZ(),
 			"seed", "wheat_seeds"));
-		String farmText = farm.text().contains("task_done:") ? farm.text() : farm.text() + "\n" + k.eventsUntil("task_", 20);
+		String farmText = TestKit.untilEnds(k, farm.text(), 20);
 		check(farm.ok() && farmText.contains("task_done: task=till_and_plant"), "副手拿盾牌時 till_and_plant 應該成功：" + farmText);
 		k.ctx.waitTicks(5);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(grass1).is(Blocks.FARMLAND)
@@ -731,8 +731,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("minecraft:snowball", 80);
 		k.ctx.waitTicks(5);
 		var craft = k.ai.call(k.ctx, "craft", args("item", "snow_block", "count", 20));
-		String craftText = craft.text().contains("task_done:") || craft.text().contains("task_failed:") ? craft.text()
-			: craft.text() + "\n" + k.eventsUntil("task_done:", 30);
+		String craftText = TestKit.untilEnds(k, craft.text(), 30);
 		check(craftText.contains("task_done: task=craft"), "雪塊應該做好：" + craftText);
 		int snow = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.SNOW_BLOCK));
 		check(snow == 20, "應該做出 20 個雪塊，實際 " + snow);
@@ -764,7 +763,7 @@ public class ItemGameTest implements FabricClientGameTest {
 				&& k.agent().tasks.suspend()), "應在成品到手後、任務結束前暫停");
 			k.ctx.waitTicks(5);
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-			String output = k.eventsUntil("task_", 30);
+			String output = TestKit.untilEnds(k, started.text(), 30);
 			check(output.contains("task_done: task=craft") && output.contains("placed_table="), "恢復後應該做完：" + output);
 			k.ctx.waitTicks(5);
 			check(serverCount(k, Items.CHEST) == 2 && serverCount(k, Items.OAK_PLANKS) == 8,
@@ -797,12 +796,12 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 		check(k.ctx.computeOnClient(mc -> mc.player.containerMenu == mc.player.inventoryMenu), "暫停時應該關掉熔爐畫面");
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String ev = k.eventsUntil("task_done: task=smelt", 30);
+		String ev = TestKit.untilEnds(k, smelt.text(), 30);
 		check(ev.contains("task_done: task=smelt") && ev.contains("placed=raw_iron:2"), "放好料就該結束：" + ev);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 0), "放好料就結束，不等燒完");
 		BlockPos fur = k.ctx.computeOnClient(mc -> BlockPos.of(k.agent().carry.smelting.in(blockagent.game.world.RuleGuard.dim(mc.level)).getFirst().pos()));
 		check(waitFor(k, 2 * 200 + 200, () -> furnaceSlot(k, fur, 2).getCount() == 2), "熔爐應燒出 2 個鐵錠");
-		String took = untilTaskDone(k, 30, k.ai.call(k.ctx, "smelt", args("action", "take")));
+		String took = untilDone(k, k.ai.call(k.ctx, "smelt", args("action", "take")), 30);
 		check(took.contains("took=iron_ingot:2") && !took.contains("xp=0"), "take 應收回 2 個鐵錠與經驗：" + took);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 2), "伺服器端應有 2 個鐵錠");
 		var listed = k.ai.call(k.ctx, "smelt", args("action", "list"));
@@ -812,12 +811,6 @@ public class ItemGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 暫停後重新打開熔爐放料，回頭 take 收 2 個鐵錠");
 	}
 
-	/** 背景任務開工後不論先回 WAIT 或 started，都讀事件直到 task_done/task_failed。 */
-	private static String untilTaskDone(TestKit k, int maxSec, McpTestClient.Result r) {
-		check(r.ok(), "任務啟動失敗：" + r.text());
-		if (r.text().contains("task_done:") || r.text().contains("task_failed:")) return r.text();
-		return r.text() + "\n" + k.eventsUntil("task_done: task=smelt", maxSec);
-	}
 
 	private static ItemStack furnaceSlot(TestKit k, BlockPos pos, int slot) {
 		return k.server.computeOnServer(s -> {
@@ -847,8 +840,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		check(k.ai.call(k.ctx, "equip", args("item", "jungle_log", "slot", "offhand")).ok(), "放原木到副手失敗");
 		var craft = k.ai.call(k.ctx, "craft", args("item", "jungle_planks", "count", 4));
-		String craftText = craft.text().contains("task_done:") || craft.text().contains("task_failed:") ? craft.text()
-			: craft.text() + "\n" + k.eventsUntil("task_done:", 20);
+		String craftText = TestKit.untilEnds(k, craft.text(), 20);
 		check(craft.ok() && craftText.contains("task_done: task=craft"), "副手有原木時應能合成木板：" + craftText);
 		int planks = k.ctx.computeOnClient(mc -> blockagent.game.Inv.countWithOffhand(mc.player, net.minecraft.world.item.Items.JUNGLE_PLANKS));
 		check(planks >= 4, "應該做出至少 4 個叢林木板，實際 " + planks);
@@ -936,7 +928,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		// 有青金石但 0 級：任務中檢查等級不足回 MISSING_MATERIALS
 		k.give("minecraft:lapis_lazuli", 6);
 		var lowLv = k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3));
-		String lowLvText = lowLv.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : lowLv.text();
+		String lowLvText = TestKit.untilEnds(k, lowLv.text(), 15);
 		check(lowLvText.contains("MISSING_MATERIALS") && lowLvText.contains("need_level="),
 			"等級不足應以 MISSING_MATERIALS 失敗：" + lowLvText);
 
@@ -1056,7 +1048,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 		var tooExp = k.ai.call(k.ctx, "anvil",
 			args("action", "apply", "item", "golden_sword", "second_item", "gold_ingot"));
-		String tooExpText = tooExp.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : tooExp.text();
+		String tooExpText = TestKit.untilEnds(k, tooExp.text(), 15);
 		check(tooExpText.contains("INVALID_ARGUMENT") && tooExpText.contains("too expensive"),
 			"超過 39 級應以 too expensive 拒絕：" + tooExpText);
 
@@ -1236,7 +1228,7 @@ public class ItemGameTest implements FabricClientGameTest {
 
 		// 同一件再加同一種紋飾：原版不給產物，東西要收回背包
 		var again = k.ai.call(k.ctx, "smithing", req);
-		String againText = again.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 15) : again.text();
+		String againText = TestKit.untilEnds(k, again.text(), 15);
 		check(againText.contains("INVALID_ARGUMENT") && againText.contains("no result"), "重複同一種紋飾應拒絕：" + againText);
 		check(serverCount(k, Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE) == 1 && serverCount(k, Items.AMETHYST_SHARD) == 1
 			&& serverCount(k, Items.IRON_CHESTPLATE) == 1, "失敗時東西應收回背包");
@@ -1439,7 +1431,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		}) && serverCount(k, Items.EMERALD) == 1 && serverCount(k, Items.BOOK) == 1, "伺服器端應有修補書，綠寶石剩 1、書剩 1");
 
 		var soldOut = k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 3));
-		String soldOutText = soldOut.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 30) : soldOut.text();
+		String soldOutText = TestKit.untilEnds(k, soldOut.text(), 30);
 		check(soldOutText.contains("INVALID_ARGUMENT") && soldOutText.contains("out of stock"), "沒貨的交易應拒絕：" + soldOutText);
 		check(serverCount(k, Items.BREAD) == 0 && serverCount(k, Items.EMERALD) == 1, "沒貨不應扣綠寶石");
 		k.ctx.waitTicks(TestKit.ticks(1));
@@ -1596,7 +1588,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			}), "應在拿到半磚後、切石計數更新前暫停");
 			k.ctx.waitTicks(5);
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-			String output = k.eventsUntil("task_", 30);
+			String output = TestKit.untilEnds(k, started.text(), 30);
 			check(output.contains("result=stone_brick_slab:8") && output.contains("consumed=stone:4"), "恢復應計入暫停前的成品：" + output);
 			k.ctx.waitTicks(5);
 			check(serverCount(k, Items.STONE) == 4 && serverCount(k, Items.STONE_BRICK_SLAB) == 8, "伺服器不得再多切 4 次");
@@ -1811,7 +1803,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c.south(8)));
 		k.ctx.waitTicks(4);
 		check(waitFor(k, 6 * 200 + 200, () -> blasts.stream().allMatch(p -> furnaceSlot(k, p, 2).getCount() == 3)), "兩座高爐都應燒完");
-		String took = untilTaskDone(k, 40, k.ai.call(k.ctx, "smelt", args("action", "take")));
+		String took = untilDone(k, k.ai.call(k.ctx, "smelt", args("action", "take")), 40);
 		check(took.contains("took=iron_ingot:6") && took.contains("furnaces=2") && !took.contains("xp=0"),
 			"take 應走回去收 6 個鐵錠與經驗：" + took);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.IRON_INGOT) == 6

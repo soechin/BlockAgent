@@ -214,7 +214,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		var started = k.ai.call(k.ctx, "herd", args("target", "sheep", "method", "lead", "tie", true, "count", 1, "wait_sec", 0,
 			"from", blockagent.game.Fmt.pos(post.north().west()), "to", blockagent.game.Fmt.pos(post.south().east())));
 		check(started.ok(), "應啟動帶羊任務：" + started.text());
-		String result = k.eventsUntil("task_failed:", 35);
+		String result = TestKit.untilEnds(k, started.text(), 35);
 		check(result.contains("task_failed:") && result.contains("stopped=lead_conflict"), "應回報原版綁繩衝突：" + result);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[0]) instanceof net.minecraft.world.entity.Leashable cow
 			&& cow.getLeashHolder() == k.me(s)
@@ -254,7 +254,7 @@ public class RulesGameTest implements FabricClientGameTest {
 			level.setBlock(added, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT), Block.UPDATE_CLIENTS, Block.UPDATE_LIMIT);
 		});
 
-		String text = k.eventsUntil("task_done:", 30);
+		String text = TestKit.untilEnds(k, started.text(), 30);
 		check(text.contains("task_done:") && text.contains("ownership_changed"), "接上他人半箱後應略過雙箱：" + text);
 		check(k.server.computeOnServer(s -> {
 			var level = s.overworld();
@@ -459,7 +459,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		check(k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(door) && k.agent().guard.isOwned(door.above())), "門的兩格都要記成自己的");
 		var broke = k.ai.call(k.ctx, "break_block", args("x", door.getX(), "y", door.getY() + 1, "z", door.getZ()));
-		String brokeText = broke.text().contains("task_done:") ? broke.text() : broke.text() + "\n" + k.eventsUntil("task_", 20);
+		String brokeText = TestKit.untilEnds(k, broke.text(), 20);
 		check(broke.ok() && brokeText.contains("task_done: task=break_block"), "應該可以拆自己的門上半格：" + brokeText);
 		k.ctx.waitTicks(5);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(door).isAir() && s.overworld().getBlockState(door.above()).isAir()),
@@ -516,7 +516,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		String text = r.text();
 		if (r.ok()) {
 			// 預設 wait_sec=30：多半已經把結果接在回應後面，沒有的話再等事件
-			if (!text.contains("task_failed:")) text += "\n" + k.eventsUntil("task_failed:", 60);
+			text = TestKit.untilEnds(k, text, 60);
 			check(text.contains("[PROMPT] task_failed: task=mine code=PATH_BLOCKED"), "礦被別人的牆包住時應以被擋住(PATH_BLOCKED)結束：" + text);
 			NavOutcome outcome = k.agent().nav.state().outcome();
 			String logText = TestKit.since(k, logMark);
@@ -565,7 +565,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		BlockPos dest = c.offset(5, 0, 0);
 		var go = k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ()));
-		String goText = go.text().contains("task_done:") ? go.text() : go.text() + "\n" + k.eventsUntil("task_", 30);
+		String goText = TestKit.untilEnds(k, go.text(), 30);
 		check(go.ok() && goText.contains("task_done: task=goto"), "goto 應繞過自有牆抵達目標：" + goText);
 		boolean wallIntact = k.server.computeOnServer(s -> {
 			for (int dz = 0; dz < 3; dz++) {
@@ -577,7 +577,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		});
 		check(wallIntact, "Baritone 尋路拆毀了自己的木板牆");
 		var br = k.ai.call(k.ctx, "break_block", args("x", wallBase.getX(), "y", wallBase.getY(), "z", wallBase.getZ()));
-		String brText = br.text().contains("task_done:") ? br.text() : br.text() + "\n" + k.eventsUntil("task_", 20);
+		String brText = TestKit.untilEnds(k, br.text(), 20);
 		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自己的木板：" + brText);
 
 		System.out.println("[ok] 尋路不拆自己的牆，break_block 還能拆");
@@ -626,10 +626,7 @@ public class RulesGameTest implements FabricClientGameTest {
 
 		BlockPos inside = c.offset(3, 0, 0);
 		var go = k.ai.call(k.ctx, "goto", args("x", inside.getX(), "y", inside.getY(), "z", inside.getZ()));
-		String goText = go.text();
-		if (go.ok() && !goText.contains("task_failed:") && !goText.contains("task_done:")) {
-			goText += "\n" + k.eventsUntil("task_", 25);
-		}
+		String goText = TestKit.untilEnds(k, go.text(), 25);
 		check(!go.ok() || goText.contains("task_failed:") && goText.contains("PATH_BLOCKED"),
 			"無開關鐵門與自有天然材質牆應擋住 goto 回 PATH_BLOCKED：" + goText);
 
@@ -645,7 +642,7 @@ public class RulesGameTest implements FabricClientGameTest {
 
 		BlockPos breakTarget = c.offset(2, 0, -1);
 		var br = k.ai.call(k.ctx, "break_block", args("x", breakTarget.getX(), "y", breakTarget.getY(), "z", breakTarget.getZ()));
-		String brText = br.text().contains("task_done:") ? br.text() : br.text() + "\n" + k.eventsUntil("task_", 20);
+		String brText = TestKit.untilEnds(k, br.text(), 20);
 		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自有紫水晶牆：" + brText);
 
 		System.out.println("[ok] 尋路不拆自有紫水晶/凝灰岩/原木屋牆，break_block 仍可拆");
@@ -962,7 +959,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(start.ok() && start.text().contains("task_id="), "應開始拉弓：" + start.text());
 		check(k.waitUntil(40, mc -> mc.player.isUsingItem() && mc.player.getTicksUsingItem() >= 2), "應進入正式蓄力");
 		ally.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 9.5);
-		String result = k.eventsUntil("task_failed", 6);
+		String result = TestKit.untilEnds(k, start.text(), 6);
 		check(result.contains("RULE_PROTECTED_ENTITY") && result.contains("within the crystal explosion"), "放弓前應擋下：" + result);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(id) != null), "水晶應保持完整");
 		check(k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.ARROW)) == 4,

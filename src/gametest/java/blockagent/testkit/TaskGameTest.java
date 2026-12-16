@@ -312,7 +312,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			return !k.agent().tasks.hasActiveTask();
 		});
-		String res = started.text() + "\n" + k.eventsUntil("task_", 10);
+		String res = TestKit.untilEnds(k, started.text(), 10);
 		check(scaffoldIn[0] == null, "藍圖留空的格子不該拿來墊腳：" + scaffoldIn[0]);
 		check(res.contains("task_done:") && res.contains("result=built") && !res.contains("scaffold_left"),
 			"斜屋頂藍圖應全部蓋好且清光生存模式鷹架：" + res);
@@ -716,7 +716,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			"seed", "wheat_seeds", "wait_sec", 0));
 		check(result.ok() && result.text().contains("water=1"), "開工時應排一個有底的水洞：" + result.text());
 		k.setBlock(well.below(), Blocks.AIR.defaultBlockState());
-		String text = k.eventsUntil("task_done:", 45);
+		String text = TestKit.untilEnds(k, result.text(), 45);
 		check(text.contains("water_missed=1") && !text.contains("water_placed="), "洞底移除後應跳過灌溉：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(well.above()).is(Blocks.WHEAT)),
 			"原本要挖的田格應保留並播種：" + text);
@@ -1096,7 +1096,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -5)));
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = k.eventsUntil("task_", 40);
+		String result = TestKit.untilEnds(k, till.text(), 40);
 		k.cmd("tp @p " + TestKit.pos(c));
 		check(result.contains("task_done: task=till_and_plant") && result.contains("planted=3/3") && result.contains("cleared=1")
 			&& !result.contains("skipped="), "交還後應該三格都鋤好種好：" + result);
@@ -1142,7 +1142,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -2)));
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = k.eventsUntil("task_", 40);
+		String result = TestKit.untilEnds(k, mine.text(), 40);
 		int cobble = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.COBBLED_DEEPSLATE));
 		int left = k.server.computeOnServer(sv -> {
 			int n = 0;
@@ -1192,7 +1192,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c.offset(0, 0, -5)));
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = k.eventsUntil("task_", 40);
+		String result = TestKit.untilEnds(k, harvest.text(), 40);
 		k.cmd("tp @p " + TestKit.pos(c));
 		check(result.contains("task_done: task=harvest") && result.contains("crops=nether_wart:3") && result.contains("replanted=3")
 			&& !result.contains("skipped="), "交還後應該收完 3 株並全部補種：" + result);
@@ -2258,7 +2258,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 		var hitPlanks = k.ai.call(k.ctx, "dig_tunnel",
 			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4));
-		String plankText = hitPlanks.text().contains("WAIT task_running") ? k.eventsUntil("task_failed:", 20) : hitPlanks.text();
+		String plankText = TestKit.untilEnds(k, hitPlanks.text(), 20);
 		check(plankText.contains("RULE_PROTECTED_BLOCK"),
 			"遇他人方塊應以 RULE_PROTECTED_BLOCK 停下：" + plankText);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(10, 0, 0)).is(Blocks.OAK_PLANKS)),
@@ -2293,7 +2293,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(base));
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = k.eventsUntil("task_", 30);
+		String result = TestKit.untilEnds(k, dig.text(), 30);
 		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(8, 6, 2)) + " minecraft:air");
@@ -2334,7 +2334,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			ended = !k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask());
 			k.ctx.waitTick();
 		}
-		String result = k.eventsUntil("task_", 5);
+		String result = TestKit.untilEnds(k, dig.text(), 5);
 		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
 		boolean cleared = k.server.computeOnServer(s -> s.overworld().getBlockState(first).isAir());
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -2482,7 +2482,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			else if (!Double.isNaN(top[0])) worstDrop[0] = Math.max(worstDrop[0], top[0] - mc.player.getY());
 			return !k.agent().tasks.hasActiveTask();
 		});
-		String result = k.eventsUntil("task_", 5);
+		String result = TestKit.untilEnds(k, go.text(), 5);
 		float hpAfter = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 		k.cmd("fill " + TestKit.pos(foot.offset(-1, 0, -1)) + " " + TestKit.pos(foot.offset(1, height, 1)) + " minecraft:air");
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -2508,7 +2508,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		var go = k.ai.call(k.ctx, "goto", args("x", target.getX(), "y", target.getY(), "z", target.getZ(), "range", 1, "wait_sec", 0));
 		check(go.ok(), "goto 沒能開始：" + go.text());
 		k.waitUntil(20 * 30, mc -> !k.agent().tasks.hasActiveTask());
-		String result = k.eventsUntil("task_", 5);
+		String result = TestKit.untilEnds(k, go.text(), 5);
 		BlockPos stopped = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
 		BlockPos feet = k.ctx.computeOnClient(mc -> k.agent().nav.feet());
 		k.cmd("tp @p " + TestKit.pos(c));
@@ -2565,7 +2565,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		double drift = Math.abs(k.ctx.computeOnClient(mc -> mc.player.getX()) - heldAt);
 		check(heldAt < to.getX() - 2 && drift < 0.1, "被接手期間不該自己往前走：停在 x=" + fmtD(heldAt) + "，又動了 " + fmtD(drift) + " 格");
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = k.eventsUntil("task_", 20);
+		String result = TestKit.untilEnds(k, go.text(), 20);
 		k.cmd("tp @p " + TestKit.pos(c));
 		check(result.contains("task_done: task=goto") && result.contains("arrived="), "交還後應該接著走到目的地：" + result);
 		System.out.println("[ok] goto 走到一半被接手時停下，交還後走到目的地");
@@ -2582,7 +2582,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		k.clearInventory();
 		var follow = k.ai.call(k.ctx, "follow", args("player", friend.name, "distance", 2, "max_sec", 15));
-		String text = follow.text().contains("task_failed:") ? follow.text() : follow.text() + k.eventsUntil("task_failed:", 18);
+		String text = TestKit.untilEnds(k, follow.text(), 18);
 		check(text.contains("code=PATH_BLOCKED") && text.contains("delta_y="), "不可達的樓層應回報高度差：" + text);
 		System.out.println("[ok] 跟隨到不了的樓層回報高度差");
 	}
@@ -3098,7 +3098,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(240, mc -> mc.player.fishing != null
 			&& mc.player.fishing.blockPosition().distManhattan(accessible) <= 5), "應到可達的下層水池拋竿：" + k.myPos());
 		// 原版的咬鉤、收竿、漁獲進背包只有遊戲裡驗得到；時間到回報部分漁獲由離線的 FishTaskFlowTest 驗
-		String result = k.eventsUntilTaskEnds(70);
+		String result = TestKit.untilEnds(k, reply.text(), 70);
 		check(result.contains("task_done") && result.contains("caught=1/1") && result.contains("inv_change="),
 			"應等到原版的魚咬鉤、收竿，漁獲進背包：" + result);
 	}
@@ -3114,7 +3114,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(6);
 		var start = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 2, "torch_every", 1, "wait_sec", 0));
 		check(start.ok() && start.text().contains("torch_est_dark=2"), "開工應回報全暗火把估算：" + start.text());
-		String result = k.eventsUntil("task_done", 15);
+		String result = TestKit.untilEnds(k, start.text(), 15);
 		check(result.contains("torch_missing=" + blockagent.game.Fmt.pos(unlit)) && result.contains("torches_placed=1"),
 			"首個未插位置應可查，後一步應補插：" + result);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(next).is(Blocks.TORCH)), "後一步應有火把");
@@ -3505,7 +3505,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			k.cmd("tp @p " + TestKit.pos(c.south(3)));
 			k.ctx.waitTicks(10);
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-			String result = k.eventsUntil("task_", 60);
+			String result = TestKit.untilEnds(k, build.text(), 60);
 			int placed = placedOnServer.get();
 			int left = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.STONE_BRICKS));
 			check(result.contains("task_done: task=build_wall") && placed == 12, "交還後應該接著蓋完 12 格：placed=" + placed + " " + result);
@@ -3562,7 +3562,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			check(k.ctx.computeOnClient(mc -> k.agent().tasks.suspend()), "應該在搭著鷹架時被接手");
 			k.ctx.waitTicks(10);
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-			String built = k.eventsUntilTaskEnds(180);
+			String built = TestKit.untilEnds(k, started.text(), 180);
 			String doneLine = built.lines().filter(l -> l.contains("task_done:")).findFirst().orElse("");
 			check(doneLine.contains("result=built") && !doneLine.contains("scaffold_left"),
 				"交還後應該蓋完並拆光鷹架：" + built);
@@ -3623,7 +3623,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			}
 			k.cmd("clear @p minecraft:stone_bricks");
 			long cleared = k.agent().tick();
-			String result = k.eventsUntilTaskEnds(40);
+			String result = TestKit.untilEnds(k, build.text(), 40);
 			long waited = k.agent().tick() - cleared;
 			int placed = placedOnServer.get();
 			check(before >= 3 && placed < 12, "應該在蓋到一半時沒了建材：before=" + before + " placed=" + placed);
@@ -3772,7 +3772,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(near && taken, "應該在走到羊旁邊時被接手：near=" + near + " suspended=" + taken);
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String text = k.eventsUntilTaskEnds(180);
+		String text = TestKit.untilEnds(k, herd.text(), 180);
 		boolean inside = k.server.computeOnServer(s -> {
 			for (int id : ids) {
 				var e = s.overworld().getEntity(id);
@@ -3827,7 +3827,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(left == 4 && taken, "應該在殺了第一頭之後被接手：alive=" + left + " suspended=" + taken);
 		k.ctx.waitTicks(10);
 		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String text = k.eventsUntilTaskEnds(120);
+		String text = TestKit.untilEnds(k, cull.text(), 120);
 		int remaining = alive.get();
 		check(text.contains("task_done: task=livestock") && remaining == 3, "交還後應該只再殺 1 頭(共 2 頭、剩 3 頭)：alive=" + remaining + " " + text);
 		check(text.contains("killed=2"), "已殺的數量應該保留：" + text);

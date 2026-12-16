@@ -112,12 +112,6 @@ public class RangedGameTest implements FabricClientGameTest {
 		suite.finish();
 	}
 
-	private static String finish(TestKit k, McpTestClient.Result r) {
-		check(r.ok(), "shoot 開始失敗：" + r.text());
-		if (!r.text().contains("WAIT task_running")) return r.text();
-		return r.text() + "\n" + k.eventsUntil("task_", 30);
-	}
-
 	private static McpTestClient.Result shootAt(TestKit k, String item, BlockPos b, Object... more) {
 		Object[] a = new Object[8 + more.length];
 		Object[] base = {"item", item, "x", b.getX(), "y", b.getY(), "z", b.getZ()};
@@ -145,7 +139,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 		int pressedCount = 0;
 		for (int shot = 1; shot <= BUTTON_SHOTS; shot++) {
-			String out = finish(k, shootAt(k, "bow", button));
+			String out = TestKit.untilDone(k, shootAt(k, "bow", button), 30);
 			check(out.contains("task_done") && out.contains("shots=1"), "弓射按鈕第 " + shot + " 發應完成：" + out);
 			// {dy, dz, 距離, 按下了沒}；找不到插在牆上的箭是 null。量完移除那支箭
 			double[] landed = k.server.computeOnServer(s -> {
@@ -183,7 +177,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.give("arrow", 8);
 		k.cmd("summon minecraft:zombie " + TestKit.pos(c.offset(0, 0, 15)) + " {NoAI:1b,Health:4f,PersistenceRequired:1b}");
 		k.ctx.waitTicks(5);
-		String out = finish(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "zombie", "count", 3)));
+		String out = TestKit.untilDone(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "zombie", "count", 3)), 30);
 		check(out.contains("hits=1") && out.contains("target_alive=false") && !out.contains("shots=3"),
 			"殭屍死了應提早結束：" + out);
 		System.out.println("[ok] 弓射殭屍、打死就停");
@@ -217,7 +211,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		check(count(k, Items.ENDER_PEARL) == 2, "被拒時珍珠不該少");
 		k.setBlock(lava, Blocks.STONE.defaultBlockState());
 		BlockPos floor = c.offset(0, -1, 10);
-		String out = finish(k, shootAt(k, "ender_pearl", floor));
+		String out = TestKit.untilDone(k, shootAt(k, "ender_pearl", floor), 30);
 		check(out.contains("teleported="), "珍珠應回報傳送：" + out);
 		BlockPos at = k.server.computeOnServer(s -> k.me(s).blockPosition());
 		check(Math.abs(at.getZ() - (c.getZ() + 10)) <= 1 && Math.abs(at.getX() - c.getX()) <= 1, "應傳送到地板附近，實際 " + at);
@@ -262,7 +256,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.expectError(r, "RULE_PROTECTED_ENTITY", "有害藥水旁邊有村民");
 		var friend = k.spawnFriend("PotionFriend", c.offset(0, 0, 3));
 		try {
-			String out = finish(k, shootAt(k, "splash_potion", c.offset(0, -1, 3), "match", "healing"));
+			String out = TestKit.untilDone(k, shootAt(k, "splash_potion", c.offset(0, -1, 3), "match", "healing"), 30);
 			check(out.contains("shots=1") && out.contains("affected=") && out.contains("player"), "治療藥水應丟到朋友身邊：" + out);
 			System.out.println("[ok] 有害藥水避開村民、治療藥水可丟給朋友");
 		} finally {
@@ -279,7 +273,7 @@ public class RangedGameTest implements FabricClientGameTest {
 			check(started.ok(), "應開始連投藥水：" + started.text());
 			check(k.waitUntil(40, mc -> Inv.count(mc.player, Items.SPLASH_POTION) == 1), "應先出手一顆藥水");
 			friend.moveTo(c.getX() + 6.5, c.getY(), c.getZ() + 2.5);
-			String end = k.eventsUntil("task_", 20);
+			String end = TestKit.untilEnds(k, started.text(), 20);
 			check(end.contains("RULE_PROTECTED_ENTITY") && end.contains("harmful potion's area") && end.contains("after 1 shot"),
 				"應因朋友走進濺射範圍而取消第二發：" + end);
 			check(count(k, Items.SPLASH_POTION) == 1, "第二顆藥水仍應留在背包");
@@ -327,7 +321,7 @@ public class RangedGameTest implements FabricClientGameTest {
 			k.expectError(near, "INVALID_ARGUMENT", "水晶太近");
 			k.cmd("tp @p " + TestKit.pos(c2.offset(-safeBack, 0, 0)) + " -90 0");
 			k.ctx.waitTicks(5);
-			String out = finish(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal")));
+			String out = TestKit.untilDone(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", "end_crystal")), 30);
 			check(out.contains("hits=1"), "退遠後應射中水晶：" + out);
 			int left = k.server.computeOnServer(s -> s.overworld().getEntitiesOfClass(EndCrystal.class, new AABB(c2).inflate(20)).size());
 			check(left == 0, "水晶應被射爆");

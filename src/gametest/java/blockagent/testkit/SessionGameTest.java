@@ -429,7 +429,7 @@ public class SessionGameTest implements FabricClientGameTest {
 		double x1 = k.ctx.computeOnClient(mc -> mc.player.getX());
 		check(ok, "失焦後跳出了選單或遊戲暫停了");
 		check(Math.abs(x1 - x0) > 2, "失焦後應該繼續走(移動 " + Math.abs(x1 - x0) + " 格)");
-		check(k.agent().tasks.hasActiveTask() || k.eventsUntil("task_done: task=goto", 1).contains("task_done: task=goto"), "任務不應該被中斷");
+		check(k.agent().tasks.hasActiveTask() || TestKit.untilEnds(k, r.text(), 1).contains("task_done: task=goto"), "任務不應該被中斷");
 		check(k.ctx.computeOnClient(mc -> mc.options.pauseOnLostFocus), "不應該改使用者的 pauseOnLostFocus");
 		System.out.println("[ok] 失焦 1.5 秒，沒有暫停，移動了 " + Math.round(Math.abs(x1 - x0)) + " 格");
 

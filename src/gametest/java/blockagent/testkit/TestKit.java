@@ -700,29 +700,51 @@ public final class TestKit {
 		return r;
 	}
 
-	private static final java.util.regex.Pattern RUNNING_TASK_ID =
-		java.util.regex.Pattern.compile("WAIT task_running[^\\n]*?\\btask_id=(\\d+)");
+	private static final java.util.regex.Pattern TASK_ID = java.util.regex.Pattern.compile("\\btask_id=(\\d+)(?!\\d)");
 
 	/**
-	 * 任務開始後一直讀事件，直到這個任務結案(task_done、task_failed 或 task_cancelled)，回傳全部文字。
-	 * 只認回覆裡 {@code WAIT task_running} 那個 task_id 的結案：同一批事件可能夾著前一個任務的結案。
+	 * 結案行：事件 {@code [PROMPT] task_done: … task_id=N …}，或等待補查到的 {@code OK task_done … task_id=N …}
+	 * (task_id 由 TaskRunner.recordResult 接在同一行；補查格式見 TaskResults.Result.line)。
 	 */
+	private static final java.util.regex.Pattern CONCLUSION =
+		java.util.regex.Pattern.compile("\\btask_(?:done|failed|cancelled):? [^\\n]*?\\btask_id=(\\d+)(?!\\d)");
+
+	/** 任務一定要開得起來(開不起來就判失敗)，再照 {@link #untilEnds} 等它結案。 */
 	public static String untilDone(TestKit k, McpTestClient.Result r, int maxSec) {
 		check(r.ok(), "任務啟動失敗：" + r.text());
-		StringBuilder all = new StringBuilder(r.text());
-		var running = RUNNING_TASK_ID.matcher(r.text());
-		if (!running.find()) return all.toString();
-		var concluded = conclusionOf(Long.parseLong(running.group(1)));
-		long deadline = System.currentTimeMillis() + maxSec * 1000L;
-		while (System.currentTimeMillis() < deadline && !concluded.matcher(all).find()) {
-			all.append('\n').append(k.ai.call(k.ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text());
-		}
-		return all.toString();
+		return untilEnds(k, r.text(), maxSec);
 	}
 
-	/** 某個任務的結案事件：{@code [PROMPT] task_done: … task_id=N …}(task_id 由 TaskRunner.recordResult 接在同一行)。 */
-	private static java.util.regex.Pattern conclusionOf(long taskId) {
-		return java.util.regex.Pattern.compile("\\btask_(?:done|failed|cancelled): [^\\n]*\\btask_id=" + taskId + "(?!\\d)");
+	/**
+	 * 讀事件直到開工回覆第一行 task_id 的那個任務結案(task_done、task_failed 或 task_cancelled)，回傳回覆加上讀到的事件。
+	 * 其他任務的結案行會拿掉：同一批事件可能夾著前一個任務的結案，呼叫端比對 {@code task_done: task=…} 才不會認錯任務。
+	 * 回覆不是 {@code OK started}(當場做完、開工就被拒、不是任務工具)時不讀事件。
+	 * 開工後中途另外讀過事件的話，結案可能已被讀走，這裡就會等到逾時。
+	 */
+	public static String untilEnds(TestKit k, String reply, int maxSec) {
+		String first = reply.lines().findFirst().orElse("");
+		var id = TASK_ID.matcher(first);
+		if (!id.find()) return reply;
+		String taskId = id.group(1);
+		StringBuilder all = new StringBuilder(reply);
+		long deadline = System.currentTimeMillis() + maxSec * 1000L;
+		while (first.startsWith("OK started") && !concludes(all, taskId) && System.currentTimeMillis() < deadline) {
+			all.append('\n').append(k.ai.call(k.ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text());
+		}
+		return all.toString().lines().filter(line -> !concludesOther(line, taskId)).collect(java.util.stream.Collectors.joining("\n"));
+	}
+
+	private static boolean concludes(CharSequence text, String taskId) {
+		var m = CONCLUSION.matcher(text);
+		while (m.find()) {
+			if (m.group(1).equals(taskId)) return true;
+		}
+		return false;
+	}
+
+	private static boolean concludesOther(String line, String taskId) {
+		var m = CONCLUSION.matcher(line);
+		return m.find() && !m.group(1).equals(taskId);
 	}
 
 	public static com.google.gson.JsonObject gotoArgs(BlockPos pos, int waitSeconds) {
@@ -837,24 +859,15 @@ public final class TestKit {
 		agent().events.drainAll(); // 清掉開始時的事件，不必空等 wait_events
 	}
 
-	/** 一直讀事件，直到出現 needle 或逾時；回傳讀到的所有事件文字。 */
+	/** 一直讀事件，直到出現 needle 或逾時；回傳讀到的所有事件文字。等任務結案用 {@link #untilEnds}，它只認那個任務的結案。 */
 	public String eventsUntil(String needle, int maxSec) {
+		if (needle.startsWith("task_")) throw new IllegalArgumentException("等任務結案用 untilEnds：" + needle);
 		StringBuilder all = new StringBuilder();
 		long deadline = System.currentTimeMillis() + maxSec * 1000L;
 		while (System.currentTimeMillis() < deadline) {
 			var r = ai.call(ctx, "wait_events", McpTestClient.args("max_wait_sec", 2));
 			all.append(r.text()).append('\n');
 			if (all.indexOf(needle) >= 0) break;
-		}
-		return all.toString();
-	}
-
-	/** 一直讀事件，直到任務結束(task_done 或 task_failed)或逾時；回傳讀到的所有事件文字。中途的 task_progress 不算結束。 */
-	public String eventsUntilTaskEnds(int maxSec) {
-		StringBuilder all = new StringBuilder();
-		long deadline = System.currentTimeMillis() + maxSec * 1000L;
-		while (System.currentTimeMillis() < deadline && all.indexOf("task_done:") < 0 && all.indexOf("task_failed:") < 0) {
-			all.append(ai.call(ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text()).append('\n');
 		}
 		return all.toString();
 	}

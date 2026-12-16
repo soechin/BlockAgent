@@ -299,7 +299,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		check(r.ok(), "goto 應能開始：" + r.text());
 		k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
 		check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
-		String events = k.eventsUntil("task_failed:", 8);
+		String events = TestKit.untilEnds(k, r.text(), 8);
 		check(events.contains("another dimension"), "跨維度應結束任務：" + events);
 		k.clearInventory();
 		System.out.println("[ok] 跨維度結束任務");
@@ -405,7 +405,7 @@ public class NetherEndGameTest implements FabricClientGameTest {
 				throw new AssertionError("應在原版回禮的撿取延遲中鎖住回禮：" + k.ai.call(k.ctx, "get_task").text()
 					+ "\n" + k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 0)).text());
 			}
-			String stopped = k.eventsUntil("task_", 20);
+			String stopped = TestKit.untilEnds(k, started.text(), 20);
 			check(stopped.contains("given=1/2") && stopped.contains("stopped=loot_left_behind") && stopped.contains("left_on_ground="),
 				"回禮撿不回時應停止，不能再付金錠：" + stopped);
 			check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.GOLD_INGOT) == 1),

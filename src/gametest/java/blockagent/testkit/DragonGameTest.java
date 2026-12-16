@@ -613,7 +613,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		k.give("cobblestone", 32);
 		BlockPos top = c.offset(3, 6, 0);
 		var r = k.ai.call(k.ctx, "goto", args("x", top.getX(), "y", top.getY(), "z", top.getZ(), "range", 0, "wait_sec", 60));
-		String out = r.text().contains("WAIT task_running") ? r.text() + "\n" + k.eventsUntil("task_", 30) : r.text();
+		String out = TestKit.untilEnds(k, r.text(), 30);
 		BlockPos me = k.server.computeOnServer(s -> k.me(s).blockPosition());
 		check(me.getY() >= top.getY() - 1, "帶 y 的 goto 應墊方塊上去，實際 " + me + "：" + out);
 		System.out.println("[ok] goto 帶 y 會墊高(" + me + ")");
@@ -866,14 +866,12 @@ public class DragonGameTest implements FabricClientGameTest {
 		var r = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
 		check(r.ok(), "full：hunt 應開始：" + r.text());
 		System.out.println("[full] " + r.text());
-		StringBuilder events = new StringBuilder();
+		// 每讀 30 秒印一次雙方狀況；untilEnds 只留這個 hunt 的結案，所以比對 task_ 不會認錯任務
+		String events = r.text();
 		long deadline = System.currentTimeMillis() + 22 * 60 * 1000L;
-		long nextReport = 0;
-		while (System.currentTimeMillis() < deadline) {
-			events.append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 5)).text()).append('\n');
-			if (events.indexOf("task_done") >= 0 || events.indexOf("task_failed") >= 0 || events.indexOf("task_cancelled") >= 0) break;
-			if (System.currentTimeMillis() >= nextReport) {
-				nextReport = System.currentTimeMillis() + 30_000;
+		while (System.currentTimeMillis() < deadline && !ended(events)) {
+			events = TestKit.untilEnds(k, events, 30);
+			if (!ended(events)) {
 				String status = k.server.computeOnServer(s -> {
 					var me = k.me(s);
 					var d = s.getLevel(Level.END).getDragons();
@@ -894,6 +892,11 @@ public class DragonGameTest implements FabricClientGameTest {
 		}
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0, "full：應打倒終界龍：" + events);
 		System.out.println("[ok] full(" + armor + (apples ? "、金蘋果" : "、沒有金蘋果") + ")主島龍戰打倒終界龍");
+	}
+
+	/** untilEnds 回傳的文字只剩那個任務的結案，有任一種結案就是結束了。 */
+	private static boolean ended(String events) {
+		return events.contains("task_done") || events.contains("task_failed") || events.contains("task_cancelled");
 	}
 
 	/** 原版主島無籠柱頂。兩格墊腳石把站位提高到和水晶底部同高。 */
@@ -1126,12 +1129,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		k.agent().events.drainAll();
 		var rHunt = TestKit.callAfterReflex(k, "hunt", args("target", "ender_dragon", "wait_sec", 0));
 		check(rHunt.ok(), "hunt(ender_dragon) 應啟動：" + rHunt.text());
-		StringBuilder events = new StringBuilder();
-		long deadline = System.currentTimeMillis() + 6 * 60 * 1000L;
-		while (System.currentTimeMillis() < deadline) {
-			events.append(k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 5)).text()).append('\n');
-			if (events.indexOf("task_done") >= 0 || events.indexOf("task_failed") >= 0 || events.indexOf("task_cancelled") >= 0) break;
-		}
+		String events = TestKit.untilEnds(k, rHunt.text(), 6 * 60);
 		check(events.indexOf("task_done") >= 0 && events.indexOf("killed=true") >= 0,
 			"終界主島龍戰應打倒終界龍：" + events);
 		check(TestKit.alive(k), "打倒終界龍後應存活");
