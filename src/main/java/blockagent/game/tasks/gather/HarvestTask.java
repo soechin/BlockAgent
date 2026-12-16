@@ -306,12 +306,24 @@ public final class HarvestTask extends Task {
 		if (counted) return null;
 		int most = target().way() == Way.BREAK ? BREAK_PICKUP_TICKS : SIDE_PICKUP_MAX_TICKS;
 		Step gone = Wait.until(this::dropsGone).atLeast(ITEM_PICKUP_DELAY_TICKS).atMost(most).pausedWhile(_ -> route.crossing());
-		return Steps.seq(Steps.during(gone, Steps.loop(this::fetch)), Steps.run(_ -> {
+		return Steps.seq(Steps.during(gone, Steps.loop(this::fetch)), Steps.run(mc -> {
+			if (!dropsGone(mc)) logLeftDrops(mc);
 			counted = true;
 			doneCount++;
 			markProgress();
 			harvested.merge(target().crop(), 1, Integer::sum);
 		}));
+	}
+
+	/** 等到期還有掉落物：記下每一個落在哪、是什麼、落地多久(查是不是掉到柵欄上或外面)，結果照舊算撿完。 */
+	private void logLeftDrops(Minecraft mc) {
+		StringBuilder drops = new StringBuilder();
+		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, dropArea(), _ -> true)) {
+			if (!drops.isEmpty()) drops.append(';');
+			drops.append(blockagent.game.Fmt.pos(e.position())).append(':').append(blockagent.game.Inv.id(e.getItem())).append(':').append(e.getAge());
+		}
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "pickup_timeout", "cell=" + blockagent.game.Fmt.pos(base())
+			+ " player=" + blockagent.game.Fmt.pos(mc.player.position()) + " drops=" + drops);
 	}
 
 	private boolean dropsGone(Minecraft mc) {
@@ -380,6 +392,8 @@ public final class HarvestTask extends Task {
 		Step place = wasFarmland ? FarmTask.seedFarmland(kit, level, c.below(), plant) : plant.get();
 		return Steps.mapFailure(Steps.seq(place, Steps.run(_ -> replanted++)), o -> {
 			unplanted.add(cell(o.kind() == Outcome.Kind.UNMET && o.code() != ErrorCode.MISSING_TOOL ? NO_SEED : CANNOT_REPLANT));
+			kit.log.log(blockagent.game.ActionLog.Source.ai, "replant_failed", "cell=" + blockagent.game.Fmt.pos(c) + " was_farmland=" + wasFarmland
+				+ " kind=" + o.kind().name().toLowerCase(java.util.Locale.ROOT) + " code=" + o.code() + " reason=" + o.reason());
 			return Outcome.OK;
 		});
 	}
