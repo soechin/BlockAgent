@@ -669,7 +669,7 @@ public final class Pathfinder {
 				config.goalVersion(), startX, startY, startZ,
 				totalExpanded, phase1Expanded, phase2Expanded, config.totalNodeBudget(),
 				maxFrontierPerCell, frontierTruncated,
-				rej.protectedBlock, rej.noScaffold, rej.danger, rej.unloaded,
+				rej.protectedBlock, rej.noScaffold, rej.danger, rej.breath, rej.unloaded,
 				rej.fallLimit, rej.missingMaterial,
 				steps.size(), breaks, places);
 			return new SearchResult(status, endedPhase, p1Reason, steps, cost, missing,

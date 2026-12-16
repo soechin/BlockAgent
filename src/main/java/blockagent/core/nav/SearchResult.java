@@ -78,6 +78,7 @@ public record SearchResult(
 		int rejectedProtected,
 		int rejectedNoScaffold,
 		int rejectedDanger,
+		int rejectedBreath,
 		int rejectedUnloaded,
 		int rejectedFallLimit,
 		int rejectedMissingMaterial,

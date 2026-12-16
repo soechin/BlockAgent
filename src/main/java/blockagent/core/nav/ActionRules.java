@@ -31,6 +31,8 @@ public final class ActionRules {
 		public int protectedBlock;
 		public int noScaffold;
 		public int danger;
+		/** 被龍息擋下的移動(分開記：龍息幾十秒內會散，失敗時要讓走路的一方知道附近有它)。 */
+		public int breath;
 		public int unloaded;
 		public int fallLimit;
 		public int missingMaterial;
@@ -285,7 +287,7 @@ public final class ActionRules {
 
 	private static boolean breathClear(NavGrid grid, int ax, int ay, int az, int bx, int by, int bz, Rejections rej) {
 		if (grid.breathBlocked(ax, ay, az, bx, by, bz)) {
-			rej.danger++;
+			rej.breath++;
 			return false;
 		}
 		return true;

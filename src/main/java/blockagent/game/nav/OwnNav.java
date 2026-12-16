@@ -1216,6 +1216,7 @@ public final class OwnNav implements Nav {
 		if (st.rejectedProtected() > 0) kv.put("rej_protected", st.rejectedProtected());
 		if (st.rejectedNoScaffold() > 0) kv.put("rej_no_scaffold", st.rejectedNoScaffold());
 		if (st.rejectedDanger() > 0) kv.put("rej_danger", st.rejectedDanger());
+		if (st.rejectedBreath() > 0) kv.put("rej_breath", st.rejectedBreath());
 		if (st.rejectedUnloaded() > 0) kv.put("rej_unloaded", st.rejectedUnloaded());
 		if (st.rejectedFallLimit() > 0) kv.put("rej_fall", st.rejectedFallLimit());
 		if (!res.missingDrivers().isEmpty()) kv.put("missing_driver", res.missingDrivers().toString());

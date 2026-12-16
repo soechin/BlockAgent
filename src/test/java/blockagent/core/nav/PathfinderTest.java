@@ -368,6 +368,28 @@ class PathfinderTest {
 	}
 
 	@Test
+	void failuresListRejectedMovesWithBreathCountedApart() {
+		// 一條一格寬的走道，龍息擋在中間：搜尋失敗，原因照舊，後面列出擋下的移動，龍息另外記
+		SyntheticGrid g = new SyntheticGrid().floor(0, 0, 10, 0, 0);
+		g.breathAcross(5, 1, 0, 6, 1, 0);
+		Goal goal = new Goal.Block(10, 1, 0);
+		SearchResult blocked = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.NO_PATH, blocked.status());
+		assertTrue(blocked.stats().rejectedBreath() > 0, blocked.stats().toString());
+		assertEquals(0, blocked.stats().rejectedDanger(), "龍息擋下的不算進一般的危險");
+		NavOutcome why = NavOutcome.fromSearch(1L, blocked);
+		assertEquals(NavOutcome.Reason.NO_PATH, why.reason());
+		assertTrue(why.detail().startsWith("no reachable path; rejected_moves "), why.detail());
+		assertTrue(why.detail().contains(" dragon_breath=" + blocked.stats().rejectedBreath()) && why.detail().contains("fades within 30s"), why.detail());
+
+		SyntheticGrid open = new SyntheticGrid().floor(0, 0, 4, 0, 0);
+		SearchResult unreachable = Pathfinder.find(open, 0, 1, 0, goal, PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.NO_PATH, unreachable.status());
+		String plain = NavOutcome.fromSearch(1L, unreachable).detail();
+		assertFalse(plain.contains("dragon_breath") || plain.contains("fades"), "沒有龍息就不提：" + plain);
+	}
+
+	@Test
 	void dumpKeepsPartialStopRuleAndBreathBlockedMoves() {
 		// 反射的小預算：部分路徑不准停在 x < 3；直線上 (5→6) 被龍息擋住，要從旁邊繞
 		SyntheticGrid g = new SyntheticGrid().floor(0, -2, 30, 2, 0).partialStop(c -> c[0] >= 3);

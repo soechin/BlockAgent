@@ -62,8 +62,34 @@ public record NavOutcome(
 				: "no reachable path";
 			default -> r.name().toLowerCase(java.util.Locale.ROOT);
 		};
+		if (r == Reason.NO_PATH || r == Reason.BUDGET_EXHAUSTED) detail += rejectedNote(res.stats());
 		return new NavOutcome(goalVersion, r, "pathfinder", res.stats().expandedNodes(), res.phase(),
 			firstMissing, null, 0, 0, 0, detail);
+	}
+
+	/**
+	 * 龍息團最久持續幾秒(26.3 javap：火球落地的 {@code DragonFireball.onHit} 是 {@code setDuration(600)}，
+	 * 趴著噴火的 {@code DragonSittingFlamingPhase} 是 200；取長的 600 tick)。
+	 */
+	public static final int BREATH_CLOUD_SECONDS = 30;
+
+	/**
+	 * 算不出路時附上搜尋擋下了哪些移動、各幾次(沒有就不附)。只列次數、不說是哪一種害的：被擋下的方向不一定在唯一的路上，
+	 * 遠處無關的一團龍息也會擋到搜尋試的方向。龍息會自己散掉，附上多久，由走路的一方決定要不要等一下再算。
+	 */
+	static String rejectedNote(SearchResult.SearchStats st) {
+		Kv kv = Kv.of();
+		if (st.rejectedProtected() > 0) kv.put("protected", st.rejectedProtected());
+		if (st.rejectedNoScaffold() > 0) kv.put("no_scaffold", st.rejectedNoScaffold());
+		if (st.rejectedMissingMaterial() > 0) kv.put("missing_material", st.rejectedMissingMaterial());
+		if (st.rejectedDanger() > 0) kv.put("danger", st.rejectedDanger());
+		if (st.rejectedBreath() > 0) kv.put("dragon_breath", st.rejectedBreath());
+		if (st.rejectedFallLimit() > 0) kv.put("fall_limit", st.rejectedFallLimit());
+		if (st.rejectedUnloaded() > 0) kv.put("unloaded", st.rejectedUnloaded());
+		String counts = kv.toString();
+		if (counts.isEmpty()) return "";
+		String note = "; rejected_moves " + counts;
+		return st.rejectedBreath() > 0 ? note + " (dragon breath fades within " + BREATH_CLOUD_SECONDS + "s: wait somewhere safe and retry)" : note;
 	}
 
 	public static NavOutcome executionBlocked(long goalVersion, MoveKind move, int x, int y, int z, String detail) {
