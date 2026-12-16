@@ -23,6 +23,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -66,6 +69,7 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 		props.setProperty("gamemode", "creative");
 		props.setProperty("spawn-protection", "0");
 		props.setProperty("spawn-monsters", "false");
+		props.setProperty("server-port", String.valueOf(freePort()));
 
 		boolean[] kicked = {false};
 		try (TestDedicatedServerContext server = ctx.worldBuilder().createServer(props)) {
@@ -113,6 +117,19 @@ public class ServerAndCreativeGameTest implements FabricClientGameTest {
 			});
 		}
 		suite.finish();
+	}
+
+	/**
+	 * 向系統要一個現在沒人用的 port 給專用伺服器。原版預設的 25565 在 bin/verify --clients 同時開好幾個客戶端、
+	 * 別的工作樹也在跑遊戲測試，或本機開著真的伺服器時會被占走；伺服器綁不上就崩潰，Fabric 會連客戶端一起關掉。
+	 * 關掉探測用的 socket 到伺服器綁上之間，port 理論上可能被搶走，但系統配發的臨時 port 很少馬上重發。
+	 */
+	private static int freePort() {
+		try (ServerSocket probe = new ServerSocket(0)) {
+			return probe.getLocalPort();
+		} catch (IOException e) {
+			throw new UncheckedIOException("找不到空的 port 給專用伺服器", e);
+		}
 	}
 
 	/**
