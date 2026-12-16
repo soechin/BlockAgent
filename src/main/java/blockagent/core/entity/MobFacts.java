@@ -14,6 +14,7 @@ import blockagent.core.combat.Fighter.Difficulty;
  * @param answerableWithBow  平常要避開，手上有弓時改成對射
  * @param shieldBlocks       牠的遠程攻擊舉盾擋得住
  * @param flying             會飛，走路追不到
+ * @param leaps              會跳到空中再落地(旋風人，原版 {@code breeze.LongJump})：在空中時往牠底下靠近，等牠落地
  * @param bodySlams          用身體撞人，沒有揮手也沒有出手冷卻
  * @param throwsTrident      手上拿三叉戟時會丟
  * @param pacifiedByGoldArmor 成體看到沒穿金甲的玩家才敵對
@@ -26,7 +27,7 @@ import blockagent.core.combat.Fighter.Difficulty;
  * @param rangedShieldable   估計停手線時，牠的遠程攻擊算不算擋得住
  */
 public record MobFacts(String id, Kind kind, double attackRange, boolean innateRanged, boolean answerableWithBow, boolean shieldBlocks,
-	boolean flying, boolean bodySlams, boolean throwsTrident, boolean pacifiedByGoldArmor, boolean teleports, boolean huntOnly, Hit melee, double armedBase,
+	boolean flying, boolean leaps, boolean bodySlams, boolean throwsTrident, boolean pacifiedByGoldArmor, boolean teleports, boolean huntOnly, Hit melee, double armedBase,
 	Ranged ranged, DamageKind rangedDamageKind, boolean rangedShieldable) {
 
 	/** 基本的應對方式；遠程或近戰另看 {@link #innateRanged} 與手上武器。 */

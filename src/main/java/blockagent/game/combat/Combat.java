@@ -116,6 +116,11 @@ public final class Combat {
 	private static final float CREEPER_SHIELD_SWELL = 0.5f;
 	/** 烈焰使者浮在空中時，站到牠正下方幾格內等牠。 */
 	private static final double BLAZE_UNDER = 2.0;
+	/**
+	 * 旋風人跳在空中時，往牠底下靠到水平幾格內：牠多半落在附近，玩家攻擊距離 3 格(原版 entity_interaction_range)，
+	 * 2 格內落地就打得到；和 {@link #BLAZE_UNDER} 同一個道理。
+	 */
+	private static final double LEAPER_UNDER = 2.0;
 	/** 原版 SpellcasterIllager 的客戶端同步法術 ID。 */
 	private static final byte SUMMON_VEX = 1;
 	private static final int SUBMERGED_MISS_LIMIT = 3;
@@ -1843,6 +1848,13 @@ public final class Combat {
 				return;
 			}
 			goTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) BLAZE_UNDER), at.atY(0));
+			return;
+		}
+		// 旋風人跳在空中：腳下 1 格內全是空氣，三維的接近目標走不到(目標預檢判定不可能)；只縮短水平距離，等牠落地。
+		// 要看得到牠：牠可能在試煉密室的另一層，只比水平座標會停在錯的樓層。烈焰使者那套等待與站位不照搬：旋風人會一直跳、換位置
+		if (visible && Threats.leaps(target) && !target.onGround() && !target.isInWater()) {
+			tactic("approach_under_leaper");
+			goTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) LEAPER_UNDER), at.atY(0));
 			return;
 		}
 		goTo(Goals.near(at, visible ? 1 : 0), at);

@@ -146,6 +146,11 @@ public final class Threats {
 		return facts(e).flying();
 	}
 
+	/** 會跳到空中再落地的(旋風人)：見 {@link blockagent.core.entity.MobFacts#leaps}。 */
+	public static boolean leaps(Entity e) {
+		return facts(e).leaps();
+	}
+
 	/**
 	 * 用身體撞人的方塊怪。盾擋下傷害 3 以上的一下扣 1 + 傷害 的耐久(盾的 item_damage)：
 	 * 大岩漿怪一下 6 扣 7，盾 336 耐久擋約 48 下(貼著撞約 24 秒)就壞；擋下時牠被彈開又跳回來，也等不到「剛揮完」的空檔砍。

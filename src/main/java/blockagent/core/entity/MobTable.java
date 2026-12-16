@@ -103,7 +103,7 @@ public final class MobTable {
 		// 烈焰使者：跟隨距離 48 格內就會射；小火球 5(SmallFireball，另外著火)，2 格內近戰 6
 		row("blaze").range(48).innateRanged().flying().melee(6).ranged(5).rangedDamageKind(DamageKind.FIREBALL);
 		// 旋風人：24 格；風彈 1(AbstractWindCharge)
-		row("breeze").range(24).innateRanged().ranged(1);
+		row("breeze").range(24).innateRanged().leaps().ranged(1);
 		// 界伏蚌：20 格；子彈 4(另給飄浮 200 tick)，盾擋得住
 		row("shulker").range(20).innateRanged().ranged(4);
 		// 地獄幽靈：64 格；火球直接打中 6(LargeFireball)+ 威力 1 的爆炸，貼身共 21。沒有弓時避開，有弓時對射
@@ -170,6 +170,7 @@ public final class MobTable {
 		private boolean answerableWithBow;
 		private boolean shieldBlocks = true;
 		private boolean flying;
+		private boolean leaps;
 		private boolean bodySlams;
 		private boolean throwsTrident;
 		private boolean pacifiedByGoldArmor;
@@ -186,7 +187,7 @@ public final class MobTable {
 		}
 
 		MobFacts facts() {
-			return new MobFacts(id, kind, attackRange, innateRanged, answerableWithBow, shieldBlocks, flying, bodySlams, throwsTrident,
+			return new MobFacts(id, kind, attackRange, innateRanged, answerableWithBow, shieldBlocks, flying, leaps, bodySlams, throwsTrident,
 				pacifiedByGoldArmor, teleports, huntOnly, melee, armedBase, ranged, rangedDamageKind, rangedShieldable);
 		}
 
@@ -235,6 +236,11 @@ public final class MobTable {
 
 		Row flying() {
 			flying = true;
+			return this;
+		}
+
+		Row leaps() {
+			leaps = true;
 			return this;
 		}
 
