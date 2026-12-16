@@ -185,6 +185,34 @@ public sealed interface Goal {
 		boolean contains(int x, int y, int z);
 	}
 
+	/** 紀錄用的簡短寫法：種類與座標，例如 {@code near 12,-57,3 r=1}。組合的目標最多寫出前 {@link #DESCRIBED_PARTS} 個。 */
+	static String describe(Goal goal) {
+		return switch (goal) {
+			case Block b -> "block " + b.x() + "," + b.y() + "," + b.z();
+			case Near n -> "near " + n.x() + "," + n.y() + "," + n.z() + " r=" + n.range();
+			case Beside b -> "beside " + b.x() + "," + b.y() + "," + b.z();
+			case Column c -> "column " + c.x() + "," + c.z();
+			case NearColumn c -> "column " + c.x() + "," + c.z() + " r=" + c.range();
+			case Away a -> "away d=" + a.distance() + " from=" + listed(a.from(), s -> s.x() + "," + s.z(), ";");
+			case Landing l -> "landing " + l.x() + "," + l.z() + " r=" + l.range() + " y=" + l.layerY() + " cells=" + l.cells().size();
+			case AnyOf any -> "any(" + listed(any.goals(), Goal::describe, " | ") + ")";
+			case Within w -> describe(w.goal()) + " within_region";
+		};
+	}
+
+	/** {@link #describe} 組合目標寫出的個數上限(設計取捨：紀錄一行看得完，其餘只寫還有幾個)。 */
+	int DESCRIBED_PARTS = 3;
+
+	private static <T> String listed(List<T> items, java.util.function.Function<T, String> one, String separator) {
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < Math.min(items.size(), DESCRIBED_PARTS); i++) {
+			if (i > 0) sb.append(separator);
+			sb.append(one.apply(items.get(i)));
+		}
+		if (items.size() > DESCRIBED_PARTS) sb.append(separator).append('+').append(items.size() - DESCRIBED_PARTS);
+		return sb.toString();
+	}
+
 	/** 落腳格的編碼。 */
 	static long key(int x, int y, int z) {
 		return (((long) x & 0x3FFFFFFL) << 38) | (((long) z & 0x3FFFFFFL) << 12) | ((long) y & 0xFFFL);

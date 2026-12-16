@@ -234,6 +234,7 @@ public final class Pathfinder {
 			// 目標端預檢：僅做能嚴格證明的排除
 			boolean full = mode == Mode.SEARCH || mode == Mode.DIAGNOSTIC;
 			if (full && GoalPrecheck.isProvablyUnreachable(grid, startX, startY, startZ, goal, rules, availableScaffold)) {
+				phase1StopReason = "goal_precheck";
 				concludeNoPath(1);
 				return;
 			}

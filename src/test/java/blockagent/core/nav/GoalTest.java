@@ -23,6 +23,15 @@ class GoalTest {
 	}
 
 	@Test
+	void describeNamesKindAndCoordinates() {
+		assertEquals("near 12,-57,3 r=1", Goal.describe(new Goal.Near(12, -57, 3, 1)));
+		assertEquals("column 4,5 r=2", Goal.describe(new Goal.NearColumn(4, 5, 2)));
+		Goal many = new Goal.AnyOf(List.of(new Goal.Block(0, 1, 0), new Goal.Block(1, 1, 0), new Goal.Block(2, 1, 0), new Goal.Block(3, 1, 0)));
+		assertEquals("any(block 0,1,0 | block 1,1,0 | block 2,1,0 | +1)", Goal.describe(many), "組合的目標只寫前幾個，其餘寫還有幾個");
+		assertEquals("landing 1,2 r=3 y=64 cells=1", Goal.describe(new Goal.Landing(1, 2, 3, 64, Set.of(Goal.key(1, 64, 2)))));
+	}
+
+	@Test
 	void nearIsASphere() {
 		Goal goal = new Goal.Near(0, 64, 0, 3);
 		assertTrue(goal.reached(3, 64, 0), "剛好在半徑上");

@@ -1197,8 +1197,9 @@ public final class OwnNav implements Nav {
 		SearchResult.SearchStats st = res.stats();
 		Kv kv = Kv.of()
 			.put("trip", currentTripId)
-			.put("start", searchStartX + "," + searchStartY + "," + searchStartZ)
-			.put("status", res.status().name().toLowerCase(Locale.ROOT))
+			.put("start", searchStartX + "," + searchStartY + "," + searchStartZ);
+		if (searchGoal != null) kv.quoted("goal", Goal.describe(searchGoal));
+		kv.put("status", res.status().name().toLowerCase(Locale.ROOT))
 			.put("phase", res.phase());
 		if (res.phase1StopReason() != null) kv.put("p1_stop", res.phase1StopReason());
 		if (res.undiagnosed()) kv.put("undiagnosed", true);

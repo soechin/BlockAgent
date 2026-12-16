@@ -325,6 +325,7 @@ class PathfinderTest {
 		SearchResult sealed = Pathfinder.find(g, 1, 1, 1, new Goal.Block(8, 1, 8), PathRules.FREE, 0, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.NO_PATH, sealed.status());
 		assertEquals(0, sealed.stats().expandedNodes(), "完全已知且封死時目標端預檢應 0 展開直接排除");
+		assertEquals("goal_precheck", sealed.phase1StopReason(), "預檢判定無路要在結果裡看得出來");
 
 		// 拿掉一面牆換成未載入 -> 預檢不能誤判，必須交回正常搜尋
 		g.unload(7, 1, 8);
