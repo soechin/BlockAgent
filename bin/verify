@@ -185,49 +185,80 @@ def rounds(cases, directory, clients=1):
     return runs
 
 
+def flaky_rows(text):
+    """(line index, case names, message fragments) for each row of the failure table."""
+    for i, line in enumerate(text.split("\n")):
+        if line.startswith("| `") and line.endswith(" |"):
+            cells = line.split(" | ")
+            marks = re.findall(r"`([^`]+)`", cells[-1]) if len(cells) > 3 else []
+            yield i, re.findall(r"`(?:\w+/)?(\w+)`", cells[0]), marks
+
+
 def known_flaky():
     """Map each known flaky case to its recorded failure message fragments."""
-    text = FLAKY_TABLE.read_text(encoding="utf-8")
     known = {}
-    for row in re.findall(r"^\s*\| (`.*) \|$", text, re.M):
-        cells = row.split(" | ")
-        marks = re.findall(r"`([^`]+)`", cells[-1]) if len(cells) > 3 else []
-        for name in re.findall(r"`(?:\w+/)?(\w+)`", cells[0]):
+    for _, names, marks in flaky_rows(FLAKY_TABLE.read_text(encoding="utf-8")):
+        for name in names:
             known.setdefault(name, []).extend(marks)
     return known
+
+
+def is_known(name, message, known):
+    return any(mark in message for mark in known.get(name, []))
 
 
 LAST_FAILED = "最後失敗"
 
 
-def stamp_last_failed(text, failed, day):
-    """Write `day` into the last-failed column of every table row naming a case in `failed`; other rows stay as they are."""
+def stamp_last_failed(text, messages, day):
+    """Write `day` into the last-failed column of every row whose cases failed with one of the row's messages; other rows stay."""
     lines = text.split("\n")
-    column = None
-    for i, line in enumerate(lines):
-        cells = line.split(" | ")
-        if line.startswith("| ") and LAST_FAILED in cells:
-            column = cells.index(LAST_FAILED)
-        elif column is not None and line.startswith("| `") and line.endswith(" |"):
-            if set(re.findall(r"`(?:\w+/)?(\w+)`", cells[0])) & set(failed):
-                cells[column] = day
-                lines[i] = " | ".join(cells)
+    header = next((line.split(" | ") for line in lines if line.startswith("| ") and LAST_FAILED in line.split(" | ")), None)
+    if header is None:
+        return text
+    column = header.index(LAST_FAILED)
+    for i, names, marks in flaky_rows(text):
+        if any(mark in message for name in names for message in messages.get(name, []) for mark in marks):
+            cells = lines[i].split(" | ")
+            cells[column] = day
+            lines[i] = " | ".join(cells)
     return "\n".join(lines)
 
 
 def verdicts(first, retry, known):
-    """One line per case that failed: what it said, whether one more try passed, whether the failure is known."""
-    again = {n for r in retry for n in r["failed"]}
+    """One line per case that failed: what it said, whether one more try passed, whether each failure is known.
+
+    A retry that failed again keeps its own message: it can fail in another way than the first run.
+    """
+    again = {n: v[0] for r in retry for n, v in r["failed"].items()}
     broken = any(r["errors"] or r["exit"] and not r["failed"] for r in retry)
     out = {}
     for name, reasons in sorted((n, v) for r in first for n, v in r["failed"].items()):
-        listed = any(mark in reasons[0] for mark in known.get(name, []))
+        listed = is_known(name, reasons[0], known)
         if name in again or broken or not retry:
             kind = "failed"
         else:
             kind = "known_flaky" if listed else "new_flaky"
         out[name] = dict(kind=kind, first=reasons[0], known=listed)
+        if name in again:
+            out[name].update(retry=again[name], retry_known=is_known(name, again[name], known))
     return out
+
+
+def failure_messages(found):
+    """Each failed case's messages, first run then retry."""
+    return {name: [v["first"]] + ([v["retry"]] if "retry" in v else []) for name, v in found.items()}
+
+
+def listed(known):
+    return "(偶發失敗表已有這個訊息)" if known else "(偶發失敗表未收錄這個訊息)"
+
+
+def verdict_line(name, v):
+    if v["kind"] != "failed":
+        return f"{name}：{LABELS[v['kind']]}；首次：{v['first']}"
+    line = f"{name}：{LABELS['failed']}；首次{listed(v['known'])}：{v['first']}"
+    return line + (f"；重跑{listed(v['retry_known'])}：{v['retry']}" if "retry" in v else "")
 
 
 def settle_timeouts(runs):
@@ -287,15 +318,14 @@ def main():
     found = verdicts(runs, retry, known_flaky())
     if found:
         table = FLAKY_TABLE.read_text(encoding="utf-8")
-        FLAKY_TABLE.write_text(stamp_last_failed(table, found, time.strftime("%Y-%m-%d")), encoding="utf-8")
+        FLAKY_TABLE.write_text(stamp_last_failed(table, failure_messages(found), time.strftime("%Y-%m-%d")), encoding="utf-8")
     history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs, retry=retry, verdicts=found))
     report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
     (directory / "report.json").write_text(report)
     latest.write_text(report)
     print(report)
     for name, v in found.items():
-        listed = "(偶發失敗表已有這個訊息)" if v["kind"] == "failed" and v["known"] else ""
-        print(f"{name}：{LABELS[v['kind']]}{listed}；首次：{v['first']}")
+        print(verdict_line(name, v))
     for line in settle_timeouts(runs + retry):
         print(f"收拾時停不下來，已淘汰世界(不判失敗，行動紀錄已保留)：{line}")
     if stuck:

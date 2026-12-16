@@ -245,17 +245,34 @@ class VerifyTest(unittest.TestCase):
         first[0]["failed"]["livestock_shear_5x5"] = ["java.lang.AssertionError: 不該有羊跑掉或漏撿：escaped=1"]
         self.assertEqual("known_flaky", verify["verdicts"](first, passed, verify["known_flaky"]())["livestock_shear_5x5"]["kind"])
 
-    def test_failed_cases_stamp_the_last_failed_column_of_their_rows(self):
+    def test_failed_cases_stamp_only_the_rows_whose_message_matches(self):
         table = "\n".join([
             "| 情境 | 症狀 | 下一步 | 最後失敗 | 失敗訊息特徵 |",
             "|---|---|---|---|---|",
             "| `FooGameTest/alpha`、`alpha_far` | x | y | 2026-12-01 | `boom` |",
-            "| `FooGameTest/beta` | x | y | 2026-12-01 | `bang` |",
+            "| `FooGameTest/alpha_far` | 另一種症狀 | y | 2026-12-01 | `bang` |",
+            "| `FooGameTest/beta` | x | y | 2026-12-01 | `boom` |",
             ""])
-        stamped = verify["stamp_last_failed"](table, {"alpha_far": {}, "gamma": {}}, "2026-12-16")
+        stamped = verify["stamp_last_failed"](table, {"alpha_far": ["AssertionError: boom!"], "gamma": ["boom"]}, "2026-12-16")
         self.assertIn("| `FooGameTest/alpha`、`alpha_far` | x | y | 2026-12-16 | `boom` |", stamped)
-        self.assertIn("| `FooGameTest/beta` | x | y | 2026-12-01 | `bang` |", stamped)
-        self.assertEqual(table, verify["stamp_last_failed"](table, {}, "2026-12-16"))
+        self.assertIn("| `FooGameTest/alpha_far` | 另一種症狀 | y | 2026-12-01 | `bang` |", stamped)
+        self.assertIn("| `FooGameTest/beta` | x | y | 2026-12-01 | `boom` |", stamped)
+        unknown = verify["stamp_last_failed"](table, {"alpha_far": ["no such message"]}, "2026-12-16")
+        self.assertEqual(table, unknown, "訊息不符合任何一列就不改日期")
+        retried = verify["stamp_last_failed"](table, {"alpha_far": ["boom", "bang"]}, "2026-12-16")
+        self.assertIn("| `FooGameTest/alpha_far` | 另一種症狀 | y | 2026-12-16 | `bang` |", retried)
+
+    def test_a_retry_that_fails_another_way_keeps_its_own_message(self):
+        first = [dict(failed={"a": ["墊高失敗"]}, errors=[], exit=1)]
+        retry = [dict(failed={"a": ["出口門 NOT_FOUND"]}, errors=[], exit=1)]
+        found = verify["verdicts"](first, retry, {"a": ["墊高"]})
+        self.assertEqual(dict(kind="failed", first="墊高失敗", known=True, retry="出口門 NOT_FOUND", retry_known=False), found["a"])
+        self.assertEqual({"a": ["墊高失敗", "出口門 NOT_FOUND"]}, verify["failure_messages"](found))
+        self.assertEqual("a：重跑仍失敗；首次(偶發失敗表已有這個訊息)：墊高失敗；重跑(偶發失敗表未收錄這個訊息)：出口門 NOT_FOUND",
+                         verify["verdict_line"]("a", found["a"]))
+        passed = verify["verdicts"](first, [dict(failed={}, errors=[], exit=0)], {"a": ["墊高"]})
+        self.assertEqual("a：重跑通過，已知的偶發；首次：墊高失敗", verify["verdict_line"]("a", passed["a"]))
+        self.assertNotIn("retry", passed["a"])
 
     def test_records_are_kept_from_each_game_directory(self):
         keep = verify["keep_records"]
