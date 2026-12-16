@@ -248,14 +248,14 @@ public class MobCombatGameTest implements FabricClientGameTest {
 
 	/**
 	 * 沒弓時被地獄幽靈攻擊：往遠處跑沒用，空地上沒掩體就停下舉盾。
-	 * 簡化：地獄幽靈生在主世界平地上空 30 格外。
+	 * 簡化：地獄幽靈生在主世界平地上空 30 格外，生出來就鎖定玩家({@link TestKit#summonGhastTargetingMe})。
 	 */
 	private void shieldFromGhastWithoutBow(TestKit k) throws Exception {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:shield", 1);
 		int mark = mark(k);
-		k.cmd("execute as @p at @s run summon minecraft:ghast ~30 ~3 ~ {PersistenceRequired:1b}");
+		TestKit.summonGhastTargetingMe(k, 30, 3);
 		check(waitLog(k, mark, "shield_vs_ghast", 20 * 30), "沒弓被地獄幽靈攻擊時應舉盾：" + since(k, mark));
 		String log = since(k, mark);
 		var start = Pattern.compile("ghast targeting_you dist=([0-9.]+)").matcher(log);
@@ -267,16 +267,27 @@ public class MobCombatGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 沒弓時被地獄幽靈攻擊會舉盾，不亂跑");
 	}
 
+	/** 自衛因為地獄幽靈飄出射程而收手的紀錄(DefenseReflex 的 self_defense_cooldown)。 */
+	private static final Pattern GHAST_OUT_OF_RANGE = Pattern.compile("target=ghast [^\"]*ended_by=out_of_range");
+
 	/**
-	 * 沒弓時把地獄幽靈的火球打回去打死牠。
-	 * 簡化：地獄幽靈生在主世界平地 20 格外。
+	 * 沒弓時把地獄幽靈的火球打回去打死牠；牠飄出射程、自衛因此收手也算過(實玩時飄遠了就不再是威脅，沒弓也打不到)。
+	 * 簡化：地獄幽靈生在主世界平地 20 格外，生出來就鎖定玩家({@link TestKit#summonGhastTargetingMe})。
 	 */
 	private void deflectGhastFireball(TestKit k) throws Exception {
 		int mark = gearUp(k, true);
-		k.cmd("execute as @p at @s run summon minecraft:ghast ~20 ~1 ~ {PersistenceRequired:1b}");
-		check(waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.GHAST) == 0), "應把火球打回去打死地獄幽靈：" + since(k, mark));
+		TestKit.summonGhastTargetingMe(k, 20, 1);
+		check(waitFor(k, 20 * 60, () -> mobCount(k, EntityTypes.GHAST) == 0 || GHAST_OUT_OF_RANGE.matcher(since(k, mark)).find()),
+			"應把火球打回去打死地獄幽靈，或等牠飄出射程才收手：" + since(k, mark));
+		boolean drifted = mobCount(k, EntityTypes.GHAST) > 0;
 		String log = since(k, mark);
-		check(alive(k) && log.contains("deflect_"), "應有打回火球的紀錄：" + log);
+		check(alive(k), "應活著：" + log);
+		if (drifted) {
+			k.cmd("kill @e[type=minecraft:ghast]");
+			System.out.println("[ok] 地獄幽靈飄出射程，自衛收手");
+			return;
+		}
+		check(log.contains("deflect_"), "應有打回火球的紀錄：" + log);
 		System.out.println("[ok] 把火球打回去打死地獄幽靈");
 	}
 

@@ -1135,6 +1135,23 @@ public final class TestKit {
 		return String.format(java.util.Locale.ROOT, "%.2f", d);
 	}
 
+	/**
+	 * 在玩家東邊 {@code east} 格、高 {@code up} 格生一隻已經鎖定玩家的地獄幽靈。原版只在高度差 4 格內、看得到時才鎖定玩家
+	 * (javap 26.3 {@code Ghast.registerGoals} 的 {@code NearestAttackableTargetGoal})，牠又會上下亂飄最多 16 格
+	 * ({@code RandomFloatAroundGoal})：等牠自己鎖定，40 次有 2 次在鎖定前就飄高、30 秒都不攻擊。
+	 * 直接設好目標，情境測的是代理人怎麼應付來攻擊的地獄幽靈，不靠牠飄到哪裡。
+	 */
+	static void summonGhastTargetingMe(TestKit k, int east, int up) {
+		k.onServer(s -> {
+			var player = k.me(s);
+			var ghast = net.minecraft.world.entity.EntityTypes.GHAST.create(s.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			ghast.setPos(player.getX() + east, player.getY() + up, player.getZ());
+			ghast.setPersistenceRequired();
+			s.overworld().addFreshEntity(ghast);
+			ghast.setTarget(player);
+		});
+	}
+
 	static int mobCount(TestKit k, EntityType<?> type) {
 		return k.server.computeOnServer(s -> s.overworld().getEntities(type, e -> e.isAlive()).size());
 	}

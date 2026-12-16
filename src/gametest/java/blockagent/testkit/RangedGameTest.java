@@ -647,7 +647,7 @@ public class RangedGameTest implements FabricClientGameTest {
 
 	/**
 	 * 有弓時，16 格外射火球的地獄幽靈也要回射。
-	 * 簡化：地獄幽靈生在主世界平地上空 30 格外。
+	 * 簡化：地獄幽靈生在主世界平地上空 30 格外，生出來就鎖定玩家({@link TestKit#summonGhastTargetingMe})。
 	 */
 	private void shootGhastFromAfar(TestKit k) throws Exception {
 		k.difficulty("normal");
@@ -655,7 +655,7 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.give("minecraft:bow", 1);
 		k.give("minecraft:arrow", 32);
 		int mark = mark(k);
-		k.cmd("execute as @p at @s run summon minecraft:ghast ~30 ~3 ~ {PersistenceRequired:1b}");
+		TestKit.summonGhastTargetingMe(k, 30, 3);
 		// 地獄幽靈會到處飄，不一定射得死：只看 16 格外有沒有觸發、有沒有用弓回射
 		check(waitLog(k, mark, "fight_summary", 20 * 45), "遠處的地獄幽靈應觸發自衛：" + since(k, mark));
 		String log = since(k, mark);
