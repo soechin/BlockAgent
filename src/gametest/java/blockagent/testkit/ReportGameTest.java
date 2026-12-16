@@ -33,7 +33,8 @@ public class ReportGameTest implements FabricClientGameTest {
 			new NaturalCombatGameTest(),
 			new SessionGameTest(),
 			new ServerAndCreativeGameTest(),
-			new BaselineGameTest()
+			new BaselineGameTest(),
+			new VillageWalkGameTest()
 		);
 		try {
 			for (FabricClientGameTest suite : suites) {

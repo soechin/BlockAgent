@@ -134,6 +134,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_around_lava_column", this::gotoAroundLavaColumn);
 			arena.test("goto_keeps_fall_limit", this::gotoKeepsFallLimit);
 			arena.test("goto_continues_after_takeover", this::gotoContinuesAfterTakeover);
+			arena.test("goto_arrives_on_dirt_path", this::gotoArrivesOnDirtPath);
+			arena.test("goto_from_floating_on_deep_water", this::gotoFromFloatingOnDeepWater);
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
 			arena.test("dig_tunnel_guards", this::digTunnelGuards);
 			arena.test("dig_tunnel_flat", this::digTunnelFlat);
@@ -2463,6 +2465,8 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	/** 不會受傷的摔落高度(26.3 javap LivingEntity.calculateFallDamage：摔落距離扣掉 safe_fall_distance 3 才算傷害)。 */
 	private static final double SAFE_DROP = 3.0;
+	/** 浮在水面上出發試幾趟(設計取捨：五座村莊的觀察裡約 10 趟水面出發有 1 趟出錯，12 趟大致碰得到一次)。 */
+	private static final int FLOAT_STARTS = 12;
 
 	/**
 	 * 從 6 格高的土台頂走到地面：到得了，途中一次沒有摔超過 3 格、沒有受傷(直接跳下去會摔 6 格、扣 3 點血)。
@@ -2496,6 +2500,61 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(worstDrop[0] <= SAFE_DROP + 0.01 && hpAfter >= hpBefore,
 			"下台途中不該摔超過 " + fmtD(SAFE_DROP) + " 格：最多一次掉了 " + fmtD(worstDrop[0]) + " 格，血量 " + hpBefore + " -> " + hpAfter);
 		System.out.println("[ok] 從 6 格高的土台下到地面，最多一次掉 " + fmtD(worstDrop[0]) + " 格、沒受傷");
+	}
+
+	/**
+	 * 沿著土徑走到目的地旁邊一格：土徑頂面比整格矮一點(0.9375)，人站在上面時 {@code blockPosition()} 落在土徑那一格，
+	 * 導航認定的腳位在它上面那一格。兩種算法差一格高度，{@code range=1} 時不該因此算成沒到。
+	 * 簡化：土徑是鋪在場地地板上的一條 3 格寬、12 格長的平台；用 tp 放到起點。
+	 */
+	private void gotoArrivesOnDirtPath(TestKit k, BlockPos c) {
+		BlockPos from = c.offset(-10, 0, 6), to = c.offset(1, 0, 6);
+		String strip = TestKit.pos(from.offset(0, 0, -1)) + " " + TestKit.pos(to.offset(0, 0, 1));
+		k.cmd("fill " + strip + " minecraft:dirt_path");
+		k.cmd("tp @p " + TestKit.pos(from.above()));
+		check(k.waitUntil(40, mc -> mc.player.onGround() && mc.player.blockPosition().equals(from)), "要先站上土徑(blockPosition 在土徑那一格)");
+		k.agent().events.drainAll();
+		BlockPos target = to.above();
+		var go = k.ai.call(k.ctx, "goto", args("x", target.getX(), "y", target.getY(), "z", target.getZ(), "range", 1, "wait_sec", 0));
+		check(go.ok(), "goto 沒能開始：" + go.text());
+		k.waitUntil(20 * 30, mc -> !k.agent().tasks.hasActiveTask());
+		String result = k.eventsUntil("task_", 5);
+		BlockPos stopped = k.ctx.computeOnClient(mc -> mc.player.blockPosition());
+		BlockPos feet = k.ctx.computeOnClient(mc -> k.agent().nav.feet());
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + strip + " minecraft:air");
+		check(result.contains("task_done: task=goto") && result.contains("arrived="),
+			"沿土徑走到目的地旁邊應算抵達：停在 " + stopped.toShortString() + "(導航腳位 " + feet.toShortString() + ")，目的地 " + target.toShortString() + "：" + result);
+		System.out.println("[ok] 沿土徑走到目的地旁邊算抵達：停在 " + stopped.toShortString() + "，導航腳位 " + feet.toShortString());
+	}
+
+	/**
+	 * 浮在深水水面上出發：人在水面上下浮動，有時腳位會算到水面上方那格空氣，算路的起點要落在水裡，不能因此算不出路。
+	 * 浮動的時機不固定，所以從池心到池邊來回 {@link #FLOAT_STARTS} 趟，每一趟都要上得了岸。
+	 * 簡化：池子是石台裡挖出來的 9×9、深 3 格的水槽，池邊是 3 格寬的石台；先用只給水平座標的 goto 游到池心。
+	 */
+	private void gotoFromFloatingOnDeepWater(TestKit k, BlockPos c) {
+		BlockPos pool = c.offset(-10, 0, -10);
+		String block = TestKit.pos(pool.offset(-7, 0, -7)) + " " + TestKit.pos(pool.offset(7, 2, 7));
+		k.cmd("fill " + block + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(pool.offset(-4, 0, -4)) + " " + TestKit.pos(pool.offset(4, 2, 4)) + " minecraft:water");
+		BlockPos rim = pool.offset(6, 3, 0);
+		k.cmd("tp @p " + TestKit.pos(rim));
+		check(k.waitUntil(40, mc -> mc.player.onGround()), "要先站上池邊");
+		String failure = null;
+		for (int i = 1; i <= FLOAT_STARTS && failure == null; i++) {
+			var in = k.ai.call(k.ctx, "goto", args("x", pool.getX(), "z", pool.getZ(), "range", 1, "wait_sec", 30));
+			if (!in.ok() || !in.text().contains("task_done: task=goto")) failure = "第 " + i + " 趟游不到池心：" + in.text();
+			// 每趟多等幾個 tick，讓出發時浮動的相位不同
+			k.ctx.waitTicks(i);
+			if (failure != null) break;
+			var out = k.ai.call(k.ctx, "goto", args("x", rim.getX(), "y", rim.getY(), "z", rim.getZ(), "range", 1, "wait_sec", 30));
+			if (!out.ok() || !out.text().contains("task_done: task=goto")) failure = "第 " + i + " 趟從池心上不了岸：" + out.text();
+		}
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.cmd("fill " + block + " minecraft:air");
+		check(failure == null, "浮在深水水面上出發應該都上得了岸：" + failure);
+		System.out.println("[ok] 浮在深水水面上出發 " + FLOAT_STARTS + " 趟都上得了岸");
 	}
 
 	/**
@@ -2592,14 +2651,14 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	/**
 	 * 水流裡的安全靠近(第 5.5 期)：原路能退、須繞回、無法確認回程三種佈置。
-	 * 簡化：東側封閉基岩水池使反查在額度內不封閉而觸發先安全靠近；西側為 1 格深真實水流渠道與下層半磚高台。
+	 * 簡化：東側封閉基岩水池大到搜尋額度內查不完，觸發先安全靠近；西側為 1 格深真實水流渠道與下層半磚高台。
 	 */
 	private void gotoWaterFlowApproach(TestKit k, BlockPos c) {
 		k.flatArena(c, 24);
 		k.clearInventory();
 		k.cmd("time set 1000");
 
-		// 東側封閉基岩水池(內 18×17×15 = 4,590 格水，超過反查額度 4,000)：目標在池內，水道東端 (c+8, y, 0) 離目標最近(8 格)
+		// 東側封閉基岩水池(內 18×17×15 = 4,590 格水)：目標在池內，水道東端 (c+8, y, 0) 離目標最近(8 格)
 		BlockPos target = c.offset(16, 2, 0);
 		BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
 		BlockState water = Blocks.WATER.defaultBlockState();

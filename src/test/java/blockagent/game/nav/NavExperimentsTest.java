@@ -7,7 +7,6 @@ import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.Pathfinder;
-import blockagent.core.nav.ReverseProbe;
 import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
@@ -47,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>M1：單執行緒吞吐量、每 tick 配額耗時(P50/P95/P99/Max)、視窗區段快取成本與等待上限量測。</li>
  *   <li>M2：{@code NavBaseline} 擷取的 10 份專案測試地圖(.nbt)離線搜尋驗證與材料計算。</li>
- *   <li>D16 實驗 1：第一階段繞路上限掃描(礦坑→正上方儲藏室 vs 開闊地隔壁洞穴採礦 vs 基地走廊延長)。</li>
+ *   <li>D16 實驗 1：只用既有通道時的繞路上限掃描(礦坑→正上方儲藏室 vs 開闊地隔壁洞穴採礦 vs 基地走廊延長)。</li>
  *   <li>D16 實驗 2：局部修整是否限於露天(露天山坡、橋下山坡、天然洞穴、室內矮牆)。</li>
  *   <li>D16 實驗 3：坍塌的礦道(暢通 vs 1/2/4 格坍塌，記錄清阻塞回礦道或直挖儲藏室地板)。</li>
  *   <li>全部 REVIEW.md 成對場景驗收。</li>
@@ -59,10 +58,10 @@ class NavExperimentsTest {
 		Vanilla.boot();
 	}
 
-	/** 一張專案地圖離線搜尋的預期：結果、出自第幾階段、路線挖與放的格數。 */
-	private record MapExpectation(SearchResult.Status status, int phase, int breaks, int places) {
+	/** 一張專案地圖離線搜尋的預期：結果、路線挖與放的格數。 */
+	private record MapExpectation(SearchResult.Status status, int breaks, int places) {
 		static MapExpectation walks() {
-			return new MapExpectation(SearchResult.Status.REACHED, 1, 0, 0);
+			return new MapExpectation(SearchResult.Status.REACHED, 0, 0);
 		}
 	}
 
@@ -74,12 +73,12 @@ class NavExperimentsTest {
 		Map.entry("blueprint_pitched_roof_high_cleanup", MapExpectation.walks()),
 		Map.entry("farm_fenced_field_through_gate", MapExpectation.walks()),
 		Map.entry("forest_geared_ambush", MapExpectation.walks()),
-		Map.entry("goto_breaks_wall_with_tool", new MapExpectation(SearchResult.Status.REACHED, 2, 2, 0)),
+		Map.entry("goto_breaks_wall_with_tool", new MapExpectation(SearchResult.Status.REACHED, 2, 0)),
 		Map.entry("goto_door_pressure_plate", MapExpectation.walks()),
 		Map.entry("goto_iron_door_switches", MapExpectation.walks()),
 		Map.entry("goto_out_of_water", MapExpectation.walks()),
 		Map.entry("goto_past_lava", MapExpectation.walks()),
-		Map.entry("hills_geared_trek", new MapExpectation(SearchResult.Status.PARTIAL, 1, 0, 0)),
+		Map.entry("hills_geared_trek", new MapExpectation(SearchResult.Status.PARTIAL, 0, 0)),
 		Map.entry("path_prefers_gate_over_pillaring_and_tracks_scaffold", MapExpectation.walks()));
 
 	// ---- M1 & M2：專案地圖離線驗證 + 單執行緒吞吐量與每 tick 配額耗時量測 ----
@@ -158,24 +157,9 @@ class NavExperimentsTest {
 						totalNs / 1_000_000.0, win.cachedSectionCount(), win.cachedCellCount(),
 						res.steps().size(), res.breakCount(), res.placeCount());
 
-					if (goal instanceof Goal.Block target) {
-						// 目標端反查的對照：正向在第一階段走得到的地圖，反查不能說走不到
-						ReverseProbe probe = new ReverseProbe(grid, rules, cfg, start.getX(), start.getY(), start.getZ())
-							.guidedTowardStart();
-						probe.addTarget(target, target.x(), target.y(), target.z());
-						ReverseProbe.Verdict verdict = probe.run(cfg.totalNodeBudget() / 2);
-						System.out.printf(Locale.ROOT, "[map-reverse] %-48s forward=%s/p%d p1=%d p2=%d reverse=%s work=%d region=%d%n",
-							baseName, res.status(), res.phase(), res.stats().phase1Expanded(), res.stats().phase2Expanded(),
-							verdict, probe.work(), probe.regionSize());
-						if (res.status() == SearchResult.Status.REACHED && res.phase() == 1) {
-							assertTrue(verdict != ReverseProbe.Verdict.CLOSED, baseName + "：有現成通道，反查不能判成走不到");
-						}
-					}
-
 					MapExpectation want = MAP_EXPECTATIONS.get(baseName);
 					assertTrue(want != null, "地圖 " + baseName + " 沒有登記預期結果");
 					assertEquals(want.status(), res.status(), baseName);
-					assertEquals(want.phase(), res.phase(), baseName + " 出自第幾階段");
 					assertEquals(want.breaks(), res.breakCount(), baseName + " 挖的格數");
 					assertEquals(want.places(), res.placeCount(), baseName + " 放的格數");
 					assertTrue(res.placeCount() <= scaffold, baseName + " 放的格數不能超過地圖記錄的墊腳材料 " + scaffold);
@@ -280,7 +264,7 @@ class NavExperimentsTest {
 			+ " 節點配額 P95 應遠低於單 tick(50ms)，實際 P95=" + p95 + "ms");
 	}
 
-	// ---- D16 實驗 1：第一階段繞路上限掃描 ----
+	// ---- D16 實驗 1：只用既有通道時的繞路上限掃描 ----
 
 	@Test
 	void experiment1Phase1DetourCapSweep() {
@@ -433,28 +417,20 @@ class NavExperimentsTest {
 			NavWindow win = new NavWindow(fc1.level, policy, null, CellClassifier.snapshotTools(fc1.player), Map.of());
 			SearchResult res = RouteSearch.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
 			assertEquals(SearchResult.Status.REACHED, res.status());
-			assertEquals(1, res.phase());
 			assertEquals(0, res.breakCount(), "基地有門時不得挖天然石牆");
 			assertEquals(0, res.placeCount(), "基地有門時不得墊腳");
 
-			// 同一座基地縮小預算或卸載門口區塊 -> 絕不改挖牆。正向預算不夠時由目標端反查接回起點，一樣走門
+			// 同一座基地縮小預算或卸載門口區塊 -> 絕不改挖牆：預算不夠時回報預算用完
 			SearchResult tinyBudget = RouteSearch.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16,
 				SearchConfig.defaults().withBudget(30, 30));
-			assertEquals(SearchResult.Status.REACHED, tinyBudget.status());
-			assertEquals(1, tinyBudget.phase());
+			assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tinyBudget.status());
 			assertEquals(0, tinyBudget.breakCount());
 			assertEquals(0, tinyBudget.placeCount());
-			// 只做正向搜尋時回報預算用完，同樣不挖
-			SearchResult forwardOnly = Pathfinder.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16,
-				SearchConfig.defaults().withBudget(30, 30));
-			assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, forwardOnly.status());
-			assertEquals(0, forwardOnly.breakCount());
 
 			fc1.unload(new BlockPos(2, 64, 16));
 			NavWindow winUnloaded = new NavWindow(fc1.level, policy, null, CellClassifier.snapshotTools(fc1.player), Map.of());
 			SearchResult unloaded = RouteSearch.find(winUnloaded, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
-			assertEquals(1, unloaded.phase(), "門口區塊未載入時不得升級第二階段改挖牆");
-			assertEquals(0, unloaded.breakCount());
+			assertEquals(0, unloaded.breakCount(), "門口區塊未載入時不得改挖牆");
 		} finally {
 			FakeClient.release();
 		}

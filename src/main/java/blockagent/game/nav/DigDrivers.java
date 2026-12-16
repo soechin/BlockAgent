@@ -65,7 +65,8 @@ final class DigDrivers {
 
 	/**
 	 * 挖掘出手前與挖掘途中的共用即時安全檢查({@link DigDrivers} 與 {@link PlaceDrivers} 墊高挖頭頂共用)：
-	 * 區塊已載入、方塊仍可挖且不是岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐。
+	 * 區塊已載入、方塊仍可挖且不是岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐、
+	 * 挖掉不會讓尋路不能拆的方塊掉落。
 	 * 碰了會受傷但挖得掉的方塊(岩漿塊、蜘蛛網、甜莓叢)照挖：搜尋就是這樣排的({@code ActionRules.canBreakSafely} 不看這個)，
 	 * 這裡擋下來只會重算出同一步。允許開挖回 {@code null}，否則回傳重算原因。
 	 */
@@ -94,6 +95,10 @@ final class DigDrivers {
 		}
 		if (above.isDoorLike()) {
 			return "dig_door_support";
+		}
+		// 算完路之後才掛上去的火把、鋪上去的鐵軌：搜尋當時沒看到，開挖前照即時的世界再問一次
+		if (NavWindow.holdsUpProtected(level, ctx.policy().breaks(), pos)) {
+			return "dig_support";
 		}
 		return null;
 	}

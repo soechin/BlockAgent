@@ -1,19 +1,22 @@
 package blockagent.core.nav;
 
 /**
- * 第二階段(開闢新通道)用的估計值：垂直距離照施工算，不照走路算。
+ * 准許開闢新通道的搜尋用的估計值：垂直距離照施工算，不照走路算。
  * <p>
  * 往上每一層算一次原地墊高。往下照目標那一柱各層的材質累計挖掘時間：地層大致是水平的，那一柱可以代表附近；
  * 那一層本來就是空的只算走下一階。那一柱裡有空腔、鑿開頂板後的落差(空腔高度加一)超過摔落上限時，
  * 不能直接掉下去，超出上限的每一層按挖階梯要挖的兩格加計。
  * <p>
- * 它只決定第二階段先展開哪裡，不是下界，不能拿來證明無路。只有 XZ 的目標不知道終點高度，不用它。
+ * 它只決定先展開哪裡，不是下界，不能拿來證明無路。只給水平位置的目標({@link Goal.NearColumn})拿中心那一欄
+ * 離起點高度最近的落腳格當終點高度(同 goto 走近後挑落腳層的規則)；那一欄還沒載入或沒有落腳格就不用它。
  */
 final class ConstructionEstimate {
 	/**
 	 * 起點上方再多算幾層(設計取捨：山坡上的站位會比起點高，多算 8 層；更高的站位照最高那一層算，代價是估計偏低)。
 	 */
 	private static final int LEVELS_ABOVE_START = 8;
+	/** 只給水平位置的目標往上下各找幾層落腳格(設計取捨：主世界地表到建築高度上限約 256 層，找不到就不用施工估計)。 */
+	private static final int COLUMN_SCAN_LEVELS = 256;
 
 	private final int targetX, targetY, targetZ;
 	/** 離目標多近就算到了(格)；估計時水平與垂直距離都先扣掉它。 */
@@ -55,6 +58,14 @@ final class ConstructionEstimate {
 				z = l.z();
 				slack = l.range();
 			}
+			case Goal.NearColumn c -> {
+				Integer layer = nearestStandableLayer(grid, c.x(), c.z(), startY);
+				if (layer == null) return null;
+				x = c.x();
+				y = layer;
+				z = c.z();
+				slack = c.range();
+			}
 			default -> {
 				return null;
 			}
@@ -72,7 +83,7 @@ final class ConstructionEstimate {
 				airRun++;
 				continue;
 			}
-			double dig = NavCosts.BREAK_PENALTY_TICKS + under.breakTicks();
+			double dig = grid.breakPenaltyTicks(x, y + i - 1, z) + under.breakTicks();
 			step[i] += dig;
 			// 這一格是空腔的頂板：鑿開後的落差是空腔高度加一
 			int over = airRun + 1 - maxFall;
@@ -83,6 +94,22 @@ final class ConstructionEstimate {
 		for (int i = 1; i < levels; i++) downTo[i] = downTo[i - 1] + step[i];
 		double up = NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold());
 		return new ConstructionEstimate(x, y, z, slack, NavCosts.flatOneBlockTicks(rules.sprints()), up, downTo);
+	}
+
+	/** (x, z) 這一欄離 {@code startY} 最近的落腳格高度(腳下是實心、腳與頭兩格可通行)；同樣近取高的，找不到回 null。 */
+	private static Integer nearestStandableLayer(NavGrid grid, int x, int z, int startY) {
+		for (int d = 0; d <= COLUMN_SCAN_LEVELS; d++) {
+			if (standable(grid, x, startY + d, z)) return startY + d;
+			if (d > 0 && standable(grid, x, startY - d, z)) return startY - d;
+		}
+		return null;
+	}
+
+	private static boolean standable(NavGrid grid, int x, int y, int z) {
+		Cell under = grid.cell(x, y - 1, z);
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		return under.isKnown() && !under.passable() && feet.isKnown() && feet.passable() && head.isKnown() && head.passable();
 	}
 
 	/** 終點比 {@code startY} 高：這一趟是往上蓋。 */

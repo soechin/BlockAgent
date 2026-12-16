@@ -29,10 +29,13 @@ class RuleGuardTest {
 	}
 
 	@Test
-	void placementPenaltyExceedsBreakPenaltyWithinConfiguredRange() {
+	void diggingCostsMoreThanPlacingAndMoreNearProtectedBlocks() {
 		assertTrue(NavCosts.PLACE_PENALTY_TICKS >= 60.0d && NavCosts.PLACE_PENALTY_TICKS <= 80.0d,
 			"PLACE_PENALTY_TICKS 應落在 60–80 區間：" + NavCosts.PLACE_PENALTY_TICKS);
-		assertTrue(NavCosts.PLACE_PENALTY_TICKS > NavCosts.BREAK_PENALTY_TICKS,
-			"放置代價應高於破塊額外懲罰");
+		assertTrue(NavCosts.BREAK_PENALTY_TICKS > NavCosts.PLACE_PENALTY_TICKS, "挖要比放貴：放下的墊腳拆得掉，挖掉的回不來");
+		assertTrue(NavCosts.OWN_SCAFFOLD_BREAK_PENALTY_TICKS < NavCosts.BREAK_PENALTY_TICKS, "拆自己墊的方塊比挖天然方塊便宜");
+		assertTrue(NavCosts.BREAK_PENALTY_TICKS < NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS
+			&& NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS < NavCosts.TOUCHING_PROTECTED_BREAK_PENALTY_TICKS,
+			"離受保護的方塊愈近挖起來愈貴");
 	}
 }

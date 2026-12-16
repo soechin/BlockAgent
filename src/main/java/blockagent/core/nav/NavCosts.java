@@ -74,12 +74,28 @@ public final class NavCosts {
 	public static final int DEFAULT_MAX_FALL = 3;
 
 	/**
-	 * 破塊額外加價(設計取捨：挖一格除了挖的時間再加 65 tick，約等同平走 14 格、衝刺 18 格，有路可繞時不破牆。
-	 * 未驗證：沒有量過這個值；放大會繞更遠才肯挖，縮小會更常破牆抄近路)。
+	 * 破塊額外加價(設計取捨：挖一格除了挖的時間再加 390 tick，約等同衝刺 110 格。走、挖、放由同一個搜尋照成本決定，
+	 * 這個值要高到有路可繞時不破牆、不鑿地板；代價是真的要挖才到得了的地方，搜尋額度內可能輪不到，要改用開路的工具。
+	 * 依據：離線人造場景 67 筆的比較，65 tick 的 1、3 倍有通道時仍會動手挖，6 倍剩一筆；五座村莊實走 168 趟都到、一格都不挖)。
 	 */
-	public static final double BREAK_PENALTY_TICKS = 65.0;
+	public static final double BREAK_PENALTY_TICKS = 390.0;
 	/**
-	 * 放置墊腳方塊額外加價(設計取捨：比破塊多 3 tick，挖和放都行得通時先挖，不花材料。
+	 * 拆自己先前墊腳放的方塊的額外加價(設計取捨：自己堵住的路要拆得掉，沿用調高前的 65 tick，約等同衝刺 18 格)。
+	 */
+	public static final double OWN_SCAFFOLD_BREAK_PENALTY_TICKS = 65.0;
+	/**
+	 * 挖掉受保護方塊旁邊那一格的額外加價：周圍一圈 26 格裡有尋路不能拆的方塊，但沒有直接貼著(設計取捨：一般挖掘的兩倍，
+	 * 原本 65 tick 的 12 倍；不得不挖穿地板或牆時，離床、箱子、熔爐遠一格。
+	 * 依據：{@code DigRulesTest}，另一處要挖的格數一樣時會改挖那一處，只有這裡能過時照挖)。
+	 */
+	public static final double BESIDE_PROTECTED_BREAK_PENALTY_TICKS = 780.0;
+	/**
+	 * 挖掉直接貼著受保護方塊(六面有一面共面，例如箱子正下方)的那一格的額外加價(設計取捨：比旁邊那一格再多一份一般挖掘，
+	 * 三格都離不開傢俱時先挖旁邊、最後才挖正下方。依據同上，箱子壓在三格寬隔牆上的場景)。
+	 */
+	public static final double TOUCHING_PROTECTED_BREAK_PENALTY_TICKS = 1170.0;
+	/**
+	 * 放置墊腳方塊額外加價(設計取捨：約等同衝刺 19 格，遠低於破塊的加價：墊腳和挖都行得通時先墊，放下的方塊拆得掉。
 	 * 未驗證：沒有量過這個值)。
 	 */
 	public static final double PLACE_PENALTY_TICKS = 68.0;

@@ -14,6 +14,14 @@ public interface NavGrid {
 	/** 守門員與禁墊腳規則是否允許尋路在這一格放墊腳方塊。 */
 	boolean canPlace(int x, int y, int z);
 
+	/**
+	 * 尋路挖掉 (x, y, z) 這一格除了挖的時間另外加的成本(tick)。預設是 {@link NavCosts#BREAK_PENALTY_TICKS}；
+	 * 上層可以依位置調整(自己墊的臨時方塊便宜、緊貼人造方塊的貴)。
+	 */
+	default double breakPenaltyTicks(int x, int y, int z) {
+		return NavCosts.BREAK_PENALTY_TICKS;
+	}
+
 	/** 此格的危險成本倍數(預設 1.0；貼近火/岩漿為 10.0、怪的警戒圈為 4.0、逃出龍息雲內為 10.0)。 */
 	default double dangerMultiplier(int x, int y, int z) {
 		return 1.0;

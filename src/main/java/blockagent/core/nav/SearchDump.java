@@ -52,12 +52,18 @@ public final class SearchDump {
 		private int worldMaxY = Integer.MAX_VALUE;
 
 		public record CellEntry(int x, int y, int z, Cell cell, boolean canBreak, boolean canPlace,
-								double dangerMultiplier, double transientPenalty) {
+								double dangerMultiplier, double transientPenalty, double breakPenalty) {
 		}
 
 		public void put(int x, int y, int z, Cell cell, boolean canBreak, boolean canPlace,
 						double dangerMultiplier, double transientPenalty) {
-			entries.put(Goal.key(x, y, z), new CellEntry(x, y, z, cell, canBreak, canPlace, dangerMultiplier, transientPenalty));
+			put(x, y, z, cell, canBreak, canPlace, dangerMultiplier, transientPenalty, NavCosts.BREAK_PENALTY_TICKS);
+		}
+
+		/** {@code breakPenalty}：挖掉這一格另外加的成本({@link NavGrid#breakPenaltyTicks})。 */
+		public void put(int x, int y, int z, Cell cell, boolean canBreak, boolean canPlace,
+						double dangerMultiplier, double transientPenalty, double breakPenalty) {
+			entries.put(Goal.key(x, y, z), new CellEntry(x, y, z, cell, canBreak, canPlace, dangerMultiplier, transientPenalty, breakPenalty));
 		}
 
 		/** 世界的高度範圍(含兩端)；範圍外的格子確定是空的，不能挖也不能放。 */
@@ -131,6 +137,12 @@ public final class SearchDump {
 		public double transientPenalty(int x, int y, int z) {
 			CellEntry e = entries.get(Goal.key(x, y, z));
 			return e == null ? 0.0 : e.transientPenalty();
+		}
+
+		@Override
+		public double breakPenaltyTicks(int x, int y, int z) {
+			CellEntry e = entries.get(Goal.key(x, y, z));
+			return e == null ? NavCosts.BREAK_PENALTY_TICKS : e.breakPenalty();
 		}
 
 		@Override
@@ -439,6 +451,7 @@ public final class SearchDump {
 		if (e.canPlace()) m.put("cp", true);
 		if (e.dangerMultiplier() != 1.0) m.put("dm", e.dangerMultiplier());
 		if (e.transientPenalty() != 0.0) m.put("tp", e.transientPenalty());
+		if (e.breakPenalty() != NavCosts.BREAK_PENALTY_TICKS) m.put("bp", e.breakPenalty());
 		return m;
 	}
 
@@ -477,6 +490,7 @@ public final class SearchDump {
 		boolean cp = o.has("cp") && o.get("cp").getAsBoolean();
 		double dm = o.has("dm") ? o.get("dm").getAsDouble() : 1.0;
 		double tp = o.has("tp") ? o.get("tp").getAsDouble() : 0.0;
-		grid.put(x, y, z, cell, cb, cp, dm, tp);
+		double bp = o.has("bp") ? o.get("bp").getAsDouble() : NavCosts.BREAK_PENALTY_TICKS;
+		grid.put(x, y, z, cell, cb, cp, dm, tp, bp);
 	}
 }

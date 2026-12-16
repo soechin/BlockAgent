@@ -21,13 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RouteSearchTest {
 	private static final int ROUND = SearchConfig.DEFAULT_PER_TICK_QUOTA;
-	/** 反查分次測試給的額度。 */
-	private static final int REVERSE_BUDGET = SearchConfig.DEFAULT_TOTAL_BUDGET / 2;
 	/**
-	 * 從設目標到有結果最多等幾輪：正向 15,000 個節點(並行時每輪 300 個)、反查 3,000 次(每輪 166 次)、
-	 * 之後開闢新通道 5,000 個節點或回程 2,000 個節點，加起來不到 70 輪。
+	 * 從設目標到有結果最多等幾輪：正向 15,000 個節點(每輪 500 個，30 輪)、另找落差小的走法 5,000 個節點(10 輪)、
+	 * 回程 2,000 個節點(4 輪)，各自進位後不到 50 輪。
 	 */
-	private static final int LONGEST_WAIT_ROUNDS = 70;
+	private static final int LONGEST_WAIT_ROUNDS = 50;
 
 	private record Run(SearchResult result, RouteSearch.Tally tally, int rounds) {
 		int changes() {
@@ -62,7 +60,7 @@ class RouteSearchTest {
 		return Math.max(1, (nodes + ROUND - 1) / ROUND);
 	}
 
-	private static List<Scenario> openTerrain() {
+	static List<Scenario> openTerrain() {
 		PathRules free = PathRules.FREE;
 		Goal.Block behind = new Goal.Block(7, 1, 0);
 		List<Scenario> all = new ArrayList<>(scenarios().values());
@@ -87,74 +85,46 @@ class RouteSearchTest {
 	}
 
 	/**
-	 * 正式入口和只做正向搜尋對照：原本找得到的不弄丟，原本 6 輪內找到的不變慢(同一條路、同一輪交出來，
-	 * 除非另找到不挖不放的路)，正向有結論(無路、缺材料、走到邊界)時照它的結論。
+	 * 沒有准許先靠近的規則下，正式入口交出來的就是正向搜尋的結果。不遠的現成通道走得到而且不挖不放；
+	 * 預算內找不到的(門在一百格外、大迷宮、封死的石屋)照實回報預算用完，一格都不動，不說成無路。
 	 */
 	@Test
-	void keepsWhatTheForwardSearchFinds() {
-		System.out.printf(Locale.ROOT, "%-19s | %-17s %6s %4s | %-17s %-16s %5s %6s %6s %5s %6s %6s %3s %3s%n",
-			"scenario", "forward_only", "nodes", "wait", "formal", "source", "wait", "fwd", "follow", "rev", "closed", "detour", "brk", "plc");
+	void handsOverTheForwardSearchAndLeavesTerrainAloneWhenTheBudgetRunsOut() {
+		System.out.printf(Locale.ROOT, "%-19s %-17s %-8s %4s %6s %3s %3s%n", "scenario", "status", "source", "wait", "fwd", "brk", "plc");
 		Map<String, Run> runs = new LinkedHashMap<>();
 		for (Scenario s : openTerrain()) {
 			SearchResult alone = Pathfinder.find(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults());
 			Run r = run(s);
 			runs.put(s.name(), r);
-			RouteSearch.Tally t = r.tally();
-			System.out.printf(Locale.ROOT, "%-19s | %-17s %6d %4d | %-17s %-16s %5d %6d %6d %5d %6d %6d %3d %3d%n",
-				s.name(), alone.status(), alone.stats().expandedNodes(), rounds(alone.stats().expandedNodes()),
-				r.status(), r.source(), r.rounds(), t.forward(), t.follow(), t.reverse(), t.afterClosed(), t.plainDetour(),
-				r.result().breakCount(), r.result().placeCount());
+			System.out.printf(Locale.ROOT, "%-19s %-17s %-8s %4d %6d %3d %3d%n", s.name(), r.status(), r.source(), r.rounds(),
+				r.tally().forward(), r.result().breakCount(), r.result().placeCount());
 
 			assertTrue(r.rounds() <= LONGEST_WAIT_ROUNDS, s.name() + " 等太久：" + r.rounds());
-			boolean aloneReached = alone.status() == SearchResult.Status.REACHED;
-			if (aloneReached) assertEquals(SearchResult.Status.REACHED, r.status(), s.name());
-			if (!aloneReached && alone.status() != SearchResult.Status.BUDGET_EXHAUSTED) {
-				assertEquals(alone.status(), r.status(), s.name());
-				assertEquals(alone.steps(), r.result().steps(), s.name());
-			}
-			if (aloneReached && alone.stats().expandedNodes() <= RouteSearch.SOLO_ROUNDS * ROUND) {
-				assertEquals(alone.stats().expandedNodes(), t.forward(), s.name());
-				if (r.source() == RouteSearch.Source.FORWARD) {
-					// 同一條路；多等的只有和不挖不放的路比較的那幾輪
-					assertEquals(alone.steps(), r.result().steps(), s.name());
-					assertTrue(r.rounds() <= rounds(alone.stats().expandedNodes()) + rounds(t.plainDetour()) + 1, s.name());
-					if (t.plainDetour() == 0) assertEquals(rounds(alone.stats().expandedNodes()), r.rounds(), s.name());
-				} else {
-					assertEquals(RouteSearch.Source.PLAIN_DETOUR, r.source(), s.name());
-				}
-			}
+			assertEquals(RouteSearch.Source.FORWARD, r.source(), s.name());
+			assertEquals(alone.status(), r.status(), s.name());
+			assertEquals(alone.steps(), r.result().steps(), s.name());
+			assertTrue(r.rounds() <= rounds(alone.stats().expandedNodes()) + 1, s.name() + " 不比只做正向搜尋多等");
 			if (r.status() == SearchResult.Status.REACHED) {
 				assertTrue(PathValidator.isValid(s.grid().get(), r.result().steps(), s.rules(), SearchConfig.defaults(), s.scaffold()),
 					s.name() + " 交出來的路要通過重查");
 			}
+			if (r.status() == SearchResult.Status.BUDGET_EXHAUSTED) {
+				assertTrue(r.result().steps().isEmpty(), s.name() + " 預算用完時不交半截的路");
+			}
 		}
 
-		// 兩邊開闊的長牆：正向搜不完，沿障礙物找到門
-		for (String name : List.of("wall3_gate_100", "wall3_gate_-100", "castle6x4_gate_100")) {
+		// 有現成通道、走過去不遠的不挖放
+		for (String name : List.of("house_door_30", "house_door_50", "house_in_lane", "wall3_gate_40", "compound_corner",
+			"parallel_wall", "plain_60", "forest_60", "maze_41", "wall_halfway_30")) {
 			Run r = runs.get(name);
 			assertEquals(SearchResult.Status.REACHED, r.status(), name);
-			assertEquals(RouteSearch.Source.FOLLOW_OBSTACLES, r.source(), name);
 			assertEquals(0, r.changes(), name);
 		}
-		// 封死的房間：反查證明走不到，接著才挖
-		for (String name : List.of("house_sealed", "sealed_hut")) {
+		// 手上沒有墊腳材料、門在一百格外或根本沒有門：預算內找不到，不能說成無路，也不動地形
+		for (String name : List.of("house_door_100", "house_door_150", "wall3_gate_100", "wall3_gate_-100", "castle6x4_gate_100",
+			"gate_unloaded", "house_unloaded", "cave_large", "house_sealed", "sealed_hut")) {
 			Run r = runs.get(name);
-			assertEquals(SearchResult.Status.REACHED, r.status(), name);
-			assertEquals(2, r.result().phase(), name);
-		}
-		assertEquals(RouteSearch.Source.AFTER_CLOSED, runs.get("house_sealed").source());
-		assertEquals("reverse_closed", runs.get("house_sealed").result().phase1StopReason());
-		// 門口還沒讀到、台地大到繞不完：不能證明封閉，也不能挖
-		for (String name : List.of("gate_unloaded", "house_unloaded", "plateau_large", "cave_large")) {
-			assertFalse(runs.get(name).status() == SearchResult.Status.NO_PATH, name);
-			assertEquals(0, runs.get(name).changes(), name);
-		}
-		// 有現成通道、走過去不遠的不挖放
-		for (String name : List.of("house_door_30", "house_door_50", "house_door_100", "house_door_150", "house_in_lane",
-			"cave_small", "wall3_gate_40", "wall2_gate_40", "compound_corner", "parallel_wall", "plain_60", "forest_60",
-			"maze_41", "maze_41_b", "maze_81", "maze_81_b")) {
-			Run r = runs.get(name);
-			assertEquals(SearchResult.Status.REACHED, r.status(), name);
+			assertFalse(r.status() == SearchResult.Status.NO_PATH, name);
 			assertEquals(0, r.changes(), name);
 		}
 	}
@@ -187,10 +157,10 @@ class RouteSearchTest {
 		assertEquals(SearchResult.Status.PARTIAL, r.status());
 		assertEquals(alone.steps(), r.result().steps());
 		assertEquals(RouteSearch.Source.FORWARD, r.source());
-		assertEquals(0, r.tally().follow() + r.tally().reverse() + r.tally().plainDetour());
+		assertEquals(0, r.tally().gentlerRoute() + r.tally().returnTrip());
 	}
 
-	/** 目標在未載入的那一側：走到邊界的停點由正向搜尋選，沿障礙物的搜尋不改它。 */
+	/** 目標在未載入的那一側：走到邊界的停點由正向搜尋選。 */
 	@Test
 	void boundaryStopComesFromTheForwardSearch() {
 		Goal goal = new Goal.Column(160, -150);
@@ -203,51 +173,43 @@ class RouteSearchTest {
 	}
 
 	/**
-	 * 成對場景：山坡上修整一格能少繞三十格時就地修整，圍牆的門多走三十格時走門。
-	 * 每個場景各跑一次指定高度的目標與只給水平位置的目標。
+	 * 兩格高的直壁、圍牆與台階：有現成台階而且就在旁邊時走台階；其餘墊腳翻過去，一格都不挖。
+	 * 每個場景各跑一次指定高度的目標與只給水平位置的目標。墊腳數是現行成本下的量測值：
+	 * 門或缺口離 13 格以上時，墊一格比走過去便宜({@link DigRulesTest} 量門距)。
 	 */
 	@Test
-	void shapeOnSlopesButWalkAroundWalls() {
+	void stepsOverLowObstaclesWithoutDigging() {
 		List<Pair> pairs = List.of(
-			new Pair("slope_stairs_2", () -> slopeWithNaturalStairs(2), new Goal.Block(12, 3, 0), "走台階"),
-			new Pair("slope_stairs_17", () -> slopeWithNaturalStairs(17), new Goal.Block(12, 3, 0), "修整"),
-			new Pair("slope_no_stairs", () -> slopeWithNaturalStairs(-1), new Goal.Block(12, 3, 0), "修整"),
-			new Pair("three_terraces", RouteSearchTest::threeTerraces, new Goal.Block(30, 7, 0), "修整"),
-			new Pair("goal_on_wall", () -> thickWall(1, 30), new Goal.Block(5, 3, 0), "修整"),
-			new Pair("plateau2_top", RouteSearchTest::lowPlateau, new Goal.Block(12, 3, 0), "修整"),
-			new Pair("wall2_gate_30", () -> thickWall(1, 30), new Goal.Block(12, 1, 0), "不動地形"),
-			new Pair("thick12_gate_30", () -> thickWall(12, 30), new Goal.Block(20, 1, 0), "不動地形"),
-			new Pair("zigzag2_gate_30", () -> zigzagWall(30), new Goal.Block(12, 1, 0), "不動地形"),
-			new Pair("wall2_gate_100", () -> thickWall(1, 100), new Goal.Block(12, 1, 0), "修整"),
-			new Pair("hill_around_15", () -> hillInTheWay(15), new Goal.Block(30, 1, 0), "不動地形"),
-			new Pair("hill_around_60", () -> hillInTheWay(60), new Goal.Block(30, 1, 0), "修整"),
-			new Pair("raised_yard_gate_30", () -> raisedYard(30), new Goal.Block(12, 2, 0), "不動地形"),
-			new Pair("sunken_yard_gate_30", () -> sunkenYard(30), new Goal.Block(12, 0, 0), "不動地形"),
-			new Pair("rolling_slope", RouteSearchTest::rollingSlope, new Goal.Block(40, 9, 0), "修整"),
-			new Pair("valley_far_behind", RouteSearchTest::valleyFarBehindTheRidge, new Goal.Block(90, 1, 0), "修整"));
+			new Pair("slope_stairs_2", () -> slopeWithNaturalStairs(2), new Goal.Block(12, 3, 0), 0),
+			new Pair("slope_stairs_17", () -> slopeWithNaturalStairs(17), new Goal.Block(12, 3, 0), 1),
+			new Pair("slope_no_stairs", () -> slopeWithNaturalStairs(-1), new Goal.Block(12, 3, 0), 1),
+			new Pair("three_terraces", RouteSearchTest::threeTerraces, new Goal.Block(30, 7, 0), 3),
+			new Pair("goal_on_wall", () -> thickWall(1, 30), new Goal.Block(5, 3, 0), 1),
+			new Pair("plateau2_top", RouteSearchTest::lowPlateau, new Goal.Block(12, 3, 0), 1),
+			new Pair("wall2_gate_30", () -> thickWall(1, 30), new Goal.Block(12, 1, 0), 1),
+			new Pair("thick12_gate_30", () -> thickWall(12, 30), new Goal.Block(20, 1, 0), 1),
+			new Pair("zigzag2_gate_30", () -> zigzagWall(30), new Goal.Block(12, 1, 0), 1),
+			new Pair("wall2_gate_100", () -> thickWall(1, 100), new Goal.Block(12, 1, 0), 1),
+			new Pair("hill_around_15", () -> hillInTheWay(15), new Goal.Block(30, 1, 0), 1),
+			new Pair("hill_around_60", () -> hillInTheWay(60), new Goal.Block(30, 1, 0), 1),
+			new Pair("raised_yard_gate_30", () -> raisedYard(30), new Goal.Block(12, 2, 0), 1),
+			new Pair("sunken_yard_gate_30", () -> sunkenYard(30), new Goal.Block(12, 0, 0), 1),
+			new Pair("rolling_slope", RouteSearchTest::rollingSlope, new Goal.Block(40, 9, 0), 4),
+			new Pair("valley_far_behind", RouteSearchTest::valleyFarBehindTheRidge, new Goal.Block(90, 1, 0), 1));
 
-		System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5s %7s %3s %3s %6s %6s | %-8s%n",
-			"scenario", "goal", "source", "wait", "cost", "brk", "plc", "fwd", "detour", "expected");
+		System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5s %7s %3s %3s %6s %6s | %s%n",
+			"scenario", "goal", "source", "wait", "cost", "brk", "plc", "fwd", "gentle", "places");
 		for (Pair pair : pairs) {
 			for (boolean knowsHeight : new boolean[]{true, false}) {
 				Goal goal = knowsHeight ? pair.goal() : new Goal.Column(pair.goal().x(), pair.goal().z());
 				Run r = run(pair.grid().get(), 0, 1, 0, goal, PathRules.FREE, 64, SearchConfig.defaults(), ROUND);
 				String label = pair.name() + (knowsHeight ? " XYZ" : " XZ");
-				System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5d %7.1f %3d %3d %6d %6d | %-8s%n", pair.name(),
+				System.out.printf(Locale.ROOT, "%-20s %-4s | %-12s %5d %7.1f %3d %3d %6d %6d | %d%n", pair.name(),
 					knowsHeight ? "XYZ" : "XZ", r.source(), r.rounds(), r.result().totalCost(), r.result().breakCount(),
-					r.result().placeCount(), r.tally().forward(), r.tally().plainDetour(), pair.expected());
+					r.result().placeCount(), r.tally().forward(), r.tally().gentlerRoute(), pair.places());
 				assertEquals(SearchResult.Status.REACHED, r.status(), label);
-				switch (pair.expected()) {
-					case "修整" -> assertTrue(r.changes() > 0, label + " 應該就地修整");
-					case "走台階" -> {
-						assertEquals(0, r.changes(), label);
-						assertEquals(0, r.tally().plainDetour(), label + " 第一條路就不動地形");
-					}
-					default -> {
-						assertEquals(0, r.changes(), label + " 應該走現成的入口");
-						assertEquals(RouteSearch.Source.PLAIN_DETOUR, r.source(), label);
-					}
-				}
+				assertEquals(0, r.result().breakCount(), label + " 不挖");
+				assertEquals(pair.places(), r.result().placeCount(), label + " 墊腳數");
 			}
 		}
 	}
@@ -465,6 +427,7 @@ class RouteSearchTest {
 	void approachesOnlyWhereItCanReturn() {
 		List<Approach> cases = List.of(
 			new Approach("plateau_far", () -> plateau(120), -60, 1, 0, new Goal.Block(8, 4, 0)),
+			new Approach("house_door_30", () -> longHouse(30), 0, 1, 0, new Goal.Block(7, 1, 0)),
 			new Approach("house_door_100", () -> longHouse(100), 0, 1, 0, new Goal.Block(7, 1, 0)),
 			new Approach("house_back_100", () -> houseWithBackDoor(100), 0, 1, 0, new Goal.Block(7, 1, 0)),
 			new Approach("pit_on_the_way", RouteSearchTest::pitOnTheWay, 0, 1, 0, new Goal.Block(12, -2, 0)),
@@ -517,7 +480,7 @@ class RouteSearchTest {
 		assertEquals(SearchResult.Status.PARTIAL, plateau.get(0).status());
 		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, plateau.get(plateau.size() - 1).status());
 		// 找得到完整路線的不先靠近
-		assertEquals(SearchResult.Status.REACHED, trips.get("house_door_100").get(0).status());
+		assertEquals(SearchResult.Status.REACHED, trips.get("house_door_30").get(0).status());
 		// 半磚高台：走下去那一步反過來走不通。沒有回頭路時不走下去；繞得回去的由搜尋確認後才走
 		List<Run> stuck = trips.get("ledge_no_way_back");
 		assertTrue(stuck.stream().anyMatch(r -> r.tally().returnTrip() > 0), "要找過回程");
@@ -563,7 +526,7 @@ class RouteSearchTest {
 		return g;
 	}
 
-	private record Scenario(String name, Supplier<SyntheticGrid> grid, Goal goal, PathRules rules, int scaffold,
+	record Scenario(String name, Supplier<SyntheticGrid> grid, Goal goal, PathRules rules, int scaffold,
 							boolean hasPassage, int[] via) {
 		Scenario(String name, Supplier<SyntheticGrid> grid, Goal goal, PathRules rules, int scaffold, boolean hasPassage) {
 			this(name, grid, goal, rules, scaffold, hasPassage, null);
@@ -745,62 +708,6 @@ class RouteSearchTest {
 		return g;
 	}
 
-	/** 反查照每 tick 的配額分次做：每一次不超過配額、結論和一次做完相同，並量每 tick 實際花多久。 */
-	@Test
-	void reverseProbeRunsInTickSizedSlices() {
-		Scenario s = scenarios().get("house_door_150");
-		SyntheticGrid g = s.grid().get();
-		Goal.Block target = (Goal.Block) s.goal();
-		ReverseProbe whole = new ReverseProbe(g, s.rules(), SearchConfig.defaults(), 0, 1, 0).guidedTowardStart();
-		whole.addTarget(target, target.x(), target.y(), target.z());
-		assertEquals(ReverseProbe.Verdict.REACHES_START, whole.run(REVERSE_BUDGET));
-
-		for (int quota : new int[]{SearchConfig.DEFAULT_PER_TICK_QUOTA, 250, 150}) {
-			double worstMs = 0.0, totalMs = 0.0;
-			int ticks = 0;
-			ReverseProbe sliced = null;
-			// 第一輪讓 JIT 暖機，只記第二輪
-			for (int pass = 0; pass < 2; pass++) {
-				sliced = new ReverseProbe(g, s.rules(), SearchConfig.defaults(), 0, 1, 0).guidedTowardStart();
-				sliced.addTarget(target, target.x(), target.y(), target.z());
-				worstMs = 0.0;
-				totalMs = 0.0;
-				ticks = 0;
-				ReverseProbe.Verdict verdict = ReverseProbe.Verdict.UNDECIDED;
-				while (verdict == ReverseProbe.Verdict.UNDECIDED && sliced.work() < REVERSE_BUDGET) {
-					int before = sliced.work();
-					long t0 = System.nanoTime();
-					verdict = sliced.run(quota);
-					double ms = (System.nanoTime() - t0) / 1_000_000.0;
-					assertTrue(sliced.work() - before <= quota + 1, "一次不能超過配額：" + (sliced.work() - before));
-					worstMs = Math.max(worstMs, ms);
-					totalMs += ms;
-					ticks++;
-				}
-				assertEquals(ReverseProbe.Verdict.REACHES_START, verdict);
-			}
-			assertEquals(whole.work(), sliced.work());
-			assertEquals(whole.costFromStart(), sliced.costFromStart(), 1e-9);
-			System.out.printf(Locale.ROOT, "[slices] reverse quota=%d ticks=%d avg=%.2fms worst=%.2fms%n",
-				quota, ticks, totalMs / ticks, worstMs);
-		}
-
-		// 對照：正向搜尋同一張圖每 tick 花多久
-		Pathfinder.Session forward = Pathfinder.start(g, 0, 1, 0, s.goal(), s.rules(), s.scaffold(), SearchConfig.defaults());
-		double forwardWorst = 0.0, forwardTotal = 0.0;
-		int forwardTicks = 0;
-		while (!forward.isDone()) {
-			long t0 = System.nanoTime();
-			forward.step(SearchConfig.DEFAULT_PER_TICK_QUOTA);
-			double ms = (System.nanoTime() - t0) / 1_000_000.0;
-			forwardWorst = Math.max(forwardWorst, ms);
-			forwardTotal += ms;
-			forwardTicks++;
-		}
-		System.out.printf(Locale.ROOT, "[slices] forward quota=%d ticks=%d avg=%.2fms worst=%.2fms%n",
-			SearchConfig.DEFAULT_PER_TICK_QUOTA, forwardTicks, forwardTotal / forwardTicks, forwardWorst);
-	}
-
 	/** 一道很長的天然材質圍牆，高 {@code height} 格，缺口(門)開在沿牆 {@code gateAt} 格的地方。目標就在牆後。 */
 	private static SyntheticGrid wallWithGate(int height, int gateAt) {
 		SyntheticGrid g = field();
@@ -856,7 +763,7 @@ class RouteSearchTest {
 
 	/**
 	 * 隨機迷宮：{@code cells}×{@code cells} 個房格，走道一格寬、牆三格高，起點在 (0,1,0) 那一格。
-	 * 每個站位都貼著牆，用來看「沿障礙物優先」在到處都是牆的地方會不會亂走。
+	 * 每個站位都貼著牆，到處都是岔路與死巷。
 	 */
 	private static SyntheticGrid maze(int cells, long seed) {
 		SyntheticGrid g = field();
@@ -1002,5 +909,5 @@ class RouteSearchTest {
 		return g;
 	}
 
-	private record Pair(String name, Supplier<SyntheticGrid> grid, Goal.Block goal, String expected) {
+	private record Pair(String name, Supplier<SyntheticGrid> grid, Goal.Block goal, int places) {
 	}}

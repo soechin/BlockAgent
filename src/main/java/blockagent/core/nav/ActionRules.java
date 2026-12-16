@@ -42,7 +42,7 @@ public final class ActionRules {
 	/**
 	 * 從 (x, y, z) 展開所有合法鄰居步驟，依固定順序加入 {@code out}。
 	 *
-	 * @param allowNewPassage 是否允許第三類動作(第二階段搜尋為 true，第一階段為 false)
+	 * @param allowNewPassage 是否允許第三類動作(准許開闢新通道的搜尋為 true，只用既有通道的搜尋為 false)
 	 */
 	public static void expand(NavGrid grid, PathRules rules, SearchConfig config,
 							  int x, int y, int z, int scaffoldUsed, int availableScaffold,
@@ -126,7 +126,7 @@ public final class ActionRules {
 						tryFillGapAndCross(grid, rules, config, x, y, z, dx, dz, scaffoldUsed, availableScaffold, flatTick, rej, out);
 					}
 				}
-				// 第三類：開闢新通道(僅第二階段)
+				// 第三類：開闢新通道(准許時才展開)
 				if (allowNewPassage && standingSolid) {
 					if (rules.breaks() && drivers.contains(MoveKind.DIG_HORIZONTAL)) {
 						tryDigHorizontal(grid, rules, x, y, z, nx, y, nz, flatTick, rej, out);
@@ -150,7 +150,7 @@ public final class ActionRules {
 				}
 			}
 
-			// 5. 垂直開闢(僅第二階段：往下挖、原地墊高)
+			// 5. 垂直開闢(准許開闢新通道時才展開：往下挖、原地墊高)
 			if (allowNewPassage && standingSolid) {
 				if (rules.breaks() && drivers.contains(MoveKind.DIG_DOWN)) {
 					tryDigDown(grid, rules, x, y, z, maxFall, rej, out);
@@ -853,7 +853,7 @@ public final class ActionRules {
 					&& canBreakSafely(grid, nx, by, nz, rej)
 					&& breathClear(grid, x, y, z, nx, y, nz, rej)) {
 					double cost = applyCostModifiers(grid, nx, y, nz,
-						flatTick + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS + SHAVE_FLAT_TIEBREAK_TICKS);
+						flatTick + target.breakTicks() + grid.breakPenaltyTicks(nx, by, nz) + SHAVE_FLAT_TIEBREAK_TICKS);
 					out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y, nz,
 						List.of(PathStep.BlockChange.breakBlock(nx, by, nz)), 0, cost,
 						digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
@@ -884,7 +884,7 @@ public final class ActionRules {
 						&& canBreakSafely(grid, bx, y + 2, bz, rej)
 						&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
 						double cost = applyCostModifiers(grid, nx, y + 1, nz,
-							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + grid.breakPenaltyTicks(bx, y + 2, bz));
 						out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y + 1, nz,
 							List.of(PathStep.BlockChange.breakBlock(bx, y + 2, bz)), 0, cost,
 							digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
@@ -943,7 +943,7 @@ public final class ActionRules {
 			MoveKind.FILL_GAP_AND_CROSS.defaultTimeoutTicks(), true, false));
 	}
 
-	// ---- 第三類：開闢新通道(僅第二階段) ----
+	// ---- 第三類：開闢新通道(准許時才展開) ----
 
 	private static void tryDigHorizontal(NavGrid grid, PathRules rules, int x, int y, int z,
 										 int nx, int ny, int nz, double flatTick,
@@ -971,13 +971,13 @@ public final class ActionRules {
 			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
 			rawBreakTicks += nh.breakTicks();
-			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += nh.breakTicks() + grid.breakPenaltyTicks(nx, ny + 1, nz);
 		}
 		if (!nf.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += nf.breakTicks();
-			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += nf.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + breakTicks);
@@ -1009,19 +1009,19 @@ public final class ActionRules {
 			if (!canBreakSafely(grid, x, y + 2, z, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
 			rawBreakTicks += jumpHead.breakTicks();
-			breakTicks += jumpHead.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += jumpHead.breakTicks() + grid.breakPenaltyTicks(x, y + 2, z);
 		}
 		if (!nh.passable()) {
 			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
 			rawBreakTicks += nh.breakTicks();
-			breakTicks += nh.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += nh.breakTicks() + grid.breakPenaltyTicks(nx, ny + 1, nz);
 		}
 		if (!nf.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += nf.breakTicks();
-			breakTicks += nf.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += nf.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + breakTicks);
@@ -1053,19 +1053,19 @@ public final class ActionRules {
 			if (!canBreakSafely(grid, nx, y + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 1, nz));
 			rawBreakTicks += top.breakTicks();
-			breakTicks += top.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += top.breakTicks() + grid.breakPenaltyTicks(nx, y + 1, nz);
 		}
 		if (!mid.passable()) {
 			if (!canBreakSafely(grid, nx, y, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y, nz));
 			rawBreakTicks += mid.breakTicks();
-			breakTicks += mid.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += mid.breakTicks() + grid.breakPenaltyTicks(nx, y, nz);
 		}
 		if (!bot.passable()) {
 			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += bot.breakTicks();
-			breakTicks += bot.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			breakTicks += bot.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS + breakTicks);
@@ -1123,7 +1123,7 @@ public final class ActionRules {
 			double descend = drop == 1 ? NavCosts.STEP_DOWN_EXTRA_TICKS : NavCosts.fallTicks(drop);
 			if (water) descend += NavCosts.WATER_ENTRY_EXTRA_TICKS;
 			double cost = applyCostModifiers(grid, x, ly, z,
-				descend + floor.breakTicks() + NavCosts.BREAK_PENALTY_TICKS);
+				descend + floor.breakTicks() + grid.breakPenaltyTicks(x, y - 1, z));
 			out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, ly, z,
 				List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
 				digTimeoutTicks(MoveKind.DIG_DOWN, floor.breakTicks()), true, false));
@@ -1149,7 +1149,7 @@ public final class ActionRules {
 		if (!aboveHead.passable()) {
 			if (!rules.breaks() || !canBreakSafely(grid, x, y + 2, z, rej)) return;
 			changes.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
-			extraBreak = aboveHead.breakTicks() + NavCosts.BREAK_PENALTY_TICKS;
+			extraBreak = aboveHead.breakTicks() + grid.breakPenaltyTicks(x, y + 2, z);
 		}
 		if (dugStart) {
 			if (!grid.canPlace(x, y, z)) {

@@ -23,7 +23,7 @@ class PathfinderTest {
 		MoveKind.SWIM, MoveKind.EXIT_WATER, MoveKind.CLIMB_UP, MoveKind.CLIMB_DOWN,
 		MoveKind.PASS_DOOR, MoveKind.PASS_IRON_DOOR);
 
-	// ---- 反例 1 & 2：有繞路時保牆；封死走廊後有驅動進第二階段挖牆、無驅動回報缺驅動且不執行 ----
+	// ---- 反例 1 & 2：有繞路時保牆；封死走廊後有驅動就挖牆、無驅動回報缺驅動且不執行 ----
 
 	@Test
 	void prefersDetourOverWallEvenWhenBreakingAllowedWithAndWithoutDigDriver() {
@@ -39,12 +39,10 @@ class PathfinderTest {
 		SearchResult r2 = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, withoutDig);
 
 		assertEquals(SearchResult.Status.REACHED, r1.status());
-		assertEquals(1, r1.phase(), "繞路在第一階段上限內，不應升級第二階段");
 		assertEquals(0, r1.breakCount(), "有繞路時牆應保持完整");
 		assertEquals(0, r1.placeCount());
 
 		assertEquals(SearchResult.Status.REACHED, r2.status());
-		assertEquals(1, r2.phase());
 		assertEquals(0, r2.breakCount());
 	}
 
@@ -64,8 +62,6 @@ class PathfinderTest {
 		Goal goal = new Goal.Block(4, 1, 0);
 		SearchResult withDig = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 16, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.REACHED, withDig.status());
-		assertEquals(2, withDig.phase(), "走廊封死後應進入第二階段開闢通道");
-		assertEquals("no_existing_path", withDig.phase1StopReason());
 		assertEquals(2, withDig.breakCount(), "應挖開 2 格高的牆");
 		assertTrue(PathValidator.isValid(g, withDig.steps(), PathRules.FREE, SearchConfig.defaults(), 16));
 
@@ -122,17 +118,15 @@ class PathfinderTest {
 		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tiny.status());
 		assertTrue(tiny.steps().isEmpty(), "已載入地形預算用完應回報預算耗盡，不得往死角走部分路徑");
 
-		// 預算不足即使開啟允許挖放，也不得因此升級第二階段去挖牆
+		// 預算不足即使開啟允許挖放，也不得因此去挖牆
 		SearchResult tinyFree = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 10, SearchConfig.defaults().withBudget(40, 40));
 		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, tinyFree.status());
-		assertEquals(1, tinyFree.phase(), "預算不足不能成為升級第二階段開挖的理由");
 		assertEquals(0, tinyFree.breakCount());
 
 		// 未載入邊界版本：x <= -5 尚未載入
 		for (int z = -10; z <= 10; z++) g.unloadColumn(-5, z, -1, 4);
-		SearchResult partial = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 10, SearchConfig.defaults());
-		assertEquals(SearchResult.Status.PARTIAL, partial.status(), "未載入邊界應走第一階段部分路徑");
-		assertEquals(1, partial.phase(), "遇未載入邊界不得升級第二階段開挖");
+		SearchResult partial = Pathfinder.find(g, 0, 1, 0, goal, walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.PARTIAL, partial.status(), "未載入邊界應走部分路徑");
 		assertEquals(0, partial.breakCount());
 		PathStep last = partial.steps().get(partial.steps().size() - 1);
 
@@ -292,17 +286,16 @@ class PathfinderTest {
 		assertEquals(SearchResult.Status.REACHED, climbRes.status());
 		assertTrue(climbRes.steps().stream().anyMatch(s -> s.kind() == MoveKind.CLIMB_UP));
 
-		// 5. 局部修整：山坡削 1 格省去 35 格繞路；多走 3 格的自然階梯不修整
-		SyntheticGrid hill = new SyntheticGrid().floor(0, -1, 6, 40, 0);
+		// 5. 局部修整：自然階梯在 80 格外(來回比挖一格的加價貴)時削 1 格；多走 3 格的自然階梯不修整
+		SyntheticGrid hill = new SyntheticGrid().floor(0, -1, 6, 85, 0);
 		// 北側 z=-1 封死，高台在 x=3..5, y=1，x=2 處 y=3 有一格突出岩石擋住跨上 (3,2,0)
 		hill.fill(0, 1, -1, 6, 3, -1, Cell.solid(Double.POSITIVE_INFINITY, false, true));
-		hill.fill(3, 1, 0, 5, 1, 40, Cell.solid(15.0, true, true));
+		hill.fill(3, 1, 0, 5, 1, 85, Cell.solid(Double.POSITIVE_INFINITY, false, true));
 		hill.stone(2, 3, 0); // 頭頂突出一格
-		// 把 z=1..34 的 x=2 都用不可破壁擋住，僅 z=35 留自然階梯
-		hill.fill(2, 1, 1, 2, 3, 34, Cell.solid(Double.POSITIVE_INFINITY, false, true));
+		// 把 z=1..79 的 x=2 都用不可破壁擋住，僅 z=80 留自然階梯
+		hill.fill(2, 1, 1, 2, 3, 79, Cell.solid(Double.POSITIVE_INFINITY, false, true));
 		SearchResult shave = Pathfinder.find(hill, 2, 1, 0, new Goal.Block(4, 2, 0), PathRules.FREE, 0, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.REACHED, shave.status());
-		assertEquals(1, shave.phase(), "單格突出應以第一階段局部修整處理");
 		assertTrue(shave.steps().stream().anyMatch(s -> s.kind() == MoveKind.SHAVE_AND_STEP));
 
 		// 若僅多走 3 格(z=2)就有自然階梯 -> 不修整
@@ -453,12 +446,12 @@ class PathfinderTest {
 			boolean allowEdit = (trial % 2 == 0);
 			PathRules rules = allowEdit ? PathRules.FREE : PathRules.FREE.walkOnly();
 			int scaffold = allowEdit ? 3 : 0;
-			// 關閉繞路上限、單用第一階段對照 Dijkstra(確保兩邊圖完全一致)
+			// 關閉繞路上限，對照 Dijkstra(確保兩邊圖完全一致)
 			SearchConfig cfg = SearchConfig.defaults()
 				.withDetourCap(false, 1.0, Double.POSITIVE_INFINITY)
 				.withBudget(10_000, 10_000)
 				.withDiagnosticRelaxation(false);
-			// 若允許編輯，直接測第一階段或兩階段對照
+			// 准不准開闢新通道照 A* 那一次的設定
 			SearchResult astar = Pathfinder.find(g, 0, 1, 0, goal, rules, scaffold, cfg);
 			boolean useNew = (astar.phase() == 2);
 			SearchResult dijk = Pathfinder.dijkstra(g, 0, 1, 0, goal, rules, scaffold, cfg, useNew);

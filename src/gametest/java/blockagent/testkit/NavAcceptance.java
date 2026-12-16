@@ -16,6 +16,7 @@ final class NavAcceptance {
 		"farm_fenced_field_through_gate",
 		// 不拆受保護的方塊；有門走門，不墊腳翻牆
 		"path_keeps_own_wall", "path_keeps_own_natural_wall", "path_prefers_gate_over_pillaring_and_tracks_scaffold",
+		"path_keeps_block_holding_torch", "path_digs_away_from_chest",
 		// 不在禁墊腳的格子(門口、預留的空位)放方塊；只准用走的時候不墊腳也不挖
 		"blueprint_pitched_roof_high_cleanup", "defense_no_scaffold",
 		// 不貼岩漿與火、繞開碰到會受傷的方塊
@@ -24,12 +25,14 @@ final class NavAcceptance {
 		"breath", "breath_narrow",
 		// 繞開怪的射程；不穿過傳送門
 		"route", "walk_around_portal",
-		// 上得了岸；爬得了梯子與藤蔓
-		"goto_out_of_water", "goto_trapped_in_water", "goto_ladder_and_vine",
+		// 上得了岸(含浮在深水水面上出發)；爬得了梯子與藤蔓
+		"goto_out_of_water", "goto_trapped_in_water", "goto_from_floating_on_deep_water", "goto_ladder_and_vine",
 		// 不超過摔落上限
 		"goto_keeps_fall_limit",
 		// 走到一半被接手，交還後接著走
-		"goto_continues_after_takeover");
+		"goto_continues_after_takeover",
+		// 站在土徑這種略矮的方塊上，走到目的地旁邊算抵達
+		"goto_arrives_on_dirt_path");
 
 	private NavAcceptance() {
 	}

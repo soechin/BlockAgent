@@ -3,6 +3,7 @@ package blockagent.game.nav;
 import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.SearchDump;
@@ -21,6 +22,7 @@ import net.minecraft.world.level.block.BasePressurePlateBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
@@ -71,6 +73,11 @@ public final class NavWindow implements NavGrid {
 	private final Map<Long, Integer> columnSurfaceY = new HashMap<>();
 	/** 這個視窗回答過「會穿過龍息雲」的移動(ax, ay, az, bx, by, bz)，傾印時一起寫出，離線才重播得出同樣的結果。 */
 	private final Set<List<Integer>> breathBlockedSeen = new HashSet<>();
+	/**
+	 * 問過的格子挖掉要另外加多少成本({@link NavGrid#breakPenaltyTicks})；無限大表示挖了會讓受保護的方塊掉落，不能挖。
+	 * 只有搜尋真的考慮要挖的格子才算，算過就不再變。
+	 */
+	private final Map<Long, Double> digPenalties = new HashMap<>();
 	private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 	private int cachedCellCount;
 
@@ -121,6 +128,7 @@ public final class NavWindow implements NavGrid {
 			}
 		}
 		Map<Long, Double> penalties = transientPenalties;
+		Map<Long, Double> digs = Map.copyOf(digPenalties);
 		List<List<Integer>> breathEdges = List.copyOf(breathBlockedSeen);
 		PathPolicy pol = policy;
 		return () -> {
@@ -133,8 +141,10 @@ public final class NavWindow implements NavGrid {
 					Entry e = copy[i];
 					if (e == null || e.cell.isUnloaded()) continue;
 					int x = (sec.sx << 4) | (i & 15), y = (sec.sy << 4) | (i >> 8), z = (sec.sz << 4) | ((i >> 4) & 15);
-					rec.put(x, y, z, e.cell, e.canBreak, e.canPlace, e.danger,
-						penalties.getOrDefault(Goal.key(x, y, z), 0.0));
+					Double dig = digs.get(Goal.key(x, y, z));
+					boolean holdsUp = dig != null && dig.isInfinite();
+					rec.put(x, y, z, e.cell, e.canBreak && !holdsUp, e.canPlace, e.danger,
+						penalties.getOrDefault(Goal.key(x, y, z), 0.0), dig == null || holdsUp ? NavCosts.BREAK_PENALTY_TICKS : dig);
 					if (e.pressurePlate) rec.addPressurePlate(x, y, z);
 					if (!partialStopAllowed(pol, x, y, z)) rec.forbidPartialStop(x, y, z);
 				}
@@ -247,7 +257,64 @@ public final class NavWindow implements NavGrid {
 
 	@Override
 	public boolean canBreak(int x, int y, int z) {
-		return entry(x, y, z).canBreak;
+		return entry(x, y, z).canBreak && Double.isFinite(digPenalty(x, y, z));
+	}
+
+	@Override
+	public double breakPenaltyTicks(int x, int y, int z) {
+		return digPenalty(x, y, z);
+	}
+
+	private double digPenalty(int x, int y, int z) {
+		if (policy == null || !entry(x, y, z).canBreak) return NavCosts.BREAK_PENALTY_TICKS;
+		return digPenalties.computeIfAbsent(Goal.key(x, y, z), _ -> {
+			BlockPos pos = new BlockPos(x, y, z);
+			if (holdsUpProtected(level, policy.breaks(), pos)) return Double.POSITIVE_INFINITY;
+			if (policy.breaks().ownScaffold(x, y, z, level.getBlockState(pos))) return NavCosts.OWN_SCAFFOLD_BREAK_PENALTY_TICKS;
+			return penaltyNearProtected(x, y, z);
+		});
+	}
+
+	/**
+	 * 照 (x,y,z) 周圍一圈 26 格裡有沒有尋路不能拆的方塊(別人的建材與傢俱、自己正式放的方塊)決定挖它的加價：
+	 * 直接貼著的最貴，只在斜角碰到的次之，都沒有就是一般的。基岩這類本來就敲不掉的不算。
+	 */
+	private double penaltyNearProtected(int x, int y, int z) {
+		double penalty = NavCosts.BREAK_PENALTY_TICKS;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 0 && dy == 0 && dz == 0) continue;
+					Entry near = entry(x + dx, y + dy, z + dz);
+					if (near.canBreak || near.cell.isUnloaded()) continue;
+					BlockPos at = new BlockPos(x + dx, y + dy, z + dz);
+					BlockState state = level.getBlockState(at);
+					if (state.isAir() || state.getDestroySpeed(level, at) < 0.0f) continue;
+					if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) == 1) return NavCosts.TOUCHING_PROTECTED_BREAK_PENALTY_TICKS;
+					penalty = NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS;
+				}
+			}
+		}
+		return penalty;
+	}
+
+	/**
+	 * 挖掉 {@code pos} 會不會讓緊貼它(六個共面的鄰格)、尋路不能拆的方塊掉落：照原版的規則待不住({@link SupportCheck})，
+	 * 或上面那一格是會掉下來的方塊(26.3 {@code Fallable}：沙、礫石、混凝土粉末、鐵砧，這一類不走 {@code canSurvive})。
+	 * 照即時的世界算：搜尋時問一次，實際開挖前與挖掘途中再問({@code DigDrivers.checkBreakAllowed})。
+	 */
+	static boolean holdsUpProtected(Level level, PathPolicy.BreakRule breaks, BlockPos pos) {
+		for (Direction side : Direction.values()) {
+			BlockPos near = pos.relative(side);
+			BlockState state = level.getBlockState(near);
+			if (state.isAir()) continue;
+			boolean falls = side == Direction.UP && state.getBlock() instanceof Fallable;
+			// 完整的方塊不靠鄰格撐著：先用這個便宜的條件篩掉地形裡絕大多數的鄰格，再問守門員
+			if (!falls && state.isCollisionShapeFullBlock(level, near)) continue;
+			if (breaks.allows(near.getX(), near.getY(), near.getZ(), state)) continue;
+			if (falls || SupportCheck.restsOn(level, near, state, pos)) return true;
+		}
+		return false;
 	}
 
 	@Override

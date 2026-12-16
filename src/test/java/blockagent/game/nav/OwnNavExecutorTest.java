@@ -27,6 +27,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.LadderBlock;
@@ -1618,18 +1619,19 @@ class OwnNavExecutorTest {
 
 	@Test
 	void shaveAndStepCutsExposedOverhangWhenDetourLongAndWalksNaturalStairsWhenShort() {
-		// (A) 露天山坡單格泥土突出擋路，繞行須 30 格 -> 就地削掉那 1 格再跨上
+		// (A) 露天石坡上單格泥土突出擋路，繞行要來回各走 80 格(比挖一格的加價貴) -> 就地削掉那 1 格再跨上；
+		// 手上是鏟子，挖石坡本體比削泥土慢，所以不動本體
 		try (Rig r = new Rig()) {
-			r.fc.floor(0, -1, 6, 35, 63, Blocks.STONE);
+			r.fc.floor(0, -1, 6, 85, 63, Blocks.STONE);
 			for (int x = 0; x <= 6; x++) {
 				for (int y = 64; y <= 68; y++) r.fc.block(new BlockPos(x, y, -1), Blocks.BEDROCK);
 			}
-			for (int z = 0; z <= 35; z++) {
-				for (int x = 3; x <= 5; x++) r.fc.block(new BlockPos(x, 64, z), Blocks.DIRT);
+			for (int z = 0; z <= 85; z++) {
+				for (int x = 3; x <= 5; x++) r.fc.block(new BlockPos(x, 64, z), Blocks.STONE);
 			}
 			BlockPos overhang = new BlockPos(2, 66, 0);
 			r.fc.block(overhang, Blocks.DIRT);
-			for (int z = 1; z <= 29; z++) {
+			for (int z = 1; z <= 79; z++) {
 				for (int y = 64; y <= 67; y++) r.fc.block(new BlockPos(2, y, z), Blocks.BEDROCK);
 			}
 			r.fc.give(0, Items.IRON_SHOVEL, 1);
@@ -1643,9 +1645,9 @@ class OwnNavExecutorTest {
 			System.out.printf(Locale.ROOT, "[dig-shave-long] ticks=%d pos=(%.2f,%.2f,%.2f) out=%s%n",
 				ticks, r.fc.player.getX(), r.fc.player.getY(), r.fc.player.getZ(), out);
 			assertNotNull(out);
-			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "繞行 30 格時應就地削掉單格突出物：" + out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "繞行太遠時應就地削掉單格突出物：" + out);
 			assertTrue(r.fc.level.getBlockState(overhang).isAir(), "擋路的一格泥土應被削掉");
-			assertEquals(Blocks.DIRT, r.fc.level.getBlockState(new BlockPos(3, 64, 0)).getBlock(), "高台本體地板應保持完整");
+			assertEquals(Blocks.STONE, r.fc.level.getBlockState(new BlockPos(3, 64, 0)).getBlock(), "高台本體地板應保持完整");
 		}
 
 		// (B) 同段山坡只多走 3 格就有自然階梯 -> 不挖放，直接走自然階梯
@@ -2036,6 +2038,46 @@ class OwnNavExecutorTest {
 	}
 
 	/** 挖開的那一格被上面掉下來的方塊補滿，而那一塊不准尋路拆：不照挖，重算。 */
+	/** 算完路、牆挖到一半時，別人在牆的另一面掛上火把：剩下那一格撐著火把，不能再挖。 */
+	@Test
+	void digStopsWhenATorchIsHungOnTheWallAfterPlanning() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+					if (dx == 0 && dz == 0) continue;
+					var wall = dx == 1 && dz == 0 ? Blocks.NETHERRACK : Blocks.BEDROCK;
+					r.fc.block(new BlockPos(dx, 64, dz), wall);
+					r.fc.block(new BlockPos(dx, 65, dz), wall);
+				}
+			}
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+			r.policyRef.set(digPolicy((x, y, z, st) -> st.is(Blocks.NETHERRACK)));
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+
+			BlockPos upper = new BlockPos(1, 65, 0);
+			BlockPos lower = new BlockPos(1, 64, 0);
+			BlockPos torch = new BlockPos(2, 64, 0);
+			boolean hung = false;
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) {
+				r.stepOneTick();
+				if (!hung && r.fc.level.getBlockState(upper).isAir() && r.fc.level.getBlockState(lower).is(Blocks.NETHERRACK)) {
+					r.fc.block(torch, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.EAST));
+					hung = true;
+				}
+			}
+			System.out.printf(Locale.ROOT, "[dig-torch-hung] hung=%s out=%s%n", hung, walk.outcome());
+			assertTrue(hung, "應先挖開牆的上半格");
+			assertTrue(r.fc.level.getBlockState(lower).is(Blocks.NETHERRACK), "撐著火把的那一格不能挖");
+			assertTrue(r.fc.level.getBlockState(torch).is(Blocks.WALL_TORCH), "火把要留著");
+			assertNotNull(walk.outcome());
+			assertFalse(walk.outcome().reason() == NavOutcome.Reason.ARRIVED, "唯一的路要挖掉撐著火把的那一格，不該抵達：" + walk.outcome());
+		}
+	}
+
 	@Test
 	void digDoesNotBreakAProtectedBlockThatRefillsTheTarget() {
 		try (Rig r = new Rig()) {

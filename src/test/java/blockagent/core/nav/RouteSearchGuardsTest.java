@@ -10,8 +10,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
- * 算路入口的幾道防線：未載入邊界前的那一段要回得來才走、第一階段的候選被截斷時不開闢新通道、
- * 缺驅動的診斷不把「沒查完」說成無路。
+ * 算路入口的幾道防線：未載入邊界前的那一段要回得來才走、候選被截斷時不把「沒查完」說成無路、
+ * 缺材料的診斷沒查完時帶著沒查完的記號。
  */
 class RouteSearchGuardsTest {
 	private static final Cell STONE = Cell.solid(15.0, true, true);
@@ -127,9 +127,9 @@ class RouteSearchGuardsTest {
 			RouteSearch.Tally[] tally = new RouteSearch.Tally[1];
 			SearchResult res = route(cliffBeforeTheBoundary(rampAt), goal, walker, 0, SearchConfig.defaults(), tally);
 			PathStep last = res.steps().get(res.steps().size() - 1);
-			System.out.printf(Locale.ROOT, "[cliff] ramp=%d status=%s source=%s steps=%d last=%d,%d,%d drop=%s return_nodes=%d detour_nodes=%d%n",
+			System.out.printf(Locale.ROOT, "[cliff] ramp=%d status=%s source=%s steps=%d last=%d,%d,%d drop=%s return_nodes=%d gentler_nodes=%d%n",
 				rampAt, res.status(), tally[0].source(), res.steps().size(), last.toX(), last.toY(), last.toZ(),
-				dropsMoreThanOne(res), tally[0].returnTrip(), tally[0].plainDetour());
+				dropsMoreThanOne(res), tally[0].returnTrip(), tally[0].gentlerRoute());
 			assertEquals(SearchResult.Status.PARTIAL, res.status(), "ramp=" + rampAt);
 			if (rampAt == 8) {
 				assertTrue(dropsMoreThanOne(res), "走得回來就照跳");
@@ -172,30 +172,24 @@ class RouteSearchGuardsTest {
 		return g;
 	}
 
-	/** 第一階段的候選被截斷過，就不能說「沒有現成的路」而開挖：正向搜尋回報沒查完，一格都不挖。 */
+	/** 不准開闢新通道時，候選被截斷過就不能說「無路」：回報沒查完，一格都不挖。 */
 	@Test
-	void truncatedCandidatesDoNotOpenANewPassage() {
-		SearchConfig one = SearchConfig.defaults().withMaxCandidates(1);
+	void truncatedCandidatesAreNotReportedAsNoPath() {
+		SearchConfig existingOnly = SearchConfig.defaults().withDrivers(withoutNewPassageDrivers()).withDiagnosticRelaxation(false);
 		Goal goal = new Goal.Block(10, 1, 0);
-		SearchResult forward = Pathfinder.find(tableAndSealedHut(), 0, 1, 0, goal, PathRules.FREE, 8, one);
-		System.out.printf(Locale.ROOT, "[truncated] forward status=%s phase=%d p1stop=%s truncated=%s brk=%d plc=%d%n", forward.status(),
-			forward.phase(), forward.phase1StopReason(), forward.stats().frontierTruncated(), forward.breakCount(), forward.placeCount());
-		assertTrue(forward.stats().frontierTruncated(), "這個佈置要真的截斷過候選");
-		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, forward.status());
-		assertEquals(1, forward.phase());
-		assertEquals(0, forward.breakCount() + forward.placeCount());
+		SearchResult truncated = Pathfinder.find(tableAndSealedHut(), 0, 1, 0, goal, PathRules.FREE, 8, existingOnly.withMaxCandidates(1));
+		System.out.printf(Locale.ROOT, "[truncated] status=%s phase=%d p1stop=%s truncated=%s brk=%d plc=%d%n", truncated.status(),
+			truncated.phase(), truncated.phase1StopReason(), truncated.stats().frontierTruncated(), truncated.breakCount(),
+			truncated.placeCount());
+		assertTrue(truncated.stats().frontierTruncated(), "這個佈置要真的截斷過候選");
+		assertEquals(SearchResult.Status.BUDGET_EXHAUSTED, truncated.status());
+		assertEquals("candidates_truncated", truncated.phase1StopReason());
+		assertEquals(0, truncated.breakCount() + truncated.placeCount());
 
-		// 反查另外證明石屋走不進去之後，才照原本的規則開挖
-		RouteSearch.Tally[] tally = new RouteSearch.Tally[1];
-		SearchResult whole = route(tableAndSealedHut(), goal, PathRules.FREE, 8, one, tally);
-		assertEquals(SearchResult.Status.REACHED, whole.status());
-		assertEquals(RouteSearch.Source.AFTER_CLOSED, tally[0].source());
-
-		// 沒有截斷時照舊：第一階段搜完就進第二階段
-		SearchResult plain = Pathfinder.find(tableAndSealedHut(), 0, 1, 0, goal, PathRules.FREE, 8, SearchConfig.defaults());
-		assertFalse(plain.stats().frontierTruncated());
-		assertEquals(SearchResult.Status.REACHED, plain.status());
-		assertEquals(2, plain.phase());
+		// 沒有截斷時查得完：石屋沒有門，照實回報無路
+		SearchResult whole = Pathfinder.find(tableAndSealedHut(), 0, 1, 0, goal, PathRules.FREE, 8, existingOnly);
+		assertFalse(whole.stats().frontierTruncated());
+		assertEquals(SearchResult.Status.NO_PATH, whole.status());
 	}
 
 	private static Set<MoveKind> withoutNewPassageDrivers() {
@@ -204,23 +198,6 @@ class RouteSearchGuardsTest {
 			if (k.category() != MoveKind.Category.NEW_PASSAGE) kinds.add(k);
 		}
 		return kinds;
-	}
-
-	/** 開闊平地上往正上方五格：墊高的驅動還沒有時要說缺驅動，不是無路。 */
-	@Test
-	void missingDriverIsNamedOnOpenGround() {
-		SyntheticGrid g = new SyntheticGrid().ground(0, 0);
-		Goal goal = new Goal.Block(0, 6, 0);
-		RouteSearch.Tally[] tally = new RouteSearch.Tally[1];
-		SearchResult res = route(g, goal, PathRules.FREE, 16, SearchConfig.defaults().withDrivers(withoutNewPassageDrivers()), tally);
-		System.out.printf(Locale.ROOT, "[diagnose] status=%s missing=%s source=%s%n", res.status(), res.missingDrivers(), tally[0].source());
-
-		assertEquals(SearchResult.Status.MISSING_DRIVER, res.status());
-		assertTrue(res.missingDrivers().contains(MoveKind.PILLAR_UP), res.missingDrivers().toString());
-
-		SearchResult all = route(g, goal, PathRules.FREE, 16, SearchConfig.defaults(), null);
-		assertEquals(SearchResult.Status.REACHED, all.status());
-		assertEquals(5, all.placeCount());
 	}
 
 	/**

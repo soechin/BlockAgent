@@ -17,6 +17,7 @@ import blockagent.game.world.WorkSite;
 import blockagent.game.scan.DangerZones;
 import java.util.List;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 import java.util.function.Predicate;
 import blockagent.game.act.Hands;
 import blockagent.game.act.Body;
@@ -576,7 +577,18 @@ public final class Agent {
 			threats = engaged < 0 ? danger.snapshot() : danger.snapshot().stream().filter(z -> z.entityId() != engaged).toList();
 		}
 		WorkSite site = tasks.policy().site().get();
-		return new PathPolicy(pathRules(), site::noScaffoldAt, (x, y, z, state) -> guard.canPathBreak(site, x, y, z, state), threats,
+		PathPolicy.BreakRule breaks = new PathPolicy.BreakRule() {
+			@Override
+			public boolean allows(int x, int y, int z, BlockState state) {
+				return guard.canPathBreak(site, x, y, z, state);
+			}
+
+			@Override
+			public boolean ownScaffold(int x, int y, int z, BlockState state) {
+				return guard.isPathScaffold(x, y, z, state);
+			}
+		};
+		return new PathPolicy(pathRules(), site::noScaffoldAt, breaks, threats,
 			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
 	}
 

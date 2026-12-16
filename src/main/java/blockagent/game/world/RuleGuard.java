@@ -251,6 +251,13 @@ public final class RuleGuard {
 		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
 	}
 
+	/** (x,y,z) 是不是走路時自己墊腳放、帳本還記著的方塊。只讀執行緒安全的資料。 */
+	public boolean isPathScaffold(int x, int y, int z, BlockState state) {
+		String dim = currentDim();
+		long pos = OwnershipLedger.pack(x, y, z);
+		return isOwned(dim, pos, state) && ledger.isPathScaffold(dim, pos);
+	}
+
 	/** 純邏輯：尋路能否順手拆除此非空氣且通過 {@code canBreak} 的方塊(不含傳送門框)。 */
 	static boolean allowPathBreak(boolean buildClearing, boolean owned, boolean pathScaffold,
 								  boolean pendingFormal, boolean mineTarget, boolean natural) {

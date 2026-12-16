@@ -25,9 +25,9 @@ public record SearchConfig(
 	public static final int DEFAULT_TOTAL_BUDGET = 15_000;
 	/** 預設每 tick 展開節點配額(實測調校：{@code NavExperimentsTest} 單執行緒約 85 節點/ms，500 節點 P50 ≈ 4.6ms、P95 &lt; 10ms，留在主執行緒算)。 */
 	public static final int DEFAULT_PER_TICK_QUOTA = 500;
-	/** 第一階段繞路上限：直線估計倍率(實測調校：{@code NavExperimentsTest} 用 4x+1500 時 350 格暢通礦道仍走既有通道，封閉洞穴 130 節點就切第二階段)。 */
+	/** 只用既有通道的搜尋(不准開闢新通道時)的繞路上限：直線估計倍率(實測調校：{@code NavExperimentsTest} 用 4x+1500 時 350 格暢通礦道仍走得到)。 */
 	public static final double DEFAULT_DETOUR_MULTIPLIER = 4.0;
-	/** 第一階段繞路上限：固定寬容值(tick；實測調校，同上一項，約等同 350–400 格暢通礦道)。 */
+	/** 只用既有通道的搜尋的繞路上限：固定寬容值(tick；實測調校，同上一項，約等同 350–400 格暢通礦道)。 */
 	public static final double DEFAULT_DETOUR_SLACK_TICKS = 1500.0;
 	/** 局部修整限於露天(設計取捨：以保住室內矮牆與建築結構為先，避免室內誤拆；樹冠下也算露天，因為高度圖用 MOTION_BLOCKING_NO_LEAVES)。 */
 	public static final boolean DEFAULT_LOCAL_SHAPING_OPEN_SKY = true;

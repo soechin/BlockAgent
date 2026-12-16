@@ -49,7 +49,7 @@ import java.util.function.Supplier;
 
 /**
  * BlockAgent 自寫尋路器({@link Nav} 實作)：
- * 單執行緒 client-tick 分次推進正向兩階段 A*({@link Pathfinder})，經 {@link NavWindow} 讀取凍結世界快照，
+ * 單執行緒 client-tick 分次推進正向 A*({@link RouteSearch}、{@link Pathfinder})，經 {@link NavWindow} 讀取凍結世界快照，
  * 採用前以 {@link PathValidator} 依序重查每一步，並由 {@link StepDriver} 透過 {@link Body}、{@link Hands}
  * 與 {@code game/act} 執行。
  */
@@ -625,7 +625,8 @@ public final class OwnNav implements Nav {
 
 	/**
 	 * 算路的起點：尋路節點要是站得住的格子(或水、梯子)，玩家中心所在的那一格不一定是。
-	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格。
+	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格；
+	 * 浮在水面上下浮動、腳位算到水面上方那格空氣時，取正下方的水格。
 	 */
 	private BlockPos searchStart(Minecraft mc, NavWindow window) {
 		BlockPos f = feet(mc);
@@ -654,7 +655,8 @@ public final class OwnNav implements Nav {
 				}
 			}
 		}
-		return best != null ? best : f;
+		if (best != null) return best;
+		return p.isInWater() && window.cell(f.getX(), f.getY() - 1, f.getZ()).isWater() ? f.below() : f;
 	}
 
 	/** (x, y, z) 是不是尋路會展開的節點：站得住，或在水裡、梯子或藤蔓上。 */
@@ -895,6 +897,7 @@ public final class OwnNav implements Nav {
 
 	private void advanceStep(Minecraft mc) {
 		resetDriver(mc);
+		logStepChanges(route.get(stepIndex));
 		stepIndex++;
 		stepAge = 0;
 		stepsAfterThreatReplan++;
@@ -1181,8 +1184,9 @@ public final class OwnNav implements Nav {
 
 	private void logSearchResult(SearchResult res) {
 		if (log == null) return;
+		boolean changesTerrain = res.breakCount() + res.placeCount() > 0;
 		boolean important = (res.status() != SearchResult.Status.REACHED && res.status() != SearchResult.Status.PARTIAL)
-			|| res.phase() == 2;
+			|| res.phase() == 2 || changesTerrain;
 		long now = clock.getAsLong();
 		if (!important && now - lastSearchLogClock < LOG_COALESCE_INTERVAL) {
 			coalescedSearchCount++;
@@ -1205,10 +1209,8 @@ public final class OwnNav implements Nav {
 			.put("len", res.steps().size())
 			.put("breaks", res.breakCount())
 			.put("places", res.placeCount());
-		if (lastTally.follow() > 0) kv.put("follow_nodes", lastTally.follow());
-		if (lastTally.reverse() > 0) kv.put("reverse_work", lastTally.reverse());
-		if (lastTally.afterClosed() > 0) kv.put("closed_nodes", lastTally.afterClosed());
-		if (lastTally.plainDetour() > 0) kv.put("detour_nodes", lastTally.plainDetour());
+		if (changesTerrain) kv.quoted("plan", plannedChanges(res.steps()));
+		if (lastTally.gentlerRoute() > 0) kv.put("gentler_nodes", lastTally.gentlerRoute());
 		if (lastTally.returnTrip() > 0) kv.put("return_nodes", lastTally.returnTrip());
 		if (st.rejectedProtected() > 0) kv.put("rej_protected", st.rejectedProtected());
 		if (st.rejectedNoScaffold() > 0) kv.put("rej_no_scaffold", st.rejectedNoScaffold());
@@ -1222,6 +1224,33 @@ public final class OwnNav implements Nav {
 			coalescedSlowest = 0;
 		}
 		log.log(ActionLog.Source.system, "nav_search", kv.toString());
+	}
+
+	/** 路線打算動哪些格子：每個要挖放的步驟一段，寫動作與各格({@code place@} 放、{@code break@} 挖)。 */
+	private static String plannedChanges(List<PathStep> steps) {
+		StringBuilder sb = new StringBuilder();
+		for (PathStep step : steps) {
+			if (step.changes().isEmpty()) continue;
+			if (!sb.isEmpty()) sb.append(" | ");
+			sb.append(step.kind()).append(changedCells(step));
+		}
+		return sb.toString();
+	}
+
+	private static String changedCells(PathStep step) {
+		StringBuilder sb = new StringBuilder();
+		for (PathStep.BlockChange c : step.changes()) {
+			sb.append(c.kind() == PathStep.BlockChange.ChangeKind.PLACE ? " place@" : " break@")
+				.append(c.x()).append(',').append(c.y()).append(',').append(c.z());
+		}
+		return sb.toString();
+	}
+
+	/** 有挖放的一步做完了：記下動作與動到的格子(天然方塊也記)，事後能對照世界實際少了、多了什麼。 */
+	private void logStepChanges(PathStep done) {
+		if (log == null || done.changes().isEmpty()) return;
+		log.log(ActionLog.Source.system, "nav_step", Kv.of().put("trip", currentTripId).put("kind", done.kind())
+			.quoted("cells", changedCells(done).trim()).toString());
 	}
 
 	private void logTripEnd(Minecraft mc, NavOutcome out, boolean failure) {

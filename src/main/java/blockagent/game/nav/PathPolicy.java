@@ -36,5 +36,10 @@ public record PathPolicy(PathRules rules, Goal.Region noScaffold, BreakRule brea
 	@FunctionalInterface
 	public interface BreakRule {
 		boolean allows(int x, int y, int z, BlockState state);
+
+		/** (x,y,z) 這格是不是走路時自己墊腳放的方塊(拆它不照一般挖掘加價)；沒有所有權帳本的替身一律不是。 */
+		default boolean ownScaffold(int x, int y, int z, BlockState state) {
+			return false;
+		}
 	}
 }

@@ -30,7 +30,7 @@ public enum MoveKind {
 	/** 補一格缺口再走過去(兩端皆立於既有方塊)。 */
 	FILL_GAP_AND_CROSS(Category.LOCAL_SHAPING, false, true, true, false, true, 120),
 
-	// ---- 第三類：開闢新通道(僅第二階段可用) ----
+	// ---- 第三類：開闢新通道(規則與驅動准許時才用) ----
 	DIG_HORIZONTAL(Category.NEW_PASSAGE, true, false, true, false, false, 320),
 	DIG_ASCEND(Category.NEW_PASSAGE, true, false, true, false, false, 360),
 	DIG_DESCEND(Category.NEW_PASSAGE, true, false, true, false, false, 320),

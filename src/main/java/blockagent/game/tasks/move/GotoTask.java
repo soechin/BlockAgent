@@ -172,7 +172,7 @@ public final class GotoTask extends Task {
 	public String progress() {
 		var p = Minecraft.getInstance().player;
 		if (p == null) return "-";
-		return "target=" + where + " blocks_left=" + (int) Goals.distance(goal, p.blockPosition()) + landingNote();
+		return "target=" + where + " blocks_left=" + (int) Goals.distance(goal, kit.nav.feet()) + landingNote();
 	}
 
 	/** 換成落腳格目標後回報參考層的腳高度。 */
@@ -203,13 +203,12 @@ public final class GotoTask extends Task {
 
 	@Override
 	protected void start(Minecraft mc) {
-		bestDistance = Goals.distance(goal, mc.player.blockPosition());
+		bestDistance = Goals.distance(goal, kit.nav.feet());
 	}
 
-	private boolean reached(Minecraft mc) {
-		// 落腳格照導航認定的腳位置算(薄地板、半磚上跟 blockPosition 差一格)
-		BlockPos feet = goal instanceof Goal.Landing ? kit.nav.feet() : mc.player.blockPosition();
-		return Goals.reached(goal, feet);
+	/** 照導航認定的腳位算：土徑、耕地這類略矮的方塊上，{@code blockPosition()} 會比尋路的站位低一格，路線走完了卻算成沒到。 */
+	private boolean reached() {
+		return Goals.reached(goal, kit.nav.feet());
 	}
 
 	/**
@@ -242,15 +241,15 @@ public final class GotoTask extends Task {
 			bestDistance = Goals.distance(goal, kit.nav.feet());
 			kit.log.log(ActionLog.Source.ai, "goto_landing", "target=" + where + " layer_y=" + landing.layerY());
 		}
-		if (reached(mc)) return null;
+		if (reached()) return null;
 		BlockPos toward = new BlockPos(targetX, targetY != null ? targetY : mc.player.getBlockY(), targetZ);
-		WalkTo walk = WalkTo.toward(this, goal, toward, m -> reached(m) || pendingLanding != null, _ -> {
+		WalkTo walk = WalkTo.toward(this, goal, toward, _ -> reached() || pendingLanding != null, _ -> {
 			stranded = true;
 			return Outcome.OK;
 		});
 		leg = walk;
-		Step progress = m -> {
-			double left = Goals.distance(goal, m.player.blockPosition());
+		Step progress = _ -> {
+			double left = Goals.distance(goal, kit.nav.feet());
 			if (left + PROGRESS_BLOCKS < bestDistance) {
 				bestDistance = left;
 				markProgress();

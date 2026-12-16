@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.BlockHitResult;
@@ -91,6 +92,14 @@ public class RulesGameTest implements FabricClientGameTest {
 			arena.test("path_keeps_own_natural_wall", (k, c) -> {
 				k.start();
 				pathKeepsOwnNaturalWall(k, c);
+			});
+			arena.test("path_keeps_block_holding_torch", (k, c) -> {
+				k.start();
+				pathKeepsBlockHoldingTorch(k, c);
+			});
+			arena.test("path_digs_away_from_chest", (k, c) -> {
+				k.start();
+				pathDigsAwayFromChest(k, c);
 			});
 			arena.test("path_prefers_gate_over_pillaring_and_tracks_scaffold", (k, c) -> {
 				k.start();
@@ -640,6 +649,78 @@ public class RulesGameTest implements FabricClientGameTest {
 		check(br.ok() && brText.contains("task_done: task=break_block"), "break_block 仍應能主動拆自有紫水晶牆：" + brText);
 
 		System.out.println("[ok] 尋路不拆自有紫水晶/凝灰岩/原木屋牆，break_block 仍可拆");
+	}
+
+	/**
+	 * 人關在一格寬、封頂的石頭小室裡，目的地在東邊。東面那兩格石頭的外側各掛著一支別人放的火把：挖掉石頭火把就會掉。
+	 * 往東挖最近，但尋路不能挖撐著火把的石頭，要從別的方向挖出去再繞過去。
+	 */
+	private void pathKeepsBlockHoldingTorch(TestKit k, BlockPos c) {
+		for (int dy = 0; dy < 3; dy++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 0 && dz == 0 && dy < 2) continue;
+					k.setBlock(c.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
+				}
+			}
+		}
+		List<BlockPos> torches = List.of(c.offset(2, 0, 0), c.offset(2, 1, 0));
+		for (BlockPos torch : torches) {
+			k.setBlock(torch, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.EAST));
+		}
+		k.give("minecraft:iron_pickaxe", 1);
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getBlockState(torches.get(1)).is(Blocks.WALL_TORCH)
+			&& mc.level.getBlockState(c.offset(1, 2, 1)).is(Blocks.STONE)), "石頭小室與火把應同步");
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+
+		BlockPos dest = c.offset(4, 0, 0);
+		String go = TestKit.finishTask(k, 40, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())));
+		check(go.contains("task_done: task=goto"), "應從沒掛火把的方向挖出去再繞到目的地：" + go);
+		boolean kept = k.server.computeOnServer(s -> {
+			for (BlockPos torch : torches) {
+				if (!s.overworld().getBlockState(torch).is(Blocks.WALL_TORCH)) return false;
+				if (!s.overworld().getBlockState(torch.west()).is(Blocks.STONE)) return false;
+			}
+			return true;
+		});
+		check(kept, "撐著火把的兩格石頭與火把都要留著");
+	}
+
+	/**
+	 * 人關在一格寬、封頂的石頭小室裡，目的地在東邊。東面牆的正上方擺著別人的箱子：往東挖最近，但會挖掉箱子正下方那一格；
+	 * 南北兩面在斜角碰到箱子。四面都是挖兩格，所以要從離箱子最遠的西面挖出去再繞過去，東、南、北三面都留著。
+	 */
+	private void pathDigsAwayFromChest(TestKit k, BlockPos c) {
+		for (int dy = 0; dy < 3; dy++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 0 && dz == 0 && dy < 2) continue;
+					k.setBlock(c.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
+				}
+			}
+		}
+		BlockPos chest = c.offset(1, 2, 0);
+		k.setBlock(chest, Blocks.CHEST.defaultBlockState());
+		k.give("minecraft:iron_pickaxe", 1);
+		check(k.waitUntil(TestKit.ticks(3), mc -> mc.level.getBlockState(chest).is(Blocks.CHEST)
+			&& mc.level.getBlockState(c.offset(1, 1, 1)).is(Blocks.STONE)), "石頭小室與箱子應同步");
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.ctx.waitTicks(5);
+
+		BlockPos dest = c.offset(4, 0, 0);
+		String go = TestKit.finishTask(k, 40, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())));
+		check(go.contains("task_done: task=goto"), "應從離箱子最遠的那一面挖出去再繞到目的地：" + go);
+		String dug = k.server.computeOnServer(s -> {
+			StringBuilder gone = new StringBuilder();
+			for (int dy = 0; dy < 2; dy++) {
+				for (BlockPos wall : List.of(c.offset(1, dy, 0), c.offset(0, dy, 1), c.offset(0, dy, -1))) {
+					if (!s.overworld().getBlockState(wall).is(Blocks.STONE)) gone.append(' ').append(wall.toShortString());
+				}
+			}
+			return gone.toString();
+		});
+		check(dug.isEmpty(), "箱子正下方與旁邊的牆都不該挖：" + dug);
 	}
 
 	/**
