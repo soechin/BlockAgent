@@ -389,6 +389,7 @@ public final class Combat {
 		trackDamage(p);
 		blocked = null;
 		Now now = new Now(mc);
+		record.observe(now.d, now.inReach, !target.onGround() && !target.isInWater());
 		lostSightTicks = now.los ? 0 : lostSightTicks + 1;
 		kit.danger.setIgnoredEntity(state.outmatched() ? -1 : target.getId());
 		archery.beginTick();

@@ -24,6 +24,13 @@ final class FightRecord {
 	/** 最後一次打中(揮劍或放箭)的目標和 tick：目標死了是不是自己打死的。 */
 	private int lastHitId = -1;
 	private long lastHitTick = -1000;
+	/**
+	 * 這場離目標最近幾格，和每個戰鬥 tick 看一次時搆得到目標、目標不在地上(跳起、飛著)的次數：分辨是走不近還是近了沒出手。
+	 * 只是記數供 {@code fight_summary} 用，不拿來計時。
+	 */
+	private double closest = Double.MAX_VALUE;
+	private int inReachCount;
+	private int targetAirborneCount;
 	private final Set<String> targets = new LinkedHashSet<>();
 	private final Set<String> tactics = new LinkedHashSet<>();
 
@@ -40,6 +47,13 @@ final class FightRecord {
 		startTick = tick;
 		hpStart = p.getHealth();
 		lastHurtTime = p.hurtTime;
+	}
+
+	/** 每個 tick 記一次離目標多遠、搆不搆得到、目標在不在地上。 */
+	void observe(double distance, boolean inReach, boolean targetAirborne) {
+		closest = Math.min(closest, distance);
+		if (inReach) inReachCount++;
+		if (targetAirborne) targetAirborneCount++;
 	}
 
 	void met(String id) {
@@ -110,11 +124,16 @@ final class FightRecord {
 		String line = "targets=" + String.join(",", targets) + " secs=" + Combat.fmt((tick - startTick) / 20.0)
 			+ " tactics=" + tactics() + " swings=" + swings + " crits=" + crits + " shots=" + shots
 			+ " kills=" + (kills + (killedNow ? 1 : 0)) + " hp=" + Math.round(hpStart) + "->" + Math.round(p.getHealth())
-			+ " hits_taken=" + hitsTaken + " shield_blocks=" + shieldBlocks + " fight=" + startTick
+			+ " hits_taken=" + hitsTaken + " shield_blocks=" + shieldBlocks
+			+ " closest=" + (closest == Double.MAX_VALUE ? "none" : Combat.fmt(closest)) + " in_reach_ticks=" + inReachCount
+			+ " target_airborne_ticks=" + targetAirborneCount + " fight=" + startTick
 			+ " arrow_hits=" + arrowHits + " arrow_embedded=" + arrowsEmbedded + " arrow_unconfirmed=" + arrowsUnconfirmed
 			+ " arrow_pending=" + (shots - arrowHits - arrowsEmbedded - arrowsUnconfirmed) + " draw_cancelled=" + archery.drawCancels()
 			+ " result=" + result;
 		startTick = -1;
+		closest = Double.MAX_VALUE;
+		inReachCount = 0;
+		targetAirborneCount = 0;
 		return line;
 	}
 }
