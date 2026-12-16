@@ -23,6 +23,14 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(1, r.finished("a"))
         self.assertTrue({"a", "b"}.issubset(r.errors))
 
+    def test_settle_timeouts_are_kept_apart_from_failures(self):
+        r = self.read("[plan] 1 a,b", "[case] a", "[pass] a", "[time] a",
+                      "[case] b", "[settle-timeout] a task=goto task_id=7 reflex=none waited_ticks=100",
+                      "[settle-timeout] x task=none task_id=0 reflex=eat waited_ticks=2 simulated=true",
+                      "[pass] b", "[time] b", "[complete] failures=0")
+        self.assertEqual(["a task=goto task_id=7 reflex=none waited_ticks=100"], r.settle_timeouts)
+        self.assertEqual((1, 1, {}, []), (r.passed["a"], r.passed["b"], dict(r.failed), r.errors))
+
     def test_finished(self):
         r = self.read("[plan] 1 a", "[case] a", "[pass] a", "[time] a", "[complete] failures=0")
         self.assertEqual((1, []), (r.passed["a"], r.errors))

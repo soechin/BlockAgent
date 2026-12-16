@@ -26,10 +26,11 @@ import java.util.UUID;
  * 場地設定完的狀態。通過的情境留下的狀態在下一個情境開始前恢復到這裡(接著做的情境除外，見 {@code Arena.continues})：情境借用的代理人、玩家、實體與遊戲規則都還回去，
  * 下一個情境不會收到上一個情境的任務結案、怪物或改過的規則。地形不還原，由各場地自己準備要用的地方。
  * 位置與維度也不還原，每個情境自己傳送到要開始的地方。
+ * 任務或反射停不下來時不收拾其他部分：還在動的代理人會再改到世界，這個世界由場地淘汰。
  */
 final class CaseState {
-	/** 收拾時等任務與反射停下的上限(設計取捨：停止是下一個 tick 的事，5 秒夠任何任務收尾；逾時照樣收拾其他部分並印出)。 */
-	private static final int SETTLE_TICKS = TestKit.ticks(5);
+	/** 收拾時等任務與反射停下的上限(設計取捨：停止是下一個 tick 的事，5 秒夠任何任務收尾、反射做完手上的動作；逾時淘汰世界)。 */
+	static final int SETTLE_TICKS = TestKit.ticks(5);
 
 	private final Session.State session;
 	private final GameRules rules;
@@ -74,14 +75,17 @@ final class CaseState {
 		return k.server.computeOnServer(s -> new CaseState(k, s));
 	}
 
-	/** 恢復到場地設定完的樣子；有收拾到東西時印一行 {@code [close]}，看得出是哪個情境留下了什麼。 */
-	void restore(TestKit k, String tag) {
+	/**
+	 * 恢復到場地設定完的樣子；有收拾到東西時印一行 {@code [close]}，看得出是哪個情境留下了什麼。
+	 * 任務或反射在 settleTicks 內停不下來時什麼都不收拾，回傳停不下來的是什麼(要淘汰這個世界)；收拾完回傳 null。
+	 */
+	String restore(TestKit k, String tag, int settleTicks) {
 		List<String> left = new ArrayList<>();
 		if (k.agent().tasks.hasActiveTask() || k.agent().reflexes.active() != null) {
 			left.add("task_or_reflex");
 			k.ai.call(k.ctx, "stop");
-			if (!k.waitUntil(SETTLE_TICKS, mc -> !k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null)) {
-				left.add("still_running");
+			if (!k.waitUntil(settleTicks, mc -> !k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null)) {
+				return stillRunning(k, tag, settleTicks);
 			}
 		}
 		k.ctx.runOnClient(mc -> k.agent().danger.clear());
@@ -100,6 +104,17 @@ final class CaseState {
 		int events = k.agent().events.drainAll().size();
 		if (events > 0) left.add("events=" + events);
 		if (!left.isEmpty()) System.out.println("[close] " + tag + " " + String.join(" ", left));
+		return null;
+	}
+
+	/** 停不下來的任務與反射：{@code <情境> task=<名稱> task_id=<id> reflex=<反射> waited_ticks=<等了幾 tick>}，沒有的寫 none 與 0。 */
+	private static String stillRunning(TestKit k, String tag, int waited) {
+		return k.ctx.computeOnClient(mc -> {
+			var task = k.agent().tasks.current();
+			var reflex = k.agent().reflexes.active();
+			return tag + " task=" + (task == null ? "none" : task.name()) + " task_id=" + (task == null ? 0 : task.id())
+				+ " reflex=" + (reflex == null ? "none" : reflex.id()) + " waited_ticks=" + waited;
+		});
 	}
 
 	private List<String> restoreServer(TestKit k, MinecraftServer s) {

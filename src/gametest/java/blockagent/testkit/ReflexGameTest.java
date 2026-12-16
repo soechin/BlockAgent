@@ -63,6 +63,16 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("lava_avoid_no_path", this::lavaAvoidNoPath);
 			arena.test("extinguish_small_fire", this::extinguishSmallFire);
 		}
+		// 收拾時停不下來：用還在吃的進食反射模擬，下一個情境要換新世界
+		try (var arena = suite.arena(k -> {
+			BlockPos c = k.myPos();
+			k.flatArena(c, 16);
+			k.start();
+			return c;
+		}).settleWithin(SIMULATED_SETTLE_TICKS)) {
+			arena.test("settle_timeout_leaves_reflex", (k, _) -> leaveEatReflexRunning(k));
+			arena.test("settle_timeout_new_world", (k, _) -> settleTimeoutDiscardsWorld(k, arena.lastSettleTimeout));
+		}
 		// 戰鬥場地(耗時，-PtestOnly 列了這個類別、給了 -PtestCase 或 -PcombatTest=true 才跑)
 		try (var arena = suite.optInFightArena()) {
 			arena.test("difficulty_safety", (k, c) -> difficultyRetreat(k, c));
@@ -78,6 +88,33 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("ghast_far_retreat", (k, c) -> retreatFromFarGhast(k, c));
 		}
 		suite.finish();
+	}
+
+	/** 模擬收拾逾時時只等的 tick 數(依據：原版吃一口要 32 tick，進食反射一開始，2 tick 內一定還沒吃完)。 */
+	private static final int SIMULATED_SETTLE_TICKS = 2;
+	/** 留下反射的那個情境用的世界，下一個情境拿來比對有沒有換新。 */
+	private TestKit settleKit;
+
+	/** 清理逾時的前半：進食反射開始吃就結束情境，收拾時停不下來。 */
+	private void leaveEatReflexRunning(TestKit k) {
+		k.clearInventory();
+		k.give("minecraft:carrot", 10);
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
+		check(k.waitUntil(TestKit.ticks(5), mc -> k.agent().reflexes.active() == blockagent.game.reflex.Reflexes.Kind.EAT),
+			"餓了應該觸發進食反射");
+		settleKit = k;
+		System.out.println("[ok] 進食反射還在吃就結束情境");
+	}
+
+	/** 清理逾時的後半：警告寫出情境、任務與反射，這個情境換了新世界，也沒有帶著上一個世界的反射。 */
+	private void settleTimeoutDiscardsWorld(TestKit k, String warning) {
+		check(settleKit != null, "要和 settle_timeout_leaves_reflex 一起跑，它留下停不下來的反射");
+		check(warning != null && warning.startsWith("settle_timeout_leaves_reflex ") && warning.contains(" task=none task_id=0 ")
+			&& warning.contains(" reflex=eat ") && warning.endsWith(" waited_ticks=" + SIMULATED_SETTLE_TICKS),
+			"清理逾時應寫出情境、任務、反射與等待時間：" + warning);
+		check(k != settleKit, "清理逾時的世界不該給下一個情境沿用");
+		check(k.agent().reflexes.active() == null, "新世界不該帶著上一個世界的反射：" + k.agent().reflexes.active());
+		System.out.println("[ok] 清理逾時：" + warning + "，下一個情境換了新世界");
 	}
 
 	/**

@@ -135,13 +135,13 @@ def run(cases, rate, directory, defer=False, clients=1):
     logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard.split('/')[0]}.log") for shard in shards]
     began = time.monotonic()
     games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
-    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], started=0, passed=0)
+    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], settle_timeouts=[], started=0, passed=0)
     delayed = set()
     for (game, out), log, shard in zip(games, logs, shards):
         code = game.wait()
         out.close()
         result = Results(log)
-        if result.failed or result.errors:
+        if result.failed or result.errors or result.settle_timeouts:
             keep_records(shard, directory, log.stem)
         delayed.update(re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace")))
         idle = clients > 1 and not result.started and result.complete and not code
@@ -151,6 +151,7 @@ def run(cases, rate, directory, defer=False, clients=1):
         record["exit"] = record["exit"] or code
         record["failed"].update(result.failed)
         record["errors"] += errors if clients == 1 else [f"{log.name}: {e}" for e in errors]
+        record["settle_timeouts"] += result.settle_timeouts
         record["started"] += sum(result.started.values())
         record["passed"] += sum(result.passed.values())
     if clients > 1:
@@ -229,6 +230,11 @@ def verdicts(first, retry, known):
     return out
 
 
+def settle_timeouts(runs):
+    """One line per cleanup whose task or reflex would not stop, with the run's log; reports from before the field have none."""
+    return [f"{line}({r['log']})" for r in runs for line in r.get("settle_timeouts", [])]
+
+
 LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，偶發失敗表未收錄這個訊息",
           "known_flaky": "重跑通過，已知的偶發"}
 
@@ -290,6 +296,8 @@ def main():
     for name, v in found.items():
         listed = "(偶發失敗表已有這個訊息)" if v["kind"] == "failed" and v["known"] else ""
         print(f"{name}：{LABELS[v['kind']]}{listed}；首次：{v['first']}")
+    for line in settle_timeouts(runs + retry):
+        print(f"收拾時停不下來，已淘汰世界(不判失敗，行動紀錄已保留)：{line}")
     if stuck:
         print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
     return int(stuck or any(v["kind"] != "known_flaky" for v in found.values()))

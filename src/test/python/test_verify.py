@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 BIN = Path(__file__).resolve().parents[3] / "bin"
 sys.path.insert(0, str(BIN))
@@ -278,6 +278,23 @@ class VerifyTest(unittest.TestCase):
             self.assertEqual("clientGameTest-1", (out / "actions-200-1" / "sp-New_World" / "run.jsonl").read_text())
             self.assertFalse((out / "nav-dumps-200-1").exists(), "沒有傾印的遊戲目錄不建資料夾")
             self.assertFalse((out / "actions-200-0").exists())
+
+    def test_a_settle_timeout_keeps_the_records_without_failing_the_run(self):
+        run = verify["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "200.log").write_text("".join("[STDOUT]: " + line + "\n" for line in (
+                "[plan] 1 a", "[case] a", "[pass] a", "[time] a",
+                "[settle-timeout] a task=goto task_id=7 reflex=none waited_ticks=100", "[complete] failures=0")))
+            game = Mock(wait=Mock(return_value=0))
+            kept = []
+            with patch.dict(run.__globals__, launch=lambda *a: (game, Mock()), keep_records=lambda *a: kept.append(a)):
+                record, _ = run(["a"], 200, out)
+        self.assertEqual(({}, [], 1), (record["failed"], record["errors"], record["passed"]))
+        self.assertEqual(["a task=goto task_id=7 reflex=none waited_ticks=100"], record["settle_timeouts"])
+        self.assertEqual([(None, out, "200")], kept)
+        lines = verify["settle_timeouts"]([record, dict(log="old.log", failed={})])
+        self.assertEqual([f"a task=goto task_id=7 reflex=none waited_ticks=100({out / '200.log'})"], lines)
 
     def test_staged_untracked_and_deleted(self):
         with patch("subprocess.check_output", side_effect=[b"deleted\0staged\0", b"new\0"]):

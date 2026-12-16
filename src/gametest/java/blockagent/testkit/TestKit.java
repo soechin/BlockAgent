@@ -525,6 +525,7 @@ public final class TestKit {
 		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才取得或建立世界；
 		 * 情境失敗後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受失敗留下的狀態影響。
 		 * 通過的情境留下的狀態，在下一個情境開始前(或場地結束時)恢復到場地設定完的樣子；
+		 * 收拾時任務或反射停不下來，印一行 {@code [settle-timeout]} 並淘汰世界，下一個情境同樣從全新世界重開。
 		 * 用 {@link #continues} 登記的情境接著上一個情境的狀態做，開始前不恢復。
 		 */
 		public final class Arena implements AutoCloseable {
@@ -542,6 +543,11 @@ public final class TestKit {
 			private CaseState state;
 			/** 通過了、留下的狀態還沒恢復的情境；沒有是 null。 */
 			private String unclosed;
+			/** 收拾時等任務與反射停下的上限；{@link #settleWithin} 改短來模擬停不下來。 */
+			private int settleTicks = CaseState.SETTLE_TICKS;
+			private boolean simulated;
+			/** 最近一次收拾時停不下來的內容(同 {@code [settle-timeout]} 那行)；沒有是 null。 */
+			String lastSettleTimeout;
 
 			Arena(PoolKind poolKind, WorldFactory world, Setup setup, boolean optIn) {
 				this.poolKind = poolKind;
@@ -553,6 +559,16 @@ public final class TestKit {
 			/** 每個情境通過後的收拾(失敗的情境會關掉並淘汰世界，下一個重開)。 */
 			public Arena afterEach(Case after) {
 				this.after = after;
+				return this;
+			}
+
+			/**
+			 * 自我測試用：收拾時只等 ticks 就當作停不下來，驗證清理逾時的處理。印出的 {@code [settle-timeout]} 標上
+			 * {@code simulated=true}，{@code bin/verify} 不把它當成警告。
+			 */
+			Arena settleWithin(int ticks) {
+				settleTicks = ticks;
+				simulated = true;
 				return this;
 			}
 
@@ -632,12 +648,20 @@ public final class TestKit {
 				}
 			}
 
-			/** 恢復上一個通過的情境留下的狀態；恢復不了就記成那個情境失敗，淘汰世界。 */
+			/**
+			 * 恢復上一個通過的情境留下的狀態；恢復不了就記成那個情境失敗，淘汰世界。
+			 * 任務或反射停不下來時不判失敗(還不知道多常發生)，印出警告並淘汰世界。
+			 */
 			private void closeUnclosed() {
 				String tag = unclosed;
 				unclosed = null;
 				try {
-					state.restore(k, tag);
+					String stillRunning = state.restore(k, tag, settleTicks);
+					if (stillRunning != null) {
+						lastSettleTimeout = stillRunning;
+						System.out.println("[settle-timeout] " + stillRunning + (simulated ? " simulated=true" : ""));
+						discardWorld();
+					}
 				} catch (AssertionError | Exception e) {
 					fail(tag, new AssertionError("恢復情境留下的狀態失敗：" + e, e));
 					discardWorld();
