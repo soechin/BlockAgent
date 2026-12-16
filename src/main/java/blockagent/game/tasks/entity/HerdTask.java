@@ -221,8 +221,7 @@ public final class HerdTask extends Task {
 
 	/** 在圍欄裡(或綁在圍欄的柱子上)。 */
 	public static boolean penned(Entity e, Pens.Pen pen) {
-		BlockPos b = e.blockPosition();
-		return pen.area().contains(b.getX(), b.getY(), b.getZ()) || tiedAt(e, pen.post());
+		return Pens.holds(pen.area(), e) || tiedAt(e, pen.post());
 	}
 
 	private static String typeId(Entity e) {
@@ -402,8 +401,7 @@ public final class HerdTask extends Task {
 	// ---- 一輪 ----
 
 	private boolean insidePen(Entity e) {
-		BlockPos b = e.blockPosition();
-		return pen.area().contains(b.getX(), b.getY(), b.getZ());
+		return Pens.holds(pen.area(), e);
 	}
 
 	/** 下一輪；帶夠了、沒有可帶的或做不下去回 null。 */

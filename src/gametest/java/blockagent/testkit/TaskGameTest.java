@@ -1425,9 +1425,14 @@ public class TaskGameTest implements FabricClientGameTest {
 		if (gate) k.cmd("setblock " + TestKit.pos(c.offset(4, 0, 0)) + " minecraft:oak_fence_gate[facing=west]");
 	}
 
+	/**
+	 * 身體在 {@link #fivePen} 裡：整個碰撞箱在四邊柵欄的中線以內。柵欄柱與門板都跨在格子中線上，身體過不了中線；
+	 * 貼著柵欄的小牛中心常落在柵欄格裡，身體其實在欄內。
+	 */
 	private static boolean inFivePen(net.minecraft.world.entity.Entity e, BlockPos c) {
-		BlockPos b = e.blockPosition();
-		return b.getX() >= c.getX() + 5 && b.getX() <= c.getX() + 9 && b.getZ() >= c.getZ() - 2 && b.getZ() <= c.getZ() + 2;
+		net.minecraft.world.phys.AABB b = e.getBoundingBox();
+		double mid = 0.5;
+		return b.minX >= c.getX() + 4 + mid && b.maxX <= c.getX() + 10 + mid && b.minZ >= c.getZ() - 3 + mid && b.maxZ <= c.getZ() + 3 + mid;
 	}
 
 	/**
@@ -1522,15 +1527,17 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(text.contains("killed=2") && text.contains("adults_left=2") && text.contains("babies_left=1"), "應殺 2 頭、留 2 頭成年牛與小牛：" + text);
 		int beef = held(k, Items.BEEF);
 		check(beef >= 2, "每頭牛至少掉 1 塊生牛肉，應都撿到(現有 " + beef + ")：" + text);
-		check(k.server.computeOnServer(s -> {
-			int alive = 0;
+		// 每頭活著的牛：位置與血量，看得出是被打傷還是跑出去
+		String left = k.server.computeOnServer(s -> {
+			StringBuilder out = new StringBuilder();
 			for (int id : ids) {
 				if (!(s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.cow.Cow cow) || !cow.isAlive()) continue;
-				if (cow.getHealth() < cow.getMaxHealth() || !inFivePen(cow, c)) return false;
-				alive++;
+				out.append(cow.getHealth() < cow.getMaxHealth() || !inFivePen(cow, c) ? "BAD " : "").append(id).append(cow.isBaby() ? " calf " : " cow ")
+					.append(blockagent.game.Fmt.exact(cow.position())).append(" hp=").append(cow.getHealth()).append('/').append(cow.getMaxHealth()).append("; ");
 			}
-			return alive == 3;
-		}), "留下的 2 頭成年牛與小牛都應滿血、在圍欄裡：" + text);
+			return out.toString();
+		});
+		check(left.split("; ").length == 3 && !left.contains("BAD "), "留下的 2 頭成年牛與小牛都應滿血、在圍欄裡(" + left + ")：" + text);
 		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);
 		System.out.println("[ok] livestock 只殺 2 頭牛、不橫掃誤傷種畜與小牛");

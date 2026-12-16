@@ -44,6 +44,38 @@ class HerdPlanTest {
 		assertFalse(PEN.onEdge(-1, 65, 1));
 	}
 
+	/** 小牛的半寬(原版 26.3 牛 0.9 寬、幼體縮半)與玩家的半寬(0.6 寬)。 */
+	private static final double CALF = 0.225, PLAYER = 0.3;
+
+	@Test
+	void bodyAgainstTheFenceIsOnTheSideOfTheFenceLineItsBoxIsOn() {
+		// 西邊柵欄 x=-1：中心探進柵欄格，身體還在欄內那半邊
+		assertTrue(PEN.holds(-0.02, 64, 1.5, CALF));
+		assertFalse(PEN.holds(-0.98, 64, 1.5, CALF));
+		// 東邊柵欄 x=3：中心剛好在柵欄格的西邊界
+		assertTrue(PEN.holds(3.00, 64, 1.5, CALF));
+		// 擠進關著的門格、貼著門板欄內那面的人
+		assertTrue(PEN.holds(-0.07, 64, 1.5, PLAYER));
+		assertFalse(PEN.holds(-0.93, 64, 1.5, PLAYER));
+		// 開著的門格裡跨在中線上：兩邊都不算
+		assertFalse(PEN.holds(-0.4, 64, 1.5, CALF));
+		// 中心在欄內就算，在離圍欄一格以上的外面就不算
+		assertTrue(PEN.holds(1.5, 64, 1.5, CALF));
+		assertFalse(PEN.holds(4.5, 64, 1.5, CALF));
+	}
+
+	@Test
+	void cornerCellsNeedTheBoxInsideOnBothAxes() {
+		assertTrue(PEN.holds(3.02, 64, 3.02, CALF));
+		assertFalse(PEN.holds(3.02, 64, 3.9, CALF));
+		// 凹角(L 形少掉的那一角是邊上那格)：只要一個軸落在欄內那半邊
+		Pen l = Pen.of(List.of(new Cell(0, 64, 0), new Cell(1, 64, 0), new Cell(2, 64, 0), new Cell(0, 64, 1), new Cell(1, 64, 1), new Cell(2, 64, 1),
+			new Cell(0, 64, 2), new Cell(1, 64, 2)));
+		assertTrue(l.holds(2.2, 64, 2.8, CALF));
+		assertTrue(l.holds(2.8, 64, 2.2, CALF));
+		assertFalse(l.holds(2.8, 64, 2.8, CALF));
+	}
+
 	@Test
 	void outwardPointsAwayFromTheInsideExceptAtCorners() {
 		assertArrayEquals(new int[]{-1, 0}, PEN.outward(-1, 64, 1));

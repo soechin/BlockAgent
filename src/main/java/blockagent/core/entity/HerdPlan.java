@@ -176,10 +176,26 @@ public final class HerdPlan {
 			return new double[]{sx / columns.size(), sz / columns.size()};
 		}
 
-		/** 這一格(動物或玩家腳下那格的方塊座標)在圍欄裡嗎；高度容許 {@link #PEN_Y_SLACK}。 */
+		/** 這一格(方塊座標)在圍欄裡嗎；高度容許 {@link #PEN_Y_SLACK}。人或動物的身體在不在裡面用 {@link #holds}。 */
 		public boolean contains(int x, int y, int z) {
 			int[] col = column(x, z);
 			return col != null && y >= col[0] - PEN_Y_SLACK && y <= col[1] + PEN_Y_SLACK;
+		}
+
+		/**
+		 * 身體在圍欄裡嗎：{@code (x, y, z)} 是腳底中心的精確座標，{@code halfWidth} 是碰撞箱的半寬。中心那格在欄內就算；
+		 * 中心落在邊上那格時，整個碰撞箱都在那格中線靠欄內的一側才算(斜角那格兩個軸都要)。
+		 * 柵欄、圍牆與關著的柵欄門的碰撞都對稱跨在格子中線上(javap 26.3：{@code FenceBlock} 柱與臂寬 4/16、
+		 * {@code WallBlock} 柱寬 8/16 臂寬 6/16、{@code FenceGateBlock} 門板 {@code column(16, 4, 0, 24)})，身體過不了中線：
+		 * 貼著柵欄的小動物與擠進門格的人，中心常落在邊上那格，身體其實在某一側。開著的門沒有碰撞，跨在中線上的身體兩邊都不算。
+		 */
+		public boolean holds(double x, double y, double z, double halfWidth) {
+			int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
+			if (contains(bx, by, bz)) return true;
+			if (!onEdge(bx, by, bz)) return false;
+			double ox = x - (bx + 0.5), oz = z - (bz + 0.5);
+			int sx = Math.abs(ox) >= halfWidth ? (int) Math.signum(ox) : 0, sz = Math.abs(oz) >= halfWidth ? (int) Math.signum(oz) : 0;
+			return sx != 0 && contains(bx + sx, by, bz) || sz != 0 && contains(bx, by, bz + sz) || sx != 0 && sz != 0 && contains(bx + sx, by, bz + sz);
 		}
 
 		/** 圍欄邊上(不在裡面、緊貼某一欄，含斜角)的格子：柵欄、柵欄門在這裡；高度要落在旁邊那欄的範圍內。 */

@@ -432,7 +432,7 @@ final class EntityTools {
 	static ToolResult useLivestock(Minecraft mc, Entity e, String action) {
 		BlockPos at = e.blockPosition(), feet = mc.player.blockPosition();
 		var area = Pens.penAround(mc.level, at);
-		if (area == null || area.contains(feet.getX(), feet.getY(), feet.getZ())) return null;
+		if (area == null || Pens.holds(area, mc.player)) return null;
 		Pens.Pen pen = Pens.inspect(mc.level, area, feet);
 		if (pen.gate() == null || pen.spot() == null) return null;
 		String type = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
@@ -529,8 +529,7 @@ final class EntityTools {
 		var located = Pens.locate(mc.level, blockagent.core.entity.HerdPlan.Pen.between(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
 		if (located.pen() == null) return twoPens(where, located.pens());
 		Pens.Pen pen = Pens.inspect(mc.level, located.pen(), p.blockPosition());
-		BlockPos feet = p.blockPosition();
-		boolean inside = located.pen().contains(feet.getX(), feet.getY(), feet.getZ());
+		boolean inside = Pens.holds(located.pen(), p);
 		if (!inside && pen.gate() == null) {
 			return ToolResult.error(ErrorCode.PATH_BLOCKED, where, "no fence gate on a side of the pen (corners do not count)",
 				"put a fence gate on a side of the pen to walk in and out");

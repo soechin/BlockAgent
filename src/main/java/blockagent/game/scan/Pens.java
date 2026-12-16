@@ -12,6 +12,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +32,11 @@ public final class Pens {
 		public int[] out(BlockPos g) {
 			return exits.get(g);
 		}
+	}
+
+	/** 實體的身體在圍欄 {@code area} 裡嗎(碰撞箱在柵欄哪一側，見 {@link HerdPlan.Pen#holds})。 */
+	public static boolean holds(HerdPlan.Pen area, Entity e) {
+		return area.holds(e.getX(), e.getY(), e.getZ(), e.getBbWidth() / 2.0);
 	}
 
 	/** 給 {@link PenScan} 查方塊：碰撞、液體，加上柵欄與圍牆(FENCE)、柵欄門(GATE)。 */

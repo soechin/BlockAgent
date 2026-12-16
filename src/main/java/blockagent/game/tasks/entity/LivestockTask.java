@@ -335,7 +335,7 @@ public final class LivestockTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (door == null) return null;
 		// 被打斷後人已經在外面、門也關著：不必再進出
-		if (!startedInside && !door.contains(mc.player.blockPosition()) && !PenGate.isOpen(level, pen.gate())) return null;
+		if (!startedInside && !door.holds(mc.player) && !PenGate.isOpen(level, pen.gate())) return null;
 		state = startedInside ? "close" : "exit";
 		Step pass = Steps.mapFailure(door.cross(startedInside), o -> new Outcome(o.kind(), o.code(), o.reason() + "; " + summary(mc), o.hint()));
 		return Steps.seq(pass, Steps.run(_ -> gateLeftOpen = door.leftOpen()));

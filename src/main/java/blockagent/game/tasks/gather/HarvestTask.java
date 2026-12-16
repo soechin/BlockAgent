@@ -363,7 +363,7 @@ public final class HarvestTask extends Task {
 		Predicate<Minecraft> stale = m -> looseDrop(m) != drop || !drop.blockPosition().equals(at);
 		Goal goal = Goals.pickup(level, drop, q -> !HazardScan.contactTouches(level, q));
 		if (goal == null || Goals.reached(goal, mc.player.blockPosition())) return Wait.until(stale);
-		return route.walk(goal, at, m -> stale.test(m) || Goals.reached(goal, m.player.blockPosition()), _ -> Outcome.OK);
+		return route.walk(goal, drop, m -> stale.test(m) || Goals.reached(goal, m.player.blockPosition()), _ -> Outcome.OK);
 	}
 
 	/** 撿的位置：整株挖掉的走到那一格上；直立作物和甜莓叢站到植株旁邊(仙人掌、甜莓叢碰到會受傷)。走不到就站在原地等。 */

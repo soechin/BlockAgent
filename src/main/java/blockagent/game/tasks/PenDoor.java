@@ -20,6 +20,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -97,9 +98,14 @@ public final class PenDoor {
 		return pen;
 	}
 
-	/** 這格(腳下那格的方塊座標)在圍欄裡。 */
+	/** 這格(方塊座標)在圍欄裡；人或動物的身體在不在裡面用 {@link #holds}。 */
 	public boolean contains(BlockPos feet) {
 		return pen.area().contains(feet.getX(), feet.getY(), feet.getZ());
+	}
+
+	/** 這個實體的身體在圍欄裡(碰撞箱在柵欄哪一側，見 {@link Pens#holds})。 */
+	public boolean holds(Entity e) {
+		return Pens.holds(pen.area(), e);
 	}
 
 	/** 上一次穿門結束時門還開著(關不上或走不到關門的位置)。 */
@@ -134,7 +140,7 @@ public final class PenDoor {
 		StringBuilder near = new StringBuilder();
 		for (Animal a : Sense.now(mc).in(Animal.class, new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS), Animal::isAlive)) {
 			if (!near.isEmpty()) near.append(';');
-			near.append(a.getId()).append(':').append(Fmt.exact(a.position())).append(':').append(contains(a.blockPosition()) ? "inside" : "outside");
+			near.append(a.getId()).append(':').append(Fmt.exact(a.position())).append(':').append(holds(a) ? "inside" : "outside");
 		}
 		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_door", blockagent.game.ActionLog.Ids.task(task.id()),
 			"phase=" + phase + " dir=" + (in ? "in" : "out") + " player=" + Fmt.exact(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, g)
@@ -153,7 +159,7 @@ public final class PenDoor {
 		boolean[] shutFirst = {false};
 		return Steps.loop(() -> {
 			LocalPlayer p = Minecraft.getInstance().player;
-			if (tries[0] >= SHOVE_TRIES || !contains(p.blockPosition())) return null;
+			if (tries[0] >= SHOVE_TRIES || !holds(p)) return null;
 			HerdPlan.Shove s = nextShove();
 			// 門開著就先從裡面關上：走去牠旁邊時難免先碰到牠，門板擋著才不會反而把牠推出門外
 			if (s != null && !shutFirst[0] && PenGate.isOpen(level, pen.gate())) {
@@ -179,7 +185,7 @@ public final class PenDoor {
 		BlockPos g = pen.gate();
 		HerdPlan.Cell gate = new HerdPlan.Cell(g.getX(), g.getY(), g.getZ());
 		AABB near = new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS);
-		return Sense.now(Minecraft.getInstance()).in(Animal.class, near, a -> a.isAlive() && contains(a.blockPosition()) && HerdPlan.inDoorway(gate, a.getX(), a.getZ()))
+		return Sense.now(Minecraft.getInstance()).in(Animal.class, near, a -> a.isAlive() && holds(a) && HerdPlan.inDoorway(gate, a.getX(), a.getZ()))
 			.stream().sorted(Comparator.comparingDouble(a -> a.distanceToSqr(Vec3.atCenterOf(g))))
 			.map(a -> HerdPlan.shoveRoute(pen.standable(), gate, pen.out(g), new double[]{a.getX(), a.getZ()}))
 			.filter(Objects::nonNull).findFirst().orElse(null);
@@ -190,7 +196,7 @@ public final class PenDoor {
 	/** 已經在要去的那一側：往裡走時人在欄內、身體沒碰到門；往外走時人在門外那格附近。 */
 	private boolean reachedFar(LocalPlayer p, boolean in) {
 		BlockPos b = p.blockPosition();
-		if (in) return contains(b) && !PenGate.standingIn(p, pen.gate());
+		if (in) return holds(p) && !PenGate.standingIn(p, pen.gate());
 		return !contains(b) && !pen.area().onEdge(b.getX(), b.getY(), b.getZ()) && b.closerThan(pen.outside(), AT_CELL);
 	}
 

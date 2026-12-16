@@ -8,6 +8,7 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.WalkTo;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import blockagent.core.nav.Goal;
 import blockagent.core.entity.HerdPlan;
 import blockagent.core.entity.PenScan;
@@ -16,6 +17,7 @@ import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -96,7 +98,15 @@ public final class FenceRoute {
 
 	/** 任務開始時記下自己在不在圍欄外(收工時走回那一側)。 */
 	public void start(Minecraft mc) {
-		startedOutside = doorAt(mc.player.blockPosition()) == null;
+		startedOutside = doorHolding(mc.player) == null;
+	}
+
+	/** 身體在哪個有門的圍欄裡(碰撞箱在柵欄哪一側，見 {@link PenDoor#holds})；都不在回 null。 */
+	private PenDoor doorHolding(Entity e) {
+		for (PenDoor d : doors) {
+			if (d.holds(e)) return d;
+		}
+		return null;
 	}
 
 	private PenDoor doorAt(BlockPos feet) {
@@ -106,9 +116,9 @@ public final class FenceRoute {
 		return null;
 	}
 
-	/** 自己跟 {@code where} 在同一側(同一個圍欄裡，或都不在有門的圍欄裡)。 */
-	public boolean sameSide(Minecraft mc, BlockPos where) {
-		return doorAt(mc.player.blockPosition()) == doorAt(where);
+	/** 自己跟實體 {@code e}(例如掉落物)在同一側(同一個圍欄裡，或都不在有門的圍欄裡)：看牠的身體，貼著柵欄、中心落在柵欄格的也分得出在哪一側。 */
+	public boolean sameSide(Minecraft mc, Entity e) {
+		return doorHolding(mc.player) == doorHolding(e);
 	}
 
 	/**
@@ -116,10 +126,22 @@ public final class FenceRoute {
 	 * 再走過去。門過不去以 {@code PATH_BLOCKED} 失敗；走不到時的結果由 {@code unreachable} 決定。
 	 */
 	public Step walk(Goal goal, BlockPos where, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
+		return walk(goal, where, () -> doorAt(where), arrived, unreachable);
+	}
+
+	/**
+	 * 同上，往實體 {@code target}(例如掉落物)走：在哪一側看牠的身體({@link PenDoor#holds})。貼著柵欄的掉落物中心常落在柵欄格，
+	 * 照格子算會被當成在圍欄外，人就出去再從外面走回來撿，來回穿門。
+	 */
+	public Step walk(Goal goal, Entity target, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
+		return walk(goal, target.blockPosition(), () -> doorHolding(target), arrived, unreachable);
+	}
+
+	private Step walk(Goal goal, BlockPos where, Supplier<PenDoor> there, Predicate<Minecraft> arrived, Function<Minecraft, Outcome> unreachable) {
 		return Steps.defer(() -> {
 			if (arrived.test(Minecraft.getInstance())) return null;
-			return Steps.seq(Steps.loop(() -> doorToward(where)),
-				Steps.defer(() -> WalkTo.toward(task, inside(goal, where), where, arrived, unreachable)));
+			return Steps.seq(Steps.loop(() -> doorToward(there.get())),
+				Steps.defer(() -> WalkTo.toward(task, inside(goal, there.get()), where, arrived, unreachable)));
 		});
 	}
 
@@ -133,7 +155,7 @@ public final class FenceRoute {
 			for (PenDoor door : doors) {
 				if (!door.leftOpen() && PenGate.isOpen(player.level(), door.pen().gate()) && PenGate.standingIn(player, door.pen().gate())) return throughDoor(door, false);
 			}
-			PenDoor here = doorAt(player.blockPosition());
+			PenDoor here = doorHolding(player);
 			return here == null ? null : throughDoor(here, false);
 		});
 	}
@@ -143,10 +165,10 @@ public final class FenceRoute {
 		return current != null;
 	}
 
-	/** 往 {@code where} 還要穿的下一個門；已經在同一側回 null。上次穿到一半被打斷的先穿完(把門關上)。 */
-	private Step doorToward(BlockPos where) {
+	/** 往目的地(在 {@code there} 這個圍欄裡，null 是都不在)還要穿的下一個門；已經在同一側回 null。上次穿到一半被打斷的先穿完(把門關上)。 */
+	private Step doorToward(PenDoor there) {
 		if (current != null) return resumeDoor();
-		PenDoor here = doorAt(Minecraft.getInstance().player.blockPosition()), there = doorAt(where);
+		PenDoor here = doorHolding(Minecraft.getInstance().player);
 		if (here == there) return null;
 		return throughDoor(here != null ? here : there, here == null);
 	}
@@ -168,8 +190,7 @@ public final class FenceRoute {
 		}), done);
 	}
 
-	private Goal inside(Goal goal, BlockPos where) {
-		PenDoor there = doorAt(where);
+	private static Goal inside(Goal goal, PenDoor there) {
 		return there == null ? goal : within(goal, there.pen().area());
 	}
 

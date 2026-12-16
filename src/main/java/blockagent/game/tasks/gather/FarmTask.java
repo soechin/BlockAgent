@@ -780,7 +780,7 @@ public final class FarmTask extends Task {
 		boolean nextSameSide = false;
 		for (ItemEntity e : Sense.now(mc).in(ItemEntity.class, sweepArea(), _ -> true)) {
 			if (oldItems.contains(e.getId()) || leftItems.contains(e.getId())) continue;
-			boolean same = route.sameSide(mc, e.blockPosition());
+			boolean same = route.sameSide(mc, e);
 			if (next == null || same && !nextSameSide
 				|| same == nextSameSide && e.distanceToSqr(mc.player) < next.distanceToSqr(mc.player)) {
 				next = e;
@@ -791,7 +791,7 @@ public final class FarmTask extends Task {
 		ItemEntity drop = next;
 		BlockPos at = drop.blockPosition();
 		Step gone = Wait.until(_ -> !drop.isAlive()).atMost(SWEEP_ITEM_TICKS).pausedWhile(_ -> route.crossing());
-		Step walk = route.walk(Goals.near(at, 1), at, _ -> !drop.isAlive(), _ -> Outcome.OK);
+		Step walk = route.walk(Goals.near(at, 1), drop, _ -> !drop.isAlive(), _ -> Outcome.OK);
 		return Steps.seq(Steps.during(gone, walk), Steps.run(_ -> {
 			if (drop.isAlive()) leftItems.add(drop.getId());
 			else markProgress();
