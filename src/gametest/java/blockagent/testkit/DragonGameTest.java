@@ -1092,7 +1092,8 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(cageBar != null, "有籠水晶旁應有鐵欄杆");
 		// 墊高上柱側邊驗證真實柱頂/拆籠流程
 		BlockPos pillarClimb = cageBar.offset(cageBar.getX() >= cagedPos.getX() ? 1 : -1, -1, 0);
-		// 爬到一半被龍息打下柱子是實戰會遇到的事：照 AI 的做法重新 goto
+		// 爬到一半被龍息打下柱子是實戰會遇到的事：照 AI 的做法重新 goto。
+		// 失敗原因列出龍息擋下了移動就照提示等它散了再算(最多一團龍息的壽命)，不在龍息還在時連著重算
 		String climbOut = "";
 		for (int attempt = 1; attempt <= CLIMB_ATTEMPTS && !climbOut.contains("task_done"); attempt++) {
 			k.agent().events.drainAll();
@@ -1100,6 +1101,11 @@ public class DragonGameTest implements FabricClientGameTest {
 				args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 30)), CLIMB_SEC);
 			check(TestKit.alive(k), "墊高到籠柱頂應存活：" + climbOut);
 			System.out.println("[realistic_end_island] climb#" + attempt + " to " + pillarClimb.toShortString() + " actual=" + k.myPos().toShortString());
+			if (!climbOut.contains("task_done") && climbOut.contains(" dragon_breath=")) {
+				boolean faded = k.waitUntil(TestKit.ticks(blockagent.core.nav.NavOutcome.BREATH_CLOUD_SECONDS),
+					mc -> k.agent().burnEdges.clouds().isEmpty() || !TestKit.alive(k));
+				System.out.println("[realistic_end_island] climb#" + attempt + " waited for dragon breath, faded=" + faded);
+			}
 		}
 		check(climbOut.contains("task_done"), "應墊高到籠柱頂(試了 " + CLIMB_ATTEMPTS + " 次)：" + climbOut);
 		k.agent().events.drainAll();
