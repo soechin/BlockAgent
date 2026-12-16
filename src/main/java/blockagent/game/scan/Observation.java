@@ -98,8 +98,13 @@ public final class Observation {
 	private volatile int lastAttackerId = -1;
 	private volatile long lastAttackedTick = -1000;
 
-	public void onSelfDamaged(int causeId) {
-		if (causeId >= 0) {
+	/**
+	 * 伺服器的傷害事件：記下來源生物。來源是自己時不記(例如原版 {@code EndCrystal.hurtServer} 用
+	 * {@code DamageSources.explosion(…, source.getEntity())}，把打爆水晶的玩家當成爆炸的來源)，
+	 * 那一下照沒有攻擊者的 {@code damaged} 回報，不當成被誰打。
+	 */
+	public void onSelfDamaged(int causeId, int selfId) {
+		if (causeId >= 0 && causeId != selfId) {
 			lastAttackerId = causeId;
 			lastAttackedTick = tick.getAsLong();
 		}

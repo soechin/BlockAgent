@@ -102,4 +102,13 @@ class ObservationTest {
 		assertFalse(stillFull.fire());
 		assertFalse(stillFull.pending());
 	}
+
+	@Test
+	void ownDamageSourceIsNotAnAttacker() {
+		Observation obs = new Observation(() -> 100, null, null, null, () -> "", () -> 0);
+		obs.onSelfDamaged(7, 7);
+		assertEquals(-1, obs.lastAttackerId(), "打爆水晶時原版把自己當來源，不該記成攻擊者");
+		obs.onSelfDamaged(42, 7);
+		assertEquals(42, obs.lastAttackerId());
+	}
 }

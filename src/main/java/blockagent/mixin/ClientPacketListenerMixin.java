@@ -90,7 +90,7 @@ public abstract class ClientPacketListenerMixin {
 		Agent a = Agent.get();
 		var mc = Minecraft.getInstance();
 		if (a == null || mc.player == null) return;
-		if (packet.entityId() == mc.player.getId()) a.observation.onSelfDamaged(packet.sourceCauseId());
+		if (packet.entityId() == mc.player.getId()) a.observation.onSelfDamaged(packet.sourceCauseId(), mc.player.getId());
 		if (mc.level != null && packet.sourceCauseId() == mc.player.getId()) {
 			a.archery.onDamage(mc.level, packet.sourceCauseId(), packet.sourceDirectId(), packet.entityId());
 			if (packet.sourceDirectId() == mc.player.getId() && packet.sourceType().is(DamageTypes.PLAYER_ATTACK)) {
