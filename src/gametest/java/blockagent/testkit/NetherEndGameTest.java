@@ -50,10 +50,10 @@ public class NetherEndGameTest implements FabricClientGameTest {
 			arena.test("nether_scan_height", this::netherScanHeight);
 			arena.test("nether_bed_refused", this::netherBedRefused);
 			arena.test("build_portal", (k, c) -> portalTrip(k, c, 1));
-			arena.test("walk_around_portal", (k, c) -> portalTrip(k, c, 2));
-			arena.test("enter_portal", (k, c) -> portalTrip(k, c, 3));
-			arena.test("nether_rules", (k, c) -> portalTrip(k, c, 4));
-			arena.test("dimension_change_ends_task", (k, c) -> portalTrip(k, c, 5));
+			arena.continues("walk_around_portal", (k, c) -> portalTrip(k, c, 2));
+			arena.continues("enter_portal", (k, c) -> portalTrip(k, c, 3));
+			arena.continues("nether_rules", (k, c) -> portalTrip(k, c, 4));
+			arena.continues("dimension_change_ends_task", (k, c) -> portalTrip(k, c, 5));
 			arena.test("overworld_wart_protected", this::overworldWartProtected);
 			arena.test("barter_piglin", this::barterPiglin);
 		}

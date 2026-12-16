@@ -183,7 +183,7 @@ public class RulesGameTest implements FabricClientGameTest {
 			"已馴服的馬應仍綁在原拴繩結上");
 
 		// 朋友柵欄上只綁著未馴服牛的拴繩結可放行牽走
-		String untied = TestKit.finishTask(k, 20, k.ai.call(k.ctx, "use_on_entity", args("target", ids[3])));
+		String untied = TestKit.untilDone(k, k.ai.call(k.ctx, "use_on_entity", args("target", ids[3])), 20);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[2]) instanceof net.minecraft.world.entity.Leashable l
 			&& l.getLeashHolder() == k.me(s)), "應可從朋友柵欄的拴繩結牽走未馴服的牛：" + untied);
 		System.out.println("[ok] 拴繩結綁有受保護寵物時一律擋下，未馴服牲畜可正常解開");
@@ -675,7 +675,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 
 		BlockPos dest = c.offset(4, 0, 0);
-		String go = TestKit.finishTask(k, 40, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())));
+		String go = TestKit.untilDone(k, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())), 40);
 		check(go.contains("task_done: task=goto"), "應從沒掛火把的方向挖出去再繞到目的地：" + go);
 		boolean kept = k.server.computeOnServer(s -> {
 			for (BlockPos torch : torches) {
@@ -709,7 +709,7 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 
 		BlockPos dest = c.offset(4, 0, 0);
-		String go = TestKit.finishTask(k, 40, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())));
+		String go = TestKit.untilDone(k, k.ai.call(k.ctx, "goto", args("x", dest.getX(), "y", dest.getY(), "z", dest.getZ())), 40);
 		check(go.contains("task_done: task=goto"), "應從離箱子最遠的那一面挖出去再繞到目的地：" + go);
 		String dug = k.server.computeOnServer(s -> {
 			StringBuilder gone = new StringBuilder();
@@ -753,8 +753,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 
 		BlockPos outside = c.offset(-10, 0, 4);
-		String gateGo = TestKit.finishTask(k, 35, k.ai.call(k.ctx, "goto",
-			args("x", outside.getX(), "y", outside.getY(), "z", outside.getZ())));
+		String gateGo = TestKit.untilDone(k, k.ai.call(k.ctx, "goto",
+			args("x", outside.getX(), "y", outside.getY(), "z", outside.getZ())), 35);
 		check(gateGo.contains("task_done: task=goto"), "有城門時應順利走門繞出圍院：" + gateGo);
 		int dirtLeft = k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.DIRT));
 		check(dirtLeft == 64, "有城門繞行時不應疊土翻牆，剩餘泥土=" + dirtLeft);
@@ -780,8 +780,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 
 		BlockPos escapeDest = c.offset(0, 0, 11);
-		String escapeGo = TestKit.finishTask(k, 30, k.ai.call(k.ctx, "goto",
-			args("x", escapeDest.getX(), "y", escapeDest.getY(), "z", escapeDest.getZ())));
+		String escapeGo = TestKit.untilDone(k, k.ai.call(k.ctx, "goto",
+			args("x", escapeDest.getX(), "y", escapeDest.getY(), "z", escapeDest.getZ())), 30);
 		check(escapeGo.contains("task_done: task=goto"), "無城門時仍應可疊土脫困：" + escapeGo);
 
 		List<BlockPos> placedScaffolds = new java.util.ArrayList<>();
@@ -837,8 +837,8 @@ public class RulesGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(pitCenter.south(2)));
 		k.ctx.waitTicks(5);
 
-		String clearGo = TestKit.finishTask(k, 25, k.ai.call(k.ctx, "goto",
-			args("x", northChamber.getX(), "y", northChamber.getY(), "z", northChamber.getZ())));
+		String clearGo = TestKit.untilDone(k, k.ai.call(k.ctx, "goto",
+			args("x", northChamber.getX(), "y", northChamber.getY(), "z", northChamber.getZ())), 25);
 		check(clearGo.contains("task_done: task=goto"), "尋路遇阻時應可拆掉先前疊的墊腳土塊通過：" + clearGo);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(pitCenter).isAir()
 			&& s.overworld().getBlockState(pitCenter.above()).isAir()), "通道裡的墊腳泥土應被清開");

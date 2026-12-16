@@ -883,8 +883,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		k.give("minecraft:cobblestone", 24);
 		k.give("minecraft:cooked_beef", 16);
 		try {
-			// 階段 2a：自然水域上岸
-			var rShore = k.ai.call(k.ctx, "goto", args("x", dryShore.getX(), "y", dryShore.getY(), "z", dryShore.getZ(), "range", 2, "wait_sec", 0));
+			// 階段 2a：自然水域上岸。範圍 0：findNaturalWaterShore 只檢查岸格本身不是水，不管旁邊，
+			// 而 goto 範圍內浮在水面也算到(工具說明)，範圍大於 0 時可能停在岸邊的水裡收工
+			var rShore = k.ai.call(k.ctx, "goto", args("x", dryShore.getX(), "y", dryShore.getY(), "z", dryShore.getZ(), "range", 0, "wait_sec", 0));
 			check(rShore.ok(), "自然水域上岸 goto 應啟動：" + rShore.text());
 			check(TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !alive(k)),
 				"自然水域上岸逾時");

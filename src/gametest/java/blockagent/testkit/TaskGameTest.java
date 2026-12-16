@@ -48,7 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.finishTask;
 import static blockagent.testkit.TestKit.fmtD;
 import static blockagent.testkit.TestKit.gotoArgs;
 import static blockagent.testkit.TestKit.mark;
@@ -61,19 +60,10 @@ import static blockagent.testkit.TestKit.untilDone;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class TaskGameTest implements FabricClientGameTest {
-	/** 這個世界的朋友(要用到才生出來；換世界時清掉)。 */
-	private TestKit.Friend friend;
-
-	private TestKit.Friend friend(TestKit k, BlockPos c) {
-		if (friend == null) friend = k.spawnFriend("Ming", c.east(2));
-		return friend;
-	}
-
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "TaskGameTest");
 		try (var arena = suite.arena(k -> {
-			friend = null;
 			BlockPos c = k.myPos();
 			k.flatArena(c, 18);
 			k.start();
@@ -247,7 +237,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		var bpArgs = McpTestClient.args("action", "create", "name", "門框",
 			"origin", (bx - 1) + "," + by + "," + (bz + 3), "wait_sec", 60);
 		bpArgs.add("parts", parts);
-		String built = finishTask(k, 90, k.ai.call(k.ctx, "build_blueprint", bpArgs));
+		String built = untilDone(k, k.ai.call(k.ctx, "build_blueprint", bpArgs), 90);
 		check(built.contains("result=built") && built.contains("doors=1") && !built.contains("doors_failed"),
 			"build_blueprint 應該蓋好門柱並裝上門：" + built);
 		BlockPos door = new BlockPos(bx, by, bz + 3);
@@ -442,8 +432,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ai.call(k.ctx, "stop");
 		k.ctx.waitTicks(5);
 
-		String finalRes = finishTask(k, 180, k.ai.call(k.ctx, "build_blueprint",
-			args("action", "resume", "id", blueprintId, "wait_sec", 30)));
+		String finalRes = untilDone(k, k.ai.call(k.ctx, "build_blueprint",
+			args("action", "resume", "id", blueprintId, "wait_sec", 30)), 180);
 		check(finalRes.contains("task_done:") && finalRes.contains("result=built") && !finalRes.contains("scaffold_left"),
 			"中斷後再次續建應蓋完高處樓梯並拆光包含先前遺留的全部鷹架：" + finalRes);
 
@@ -674,8 +664,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_hoe", 1);
 		k.give("minecraft:wheat_seeds", 64);
 		k.give("minecraft:water_bucket", 1);
-		String text = finishTask(k, 180, k.ai.call(k.ctx, "till_and_plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 180);
 		check(text.contains("plant=47") && text.contains("water=1") && text.contains("blocked=" + blockagent.game.Fmt.pos(to)),
 			"開工應排 47 格種、1 格水，木板底下那格回報 blocked：" + text);
 		check(text.contains("task_done: task=till_and_plant") && text.contains("water_placed=1") && text.contains("cleared=")
@@ -752,8 +742,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			return InteractionResult.PASS;
 		});
 		try {
-			String text = finishTask(k, 45, k.ai.call(k.ctx, "till_and_plant",
-				args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+			String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+				args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 45);
 			check(attempted.get() && text.contains("water_missed=1") && !text.contains("water_placed="),
 				"伺服器拒絕倒水時應回報灌溉未完成：" + text);
 			check(k.server.computeOnServer(s -> s.overworld().getBlockState(well.above()).is(Blocks.WHEAT)),
@@ -854,8 +844,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_hoe", 1);
 		k.give("minecraft:wheat_seeds", 25);
 		k.give("minecraft:bucket", 1);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "till_and_plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 60);
 		check(text.contains("refill_from=" + blockagent.game.Fmt.pos(spare)) && text.contains("water_placed=1"),
 			"應從不供應水道的水源補水：" + text);
 		check(text.contains("task_done: task=till_and_plant") && text.contains("planted=24/24") && !text.contains("dry="),
@@ -880,8 +870,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		});
 		check(k.waitUntil(TestKit.ticks(2), mc -> Inv.freeSlots(mc.player) == 0 && Inv.count(mc.player, Items.BUCKET) == 2),
 			"應先同步滿背包與成疊空桶");
-		String text = finishTask(k, 30, k.ai.call(k.ctx, "till_and_plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")));
+		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 30);
 		check(text.contains("dry_why=no_bucket_space") && text.contains("planted=3/3"), "滿背包仍應照常種田：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getFluidState(source).isSource()
 			&& Inv.count(k.me(s), Items.BUCKET) == 2), "水源和成疊空桶都應保留：" + text);
@@ -898,8 +888,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(wet.west(), Blocks.WATER.defaultBlockState());
 		k.setBlock(dry, Blocks.SAND.defaultBlockState());
 		k.give("minecraft:sugar_cane", 4);
-		String text = finishTask(k, 30, k.ai.call(k.ctx, "plant",
-			args("from", blockagent.game.Fmt.pos(wet), "to", blockagent.game.Fmt.pos(dry), "item", "sugar_cane")));
+		String text = untilDone(k, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(wet), "to", blockagent.game.Fmt.pos(dry), "item", "sugar_cane")), 30);
 		check(text.contains("plant=1") && text.contains("no_water=" + blockagent.game.Fmt.pos(dry.above()))
 			&& text.contains("wrong_ground=") && text.contains("planted=1/1"), "只有靠水的沙子種甘蔗，其他回報原因：" + text);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(wet.above()).is(Blocks.SUGAR_CANE) && k.agent().guard.isOwned(wet.above())),
@@ -917,8 +907,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		for (BlockPos p : BlockPos.betweenClosed(from, to)) k.setBlock(p.immutable(), Blocks.DIRT.defaultBlockState());
 		k.setBlock(to, Blocks.STONE.defaultBlockState());
 		k.give("minecraft:dark_oak_sapling", 8);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")));
+		String text = untilDone(k, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")), 60);
 		check(text.contains("plant=4") && text.contains("incomplete_2x2=") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(to.above()))
 			&& text.contains("planted=4/4"), "應種滿第一組 2x2、略過缺一格的第二組：" + text);
 		check(k.server.computeOnServer(s -> {
@@ -942,8 +932,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			k.setBlock(p.above(), (p.equals(to) ? Blocks.AIR : Blocks.DARK_OAK_SAPLING).defaultBlockState());
 		}
 		k.give("minecraft:dark_oak_sapling", 1);
-		String result = finishTask(k, 30, k.ai.call(k.ctx, "plant",
-			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")));
+		String result = untilDone(k, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "item", "dark_oak_sapling")), 30);
 		check(result.contains("plant=1") && result.contains("planted=1/1"), "重試時應只補一格：" + result);
 		check(k.server.computeOnServer(s -> {
 			for (BlockPos p : BlockPos.betweenClosed(from.above(), to.above())) {
@@ -965,7 +955,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		var none = k.ai.call(k.ctx, "plant", args("from", area, "to", blockagent.game.Fmt.pos(dirt), "item", "nether_wart"));
 		check(!none.ok() && none.text().contains("MISSING_MATERIALS"), "沒有地獄疙瘩應回缺料：" + none.text());
 		k.give("minecraft:nether_wart", 2);
-		String text = finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", area, "to", blockagent.game.Fmt.pos(dirt), "item", "nether_wart")));
+		String text = untilDone(k, k.ai.call(k.ctx, "plant", args("from", area, "to", blockagent.game.Fmt.pos(dirt), "item", "nether_wart")), 30);
 		check(text.contains("plant=1") && text.contains("wrong_ground=" + blockagent.game.Fmt.pos(dirt.above())), "只有靈魂沙能種地獄疙瘩：" + text);
 		check(k.waitUntil(20, mc -> mc.level.getBlockState(soul.above()).is(Blocks.NETHER_WART)), "地獄疙瘩應種在靈魂沙上：" + text);
 		System.out.println("[ok] plant 地獄疙瘩只種在靈魂沙上");
@@ -1009,9 +999,9 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:sugar_cane", 1);
 		k.give("minecraft:bamboo", 1);
 		String at = blockagent.game.Fmt.pos(cane);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sugar_cane")));
+		untilDone(k, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sugar_cane")), 30);
 		at = blockagent.game.Fmt.pos(bamboo);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "bamboo")));
+		untilDone(k, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "bamboo")), 30);
 		for (int dy = 1; dy <= 3; dy++) {
 			k.setBlock(wild.above(dy), Blocks.SUGAR_CANE.defaultBlockState());
 			if (dy > 1) {
@@ -1022,8 +1012,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(40, mc -> mc.level.getBlockState(bamboo.above()).is(Blocks.BAMBOO) && k.agent().guard.isOwned(bamboo.above())
 			&& k.agent().guard.isOwned(cane.above())), "自己種的甘蔗與長成竹子的竹筍都應該記成自己的");
 		int canes = held(k, Items.SUGAR_CANE), stalks = held(k, Items.BAMBOO);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest",
-			args("from", blockagent.game.Fmt.pos(wild.above()), "to", blockagent.game.Fmt.pos(bamboo.above()))));
+		String text = untilDone(k, k.ai.call(k.ctx, "harvest",
+			args("from", blockagent.game.Fmt.pos(wild.above()), "to", blockagent.game.Fmt.pos(bamboo.above()))), 60);
 		check(text.contains("ripe=2") && text.contains("others=1") && text.contains("crops=bamboo:1,sugar_cane:1"),
 			"應收自己的甘蔗與竹子、回報別人的甘蔗：" + text);
 		check(k.server.computeOnServer(s -> {
@@ -1051,17 +1041,17 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:sweet_berries", 1);
 		k.give("minecraft:nether_wart", 1);
 		String at = blockagent.game.Fmt.pos(grass);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sweet_berries")));
+		untilDone(k, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "sweet_berries")), 30);
 		at = blockagent.game.Fmt.pos(soul);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "nether_wart")));
+		untilDone(k, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "nether_wart")), 30);
 		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(bush) && k.agent().guard.isOwned(wart)), "甜莓叢與地獄疙瘩應記成自己的");
 		k.setBlock(bush, Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE,
 			net.minecraft.world.level.block.SweetBerryBushBlock.MAX_AGE));
 		k.setBlock(wart, Blocks.NETHER_WART.defaultBlockState().setValue(net.minecraft.world.level.block.NetherWartBlock.AGE,
 			net.minecraft.world.level.block.NetherWartBlock.MAX_AGE));
 		k.ctx.waitTicks(5);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest",
-			args("from", blockagent.game.Fmt.pos(bush), "to", blockagent.game.Fmt.pos(wart))));
+		String text = untilDone(k, k.ai.call(k.ctx, "harvest",
+			args("from", blockagent.game.Fmt.pos(bush), "to", blockagent.game.Fmt.pos(wart))), 60);
 		check(text.contains("crops=nether_wart:1,sweet_berry_bush:1") && text.contains("replanted=1"), "應採甜莓、收並補種地獄疙瘩：" + text);
 		check(k.server.computeOnServer(s -> {
 			BlockState b = s.overworld().getBlockState(bush), w = s.overworld().getBlockState(wart);
@@ -1178,8 +1168,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		BlockPos first = c.offset(-1, 0, 3), last = c.offset(1, 0, 3);
 		k.cmd("fill " + TestKit.pos(first.below()) + " " + TestKit.pos(last.below()) + " minecraft:soul_sand");
 		k.give("minecraft:nether_wart", 3);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant",
-			args("from", blockagent.game.Fmt.pos(first.below()), "to", blockagent.game.Fmt.pos(last.below()), "item", "nether_wart")));
+		untilDone(k, k.ai.call(k.ctx, "plant",
+			args("from", blockagent.game.Fmt.pos(first.below()), "to", blockagent.game.Fmt.pos(last.below()), "item", "nether_wart")), 30);
 		check(k.waitUntil(20, mc -> k.agent().guard.isOwned(first) && k.agent().guard.isOwned(last)), "地獄疙瘩應記成自己的");
 		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:nether_wart[age=3]");
 		k.ctx.waitTicks(5);
@@ -1235,11 +1225,11 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(sand, Blocks.SAND.defaultBlockState());
 		k.give("minecraft:cactus", 1);
 		String at = blockagent.game.Fmt.pos(sand);
-		finishTask(k, 30, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "cactus")));
+		untilDone(k, k.ai.call(k.ctx, "plant", args("from", at, "to", at, "item", "cactus")), 30);
 		for (int dy = 1; dy <= 2; dy++) k.setBlock(base.above(dy), Blocks.CACTUS.defaultBlockState());
 		check(k.waitUntil(20, _ -> k.agent().guard.isOwned(base)), "仙人掌應記成自己的");
 		float hp = k.ctx.computeOnClient(mc -> mc.player.getHealth());
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(base), "to", blockagent.game.Fmt.pos(base))));
+		String text = untilDone(k, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(base), "to", blockagent.game.Fmt.pos(base))), 60);
 		check(text.contains("crops=cactus:1"), "應收自己的仙人掌：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base).is(Blocks.CACTUS)
 			&& s.overworld().getBlockState(base.above()).isAir() && s.overworld().getBlockState(base.above(2)).isAir()), "仙人掌只剩底格：" + text);
@@ -1267,7 +1257,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(k.waitUntil(5, mc -> mc.level.getBlockState(c).isAir()), "dry_run 不該放任何東西");
 
 		k.give("minecraft:torch", 4);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "light_area", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		String text = untilDone(k, k.ai.call(k.ctx, "light_area", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))), 60);
 		check(text.contains("placed=1") && text.contains("spawnable=9") && text.contains("lightable=0") && text.contains("others_floor="),
 			"應只在自家那區放 1 支火把，木板上的暗處回報 others_floor：" + text);
 		check(k.server.computeOnServer(s -> {
@@ -1372,8 +1362,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("item replace entity @p weapon.offhand with minecraft:wheat 2");
 		k.ctx.waitTicks(10);
 		int mark = mark(k);
-		String text = finishTask(k, 150, k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
-			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		String text = untilDone(k, k.ai.call(k.ctx, "herd", args("target", "sheep", "count", 2,
+			"from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))), 150);
 		java.util.function.Predicate<net.minecraft.server.MinecraftServer> sheepInside = s -> {
 			for (int id : ids) {
 				var e = s.overworld().getEntity(id);
@@ -1415,8 +1405,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(10);
 		k.cmd("item replace entity @p weapon.offhand with minecraft:lead");
-		String text = finishTask(k, 120, k.ai.call(k.ctx, "herd", args("target", "horse", "count", 1, "method", "lead", "tie", true,
-			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -1)), "to", blockagent.game.Fmt.pos(c.offset(7, 0, 1)))));
+		String text = untilDone(k, k.ai.call(k.ctx, "herd", args("target", "horse", "count", 1, "method", "lead", "tie", true,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -1)), "to", blockagent.game.Fmt.pos(c.offset(7, 0, 1)))), 120);
 		check(text.contains("brought=1") && text.contains("tied=1"), "應確認野馬綁上柱子：" + text);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.Leashable l
 			&& l.getLeashHolder() instanceof net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot && knot.getPos().equals(post)),
@@ -1454,8 +1444,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 		java.util.function.Supplier<Boolean> gateShut = () -> k.server.computeOnServer(s ->
 			!s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN));
-		String text = finishTask(k, 150, k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from.below()),
-			"to", blockagent.game.Fmt.pos(to.below()), "seed", "wheat_seeds")));
+		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from.below()),
+			"to", blockagent.game.Fmt.pos(to.below()), "seed", "wheat_seeds")), 150);
 		check(text.contains("gate=" + blockagent.game.Fmt.pos(gate)) && text.contains("task_done: task=till_and_plant") && !text.contains("skipped="),
 			"應從柵欄門進出並整片種完：" + text);
 		int wheat = k.server.computeOnServer(s -> {
@@ -1469,7 +1459,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("fill " + TestKit.pos(from) + " " + TestKit.pos(to) + " minecraft:wheat[age=7] replace minecraft:wheat");
 		k.ctx.waitTicks(10);
 		int before = held(k, Items.WHEAT);
-		text = finishTask(k, 150, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))));
+		text = untilDone(k, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))), 150);
 		check(text.contains("crops=wheat:25") && text.contains("replanted=25") && !text.contains("gate_open"), "應收完並補種 25 株小麥：" + text);
 		check(held(k, Items.WHEAT) >= before + 25, "每株至少掉 1 個小麥，應都撿到：" + text);
 		check(gateShut.get(), "收完柵欄門應關上：" + text);
@@ -1491,8 +1481,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
 		int mark = TestKit.mark(k);
-		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "shear",
-			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "shear",
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		if (text.contains("task_failed")) System.out.println(TestKit.since(k, mark));
 		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
 		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
@@ -1527,8 +1517,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		});
 		k.give("minecraft:iron_sword", 1);
 		k.ctx.waitTicks(10);
-		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "cull", "target", "cow", "count", 2, "keep", 2,
-			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "cull", "target", "cow", "count", 2, "keep", 2,
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		check(text.contains("killed=2") && text.contains("adults_left=2") && text.contains("babies_left=1"), "應殺 2 頭、留 2 頭成年牛與小牛：" + text);
 		int beef = held(k, Items.BEEF);
 		check(beef >= 2, "每頭牛至少掉 1 塊生牛肉，應都撿到(現有 " + beef + ")：" + text);
@@ -1568,8 +1558,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_pickaxe", 1);
 		k.ctx.runOnClient(mc -> k.agent().hands.hold(mc, st -> st.is(Items.WHEAT)));
 		k.ctx.waitTicks(10);
-		String text = finishTask(k, 120, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
-			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))));
+		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		check(text.contains("pairs=1"), "應成功繁殖 1 對：" + text);
 		check(text.contains("not_ready:"), "應略過冷卻中的牛：" + text);
 		check(!text.contains("escaped="), "不該有牛跑出去：" + text);
@@ -1653,7 +1643,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
 		String cell = blockagent.game.Fmt.pos(c.offset(6, 0, 1));
-		String text = finishTask(k, 150, k.ai.call(k.ctx, "livestock", args("action", "shear", "from", cell, "to", cell)));
+		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "shear", "from", cell, "to", cell)), 150);
 		check(text.contains("sheared=2"), "應剪完 L 兩臂的 2 隻羊：" + text);
 		check(!text.contains("escaped="), "不該有羊跑掉：" + text);
 		java.util.function.Predicate<net.minecraft.world.entity.Entity> inL = e -> {
@@ -1700,7 +1690,7 @@ public class TaskGameTest implements FabricClientGameTest {
 
 		k.cmd("tp @p " + TestKit.pos(c.offset(8, 0, 1)));
 		k.ctx.waitTicks(10);
-		String inside = finishTask(k, 30, k.ai.call(k.ctx, "use_on_entity", args("target", ids[1], "item", "shears")));
+		String inside = untilDone(k, k.ai.call(k.ctx, "use_on_entity", args("target", ids[1], "item", "shears")), 30);
 		check(!inside.contains("livestock action="), "人在畜欄裡應照常剪：" + inside);
 		check(k.server.computeOnServer(s -> s.overworld().getEntity(ids[1]) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh && sh.isSheared()),
 			"羊應剪過毛：" + inside);
@@ -1749,7 +1739,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			net.minecraft.world.entity.EntityTypes.OAK_BOAT.spawn(s.overworld(), c.offset(4, 0, 1), net.minecraft.world.entity.EntitySpawnReason.COMMAND).getId());
 		k.ctx.waitTicks(10);
 		try {
-			String off = finishTask(k, 10, k.ai.call(k.ctx, "dismount", args()));
+			String off = untilDone(k, k.ai.call(k.ctx, "dismount", args()), 10);
 			check(off.contains("not_riding"), "沒在騎時 dismount 應該照實說：" + off);
 			String on = TestKit.untilDone(k, k.ai.call(k.ctx, "mount", args("target", id)), 30);
 			boolean riding = k.server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getVehicle() != null
@@ -1831,7 +1821,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(from.above(), Blocks.SHORT_GRASS.defaultBlockState());
 		k.setBlock(from.east(1), Blocks.GRASS_BLOCK.defaultBlockState());
 		k.setBlock(from.east(1).above(), Blocks.DIRT.defaultBlockState());
-		friend(k, c).place(from.east(2), Blocks.OAK_PLANKS.defaultBlockState());
+		k.spawnFriend("Ming", c.east(2)).place(from.east(2), Blocks.OAK_PLANKS.defaultBlockState());
 		BlockPos ownLog = from.east(3);
 		var placedLog = k.ai.call(k.ctx, "place_block", args("item", "oak_log",
 			"x", ownLog.getX(), "y", ownLog.getY(), "z", ownLog.getZ()));
@@ -1844,8 +1834,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(preview.ok() && preview.text().contains("dig=4") && preview.text().contains("blocked=2"),
 			"build_wall 預覽應計入 4 格天然方塊清理與 2 格受保護方塊：" + preview.text());
 
-		String wallRes = finishTask(k, 40, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from),
-			"to", blockagent.game.Fmt.pos(to), "height", 2, "material", "stone_bricks", "wait_sec", 30)));
+		String wallRes = untilDone(k, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(from),
+			"to", blockagent.game.Fmt.pos(to), "height", 2, "material", "stone_bricks", "wait_sec", 30)), 40);
 		check(wallRes.contains("task_done: task=build_wall"), "build_wall 清理天然地形後應完工：" + wallRes);
 		// BuilderProcess 依 client 預測放完最後一格就立刻送出 task_done，等幾個 tick 確保伺服端已落地封包
 		k.ctx.waitTicks(3);
@@ -1872,8 +1862,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		BlockPos keepFrom = c.south(4), keepTo = keepFrom.east(2);
 		k.setBlock(keepFrom.east(1), Blocks.DIRT.defaultBlockState());
 		k.ctx.waitTicks(4);
-		String fillOnly = finishTask(k, 30, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(keepFrom),
-			"to", blockagent.game.Fmt.pos(keepTo), "height", 1, "material", "stone_bricks", "clear_natural", false, "wait_sec", 20)));
+		String fillOnly = untilDone(k, k.ai.call(k.ctx, "build_wall", args("from", blockagent.game.Fmt.pos(keepFrom),
+			"to", blockagent.game.Fmt.pos(keepTo), "height", 1, "material", "stone_bricks", "clear_natural", false, "wait_sec", 20)), 30);
 		check(fillOnly.contains("task_done: task=build_wall") && fillOnly.contains("skipped=1"),
 			"clear_natural=false 應跳過天然泥土並完成空格：" + fillOnly);
 		k.ctx.waitTicks(3);
@@ -1914,8 +1904,8 @@ public class TaskGameTest implements FabricClientGameTest {
 			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "mending"));
 		k.expectError(noMending, "MISSING_TOOL", "沒有修補工具應回 MISSING_TOOL");
 
-		String brk = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
-			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "silk_touch")));
+		String brk = untilDone(k, k.ai.call(k.ctx, "break_block",
+			args("x", icePos.getX(), "y", icePos.getY(), "z", icePos.getZ(), "tool_match", "silk_touch")), 25);
 		check(brk.contains("broken"), "silk_touch break_block 應成功：" + brk);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -1957,8 +1947,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(dia2, Blocks.DIAMOND_ORE.defaultBlockState());
 		k.ctx.waitTicks(4);
 
-		String mined = finishTask(k, 25, k.ai.call(k.ctx, "mine",
-			args("block", "diamond_ore", "count", 2, "radius", 16, "tool_match", "fortune")));
+		String mined = untilDone(k, k.ai.call(k.ctx, "mine",
+			args("block", "diamond_ore", "count", 2, "radius", 16, "tool_match", "fortune")), 25);
 		check(mined.contains("mined=2/2"), "mine(fortune) 應挖完 2 格鑽石礦：" + mined);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -2007,11 +1997,11 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.setBlock(rack2, Blocks.NETHERRACK.defaultBlockState());
 		k.ctx.waitTicks(4);
 
-		String brkRack = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
-			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())));
+		String brkRack = untilDone(k, k.ai.call(k.ctx, "break_block",
+			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())), 25);
 		check(brkRack.contains("broken"), "預設挖地獄岩應成功：" + brkRack);
-		String mineRack = finishTask(k, 25, k.ai.call(k.ctx, "mine",
-			args("block", "netherrack", "count", 2, "radius", 16)));
+		String mineRack = untilDone(k, k.ai.call(k.ctx, "mine",
+			args("block", "netherrack", "count", 2, "radius", 16)), 25);
 		check(mineRack.contains("mined=2/2"), "預設 mine 地獄岩應成功：" + mineRack);
 		String picks = k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -2029,8 +2019,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.setBlock(rack0, Blocks.OBSIDIAN.defaultBlockState());
 		k.ctx.waitTicks(4);
-		String brkObs = finishTask(k, 25, k.ai.call(k.ctx, "break_block",
-			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())));
+		String brkObs = untilDone(k, k.ai.call(k.ctx, "break_block",
+			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())), 25);
 		check(brkObs.contains("broken"), "挖黑曜石應自動改用鑽石鎬：" + brkObs);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -2163,8 +2153,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 
 		BlockPos exitPos = c.east(3);
-		String gotoWall = finishTask(k, 25, k.ai.call(k.ctx, "goto",
-			args("x", exitPos.getX(), "y", exitPos.getY(), "z", exitPos.getZ(), "range", 0)));
+		String gotoWall = untilDone(k, k.ai.call(k.ctx, "goto",
+			args("x", exitPos.getX(), "y", exitPos.getY(), "z", exitPos.getZ(), "range", 0)), 25);
 		check(gotoWall.contains("arrived="), "goto 應穿過地獄岩牆抵達目標：" + gotoWall);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -2241,15 +2231,15 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + base.getX() + " " + base.getY() + " " + base.getZ());
 		k.ctx.waitTicks(6);
 
-		String unlit = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 3, "torch_every", 0)));
+		String unlit = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 3, "torch_every", 0)), 25);
 		check(unlit.contains("dug=3/3") && unlit.contains("unlit=") && unlit.contains("iron_ore"),
 			"無火把短距 3 格應回報 dug=3/3、unlit= 與 iron_ore：" + unlit);
 
 		k.give("minecraft:torch", 8);
 		k.ctx.waitTicks(4);
-		String stopOre = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 1, "stop_on", "diamond_ore")));
+		String stopOre = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 1, "stop_on", "diamond_ore")), 25);
 		check(stopOre.contains("stopped=ore") && stopOre.contains("diamond_ore"),
 			"stop_on=diamond_ore 應在動鎬前停下：" + stopOre);
 		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(6, 0, 0)).is(Blocks.DIAMOND_ORE)),
@@ -2259,8 +2249,8 @@ public class TaskGameTest implements FabricClientGameTest {
 
 		k.setBlock(base.offset(6, 0, 0), Blocks.STONE.defaultBlockState());
 		k.ctx.waitTicks(4);
-		String stopLava = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4)));
+		String stopLava = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4)), 25);
 		check(stopLava.contains("stopped=hazard") && stopLava.contains("hazard=lava"),
 			"遇岩漿應事前安全停下：" + stopLava);
 
@@ -2386,8 +2376,8 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(6);
 
 		int targetY = stairStart.getY() - 3;
-		String stairs = finishTask(k, 25, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "stairs_down", "direction", "east", "length", 10, "target_y", targetY, "torch_every", 2)));
+		String stairs = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
+			args("mode", "stairs_down", "direction", "east", "length", 10, "target_y", targetY, "torch_every", 2)), 25);
 		check(stairs.contains("dug=3/3") && stairs.contains("stopped=completed"),
 			"階梯下挖應精準挖 3 步到達 target_y：" + stairs);
 		check(!stairs.contains("torch_missing"), "階梯上插下的火把都應確認為自己的：" + stairs);
@@ -2586,7 +2576,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	 * 簡化：朋友是浮在 4 格高空中、沒有重力的假玩家，下面沒有方塊，不是真的樓層。
 	 */
 	private void followUnreachableFloor(TestKit k, BlockPos c) {
-		TestKit.Friend friend = friend(k, c);
+		TestKit.Friend friend = k.spawnFriend("Ming", c.east(2));
 		k.onServer(s -> friend.player.setNoGravity(true));
 		k.onServer(s -> friend.player.snapTo(c.getX() + 0.5, c.getY() + 4, c.getZ() + 0.5));
 		k.ctx.waitTicks(5);

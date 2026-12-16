@@ -35,19 +35,10 @@ import static blockagent.testkit.TestKit.placeRedBed;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ObserveGameTest implements FabricClientGameTest {
-	/** 這個世界的朋友(要用到才生出來；換世界時清掉)。 */
-	private TestKit.Friend friend;
-
-	private TestKit.Friend friend(TestKit k, BlockPos c) {
-		if (friend == null) friend = k.spawnFriend("Ming", c.east(2));
-		return friend;
-	}
-
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "ObserveGameTest");
 		try (var arena = suite.arena(k -> {
-			friend = null;
 			BlockPos c = k.myPos();
 			k.flatArena(c, 16);
 			k.start();
@@ -329,7 +320,7 @@ public class ObserveGameTest implements FabricClientGameTest {
 	 * 簡化：假玩家不能真的上床：直接設睡姿和床的座標；時間直接跳到晚上。
 	 */
 	private void friendSleepingEvent(TestKit k, BlockPos c) {
-		TestKit.Friend friend = friend(k, c);
+		TestKit.Friend friend = k.spawnFriend("Ming", c.east(2));
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos bed = c.east(2);
 		k.onServer(s -> placeRedBed(s.overworld(), bed));
@@ -352,11 +343,6 @@ public class ObserveGameTest implements FabricClientGameTest {
 		var players = k.ai.call(k.ctx, "get_players");
 		check(players.text().contains("activity=sleeping"), "隊友應顯示 sleeping：" + players.text());
 
-		k.onServer(s -> {
-			friend.player.clearSleepingPos();
-			friend.player.setPose(Pose.STANDING);
-			friend.player.snapTo(c.getX() + 2.5, c.getY(), c.getZ() + 0.5);
-		});
 		k.setBlock(bed, Blocks.AIR.defaultBlockState());
 		k.setBlock(bed.east(), Blocks.AIR.defaultBlockState());
 		k.cmd("time set 1000");

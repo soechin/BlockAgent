@@ -11,7 +11,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.item.ItemStack;
@@ -42,19 +41,10 @@ import static blockagent.testkit.TestKit.waitLog;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class ReflexGameTest implements FabricClientGameTest {
-	/** 這個世界的朋友(要用到才生出來；換世界時清掉)。 */
-	private TestKit.Friend friend;
-
-	private TestKit.Friend friend(TestKit k, BlockPos c) {
-		if (friend == null) friend = k.spawnFriend("Ming", c.east(2));
-		return friend;
-	}
-
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "ReflexGameTest");
 		try (var arena = suite.arena(k -> {
-			friend = null;
 			BlockPos c = k.myPos();
 			k.flatArena(c, 16);
 			k.start();
@@ -353,14 +343,10 @@ public class ReflexGameTest implements FabricClientGameTest {
 	 * 簡化：朋友是不動、沒有重力的假玩家；用 tp 把玩家放到 11 格高，不是走著掉下去；落點是平的石頭地。
 	 */
 	private void fallKeepsTask(TestKit k, BlockPos c) {
-		TestKit.Friend friend = friend(k, c);
+		TestKit.Friend friend = k.spawnFriend("Ming", c.east(2));
 		k.onServer(s -> {
-			friend.player.clearSleepingPos();
-			friend.player.setPose(Pose.STANDING);
 			friend.player.setNoGravity(true);
 			friend.player.snapTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
-			// 前面的情境可能留下沒回滿的血；下面要用「血還是滿的」確認沒有摔傷
-			k.me(s).setHealth(k.me(s).getMaxHealth());
 		});
 		k.ctx.waitTicks(5);
 		k.give("minecraft:water_bucket", 1);

@@ -33,7 +33,7 @@ import java.util.List;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.finishTask;
+import static blockagent.testkit.TestKit.untilDone;
 import static blockagent.testkit.TestKit.waitFor;
 
 /**
@@ -137,7 +137,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.expectError(fullBread, "INVALID_ARGUMENT", "滿飽食度吃麵包應直接拒絕");
 
 		// 滿飽食度喝指定抗火藥水：應成功並回報 effects= 含 fire_resistance
-		String drinkFire = finishTask(k, 15, k.ai.call(k.ctx, "eat", args("item", "potion", "match", "fire_resistance")));
+		String drinkFire = untilDone(k, k.ai.call(k.ctx, "eat", args("item", "potion", "match", "fire_resistance")), 15);
 		check(drinkFire.contains("fire_resistance") && drinkFire.contains("effects="),
 			"喝抗火藥水應回報 fire_resistance 效果：" + drinkFire);
 		check(k.server.computeOnServer(s -> k.me(s).hasEffect(MobEffects.FIRE_RESISTANCE)),
@@ -146,14 +146,14 @@ public class ItemGameTest implements FabricClientGameTest {
 		// 給予中毒效果，喝牛奶桶清除並回報 effects=none
 		k.onServer(s -> k.me(s).addEffect(new MobEffectInstance(MobEffects.POISON, 600, 0)));
 		k.ctx.waitTicks(4);
-		String milk = finishTask(k, 15, k.ai.call(k.ctx, "eat", args("item", "milk_bucket")));
+		String milk = untilDone(k, k.ai.call(k.ctx, "eat", args("item", "milk_bucket")), 15);
 		check(milk.contains("effects=none"), "喝牛奶應清除所有效果並回報 effects=none：" + milk);
 		check(k.server.computeOnServer(s -> !k.me(s).hasEffect(MobEffects.POISON)), "伺服器端應已清除中毒");
 
 		// 飢餓但未觸發 EAT 反射(<=14)時省略 item：自動挑安全食物(麵包)，不喝剩餘的夜視藥水
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(16));
 		k.ctx.waitTicks(4);
-		String autoEat = finishTask(k, 15, k.ai.call(k.ctx, "eat", args()));
+		String autoEat = untilDone(k, k.ai.call(k.ctx, "eat", args()), 15);
 		check(autoEat.contains("ate=bread"), "自動進食應挑麵包而非藥水：" + autoEat);
 		System.out.println("[ok] 喝藥水、牛奶解毒、effects= 回報與自動食物選擇");
 	}
@@ -344,7 +344,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		});
 		var keep = new com.google.gson.JsonObject();
 		keep.addProperty("cobblestone", 16);
-		String text = finishTask(k, 60, k.ai.call(k.ctx, "deposit", args("keep", keep)));
+		String text = untilDone(k, k.ai.call(k.ctx, "deposit", args("keep", keep)), 60);
 		check(text.contains("task_done") && text.contains("left=none"), "應全部歸位：" + text);
 
 		java.util.function.BiFunction<BlockPos, net.minecraft.world.item.Item, Integer> inChest = (p, item) -> k.server.computeOnServer(s -> {
@@ -404,7 +404,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			k.agent().tracker.markOwned(spare, mc.level.getBlockState(spare));
 		});
 
-		String result = finishTask(k, 30, k.ai.call(k.ctx, "deposit", args()));
+		String result = untilDone(k, k.ai.call(k.ctx, "deposit", args()), 30);
 		check(result.contains("to_store=cobblestone:2") && result.contains("left=none"), "兩種圓石都應存入：" + result);
 		check(k.server.computeOnServer(s -> {
 			var level = s.overworld();
@@ -906,7 +906,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 
 		// 無書架預覽：應回 offers= 與 max_level(<30)，並把物品收進背包
-		String preNoBooks = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")));
+		String preNoBooks = untilDone(k, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")), 25);
 		check(preNoBooks.contains("offers=") && preNoBooks.contains("max_level=") && !preNoBooks.contains("max_level=30"),
 			"無書架附魔台預覽應低於 30 級：" + preNoBooks);
 		check(k.server.computeOnServer(s -> k.me(s).getInventory().countItem(Items.DIAMOND_PICKAXE) == 1),
@@ -926,7 +926,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		}
 		k.ctx.waitTicks(4);
 
-		String pre30 = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")));
+		String pre30 = untilDone(k, k.ai.call(k.ctx, "enchant", args("action", "preview", "item", "diamond_pickaxe")), 25);
 		check(pre30.contains("max_level=30"), "15 書架附魔台預覽應達 max_level=30：" + pre30);
 
 		// 缺青金石：事前檢查回 MISSING_MATERIALS
@@ -943,7 +943,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		// 給 30 級執行 option=3 附魔
 		k.cmd("xp set @p 30 levels");
 		k.ctx.waitTicks(4);
-		String applied = finishTask(k, 25, k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3)));
+		String applied = untilDone(k, k.ai.call(k.ctx, "enchant", args("action", "apply", "item", "diamond_pickaxe", "option", 3)), 25);
 		check(applied.contains("result=") && applied.contains("diamond_pickaxe") && applied.contains("ench="),
 			"附魔成功應回報含附魔的 result=：" + applied);
 		check(k.server.computeOnServer(s -> {
@@ -997,14 +997,14 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 
 		// 預覽合書
-		String pre = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
-			args("action", "preview", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")));
+		String pre = untilDone(k, k.ai.call(k.ctx, "anvil",
+			args("action", "preview", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")), 25);
 		check(pre.contains("owner=other") && pre.contains("cost=") && pre.contains("too_expensive=false"),
 			"鐵砧預覽應回報 owner=other、cost 與 too_expensive=false：" + pre);
 
 		// 執行合書
-		String merged = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
-			args("action", "apply", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")));
+		String merged = untilDone(k, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "diamond_pickaxe", "second_item", "enchanted_book", "second_match", "efficiency")), 25);
 		check(merged.contains("result=") && merged.contains("diamond_pickaxe") && merged.contains("efficiency:3"),
 			"鐵砧合書應產出效率 III 鑽石鎬：" + merged);
 
@@ -1013,8 +1013,8 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(2);
 
 		// 用鐵錠修補殘血鐵鎬
-		String repaired = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
-			args("action", "apply", "item", "iron_pickaxe", "second_item", "iron_ingot")));
+		String repaired = untilDone(k, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "iron_pickaxe", "second_item", "iron_ingot")), 25);
 		check(repaired.contains("result=") && repaired.contains("iron_pickaxe"), "鐵砧修補應成功：" + repaired);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -1029,8 +1029,8 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(2);
 
 		// 幫命名牌改名
-		String renamed = finishTask(k, 25, k.ai.call(k.ctx, "anvil",
-			args("action", "apply", "item", "name_tag", "rename", "Lucky")));
+		String renamed = untilDone(k, k.ai.call(k.ctx, "anvil",
+			args("action", "apply", "item", "name_tag", "rename", "Lucky")), 25);
 		check(renamed.contains("Lucky"), "鐵砧改名命名牌應回報 Lucky：" + renamed);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -1091,7 +1091,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(4);
 
-		String disench = finishTask(k, 25, k.ai.call(k.ctx, "grindstone", args("item", "iron_sword", "match", "sharpness")));
+		String disench = untilDone(k, k.ai.call(k.ctx, "grindstone", args("item", "iron_sword", "match", "sharpness")), 25);
 		check(disench.contains("result=") && disench.contains("iron_sword") && !disench.contains("sharpness"),
 			"砂輪拆附魔應回報無附魔的鐵劍：" + disench);
 		check(k.server.computeOnServer(s -> {
@@ -1104,8 +1104,8 @@ public class ItemGameTest implements FabricClientGameTest {
 			return cleanSword && (p.totalExperience > 0 || p.experienceLevel > 0 || p.experienceProgress > 0f);
 		}), "伺服器端應移除附魔並吸收經驗");
 
-		String combine = finishTask(k, 25, k.ai.call(k.ctx, "grindstone",
-			args("item", "iron_pickaxe", "second_item", "iron_pickaxe")));
+		String combine = untilDone(k, k.ai.call(k.ctx, "grindstone",
+			args("item", "iron_pickaxe", "second_item", "iron_pickaxe")), 25);
 		check(combine.contains("result=") && combine.contains("iron_pickaxe"), "砂輪合修兩把鐵鎬應成功：" + combine);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
@@ -1165,14 +1165,14 @@ public class ItemGameTest implements FabricClientGameTest {
 
 		var req = args("action", "preview", "item", "diamond_sword", "match", "sharpness",
 			"template", "netherite_upgrade_smithing_template", "material", "netherite_ingot");
-		String pre = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		String pre = untilDone(k, k.ai.call(k.ctx, "smithing", req), 25);
 		check(pre.contains("owner=other") && pre.contains("expect=netherite_sword") && pre.contains("result=\"netherite_sword["),
 			"預覽應用他人鍛造台、回報獄髓劍：" + pre);
 		check(serverCount(k, Items.NETHERITE_INGOT) == 2 && serverCount(k, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE) == 2
 			&& serverCount(k, Items.DIAMOND_SWORD) == 2, "預覽不應消耗任何東西");
 
 		req.addProperty("action", "apply");
-		String done = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		String done = untilDone(k, k.ai.call(k.ctx, "smithing", req), 25);
 		check(done.contains("before=\"diamond_sword[") && done.contains("result=\"netherite_sword[") && done.contains("sharpness:5")
 				&& done.contains("ench_kept=true") && done.contains("damage_kept=true")
 				&& done.contains("consumed=netherite_upgrade_smithing_template,netherite_ingot"),
@@ -1216,7 +1216,7 @@ public class ItemGameTest implements FabricClientGameTest {
 
 		var req = args("action", "apply", "item", "iron_chestplate",
 			"template", "coast_armor_trim_smithing_template", "material", "amethyst_shard");
-		String done = finishTask(k, 25, k.ai.call(k.ctx, "smithing", req));
+		String done = untilDone(k, k.ai.call(k.ctx, "smithing", req), 25);
 		check(done.contains("place_table=true") && done.contains("placed_table=true") && done.contains("kind=trim"),
 			"附近沒有鍛造台應從背包放一座：" + done);
 		check(done.contains("result=\"iron_chestplate[") && done.contains("trim=coast:amethyst"), "應回報加上海岸紫水晶紋飾：" + done);
@@ -1407,7 +1407,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(TestKit.ticks(1));
 
-		String list = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "list")));
+		String list = untilDone(k, k.ai.call(k.ctx, "trade", args("action", "list")), 30);
 		System.out.println("[trade_villager] list: " + list);
 		check(list.contains("profession=librarian") && list.contains("level=2") && list.contains("offers=3")
 				&& list.contains("pay=paper:24 get=emerald left=16 can=2") && list.contains("stored=mending:1")
@@ -1416,7 +1416,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(k.ctx.computeOnClient(mc -> mc.gui.screen() == null), "list 完應關掉交易畫面");
 		check(serverCount(k, Items.PAPER) == 50, "list 不應換任何東西");
 
-		String paper = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "target", vid, "offer", 1, "count", 3)));
+		String paper = untilDone(k, k.ai.call(k.ctx, "trade", args("action", "trade", "target", vid, "offer", 1, "count", 3)), 30);
 		System.out.println("[trade_villager] paper: " + paper);
 		check(paper.contains("traded=2/3") && paper.contains("stopped=not_enough_payment") && paper.contains("paper:-48") && paper.contains("emerald:+2"),
 			"紙只夠換 2 次：" + paper);
@@ -1424,7 +1424,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		check(serverCount(k, Items.PAPER) == 2 && serverCount(k, Items.EMERALD) == 6, "伺服器端應剩 2 張紙、6 顆綠寶石");
 
-		String book = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 2)));
+		String book = untilDone(k, k.ai.call(k.ctx, "trade", args("action", "trade", "offer", 2)), 30);
 		System.out.println("[trade_villager] book: " + book);
 		check(book.contains("traded=1/1") && book.contains("stored=mending:1") && book.contains("emerald:-5")
 			&& book.contains("book:-1") && book.contains("enchanted_book:+1"), "應換到修補書並回報背包差異：" + book);
@@ -1482,7 +1482,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(TestKit.ticks(1));
 
 		try {
-			String output = finishTask(k, 30, k.ai.call(k.ctx, "trade", args("action", "trade", "target", villager, "offer", 1, "count", 3)));
+			String output = untilDone(k, k.ai.call(k.ctx, "trade", args("action", "trade", "target", villager, "offer", 1, "count", 3)), 30);
 			check(output.contains("traded=2/3") && output.contains("stopped=inventory_full") && output.contains("got=bread:128"),
 				"背包僅剩一個麵包的空間時，不能花掉第三筆付款：" + output);
 			k.ctx.waitTicks(5);
@@ -1511,7 +1511,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("stonecutter", 1);
 		k.ctx.waitTicks(4);
 
-		String slabs = finishTask(k, 30, k.ai.call(k.ctx, "stonecut", args("item", "stone_brick_slab", "count", 9)));
+		String slabs = untilDone(k, k.ai.call(k.ctx, "stonecut", args("item", "stone_brick_slab", "count", 9)), 30);
 		System.out.println("[stonecut] slabs: " + slabs);
 		check(slabs.contains("input=stone ") && slabs.contains("cuts=5") && slabs.contains("place_cutter=true")
 				&& slabs.contains("result=stone_brick_slab:10") && slabs.contains("consumed=stone:5") && slabs.contains("placed_cutter=true"),
@@ -1534,7 +1534,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.clearInventory();
 		k.give("cobblestone", 80);
 		k.ctx.waitTicks(4);
-		String stairs = finishTask(k, 40, k.ai.call(k.ctx, "stonecut", args("item", "cobblestone_stairs", "input", "cobblestone", "count", 70)));
+		String stairs = untilDone(k, k.ai.call(k.ctx, "stonecut", args("item", "cobblestone_stairs", "input", "cobblestone", "count", 70)), 40);
 		System.out.println("[stonecut] stairs: " + stairs);
 		check(stairs.contains("owner=other") && stairs.contains("result=cobblestone_stairs:70") && stairs.contains("consumed=cobblestone:70"),
 			"應用朋友的切石機分批切 70 個樓梯：" + stairs);
@@ -1565,7 +1565,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		try {
 			var started = k.ai.call(k.ctx, "stonecut", args("x", cutter.getX(), "y", cutter.getY(), "z", cutter.getZ(),
 				"item", "stone_brick_slab", "input", "stone", "count", 8));
-			String output = finishTask(k, 30, started);
+			String output = untilDone(k, started, 30);
 			check(output.contains("result=stone_brick_slab:2") && output.contains("consumed=stone:1") && output.contains("stopped=inventory_full"),
 				"只做完整的一份半磚：" + output);
 			k.ctx.waitTicks(5);
@@ -1627,7 +1627,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		var at = args("x", sign.getX(), "y", sign.getY(), "z", sign.getZ());
 		var front = at.deepCopy();
 		front.addProperty("text", "§cMing's base\nIron mine is to the left");
-		String wroteFront = finishTask(k, 20, k.ai.call(k.ctx, "write_sign", front));
+		String wroteFront = untilDone(k, k.ai.call(k.ctx, "write_sign", front), 20);
 		System.out.println("[write_sign] front: " + wroteFront);
 		check(wroteFront.contains("side=front") && wroteFront.contains("lines=3") && wroteFront.contains("wrapped=true"),
 			"正面應寫 3 行(第二行太寬折成兩行)：" + wroteFront);
@@ -1638,7 +1638,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		var back = at.deepCopy();
 		back.addProperty("text", "Welcome");
 		back.addProperty("side", "back");
-		String wroteBack = finishTask(k, 30, k.ai.call(k.ctx, "write_sign", back));
+		String wroteBack = untilDone(k, k.ai.call(k.ctx, "write_sign", back), 30);
 		System.out.println("[write_sign] back: " + wroteBack);
 		check(wroteBack.contains("side=back") && signLine(k, sign, SignTextSlot.BACK, 0).equals("Welcome")
 			&& signLine(k, sign, SignTextSlot.FRONT, 0).equals("Ming's base"), "應繞到背面寫背面，正面不變：" + wroteBack);
@@ -1668,10 +1668,10 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.expectError(k.ai.call(k.ctx, "write_book", args("text", "x", "title", "a title that is too long")),
 			"INVALID_ARGUMENT", "書名超過 15 字");
 
-		String draft = finishTask(k, 15, k.ai.call(k.ctx, "write_book", args("text", "Day 1\nFound iron.\n---\nDay 2")));
+		String draft = untilDone(k, k.ai.call(k.ctx, "write_book", args("text", "Day 1\nFound iron.\n---\nDay 2")), 15);
 		System.out.println("[write_book] draft: " + draft);
 		check(draft.contains("item=writable_book") && draft.contains("pages=2"), "書與羽毛筆應寫成兩頁：" + draft);
-		String signed = finishTask(k, 15, k.ai.call(k.ctx, "write_book", args("text", "Day 3", "title", "Diary", "append", true)));
+		String signed = untilDone(k, k.ai.call(k.ctx, "write_book", args("text", "Day 3", "title", "Diary", "append", true)), 15);
 		System.out.println("[write_book] signed: " + signed);
 		check(signed.contains("item=written_book") && signed.contains("pages=3") && signed.contains("signed=true"), "應接著寫並署名：" + signed);
 		k.ctx.waitTicks(5);
@@ -1713,7 +1713,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.setBlock(fur, Blocks.FURNACE.defaultBlockState());
 		k.give("minecraft:oak_log", 6);
 		k.ctx.waitTicks(4);
-		String charcoal = finishTask(k, 25, k.ai.call(k.ctx, "smelt", args("item", "charcoal", "count", 2)));
+		String charcoal = untilDone(k, k.ai.call(k.ctx, "smelt", args("item", "charcoal", "count", 2)), 25);
 		check(charcoal.contains("placed=oak_log:2") && charcoal.contains("fuel=oak_log:2"),
 			"只帶原木燒木炭應自動以剩餘原木為燃料：" + charcoal);
 		check(furnaceSlot(k, fur, 0).getCount() + furnaceSlot(k, fur, 2).getCount() == 2, "熔爐裡應有 2 個原木在燒");
@@ -1737,7 +1737,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("minecraft:raw_iron", 24);
 		k.give("minecraft:coal", 3);
 		k.ctx.waitTicks(4);
-		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 24, "fuel", "coal")));
+		String done = untilDone(k, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 24, "fuel", "coal")), 40);
 		check(done.contains("placed=raw_iron:24") && done.contains("furnaces=3") && done.contains("fuel=coal:3"),
 			"24 個粗鐵應分到三座熔爐：" + done);
 		for (BlockPos p : furnaces) {
@@ -1773,7 +1773,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("minecraft:raw_iron", 16);
 		k.give("minecraft:coal", 2);
 		k.ctx.waitTicks(4);
-		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 16, "fuel", "coal")));
+		String done = untilDone(k, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 16, "fuel", "coal")), 40);
 		check(done.contains("placed=raw_iron:16") && done.contains("furnaces=2") && done.contains("collected=iron_ingot:3"),
 			"應用自己的和空的那座，並先收走自己的成品：" + done);
 		check(done.contains(Fmt.pos(othersInput) + " input") && done.contains(Fmt.pos(othersOutput) + " output"),
@@ -1805,7 +1805,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.give("minecraft:raw_iron", 6);
 		k.give("minecraft:oak_planks", 4);
 		k.ctx.waitTicks(4);
-		String done = finishTask(k, 40, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 6, "fuel", "oak_planks")));
+		String done = untilDone(k, k.ai.call(k.ctx, "smelt", args("item", "raw_iron", "count", 6, "fuel", "oak_planks")), 40);
 		check(done.contains("placed=raw_iron:6") && done.contains("furnaces=2") && done.contains("fuel=oak_planks:4"),
 			"6 個粗鐵應以 3 個一批分到兩座高爐：" + done);
 		k.cmd("tp @p " + TestKit.pos(c.south(8)));
@@ -1865,7 +1865,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(countPotion(k, Potions.WATER) == 3, "應裝好 3 瓶水，實際 " + countPotion(k, Potions.WATER));
 
 		// 第一步：背包裡的釀造台放下來，補烈焰粉，水瓶 + 地獄疙瘩 → 粗製藥水
-		String awkward = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart")));
+		String awkward = untilDone(k, k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart")), 60);
 		check(awkward.contains("place_stand=true") && awkward.contains("expect=potion[awkward]"),
 			"第一次 brew 應從背包放台並預告粗製藥水：" + awkward);
 		check(awkward.contains("placed_stand=") && awkward.contains("brewed=") && awkward.contains("awkward"),
@@ -1881,7 +1881,7 @@ public class ItemGameTest implements FabricClientGameTest {
 		check(stand != null, "附近應有放好的釀造台");
 
 		// 第二步：自動找到剛才放的空台，粗製藥水 + 熔岩球 → 抗火藥水
-		String fire = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("ingredient", "magma_cream", "match", "awkward")));
+		String fire = untilDone(k, k.ai.call(k.ctx, "brew", args("ingredient", "magma_cream", "match", "awkward")), 60);
 		check(fire.contains("stand=" + stand.getX() + "," + stand.getY() + "," + stand.getZ()) && fire.contains("fire_resistance"),
 			"第二次 brew 應用同一座台釀出抗火藥水：" + fire);
 		check(countPotion(k, Potions.FIRE_RESISTANCE) == 3, "背包應有 3 瓶抗火藥水，實際 " + countPotion(k, Potions.FIRE_RESISTANCE) + "：" + fire);
@@ -1890,7 +1890,7 @@ public class ItemGameTest implements FabricClientGameTest {
 			"烈焰粉、地獄疙瘩與熔岩球都應用掉");
 
 		// 內部狀態：瓶子格空、燃料剩 18 次(一份烈焰粉 20 次，釀了 2 次)、沒在釀
-		String list = finishTask(k, 60, k.ai.call(k.ctx, "brew", args("action", "list")));
+		String list = untilDone(k, k.ai.call(k.ctx, "brew", args("action", "list")), 60);
 		check(list.contains("bottles=none,none,none") && list.contains("fuel=18") && list.contains("brewing=false"),
 			"list 應回報空瓶子格、剩餘燃料與沒在釀：" + list);
 
@@ -1906,8 +1906,8 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 		var busy = k.ai.call(k.ctx, "brew", args("ingredient", "nether_wart"));
 		k.expectError(busy, "NO_STATION", "唯一的台上有瓶子且背包沒有台");
-		String take = finishTask(k, 60, k.ai.call(k.ctx, "brew",
-			args("action", "take", "x", stand.getX(), "y", stand.getY(), "z", stand.getZ())));
+		String take = untilDone(k, k.ai.call(k.ctx, "brew",
+			args("action", "take", "x", stand.getX(), "y", stand.getY(), "z", stand.getZ())), 60);
 		check(take.contains("took=") && take.contains("potion=water") && take.contains("bottles=none,none,none"),
 			"take 應取出台上的水瓶：" + take);
 		check(countPotion(k, Potions.WATER) == 2, "背包應有 2 瓶水，實際 " + countPotion(k, Potions.WATER));

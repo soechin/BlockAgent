@@ -182,7 +182,7 @@ public final class TestKit {
 		static void suspend() {
 			if (activeSp == null) return;
 			try {
-				if (activeKit != null) activeKit.removeSpawnedFriends();
+				if (activeKit != null) activeKit.removeSpawnedFriends(0);
 				activeSp.close();
 			} catch (Exception e) {
 				System.out.println("[warn] 暫存關閉共享世界失敗：" + e);
@@ -197,7 +197,7 @@ public final class TestKit {
 			if (kind == null) return;
 			if (activeKind == kind && activeSp != null) {
 				try {
-					if (activeKit != null) activeKit.removeSpawnedFriends();
+					if (activeKit != null) activeKit.removeSpawnedFriends(0);
 					activeSp.close();
 				} catch (Exception e) {
 					System.out.println("[warn] 淘汰關閉共享世界失敗：" + e);
@@ -233,7 +233,7 @@ public final class TestKit {
 		ctx.runOnClient(mc -> agent().resetInWorld());
 		ctx.setScreen(() -> null);
 		ctx.waitTicks(2);
-		removeSpawnedFriends();
+		removeSpawnedFriends(0);
 		cmd("kill @e[type=!minecraft:player]");
 		boolean inOverworld = ctx.computeOnClient(mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD);
 		BlockPos target = spawn != null ? spawn : new BlockPos(0, 64, 0);
@@ -276,10 +276,16 @@ public final class TestKit {
 		ctx.waitTicks(1);
 	}
 
-	private void removeSpawnedFriends() {
-		if (spawnedFriends.isEmpty()) return;
-		List<FakePlayer> list = new ArrayList<>(spawnedFriends);
-		spawnedFriends.clear();
+	int spawnedFriendCount() {
+		return spawnedFriends.size();
+	}
+
+	/** 只留下最早生出的 keep 個假玩家朋友，其他的移出世界。 */
+	void removeSpawnedFriends(int keep) {
+		if (spawnedFriends.size() <= keep) return;
+		List<FakePlayer> extra = spawnedFriends.subList(keep, spawnedFriends.size());
+		List<FakePlayer> list = new ArrayList<>(extra);
+		extra.clear();
 		onServer(s -> {
 			List<UUID> uuids = new ArrayList<>();
 			int[] ids = new int[list.size()];
@@ -518,6 +524,8 @@ public final class TestKit {
 		/**
 		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才取得或建立世界；
 		 * 情境失敗後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受失敗留下的狀態影響。
+		 * 通過的情境留下的狀態，在下一個情境開始前(或場地結束時)恢復到場地設定完的樣子；
+		 * 用 {@link #continues} 登記的情境接著上一個情境的狀態做，開始前不恢復。
 		 */
 		public final class Arena implements AutoCloseable {
 			private final PoolKind poolKind;
@@ -530,6 +538,10 @@ public final class TestKit {
 			private TestSingleplayerContext sp;
 			private TestKit k;
 			private BlockPos c;
+			/** 場地設定完的狀態：通過的情境留下的東西恢復到這裡(失敗的情境整個世界淘汰，不必恢復)。 */
+			private CaseState state;
+			/** 通過了、留下的狀態還沒恢復的情境；沒有是 null。 */
+			private String unclosed;
 
 			Arena(PoolKind poolKind, WorldFactory world, Setup setup, boolean optIn) {
 				this.poolKind = poolKind;
@@ -551,6 +563,18 @@ public final class TestKit {
 			}
 
 			public void test(String caseName, Case body) {
+				run(caseName, body, false);
+			}
+
+			/**
+			 * 接著上一個情境的狀態做的情境：開始前不恢復上一個情境留下的狀態。單獨點名或上一個情境失敗(換了新世界)時，
+			 * 它要自己把前面的步驟補做完。
+			 */
+			public void continues(String caseName, Case body) {
+				run(caseName, body, true);
+			}
+
+			private void run(String caseName, Case body, boolean continues) {
 				if (skipped || !runCase(caseName)) return;
 				if (optIn && !optedIn()) {
 					if (!optInNoted) System.out.println("[skip] " + name + " 的耗時情境(加 -PtestOnly=" + name + "、-PtestCase=... 或 -PcombatTest=true 才跑)");
@@ -566,6 +590,10 @@ public final class TestKit {
 					CaseTimer timer = new CaseTimer();
 					try {
 						if (fresh && i > 1) discardWorld();
+						if (unclosed != null && !(continues && i == 1)) {
+							closeUnclosed();
+							timer.lap(CaseTimer.Part.CLOSE);
+						}
 						if (k == null) {
 							if (poolKind != null) {
 								k = WorldPool.acquire(ctx, poolKind);
@@ -577,6 +605,7 @@ public final class TestKit {
 							}
 							timer.lap(CaseTimer.Part.WORLD);
 							c = setup.open(k);
+							state = CaseState.take(k);
 							timer.lap(CaseTimer.Part.SETUP);
 						}
 						timer.startBody(k);
@@ -585,6 +614,7 @@ public final class TestKit {
 						NavBaseline.endCase(caseName, k, true, null);
 						timer.endBody(k);
 						if (after != null) after.run(k, c);
+						unclosed = tag;
 						passed++;
 						System.out.println("[pass] " + tag);
 						timer.lap(CaseTimer.Part.AFTER);
@@ -602,7 +632,20 @@ public final class TestKit {
 				}
 			}
 
+			/** 恢復上一個通過的情境留下的狀態；恢復不了就記成那個情境失敗，淘汰世界。 */
+			private void closeUnclosed() {
+				String tag = unclosed;
+				unclosed = null;
+				try {
+					state.restore(k, tag);
+				} catch (AssertionError | Exception e) {
+					fail(tag, new AssertionError("恢復情境留下的狀態失敗：" + e, e));
+					discardWorld();
+				}
+			}
+
 			private void discardWorld() {
+				unclosed = null;
 				if (poolKind != null) {
 					WorldPool.evict(poolKind);
 					sp = null;
@@ -615,7 +658,7 @@ public final class TestKit {
 			private void closeDedicated() {
 				if (sp == null) return;
 				try {
-					if (k != null) k.removeSpawnedFriends();
+					if (k != null) k.removeSpawnedFriends(0);
 					sp.close();
 				} catch (Exception e) {
 					System.out.println("[warn] 關閉世界失敗：" + e);
@@ -626,6 +669,8 @@ public final class TestKit {
 
 			@Override
 			public void close() {
+				if (unclosed != null && k != null) closeUnclosed();
+				if (k == null) return;
 				if (poolKind != null) {
 					if (k != null && k.agent().session.state() == Session.State.ENDED) {
 						WorldPool.evict(poolKind);
@@ -639,25 +684,29 @@ public final class TestKit {
 		}
 	}
 
-	/** 背景任務還在跑(WAIT task_running)時，再等到 task_done。 */
-	public static String finishTask(TestKit k, int maxSec, McpTestClient.Result r) {
-		check(r.ok(), "任務啟動失敗：" + r.text());
-		if (r.text().contains("WAIT task_running")) {
-			return r.text() + "\n" + k.eventsUntil("task_done:", maxSec);
-		}
-		return r.text();
-	}
+	private static final java.util.regex.Pattern RUNNING_TASK_ID =
+		java.util.regex.Pattern.compile("WAIT task_running[^\\n]*?\\btask_id=(\\d+)");
 
-	/** 任務開始後一直讀事件到結束(task_done 或 task_failed)，回傳全部文字。 */
+	/**
+	 * 任務開始後一直讀事件，直到這個任務結案(task_done、task_failed 或 task_cancelled)，回傳全部文字。
+	 * 只認回覆裡 {@code WAIT task_running} 那個 task_id 的結案：同一批事件可能夾著前一個任務的結案。
+	 */
 	public static String untilDone(TestKit k, McpTestClient.Result r, int maxSec) {
 		check(r.ok(), "任務啟動失敗：" + r.text());
 		StringBuilder all = new StringBuilder(r.text());
-		if (!r.text().contains("WAIT task_running")) return all.toString();
+		var running = RUNNING_TASK_ID.matcher(r.text());
+		if (!running.find()) return all.toString();
+		var concluded = conclusionOf(Long.parseLong(running.group(1)));
 		long deadline = System.currentTimeMillis() + maxSec * 1000L;
-		while (System.currentTimeMillis() < deadline && all.indexOf("task_done:") < 0 && all.indexOf("task_failed:") < 0) {
+		while (System.currentTimeMillis() < deadline && !concluded.matcher(all).find()) {
 			all.append('\n').append(k.ai.call(k.ctx, "wait_events", McpTestClient.args("max_wait_sec", 2)).text());
 		}
 		return all.toString();
+	}
+
+	/** 某個任務的結案事件：{@code [PROMPT] task_done: … task_id=N …}(task_id 由 TaskRunner.recordResult 接在同一行)。 */
+	private static java.util.regex.Pattern conclusionOf(long taskId) {
+		return java.util.regex.Pattern.compile("\\btask_(?:done|failed|cancelled): [^\\n]*\\btask_id=" + taskId + "(?!\\d)");
 	}
 
 	public static com.google.gson.JsonObject gotoArgs(BlockPos pos, int waitSeconds) {
