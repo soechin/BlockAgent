@@ -654,10 +654,13 @@ public class ReflexGameTest implements FabricClientGameTest {
 		}
 		double closestToEncounter = Double.MAX_VALUE;
 		double closestToLiveShooter = Double.MAX_VALUE;
+		// 每秒一筆：人在哪、離家幾格、反射、每隻骷髏在哪與牠的目標(分辨骷髏有沒有跟上、是不是擋在回家的路上)
+		StringBuilder trail = new StringBuilder();
 		for (int t = 0; t < 20 * 30 && k.agent().tasks.hasActiveTask(); t++) {
 			BlockPos at = k.myPos();
 			closestToEncounter = Math.min(closestToEncounter, Math.sqrt(Math.min(at.distSqr(west), at.distSqr(east))));
 			closestToLiveShooter = Math.min(closestToLiveShooter, nearestGroupMob(k));
+			if (t % 20 == 0) trail.append(" | t=").append(t / 20).append("s ").append(pursuitSnapshot(k, home));
 			k.ctx.waitTick();
 		}
 		String log = since(k, mark);
@@ -668,11 +671,31 @@ public class ReflexGameTest implements FabricClientGameTest {
 			+ k.myPos().toShortString() + " arrived=" + arrived + " starts=" + starts + " replans=" + replans
 			+ " closestToEncounter=" + closestToEncounter + " closestToLiveShooter=" + closestToLiveShooter
 			+ " | " + summaries(log));
-		check(alive(k) && arrived, "應保有原目標並成功回家：" + log);
+		System.out.println("[resume_home] trail behavior=" + behavior + trail);
+		check(alive(k) && arrived, "應保有原目標並成功回家(每秒位置見 [resume_home] trail)：" + log);
 		if (behavior != ShooterBehavior.PURSUE) check(starts == 1, "射手不追時，脫身後回家路上不該再觸發自衛：" + log);
 		k.ai.call(k.ctx, "stop");
 		k.ctx.runOnClient(mc -> k.agent().danger.clear());
 		k.difficulty("easy");
+	}
+
+	/** 回家途中的一筆位置：人、離家幾格、血量、正在跑的反射，與每隻骷髏的位置和牠打的對象。 */
+	private static String pursuitSnapshot(TestKit k, BlockPos home) {
+		String me = k.ctx.computeOnClient(mc -> {
+			var reflex = k.agent().reflexes.active();
+			BlockPos p = mc.player.blockPosition();
+			return "me=" + p.toShortString() + " home_dist=" + Math.round(Math.sqrt(p.distSqr(home))) + " hp=" + Math.round(mc.player.getHealth())
+				+ " reflex=" + (reflex == null ? "none" : reflex.id());
+		});
+		String skeletons = k.server.computeOnServer(server -> {
+			StringBuilder out = new StringBuilder();
+			for (var mob : server.overworld().getEntities(EntityTypes.SKELETON, net.minecraft.world.entity.Entity::isAlive)) {
+				var target = mob.getTarget();
+				out.append(" skeleton=").append(mob.blockPosition().toShortString()).append(" target=").append(target == null ? "none" : target.getName().getString());
+			}
+			return out.toString();
+		});
+		return me + skeletons;
 	}
 
 	/**
