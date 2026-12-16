@@ -142,7 +142,7 @@ def run(cases, rate, directory, defer=False, clients=1):
         out.close()
         result = Results(log)
         if result.failed or result.errors:
-            keep_actions(shard, directory / f"actions-{log.stem}")
+            keep_records(shard, directory, log.stem)
         delayed.update(re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace")))
         idle = clients > 1 and not result.started and result.complete and not code
         errors = [] if idle else result.errors.copy()
@@ -158,11 +158,16 @@ def run(cases, rate, directory, defer=False, clients=1):
     return record, sorted(delayed)
 
 
-def keep_actions(shard, target):
-    """Copy the game's action logs next to the run's log: after a later game run only that run's logs are left there."""
-    source = ROOT / "build" / "run" / ("clientGameTest" if shard is None else f"clientGameTest-{shard.split('/')[0]}") / "blockagent" / "logs"
-    if source.is_dir():
-        shutil.copytree(source, target, dirs_exist_ok=True)
+# Game folder to copy -> name prefix next to the run's log.
+KEPT_RECORDS = {"logs": "actions", "nav-dumps": "nav-dumps"}
+
+
+def keep_records(shard, directory, stem):
+    """Copy the game's action logs and failed-search dumps next to the run's log: a later game run replaces them."""
+    game = ROOT / "build" / "run" / ("clientGameTest" if shard is None else f"clientGameTest-{shard.split('/')[0]}") / "blockagent"
+    for folder, prefix in KEPT_RECORDS.items():
+        if (game / folder).is_dir():
+            shutil.copytree(game / folder, directory / f"{prefix}-{stem}", dirs_exist_ok=True)
 
 
 def rounds(cases, directory, clients=1):
@@ -189,6 +194,24 @@ def known_flaky():
         for name in re.findall(r"`(?:\w+/)?(\w+)`", cells[0]):
             known.setdefault(name, []).extend(marks)
     return known
+
+
+LAST_FAILED = "最後失敗"
+
+
+def stamp_last_failed(text, failed, day):
+    """Write `day` into the last-failed column of every table row naming a case in `failed`; other rows stay as they are."""
+    lines = text.split("\n")
+    column = None
+    for i, line in enumerate(lines):
+        cells = line.split(" | ")
+        if line.startswith("| ") and LAST_FAILED in cells:
+            column = cells.index(LAST_FAILED)
+        elif column is not None and line.startswith("| `") and line.endswith(" |"):
+            if set(re.findall(r"`(?:\w+/)?(\w+)`", cells[0])) & set(failed):
+                cells[column] = day
+                lines[i] = " | ".join(cells)
+    return "\n".join(lines)
 
 
 def verdicts(first, retry, known):
@@ -256,6 +279,9 @@ def main():
     failed = sorted({n for r in runs for n in r["failed"]})
     retry = rounds(failed, directory / "retry") if failed and not stuck else []
     found = verdicts(runs, retry, known_flaky())
+    if found:
+        table = FLAKY_TABLE.read_text(encoding="utf-8")
+        FLAKY_TABLE.write_text(stamp_last_failed(table, found, time.strftime("%Y-%m-%d")), encoding="utf-8")
     history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs, retry=retry, verdicts=found))
     report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
     (directory / "report.json").write_text(report)

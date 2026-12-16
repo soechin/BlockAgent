@@ -245,21 +245,38 @@ class VerifyTest(unittest.TestCase):
         first[0]["failed"]["livestock_shear_5x5"] = ["java.lang.AssertionError: 不該有羊跑掉或漏撿：escaped=1"]
         self.assertEqual("known_flaky", verify["verdicts"](first, passed, verify["known_flaky"]())["livestock_shear_5x5"]["kind"])
 
-    def test_action_logs_are_kept_from_each_game_directory(self):
-        keep = verify["keep_actions"]
+    def test_failed_cases_stamp_the_last_failed_column_of_their_rows(self):
+        table = "\n".join([
+            "| 情境 | 症狀 | 下一步 | 最後失敗 | 失敗訊息特徵 |",
+            "|---|---|---|---|---|",
+            "| `FooGameTest/alpha`、`alpha_far` | x | y | 2026-12-01 | `boom` |",
+            "| `FooGameTest/beta` | x | y | 2026-12-01 | `bang` |",
+            ""])
+        stamped = verify["stamp_last_failed"](table, {"alpha_far": {}, "gamma": {}}, "2026-12-16")
+        self.assertIn("| `FooGameTest/alpha`、`alpha_far` | x | y | 2026-12-16 | `boom` |", stamped)
+        self.assertIn("| `FooGameTest/beta` | x | y | 2026-12-01 | `bang` |", stamped)
+        self.assertEqual(table, verify["stamp_last_failed"](table, {}, "2026-12-16"))
+
+    def test_records_are_kept_from_each_game_directory(self):
+        keep = verify["keep_records"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for game in ("clientGameTest", "clientGameTest-1"):
                 logs = root / "build" / "run" / game / "blockagent" / "logs" / "sp-New_World"
                 logs.mkdir(parents=True)
                 (logs / "run.jsonl").write_text(game)
+            dumps = root / "build" / "run" / "clientGameTest" / "blockagent" / "nav-dumps"
+            dumps.mkdir()
+            (dumps / "trip-1-no_path.search.json").write_text("{}")
             out = root / "build" / "verify" / "1"
             with patch.dict(keep.__globals__, ROOT=root):
-                keep(None, out / "actions-200")
-                keep("1/2", out / "actions-200-1")
-                keep("0/2", out / "actions-200-0")
+                keep(None, out, "200")
+                keep("1/2", out, "200-1")
+                keep("0/2", out, "200-0")
             self.assertEqual("clientGameTest", (out / "actions-200" / "sp-New_World" / "run.jsonl").read_text())
+            self.assertTrue((out / "nav-dumps-200" / "trip-1-no_path.search.json").exists())
             self.assertEqual("clientGameTest-1", (out / "actions-200-1" / "sp-New_World" / "run.jsonl").read_text())
+            self.assertFalse((out / "nav-dumps-200-1").exists(), "沒有傾印的遊戲目錄不建資料夾")
             self.assertFalse((out / "actions-200-0").exists())
 
     def test_staged_untracked_and_deleted(self):
