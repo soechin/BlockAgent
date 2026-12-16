@@ -157,7 +157,9 @@ public final class DragonTask extends Task {
 		if (portal.isEmpty() && killed.ticks() < PORTAL_WAIT_TICKS) return Outcome.PENDING;
 		BlockPos exit = portal.isEmpty() ? center : portal.getFirst();
 		BlockPos gateway = gateway(mc, center);
-		outcome = "killed=true exit_portal=" + Fmt.pos(exit) + (gateway == null ? "" : " gateway=" + Fmt.pos(gateway)) + " " + fight.summary()
+		// 等不到出口門亮起來時報的是主島中心，不是看到的門：標出來，免得接著在那裡找門找不到時看不出原因
+		outcome = "killed=true exit_portal=" + Fmt.pos(exit) + " exit_source=" + (portal.isEmpty() ? "center_fallback" : "block")
+			+ " portal_wait_ticks=" + killed.ticks() + (gateway == null ? "" : " gateway=" + Fmt.pos(gateway)) + " " + fight.summary()
 			+ " hint=\"portal action=enter at the exit portal to return to the overworld (your spawn point)\"";
 		return Outcome.OK;
 	}
