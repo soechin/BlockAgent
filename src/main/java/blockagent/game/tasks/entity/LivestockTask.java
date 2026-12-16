@@ -115,6 +115,8 @@ public final class LivestockTask extends Task {
 	private final boolean startedInside;
 	/** 開工時圍欄裡所有動物的 ID(算逃出去幾隻)。 */
 	private final Set<Integer> animalsAtStart;
+	/** 已經記過跑出圍欄的動物(每隻只記第一次)。 */
+	private final Set<Integer> reportedLeaving = new HashSet<>();
 	/** 從柵欄門進出(圍欄沒有門時為 null：只會發生在開工時已經在裡面)。 */
 	private final PenDoor door;
 
@@ -258,7 +260,30 @@ public final class LivestockTask extends Task {
 			Steps.loop(this::nextAnimal),
 			Steps.run(_ -> workDone = true)));
 		Step all = Steps.seq(work, Steps.defer(this::leave), Steps.defer(() -> Steps.result(conclude(Minecraft.getInstance()))));
-		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), all);
+		Step watched = Steps.during(all, Wait.until(m -> {
+			noteAnimalsLeaving(m);
+			return false;
+		}));
+		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), watched);
+	}
+
+	/**
+	 * 開工時在圍欄裡的動物(沒被宰掉的)第一次出現在圍欄外時記下來：牠在哪、當時在哪個階段、人在哪、門開著沒有，
+	 * 分辨是進欄、做事還是出欄時跑掉的。結果照舊在結案時算 {@code escaped=}。
+	 */
+	private void noteAnimalsLeaving(Minecraft mc) {
+		if (pen == null || mc.player == null) return;
+		Set<Integer> inside = null;
+		for (int id : animalsAtStart) {
+			if (killed.contains(id) || reportedLeaving.contains(id)) continue;
+			if (inside == null) inside = animalsInside(mc, pen);
+			Entity a = level.getEntity(id);
+			if (inside.contains(id) || a == null || !a.isAlive()) continue;
+			reportedLeaving.add(id);
+			kit.log.log(blockagent.game.ActionLog.Source.ai, "animal_left_pen", "id=" + id + " type=" + typeId(a).replace("minecraft:", "")
+				+ " baby=" + (a instanceof net.minecraft.world.entity.LivingEntity l && l.isBaby()) + " pos=" + blockagent.game.Fmt.pos(a.position()) + " phase=" + state
+				+ " player=" + blockagent.game.Fmt.pos(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, pen.gate()));
+		}
 	}
 
 	@Override

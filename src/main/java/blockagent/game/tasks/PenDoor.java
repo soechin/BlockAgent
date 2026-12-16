@@ -112,14 +112,33 @@ public final class PenDoor {
 	 * 門關不上不算失敗，記在 {@link #leftOpen}。每一步都看當下的位置與門的開關決定，被打斷後重做一次會接著做完。
 	 */
 	public Step cross(boolean in) {
-		Step through = Steps.seq(Steps.run(_ -> leftOpen = false), Steps.defer(() -> in ? null : clearDoorway()), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
+		Step through = Steps.seq(Steps.run(mc -> {
+			leftOpen = false;
+			logDoor(mc, in, "start");
+		}), Steps.defer(() -> in ? null : clearDoorway()), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
 			task.walk().halt();
 			task.markProgress();
-		}), close(in), Steps.run(_ -> task.markProgress()));
+		}), close(in), Steps.run(mc -> {
+			task.markProgress();
+			logDoor(mc, in, "end");
+		}));
 		return Steps.during(through, mc -> {
 			hooks.beforeGate(mc);
 			return Outcome.PENDING;
 		});
+	}
+
+	/** 穿門開始與結束時記下人、門與門口附近的動物(查動物是不是趁穿門時跑出去)。 */
+	private void logDoor(Minecraft mc, boolean in, String phase) {
+		BlockPos g = pen.gate();
+		StringBuilder near = new StringBuilder();
+		for (Animal a : Sense.now(mc).in(Animal.class, new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS), Animal::isAlive)) {
+			if (!near.isEmpty()) near.append(';');
+			near.append(a.getId()).append(':').append(Fmt.pos(a.position())).append(':').append(contains(a.blockPosition()) ? "inside" : "outside");
+		}
+		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_door", blockagent.game.ActionLog.Ids.task(task.id()),
+			"phase=" + phase + " dir=" + (in ? "in" : "out") + " player=" + Fmt.pos(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, g)
+				+ (phase.equals("end") ? " left_open=" + leftOpen : "") + " animals_near_gate=" + (near.isEmpty() ? "none" : near));
 	}
 
 	// ---- 擠開門口 ----
@@ -144,6 +163,8 @@ public final class PenDoor {
 			if (s == null) return null;
 			tries[0]++;
 			BlockPos from = new BlockPos(s.from().x(), s.from().y(), s.from().z()), to = new BlockPos(s.to().x(), s.to().y(), s.to().z());
+			task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_shove", blockagent.game.ActionLog.Ids.task(task.id()),
+				"try=" + tries[0] + " from=" + Fmt.pos(from) + " to=" + Fmt.pos(to));
 			Step walk = Steps.seq(WalkTo.onto(task, from, m -> m.player.blockPosition().equals(from), _ -> Outcome.OK),
 				WalkTo.onto(task, to, m -> m.player.blockPosition().equals(to), _ -> Outcome.OK));
 			return Steps.seq(Steps.within(SHOVE_MAX_TICKS, walk, _ -> Outcome.OK), Steps.run(_ -> {
