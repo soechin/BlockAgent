@@ -134,10 +134,10 @@ public final class PenDoor {
 		StringBuilder near = new StringBuilder();
 		for (Animal a : Sense.now(mc).in(Animal.class, new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS), Animal::isAlive)) {
 			if (!near.isEmpty()) near.append(';');
-			near.append(a.getId()).append(':').append(Fmt.pos(a.position())).append(':').append(contains(a.blockPosition()) ? "inside" : "outside");
+			near.append(a.getId()).append(':').append(Fmt.exact(a.position())).append(':').append(contains(a.blockPosition()) ? "inside" : "outside");
 		}
 		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_door", blockagent.game.ActionLog.Ids.task(task.id()),
-			"phase=" + phase + " dir=" + (in ? "in" : "out") + " player=" + Fmt.pos(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, g)
+			"phase=" + phase + " dir=" + (in ? "in" : "out") + " player=" + Fmt.exact(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, g)
 				+ (phase.equals("end") ? " left_open=" + leftOpen : "") + " animals_near_gate=" + (near.isEmpty() ? "none" : near));
 	}
 

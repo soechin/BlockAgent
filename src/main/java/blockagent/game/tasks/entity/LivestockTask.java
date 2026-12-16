@@ -117,6 +117,8 @@ public final class LivestockTask extends Task {
 	private final Set<Integer> animalsAtStart;
 	/** 已經記過跑出圍欄的動物(每隻只記第一次)。 */
 	private final Set<Integer> reportedLeaving = new HashSet<>();
+	/** 上一個 tick 看到的柵欄門開關(還沒看過是 null)，門被打開或關上時記一筆。 */
+	private Boolean gateWasOpen;
 	/** 從柵欄門進出(圍欄沒有門時為 null：只會發生在開工時已經在裡面)。 */
 	private final PenDoor door;
 
@@ -262,14 +264,15 @@ public final class LivestockTask extends Task {
 		Step all = Steps.seq(work, Steps.defer(this::leave), Steps.defer(() -> Steps.result(conclude(Minecraft.getInstance()))));
 		Step watched = Steps.during(all, Wait.until(m -> {
 			noteAnimalsLeaving(m);
+			noteGateChange(m);
 			return false;
 		}));
 		return Steps.guard(m -> m.level == level ? Outcome.OK : Outcome.changed(ErrorCode.INTERRUPTED, "dimension changed"), watched);
 	}
 
 	/**
-	 * 開工時在圍欄裡的動物(沒被宰掉的)第一次出現在圍欄外時記下來：牠在哪、當時在哪個階段、人在哪、門開著沒有，
-	 * 分辨是進欄、做事還是出欄時跑掉的。結果照舊在結案時算 {@code escaped=}。
+	 * 開工時在圍欄裡的動物(沒被宰掉的)第一次出現在圍欄外時記下來：牠在哪(精確座標，看得出在門板哪一側)、當時在哪個階段、
+	 * 人在哪、門開著沒有(沒門的圍欄不記)，分辨是進欄、做事還是出欄時跑掉的。結果照舊在結案時算 {@code escaped=}。
 	 */
 	private void noteAnimalsLeaving(Minecraft mc) {
 		if (pen == null || mc.player == null) return;
@@ -281,9 +284,20 @@ public final class LivestockTask extends Task {
 			if (inside.contains(id) || a == null || !a.isAlive()) continue;
 			reportedLeaving.add(id);
 			kit.log.log(blockagent.game.ActionLog.Source.ai, "animal_left_pen", "id=" + id + " type=" + typeId(a).replace("minecraft:", "")
-				+ " baby=" + (a instanceof net.minecraft.world.entity.LivingEntity l && l.isBaby()) + " pos=" + blockagent.game.Fmt.pos(a.position()) + " phase=" + state
-				+ " player=" + blockagent.game.Fmt.pos(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, pen.gate()));
+				+ " baby=" + (a instanceof net.minecraft.world.entity.LivingEntity l && l.isBaby()) + " pos=" + blockagent.game.Fmt.exact(a.position()) + " phase=" + state
+				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + (pen.gate() == null ? "" : " gate_open=" + PenGate.isOpen(level, pen.gate())));
 		}
+	}
+
+	/** 柵欄門被打開或關上時記下當時的階段與人的精確位置，查是誰在什麼時候開了門。沒門的圍欄不記。 */
+	private void noteGateChange(Minecraft mc) {
+		if (pen == null || pen.gate() == null || mc.player == null) return;
+		boolean open = PenGate.isOpen(level, pen.gate());
+		if (gateWasOpen != null && gateWasOpen != open) {
+			kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_gate_changed", "open=" + open + " phase=" + state
+				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + " nav=" + blockagent.game.Fmt.pos(kit.nav.feet()));
+		}
+		gateWasOpen = open;
 	}
 
 	@Override

@@ -37,6 +37,11 @@ public final class Fmt {
 		return pos(BlockPos.containing(v));
 	}
 
+	/** 小數兩位的精確座標：同一格裡站在哪一側(例如柵欄門板的哪一邊)要看這個。 */
+	public static String exact(Vec3 v) {
+		return String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", v.x, v.y, v.z);
+	}
+
 	/** 水平方向的八方位，1 格內是 here。 */
 	public static String compass(Vec3 from, Vec3 to) {
 		double dx = to.x - from.x, dz = to.z - from.z;
