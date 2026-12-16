@@ -21,9 +21,9 @@ class FarmTaskTest {
 				var sow = FarmTask.seedFarmland(() -> dry && !actions.isEmpty(), Steps.run(_ -> actions.append("hoe ")), () -> _ -> {
 					actions.append("seed ");
 					return result;
-				});
+				}, _ -> actions.append("logged "));
 				org.junit.jupiter.api.Assertions.assertEquals(result, sow.tick(null));
-				org.junit.jupiter.api.Assertions.assertEquals(dry && result == rejected ? "seed hoe seed " : "seed ", actions.toString());
+				org.junit.jupiter.api.Assertions.assertEquals(result != rejected ? "seed " : dry ? "seed logged hoe seed " : "seed logged ", actions.toString());
 			}
 		}
 	}

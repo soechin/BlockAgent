@@ -83,6 +83,21 @@ public abstract class ClientPacketListenerMixin {
 		if (a != null && mc.player != null && packet.playerId() == mc.player.getId()) a.tracker.onDeathMessage(packet.message().getString());
 	}
 
+	/** 自己受傷的那一下：傷害種類、造成的生物與直接打到的東西(箭、火球、龍息雲)，查是誰把自己打下去用。 */
+	@Unique
+	private static String blockagent$hurtNote(Minecraft mc, ClientboundDamageEventPacket packet) {
+		String type = packet.sourceType().unwrapKey().map(k -> k.identifier().getPath()).orElse("unknown");
+		return "type=" + type + " cause=" + blockagent$who(mc, packet.sourceCauseId()) + " direct=" + blockagent$who(mc, packet.sourceDirectId())
+			+ " hp=" + (int) mc.player.getHealth();
+	}
+
+	@Unique
+	private static String blockagent$who(Minecraft mc, int id) {
+		if (id < 0) return "none";
+		var e = mc.level == null ? null : mc.level.getEntity(id);
+		return e == null ? "id:" + id : blockagent.game.Fmt.entityId(e) + ":" + id;
+	}
+
 	/** 客戶端的 getLastHurtByMob() 不會被設定，攻擊者要從伺服器的傷害事件取得(自衛反射、attacked 事件用)。 */
 	@Inject(method = "handleDamageEvent", at = @At("HEAD"))
 	private void blockagent$damage(ClientboundDamageEventPacket packet, CallbackInfo ci) {
@@ -90,7 +105,10 @@ public abstract class ClientPacketListenerMixin {
 		Agent a = Agent.get();
 		var mc = Minecraft.getInstance();
 		if (a == null || mc.player == null) return;
-		if (packet.entityId() == mc.player.getId()) a.observation.onSelfDamaged(packet.sourceCauseId(), mc.player.getId());
+		if (packet.entityId() == mc.player.getId()) {
+			a.observation.onSelfDamaged(packet.sourceCauseId(), mc.player.getId());
+			a.log.log(ActionLog.Source.system, "hurt", blockagent$hurtNote(mc, packet));
+		}
 		if (mc.level != null && packet.sourceCauseId() == mc.player.getId()) {
 			a.archery.onDamage(mc.level, packet.sourceCauseId(), packet.sourceDirectId(), packet.entityId());
 			if (packet.sourceDirectId() == mc.player.getId() && packet.sourceType().is(DamageTypes.PLAYER_ATTACK)) {

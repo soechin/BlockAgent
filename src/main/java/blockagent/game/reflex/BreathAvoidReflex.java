@@ -47,17 +47,22 @@ final class BreathAvoidReflex implements Reflex {
 	private final BurnEdges burnEdges;
 	private final BooleanSupplier taskDodgesDragon;
 	private final LongSupplier clock;
+	/** 挑到的落腳點寫進行動記錄(只在換了落腳點時寫)。 */
+	private final java.util.function.Consumer<String> note;
 
 	private BlockPos breathTarget;
+	private String lastNote;
 	private DragonZones dragonZones;
 	private long dragonZonesTick = Long.MIN_VALUE;
 	private boolean dragonZonesHunting;
 
-	BreathAvoidReflex(Walk walk, BurnEdges burnEdges, BooleanSupplier taskDodgesDragon, LongSupplier clock) {
+	BreathAvoidReflex(Walk walk, BurnEdges burnEdges, BooleanSupplier taskDodgesDragon, LongSupplier clock,
+		java.util.function.Consumer<String> note) {
 		this.walk = walk;
 		this.burnEdges = burnEdges;
 		this.taskDodgesDragon = taskDodgesDragon;
 		this.clock = clock;
+		this.note = note;
 	}
 
 	@Override
@@ -93,6 +98,7 @@ final class BreathAvoidReflex implements Reflex {
 
 	@Override
 	public Ending end(Minecraft mc, String how) {
+		lastNote = null;
 		return Ending.resume("evade_dragon_hazard");
 	}
 
@@ -157,6 +163,10 @@ final class BreathAvoidReflex implements Reflex {
 			}
 		}
 		breathTarget = best;
+		String chosen = "from=" + blockagent.game.Fmt.pos(start) + " to=" + (best == null ? "none" : blockagent.game.Fmt.pos(best))
+			+ " edge=" + String.format(java.util.Locale.ROOT, "%.1f", zones.edge(HazardScan.standingPos(p)));
+		if (!chosen.equals(lastNote)) note.accept(chosen);
+		lastNote = chosen;
 		if (best != null) walk.to(Goals.at(best));
 	}
 }

@@ -133,7 +133,8 @@ public final class Reflexes implements ReflexLink {
 		reflexes.put(Kind.FALL, new FallReflex(kit.hands, kit.guard, kit.tracker));
 		reflexes.put(Kind.BLAST_AVOID, new BlastAvoidReflex(kit.walks.open()));
 		reflexes.put(Kind.BREATH_AVOID, new BreathAvoidReflex(kit.walks.open(), kit.burnEdges,
-			() -> tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock));
+			() -> tasks.runningPolicy().dodgesDragon().getAsBoolean(), clock,
+			note -> kit.log.log(ActionLog.Source.reflex, "breath_avoid_target", note)));
 		RetreatReflex retreat = new RetreatReflex(kit);
 		BooleanSupplier taskEatsByItself = () -> tasks.policy().eatsByItself();
 		EatReflex eat = new EatReflex(kit.hands, taskEatsByItself);
