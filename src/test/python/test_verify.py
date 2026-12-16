@@ -221,7 +221,7 @@ class VerifyTest(unittest.TestCase):
 
     def test_known_flaky_comes_from_the_failure_table(self):
         known = verify["known_flaky"]()
-        self.assertIn("應把牛牽進圍欄", known["herd_lead_into_pen"])
+        self.assertIn("被殭屍追時應邊拉弓邊退", known["bow_kite"])
         self.assertIn("不該有羊跑掉", known["livestock_breed_5x5"])
         self.assertNotIn("R93", known)
         self.assertNotIn("farm_melon", known)
