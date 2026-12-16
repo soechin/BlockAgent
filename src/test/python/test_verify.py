@@ -1,5 +1,6 @@
 import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -243,6 +244,23 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual("new_flaky", found["livestock_shear_5x5"]["kind"])
         first[0]["failed"]["livestock_shear_5x5"] = ["java.lang.AssertionError: 不該有羊跑掉或漏撿：escaped=1"]
         self.assertEqual("known_flaky", verify["verdicts"](first, passed, verify["known_flaky"]())["livestock_shear_5x5"]["kind"])
+
+    def test_action_logs_are_kept_from_each_game_directory(self):
+        keep = verify["keep_actions"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for game in ("clientGameTest", "clientGameTest-1"):
+                logs = root / "build" / "run" / game / "blockagent" / "logs" / "sp-New_World"
+                logs.mkdir(parents=True)
+                (logs / "run.jsonl").write_text(game)
+            out = root / "build" / "verify" / "1"
+            with patch.dict(keep.__globals__, ROOT=root):
+                keep(None, out / "actions-200")
+                keep("1/2", out / "actions-200-1")
+                keep("0/2", out / "actions-200-0")
+            self.assertEqual("clientGameTest", (out / "actions-200" / "sp-New_World" / "run.jsonl").read_text())
+            self.assertEqual("clientGameTest-1", (out / "actions-200-1" / "sp-New_World" / "run.jsonl").read_text())
+            self.assertFalse((out / "actions-200-0").exists())
 
     def test_staged_untracked_and_deleted(self):
         with patch("subprocess.check_output", side_effect=[b"deleted\0staged\0", b"new\0"]):

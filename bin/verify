@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -136,10 +137,12 @@ def run(cases, rate, directory, defer=False, clients=1):
     games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
     record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], started=0, passed=0)
     delayed = set()
-    for (game, out), log in zip(games, logs):
+    for (game, out), log, shard in zip(games, logs, shards):
         code = game.wait()
         out.close()
         result = Results(log)
+        if result.failed or result.errors:
+            keep_actions(shard, directory / f"actions-{log.stem}")
         delayed.update(re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace")))
         idle = clients > 1 and not result.started and result.complete and not code
         errors = [] if idle else result.errors.copy()
@@ -153,6 +156,13 @@ def run(cases, rate, directory, defer=False, clients=1):
     if clients > 1:
         record.update(logs=[str(log) for log in logs], clients=clients, seconds=round(time.monotonic() - began, 1))
     return record, sorted(delayed)
+
+
+def keep_actions(shard, target):
+    """Copy the game's action logs next to the run's log: after a later game run only that run's logs are left there."""
+    source = ROOT / "build" / "run" / ("clientGameTest" if shard is None else f"clientGameTest-{shard.split('/')[0]}") / "blockagent" / "logs"
+    if source.is_dir():
+        shutil.copytree(source, target, dirs_exist_ok=True)
 
 
 def rounds(cases, directory, clients=1):
