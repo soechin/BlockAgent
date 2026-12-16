@@ -16,10 +16,12 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.regex.Pattern;
 
@@ -46,6 +48,19 @@ import static blockagent.testkit.TestKit.waitLog;
  */
 @SuppressWarnings("UnstableApiUsage")
 public class RangedGameTest implements FabricClientGameTest {
+	/**
+	 * 原版弓射出時每個軸向加上的最大偏差(javap 26.3 {@code BowItem} 傳不準度 1.0F，
+	 * {@code Projectile.getMovementToShoot} 用 {@code triangle(0, 0.0172275 * inaccuracy)} 加到單位方向上)：乘上距離就是落點最多偏幾格。
+	 */
+	private static final double BOW_SPREAD = 0.0172275;
+	/**
+	 * 落點容許的額外誤差(設計取捨：偏差加在沒重新正規化的方向上，箭速最多差 1.7%，射 11 格約 4 tick 的下墜因此差約 0.01 格；
+	 * 再留一些給轉頭角度的浮點誤差)。
+	 */
+	private static final double LANDING_SLACK = 0.05;
+	/** 射按鈕的發數(設計取捨：一次跑多幾筆落點資料，又不拖長太多)。 */
+	private static final int BUTTON_SHOTS = 3;
+
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
 		TestKit.Suite suite = new TestKit.Suite(ctx, "RangedGameTest");
@@ -116,8 +131,10 @@ public class RangedGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 弓射 12 格外牆上的木按鈕(沒有碰撞箱，箭穿過去撞牆時按下)。
-	 * 簡化：平地、按鈕不動、12 格直線上沒有東西擋；沒有怪。
+	 * 弓射 11 格外牆上的木按鈕(沒有碰撞箱，箭穿過去插在後面的牆上)，射 {@link #BUTTON_SHOTS} 發：每發量插在牆上那支箭離瞄準點
+	 * (按鈕外形中心)多遠，要在原版散布的上限內。按沒按到受散布影響(原版看箭 0.5 格的碰撞箱跟按鈕重不重疊，碰撞箱從箭的位置往上長，偏上比偏下容易碰不到)，只印出來。
+	 * 量完移除那支箭、等按鈕彈起再射下一發，每發的按沒按到才是它自己的。
+	 * 簡化：平地、按鈕不動、直線上沒有東西擋；沒有怪。
 	 */
 	private void bowPressesButton(TestKit k, BlockPos c) {
 		k.give("bow", 1);
@@ -126,11 +143,35 @@ public class RangedGameTest implements FabricClientGameTest {
 		k.setBlock(wall, Blocks.STONE.defaultBlockState());
 		k.cmd("setblock " + TestKit.pos(button) + " minecraft:oak_button[face=wall,facing=west]");
 		k.ctx.waitTicks(4);
-		String out = finish(k, shootAt(k, "bow", button));
-		check(out.contains("task_done") && out.contains("shots=1"), "弓射按鈕應完成一發：" + out);
-		boolean pressed = k.server.computeOnServer(s -> s.overworld().getBlockState(button).getValue(BlockStateProperties.POWERED));
-		check(pressed, "按鈕應被箭按下：" + out);
-		System.out.println("[ok] 弓射木按鈕");
+		int pressedCount = 0;
+		for (int shot = 1; shot <= BUTTON_SHOTS; shot++) {
+			String out = finish(k, shootAt(k, "bow", button));
+			check(out.contains("task_done") && out.contains("shots=1"), "弓射按鈕第 " + shot + " 發應完成：" + out);
+			// {dy, dz, 距離, 按下了沒}；找不到插在牆上的箭是 null。量完移除那支箭
+			double[] landed = k.server.computeOnServer(s -> {
+				var level = s.overworld();
+				Vec3 aim = level.getBlockState(button).getShape(level, button).bounds().getCenter().add(Vec3.atLowerCornerOf(button));
+				var arrows = level.getEntitiesOfClass(AbstractArrow.class, new AABB(wall).inflate(1));
+				if (arrows.isEmpty()) return null;
+				AbstractArrow arrow = arrows.getFirst();
+				boolean pressed = level.getBlockState(button).getValue(BlockStateProperties.POWERED);
+				double[] r = {arrow.getY() - aim.y, arrow.getZ() - aim.z, k.me(s).getEyePosition().distanceTo(aim), pressed ? 1 : 0};
+				arrows.forEach(Entity::discard);
+				return r;
+			});
+			check(landed != null, "第 " + shot + " 發應找得到插在牆上的箭：" + out);
+			double bound = BOW_SPREAD * landed[2] + LANDING_SLACK;
+			String at = String.format(java.util.Locale.ROOT, "shot=%d dy=%.3f dz=%.3f bound=%.3f pressed=%s", shot, landed[0], landed[1], bound,
+				landed[3] > 0);
+			System.out.println("[data] bow_button " + at);
+			check(Math.abs(landed[0]) <= bound && Math.abs(landed[1]) <= bound, "箭的落點應在原版散布內(" + at + ")：" + out);
+			if (landed[3] > 0) {
+				pressedCount++;
+				check(k.waitUntil(TestKit.ticks(5), mc -> !mc.level.getBlockState(button).getValue(BlockStateProperties.POWERED)),
+					"移除箭後按鈕應彈起(第 " + shot + " 發)");
+			}
+		}
+		System.out.println("[ok] 弓射木按鈕 " + BUTTON_SHOTS + " 發，按下 " + pressedCount + " 次");
 	}
 
 	/**

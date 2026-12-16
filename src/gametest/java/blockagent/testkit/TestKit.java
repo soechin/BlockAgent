@@ -684,6 +684,22 @@ public final class TestKit {
 		}
 	}
 
+	/** 反射造成的 BUSY 最多重試幾次(設計取捨：龍息、摔落等反射幾秒內就結束，連續碰上這麼多次照失敗回報)。 */
+	private static final int REFLEX_RETRIES = 5;
+
+	/**
+	 * 呼叫工具；回 {@code BUSY reflex=…}(反射正在跑)時照工具的提示等反射結束再呼叫，跟 AI 會做的一樣。
+	 * 等反射結束最多 10 秒，之後照樣重試，重試完還是 BUSY 就把那個回覆交給呼叫端判斷。
+	 */
+	public static McpTestClient.Result callAfterReflex(TestKit k, String tool, com.google.gson.JsonObject args) {
+		McpTestClient.Result r = k.ai.call(k.ctx, tool, args);
+		for (int i = 0; i < REFLEX_RETRIES && r.text().startsWith("ERR BUSY reflex="); i++) {
+			k.waitUntil(ticks(10), mc -> k.agent().reflexes.active() == null);
+			r = k.ai.call(k.ctx, tool, args);
+		}
+		return r;
+	}
+
 	private static final java.util.regex.Pattern RUNNING_TASK_ID =
 		java.util.regex.Pattern.compile("WAIT task_running[^\\n]*?\\btask_id=(\\d+)");
 

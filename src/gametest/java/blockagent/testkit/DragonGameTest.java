@@ -1005,7 +1005,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			return new BlockPos(0, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 28), 28);
 		});
 		// 若黑曜石平台與主島之間有虛空縫隙，直接由 Baritone 搭橋走上主島
-		var rIsland = k.ai.call(k.ctx, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
+		var rIsland = TestKit.callAfterReflex(k, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
 		check(rIsland.ok(), "走上終界主島 goto 應啟動：" + rIsland.text());
 		check(TestKit.waitFor(k, TestKit.ticks(70), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
 			"走上終界主島逾時");
@@ -1055,7 +1055,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			return new BlockPos(sx, end.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sx, sz), sz);
 		});
 		k.agent().events.drainAll();
-		var rShootGoto = k.ai.call(k.ctx, "goto", args("x", shootStand.getX(), "y", shootStand.getY(), "z", shootStand.getZ(), "range", 3, "wait_sec", 0));
+		var rShootGoto = TestKit.callAfterReflex(k, "goto", args("x", shootStand.getX(), "y", shootStand.getY(), "z", shootStand.getZ(), "range", 3, "wait_sec", 0));
 		check(rShootGoto.ok(), "走到射水晶位置應啟動：" + rShootGoto.text());
 		check(TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k)),
 			"走到射水晶位置逾時");
@@ -1069,7 +1069,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		if (uncagedId >= 0) {
 			// 清掉走路的 task_done：留著的話 shoot 的等待會被它叫醒，箭還沒到就回來
 			k.agent().events.drainAll();
-			shootOut = TestKit.untilDone(k, k.ai.call(k.ctx, "shoot", args("item", "bow", "target", String.valueOf(uncagedId), "count", 6)),
+			shootOut = TestKit.untilDone(k, TestKit.callAfterReflex(k, "shoot", args("item", "bow", "target", String.valueOf(uncagedId), "count", 6)),
 				SHOOT_CRYSTAL_SEC);
 			System.out.println("[realistic_end_island] shoot crystal id=" + uncagedId + " at " + uncagedPos.toShortString()
 				+ " from " + k.myPos().toShortString() + " -> " + shootOut);
@@ -1093,14 +1093,14 @@ public class DragonGameTest implements FabricClientGameTest {
 		String climbOut = "";
 		for (int attempt = 1; attempt <= CLIMB_ATTEMPTS && !climbOut.contains("task_done"); attempt++) {
 			k.agent().events.drainAll();
-			climbOut = TestKit.untilDone(k, k.ai.call(k.ctx, "goto",
+			climbOut = TestKit.untilDone(k, TestKit.callAfterReflex(k, "goto",
 				args("x", pillarClimb.getX(), "y", pillarClimb.getY(), "z", pillarClimb.getZ(), "range", 2, "wait_sec", 30)), CLIMB_SEC);
 			check(TestKit.alive(k), "墊高到籠柱頂應存活：" + climbOut);
 			System.out.println("[realistic_end_island] climb#" + attempt + " to " + pillarClimb.toShortString() + " actual=" + k.myPos().toShortString());
 		}
 		check(climbOut.contains("task_done"), "應墊高到籠柱頂(試了 " + CLIMB_ATTEMPTS + " 次)：" + climbOut);
 		k.agent().events.drainAll();
-		var rBreak = k.ai.call(k.ctx, "break_block", args("x", cageBar.getX(), "y", cageBar.getY(), "z", cageBar.getZ(), "wait_sec", 0));
+		var rBreak = TestKit.callAfterReflex(k, "break_block", args("x", cageBar.getX(), "y", cageBar.getY(), "z", cageBar.getZ(), "wait_sec", 0));
 		check(rBreak.ok(), "拆鐵欄杆應啟動：" + rBreak.text());
 		TestKit.waitFor(k, TestKit.ticks(25), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
 		boolean barBroken = k.server.computeOnServer(s -> !s.getLevel(Level.END).getBlockState(cageBar).is(Blocks.IRON_BARS));
@@ -1111,7 +1111,7 @@ public class DragonGameTest implements FabricClientGameTest {
 		end(k, "kill @e[type=minecraft:end_crystal]");
 		k.ctx.waitTicks(10);
 		k.agent().events.drainAll();
-		var rCenter = k.ai.call(k.ctx, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
+		var rCenter = TestKit.callAfterReflex(k, "goto", args("x", islandEntry.getX(), "y", islandEntry.getY(), "z", islandEntry.getZ(), "range", 4, "wait_sec", 0));
 		check(rCenter.ok(), "從柱頂回主島中央應啟動：" + rCenter.text());
 		TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
 		check(TestKit.alive(k), "從柱頂回主島中央應存活");
@@ -1124,7 +1124,7 @@ public class DragonGameTest implements FabricClientGameTest {
 			for (EnderDragon d : s.getLevel(Level.END).getDragons()) d.setHealth(Math.min(d.getHealth(), 40f));
 		});
 		k.agent().events.drainAll();
-		var rHunt = k.ai.call(k.ctx, "hunt", args("target", "ender_dragon", "wait_sec", 0));
+		var rHunt = TestKit.callAfterReflex(k, "hunt", args("target", "ender_dragon", "wait_sec", 0));
 		check(rHunt.ok(), "hunt(ender_dragon) 應啟動：" + rHunt.text());
 		StringBuilder events = new StringBuilder();
 		long deadline = System.currentTimeMillis() + 6 * 60 * 1000L;
@@ -1147,11 +1147,11 @@ public class DragonGameTest implements FabricClientGameTest {
 		check(exitPortal != null, "打倒終界龍後應亮起原版終界出口門");
 		k.agent().events.drainAll();
 		BlockPos outsideRim = new BlockPos(5, exitPortal.getY(), 0);
-		var rExitGoto = k.ai.call(k.ctx, "goto", args("x", outsideRim.getX(), "y", outsideRim.getY(), "z", outsideRim.getZ(), "range", 2, "wait_sec", 0));
+		var rExitGoto = TestKit.callAfterReflex(k, "goto", args("x", outsideRim.getX(), "y", outsideRim.getY(), "z", outsideRim.getZ(), "range", 2, "wait_sec", 0));
 		check(rExitGoto.ok(), "走到終界出口門旁應啟動：" + rExitGoto.text());
 		TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !TestKit.alive(k));
 		k.agent().events.drainAll();
-		var rReturn = k.ai.call(k.ctx, "portal", args("action", "enter", "wait_sec", 0));
+		var rReturn = TestKit.callAfterReflex(k, "portal", args("action", "enter", "wait_sec", 0));
 		check(rReturn.ok(), "走進原版終界出口門應啟動：" + rReturn.text());
 		boolean returned = k.waitUntil(20 * 25, mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD);
 		if (!returned) {
