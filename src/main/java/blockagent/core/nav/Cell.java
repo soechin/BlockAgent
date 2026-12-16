@@ -145,6 +145,14 @@ public record Cell(
 		return door != DoorKind.NONE;
 	}
 
+	/**
+	 * 關著的柵欄門。門板只占格子中間一條(javap 26.3 {@code FenceGateBlock} 的碰撞形狀 {@code Block.column(16, 4, 0, 24)}，厚 4 像素)，
+	 * 人的碰撞箱進不了門板：人被擠進這格時一定也碰到門板同一側的鄰格，那才是不必開門就站得到的地方。
+	 */
+	public boolean closedGate() {
+		return door == DoorKind.FENCE_GATE && !doorOpen;
+	}
+
 	/** 方塊本身是否帶會阻礙或傷害的危險(不含傳送門，傳送門依 PathRules.portals 另判)。 */
 	public boolean isHarmful() {
 		return hazard == HazardKind.FIRE

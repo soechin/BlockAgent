@@ -84,6 +84,12 @@ public interface Nav {
 	BlockPos feet();
 
 	/**
+	 * 現在的站位算不算到了 {@code goal}，和導航自己判斷這一趟走完了沒是同一份：
+	 * 低地板上、中心探出方塊邊緣或落在柵欄格、被擠進關著的柵欄門格時都和 {@link #feet} 不同，任務判斷到了沒要用這個。
+	 */
+	boolean reached(Goal goal);
+
+	/**
 	 * 換上最新的一份 {@link PathPolicy} 並照它設定自己。每次 {@link #go} 之前導航自己會做；
 	 * {@code Agent} 另外在每個 tick 結尾、進世界與工作階段改變時呼叫。任務與反射改了要求不用自己呼叫。
 	 */

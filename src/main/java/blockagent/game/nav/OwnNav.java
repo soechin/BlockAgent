@@ -7,7 +7,7 @@ import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.MoveKind;
-import blockagent.core.nav.NavCosts;
+import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
@@ -29,7 +29,6 @@ import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.ItemStack;
 
@@ -74,8 +73,6 @@ public final class OwnNav implements Nav {
 	 * 8 次重算以每次搜尋幾個 tick 計約 1–2 秒)。
 	 */
 	private static final int MAX_CONSECUTIVE_REPLANS = 8;
-	/** 判斷碰撞箱踩在哪一格站面上的高度容許誤差(格；站在地上時玩家的 y 就是站面高度，只留浮點誤差)。 */
-	private static final double STAND_SURFACE_TOLERANCE = 1e-3;
 	/** 移動目標快速重算時合併搜尋紀錄的間隔(tick)。 */
 	private static final int LOG_COALESCE_INTERVAL = 20;
 	/** 判定站立格的高度偏移(耕地/土徑頂高 0.9375，加 0.1251 落進上方空氣格；半磚/地毯 &lt;= 0.5 留在原格)。 */
@@ -418,6 +415,12 @@ public final class OwnNav implements Nav {
 		return feet(Minecraft.getInstance());
 	}
 
+	@Override
+	public boolean reached(Goal goal) {
+		Minecraft mc = Minecraft.getInstance();
+		return mc.player != null && mc.level != null && atGoal(mc, goal);
+	}
+
 	/**
 	 * 站位所在的格子，與尋路節點的定義({@link ActionRules#standSurfaceY})一致：
 	 * 踩在低地板上算在低地板那一格；踩在頂面高於半格的方塊上(床、附魔台、樓梯的下半階)算在它上面那一格。
@@ -430,10 +433,20 @@ public final class OwnNav implements Nav {
 		return NavWindow.liveCell(mc.level, base).floorBelowFeet() ? base.above() : base;
 	}
 
-	/** 現在的站位算不算到了 {@code goal}(低地板站位的認定見 {@link ActionRules#reaches})。 */
+	/**
+	 * 現在的站位算不算到了 {@code goal}(低地板站位的認定見 {@link ActionRules#reaches})。
+	 * 腳位那格不能直接當站位時({@link #standsOnFeet}：中心探出方塊邊緣、落在柵欄格或關著的柵欄門格)，
+	 * 和算路的起點一樣改用碰撞箱踩著的格子：不然目標就是那一格時，搜尋說已經在目標上，這裡卻說還沒到，這一趟以失敗結案
+	 * (遊戲測試：宰殺撿掉落物時人貼著柵欄，中心落在柵欄格，撿東西的那一趟每次都失敗)。
+	 */
 	private static boolean atGoal(Minecraft mc, Goal goal) {
 		BlockPos f = feet(mc);
-		return ActionRules.reaches(goal, NavWindow.liveCell(mc.level, f), f.getX(), f.getY(), f.getZ());
+		NavGrid live = NavWindow.liveGrid(mc.level);
+		if (!standsOnFeet(live, f)) {
+			BlockPos under = underBox(mc.player, f, live);
+			if (under != null) f = under;
+		}
+		return ActionRules.reaches(goal, live.cell(f.getX(), f.getY(), f.getZ()), f.getX(), f.getY(), f.getZ());
 	}
 
 	/** 現在套用的尋路政策(供基準擷取檢視；AI 沒在執行時為 null)。 */
@@ -613,6 +626,15 @@ public final class OwnNav implements Nav {
 		searchStartX = start.getX();
 		searchStartY = start.getY();
 		searchStartZ = start.getZ();
+		// 從關著的柵欄門格出發，往外第一步要穿過門板，會把門打開；searchStart 已盡量避開，還是發生時記下人在哪，查漏了哪種站法
+		Cell startCell = NavWindow.liveCell(mc.level, start);
+		if (startCell.closedGate()) {
+			LocalPlayer p = mc.player;
+			BlockPos f = feet(mc);
+			log.log(ActionLog.Source.system, "nav_start_closed_gate", String.format(java.util.Locale.ROOT,
+				"start=%s player=%.3f,%.3f,%.3f feet=%s on_ground=%b boxes=%s", start.toShortString(), p.getX(), p.getY(), p.getZ(),
+				f.toShortString(), p.onGround(), startCell.boxes()));
+		}
 		searchRules = pol.rules();
 		searchScaffold = availableScaffold(mc);
 		searchConfig = buildConfig();
@@ -627,42 +649,39 @@ public final class OwnNav implements Nav {
 	 * 算路的起點：尋路節點要是站得住的格子(或水、梯子)，玩家中心所在的那一格不一定是。
 	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格；
 	 * 浮在水面上下浮動、腳位算到水面上方那格空氣時，取正下方的水格。
+	 * 中心落在關著的柵欄門格時也取碰撞箱踩著的鄰格({@link ActionRules#standUnderBox})。
 	 */
 	private BlockPos searchStart(Minecraft mc, NavWindow window) {
 		BlockPos f = feet(mc);
-		if (isNode(window, f.getX(), f.getY(), f.getZ())) return f;
+		if (standsOnFeet(window, f)) return f;
+		boolean inClosedGate = window.cell(f.getX(), f.getY(), f.getZ()).closedGate();
 		LocalPlayer p = mc.player;
 		if (!p.onGround() && !p.isInWater() && !p.onClimbable()) {
 			// 受重力往下落(含創造飛行剛要關閉落地)的人會落地；滑翔、漂浮、騎乘時不會，照現在的位置算
 			boolean willLand = !p.isFallFlying() && !p.isPassenger() && !p.hasEffect(MobEffects.LEVITATION);
 			return willLand ? null : f;
 		}
-		int x0 = Mth.floor(p.getX() - NavCosts.PLAYER_HALF_WIDTH), x1 = Mth.floor(p.getX() + NavCosts.PLAYER_HALF_WIDTH);
-		int z0 = Mth.floor(p.getZ() - NavCosts.PLAYER_HALF_WIDTH), z1 = Mth.floor(p.getZ() + NavCosts.PLAYER_HALF_WIDTH);
-		BlockPos best = null;
-		double bestDistSq = Double.POSITIVE_INFINITY;
-		for (int x = x0; x <= x1; x++) {
-			for (int z = z0; z <= z1; z++) {
-				for (int y = f.getY() - 1; y <= f.getY() + 1; y++) {
-					double surface = ActionRules.standSurfaceY(window, x, y, z);
-					if (Double.isNaN(surface) || Math.abs(surface - p.getY()) > STAND_SURFACE_TOLERANCE) continue;
-					double dx = x + 0.5 - p.getX(), dz = z + 0.5 - p.getZ();
-					double distSq = dx * dx + dz * dz;
-					if (distSq < bestDistSq) {
-						bestDistSq = distSq;
-						best = new BlockPos(x, y, z);
-					}
-				}
-			}
-		}
+		BlockPos best = underBox(p, f, window);
 		if (best != null) return best;
+		if (inClosedGate) return f;
 		return p.isInWater() && window.cell(f.getX(), f.getY() - 1, f.getZ()).isWater() ? f.below() : f;
 	}
 
-	/** (x, y, z) 是不是尋路會展開的節點：站得住，或在水裡、梯子或藤蔓上。 */
-	private static boolean isNode(NavWindow window, int x, int y, int z) {
-		Cell c = window.cell(x, y, z);
-		return c.isWater() || c.isClimbable() || !Double.isNaN(ActionRules.standSurfaceY(window, x, y, z));
+	/** 碰撞箱踩著的站位格({@link ActionRules#standUnderBox})；都沒有回 null。 */
+	private static BlockPos underBox(LocalPlayer p, BlockPos f, NavGrid grid) {
+		ActionRules.Stand s = ActionRules.standUnderBox(grid, p.getX(), p.getY(), p.getZ(), f.getY());
+		return s == null ? null : new BlockPos(s.x(), s.y(), s.z());
+	}
+
+	/**
+	 * 腳位那格能不能直接當站位：是尋路會展開的節點(站得住，或在水裡、梯子或藤蔓上)，而且不是關著的柵欄門格
+	 * (理由見 {@link ActionRules#standUnderBox})。不能時改用碰撞箱踩著的格子；算路的起點與到了沒都照這一份。
+	 */
+	private static boolean standsOnFeet(NavGrid grid, BlockPos f) {
+		int x = f.getX(), y = f.getY(), z = f.getZ();
+		Cell c = grid.cell(x, y, z);
+		if (c.closedGate()) return false;
+		return c.isWater() || c.isClimbable() || !Double.isNaN(ActionRules.standSurfaceY(grid, x, y, z));
 	}
 
 	private SearchConfig buildConfig() {

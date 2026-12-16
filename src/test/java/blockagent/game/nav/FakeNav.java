@@ -67,6 +67,11 @@ public final class FakeNav implements Nav {
 	}
 
 	@Override
+	public boolean reached(Goal goal) {
+		return goal.reached(0, 0, 0);
+	}
+
+	@Override
 	public void sync() {
 	}
 

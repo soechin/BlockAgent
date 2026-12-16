@@ -216,6 +216,42 @@ public final class ActionRules {
 		return hasHeadroom(grid, x, y, z, surfaceY, true) ? surfaceY : Double.NaN;
 	}
 
+	/** 碰撞箱踩著的站位格。 */
+	public record Stand(int x, int y, int z) {}
+
+	/** 判斷碰撞箱踩在哪一格站面上的高度容許誤差(格；站在地上時玩家的 y 就是站面高度，只留浮點誤差)。 */
+	private static final double STAND_SURFACE_TOLERANCE = 1e-3;
+
+	/**
+	 * 玩家中心在 (px, py, pz)、腳位算在第 {@code feetY} 層時，碰撞箱(寬 {@link NavCosts#PLAYER_HALF_WIDTH} 的兩倍)踩著、
+	 * 站面高度就是 {@code py} 的格子裡離中心最近的一格；都沒有回 null。看上下各一層(腳位算錯一格的薄地板、半磚)。
+	 * 關著的柵欄門格({@link Cell#closedGate})不算：算成門格的話往外第一步要穿過門板，尋路就會把門打開
+	 * (遊戲測試：宰殺時牛把人擠向門，下一趟從門格出發開了門，牛走出欄)。碰撞箱進不了門板，只碰得到門板同一側的鄰格，
+	 * 不必看門的朝向。導航的起點與到了沒都用這一份。
+	 */
+	public static Stand standUnderBox(NavGrid grid, double px, double py, double pz, int feetY) {
+		int x0 = (int) Math.floor(px - NavCosts.PLAYER_HALF_WIDTH), x1 = (int) Math.floor(px + NavCosts.PLAYER_HALF_WIDTH);
+		int z0 = (int) Math.floor(pz - NavCosts.PLAYER_HALF_WIDTH), z1 = (int) Math.floor(pz + NavCosts.PLAYER_HALF_WIDTH);
+		Stand best = null;
+		double bestDistSq = Double.POSITIVE_INFINITY;
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0; z <= z1; z++) {
+				for (int y = feetY - 1; y <= feetY + 1; y++) {
+					if (grid.cell(x, y, z).closedGate()) continue;
+					double surface = standSurfaceY(grid, x, y, z);
+					if (Double.isNaN(surface) || Math.abs(surface - py) > STAND_SURFACE_TOLERANCE) continue;
+					double dx = x + 0.5 - px, dz = z + 0.5 - pz;
+					double distSq = dx * dx + dz * dz;
+					if (distSq < bestDistSq) {
+						bestDistSq = distSq;
+						best = new Stand(x, y, z);
+					}
+				}
+			}
+		}
+		return best;
+	}
+
 	/**
 	 * 腳在 (x, y, z)、腳那格是 {@code feet} 時算不算到了 {@code goal}。
 	 * 踩在低地板上時身體同時佔著上面那格，目標寫的是低地板這格或它上面那格都算到了

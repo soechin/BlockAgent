@@ -107,6 +107,18 @@ final class SyntheticGrid implements NavGrid {
 			null, false, false, false, Cell.HazardKind.NONE, false, true, true, 15.0));
 	}
 
+	/**
+	 * 柵欄門。關著時門板厚 4、高 24 像素，橫在格子正中(javap 26.3 {@code FenceGateBlock} 的 {@code Block.column(16, 4, 0, 24)}，
+	 * 朝東西時轉 90 度)：朝東西的門板沿 z 方向、從 x 方向穿過，朝南北的反過來。開著時沒有碰撞。
+	 */
+	SyntheticGrid fenceGate(int x, int y, int z, DoorwayPolicy.Dir facing, boolean open) {
+		boolean alongZ = facing.dx != 0;
+		Box3 panel = alongZ ? new Box3(6 / 16.0, 0, 0, 10 / 16.0, 1.5, 1) : new Box3(0, 0, 6 / 16.0, 1, 1.5, 10 / 16.0);
+		return set(x, y, z, new Cell(Cell.StateKind.KNOWN, 0.0, open ? 0.0 : 1.5, open ? List.of() : List.of(panel),
+			false, open, false, Cell.FluidKind.NONE, Cell.ClimbKind.NONE, Cell.DoorKind.FENCE_GATE,
+			facing, false, open, false, Cell.HazardKind.NONE, false, true, true, 15.0));
+	}
+
 	SyntheticGrid woodDoor(int x, int y, int z, DoorwayPolicy.Dir facing, boolean open) {
 		Cell lower = new Cell(Cell.StateKind.KNOWN, 0.0, 1.0, List.of(),
 			false, open, false, Cell.FluidKind.NONE, Cell.ClimbKind.NONE, Cell.DoorKind.WOOD_DOOR,

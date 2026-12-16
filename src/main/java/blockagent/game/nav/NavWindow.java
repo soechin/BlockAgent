@@ -521,6 +521,26 @@ public final class NavWindow implements NavGrid {
 		return level != null && floor != null && liveCell(level, floor).lowFloor();
 	}
 
+	/** 直接讀即時世界的格子(不經視窗、不套政策；不准挖也不准放)：導航外判斷站位用。 */
+	static NavGrid liveGrid(Level level) {
+		return new NavGrid() {
+			@Override
+			public Cell cell(int x, int y, int z) {
+				return liveCell(level, new BlockPos(x, y, z));
+			}
+
+			@Override
+			public boolean canBreak(int x, int y, int z) {
+				return false;
+			}
+
+			@Override
+			public boolean canPlace(int x, int y, int z) {
+				return false;
+			}
+		};
+	}
+
 	/** 讀取 (x, y, z) 在即時世界的實際站面 Y(站位的定義同 {@link ActionRules#standSurfaceY}，不看頭頂淨空)；若無支撐回傳 NaN。 */
 	static double liveStandSurfaceY(Level level, int x, int y, int z) {
 		BlockPos feetPos = new BlockPos(x, y, z);

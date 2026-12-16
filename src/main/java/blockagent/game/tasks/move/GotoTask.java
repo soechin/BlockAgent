@@ -206,9 +206,9 @@ public final class GotoTask extends Task {
 		bestDistance = Goals.distance(goal, kit.nav.feet());
 	}
 
-	/** 照導航認定的腳位算：土徑、耕地這類略矮的方塊上，{@code blockPosition()} 會比尋路的站位低一格，路線走完了卻算成沒到。 */
+	/** 和導航判斷這一趟走完了沒用同一份({@link blockagent.game.nav.Nav#reached})，不然導航說到了、這裡卻說沒到。 */
 	private boolean reached() {
-		return Goals.reached(goal, kit.nav.feet());
+		return kit.nav.reached(goal);
 	}
 
 	/**
