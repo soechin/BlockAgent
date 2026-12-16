@@ -90,7 +90,21 @@ public final class Threats {
 
 	/** 綁著嘎枝之心的嘎枝(心臟位置有同步到客戶端)。 */
 	public static boolean heartBound(Entity e) {
-		return e instanceof Creaking c && c.isHeartBound();
+		Creaking c = creaking(e);
+		return c != null && c.isHeartBound();
+	}
+
+	/**
+	 * 被玩家看著而不能動的嘎枝(javap 26.3 {@code Creaking.checkCanMove} 用 {@code isLookingAtMe}；結果存在同步給客戶端的
+	 * {@code CAN_MOVE}，{@code canMove()} 讀得到)。
+	 */
+	public static boolean frozenByGaze(Entity e) {
+		Creaking c = creaking(e);
+		return c != null && !c.canMove();
+	}
+
+	private static Creaking creaking(Entity e) {
+		return e instanceof Creaking c ? c : null;
 	}
 
 	/** 身上有沒有穿一件防豬布林的金甲(javap 26.3 {@code PiglinAi.isWearingSafeArmor}：任一護甲欄在 {@code PIGLIN_SAFE_ARMOR})。 */

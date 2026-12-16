@@ -171,8 +171,12 @@ final class Footwork {
 		return Math.max(seen, e instanceof Vex vex && vex.isCharging() ? VEX_CHARGE_SPEED : FLYER_SPEED);
 	}
 
-	/** 由屬性估計這隻怪在地面追人的速度(格/tick，{@link #MOB_SPEED_DIVISOR})，和實際移動取大的，再多算一點({@link #PURSUIT_SLACK})。 */
+	/**
+	 * 由屬性估計這隻怪在地面追人的速度(格/tick，{@link #MOB_SPEED_DIVISOR})，和實際移動取大的，再多算一點({@link #PURSUIT_SLACK})。
+	 * 被看著而不能動的嘎枝({@link Threats#frozenByGaze})照 0 估：近戰走位一直面向目標，照屬性估會站著等牠靠過來，牠卻一直不動。
+	 */
 	static double speedOf(LivingEntity e) {
+		if (Threats.frozenByGaze(e)) return 0;
 		double attr = e.getAttributeValue(Attributes.MOVEMENT_SPEED);
 		double est = attr * attr / MOB_SPEED_DIVISOR;
 		double seen = Math.hypot(e.getX() - e.xo, e.getZ() - e.zo);
