@@ -143,6 +143,8 @@ public final class Combat {
 	private double closest;
 	private int noCloserTicks;
 	private int lostSightTicks;
+	/** {@link #finished} 最後一次說可以收手的原因(行動紀錄用)。 */
+	private String endReason = "";
 	private RuleGuard.Verdict blocked;
 	private long lastHoldLog = -1000;
 	private boolean prepared;
@@ -337,26 +339,40 @@ public final class Combat {
 		return Sense.now(mc).sighting(target).kind(bow);
 	}
 
-	/** 自衛反射什麼時候可以收手。 */
+	/** 自衛反射什麼時候可以收手；可以時把原因記在 {@link #endReason()}。 */
 	public boolean finished(Minecraft mc) {
+		String why = finishReason(mc);
+		if (why != null) endReason = why;
+		return why != null;
+	}
+
+	/** {@link #finished} 最後一次說可以收手的原因：target_gone、out_of_range、lost_sight、shaken_off、fled_far、creeper_clear、out_of_melee；還沒收手過是空字串。 */
+	public String endReason() {
+		return endReason;
+	}
+
+	private String finishReason(Minecraft mc) {
 		LocalPlayer p = mc.player;
-		if (gone(mc)) return true;
+		if (gone(mc)) return "target_gone";
 		double d = target.distanceTo(p);
 		boolean canShoot = archery.readyToShoot(p);
 		ThreatKind k = targetKind(mc, canShoot);
+		String outOfReach = d > Threats.attackRange(target) + OUT_OF_RANGE_SLACK ? "out_of_range" : null;
 		// 沒弓躲地獄幽靈：離開牠的射程，或 3 秒看不到牠就收手
-		if (k == ThreatKind.AVOID && target instanceof Ghast) return d > Threats.attackRange(target) + OUT_OF_RANGE_SLACK || lostSightTicks > LOST_SIGHT_TICKS;
-		if (k == ThreatKind.AVOID) return d > FLEE_RANGE;
+		if (k == ThreatKind.AVOID && target instanceof Ghast) return outOfReach != null ? outOfReach : lostSightTicks > LOST_SIGHT_TICKS ? "lost_sight" : null;
+		if (k == ThreatKind.AVOID) return d > FLEE_RANGE ? "fled_far" : null;
 		// 脫身要甩掉整群才算結束
 		if (state.outmatched()) {
-			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, kit, target, FLEE_RANGE), evasion.unseenTicks());
+			return Posture.shakenOff(hardDifficulty(p), CombatSensing.nearestThreat(mc, kit, target, FLEE_RANGE), evasion.unseenTicks())
+				? "shaken_off" : null;
 		}
 		int sightLimit = evasion.ambushing() ? AMBUSH_LOST_SIGHT_TICKS : LOST_SIGHT_TICKS;
-		if (d > Threats.attackRange(target) + OUT_OF_RANGE_SLACK || lostSightTicks > sightLimit) return true;
+		if (outOfReach != null) return outOfReach;
+		if (lostSightTicks > sightLimit) return "lost_sight";
 		return switch (k) {
-			case EXPLODER -> d > CREEPER_CLEAR_RANGE;
-			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == ThreatKind.MELEE && canShoot && lostSightTicks == 0);
-			default -> false;
+			case EXPLODER -> d > CREEPER_CLEAR_RANGE ? "creeper_clear" : null;
+			case MELEE, NEUTRAL -> d > MELEE_RANGE && !(k == ThreatKind.MELEE && canShoot && lostSightTicks == 0) ? "out_of_melee" : null;
+			default -> null;
 		};
 	}
 

@@ -10,7 +10,7 @@ class ReflexPolicyTest {
 	@Test
 	void defenseCooldownIgnoresOldHitAndRespectsNewHit() {
 		var cd = new DefenseCooldown();
-		cd.put(42, 1000, 200, false);
+		cd.put(42, 1000, 200);
 
 		// 收手前 5 tick 剛被打過(995 <= 1000)：不可立刻繞過冷卻
 		assertTrue(cd.isCoolingDown(42, 1001, 42, 995));
@@ -25,11 +25,12 @@ class ReflexPolicyTest {
 	}
 
 	@Test
-	void defenseCooldownSkippedWhenPreempted() {
-		var cd = new DefenseCooldown();
-		cd.put(7, 500, 200, true);
-		assertTrue(cd.isEmpty(), "被更高優先級反射搶佔時不應上冷卻");
-		assertFalse(cd.isCoolingDown(7, 501, -1, -1000));
+	void defenseCooldownOnlyWhenTheFightWasGivenUp() {
+		assertEquals(DefenseCooldown.Scope.NONE, DefenseCooldown.scope(false, false, false), "飄出射程、看不到、走遠：威脅只是暫時消失，不冷卻");
+		assertEquals(DefenseCooldown.Scope.TARGET, DefenseCooldown.scope(false, false, true), "打到時限放棄：這一隻冷卻");
+		assertEquals(DefenseCooldown.Scope.GROUP, DefenseCooldown.scope(false, true, false), "打不贏脫身：整群冷卻");
+		assertEquals(DefenseCooldown.Scope.GROUP, DefenseCooldown.scope(false, true, true), "脫身拖到時限：一起追來的也冷卻");
+		assertEquals(DefenseCooldown.Scope.NONE, DefenseCooldown.scope(true, true, false), "被更高優先級反射搶佔：不冷卻");
 	}
 
 	@Test

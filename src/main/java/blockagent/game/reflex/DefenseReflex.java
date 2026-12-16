@@ -39,7 +39,7 @@ final class DefenseReflex implements Reflex {
 
 	/** 掉落物離目標或擊殺點 3 格內才算這場自衛的戰利品(掉落物就落在怪死的位置附近)。 */
 	private static final double DROP_RADIUS_SQ = 3.0 * 3.0;
-	/** 自衛反射收手後，同一隻怪物這段時間內不再觸發(除非冷卻開始後牠又打了自己)，免得隔牆反覆打斷任務。 */
+	/** 打不贏脫身或打到時限放棄後，冷卻的怪這段時間內不再觸發(除非冷卻開始後牠又打了自己)；哪些收手要冷卻見 {@link DefenseCooldown#scope}。 */
 	private static final int COOLDOWN_TICKS = 200;
 	/** 掉落物在怪死後這麼久內出現才算牠掉的(掉落物生成與同步的延遲)。 */
 	private static final int LOOT_SPAWN_SLACK = 10;
@@ -191,13 +191,23 @@ final class DefenseReflex implements Reflex {
 
 	private String finishAndReset(Minecraft mc, String how, String baseAction) {
 		if (combat != null && combat.target() != null && combat.target().isAlive()) {
-			cooldown.put(combat.target().getId(), kit.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
-			// 打不贏而拉開距離：一起追來的也冷卻，不然換另一隻馬上又觸發(遊戲測試：2 隻殭屍輪流觸發)。
-			if (combat.outmatched() && mc.player != null) {
+			var scope = DefenseCooldown.scope(how.startsWith("preempted_by_"), combat.outmatched(), how.startsWith("gave_up_after_"));
+			int cooled = 0;
+			if (scope != DefenseCooldown.Scope.NONE) {
+				cooldown.put(combat.target().getId(), kit.tick(), COOLDOWN_TICKS);
+				cooled++;
+			}
+			if (scope == DefenseCooldown.Scope.GROUP && mc.player != null) {
 				for (Entity e : Reflexes.hostiles(mc, COOLDOWN_RANGE)) {
-					cooldown.put(e.getId(), kit.tick(), COOLDOWN_TICKS, how.startsWith("preempted_by_"));
+					if (e == combat.target()) continue;
+					cooldown.put(e.getId(), kit.tick(), COOLDOWN_TICKS);
+					cooled++;
 				}
 			}
+			String endedBy = combat.endReason().isEmpty() ? how : combat.endReason();
+			kit.log.log(ActionLog.Source.reflex, "self_defense_cooldown", "target=" + net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(combat.target().getType()).getPath()
+				+ " target_id=" + combat.target().getId() + " how=" + how
+				+ " ended_by=" + endedBy + " scope=" + scope.name().toLowerCase(java.util.Locale.ROOT) + " cooled=" + cooled);
 		}
 		String action = baseAction;
 		if (combat != null) {
