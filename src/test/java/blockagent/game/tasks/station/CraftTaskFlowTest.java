@@ -3,7 +3,7 @@ package blockagent.game.tasks.station;
 import blockagent.core.Event;
 import blockagent.core.VanillaData;
 import blockagent.core.items.Recipes;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStackTemplate;

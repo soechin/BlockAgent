@@ -15,10 +15,10 @@
 | `MobCombatGameTest/piglin` | 弩手逼近 8 格內才觸發自衛(12-16 連跑 9/10) | 查觸發距離 | 2026-12-16 | `遠程豬布林弩手應在近戰範圍` |
 | `MeleeGameTest/flank_melee` | 背後著火的殭屍點燃玩家(12-16 連跑 8/10) | 查漏擋哪一擊 | 2026-12-16 | `背後著火的殭屍不應打到自己` |
 | `MobCombatGameTest/blaze_burst` | 打死烈焰使者卻著過火(12-17 完整回歸 1 次、重跑通過；12-17 連跑 49/50)。連跑失敗那次火是小火球打中點的：第一次著火時伺服器 `last_damage=fireball/small_fireball`、`server_fire_ticks=93`，客戶端 `blocking=true`，身邊沒有火方塊，烈焰使者在 7.1 格外的高處(`back_off_high_blaze`、`wait_high_blaze`)，整場 `hits_taken=3 shield_blocks=0` | 盾舉著卻沒擋到：小火球打中的那一刻記下盾舉了幾 tick(原版要過舉盾延遲才擋)、面向與火球來向的夾角，分辨是舉得太晚還是沒對準高處的火球 | 2026-12-17 | `打烈焰使者整場不應著火` |
-| `ItemGameTest/smithing_trim` | 重複紋飾遭拒後材料未回背包(12-16 連跑 49/50) | 查多組連跑時的背包同步 | 2026-12-16 | `失敗時東西應收回背包` |
+| `CraftGameTest/smithing_trim` | 重複紋飾遭拒後材料未回背包(12-16 連跑 49/50) | 查多組連跑時的背包同步 | 2026-12-16 | `失敗時東西應收回背包` |
 | `MeleeGameTest/chase` | 自衛接手時殭屍已貼到 1.6 格，第一個 tick 選了近戰揮兩下，勝算算完才改脫身(`Posture.fighting` 在 `cannotOutrun` 或 `worthFighting` 時留下來打)(12-16 連跑 48/50)。12-17 完整回歸那次：第一次自衛算出打不贏、甩掉後冷卻整群，接著被殭屍打中，第二次自衛在 1.4 格開始、1.6 格揮擊 | 決定被貼身時該不該先還手：該還手就把斷言改成只看勝算算出打不贏之後；不該就查貼身時的 `cannotOutrun` | 2026-12-17 | `打不贏不應該出手` |
 | `ReflexGameTest/resume_home_pursuit` | 被追擊的骷髏逼退後沒在時限內回到家(12-15 尋路改寫後出現)。追上來的骷髏擋在人和家之間：尋路繞開牠周圍 16 格，牠跟到 15 格左右就再觸發自衛，往遠離牠也就是遠離家的方向退，繞一大圈還沒到家時間就用完；骷髏跟丟時就通過。6 次失敗裡有 2 次中箭掉到 4 血，撤退把人帶到很遠的地方(12-16 連跑 46/50) | 失敗時看 `[resume_home] trail` 每秒的人與骷髏位置，確認是不是骷髏跟上才失敗，再決定回家時怎麼面對擋在路上的追擊者 | 2026-12-16 | `應保有原目標並成功回家` |
 | `NaturalCombatGameTest/realistic_water_cave_tnt` | 結束時人還在水裡，沒上到乾岸(12-16 完整回歸 1 次 `inWater=true`、重跑通過) | 再失敗時看最後幾秒的走位與水流，分辨是找不到岸還是上岸後又掉回水裡 | 2026-12-16 | `應上到自然乾岸` |
-| `TaskGameTest/follow_unreachable_floor` | 跟隨不可達樓層的玩家時回 `NOT_FOUND`「player not nearby」，不是帶高度差的 `PATH_BLOCKED`(12-16 1 次、重跑通過) | 再失敗時看朋友假玩家的位置與客戶端看不看得到他 | 2026-12-16 | `不可達的樓層應回報高度差` |
+| `GotoGameTest/follow_unreachable_floor` | 跟隨不可達樓層的玩家時回 `NOT_FOUND`「player not nearby」，不是帶高度差的 `PATH_BLOCKED`(12-16 1 次、重跑通過) | 再失敗時看朋友假玩家的位置與客戶端看不看得到他 | 2026-12-16 | `不可達的樓層應回報高度差` |
 | `NetherEndGameTest/eye_bearing` | 丟終界之眼的回報沒有方向與 `side`，只有 `OK started task=use_item`(12-17 1 次，重跑也失敗；同一輪專用伺服器情境逾時、另一個客戶端沒跑完，之後兩次都通過) | 再失敗時確認同一輪有沒有別的情境拖慢機器，再看丟出後到眼睛被看到的 tick 數 | 2026-12-17 | `應有方向與 side` |
-| `TaskGameTest/livestock_breed_5x5` | 做完要出欄時以 `PATH_BLOCKED`「cannot walk back to the gate」、`phase=exit` 結案，人留在欄裡(12-17 改成貼門板出欄之前出現過 1 次，當時沒有記錄；之後約 390 次沒再出現) | 再發時看 `gate_blocked`(人在不在欄內、在不在門格、門開著沒有、門口與貼著人的動物) | 2026-12-17 | `cannot walk back to the gate` |
+| `AnimalGameTest/livestock_breed_5x5` | 做完要出欄時以 `PATH_BLOCKED`「cannot walk back to the gate」、`phase=exit` 結案，人留在欄裡(12-17 改成貼門板出欄之前出現過 1 次，當時沒有記錄；之後約 390 次沒再出現) | 再發時看 `gate_blocked`(人在不在欄內、在不在門格、門開著沒有、門口與貼著人的動物) | 2026-12-17 | `cannot walk back to the gate` |

@@ -1,5 +1,29 @@
 package blockagent.testkit;
 
+import blockagent.testkit.build.BuildGameTest;
+import blockagent.testkit.combat.DragonGameTest;
+import blockagent.testkit.combat.MeleeGameTest;
+import blockagent.testkit.combat.MobCombatGameTest;
+import blockagent.testkit.combat.NaturalCombatGameTest;
+import blockagent.testkit.combat.RangedGameTest;
+import blockagent.testkit.combat.ReflexGameTest;
+import blockagent.testkit.entity.AnimalGameTest;
+import blockagent.testkit.gather.FarmGameTest;
+import blockagent.testkit.gather.MineGameTest;
+import blockagent.testkit.item.ItemGameTest;
+import blockagent.testkit.nav.GotoGameTest;
+import blockagent.testkit.nav.VillageWalkGameTest;
+import blockagent.testkit.nav.WaterGotoGameTest;
+import blockagent.testkit.session.BaselineGameTest;
+import blockagent.testkit.session.ServerAndCreativeGameTest;
+import blockagent.testkit.session.SessionGameTest;
+import blockagent.testkit.session.SmokeGameTest;
+import blockagent.testkit.station.CraftGameTest;
+import blockagent.testkit.station.EnchantGameTest;
+import blockagent.testkit.station.SmeltGameTest;
+import blockagent.testkit.world.NetherEndGameTest;
+import blockagent.testkit.world.ObserveGameTest;
+import blockagent.testkit.world.RulesGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
@@ -22,8 +46,16 @@ public class ReportGameTest implements FabricClientGameTest {
 			new SmokeGameTest(),
 			new ReflexGameTest(),
 			new RangedGameTest(),
-			new TaskGameTest(),
+			new BuildGameTest(),
+			new FarmGameTest(),
+			new MineGameTest(),
+			new AnimalGameTest(),
+			new GotoGameTest(),
+			new WaterGotoGameTest(),
 			new ItemGameTest(),
+			new SmeltGameTest(),
+			new CraftGameTest(),
+			new EnchantGameTest(),
 			new ObserveGameTest(),
 			new RulesGameTest(),
 			new MeleeGameTest(),

@@ -1,7 +1,7 @@
 package blockagent.game.tasks.station;
 
 import blockagent.core.Event;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

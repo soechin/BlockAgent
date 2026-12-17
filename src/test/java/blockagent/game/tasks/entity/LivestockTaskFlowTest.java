@@ -3,7 +3,7 @@ package blockagent.game.tasks.entity;
 import blockagent.game.Fmt;
 import blockagent.core.Event;
 import blockagent.core.entity.HerdPlan;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.scan.Pens;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;

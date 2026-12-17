@@ -3,7 +3,7 @@ package blockagent.game.tasks.gather;
 import blockagent.core.Event;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.world.TunnelPlanner;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Items;

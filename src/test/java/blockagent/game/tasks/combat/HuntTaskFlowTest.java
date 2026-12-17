@@ -2,7 +2,7 @@ package blockagent.game.tasks.combat;
 
 import blockagent.core.Event;
 import blockagent.core.combat.Posture;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;

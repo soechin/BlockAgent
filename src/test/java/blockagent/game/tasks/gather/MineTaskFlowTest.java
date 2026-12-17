@@ -1,7 +1,7 @@
 package blockagent.game.tasks.gather;
 
 import blockagent.core.Event;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import blockagent.core.items.ItemMatcher;

@@ -4,7 +4,7 @@ import blockagent.core.Event;
 import blockagent.core.body.Channel;
 import blockagent.game.act.Facing;
 import blockagent.game.scan.BuildTarget;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;

@@ -21,7 +21,7 @@ public class FooGameTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
-		TestKit.Suite suite = new TestKit.Suite(ctx, "FooGameTest");
+		Suite suite = new Suite(ctx, "FooGameTest");
 		try (var arena = suite.arena(k -> k.myPos())) {
 			arena.test("alpha", this::alpha);
 			arena.test("beta", (k, c) -> beta(k, c, REACH));
@@ -131,7 +131,7 @@ class GametestSelectionTest(unittest.TestCase):
         cases, why = self.pick({GAME: edit("suite.arena(k -> k.myPos())", "suite.vanillaArena(k -> k.myPos())")})
         self.assertIsNone(cases)
         self.assertIn("登記情境的 runTest 在登記以外的部分有改動", why)
-        self.assertIsNone(self.pick({GAME: edit('new TestKit.Suite(ctx, "FooGameTest")', 'new TestKit.Suite(ctx, "Foo")')})[0])
+        self.assertIsNone(self.pick({GAME: edit('new Suite(ctx, "FooGameTest")', 'new Suite(ctx, "Foo")')})[0])
 
     def test_a_constant_only_one_registration_reads_runs_that_case(self):
         self.assertEqual(["beta"], self.pick({GAME: edit("REACH = 4", "REACH = 5")})[0])
@@ -188,7 +188,7 @@ class GametestSelectionTest(unittest.TestCase):
         self.assertIsNone(self.pick({}, ["src/test/resources/blockagent/odd.json"], others=reads)[0])
 
     def test_one_real_case_selects_just_that_case(self):
-        path = "src/gametest/java/blockagent/testkit/RangedGameTest.java"
+        path = "src/gametest/java/blockagent/testkit/combat/RangedGameTest.java"
         real = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
         tree = dict(base={path: real}, others={})
         head = "private void bowPressesButton(TestKit k, BlockPos c) {"

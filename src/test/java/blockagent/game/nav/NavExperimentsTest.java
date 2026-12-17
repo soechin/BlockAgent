@@ -10,7 +10,7 @@ import blockagent.core.nav.Pathfinder;
 import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;

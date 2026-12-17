@@ -4,7 +4,7 @@ import blockagent.core.Event;
 import blockagent.core.result.ToolResult;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.items.Recipes.FurnaceKind;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Inventory;

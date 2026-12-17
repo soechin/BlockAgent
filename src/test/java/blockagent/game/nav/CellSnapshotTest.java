@@ -3,7 +3,7 @@ package blockagent.game.nav;
 import blockagent.Vanilla;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.PathRules;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;

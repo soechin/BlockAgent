@@ -1,6 +1,6 @@
 package blockagent.testkit.mixin;
 
-import blockagent.testkit.ServerAndCreativeGameTest;
+import blockagent.testkit.session.ServerAndCreativeGameTest;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;

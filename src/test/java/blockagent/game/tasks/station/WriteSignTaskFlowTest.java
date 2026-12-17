@@ -2,7 +2,7 @@ package blockagent.game.tasks.station;
 
 import blockagent.core.Event;
 import blockagent.core.result.ToolResult;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.core.BlockPos;

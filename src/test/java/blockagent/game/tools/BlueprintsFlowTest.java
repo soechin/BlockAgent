@@ -2,7 +2,7 @@ package blockagent.game.tools;
 
 import blockagent.core.Event;
 import blockagent.core.result.ToolResult;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.mcp.Args;
 import com.google.gson.JsonObject;

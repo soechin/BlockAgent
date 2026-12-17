@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.fake.FakeClient;
 import blockagent.core.result.Outcome;
 import blockagent.game.nav.Goals;
 import blockagent.game.step.Step;

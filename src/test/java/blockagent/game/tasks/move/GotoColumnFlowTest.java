@@ -10,7 +10,7 @@ import blockagent.game.nav.Goals;
 import blockagent.game.nav.NavTrace;
 import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
-import blockagent.game.tasks.FakeClient;
+import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.Vanilla;
 import java.util.List;

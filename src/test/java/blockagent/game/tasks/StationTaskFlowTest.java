@@ -1,5 +1,6 @@
 package blockagent.game.tasks;
 
+import blockagent.fake.FakeClient;
 import blockagent.core.Event;
 import blockagent.core.items.ItemMatcher;
 import net.minecraft.core.BlockPos;

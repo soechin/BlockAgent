@@ -139,7 +139,7 @@ public final class TestKit {
 	 * 整輪共享世界池：最多維持 1 個超平坦快測世界與 1 個固定種子原版世界，場地之間只重置玩家與代理狀態不重開世界；
 	 * 單一情境失敗或工作階段結束時自動淘汰重建，避免殘留污染後續案例。
 	 */
-	private static final class WorldPool {
+	static final class WorldPool {
 		private static PoolKind activeKind;
 		private static TestSingleplayerContext activeSp;
 		private static TestKit activeKit;
@@ -371,7 +371,7 @@ public final class TestKit {
 	}
 
 	/** 耗時的情境要明講才跑：-PtestOnly 列了這個類別、給了 -PtestCase，或 -PcombatTest=true。 */
-	static boolean optedIn() {
+	public static boolean optedIn() {
 		String only = System.getProperty("blockagent.test.only");
 		String cases = System.getProperty("blockagent.test.case");
 		return only != null && !only.isBlank() || cases != null && !cases.isBlank()
@@ -416,297 +416,7 @@ public final class TestKit {
 	static final List<String> FAILURES = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	/** 這次執行開始跑過的情境名稱。 */
-	private static final Set<String> STARTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-	/**
-	 * 一個測試類別的情境：照順序跑，失敗就記下來、後面照跑，最後一起報。
-	 * 情境名稱給 -PtestCase 用，所有類別裡不重複。
-	 */
-	public static final class Suite {
-		private final ClientGameTestContext ctx;
-		private final String name;
-		private final boolean skipped;
-		private final List<String> failures = new java.util.ArrayList<>();
-
-		public Suite(ClientGameTestContext ctx, String name) {
-			this.ctx = ctx;
-			this.name = name;
-			this.skipped = skip(name);
-		}
-
-		/** 共享超平坦世界。 */
-		public Arena arena(Setup setup) {
-			return new Arena(PoolKind.FLAT, null, setup, false);
-		}
-
-		/** 共享固定種子原版世界(含結構)。 */
-		public Arena vanillaArena(Setup setup) {
-			return new Arena(PoolKind.VANILLA, null, setup, false);
-		}
-
-		/** 獨立自訂世界(不進共享池)。 */
-		public Arena arena(WorldFactory world, Setup setup) {
-			return new Arena(null, world, setup, false);
-		}
-
-		/** 耗時的共享超平坦場地：要明講才跑(見 {@link #optedIn})。 */
-		public Arena optInArena(Setup setup) {
-			return new Arena(PoolKind.FLAT, null, setup, true);
-		}
-
-		/** 耗時的共享原版場地：要明講才跑(見 {@link #optedIn})。 */
-		public Arena optInVanillaArena(Setup setup) {
-			return new Arena(PoolKind.VANILLA, null, setup, true);
-		}
-
-		public Arena optInArena(WorldFactory world, Setup setup) {
-			return new Arena(null, world, setup, true);
-		}
-
-		/** 耗時的戰鬥場地：共用 {@link #fightArena}，每個情境結束後由 {@link #fightCleanUp} 收拾。 */
-		public Arena optInFightArena() {
-			return optInArena(TestKit::fightArena).afterEach(TestKit::fightCleanUp);
-		}
-
-		public boolean willRun(String caseName) {
-			return !skipped && runCase(caseName);
-		}
-
-		public boolean willRunAny(String... caseNames) {
-			if (skipped) return false;
-			Set<String> wanted = wantedCases();
-			if (wanted == null) return true;
-			for (String c : caseNames) if (wanted.contains(c)) return true;
-			return false;
-		}
-
-		public void run(String caseName, Step body) {
-			if (skipped || !runCase(caseName)) return;
-			STARTED.add(caseName);
-			System.out.println("[case] " + caseName);
-			CaseTimer timer = new CaseTimer();
-			try {
-				if (repeatCount() > 1) {
-					throw new IllegalArgumentException(caseName + " 會改變世界或連線，不能在同一個環境重複跑，請分次執行");
-				}
-				body.run();
-				System.out.println("[pass] " + caseName);
-			} catch (AssertionError | Exception e) {
-				fail(caseName, e);
-			}
-			timer.lap(CaseTimer.Part.BODY);
-			System.out.println(timer.report(caseName));
-		}
-
-		public void test(String caseName, WorldCase body) {
-			run(caseName, () -> {
-				suspendWorldPool();
-				body.run(ctx);
-			});
-		}
-
-		private void fail(String caseName, Throwable e) {
-			failures.add(caseName + "：" + e);
-			System.out.println("[FAIL] " + caseName + "：" + e);
-			e.printStackTrace(System.out);
-		}
-
-		/**
-		 * 印出這個類別的結果，失敗記到 {@link #FAILURES}。不在這裡丟錯：丟錯會中止整個 runClientGameTest，後面的類別就不跑了；
-		 * 最後由 {@link ReportGameTest} 一起報。
-		 */
-		public void finish() {
-			if (failures.isEmpty()) return;
-			System.out.println("[FAIL] " + name + " 有 " + failures.size() + " 個情境失敗");
-			for (String f : failures) FAILURES.add(name + "/" + f);
-		}
-
-		/**
-		 * 同一個世界和場地設定的一組情境。第一個要跑的情境才取得或建立世界；
-		 * 情境失敗後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受失敗留下的狀態影響。
-		 * 通過的情境留下的狀態，在下一個情境開始前(或場地結束時)恢復到場地設定完的樣子；
-		 * 收拾時任務或反射停不下來，印一行 {@code [settle-timeout]} 並淘汰世界，下一個情境同樣從全新世界重開。
-		 * 用 {@link #continues} 登記的情境接著上一個情境的狀態做，開始前不恢復。
-		 */
-		public final class Arena implements AutoCloseable {
-			private final PoolKind poolKind;
-			private final WorldFactory world;
-			private final Setup setup;
-			private final boolean optIn;
-			private boolean optInNoted;
-			private boolean fresh;
-			private Case after;
-			private TestSingleplayerContext sp;
-			private TestKit k;
-			private BlockPos c;
-			/** 場地設定完的狀態：通過的情境留下的東西恢復到這裡(失敗的情境整個世界淘汰，不必恢復)。 */
-			private CaseState state;
-			/** 通過了、留下的狀態還沒恢復的情境；沒有是 null。 */
-			private String unclosed;
-			/** 收拾時等任務與反射停下的上限；{@link #settleWithin} 改短來模擬停不下來。 */
-			private int settleTicks = CaseState.SETTLE_TICKS;
-			private boolean simulated;
-			/** 最近一次收拾時停不下來的內容(同 {@code [settle-timeout]} 那行)；沒有是 null。 */
-			String lastSettleTimeout;
-
-			Arena(PoolKind poolKind, WorldFactory world, Setup setup, boolean optIn) {
-				this.poolKind = poolKind;
-				this.world = world;
-				this.setup = setup;
-				this.optIn = optIn;
-			}
-
-			/** 每個情境通過後的收拾(失敗的情境會關掉並淘汰世界，下一個重開)。 */
-			public Arena afterEach(Case after) {
-				this.after = after;
-				return this;
-			}
-
-			/**
-			 * 自我測試用：收拾時只等 ticks 就當作停不下來，驗證清理逾時的處理。印出的 {@code [settle-timeout]} 標上
-			 * {@code simulated=true}，{@code bin/verify} 不把它當成警告。
-			 */
-			Arena settleWithin(int ticks) {
-				settleTicks = ticks;
-				simulated = true;
-				return this;
-			}
-
-			/** 要驗證剛進世界的狀態時，重複前先關掉上一個世界。 */
-			public Arena freshOnRepeat() {
-				fresh = true;
-				return this;
-			}
-
-			public void test(String caseName, Case body) {
-				run(caseName, body, false);
-			}
-
-			/**
-			 * 接著上一個情境的狀態做的情境：開始前不恢復上一個情境留下的狀態。單獨點名或上一個情境失敗(換了新世界)時，
-			 * 它要自己把前面的步驟補做完。
-			 */
-			public void continues(String caseName, Case body) {
-				run(caseName, body, true);
-			}
-
-			private void run(String caseName, Case body, boolean continues) {
-				if (skipped || !runCase(caseName)) return;
-				if (optIn && !optedIn()) {
-					if (!optInNoted) System.out.println("[skip] " + name + " 的耗時情境(加 -PtestOnly=" + name + "、-PtestCase=... 或 -PcombatTest=true 才跑)");
-					optInNoted = true;
-					return;
-				}
-				STARTED.add(caseName);
-				int repeat = repeatCount();
-				int passed = 0;
-				for (int i = 1; i <= repeat; i++) {
-					String tag = repeat > 1 ? caseName + "#" + i + "/" + repeat : caseName;
-					System.out.println("[case] " + tag);
-					CaseTimer timer = new CaseTimer();
-					try {
-						if (fresh && i > 1) discardWorld();
-						if (unclosed != null && !(continues && i == 1)) {
-							closeUnclosed();
-							timer.lap(CaseTimer.Part.CLOSE);
-						}
-						if (k == null) {
-							if (poolKind != null) {
-								k = WorldPool.acquire(ctx, poolKind);
-								sp = k.sp;
-							} else {
-								suspendWorldPool();
-								sp = world.create(ctx);
-								k = new TestKit(ctx, sp);
-							}
-							timer.lap(CaseTimer.Part.WORLD);
-							c = setup.open(k);
-							state = CaseState.take(k);
-							timer.lap(CaseTimer.Part.SETUP);
-						}
-						timer.startBody(k);
-						NavBaseline.beginCase(caseName, k);
-						body.run(k, c);
-						NavBaseline.endCase(caseName, k, true, null);
-						timer.endBody(k);
-						if (after != null) after.run(k, c);
-						unclosed = tag;
-						passed++;
-						System.out.println("[pass] " + tag);
-						timer.lap(CaseTimer.Part.AFTER);
-					} catch (AssertionError | Exception e) {
-						NavBaseline.endCase(caseName, k, false, e.toString());
-						timer.stop(k);
-						fail(tag, e);
-						discardWorld();
-						timer.lap(CaseTimer.Part.AFTER);
-					}
-					System.out.println(timer.report(tag));
-				}
-				if (repeat > 1) {
-					System.out.println("[repeat-summary] " + caseName + " 通過=" + passed + "/" + repeat);
-				}
-			}
-
-			/**
-			 * 恢復上一個通過的情境留下的狀態；恢復不了就記成那個情境失敗，淘汰世界。
-			 * 任務或反射停不下來時不判失敗(還不知道多常發生)，印出警告並淘汰世界。
-			 */
-			private void closeUnclosed() {
-				String tag = unclosed;
-				unclosed = null;
-				try {
-					String stillRunning = state.restore(k, tag, settleTicks);
-					if (stillRunning != null) {
-						lastSettleTimeout = stillRunning;
-						System.out.println("[settle-timeout] " + stillRunning + (simulated ? " simulated=true" : ""));
-						discardWorld();
-					}
-				} catch (AssertionError | Exception e) {
-					fail(tag, new AssertionError("恢復情境留下的狀態失敗：" + e, e));
-					discardWorld();
-				}
-			}
-
-			private void discardWorld() {
-				unclosed = null;
-				if (poolKind != null) {
-					WorldPool.evict(poolKind);
-					sp = null;
-					k = null;
-					return;
-				}
-				closeDedicated();
-			}
-
-			private void closeDedicated() {
-				if (sp == null) return;
-				try {
-					if (k != null) k.removeSpawnedFriends(0);
-					sp.close();
-				} catch (Exception e) {
-					System.out.println("[warn] 關閉世界失敗：" + e);
-				}
-				sp = null;
-				k = null;
-			}
-
-			@Override
-			public void close() {
-				if (unclosed != null && k != null) closeUnclosed();
-				if (k == null) return;
-				if (poolKind != null) {
-					if (k != null && k.agent().session.state() == Session.State.ENDED) {
-						WorldPool.evict(poolKind);
-					}
-					sp = null;
-					k = null;
-					return;
-				}
-				closeDedicated();
-			}
-		}
-	}
+	static final Set<String> STARTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	/** 反射造成的 BUSY 最多重試幾次(設計取捨：龍息、摔落等反射幾秒內就結束，連續碰上這麼多次照失敗回報)。 */
 	private static final int REFLEX_RETRIES = 5;
@@ -816,7 +526,7 @@ public final class TestKit {
 	}
 
 	/** 設飢餓度 17、飽和度 0：低於原版自然回血門檻(18)且高於進食反射門檻(14)，方便用血量差直接確認是否受傷。 */
-	static void disableNaturalRegen(TestKit k) {
+	public static void disableNaturalRegen(TestKit k) {
 		k.onServer(s -> {
 			k.me(s).getFoodData().setFoodLevel(17);
 			k.me(s).getFoodData().setSaturation(0);
@@ -945,7 +655,7 @@ public final class TestKit {
 
 	public final class Friend {
 		public final String name;
-		FakePlayer player;
+		public FakePlayer player;
 
 		Friend(String name) {
 			this.name = name;
@@ -1056,7 +766,7 @@ public final class TestKit {
 	private static int resetMark;
 
 	/** 戰鬥情境結束後收拾現場：停任務、清怪物、等反射結束、清效果與避怪記憶、補滿血與飢餓、清背包、回場地中央。 */
-	static void fightCleanUp(TestKit k, BlockPos c) {
+	public static void fightCleanUp(TestKit k, BlockPos c) {
 		k.ai.call(k.ctx, "stop");
 		k.cmd("kill @e[type=!minecraft:player]");
 		k.waitUntil(20 * 10, mc -> k.agent().reflexes.active() != Reflexes.Kind.RETREAT
@@ -1081,12 +791,12 @@ public final class TestKit {
 	}
 
 	/** 記下現在 ActionLog 的行數，{@link #alive} 從這裡開始找有沒有死過。 */
-	static void markReset(TestKit k) {
+	public static void markReset(TestKit k) {
 		resetMark = mark(k);
 	}
 
 	/** 在測試執行緒上每 10 tick 檢查一次(條件可以查伺服器)。 */
-	static boolean waitFor(TestKit k, int maxTicks, java.util.function.BooleanSupplier cond) {
+	public static boolean waitFor(TestKit k, int maxTicks, java.util.function.BooleanSupplier cond) {
 		for (int i = 0; i < maxTicks; i += 10) {
 			if (cond.getAsBoolean()) return true;
 			k.ctx.waitTicks(10);
@@ -1094,12 +804,12 @@ public final class TestKit {
 		return cond.getAsBoolean();
 	}
 
-	static String summaries(String log) {
+	public static String summaries(String log) {
 		return String.join(" ; ", TestKit.fightSummaries(log));
 	}
 
 	/** 取 ActionLog 最後 n 行的 result 欄位摘要，方便失敗時印出。 */
-	static String logTail(String log, int n) {
+	public static String logTail(String log, int n) {
 		String[] lines = log.split("\n");
 		StringBuilder b = new StringBuilder();
 		for (int i = Math.max(0, lines.length - n); i < lines.length; i++) {
@@ -1111,7 +821,7 @@ public final class TestKit {
 	}
 
 	/** 盯著自己身上有沒有著火，直到條件成立或逾時；回傳 {是否成立, 是否著過火}。 */
-	static boolean[] watchFire(TestKit k, int maxTicks, java.util.function.BooleanSupplier done) {
+	public static boolean[] watchFire(TestKit k, int maxTicks, java.util.function.BooleanSupplier done) {
 		boolean[] burned = {false};
 		boolean ok = waitFor(k, maxTicks, () -> {
 			if (k.ctx.computeOnClient(mc -> mc.player.isOnFire())) burned[0] = true;
@@ -1121,17 +831,17 @@ public final class TestKit {
 	}
 
 	/** 打這種怪的 fight_summary(沒有回傳空字串)。 */
-	static String summaryOf(String log, String target) {
+	public static String summaryOf(String log, String target) {
 		for (String part : summaries(log).split(" ; ")) if (part.contains("targets=" + target) || part.contains("," + target)) return part;
 		return "";
 	}
 
 	/** 從上次 reset 到現在都沒死過：只看當下血量會漏掉「死了又自動重生」(重生後是滿血)。 */
-	static boolean alive(TestKit k) {
+	public static boolean alive(TestKit k) {
 		return k.ctx.computeOnClient(mc -> mc.player.isAlive() && mc.player.getHealth() > 0) && !since(k, resetMark).contains("死在 ");
 	}
 
-	static String fmtD(double d) {
+	public static String fmtD(double d) {
 		return String.format(java.util.Locale.ROOT, "%.2f", d);
 	}
 
@@ -1141,7 +851,7 @@ public final class TestKit {
 	 * ({@code RandomFloatAroundGoal})：等牠自己鎖定，40 次有 2 次在鎖定前就飄高、30 秒都不攻擊。
 	 * 直接設好目標，情境測的是代理人怎麼應付來攻擊的地獄幽靈，不靠牠飄到哪裡。
 	 */
-	static void summonGhastTargetingMe(TestKit k, int east, int up) {
+	public static void summonGhastTargetingMe(TestKit k, int east, int up) {
 		k.onServer(s -> {
 			var player = k.me(s);
 			var ghast = net.minecraft.world.entity.EntityTypes.GHAST.create(s.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
@@ -1152,12 +862,12 @@ public final class TestKit {
 		});
 	}
 
-	static int mobCount(TestKit k, EntityType<?> type) {
+	public static int mobCount(TestKit k, EntityType<?> type) {
 		return k.server.computeOnServer(s -> s.overworld().getEntities(type, e -> e.isAlive()).size());
 	}
 
 	/** ActionLog 現在有幾行(檔案還沒建立時是 0)，給 {@link #since} 當起點。 */
-	static int mark(TestKit k) {
+	public static int mark(TestKit k) {
 		try {
 			var f = k.agent().log.file();
 			return f != null && Files.exists(f) ? Files.readAllLines(f).size() : 0;
@@ -1166,7 +876,7 @@ public final class TestKit {
 		}
 	}
 
-	static String since(TestKit k, int mark) {
+	public static String since(TestKit k, int mark) {
 		try {
 			var f = k.agent().log.file();
 			if (f == null || !Files.exists(f)) return "";
@@ -1179,7 +889,7 @@ public final class TestKit {
 		}
 	}
 
-	static boolean waitLog(TestKit k, int mark, String needle, int maxTicks) {
+	public static boolean waitLog(TestKit k, int mark, String needle, int maxTicks) {
 		for (int i = 0; i < maxTicks; i += 10) {
 			if (since(k, mark).contains(needle)) return true;
 			k.ctx.waitTicks(10);
@@ -1187,22 +897,22 @@ public final class TestKit {
 		return since(k, mark).contains(needle);
 	}
 
-	static void giveIronArmor(TestKit k) {
+	public static void giveIronArmor(TestKit k) {
 		giveArmor(k, "iron");
 	}
 
-	static void giveArmor(TestKit k, String material) {
+	public static void giveArmor(TestKit k, String material) {
 		for (String part : List.of("helmet", "chestplate", "leggings", "boots")) {
 			k.give("minecraft:" + material + "_" + part, 1);
 		}
 	}
 
-	static boolean anyReflex(TestKit k) {
+	public static boolean anyReflex(TestKit k) {
 		return k.agent().reflexes.active() != null;
 	}
 
 	/** 離自己最近的骷髏或殭屍有幾格(沒有了回傳很大的數)。 */
-	static double nearestGroupMob(TestKit k) {
+	public static double nearestGroupMob(TestKit k) {
 		var me = k.ctx.computeOnClient(mc -> mc.player.position());
 		return k.server.computeOnServer(s -> {
 			double best = 1e9;
@@ -1213,7 +923,7 @@ public final class TestKit {
 	}
 
 	/** 舉劍盾、穿鑽石套打附近的怪；回傳開戰前的紀錄位置。 */
-	static int gearUp(TestKit k, boolean shield) {
+	public static int gearUp(TestKit k, boolean shield) {
 		k.difficulty("normal");
 		giveArmor(k, "diamond");
 		k.give("minecraft:diamond_sword", 1);
@@ -1221,7 +931,7 @@ public final class TestKit {
 		return mark(k);
 	}
 
-	static void spawnStationaryArcher(ServerPlayer player, BlockPos pos) {
+	public static void spawnStationaryArcher(ServerPlayer player, BlockPos pos) {
 		var level = player.level();
 		Skeleton archer = EntityTypes.SKELETON.create(level, EntitySpawnReason.COMMAND);
 		check(archer != null, "應能生成骷髏射手");
