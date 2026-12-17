@@ -141,6 +141,20 @@ public final class OwnershipLedger {
 		return false;
 	}
 
+	/**
+	 * 自己留下的尋路墊腳改記成正式放置(開路留作路面、藍圖裡已和設計相符的格子)：之後尋路與施工都把它當自己正式蓋的，不再順手拆掉。
+	 *
+	 * @return 這一格原本是記著的尋路墊腳
+	 */
+	public synchronized boolean keepAsFormal(String dim, long pos) {
+		Map<Long, Owned> m = ownedBlocks.get(dim);
+		Owned o = m == null ? null : m.get(pos);
+		if (o == null || !o.pathScaffold()) return false;
+		m.put(pos, new Owned(o.blockId(), false));
+		dirty = true;
+		return true;
+	}
+
 	/** 自己挖掉自己的方塊。 */
 	public synchronized void onSelfBroke(String dim, long pos) {
 		var pending = pendingPlacements.get(dim);

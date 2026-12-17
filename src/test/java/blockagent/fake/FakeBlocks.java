@@ -54,7 +54,8 @@ final class FakeBlocks {
 	final FakeWorld serverLevel;
 
 	/** 送出去、伺服器還沒處理的一下：手上的東西照送出當下的樣子；{@code bucket} 是對著視線用桶子({@code useItem})，點到的格子是客戶端算的。 */
-	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking, boolean bucket) {}
+	/** {@code shaped}：客戶端點下去時照視角算好的放置狀態(只有樓梯，見 {@link #shaped})，伺服器照同一個狀態放；其餘為 null。 */
+	private record Use(long arrives, int sequence, BlockPos clicked, Direction face, ItemStack held, boolean breaking, boolean bucket, BlockState shaped) {}
 
 	/** 一格的預測：最後一次預測的序號，以及結算時要套用的狀態(最後收到的伺服器狀態，沒收到就是預測前的樣子)。 */
 	private static final class Prediction {
@@ -156,7 +157,7 @@ final class FakeBlocks {
 				}
 				else if (serverBlock(use.clicked()).is(BlockTags.FENCES)) c.entities.bind(use.clicked());
 				else {
-					changed = effect(serverLevel, use.held(), use.clicked(), use.face());
+					changed = effect(serverLevel, use.held(), use.clicked(), use.face(), use.shaped());
 					server.putAll(changed);
 				}
 			}
@@ -311,7 +312,7 @@ final class FakeBlocks {
 		BlockState before = clientBlock(at);
 		int seq = ++sequence;
 		if (stop) c.sent.add("t" + c.harness.tick + " stop_break " + at.toShortString());
-		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, at, Direction.UP, c.inventory.getSelectedItem().copy(), true, false));
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, at, Direction.UP, c.inventory.getSelectedItem().copy(), true, false, null));
 		Prediction pending = predicted.computeIfAbsent(at, _ -> new Prediction());
 		if (pending.settle == null) pending.settle = before;
 		pending.sequence = seq;
@@ -360,6 +361,26 @@ final class FakeBlocks {
 
 	/** 這一下在 {@code world} 裡會改變哪些格子(客戶端預測與伺服器處理用同一套規則，各看各的世界)。 */
 	static Map<BlockPos, BlockState> effect(FakeWorld world, ItemStack held, BlockPos pos, Direction face) {
+		return effect(world, held, pos, face, null);
+	}
+
+	/**
+	 * 樓梯照原版 {@code StairBlock.getStateForPlacement}(javap 26.3)：朝向是玩家水平面向，點底面或點側面上半格放成倒的(TOP)，
+	 * 其餘正放；含水與 {@code SHAPE} 的轉角沒有做。其他方塊回 null，照舊放預設狀態。
+	 */
+	private BlockState shaped(ItemStack held, BlockHitResult hit) {
+		if (!(held.getItem() instanceof BlockItem item) || !(item.getBlock() instanceof net.minecraft.world.level.block.StairBlock)) return null;
+		Direction face = hit.getDirection();
+		BlockPos target = hit.getBlockPos().relative(face);
+		boolean top = face == Direction.DOWN || face != Direction.UP && hit.getLocation().y - target.getY() > 0.5;
+		return item.getBlock().defaultBlockState()
+			.setValue(net.minecraft.world.level.block.StairBlock.FACING, c.player.getDirection())
+			.setValue(net.minecraft.world.level.block.StairBlock.HALF,
+				top ? net.minecraft.world.level.block.state.properties.Half.TOP : net.minecraft.world.level.block.state.properties.Half.BOTTOM);
+	}
+
+	/** 同上，{@code shaped} 不是 null 時放這個狀態而不是預設狀態。 */
+	static Map<BlockPos, BlockState> effect(FakeWorld world, ItemStack held, BlockPos pos, Direction face, BlockState shaped) {
 		BlockState at = world.getBlockState(pos);
 		if (at.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock) {
 			return Map.of(pos, at.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN));
@@ -396,7 +417,7 @@ final class FakeBlocks {
 		}
 		if (held.getItem() instanceof BlockItem item) {
 			BlockPos target = pos.relative(face);
-			BlockState placed = item.getBlock().defaultBlockState();
+			BlockState placed = shaped != null ? shaped : item.getBlock().defaultBlockState();
 			return world.getBlockState(target).canBeReplaced() && placed.canSurvive(world, target) ? Map.of(target, placed) : Map.of();
 		}
 		return Map.of();
@@ -409,12 +430,13 @@ final class FakeBlocks {
 		BlockState at = clientBlock(pos);
 		int seq = ++sequence;
 		c.sent.add("t" + c.harness.tick + " use " + blockagent.game.Inv.id(held) + " on " + pos.toShortString() + " " + face);
-		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, false));
+		BlockState shaped = shaped(held, hit);
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, false, shaped));
 		// 箱子在客戶端只回報這一下有效，畫面由伺服器開(javap 26.3 ChestBlock.useWithoutItem：c.level 不是 ServerLevel 就回 SUCCESS)
 		if (c.chests.has(pos)) return InteractionResult.SUCCESS;
 		// 告示牌：手上不是塗告示牌的東西時客戶端回 CONSUME，編輯畫面由伺服器開(javap 26.3 SignBlock.useItemOn：c.level 不是 ServerLevel)
 		if (c.writing.clientHasSign(pos)) return InteractionResult.CONSUME;
-		Map<BlockPos, BlockState> change = effect(c.world, held, pos, face);
+		Map<BlockPos, BlockState> change = effect(c.world, held, pos, face, shaped);
 		if (change.isEmpty()) return InteractionResult.PASS;
 		// 工具把方塊變成別的：原本是天然或自己的，變完才算自己的；放出來的方塊都算
 		boolean placing = held.getItem() instanceof BlockItem && !change.containsKey(pos);
@@ -449,7 +471,7 @@ final class FakeBlocks {
 		BlockPos pos = hit.getBlockPos().immutable();
 		Direction face = hit.getDirection();
 		int seq = ++sequence;
-		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, true));
+		inFlight.add(new Use(c.harness.tick + c.serverDelay, seq, pos, face, held.copy(), false, true, null));
 		Map<BlockPos, BlockState> change = bucketEffect(c.world, held, pos, face);
 		if (change.isEmpty()) return InteractionResult.FAIL;
 		ItemStack result = empty ? new ItemStack(clientBlock(pos).getFluidState().getType().getBucket()) : new ItemStack(Items.BUCKET);

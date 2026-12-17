@@ -8,7 +8,7 @@ import java.util.Map;
  * {@code @livestock}、{@code @farm} 跑對應的那一份。每一行註解是一條不能錯的底線，後面是驗它的情境；情境本身在各個測試類別裡。
  */
 final class TaskAcceptance {
-	/** 施工({@code build_wall}、{@code build_blueprint}、{@code build_house}、傳送門框)。 */
+	/** 施工({@code build_wall}、{@code build_blueprint}、{@code build_house}、{@code make_path}、傳送門框)。 */
 	static final List<String> BUILD = List.of(
 		// 開工前就知道做不了(缺料、懸空)：不開工、不動世界
 		"build_wall_missing_materials", "build_portal", "creative_build_permissions",
@@ -25,7 +25,9 @@ final class TaskAcceptance {
 		// 被反射打斷：回來後已放好的不重放，接著放剩下的
 		"build_resumes_after_takeover",
 		// 藍圖改版只拆自己蓋的舊格子；拆除只拆自己蓋的；房子照設計蓋好
-		"blueprint_update_and_demolish", "build_house_small");
+		"blueprint_update_and_demolish", "build_house_small",
+		// 開路：天然的牆打通、溝填平、岩漿蓋掉、高差鋪朝前的樓梯、露天鋪路面，別人的方塊繞開不動，只用走的就到得了終點
+		"make_path_road");
 
 	/**
 	 * 採礦({@code mine}、{@code dig_tunnel})。

@@ -93,11 +93,17 @@ public final class BuildPreflight {
 	 * @param digs    生存模式要先挖掉的格子(由上往下)，值是開工時看到的方塊；指令模式同樣列出，只用來計數。
 	 * @param demolish digs 裡面屬於「拆掉自己蓋的舊設計」的格子。
 	 * @param doors   最後用一般放置裝上的門(下半格)。
+	 * @param scaffoldKept 已經和設計相符、帳本還記成自己尋路墊腳的格子：開工後改記成正式放置({@link #keepScaffold})。
 	 */
 	public record Check(boolean commands, Map<BlockPos, BuildTarget> targets, Map<BlockPos, BlockState> previous,
 				 List<BlockPos> plants, List<Cell> blockers, Map<Integer, EnumMap<State, Integer>> layers,
 				 int existing, Map<Item, Integer> missing, Map<BlockPos, BlockState> digs, Set<BlockPos> demolish,
-				 Map<BlockPos, BuildTarget> doors) {
+				 Map<BlockPos, BuildTarget> doors, Set<BlockPos> scaffoldKept) {
+		/** 開工後把和設計相符的自家墊腳改記成正式放置，之後尋路不會把蓋好的格子當墊腳拆掉。 */
+		public void keepScaffold(blockagent.game.world.OwnershipTracker tracker) {
+			for (BlockPos pos : scaffoldKept) tracker.keepAsFormal(pos);
+		}
+
 		/** 缺料清單 {@code id:數量,...}。 */
 		public String missingList() {
 			Map<String, Integer> m = new LinkedHashMap<>();
@@ -304,6 +310,7 @@ public final class BuildPreflight {
 		all.addAll(before.keySet());
 		var positions = List.copyOf(all);
 		int existing = 0;
+		Set<BlockPos> scaffoldKept = new HashSet<>();
 		for (BlockPos pos : positions) {
 			var target = design.cells().get(pos);
 			boolean valid = level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos);
@@ -341,6 +348,7 @@ public final class BuildPreflight {
 			if (target.matches(current)) {
 				count(layers, pos, State.EXISTING);
 				existing++;
+				if (!current.isAir() && guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), current)) scaffoldKept.add(pos);
 				continue;
 			}
 			// 藍圖與允許清場的直線牆(clear_natural=true)共用同一套花草與天然方塊清場規則
@@ -426,7 +434,7 @@ public final class BuildPreflight {
 				if (shortage > 0) missing.put(item, shortage);
 			});
 		}
-		return new Check(commands, targets, previous, plants, blockers, layers, existing, missing, digs, demolish, doors);
+		return new Check(commands, targets, previous, plants, blockers, layers, existing, missing, digs, demolish, doors, scaffoldKept);
 	}
 
 	private static void count(Map<Integer, EnumMap<State, Integer>> layers, BlockPos pos, State state) {

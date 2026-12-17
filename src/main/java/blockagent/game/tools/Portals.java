@@ -132,8 +132,10 @@ public final class Portals {
 		Set<BlockPos> keep = new java.util.HashSet<>();
 		for (var c : layout.frame()) keep.add(pos(c));
 		for (var c : layout.corners()) keep.add(pos(c));
-		return a.tasks.start(NetherPortalTask.build(a.kit, frame, base, axisName, keep, ignites(layout, alongX)), replace,
+		ToolResult started = a.tasks.start(NetherPortalTask.build(a.kit, frame, base, axisName, keep, ignites(layout, alongX)), replace,
 			at.raw(check.work()).put("igniter", Inv.id(igniter)).raw(scaffolds).toString());
+		if (started.isOk()) check.keepScaffold(a.kit.tracker);
+		return started;
 	}
 
 	/**

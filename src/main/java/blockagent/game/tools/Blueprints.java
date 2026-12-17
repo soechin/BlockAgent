@@ -522,7 +522,9 @@ public final class Blueprints {
 			: new BuildTask(agent.kit, tool, label, bounds.min(), bounds.max(), check.targets(), check.clearing(), check.demolish(),
 				check.doors(), design.cells().keySet()).onComplete("built", done);
 		String scaffolds = check.commands() ? null : Creative.scaffoldPlan(mc, Nav.SCAFFOLD_ITEMS);
-		return agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
+		ToolResult started = agent.tasks.start(task, replace, Kv.of().raw(summary).raw(scaffolds).toString());
+		if (started.isOk()) check.keepScaffold(agent.kit.tracker);
+		return started;
 	}
 
 	private static String plantsNote(BuildPreflight.Check check) {

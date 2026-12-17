@@ -1028,7 +1028,7 @@
   },
   {
     "name": "dig_tunnel",
-    "description": "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat tunnel (flat) step by step. Checks ahead for lava, water, drops, protected blocks and optional stop_on ores before swinging, places torches every torch_every steps (torch_every\u003d0 is limited to 12 steps), and reports all ores exposed along the tunnel.",
+    "description": "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat tunnel (flat) step by step. Checks ahead for lava, water, drops, protected blocks and optional stop_on ores before swinging, places torches every torch_every steps (torch_every\u003d0 is limited to 12 steps), and reports all ores exposed along the tunnel. For a walkable road that connects two places, use make_path instead.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1093,6 +1093,46 @@
       "required": [
         "mode",
         "direction"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "make_path",
+    "description": "Build a walkable road toward x,z (use this to connect two places): 3 blocks wide (1 wide for the first and last 2 steps, so doorways stay intact), as straight as the ground allows. Works a few steps ahead at a time, so the destination may be far away or not loaded yet. Digs through natural walls, fills ditches or bridges gaps and covers lava on the road with fill blocks (cobblestone, dirt...), puts stairs on each 1-block slope and paves open-sky stretches with your most plentiful paving block (stone bricks, cobblestone, planks...). Places no torches: light the road yourself (light_area). Never breaks someone else\u0027s or protected blocks or a nether portal frame: it walks around them and aims at the destination again, and stops with PATH_BLOCKED if there is no way around. Without stairs it leaves 1-block steps (jump_steps\u003dN); with too few paving blocks it keeps the ground (paved\u003ddone/wanted). Result: arrived, length (steps built), dug, placed, blocks_left (steps still to go when it stops). Give y to end at that height.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer",
+          "description": "Height to arrive at (optional)"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false
+        },
+        "wait_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "z"
       ]
     },
     "annotations": {

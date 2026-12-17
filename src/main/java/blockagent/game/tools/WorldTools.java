@@ -20,6 +20,7 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.Recipes;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.items.WorkstationPolicy;
+import blockagent.game.tasks.build.MakePathTask;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.tasks.build.CommandBuildTask;
@@ -74,6 +75,7 @@ final class WorldTools {
 			clearAreaTool(a),
 			mineTool(a),
 			digTunnelTool(a),
+			makePathTool(a),
 			craftTool(a),
 			smeltTool(a),
 			buildWallTool(a),
@@ -155,10 +157,40 @@ final class WorldTools {
 			});
 	}
 
+	private static ToolDef makePathTool(ToolHost a) {
+		return ToolDef.task("make_path", "Build a walkable road toward x,z (use this to connect two places): 3 blocks wide (1 wide for the first and last 2 steps, "
+				+ "so doorways stay intact), as straight as the ground allows. Works a few steps ahead at a time, so the destination may be far away or not loaded yet. "
+				+ "Digs through natural walls, fills ditches or bridges gaps and covers lava on the road with fill blocks (cobblestone, dirt...), "
+				+ "puts stairs on each 1-block slope and paves open-sky stretches with your most plentiful paving block (stone bricks, cobblestone, planks...). "
+				+ "Places no torches: light the road yourself (light_area). "
+				+ "Never breaks someone else's or protected blocks or a nether portal frame: it walks around them and aims at the destination again, and stops with "
+				+ "PATH_BLOCKED if there is no way around. Without stairs it leaves 1-block steps (jump_steps=N); with too few paving blocks it "
+				+ "keeps the ground (paved=done/wanted). Result: arrived, length (steps built), dug, placed, blocks_left (steps still to go when it stops). "
+				+ "Give y to end at that height.",
+			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true),
+			args -> {
+				Args g = new Args(args);
+				int x = g.integer("x"), z = g.integer("z");
+				Integer y = g.has("y") ? g.integer("y", 0, -64, 320) : null;
+				boolean replace = g.bool("replace", false);
+				return act(a, mc -> {
+					BlockPos at = mc.player.blockPosition();
+					int distance = Math.max(Math.abs(x - at.getX()), Math.abs(z - at.getZ()));
+					if (distance < 2) {
+						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("distance", distance), "the destination is right here",
+							"give a destination at least 2 blocks away");
+					}
+					Kv pre = Kv.of().put("direction", Fmt.compass(net.minecraft.world.phys.Vec3.atCenterOf(at), new net.minecraft.world.phys.Vec3(x + 0.5, at.getY() + 0.5, z + 0.5))).put("distance", distance);
+					return a.tasks.start(new MakePathTask(a.kit, x, y, z, distance), replace, pre.toString());
+				});
+			});
+	}
+
 	private static ToolDef digTunnelTool(ToolHost a) {
 		return ToolDef.task("dig_tunnel", "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat "
 				+ "tunnel (flat) step by step. Checks ahead for lava, water, drops, protected blocks and optional stop_on ores before "
-				+ "swinging, places torches every torch_every steps (torch_every=0 is limited to 12 steps), and reports all ores exposed along the tunnel.",
+				+ "swinging, places torches every torch_every steps (torch_every=0 is limited to 12 steps), and reports all ores exposed along the tunnel. "
+				+ "For a walkable road that connects two places, use make_path instead.",
 			Hints.DESTRUCTIVE, Schema.object()
 				.enumString("mode", "stairs_down (descend 1x3), stairs_up (ascend 1x3), or flat (level 1x2)", true, "stairs_down", "stairs_up", "flat")
 				.enumString("direction", null, true, "north", "south", "east", "west")
@@ -496,7 +528,8 @@ final class WorldTools {
 			}).findFirst().orElse(null);
 			if (bed == null) return ToolResult.error(ErrorCode.NO_STATION, Kv.of().put("radius", 32), "no safe, unoccupied bed nearby");
 		}
-		var bedRule = Observation.bedRule(mc.level, bed, mc.level.getBlockState(bed));
+		BlockState bedState = mc.level.getBlockState(bed);
+		var bedRule = Observation.bedRule(mc.level, bed, bedState);
 		if (!bedRule.canSleep(mc.level)) {
 			if (!mc.level.dimension().equals(Level.OVERWORLD)) {
 				return ToolResult.error(ErrorCode.INVALID_ARGUMENT, "this bed's rules do not allow sleep right now");
@@ -508,7 +541,7 @@ final class WorldTools {
 				"can only sleep at night or in a thunderstorm", "do something else, or wait_events until can_sleep");
 		}
 		return a.tasks.start(new StationTask(a.kit, StationTask.Mode.SLEEP, bed, List.of(), null), replace,
-			Kv.of().put("bed", Fmt.pos(bed)).put("owner", a.kit.guard.ownerLabel(bed, mc.level.getBlockState(bed))).toString());
+			Kv.of().put("bed", Fmt.pos(bed)).put("owner", a.kit.guard.ownerLabel(bed, bedState)).toString());
 	}
 
 	private static ToolResult smeltInspectOrTake(ToolHost a, Minecraft mc, SmeltTask.Mode mode, BlockPos pos, boolean replace) {
@@ -712,9 +745,11 @@ final class WorldTools {
 			return a.tasks.start(new CommandBuildTask(a.kit, mc.level, name, what, block, check.previous()), replace, summary.raw(skipped).toString());
 		}
 		String scaffolds = Creative.scaffoldPlan(mc, Nav.SCAFFOLD_ITEMS);
-		return a.tasks.start(new BuildTask(a.kit, name, what, design.bounds().min(), design.bounds().max(),
+		ToolResult started = a.tasks.start(new BuildTask(a.kit, name, what, design.bounds().min(), design.bounds().max(),
 			check.targets().keySet(), block, check.clearing(), design.reserved()), replace,
 			summary.raw(skipped).raw(scaffolds).toString());
+		if (started.isOk()) check.keepScaffold(a.kit.tracker);
+		return started;
 	}
 
 	/** till_and_plant：整地檢查、灌溉規劃與種子數量；缺水的格數與原因、要清的植物一併回報。 */

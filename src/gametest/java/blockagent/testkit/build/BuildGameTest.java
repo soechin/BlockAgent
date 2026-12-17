@@ -28,7 +28,7 @@ import static blockagent.testkit.TestKit.check;
 import static blockagent.testkit.TestKit.untilDone;
 
 /**
- * 施工類工作：clear_area、build_blueprint、build_wall、place_block、light_area，以及拆方塊時挑工具與保護貴重工具。
+ * 施工類工作：clear_area、build_blueprint、build_wall、place_block、light_area、make_path，以及拆方塊時挑工具與保護貴重工具。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class BuildGameTest implements FabricClientGameTest {
@@ -59,6 +59,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("build_wall_missing_materials", this::buildWallMissingMaterials);
 			arena.test("blueprint_update_and_demolish", this::blueprintUpdateAndDemolish);
 			arena.test("build_house_small", this::buildHouseSmall);
+			arena.test("make_path_road", this::makePathRoad);
 		}
 		suite.finish();
 	}
@@ -1032,4 +1033,72 @@ public class BuildGameTest implements FabricClientGameTest {
 				+ to.getX() + " " + (from.getY() + height - 1) + " " + to.getZ() + " minecraft:air");
 		}
 	}
+
+	/**
+	 * make_path 從場地西邊開到東邊偏南 3 格(斜線)：沿路依序是 3 格高的天然石牆、1 格深的溝、路面上的岩漿、2 格高的石頭高台、
+	 * 別人的磚牆。路要打通石牆、填平溝、蓋掉岩漿、上下高台鋪朝前的正放樓梯、繞開磚牆後到達目的地，別人的磚一塊都不動。
+	 * 每一段都是 AI 只用走的(不挖不放)走進去，走得到終點就代表沿路不必挖放；樓梯朝向由伺服器上的方塊狀態核對。
+	 * 簡化：場地是平的石頭地面、露天(會鋪石磚路面)；只量中線附近 3 格寬的帶狀範圍(繞路只發生在磚牆那一段)。
+	 */
+	private void makePathRoad(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.give("minecraft:iron_pickaxe", 1);
+		k.give("minecraft:cobblestone", 64);
+		k.give("minecraft:oak_stairs", 32);
+		k.give("minecraft:stone_bricks", 128);
+		BlockPos start = c.west(14);
+		BlockPos goal = c.east(14).south(3);
+		int y = c.getY();
+		// 起點到目的地的直線：主軸 x，第 i 段的 z 偏 round(i × 3 / 28)
+		java.util.function.IntUnaryOperator lineZ = x -> c.getZ() + Math.round((x - start.getX()) * 3 / 28f);
+		// 由西往東：天然石牆(第 3 段，出發後頭兩段只開 1 格寬)、2 格寬的溝、一排岩漿、別人的磚牆(擋在直線上，要繞)、2 格高的石頭高台。
+		// 磚牆放在前段：3 格寬的路繞過去後，每段最多偏回 1 格，要留夠段數回到目的地那一格。
+		int stoneX = c.getX() - 11;
+		int ditchX = c.getX() - 9;
+		int lavaX = c.getX() - 6;
+		k.cmd("fill " + stoneX + " " + y + " " + (c.getZ() - 6) + " " + stoneX + " " + (y + 2) + " " + (c.getZ() + 6) + " minecraft:stone");
+		k.cmd("fill " + ditchX + " " + (y - 1) + " " + (c.getZ() - 6) + " " + (ditchX + 1) + " " + (y - 1) + " " + (c.getZ() + 6) + " minecraft:air");
+		k.cmd("fill " + lavaX + " " + (y - 1) + " " + (c.getZ() - 6) + " " + lavaX + " " + (y - 1) + " " + (c.getZ() + 6) + " minecraft:lava");
+		k.cmd("fill " + (c.getX() + 4) + " " + y + " " + (c.getZ() - 8) + " " + (c.getX() + 9) + " " + (y + 1) + " " + (c.getZ() + 8) + " minecraft:stone");
+		int wallX = c.getX() - 2;
+		int wallZ = lineZ.applyAsInt(wallX);
+		k.cmd("fill " + wallX + " " + y + " " + (wallZ - 2) + " " + wallX + " " + (y + 3) + " " + (wallZ + 2) + " minecraft:bricks");
+		k.cmd("tp @p " + start.getX() + " " + y + " " + start.getZ());
+		k.ctx.waitTicks(10);
+
+		String res = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", goal.getX(), "z", goal.getZ(), "wait_sec", 1)), 240);
+		check(res.contains("task_done: task=make_path") && res.contains("arrived=true"), "make_path 應開到目的地：" + res);
+		check(!res.contains("jump_steps"), "有樓梯就不留要跳的台階：" + res);
+		check(res.contains("paved="), "露天路段要鋪路面：" + res);
+		k.ctx.waitTicks(5);
+		String wrong = k.server.computeOnServer(s -> {
+			ServerLevel lvl = s.overworld();
+			for (BlockPos p : BlockPos.betweenClosed(wallX, y, wallZ - 2, wallX, y + 3, wallZ + 2)) {
+				if (!lvl.getBlockState(p).is(Blocks.BRICKS)) return "別人的磚被動了：" + p.toShortString();
+			}
+			for (int dz = -1; dz <= 1; dz++) {
+				BlockPos wall = new BlockPos(stoneX, y, lineZ.applyAsInt(stoneX) + dz);
+				if (!lvl.getBlockState(wall).isAir() || !lvl.getBlockState(wall.above()).isAir()) return "石牆沒打通：" + wall.toShortString();
+				BlockPos ditch = new BlockPos(ditchX + 1, y - 1, lineZ.applyAsInt(ditchX + 1) + dz);
+				if (lvl.getBlockState(ditch).getCollisionShape(lvl, ditch).isEmpty()) return "溝沒填平：" + ditch.toShortString();
+				BlockPos lava = new BlockPos(lavaX, y - 1, lineZ.applyAsInt(lavaX) + dz);
+				if (!lvl.getFluidState(lava).isEmpty()) return "岩漿沒蓋掉：" + lava.toShortString();
+			}
+			int up = 0;
+			int down = 0;
+			for (BlockPos p : BlockPos.betweenClosed(c.getX() + 2, y - 1, c.getZ() - 4, c.getX() + 12, y + 1, c.getZ() + 6)) {
+				BlockState st = lvl.getBlockState(p);
+				if (!st.is(Blocks.OAK_STAIRS)) continue;
+				if (st.getValue(BlockStateProperties.HALF) != Half.BOTTOM) return "樓梯放成倒的：" + p.toShortString() + " " + st;
+				if (st.getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.EAST) up++;
+				else if (st.getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.WEST) down++;
+				else return "樓梯朝向不對：" + p.toShortString() + " " + st;
+			}
+			// 高台可以爬上去，也可以往下切一格，都至少有一排 3 格寬、朝前的樓梯
+			if (up < 3 || down < 3) return "上下高台各要一排 3 格朝前的樓梯：上 " + up + "、下 " + down;
+			return "";
+		});
+		check(wrong.isEmpty(), wrong + "；回傳=" + res);
+	}
+
 }

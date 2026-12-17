@@ -303,6 +303,11 @@ public final class OwnershipTracker {
 		taskEvents.get().selfBroke(pos, before);
 	}
 
+	/** 這一格自己的尋路墊腳要留下來當正式放置(見 {@link OwnershipLedger#keepAsFormal})；不是墊腳回 false。 */
+	public boolean keepAsFormal(BlockPos pos) {
+		return ledger.keepAsFormal(RuleGuard.currentDim(), pos.asLong());
+	}
+
 	/** 自己標記為擁有(例如自己把天然泥土鋤成耕地)。 */
 	public void markOwned(BlockPos pos, BlockState state) {
 		String dim = RuleGuard.currentDim();

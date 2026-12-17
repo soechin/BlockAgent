@@ -177,7 +177,7 @@ flowchart TD
 | 丟投擲物、射上好弦的弩 | `Hands.useOnce` | — |
 | 創造模式用 `/fill` 改方塊 | `Fill` | 伺服器逐格回報；送出與限速在 `FillCommands` |
 
-表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`、`goto` 回報導航沿路挖放的 `PathChanges`)，掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒回那一格的格子，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
+表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`BuildTask` 的清場、`MakePathTask`、`RemoveScaffold`、`ClearAreaTask`、`goto` 回報導航沿路挖放的 `PathChanges`)，掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒回那一格的格子，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
 
 任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
 
@@ -275,6 +275,7 @@ flowchart TD
 | `LightAreaTask` | `PlaceBlock` 放火把 | 回來讀送出那一格的亮度就算(預測的火把也算亮) | 照 `PlaceBlock` | R154 |
 | `PlaceTask` | `PlaceBlock` | 回來看到客戶端那一格對了就結案 | 等滿期限照預測算 | R153、R154 |
 | `DigTunnelTask` | 每一步：`BreakBlock` 的預測加走進那一格；火把：`PlaceBlock` | 火把：回來看到預測的火把就算插好 | 伺服器放回的方塊照樣算挖好 | R154、R156 |
+| `MakePathTask` | 挖：`BreakBlock` 後 `confirmBlockUpdate` 回送是空的才算 `dug`；放：`PlaceBlock`(樓梯先照 `Facing.solve` 對準視角)；走進那一段才算 `length` | 先走回目前那一段的中線，再照當下的世界重算下一段 | 挖：到期不算 `dug`，那一格還擋著就再挖；放：照 `PlaceBlock` | — |
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
 | `FishTask` | 背包總數(伺服器同步) | — | — | — |
 | `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |

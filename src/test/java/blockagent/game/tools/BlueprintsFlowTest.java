@@ -381,8 +381,8 @@ class BlueprintsFlowTest {
 	}
 
 	/**
-	 * 藍圖要放別種方塊的格子上是走路時自己墊的圓石(道路基準的 39,-53,24 要的是樓梯)：先挖掉再放。替身放方塊時一律放預設狀態、
-	 * 不照視角算朝向，所以這裡改放沒有朝向的木板；樓梯朝向由原版的放置規則決定，不是這個案例要驗的。
+	 * 藍圖要放別種方塊的格子上是走路時自己墊的圓石(道路基準的 39,-53,24 要的是樓梯)：先挖掉再放。
+	 * 這裡改放沒有朝向的木板；樓梯朝向由原版的放置規則決定，不是這個案例要驗的。
 	 */
 	@Test
 	void ownWalkingScaffoldWhereTheBlueprintWantsAnotherBlockIsReplaced() throws IOException {
@@ -400,6 +400,25 @@ class BlueprintsFlowTest {
 
 		assertTrue(done.text().contains("result=built") && done.text().contains("dug=1"), done.text());
 		assertTrue(c.serverBlock(at).is(Blocks.OAK_PLANKS), c.serverBlock(at).toString());
+	}
+
+	/** 藍圖要的就是那塊圓石，格子上正好是走路時自己墊的圓石：照原樣留著，開工後改記成正式放置，之後尋路不再把它當墊腳拆。 */
+	@Test
+	void ownWalkingScaffoldThatAlreadyMatchesTheDesignBecomesAFormalBlock() throws IOException {
+		site();
+		BlockPos at = new BlockPos(2, 64, 0), plank = new BlockPos(3, 64, 0);
+		pathScaffold(at);
+		c.give(0, Items.OAK_PLANKS, 1);
+		save(at, "[{\"from\":\"0,0,0\",\"block\":\"cobblestone\"},{\"from\":\"1,0,0\",\"block\":\"oak_planks\"}]", null);
+
+		ToolResult started = call("resume");
+		assertTrue(started.isOk(), started.text());
+		Event done = finish(3000);
+
+		assertTrue(done.text().contains("result=built"), done.text());
+		assertTrue(c.serverBlock(at).is(Blocks.COBBLESTONE) && c.serverBlock(plank).is(Blocks.OAK_PLANKS));
+		assertFalse(h.kit.guard.isPathScaffold(at.getX(), at.getY(), at.getZ(), c.clientBlock(at)), "不再記成尋路墊腳");
+		assertTrue(h.kit.guard.isOwned(c.level, at, c.clientBlock(at)), "仍是自己的");
 	}
 
 	/** 清場不動的格子，預檢的原因分得出是誰的：別人放的、自己另外蓋的；設計要放方塊時附上要放什麼。 */
