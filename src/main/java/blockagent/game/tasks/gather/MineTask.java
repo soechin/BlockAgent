@@ -8,6 +8,7 @@ import blockagent.core.items.ItemMatcher;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
@@ -37,6 +38,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -103,8 +105,10 @@ public final class MineTask extends Task {
 	static final Outcome NO_STAND = Outcome.changed(ErrorCode.PATH_BLOCKED, "no place to stand");
 	/** 導航試過了走不到。 */
 	static final Outcome NO_PATH = Outcome.changed(ErrorCode.PATH_BLOCKED, "no path");
-	/** 這一格挖不掉(被規矩擋下，或挖太久)。 */
-	static final Outcome CANNOT_DIG = Outcome.changed(ErrorCode.PATH_BLOCKED, "cannot break");
+	/** 這一格挖到期限還沒掉。 */
+	static final Outcome DIG_TOO_SLOW = Outcome.changed(ErrorCode.TIMEOUT, "took too long to break");
+	/** 這一格被規矩擋下。 */
+	static final Outcome DIG_REFUSED = Outcome.changed(ErrorCode.RULE_PROTECTED_BLOCK, "may not break");
 
 	/** 走去搆某一格(目標，或卡住掉落物的樹葉)走到哪了：走了幾段、站位走不到是不是該改搭鷹架。 */
 	static final class Approach {
@@ -142,6 +146,8 @@ public final class MineTask extends Task {
 	private final Set<BlockPos> activeCluster = new LinkedHashSet<>();
 	private final List<BlockPos> unreachableTargets = new ArrayList<>();
 	private final Set<BlockPos> unreachableSet = new HashSet<>();
+	/** 挖不掉的格子(目標或擋在前面的)與原因({@link #DIG_TOO_SLOW}、{@link #DIG_REFUSED})：結案時照原因回報，不說成走不到。 */
+	private final Map<BlockPos, Outcome> digFailures = new LinkedHashMap<>();
 	private final Set<BlockPos> minedPositions = new LinkedHashSet<>();
 	private final Set<BlockPos> scaffold = new LinkedHashSet<>();
 
@@ -282,7 +288,7 @@ public final class MineTask extends Task {
 
 	@Override
 	protected String result(Minecraft mc) {
-		return Creative.noDropsNote(mc);
+		return Kv.of().raw(finish.scaffoldNote()).raw(Creative.noDropsNote(mc)).toString();
 	}
 
 	/** 任務結束時還沒拆完的鷹架記給下一個建造任務一併拆掉；只是被反射暫停時不記，回來自己接著拆。 */
@@ -325,7 +331,12 @@ public final class MineTask extends Task {
 		BlockPos now = diggable(mc, t);
 		Step act = now != null ? dig(now, now.equals(t)) : approach(mc, t, toTarget, () -> standGoal(mc, t), m -> diggable(m, t) != null);
 		Step handled = Steps.mapFailure(act, o -> {
-			if (o.equals(NO_STAND) || o.equals(CANNOT_DIG)) {
+			if (o.equals(DIG_TOO_SLOW) || o.equals(DIG_REFUSED)) {
+				digFailures.put(now.immutable(), o);
+				markUnreachable(t);
+				return Outcome.OK;
+			}
+			if (o.equals(NO_STAND)) {
 				markUnreachable(t);
 				return Outcome.OK;
 			}
@@ -386,7 +397,8 @@ public final class MineTask extends Task {
 
 	/**
 	 * 挖掉現在看得到的一格。目標用指定的工具，其餘(擋視線的、卡住掉落物的)用最順手的。
-	 * 視線被擋住或被推開搆不到不算失敗，下一輪照當下的狀況重來；會失敗的只有指定的工具沒了、這一格挖不掉({@link #CANNOT_DIG})。
+	 * 視線被擋住或被推開搆不到不算失敗，下一輪照當下的狀況重來；會失敗的只有指定的工具沒了、
+	 * 挖到期限還沒掉({@link #DIG_TOO_SLOW})與被規矩擋下({@link #DIG_REFUSED})。
 	 */
 	Step dig(BlockPos pos, boolean isTarget) {
 		BreakBlock swing = new BreakBlock(kit.hands, pos).inSight();
@@ -394,7 +406,8 @@ public final class MineTask extends Task {
 		Step timed = Steps.within(MAX_DIG_TICKS, BreakBlock::stancePace, Steps.perform(swing), _ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
 		Step broken = Steps.mapFailure(timed, o -> {
 			if (o.code() == ErrorCode.MISSING_TOOL) return noMatchingTool();
-			return o.kind() == Outcome.Kind.REFUSED || o.kind() == Outcome.Kind.TIMEOUT ? CANNOT_DIG : Outcome.OK;
+			if (o.kind() == Outcome.Kind.TIMEOUT) return DIG_TOO_SLOW;
+			return o.kind() == Outcome.Kind.REFUSED ? DIG_REFUSED : Outcome.OK;
 		});
 		return Steps.seq(broken, Steps.run(_ -> {
 			stranded = 0;
@@ -737,7 +750,9 @@ public final class MineTask extends Task {
 		if (!treeTarget) return false;
 		// 若視線只是被可破壞的天然樹葉擋住，走到該處後能立刻打破樹葉再砍原木
 		BlockPos obs = clipToPos(mc.level, mc.player, eye, Vec3.atCenterOf(targetPos), targetPos);
-		return obs != null && mc.level.getBlockState(obs).is(BlockTags.LEAVES) && canBreakObstructor(mc, obs, mc.level.getBlockState(obs));
+		if (obs == null) return false;
+		BlockState st = mc.level.getBlockState(obs);
+		return st.is(BlockTags.LEAVES) && canBreakObstructor(mc, obs, st);
 	}
 
 	BlockPos findObstructor(Minecraft mc, BlockPos targetPos) {
@@ -841,6 +856,8 @@ public final class MineTask extends Task {
 			return Outcome.rejected(ErrorCode.PATH_BLOCKED, "the server put " + putBack.size() + " broken " + label + " back; it does not allow breaking here")
 				.hint("mine somewhere else (this area may be protected)");
 		}
+		Outcome digFailed = digFailed(mc);
+		if (digFailed != null) return digFailed;
 		if (!unreachableTargets.isEmpty()) return unreachable(mc, unreachableTargets.getFirst());
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
 		var nearby = BlockScan.scan(mc, blocks, scanR, 1, this::inTargetRange);
@@ -882,6 +899,27 @@ public final class MineTask extends Task {
 	private Outcome noMatchingTool() {
 		return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool matching " + toolMatcher.raw() + " left for " + label)
 			.hint("craft or equip a matching tool first");
+	}
+
+	/** 挖不掉、到現在還在那裡的格子：挖太久的先報(換工具就挖得掉)，再報被規矩擋下的；都沒有回 null。 */
+	private Outcome digFailed(Minecraft mc) {
+		String slow = null;
+		String refused = null;
+		for (var e : digFailures.entrySet()) {
+			BlockState st = mc.level.getBlockState(e.getKey());
+			if (st.isAir()) continue;
+			String at = RuleGuard.shortId(st) + " at " + Fmt.pos(e.getKey());
+			if (slow == null && e.getValue().equals(DIG_TOO_SLOW)) slow = at;
+			if (refused == null && e.getValue().equals(DIG_REFUSED)) refused = at;
+		}
+		if (slow != null) {
+			return Outcome.unmet(ErrorCode.TIMEOUT, slow + " did not break within the dig deadline (" + MAX_DIG_TICKS / 20 + " s at full digging speed)")
+				.hint("use a faster tool for this block, then retry");
+		}
+		if (refused != null) {
+			return Outcome.refused(ErrorCode.RULE_PROTECTED_BLOCK, refused + " may not be broken (see the rule_blocked event)");
+		}
+		return null;
 	}
 
 	private Outcome unreachable(Minecraft mc, BlockPos nearest) {

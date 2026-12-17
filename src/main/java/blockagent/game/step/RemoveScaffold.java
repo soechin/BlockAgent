@@ -37,6 +37,8 @@ import net.minecraft.world.level.block.state.BlockState;
  * 或期限內沒有回送的，算沒拆掉、留在原地；拆完時沒拆掉的記進 {@code Carryover}，下一個建造任務接手。判斷只看回送，不看所有權帳本。
  */
 public final class RemoveScaffold {
+	/** 回報裡列出沒拆掉的鷹架格數上限。設計取捨：回報維持一行；代價是超過的只回報還有幾格，位置要另外查。 */
+	private static final int LEFT_LISTED = 6;
 	/** 拆掉腳下那格後最多等這麼久落地：半空中挖掘速度只剩五分之一，尋路的起點也會懸空。從 3 格高掉下來約 16 tick。 */
 	private static final int FALL_SETTLE_TICKS = 20;
 	/** 每輪交給導航比對的候選站位上限，優先試近處。設計取捨：限制尋路每個節點要比對的目標數；代價是只有較遠的站位走得到時這一格拆不到。 */
@@ -97,6 +99,14 @@ public final class RemoveScaffold {
 	/** 沒拆掉、還立在那裡(或伺服器沒確認拆掉)的鷹架。 */
 	public List<BlockPos> left() {
 		return left;
+	}
+
+	/** 結案回報的 {@code scaffold_left}(前幾格的位置與拆掉的提示)；全部拆掉時回空字串。 */
+	public String leftNote() {
+		if (left.isEmpty()) return "";
+		List<String> at = left.stream().map(blockagent.game.Fmt::pos).toList();
+		return "scaffold_left=" + String.join(";", at.subList(0, Math.min(LEFT_LISTED, at.size())))
+			+ (at.size() > LEFT_LISTED ? ";...+" + (at.size() - LEFT_LISTED) : "") + " hint=\"break_block them\"";
 	}
 
 	public Step steps() {

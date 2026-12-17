@@ -161,7 +161,7 @@ class MineTaskFlowTest {
 
 	/**
 	 * 同上，但伺服器對拆最上面那格鷹架一直不回應：客戶端預測挖掉、人照樣往下掉，其餘三格照常拆掉。
-	 * 等到期限沒有那一格的回送就不算拆掉，交給下一個建造任務接手；伺服器上那格泥土還在。
+	 * 等到期限沒有那一格的回送就不算拆掉，交給下一個建造任務接手；伺服器上那格泥土還在，回報列出那一格。
 	 */
 	@Test
 	void aPillarBlockTheServerNeverAnswersIsLeftForTheNextTask() {
@@ -178,6 +178,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(600);
 
 		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" scaffold_left=4,67,0 "), done.text());
 		assertTrue(s.c.serverBlock(top).is(Blocks.DIRT));
 		for (int y = 64; y <= 66; y++) assertTrue(s.c.serverBlock(new BlockPos(4, y, 0)).isAir(), "其餘鷹架拆掉：y=" + y);
 		assertEquals(java.util.Set.of(top), s.h.kit.carry.takeScaffolds(s.c.level.dimension().identifier().toString()));
@@ -348,7 +349,7 @@ class MineTaskFlowTest {
 	}
 	/**
 	 * 中了挖礦疲勞 III(海底神殿的遠古守衛者給的)的石鎬挖鐵礦：原版挖掘速度乘 0.3⁴，要幾千下，超過一格的挖掘期限 {@code MAX_DIG_TICKS}(300 tick)。
-	 * 期限到了放開左鍵、這一格不再挖，礦還在。結案的原因現在誤報成走不到(R143)，期限沒算進疲勞(R144)，這裡都不驗。
+	 * 期限到了放開左鍵、這一格不再挖，礦還在，結案回報挖太久與換工具的提示。期限沒算進疲勞(R144)。
 	 */
 	@Test
 	void aBlockThatTakesTooLongIsLetGoAtTheDigDeadline() {
@@ -359,8 +360,11 @@ class MineTaskFlowTest {
 		Event failed = s.finish(600);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code="), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=TIMEOUT "), failed.text());
 		assertTrue(failed.text().contains(" mined=0/1 "), failed.text());
+		// 回報挖太久與換工具的提示，不說成走不到
+		assertTrue(failed.text().contains("| iron_ore at 6,64,0 did not break within the dig deadline"), failed.text());
+		assertTrue(failed.text().contains("hint=use a faster tool"), failed.text());
 		assertEquals(2, s.c.sent.size(), "挖一次、到期放開，不再挖：" + s.c.sent);
 		assertTrue(s.c.sent.get(1).contains("abort_break 6, 64, 0"), s.c.sent.toString());
 		// 開挖那一 tick 算第 1 個，第 300 個 tick(站穩時的 MAX_DIG_TICKS)放手

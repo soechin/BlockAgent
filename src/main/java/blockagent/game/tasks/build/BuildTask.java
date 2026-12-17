@@ -443,11 +443,8 @@ public final class BuildTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		String note = "";
 		if (removal.removed() > 0) note += " scaffold_removed=" + removal.removed();
-		List<String> left = removal.left().stream().map(blockagent.game.Fmt::pos).toList();
-		if (!left.isEmpty()) {
-			note += " scaffold_left=" + String.join(";", left.subList(0, Math.min(6, left.size())))
-				+ (left.size() > 6 ? ";...+" + (left.size() - 6) : "") + " hint=\"break_block them\"";
-		}
+		String left = removal.leftNote();
+		if (!left.isEmpty()) note += " " + left;
 		if (end != null) return new Outcome(end.kind(), end.code(), end.reason() + note, end.hint());
 		boolean missing = placed(mc) < targets.size();
 		boolean finished = !missing && notCleared.isEmpty() && doors.failed().isEmpty();

@@ -81,6 +81,11 @@ final class MineFinish {
 		return removal.active();
 	}
 
+	/** 收尾沒拆掉的鷹架(回報用)；全部拆掉時回空字串。 */
+	String scaffoldNote() {
+		return removal.leftNote();
+	}
+
 	/** 收尾中走路的限制；不在拆鷹架也不在地面撿東西時回 null，由 {@link MineTask} 決定。 */
 	PathRules pathRules() {
 		if (removal.active()) {
