@@ -57,7 +57,7 @@ class AnvilAndGrindstoneFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=anvil action=apply pos=3,64,0 result=\"iron_sword[dur=250/250;name=\\\"Edge\\\"]\" cost=5 level=0 "), done.text());
 		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 30 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP",
-			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP", "t10 click slot 2 button 0 QUICK_MOVE", "t12 close"), s.c.sent);
+			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP", "t10 click slot 2 button 0 QUICK_MOVE", "t17 close"), s.c.sent);
 		assertEquals(0, s.c.count(Items.IRON_INGOT));
 		assertEquals(0, s.c.player.experienceLevel);
 	}
@@ -74,8 +74,9 @@ class AnvilAndGrindstoneFlowTest {
 
 		Event done = s.run(new AnvilTask(s.h.kit, AnvilTask.Mode.APPLY, ANVIL, Items.IRON_SWORD, null, Items.IRON_INGOT, null, "Edge", null));
 
-		// 產物照樣拿到；回報沒有 anvil_broken 是 R140(任務在伺服器處理取產物之前就關畫面看鐵砧)，這裡不驗
+		// 產物照樣拿到；取產物後等一個來回才看鐵砧，看得到伺服器把它弄碎了
 		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" anvil_broken=true"), done.text());
 		assertEquals(1, s.c.count(Items.IRON_SWORD));
 		assertTrue(s.c.serverBlock(ANVIL).isAir());
 		assertTrue(s.c.level.getBlockState(ANVIL).isAir());

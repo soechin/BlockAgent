@@ -97,10 +97,10 @@ public final class AnvilTask extends Task {
 				this::put,
 				Wait.until(AnvilTask::priced).atLeast(RESULT_MIN_TICKS).atMost(Confirm.SERVER_RESULT.ticks()),
 				this::decide)),
-			// 鐵砧用完有 12% 機率碎裂，伺服器會直接關掉畫面：取成品的這一段不要求畫面開著
+			// 鐵砧用完有 12% 機率碎裂(javap 26.3 AnvilMenu.onTake 在伺服器擲、受損到底就 removeBlock)，伺服器會直接關掉畫面：
+			// 取成品後等一個來回，看到的才是伺服器處理完取產物的結果(鐵砧還在不在、產物有沒有被彈回)；這一段不要求畫面開著
 			Steps.defer(() -> expectedResult.isEmpty() ? null : Steps.seq(
-				Wait.until(m -> !anvil.isOpen(m) || menu(m).getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty())
-					.atLeast(1).atMost(Confirm.RESULT_TAKEN.ticks()),
+				Wait.until(_ -> true).atLeast(Confirm.CLICK_ROUND_TRIP.ticks()),
 				m -> finishApply(m, anvil.isOpen(m)))));
 	}
 
