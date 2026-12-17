@@ -21,6 +21,7 @@ import blockagent.core.StuckPolicy;
 import blockagent.game.ActionLog;
 import blockagent.game.scan.DangerZones;
 import blockagent.core.result.ErrorCode;
+import blockagent.core.result.Kv;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -114,6 +115,8 @@ public final class GotoTask extends Task {
 	private boolean threatCheckSoon;
 	/** 往正上方的高處墊不上去時改用較低的放方塊成本再算一次(見 {@link #isTallClimb})。 */
 	private boolean cheapScaffold;
+	/** 導航沿路放了、挖了什麼(回報用)；反射接手期間的不算。 */
+	private final PathChanges changes = new PathChanges(events, kit.tracker, () -> !suspended);
 
 	public GotoTask(Kit kit, String name, Goal goal, String where, BlockPos target) {
 		this(kit, name, goal, where, target.getX(), target.getY(), target.getZ());
@@ -168,11 +171,13 @@ public final class GotoTask extends Task {
 		return "走到目標，剩 " + distanceBlocks(bp.getX(), bp.getY(), bp.getZ(), targetX, targetY, targetZ) + " 格";
 	}
 
+	/** 進度帶著導航沿路的挖放({@link PathChanges#note})：抵達、走不到與取消的結案都附上進度，失敗前已經放了、挖了的也照實回報。 */
 	@Override
 	public String progress() {
 		var p = Minecraft.getInstance().player;
 		if (p == null) return "-";
-		return "target=" + where + " blocks_left=" + (int) Goals.distance(goal, kit.nav.feet()) + landingNote();
+		return Kv.of().raw("target=" + where + " blocks_left=" + (int) Goals.distance(goal, kit.nav.feet()) + landingNote())
+			.raw(changes.note()).toString();
 	}
 
 	/** 換成落腳格目標後回報參考層的腳高度。 */

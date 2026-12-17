@@ -177,7 +177,7 @@ flowchart TD
 | 丟投擲物、射上好弦的弩 | `Hands.useOnce` | — |
 | 創造模式用 `/fill` 改方塊 | `Fill` | 伺服器逐格回報；送出與限速在 `FillCommands` |
 
-表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`)，掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒回那一格的格子，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
+表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`、`goto` 回報導航沿路挖放的 `PathChanges`)，掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒回那一格的格子，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
 
 任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
 
@@ -283,7 +283,7 @@ flowchart TD
 | `DismountTask` | `getVehicle()`(伺服器同步) | — | — | — |
 | `EatTask` | 手上的食物減少(客戶端)，再等 2 tick 讀效果 | — | 效果只等 2 tick | R150、R160 |
 | `FollowTask` | 玩家位置，不改世界 | — | — | — |
-| `GotoTask` | 玩家位置，不改世界 | — | — | — |
+| `GotoTask` | 玩家位置；導航沿路的挖放由 `PathChanges` 等那一格的伺服器回送才計入回報(`placed`、`dug`、`scaffold_left`)，被伺服器放回的不算 | 反射接手期間的挖放不算 | 到結案還沒回送的不計入 | — |
 | `MountTask` | 伺服器的乘客封包 | — | — | — |
 | `AnvilTask` | 取產物後等 `Confirm.CLICK_ROUND_TRIP`，照實際內容與鐵砧還在不在算 | — | — | — |
 | `BrewTask` | 釀好：伺服器同步的釀造台；取瓶：預測 | — | 取瓶被彈回仍回報取走 | R157 |

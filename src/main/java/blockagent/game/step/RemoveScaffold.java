@@ -16,6 +16,7 @@ import blockagent.game.world.OwnershipTracker.Confirmation;
 import blockagent.game.world.RuleGuard;
 import blockagent.game.world.WorldEvents;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -104,9 +105,18 @@ public final class RemoveScaffold {
 	/** 結案回報的 {@code scaffold_left}(前幾格的位置與拆掉的提示)；全部拆掉時回空字串。 */
 	public String leftNote() {
 		if (left.isEmpty()) return "";
-		List<String> at = left.stream().map(blockagent.game.Fmt::pos).toList();
+		return leftField(left) + " hint=\"break_block them\"";
+	}
+
+	/**
+	 * 留在世界上的鷹架或墊腳方塊的回報欄位 {@code scaffold_left=x,y,z;…}：最多列 {@link #LEFT_LISTED} 格，其餘寫成 {@code ;...+N}。
+	 * 沒有留下的回空字串。拆鷹架的收尾與 {@code goto} 的路上墊腳共用這一個寫法。
+	 */
+	public static String leftField(Collection<BlockPos> cells) {
+		if (cells.isEmpty()) return "";
+		List<String> at = cells.stream().map(blockagent.game.Fmt::pos).toList();
 		return "scaffold_left=" + String.join(";", at.subList(0, Math.min(LEFT_LISTED, at.size())))
-			+ (at.size() > LEFT_LISTED ? ";...+" + (at.size() - LEFT_LISTED) : "") + " hint=\"break_block them\"";
+			+ (at.size() > LEFT_LISTED ? ";...+" + (at.size() - LEFT_LISTED) : "");
 	}
 
 	public Step steps() {

@@ -3,18 +3,11 @@ package blockagent.game.tasks.move;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import blockagent.core.Event;
 import blockagent.core.nav.Goal;
 import blockagent.core.result.ToolResult;
 import blockagent.game.nav.Goals;
-import blockagent.game.nav.NavTrace;
-import blockagent.game.nav.OwnNav;
-import blockagent.game.nav.PathPolicy;
 import blockagent.fake.FakeClient;
-import blockagent.game.tasks.TaskHarness;
 import blockagent.Vanilla;
-import java.util.List;
-import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.BeforeAll;
@@ -33,50 +26,6 @@ class GotoColumnFlowTest {
 		Vanilla.boot();
 	}
 
-	/** 接上正式導航的任務骨架。 */
-	private static final class Rig implements AutoCloseable {
-		final TaskHarness h;
-		final FakeClient fc;
-		OwnNav nav;
-
-		Rig() {
-			h = new TaskHarness((claims, body, hands, guard, tracker, log) -> {
-				nav = new OwnNav(this::policy, () -> false, () -> tickNow(), claims, body, hands, guard, tracker, log,
-					_ -> false, _ -> { }, new NavTrace(null));
-				return nav;
-			});
-			fc = new FakeClient(h);
-			h.afterTasks = () -> {
-				nav.sync();
-				nav.tick(fc.mc);
-				h.kit.hands.commit(fc.mc);
-			};
-		}
-
-		private long tickNow() {
-			return h.tick;
-		}
-
-		/** 與正式程式相同：導航照執行中的任務宣告的要求走；這張地圖沒有不准墊腳的格子，也不准順手拆方塊。 */
-		private PathPolicy policy() {
-			return new PathPolicy(h.runner.runningPolicy().path().get(), (_, _, _) -> false, (_, _, _, _) -> false,
-				List.of(), Map.of(), List.of(), false);
-		}
-
-		/** 跑到任務結案，回傳結案事件的類型與內容。 */
-		String runToEnd(int maxTicks) {
-			for (int i = 0; i < maxTicks && h.runner.current() != null; i++) h.tick();
-			if (h.runner.current() != null) return "still running at " + fc.player.blockPosition().toShortString();
-			List<Event> ended = h.drain().stream().filter(e -> e.type().equals("task_done") || e.type().equals("task_failed")).toList();
-			return ended.isEmpty() ? "no end event" : ended.get(0).type() + " " + ended.get(0).text();
-		}
-
-		@Override
-		public void close() {
-			FakeClient.release();
-		}
-	}
-
 	/** 地表(腳在 y=64)下面一間地下室(腳在 y=58)，起點旁有階梯下去，地下室在目標正下方。 */
 	private static void surfaceOverCellar(FakeClient fc) {
 		fc.floor(-4, -6, 40, 6, 63, Blocks.STONE);
@@ -91,7 +40,7 @@ class GotoColumnFlowTest {
 
 	@Test
 	void columnGoalLandsOnTheLayerThePlayerIsOn() {
-		try (Rig r = new Rig()) {
+		try (GotoRig r = new GotoRig()) {
 			surfaceOverCellar(r.fc);
 			r.fc.standAt(0.5, SURFACE, 2.5);
 			ToolResult started = r.h.start(new GotoTask(r.h.kit, "goto", new Goal.NearColumn(30, 0, 1), "30,~,0", 30, null, 0));
@@ -106,7 +55,7 @@ class GotoColumnFlowTest {
 
 	@Test
 	void givenHeightGoesDownTheStairs() {
-		try (Rig r = new Rig()) {
+		try (GotoRig r = new GotoRig()) {
 			surfaceOverCellar(r.fc);
 			r.fc.standAt(0.5, SURFACE, 2.5);
 			BlockPos target = new BlockPos(30, CELLAR, 0);
@@ -123,7 +72,7 @@ class GotoColumnFlowTest {
 	/** 從地下室出發、省略 y：選的是地下室這一層，不爬上地表。 */
 	@Test
 	void columnGoalFromTheCellarStaysInTheCellar() {
-		try (Rig r = new Rig()) {
+		try (GotoRig r = new GotoRig()) {
 			surfaceOverCellar(r.fc);
 			r.fc.standAt(12.5, CELLAR, 0.5);
 			ToolResult started = r.h.start(new GotoTask(r.h.kit, "goto", new Goal.NearColumn(30, 0, 1), "30,~,0", 30, null, 0));
@@ -138,7 +87,7 @@ class GotoColumnFlowTest {
 	/** 目標那幾欄整欄沒有方塊(確認是虛空)：回報到不了，人留在地上，不往外走也不猜落點。 */
 	@Test
 	void columnOverTheVoidIsRefusedWithoutGuessingASpot() {
-		try (Rig r = new Rig()) {
+		try (GotoRig r = new GotoRig()) {
 			r.fc.floor(-4, -6, 20, 6, 63, Blocks.STONE);
 			r.fc.standAt(0.5, SURFACE, 0.5);
 			Goal.NearColumn goal = new Goal.NearColumn(30, 0, 1);

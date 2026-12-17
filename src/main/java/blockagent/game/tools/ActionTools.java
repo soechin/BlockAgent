@@ -118,7 +118,9 @@ final class ActionTools {
 	private static ToolDef gotoTool(ToolHost a) {
 		return ToolDef.task("goto", "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing "
 			+ "spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); "
-			+ "give y for another level. Refused when every column within range is void.",
+			+ "give y for another level. Refused when every column within range is void. "
+			+ "If the route put down or broke blocks, the result (also on failure) has placed=N (blocks put down as steps or bridges), "
+			+ "dug=N (existing blocks broken) and scaffold_left (placed blocks still there); none of these means nothing was placed or broken.",
 			Hints.ACTION, Schema.object().integer("x", null, true).integer("y", null, false).integer("z", null, true)
 				.integer("range", "Arrival distance", false).range(0, 32).def(1),
 			args -> {
@@ -149,7 +151,7 @@ final class ActionTools {
 	}
 
 	private static ToolDef gotoBlockTool(ToolHost a) {
-		return ToolDef.task("goto_block", "Walk next to the nearest block of a type.",
+		return ToolDef.task("goto_block", "Walk next to the nearest block of a type. Reports placed, dug and scaffold_left like goto.",
 			Hints.ACTION, Schema.object().string("type", "Block id or group", true).integer("radius", null, false).range(4, 96).def(48),
 			args -> {
 				Args g = new Args(args);

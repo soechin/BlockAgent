@@ -4,6 +4,7 @@ import blockagent.testkit.McpTestClient;
 import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
 import blockagent.game.scan.BurnEdges;
+import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -120,6 +121,10 @@ public class GotoGameTest implements FabricClientGameTest {
 			var level = s.overworld();
 			check(level.getBlockState(c).is(Blocks.COBBLESTONE) || level.getBlockState(c.west()).is(Blocks.COBBLESTONE),
 				"應該在低側放下圓石墊腳");
+			// 回報放了幾格、留下哪幾格，和伺服器上的圓石一致(主背包只有 1 個圓石)
+			BlockPos step = level.getBlockState(c).is(Blocks.COBBLESTONE) ? c : c.west();
+			check(result.contains(" placed=1 ") && result.contains(" scaffold_left=" + Fmt.pos(step) + " ") && !result.contains(" dug="),
+				"回報要寫出放下的 1 格圓石與它的位置： " + result);
 			for (int x = 1; x <= landingLength; x++) {
 				check(level.getBlockState(c.offset(x, ledgeHeight - 1, 0)).is(Blocks.STONE), "原有地板應保持完整");
 			}
@@ -196,6 +201,11 @@ public class GotoGameTest implements FabricClientGameTest {
 		String gotoWall = untilDone(k, k.ai.call(k.ctx, "goto",
 			args("x", exitPos.getX(), "y", exitPos.getY(), "z", exitPos.getZ(), "range", 0)), 25);
 		check(gotoWall.contains("arrived="), "goto 應穿過地獄岩牆抵達目標：" + gotoWall);
+		// 回報挖了幾格，和伺服器上少掉的地獄岩一致；沒有放東西
+		int broken = k.server.computeOnServer(s -> (s.overworld().getBlockState(c.east()).isAir() ? 1 : 0)
+			+ (s.overworld().getBlockState(c.east().above()).isAir() ? 1 : 0));
+		check(gotoWall.contains(" dug=" + broken + " ") && broken == 2 && !gotoWall.contains(" placed="),
+			"回報要寫出挖掉的地獄岩格數： " + gotoWall);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			int ironSlot = -1;
