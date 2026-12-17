@@ -1,5 +1,7 @@
 package blockagent.game.tasks.combat;
 
+import blockagent.game.tasks.Pickup;
+import blockagent.core.nav.Goal;
 
 import blockagent.game.step.Kit;
 import blockagent.core.combat.Posture;
@@ -215,8 +217,10 @@ public final class HuntTask extends Task {
 			}
 			return Outcome.PENDING;
 		}
-		// 掉落物會滑動：換了格子才重算，還在往同一格走就不動
-		walk().toward(Goals.pickup(mc.level, closest), closest.blockPosition());
+		// 站到撿的格子了就對正中央(見 Pickup)；掉落物會滑動：換了格子才重算，還在往同一格走就不動
+		Goal goal = Goals.pickup(mc.level, closest);
+		if (Goals.reached(goal, mc.player.blockPosition()) && Pickup.center(this, mc)) return Outcome.PENDING;
+		walk().toward(goal, closest.blockPosition());
 		return Outcome.PENDING;
 	}
 

@@ -70,6 +70,13 @@ final class FakeEntities {
 
 	/** 伺服器在這一格生成掉落物：落在正下方第一個不是空氣的方塊上，客戶端同一 tick 看到。 */
 	public void dropAt(ItemStack stack, BlockPos pos) {
+		BlockPos rest = pos;
+		while (rest.getY() > c.level.getMinY() && c.blocks.serverBlock(rest.below()).isAir()) rest = rest.below();
+		dropAt(stack, Vec3.atBottomCenterOf(rest));
+	}
+
+	/** 掉落物停在 {@code at}(底部中心；例如柵欄柱頂靠邊的地方)，不往下掉。 */
+	public void dropAt(ItemStack stack, Vec3 at) {
 		Drop drop = blank(Drop.class);
 		drop.stack = stack;
 		drop.born = c.harness.tick;
@@ -77,9 +84,7 @@ final class FakeEntities {
 		// 和生物一樣在同一個世界裡(原版的視線判斷先比對兩者的世界)
 		set(Entity.class, drop, "level", c.level);
 		set(Entity.class, drop, "onGround", true);
-		BlockPos rest = pos;
-		while (rest.getY() > c.level.getMinY() && c.blocks.serverBlock(rest.below()).isAir()) rest = rest.below();
-		place(drop, Vec3.atBottomCenterOf(rest));
+		place(drop, at);
 		drop.setDeltaMovement(Vec3.ZERO);
 		appear(drop);
 	}
@@ -486,7 +491,13 @@ final class FakeEntities {
 		mob.setDeltaMovement(moved.x != flat.x ? 0 : flat.x * 0.546, 0, moved.z != flat.z ? 0 : flat.z * 0.546);
 	}
 
-	/** 掉落物腳下空了就往下掉(見 {@link #fall})；出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來。 */
+	/** 伺服器已經撿起、客戶端還沒看到的掉落物，與客戶端看到的 tick(見 {@link FakeClient#pickupDelay})。 */
+	private final java.util.Map<Drop, Long> taken = new java.util.HashMap<>();
+
+	/**
+	 * 掉落物腳下空了就往下掉(見 {@link #fall})；出現 10 tick 後，玩家的包圍盒往外水平 1 格、上下 0.5 格碰到就撿起來，
+	 * {@link FakeClient#pickupDelay} 個 tick 後客戶端才看到它消失、背包多了它。
+	 */
 	void tickDrops() {
 		List<Entity> all = c.world.entities;
 		AABB touch = c.player.getBoundingBox().inflate(1, 0.5, 1);
@@ -494,7 +505,14 @@ final class FakeEntities {
 			if (!(e instanceof Drop drop)) continue;
 			fall(drop);
 			drop.tickCount = (int) (c.harness.tick - drop.born);
-			if (drop.tickCount < 10 || !touch.intersects(drop.getBoundingBox())) continue;
+			Long due = taken.get(drop);
+			if (due == null) {
+				if (drop.tickCount < 10 || !touch.intersects(drop.getBoundingBox())) continue;
+				due = c.harness.tick + c.pickupDelay;
+				taken.put(drop, due);
+			}
+			if (c.harness.tick < due) continue;
+			taken.remove(drop);
 			c.harness.kit.tracker.onTakeItem(drop.getId(), c.player.getId(), drop.stack.getCount());
 			all.remove(drop);
 			set(Entity.class, drop, "removalReason", Entity.RemovalReason.DISCARDED);

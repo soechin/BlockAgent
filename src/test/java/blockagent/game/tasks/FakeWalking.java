@@ -93,6 +93,11 @@ final class FakeWalking {
 		walkTo = new Vec3(x, y, z);
 	}
 
+	/** 取消 {@link #walkArrives}，之後照 {@code ticksPerBlock} 沿路線走。 */
+	void walkAlongRoute() {
+		walkTo = null;
+	}
+
 	void tick() {
 		walk();
 		move();

@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.tasks.Pickup;
 
 import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
@@ -366,7 +367,9 @@ public final class HarvestTask extends Task {
 		BlockPos at = drop.blockPosition();
 		Predicate<Minecraft> stale = m -> looseDrop(m) != drop || !drop.blockPosition().equals(at);
 		Goal goal = Goals.pickup(level, drop, q -> !HazardScan.contactTouches(level, q));
-		if (goal == null || Goals.reached(goal, mc.player.blockPosition())) return Wait.until(stale);
+		if (goal == null) return Wait.until(stale);
+		// 站到了：對正中央、等伺服器撿起，撿不起來就等它換格或有更近的
+		if (Goals.reached(goal, mc.player.blockPosition())) return Steps.until(stale, Steps.seq(Pickup.settle(this, drop, _ -> Outcome.OK), Wait.until(_ -> false)));
 		return route.walk(goal, drop, m -> stale.test(m) || Goals.reached(goal, m.player.blockPosition()), _ -> Outcome.OK);
 	}
 

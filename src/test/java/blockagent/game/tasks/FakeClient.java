@@ -135,6 +135,8 @@ public final class FakeClient {
 
 	/** 伺服器收到一下操作到客戶端收到回送之間隔幾個 tick。 */
 	public int serverDelay = 3;
+	/** 伺服器撿起掉落物後，客戶端幾個 tick 才看到它消失、背包多了它(原版要等拿取的封包傳回來)；0 是同一個 tick。 */
+	public int pickupDelay;
 	/** 方塊更新到了之後，ack 再晚幾個 tick 到(0 是同一個 tick，原版的常態)。 */
 	public int ackDelay;
 	/** 送往伺服器的操作，照送出的順序：{@code t<tick> use <item> on <x, y, z> <face>}。 */
@@ -335,6 +337,11 @@ public final class FakeClient {
 	/** 導航每次收到目標，{@code ticks} 個 tick 後玩家就站到這個位置(腳底)、導航停下；沒設定就一直走不到。 */
 	public void walkArrives(int ticks, double x, double y, double z) {
 		walking.walkArrives(ticks, x, y, z);
+	}
+
+	/** 取消 {@link #walkArrives}：之後照 {@link #ticksPerBlock} 沿路線走。 */
+	public void walkAlongRoute() {
+		walking.walkAlongRoute();
 	}
 
 	/** 浮標現在在哪一格；沒有浮標回 null。 */
@@ -575,6 +582,11 @@ public final class FakeClient {
 	/** 伺服器在這一格生成掉落物：落在正下方第一個不是空氣的方塊上，客戶端同一 tick 看到。 */
 	public void dropAt(ItemStack stack, BlockPos pos) {
 		entities.dropAt(stack, pos);
+	}
+
+	/** 掉落物停在 {@code at}(底部中心；例如柵欄柱頂靠邊的地方)，不往下掉。 */
+	public void dropAt(ItemStack stack, Vec3 at) {
+		entities.dropAt(stack, at);
 	}
 
 	/** 伺服器生成一隻這種生物(走原版的建構式，狀態之後用原版的方法改)，客戶端同一 tick 看到。 */

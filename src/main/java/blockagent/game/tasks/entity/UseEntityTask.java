@@ -1,5 +1,6 @@
 package blockagent.game.tasks.entity;
 
+import blockagent.game.tasks.Pickup;
 import blockagent.game.step.Kit;
 import blockagent.core.entity.Loot;
 import blockagent.core.result.ErrorCode;
@@ -13,7 +14,6 @@ import blockagent.game.nav.Goals;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
-import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.EntityTask;
 import blockagent.game.world.WaterFloat;
 import java.util.HashSet;
@@ -174,7 +174,7 @@ public final class UseEntityTask extends EntityTask {
 		// 掉落物換了位置就重新挑、重新規劃
 		BlockPos at = drop.blockPosition();
 		return Steps.until(m -> !drop.isAlive() || !drop.blockPosition().equals(at) || afloat(m, drop),
-			WalkTo.toward(this, Goals.pickup(mc.level, drop), at, _ -> false, _ -> Outcome.OK));
+			Pickup.walk(this, Goals.pickup(mc.level, drop), drop, _ -> Outcome.OK));
 	}
 
 	private Outcome leftBehind(Minecraft mc) {

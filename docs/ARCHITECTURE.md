@@ -184,6 +184,7 @@ flowchart TD
 ### 4.6 步驟與任務
 
 - **任務的流程**在 `Task.flow` 用 `game/step` 的步驟描述：`Steps.seq`、`loop`、`retry`、`until`、`during`，以及 `Wait`、`WalkTo`、`WalkToEntity`、`OpenMenu`、`MenuSettle`、`RemoveScaffold`。別的任務可以當成一步來跑(`Task.asStep`)。
+- **走去撿掉落物**一律用 `game/tasks/Pickup`：站位由 `Goals.pickup` 挑，到了自己對正格子中央(有些格子只在中央附近撿得到，導航只看到了哪一格)，再等伺服器撿起(`Confirm.ITEM_PICKED_UP`)。
 - **計時與重試**：某件事發生後過了多久用 `Since`，條件連續成立了幾個 tick 用 `Streak`，有限的重試次數用 `Attempts`。不自己寫階段列舉與 tick 計數欄位(測試守住階段列舉)。
 - **被打斷怎麼接**：反射接手時任務放棄所有步驟、由 `Task.tidy` 收拾畫面，恢復後從第一步照當下的狀態重新走。所以做到哪裡記在任務的欄位上，每一步要先看「要的結果是不是已經成立」，或放在 `Steps.defer`、`Steps.loop` 裡重新產生。步驟自己數 tick，暫停時不前進。
 - **收尾**：結束時要收的東西寫在步驟的 `release` 或 `Task.tidy`；任務沒有可覆寫的暫停與恢復(測試守住)。步驟全部做完後晚一個 tick 才回報結果並關畫面，讓最後送出的點擊先到伺服器。

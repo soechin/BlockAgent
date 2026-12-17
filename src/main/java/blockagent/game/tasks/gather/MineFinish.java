@@ -1,5 +1,6 @@
 package blockagent.game.tasks.gather;
 
+import blockagent.game.tasks.Pickup;
 import blockagent.game.step.Kit;
 import blockagent.core.items.PickupReach;
 import blockagent.core.nav.Goal;
@@ -198,7 +199,7 @@ final class MineFinish {
 		}
 		BlockPos at = drop.blockPosition();
 		// 掉落物滾到別格就重新算要站哪裡
-		Step walk = WalkTo.toward(owner, Goals.pickup(mc.level, drop), at, _ -> !drop.isAlive() || !drop.blockPosition().equals(at), _ -> leave(drop));
+		Step walk = Steps.until(_ -> !drop.blockPosition().equals(at), Pickup.walk(owner, Goals.pickup(mc.level, drop), drop, _ -> leave(drop)));
 		return Steps.seq(walk, Steps.run(_ -> {
 			if (!drop.isAlive()) owner.markProgress();
 		}));
