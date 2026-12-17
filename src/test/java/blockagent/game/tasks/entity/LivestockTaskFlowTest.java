@@ -177,7 +177,7 @@ class LivestockTaskFlowTest {
 
 	/**
 	 * 出欄時門內那格一直有羊(劇本每 tick 把牠放回格子中央，代表不肯讓開的動物)：人看著門中央往前擠，擠進牠和門板之間才開門，
-	 * 出門時人在牠前面，不會把牠推出門(R84，gametest 看過人從門側邊開門、把通道上的牛推出去)。
+	 * 出門時人在牠前面，不會把牠推出門(從門側邊開門會把通道上的牛推出去)。
 	 */
 	@Test
 	void aSheepSittingInTheInnerDoorwayCellIsPassedInFrontOfAndStaysInside() {
@@ -199,8 +199,7 @@ class LivestockTaskFlowTest {
 
 	/**
 	 * 一塊羊毛彈到東邊柵欄的柱頂靠外側，只有站在旁邊那格中央附近撿得到：導航一進那格的西緣就停(導航以格子判斷到了)，
-	 * 人自己對正那格中央才撿得到；伺服器撿起的結果晚 2 tick 才傳回來，等到了才算撿到，不在導航一停就記成 drops_left
-	 * (R84，gametest 看過走到旁邊那格後柱頂的羊毛被記成漏撿)。
+	 * 人自己對正那格中央才撿得到；伺服器撿起的結果晚 2 tick 才傳回來，等到了才算撿到，不在導航一停就記成 drops_left。
 	 */
 	@Test
 	void woolOnAFencePostIsPickedFromTheMiddleOfTheCellBesideIt() {

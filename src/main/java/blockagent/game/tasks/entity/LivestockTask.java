@@ -689,7 +689,7 @@ public final class LivestockTask extends Task {
 		drops.clear();
 	}
 
-	/** 不撿這個了：記進 drops_left，寫一筆 {@code livestock_drop_left}(精確位置、圍欄裡有沒有撿得到它的格子，查 R84 的漏撿)。 */
+	/** 不撿這個了：記進 drops_left，寫一筆 {@code livestock_drop_left}(精確位置、圍欄裡有沒有撿得到它的格子，查漏撿)。 */
 	private void leave(ItemEntity item) {
 		drops.remove(item.getId());
 		dropsLeft.add(item.blockPosition());

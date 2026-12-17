@@ -1503,7 +1503,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 柵欄圍起來的田從柵欄門進出種田與收成");
 	}
 
-	/** 有牲畜跑出去或漏撿時，印出這一趟穿門、擠門口、門開關與動物離欄的行動紀錄(查 R84)。 */
+	/** 有牲畜跑出去或漏撿時，印出這一趟穿門、擠門口、門開關與動物離欄的行動紀錄。 */
 	private static void printPenLog(TestKit k, int mark, String text) {
 		if (!text.contains("escaped=") && !text.contains("drops_left=")) return;
 		for (String line : TestKit.since(k, mark).split("\n")) {
@@ -1514,7 +1514,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 牲畜跑出去時的回報(R84)：門開著的那幾 tick 動物自己走出去，底層擋不住，結案要回報 {@code escaped} 的數量、
+	 * 牲畜跑出去時的回報：門開著的那幾 tick 動物自己走出去，底層擋不住，結案要回報 {@code escaped} 的數量、
 	 * {@code escaped_animals} 與用 herd 帶回的提示；沒有跑出去就不該回報。回傳有沒有跑出去：有的話欄裡的動物變了，
 	 * 呼叫端只再檢查門與自己的位置，不檢查跟動物有關的結果。
 	 */
@@ -1663,7 +1663,7 @@ public class TaskGameTest implements FabricClientGameTest {
 
 	/**
 	 * 一頭牛賴在門內那格、貼著門板不走時開工繁殖：人開門走進來不會把牠推出門。原版推擠的方向照兩邊中心的連線
-	 * (javap 26.3 Entity.push)，人在牠後面時牠被往欄內推(R84；12-17 連跑 50 次沒有推出去，那次逃出的牛是自己往外走的)。
+	 * (javap 26.3 Entity.push)，人在牠後面時牠被往欄內推。
 	 * 簡化：柵欄與門不是自己放的；那頭牛有緩慢 255(自己走不動，推擠照原版)，做完才解除；不要求配對成功。
 	 */
 	private void livestockEnterCowInLane(TestKit k, BlockPos c) {

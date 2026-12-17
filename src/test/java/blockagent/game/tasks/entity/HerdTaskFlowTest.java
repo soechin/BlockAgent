@@ -197,7 +197,7 @@ class HerdTaskFlowTest {
 
 	@Test
 	void leadsBothSheepThroughTheGateAndTakesTheLeadsBack() {
-		// 圍欄深一點：解開的羊停在離門遠的地方，出門時不會被推出去(門邊的情況見 REVIEW R133)
+		// 圍欄深一點：解開的羊停在離門遠的地方，出門時不會被推出去
 		Yard y = new Yard(10);
 		y.leads(2);
 		y.sheep(-4.5, 0.5, 0);
@@ -252,7 +252,7 @@ class HerdTaskFlowTest {
 		Event done = y.finish(2400);
 
 		assertTrue(moved[0]);
-		// 斷了之後回頭再牽一次；解開後牠留在門內，玩家出門前先貼上門板、擠到牠前面才開門，不會把牠推出門外(REVIEW R133)
+		// 斷了之後回頭再牽一次；解開後牠留在門內，玩家出門前先貼上門板、擠到牠前面才開門，不會把牠推出門外
 		assertEquals(3, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
