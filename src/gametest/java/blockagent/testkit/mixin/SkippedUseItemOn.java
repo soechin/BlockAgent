@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * 伺服器收到右鍵方塊、卻沒走到 {@code ServerPlayerGameMode.useItemOn}(交給遊戲執行)就結束時，記下來({@link SkippedUses})。
  * 有沒有處理由原版自己的流程決定，這裡不重寫它的條件。這個方法會先在網路執行緒被呼叫一次，
- * 在 {@code PacketUtils.ensureRunningOnSameThread} 丟例外轉到伺服器執行緒，走不到結束；只有伺服器執行緒那次會記。
+ * 在 {@code PacketUtils.ensureRunningOnSameThread} 丟例外轉到伺服器執行緒，走不到結束；旗標只在伺服器執行緒上讀寫，只有那次會記。
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class SkippedUseItemOn {
@@ -34,7 +34,8 @@ public abstract class SkippedUseItemOn {
 
 	@Inject(method = "handleUseItemOn", at = @At("HEAD"))
 	private void blockagent$begin(ServerboundUseItemOnPacket packet, CallbackInfo ci) {
-		blockagent$handed = false;
+		// 網路執行緒那次不碰旗標：伺服器執行緒可能正處理上一下，清掉會把它誤記成跳過
+		if (player.level().getServer().isSameThread()) blockagent$handed = false;
 	}
 
 	// ServerPlayerGameMode 只有一個 useItemOn(26.3)，省略參數也不會掛錯
