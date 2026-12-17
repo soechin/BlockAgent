@@ -285,7 +285,8 @@ public final class LivestockTask extends Task {
 			reportedLeaving.add(id);
 			kit.log.log(blockagent.game.ActionLog.Source.ai, "animal_left_pen", "id=" + id + " type=" + typeId(a).replace("minecraft:", "")
 				+ " baby=" + (a instanceof net.minecraft.world.entity.LivingEntity l && l.isBaby()) + " pos=" + blockagent.game.Fmt.exact(a.position()) + " phase=" + state
-				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + (pen.gate() == null ? "" : " gate_open=" + PenGate.isOpen(level, pen.gate())));
+				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + (pen.gate() == null ? "" : " gate_open=" + PenGate.isOpen(level, pen.gate()))
+				+ held(mc));
 		}
 	}
 
@@ -295,9 +296,18 @@ public final class LivestockTask extends Task {
 		boolean open = PenGate.isOpen(level, pen.gate());
 		if (gateWasOpen != null && gateWasOpen != open) {
 			kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_gate_changed", "open=" + open + " phase=" + state
-				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + " nav=" + blockagent.game.Fmt.pos(kit.nav.feet()));
+				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + " nav=" + blockagent.game.Fmt.pos(kit.nav.feet()) + held(mc));
 		}
 		gateWasOpen = open;
+	}
+
+	/** 主手與副手拿著什麼(查動物是不是被手上的引誘食物帶出門)。 */
+	private static String held(Minecraft mc) {
+		return " held=" + typeKey(mc.player.getMainHandItem()) + "/" + typeKey(mc.player.getOffhandItem());
+	}
+
+	private static String typeKey(net.minecraft.world.item.ItemStack st) {
+		return st.isEmpty() ? "empty" : BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
 	}
 
 	@Override
