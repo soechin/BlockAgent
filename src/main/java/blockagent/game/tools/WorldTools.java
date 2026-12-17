@@ -3,6 +3,7 @@ package blockagent.game.tools;
 
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Stations;
+import blockagent.core.world.CorridorPlanner;
 import blockagent.core.world.CropFacts;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -160,11 +161,13 @@ final class WorldTools {
 	private static ToolDef makePathTool(ToolHost a) {
 		return ToolDef.task("make_path", "Build a walkable road toward x,z (use this to connect two places): 3 blocks wide (1 wide for the first and last 2 steps, "
 				+ "so doorways stay intact), as straight as the ground allows. Works a few steps ahead at a time, so the destination may be far away or not loaded yet. "
-				+ "Digs through natural walls, fills ditches or bridges gaps and covers lava on the road with fill blocks (cobblestone, dirt...), "
-				+ "puts stairs on each 1-block slope and paves open-sky stretches with your most plentiful paving block (stone bricks, cobblestone, planks...). "
+				+ "Keeps the road on the ground: digs through natural walls, cuts a ramp down from high ground, fills ditches and covers lava "
+				+ "with fill blocks (cobblestone, dirt...), and bridges only gaps whose far side at the same height is within " + CorridorPlanner.MAX_BRIDGE + " steps; "
+				+ "it never builds a long bridge in the air. "
+				+ "It puts stairs on each 1-block slope and paves open-sky stretches with your most plentiful paving block (stone bricks, cobblestone, planks...). "
 				+ "Places no torches: light the road yourself (light_area). "
 				+ "Never breaks someone else's or protected blocks or a nether portal frame: it walks around them and aims at the destination again, and stops with "
-				+ "PATH_BLOCKED if there is no way around. Without stairs it leaves 1-block steps (jump_steps=N); with too few paving blocks it "
+				+ "PATH_BLOCKED if there is no way around, no way down to the ground or the gap is too wide. Without stairs it leaves 1-block steps (jump_steps=N); with too few paving blocks it "
 				+ "keeps the ground (paved=done/wanted). Result: arrived, length (steps built), dug, placed, blocks_left (steps still to go when it stops). "
 				+ "Give y to end at that height.",
 			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true),

@@ -153,6 +153,27 @@ class MakePathTaskFlowTest {
 		s.assertWalkable();
 	}
 
+	/**
+	 * 從 5 格高的天然石頭高台上出發，高台只往前延伸 8 段，目的地在 28 段外的地面(和遊戲情境 {@code make_path_road} 第二段同樣的排法)：
+	 * 路要貼著地面，在高台裡往下切出坡道下到地面，不在半空平著搭橋；每一段路面底下都是實地，沿路不用跳。
+	 */
+	@Test
+	void fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging() {
+		Site s = new Site(44);
+		s.box(-3, 64, -3, 8, 68, 3, Blocks.STONE);
+		s.c.standAt(0.5, 69, 0.5);
+
+		Event done = s.run(28, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertFalse(done.text().contains("jump_steps"), done.text());
+		for (BlockPos b : s.task.route()) {
+			for (int k = 1; k <= 2; k++) assertFalse(s.at(b.below(k)).isAir(), "路面底下是實地：" + b.below(k) + " route=" + s.task.route());
+		}
+		s.assertWalkable();
+	}
+
 	/** 自己走路墊的腳(帳本記成尋路墊腳的木板)擋在路上：直接挖掉，路照直線開；沒記成墊腳的同樣木板是別人的，不動。 */
 	@Test
 	void ownWalkingScaffoldOnTheRoadIsClearedButTheSameBlockOfSomeoneElseIsNot() {

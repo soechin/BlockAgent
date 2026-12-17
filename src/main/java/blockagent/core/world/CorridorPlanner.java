@@ -24,7 +24,7 @@ public final class CorridorPlanner {
 	 * 客戶端視野最小 2 個 chunk(32 格)，前方 12 段通常已載入。代價是每段在 client thread 上重算一次：
 	 * 狀態 12 段 × 25 種高度 × 17 種側移 × 3，同一格只讀一次。實測(離線替身世界，用 {@code MakePathTask} 正式的格子分類，
 	 * 含守門員判斷；地形是石頭與空氣交錯的棋盤，每段都要挖要填，預熱 5 次後量 20 次)：一次規劃讀 4011 格，
-	 * 9.3–12.2 毫秒，約一個 tick(50 毫秒)的 19–24%；真實客戶端世界讀格子的速度沒有量過。看更遠能更早起坡，但耗時跟著變多。
+	 * 9.5–14.4 毫秒，約一個 tick(50 毫秒)的 19–29%；真實客戶端世界讀格子的速度沒有量過。看更遠能更早起坡，但耗時跟著變多。
 	 */
 	public static final int LOOKAHEAD = 12;
 	/**
@@ -42,10 +42,15 @@ public final class CorridorPlanner {
 	 * 走 2 段就離開門口一般的厚度(門 1 格、牆 1 格)，代價是兩端的路比較窄。
 	 */
 	public static final int NARROW_ENDS = 2;
+	/**
+	 * 橋只用來跨缺口(設計取捨)：中線要搭橋的那一段，往前 8 段內、同一高度要有不用搭橋的對岸。8 段涵蓋常見的溝、坑、小河，
+	 * 而且在前瞻 12 段內看得到；對岸比這邊低(底下是實地、只是比較低)不算缺口，路要先下去。數值未驗證。
+	 */
+	public static final int MAX_BRIDGE = 8;
 
 	/*
 	 * 成本(設計取捨的權重)：挖一格 1、放一格 2(放要材料、要找貼靠面，比挖貴)；換高度 3、側移 4，偏離直線每格每段 1；
-	 * 高點只有一段(上去馬上下來)再加 3。換高度比挖一兩格貴，所以小土丘直接削平；側移比挖一整段(約 6 格)便宜，
+	 * 高點只有一段(上去馬上下來)再加 3；升高到換不成樓梯的路面再加 12(見 {@link #JUMP})。換高度比挖一兩格貴，所以小土丘直接削平；側移比挖一整段(約 6 格)便宜，
 	 * 所以整片別人的牆或岩漿池會繞，一兩格的天然石頭會直接挖穿。
 	 */
 	static final int DIG = 1;
@@ -54,6 +59,8 @@ public final class CorridorPlanner {
 	static final int SHIFT = 4;
 	static final int OFF_LINE = 1;
 	static final int PEAK = 3;
+	/** 升高到換不成樓梯的路面上(別人的方塊、門框)會留下要跳的台階；比提早一段升高(約一段放 3 格)貴，所以會提早升高。 */
+	static final int JUMP = 12;
 	static final int INF = Integer.MAX_VALUE / 4;
 
 	public enum Kind {
@@ -218,7 +225,7 @@ public final class CorridorPlanner {
 		for (int[][][] a : cost) for (int[][] b : a) for (int[] c : b) java.util.Arrays.fill(c, INF);
 		cost[0][window][MAX_SHIFT][q.lastDh() + 1] = 0;
 		Map<Long, Integer> stepCosts = new HashMap<>();
-		Map<Long, Boolean> bridges = new HashMap<>();
+		Map<Long, Integer> bridges = new HashMap<>();
 		int reached = 0;
 		for (int t = 1; t <= window; t++) {
 			int index = q.from() + t;
@@ -241,8 +248,8 @@ public final class CorridorPlanner {
 								if (Math.abs(s) > MAX_SHIFT) continue;
 								int step = stepCosts.computeIfAbsent(key(t, h, s), _ -> stepCost(w, line, index, h, s, q.filler()));
 								if (step >= INF) continue;
-								boolean bridge = bridges.computeIfAbsent(key(t, h, s), _ -> centerBridge(w, line, index, h, s));
-								if (bridge && !bridgeHolds(line, index, hp, sp, h, s)) continue;
+								int bridge = bridges.computeIfAbsent(key(t, h, s), _ -> bridgeKind(w, line, index, h, s));
+								if (bridge == OPEN_GAP || bridge == SPANS && !bridgeHolds(line, index, hp, sp, h, s)) continue;
 								int move = transition(w, line, index, hp, sp, h, s, d - 1);
 								if (move >= INF) continue;
 								int c = base + step + move;
@@ -326,21 +333,40 @@ public final class CorridorPlanner {
 			}
 		}
 		if (dh != 0) c += CHANGE + PLACE * line.lanes(index).length;
+		if (dh > 0) {
+			int[] col = line.column(index, s, 0);
+			if (w.at(col[0], h - 1, col[1]).kind() == Kind.FIXED) c += JUMP;
+		}
 		if (s != sp) c += SHIFT;
 		if (lastDh > 0 && dh < 0) c += PEAK;
 		return c;
 	}
 
-	/** 這一段的中線在高度 {@code h} 要搭橋(路面底下沒有地面)。 */
-	private static boolean centerBridge(World w, Line line, int index, int h, int s) {
+	private static final int GROUNDED = 0;
+	private static final int SPANS = 1;
+	private static final int OPEN_GAP = 2;
+
+	/**
+	 * 這一段的中線在高度 {@code h}：不用搭橋({@code GROUNDED})、搭橋而且 {@link #MAX_BRIDGE} 段內同高有對岸({@code SPANS})、
+	 * 搭橋卻看不到對岸({@code OPEN_GAP}，不能走：路要先下到地面)。對岸是同一側移、同一高度、不用搭橋的中線；
+	 * 目的地那一段懸空也算看不到對岸。
+	 */
+	private static int bridgeKind(World w, Line line, int index, int h, int s) {
 		int[] c = line.column(index, s, 0);
 		Lane center = lane(w, c[0], c[1], h, h + 1, true);
-		return center != null && center.bridge();
+		if (center == null || !center.bridge()) return GROUNDED;
+		for (int k = 1; k <= MAX_BRIDGE && index + k <= line.length(); k++) {
+			int[] f = line.column(index + k, s, 0);
+			Lane far = lane(w, f[0], f[1], h, h + 1, true);
+			if (far != null && !far.bridge()) return SPANS;
+		}
+		return OPEN_GAP;
 	}
 
 	/**
 	 * 搭橋(中線路面底下沒有地面)時，中線路面只能貼著上一段某條車道的路面放：要同高、水平相鄰。
-	 * 搭橋的同時升降一格，新路面和上一段的路面只在斜對角相接，沒有可以點的面。
+	 * 搭橋的同時升降一格，新路面和上一段的路面只在斜對角相接，沒有可以點的面；底下要墊超過 {@link #FILL_MAX} 格才算搭橋，
+	 * 那些格子站在上一段搆不到，墊不實，所以搭橋的段一律和上一段同高。
 	 */
 	private static boolean bridgeHolds(Line line, int index, int hp, int sp, int h, int s) {
 		if (h != hp) return false;

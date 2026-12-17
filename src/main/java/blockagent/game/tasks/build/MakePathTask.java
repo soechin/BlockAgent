@@ -231,7 +231,8 @@ public final class MakePathTask extends Task {
 					return Steps.result(failure(ErrorCode.MISSING_MATERIALS, "out of fill blocks (cobblestone, dirt…) to fill the gap " + where)
 						.hint("bring cobblestone or dirt and call make_path again"));
 				}
-				return Steps.result(failure(ErrorCode.PATH_BLOCKED, "no way forward or around (protected/others' blocks, liquid or unbreakable) " + where)
+				return Steps.result(failure(ErrorCode.PATH_BLOCKED, "no way forward or around (protected/others' blocks, liquid, unbreakable, "
+					+ "a gap wider than " + CorridorPlanner.MAX_BRIDGE + " to bridge, or a drop it cannot cut a ramp down to) " + where)
 					.hint("pick a different destination or direction, or clear the obstacle"));
 			}
 			default -> {

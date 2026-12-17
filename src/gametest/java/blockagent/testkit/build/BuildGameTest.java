@@ -1099,6 +1099,34 @@ public class BuildGameTest implements FabricClientGameTest {
 			return "";
 		});
 		check(wrong.isEmpty(), wrong + "；回傳=" + res);
+
+		// 第二段：從 5 格高的天然石頭高台上出發，開到 28 段外的地面。路要在高台裡往下切出坡道貼著地面走，不在半空搭橋
+		int rowZ = c.getZ() - 14;
+		k.cmd("fill " + (c.getX() - 17) + " " + y + " " + (rowZ - 3) + " " + (c.getX() - 6) + " " + (y + 4) + " " + (rowZ + 3) + " minecraft:stone");
+		k.give("minecraft:cobblestone", 64);
+		k.give("minecraft:oak_stairs", 32);
+		k.cmd("tp @p " + (c.getX() - 14) + " " + (y + 5) + " " + rowZ);
+		k.ctx.waitTicks(10);
+		String down = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", c.getX() + 14, "z", rowZ, "wait_sec", 1)), 240);
+		check(down.contains("task_done: task=make_path") && down.contains("arrived=true"), "從高台下到地面應開到目的地：" + down);
+		check(!down.contains("jump_steps"), "下高台不留要跳的台階：" + down);
+		k.ctx.waitTicks(5);
+		String floating = k.server.computeOnServer(s -> {
+			ServerLevel lvl = s.overworld();
+			for (int x = c.getX() - 13; x <= c.getX() + 14; x++) {
+				// 由上往下找到路面後，一路到地面都不能有空格(沒有懸空的橋)
+				boolean surface = false;
+				for (int yy = y + 6; yy >= y - 1; yy--) {
+					BlockPos p = new BlockPos(x, yy, rowZ);
+					boolean air = lvl.getBlockState(p).isAir();
+					if (!air) surface = true;
+					else if (surface) return "路面底下懸空：" + p.toShortString();
+				}
+			}
+			BlockPos goalFeet = new BlockPos(c.getX() + 14, y, rowZ);
+			return lvl.getBlockState(goalFeet.below()).isAir() ? "目的地懸空：" + goalFeet.toShortString() : "";
+		});
+		check(floating.isEmpty(), floating + "；回傳=" + down);
 	}
 
 }

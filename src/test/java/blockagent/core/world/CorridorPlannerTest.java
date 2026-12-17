@@ -168,6 +168,33 @@ class CorridorPlannerTest {
 		assertEquals(GROUND + 1, p.stops().getLast().h(), "up on the far side");
 	}
 
+	/** 從 5 格高、挖不動(別人的)高台邊緣出發：下不去也不平著搭橋到地面上空，停在原地回報。 */
+	@Test
+	void aDropThatCannotBeCutDownIsNotBridgedOver() {
+		Terrain t = new Terrain().set(-5, 0, GROUND, GROUND + 4, -20, 20, OTHERS);
+		Plan p = plan(t, Line.between(0, 0, 40, 0), 0, GROUND + 5, true);
+		assertEquals(Status.BLOCKED, p.status(), p.stops().toString());
+	}
+
+	/** 缺口比 {@link CorridorPlanner#MAX_BRIDGE} 寬：不搭橋。 */
+	@Test
+	void aGapWiderThanTheBridgeLimitIsNotBridged() {
+		Terrain t = new Terrain().set(3, 3 + CorridorPlanner.MAX_BRIDGE, GROUND - 10, GROUND - 1, -20, 20, Cell.OPEN);
+		Plan p = plan(t, Line.between(0, 0, 40, 0), 0, GROUND, true);
+		assertTrue(p.stops().size() < 3, "stops before the gap: " + p.stops());
+	}
+
+	/** 終點的路面是別人的方塊、比地面高一格(門框底)：提早一段升高，不在換不成樓梯的路面上留要跳的台階。 */
+	@Test
+	void theClimbOntoAFixedSurfaceHappensOneStepEarlier() {
+		Terrain t = new Terrain().set(10, 10, GROUND, GROUND, 0, 0, OTHERS);
+		Line line = Line.between(0, 0, 10, 0);
+		Plan p = CorridorPlanner.plan(new Query(t, line, 0, GROUND, 0, null, GROUND + 1, true));
+		assertEquals(Status.OK, p.status());
+		Stop beforeLast = p.stops().get(p.stops().size() - 2);
+		assertEquals(GROUND + 1, beforeLast.h(), "up one step before the fixed surface: " + p.stops());
+	}
+
 	@Test
 	void plateauIsClimbedOneBlockPerStepWithStairsAndHeadroom() {
 		Terrain t = new Terrain().set(6, 60, GROUND, GROUND + 2, -20, 20, STONE);
