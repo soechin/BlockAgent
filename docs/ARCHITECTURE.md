@@ -260,14 +260,14 @@ flowchart TD
 
 ### 4.12 附表：各任務憑什麼算成
 
-`game/tasks` 每個任務拿什麼當成功依據、被反射接手後回來怎麼接、伺服器沒在期限內回答時怎麼算，對照 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。「—」表示沒有另外的情況：被接手照 §4.6 從第一步重看當下狀態，讀到的是伺服器同步來的東西，或這一步本來就不必等伺服器。取消時每個任務都一樣：不再出手，照當下算到的回報，還在等的那一下不結算。編號是 [REVIEW.md](REVIEW.md) 裡還沒修的缺陷，修好時一併改這一列。
+`game/tasks` 每個任務拿什麼當成功依據、被反射接手後回來怎麼接、伺服器沒在期限內回答時怎麼算，對照 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。「—」表示沒有另外的情況：被接手照 §4.6 從第一步重看當下狀態，讀到的是伺服器同步來的東西，或這一步本來就不必等伺服器。取消時每個任務都一樣：不再出手，照當下算到的回報，還在等的那一下不結算。編號是[已知問題](KNOWN_ISSUES.md)裡還沒修的缺陷，修好時一併改這一列。
 
 | 任務 | 成功依據 | 被接手後怎樣 | 沒等到確認時怎樣 | 編號 |
 |---|---|---|---|---|
 | `Task`(基底) | 最後一步做完後晚 1 tick 回報並關畫面 | 放棄所有步驟，`tidy` 收畫面，恢復後從第一步重看 | 晚的那 1 tick 不夠一個來回，之後到的更正被丟掉 | R150、R157 |
 | `StationTask`(箱子、睡覺) | 箱子：點完當下畫面裡的內容(預測)；睡覺：伺服器同步的躺下 | — | 被彈回的點擊仍回報搬了 | R157 |
 | `EntityTask`(基底) | `use()` 沒給條件時是 `Confirm.ENTITY_ACCEPTED`(客戶端接受) | 由子類別決定 | 見 `UseEntityTask` | R136、R159 |
-| `BreakTask` | `BreakBlock` 回 OK(預測) | 重看那一格，空了就算 | 伺服器放回也回報挖掉 | R151 |
+| `BreakTask` | 自己挖掉後 `confirmBlockUpdate` 回送那一格換掉了才算；回送的還是原本的方塊以伺服器放回失敗 | 接著等還沒回送的那一下；沒挖過、回來那一格已經空了就照空了算 | 到期以 `TIMEOUT` 回報沒確認 | — |
 | `BuildTask` | 放置：`BlueprintPlacer`、`DoorPlacer` 用 `PlaceBlock`；清場、拆舊設計、拆鷹架：`confirmBlockUpdate` 回送那一格換掉了才算(放回的記 `not_cleared`、`scaffold_left`)；有格子沒清掉不執行完成後的動作 | 放置：讀客戶端那一格對了就算放好；清場、拆鷹架：接著等還沒回送的那一下 | 放置等滿期限照預測算；清場、拆鷹架到期記成沒清掉(`unconfirmed`) | R153、R154 |
 | `ClearAreaTask` | `events.whenServerBlock` 等那一格的伺服器回送 | — | 100 tick 沒回送就記成 `unreachable` | R150 |
 | `CommandBlockTask` | `Fill` 伺服器逐格回報 | — | — | — |
@@ -276,16 +276,16 @@ flowchart TD
 | `PlaceTask` | `PlaceBlock` | 回來看到客戶端那一格對了就結案 | 等滿期限照預測算 | R153、R154 |
 | `DigTunnelTask` | 每一步：`BreakBlock` 的預測加走進那一格；火把：`PlaceBlock` | 火把：回來看到預測的火把就算插好 | 伺服器放回的方塊照樣算挖好 | R154、R156 |
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
-| `FishTask` | 背包總數(伺服器同步) | — | — | R147 |
+| `FishTask` | 背包總數(伺服器同步) | — | — | — |
 | `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |
-| `MineTask` | 預測挖掉先記，`confirmBlockUpdate` 回送時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold`(同 `BuildTask`，沒拆掉的交給 `Carryover`，回報沒有 `scaffold_left`) | — | 等不到回送照預測算；拆鷹架到期算沒拆掉 | R153、R162 |
+| `MineTask` | 預測挖掉先記，`confirmBlockUpdate` 回送時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold`(同 `BuildTask`，沒拆掉的交給 `Carryover` 並回報 `scaffold_left`) | — | 等不到回送照預測算；拆鷹架到期算沒拆掉 | R153 |
 | `PlantTask` | `PlaceBlock` | 回來看到客戶端的作物或樹苗就算種下 | 照 `PlaceBlock` | R153、R154 |
 | `DismountTask` | `getVehicle()`(伺服器同步) | — | — | — |
 | `EatTask` | 手上的食物減少(客戶端)，再等 2 tick 讀效果 | — | 效果只等 2 tick | R150、R160 |
 | `FollowTask` | 玩家位置，不改世界 | — | — | — |
 | `GotoTask` | 玩家位置，不改世界 | — | — | — |
 | `MountTask` | 伺服器的乘客封包 | — | — | — |
-| `AnvilTask` | 取產物照客戶端的預測 | — | 被彈回也回報做好 | R140 |
+| `AnvilTask` | 取產物後等 `Confirm.CLICK_ROUND_TRIP`，照實際內容與鐵砧還在不在算 | — | — | — |
 | `BrewTask` | 釀好：伺服器同步的釀造台；取瓶：預測 | — | 取瓶被彈回仍回報取走 | R157 |
 | `CraftTask` | 狀態編號變了以後照背包 | 工作台取產物後被接手，照過期的背包再做 | — | R138、R158 |
 | `DepositTask` | 點完等 `Confirm.CLICK_ROUND_TRIP`，照實際內容算 | 被打斷時漏算已送出的點擊 | — | R146、R150 |

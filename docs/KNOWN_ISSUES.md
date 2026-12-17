@@ -14,10 +14,10 @@
 
 - **下一步**　用兩座門的第一題「走到另一座門那邊」重驗 `goto`。先查有現成路時怎麼選，遇到高差、缺口、擋牆時何時繞路、挖放或停下。對照 R93 的選路與回程、R163 的虛空邊緣、R165 的保護範圍、R168 的墊腳材料與 R169 的沿途改動。先處理移動本身，永久道路施工另驗。
 - **走路驗收**　分開核對是否安全抵達、途中實際挖放與消耗、最後留下的方塊。能沿現成路通行的對照情境要能不挖不放抵達。需要改地形時，核對是否遵守任務限制、回報是否符合世界與背包實況。未抵達也要交代停下的原因及已做的改動。
-- 用採鐵、兩座地獄門之間的永久道路、從倉庫備料製作石鋤、沒給數量的「採鐵並整理礦場」四個案例，決定哪些取捨由 AI 做、哪些步驟由工具接續、部分完成時要回報什麼。分開驗收伺服器是否接受動作、任務承諾是否兌現、玩家原本的目的是否達成。處理走路時先保留現有工具介面，採礦與開路的改版見第四階段。場地、玩家的話與三層清單見 [bin/baseline/README.md](../bin/baseline/README.md)，基準不再加案例。現版跑出的問題登記在 R162、R165、R166、R168、R169 與 R93。
+- 用採鐵、兩座地獄門之間的永久道路、從倉庫備料製作石鋤、沒給數量的「採鐵並整理礦場」四個案例，決定哪些取捨由 AI 做、哪些步驟由工具接續、部分完成時要回報什麼。分開驗收伺服器是否接受動作、任務承諾是否兌現、玩家原本的目的是否達成。處理走路時先保留現有工具介面，採礦與開路的改版見第四階段。場地、玩家的話與三層清單見 [bin/baseline/README.md](../bin/baseline/README.md)，基準不再加案例。現版跑出的問題登記在 R165、R166、R168、R169 與 R93。
 - 交出四樣，範圍是採礦、道路、倉庫、製作：
   1. 各案例的分工表：哪些由 AI 決定、哪些由工具接續。
-  2. 部分完成、失敗原因與剩餘工作的共用回報方式。第二階段各項決定「未確認怎麼回報」時沿用。任務在路上放了、挖了什麼(R169)與留下的鷹架(R162)一併定。
+  2. 部分完成、失敗原因與剩餘工作的共用回報方式。第二階段各項決定「未確認怎麼回報」時沿用。任務在路上放了、挖了什麼(R169)一併定，留下的鷹架沿用現有的 `scaffold_left`。
   3. 各任務移動時能不能改動世界的規則表。R135(狩獵時挖牆)要不要放行、墊腳能用哪些物品(R168)在這裡決定，狩獵的調整留在第四階段。
   4. 現有工具的處置：保留、擴充、合併、新增或暫緩，各附理由。
 - 採集期間失去支撐(R166)已在基準的薄地面重現。離線重現同一佈置，分別查 `mine` 選了哪一格、導航挖了哪一格，以及玩家落腳處的變化。另查[已知缺陷](#已知缺陷)的 R163(虛空邊緣選路)，不能只靠調整路線成本判定採礦安全。
@@ -26,9 +26,9 @@
 ### 2. 確認伺服器結果
 
 1. R150、R138　統一確認期限，先驗合成結果格。
-2. R102、R151、R153–R156　核對挖放、所有權、收割與隧道進度。
-3. R157、R140、R146、R149　核對容器最後一次操作與中斷後的實際物品數量。
-4. R158、R136、R159、R147、R160　處理接手後恢復、生物互動與釣魚，查證替身尚未涵蓋的情境。
+2. R102、R153–R156　核對挖放、所有權、收割與隧道進度。
+3. R157、R146、R149　核對容器最後一次操作與中斷後的實際物品數量。
+4. R158、R136、R159、R160　處理接手後恢復與生物互動，查證替身尚未涵蓋的情境。
 
 ### 3. 完成必要的[架構重構](#架構重構)
 
@@ -40,7 +40,7 @@
 
 採礦與開路共用通道施工能力，依玩家要取得資源或留下道路分別驗收。
 
-1. 採礦(R103、R143、R144、R162、R168)　讓 `mine` 自行利用或開挖礦道。第一處礦脈不足時能沿礦道延伸或開支線、採脈、撿取再接續，無須 AI 交替呼叫挖隧道與採礦工具。驗收既有地板與階梯完整、新通道接回礦道且走向有序、能往返。分開核對挖掉的格數、背包實收與留下的鷹架。
+1. 採礦(R103、R144、R168)　讓 `mine` 自行利用或開挖礦道。第一處礦脈不足時能沿礦道延伸或開支線、採脈、撿取再接續，無須 AI 交替呼叫挖隧道與採礦工具。驗收既有地板與階梯完整、新通道接回礦道且走向有序、能往返。分開核對挖掉的格數、背包實收與留下的鷹架。
 2. 道路與施工　以 `make_path` 接替 `dig_tunnel` 的水平、上行與下行施工。驗兩種交代方式，一種指定目的地讓工具規劃路線，另一種指定方向與長度或目標高度。依 R165 保護建築，核對兩端連通、真人看得出走向、一般路段免跳且無須再挖放。改版時一併核對原隧道的遇礦停、照明及進度確認(R156)。往上開路與墊高時遇到龍息等動態危險怎麼處理見 R170。
 3. 倉庫(R171)　分清指定箱子與跨箱存取的授權範圍，核對實收與缺口。
 4. 製作　先驗背包內的中間材料合成，再驗需要另外取料時由誰決定。
@@ -51,7 +51,7 @@
 
 ### 5. [測試穩定度](#測試穩定度)與長時間自主遊玩
 
-先做 R145、R148，再排查 R101。R145 可併入較早需要完整回歸的工作。戰鬥先校正 R106，再驗 R105、R107。依長時間無人接手的遊玩紀錄安排 R93 剩餘的搜尋、回程與效能驗收，核對任務卡住、死亡與未完成工作的原因。玩家交代的事做完後的待命(R172)與長時間自主遊玩分開驗收。
+先做 R145，再排查 R101。R145 可併入較早需要完整回歸的工作。戰鬥先校正 R106，再驗 R105、R107。依長時間無人接手的遊玩紀錄安排 R93 剩餘的搜尋、回程與效能驗收，核對任務卡住、死亡與未完成工作的原因。玩家交代的事做完後的待命(R172)與長時間自主遊玩分開驗收。
 
 [測試成本](#測試成本)的 R142 暫緩，不排進順序。R167 併入下一次本來就要跑完整回歸的工作。
 
@@ -117,12 +117,6 @@
   - 改由共用的測試框架處理：情境的任何一條 `check` 沒過時印出從情境開始到當下的行動記錄，各情境不再自己寫條件。這是遊戲測試的共用底座，收尾要完整回歸。
   - **驗收**　任何一條驗收沒過都有行動記錄，情境裡沒有自己判斷要不要印的程式。
 
-- [ ] **R148. 告示牌替身在告示牌被拆掉後還當它存在**
-  - `FakeWriting` 用自己的 `signs` 記告示牌，方塊換掉後不會清。`hasSign`、`openSign` 與 `update` 都查它，不查世界裡的方塊實體；原版 `handleSignUpdate` 與 `SignBlock.useWithoutItem` 查的是那一格現在的方塊實體。
-  - 文字送出後、伺服器收到前告示牌被拆掉時，`update` 從 `signs` 拿得到伺服器那一份，客戶端的 `getBlockEntity` 已經回傳 null(`FakeWorld.getBlockEntity` 會檢查方塊)，接著呼叫 `loadWithComponents` 會丟空指標例外。讀程式看出來的，沒有重現；現有案例都在送出文字前拆掉。
-  - 改成查伺服器世界那一格的方塊實體，拿掉 `signs`。
-  - **驗收**　有「文字送出後告示牌被拆掉」的離線案例，任務照常結案，替身不丟例外。
-
 - [ ] **R105. 降低地獄伏擊死亡率，讓標準題庫能比較版本**
   - `nether_mixed_ambush` 轉向凋零骷髏時，豬布林蠻兵可能從盾外補擊。先在 `TargetingTest`、`ShieldFacingTest` 補雙向夾擊，驗證退位讓兩敵都在盾前或先處理高傷害目標。滿血滿裝不應在 6 秒內死亡。
   - `NaturalCombatGameTest` 標準題庫預設重複執行。先量森林各種子的變異，再定次數。龍戰每次重新生成龍。
@@ -180,12 +174,8 @@
 
 - [ ] **R169. `goto` 不回報路上放了、挖了什麼**
   - `GotoTask` 的 `task_done` 只有抵達位置(`arrived=`)與落點說明，路上放的方塊與挖掉的方塊都不在回報裡。基準道路第一題：導航放了 5 格圓石、矮牆少 1 格(ActionLog 有 5 筆 `path_place`，`nav_search breaks=2`)，AI 對玩家說「沒有放任何方塊，也沒有拆東西」。放下的圓石留在原地。
-  - 回報的欄位照第一階段的共用回報方式定。放下的墊腳方塊要不要收回、什麼時候收，跟 R162 一起決定。
+  - 回報的欄位照第一階段的共用回報方式定。放下的墊腳方塊要不要收回、什麼時候收，和採礦、建造留下的鷹架(`scaffold_left`)一起決定。
   - **驗收**　`goto` 改動世界時回報放了幾格、挖了幾格與留下幾格，有離線案例並加上斷言。
-
-- [ ] **R162. 採礦收尾沒拆掉的鷹架不回報**
-  - `MineFinish` 用 `RemoveScaffold` 拆鷹架，但 `MineTask` 的回報不看 `RemoveScaffold.left()`：走不到、伺服器放回或沒確認的鷹架留在原地，只記進 `Carryover` 給下一個建造任務，AI 從回報看不出來(`BuildTask` 回報 `scaffold_left`)。離線重現：`MineTaskFlowTest.aPillarBlockTheServerNeverAnswersIsLeftForTheNextTask`，回報是 `task=mine block=oak_log mined=1/1`，沒有那一格。基準採鐵跑兩次，兩次都在礦脈旁留下 1 格自己放的圓石(ActionLog：`scaffold_skip 7,-58,0 搆不到`)，回報裡沒有。
-  - **驗收**　上述案例回報留下的鷹架(例如 `scaffold_left`)並加上斷言。
 
 ### 確認伺服器結果
 
@@ -200,7 +190,7 @@
     - 有確認訊號：`BLOCK_PLACED`(102)、`BLOCK_USED`(100)、`COMMAND_CHANGE`(100)、`MOUNTED`(100)、`MENU_OPENED`(20)、`SERVER_RESULT`(25)、`TEXT_SAVED`(40)、`SLEEP_STARTED`(40)、`PORTAL_LIT`(40)、`EYE_THROWN`(20)、`BOBBER_CAST`(20)、`BOBBER_REELED`(20)、`GOLD_TAKEN`(20；javap 26.3 `Piglin.mobInteract` 在客戶端不扣金錠，背包少一個也是伺服器同步的)、`LOVE_HEARTS`(20)、`LEASHED`(20)、`LEASH_MOVED`(40)。期限都不短於預算，只缺註解寫明類別。
     - 有確認訊號但對不上：`MENU_CONTENT`(40)到期後照畫面上現有的內容做(`OpenMenu.open` 的 `Wait` 沒有 `orFail`)，不是回報未確認；`RESULT_SLOT`(5)短於預算(R138)；`BUCKET_FILLED`(100)等的條件是背包多一個水桶，但 javap 26.3 `BucketItem.use` 在客戶端也呼叫 `pickupBlock` 與 `ItemUtils.createFilledResult`，那是預測(`FarmTaskFlowTest.aFillTheServerRefusesLeavesOnlyAPredictedBucketAndThePourFailsToo` 已經看得到)。
     - 容器點擊：`CLICK_ROUND_TRIP`(6)短於 11；`MENU_QUIET`(20)與 `QUICK_MOVE`(40)長於 11(不會算錯，只是多等)；`DOOR_CLOSED`(12)與 `ITEM_PICKED_UP`(12)的註解已寫明「預算 10 + 伺服器 1 + 客戶端 1」，但數值是直接寫的，沒有從預算常數算；`RESULT_TAKEN`(12)等的是客戶端預測的結果格變空，點下去當下就成立，實際只等 1 tick(R157)。`MenuSettle.QUIET_TICKS`(2)也不是一個來回。
-    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R151、R155、R156 還沒有)。
+    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BreakTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R155、R156 還沒有)。
     - 不屬於三類、以客戶端接受或預測為準：`ENTITY_ACCEPTED`(1，R136、R159)、`PEARL_THROWN`(1，客戶端丟出當下就開始冷卻；`GatewayTask` 之後等真的被傳送走才算成，沒有誤報)。要歸到上面某一類或寫明為什麼例外。
   - **`Confirm` 以外的期限**(`Confirm` 說全專案的確認期限都列在那裡，這些沒有)：`OwnershipLedger.CONFIRM_TICKS`(100，`BLOCK_PLACED`、`BLOCK_USED` 跟著它)、`ClearAreaTask.CONFIRM_TICKS`(100)、`AttackConfirm.ATTACK_CONFIRM_TICKS`(10，只寫行動記錄，等於預算但沒加 1 tick)。讀伺服器結果前的最短等待短於 11 tick：`GrindstoneTask.RESULT_MIN_TICKS`(2)、`AnvilTask`、`SmithingTask`、`StonecutTask`、`TradeTask` 的 `RESULT_MIN_TICKS`(3)、`TradeTask.TAKE_GAP_TICKS`(3)、`EnchantTask.OFFERS_MIN_TICKS`(2)、`CraftTask.TAKE_MIN_TICKS`(3)、`EatTask.EFFECT_SYNC_TICKS`(2，吃完只等 2 tick 就讀狀態效果)、`CrystalTask.SETTLE_TICKS`(5，讀扣了多少血)。砂輪與鐵砧的產物在客戶端就算得出來，最短等待一過就取產物，這時伺服器可能還沒處理放料。`Task` 最後一步做完只晚 1 tick 就回報並關畫面，不是一個來回(R157 的共同原因)。`PenGate.CONFIRM_TICKS`(20)是開門確認之後再點一次前的間隔、`ShootTask.IMPACT_SYNC_TICKS`(3)是等兩個伺服器封包的先後，都不是確認期限。
   - 改 `game/act` 的共用底層，收尾跑全部題庫。
@@ -216,12 +206,6 @@
   - `MultiPlayerGameModeMixin.blockagent$destroyReturn` 與 `OwnershipTracker.onSelfBroke` 在本機預測成功時就移除所有權。改成等伺服器確認，或在原方塊退回時還原。
   - `harvest_resumes_after_takeover` 現在等伺服器確認收下第一株才接手，碰不到退回的情況；驗收要另做一個在回送前接手、伺服器退回的佈置。
   - **驗收**　以 `harvest_resumes_after_takeover` 的挖掘後傳送情境驗證，退回的自有作物仍可收割。
-
-- [ ] **R151. 挖一格(`break_block`)只看客戶端預測就回報挖掉**
-  - `BreakTask` 在 `BreakBlock` 回 OK(客戶端那一格換掉)時就記 `broken`，下一個 tick 以 `state=broken` 結案；伺服器不讓挖時 ack 到了才把方塊放回，任務已經結案。被打斷後回來看到那格是空氣也算挖掉。
-  - 離線重現：`BreakTaskFlowTest.aBreakTheServerPutsBackLeavesTheStoneOnBothSides`(`refuse`)，任務回報 `task_done state=broken`，石頭在兩邊都還在；案例目前只驗石頭還在與只挖一次。所有權在預測時就移除是 R102，另一件事。
-  - 改成等那一格的伺服器回送(`OwnershipTracker.confirmBlockUpdate`，`MineTask` 的做法)再判斷；伺服器放回時以失敗回報，期限內沒回送以未確認回報。
-  - **驗收**　上述案例回報失敗並加上回報的斷言；伺服器不回應(`ignore`)時不回報 `state=broken`。
 
 - [ ] **R153. 伺服器一直不回應時，放置與挖掘到期後照預測算成功**
   - `BlueprintPlacer` 在 `PlaceBlock` 逾時時走 `default -> Outcome.OK`，`settle` 在回報沒有狀態時改讀客戶端世界，客戶端還留著預測就算放好；之後每一輪 `done()` 都讀客戶端世界，`BuildTask` 回報 `result=built`。`MineTask.settleBreaks` 在回送等到期限(`OwnershipLedger.CONFIRM_TICKS`)時「等不到回送就照預測算」，`mined` 照算。
@@ -255,7 +239,7 @@
   - **驗收**　上述案例不回報挖好並加上斷言；`serverDelay` 0 的同一佈置回報伺服器不讓挖。
 
 - [ ] **R157. 容器任務最後一下點擊後只隔 1 tick 就照預測結算並關畫面**
-  - 下列任務最後一下點擊後只看客戶端的畫面與背包(或結果格清空的 `RESULT_TAKEN`)，下一個 tick 回報並關畫面(`Task` 晚 1 tick 結案)，沒有等 `CLICK_ROUND_TRIP` 再照實際內容結算；伺服器的更正晚於關畫面就因畫面編號對不上被丟掉，客戶端背包停在預測：`StationTask`(箱子 put/take 的 `moved`、`contents`)、`BrewTask`(取瓶的 `took`、釀完取出的 `note`)、`GrindstoneTask`、`SmithingTask`(取產物)、`StonecutTask`(這一批只切一個時)。鐵砧同樣的事是 R140，熔爐已修(`SmeltTask`)。
+  - 下列任務最後一下點擊後只看客戶端的畫面與背包(或結果格清空的 `RESULT_TAKEN`)，下一個 tick 回報並關畫面(`Task` 晚 1 tick 結案)，沒有等 `CLICK_ROUND_TRIP` 再照實際內容結算；伺服器的更正晚於關畫面就因畫面編號對不上被丟掉，客戶端背包停在預測：`StationTask`(箱子 put/take 的 `moved`、`contents`)、`BrewTask`(取瓶的 `took`、釀完取出的 `note`)、`GrindstoneTask`、`SmithingTask`(取產物)、`StonecutTask`(這一批只切一個時)。鐵砧與熔爐已修(`AnvilTask`、`SmeltTask`)。
   - 離線重現(都用 `bounceClicks` 只彈回最後那幾下)：
     - `StationTaskFlowTest.putsTheServerBouncesStayInTheInventory`：回報 `moved=cobblestone:10 contents=cobblestone:10`，箱子是空的、伺服器背包 10 個圓石。
     - `BrewTaskFlowTest.takingBottlesTheServerBouncesLeavesThemOnTheStand`：回報 `took=potion,potion,potion`，三瓶還在台上，客戶端背包也多了三瓶。
@@ -265,11 +249,6 @@
     - 案例目前只驗伺服器那邊。
   - 點完等 `CLICK_ROUND_TRIP` 再照實際內容結算(期限照 R150)，可以考慮在 `Task` 的結案時機統一處理。
   - **驗收**　上述五個案例的回報與客戶端背包和伺服器一致，並加上斷言。
-
-- [ ] **R140. 鐵砧用到碎掉時回報沒有 `anvil_broken`**
-  - `AnvilTask` 取產物後只等客戶端預測的產物格變空(`RESULT_TAKEN`，至少 1 tick)就關畫面，`finishApply` 用客戶端世界判斷鐵砧還在不在。原版的碎裂在伺服器處理取產物時才擲(javap 26.3 `AnvilMenu.onTake` 透過位置存取 12% 受損，受損到底就 `removeBlock`)，方塊更新要一趟來回才到，任務看的時候鐵砧都還在，`anvil_broken` 實際上報不出來。取到的數量同樣只看預測(熔爐的做法：`SmeltTask` 點完等 `Confirm.CLICK_ROUND_TRIP` 再照實際內容結算)。
-  - 離線案例：`AnvilAndGrindstoneFlowTest.aChippedAnvilThatBreaksOnTheTakeIsGoneOnBothSides`(種子挑中碎裂)，取產物 t10 送出、t13 伺服器碎掉鐵砧，任務 t12 已結案，回報沒有 `anvil_broken`；案例目前只驗兩邊的方塊都沒了。
-  - **驗收**　等伺服器確認取產物(或鐵砧的方塊更新)再判斷，上述案例回報 `anvil_broken=true` 並加上斷言。
 
 - [ ] **R146. 存放被打斷時，已放進箱子的東西沒算進回報**
   - `DepositTask.work` 放完東西後等 `STORE_SETTLE_TICKS` 再由 `record` 計數；這段期間被反射接手或畫面被關掉，`record` 沒跑，那一箱放進去的東西不算進 `stored` 與 `per_chest`。被接手的話回來時 `current` 還是那一箱，重開後背包已經沒有那些東西，`put` 是空的，就此跳過。
@@ -305,12 +284,6 @@
   - 和 R136 一起改：看得到結果的用法等伺服器同步的狀態(羊的 `isSheared`、拴繩持有者、愛心)或掉落物，期限內沒看到以失敗回報。
   - **驗收**　上述兩個案例回報失敗(或 `sheared` 只算真的剪了的)並加上斷言。
 
-- [ ] **R147. 拋竿後 1 秒內浮標消失，釣魚重拋時自己把浮標收回來，連續三竿判成沒拋出去**
-  - `FishTask.bobberWillBeOut` 只看 `player.fishing` 與上一下的預期是否相符、距離上一下有沒有超過 `Confirm.BOBBER_CAST`(20 tick)，不記得那一下其實已經生效過。拋竿生效、浮標又在 20 tick 內消失時，`miss` 裡的 `reelIn` 把它當成拋竿還沒生效、照預期浮標在外面而按一下；伺服器收到時沒有浮標就變成拋竿，緊接著任務自己重拋的那一下又把它收回。重拋的確認 20 tick 到期時，期限用的是 `<=`，同樣的事每一竿重演，最後以 `PATH_BLOCKED`「bobber was not cast (3 times in a row)」結案。
-  - 離線重現(`FishTaskFlowTest.aBobberRemovedWhileWaitingForABiteIsCastAgain` 的佈置)：把移除浮標的時間從第 30 tick 改到第 20 tick(拋竿在第 1 tick 送出)，送出 `t21 use`×2、`t41 use`×2、`t61 use` 後結案失敗；改到第 12 tick 也一樣(`t13`、`t33` 各兩下)。第 20 tick 的佈置只把 `<=` 改成 `<` 就會在第二竿恢復。原版浮標在 1 秒內消失的情況(落進岩漿、被別的外掛清掉)多常見沒有量過；拋竿確認真的到期(伺服器慢於 1 秒)時會不會同樣卡住也沒有驗。
-  - 記下那一下已經生效過(看到 `player.fishing` 變過)就不再當成還沒生效；期限的邊界與 `UseItem` 的確認期限對齊。
-  - **驗收**　上面的佈置在第 12 與第 20 tick 移除浮標時照常重拋並釣起來，並有離線案例。
-
 - [ ] **R160. 替身做不到、只能讀程式判定的三個嫌疑**
   - `TradeTask`：每換一次在產物格點一下就 `traded++`，只等 `TAKE_GAP_TICKS`(3)就照 `traded` 算 `got`、關畫面，伺服器彈回或貨被別人換光時照樣回報；被接手時 `traded` 保留預測值。替身沒有從生物開的交易畫面(`MerchantMenu`、交易清單、伺服器端的 `MerchantContainer`)。
   - `EyeThrowTask`：送出後、看到眼睛之前被接手，回來時 `alreadyDone` 只找 3 格內的眼睛，眼睛已經飛遠就再丟一顆(沒用 `UseItem.whenSent` 記下)。替身的 `useItem` 只有桶子、盾與釣竿，不會生成終界之眼。
@@ -324,15 +297,9 @@
   - `MineTask.pickNextLocalTarget` 掃描須涵蓋開工位置。`MineFinish.nextGroundDrop` 應主動撿水面掉落物。決定失敗或逾時時是否拆鷹架。
   - **驗收**　被接管帶離 `radius` 後仍找得到原範圍內的礦，水面掉落物能撿回。`MineTask.exhausted` 分開回報走不到、沒有站位與挖不掉。
 
-- [ ] **R143. 採礦挖太久放棄時回報成走不到**
-  - `MineTask.dig` 把挖太久(`TIMEOUT`)與被規矩擋下都轉成 `CANNOT_DIG`，`nextRound` 再把它當成走不到記進 `unreachableTargets`，結案回報 `PATH_BLOCKED`「… is unreachable」與清路的提示。離線重現：`MineTaskFlowTest.obsidianUnderWaterTakesFiveTimesLongerAndIsStillDug` 的佈置在挖掘期限沒有照水下速度換算時，第 300 tick 放開左鍵，結案回報 `PATH_BLOCKED`「obsidian is unreachable」；現在把 `MAX_DIG_TICKS` 暫時調小就能重現。
-  - 挖不動與走不到分開記，結案照原因回報(挖太久提示換工具，被擋下照規矩的原因)。
-  - 挖太久放棄已有離線案例 `MineTaskFlowTest.aBlockThatTakesTooLongIsLetGoAtTheDigDeadline`(中了挖礦疲勞的石鎬挖鐵礦)，現在只驗到期放手、礦還在；修好時補上回報原因與提示的斷言。
-  - **驗收**　挖太久放棄與被規矩擋下各有離線案例，回報的原因與提示和實際情況一致。
-
 - [ ] **R144. 挖掘期限沒有算進挖礦疲勞**
-  - `BreakBlock.stancePace` 只照原版 `Player.getDestroySpeed` 換算頭在水裡與離地；同一個方法裡的挖礦疲勞(`MINING_FATIGUE`，乘 0.3 的「等級+1」次方，海底神殿的遠古守衛者給 III 級時約 0.0027 倍)沒有算進去，期限照站穩時計，挖一格多半到期放棄並誤報(見 R143)。
-  - 替身的玩家可以直接 `addEffect` 挖礦疲勞(見上面 R143 的案例)。
+  - `BreakBlock.stancePace` 只照原版 `Player.getDestroySpeed` 換算頭在水裡與離地；同一個方法裡的挖礦疲勞(`MINING_FATIGUE`，乘 0.3 的「等級+1」次方，海底神殿的遠古守衛者給 III 級時約 0.0027 倍)沒有算進去，期限照站穩時計，挖一格多半到期放棄，回報挖太久並提示換工具，沒說是挖礦疲勞。
+  - 替身的玩家可以直接 `addEffect` 挖礦疲勞(見 `MineTaskFlowTest.aBlockThatTakesTooLongIsLetGoAtTheDigDeadline`)。
   - 決定疲勞時要不要放寬期限：放寬就挖得完但可能拖很久；不放寬就到期時回報是因為挖礦疲勞並提示先解掉(牛奶、離開守衛者範圍)。
   - **驗收**　照決定改，並有挖礦疲勞下的離線案例。
 
