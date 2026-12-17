@@ -166,7 +166,7 @@ final class EntityTools {
 				+ "food away, enter through a fence gate on the pen edge and close it behind you, pick up each animal's drops inside "
 				+ "the pen, then put food away, walk out and close the gate; started inside the pen, you stay inside. from/to = any block of the pen's inside at the ani"
 				+ "mals' standing height (one is enough): a fenced pen of any shape is found from there, and walls or cliffs may close some sides; if nothing closes it, the from/to box itself is the pen. Reports killed, sheared or pairs, picked, adults_left, babies_left, "
-				+ "escaped, and drops_left for drops outside the pen or out of reach.",
+				+ "escaped with escaped_animals (type@x,y,z of animals that left the pen; herd can bring them back), and drops_left for drops outside the pen or out of reach.",
 			Hints.DESTRUCTIVE, area(Schema.object()).enumString("action", null, true, "cull", "shear", "breed")
 				.string("target", "Animal type, e.g. cow; default sheep for shear", false)
 				.integer("count", "Default 1 for cull, all with wool for shear, all possible pairs for breed", false).range(1, HerdTask.MAX_COUNT)

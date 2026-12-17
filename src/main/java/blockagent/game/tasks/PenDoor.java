@@ -6,8 +6,6 @@ import blockagent.core.entity.HerdPlan;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
-import blockagent.game.act.Body;
-import blockagent.game.act.Moves;
 import blockagent.game.act.UseBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.Reach;
@@ -23,6 +21,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Comparator;
@@ -30,7 +29,7 @@ import java.util.Objects;
 
 /**
  * 穿過圍欄的柵欄門進去或出來，穿過後隨手關門(livestock 進出畜欄、harvest 與 till_and_plant 進出圍起來的田共用)。
- * 走到門外(內)那格、自己點開門、直直穿過門走到門內(外)那格，再從那一側把門關上。關著的門 Baritone 會亂穿(見 {@link PenGate})，
+ * 走到門外(內)那格、貼上門板再自己點開門、直直穿過門走到門內(外)那格，再從那一側把門關上。關著的門 Baritone 會亂穿(見 {@link PenGate})，
  * 所以門口這一段不交給 Baritone 規劃，由這裡一步一步走。往外走前先把擋在門口的欄內動物擠開，免得出門時把牠推出去。
  */
 public final class PenDoor {
@@ -69,6 +68,21 @@ public final class PenDoor {
 	 * (javap 26.3 {@code Entity.push(Entity)} 乘 0.05)，兩邊一起推一個 tick 最多分開 0.1 格，記錄的那一刻未必還重疊。
 	 */
 	private static final double TOUCH_MARGIN = 0.1;
+	/**
+	 * 開門前貼門：身體離門板多近算貼上(格)。碰撞把身體停在門板面上，間隙是 0；留 0.05 格給一 tick 內被動物推擠的小位移。
+	 */
+	private static final double SNUG_GAP = 0.05;
+	/**
+	 * 開門前貼門：身體中心離門的中線多近算對正(格)。門口寬 1 格、人寬 0.6 格，偏 0.15 格時較寬那邊的縫是 0.35 格，
+	 * 比最窄的牛羊幼崽還窄(javap 26.3 {@code EntityTypes} 牛羊 {@code sized(0.9f, …)}，{@code LivingEntity.getAgeScale} 幼崽 0.5，寬 0.45 格)，
+	 * 開門那一刻沒有動物能從人旁邊擠過去。
+	 */
+	private static final double SNUG_OFF_CENTER = 0.15;
+	/**
+	 * 開門前貼門最多走多久：走到門口時離門板約 0.84–0.90 格(畜牧情境的 {@code pen_gate_opened} 紀錄)，
+	 * 原版走路約 0.22 格/tick，連起步約 5 tick；取 4 倍。被動物擋住走不近時到期就照樣開門。
+	 */
+	private static final int SNUG_MAX_TICKS = 20;
 	/** 離門內(外)那格多近算走到門口(格；同 {@link #reachedFar} 判斷出門的距離)。 */
 	private static final double AT_CELL = 1.5;
 
@@ -125,18 +139,24 @@ public final class PenDoor {
 	 * 門關不上不算失敗，記在 {@link #leftOpen}。每一步都看當下的位置與門的開關決定，被打斷後重做一次會接著做完。
 	 */
 	public Step cross(boolean in) {
+		int[] openTicks = {0};
+		boolean[] wasOpen = {PenGate.isOpen(level, pen.gate())};
 		Step through = Steps.seq(Steps.run(mc -> {
 			leftOpen = false;
-			logDoor(mc, in, "start");
+			logDoor(mc, in, "start", "");
 		}), Steps.defer(() -> in ? null : clearDoorway()), Steps.loop(() -> toFarSide(in)), Steps.run(_ -> {
 			task.walk().halt();
 			task.markProgress();
 		}), close(in), Steps.run(mc -> {
 			task.markProgress();
-			logDoor(mc, in, "end");
+			logDoor(mc, in, "end", " open_ticks=" + openTicks[0]);
 		}));
 		return handled(Steps.during(through, mc -> {
 			hooks.beforeGate(mc);
+			boolean open = PenGate.isOpen(level, pen.gate());
+			if (open) openTicks[0]++;
+			if (open && !wasOpen[0]) logOpened(mc, in);
+			wasOpen[0] = open;
 			return Outcome.PENDING;
 		}));
 	}
@@ -151,7 +171,7 @@ public final class PenDoor {
 	}
 
 	/** 穿門開始與結束時記下人、門與門口附近的動物(查動物是不是趁穿門時跑出去)。 */
-	private void logDoor(Minecraft mc, boolean in, String phase) {
+	private void logDoor(Minecraft mc, boolean in, String phase, String extra) {
 		BlockPos g = pen.gate();
 		StringBuilder near = new StringBuilder();
 		for (Animal a : Sense.now(mc).in(Animal.class, new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS), Animal::isAlive)) {
@@ -160,7 +180,46 @@ public final class PenDoor {
 		}
 		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_door", blockagent.game.ActionLog.Ids.task(task.id()),
 			"phase=" + phase + " dir=" + (in ? "in" : "out") + " player=" + Fmt.exact(mc.player.position()) + " gate_open=" + PenGate.isOpen(level, g)
-				+ (phase.equals("end") ? " left_open=" + leftOpen : "") + " animals_near_gate=" + (near.isEmpty() ? "none" : near));
+				+ (phase.equals("end") ? " left_open=" + leftOpen : "") + extra + " animals_near_gate=" + (near.isEmpty() ? "none" : near));
+	}
+
+	/**
+	 * 門剛被打開的那一 tick：人的身體離門板多遠(沿著進出的方向，負的表示已經擠進門板的位置)，
+	 * 門口 {@link HerdPlan#DOORWAY_RADIUS} 內每隻動物的位置、碰撞箱有沒有碰到通道(門格與門內那格，動物出門要經過的地方)、
+	 * 這一 tick 走了多遠({@code step})與其中朝門外的分量({@code out}，正的是往外走)。
+	 * 查進欄時動物怎麼趁門開著走出去(R84)：通道上靜止的動物不會出去，要看開門時誰正在走。
+	 */
+	private void logOpened(Minecraft mc, boolean in) {
+		BlockPos g = pen.gate();
+		int[] out = pen.out(g);
+		LocalPlayer p = mc.player;
+		double gap = plankGap(mc);
+		AABB lane = new AABB(g).minmax(new AABB(inner));
+		StringBuilder near = new StringBuilder();
+		for (Animal a : Sense.now(mc).in(Animal.class, new AABB(g).inflate(HerdPlan.DOORWAY_RADIUS, 1, HerdPlan.DOORWAY_RADIUS), Animal::isAlive)) {
+			double dx = a.getX() - a.xo, dz = a.getZ() - a.zo;
+			if (!near.isEmpty()) near.append(';');
+			near.append(String.format(java.util.Locale.ROOT, "%d:%s:lane=%s:step=%.2f:out=%+.2f", a.getId(), Fmt.exact(a.position()),
+				a.getBoundingBox().intersects(lane), Math.hypot(dx, dz), dx * out[0] + dz * out[1]));
+		}
+		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "pen_gate_opened", blockagent.game.ActionLog.Ids.task(task.id()),
+			String.format(java.util.Locale.ROOT, "dir=%s player=%s plank_gap=%.2f animals=%s", in ? "in" : "out", Fmt.exact(p.position()), gap,
+				near.isEmpty() ? "none" : near));
+	}
+
+	/** 身體中心離門的中線多遠(格，橫著進出方向量)。 */
+	private double offCenter(Minecraft mc) {
+		BlockPos g = pen.gate();
+		return pen.out(g)[0] != 0 ? Math.abs(mc.player.getZ() - (g.getZ() + 0.5)) : Math.abs(mc.player.getX() - (g.getX() + 0.5));
+	}
+
+	/** 身體離門板多遠(格，沿著進出的方向；負的表示和門板重疊)，門板見 {@link PenGate#closedPlank}；不是柵欄門時當作已貼上。 */
+	private double plankGap(Minecraft mc) {
+		BlockPos g = pen.gate();
+		AABB plank = PenGate.closedPlank(mc.level, g), body = mc.player.getBoundingBox();
+		if (plank == null) return 0;
+		Direction.Axis axis = pen.out(g)[0] != 0 ? Direction.Axis.X : Direction.Axis.Z;
+		return Math.max(plank.min(axis) - body.max(axis), body.min(axis) - plank.max(axis));
 	}
 
 	// ---- 擠開門口 ----
@@ -217,13 +276,14 @@ public final class PenDoor {
 	}
 
 	/**
-	 * 站在門口開得到門：往裡走時站在門外那格(或已經擠進門格)；往外走時在欄內門邊。
+	 * 站在門口開得到門：往裡走時站在門外那格(或已經擠進門格)；往外走時在欄內門邊(或從裡面擠進門格)。
 	 * 開門不怕身體碰到門那格(關著的門板只有中間一條，人可以半個身子貼進門格)；會卡住的是關門。
 	 */
 	private boolean atDoor(LocalPlayer p, boolean in) {
 		BlockPos b = p.blockPosition();
 		if (in) return b.equals(pen.outside()) || PenGate.standingIn(p, pen.gate());
-		return Reach.canReach(p, pen.gate()) && contains(b) && b.closerThan(inner, AT_CELL);
+		// 被擠進門格、貼在門板內側時腳下那格算門格，身體其實在欄內門邊
+		return Reach.canReach(p, pen.gate()) && (contains(b) && b.closerThan(inner, AT_CELL) || PenGate.standingIn(p, pen.gate()) && holds(p));
 	}
 
 	private static Outcome blocked(String why, String advice) {
@@ -238,10 +298,13 @@ public final class PenDoor {
 		if (!PenGate.isOpen(level, g)) {
 			BlockPos cell = in ? pen.outside() : inner;
 			return Steps.seq(
-				WalkTo.toward(task, Goals.at(cell), cell, m -> atDoor(m.player, in), _ -> in
-					? blocked("cannot reach the gate at " + Fmt.pos(g), "check the way to the pen with inspect_area")
-					: blocked("cannot walk back to the gate at " + Fmt.pos(g), "check the gate with inspect_area")),
+				WalkTo.toward(task, Goals.at(cell), cell, m -> atDoor(m.player, in), m -> {
+					logBlocked(m, in, "door");
+					return in ? blocked("cannot reach the gate at " + Fmt.pos(g), "check the way to the pen with inspect_area")
+						: blocked("cannot walk back to the gate at " + Fmt.pos(g), "check the gate with inspect_area");
+				}),
 				Steps.run(_ -> task.walk().halt()),
+				snugUp(),
 				click(g, true),
 				Steps.run(_ -> task.markProgress()));
 		}
@@ -254,16 +317,27 @@ public final class PenDoor {
 		// 身體已在門格裡：看著那格自己往前走，把擋在門口的動物擠開
 		// (Baritone 不把動物當障礙，被擋住或被擠到門格側邊就規劃不出路，gametest 實測)
 		Step push = Steps.until(m -> reachedFar(m.player, in) || !PenGate.standingIn(m.player, g) || !PenGate.isOpen(level, g), m -> {
-			task.walk().halt();
 			task.trackApproach(m, cell);
-			if (!task.kit.userLooking()) {
-				Moves.lookAtWithPitch(m.player, Vec3.atCenterOf(cell), 0);
-				task.kit.body.press(Body.Key.FORWARD);
-			}
+			task.pressToward(m, Vec3.atCenterOf(cell));
 			return Outcome.PENDING;
 		});
 		return Steps.within(DOORWAY_MAX_TICKS, push, m -> cannotPass(m, in, "push"));
 	}
+
+	/**
+	 * 開門前看著門中央往前走到身體貼上門板、對正門的中線，開門那一刻人已經堵在門口：進欄時欄內的動物不容易從人旁邊走出去，
+	 * 出欄時人站在通道上的動物和門之間，不會從後面把牠推出門(R84，行動紀錄看到人從門側邊開門、把通道上的牛推出去)。
+	 * 走不近(被動物擋住、使用者在看別處)到期也照樣開門。
+	 */
+	private Step snugUp() {
+		Vec3 center = Vec3.atCenterOf(pen.gate());
+		Step press = m -> {
+			task.pressToward(m, center);
+			return Outcome.PENDING;
+		};
+		return Steps.within(SNUG_MAX_TICKS, Steps.until(m -> plankGap(m) <= SNUG_GAP && offCenter(m) <= SNUG_OFF_CENTER, press), _ -> Outcome.OK);
+	}
+
 
 	/**
 	 * 過不了門：回報給 AI 的原因不變，卡在哪一段(走向門口的 approach、門格裡往前擠的 push)、
@@ -272,15 +346,25 @@ public final class PenDoor {
 	 * 站在門內那格的動物不在門格裡，也能把人頂到門旁的柵欄上(離線重現，{@code LivestockTaskFlowTest})。
 	 */
 	private Outcome cannotPass(Minecraft mc, boolean in, String stage) {
+		logBlocked(mc, in, stage);
+		return blocked("cannot walk " + (in ? "into" : "out of") + " the pen through the gate at " + Fmt.pos(pen.gate()),
+			"something may be crowding the gate; check the gate with inspect_area");
+	}
+
+	/**
+	 * 過不了門時寫進行動記錄：卡在哪一段(走到門口的 door、門格裡往前擠的 push)、人的精確位置、身體在欄內嗎、碰不碰到門格、
+	 * 門格裡與碰著人的動物數。導航為什麼停下由它自己的 nav_trip 記錄。
+	 */
+	private void logBlocked(Minecraft mc, boolean in, String stage) {
 		BlockPos g = pen.gate();
 		Vec3 at = mc.player.position();
 		int animals = Sense.now(mc).in(Animal.class, new AABB(g), Animal::isAlive).size();
 		int touching = Sense.now(mc).in(Animal.class, mc.player.getBoundingBox().inflate(TOUCH_MARGIN, 0, TOUCH_MARGIN), Animal::isAlive).size();
 		task.kit.log.log(blockagent.game.ActionLog.Source.ai, "gate_blocked", blockagent.game.ActionLog.Ids.task(task.id()),
-			String.format(java.util.Locale.ROOT, "gate=%s dir=%s stage=%s player=%.2f,%.2f,%.2f animals_in_gate=%d animals_touching=%d",
-				Fmt.pos(g), in ? "in" : "out", stage, at.x, at.y, at.z, animals, touching));
-		return blocked("cannot walk " + (in ? "into" : "out of") + " the pen through the gate at " + Fmt.pos(g),
-			"something may be crowding the gate; check the gate with inspect_area");
+			String.format(java.util.Locale.ROOT,
+				"gate=%s dir=%s stage=%s player=%.2f,%.2f,%.2f inside=%s in_gate_cell=%s gate_open=%s animals_in_gate=%d animals_touching=%d",
+				Fmt.pos(g), in ? "in" : "out", stage, at.x, at.y, at.z, holds(mc.player), PenGate.standingIn(mc.player, g),
+				PenGate.isOpen(level, g), animals, touching));
 	}
 
 	// ---- 關門 ----

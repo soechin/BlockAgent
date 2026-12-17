@@ -15,6 +15,9 @@ import blockagent.game.step.Step;
 import blockagent.game.step.StepHost;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
+import blockagent.game.act.Body;
+import blockagent.game.act.Moves;
 
 /**
  * 背景任務。所有方法都在 client thread 執行。
@@ -171,6 +174,14 @@ public abstract class Task implements StepHost {
 	@Override
 	public final Walk walk() {
 		return walk;
+	}
+
+	/** 自己看著 {@code target} 往前走一 tick(先停下導航，不交給它)；使用者在看別處時不動鏡頭也不走。 */
+	public final void pressToward(Minecraft mc, Vec3 target) {
+		walk.halt();
+		if (kit.userLooking()) return;
+		Moves.lookAtWithPitch(mc.player, target, 0);
+		kit.body.press(Body.Key.FORWARD);
 	}
 
 	/** 這一 tick 任務在控制移動(脫困反射只管會移動的任務)：看現在那一步；還沒建立步驟時看它是不是宣告全程用腳走。 */

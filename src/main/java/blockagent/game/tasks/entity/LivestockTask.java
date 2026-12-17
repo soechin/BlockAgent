@@ -1,5 +1,6 @@
 package blockagent.game.tasks.entity;
 
+import blockagent.game.tasks.Pickup;
 
 import blockagent.core.combat.Strike;
 import blockagent.game.step.Kit;
@@ -14,7 +15,6 @@ import blockagent.game.act.UseEntity;
 import blockagent.game.step.Step;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
-import blockagent.game.step.WalkTo;
 import blockagent.game.step.WalkToEntity;
 import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
@@ -97,6 +97,8 @@ public final class LivestockTask extends Task {
 	 */
 	private static final double SWEEP_MARGIN = 1.0;
 	/** 這一隻不做了、也不記原因(湊對的時限過了、整批做不下去)。 */
+	/** 結果裡 {@code escaped_animals}、{@code drops_left} 最多列幾個：沿用 drops_left 原本的 5 個，讓結果維持一行，多的只算進數量。 */
+	private static final int MAX_LISTED = 5;
 	private static final Outcome DROP = Outcome.changed(ErrorCode.INTERRUPTED, "");
 
 	/** 圍欄裡的這種動物：成年的、幼年的、可以剪的(只有剪羊毛時)。 */
@@ -656,8 +658,7 @@ public final class LivestockTask extends Task {
 				continue;
 			}
 			if (closest != null && item.distanceToSqr(mc.player) >= closest.distanceToSqr(mc.player)) continue;
-			// 只站在圍欄裡撿(含卡在柵欄格縫裡、從裡面撿得到的)；彈出圍欄外的不追，繞出去撿要多開關一次門，回報 drops_left
-			Goal g = Goals.pickup(level, item, q -> pen.area().contains(q.getX(), q.getY(), q.getZ()));
+			Goal g = pickupGoal(item);
 			if (g != null) {
 				closest = item;
 				closestGoal = g;
@@ -668,14 +669,32 @@ public final class LivestockTask extends Task {
 		Goal goal = closestGoal;
 		// 掉落物換了位置就重新挑、重新規劃
 		BlockPos at = drop.blockPosition();
-		return Steps.until(_ -> !drop.isAlive() || !drop.blockPosition().equals(at), WalkTo.toward(this, goal, at, _ -> false, _ -> DROP));
+		// 走不到或撿不起來的記進 drops_left，接著撿別的
+		return Steps.until(_ -> !drop.blockPosition().equals(at), Pickup.walk(this, goal, drop, _ -> {
+			leave(drop);
+			return Outcome.OK;
+		}));
 	}
 
+	/** 站在圍欄裡撿得到它的格子(含卡在柵欄格縫裡、從裡面撿得到的)；彈出圍欄外的不追，繞出去撿要多開關一次門，回報 drops_left。 */
+	private Goal pickupGoal(ItemEntity item) {
+		return Goals.pickup(level, item, q -> pen.area().contains(q.getX(), q.getY(), q.getZ()));
+	}
+
+	/** 還沒撿的都記進 drops_left。 */
 	private void noteLeftovers() {
-		for (int id : drops.keySet()) {
-			if (level.getEntity(id) instanceof ItemEntity item && item.isAlive()) dropsLeft.add(item.blockPosition());
+		for (int id : List.copyOf(drops.keySet())) {
+			if (level.getEntity(id) instanceof ItemEntity item && item.isAlive()) leave(item);
 		}
 		drops.clear();
+	}
+
+	/** 不撿這個了：記進 drops_left，寫一筆 {@code livestock_drop_left}(精確位置、圍欄裡有沒有撿得到它的格子，查 R84 的漏撿)。 */
+	private void leave(ItemEntity item) {
+		drops.remove(item.getId());
+		dropsLeft.add(item.blockPosition());
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "livestock_drop_left", "pos=" + Fmt.exact(item.position())
+			+ " reachable_from_pen=" + (pickupGoal(item) != null) + " player=" + Fmt.exact(Minecraft.getInstance().player.position()));
 	}
 
 	// ---- 結果 ----
@@ -683,19 +702,23 @@ public final class LivestockTask extends Task {
 	private String summary(Minecraft mc) {
 		Census c = census(mc, type, pen);
 		Set<Integer> now = animalsInside(mc, pen);
-		long escaped = animalsAtStart.stream().filter(id -> !killed.contains(id) && !now.contains(id) && level.getEntity(id) != null).count();
-		for (int id : drops.keySet()) {
-			if (level.getEntity(id) instanceof ItemEntity item && item.isAlive()) dropsLeft.add(item.blockPosition());
-		}
-		drops.clear();
+		List<Entity> escaped = animalsAtStart.stream().filter(id -> !killed.contains(id) && !now.contains(id))
+			.map(level::getEntity).filter(java.util.Objects::nonNull).toList();
+		noteLeftovers();
 		Kv kv = Kv.of().put(doneKey(), handled).put("requested", wanted);
 		if (action == Action.BREED && fedTotal != handled * 2) kv.put("fed", fedTotal);
 		if (!picked.isEmpty()) kv.put("picked", Kv.counts(picked));
 		kv.put("adults_left", c.adults().size()).put("babies_left", c.babies().size());
 		if (action == Action.SHEAR) kv.put("unsheared", c.shearable().size());
-		kv.putIf(escaped > 0, "escaped", escaped).putIf(!skipReasons.isEmpty(), "skipped", Kv.counts(skipReasons));
-		if (!dropsLeft.isEmpty()) kv.put("drops_left", String.join(";", dropsLeft.stream().distinct().limit(5).map(Fmt::pos).toList()));
-		return kv.putIf(gateLeftOpen, "gate_open", true).putIf(stopped != null, "stopped", stopped).toString();
+		if (!escaped.isEmpty()) {
+			kv.put("escaped", escaped.size()).put("escaped_animals", String.join(";", escaped.stream().limit(MAX_LISTED)
+				.map(e -> typeId(e).replace("minecraft:", "") + "@" + Fmt.pos(e.blockPosition())).toList()));
+		}
+		kv.putIf(!skipReasons.isEmpty(), "skipped", Kv.counts(skipReasons));
+		if (!dropsLeft.isEmpty()) kv.put("drops_left", String.join(";", dropsLeft.stream().distinct().limit(MAX_LISTED).map(Fmt::pos).toList()));
+		kv.putIf(gateLeftOpen, "gate_open", true).putIf(stopped != null, "stopped", stopped);
+		if (!escaped.isEmpty()) kv.quoted("hint", "escaped_animals are outside the pen; herd can bring them back with their food or a lead");
+		return kv.toString();
 	}
 
 	/** 一隻都沒處理到就是失敗；有處理到就回報統計。 */

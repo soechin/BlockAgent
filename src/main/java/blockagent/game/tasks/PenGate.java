@@ -7,6 +7,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -24,8 +25,19 @@ public final class PenGate {
 	}
 
 	public static boolean isOpen(Level level, BlockPos g) {
-		BlockState st = level.getBlockState(g);
-		return matches(st, true);
+		return matches(at(level, g), true);
+	}
+
+	/** 門板的範圍(世界座標)：取門關著時的碰撞箱，門開著也照關著算，門朝哪個方向都對；不是柵欄門時是 {@code null}。 */
+	public static AABB closedPlank(Level level, BlockPos g) {
+		BlockState st = at(level, g);
+		if (!st.is(BlockTags.FENCE_GATES)) return null;
+		VoxelShape shape = st.setValue(FenceGateBlock.OPEN, false).getCollisionShape(level, g);
+		return shape.isEmpty() ? null : shape.bounds().move(g);
+	}
+
+	private static BlockState at(Level level, BlockPos g) {
+		return level.getBlockState(g);
 	}
 
 	public static boolean matches(BlockState st, boolean open) {

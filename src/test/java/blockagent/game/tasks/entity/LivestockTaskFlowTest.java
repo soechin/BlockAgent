@@ -1,11 +1,14 @@
 package blockagent.game.tasks.entity;
 
+import blockagent.game.Fmt;
 import blockagent.core.Event;
 import blockagent.core.entity.HerdPlan;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.scan.Pens;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.Item;
@@ -16,11 +19,7 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -66,7 +65,8 @@ class LivestockTaskFlowTest {
 			c.floor(-8, -8, 12, 8, 63, Blocks.GRASS_BLOCK);
 			for (BlockPos p : BlockPos.betweenClosed(3, 64, -2, 7, 64, 2)) {
 				boolean edge = p.getX() == 3 || p.getX() == 7 || p.getZ() == -2 || p.getZ() == 2;
-				if (edge) c.block(p, p.equals(GATE) ? Blocks.OAK_FENCE_GATE : Blocks.OAK_FENCE);
+				if (edge) c.block(p, p.equals(GATE) ? Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.WEST)
+					: Blocks.OAK_FENCE.defaultBlockState());
 			}
 			c.give(0, Items.SHEARS, 1);
 			c.ticksPerBlock = 5;
@@ -139,9 +139,9 @@ class LivestockTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock action=shear target=sheep sheared=2/2 phase=exit sheared=2 requested=2 picked=white_wool:2 "), done.text());
-		// 開門進去、關門、剪兩隻、開門出來、關門
-		assertEquals(List.of("t10 use shears on 3, 64, 0 west", "t26 use shears on 3, 64, 0 up", "t29 interact sheep with shears",
-			"t50 interact sheep with shears", "t71 use shears on 3, 64, 0 east", "t86 use shears on 3, 64, 0 up"), y.c.sent);
+		// 貼上門板開門進去、關門、剪兩隻、貼上門板開門出來、關門(貼著門板點，射線落在門的頂面)
+		assertEquals(List.of("t16 use shears on 3, 64, 0 up", "t26 use shears on 3, 64, 0 up", "t29 interact sheep with shears",
+			"t50 interact sheep with shears", "t75 use shears on 3, 64, 0 up", "t85 use shears on 3, 64, 0 up"), y.c.sent);
 		assertFalse(y.gateOpen());
 		assertEquals(2, y.c.count(wool()));
 		assertEquals(new BlockPos(2, 64, 0), y.c.player.blockPosition());
@@ -176,27 +176,58 @@ class LivestockTaskFlowTest {
 	}
 
 	/**
-	 * 出欄時門內那格一直有羊(劇本每 tick 把牠放回去，代表不肯讓開的動物)：人被牠頂到門旁的柵欄上，往前擠滿期限後以 PATH_BLOCKED 結案。
-	 * 羊不在門格裡，行動記錄的 gate_blocked 靠 animals_touching 才看得出是動物擋住，而不是單純卡在柵欄。
+	 * 出欄時門內那格一直有羊(劇本每 tick 把牠放回格子中央，代表不肯讓開的動物)：人看著門中央往前擠，擠進牠和門板之間才開門，
+	 * 出門時人在牠前面，不會把牠推出門(R84，gametest 看過人從門側邊開門、把通道上的牛推出去)。
 	 */
 	@Test
-	void aSheepThatWillNotLeaveTheInnerDoorwayCellIsLoggedAsTouching(@TempDir Path logs) throws IOException {
+	void aSheepSittingInTheInnerDoorwayCellIsPassedInFrontOfAndStaysInside() {
 		Yard y = new Yard();
-		Sheep blocker = y.flock.get(1);
+		Sheep sitter = y.flock.get(1);
 		y.c.eachTick(() -> {
-			if (y.flock.stream().allMatch(Sheep::isSheared)) y.c.move(blocker, 4.5, 64, 0.5);
+			if (y.flock.stream().allMatch(Sheep::isSheared)) y.c.move(sitter, 4.5, 64, 0.5);
 		});
-		y.h.kit.log.open(logs);
 		y.start(LivestockTask.Action.SHEAR, 2, 0);
 
 		Event done = y.finish(600);
 
-		assertEquals("task_failed", done.type(), done.text());
-		assertTrue(done.text().contains("code=PATH_BLOCKED") && done.text().contains("phase=exit"), done.text());
-		List<String> blocked = Files.readAllLines(y.h.kit.log.file()).stream().filter(l -> l.contains("\"gate_blocked\"")).toList();
-		assertEquals(1, blocked.size(), blocked.toString());
-		assertTrue(blocked.get(0).contains("stage\\u003dpush") && blocked.get(0).contains("animals_in_gate\\u003d0")
-			&& blocked.get(0).contains("animals_touching\\u003d1"), blocked.get(0));
+		assertEquals("task_done", done.type(), done.text());
+		assertFalse(done.text().contains("escaped="), done.text());
+		assertTrue(sitter.getX() > 4, "羊應留在欄裡：" + sitter.position());
+		assertEquals(new BlockPos(2, 64, 0), y.c.player.blockPosition());
+		assertFalse(y.gateOpen());
+	}
+
+	/**
+	 * 一塊羊毛彈到東邊柵欄的柱頂靠外側，只有站在旁邊那格中央附近撿得到：導航一進那格的西緣就停(導航以格子判斷到了)，
+	 * 人自己對正那格中央才撿得到；伺服器撿起的結果晚 2 tick 才傳回來，等到了才算撿到，不在導航一停就記成 drops_left
+	 * (R84，gametest 看過走到旁邊那格後柱頂的羊毛被記成漏撿)。
+	 */
+	@Test
+	void woolOnAFencePostIsPickedFromTheMiddleOfTheCellBesideIt() {
+		Yard y = new Yard();
+		y.c.pickupDelay = 2;
+		// 羊靠著東邊柵欄；人在門內那格(4, 0)就搆得到牠，站在那裡撿不到柵欄柱頂的羊毛，要走過去撿
+		Sheep sheep = y.flock.get(0);
+		y.c.move(sheep, 6.2, 64, 0.5);
+		y.c.whenUsed(sheep, held -> {
+			if (!held.is(Items.SHEARS) || sheep.isSheared()) return;
+			sheep.setSheared(true);
+			// 停在柱頂靠外側(柵欄高 1.5 格，柱子 x 7.375–7.625，掉落物寬 0.25)
+			y.c.dropAt(new ItemStack(wool(), 1), new Vec3(7.7, 65.5, 0.5));
+			// 去撿的那一趟停在 (6, 0) 那格的西緣：從這裡撿不到
+			y.c.walkArrives(2, 6.02, 64, 0.5);
+		});
+		y.c.eachTick(() -> {
+			if (y.c.count(wool()) == 2) y.c.walkAlongRoute();
+		});
+		y.start(LivestockTask.Action.SHEAR, 2, 0);
+
+		Event done = y.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" picked=white_wool:2 "), done.text());
+		assertFalse(done.text().contains("drops_left="), done.text());
+		assertEquals(2, y.c.count(wool()));
 	}
 
 	@Test
@@ -212,7 +243,8 @@ class LivestockTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock action=shear target=sheep sheared=1/2 "), done.text());
-		assertTrue(done.text().contains(" escaped=1 stopped=no_more_to_shear "), done.text());
+		assertTrue(done.text().contains(" escaped=1 escaped_animals=sheep@" + Fmt.pos(runner.blockPosition()) + " "), done.text());
+		assertTrue(done.text().contains(" stopped=no_more_to_shear hint=") && done.text().contains("herd can bring them back"), done.text());
 		assertFalse(runner.isSheared());
 		assertFalse(y.gateOpen());
 	}
@@ -229,8 +261,8 @@ class LivestockTaskFlowTest {
 		// 伺服器回了愛心才算餵成；兩隻都餵成就是一對，出欄關門
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock action=breed target=sheep pairs=1/1 phase=exit pairs=1 requested=1 adults_left=2 babies_left=0 "), done.text());
-		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
-			"t35 use wheat on 3, 64, 0 east", "t50 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(List.of("t16 use wheat on 3, 64, 0 up", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
+			"t39 use wheat on 3, 64, 0 up", "t49 use wheat on 3, 64, 0 up"), y.c.sent);
 		assertEquals(2, y.c.count(Items.WHEAT));
 		assertFalse(y.gateOpen());
 	}
@@ -248,8 +280,8 @@ class LivestockTaskFlowTest {
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=livestock code=PATH_BLOCKED action=breed target=sheep pairs=0/1 phase=exit "), done.text());
 		assertTrue(done.text().contains("| bred no pairs; pairs=0 requested=1 fed=1 adults_left=2 babies_left=0 skipped=not_ready:1 stopped=no_mate_ready | "), done.text());
-		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
-			"t52 use wheat on 3, 64, 0 east", "t67 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(List.of("t16 use wheat on 3, 64, 0 up", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat", "t32 interact sheep with wheat",
+			"t56 use wheat on 3, 64, 0 up", "t66 use wheat on 3, 64, 0 up"), y.c.sent);
 		assertEquals(3, y.c.count(Items.WHEAT));
 	}
 
@@ -273,8 +305,8 @@ class LivestockTaskFlowTest {
 		// 剩一隻成年的配不成對：不再餵第二隻，出欄
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().contains("| bred no pairs; pairs=0 requested=1 fed=1 adults_left=1 babies_left=0 stopped=no_more_adults | "), done.text());
-		assertEquals(List.of("t10 use wheat on 3, 64, 0 west", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat",
-			"t32 use wheat on 3, 64, 0 east", "t47 use wheat on 3, 64, 0 up"), y.c.sent);
+		assertEquals(List.of("t16 use wheat on 3, 64, 0 up", "t26 use wheat on 3, 64, 0 up", "t29 interact sheep with wheat",
+			"t36 use wheat on 3, 64, 0 up", "t46 use wheat on 3, 64, 0 up"), y.c.sent);
 		assertEquals(3, y.c.count(Items.WHEAT));
 		assertTrue(second.isAlive());
 	}

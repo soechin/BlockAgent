@@ -6,6 +6,7 @@ import blockagent.game.scan.Pens;
 import blockagent.game.tasks.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.Items;
@@ -71,7 +72,8 @@ class HerdTaskFlowTest {
 			c.floor(-20, -8, 12 + depth, 8, 63, Blocks.GRASS_BLOCK);
 			for (BlockPos p : BlockPos.betweenClosed(3, 64, -3, 4 + depth, 64, 3)) {
 				boolean edge = p.getX() == 3 || p.getX() == 4 + depth || p.getZ() == -3 || p.getZ() == 3;
-				if (edge) c.block(p, p.equals(GATE) ? Blocks.OAK_FENCE_GATE : Blocks.OAK_FENCE);
+				if (edge) c.block(p, p.equals(GATE) ? Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.WEST)
+					: Blocks.OAK_FENCE.defaultBlockState());
 			}
 			c.give(0, Items.WHEAT, 4);
 			c.ticksPerBlock = 5;
@@ -144,8 +146,8 @@ class HerdTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
-		// 開門帶進去、羊都進來後從裡面關上、收起小麥開門出去、在外面關上
-		assertEquals(List.of("t9 use wheat on 3, 64, 0 west", "t77 use wheat on 3, 64, 0 east", "t139 use air on 3, 64, 0 south", "t160 use air on 3, 64, 0 up"),
+		// 開門帶進去、羊都進來後從裡面關上、收起小麥貼上門板開門出去、在外面關上
+		assertEquals(List.of("t9 use wheat on 3, 64, 0 west", "t77 use wheat on 3, 64, 0 east", "t148 use air on 3, 64, 0 up", "t159 use air on 3, 64, 0 up"),
 			y.c.sent);
 		assertEquals(2, y.inside());
 		assertFalse(y.gateOpen());
@@ -250,8 +252,8 @@ class HerdTaskFlowTest {
 		Event done = y.finish(2400);
 
 		assertTrue(moved[0]);
-		// 斷了之後回頭再牽一次；那一隻帶進去解開後，玩家出門時把牠推出門外(REVIEW R133)，又牽了一次
-		assertEquals(4, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
+		// 斷了之後回頭再牽一次；解開後牠留在門內，玩家出門前先貼上門板、擠到牠前面才開門，不會把牠推出門外(REVIEW R133)
+		assertEquals(3, y.c.sent.stream().filter(op -> op.endsWith("interact sheep with lead")).count(), y.c.sent.toString());
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" brought=2 requested=2 inside=2 "), done.text());
 		assertEquals(0, y.leashed());
@@ -466,7 +468,7 @@ class HerdTaskFlowTest {
 
 	/**
 	 * 羊都進欄後從裡面關門，伺服器 8 tick 才回而且拒絕這一下，點下去的下一個 tick 反射接手、再下一個 tick 交還：
-	 * {@code PenDoor.shut} 回來時看到客戶端預測的「已關」就往下做，伺服器把門留著開，這段時間有一隻羊走出欄外，
+	 * {@code PenDoor.shut} 回來時看到客戶端預測的「已關」就往下做，伺服器把門留著開，這段時間有一隻羊走出欄外(劇本讓離門最近的那隻往外走)，
 	 * 任務要再帶一輪。這是 docs/REVIEW.md R154；最後兩隻都在欄裡、門關著，回報 {@code brought=2}。
 	 * 這裡驗伺服器那邊的實況：接手交還後、下一次點門之前，伺服器的門開著，欄裡的羊少了一隻；收工時兩隻在欄裡、門關著。
 	 */
@@ -487,7 +489,11 @@ class HerdTaskFlowTest {
 			if (y.h.tick == closed[0] + 1) y.h.reflexBegins(blockagent.core.body.Channel.ALL);
 			if (y.h.tick == closed[0] + 2) y.h.reflexEnds();
 			if (y.h.tick == closed[0] + y.c.serverDelay + 1) y.c.allow(GATE);
-			if (y.c.sent.size() == 2 && y.gateOpen() && y.inside() < 2) escaped[0] = true;
+			if (y.c.sent.size() != 2 || !y.gateOpen()) return;
+			// 伺服器的門還開著：離門最近的那隻羊往外走出去
+			Sheep runner = y.flock.stream().min(java.util.Comparator.comparingDouble(Sheep::getX)).orElseThrow();
+			if (runner.getX() > 2) y.c.move(runner, runner.getX() - 0.3, 64, 0.5);
+			if (y.inside() < 2) escaped[0] = true;
 		});
 		y.start(2);
 
