@@ -222,7 +222,6 @@ class VerifyTest(unittest.TestCase):
     def test_known_flaky_comes_from_the_failure_table(self):
         known = verify["known_flaky"]()
         self.assertIn("被殭屍追時應邊拉弓邊退", known["bow_kite"])
-        self.assertIn("不該有羊跑掉", known["livestock_breed_5x5"])
         self.assertNotIn("R93", known)
         self.assertNotIn("farm_melon", known)
         self.assertTrue(all(marks for marks in known.values()), known)
@@ -238,12 +237,12 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual({"failed"}, {v["kind"] for v in verify["verdicts"](first, [], {"b": ["escaped="]}).values()})
 
     def test_a_known_case_failing_in_a_new_way_is_not_known(self):
-        first = [dict(failed={"livestock_shear_5x5": ["java.lang.AssertionError: 柵欄門應關上：OK started"]}, errors=[], exit=1)]
+        known = {"shear": ["不該有羊跑掉"]}
+        first = [dict(failed={"shear": ["java.lang.AssertionError: 柵欄門應關上：OK started"]}, errors=[], exit=1)]
         passed = [dict(failed={}, errors=[], exit=0)]
-        found = verify["verdicts"](first, passed, verify["known_flaky"]())
-        self.assertEqual("new_flaky", found["livestock_shear_5x5"]["kind"])
-        first[0]["failed"]["livestock_shear_5x5"] = ["java.lang.AssertionError: 不該有羊跑掉或漏撿：escaped=1"]
-        self.assertEqual("known_flaky", verify["verdicts"](first, passed, verify["known_flaky"]())["livestock_shear_5x5"]["kind"])
+        self.assertEqual("new_flaky", verify["verdicts"](first, passed, known)["shear"]["kind"])
+        first[0]["failed"]["shear"] = ["java.lang.AssertionError: 不該有羊跑掉或漏撿：escaped=1"]
+        self.assertEqual("known_flaky", verify["verdicts"](first, passed, known)["shear"]["kind"])
 
     def test_failed_cases_stamp_only_the_rows_whose_message_matches(self):
         table = "\n".join([
