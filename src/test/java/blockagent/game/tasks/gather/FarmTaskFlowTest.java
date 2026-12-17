@@ -171,7 +171,7 @@ class FarmTaskFlowTest {
 		assertEquals(List.of("t1" + HOE, "t8" + SEEDS), f.c.sent);
 	}
 
-	/** 伺服器拒絕鋤地：等 ack 把客戶端預測的耕地結算回泥土，這一格以鋤不了略過，不再鋤也不播種(ack 和回送同時到或晚到都一樣)。 */
+	/** 伺服器拒絕鋤地：等 ack 把客戶端預測的耕地結算回泥土，重鋤一次仍被拒絕，這一格以鋤不了略過、不播種(ack 和回送同時到或晚到都一樣)。 */
 	@Test
 	void tillingTheServerRefusesIsSkippedAsUntillable() {
 		for (int ackDelay : new int[]{0, 4}) {
@@ -186,7 +186,7 @@ class FarmTaskFlowTest {
 			assertTrue(done.text().contains("planted=0/1"), done.text());
 			assertTrue(done.text().contains("untillable=2,63,0"), done.text());
 			assertFalse(done.text().contains("not_planted"), done.text());
-			assertEquals(List.of("t1" + HOE), f.c.sent, "ackDelay=" + ackDelay);
+			assertEquals(List.of(HOE, HOE), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), "ackDelay=" + ackDelay + " " + f.c.sent);
 			assertTrue(f.c.clientBlock(CELL).is(Blocks.DIRT), "ack 把客戶端的預測結算回泥土");
 			assertEquals(4, f.c.count(Items.WHEAT_SEEDS));
 			FakeClient.release();
@@ -220,7 +220,7 @@ class FarmTaskFlowTest {
 		return " use iron_hoe on " + x + ", 63, -1 up";
 	}
 
-	/** 整排都被伺服器拒絕鋤地：連續到門檻就當成這裡不准鋤地結案，不再走去鋤其餘的格子。 */
+	/** 整排都被伺服器拒絕鋤地(每格重鋤一次仍是泥土)：連續到門檻就當成這裡不准鋤地結案，不再走去鋤其餘的格子。 */
 	@Test
 	void tillingRefusedOnSeveralCellsInARowEndsTheTask() {
 		Field f = new Field();
@@ -237,7 +237,7 @@ class FarmTaskFlowTest {
 		assertTrue(failed.text().contains(FarmTask.UNTILLABLE_IN_ROW + " cells in a row"), failed.text());
 		assertTrue(failed.text().contains("hint=tilling is likely not allowed here"), failed.text());
 		List<String> hoes = f.c.sent.stream().filter(s -> s.contains("iron_hoe")).toList();
-		assertEquals(FarmTask.UNTILLABLE_IN_ROW, hoes.size(), "只鋤到門檻那一格：" + f.c.sent);
+		assertEquals(2 * FarmTask.UNTILLABLE_IN_ROW, hoes.size(), "每格重鋤一次，只鋤到門檻那一格：" + f.c.sent);
 		assertEquals(f.c.sent.size(), hoes.size(), "沒有播種：" + f.c.sent);
 	}
 
@@ -421,7 +421,7 @@ class FarmTaskFlowTest {
 
 	/**
 	 * 鋤下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時 {@code till} 看到客戶端預測的耕地就不再等，
-	 * 在伺服器回答前播種；拒絕到了以後把那片泥土當成乾掉退回，又鋤一次(也被拒絕)。現在回報 {@code not_planted=2,63,0}
+	 * 在伺服器回答前播種；拒絕到了以後把那片泥土當成乾掉退回，又鋤一次(也被拒絕，伺服器回泥土再重鋤一次)。現在回報 {@code not_planted=2,63,0}
 	 * 而不是 {@code untillable}，是 docs/REVIEW.md R154，這裡不驗回報，只驗出手的順序與那一格在伺服器上仍是泥土、上面是空的。
 	 */
 	@Test
@@ -440,7 +440,7 @@ class FarmTaskFlowTest {
 		f.finish(400);
 		f.h.ticks(f.c.serverDelay);
 
-		assertEquals(List.of(HOE, SEEDS, HOE), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), f.c.sent.toString());
+		assertEquals(List.of(HOE, SEEDS, HOE, HOE), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), f.c.sent.toString());
 		assertTrue(f.c.serverBlock(CELL).is(Blocks.DIRT));
 		assertTrue(f.c.serverBlock(CROP).isAir());
 		assertTrue(f.c.clientBlock(CROP).isAir());

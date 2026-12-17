@@ -778,7 +778,7 @@ public class TaskGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 伺服器拒絕鋤一格：等客戶端預測的耕地被 ack 結算回泥土，以 untillable 略過，只鋤一次、不播種、種子不少。
+	 * 伺服器拒絕鋤一格：等客戶端預測的耕地被 ack 結算回泥土，重鋤一次仍被拒絕，以 untillable 略過、不播種、種子不少。
 	 * 簡化：一格泥土田，旁邊沒水(照常回報缺水)。
 	 */
 	private void tillReportsRefusedTilling(TestKit k, BlockPos c) {
@@ -794,7 +794,7 @@ public class TaskGameTest implements FabricClientGameTest {
 				args("from", blockagent.game.Fmt.pos(cell), "to", blockagent.game.Fmt.pos(cell), "seed", "wheat_seeds")), 30);
 			check(text.contains("task_done:") && text.contains("planted=0/1") && text.contains("untillable=" + blockagent.game.Fmt.pos(cell))
 				&& !text.contains("not_planted"), "伺服器拒絕鋤地應以 untillable 略過：" + text);
-			check(refuse.hoes.get() == 1 && refuse.seeds.get() == 0, "只鋤一次、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
+			check(refuse.hoes.get() == 2 && refuse.seeds.get() == 0, "重鋤一次、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
 			check(k.server.computeOnServer(s -> s.overworld().getBlockState(cell).is(Blocks.DIRT)
 				&& Inv.count(k.me(s), Items.WHEAT_SEEDS) == 4), "地面仍是泥土、種子不少：" + text);
 			check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(cell).is(Blocks.DIRT)), "客戶端的預測應結算回泥土");
@@ -802,7 +802,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] till_and_plant 伺服器拒絕鋤地時以 untillable 略過");
 	}
 
-	/** 整排都被伺服器拒絕鋤地：連續到門檻就當成這裡不准鋤地結案，不再去鋤其餘的格子。簡化：一排五格泥土田，旁邊沒水。 */
+	/** 整排都被伺服器拒絕鋤地(每格重鋤一次)：連續到門檻就當成這裡不准鋤地結案，不再去鋤其餘的格子。簡化：一排五格泥土田，旁邊沒水。 */
 	private void tillStopsAfterRefusedTillingInARow(TestKit k, BlockPos c) {
 		k.cmd("tp @p " + TestKit.pos(c));
 		BlockPos from = c.offset(-2, -1, 2), to = c.offset(2, -1, 2);
@@ -816,8 +816,8 @@ public class TaskGameTest implements FabricClientGameTest {
 				args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to), "seed", "wheat_seeds")), 45);
 			check(text.contains("task_failed:") && text.contains("code=INVALID_ARGUMENT") && text.contains("planted=0/5"),
 				"連續被拒絕鋤地應以 INVALID_ARGUMENT 結案：" + text);
-			check(refuse.hoes.get() == blockagent.game.tasks.gather.FarmTask.UNTILLABLE_IN_ROW && refuse.seeds.get() == 0,
-				"鋤地次數應等於門檻、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
+			check(refuse.hoes.get() == 2 * blockagent.game.tasks.gather.FarmTask.UNTILLABLE_IN_ROW && refuse.seeds.get() == 0,
+				"鋤地次數應等於門檻的兩倍(每格重鋤一次)、不播種：hoes=" + refuse.hoes + " seeds=" + refuse.seeds + " " + text);
 		}
 		System.out.println("[ok] till_and_plant 連續被拒絕鋤地時提早結案");
 	}

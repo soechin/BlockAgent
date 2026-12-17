@@ -29,6 +29,22 @@ class FarmTaskTest {
 	}
 
 	@Test
+	void retillOnlyWhenTheServerAnsweredDirtAndOnlyOnce() {
+		var untillable = Outcome.changed(ErrorCode.INVALID_ARGUMENT, FarmTask.UNTILLABLE);
+		for (var result : java.util.List.of(untillable, Outcome.changed(ErrorCode.INVALID_ARGUMENT, "unreachable"), Outcome.OK)) {
+			for (boolean dirt : new boolean[]{false, true}) {
+				int[] hoes = {0};
+				var till = FarmTask.retillOnce(() -> dirt, () -> _ -> {
+					hoes[0]++;
+					return result;
+				});
+				org.junit.jupiter.api.Assertions.assertEquals(result, till.tick(null));
+				org.junit.jupiter.api.Assertions.assertEquals(result == untillable && dirt ? 2 : 1, hoes[0], result + " dirt=" + dirt);
+			}
+		}
+	}
+
+	@Test
 	void lateButValidEchoStillAllowsSowing() {
 		var reply = new CompletableFuture<Confirmation>();
 		var till = FarmTask.tillConfirmed(_ -> reply.isDone() ? Outcome.OK : Outcome.PENDING, reply);

@@ -64,7 +64,7 @@ import java.util.concurrent.CompletableFuture;
  * 先在缺水的地方挖一格倒水源，再逐格打掉擋住鋤頭的天然植物、鋤地、播種，最後撿回這段時間掉在田邊的東西。
  * 回報的座標都是地面那一格。田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  * <p>
- * 只算自己種下而且伺服器確認的作物：鋤地被伺服器拒絕的格子回報 {@code untillable}，格子上已經有別人種的作物回報 {@code others}。
+ * 只算自己種下而且伺服器確認的作物：鋤地被伺服器拒絕(重鋤一次仍是泥土，見 {@link #retillOnce})的格子回報 {@code untillable}，格子上已經有別人種的作物回報 {@code others}。
  * 連續 {@link #UNTILLABLE_IN_ROW} 格鋤不了、中間沒有一格鋤成或種下(本來就是耕地的格子種下也算)，就當成這裡不准鋤地，整個結案。乾掉退回泥土的耕地照常補鋤再播({@link #seedFarmland})。
  * <p>
  * 收拾只在流程走完時做(撿掉落物、出柵欄)。被取消或逾時就停在當下：不撿掉落物、不出柵欄、不補挖好的洞，留下的東西由 AI 看回報與周遭處理；
@@ -681,18 +681,44 @@ public final class FarmTask extends Task {
 		return Steps.mapFailure(clearPlant(up), _ -> cannot(BLOCKED));
 	}
 
-	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。 */
+	/** 鋤成耕地；已經是耕地(自己的田重種、被打斷前鋤好了)就不必鋤。伺服器回泥土時重鋤一次({@link #retillOnce})。 */
 	private static Step till(Kit kit, ClientLevel level, BlockPos cell) {
 		if (Crops.farmlandAt(level, cell)) return null;
-		UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield()
-			.serverConfirmed();
-		return Steps.defer(() -> {
-			CompletableFuture<OwnershipTracker.Confirmation> above = kit.tracker.confirmBlockUpdate(level, cell.above());
-			return Steps.mapFailure(tillConfirmed(Steps.perform(hoe), above), o -> {
-				if (UNTILLABLE.equals(o.reason())) logRejectedTill(kit, level, cell, above);
-				return o;
+		int[] attempt = {0};
+		boolean[] answeredDirt = {false};
+		return retillOnce(() -> answeredDirt[0] && Crops.plot(level, cell).bareDirt(), () -> {
+			int n = ++attempt[0];
+			UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield()
+				.serverConfirmed();
+			return Steps.defer(() -> {
+				answeredDirt[0] = false;
+				CompletableFuture<OwnershipTracker.Confirmation> above = kit.tracker.confirmBlockUpdate(level, cell.above());
+				// 伺服器回了點擊格的狀態而且不是耕地；逾時、被規矩擋下、缺材料不算
+				Step use = Steps.mapFailure(Steps.perform(hoe), o -> {
+					answeredDirt[0] = o.kind() == Outcome.Kind.REJECTED;
+					return o;
+				});
+				return Steps.mapFailure(tillConfirmed(use, above), o -> {
+					if (UNTILLABLE.equals(o.reason())) logRejectedTill(kit, level, cell, above, n);
+					return o;
+				});
 			});
 		});
+	}
+
+	/**
+	 * 鋤完伺服器回的是泥土、上方還空著就重鋤一次：剛鋤出的耕地濕度 0，沒水、沒下雨、上面沒作物時被隨機刻選中就退回泥土
+	 * ({@code FarmlandBlock.randomTick}，javap 26.3)，在鋤下去的同一個伺服器 tick 被選中，客戶端收到的就是泥土，跟被拒絕分不出來。
+	 * 真的不准鋤的地方(出生點保護、領地)會再被拒絕，照舊回報 {@code untillable}；只重鋤一次，同一格連兩次碰上的機率可以不計。
+	 */
+	static Step retillOnce(java.util.function.BooleanSupplier answeredDirt, java.util.function.Supplier<Step> hoe) {
+		boolean[] again = {false};
+		Step first = Steps.mapFailure(hoe.get(), o -> {
+			if (!UNTILLABLE.equals(o.reason()) || !answeredDirt.getAsBoolean()) return o;
+			again[0] = true;
+			return Outcome.OK;
+		});
+		return Steps.seq(first, Steps.defer(() -> again[0] ? hoe.get() : null));
 	}
 
 	/**
@@ -700,13 +726,13 @@ public final class FarmTask extends Task {
 	 * 客戶端照同一套規則預測成功卻被拒絕，表示兩端看法不同。{@code above_server} 是伺服器回送的上方那格(處理點擊時一定回送，見 {@link #tillConfirmed})，
 	 * 拿在手上的東西與位置是客戶端的；伺服器拿的若不是鋤頭、或判定搆不到，上方會是空氣而點擊格照舊是泥土。
 	 */
-	private static void logRejectedTill(Kit kit, ClientLevel level, BlockPos cell, CompletableFuture<OwnershipTracker.Confirmation> above) {
+	private static void logRejectedTill(Kit kit, ClientLevel level, BlockPos cell, CompletableFuture<OwnershipTracker.Confirmation> above, int attempt) {
 		Player p = Minecraft.getInstance().player;
 		if (p == null) return;
 		OwnershipTracker.Confirmation echo = above.getNow(null);
 		var held = p.getInventory().getSelectedItem();
 		Crops.Plot plot = Crops.plot(level, cell);
-		kit.log.log(blockagent.game.ActionLog.Source.ai, "till_rejected", "cell=" + blockagent.game.Fmt.pos(cell)
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "till_rejected", "cell=" + blockagent.game.Fmt.pos(cell) + " attempt=" + attempt
 			+ " ground=" + blockagent.game.world.RuleGuard.shortId(plot.ground())
 			+ " above_client=" + blockagent.game.world.RuleGuard.shortId(plot.above())
 			+ " above_server=" + (echo == null ? "none" : echo.state() == null ? echo.outcome() : blockagent.game.world.RuleGuard.shortId(echo.state()))
@@ -723,8 +749,8 @@ public final class FarmTask extends Task {
 	 * <li>上方那格沒有預測，回送到了就套用；點擊格要等 ack 由 {@code BlockStatePredictionHandler.endPredictionsUpTo} 呼叫
 	 *     {@code syncBlockState} 才換成伺服器的狀態。ack 可能比回送晚一個以上的客戶端 tick 才處理，不能只看上方那格。</li>
 	 * </ul>
-	 * 所以鋤頭那一下用 {@link UseBlock#serverConfirmed} 等點擊格結算出來的狀態：被拒絕時是泥土，這一格以 {@code untillable} 略過，
-	 * 不再鋤、不播種。上方那格的回送也等：照客戶端的預測搶先播種，鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
+	 * 所以鋤頭那一下用 {@link UseBlock#serverConfirmed} 等點擊格結算出來的狀態：伺服器回泥土時重鋤一次({@link #retillOnce})，
+	 * 仍是泥土就以 {@code untillable} 略過、不播種。上方那格的回送也等：照客戶端的預測搶先播種，鋤地那次回送的舊空氣會在種子確認前抵達，讓帳本把種子的待確認放置作廢。
 	 */
 	static Step tillConfirmed(Step use, CompletableFuture<OwnershipTracker.Confirmation> echo) {
 		Step swing = Steps.mapFailure(use, o -> {
