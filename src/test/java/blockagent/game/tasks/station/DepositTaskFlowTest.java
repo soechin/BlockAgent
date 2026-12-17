@@ -93,8 +93,8 @@ class DepositTaskFlowTest {
 			+ "per_chest=\"4,64,0 other cobblestone:40 free=26; 4,64,3 other wheat:12 free=26\" "), done.text());
 		// 先各開一次看內容，再各開一次放東西，放完等伺服器沒有改回去才關；鵝卵石併進已經有鵝卵石的那一箱
 		assertEquals(List.of("t1 use air on 4, 64, 0 west", "t7 close", "t8 use air on 4, 64, 3 west", "t14 close",
-			"t15 use air on 4, 64, 0 west", "t21 click slot 27 button 0 PICKUP", "t21 click slot 0 button 0 PICKUP", "t27 close",
-			"t28 use air on 4, 64, 3 west", "t34 click slot 28 button 0 PICKUP", "t34 click slot 0 button 0 PICKUP", "t40 close"), s.c.sent);
+			"t15 use air on 4, 64, 0 west", "t21 click slot 27 button 0 PICKUP", "t21 click slot 0 button 0 PICKUP", "t32 close",
+			"t33 use air on 4, 64, 3 west", "t39 click slot 28 button 0 PICKUP", "t39 click slot 0 button 0 PICKUP", "t50 close"), s.c.sent);
 		assertEquals(50, Store.count(s.stones, Items.COBBLESTONE));
 		assertEquals(12, Store.count(s.empty, Items.WHEAT));
 		assertEquals(0, s.c.count(Items.COBBLESTONE) + s.c.count(Items.WHEAT));

@@ -59,7 +59,7 @@ class SmeltTaskFlowTest {
 		assertTrue(done.text().startsWith("task=smelt input=raw_iron placed=raw_iron:8 fuel=coal:1 ready_in=80s furnaces=1 "), done.text());
 		// 一次右鍵開爐，原料整疊放進原料格，煤炭用右鍵一次放一塊，等伺服器處理完一個來回(Confirm.CLICK_ROUND_TRIP)再關爐
 		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t7 click slot 30 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP",
-			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 1 PICKUP", "t7 click slot 31 button 0 PICKUP", "t13 close"), k.c.sent);
+			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 1 PICKUP", "t7 click slot 31 button 0 PICKUP", "t18 close"), k.c.sent);
 		// 爐子不會自己燒(原版放進去那一刻就把煤點著、燃料格變空)：爐裡剩多少不驗，背包留下兩塊
 		assertEquals(8, k.furnace.slots().getItem(0).getCount());
 		assertEquals(2, k.c.count(Items.COAL));
@@ -86,7 +86,7 @@ class SmeltTaskFlowTest {
 		assertTrue(done.text().startsWith("task=smelt action=take pos=3,64,0 furnace=furnace took=iron_ingot:6 in=raw_iron:2 fuel=coal out=none lit=false xp=4 "),
 			done.text());
 		// 空手右鍵開爐，Shift 點產物格收進背包，等一個來回再關爐；還在燒的原料與燃料留著
-		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 2 button 0 QUICK_MOVE", "t13 close"), k.c.sent);
+		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 2 button 0 QUICK_MOVE", "t18 close"), k.c.sent);
 		assertEquals(6, k.c.count(Items.IRON_INGOT));
 		assertEquals(2, k.furnace.slots().getItem(0).getCount());
 		assertTrue(k.furnace.slots().getItem(2).isEmpty());
@@ -202,7 +202,7 @@ class SmeltTaskFlowTest {
 			done.text());
 		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t21 use raw_iron on 3, 64, 0 west", "t41 use raw_iron on 3, 64, 0 west",
 			"t62 use raw_iron on 3, 64, 2 west", "t68 click slot 30 button 0 PICKUP", "t68 click slot 0 button 0 PICKUP", "t68 click slot 31 button 0 PICKUP",
-			"t68 click slot 1 button 1 PICKUP", "t68 click slot 31 button 0 PICKUP", "t74 close"), k.c.sent);
+			"t68 click slot 1 button 1 PICKUP", "t68 click slot 31 button 0 PICKUP", "t79 close"), k.c.sent);
 	}
 
 	@Test
@@ -236,9 +236,9 @@ class SmeltTaskFlowTest {
 		// 先 Shift 把木板收回背包，等一個來回確認收走了，再照常放原料與一塊煤
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains(" per_furnace=\"3,64,0 furnace own raw_iron:8 coal:1 ready_in=80s\" "), done.text());
-		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t7 click slot 1 button 0 QUICK_MOVE", "t13 click slot 30 button 0 PICKUP",
-			"t13 click slot 0 button 0 PICKUP", "t13 click slot 31 button 0 PICKUP", "t13 click slot 1 button 1 PICKUP", "t13 click slot 31 button 0 PICKUP",
-			"t19 close"), k.c.sent);
+		assertEquals(List.of("t1 use raw_iron on 3, 64, 0 west", "t7 click slot 1 button 0 QUICK_MOVE", "t18 click slot 30 button 0 PICKUP",
+			"t18 click slot 0 button 0 PICKUP", "t18 click slot 31 button 0 PICKUP", "t18 click slot 1 button 1 PICKUP", "t18 click slot 31 button 0 PICKUP",
+			"t29 close"), k.c.sent);
 		assertEquals(2, k.c.count(Items.OAK_PLANKS));
 		assertTrue(k.furnace.slots().getItem(1).is(Items.COAL));
 	}
@@ -258,7 +258,7 @@ class SmeltTaskFlowTest {
 		assertTrue(done.text().startsWith("task=smelt input=raw_iron placed=raw_iron:8 fuel=coal:1 "), done.text());
 		assertEquals(List.of("t0 click slot 37 button 40 SWAP", "t1 use coal on 3, 64, 0 west", "t7 click slot 31 button 0 PICKUP",
 			"t7 click slot 0 button 0 PICKUP", "t7 click slot 30 button 0 PICKUP", "t7 click slot 1 button 1 PICKUP", "t7 click slot 30 button 0 PICKUP",
-			"t13 close"), k.c.sent);
+			"t18 close"), k.c.sent);
 		assertTrue(k.c.player.getOffhandItem().isEmpty());
 		assertEquals(8, k.furnace.slots().getItem(0).getCount());
 	}
@@ -300,7 +300,7 @@ class SmeltTaskFlowTest {
 		assertTrue(done.text().contains(" furnaces=1 per_furnace=\"3,64,0 furnace other raw_iron:8 coal:1 ready_in=80s\" skipped=\"20,64,0 unreachable\" "),
 			done.text());
 		assertEquals(List.of("t3 use raw_iron on 3, 64, 0 west", "t9 click slot 30 button 0 PICKUP", "t9 click slot 0 button 0 PICKUP",
-			"t9 click slot 31 button 0 PICKUP", "t9 click slot 1 button 1 PICKUP", "t9 click slot 31 button 0 PICKUP", "t15 close"), k.c.sent);
+			"t9 click slot 31 button 0 PICKUP", "t9 click slot 1 button 1 PICKUP", "t9 click slot 31 button 0 PICKUP", "t20 close"), k.c.sent);
 	}
 
 	/** 石地上一座熔爐，玩家站在西邊三格。 */

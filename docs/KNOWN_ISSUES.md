@@ -182,14 +182,14 @@
 送出後以伺服器實際結果為準，不照客戶端預測回報(第二階段)。
 
 - [ ] **R150. 確認期限照伺服器延遲預算統一**
-  - [SPEC.md §4](SPEC.md) 訂了延遲預算 10 tick，`Confirm` 現在各列假設的延遲不一致：容器點擊後結算 6 tick(`CLICK_ROUND_TRIP`)、合成結果格 5 tick(`RESULT_SLOT`，見 R138)，其他多半 20 或 40 tick。
+  - [SPEC.md §4](SPEC.md) 訂了延遲預算 10 tick，`Confirm` 現在各列假設的延遲不一致：合成結果格 5 tick(`RESULT_SLOT`，見 R138)，其他多半 20 或 40 tick。
   - 在 `Confirm` 定一個延遲預算的常數，照下面的分類改：伺服器接受時不回應的那一類改成「預算 + 1 tick」；機制要時間的寫成「機制時間 + 預算」；有確認訊號的不必縮短，註解寫明屬於哪一類。R138 的期限一併處理。
   - 離線案例用 `serverDelay` 掃 0、1、3、6、10 tick(結果要對)與 11、12、20 tick、永不回應(逾時或未確認，不誤報成功、不重做)。
   - 在有延遲的伺服器上量容器點擊被整包重送要幾個 tick，校驗替身的假設與 10 tick 這個值，結果寫回 SPEC 與註解(原 R126)。
   - **各列的分類**(延遲預算 10 tick，容器點擊類的期限是預算 + 1 = 11 tick)：
     - 有確認訊號：`BLOCK_PLACED`(102)、`BLOCK_USED`(100)、`COMMAND_CHANGE`(100)、`MOUNTED`(100)、`MENU_OPENED`(20)、`SERVER_RESULT`(25)、`TEXT_SAVED`(40)、`SLEEP_STARTED`(40)、`PORTAL_LIT`(40)、`EYE_THROWN`(20)、`BOBBER_CAST`(20)、`BOBBER_REELED`(20)、`GOLD_TAKEN`(20；javap 26.3 `Piglin.mobInteract` 在客戶端不扣金錠，背包少一個也是伺服器同步的)、`LOVE_HEARTS`(20)、`LEASHED`(20)、`LEASH_MOVED`(40)。期限都不短於預算，只缺註解寫明類別。
     - 有確認訊號但對不上：`MENU_CONTENT`(40)到期後照畫面上現有的內容做(`OpenMenu.open` 的 `Wait` 沒有 `orFail`)，不是回報未確認；`RESULT_SLOT`(5)短於預算(R138)；`BUCKET_FILLED`(100)等的條件是背包多一個水桶，但 javap 26.3 `BucketItem.use` 在客戶端也呼叫 `pickupBlock` 與 `ItemUtils.createFilledResult`，那是預測(`FarmTaskFlowTest.aFillTheServerRefusesLeavesOnlyAPredictedBucketAndThePourFailsToo` 已經看得到)。
-    - 容器點擊：`CLICK_ROUND_TRIP`(6)短於 11；`MENU_QUIET`(20)與 `QUICK_MOVE`(40)長於 11(不會算錯，只是多等)；`DOOR_CLOSED`(12)與 `ITEM_PICKED_UP`(12)的註解已寫明「預算 10 + 伺服器 1 + 客戶端 1」，但數值是直接寫的，沒有從預算常數算；`RESULT_TAKEN`(12)等的是客戶端預測的結果格變空，點下去當下就成立，實際只等 1 tick(R157)。`MenuSettle.QUIET_TICKS`(2)也不是一個來回。
+    - 容器點擊：`CLICK_ROUND_TRIP` 已照預算 + 1 改成 11，但數值是直接寫的，沒有從預算常數算；`MENU_QUIET`(20)與 `QUICK_MOVE`(40)長於 11(不會算錯，只是多等)；`DOOR_CLOSED`(12)與 `ITEM_PICKED_UP`(12)的註解已寫明「預算 10 + 伺服器 1 + 客戶端 1」，但數值是直接寫的，沒有從預算常數算；`RESULT_TAKEN`(12)等的是客戶端預測的結果格變空，點下去當下就成立，實際只等 1 tick(R157)。`MenuSettle.QUIET_TICKS`(2)也不是一個來回。
     - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BreakTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R155、R156 還沒有)。
     - 不屬於三類、以客戶端接受或預測為準：`ENTITY_ACCEPTED`(1，R136、R159)、`PEARL_THROWN`(1，客戶端丟出當下就開始冷卻；`GatewayTask` 之後等真的被傳送走才算成，沒有誤報)。要歸到上面某一類或寫明為什麼例外。
   - **`Confirm` 以外的期限**(`Confirm` 說全專案的確認期限都列在那裡，這些沒有)：`OwnershipLedger.CONFIRM_TICKS`(100，`BLOCK_PLACED`、`BLOCK_USED` 跟著它)、`ClearAreaTask.CONFIRM_TICKS`(100)、`AttackConfirm.ATTACK_CONFIRM_TICKS`(10，只寫行動記錄，等於預算但沒加 1 tick)。讀伺服器結果前的最短等待短於 11 tick：`GrindstoneTask.RESULT_MIN_TICKS`(2)、`AnvilTask`、`SmithingTask`、`StonecutTask`、`TradeTask` 的 `RESULT_MIN_TICKS`(3)、`TradeTask.TAKE_GAP_TICKS`(3)、`EnchantTask.OFFERS_MIN_TICKS`(2)、`CraftTask.TAKE_MIN_TICKS`(3)、`EatTask.EFFECT_SYNC_TICKS`(2，吃完只等 2 tick 就讀狀態效果)、`CrystalTask.SETTLE_TICKS`(5，讀扣了多少血)。砂輪與鐵砧的產物在客戶端就算得出來，最短等待一過就取產物，這時伺服器可能還沒處理放料。`Task` 最後一步做完只晚 1 tick 就回報並關畫面，不是一個來回(R157 的共同原因)。`PenGate.CONFIRM_TICKS`(20)是開門確認之後再點一次前的間隔、`ShootTask.IMPACT_SYNC_TICKS`(3)是等兩個伺服器封包的先後，都不是確認期限。

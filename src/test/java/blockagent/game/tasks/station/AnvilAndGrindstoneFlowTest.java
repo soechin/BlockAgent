@@ -33,6 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AnvilAndGrindstoneFlowTest {
 	private static final BlockPos ANVIL = new BlockPos(3, 64, 0);
 	private static final BlockPos GRINDSTONE = new BlockPos(3, 64, 2);
+	/** 取產物那一下在路上的 tick 數：在延遲預算(SPEC §4，10 tick)以內，任務要等得到伺服器的結果。 */
+	private static final int SLOW_TAKE_TICKS = 8;
 
 	@BeforeAll
 	static void boot() {
@@ -57,7 +59,7 @@ class AnvilAndGrindstoneFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=anvil action=apply pos=3,64,0 result=\"iron_sword[dur=250/250;name=\\\"Edge\\\"]\" cost=5 level=0 "), done.text());
 		assertEquals(List.of("t1 use air on 3, 64, 0 west", "t7 click slot 30 button 0 PICKUP", "t7 click slot 0 button 0 PICKUP",
-			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP", "t10 click slot 2 button 0 QUICK_MOVE", "t17 close"), s.c.sent);
+			"t7 click slot 31 button 0 PICKUP", "t7 click slot 1 button 0 PICKUP", "t10 click slot 2 button 0 QUICK_MOVE", "t22 close"), s.c.sent);
 		assertEquals(0, s.c.count(Items.IRON_INGOT));
 		assertEquals(0, s.c.player.experienceLevel);
 	}
@@ -168,6 +170,47 @@ class AnvilAndGrindstoneFlowTest {
 		s.h.ticks(s.c.serverDelay);
 
 		assertEquals(2, s.c.serverCount(Items.IRON_SWORD));
+	}
+
+	/**
+	 * 取產物的那一下在路上走 8 tick(延遲預算 10 tick 以內)：受損的鐵砧在伺服器取產物時碎掉，要等到伺服器處理完才看鐵砧，
+	 * 回報 {@code anvil_broken=true}。
+	 */
+	@Test
+	void aChippedAnvilThatBreaksOnASlowTakeIsReportedBroken() {
+		Shop s = new Shop();
+		s.c.block(ANVIL, Blocks.DAMAGED_ANVIL.defaultBlockState().setValue(AnvilBlock.FACING, Direction.NORTH));
+		s.c.seed(15 * 1_000_003L);
+		s.c.give(0, worn(Items.IRON_SWORD, 200));
+		s.c.give(1, Items.IRON_INGOT, 4);
+		s.c.player.experienceLevel = 5;
+		// 前四下是放料，之後的點擊(取產物)慢 8 tick 才到伺服器
+		s.c.eachTick(() -> s.c.serverDelay = s.c.sent.size() >= 5 ? SLOW_TAKE_TICKS : 3);
+
+		Event done = s.run(new AnvilTask(s.h.kit, AnvilTask.Mode.APPLY, ANVIL, Items.IRON_SWORD, null, Items.IRON_INGOT, null, "Edge", null));
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" anvil_broken=true"), done.text());
+		assertTrue(s.c.serverBlock(ANVIL).isAir());
+	}
+
+	/** 伺服器不接受取產物、更正慢 8 tick 才到：不回報修好，伺服器的鐵錠與磨損的劍都還在。 */
+	@Test
+	void aSlowTakeTheServerBouncesIsNotReportedDone() {
+		Shop s = new Shop();
+		s.c.give(0, worn(Items.IRON_SWORD, 200));
+		s.c.give(1, Items.IRON_INGOT, 4);
+		s.c.player.experienceLevel = 5;
+		s.c.eachTick(() -> {
+			s.c.bounceClicks = s.c.sent.size() >= 5;
+			s.c.serverDelay = s.c.sent.size() >= 5 ? SLOW_TAKE_TICKS : 3;
+		});
+
+		Event ended = s.run(new AnvilTask(s.h.kit, AnvilTask.Mode.APPLY, ANVIL, Items.IRON_SWORD, null, Items.IRON_INGOT, null, "Edge", null));
+
+		assertEquals("task_failed", ended.type(), ended.text());
+		assertEquals(4, s.c.serverCount(Items.IRON_INGOT));
+		assertEquals(1, s.c.serverCount(Items.IRON_SWORD));
 	}
 
 	private static final class Shop {
