@@ -26,7 +26,9 @@ import java.util.UUID;
  * 場地設定完的狀態。通過的情境留下的狀態在下一個情境開始前恢復到這裡(接著做的情境除外，見 {@code Arena.continues})：情境借用的代理人、玩家、實體與遊戲規則都還回去，
  * 下一個情境不會收到上一個情境的任務結案、怪物或改過的規則。地形不還原，由各場地自己準備要用的地方。
  * 位置與維度也不還原，每個情境自己傳送到要開始的地方。
- * 任務或反射停不下來時不收拾其他部分：還在動的代理人會再改到世界，這個世界由場地淘汰。
+ * 停止指令不打斷安全反射：反射在跑時先移除情境期間生出來的實體(反射多半在對付其中的怪)，讓它自己結束
+ * (12-17 完整回歸看過情境結束時人重生在骷髏旁，自衛打了 5.5 秒，等滿期限淘汰世界)。
+ * 任務或反射還是停不下來時不收拾其他部分：還在動的代理人會再改到世界，這個世界由場地淘汰。
  */
 final class CaseState {
 	/** 收拾時等任務與反射停下的上限(設計取捨：停止是下一個 tick 的事，5 秒夠任何任務收尾、反射做完手上的動作；逾時淘汰世界)。 */
@@ -77,13 +79,18 @@ final class CaseState {
 
 	/**
 	 * 恢復到場地設定完的樣子；有收拾到東西時印一行 {@code [close]}，看得出是哪個情境留下了什麼。
-	 * 任務或反射在 settleTicks 內停不下來時什麼都不收拾，回傳停不下來的是什麼(要淘汰這個世界)；收拾完回傳 null。
+	 * 任務或反射在 settleTicks 內停不下來時只移除過情境期間生出來的實體(反射在跑時)，其他都不收拾，
+	 * 回傳停不下來的是什麼(要淘汰這個世界)；收拾完回傳 null。
 	 */
 	String restore(TestKit k, String tag, int settleTicks) {
 		List<String> left = new ArrayList<>();
 		if (k.agent().tasks.hasActiveTask() || k.agent().reflexes.active() != null) {
 			left.add("task_or_reflex");
 			k.ai.call(k.ctx, "stop");
+			if (k.agent().reflexes.active() != null) {
+				int removed = k.server.computeOnServer(this::removeNewEntities);
+				if (removed > 0) left.add("entities=" + removed);
+			}
 			if (!k.waitUntil(settleTicks, mc -> !k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null)) {
 				return stillRunning(k, tag, settleTicks);
 			}
@@ -136,6 +143,14 @@ final class CaseState {
 			left.add("weather");
 			s.getCommands().performPrefixedCommand(s.createCommandSourceStack().withSuppressedOutput(), "weather " + weather);
 		}
+		int removed = removeNewEntities(s);
+		if (removed > 0) left.add("entities=" + removed);
+		restorePlayer(k.me(s), left);
+		return left;
+	}
+
+	/** 移除場地設定完之後才出現的實體(玩家除外)，回傳移除了幾個。 */
+	private int removeNewEntities(MinecraftServer s) {
 		int removed = 0;
 		for (ServerLevel level : s.getAllLevels()) {
 			Set<UUID> kept = entities.getOrDefault(level.dimension(), Set.of());
@@ -144,9 +159,7 @@ final class CaseState {
 			for (Entity e : extra) e.discard();
 			removed += extra.size();
 		}
-		if (removed > 0) left.add("entities=" + removed);
-		restorePlayer(k.me(s), left);
-		return left;
+		return removed;
 	}
 
 	private void restorePlayer(ServerPlayer p, List<String> left) {
