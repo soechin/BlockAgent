@@ -33,7 +33,6 @@ import static blockagent.testkit.TestKit.summaries;
 import static blockagent.testkit.TestKit.summaryOf;
 import static blockagent.testkit.TestKit.waitFor;
 import static blockagent.testkit.TestKit.waitLog;
-import static blockagent.testkit.TestKit.watchFire;
 
 /**
  * 特定怪物機制與投射物反彈：苦力怕、豬布林、烈焰使者、地獄幽靈、旋風人、界伏蚌、衛道士、劫毀獸、嘎枝、鐵傀儡、蜘蛛、岩漿怪、深海守衛、喚魔者與反彈安全。
@@ -197,11 +196,38 @@ public class MobCombatGameTest implements FabricClientGameTest {
 	private void blazeNeverBurns(TestKit k) throws Exception {
 		int mark = gearUp(k, true);
 		k.cmd("execute as @p at @s run summon minecraft:blaze ~5 ~1 ~ {PersistenceRequired:1b}");
-		boolean[] r = watchFire(k, 20 * 45, () -> mobCount(k, EntityTypes.BLAZE) == 0);
+		String[] firstFire = {null};
+		boolean killed = waitFor(k, 20 * 45, () -> {
+			if (firstFire[0] == null && k.ctx.computeOnClient(mc -> mc.player.isOnFire())) firstFire[0] = fireCause(k);
+			return mobCount(k, EntityTypes.BLAZE) == 0;
+		});
 		String log = since(k, mark);
-		check(r[0] && alive(k), "應打死烈焰使者：" + log);
-		check(!r[1], "打烈焰使者整場不應著火：" + summaryOf(log, "blaze"));
+		check(killed && alive(k), "應打死烈焰使者：" + log);
+		check(firstFire[0] == null, "打烈焰使者整場不應著火：" + summaryOf(log, "blaze") + " 第一次著火時 " + firstFire[0]);
 		System.out.println("[ok] 打烈焰使者不著火 " + summaryOf(log, "blaze"));
+	}
+
+	/**
+	 * 第一次看到自己著火時兩邊的狀態，查火從哪來：伺服器的著火刻數與最近一次傷害的來源(火球打中)、
+	 * 身邊的火方塊(火球落地點的火)、客戶端的著火刻數(只有客戶端自己判定著火)、有沒有舉盾、和烈焰使者多遠。
+	 */
+	private static String fireCause(TestKit k) {
+		String client = k.ctx.computeOnClient(mc -> "client_fire_ticks=" + mc.player.getRemainingFireTicks() + " blocking=" + mc.player.isBlocking());
+		String server = k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			var lvl = s.overworld();
+			var src = p.getLastDamageSource();
+			List<String> fires = new java.util.ArrayList<>();
+			for (BlockPos b : BlockPos.betweenClosed(p.blockPosition().offset(-2, -1, -2), p.blockPosition().offset(2, 2, 2))) {
+				if (lvl.getBlockState(b).is(net.minecraft.tags.BlockTags.FIRE)) fires.add(b.toShortString());
+			}
+			double blaze = lvl.getEntities(EntityTypes.BLAZE, p.getBoundingBox().inflate(32), Entity::isAlive).stream()
+				.mapToDouble(p::distanceTo).min().orElse(-1);
+			return "server_fire_ticks=" + p.getRemainingFireTicks() + " last_damage=" + (src == null ? "none"
+				: src.getMsgId() + "/" + (src.getDirectEntity() == null ? "-" : src.getDirectEntity().getType().toShortString()))
+				+ " fire_blocks=" + fires + " blaze_dist=" + String.format(java.util.Locale.ROOT, "%.1f", blaze);
+		});
+		return client + " " + server;
 	}
 
 	/**

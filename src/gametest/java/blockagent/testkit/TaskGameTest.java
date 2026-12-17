@@ -1497,6 +1497,16 @@ public class TaskGameTest implements FabricClientGameTest {
 		System.out.println("[ok] 柵欄圍起來的田從柵欄門進出種田與收成");
 	}
 
+	/** 有牲畜跑出去或漏撿時，印出這一趟穿門、擠門口、門開關與動物離欄的行動紀錄(查 R84)。 */
+	private static void printPenLog(TestKit k, int mark, String text) {
+		if (!text.contains("escaped=") && !text.contains("drops_left=")) return;
+		for (String line : TestKit.since(k, mark).split("\n")) {
+			if (line.matches(".*\"action\":\"(pen_door|pen_shove|pen_gate_changed|animal_left_pen|gate_blocked)\".*")) {
+				System.out.println("[pen-log] " + line);
+			}
+		}
+	}
+
 	/**
 	 * livestock(action=shear)：5x5 圍欄中央的 3 隻羊，從門外斜對角開工：繞到門正前方開門進去、關門，剪完並撿起羊毛，
 	 * 出來後門關上，羊都還在裡面。簡化：柵欄與門不是自己放的(柵欄門照一般門使用)；附近沒有其他動物。
@@ -1514,6 +1524,7 @@ public class TaskGameTest implements FabricClientGameTest {
 		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "shear",
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		if (text.contains("task_failed")) System.out.println(TestKit.since(k, mark));
+		printPenLog(k, mark, text);
 		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
 		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
 		check(wool >= 3, "每隻羊至少掉 1 塊羊毛，應都撿到(現有 " + wool + ")：" + text);
@@ -1590,8 +1601,10 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:stone_pickaxe", 1);
 		k.ctx.runOnClient(mc -> k.agent().hands.hold(mc, st -> st.is(Items.WHEAT)));
 		k.ctx.waitTicks(10);
+		int mark = TestKit.mark(k);
 		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
+		printPenLog(k, mark, text);
 		check(text.contains("pairs=1"), "應成功繁殖 1 對：" + text);
 		check(text.contains("not_ready:"), "應略過冷卻中的牛：" + text);
 		check(!text.contains("escaped="), "不該有牛跑出去：" + text);
@@ -1675,7 +1688,9 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.give("minecraft:shears", 1);
 		k.ctx.waitTicks(10);
 		String cell = blockagent.game.Fmt.pos(c.offset(6, 0, 1));
+		int mark = TestKit.mark(k);
 		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "shear", "from", cell, "to", cell)), 150);
+		printPenLog(k, mark, text);
 		check(text.contains("sheared=2"), "應剪完 L 兩臂的 2 隻羊：" + text);
 		check(!text.contains("escaped="), "不該有羊跑掉：" + text);
 		java.util.function.Predicate<net.minecraft.world.entity.Entity> inL = e -> {

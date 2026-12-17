@@ -177,7 +177,16 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		k.agent().events.drainAll();
 		k.cmd("execute in minecraft:the_nether run tp @p 0.5 88 0.5");
 		check(k.waitUntil(160, mc -> mc.level != null && mc.level.dimension().equals(Level.NETHER)), "未抵達地獄");
-		check(k.waitUntil(100, mc -> mc.level.getBlockState(new BlockPos(0, 88, 1)).is(net.minecraft.tags.BlockTags.BEDS)), "客戶端沒載入地獄的床");
+		BlockPos bed = new BlockPos(0, 88, 1);
+		boolean seen = k.waitUntil(100, mc -> mc.level.getBlockState(bed).is(net.minecraft.tags.BlockTags.BEDS));
+		if (!seen) {
+			// 分辨是區塊還沒送到客戶端，還是送到了卻沒有床
+			String client = k.ctx.computeOnClient(mc -> "client_chunk_loaded=" + mc.level.isLoaded(bed) + " client_block=" + mc.level.getBlockState(bed)
+				+ " player=" + blockagent.game.Fmt.exact(mc.player.position()) + " on_ground=" + mc.player.onGround());
+			String server = k.server.computeOnServer(s -> "server_block=" + s.getLevel(Level.NETHER).getBlockState(bed)
+				+ " server_player=" + blockagent.game.Fmt.exact(k.me(s).position()));
+			check(false, "客戶端沒載入地獄的床：" + client + " " + server);
+		}
 		var sleep = k.ai.call(k.ctx, "sleep", args("x", 0, "y", 88, "z", 1));
 		k.expectError(sleep, "INVALID_ARGUMENT", "地獄的床不能使用");
 		check(sleep.reason().contains("safely"), "應為維度規則拒絕：" + sleep.text());
