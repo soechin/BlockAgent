@@ -297,12 +297,12 @@ class FarmTaskFlowTest {
 		assertEquals("task_done", done.type());
 		assertTrue(done.text().contains("planted=0/1"), done.text());
 		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
-		assertEquals(1, f.c.sent.size(), "被拒後不重送：" + f.c.sent);
+		assertEquals(List.of(SEEDS, SEEDS), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), "被拒後那格仍是空耕地，再播一次：" + f.c.sent);
 		assertTrue(f.c.clientBlock(CROP).isAir(), "ack 把預測的作物結算掉");
 		assertTrue(f.c.serverBlock(CROP).isAir());
 	}
 
-	/** 鋤地被接受、播種被伺服器拒絕(只擋播種的插件)：地面是耕地不補鋤，以 not_planted 略過、不重送。 */
+	/** 鋤地被接受、播種被伺服器拒絕(只擋播種的插件)：地面是耕地不補鋤，再播一次仍被拒絕，以 not_planted 略過。 */
 	@Test
 	void tilledButSowingRefusedIsReportedAsNotPlanted() {
 		Field f = new Field();
@@ -315,7 +315,7 @@ class FarmTaskFlowTest {
 		assertTrue(done.text().contains("planted=0/1"), done.text());
 		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
 		assertFalse(done.text().contains("untillable"), done.text());
-		assertEquals(List.of("t1" + HOE, "t4" + SEEDS), f.c.sent, "耕地沒退回泥土，不補鋤、不重播");
+		assertEquals(List.of(HOE, SEEDS, SEEDS), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), "耕地沒退回泥土，不補鋤、再播一次：" + f.c.sent);
 		assertTrue(f.c.serverBlock(CELL).is(Blocks.FARMLAND));
 		assertTrue(f.c.serverBlock(CROP).isAir());
 	}
@@ -481,7 +481,7 @@ class FarmTaskFlowTest {
 
 		assertTrue(done.text().contains("planted=0/1"), done.text());
 		assertTrue(done.text().contains("not_planted=2,63,0"), done.text());
-		assertEquals(List.of("t1" + SEEDS), f.c.sent, "接回先前那一下等結果，不再點一次");
+		assertEquals(List.of(SEEDS, SEEDS), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), "接回先前那一下等結果、不馬上再點；被拒後仍是空耕地再播一次：" + f.c.sent);
 	}
 
 	@Test
@@ -523,7 +523,7 @@ class FarmTaskFlowTest {
 		Event done = f.finish(200);
 
 		assertTrue(done.text().contains("planted=0/1"), done.text());
-		assertEquals(List.of("t1" + SEEDS, "t22" + SEEDS), f.c.sent);
+		assertEquals(List.of(SEEDS, SEEDS, SEEDS), f.c.sent.stream().map(op -> op.substring(op.indexOf(' '))).toList(), "交還後重播，被拒後仍是空耕地再播一次：" + f.c.sent);
 	}
 
 	/** 被接管期間別人在這一格種了同一種作物：不算自己種下，以 others 回報；不出手、作物不記成自己的。 */

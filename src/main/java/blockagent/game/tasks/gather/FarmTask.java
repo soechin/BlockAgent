@@ -765,11 +765,18 @@ public final class FarmTask extends Task {
 		});
 	}
 
-	/** FarmlandBlock.randomTick：乾田在鋤完或收割到種下之間可能退回泥土。
-	 * 只在確實退回且上方空著時補鋤一次。逾時、被規矩拒絕或缺材料不重送。 */
+	/**
+	 * 播種，種子被伺服器拒絕且那格還能種時再試一次(最多一次)，兩種情況都在原版 26.3 看得到(javap)：
+	 * <ul>
+	 * <li>乾田在鋤完或收割到種下之間退回泥土({@code FarmlandBlock.randomTick})：先補鋤再播。開始時就是泥土也一樣先鋤。</li>
+	 * <li>耕地退回泥土時把站在上面的玩家往上推({@code Block.pushEntitiesUp} 走 {@code teleportRelative})，伺服器在客戶端確認傳送前
+	 *     不處理右鍵方塊({@code handleUseItemOn})，種子被跳過而那格仍是空耕地：照樣再播一次。</li>
+	 * </ul>
+	 * 逾時、被規矩拒絕或缺材料不重送。
+	 */
 	static Step seedFarmland(Kit kit, ClientLevel level, BlockPos cell, java.util.function.Supplier<Step> plant) {
-		return seedFarmland(() -> Crops.plot(level, cell).bareDirt(),
-			Steps.defer(() -> till(kit, level, cell)), plant, o -> logRejectedSeed(kit, level, cell, o));
+		return seedFarmland(() -> Crops.plot(level, cell).bareDirt(), () -> Crops.plot(level, cell).emptyFarmland(),
+			() -> till(kit, level, cell), plant, o -> logRejectedSeed(kit, level, cell, o));
 	}
 
 	/** 種子被伺服器拒絕時，記下那一刻客戶端看到的耕地與上方(查是不是乾田退回泥土、或上方被什麼佔了)。 */
@@ -779,18 +786,20 @@ public final class FarmTask extends Task {
 			+ " ground=" + blockagent.game.world.RuleGuard.shortId(plot.ground()) + " above=" + blockagent.game.world.RuleGuard.shortId(plot.above()) + " reason=" + o.reason());
 	}
 
-	static Step seedFarmland(java.util.function.BooleanSupplier bareDirt, Step hoe, java.util.function.Supplier<Step> plant,
-		java.util.function.Consumer<Outcome> rejected) {
-		Step restore = Steps.seq(hoe, Steps.defer(plant));
-		if (bareDirt.getAsBoolean()) return restore;
-		boolean[] dried = {false};
-		Step first = Steps.mapFailure(plant.get(), o -> {
-			if (o.kind() == Outcome.Kind.REJECTED) rejected.accept(o);
-			if (o.kind() != Outcome.Kind.REJECTED || !bareDirt.getAsBoolean()) return o;
-			dried[0] = true;
+	static Step seedFarmland(java.util.function.BooleanSupplier bareDirt, java.util.function.BooleanSupplier emptyFarmland,
+		java.util.function.Supplier<Step> hoe, java.util.function.Supplier<Step> plant, java.util.function.Consumer<Outcome> rejected) {
+		java.util.function.Supplier<Step> attempt = () -> Steps.mapFailure(
+			bareDirt.getAsBoolean() ? Steps.seq(hoe.get(), Steps.defer(plant)) : plant.get(), o -> {
+				if (o.kind() == Outcome.Kind.REJECTED) rejected.accept(o);
+				return o;
+			});
+		boolean[] again = {false};
+		Step first = Steps.mapFailure(attempt.get(), o -> {
+			if (o.kind() != Outcome.Kind.REJECTED || !(bareDirt.getAsBoolean() || emptyFarmland.getAsBoolean())) return o;
+			again[0] = true;
 			return Outcome.OK;
 		});
-		return Steps.seq(first, Steps.defer(() -> dried[0] ? restore : null));
+		return Steps.seq(first, Steps.defer(() -> again[0] ? attempt.get() : null));
 	}
 
 	/** 播種並等伺服器回報作物；被打斷前種下的不重種。 */

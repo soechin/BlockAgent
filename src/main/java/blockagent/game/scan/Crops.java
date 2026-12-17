@@ -157,6 +157,10 @@ public final class Crops {
 		public boolean bareDirt() {
 			return is(ground, "dirt") && above.isAir();
 		}
+
+		public boolean emptyFarmland() {
+			return farmland(ground) && above.isAir();
+		}
 	}
 
 	public static Plot plot(Level level, BlockPos cell) {

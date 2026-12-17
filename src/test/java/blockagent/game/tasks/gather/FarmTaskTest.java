@@ -12,20 +12,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FarmTaskTest {
 	@Test
-	void onlyRetryARejectedSeedOnBareDirtAndOnlyOnce() {
+	void retryARejectedSeedOnceWhenTheCellIsStillPlantable() {
 		var rejected = Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "server shows air");
 		for (var result : java.util.List.of(rejected, Outcome.refused(ErrorCode.INVALID_ARGUMENT, "protected"),
 			Outcome.timeout(ErrorCode.TIMEOUT, "no reply"), Outcome.unmet(ErrorCode.MISSING_MATERIALS, "no seed"))) {
-			for (boolean dry : new boolean[]{false, true}) {
+			// 退回泥土(先補鋤)、仍是空耕地(直接再播)、都不是(不重送)
+			for (String after : new String[]{"dirt", "farmland", "taken"}) {
 				var actions = new StringBuilder();
-				var sow = FarmTask.seedFarmland(() -> dry && !actions.isEmpty(), Steps.run(_ -> actions.append("hoe ")), () -> _ -> {
-					actions.append("seed ");
-					return result;
-				}, _ -> actions.append("logged "));
+				var sow = FarmTask.seedFarmland(() -> after.equals("dirt") && !actions.isEmpty(), () -> after.equals("farmland") && !actions.isEmpty(),
+					() -> Steps.run(_ -> actions.append("hoe ")), () -> _ -> {
+						actions.append("seed ");
+						return result;
+					}, _ -> actions.append("logged "));
 				org.junit.jupiter.api.Assertions.assertEquals(result, sow.tick(null));
-				org.junit.jupiter.api.Assertions.assertEquals(result != rejected ? "seed " : dry ? "seed logged hoe seed " : "seed logged ", actions.toString());
+				String expected = result != rejected ? "seed " : switch (after) {
+					case "dirt" -> "seed logged hoe seed logged ";
+					case "farmland" -> "seed logged seed logged ";
+					default -> "seed logged ";
+				};
+				org.junit.jupiter.api.Assertions.assertEquals(expected, actions.toString(), result + " " + after);
 			}
 		}
+	}
+
+	@Test
+	void bareDirtAtTheStartIsTilledFirstAndAStillPlantableCellGetsOneMoreSeed() {
+		var rejected = Outcome.rejected(ErrorCode.INVALID_ARGUMENT, "server shows air");
+		var actions = new StringBuilder();
+		boolean[] tilled = {false};
+		var sow = FarmTask.seedFarmland(() -> !tilled[0], () -> tilled[0], () -> Steps.run(_ -> {
+			actions.append("hoe ");
+			tilled[0] = true;
+		}), () -> _ -> {
+			actions.append("seed ");
+			return rejected;
+		}, _ -> actions.append("logged "));
+		org.junit.jupiter.api.Assertions.assertEquals(rejected, sow.tick(null));
+		org.junit.jupiter.api.Assertions.assertEquals("hoe seed logged seed logged ", actions.toString());
 	}
 
 	@Test
