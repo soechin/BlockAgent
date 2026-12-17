@@ -145,11 +145,11 @@
 ## 已知缺陷
 
 - [ ] **R84. 牲畜趁進出欄時溜出門**
-  - `PenDoor` 關門後比對開工時在欄內的動物，將逃出的帶回。涵蓋進門時牛往外走、出門時羊貼在柵欄角落兩種情況。
-  - 門口的動物也會讓人出不了欄：門內那格有不讓開的羊時，人被牠頂到門旁的柵欄上，往前擠滿 `PenDoor.DOORWAY_MAX_TICKS` 後以 `PATH_BLOCKED`、`phase=exit` 結案(離線重現 `LivestockTaskFlowTest.aSheepThatWillNotLeaveTheInnerDoorwayCellIsLoggedAsTouching`，劇本每 tick 把羊放回門內那格；原版的羊會被人推開，真遊戲裡多常這樣沒有量過)。`livestock_shear_5x5` 曾在 10 倍速下以同樣的結案失敗，原因當時沒有記錄。再發時看行動記錄的 `gate_blocked`：羊不在門格裡，`animals_in_gate` 是 0，要看 `animals_touching`。
+  - 底層盡量避免逃出，不自己去找回：逃出的動物在結案時回報 `escaped_animals`(種類與位置)並提示用 `herd` 帶回，由 AI 決定要不要追。開門前人先貼上門板、對正門的中線(`PenDoor.snugUp`)，開門那一刻人堵在門口。開門前等門口的動物走開沒有用：等門口 2 格內動物的做法 12-12 各跑 160 次比較過；只等通道上的(門格與門內那格)在 12-17 的 387 次裡 69 次等滿 5 秒，唯一的逃出就是等滿後開門，兩者都已拿掉。靜止貼在門板內側的牛不會被走進來的人推出去(`livestock_enter_cow_in_lane`，牛自己走不動，50 次沒有離欄；原版推擠照兩邊中心的連線，人在牠後面時牠被往欄內推)，那次是牛自己往外走。門開著的那幾 tick 動物自己走出去底層擋不住，遊戲測試把「有逃出而且回報了數量、位置與提示」算成正確結果(`TaskGameTest.checkEscapes`)。
+  - 門口的動物也會讓人出不了欄：出欄時人先擠到門內那格的羊和門板之間再開門(離線 `LivestockTaskFlowTest.aSheepSittingInTheInnerDoorwayCellIsPassedInFrontOfAndStaysInside`)。`livestock_breed_5x5` 曾以 `PATH_BLOCKED` `cannot walk back to the gate`、`phase=exit` 結案，當時沒有記錄；再發時看 `gate_blocked`(人在不在欄內、在不在門格、門開著沒有、門口與貼著人的動物)。
   - `herd_resumes_after_takeover` 曾回報帶進 2 隻，隨後伺服器查到羊不在欄內；情境失敗時會印出當次行動記錄。
   - `herd_resumes_after_takeover` 只在任務沒做完或羊不在欄內時印行動記錄；`brought` 數量不對、柵欄門沒關、人沒出欄而失敗時不會印。統一的做法見 R145。
-  - **驗收**　進出欄都能找回逃出的動物，`livestock_cull_keeps_breeders` 連續 25 次通過。
+  - **驗收**　逃出時結案一定回報種類與位置；改進門方式後逃出率不高於現在，也不為了找回而反覆開門。
 
 - [ ] **R102. 挖掘被伺服器退回後遺失所有權**
   - `MultiPlayerGameModeMixin.blockagent$destroyReturn` 與 `OwnershipTracker.onSelfBroke` 在本機預測成功時就移除所有權。改成等伺服器確認，或在原方塊退回時還原。
@@ -190,6 +190,7 @@
 
 - [ ] **R133. 拴繩帶進圍欄的羊，在玩家出門時被推出門外**
   - 離線重現(`HerdTaskFlowTest` 的 5 格深圍欄、拴繩帶兩隻羊)：第二隻羊跟在第一隻後面，停在門內約 1 格處就解開；玩家從門走出去時碰到牠，原版的推擠把牠推出門外，任務又去牽牠，來回到 `max_rounds` 只帶進一隻。`fetchesASheepAgainAfterItsLeashSnaps` 也因此多牽一次。原版的羊解開後會亂走，可能更常停在門邊。
+  - 這個重現靠的是流程測試擺錯方向的門(預設朝北，門板和南北向的柵欄垂直，人在門格外緣就被擋住)；門改成朝西後，改動前的出門方式也只牽三次。現在出門前先貼上門板、擠到門內動物前面才開門，遊戲裡還沒驗過。
   - 決定怎麼避免：帶到圍欄深處再解開、出門前等門口沒有動物，或出門後馬上關門前先確認。誘餌引誘時有沒有同樣的情況一起看。
   - **驗收**　5 格深圍欄拴繩帶兩隻羊都留在裡面，`fetchesASheepAgainAfterItsLeashSnaps` 回到牽三次。
 
