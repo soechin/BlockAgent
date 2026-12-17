@@ -377,7 +377,9 @@ public final class SearchDump {
 			o.get("maxFall").getAsInt(),
 			o.get("cheapScaffold").getAsBoolean(),
 			o.get("portals").getAsBoolean(),
-			o.get("approach").getAsBoolean());
+			o.get("approach").getAsBoolean(),
+			// 關不關門只影響執行器，搜尋用不到，傾印不記
+			PathRules.FREE.closesDoors());
 	}
 
 	private static Map<String, Object> encodeConfig(SearchConfig c) {

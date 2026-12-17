@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -631,6 +632,45 @@ public final class NavWindow implements NavGrid {
 				: !DoorwayPolicy.doorBlocksEntry(facing, rightHinge, open, moveDir);
 		}
 		return true;
+	}
+
+	/** 這一格現在的方塊(記下導航點開的是哪一扇門)。 */
+	static Block blockAt(Level level, BlockPos pos) {
+		return level.getBlockState(pos).getBlock();
+	}
+
+	/** 這一格還是 {@code block} 這種門或柵欄門，而且開著。 */
+	static boolean doorOpen(Level level, BlockPos pos, Block block) {
+		return doorOpen(level.getBlockState(pos), block);
+	}
+
+	static boolean doorOpen(BlockState state, Block block) {
+		if (!state.is(block)) return false;
+		if (state.getBlock() instanceof FenceGateBlock) return state.getValue(FenceGateBlock.OPEN);
+		if (state.getBlock() instanceof DoorBlock) return state.getValue(DoorBlock.OPEN);
+		return false;
+	}
+
+	/** 把 {@code pos} 的門或柵欄門關上的話，門板(關著時的碰撞箱；門是上下兩格)會不會碰到 {@code body}。 */
+	static boolean shutDoorHits(Level level, BlockPos pos, AABB body) {
+		BlockState state = level.getBlockState(pos);
+		BlockState shut;
+		int halves;
+		if (state.getBlock() instanceof FenceGateBlock) {
+			shut = state.setValue(FenceGateBlock.OPEN, false);
+			halves = 1;
+		} else if (state.getBlock() instanceof DoorBlock) {
+			shut = state.setValue(DoorBlock.OPEN, false);
+			halves = 2;
+		} else {
+			return false;
+		}
+		for (AABB part : shut.getCollisionShape(level, pos).toAabbs()) {
+			for (int i = 0; i < halves; i++) {
+				if (part.move(pos.above(i)).intersects(body)) return true;
+			}
+		}
+		return false;
 	}
 
 	/** 檢查路徑上未來某一步的關鍵方塊(落腳支撐、腳格、頭格)是否仍與規劃當時相容(偵測方塊更新重算)。 */

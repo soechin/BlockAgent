@@ -5,6 +5,7 @@ import blockagent.core.body.Claims;
 import blockagent.core.body.Preempted;
 import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
+import blockagent.core.nav.DoorClosing;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavGrid;
@@ -18,24 +19,36 @@ import blockagent.core.nav.SearchResult;
 import blockagent.core.nav.SegmentTracker;
 import blockagent.core.nav.WalkReach;
 import blockagent.core.result.Kv;
+import blockagent.core.result.Outcome;
 import blockagent.core.world.Hazards;
 import blockagent.game.ActionLog;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
+import blockagent.game.act.Confirm;
 import blockagent.game.act.Hands;
 import blockagent.game.act.Moves;
+import blockagent.game.act.UseBlock;
+import blockagent.game.scan.Reach;
+import blockagent.game.scan.Sense;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.phys.AABB;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -174,6 +187,18 @@ public final class OwnNav implements Nav {
 	private final SegmentTracker segments = new SegmentTracker();
 	private final Map<Long, Double> transientPenalties = new HashMap<>();
 	private StepDriver activeDriver;
+	/**
+	 * 這一趟自己從關著點開、還沒關回去的門(門的下半格或柵欄門)，穿過後照 {@link DoorClosing} 回頭關上。
+	 * 同一趟重算路線、換目標都留著；換一趟、停下或結案時清掉。
+	 */
+	private final List<OpenedDoor> openedDoors = new ArrayList<>();
+	/** 正在關的門與關門動作；不是 null 表示已經停下來點門，在等伺服器回報。 */
+	private UseBlock closing;
+	private OpenedDoor closingAt;
+
+	/** 記下的門：位置與點開時的方塊(換成別的方塊就不是同一扇)。 */
+	private record OpenedDoor(BlockPos pos, Block block) {
+	}
 
 	public OwnNav(Supplier<PathPolicy> policySource, BooleanSupplier userLookingSource, LongSupplier clock,
 				  Claims claims, Body body, Hands hands, RuleGuard guard, OwnershipTracker tracker,
@@ -219,6 +244,7 @@ public final class OwnNav implements Nav {
 		this.activeVersion = goalVersion;
 		this.taskOwned = taskOwned;
 		if (!sameHolder) {
+			forgetDoors();
 			this.currentTripId = ++tripSeq;
 			this.tripStartClock = clock.getAsLong();
 			this.tripReplanTotal = 0;
@@ -328,6 +354,7 @@ public final class OwnNav implements Nav {
 		searchWindow = null;
 		activeGoal = null;
 		pendingReplan = false;
+		forgetDoors();
 		if (hasRoute() && !canReroute()) {
 			// 半空中或墜落途中不能立刻中斷：保留當前一步直到落地才完全停下
 			pendingCancel = true;
@@ -465,6 +492,7 @@ public final class OwnNav implements Nav {
 		PathPolicy next = policySource == null ? null : policySource.get();
 		activePolicy = next;
 		if (next == null) {
+			forgetDoors();
 			if (busy()) {
 				Minecraft mc = Minecraft.getInstance();
 				clearRouteState(mc);
@@ -530,11 +558,19 @@ public final class OwnNav implements Nav {
 			return executeCurrentStep(mc);
 		}
 
-		// 檢查是否已經到達目標(若最後一步正往目標格心收斂或尚有未確認方塊改動，須等該步驅動收尾才結案)
+		// 停下來關門，等伺服器回報(有期限)；這段不推進搜尋與路線
+		if (closing != null) {
+			tickClosing(mc);
+			return false;
+		}
+
+		// 檢查是否已經到達目標(若最後一步正往目標格心收斂或尚有未確認方塊改動，須等該步驅動收尾才結案)。
+		// 剛穿過的門關得成就先關再結案，關不成就不關
 		if (atGoal(mc, activeGoal)
 			&& !hasUnconfirmedStepChange()
 			&& !isCenteringFinalGoal(mc)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
+			if (closeDueDoor(mc, true)) return false;
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return false;
 		}
@@ -544,6 +580,9 @@ public final class OwnNav implements Nav {
 			pendingReplan = false;
 			triggerReplan(mc, "deferred_replan");
 		}
+
+		// 剛穿過自己點開的門：停一下回頭關上
+		if (closeDueDoor(mc, false)) return false;
 
 		// 若尚無路線且未在搜尋，啟動新一輪搜尋
 		if (!hasRoute() && searchSession == null && activeGoal != null) {
@@ -942,6 +981,8 @@ public final class OwnNav implements Nav {
 		routeWindow = null;
 		stepIndex = 0;
 		if (activeGoal != null && atGoal(mc, activeGoal)) {
+			// 還記著剛點開的門：下一 tick 由 tick() 的到達判斷先看要不要關再結案
+			if (!openedDoors.isEmpty()) return;
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return;
 		}
@@ -1005,6 +1046,7 @@ public final class OwnNav implements Nav {
 	}
 
 	private void conclude(Minecraft mc, NavOutcome out, boolean failure) {
+		forgetDoors();
 		terminalOutcome = out;
 		clearRouteState(mc);
 		searchSession = null;
@@ -1175,7 +1217,130 @@ public final class OwnNav implements Nav {
 			public boolean isPlannedCell(BlockPos pos) {
 				return pos != null && plannedCell.test(pos);
 			}
+
+			@Override
+			public void openedDoor(BlockPos pos) {
+				rememberDoor(mc, pos);
+			}
 		};
+	}
+
+	// ---- 穿過自己點開的門後關上 ----
+
+	private void rememberDoor(Minecraft mc, BlockPos pos) {
+		if (mc == null || mc.level == null || pos == null) return;
+		for (OpenedDoor d : openedDoors) {
+			if (d.pos().equals(pos)) return;
+		}
+		openedDoors.add(new OpenedDoor(pos.immutable(), NavWindow.blockAt(mc.level, pos)));
+	}
+
+	private void forgetDoors() {
+		openedDoors.clear();
+		closing = null;
+		closingAt = null;
+	}
+
+	/**
+	 * 看記下的門有沒有該關的(判斷在 {@link DoorClosing})：該關就停下來回頭點門，這一 tick 就送出，回傳 true。
+	 * 還不能關的留著下一 tick 再看；{@code arriving} 時等不了，現在關不成就忘掉。
+	 */
+	private boolean closeDueDoor(Minecraft mc, boolean arriving) {
+		if (openedDoors.isEmpty()) return false;
+		PathPolicy pol = activePolicy;
+		boolean rulesClose = pol != null && pol.rules().closesDoors();
+		boolean leading = rulesClose && taskOwned && leadingAnimal(mc);
+		boolean steady = steadyForDoor(mc, arriving);
+		Iterator<OpenedDoor> it = openedDoors.iterator();
+		while (it.hasNext()) {
+			OpenedDoor d = it.next();
+			boolean open = NavWindow.doorOpen(mc.level, d.pos(), d.block());
+			boolean reach = Reach.canReach(mc.player, d.pos());
+			boolean self = NavWindow.shutDoorHits(mc.level, d.pos(), mc.player.getBoundingBox());
+			boolean reenters = !arriving && routeReenters(d);
+			DoorClosing.Decision decision = DoorClosing.decide(new DoorClosing.Facts(rulesClose, taskOwned, leading, open, reach,
+				self, othersInDoorway(mc, d), reenters, steady, arriving));
+			if (decision.verdict() == DoorClosing.Verdict.WAIT) continue;
+			it.remove();
+			if (decision.verdict() == DoorClosing.Verdict.DROP) {
+				logDoor(d, "kept_open", decision.why());
+				continue;
+			}
+			Block block = d.block();
+			closing = new UseBlock(guard, tracker, hands, d.pos(), st -> !NavWindow.doorOpen(st, block))
+				.serverConfirmed().confirmedWithin(Confirm.DOOR_CLOSED);
+			closingAt = d;
+			tickClosing(mc);
+			return true;
+		}
+		return false;
+	}
+
+	/** 停在原地(原版物理會煞住)，帶導航瞄準範圍回頭點門、等伺服器回報；有了結果(關上、被拒、逾時)就放掉，不重試。 */
+	private void tickClosing(Minecraft mc) {
+		body.standStill();
+		Outcome out;
+		boolean prevTurn = claims.isTaskTurn();
+		claims.taskTurn(taskOwned);
+		try {
+			out = Moves.asNavAim(activeHolder, activeVersion, () -> closing.tick(mc), null);
+		} catch (Preempted p) {
+			out = null;
+		} finally {
+			claims.taskTurn(prevTurn);
+		}
+		if (out != null && out.pending()) {
+			recordTick(mc, null, "door_close", "pending");
+			return;
+		}
+		String result = out == null ? "aborted" : out.ok() ? "closed" : out.kind().name().toLowerCase(Locale.ROOT);
+		logDoor(closingAt, result, out == null || out.ok() ? "" : out.reason());
+		closing = null;
+		closingAt = null;
+	}
+
+	/** 站在地上、手腳沒被反射拿著；還在走的路線要停在可以中斷、不用手的一步上(到了目的地就不看路線)。 */
+	private boolean steadyForDoor(Minecraft mc, boolean arriving) {
+		LocalPlayer p = mc.player;
+		if (!p.onGround()) return false;
+		if (!arriving && hasRoute() && (!canReroute() || !handsFree(1))) return false;
+		return !taskOwned || !Channel.overlap(Channel.ALL, claims.taken());
+	}
+
+	/** 牽著拴繩動物(原版拉超過 {@link Leashable#LEASH_TOO_FAR_DIST} 格繩子就斷，牽著的都在這個範圍內)。 */
+	private static boolean leadingAnimal(Minecraft mc) {
+		LocalPlayer p = mc.player;
+		AABB around = p.getBoundingBox().inflate(Leashable.LEASH_TOO_FAR_DIST);
+		return !Sense.now(mc).in(Entity.class, around,
+			e -> e instanceof Leashable l && l.isLeashed() && l.getLeashHolder() == p).isEmpty();
+	}
+
+	/** 門格(柵欄門高 {@link DoorClosing#GATE_HEIGHT}、門高 {@link DoorClosing#DOOR_HEIGHT})裡有別的玩家或生物。 */
+	private static boolean othersInDoorway(Minecraft mc, OpenedDoor d) {
+		double height = d.block() instanceof FenceGateBlock ? DoorClosing.GATE_HEIGHT : DoorClosing.DOOR_HEIGHT;
+		BlockPos at = d.pos();
+		AABB cell = new AABB(at.getX(), at.getY(), at.getZ(), at.getX() + 1, at.getY() + height, at.getZ() + 1);
+		LocalPlayer p = mc.player;
+		return !Sense.now(mc).in(LivingEntity.class, cell, e -> e != p && e.isAlive() && !e.isSpectator()).isEmpty();
+	}
+
+	/** 還沒走完的路線(含正在走的這一步)會進出這一格。 */
+	private boolean routeReenters(OpenedDoor d) {
+		BlockPos at = d.pos();
+		for (int i = stepIndex; i < route.size(); i++) {
+			PathStep s = route.get(i);
+			if (s.fromX() == at.getX() && s.fromY() == at.getY() && s.fromZ() == at.getZ()) return true;
+			if (s.toX() == at.getX() && s.toY() == at.getY() && s.toZ() == at.getZ()) return true;
+		}
+		return false;
+	}
+
+	private void logDoor(OpenedDoor d, String result, String why) {
+		if (log == null || d == null) return;
+		BlockPos at = d.pos();
+		Kv kv = Kv.of().put("trip", currentTripId).put("pos", at.getX() + "," + at.getY() + "," + at.getZ()).put("result", result);
+		if (!why.isEmpty()) kv.quoted("why", why);
+		log.log(ActionLog.Source.system, "nav_door", kv.toString());
 	}
 
 	private void recordTick(Minecraft mc, MoveKind kind, String action, String note) {

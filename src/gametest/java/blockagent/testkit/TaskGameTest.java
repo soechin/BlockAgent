@@ -140,6 +140,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("unstuck_trapped_in_water", this::unstuckTrappedInWater);
 			arena.test("goto_ladder_and_vine", this::gotoLadderAndVine);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
+			arena.test("goto_closes_gate_behind", this::gotoClosesGateBehind);
 			arena.test("goto_iron_door_switches", this::gotoIronDoorWithSwitches);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
@@ -3254,6 +3255,49 @@ public class TaskGameTest implements FabricClientGameTest {
 		walkThroughDoor(k, door, inside);
 		check(k.myPos().distManhattan(inside) <= 1, "已供電卻關著的門應改由手動開門通過：" + k.myPos());
 		System.out.println("[ok] 門口有壓力板時進出木門不搶按右鍵，單側/門內關門/已供電關門皆可通過");
+	}
+
+	/**
+	 * goto 穿過自己點開的柵欄門後回頭關上；本來就開著的柵欄門維持開著。
+	 * 簡化：一圈柵欄圍出南北長的圍欄，西邊的門關著、東邊的門開著，人從圍欄西邊外面走到東邊外面；
+	 * 從圍欄兩端繞過去要多走十幾格，比點開一扇門貴。
+	 */
+	private void gotoClosesGateBehind(TestKit k, BlockPos c) {
+		int west = 1, east = 6, half = 6;
+		BlockPos closedGate = c.offset(west, 0, 0), openGate = c.offset(east, 0, 0);
+		BlockPos start = c.offset(west - 2, 0, 0), goal = c.offset(east + 3, 0, 0);
+		k.cmd("fill " + TestKit.pos(c.offset(west - 4, -1, -half - 3)) + " " + TestKit.pos(c.offset(east + 5, -1, half + 3)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(c.offset(west - 4, 0, -half - 3)) + " " + TestKit.pos(c.offset(east + 5, 2, half + 3)) + " minecraft:air");
+		k.onServer(s -> {
+			var lvl = s.overworld();
+			for (int dx = west; dx <= east; dx++) {
+				for (int dz = -half; dz <= half; dz++) {
+					if (dx != west && dx != east && dz != -half && dz != half) continue;
+					BlockPos p = c.offset(dx, 0, dz);
+					if (p.equals(closedGate) || p.equals(openGate)) continue;
+					lvl.setBlockAndUpdate(p, Blocks.OAK_FENCE.defaultBlockState());
+				}
+			}
+			BlockState gate = Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(net.minecraft.world.level.block.FenceGateBlock.FACING, Direction.EAST);
+			lvl.setBlockAndUpdate(closedGate, gate.setValue(net.minecraft.world.level.block.FenceGateBlock.OPEN, false));
+			lvl.setBlockAndUpdate(openGate, gate.setValue(net.minecraft.world.level.block.FenceGateBlock.OPEN, true));
+		});
+		k.cmd("tp @p " + TestKit.pos(start));
+		k.ctx.waitTicks(10);
+
+		String done = untilDone(k, k.ai.call(k.ctx, "goto", gotoArgs(goal, 0)), 30);
+		check(done.contains("task_done: task=goto"), "應穿過兩扇柵欄門走到圍欄東邊：" + done);
+		check(k.myPos().distManhattan(goal) <= 1, "應到達圍欄東邊：" + k.myPos());
+		boolean[] gates = k.server.computeOnServer(s -> {
+			BlockState a = s.overworld().getBlockState(closedGate), b = s.overworld().getBlockState(openGate);
+			var open = net.minecraft.world.level.block.FenceGateBlock.OPEN;
+			return new boolean[]{a.is(Blocks.OAK_FENCE_GATE), a.is(Blocks.OAK_FENCE_GATE) && a.getValue(open),
+				b.is(Blocks.OAK_FENCE_GATE), b.is(Blocks.OAK_FENCE_GATE) && b.getValue(open)};
+		});
+		check(gates[0] && gates[2], "兩扇柵欄門都還在(沒有拆門開路)");
+		check(!gates[1], "自己點開的柵欄門穿過後應關上");
+		check(gates[3], "本來就開著的柵欄門應維持開著");
+		System.out.println("[ok] goto 穿過自己開的柵欄門後關上，本來開著的不動");
 	}
 
 	private static void waitDoorClosed(TestKit k, BlockPos door, String msg) {

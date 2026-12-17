@@ -458,6 +458,8 @@ final class WalkDrivers {
 	private static final class PassDoorDriver implements StepDriver {
 		/** 已建立而還沒有結果的開門動作；不是 null 表示在等伺服器回覆。 */
 		private UseBlock opening;
+		/** {@link #opening} 點的那一格；點之前是關著的才記，開成了就回報給導航(側放而開著擋路的門點下去是關上，不算)。 */
+		private BlockPos openingClosed;
 		private int plateHoldCount;
 		private final StallMonitor stall = new StallMonitor();
 
@@ -557,6 +559,7 @@ final class WalkDrivers {
 			DoorwayPolicy.Dir moveDir = info.moveDir();
 			opening = new UseBlock(ctx.guard(), ctx.tracker(), ctx.hands(), doorPos,
 				state -> NavWindow.isDoorCleared(state, exitDoor, moveDir)).serverConfirmed();
+			openingClosed = info.open() ? null : doorPos;
 			return awaitDoor(ctx, step);
 		}
 
@@ -571,7 +574,10 @@ final class WalkDrivers {
 			}
 			if (out.pending()) return StepOutcome.running("door_confirm");
 			opening = null;
-			if (out.ok()) return StepOutcome.running("door_opened");
+			if (out.ok()) {
+				if (openingClosed != null) ctx.openedDoor(openingClosed);
+				return StepOutcome.running("door_opened");
+			}
 			if (out.kind() == Outcome.Kind.REFUSED) {
 				return StepOutcome.failed("door_refused:" + out.reason());
 			}

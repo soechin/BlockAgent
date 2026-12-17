@@ -53,6 +53,12 @@ public enum Confirm {
 	BLOCK_BROKEN(600),
 	/** 對方塊按右鍵(採收、開關)：伺服器回報那一格的新狀態。同放方塊，等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
 	BLOCK_USED(OwnershipLedger.CONFIRM_TICKS),
+	/**
+	 * 導航穿過門後回頭關門：伺服器回報那一格關上了。人站著等，所以不照 {@link #BLOCK_USED} 等 5 秒：
+	 * 伺服器延遲預算 10 tick(docs/SPEC.md §4)加伺服器處理 1 tick、客戶端套用回送 1 tick。
+	 * 設計取捨：關門不重試，更慢的伺服器上門其實關了也只是記成沒確認，代價是一筆紀錄，不會重複點門。
+	 */
+	DOOR_CLOSED(12),
 	/** 用空桶裝水：背包裡多一個水桶。背包由伺服器處理完才同步回來，同放方塊等 {@code OwnershipLedger.CONFIRM_TICKS}。 */
 	BUCKET_FILLED(OwnershipLedger.CONFIRM_TICKS),
 	/**

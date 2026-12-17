@@ -307,8 +307,301 @@ class OwnNavExecutorTest {
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應偏離中線仍穿過開著的門、開關著的木門與柵欄門：" + out);
 			assertEquals(new BlockPos(9, 64, 0), r.nav.feet());
-			assertTrue(r.fc.level.getBlockState(new BlockPos(6, 64, 0)).getValue(DoorBlock.OPEN), "關著的木門應已開啟");
-			assertTrue(r.fc.level.getBlockState(new BlockPos(8, 64, 0)).getValue(FenceGateBlock.OPEN), "關著的柵欄門應已開啟");
+			// 自己點開的木門與柵欄門穿過後關回去(各點兩下：開、關)，本來就開著的門不動
+			assertTrue(r.fc.level.getBlockState(new BlockPos(3, 64, 0)).getValue(DoorBlock.OPEN), "本來就開著的門應維持開著");
+			assertEquals(0, clicksOn(r, new BlockPos(3, 64, 0)), "本來就開著的門不該點：" + r.fc.sent);
+			assertFalse(r.fc.level.getBlockState(new BlockPos(6, 64, 0)).getValue(DoorBlock.OPEN), "自己開的木門穿過後應關上");
+			assertEquals(2, clicksOn(r, new BlockPos(6, 64, 0)), "木門應開一次、關一次：" + r.fc.sent);
+			assertFalse(gateOpen(r, new BlockPos(8, 64, 0)), "自己開的柵欄門穿過後應關上");
+			assertEquals(2, clicksOn(r, new BlockPos(8, 64, 0)), "柵欄門應開一次、關一次：" + r.fc.sent);
+		}
+	}
+
+	// ---- 3b. 穿過自己點開的門後回頭關上(DoorClosing 的各條件) ----
+
+	/** 南北向一道柵欄(x = {@code gx}、y = 64)，z = 0 是朝東的柵欄門；地板只鋪到柵欄兩端，繞不過去。 */
+	private static BlockPos fenceWithGate(Rig r, int gx, boolean open) {
+		r.fc.floor(-1, -2, 12, 2, 63, Blocks.STONE);
+		for (int z = -2; z <= 2; z++) {
+			if (z != 0) r.fc.block(new BlockPos(gx, 64, z), Blocks.OAK_FENCE);
+		}
+		BlockPos g = new BlockPos(gx, 64, 0);
+		r.fc.block(g, Blocks.OAK_FENCE_GATE.defaultBlockState()
+			.setValue(FenceGateBlock.FACING, Direction.EAST)
+			.setValue(FenceGateBlock.OPEN, open));
+		return g;
+	}
+
+	private static boolean gateOpen(Rig r, BlockPos g) {
+		return r.fc.level.getBlockState(g).getValue(FenceGateBlock.OPEN);
+	}
+
+	/** 送出過幾次對這一格按右鍵。 */
+	private static long clicksOn(Rig r, BlockPos pos) {
+		String at = " on " + pos.toShortString() + " ";
+		return r.fc.sent.stream().filter(s -> s.contains(" use ") && s.contains(at)).count();
+	}
+
+	/** 從柵欄門西邊走到東邊 x = 9；{@code everyTick} 在每個 tick 之前跑。 */
+	private static NavOutcome walkThroughGate(Rig r, boolean asTask, Runnable everyTick) {
+		r.fc.standAt(0.5, 64.0, 0.5);
+		Walk walk = r.walks.open();
+		if (asTask) {
+			r.startAsTask(walk, new Goal.Block(9, 64, 0));
+		} else {
+			r.startAsReflex(walk, new Goal.Block(9, 64, 0));
+		}
+		for (int i = 0; i < 300 && r.nav.state().active(); i++) {
+			everyTick.run();
+			r.stepOneTick();
+		}
+		return walk.outcome();
+	}
+
+	@Test
+	void gateOpenedOnTheWayIsClosedBehindWithoutWalkingBack() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			double[] farthest = {0};
+			boolean[] steppedBack = {false};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				double x = r.fc.player.getX();
+				if (x < farthest[0] - 0.05 && farthest[0] > 4.5) steppedBack[0] = true;
+				farthest[0] = Math.max(farthest[0], x);
+			});
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "關門不影響抵達：" + out);
+			assertFalse(gateOpen(r, g), "穿過自己開的柵欄門後應回頭關上");
+			assertEquals(2, clicksOn(r, g), "開一次、關一次：" + r.fc.sent);
+			assertFalse(steppedBack[0], "不為了關門走回頭路");
+		}
+	}
+
+	@Test
+	void gateThatWasAlreadyOpenIsLeftOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, true);
+			NavOutcome out = walkThroughGate(r, true, () -> {
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(gateOpen(r, g), "本來就開著的門不關");
+			assertEquals(0, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void taskThatKeepsDoorsLeavesTheGateOpen() {
+		try (Rig r = new Rig()) {
+			r.policyRef.set(new PathPolicy(PathRules.FREE.walkOnly().closesDoors(false), (_, _, _) -> false,
+				(_, _, _, _) -> false, List.of(), Map.of(), List.of(), false));
+			BlockPos g = fenceWithGate(r, 3, false);
+			NavOutcome out = walkThroughGate(r, true, () -> {
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(gateOpen(r, g), "自己管門的任務宣告不關門時，導航不關");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void reflexWalkLeavesTheGateOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			NavOutcome out = walkThroughGate(r, false, () -> {
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(gateOpen(r, g), "反射走的路不停下來關門");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void leadingAnimalLeavesTheGateOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			net.minecraft.world.entity.animal.cow.Cow cow = r.fc.spawn(EntityTypes.COW, -0.5, 64.0, -1.5);
+			cow.setLeashedTo(r.fc.player, false);
+			NavOutcome out = walkThroughGate(r, true, () -> {
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(gateOpen(r, g), "牽著動物時不關門，免得把牠關在另一邊");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void handsBusyAfterPassingClosesOnceFreeWhileStillInReach() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			boolean[] taken = {false};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				double x = r.fc.player.getX();
+				// 門開了以後手被進食反射拿走，走到 x = 5.5(離門約兩格)才放開
+				if (!taken[0] && gateOpen(r, g) && x < 5.5) {
+					r.h.kit.claims.take(Set.of(Channel.HANDS));
+					taken[0] = true;
+				}
+				if (taken[0] && x >= 5.5 && !r.h.kit.claims.taken().isEmpty()) r.h.kit.claims.giveBack();
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertFalse(gateOpen(r, g), "手空出來時還搆得到門就關");
+			assertEquals(2, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void gateOutOfReachByTheTimeHandsAreFreeIsLeftOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			boolean[] taken = {false};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				if (!taken[0] && gateOpen(r, g)) {
+					r.h.kit.claims.take(Set.of(Channel.HANDS));
+					taken[0] = true;
+				}
+			});
+			r.h.kit.claims.giveBack();
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(gateOpen(r, g), "走遠了(到了 x = 9，搆不到門)就不關，不走回頭路");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void gateClosedBySomeoneElseIsNotClickedAgain() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			boolean[] taken = {false};
+			boolean[] closedByOther = {false};
+			BlockState shut = r.fc.level.getBlockState(g).setValue(FenceGateBlock.OPEN, false);
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				double x = r.fc.player.getX();
+				if (!taken[0] && gateOpen(r, g)) {
+					r.h.kit.claims.take(Set.of(Channel.HANDS));
+					taken[0] = true;
+				}
+				// 走過門以後別人把門關上，接著手才空出來
+				if (taken[0] && !closedByOther[0] && x >= 5.0) {
+					r.fc.serverSets(g, shut);
+					closedByOther[0] = true;
+				} else if (closedByOther[0] && !r.h.kit.claims.taken().isEmpty()) {
+					r.h.kit.claims.giveBack();
+				}
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertTrue(closedByOther[0]);
+			assertFalse(gateOpen(r, g));
+			assertEquals(1, clicksOn(r, g), "門已經被別人關了就不再點(點下去會把它打開)：" + r.fc.sent);
+		}
+	}
+
+	@Test
+	void mobInTheGatewayKeepsTheGateOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			net.minecraft.world.entity.animal.cow.Cow[] cow = {null};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				// 人一離開門格，就有一頭牛站進門格裡
+				if (cow[0] == null && r.fc.player.getX() - 0.3 > g.getX() + 1) {
+					cow[0] = r.fc.spawn(EntityTypes.COW, g.getX() + 0.5, 64.0, g.getZ() + 0.5);
+				}
+				if (cow[0] != null) r.fc.move(cow[0], g.getX() + 0.5, 64.0, g.getZ() + 0.5);
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason());
+			assertNotNull(cow[0]);
+			assertTrue(gateOpen(r, g), "門口有生物時不關");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void serverIgnoringTheCloseGivesUpWithoutRetryingOrFailing() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			boolean[] ignoring = {false};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				// 人踏進門格時開門已經確認(導航等伺服器回報才往前走)；之後伺服器不再理會點這扇門
+				if (!ignoring[0] && r.fc.player.getX() > g.getX() + 0.5) {
+					r.fc.ignore(g);
+					ignoring[0] = true;
+				}
+			});
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "關門沒確認不讓這一趟失敗：" + out);
+			assertEquals(2, clicksOn(r, g), "等不到確認就放棄，不重試：" + r.fc.sent);
+		}
+	}
+
+	@Test
+	void replanAfterPassingStillClosesTheGate() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			boolean[] taken = {false};
+			boolean[] blocked = {false};
+			NavOutcome out = walkThroughGate(r, true, () -> {
+				double x = r.fc.player.getX();
+				if (!taken[0] && gateOpen(r, g)) {
+					r.h.kit.claims.take(Set.of(Channel.HANDS));
+					taken[0] = true;
+				}
+				// 穿過門、還沒關的時候前方被堵住，導航重算繞過去；重算之後手才空出來
+				if (taken[0] && !blocked[0] && x >= 4.6) {
+					r.fc.serverSets(new BlockPos(7, 64, 0), Blocks.STONE.defaultBlockState());
+					r.fc.serverSets(new BlockPos(7, 65, 0), Blocks.STONE.defaultBlockState());
+					blocked[0] = true;
+				} else if (blocked[0] && x >= 5.5 && !r.h.kit.claims.taken().isEmpty()) {
+					r.h.kit.claims.giveBack();
+				}
+			});
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "繞過堵住的地方抵達：" + out);
+			assertTrue(r.nav.routesAdopted() >= 2, "應該重算過路線");
+			assertFalse(gateOpen(r, g), "重算不會忘了要關的門");
+			assertEquals(2, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
+	void doubleDoorClosesOnlyTheLeafItOpened() {
+		try (Rig r = new Rig()) {
+			r.fc.floor(-1, -2, 10, 2, 63, Blocks.STONE);
+			for (int z = -2; z <= 2; z++) {
+				if (z == 0 || z == 1) continue;
+				for (int y = 64; y <= 66; y++) r.fc.block(new BlockPos(3, y, z), Blocks.STONE);
+			}
+			r.fc.block(new BlockPos(3, 66, 0), Blocks.STONE);
+			r.fc.block(new BlockPos(3, 66, 1), Blocks.STONE);
+			// 一對朝東的雙門：z = 0 鉸鏈在左、z = 1 鉸鏈在右
+			placeDoor(r.fc, 3, 64, 0, Direction.EAST, DoorHingeSide.LEFT, false);
+			placeDoor(r.fc, 3, 64, 1, Direction.EAST, DoorHingeSide.RIGHT, false);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(7, 64, 0));
+			r.runUntilDone(240);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "應穿過雙門抵達：" + out);
+			BlockPos used = new BlockPos(3, 64, 0);
+			BlockPos other = new BlockPos(3, 64, 1);
+			assertEquals(2, clicksOn(r, used), "點開的那一扇開一次、關一次：" + r.fc.sent);
+			assertEquals(0, clicksOn(r, other), "另一扇不動：" + r.fc.sent);
+			assertFalse(r.fc.level.getBlockState(used).getValue(DoorBlock.OPEN));
+			assertFalse(r.fc.level.getBlockState(other).getValue(DoorBlock.OPEN));
+		}
+	}
+
+	@Test
+	void arrivingInsideTheGatewayLeavesTheGateOpen() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(g.getX(), g.getY(), g.getZ()));
+			r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "到了門格照常結案，不等關門：" + out);
+			assertTrue(gateOpen(r, g), "人站在門格裡不關門(會把自己卡在門板裡)");
+			assertEquals(1, clicksOn(r, g), r.fc.sent.toString());
 		}
 	}
 

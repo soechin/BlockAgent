@@ -725,6 +725,7 @@ class NavExperimentsTest {
 			o.get("maxFall").getAsInt(),
 			o.get("cheapScaffold").getAsBoolean(),
 			o.get("portals").getAsBoolean(),
-			false);
+			false,
+			PathRules.FREE.closesDoors());
 	}
 }

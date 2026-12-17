@@ -326,9 +326,13 @@ public final class FarmTask extends Task {
 		return FenceRoute.find(level, survey.cells().stream().map(BlockPos::above).toList(), player);
 	}
 
-	/** 田被柵欄圍起來：不讓 Baritone 挖或放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出；挖洞放水由任務自己來。 */
+	/**
+	 * 田被柵欄圍起來：不讓 Baritone 挖或放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出；挖洞放水由任務自己來。
+	 * 由 {@link blockagent.game.tasks.PenDoor} 穿門關門時導航不自己關門。
+	 */
 	private PathRules pathRules() {
-		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
+		PathRules rules = route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
+		return rules.closesDoors(!route.crossing());
 	}
 
 	@Override

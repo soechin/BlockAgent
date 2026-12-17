@@ -79,6 +79,8 @@ public final class PenDoor {
 	/** 門內那格(從門往欄內一步)。 */
 	private final BlockPos inner;
 	private boolean leftOpen;
+	/** 正在由這裡穿門或關門；這段時間導航不自己關門(見 {@link blockagent.core.nav.PathRules#closesDoors})，免得兩邊搶著點同一扇門。 */
+	private boolean handling;
 
 	public PenDoor(Task task, ClientLevel level, Pens.Pen pen) {
 		this(task, level, pen, NO_HOOKS);
@@ -108,6 +110,11 @@ public final class PenDoor {
 		return Pens.holds(pen.area(), e);
 	}
 
+	/** 正在由這裡穿門或關門(用這個門的任務據此宣告導航不自己關門)。 */
+	public boolean handling() {
+		return handling;
+	}
+
 	/** 上一次穿門結束時門還開著(關不上或走不到關門的位置)。 */
 	public boolean leftOpen() {
 		return leftOpen;
@@ -128,10 +135,19 @@ public final class PenDoor {
 			task.markProgress();
 			logDoor(mc, in, "end");
 		}));
-		return Steps.during(through, mc -> {
+		return handled(Steps.during(through, mc -> {
 			hooks.beforeGate(mc);
 			return Outcome.PENDING;
-		});
+		}));
+	}
+
+	/** {@code body} 進行期間標記 {@link #handling}：做完、失敗或被放棄都收掉。 */
+	private Step handled(Step body) {
+		Step marked = Steps.seq(Steps.run(_ -> handling = true), Steps.mapFailure(body, o -> {
+			handling = false;
+			return o;
+		}), Steps.run(_ -> handling = false));
+		return Steps.onRelease(marked, _ -> handling = false);
 	}
 
 	/** 穿門開始與結束時記下人、門與門口附近的動物(查動物是不是趁穿門時跑出去)。 */
@@ -164,7 +180,7 @@ public final class PenDoor {
 			// 門開著就先從裡面關上：走去牠旁邊時難免先碰到牠，門板擋著才不會反而把牠推出門外
 			if (s != null && !shutFirst[0] && PenGate.isOpen(level, pen.gate())) {
 				shutFirst[0] = true;
-				return Steps.mapFailure(shut(pen.gate(), true), _ -> Outcome.OK);
+				return Steps.mapFailure(shutting(pen.gate(), true), _ -> Outcome.OK);
 			}
 			if (s == null) return null;
 			tries[0]++;
@@ -276,7 +292,7 @@ public final class PenDoor {
 
 	/** 從這一側把門關上；關不上就記下門還開著。 */
 	private Step close(boolean in) {
-		return Steps.mapFailure(shut(pen.gate(), in), _ -> {
+		return Steps.mapFailure(shutting(pen.gate(), in), _ -> {
 			leftOpen = true;
 			return Outcome.OK;
 		});
@@ -288,6 +304,11 @@ public final class PenDoor {
 	 * 不等 4 次(各 250 次)，等待沒有幫助。門本來就關著就不動；走不到或關不上就失敗。
 	 */
 	public Step shut(BlockPos g, boolean fromInside) {
+		return handled(shutting(g, fromInside));
+	}
+
+	/** {@link #shut} 本身；{@link #cross} 裡面用這個，標記由外層管。 */
+	private Step shutting(BlockPos g, boolean fromInside) {
 		Step stepBack = Steps.loop(() -> {
 			LocalPlayer p = Minecraft.getInstance().player;
 			if (canClose(p, g)) return null;
