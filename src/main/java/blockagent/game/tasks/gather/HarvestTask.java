@@ -173,9 +173,13 @@ public final class HarvestTask extends Task {
 		route.start(mc);
 	}
 
-	/** 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。 */
+	/**
+	 * 田被柵欄圍起來：不挖不放(挖穿柵欄底下或墊方塊翻過柵欄)，只從柵欄門進出。
+	 * 由 {@link blockagent.game.tasks.PenDoor} 穿門關門時導航不自己關門。
+	 */
 	private PathRules pathRules() {
-		return route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
+		PathRules rules = route.fenced() ? PathRules.FREE.walkOnly() : PathRules.FREE;
+		return rules.closesDoors(!route.crossing());
 	}
 
 	@Override

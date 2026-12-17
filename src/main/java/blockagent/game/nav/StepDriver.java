@@ -85,6 +85,9 @@ interface StepDriver {
 
 		/** 這一格是否為任務預計要蓋的藍圖/牆體格子(是的話不標為尋路墊腳)。 */
 		boolean isPlannedCell(BlockPos pos);
+
+		/** 伺服器確認這一趟把 {@code pos}(門的下半格或柵欄門)從關著點成開著；穿過後由導航決定要不要關回去。 */
+		void openedDoor(BlockPos pos);
 	}
 
 	/** 這一步這一 tick 全部需要用到的通道(出手前一次檢查)。 */

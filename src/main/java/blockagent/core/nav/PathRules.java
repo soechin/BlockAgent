@@ -10,45 +10,50 @@ package blockagent.core.nav;
  * @param cheapScaffold 放方塊墊腳不加額外成本；確定只能靠墊高才到得了時才用，平常加成本是為了有路就走路
  * @param portals       可以走進傳送門
  * @param approach      算不出完整路線時，可以先走到確認回得來、離目的地更近的地方(目的地固定的 {@code goto} 才用)
+ * @param closesDoors   穿過自己點開的木門或柵欄門後回頭關上(見 {@link DoorClosing})；自己管門的任務(畜欄)關掉
  */
 public record PathRules(boolean breaks, boolean places, boolean sprints, int maxFall, boolean cheapScaffold, boolean portals,
-						boolean approach) {
+						boolean approach, boolean closesDoors) {
 	public static final int DEFAULT_FALL = 0;
-	public static final PathRules FREE = new PathRules(true, true, true, DEFAULT_FALL, false, false, false);
+	public static final PathRules FREE = new PathRules(true, true, true, DEFAULT_FALL, false, false, false, true);
 
 	/** 只用走的：不挖也不放。 */
 	public PathRules walkOnly() {
-		return new PathRules(false, false, sprints, maxFall, cheapScaffold, portals, approach);
+		return new PathRules(false, false, sprints, maxFall, cheapScaffold, portals, approach, closesDoors);
 	}
 
 	public PathRules places(boolean allowed) {
-		return new PathRules(breaks, allowed, sprints, maxFall, cheapScaffold, portals, approach);
+		return new PathRules(breaks, allowed, sprints, maxFall, cheapScaffold, portals, approach, closesDoors);
 	}
 
 	public PathRules noSprint() {
-		return new PathRules(breaks, places, false, maxFall, cheapScaffold, portals, approach);
+		return new PathRules(breaks, places, false, maxFall, cheapScaffold, portals, approach, closesDoors);
 	}
 
 	/** 摔落上限放寬到至少 {@code blocks} 格。 */
 	public PathRules fallUpTo(int blocks) {
-		return new PathRules(breaks, places, sprints, Math.max(maxFall, blocks), cheapScaffold, portals, approach);
+		return new PathRules(breaks, places, sprints, Math.max(maxFall, blocks), cheapScaffold, portals, approach, closesDoors);
 	}
 
 	/** 摔落上限收緊到最多 {@code blocks} 格。 */
 	public PathRules fallAtMost(int blocks) {
 		int limit = maxFall == DEFAULT_FALL ? blocks : Math.min(maxFall, blocks);
-		return new PathRules(breaks, places, sprints, limit, cheapScaffold, portals, approach);
+		return new PathRules(breaks, places, sprints, limit, cheapScaffold, portals, approach, closesDoors);
 	}
 
 	public PathRules cheapScaffold(boolean cheap) {
-		return new PathRules(breaks, places, sprints, maxFall, cheap, portals, approach);
+		return new PathRules(breaks, places, sprints, maxFall, cheap, portals, approach, closesDoors);
 	}
 
 	public PathRules portals(boolean allowed) {
-		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, allowed, approach);
+		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, allowed, approach, closesDoors);
 	}
 
 	public PathRules approach(boolean allowed) {
-		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, portals, allowed);
+		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, portals, allowed, closesDoors);
+	}
+
+	public PathRules closesDoors(boolean allowed) {
+		return new PathRules(breaks, places, sprints, maxFall, cheapScaffold, portals, approach, allowed);
 	}
 }

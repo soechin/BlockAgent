@@ -223,10 +223,10 @@ public final class LivestockTask extends Task {
 		};
 	}
 
-	/** 只用走的、不衝刺：不翻過或挖開圍欄，也不驚動欄裡的動物。 */
+	/** 只用走的、不衝刺：不翻過或挖開圍欄，也不驚動欄裡的動物。由 {@link PenDoor} 穿門關門時導航不自己關門。 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().path(PathRules.FREE.walkOnly().noSprint());
+		return super.declare().path(() -> PathRules.FREE.walkOnly().noSprint().closesDoors(door == null || !door.handling()));
 	}
 
 	@Override

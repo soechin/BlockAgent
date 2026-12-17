@@ -261,10 +261,13 @@ public final class HerdTask extends Task {
 
 	// ---- 任務 ----
 
-	/** 只用走的、不衝刺：不翻過或挖開圍欄，也不把跟著的動物甩開。 */
+	/**
+	 * 只用走的、不衝刺：不翻過或挖開圍欄，也不把跟著的動物甩開。導航不自己關門：畜欄的門由這裡開關，
+	 * 帶動物進欄時門要開著等牠們進來。
+	 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().path(PathRules.FREE.walkOnly().noSprint());
+		return super.declare().path(PathRules.FREE.walkOnly().noSprint().closesDoors(false));
 	}
 
 	@Override
