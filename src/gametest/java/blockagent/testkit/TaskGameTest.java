@@ -1451,7 +1451,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			!s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN));
 		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from.below()),
 			"to", blockagent.game.Fmt.pos(to.below()), "seed", "wheat_seeds")), 150);
-		// 沒鋤成的格子在伺服器上的地面與上方(鋤地要泥土、上方是空氣)：對照動作紀錄的 till_rejected 看兩端哪裡不同
+		// 沒鋤成的格子在伺服器上的地面與上方(鋤地要泥土、上方是空氣)：對照動作紀錄的 till_rejected 與 log 的 [server-skip] 看兩端哪裡不同
 		String unTilled = k.server.computeOnServer(s -> {
 			StringBuilder out = new StringBuilder();
 			for (BlockPos p : BlockPos.betweenClosed(from.below(), to.below())) {
@@ -1476,7 +1476,19 @@ public class TaskGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(10);
 		int before = held(k, Items.WHEAT);
 		text = untilDone(k, k.ai.call(k.ctx, "harvest", args("from", blockagent.game.Fmt.pos(from), "to", blockagent.game.Fmt.pos(to))), 150);
-		check(text.contains("crops=wheat:25") && text.contains("replanted=25") && !text.contains("gate_open"), "應收完並補種 25 株小麥：" + text);
+		// 沒種回去的格子在伺服器上的地面與上方：對照動作紀錄的 replant_failed 與 log 的 [server-skip]
+		String unReplanted = k.server.computeOnServer(s -> {
+			StringBuilder out = new StringBuilder();
+			for (BlockPos p : BlockPos.betweenClosed(from, to)) {
+				var lvl = s.overworld();
+				if (lvl.getBlockState(p).is(Blocks.WHEAT)) continue;
+				out.append(blockagent.game.Fmt.pos(p)).append(' ').append(lvl.getBlockState(p.below()).getBlock().getDescriptionId())
+					.append('/').append(lvl.getBlockState(p).getBlock().getDescriptionId()).append("; ");
+			}
+			return out.toString();
+		});
+		check(text.contains("crops=wheat:25") && text.contains("replanted=25") && !text.contains("gate_open"),
+			"應收完並補種 25 株小麥(伺服器上沒種回去的格子：" + (unReplanted.isEmpty() ? "none" : unReplanted) + ")：" + text);
 		check(held(k, Items.WHEAT) >= before + 25, "每株至少掉 1 個小麥，應都撿到：" + text);
 		check(gateShut.get(), "收完柵欄門應關上：" + text);
 		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "收完自己應在田外：" + text);

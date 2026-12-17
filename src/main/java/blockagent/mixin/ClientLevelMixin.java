@@ -21,9 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
-	/** 沒有預測、原版直接套用的伺服器更新。 */
-	@Inject(method = "setServerVerifiedBlockState", at = @At(value = "INVOKE",
-		target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z"))
+	/** 沒有預測、原版直接套用的伺服器更新。setServerVerifiedBlockState 裡只呼叫一次 Level.setBlock(26.3)，target 省略參數也不會掛錯。 */
+	@Inject(method = "setServerVerifiedBlockState", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlock"))
 	private void blockagent$serverBlock(BlockPos pos, BlockState state, int flags, CallbackInfo ci) {
 		blockagent$verified(pos, state);
 	}
