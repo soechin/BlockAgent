@@ -1,6 +1,6 @@
 # BlockAgent
 
-讓 AI(Claude Code 或 Codex)以一般玩家的身分玩 Minecraft Java 26.3。遊玩能力全圖鑑見 [docs/GAMEPLAY.md](docs/GAMEPLAY.md)，定位與架構見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全紅線、共用規則與系統契約見 [docs/SPEC.md](docs/SPEC.md)，開發護欄見 [docs/DEV_RULES.md](docs/DEV_RULES.md)，目前待辦見 [docs/REVIEW.md](docs/REVIEW.md)。
+讓 AI(Claude Code 或 Codex)以一般玩家的身分玩 Minecraft Java 26.3。遊玩能力全圖鑑見 [docs/GAMEPLAY.md](docs/GAMEPLAY.md)，定位與架構見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全紅線、共用規則與系統契約見 [docs/SPEC.md](docs/SPEC.md)，開發護欄見 [docs/DEV_RULES.md](docs/DEV_RULES.md)，工作計畫見 [docs/PLAN.md](docs/PLAN.md)，已知問題見 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ```mermaid
 flowchart LR

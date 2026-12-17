@@ -38,7 +38,7 @@ class HarvestTaskFlowTest {
 
 	/**
 	 * 伺服器不讓收(領地插件)：小麥在兩邊都還在，背包沒有收成。任務現在照預測回報 {@code harvested=1/1 crops=wheat:1}，
-	 * 是 docs/REVIEW.md R155，這裡不驗回報。
+	 * 是 docs/KNOWN_ISSUES.md R155，這裡不驗回報。
 	 */
 	@Test
 	void aHarvestTheServerPutsBackLeavesTheWheatStanding() {
@@ -70,7 +70,7 @@ class HarvestTaskFlowTest {
 
 	/**
 	 * 挖下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時 {@code sent} 還在、客戶端那格是預測的空氣，
-	 * 就當成收到了，現在回報 {@code harvested=1/1 crops=wheat:1}(docs/REVIEW.md R154；不接手時同樣照預測算，是 R155)。
+	 * 就當成收到了，現在回報 {@code harvested=1/1 crops=wheat:1}(docs/KNOWN_ISSUES.md R154；不接手時同樣照預測算，是 R155)。
 	 * 這裡不驗回報，只驗只挖了一下、小麥在兩邊都還在、背包沒有收成。
 	 */
 	@Test

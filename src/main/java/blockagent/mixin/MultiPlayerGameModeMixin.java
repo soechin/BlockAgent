@@ -144,7 +144,7 @@ public abstract class MultiPlayerGameModeMixin {
 				v = new RuleGuard.Verdict(false, blockagent.core.result.ErrorCode.RULE_PROTECTED_BLOCK,
 					"cannot change someone else's block with a tool (" + RuleGuard.shortId(targetState) + ")");
 			} else if (placing) {
-				// 蹲下放也一樣要檢查(docs/REVIEW.md C1)；門、床、高植物連另一格一起檢查
+				// 蹲下放也一樣要檢查；門、床、高植物連另一格一起檢查
 				v = a.guard.canPlaceInto(mc.level, placeAt);
 				BlockPos second = v.allowed() ? blockagent$companion(player, hand, stack, hit, placeAt) : null;
 				if (second != null) v = a.guard.canPlaceInto(mc.level, second);

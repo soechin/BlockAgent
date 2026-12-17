@@ -132,7 +132,7 @@ public final class RuleGuard {
 		return state.tags().map(t -> t.location().toString()).collect(Collectors.toSet());
 	}
 
-	/** 維度 id(例如 minecraft:overworld)，所有權帳本的鍵之一(docs/REVIEW.md C2)。 */
+	/** 維度 id(例如 minecraft:overworld)，所有權帳本的鍵之一。 */
 	public static String dim(Level level) {
 		return Sense.dimension(level);
 	}

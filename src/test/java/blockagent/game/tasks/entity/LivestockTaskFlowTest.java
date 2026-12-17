@@ -396,7 +396,7 @@ class LivestockTaskFlowTest {
 
 	/**
 	 * 伺服器不理對羊按右鍵(領地插件)：兩隻羊都沒被剪、沒有羊毛。任務以客戶端接受這一下就算剪了，現在回報 {@code sheared=2/2}
-	 * (同一行的 {@code unsheared=2} 才是對的)，是 docs/REVIEW.md R159，這裡不驗回報。
+	 * (同一行的 {@code unsheared=2} 才是對的)，是 docs/KNOWN_ISSUES.md R159，這裡不驗回報。
 	 */
 	@Test
 	void sheepTheServerWillNotLetBeShornKeepTheirWool() {

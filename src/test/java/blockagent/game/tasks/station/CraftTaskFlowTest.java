@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * 這裡驗背包 2×2 與工作台合成的點擊順序、伺服器不認得配方時合成格收回、補料不夠、合成格清不掉({@code GRID_STUCK})。畫面照原版同步(見 {@code FakeChests})：
  * {@code MenuSettle} 讓兩次放料隔兩個 tick，第一次的回應整包重送時暫時蓋掉第二次的預測，它等到重送停了才往下做。
- * 伺服器延遲比替身的 3 tick 長很多時產物格等不到(見 REVIEW.md R138)。分批做、暫停與恢復、就地放工作台與副手合成由遊戲情境
+ * 伺服器延遲比替身的 3 tick 長很多時產物格等不到(見 docs/KNOWN_ISSUES.md R138)。分批做、暫停與恢復、就地放工作台與副手合成由遊戲情境
  * ({@code craft_in_batches}、{@code craft_resume_after_pause}、{@code craft_in_place}、{@code offhand_craft_equip})守。
  */
 class CraftTaskFlowTest {
@@ -150,7 +150,7 @@ class CraftTaskFlowTest {
 	/**
 	 * 在工作台一批做兩把木鎬，Shift 點產物格的下一個 tick 反射接手(關畫面)、十個 tick 後交還：伺服器做完兩把、材料用完。
 	 * 任務收拾時照預測把合成格「剩下」的料搬回背包，伺服器的更正因畫面已關被丟掉，現在以「inventory is full: crafted 1 of 2」結案，
-	 * 客戶端背包也停在預測(一把木鎬加上已用掉的料)，是 docs/REVIEW.md R158，這裡不驗回報與客戶端背包。
+	 * 客戶端背包也停在預測(一把木鎬加上已用掉的料)，是 docs/KNOWN_ISSUES.md R158，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void aTakeoverRightAfterTheShiftClickAtTheTableLeavesBothPickaxesOnTheServer() {

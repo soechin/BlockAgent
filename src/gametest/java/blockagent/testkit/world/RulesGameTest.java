@@ -502,7 +502,7 @@ public class RulesGameTest implements FabricClientGameTest {
 	/**
 	 * 挖礦遇到朋友的木板包住唯一的礦：牆沒被拆、礦沒被採，任務以被擋住(PATH_BLOCKED)結束(CalculationContextMixin)。
 	 * 這裡只驗保護別人的建築；是尋路自己判定到不了、還是卡住後被脫困反射打斷，只印出來不當成失敗
-	 * (尋路該在預算內自己判定，見 docs/REVIEW.md R93)。
+	 * (尋路該在預算內自己判定，見 docs/KNOWN_ISSUES.md R93)。
 	 * 簡化：礦只有一塊，被伺服器直接放的木板整個包住；範圍內沒有別的礦。
 	 */
 	private void protectedMine(TestKit k, BlockPos c, TestKit.Friend ming) {

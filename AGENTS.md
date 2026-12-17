@@ -10,7 +10,7 @@
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 東西在哪：定位、角色分工、元件與分層，以及每個主題的唯一出處與用法(§4) |
 | [docs/SPEC.md](docs/SPEC.md) | 不能違反什麼：安全紅線、跨模組共用的規則與數值、對外的協定 |
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | 玩家做得到什麼：玩法完整度圖鑑 |
-| [docs/REVIEW.md](docs/REVIEW.md) | 現在做什麼：工作計畫與各項的驗收(做完即清除)。先前登記的問題在[已知問題](docs/KNOWN_ISSUES.md)，偶發失敗在[偶發失敗表](docs/KNOWN_FLAKY.md) |
+| [docs/PLAN.md](docs/PLAN.md) | 現在做什麼：工作計畫與各項的驗收(做完即清除)，先後順序只寫在這裡。已知的問題按主題記在[已知問題](docs/KNOWN_ISSUES.md)，做到才查，偶發失敗在[偶發失敗表](docs/KNOWN_FLAKY.md) |
 
 各工具的參數、回報欄位與錯誤碼以工具說明(`tools-snapshot.json`)與 `ErrorCode.java` 為準，文件不逐一描述。
 

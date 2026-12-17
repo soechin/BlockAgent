@@ -36,7 +36,7 @@ class PlantTaskFlowTest {
 
 	/**
 	 * 點下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時看到客戶端還留著的樹苗預測，
-	 * 現在回報 {@code planted=1/1}，是 docs/REVIEW.md R154，這裡不驗回報，只驗只點了一次、那格在兩邊最後都是空的。
+	 * 現在回報 {@code planted=1/1}，是 docs/KNOWN_ISSUES.md R154，這裡不驗回報，只驗只點了一次、那格在兩邊最後都是空的。
 	 */
 	@Test
 	void aTakeoverBeforeTheServerRefusesTheSaplingLeavesTheCellEmpty() {

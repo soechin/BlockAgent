@@ -138,7 +138,7 @@ class BrewTaskFlowTest {
 
 	/**
 	 * 台上三瓶藥水，伺服器把取瓶的點擊彈回：瓶子留在台上，伺服器那份背包沒有。任務取完下一個 tick 就關畫面，
-	 * 現在照預測回報 {@code took=potion,potion,potion}，客戶端背包也多了三瓶，是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 * 現在照預測回報 {@code took=potion,potion,potion}，客戶端背包也多了三瓶，是 docs/KNOWN_ISSUES.md R157，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void takingBottlesTheServerBouncesLeavesThemOnTheStand() {

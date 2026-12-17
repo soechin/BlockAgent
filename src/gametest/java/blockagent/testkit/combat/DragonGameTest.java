@@ -91,7 +91,7 @@ public class DragonGameTest implements FabricClientGameTest {
 				inEnd(k, c);
 				perched(k, c);
 			});
-			// 站位還會讓龍息擋在中間(REVIEW R107)，過不過看運氣：只在 -PtestCase 明講時才跑
+			// 站位還會讓龍息擋在中間(docs/KNOWN_ISSUES.md R107)，過不過看運氣：只在 -PtestCase 明講時才跑
 			if (explicitCase("perch_podium")) arena.test("perch_podium", (k, c) -> {
 				inEnd(k, c);
 				perchedOnPodium(k, c);

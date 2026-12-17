@@ -19,7 +19,7 @@ public record NavOutcome(
 	int failedZ,
 	String detail
 ) {
-	/** 結案原因分類(REVIEW.md R93)。 */
+	/** 結案原因分類(docs/KNOWN_ISSUES.md R93)。 */
 	public enum Reason {
 		ARRIVED,
 		NO_PATH,

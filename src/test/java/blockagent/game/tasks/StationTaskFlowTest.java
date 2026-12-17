@@ -36,7 +36,7 @@ class StationTaskFlowTest {
 
 	/**
 	 * 伺服器把放進箱子的點擊彈回：箱子是空的，圓石還在伺服器那份背包。任務放完下一個 tick 就關畫面，
-	 * 現在照預測回報 {@code moved=cobblestone:10 contents=cobblestone:10}，是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 * 現在照預測回報 {@code moved=cobblestone:10 contents=cobblestone:10}，是 docs/KNOWN_ISSUES.md R157，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void putsTheServerBouncesStayInTheInventory() {

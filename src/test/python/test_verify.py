@@ -243,7 +243,7 @@ class VerifyTest(unittest.TestCase):
         self.assertTrue({"@herd", "@livestock", "@farm", "@mine"}.issubset(select([herd, farm])[0]))
         self.assertIsNone(select([herd, "build.gradle"])[0])
         self.assertIsNone(select([])[0])
-        self.assertEqual([], select(["docs/REVIEW.md", "src/test/java/SomeTest.java"])[0])
+        self.assertEqual([], select(["docs/PLAN.md", "src/test/java/SomeTest.java"])[0])
 
     def test_shared_layers_run_every_suite_instead_of_everything(self):
         def select(paths):

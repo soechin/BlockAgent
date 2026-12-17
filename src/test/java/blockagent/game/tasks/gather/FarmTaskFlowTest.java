@@ -422,7 +422,7 @@ class FarmTaskFlowTest {
 	/**
 	 * 鋤下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時 {@code till} 看到客戶端預測的耕地就不再等，
 	 * 在伺服器回答前播種；拒絕到了以後把那片泥土當成乾掉退回，又鋤一次(也被拒絕，伺服器回泥土再重鋤一次)。現在回報 {@code not_planted=2,63,0}
-	 * 而不是 {@code untillable}，是 docs/REVIEW.md R154，這裡不驗回報，只驗出手的順序與那一格在伺服器上仍是泥土、上面是空的。
+	 * 而不是 {@code untillable}，是 docs/KNOWN_ISSUES.md R154，這裡不驗回報，只驗出手的順序與那一格在伺服器上仍是泥土、上面是空的。
 	 */
 	@Test
 	void aTakeoverBeforeTheServerRefusesTheTillingSowsOnThePrediction() {

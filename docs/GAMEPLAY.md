@@ -1,7 +1,7 @@
 # Minecraft 遊玩能力圖鑑與完整度
 
 > 對應版本：Minecraft Java 26.3
-> 相關文件：[架構 docs/ARCHITECTURE.md](ARCHITECTURE.md) · [技術規格 docs/SPEC.md](SPEC.md) · [開發護欄 docs/DEV_RULES.md](DEV_RULES.md) · [工作計畫 docs/REVIEW.md](REVIEW.md)
+> 相關文件：[架構 docs/ARCHITECTURE.md](ARCHITECTURE.md) · [技術規格 docs/SPEC.md](SPEC.md) · [開發護欄 docs/DEV_RULES.md](DEV_RULES.md) · [工作計畫 docs/PLAN.md](PLAN.md)
 
 ---
 
@@ -22,7 +22,7 @@ flowchart LR
     A["ARCHITECTURE.md<br/>定位、角色分工與元件"] --> G["GAMEPLAY.md (本文件)<br/>遊戲玩法全圖鑑與目前完整度"]
     G -->|"挑出要實作的項目"| S["SPEC.md<br/>安全紅線、共用規則與系統契約"]
     S --> Code["程式碼與測試"]
-    Code --> Rev["REVIEW.md<br/>工作計畫"]
+    Code --> Rev["PLAN.md<br/>工作計畫"]
     Rev -.->|"發現未列出的玩法缺口"| G
 ```
 
@@ -334,7 +334,7 @@ flowchart LR
 ## 4. 維護約定
 
 1. **挑選實作流程**：想幫 AI 增加新能力時，從本文件挑選項目(可先看「生存進程卡點」最前面的階段) → 視需要在 `docs/SPEC.md` 補寫跨模組契約 → 實作與測試完成後，回頭更新本文件的狀態、現況說明與進程卡點。
-2. **與 `docs/REVIEW.md` 的分工**：
-   - 既有功能出錯、卡住、邏輯有漏洞 → 記進 `docs/REVIEW.md`。
+2. **與 `docs/KNOWN_ISSUES.md` 的分工**：
+   - 既有功能出錯、卡住、邏輯有漏洞 → 記進 `docs/KNOWN_ISSUES.md`。
    - 實機試玩時發現「Minecraft 裡有這個玩法，但目前工具沒涵蓋」→ 補進本文件對應領域，供之後評估是否要挑出來做。
 3. **區分 `⬜` 與 `🚫`**：`🚫` 只留給安全底線或架構原則(如管理員方塊、創造不飛、不靠截圖)；其餘尚未實作的玩法皆列為 `⬜`，隨時可挑進 `docs/SPEC.md`。

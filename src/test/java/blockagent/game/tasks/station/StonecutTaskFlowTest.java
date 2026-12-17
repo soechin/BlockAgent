@@ -106,7 +106,7 @@ class StonecutTaskFlowTest {
 	/**
 	 * 只切一塊：客戶端預測切那一下就把材料格清空，任務等到材料格空了就計數、再一個 tick 關畫面，早於伺服器處理取產物。
 	 * 伺服器把取產物那一下彈回時伺服器那份背包是一塊石頭、沒有石磚；任務現在照預測回報 {@code result=stone_bricks}，
-	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 * 是 docs/KNOWN_ISSUES.md R157，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void cuttingOneWhoseTakeTheServerBouncesLeavesTheStoneOnTheServer() {

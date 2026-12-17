@@ -36,7 +36,7 @@ import java.util.Set;
 public final class Reflexes implements ReflexLink {
 	/**
 	 * 依優先順序排列：保命 > 撤退 > 自衛 > 進食 > 脫困。岩漿排在著火前面：碰到岩漿一定也著火，
-	 * 著火反射只會原地找水，留在岩漿裡會燒死(docs/REVIEW.md C4)。
+	 * 著火反射只會原地找水，留在岩漿裡會燒死。
 	 */
 	public enum Kind {
 		DROWNING("survival", true), LAVA_AVOID("survival", true), ON_FIRE("survival", true), FALL("survival", false),

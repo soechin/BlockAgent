@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * 所有權帳本：只記錄自己放的方塊。以(維度, 位置)為鍵，維度是
- * {@code minecraft:overworld} 這種 id，位置用 BlockPos.asLong 相同的打包方式(docs/REVIEW.md C2)。
+ * {@code minecraft:overworld} 這種 id，位置用 BlockPos.asLong 相同的打包方式。
  * 不依賴 Minecraft，方便單元測試。
  */
 public final class OwnershipLedger {

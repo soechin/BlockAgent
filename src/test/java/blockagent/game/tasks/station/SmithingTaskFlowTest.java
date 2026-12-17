@@ -64,7 +64,7 @@ class SmithingTaskFlowTest {
 
 	/**
 	 * 放料照常，伺服器把取產物那一下彈回：伺服器那份背包還是鑽石劍，沒有獄髓劍。任務現在照預測回報升級成功、{@code consumed=…}，
-	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 * 是 docs/KNOWN_ISSUES.md R157，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void aTakeTheServerBouncesLeavesTheDiamondSwordOnTheServer() {

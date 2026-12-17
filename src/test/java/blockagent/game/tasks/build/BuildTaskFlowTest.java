@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 世界與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡的案例是伺服器不接受或不回應的佈置。清場、拆舊設計與拆鷹架等那一格的伺服器回送才計數，案例驗回報、完成後的動作與交接；
- * 放置的案例(docs/REVIEW.md R153、R154)任務現在照客戶端的預測回報，修好前只驗伺服器那邊的事實，不驗回報。
+ * 放置的案例(docs/KNOWN_ISSUES.md R153、R154)任務現在照客戶端的預測回報，修好前只驗伺服器那邊的事實，不驗回報。
  */
 class BuildTaskFlowTest {
 	private static final BlockPos P = new BlockPos(2, 64, 0);

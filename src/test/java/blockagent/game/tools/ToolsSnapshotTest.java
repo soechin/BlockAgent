@@ -14,7 +14,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 工具清單快照(docs/REVIEW.md M16)：CLI 測試(T8)用 tools-snapshot.json 比對兩個 CLI 實際看到的工具，
+ * 工具清單快照：CLI 測試(T8)用 tools-snapshot.json 比對兩個 CLI 實際看到的工具，
  * 所以工具的名稱、說明、參數一改就要在 ./gradlew test 抓到，不必等遊戲測試。
  * 不同時會把實際的清單寫到 tools-snapshot.actual.json，確認後覆蓋快照。
  */

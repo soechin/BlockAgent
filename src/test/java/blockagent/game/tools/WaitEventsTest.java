@@ -15,7 +15,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** wait_events 的回應不附「未讀事件摘要」：task_only=true 留下的 task_progress 要留到下次(docs/REVIEW.md M4)。 */
+/** wait_events 的回應不附「未讀事件摘要」：task_only=true 留下的 task_progress 要留到下次。 */
 class WaitEventsTest {
 	@TempDir
 	Path tmp;

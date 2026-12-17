@@ -85,7 +85,7 @@ class EnchantTaskFlowTest {
 
 	/**
 	 * 按下選項的下一個 tick 反射接手(關畫面)、十個 tick 後交還，背包裡還有第二把鐵鎬：伺服器早已附魔第一把、扣了 1 級。
-	 * 任務回來從頭放料，把已附魔的那把放上去，現在以「already enchanted」失敗結案，是 docs/REVIEW.md R158，這裡不驗回報，
+	 * 任務回來從頭放料，把已附魔的那把放上去，現在以「already enchanted」失敗結案，是 docs/KNOWN_ISSUES.md R158，這裡不驗回報，
 	 * 只驗按鈕只按了一次、等級只扣一次。
 	 */
 	@Test

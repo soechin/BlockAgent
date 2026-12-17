@@ -157,7 +157,7 @@ class DigTunnelTaskFlowTest {
 
 	/**
 	 * 伺服器 8 tick 才回、而且不讓挖腳那一格：玩家在 ack 到之前就走進去了，石頭被放回來。任務現在照預測以 {@code dug=1/1} 結案，
-	 * 是 docs/REVIEW.md R156，這裡不驗回報，只驗那一格在兩邊最後都是石頭。
+	 * 是 docs/KNOWN_ISSUES.md R156，這裡不驗回報，只驗那一格在兩邊最後都是石頭。
 	 */
 	@Test
 	void aStepTheServerPutsBackAfterThePlayerWalkedInIsStillStone() {
@@ -176,7 +176,7 @@ class DigTunnelTaskFlowTest {
 
 	/**
 	 * 每一步插一支火把，第一支點下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時
-	 * {@code torchIfDue} 看到客戶端預測的火把就算插好，現在回報 {@code torches_placed=2}，是 docs/REVIEW.md R154，
+	 * {@code torchIfDue} 看到客戶端預測的火把就算插好，現在回報 {@code torches_placed=2}，是 docs/KNOWN_ISSUES.md R154，
 	 * 這裡不驗回報，只驗兩支火把各點一次、第一格在兩邊最後都沒有火把、第二格在伺服器上有。
 	 * 替身沒有光照引擎(亮度一律 0)，所以每一步都夠暗。
 	 */

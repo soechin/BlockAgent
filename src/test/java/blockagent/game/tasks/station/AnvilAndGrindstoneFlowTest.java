@@ -156,7 +156,7 @@ class AnvilAndGrindstoneFlowTest {
 	/**
 	 * 放料照常，伺服器把取產物那一下彈回：伺服器那份背包還是兩把磨損的劍(關畫面時從砂輪退回)，沒有合成的那把。
 	 * 任務取完只等客戶端預測的產物格變空就關畫面，現在照預測回報 {@code result=iron_sword[dur=162/250]}，客戶端背包也留著那把預測的劍，
-	 * 是 docs/REVIEW.md R157，這裡不驗回報與客戶端背包。
+	 * 是 docs/KNOWN_ISSUES.md R157，這裡不驗回報與客戶端背包。
 	 */
 	@Test
 	void aTakeTheServerBouncesLeavesBothWornSwordsOnTheServer() {

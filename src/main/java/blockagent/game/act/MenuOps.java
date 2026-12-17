@@ -66,7 +66,7 @@ public final class MenuOps {
 
 	/**
 	 * 從自己背包拿 n 個符合條件的物品放進 target 格(target 必須是空的或同一種物品)。回傳 target 格實際增加了幾個：
-	 * 格子放不下(堆疊上限、燃料格只收燃料)時點擊會彈回來，不能當成放進去了(docs/REVIEW.md C7)。
+	 * 格子放不下(堆疊上限、燃料格只收燃料)時點擊會彈回來，不能當成放進去了。
 	 */
 	public static int placeInto(Minecraft mc, AbstractContainerMenu m, int target, Predicate<ItemStack> pred, int n) {
 		return placeInto(mc, m, target, pred, null, n);

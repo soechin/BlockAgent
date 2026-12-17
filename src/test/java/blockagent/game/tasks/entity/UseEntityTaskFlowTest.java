@@ -241,7 +241,7 @@ class UseEntityTaskFlowTest {
 
 	/**
 	 * 拿拴繩對羊按右鍵，伺服器不理(領地插件)：羊沒被牽上，拴繩還在手上。任務以客戶端接受這一下就算成功，現在以 {@code task_done} 結案，
-	 * 是 docs/REVIEW.md R159(剪刀的同一件事是 R136)，這裡不驗回報。
+	 * 是 docs/KNOWN_ISSUES.md R159(剪刀的同一件事是 R136)，這裡不驗回報。
 	 */
 	@Test
 	void aLeadTheServerIgnoresLeavesTheSheepFree() {
