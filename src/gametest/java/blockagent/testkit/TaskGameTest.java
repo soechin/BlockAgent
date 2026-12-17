@@ -1451,8 +1451,19 @@ public class TaskGameTest implements FabricClientGameTest {
 			!s.overworld().getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN));
 		String text = untilDone(k, k.ai.call(k.ctx, "till_and_plant", args("from", blockagent.game.Fmt.pos(from.below()),
 			"to", blockagent.game.Fmt.pos(to.below()), "seed", "wheat_seeds")), 150);
+		// 沒鋤成的格子在伺服器上的地面與上方(鋤地要泥土、上方是空氣)：對照動作紀錄的 till_rejected 看兩端哪裡不同
+		String unTilled = k.server.computeOnServer(s -> {
+			StringBuilder out = new StringBuilder();
+			for (BlockPos p : BlockPos.betweenClosed(from.below(), to.below())) {
+				var lvl = s.overworld();
+				if (lvl.getBlockState(p).is(Blocks.FARMLAND)) continue;
+				out.append(blockagent.game.Fmt.pos(p)).append(' ').append(lvl.getBlockState(p).getBlock().getDescriptionId())
+					.append('/').append(lvl.getBlockState(p.above()).getBlock().getDescriptionId()).append("; ");
+			}
+			return out.toString();
+		});
 		check(text.contains("gate=" + blockagent.game.Fmt.pos(gate)) && text.contains("task_done: task=till_and_plant") && !text.contains("skipped="),
-			"應從柵欄門進出並整片種完：" + text);
+			"應從柵欄門進出並整片種完(伺服器上沒鋤成的格子：" + (unTilled.isEmpty() ? "none" : unTilled) + ")：" + text);
 		int wheat = k.server.computeOnServer(s -> {
 			int n = 0;
 			for (BlockPos p : BlockPos.betweenClosed(from, to)) if (s.overworld().getBlockState(p).is(Blocks.WHEAT)) n++;

@@ -686,7 +686,32 @@ public final class FarmTask extends Task {
 		if (Crops.farmlandAt(level, cell)) return null;
 		UseBlock hoe = new UseBlock(kit.guard, kit.tracker, kit.hands, cell, Crops::farmland).holding(s -> s.is(ItemTags.HOES)).face(Direction.UP).pastShield()
 			.serverConfirmed();
-		return Steps.defer(() -> tillConfirmed(Steps.perform(hoe), kit.tracker.confirmBlockUpdate(level, cell.above())));
+		return Steps.defer(() -> {
+			CompletableFuture<OwnershipTracker.Confirmation> above = kit.tracker.confirmBlockUpdate(level, cell.above());
+			return Steps.mapFailure(tillConfirmed(Steps.perform(hoe), above), o -> {
+				if (UNTILLABLE.equals(o.reason())) logRejectedTill(kit, level, cell, above);
+				return o;
+			});
+		});
+	}
+
+	/**
+	 * 鋤地被伺服器拒絕時記下兩端的差別：原版鋤地要泥土、上方是空氣、不點底面({@code block_transformer/hoe.json}，26.3)，
+	 * 客戶端照同一套規則預測成功卻被拒絕，表示兩端看法不同。{@code above_server} 是伺服器回送的上方那格(處理點擊時一定回送，見 {@link #tillConfirmed})，
+	 * 拿在手上的東西與位置是客戶端的；伺服器拿的若不是鋤頭、或判定搆不到，上方會是空氣而點擊格照舊是泥土。
+	 */
+	private static void logRejectedTill(Kit kit, ClientLevel level, BlockPos cell, CompletableFuture<OwnershipTracker.Confirmation> above) {
+		Player p = Minecraft.getInstance().player;
+		if (p == null) return;
+		OwnershipTracker.Confirmation echo = above.getNow(null);
+		var held = p.getInventory().getSelectedItem();
+		Crops.Plot plot = Crops.plot(level, cell);
+		kit.log.log(blockagent.game.ActionLog.Source.ai, "till_rejected", "cell=" + blockagent.game.Fmt.pos(cell)
+			+ " ground=" + blockagent.game.world.RuleGuard.shortId(plot.ground())
+			+ " above_client=" + blockagent.game.world.RuleGuard.shortId(plot.above())
+			+ " above_server=" + (echo == null ? "none" : echo.state() == null ? echo.outcome() : blockagent.game.world.RuleGuard.shortId(echo.state()))
+			+ " held=" + (held.isEmpty() ? "empty" : Inv.id(held.getItem())) + " slot=" + p.getInventory().getSelectedSlot()
+			+ " player=" + blockagent.game.Fmt.exact(p.position()) + String.format(java.util.Locale.ROOT, " dist=%.2f", p.getEyePosition().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(cell))));
 	}
 
 	/**

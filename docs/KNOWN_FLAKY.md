@@ -16,7 +16,7 @@
 | `MeleeGameTest/flank_melee` | 背後著火的殭屍點燃玩家(12-16 連跑 8/10) | 查漏擋哪一擊 | 2026-12-16 | `背後著火的殭屍不應打到自己` |
 | `ItemGameTest/smithing_trim` | 重複紋飾遭拒後材料未回背包(12-16 連跑 49/50) | 查多組連跑時的背包同步 | 2026-12-16 | `失敗時東西應收回背包` |
 | `TaskGameTest/livestock_shear_5x5`、`livestock_breed_5x5`、`livestock_l_shaped_pen` | 牲畜被算成逃出，或柵欄頂羊毛漏撿。剪毛(含 L 形圍欄)是進欄時門開著、一隻羊從門格走出去(進門結束時牠在門格，之後到了欄外，`escaped=1`)；剪毛 12-16 連跑 49/50，L 形圍欄 12-16 完整回歸出現 1 次、重試通過 | 逃出見 R84，失敗時看 `animal_left_pen` 的精確座標與階段，與 `pen_door`、`pen_gate_changed` 對照。確認羊毛是否可及，再決定是否接受 `drops_left` | 2026-12-16 | `不該有羊跑掉` `不該有牛跑出去` `應剪完 3 隻羊` |
-| `TaskGameTest/farm_fenced_field_through_gate` | 種田時一格回報 `untillable` 跳過(原速 20 次 1 次；12-17 連跑 29/30，失敗那次就是這個，`till_and_plant` 回 `planted=24/25 skipped=1 untillable=…`) | 看鋤那一格時伺服器的回應與那一格的地面 | 2026-12-17 | `應從柵欄門進出並整片種完` |
+| `TaskGameTest/farm_fenced_field_through_gate` | 種田時一格回報 `untillable` 跳過(原速 20 次 1 次；12-17 連跑 29/30，失敗那次就是這個，`till_and_plant` 回 `planted=24/25 skipped=1 untillable=…`) | 伺服器回的是泥土(拒絕，不是逾時)。再失敗時看 `till_rejected`：上方那格在伺服器與客戶端各是什麼、手上拿什麼、距離多遠；再對照失敗訊息裡伺服器上沒鋤成的格子的地面與上方 | 2026-12-17 | `應從柵欄門進出並整片種完` |
 | `TaskGameTest/livestock_breed_5x5` | 配對後未見小牛(12-16 連跑 9/10) | 查餵食數與兩頭牛能否靠近 | 2026-12-16 | `配對後圍欄裡應生出小牛` |
 | `MeleeGameTest/chase` | 自衛接手時殭屍已貼到 1.6 格，第一個 tick 選了近戰揮兩下，勝算算完才改脫身(`Posture.fighting` 在 `cannotOutrun` 或 `worthFighting` 時留下來打)(12-16 連跑 48/50) | 決定被貼身時該不該先還手：該還手就把斷言改成只看勝算算出打不贏之後；不該就查貼身時的 `cannotOutrun` | 2026-12-16 | `打不贏不應該出手` |
 | `ReflexGameTest/resume_home_pursuit` | 被追擊的骷髏逼退後沒在時限內回到家(12-15 尋路改寫後出現)。追上來的骷髏擋在人和家之間：尋路繞開牠周圍 16 格，牠跟到 15 格左右就再觸發自衛，往遠離牠也就是遠離家的方向退，繞一大圈還沒到家時間就用完；骷髏跟丟時就通過。6 次失敗裡有 2 次中箭掉到 4 血，撤退把人帶到很遠的地方(12-16 連跑 46/50) | 失敗時看 `[resume_home] trail` 每秒的人與骷髏位置，確認是不是骷髏跟上才失敗，再決定回家時怎麼面對擋在路上的追擊者 | 2026-12-16 | `應保有原目標並成功回家` |
