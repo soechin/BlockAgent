@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -439,7 +440,7 @@ class FishTaskFlowTest {
 
 	/**
 	 * 等咬鉤時浮標被伺服器移除(釣竿還在手上)：這一竿算落空，重拋一竿，咬鉤後照常釣起來。
-	 * 移除在拋竿後 {@code Confirm.BOBBER_CAST}(20 tick)之後；20 tick 內移除時重拋會被自己多按的一下收回(R147)。
+	 * 移除在拋竿後 {@code Confirm.BOBBER_CAST}(20 tick)之後。
 	 */
 	@Test
 	void aBobberRemovedWhileWaitingForABiteIsCastAgain() {
@@ -456,6 +457,30 @@ class FishTaskFlowTest {
 		assertTrue(done.text().startsWith("task=fish caught=1/1 "), done.text());
 		assertEquals(3, s.c.sent.stream().filter(x -> x.contains("use fishing_rod")).count(), "拋、重拋、收竿：" + s.c.sent);
 		assertEquals(1, s.c.count(Items.COD));
+	}
+
+	/**
+	 * 拋竿後不到 {@code Confirm.BOBBER_CAST} 浮標就被移除(落進岩漿、被別的外掛清掉)：拋竿已經生效過，浮標消失不是拋竿還沒到，
+	 * 重拋時不再多按一下去「收回」它(那一下到了伺服器會變成拋竿，再被重拋收回)，照常重拋一竿釣起來。
+	 */
+	@Test
+	void aBobberRemovedRightAfterTheCastLandsIsCastAgainOnce() {
+		for (int removeAt : new int[]{12, 20}) {
+			Shore s = new Shore();
+			s.c.biteAfter = 40;
+			s.start(1, 60);
+			s.h.ticks(removeAt);
+			assertNotNull(s.c.bobber(), "拋竿已經生效：t" + removeAt);
+
+			s.c.removeBobber();
+			Event done = s.finish(200);
+
+			assertEquals("task_done", done.type(), "t" + removeAt + " " + done.text());
+			assertTrue(done.text().startsWith("task=fish caught=1/1 "), done.text());
+			assertEquals(3, s.c.sent.stream().filter(x -> x.contains("use fishing_rod")).count(), "拋、重拋、收竿：t" + removeAt + " " + s.c.sent);
+			assertEquals(1, s.c.count(Items.COD));
+			FakeClient.release();
+		}
 	}
 
 	/** 池子四周圍了兩格高的牆：有水面，但沒有一個站得住的岸位拋得到，開工就回報，不走也不拋。 */

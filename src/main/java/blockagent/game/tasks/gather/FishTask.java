@@ -88,6 +88,8 @@ public final class FishTask extends Task {
 	/** 最近一次按釣竿的 tick(還沒按過是 -1)，與那一下之後浮標該不該在外面；伺服器處理完之前 {@code player.fishing} 還是舊的。 */
 	private long pressedAt = -1;
 	private boolean outAfterPress;
+	/** 已經看到最近那一下生效過({@code player.fishing} 變成那一下之後該有的樣子)；之後浮標再出現或消失都不是那一下造成的。 */
+	private boolean pressTookEffect;
 
 	public FishTask(Kit kit, int count, int maxSec) {
 		super(kit, "fish");
@@ -152,16 +154,24 @@ public final class FishTask extends Task {
 	private void pressed(boolean bobberOut) {
 		pressedAt = kit.tick();
 		outAfterPress = bobberOut;
+		pressTookEffect = false;
+	}
+
+	/** 每 tick 記下最近那一下有沒有生效過。 */
+	private void watchPress(Minecraft mc) {
+		if (pressedAt >= 0 && (mc.player.fishing != null) == outAfterPress) pressTookEffect = true;
 	}
 
 	/**
 	 * 伺服器處理完已經送出的那幾下之後，浮標在不在外面。剛按的那一下還沒生效時({@code player.fishing} 與預期不符)照預期算：
 	 * 拋竿還沒生效就再按一下，伺服器依序處理，浮標一出現就被收回；收竿還沒生效就不能再按，否則第二下會變成拋竿。
-	 * 那一下等了 {@link Confirm#BOBBER_CAST} 的期限還沒生效就當它沒送到。
+	 * 那一下已經生效過、之後浮標又消失(或又出現)時照現在的樣子算；等了 {@link Confirm#BOBBER_CAST} 的期限還沒生效就當它沒送到
+	 * (和 {@code UseItem} 一樣：送出後第這麼多個 tick 就算到期)。
 	 */
 	private boolean bobberWillBeOut(Minecraft mc) {
+		watchPress(mc);
 		boolean out = mc.player.fishing != null;
-		boolean pending = pressedAt >= 0 && out != outAfterPress && kit.tick() - pressedAt <= Confirm.BOBBER_CAST.ticks();
+		boolean pending = pressedAt >= 0 && !pressTookEffect && out != outAfterPress && kit.tick() - pressedAt < Confirm.BOBBER_CAST.ticks();
 		return pending ? outAfterPress : out;
 	}
 
@@ -170,6 +180,7 @@ public final class FishTask extends Task {
 	 * 釣夠了，或時間到而且不在等漁獲進背包，就停。
 	 */
 	private boolean enough(Minecraft mc) {
+		watchPress(mc);
 		if (pendingReel && catchTotal(mc.player) > beforeReel) {
 			caught++;
 			misses = 0;
