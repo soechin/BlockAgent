@@ -84,6 +84,25 @@ class BreakTaskFlowTest {
 		assertTrue(c.clientBlock(SPOT).is(Blocks.STONE));
 	}
 
+	/**
+	 * 伺服器 1 tick 就把方塊放回(ack 跟著到)：挖掉的那一下已經有回送，不再接著挖，照回送以失敗結案。
+	 */
+	@Test
+	void aBreakTheServerPutsBackAtOnceIsNotDugAgain() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = site(h);
+		c.serverDelay = 1;
+		c.refuse(SPOT);
+		assertTrue(h.start(new BreakTask(h.kit, SPOT)).isOk());
+
+		Event failed = finish(h, c, 700);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("the server put the block back"), failed.text());
+		assertEquals(1, c.sent.stream().filter(op -> op.contains("start_break")).count(), c.sent.toString());
+		assertTrue(c.serverBlock(SPOT).is(Blocks.STONE));
+	}
+
 	/** 伺服器一直不回應：客戶端還留著預測的空氣，到期以沒確認回報，不說挖掉了。 */
 	@Test
 	void aBreakTheServerNeverAnswersIsNotReportedBroken() {

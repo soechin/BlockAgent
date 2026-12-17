@@ -81,7 +81,9 @@ public final class BreakTask extends Task {
 				broken = started;
 				return null;
 			}
-			return Steps.seq(Steps.run(_ -> started = true), Steps.perform(new BreakBlock(kit.hands, pos).tool(toolMatcher)),
+			// 挖掉的那一下有了就不再交給 BreakBlock：伺服器很快放回時它看到方塊還在會接著挖，回送才是結果
+			return Steps.seq(Steps.run(_ -> started = true),
+				Steps.until(_ -> reply != null, Steps.perform(new BreakBlock(kit.hands, pos).tool(toolMatcher))),
 				Steps.defer(this::settle));
 		});
 	}
