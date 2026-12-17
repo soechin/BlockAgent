@@ -1,7 +1,8 @@
 """Which game-test cases a change under src/gametest touches, read from the Java source before and after.
 
-A case is registered as `arena.test("name", body)` or `suite.run("name", body)`. The file is cut into the
-members of its top-level class; comments, whitespace and imports are ignored. A changed member belongs to
+A case is registered as `arena.test("name", body)`, `arena.continues("name", body)` or `suite.run("name", body)`.
+A case registered with `continues` picks up the state the case before it leaves, so it runs whenever that case
+does, and when that case is deleted. The file is cut into the members of its top-level class; comments, whitespace and imports are ignored. A changed member belongs to
 the cases whose registration names it, or to the cases of the one member that calls it. Anything else
 answers None: a member several members call, one no case reaches, one named in another test file, the
 registering method outside its registrations, the class header, a file with no registrations, a new or
@@ -9,7 +10,7 @@ deleted file. None means the caller runs the full regression.
 """
 import re
 
-REGISTER = re.compile(r"\b\w+\s*\.\s*(?:test|run)\s*\(\s*\"(\w+)\"\s*,")
+REGISTER = re.compile(r"\b\w+\s*\.\s*(test|continues|run)\s*\(\s*\"(\w+)\"\s*,")
 TOKEN = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|\w+|\S')
 TYPE = re.compile(r"\b(?:class|interface|enum|record)\s+(\w+)")
 ANNOTATION = re.compile(r"@\w+(?:\.\w+)*(?:\s*\([^()]*\))?")
@@ -117,12 +118,15 @@ class Source:
                 begin = i + 1
             i += 1
         self.registrations = {}
+        self.continued = set()
         for match in REGISTER.finditer(self.code):
             if self.bare[match.start():match.end()].count("(") != 1:
                 continue
             end = _closing(self.bare, self.bare.index("(", match.start()))
             rest = re.match(r"\s*;", self.bare[end:])
-            self.registrations[match[1]] = (match.start(), end + (rest.end() if rest else 0))
+            self.registrations[match[2]] = (match.start(), end + (rest.end() if rest else 0))
+            if match[1] == "continues":
+                self.continued.add(match[2])
 
     def _add(self, begin, end):
         if self.bare[begin:end].strip(" \t\n;"):
@@ -179,6 +183,16 @@ def _owners(src, name, others, seen=()):
     return cases, None
 
 
+def _followers(src, cases):
+    """Cases registered with `continues` right after one of `cases`, following the chain."""
+    found, previous = set(), None
+    for case in src.registrations:
+        if case in src.continued and previous in cases | found:
+            found.add(case)
+        previous = case
+    return found - cases
+
+
 def _registry(before, after):
     def skeleton(src):
         return normalize(re.sub(r'"(?:\\.|[^"\\\n])*"|,', " ", IMPORT.sub(" ", src.code)))
@@ -230,6 +244,10 @@ def touched(path, before, after, others):
     gone = sorted(set(old.registrations) - set(new.registrations))
     if gone:
         notes.append("刪掉的情境 " + "、".join(gone) + " 不必跑")
+        orphans = _followers(old, set(gone)) & set(new.registrations)
+        if orphans:
+            cases |= orphans
+            notes.append("接著刪掉的情境做的 " + "、".join(sorted(orphans)))
     for name in sorted(old.spans.keys() | new.spans.keys()):
         if old.body(name) == new.body(name):
             continue
@@ -246,4 +264,8 @@ def touched(path, before, after, others):
         notes.append(f"{name} → {'、'.join(sorted(picked)) or '(只屬於刪掉的情境)'}")
     if not notes:
         return set(), "只改註解、排版或 import，不需開遊戲"
+    after = _followers(new, cases)
+    if after:
+        cases |= after
+        notes.append("接著做的 " + "、".join(sorted(after)))
     return cases, "；".join(notes)

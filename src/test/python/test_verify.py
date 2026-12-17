@@ -52,6 +52,13 @@ public class FooGameTest implements FabricClientGameTest {
 """
 
 
+# FOO with a case that picks up where beta_far leaves off.
+CHAIN = FOO.replace(
+    '\t\t\tarena.test("beta_far", (k, c) -> beta(k, c, 8));\n',
+    '\t\t\tarena.test("beta_far", (k, c) -> beta(k, c, 8));\n\t\t\tarena.continues("beta_after", (k, c) -> after(k));\n',
+).replace("\n}\n", "\n\n\tprivate void after(TestKit k) {\n\t\tcheck(true, \"after\");\n\t}\n}\n")
+
+
 class Tree:
     """`select`'s view of the files: FOO at the base, `now` as it is now, and the other game-test sources."""
 
@@ -187,6 +194,28 @@ class GametestSelectionTest(unittest.TestCase):
         reads = {"src/gametest/java/blockagent/testkit/BarGameTest.java": 'class Bar { String f = "odd.json"; }'}
         self.assertIsNone(self.pick({}, ["src/test/resources/blockagent/odd.json"], others=reads)[0])
 
+    def test_a_case_registered_with_continues_runs_itself(self):
+        cases, why = self.pick({GAME: edit('check(true, "after")', 'check(false, "after")', CHAIN)}, base={GAME: CHAIN})
+        self.assertEqual(["beta_after"], cases)
+        self.assertIn("after → beta_after", why)
+
+    def test_a_case_runs_the_cases_that_continue_from_it(self):
+        cases, why = self.pick({GAME: edit("beta(k, c, 8)", "beta(k, c, 9)", CHAIN)}, base={GAME: CHAIN})
+        self.assertEqual(["beta_after", "beta_far"], cases)
+        self.assertIn("接著做的 beta_after", why)
+        self.assertEqual(["beta", "beta_after", "beta_far"], self.pick({GAME: edit("far > 0", "far > 1", CHAIN)}, base={GAME: CHAIN})[0])
+        self.assertEqual(["alpha"], self.pick({GAME: edit('"alpha");', '"alpha changed");', CHAIN)}, base={GAME: CHAIN})[0])
+
+    def test_deleting_the_case_before_a_continued_one_runs_that_one(self):
+        gone = edit('\t\t\tarena.test("beta_far", (k, c) -> beta(k, c, 8));\n', "", CHAIN)
+        cases, why = self.pick({GAME: gone}, base={GAME: CHAIN})
+        self.assertEqual(["beta_after"], cases)
+        self.assertIn("接著刪掉的情境做的 beta_after", why)
+
+    def test_turning_a_case_into_a_continued_one_runs_it(self):
+        turned = edit('arena.continues("beta_after"', 'arena.test("beta_after"', CHAIN)
+        self.assertEqual(["beta_after"], self.pick({GAME: turned}, base={GAME: CHAIN})[0])
+
     def test_one_real_case_selects_just_that_case(self):
         path = "src/gametest/java/blockagent/testkit/combat/RangedGameTest.java"
         real = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
@@ -195,6 +224,15 @@ class GametestSelectionTest(unittest.TestCase):
         self.assertEqual(1, real.count(head))
         changed = real.replace(head, head + "\n\t\tk.ctx.waitTicks(1);")
         self.assertEqual(["bow_button"], self.pick({path: changed}, [path], **tree)[0])
+
+    def test_a_real_portal_trip_selects_the_cases_that_continue_it(self):
+        path = "src/gametest/java/blockagent/testkit/world/NetherEndGameTest.java"
+        real = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
+        head = "private void portalTrip(TestKit k, BlockPos c, int step) throws Exception {"
+        self.assertEqual(1, real.count(head))
+        changed = real.replace(head, head + "\n\t\tk.ctx.waitTicks(1);")
+        self.assertEqual(["build_portal", "dimension_change_ends_task", "enter_portal", "nether_rules", "walk_around_portal"],
+                         self.pick({path: changed}, [path], base={path: real}, others={})[0])
 
 
 class VerifyTest(unittest.TestCase):
