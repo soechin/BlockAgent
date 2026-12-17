@@ -148,6 +148,27 @@ class WriteSignTaskFlowTest {
 		assertEquals(44, p.h.tick, "第 4 tick 送出，等 40 tick");
 	}
 
+	/**
+	 * 文字送出後、伺服器收到之前告示牌被拆掉(兩邊都已經是空氣)：伺服器那一格已經不是告示牌，不改字也不送內容回來，
+	 * 任務照常結案。
+	 */
+	@Test
+	void aSignBrokenAfterTheTextIsSentEndsTheTask() {
+		Post p = new Post();
+		p.c.eachTick(() -> {
+			if (p.c.sent.stream().anyMatch(op -> op.contains("sign_update")) && p.c.serverBlock(SIGN).is(Blocks.OAK_SIGN)) {
+				p.c.block(SIGN, Blocks.AIR);
+			}
+		});
+
+		Event ended = p.write(SignTextSlot.FRONT, "Welcome", 200);
+
+		assertEquals("task_failed", ended.type(), ended.text());
+		assertTrue(ended.text().startsWith("task=write_sign code="), ended.text());
+		assertEquals(1, p.c.sent.stream().filter(op -> op.contains("sign_update")).count(), "只送一次：" + p.c.sent);
+		assertTrue(p.c.serverBlock(SIGN).isAir());
+	}
+
 	/** 繞去背面的路上告示牌被拆了：不再走、不再按，以告示牌不見了結案。 */
 	@Test
 	void aSignBrokenOnTheWayEndsTheTask() {

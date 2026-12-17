@@ -20,9 +20,7 @@ import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -32,8 +30,6 @@ import java.util.UUID;
 final class FakeWriting {
 	private final FakeClient c;
 	private final List<Edit> edits = new ArrayList<>();
-	/** 放著的告示牌：位置 → 伺服器的那一份(客戶端的那一份在客戶端的世界裡)。 */
-	private final Map<BlockPos, SignBlockEntity> signs = new HashMap<>();
 
 	/** 一個到了伺服器才生效的編輯。 */
 	private record Edit(long arrives, Runnable apply) {}
@@ -69,12 +65,22 @@ final class FakeWriting {
 		SignBlockEntity client = (SignBlockEntity) ((EntityBlock) state.getBlock()).newBlockEntity(pos, state);
 		client.setLevel(c.world);
 		c.world.blockEntities.put(pos.immutable(), client);
-		signs.put(pos.immutable(), server);
 		return server;
 	}
 
+	/** 伺服器那一格現在的告示牌方塊實體(方塊換掉了就沒有，原版查的也是那一格現在的方塊實體)；沒有回 null。 */
+	private SignBlockEntity serverSign(BlockPos pos) {
+		return c.blocks.serverLevel.getBlockEntity(pos) instanceof SignBlockEntity sign ? sign : null;
+	}
+
+	/** 伺服器那一格現在是告示牌。 */
 	boolean hasSign(BlockPos pos) {
-		return signs.containsKey(pos);
+		return serverSign(pos) != null;
+	}
+
+	/** 客戶端那一格現在是告示牌。 */
+	boolean clientHasSign(BlockPos pos) {
+		return c.world.getBlockEntity(pos) instanceof SignBlockEntity;
 	}
 
 	/**
@@ -84,7 +90,8 @@ final class FakeWriting {
 	 * 告示牌上的點擊指令沒有做。
 	 */
 	void openSign(BlockPos pos) {
-		SignBlockEntity sign = signs.get(pos);
+		SignBlockEntity sign = serverSign(pos);
+		if (sign == null) return;
 		SignTextSlot slot = sign.getSlotPlayerIsFacing(c.player);
 		UUID editor = sign.getPlayerWhoMayEdit();
 		boolean otherEditing = editor != null && !editor.equals(c.player.getUUID());
@@ -100,16 +107,18 @@ final class FakeWriting {
 	 * 伺服器收到告示牌的文字：照原版 {@code ServerGamePacketListenerImpl.handleSignUpdate} 去掉格式碼，交給原版的
 	 * {@code SignBlockEntity.updateSignText}(只收准許編輯的玩家送的、沒上蠟的)；再把方塊實體的內容送回客戶端
 	 * ({@code ClientboundBlockEntityDataPacket}，客戶端照原版 {@code handleBlockEntityData} 讀進自己那一份)。
+	 * 那一格已經不是告示牌(文字到之前被拆掉)時原版什麼都不做，客戶端也收不到內容。
 	 */
 	private void update(ServerboundSignUpdatePacket packet) {
-		SignBlockEntity sign = signs.get(packet.pos());
+		SignBlockEntity sign = serverSign(packet.pos());
 		if (sign == null) return;
 		List<FilteredText> lines = packet.lines().stream().map(ChatFormatting::stripFormatting).map(FilteredText::passThrough).toList();
 		sign.updateSignText(c.player, packet.slot(), lines);
 		var registries = c.level.registryAccess();
 		var tag = sign.getUpdateTag(registries);
-		c.world.getBlockEntity(packet.pos()).loadWithComponents(
-			net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, registries, tag));
+		if (c.world.getBlockEntity(packet.pos()) instanceof SignBlockEntity mine) {
+			mine.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, registries, tag));
+		}
 	}
 
 	/**
