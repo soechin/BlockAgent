@@ -590,6 +590,30 @@ class OwnNavExecutorTest {
 	}
 
 	@Test
+	void holderArrivingRightPastTheGateLetsTheNavCloseItFirst() {
+		try (Rig r = new Rig()) {
+			BlockPos g = fenceWithGate(r, 3, false);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			Walk walk = r.walks.open();
+			Goal past = new Goal.Block(g.getX() + 1, g.getY(), g.getZ());
+			r.startAsTask(walk, past);
+			boolean winding = false;
+			// 任務比導航先 tick、用同一份到達判斷：一到就交給導航收尾
+			for (int i = 0; i < 300 && r.nav.state().active(); i++) {
+				if (!winding && r.nav.reached(past)) {
+					winding = walk.arrive();
+					assertTrue(winding, "還記著剛點開的門，導航要收尾");
+				}
+				r.stepOneTick();
+			}
+			assertTrue(winding);
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+			assertFalse(gateOpen(r, g), "目的地就在門後第一格也要關門");
+			assertEquals(2, clicksOn(r, g), r.fc.sent.toString());
+		}
+	}
+
+	@Test
 	void arrivingInsideTheGatewayLeavesTheGateOpen() {
 		try (Rig r = new Rig()) {
 			BlockPos g = fenceWithGate(r, 3, false);

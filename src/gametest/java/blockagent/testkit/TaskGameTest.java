@@ -141,6 +141,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("goto_ladder_and_vine", this::gotoLadderAndVine);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
 			arena.test("goto_closes_gate_behind", this::gotoClosesGateBehind);
+			arena.test("goto_closes_gate_at_short_goal", this::gotoClosesGateAtShortGoal);
 			arena.test("goto_iron_door_switches", this::gotoIronDoorWithSwitches);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
@@ -3298,6 +3299,37 @@ public class TaskGameTest implements FabricClientGameTest {
 		check(!gates[1], "自己點開的柵欄門穿過後應關上");
 		check(gates[3], "本來就開著的柵欄門應維持開著");
 		System.out.println("[ok] goto 穿過自己開的柵欄門後關上，本來開著的不動");
+	}
+
+	/**
+	 * 目的地就在柵欄門後一兩格：到了也要關上自己點開的門；目的地就是門格、人還站在門板的位置上時不關。
+	 * 簡化：一道南北向的柵欄，中間一扇關著的柵欄門，繞過柵欄兩端要多走十幾格；三趟都從門西邊兩格出發。
+	 */
+	private void gotoClosesGateAtShortGoal(TestKit k, BlockPos c) {
+		int half = 6;
+		BlockPos gate = c.offset(1, 0, 0), start = c.offset(-1, 0, 0);
+		k.cmd("fill " + TestKit.pos(c.offset(-3, -1, -half - 3)) + " " + TestKit.pos(c.offset(5, -1, half + 3)) + " minecraft:stone");
+		k.cmd("fill " + TestKit.pos(c.offset(-3, 0, -half - 3)) + " " + TestKit.pos(c.offset(5, 2, half + 3)) + " minecraft:air");
+		k.cmd("fill " + TestKit.pos(gate.offset(0, 0, -half)) + " " + TestKit.pos(gate.offset(0, 0, half)) + " minecraft:oak_fence");
+		shortGateTrip(k, gate, start, gate.east(), 0, true, "門後第一格");
+		shortGateTrip(k, gate, start, gate.east(2), 1, true, "門後第二格 range=1");
+		shortGateTrip(k, gate, start, gate, 0, false, "門格本身");
+		System.out.println("[ok] goto 目的地在門後一兩格也關門，目的地是門格不關");
+	}
+
+	/** 把柵欄門關回去、站回出發點，goto 到 {@code goal}，再看門是不是照 {@code closes} 關上或開著。 */
+	private static void shortGateTrip(TestKit k, BlockPos gate, BlockPos start, BlockPos goal, int range, boolean closes, String what) {
+		k.cmd("setblock " + TestKit.pos(gate) + " minecraft:oak_fence_gate[facing=east,open=false]");
+		k.cmd("tp @p " + TestKit.pos(start));
+		k.ctx.waitTicks(10);
+		String done = untilDone(k, k.ai.call(k.ctx, "goto", McpTestClient.args("x", goal.getX(), "y", goal.getY(),
+			"z", goal.getZ(), "range", range, "wait_sec", 0)), 30);
+		check(done.contains("task_done: task=goto"), what + "應走到：" + done);
+		boolean open = k.server.computeOnServer(s -> {
+			BlockState st = s.overworld().getBlockState(gate);
+			return st.is(Blocks.OAK_FENCE_GATE) && st.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN);
+		});
+		check(open != closes, what + (closes ? "：穿過自己點開的柵欄門後應關上" : "：人還站在門格裡不應關門") + " pos=" + k.myPos());
 	}
 
 	private static void waitDoorClosed(TestKit k, BlockPos door, String msg) {

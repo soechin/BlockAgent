@@ -14,8 +14,8 @@ final class NavAcceptance {
 		// 到得了：挖開擋路的牆、墊腳翻過去、走木門、走有開關的鐵門、走柵欄門進圍欄
 		"goto_breaks_wall_with_tool", "goto_brings_scaffold_to_hotbar", "goto_door_pressure_plate", "goto_iron_door_switches",
 		"farm_fenced_field_through_gate",
-		// 穿過自己點開的門後關上，本來開著的門不動
-		"goto_closes_gate_behind",
+		// 穿過自己點開的門後關上(目的地就在門後也關)，本來開著的門不動
+		"goto_closes_gate_behind", "goto_closes_gate_at_short_goal",
 		// 不拆受保護的方塊；有門走門，不墊腳翻牆
 		"path_keeps_own_wall", "path_keeps_own_natural_wall", "path_prefers_gate_over_pillaring_and_tracks_scaffold",
 		"path_keeps_block_holding_torch", "path_digs_away_from_chest",

@@ -16,6 +16,8 @@ public final class FakeNav implements Nav {
 	/** 當下那一步不能安全中斷：{@link #stop} 之後還在走。 */
 	public boolean midStep;
 	public boolean handsFree;
+	/** 持有者判定到了時還有收尾要做({@link #arrive} 回 true，之後由測試自己改 {@link #busy})。 */
+	public boolean windsDown;
 
 	@Override
 	public void go(Goal goal) {
@@ -29,6 +31,11 @@ public final class FakeNav implements Nav {
 	public void stop() {
 		stopped++;
 		if (!midStep) busy = false;
+	}
+
+	@Override
+	public boolean arrive() {
+		return windsDown;
 	}
 
 	@Override

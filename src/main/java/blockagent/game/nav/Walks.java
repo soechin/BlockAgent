@@ -74,6 +74,10 @@ public final class Walks {
 		return out != null && out.goalVersion() == expectedVersion ? out : null;
 	}
 
+	boolean arrive(Walk walk) {
+		return holder == walk && nav.arrive();
+	}
+
 	void halt(Walk walk) {
 		if (holder == walk || (holder == null && nav.state().active())) release();
 	}

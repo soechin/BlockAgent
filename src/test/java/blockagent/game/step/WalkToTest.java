@@ -70,6 +70,23 @@ class WalkToTest {
 	}
 
 	@Test
+	void arrivedWaitsForTheNavToWindDownWithoutStoppingIt() {
+		FakeHost host = new FakeHost();
+		boolean[] arrived = {false};
+		WalkTo walk = new WalkTo(host, TARGET, _ -> arrived[0], _ -> UNREACHABLE);
+		walk.tick(null);
+		host.nav.windsDown = true;
+		arrived[0] = true;
+		assertTrue(walk.tick(null).pending());
+		arrived[0] = false;
+		assertTrue(walk.tick(null).pending(), "已經判定到了，收尾時離開目的地也不重新判斷");
+		assertEquals(0, host.nav.stopped, "導航收尾(關剛穿過的門)時不打斷它");
+		host.nav.busy = false;
+		assertTrue(walk.tick(null).ok(), "導航收尾結案後就算到了，不當成到不了");
+		assertFalse(walk.moving());
+	}
+
+	@Test
 	void ontoWalksToStandOnThatBlock() {
 		FakeHost host = new FakeHost();
 		WalkTo walk = WalkTo.onto(host, TARGET, _ -> false, _ -> UNREACHABLE);

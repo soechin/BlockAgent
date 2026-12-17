@@ -195,6 +195,8 @@ public final class OwnNav implements Nav {
 	/** 正在關的門與關門動作；不是 null 表示已經停下來點門，在等伺服器回報。 */
 	private UseBlock closing;
 	private OpenedDoor closingAt;
+	/** 持有者已經判定到了({@link #arrive})：不再往目標走，關完剛穿過的門就結案。 */
+	private boolean holderArrived;
 
 	/** 記下的門：位置與點開時的方塊(換成別的方塊就不是同一扇)。 */
 	private record OpenedDoor(BlockPos pos, Block block) {
@@ -259,6 +261,7 @@ public final class OwnNav implements Nav {
 			return;
 		}
 		sync();
+		holderArrived = false;
 		Minecraft mc = Minecraft.getInstance();
 		boolean follows = followUp;
 		followUp = false;
@@ -566,7 +569,7 @@ public final class OwnNav implements Nav {
 
 		// 檢查是否已經到達目標(若最後一步正往目標格心收斂或尚有未確認方塊改動，須等該步驅動收尾才結案)。
 		// 剛穿過的門關得成就先關再結案，關不成就不關
-		if (atGoal(mc, activeGoal)
+		if ((holderArrived || atGoal(mc, activeGoal))
 			&& !hasUnconfirmedStepChange()
 			&& !isCenteringFinalGoal(mc)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
@@ -1239,6 +1242,19 @@ public final class OwnNav implements Nav {
 		openedDoors.clear();
 		closing = null;
 		closingAt = null;
+		holderArrived = false;
+	}
+
+	/**
+	 * 持有者判定到了，但還記著剛點開的門：不馬上停，照導航自己到達時的做法收尾(最後一步收斂到格心、關得成的門關上)再結案。
+	 * 任務比導航先 tick、又用同一份到達判斷({@link #reached})，直接停下的話導航永遠輪不到到達時關門
+	 * (遊戲測試：目的地在柵欄門後第一格，門一直開著)。
+	 */
+	@Override
+	public boolean arrive() {
+		if (activeGoal == null || openedDoors.isEmpty() && closing == null) return false;
+		holderArrived = true;
+		return true;
 	}
 
 	/**

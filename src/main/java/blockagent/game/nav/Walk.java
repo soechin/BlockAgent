@@ -79,6 +79,14 @@ public final class Walk {
 	}
 
 	/**
+	 * 自己判定到了：導航還有到達時的收尾(關剛穿過的門)就交給它做完自己結案，回 true，之後看 {@link #active}；
+	 * 沒有收尾、或目標是別人設的回 false，什麼都不動，照常 {@link #halt}。
+	 */
+	public boolean arrive() {
+		return walks.arrive(this);
+	}
+
+	/**
 	 * 放掉自己設的目標並停下來，先前放掉卻還沒停住的殘路也再停一次(見 {@link Walks#release})；
 	 * 目標是別人設的就只忘掉記下的目的地。
 	 */

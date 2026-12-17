@@ -59,6 +59,14 @@ public interface Nav {
 	/** 停下來、放掉目標，並放開導航按著的鍵。 */
 	void stop();
 
+	/**
+	 * 持有者判定到了：還有到達時要收尾的事(關剛穿過的門)就接著做，做完自己結案，回 true；
+	 * 沒有就回 false，什麼都不動，由呼叫端照常 {@link #stop}。
+	 */
+	default boolean arrive() {
+		return false;
+	}
+
 	/** 導航當下的狀態與最近一趟結案結果。 */
 	State state();
 

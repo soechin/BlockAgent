@@ -10,7 +10,10 @@ import net.minecraft.core.BlockPos;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** 走到定點。已經在那裡就當場完成；尋路結案或停下來還沒到就立即判定到不了。 */
+/**
+ * 走到定點。已經在那裡就當場完成；尋路結案或停下來還沒到就立即判定到不了。
+ * 到了而導航還要收尾(關剛穿過的門)時，等導航做完才算完成。
+ */
 public final class WalkTo implements Step {
 	private final StepHost host;
 	private final Goal goal;
@@ -19,6 +22,8 @@ public final class WalkTo implements Step {
 	private final Function<Minecraft, Outcome> unreachable;
 	private Predicate<Minecraft> giveUp = _ -> false;
 	private boolean walking;
+	/** 到了，等導航收尾(關剛穿過的門)自己結案。 */
+	private boolean finishing;
 	private NavOutcome failure;
 
 	/**
@@ -66,7 +71,17 @@ public final class WalkTo implements Step {
 
 	@Override
 	public Outcome tick(Minecraft mc) {
-		if (arrived.test(mc) || giveUp.test(mc)) {
+		if (finishing) {
+			if (host.walk().active()) return Outcome.PENDING;
+			halt();
+			return Outcome.OK;
+		}
+		boolean done = arrived.test(mc);
+		if (done || giveUp.test(mc)) {
+			if (done && walking && host.walk().arrive()) {
+				finishing = true;
+				return Outcome.PENDING;
+			}
 			halt();
 			return Outcome.OK;
 		}
@@ -90,6 +105,7 @@ public final class WalkTo implements Step {
 	private void halt() {
 		if (walking) host.walk().halt();
 		walking = false;
+		finishing = false;
 	}
 
 	@Override
