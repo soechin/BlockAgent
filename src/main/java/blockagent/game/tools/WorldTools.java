@@ -274,7 +274,7 @@ final class WorldTools {
 
 	private static ToolDef buildWallTool(ToolHost a) {
 		return ToolDef.task("build_wall", "Build a straight wall between two points (same x or same z), height blocks up from the lower "
-				+ "point. Clears blocking natural blocks first by default (protecting artificial and others' blocks); pass clear_natural=false "
+				+ "point. Clears blocking natural blocks and your own walking scaffold first by default (protecting artificial and others' blocks); pass clear_natural=false "
 				+ "to fill empty cells only. dry_run=true previews (also while paused).",
 			Hints.DESTRUCTIVE, Schema.object().string("from", "\"x,y,z\"", true).string("to", "\"x,y,z\"", true)
 				.integer("height", null, true).range(1, 16).string("material", "Block item id", true)
@@ -294,7 +294,7 @@ final class WorldTools {
 	private static ToolDef buildHouseTool(ToolHost a) {
 		return ToolDef.task("build_house", "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the "
 				+ "terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id and origin are in the result, resume with "
-				+ "build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks and its own blocks. "
+				+ "build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks, its own blocks and your own walking scaffold. "
 				+ "dry_run=true previews.",
 			Hints.DESTRUCTIVE, Schema.object().string("from", "Outer wall corner \"x,y,z\"; y = interior standing level (floor sits at y-1)", false)
 				.string("to", "Opposite outer wall corner \"x,y,z\"", false)
@@ -325,7 +325,7 @@ final class WorldTools {
 
 	private static ToolDef buildBlueprintTool(ToolHost a) {
 		return ToolDef.task("build_blueprint", "Save, build, show, modify or demolish multi-block blueprints. Building only touches "
-				+ "natural blocks and blocks this blueprint placed. Kept after missing materials; resume by id. For a plain "
+				+ "natural blocks, blocks this blueprint placed and your own walking scaffold. Kept after missing materials; resume by id. For a plain "
 				+ "house use build_house.",
 			Hints.DESTRUCTIVE, Schema.object().enumString("action", "create: save and build. resume: continue by id. list. show: "
 						+ "parts and site diff. update: parts replaces all or add_parts appends, then builds; own blocks no longer in "

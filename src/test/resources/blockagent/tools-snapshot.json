@@ -1204,7 +1204,7 @@
   },
   {
     "name": "build_wall",
-    "description": "Build a straight wall between two points (same x or same z), height blocks up from the lower point. Clears blocking natural blocks first by default (protecting artificial and others\u0027 blocks); pass clear_natural\u003dfalse to fill empty cells only. dry_run\u003dtrue previews (also while paused).",
+    "description": "Build a straight wall between two points (same x or same z), height blocks up from the lower point. Clears blocking natural blocks and your own walking scaffold first by default (protecting artificial and others\u0027 blocks); pass clear_natural\u003dfalse to fill empty cells only. dry_run\u003dtrue previews (also while paused).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1269,7 +1269,7 @@
   },
   {
     "name": "build_house",
-    "description": "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id and origin are in the result, resume with build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks and its own blocks. dry_run\u003dtrue previews.",
+    "description": "Build a livable house (walls, windows, flat roof, door; keeps natural ground by default and fills only dips, pass floor to pave) fitted to the terrain; refuses if the ground varies more than 3. Saved as a blueprint: the id and origin are in the result, resume with build_blueprint. Pass id to regenerate it with changed params. Touches only natural blocks, its own blocks and your own walking scaffold. dry_run\u003dtrue previews.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1358,7 +1358,7 @@
   },
   {
     "name": "build_blueprint",
-    "description": "Save, build, show, modify or demolish multi-block blueprints. Building only touches natural blocks and blocks this blueprint placed. Kept after missing materials; resume by id. For a plain house use build_house.",
+    "description": "Save, build, show, modify or demolish multi-block blueprints. Building only touches natural blocks, blocks this blueprint placed and your own walking scaffold. Kept after missing materials; resume by id. For a plain house use build_house.",
     "inputSchema": {
       "type": "object",
       "properties": {

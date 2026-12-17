@@ -49,6 +49,10 @@ public final class BuildPreflight {
 	public static final String NOT_OWN = "not_own";
 	/** 阻擋原因：舊版本的這格先前自己挖下去了，伺服器還沒回答，客戶端看到的空氣只是預測。 */
 	public static final String UNCONFIRMED = "unconfirmed";
+	/** 阻擋原因：別人放的方塊(不在帳本、不是天然的)。 */
+	public static final String OTHERS = "others_block";
+	/** 阻擋原因：自己另外正式放的方塊(不是這份設計、也不是走路墊腳的)。 */
+	public static final String OWN_BUILD = "own_build";
 
 	public record Design(Map<BlockPos, BuildTarget> cells, AreaInspection.Region bounds, Item material, Set<BlockPos> reserved,
 				  boolean clearNatural) {
@@ -227,6 +231,28 @@ public final class BuildPreflight {
 		return false;
 	}
 
+	/** 走路時自己墊腳留下、帳本還記著的方塊：清場時和天然方塊一樣挖掉(施工範圍裡的尋路墊腳不留，goto 不自己收回)。 */
+	private static boolean clearableScaffold(RuleGuard guard, Level level, BlockPos pos, BlockState current) {
+		return guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), current) && current.getDestroySpeed(level, pos) >= 0
+			&& guard.canBreak(level, pos).allowed();
+	}
+
+	/**
+	 * 擋在設計格上、清場不動的方塊為什麼不動，讓 AI 分得出是誰的：{@link #OTHERS} 別人放的，{@link #OWN_BUILD} 自己另外蓋的
+	 * (正式放置，不是墊腳)，{@code own_scaffold} 自己走路墊腳的、{@code natural} 天然方塊，這兩種只在這次不清場({@code clear_natural=false})
+	 * 時留著，{@code protected} 規矩不准拆(門框、任務保留的格子、挖不動的)。設計要放方塊時另附 {@code want=}。
+	 */
+	private static String blockedReason(RuleGuard guard, Level level, BlockPos pos, BlockState current, BuildTarget target) {
+		boolean own = guard.isOwned(level, pos, current);
+		boolean natural = guard.isNatural(current);
+		String reason;
+		if (!own && !natural) reason = OTHERS;
+		else if (!guard.canBreak(level, pos).allowed() || current.getDestroySpeed(level, pos) < 0) reason = "protected";
+		else if (own) reason = guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), current) ? "own_scaffold" : OWN_BUILD;
+		else reason = "natural";
+		return target.state().isAir() ? reason : reason + " want=" + shortState(target.state());
+	}
+
 	public static Check inspect(RuleGuard guard, Minecraft mc, Design design) {
 		return inspect(guard, mc, design, Map.of(), _ -> false);
 	}
@@ -350,11 +376,9 @@ public final class BuildPreflight {
 			}
 			boolean natural = design.clearNatural() && guard.clearableNatural(level, pos, current);
 			boolean old = blueprint && !natural && ownOldDesign(guard, level, pos, current, before.get(pos));
-			if (!natural && !old) {
-				String reason = target.state().isAir() ? "design_wants_air_but_block_is_not_natural_or_own"
-					: "occupied want=" + shortState(target.state());
-				var verdict = guard.canBreak(level, pos);
-				issues.put(pos, new Cell(pos, current, State.OCCUPIED, verdict.allowed() ? reason : "protected"));
+			boolean scaffold = design.clearNatural() && !natural && !old && clearableScaffold(guard, level, pos, current);
+			if (!natural && !old && !scaffold) {
+				issues.put(pos, new Cell(pos, current, State.OCCUPIED, blockedReason(guard, level, pos, current, target)));
 				continue;
 			}
 			digs.put(pos, current);

@@ -5,8 +5,13 @@ import blockagent.core.result.ToolResult;
 import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.mcp.Args;
+import blockagent.game.build.BuildPreflight;
+import blockagent.game.scan.AreaInspection;
+import blockagent.game.scan.BuildTarget;
+import blockagent.game.world.RuleGuard;
 import com.google.gson.JsonObject;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -17,7 +22,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 藍圖工具({@link Blueprints})從呼叫到藍圖檔：存好的紀錄、真正的 {@code BuildPreflight} 與 {@code BuildTask}，世界與伺服器的回應由
  * {@link FakeClient} 提供。驗的是紀錄什麼時候留著、什麼時候刪掉：只有每一格都看得到、自己蓋的都被伺服器確認拆掉、也沒有認不出來的
- * 相符方塊時才刪。
+ * 相符方塊時才刪；以及清場遇到走路時自己墊的方塊時照樣清掉，清不了的格子回報是誰的。
  */
 class BlueprintsFlowTest {
 	private static final String ID = "00000000-0000-4000-8000-000000000152";
@@ -63,7 +71,11 @@ class BlueprintsFlowTest {
 
 	/** 存一份藍圖：一排木板從 {@code origin} 往東 {@code length} 格；{@code previous} 是還沒施工完成的舊版本(JSON 陣列，沒有就是 null)。 */
 	private void save(BlockPos origin, int length, String previous) throws IOException {
-		String parts = "[{\"from\":\"0,0,0\",\"to\":\"" + (length - 1) + ",0,0\",\"block\":\"oak_planks\"}]";
+		save(origin, "[{\"from\":\"0,0,0\",\"to\":\"" + (length - 1) + ",0,0\",\"block\":\"oak_planks\"}]", previous);
+	}
+
+	/** 存一份藍圖：{@code parts} 是零件的 JSON 陣列(座標相對 {@code origin})。 */
+	private void save(BlockPos origin, String parts, String previous) throws IOException {
 		String json = "{\"id\":\"" + ID + "\",\"name\":\"hut\",\"dimension\":\"minecraft:overworld\",\"origin\":\""
 			+ origin.getX() + "," + origin.getY() + "," + origin.getZ() + "\",\"parts\":" + parts
 			+ (previous == null ? "" : ",\"previous\":" + previous) + "}";
@@ -75,6 +87,15 @@ class BlueprintsFlowTest {
 	private void own(BlockPos pos) {
 		c.block(pos, Blocks.OAK_PLANKS);
 		h.kit.tracker.markOwned(pos, Blocks.OAK_PLANKS.defaultBlockState());
+	}
+
+	/** 走路時自己墊腳留下的圓石：兩邊的世界都有，帳本記成尋路墊腳。 */
+	private void pathScaffold(BlockPos pos) {
+		c.block(pos, Blocks.COBBLESTONE);
+		String dim = RuleGuard.currentDim();
+		h.ledger.expectPlacement(dim, pos.asLong(), RuleGuard.blockId(Blocks.COBBLESTONE.defaultBlockState()), 0, true);
+		h.ledger.onBlockUpdate(dim, pos.asLong(), RuleGuard.blockId(Blocks.COBBLESTONE.defaultBlockState()), false, 0, true);
+		assertTrue(h.kit.guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), c.clientBlock(pos)), "佈置：帳本要記成尋路墊腳");
 	}
 
 	private ToolResult call(String action) {
@@ -333,5 +354,71 @@ class BlueprintsFlowTest {
 		assertEquals("PATH_BLOCKED", result.code(), result.text());
 		assertTrue(result.text().contains("16,64,0:unloaded"), result.text());
 		assertTrue(Files.readString(file()).contains("\"previous\""), "舊版本還在紀錄裡");
+	}
+
+	/**
+	 * 藍圖要空著的格子上有一根走路時自己墊的 2 格圓石柱(道路基準的 15,-56,9 與 15,-55,9)：清場時和天然方塊一樣挖掉，
+	 * 不略過、不說成別人的，旁邊的木板照蓋。
+	 */
+	@Test
+	void ownWalkingScaffoldWhereTheBlueprintWantsAirIsCleared() throws IOException {
+		site();
+		BlockPos low = new BlockPos(2, 64, 0), high = new BlockPos(2, 65, 0), plank = new BlockPos(3, 64, 0);
+		pathScaffold(low);
+		pathScaffold(high);
+		c.give(0, Items.IRON_PICKAXE, 1);
+		c.give(1, Items.OAK_PLANKS, 1);
+		save(low, "[{\"from\":\"0,0,0\",\"to\":\"0,1,0\",\"block\":\"air\"},{\"from\":\"1,0,0\",\"block\":\"oak_planks\"}]", null);
+
+		ToolResult started = call("resume");
+		assertTrue(started.isOk(), started.text());
+		assertFalse(started.text().contains("skipped"), "自己的墊腳不算擋路：" + started.text());
+		Event done = finish(3000);
+
+		assertTrue(done.text().contains("result=built") && done.text().contains("dug=2"), done.text());
+		assertTrue(c.serverBlock(low).isAir() && c.serverBlock(high).isAir(), "墊腳柱要拆掉");
+		assertTrue(c.serverBlock(plank).is(Blocks.OAK_PLANKS));
+	}
+
+	/**
+	 * 藍圖要放別種方塊的格子上是走路時自己墊的圓石(道路基準的 39,-53,24 要的是樓梯)：先挖掉再放。替身放方塊時一律放預設狀態、
+	 * 不照視角算朝向，所以這裡改放沒有朝向的木板；樓梯朝向由原版的放置規則決定，不是這個案例要驗的。
+	 */
+	@Test
+	void ownWalkingScaffoldWhereTheBlueprintWantsAnotherBlockIsReplaced() throws IOException {
+		site();
+		BlockPos at = new BlockPos(2, 64, 0);
+		pathScaffold(at);
+		c.give(0, Items.IRON_PICKAXE, 1);
+		c.give(1, Items.OAK_PLANKS, 1);
+		save(at, 1, null);
+
+		ToolResult started = call("resume");
+		assertTrue(started.isOk(), started.text());
+		assertFalse(started.text().contains("skipped"), "自己的墊腳不算擋路：" + started.text());
+		Event done = finish(3000);
+
+		assertTrue(done.text().contains("result=built") && done.text().contains("dug=1"), done.text());
+		assertTrue(c.serverBlock(at).is(Blocks.OAK_PLANKS), c.serverBlock(at).toString());
+	}
+
+	/** 清場不動的格子，預檢的原因分得出是誰的：別人放的、自己另外蓋的；設計要放方塊時附上要放什麼。 */
+	@Test
+	void blockedCellsSayWhoseBlockItIs() {
+		site();
+		BlockPos others = new BlockPos(2, 64, 0), mine = new BlockPos(3, 64, 0);
+		c.block(others, Blocks.COBBLESTONE);
+		c.block(mine, Blocks.COBBLESTONE);
+		h.kit.tracker.markOwned(mine, Blocks.COBBLESTONE.defaultBlockState());
+		var cells = new LinkedHashMap<BlockPos, BuildTarget>();
+		cells.put(others, BuildPreflight.AIR);
+		cells.put(mine, new BuildTarget(Blocks.OAK_PLANKS.defaultBlockState(), Set.of()));
+		var design = new BuildPreflight.Design(cells, AreaInspection.Region.between(others, mine), null, Set.of());
+
+		var reasons = BuildPreflight.inspect(h.kit.guard, c.mc, design).blockers().stream()
+			.collect(Collectors.toMap(BuildPreflight.Cell::pos, BuildPreflight.Cell::reason));
+
+		assertEquals(BuildPreflight.OTHERS, reasons.get(others), reasons.toString());
+		assertEquals(BuildPreflight.OWN_BUILD + " want=oak_planks", reasons.get(mine), reasons.toString());
 	}
 }
