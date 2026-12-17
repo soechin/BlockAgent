@@ -105,6 +105,7 @@ public class TaskGameTest implements FabricClientGameTest {
 			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
 			arena.test("livestock_cull_keeps_breeders", this::livestockCullKeepsBreeders);
 			arena.test("livestock_breed_5x5", this::livestockBreedFiveByFive);
+			arena.test("livestock_enter_cow_in_lane", this::livestockEnterCowInLane);
 			arena.test("livestock_breed_precheck", this::livestockBreedPrecheck);
 			arena.test("livestock_no_gate", this::livestockNoGate);
 			arena.test("livestock_l_shaped_pen", this::livestockLShapedPen);
@@ -1433,8 +1434,13 @@ public class TaskGameTest implements FabricClientGameTest {
 	 */
 	private static boolean inFivePen(net.minecraft.world.entity.Entity e, BlockPos c) {
 		net.minecraft.world.phys.AABB b = e.getBoundingBox();
+		return insideFivePen(new net.minecraft.world.phys.Vec3(b.minX, 0, b.minZ), c) && insideFivePen(new net.minecraft.world.phys.Vec3(b.maxX, 0, b.maxZ), c);
+	}
+
+	/** 點在 {@link #fivePen} 四邊柵欄的中線以內。 */
+	private static boolean insideFivePen(net.minecraft.world.phys.Vec3 p, BlockPos c) {
 		double mid = 0.5;
-		return b.minX >= c.getX() + 4 + mid && b.maxX <= c.getX() + 10 + mid && b.minZ >= c.getZ() - 3 + mid && b.maxZ <= c.getZ() + 3 + mid;
+		return p.x >= c.getX() + 4 + mid && p.x <= c.getX() + 10 + mid && p.z >= c.getZ() - 3 + mid && p.z <= c.getZ() + 3 + mid;
 	}
 
 	/**
@@ -1501,10 +1507,28 @@ public class TaskGameTest implements FabricClientGameTest {
 	private static void printPenLog(TestKit k, int mark, String text) {
 		if (!text.contains("escaped=") && !text.contains("drops_left=")) return;
 		for (String line : TestKit.since(k, mark).split("\n")) {
-			if (line.matches(".*\"action\":\"(pen_door|pen_shove|pen_gate_changed|animal_left_pen|gate_blocked)\".*")) {
+			if (line.matches(".*\"action\":\"(pen_door|pen_gate_opened|pen_shove|livestock_drop_left|pen_gate_changed|animal_left_pen|gate_blocked)\".*")) {
 				System.out.println("[pen-log] " + line);
 			}
 		}
+	}
+
+	/**
+	 * 牲畜跑出去時的回報(R84)：門開著的那幾 tick 動物自己走出去，底層擋不住，結案要回報 {@code escaped} 的數量、
+	 * {@code escaped_animals} 與用 herd 帶回的提示；沒有跑出去就不該回報。回傳有沒有跑出去：有的話欄裡的動物變了，
+	 * 呼叫端只再檢查門與自己的位置，不檢查跟動物有關的結果。
+	 */
+	private static boolean checkEscapes(TestKit k, String text, int[] ids, java.util.function.Predicate<net.minecraft.world.entity.Entity> inside) {
+		long out = k.server.computeOnServer(s -> java.util.Arrays.stream(ids).filter(id -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.Entity e
+			&& e.isAlive() && !inside.test(e)).count());
+		if (out == 0) {
+			check(!text.contains("escaped="), "沒有動物跑出去就不該回報 escaped：" + text);
+			return false;
+		}
+		check(text.contains(" escaped=" + out + " ") && text.contains(" escaped_animals=") && text.contains("herd can bring them back"),
+			out + " 隻跑出去，應回報 escaped、escaped_animals 與 herd 的提示：" + text);
+		System.out.println("[escaped] " + out + " 隻跑出去，已回報：" + text);
+		return true;
 	}
 
 	/**
@@ -1525,13 +1549,24 @@ public class TaskGameTest implements FabricClientGameTest {
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		if (text.contains("task_failed")) System.out.println(TestKit.since(k, mark));
 		printPenLog(k, mark, text);
-		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
-		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
-		check(wool >= 3, "每隻羊至少掉 1 塊羊毛，應都撿到(現有 " + wool + ")：" + text);
-		check(!text.contains("escaped=") && !text.contains("drops_left="), "不該有羊跑掉或漏撿：" + text);
-		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
+		BlockPos shearGate = c.offset(4, 0, 0);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(shearGate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);
 		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		if (checkEscapes(k, text, ids, e -> inFivePen(e, c))) return;
+		check(text.contains("sheared=3"), "應剪完 3 隻羊：" + text);
+		int wool = k.ctx.computeOnClient(mc -> Inv.count(mc.player, st -> st.is(net.minecraft.tags.ItemTags.WOOL)));
+		// 彈到柵欄中線外的羊毛照設計不追、回報 drops_left；中線內的從欄裡都撿得到，留下就是漏撿
+		int[] woolLeft = k.server.computeOnServer(s -> {
+			int[] n = new int[2];
+			for (net.minecraft.world.entity.item.ItemEntity it : s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+				new net.minecraft.world.phys.AABB(c).inflate(16), it -> it.getItem().is(net.minecraft.tags.ItemTags.WOOL))) {
+				n[insideFivePen(it.position(), c) ? 0 : 1] += it.getItem().getCount();
+			}
+			return n;
+		});
+		check(woolLeft[0] == 0, "圍欄裡的羊毛都應撿到(留下 " + woolLeft[0] + " 塊)：" + text);
+		check(wool + woolLeft[1] >= 3, "每隻羊至少掉 1 塊羊毛，欄裡的應都撿到(撿到 " + wool + "、彈出欄外 " + woolLeft[1] + ")：" + text);
 		k.ctx.waitTicks(TestKit.ticks(5));
 		check(k.server.computeOnServer(s -> java.util.Arrays.stream(ids).allMatch(id -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh
 			&& sh.isSheared() && inFivePen(sh, c))), "3 隻羊都應剪過毛、還在圍欄裡");
@@ -1605,12 +1640,12 @@ public class TaskGameTest implements FabricClientGameTest {
 		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
 			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
 		printPenLog(k, mark, text);
-		check(text.contains("pairs=1"), "應成功繁殖 1 對：" + text);
-		check(text.contains("not_ready:"), "應略過冷卻中的牛：" + text);
-		check(!text.contains("escaped="), "不該有牛跑出去：" + text);
 		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)),
 			"柵欄門應關上：" + text);
 		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		if (checkEscapes(k, text, adults, e -> inFivePen(e, c))) return;
+		check(text.contains("pairs=1"), "應成功繁殖 1 對：" + text);
+		check(text.contains("not_ready:"), "應略過冷卻中的牛：" + text);
 		// 等剛配對的兩頭牛走近生出小牛
 		boolean born = false;
 		for (int i = 0; i < 16 && !born; i++) {
@@ -1624,6 +1659,39 @@ public class TaskGameTest implements FabricClientGameTest {
 			s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.cow.Cow cow && cow.isAlive() && inFivePen(cow, c))),
 			"4 頭成年牛都應還在圍欄裡");
 		System.out.println("[ok] livestock 進 5x5 圍欄略過冷卻牛、成功繁殖生出小牛並關門");
+	}
+
+	/**
+	 * 一頭牛賴在門內那格、貼著門板不走時開工繁殖：人開門走進來不會把牠推出門。原版推擠的方向照兩邊中心的連線
+	 * (javap 26.3 Entity.push)，人在牠後面時牠被往欄內推(R84；12-17 連跑 50 次沒有推出去，那次逃出的牛是自己往外走的)。
+	 * 簡化：柵欄與門不是自己放的；那頭牛有緩慢 255(自己走不動，推擠照原版)，做完才解除；不要求配對成功。
+	 */
+	private void livestockEnterCowInLane(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, -2)));
+		String stayer = k.server.computeOnServer(s -> {
+			for (BlockPos at : List.of(c.offset(8, 0, -1), c.offset(8, 0, 1), c.offset(9, 0, 0))) {
+				net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), at, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			}
+			return net.minecraft.world.entity.EntityTypes.COW.spawn(s.overworld(), c.offset(5, 0, 0), net.minecraft.world.entity.EntitySpawnReason.COMMAND)
+				.getStringUUID();
+		});
+		k.cmd("effect give " + stayer + " minecraft:slowness infinite 255 true");
+		// 門板內側 4.625，牛半寬 0.45：中心 5.08 是貼著門板
+		k.cmd("tp " + stayer + " " + fmtD(c.getX() + 5.08) + " " + c.getY() + " " + fmtD(c.getZ() + 0.52));
+		k.give("minecraft:wheat", 8);
+		k.ctx.waitTicks(10);
+		int mark = TestKit.mark(k);
+		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "breed", "target", "cow",
+			"from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)), "to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)))), 120);
+		k.cmd("effect clear " + stayer);
+		printPenLog(k, mark, text);
+		check(text.contains("task_done: task=livestock"), "繁殖應做完：" + text);
+		check(!text.contains("escaped="), "牛賴在門內那格時進欄不該把牠推出去：" + text);
+		check(k.server.computeOnServer(s -> !s.overworld().getBlockState(c.offset(4, 0, 0)).getValue(
+			net.minecraft.world.level.block.FenceGateBlock.OPEN)), "柵欄門應關上：" + text);
+		check(k.ctx.computeOnClient(mc -> !inFivePen(mc.player, c)), "自己應在圍欄外：" + text);
+		System.out.println("[ok] 牛賴在門內那格時進欄沒有把牠推出去");
 	}
 
 	/**
@@ -1691,8 +1759,6 @@ public class TaskGameTest implements FabricClientGameTest {
 		int mark = TestKit.mark(k);
 		String text = untilDone(k, k.ai.call(k.ctx, "livestock", args("action", "shear", "from", cell, "to", cell)), 150);
 		printPenLog(k, mark, text);
-		check(text.contains("sheared=2"), "應剪完 L 兩臂的 2 隻羊：" + text);
-		check(!text.contains("escaped="), "不該有羊跑掉：" + text);
 		java.util.function.Predicate<net.minecraft.world.entity.Entity> inL = e -> {
 			BlockPos b = e.blockPosition();
 			int dx = b.getX() - c.getX(), dz = b.getZ() - c.getZ();
@@ -1703,6 +1769,8 @@ public class TaskGameTest implements FabricClientGameTest {
 				"柵欄門 " + g + " 應關著：" + text);
 		}
 		check(k.ctx.computeOnClient(mc -> !inL.test(mc.player)), "自己應在畜欄外：" + text);
+		if (checkEscapes(k, text, ids, inL)) return;
+		check(text.contains("sheared=2"), "應剪完 L 兩臂的 2 隻羊：" + text);
 		check(k.server.computeOnServer(s -> java.util.Arrays.stream(ids).allMatch(id -> s.overworld().getEntity(id) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh
 			&& sh.isSheared() && inL.test(sh))), "2 隻羊都應剪過毛、還在 L 形畜欄裡");
 		System.out.println("[ok] livestock 認得 L 形畜欄，避開隔間門從對外的門進出");
