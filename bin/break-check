@@ -10,6 +10,7 @@
 replace(改壞成什麼)、expect(預期變紅的測試類別；空的就跑全部離線測試)。
 每項原地改檔、跑 ./gradlew test、再寫回原文(中途按 Ctrl-C 也會寫回)；要改壞的檔案有未提交的改動時不跑。
 先不改任何東西跑一次當基準，本來就紅的測試不算。每項約一分鐘。
+要在沙箱外跑：沙箱裡 JUnit 建不了暫存目錄，幾十個無關的測試會變紅，基準出現這種失敗時不往下跑。
 """
 import argparse
 import json
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / "config" / "break-checks.json"
 FAILED_TEST = re.compile(r"^(\w+) > (.+?) FAILED\s*$", re.M)
 COMPILE_FAILED = re.compile(r"^> Task :compile\w*Java FAILED", re.M)
+# What JUnit reports when it runs inside a sandbox that denies its temp directory: every @TempDir test goes red.
+NO_TEMP_DIR = "Failed to create default temp directory"
 GUARDED, UNGUARDED, STALE, BROKEN = "擋住", "沒擋住", "找不到原文", "編不過"
 
 
@@ -104,6 +107,8 @@ def main():
     before = gradle(scope(items) or ())
     if COMPILE_FAILED.search(before):
         sys.exit("還沒改壞就編不過：\n" + before[-2000:])
+    if NO_TEMP_DIR in before:
+        sys.exit("JUnit 建不了暫存目錄(在沙箱裡跑的)，這樣的結果不可信：改在沙箱外跑")
     baseline = failures(before)
     if baseline:
         print("本來就紅、不列入判斷：" + "、".join(sorted(baseline)), flush=True)
