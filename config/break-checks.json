@@ -39,7 +39,9 @@
 		"file": "src/main/java/blockagent/game/world/RuleGuard.java",
 		"find": "\tpublic static boolean toolWouldChange(ItemStack tool, BlockState st) {",
 		"replace": "\tpublic static boolean toolWouldChange(ItemStack tool, BlockState st) {\n\t\tif (true) return false;",
-		"expect": []
+		"expect": [
+			"RuleGuardTest"
+		]
 	},
 	{
 		"name": "road_edge_rails",

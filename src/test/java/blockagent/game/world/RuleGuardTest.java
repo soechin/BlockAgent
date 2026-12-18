@@ -1,7 +1,15 @@
 package blockagent.game.world;
 
 
+import blockagent.Vanilla;
 import blockagent.core.nav.NavCosts;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BeehiveBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,5 +45,47 @@ class RuleGuardTest {
 		assertTrue(NavCosts.BREAK_PENALTY_TICKS < NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS
 			&& NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS < NavCosts.TOUCHING_PROTECTED_BREAK_PENALTY_TICKS,
 			"離受保護的方塊愈近挖起來愈貴");
+	}
+
+	/** 右鍵會改變方塊的工具與物品都要認得(SPEC §2.3)；呼叫端 {@code MultiPlayerGameModeMixin} 靠它擋下對別人方塊的改動。 */
+	@Test
+	void toolsThatChangeTheClickedBlockAreRecognized() {
+		Vanilla.boot();
+		BlockState stone = Blocks.STONE.defaultBlockState();
+		BlockState unlitCampfire = Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, false);
+		BlockState fullHive = Blocks.BEEHIVE.defaultBlockState().setValue(BeehiveBlock.HONEY_LEVEL, BeehiveBlock.MAX_HONEY_LEVELS);
+		BlockState cauldron = Blocks.CAULDRON.defaultBlockState();
+
+		// 斧頭、鏟子、鋤頭：不看那一格，一律當成會改
+		assertChanges(Items.STONE_AXE, Blocks.COPPER_BLOCK.waxed().unaffected().defaultBlockState());
+		assertChanges(Items.STONE_SHOVEL, Blocks.CAMPFIRE.defaultBlockState());
+		assertChanges(Items.STONE_HOE, Blocks.DIRT_PATH.defaultBlockState());
+		// 點火、催熟、上蠟、塗告示牌、採蜂箱、刻南瓜、煉藥鍋裝倒
+		assertChanges(Items.FLINT_AND_STEEL, unlitCampfire);
+		assertChanges(Items.FIRE_CHARGE, Blocks.TNT.defaultBlockState());
+		assertChanges(Items.BONE_MEAL, Blocks.WHEAT.defaultBlockState());
+		assertChanges(Items.HONEYCOMB, Blocks.COPPER_BLOCK.weathering().unaffected().defaultBlockState());
+		assertChanges(Items.GLOW_INK_SAC, Blocks.OAK_SIGN.defaultBlockState());
+		assertChanges(Items.SHEARS, fullHive);
+		assertChanges(Items.GLASS_BOTTLE, fullHive);
+		assertChanges(Items.SHEARS, Blocks.PUMPKIN.defaultBlockState());
+		assertChanges(Items.POWDER_SNOW_BUCKET, cauldron);
+		assertChanges(Items.WATER_BUCKET, cauldron);
+
+		// 改不了那一格的組合不擋：一般物品、點不著或催不熟的方塊、還沒滿的蜂箱
+		assertLeaves(Items.STICK, cauldron);
+		assertLeaves(Items.FLINT_AND_STEEL, stone);
+		assertLeaves(Items.BONE_MEAL, stone);
+		assertLeaves(Items.HONEYCOMB, stone);
+		assertLeaves(Items.SHEARS, Blocks.BEEHIVE.defaultBlockState());
+		assertLeaves(Items.GLASS_BOTTLE, stone);
+	}
+
+	private static void assertChanges(Item tool, BlockState state) {
+		assertTrue(RuleGuard.toolWouldChange(new ItemStack(tool), state), tool + " 對 " + state + " 應算會改變方塊");
+	}
+
+	private static void assertLeaves(Item tool, BlockState state) {
+		assertFalse(RuleGuard.toolWouldChange(new ItemStack(tool), state), tool + " 對 " + state + " 不算會改變方塊");
 	}
 }
