@@ -103,8 +103,8 @@
 - [ ] **R180. `make_path` 開出來的路保留零碎的起伏**
   - 路照直線一欄一欄排，每一欄的腳高照 `RoadPlanner.OFF_SLOPE_TICKS` 往斜線靠，路上凹下去又上來、凸起來又下去的地方不一定削平填平。每條路的輸出都有上下台階的次數(離線重放的 `ups`、`downs`，遊戲情境 `nether_fortress_roads` 每條路的摘要)。
   - 回程重開：原本的驗收用的遊戲去程(`nether-road/game-outbound-changes.txt`，情境 `make_path_nether` 那次去程的挖放)是舊的找路做法開的，那時路會繞、分段排，回程的目標落不到去程的路上；這份紀錄與它的離線重現已經刪除。直線版去程與回程走同一串欄，「套上遊戲去程的挖放後，回程挖放不超過 `NetherRoadReplayTest.BACK_WORK`」這條驗收不再適用；離線重放自己開的去程，回程照樣驗 `BACK_WORK`。
-  - 情境 `make_path_nether` 回程現在只驗開得回去，挖放照樣印出來。
-  - **驗收**　堡壘第 2 條的上下台階次數明顯下降，`MakePathTaskFlowTest.fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging` 照過；情境 `make_path_nether` 用直線版重跑，恢復「回程幾乎不再動工」的斷言並通過。
+  - 情境 `make_path_nether` 回程照續做與反方向的用法呼叫(`from` 是去程的目的地、目標是去程的起點，同一條線)，斷言不挖不放；改成這樣之後還沒在遊戲裡跑過。之前回程沒帶 `from`，從終點旁一格另畫一條線，在旁邊又開了一條路(挖 56 放 28)。
+  - **驗收**　堡壘第 2 條的上下台階次數明顯下降，`MakePathTaskFlowTest.fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging` 照過；情境 `make_path_nether` 的回程斷言(不挖不放)在遊戲裡通過。
 
 - [ ] **R181. `make_path` 在隨機取樣的地獄路上有幾類停下或走回的缺口**
   - 離線的 `ManyRoadsReplayTest` 在堡壘那三塊擷取地形上照固定種子取 33 條路(每塊 10 條一般的路，另 1 條直線穿過堡壘)，預期結果逐條寫在測試的表裡(`EXPECTED`，類別是 `Gap`)。21 條開到而且 goto 走回不挖不放，2 條照規格停在被不准挖的方塊整面擋住的地方(`WALLED`)。其餘 10 條是已知做不到的：

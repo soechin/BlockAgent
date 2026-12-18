@@ -1304,7 +1304,8 @@ public class BuildGameTest implements FabricClientGameTest {
 	 * 要跨過的岩漿、要上下的高低差。身上帶鑽石鎬、鐵鏟、鐵斧、128 個圓石、火把、麵包、兩瓶抗火藥水，穿鐵甲。
 	 * 只靠走要沿現成地形繞 124 格；路要走很多趟，開路應接近直線、真的動工。
 	 * 開完用 goto 走回起點、再走到終點：兩趟都到得了，回報沒有 placed、dug(goto 只在真的放了或挖了才報)，就代表路只用走的過得去；
-	 * 最後在終點再呼叫一次 make_path 回起點：開好的路就在那裡，頂多切掉一兩個轉角。整段沒死、沒受傷(岩漿、火、岩漿塊與摔落都會扣血)。
+	 * 最後照續做與反方向的用法再呼叫一次 make_path 回起點：from 是去程的目的地、目標是去程的起點(同一條線)，開好的路就在那裡，
+	 * 不挖也不放。整段沒死、沒受傷(岩漿、火、岩漿塊與摔落都會扣血)。
 	 * 簡化：難度和平、不生怪；起點用 tp 進地獄，不是走傳送門。
 	 */
 	private void makePathNether(TestKit k, BlockPos c) {
@@ -1337,12 +1338,12 @@ public class BuildGameTest implements FabricClientGameTest {
 				check(walked.contains("task_done: task=goto") && !walked.contains("placed=") && !walked.contains("dug="),
 					"沿路應只用走的到得了 " + goal.toShortString() + "：" + walked);
 			}
-			// 人在終點，再開一次回起點：剛開好的路就在起點與終點之間，應該幾乎不再動工。現在會在低處另開一條(去程先爬高、終點前才降下來時)，
-			// 是 docs/KNOWN_ISSUES.md R180，這裡只驗開得回去，挖放的數字照樣印出來
-			String again = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", NETHER_FROM.getX(), "y", NETHER_FROM.getY(), "z", NETHER_FROM.getZ(),
-				"wait_sec", 1)), NETHER_MAKE_SECONDS);
+			// 反方向再開一次：from 與目標對調(去程回報的 from 與 to)，和去程是同一條線，剛開好的路整段照走，不挖不放
+			String again = untilDone(k, k.ai.call(k.ctx, "make_path", args("from", blockagent.game.Fmt.pos(NETHER_TO),
+				"x", NETHER_FROM.getX(), "y", NETHER_FROM.getY(), "z", NETHER_FROM.getZ(), "wait_sec", 1)), NETHER_MAKE_SECONDS);
 			System.out.println("[nether] make_path 回起點 dug=" + count(again, "dug") + " placed=" + count(again, "placed") + "：" + again.replace('\n', ' '));
 			check(again.contains("task_done: task=make_path") && again.contains("arrived=true"), "應開得回起點：" + again);
+			check(count(again, "dug") == 0 && count(again, "placed") == 0, "沿同一條線開回起點不應再挖放：" + again);
 			int[] after = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
 			check(after[1] == before[1], "不應死亡：" + (after[1] - before[1]) + " 次");
 			// 和平難度沒有怪會打人：受到的傷害只會來自岩漿、火、岩漿塊與摔落
