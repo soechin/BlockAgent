@@ -31,6 +31,14 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(["a task=goto task_id=7 reflex=none waited_ticks=100"], r.settle_timeouts)
         self.assertEqual((1, 1, {}, []), (r.passed["a"], r.passed["b"], dict(r.failed), r.errors))
 
+    def test_must_review_assertions_are_kept_per_case_without_failing_it(self):
+        r = self.read("[plan] 2 a", "[case] a#1/2", "[review] a#1/2 ok 60 秒內清場", "[pass] a#1/2", "[time] a#1/2",
+                      "[case] a#2/2", "[review] a#2/2 fail 60 秒內清場 :: 剩 skeleton=3 | result=disengaged",
+                      "[review] a#2/2 ok 結束時身邊沒有怪", "[pass] a#2/2", "[time] a#2/2", "[complete] failures=0")
+        self.assertEqual([(True, "60 秒內清場", ""), (False, "60 秒內清場", "剩 skeleton=3 | result=disengaged"),
+                          (True, "結束時身邊沒有怪", "")], r.reviews["a"])
+        self.assertEqual((2, {}, []), (r.passed["a"], dict(r.failed), r.errors))
+
     def test_finished(self):
         r = self.read("[plan] 1 a", "[case] a", "[pass] a", "[time] a", "[complete] failures=0")
         self.assertEqual((1, []), (r.passed["a"], r.errors))

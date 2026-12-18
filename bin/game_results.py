@@ -3,7 +3,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import re
 
-LINE = re.compile(r"\[STDOUT\]: \[(plan|case|pass|FAIL|time|complete|settle-timeout)\] (.*)$")
+LINE = re.compile(r"\[STDOUT\]: \[(plan|case|pass|FAIL|time|complete|settle-timeout|review)\] (.*)$")
+# TestKit.review prints the assertion's fixed name, then this and the detail when it did not hold.
+REVIEW = re.compile(r"^(\w+)(?:#\d+/\d+)? (ok|fail) (.*?)(?: :: (.*))?$")
 # TestKit marks the timeouts its own self-test makes on purpose.
 SIMULATED = " simulated=true"
 TAG = re.compile(r"^(\w+)(?:#(\d+)/(\d+))?")
@@ -22,6 +24,8 @@ class Results:
         self.errors = []
         # Cases whose task or reflex would not stop at cleanup (the world was discarded); not failures.
         self.settle_timeouts = []
+        # Must-review assertions that ran, per case: (held, name, detail); they never fail the case.
+        self.reviews = defaultdict(list)
         active = {}
         for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines():
             match = LINE.search(line)
@@ -40,6 +44,11 @@ class Results:
             if kind == "settle-timeout":
                 if not rest.endswith(SIMULATED):
                     self.settle_timeouts.append(rest)
+                continue
+            if kind == "review":
+                found = REVIEW.match(rest)
+                if found:
+                    self.reviews[found[1]].append((found[2] == "ok", found[3], found[4] or ""))
                 continue
             tag = TAG.match(rest)
             if not tag:

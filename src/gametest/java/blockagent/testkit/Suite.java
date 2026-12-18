@@ -90,6 +90,7 @@ public final class Suite {
 		if (skipped || !runCase(caseName)) return;
 		STARTED.add(caseName);
 		System.out.println("[case] " + caseName);
+		TestKit.beginCase(caseName);
 		CaseTimer timer = new CaseTimer();
 		try {
 			if (repeatCount() > 1) {
@@ -129,7 +130,7 @@ public final class Suite {
 
 	/**
 	 * 同一個世界和場地設定的一組情境。第一個要跑的情境才取得或建立世界；
-	 * 情境失敗後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受失敗留下的狀態影響。
+	 * 情境失敗或有必審斷言不成立後立刻關閉並淘汰該世界，下一個情境從全新世界重開，不受留下的狀態影響。
 	 * 通過的情境留下的狀態，在下一個情境開始前(或場地結束時)恢復到場地設定完的樣子；
 	 * 收拾時任務或反射停不下來，印一行 {@code [settle-timeout]} 並淘汰世界，下一個情境同樣從全新世界重開。
 	 * 用 {@link #continues} 登記的情境接著上一個情境的狀態做，開始前不恢復。
@@ -209,6 +210,7 @@ public final class Suite {
 			for (int i = 1; i <= repeat; i++) {
 				String tag = repeat > 1 ? caseName + "#" + i + "/" + repeat : caseName;
 				System.out.println("[case] " + tag);
+				TestKit.beginCase(tag);
 				CaseTimer timer = new CaseTimer();
 				try {
 					if (fresh && i > 1) discardWorld();
@@ -239,6 +241,8 @@ public final class Suite {
 					unclosed = tag;
 					passed++;
 					System.out.println("[pass] " + tag);
+					// 必審斷言不成立時場上可能留著沒打完的殘局：和失敗一樣換新世界，不帶給下一個情境。
+					if (TestKit.reviewFailures > 0) discardWorld();
 					timer.lap(CaseTimer.Part.AFTER);
 				} catch (AssertionError | Exception e) {
 					NavBaseline.endCase(caseName, k, false, e.toString());

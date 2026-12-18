@@ -534,8 +534,36 @@ public final class TestKit {
 		});
 	}
 
+	/** 必過斷言：不成立就判這個情境失敗(docs/DEV_RULES.md §4)。沒有特別標的斷言都是這一種。 */
 	public static void check(boolean cond, String msg) {
 		if (!cond) throw new AssertionError(msg);
+	}
+
+	/**
+	 * 必審斷言：驗受地形與生物運氣影響的結果(docs/DEV_RULES.md §4)。不成立時不判情境失敗，後面的必過斷言照跑；
+	 * 成立與否都印一行 {@code [review]}，{@code bin/verify} 把不成立的列進待審清單，兩種都記進成功率。
+	 * what 是這條斷言固定不變的名稱(成功率靠它認同一條)，會變的數字與紀錄放 detail。回傳成立與否，
+	 * 後面只有成立時才有意義的檢查包在 {@code if} 裡。
+	 */
+	public static boolean review(boolean cond, String what, String detail) {
+		String line = "[review] " + currentCase + (cond ? " ok " : " fail ") + what;
+		System.out.println(cond ? line : line + REVIEW_DETAIL + detail.replace("\n", " | "));
+		if (!cond) reviewFailures++;
+		return cond;
+	}
+
+	/** {@code [review]} 那一行裡名稱與細節的分隔(bin/game_results.py 照它切)。 */
+	private static final String REVIEW_DETAIL = " :: ";
+
+	/** 正在跑的情境(重複時含編號)，{@link Suite} 在每個情境開始時設定。 */
+	static String currentCase;
+
+	/** 正在跑的情境到目前為止有幾條必審斷言不成立。 */
+	static int reviewFailures;
+
+	static void beginCase(String tag) {
+		currentCase = tag;
+		reviewFailures = 0;
 	}
 
 	public Agent agent() {
