@@ -656,4 +656,48 @@ class RoadSearchTest {
 			}
 		}
 	}
+
+	/** 地面頂在 y=0；{@code x1..x2 × z1..z2} 是 4 格深的岩漿湖(y=-3..0)。 */
+	private static SyntheticGrid lavaLake(int x1, int z1, int x2, int z2) {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+		for (int x = x1; x <= x2; x++) {
+			for (int z = z1; z <= z2; z++) {
+				for (int y = -3; y <= 0; y++) g.lava(x, y, z);
+			}
+		}
+		return g;
+	}
+
+	/**
+	 * 記錄現況：60 格寬的平坦岩漿湖，起點在岸邊 y=1，終點在對岸高 12 格的平台上。鋪路面只有平鋪與東南西北往下一階，
+	 * 沒有在空中往上一階：路貼著湖面平鋪過去，到第 41 欄時斜線已經高出 8 格以上(離斜線最多 {@link RoadPlanner#OFF_SLOPE_LIMIT} 格)，
+	 * 下一欄排不出步驟，停在第 40 欄回報被擋住。
+	 */
+	@Test
+	void aRoadOverALavaLakeToAHigherBankStopsWhereItLeavesTheSlope() {
+		SyntheticGrid g = lavaLake(1, -20, 60, 20);
+		g.fill(61, 1, -20, 75, 12, 20, Cell.solid(15.0, true, true));
+		SearchResult r = road(g, 0, 1, 0, new Goal.Block(61, 13, 0), ROAD.padsStart(true));
+
+		assertEquals(SearchResult.Status.PARTIAL, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("blocked at 41,1,0"), r.phase1StopReason());
+		assertTrue(r.steps().stream().allMatch(s -> s.toY() == 1), "一直貼著湖面平鋪：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
+	}
+
+	/**
+	 * 記錄現況：45 度斜著越過 60 格寬的岩漿湖，起點在高 12 格的平台上、終點在對岸的地面。斜著鋪只有平的，沒有斜著往下一階：
+	 * 路在平台的高度斜著平鋪過去，到第 41 欄時低於斜線 8 格以上，停在第 40 欄回報被擋住。
+	 */
+	@Test
+	void aDiagonalRoadOverALavaLakeDownToALowerBankStopsWhereItLeavesTheSlope() {
+		SyntheticGrid g = lavaLake(1, 1, 60, 60);
+		g.fill(-15, 1, -15, 0, 12, 0, Cell.solid(15.0, true, true));
+		SearchResult r = road(g, 0, 13, 0, new Goal.Block(61, 1, 61), ROAD.padsStart(true));
+
+		assertEquals(SearchResult.Status.PARTIAL, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("blocked at 41,13,41"), r.phase1StopReason());
+		assertTrue(r.steps().stream().allMatch(s -> s.toY() == 13), "一直在平台的高度平鋪：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
+	}
 }
