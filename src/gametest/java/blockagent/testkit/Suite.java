@@ -86,6 +86,10 @@ public final class Suite {
 		return false;
 	}
 
+	/**
+	 * 自己開關世界或連線的情境。這裡沒有可以淘汰的世界，必審斷言不成立後不會換新世界：
+	 * 用到 {@link TestKit#review} 的情境要登記在 {@link Arena}。
+	 */
 	public void run(String caseName, Step body) {
 		if (skipped || !runCase(caseName)) return;
 		STARTED.add(caseName);
