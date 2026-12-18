@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""列出兩個提交之間，測試(src/test、src/gametest)裡被刪掉或改掉的斷言、測試與情境，以及新增的停用標記。
+
+  bin/assert-diff main HEAD     # 兩個提交之間
+  bin/assert-diff main          # main 到工作區(含未追蹤的檔案)
+
+只列可能把驗收改鬆的改動，新增的斷言與測試不列。依檔案分組，每條附行號與原文：
+  刪除      斷言、測試(連同裡面幾條斷言)、遊戲情境的登記、題庫的項目不見了
+  修改      同一個方法裡讀起來相近的斷言前後各一行；改了名的測試
+  加深      斷言原文不變，但縮排變深(可能被包進條件或迴圈)
+  新增停用  @Disabled、assume…、@unittest.skip 這類讓測試不跑的標記
+原文不變、只搬位置(含搬到別的檔案)或改排版的只計數。
+行號：「刪除」「修改」「加深」的第一個是起點那一版的行號，「→」後面與「新增」是終點那一版的行號。
+斷言吃的值在別處改掉(等待上限、場地佈置、算出條件的輔助方法)不會列出來，那要看完整的 diff。
+"""
+import argparse
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import gametest_diff
+
+ROOT = Path(__file__).resolve().parents[1]
+ROOTS = ("src/test", "src/gametest")
+SUFFIXES = (".java", ".py")
+ASSERTION, TEST, CASE, ENTRY, DISABLED = "斷言", "測試", "情境", "題庫項目", "停用"
+DELETED, MODIFIED, DEEPER, ADDED = "刪除", "修改", "加深", "新增"
+
+# A call that fails the test when its condition does not hold; `expected…` computes a value and is not one.
+JAVA_ASSERT = re.compile(r"(?<![\w$])(?:check|assert\w*|expect(?!ed)\w*|fail)\s*\(|\bthrow\s+new\s+AssertionError\s*\(")
+PY_ASSERT = re.compile(r"(?<![\w$])(?:assert\w*|fail)\s*\(|^[ \t]*assert\b", re.M)
+# Words that can stand right before a call; any other word there is the return type of a declaration.
+BEFORE_CALL = {"return", "else", "do", "yield", "throw", "and", "or", "not", "if", "in", "with", "await", "lambda"}
+JAVA_TEST = re.compile(r"@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b")
+JAVA_METHOD = re.compile(r"(\w+)\s*\([^()]*\)\s*(?:throws[\w.,\s]+)?\{")
+# Statements that read like a method declaration to JAVA_METHOD.
+NOT_A_METHOD = {"if", "for", "while", "switch", "catch", "synchronized", "try"}
+PY_DEF = re.compile(r"^([ \t]*)def\s+(\w+)\s*\(", re.M)
+JAVA_DISABLED = re.compile(r"@Disabled\w*|@Ignore\b|@Enabled\w+|(?<![\w$])assum\w+\s*\(")
+PY_DISABLED = re.compile(r"@(?:unittest\.)?skip\w*|\bskipTest\s*\(|\bSkipTest\b")
+ENTRY_NAME = re.compile(r'"(@?\w+)"')
+# How alike two assertions of one method must read to be one assertion edited, and two test names to be a rename.
+# Design choices: lower pairs unrelated ones, higher reports an edit as a deletion (which still lists it).
+ALIKE = 0.5
+RENAMED = 0.6
+
+
+class Item:
+    """One assertion, test, case or suite entry in one version of a file."""
+
+    def __init__(self, kind, line, end, text, key, indent=0, owner=None):
+        self.kind, self.line, self.end, self.text, self.key, self.indent = kind, line, end, text, key, indent
+        # The method the assertion stands in; None outside any.
+        self.owner = owner
+
+
+class Finding:
+    def __init__(self, action, kind, old=None, new=None):
+        self.action, self.kind, self.old, self.new = action, kind, old, new
+        # Assertions a deleted test takes with it; they are counted here, not listed.
+        self.assertions = 0
+
+    def order(self):
+        return (self.old or self.new).line, self.new.line if self.new else 0
+
+
+def lex_python(text):
+    """(code, bare) as gametest_diff.lex gives for Java: comments blanked in both, literal contents also in bare."""
+    code, bare = list(text), list(text)
+
+    def blank(chars, begin, end):
+        for at in range(begin, end):
+            if chars[at] != "\n":
+                chars[at] = " "
+
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "#":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(code, i, j)
+            blank(bare, i, j)
+        elif text.startswith(('"""', "'''"), i):
+            j = text.find(text[i:i + 3], i + 3)
+            j = n if j < 0 else j + 3
+            blank(bare, i + 3, j - 3)
+        elif ch in "\"'":
+            j = i + 1
+            while j < n and text[j] != ch and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            blank(bare, i + 1, j - 1)
+        else:
+            j = i + 1
+        i = j
+    return "".join(code), "".join(bare)
+
+
+class Version:
+    """One version of a test file: where its assertions, tests, cases, suite entries and disabling marks are."""
+
+    def __init__(self, path, text):
+        self.path = path
+        self.python = path.endswith(".py")
+        self.lines = text.split("\n")
+        self.code, self.bare = lex_python(text) if self.python else gametest_diff.lex(text)
+        self.starts = [0]
+        for line in self.lines[:-1]:
+            self.starts.append(self.starts[-1] + len(line) + 1)
+        self.members = self._members()
+        self.assertions = self._assertions()
+        named = self._tests() + self._cases() + self._entries()
+        self.named = {(item.kind, item.key): item for item in named if item.kind != ENTRY}
+        self.entries = [item for item in named if item.kind == ENTRY]
+
+    def line_of(self, offset):
+        return bisect_right(self.starts, offset)
+
+    def shown(self, first, last):
+        return " ".join(line.strip() for line in self.lines[first - 1:last] if line.strip())
+
+    def _extent(self, begin, end):
+        """Offset just past the call that opens at end - 1, or past the logical line of a bare `assert`."""
+        depth, bare = 0, self.bare
+        if bare[end - 1] == "(":
+            for i in range(end - 1, len(bare)):
+                if bare[i] in "([{":
+                    depth += 1
+                elif bare[i] in ")]}":
+                    depth -= 1
+                    if depth == 0:
+                        return i + 1
+            return len(bare)
+        for i in range(begin, len(bare)):
+            if bare[i] in "([{":
+                depth += 1
+            elif bare[i] in ")]}":
+                depth -= 1
+            elif bare[i] == "\n" and depth <= 0:
+                return i
+        return len(bare)
+
+    def _declared(self, begin):
+        """Whether the name at begin is being declared, not called: a type or `def` stands right before it."""
+        before = self.bare[self.starts[self.line_of(begin) - 1] if self.python else 0:begin].rstrip()
+        word = re.search(r"[\w$]+$", before)
+        if word:
+            return word[0] not in BEFORE_CALL
+        return before.endswith("]") or before.endswith(">") and not before.endswith("->")
+
+    def _members(self):
+        """(begin, end, name) of each method that is not inside another one; a lambda or local class belongs to its method."""
+        found = []
+        if self.python:
+            defs = [(self.line_of(m.start(2)), len(m[1].expandtabs(4)), m[2]) for m in PY_DEF.finditer(self.bare)]
+            for at, (line, indent, name) in enumerate(defs):
+                if found and line <= found[-1][1]:
+                    continue
+                last = len(self.lines)
+                for other, depth, _ in defs[at + 1:]:
+                    if depth <= indent:
+                        last = other - 1
+                        break
+                found.append((line, last, name))
+            return found
+        for match in JAVA_METHOD.finditer(self.bare):
+            if match[1] in NOT_A_METHOD or found and match.start() < found[-1][1]:
+                continue
+            found.append((match.start(), self._extent(match.start(), match.end()), match[1]))
+        return [(self.line_of(begin), self.line_of(end - 1), name) for begin, end, name in found]
+
+    def owner(self, line):
+        return next((name for first, last, name in self.members if first <= line <= last), None)
+
+    def _assertions(self):
+        items, covered = [], 0
+        for match in (PY_ASSERT if self.python else JAVA_ASSERT).finditer(self.bare):
+            begin = match.start() + len(match[0]) - len(match[0].lstrip())
+            if begin < covered or self._declared(begin):
+                continue
+            covered = self._extent(begin, match.end())
+            first, last = self.line_of(begin), self.line_of(max(begin, covered - 1))
+            raw = self.lines[first - 1].expandtabs(4)
+            items.append(Item(ASSERTION, first, last, self.shown(first, last), gametest_diff.normalize(self.code[begin:covered]),
+                              len(raw) - len(raw.lstrip()), self.owner(first)))
+        return items
+
+    def _tests(self):
+        if self.python:
+            return [self._named(TEST, m[2], m.start(2)) for m in PY_DEF.finditer(self.bare) if m[2].startswith("test")]
+        found = []
+        for mark in JAVA_TEST.finditer(self.bare):
+            method = JAVA_METHOD.search(self.bare, mark.end())
+            if method:
+                found.append(self._named(TEST, method[1], method.start(1)))
+        return found
+
+    def _cases(self):
+        if self.python or not self.path.startswith("src/gametest/"):
+            return []
+        return [self._named(CASE, m[2], m.start()) for m in gametest_diff.REGISTER.finditer(self.code)]
+
+    def _entries(self):
+        if self.path.rsplit("/", 1)[-1] not in gametest_diff.REGISTRIES:
+            return []
+        return [self._named(ENTRY, m[1], m.start()) for m in ENTRY_NAME.finditer(self.code)]
+
+    def _named(self, kind, name, offset):
+        line = self.line_of(offset)
+        return Item(kind, line, line, self.shown(line, line), name)
+
+    def disabling(self):
+        """(line, text) for each line that turns a test off or lets it skip itself."""
+        pattern = PY_DISABLED if self.python else JAVA_DISABLED
+        lines = sorted({self.line_of(m.start()) for m in pattern.finditer(self.bare)})
+        return [(line, self.lines[line - 1].strip()) for line in lines]
+
+
+class Change:
+    """One changed test file. `before` or `after` is None when the file is new or deleted."""
+
+    def __init__(self, old_path, new_path, before, after):
+        self.old_path, self.new_path = old_path, new_path
+        self.old = Version(old_path, before) if before is not None else None
+        self.new = Version(new_path, after) if after is not None else None
+        self.findings = []
+        # Assertions whose text reads the same on both sides, and tests or cases that went to another file.
+        self.same = 0
+        self.moved = Counter()
+        old_lines = self.old.lines if self.old else []
+        new_lines = self.new.lines if self.new else []
+        blocks = [op[1:] for op in SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes() if op[0] != "equal"]
+        old_changed = {n for i1, i2, _, _ in blocks for n in range(i1 + 1, i2 + 1)}
+        self.new_changed = {n for _, _, j1, j2 in blocks for n in range(j1 + 1, j2 + 1)}
+        self.removed = [a for a in self.old.assertions if old_changed & set(range(a.line, a.end + 1))] if self.old else []
+        self.added = [a for a in self.new.assertions if self.new_changed & set(range(a.line, a.end + 1))] if self.new else []
+        self._old_changed_text = Counter(old_lines[n - 1].strip() for n in old_changed)
+
+    def title(self):
+        if self.new is None:
+            return f"{self.old_path}(整個檔案刪除)"
+        if self.old is not None and self.old_path != self.new_path:
+            return f"{self.old_path} → {self.new_path}"
+        return self.new_path
+
+    def same_text(self):
+        """Pair off assertions that read the same before and after; one that only moved deeper is reported."""
+        waiting = defaultdict(list)
+        for item in self.added:
+            waiting[item.key].append(item)
+        left = []
+        for item in self.removed:
+            partners = waiting[item.key]
+            if not partners:
+                left.append(item)
+                continue
+            partner = min(partners, key=lambda p: (p.indent > item.indent, p.owner != item.owner, abs(p.line - item.line)))
+            partners.remove(partner)
+            self.added.remove(partner)
+            if partner.indent > item.indent:
+                self.findings.append(Finding(DEEPER, ASSERTION, item, partner))
+            else:
+                self.same += 1
+        self.removed = left
+
+    def named(self, elsewhere):
+        """Tests and cases whose name is gone from this file: moved, renamed, or deleted. Fills in which method became which."""
+        if self.old is None:
+            return
+        after = self.new.named if self.new else {}
+        there = {name for _, _, name in self.new.members} if self.new else set()
+        self.became = {name: name for _, _, name in self.old.members if name in there}
+        self.deleted = {}
+        fresh = [item for key, item in after.items() if key not in self.old.named]
+        gone = []
+        for (kind, name), old in self.old.named.items():
+            if (kind, name) in after:
+                continue
+            if elsewhere[kind, name] - {id(self)}:
+                self.moved[kind] += 1
+            else:
+                gone.append(old)
+        renames = sorted(((SequenceMatcher(None, old.key, new.key, autojunk=False).ratio(), old, new)
+                          for old in gone for new in fresh if old.kind == new.kind),
+                         key=lambda r: (-r[0], r[1].line, r[2].line))
+        taken = set()
+        for ratio, old, new in renames:
+            if ratio < RENAMED or id(old) in taken or id(new) in taken:
+                continue
+            taken.update((id(old), id(new)))
+            self.findings.append(Finding(MODIFIED, old.kind, old, new))
+            if old.kind == TEST:
+                self.became[old.key] = new.key
+        for old in gone:
+            if id(old) not in taken:
+                finding = Finding(DELETED, old.kind, old)
+                self.findings.append(finding)
+                if old.kind == TEST and old.key not in self.became:
+                    self.deleted[old.key] = finding
+        if self.new is None:
+            return
+        kept = Counter(item.key for item in self.new.entries)
+        for item in reversed(self.old.entries):
+            if kept[item.key]:
+                kept[item.key] -= 1
+            else:
+                self.findings.append(Finding(DELETED, ENTRY, item))
+
+    def edited(self):
+        """Within one method, pair what is left by likeness; an unpaired old one is deleted, alone or with its test."""
+        if self.old is None:
+            return
+        pairs = []
+        for old in self.removed:
+            target = self.became.get(old.owner) if old.owner else None
+            if old.owner and target is None:
+                continue
+            for new in self.added:
+                if new.owner == target:
+                    pairs.append((SequenceMatcher(None, old.key, new.key, autojunk=False).ratio(), old, new))
+        taken = set()
+        for ratio, old, new in sorted(pairs, key=lambda p: (-p[0], p[1].line, p[2].line)):
+            if ratio < ALIKE or id(old) in taken or id(new) in taken:
+                continue
+            taken.update((id(old), id(new)))
+            self.findings.append(Finding(MODIFIED, ASSERTION, old, new))
+        for old in self.removed:
+            if id(old) in taken:
+                continue
+            if old.owner in self.deleted:
+                self.deleted[old.owner].assertions += 1
+            else:
+                self.findings.append(Finding(DELETED, ASSERTION, old))
+
+    def disabled(self):
+        if self.new is None:
+            return
+        for line, text in self.new.disabling():
+            if line not in self.new_changed:
+                continue
+            if self._old_changed_text[text]:
+                self._old_changed_text[text] -= 1
+                continue
+            self.findings.append(Finding(ADDED, DISABLED, new=Item(DISABLED, line, line, text, text)))
+
+
+def compare(files):
+    """A Change per (old path, new path, before, after) that has something to report, in the order given."""
+    changes = [Change(*file) for file in files]
+    for change in changes:
+        change.same_text()
+    # An assertion, test or case that reappears word for word in another file moved there.
+    arrived = defaultdict(list)
+    for change in changes:
+        for item in change.added:
+            arrived[item.key].append((change, item))
+    for change in changes:
+        left = []
+        for item in change.removed:
+            there = next(((c, i) for c, i in arrived[item.key] if c is not change), None)
+            if there:
+                arrived[item.key].remove(there)
+                there[0].added.remove(there[1])
+                change.moved[ASSERTION] += 1
+            else:
+                left.append(item)
+        change.removed = left
+    elsewhere = defaultdict(set)
+    for change in changes:
+        if change.new:
+            for key in change.new.named:
+                if change.old is None or key not in change.old.named:
+                    elsewhere[key].add(id(change))
+    for change in changes:
+        change.named(elsewhere)
+        change.edited()
+        change.disabled()
+        change.findings.sort(key=Finding.order)
+    return [c for c in changes if c.findings or c.same or c.moved]
+
+
+# A long assertion edited in one place shows this many characters around what differs.
+LONG = 160
+AROUND = 40
+
+
+def focus(old, new):
+    """Both texts with what they share at each end cut down to AROUND characters, when either is long."""
+    if max(len(old), len(new)) <= LONG:
+        return old, new
+    head = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    tail = next((i for i, (a, b) in enumerate(zip(reversed(old[head:]), reversed(new[head:]))) if a != b),
+                min(len(old), len(new)) - head)
+    head, tail = max(0, head - AROUND), max(0, tail - AROUND)
+    return tuple(("…" if head else "") + text[head:len(text) - tail] + ("…" if tail else "") for text in (old, new))
+
+
+def render(changes, full=False):
+    out, totals = [], Counter()
+    for change in changes:
+        out.append(change.title())
+        for f in change.findings:
+            totals[f.action, f.kind] += 1
+            head = f"  {f.action} {f.kind} "
+            if f.action == ADDED:
+                out.append(f"{head}L{f.new.line}  {f.new.text}")
+            elif f.action == DELETED:
+                out.append(f"{head}L{f.old.line}  {f.old.text}" + (f"  (連同裡面 {f.assertions} 條斷言)" if f.assertions else ""))
+                if f.assertions:
+                    totals[DELETED, ASSERTION] += f.assertions
+            elif f.action == DEEPER:
+                out.append(f"{head}L{f.old.line} → L{f.new.line}  {f.old.text}")
+            else:
+                old, new = (f.old.text, f.new.text) if full else focus(f.old.text, f.new.text)
+                out.append(f"{head}L{f.old.line}  {old}")
+                out.append(f"{' ' * (len(head) + 2)}→ L{f.new.line}  {new}")
+        notes = []
+        if change.same:
+            notes.append(f"{change.same} 條斷言原文不變，只搬位置或改排版")
+        for kind, count in sorted(change.moved.items()):
+            notes.append(f"{count} 個{kind}原文搬到別的檔案" if kind == ASSERTION else f"{count} 個{kind}搬到別的檔案")
+        if notes:
+            out.append("  (未逐條列出：" + "；".join(notes) + ")")
+    if not totals:
+        return "\n".join(out + ["沒有刪除或修改的斷言、測試與情境，也沒有新增的停用標記"])
+    order = [DELETED, MODIFIED, DEEPER, ADDED]
+    summary = [f"{action}{kind} {count}" for (action, kind), count in sorted(totals.items(), key=lambda t: (order.index(t[0][0]), t[0][1]))]
+    return "\n".join(out + ["合計：" + "、".join(summary)])
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True).stdout
+
+
+def pairs(base, head):
+    """(old path, new path) of each test file that differs; None on the side where it does not exist."""
+    fields = git("diff", "--name-status", "-M", "-z", base, *([head] if head else []), "--", *ROOTS).decode().split("\0")
+    found, i = [], 0
+    while i < len(fields) and fields[i]:
+        status = fields[i][0]
+        if status == "R":
+            found.append((fields[i + 1], fields[i + 2]))
+        elif status == "C":
+            found.append((None, fields[i + 2]))
+        else:
+            found.append((None if status == "A" else fields[i + 1], None if status == "D" else fields[i + 1]))
+        i += 3 if status in "RC" else 2
+    if head is None:
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", *ROOTS).decode().split("\0")
+        found += [(None, path) for path in untracked if path]
+    return sorted((p for p in found if (p[1] or p[0]).endswith(SUFFIXES)), key=lambda p: p[1] or p[0])
+
+
+def read(rev, path):
+    if path is None:
+        return None
+    if rev is None:
+        return (ROOT / path).read_text(encoding="utf-8", errors="replace")
+    return git("show", f"{rev}:{path}").decode(errors="replace")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("base", help="起點的提交")
+    parser.add_argument("head", nargs="?", help="終點的提交；不給就是工作區(含未追蹤的檔案)")
+    parser.add_argument("--full", action="store_true", help="修改前後很長的斷言也整條印出(預設只印不同處與前後各 40 個字)")
+    args = parser.parse_args()
+    try:
+        files = [(old, new, read(args.base, old), read(args.head, new)) for old, new in pairs(args.base, args.head)]
+    except subprocess.CalledProcessError as e:
+        sys.exit(e.stderr.decode(errors="replace").strip() or str(e))
+    print(f"{args.base} → {args.head or '工作區'}：{len(files)} 個測試檔有改動")
+    print(render(compare(files), args.full))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
