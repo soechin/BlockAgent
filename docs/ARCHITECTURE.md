@@ -275,7 +275,7 @@ flowchart TD
 | `LightAreaTask` | `PlaceBlock` 放火把 | 回來讀送出那一格的亮度就算(預測的火把也算亮) | 照 `PlaceBlock` | R154 |
 | `PlaceTask` | `PlaceBlock` | 回來看到客戶端那一格對了就結案 | 等滿期限照預測算 | R153、R154 |
 | `DigTunnelTask` | 每一步：`BreakBlock` 的預測加走進那一格；火把：`PlaceBlock` | 火把：回來看到預測的火把就算插好 | 伺服器放回的方塊照樣算挖好 | R154、R156 |
-| `MakePathTask` | 挖：`BreakBlock` 後 `confirmBlockUpdate` 回送是空的才算 `dug`；放：`PlaceBlock`(樓梯先照 `Facing.solve` 對準視角)；走進那一段才算 `length` | 先走回目前那一段的中線，再照當下的世界重算下一段 | 挖：到期不算 `dug`，那一格還擋著就再挖；放：照 `PlaceBlock` | — |
+| `MakePathTask` | 挖：`BreakBlock` 後 `confirmBlockUpdate` 回送是空的才算 `dug`；放：`PlaceBlock`；走進那一段、站穩才算 `length`(走下台階滑過頭就走回來) | 先走回目前那一段的中線，再照當下的世界重算下一段 | 挖：到期不算 `dug`，那一格還擋著就再挖；放：照 `PlaceBlock` | — |
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
 | `FishTask` | 背包總數(伺服器同步) | — | — | — |
 | `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |

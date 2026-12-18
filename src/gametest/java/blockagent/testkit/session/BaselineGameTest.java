@@ -61,6 +61,11 @@ public class BaselineGameTest implements FabricClientGameTest {
 	private static final Pattern QUIET_TOOL = Pattern.compile("wait_events|set_status|plan|memory_\\w+|get_\\w+|find_\\w+|inspect_\\w+|list_\\w+");
 	/** 花費上限(美元／每分鐘時間上限)，只當 AI 端失控時的保險。設計取捨，沒有量過實際花費。 */
 	private static final int BUDGET_USD_PER_MINUTE = 1;
+	/**
+	 * 回程核對每一趟 goto 最多等幾秒(設計取捨)：走路約每秒 4 格，100 格的路約半分鐘，留四倍給繞路與上下坡；
+	 * 走不到就是路沒開通，不必等更久。
+	 */
+	private static final int WALK_SECONDS = 120;
 	/** 在這個檔案出現時提前結束目前這一題(放在輸出資料夾裡)。 */
 	private static final String STOP_FILE = "stop";
 
@@ -187,6 +192,7 @@ public class BaselineGameTest implements FabricClientGameTest {
 		JsonArray lines = new JsonArray();
 		function(k, spec.get("check").getAsString(), TICKS_PER_SECOND).forEach(lines::add);
 		r.add("check", lines);
+		if (spec.has("walk")) r.add("walk", walk(k, spec.getAsJsonObject("walk")));
 		r.add("shots", shots(k, out, stem, views));
 		return r;
 	}
@@ -218,6 +224,40 @@ public class BaselineGameTest implements FabricClientGameTest {
 			}
 		}
 		return idle && (yielded || reminders >= IDLE_REMINDERS);
+	}
+
+	/**
+	 * 回程核對：把人傳到起點，用 {@code goto} 走到終點、再走回起點。路開通了的話兩趟都到得了，回報也沒有 {@code placed}、{@code dug}
+	 * (goto 只在真的放了或挖了方塊時才報這兩項)；goto 為了到達而挖或墊，就代表那段路還要動手才過得去。
+	 * 暫停時工具不收，所以這段先切回 {@code RUNNING}，做完再暫停。
+	 */
+	private static JsonArray walk(TestKit k, JsonObject spec) {
+		JsonArray from = spec.getAsJsonArray("from");
+		JsonArray to = spec.getAsJsonArray("to");
+		k.cmd("execute in " + spec.get("dim").getAsString() + " run tp @p " + (from.get(0).getAsInt() + 0.5) + " " + from.get(1) + " "
+			+ (from.get(2).getAsInt() + 0.5));
+		k.ctx.waitTicks(SETTLE_TICKS);
+		Agent a = k.agent();
+		k.ctx.getInput().pressKey(a.control.toggleKey);
+		k.ctx.waitTicks(2);
+		JsonArray trips = new JsonArray();
+		for (JsonArray goal : List.of(to, from)) {
+			long start = System.nanoTime();
+			String said = TestKit.untilDone(k, k.ai.call(k.ctx, "goto", blockagent.testkit.McpTestClient.args("x", goal.get(0).getAsInt(),
+				"y", goal.get(1).getAsInt(), "z", goal.get(2).getAsInt(), "wait_sec", 1)), WALK_SECONDS);
+			JsonObject trip = new JsonObject();
+			trip.addProperty("to", goal.toString());
+			trip.addProperty("seconds", TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start));
+			trip.addProperty("arrived", said.contains("task_done: task=goto"));
+			trip.addProperty("walked_only", !said.contains("placed=") && !said.contains("dug="));
+			trip.addProperty("result", said);
+			trips.add(trip);
+		}
+		if (a.session.isRunning()) {
+			k.ctx.getInput().pressKey(a.control.toggleKey);
+			k.ctx.waitTicks(2);
+		}
+		return trips;
 	}
 
 	/** 以玩家的身分與位置執行基準的函式，回傳這段時間聊天欄印出的字。 */

@@ -216,6 +216,7 @@ public final class FakeClient {
 		body.items = inventory;
 		body.owner = this;
 		body.health = 20;
+		body.mainSupportingBlockPos = java.util.Optional.empty();
 		set(Player.class, body, "inventory", inventory);
 		set(LivingEntity.class, body, "activeEffects", new HashMap<>());
 		set(Player.class, body, "abilities", new net.minecraft.world.entity.player.Abilities());

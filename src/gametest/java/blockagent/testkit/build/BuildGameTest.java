@@ -61,7 +61,20 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("build_house_small", this::buildHouseSmall);
 			arena.test("make_path_road", this::makePathRoad);
 		}
+		// 地獄開路：每次重建的獨立世界(測試世界的種子固定為 1，地獄照原版生成)，開過的地形不會留給重跑
+		try (var arena = suite.arena(w -> w.worldBuilder().create(), BuildGameTest::netherSetup)) {
+			arena.test("make_path_nether", this::makePathNether);
+		}
+		try (var arena = suite.optInArena(w -> w.worldBuilder().create(), BuildGameTest::netherSetup)) {
+			arena.test("nether_path_scan", (k, _) -> netherPathScan(k));
+		}
 		suite.finish();
+	}
+
+	private static BlockPos netherSetup(TestKit k) {
+		k.cmd("difficulty peaceful");
+		k.start();
+		return k.myPos();
 	}
 
 	/**
@@ -1035,17 +1048,15 @@ public class BuildGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * make_path 從場地西邊開到東邊偏南 3 格(斜線)：沿路依序是 3 格高的天然石牆、1 格深的溝、路面上的岩漿、2 格高的石頭高台、
-	 * 別人的磚牆。路要打通石牆、填平溝、蓋掉岩漿、上下高台鋪朝前的正放樓梯、繞開磚牆後到達目的地，別人的磚一塊都不動。
-	 * 每一段都是 AI 只用走的(不挖不放)走進去，走得到終點就代表沿路不必挖放；樓梯朝向由伺服器上的方塊狀態核對。
-	 * 簡化：場地是平的石頭地面、露天(會鋪石磚路面)；只量中線附近 3 格寬的帶狀範圍(繞路只發生在磚牆那一段)。
+	 * make_path(3 格寬)從場地西邊開到東邊偏南 3 格(斜線)：沿路依序是 3 格高的天然石牆、1 格深的溝、路面上的岩漿、2 格高的石頭高台、
+	 * 別人的磚牆。路要打通石牆、填平溝、蓋掉岩漿、上下高台(一格一格的台階)、繞開磚牆後到達目的地，別人的磚一塊都不動；
+	 * 開完再用 goto 從終點走回起點，回報沒有 placed、dug 就代表沿路只用走的到得了。
+	 * 簡化：場地是平的石頭地面；只量中線附近 3 格寬的帶狀範圍(繞路只發生在磚牆那一段)。
 	 */
 	private void makePathRoad(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.give("minecraft:iron_pickaxe", 1);
 		k.give("minecraft:cobblestone", 64);
-		k.give("minecraft:oak_stairs", 32);
-		k.give("minecraft:stone_bricks", 128);
 		BlockPos start = c.west(14);
 		BlockPos goal = c.east(14).south(3);
 		int y = c.getY();
@@ -1066,10 +1077,8 @@ public class BuildGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + start.getX() + " " + y + " " + start.getZ());
 		k.ctx.waitTicks(10);
 
-		String res = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", goal.getX(), "z", goal.getZ(), "wait_sec", 1)), 240);
+		String res = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", goal.getX(), "z", goal.getZ(), "width", 3, "wait_sec", 1)), 240);
 		check(res.contains("task_done: task=make_path") && res.contains("arrived=true"), "make_path 應開到目的地：" + res);
-		check(!res.contains("jump_steps"), "有樓梯就不留要跳的台階：" + res);
-		check(res.contains("paved="), "露天路段要鋪路面：" + res);
 		k.ctx.waitTicks(5);
 		String wrong = k.server.computeOnServer(s -> {
 			ServerLevel lvl = s.overworld();
@@ -1084,32 +1093,20 @@ public class BuildGameTest implements FabricClientGameTest {
 				BlockPos lava = new BlockPos(lavaX, y - 1, lineZ.applyAsInt(lavaX) + dz);
 				if (!lvl.getFluidState(lava).isEmpty()) return "岩漿沒蓋掉：" + lava.toShortString();
 			}
-			int up = 0;
-			int down = 0;
-			for (BlockPos p : BlockPos.betweenClosed(c.getX() + 2, y - 1, c.getZ() - 4, c.getX() + 12, y + 1, c.getZ() + 6)) {
-				BlockState st = lvl.getBlockState(p);
-				if (!st.is(Blocks.OAK_STAIRS)) continue;
-				if (st.getValue(BlockStateProperties.HALF) != Half.BOTTOM) return "樓梯放成倒的：" + p.toShortString() + " " + st;
-				if (st.getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.EAST) up++;
-				else if (st.getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.WEST) down++;
-				else return "樓梯朝向不對：" + p.toShortString() + " " + st;
-			}
-			// 高台可以爬上去，也可以往下切一格，都至少有一排 3 格寬、朝前的樓梯
-			if (up < 3 || down < 3) return "上下高台各要一排 3 格朝前的樓梯：上 " + up + "、下 " + down;
 			return "";
 		});
 		check(wrong.isEmpty(), wrong + "；回傳=" + res);
+		String back = untilDone(k, k.ai.call(k.ctx, "goto", args("x", start.getX(), "y", y, "z", start.getZ(), "wait_sec", 1)), 120);
+		check(back.contains("task_done: task=goto") && !back.contains("placed=") && !back.contains("dug="), "沿路應只用走的走得回起點：" + back);
 
 		// 第二段：從 5 格高的天然石頭高台上出發，開到 28 段外的地面。路要在高台裡往下切出坡道貼著地面走，不在半空搭橋
 		int rowZ = c.getZ() - 14;
 		k.cmd("fill " + (c.getX() - 17) + " " + y + " " + (rowZ - 3) + " " + (c.getX() - 6) + " " + (y + 4) + " " + (rowZ + 3) + " minecraft:stone");
 		k.give("minecraft:cobblestone", 64);
-		k.give("minecraft:oak_stairs", 32);
 		k.cmd("tp @p " + (c.getX() - 14) + " " + (y + 5) + " " + rowZ);
 		k.ctx.waitTicks(10);
 		String down = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", c.getX() + 14, "z", rowZ, "wait_sec", 1)), 240);
 		check(down.contains("task_done: task=make_path") && down.contains("arrived=true"), "從高台下到地面應開到目的地：" + down);
-		check(!down.contains("jump_steps"), "下高台不留要跳的台階：" + down);
 		k.ctx.waitTicks(5);
 		String floating = k.server.computeOnServer(s -> {
 			ServerLevel lvl = s.overworld();
@@ -1129,4 +1126,234 @@ public class BuildGameTest implements FabricClientGameTest {
 		check(floating.isEmpty(), floating + "；回傳=" + down);
 	}
 
+
+	/**
+	 * 地獄開路情境的起點與終點(腳站的那一格)，由 {@code nether_path_scan} 在種子 1 的地獄裡挑出(設計取捨：一條直線上同時有
+	 * 要挖穿的山壁、比 {@code CorridorPlanner.MAX_BRIDGE} 寬的岩漿與高低差，長度在 60–100 格)。往東 97 格，掃描的剖面
+	 * (符號見 {@link #netherPathScan})：
+	 * <pre>
+	 * ..\../..\.......\.#.\..v\.\\.\.v...LLLLLLLLL.....##########################LLLLLLLLLLLLLLLLLLLL..
+	 * </pre>
+	 * 前 33 格從 y=44 一路下到岩漿海的高度(y=32，中間兩處 3 格的落差)，接著 9 格岩漿、5 格岸、26 格貼著岩漿海的岩壁、
+	 * 20 格岩漿，終點在對岸的 2 格岸上。基準的地獄開路案例({@code bin/baseline/gen.py})用同一條線。
+	 */
+	private static final BlockPos NETHER_FROM = new BlockPos(1020, 44, -1500);
+	private static final BlockPos NETHER_TO = new BlockPos(1117, 32, -1500);
+	/** 開路最多等 20 分鐘(設計取捨)：100 段每段挖放幾格約幾秒，留幾倍餘裕；超過就算開不通。 */
+	private static final int NETHER_MAKE_SECONDS = 20 * 60;
+	/** goto 單趟最多等 2 分鐘(設計取捨)：走路約每秒 4 格，100 格約半分鐘，留四倍給繞彎與上下台階。 */
+	private static final int NETHER_WALK_SECONDS = 120;
+
+	/**
+	 * make_path 在真實的地獄地形開路(種子 1 的地獄，和實玩基準的地獄開路案例同一條線)：起點到終點的直線上有要挖穿的山壁、
+	 * 要跨過的岩漿、要上下的高低差。身上只有鐵鎬、32 個圓石與麵包，圓石不夠就得用挖下來的地獄石填。
+	 * 開完用 goto 走回起點、再走到終點：兩趟都到得了，回報沒有 placed、dug(goto 只在真的放了或挖了才報)，就代表路只用走的過得去；
+	 * 整段沒死、沒受傷(岩漿、火、岩漿塊與摔落都會扣血)。
+	 * 簡化：難度和平、不生怪；起點用 tp 進地獄，不是走傳送門。
+	 */
+	private void makePathNether(TestKit k, BlockPos c) {
+		k.clearInventory();
+		// 玩家真的要去地獄開路時會帶的東西(和基準的地獄開路案例一樣)：藥水放在背包裡不預先喝
+		for (String tool : NETHER_TOOLS) k.give("minecraft:" + tool, 1);
+		k.give("minecraft:cobblestone", 128);
+		k.give("minecraft:torch", 64);
+		k.give("minecraft:bread", 16);
+		k.give("potion[potion_contents={potion:\"minecraft:fire_resistance\"}]", 2);
+		k.onServer(s -> {
+			var me = k.me(s);
+			me.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+			me.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+			me.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+			me.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+		});
+		k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(NETHER_FROM));
+		check(k.waitUntil(400, mc -> mc.level.dimension().equals(net.minecraft.world.level.Level.NETHER) && mc.level.isLoaded(NETHER_FROM.east(16))),
+			"應抵達地獄起點");
+		k.ctx.waitTicks(40);
+		int[] before = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
+		int mark = TestKit.mark(k);
+		try {
+			long t0 = System.nanoTime();
+			String made = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", NETHER_TO.getX(), "y", NETHER_TO.getY(), "z", NETHER_TO.getZ(),
+				"wait_sec", 1)), NETHER_MAKE_SECONDS);
+			long t1 = System.nanoTime();
+			System.out.println("[nether] make_path " + (t1 - t0) / 1_000_000_000 + " s：" + made.replace('\n', ' '));
+			String digs = digReport(TestKit.since(k, mark));
+			System.out.println("[nether] 每次挖的方塊、手持物、tick：" + digs);
+			check(made.contains("task_done: task=make_path") && made.contains("arrived=true"), "make_path 應開到終點：" + made);
+			check(!digs.contains("工具不對"), "整趟都應拿對的工具挖：" + digs);
+			for (BlockPos goal : List.of(NETHER_FROM, NETHER_TO)) {
+				long w0 = System.nanoTime();
+				String walked = untilDone(k, k.ai.call(k.ctx, "goto", args("x", goal.getX(), "y", goal.getY(), "z", goal.getZ(), "wait_sec", 1)),
+					NETHER_WALK_SECONDS);
+				System.out.println("[nether] goto " + goal.toShortString() + " " + (System.nanoTime() - w0) / 1_000_000_000 + " s：" + walked.replace('\n', ' '));
+				check(walked.contains("task_done: task=goto") && !walked.contains("placed=") && !walked.contains("dug="),
+					"沿路應只用走的到得了 " + goal.toShortString() + "：" + walked);
+			}
+			int[] after = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
+			check(after[1] == before[1], "不應死亡：" + (after[1] - before[1]) + " 次");
+			// 和平難度沒有怪會打人：受到的傷害只會來自岩漿、火、岩漿塊與摔落
+			check(after[0] == before[0], "不應受傷(岩漿、火、岩漿塊、摔落)：受到 " + (after[0] - before[0]) / 10.0 + " 點傷害");
+			String log = TestKit.since(k, mark);
+			check(!log.contains("\"lava_avoid_start\"") && !log.contains("\"on_fire_start\""), "不應觸發躲岩漿或著火的反射");
+		} finally {
+			k.ai.call(k.ctx, "stop");
+			k.cmd("execute in minecraft:overworld run tp @p " + TestKit.pos(c));
+			k.waitUntil(400, mc -> mc.level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD));
+		}
+	}
+
+	/** 地獄情境帶的工具。 */
+	private static final List<String> NETHER_TOOLS = List.of("diamond_pickaxe", "iron_shovel", "iron_axe");
+
+	/**
+	 * make_path 每次挖({@code path_dig} 紀錄)按「方塊、手持物」統計次數與平均 tick。帶的工具裡有比空手快的，手上卻不是最快的那把，
+	 * 那一行標「工具不對」。
+	 */
+	private static String digReport(String log) {
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"path_dig\"[^}]*?\"result\":\"\\S+ (\\S+) held=(\\S+) ticks=(\\d+)").matcher(log);
+		java.util.Map<String, int[]> stats = new java.util.TreeMap<>();
+		while (m.find()) {
+			int[] st = stats.computeIfAbsent(m.group(1) + " " + m.group(2), _ -> new int[2]);
+			st[0]++;
+			st[1] += Integer.parseInt(m.group(3));
+		}
+		StringBuilder out = new StringBuilder();
+		for (var e : stats.entrySet()) {
+			String[] bh = e.getKey().split(" ");
+			out.append("\n  ").append(bh[0]).append(" 用 ").append(bh[1]).append("：").append(e.getValue()[0]).append(" 次，平均 ")
+				.append(e.getValue()[1] / e.getValue()[0]).append(" tick");
+			if (!rightTool(bh[0], bh[1])) out.append("　工具不對");
+		}
+		return out.toString();
+	}
+
+	private static boolean rightTool(String block, String held) {
+		var state = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(block))
+			.defaultBlockState();
+		float best = 1;
+		for (String t : NETHER_TOOLS) best = Math.max(best, speed(t, state));
+		return best <= 1 || speed(held, state) >= best;
+	}
+
+	private static float speed(String item, net.minecraft.world.level.block.state.BlockState state) {
+		if (item.equals("hand")) return 1;
+		return new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(item)))
+			.getDestroySpeed(state);
+	}
+
+	/** 原版統計：受到的傷害(單位是 0.1 點)與死亡次數。 */
+	private static int[] hurtAndDeaths(net.minecraft.server.level.ServerPlayer p) {
+		var stats = p.getStats();
+		return new int[]{stats.getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DAMAGE_TAKEN)),
+			stats.getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS))};
+	}
+
+	/** 掃描的候選起點：地獄裡 x、z 各取這幾個值的格點(離原點 500 格以上，避開別的地獄情境動過的地方)。設計取捨。 */
+	private static final int[] SCAN_CENTERS = {-1500, -1000, -500, 500, 1000, 1500};
+	/** 候選線的終點離起點 60–100 格(設計取捨：題目要的長度)，挑這段裡最遠一個站得住的欄。 */
+	private static final int SCAN_MIN = 60;
+	private static final int SCAN_LENGTH = 100;
+
+	/**
+	 * 只在點名時跑：在種子 1 的地獄裡，從 {@link #SCAN_CENTERS} 的每個格點、每個站得住的地面，往東與往南各走 {@link #SCAN_LENGTH} 格
+	 * (終點是 {@link #SCAN_MIN} 格以後最遠一個站得住的欄)，
+	 * 用簡化的走法(同高優先，上下一格，擋住就當挖穿，底下是岩漿就當鋪在岩漿面上)印出每一欄的地形符號與高度，給人挑地獄開路情境的線。
+	 * 符號：{@code .} 平走、{@code /} 上一格、{@code \} 下一格、{@code #} 要挖穿、{@code L} 岩漿面、{@code v} 往下超過一格、{@code ~} 懸空。
+	 */
+	private void netherPathScan(TestKit k) {
+		java.util.List<String> lines = new java.util.ArrayList<>();
+		for (int cx : SCAN_CENTERS) {
+			for (int cz : SCAN_CENTERS) {
+				lines.addAll(k.server.computeOnServer(s -> scanFrom(s.getLevel(net.minecraft.world.level.Level.NETHER), cx, cz)));
+			}
+		}
+		lines.sort(java.util.Comparator.reverseOrder());
+		for (String line : lines) System.out.println(line);
+	}
+
+	private static java.util.List<String> scanFrom(ServerLevel nether, int cx, int cz) {
+		java.util.List<String> out = new java.util.ArrayList<>();
+		for (int y = 33; y <= 110; y++) {
+			if (!standable(nether, cx, y, cz)) continue;
+			for (int[] d : new int[][]{{1, 0}, {0, 1}}) {
+				StringBuilder marks = new StringBuilder();
+				StringBuilder heights = new StringBuilder();
+				int h = y;
+				int prevH = y;
+				int walls = 0;
+				int lava = 0;
+				int gaps = 0;
+				int climb = 0;
+				int end = 0;
+				int[] stats = new int[4];
+				for (int i = 1; i <= SCAN_LENGTH; i++) {
+					int x = cx + d[0] * i;
+					int z = cz + d[1] * i;
+					char m;
+					if (standable(nether, x, h, z)) {
+						m = '.';
+					} else if (standable(nether, x, h + 1, z) && clear(nether, x, h + 2, z)) {
+						m = '/';
+						h++;
+					} else if (standable(nether, x, h - 1, z)) {
+						m = '\\';
+						h--;
+					} else if (solid(nether, x, h, z) || solid(nether, x, h + 1, z)) {
+						m = '#';
+						walls++;
+					} else {
+						int drop = 0;
+						for (int dy = 2; dy <= 4 && drop == 0; dy++) if (standable(nether, x, h - dy, z)) drop = dy;
+						int lavaTop = 0;
+						for (int dy = 1; dy <= 4 && lavaTop == 0; dy++) {
+							if (nether.getFluidState(new BlockPos(x, h - dy, z)).is(net.minecraft.tags.FluidTags.LAVA)) lavaTop = h - dy;
+						}
+						if (drop > 0) {
+							m = 'v';
+							h -= drop;
+						} else if (lavaTop != 0) {
+							m = 'L';
+							lava++;
+							h = lavaTop + 1;
+						} else {
+							m = '~';
+							gaps++;
+						}
+					}
+					climb += Math.abs(h - prevH);
+					prevH = h;
+					marks.append(m);
+					heights.append(' ').append(h);
+					if (i >= SCAN_MIN && ".\\/".indexOf(m) >= 0) {
+						end = i;
+						stats = new int[]{walls, lava, climb, gaps};
+					}
+				}
+				if (end == 0) continue;
+				String[] hs = heights.toString().strip().split(" ");
+				int gy = Integer.parseInt(hs[end - 1]);
+				int score = Math.min(stats[0], 15) + Math.min(stats[1], 25) + Math.min(stats[2], 20) - 3 * stats[3];
+				out.add(String.format(java.util.Locale.ROOT, "[scan] score=%03d from=%d,%d,%d dir=%s goal=%d,%d,%d length=%d walls=%d lava=%d climb=%d gaps=%d%n  %s%n  h:%s",
+					score, cx, y, cz, d[0] == 1 ? "east" : "south", cx + d[0] * end, gy, cz + d[1] * end, end, stats[0], stats[1], stats[2], stats[3],
+					marks.substring(0, end), String.join(" ", java.util.Arrays.copyOf(hs, end))));
+			}
+		}
+		return out;
+	}
+
+	private static boolean solid(ServerLevel l, int x, int y, int z) {
+		BlockPos p = new BlockPos(x, y, z);
+		return !l.getBlockState(p).getCollisionShape(l, p).isEmpty();
+	}
+
+	private static boolean clear(ServerLevel l, int x, int y, int z) {
+		BlockPos p = new BlockPos(x, y, z);
+		return l.getBlockState(p).getCollisionShape(l, p).isEmpty() && l.getFluidState(p).isEmpty();
+	}
+
+	/** 腳下站得住(實心、不是岩漿)，腳與頭兩格是空的。 */
+	private static boolean standable(ServerLevel l, int x, int y, int z) {
+		return solid(l, x, y - 1, z) && clear(l, x, y, z) && clear(l, x, y + 1, z);
+	}
 }

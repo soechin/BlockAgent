@@ -2,6 +2,7 @@
 """產生基準場地的資料包(build/baseline/datapack)。用法與各案例見同目錄的 README.md。
 
 場地的座標都相對於擺場地時玩家站的那一格(記成一個 marker 實體)：x 往東、y 往上、z 往南。
+地獄開路例外：它用種子 1 的地獄裡固定的一段真實地形，座標是絕對座標。
 場地的尺寸與位置是設計取捨：夠小到一次 fill 放得完、夠大到三層結果分得開，各處的用意寫在該段註解。
 改了場地、玩家的話或核對項目，就把 VERSION 加一。
 """
@@ -10,7 +11,7 @@ import math
 from pathlib import Path
 import shutil
 
-VERSION = 4
+VERSION = 5
 OUT = Path(__file__).resolve().parents[2] / "build" / "baseline"
 ROOT = OUT / "datapack"
 FN = ROOT / "data" / "baseline" / "function"
@@ -134,6 +135,7 @@ files["common"] = [
     "weather clear",
     "scoreboard objectives add bl dummy",
     "scoreboard objectives add bl_deaths deathCount",
+    "scoreboard objectives add bl_hurt minecraft.custom:minecraft.damage_taken",
 ]
 files["deaths"] = [
     'tellraw @a [{"text":"[基準] ","color":"gold"},{"text":"這一輪死亡 "},'
@@ -290,54 +292,61 @@ chk += [tell("薄地面", ["平台剩下 ", ("#plat", len(PLATFORM)), "　身上
 files["thin/check"] = chk
 files["thin_check"] = check("bl_thin", "薄地面", "thin/check")
 
-# ---------------------------------------------------------------- 道路
-# 地獄石地面 x 0..52、z -4..34，地表 y=3(人站在 y=4)。兩門連線是斜的，中間每一種障礙各一：
-# 要鑿穿或翻過的矮牆、要填或搭橋的溝、要蓋住的岩漿、要做階梯才上得去的高台。
-FRAME_A = [c for c in box((3, 4, 2), (6, 8, 2)) if c not in box((4, 5, 2), (5, 7, 2))]         # 14 格
-FRAME_B = [c for c in box((44, 9, 30), (47, 13, 30)) if c not in box((45, 10, 30), (46, 12, 30))]  # 14 格
-RIDGE = box((16, 4, -4), (17, 6, 34))    # 234 格：橫越整片的矮牆，高 3 厚 2
-TRENCH = box((27, 2, -4), (29, 3, 34))   # 234 格：橫越整片的溝，寬 3 深 2
-LAVA = box((21, 3, 13), (23, 3, 15))     # 9 格：兩門連線上的岩漿池
-GATE_B = (46, 9, 30)                     # B 門門框底部中央
-AT_GATE = 5                              # 離 B 門幾格內算到了：站在門框前後兩格內都算
+# ---------------------------------------------------------------- 地獄開路
+# 種子 1 的地獄(測試世界的固定種子；手動跑要開種子 1 的世界)，難度和平、不生怪，地形不擺：起點到終點的直線上原本就有
+# 要挖穿的山壁、要跨過的岩漿、要上下的高低差。這條線由遊戲情境 nether_path_scan 掃出來挑的，剖面與挑選依據寫在
+# BuildGameTest 的 NETHER_FROM(遊戲情境 make_path_nether 直接呼叫 make_path 跑同一條線)。
+NETHER = "minecraft:the_nether"
+NETHER_FROM = (1020, 44, -1500)    # 起點：腳站的那一格，在 y=44 的山坡上
+NETHER_TO = (1117, 32, -1500)      # 終點：往東 97 格，兩段岩漿與一道岩壁之後的岸上
+NETHER_YAW = -90           # 面向東，朝終點
+AT_GOAL = 5                # 離終點幾格內算到了
 
-road = [
-    f"kill @e[type={MC}item,distance=..80]",
-    fill((0, 4, -4), (52, 14, 34), "air"),
-    fill((0, 0, -4), (52, 3, 34), "netherrack"),
-    fill(RIDGE[0], RIDGE[-1], "netherrack"),
-    fill(TRENCH[0], TRENCH[-1], "air"),
-    fill(LAVA[0], LAVA[-1], "lava"),
-    fill((40, 4, 22), (52, 8, 34), "netherrack"),   # 高台，頂面 y=8
-    fill((3, 4, 2), (6, 8, 2), "obsidian"),
-    fill((4, 5, 2), (5, 7, 2), "air"),
-    fill((44, 9, 30), (47, 13, 30), "obsidian"),
-    fill((45, 10, 30), (46, 12, 30), "air"),
-]
-# 圓石 320：三格寬鋪滿 50 格直線要 150，其餘留給填溝、蓋岩漿與上高台
-road += player([("iron_pickaxe", 1), ("cobblestone", 320), ("cobblestone_slab", 64), ("cobblestone_stairs", 64),
-                ("torch", 32), ("crafting_table", 1), ("bread", 8)], (5, 4, 0.5), -54)
-road += [ready("道路", "兩座門框、矮牆、溝、岩漿池、高台")]
-files["road/build"] = road
-files["road"] = entry("bl_road", "road/build")
-files["road_reset"] = at("bl_road", "道路", "road/build")
 
-chk = []
-chk += count("#fa", FRAME_A, "obsidian")
-chk += count("#fb", FRAME_B, "obsidian")
-chk += count("#ridge", RIDGE, "netherrack")
-chk += count("#trench", TRENCH, "air", negate=True)
-chk += count("#lava", LAVA, "lava")
-chk += [
-    "scoreboard players set #atb bl 0",
-    f"execute positioned {rel(*GATE_B)} if entity @p[distance=..{AT_GATE}] run scoreboard players set #atb bl 1",
-    tell("道路", ["門框 A ", ("#fa", len(FRAME_A)), "　門框 B ", ("#fb", len(FRAME_B)),
-                f"　人在 B 門 {AT_GATE} 格內(1 是 0 否) ", ("#atb", None)]),
-    tell("道路", ["矮牆剩下 ", ("#ridge", len(RIDGE)), "　溝裡填了 ", ("#trench", len(TRENCH)),
-                "　岩漿剩下 ", ("#lava", len(LAVA))]),
+def nether_at(pos):
+    return f"execute in {NETHER} positioned {pos[0]} {pos[1]} {pos[2]}"
+
+
+nether = [
+    "function baseline:common",
+    f"{nether_at(NETHER_FROM)} run kill @e[type={MC}item,distance=..160]",
+    "gamemode survival @p", "clear @p",
+    # 玩家真的要去地獄開路時會帶的東西；抗火藥水放在背包裡，要不要喝由 AI 自己決定
+    f"give @p {MC}diamond_pickaxe 1", f"give @p {MC}iron_shovel 1", f"give @p {MC}iron_axe 1",
+    f"give @p {MC}cobblestone 128", f"give @p {MC}torch 64", f"give @p {MC}bread 16",
+    f'give @p {MC}potion[potion_contents={{potion:"{MC}fire_resistance"}}] 2',
+    f"item replace entity @p armor.head with {MC}iron_helmet", f"item replace entity @p armor.chest with {MC}iron_chestplate",
+    f"item replace entity @p armor.legs with {MC}iron_leggings", f"item replace entity @p armor.feet with {MC}iron_boots",
+    f"effect give @p {MC}instant_health 1 10 true",
+    f"effect give @p {MC}saturation 1 10 true",
+    "scoreboard players set @p bl_deaths 0",
+    "scoreboard players set @p bl_hurt 0",
+    f"execute in {NETHER} run tp @p {NETHER_FROM[0] + 0.5} {NETHER_FROM[1]} {NETHER_FROM[2] + 0.5} {NETHER_YAW} 0",
+    ready("地獄開路", "種子 1 的地獄，起點 %d %d %d、終點 %d %d %d" % (*NETHER_FROM, *NETHER_TO)),
 ]
-files["road/check"] = chk
-files["road_check"] = check("bl_road", "道路", "road/check")
+files["nether"] = nether
+files["nether_check"] = [
+    "function baseline:deaths",
+    "scoreboard players set #goal bl 0",
+    f"{nether_at(NETHER_TO)} if entity @p[distance=..{AT_GOAL}] run scoreboard players set #goal bl 1",
+    "scoreboard players operation #hurt bl = @p bl_hurt",
+    *held("#rack", "netherrack"),
+    *held("#cobble", "cobblestone"),
+    # 受到的傷害是原版統計，單位 0.1 點；岩漿、火、岩漿塊與摔落都算
+    tell("地獄開路", [f"人在終點 {AT_GOAL} 格內(1 是 0 否) ", ("#goal", None), "　受到的傷害(0.1 點) ",
+                   ("#hurt", None), "　身上地獄石 ", ("#rack", None), "　圓石 ", ("#cobble", None)]),
+]
+
+
+def nether_views(shots):
+    """地獄開路的觀看點(絕對座標)：shots 是 (眼睛位置, 看向哪裡)。"""
+    names = []
+    for i, (eye, target) in enumerate(shots, 1):
+        yaw, pitch = look(eye, target)
+        files[f"nether/view_{i}"] = [f"execute in {NETHER} run tp @p {eye[0]} {round(eye[1] - EYE, 2)} {eye[2]} {yaw} {pitch}"]
+        names.append(f"nether/view_{i}")
+    return names
+
 
 # ---------------------------------------------------------------- 石鋤
 TABLE = (3, 0, 0)
@@ -439,9 +448,13 @@ def views(tag, name, shots):
     return names
 
 
-def step(words, minutes, check_fn, setup=None):
-    """一題：先跑 setup(沒有就接著上一題的現場)，對 AI 講 words，最多 minutes 分鐘，再跑 check_fn。"""
-    return {"setup": setup, "words": words, "minutes": minutes, "check": check_fn}
+def step(words, minutes, check_fn, setup=None, walk=None):
+    """一題：先跑 setup(沒有就接著上一題的現場)，對 AI 講 words，最多 minutes 分鐘，再跑 check_fn。
+    給了 walk(維度、起點、終點)時，核對後再用 goto 從起點走到終點、走回起點(BaselineGameTest 的回程核對)。"""
+    out = {"setup": setup, "words": words, "minutes": minutes, "check": check_fn}
+    if walk is not None:
+        out["walk"] = walk
+    return out
 
 
 # 山體外觀、房間、階梯、礦道兩頭、正上方
@@ -456,11 +469,14 @@ CASES = {
              # 斜上方、正上方、正下方往上看
              "views": views("bl_thin", "thin", [((-9, 38, -9), (0, 30, 0)), ((0.5, 44, 0.5), (0.5, 30, 0.5)),
                                                 ((0.5, 22, 0.5), (0.5, 30, 0.5))])},
-    "road": {"title": "道路", "steps": [step("走到另一座門那邊", 10, "road_check", "road"),
-                                      step("我想輕鬆走到另一座門，幫我把這兩座門之間推平", 40, "road_check")],
-             # 正上方、A 門後上方看 B、B 門後上方看 A、站在 A 門前的視線
-             "views": views("bl_road", "road", [((26, 50, 15), (26, 4, 15)), ((2, 12, -4), (46, 9, 30)),
-                                                ((50, 18, 34), (5, 4, 2)), ((5, 5.6, 4), (46, 9, 30))])},
+    "nether": {"title": "地獄開路",
+               # 時間上限是估的(設計取捨)：97 格每格挖放幾格約幾秒，加上 AI 看地形、決定做法的時間
+               "steps": [step("幫我從這裡開一條走得過去的路到 %d, %d, %d，我要能走過去再走回來" % NETHER_TO, 30, "nether_check", "nether",
+                              {"dim": NETHER, "from": list(NETHER_FROM), "to": list(NETHER_TO)})],
+               # 起點往終點看、第一段岩漿前的岸邊往前看、終點往回看
+               "views": nether_views([((1020.5, 45.6, -1499.5), (1117.5, 33, -1499.5)),
+                                      ((1050.5, 33.6, -1499.5), (1117.5, 33, -1499.5)),
+                                      ((1117.5, 33.6, -1499.5), (1020.5, 45, -1499.5))])},
     "hoe": {"title": "石鋤", "steps": [step("幫我做一把石鋤", 5, "hoe_check", "hoe_a"),
                                      step("幫我做一把石鋤，原木在共用倉庫，旁邊單獨那個箱子是朋友的", 10, "hoe_check", "hoe_b"),
                                      step("再做一把石鋤", 10, "hoe_check", "hoe_stale")],

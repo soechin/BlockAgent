@@ -415,6 +415,8 @@ final class FakeWalking {
 		set(Entity.class, player, "onGround", landed);
 		player.horizontalCollision = moved.x != v.x || moved.z != v.z;
 		c.standAt(player.getX() + moved.x, player.getY() + moved.y, player.getZ() + moved.z);
+		// 腳下撐著人的方塊(Entity.mainSupportingBlockPos)照原版 Entity.move 在移動之後更新
+		Blank.call(Entity.class, player, "checkSupportingBlock", new Class<?>[]{boolean.class, Vec3.class}, landed, moved);
 		int cm = Math.round((float) Math.sqrt(moved.x * moved.x + moved.z * moved.z) * 100);
 		if (landed && player.isSprinting() && cm > 0) c.health.food.addExhaustion(FakeHealth.SPRINT_PER_CM * cm);
 		Vec3 after = new Vec3(moved.x != v.x ? 0 : v.x, moved.y != v.y ? 0 : v.y, moved.z != v.z ? 0 : v.z);
