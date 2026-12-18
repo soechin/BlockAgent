@@ -305,9 +305,12 @@ public final class MakePathTask extends Task {
 		return SpawnLight.exposure(block, sky, LightScan.rules(mc.level)) == SpawnLight.Exposure.ALWAYS;
 	}
 
-	/** 停下來插火把：人站在該插的那一格上，而且導航接下來那一步不用手(不在挖放途中停下)。 */
+	/**
+	 * 停下來插火把：人站在該插的那一格上，而且導航正在做的這一步可以中斷(不在半空、沒有等伺服器確認的挖放、這一步的路面放完了)。
+	 * 不等到不用手的路段：一路都要挖的隧道裡接下來那一步一直要用手，等不到就一支都插不了，暗的格子留到反方向再開才補。
+	 */
 	private boolean torchStop() {
-		return torchDue != null && kit.nav.feet().equals(torchDue) && kit.nav.handsFree(1);
+		return torchDue != null && kit.nav.feet().equals(torchDue) && kit.nav.canReroute();
 	}
 
 	/** 在該插的那一格插一支；插不了或伺服器沒收就記下來繼續開，沒火把也不擋開路。 */

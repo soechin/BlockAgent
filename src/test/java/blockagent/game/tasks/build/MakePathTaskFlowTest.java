@@ -836,6 +836,29 @@ class MakePathTaskFlowTest {
 		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
 	}
 
+	/**
+	 * 一路挖穿岩石的暗路(x=3–40 整片 17 格高的石頭，翻過去離斜線太遠)：每一步都要挖，導航接下來那一步一直要用手。站到暗的格子時這一步還沒動手、
+	 * 可以中斷，就停下來插火把，不等到不用手的路段(遊戲裡 97 格地獄路貼著岩漿海挖的那 26 格隧道，去程一支都沒插，回程沿著挖好的隧道
+	 * 走時才補插了 4 支)。開完反方向再開一次，不再插。
+	 */
+	@Test
+	void aTunnelDugAllTheWayIsLitOnTheWayInNotOnTheWayBack() {
+		Site s = new Site(44);
+		s.box(3, 64, -14, 40, 80, 14, Blocks.STONE);
+		s.c.give(3, Items.TORCH, 16);
+		Event there = s.run(42, 64, 0, 20 * 60 * 20);
+		assertEquals("task_done", there.type(), there.text());
+		assertTrue(there.text().contains("arrived=true") && there.text().contains("torches_placed="), "去程挖隧道時就插火把：" + there.text());
+		int torches = s.c.player.getInventory().countItem(Items.TORCH);
+
+		Event back = s.run(new BlockPos(42, 64, 0), 0, 64, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", back.type(), back.text());
+		assertTrue(back.text().contains("arrived=true") && back.text().contains(" dug=0 placed=0 "), back.text());
+		assertFalse(back.text().contains("torches_placed=") || back.text().contains("unlit"), "反方向不再插火把：" + back.text());
+		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
+	}
+
 	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */
 	@Test
 	void aDarkRoadWithoutTorchesIsStillMadeAndReportedUnlit() {
