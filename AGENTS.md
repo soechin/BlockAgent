@@ -22,4 +22,4 @@
 - 改 `src/main` 或個別遊戲情境：`bin/verify changed`，已提交的改動用 `--base <修改前的提交>`；先用 `--dry-run` 看它選了什麼、每個檔案為什麼這樣選。要自己點名時用 `bin/verify cases <情境或題庫>`。
 - 完整回歸(`bin/verify full`，或 `bin/verify changed` 選出完整回歸)只用在動到遊戲測試的共用底座、全域 Mixin、建置設定，以及大型重構做完或整體驗收時。不是每次提交都跑。
 
-驗收照 [DEV_RULES.md](docs/DEV_RULES.md) §4 的三類(離線必過、實機必過、實機必審)：`bin/verify` 把實機測試的每個失敗(重跑通過的、偶發失敗表已有的也算)列進待審清單，結束碼 2 表示只剩待審項目；逐項看過證據後用 `bin/verify review <編號> <類別> <依據>` 登記，`bin/verify accept` 回 0 才算驗收，把它的輸出貼進回報。每一批改動合併前跑 `bin/assert-diff <起點> <終點>`，把它列出的斷言與測試異動附在回報裡並逐條交代。
+驗收照 [DEV_RULES.md](docs/DEV_RULES.md) §4 的三類(離線必過、實機必過、實機必審)：`bin/verify` 把實機測試的每個失敗(重跑通過的、偶發失敗表已有的也算)列進待審清單，結束碼 2 表示只剩待審項目；逐項看過證據後用 `bin/verify review <編號> <類別> <依據>` 登記，`bin/verify accept` 回 0 才算驗收，把它的輸出貼進回報。每一批改動合併前跑 `bin/assert-diff <起點> <終點>`，把它列出的斷言與測試異動附在回報裡並逐條交代。動到安全規矩或 `config/break-checks.json` 列的檔案時跑 `bin/break-check --base <起點>`。

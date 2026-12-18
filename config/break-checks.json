@@ -1,0 +1,76 @@
+[
+	{
+		"name": "owned_blocks",
+		"guarantee": "別人的方塊不算自己的(SPEC §2.2)",
+		"file": "src/main/java/blockagent/game/world/RuleGuard.java",
+		"find": "\tprivate boolean isOwned(String dim, long pos, BlockState state) {",
+		"replace": "\tprivate boolean isOwned(String dim, long pos, BlockState state) {\n\t\tif (true) return true;",
+		"expect": [
+			"OwnNavPlaceTest",
+			"MineTaskFlowTest",
+			"DepositTaskFlowTest"
+		]
+	},
+	{
+		"name": "protected_entities",
+		"guarantee": "受保護的生物不能打(SPEC §2.5)",
+		"file": "src/main/java/blockagent/game/world/RuleGuard.java",
+		"find": "\tpublic static boolean isProtectedEntity(Entity e) {",
+		"replace": "\tpublic static boolean isProtectedEntity(Entity e) {\n\t\tif (true) return false;",
+		"expect": [
+			"HerdTaskFlowTest"
+		]
+	},
+	{
+		"name": "path_break",
+		"guarantee": "尋路不拆不准拆的方塊(SPEC §2.2)",
+		"file": "src/main/java/blockagent/game/world/RuleGuard.java",
+		"find": "\tpublic boolean canPathBreak(WorkSite site, int x, int y, int z, BlockState state) {",
+		"replace": "\tpublic boolean canPathBreak(WorkSite site, int x, int y, int z, BlockState state) {\n\t\tif (true) return true;",
+		"expect": [
+			"OwnNavPlaceTest",
+			"MineTaskFlowTest",
+			"DigTunnelTaskFlowTest"
+		]
+	},
+	{
+		"name": "tool_transform",
+		"guarantee": "不用工具改動別人的方塊(SPEC §2.3)",
+		"file": "src/main/java/blockagent/game/world/RuleGuard.java",
+		"find": "\tpublic static boolean toolWouldChange(ItemStack tool, BlockState st) {",
+		"replace": "\tpublic static boolean toolWouldChange(ItemStack tool, BlockState st) {\n\t\tif (true) return false;",
+		"expect": []
+	},
+	{
+		"name": "road_edge_rails",
+		"guarantee": "路邊的危險落差要補護欄",
+		"file": "src/main/java/blockagent/core/nav/ActionRules.java",
+		"find": "\tpublic static boolean dangerousEdge(NavGrid grid, PathRules rules, int x, int y, int z) {",
+		"replace": "\tpublic static boolean dangerousEdge(NavGrid grid, PathRules rules, int x, int y, int z) {\n\t\tif (true) return false;",
+		"expect": [
+			"RoadSearchTest"
+		]
+	},
+	{
+		"name": "road_protected_dig",
+		"guarantee": "挖之前先問這格准不准挖",
+		"file": "src/main/java/blockagent/core/nav/ActionRules.java",
+		"find": "\t\tif (!grid.canBreak(x, y, z)) {",
+		"replace": "\t\tif (false) {",
+		"expect": [
+			"OwnNavDigTest",
+			"MineTaskFlowTest"
+		]
+	},
+	{
+		"name": "road_lava_above",
+		"guarantee": "頭上會流下來的岩漿要封住",
+		"file": "src/main/java/blockagent/core/nav/ActionRules.java",
+		"find": "\tprivate static boolean lavaFallsTo(NavGrid grid, int x, int y, int z, Set<Long> places, Set<Long> breaks) {",
+		"replace": "\tprivate static boolean lavaFallsTo(NavGrid grid, int x, int y, int z, Set<Long> places, Set<Long> breaks) {\n\t\tif (true) return false;",
+		"expect": [
+			"RoadSearchTest",
+			"NetherRoadReplayTest"
+		]
+	}
+]

@@ -248,6 +248,12 @@ class VerifyTest(unittest.TestCase):
         self.assertIsNone(select([])[0])
         self.assertEqual([], select(["docs/PLAN.md", "src/test/java/SomeTest.java"])[0])
 
+    def test_tools_the_game_never_reads_need_no_game(self):
+        select = lambda paths: verify["select"](paths)[0]
+        self.assertEqual([], select(["bin/assert-diff", "bin/break-check", "bin/flaky-rate", "bin/review_ledger.py", "config/break-checks.json"]))
+        for path in ("bin/verify", "bin/game_results.py", "bin/gametest_diff.py", "bin/blockagent", "config/pmd/unused.xml"):
+            self.assertIsNone(select([path]), path)
+
     def test_shared_layers_run_every_suite_instead_of_everything(self):
         def select(paths):
             return verify["select"](paths, Tree())[0]

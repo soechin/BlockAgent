@@ -74,6 +74,9 @@ class Tree:
         return {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in (ROOT / "src" / "gametest").rglob("*.java")}
 
 
+# Tools and lists under bin/ and config/ that no game run reads: they only look at commits, logs or the offline tests.
+NO_GAME = {"bin/assert-diff", "bin/break-check", "bin/flaky-rate", "bin/review_ledger.py", "bin/compare-combat-benchmark",
+           "config/break-checks.json"}
 # The tool list the smoke case compares against what the running mod reports.
 SNAPSHOT = {"src/test/resources/blockagent/tools-snapshot.json": "loads"}
 
@@ -82,6 +85,8 @@ def pick(path, tree, sources):
     """(cases, why) for one changed path; cases is None when it needs the full regression."""
     if path.startswith(("docs/", "src/test/java/", "src/test/python/")) or path in {"AGENTS.md", "CLAUDE.md"}:
         return set(), "不需開遊戲"
+    if path in NO_GAME:
+        return set(), "遊戲用不到的工具，不需開遊戲"
     if path in SNAPSHOT:
         return {SNAPSHOT[path]}, f"遊戲測試 {SNAPSHOT[path]} 拿它比對工具清單"
     if path.startswith("src/test/resources/"):

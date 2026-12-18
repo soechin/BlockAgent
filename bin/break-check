@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""故意改壞檢查：把清單裡的保證逐項改壞，跑離線測試，看有沒有測試變紅；沒有變紅就代表那個保證沒有測試在擋。
+
+  bin/break-check                       # 清單全部
+  bin/break-check owned_blocks,lava     # 只跑點名的項目
+  bin/break-check --base main           # 只跑改壞的檔案或預期變紅的測試在 main 之後動過的項目
+  bin/break-check --list                # 列出清單，不跑
+
+清單在 config/break-checks.json，每項：name、guarantee(保護的是什麼)、file、find(檔案裡剛好出現一次的原文)、
+replace(改壞成什麼)、expect(預期變紅的測試類別；空的就跑全部離線測試)。
+每項原地改檔、跑 ./gradlew test、再寫回原文(中途按 Ctrl-C 也會寫回)；要改壞的檔案有未提交的改動時不跑。
+先不改任何東西跑一次當基準，本來就紅的測試不算。每項約一分鐘。
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+LIST = ROOT / "config" / "break-checks.json"
+FAILED_TEST = re.compile(r"^(\w+) > (.+?) FAILED\s*$", re.M)
+COMPILE_FAILED = re.compile(r"^> Task :compile\w*Java FAILED", re.M)
+GUARDED, UNGUARDED, STALE, BROKEN = "擋住", "沒擋住", "找不到原文", "編不過"
+
+
+def broken(text, find, replace):
+    """The file with the guarantee broken, or None when the anchor is not there exactly once."""
+    return text.replace(find, replace) if text.count(find) == 1 else None
+
+
+def failures(output):
+    """The tests one Gradle run reports as failed, as "Class > test"."""
+    return {f"{m[1]} > {m[2]}" for m in FAILED_TEST.finditer(output)}
+
+
+def gradle(classes):
+    cmd = ["./gradlew", "test"] + [arg for name in sorted(classes) for arg in ("--tests", name)]
+    print(" ".join(cmd), flush=True)
+    done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    return done.stdout + done.stderr
+
+
+def scope(items):
+    """The test classes to run for these items: every listed one, or None (all tests) when an item lists none."""
+    return None if any(not item["expect"] for item in items) else {name for item in items for name in item["expect"]}
+
+
+def check(item, baseline, run=gradle, root=None):
+    """(result, newly failed tests) for one item; the file is back as it was when this returns."""
+    file = (root or ROOT) / item["file"]
+    original = file.read_text(encoding="utf-8")
+    changed = broken(original, item["find"], item["replace"])
+    if changed is None:
+        return STALE, []
+    try:
+        file.write_text(changed, encoding="utf-8")
+        output = run(item["expect"])
+    finally:
+        file.write_text(original, encoding="utf-8")
+    if COMPILE_FAILED.search(output):
+        return BROKEN, []
+    red = sorted(failures(output) - baseline)
+    return (GUARDED if red else UNGUARDED), red
+
+
+def touched(items, paths):
+    """The items whose broken file, or a test class they expect to fail, is among the changed paths."""
+    names = {Path(p).stem for p in paths}
+    return [item for item in items if item["file"] in paths or names & set(item["expect"])]
+
+
+def table(rows):
+    lines = ["| 項目 | 保護的是什麼 | 結果 | 變紅的測試 |", "|---|---|---|---|"]
+    for item, result, red in rows:
+        classes = sorted({name.split(" > ")[0] for name in red})
+        lines.append(f"| `{item['name']}` | {item['guarantee']} | {result} | {f'{len(red)} 個：' + '、'.join(classes) if red else '—'} |")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("names", nargs="?", help="只跑這幾項(逗號分隔)")
+    parser.add_argument("--base", help="只跑改壞的檔案或預期變紅的測試在這個提交之後動過的項目")
+    parser.add_argument("--list", action="store_true", help="列出清單，不跑")
+    args = parser.parse_args()
+    items = json.loads(LIST.read_text(encoding="utf-8"))
+    if args.names:
+        wanted = args.names.split(",")
+        unknown = set(wanted) - {item["name"] for item in items}
+        if unknown:
+            parser.error("清單裡沒有：" + "、".join(sorted(unknown)))
+        items = [item for item in items if item["name"] in wanted]
+    if args.base:
+        paths = subprocess.run(["git", "diff", "--name-only", args.base, "--"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        items = touched(items, paths)
+    if args.list or not items:
+        print("\n".join(f"{item['name']}：{item['guarantee']}({item['file']})" for item in items) or "沒有要跑的項目")
+        return 0
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", *{item["file"] for item in items}], cwd=ROOT, capture_output=True, text=True).stdout
+    if dirty.strip():
+        sys.exit("要改壞的檔案有未提交的改動，先提交或還原：\n" + dirty)
+    before = gradle(scope(items) or ())
+    if COMPILE_FAILED.search(before):
+        sys.exit("還沒改壞就編不過：\n" + before[-2000:])
+    baseline = failures(before)
+    if baseline:
+        print("本來就紅、不列入判斷：" + "、".join(sorted(baseline)), flush=True)
+    rows = []
+    for item in items:
+        result, red = check(item, baseline)
+        print(f"{item['name']}：{result}" + (f"({len(red)} 個測試變紅)" if red else ""), flush=True)
+        rows.append((item, result, red))
+    print(table(rows))
+    return int(any(result != GUARDED for _, result, _ in rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
