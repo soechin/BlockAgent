@@ -1588,11 +1588,31 @@ public final class ActionRules {
 	/**
 	 * 這一步要堵掉的岩漿：落腳那一格周圍八格、補的路面上方與它四邊，腳與頭那兩層的岩漿。人寬 0.6 格，靠邊站時身體伸進隔壁那一格，
 	 * 隔壁腳那麼高的岩漿會燒到人；補的路面旁邊腳那麼高的岩漿(從崖邊流下來的)會流上新補的路面。這些格子放實心方塊，堵成路的一部分。
+	 * <p>
+	 * 會從上方流到人身上的岩漿也堵：落腳那一欄與周圍八欄，從頭上一格往上一路是空的、碰到岩漿({@link #lavaFallsTo})，
+	 * 那一欄在頭上一格放實心方塊，人的頭上也一起封住(岩漿落在旁邊的封口上會往旁邊流，再從人頭上掉下來；
+	 * 遊戲測試：地獄回程把旁邊流下來的岩漿堵在腳與頭那兩層，上一層的岩漿往旁邊流、掉進人的頭那一格)。
 	 * 有一格不准放就回 null(這一步不走)。
 	 */
 	private static List<int[]> lavaToSeal(NavGrid grid, PathStep st, List<int[]> sides) {
 		int tx = st.toX(), ty = st.toY(), tz = st.toZ();
 		List<int[]> seals = new ArrayList<>();
+		Set<Long> places = new HashSet<>(), breaks = new HashSet<>();
+		for (PathStep.BlockChange c : st.changes()) {
+			(c.kind() == PathStep.BlockChange.ChangeKind.PLACE ? places : breaks).add(Goal.key(c.x(), c.y(), c.z()));
+		}
+		boolean overhead = lavaFallsTo(grid, tx, ty + 2, tz, places, breaks);
+		for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
+			for (int[] d : dirs) {
+				int cx = tx + d[0], cz = tz + d[1];
+				if (!lavaFallsTo(grid, cx, ty + 2, cz, places, breaks)) continue;
+				overhead = true;
+				if (!contains(seals, cx, ty + 2, cz)) seals.add(new int[] {cx, ty + 2, cz});
+			}
+		}
+		if (overhead && !places.contains(Goal.key(tx, ty + 2, tz)) && !grid.cell(tx, ty + 2, tz).solidSupport()) {
+			seals.add(new int[] {tx, ty + 2, tz});
+		}
 		for (int y = ty; y <= ty + 1; y++) {
 			for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
 				for (int[] d : dirs) addLava(grid, st, seals, tx + d[0], y, tz + d[1]);
@@ -1643,6 +1663,28 @@ public final class ActionRules {
 		Cell c = grid.cell(x, y, z);
 		return (c.replaceable() || c.isLava()) && grid.canPlace(x, y, z);
 	}
+
+	/**
+	 * 從 (x, y, z) 往上一路是空的(這一步挖開的算空，這一步放的算實心)，在 {@link #LAVA_FALL_LOOKUP} 格內碰到岩漿：岩漿會往下流到 y 這一層。
+	 * 碰到實心、水或沒載入的格子就停。
+	 */
+	private static boolean lavaFallsTo(NavGrid grid, int x, int y, int z, Set<Long> places, Set<Long> breaks) {
+		for (int cy = y; cy < y + LAVA_FALL_LOOKUP; cy++) {
+			long key = Goal.key(x, cy, z);
+			if (places.contains(key)) return false;
+			Cell c = grid.cell(x, cy, z);
+			if (breaks.contains(key)) continue;
+			if (c.isLava()) return true;
+			if (!c.isKnown() || !c.passable() || c.isWater()) return false;
+		}
+		return false;
+	}
+
+	/**
+	 * 往頭上看幾格有沒有會流下來的岩漿(設計取捨：岩漿一格一格往下流，地獄每 10 tick 一格、主世界每 30 tick 一格，8 格至少 80 tick，
+	 * 比開路一步長；更高的岩漿下一步重算時已經流近了，照樣堵得到。不往上看到世界頂，開闊的地方每一步要看九欄幾百格)。
+	 */
+	private static final int LAVA_FALL_LOOKUP = 8;
 
 	private static void addLava(NavGrid grid, PathStep st, List<int[]> seals, int x, int y, int z) {
 		if (grid.cell(x, y, z).isLava() && !inBody(st, x, y, z) && !contains(seals, x, y, z)) seals.add(new int[] {x, y, z});

@@ -80,6 +80,34 @@ class NetherRoadReplayTest {
 	}
 
 	/**
+	 * 遊戲情境 {@code make_path_nether} 某一次的去程與回程(到 1099,32,-1502 為止的 {@code nav_step} 挖放，存在
+	 * {@code game-changes-before-lava-fall.txt})套到存的地形上，從那裡往西開兩格。旁邊 1098,-1503 那一欄頭上三格有岩漿、底下是空的：
+	 * 遊戲裡這一步只堵了旁邊腳與頭那兩層，上一層的岩漿往旁邊流、掉進人的頭那一格。路上站過的每一格，頭上都不能有一路空著會流下來的岩漿。
+	 */
+	@Test
+	void theWayBackSealsLavaThatWouldFallOntoThePlayer() throws IOException {
+		CapturedTerrain g = new CapturedTerrain(DIR);
+		applyChanges(g, "game-changes-before-lava-fall.txt");
+
+		RoadReplay.Road past = RoadReplay.open(g, new int[] {1099, 32, -1502}, new int[] {1097, 32, -1502});
+		System.out.println("NETHER-ROAD past the lava fall " + past + " steps=" + past.steps() + " overhead=" + past.lavaOverhead(g));
+
+		assertEquals(SearchResult.Status.REACHED, past.status(), past.toString());
+		assertTrue(past.lavaOverhead(g).isEmpty(), "頭上沒有會流下來的岩漿：" + past.lavaOverhead(g));
+	}
+
+	private static void applyChanges(CapturedTerrain g, String file) throws IOException {
+		try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
+			NetherRoadReplayTest.class.getResourceAsStream(DIR + file), java.nio.charset.StandardCharsets.UTF_8))) {
+			for (String line = in.readLine(); line != null; line = in.readLine()) {
+				if (line.isBlank()) continue;
+				String[] p = line.split(" ");
+				g.edits.put(Goal.key(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3])), "place".equals(p[0]) ? RoadReplay.PLACED : Cell.AIR);
+			}
+		}
+	}
+
+	/**
 	 * 遊戲裡開出來的去程(遊戲情境 {@code make_path_nether} 某一次的 {@code nav_step} 挖放，存在 {@code game-outbound-changes.txt})
 	 * 套到存的地形上，再從終點開回起點。這條去程在 1068→1100 先爬到 y=41、終點前才降到 32，和這裡自己開的去程不同。
 	 * <p>
@@ -89,13 +117,7 @@ class NetherRoadReplayTest {
 	@Test
 	void afterTheGamesOutboundRoadTheWayBackBuildsAnotherOne() throws IOException {
 		CapturedTerrain g = new CapturedTerrain(DIR);
-		try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
-			NetherRoadReplayTest.class.getResourceAsStream(DIR + "game-outbound-changes.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
-			for (String line = in.readLine(); line != null; line = in.readLine()) {
-				String[] p = line.split(" ");
-				g.edits.put(Goal.key(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3])), "place".equals(p[0]) ? RoadReplay.PLACED : Cell.AIR);
-			}
-		}
+		applyChanges(g, "game-outbound-changes.txt");
 
 		RoadReplay.Road back = RoadReplay.open(g, TO, FROM);
 		System.out.println("NETHER-ROAD back after the game's outbound road " + back);

@@ -592,6 +592,7 @@ class RoadSearchTest {
 	 * 深谷上的橋，路旁有腳那麼高的岩漿(堡壘驗收第 4 條：從崖邊流下來的岩漿，在人站的那一欄隔壁、比路面高一格，人靠邊時燒到)：
 	 * 一格在路面兩側補的那一欄上面，一格在那一欄再過去一格，一格在頭那麼高、斜對著人站的格子(底下墊著一格石頭)。
 	 * 路照樣開得過去，那幾格岩漿都堵成路的一部分，人站的格子周圍、補的路面上方與四邊都沒有岩漿。
+	 * 岩漿懸在谷上，會往下流：路不從它底下過(頭上要封)，從上面鋪過去也可以，離線不超過一格。
 	 */
 	@Test
 	void lavaBesideTheRoadAtFeetOrHeadHeightIsSealedOff() {
@@ -604,7 +605,7 @@ class RoadSearchTest {
 		SearchResult r = road(g, 0, 1, 0, new Goal.Column(18, 0), 256);
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
-		assertTrue(r.steps().stream().allMatch(s -> s.toZ() == 0), "照直線開過去，不繞開：" + r.steps());
+		assertTrue(r.steps().stream().allMatch(s -> Math.abs(s.toZ()) <= 1), "照直線開過去，不繞開(離線不超過一格)：" + r.steps());
 		assertEquals(List.of(), lavaBesideRoad(built(g, r.steps()), r.steps()));
 		assertNoDangerousEdge(g, r.steps());
 	}

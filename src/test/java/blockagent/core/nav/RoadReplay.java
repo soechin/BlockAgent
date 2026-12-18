@@ -18,6 +18,8 @@ final class RoadReplay {
 	/** 對同一個目標連續幾次搜尋都沒更靠近就停(同遊戲的 {@code OwnNav.ROAD_STALLED_SEGMENTS})。 */
 	private static final int STALLED_SEARCHES = 3;
 	static final Cell PLACED = Cell.solid(15.0, true, true);
+	/** 頭上往上看幾格有沒有會流下來的岩漿(同 {@code ActionRules.LAVA_FALL_LOOKUP})。 */
+	private static final int LAVA_LOOKUP = 8;
 
 	private RoadReplay() {
 	}
@@ -119,6 +121,26 @@ final class RoadReplay {
 				for (int[] c : new int[][] {{s.fromX() + dx, s.fromZ()}, {s.fromX(), s.fromZ() + dz}}) {
 					Cell floor = g.cell(c[0], fy, c[1]);
 					if (floor.isHarmful() || floor.isLava()) out.add(s.kind() + ">" + c[0] + "," + fy + "," + c[1]);
+				}
+			}
+			return out;
+		}
+
+		/**
+		 * 開完之後，路上站過的格子裡，頭上一格往上一路是空的、幾格內碰到岩漿的欄(人站的那一欄與周圍八欄)：岩漿會流下來燒到人。
+		 * 照規則應該是空的。
+		 */
+		List<String> lavaOverhead(CapturedTerrain g) {
+			List<String> out = new ArrayList<>();
+			for (PathStep s : steps) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						for (int y = s.toY() + 2; y < s.toY() + 2 + LAVA_LOOKUP; y++) {
+							Cell c = g.cell(s.toX() + dx, y, s.toZ() + dz);
+							if (c.isLava()) out.add(s.kind() + ">" + s.toX() + "," + s.toY() + "," + s.toZ() + " lava@" + (s.toX() + dx) + "," + y + "," + (s.toZ() + dz));
+							if (c.isLava() || !c.isKnown() || !c.passable() || c.isWater()) break;
+						}
+					}
 				}
 			}
 			return out;
