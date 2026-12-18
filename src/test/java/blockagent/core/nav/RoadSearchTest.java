@@ -82,6 +82,35 @@ class RoadSearchTest {
 		assertEquals(NavCosts.BREAK_PENALTY_TICKS, NavCosts.breakPenalty(PathRules.FREE, NavCosts.BREAK_PENALTY_TICKS));
 	}
 
+	/**
+	 * 前方整面是不准挖的方塊、旁邊一欄沒載入：停下的原因是被擋住(blocked)，不是沒載入。旁邊沒載入的格子是展開時往側面試到的，
+	 * 和往前那一欄無關。
+	 */
+	@Test
+	void aProtectedWallAheadWithAnUnloadedColumnBesideIsBlockedNotUnloaded() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10).fill(5, -10, -3, 5, 12, 3, Cell.solid(15.0, true, true)).protectBox(5, -10, -3, 5, 12, 3);
+		g.unloadColumn(4, 1, -10, 12);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(10, 0));
+
+		assertEquals(SearchResult.Status.PARTIAL, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("blocked at 5,"), r.phase1StopReason());
+
+		SearchResult atWall = road(g, 4, 1, 0, new Goal.Column(10, 0));
+		assertEquals(SearchResult.Status.NO_PATH, atWall.status(), atWall.toString());
+		assertTrue(atWall.phase1StopReason().startsWith("blocked at 5,"), atWall.phase1StopReason());
+	}
+
+	/** 前方那一欄沒載入：停下的原因是沒載入。 */
+	@Test
+	void anUnloadedColumnAheadIsUnloaded() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+		g.unloadColumn(5, 0, -10, 12);
+		SearchResult r = road(g, 4, 1, 0, new Goal.Column(10, 0));
+
+		assertEquals(SearchResult.Status.CHUNK_UNLOADED, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("unloaded at 5,"), r.phase1StopReason());
+	}
+
 	/** 從 3 格高的高台往下：不跳下去(單向)，在高台裡一格一格往下挖成台階。 */
 	@Test
 	void fromAPlateauTheRoadStepsDownOneBlockAtATime() {

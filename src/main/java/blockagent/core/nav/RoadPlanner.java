@@ -107,7 +107,7 @@ public final class RoadPlanner {
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
 				List<PathStep> steps = chain(best);
-				String why = blocked(stepRej.unloaded > 0 ? "unloaded" : "blocked", nx, best.y(), nz, stepRej) + " one_way=" + oneWay;
+				String why = blocked(unloadedAhead(grid, line, road, next, layer, last) ? "unloaded" : "blocked", nx, best.y(), nz, stepRej) + " one_way=" + oneWay;
 				if (steps.isEmpty()) {
 					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
 					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
@@ -138,6 +138,23 @@ public final class RoadPlanner {
 	private static boolean withinSlope(RoadLine line, Goal.Road road, int i, int y, int last) {
 		if (Math.abs(y - line.baseY(i)) > OFF_SLOPE_LIMIT) return false;
 		return road.toY() == null || Math.abs(road.toY() - y) <= last - i;
+	}
+
+	/**
+	 * 下一欄({@code next})排得到的高度裡，有沒有格子還沒載入：每個狀態往下一欄能落的高度(上下一格內、照 {@link #withinSlope})，
+	 * 落腳面、腳、頭三格。只看下一欄：展開時往八個方向的拒絕次數也算到別欄的沒載入，前方被擋住而旁邊剛好沒載入時不能當成沒載入。
+	 */
+	private static boolean unloadedAhead(NavGrid grid, RoadLine line, Goal.Road road, int next, Map<Integer, State> layer, int last) {
+		int nx = line.x(next), nz = line.z(next);
+		for (State s : layer.values()) {
+			for (int y = s.y() - 1; y <= s.y() + 1; y++) {
+				if (!withinSlope(line, road, next, y, last)) continue;
+				for (int k = -1; k <= 1; k++) {
+					if (!grid.cell(nx, y + k, nz).isKnown()) return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** 疊上走到 {@code s} 最近幾步的挖放。 */
