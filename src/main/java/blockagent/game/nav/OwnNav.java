@@ -161,6 +161,13 @@ public final class OwnNav implements Nav {
 	/** 這次搜尋從哪個 tick 開始算；最近一次搜尋算了幾個 tick 才有結果。 */
 	private long searchBeganClock;
 	private long lastSearchTook;
+	/**
+	 * 量開路排路花多久的時鐘(奈秒，牆上時間)：開路({@link Goal.Road})在 {@link RouteSearch#start} 裡就在遊戲主執行緒上同步排完，
+	 * tick 數量不出它卡住遊戲多久。
+	 */
+	private LongSupplier wallNanos = System::nanoTime;
+	/** 最近一次開路排路花的毫秒數(記在 {@code nav_search} 的 {@code plan_ms})；不是開路是 -1。 */
+	private long lastRoadPlanMillis = -1;
 	/** 併在一起沒有單獨記錄的搜尋裡，等最久的那一次等了幾個 tick。 */
 	private long coalescedSlowest;
 	private NavWindow searchWindow;
@@ -693,8 +700,15 @@ public final class OwnNav implements Nav {
 		searchWindow = window;
 		searchBeganClock = clock.getAsLong();
 		searchGoal = activeGoal;
+		long planBegan = wallNanos.getAsLong();
 		searchSession = RouteSearch.start(searchWindow, searchStartX, searchStartY, searchStartZ,
 			activeGoal, searchRules, searchScaffold, searchConfig);
+		lastRoadPlanMillis = activeGoal instanceof Goal.Road ? (wallNanos.getAsLong() - planBegan) / 1_000_000 : -1;
+	}
+
+	/** 測試用：換掉量開路排路時間的時鐘(奈秒)。 */
+	void setWallClock(LongSupplier nanos) {
+		this.wallNanos = nanos;
 	}
 
 	/**
@@ -1468,7 +1482,9 @@ public final class OwnNav implements Nav {
 		if (res.phase1StopReason() != null) kv.put("p1_stop", res.phase1StopReason());
 		if (res.undiagnosed()) kv.put("undiagnosed", true);
 		kv.put("source", lastTally.source().name().toLowerCase(Locale.ROOT))
-			.put("wait", lastSearchTook)
+			.put("wait", lastSearchTook);
+		if (lastRoadPlanMillis >= 0) kv.put("plan_ms", lastRoadPlanMillis);
+		kv
 			.put("expanded", st.expandedNodes())
 			.put("budget", st.budget())
 			.put("len", res.steps().size())

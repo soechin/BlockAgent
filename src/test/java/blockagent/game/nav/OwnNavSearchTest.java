@@ -66,6 +66,43 @@ class OwnNavSearchTest {
 		}
 	}
 
+	/**
+	 * 開路排路在遊戲主執行緒上同步排完：nav_search 紀錄帶這次排路花的毫秒數({@code plan_ms}，牆上時間)；
+	 * 一般的搜尋分次推進，看 {@code wait} 的 tick 數，不帶 {@code plan_ms}。
+	 */
+	@Test
+	void aRoadPlanLogsItsMillisecondsAndAnOrdinarySearchDoesNot(@TempDir Path dir) throws IOException {
+		try (NavRig r = new NavRig()) {
+			r.h.kit.log.open(dir);
+			r.fc.floor(-2, -8, 24, 8, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 64.0, 0.5);
+			// 每讀一次時鐘過 7 毫秒：排路前後各讀一次
+			long[] nanos = {0};
+			r.nav.setWallClock(() -> nanos[0] += 7_000_000L);
+			r.policyRef.set(new PathPolicy(PathRules.FREE.builds(true).fallAtMost(1), (_, _, _) -> false, (_, _, _, _) -> false,
+				List.of(), Map.of(), List.of(), false));
+			Walk road = r.walks.open();
+			r.startAsTask(road, new Goal.Road(0, 64, 0, 20, null, 0));
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) r.stepOneTick();
+			assertEquals(NavOutcome.Reason.ARRIVED, road.outcome().reason(), road.outcome().toString());
+
+			r.policyRef.set(walkOnlyPolicy(false));
+			Walk back = r.walks.open();
+			r.startAsTask(back, new Goal.Block(0, 64, 0));
+			for (int i = 0; i < 400 && r.nav.state().active(); i++) r.stepOneTick();
+			assertEquals(NavOutcome.Reason.ARRIVED, back.outcome().reason(), back.outcome().toString());
+
+			List<String> searches = Files.readAllLines(r.h.kit.log.file()).stream().filter(l -> l.contains("\"nav_search\""))
+				.map(l -> com.google.gson.JsonParser.parseString(l).getAsJsonObject().get("result").getAsString()).toList();
+			List<String> roads = searches.stream().filter(l -> l.contains("road 0,64,0>")).toList();
+			assertFalse(roads.isEmpty(), "開路有 nav_search 紀錄：" + searches);
+			assertTrue(roads.stream().allMatch(l -> l.contains(" plan_ms=7")), "開路的紀錄帶排路毫秒數：" + roads);
+			List<String> walks = searches.stream().filter(l -> !l.contains("road 0,64,0>")).toList();
+			assertFalse(walks.isEmpty(), "走回起點有 nav_search 紀錄：" + searches);
+			assertTrue(walks.stream().noneMatch(l -> l.contains("plan_ms=")), "一般的搜尋不帶排路毫秒數：" + walks);
+		}
+	}
+
 	@Test
 	void breathCloudBeyondLookaheadIsAvoidedOnceThePlayerGetsNear() {
 		try (NavRig r = new NavRig()) {

@@ -1364,7 +1364,8 @@ public class BuildGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 開路途中導航每次搜尋展開了幾個節點(nav_search 紀錄)：次數、平均、最多、幾次把預算用完；
+	 * 開路途中導航每次搜尋展開了幾個節點(nav_search 紀錄)：次數、平均、最多、幾次把預算用完；開路排路在遊戲主執行緒上花的毫秒數(plan_ms)：
+	 * 合計與最多；
 	 * 以及鋪岩漿的步數與放下的方塊數(nav_step 紀錄的 PAVE)。
 	 */
 	private static String searchReport(String log) {
@@ -1378,6 +1379,13 @@ public class BuildGameTest implements FabricClientGameTest {
 			max = Math.max(max, expanded);
 			if (expanded >= Integer.parseInt(m.group(2))) exhausted++;
 		}
+		java.util.regex.Matcher plan = java.util.regex.Pattern.compile("\"nav_search\"[^}]*? plan_ms=(\\d+)").matcher(log);
+		long planTotal = 0, planMax = 0;
+		while (plan.find()) {
+			long ms = Long.parseLong(plan.group(1));
+			planTotal += ms;
+			planMax = Math.max(planMax, ms);
+		}
 		java.util.regex.Matcher pave = java.util.regex.Pattern.compile("\"nav_step\"[^}]*?kind=PAVE cells=\\\\\"([^\\\\\"]*)").matcher(log);
 		int paveSteps = 0, pavePlaced = 0;
 		while (pave.find()) {
@@ -1385,7 +1393,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			pavePlaced += pave.group(1).split("place@", -1).length - 1;
 		}
 		return "搜尋 " + searches + " 次，展開節點平均 " + (searches == 0 ? 0 : total / searches) + "、最多 " + max + "，用完預算 " + exhausted
-			+ " 次；鋪岩漿 " + paveSteps + " 步、放 " + pavePlaced + " 格";
+			+ " 次；排路共 " + planTotal + " ms、最久一次 " + planMax + " ms；鋪岩漿 " + paveSteps + " 步、放 " + pavePlaced + " 格";
 	}
 
 	/** 玩家真的要去地獄開路時會帶的東西(和基準的地獄開路案例一樣)：藥水放在背包裡不預先喝。 */
