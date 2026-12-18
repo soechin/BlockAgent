@@ -6,6 +6,7 @@ import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.RoadLine;
 import blockagent.core.nav.RoadPlanner;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -77,7 +78,10 @@ public final class MakePathTask extends Task {
 	private Goal.Road road;
 	/** 導航沿路放了、挖了什麼(回報用)；反射接手期間的不算。 */
 	private final PathChanges changes = PathChanges.road(events, kit.tracker, () -> !suspended);
-	/** 走到過的導航落腳格(含出發點，依先後；3 格寬的路上腳下跨到兩側那幾格不算)；第一格是這次開路的起點。 */
+	/**
+	 * 走到過的導航落腳格(含出發點，依先後；3 格寬的路上腳下跨到兩側那幾格不算)。第一格是這次開始排路的地方：
+	 * 起點，或給了起點而人已經站在這條線上時站的那一格({@link #start})。
+	 */
 	private final List<BlockPos> route = new ArrayList<>();
 	/** 導航排過的每一步的落腳格(路的中線；3 格寬的路兩側那兩格不算)。 */
 	private final Set<BlockPos> planned = new HashSet<>();
@@ -113,7 +117,7 @@ public final class MakePathTask extends Task {
 	private final List<BlockPos> unlit = new ArrayList<>();
 
 	/**
-	 * @param from     起點；null 是開工時站的位置。給了而人不在那裡時先走過去
+	 * @param from     起點；null 是開工時站的位置。給了而人不在這條線上時先走過去；人站在線上的某一欄(含斜向經過的轉角)就從那裡接著開
 	 * @param distance 起點到目的地的距離(定整趟期限)
 	 */
 	public MakePathTask(Kit kit, BlockPos from, int tx, Integer ty, int tz, int distance) {
@@ -127,9 +131,9 @@ public final class MakePathTask extends Task {
 
 	@Override
 	protected TaskPolicy.Builder declare() {
-		// 人還站在這次開路的起點時，第一步連起點的落腳處一起補(PathRules.padsStart)；走開之後的重算不補
+		// 人還站在這次開路的起點時，第一步連起點的落腳處一起補(PathRules.padsStart)；走開之後的重算、從線上半路接著開時不補
 		return super.declare().stuck(StuckPolicy.Category.WORK).breaksAnything()
-			.path(() -> returning ? RETURN_RULES : ROAD_RULES.padsStart(!route.isEmpty() && kit.nav.feet().equals(route.getFirst())))
+			.path(() -> returning ? RETURN_RULES : ROAD_RULES.padsStart(!route.isEmpty() && route.getFirst().equals(origin) && kit.nav.feet().equals(origin)))
 			.site(() -> site);
 	}
 
@@ -162,7 +166,8 @@ public final class MakePathTask extends Task {
 	protected void start(Minecraft mc) {
 		origin = from != null ? from : kit.nav.feet().immutable();
 		road = new Goal.Road(origin.getX(), origin.getY(), origin.getZ(), tx, ty, tz);
-		if (kit.nav.feet().equals(origin)) atOrigin(mc);
+		BlockPos feet = kit.nav.feet().immutable();
+		if (feet.equals(origin) || onLine(feet)) startAt(mc, feet);
 		events.whenSelfPlaced((pos, _) -> {
 			if (!suspended && ownPlaced.add(pos.immutable())) updateSite();
 		});
@@ -192,15 +197,21 @@ public final class MakePathTask extends Task {
 		return Steps.seq(Steps.defer(this::toOrigin), Steps.loop(this::nextLeg));
 	}
 
-	/** 站在起點上：記成路線的第一格，地板記成不准挖。 */
-	private void atOrigin(Minecraft mc) {
-		route.add(origin);
-		keepFloor(mc, origin);
+	/** 從 {@code feet} 開始排路：記成路線的第一格，地板記成不准挖。 */
+	private void startAt(Minecraft mc, BlockPos feet) {
+		route.add(feet);
+		keepFloor(mc, feet);
+	}
+
+	/** {@code feet} 在這條路的直線上：直線的某一欄，或斜向兩欄之間開路經過的轉角({@link RoadLine#cornerBefore})；高度不看。 */
+	private boolean onLine(BlockPos feet) {
+		RoadLine line = new RoadLine(road);
+		return line.indexOf(feet.getX(), feet.getZ()) >= 0 || line.cornerBefore(feet.getX(), feet.getZ()) >= 0;
 	}
 
 	/**
-	 * 給了起點而人不在那裡：先用一般的走路導航走到起點，再沿起點到目的地的直線開(已經開好的部分排出來不挖不放，直接走過去)。
-	 * 走不到就照走不到結案。
+	 * 給了起點而人不在這條線上：先用一般的走路導航走到起點，再沿起點到目的地的直線開(已經開好的部分排出來不挖不放，直接走過去)。
+	 * 走不到就照走不到結案。人在線上時 {@link #start} 已經從站的地方開始，不走回起點。
 	 */
 	private Step toOrigin() {
 		if (!route.isEmpty()) return null;
@@ -213,7 +224,7 @@ public final class MakePathTask extends Task {
 						+ (why == null ? "no path" : why.detail()) + "); stopped at " + Fmt.pos(kit.nav.feet()))
 					.hint("give a start you can walk to (for example where the road already made ends), or leave out from to start where you stand"));
 			}
-			return Steps.run(this::atOrigin);
+			return Steps.run(m -> startAt(m, origin));
 		}));
 	}
 
@@ -392,6 +403,7 @@ public final class MakePathTask extends Task {
 	/** 離開了路線、走不回去。 */
 	private static Outcome offLine(String message) {
 		return Outcome.unmet(ErrorCode.PATH_BLOCKED, message)
-			.hint("call make_path again with the same from and x,y,z (both in this report): it walks to the start and goes on along the road already made");
+			.hint("call make_path again with the same from and x,y,z (both in this report): it goes on from where you stand if that is on the road line, "
+				+ "otherwise it walks to the start first, and goes on along the road already made");
 	}
 }

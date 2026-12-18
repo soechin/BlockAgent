@@ -734,6 +734,44 @@ class MakePathTaskFlowTest {
 		assertEquals(built, after, "開出來的路和一次開完的相同");
 	}
 
+	/**
+	 * 給起點續做、人還站在路上：開到一半任務被打斷，人留在路線上；用同樣的起點與目的地再呼叫，從站的地方接著開，不走回起點
+	 * (站過的格子不往起點那一側退)，回報的起點仍是指定的起點；已經開好的那一段不再挖放，最後的路和一次開完的相同。
+	 */
+	@Test
+	void aRoadInterruptedMidwayIsResumedFromWhereYouStandOnTheLine() {
+		Site once = wallAndDitch();
+		once.run(40, null, 0, 20 * 60 * 20);
+		List<String> built = world(once);
+		FakeClient.release();
+
+		Site s = wallAndDitch();
+		s.begin(new BlockPos(0, 64, 0), 40, null, 0);
+		s.interruptAt(12);
+		BlockPos stop = s.task.route().getLast();
+		// 打斷時可能正在兩格之間：站回最後記下的那一格(路線上)
+		s.c.standAt(stop.getX() + 0.5, stop.getY(), stop.getZ() + 0.5);
+		List<String> before = world(s);
+
+		s.begin(new BlockPos(0, 64, 0), 40, null, 0);
+		int minX = stop.getX();
+		for (int i = 0; i < 20 * 60 * 20 && s.h.runner.hasActiveTask(); i++) {
+			s.h.tick();
+			minX = Math.min(minX, s.h.kit.nav.feet().getX());
+		}
+		Event done = s.ended(20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("from=0,64,0"), "回報的起點仍是指定的起點：" + done.text());
+		assertEquals(stop, s.task.route().getFirst(), "從站的地方接著開：" + s.task.route());
+		assertEquals(stop.getX(), minX, "不往起點那一側退");
+		List<String> after = world(s);
+		for (int i = 0; i < before.size(); i++) {
+			if (columnX(before.get(i)) <= stop.getX()) assertEquals(before.get(i), after.get(i), "已經開好的那一段不再挖放");
+		}
+		assertEquals(built, after, "開出來的路和一次開完的相同");
+	}
+
 	/** 沒給起點、中途被打斷：回報裡的起點是開工時站的位置，拿它再呼叫一次就接上，最後的路和一次開完的相同。 */
 	@Test
 	void theStartInTheReportOfAnInterruptedRoadResumesIt() {

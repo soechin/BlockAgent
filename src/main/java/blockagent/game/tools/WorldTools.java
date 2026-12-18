@@ -179,8 +179,8 @@ final class WorldTools {
 				+ "stretch with MISSING_MATERIALS, missing=fill_blocks:N, have, need (need counts only the stretch planned so far: bring "
 				+ "several stacks for a long road). "
 				+ "Result: arrived, length (blocks walked), dug, placed, blocks_left, torches_placed, from, to. "
-				+ "Give y to end at that height. from sets where the road starts (default: where you stand); if you are not there it walks "
-				+ "there first. A destination outside the world or more than " + MAX_ROAD_DISTANCE + " blocks away is refused: make a long "
+				+ "Give y to end at that height. from sets where the road starts (default: where you stand); if you stand on the straight "
+				+ "line from there to x,z it goes on from where you stand, otherwise it walks to from first. A destination outside the world or more than " + MAX_ROAD_DISTANCE + " blocks away is refused: make a long "
 				+ "road in parts. Every result, also when it stops or is interrupted, has from and to: call make_path again with the same "
 				+ "from and x,y,z to continue the same road (the part already made is walked, not rebuilt).",
 			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true)
