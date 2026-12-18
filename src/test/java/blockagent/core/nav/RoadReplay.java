@@ -27,13 +27,36 @@ final class RoadReplay {
 	 */
 	record Road(SearchResult.Status status, List<PathStep> steps, int breaks, int places, int paves, List<Integer> nodes, long millis,
 		String stop, List<String> dugFloors) {
-		/** 水平長度(斜走算 1 格，和遊戲裡數走過幾欄一樣)。 */
+		/** 水平長度：經過直線上幾欄(斜走算 1 格；斜向走不了改走兩步正向、經過轉角的那兩步也算 1 格，見 {@link #corners})。 */
 		int columns() {
 			int n = 0;
 			for (PathStep s : steps) {
 				if (s.toX() != s.fromX() || s.toZ() != s.fromZ()) n++;
 			}
+			return n - corners();
+		}
+
+		/**
+		 * 斜向走不了、改走兩步正向經過轉角的次數({@code RoadPlanner.viaCorner})：相鄰兩個有水平移動的步都是正向、方向夾 90 度。
+		 * 排路只在直線的欄上往前，相鄰兩欄是正向或斜向，兩個正向步夾 90 度只會是經過轉角。
+		 */
+		int corners() {
+			int n = 0;
+			PathStep prev = null;
+			for (PathStep s : steps) {
+				if (s.toX() == s.fromX() && s.toZ() == s.fromZ()) continue;
+				boolean pair = prev != null && viaCorner(prev, s);
+				if (pair) n++;
+				prev = pair ? null : s;
+			}
 			return n;
+		}
+
+		/** 兩步都是正向、方向夾 90 度(經過轉角的兩步)。 */
+		private static boolean viaCorner(PathStep prev, PathStep s) {
+			int ax = Integer.signum(prev.toX() - prev.fromX()), az = Integer.signum(prev.toZ() - prev.fromZ());
+			int bx = Integer.signum(s.toX() - s.fromX()), bz = Integer.signum(s.toZ() - s.fromZ());
+			return ax * az == 0 && bx * bz == 0 && ax * bx + az * bz == 0;
 		}
 
 		/** 往上走的步數(上台階、墊高)。 */
@@ -48,6 +71,7 @@ final class RoadReplay {
 
 		/**
 		 * 開完之後轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}：相鄰兩個有水平移動的步，方向夾 90 度(含以上)或 45 度。
+		 * 經過轉角的兩步(見 {@link #corners})中間那個 90 度不算。
 		 * 岩石裡的是兩步都有挖、而且規則不放行(轉彎內側的另一個轉角不是空的，也沒有岩漿、水或挖不動的方塊，見 {@link #cornerExempt}；
 		 * 開路的規格：必須是 0)；沒給地形時不算這一項。
 		 */
@@ -59,7 +83,7 @@ final class RoadReplay {
 				if (prev != null) {
 					int ax = Integer.signum(prev.toX() - prev.fromX()), az = Integer.signum(prev.toZ() - prev.fromZ());
 					int bx = Integer.signum(s.toX() - s.fromX()), bz = Integer.signum(s.toZ() - s.fromZ());
-					if (ax != bx || az != bz) {
+					if ((ax != bx || az != bz) && !viaCorner(prev, s)) {
 						if (ax * bx + az * bz > 0) {
 							n[2]++;
 						} else {
@@ -273,7 +297,7 @@ final class RoadReplay {
 		public String toString() {
 			int max = nodes.stream().mapToInt(Integer::intValue).max().orElse(0);
 			long avg = Math.round(nodes.stream().mapToInt(Integer::intValue).average().orElse(0));
-			return status + " columns=" + columns() + " dug=" + breaks + " placed=" + places + " floors=" + floors() + " pave_steps=" + paves + " ups=" + ups() + " downs=" + downs() + " right_turns=" + turns(null)[0] + " diagonal_turns=" + turns(null)[2] + " searches=" + nodes.size()
+			return status + " columns=" + columns() + " dug=" + breaks + " placed=" + places + " floors=" + floors() + " pave_steps=" + paves + " ups=" + ups() + " downs=" + downs() + " right_turns=" + turns(null)[0] + " diagonal_turns=" + turns(null)[2] + " corners=" + corners() + " searches=" + nodes.size()
 				+ " dug_floors=" + dugFloors.size() + " ms=" + millis + " nodes_avg=" + avg + " nodes_max=" + max + " nodes=" + nodes + " stop=" + stop + " end=" + (last() == null ? "-" : last().toX() + "," + last().toY()
 				+ "," + last().toZ());
 		}

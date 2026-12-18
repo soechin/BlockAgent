@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * 在擷取的地獄地形(堡壘那三塊，{@link FortressRoadReplayTest})上，照固定的種子隨機取很多條路，逐條照同一把尺檢查開路：
- * 開到目的地，或停在直線真的被不准挖的方塊整面擋住的地方(不經過排路、直接看地形，{@link RoadReplay.Road#notWalled})；開到時路長就是直線的欄數、沒有垂直轉彎、台階頭上 4 格高、四邊沒有會出事的邊、
+ * 開到目的地，或停在直線真的被不准挖的方塊整面擋住的地方(不經過排路、直接看地形，{@link RoadReplay.Road#notWalled})；開到時路長就是直線的欄數、沒有垂直轉彎(斜向改走兩步正向經過的轉角不算，見 {@link RoadReplay.Road#corners})、台階頭上 4 格高、四邊沒有會出事的邊、
  * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板、沒有挖掉規則不准挖的方塊；開好之後從終點再開一次回起點，不再挖放。
  * 每條路印一行(排路花的毫秒、挖放、上下台階、goto 走回起點的挖放)，最後印總表。goto 回程的數字只記錄，不當門檻
  * (goto 自己的找路規則，見 docs/KNOWN_ISSUES.md R178)。
@@ -246,8 +246,8 @@ class ManyRoadsReplayTest {
 					}
 					sums[6] = Math.max(sums[6], r.millis());
 				}
-				rows.add(String.format("MANYROW%s t=%d %d,%d,%d>%d,%d,%d line=%d cols=%d ms=%d dug=%d placed=%d ups=%d downs=%d %s stop=%s | back %s | goto %s | %s",
-					fortress ? "_FORTRESS" : "", terrain, from[0], from[1], from[2], to[0], to[1], to[2], line, r.columns(), r.millis(), r.breaks(), r.places(), r.ups(), r.downs(),
+				rows.add(String.format("MANYROW%s t=%d %d,%d,%d>%d,%d,%d line=%d cols=%d corners=%d ms=%d dug=%d placed=%d ups=%d downs=%d %s stop=%s | back %s | goto %s | %s",
+					fortress ? "_FORTRESS" : "", terrain, from[0], from[1], from[2], to[0], to[1], to[2], line, r.columns(), r.corners(), r.millis(), r.breaks(), r.places(), r.ups(), r.downs(),
 					r.status(), r.stop() + (notWalled == null ? "" : " (" + notWalled + ")"), back, gotoBack, bad.isEmpty() ? "OK" : String.join("+", bad)));
 				if (notWalled != null) {
 					for (String w : r.stopDetail(g, from, to)) rows.add(String.format("MANYWHY t=%d %d,%d,%d>%d,%d,%d %s", terrain, from[0], from[1], from[2], to[0], to[1], to[2], w));

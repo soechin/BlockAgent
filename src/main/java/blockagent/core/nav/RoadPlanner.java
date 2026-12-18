@@ -13,7 +13,7 @@ import java.util.Map;
  * <p>
  * 狀態是「第幾欄 × 腳的高度」，一欄一欄往前推(動態規劃，不用 A*、不用估計值)。一個狀態往下一欄的走法照開路的規則展開
  * ({@link ActionRules#expand}：擋住的挖掉、沒地的補上、危險邊補成 3 格寬、岩漿堵住、岩漿塊換掉)，只留落在下一欄、
- * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
+ * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
  * 加上離斜線的格數乘 {@link #OFF_SLOPE_TICKS}：坡平均好走，一格高的小丘照樣走上去，不必挖一排。
  * <p>
  * 結果照 {@link SearchResult} 回報：開到目的地是 {@code REACHED}；下一欄沒載入時排到載入範圍為止，回報 {@code PARTIAL}，
@@ -69,6 +69,8 @@ public final class RoadPlanner {
 		int last = line.size() - 1;
 		if (road.reached(sx, sy, sz)) return result(SearchResult.Status.REACHED, null, List.of(), 0, 0, sx, sy, sz, rej, config);
 		int here = line.indexOf(sx, sz);
+		// 站在斜向兩欄之間的轉角上(兩步正向走到一半，見 viaCorner)：算在前一欄，下一步正向走到下一欄
+		if (here < 0) here = line.cornerBefore(sx, sz);
 		// 人不在線上(被推開、躲避之後)：第一步要能落到線上相鄰的下一欄
 		int first = here >= 0 ? here : nearestNext(line, sx, sz);
 		if (first < 0) {
@@ -89,29 +91,24 @@ public final class RoadPlanner {
 			int nx = line.x(next), nz = line.z(next);
 			ActionRules.Rejections stepRej = new ActionRules.Rejections();
 			Map<Integer, State> reached = new HashMap<>();
+			Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, stepRej, scratch);
 			for (State s : layer.values()) {
 				int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
-				expanded++;
-				scratch.clear();
-				boolean padHere = rules.padsStart() && s.parent() == null;
-				NavGrid built = overlay(grid, s);
-				ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
-					config.enabledDrivers(), padHere, padGoal, stepRej, scratch);
-				for (PathStep st : scratch) {
-					if (st.toX() != nx || st.toZ() != nz || Math.abs(st.toY() - s.y()) > 1) continue;
-					int ny = st.toY();
-					if (!withinSlope(line, road, next, ny, last)) continue;
-					if (oneWay(built, rules, config, s, st) != null) {
-						oneWay++;
-						continue;
-					}
-					double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(next));
-					State old = reached.get(ny);
-					if (old != null && old.cost() <= cost) continue;
-					boolean solidLand = Pathfinder.Session.landsOnSolid(st.kind()) && !grid.cell(nx, ny, nz).isWater();
-					reached.put(ny, new State(next, ny, cost, s, st, solidLand));
+				oneWay += leg.step(s, cx, cz, nx, nz, next, next, s.y() - 1, s.y() + 1, reached);
+			}
+			// 斜向的一步任何高度都不成立：改走兩步正向，經過兩個轉角欄之一。斜向只有要挖放的走法時，
+			// 兩步都不挖不放走得過去的(回程走在去程經過轉角開好的路上)也一起比價
+			boolean cornersTried = false;
+			boolean diagonalWorks = !reached.isEmpty();
+			if (!diagonalWorks || reached.values().stream().allMatch(r -> !r.step().changes().isEmpty())) {
+				for (State s : layer.values()) {
+					int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
+					if (cx == nx || cz == nz) continue;
+					cornersTried = true;
+					oneWay += viaCorner(leg, s, cx, cz, i, nx, nz, diagonalWorks, reached);
 				}
 			}
+			expanded += leg.expanded;
 			add(rej, stepRej);
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
@@ -126,7 +123,8 @@ public final class RoadPlanner {
 					}
 				}
 				String kind = unloadedAhead(grid, line, road, next, layer, last) ? "unloaded" : "blocked";
-				String why = kind + " at " + nx + "," + best.y() + "," + nz + ": " + main(whys, best.y()) + ";" + counts(stepRej) + " one_way=" + oneWay;
+				String why = kind + " at " + nx + "," + best.y() + "," + nz + ": " + main(whys, best.y()) + (cornersTried ? " (two straight steps via a corner failed too)" : "")
+					+ ";" + counts(stepRej) + " one_way=" + oneWay;
 				if (steps.isEmpty()) {
 					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
 					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
@@ -142,6 +140,93 @@ public final class RoadPlanner {
 				sx, sy, sz, rej, config);
 		}
 		return result(SearchResult.Status.REACHED, null, chain(end), end.cost(), expanded, sx, sy, sz, rej, config);
+	}
+
+	/** 排一步要用的東西，與往一欄展開一步、留下合格落點的做法。 */
+	private static final class Leg {
+		private final NavGrid grid;
+		private final PathRules rules;
+		private final SearchConfig config;
+		private final RoadLine line;
+		private final Goal.Road road;
+		private final int last;
+		private final Goal padGoal;
+		private final ActionRules.Rejections rej;
+		private final List<PathStep> scratch;
+		private int expanded;
+
+		Leg(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int last, Goal padGoal,
+			ActionRules.Rejections rej, List<PathStep> scratch) {
+			this.grid = grid;
+			this.rules = rules;
+			this.config = config;
+			this.line = line;
+			this.road = road;
+			this.last = last;
+			this.padGoal = padGoal;
+			this.rej = rej;
+			this.scratch = scratch;
+		}
+
+		/**
+		 * 從 {@code s}(人站在 (cx, s.y(), cz))展開一步，落在 (tx, tz)、高度在 lo–hi 而且離 {@code s} 不超過一格的步驟：
+		 * 照第 {@code slopeAt} 欄的斜線檢查高度、做完走得回去，接成第 {@code index} 欄的狀態放進 {@code into}(同一個高度留便宜的)。
+		 * 回傳判成單向而排掉的步數。
+		 */
+		int step(State s, int cx, int cz, int tx, int tz, int index, int slopeAt, int lo, int hi, Map<Integer, State> into) {
+			expanded++;
+			scratch.clear();
+			boolean padHere = rules.padsStart() && s.parent() == null;
+			NavGrid built = overlay(grid, s);
+			ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
+				config.enabledDrivers(), padHere, padGoal, rej, scratch);
+			int oneWays = 0;
+			for (PathStep st : scratch) {
+				int ny = st.toY();
+				if (st.toX() != tx || st.toZ() != tz || Math.abs(ny - s.y()) > 1 || ny < lo || ny > hi) continue;
+				if (!withinSlope(line, road, slopeAt, ny, last)) continue;
+				if (oneWay(built, rules, config, s, st) != null) {
+					oneWays++;
+					continue;
+				}
+				double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(slopeAt));
+				State old = into.get(ny);
+				if (old != null && old.cost() <= cost) continue;
+				boolean solidLand = Pathfinder.Session.landsOnSolid(st.kind()) && !grid.cell(tx, ny, tz).isWater();
+				into.put(ny, new State(index, ny, cost, s, st, solidLand));
+			}
+			return oneWays;
+		}
+	}
+
+	/**
+	 * 斜向的一步(第 i 欄到第 i+1 欄)走不了時，改走兩步正向：先走到兩個轉角欄之一，再走到下一欄，兩步合計上下不超過一格。
+	 * 兩個轉角照座標固定先試 x 小的(x 一樣試 z 小的)，前一個走得通就不試後一個：和開路方向無關，同樣的起終點去程回程經過同一個轉角。
+	 * 轉角那一欄照第 i 欄的斜線檢查。回傳判成單向而排掉的步數。
+	 */
+	private static int viaCorner(Leg leg, State s, int cx, int cz, int i, int nx, int nz, boolean walkOnly, Map<Integer, State> reached) {
+		int[][] corners = {{nx, cz}, {cx, nz}};
+		if (corners[1][0] < corners[0][0] || corners[1][0] == corners[0][0] && corners[1][1] < corners[0][1]) {
+			corners = new int[][] {corners[1], corners[0]};
+		}
+		int oneWays = 0;
+		for (int[] c : corners) {
+			Map<Integer, State> mids = new HashMap<>();
+			oneWays += leg.step(s, cx, cz, c[0], c[1], i, i, s.y() - 1, s.y() + 1, mids);
+			boolean landed = false;
+			for (State mid : mids.values()) {
+				Map<Integer, State> ends = new HashMap<>();
+				oneWays += leg.step(mid, c[0], c[1], nx, nz, i + 1, i + 1, s.y() - 1, s.y() + 1, ends);
+				for (State end : ends.values()) {
+					if (walkOnly && !(mid.step().changes().isEmpty() && end.step().changes().isEmpty())) continue;
+					State old = reached.get(end.y());
+					if (old == null || end.cost() < old.cost()) reached.put(end.y(), end);
+				}
+				landed |= ends.values().stream().anyMatch(end -> !walkOnly || mid.step().changes().isEmpty() && end.step().changes().isEmpty());
+			}
+			if (landed) break;
+		}
+		return oneWays;
 	}
 
 	/** 人不在線上時，線上和人相鄰的最後一欄(第一步落到那裡)；沒有回 -1。 */
@@ -238,6 +323,24 @@ public final class RoadPlanner {
 		int next = i + 1;
 		int nx = line.x(next), nz = line.z(next);
 		int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
+		List<ActionRules.Why> whys = explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, nx, nz, next);
+		if (cx == nx || cz == nz) return whys;
+		// 斜向：兩步正向經過的轉角，第一步各被什麼擋下；走得到轉角的，第二步各被什麼擋下
+		Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, new ActionRules.Rejections(), new ArrayList<>());
+		for (int[] c : new int[][] {{nx, cz}, {cx, nz}}) {
+			whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, c[0], c[1], i));
+			Map<Integer, State> mids = new HashMap<>();
+			leg.step(s, cx, cz, c[0], c[1], i, i, s.y() - 1, s.y() + 1, mids);
+			for (State mid : mids.values()) whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, mid, c[0], c[1], nx, nz, next));
+		}
+		return whys;
+	}
+
+	/** {@link #explain} 的一步：狀態 {@code s}(人站在 (cx, s.y(), cz))往 (tx, tz) 那一欄(照第 {@code slopeAt} 欄的斜線)。 */
+	private static List<ActionRules.Why> explainStep(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int last,
+													 Goal padGoal, State s, int cx, int cz, int tx, int tz, int slopeAt) {
+		int next = slopeAt;
+		int nx = tx, nz = tz;
 		ActionRules.Rejections rej = new ActionRules.Rejections();
 		rej.why = new ArrayList<>();
 		List<PathStep> out = new ArrayList<>();

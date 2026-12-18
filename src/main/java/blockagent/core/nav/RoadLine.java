@@ -65,6 +65,18 @@ public final class RoadLine {
 		return xs.length == 1 ? toY : fromY + (toY - fromY) * i / (xs.length - 1);
 	}
 
+	/**
+	 * (x, z) 是斜向兩欄(第 i 欄到第 i+1 欄)之間的轉角欄(開路斜向走不了、改走兩步正向時站的那一格，見 {@code RoadPlanner})：
+	 * 回 i，讓下一步正向走到第 i+1 欄；不是轉角回 -1。
+	 */
+	public int cornerBefore(int x, int z) {
+		for (int i = 0; i + 1 < xs.length; i++) {
+			if (xs[i] == xs[i + 1] || zs[i] == zs[i + 1]) continue;
+			if (x == xs[i + 1] && z == zs[i] || x == xs[i] && z == zs[i + 1]) return i;
+		}
+		return -1;
+	}
+
 	/** (x, z) 是第幾欄；不在線上回 -1。 */
 	public int indexOf(int x, int z) {
 		for (int i = 0; i < xs.length; i++) {
