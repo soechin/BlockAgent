@@ -107,12 +107,33 @@ class MakePathTaskFlowTest {
 		}
 
 		Event run(int tx, Integer ty, int tz, int limit) {
-			task = new MakePathTask(h.kit, tx, ty, tz, Math.max(Math.abs(tx), Math.abs(tz)));
-			assertTrue(h.start(task).isOk());
+			return run(null, tx, ty, tz, limit);
+		}
+
+		/** 從 {@code from}(null 是站的地方)開到目的地，跑到結案。 */
+		Event run(BlockPos from, int tx, Integer ty, int tz, int limit) {
+			begin(from, tx, ty, tz);
 			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
+			return ended(limit);
+		}
+
+		void begin(BlockPos from, int tx, Integer ty, int tz) {
+			task = new MakePathTask(h.kit, from, tx, ty, tz, Math.max(Math.abs(tx), Math.abs(tz)));
+			assertTrue(h.start(task).isOk());
+		}
+
+		/** 開到路線走過 {@code x} 那一欄就打斷任務(反射接手而結束)，回結案的事件。 */
+		Event interruptAt(int x) {
+			for (int i = 0; i < 20 * 60 * 20 && h.runner.hasActiveTask() && (task.route().isEmpty() || task.route().getLast().getX() < x); i++) h.tick();
+			assertTrue(h.runner.hasActiveTask(), "打斷時還在開：" + task.progress());
+			h.runner.interrupt(blockagent.core.result.ErrorCode.INTERRUPTED, "test");
+			return ended(0);
+		}
+
+		private Event ended(int limit) {
 			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress());
 			List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
-			assertEquals(1, ended.size(), "結案只回報一次");
+			assertEquals(1, ended.size(), "結案只回報一次：" + ended);
 			return ended.getFirst();
 		}
 
@@ -656,8 +677,7 @@ class MakePathTaskFlowTest {
 		FakeClient.release();
 
 		Site s = wallAndDitch();
-		s.task = new MakePathTask(s.h.kit, 40, null, 0, 40);
-		assertTrue(s.h.start(s.task).isOk());
+		s.begin(null, 40, null, 0);
 		for (int i = 0; i < 20 * 60 * 20 && s.task.route().getLast().getX() < 12; i++) s.h.tick();
 		assertTrue(s.h.runner.hasActiveTask(), "推開時還在開：" + s.task.progress());
 		BlockPos at = s.task.route().getLast();
@@ -671,6 +691,67 @@ class MakePathTaskFlowTest {
 		// 比對站過哪些格、依先後(衝刺跳進淺溝時可能衝過頭、退回一格再走，路線把那兩格各記兩次；走回線上之後重新起步，到溝邊的速度和一次開完時不同，不一定兩次都發生)
 		assertEquals(route.stream().distinct().toList(), s.task.route().stream().distinct().toList(), "站過的每一格和一次開完的相同");
 		assertEquals(built, world(s), "開出來的路和一次開完的相同");
+	}
+
+	/**
+	 * 給起點續做：開到一半任務被打斷，人被移到線外；用同樣的起點與目的地再呼叫，先走回起點、沿原本那條線接著開：
+	 * 已經開好的那一段不再挖放，最後的路和一次開完的相同。
+	 */
+	@Test
+	void aRoadInterruptedMidwayIsResumedWithTheSameStartAndDestination() {
+		Site once = wallAndDitch();
+		Event first = once.run(40, null, 0, 20 * 60 * 20);
+		assertEquals("task_done", first.type(), first.text());
+		assertTrue(first.text().contains("from=0,64,0") && first.text().contains("to=40,?,0"), "完成的回報帶起點與目的地：" + first.text());
+		List<String> built = world(once);
+		FakeClient.release();
+
+		Site s = wallAndDitch();
+		s.begin(new BlockPos(0, 64, 0), 40, null, 0);
+		Event cut = s.interruptAt(12);
+		assertTrue(cut.text().contains("from=0,64,0") && cut.text().contains("to=40,?,0"), "中斷的回報帶起點與目的地：" + cut.text());
+		int stopX = s.task.route().getLast().getX();
+		s.c.standAt(stopX + 0.5, 64, 3.5);
+		List<String> before = world(s);
+
+		Event done = s.run(new BlockPos(0, 64, 0), 40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertEquals(0, s.task.route().getFirst().getX(), "從起點接著開：" + s.task.route());
+		List<String> after = world(s);
+		for (int i = 0; i < before.size(); i++) {
+			if (columnX(before.get(i)) <= stopX) assertEquals(before.get(i), after.get(i), "已經開好的那一段不再挖放");
+		}
+		assertEquals(built, after, "開出來的路和一次開完的相同");
+	}
+
+	/** 沒給起點、中途被打斷：回報裡的起點是開工時站的位置，拿它再呼叫一次就接上，最後的路和一次開完的相同。 */
+	@Test
+	void theStartInTheReportOfAnInterruptedRoadResumesIt() {
+		Site once = wallAndDitch();
+		once.run(40, null, 0, 20 * 60 * 20);
+		List<String> built = world(once);
+		FakeClient.release();
+
+		Site s = wallAndDitch();
+		s.begin(null, 40, null, 0);
+		Event cut = s.interruptAt(25);
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("from=(-?\\d+),(-?\\d+),(-?\\d+)").matcher(cut.text());
+		assertTrue(m.find(), "中斷的回報帶起點：" + cut.text());
+		BlockPos from = new BlockPos(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+		assertEquals(new BlockPos(0, 64, 0), from);
+
+		Event done = s.run(from, 40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("from=0,64,0"), done.text());
+		assertEquals(built, world(s), "開出來的路和一次開完的相同");
+	}
+
+	/** {@link #world} 一行的 x。 */
+	private static int columnX(String line) {
+		return Integer.parseInt(line.substring(0, line.indexOf(',')).strip());
 	}
 
 	@Test

@@ -62,7 +62,11 @@ public final class MakePathTask extends Task {
 	private final int tx;
 	private final int tz;
 	private final Integer ty;
-	/** 這次開路：起點是開工時站的位置({@link #start} 定)。 */
+	/** 呼叫時指定的起點；null 是開工時站的位置。 */
+	private final BlockPos from;
+	/** 這次開路實際用的起點({@link #start} 定)。 */
+	private BlockPos origin;
+	/** 這次開路：從 {@link #origin} 到目的地的直線。 */
 	private Goal.Road road;
 	/** 導航沿路放了、挖了什麼(回報用)；反射接手期間的不算。 */
 	private final PathChanges changes = PathChanges.road(events, kit.tracker, () -> !suspended);
@@ -88,15 +92,20 @@ public final class MakePathTask extends Task {
 	/** 導航走不下去了(停下又沒到)。 */
 	private boolean stranded;
 	private String stopNote;
-	/** 正在走回線上(尋路改用 {@link #RETURN_RULES})。 */
+	/** 正在走回線上或走到起點(尋路改用 {@link #RETURN_RULES})。 */
 	private boolean returning;
 	/** 走回線上之後還沒開出新的一欄的次數；開出一欄就歸零。 */
 	private int returnsWithoutProgress;
 	/** 上一次走回線上時路線有幾格(之後變多就是有進展)。 */
 	private int routeAtReturn;
 
-	public MakePathTask(Kit kit, int tx, Integer ty, int tz, int distance) {
+	/**
+	 * @param from     起點；null 是開工時站的位置。給了而人不在那裡時先走過去
+	 * @param distance 起點到目的地的距離(定整趟期限)
+	 */
+	public MakePathTask(Kit kit, BlockPos from, int tx, Integer ty, int tz, int distance) {
 		super(kit, "make_path");
+		this.from = from == null ? null : from.immutable();
 		this.tx = tx;
 		this.ty = ty;
 		this.tz = tz;
@@ -126,15 +135,17 @@ public final class MakePathTask extends Task {
 	public String progress() {
 		Kv kv = Kv.of().put("length", length()).put("dug", changes.dug()).put("placed", changes.placed());
 		BlockPos feet = kit.nav.feet();
-		return kv.put("pos", Fmt.pos(feet)).put("blocks_left", blocksLeft(feet)).toString();
+		kv.put("pos", Fmt.pos(feet)).put("blocks_left", blocksLeft(feet));
+		// 這次實際用的起點與目的地：中斷或停下後，用同樣的 from 與 x,y,z 再呼叫一次就接著開
+		if (origin != null) kv.put("from", Fmt.pos(origin));
+		return kv.put("to", ty == null ? tx + ",?," + tz : tx + "," + ty + "," + tz).toString();
 	}
 
 	@Override
 	protected void start(Minecraft mc) {
-		BlockPos feet = kit.nav.feet().immutable();
-		route.add(feet);
-		road = new Goal.Road(feet.getX(), feet.getY(), feet.getZ(), tx, ty, tz);
-		keepFloor(mc, feet);
+		origin = from != null ? from : kit.nav.feet().immutable();
+		road = new Goal.Road(origin.getX(), origin.getY(), origin.getZ(), tx, ty, tz);
+		if (kit.nav.feet().equals(origin)) atOrigin(mc);
 		events.whenSelfPlaced((pos, _) -> {
 			if (!suspended && ownPlaced.add(pos.immutable())) updateSite();
 		});
@@ -161,7 +172,32 @@ public final class MakePathTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
-		return Steps.loop(this::nextLeg);
+		return Steps.seq(Steps.defer(this::toOrigin), Steps.loop(this::nextLeg));
+	}
+
+	/** 站在起點上：記成路線的第一格，地板記成不准挖。 */
+	private void atOrigin(Minecraft mc) {
+		route.add(origin);
+		keepFloor(mc, origin);
+	}
+
+	/**
+	 * 給了起點而人不在那裡：先用一般的走路導航走到起點，再沿起點到目的地的直線開(已經開好的部分排出來不挖不放，直接走過去)。
+	 * 走不到就照走不到結案。
+	 */
+	private Step toOrigin() {
+		if (!route.isEmpty()) return null;
+		WalkTo walk = WalkTo.onto(this, origin, _ -> kit.nav.feet().equals(origin), _ -> Outcome.OK);
+		return Steps.seq(Steps.run(_ -> returning = true), walk, Steps.defer(() -> {
+			returning = false;
+			if (!kit.nav.feet().equals(origin)) {
+				NavOutcome why = walk.failure();
+				return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not walk to the start " + Fmt.pos(origin) + " ("
+						+ (why == null ? "no path" : why.detail()) + "); stopped at " + Fmt.pos(kit.nav.feet()))
+					.hint("give a start you can walk to (for example where the road already made ends), or leave out from to start where you stand"));
+			}
+			return Steps.run(this::atOrigin);
+		}));
 	}
 
 	@Override
@@ -238,7 +274,7 @@ public final class MakePathTask extends Task {
 					"not enough fill blocks for the stretch ahead (counted for the part in sight, not the whole way): "
 						+ why.detail() + "; " + where)
 				.hint("bring several stacks of netherrack, dirt or cobblestone (a long road needs much more than this stretch) and call "
-					+ "make_path again; the part already made is kept"));
+					+ "make_path again with the same from and x,y,z (both in this report); the part already made is kept"));
 			case UNLOADED_CHUNK -> {
 				stopNote = Kv.of().put("arrived", false).put("stopped", "unloaded").toString();
 				yield null;
@@ -291,6 +327,6 @@ public final class MakePathTask extends Task {
 	/** 離開了路線、走不回去。 */
 	private static Outcome offLine(String message) {
 		return Outcome.unmet(ErrorCode.PATH_BLOCKED, message)
-			.hint("call make_path again from where you stand (or walk back onto the road first); the part already made is kept");
+			.hint("call make_path again with the same from and x,y,z (both in this report): it walks to the start and goes on along the road already made");
 	}
 }

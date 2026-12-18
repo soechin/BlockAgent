@@ -177,15 +177,20 @@ final class WorldTools {
 				+ "several stacks, then call make_path again; the part already made is kept. "
 				+ "Stops with PATH_BLOCKED if there is no way at all. "
 				+ "Result: arrived, length (blocks walked), dug, placed, blocks_left (blocks still to go when it stops). "
-				+ "Give y to end at that height.",
-			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true),
+				+ "Give y to end at that height. "
+				+ "from sets where the road starts (default: where you stand); if you are not there it walks there first. "
+				+ "Every result, also when it stops or is interrupted, has from and to: call make_path again with the same from and x,y,z "
+				+ "to continue the same road (the part already made is walked, not rebuilt).",
+			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true)
+				.string("from", "Start \"x,y,z\" (feet); default: where you stand", false),
 			args -> {
 				Args g = new Args(args);
 				int x = g.integer("x"), z = g.integer("z");
 				Integer y = g.has("y") ? g.integer("y", 0, -64, 320) : null;
+				BlockPos from = g.has("from") ? corner(g, "from") : null;
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> {
-					BlockPos at = mc.player.blockPosition();
+					BlockPos at = from != null ? from : mc.player.blockPosition();
 					// 給了高度時也算上下差：目的地在正下方十幾格也還要開
 					int distance = Math.max(Math.max(Math.abs(x - at.getX()), Math.abs(z - at.getZ())), y == null ? 0 : Math.abs(y - at.getY()));
 					if (distance < 2) {
@@ -193,7 +198,7 @@ final class WorldTools {
 							"give a destination at least 2 blocks away");
 					}
 					Kv pre = Kv.of().put("direction", Fmt.compass(net.minecraft.world.phys.Vec3.atCenterOf(at), new net.minecraft.world.phys.Vec3(x + 0.5, at.getY() + 0.5, z + 0.5))).put("distance", distance);
-					return a.tasks.start(new MakePathTask(a.kit, x, y, z, distance), replace, pre.toString());
+					return a.tasks.start(new MakePathTask(a.kit, from, x, y, z, distance), replace, pre.toString());
 				});
 			});
 	}
