@@ -734,4 +734,28 @@ class RoadSearchTest {
 		assertEquals(SearchResult.Status.NO_PATH, r.status(), r.toString());
 		assertTrue(r.phase1StopReason().startsWith("blocked at 1,1,1") && r.phase1StopReason().endsWith("one_way=1"), r.phase1StopReason());
 	}
+
+	/**
+	 * 從起點往西挖進一面岩壁，起點的落腳處要補：東南那一格斜角底下是 4 格深的坑(掉下去會出事)，但它東南西北與底下都是空的，
+	 * 貼不上任何方塊。起點的落腳處是盡力而為：貼不上的那一格略過，第一步照樣挖進岩壁，不因此整步不走。
+	 */
+	@Test
+	void aStartPadWithNothingToAttachToIsSkippedNotBlocking() {
+		SyntheticGrid g = new SyntheticGrid().ground(-4, -20);
+		g.fill(-1, -3, -3, -12, 4, 3, Cell.solid(15.0, true, true));
+		g.fill(0, -3, 0, 0, 0, 0, Cell.solid(15.0, true, true));
+		for (int x = 0; x <= 1; x++) {
+			for (int z = -1; z <= 1; z++) {
+				if (x == 1 && z == 1 || x == 0 && z == 0) continue;
+				g.stone(x, -1, z);
+			}
+		}
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(-10, 0), ROAD.padsStart(true));
+
+		assertFalse(r.steps().isEmpty(), r.toString());
+		PathStep first = r.steps().getFirst();
+		assertEquals(-1, first.toX(), first.toString());
+		assertTrue(first.changes().stream().noneMatch(c -> c.kind() == PathStep.BlockChange.ChangeKind.PLACE && c.x() == 1 && c.z() == 1),
+			"貼不上的那一格不放：" + first);
+	}
 }

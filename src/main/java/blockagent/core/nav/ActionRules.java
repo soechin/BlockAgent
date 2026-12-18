@@ -1694,7 +1694,7 @@ public final class ActionRules {
 	 * 補不了(不准放、材料不夠、沒有地方貼)就不走這一步。
 	 * <p>
 	 * 路的兩頭({@code pads}：腳站的格子)另外補成落腳處：周圍八格(路面那一層)裡掉下去會出事的，也一起補成實心，人站在起點或終點往哪個方向動一下都不會掉下去。
-	 * 周圍本來就是實地、牆、掉下去沒事的不補；不准放的(門框、傳送門、別人的方塊)跳過，不因此不走這一步。
+	 * 周圍本來就是實地、牆、掉下去沒事的不補；不准放的(門框、傳送門、別人的方塊)、沒有地方貼的、料不夠的跳過，不因此不走這一步。
 	 * 這一步自己要挖開、要站進去的格子不補。
 	 */
 	private static PathStep withRoadSides(NavGrid grid, PathRules rules, PathStep st, List<int[]> pads,
@@ -1731,19 +1731,20 @@ public final class ActionRules {
 			rej.noScaffold++;
 			return null;
 		}
+		List<int[]> padCells = new ArrayList<>();
 		for (int[] pad : pads) {
 			for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
 				for (int[] d : dirs) {
 					int px = pad[0] + d[0], py = pad[1] - 1, pz = pad[2] + d[1];
 					long key = Goal.key(px, py, pz);
-					if (places.contains(key) || breaks.contains(key) || inBody(st, px, py, pz) || contains(sides, px, py, pz)) continue;
+					if (places.contains(key) || breaks.contains(key) || inBody(st, px, py, pz) || contains(sides, px, py, pz) || contains(padCells, px, py, pz)) continue;
 					if (!dangerousEdge(grid, rules, px, py, pz) || !placeable(grid, px, py, pz)) continue;
-					sides.add(new int[] {px, py, pz});
+					padCells.add(new int[] {px, py, pz});
 				}
 			}
 		}
 		// 鋪路的放置一律重排(斜著鋪、往下鋪的落腳面要貼著這一步先放的方塊)
-		if (sides.isEmpty() && seals.isEmpty() && st.kind() != MoveKind.PAVE) return st;
+		if (sides.isEmpty() && seals.isEmpty() && padCells.isEmpty() && st.kind() != MoveKind.PAVE) return st;
 		// 自己就要放方塊的動作(墊高、搭橋、補缺口)不補兩側：那裡掉下去會出事，交給鋪路
 		if (st.kind() != MoveKind.PAVE && !places.isEmpty()) {
 			rej.no("a step that places its own blocks also needs guard rails", tx, fy, tz);
@@ -1764,15 +1765,19 @@ public final class ActionRules {
 		}
 		toPlace.addAll(sides);
 		toPlace.addAll(seals);
-		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, breaks, rej);
+		int required = toPlace.size();
+		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, padCells, availableScaffold - scaffoldUsed - used, breaks, rej);
 		if (ordered == null) {
 			rej.noScaffold++;
 			return null;
 		}
+		int padded = ordered.size() - required;
+		if (sides.isEmpty() && seals.isEmpty() && padded == 0 && st.kind() != MoveKind.PAVE) return st;
 		changes.addAll(ordered);
-		double cost = st.costTicks() + (sides.size() + seals.size()) * NavCosts.placeTicks(rules);
-		int timeout = st.timeoutTicks() + (sides.size() + seals.size()) * ROAD_SIDE_TIMEOUT_TICKS;
-		return new PathStep(st.kind(), st.fromX(), st.fromY(), st.fromZ(), tx, st.toY(), tz, changes, used, cost, timeout, true, false);
+		int added = sides.size() + seals.size() + padded;
+		double cost = st.costTicks() + added * NavCosts.placeTicks(rules);
+		int timeout = st.timeoutTicks() + added * ROAD_SIDE_TIMEOUT_TICKS;
+		return new PathStep(st.kind(), st.fromX(), st.fromY(), st.fromZ(), tx, st.toY(), tz, changes, used + padded, cost, timeout, true, false);
 	}
 
 	/**
@@ -1923,9 +1928,11 @@ public final class ActionRules {
 
 	/**
 	 * 排出 {@code cells} 的放置先後與各自貼的方塊：每一格貼著下面或東南西北已經是實心(而且這一步沒挖掉)、或先放好的方塊，
-	 * 照清單的順序能放就放，放不了的等前面的放好再試。有一格怎麼排都沒地方貼就回 null。
+	 * 照清單的順序能放就放，放不了的等前面的放好再試。有一格怎麼排都沒地方貼就回 null。{@code optional} 排在後面、盡力而為：
+	 * 最多放 {@code spare} 格，沒地方貼的略過，不因此回 null。
 	 */
-	private static List<PathStep.BlockChange> orderPlacements(NavGrid grid, List<int[]> cells, Set<Long> breaks, Rejections rej) {
+	private static List<PathStep.BlockChange> orderPlacements(NavGrid grid, List<int[]> cells, List<int[]> optional, int spare,
+															  Set<Long> breaks, Rejections rej) {
 		List<PathStep.BlockChange> ordered = new ArrayList<>(cells.size());
 		Set<Long> placed = new HashSet<>();
 		List<int[]> pending = new ArrayList<>(cells);
@@ -1945,6 +1952,23 @@ public final class ActionRules {
 				int[] p = pending.getFirst();
 				rej.no("a block to place has nothing to attach to", p[0], p[1], p[2]);
 				return null;
+			}
+		}
+		// 盡力而為的格子(路兩頭的落腳處)：照清單的順序放得上去、料還夠的才放，其餘略過
+		List<int[]> extra = new ArrayList<>(optional);
+		boolean progress = true;
+		while (progress && spare > 0) {
+			progress = false;
+			for (int i = 0; i < extra.size(); i++) {
+				int[] p = extra.get(i);
+				int[] support = supportFor(grid, p, breaks, placed);
+				if (support == null) continue;
+				ordered.add(PathStep.BlockChange.placeBlock(p[0], p[1], p[2], support[0], support[1], support[2]));
+				placed.add(Goal.key(p[0], p[1], p[2]));
+				extra.remove(i);
+				spare--;
+				progress = true;
+				break;
 			}
 		}
 		return ordered;
