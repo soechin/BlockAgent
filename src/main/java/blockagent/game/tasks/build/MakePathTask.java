@@ -228,6 +228,11 @@ public final class MakePathTask extends Task {
 		NavOutcome.Reason reason = why == null ? NavOutcome.Reason.NO_PATH : why.reason();
 		String where = "stopped at " + Fmt.pos(kit.nav.feet());
 		if (reason == NavOutcome.Reason.NO_PATH && why != null && why.detail().startsWith(RoadPlanner.OFF_LINE)) return backToLine(why.detail());
+		BlockPos feet = kit.nav.feet();
+		if (reason == NavOutcome.Reason.NO_PATH && why != null && why.detail().startsWith(RoadPlanner.TOO_STEEP) && ty != null
+			&& Math.abs(ty - feet.getY()) > Math.max(Math.abs(tx - feet.getX()), Math.abs(tz - feet.getZ()))) {
+			return Steps.result(tooSteep(feet, why.detail()));
+		}
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,
 					"not enough fill blocks for the stretch ahead (counted for the part in sight, not the whole way): "
@@ -265,6 +270,22 @@ public final class MakePathTask extends Task {
 			NavOutcome why = walk.failure();
 			return Steps.result(offLine("left the road line and could not walk back to it (" + (why == null ? "no path" : why.detail()) + "); " + where));
 		}));
+	}
+
+	/**
+	 * 太陡：路每往前一欄最多上下一格，目的地的高度差比剩下的水平距離大時排不下台階(不在原地挖往下或疊往上的階梯)。
+	 * 回報水平至少要離目的地幾格(等於高度差)，讓呼叫的一方換一個夠遠的起點或目的地。
+	 */
+	private Outcome tooSteep(BlockPos feet, String detail) {
+		int rise = Math.abs(ty - feet.getY());
+		int across = Math.max(Math.abs(tx - feet.getX()), Math.abs(tz - feet.getZ()));
+		String dir = ty > feet.getY() ? "higher" : "lower";
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED,
+				"too steep: the destination is " + rise + " blocks " + dir + " but only " + across + " blocks away horizontally, and the road "
+					+ "rises or drops at most 1 block per block forward, so it must start at least " + rise + " blocks away horizontally ("
+					+ detail + "); stopped at " + Fmt.pos(feet))
+			.hint("start or aim at least " + rise + " blocks away horizontally from the destination (for example a destination farther along "
+				+ "the same direction, then a second make_path back), or leave out y");
 	}
 
 	/** 離開了路線、走不回去。 */

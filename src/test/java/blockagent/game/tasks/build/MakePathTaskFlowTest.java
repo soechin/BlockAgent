@@ -424,6 +424,26 @@ class MakePathTaskFlowTest {
 
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("too_steep") && done.text().contains("blocks_left=4"), done.text());
+		assertTrue(done.text().contains("at least 4 blocks away horizontally"), "說出水平至少要離目的地幾格：" + done.text());
+	}
+
+	/**
+	 * 目的地在 3 格外、高 6 格的石柱頂上：每欄最多上一格，排不下，不動工(不原地往上疊)，回報太陡，
+	 * 訊息與提示都寫出水平至少要離目的地 6 格。
+	 */
+	@Test
+	void aDestinationHigherThanItIsFarIsTooSteepAndSaysHowFarToStart() {
+		Site s = new Site(10);
+		s.box(3, 64, -1, 5, 69, 1, Blocks.STONE);
+
+		Event done = s.run(4, 70, 0, 20 * 60 * 2);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("too_steep"), done.text());
+		assertTrue(done.text().contains("6 blocks higher but only 4 blocks away horizontally"), done.text());
+		assertTrue(done.text().contains("must start at least 6 blocks away horizontally"), done.text());
+		assertTrue(done.text().contains("hint") && done.text().contains("at least 6 blocks away horizontally from the destination"), done.text());
+		assertTrue(done.text().contains("dug=0 placed=0"), "不動工：" + done.text());
 	}
 
 	/**
