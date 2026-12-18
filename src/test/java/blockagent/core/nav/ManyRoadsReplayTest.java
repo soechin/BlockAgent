@@ -18,12 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * 在擷取的地獄地形(堡壘那三塊，{@link FortressRoadReplayTest})上，照固定的種子隨機取很多條路，逐條照同一把尺檢查開路：
  * 開到目的地，或停在某一格並說出原因；開到時路長就是直線的欄數、沒有垂直轉彎、台階頭上 4 格高、四邊沒有會出事的邊、
- * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板；開好之後從終點再開一次回起點，不再挖放。
+ * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板、沒有挖掉規則不准挖的方塊；開好之後從終點再開一次回起點，不再挖放。
  * 每條路印一行(排路花的毫秒、挖放、上下台階、goto 走回起點的挖放)，最後印總表。goto 回程的數字只記錄，不當門檻
  * (goto 自己的找路規則，見 docs/KNOWN_ISSUES.md R178)。
  * <p>
  * 三塊地形各 {@link #PER_TERRAIN} 條，平行跑。取樣避開直線穿過堡壘的路(斜線上不准挖的實心格超過 {@link #PROTECTED_ON_LINE} 格就換一組：
- * 碰到堡壘停下是規格)；另外每塊留一條穿過堡壘的路，要停下並說出被保護方塊擋住。
+ * 碰到堡壘停下是規格)；另外每塊留一條穿過堡壘、而且直線上有一欄排路准用的每個高度都被不准挖的方塊佔住的路({@link #walled}：
+ * 從上面或下面都過不去)，要停下並說出被保護方塊擋住。
  */
 class ManyRoadsReplayTest {
 	private static final String DIR = "/blockagent/nav/nether-fortress/road-";
@@ -41,6 +42,8 @@ class ManyRoadsReplayTest {
 	private static final int PROTECTED_ON_LINE = 0;
 	/** goto 回程最多搜尋幾次(每次接著上一次停下的地方)。 */
 	private static final int GOTO_SEARCHES = 12;
+	/** 一塊地形最多取幾組起訖點(設計取捨：取不滿就是取樣條件在這塊地形上不成立，讓測試失敗而不是一直取下去)。 */
+	private static final int SAMPLE_TRIES = 200_000;
 
 	/** 站得住、四邊與腳下旁邊沒有岩漿的格子(當起訖點)。 */
 	private static boolean standable(CapturedTerrain g, int x, int y, int z) {
@@ -71,17 +74,42 @@ class ManyRoadsReplayTest {
 		Random rnd = new Random(20261218L + t);
 		List<int[][]> roads = new ArrayList<>();
 		int[][] fortress = null;
-		while (roads.size() < PER_TERRAIN || fortress == null) {
+		for (int tries = 0; roads.size() < PER_TERRAIN || fortress == null; tries++) {
+			if (tries >= SAMPLE_TRIES) throw new IllegalStateException("terrain " + t + ": roads=" + roads.size() + " fortress=" + (fortress != null));
 			int[] a = pick(g, rnd), b = pick(g, rnd);
 			double d = Math.hypot(a[0] - b[0], a[2] - b[2]);
 			if (d < MIN_LENGTH || d > MAX_LENGTH) continue;
 			if (protectedOnLine(g, a, b) <= PROTECTED_ON_LINE) {
 				if (roads.size() < PER_TERRAIN) roads.add(new int[][] {a, b});
-			} else if (fortress == null) {
+			} else if (fortress == null && walled(g, a, b)) {
 				fortress = new int[][] {a, b};
 			}
 		}
 		return new Sample(roads, fortress);
+	}
+
+	/**
+	 * 起點到終點的直線上有一欄，排路准用的每個高度都被不准挖的實心方塊佔住(腳或頭那一格)：路一定過不去，不管從上面、下面還是中間。
+	 * 准用的高度照 {@link RoadPlanner} 的限制：離斜線不超過 {@link RoadPlanner#OFF_SLOPE_LIMIT}、每欄最多上下一格(離起點與終點的高度差不超過欄數)。
+	 */
+	private static boolean walled(CapturedTerrain g, int[] a, int[] b) {
+		RoadLine line = new RoadLine(new Goal.Road(a[0], a[1], a[2], b[0], b[1], b[2]));
+		int last = line.size() - 1;
+		for (int i = 1; i <= last; i++) {
+			int lo = Math.max((int) Math.ceil(line.baseY(i) - RoadPlanner.OFF_SLOPE_LIMIT), Math.max(a[1] - i, b[1] - (last - i)));
+			int hi = Math.min((int) Math.floor(line.baseY(i) + RoadPlanner.OFF_SLOPE_LIMIT), Math.min(a[1] + i, b[1] + (last - i)));
+			boolean all = lo <= hi;
+			for (int y = lo; y <= hi && all; y++) {
+				all = walls(g, line.x(i), y, line.z(i)) || walls(g, line.x(i), y + 1, line.z(i));
+			}
+			if (all) return true;
+		}
+		return false;
+	}
+
+	/** 不准挖的實心方塊。 */
+	private static boolean walls(CapturedTerrain g, int x, int y, int z) {
+		return !g.cell(x, y, z).passable() && !g.canBreak(x, y, z);
 	}
 
 	/** 起點到終點的斜線上(每一欄斜線高度的腳與頭兩格)有幾格不准挖的實心方塊。 */
@@ -120,6 +148,24 @@ class ManyRoadsReplayTest {
 			z = end.toZ();
 		}
 		return new int[] {b, p, goal.reached(x, y, z) ? 1 : 0};
+	}
+
+	/**
+	 * 開出來的路挖掉的方塊裡，規則不准挖的({@link CapturedTerrain#canBreak} 為 false，看擷取的地形本身，不算開路時記下的走過的地板)。
+	 * 這條路自己先放下再挖掉的不算。
+	 */
+	private static List<String> protectedDug(CapturedTerrain g, RoadReplay.Road r) {
+		g.kept.clear();
+		java.util.Set<Long> placed = new java.util.HashSet<>();
+		List<String> out = new ArrayList<>();
+		for (PathStep s : r.steps()) {
+			for (PathStep.BlockChange c : s.changes()) {
+				long k = Goal.key(c.x(), c.y(), c.z());
+				if (c.kind() == PathStep.BlockChange.ChangeKind.PLACE) placed.add(k);
+				else if (!placed.contains(k) && !g.canBreak(c.x(), c.y(), c.z())) out.add(c.x() + "," + c.y() + "," + c.z());
+			}
+		}
+		return out;
 	}
 
 	/** 停下的原因裡擋下最多次的那一項(例如 {@code blocked:protected})；沒有原因是 {@code none}。 */
@@ -174,6 +220,7 @@ class ManyRoadsReplayTest {
 				if (r.turns(g)[0] > 0) bad.add("perpendicular_turn");
 				if (!r.exposed(g).isEmpty()) bad.add("dangerous_edge");
 				if (!r.dugFloors().isEmpty()) bad.add("dug_own_floor");
+				if (!protectedDug(g, r).isEmpty()) bad.add("dug_protected");
 				if (!r.lowStairs(g).isEmpty()) bad.add("low_stairs");
 				if (!r.lavaOverhead(g).isEmpty()) bad.add("lava_overhead");
 				String back = "-";
