@@ -286,7 +286,13 @@ public final class RoadPlanner {
 		return steps;
 	}
 
-	private static final String ONE_WAY_BACK = "one way: cannot walk back to the start of the step within two steps";
+	/** 停下原因明細裡的規則：做完這一步走不回去({@link #oneWay}，後面接哪一種)。 */
+	static final String RULE_ONE_WAY = "one way";
+	/** 停下原因明細裡的規則：落點離斜線超過 {@link #OFF_SLOPE_LIMIT}(後面接那一欄的斜線高度)。 */
+	static final String RULE_OFF_SLOPE = "planner: more than " + OFF_SLOPE_LIMIT + " blocks off the slope";
+	/** 停下原因明細裡的規則：從落點到目的地的高度差比剩下的欄數大。 */
+	static final String RULE_TOO_STEEP = "planner: too steep to reach the destination height from there";
+	private static final String ONE_WAY_BACK = RULE_ONE_WAY + ": cannot walk back to the start of the step within two steps";
 
 	/**
 	 * 這一步做完是單向的：疊上這條路最近幾步與這一步的挖放之後，從終點只用走的(摔落照同一份上限)兩步內回不到起點，
@@ -295,8 +301,8 @@ public final class RoadPlanner {
 	 * 不挖不放的平走與斜走一定走得回去，不必問。回傳是哪一種單向(停下原因的明細用)，走得回去是 null。
 	 */
 	private static String oneWay(NavGrid here, PathRules rules, SearchConfig config, State s, PathStep st) {
-		if (digsEarlierFloor(s, st)) return "one way: digs the floor of an earlier step";
-		if (fillsOwnCorner(st)) return "one way: fills its own stair corner";
+		if (digsEarlierFloor(s, st)) return RULE_ONE_WAY + ": digs the floor of an earlier step";
+		if (fillsOwnCorner(st)) return RULE_ONE_WAY + ": fills its own stair corner";
 		if (st.changes().isEmpty() && st.fromY() == st.toY() && (st.kind() == MoveKind.WALK || st.kind() == MoveKind.DIAGONAL)) return null;
 		OverlayGrid built = new OverlayGrid(here);
 		built.apply(st);
@@ -356,8 +362,8 @@ public final class RoadPlanner {
 			int ny = st.toY();
 			String rule = null;
 			if (Math.abs(ny - s.y()) > 1) rule = "planner: more than 1 block up or down";
-			else if (Math.abs(ny - line.baseY(next)) > OFF_SLOPE_LIMIT) rule = "planner: more than " + OFF_SLOPE_LIMIT + " blocks off the slope (" + line.baseY(next) + ")";
-			else if (!withinSlope(line, road, next, ny, last)) rule = "planner: too steep to reach the destination height from there";
+			else if (Math.abs(ny - line.baseY(next)) > OFF_SLOPE_LIMIT) rule = RULE_OFF_SLOPE + " (" + line.baseY(next) + ")";
+			else if (!withinSlope(line, road, next, ny, last)) rule = RULE_TOO_STEEP;
 			else rule = oneWay(built, rules, config, s, st);
 			if (rule != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, rule, nx, ny, nz));
 			if (rule != null && rule.startsWith(ONE_WAY_BACK)) whys.addAll(whyNotBack(built, rules, config, st));
@@ -376,7 +382,7 @@ public final class RoadPlanner {
 		for (ActionRules.Why w : rej.why) {
 			if (w.notApplicable() || w.move() != null && (w.toX() != st.fromX() || w.toZ() != st.fromZ())) continue;
 			back.add(new ActionRules.Why(st.kind(), st.toX(), st.toY(), st.toZ(),
-				"one way, back by " + (w.move() == null ? "any move" : w.move().name()) + " to y=" + w.toY() + ": " + w.rule(), w.x(), w.y(), w.z()));
+				RULE_ONE_WAY + ", back by " + (w.move() == null ? "any move" : w.move().name()) + " to y=" + w.toY() + ": " + w.rule(), w.x(), w.y(), w.z()));
 		}
 		return back;
 	}

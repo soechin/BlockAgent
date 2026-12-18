@@ -70,6 +70,9 @@ public final class ActionRules {
 		}
 	}
 
+	/** 明細裡的規則：規則不准挖這一格({@link NavGrid#canBreak} 是 false：受保護、別人的方塊、這條路走過的地板)。 */
+	public static final String RULE_NOT_ALLOWED_TO_BREAK = "not allowed to break (protected or someone else's block)";
+
 	/** 明細裡 {@link Rejections#no} 的規則字頭：這個走法在這裡本來就不適用(例如沒有要挖的，交給一般的走)，不是被擋下。 */
 	public static final String NOT_APPLICABLE = "n/a: ";
 
@@ -478,7 +481,7 @@ public final class ActionRules {
 		}
 		if (!grid.canBreak(x, y, z)) {
 			rej.protectedBlock++;
-			return rej.no("not allowed to break (protected or someone else's block)", x, y, z);
+			return rej.no(RULE_NOT_ALLOWED_TO_BREAK, x, y, z);
 		}
 		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)。
 		// 開路另外避開水：水流進來會把路淹成走不過去

@@ -32,7 +32,7 @@ class FortressRoadReplayTest {
 	}
 
 	/**
-	 * 沿直線開：開到目的地，或停在直線真的被不准挖的方塊整面擋住的地方({@link RoadReplay.Road#notWalled})；開到時路長就是直線的欄數，路上每一格四邊都沒有會出事的邊，
+	 * 沿直線開：三條都開到目的地，路長就是直線的欄數，路上每一格四邊都沒有會出事的邊，
 	 * 懸空段沒有 1 格寬夾在 3 格寬中間，挖出來的每一階頭上 4 格高，沒有垂直轉彎(經過轉角的兩步不算，見 {@link RoadReplay.Road#corners})。
 	 */
 	@ParameterizedTest
@@ -48,10 +48,8 @@ class FortressRoadReplayTest {
 		List<String> widths = r.suspendedWidths(g);
 		System.out.printf("FORTRESS-ROAD %d straight=%d %s exposed=%d suspended=%s%n", road, straight, r, r.exposed(g).size(), widths);
 
-		if (r.status() != SearchResult.Status.REACHED) {
-			assertEquals(null, r.notWalled(g, from, to), "停下只能是直線真的被不准挖的方塊整面擋住：" + r + "\n" + String.join("\n", r.stopDetail(g, from, to)));
-		}
-		if (r.status() == SearchResult.Status.REACHED) assertEquals(straight, r.columns(), "路長是直線的欄數：" + r);
+		assertEquals(SearchResult.Status.REACHED, r.status(), () -> "開到目的地：" + r + "\n" + String.join("\n", r.stopDetail(g, from, to)));
+		assertEquals(straight, r.columns(), "路長是直線的欄數：" + r);
 		assertTrue(r.exposed(g).isEmpty(), "路上每一格四邊都沒有會出事的邊：" + r.exposed(g));
 		assertTrue(widths.stream().noneMatch(RoadReplay.Road::sandwiched), "懸空段沒有 1 格寬夾在 3 格寬中間：" + widths);
 		assertTrue(r.dugFloors().isEmpty(), "沒有挖掉前面走過的地板：" + r.dugFloors());

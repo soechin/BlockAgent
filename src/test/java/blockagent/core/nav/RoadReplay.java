@@ -18,6 +18,8 @@ final class RoadReplay {
 	static final Cell PLACED = Cell.solid(15.0, true, true);
 	/** 頭上往上看幾格有沒有會流下來的岩漿(同 {@code ActionRules.LAVA_FALL_LOOKUP})。 */
 	private static final int LAVA_LOOKUP = 8;
+	/** 停下明細的地形註記裡，標示這一格是這條路自己挖放過的({@link Road#stopDetail})。 */
+	static final String ROAD_EDIT = "road-edit";
 
 	private RoadReplay() {
 	}
@@ -282,7 +284,7 @@ final class RoadReplay {
 			Cell c = g.cell(x, y, z);
 			String what = c.passable() ? "open" : c.solidSupport() ? "solid" : "blocking";
 			return what + (c.isLava() ? " lava" : c.isWater() ? " water" : "") + (c.isHarmful() ? " harmful" : "") + (g.canBreak(x, y, z) ? " breakable" : " protected")
-				+ (g.edits.containsKey(Goal.key(x, y, z)) ? " road-edit" : "");
+				+ (g.edits.containsKey(Goal.key(x, y, z)) ? " " + ROAD_EDIT : "");
 		}
 
 		private static boolean protectedSolid(CapturedTerrain g, int x, int y, int z) {
