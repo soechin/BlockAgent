@@ -78,7 +78,11 @@ public final class Torches {
 
 	/** {@code at} 已經有火把(立著或貼牆的)。 */
 	public static boolean torchAt(Level level, BlockPos at) {
-		BlockState s = read(level, at);
+		return isTorch(read(level, at));
+	}
+
+	/** 火把(立著或貼牆的)。 */
+	public static boolean isTorch(BlockState s) {
 		return s.is(Blocks.TORCH) || s.is(Blocks.WALL_TORCH);
 	}
 

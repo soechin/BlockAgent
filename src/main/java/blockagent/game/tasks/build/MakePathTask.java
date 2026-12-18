@@ -76,8 +76,10 @@ public final class MakePathTask extends Task {
 	private BlockPos origin;
 	/** 這次開路：從 {@link #origin} 到目的地的直線。 */
 	private Goal.Road road;
+	/** 這條線的每一欄與斜向經過的轉角(水平位置，{@link #column})；{@link #start} 定。 */
+	private final Set<Long> lineCells = new HashSet<>();
 	/** 導航沿路放了、挖了什麼(回報用)；反射接手期間的不算。 */
-	private final PathChanges changes = PathChanges.road(events, kit.tracker, () -> !suspended);
+	private final PathChanges changes = PathChanges.road(events, kit.tracker, () -> !suspended, Torches::isTorch);
 	/**
 	 * 走到過的導航落腳格(含出發點，依先後；3 格寬的路上腳下跨到兩側那幾格不算)。第一格是這次開始排路的地方：
 	 * 起點，或給了起點而人已經站在這條線上時站的那一格({@link #start})。
@@ -166,6 +168,14 @@ public final class MakePathTask extends Task {
 	protected void start(Minecraft mc) {
 		origin = from != null ? from : kit.nav.feet().immutable();
 		road = new Goal.Road(origin.getX(), origin.getY(), origin.getZ(), tx, ty, tz);
+		RoadLine line = new RoadLine(road);
+		for (int i = 0; i < line.size(); i++) {
+			lineCells.add(column(line.x(i), line.z(i)));
+			if (i + 1 < line.size() && line.x(i) != line.x(i + 1) && line.z(i) != line.z(i + 1)) {
+				lineCells.add(column(line.x(i + 1), line.z(i)));
+				lineCells.add(column(line.x(i), line.z(i + 1)));
+			}
+		}
 		BlockPos feet = kit.nav.feet().immutable();
 		if (feet.equals(origin) || onLine(feet)) startAt(mc, feet);
 		events.whenSelfPlaced((pos, _) -> {
@@ -203,10 +213,14 @@ public final class MakePathTask extends Task {
 		keepFloor(mc, feet);
 	}
 
+	/** 水平位置 (x, z) 的鍵。 */
+	private static long column(int x, int z) {
+		return (long) x << 32 | z & 0xFFFFFFFFL;
+	}
+
 	/** {@code feet} 在這條路的直線上：直線的某一欄，或斜向兩欄之間開路經過的轉角({@link RoadLine#cornerBefore})；高度不看。 */
 	private boolean onLine(BlockPos feet) {
-		RoadLine line = new RoadLine(road);
-		return line.indexOf(feet.getX(), feet.getZ()) >= 0 || line.cornerBefore(feet.getX(), feet.getZ()) >= 0;
+		return lineCells.contains(column(feet.getX(), feet.getZ()));
 	}
 
 	/**
@@ -241,26 +255,48 @@ public final class MakePathTask extends Task {
 		kit.tracker.keepAsFormal(now.below());
 		keepFloor(mc, now);
 		markProgress();
-		torches.stepped();
 		torchDue = null;
-		if (torches.sinceLast() < torchEvery(mc) || !alwaysDark(mc, now)) return;
-		if (Torches.torchAt(mc.level, now)) {
-			torches.resetSpacing();
-		} else if (Inv.countWithOffhand(mc.player, Torches.TORCH) > 0) {
+		if (lit(mc, now)) return;
+		if (Inv.countWithOffhand(mc.player, Torches.TORCH) > 0) {
 			torchDue = now.immutable();
 		} else {
 			unlit.add(now.immutable());
-			torches.resetSpacing();
 		}
 	}
 
 	/**
-	 * 隔幾欄插一支：一支火把在這個維度照得夠亮的距離({@link SpawnLight#reach}，地獄 6、主世界 13；距離是曼哈頓距離)。
-	 * 斜著走一欄是兩格曼哈頓距離，兩支之間最暗的中點離兩邊各一個間距，所以間距取照得到的距離本身，斜的路中間也照得到(設計取捨：
-	 * 直的路其實可以隔兩倍遠，代價是直路上多插一倍火把)。
+	 * 站的這一格不會因為亮度生怪，或插了火把也照不亮，不用插：
+	 * <ul>
+	 * <li>光照引擎讀到的亮度白天不會生怪({@link #alwaysDark} 是 false)；</li>
+	 * <li>這條線上(直線的欄與經過的轉角)有一支火把離這一格不超過它照得夠亮的距離({@link SpawnLight#reach}，地獄 6、主世界 13；
+	 * 曼哈頓距離，亮度每格減 1)。直接看火把在哪：剛插的火把客戶端的光照可能還沒算完，離線的替身沒有光照；只認線上的火把，
+	 * 沿著這條路量的距離就是曼哈頓距離，不會隔著牆；</li>
+	 * <li>這次因為沒火把或插不了而記下的格子離這一格不超過同一個距離(一處暗的只記一次)；</li>
+	 * <li>火把照不出夠亮的格子({@code reach} 小於 0，終界)。</li>
+	 * </ul>
+	 * 站到暗的格子就在那一格插，不照欄數隔開：開完之後走過的每一格都夠亮，同一條路從哪一頭、再開幾次都不會再插
+	 * (照欄數隔開時，起點後的那幾欄與高低差拉開的地方沒被檢查過、留著暗，反方向再開會補插)。
 	 */
-	private static int torchEvery(Minecraft mc) {
-		return Math.max(1, SpawnLight.reach(Blocks.TORCH.defaultBlockState().getLightEmission(), LightScan.rules(mc.level)));
+	private boolean lit(Minecraft mc, BlockPos feet) {
+		int reach = SpawnLight.reach(Blocks.TORCH.defaultBlockState().getLightEmission(), LightScan.rules(mc.level));
+		if (reach < 0 || !alwaysDark(mc, feet)) return true;
+		for (BlockPos p : unlit) {
+			if (p.distManhattan(feet) <= reach) return true;
+		}
+		for (BlockPos p : torches.missed()) {
+			if (p.distManhattan(feet) <= reach) return true;
+		}
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		for (int dx = -reach; dx <= reach; dx++) {
+			for (int dz = -reach + Math.abs(dx); dz <= reach - Math.abs(dx); dz++) {
+				if (!lineCells.contains(column(feet.getX() + dx, feet.getZ() + dz))) continue;
+				int dy = reach - Math.abs(dx) - Math.abs(dz);
+				for (int y = -dy; y <= dy; y++) {
+					if (Torches.torchAt(mc.level, at.set(feet.getX() + dx, feet.getY() + y, feet.getZ() + dz))) return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** 腳那一格連白天都暗得會生怪(洞穴、地底、地獄)：只有夜晚才暗的地面不插，免得白天的地面路每隔幾格就一支火把。 */
@@ -280,10 +316,7 @@ public final class MakePathTask extends Task {
 		torchDue = null;
 		Minecraft mc = Minecraft.getInstance();
 		if (at == null || !kit.nav.feet().equals(at)) return null;
-		if (torches.settle(mc.level, at) || Torches.torchAt(mc.level, at)) {
-			torches.resetSpacing();
-			return null;
-		}
+		if (torches.settle(mc.level, at) || Torches.torchAt(mc.level, at)) return null;
 		return torches.place(mc.level, at, "out of torches at " + Fmt.pos(at), o -> {
 			if (o.kind() == Outcome.Kind.UNMET) unlit.add(at);
 			return Outcome.OK;

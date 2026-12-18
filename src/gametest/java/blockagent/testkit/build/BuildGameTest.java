@@ -1344,6 +1344,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			System.out.println("[nether] make_path 回起點 dug=" + count(again, "dug") + " placed=" + count(again, "placed") + "：" + again.replace('\n', ' '));
 			check(again.contains("task_done: task=make_path") && again.contains("arrived=true"), "應開得回起點：" + again);
 			check(count(again, "dug") == 0 && count(again, "placed") == 0, "沿同一條線開回起點不應再挖放：" + again);
+			check(count(again, "torches_placed") == 0, "沿同一條已照亮的路開回起點不應再插火把：" + again);
 			int[] after = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
 			check(after[1] == before[1], "不應死亡：" + (after[1] - before[1]) + " 次");
 			// 和平難度沒有怪會打人：受到的傷害只會來自岩漿、火、岩漿塊與摔落

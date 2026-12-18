@@ -796,8 +796,8 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
-	 * 暗處開路、身上有火把(替身沒有光照，每一格都連白天都暗)：每隔一支火把照得到的距離(主世界 13 欄)在站的那一格插一支，
-	 * 路照樣開到終點、走得通，回報插了幾支。
+	 * 暗處開路、身上有火把(替身沒有光照，每一格都連白天都暗)：站到離線上每一支火把都超過它照得夠亮的距離(主世界 13 格)的格子就插一支，
+	 * 第 1、15、29 欄；路照樣開到終點、走得通，回報插了幾支。
 	 */
 	@Test
 	void aDarkRoadIsLitAlongTheWay() {
@@ -809,9 +809,31 @@ class MakePathTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true") && done.text().contains("torches_placed=3"), done.text());
 		assertFalse(done.text().contains("unlit"), done.text());
-		for (int x : new int[] {13, 26, 39}) assertTrue(s.at(s.at(x)).is(Blocks.TORCH), "第 " + x + " 欄插了火把：" + s.at(x));
+		for (int x : new int[] {1, 15, 29}) assertTrue(s.at(s.at(x)).is(Blocks.TORCH), "第 " + x + " 欄插了火把：" + s.at(x));
 		assertEquals(13, s.c.player.getInventory().countItem(Items.TORCH));
 		s.assertWalkable(true);
+	}
+
+	/**
+	 * 開好、沿路插過火把的路，反方向再開一次(from 與目的地對調，同一條線)：走過的每一格都已經照亮，不再插火把，也不挖不放；
+	 * 身上的火把數不變。
+	 */
+	@Test
+	void aLitRoadMadeTheOtherWayPlacesNoMoreTorchesAndBuildsNothing() {
+		Site s = wallAndDitch();
+		s.c.give(3, Items.TORCH, 16);
+		Event there = s.run(40, null, 0, 20 * 60 * 20);
+		assertEquals("task_done", there.type(), there.text());
+		assertTrue(there.text().contains("arrived=true") && there.text().contains("torches_placed="), there.text());
+		int torches = s.c.player.getInventory().countItem(Items.TORCH);
+
+		Event back = s.run(new BlockPos(40, 64, 0), 0, 64, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", back.type(), back.text());
+		assertTrue(back.text().contains("arrived=true"), back.text());
+		assertFalse(back.text().contains("torches_placed=") || back.text().contains("unlit"), "反方向不再插火把：" + back.text());
+		assertTrue(back.text().contains(" dug=0 placed=0 "), "反方向不挖不放：" + back.text());
+		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
 	}
 
 	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */
@@ -823,7 +845,7 @@ class MakePathTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
-		assertTrue(done.text().contains("unlit=3 unlit_from=13,64,0 unlit_to=39,64,0"), done.text());
+		assertTrue(done.text().contains("unlit=3 unlit_from=1,64,0 unlit_to=29,64,0"), done.text());
 		s.assertWalkable();
 	}
 
