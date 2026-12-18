@@ -676,7 +676,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			+ " | " + summaries(log));
 		System.out.println("[resume_home] trail behavior=" + behavior + trail);
 		check(alive(k), "被逼退後回家途中應存活：" + log);
-		check(arrived || k.agent().tasks.hasActiveTask(), "應保有原目標：回家的任務不該沒到家就結束：" + log);
+		check(arrived || k.agent().tasks.current() == originalTask, "應保有原目標：回家的那個 goto 不該沒到家就結束或被換掉：" + log);
 		// 必審：骷髏跟上來擋在回家的路上時，30 秒內到不到得了家看牠跟不跟得上(偶發失敗表 resume_home_pursuit)；活著、任務沒丟是必過
 		review(arrived, "被逼退後 30 秒內應回到家", "每秒位置見 [resume_home] trail：" + log);
 		if (behavior != ShooterBehavior.PURSUE) check(starts == 1, "射手不追時，脫身後回家路上不該再觸發自衛：" + log);
