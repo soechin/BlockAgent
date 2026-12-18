@@ -11,6 +11,7 @@ import time
 
 from game_results import Results
 import gametest_diff
+import review_ledger
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "verify"
@@ -135,7 +136,8 @@ def run(cases, rate, directory, defer=False, clients=1):
     logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard.split('/')[0]}.log") for shard in shards]
     began = time.monotonic()
     games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
-    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], settle_timeouts=[], reviews={}, started=0, passed=0)
+    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], settle_timeouts=[], reviews={}, passed_cases={},
+                  started=0, passed=0)
     delayed = set()
     for (game, out), log, shard in zip(games, logs, shards):
         code = game.wait()
@@ -157,6 +159,8 @@ def run(cases, rate, directory, defer=False, clients=1):
             record["reviews"].setdefault(name, []).extend(found)
         record["started"] += sum(result.started.values())
         record["passed"] += sum(result.passed.values())
+        for name, count in result.passed.items():
+            record["passed_cases"][name] = record["passed_cases"].get(name, 0) + count
     if clients > 1:
         record.update(logs=[str(log) for log in logs], clients=clients, seconds=round(time.monotonic() - began, 1))
     return record, sorted(delayed)
@@ -249,7 +253,7 @@ def verdicts(first, retry, known):
 
 
 MUST_PASS, MUST_REVIEW = "必過", "必審"
-SETTLES = "收拾時任務與反射 5 秒內停下"
+SETTLES = review_ledger.SETTLES
 # The review table of DEV_RULES §4: short name to type -> (full name, whether the batch can still be accepted).
 CATEGORIES = {
     "隨機": ("正常的遊戲隨機性，而且當下的決策合理", True),
@@ -359,6 +363,9 @@ def record_review(history, number, category, basis, by):
     if not basis.strip():
         return "要寫依據"
     item.update(verdict=category, basis=basis.strip(), by=by)
+    if item["tier"] == MUST_REVIEW:
+        review_ledger.append([dict(time=time.strftime("%Y-%m-%dT%H:%M:%S"), case=item["case"], assertion=item["assertion"],
+                                   verdict=category, by=by)])
     return None
 
 
@@ -461,6 +468,9 @@ def main():
     stuck = any(r["errors"] or r["exit"] and not r["failed"] for r in runs)
     failed = sorted({n for r in runs for n in r["failed"]})
     retry = rounds(failed, directory / "retry") if failed and not stuck else []
+    for r in runs + retry:
+        review_ledger.append(review_ledger.samples(r["reviews"], r["passed_cases"], r["settle_timeouts"],
+                                                   review_ledger.stamp("verify", r["rate"])))
     known = known_flaky()
     found = verdicts(runs, retry, known)
     items = pending(runs, retry, found, known)

@@ -3,6 +3,9 @@
 
   bin/flaky-rate herd_lead_into_pen,farm_fenced_field_through_gate --repeat 10
   bin/flaky-rate --parse build/flaky-200.log      # 只整理已經跑完的 log
+  bin/flaky-rate --history [情境,…]               # 必審斷言的長期成功率(不跑遊戲)
+
+跑出來的必審斷言結果會記進長期成功率帳本(bin/review_ledger.py)；--parse 不記。
 
 預設 10 倍速(-PtestTickRate=200)；加速下失敗的情境要用較低倍率或原速確認(docs/DEV_RULES.md §4)。
 """
@@ -15,6 +18,8 @@ import re
 from statistics import median
 import subprocess
 import sys
+
+import review_ledger
 
 ROOT = Path(__file__).resolve().parent.parent
 # 失敗訊息只留前面一段當特徵，數字換成 # 讓同一種失敗歸在一起
@@ -45,6 +50,10 @@ def table(result):
         body = f"{median(result.bodies[name]):.1f}s" if result.bodies[name] else "—"
         rows.append(f"| `{name}` | {result.requested[name]} | {result.started[name]} | {result.finished(name)} "
                     f"| {result.passed[name]}/{result.started[name]} | {body} | {sig.replace('|', '/')} |")
+    reviews = {(name, what): [held for held, w, _ in found if w == what] for name, found in result.reviews.items() for _, what, _ in found}
+    if reviews:
+        rows += ["", "| 情境 | 必審斷言 | 成立 |", "|---|---|---|"]
+        rows += [f"| `{name}` | {what} | {sum(held)}/{len(held)} |" for (name, what), held in sorted(reviews.items(), key=lambda r: (sum(r[1]) / len(r[1]), r[0]))]
     return "\n".join(rows)
 
 
@@ -55,7 +64,12 @@ def main():
     p.add_argument("--rate", type=int, default=200, help="-PtestTickRate，20 是原速")
     p.add_argument("--log", default=str(ROOT / "build" / "flaky-rate.log"))
     p.add_argument("--parse", metavar="LOG", help="不跑，只整理這份 log")
+    p.add_argument("--history", action="store_true", help="不跑，列出必審斷言的長期成功率；可以給情境名稱只看那幾個")
+    p.add_argument("--all", action="store_true", help="--history 連工作區有未提交改動時量到的也算")
     args = p.parse_args()
+    if args.history:
+        print(review_ledger.history(review_ledger.read(), set(args.cases.split(",")) if args.cases else None, args.all))
+        return
     code = 0
     if args.repeat < 1:
         p.error("--repeat 必須為正數")
@@ -68,6 +82,9 @@ def main():
         p.error("要給情境名稱或 --parse")
     result = Results(log)
     print(table(result))
+    if not args.parse:
+        review_ledger.append(review_ledger.samples(result.reviews, result.passed, result.settle_timeouts,
+                                                   review_ledger.stamp("flaky-rate", args.rate)))
     if result.errors or (not args.parse and not result.complete):
         sys.exit(f"{log} 測試未完成 {result.errors}")
     if code:

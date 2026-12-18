@@ -1,3 +1,4 @@
+import os
 import runpy
 import sys
 import tempfile
@@ -7,6 +8,8 @@ from unittest.mock import Mock, patch
 
 BIN = Path(__file__).resolve().parents[3] / "bin"
 sys.path.insert(0, str(BIN))
+# Reviews recorded by these tests go to a throwaway ledger, never to the one the worktrees share.
+os.environ["BLOCKAGENT_LEDGER"] = str(Path(tempfile.mkdtemp()) / "ledger.jsonl")
 verify = runpy.run_path(str(BIN / "verify"))
 
 
