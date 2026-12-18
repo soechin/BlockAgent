@@ -60,11 +60,11 @@
 ## 測試穩定度
 
 - [ ] **R101. 排查偶發失敗**
-  - 用 `bin/flaky-rate` 量修正前後的通過率，重複次數見 [DEV_RULES.md §4](DEV_RULES.md)。`bin/verify` 讀取下表首欄與末欄，新增時填入斷言訊息的固定片段。
+  - 用 `bin/flaky-rate` 量修正前後的通過率，重複次數見 [DEV_RULES.md §4](DEV_RULES.md)。`bin/verify` 讀取下表首欄與末欄來標出同訊息，新增時填入斷言訊息的固定片段。
 
   [偶發失敗情境與訊息特徵](KNOWN_FLAKY.md)
 
-  - **驗收**　程式未改動時，完整的 `./gradlew runClientGameTest` 連續數輪全數通過。
+  - **驗收**　程式未改動時，完整回歸連續數輪：實機必過全過、必審的失敗全部審完([DEV_RULES.md §4](DEV_RULES.md))。
 
 - [ ] **R145. 遊戲情境失敗時一律印出當次行動記錄**
   - 現在由各情境自己判斷何時印(`System.out.println(since(k, mark))`)，條件常比下面的驗收少：`herd_resumes_after_takeover`、`herd_sheep_through_gate` 與 `herd_waits_for_stragglers` 在柵欄門沒關、人沒出欄、關門後羊又跑出來時不印；`dig_tunnel_gravel_after_planning` 在最後站位不對時不印。

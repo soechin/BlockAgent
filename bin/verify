@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select verification by what changed, rerun failures once and sort them into known and new."""
+"""Select verification by what changed, list every in-game failure for review and judge acceptance (docs/DEV_RULES.md §4)."""
 import argparse
 import json
 from pathlib import Path
@@ -135,13 +135,14 @@ def run(cases, rate, directory, defer=False, clients=1):
     logs = [directory / (f"{rate}.log" if shard is None else f"{rate}-{shard.split('/')[0]}.log") for shard in shards]
     began = time.monotonic()
     games = [launch(cases, rate, log, defer, shard) for log, shard in zip(logs, shards)]
-    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], settle_timeouts=[], started=0, passed=0)
+    record = dict(log=str(logs[0]), rate=rate, exit=0, failed={}, errors=[], settle_timeouts=[], reviews={}, started=0, passed=0)
     delayed = set()
     for (game, out), log, shard in zip(games, logs, shards):
         code = game.wait()
         out.close()
         result = Results(log)
-        if result.failed or result.errors or result.settle_timeouts:
+        unheld = any(not held for found in result.reviews.values() for held, _, _ in found)
+        if result.failed or result.errors or result.settle_timeouts or unheld:
             keep_records(shard, directory, log.stem)
         delayed.update(re.findall(r"\[STDOUT\]: \[defer\] (\w+)", log.read_text(errors="replace")))
         idle = clients > 1 and not result.started and result.complete and not code
@@ -152,6 +153,8 @@ def run(cases, rate, directory, defer=False, clients=1):
         record["failed"].update(result.failed)
         record["errors"] += errors if clients == 1 else [f"{log.name}: {e}" for e in errors]
         record["settle_timeouts"] += result.settle_timeouts
+        for name, found in result.reviews.items():
+            record["reviews"].setdefault(name, []).extend(found)
         record["started"] += sum(result.started.values())
         record["passed"] += sum(result.passed.values())
     if clients > 1:
@@ -245,9 +248,138 @@ def verdicts(first, retry, known):
     return out
 
 
-def failure_messages(found):
-    """Each failed case's messages, first run then retry."""
-    return {name: [v["first"]] + ([v["retry"]] if "retry" in v else []) for name, v in found.items()}
+MUST_PASS, MUST_REVIEW = "必過", "必審"
+SETTLES = "收拾時任務與反射 5 秒內停下"
+# The review table of DEV_RULES §4: short name to type -> (full name, whether the batch can still be accepted).
+CATEGORIES = {
+    "隨機": ("正常的遊戲隨機性，而且當下的決策合理", True),
+    "已知": ("已知問題，而且確認沒有惡化", True),
+    "環境": ("測試環境或測試設計的問題", True),
+    "缺陷": ("新發現的程式缺陷(已修復或已登記)", True),
+    "退步": ("這次修改造成的退步", False),
+    "紅線": ("違反安全紅線", False),
+    "不明": ("原因不明或證據不足", False),
+}
+# A must-pass failure cannot be put down to luck.
+LUCK = "隨機"
+
+
+def evidence(record, *needles):
+    """Where to look for one failure: the log line that holds every needle, and the records kept next to the log."""
+    found = []
+    for log in map(Path, record.get("logs", [record["log"]])):
+        if not log.is_file():
+            continue
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        at = next((i for i, line in enumerate(lines, 1) if all(n in line for n in needles)), None)
+        if at is None:
+            continue
+        found.append(f"{log}:{at}")
+        found += [str(kept) for prefix in KEPT_RECORDS.values() if (kept := log.parent / f"{prefix}-{log.stem}").is_dir()]
+    return found or [record["log"]]
+
+
+def pending(first, retry, found, known):
+    """Every in-game failure of one verification, each waiting for a review: must-pass, must-review and cleanups that would not stop."""
+    items = []
+
+    def add(tier, case, assertion, message, round_, where, **more):
+        items.append(dict(id=len(items) + 1, tier=tier, case=case, assertion=assertion, message=message, round=round_,
+                          known=is_known(case, f"{assertion} {message}", known), evidence=where, verdict=None, basis=None, by=None, **more))
+
+    for name, v in found.items():
+        where = [e for r in first if name in r["failed"] for e in evidence(r, "[FAIL] " + name)]
+        where += [e for r in retry if name in r["failed"] for e in evidence(r, "[FAIL] " + name)]
+        state = "仍失敗" if v["kind"] == "failed" and "retry" in v else "沒有重跑" if v["kind"] == "failed" else "通過"
+        add(MUST_PASS, name, v["first"].split("\n", 1)[0], v.get("retry", ""), "首次", where, retry=state)
+    for round_, runs in (("首次", first), ("重跑", retry)):
+        for r in runs:
+            for name, reviews in sorted(r.get("reviews", {}).items()):
+                for held, what, detail in reviews:
+                    if not held:
+                        add(MUST_REVIEW, name, what, detail, round_, evidence(r, "[review] " + name, " fail " + what))
+            for line in r.get("settle_timeouts", []):
+                add(MUST_REVIEW, line.split(" ", 1)[0], SETTLES, line, round_, evidence(r, "[settle-timeout] " + line))
+    return items
+
+
+def failure_messages(found, items=()):
+    """Each failed case's messages, first run then retry, then its must-review assertions that did not hold."""
+    messages = {name: [v["first"]] + ([v["retry"]] if "retry" in v else []) for name, v in found.items()}
+    for item in items:
+        if item["tier"] == MUST_REVIEW:
+            messages.setdefault(item["case"], []).append(f"{item['assertion']} {item['message']}")
+    return messages
+
+
+def pending_line(item):
+    state = f"[{item['id']}] {item['tier']} {item['case']}｜{item['assertion']}"
+    if item["message"]:
+        state += f"｜{item['message']}"
+    if item["tier"] == MUST_PASS:
+        state += f"｜重跑{item['retry']}"
+    state += "｜偶發失敗表有同訊息，核對是不是同一個原因" if item["known"] else "｜偶發失敗表沒有這個訊息"
+    state += "｜證據 " + "、".join(item["evidence"])
+    if item["verdict"]:
+        return state + f"｜已審：{CATEGORIES[item['verdict']][0]}；{item['basis']}({item['by']})"
+    return state + "｜待審"
+
+
+def judge(history):
+    """(accepted, lines): the four conditions of DEV_RULES §4 over one verification and the reruns of its failures."""
+    last = history[-1]
+    items = [item for entry in history for item in entry.get("pending", [])]
+    broken = any(r["errors"] or r["exit"] and not r["failed"] for r in last["runs"] + last.get("retry", []))
+    still = sorted(n for n, v in last.get("verdicts", {}).items() if v["kind"] == "failed")
+    offline = next((entry["offline"] for entry in reversed(history) if entry.get("offline") is not None), None)
+    waiting = [item["id"] for item in items if item["verdict"] in (None, "不明")]
+    refused = [item["id"] for item in items if item["verdict"] in ("退步", "紅線")]
+    conditions = [
+        (offline is True, "離線必過全過" if offline else "離線必過：這份報告沒有跑過非遊戲檢查"),
+        (not broken and not still, "實機必過全過" if not broken and not still else
+         "實機必過：" + ("測試沒有正常跑完" if broken else "重跑仍失敗 " + "、".join(still))),
+        (not waiting, "實機的失敗全部審查完" if not waiting else f"還沒審完：{waiting}"),
+        (not refused, "沒有還沒處理的退步" if not refused else f"退步或違反紅線，不能驗收：{refused}"),
+    ]
+    lines = [("✓ " if ok else "✗ ") + text for ok, text in conditions]
+    lines += [pending_line(item) for item in items]
+    return all(ok for ok, _ in conditions), lines
+
+
+def record_review(history, number, category, basis, by):
+    """Write one review into the report; returns why it was refused, or None."""
+    items = [item for entry in history for item in entry.get("pending", [])]
+    item = next((i for i in items if i["id"] == number), None)
+    if item is None:
+        return f"沒有編號 {number} 的待審項目"
+    if category not in CATEGORIES:
+        return "類別要是其中之一：" + "、".join(f"{k}({v[0]})" for k, v in CATEGORIES.items())
+    if item["tier"] == MUST_PASS and category == LUCK:
+        return "必過斷言的失敗不能歸成隨機；結果真的受運氣影響時，把那條斷言改列必審(DEV_RULES §4)"
+    if not basis.strip():
+        return "要寫依據"
+    item.update(verdict=category, basis=basis.strip(), by=by)
+    return None
+
+
+def number_pending(history):
+    """Give the items of every entry one running number, so a review names one item across reruns."""
+    for number, item in enumerate((i for entry in history for i in entry.get("pending", [])), 1):
+        item["id"] = number
+
+
+def save(history, latest):
+    report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
+    latest.write_text(report)
+    directory = Path(history[-1]["runs"][0]["log"]).parent if history[-1]["runs"] else None
+    if directory and directory.is_dir():
+        (directory / "report.json").write_text(report)
+    return report
+
+
+def reviewer():
+    name = subprocess.run(["git", "config", "user.name"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return name or "unknown"
 
 
 def listed(known):
@@ -261,26 +393,39 @@ def verdict_line(name, v):
     return line + (f"；重跑{listed(v['retry_known'])}：{v['retry']}" if "retry" in v else "")
 
 
-def settle_timeouts(runs):
-    """One line per cleanup whose task or reflex would not stop, with the run's log; reports from before the field have none."""
-    return [f"{line}({r['log']})" for r in runs for line in r.get("settle_timeouts", [])]
-
-
 LABELS = {"failed": "重跑仍失敗", "new_flaky": "重跑通過，偶發失敗表未收錄這個訊息",
           "known_flaky": "重跑通過，已知的偶發"}
+# Exit codes: nothing failed; a must-pass failure, an offline failure or an unfinished run; only reviews are waiting.
+PASSED, FAILED, TO_REVIEW = 0, 1, 2
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["changed", "full", "failed", "cases"], nargs="?", default="changed")
-    parser.add_argument("names", nargs="?", help="cases 模式的題庫或情境名稱，以逗號分隔")
+    parser.add_argument("mode", choices=["changed", "full", "failed", "cases", "review", "accept"], nargs="?", default="changed")
+    parser.add_argument("names", nargs="*", help="cases：題庫或情境名稱，以逗號分隔；review：<編號> <類別> <依據>，不給就列出待審清單")
     parser.add_argument("--base", default="HEAD")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--clients", type=int, default=1, help="同時開幾個遊戲客戶端分攤加速的情境(預設 1)")
+    parser.add_argument("--by", help="review：審查的人(預設 git 的 user.name)")
     args = parser.parse_args()
     latest = OUT / "latest.json"
     history = []
     cases = None
+    if args.mode in ("review", "accept"):
+        if not latest.exists():
+            parser.error("找不到上次驗證報告")
+        history = json.loads(latest.read_text())
+        if args.mode == "review" and args.names:
+            if len(args.names) < 3 or not args.names[0].isdigit():
+                parser.error("用法：bin/verify review <編號> <類別> <依據>")
+            refused = record_review(history, int(args.names[0]), args.names[1], " ".join(args.names[2:]), args.by or reviewer())
+            if refused:
+                parser.error(refused)
+            save(history, latest)
+        accepted, lines = judge(history)
+        print("\n".join(lines))
+        print("總驗收：" + ("可以驗收" if accepted else "還不能驗收"))
+        return PASSED if accepted or args.mode == "review" else FAILED
     if args.mode == "changed":
         cases, reasons = select(changed(args.base), Tree(args.base))
         print("\n".join(reasons), flush=True)
@@ -295,42 +440,51 @@ def main():
             else sorted({n for r in last["runs"] for n in r["failed"]})
         if not cases:
             print("沒有失敗情境")
-            return 0
+            return PASSED
     elif args.mode == "cases":
-        if not args.names:
-            parser.error("請指定情境")
-        cases = args.names.split(",")
+        if len(args.names) != 1:
+            parser.error("請指定情境(以逗號分隔，不留空白)")
+        cases = args.names[0].split(",")
     if args.names and args.mode != "cases":
-        parser.error("只有 cases 模式能指定情境")
+        parser.error("只有 cases 與 review 模式能接參數")
     print("驗證範圍", cases if cases is not None else "完整回歸", flush=True)
     if args.dry_run:
-        return 0
+        return PASSED
     started = time.monotonic()
-    if args.mode != "failed":
-        subprocess.run(["./gradlew", *CHECKS], cwd=ROOT, check=True)
+    if args.mode != "failed" and subprocess.run(["./gradlew", *CHECKS], cwd=ROOT).returncode:
+        print("離線必過沒有全過，沒有開遊戲")
+        return FAILED
     if cases == []:
-        return 0
+        return PASSED
     directory = OUT / str(time.time_ns())
     runs = rounds(cases, directory, max(1, args.clients))
     stuck = any(r["errors"] or r["exit"] and not r["failed"] for r in runs)
     failed = sorted({n for r in runs for n in r["failed"]})
     retry = rounds(failed, directory / "retry") if failed and not stuck else []
-    found = verdicts(runs, retry, known_flaky())
-    if found:
+    known = known_flaky()
+    found = verdicts(runs, retry, known)
+    items = pending(runs, retry, found, known)
+    if items:
         table = FLAKY_TABLE.read_text(encoding="utf-8")
-        FLAKY_TABLE.write_text(stamp_last_failed(table, failure_messages(found), time.strftime("%Y-%m-%d")), encoding="utf-8")
-    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), runs=runs, retry=retry, verdicts=found))
-    report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
-    (directory / "report.json").write_text(report)
-    latest.write_text(report)
-    print(report)
+        FLAKY_TABLE.write_text(stamp_last_failed(table, failure_messages(found, items), time.strftime("%Y-%m-%d")), encoding="utf-8")
+    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), offline=None if args.mode == "failed" else True,
+                        runs=runs, retry=retry, verdicts=found, pending=items))
+    number_pending(history)
+    print(save(history, latest))
     for name, v in found.items():
         print(verdict_line(name, v))
-    for line in settle_timeouts(runs + retry):
-        print(f"收拾時停不下來，已淘汰世界(不判失敗，行動紀錄已保留)：{line}")
     if stuck:
         print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
-    return int(stuck or any(v["kind"] != "known_flaky" for v in found.values()))
+    accepted, lines = judge(history)
+    print("\n".join(lines))
+    if stuck or any(v["kind"] == "failed" for v in found.values()):
+        print("結論：實機必過沒有全過")
+        return FAILED
+    if not accepted:
+        print("結論：有待審項目。逐項看過證據後用 bin/verify review <編號> <類別> <依據> 登記，再用 bin/verify accept 看總驗收")
+        return TO_REVIEW
+    print("結論：沒有失敗")
+    return PASSED
 
 
 if __name__ == "__main__":

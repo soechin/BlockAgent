@@ -347,8 +347,92 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(({}, [], 1), (record["failed"], record["errors"], record["passed"]))
         self.assertEqual(["a task=goto task_id=7 reflex=none waited_ticks=100"], record["settle_timeouts"])
         self.assertEqual([(None, out, "200")], kept)
-        lines = verify["settle_timeouts"]([record, dict(log="old.log", failed={})])
-        self.assertEqual([f"a task=goto task_id=7 reflex=none waited_ticks=100({out / '200.log'})"], lines)
+        with tempfile.TemporaryDirectory() as tmp:
+            items = verify["pending"]([dict(record, log=str(Path(tmp) / "gone.log")), dict(log="old.log", failed={})], [], {}, {})
+        self.assertEqual([("必審", "a", "收拾時任務與反射 5 秒內停下", "a task=goto task_id=7 reflex=none waited_ticks=100")],
+                         [(i["tier"], i["case"], i["assertion"], i["message"]) for i in items])
+
+    def game(self, tmp, *lines):
+        """One run's record with a real log, as `run` leaves it."""
+        log = Path(tmp) / "200.log"
+        log.write_text("".join("[STDOUT]: " + line + "\n" for line in lines))
+        (Path(tmp) / "actions-200").mkdir(exist_ok=True)
+        result = verify["Results"](log)
+        return dict(log=str(log), rate=200, exit=int(bool(result.failed)), failed=dict(result.failed), errors=[],
+                    settle_timeouts=result.settle_timeouts, reviews=dict(result.reviews))
+
+    def reviewed(self, first, retry=(), known=None):
+        found = verify["verdicts"](first, list(retry), known or {})
+        entry = dict(cases=["a"], offline=True, runs=first, retry=list(retry), verdicts=found,
+                     pending=verify["pending"](first, list(retry), found, known or {}))
+        return [entry]
+
+    def test_a_must_review_failure_waits_for_review_without_failing_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = [self.game(tmp, "[plan] 1 ring", "[case] ring", "[review] ring fail 60 秒內清場 :: 剩 skeleton=3",
+                               "[review] ring ok 結束時身邊沒有怪", "[pass] ring", "[time] ring", "[complete] failures=0")]
+            history = self.reviewed(first, known={"ring": ["60 秒內清場"]})
+            item, = history[0]["pending"]
+            self.assertEqual(("必審", "ring", "60 秒內清場", "剩 skeleton=3", True),
+                             (item["tier"], item["case"], item["assertion"], item["message"], item["known"]))
+            self.assertEqual([f"{Path(tmp) / '200.log'}:3", str(Path(tmp) / "actions-200")], item["evidence"])
+            self.assertEqual({}, history[0]["verdicts"], "必審不成立不算情境失敗，也不重跑")
+            accepted, lines = verify["judge"](history)
+            self.assertFalse(accepted, "表裡有同訊息也要審")
+            self.assertEqual(["✓ 離線必過全過", "✓ 實機必過全過", "✗ 還沒審完：[1]", "✓ 沒有還沒處理的退步"], lines[:4])
+            self.assertTrue(lines[4].endswith("｜待審"), lines[4])
+            self.assertEqual({"ring": ["60 秒內清場 剩 skeleton=3"]}, verify["failure_messages"]({}, history[0]["pending"]))
+
+    def test_a_must_pass_failure_that_passed_on_retry_still_waits_for_review_and_is_never_luck(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as again:
+            first = [self.game(tmp, "[plan] 1 a", "[case] a", "[FAIL] a：java.lang.AssertionError: 不應該死", "[time] a", "[complete] failures=1")]
+            retry = [self.game(again, "[plan] 1 a", "[case] a", "[pass] a", "[time] a", "[complete] failures=0")]
+            history = self.reviewed(first, retry)
+            item, = history[0]["pending"]
+            self.assertEqual(("必過", "通過", False), (item["tier"], item["retry"], item["known"]))
+            self.assertFalse(verify["judge"](history)[0])
+            record = verify["record_review"]
+            self.assertIn("不能歸成隨機", record(history, 1, "隨機", "運氣不好", "me"))
+            self.assertIn("類別要是其中之一", record(history, 1, "沒事", "x", "me"))
+            self.assertEqual("要寫依據", record(history, 1, "環境", " ", "me"))
+            self.assertEqual("沒有編號 2 的待審項目", record(history, 2, "環境", "x", "me"))
+            self.assertIsNone(record(history, 1, "環境", "加速下才失敗，原速 3 次都過", "me"))
+            accepted, lines = verify["judge"](history)
+            self.assertTrue(accepted, lines)
+            self.assertIn("已審：測試環境或測試設計的問題；加速下才失敗，原速 3 次都過(me)", lines[4])
+
+    def test_acceptance_refuses_a_regression_an_unknown_cause_and_a_failure_that_repeats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lines = ("[plan] 1 a", "[case] a", "[review] a fail 開到終點 :: stopped=lava", "[pass] a", "[time] a", "[complete] failures=0")
+            for category, accepted in (("隨機", True), ("已知", True), ("缺陷", True), ("退步", False), ("紅線", False), ("不明", False)):
+                history = self.reviewed([self.game(tmp, *lines)])
+                self.assertIsNone(verify["record_review"](history, 1, category, "看過動作紀錄", "me"))
+                self.assertEqual(accepted, verify["judge"](history)[0], category)
+            failing = ("[plan] 1 a", "[case] a", "[FAIL] a：boom", "[time] a", "[complete] failures=1")
+            history = self.reviewed([self.game(tmp, *failing)], [self.game(tmp, *failing)])
+            self.assertEqual("仍失敗", history[0]["pending"][0]["retry"])
+            self.assertIsNone(verify["record_review"](history, 1, "環境", "x", "me"))
+            accepted, shown = verify["judge"](history)
+            self.assertFalse(accepted, "審過也不行：必過要真的通過")
+            self.assertEqual("✗ 實機必過：重跑仍失敗 a", shown[1])
+            history[0]["offline"] = None
+            self.assertEqual("✗ 離線必過：這份報告沒有跑過非遊戲檢查", verify["judge"](history)[1][0])
+
+    def test_reruns_of_failures_keep_the_earlier_items_under_one_numbering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            failing = ("[plan] 1 a", "[case] a", "[FAIL] a：boom", "[time] a", "[complete] failures=1")
+            history = self.reviewed([self.game(tmp, *failing)], [self.game(tmp, *failing)])
+            later = self.reviewed([self.game(tmp, "[plan] 1 a", "[case] a", "[review] a fail 清場 :: 剩 1", "[pass] a", "[time] a",
+                                             "[complete] failures=0")])
+            later[0]["offline"] = None
+            history += later
+            verify["number_pending"](history)
+            self.assertEqual([1, 2], [i["id"] for entry in history for i in entry["pending"]])
+            accepted, shown = verify["judge"](history)
+            self.assertEqual(["✓ 離線必過全過", "✓ 實機必過全過", "✗ 還沒審完：[1, 2]"], shown[:3], "先前那次的離線結果與失敗仍算數")
+            for number in (1, 2):
+                self.assertIsNone(verify["record_review"](history, number, "已知", "同偶發失敗表那一列", "me"))
+            self.assertTrue(verify["judge"](history)[0])
 
     def test_staged_untracked_and_deleted(self):
         with patch("subprocess.check_output", side_effect=[b"deleted\0staged\0", b"new\0"]):
