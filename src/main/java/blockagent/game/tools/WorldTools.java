@@ -194,14 +194,43 @@ final class WorldTools {
 					BlockPos at = from != null ? from : mc.player.blockPosition();
 					// 給了高度時也算上下差：目的地在正下方十幾格也還要開
 					int distance = Math.max(Math.max(Math.abs(x - at.getX()), Math.abs(z - at.getZ())), y == null ? 0 : Math.abs(y - at.getY()));
-					if (distance < 2) {
-						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("distance", distance), "the destination is right here",
-							"give a destination at least 2 blocks away");
-					}
+					ToolResult bad = makePathEnds(mc.level, at, x, y, z, distance);
+					if (bad != null) return bad;
 					Kv pre = Kv.of().put("direction", Fmt.compass(net.minecraft.world.phys.Vec3.atCenterOf(at), new net.minecraft.world.phys.Vec3(x + 0.5, at.getY() + 0.5, z + 0.5))).put("distance", distance);
 					return a.tasks.start(new MakePathTask(a.kit, from, x, y, z, distance), replace, pre.toString());
 				});
 			});
+	}
+
+	/**
+	 * 一條路最遠開多長(水平或上下取大的，單位：格)。設計取捨：每次排路都把整條直線({@code RoadLine})重畫一次，一欄記一組座標，再從頭找人站在哪一欄；
+	 * 1 萬格是 80 KB、一次掃過不到 1 ms，光走完就要約 40 分鐘(原版走路每秒約 4.3 格)，已經比一次開路的時間長得多；更遠的路分段給目標。
+	 */
+	static final int MAX_ROAD_DISTANCE = 10_000;
+
+	/**
+	 * make_path 的起點與目標合不合理：起點或目標在世界之外(原版 {@code Level.isInWorldBounds}：建築高度之內、水平 ±30,000,000 格)、
+	 * 就在腳邊、或比 {@link #MAX_ROAD_DISTANCE} 遠，回錯誤；合理回 null。沒給高度時目標的高度照起點算。
+	 */
+	static ToolResult makePathEnds(Level level, BlockPos at, int x, Integer y, int z, int distance) {
+		if (!level.isInWorldBounds(at)) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("from", Fmt.pos(at)), "the start is outside the world",
+				"give a start inside the world");
+		}
+		if (!level.isInWorldBounds(new BlockPos(x, y == null ? at.getY() : y, z))) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("x", x).put("z", z), "the destination is outside the world",
+				"give a destination inside the world");
+		}
+		if (distance < 2) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("distance", distance), "the destination is right here",
+				"give a destination at least 2 blocks away");
+		}
+		if (distance > MAX_ROAD_DISTANCE) {
+			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("distance", distance).put("max", MAX_ROAD_DISTANCE),
+				"the destination is " + distance + " blocks away; one road is at most " + MAX_ROAD_DISTANCE,
+				"make the road in parts: aim at a point on the way at most " + MAX_ROAD_DISTANCE + " blocks away, then call again from there");
+		}
+		return null;
 	}
 
 	private static ToolDef digTunnelTool(ToolHost a) {
