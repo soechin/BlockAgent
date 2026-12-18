@@ -340,9 +340,9 @@ class HazardsTest {
 		assertEquals(10, Hazards.pathCost(true, false));
 		assertEquals(10, Hazards.pathCost(false, true));
 		assertEquals(1, Hazards.pathCost(false, false));
-		// Baritone 沒擋的：凋零玫瑰、點著的營火相鄰 1 格(含斜角、頭那層)，仙人掌前後左右；甜莓叢 Baritone 本來就不穿過，熄滅的營火不傷人
+		// Baritone 沒擋的：凋零玫瑰、點著的營火相鄰 1 格(含斜角、頭那層)，腳下那層的岩漿塊相鄰 1 格，仙人掌前後左右；甜莓叢 Baritone 本來就不穿過，熄滅的營火不傷人
 		java.util.Map<String, String> ids = java.util.Map.of("0,0,0", "wither_rose", "10,1,10", "soul_campfire", "20,0,20", "cactus",
-			"30,0,30", "sweet_berry_bush", "40,0,40", "campfire_unlit");
+			"30,0,30", "sweet_berry_bush", "40,0,40", "campfire_unlit", "50,-1,50", "magma_block");
 		Hazards.Blocks b = (x, y, z) -> ids.getOrDefault(x + "," + y + "," + z, "air");
 		assertTrue(Hazards.pathContact(b, 0, 0, 0));
 		assertTrue(Hazards.pathContact(b, 1, 0, 1), "斜角");
@@ -352,6 +352,10 @@ class HazardsTest {
 		assertFalse(Hazards.pathContact(b, 21, 0, 21), "仙人掌斜角");
 		assertFalse(Hazards.pathContact(b, 30, 0, 30));
 		assertFalse(Hazards.pathContact(b, 40, 0, 40));
+		// 腳下那層的岩漿塊和岩漿、火一樣算到相鄰 1 格(斜走擦過它的角會被當成腳下的方塊)
+		assertTrue(Hazards.pathContact(b, 51, 0, 51), "腳下那層斜角的岩漿塊");
+		assertFalse(Hazards.pathContact(b, 52, 0, 50), "隔一格");
+		assertFalse(Hazards.pathContact(b, 50, 1, 50), "高一層就不是腳下");
 	}
 
 	// ---- R49：摔落保護、飄浮後摔落、擊退危險、爆炸露出比例 ----

@@ -266,11 +266,17 @@ public final class Hazards {
 	public static final Set<String> PATH_UNGUARDED = Set.of("wither_rose", "campfire", "soul_campfire");
 
 	/**
-	 * 尋路成本用：腳在 (x,y,z) 時，腳或頭那層的周圍 8 格(含自己、斜角)有 {@link #PATH_UNGUARDED}，或前後左右有仙人掌。
-	 * 只算那一格不夠：繞過一排凋零玫瑰的排尾時切角，腳在旁邊那格、身體(寬 0.6)擦進玫瑰那格就被凋零(遊戲測試 contact_path)，
-	 * 跟岩漿、火一樣要算到相鄰 1 格。仙人掌照 {@link #contactTouches}：貼著相鄰 4 格走也需提高避讓成本。
+	 * 尋路成本用：腳在 (x,y,z) 時，腳或頭那層的周圍 8 格(含自己、斜角)有 {@link #PATH_UNGUARDED}，腳下那層的周圍 8 格有
+	 * {@link #HURT_ON}(岩漿塊)，或前後左右有仙人掌。只算那一格不夠：繞過一排凋零玫瑰的排尾時切角，腳在旁邊那格、
+	 * 身體(寬 0.6)擦進玫瑰那格就被凋零(遊戲測試 contact_path)；斜走擦過岩漿塊的角，原版把它當成腳下的方塊而扣血
+	 * (地獄開路的遊戲測試)。跟岩漿、火一樣要算到相鄰 1 格。仙人掌照 {@link #contactTouches}：貼著相鄰 4 格走也需提高避讓成本。
 	 */
 	public static boolean pathContact(Blocks b, int x, int y, int z) {
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				if (HURT_ON.contains(b.id(x + dx, y - 1, z + dz))) return true;
+			}
+		}
 		for (int dy = 0; dy <= 1; dy++) {
 			for (int dx = -1; dx <= 1; dx++) {
 				for (int dz = -1; dz <= 1; dz++) {
@@ -548,7 +554,8 @@ public final class Hazards {
 	 * 走到一格落腳格的成本倍數。
 	 *
 	 * @param burning  這格碰到岩漿或火({@link #burnTouches})：×10。地獄到處是岩漿，完全禁止會讓很多路走不通
-	 * @param contact  碰到需對相鄰格提高避讓成本的傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌旁)：跟岩漿、火一樣 ×10
+	 * @param contact  碰到需對相鄰格提高避讓成本的傷人方塊({@link #pathContact}：凋零玫瑰、點著的營火、腳下那層的岩漿塊相鄰 1 格，仙人掌旁)：
+	 *                 跟岩漿、火一樣 ×10
 	 */
 	public static double pathCost(boolean burning, boolean contact) {
 		return burning || contact ? BURN_COST : 1;

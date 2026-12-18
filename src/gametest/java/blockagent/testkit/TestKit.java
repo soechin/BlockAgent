@@ -330,6 +330,7 @@ public final class TestKit {
 	/**
 	 * -PtestCase 點名的情境；沒給是 null。{@code @nav} 代表整份導航驗收題庫({@link NavAcceptance})，
 	 * {@code @build}、{@code @mine}、{@code @herd}、{@code @livestock} 代表大型任務的驗收題庫({@link TaskAcceptance})。
+	 * 情境名稱後面接 {@code @…} 是給那個情境自己讀的選項(例：{@code nether_fortress_roads@1} 只開第 1 條路)，比對時只看 {@code @} 前面。
 	 */
 	static Set<String> wantedCases() {
 		String only = System.getProperty("blockagent.test.case");
@@ -338,7 +339,7 @@ public final class TestKit {
 		for (String name : only.split(",")) {
 			if (NavAcceptance.GROUP.equals(name)) wanted.addAll(NavAcceptance.CASES);
 			else if (TaskAcceptance.GROUPS.containsKey(name)) wanted.addAll(TaskAcceptance.GROUPS.get(name));
-			else wanted.add(name);
+			else wanted.add(name.indexOf('@') > 0 ? name.substring(0, name.indexOf('@')) : name);
 		}
 		wanted.removeIf(name -> !inShard(name));
 		return wanted;

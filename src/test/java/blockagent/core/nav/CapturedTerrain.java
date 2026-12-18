@@ -8,12 +8,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 /**
  * 遊戲裡擷取下來的一塊地形(遊戲端的 {@code TerrainCapture} 寫的 {@code terrain.bin.gz}、{@code palette.json}、{@code palette-flags.json})，
- * 給離線重跑搜尋用；範圍外當成沒載入。挖放的改動記在 {@link #edits}，每趟重跑前清掉。
+ * 給離線重跑搜尋用；範圍外當成沒載入。挖放的改動記在 {@link #edits}，每趟重跑前清掉；不准挖的格子記在 {@link #kept}(遊戲裡任務標的保護)。
  */
 final class CapturedTerrain implements NavGrid {
 	final int minX, minY, minZ, sizeX, sizeY, sizeZ, worldMinY, worldMaxY;
@@ -22,6 +24,7 @@ final class CapturedTerrain implements NavGrid {
 	final boolean[] plate, stopAllowed;
 	final PathRules rules;
 	final Map<Long, Cell> edits = new HashMap<>();
+	final Set<Long> kept = new HashSet<>();
 
 	CapturedTerrain(String dir) throws IOException {
 		try (DataInputStream in = new DataInputStream(new GZIPInputStream(open(dir + "terrain.bin.gz")))) {
@@ -66,6 +69,7 @@ final class CapturedTerrain implements NavGrid {
 
 	@Override
 	public boolean canBreak(int x, int y, int z) {
+		if (kept.contains(Goal.key(x, y, z))) return false;
 		int id = id(x, y, z);
 		return id >= 0 && palette[id].canBreak();
 	}

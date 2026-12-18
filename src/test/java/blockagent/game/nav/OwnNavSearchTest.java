@@ -50,6 +50,22 @@ class OwnNavSearchTest {
 			List.of(), Map.of(), List.of(), false);
 	}
 
+	/**
+	 * 人記著站在地上，腳下與碰撞箱底下卻都沒有站得住的格子，正下方那格站得住(堡壘驗收第 2 條走下台階時：搜尋從底下是
+	 * 空氣的那一格起算，那一格展不出任何一步，只展開起點就說無路，開路停在半路回報走不通)：從正下方那格起算，照常走到。
+	 */
+	@Test
+	void aStartWithNothingUnderfootIsTakenFromTheCellBelow() {
+		try (NavRig r = new NavRig()) {
+			r.fc.floor(-2, -8, 14, 8, 63, Blocks.STONE);
+			r.fc.standAt(0.5, 65.5, 0.5);
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(10, 64, 0));
+			for (int i = 0; i < 200 && r.nav.state().active(); i++) r.stepOneTick();
+			assertEquals(NavOutcome.Reason.ARRIVED, walk.outcome().reason(), walk.outcome().toString());
+		}
+	}
+
 	@Test
 	void breathCloudBeyondLookaheadIsAvoidedOnceThePlayerGetsNear() {
 		try (NavRig r = new NavRig()) {

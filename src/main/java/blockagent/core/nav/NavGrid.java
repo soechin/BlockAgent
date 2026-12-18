@@ -22,11 +22,6 @@ public interface NavGrid {
 		return NavCosts.BREAK_PENALTY_TICKS;
 	}
 
-	/** (x, y, z) 是自己走路時墊腳放、帳本還記著的臨時方塊(開路經過時要改成正式路面，見 {@link ActionRules#narrowOwnScaffold})。 */
-	default boolean ownScaffold(int x, int y, int z) {
-		return false;
-	}
-
 	/** 此格的危險成本倍數(預設 1.0；貼近火/岩漿為 10.0、怪的警戒圈為 4.0、逃出龍息雲內為 10.0)。 */
 	default double dangerMultiplier(int x, int y, int z) {
 		return 1.0;

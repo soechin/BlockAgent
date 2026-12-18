@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 import blockagent.core.Event;
+import blockagent.core.nav.NavCosts;
 import blockagent.fake.FakeClient;
 import blockagent.game.nav.NavTrace;
 import blockagent.game.nav.OwnNav;
@@ -201,7 +202,10 @@ class MakePathTaskFlowTest {
 		s.assertWalkable();
 	}
 
-	/** 橫過整片場地、底下是虛空的 4 格寬深谷：沒有別的走法，搭橋過去。 */
+	/**
+	 * 橫過整片場地、底下是虛空的 4 格寬深谷：沒有別的走法，鋪橋過去。一腳踩空就掉進虛空，橋鋪成 3 格寬；
+	 * 站在已經鋪好的路上把前面那一排放好再走過去，不蹲到邊上探出去放(實玩第 3 條路就是蹲到橋邊時掉下去的)。
+	 */
 	@Test
 	void aRealGapIsBridged() {
 		Site s = new Site(30);
@@ -210,9 +214,12 @@ class MakePathTaskFlowTest {
 		Event done = s.run(20, null, 0, 20 * 60 * 10);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().contains("arrived=true"), done.text());
-		for (int x = 10; x <= 13; x++) assertEquals(64, s.at(x).getY(), "橋和兩岸一樣高：" + s.at(x));
-		assertFalse(done.text().contains("placed=0"), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("hp=20/20"), done.text());
+		for (int x = 10; x <= 13; x++) {
+			BlockPos b = s.at(x);
+			assertEquals(64, b.getY(), "橋和兩岸一樣高：" + b);
+			for (int dz = -1; dz <= 1; dz++) assertFalse(s.at(b.below().offset(0, 0, dz)).isAir(), "橋 3 格寬：" + b.below().offset(0, 0, dz));
+		}
 		s.assertWalkable();
 		s.assertRoadBlocksAreFormal(10, 13);
 	}
@@ -373,7 +380,10 @@ class MakePathTaskFlowTest {
 		assertTrue(done.text().contains("arrived=true") && done.text().contains("pos=0,60,0") && done.text().contains("blocks_left=0"), done.text());
 	}
 
-	/** 目的地(連高度)在岩漿湖裡：從岸上鋪到湖內第三格，最後一步的兩側也要放完才算到(3 步各 3 格，共 9 格)。 */
+	/**
+	 * 目的地(連高度)在岩漿湖裡：從岸上鋪到湖內第三格，最後一步的兩側也要放完才算到(湖內 3 格各 3 格寬，
+	 * 加上目的地的落腳處：前方那一排 3 格，共 12 格)。
+	 */
 	@Test
 	void aDestinationOnLavaFinishesTheLastStepBeforeArriving() {
 		Site s = new Site(44);
@@ -383,13 +393,13 @@ class MakePathTaskFlowTest {
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
-		for (int x = 4; x <= 6; x++) {
+		for (int x = 4; x <= 7; x++) {
 			for (int z = -1; z <= 1; z++) {
 				BlockPos floor = new BlockPos(x, 63, z);
-				assertTrue(s.at(floor).getFluidState().isEmpty(), "最後一步也鋪成 3 格寬：" + floor + " " + done.text());
+				assertTrue(s.at(floor).getFluidState().isEmpty(), "最後一步也鋪成 3 格寬，目的地周圍八格也補好：" + floor + " " + done.text());
 			}
 		}
-		assertTrue(done.text().contains("placed=9"), done.text());
+		assertTrue(done.text().contains("placed=12"), done.text());
 	}
 
 	@Test
@@ -420,11 +430,12 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
-	 * 帶的填料不夠鋪過岩漿湖：路線照有料的情況選(仍然直直鋪過去，不因缺料改道)，停在岸上、回報這一段還缺幾個，
-	 * 一個方塊都沒放進岩漿；補足填料再呼叫一次，接著從岸上鋪到對岸。
+	 * 帶的填料不夠鋪過岩漿湖：路線照有料的情況選(仍然直直鋪過去，不因缺料改道)，缺料只算看得到的這一段，
+	 * 用完就停在已經鋪好的 3 格寬路上(腳下與兩側都是實心，不是鋪到一半的一格寬)，回報這一段還缺幾個；
+	 * 補足填料再呼叫一次，接著鋪到對岸。
 	 */
 	@Test
-	void tooFewFillBlocksStopOnTheShoreAndACallAfterRestockingPavesAcross() {
+	void tooFewFillBlocksStopOnTheRoadMadeSoFarAndACallAfterRestockingPavesAcross() {
 		Site s = new Site(44);
 		s.c.give(1, ItemStack.EMPTY);
 		s.c.give(2, Items.COBBLESTONE, 40);
@@ -433,24 +444,121 @@ class MakePathTaskFlowTest {
 		Event short_ = s.run(40, null, 0, 20 * 60 * 20);
 
 		assertEquals("task_failed", short_.type(), short_.text());
-		assertTrue(short_.text().contains("MISSING_MATERIALS") && short_.text().contains("missing=fill_blocks:")
-			&& short_.text().contains("have=40"), short_.text());
-		assertTrue(s.task.route().getLast().getX() < 4, "停在岸上：" + s.task.route());
-		for (BlockPos p : BlockPos.betweenClosed(4, 63, -14, 36, 63, 14)) {
-			assertTrue(s.at(p.immutable()).getFluidState().isSource(), "沒有放進岩漿：" + p);
+		assertTrue(short_.text().contains("MISSING_MATERIALS") && short_.text().contains("missing=fill_blocks:"), short_.text());
+		BlockPos stop = s.task.route().getLast();
+		assertTrue(stop.getX() < 36, "還沒過湖：" + s.task.route());
+		for (int dz = -1; dz <= 1; dz++) {
+			BlockPos under = stop.below().offset(0, 0, dz);
+			assertTrue(s.at(under).getFluidState().isEmpty() && !s.at(under).isAir(), "停在 3 格寬的路上：" + under + " " + s.at(under));
 		}
 
+		List<BlockPos> walked = new java.util.ArrayList<>(s.task.route());
 		s.c.give(3, Items.NETHERRACK, 64);
 		s.c.give(4, Items.NETHERRACK, 64);
 		Event done = s.run(40, null, 0, 20 * 60 * 20);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
+		walked.addAll(s.task.route());
 		for (int x = 4; x <= 36; x++) {
-			BlockPos floor = s.at(x).below();
+			int column = x;
+			BlockPos floor = walked.stream().filter(p -> p.getX() == column).findFirst().orElseThrow().below();
 			for (int dz = -1; dz <= 1; dz++) assertTrue(s.at(floor.offset(0, 0, dz)).getFluidState().isEmpty(), "鋪成 3 格寬：" + floor);
 		}
 		s.assertWalkable();
+	}
+
+	/**
+	 * 從 12 格高的高台開到深坑對岸的低地(堡壘驗收第 1 條結尾)：路在半空 3 格寬，往下開台階要挖開兩側補上的方塊。
+	 * 走在 3 格寬的路上腳下那格會跨到兩側，那兩格不當成走過的路面保護起來，台階照樣開得下去，不在橋上來回繞。
+	 */
+	@Test
+	void aHighRoadStepsDownToLowGroundAcrossAPitWithoutWandering() {
+		Site s = new Site(44);
+		s.c.give(3, Items.NETHERRACK, 64);
+		s.c.give(4, Items.NETHERRACK, 64);
+		s.c.give(5, Items.NETHERRACK, 64);
+		s.box(-3, 64, -4, 1, 75, 4, Blocks.STONE);
+		s.box(2, 40, -14, 36, 63, 14, Blocks.AIR);
+		s.c.standAt(0.5, 76, 0.5);
+
+		Event done = s.run(42, 64, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text() + " route=" + s.task.route());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertTrue(s.task.route().size() <= 42 + 12, "沒有在橋上來回繞：" + s.task.route().size() + " " + s.task.route());
+		s.assertWalkable();
+	}
+
+	/**
+	 * 從岩壁裡的小洞往下開一階，下一階的落腳格是岩石、底下是空的：一步要挖兩格再補路面的鋪路(往下一階)。
+	 * 挖完上面那一格之後，下面那一格要接著挖完，不能每個 tick 從頭挖起(遊戲測試：地獄開路在終點附近每一步都挖到逾時才重算)。
+	 * 頭頂除了下一階那一欄都是基岩，只能從這裡往下鋪；岩層底下是深谷，走到對岸。
+	 */
+	@Test
+	void aPavingStepThatDigsTwoBlocksFinishesBoth() {
+		Site s = new Site(20);
+		s.box(-3, 58, -14, 0, 65, 14, Blocks.STONE);
+		s.box(-3, 66, -14, 0, 67, 14, Blocks.AIR);
+		s.box(-3, 68, -14, 0, 80, 14, Blocks.BEDROCK);
+		s.box(1, 58, -14, 11, 64, 14, Blocks.AIR);
+		s.box(1, 65, -14, 11, 66, 14, Blocks.NETHERRACK);
+		s.box(1, 67, -14, 11, 80, 14, Blocks.BEDROCK);
+		s.box(1, 67, -14, 1, 67, 14, Blocks.AIR);
+		s.box(12, 58, -14, 20, 64, 14, Blocks.STONE);
+		s.c.standAt(-0.5, 66, 0.5);
+
+		Event done = s.run(15, 65, 0, 20 * 60 * 3);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertTrue(s.c.sent.stream().noneMatch(m -> m.contains("abort_break")), "挖到一半沒有放掉重挖：" + s.c.sent);
+	}
+
+	/**
+	 * 兩座 6 格高的平台中間隔著 5 格寬的缺口(遊戲情境 {@code make_path_platform_gap})：橋和兩岸一樣高、3 格寬。
+	 * 低一兩格走兩側落差仍超過 3 格，一樣要 3 格寬，還多上下台階；低三格才安全，要先挖三階下去再挖三階上來，不划算。
+	 */
+	@Test
+	void aDeepGapBetweenTwoPlatformsIsBridgedAtTheBanksHeight() {
+		Site s = gapBetweenPlatforms(6);
+
+		Event done = s.run(10, 70, 0, 20 * 60 * 5);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (BlockPos b : s.task.route()) assertEquals(70, b.getY(), "和兩岸一樣高：" + s.task.route());
+		for (int x = -2; x <= 2; x++) {
+			for (int dz = -1; dz <= 1; dz++) assertFalse(s.at(new BlockPos(x, 69, dz)).isAir(), "缺口 x=" + x + " z=" + dz + " 有橋面(3 格寬)");
+		}
+	}
+
+	/**
+	 * 現況(只記行為，以後改規則時看得到差別)：同樣的平台只有 4 格高時，在缺口裡低一格走、1 格寬。
+	 * 低一格時兩側落差剛好 3 格({@link NavCosts#DEFAULT_MAX_FALL})，不算危險、不補兩側，只放 5 格；和岸一樣高要補成 3 格寬放 15 格。
+	 * 上下台階只算一次(開路只把水平長度乘上趟數)，所以凹下去再上來比較便宜。
+	 */
+	@Test
+	void aShallowGapIsCrossedOneLowerAndOneWide() {
+		Site s = gapBetweenPlatforms(4);
+
+		Event done = s.run(10, 68, 0, 20 * 60 * 5);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("placed=5"), done.text());
+		for (int x = -2; x <= 2; x++) {
+			assertEquals(67, s.at(x).getY(), "缺口裡低一格：" + s.task.route());
+			for (int dz = -3; dz <= 3; dz++) assertEquals(dz != 0, s.at(new BlockPos(x, 66, dz)).isAir(), "缺口 x=" + x + " 只有中間那一格路面");
+		}
+	}
+
+	/** 東西兩座 {@code height} 格高的石頭平台(x -14..-3 與 3..14，z -3..3)，中間 5 格寬的缺口底下是場地的地面；人站在西邊平台上。 */
+	private static Site gapBetweenPlatforms(int height) {
+		Site s = new Site(14);
+		s.box(-14, 64, -3, -3, 63 + height, 3, Blocks.STONE);
+		s.box(3, 64, -3, 14, 63 + height, 3, Blocks.STONE);
+		s.c.standAt(-9.5, 64 + height, 0.5);
+		return s;
 	}
 
 	@Test

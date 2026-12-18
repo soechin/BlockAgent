@@ -3,6 +3,7 @@ package blockagent.core.nav;
 import blockagent.core.world.DoorwayPolicy;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -52,15 +53,31 @@ public final class ActionRules {
 							  int x, int y, int z, int scaffoldUsed, int availableScaffold,
 							  boolean allowNewPassage, boolean arrivedOnSolid, Set<MoveKind> drivers,
 							  Rejections rej, List<PathStep> out) {
+		expand(grid, rules, config, x, y, z, scaffoldUsed, availableScaffold, allowNewPassage, arrivedOnSolid, drivers, false, null, rej, out);
+	}
+
+	/**
+	 * 同上；開路時另外補路的兩頭的落腳處(見 {@link #withRoadSides})：{@code padHere} 時每一步連 (x, y, z) 這一格一起補(這條路的起點)，
+	 * {@code padGoal} 不是 null 時走到它的那一步連落腳那一格一起補(這條路的終點)。
+	 */
+	public static void expand(NavGrid grid, PathRules rules, SearchConfig config,
+							  int x, int y, int z, int scaffoldUsed, int availableScaffold,
+							  boolean allowNewPassage, boolean arrivedOnSolid, Set<MoveKind> drivers,
+							  boolean padHere, Goal padGoal, Rejections rej, List<PathStep> out) {
 		int first = out.size();
 		expandAll(grid, rules, config, x, y, z, scaffoldUsed, availableScaffold, allowNewPassage, arrivedOnSolid, drivers, rej, out);
-		// 開路：踩上自家一格寬的墊腳橋只能用 PAVE(補兩側)，其他動作(平走、斜走、上下台階)都不行
+		// 開路：每一步落腳那一格的四邊，掉下去會出事的一起補上(見 withRoadSides)
 		if (rules.builds()) {
 			for (int i = out.size() - 1; i >= first; i--) {
 				PathStep st = out.get(i);
-				if (st.kind() != MoveKind.PAVE && narrowOwnScaffold(grid, rules, st.toX(), st.toY() - 1, st.toZ())) {
-					out.remove(i);
+				List<int[]> pads = new ArrayList<>(2);
+				if (padHere) pads.add(new int[] {x, y, z});
+				if (padGoal != null && reaches(padGoal, grid.cell(st.toX(), st.toY(), st.toZ()), st.toX(), st.toY(), st.toZ())) {
+					pads.add(new int[] {st.toX(), st.toY(), st.toZ()});
 				}
+				PathStep wide = withRoadSides(grid, rules, st, pads, scaffoldUsed, availableScaffold, rej);
+				if (wide == null) out.remove(i);
+				else out.set(i, wide);
 			}
 		}
 	}
@@ -158,19 +175,27 @@ public final class ActionRules {
 					if (rules.breaks() && drivers.contains(MoveKind.DIG_DESCEND)) {
 						tryDigDescend(grid, rules, x, y, z, nx, y - 1, nz, flatTick, rej, out);
 					}
-					if (rules.places() && drivers.contains(MoveKind.BRIDGE)) {
+					// 開路站在鋪好的路上往前鋪，不必蹲著搭橋(鋪路涵蓋搭橋)
+					boolean paves = rules.builds() && rules.places() && drivers.contains(MoveKind.PAVE);
+					if (rules.places() && !paves && drivers.contains(MoveKind.BRIDGE)) {
 						tryBridge(grid, rules, x, y, z, nx, y, nz, scaffoldUsed, availableScaffold, rej, out);
 					}
-					if (rules.builds() && rules.places() && drivers.contains(MoveKind.PAVE)) {
-						tryPave(grid, rules, x, y, z, dx, dz, scaffoldUsed, availableScaffold, rej, out);
+					if (paves) {
+						tryPave(grid, rules, x, y, z, dx, 0, dz, scaffoldUsed, availableScaffold, rej, out);
+						tryPave(grid, rules, x, y, z, dx, -1, dz, scaffoldUsed, availableScaffold, rej, out);
 					}
 				}
 			}
 
-			// 4. 斜走(四角淨空 + 不擠縫)
+			// 4. 斜走(四角淨空 + 不擠縫)；開路還可以斜著鋪
 			if (standingSolid && drivers.contains(MoveKind.DIAGONAL)) {
 				for (int[] d : DIAGONALS) {
 					tryDiagonal(grid, rules, x, y, z, baseY, x + d[0], y, z + d[1], d[0], d[1], flatTick, rej, out);
+				}
+			}
+			if (allowNewPassage && standingSolid && rules.builds() && rules.places() && drivers.contains(MoveKind.PAVE)) {
+				for (int[] d : DIAGONALS) {
+					tryPave(grid, rules, x, y, z, d[0], 0, d[1], scaffoldUsed, availableScaffold, rej, out);
 				}
 			}
 
@@ -202,6 +227,16 @@ public final class ActionRules {
 		// 用搜尋時同一份驅動清單展開：有些動作要別種驅動也在才會出現(踏上懸空的梯子要有攀爬驅動)
 		expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
 			allowNew, false, config.enabledDrivers(), rej, candidates);
+		// 開路的兩頭多補的落腳處(見 withRoadSides)：搜尋時這一步可能連起點、終點的落腳處一起補，照同樣的補法再展開比對
+		if (rules.builds()) {
+			Goal here = new Goal.Block(step.toX(), step.toY(), step.toZ());
+			expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
+				allowNew, false, config.enabledDrivers(), true, null, rej, candidates);
+			expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
+				allowNew, false, config.enabledDrivers(), false, here, rej, candidates);
+			expand(grid, rules, config, step.fromX(), step.fromY(), step.fromZ(), 0, availableScaffold,
+				allowNew, false, config.enabledDrivers(), true, here, rej, candidates);
+		}
 		for (PathStep c : candidates) {
 			if (c.kind() == step.kind()
 				&& c.toX() == step.toX() && c.toY() == step.toY() && c.toZ() == step.toZ()
@@ -630,10 +665,10 @@ public final class ActionRules {
 				}
 			}
 		}
-		// 轉角下方不能是岩漿或碰了會受傷的方塊(岩漿塊)：斜走時碰撞箱掃過轉角，原版會把它當成腳下支撐的方塊
-		// (遊戲測試：地獄開路的終點附近斜走擦過岩漿塊的角，扣 0.4 點血)
+		// 轉角下方不能是岩漿：斜走時碰撞箱掃過轉角，原版會把它當成腳下支撐的方塊。開路時轉角的岩漿會先補成路面(見 withRoadSides)。
+		// 岩漿塊不在這裡擋：旁邊有岩漿塊的落腳格照危險倍數加價(Hazards.pathContact)，有別的路就不貼著走
 		Cell below = grid.cell(cx, cy - 1, cz);
-		if (below.isKnown() && (below.isLava() || below.isHarmful())) {
+		if (below.isKnown() && below.isLava() && !rules.builds()) {
 			rej.danger++;
 			return false;
 		}
@@ -1004,7 +1039,8 @@ public final class ActionRules {
 		}
 		// 缺口下方原本不能站，且必須可替換
 		if (gapFloor.solidSupport() || !gapFloor.replaceable() || gapFloor.isLava()) return;
-		if (opensOntoLava(grid, rules, gx, y - 1, gz)) return; // 開路時岩漿上方的路面由 PAVE 鋪成 3 格寬
+		// 開路時缺口旁邊掉下去會出事的，改用搭橋或鋪路一格一格補成 3 格寬
+		if (rules.builds() && besideDangerousEdge(grid, rules, gx, y - 1, gz)) return;
 		if (config.localShapingRequiresOpenSky() && !gapFloor.openSky()) return;
 		// 缺口上方通道暢通、對岸已是既有可站平地
 		if (!canEnterCell(grid, rules, gx, y, gz, rej) || !canEnterCell(grid, rules, gx, y + 1, gz, rej)) return;
@@ -1256,7 +1292,6 @@ public final class ActionRules {
 			return;
 		}
 		if (floor.solidSupport()) return; // 已有地板，不需搭橋
-		if (opensOntoLava(grid, rules, nx, ny - 1, nz)) return; // 開路時岩漿上方的路面由 PAVE 鋪成 3 格寬
 		if (!canEnterCell(grid, rules, nx, ny, nz, rej) || !canEnterCell(grid, rules, nx, ny + 1, nz, rej)) return;
 		if (!canPlaceScaffold(grid, nx, ny - 1, nz, scaffoldUsed, availableScaffold, rej)) return;
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
@@ -1269,112 +1304,279 @@ public final class ActionRules {
 	}
 
 	/**
-	 * 鋪路面({@link MoveKind#PAVE}，開路專用)：走到 (x+dx, y, z+dz)，它的落腳面是岩漿就放實心方塊，是站上去會受傷、
-	 * 挖得掉的方塊(岩漿塊)就先挖掉再放；身體那兩格擋路就照平挖一樣挖開。站上去之後，左右兩側同一層是岩漿的也填實，
-	 * 之後走這條路腳下兩側不貼著岩漿。材料不夠連兩側一起放時不鋪。
-	 * 價錢只算時間：潛行到邊緣走一格、挖的時間、每放一格 {@link NavCosts#placeTicks}。危險倍數照站上去之後還貼著的危險算：
-	 * 腳與頭那兩層周圍還有岩漿或火才乘(腳下那一層的岩漿這一步與下一步會填掉)。
+	 * 鋪路面({@link MoveKind#PAVE}，開路專用)：走到 (x+dx, y+dy, z+dz)，往東南西北或斜著走一格，往東南西北時也可以往下一階
+	 * ({@code dy} = -1：空中的路沒有地可以走下去，只能一階一階鋪下去)。落腳面是岩漿就放實心方塊；是站上去會受傷、挖得掉的方塊(岩漿塊)
+	 * 就先挖掉再放；落腳面是空的也放(站在路上把前面那格放好再走過去，不像搭橋要蹲到邊上)。往東南西北鋪時身體經過的格子擋路就照平挖一樣挖開；
+	 * 斜著鋪不挖，身體經過的格子都要是空的。落腳那一格四邊掉下去會出事的格子由 {@link #withRoadSides} 補上，放的先後也在那裡排好：
+	 * 人站在起點，把前面一整排放好再走上去(往下鋪時先貼著腳下那一格的底面在它下面放一格，下一階的路面才有地方貼)。
+	 * 價錢只算時間：走一格、挖的時間、每放一格 {@link NavCosts#placeTicks}。危險倍數照站上去之後還貼著的危險算：
+	 * 腳與頭那兩層周圍還有岩漿或火才乘(腳下那一層的岩漿這一步會填掉)。
 	 */
-	private static void tryPave(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dz,
+	private static void tryPave(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz,
 								int scaffoldUsed, int availableScaffold, Rejections rej, List<PathStep> out) {
-		int nx = x + dx, nz = z + dz;
-		Cell floor = grid.cell(nx, y - 1, nz);
+		int nx = x + dx, nz = z + dz, ny = y + dy;
+		boolean diagonal = dx != 0 && dz != 0;
+		Cell floor = grid.cell(nx, ny - 1, nz);
 		if (!floor.isKnown()) {
 			rej.unloaded++;
 			return;
 		}
 		boolean lava = floor.isLava();
-		boolean hurts = !lava && floor.isHarmful() && floor.hasCollision();
-		boolean overLava = !lava && !hurts && opensOntoLava(grid, rules, nx, y - 1, nz);
-		// 自家一格寬的墊腳橋：落腳面已經在了，只補兩側
-		boolean widen = !lava && !hurts && !overLava && narrowOwnScaffold(grid, rules, nx, y - 1, nz);
-		if (!lava && !hurts && !overLava && !widen) return;
+		boolean hurts = !diagonal && !lava && floor.isHarmful() && floor.hasCollision();
+		boolean open = !lava && floor.replaceable() && !floor.isWater() && !floor.solidSupport();
+		if (!lava && !hurts && !open) return;
 
 		List<PathStep.BlockChange> changes = new ArrayList<>(6);
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
-		for (int by = y + 1; by >= y; by--) {
-			Cell c = grid.cell(nx, by, nz);
-			if (!c.isKnown()) {
+		if (diagonal) {
+			// 斜著鋪：身體掃過的兩個轉角與終點都要是空的，不挖
+			for (int[] c : new int[][] {{nx, nz}, {x + dx, z}, {x, z + dz}}) {
+				for (int by = y; by <= y + 1; by++) {
+					Cell body = grid.cell(c[0], by, c[1]);
+					if (!body.isKnown()) {
+						rej.unloaded++;
+						return;
+					}
+					if (!body.passable() || body.isLava() || body.isWater() || body.isHarmful() || body.isDoorLike() || portalBlocked(body, rules)) return;
+				}
+			}
+		} else {
+			for (int by = y + 1; by >= ny; by--) {
+				Cell c = grid.cell(nx, by, nz);
+				if (!c.isKnown()) {
+					rej.unloaded++;
+					return;
+				}
+				if (c.isLava() || c.isWater() || c.isDoorLike() || portalBlocked(c, rules)) return;
+				if (c.passable()) continue;
+				if (!rules.breaks() || !canBreakSafely(grid, rules, nx, by, nz, rej)) return;
+				changes.add(PathStep.BlockChange.breakBlock(nx, by, nz));
+				rawBreakTicks += c.breakTicks();
+				breakTicks += c.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, by, nz));
+			}
+		}
+		if (hurts) {
+			if (!rules.breaks() || !canBreakSafely(grid, rules, nx, ny - 1, nz, true, rej)) return;
+			changes.add(PathStep.BlockChange.breakBlock(nx, ny - 1, nz));
+			rawBreakTicks += floor.breakTicks();
+			breakTicks += floor.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny - 1, nz));
+		}
+		if (!grid.canPlace(nx, ny - 1, nz)) {
+			rej.noScaffold++;
+			return;
+		}
+		// 支撐面在 withRoadSides 照放的先後重排
+		changes.add(PathStep.BlockChange.placeBlock(nx, ny - 1, nz, x, y - 1, z));
+		int places = 1;
+		// 往下鋪：腳下那一格的下面也放一格，下一階的路面貼著它
+		if (dy < 0) {
+			Cell under = grid.cell(x, y - 2, z);
+			if (!under.isKnown()) {
 				rej.unloaded++;
 				return;
 			}
-			if (c.isLava() || c.isWater() || c.isDoorLike() || portalBlocked(c, rules)) return;
-			if (c.passable()) continue;
-			if (!rules.breaks() || !canBreakSafely(grid, rules, nx, by, nz, rej)) return;
-			changes.add(PathStep.BlockChange.breakBlock(nx, by, nz));
-			rawBreakTicks += c.breakTicks();
-			breakTicks += c.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, by, nz));
-		}
-		if (hurts) {
-			if (!rules.breaks() || !canBreakSafely(grid, rules, nx, y - 1, nz, true, rej)) return;
-			changes.add(PathStep.BlockChange.breakBlock(nx, y - 1, nz));
-			rawBreakTicks += floor.breakTicks();
-			breakTicks += floor.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y - 1, nz));
-		}
-		int places = 0;
-		if (!widen) {
-			if (!grid.canPlace(nx, y - 1, nz)) {
-				rej.noScaffold++;
-				return;
+			if (!under.solidSupport()) {
+				if (!under.replaceable() || under.isWater() || !grid.canPlace(x, y - 2, z)) return;
+				changes.add(PathStep.BlockChange.placeBlock(x, y - 2, z, x, y - 1, z));
+				places++;
 			}
-			changes.add(PathStep.BlockChange.placeBlock(nx, y - 1, nz, x, y - 1, z));
-			places++;
 		}
-		for (int side = -1; side <= 1; side += 2) {
-			int sx = nx + side * dz, sz = nz + side * dx;
-			Cell beside = grid.cell(sx, y - 1, sz);
-			if (!beside.isKnown() || !(beside.isLava() || opensOntoLava(grid, rules, sx, y - 1, sz)) || !grid.canPlace(sx, y - 1, sz)) continue;
-			changes.add(PathStep.BlockChange.placeBlock(sx, y - 1, sz, nx, y - 1, nz));
-			places++;
-		}
-		if (places == 0) return;
 		if (scaffoldUsed + places > availableScaffold) {
 			rej.missingMaterial++;
 			return;
 		}
-		if (!breathClear(grid, x, y, z, nx, y, nz, rej)) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 
-		double cost = NavCosts.SNEAK_ONE_BLOCK_TICKS + breakTicks + places * NavCosts.placeTicks(rules);
-		cost = burnsAround(grid, nx, y, nz) ? applyCostModifiers(grid, nx, y, nz, cost)
-			: cost + Math.max(0.0, grid.transientPenalty(nx, y, nz));
-		out.add(new PathStep(MoveKind.PAVE, x, y, z, nx, y, nz, changes, places, cost,
+		double walk = NavCosts.flatOneBlockTicks(false) * (diagonal ? NavCosts.DIAGONAL_FACTOR : 1.0) + (dy < 0 ? NavCosts.STEP_DOWN_EXTRA_TICKS : 0.0);
+		double cost = walk + breakTicks + NavCosts.placeTicks(rules);
+		cost = burnsAround(grid, nx, ny, nz) ? applyCostModifiers(grid, nx, ny, nz, cost)
+			: cost + Math.max(0.0, grid.transientPenalty(nx, ny, nz));
+		cost += (places - 1) * NavCosts.placeTicks(rules);
+		out.add(new PathStep(MoveKind.PAVE, x, y, z, nx, ny, nz, changes, places, cost,
 			digTimeoutTicks(MoveKind.PAVE, rawBreakTicks), true, false));
 	}
 
 	/**
-	 * 開路時 (x, y, z) 是自家的尋路墊腳(實心)，而且東南西北至少一邊同一層是岩漿、或是底下會掉進岩漿的空格：
-	 * 一格寬的墊腳橋。開路經過時用 {@code PAVE} 補成 3 格寬(落腳面留著，改記成正式方塊)，不平走過去。
+	 * 開路的路面要多寬照「掉下去的後果」決定：這一步落腳那一格的東南西北四格(路面那一層)，掉下去會出事的({@link #dangerousEdge})
+	 * 都補成實心，人站在路上任何一格，四邊不是路面就是掉下去沒事的地方。高空或岩漿上方因此是 3 格寬，矮的缺口照樣 1 格寬，
+	 * 天然的一格寬岩脊兩側會出事也照補。懸空的一段路(路面底下是空的)一旦是 3 格寬，就一直 3 格寬到踩上實地為止：
+	 * 高橋中間經過底下較淺的地方不會縮成 1 格寬再變回 3 格(寬度在一段懸空的路裡最多變一次)。補的格子接在這一步原有的放置後面，一起排出放的先後({@link #orderPlacements})：
+	 * 人站在起點就放得到、每一格都貼著已經在的方塊。自己就要放方塊的動作(墊高、搭橋、補缺口)要補兩側就不走這一步(旁邊另外鋪)。
+	 * 落腳那一格不會是實心地板(落進水裡、攀爬)時照原樣。
+	 * 補不了(不准放、材料不夠、沒有地方貼)就不走這一步。
+	 * <p>
+	 * 路的兩頭({@code pads}：腳站的格子)另外補成落腳處：周圍八格(路面那一層)裡掉下去會出事的，也一起補成實心，人站在起點或終點往哪個方向動一下都不會掉下去。
+	 * 周圍本來就是實地、牆、掉下去沒事的不補；不准放的(門框、傳送門、別人的方塊)跳過，不因此不走這一步。
+	 * 這一步自己要挖開、要站進去的格子不補。
 	 */
-	static boolean narrowOwnScaffold(NavGrid grid, PathRules rules, int x, int y, int z) {
-		if (!rules.builds() || !grid.ownScaffold(x, y, z) || !grid.cell(x, y, z).solidSupport()) return false;
+	private static PathStep withRoadSides(NavGrid grid, PathRules rules, PathStep st, List<int[]> pads,
+										  int scaffoldUsed, int availableScaffold, Rejections rej) {
+		int tx = st.toX(), fy = st.toY() - 1, tz = st.toZ();
+		Set<Long> places = new HashSet<>(), breaks = new HashSet<>();
+		for (PathStep.BlockChange c : st.changes()) {
+			(c.kind() == PathStep.BlockChange.ChangeKind.PLACE ? places : breaks).add(Goal.key(c.x(), c.y(), c.z()));
+		}
+		long floorKey = Goal.key(tx, fy, tz);
+		boolean floorSolid = places.contains(floorKey) || !breaks.contains(floorKey) && grid.cell(tx, fy, tz).solidSupport();
+		if (!floorSolid) return st;
+		boolean keepWide = suspended(grid, tx, fy, tz) && suspended(grid, st.fromX(), st.fromY() - 1, st.fromZ())
+			&& wide(grid, st.fromX(), st.fromY() - 1, st.fromZ(), floorKey, places);
+		List<int[]> sides = new ArrayList<>(4);
 		for (int[] d : CARDINALS) {
-			int sx = x + d[0], sz = z + d[1];
-			if (grid.cell(sx, y, sz).isLava() || opensOntoLava(grid, rules, sx, y, sz)) return true;
+			int sx = tx + d[0], sz = tz + d[1];
+			if (places.contains(Goal.key(sx, fy, sz))) continue;
+			if (!dangerousEdge(grid, rules, sx, fy, sz) && !(keepWide && open(grid, sx, fy, sz))) continue;
+			if (!grid.canPlace(sx, fy, sz)) {
+				rej.noScaffold++;
+				return null;
+			}
+			sides.add(new int[] {sx, fy, sz});
+		}
+		for (int[] pad : pads) {
+			for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
+				for (int[] d : dirs) {
+					int px = pad[0] + d[0], py = pad[1] - 1, pz = pad[2] + d[1];
+					long key = Goal.key(px, py, pz);
+					if (places.contains(key) || breaks.contains(key) || inBody(st, px, py, pz) || contains(sides, px, py, pz)) continue;
+					if (!dangerousEdge(grid, rules, px, py, pz) || !grid.canPlace(px, py, pz)) continue;
+					sides.add(new int[] {px, py, pz});
+				}
+			}
+		}
+		// 鋪路的放置一律重排(斜著鋪、往下鋪的落腳面要貼著這一步先放的方塊)
+		if (sides.isEmpty() && st.kind() != MoveKind.PAVE) return st;
+		// 自己就要放方塊的動作(墊高、搭橋、補缺口)不補兩側：那裡掉下去會出事，交給鋪路
+		if (st.kind() != MoveKind.PAVE && !places.isEmpty()) return null;
+		int used = st.scaffoldUsed() + sides.size();
+		if (scaffoldUsed + used > availableScaffold) {
+			rej.missingMaterial++;
+			return null;
+		}
+		List<PathStep.BlockChange> changes = new ArrayList<>(st.changes().size() + sides.size());
+		List<int[]> toPlace = new ArrayList<>();
+		for (PathStep.BlockChange c : st.changes()) {
+			if (c.kind() == PathStep.BlockChange.ChangeKind.BREAK) changes.add(c);
+			else toPlace.add(new int[] {c.x(), c.y(), c.z()});
+		}
+		toPlace.addAll(sides);
+		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, breaks);
+		if (ordered == null) {
+			rej.noScaffold++;
+			return null;
+		}
+		changes.addAll(ordered);
+		double cost = st.costTicks() + sides.size() * NavCosts.placeTicks(rules);
+		int timeout = st.timeoutTicks() + sides.size() * ROAD_SIDE_TIMEOUT_TICKS;
+		return new PathStep(st.kind(), st.fromX(), st.fromY(), st.fromZ(), tx, st.toY(), tz, changes, used, cost, timeout, true, false);
+	}
+
+	/** (x, y, z) 是這一步起點或終點人身體佔的格子(腳或頭)。 */
+	private static boolean inBody(PathStep st, int x, int y, int z) {
+		return x == st.fromX() && z == st.fromZ() && (y == st.fromY() || y == st.fromY() + 1)
+			|| x == st.toX() && z == st.toZ() && (y == st.toY() || y == st.toY() + 1);
+	}
+
+	private static boolean contains(List<int[]> cells, int x, int y, int z) {
+		for (int[] c : cells) {
+			if (c[0] == x && c[1] == y && c[2] == z) return true;
 		}
 		return false;
+	}
+
+	/** 路面 (x, y, z) 底下是空的(懸空的路：橋、鋪在岩漿上)。 */
+	private static boolean suspended(NavGrid grid, int x, int y, int z) {
+		Cell below = grid.cell(x, y - 1, z);
+		return below.isKnown() && !below.solidSupport();
+	}
+
+	/** 路面那一層的 (x, y, z) 是空的(走得過去、不是水)：站在旁邊的路面，這一邊沒有路。 */
+	private static boolean open(NavGrid grid, int x, int y, int z) {
+		Cell c = grid.cell(x, y, z);
+		return c.isKnown() && c.passable() && !c.isWater();
+	}
+
+	/** 路面 (x, y, z) 四邊都是路面(或水)：3 格寬。{@code landing} 是這一步的落腳面，算在 {@code places} 裡放。 */
+	private static boolean wide(NavGrid grid, int x, int y, int z, long landing, Set<Long> places) {
+		for (int[] d : CARDINALS) {
+			long key = Goal.key(x + d[0], y, z + d[1]);
+			if (key == landing && places.contains(key)) continue;
+			if (open(grid, x + d[0], y, z + d[1])) return false;
+		}
+		return true;
+	}
+
+	/** 補一格路面兩側多給的逾時(設計取捨：同搭橋放一格等伺服器確認的時間)。 */
+	private static final int ROAD_SIDE_TIMEOUT_TICKS = 40;
+
+	/**
+	 * 排出 {@code cells} 的放置先後與各自貼的方塊：每一格貼著下面或東南西北已經是實心(而且這一步沒挖掉)、或先放好的方塊，
+	 * 照清單的順序能放就放，放不了的等前面的放好再試。有一格怎麼排都沒地方貼就回 null。
+	 */
+	private static List<PathStep.BlockChange> orderPlacements(NavGrid grid, List<int[]> cells, Set<Long> breaks) {
+		List<PathStep.BlockChange> ordered = new ArrayList<>(cells.size());
+		Set<Long> placed = new HashSet<>();
+		List<int[]> pending = new ArrayList<>(cells);
+		while (!pending.isEmpty()) {
+			boolean progress = false;
+			for (int i = 0; i < pending.size(); i++) {
+				int[] p = pending.get(i);
+				int[] support = supportFor(grid, p, breaks, placed);
+				if (support == null) continue;
+				ordered.add(PathStep.BlockChange.placeBlock(p[0], p[1], p[2], support[0], support[1], support[2]));
+				placed.add(Goal.key(p[0], p[1], p[2]));
+				pending.remove(i);
+				progress = true;
+				break;
+			}
+			if (!progress) return null;
+		}
+		return ordered;
+	}
+
+	/** (p) 可以貼著放的方塊：東南西北同一層先看，再看下面一格，最後看上面一格(貼著它的底面)。 */
+	private static int[] supportFor(NavGrid grid, int[] p, Set<Long> breaks, Set<Long> placed) {
+		for (int[] d : CARDINALS) {
+			int sx = p[0] + d[0], sz = p[2] + d[1];
+			if (solidAfter(grid, sx, p[1], sz, breaks, placed)) return new int[] {sx, p[1], sz};
+		}
+		if (solidAfter(grid, p[0], p[1] - 1, p[2], breaks, placed)) return new int[] {p[0], p[1] - 1, p[2]};
+		return solidAfter(grid, p[0], p[1] + 1, p[2], breaks, placed) ? new int[] {p[0], p[1] + 1, p[2]} : null;
+	}
+
+	private static boolean solidAfter(NavGrid grid, int x, int y, int z, Set<Long> breaks, Set<Long> placed) {
+		long k = Goal.key(x, y, z);
+		return placed.contains(k) || !breaks.contains(k) && grid.cell(x, y, z).solidSupport();
 	}
 
 	/**
-	 * 開路時 (x, y, z) 這一格是空的(不是水)，往下穿過空的格子先碰到岩漿：路面放在這裡或走在它旁邊，一腳踩空就落進岩漿，
-	 * 多高都一樣(遊戲測試：地獄岩漿海上 15 格高的一格寬橋)。這種格子和岩漿面一樣用 {@code PAVE} 鋪成 3 格寬，
-	 * 不用一格寬的搭橋或補缺口。往下看到還沒載入的格子、或看完 {@link #LAVA_BELOW_SCAN} 格都是空的(虛空)就當不是。
+	 * 開路時 (x, y, z) 這一格(路面那一層)是會出事的邊：人從旁邊的路面一腳踩進來會受傷或死。是岩漿、火這類碰了會受傷的格子；
+	 * 或是空的(不是水)，往下掉超過原版不扣血的高度({@link NavCosts#DEFAULT_MAX_FALL} 格)、落點是岩漿或碰了會受傷的方塊。
+	 * 實心、是水、掉下去沒事的矮缺口都不算。往下看到還沒載入的格子當成不是(看不到就不補)。
 	 */
-	static boolean opensOntoLava(NavGrid grid, PathRules rules, int x, int y, int z) {
+	public static boolean dangerousEdge(NavGrid grid, PathRules rules, int x, int y, int z) {
 		if (!rules.builds()) return false;
 		Cell c = grid.cell(x, y, z);
-		if (!c.isKnown() || !c.passable() || c.isWater() || c.isLava()) return false;
-		for (int d = 1; d <= LAVA_BELOW_SCAN; d++) {
+		if (!c.isKnown() || c.isWater()) return false;
+		if (c.isLava() || c.passable() && c.isHarmful()) return true;
+		if (!c.passable()) return false;
+		// 腳原本在 y+1，掉到第 d 格下面的方塊上，落差 d 格
+		for (int d = 1; d <= NavCosts.DEFAULT_MAX_FALL; d++) {
 			Cell below = grid.cell(x, y - d, z);
-			if (!below.isKnown()) return false;
-			if (below.isLava()) return true;
-			if (!below.passable() || below.isWater()) return false;
+			if (!below.isKnown() || below.isWater()) return false;
+			if (below.isLava() || below.isHarmful()) return true;
+			if (!below.passable()) return false;
+		}
+		return true;
+	}
+
+	/** (x, y, z) 東南西北有沒有會出事的邊。 */
+	private static boolean besideDangerousEdge(NavGrid grid, PathRules rules, int x, int y, int z) {
+		for (int[] d : CARDINALS) {
+			if (dangerousEdge(grid, rules, x + d[0], y, z + d[1])) return true;
 		}
 		return false;
 	}
-
-	/** {@link #opensOntoLava} 往下最多看幾格(原版 26.3 主世界的高度範圍 -64 到 320，共 384 格；再往下就是虛空)。 */
-	private static final int LAVA_BELOW_SCAN = 384;
 
 	/** 腳在 (x, y, z) 時，腳與頭那兩層的周圍一圈(含斜角)有沒有岩漿或火。 */
 	private static boolean burnsAround(NavGrid grid, int x, int y, int z) {

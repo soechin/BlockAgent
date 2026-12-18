@@ -10,8 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 開路({@link PathRules#builds})的搜尋：只照時間計價、每一步做完都走得回去、腳下是岩漿就鋪三格寬、
- * 不挖會進水的格子、同樣快時貼著直線。地面頂在 y=0，人站在 y=1。
+ * 開路({@link PathRules#builds})的搜尋：只照時間計價、每一步做完都走得回去、站的每一格四邊掉下去會出事的都補成實心
+ * (岩漿上因此鋪成三格寬)、不挖會進水的格子、同樣快時貼著直線。地面頂在 y=0，人站在 y=1。
  */
 class RoadSearchTest {
 	private static final PathRules ROAD = PathRules.FREE.builds(true).fallAtMost(1);
@@ -33,6 +33,24 @@ class RoadSearchTest {
 		}
 	}
 
+	/** 整條路做完之後，站過的每一格四邊(路面那一層)沒有掉下去會出事的邊。 */
+	private static void assertNoDangerousEdge(NavGrid g, List<PathStep> steps) {
+		OverlayGrid built = new OverlayGrid(g);
+		for (PathStep step : steps) built.apply(step);
+		for (PathStep step : steps) {
+			for (int[] d : ActionRules.CARDINALS) {
+				assertFalse(ActionRules.dangerousEdge(built, ROAD, step.toX() + d[0], step.toY() - 1, step.toZ() + d[1]),
+					"站在 " + step.toX() + "," + step.toY() + "," + step.toZ() + " 旁邊有會出事的邊：" + steps);
+			}
+		}
+	}
+
+	/** 原本是岩漿的格子裡，整條路放了幾格。 */
+	private static long placedIntoLava(NavGrid g, List<PathStep> steps) {
+		return steps.stream().flatMap(st -> st.changes().stream())
+			.filter(ch -> ch.kind() == PathStep.BlockChange.ChangeKind.PLACE && g.cell(ch.x(), ch.y(), ch.z()).isLava()).count();
+	}
+
 	@Test
 	void roadPricesDigAndPlaceByTimeOnlyWhileGotoKeepsItsPenalties() {
 		assertEquals(NavCosts.PLACE_ACTION_TICKS, NavCosts.placeTicks(ROAD));
@@ -42,6 +60,29 @@ class RoadSearchTest {
 		assertEquals(NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS - NavCosts.BREAK_PENALTY_TICKS,
 			NavCosts.breakPenalty(ROAD, NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS), "離受保護方塊遠一點的差額留著");
 		assertEquals(NavCosts.BREAK_PENALTY_TICKS, NavCosts.breakPenalty(PathRules.FREE, NavCosts.BREAK_PENALTY_TICKS));
+	}
+
+	/**
+	 * 一段一段開時，下一段的搜尋只認得自己這段路上的地板：前一段剛走過的通道正好是往下挖台階最短的方向，就把它的地板挖穿了
+	 * (堡壘驗收第 3 條，路斷了，goto 回程要墊腳)。make_path 把走過的地板交給尋路當作不准挖的格子，下一段就從別的方向挖下去。
+	 */
+	@Test
+	void theNextLegDoesNotDigOutTheFloorTheLastLegWalked() {
+		List<Long> walked = new ArrayList<>();
+		for (boolean keep : new boolean[] {false, true}) {
+			SyntheticGrid g = new SyntheticGrid().ground(0, -20).fill(-6, 1, -6, 16, 4, 6, Cell.solid(15.0, true, true));
+			for (int x = 0; x <= 10; x++) {
+				g.air(x, 1, 0).air(x, 2, 0);
+				walked.add(Goal.key(x, 0, 0));
+				if (keep) g.protect(x, 0, 0);
+			}
+			SearchResult down = road(g, 10, 1, 0, new Goal.Block(2, -7, 0), 64);
+			assertEquals(SearchResult.Status.REACHED, down.status(), down.toString());
+			boolean digsWalkedFloor = down.steps().stream().flatMap(st -> st.changes().stream())
+				.anyMatch(ch -> ch.kind() == PathStep.BlockChange.ChangeKind.BREAK && walked.contains(Goal.key(ch.x(), ch.y(), ch.z())));
+			assertEquals(!keep, digsWalkedFloor, (keep ? "記著走過的地板就不挖它：" : "不記的話會挖穿走過的地板(對照)：") + down.steps());
+			if (keep) assertWalkableBothWays(g, down.steps());
+		}
 	}
 
 	/** 從 3 格高的高台往下：不跳下去(單向)，在高台裡一格一格往下挖成台階。 */
@@ -70,7 +111,10 @@ class RoadSearchTest {
 		assertWalkableBothWays(g, r.steps());
 	}
 
-	/** 繞不過的寬岩漿池：每一步放中線加兩側三格，價錢是三次放置的時間。 */
+	/**
+	 * 繞不過的寬岩漿池：直直鋪過去，岩漿上的路三格寬。每一步把前方與兩側補成實心(前方那格就是下一步的路面)，
+	 * 價錢是走一格加上每一格放置的時間。
+	 */
 	@Test
 	void lavaIsPavedThreeWideAndPricedAsThreePlacements() {
 		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
@@ -83,16 +127,16 @@ class RoadSearchTest {
 		SearchResult r = road(g, 0, 1, 0, new Goal.Column(12, 0), 64);
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
-		List<PathStep> paved = r.steps().stream().filter(s -> s.kind() == MoveKind.PAVE).toList();
-		assertEquals(6, paved.size(), "岩漿上每一格都鋪：" + r.steps());
-		for (PathStep s : paved) {
-			assertEquals(3, s.placeCount(), "中線加兩側：" + s);
-			assertEquals(NavCosts.SNEAK_ONE_BLOCK_TICKS + 3 * NavCosts.PLACE_ACTION_TICKS, s.costTicks(), 1e-6, "只算時間：" + s);
+		assertTrue(r.steps().stream().allMatch(s -> s.toZ() == 0), "直直鋪過去：" + r.steps());
+		assertEquals(18, placedIntoLava(g, r.steps()), "岩漿上 6 格長、3 格寬：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
+		for (PathStep s : r.steps()) {
+			assertEquals(NavCosts.flatOneBlockTicks(ROAD.sprints()) + s.placeCount() * NavCosts.PLACE_ACTION_TICKS, s.costTicks(), 1e-6, "只算時間：" + s);
 		}
 		assertWalkableBothWays(g, r.steps());
 
 		SearchResult tooFew = road(g, 0, 1, 0, new Goal.Column(12, 0), 10);
-		assertTrue(tooFew.steps().stream().noneMatch(s -> s.kind() == MoveKind.PAVE && s.placeCount() < 3), "材料不夠時不鋪成一格寬");
+		assertNoDangerousEdge(g, tooFew.steps());
 	}
 
 	/** 兩層厚的岩漿塊當地板(挖不出底下站得住的溝)：挖掉換成實心方塊再走上去，不站在岩漿塊上。 */
@@ -195,19 +239,27 @@ class RoadSearchTest {
 	/** 路線穿過半徑 12 的圓形岩漿湖正中間：沿岸要多走半圈(弧長是弦長的 1.57 倍)，路要走很多趟，鋪過去(見 {@link Pathfinder#ROAD_TRIPS})。 */
 	@Test
 	void aRoadThroughTheMiddleOfARoundLavaLakeIsPavedAcross() {
-		SearchResult r = road(roundLavaLake(20, 0, 12), 0, 1, 0, new Goal.Column(40, 0), 256);
+		SyntheticGrid g = roundLavaLake(20, 0, 12);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(40, 0), 256);
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
-		assertTrue(r.steps().stream().filter(st -> st.kind() == MoveKind.PAVE).count() >= 20, "直直鋪過湖：" + r.steps());
+		assertTrue(r.steps().stream().allMatch(st -> st.toZ() == 0), "直直鋪過湖：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
 	}
 
-	/** 路線只擦到半徑 12 的圓形岩漿湖的邊(切進 2 格，不到半徑的兩成)：沿岸多走的一點路回本不了鋪岩漿的工，沿岸走、不放方塊。 */
+	/**
+	 * 路線只擦到半徑 12 的圓形岩漿湖的邊(切進 2 格，不到半徑的兩成)：沿岸多走的一點路回本不了鋪岩漿的工，沿岸走、不踩進湖裡；
+	 * 岸邊那一排旁邊就是岩漿，一腳踩空就掉進去，貼著岸的那一側補一排護欄(7 格)。
+	 */
 	@Test
 	void aRoadThatOnlyGrazesARoundLavaLakeWalksAlongTheShore() {
-		SearchResult r = road(roundLavaLake(20, 10, 12), 0, 1, 0, new Goal.Column(40, 0), 256);
+		SyntheticGrid g = roundLavaLake(20, 10, 12);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(40, 0), 256);
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
-		assertEquals(0, r.placeCount(), "沿岸走：" + r.steps());
+		for (PathStep st : r.steps()) assertFalse(g.cell(st.toX(), st.toY() - 1, st.toZ()).isLava(), "沿岸走，不踩進湖裡：" + st);
+		assertEquals(7, r.placeCount(), "只補貼著湖的護欄：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
 	}
 
 	/**
@@ -228,9 +280,131 @@ class RoadSearchTest {
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(r.steps().stream().noneMatch(st -> st.kind() == MoveKind.BRIDGE || st.kind() == MoveKind.FILL_GAP_AND_CROSS),
 			"不搭一格寬的橋：" + r.steps());
-		List<PathStep> paved = r.steps().stream().filter(st -> st.kind() == MoveKind.PAVE).toList();
-		assertEquals(6, paved.size(), "岩漿上方每一格都鋪：" + r.steps());
-		for (PathStep st : paved) assertEquals(3, st.placeCount(), "落腳面加兩側：" + st);
+		assertTrue(r.steps().stream().allMatch(s -> s.toZ() == 0 && s.toY() == 1), "直直鋪過去：" + r.steps());
+		assertEquals(18, r.placeCount(), "岩漿上方 6 格長、3 格寬：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
+	}
+
+	/**
+	 * 橫過深谷的橋，中間經過一座石台，橋面底下隔一格空氣就是石台(掉到石台上落差 2 格，沒事)：橋整段都是 3 格寬，
+	 * 不在石台上方縮成 1 格寬再變回 3 格(一段懸空的路，寬度最多變一次)。
+	 */
+	@Test
+	void aHighBridgeStaysThreeWideOverAShallowSpotInTheMiddle() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(3, -30, -20, 12, 0, 20, Cell.AIR);
+		g.fill(7, -30, -20, 8, -3, 20, Cell.solid(Double.POSITIVE_INFINITY, false, true));
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(16, 0), 256);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertNoDangerousEdge(g, r.steps());
+		OverlayGrid built = new OverlayGrid(g);
+		for (PathStep step : r.steps()) built.apply(step);
+		for (PathStep step : r.steps()) {
+			if (step.toX() < 3 || step.toX() > 12) continue;
+			for (int[] d : ActionRules.CARDINALS) {
+				assertTrue(built.cell(step.toX() + d[0], 0, step.toZ() + d[1]).solidSupport(),
+					"橋上每一格四邊都是路面(石台上方也是)：" + step + " " + r.steps());
+			}
+		}
+	}
+
+	/**
+	 * 從 12 格高的高台開到深谷對岸的低地(堡壘驗收第 1 條結尾那種在半空往下的階梯)：一步最多降一格，懸空的每一階都是 3 格寬，
+	 * 開好之後只用走的上下都走得通、不必再挖放。
+	 */
+	@Test
+	void aStaircaseDownInTheAirIsThreeWideAndWalkableBothWays() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(-4, 1, -4, 0, 12, 4, rock);
+		g.fill(1, -30, -20, 16, 0, 20, Cell.AIR);
+		SearchResult r = road(g, -2, 13, 0, new Goal.Block(20, 1, 0), 512);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		for (PathStep s : r.steps()) assertTrue(Math.abs(s.toY() - s.fromY()) <= 1, "一步最多升降一格：" + s);
+		assertNoDangerousEdge(g, r.steps());
+		assertWalkableBothWays(g, r.steps());
+		OverlayGrid built = new OverlayGrid(g);
+		for (PathStep step : r.steps()) built.apply(step);
+		int suspended = 0;
+		for (PathStep step : r.steps()) {
+			if (step.toX() < 1 || step.toX() > 16) continue;
+			suspended++;
+			for (int dz : new int[] {-1, 1}) {
+				assertTrue(built.cell(step.toX(), step.toY() - 1, step.toZ() + dz).solidSupport(), "懸空的每一階兩側都是路面(3 格寬)：" + step + " " + r.steps());
+			}
+		}
+		assertTrue(suspended >= 12, "真的在半空往下：" + r.steps());
+
+		PathRules walkOnly = ROAD.walkOnly();
+		SearchResult up = Pathfinder.find(built, 20, 1, 0, new Goal.Block(-2, 13, 0), walkOnly, 0, SearchConfig.defaults());
+		SearchResult down = Pathfinder.find(built, -2, 13, 0, new Goal.Block(20, 1, 0), walkOnly, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, up.status(), "走得上去：" + up);
+		assertEquals(SearchResult.Status.REACHED, down.status(), "走得下來：" + down);
+		assertEquals(0, up.breakCount() + up.placeCount() + down.breakCount() + down.placeCount(), "上下都不必再挖放");
+	}
+
+	/** (x, y, z) 站的格子周圍八格(路面那一層)裡，掉下去會出事的。 */
+	private static List<String> dangerousAround(NavGrid g, int x, int y, int z) {
+		List<String> open = new ArrayList<>();
+		for (int[][] dirs : new int[][][] {ActionRules.CARDINALS, ActionRules.DIAGONALS}) {
+			for (int[] d : dirs) {
+				if (ActionRules.dangerousEdge(g, ROAD, x + d[0], y - 1, z + d[1])) open.add((x + d[0]) + "," + (y - 1) + "," + (z + d[1]));
+			}
+		}
+		return open;
+	}
+
+	private static OverlayGrid built(NavGrid g, List<PathStep> steps) {
+		OverlayGrid built = new OverlayGrid(g);
+		for (PathStep step : steps) built.apply(step);
+		return built;
+	}
+
+	/**
+	 * 起點在半空(像地獄門開在半空，門外只有一格站得住)：開路的第一步先把起點周圍八格裡掉下去會出事的補成實心，
+	 * 不准放的那一格(門框、別人的方塊)跳過，照樣開得出去。只有這次搜尋從路的起點出發時才補(PathRules.padsStart)；
+	 * 不補的話根本走不出去。
+	 */
+	@Test
+	void aStartInMidAirGetsFirmFootingAroundItWithTheFirstStep() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(0, 1, 0, 0, 12, 0, rock);
+		g.noScaffold(-1, 12, 1);
+		SearchResult plain = road(g, 0, 13, 0, new Goal.Block(20, 1, 0), 512);
+		SearchResult r = Pathfinder.find(g, 0, 13, 0, new Goal.Block(20, 1, 0), ROAD.padsStart(true), 512,
+			SearchConfig.defaults().withBudget(60_000, 60_000));
+
+		// 不補的話走不出去：每一步走回起點都要先補起點旁邊，回程不放方塊，於是每一步都是單向的
+		assertEquals(SearchResult.Status.NO_PATH, plain.status(), plain.toString());
+		assertEquals(8, dangerousAround(g, 0, 13, 0).size(), "起點周圍八格都會出事");
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertEquals(List.of("-1,12,1"), dangerousAround(built(g, r.steps()), 0, 13, 0), "起點周圍只剩不准放的那一格：" + r.steps());
+		assertEquals(List.of("-1,12,1"), dangerousAround(built(g, List.of(r.steps().getFirst())), 0, 13, 0),
+			"起點的落腳處在第一步就補好：" + r.steps().getFirst());
+		assertNoDangerousEdge(g, r.steps());
+		assertWalkableBothWays(g, r.steps());
+	}
+
+	/** 終點在半空(高崖往外開到懸空的一格)：走到終點的那一步把終點周圍八格裡掉下去會出事的一起補好。 */
+	@Test
+	void aDestinationInMidAirGetsFirmFootingAroundIt() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(-10, 1, -6, 0, 12, 6, rock);
+		SearchResult r = road(g, -5, 13, 0, new Goal.Block(8, 13, 0), 512);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertEquals(List.of(), dangerousAround(built(g, r.steps()), 8, 13, 0), "終點周圍沒有會出事的格子：" + r.steps());
+		assertNoDangerousEdge(g, r.steps());
+		assertWalkableBothWays(g, r.steps());
+		SearchResult leg = road(g, -5, 13, 0, new Goal.Ahead(-5, 0, 8, 0, 13, 16, 13, 13, 6), 512);
+		assertEquals(SearchResult.Status.REACHED, leg.status(), leg.toString());
+		PathStep last = leg.steps().getLast();
+		assertFalse(dangerousAround(built(g, leg.steps()), last.toX(), last.toY(), last.toZ()).isEmpty(),
+			"只走一段(目標不是整條路的目的地)時，段尾不補：" + leg.steps());
 	}
 
 	/** 平地上斜著走：同樣快的走法很多，挑貼著直線的，不先把斜走用完再直走。 */

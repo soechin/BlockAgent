@@ -52,7 +52,8 @@ final class BlockBreaker {
 		this.refilledAtOnce = refilledAtOnce;
 		if (confirm != null) return pollConfirm(ctx, pos);
 		if (PlaceDrivers.confirmedPassable(ctx.mc().level, ctx.tracker(), pos)) {
-			abort();
+			// 一步要挖好幾格時，呼叫端每個 tick 從第一格問起：已經清空的那幾格不能打斷正在挖的另一格
+			if (pos.equals(breakingPos)) abort();
 			return null;
 		}
 		return dig(ctx, pos);
@@ -101,7 +102,8 @@ final class BlockBreaker {
 			abort();
 			return StepDriver.StepOutcome.replan("stale_nav_aim");
 		}
-		if (out.pending()) return StepDriver.StepOutcome.running(name + "_dig");
+		// 挖的是哪一格也寫上：一步卡在挖掘逾時時，重算紀錄(nav_replan 的 last)看得出卡在哪一格
+		if (out.pending()) return StepDriver.StepOutcome.running(name + "_dig@" + pos.getX() + "," + pos.getY() + "," + pos.getZ());
 		breaking = null;
 		breakingPos = null;
 		if (out.ok()) {

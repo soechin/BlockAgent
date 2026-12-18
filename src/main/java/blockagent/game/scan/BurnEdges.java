@@ -19,8 +19,8 @@ import java.util.Set;
  *   <li>碰到岩漿或火的落腳格({@link Hazards#burnTouches}：在裡面或相鄰 1 格，含斜角，腳下、腳、頭三層)×10：
  *       有離遠一點的路就走那條，只有貼著才過得去時才貼著。Baritone 只避開岩漿和火那一格本身，貼著走時身體稍微偏一點、
  *       切角或被擊退就會碰到燒起來。</li>
- *   <li>碰到 Baritone 沒擋的碰到才傷人方塊({@link Hazards#pathContact}：凋零玫瑰、點著的營火相鄰 1 格，仙人掌前後左右)×10，跟岩漿、火一樣。
- *       甜莓叢、細雪、岩漿塊、走進仙人掌 Baritone 本來就不走。</li>
+ *   <li>碰到 Baritone 沒擋的碰到才傷人方塊({@link Hazards#pathContact}：凋零玫瑰、點著的營火、腳下那層的岩漿塊相鄰 1 格，仙人掌前後左右)×10，
+ *       跟岩漿、火一樣。甜莓叢、細雪、站上岩漿塊、走進仙人掌 Baritone 本來就不走。</li>
  * </ul>
  * 主執行緒每 10 tick 掃描地形，每 tick 更新龍息。Baritone 在背景執行緒讀取不可變快照。
  */

@@ -19,6 +19,7 @@ public final class Heuristic {
 			case Goal.NearColumn nc -> new NearColumnH(nc.x(), nc.z(), nc.range(), hRate);
 			case Goal.Away a -> new AwayH(a, hRate);
 			case Goal.Landing l -> new LandingH(l, hRate);
+			case Goal.Ahead a -> new AheadH(a, hRate);
 			case Goal.AnyOf any -> new AnyOfH(any.goals().stream().map(g -> prepare(g, canSprint)).toArray(Prepared[]::new));
 			case Goal.Within w -> prepare(w.goal(), canSprint);
 		};
@@ -106,6 +107,14 @@ public final class Heuristic {
 		@Override
 		public double estimate(int x, int y, int z) {
 			return (x == gx && z == gz) ? 0.0 : octileTicks(x - gx, z - gz, hRate);
+		}
+	}
+
+	/** 往前推進一格至少要水平走一格(斜走一步推進最多 1.41 格，花的也是 1.41 格的時間)。 */
+	private record AheadH(Goal.Ahead goal, double hRate) implements Prepared {
+		@Override
+		public double estimate(int x, int y, int z) {
+			return goal.distance(x, y, z) * hRate;
 		}
 	}
 

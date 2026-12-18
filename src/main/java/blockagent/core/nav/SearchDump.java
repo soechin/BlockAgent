@@ -314,6 +314,16 @@ public final class SearchDump {
 				m.put("layerY", l.layerY());
 				m.put("cells", l.cells().stream().sorted().toList());
 			}
+			case Goal.Ahead a -> {
+				m.put("type", "ahead");
+				m.put("from", List.of(a.fromX(), a.fromZ()));
+				m.put("to", List.of(a.toX(), a.toZ()));
+				m.put("reach", a.reach());
+				m.put("halfWidth", a.halfWidth());
+				m.put("baseY", a.baseY());
+				if (a.toY() != null) m.put("toY", a.toY());
+				m.put("heightSlack", a.heightSlack());
+			}
 			case Goal.AnyOf any -> {
 				m.put("type", "any_of");
 				m.put("goals", any.goals().stream().map(SearchDump::encodeGoal).toList());
@@ -347,6 +357,12 @@ public final class SearchDump {
 				for (JsonElement el : o.getAsJsonArray("cells")) cells.add(el.getAsLong());
 				yield new Goal.Landing(o.get("x").getAsInt(), o.get("z").getAsInt(), o.get("range").getAsInt(), o.get("layerY").getAsInt(), cells);
 			}
+			case "ahead" -> {
+				JsonArray from = o.getAsJsonArray("from"), to = o.getAsJsonArray("to");
+				Integer toY = o.has("toY") ? o.get("toY").getAsInt() : null;
+				yield new Goal.Ahead(from.get(0).getAsInt(), from.get(1).getAsInt(), to.get(0).getAsInt(), to.get(1).getAsInt(),
+					o.get("reach").getAsDouble(), o.get("halfWidth").getAsDouble(), o.get("baseY").getAsDouble(), toY, o.get("heightSlack").getAsInt());
+			}
 			case "any_of" -> {
 				List<Goal> parts = new ArrayList<>();
 				for (JsonElement el : o.getAsJsonArray("goals")) parts.add(decodeGoal(el.getAsJsonObject()));
@@ -367,6 +383,7 @@ public final class SearchDump {
 		m.put("portals", r.portals());
 		m.put("approach", r.approach());
 		m.put("builds", r.builds());
+		m.put("padsStart", r.padsStart());
 		return m;
 	}
 
@@ -381,7 +398,8 @@ public final class SearchDump {
 			o.get("approach").getAsBoolean(),
 			// 關不關門只影響執行器，搜尋用不到，傾印不記
 			PathRules.FREE.closesDoors(),
-			o.has("builds") && o.get("builds").getAsBoolean());
+			o.has("builds") && o.get("builds").getAsBoolean(),
+			o.has("padsStart") && o.get("padsStart").getAsBoolean());
 	}
 
 	private static Map<String, Object> encodeConfig(SearchConfig c) {

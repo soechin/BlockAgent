@@ -23,7 +23,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -31,7 +30,7 @@ import java.util.function.Predicate;
 
 /**
  * 尋路放方塊動作的執行器驅動：墊高({@link MoveKind#PILLAR_UP})、墊一格上高地({@link MoveKind#STEP_PILLAR_TO_LEDGE})、
- * 搭橋({@link MoveKind#BRIDGE})、補一格缺口再過({@link MoveKind#FILL_GAP_AND_CROSS})、鋪路面({@link MoveKind#PAVE})。
+ * 搭橋({@link MoveKind#BRIDGE})、補一格缺口再過({@link MoveKind#FILL_GAP_AND_CROSS})。開路的路面與兩側在 {@link RoadDriver}。
  * <p>
  * 全部透過 {@link PlaceBlock}(與 {@link BreakBlock})在 {@link Moves#asNavAim} 範圍內以明確座標出手、不讀準星；
  * 放置一律等待 {@link PlaceBlock} 收到伺服器確認並重查實心支撐才踏上或結束，被伺服器拒絕或逾時無回送絕不踏出。
@@ -60,7 +59,6 @@ final class PlaceDrivers {
 		map.put(MoveKind.STEP_PILLAR_TO_LEDGE, new PillarDriver(true));
 		map.put(MoveKind.BRIDGE, new BridgeDriver());
 		map.put(MoveKind.FILL_GAP_AND_CROSS, new BridgeDriver());
-		map.put(MoveKind.PAVE, new PaveDriver());
 		return map;
 	}
 
@@ -78,7 +76,7 @@ final class PlaceDrivers {
 	}
 
 	/** 開路({@code PathRules.builds})放的是路面，記成正式放置；其餘是順手墊腳，之後尋路可以再拆。藍圖預計要蓋的格子一律不記成墊腳。 */
-	private static PlaceBlock newScaffoldPlace(StepDriver.Context ctx, BlockPos spot, BlockPos support, Direction face) {
+	static PlaceBlock newScaffoldPlace(StepDriver.Context ctx, BlockPos spot, BlockPos support, Direction face) {
 		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, scaffoldToUse(ctx.mc().player))
 			.against(support, face)
 			.unlessAlready(st -> NavWindow.liveCell(ctx.mc().level, spot).solidSupport());
@@ -92,7 +90,7 @@ final class PlaceDrivers {
 		return null;
 	}
 
-	private static Direction placementFace(PathStep.BlockChange ch) {
+	static Direction placementFace(PathStep.BlockChange ch) {
 		if (ch.supportFaceY() > 0) return Direction.UP;
 		if (ch.supportFaceY() < 0) return Direction.DOWN;
 		if (ch.supportFaceHoriz() == null) return Direction.UP;
@@ -104,7 +102,7 @@ final class PlaceDrivers {
 		};
 	}
 
-	private static boolean confirmedSolidSupport(Level level, OwnershipTracker tracker, BlockPos pos) {
+	static boolean confirmedSolidSupport(Level level, OwnershipTracker tracker, BlockPos pos) {
 		if (!NavWindow.liveCell(level, pos).solidSupport()) return false;
 		return tracker.pendingPlacement(pos) == null && !tracker.placementUnanswered(pos);
 	}
@@ -441,122 +439,6 @@ final class PlaceDrivers {
 			if (out.kind() == Outcome.Kind.UNMET) {
 				return StepOutcome.replan("missing_scaffold");
 			}
-			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
-		}
-	}
-
-	// ---- 3. PAVE ----
-
-	/**
-	 * 鋪路面：站在起點挖掉這一步要挖的格子(擋路的身體兩格、站上去會受傷的落腳面)，再照搭橋那樣蹲到邊緣放落腳面、
-	 * 等伺服器確認後走上去；站穩之後才補兩側的岩漿，人不離開中線，貼著腳下那一格的側面放。
-	 */
-	private static final class PaveDriver implements StepDriver {
-		private final BlockBreaker breaker = new BlockBreaker("pave");
-		private final BridgeDriver floor = new BridgeDriver();
-		private boolean onFloor;
-		private PlaceBlock placing;
-
-		@Override
-		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
-			if (onFloor && firstOpenSide(ctx, step) == null) return WalkDrivers.moveChannels(ctx);
-			return onFloor ? Channel.ALL : floor.requiredChannels(ctx, floorStep(step));
-		}
-
-		@Override
-		public boolean canReroute(Context ctx, PathStep step) {
-			if (breaker.confirming() || placing != null) return false;
-			// 落腳面放好之後到兩側補完之前不換路：換了路，這一格就只剩 1 格寬
-			if (!onFloor) return !floorPlaced(ctx, step) && floor.canReroute(ctx, floorStep(step));
-			LocalPlayer p = ctx.mc().player;
-			return firstOpenSide(ctx, step) == null && (p == null || p.onGround());
-		}
-
-		@Override
-		public void begin(Context ctx, PathStep step) {
-			clearState(ctx.mc());
-		}
-
-		@Override
-		public void reset(Minecraft mc) {
-			clearState(mc);
-		}
-
-		private void clearState(Minecraft mc) {
-			breaker.reset();
-			floor.reset(mc);
-			onFloor = false;
-			if (placing != null) placing.reset();
-			placing = null;
-		}
-
-		@Override
-		public StepOutcome tick(Context ctx, PathStep step) {
-			Minecraft mc = ctx.mc();
-			if (mc.player == null || mc.level == null) return StepOutcome.RUNNING;
-			if (!onFloor) {
-				for (PathStep.BlockChange ch : step.changes()) {
-					if (ch.kind() != PathStep.BlockChange.ChangeKind.BREAK) continue;
-					// 腳下那一格(岩漿塊)挖掉後馬上放回填料
-					StepOutcome digging = breaker.tick(ctx, new BlockPos(ch.x(), ch.y(), ch.z()), ch.y() == step.toY() - 1);
-					if (digging != null) return digging;
-				}
-				StepOutcome crossing = floor.tick(ctx, floorStep(step));
-				if (crossing.kind() != OutcomeKind.DONE) return crossing;
-				onFloor = true;
-			}
-			if (placing != null) return pollSide(ctx);
-			PathStep.BlockChange side = firstOpenSide(ctx, step);
-			if (side == null) return StepOutcome.DONE;
-			ctx.body().press(Body.Key.SNEAK);
-			ctx.body().standStill();
-			if (!ctx.hands().hold(mc, scaffoldToUse(mc.player))) return StepOutcome.replan("missing_scaffold");
-			BlockPos spot = new BlockPos(side.x(), side.y(), side.z());
-			BlockPos support = new BlockPos(side.supportX(), side.supportY(), side.supportZ());
-			if (!Reach.canReach(mc.player, support)) return StepOutcome.replan("pave_side_out_of_reach");
-			placing = newScaffoldPlace(ctx, spot, support, placementFace(side));
-			return pollSide(ctx);
-		}
-
-		/** 這一步的落腳面(終點正下方那一格)已經是實心方塊。 */
-		private static boolean floorPlaced(Context ctx, PathStep step) {
-			return confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(step.toX(), step.toY() - 1, step.toZ()));
-		}
-
-		/**
-		 * 交給搭橋驅動走上落腳面的那一步：只帶落腳面的放置。補自家墊腳橋兩側的步驟沒有這個放置(落腳面已經在了)，
-		 * 這裡照樣帶上，搭橋驅動看到它已經是實心就直接走過去。
-		 */
-		private static PathStep floorStep(PathStep step) {
-			PathStep.BlockChange put = PathStep.BlockChange.placeBlock(step.toX(), step.toY() - 1, step.toZ(), step.fromX(), step.fromY() - 1, step.fromZ());
-			return new PathStep(MoveKind.BRIDGE, step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ(), List.of(put), 1,
-				step.costTicks(), step.timeoutTicks(), true, false);
-		}
-
-		/** 這一步要補的兩側裡，第一格還沒有實心方塊的；都補好了回 null。終點正下方的落腳面不算。 */
-		private static PathStep.BlockChange firstOpenSide(Context ctx, PathStep step) {
-			for (PathStep.BlockChange ch : step.changes()) {
-				if (ch.kind() != PathStep.BlockChange.ChangeKind.PLACE) continue;
-				if (ch.x() == step.toX() && ch.y() == step.toY() - 1 && ch.z() == step.toZ()) continue;
-				if (!confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(ch.x(), ch.y(), ch.z()))) return ch;
-			}
-			return null;
-		}
-
-		private StepOutcome pollSide(Context ctx) {
-			Minecraft mc = ctx.mc();
-			ctx.body().press(Body.Key.SNEAK);
-			ctx.body().standStill();
-			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> placing.tick(mc), null);
-			if (out == null) {
-				placing.reset();
-				placing = null;
-				return StepOutcome.replan("stale_nav_aim");
-			}
-			if (out.pending()) return StepOutcome.running("pave_side_confirm");
-			placing = null;
-			if (out.ok()) return StepOutcome.running("pave_side_placed");
-			if (out.kind() == Outcome.Kind.UNMET) return StepOutcome.replan("missing_scaffold");
 			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
 		}
 	}

@@ -693,18 +693,26 @@ class PathfinderTest {
 	}
 
 	/**
-	 * 斜走不擦過岩漿塊的角：轉角那一格腳下是岩漿塊時，碰撞箱掃過轉角，原版會把岩漿塊當成支撐而扣血。
-	 * 改成先直走再轉彎(多一點路)。
+	 * 旁邊有岩漿塊的落腳格和貼著岩漿一樣加價(危險倍數 ×10，遊戲端由 {@code BurnEdges} 照 {@code Hazards.pathContact} 標)：
+	 * 轉角腳下是岩漿塊時，有別的走法就不斜走擦過它的角；只有那條路時照樣走得過去(不再一律禁止斜走)。
 	 */
 	@Test
-	void diagonalDoesNotCutAcrossAMagmaCorner() {
+	void aMagmaCornerIsAvoidedByCostNotForbidden() {
 		Cell magma = new Cell(Cell.StateKind.KNOWN, 0.0, 1.0, List.of(Box3.FULL), false, false, false, Cell.FluidKind.NONE,
 			Cell.ClimbKind.NONE, Cell.DoorKind.NONE, null, false, false, false, Cell.HazardKind.CONTACT_DAMAGE, false, true, true, 10.0);
 		SyntheticGrid g = new SyntheticGrid().floor(-3, -3, 6, 6, 0).set(1, 0, 0, magma);
-		SearchResult r = Pathfinder.find(g, 0, 1, 0, new Goal.Block(1, 1, 1), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		List<PathStep> out = new java.util.ArrayList<>();
+		ActionRules.expand(g, PathRules.FREE.walkOnly(), SearchConfig.defaults(), 0, 1, 0, 0, 0, false, true, SearchConfig.defaults().enabledDrivers(),
+			new ActionRules.Rejections(), out);
+		assertTrue(out.stream().anyMatch(s -> s.kind() == MoveKind.DIAGONAL && s.toX() == 1 && s.toZ() == 1), "轉角是岩漿塊也排得出斜走：" + out);
 
+		for (int x = 0; x <= 2; x++) {
+			for (int z = -1; z <= 1; z++) g.danger(x, 1, z, blockagent.core.world.Hazards.BURN_COST);
+		}
+		SearchResult r = Pathfinder.find(g, -2, 1, 0, new Goal.Block(4, 1, 0), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
-		assertTrue(r.steps().stream().noneMatch(s -> s.kind() == MoveKind.DIAGONAL), "不斜走擦過岩漿塊的角：" + r.steps());
-		assertEquals(2, r.steps().size(), "繞成先直走再轉彎：" + r.steps());
+		for (PathStep s : r.steps()) {
+			assertFalse(s.toX() >= 0 && s.toX() <= 2 && Math.abs(s.toZ()) <= 1, "有別的走法就不貼著岩漿塊：" + r.steps());
+		}
 	}
 }

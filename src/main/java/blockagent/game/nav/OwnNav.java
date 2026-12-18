@@ -23,6 +23,7 @@ import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.Hazards;
 import blockagent.game.ActionLog;
+import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.Body;
 import blockagent.game.act.Confirm;
@@ -220,13 +221,18 @@ public final class OwnNav implements Nav {
 			log, plannedCell, beforePath, trace, defaultDrivers());
 	}
 
-	/** 每種動作的正式驅動。 */
+	/**
+	 * 每種動作的正式驅動。開路時不放方塊的動作也可能帶著路面兩側要放的格子，都包上 {@link RoadDriver#around}；
+	 * 自己就要放方塊的動作(墊高、搭橋、補缺口)不會帶兩側(搜尋不排)。
+	 */
 	static Map<MoveKind, StepDriver> defaultDrivers() {
 		Map<MoveKind, StepDriver> map = new EnumMap<>(WalkDrivers.drivers());
 		map.putAll(WaterClimbDrivers.drivers());
 		map.putAll(DigDrivers.drivers());
-		map.putAll(PlaceDrivers.drivers());
 		map.putAll(IronDoorDriver.drivers());
+		map.replaceAll((kind, driver) -> RoadDriver.around(driver));
+		map.putAll(PlaceDrivers.drivers());
+		map.put(MoveKind.PAVE, RoadDriver.pave());
 		return map;
 	}
 
@@ -342,6 +348,10 @@ public final class OwnNav implements Nav {
 			case Goal.NearColumn c -> leadsToward(mc, newGoal, c.x(), feet(mc).getY(), c.z());
 			case Goal.Landing l -> leadsToward(mc, newGoal, l.x(), l.layerY(), l.z());
 			case Goal.Within w -> stillRelevant(mc, w.goal(), newGoal);
+			case Goal.Ahead a -> {
+				double ux = (a.toX() - a.fromX()) / a.length(), uz = (a.toZ() - a.fromZ()) / a.length();
+				yield leadsToward(mc, newGoal, (int) Math.floor(a.fromX() + ux * a.reach()), feet(mc).getY(), (int) Math.floor(a.fromZ() + uz * a.reach()));
+			}
 			case Goal.AnyOf _, Goal.Away _ -> true;
 		};
 	}
@@ -701,7 +711,8 @@ public final class OwnNav implements Nav {
 
 	/**
 	 * 算路的起點：尋路節點要是站得住的格子(或水、梯子)，玩家中心所在的那一格不一定是。
-	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格；
+	 * 人在半空往下落時回 null(等落地)；站在方塊邊緣、中心已經探出去時，取碰撞箱實際踩著的那一格；記著站在地上、
+	 * 腳下卻沒有站得住的格子而正下方那格站得住時，取正下方那格(正在走下台階)；
 	 * 浮在水面上下浮動、腳位算到水面上方那格空氣時，取正下方的水格。
 	 * 中心落在關著的柵欄門格時也取碰撞箱踩著的鄰格({@link ActionRules#standUnderBox})。
 	 */
@@ -718,7 +729,17 @@ public final class OwnNav implements Nav {
 		BlockPos best = underBox(p, f, window);
 		if (best != null) return best;
 		if (inClosedGate) return f;
-		return p.isInWater() && window.cell(f.getX(), f.getY() - 1, f.getZ()).isWater() ? f.below() : f;
+		if (p.isInWater()) return window.cell(f.getX(), f.getY() - 1, f.getZ()).isWater() ? f.below() : f;
+		if (p.onClimbable()) return f;
+		// 記著站在地上，腳下與碰撞箱底下卻都沒有站得住的格子(堡壘驗收第 2 條走下台階時)：從這格算，起點底下沒有落腳面，
+		// 一步都展不出來，只展開起點就說無路。正下方那格站得住就是正要落進去，從那格算；記下當時的位置，查是哪一種站法
+		boolean landing = !Double.isNaN(ActionRules.standSurfaceY(window, f.getX(), f.getY() - 1, f.getZ()));
+		if (log != null) {
+			log.log(ActionLog.Source.system, "nav_start_unsupported", String.format(java.util.Locale.ROOT,
+				"feet=%s player=%.3f,%.3f,%.3f on_ground=%b fall=%.2f vy=%.3f landing=%b", f.toShortString(), p.getX(), p.getY(), p.getZ(),
+				p.onGround(), p.fallDistance, p.getDeltaMovement().y, landing));
+		}
+		return landing ? f.below() : f;
 	}
 
 	/** 碰撞箱踩著的站位格({@link ActionRules#standUnderBox})；都沒有回 null。 */
@@ -929,6 +950,7 @@ public final class OwnNav implements Nav {
 			}
 
 			recordTick(mc, step.kind(), result.kind().name().toLowerCase(Locale.ROOT), result.note());
+			lastDriverNote = result.note();
 
 			switch (result.kind()) {
 				case RUNNING -> {
@@ -960,11 +982,16 @@ public final class OwnNav implements Nav {
 		return false;
 	}
 
+	/** 這一步的驅動上一個 tick 回報的狀態(逾時時寫進重算原因)。 */
+	private String lastDriverNote;
+
 	private boolean handleStepTimeout(Minecraft mc, PathStep step) {
 		if (entityBlockCount < MAX_ENTITY_RETRIES) {
 			entityBlockCount++;
 			addTransientPenalty(step.toX(), step.toY(), step.toZ());
-			triggerReplan(mc, "step_timeout_retry_" + entityBlockCount);
+			// 逾時的是哪一步、驅動最後停在什麼狀態(重算紀錄裡看得到)
+			triggerReplan(mc, "step_timeout_retry_" + entityBlockCount + " step=" + step.kind() + "@" + step.toX() + "," + step.toY() + "," + step.toZ()
+				+ " last=" + lastDriverNote);
 			return false;
 		}
 		NavOutcome out = NavOutcome.executionBlocked(activeVersion, step.kind(),
@@ -1079,6 +1106,9 @@ public final class OwnNav implements Nav {
 		tripReplanTotal++;
 		clearRouteState(mc);
 		recordTick(mc, null, "replan", reason);
+		// 導航紀錄只在失敗時存檔；成功的那一趟中途為什麼重算也要查得到
+		if (log != null) log.log(ActionLog.Source.system, "nav_replan", Kv.of().put("trip", currentTripId).put("reason", reason)
+			.put("pos", Fmt.pos(mc.player == null ? BlockPos.ZERO : mc.player.blockPosition())).toString());
 		if (activeGoal != null) {
 			beginSearch(mc);
 		}
@@ -1499,11 +1529,11 @@ public final class OwnNav implements Nav {
 		return sb.toString();
 	}
 
-	/** 有挖放的一步做完了：記下動作與動到的格子(天然方塊也記)，事後能對照世界實際少了、多了什麼。 */
+	/** 有挖放的一步做完了：記下動作、花了幾個 tick 與動到的格子(天然方塊也記)，事後能對照世界實際少了、多了什麼。 */
 	private void logStepChanges(PathStep done) {
 		if (log == null || done.changes().isEmpty()) return;
 		log.log(ActionLog.Source.system, "nav_step", Kv.of().put("trip", currentTripId).put("kind", done.kind())
-			.quoted("cells", changedCells(done).trim()).toString());
+			.quoted("cells", changedCells(done).trim()).put("ticks", stepAge).toString());
 	}
 
 	private void logTripEnd(Minecraft mc, NavOutcome out, boolean failure) {

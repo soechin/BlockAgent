@@ -727,6 +727,7 @@ class NavExperimentsTest {
 			o.get("portals").getAsBoolean(),
 			false,
 			PathRules.FREE.closesDoors(),
+			false,
 			false);
 	}
 }

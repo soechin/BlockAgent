@@ -11,10 +11,10 @@
 | `MeleeGameTest/ring_geared` | 全副武裝被遠程包圍，60 秒內沒打完或甩掉整群(12-18 完整回歸 1 次：剩 3 隻骷髏，`result=preempted_by_retreat`、之後兩場 `disengaged`，重跑通過) | 連跑量通過率；再失敗時看撤退搶走戰鬥後為什麼沒回頭清掉骷髏 | 2026-12-18 | `全副武裝被遠程包圍` |
 | `MobCombatGameTest/breeze` | 沒打死旋風人(12-18 完整回歸 1 次，重跑通過) | 連跑量通過率；再失敗時看旋風人跳開與風彈期間的追擊紀錄 | 2026-12-18 | `應打死旋風人` |
 | `RangedGameTest/bow_kite_lava`、`bow_kite` | 沒有邊拉弓邊退或兩箭之間換位。較早的失敗是殭屍不追、無從驗證；12-16 連跑 `bow_kite_lava` 9/10(失敗那次殭屍有追、也打死了)、`bow_kite` 49/50 | 殭屍不追時查追蹤條件；殭屍有追時查失敗那次的走位紀錄 | 2026-12-16 | `被殭屍追時應邊拉弓邊退` |
-| `DragonGameTest/realistic_end_island` | 摔落、龍息打斷射擊或登柱失敗。登柱：墊高途中龍息落在身上，躲龍息的反射在墊腳柱上沒有落腳處而被推下柱子(R170)，柱腳的龍息還沒散時重算用完 15000 個節點；重試已改成等附近龍息散了再算。走進終界出口門：伺服器落後時，打龍任務等出口門亮起來的 300 個客戶端 tick 先用完，把主島中心當出口門回報，客戶端到 `portal` 時還沒有出口門方塊(12-17 完整回歸的動作紀錄證實：`exit_source=center_fallback portal_wait_ticks=300`，同一份 log 20 次 `Can't keep up`、最多落後 2360 tick)。打龍時被終界龍打死(12-17 完整回歸 1 次，`dragon_hp=40 crystals_left=0`，水晶已全清) | 登柱再失敗時看重試有沒有等到龍息散(`waited for dragon breath, faded=`)。出口門：決定打龍任務改成等龍被移除，或等客戶端看到出口門再結案。同世界重跑須排除水晶已被摧毀的影響。被龍打死時看打龍任務最後幾秒的走位與龍的衝撞或啃咬 | 2026-12-18 | `應用弓射爆無籠終界水晶` `應墊高到籠柱頂` `墊高到籠柱頂應存活` `應能墊高並拆掉水晶鐵欄杆` `走進原版終界出口門應啟動` `終界主島龍戰應打倒終界龍` |
+| `DragonGameTest/realistic_end_island` | 摔落、龍息打斷射擊或登柱失敗。登柱：墊高途中龍息落在身上，躲龍息的反射在墊腳柱上沒有落腳處而被推下柱子(R170)，柱腳的龍息還沒散時重算用完 15000 個節點；重試已改成等附近龍息散了再算。走進終界出口門：伺服器落後時，打龍任務等出口門亮起來的 300 個客戶端 tick 先用完，把主島中心當出口門回報，客戶端到 `portal` 時還沒有出口門方塊(12-17 完整回歸的動作紀錄證實：`exit_source=center_fallback portal_wait_ticks=300`，同一份 log 20 次 `Can't keep up`、最多落後 2360 tick)。打龍時被終界龍打死(12-17 完整回歸 1 次，`dragon_hp=40 crystals_left=0`，水晶已全清)。從柱頂回主島中央時掉出世界(12-18 完整回歸 1 次：射完水晶後伺服器記到「standing on air」，接著 `fell out of the world`，重跑通過) | 登柱再失敗時看重試有沒有等到龍息散(`waited for dragon breath, faded=`)。出口門：決定打龍任務改成等龍被移除，或等客戶端看到出口門再結案。同世界重跑須排除水晶已被摧毀的影響。被龍打死時看打龍任務最後幾秒的走位與龍的衝撞或啃咬。掉出世界時看下柱與回主島那段的導航紀錄，是腳下方塊被打掉還是走出柱頂 | 2026-12-18 | `應用弓射爆無籠終界水晶` `應墊高到籠柱頂` `墊高到籠柱頂應存活` `應能墊高並拆掉水晶鐵欄杆` `走進原版終界出口門應啟動` `終界主島龍戰應打倒終界龍` `從柱頂回主島中央應存活` |
 | `DragonGameTest/enderman` | 低血開局進食後超時(12-16 連跑 49/50) | 記錄終界使者位置與交手過程 | 2026-12-16 | `秒內應打死惹毛的終界使者` |
 | `NetherEndGameTest/barter_piglin` | 第二次交易時豬布林 20 tick 內沒收下金錠(原速 5 次 1 次，`given=0/2`「the piglin did not take the gold」)，情境等不到回禮可鎖(12-16 連跑 8/10，同樣 `task=none`)。另一種：傳送到地獄後 5 秒內客戶端沒看到伺服器剛挖好的小房間(12-16 完整回歸 1 次、重跑通過) | 失敗時印出豬布林的副手、記憶(`ADMIRING_DISABLED`、`ADMIRING_ITEM`)與上一輪的回禮去向，對照原版 `PiglinAi.mobInteract` 的收下條件 | 2026-12-18 | `應在原版回禮的撿取延遲中鎖住回禮` `客戶端沒看到地獄的小房間` |
-| `MobCombatGameTest/piglin` | 弩手逼近 8 格內才觸發自衛(12-16 連跑 9/10) | 查觸發距離 | 2026-12-16 | `遠程豬布林弩手應在近戰範圍` |
+| `MobCombatGameTest/piglin` | 弩手逼近 8 格內才觸發自衛(12-16 連跑 9/10) | 查觸發距離 | 2026-12-18 | `遠程豬布林弩手應在近戰範圍` |
 | `MeleeGameTest/flank_melee` | 背後著火的殭屍點燃玩家(12-16 連跑 8/10) | 查漏擋哪一擊 | 2026-12-16 | `背後著火的殭屍不應打到自己` |
 | `MobCombatGameTest/blaze_burst` | 打死烈焰使者卻著過火(12-17 完整回歸 1 次、重跑通過；12-17 連跑 49/50)。連跑失敗那次火是小火球打中點的：第一次著火時伺服器 `last_damage=fireball/small_fireball`、`server_fire_ticks=93`，客戶端 `blocking=true`，身邊沒有火方塊，烈焰使者在 7.1 格外的高處(`back_off_high_blaze`、`wait_high_blaze`)，整場 `hits_taken=3 shield_blocks=0` | 盾舉著卻沒擋到：小火球打中的那一刻記下盾舉了幾 tick(原版要過舉盾延遲才擋)、面向與火球來向的夾角，分辨是舉得太晚還是沒對準高處的火球 | 2026-12-17 | `打烈焰使者整場不應著火` |
 | `CraftGameTest/smithing_trim` | 重複紋飾遭拒後材料未回背包(12-16 連跑 49/50) | 查多組連跑時的背包同步 | 2026-12-16 | `失敗時東西應收回背包` |
@@ -24,3 +24,10 @@
 | `GotoGameTest/follow_unreachable_floor` | 跟隨不可達樓層的玩家時回 `NOT_FOUND`「player not nearby」，不是帶高度差的 `PATH_BLOCKED`(12-16 1 次、重跑通過) | 再失敗時看朋友假玩家的位置與客戶端看不看得到他 | 2026-12-16 | `不可達的樓層應回報高度差` |
 | `NetherEndGameTest/eye_bearing` | 丟終界之眼的回報沒有方向與 `side`，只有 `OK started task=use_item`(12-17 1 次，重跑也失敗；同一輪專用伺服器情境逾時、另一個客戶端沒跑完，之後兩次都通過) | 再失敗時確認同一輪有沒有別的情境拖慢機器，再看丟出後到眼睛被看到的 tick 數 | 2026-12-17 | `應有方向與 side` |
 | `AnimalGameTest/livestock_breed_5x5` | 做完要出欄時以 `PATH_BLOCKED`「cannot walk back to the gate」、`phase=exit` 結案，人留在欄裡(12-17 改成貼門板出欄之前出現過 1 次，當時沒有記錄；之後約 390 次沒再出現) | 再發時看 `gate_blocked`(人在不在欄內、在不在門格、門開著沒有、門口與貼著人的動物) | 2026-12-17 | `cannot walk back to the gate` |
+
+## 不屬於單一情境的
+
+- **遊戲啟動後卡住，進不了世界**(12-18 完整回歸的重跑階段 1 次)。`200.log` 停在建完材質圖集、Realms 授權失敗那一行，之後 18 分鐘沒有輸出，`bin/verify` 也不會逾時結束。執行緒傾印(`build/verify/1797582530588350000/retry/stuck-threads.txt`)：
+  - 「Render thread」在 `Minecraft.postRunTasks` 等 `Semaphore.acquire`(fabric-client-gametest-api 的 `postRunTasksHook`)。
+  - 「Test thread」在 `ThreadingImpl.enterPhase` 等 `Phaser.arriveAndAwaitAdvance`。
+  - 兩邊互等，堆疊裡沒有專案的程式。下一步：再出現時對照 fabric-client-gametest-api 的 `ThreadingImpl` 看兩個執行緒怎麼交接；考慮讓 `bin/verify` 在啟動後一段時間沒有輸出就停掉重開。處理方式：停掉那個遊戲程序，用 `bin/verify cases` 只重跑該輪要重跑的情境。

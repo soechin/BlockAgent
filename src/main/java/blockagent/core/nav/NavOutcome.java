@@ -57,7 +57,10 @@ public record NavOutcome(
 			case MISSING_MATERIALS -> "insufficient scaffold materials";
 			case BUDGET_EXHAUSTED -> "search budget exhausted (" + res.stats().expandedNodes() + "/" + res.stats().budget() + ")";
 			case UNLOADED_CHUNK -> "path blocked by unloaded chunk";
-			case NO_PATH -> res.undiagnosed()
+			// 目標端預檢(Pathfinder.GoalPrecheck)證明目的地本身進不去：岩漿、不能挖的方塊、四面封死
+			case NO_PATH -> "goal_precheck".equals(res.phase1StopReason())
+				? "the destination itself cannot be stood in (lava, an unbreakable or protected block, or sealed in)"
+				: res.undiagnosed()
 				? "no reachable path (could not tell whether a missing move or more scaffold would help: that check ran out of budget)"
 				: "no reachable path";
 			default -> r.name().toLowerCase(java.util.Locale.ROOT);
