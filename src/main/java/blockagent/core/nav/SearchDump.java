@@ -416,6 +416,8 @@ public final class SearchDump {
 		m.put("enableDiagnosticRelaxation", c.enableDiagnosticRelaxation());
 		m.put("enabledDrivers", c.enabledDrivers().stream().map(Enum::name).sorted().toList());
 		m.put("returnNodeBudget", c.returnNodeBudget());
+		SearchConfig.Arrival a = c.arrival();
+		if (a != null) m.put("arrival", List.of(a.fromX(), a.fromY(), a.fromZ(), a.toX(), a.toY(), a.toZ(), a.dug()));
 		return m;
 	}
 
@@ -437,7 +439,15 @@ public final class SearchDump {
 			o.get("enableDiagnosticRelaxation").getAsBoolean(),
 			drivers,
 			version,
-			o.get("returnNodeBudget").getAsInt());
+			o.get("returnNodeBudget").getAsInt(),
+			decodeArrival(o));
+	}
+
+	private static SearchConfig.Arrival decodeArrival(JsonObject o) {
+		if (!o.has("arrival")) return null;
+		JsonArray a = o.getAsJsonArray("arrival");
+		return new SearchConfig.Arrival(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt(), a.get(3).getAsInt(), a.get(4).getAsInt(),
+			a.get(5).getAsInt(), a.get(6).getAsBoolean());
 	}
 
 	private static Map<String, Object> encodeEntry(RecordedGrid.CellEntry e) {

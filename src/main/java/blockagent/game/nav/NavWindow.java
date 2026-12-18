@@ -205,11 +205,11 @@ public final class NavWindow implements NavGrid {
 		}
 
 		boolean canBreak;
-		// 岩漿原版可以直接放方塊取代(Cell 為了別的動作不把它算可替換)：准不准由各動作自己看格子，開路的鋪岩漿要用
-		boolean canPlace = cell.replaceable() || cell.isLava();
+		// 只看規則：那一格現在是什麼(能不能直接放上去)由各動作看格子，同一步先挖掉再放的(開路把岩漿塊換成路面)也照樣准
+		boolean canPlace = true;
 		if (policy != null) {
 			canBreak = cell.breakable() && policy.breaks().allows(x, y, z, state);
-			canPlace = canPlace && !policy.noScaffold().contains(x, y, z);
+			canPlace = !policy.noScaffold().contains(x, y, z);
 		} else {
 			canBreak = cell.breakable();
 		}

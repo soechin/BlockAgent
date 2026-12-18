@@ -82,7 +82,9 @@ class DigRulesTest {
 
 	/**
 	 * 石頭裡挖出來的 5×3 房間，一面牆邊排著床、箱子、熔爐；正下方是一樣大的洞穴，隔著 3 格厚的石頭地板。
-	 * 人在洞穴裡箱子的正下方，要去傢俱旁邊的角落：只能挖穿地板，哪一欄都是挖 3 格，所以洞要開在離傢俱兩格的地方。
+	 * 人在洞穴裡箱子的正下方，要去傢俱旁邊的角落：只能挖穿地板，洞要開在離傢俱兩格的地方。
+	 * 往上挖穿地板是挖成階梯一階一階上去(地板 3 格厚，挖 6 格、墊 2 格)：搜尋看的是動工前的世界，同一次計畫裡不在自己挖開的那一格
+	 * 原地墊高往上。先前預期「只挖一欄 3 格」只在合成地形成立。
 	 */
 	@Test
 	void digsUpThroughTheFloorAwayFromFurniture() {
@@ -97,7 +99,8 @@ class DigRulesTest {
 		};
 		Trip trip = travel(room, keys(furniture), Set.of(), new int[]{0, 60, -1}, new Goal.Block(-2, 65, -1), PathRules.FREE, 16);
 		assertEquals(SearchResult.Status.REACHED, trip.status());
-		assertEquals(3, trip.broke().size(), "地板 3 格厚，只挖一欄：" + trip);
+		assertEquals(6, trip.broke().size(), "地板 3 格厚，挖成階梯上去：" + trip);
+		assertEquals(2, trip.placed().size(), "階梯底下墊 2 格：" + trip);
 		assertTrue(nearest(trip.broke(), furniture) >= 2, "挖掉的每一格都要離傢俱兩格以上：" + trip);
 	}
 
@@ -124,7 +127,8 @@ class DigRulesTest {
 
 	/**
 	 * 坍塌的礦道(4 格落石)正上方是儲藏室。儲藏室裡有箱子時，鑿穿地板一定會挖到箱子旁邊，比清掉落石貴：清落石、沿礦道走上去。
-	 * 沒有箱子時鑿穿地板比較便宜，照鑿(空房間的地板沒有東西保護)。四種擺法找到的都要是最便宜的路。
+	 * 沒有箱子時也清落石：從礦坑正上方鑿穿地板要在自己挖開的那一格原地墊高往上，搜尋看的是動工前的世界，同一次計畫裡不這樣走
+	 * (先前預期「鑿穿 3 格地板」只在合成地形成立)。四種擺法找到的都要是最便宜的路。
 	 */
 	@Test
 	void clearsRubbleRatherThanDigUpBesideAChest() {
@@ -143,12 +147,8 @@ class DigRulesTest {
 			Trip trip = travel(mine, keys(chests), Set.of(), new int[]{0, 60, 0}, new Goal.Block(0, 65, 0), PathRules.FREE, 16);
 			assertEquals(SearchResult.Status.REACHED, trip.status());
 			Set<Long> rubble = keys(new int[]{15, 60, 0}, new int[]{15, 61, 0}, new int[]{16, 60, 0}, new int[]{16, 61, 0});
-			if (chests.length == 0) {
-				assertEquals(3, trip.broke().size(), "沒有箱子：鑿穿 3 格地板：" + trip);
-			} else {
-				assertEquals(rubble, trip.broke(), "有箱子：只清落石：" + trip);
-				assertTrue(trip.placed().isEmpty(), "沿礦道走上去不用墊：" + trip);
-			}
+			assertEquals(rubble, trip.broke(), "只清落石：" + trip);
+			assertTrue(trip.placed().isEmpty(), "沿礦道走上去不用墊：" + trip);
 			SearchResult cheapest = Pathfinder.dijkstra(new DigCostGrid(mine.get(), keys(chests), Set.of()), 0, 60, 0, new Goal.Block(0, 65, 0),
 				PathRules.FREE, 16, SearchConfig.defaults().withBudget(200_000, ROUND), true);
 			assertEquals(cheapest.totalCost(), trip.cost(), 1e-6, "找到的要是最便宜的路(箱子 " + chests.length + " 個)");

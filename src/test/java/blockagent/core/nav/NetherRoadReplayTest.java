@@ -46,6 +46,9 @@ class NetherRoadReplayTest {
 		assertTrue(there.exposed(g).isEmpty(), "路上每一格四邊都沒有會出事的邊：" + there.exposed(g));
 		assertTrue(there.suspendedWidths(g).stream().noneMatch(RoadReplay.Road::sandwiched), "懸空段沒有 1 格寬夾在 3 格寬中間：" + there.suspendedWidths(g));
 		assertTrue(there.dugFloors().isEmpty(), "沒有挖掉前面走過的地板：" + there.dugFloors());
+		assertTrue(there.lowStairs(g).isEmpty(), "挖出來的每一階頭上 4 格高：" + there.lowStairs(g));
+		assertTrue(there.hotCorners(g).isEmpty(), "斜走的轉角腳下沒有岩漿塊：" + there.hotCorners(g));
+		assertEquals(0, there.turns(g)[1], "挖出來的路段沒有垂直轉彎(要轉用斜挖)：" + there);
 		// 整條路開完之後，路上站過的每一格都還站得住(後面的步驟沒有挖掉前面台階的地板)
 		for (PathStep st : there.steps()) {
 			assertTrue(!Double.isNaN(ActionRules.standSurfaceY(g, st.toX(), st.toY(), st.toZ())), "開完之後還站得住：" + st);

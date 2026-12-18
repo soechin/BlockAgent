@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -21,7 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * 只旁聽回送、不用 {@code OwnershipTracker.confirmBlockUpdate}：導航的驅動自己在等同一格的回送，這裡再登記一次會把它的等待蓋掉。
  * 只記任務自己在跑的時候(反射接手期間的挖放不算任務的)。{@code goto} 放下的只記尋路墊腳({@code OwnershipTracker.isPlacingPathScaffold})；
  * {@code make_path} 放的是路面(正式放置)，全部都記({@link #road})。
- * 挖掉自己這一趟放的墊腳不算挖了，只是它不再留著；別人或落沙改掉那一格同樣從留著的格子拿掉。
+ * 挖掉自己這一趟放的墊腳不算挖了，只是它不再留著；別人或落沙改掉那一格同樣從留著的格子拿掉。打滅火不算挖了(滅火反射走路時順手打，不暫停任務)。
  */
 public final class PathChanges {
 	private final OwnershipTracker tracker;
@@ -61,7 +62,8 @@ public final class PathChanges {
 	}
 
 	private void onSelfBroke(BlockPos pos, BlockState before) {
-		if (counting.getAsBoolean()) breaking.put(pos.immutable(), before.getBlock());
+		// 打滅火(滅火反射順手打的，不中斷任務)不是挖掉方塊：地形沒變
+		if (counting.getAsBoolean() && !(before.getBlock() instanceof BaseFireBlock)) breaking.put(pos.immutable(), before.getBlock());
 	}
 
 	private void onServerBlock(BlockPos pos, BlockState state) {

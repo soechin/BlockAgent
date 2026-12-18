@@ -317,6 +317,27 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
+	 * 一整片岩漿塊當地板、下面是岩漿、兩側是基岩牆繞不過去，起點的地板與整片天花板是基岩(往下開不了階梯：挖出來的階梯頭上要 4 格高)：
+	 * 只能在同一個高度把岩漿塊挖掉換成實心方塊鋪過去。正式的 {@code NavWindow} 不能把還沒挖掉的岩漿塊當成不能放(曾經整段 PATH_BLOCKED、
+	 * 完全不動工)。不站在岩漿塊上。
+	 */
+	@Test
+	void aMagmaFloorOverLavaBetweenWallsIsReplaced() {
+		Site s = new Site(24);
+		s.lakeBetweenWalls();
+		s.box(4, 63, -14, 36, 63, 14, Blocks.MAGMA_BLOCK);
+		s.box(-20, 66, -14, 64, 66, 14, Blocks.BEDROCK);
+		s.box(-3, 63, -14, 3, 63, 14, Blocks.BEDROCK);
+
+		Event done = s.run(20, null, 0, 20 * 60 * 10);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (BlockPos b : s.task.route()) assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
+		s.assertWalkable();
+	}
+
+	/**
 	 * 橫過整片場地的深岩漿湖：路面直接鋪在岩漿面上過去，高度不變，兩側也補成實心(鋪成 3 格寬；貼著場地邊的基岩牆走時，
 	 * 牆那一側本來就是實心，少放一格比較快)；填料先用地獄石，圓石留著。
 	 */

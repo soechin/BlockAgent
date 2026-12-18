@@ -48,7 +48,7 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
 
 /**
- * 地獄門到真實的地獄堡壘開路(驗收用，只在點名時跑：{@code bin/verify cases nether_fortress_roads})。另一個點名才跑的情境把前兩條路的地形存下來給離線重放(見 {@link #captureTerrain})。
+ * 地獄門到真實的地獄堡壘開路(驗收用，只在點名時跑：{@code bin/verify cases nether_fortress_roads})。另一個點名才跑的情境把前三條路的地形存下來給離線重放(見 {@link #captureTerrain})。
  * <p>
  * 世界：測試世界的預設設定(超平坦主世界、種子 1)打開結構生成，地獄照原版生成，有堡壘與堡壘遺跡；和平難度、不生怪(使用者指定「沒怪的地獄」)。
  * 起點：在主世界出生點旁用指令立一座點燃的傳送門、把人放進去，地獄那一側的門由原版找位置生成；人放到門前站得住的那一格(從門走出來那一步省略)。
@@ -60,7 +60,7 @@ import static blockagent.testkit.TestKit.check;
  * 記下回家幾趟、整條路用掉多少填料；
  * 停在未載入的地方也再呼叫一次；開不到(停滯、走不通、逾時)就記下停在哪、為什麼、離終點多遠，接著跑下一條。每一條開完後沿著開路時站過的格子
  * 一段一段 goto 回起點、再一段一段 goto 回終點(見 {@link #walkTheRoad})，記下路上每一段懸空的路(見 {@link #suspendedSections})，
- * 最後檢查地獄門沒被動到。每一條的數字、截圖與平面圖寫到 {@code build/nether-fortress/}；最後有任何一條沒過才判失敗。挖到堡壘的方塊只記數，不算失敗。
+ * 檢查挖出來的每一階頭上 4 格高(見 {@link #lowStairs})、岩石裡沒有垂直轉彎(見 {@link #turns})，最後檢查地獄門沒被動到。每一條的數字(含上下台階、垂直與 45 度轉彎的次數)、截圖與平面圖寫到 {@code build/nether-fortress/}；最後有任何一條沒過才判失敗。挖到堡壘的方塊只記數，不算失敗。
  * <p>
  * 同一個世界跑兩次結果可能不同：搜尋本身是確定的(離線重放同一塊地形每次一樣)，差在遊戲裡每次重算時人站在哪、看得到哪些區塊。
  * 撿回多少挖下來的方塊(掉進岩漿、滾遠的撿不到)會決定填料在哪裡不夠、在哪裡停下重算；區塊載入的快慢決定搜尋在哪裡碰到未載入而分段；
@@ -127,8 +127,8 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static final int LAVA_FLOW = 7;
 	/** 目的地上面幾層的岩漿也算(設計取捨：流下來落地後又能往旁邊流滿 {@link #LAVA_FLOW} 格；橋的走道約 4 格高)。 */
 	private static final int LAVA_ABOVE = 4;
-	/** 存地形的路有幾條(第 1 條短路、第 2 條停在半路)。 */
-	private static final int CAPTURED_ROADS = 2;
+	/** 存地形的路有幾條(第 1 條短路、第 2 條停在半路、第 3 條快到堡壘的陡坡用完搜尋額度)。 */
+	private static final int CAPTURED_ROADS = 3;
 	/** 存地形時起點到目的地的外框往外多留幾格(設計取捨：上一輪第 3 條偏離直線最多約 60 格，短路留 45 格夠繞)。 */
 	private static final int CAPTURE_MARGIN = 45;
 	/** 存地形的高度範圍：岩漿海(y=31)以下到頂層基岩(y=123)以下，路會往下挖、往上爬的高度都在裡面。 */
@@ -228,6 +228,10 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		double walkDamage;
 		/** 開完之後，起點與終點周圍八格裡踩出去會出事的格子(開路的「掉下去的後果」規則)。 */
 		final List<String> unsafeEnds = new ArrayList<>();
+		/** 開完之後，挖出來的階梯裡頭上不到 4 格的(開路的規格：每一階比剛好過得去多留一格)。 */
+		final List<String> lowStairs = new ArrayList<>();
+		/** 開完之後轉彎的次數(見 {@link #turns})。 */
+		int[] turns = new int[3];
 
 		Road(int index, BlockPos target) {
 			this.index = index;
@@ -286,6 +290,8 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			open(k, start, road, allPieces);
 			road.suspended.addAll(k.server.computeOnServer(s -> suspendedSections(s.getLevel(Level.NETHER), road.route)));
 			road.suspended.forEach(sec -> System.out.println("[fortress] 第 " + road.index + " 條懸空段 " + sec));
+			road.lowStairs.addAll(k.server.computeOnServer(s -> lowStairs(s.getLevel(Level.NETHER), road)));
+			road.turns = k.server.computeOnServer(s -> turns(s.getLevel(Level.NETHER), road));
 			road.unsafeEnds.addAll(unsafeAround(k, "start", start));
 			if (road.arrived) road.unsafeEnds.addAll(unsafeAround(k, "end", road.route.getLast()));
 			if (road.arrived) walkTheRoad(k, road);
@@ -311,6 +317,8 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			if (!r.walkProblems.isEmpty()) failures.add(r.index + "：沿路 goto 有 " + r.walkProblems.size() + " 段沒有只用走的走到：" + r.walkProblems);
 			if (r.walkDamage > 0) failures.add(r.index + "：沿路 goto 受傷 " + r.walkDamage + " 點");
 			if (!r.unsafeEnds.isEmpty()) failures.add(r.index + "：路的兩頭旁邊有踩出去會出事的格子：" + r.unsafeEnds);
+			if (!r.lowStairs.isEmpty()) failures.add(r.index + "：挖出來的階梯頭上不到 4 格：" + r.lowStairs);
+			if (r.turns[1] > 0) failures.add(r.index + "：岩石裡有垂直轉彎 " + r.turns[1] + " 次");
 			List<Section> sandwiched = r.suspended.stream().filter(Section::sandwiched).toList();
 			if (!sandwiched.isEmpty()) failures.add(r.index + "：懸空段有 1 格寬夾在 3 格寬中間：" + sandwiched);
 		}
@@ -618,7 +626,72 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		road.walkDamage = (after[0] - before[0]) / 10.0;
 	}
 
+	/**
+	 * 開完之後走過的路轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}：相鄰兩段水平移動的方向夾 90 度(含以上)或 45 度。
+	 * 岩石裡的是轉彎處(腳或頭)是這條路挖開的，而且開路的規則不放行：轉彎內側的另一個轉角有實心方塊(人沒辦法斜切過去)，
+	 * 也沒有水、岩漿或挖不動的方塊(同導航的 {@code Pathfinder.zigzagInRock}；開路的規格：必須是 0)。
+	 */
+	private static int[] turns(ServerLevel level, Road r) {
+		int[] n = new int[3];
+		int[] prev = null;
+		BlockPos before = null;
+		for (int i = 1; i < r.route.size(); i++) {
+			BlockPos a = r.route.get(i - 1);
+			BlockPos b = r.route.get(i);
+			int[] dir = {Integer.signum(b.getX() - a.getX()), Integer.signum(b.getZ() - a.getZ())};
+			if (dir[0] == 0 && dir[1] == 0) continue;
+			if (prev != null && (dir[0] != prev[0] || dir[1] != prev[1])) {
+				if (dir[0] * prev[0] + dir[1] * prev[1] > 0) {
+					n[2]++;
+				} else {
+					n[0]++;
+					boolean dug = r.dugCells.contains(a) || r.dugCells.contains(a.above());
+					BlockPos corner = before.offset(dir[0], 0, dir[1]);
+					boolean open = true, exempt = false;
+					for (int y = Math.min(before.getY(), b.getY()); y <= Math.max(before.getY(), b.getY()) + 1; y++) {
+						BlockPos c = new BlockPos(corner.getX(), y, corner.getZ());
+						open &= !solid(level, c);
+						exempt |= undiggable(level, c);
+					}
+					if (dug && !open && !exempt) n[1]++;
+				}
+			}
+			prev = dir;
+			before = a;
+		}
+		return n;
+	}
+
+	/**
+	 * 走過的相鄰兩格差一層、而且這一階是挖出來的(較低那一欄腳到頭上第 4 格裡有開路挖掉的格子)：較低那一欄從腳往上 4 格都要是空的
+	 * (往下挖是下一階那一欄，往上挖是起點那一欄，都是較低的那一欄)。回傳不到 4 格的那幾階。
+	 */
+	private static List<String> lowStairs(ServerLevel level, Road road) {
+		List<String> low = new ArrayList<>();
+		for (int i = 1; i < road.route.size(); i++) {
+			BlockPos a = road.route.get(i - 1), b = road.route.get(i);
+			if (Math.abs(a.getY() - b.getY()) != 1 || Math.abs(a.getX() - b.getX()) + Math.abs(a.getZ() - b.getZ()) != 1) continue;
+			BlockPos lower = a.getY() < b.getY() ? a : b;
+			boolean dug = false;
+			for (int h = 0; h < 4; h++) dug |= road.dugCells.contains(lower.above(h));
+			if (!dug) continue;
+			for (int h = 0; h < 4; h++) {
+				if (solid(level, lower.above(h))) {
+					low.add(lower.toShortString() + " headroom=" + h);
+					break;
+				}
+			}
+		}
+		return low;
+	}
+
 	/** (pos) 有碰撞箱(站得上去、擋得住人)。 */
+	/** 開路不准挖的轉角：有水或岩漿，或挖不動(基岩這類)。 */
+	private static boolean undiggable(ServerLevel level, BlockPos pos) {
+		BlockState state = level.getBlockState(pos);
+		return !state.getFluidState().isEmpty() || state.getDestroySpeed(level, pos) < 0;
+	}
+
 	private static boolean solid(ServerLevel level, BlockPos pos) {
 		return !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
 	}
@@ -807,6 +880,10 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		}
 		line(sb, "ups", ups);
 		line(sb, "downs", downs);
+		line(sb, "right_turns", r.turns[0]);
+		line(sb, "dug_right_turns", r.turns[1]);
+		line(sb, "diagonal_turns", r.turns[2]);
+		line(sb, "low_stairs", r.lowStairs);
 		line(sb, "pave_blocks", r.paveBlocks);
 		List<Integer> ticks = r.paveTicks.stream().sorted().toList();
 		line(sb, "pave_ticks_median", ticks.isEmpty() ? "" : ticks.get(ticks.size() / 2));

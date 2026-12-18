@@ -186,6 +186,11 @@ public final class OwnNav implements Nav {
 	private int stepsAfterThreatReplan = THREAT_REPLAN_MIN_STEPS;
 	/** 上一次採用前重查沒過的那一步；重搜之後還是卡在同一步就不再重搜。 */
 	private PathStep lastRejectedStep;
+	/**
+	 * 同一個任務最後走完的一步：開路的下一次搜尋(下一段、重算)從它的終點出發時，第一步照它判斷急轉彎(見 {@link SearchConfig.Arrival})。
+	 * 換人接手時清掉；分段是任務一段一段呼叫 {@link #go}，所以 {@code go} 不清。
+	 */
+	private PathStep lastDoneStep;
 	private final SegmentTracker segments = new SegmentTracker();
 	/**
 	 * 開路時連續幾段都沒更靠近目標就停下(設計取捨：開路每一段是用完預算的搜尋，停在當時離目標最近的點；
@@ -194,7 +199,7 @@ public final class OwnNav implements Nav {
 	private static final int ROAD_STALLED_SEGMENTS = 3;
 	/**
 	 * 開路搜尋當作身上有這麼多填料(設計取捨：缺料不進價錢，路線照有料的情況選，採用前才用 {@link RoadFill} 核對身上的量；
-	 * 一段搜尋最多展開 15,000 個節點，放的方塊數不會超過這個數)。
+	 * 一段搜尋最多展開 {@link SearchConfig#ROAD_TOTAL_BUDGET} 個節點，放的方塊數不會超過這個數)。
 	 */
 	private static final int ROAD_PLANNING_SCAFFOLD = 1_000_000;
 	private final Map<Long, Double> transientPenalties = new HashMap<>();
@@ -264,6 +269,7 @@ public final class OwnNav implements Nav {
 		this.taskOwned = taskOwned;
 		if (!sameHolder) {
 			forgetDoors();
+			lastDoneStep = null;
 			this.currentTripId = ++tripSeq;
 			this.tripStartClock = clock.getAsLong();
 			this.tripReplanTotal = 0;
@@ -596,6 +602,7 @@ public final class OwnNav implements Nav {
 			&& !isCenteringFinalGoal(mc)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
 			if (closeDueDoor(mc, true)) return false;
+			recordFinalStep(mc);
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
 			return false;
 		}
@@ -770,8 +777,10 @@ public final class OwnNav implements Nav {
 			.withDrivers(drivers.keySet())
 			.withGoalVersion(activeVersion)
 			.withReturnBudget(returnBudgetLeft);
-		// 開路：額度用完時先做最有進展的那一段(每一步都確認過走得回去)，到了再接著找
-		return searchRules != null && searchRules.builds() ? config.withPartial(true, config.allowBoundaryPartial()) : config;
+		if (searchRules == null || !searchRules.builds()) return config;
+		// 開路：額度較大；用完時先做最有進展的那一段(每一步都確認過走得回去)，到了再接著找；接著前一步的方向轉彎
+		return config.withBudget(SearchConfig.ROAD_TOTAL_BUDGET, config.perTickNodeQuota()).withPartial(true, config.allowBoundaryPartial())
+			.withArrival(lastDoneStep == null ? null : SearchConfig.Arrival.of(lastDoneStep));
 	}
 
 	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
@@ -1021,7 +1030,8 @@ public final class OwnNav implements Nav {
 
 	private void advanceStep(Minecraft mc) {
 		resetDriver(mc);
-		logStepChanges(route.get(stepIndex));
+		lastDoneStep = route.get(stepIndex);
+		logStepChanges(lastDoneStep);
 		stepIndex++;
 		stepAge = 0;
 		stepsAfterThreatReplan++;
@@ -1527,6 +1537,19 @@ public final class OwnNav implements Nav {
 				.append(c.x()).append(',').append(c.y()).append(',').append(c.z());
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * 到了就結案，不等最後一步的驅動回報做完：人站在這一步的終點時把它當成走完(記成 {@link #lastDoneStep}、記下挖放)，
+	 * 開路下一段的第一步才接得上它的方向，事後對照世界也不缺這一步。
+	 */
+	private void recordFinalStep(Minecraft mc) {
+		if (!hasRoute() || stepIndex >= route.size()) return;
+		PathStep step = route.get(stepIndex);
+		BlockPos f = feet(mc);
+		if (step.toX() != f.getX() || step.toY() != f.getY() || step.toZ() != f.getZ()) return;
+		lastDoneStep = step;
+		logStepChanges(step);
 	}
 
 	/** 有挖放的一步做完了：記下動作、花了幾個 tick 與動到的格子(天然方塊也記)，事後能對照世界實際少了、多了什麼。 */

@@ -111,6 +111,104 @@ class RoadSearchTest {
 		assertWalkableBothWays(g, r.steps());
 	}
 
+	/** 挖出來的每一階頭上的淨空(格)：往下挖是下一階那一欄，往上挖是起點那一欄，從腳那一格往上數到第一個擋住的。 */
+	private static List<Integer> stairHeadroom(NavGrid built, List<PathStep> steps) {
+		List<Integer> heights = new ArrayList<>();
+		for (PathStep s : steps) {
+			if (s.kind() != MoveKind.DIG_ASCEND && s.kind() != MoveKind.DIG_DESCEND) continue;
+			boolean down = s.kind() == MoveKind.DIG_DESCEND;
+			int x = down ? s.toX() : s.fromX(), y = down ? s.toY() : s.fromY(), z = down ? s.toZ() : s.fromZ();
+			int h = 0;
+			while (h < 8 && built.cell(x, y + h, z).passable()) h++;
+			heights.add(h);
+		}
+		return heights;
+	}
+
+	/**
+	 * 在整片岩石裡(上面也是岩石)挖階梯往下、再往上(使用者定的路的規格)：每一階頭上比剛好過得去多留一格，共 4 格高，往下走時看得到下面的路；
+	 * 只多這一格。goto 自己挖的階梯不多留(3 格)。
+	 */
+	@Test
+	void stairsDugForARoadHaveOneMoreBlockOfHeadroom() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid down = new SyntheticGrid().fill(-4, -20, -6, 20, 12, 6, rock).fill(0, 1, 0, 0, 2, 0, Cell.AIR);
+		SearchResult r = road(down, 0, 1, 0, new Goal.Block(10, -5, 0), 64);
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		List<Integer> heights = stairHeadroom(built(down, r.steps()), r.steps());
+		assertTrue(heights.size() >= 5 && heights.stream().allMatch(h -> h == 4), "往下每一階 4 格高：" + heights + " " + r.steps());
+
+		SyntheticGrid up = new SyntheticGrid().fill(-4, -20, -6, 20, 12, 6, rock).fill(0, -6, 0, 0, -5, 0, Cell.AIR);
+		r = road(up, 0, -6, 0, new Goal.Block(10, 1, 0), 64);
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		heights = stairHeadroom(built(up, r.steps()), r.steps());
+		assertTrue(heights.size() >= 5 && heights.stream().allMatch(h -> h == 4), "往上每一階 4 格高：" + heights + " " + r.steps());
+
+		SearchResult walk = Pathfinder.find(down, 0, 1, 0, new Goal.Block(10, -5, 0), PathRules.FREE, 0, SearchConfig.defaults().withBudget(60_000, 60_000));
+		assertEquals(SearchResult.Status.REACHED, walk.status(), walk.toString());
+		List<Integer> gotoHeights = stairHeadroom(built(down, walk.steps()), walk.steps());
+		assertTrue(!gotoHeights.isEmpty() && gotoHeights.stream().allMatch(h -> h == 3), "goto 挖的不多留：" + gotoHeights + " " + walk.steps());
+	}
+
+	/**
+	 * 斜著穿過整片岩石(使用者要求：路是給玩家走的，不能一直轉彎)：每一步都斜著走、兩個轉角一起挖開，沿對角線直走不轉彎，
+	 * 開好之後只用走的來回都走得通。goto 自己挖照東南西北一格一格挖(不多挖轉角)。
+	 */
+	@Test
+	void aDiagonalTunnelIsDugStraightAlongTheDiagonal() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid g = new SyntheticGrid().fill(-4, -10, -4, 14, 12, 14, rock).fill(0, 1, 0, 0, 2, 0, Cell.AIR);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Block(10, 1, 10), 64);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertTrue(r.steps().stream().allMatch(s -> s.toX() - s.fromX() == 1 && s.toZ() - s.fromZ() == 1 && s.toY() == 1),
+			"每一步都沿對角線斜著走：" + r.steps());
+		OverlayGrid built = built(g, r.steps());
+		for (PathStep s : r.steps()) {
+			for (int y = 1; y <= 2; y++) {
+				assertTrue(built.cell(s.toX(), y, s.fromZ()).passable() && built.cell(s.fromX(), y, s.toZ()).passable(), "兩個轉角挖開：" + s);
+			}
+		}
+		assertWalkableBothWays(g, r.steps());
+
+		SearchResult walk = Pathfinder.find(g, 0, 1, 0, new Goal.Block(10, 1, 10), PathRules.FREE, 0, SearchConfig.defaults().withBudget(60_000, 60_000));
+		assertEquals(SearchResult.Status.REACHED, walk.status(), walk.toString());
+		assertTrue(walk.steps().stream().allMatch(s -> s.toX() == s.fromX() || s.toZ() == s.fromZ()), "goto 照東南西北挖：" + walk.steps());
+	}
+
+	/**
+	 * 岩石裡斜著往下、以及不是 45 度的斜線(使用者要求：路不能一直轉彎)：挖出來的路一次只轉 45 度，不開東一格、南一格的鋸齒，
+	 * 也不在自己挖的隧道裡回頭；整段轉彎不超過 2 次(例如先直一段、再斜一段)。往下多挖的轉角照付。
+	 */
+	@Test
+	void tunnelsThroughRockTurnAtMost45DegreesAndRarely() {
+		Cell rock = Cell.solid(15.0, true, true);
+		for (int[] goal : new int[][] {{12, -5, 12}, {16, 1, 8}, {-12, 4, 10}}) {
+			SyntheticGrid g = new SyntheticGrid().fill(-20, -20, -4, 24, 12, 18, rock).fill(0, 1, 0, 0, 2, 0, Cell.AIR);
+			SearchResult r = road(g, 0, 1, 0, new Goal.Block(goal[0], goal[1], goal[2]), 64);
+			assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+			int turns = 0;
+			PathStep prev = null;
+			for (PathStep s : r.steps()) {
+				if (s.toX() == s.fromX() && s.toZ() == s.fromZ()) continue;
+				if (prev != null) {
+					int dot = Integer.signum(prev.toX() - prev.fromX()) * Integer.signum(s.toX() - s.fromX())
+						+ Integer.signum(prev.toZ() - prev.fromZ()) * Integer.signum(s.toZ() - s.fromZ());
+					assertTrue(dot > 0, "一次只轉 45 度：" + prev + " → " + s);
+					if (!sameHeading(prev, s)) turns++;
+				}
+				prev = s;
+			}
+			assertTrue(turns <= 2, "往 " + java.util.Arrays.toString(goal) + " 轉了 " + turns + " 次：" + r.steps());
+			assertWalkableBothWays(g, r.steps());
+		}
+	}
+
+	private static boolean sameHeading(PathStep a, PathStep b) {
+		return Integer.signum(a.toX() - a.fromX()) == Integer.signum(b.toX() - b.fromX())
+			&& Integer.signum(a.toZ() - a.fromZ()) == Integer.signum(b.toZ() - b.fromZ());
+	}
+
 	/**
 	 * 繞不過的寬岩漿池：直直鋪過去，岩漿上的路三格寬。每一步把前方與兩側補成實心(前方那格就是下一步的路面)，
 	 * 價錢是走一格加上每一格放置的時間。
@@ -153,6 +251,63 @@ class RoadSearchTest {
 		for (PathStep s : paved) {
 			assertEquals(1, s.breakCount(), "挖掉岩漿塊：" + s);
 			assertEquals(1, s.placeCount(), "換成實心方塊：" + s);
+		}
+	}
+
+	/**
+	 * 目的地在一大塊基岩裡兩格深的坑底(站得住，但開路最多往下跳一格，進不去)，人站在坑邊的基岩上：額度用完時停在最接近的一點，
+	 * 不能是在坑裡放方塊、站在目的地上面(遊戲測試：堡壘第 2 條這樣停下，目的地從此站不進去)。
+	 */
+	@Test
+	void aPartialRoadNeverFillsTheDestination() {
+		Cell bedrock = Cell.solid(Double.POSITIVE_INFINITY, false, true);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10).fill(2, -10, -3, 8, 2, 3, bedrock).set(5, 1, 0, Cell.AIR).set(5, 2, 0, Cell.AIR);
+		SearchConfig config = SearchConfig.defaults().withBudget(3_000, 3_000).withPartial(true, true);
+		SearchResult r = Pathfinder.find(g, 4, 3, 0, new Goal.Block(5, 1, 0), ROAD, 64, config);
+
+		assertTrue(r.status() != SearchResult.Status.REACHED, r.toString());
+		for (PathStep s : r.steps()) {
+			for (PathStep.BlockChange c : s.changes()) {
+				boolean intoGoal = c.x() == 5 && c.z() == 0 && (c.y() == 1 || c.y() == 2);
+				assertFalse(c.kind() == PathStep.BlockChange.ChangeKind.PLACE && intoGoal, "把目的地鋪掉了：" + s);
+			}
+		}
+	}
+
+	/**
+	 * 靈魂沙(比整格矮)的地面夾在兩排岩漿塊中間：人靠邊站時身體架在比較高的岩漿塊上，原版當成踩著岩漿塊(遊戲測試：地獄開路下一階落在
+	 * 靈魂沙上、旁邊是岩漿塊，被燙到)。路不站在這種格子；斜走的轉角腳下也不是岩漿塊。
+	 */
+	@Test
+	void theRoadDoesNotStandOnALowFloorBesideMagma() {
+		Cell magma = new Cell(Cell.StateKind.KNOWN, 0.0, 1.0, List.of(Box3.FULL), false, false, false, Cell.FluidKind.NONE,
+			Cell.ClimbKind.NONE, Cell.DoorKind.NONE, null, false, false, false, Cell.HazardKind.CONTACT_DAMAGE, false, true, true, 10.0);
+		Cell soulSand = new Cell(Cell.StateKind.KNOWN, 0.0, 0.875, List.of(new Box3(0, 0, 0, 1, 0.875, 1)), true, false, false,
+			Cell.FluidKind.NONE, Cell.ClimbKind.NONE, Cell.DoorKind.NONE, null, false, false, false, Cell.HazardKind.NONE, false, true, true, 10.0);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+		for (int x = 3; x <= 8; x++) {
+			g.set(x, 0, 0, soulSand);
+			for (int z = -3; z <= 3; z += 2) g.set(x, 0, z, magma);
+		}
+		for (int x = 3; x <= 8; x++) {
+			g.set(x, 0, -2, soulSand);
+			g.set(x, 0, 2, soulSand);
+		}
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(12, 0), 64);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		for (PathStep s : r.steps()) {
+			Cell floor = g.cell(s.toX(), 0, s.toZ());
+			boolean replaced = s.changes().stream().anyMatch(c -> c.y() == 0 && c.x() == s.toX() && c.z() == s.toZ());
+			if (s.toY() != 1 || replaced || floor.maxY() >= 1.0) continue;
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					assertFalse(g.cell(s.toX() + dx, 0, s.toZ() + dz).isHarmful(), "站在矮地板上、旁邊是岩漿塊：" + s);
+				}
+			}
+			if (s.toX() != s.fromX() && s.toZ() != s.fromZ()) {
+				assertFalse(g.cell(s.toX(), 0, s.fromZ()).isHarmful() || g.cell(s.fromX(), 0, s.toZ()).isHarmful(), "斜走的轉角是岩漿塊：" + s);
+			}
 		}
 	}
 
@@ -405,6 +560,53 @@ class RoadSearchTest {
 		PathStep last = leg.steps().getLast();
 		assertFalse(dangerousAround(built(g, leg.steps()), last.toX(), last.toY(), last.toZ()).isEmpty(),
 			"只走一段(目標不是整條路的目的地)時，段尾不補：" + leg.steps());
+	}
+
+	/**
+	 * 整條路做完之後，人站過的每一格周圍八格(腳與頭那兩層)沒有岩漿，補的路面上方與它四邊(腳與頭那兩層)也沒有岩漿：
+	 * 人寬 0.6 格，靠邊站時身體伸進隔壁那一格；路面旁邊腳那麼高的岩漿也會流上新補的路面。
+	 */
+	private static List<String> lavaBesideRoad(NavGrid built, List<PathStep> steps) {
+		List<String> lava = new ArrayList<>();
+		for (PathStep s : steps) {
+			for (int y = s.toY(); y <= s.toY() + 1; y++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (built.cell(s.toX() + dx, y, s.toZ() + dz).isLava()) lava.add("站 " + s.toX() + "," + s.toY() + "," + s.toZ() + " 旁 " + (s.toX() + dx) + "," + y + "," + (s.toZ() + dz));
+					}
+				}
+			}
+			for (PathStep.BlockChange c : s.changes()) {
+				if (c.kind() != PathStep.BlockChange.ChangeKind.PLACE || c.y() != s.toY() - 1) continue;
+				for (int y = c.y() + 1; y <= c.y() + 2; y++) {
+					for (int[] d : new int[][] {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+						if (built.cell(c.x() + d[0], y, c.z() + d[1]).isLava()) lava.add("路面 " + c.x() + "," + c.y() + "," + c.z() + " 上方旁 " + (c.x() + d[0]) + "," + y + "," + (c.z() + d[1]));
+					}
+				}
+			}
+		}
+		return lava;
+	}
+
+	/**
+	 * 深谷上的橋，路旁有腳那麼高的岩漿(堡壘驗收第 4 條：從崖邊流下來的岩漿，在人站的那一欄隔壁、比路面高一格，人靠邊時燒到)：
+	 * 一格在路面兩側補的那一欄上面，一格在那一欄再過去一格，一格在頭那麼高、斜對著人站的格子(底下墊著一格石頭)。
+	 * 路照樣開得過去，那幾格岩漿都堵成路的一部分，人站的格子周圍、補的路面上方與四邊都沒有岩漿。
+	 */
+	@Test
+	void lavaBesideTheRoadAtFeetOrHeadHeightIsSealedOff() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
+		g.fill(3, -30, -20, 14, 0, 20, Cell.AIR);
+		g.lava(6, 1, 1);
+		g.lava(9, 1, 2);
+		g.set(12, 1, -1, Cell.solid(15.0, true, true));
+		g.lava(12, 2, -1);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(18, 0), 256);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertTrue(r.steps().stream().allMatch(s -> s.toZ() == 0), "照直線開過去，不繞開：" + r.steps());
+		assertEquals(List.of(), lavaBesideRoad(built(g, r.steps()), r.steps()));
+		assertNoDangerousEdge(g, r.steps());
 	}
 
 	/** 平地上斜著走：同樣快的走法很多，挑貼著直線的，不先把斜走用完再直走。 */

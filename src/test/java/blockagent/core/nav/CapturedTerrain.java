@@ -74,10 +74,16 @@ final class CapturedTerrain implements NavGrid {
 		return id >= 0 && palette[id].canBreak();
 	}
 
+	/**
+	 * 和遊戲端 {@code NavWindow} 同一個語意，只回答規則。早期的擷取存的是「格子能直接放上去而且規則准」：格子本身放不上去的那一格
+	 * 規則沒記下來，當成准(要先挖掉才放得上去，准不准挖另由 {@link #canBreak} 管)。
+	 */
 	@Override
 	public boolean canPlace(int x, int y, int z) {
 		int id = id(x, y, z);
-		return id >= 0 && palette[id].canPlace();
+		if (id < 0) return false;
+		Cell c = palette[id].cell();
+		return palette[id].canPlace() || !(c.replaceable() || c.isLava());
 	}
 
 	@Override

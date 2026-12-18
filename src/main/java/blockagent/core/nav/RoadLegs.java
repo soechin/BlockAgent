@@ -8,7 +8,7 @@ package blockagent.core.nav;
  */
 public final class RoadLegs {
 	/**
-	 * 一段往前推進幾格(設計取捨，離線重放 {@code FortressRoadReplayTest} 量的：一段的搜尋要遠低於 15000 個節點的額度，
+	 * 一段往前推進幾格(設計取捨，離線重放 {@code FortressRoadReplayTest} 量的：一段的搜尋要遠低於開路的節點額度({@link SearchConfig#ROAD_TOTAL_BUDGET})，
 	 * 在客戶端載入的範圍內。第 2 條(349 格)12、16、24、32 格比過：搜尋最多用到 834、2714、14193 個節點，32 格有 3 次用完；
 	 * 停下來重算 29、22、15、12 次，路長都在直線的 1.01 到 1.04 倍。取 16：離額度遠，停的次數比 12 格少)。
 	 */

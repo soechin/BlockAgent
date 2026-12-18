@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import blockagent.Vanilla;
 import blockagent.core.result.ToolResult;
 import blockagent.game.Fmt;
+import blockagent.game.act.Moves;
 import blockagent.game.nav.Goals;
 import java.util.ArrayList;
 import java.util.List;
@@ -134,6 +135,36 @@ class GotoPathChangesFlowTest {
 			assertTrue(r.fc.serverBlock(new BlockPos(2, FEET, 0)).isAir() && r.fc.serverBlock(new BlockPos(2, FEET + 1, 0)).isAir(), "第一層挖穿");
 			assertTrue(r.fc.serverBlock(new BlockPos(3, FEET, 0)).is(Blocks.DIRT) && r.fc.serverBlock(new BlockPos(3, FEET + 1, 0)).is(Blocks.DIRT), "第二層還在");
 			assertEquals(2, count(end, "dug"), end);
+		}
+	}
+
+	/**
+	 * 走到一半，滅火反射把路旁的一撮火打滅(堡壘驗收第 2 條：走既有的路時回報 {@code dug=1})：反射不暫停任務，
+	 * 打滅的火照樣不算挖掉方塊，地形沒變。
+	 */
+	@Test
+	void aFirePutOutOnTheWayIsNotCountedAsDug() {
+		try (GotoRig r = new GotoRig()) {
+			r.fc.serverDelay = SERVER_DELAY;
+			r.fc.floor(-4, -4, 16, 4, FEET - 1, Blocks.NETHERRACK);
+			BlockPos fire = new BlockPos(6, FEET, 2);
+			r.fc.block(fire, Blocks.FIRE);
+			r.breaks = (x, y, z, st) -> r.h.kit.guard.canPathBreak(x, y, z, st);
+			r.fc.standAt(0.5, FEET, 0.5);
+			Runnable nav = r.h.afterTasks;
+			boolean[] snuffed = {false};
+			r.h.afterTasks = () -> {
+				nav.run();
+				if (!snuffed[0] && r.fc.player.getX() >= 5) snuffed[0] = Moves.extinguishOne(r.fc.mc, List.of(fire), false) != null;
+			};
+			BlockPos target = new BlockPos(12, FEET, 0);
+			ToolResult started = r.h.start(new GotoTask(r.h.kit, "goto", Goals.near(target, 1), Fmt.pos(target), target));
+			assertTrue(started.isOk(), started.text());
+			String end = r.runToEnd(1200);
+
+			assertTrue(snuffed[0] && r.fc.serverBlock(fire).isAir(), "火打滅了");
+			assertTrue(end.startsWith("task_done") && end.contains("arrived=12,64,0"), end);
+			assertFalse(end.contains(" dug="), "打滅火不算挖掉：" + end);
 		}
 	}
 

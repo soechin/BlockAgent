@@ -1,0 +1,700 @@
+{
+  "goalVersion": 1,
+  "start": [
+    0,
+    0,
+    0
+  ],
+  "goal": {
+    "type": "near",
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "range": 0
+  },
+  "rules": {
+    "breaks": true,
+    "places": true,
+    "sprints": true,
+    "maxFall": 1,
+    "cheapScaffold": false,
+    "portals": false,
+    "approach": false,
+    "builds": true,
+    "padsStart": true
+  },
+  "availableScaffold": 0,
+  "config": {
+    "totalNodeBudget": 15000,
+    "perTickNodeQuota": 500,
+    "phase1DetourMultiplier": 4.0,
+    "phase1DetourSlackTicks": 1500.0,
+    "phase1DetourCapEnabled": true,
+    "localShapingRequiresOpenSky": true,
+    "maxCandidatesPerCell": 16,
+    "allowBudgetPartial": false,
+    "allowBoundaryPartial": true,
+    "enableDiagnosticRelaxation": true,
+    "enabledDrivers": [
+      "BRIDGE",
+      "CLIMB_DOWN",
+      "CLIMB_UP",
+      "DIAGONAL",
+      "DIG_ASCEND",
+      "DIG_DESCEND",
+      "DIG_DOWN",
+      "DIG_HORIZONTAL",
+      "EXIT_WATER",
+      "FALL",
+      "FILL_GAP_AND_CROSS",
+      "PASS_DOOR",
+      "PASS_IRON_DOOR",
+      "PAVE",
+      "PILLAR_UP",
+      "SHAVE_AND_STEP",
+      "STEP_DOWN",
+      "STEP_PILLAR_TO_LEDGE",
+      "STEP_UP",
+      "SWIM",
+      "WALK"
+    ],
+    "returnNodeBudget": 2000
+  },
+  "expectedStatus": "",
+  "expectedExpanded": 0,
+  "cells": [
+    {
+      "p": [
+        0,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 7.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        1,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "falling": true,
+      "brk": true,
+      "sky": false,
+      "bt": 9.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        2,
+        0,
+        0
+      ],
+      "fluid": "LAVA",
+      "hazard": "LAVA",
+      "brk": true,
+      "sky": false,
+      "bt": 3005.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        3,
+        0,
+        0
+      ],
+      "pass": true,
+      "repl": true,
+      "sky": false,
+      "cp": true
+    },
+    {
+      "p": [
+        4,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 11.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        5,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 17.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        6,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "hazard": "CONTACT_DAMAGE",
+      "brk": true,
+      "sky": false,
+      "bt": 7.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        7,
+        0,
+        0
+      ],
+      "pass": true,
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        8,
+        0,
+        0
+      ],
+      "repl": true,
+      "hazard": "FIRE",
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        9,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 118.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        10,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 13.0,
+      "cp": true
+    },
+    {
+      "p": [
+        11,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 8.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        12,
+        0,
+        0
+      ],
+      "maxY": 0.875,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.875,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 8.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        13,
+        0,
+        0
+      ],
+      "maxY": 1.5,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.375,
+          1.0,
+          1.5,
+          0.625
+        ],
+        [
+          0.375,
+          0.0,
+          0.0,
+          0.625,
+          1.5,
+          0.375
+        ],
+        [
+          0.375,
+          0.0,
+          0.625,
+          0.625,
+          1.5,
+          1.0
+        ]
+      ],
+      "brk": true,
+      "sky": false,
+      "bt": 13.0,
+      "cp": true
+    },
+    {
+      "p": [
+        14,
+        0,
+        0
+      ],
+      "maxY": 1.5,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.375,
+          1.0,
+          1.5,
+          0.625
+        ],
+        [
+          0.375,
+          0.0,
+          0.0,
+          0.625,
+          1.5,
+          0.375
+        ]
+      ],
+      "brk": true,
+      "sky": false,
+      "bt": 13.0,
+      "cp": true
+    },
+    {
+      "p": [
+        15,
+        0,
+        0
+      ],
+      "pass": true,
+      "repl": true,
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        16,
+        0,
+        0
+      ],
+      "maxY": 1.5,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.375,
+          1.0,
+          1.5,
+          0.625
+        ],
+        [
+          0.375,
+          0.0,
+          0.625,
+          0.625,
+          1.5,
+          1.0
+        ]
+      ],
+      "brk": true,
+      "sky": false,
+      "bt": 13.0,
+      "cp": true
+    },
+    {
+      "p": [
+        17,
+        0,
+        0
+      ],
+      "pass": true,
+      "climb": "VINE",
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        18,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 35.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        19,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 15.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        20,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 7.0,
+      "cp": true
+    },
+    {
+      "p": [
+        21,
+        0,
+        0
+      ],
+      "pass": true,
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cp": true
+    },
+    {
+      "p": [
+        22,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 10.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        23,
+        0,
+        0
+      ],
+      "maxY": 0.625,
+      "boxes": [
+        [
+          0.1875,
+          0.0,
+          0.1875,
+          0.8125,
+          0.625,
+          0.8125
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 1.0,
+      "cp": true
+    },
+    {
+      "p": [
+        24,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 8.0,
+      "cp": true
+    },
+    {
+      "p": [
+        25,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 193.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        26,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 193.0,
+      "cp": true
+    },
+    {
+      "p": [
+        27,
+        0,
+        0
+      ],
+      "maxY": 1.0,
+      "boxes": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "solid": true,
+      "brk": true,
+      "sky": false,
+      "bt": 13.0,
+      "cb": true,
+      "cp": true
+    },
+    {
+      "p": [
+        28,
+        0,
+        0
+      ],
+      "pass": true,
+      "hazard": "PORTAL",
+      "sky": false,
+      "cp": true
+    }
+  ],
+  "worldHeight": [
+    0,
+    255
+  ]
+}

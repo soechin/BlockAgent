@@ -198,6 +198,12 @@ public final class ActionRules {
 					tryPave(grid, rules, x, y, z, d[0], 0, d[1], scaffoldUsed, availableScaffold, rej, out);
 				}
 			}
+			// 開路斜著穿岩石：兩個轉角一起挖開，人沿對角線直走，不開成東一格、北一格的鋸齒
+			if (allowNewPassage && standingSolid && rules.builds() && rules.breaks() && drivers.contains(MoveKind.DIG_HORIZONTAL)) {
+				for (int[] d : DIAGONALS) {
+					for (int dy = -1; dy <= 1; dy++) tryDigDiagonal(grid, rules, x, y, z, d[0], dy, d[1], flatTick, rej, out);
+				}
+			}
 
 			// 5. 垂直開闢(准許開闢新通道時才展開：往下挖、原地墊高)
 			if (allowNewPassage && standingSolid) {
@@ -205,7 +211,7 @@ public final class ActionRules {
 					tryDigDown(grid, rules, x, y, z, maxFall, rej, out);
 				}
 				if (rules.places() && drivers.contains(MoveKind.PILLAR_UP)) {
-					tryPillarUp(grid, rules, x, y, z, !originallyStanding, scaffoldUsed, availableScaffold, rej, out);
+					tryPillarUp(grid, rules, x, y, z, scaffoldUsed, availableScaffold, rej, out);
 				}
 			}
 		}
@@ -666,9 +672,13 @@ public final class ActionRules {
 			}
 		}
 		// 轉角下方不能是岩漿：斜走時碰撞箱掃過轉角，原版會把它當成腳下支撐的方塊。開路時轉角的岩漿會先補成路面(見 withRoadSides)。
-		// 岩漿塊不在這裡擋：旁邊有岩漿塊的落腳格照危險倍數加價(Hazards.pathContact)，有別的路就不貼著走
+		// 岩漿塊 goto 不在這裡擋：旁邊有岩漿塊的落腳格照危險倍數加價(Hazards.pathContact)，有別的路就不貼著走；開路的路不准踩到(見 hotCornerFloor)
 		Cell below = grid.cell(cx, cy - 1, cz);
 		if (below.isKnown() && below.isLava() && !rules.builds()) {
+			rej.danger++;
+			return false;
+		}
+		if (rules.builds() && hotCornerFloor(grid, cx, cy - 1, cz)) {
 			rej.danger++;
 			return false;
 		}
@@ -1097,6 +1107,65 @@ public final class ActionRules {
 			digTimeoutTicks(MoveKind.DIG_HORIZONTAL, rawBreakTicks), true, false));
 	}
 
+	/**
+	 * 開路斜著挖一格，平的或上下一階(記成 {@link MoveKind#DIG_HORIZONTAL}、{@link MoveKind#DIG_ASCEND}、{@link MoveKind#DIG_DESCEND}，
+	 * 終點在斜對角)：身體掃過的兩個轉角與終點那一欄擋路的都挖開，人沿對角線直走過去(路是給玩家走的，不能一直轉彎)。只給開路；
+	 * goto 自己臨時挖照東南西北一格一格挖。
+	 * <ul>
+	 *   <li>平的：兩個轉角與終點，腳與頭那兩層。</li>
+	 *   <li>往下一階：兩個轉角與終點，從下一階的腳到上面第 4 格(階梯頭上多留一格，見 {@link #stairHeadroom})。</li>
+	 *   <li>往上一階：起點跳起來的頭上與再上一格，兩個轉角從起點的腳到跳起來的頭，終點的腳與頭。</li>
+	 * </ul>
+	 * 每一欄先挖上面再挖下面；終點腳下要是站得住的地板，轉角下方會出事的由 {@link #withRoadSides} 補上。
+	 * 沒有要挖的不走這一步(交給斜走或斜著鋪)。價錢是斜走一格(上下一階另加跳或下的時間)加上挖的時間：石頭硬只是這段比較貴。
+	 */
+	private static void tryDigDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz, double flatTick,
+									   Rejections rej, List<PathStep> out) {
+		int nx = x + dx, ny = y + dy, nz = z + dz;
+		Cell floor = grid.cell(nx, ny - 1, nz);
+		if (!floor.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
+		int cornerFloor = Math.min(y, ny) - 1;
+		if (hotCornerFloor(grid, x + dx, cornerFloor, z) || hotCornerFloor(grid, x, cornerFloor, z + dz)) {
+			rej.danger++;
+			return;
+		}
+		// 每一欄要清空的高度範圍 {x, z, 最低, 最高}
+		List<int[]> columns = new ArrayList<>(4);
+		if (dy > 0) columns.add(new int[] {x, z, y + 2, y + 3});
+		int cornerLow = Math.min(y, ny), cornerHigh = dy < 0 ? y + 2 : y + 1 + Math.max(dy, 0);
+		columns.add(new int[] {x + dx, z, cornerLow, cornerHigh});
+		columns.add(new int[] {x, z + dz, cornerLow, cornerHigh});
+		columns.add(new int[] {nx, nz, ny, dy < 0 ? y + 2 : ny + 1});
+		List<PathStep.BlockChange> breaks = new ArrayList<>(12);
+		double rawBreakTicks = 0.0;
+		double breakTicks = 0.0;
+		for (int[] c : columns) {
+			for (int by = c[3]; by >= c[2]; by--) {
+				Cell body = grid.cell(c[0], by, c[1]);
+				if (!body.isKnown()) {
+					rej.unloaded++;
+					return;
+				}
+				if (body.isLava() || body.isWater() || body.isDoorLike() || portalBlocked(body, rules)) return;
+				if (body.passable()) continue;
+				if (!canBreakSafely(grid, rules, c[0], by, c[1], rej)) return;
+				breaks.add(PathStep.BlockChange.breakBlock(c[0], by, c[1]));
+				rawBreakTicks += body.breakTicks();
+				breakTicks += body.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(c[0], by, c[1]));
+			}
+		}
+		if (breaks.isEmpty()) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		MoveKind kind = dy > 0 ? MoveKind.DIG_ASCEND : dy < 0 ? MoveKind.DIG_DESCEND : MoveKind.DIG_HORIZONTAL;
+		double climb = dy > 0 ? NavCosts.JUMP_UP_EXTRA_TICKS : dy < 0 ? NavCosts.STEP_DOWN_EXTRA_TICKS : 0.0;
+		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick * NavCosts.DIAGONAL_FACTOR + climb + breakTicks);
+		out.add(new PathStep(kind, x, y, z, nx, ny, nz, breaks, 0, cost, digTimeoutTicks(kind, rawBreakTicks), true, false));
+	}
+
 	private static void tryDigAscend(NavGrid grid, PathRules rules, int x, int y, int z,
 									 int nx, int ny, int nz, double flatTick,
 									 Rejections rej, List<PathStep> out) {
@@ -1113,10 +1182,19 @@ public final class ActionRules {
 			|| jumpHead.door() == Cell.DoorKind.IRON_DOOR || nf.door() == Cell.DoorKind.IRON_DOOR || nh.door() == Cell.DoorKind.IRON_DOOR
 			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
 		if (jumpHead.passable() && nf.passable() && nh.passable()) return; // 交給 STEP_UP
+		// 開路的階梯頭上多留一格(見 stairHeadroom)：起點那一欄跳起來的頭上再一格
+		Cell headroom = rules.builds() ? stairHeadroom(grid, x, y + 3, z, rej) : Cell.AIR;
+		if (headroom == null) return;
 
-		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		List<PathStep.BlockChange> breaks = new ArrayList<>(4);
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
+		if (!headroom.passable()) {
+			if (!canBreakSafely(grid, rules, x, y + 3, z, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(x, y + 3, z));
+			rawBreakTicks += headroom.breakTicks();
+			breakTicks += headroom.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y + 3, z));
+		}
 		if (!jumpHead.passable()) {
 			if (!canBreakSafely(grid, rules, x, y + 2, z, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
@@ -1141,6 +1219,19 @@ public final class ActionRules {
 			digTimeoutTicks(MoveKind.DIG_ASCEND, rawBreakTicks), true, false));
 	}
 
+	/**
+	 * 開路挖的階梯(挖著上下一階、往下鋪又要挖開身體那幾格的)，每一階頭上比剛好過得去多留一格，共 4 格高(使用者定的路的規格，不交給比價：往下走時上一階的天花板會擋住視線，
+	 * 看不到下面的路)。只多這一格；goto 自己臨時挖的不留。回傳那一格(要挖或本來就空)；還沒載入、是水或岩漿時回 null，這一步不走。
+	 */
+	private static Cell stairHeadroom(NavGrid grid, int x, int y, int z, Rejections rej) {
+		Cell c = grid.cell(x, y, z);
+		if (!c.isKnown()) {
+			rej.unloaded++;
+			return null;
+		}
+		return c.isWater() || c.isLava() ? null : c;
+	}
+
 	private static void tryDigDescend(NavGrid grid, PathRules rules, int x, int y, int z,
 									  int nx, int ny, int nz, double flatTick,
 									  Rejections rej, List<PathStep> out) {
@@ -1157,10 +1248,19 @@ public final class ActionRules {
 			|| top.door() == Cell.DoorKind.IRON_DOOR || mid.door() == Cell.DoorKind.IRON_DOOR || bot.door() == Cell.DoorKind.IRON_DOOR
 			|| portalBlocked(mid, rules) || portalBlocked(bot, rules)) return;
 		if (top.passable() && mid.passable() && bot.passable()) return; // 交給 STEP_DOWN
+		// 開路的階梯頭上多留一格(見 stairHeadroom)：下一階那一欄共 4 格高
+		Cell headroom = rules.builds() ? stairHeadroom(grid, nx, y + 2, nz, rej) : Cell.AIR;
+		if (headroom == null) return;
 
-		List<PathStep.BlockChange> breaks = new ArrayList<>(3);
+		List<PathStep.BlockChange> breaks = new ArrayList<>(4);
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
+		if (!headroom.passable()) {
+			if (!canBreakSafely(grid, rules, nx, y + 2, nz, rej)) return;
+			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 2, nz));
+			rawBreakTicks += headroom.breakTicks();
+			breakTicks += headroom.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y + 2, nz));
+		}
 		if (!top.passable()) {
 			if (!canBreakSafely(grid, rules, nx, y + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 1, nz));
@@ -1244,7 +1344,7 @@ public final class ActionRules {
 		rej.fallLimit++;
 	}
 
-	private static void tryPillarUp(NavGrid grid, PathRules rules, int x, int y, int z, boolean dugStart,
+	private static void tryPillarUp(NavGrid grid, PathRules rules, int x, int y, int z,
 									int scaffoldUsed, int availableScaffold,
 									Rejections rej, List<PathStep> out) {
 		Cell aboveHead = grid.cell(x, y + 2, z);
@@ -1263,18 +1363,7 @@ public final class ActionRules {
 			changes.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
 			extraBreak = aboveHead.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y + 2, z));
 		}
-		if (dugStart) {
-			if (!grid.canPlace(x, y, z)) {
-				rej.noScaffold++;
-				return;
-			}
-			if (scaffoldUsed + 1 > availableScaffold) {
-				rej.missingMaterial++;
-				return;
-			}
-		} else if (!canPlaceScaffold(grid, x, y, z, scaffoldUsed, availableScaffold, rej)) {
-			return;
-		}
+		if (!canPlaceScaffold(grid, x, y, z, scaffoldUsed, availableScaffold, rej)) return;
 		if (!breathClear(grid, x, y, z, x, y + 1, z, rej)) return;
 		changes.add(PathStep.BlockChange.placeBlock(x, y, z, x, y - 1, z));
 		double cost = applyCostModifiers(grid, x, y + 1, z,
@@ -1330,6 +1419,10 @@ public final class ActionRules {
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (diagonal) {
+			if (hotCornerFloor(grid, x + dx, y - 1, z) || hotCornerFloor(grid, x, y - 1, z + dz)) {
+				rej.danger++;
+				return;
+			}
 			// 斜著鋪：身體掃過的兩個轉角與終點都要是空的，不挖
 			for (int[] c : new int[][] {{nx, nz}, {x + dx, z}, {x, z + dz}}) {
 				for (int by = y; by <= y + 1; by++) {
@@ -1342,6 +1435,17 @@ public final class ActionRules {
 				}
 			}
 		} else {
+			// 往下鋪又要挖開身體那幾格的是挖出來的階梯：頭上同樣留 4 格高(見 stairHeadroom)
+			if (dy < 0 && !(grid.cell(nx, y + 1, nz).passable() && grid.cell(nx, y, nz).passable() && grid.cell(nx, ny, nz).passable())) {
+				Cell headroom = stairHeadroom(grid, nx, y + 2, nz, rej);
+				if (headroom == null) return;
+				if (!headroom.passable()) {
+					if (!rules.breaks() || !canBreakSafely(grid, rules, nx, y + 2, nz, rej)) return;
+					changes.add(PathStep.BlockChange.breakBlock(nx, y + 2, nz));
+					rawBreakTicks += headroom.breakTicks();
+					breakTicks += headroom.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y + 2, nz));
+				}
+			}
 			for (int by = y + 1; by >= ny; by--) {
 				Cell c = grid.cell(nx, by, nz);
 				if (!c.isKnown()) {
@@ -1420,6 +1524,10 @@ public final class ActionRules {
 		long floorKey = Goal.key(tx, fy, tz);
 		boolean floorSolid = places.contains(floorKey) || !breaks.contains(floorKey) && grid.cell(tx, fy, tz).solidSupport();
 		if (!floorSolid) return st;
+		if (!places.contains(floorKey) && hotBesideLowFloor(grid, tx, fy, tz, breaks)) {
+			rej.danger++;
+			return null;
+		}
 		boolean keepWide = suspended(grid, tx, fy, tz) && suspended(grid, st.fromX(), st.fromY() - 1, st.fromZ())
 			&& wide(grid, st.fromX(), st.fromY() - 1, st.fromZ(), floorKey, places);
 		List<int[]> sides = new ArrayList<>(4);
@@ -1427,11 +1535,16 @@ public final class ActionRules {
 			int sx = tx + d[0], sz = tz + d[1];
 			if (places.contains(Goal.key(sx, fy, sz))) continue;
 			if (!dangerousEdge(grid, rules, sx, fy, sz) && !(keepWide && open(grid, sx, fy, sz))) continue;
-			if (!grid.canPlace(sx, fy, sz)) {
+			if (!placeable(grid, sx, fy, sz)) {
 				rej.noScaffold++;
 				return null;
 			}
 			sides.add(new int[] {sx, fy, sz});
+		}
+		List<int[]> seals = lavaToSeal(grid, st, sides);
+		if (seals == null) {
+			rej.noScaffold++;
+			return null;
 		}
 		for (int[] pad : pads) {
 			for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
@@ -1439,16 +1552,16 @@ public final class ActionRules {
 					int px = pad[0] + d[0], py = pad[1] - 1, pz = pad[2] + d[1];
 					long key = Goal.key(px, py, pz);
 					if (places.contains(key) || breaks.contains(key) || inBody(st, px, py, pz) || contains(sides, px, py, pz)) continue;
-					if (!dangerousEdge(grid, rules, px, py, pz) || !grid.canPlace(px, py, pz)) continue;
+					if (!dangerousEdge(grid, rules, px, py, pz) || !placeable(grid, px, py, pz)) continue;
 					sides.add(new int[] {px, py, pz});
 				}
 			}
 		}
 		// 鋪路的放置一律重排(斜著鋪、往下鋪的落腳面要貼著這一步先放的方塊)
-		if (sides.isEmpty() && st.kind() != MoveKind.PAVE) return st;
+		if (sides.isEmpty() && seals.isEmpty() && st.kind() != MoveKind.PAVE) return st;
 		// 自己就要放方塊的動作(墊高、搭橋、補缺口)不補兩側：那裡掉下去會出事，交給鋪路
 		if (st.kind() != MoveKind.PAVE && !places.isEmpty()) return null;
-		int used = st.scaffoldUsed() + sides.size();
+		int used = st.scaffoldUsed() + sides.size() + seals.size();
 		if (scaffoldUsed + used > availableScaffold) {
 			rej.missingMaterial++;
 			return null;
@@ -1460,15 +1573,79 @@ public final class ActionRules {
 			else toPlace.add(new int[] {c.x(), c.y(), c.z()});
 		}
 		toPlace.addAll(sides);
+		toPlace.addAll(seals);
 		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, breaks);
 		if (ordered == null) {
 			rej.noScaffold++;
 			return null;
 		}
 		changes.addAll(ordered);
-		double cost = st.costTicks() + sides.size() * NavCosts.placeTicks(rules);
-		int timeout = st.timeoutTicks() + sides.size() * ROAD_SIDE_TIMEOUT_TICKS;
+		double cost = st.costTicks() + (sides.size() + seals.size()) * NavCosts.placeTicks(rules);
+		int timeout = st.timeoutTicks() + (sides.size() + seals.size()) * ROAD_SIDE_TIMEOUT_TICKS;
 		return new PathStep(st.kind(), st.fromX(), st.fromY(), st.fromZ(), tx, st.toY(), tz, changes, used, cost, timeout, true, false);
+	}
+
+	/**
+	 * 這一步要堵掉的岩漿：落腳那一格周圍八格、補的路面上方與它四邊，腳與頭那兩層的岩漿。人寬 0.6 格，靠邊站時身體伸進隔壁那一格，
+	 * 隔壁腳那麼高的岩漿會燒到人；補的路面旁邊腳那麼高的岩漿(從崖邊流下來的)會流上新補的路面。這些格子放實心方塊，堵成路的一部分。
+	 * 有一格不准放就回 null(這一步不走)。
+	 */
+	private static List<int[]> lavaToSeal(NavGrid grid, PathStep st, List<int[]> sides) {
+		int tx = st.toX(), ty = st.toY(), tz = st.toZ();
+		List<int[]> seals = new ArrayList<>();
+		for (int y = ty; y <= ty + 1; y++) {
+			for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
+				for (int[] d : dirs) addLava(grid, st, seals, tx + d[0], y, tz + d[1]);
+			}
+			for (int[] side : sides) {
+				addLava(grid, st, seals, side[0], y, side[2]);
+				for (int[] d : CARDINALS) addLava(grid, st, seals, side[0] + d[0], y, side[2] + d[1]);
+			}
+		}
+		for (int[] c : seals) {
+			if (!grid.canPlace(c[0], c[1], c[2])) return null;
+		}
+		return seals;
+	}
+
+	/**
+	 * 斜著走的轉角腳下是會傷人的實心方塊(岩漿塊)：身體寬 0.6 格，斜走時碰撞箱的中心掃過四欄交界，原版挑離中心最近的那塊當踩著的方塊，
+	 * 可能挑到轉角(遊戲測試：地獄開路踩到岩漿塊)。開路的路不這樣走；goto 照危險倍數加價。
+	 */
+	private static boolean hotCornerFloor(NavGrid grid, int x, int y, int z) {
+		Cell c = grid.cell(x, y, z);
+		return c.isKnown() && c.isHarmful() && c.hasCollision() && !c.isLava();
+	}
+
+	/**
+	 * 落腳那一格的地板比整格矮(靈魂沙這類)，周圍八格同一層有比它高的會傷人的實心方塊(岩漿塊)、這一步沒挖掉：人靠邊站時身體架在比較高的
+	 * 岩漿塊上，原版把它當成踩著的方塊(遊戲測試：地獄開路下一階落在靈魂沙上、旁邊是岩漿塊，被燙到)。開路的路不站這裡；
+	 * 地板是整格的，原版挑離中心最近的那塊，一定是自己的地板。
+	 */
+	private static boolean hotBesideLowFloor(NavGrid grid, int x, int y, int z, Set<Long> breaks) {
+		Cell floor = grid.cell(x, y, z);
+		if (floor.maxY() >= FULL_BLOCK_TOP) return false;
+		for (int[][] dirs : new int[][][] {CARDINALS, DIAGONALS}) {
+			for (int[] d : dirs) {
+				int nx = x + d[0], nz = z + d[1];
+				Cell c = grid.cell(nx, y, nz);
+				if (hotCornerFloor(grid, nx, y, nz) && c.maxY() > floor.maxY() && !breaks.contains(Goal.key(nx, y, nz))) return true;
+			}
+		}
+		return false;
+	}
+
+	/** 整格方塊的頂(碰撞箱高到這裡以上算整格)。 */
+	private static final double FULL_BLOCK_TOP = 1.0 - 1e-6;
+
+	/** (x, y, z) 可以直接放方塊上去(可替換的方塊或岩漿)，規則也准。 */
+	static boolean placeable(NavGrid grid, int x, int y, int z) {
+		Cell c = grid.cell(x, y, z);
+		return (c.replaceable() || c.isLava()) && grid.canPlace(x, y, z);
+	}
+
+	private static void addLava(NavGrid grid, PathStep st, List<int[]> seals, int x, int y, int z) {
+		if (grid.cell(x, y, z).isLava() && !inBody(st, x, y, z) && !contains(seals, x, y, z)) seals.add(new int[] {x, y, z});
 	}
 
 	/** (x, y, z) 是這一步起點或終點人身體佔的格子(腳或頭)。 */

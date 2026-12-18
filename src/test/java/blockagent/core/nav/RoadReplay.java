@@ -44,6 +44,86 @@ final class RoadReplay {
 			return (int) steps.stream().filter(s -> s.toY() < s.fromY()).count();
 		}
 
+		/**
+		 * 開完之後轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}：相鄰兩個有水平移動的步，方向夾 90 度(含以上)或 45 度。
+		 * 岩石裡的是兩步都有挖、而且規則不放行(轉彎內側的另一個轉角不是空的，也沒有岩漿、水或挖不動的方塊，見 {@link #cornerExempt}；
+		 * 開路的規格：必須是 0)；沒給地形時不算這一項。
+		 */
+		int[] turns(CapturedTerrain g) {
+			int[] n = new int[3];
+			PathStep prev = null;
+			for (PathStep s : steps) {
+				if (s.toX() == s.fromX() && s.toZ() == s.fromZ()) continue;
+				if (prev != null) {
+					int ax = Integer.signum(prev.toX() - prev.fromX()), az = Integer.signum(prev.toZ() - prev.fromZ());
+					int bx = Integer.signum(s.toX() - s.fromX()), bz = Integer.signum(s.toZ() - s.fromZ());
+					if (ax != bx || az != bz) {
+						if (ax * bx + az * bz > 0) {
+							n[2]++;
+						} else {
+							n[0]++;
+							if (g != null && prev.breakCount() > 0 && s.breakCount() > 0 && !cornerExempt(g, prev, bx, bz, s.toY())) n[1]++;
+						}
+					}
+				}
+				prev = s;
+			}
+			return n;
+		}
+
+		/**
+		 * 轉彎內側的另一個轉角(上一步的起點往這一步的方向一格，從兩步較低的腳到較高的頭)照規則放行：都是空的，或有一格是岩漿、水、
+		 * 挖不動的方塊(同 {@code Pathfinder} 的 {@code zigzagInRock})。
+		 */
+		private static boolean cornerExempt(CapturedTerrain g, PathStep prev, int bx, int bz, int toY) {
+			int x = prev.fromX() + bx, z = prev.fromZ() + bz;
+			boolean open = true;
+			for (int y = Math.min(prev.fromY(), toY); y <= Math.max(prev.fromY(), toY) + 1; y++) {
+				Cell c = g.cell(x, y, z);
+				if (!c.isKnown() || c.isLava() || c.isWater()) return true;
+				if (!c.passable() && (!c.breakable() || !g.canBreak(x, y, z))) return true;
+				open &= c.passable();
+			}
+			return open;
+		}
+
+		/**
+		 * 開完之後，挖出來的階梯裡頭上不到 4 格的(開路的規格：每一階比剛好過得去多留一格)：往下挖是下一階那一欄，往上挖是起點那一欄。
+		 */
+		List<String> lowStairs(CapturedTerrain g) {
+			List<String> out = new ArrayList<>();
+			for (PathStep s : steps) {
+				if (s.kind() != MoveKind.DIG_ASCEND && s.kind() != MoveKind.DIG_DESCEND) continue;
+				boolean down = s.kind() == MoveKind.DIG_DESCEND;
+				int x = down ? s.toX() : s.fromX(), y = down ? s.toY() : s.fromY(), z = down ? s.toZ() : s.fromZ();
+				for (int h = 0; h < 4; h++) {
+					if (!g.cell(x, y + h, z).passable()) {
+						out.add(s.kind() + ">" + x + "," + y + "," + z + " headroom=" + h);
+						break;
+					}
+				}
+			}
+			return out;
+		}
+
+		/**
+		 * 開完之後，斜著走的那幾步兩個轉角腳下是會傷人的方塊(岩漿塊)的：身體寬 0.6 格，斜走時掃過轉角，原版把轉角腳下當成踩著的方塊。
+		 * 照規則應該是空的。
+		 */
+		List<String> hotCorners(CapturedTerrain g) {
+			List<String> out = new ArrayList<>();
+			for (PathStep s : steps) {
+				int dx = s.toX() - s.fromX(), dz = s.toZ() - s.fromZ();
+				if (dx == 0 || dz == 0) continue;
+				int fy = Math.min(s.fromY(), s.toY()) - 1;
+				for (int[] c : new int[][] {{s.fromX() + dx, s.fromZ()}, {s.fromX(), s.fromZ() + dz}}) {
+					Cell floor = g.cell(c[0], fy, c[1]);
+					if (floor.isHarmful() || floor.isLava()) out.add(s.kind() + ">" + c[0] + "," + fy + "," + c[1]);
+				}
+			}
+			return out;
+		}
+
 		/** 用完額度的搜尋次數。 */
 		int exhausted() {
 			return (int) nodes.stream().filter(n -> n >= budget).count();
@@ -119,7 +199,7 @@ final class RoadReplay {
 		public String toString() {
 			int max = nodes.stream().mapToInt(Integer::intValue).max().orElse(0);
 			long avg = Math.round(nodes.stream().mapToInt(Integer::intValue).average().orElse(0));
-			return status + " columns=" + columns() + " dug=" + breaks + " placed=" + places + " floors=" + floors() + " pave_steps=" + paves + " ups=" + ups() + " downs=" + downs() + " searches=" + nodes.size()
+			return status + " columns=" + columns() + " dug=" + breaks + " placed=" + places + " floors=" + floors() + " pave_steps=" + paves + " ups=" + ups() + " downs=" + downs() + " right_turns=" + turns(null)[0] + " diagonal_turns=" + turns(null)[2] + " searches=" + nodes.size()
 				+ " dug_floors=" + dugFloors.size() + " exhausted=" + exhausted() + " nodes_avg=" + avg + " nodes_max=" + max + " nodes=" + nodes + " end=" + (last() == null ? "-" : last().toX() + "," + last().toY()
 				+ "," + last().toZ());
 		}
@@ -136,7 +216,7 @@ final class RoadReplay {
 	static Road open(CapturedTerrain g, int[] from, int[] to, boolean keepFloors) {
 		Goal destination = new Goal.Block(to[0], to[1], to[2]);
 		SearchConfig config = SearchConfig.defaults();
-		config = config.withPartial(true, config.allowBoundaryPartial());
+		config = config.withBudget(SearchConfig.ROAD_TOTAL_BUDGET, config.perTickNodeQuota()).withPartial(true, config.allowBoundaryPartial());
 		int x = from[0], y = from[1], z = from[2];
 		List<PathStep> all = new ArrayList<>();
 		List<Integer> nodes = new ArrayList<>();
@@ -152,7 +232,8 @@ final class RoadReplay {
 		int stalled = 0;
 		while (nodes.size() < MAX_SEARCHES) {
 			Goal goal = RoadLegs.next(from[0], from[2], to[0], to[1], to[2], destination, x, y, z);
-			SearchResult leg = RouteSearch.find(g, x, y, z, goal, g.rules, PLENTY, config);
+			SearchConfig legConfig = all.isEmpty() ? config : config.withArrival(SearchConfig.Arrival.of(all.getLast()));
+			SearchResult leg = RouteSearch.find(g, x, y, z, goal, g.rules, PLENTY, legConfig);
 			nodes.add(leg.stats().expandedNodes());
 			for (PathStep step : leg.steps()) {
 				all.add(step);

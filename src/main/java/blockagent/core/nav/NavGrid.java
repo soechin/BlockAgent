@@ -11,7 +11,10 @@ public interface NavGrid {
 	/** 守門員與任務規則是否允許尋路順手破壞這格。 */
 	boolean canBreak(int x, int y, int z);
 
-	/** 守門員與禁墊腳規則是否允許尋路在這一格放墊腳方塊。 */
+	/**
+	 * 禁墊腳規則是否允許尋路在這一格放方塊。只回答規則，不看那一格現在是什麼：能不能直接放上去(可替換的方塊、岩漿)由各動作看
+	 * {@link #cell}，同一步先挖掉再放的照樣准。
+	 */
 	boolean canPlace(int x, int y, int z);
 
 	/**
