@@ -1,5 +1,6 @@
 package blockagent.testkit.session;
 
+import blockagent.testkit.Screenshots;
 import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
 import blockagent.game.Agent;
@@ -21,7 +22,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -268,27 +268,12 @@ public class BaselineGameTest implements FabricClientGameTest {
 		return List.copyOf(CHAT);
 	}
 
-	/** 換成旁觀者從各個觀看點截圖，再把玩家放回原位，下一題接著現場做。 */
+	/** 從各個觀看點(基準的函式)截圖，再把玩家放回原位，下一題接著現場做。 */
 	private static JsonArray shots(TestKit k, Path out, String stem, JsonArray views) throws IOException {
-		ClientGameTestContext ctx = k.ctx;
-		String back = ctx.computeOnClient(mc -> String.format(Locale.ROOT, "%.3f %.3f %.3f %.1f %.1f",
-			mc.player.getX(), mc.player.getY(), mc.player.getZ(), mc.player.getYRot(), mc.player.getXRot()));
-		k.cmd("gamemode spectator @p");
-		k.cmd("effect give @p minecraft:night_vision infinite 0 true");
+		List<String> commands = new java.util.ArrayList<>();
+		for (var view : views) commands.add("execute as @p at @s run function baseline:" + view.getAsString());
 		JsonArray files = new JsonArray();
-		int i = 0;
-		for (var view : views) {
-			i++;
-			k.cmd("execute as @p at @s run function baseline:" + view.getAsString());
-			ctx.waitTicks(SETTLE_TICKS);
-			String file = stem + "-view-" + i + ".png";
-			Files.copy(ctx.takeScreenshot("baseline-" + stem + "-" + i), out.resolve(file), StandardCopyOption.REPLACE_EXISTING);
-			files.add(file);
-		}
-		k.cmd("effect clear @p minecraft:night_vision");
-		k.cmd("gamemode survival @p");
-		k.cmd("tp @p " + back);
-		ctx.waitTicks(SETTLE_TICKS);
+		Screenshots.take(k, out, stem, commands, SETTLE_TICKS).forEach(files::add);
 		return files;
 	}
 

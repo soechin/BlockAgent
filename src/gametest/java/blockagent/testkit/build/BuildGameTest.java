@@ -1236,7 +1236,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	private static final double CENTERED = 0.15;
 
 	/** 人站過的一格、腳下是不是實心方塊，與當時的位置和原版算出的支撐方塊(失敗時看)。 */
-	private record Stood(BlockPos pos, boolean solidBelow, String seen) {
+	record Stood(BlockPos pos, boolean solidBelow, String seen) {
 	}
 
 	/**
@@ -1244,7 +1244,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	 * 就算站在實心方塊上。支撐方塊不是腳下那一格的讀數，要連續兩個 tick 在同一格都這樣才記成「底下不是實心」：只看一個 tick 會誤報，
 	 * 跨台階、挖下一格的途中，人的中心已經過到下一欄、腳還踩在上一格的邊上(衝刺時人在一格中間通常只停一個 tick，所以站得住的讀數一個 tick 就記)。
 	 */
-	private static List<Stood> feetWhileBusy(TestKit k, int maxTicks) {
+	static List<Stood> feetWhileBusy(TestKit k, int maxTicks) {
 		List<Stood> feet = new java.util.ArrayList<>();
 		Stood previous = null;
 		for (int t = 0; t < maxTicks; t++) {
@@ -1385,7 +1385,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	}
 
 	/** 玩家真的要去地獄開路時會帶的東西(和基準的地獄開路案例一樣)：藥水放在背包裡不預先喝。 */
-	private static void giveNetherKit(TestKit k) {
+	static void giveNetherKit(TestKit k) {
 		k.clearInventory();
 		for (String tool : NETHER_TOOLS) k.give("minecraft:" + tool, 1);
 		k.give("minecraft:cobblestone", 128);
@@ -1470,7 +1470,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	}
 
 	/** 原版統計：受到的傷害(單位是 0.1 點)與死亡次數。 */
-	private static int[] hurtAndDeaths(net.minecraft.server.level.ServerPlayer p) {
+	static int[] hurtAndDeaths(net.minecraft.server.level.ServerPlayer p) {
 		var stats = p.getStats();
 		return new int[]{stats.getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DAMAGE_TAKEN)),
 			stats.getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS))};

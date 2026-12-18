@@ -52,6 +52,23 @@ public final class ActionRules {
 							  int x, int y, int z, int scaffoldUsed, int availableScaffold,
 							  boolean allowNewPassage, boolean arrivedOnSolid, Set<MoveKind> drivers,
 							  Rejections rej, List<PathStep> out) {
+		int first = out.size();
+		expandAll(grid, rules, config, x, y, z, scaffoldUsed, availableScaffold, allowNewPassage, arrivedOnSolid, drivers, rej, out);
+		// 開路：踩上自家一格寬的墊腳橋只能用 PAVE(補兩側)，其他動作(平走、斜走、上下台階)都不行
+		if (rules.builds()) {
+			for (int i = out.size() - 1; i >= first; i--) {
+				PathStep st = out.get(i);
+				if (st.kind() != MoveKind.PAVE && narrowOwnScaffold(grid, rules, st.toX(), st.toY() - 1, st.toZ())) {
+					out.remove(i);
+				}
+			}
+		}
+	}
+
+	private static void expandAll(NavGrid grid, PathRules rules, SearchConfig config,
+								  int x, int y, int z, int scaffoldUsed, int availableScaffold,
+								  boolean allowNewPassage, boolean arrivedOnSolid, Set<MoveKind> drivers,
+								  Rejections rej, List<PathStep> out) {
 		Cell feet = grid.cell(x, y, z);
 		if (!feet.isKnown()) {
 			rej.unloaded++;
@@ -1269,7 +1286,9 @@ public final class ActionRules {
 		boolean lava = floor.isLava();
 		boolean hurts = !lava && floor.isHarmful() && floor.hasCollision();
 		boolean overLava = !lava && !hurts && opensOntoLava(grid, rules, nx, y - 1, nz);
-		if (!lava && !hurts && !overLava) return;
+		// 自家一格寬的墊腳橋：落腳面已經在了，只補兩側
+		boolean widen = !lava && !hurts && !overLava && narrowOwnScaffold(grid, rules, nx, y - 1, nz);
+		if (!lava && !hurts && !overLava && !widen) return;
 
 		List<PathStep.BlockChange> changes = new ArrayList<>(6);
 		double rawBreakTicks = 0.0;
@@ -1293,12 +1312,15 @@ public final class ActionRules {
 			rawBreakTicks += floor.breakTicks();
 			breakTicks += floor.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y - 1, nz));
 		}
-		if (!grid.canPlace(nx, y - 1, nz)) {
-			rej.noScaffold++;
-			return;
+		int places = 0;
+		if (!widen) {
+			if (!grid.canPlace(nx, y - 1, nz)) {
+				rej.noScaffold++;
+				return;
+			}
+			changes.add(PathStep.BlockChange.placeBlock(nx, y - 1, nz, x, y - 1, z));
+			places++;
 		}
-		changes.add(PathStep.BlockChange.placeBlock(nx, y - 1, nz, x, y - 1, z));
-		int places = 1;
 		for (int side = -1; side <= 1; side += 2) {
 			int sx = nx + side * dz, sz = nz + side * dx;
 			Cell beside = grid.cell(sx, y - 1, sz);
@@ -1306,6 +1328,7 @@ public final class ActionRules {
 			changes.add(PathStep.BlockChange.placeBlock(sx, y - 1, sz, nx, y - 1, nz));
 			places++;
 		}
+		if (places == 0) return;
 		if (scaffoldUsed + places > availableScaffold) {
 			rej.missingMaterial++;
 			return;
@@ -1317,6 +1340,19 @@ public final class ActionRules {
 			: cost + Math.max(0.0, grid.transientPenalty(nx, y, nz));
 		out.add(new PathStep(MoveKind.PAVE, x, y, z, nx, y, nz, changes, places, cost,
 			digTimeoutTicks(MoveKind.PAVE, rawBreakTicks), true, false));
+	}
+
+	/**
+	 * 開路時 (x, y, z) 是自家的尋路墊腳(實心)，而且東南西北至少一邊同一層是岩漿、或是底下會掉進岩漿的空格：
+	 * 一格寬的墊腳橋。開路經過時用 {@code PAVE} 補成 3 格寬(落腳面留著，改記成正式方塊)，不平走過去。
+	 */
+	static boolean narrowOwnScaffold(NavGrid grid, PathRules rules, int x, int y, int z) {
+		if (!rules.builds() || !grid.ownScaffold(x, y, z) || !grid.cell(x, y, z).solidSupport()) return false;
+		for (int[] d : CARDINALS) {
+			int sx = x + d[0], sz = z + d[1];
+			if (grid.cell(sx, y, sz).isLava() || opensOntoLava(grid, rules, sx, y, sz)) return true;
+		}
+		return false;
 	}
 
 	/**

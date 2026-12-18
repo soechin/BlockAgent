@@ -182,7 +182,8 @@ final class WorldTools {
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> {
 					BlockPos at = mc.player.blockPosition();
-					int distance = Math.max(Math.abs(x - at.getX()), Math.abs(z - at.getZ()));
+					// 給了高度時也算上下差：目的地在正下方十幾格也還要開
+					int distance = Math.max(Math.max(Math.abs(x - at.getX()), Math.abs(z - at.getZ())), y == null ? 0 : Math.abs(y - at.getY()));
 					if (distance < 2) {
 						return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("distance", distance), "the destination is right here",
 							"give a destination at least 2 blocks away");

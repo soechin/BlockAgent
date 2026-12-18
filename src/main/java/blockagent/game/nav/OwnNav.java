@@ -459,7 +459,7 @@ public final class OwnNav implements Nav {
 	@Override
 	public boolean reached(Goal goal) {
 		Minecraft mc = Minecraft.getInstance();
-		return mc.player != null && mc.level != null && atGoal(mc, goal);
+		return mc.player != null && mc.level != null && atGoal(mc, goal) && !hasUnconfirmedStepChange() && !hasStepPlacementLeft(mc);
 	}
 
 	/**
@@ -582,6 +582,7 @@ public final class OwnNav implements Nav {
 		// 剛穿過的門關得成就先關再結案，關不成就不關
 		if ((holderArrived || atGoal(mc, activeGoal))
 			&& !hasUnconfirmedStepChange()
+			&& !hasStepPlacementLeft(mc)
 			&& !isCenteringFinalGoal(mc)
 			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
 			if (closeDueDoor(mc, true)) return false;
@@ -1103,6 +1104,20 @@ public final class OwnNav implements Nav {
 		PathStep last = route.get(stepIndex);
 		BlockPos feet = feet(mc);
 		return last.toX() == feet.getX() && last.toY() == feet.getY() && last.toZ() == feet.getZ();
+	}
+
+	/**
+	 * 當前步驟要放的格子還有不是實心方塊的(空氣或液體)：這一步還沒做完，人站上目的地也不算到(鋪岩漿的步驟先放落腳面、
+	 * 人踩上去之後才放兩側，目的地在岩漿上時，一踏上去就結案會丟掉兩側)。
+	 */
+	private boolean hasStepPlacementLeft(Minecraft mc) {
+		if (!hasRoute() || stepIndex >= route.size()) return false;
+		for (PathStep.BlockChange ch : route.get(stepIndex).changes()) {
+			if (ch.kind() == PathStep.BlockChange.ChangeKind.PLACE && !NavWindow.liveCell(mc.level, new BlockPos(ch.x(), ch.y(), ch.z())).solidSupport()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** 當前步驟預計改動的格子裡，是否有剛預測挖掉或放上卻尚未收到伺服器確認的。 */

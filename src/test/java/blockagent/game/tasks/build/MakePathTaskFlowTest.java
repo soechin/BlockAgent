@@ -113,6 +113,16 @@ class MakePathTaskFlowTest {
 			box(-20, 50, 15, 64, 80, 15, Blocks.BEDROCK);
 		}
 
+		/** 走路時自己墊腳留下的圓石：兩邊的世界都有，帳本記成尋路墊腳。 */
+		void pathScaffold(BlockPos pos) {
+			c.block(pos, Blocks.COBBLESTONE);
+			String dim = RuleGuard.currentDim();
+			String id = RuleGuard.blockId(Blocks.COBBLESTONE.defaultBlockState());
+			h.ledger.expectPlacement(dim, pos.asLong(), id, 0, true);
+			h.ledger.onBlockUpdate(dim, pos.asLong(), id, false, 0, true);
+			assertTrue(h.kit.guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), c.clientBlock(pos)), "佈置：帳本要記成尋路墊腳");
+		}
+
 		/** 路線走過 {@code x} 那一欄時的格子(第一次)。 */
 		BlockPos at(int x) {
 			return task.route().stream().filter(p -> p.getX() == x).findFirst().orElseThrow();
@@ -325,6 +335,61 @@ class MakePathTaskFlowTest {
 				}
 			}
 		}
+	}
+
+	/**
+	 * 岩漿湖上已有一條自己走路時墊腳留下的一格寬圓石橋(帳本記成尋路墊腳)：開路沿著它走，落腳面留著、改記成正式路面，
+	 * 兩側照樣補成 3 格寬(之後的導航不會把它當墊腳拆掉)。
+	 */
+	@Test
+	void anOwnScaffoldBridgeOnTheRouteIsKeptAsFormalAndWidened() {
+		Site s = new Site(44);
+		s.lakeBetweenWalls();
+		for (int x = 4; x <= 36; x++) s.pathScaffold(new BlockPos(x, 63, 0));
+
+		Event done = s.run(40, 64, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertTrue(done.text().contains("dug=0"), "橋不拆：" + done.text());
+		for (int x = 4; x <= 36; x++) {
+			BlockPos floor = new BlockPos(x, 63, 0);
+			assertEquals(Blocks.COBBLESTONE, s.at(floor).getBlock(), "原本的橋還在：" + floor);
+			for (int dz = -1; dz <= 1; dz += 2) {
+				assertTrue(s.at(floor.offset(0, 0, dz)).getFluidState().isEmpty(), "兩側補成 3 格寬：" + floor.offset(0, 0, dz) + " " + done.text() + " route=" + s.task.route());
+			}
+		}
+		s.assertRoadBlocksAreFormal(4, 36);
+	}
+
+	/** 目的地就在腳下這一欄、低 4 格(給了高度)：往下開到那一格才算到，進度的剩餘格數算上下差。 */
+	@Test
+	void aDestinationStraightBelowIsDugDownTo() {
+		Site s = new Site(4);
+
+		Event done = s.run(0, 60, 0, 20 * 60 * 2);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("pos=0,60,0") && done.text().contains("blocks_left=0"), done.text());
+	}
+
+	/** 目的地(連高度)在岩漿湖裡：從岸上鋪到湖內第三格，最後一步的兩側也要放完才算到(3 步各 3 格，共 9 格)。 */
+	@Test
+	void aDestinationOnLavaFinishesTheLastStepBeforeArriving() {
+		Site s = new Site(44);
+		s.lakeBetweenWalls();
+
+		Event done = s.run(6, 64, 0, 20 * 60 * 5);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (int x = 4; x <= 6; x++) {
+			for (int z = -1; z <= 1; z++) {
+				BlockPos floor = new BlockPos(x, 63, z);
+				assertTrue(s.at(floor).getFluidState().isEmpty(), "最後一步也鋪成 3 格寬：" + floor + " " + done.text());
+			}
+		}
+		assertTrue(done.text().contains("placed=9"), done.text());
 	}
 
 	@Test

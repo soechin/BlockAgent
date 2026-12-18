@@ -105,9 +105,10 @@ public final class MakePathTask extends Task {
 		return Math.max(0, route.size() - 1);
 	}
 
-	/** 離目的地還有幾格：水平方向較長的那一軸的格數。 */
+	/** 離目的地還有幾格：水平方向較長的那一軸的格數；給了高度時上下差比較多就算上下差。 */
 	private int blocksLeft(BlockPos p) {
-		return Math.max(Math.abs(tx - p.getX()), Math.abs(tz - p.getZ()));
+		int across = Math.max(Math.abs(tx - p.getX()), Math.abs(tz - p.getZ()));
+		return ty == null ? across : Math.max(across, Math.abs(ty - p.getY()));
 	}
 
 	@Override
@@ -129,11 +130,13 @@ public final class MakePathTask extends Task {
 			return Outcome.OK;
 		});
 		leg = walk;
-		// 每站上新的一格記下來，算進度(跨台階途中、還沒站穩的那幾 tick 不算)
+		// 每站上新的一格記下來，算進度(跨台階途中、還沒站穩的那幾 tick 不算)；腳下是自家的尋路墊腳就改記成正式路面，
+		// 之後的導航不會把它當墊腳拆掉
 		Step track = m -> {
 			BlockPos feet = kit.nav.feet();
 			if (!feet.equals(route.getLast()) && standsOn(m, feet)) {
 				route.add(feet.immutable());
+				kit.tracker.keepAsFormal(feet.below());
 				markProgress();
 			}
 			return Outcome.PENDING;

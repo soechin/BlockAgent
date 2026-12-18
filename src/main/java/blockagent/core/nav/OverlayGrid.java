@@ -52,6 +52,11 @@ final class OverlayGrid implements NavGrid {
 	}
 
 	@Override
+	public boolean ownScaffold(int x, int y, int z) {
+		return !overrides.containsKey(Goal.key(x, y, z)) && base.ownScaffold(x, y, z);
+	}
+
+	@Override
 	public double dangerMultiplier(int x, int y, int z) {
 		return base.dangerMultiplier(x, y, z);
 	}

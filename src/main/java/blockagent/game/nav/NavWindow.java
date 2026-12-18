@@ -266,6 +266,13 @@ public final class NavWindow implements NavGrid {
 		return digPenalty(x, y, z);
 	}
 
+	@Override
+	public boolean ownScaffold(int x, int y, int z) {
+		if (policy == null) return false;
+		BlockPos pos = new BlockPos(x, y, z);
+		return policy.breaks().ownScaffold(x, y, z, level.getBlockState(pos));
+	}
+
 	private double digPenalty(int x, int y, int z) {
 		if (policy == null || !entry(x, y, z).canBreak) return NavCosts.BREAK_PENALTY_TICKS;
 		return digPenalties.computeIfAbsent(Goal.key(x, y, z), _ -> {

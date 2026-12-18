@@ -1,6 +1,7 @@
 package blockagent.testkit;
 
 import blockagent.testkit.build.BuildGameTest;
+import blockagent.testkit.build.FortressRoadGameTest;
 import blockagent.testkit.combat.DragonGameTest;
 import blockagent.testkit.combat.MeleeGameTest;
 import blockagent.testkit.combat.MobCombatGameTest;
@@ -47,6 +48,7 @@ public class ReportGameTest implements FabricClientGameTest {
 			new ReflexGameTest(),
 			new RangedGameTest(),
 			new BuildGameTest(),
+			new FortressRoadGameTest(),
 			new FarmGameTest(),
 			new MineGameTest(),
 			new AnimalGameTest(),

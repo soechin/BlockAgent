@@ -23,6 +23,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -459,14 +460,14 @@ final class PlaceDrivers {
 		@Override
 		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
 			if (onFloor && firstOpenSide(ctx, step) == null) return WalkDrivers.moveChannels(ctx);
-			return onFloor ? Channel.ALL : floor.requiredChannels(ctx, step);
+			return onFloor ? Channel.ALL : floor.requiredChannels(ctx, floorStep(step));
 		}
 
 		@Override
 		public boolean canReroute(Context ctx, PathStep step) {
 			if (breaker.confirming() || placing != null) return false;
 			// 落腳面放好之後到兩側補完之前不換路：換了路，這一格就只剩 1 格寬
-			if (!onFloor) return !floorPlaced(ctx, step) && floor.canReroute(ctx, step);
+			if (!onFloor) return !floorPlaced(ctx, step) && floor.canReroute(ctx, floorStep(step));
 			LocalPlayer p = ctx.mc().player;
 			return firstOpenSide(ctx, step) == null && (p == null || p.onGround());
 		}
@@ -500,7 +501,7 @@ final class PlaceDrivers {
 					StepOutcome digging = breaker.tick(ctx, new BlockPos(ch.x(), ch.y(), ch.z()), ch.y() == step.toY() - 1);
 					if (digging != null) return digging;
 				}
-				StepOutcome crossing = floor.tick(ctx, step);
+				StepOutcome crossing = floor.tick(ctx, floorStep(step));
 				if (crossing.kind() != OutcomeKind.DONE) return crossing;
 				onFloor = true;
 			}
@@ -517,24 +518,26 @@ final class PlaceDrivers {
 			return pollSide(ctx);
 		}
 
-		/** 這一步的落腳面(第一個放置)已經是實心方塊。 */
+		/** 這一步的落腳面(終點正下方那一格)已經是實心方塊。 */
 		private static boolean floorPlaced(Context ctx, PathStep step) {
-			for (PathStep.BlockChange ch : step.changes()) {
-				if (ch.kind() != PathStep.BlockChange.ChangeKind.PLACE) continue;
-				return confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(ch.x(), ch.y(), ch.z()));
-			}
-			return false;
+			return confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(step.toX(), step.toY() - 1, step.toZ()));
 		}
 
-		/** 這一步要補的兩側裡，第一格還沒有實心方塊的；都補好了回 null。第一個放置是中線的落腳面，不算。 */
+		/**
+		 * 交給搭橋驅動走上落腳面的那一步：只帶落腳面的放置。補自家墊腳橋兩側的步驟沒有這個放置(落腳面已經在了)，
+		 * 這裡照樣帶上，搭橋驅動看到它已經是實心就直接走過去。
+		 */
+		private static PathStep floorStep(PathStep step) {
+			PathStep.BlockChange put = PathStep.BlockChange.placeBlock(step.toX(), step.toY() - 1, step.toZ(), step.fromX(), step.fromY() - 1, step.fromZ());
+			return new PathStep(MoveKind.BRIDGE, step.fromX(), step.fromY(), step.fromZ(), step.toX(), step.toY(), step.toZ(), List.of(put), 1,
+				step.costTicks(), step.timeoutTicks(), true, false);
+		}
+
+		/** 這一步要補的兩側裡，第一格還沒有實心方塊的；都補好了回 null。終點正下方的落腳面不算。 */
 		private static PathStep.BlockChange firstOpenSide(Context ctx, PathStep step) {
-			boolean first = true;
 			for (PathStep.BlockChange ch : step.changes()) {
 				if (ch.kind() != PathStep.BlockChange.ChangeKind.PLACE) continue;
-				if (first) {
-					first = false;
-					continue;
-				}
+				if (ch.x() == step.toX() && ch.y() == step.toY() - 1 && ch.z() == step.toZ()) continue;
 				if (!confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(ch.x(), ch.y(), ch.z()))) return ch;
 			}
 			return null;

@@ -963,7 +963,9 @@ public final class Pathfinder {
 			if (!feet.isWater() && !feet.isClimbable() && !feet.lowFloor()) {
 				boolean floorOk = below.solidSupport() && !below.isHarmful() && !below.isLava();
 				boolean canBuildFloor = rules.places() && availableScaffold > 0 && below.replaceable() && grid.canPlace(x, y - 1, z);
-				if (!floorOk && !canBuildFloor) return true;
+				// 開路會把岩漿或會傷人的地板換成路面(見 ActionRules 的 PAVE)
+				boolean canPave = rules.builds() && availableScaffold > 0 && (below.isLava() || below.isHarmful()) && grid.canPlace(x, y - 1, z);
+				if (!floorOk && !canBuildFloor && !canPave) return true;
 			}
 			// 若目標格本身可站，檢查是否被完全密封(六個方向全部已知且不可進入)
 			for (int[] d : ActionRules.CARDINALS) {
