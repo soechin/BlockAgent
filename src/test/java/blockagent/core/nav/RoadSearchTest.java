@@ -722,7 +722,7 @@ class RoadSearchTest {
 	/**
 	 * 在岩石裡照 45 度斜著往上挖台階(每一欄都要上一階)，第一階的一個轉角底下是一口深井：斜著上一階時，落腳處旁邊會出事的邊正好是那個轉角。
 	 * 補上去之後從另一個轉角照樣走得回去，但台階只剩一邊的轉角，開回來時斜著下一階要再把它挖掉。開路不走這一步(單向)；
-	 * 斜向排不出來，改走兩步正向經過另一個轉角，照樣開到。沒有一步把方塊補進自己的轉角。
+	 * 斜向排不出來，改走兩步正向經過一個轉角(兩個都比價：挖進岩石的那個，或在井口鋪一格的那個)，照樣開到。沒有一步把方塊補進自己的轉角。
 	 */
 	@Test
 	void aDugDiagonalStairDoesNotFillItsOwnCornerOverAShaft() {
@@ -733,7 +733,8 @@ class RoadSearchTest {
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		PathStep first = r.steps().getFirst();
-		assertTrue(first.toX() == 0 && first.toZ() == 1, "第一欄經過沒有井的那個轉角：" + first);
+		assertTrue(first.toX() == 0 && first.toZ() == 1 || first.toX() == 1 && first.toZ() == 0, "第一欄改走兩步正向，先到一個轉角：" + first);
+		assertTrue(r.steps().get(1).toX() == 1 && r.steps().get(1).toZ() == 1, "再走到下一欄：" + r.steps().get(1));
 		for (PathStep st : r.steps()) {
 			int dx = st.toX() - st.fromX(), dz = st.toZ() - st.fromZ();
 			if (dx == 0 || dz == 0 || st.toY() == st.fromY()) continue;
@@ -800,5 +801,28 @@ class RoadSearchTest {
 		assertEquals(SearchResult.Status.REACHED, fromCorner.status(), fromCorner.toString());
 		PathStep resumed = fromCorner.steps().getFirst();
 		assertTrue(resumed.toX() == 1 && resumed.toZ() == 1 && resumed.changes().isEmpty(), "站在轉角上接著排，正向走到下一欄：" + resumed);
+	}
+
+	/**
+	 * 斜著往上的一步(1,1)y=1 到 (2,2)y=2 排不出來：座標較小的轉角(1,2)在 y=2 是不准挖的方塊。去程從低處出發，那個轉角上下一格內
+	 * 都站不了，改走另一個轉角(2,1)，不挖不放。回程從高處出發，可以踩上那塊不准挖的方塊(y=3)，再往下一階、在去程的路面上
+	 * 墊一格落到 (1,1)y=2：反方向經過第一個轉角也「走得通」，但要放方塊；去程開好、不挖不放的第二個轉角也要比價，回程不動工。
+	 */
+	@Test
+	void theWayBackComparesBothCornersInsteadOfBuildingThroughTheFirst() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10).fill(2, 1, 2, 8, 1, 8, Cell.solid(15.0, true, true));
+		g.fill(1, 2, 2, 1, 2, 2, Cell.solid(15.0, true, true)).protectBox(1, 2, 2, 1, 2, 2).protectBox(1, 0, 1, 1, 0, 1);
+		SearchResult there = road(g, 0, 1, 0, new Goal.Block(6, 2, 6));
+
+		assertEquals(SearchResult.Status.REACHED, there.status(), there.toString());
+		assertTrue(there.steps().stream().anyMatch(st -> st.toX() == 2 && st.toZ() == 1), "去程經過轉角(2,1)：" + there.steps());
+		assertTrue(there.steps().stream().allMatch(st -> st.changes().isEmpty()), "去程不挖不放：" + there.steps());
+
+		OverlayGrid built = new OverlayGrid(g);
+		for (PathStep st : there.steps()) built.apply(st);
+		SearchResult back = RouteSearch.find(built, 6, 2, 6, new Goal.Road(6, 2, 6, 0, 1, 0), ROAD, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, back.status(), back.toString());
+		assertTrue(back.steps().stream().allMatch(st -> st.changes().isEmpty()), "回程不挖不放：" + back.steps());
+		assertTrue(back.steps().stream().anyMatch(st -> st.toX() == 2 && st.toZ() == 1), "回程經過同一個轉角：" + back.steps());
 	}
 }

@@ -201,7 +201,9 @@ public final class RoadPlanner {
 
 	/**
 	 * 斜向的一步(第 i 欄到第 i+1 欄)走不了時，改走兩步正向：先走到兩個轉角欄之一，再走到下一欄，兩步合計上下不超過一格。
-	 * 兩個轉角照座標固定先試 x 小的(x 一樣試 z 小的)，前一個走得通就不試後一個：和開路方向無關，同樣的起終點去程回程經過同一個轉角。
+	 * 兩個轉角都試，落到下一欄同一個高度的留便宜的(不挖不放的自然最便宜)；價錢一樣時留座標順序在前的(x 小的，x 一樣 z 小的)，
+	 * 和開路方向無關。只試前一個不行：反方向經過同一個轉角是另一種走法(去程往下到轉角、回程往上到轉角)，去程走不通的轉角回程可能靠挖放走得通，
+	 * 去程開好、不挖不放的另一個轉角就比不到(RoadSearchTest.theWayBackComparesBothCornersInsteadOfBuildingThroughTheFirst)。
 	 * 轉角那一欄照第 i 欄的斜線檢查。回傳判成單向而排掉的步數。
 	 */
 	private static int viaCorner(Leg leg, State s, int cx, int cz, int i, int nx, int nz, boolean walkOnly, Map<Integer, State> reached) {
@@ -213,18 +215,16 @@ public final class RoadPlanner {
 		for (int[] c : corners) {
 			Map<Integer, State> mids = new HashMap<>();
 			oneWays += leg.step(s, cx, cz, c[0], c[1], i, i, s.y() - 1, s.y() + 1, mids);
-			boolean landed = false;
 			for (State mid : mids.values()) {
 				Map<Integer, State> ends = new HashMap<>();
 				oneWays += leg.step(mid, c[0], c[1], nx, nz, i + 1, i + 1, s.y() - 1, s.y() + 1, ends);
 				for (State end : ends.values()) {
 					if (walkOnly && !(mid.step().changes().isEmpty() && end.step().changes().isEmpty())) continue;
+					// 只換成嚴格比較便宜的：價錢一樣時留先試的(座標順序在前的轉角)
 					State old = reached.get(end.y());
 					if (old == null || end.cost() < old.cost()) reached.put(end.y(), end);
 				}
-				landed |= ends.values().stream().anyMatch(end -> !walkOnly || mid.step().changes().isEmpty() && end.step().changes().isEmpty());
 			}
-			if (landed) break;
 		}
 		return oneWays;
 	}
