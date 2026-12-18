@@ -700,4 +700,38 @@ class RoadSearchTest {
 		assertTrue(r.steps().stream().allMatch(s -> s.toY() == 13), "一直在平台的高度平鋪：" + r.steps());
 		assertNoDangerousEdge(g, r.steps());
 	}
+
+
+	/**
+	 * 起點站在岩漿湖中間的一格石柱上，不補起點的落腳處(不是路的起點)：往外鋪出去的第一步做完，從那裡走回石柱，
+	 * 石柱四邊是岩漿、站不上去，這一步是單向的。開路不走這種回不去的步驟：開出來的每一步都走得回去，這裡是在石柱上停下回報被擋住，
+	 * 擋下的原因記成單向(要從這裡開出去，起點的落腳處要一起補，見 {@code PathRules.padsStart})。
+	 */
+	@Test
+	void aStepThatCannotBeWalkedBackIsNotTaken() {
+		SyntheticGrid g = lavaLake(-20, -20, 40, 20);
+		g.fill(0, -3, 0, 0, 0, 0, Cell.solid(15.0, true, true));
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(30, 0));
+
+		assertWalkableBothWays(g, r.steps());
+		assertNoDangerousEdge(g, r.steps());
+		assertEquals(SearchResult.Status.NO_PATH, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("blocked at 1,1,0") && !r.phase1StopReason().endsWith(" one_way=0"), r.phase1StopReason());
+	}
+
+	/**
+	 * 在岩石裡照 45 度斜著往上挖台階(每一欄都要上一階)，第一階的一個轉角底下是一口深井：斜著上一階時，落腳處旁邊會出事的邊正好是那個轉角。
+	 * 補上去之後從另一個轉角照樣走得回去，但台階只剩一邊的轉角，開回來時斜著下一階要再把它挖掉。開路不走這一步，
+	 * 在第一階前停下回報被擋住，擋下的原因記成單向。
+	 */
+	@Test
+	void aDugDiagonalStairDoesNotFillItsOwnCornerOverAShaft() {
+		SyntheticGrid g = new SyntheticGrid().ground(30, -20);
+		g.fill(0, 1, 0, 0, 2, 0, Cell.AIR);
+		g.fill(1, -12, 0, 1, 4, 0, Cell.AIR);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Block(8, 9, 8), ROAD.padsStart(true));
+
+		assertEquals(SearchResult.Status.NO_PATH, r.status(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith("blocked at 1,1,1") && r.phase1StopReason().endsWith("one_way=1"), r.phase1StopReason());
+	}
 }
