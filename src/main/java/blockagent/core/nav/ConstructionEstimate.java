@@ -83,7 +83,7 @@ final class ConstructionEstimate {
 				airRun++;
 				continue;
 			}
-			double dig = grid.breakPenaltyTicks(x, y + i - 1, z) + under.breakTicks();
+			double dig = NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y + i - 1, z)) + under.breakTicks();
 			step[i] += dig;
 			// 這一格是空腔的頂板：鑿開後的落差是空腔高度加一
 			int over = airRun + 1 - maxFall;
@@ -92,7 +92,7 @@ final class ConstructionEstimate {
 		}
 		double[] downTo = new double[levels];
 		for (int i = 1; i < levels; i++) downTo[i] = downTo[i - 1] + step[i];
-		double up = NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold());
+		double up = NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeTicks(rules);
 		return new ConstructionEstimate(x, y, z, slack, NavCosts.flatOneBlockTicks(rules.sprints()), up, downTo);
 	}
 

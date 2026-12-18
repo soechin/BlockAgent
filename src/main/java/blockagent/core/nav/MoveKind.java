@@ -36,7 +36,12 @@ public enum MoveKind {
 	DIG_DESCEND(Category.NEW_PASSAGE, true, false, true, false, false, 320),
 	DIG_DOWN(Category.NEW_PASSAGE, true, false, true, false, false, 260),
 	PILLAR_UP(Category.NEW_PASSAGE, false, true, true, false, true, 140),
-	BRIDGE(Category.NEW_PASSAGE, false, true, true, false, true, 140);
+	BRIDGE(Category.NEW_PASSAGE, false, true, true, false, true, 140),
+	/**
+	 * 鋪路面(開路專用，見 {@code PathRules.builds})：前方的落腳面是岩漿，或是站上去會受傷的方塊(岩漿塊)，
+	 * 挖掉擋路的格子、把落腳面換成實心方塊再走上去；兩側同一層的岩漿站上去之後一併填實。
+	 */
+	PAVE(Category.NEW_PASSAGE, false, true, true, false, true, 200);
 
 	/** 三類動作分層。 */
 	public enum Category {

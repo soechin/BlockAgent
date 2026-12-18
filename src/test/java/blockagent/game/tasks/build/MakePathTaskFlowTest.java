@@ -2,9 +2,11 @@ package blockagent.game.tasks.build;
 
 import blockagent.core.Event;
 import blockagent.fake.FakeClient;
+import blockagent.game.nav.NavTrace;
+import blockagent.game.nav.OwnNav;
+import blockagent.game.nav.PathPolicy;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.game.world.RuleGuard;
-import blockagent.core.world.CorridorPlanner;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -15,18 +17,20 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真正的 {@link MakePathTask} 不進遊戲跑：縮小版的道路場地(y=63 以下是石頭，人站在 y=64)，沿 +x 依序擺天然石牆、淺溝、
- * 路面上的岩漿、兩格高的高台、別人的磚牆，目的地斜向偏一點。世界、玩家、導航與伺服器的回應由 {@link FakeClient} 提供。
+ * 真正的 {@link MakePathTask} 接上正式導航({@link OwnNav})不進遊戲跑：縮小版的場地(y=58–63 是石頭，人站在 y=64)。
+ * 世界、玩家與伺服器的回應由 {@link FakeClient} 提供；導航准拆哪些方塊照正式程式({@code RuleGuard.canPathBreak})。
  *
- * <p>做完後沿著任務走過的每一段檢查路本身：相鄰兩段高度最多差 1(一格的台階跳得上去)，上坡時較低那段頭頂多空 1 格，
- * 每一段腳下站得住、淨空 2 格(較低那段 3 格)都是空的(不必挖放)。真的放置與尋路由遊戲情境 {@code make_path_road}、{@code make_path_nether} 守。
+ * <p>做完後沿著走過的每一格檢查路本身：相鄰兩格高度最多差 1，每一格腳下站得住、淨空 2 格，往下走進的那一格淨空 3 格
+ * (回頭跳得上去)，往上走時較低那格頭頂多空 1 格。真的放置與尋路另由遊戲情境 {@code make_path_road}、{@code make_path_nether} 守。
  */
 class MakePathTaskFlowTest {
 	@BeforeAll
@@ -40,11 +44,23 @@ class MakePathTaskFlowTest {
 	}
 
 	private static final class Site {
-		final TaskHarness h = new TaskHarness();
-		final FakeClient c = new FakeClient(h);
+		final TaskHarness h;
+		final FakeClient c;
+		private OwnNav nav;
 		MakePathTask task;
 
 		Site(int x2) {
+			h = new TaskHarness((claims, body, hands, guard, tracker, log) -> {
+				nav = new OwnNav(this::policy, () -> false, this::tickNow, claims, body, hands, guard, tracker, log,
+					_ -> false, _ -> { }, new NavTrace(null));
+				return nav;
+			});
+			c = new FakeClient(h);
+			h.afterTasks = () -> {
+				nav.sync();
+				nav.tick(c.mc);
+				h.kit.hands.commit(c.mc);
+			};
 			for (int y = 58; y <= 63; y++) c.floor(-3, -14, x2, 14, y, Blocks.STONE);
 			c.give(0, Items.STONE_PICKAXE, 1);
 			c.give(1, Items.COBBLESTONE, 64);
@@ -52,16 +68,33 @@ class MakePathTaskFlowTest {
 			c.ticksPerBlock = 2;
 		}
 
+		private long tickNow() {
+			return h.tick;
+		}
+
+		/** 與正式程式相同：導航照任務宣告的要求走，拆不拆照守門員。 */
+		private PathPolicy policy() {
+			PathPolicy.BreakRule breaks = new PathPolicy.BreakRule() {
+				@Override
+				public boolean allows(int x, int y, int z, BlockState state) {
+					return h.kit.guard.canPathBreak(x, y, z, state);
+				}
+
+				@Override
+				public boolean ownScaffold(int x, int y, int z, BlockState state) {
+					return h.kit.guard.isPathScaffold(x, y, z, state);
+				}
+			};
+			return new PathPolicy(h.runner.runningPolicy().path().get(), (_, _, _) -> false, breaks,
+				List.of(), Map.of(), List.of(), false);
+		}
+
 		void box(int x1, int y1, int z1, int x2, int y2, int z2, Block b) {
 			for (BlockPos p : BlockPos.betweenClosed(x1, y1, z1, x2, y2, z2)) c.block(p.immutable(), b);
 		}
 
 		Event run(int tx, Integer ty, int tz, int limit) {
-			return run(tx, ty, tz, CorridorPlanner.NARROW, limit);
-		}
-
-		Event run(int tx, Integer ty, int tz, int width, int limit) {
-			task = new MakePathTask(h.kit, tx, ty, tz, width, Math.max(Math.abs(tx), Math.abs(tz)));
+			task = new MakePathTask(h.kit, tx, ty, tz, Math.max(Math.abs(tx), Math.abs(tz)));
 			assertTrue(h.start(task).isOk());
 			for (int i = 0; i < limit && h.runner.hasActiveTask(); i++) h.tick();
 			assertFalse(h.runner.hasActiveTask(), "任務應在 " + limit + " tick 內結案：" + task.progress());
@@ -70,16 +103,39 @@ class MakePathTaskFlowTest {
 			return ended.getFirst();
 		}
 
-		/** 路線在 {@code x} 那一段中線的 z。 */
-		int centerZ(int x) {
-			return task.route().stream().filter(p -> p.getX() == x).findFirst().orElseThrow().getZ();
+		/**
+		 * 橫過整片場地的深岩漿湖(x=4–36)，場地兩側立著又高又長的基岩牆：在場地外的虛空上搭一格寬的橋繞過去
+		 * 要放的方塊比鋪湖多得多，照時間算比較慢。
+		 */
+		void lakeBetweenWalls() {
+			box(4, 54, -14, 36, 63, 14, Blocks.LAVA);
+			box(-20, 50, -15, 64, 80, -15, Blocks.BEDROCK);
+			box(-20, 50, 15, 64, 80, 15, Blocks.BEDROCK);
+		}
+
+		/** 路線走過 {@code x} 那一欄時的格子(第一次)。 */
+		BlockPos at(int x) {
+			return task.route().stream().filter(p -> p.getX() == x).findFirst().orElseThrow();
 		}
 
 		BlockState at(BlockPos p) {
 			return c.serverBlock(p);
 		}
 
-		/** 沿著任務走過的每一段：站得住、淨空是空的、上坡時較低那段頭頂也空著。 */
+		/**
+		 * 路線在 {@code x1..x2} 這幾欄腳下的方塊是開路放的：記成自己的正式方塊，不是尋路墊腳
+		 * (墊腳會被之後的任務當成可以順手拆、可以收走的東西)。
+		 */
+		void assertRoadBlocksAreFormal(int x1, int x2) {
+			for (int x = x1; x <= x2; x++) {
+				BlockPos floor = at(x).below();
+				BlockState state = at(floor);
+				assertTrue(h.kit.guard.isOwned(floor), "路面記成自己的：" + floor + " " + state);
+				assertFalse(h.kit.guard.isPathScaffold(floor.getX(), floor.getY(), floor.getZ(), state), "路面不是尋路墊腳：" + floor);
+			}
+		}
+
+		/** 沿著走過的每一格：站得住、淨空是空的、高低差一格而且回頭跳得上去。 */
 		void assertWalkable() {
 			List<BlockPos> route = task.route();
 			assertTrue(route.size() > 1, "route=" + route);
@@ -87,67 +143,37 @@ class MakePathTaskFlowTest {
 				BlockPos a = route.get(i - 1);
 				BlockPos b = route.get(i);
 				int dy = b.getY() - a.getY();
-				assertTrue(Math.abs(dy) <= 1, "一段最多升降 1 格：" + a + " → " + b);
+				assertTrue(Math.abs(dy) <= 1, "一步最多升降 1 格：" + a + " → " + b);
 				BlockState ground = at(b.below());
 				assertFalse(ground.getCollisionShape(c.level, b.below()).isEmpty(), "站得住：" + b.below() + " " + ground);
 				int clear = 2 + (dy < 0 ? 1 : 0);
 				for (int k = 0; k < clear; k++) assertTrue(at(b.above(k)).isAir(), "淨空：" + b.above(k) + " " + at(b.above(k)));
-				if (dy > 0) assertTrue(at(a.above(2)).isAir(), "上坡時較低那段頭頂多 1 格：" + a.above(2));
+				if (dy > 0) assertTrue(at(a.above(2)).isAir(), "上坡時較低那格頭頂多 1 格：" + a.above(2));
 			}
 		}
 	}
 
+	/** 天然石牆、淺溝、一條岩漿、別人的磚牆：路走得通也走得回來，別人的牆不動，沒有站在岩漿上方。 */
 	@Test
-	void roadThroughWallDitchLavaPlateauAndAroundSomeoneElsesWall() {
+	void roadThroughWallDitchLavaAndAroundSomeoneElsesWall() {
 		Site s = new Site(44);
-		s.box(4, 64, -6, 4, 66, 6, Blocks.STONE);
-		s.box(8, 63, -6, 9, 63, 6, Blocks.AIR);
-		s.box(12, 63, -6, 12, 63, 6, Blocks.LAVA);
-		s.box(17, 64, -14, 24, 65, 14, Blocks.STONE);
+		s.box(4, 64, -14, 4, 66, 14, Blocks.STONE);
+		s.box(8, 63, -14, 9, 63, 14, Blocks.AIR);
+		s.box(12, 63, -14, 12, 63, 14, Blocks.LAVA);
 		s.box(30, 64, -2, 30, 67, 3, Blocks.BRICKS);
 
-		Event done = s.run(40, null, 4, CorridorPlanner.WIDE, 20 * 60 * 20);
+		Event done = s.run(40, null, 4, 20 * 60 * 20);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
 		s.assertWalkable();
-		for (int z = -1; z <= 1; z++) {
-			assertTrue(s.at(new BlockPos(4, 64, s.centerZ(4) + z)).isAir(), "天然石牆打通 3 格寬");
-			assertFalse(s.at(new BlockPos(8, 63, s.centerZ(8) + z)).isAir(), "溝填平");
-			assertTrue(s.at(new BlockPos(12, 63, s.centerZ(12) + z)).getFluidState().isEmpty(), "岩漿蓋掉");
-		}
+		for (BlockPos b : s.task.route()) assertTrue(s.at(b.below()).getFluidState().isEmpty(), "腳下沒有岩漿：" + b.below());
 		for (BlockPos p : BlockPos.betweenClosed(30, 64, -2, 30, 67, 3)) assertEquals(Blocks.BRICKS, s.at(p).getBlock(), "別人的牆不動：" + p);
 	}
 
 	/**
-	 * 遊戲情境 {@code make_path_road} 的排法(目的地只有 28 段遠)：別人的磚牆在前段，繞過後要留夠段數回到目的地；
-	 * 高台的出口外是平地，下坡的段不搭橋(搭橋的同時升降，新路面只在斜對角貼著上一段，放不上去)。
-	 */
-	@Test
-	void theGameRoadLayoutArrivesWithoutBridgingWhileChangingHeight() {
-		Site s = new Site(44);
-		s.c.give(0, Items.IRON_PICKAXE, 1);
-		s.box(3, 64, -6, 3, 66, 6, Blocks.STONE);
-		s.box(5, 63, -6, 6, 63, 6, Blocks.AIR);
-		s.box(8, 63, -6, 8, 63, 6, Blocks.LAVA);
-		s.box(12, 64, -1, 12, 67, 3, Blocks.BRICKS);
-		s.box(18, 64, -8, 23, 65, 8, Blocks.STONE);
-
-		Event done = s.run(28, null, 3, CorridorPlanner.WIDE, 20 * 60 * 20);
-		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().contains("arrived=true"), done.text());
-		for (int z = -1; z <= 1; z++) {
-			assertTrue(s.at(new BlockPos(3, 64, s.centerZ(3) + z)).isAir(), "wall " + z);
-			assertFalse(s.at(new BlockPos(6, 63, s.centerZ(6) + z)).isAir(), "ditch " + z);
-			assertTrue(s.at(new BlockPos(8, 63, s.centerZ(8) + z)).getFluidState().isEmpty(), "lava " + z);
-		}
-		for (BlockPos p : BlockPos.betweenClosed(12, 64, -1, 12, 67, 3)) assertEquals(Blocks.BRICKS, s.at(p).getBlock(), "別人的牆不動：" + p);
-		s.assertWalkable();
-	}
-
-	/**
-	 * 從 5 格高的天然石頭高台上出發，高台只往前延伸 8 段，目的地在 28 段外的地面(和遊戲情境 {@code make_path_road} 第二段同樣的排法)：
-	 * 路要貼著地面，在高台裡往下切出坡道下到地面，不在半空平著搭橋；每一段路面底下都是實地。
+	 * 從 5 格高的天然石頭高台上出發，高台只往前延伸 8 格，目的地在 28 格外(和遊戲情境 {@code make_path_road} 第二段同樣的排法)：
+	 * 路要在高台裡往下切到地面，不在半空平著搭橋；每一格路面底下都是實地。
 	 */
 	@Test
 	void fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging() {
@@ -165,73 +191,55 @@ class MakePathTaskFlowTest {
 		s.assertWalkable();
 	}
 
-	/** 自己走路墊的腳(帳本記成尋路墊腳的木板)擋在路上：直接挖掉，路照直線開；沒記成墊腳的同樣木板是別人的，不動。 */
+	/** 橫過整片場地、底下是虛空的 4 格寬深谷：沒有別的走法，搭橋過去。 */
 	@Test
-	void ownWalkingScaffoldOnTheRoadIsClearedButTheSameBlockOfSomeoneElseIsNot() {
-		Site s = new Site(20);
-		String dim = RuleGuard.currentDim();
-		String planks = RuleGuard.blockId(Blocks.OAK_PLANKS.defaultBlockState());
-		for (int y = 64; y <= 65; y++) {
-			BlockPos p = new BlockPos(5, y, 0);
-			s.c.block(p, Blocks.OAK_PLANKS);
-			s.h.ledger.expectPlacement(dim, p.asLong(), planks, 0, true);
-			s.h.ledger.onBlockUpdate(dim, p.asLong(), planks, false, 0, true);
-		}
-		s.c.block(new BlockPos(11, 64, 0), Blocks.OAK_PLANKS);
-		s.c.block(new BlockPos(11, 65, 0), Blocks.OAK_PLANKS);
+	void aRealGapIsBridged() {
+		Site s = new Site(30);
+		s.box(10, 58, -14, 13, 63, 14, Blocks.AIR);
 
-		Event done = s.run(16, null, 0, 20 * 60 * 10);
+		Event done = s.run(20, null, 0, 20 * 60 * 10);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertEquals(0, s.centerZ(5), "墊腳那段沒有繞路：" + s.task.route());
-		assertTrue(s.at(new BlockPos(5, 64, 0)).isAir() && s.at(new BlockPos(5, 65, 0)).isAir(), "墊腳清掉");
-		assertTrue(s.centerZ(11) != 0, "別人的木板繞開：" + s.task.route());
-		assertEquals(Blocks.OAK_PLANKS, s.at(new BlockPos(11, 64, 0)).getBlock(), "別人的木板不動");
-		assertEquals(Blocks.OAK_PLANKS, s.at(new BlockPos(11, 65, 0)).getBlock());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (int x = 10; x <= 13; x++) assertEquals(64, s.at(x).getY(), "橋和兩岸一樣高：" + s.at(x));
+		assertFalse(done.text().contains("placed=0"), done.text());
 		s.assertWalkable();
+		s.assertRoadBlocksAreFormal(10, 13);
 	}
 
 	/**
-	 * 路面那一層有自己走路墊的木板(帳本記成尋路墊腳)：站得住就留作路面，做完改記成正式放置，之後尋路不會把路面拆掉。
-	 * 身上只有泥土當填料。
+	 * 目的地被一個上下左右都封死的基岩盒子包著，場地底下是 24 層挖得動的石頭(每次搜尋都把額度用完)，身上沒有填料：
+	 * 開路一段段停在離目的地最近的地方，連續幾段都沒更近就停下回報走不通，不在盒子外面一直繞、一直挖。
 	 */
 	@Test
-	void ownWalkingScaffoldInTheRoadSurfaceIsKeptAsAFormalBlock() {
-		Site s = new Site(20);
-		s.c.give(1, Items.DIRT, 64);
-		s.c.give(2, Items.AIR, 0);
-		String dim = RuleGuard.currentDim();
-		String planks = RuleGuard.blockId(Blocks.OAK_PLANKS.defaultBlockState());
-		for (int z = -1; z <= 1; z++) {
-			BlockPos p = new BlockPos(6, 63, z);
-			s.c.block(p, Blocks.OAK_PLANKS);
-			s.h.ledger.expectPlacement(dim, p.asLong(), planks, 0, true);
-			s.h.ledger.onBlockUpdate(dim, p.asLong(), planks, false, 0, true);
-		}
+	void aSealedDestinationStopsAfterSegmentsStopGettingCloser() {
+		Site s = new Site(60);
+		s.c.give(1, ItemStack.EMPTY);
+		s.c.give(2, ItemStack.EMPTY);
+		s.box(-3, 40, -14, 60, 57, 14, Blocks.STONE);
+		s.box(36, 30, -5, 46, 75, 5, Blocks.BEDROCK);
+		s.box(37, 31, -4, 45, 74, 4, Blocks.AIR);
+		s.box(37, 58, -4, 45, 63, 4, Blocks.STONE);
 
-		Event done = s.run(16, null, 0, CorridorPlanner.WIDE, 20 * 60 * 10);
+		Event done = s.run(41, 64, 0, 20 * 60 * 20);
 
-		assertEquals("task_done", done.type(), done.text());
-		assertFalse(done.text().contains("others"), done.text());
-		for (int z = -1; z <= 1; z++) {
-			BlockPos p = new BlockPos(6, 63, z);
-			assertEquals(Blocks.OAK_PLANKS, s.at(p).getBlock(), "墊腳留作路面：" + p);
-			assertFalse(s.h.kit.guard.isPathScaffold(6, 63, z, s.c.clientBlock(p)), "改記成正式放置：" + p);
-			assertTrue(s.h.kit.guard.isOwned(s.c.level, p, s.c.clientBlock(p)), "仍是自己的：" + p);
-		}
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("partial_segment_stalled"), done.text());
+		assertTrue(s.task.route().getLast().getX() >= 30, "先開到盒子旁邊：" + s.task.route().getLast() + " " + done.text());
 		s.assertWalkable();
 	}
 
 	/**
 	 * 路線穿過一座沒點燃的傳送門框(黑曜石，內部 2 寬 3 高)，身上有鑽石鎬：黑曜石在天然方塊清單裡、挖得動，
-	 * 但門框形狀的一塊都不挖，路從框裡穿過或繞開。
+	 * 但門框四邊的一塊都不挖(守門員認得沒點燃的框)，路從框裡穿過或繞開。
 	 */
 	@Test
 	void anUnlitPortalFrameOnTheRoadIsNotDugEvenWithADiamondPickaxe() {
 		Site s = new Site(20);
 		s.c.give(0, Items.DIAMOND_PICKAXE, 1);
-		java.util.List<BlockPos> frame = new java.util.ArrayList<>();
-		for (int y = 63; y <= 67; y++) {
+		// 四個角不算框(原版 PortalShape 只看四邊)，挖了也點得燃
+		List<BlockPos> frame = new ArrayList<>();
+		for (int y = 64; y <= 66; y++) {
 			frame.add(new BlockPos(8, y, -2));
 			frame.add(new BlockPos(8, y, 1));
 		}
@@ -240,6 +248,11 @@ class MakePathTaskFlowTest {
 			frame.add(new BlockPos(8, 67, z));
 		}
 		for (BlockPos p : frame) s.c.block(p, Blocks.OBSIDIAN);
+		s.c.block(new BlockPos(14, 64, 5), Blocks.OBSIDIAN);
+		BlockState obsidian = Blocks.OBSIDIAN.defaultBlockState();
+		for (BlockPos p : frame) assertTrue(RuleGuard.isPortalFrame(s.c.level, p.getX(), p.getY(), p.getZ(), obsidian), "認得是門框：" + p);
+		assertFalse(RuleGuard.isPortalFrame(s.c.level, 14, 64, 5, obsidian), "單獨一塊黑曜石不是門框");
+		assertFalse(s.h.kit.guard.canPathBreak(8, 64, -2, obsidian), "尋路不准挖門框");
 
 		Event done = s.run(16, null, 0, 20 * 60 * 10);
 
@@ -248,7 +261,7 @@ class MakePathTaskFlowTest {
 		s.assertWalkable();
 	}
 
-	/** 一格高的台階：人跳上去，原地面不換、不放任何方塊；路寬預設 1 格，台階上那道牆只挖穿中間一格。 */
+	/** 一格高的台階上有一道擋滿整片、2 格高的牆：跳上台階、在直線上挖開過去(翻過去或打穿)，旁邊不挖，不放任何方塊，原地面不換。 */
 	@Test
 	void aOneBlockClimbIsLeftAsAStepAndTheGroundIsKept() {
 		Site s = new Site(20);
@@ -261,94 +274,118 @@ class MakePathTaskFlowTest {
 		assertTrue(done.text().contains("placed=0"), done.text());
 		assertEquals(Blocks.STONE, s.at(new BlockPos(6, 64, 0)).getBlock(), "台階還是原本的石頭");
 		assertEquals(Blocks.STONE, s.at(new BlockPos(3, 63, 0)).getBlock(), "地面不換");
-		assertTrue(s.at(new BlockPos(10, 65, 0)).isAir() && s.at(new BlockPos(10, 66, 0)).isAir(), "牆打通");
-		for (int z : new int[]{-1, 1}) assertEquals(Blocks.STONE, s.at(new BlockPos(10, 65, z)).getBlock(), "1 格寬：旁邊不挖 " + z);
+		assertTrue(s.at(new BlockPos(10, 66, 0)).isAir(), "牆在直線上挖開了");
+		for (int z : new int[]{-1, 1}) assertEquals(Blocks.STONE, s.at(new BlockPos(10, 66, z)).getBlock(), "旁邊不挖 " + z);
 		s.assertWalkable();
 	}
 
-	/** 路上有火(地獄石上燒不完的那種)：先打熄再走進去；路面是岩漿塊：挖掉換填料，不站上去。 */
+	/** 擋滿整片的一排火(地獄石上燒不完的那種)與一排岩漿塊地板：火打熄再走過去，岩漿塊挖掉換成實心方塊，不站上去。 */
 	@Test
-	void fireOnThePathIsPutOutAndAMagmaSurfaceIsReplaced() {
+	void fireOnThePathIsPutOutAndAMagmaFloorIsReplaced() {
 		Site s = new Site(20);
-		s.c.block(new BlockPos(5, 63, 0), Blocks.NETHERRACK);
-		s.c.block(new BlockPos(5, 64, 0), Blocks.FIRE);
-		s.c.block(new BlockPos(9, 63, 0), Blocks.MAGMA_BLOCK);
+		s.box(5, 63, -14, 5, 63, 14, Blocks.NETHERRACK);
+		s.box(5, 64, -14, 5, 64, 14, Blocks.FIRE);
+		s.box(9, 63, -14, 9, 63, 14, Blocks.MAGMA_BLOCK);
 
 		Event done = s.run(16, null, 0, 20 * 60 * 10);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
-		assertEquals(0, s.centerZ(5), "火那一段沒繞路：" + s.task.route());
-		assertTrue(s.at(new BlockPos(5, 64, 0)).isAir(), "火打熄了");
-		for (BlockPos b : s.task.route()) assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
+		assertTrue(s.at(s.at(5)).isAir(), "火打熄了：" + s.at(5));
+		for (BlockPos b : s.task.route()) {
+			assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
+			assertFalse(s.at(b).is(Blocks.FIRE), "沒有走進火裡：" + b);
+		}
 		s.assertWalkable();
 	}
 
 	/**
-	 * 寬到繞不過的深岩漿湖(比側移上限寬、比橋長)：路面直接鋪在岩漿面上過去，高度不變，兩側也補成實心(鋪成 3 格寬)，
-	 * 中線兩旁不再貼著岩漿；填料先用地獄石，圓石留著。沿路每一段腳下站得住、淨空裡沒有岩漿。
+	 * 橫過整片場地的深岩漿湖：路面直接鋪在岩漿面上過去，高度不變，兩側也補成實心(鋪成 3 格寬；貼著場地邊的基岩牆走時，
+	 * 牆那一側本來就是實心，少放一格比較快)；填料先用地獄石，圓石留著。
 	 */
+	/** 起點在一圈一層深的岩漿裡的小島上：鋪過去的每一格都是 3 格寬(落腳面加兩側)。 */
 	@Test
-	void aLavaLakeTooWideToWalkAroundIsCrossedOnItsSurfaceThreeWideWithNetherrackFirst() {
+	void aShallowLavaRingIsPavedThreeWide() {
+		Site s = new Site(20);
+		s.box(-6, 63, -6, 6, 63, 6, Blocks.LAVA);
+		s.box(-1, 63, -1, 1, 63, 1, Blocks.STONE);
+		s.c.standAt(0.5, 64, 0.5);
+
+		Event done = s.run(12, null, 0, 20 * 60 * 10);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (BlockPos b : s.task.route()) {
+			if (Math.abs(b.getX()) < 2 && Math.abs(b.getZ()) < 2 || Math.abs(b.getX()) > 6 || Math.abs(b.getZ()) > 6) continue;
+			BlockPos floor = b.below();
+			for (int d = -1; d <= 1; d++) {
+				BlockPos side = Math.abs(b.getX()) >= 2 ? floor.offset(0, 0, d) : floor.offset(d, 0, 0);
+				if (Math.abs(side.getX()) <= 6 && Math.abs(side.getZ()) <= 6) {
+					assertTrue(s.at(side).getFluidState().isEmpty(), "鋪成 3 格寬：" + side + " route=" + s.task.route());
+				}
+			}
+		}
+	}
+
+	@Test
+	void aLavaLakeIsCrossedOnItsSurfaceThreeWideWithNetherrackFirst() {
 		Site s = new Site(44);
 		s.c.give(3, Items.NETHERRACK, 64);
 		s.c.give(4, Items.NETHERRACK, 64);
-		s.box(4, 54, -14, 36, 63, 14, Blocks.LAVA);
+		s.lakeBetweenWalls();
 
 		Event done = s.run(40, null, 0, 20 * 60 * 20);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
 		for (int x = 4; x <= 36; x++) {
-			int z = s.centerZ(x);
-			for (int dz = -1; dz <= 1; dz++) {
-				BlockPos surface = new BlockPos(x, 63, z + dz);
-				assertEquals(Blocks.NETHERRACK, s.at(surface).getBlock(), "鋪在岩漿面上的(含兩側)是地獄石：" + surface);
-				assertTrue(s.at(surface.below()).getFluidState().isSource(), "底下還是岩漿，沒有往下填：" + surface.below());
+			BlockPos b = s.at(x);
+			assertEquals(64, b.getY(), "高度不變：" + b);
+			BlockPos floor = b.below();
+			assertEquals(Blocks.NETHERRACK, s.at(floor).getBlock(), "路面是地獄石：" + floor);
+			assertTrue(s.at(floor.below()).getFluidState().isSource(), "底下還是岩漿，沒有往下填：" + floor.below());
+			for (int dz = -1; dz <= 1; dz += 2) {
+				BlockState side = s.at(floor.offset(0, 0, dz));
+				assertTrue(side.is(Blocks.NETHERRACK) || side.is(Blocks.BEDROCK), "兩側補成實心(貼牆那側本來就是牆)：" + floor.offset(0, 0, dz) + " " + side);
 			}
 		}
 		assertEquals(128, s.c.player.getInventory().countItem(Items.COBBLESTONE), "圓石留著");
 		s.assertWalkable();
+		s.assertRoadBlocksAreFormal(4, 36);
 	}
 
-	/** 填料不夠把岩漿上的路鋪成 3 格寬：不退回 1 格寬硬過，以缺料停下。 */
+	/**
+	 * 帶的填料不夠鋪過岩漿湖：路線照有料的情況選(仍然直直鋪過去，不因缺料改道)，停在岸上、回報這一段還缺幾個，
+	 * 一個方塊都沒放進岩漿；補足填料再呼叫一次，接著從岸上鋪到對岸。
+	 */
 	@Test
-	void tooFewFillBlocksForAThreeWideLavaCrossingStopsForMaterials() {
+	void tooFewFillBlocksStopOnTheShoreAndACallAfterRestockingPavesAcross() {
 		Site s = new Site(44);
 		s.c.give(1, ItemStack.EMPTY);
 		s.c.give(2, Items.COBBLESTONE, 40);
-		s.box(4, 54, -14, 36, 63, 14, Blocks.LAVA);
+		s.lakeBetweenWalls();
 
-		Event done = s.run(40, null, 0, 20 * 60 * 20);
+		Event short_ = s.run(40, null, 0, 20 * 60 * 20);
 
-		assertEquals("task_failed", done.type(), done.text());
-		assertTrue(done.text().contains("MISSING_MATERIALS"), done.text());
-		for (BlockPos b : s.task.route()) {
-			if (b.getX() < 4) continue;
-			for (int dz = -1; dz <= 1; dz++) {
-				assertFalse(s.at(new BlockPos(b.getX(), 63, b.getZ() + dz)).getFluidState().isSource(), "走過的岩漿段兩側都補了：" + b);
-			}
+		assertEquals("task_failed", short_.type(), short_.text());
+		assertTrue(short_.text().contains("MISSING_MATERIALS") && short_.text().contains("missing=fill_blocks:")
+			&& short_.text().contains("have=40"), short_.text());
+		assertTrue(s.task.route().getLast().getX() < 4, "停在岸上：" + s.task.route());
+		for (BlockPos p : BlockPos.betweenClosed(4, 63, -14, 36, 63, 14)) {
+			assertTrue(s.at(p.immutable()).getFluidState().isSource(), "沒有放進岩漿：" + p);
 		}
-	}
 
-	/** 身上沒有填料：先挖穿地獄石牆，撿起挖下來的地獄石，後面的溝就用它填。 */
-	@Test
-	void dugNetherrackIsPickedUpAndUsedToFillWhenThereIsNothingElse() {
-		Site s = new Site(30);
-		s.c.give(1, ItemStack.EMPTY);
-		s.c.give(2, ItemStack.EMPTY);
-		s.box(3, 64, -14, 6, 65, 14, Blocks.NETHERRACK);
-		s.box(18, 63, -14, 20, 63, 14, Blocks.AIR);
-
-		Event done = s.run(26, null, 0, 20 * 60 * 20);
+		s.c.give(3, Items.NETHERRACK, 64);
+		s.c.give(4, Items.NETHERRACK, 64);
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
-		for (BlockPos b : s.task.route()) {
-			if (b.getX() < 18 || b.getX() > 20) continue;
-			assertEquals(64, b.getY(), "溝那幾段沒有下去：" + b);
-			assertEquals(Blocks.NETHERRACK, s.at(b.below()).getBlock(), "溝用挖下來的地獄石填：" + b.below());
+		for (int x = 4; x <= 36; x++) {
+			BlockPos floor = s.at(x).below();
+			for (int dz = -1; dz <= 1; dz++) assertTrue(s.at(floor.offset(0, 0, dz)).getFluidState().isEmpty(), "鋪成 3 格寬：" + floor);
 		}
+		s.assertWalkable();
 	}
 
 	@Test

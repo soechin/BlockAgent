@@ -104,7 +104,10 @@ public final class NavCosts {
 	 * 搜尋不必先把繞路的可能找完。未驗證：沒有量過這個值)。
 	 */
 	public static final double CHEAP_PLACE_PENALTY_TICKS = 20.0;
-	/** 放置動作本身的操作與確認開銷(設計取捨：選槽、對準、右鍵、等伺服器確認約 6 tick)。 */
+	/**
+	 * 放一格方塊花的時間：原版按住右鍵每 4 tick 放一格(26.3 javap {@code Minecraft.startUseItem} 把 {@code rightClickDelay} 設為 4)，
+	 * 加上選槽對準與等伺服器回送約 2 tick(估計，沒有單獨量過)。開路({@code PathRules.builds})的放置只算這一項。
+	 */
 	public static final double PLACE_ACTION_TICKS = 6.0;
 
 	/** 原版重力加速度(26.3 javap {@code Attributes.GRAVITY = 0.08})。 */
@@ -162,8 +165,19 @@ public final class NavCosts {
 		return sprint ? SPRINT_ONE_BLOCK_TICKS : WALK_ONE_BLOCK_TICKS;
 	}
 
-	/** 依是否啟用 {@code cheapScaffold} 回傳放置一格墊腳的總附加成本(含動作時間)。 */
-	public static double placeExtraTicks(boolean cheapScaffold) {
-		return PLACE_ACTION_TICKS + (cheapScaffold ? CHEAP_PLACE_PENALTY_TICKS : PLACE_PENALTY_TICKS);
+	/**
+	 * 放一格方塊的成本：開路只算放的時間；其餘加上「有路就別動地形」的加價({@code cheapScaffold} 時較低)。
+	 */
+	public static double placeTicks(PathRules rules) {
+		if (rules.builds()) return PLACE_ACTION_TICKS;
+		return PLACE_ACTION_TICKS + (rules.cheapScaffold() ? CHEAP_PLACE_PENALTY_TICKS : PLACE_PENALTY_TICKS);
+	}
+
+	/**
+	 * 挖一格除了挖的時間另外加的成本：上層給的加價 {@code penalty}(見 {@code NavGrid.breakPenaltyTicks})。開路時扣掉
+	 * 「有路就別動地形」的那一份 {@link #BREAK_PENALTY_TICKS}，只留離受保護方塊遠一點的差額，挖就只算挖的時間。
+	 */
+	public static double breakPenalty(PathRules rules, double penalty) {
+		return rules.builds() ? Math.max(0.0, penalty - BREAK_PENALTY_TICKS) : penalty;
 	}
 }

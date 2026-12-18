@@ -366,6 +366,7 @@ public final class SearchDump {
 		m.put("cheapScaffold", r.cheapScaffold());
 		m.put("portals", r.portals());
 		m.put("approach", r.approach());
+		m.put("builds", r.builds());
 		return m;
 	}
 
@@ -379,7 +380,8 @@ public final class SearchDump {
 			o.get("portals").getAsBoolean(),
 			o.get("approach").getAsBoolean(),
 			// 關不關門只影響執行器，搜尋用不到，傾印不記
-			PathRules.FREE.closesDoors());
+			PathRules.FREE.closesDoors(),
+			o.has("builds") && o.get("builds").getAsBoolean());
 	}
 
 	private static Map<String, Object> encodeConfig(SearchConfig c) {

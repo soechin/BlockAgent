@@ -9,6 +9,7 @@ import blockagent.game.step.Step;
 import blockagent.game.step.Attempts;
 import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
+import blockagent.game.step.PathChanges;
 import blockagent.game.step.WalkTo;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;

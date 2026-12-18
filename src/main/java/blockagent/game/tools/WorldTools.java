@@ -3,7 +3,6 @@ package blockagent.game.tools;
 
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Stations;
-import blockagent.core.world.CorridorPlanner;
 import blockagent.core.world.CropFacts;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -159,27 +158,27 @@ final class WorldTools {
 	}
 
 	private static ToolDef makePathTool(ToolHost a) {
-		return ToolDef.task("make_path", "Open a walkable path toward x,z (use this to connect two places), as straight as the ground allows: "
-				+ "1 block wide and 2 high by default (width=3 for a wider road, 1 wide for the first and last 2 steps so doorways stay intact). "
-				+ "Works a few steps ahead at a time, so the destination may be far away or not loaded yet. "
-				+ "Keeps the path on the ground: digs through natural walls, cuts down from high ground, puts out fire, fills ditches and covers lava with fill blocks "
-				+ "(netherrack, dirt, cobblestone...; blocks it digs up are picked up and used too), lays the path right on the surface of a lava lake it cannot walk around "
-				+ "(a stretch with lava beside it is laid 3 wide, filling the lava next to the path; it stops with MISSING_MATERIALS rather than go 1 wide), "
-				+ "and bridges only gaps in the air whose far side at the same height is within " + CorridorPlanner.MAX_BRIDGE + " steps; "
-				+ "it never builds a long bridge in the air. It keeps the existing ground and leaves height changes as 1-block steps (no stairs, no paving). "
-				+ "Places no torches: light the path yourself (light_area). "
-				+ "Never breaks someone else's or protected blocks or a nether portal frame: it walks around them and aims at the destination again, and stops with "
-				+ "PATH_BLOCKED if there is no way around, no way down to the ground or the gap is too wide. "
-				+ "Result: arrived, length (steps built), dug, placed, blocks_left (steps still to go when it stops). "
+		return ToolDef.task("make_path", "Open a walkable way toward x,z (use this to connect two places). The route is chosen by the "
+				+ "navigation search, which prices digging (by block and the tools you carry) and placing by the time each takes once, "
+				+ "and walking as if the path will be walked many times: it prefers the straight line, cutting through hills and over lava, "
+				+ "and goes around only when building would cost more than the longer walk. Works one stretch at a time, so the destination may be "
+				+ "far away or not loaded yet. Every step it builds can be walked both ways (no drop of more than 1 block, no one-way jump), "
+				+ "so goto can use the path later. Digs through what is in the way and puts out fire, fills gaps and bridges with blocks "
+				+ "from your inventory (netherrack, dirt, cobbled deepslate, cobblestone... cheapest first; placed blocks stay as part of "
+				+ "the path), replaces magma floors, and on lava lays the path 3 wide (the block under you plus the lava on both sides). "
+				+ "Does not dig where water or lava would flow in. Places no torches, rails or stairs: light the path yourself (light_area). "
+				+ "Never breaks someone else's or protected blocks or a nether portal frame (lit or not). "
+				+ "The route does not change for lack of fill blocks: when the stretch ahead needs more than you carry it stops on firm "
+				+ "ground before it (never halfway over lava) with MISSING_MATERIALS, missing=fill_blocks:N, have, need (for the part in "
+				+ "sight); bring more and call make_path again, the part already made is kept. "
+				+ "Stops with PATH_BLOCKED if there is no way at all. "
+				+ "Result: arrived, length (blocks walked), dug, placed, blocks_left (blocks still to go when it stops). "
 				+ "Give y to end at that height.",
-			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true)
-				.integer("width", "Path width: 1 or 3", false).range(CorridorPlanner.NARROW, CorridorPlanner.WIDE).def(CorridorPlanner.NARROW),
+			Hints.DESTRUCTIVE, Schema.object().integer("x", null, true).integer("y", "Height to arrive at (optional)", false).integer("z", null, true),
 			args -> {
 				Args g = new Args(args);
 				int x = g.integer("x"), z = g.integer("z");
 				Integer y = g.has("y") ? g.integer("y", 0, -64, 320) : null;
-				int width = g.integer("width", CorridorPlanner.NARROW, CorridorPlanner.NARROW, CorridorPlanner.WIDE);
-				if (width != CorridorPlanner.NARROW && width != CorridorPlanner.WIDE) throw new Args.BadArgument("width must be 1 or 3");
 				boolean replace = g.bool("replace", false);
 				return act(a, mc -> {
 					BlockPos at = mc.player.blockPosition();
@@ -189,7 +188,7 @@ final class WorldTools {
 							"give a destination at least 2 blocks away");
 					}
 					Kv pre = Kv.of().put("direction", Fmt.compass(net.minecraft.world.phys.Vec3.atCenterOf(at), new net.minecraft.world.phys.Vec3(x + 0.5, at.getY() + 0.5, z + 0.5))).put("distance", distance);
-					return a.tasks.start(new MakePathTask(a.kit, x, y, z, width, distance), replace, pre.toString());
+					return a.tasks.start(new MakePathTask(a.kit, x, y, z, distance), replace, pre.toString());
 				});
 			});
 	}

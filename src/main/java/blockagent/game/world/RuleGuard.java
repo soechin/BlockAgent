@@ -52,6 +52,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.portal.PortalShape;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -158,18 +159,27 @@ public final class RuleGuard {
 	}
 
 	/**
-	 * 傳送門的黑曜石框：六面任一面貼著 nether_portal 的黑曜石。不是自己放的不能拆，
-	 * 尋路和脫困連自己的也不拆，免得回程的門被拆掉。Baritone 尋路執行緒會呼叫，只讀世界。
+	 * 傳送門的黑曜石框，點燃或沒點燃都算：六面任一面貼著 nether_portal，或是照原版 {@code PortalShape.findAnyShape}(javap 26.3)
+	 * 從它旁邊的空格找得到完整的框。不是自己放的不能拆，尋路和脫困連自己的也不拆，免得回程的門被拆掉。
+	 * 尋路執行緒會呼叫，只讀世界。
 	 */
 	public static boolean isPortalFrame(Level level, int x, int y, int z, BlockState state) {
 		if (level == null || !state.is(Blocks.OBSIDIAN)) return false;
 		BlockPos.MutableBlockPos n = new BlockPos.MutableBlockPos();
 		for (Direction d : Direction.values()) {
 			n.set(x + d.getStepX(), y + d.getStepY(), z + d.getStepZ());
-			if (level.getBlockState(n).is(Blocks.NETHER_PORTAL)) return true;
+			BlockState inside = level.getBlockState(n);
+			if (inside.is(Blocks.NETHER_PORTAL)) return true;
+			if (!inside.isAir()) continue;
+			for (Direction.Axis axis : PORTAL_AXES) {
+				if (PortalShape.findAnyShape(level, n.immutable(), axis).isValid()) return true;
+			}
 		}
 		return false;
 	}
+
+	/** 傳送門只立在這兩個水平軸上。 */
+	private static final Direction.Axis[] PORTAL_AXES = {Direction.Axis.X, Direction.Axis.Z};
 
 	/** 目前維度的這格是不是自己的。 */
 	public boolean isOwned(BlockPos pos) {

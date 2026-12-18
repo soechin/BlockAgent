@@ -1,0 +1,117 @@
+package blockagent.core.nav;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * 遊戲裡擷取下來的一塊地形(遊戲端的 {@code TerrainCapture} 寫的 {@code terrain.bin.gz}、{@code palette.json}、{@code palette-flags.json})，
+ * 給離線重跑搜尋用；範圍外當成沒載入。挖放的改動記在 {@link #edits}，每趟重跑前清掉。
+ */
+final class CapturedTerrain implements NavGrid {
+	final int minX, minY, minZ, sizeX, sizeY, sizeZ, worldMinY, worldMaxY;
+	final short[] ids;
+	final SearchDump.RecordedGrid.CellEntry[] palette;
+	final boolean[] plate, stopAllowed;
+	final PathRules rules;
+	final Map<Long, Cell> edits = new HashMap<>();
+
+	CapturedTerrain(String dir) throws IOException {
+		try (DataInputStream in = new DataInputStream(new GZIPInputStream(open(dir + "terrain.bin.gz")))) {
+			minX = in.readInt();
+			minY = in.readInt();
+			minZ = in.readInt();
+			sizeX = in.readInt();
+			sizeY = in.readInt();
+			sizeZ = in.readInt();
+			worldMinY = in.readInt();
+			worldMaxY = in.readInt();
+			ids = new short[sizeX * sizeY * sizeZ];
+			for (int i = 0; i < ids.length; i++) ids[i] = in.readShort();
+		}
+		SearchDump.Snapshot snap = SearchDump.fromJson(text(dir + "palette.json"));
+		rules = snap.rules();
+		JsonArray flags = JsonParser.parseString(text(dir + "palette-flags.json")).getAsJsonArray();
+		palette = new SearchDump.RecordedGrid.CellEntry[flags.size()];
+		plate = new boolean[flags.size()];
+		stopAllowed = new boolean[flags.size()];
+		for (int i = 0; i < palette.length; i++) {
+			palette[i] = snap.grid().entries().get(Goal.key(i, 0, 0));
+			plate[i] = flags.get(i).getAsJsonArray().get(0).getAsBoolean();
+			stopAllowed[i] = flags.get(i).getAsJsonArray().get(1).getAsBoolean();
+		}
+	}
+
+	private int id(int x, int y, int z) {
+		int dx = x - minX, dy = y - minY, dz = z - minZ;
+		if (dx < 0 || dy < 0 || dz < 0 || dx >= sizeX || dy >= sizeY || dz >= sizeZ) return -1;
+		return ids[(dx * sizeZ + dz) * sizeY + dy];
+	}
+
+	@Override
+	public Cell cell(int x, int y, int z) {
+		if (y < worldMinY || y > worldMaxY) return Cell.AIR_INDOOR;
+		Cell edited = edits.get(Goal.key(x, y, z));
+		if (edited != null) return edited;
+		int id = id(x, y, z);
+		return id < 0 ? Cell.UNLOADED : palette[id].cell();
+	}
+
+	@Override
+	public boolean canBreak(int x, int y, int z) {
+		int id = id(x, y, z);
+		return id >= 0 && palette[id].canBreak();
+	}
+
+	@Override
+	public boolean canPlace(int x, int y, int z) {
+		int id = id(x, y, z);
+		return id >= 0 && palette[id].canPlace();
+	}
+
+	@Override
+	public double dangerMultiplier(int x, int y, int z) {
+		int id = id(x, y, z);
+		return id < 0 ? 1.0 : palette[id].dangerMultiplier();
+	}
+
+	@Override
+	public boolean partialStopAllowed(int x, int y, int z) {
+		int id = id(x, y, z);
+		return id < 0 || stopAllowed[id];
+	}
+
+	@Override
+	public boolean hasPressurePlate(int x, int y, int z) {
+		int id = id(x, y, z);
+		return id >= 0 && plate[id];
+	}
+
+	int unloadedCells() {
+		int n = 0;
+		for (short id : ids) {
+			if (palette[id].cell().isUnloaded()) n++;
+		}
+		return n;
+	}
+
+	private static InputStream open(String resource) throws IOException {
+		InputStream in = CapturedTerrain.class.getResourceAsStream(resource);
+		if (in == null) throw new IOException("找不到 " + resource);
+		return in;
+	}
+
+	/** 讀一個測試資源檔的文字。 */
+	static String text(String resource) throws IOException {
+		try (InputStream in = open(resource)) {
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+	}
+}

@@ -198,7 +198,7 @@ BLOCKAGENT_BASELINE=thin ./gradlew runClientGameTest -PtestOnly=BaselineGameTest
 | 下坡 | 1020–1052 | 從 y=44 的山坡一路下到岩漿海的高度(y=32)，中間兩處 3 格的落差 |
 | 岩漿 | 1056–1064 | 9 格寬的岩漿 |
 | 岩壁 | 1070–1095 | 26 格長、貼著岩漿海的岩壁，要挖穿 |
-| 岩漿 | 1096–1115 | 20 格寬的岩漿，比 `make_path` 搭橋的上限寬 |
+| 岩漿 | 1096–1115 | 20 格寬的岩漿 |
 | 終點 | 1117 | 對岸，y=32 |
 
 這條線是遊戲情境 `nether_path_scan` 掃出來挑的，剖面與挑選依據寫在 `BuildGameTest` 的 `NETHER_FROM`；遊戲情境 `make_path_nether` 直接呼叫 `make_path` 跑同一條線。

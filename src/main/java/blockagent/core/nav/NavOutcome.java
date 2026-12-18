@@ -85,6 +85,7 @@ public record NavOutcome(
 		if (st.rejectedDanger() > 0) kv.put("danger", st.rejectedDanger());
 		if (st.rejectedBreath() > 0) kv.put("dragon_breath", st.rejectedBreath());
 		if (st.rejectedFallLimit() > 0) kv.put("fall_limit", st.rejectedFallLimit());
+		if (st.rejectedOneWay() > 0) kv.put("one_way", st.rejectedOneWay());
 		if (st.rejectedUnloaded() > 0) kv.put("unloaded", st.rejectedUnloaded());
 		String counts = kv.toString();
 		if (counts.isEmpty()) return "";

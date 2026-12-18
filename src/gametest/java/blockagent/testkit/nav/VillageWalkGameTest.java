@@ -3,12 +3,6 @@ package blockagent.testkit.nav;
 import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
 import blockagent.testkit.session.SmokeGameTest;
-import blockagent.core.nav.Cell;
-import blockagent.core.nav.Goal;
-import blockagent.core.nav.SearchConfig;
-import blockagent.core.nav.SearchDump;
-import blockagent.game.nav.CellClassifier;
-import blockagent.game.nav.NavWindow;
 import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
 import com.google.gson.GsonBuilder;
@@ -26,7 +20,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.Heightmap;
-import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +29,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.zip.GZIPOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import static blockagent.testkit.McpTestClient.args;
@@ -76,8 +68,6 @@ public class VillageWalkGameTest implements FabricClientGameTest {
 	private static final int TERRAIN_RADIUS = WILD_DISTANCE + 24;
 	private static final int TERRAIN_BELOW = 24;
 	private static final int TERRAIN_ABOVE = 72;
-	/** 擷取地形時一塊的邊長(設計取捨：人站在中央時，半個邊長 35 格要落在客戶端已載入的區塊內)。 */
-	private static final int TERRAIN_TILE = 70;
 	/** 每趟最多等多久：起步 30 秒，加上每格 2 秒(走路每格約 0.25 秒，其餘留給搜尋與挖放)。 */
 	private static final int BASE_SECS = 30;
 	private static final int SECS_PER_BLOCK = 2;
@@ -162,89 +152,21 @@ public class VillageWalkGameTest implements FabricClientGameTest {
 		write(seed, diff(before, after));
 	}
 
-	/** 一格在導航眼中的樣子：格子屬性加上守門員、危險與停留的規則。 */
-	private record Seen(Cell cell, boolean canBreak, boolean canPlace, double danger, boolean plate, boolean stopAllowed) {
-	}
-
 	/**
-	 * 把村莊中心周圍、導航在 {@code goto} 規則下看到的每一格存下來，離線可以在同一份地形上重跑搜尋：
-	 * {@code terrain.bin.gz} 是範圍與每格的編號，{@code palette.json} 是各編號的格子(借用 {@link SearchDump} 的編碼，
-	 * 第 i 種放在座標 (i, 0, 0))與當時的走路規則，{@code palette-flags.json} 是各編號有沒有壓力板、准不准停。
-	 * 走路規則只在任務進行中才有，所以先開始第一趟、拿到規則就停下。簡化：鐵門開關不存(村莊裡沒有鐵門)。
+	 * 把村莊中心周圍、導航在 {@code goto} 規則下看到的每一格存下來(格式見 {@link TerrainCapture})，離線可以在同一份地形上重跑搜尋。
+	 * 走路規則只在任務進行中才有，所以先開始第一趟、拿到規則就停下。
 	 */
 	private void captureTerrain(TestKit k, String seed, Trip first) throws Exception {
 		var go = k.ai.call(k.ctx, "goto", args("x", first.to().getX(), "y", first.to().getY(), "z", first.to().getZ(), "wait_sec", 0));
 		check(go.ok(), "擷取地形前要先開始一趟 goto：" + go.text());
 		k.ctx.waitTicks(2);
-		int minX = hub.getX() - TERRAIN_RADIUS, minZ = hub.getZ() - TERRAIN_RADIUS, minY = hub.getY() - TERRAIN_BELOW;
-		int side = 2 * TERRAIN_RADIUS + 1, height = TERRAIN_BELOW + TERRAIN_ABOVE + 1;
-		short[] ids = new short[side * side * height];
-		Map<Seen, Integer> palette = new LinkedHashMap<>();
 		PathPolicy policy = k.ctx.computeOnClient(mc -> ((OwnNav) k.agent().nav).policy());
 		k.ai.call(k.ctx, "stop");
 		k.ctx.waitTicks(5);
 		check(policy != null, "擷取地形時 goto 應該還在進行(才有走路規則)");
-		int[] worldY = k.ctx.computeOnClient(mc -> new int[] {mc.level.getMinY(), mc.level.getMaxY()});
-		// 客戶端只載入人附近的區塊：分成幾塊，人傳到每一塊的中央、等四個角都載入了再讀
-		for (int tileX = 0; tileX < side; tileX += TERRAIN_TILE) {
-			for (int tileZ = 0; tileZ < side; tileZ += TERRAIN_TILE) {
-				int x0 = tileX, x1 = Math.min(side, tileX + TERRAIN_TILE), z0 = tileZ, z1 = Math.min(side, tileZ + TERRAIN_TILE);
-				int centerX = minX + (x0 + x1) / 2, centerZ = minZ + (z0 + z1) / 2;
-				BlockPos stand = k.server.computeOnServer(s -> surfaceAt(s.overworld(), centerX, centerZ));
-				k.cmd("tp @p " + TestKit.pos(stand));
-				boolean loaded = k.waitUntil(200, mc -> {
-					for (int cx : new int[] {minX + x0, minX + x1 - 1}) {
-						for (int cz : new int[] {minZ + z0, minZ + z1 - 1}) {
-							if (!mc.level.getChunkSource().hasChunk(cx >> 4, cz >> 4)) return false;
-						}
-					}
-					return true;
-				});
-				check(loaded, "擷取地形時區塊沒有載入：" + stand.toShortString());
-				k.ctx.waitTicks(10);
-				k.ctx.runOnClient(mc -> {
-					NavWindow window = new NavWindow(mc.level, policy, k.agent().tracker, CellClassifier.snapshotTools(mc.player), null);
-					for (int dx = x0; dx < x1; dx++) {
-						for (int dz = z0; dz < z1; dz++) {
-							for (int dy = 0; dy < height; dy++) {
-								int x = minX + dx, y = minY + dy, z = minZ + dz;
-								Seen seen = new Seen(window.cell(x, y, z), window.canBreak(x, y, z), window.canPlace(x, y, z),
-									window.dangerMultiplier(x, y, z), window.hasPressurePlate(x, y, z), window.partialStopAllowed(x, y, z));
-								Integer id = palette.get(seen);
-								if (id == null) {
-									id = palette.size();
-									palette.put(seen, id);
-								}
-								ids[(dx * side + dz) * height + dy] = id.shortValue();
-							}
-						}
-					}
-				});
-			}
-		}
-		check(palette.size() <= Short.MAX_VALUE, "格子種類超過編號上限：" + palette.size());
-
-		SearchDump.RecordedGrid grid = new SearchDump.RecordedGrid();
-		grid.worldHeight(worldY[0], worldY[1]);
-		List<List<Boolean>> flags = new ArrayList<>();
-		int unloaded = 0;
-		for (Map.Entry<Seen, Integer> e : palette.entrySet()) {
-			Seen seen = e.getKey();
-			grid.put(e.getValue(), 0, 0, seen.cell(), seen.canBreak(), seen.canPlace(), seen.danger(), 0.0);
-			flags.add(List.of(seen.plate(), seen.stopAllowed()));
-			if (seen.cell().isUnloaded()) unloaded++;
-		}
-		Path dir = outDir(seed);
-		Files.createDirectories(dir);
-		try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(Files.newOutputStream(dir.resolve("terrain.bin.gz"))))) {
-			for (int v : new int[] {minX, minY, minZ, side, height, side, worldY[0], worldY[1]}) out.writeInt(v);
-			for (short id : ids) out.writeShort(id);
-		}
-		Files.writeString(dir.resolve("palette.json"), SearchDump.toJson(new SearchDump.Snapshot(1L, 0, 0, 0, new Goal.Near(0, 0, 0, 0),
-			policy.rules(), 0, SearchConfig.defaults(), grid, "", 0)), StandardCharsets.UTF_8);
-		Files.writeString(dir.resolve("palette-flags.json"), new GsonBuilder().create().toJson(flags) + "\n", StandardCharsets.UTF_8);
-		System.out.println("[village] terrain " + side + "x" + height + "x" + side + " kinds=" + palette.size() + " unloaded_kinds=" + unloaded
-			+ " rules=" + policy.rules());
+		int side = 2 * TERRAIN_RADIUS + 1;
+		TerrainCapture.capture(k, policy, net.minecraft.world.level.Level.OVERWORLD, hub.getX() - TERRAIN_RADIUS, hub.getY() - TERRAIN_BELOW,
+			hub.getZ() - TERRAIN_RADIUS, side, TERRAIN_BELOW + TERRAIN_ABOVE + 1, side, VillageWalkGameTest::surfaceAt, outDir(seed));
 		k.cmd("tp @p " + TestKit.pos(first.from()));
 		k.ctx.waitTicks(20);
 	}

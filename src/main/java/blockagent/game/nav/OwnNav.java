@@ -13,6 +13,7 @@ import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.PathValidator;
+import blockagent.core.nav.RoadFill;
 import blockagent.core.nav.RouteSearch;
 import blockagent.core.nav.SearchConfig;
 import blockagent.core.nav.SearchResult;
@@ -185,6 +186,16 @@ public final class OwnNav implements Nav {
 	/** 上一次採用前重查沒過的那一步；重搜之後還是卡在同一步就不再重搜。 */
 	private PathStep lastRejectedStep;
 	private final SegmentTracker segments = new SegmentTracker();
+	/**
+	 * 開路時連續幾段都沒更靠近目標就停下(設計取捨：開路每一段是用完預算的搜尋，停在當時離目標最近的點；
+	 * 連 3 段都沒更近代表附近已經找不到往前的路，再開只是在死巷裡挖放)。
+	 */
+	private static final int ROAD_STALLED_SEGMENTS = 3;
+	/**
+	 * 開路搜尋當作身上有這麼多填料(設計取捨：缺料不進價錢，路線照有料的情況選，採用前才用 {@link RoadFill} 核對身上的量；
+	 * 一段搜尋最多展開 15,000 個節點，放的方塊數不會超過這個數)。
+	 */
+	private static final int ROAD_PLANNING_SCAFFOLD = 1_000_000;
 	private final Map<Long, Double> transientPenalties = new HashMap<>();
 	private StepDriver activeDriver;
 	/**
@@ -678,7 +689,7 @@ public final class OwnNav implements Nav {
 				f.toShortString(), p.onGround(), startCell.boxes()));
 		}
 		searchRules = pol.rules();
-		searchScaffold = availableScaffold(mc);
+		searchScaffold = searchRules.builds() ? ROAD_PLANNING_SCAFFOLD : availableScaffold(mc);
 		searchConfig = buildConfig();
 		searchWindow = window;
 		searchBeganClock = clock.getAsLong();
@@ -733,10 +744,12 @@ public final class OwnNav implements Nav {
 				.withBudget(REFLEX_TOTAL_BUDGET, REFLEX_PER_TICK_QUOTA)
 				.withDrivers(drivers.keySet());
 		}
-		return SearchConfig.defaults()
+		SearchConfig config = SearchConfig.defaults()
 			.withDrivers(drivers.keySet())
 			.withGoalVersion(activeVersion)
 			.withReturnBudget(returnBudgetLeft);
+		// 開路：額度用完時先做最有進展的那一段(每一步都確認過走得回去)，到了再接著找
+		return searchRules != null && searchRules.builds() ? config.withPartial(true, config.allowBoundaryPartial()) : config;
 	}
 
 	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
@@ -787,12 +800,32 @@ public final class OwnNav implements Nav {
 			return false;
 		}
 
+		List<PathStep> steps = res.steps();
+		boolean partial = res.status() == SearchResult.Status.PARTIAL;
+		if (searchRules.builds()) {
+			// 開路照有料選的路：身上的填料不夠時停在要放方塊的那一串動作之前，回報這一段還缺多少
+			RoadFill fill = RoadFill.check(steps, availableScaffold(mc));
+			if (!fill.enough()) {
+				if (fill.cut() == 0) {
+					PathStep first = steps.get(0);
+					NavOutcome out = new NavOutcome(activeVersion, NavOutcome.Reason.MISSING_MATERIALS, "pathfinder",
+						res.stats().expandedNodes(), res.phase(), null, null, first.toX(), first.toY(), first.toZ(),
+						Kv.of().put("missing", "fill_blocks:" + (fill.need() - fill.haveLeft())).put("have", fill.haveLeft())
+							.put("need", fill.need()).toString());
+					conclude(mc, out, true);
+					return false;
+				}
+				steps = steps.subList(0, fill.cut());
+				partial = true;
+			}
+		}
+
 		// 採用前沿選定路徑依序重查每一步的前提、規則與材料(以即時視窗驗證)
 		NavWindow verifyWin = createWindow(mc, activePolicy);
-		int badIdx = PathValidator.firstInvalidStep(verifyWin, res.steps(),
+		int badIdx = PathValidator.firstInvalidStep(verifyWin, steps,
 			activePolicy.rules(), searchConfig, availableScaffold(mc));
 		if (badIdx >= 0) {
-			PathStep bad = res.steps().get(Math.min(badIdx, res.steps().size() - 1));
+			PathStep bad = steps.get(Math.min(badIdx, steps.size() - 1));
 			// 算路途中世界變了就重搜一次；重搜出來還是卡在同一步，表示不是世界變了，再搜也一樣
 			boolean sameStepAgain = bad.equals(lastRejectedStep);
 			lastRejectedStep = bad;
@@ -810,24 +843,26 @@ public final class OwnNav implements Nav {
 		lastRejectedStep = null;
 
 		// 分段路徑循環偵測
-		if (res.status() == SearchResult.Status.PARTIAL) {
-			PathStep last = res.steps().get(res.steps().size() - 1);
+		if (partial) {
+			PathStep last = steps.get(steps.size() - 1);
 			double dist = activeGoal.distance(last.toX(), last.toY(), last.toZ());
 			boolean newChunk = segments.recordChunk(last.toX() >> 4, last.toZ() >> 4);
 			boolean accepted = segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
-			if (!accepted) {
+			// 開路的分段停在離目標最近的點：連續幾段都沒更近就是困在死巷裡，新的停點再多也不往下開
+			boolean stalled = searchRules.builds() && segments.stalledSegments() >= ROAD_STALLED_SEGMENTS;
+			if (!accepted || stalled) {
 				NavOutcome.Reason reason = res.stats().rejectedUnloaded() > 0
 					? NavOutcome.Reason.UNLOADED_CHUNK : NavOutcome.Reason.BUDGET_EXHAUSTED;
 				NavOutcome out = new NavOutcome(activeVersion, reason, "pathfinder",
 					res.stats().expandedNodes(), res.phase(), null, null,
-					last.toX(), last.toY(), last.toZ(), "partial_segment_loop");
+					last.toX(), last.toY(), last.toZ(), stalled ? "partial_segment_stalled" : "partial_segment_loop");
 				captureSearchFailure("partial_loop", res);
 				conclude(mc, out, true);
 				return false;
 			}
 		}
 
-		route = res.steps();
+		route = steps;
 		routeWindow = searchWindow;
 		stepIndex = 0;
 		stepAge = 0;
@@ -1419,6 +1454,7 @@ public final class OwnNav implements Nav {
 		if (st.rejectedBreath() > 0) kv.put("rej_breath", st.rejectedBreath());
 		if (st.rejectedUnloaded() > 0) kv.put("rej_unloaded", st.rejectedUnloaded());
 		if (st.rejectedFallLimit() > 0) kv.put("rej_fall", st.rejectedFallLimit());
+		if (st.rejectedOneWay() > 0) kv.put("rej_one_way", st.rejectedOneWay());
 		if (!res.missingDrivers().isEmpty()) kv.put("missing_driver", res.missingDrivers().toString());
 		if (coalescedSearchCount > 0) {
 			kv.put("coalesced", coalescedSearchCount).put("coalesced_wait", coalescedSlowest);

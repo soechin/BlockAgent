@@ -65,12 +65,20 @@ final class DigDrivers {
 
 	/**
 	 * 挖掘出手前與挖掘途中的共用即時安全檢查({@link DigDrivers} 與 {@link PlaceDrivers} 墊高挖頭頂共用)：
-	 * 區塊已載入、方塊仍可挖且不是岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿、上方沒有門類支撐、
+	 * 區塊已載入、方塊仍可挖且不是岩漿、符合當下尋路政策與正式建材保護規則、相鄰與上方沒有岩漿(開路另看水)、上方沒有門類支撐、
 	 * 挖掉不會讓尋路不能拆的方塊掉落。
 	 * 碰了會受傷但挖得掉的方塊(岩漿塊、蜘蛛網、甜莓叢)照挖：搜尋就是這樣排的({@code ActionRules.canBreakSafely} 不看這個)，
 	 * 這裡擋下來只會重算出同一步。允許開挖回 {@code null}，否則回傳重算原因。
 	 */
 	static String checkBreakAllowed(StepDriver.Context ctx, BlockPos pos) {
+		return checkBreakAllowed(ctx, pos, false);
+	}
+
+	/**
+	 * {@code refilledAtOnce}：這一格挖掉之後同一步馬上放回實心方塊(鋪路面時換掉岩漿塊地面)，
+	 * 旁邊的岩漿流進來也只會流進這一格、再被放下的方塊取代，所以不看旁邊有沒有岩漿；上面有岩漿照樣不挖。
+	 */
+	static String checkBreakAllowed(StepDriver.Context ctx, BlockPos pos, boolean refilledAtOnce) {
 		Level level = ctx.mc().level;
 		if (level == null || !level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
 			return "dig_target_unloaded";
@@ -83,15 +91,16 @@ final class DigDrivers {
 			|| !ctx.policy().breaks().allows(pos.getX(), pos.getY(), pos.getZ(), NavWindow.liveState(level, pos))) {
 			return "dig_target_protected";
 		}
-		// 與 ActionRules.canBreakSafely 一致：避免挖開相鄰岩漿或抽掉門類正下方支撐
+		// 與 ActionRules.canBreakSafely 一致：避免挖開相鄰岩漿(開路也避開水)或抽掉門類正下方支撐
+		PathRules rules = ctx.policy().rules();
 		for (int[] d : ActionRules.CARDINALS) {
-			if (NavWindow.liveCell(level, pos.offset(d[0], 0, d[1])).isLava()) {
-				return "dig_adjacent_lava";
+			if (!refilledAtOnce && ActionRules.floods(NavWindow.liveCell(level, pos.offset(d[0], 0, d[1])), rules)) {
+				return "dig_adjacent_liquid";
 			}
 		}
 		Cell above = NavWindow.liveCell(level, pos.above());
-		if (above.isLava()) {
-			return "dig_adjacent_lava";
+		if (ActionRules.floods(above, rules)) {
+			return "dig_adjacent_liquid";
 		}
 		if (above.isDoorLike()) {
 			return "dig_door_support";

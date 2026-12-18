@@ -1,7 +1,6 @@
-package blockagent.game.tasks.move;
+package blockagent.game.step;
 
 import blockagent.core.result.Kv;
-import blockagent.game.step.RemoveScaffold;
 import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.WorldEvents;
 import java.util.HashMap;
@@ -15,17 +14,20 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * {@code goto} 的導航沿路改了世界什麼：墊腳與搭橋放了幾格、挖掉幾格原本就在的方塊、放的還留著哪幾格。
+ * {@code goto} 與 {@code make_path} 的導航沿路改了世界什麼：墊腳與搭橋放了幾格、挖掉幾格原本就在的方塊、放的還留著哪幾格。
  * <p>
  * 放下與挖掉都只是客戶端的預測，等那一格的伺服器回送({@code events.whenServerBlock}，有預測的格子在 ack 時才以最後的伺服器狀態通知)
  * 才算數：放的回送是放下的那種方塊才算放了，挖的回送不再是原本的方塊才算挖了；被伺服器放回、或到結案都沒有回送的不算。
  * 只旁聽回送、不用 {@code OwnershipTracker.confirmBlockUpdate}：導航的驅動自己在等同一格的回送，這裡再登記一次會把它的等待蓋掉。
- * 只記任務自己在跑的時候(反射接手期間的挖放不算 {@code goto} 的)，放下的只記尋路墊腳({@code OwnershipTracker.isPlacingPathScaffold})。
+ * 只記任務自己在跑的時候(反射接手期間的挖放不算任務的)。{@code goto} 放下的只記尋路墊腳({@code OwnershipTracker.isPlacingPathScaffold})；
+ * {@code make_path} 放的是路面(正式放置)，全部都記({@link #road})。
  * 挖掉自己這一趟放的墊腳不算挖了，只是它不再留著；別人或落沙改掉那一格同樣從留著的格子拿掉。
  */
-final class PathChanges {
+public final class PathChanges {
 	private final OwnershipTracker tracker;
 	private final BooleanSupplier counting;
+	/** 放下的全部都記(開路的路面)，不只尋路墊腳。 */
+	private final boolean everyPlacement;
 	/** 放下、等伺服器回送的格子與放下的方塊。 */
 	private final Map<BlockPos, Block> placing = new HashMap<>();
 	/** 挖掉、等伺服器回送的格子與挖之前的方塊。 */
@@ -41,16 +43,21 @@ final class PathChanges {
 	 * @param events   任務的世界事件
 	 * @param counting 現在的挖放算不算這個任務的(任務沒被反射暫停)
 	 */
-	PathChanges(WorldEvents events, OwnershipTracker tracker, BooleanSupplier counting) {
+	public PathChanges(WorldEvents events, OwnershipTracker tracker, BooleanSupplier counting) {
+		this(events, tracker, counting, false);
+	}
+
+	private PathChanges(WorldEvents events, OwnershipTracker tracker, BooleanSupplier counting, boolean everyPlacement) {
 		this.tracker = tracker;
 		this.counting = counting;
+		this.everyPlacement = everyPlacement;
 		events.whenSelfPlaced(this::onSelfPlaced);
 		events.whenSelfBroke(this::onSelfBroke);
 		events.whenServerBlock((_, pos, state) -> onServerBlock(pos, state));
 	}
 
 	private void onSelfPlaced(BlockPos pos, BlockState state) {
-		if (counting.getAsBoolean() && tracker.isPlacingPathScaffold()) placing.put(pos.immutable(), state.getBlock());
+		if (counting.getAsBoolean() && (everyPlacement || tracker.isPlacingPathScaffold())) placing.put(pos.immutable(), state.getBlock());
 	}
 
 	private void onSelfBroke(BlockPos pos, BlockState before) {
@@ -72,8 +79,23 @@ final class PathChanges {
 		if (still != null && !state.is(still)) standing.remove(pos);
 	}
 
+	/** 開路({@code make_path})用：放下的路面全部都記。 */
+	public static PathChanges road(WorldEvents events, OwnershipTracker tracker, BooleanSupplier counting) {
+		return new PathChanges(events, tracker, counting, true);
+	}
+
+	/** 伺服器確認放下的格數。 */
+	public int placed() {
+		return placed.size();
+	}
+
+	/** 伺服器確認挖掉、原本就在的格數。 */
+	public int dug() {
+		return dug.size();
+	}
+
 	/** 回報欄位 {@code placed=N dug=N scaffold_left=…}，各自是 0 或沒有時不寫；沒改世界時回空字串。 */
-	String note() {
+	public String note() {
 		return Kv.of().putIf(!placed.isEmpty(), "placed", placed.size()).putIf(!dug.isEmpty(), "dug", dug.size())
 			.raw(RemoveScaffold.leftField(standing.keySet())).toString();
 	}

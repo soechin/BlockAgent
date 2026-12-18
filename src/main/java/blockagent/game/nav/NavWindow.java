@@ -205,13 +205,13 @@ public final class NavWindow implements NavGrid {
 		}
 
 		boolean canBreak;
-		boolean canPlace;
+		// 岩漿原版可以直接放方塊取代(Cell 為了別的動作不把它算可替換)：准不准由各動作自己看格子，開路的鋪岩漿要用
+		boolean canPlace = cell.replaceable() || cell.isLava();
 		if (policy != null) {
 			canBreak = cell.breakable() && policy.breaks().allows(x, y, z, state);
-			canPlace = cell.replaceable() && !policy.noScaffold().contains(x, y, z);
+			canPlace = canPlace && !policy.noScaffold().contains(x, y, z);
 		} else {
 			canBreak = cell.breakable();
-			canPlace = cell.replaceable();
 		}
 
 		double danger = dangerOf(policy, x, y, z);
@@ -523,7 +523,7 @@ public final class NavWindow implements NavGrid {
 	}
 
 	/** 直接讀即時世界的格子(不經視窗、不套政策；不准挖也不准放)：導航外判斷站位用。 */
-	static NavGrid liveGrid(Level level) {
+	public static NavGrid liveGrid(Level level) {
 		return new NavGrid() {
 			@Override
 			public Cell cell(int x, int y, int z) {

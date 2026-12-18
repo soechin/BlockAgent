@@ -691,4 +691,20 @@ class PathfinderTest {
 		assertEquals(1, fall.steps().size());
 		assertEquals(MoveKind.FALL, fall.steps().get(0).kind());
 	}
+
+	/**
+	 * 斜走不擦過岩漿塊的角：轉角那一格腳下是岩漿塊時，碰撞箱掃過轉角，原版會把岩漿塊當成支撐而扣血。
+	 * 改成先直走再轉彎(多一點路)。
+	 */
+	@Test
+	void diagonalDoesNotCutAcrossAMagmaCorner() {
+		Cell magma = new Cell(Cell.StateKind.KNOWN, 0.0, 1.0, List.of(Box3.FULL), false, false, false, Cell.FluidKind.NONE,
+			Cell.ClimbKind.NONE, Cell.DoorKind.NONE, null, false, false, false, Cell.HazardKind.CONTACT_DAMAGE, false, true, true, 10.0);
+		SyntheticGrid g = new SyntheticGrid().floor(-3, -3, 6, 6, 0).set(1, 0, 0, magma);
+		SearchResult r = Pathfinder.find(g, 0, 1, 0, new Goal.Block(1, 1, 1), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertTrue(r.steps().stream().noneMatch(s -> s.kind() == MoveKind.DIAGONAL), "不斜走擦過岩漿塊的角：" + r.steps());
+		assertEquals(2, r.steps().size(), "繞成先直走再轉彎：" + r.steps());
+	}
 }

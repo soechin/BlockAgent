@@ -20,10 +20,13 @@ public interface Nav {
 	 */
 	int TALL_CLIMB_BLOCKS = 5;
 
-	/** 導航可拿來墊腳與搭橋的常見便宜方塊清單(唯讀)。 */
+	/**
+	 * 導航可拿來墊腳、搭橋與鋪路的常見便宜方塊清單(唯讀)。放的時候照這個順序挑背包裡有的第一種(設計取捨)：
+	 * 最不值錢、沒什麼別的用途的先用(地獄石、泥土)，圓石這類還要拿來做工具、熔爐的排後面，要燒過才有的石頭與終界石最後。
+	 */
 	List<Item> SCAFFOLD_ITEMS = List.of(
-		Items.DIRT, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.NETHERRACK, Items.STONE,
-		Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.SANDSTONE, Items.END_STONE
+		Items.NETHERRACK, Items.DIRT, Items.COBBLED_DEEPSLATE, Items.ANDESITE, Items.DIORITE, Items.GRANITE,
+		Items.COBBLESTONE, Items.SANDSTONE, Items.STONE, Items.END_STONE
 	);
 
 	/** 導航目前的運作狀態。 */

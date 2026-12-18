@@ -1,11 +1,11 @@
 package blockagent.game.nav;
 
 import blockagent.core.body.Channel;
-import blockagent.core.nav.Cell;
 import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.PathStep;
 import blockagent.core.result.Outcome;
+import blockagent.game.Inv;
 import blockagent.game.act.Body;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Moves;
@@ -16,6 +16,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -24,11 +26,11 @@ import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * 尋路放方塊動作的執行器驅動：墊高({@link MoveKind#PILLAR_UP})、墊一格上高地({@link MoveKind#STEP_PILLAR_TO_LEDGE})、
- * 搭橋({@link MoveKind#BRIDGE})、補一格缺口再過({@link MoveKind#FILL_GAP_AND_CROSS})。
+ * 搭橋({@link MoveKind#BRIDGE})、補一格缺口再過({@link MoveKind#FILL_GAP_AND_CROSS})、鋪路面({@link MoveKind#PAVE})。
  * <p>
  * 全部透過 {@link PlaceBlock}(與 {@link BreakBlock})在 {@link Moves#asNavAim} 範圍內以明確座標出手、不讀準星；
  * 放置一律等待 {@link PlaceBlock} 收到伺服器確認並重查實心支撐才踏上或結束，被伺服器拒絕或逾時無回送絕不踏出。
@@ -57,6 +59,7 @@ final class PlaceDrivers {
 		map.put(MoveKind.STEP_PILLAR_TO_LEDGE, new PillarDriver(true));
 		map.put(MoveKind.BRIDGE, new BridgeDriver());
 		map.put(MoveKind.FILL_GAP_AND_CROSS, new BridgeDriver());
+		map.put(MoveKind.PAVE, new PaveDriver());
 		return map;
 	}
 
@@ -65,11 +68,20 @@ final class PlaceDrivers {
 		return !stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem());
 	}
 
+	/** 這一次要拿哪一種方塊來放：照 {@link Nav#SCAFFOLD_ITEMS} 的先後，主背包裡有的第一種。 */
+	static Predicate<ItemStack> scaffoldToUse(Player player) {
+		for (Item item : Nav.SCAFFOLD_ITEMS) {
+			if (Inv.count(player, item) > 0) return s -> s.is(item);
+		}
+		return PlaceDrivers::isScaffold;
+	}
+
+	/** 開路({@code PathRules.builds})放的是路面，記成正式放置；其餘是順手墊腳，之後尋路可以再拆。藍圖預計要蓋的格子一律不記成墊腳。 */
 	private static PlaceBlock newScaffoldPlace(StepDriver.Context ctx, BlockPos spot, BlockPos support, Direction face) {
-		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, PlaceDrivers::isScaffold)
+		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, scaffoldToUse(ctx.mc().player))
 			.against(support, face)
 			.unlessAlready(st -> NavWindow.liveCell(ctx.mc().level, spot).solidSupport());
-		return ctx.isPlannedCell(spot) ? pb : pb.asPathScaffold();
+		return ctx.isPlannedCell(spot) || ctx.policy().rules().builds() ? pb : pb.asPathScaffold();
 	}
 
 	private static PathStep.BlockChange firstChange(PathStep step, PathStep.BlockChange.ChangeKind kind) {
@@ -96,7 +108,7 @@ final class PlaceDrivers {
 		return tracker.pendingPlacement(pos) == null && !tracker.placementUnanswered(pos);
 	}
 
-	private static boolean confirmedPassable(Level level, OwnershipTracker tracker, BlockPos pos) {
+	static boolean confirmedPassable(Level level, OwnershipTracker tracker, BlockPos pos) {
 		return NavWindow.liveCell(level, pos).passable() && !tracker.breakUnanswered(pos);
 	}
 
@@ -104,10 +116,7 @@ final class PlaceDrivers {
 
 	private static final class PillarDriver implements StepDriver {
 		private final boolean stepToLedge;
-		private BreakBlock breaking;
-		private BlockPos breakingPos;
-		private CompletableFuture<OwnershipTracker.Confirmation> breakConfirm;
-		private int refillCount;
+		private final BlockBreaker breaker = new BlockBreaker("pillar");
 		private PlaceBlock placing;
 		private boolean placedConfirmed;
 
@@ -123,27 +132,23 @@ final class PlaceDrivers {
 
 		@Override
 		public boolean canReroute(Context ctx, PathStep step) {
-			if (breakConfirm != null || placing != null) return false;
+			if (breaker.confirming() || placing != null) return false;
 			LocalPlayer p = ctx.mc().player;
 			return p == null || p.onGround();
 		}
 
 		@Override
 		public void begin(Context ctx, PathStep step) {
-			clearState(ctx.mc());
+			clearState();
 		}
 
 		@Override
 		public void reset(Minecraft mc) {
-			clearState(mc);
+			clearState();
 		}
 
-		private void clearState(Minecraft mc) {
-			if (breaking != null && mc != null) breaking.reset();
-			breaking = null;
-			breakingPos = null;
-			breakConfirm = null;
-			refillCount = 0;
+		private void clearState() {
+			breaker.reset();
 			if (placing != null) placing.reset();
 			placing = null;
 			placedConfirmed = false;
@@ -159,12 +164,8 @@ final class PlaceDrivers {
 			// 1) PILLAR_UP 若需先挖掉頭頂方塊 (x, y+2, z)，比照 DigDrivers 挖完並等伺服器確認清空
 			PathStep.BlockChange digChange = firstChange(step, PathStep.BlockChange.ChangeKind.BREAK);
 			if (digChange != null) {
-				BlockPos digPos = new BlockPos(digChange.x(), digChange.y(), digChange.z());
-				if (breakConfirm != null) return pollBreakConfirm(ctx, digPos);
-				if (!confirmedPassable(level, ctx.tracker(), digPos)) {
-					return digOverhead(ctx, digPos);
-				}
-				abortBreak();
+				StepOutcome digging = breaker.tick(ctx, new BlockPos(digChange.x(), digChange.y(), digChange.z()));
+				if (digging != null) return digging;
 			}
 
 			PathStep.BlockChange placeChange = firstChange(step, PathStep.BlockChange.ChangeKind.PLACE);
@@ -221,87 +222,6 @@ final class PlaceDrivers {
 			return StepOutcome.running("pillar_step_ledge");
 		}
 
-		private void abortBreak() {
-			if (breaking != null) {
-				breaking.reset();
-			}
-			breaking = null;
-			breakingPos = null;
-		}
-
-		private StepOutcome digOverhead(Context ctx, BlockPos pos) {
-			Minecraft mc = ctx.mc();
-			if (ctx.tracker().breakUnanswered(pos)) {
-				breaking = null;
-				breakingPos = null;
-				breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
-				return pollBreakConfirm(ctx, pos);
-			}
-			// 開挖前與挖掘途中每個 tick 都共用 DigDrivers 的即時保護與安全檢查，絕不拆正式建材或危險方塊
-			String denied = DigDrivers.checkBreakAllowed(ctx, pos);
-			if (denied != null) {
-				abortBreak();
-				ctx.body().standStill();
-				return StepOutcome.replan(denied);
-			}
-			if (NavWindow.liveCell(mc.level, pos).fallingBlock() && refillCount >= DigDrivers.MAX_FALLING_REFILLS) {
-				abortBreak();
-				ctx.body().standStill();
-				return StepOutcome.replan("falling_block_refill_limit");
-			}
-			if (!mc.player.onGround()) {
-				ctx.body().standStill();
-				return StepOutcome.running("wait_ground_dig");
-			}
-			if (!Reach.canReach(mc.player, pos)) {
-				abortBreak();
-				return StepOutcome.replan("pillar_overhead_out_of_reach");
-			}
-			if (breaking == null || !pos.equals(breakingPos)) {
-				abortBreak();
-				breakingPos = pos;
-				breaking = new BreakBlock(ctx.hands(), pos);
-			}
-			ctx.body().standStill();
-			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> breaking.tick(mc), null);
-			if (out == null) {
-				abortBreak();
-				return StepOutcome.replan("stale_nav_aim");
-			}
-			if (out.pending()) return StepOutcome.running("pillar_dig_overhead");
-			breaking = null;
-			breakingPos = null;
-			if (out.ok()) {
-				if (ctx.tracker().breakUnanswered(pos)) {
-					breakConfirm = ctx.tracker().confirmBlockUpdate(mc.level, pos);
-					return pollBreakConfirm(ctx, pos);
-				}
-				return StepOutcome.running("pillar_overhead_cleared");
-			}
-			if (out.kind() == Outcome.Kind.REFUSED) {
-				return StepOutcome.failed("break_refused:" + out.reason());
-			}
-			return StepOutcome.replan("pillar_dig_" + out.kind().name().toLowerCase(Locale.ROOT));
-		}
-
-		private StepOutcome pollBreakConfirm(Context ctx, BlockPos pos) {
-			ctx.body().standStill();
-			if (!breakConfirm.isDone()) return StepOutcome.running("pillar_dig_confirm");
-			OwnershipTracker.Confirmation conf = breakConfirm.join();
-			breakConfirm = null;
-			if (conf.state() == null) return StepOutcome.failed("break_unconfirmed:" + conf.outcome());
-			Cell live = NavWindow.liveCell(ctx.mc().level, pos);
-			if (!live.passable()) {
-				if (live.fallingBlock() && refillCount < DigDrivers.MAX_FALLING_REFILLS
-					&& DigDrivers.checkBreakAllowed(ctx, pos) == null) {
-					refillCount++;
-					return StepOutcome.running("pillar_dig_refill");
-				}
-				return StepOutcome.failed("break_refused_by_server");
-			}
-			return StepOutcome.running("pillar_overhead_confirmed");
-		}
-
 		private StepOutcome jumpAndPlace(Context ctx, PathStep step, BlockPos spot, BlockPos support) {
 			Minecraft mc = ctx.mc();
 			LocalPlayer p = mc.player;
@@ -321,7 +241,7 @@ final class PlaceDrivers {
 					WalkDrivers.steerHorizontal(ctx, cx, cz, false);
 					return StepOutcome.running("pillar_center");
 				}
-				if (!ctx.hands().hold(mc, PlaceDrivers::isScaffold)) {
+				if (!ctx.hands().hold(mc, scaffoldToUse(p))) {
 					return StepOutcome.replan("missing_scaffold");
 				}
 				ctx.body().standStill();
@@ -479,7 +399,7 @@ final class PlaceDrivers {
 				return StepOutcome.running("bridge_edge");
 			}
 
-			if (!ctx.hands().hold(mc, PlaceDrivers::isScaffold)) {
+			if (!ctx.hands().hold(mc, scaffoldToUse(p))) {
 				ctx.body().standStill();
 				return StepOutcome.replan("missing_scaffold");
 			}
@@ -520,6 +440,120 @@ final class PlaceDrivers {
 			if (out.kind() == Outcome.Kind.UNMET) {
 				return StepOutcome.replan("missing_scaffold");
 			}
+			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
+		}
+	}
+
+	// ---- 3. PAVE ----
+
+	/**
+	 * 鋪路面：站在起點挖掉這一步要挖的格子(擋路的身體兩格、站上去會受傷的落腳面)，再照搭橋那樣蹲到邊緣放落腳面、
+	 * 等伺服器確認後走上去；站穩之後才補兩側的岩漿，人不離開中線，貼著腳下那一格的側面放。
+	 */
+	private static final class PaveDriver implements StepDriver {
+		private final BlockBreaker breaker = new BlockBreaker("pave");
+		private final BridgeDriver floor = new BridgeDriver();
+		private boolean onFloor;
+		private PlaceBlock placing;
+
+		@Override
+		public Set<Channel> requiredChannels(Context ctx, PathStep step) {
+			if (onFloor && firstOpenSide(ctx, step) == null) return WalkDrivers.moveChannels(ctx);
+			return onFloor ? Channel.ALL : floor.requiredChannels(ctx, step);
+		}
+
+		@Override
+		public boolean canReroute(Context ctx, PathStep step) {
+			if (breaker.confirming() || placing != null) return false;
+			// 落腳面放好之後到兩側補完之前不換路：換了路，這一格就只剩 1 格寬
+			if (!onFloor) return !floorPlaced(ctx, step) && floor.canReroute(ctx, step);
+			LocalPlayer p = ctx.mc().player;
+			return firstOpenSide(ctx, step) == null && (p == null || p.onGround());
+		}
+
+		@Override
+		public void begin(Context ctx, PathStep step) {
+			clearState(ctx.mc());
+		}
+
+		@Override
+		public void reset(Minecraft mc) {
+			clearState(mc);
+		}
+
+		private void clearState(Minecraft mc) {
+			breaker.reset();
+			floor.reset(mc);
+			onFloor = false;
+			if (placing != null) placing.reset();
+			placing = null;
+		}
+
+		@Override
+		public StepOutcome tick(Context ctx, PathStep step) {
+			Minecraft mc = ctx.mc();
+			if (mc.player == null || mc.level == null) return StepOutcome.RUNNING;
+			if (!onFloor) {
+				for (PathStep.BlockChange ch : step.changes()) {
+					if (ch.kind() != PathStep.BlockChange.ChangeKind.BREAK) continue;
+					// 腳下那一格(岩漿塊)挖掉後馬上放回填料
+					StepOutcome digging = breaker.tick(ctx, new BlockPos(ch.x(), ch.y(), ch.z()), ch.y() == step.toY() - 1);
+					if (digging != null) return digging;
+				}
+				StepOutcome crossing = floor.tick(ctx, step);
+				if (crossing.kind() != OutcomeKind.DONE) return crossing;
+				onFloor = true;
+			}
+			if (placing != null) return pollSide(ctx);
+			PathStep.BlockChange side = firstOpenSide(ctx, step);
+			if (side == null) return StepOutcome.DONE;
+			ctx.body().press(Body.Key.SNEAK);
+			ctx.body().standStill();
+			if (!ctx.hands().hold(mc, scaffoldToUse(mc.player))) return StepOutcome.replan("missing_scaffold");
+			BlockPos spot = new BlockPos(side.x(), side.y(), side.z());
+			BlockPos support = new BlockPos(side.supportX(), side.supportY(), side.supportZ());
+			if (!Reach.canReach(mc.player, support)) return StepOutcome.replan("pave_side_out_of_reach");
+			placing = newScaffoldPlace(ctx, spot, support, placementFace(side));
+			return pollSide(ctx);
+		}
+
+		/** 這一步的落腳面(第一個放置)已經是實心方塊。 */
+		private static boolean floorPlaced(Context ctx, PathStep step) {
+			for (PathStep.BlockChange ch : step.changes()) {
+				if (ch.kind() != PathStep.BlockChange.ChangeKind.PLACE) continue;
+				return confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(ch.x(), ch.y(), ch.z()));
+			}
+			return false;
+		}
+
+		/** 這一步要補的兩側裡，第一格還沒有實心方塊的；都補好了回 null。第一個放置是中線的落腳面，不算。 */
+		private static PathStep.BlockChange firstOpenSide(Context ctx, PathStep step) {
+			boolean first = true;
+			for (PathStep.BlockChange ch : step.changes()) {
+				if (ch.kind() != PathStep.BlockChange.ChangeKind.PLACE) continue;
+				if (first) {
+					first = false;
+					continue;
+				}
+				if (!confirmedSolidSupport(ctx.mc().level, ctx.tracker(), new BlockPos(ch.x(), ch.y(), ch.z()))) return ch;
+			}
+			return null;
+		}
+
+		private StepOutcome pollSide(Context ctx) {
+			Minecraft mc = ctx.mc();
+			ctx.body().press(Body.Key.SNEAK);
+			ctx.body().standStill();
+			Outcome out = Moves.asNavAim(ctx.goalHolder(), ctx.goalVersion(), () -> placing.tick(mc), null);
+			if (out == null) {
+				placing.reset();
+				placing = null;
+				return StepOutcome.replan("stale_nav_aim");
+			}
+			if (out.pending()) return StepOutcome.running("pave_side_confirm");
+			placing = null;
+			if (out.ok()) return StepOutcome.running("pave_side_placed");
+			if (out.kind() == Outcome.Kind.UNMET) return StepOutcome.replan("missing_scaffold");
 			return StepOutcome.failed("place_" + out.kind().name().toLowerCase(Locale.ROOT) + ":" + out.reason());
 		}
 	}

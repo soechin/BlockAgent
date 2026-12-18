@@ -11,11 +11,14 @@ public final class SegmentTracker {
 	private final Set<Long> visitedEndpoints = new HashSet<>();
 	private final Set<Long> seenChunks = new HashSet<>();
 	private double bestDistance = Double.POSITIVE_INFINITY;
+	/** 連續幾段的終點都沒有比歷史最佳更靠近目標。 */
+	private int stalled;
 
 	public void reset() {
 		visitedEndpoints.clear();
 		seenChunks.clear();
 		bestDistance = Double.POSITIVE_INFINITY;
+		stalled = 0;
 	}
 
 	/** 記錄目前已知(已載入)的區塊鍵；回傳是否出現新地形。 */
@@ -40,8 +43,14 @@ public final class SegmentTracker {
 		long endKey = Goal.key(endX, endY, endZ);
 		boolean improved = goalDistance + 0.5 < bestDistance;
 		if (improved) bestDistance = goalDistance;
+		stalled = improved ? 0 : stalled + 1;
 		boolean freshEndpoint = visitedEndpoints.add(endKey);
 		return freshEndpoint || newTerrainSeen || improved;
+	}
+
+	/** 連續幾段的終點都沒有比之前更靠近目標(最近一次 {@link #acceptSegment} 算進去)。 */
+	public int stalledSegments() {
+		return stalled;
 	}
 
 	public int visitedEndpointCount() {

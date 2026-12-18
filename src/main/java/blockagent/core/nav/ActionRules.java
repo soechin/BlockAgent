@@ -36,6 +36,8 @@ public final class ActionRules {
 		public int unloaded;
 		public int fallLimit;
 		public int missingMaterial;
+		/** 開路時做完走不回去的單向走法(見 {@code PathRules.builds})。 */
+		public int oneWay;
 	}
 
 	private ActionRules() {
@@ -141,6 +143,9 @@ public final class ActionRules {
 					}
 					if (rules.places() && drivers.contains(MoveKind.BRIDGE)) {
 						tryBridge(grid, rules, x, y, z, nx, y, nz, scaffoldUsed, availableScaffold, rej, out);
+					}
+					if (rules.builds() && rules.places() && drivers.contains(MoveKind.PAVE)) {
+						tryPave(grid, rules, x, y, z, dx, dz, scaffoldUsed, availableScaffold, rej, out);
 					}
 				}
 			}
@@ -334,7 +339,15 @@ public final class ActionRules {
 		return baseCost * mult + Math.max(0.0, grid.transientPenalty(toX, toY, toZ));
 	}
 
-	private static boolean canBreakSafely(NavGrid grid, int x, int y, int z, Rejections rej) {
+	private static boolean canBreakSafely(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej) {
+		return canBreakSafely(grid, rules, x, y, z, false, rej);
+	}
+
+	/**
+	 * {@code refilledAtOnce}：這一格挖掉之後同一步馬上放回實心方塊(鋪路面時換掉岩漿塊地面)，旁邊的岩漿流進來也只會流進這一格、
+	 * 再被放下的方塊取代，所以不看旁邊；上面有岩漿照樣不挖。執行時 {@code DigDrivers.checkBreakAllowed} 照同一個規則重查。
+	 */
+	private static boolean canBreakSafely(NavGrid grid, PathRules rules, int x, int y, int z, boolean refilledAtOnce, Rejections rej) {
 		Cell c = grid.cell(x, y, z);
 		if (!c.isKnown()) {
 			rej.unloaded++;
@@ -348,15 +361,16 @@ public final class ActionRules {
 			rej.protectedBlock++;
 			return false;
 		}
-		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)
+		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)。
+		// 開路另外避開水：水流進來會把路淹成走不過去
 		for (int[] d : CARDINALS) {
-			if (grid.cell(x + d[0], y, z + d[1]).isLava()) {
+			if (!refilledAtOnce && floods(grid.cell(x + d[0], y, z + d[1]), rules)) {
 				rej.danger++;
 				return false;
 			}
 		}
 		Cell above = grid.cell(x, y + 1, z);
-		if (above.isLava()) {
+		if (floods(above, rules)) {
 			rej.danger++;
 			return false;
 		}
@@ -365,6 +379,11 @@ public final class ActionRules {
 			return false;
 		}
 		return true;
+	}
+
+	/** 挖開旁邊那一格時這一格的液體會流進來：岩漿一律算，水只在開路時算。 */
+	public static boolean floods(Cell c, PathRules rules) {
+		return c.isLava() || rules.builds() && c.isWater();
 	}
 
 	private static boolean canPlaceScaffold(NavGrid grid, int x, int y, int z,
@@ -594,9 +613,10 @@ public final class ActionRules {
 				}
 			}
 		}
-		// 轉角下方若是致命岩漿/尖刺且非完整地板，也檢查下方無危險
+		// 轉角下方不能是岩漿或碰了會受傷的方塊(岩漿塊)：斜走時碰撞箱掃過轉角，原版會把它當成腳下支撐的方塊
+		// (遊戲測試：地獄開路的終點附近斜走擦過岩漿塊的角，扣 0.4 點血)
 		Cell below = grid.cell(cx, cy - 1, cz);
-		if (below.isKnown() && below.isLava()) {
+		if (below.isKnown() && (below.isLava() || below.isHarmful())) {
 			rej.danger++;
 			return false;
 		}
@@ -888,10 +908,10 @@ public final class ActionRules {
 				int by = feetBlocked ? y : y + 1;
 				Cell target = feetBlocked ? nf : nh;
 				if ((!config.localShapingRequiresOpenSky() || target.openSky())
-					&& canBreakSafely(grid, nx, by, nz, rej)
+					&& canBreakSafely(grid, rules, nx, by, nz, rej)
 					&& breathClear(grid, x, y, z, nx, y, nz, rej)) {
 					double cost = applyCostModifiers(grid, nx, y, nz,
-						flatTick + target.breakTicks() + grid.breakPenaltyTicks(nx, by, nz) + SHAVE_FLAT_TIEBREAK_TICKS);
+						flatTick + target.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, by, nz)) + SHAVE_FLAT_TIEBREAK_TICKS);
 					out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y, nz,
 						List.of(PathStep.BlockChange.breakBlock(nx, by, nz)), 0, cost,
 						digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
@@ -919,10 +939,10 @@ public final class ActionRules {
 					int bz = jumpBlocked ? z : nz;
 					Cell target = jumpBlocked ? jumpHead : stepHead;
 					if ((!config.localShapingRequiresOpenSky() || target.openSky())
-						&& canBreakSafely(grid, bx, y + 2, bz, rej)
+						&& canBreakSafely(grid, rules, bx, y + 2, bz, rej)
 						&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
 						double cost = applyCostModifiers(grid, nx, y + 1, nz,
-							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + grid.breakPenaltyTicks(bx, y + 2, bz));
+							flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + target.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(bx, y + 2, bz)));
 						out.add(new PathStep(MoveKind.SHAVE_AND_STEP, x, y, z, nx, y + 1, nz,
 							List.of(PathStep.BlockChange.breakBlock(bx, y + 2, bz)), 0, cost,
 							digTimeoutTicks(MoveKind.SHAVE_AND_STEP, target.breakTicks()), true, false));
@@ -947,7 +967,7 @@ public final class ActionRules {
 		if (!breathClear(grid, x, y, z, nx, y + 2, nz, rej)) return;
 
 		double cost = applyCostModifiers(grid, nx, y + 2, nz,
-			flatTick + NavCosts.JUMP_UP_EXTRA_TICKS * 2.0 + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+			flatTick + NavCosts.JUMP_UP_EXTRA_TICKS * 2.0 + NavCosts.placeTicks(rules));
 		out.add(new PathStep(MoveKind.STEP_PILLAR_TO_LEDGE, x, y, z, nx, y + 2, nz,
 			List.of(PathStep.BlockChange.placeBlock(x, y, z, x, y - 1, z)), 1, cost,
 			MoveKind.STEP_PILLAR_TO_LEDGE.defaultTimeoutTicks(), true, false));
@@ -967,6 +987,7 @@ public final class ActionRules {
 		}
 		// 缺口下方原本不能站，且必須可替換
 		if (gapFloor.solidSupport() || !gapFloor.replaceable() || gapFloor.isLava()) return;
+		if (opensOntoLava(grid, rules, gx, y - 1, gz)) return; // 開路時岩漿上方的路面由 PAVE 鋪成 3 格寬
 		if (config.localShapingRequiresOpenSky() && !gapFloor.openSky()) return;
 		// 缺口上方通道暢通、對岸已是既有可站平地
 		if (!canEnterCell(grid, rules, gx, y, gz, rej) || !canEnterCell(grid, rules, gx, y + 1, gz, rej)) return;
@@ -975,7 +996,7 @@ public final class ActionRules {
 		if (!breathClear(grid, x, y, z, lx, y, lz, rej)) return;
 
 		double cost = applyCostModifiers(grid, lx, y, lz,
-			NavCosts.SNEAK_ONE_BLOCK_TICKS + flatTick + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+			NavCosts.SNEAK_ONE_BLOCK_TICKS + flatTick + NavCosts.placeTicks(rules));
 		out.add(new PathStep(MoveKind.FILL_GAP_AND_CROSS, x, y, z, lx, y, lz,
 			List.of(PathStep.BlockChange.placeBlock(gx, y - 1, gz, x, y - 1, z)), 1, cost,
 			MoveKind.FILL_GAP_AND_CROSS.defaultTimeoutTicks(), true, false));
@@ -1006,16 +1027,16 @@ public final class ActionRules {
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!nh.passable()) {
-			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
 			rawBreakTicks += nh.breakTicks();
-			breakTicks += nh.breakTicks() + grid.breakPenaltyTicks(nx, ny + 1, nz);
+			breakTicks += nh.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny + 1, nz));
 		}
 		if (!nf.passable()) {
-			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += nf.breakTicks();
-			breakTicks += nf.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
+			breakTicks += nf.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny, nz));
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + breakTicks);
@@ -1044,22 +1065,22 @@ public final class ActionRules {
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!jumpHead.passable()) {
-			if (!canBreakSafely(grid, x, y + 2, z, rej)) return;
+			if (!canBreakSafely(grid, rules, x, y + 2, z, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
 			rawBreakTicks += jumpHead.breakTicks();
-			breakTicks += jumpHead.breakTicks() + grid.breakPenaltyTicks(x, y + 2, z);
+			breakTicks += jumpHead.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y + 2, z));
 		}
 		if (!nh.passable()) {
-			if (!canBreakSafely(grid, nx, ny + 1, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, ny + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny + 1, nz));
 			rawBreakTicks += nh.breakTicks();
-			breakTicks += nh.breakTicks() + grid.breakPenaltyTicks(nx, ny + 1, nz);
+			breakTicks += nh.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny + 1, nz));
 		}
 		if (!nf.passable()) {
-			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += nf.breakTicks();
-			breakTicks += nf.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
+			breakTicks += nf.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny, nz));
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.JUMP_UP_EXTRA_TICKS + breakTicks);
@@ -1088,22 +1109,22 @@ public final class ActionRules {
 		double rawBreakTicks = 0.0;
 		double breakTicks = 0.0;
 		if (!top.passable()) {
-			if (!canBreakSafely(grid, nx, y + 1, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, y + 1, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y + 1, nz));
 			rawBreakTicks += top.breakTicks();
-			breakTicks += top.breakTicks() + grid.breakPenaltyTicks(nx, y + 1, nz);
+			breakTicks += top.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y + 1, nz));
 		}
 		if (!mid.passable()) {
-			if (!canBreakSafely(grid, nx, y, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, y, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, y, nz));
 			rawBreakTicks += mid.breakTicks();
-			breakTicks += mid.breakTicks() + grid.breakPenaltyTicks(nx, y, nz);
+			breakTicks += mid.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y, nz));
 		}
 		if (!bot.passable()) {
-			if (!canBreakSafely(grid, nx, ny, nz, rej)) return;
+			if (!canBreakSafely(grid, rules, nx, ny, nz, rej)) return;
 			breaks.add(PathStep.BlockChange.breakBlock(nx, ny, nz));
 			rawBreakTicks += bot.breakTicks();
-			breakTicks += bot.breakTicks() + grid.breakPenaltyTicks(nx, ny, nz);
+			breakTicks += bot.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, ny, nz));
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS + breakTicks);
@@ -1120,7 +1141,7 @@ public final class ActionRules {
 		Cell floor = grid.cell(x, y - 1, z);
 		// 站在低地板上時，挖掉下面那格人不會往下
 		if (!floor.isKnown() || !floor.floorBelowFeet() || grid.cell(x, y, z).lowFloor()) return;
-		if (!canBreakSafely(grid, x, y - 1, z, rej)) return;
+		if (!canBreakSafely(grid, rules, x, y - 1, z, rej)) return;
 		int scanLimit = Math.max(maxFall, WATER_LANDING_SCAN_BLOCKS);
 		for (int drop = 1; drop <= scanLimit; drop++) {
 			int ly = y - drop;
@@ -1161,7 +1182,7 @@ public final class ActionRules {
 			double descend = drop == 1 ? NavCosts.STEP_DOWN_EXTRA_TICKS : NavCosts.fallTicks(drop);
 			if (water) descend += NavCosts.WATER_ENTRY_EXTRA_TICKS;
 			double cost = applyCostModifiers(grid, x, ly, z,
-				descend + floor.breakTicks() + grid.breakPenaltyTicks(x, y - 1, z));
+				descend + floor.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y - 1, z)));
 			out.add(new PathStep(MoveKind.DIG_DOWN, x, y, z, x, ly, z,
 				List.of(PathStep.BlockChange.breakBlock(x, y - 1, z)), 0, cost,
 				digTimeoutTicks(MoveKind.DIG_DOWN, floor.breakTicks()), true, false));
@@ -1185,9 +1206,9 @@ public final class ActionRules {
 		List<PathStep.BlockChange> changes = new ArrayList<>(2);
 		double extraBreak = 0.0;
 		if (!aboveHead.passable()) {
-			if (!rules.breaks() || !canBreakSafely(grid, x, y + 2, z, rej)) return;
+			if (!rules.breaks() || !canBreakSafely(grid, rules, x, y + 2, z, rej)) return;
 			changes.add(PathStep.BlockChange.breakBlock(x, y + 2, z));
-			extraBreak = aboveHead.breakTicks() + grid.breakPenaltyTicks(x, y + 2, z);
+			extraBreak = aboveHead.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(x, y + 2, z));
 		}
 		if (dugStart) {
 			if (!grid.canPlace(x, y, z)) {
@@ -1204,7 +1225,7 @@ public final class ActionRules {
 		if (!breathClear(grid, x, y, z, x, y + 1, z, rej)) return;
 		changes.add(PathStep.BlockChange.placeBlock(x, y, z, x, y - 1, z));
 		double cost = applyCostModifiers(grid, x, y + 1, z,
-			NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold()) + extraBreak);
+			NavCosts.JUMP_UP_EXTRA_TICKS + NavCosts.placeTicks(rules) + extraBreak);
 		out.add(new PathStep(MoveKind.PILLAR_UP, x, y, z, x, y + 1, z, changes, 1, cost,
 			MoveKind.PILLAR_UP.defaultTimeoutTicks(), true, false));
 	}
@@ -1218,14 +1239,117 @@ public final class ActionRules {
 			return;
 		}
 		if (floor.solidSupport()) return; // 已有地板，不需搭橋
+		if (opensOntoLava(grid, rules, nx, ny - 1, nz)) return; // 開路時岩漿上方的路面由 PAVE 鋪成 3 格寬
 		if (!canEnterCell(grid, rules, nx, ny, nz, rej) || !canEnterCell(grid, rules, nx, ny + 1, nz, rej)) return;
 		if (!canPlaceScaffold(grid, nx, ny - 1, nz, scaffoldUsed, availableScaffold, rej)) return;
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 
 		double cost = applyCostModifiers(grid, nx, ny, nz,
-			NavCosts.SNEAK_ONE_BLOCK_TICKS + NavCosts.placeExtraTicks(rules.cheapScaffold()));
+			NavCosts.SNEAK_ONE_BLOCK_TICKS + NavCosts.placeTicks(rules));
 		out.add(new PathStep(MoveKind.BRIDGE, x, y, z, nx, ny, nz,
 			List.of(PathStep.BlockChange.placeBlock(nx, ny - 1, nz, x, y - 1, z)), 1, cost,
 			MoveKind.BRIDGE.defaultTimeoutTicks(), true, false));
+	}
+
+	/**
+	 * 鋪路面({@link MoveKind#PAVE}，開路專用)：走到 (x+dx, y, z+dz)，它的落腳面是岩漿就放實心方塊，是站上去會受傷、
+	 * 挖得掉的方塊(岩漿塊)就先挖掉再放；身體那兩格擋路就照平挖一樣挖開。站上去之後，左右兩側同一層是岩漿的也填實，
+	 * 之後走這條路腳下兩側不貼著岩漿。材料不夠連兩側一起放時不鋪。
+	 * 價錢只算時間：潛行到邊緣走一格、挖的時間、每放一格 {@link NavCosts#placeTicks}。危險倍數照站上去之後還貼著的危險算：
+	 * 腳與頭那兩層周圍還有岩漿或火才乘(腳下那一層的岩漿這一步與下一步會填掉)。
+	 */
+	private static void tryPave(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dz,
+								int scaffoldUsed, int availableScaffold, Rejections rej, List<PathStep> out) {
+		int nx = x + dx, nz = z + dz;
+		Cell floor = grid.cell(nx, y - 1, nz);
+		if (!floor.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		boolean lava = floor.isLava();
+		boolean hurts = !lava && floor.isHarmful() && floor.hasCollision();
+		boolean overLava = !lava && !hurts && opensOntoLava(grid, rules, nx, y - 1, nz);
+		if (!lava && !hurts && !overLava) return;
+
+		List<PathStep.BlockChange> changes = new ArrayList<>(6);
+		double rawBreakTicks = 0.0;
+		double breakTicks = 0.0;
+		for (int by = y + 1; by >= y; by--) {
+			Cell c = grid.cell(nx, by, nz);
+			if (!c.isKnown()) {
+				rej.unloaded++;
+				return;
+			}
+			if (c.isLava() || c.isWater() || c.isDoorLike() || portalBlocked(c, rules)) return;
+			if (c.passable()) continue;
+			if (!rules.breaks() || !canBreakSafely(grid, rules, nx, by, nz, rej)) return;
+			changes.add(PathStep.BlockChange.breakBlock(nx, by, nz));
+			rawBreakTicks += c.breakTicks();
+			breakTicks += c.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, by, nz));
+		}
+		if (hurts) {
+			if (!rules.breaks() || !canBreakSafely(grid, rules, nx, y - 1, nz, true, rej)) return;
+			changes.add(PathStep.BlockChange.breakBlock(nx, y - 1, nz));
+			rawBreakTicks += floor.breakTicks();
+			breakTicks += floor.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(nx, y - 1, nz));
+		}
+		if (!grid.canPlace(nx, y - 1, nz)) {
+			rej.noScaffold++;
+			return;
+		}
+		changes.add(PathStep.BlockChange.placeBlock(nx, y - 1, nz, x, y - 1, z));
+		int places = 1;
+		for (int side = -1; side <= 1; side += 2) {
+			int sx = nx + side * dz, sz = nz + side * dx;
+			Cell beside = grid.cell(sx, y - 1, sz);
+			if (!beside.isKnown() || !(beside.isLava() || opensOntoLava(grid, rules, sx, y - 1, sz)) || !grid.canPlace(sx, y - 1, sz)) continue;
+			changes.add(PathStep.BlockChange.placeBlock(sx, y - 1, sz, nx, y - 1, nz));
+			places++;
+		}
+		if (scaffoldUsed + places > availableScaffold) {
+			rej.missingMaterial++;
+			return;
+		}
+		if (!breathClear(grid, x, y, z, nx, y, nz, rej)) return;
+
+		double cost = NavCosts.SNEAK_ONE_BLOCK_TICKS + breakTicks + places * NavCosts.placeTicks(rules);
+		cost = burnsAround(grid, nx, y, nz) ? applyCostModifiers(grid, nx, y, nz, cost)
+			: cost + Math.max(0.0, grid.transientPenalty(nx, y, nz));
+		out.add(new PathStep(MoveKind.PAVE, x, y, z, nx, y, nz, changes, places, cost,
+			digTimeoutTicks(MoveKind.PAVE, rawBreakTicks), true, false));
+	}
+
+	/**
+	 * 開路時 (x, y, z) 這一格是空的(不是水)，往下穿過空的格子先碰到岩漿：路面放在這裡或走在它旁邊，一腳踩空就落進岩漿，
+	 * 多高都一樣(遊戲測試：地獄岩漿海上 15 格高的一格寬橋)。這種格子和岩漿面一樣用 {@code PAVE} 鋪成 3 格寬，
+	 * 不用一格寬的搭橋或補缺口。往下看到還沒載入的格子、或看完 {@link #LAVA_BELOW_SCAN} 格都是空的(虛空)就當不是。
+	 */
+	static boolean opensOntoLava(NavGrid grid, PathRules rules, int x, int y, int z) {
+		if (!rules.builds()) return false;
+		Cell c = grid.cell(x, y, z);
+		if (!c.isKnown() || !c.passable() || c.isWater() || c.isLava()) return false;
+		for (int d = 1; d <= LAVA_BELOW_SCAN; d++) {
+			Cell below = grid.cell(x, y - d, z);
+			if (!below.isKnown()) return false;
+			if (below.isLava()) return true;
+			if (!below.passable() || below.isWater()) return false;
+		}
+		return false;
+	}
+
+	/** {@link #opensOntoLava} 往下最多看幾格(原版 26.3 主世界的高度範圍 -64 到 320，共 384 格；再往下就是虛空)。 */
+	private static final int LAVA_BELOW_SCAN = 384;
+
+	/** 腳在 (x, y, z) 時，腳與頭那兩層的周圍一圈(含斜角)有沒有岩漿或火。 */
+	private static boolean burnsAround(NavGrid grid, int x, int y, int z) {
+		for (int yy = y; yy <= y + 1; yy++) {
+			for (int ddx = -1; ddx <= 1; ddx++) {
+				for (int ddz = -1; ddz <= 1; ddz++) {
+					Cell c = grid.cell(x + ddx, yy, z + ddz);
+					if (c.isLava() || c.hazard() == Cell.HazardKind.FIRE) return true;
+				}
+			}
+		}
+		return false;
 	}
 }
