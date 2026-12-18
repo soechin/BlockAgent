@@ -43,9 +43,6 @@ public final class RoadPlanner {
 	/** 排路時當作填料用不完(缺料不進價錢，採用前照身上的量截斷，見 {@code RoadFill})。 */
 	private static final int PLANNING_SCAFFOLD = 1_000_000;
 
-	/** 展開一個狀態算幾個節點的運算量(實測調校，見 {@code ManyRoadsReplayTest} 印出的每狀態與每節點耗時)。 */
-	static final int STATE_NODES = 10;
-
 	private RoadPlanner() {
 	}
 
@@ -53,170 +50,76 @@ public final class RoadPlanner {
 	private record State(int index, int y, double cost, State parent, PathStep step, boolean arrivedOnSolid) {
 	}
 
-	/** 從 (sx, sy, sz) 照 {@code road} 的直線開始排路；用 {@link Session#step} 分次推進。 */
-	public static Session start(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config) {
-		return new Session(grid, sx, sy, sz, road, rules, config);
-	}
-
-	/**
-	 * 一次排路：一欄一欄往前推，每次推進只展開給定運算量內的狀態(一個狀態算 {@link #STATE_NODES} 個節點)，
-	 * 所以可以跟著每 tick 的節點配額分次做。排程只數狀態、不讀時鐘，分幾次推進結果都一樣。
-	 */
-	public static final class Session {
-		private final NavGrid grid;
-		private final int sx, sy, sz;
-		private final Goal.Road road;
-		private final PathRules rules;
-		private final SearchConfig config;
-		private final RoadLine line;
-		private final int last;
-		private final Goal padGoal;
-		private final ActionRules.Rejections rej = new ActionRules.Rejections();
-		private final List<PathStep> scratch = new ArrayList<>();
-
-		/** 現在要排的是從第 {@code column} 欄往下一欄的那一步。 */
-		private int column;
-		/** 這一欄的各個高度，以及這一輪還沒展開的那些。 */
-		private Map<Integer, State> layer = new HashMap<>();
-		private List<State> pending = List.of();
-		private int pendingAt;
-		/** 下一欄已經排得到的高度。 */
-		private Map<Integer, State> reached = new HashMap<>();
-		private ActionRules.Rejections stepRej = new ActionRules.Rejections();
-		private int expanded;
-		private int oneWay;
-		private SearchResult result;
-
-		private Session(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config) {
-			this.grid = grid;
-			this.sx = sx;
-			this.sy = sy;
-			this.sz = sz;
-			this.road = road;
-			this.rules = rules;
-			this.config = config;
-			this.line = new RoadLine(road);
-			this.last = line.size() - 1;
-			this.padGoal = road.destination();
-			if (road.reached(sx, sy, sz)) {
-				result = result(SearchResult.Status.REACHED, null, List.of(), 0);
-				return;
-			}
-			int here = line.indexOf(sx, sz);
-			// 人不在線上(被推開、躲避之後)：第一步要能落到線上相鄰的下一欄
-			int first = here >= 0 ? here : nearestNext(line, sx, sz);
-			if (first < 0) {
-				result = result(SearchResult.Status.NO_PATH, blocked("off_line", sx, sy, sz, rej), List.of(), 0);
-				return;
-			}
-			if (road.toY() != null && Math.abs(road.toY() - sy) > last - (here >= 0 ? here : first - 1)) {
-				result = result(SearchResult.Status.NO_PATH, blocked("too_steep", road.toX(), road.toY(), road.toZ(), rej), List.of(), 0);
-				return;
-			}
-			column = here >= 0 ? here : first - 1;
-			layer.put(sy, new State(column, sy, 0, null, null, false));
-			beginColumn();
+	/** 從 (sx, sy, sz) 照 {@code road} 的直線排到目的地(或排得到的地方)。 */
+	public static SearchResult plan(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config) {
+		RoadLine line = new RoadLine(road);
+		ActionRules.Rejections rej = new ActionRules.Rejections();
+		int last = line.size() - 1;
+		if (road.reached(sx, sy, sz)) return result(SearchResult.Status.REACHED, null, List.of(), 0, 0, sx, sy, sz, rej, config);
+		int here = line.indexOf(sx, sz);
+		// 人不在線上(被推開、躲避之後)：第一步要能落到線上相鄰的下一欄
+		int first = here >= 0 ? here : nearestNext(line, sx, sz);
+		if (first < 0) {
+			return result(SearchResult.Status.NO_PATH, blocked("off_line", sx, sy, sz, rej), List.of(), 0, 0, sx, sy, sz, rej, config);
 		}
-
-		public boolean isDone() {
-			return result != null;
+		if (road.toY() != null && Math.abs(road.toY() - sy) > last - (here >= 0 ? here : first - 1)) {
+			return result(SearchResult.Status.NO_PATH, blocked("too_steep", road.toX(), road.toY(), road.toZ(), rej), List.of(), 0, 0, sx, sy, sz, rej, config);
 		}
-
-		public SearchResult result() {
-			return result;
-		}
-
-		/** 展開了幾個狀態。 */
-		public int expanded() {
-			return expanded;
-		}
-
-		/** 最多做 {@code maxNodes} 個節點的運算量(至少展開一個狀態)。 */
-		public void step(int maxNodes) {
-			int left = Math.max(1, maxNodes);
-			while (result == null && left > 0) {
-				if (pendingAt < pending.size()) {
-					expand(pending.get(pendingAt++));
-					left -= STATE_NODES;
-				} else {
-					finishColumn();
-				}
-			}
-		}
-
-		/** 開始排第 {@link #column} 欄往下一欄的那一步；已經到最後一欄就收尾。 */
-		private void beginColumn() {
-			if (column >= last) {
-				finishRoad();
-				return;
-			}
-			pending = new ArrayList<>(layer.values());
-			pendingAt = 0;
-			reached = new HashMap<>();
-			stepRej = new ActionRules.Rejections();
-		}
-
-		private void expand(State s) {
-			int next = column + 1;
+		Goal padGoal = road.destination();
+		Map<Integer, State> layer = new HashMap<>();
+		State start = new State(here >= 0 ? here : first - 1, sy, 0, null, null, false);
+		layer.put(sy, start);
+		int expanded = 0;
+		int oneWay = 0;
+		List<PathStep> scratch = new ArrayList<>();
+		for (int i = start.index(); i < last; i++) {
+			int next = i + 1;
 			int nx = line.x(next), nz = line.z(next);
-			int cx = s.parent() == null ? sx : line.x(column), cz = s.parent() == null ? sz : line.z(column);
-			expanded++;
-			scratch.clear();
-			boolean padHere = rules.padsStart() && s.parent() == null;
-			NavGrid built = overlay(grid, s);
-			ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
-				config.enabledDrivers(), padHere, padGoal, stepRej, scratch);
-			for (PathStep st : scratch) {
-				if (st.toX() != nx || st.toZ() != nz || Math.abs(st.toY() - s.y()) > 1) continue;
-				int ny = st.toY();
-				if (!withinSlope(line, road, next, ny, last)) continue;
-				if (oneWay(built, rules, config, s, st)) {
-					oneWay++;
-					continue;
+			ActionRules.Rejections stepRej = new ActionRules.Rejections();
+			Map<Integer, State> reached = new HashMap<>();
+			for (State s : layer.values()) {
+				int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
+				expanded++;
+				scratch.clear();
+				boolean padHere = rules.padsStart() && s.parent() == null;
+				NavGrid built = overlay(grid, s);
+				ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
+					config.enabledDrivers(), padHere, padGoal, stepRej, scratch);
+				for (PathStep st : scratch) {
+					if (st.toX() != nx || st.toZ() != nz || Math.abs(st.toY() - s.y()) > 1) continue;
+					int ny = st.toY();
+					if (!withinSlope(line, road, next, ny, last)) continue;
+					if (oneWay(built, rules, config, s, st)) {
+						oneWay++;
+						continue;
+					}
+					double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(next));
+					State old = reached.get(ny);
+					if (old != null && old.cost() <= cost) continue;
+					boolean solidLand = Pathfinder.Session.landsOnSolid(st.kind()) && !grid.cell(nx, ny, nz).isWater();
+					reached.put(ny, new State(next, ny, cost, s, st, solidLand));
 				}
-				double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(next));
-				State old = reached.get(ny);
-				if (old != null && old.cost() <= cost) continue;
-				boolean solidLand = Pathfinder.Session.landsOnSolid(st.kind()) && !grid.cell(nx, ny, nz).isWater();
-				reached.put(ny, new State(next, ny, cost, s, st, solidLand));
 			}
-		}
-
-		/** 這一欄的高度都展開了：下一欄排不到就停在這裡，排得到就往前一欄。 */
-		private void finishColumn() {
 			add(rej, stepRej);
-			int next = column + 1;
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
 				List<PathStep> steps = chain(best);
-				String kind = stepRej.unloaded > 0 ? "unloaded" : "blocked";
-				String why = blocked(kind, line.x(next), best.y(), line.z(next), stepRej) + " one_way=" + oneWay;
+				String why = blocked(stepRej.unloaded > 0 ? "unloaded" : "blocked", nx, best.y(), nz, stepRej) + " one_way=" + oneWay;
 				if (steps.isEmpty()) {
-					result = result("unloaded".equals(kind) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH, why, steps, 0);
-				} else {
-					result = result(SearchResult.Status.PARTIAL, why, steps, best.cost());
+					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
+					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
 				}
-				return;
+				return result(SearchResult.Status.PARTIAL, why, steps, best.cost(), expanded, sx, sy, sz, rej, config);
 			}
 			layer = reached;
-			column = next;
-			beginColumn();
 		}
-
-		/** 排到最後一欄：落在目的地的高度(沒指定高度時取最便宜的)。 */
-		private void finishRoad() {
-			State end = road.toY() == null ? cheapest(layer) : layer.get(road.toY());
-			if (end == null) {
-				State best = cheapest(layer);
-				result = result(SearchResult.Status.NO_PATH, blocked("too_steep", road.toX(), road.toY(), road.toZ(), rej), chain(best), best.cost());
-				return;
-			}
-			result = result(SearchResult.Status.REACHED, null, chain(end), end.cost());
+		State end = road.toY() == null ? cheapest(layer) : layer.get(road.toY());
+		if (end == null) {
+			State best = cheapest(layer);
+			return result(SearchResult.Status.NO_PATH, blocked("too_steep", road.toX(), road.toY(), road.toZ(), rej), chain(best), best.cost(), expanded,
+				sx, sy, sz, rej, config);
 		}
-
-		private SearchResult result(SearchResult.Status status, String why, List<PathStep> steps, double cost) {
-			return RoadPlanner.result(status, why, steps, cost, expanded, sx, sy, sz, rej, config);
-		}
+		return result(SearchResult.Status.REACHED, null, chain(end), end.cost(), expanded, sx, sy, sz, rej, config);
 	}
 
 	/** 人不在線上時，線上和人相鄰的最後一欄(第一步落到那裡)；沒有回 -1。 */

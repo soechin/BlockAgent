@@ -22,7 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * 每條路印一行(排路花的毫秒、挖放、上下台階、goto 走回起點的挖放)，最後印總表。goto 回程的數字只記錄，不當門檻
  * (goto 自己的找路規則，見 docs/KNOWN_ISSUES.md R178)。
  * <p>
- * 三塊地形各 {@link #PER_TERRAIN} 條，平行跑。
+ * 三塊地形各 {@link #PER_TERRAIN} 條，平行跑。取樣避開直線穿過堡壘的路(斜線上不准挖的實心格超過 {@link #PROTECTED_ON_LINE} 格就換一組：
+ * 碰到堡壘停下是規格)；另外每塊留一條穿過堡壘的路，要停下並說出被保護方塊擋住。
  */
 class ManyRoadsReplayTest {
 	private static final String DIR = "/blockagent/nav/nether-fortress/road-";
@@ -36,6 +37,8 @@ class ManyRoadsReplayTest {
 	/** 一條路水平長度的範圍(設計取捨：短的不考驗排路，長的超出擷取範圍)。 */
 	private static final int MIN_LENGTH = 40;
 	private static final int MAX_LENGTH = 160;
+	/** 斜線上(腳與頭兩格)最多幾格不准挖的實心方塊還當一般的路取樣(設計取捨：0，堡壘牆擋在斜線上的路另當「該停下」的案例)。 */
+	private static final int PROTECTED_ON_LINE = 0;
 	/** goto 回程最多搜尋幾次(每次接著上一次停下的地方)。 */
 	private static final int GOTO_SEARCHES = 12;
 
@@ -57,6 +60,41 @@ class ManyRoadsReplayTest {
 			if (standable(g, x, y, z)) return new int[] {x, y, z};
 		}
 		throw new IllegalStateException("no standable cell");
+	}
+
+	/** 一塊地形取樣的路：一般的路，與一條穿過堡壘、該停下的路。 */
+	private record Sample(List<int[][]> roads, int[][] fortress) {
+	}
+
+	/** 照固定種子取第 {@code t} 塊地形的路。 */
+	private static Sample sample(CapturedTerrain g, int t) {
+		Random rnd = new Random(20261218L + t);
+		List<int[][]> roads = new ArrayList<>();
+		int[][] fortress = null;
+		while (roads.size() < PER_TERRAIN || fortress == null) {
+			int[] a = pick(g, rnd), b = pick(g, rnd);
+			double d = Math.hypot(a[0] - b[0], a[2] - b[2]);
+			if (d < MIN_LENGTH || d > MAX_LENGTH) continue;
+			if (protectedOnLine(g, a, b) <= PROTECTED_ON_LINE) {
+				if (roads.size() < PER_TERRAIN) roads.add(new int[][] {a, b});
+			} else if (fortress == null) {
+				fortress = new int[][] {a, b};
+			}
+		}
+		return new Sample(roads, fortress);
+	}
+
+	/** 起點到終點的斜線上(每一欄斜線高度的腳與頭兩格)有幾格不准挖的實心方塊。 */
+	private static int protectedOnLine(CapturedTerrain g, int[] a, int[] b) {
+		RoadLine line = new RoadLine(new Goal.Road(a[0], a[1], a[2], b[0], b[1], b[2]));
+		int n = 0;
+		for (int i = 0; i < line.size(); i++) {
+			int base = (int) Math.round(line.baseY(i));
+			for (int y = base; y <= base + 1; y++) {
+				if (!g.cell(line.x(i), y, line.z(i)).passable() && !g.canBreak(line.x(i), y, line.z(i))) n++;
+			}
+		}
+		return n;
 	}
 
 	/** goto 照一般設定從 {@code from} 走到 {@code to}：{挖, 放, 到了沒(1/0)}。 */
@@ -111,14 +149,10 @@ class ManyRoadsReplayTest {
 		List<String> rows = Collections.synchronizedList(new ArrayList<>());
 		for (int t = 1; t <= 3; t++) {
 			String dir = DIR + t + "/";
-			CapturedTerrain base = new CapturedTerrain(dir);
-			Random rnd = new Random(20261218L + t);
-			List<int[][]> pairs = new ArrayList<>();
-			while (pairs.size() < PER_TERRAIN) {
-				int[] a = pick(base, rnd), b = pick(base, rnd);
-				double d = Math.hypot(a[0] - b[0], a[2] - b[2]);
-				if (d >= MIN_LENGTH && d <= MAX_LENGTH) pairs.add(new int[][] {a, b});
-			}
+			Sample sample = sample(new CapturedTerrain(dir), t);
+			List<int[][]> pairs = new ArrayList<>(sample.roads());
+			pairs.add(sample.fortress());
+			int fortressIndex = pairs.size() - 1;
 			int terrain = t;
 			IntStream.range(0, pairs.size()).parallel().forEach(i -> {
 				int[] from = pairs.get(i)[0], to = pairs.get(i)[1];
@@ -132,8 +166,10 @@ class ManyRoadsReplayTest {
 				RoadReplay.Road r = RoadReplay.open(g, from, to);
 				List<String> bad = new ArrayList<>();
 				boolean reached = r.status() == SearchResult.Status.REACHED;
+				boolean fortress = i == fortressIndex;
+				if (fortress && !cause(r.stop()).equals("blocked:protected")) bad.add("fortress_not_stopped_by_protected");
 				if (!reached && r.stop() == null) bad.add("stopped_without_reason");
-				if (!reached) stops.merge(cause(r.stop()), 1, Integer::sum);
+				if (!reached) stops.merge((fortress ? "fortress " : "") + cause(r.stop()), 1, Integer::sum);
 				if (reached && r.columns() != line) bad.add("not_line_length");
 				if (r.turns(g)[0] > 0) bad.add("perpendicular_turn");
 				if (!r.exposed(g).isEmpty()) bad.add("dangerous_edge");
@@ -151,7 +187,7 @@ class ManyRoadsReplayTest {
 				}
 				for (String f : bad) fails.merge(f, 1, Integer::sum);
 				synchronized (sums) {
-					if (reached) {
+					if (reached && !fortress) {
 						sums[0]++;
 						sums[1] += r.columns();
 						sums[2] += r.breaks();
@@ -161,8 +197,8 @@ class ManyRoadsReplayTest {
 					}
 					sums[6] = Math.max(sums[6], r.millis());
 				}
-				rows.add(String.format("MANYROW t=%d %d,%d,%d>%d,%d,%d line=%d cols=%d ms=%d dug=%d placed=%d ups=%d downs=%d %s stop=%s | back %s | goto %s | %s",
-					terrain, from[0], from[1], from[2], to[0], to[1], to[2], line, r.columns(), r.millis(), r.breaks(), r.places(), r.ups(), r.downs(),
+				rows.add(String.format("MANYROW%s t=%d %d,%d,%d>%d,%d,%d line=%d cols=%d ms=%d dug=%d placed=%d ups=%d downs=%d %s stop=%s | back %s | goto %s | %s",
+					fortress ? "_FORTRESS" : "", terrain, from[0], from[1], from[2], to[0], to[1], to[2], line, r.columns(), r.millis(), r.breaks(), r.places(), r.ups(), r.downs(),
 					r.status(), r.stop(), back, gotoBack, bad.isEmpty() ? "OK" : String.join("+", bad)));
 			});
 		}

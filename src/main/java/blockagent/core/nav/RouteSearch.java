@@ -85,12 +85,11 @@ public final class RouteSearch {
 		this.rules = rules;
 		this.config = config;
 		if (goal instanceof Goal.Road road) {
-			// 開路不搜尋：沿直線一欄一欄排(RoadPlanner)，照節點配額分次推進
+			// 開路不搜尋：沿直線一次排完(RoadPlanner)
 			this.staged = false;
 			this.forward = null;
-			this.road = RoadPlanner.start(grid, startX, startY, startZ, road, rules, config);
-			this.advance = this::advanceRoad;
-			if (this.road.isDone()) finish(this.road.result(), Source.FORWARD);
+			this.finished = RoadPlanner.plan(grid, startX, startY, startZ, road, rules, config);
+			this.roadExpanded = finished.stats().expandedNodes();
 			return;
 		}
 		this.staged = !config.allowBudgetPartial();
@@ -98,10 +97,10 @@ public final class RouteSearch {
 		if (forward.isDone()) settleForward();
 	}
 
-	/** 開路的排路({@link Goal.Road} 時取代正向搜尋；展開的狀態數記在 {@link Tally#forward})。 */
-	private RoadPlanner.Session road;
+	/** 開路排路看了幾個狀態(沒有正向搜尋時記在 {@link Tally#forward})。 */
+	private int roadExpanded;
 
-	/** 建立可分次推進的搜尋；目標是 {@link Goal.Road} 時沿直線排路({@link RoadPlanner})。 */
+	/** 建立可分次推進的搜尋；目標是 {@link Goal.Road} 時沿直線一次排完({@link RoadPlanner})。 */
 	public static RouteSearch start(NavGrid grid, int startX, int startY, int startZ,
 									Goal goal, PathRules rules, int availableScaffold, SearchConfig config) {
 		return new RouteSearch(grid, startX, startY, startZ, goal, rules, availableScaffold, config);
@@ -128,7 +127,7 @@ public final class RouteSearch {
 
 	/** 各種搜尋各做了多少。 */
 	public Tally tally() {
-		return new Tally(source, forward == null ? road.expanded() : forward.expandedNodes(), gentler == null ? 0 : gentler.expandedNodes(),
+		return new Tally(source, forward == null ? roadExpanded : forward.expandedNodes(), gentler == null ? 0 : gentler.expandedNodes(),
 			returnNodesSpent + (returnTrip == null ? 0 : returnTrip.expandedNodes()));
 	}
 
@@ -139,14 +138,6 @@ public final class RouteSearch {
 			left -= advance.applyAsInt(left);
 		}
 		return finished;
-	}
-
-	// ---- 開路 ----
-
-	private int advanceRoad(int left) {
-		road.step(left);
-		if (road.isDone()) finish(road.result(), Source.FORWARD);
-		return left;
 	}
 
 	// ---- 正向 ----
