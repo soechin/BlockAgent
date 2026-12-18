@@ -6,6 +6,7 @@ import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.RoadPlanner;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
@@ -50,6 +51,13 @@ public final class MakePathTask extends Task {
 	private static final int PLANNED_LOOKAHEAD = 2;
 	/** 開路的尋路規則(起點落腳處另外照人站在哪裡開關)。 */
 	private static final PathRules ROAD_RULES = PathRules.FREE.builds(true).fallAtMost(1);
+	/** 被推離直線時走回線上的尋路規則：一般的走路導航(和 {@code goto} 同一套預設，不照直線)。 */
+	private static final PathRules RETURN_RULES = PathRules.FREE;
+	/**
+	 * 走回線上之後連一欄都沒開成、又被推離直線，最多再走回去幾次(設計取捨：反射一次推開一兩格，走回去就接著開；
+	 * 一直開不成表示線上那一處站不住或一直被推開，3 次後照走不回去結案，免得在原地來回)。
+	 */
+	private static final int MAX_RETURNS_WITHOUT_PROGRESS = 3;
 
 	private final int tx;
 	private final int tz;
@@ -80,6 +88,12 @@ public final class MakePathTask extends Task {
 	/** 導航走不下去了(停下又沒到)。 */
 	private boolean stranded;
 	private String stopNote;
+	/** 正在走回線上(尋路改用 {@link #RETURN_RULES})。 */
+	private boolean returning;
+	/** 走回線上之後還沒開出新的一欄的次數；開出一欄就歸零。 */
+	private int returnsWithoutProgress;
+	/** 上一次走回線上時路線有幾格(之後變多就是有進展)。 */
+	private int routeAtReturn;
 
 	public MakePathTask(Kit kit, int tx, Integer ty, int tz, int distance) {
 		super(kit, "make_path");
@@ -93,7 +107,7 @@ public final class MakePathTask extends Task {
 	protected TaskPolicy.Builder declare() {
 		// 人還站在這次開路的起點時，第一步連起點的落腳處一起補(PathRules.padsStart)；走開之後的重算不補
 		return super.declare().stuck(StuckPolicy.Category.WORK).breaksAnything()
-			.path(() -> ROAD_RULES.padsStart(!route.isEmpty() && kit.nav.feet().equals(route.getFirst())))
+			.path(() -> returning ? RETURN_RULES : ROAD_RULES.padsStart(!route.isEmpty() && kit.nav.feet().equals(route.getFirst())))
 			.site(() -> site);
 	}
 
@@ -213,6 +227,7 @@ public final class MakePathTask extends Task {
 		NavOutcome why = leg == null ? null : leg.failure();
 		NavOutcome.Reason reason = why == null ? NavOutcome.Reason.NO_PATH : why.reason();
 		String where = "stopped at " + Fmt.pos(kit.nav.feet());
+		if (reason == NavOutcome.Reason.NO_PATH && why != null && why.detail().startsWith(RoadPlanner.OFF_LINE)) return backToLine(why.detail());
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,
 					"not enough fill blocks for the stretch ahead (counted for the part in sight, not the whole way): "
@@ -228,5 +243,33 @@ public final class MakePathTask extends Task {
 						+ (why == null ? "no path" : why.detail()) + "; " + where)
 				.hint("make_path goes straight and does not detour: pick a destination whose straight line avoids the obstacle, or clear it"));
 		};
+	}
+
+	/**
+	 * 人不在直線上、也不在線的鄰格(反射躲岩漿、自衛被擊退推開)：用一般的走路導航走回這條路開好的最後一欄
+	 * (路線的最後一格；還沒開時是起點)，再接著排。走不回去，或走回去之後連一欄都沒開成又被推開超過
+	 * {@link #MAX_RETURNS_WITHOUT_PROGRESS} 次，照離開路線、走不回去結案。
+	 */
+	private Step backToLine(String detail) {
+		if (route.size() > routeAtReturn) returnsWithoutProgress = 0;
+		routeAtReturn = route.size();
+		BlockPos back = route.getLast();
+		String where = "at " + Fmt.pos(kit.nav.feet()) + ", the last built point of the road is " + Fmt.pos(back);
+		if (++returnsWithoutProgress > MAX_RETURNS_WITHOUT_PROGRESS) {
+			return Steps.result(offLine("kept being pushed off the road line: " + detail + "; " + where));
+		}
+		WalkTo walk = WalkTo.onto(this, back, _ -> kit.nav.feet().equals(back), _ -> Outcome.OK);
+		return Steps.seq(Steps.run(_ -> returning = true), walk, Steps.defer(() -> {
+			returning = false;
+			if (kit.nav.feet().equals(back)) return null;
+			NavOutcome why = walk.failure();
+			return Steps.result(offLine("left the road line and could not walk back to it (" + (why == null ? "no path" : why.detail()) + "); " + where));
+		}));
+	}
+
+	/** 離開了路線、走不回去。 */
+	private static Outcome offLine(String message) {
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, message)
+			.hint("call make_path again from where you stand (or walk back onto the road first); the part already made is kept");
 	}
 }

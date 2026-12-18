@@ -40,6 +40,9 @@ public final class RoadPlanner {
 	 */
 	private static final int OVERLAY_STEPS = 4;
 
+	/** 停下原因的開頭：人不在直線上、也不在線的鄰格(被推開、躲避之後)，排路從線外排不起。 */
+	public static final String OFF_LINE = "off_line";
+
 	/** 排路時當作填料用不完(缺料不進價錢，採用前照身上的量截斷，見 {@code RoadFill})。 */
 	private static final int PLANNING_SCAFFOLD = 1_000_000;
 
@@ -60,7 +63,7 @@ public final class RoadPlanner {
 		// 人不在線上(被推開、躲避之後)：第一步要能落到線上相鄰的下一欄
 		int first = here >= 0 ? here : nearestNext(line, sx, sz);
 		if (first < 0) {
-			return result(SearchResult.Status.NO_PATH, blocked("off_line", sx, sy, sz, rej), List.of(), 0, 0, sx, sy, sz, rej, config);
+			return result(SearchResult.Status.NO_PATH, blocked(OFF_LINE, sx, sy, sz, rej), List.of(), 0, 0, sx, sy, sz, rej, config);
 		}
 		if (road.toY() != null && Math.abs(road.toY() - sy) > last - (here >= 0 ? here : first - 1)) {
 			return result(SearchResult.Status.NO_PATH, blocked("too_steep", road.toX(), road.toY(), road.toZ(), rej), List.of(), 0, 0, sx, sy, sz, rej, config);
@@ -225,7 +228,7 @@ public final class RoadPlanner {
 
 	/** {@code reason} 是排路停下的原因({@link SearchResult#phase1StopReason})。 */
 	public static boolean isStop(String reason) {
-		return reason.startsWith("blocked ") || reason.startsWith("too_steep ") || reason.startsWith("off_line ") || reason.startsWith("unloaded ");
+		return reason.startsWith("blocked ") || reason.startsWith("too_steep ") || reason.startsWith(OFF_LINE + " ") || reason.startsWith("unloaded ");
 	}
 
 	/** 停下的原因：{@code kind} 加上擋住的那一欄(第一個排不出步驟的位置)與擋下的次數。 */

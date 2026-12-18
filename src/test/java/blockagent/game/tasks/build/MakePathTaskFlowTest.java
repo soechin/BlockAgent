@@ -607,6 +607,52 @@ class MakePathTaskFlowTest {
 		return s;
 	}
 
+	/** 一道 3 格高的石牆(x=6)與一條淺溝(x=20–21)：路要挖要補。 */
+	private static Site wallAndDitch() {
+		Site s = new Site(44);
+		s.box(6, 64, -14, 6, 66, 14, Blocks.STONE);
+		s.box(20, 63, -14, 21, 63, 14, Blocks.AIR);
+		return s;
+	}
+
+	/** 開路範圍內伺服器世界的方塊(比對兩次開出來的路用)。 */
+	private static List<String> world(Site s) {
+		List<String> out = new ArrayList<>();
+		for (BlockPos p : BlockPos.betweenClosed(-3, 58, -6, 44, 70, 6)) out.add(p.toShortString() + "=" + s.at(p.immutable()));
+		return out;
+	}
+
+	/**
+	 * 開到一半人被推到線外 3 格(反射躲避、擊退)：任務自己用一般的走路導航走回這條路開好的最後一欄，接著開到終點；
+	 * 最後的路(走過的每一格與世界的方塊)和一次開完的相同。
+	 */
+	@Test
+	void pushedOffTheLineMidwayWalksBackAndFinishesTheSameRoad() {
+		Site once = wallAndDitch();
+		Event first = once.run(40, null, 0, 20 * 60 * 20);
+		assertEquals("task_done", first.type(), first.text());
+		List<BlockPos> route = once.task.route();
+		List<String> built = world(once);
+		FakeClient.release();
+
+		Site s = wallAndDitch();
+		s.task = new MakePathTask(s.h.kit, 40, null, 0, 40);
+		assertTrue(s.h.start(s.task).isOk());
+		for (int i = 0; i < 20 * 60 * 20 && s.task.route().getLast().getX() < 12; i++) s.h.tick();
+		assertTrue(s.h.runner.hasActiveTask(), "推開時還在開：" + s.task.progress());
+		BlockPos at = s.task.route().getLast();
+		s.c.standAt(at.getX() + 0.5, 64, 3.5);
+		for (int i = 0; i < 20 * 60 * 20 && s.h.runner.hasActiveTask(); i++) s.h.tick();
+		List<Event> ended = s.h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+
+		assertEquals(1, ended.size(), "結案只回報一次：" + ended);
+		assertEquals("task_done", ended.getFirst().type(), ended.getFirst().text());
+		assertTrue(ended.getFirst().text().contains("arrived=true"), ended.getFirst().text());
+		// 比對站過哪些格、依先後(衝刺跳進淺溝時可能衝過頭、退回一格再走，路線把那兩格各記兩次；走回線上之後重新起步，到溝邊的速度和一次開完時不同，不一定兩次都發生)
+		assertEquals(route.stream().distinct().toList(), s.task.route().stream().distinct().toList(), "站過的每一格和一次開完的相同");
+		assertEquals(built, world(s), "開出來的路和一次開完的相同");
+	}
+
 	@Test
 	void destinationInAnUnloadedChunkStillStartsAndStopsAtTheEdge() {
 		Site s = new Site(60);
