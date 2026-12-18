@@ -15,7 +15,6 @@ import blockagent.game.Inv;
 import blockagent.game.act.Body;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Moves;
-import blockagent.game.act.PlaceBlock;
 import blockagent.game.scan.Sense;
 import blockagent.game.scan.TaggedBlocks;
 import blockagent.game.step.Step;
@@ -23,17 +22,14 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.Task;
+import blockagent.game.tasks.Torches;
 import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.entity.item.FallingBlockEntity;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
@@ -56,8 +52,6 @@ import java.util.stream.Collectors;
  * → 走進去。被反射打斷後從「走回來」重新開始，照當下的世界再檢查一次。
  */
 public final class DigTunnelTask extends Task {
-	/** 沿路插的火把；工具回報帶了幾支時讀同一個。 */
-	public static final Item TORCH = Items.TORCH;
 	/**
 	 * 直接往前走進挖好的下一格最多 2 秒，走不進去改交給導航。量測(4 個挖隧道情境各 20 次，含上下階梯，10 倍速)：
 	 * 399 步中位數 5 tick、最久 9 tick，沒有一次到期；期限約是最久的 4 倍。
@@ -103,13 +97,10 @@ public final class DigTunnelTask extends Task {
 	/** 這一步直接往前走不進去，已經改交給導航。 */
 	private boolean viaNav;
 	private int dugSteps;
-	private int untorchedSteps;
-	private int torchesPlaced;
-	/** 已經送出、還在等伺服器回報的火把位置；被打斷後回來那一格有火把就算插好了。 */
-	private BlockPos torchSentAt;
+	/** 沿路插的火把(離上一支幾步、插了幾支、插不了的位置)。 */
+	private final Torches torches = new Torches(kit);
 	/** 停下時要回報的結果(挖完、遇到危險、礦脈或落差)；有值就不再挖。 */
 	private String stopNote;
-	private final Set<BlockPos> missedTorches = new LinkedHashSet<>();
 
 	/** 沿途露出礦脈紀錄：key=礦種短名，value=已記錄的礦脈座標集合(去重並保留順序)。 */
 	private final Map<String, Set<BlockPos>> seenOres = new LinkedHashMap<>();
@@ -150,10 +141,10 @@ public final class DigTunnelTask extends Task {
 		Kv kv = Kv.of()
 			.put("mode", mode.wireName())
 			.put("dug", dugSteps + "/" + targetSteps)
-			.put("torches_placed", torchesPlaced);
+			.put("torches_placed", torches.placed());
 		if (anchor != null) kv.put("pos", Fmt.pos(anchor));
-		if (!missedTorches.isEmpty()) kv.put("torch_missing", missedTorches.stream().map(Fmt::pos).collect(Collectors.joining(";")));
-		if (torchSentAt != null) kv.put("torch_unconfirmed", Fmt.pos(torchSentAt));
+		if (!torches.missed().isEmpty()) kv.put("torch_missing", torches.missed().stream().map(Fmt::pos).collect(Collectors.joining(";")));
+		if (torches.unconfirmed() != null) kv.put("torch_unconfirmed", Fmt.pos(torches.unconfirmed()));
 		String ores = formatSeenOres();
 		if (!ores.isEmpty()) kv.put("ores", ores);
 		return kv.toString();
@@ -209,44 +200,16 @@ public final class DigTunnelTask extends Task {
 	/** 走滿間距而且腳下夠暗就在站的那一格插火把；插不了(地面不平、被規矩擋下、伺服器沒收)記下位置繼續挖，沒火把了才失敗。 */
 	private Step torchIfDue() {
 		Minecraft mc = Minecraft.getInstance();
-		BlockState cur = mc.level.getBlockState(anchor);
-		boolean torchHere = cur.is(Blocks.TORCH) || cur.is(Blocks.WALL_TORCH);
-		boolean sentHere = anchor.equals(torchSentAt);
-		torchSentAt = null;
-		if (sentHere && torchHere) {
-			torchPlaced();
+		if (torches.settle(mc.level, anchor)) return null;
+		if (!TunnelPlanner.shouldPlaceTorch(torchEvery, torches.sinceLast(), mc.level.getBrightness(LightLayer.BLOCK, anchor))) return null;
+		if (Torches.torchAt(mc.level, anchor)) {
+			torches.resetSpacing();
 			return null;
 		}
-		if (!TunnelPlanner.shouldPlaceTorch(torchEvery, untorchedSteps, mc.level.getBrightness(LightLayer.BLOCK, anchor))) return null;
-		if (torchHere) {
-			untorchedSteps = 0;
-			return null;
-		}
-		BlockPos at = anchor;
-		BlockPos floor = at.below();
-		if (!cur.isAir() && !cur.canBeReplaced() || !mc.level.getBlockState(floor).isFaceSturdy(mc.level, floor, Direction.UP)
-			|| !kit.guard.canPlaceInto(mc.level, at).allowed()) {
-			missedTorches.add(at);
-			return null;
-		}
-		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(TORCH)).offhandToo()
-			.failing(ErrorCode.MISSING_MATERIALS, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(at),
-				"could not place a torch at " + Fmt.pos(at));
-		Step place = Steps.seq(Steps.run(_ -> torchSentAt = at), Steps.perform(torch), Steps.run(_ -> {
-			torchSentAt = null;
-			torchPlaced();
-		}));
-		return Steps.mapFailure(place, o -> {
-			torchSentAt = null;
-			missedTorches.add(at);
+		return torches.place(mc.level, anchor, "out of torches after " + dugSteps + "/" + targetSteps + " steps at " + Fmt.pos(anchor), o -> {
 			if (o.kind() != Outcome.Kind.UNMET) return Outcome.OK;
 			return o.hint("craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
 		});
-	}
-
-	private void torchPlaced() {
-		torchesPlaced++;
-		untorchedSteps = 0;
 	}
 
 	private Step digOneStep() {
@@ -254,7 +217,7 @@ public final class DigTunnelTask extends Task {
 		return Steps.seq(this::plan, Steps.loop(this::clearOrEnter), Steps.run(_ -> {
 			anchor = nextStand;
 			dugSteps++;
-			untorchedSteps++;
+			torches.stepped();
 			markProgress();
 		}));
 	}

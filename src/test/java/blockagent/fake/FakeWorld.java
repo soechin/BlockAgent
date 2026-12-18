@@ -80,6 +80,22 @@ public class FakeWorld extends ClientLevel {
 		return unloaded == null || !unloaded.contains(net.minecraft.world.level.ChunkPos.pack(x, z));
 	}
 
+	/**
+	 * 主世界的維度型別(建構時沒有登記，原版的 {@code dimensionTypeRegistration} 是 null)。參數照 26.3 {@code DimensionTypes.bootstrap}
+	 * 主世界那一個(javap：沒有固定時間、有天空光、沒有天花板、沒有龍戰、座標比例 1、y -64 起 384 格高、環境光 0、
+	 * 生怪亮度 {@code UniformInt.of(0, 7)} 與方塊光上限 0)；燃燒標籤、時間線與時鐘用空的(替身不看)。
+	 */
+	private static final net.minecraft.world.level.dimension.DimensionType OVERWORLD = new net.minecraft.world.level.dimension.DimensionType(
+		false, true, false, false, 1.0, -64, 384, 384, net.minecraft.core.HolderSet.empty(), 0.0f,
+		new net.minecraft.world.level.dimension.DimensionType.MonsterSettings(net.minecraft.util.valueproviders.UniformInt.of(0, 7), 0),
+		net.minecraft.world.level.dimension.DimensionType.Skybox.OVERWORLD, net.minecraft.world.level.CardinalLighting.Type.DEFAULT,
+		net.minecraft.world.attribute.EnvironmentAttributeMap.EMPTY, net.minecraft.core.HolderSet.empty(), java.util.Optional.empty());
+
+	@Override
+	public net.minecraft.world.level.dimension.DimensionType dimensionType() {
+		return OVERWORLD;
+	}
+
 	/** 沒有光照引擎：方塊光與天空光一律 0，像沒有光源的地底；放了火把也不會變亮。 */
 	@Override
 	public int getBrightness(net.minecraft.world.level.LightLayer layer, BlockPos pos) {

@@ -190,6 +190,11 @@ class MakePathTaskFlowTest {
 
 		/** 沿著走過的每一格：站得住、淨空是空的、高低差一格而且回頭跳得上去。 */
 		void assertWalkable() {
+			assertWalkable(false);
+		}
+
+		/** 同上；{@code torchesOk} 時淨空那幾格可以是火把(沒有碰撞箱，走得過去)。 */
+		void assertWalkable(boolean torchesOk) {
 			List<BlockPos> route = task.route();
 			assertTrue(route.size() > 1, "route=" + route);
 			for (int i = 1; i < route.size(); i++) {
@@ -200,7 +205,10 @@ class MakePathTaskFlowTest {
 				BlockState ground = at(b.below());
 				assertFalse(ground.getCollisionShape(c.level, b.below()).isEmpty(), "站得住：" + b.below() + " " + ground);
 				int clear = 2 + (dy < 0 ? 1 : 0);
-				for (int k = 0; k < clear; k++) assertTrue(at(b.above(k)).isAir(), "淨空：" + b.above(k) + " " + at(b.above(k)));
+				for (int k = 0; k < clear; k++) {
+					BlockState c = at(b.above(k));
+					assertTrue(c.isAir() || torchesOk && c.is(Blocks.TORCH), "淨空：" + b.above(k) + " " + c);
+				}
 				if (dy > 0) assertTrue(at(a.above(2)).isAir(), "上坡時較低那格頭頂多 1 格：" + a.above(2));
 			}
 		}
@@ -747,6 +755,38 @@ class MakePathTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true") && done.text().contains("from=0,64,0"), done.text());
 		assertEquals(built, world(s), "開出來的路和一次開完的相同");
+	}
+
+	/**
+	 * 暗處開路、身上有火把(替身沒有光照，每一格都連白天都暗)：每隔一支火把照得到的距離(主世界 13 欄)在站的那一格插一支，
+	 * 路照樣開到終點、走得通，回報插了幾支。
+	 */
+	@Test
+	void aDarkRoadIsLitAlongTheWay() {
+		Site s = wallAndDitch();
+		s.c.give(3, Items.TORCH, 16);
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("torches_placed=3"), done.text());
+		assertFalse(done.text().contains("unlit"), done.text());
+		for (int x : new int[] {13, 26, 39}) assertTrue(s.at(s.at(x)).is(Blocks.TORCH), "第 " + x + " 欄插了火把：" + s.at(x));
+		assertEquals(13, s.c.player.getInventory().countItem(Items.TORCH));
+		s.assertWalkable(true);
+	}
+
+	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */
+	@Test
+	void aDarkRoadWithoutTorchesIsStillMadeAndReportedUnlit() {
+		Site s = wallAndDitch();
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertTrue(done.text().contains("unlit=3 unlit_from=13,64,0 unlit_to=39,64,0"), done.text());
+		s.assertWalkable();
 	}
 
 	/** {@link #world} 一行的 x。 */

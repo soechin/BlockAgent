@@ -21,6 +21,7 @@ import blockagent.core.items.Recipes;
 import blockagent.core.world.TunnelPlanner;
 import blockagent.core.items.WorkstationPolicy;
 import blockagent.game.tasks.build.MakePathTask;
+import blockagent.game.tasks.Torches;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.tasks.build.CommandBuildTask;
@@ -862,7 +863,7 @@ final class WorldTools {
 		}
 		boolean creative = Creative.isCreative(mc);
 		int torchEstimate = TunnelPlanner.darkTorchEstimate(steps, torchEvery);
-		int torches = Inv.countWithOffhand(mc.player, DigTunnelTask.TORCH);
+		int torches = Inv.countWithOffhand(mc.player, Torches.TORCH);
 		if (!creative) {
 			if (torchEvery > 0 && torches == 0) {
 				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", "torch:1").put("torch_est_dark", torchEstimate),

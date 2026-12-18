@@ -11,7 +11,11 @@ import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
 import blockagent.game.Fmt;
+import blockagent.core.world.SpawnLight;
+import blockagent.game.Inv;
 import blockagent.game.nav.NavWindow;
+import blockagent.game.scan.LightScan;
+import blockagent.game.tasks.Torches;
 import blockagent.game.step.Kit;
 import blockagent.game.step.PathChanges;
 import blockagent.game.step.Step;
@@ -22,6 +26,8 @@ import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -98,6 +104,12 @@ public final class MakePathTask extends Task {
 	private int returnsWithoutProgress;
 	/** 上一次走回線上時路線有幾格(之後變多就是有進展)。 */
 	private int routeAtReturn;
+	/** 沿路插的火把。 */
+	private final Torches torches = new Torches(kit);
+	/** 該插火把的那一格(路線剛記下的落腳格)：走到那裡、接下來幾步不用手就停下來插；沒有是 null。 */
+	private BlockPos torchDue;
+	/** 該插火把而身上沒有火把、留著沒照亮的落腳格(依先後)。 */
+	private final List<BlockPos> unlit = new ArrayList<>();
 
 	/**
 	 * @param from     起點；null 是開工時站的位置。給了而人不在那裡時先走過去
@@ -138,6 +150,10 @@ public final class MakePathTask extends Task {
 		kv.put("pos", Fmt.pos(feet)).put("blocks_left", blocksLeft(feet));
 		// 這次實際用的起點與目的地：中斷或停下後，用同樣的 from 與 x,y,z 再呼叫一次就接著開
 		if (origin != null) kv.put("from", Fmt.pos(origin));
+		if (torches.placed() > 0) kv.put("torches_placed", torches.placed());
+		if (!torches.missed().isEmpty()) kv.put("torch_missing", torches.missed().size());
+		// 沒有火把不擋開路：該插的地方記下來，回報路上有幾處暗、從哪到哪
+		if (!unlit.isEmpty()) kv.put("unlit", unlit.size()).put("unlit_from", Fmt.pos(unlit.getFirst())).put("unlit_to", Fmt.pos(unlit.getLast()));
 		return kv.put("to", ty == null ? tx + ",?," + tz : tx + "," + ty + "," + tz).toString();
 	}
 
@@ -213,6 +229,53 @@ public final class MakePathTask extends Task {
 		kit.tracker.keepAsFormal(now.below());
 		keepFloor(mc, now);
 		markProgress();
+		torches.stepped();
+		torchDue = null;
+		if (torches.sinceLast() < torchEvery(mc) || !alwaysDark(mc, now)) return;
+		if (Torches.torchAt(mc.level, now)) {
+			torches.resetSpacing();
+		} else if (Inv.countWithOffhand(mc.player, Torches.TORCH) > 0) {
+			torchDue = now.immutable();
+		} else {
+			unlit.add(now.immutable());
+			torches.resetSpacing();
+		}
+	}
+
+	/**
+	 * 隔幾欄插一支：一支火把在這個維度照得夠亮的距離({@link SpawnLight#reach}，地獄 6、主世界 13；距離是曼哈頓距離)。
+	 * 斜著走一欄是兩格曼哈頓距離，兩支之間最暗的中點離兩邊各一個間距，所以間距取照得到的距離本身，斜的路中間也照得到(設計取捨：
+	 * 直的路其實可以隔兩倍遠，代價是直路上多插一倍火把)。
+	 */
+	private static int torchEvery(Minecraft mc) {
+		return Math.max(1, SpawnLight.reach(Blocks.TORCH.defaultBlockState().getLightEmission(), LightScan.rules(mc.level)));
+	}
+
+	/** 腳那一格連白天都暗得會生怪(洞穴、地底、地獄)：只有夜晚才暗的地面不插，免得白天的地面路每隔幾格就一支火把。 */
+	private static boolean alwaysDark(Minecraft mc, BlockPos feet) {
+		int block = mc.level.getBrightness(LightLayer.BLOCK, feet), sky = mc.level.getBrightness(LightLayer.SKY, feet);
+		return SpawnLight.exposure(block, sky, LightScan.rules(mc.level)) == SpawnLight.Exposure.ALWAYS;
+	}
+
+	/** 停下來插火把：人站在該插的那一格上，而且導航接下來那一步不用手(不在挖放途中停下)。 */
+	private boolean torchStop() {
+		return torchDue != null && kit.nav.feet().equals(torchDue) && kit.nav.handsFree(1);
+	}
+
+	/** 在該插的那一格插一支；插不了或伺服器沒收就記下來繼續開，沒火把也不擋開路。 */
+	private Step placeTorch() {
+		BlockPos at = torchDue;
+		torchDue = null;
+		Minecraft mc = Minecraft.getInstance();
+		if (at == null || !kit.nav.feet().equals(at)) return null;
+		if (torches.settle(mc.level, at) || Torches.torchAt(mc.level, at)) {
+			torches.resetSpacing();
+			return null;
+		}
+		return torches.place(mc.level, at, "out of torches at " + Fmt.pos(at), o -> {
+			if (o.kind() == Outcome.Kind.UNMET) unlit.add(at);
+			return Outcome.OK;
+		});
 	}
 
 	/** 沿直線開到目的地(導航走不下去時回來，照原因結案)；到了或停下時回 null。 */
@@ -222,7 +285,7 @@ public final class MakePathTask extends Task {
 		WalkTo walk = WalkTo.toward(this, road, toward, _ -> kit.nav.reached(road), _ -> {
 			stranded = true;
 			return Outcome.OK;
-		});
+		}).giveUpWhen(_ -> torchStop());
 		leg = walk;
 		// 每走到導航排過的一個落腳格就記下來，算進度(跨台階途中經過的其他格不算；往下一階時下一步可能在人落地前就開始，不等落地)；
 		// 腳下是自家的尋路墊腳就改記成正式路面
@@ -235,7 +298,8 @@ public final class MakePathTask extends Task {
 		};
 		Step watched = Steps.using(() -> kit.nav.handsFree(HANDS_FREE_STEPS) ? Channel.WALKING : Channel.ALL, Steps.during(walk, track));
 		// 走到目的地的那個 tick 導航就收工，沿路記錄沒機會記到最後那一格，走完再記一次
-		return Steps.seq(Steps.run(_ -> stranded = false), watched, Steps.run(this::recordStand), Steps.defer(this::afterLeg));
+		// 停下來插火把時這一段沒走完：插完回到迴圈，從站的地方接著排(已經開好的部分不挖不放)
+		return Steps.seq(Steps.run(_ -> stranded = false), watched, Steps.run(this::recordStand), Steps.defer(this::afterLeg), Steps.defer(this::placeTorch));
 	}
 
 	/** 人站穩在 {@code feet} 這一格：站在地上，而且照尋路的站位定義({@link ActionRules#standSurfaceY})這一格站得住。 */
