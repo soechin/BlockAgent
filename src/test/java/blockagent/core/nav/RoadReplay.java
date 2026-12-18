@@ -208,6 +208,38 @@ final class RoadReplay {
 			return widths.contains("3, 1, 3");
 		}
 
+		/**
+		 * 停下的地方往前那一欄是不是真的被不准挖的方塊整面擋住(不經過 {@link RoadPlanner}，直接看地形)：
+		 * 從停下的高度上下一格內、離斜線不超過 {@link RoadPlanner#OFF_SLOPE_LIMIT} 的每個高度，腳或頭那一格都是擷取的地形裡
+		 * 不准挖的實心方塊(這條路自己放下的不算)。是就回 null；不是就回哪些高度沒被擋住(停下不能算及格)。
+		 * 只看擷取的地形本身准不准挖：開路時記下的走過的地板不算。
+		 */
+		String notWalled(CapturedTerrain g, int[] from, int[] to) {
+			java.util.Set<Long> kept = new java.util.HashSet<>(g.kept);
+			g.kept.clear();
+			try {
+				int x = last() == null ? from[0] : last().toX(), y = last() == null ? from[1] : last().toY(), z = last() == null ? from[2] : last().toZ();
+				RoadLine line = new RoadLine(new Goal.Road(from[0], from[1], from[2], to[0], to[1], to[2]));
+				int i = line.indexOf(x, z);
+				if (i < 0) return "stopped off the line at " + x + "," + y + "," + z;
+				if (i + 1 >= line.size()) return "stopped on the destination column at " + x + "," + y + "," + z;
+				int nx = line.x(i + 1), nz = line.z(i + 1);
+				double base = line.baseY(i + 1);
+				List<Integer> open = new ArrayList<>();
+				for (int ny = y - 1; ny <= y + 1; ny++) {
+					if (Math.abs(ny - base) > RoadPlanner.OFF_SLOPE_LIMIT) continue;
+					if (!protectedSolid(g, nx, ny, nz) && !protectedSolid(g, nx, ny + 1, nz)) open.add(ny);
+				}
+				return open.isEmpty() ? null : "next column " + nx + "," + nz + " not walled at feet y=" + open;
+			} finally {
+				g.kept.addAll(kept);
+			}
+		}
+
+		private static boolean protectedSolid(CapturedTerrain g, int x, int y, int z) {
+			return !g.edits.containsKey(Goal.key(x, y, z)) && !g.cell(x, y, z).passable() && !g.canBreak(x, y, z);
+		}
+
 		PathStep last() {
 			return steps.isEmpty() ? null : steps.getLast();
 		}

@@ -32,7 +32,7 @@ class FortressRoadReplayTest {
 	}
 
 	/**
-	 * 沿直線開：開到目的地，或停在某一格並說出原因；開到時路長就是直線的欄數，路上每一格四邊都沒有會出事的邊，
+	 * 沿直線開：開到目的地，或停在直線真的被不准挖的方塊整面擋住的地方({@link RoadReplay.Road#notWalled})；開到時路長就是直線的欄數，路上每一格四邊都沒有會出事的邊，
 	 * 懸空段沒有 1 格寬夾在 3 格寬中間，挖出來的每一階頭上 4 格高，沒有轉彎。
 	 */
 	@ParameterizedTest
@@ -48,7 +48,9 @@ class FortressRoadReplayTest {
 		List<String> widths = r.suspendedWidths(g);
 		System.out.printf("FORTRESS-ROAD %d straight=%d %s exposed=%d suspended=%s%n", road, straight, r, r.exposed(g).size(), widths);
 
-		assertTrue(r.status() == SearchResult.Status.REACHED || r.stop() != null, "開到或說出停下的原因：" + r);
+		if (r.status() != SearchResult.Status.REACHED) {
+			assertEquals(null, r.notWalled(g, from, to), "停下只能是直線真的被不准挖的方塊整面擋住：" + r);
+		}
 		if (r.status() == SearchResult.Status.REACHED) assertEquals(straight, r.columns(), "路長是直線的欄數：" + r);
 		assertTrue(r.exposed(g).isEmpty(), "路上每一格四邊都沒有會出事的邊：" + r.exposed(g));
 		assertTrue(widths.stream().noneMatch(RoadReplay.Road::sandwiched), "懸空段沒有 1 格寬夾在 3 格寬中間：" + widths);
