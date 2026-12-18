@@ -88,12 +88,12 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	/** 一條路最多呼叫幾次 make_path(缺料補給、停在未載入處再叫)：超過就當卡住。 */
 	private static final int MAX_CALLS = 60;
 	/**
-	 * 開好之後沿路來回走，每隔幾個站過的格子 goto 一次(設計取捨：同 {@code RoadLegs.LEG}，開路時一段的長度；這麼短的一段，開好的路就是最近的走法。
+	 * 開好之後沿路來回走，每隔幾個站過的格子 goto 一次(設計取捨：16 格的一段，開好的路就是最近的走法。
 	 * 整段 goto 走長路會另找路線、半路動工，記在已知問題)。
 	 */
 	private static final int WALK_SEGMENT = 16;
-	/** 記堡壘方塊的範圍水平往外推幾格(路離起點到目的地的直線最遠 {@code RoadLegs.HALF_WIDTH} 格，再加兩側補的路面)。 */
-	private static final int PIECES_MARGIN = blockagent.core.nav.RoadLegs.HALF_WIDTH + 2;
+	/** 記堡壘方塊的範圍水平往外推幾格(路在起點到目的地的直線上，加兩側補的路面一格，再留一格)。 */
+	private static final int PIECES_MARGIN = 2;
 	/** 記堡壘方塊的範圍上下往外推幾格(設計取捨：量到的路最多比兩端高低 12 格，留一倍餘裕)。 */
 	private static final int PIECES_MARGIN_Y = 24;
 	/** 一段 goto 最多等幾秒(設計取捨：16 格走路約 4 秒，留給轉彎、上下坡與重算)。 */

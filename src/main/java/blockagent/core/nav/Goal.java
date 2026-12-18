@@ -144,49 +144,23 @@ public sealed interface Goal {
 	}
 
 	/**
-	 * 沿 (fromX, fromZ) 到 (toX, toZ) 那條直線往前推進：腳所在那一欄投影到直線上，離起點至少 {@code reach} 格、
-	 * 離直線不超過 {@code halfWidth} 格就算到(站得住由搜尋保證)。長路一段一段開時每一段的目標(目的地太遠，整條算不到也沒必要算)。
-	 * 直線從兩端那一欄的格心量起。目的地有高度({@code toY} 不是 null)時，高度也要在一條斜線上下 {@code heightSlack} 格內：
-	 * 斜線在直線起點那一端高 {@code baseY}、到目的地那一端高 {@code toY}。路朝目的地的高度走，不會每段只顧往前、爬上山頭或降到谷底，
-	 * 到了終點前再挖一大圈回去。
+	 * 開路({@code make_path})：沿 (fromX, fromZ) 到 (toX, toZ) 的直線開一條路到目的地。起點是這次開路開工時站的位置，
+	 * 中途重排也照同一條線({@link RoadLine})。腳站上目的地那一欄就算到；{@code toY} 不是 null 時還要站在那個高度。
 	 */
-	record Ahead(int fromX, int fromZ, int toX, int toZ, double reach, double halfWidth, double baseY, Integer toY, int heightSlack)
-		implements Goal {
-		public Ahead {
-			if (fromX == toX && fromZ == toZ) throw new IllegalArgumentException("直線兩端不能是同一欄");
-		}
-
-		/** 直線的長度。 */
-		public double length() {
-			return Math.hypot(toX - fromX, toZ - fromZ);
-		}
-
-		/** (px, pz) 那一欄投影到直線上，離起點幾格(往回是負的)。 */
-		public double along(int px, int pz) {
-			return ((px - fromX) * (double) (toX - fromX) + (pz - fromZ) * (double) (toZ - fromZ)) / length();
-		}
-
-		/** (px, pz) 那一欄離直線幾格。 */
-		public double across(int px, int pz) {
-			return Math.abs((px - fromX) * (double) (toZ - fromZ) - (pz - fromZ) * (double) (toX - fromX)) / length();
-		}
-
-		/** 推進到 {@code along} 格時斜線的高度(目的地沒有高度時不用)。 */
-		public double lineY(double along) {
-			return baseY + (toY - baseY) * Math.min(1.0, Math.max(0.0, along / length()));
-		}
-
+	record Road(int fromX, int fromY, int fromZ, int toX, Integer toY, int toZ) implements Goal {
 		@Override
 		public boolean reached(int px, int py, int pz) {
-			double a = along(px, pz);
-			if (a < reach || across(px, pz) > halfWidth) return false;
-			return toY == null || Math.abs(py - lineY(a)) <= heightSlack;
+			return px == toX && pz == toZ && (toY == null || py == toY);
 		}
 
-		/** 還要往前推進幾格(往前推進一格至少要水平走一格，不會高估)。 */
 		@Override
 		public double distance(int px, int py, int pz) {
-			return Math.max(0, reach - along(px, pz));
+			return blocks(px - toX, toY == null ? 0 : py - toY, pz - toZ);
+		}
+
+		/** 目的地本身(腳站的那一格；沒有高度時是那一欄)。 */
+		public Goal destination() {
+			return toY == null ? new Column(toX, toZ) : new Block(toX, toY, toZ);
 		}
 	}
 
@@ -242,8 +216,7 @@ public sealed interface Goal {
 			case NearColumn c -> "column " + c.x() + "," + c.z() + " r=" + c.range();
 			case Away a -> "away d=" + a.distance() + " from=" + listed(a.from(), s -> s.x() + "," + s.z(), ";");
 			case Landing l -> "landing " + l.x() + "," + l.z() + " r=" + l.range() + " y=" + l.layerY() + " cells=" + l.cells().size();
-			case Ahead a -> String.format(java.util.Locale.ROOT, "ahead %d,%d>%d,%d%s reach=%.0f w=%.0f", a.fromX(), a.fromZ(), a.toX(), a.toZ(),
-				a.toY() == null ? "" : String.format(java.util.Locale.ROOT, " y=%.1f>%d±%d", a.baseY(), a.toY(), a.heightSlack()), a.reach(), a.halfWidth());
+			case Road r -> "road " + r.fromX() + "," + r.fromY() + "," + r.fromZ() + ">" + r.toX() + "," + (r.toY() == null ? "?" : r.toY()) + "," + r.toZ();
 			case AnyOf any -> "any(" + listed(any.goals(), Goal::describe, " | ") + ")";
 			case Within w -> describe(w.goal()) + " within_region";
 		};

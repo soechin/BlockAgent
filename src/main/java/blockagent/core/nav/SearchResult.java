@@ -82,7 +82,6 @@ public record SearchResult(
 		int rejectedUnloaded,
 		int rejectedFallLimit,
 		int rejectedMissingMaterial,
-		int rejectedOneWay,
 		int pathLength,
 		int breaksInPath,
 		int placesInPath

@@ -314,15 +314,11 @@ public final class SearchDump {
 				m.put("layerY", l.layerY());
 				m.put("cells", l.cells().stream().sorted().toList());
 			}
-			case Goal.Ahead a -> {
-				m.put("type", "ahead");
-				m.put("from", List.of(a.fromX(), a.fromZ()));
-				m.put("to", List.of(a.toX(), a.toZ()));
-				m.put("reach", a.reach());
-				m.put("halfWidth", a.halfWidth());
-				m.put("baseY", a.baseY());
-				if (a.toY() != null) m.put("toY", a.toY());
-				m.put("heightSlack", a.heightSlack());
+			case Goal.Road r -> {
+				m.put("type", "road");
+				m.put("from", List.of(r.fromX(), r.fromY(), r.fromZ()));
+				m.put("to", List.of(r.toX(), r.toZ()));
+				if (r.toY() != null) m.put("toY", r.toY());
 			}
 			case Goal.AnyOf any -> {
 				m.put("type", "any_of");
@@ -357,11 +353,11 @@ public final class SearchDump {
 				for (JsonElement el : o.getAsJsonArray("cells")) cells.add(el.getAsLong());
 				yield new Goal.Landing(o.get("x").getAsInt(), o.get("z").getAsInt(), o.get("range").getAsInt(), o.get("layerY").getAsInt(), cells);
 			}
-			case "ahead" -> {
+			case "road" -> {
 				JsonArray from = o.getAsJsonArray("from"), to = o.getAsJsonArray("to");
 				Integer toY = o.has("toY") ? o.get("toY").getAsInt() : null;
-				yield new Goal.Ahead(from.get(0).getAsInt(), from.get(1).getAsInt(), to.get(0).getAsInt(), to.get(1).getAsInt(),
-					o.get("reach").getAsDouble(), o.get("halfWidth").getAsDouble(), o.get("baseY").getAsDouble(), toY, o.get("heightSlack").getAsInt());
+				yield new Goal.Road(from.get(0).getAsInt(), from.get(1).getAsInt(), from.get(2).getAsInt(), to.get(0).getAsInt(), toY,
+					to.get(1).getAsInt());
 			}
 			case "any_of" -> {
 				List<Goal> parts = new ArrayList<>();
@@ -416,8 +412,6 @@ public final class SearchDump {
 		m.put("enableDiagnosticRelaxation", c.enableDiagnosticRelaxation());
 		m.put("enabledDrivers", c.enabledDrivers().stream().map(Enum::name).sorted().toList());
 		m.put("returnNodeBudget", c.returnNodeBudget());
-		SearchConfig.Arrival a = c.arrival();
-		if (a != null) m.put("arrival", List.of(a.fromX(), a.fromY(), a.fromZ(), a.toX(), a.toY(), a.toZ(), a.dug()));
 		return m;
 	}
 
@@ -439,15 +433,7 @@ public final class SearchDump {
 			o.get("enableDiagnosticRelaxation").getAsBoolean(),
 			drivers,
 			version,
-			o.get("returnNodeBudget").getAsInt(),
-			decodeArrival(o));
-	}
-
-	private static SearchConfig.Arrival decodeArrival(JsonObject o) {
-		if (!o.has("arrival")) return null;
-		JsonArray a = o.getAsJsonArray("arrival");
-		return new SearchConfig.Arrival(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt(), a.get(3).getAsInt(), a.get(4).getAsInt(),
-			a.get(5).getAsInt(), a.get(6).getAsBoolean());
+			o.get("returnNodeBudget").getAsInt());
 	}
 
 	private static Map<String, Object> encodeEntry(RecordedGrid.CellEntry e) {

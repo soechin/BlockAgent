@@ -186,22 +186,7 @@ public final class OwnNav implements Nav {
 	private int stepsAfterThreatReplan = THREAT_REPLAN_MIN_STEPS;
 	/** 上一次採用前重查沒過的那一步；重搜之後還是卡在同一步就不再重搜。 */
 	private PathStep lastRejectedStep;
-	/**
-	 * 同一個任務最後走完的一步：開路的下一次搜尋(下一段、重算)從它的終點出發時，第一步照它判斷急轉彎(見 {@link SearchConfig.Arrival})。
-	 * 換人接手時清掉；分段是任務一段一段呼叫 {@link #go}，所以 {@code go} 不清。
-	 */
-	private PathStep lastDoneStep;
 	private final SegmentTracker segments = new SegmentTracker();
-	/**
-	 * 開路時連續幾段都沒更靠近目標就停下(設計取捨：開路每一段是用完預算的搜尋，停在當時離目標最近的點；
-	 * 連 3 段都沒更近代表附近已經找不到往前的路，再開只是在死巷裡挖放)。
-	 */
-	private static final int ROAD_STALLED_SEGMENTS = 3;
-	/**
-	 * 開路搜尋當作身上有這麼多填料(設計取捨：缺料不進價錢，路線照有料的情況選，採用前才用 {@link RoadFill} 核對身上的量；
-	 * 一段搜尋最多展開 {@link SearchConfig#ROAD_TOTAL_BUDGET} 個節點，放的方塊數不會超過這個數)。
-	 */
-	private static final int ROAD_PLANNING_SCAFFOLD = 1_000_000;
 	private final Map<Long, Double> transientPenalties = new HashMap<>();
 	private StepDriver activeDriver;
 	/**
@@ -269,7 +254,6 @@ public final class OwnNav implements Nav {
 		this.taskOwned = taskOwned;
 		if (!sameHolder) {
 			forgetDoors();
-			lastDoneStep = null;
 			this.currentTripId = ++tripSeq;
 			this.tripStartClock = clock.getAsLong();
 			this.tripReplanTotal = 0;
@@ -354,10 +338,7 @@ public final class OwnNav implements Nav {
 			case Goal.NearColumn c -> leadsToward(mc, newGoal, c.x(), feet(mc).getY(), c.z());
 			case Goal.Landing l -> leadsToward(mc, newGoal, l.x(), l.layerY(), l.z());
 			case Goal.Within w -> stillRelevant(mc, w.goal(), newGoal);
-			case Goal.Ahead a -> {
-				double ux = (a.toX() - a.fromX()) / a.length(), uz = (a.toZ() - a.fromZ()) / a.length();
-				yield leadsToward(mc, newGoal, (int) Math.floor(a.fromX() + ux * a.reach()), feet(mc).getY(), (int) Math.floor(a.fromZ() + uz * a.reach()));
-			}
+			case Goal.Road r -> leadsToward(mc, newGoal, r.toX(), r.toY() == null ? feet(mc).getY() : r.toY(), r.toZ());
 			case Goal.AnyOf _, Goal.Away _ -> true;
 		};
 	}
@@ -707,7 +688,7 @@ public final class OwnNav implements Nav {
 				f.toShortString(), p.onGround(), startCell.boxes()));
 		}
 		searchRules = pol.rules();
-		searchScaffold = searchRules.builds() ? ROAD_PLANNING_SCAFFOLD : availableScaffold(mc);
+		searchScaffold = availableScaffold(mc);
 		searchConfig = buildConfig();
 		searchWindow = window;
 		searchBeganClock = clock.getAsLong();
@@ -773,14 +754,10 @@ public final class OwnNav implements Nav {
 				.withBudget(REFLEX_TOTAL_BUDGET, REFLEX_PER_TICK_QUOTA)
 				.withDrivers(drivers.keySet());
 		}
-		SearchConfig config = SearchConfig.defaults()
+		return SearchConfig.defaults()
 			.withDrivers(drivers.keySet())
 			.withGoalVersion(activeVersion)
 			.withReturnBudget(returnBudgetLeft);
-		if (searchRules == null || !searchRules.builds()) return config;
-		// 開路：額度較大；用完時先做最有進展的那一段(每一步都確認過走得回去)，到了再接著找；接著前一步的方向轉彎
-		return config.withBudget(SearchConfig.ROAD_TOTAL_BUDGET, config.perTickNodeQuota()).withPartial(true, config.allowBoundaryPartial())
-			.withArrival(lastDoneStep == null ? null : SearchConfig.Arrival.of(lastDoneStep));
 	}
 
 	private NavWindow createWindow(Minecraft mc, PathPolicy pol) {
@@ -879,14 +856,12 @@ public final class OwnNav implements Nav {
 			double dist = activeGoal.distance(last.toX(), last.toY(), last.toZ());
 			boolean newChunk = segments.recordChunk(last.toX() >> 4, last.toZ() >> 4);
 			boolean accepted = segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
-			// 開路的分段停在離目標最近的點：連續幾段都沒更近就是困在死巷裡，新的停點再多也不往下開
-			boolean stalled = searchRules.builds() && segments.stalledSegments() >= ROAD_STALLED_SEGMENTS;
-			if (!accepted || stalled) {
+			if (!accepted) {
 				NavOutcome.Reason reason = res.stats().rejectedUnloaded() > 0
 					? NavOutcome.Reason.UNLOADED_CHUNK : NavOutcome.Reason.BUDGET_EXHAUSTED;
 				NavOutcome out = new NavOutcome(activeVersion, reason, "pathfinder",
 					res.stats().expandedNodes(), res.phase(), null, null,
-					last.toX(), last.toY(), last.toZ(), stalled ? "partial_segment_stalled" : "partial_segment_loop");
+					last.toX(), last.toY(), last.toZ(), "partial_segment_loop");
 				captureSearchFailure("partial_loop", res);
 				conclude(mc, out, true);
 				return false;
@@ -1030,8 +1005,7 @@ public final class OwnNav implements Nav {
 
 	private void advanceStep(Minecraft mc) {
 		resetDriver(mc);
-		lastDoneStep = route.get(stepIndex);
-		logStepChanges(lastDoneStep);
+		logStepChanges(route.get(stepIndex));
 		stepIndex++;
 		stepAge = 0;
 		stepsAfterThreatReplan++;
@@ -1509,7 +1483,6 @@ public final class OwnNav implements Nav {
 		if (st.rejectedBreath() > 0) kv.put("rej_breath", st.rejectedBreath());
 		if (st.rejectedUnloaded() > 0) kv.put("rej_unloaded", st.rejectedUnloaded());
 		if (st.rejectedFallLimit() > 0) kv.put("rej_fall", st.rejectedFallLimit());
-		if (st.rejectedOneWay() > 0) kv.put("rej_one_way", st.rejectedOneWay());
 		if (!res.missingDrivers().isEmpty()) kv.put("missing_driver", res.missingDrivers().toString());
 		if (coalescedSearchCount > 0) {
 			kv.put("coalesced", coalescedSearchCount).put("coalesced_wait", coalescedSlowest);
@@ -1540,15 +1513,13 @@ public final class OwnNav implements Nav {
 	}
 
 	/**
-	 * 到了就結案，不等最後一步的驅動回報做完：人站在這一步的終點時把它當成走完(記成 {@link #lastDoneStep}、記下挖放)，
-	 * 開路下一段的第一步才接得上它的方向，事後對照世界也不缺這一步。
+	 * 到了就結案，不等最後一步的驅動回報做完：人站在這一步的終點時把它當成走完、記下挖放，事後對照世界不缺這一步。
 	 */
 	private void recordFinalStep(Minecraft mc) {
 		if (!hasRoute() || stepIndex >= route.size()) return;
 		PathStep step = route.get(stepIndex);
 		BlockPos f = feet(mc);
 		if (step.toX() != f.getX() || step.toY() != f.getY() || step.toZ() != f.getZ()) return;
-		lastDoneStep = step;
 		logStepChanges(step);
 	}
 

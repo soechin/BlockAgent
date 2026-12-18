@@ -45,34 +45,6 @@ public final class Pathfinder {
 	static final int PHASE_TWO_EXACT_NODES = 1_000;
 
 
-	/**
-	 * 開路時路的長度要乘上的預期趟數：路是要走很多趟的，開路的價錢 = 動工的時間(付一次) + 走這條路的時間 × 趟數，
-	 * 所以搜尋時走的水平距離乘上這個倍率，挖與放不乘；障礙便宜就直直開過去，貴到很多趟都回不了本才繞。
-	 * 設計取捨，以圓形岩漿湖為例(路線切過去的弦長 c、沿岸的弧長 a)：鋪過去每前進一格是站在路上放好前面的路面與兩側、
-	 * 走一格(不蹲)，搜尋算 {@link NavCosts#SPRINT_ONE_BLOCK_TICKS} + 3 × {@link NavCosts#PLACE_ACTION_TICKS} ≈ 21.6 tick；
-	 * 遊戲裡量到的 {@code PAVE} 一步中位數 14–16 tick(驗收情境 {@code nether_fortress_roads} 四條路共 325 步，每步平均放 2.9 格，
-	 * {@code nav_step} 的 {@code ticks})，沿岸每一格衝刺 3.56 tick。倍率 R 時 a/c 超過 1 + (每格鋪路的 tick / 3.56 − 1) / R 才鋪：
-	 * R = 20 照搜尋的估計是 1.25(路線切進湖裡約半徑的六成才鋪)，照實測 15 tick 是 1.16；只擦到湖邊就沿岸走。
-	 * R = 50 時照估計 1.10(切進三成就鋪，旁邊明明有路還在岩漿上鋪 3 格寬，太兇)，R = 10 時 1.51(切進九成還繞，太保守)。
-	 * 山壁同理：挖穿一格石頭比繞一格省得多，照樣直直開。
-	 */
-	static final double ROAD_TRIPS = 20.0;
-
-	/**
-	 * 開路時同樣長、同樣要動工的幾條路裡挑貼著直線的：每一步的終點離出發點到目的地那條直線每遠一格，多算這麼多 tick(設計取捨：
-	 * 只用來在等價的路之間挑，一百步每步偏五格也不到 1 tick，比任何真正的時間差都小)。趟數倍率分不出來的是這種情形：
-	 * 開闊的平地上斜走與直走的先後順序不同的路，長度一樣，沒有它會先斜走到底再直走，離直線最遠可到距離的四成。
-	 */
-	static final double OFF_LINE_TIEBREAK_TICKS = 0.001;
-
-	/**
-	 * 開路在岩石裡同樣貴的走法裡挑方向不變的：這一步的水平方向和走到這裡那一步不一樣就多算這麼多 tick(設計取捨，使用者要求路不要一直轉彎：
-	 * 不是 45 度的斜線，「直一格、斜一格」交替和「先斜一段再直一段」一樣長、一樣要挖，靠它挑後者)。
-	 * 比 {@link #OFF_LINE_TIEBREAK_TICKS} 在一段路上累積的偏離加價(16 步、每步偏幾格，不到 0.1 tick)大，
-	 * 遠小於開路平走一格多算的往後幾趟(約 90 tick)與挖一格方塊的時間，不改變真正的比價。
-	 */
-	static final double TURN_TIEBREAK_TICKS = 1.0;
-
 	/** 主搜尋之外接著跑的附屬搜尋種類。 */
 	private enum Side {
 		/** 無路之後放寬成全部驅動，看是不是缺驅動。 */
@@ -120,35 +92,6 @@ public final class Pathfinder {
 		return false;
 	}
 
-	/** 目的地是單一一欄(一欄或一格)時的 {x, z}，否則 null。 */
-	private static int[] goalColumn(Goal goal) {
-		if (goal instanceof Goal.Column c) return new int[]{c.x(), c.z()};
-		if (goal instanceof Goal.Block b) return new int[]{b.x(), b.z()};
-		return null;
-	}
-
-	/** 水平距離，斜走一格算 1.41 格(和 {@link Goal} 的水平距離同一把尺)。 */
-	private static double octile(int dx, int dz) {
-		int ax = Math.abs(dx), az = Math.abs(dz);
-		return Math.max(ax, az) + (Math.sqrt(2) - 1) * Math.min(ax, az);
-	}
-
-	/**
-	 * 開路貼著走的直線：起點(格心)與單位方向 {x0, z0, ux, uz}。沿直線推進的目標({@link Goal.Ahead})用它自己的直線(這次開路的起點到目的地，
-	 * 各段之間不變)；單一一欄的目的地用出發點到那一欄；其他目標或目的地就在腳下時是 null。
-	 */
-	private static double[] line(int startX, int startZ, Goal goal) {
-		if (goal instanceof Goal.Ahead a) {
-			return new double[]{a.fromX() + 0.5, a.fromZ() + 0.5, (a.toX() - a.fromX()) / a.length(), (a.toZ() - a.fromZ()) / a.length()};
-		}
-		int[] goalColumn = goalColumn(goal);
-		if (goalColumn == null) return null;
-		double dx = goalColumn[0] - startX, dz = goalColumn[1] - startZ;
-		double len = Math.hypot(dx, dz);
-		if (len < 1.0) return null;
-		return new double[]{startX + 0.5, startZ + 0.5, dx / len, dz / len};
-	}
-
 	/** 一次性搜尋(離線測試便利方法)。 */
 	public static SearchResult find(NavGrid grid, int startX, int startY, int startZ,
 									Goal goal, PathRules rules, int availableScaffold, SearchConfig config) {
@@ -172,11 +115,6 @@ public final class Pathfinder {
 	private record FrontierEntry(int used, double g) {
 	}
 
-	/** 來向的種類數(水平方向各取正負號 3×3，見 {@code Session.heading})。 */
-	private static final int HEADINGS = 9;
-	/** 沒有水平移動(起點、純上下)與不開路時的來向編號：(0+1)*3+(0+1)。 */
-	private static final int NO_HEADING = 4;
-
 	private static final class Node {
 		final int x, y, z;
 		final int scaffoldUsed;
@@ -186,13 +124,11 @@ public final class Pathfinder {
 		final long seq;
 		final Node parent;
 		final PathStep via;
-		/** 搜尋狀態裡的來向(見 {@code Session.heading})。 */
-		final int heading;
 		final boolean arrivedOnSolid;
 		/** 走到這裡的路上有沒有挖放或超過一格的墜落：有的話走過去不一定回得來。 */
 		final boolean committed;
 		Node(int x, int y, int z, int scaffoldUsed, double g, double h, long seq,
-			 Node parent, PathStep via, int heading, boolean arrivedOnSolid) {
+			 Node parent, PathStep via, boolean arrivedOnSolid) {
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -203,7 +139,6 @@ public final class Pathfinder {
 			this.seq = seq;
 			this.parent = parent;
 			this.via = via;
-			this.heading = heading;
 			this.arrivedOnSolid = arrivedOnSolid;
 			this.committed = parent != null && (parent.committed || !via.changes().isEmpty() || via.fromY() - via.toY() > 1);
 		}
@@ -221,8 +156,6 @@ public final class Pathfinder {
 	public static final class Session {
 		private final NavGrid grid;
 		private final int startX, startY, startZ;
-		/** 開路接著的前一步(見 {@link SearchConfig.Arrival})，只拿來判斷方向與有沒有挖；不開路、沒有或不是走到起點的是 null。 */
-		private final PathStep arrival;
 		private final Goal goal;
 		private final PathRules rules;
 		private final int availableScaffold;
@@ -243,24 +176,10 @@ public final class Pathfinder {
 		private final double phase1Cap;
 
 		private final ActionRules.Rejections rej = new ActionRules.Rejections();
-		/** 開路：每一步做完都要走得回去(見 {@link #oneWay})。 */
-		private final boolean buildsRoad;
-		private final List<PathStep> backScratch = new ArrayList<>(32);
-		/** 目的地那一欄(見 {@link Pathfinder#goalColumn})。 */
-		private final int[] goalColumn;
-		/** 開路的直線(見 {@link Pathfinder#line})；不開路時沒有。 */
-		private final double[] line;
 		private final List<PathStep> scratch = new ArrayList<>(32);
 		private final PriorityQueue<Node> open = new PriorityQueue<>(NODE_ORDER);
-		/**
-		 * 每個狀態的 Pareto 前緣，依來向分開(見 {@link #heading})：開路時同一格從不同方向走到是不同的狀態(岩石裡不准急轉彎，
-		 * 見 {@link #zigzagInRock}，下一步能怎麼走看來向)；不開路時都在第 0 張。
-		 */
-		private final List<Map<Long, List<FrontierEntry>>> frontiers = new ArrayList<>(HEADINGS);
-
-		{
-			for (int i = 0; i < HEADINGS; i++) frontiers.add(new HashMap<>());
-		}
+		/** 每個狀態(位置)的 Pareto 前緣：用掉的材料與成本。 */
+		private final Map<Long, List<FrontierEntry>> frontier = new HashMap<>();
 
 		private int phase;
 		private String phase1StopReason;
@@ -296,10 +215,6 @@ public final class Pathfinder {
 			this.startZ = startZ;
 			this.goal = goal;
 			this.rules = rules;
-			this.buildsRoad = rules.builds() && (rules.breaks() || rules.places());
-			this.arrival = buildsRoad ? arrivalStep(config.arrival(), startX, startY, startZ) : null;
-			this.goalColumn = goalColumn(goal);
-			this.line = buildsRoad ? line(startX, startZ, goal) : null;
 			this.availableScaffold = availableScaffold;
 			this.config = config;
 			this.zeroHeuristic = mode == Mode.EXACT || mode == Mode.EXACT_EXISTING;
@@ -333,14 +248,13 @@ public final class Pathfinder {
 		/** 從起點(重新)展開：一開始，以及換成施工估計的時候。 */
 		private void restart() {
 			open.clear();
-			for (Map<Long, List<FrontierEntry>> m : frontiers) m.clear();
+			frontier.clear();
 			touchedUnloadedInPhase = false;
 			bestBoundaryNode = null;
 			bestBudgetNode = null;
 			phaseStartH = evalH(startX, startY, startZ);
-			int rootHeading = arrival != null && digs(arrival) && horizontal(arrival) ? heading(arrival) : NO_HEADING;
-			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null, rootHeading, false);
-			insertFrontier(rootHeading, Goal.key(startX, startY, startZ), 0, 0.0);
+			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null, false);
+			insertFrontier(Goal.key(startX, startY, startZ), 0, 0.0);
 			open.add(root);
 		}
 
@@ -430,13 +344,9 @@ public final class Pathfinder {
 				int unloadedBefore = rej.unloaded;
 				scratch.clear();
 				boolean allowNew = phase == 2;
-				NavGrid here = buildsRoad ? builtAlong(cur) : grid;
-				// 開路的兩頭補落腳處：起點只在這次搜尋從這條路的起點出發時(PathRules.padsStart)，終點只在目標是整條路的目的地時(不是一段)
-				boolean padHere = buildsRoad && rules.padsStart() && cur.parent == null;
-				Goal padGoal = buildsRoad && !(goal instanceof Goal.Ahead) ? goal : null;
-				ActionRules.expand(here, rules, config, cur.x, cur.y, cur.z,
+				ActionRules.expand(grid, rules, config, cur.x, cur.y, cur.z,
 					cur.scaffoldUsed, availableScaffold, allowNew, cur.arrivedOnSolid,
-					config.enabledDrivers(), padHere, padGoal, rej, scratch);
+					config.enabledDrivers(), rej, scratch);
 
 				boolean hitUnloadedHere = rej.unloaded > unloadedBefore;
 				if (hitUnloadedHere) {
@@ -457,207 +367,23 @@ public final class Pathfinder {
 						rej.missingMaterial++;
 						continue;
 					}
-					if (oneWay(cur, here, st)) {
-						rej.oneWay++;
-						continue;
-					}
-					if (zigzagInRock(cur, here, st) || fillsGoal(st)) continue;
-					double ng = cur.g + st.costTicks() + roadExtra(st) + offLine(st.toX(), st.toZ()) + turnTiebreak(cur, st);
+					double ng = cur.g + st.costTicks();
 					long nKey = Goal.key(st.toX(), st.toY(), st.toZ());
-					int nHeading = digs(st) || dugByRoad(here, st.toX(), st.toY(), st.toZ()) ? heading(st) : NO_HEADING;
-					if (isDominated(nHeading, nKey, nextUsed, ng)) continue;
+					if (isDominated(nKey, nextUsed, ng)) continue;
 
 					double nh = evalH(st.toX(), st.toY(), st.toZ());
 					if (phase == 1 && ng + nh > phase1Cap + EPS) {
 						phase1PrunedByCap = true;
 						continue;
 					}
-					if (!insertFrontier(nHeading, nKey, nextUsed, ng)) continue;
+					if (!insertFrontier(nKey, nextUsed, ng)) continue;
 
 					// 挖放類動作的終點靠這一步改出來的地形支撐；落進水裡的終點照水裡的規則展開
 					boolean solidLand = landsOnSolid(st.kind()) && !grid.cell(st.toX(), st.toY(), st.toZ()).isWater();
-					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, nHeading, solidLand));
+					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand));
 				}
 			}
 			return finished;
-		}
-
-		/**
-		 * 開路時這一步是單向的：疊上走到 {@code cur} 整條路({@code here}，見 {@link #builtAlong})與這一步的挖放之後，
-		 * 從這一步的終點只用走的(摔落照同一份上限)一步回不到起點。要助跑跳過的缺口、往下超過一格、墊高後原地被方塊佔住，
-		 * 都是這樣排掉的；挖掉這條路先前站過的地板也算(見 {@link #digsOutEarlierFloor})。不挖不放的平走與斜走反過來一定走得回去，不必問。
-		 */
-		private boolean oneWay(Node cur, NavGrid here, PathStep st) {
-			if (!buildsRoad) return false;
-			if (digsOutEarlierFloor(cur, st)) return true;
-			if (st.changes().isEmpty() && st.fromY() == st.toY()
-				&& (st.kind() == MoveKind.WALK || st.kind() == MoveKind.DIAGONAL)) return false;
-			OverlayGrid built = new OverlayGrid(here);
-			built.apply(st);
-			backScratch.clear();
-			ActionRules.expand(built, rules.walkOnly(), config, st.toX(), st.toY(), st.toZ(), 0, 0, false, false,
-				config.enabledDrivers(), new ActionRules.Rejections(), backScratch);
-			for (PathStep back : backScratch) {
-				if (back.toX() == st.fromX() && back.toY() == st.fromY() && back.toZ() == st.fromZ()) return false;
-			}
-			return true;
-		}
-
-		/**
-		 * 開路時這一步多算的往後幾趟的走路時間(見 {@link #ROAD_TRIPS})：這一步的水平長度(斜走 1.41 格)乘上平走一格的時間，
-		 * 再乘上這一趟之外的趟數。上下不算長度：爬一格台階、走下坡的時間已經在這一步的價錢裡，
-		 * 算進長度會為了少爬一格去挖一整條溝、為了不下坡去搭懸空的橋。
-		 */
-		private double roadExtra(PathStep st) {
-			if (!buildsRoad) return 0.0;
-			return roadTripTicks() * octile(st.toX() - st.fromX(), st.toZ() - st.fromZ());
-		}
-
-		/**
-		 * 走到這一步終點時的來向，當成搜尋狀態的一部分(前緣分開記)：開路時是水平方向 (dx, dz) 各取正負號的編號 (dx+1)*3+(dz+1)，
-		 * 沒有水平移動與不開路都是 {@link #NO_HEADING}(不開路時狀態只看位置與用掉的材料)。
-		 */
-		private int heading(PathStep st) {
-			if (!buildsRoad) return NO_HEADING;
-			return (Integer.signum(st.toX() - st.fromX()) + 1) * 3 + Integer.signum(st.toZ() - st.fromZ()) + 1;
-		}
-
-		/**
-		 * 開路在岩石裡這一步的水平方向和走到 {@code cur} 那一步不一樣時的平手加價(見 {@link #TURN_TIEBREAK_TICKS})：兩步都有挖才算。
-		 * 走既有地面不加：那裡兩旁沒有牆，照 {@link #OFF_LINE_TIEBREAK_TICKS} 貼著直線走，人自己會走直線。
-		 */
-		private double turnTiebreak(Node cur, PathStep st) {
-			PathStep prev = cameBy(cur);
-			if (!buildsRoad || prev == null || !digs(st) || !digs(prev) || !horizontal(st) || !horizontal(prev)) return 0.0;
-			return sameDirection(prev, st) ? 0.0 : TURN_TIEBREAK_TICKS;
-		}
-
-		/**
-		 * 開路這一步把方塊放進目的地要站的那兩格(腳、頭)：目的地就再也站不進去(遊戲測試：堡壘第 2 條額度用完時停在最接近的一點，
-		 * 那一步正是在目的地鋪了一格路面、站在它上面，下一次搜尋只能回報目的地站不進去)。
-		 */
-		private boolean fillsGoal(PathStep st) {
-			if (!buildsRoad || !(goal instanceof Goal.Block b)) return false;
-			for (PathStep.BlockChange c : st.changes()) {
-				if (c.kind() == PathStep.BlockChange.ChangeKind.PLACE && c.x() == b.x() && c.z() == b.z() && (c.y() == b.y() || c.y() == b.y() + 1)) {
-					return true;
-				}
-			}
-			return false;
-		}
-
-		/** 走到 {@code cur} 的那一步；起點是開路接著的前一步({@link #arrival})。 */
-		private PathStep cameBy(Node cur) {
-			return cur.via != null ? cur.via : cur.parent == null ? arrival : null;
-		}
-
-		/** 前一段走到起點的那一步，換成只帶方向與「有沒有挖」的步驟(挖的那一格記在起點)。 */
-		private static PathStep arrivalStep(SearchConfig.Arrival a, int x, int y, int z) {
-			if (a == null || a.toX() != x || a.toY() != y || a.toZ() != z) return null;
-			List<PathStep.BlockChange> changes = a.dug() ? List.of(PathStep.BlockChange.breakBlock(x, y, z)) : List.of();
-			return new PathStep(MoveKind.WALK, a.fromX(), a.fromY(), a.fromZ(), x, y, z, changes, 0, 0.0, 0, false, true);
-		}
-
-		/**
-		 * 開路在岩石裡急轉彎(使用者定的路的規格：路是給玩家走的，不能一直轉彎)：走到 {@code cur} 那一步與這一步都有水平移動、
-		 * 方向轉了 90 度以上(東接北的鋸齒、東接回頭往西、東北接東南)，而且轉彎牽涉到這條路自己開的路段(兩步之一有挖，
-		 * 或轉彎處、這一步的終點是這條路挖開的；在自己挖的隧道裡回頭也算)。岩石裡轉彎只能一次 45 度，90 度的彎用一步斜挖
-		 * (兩個轉角一起挖開，見 {@code ActionRules.tryDigDiagonal})接起來。東南西北互相垂直時，另一個轉角已經是空的
-		 * (人自己會斜切過去)或挖不了(不准挖、挖不動、或有水或岩漿)就放行。走既有地面的轉彎不管。
-		 * 來向是搜尋狀態的一部分(見 {@link #heading})，所以挑得到最便宜的不急轉路線。
-		 */
-		private boolean zigzagInRock(Node cur, NavGrid here, PathStep st) {
-			PathStep prev = cameBy(cur);
-			if (!buildsRoad || prev == null) return false;
-			if (!horizontal(prev) || !horizontal(st)) return false;
-			int px = Integer.signum(prev.toX() - prev.fromX()), pz = Integer.signum(prev.toZ() - prev.fromZ());
-			int sx = Integer.signum(st.toX() - st.fromX()), sz = Integer.signum(st.toZ() - st.fromZ());
-			if (px * sx + pz * sz > 0) return false;
-			if (!digs(prev) && !digs(st) && !dugByRoad(here, cur.x, cur.y, cur.z) && !dugByRoad(here, st.toX(), st.toY(), st.toZ())) return false;
-			if (!cardinal(prev) || !cardinal(st) || px * sx + pz * sz != 0) return true;
-			// 另一個轉角：從上一步的起點往這一步的方向一格
-			int cx = prev.fromX() + sx, cz = prev.fromZ() + sz;
-			int low = Math.min(prev.fromY(), st.toY()), high = Math.max(prev.fromY(), st.toY()) + 1;
-			boolean open = true;
-			for (int y = low; y <= high; y++) {
-				Cell c = here.cell(cx, y, cz);
-				if (!c.isKnown() || c.isLava() || c.isWater()) return false;
-				if (!c.passable() && (!c.breakable() || !here.canBreak(cx, y, cz))) return false;
-				open &= c.passable();
-			}
-			return !open;
-		}
-
-		/** 腳或頭那一格本來擋路，是這條路到這裡為止挖開的({@code here} 疊上了這條路的挖放)。 */
-		private boolean dugByRoad(NavGrid here, int x, int y, int z) {
-			for (int by = y; by <= y + 1; by++) {
-				if (!grid.cell(x, by, z).passable() && here.cell(x, by, z).passable()) return true;
-			}
-			return false;
-		}
-
-		private static boolean digs(PathStep st) {
-			for (PathStep.BlockChange ch : st.changes()) {
-				if (ch.kind() == PathStep.BlockChange.ChangeKind.BREAK) return true;
-			}
-			return false;
-		}
-
-		private static boolean horizontal(PathStep st) {
-			return st.toX() != st.fromX() || st.toZ() != st.fromZ();
-		}
-
-		private static boolean cardinal(PathStep st) {
-			return Math.abs(st.toX() - st.fromX()) + Math.abs(st.toZ() - st.fromZ()) == 1;
-		}
-
-		private static boolean sameDirection(PathStep a, PathStep b) {
-			return Integer.signum(a.toX() - a.fromX()) == Integer.signum(b.toX() - b.fromX())
-				&& Integer.signum(a.toZ() - a.fromZ()) == Integer.signum(b.toZ() - b.fromZ());
-		}
-
-		/** 這一趟之外的趟數走一格的時間。 */
-		private double roadTripTicks() {
-			return (ROAD_TRIPS - 1) * NavCosts.flatOneBlockTicks(rules.sprints());
-		}
-
-		/**
-		 * 這一步挖掉了這條路先前站過的某一格的地板：那一段就再也走不回去(遊戲測試：地獄開路的台階來回折，
-		 * 往下挖到上一層台階站的那一格，回程的 goto 只好墊方塊爬上去)。
-		 */
-		private static boolean digsOutEarlierFloor(Node cur, PathStep st) {
-			for (PathStep.BlockChange ch : st.changes()) {
-				if (ch.kind() != PathStep.BlockChange.ChangeKind.BREAK) continue;
-				for (Node n = cur; n != null; n = n.parent) {
-					if (n.x == ch.x() && n.y - 1 == ch.y() && n.z == ch.z()) return true;
-				}
-			}
-			return false;
-		}
-
-		/**
-		 * 開路時從 {@code cur} 往下展開用的地形：疊上走到這裡的每一步的挖放。開路一路都在改地形，不疊的話會把自己剛鋪好的
-		 * 路面當成岩漿再鋪一次(轉彎時前一步補的側邊正是下一步的落腳面)，和採用前照整條路疊上去重查的結果對不起來
-		 * (遊戲測試：地獄岩漿海上轉彎的鋪路被重查擋下)。沒有挖放的路段直接用原本的地形。
-		 */
-		private NavGrid builtAlong(Node cur) {
-			List<PathStep> built = null;
-			for (Node n = cur; n != null && n.via != null; n = n.parent) {
-				if (n.via.changes().isEmpty()) continue;
-				if (built == null) built = new ArrayList<>();
-				built.add(n.via);
-			}
-			if (built == null) return grid;
-			OverlayGrid overlay = new OverlayGrid(grid);
-			for (int i = built.size() - 1; i >= 0; i--) overlay.apply(built.get(i));
-			return overlay;
-		}
-
-		/** (x, z) 離開路直線的平手加價(見 {@link #OFF_LINE_TIEBREAK_TICKS})。 */
-		private double offLine(int x, int z) {
-			if (line == null) return 0.0;
-			double px = x + 0.5 - line[0], pz = z + 0.5 - line[1];
-			return OFF_LINE_TIEBREAK_TICKS * Math.abs(px * line[3] - pz * line[2]);
 		}
 
 		private void handlePhaseExhausted() {
@@ -826,7 +552,7 @@ public final class Pathfinder {
 		private void considerBudgetCandidate(Node node) {
 			if (node.parent == null) return;
 			if (!isValidPartialStop(node)) return;
-			if (bestBudgetNode == null || (buildsRoad ? closerPartial(node, bestBudgetNode) : betterPartial(node, bestBudgetNode))) {
+			if (bestBudgetNode == null || betterPartial(node, bestBudgetNode)) {
 				bestBudgetNode = node;
 			}
 		}
@@ -857,18 +583,6 @@ public final class Pathfinder {
 			return a.seq < b.seq;
 		}
 
-		/**
-		 * 開路時預算用完的停點：離目標最近的(估計值 h 最小)，同樣近取已走成本小的，最後比展開序號。
-		 * 開路的施工(鋪岩漿、挖階梯)讓 f 沿路一直上升，照 f 挑只會停在出發後一兩步；每一步都走得回來，往前停不會困住。
-		 */
-		private static boolean closerPartial(Node a, Node b) {
-			int c = Double.compare(a.h, b.h);
-			if (c != 0) return c < 0;
-			c = Double.compare(a.g, b.g);
-			if (c != 0) return c < 0;
-			return a.seq < b.seq;
-		}
-
 		static boolean landsOnSolid(MoveKind kind) {
 			return switch (kind) {
 				case SHAVE_AND_STEP, DIG_HORIZONTAL, DIG_ASCEND, DIG_DESCEND, DIG_DOWN, PILLAR_UP, BRIDGE, PAVE -> true;
@@ -880,12 +594,7 @@ public final class Pathfinder {
 			if (zeroHeuristic) return 0.0;
 			double base = heuristic.estimate(x, y, z);
 			if (mode == Mode.SECOND_PASS) return base * SECOND_PASS_WEIGHT;
-			double one = phase == 2 && constructionActive ? construction.estimate(x, y, z, base) : base;
-			// 開路：往後幾趟至少還要走的水平距離(和 roadExtra 同一把尺，不會高估)：到目的地那一欄，或沿直線還要推進的格數
-			if (line != null) {
-				one += roadTripTicks() * (goal instanceof Goal.Ahead a ? a.distance(x, y, z) : octile(goalColumn[0] - x, goalColumn[1] - z));
-			}
-			return one;
+			return phase == 2 && constructionActive ? construction.estimate(x, y, z, base) : base;
 		}
 
 		private long nextSeq() {
@@ -893,8 +602,8 @@ public final class Pathfinder {
 		}
 
 		/** 檢查 (key, used, g) 是否已被既有 Pareto 候選支配(材料 <= 且成本 <=)。 */
-		private boolean isDominated(int heading, long key, int used, double g) {
-			List<FrontierEntry> list = frontiers.get(heading).get(key);
+		private boolean isDominated(long key, int used, double g) {
+			List<FrontierEntry> list = frontier.get(key);
 			if (list == null) return false;
 			for (int i = 0; i < list.size(); i++) {
 				FrontierEntry e = list.get(i);
@@ -906,7 +615,7 @@ public final class Pathfinder {
 
 		/** 檢查剛從 open 彈出的節點是否已被後續更好的候選淘汰。 */
 		private boolean isStale(Node n) {
-			List<FrontierEntry> list = frontiers.get(n.heading).get(Goal.key(n.x, n.y, n.z));
+			List<FrontierEntry> list = frontier.get(Goal.key(n.x, n.y, n.z));
 			if (list == null) return true;
 			for (int i = 0; i < list.size(); i++) {
 				FrontierEntry e = list.get(i);
@@ -917,8 +626,8 @@ public final class Pathfinder {
 		}
 
 		/** 將 (used, g) 插入 Pareto 前緣並移除被其支配的舊項目；超過上限時淘汰最大 used 並記截斷。 */
-		private boolean insertFrontier(int heading, long key, int used, double g) {
-			List<FrontierEntry> list = frontiers.get(heading).computeIfAbsent(key, _ -> new ArrayList<>(2));
+		private boolean insertFrontier(long key, int used, double g) {
+			List<FrontierEntry> list = frontier.computeIfAbsent(key, _ -> new ArrayList<>(2));
 			int insertAt = list.size();
 			for (int i = 0; i < list.size(); i++) {
 				FrontierEntry e = list.get(i);
@@ -963,7 +672,7 @@ public final class Pathfinder {
 				totalExpanded, phase1Expanded, phase2Expanded, config.totalNodeBudget(),
 				maxFrontierPerCell, frontierTruncated,
 				rej.protectedBlock, rej.noScaffold, rej.danger, rej.breath, rej.unloaded,
-				rej.fallLimit, rej.missingMaterial, rej.oneWay,
+				rej.fallLimit, rej.missingMaterial,
 				steps.size(), breaks, places);
 			return new SearchResult(status, endedPhase, p1Reason, steps, cost, missing,
 				undiagnosed && status == SearchResult.Status.NO_PATH, stats);
@@ -1010,7 +719,7 @@ public final class Pathfinder {
 					yield true;
 				}
 				case Goal.Within w -> isBeyondLoaded(grid, probeY, w.goal());
-				case Goal.Away _, Goal.Ahead _ -> false;
+				case Goal.Away _, Goal.Road _ -> false;
 				case Goal.Block _, Goal.Beside _, Goal.Near _, Goal.Landing _ -> {
 					List<int[]> targets = new ArrayList<>();
 					if (!enumerateTargets(goal, targets) || targets.isEmpty()) yield false;
@@ -1079,8 +788,8 @@ public final class Pathfinder {
 					}
 					yield true;
 				}
-				// Column、NearColumn、Away、Ahead 列舉不完，直接交回正常搜尋
-				case Goal.Column _, Goal.NearColumn _, Goal.Away _, Goal.Ahead _ -> false;
+				// Column、NearColumn、Away、Road 列舉不完，直接交回正常搜尋
+				case Goal.Column _, Goal.NearColumn _, Goal.Away _, Goal.Road _ -> false;
 			};
 		}
 

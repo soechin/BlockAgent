@@ -4,19 +4,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 在存下來的地形上離線照 make_path 的做法開一條路：一段一段照 {@link RoadLegs} 定目標，搜尋只走得到一部分就從那裡接著算，
- * 一次搜尋算完就把它的挖放套回地形、從終點接著算；走過的地板記成不准挖(同 make_path 交給尋路的任務標的)。
+ * 在存下來的地形上離線照 make_path 的做法開一條路：沿起點到目的地的直線排路({@link RoadPlanner}，和遊戲同一個入口 {@link RouteSearch})，
+ * 排到一部分(沒載入、擋住)就把挖放套回地形、從終點接著排，直到開到或停下。
  * <p>
- * 和遊戲的差別：只算路、不走(遊戲裡走完一段才算下一段，途中可能因為地形變了重算)；放下的方塊一律當成實心的填料；
- * 礫石掉落、撿拾、受傷與伺服器回送都沒有。和遊戲一樣，對同一個目標連續 {@link #STALLED_SEARCHES} 次搜尋都沒更靠近就停。
+ * 和遊戲的差別：只算路、不走(遊戲裡走完排好的路才接著排，途中可能因為地形變了重排)；放下的方塊一律當成實心的填料；
+ * 礫石掉落、撿拾、受傷與伺服器回送都沒有。
  */
 final class RoadReplay {
-	/** 搜尋當作身上的填料夠用(同 {@code OwnNav.ROAD_PLANNING_SCAFFOLD})。 */
+	/** 身上的填料(排路本身當作用不完，這個數只是傳給同一個入口)。 */
 	static final int PLENTY = 1_000_000;
-	/** 一條路最多搜尋幾次(設計取捨：一段 32 格、一千格的路三十多段，每段算到兩三次還有餘裕；超過就是卡住了)。 */
-	private static final int MAX_SEARCHES = 200;
-	/** 對同一個目標連續幾次搜尋都沒更靠近就停(同遊戲的 {@code OwnNav.ROAD_STALLED_SEGMENTS})。 */
-	private static final int STALLED_SEARCHES = 3;
+	/** 一條路最多排幾次(設計取捨：沒載入或擋住才會分次；超過就是卡住了)。 */
+	private static final int MAX_PLANS = 50;
 	static final Cell PLACED = Cell.solid(15.0, true, true);
 	/** 頭上往上看幾格有沒有會流下來的岩漿(同 {@code ActionRules.LAVA_FALL_LOOKUP})。 */
 	private static final int LAVA_LOOKUP = 8;
@@ -24,9 +22,11 @@ final class RoadReplay {
 	private RoadReplay() {
 	}
 
-	/** 開出來的路：走過的每一步、挖放的數量、搜尋了幾次、每次展開的節點數。 */
-	record Road(SearchResult.Status status, List<PathStep> steps, int breaks, int places, int paves, List<Integer> nodes, int budget,
-		List<String> dugFloors) {
+	/**
+	 * 開出來的路：走過的每一步、挖放的數量、每次排路看了幾個狀態、排路一共花的毫秒數；停下時的原因({@code stop}，開到是 null)。
+	 */
+	record Road(SearchResult.Status status, List<PathStep> steps, int breaks, int places, int paves, List<Integer> nodes, long millis,
+		String stop, List<String> dugFloors) {
 		/** 水平長度(斜走算 1 格，和遊戲裡數走過幾欄一樣)。 */
 		int columns() {
 			int n = 0;
@@ -146,11 +146,6 @@ final class RoadReplay {
 			return out;
 		}
 
-		/** 用完額度的搜尋次數。 */
-		int exhausted() {
-			return (int) nodes.stream().filter(n -> n >= budget).count();
-		}
-
 		/**
 		 * 開完之後，路上站過的格子裡四邊(路面那一層)還有會出事的邊的({@link ActionRules#dangerousEdge})：照規則應該是空的。
 		 * 落腳那一格不是實心地板的(水裡、梯子)不看。
@@ -222,23 +217,23 @@ final class RoadReplay {
 			int max = nodes.stream().mapToInt(Integer::intValue).max().orElse(0);
 			long avg = Math.round(nodes.stream().mapToInt(Integer::intValue).average().orElse(0));
 			return status + " columns=" + columns() + " dug=" + breaks + " placed=" + places + " floors=" + floors() + " pave_steps=" + paves + " ups=" + ups() + " downs=" + downs() + " right_turns=" + turns(null)[0] + " diagonal_turns=" + turns(null)[2] + " searches=" + nodes.size()
-				+ " dug_floors=" + dugFloors.size() + " exhausted=" + exhausted() + " nodes_avg=" + avg + " nodes_max=" + max + " nodes=" + nodes + " end=" + (last() == null ? "-" : last().toX() + "," + last().toY()
+				+ " dug_floors=" + dugFloors.size() + " ms=" + millis + " nodes_avg=" + avg + " nodes_max=" + max + " nodes=" + nodes + " stop=" + stop + " end=" + (last() == null ? "-" : last().toX() + "," + last().toY()
 				+ "," + last().toZ());
 		}
 	}
 
-	/** 照 make_path 一段一段開。 */
+	/** 照 make_path 開(走過的地板記成不准挖)。 */
 	static Road open(CapturedTerrain g, int[] from, int[] to) {
 		return open(g, from, to, true);
 	}
 
 	/**
-	 * @param keepFloors 走過的地板記成不准挖；false 是不記的對照(一次搜尋只認得自己這段路上的地板)
+	 * @param keepFloors 走過的地板記成不准挖；false 是不記的對照
 	 */
 	static Road open(CapturedTerrain g, int[] from, int[] to, boolean keepFloors) {
-		Goal destination = new Goal.Block(to[0], to[1], to[2]);
+		Goal.Road road = new Goal.Road(from[0], from[1], from[2], to[0], to[1], to[2]);
+		PathRules rules = g.rules.padsStart(true);
 		SearchConfig config = SearchConfig.defaults();
-		config = config.withBudget(SearchConfig.ROAD_TOTAL_BUDGET, config.perTickNodeQuota()).withPartial(true, config.allowBoundaryPartial());
 		int x = from[0], y = from[1], z = from[2];
 		List<PathStep> all = new ArrayList<>();
 		List<Integer> nodes = new ArrayList<>();
@@ -249,13 +244,11 @@ final class RoadReplay {
 		walked.add(Goal.key(x, y - 1, z));
 		if (keepFloors) g.kept.add(Goal.key(x, y - 1, z));
 		SearchResult.Status status = SearchResult.Status.PARTIAL;
-		Goal lastGoal = null;
-		double best = Double.MAX_VALUE;
-		int stalled = 0;
-		while (nodes.size() < MAX_SEARCHES) {
-			Goal goal = RoadLegs.next(from[0], from[2], to[0], to[1], to[2], destination, x, y, z);
-			SearchConfig legConfig = all.isEmpty() ? config : config.withArrival(SearchConfig.Arrival.of(all.getLast()));
-			SearchResult leg = RouteSearch.find(g, x, y, z, goal, g.rules, PLENTY, legConfig);
+		String stop = null;
+		long t0 = System.nanoTime();
+		while (nodes.size() < MAX_PLANS) {
+			SearchResult leg = RouteSearch.find(g, x, y, z, road, rules, PLENTY, config);
+			rules = rules.padsStart(false);
 			nodes.add(leg.stats().expandedNodes());
 			for (PathStep step : leg.steps()) {
 				all.add(step);
@@ -277,25 +270,17 @@ final class RoadReplay {
 				y = end.toY();
 				z = end.toZ();
 			}
-			if (destination.reached(x, y, z)) {
+			if (road.reached(x, y, z)) {
 				status = SearchResult.Status.REACHED;
 				break;
 			}
-			double dist = goal.distance(x, y, z);
-			if (goal.equals(lastGoal) && dist >= best) {
-				stalled++;
-			} else {
-				stalled = 0;
-				best = dist;
-			}
-			best = Math.min(best, dist);
-			lastGoal = goal;
-			boolean goesOn = stalled < STALLED_SEARCHES && (leg.status() == SearchResult.Status.REACHED || leg.status() == SearchResult.Status.PARTIAL);
-			if (!goesOn || leg.steps().isEmpty()) {
+			if (leg.status() != SearchResult.Status.PARTIAL || leg.steps().isEmpty()) {
 				status = leg.status() == SearchResult.Status.REACHED ? SearchResult.Status.PARTIAL : leg.status();
+				stop = leg.phase1StopReason();
 				break;
 			}
 		}
-		return new Road(status, all, breaks, places, paves, nodes, config.totalNodeBudget(), dugFloors);
+		long millis = (System.nanoTime() - t0) / 1_000_000;
+		return new Road(status, all, breaks, places, paves, nodes, millis, stop, dugFloors);
 	}
 }

@@ -106,23 +106,4 @@ class NetherRoadReplayTest {
 			}
 		}
 	}
-
-	/**
-	 * 遊戲裡開出來的去程(遊戲情境 {@code make_path_nether} 某一次的 {@code nav_step} 挖放，存在 {@code game-outbound-changes.txt})
-	 * 套到存的地形上，再從終點開回起點。這條去程在 1068→1100 先爬到 y=41、終點前才降到 32，和這裡自己開的去程不同。
-	 * <p>
-	 * 現況：回程不走去程的路，在低處另開一條，挖放幾十格(遊戲裡同一件事挖 72 放 55)。這是 docs/KNOWN_ISSUES.md R180，
-	 * 這裡記下現況：回程開得到、挖放超過 {@link #BACK_WORK}。R180 修好時改成驗回程挖放不超過 {@link #BACK_WORK}，這個案例就是它的驗收。
-	 */
-	@Test
-	void afterTheGamesOutboundRoadTheWayBackBuildsAnotherOne() throws IOException {
-		CapturedTerrain g = new CapturedTerrain(DIR);
-		applyChanges(g, "game-outbound-changes.txt");
-
-		RoadReplay.Road back = RoadReplay.open(g, TO, FROM);
-		System.out.println("NETHER-ROAD back after the game's outbound road " + back);
-
-		assertEquals(SearchResult.Status.REACHED, back.status(), back.toString());
-		assertTrue(back.breaks() + back.places() > BACK_WORK, "R180 現況：回程另開一條；修好了就把這條改成不超過 BACK_WORK：" + back);
-	}
 }

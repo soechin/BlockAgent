@@ -58,7 +58,9 @@ public record NavOutcome(
 			case BUDGET_EXHAUSTED -> "search budget exhausted (" + res.stats().expandedNodes() + "/" + res.stats().budget() + ")";
 			case UNLOADED_CHUNK -> "path blocked by unloaded chunk";
 			// 目標端預檢(Pathfinder.GoalPrecheck)證明目的地本身進不去：岩漿、不能挖的方塊、四面封死
-			case NO_PATH -> "goal_precheck".equals(res.phase1StopReason())
+			// 開路排不下去(RoadPlanner)：停在哪、被什麼擋住
+			case NO_PATH -> res.phase1StopReason() != null && RoadPlanner.isStop(res.phase1StopReason()) ? res.phase1StopReason()
+				: "goal_precheck".equals(res.phase1StopReason())
 				? "the destination itself cannot be stood in (lava, an unbreakable or protected block, or sealed in)"
 				: res.undiagnosed()
 				? "no reachable path (could not tell whether a missing move or more scaffold would help: that check ran out of budget)"
@@ -88,7 +90,6 @@ public record NavOutcome(
 		if (st.rejectedDanger() > 0) kv.put("danger", st.rejectedDanger());
 		if (st.rejectedBreath() > 0) kv.put("dragon_breath", st.rejectedBreath());
 		if (st.rejectedFallLimit() > 0) kv.put("fall_limit", st.rejectedFallLimit());
-		if (st.rejectedOneWay() > 0) kv.put("one_way", st.rejectedOneWay());
 		if (st.rejectedUnloaded() > 0) kv.put("unloaded", st.rejectedUnloaded());
 		String counts = kv.toString();
 		if (counts.isEmpty()) return "";

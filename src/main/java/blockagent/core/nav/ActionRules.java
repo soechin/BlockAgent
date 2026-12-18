@@ -37,8 +37,6 @@ public final class ActionRules {
 		public int unloaded;
 		public int fallLimit;
 		public int missingMaterial;
-		/** 開路時做完走不回去的單向走法(見 {@code PathRules.builds})。 */
-		public int oneWay;
 	}
 
 	private ActionRules() {
@@ -1114,10 +1112,10 @@ public final class ActionRules {
 	 * <ul>
 	 *   <li>平的：兩個轉角與終點，腳與頭那兩層。</li>
 	 *   <li>往下一階：兩個轉角與終點，從下一階的腳到上面第 4 格(階梯頭上多留一格，見 {@link #stairHeadroom})。</li>
-	 *   <li>往上一階：起點跳起來的頭上與再上一格，兩個轉角從起點的腳到跳起來的頭，終點的腳與頭。</li>
+	 *   <li>往上一階：起點跳起來的頭上與再上一格，兩個轉角從起點的腳到上面第 4 格(和往下一階一樣)，終點的腳與頭。</li>
 	 * </ul>
 	 * 每一欄先挖上面再挖下面；終點腳下要是站得住的地板，轉角下方會出事的由 {@link #withRoadSides} 補上。
-	 * 沒有要挖的不走這一步(交給斜走或斜著鋪)。價錢是斜走一格(上下一階另加跳或下的時間)加上挖的時間：石頭硬只是這段比較貴。
+	 * 平的沒有要挖的不走這一步(交給斜走或斜著鋪)；上下一階都挖開了照樣走這一步(之前開好的斜台階)。價錢是斜走一格(上下一階另加跳或下的時間)加上挖的時間：石頭硬只是這段比較貴。
 	 */
 	private static void tryDigDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz, double flatTick,
 									   Rejections rej, List<PathStep> out) {
@@ -1136,7 +1134,8 @@ public final class ActionRules {
 		// 每一欄要清空的高度範圍 {x, z, 最低, 最高}
 		List<int[]> columns = new ArrayList<>(4);
 		if (dy > 0) columns.add(new int[] {x, z, y + 2, y + 3});
-		int cornerLow = Math.min(y, ny), cornerHigh = dy < 0 ? y + 2 : y + 1 + Math.max(dy, 0);
+		// 上下一階的轉角兩個方向挖一樣高(從低的那一階的腳到上面第 4 格)：回程沿開好的斜台階走，不必再挖
+		int cornerLow = Math.min(y, ny), cornerHigh = dy == 0 ? y + 1 : cornerLow + 3;
 		columns.add(new int[] {x + dx, z, cornerLow, cornerHigh});
 		columns.add(new int[] {x, z + dz, cornerLow, cornerHigh});
 		columns.add(new int[] {nx, nz, ny, dy < 0 ? y + 2 : ny + 1});
@@ -1158,7 +1157,8 @@ public final class ActionRules {
 				breakTicks += body.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(c[0], by, c[1]));
 			}
 		}
-		if (breaks.isEmpty()) return;
+		// 平的斜走已經挖開就是一般的斜走；斜著上下一階沒有一般的走法，已經挖開(之前開過的路)照樣走這一步，回程才走得上開好的斜台階
+		if (breaks.isEmpty() && dy == 0) return;
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		MoveKind kind = dy > 0 ? MoveKind.DIG_ASCEND : dy < 0 ? MoveKind.DIG_DESCEND : MoveKind.DIG_HORIZONTAL;
 		double climb = dy > 0 ? NavCosts.JUMP_UP_EXTRA_TICKS : dy < 0 ? NavCosts.STEP_DOWN_EXTRA_TICKS : 0.0;

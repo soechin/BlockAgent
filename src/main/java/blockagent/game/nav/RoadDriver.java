@@ -35,6 +35,11 @@ final class RoadDriver implements StepDriver {
 	private PlaceBlock placing;
 	/** 已經走到這一步的終點。 */
 	private boolean moved;
+	/**
+	 * 這一步要挖的都挖完了：之後只放與走。挖掉的落腳面(岩漿塊)馬上放回實心方塊，再照清單挖一次就把剛放的挖掉
+	 * (審查實測：20 格路 17 格岩漿塊，每一格都挖了又放、等到逾時重算)。
+	 */
+	private boolean dug;
 	/** {@link #moveStep} 上一次算的步驟與結果(每個 tick 都要用，同一步不重算)。 */
 	private PathStep moveFor;
 	private PathStep move;
@@ -88,6 +93,7 @@ final class RoadDriver implements StepDriver {
 		if (placing != null) placing.reset();
 		placing = null;
 		moved = false;
+		dug = false;
 	}
 
 	@Override
@@ -97,13 +103,14 @@ final class RoadDriver implements StepDriver {
 		if (mc.player == null || mc.level == null) return StepOutcome.RUNNING;
 		if (placing != null) return pollPlace(ctx);
 		if (!moved) {
-			if (base == null) {
+			if (base == null && !dug) {
 				for (PathStep.BlockChange ch : step.changes()) {
 					if (ch.kind() != PathStep.BlockChange.ChangeKind.BREAK) continue;
 					// 落腳面(岩漿塊)挖掉之後這一步馬上放回實心方塊
 					StepOutcome digging = breaker.tick(ctx, new BlockPos(ch.x(), ch.y(), ch.z()), ch.y() == step.toY() - 1);
 					if (digging != null) return digging;
 				}
+				dug = true;
 			}
 			PathStep.BlockChange next = nextPlace(ctx, step);
 			if (next != null) return startPlace(ctx, next);

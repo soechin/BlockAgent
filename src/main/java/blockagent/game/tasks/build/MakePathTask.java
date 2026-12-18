@@ -6,7 +6,6 @@ import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
-import blockagent.core.nav.RoadLegs;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
 import blockagent.core.result.Outcome;
@@ -29,11 +28,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 開一條通往目的地的路({@code make_path})：路線交給導航搜尋決定({@link PathRules#builds})，走、挖、放只照花的時間計價，
- * 同樣快時貼著這次開路的起點到目的地的直線走。目的地太遠整條算不到，一段一段開：每一段沿那條直線往前推進一段距離
- * ({@link RoadLegs})，到了接著算下一段，離目的地不到一段才以目的地為目標。
- * 每一步做完都走得回去：不往下摔超過一格、沒有單向的走法，回程的 {@code goto} 照原路就走得過。
- * 放下的方塊是路面(正式放置)；腳下是岩漿時鋪成三格寬，站上去會受傷的地板(岩漿塊)換掉。
+ * 開一條通往目的地的路({@code make_path})：沿這次開路的起點到目的地的直線開，不繞路({@link Goal.Road}，導航照
+ * {@link blockagent.core.nav.RoadPlanner} 排：每一步往前一欄，每一欄平走、上一階或下一階，擋住的挖掉、沒地的補上)。
+ * 直線上過不去(挖不動、不准動的方塊、處理不了的危險、高低差排不下台階)就停在開到的地方，回報停在哪、被什麼擋住。
+ * 地形還沒載入的部分走到再接著排。放下的方塊是路面(正式放置)；腳下是岩漿時鋪成三格寬，站上去會受傷的地板(岩漿塊)換掉。
  *
  * <p>材料：路線照有料的情況選，導航採用前核對身上的填料，不夠就停在那一串放置之前，以缺料停下並報這一段還缺幾個；
  * 補了再呼叫一次，開好的部分照走。
@@ -56,10 +54,11 @@ public final class MakePathTask extends Task {
 	private final int tx;
 	private final int tz;
 	private final Integer ty;
-	private final Goal goal;
+	/** 這次開路：起點是開工時站的位置({@link #start} 定)。 */
+	private Goal.Road road;
 	/** 導航沿路放了、挖了什麼(回報用)；反射接手期間的不算。 */
 	private final PathChanges changes = PathChanges.road(events, kit.tracker, () -> !suspended);
-	/** 走到過的導航落腳格(含出發點，依先後；3 格寬的路上腳下跨到兩側那幾格不算)；第一格是這次開路的起點，各段沿它到目的地的直線往前推進。 */
+	/** 走到過的導航落腳格(含出發點，依先後；3 格寬的路上腳下跨到兩側那幾格不算)；第一格是這次開路的起點。 */
 	private final List<BlockPos> route = new ArrayList<>();
 	/** 導航排過的每一步的落腳格(路的中線；3 格寬的路兩側那兩格不算)。 */
 	private final Set<BlockPos> planned = new HashSet<>();
@@ -87,7 +86,6 @@ public final class MakePathTask extends Task {
 		this.tx = tx;
 		this.ty = ty;
 		this.tz = tz;
-		this.goal = ty == null ? new Goal.Column(tx, tz) : new Goal.Block(tx, ty, tz);
 		this.timeoutTicks = Math.max(20L * 120, distance * TICKS_PER_BLOCK);
 	}
 
@@ -121,6 +119,7 @@ public final class MakePathTask extends Task {
 	protected void start(Minecraft mc) {
 		BlockPos feet = kit.nav.feet().immutable();
 		route.add(feet);
+		road = new Goal.Road(feet.getX(), feet.getY(), feet.getZ(), tx, ty, tz);
 		keepFloor(mc, feet);
 		events.whenSelfPlaced((pos, _) -> {
 			if (!suspended && ownPlaced.add(pos.immutable())) updateSite();
@@ -156,7 +155,6 @@ public final class MakePathTask extends Task {
 		return stopNote != null ? stopNote : Kv.of().put("arrived", true).toString();
 	}
 
-	/** 下一段路；到了或停下時回 null。 */
 	/** 站在導航排過的新的一個落腳格上就記進路線(見 {@link #nextLeg} 裡的說明)。 */
 	private void recordStand(Minecraft mc) {
 		BlockPos now = kit.nav.feet();
@@ -167,17 +165,11 @@ public final class MakePathTask extends Task {
 		markProgress();
 	}
 
+	/** 沿直線開到目的地(導航走不下去時回來，照原因結案)；到了或停下時回 null。 */
 	private Step nextLeg() {
-		if (stopNote != null || kit.nav.reached(goal)) return null;
-		BlockPos feet = kit.nav.feet();
-		BlockPos start = route.getFirst();
-		Goal legGoal = RoadLegs.next(start.getX(), start.getZ(), tx, ty, tz, goal, feet.getX(), feet.getY(), feet.getZ());
-		BlockPos toward = new BlockPos(tx, ty != null ? ty : feet.getY(), tz);
-		if (legGoal instanceof Goal.Ahead a) {
-			double share = a.reach() / a.length();
-			toward = new BlockPos((int) Math.floor(a.fromX() + (tx - a.fromX()) * share), feet.getY(), (int) Math.floor(a.fromZ() + (tz - a.fromZ()) * share));
-		}
-		WalkTo walk = WalkTo.toward(this, legGoal, toward, _ -> kit.nav.reached(legGoal), _ -> {
+		if (stopNote != null || kit.nav.reached(road)) return null;
+		BlockPos toward = new BlockPos(tx, ty != null ? ty : kit.nav.feet().getY(), tz);
+		WalkTo walk = WalkTo.toward(this, road, toward, _ -> kit.nav.reached(road), _ -> {
 			stranded = true;
 			return Outcome.OK;
 		});
@@ -192,7 +184,7 @@ public final class MakePathTask extends Task {
 			return Outcome.PENDING;
 		};
 		Step watched = Steps.using(() -> kit.nav.handsFree(HANDS_FREE_STEPS) ? Channel.WALKING : Channel.ALL, Steps.during(walk, track));
-		// 走到這一段終點的那個 tick 導航就收工，沿路記錄沒機會記到最後那一格，走完再記一次
+		// 走到目的地的那個 tick 導航就收工，沿路記錄沒機會記到最後那一格，走完再記一次
 		return Steps.seq(Steps.run(_ -> stranded = false), watched, Steps.run(this::recordStand), Steps.defer(this::afterLeg));
 	}
 
@@ -232,8 +224,9 @@ public final class MakePathTask extends Task {
 				yield null;
 			}
 			default -> Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
-					"no way forward (protected or others' blocks, liquid, unbreakable): " + (why == null ? "no path" : why.detail()) + "; " + where)
-				.hint("pick a different destination, or clear the obstacle"));
+					"no way forward along the straight line (protected or others' blocks, liquid, unbreakable, or too steep for steps): "
+						+ (why == null ? "no path" : why.detail()) + "; " + where)
+				.hint("make_path goes straight and does not detour: pick a destination whose straight line avoids the obstacle, or clear it"));
 		};
 	}
 }

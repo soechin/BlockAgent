@@ -3,6 +3,7 @@ package blockagent.game.tasks.build;
 import blockagent.core.Event;
 import blockagent.core.nav.NavCosts;
 import blockagent.fake.FakeClient;
+import blockagent.game.ActionLog;
 import blockagent.game.nav.NavTrace;
 import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
@@ -18,6 +19,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -48,10 +52,18 @@ class MakePathTaskFlowTest {
 		final TaskHarness h;
 		final FakeClient c;
 		private OwnNav nav;
+		/** 導航的紀錄(寫到暫存資料夾，數重算用)。 */
+		private ActionLog log;
 		MakePathTask task;
 
 		Site(int x2) {
 			h = new TaskHarness((claims, body, hands, guard, tracker, log) -> {
+				this.log = log;
+				try {
+					log.open(Files.createTempDirectory("make-path-flow"));
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
 				nav = new OwnNav(this::policy, () -> false, this::tickNow, claims, body, hands, guard, tracker, log,
 					_ -> false, _ -> { }, new NavTrace(null));
 				return nav;
@@ -122,6 +134,15 @@ class MakePathTaskFlowTest {
 			h.ledger.expectPlacement(dim, pos.asLong(), id, 0, true);
 			h.ledger.onBlockUpdate(dim, pos.asLong(), id, false, 0, true);
 			assertTrue(h.kit.guard.isPathScaffold(pos.getX(), pos.getY(), pos.getZ(), c.clientBlock(pos)), "佈置：帳本要記成尋路墊腳");
+		}
+
+		/** 導航重算的紀錄({@code nav_replan}，含原因)。 */
+		List<String> replans() {
+			try {
+				return Files.readAllLines(log.file()).stream().filter(l -> l.contains("\"nav_replan\"")).toList();
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
 		}
 
 		/** 路線走過 {@code x} 那一欄時的格子(第一次)。 */
@@ -225,11 +246,11 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
-	 * 目的地被一個上下左右都封死的基岩盒子包著，場地底下是 24 層挖得動的石頭(每次搜尋都把額度用完)，身上沒有填料：
-	 * 開路一段段停在離目的地最近的地方，連續幾段都沒更近就停下回報走不通，不在盒子外面一直繞、一直挖。
+	 * 目的地被一個上下左右都封死的基岩盒子包著，場地底下是 24 層挖得動的石頭，身上沒有填料：開路沿直線開到盒子的牆邊，
+	 * 停在那裡回報走不通、被什麼擋住，不繞、不在盒子外面一直挖。
 	 */
 	@Test
-	void aSealedDestinationStopsAfterSegmentsStopGettingCloser() {
+	void aSealedDestinationStopsAtTheWall() {
 		Site s = new Site(60);
 		s.c.give(1, ItemStack.EMPTY);
 		s.c.give(2, ItemStack.EMPTY);
@@ -241,8 +262,9 @@ class MakePathTaskFlowTest {
 		Event done = s.run(41, 64, 0, 20 * 60 * 20);
 
 		assertEquals("task_failed", done.type(), done.text());
-		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("partial_segment_stalled"), done.text());
-		assertTrue(s.task.route().getLast().getX() >= 30, "先開到盒子旁邊：" + s.task.route().getLast() + " " + done.text());
+		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("blocked at 36,64,0"), done.text());
+		assertEquals(35, s.task.route().getLast().getX(), "開到盒子的牆邊：" + s.task.route().getLast() + " " + done.text());
+		assertTrue(done.text().contains("dug=0 placed=0"), "沒有在盒子外面挖放：" + done.text());
 		s.assertWalkable();
 	}
 
@@ -313,6 +335,7 @@ class MakePathTaskFlowTest {
 			assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
 			assertFalse(s.at(b).is(Blocks.FIRE), "沒有走進火裡：" + b);
 		}
+		assertEquals(List.of(), s.replans(), "換掉岩漿塊不用重算(挖了又放之後不再挖一次)");
 		s.assertWalkable();
 	}
 
@@ -334,6 +357,8 @@ class MakePathTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
 		for (BlockPos b : s.task.route()) assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
+		assertEquals(List.of(), s.replans(), "換掉岩漿塊不用重算(挖了又放之後不再挖一次)");
+		assertTrue(s.h.tick < 20 * 60, "20 格路一分鐘內開完：" + s.h.tick + " tick");
 		s.assertWalkable();
 	}
 
@@ -390,15 +415,15 @@ class MakePathTaskFlowTest {
 		s.assertRoadBlocksAreFormal(4, 36);
 	}
 
-	/** 目的地就在腳下這一欄、低 4 格(給了高度)：往下開到那一格才算到，進度的剩餘格數算上下差。 */
+	/** 目的地就在腳下這一欄、低 4 格(給了高度)：高低差比水平距離大，排不下台階，不動工，回報太陡。 */
 	@Test
-	void aDestinationStraightBelowIsDugDownTo() {
+	void aDestinationStraightBelowIsTooSteep() {
 		Site s = new Site(4);
 
 		Event done = s.run(0, 60, 0, 20 * 60 * 2);
 
-		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().contains("arrived=true") && done.text().contains("pos=0,60,0") && done.text().contains("blocks_left=0"), done.text());
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("PATH_BLOCKED") && done.text().contains("too_steep") && done.text().contains("blocks_left=4"), done.text());
 	}
 
 	/**
@@ -514,7 +539,7 @@ class MakePathTaskFlowTest {
 	/**
 	 * 從岩壁裡的小洞往下開一階，下一階的落腳格是岩石、底下是空的：一步要挖兩格再補路面的鋪路(往下一階)。
 	 * 挖完上面那一格之後，下面那一格要接著挖完，不能每個 tick 從頭挖起(遊戲測試：地獄開路在終點附近每一步都挖到逾時才重算)。
-	 * 頭頂除了下一階那一欄都是基岩，只能從這裡往下鋪；岩層底下是深谷，走到對岸。
+	 * 頭頂除了下一階那一欄都是基岩(那一欄留 4 格高，開路挖的台階要這麼高)，只能從這裡往下鋪；岩層底下是深谷，走到對岸。
 	 */
 	@Test
 	void aPavingStepThatDigsTwoBlocksFinishesBoth() {
@@ -525,7 +550,7 @@ class MakePathTaskFlowTest {
 		s.box(1, 58, -14, 11, 64, 14, Blocks.AIR);
 		s.box(1, 65, -14, 11, 66, 14, Blocks.NETHERRACK);
 		s.box(1, 67, -14, 11, 80, 14, Blocks.BEDROCK);
-		s.box(1, 67, -14, 1, 67, 14, Blocks.AIR);
+		s.box(1, 67, -14, 1, 68, 14, Blocks.AIR);
 		s.box(12, 58, -14, 20, 64, 14, Blocks.STONE);
 		s.c.standAt(-0.5, 66, 0.5);
 

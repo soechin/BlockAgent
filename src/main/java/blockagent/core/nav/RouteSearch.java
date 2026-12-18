@@ -84,12 +84,24 @@ public final class RouteSearch {
 		this.goal = goal;
 		this.rules = rules;
 		this.config = config;
+		if (goal instanceof Goal.Road road) {
+			// 開路不搜尋：沿直線一欄一欄排(RoadPlanner)，照節點配額分次推進
+			this.staged = false;
+			this.forward = null;
+			this.road = RoadPlanner.start(grid, startX, startY, startZ, road, rules, config);
+			this.advance = this::advanceRoad;
+			if (this.road.isDone()) finish(this.road.result(), Source.FORWARD);
+			return;
+		}
 		this.staged = !config.allowBudgetPartial();
 		this.forward = Pathfinder.start(grid, startX, startY, startZ, goal, rules, availableScaffold, config);
 		if (forward.isDone()) settleForward();
 	}
 
-	/** 建立可分次推進的搜尋。 */
+	/** 開路的排路({@link Goal.Road} 時取代正向搜尋；展開的狀態數記在 {@link Tally#forward})。 */
+	private RoadPlanner.Session road;
+
+	/** 建立可分次推進的搜尋；目標是 {@link Goal.Road} 時沿直線排路({@link RoadPlanner})。 */
 	public static RouteSearch start(NavGrid grid, int startX, int startY, int startZ,
 									Goal goal, PathRules rules, int availableScaffold, SearchConfig config) {
 		return new RouteSearch(grid, startX, startY, startZ, goal, rules, availableScaffold, config);
@@ -116,7 +128,7 @@ public final class RouteSearch {
 
 	/** 各種搜尋各做了多少。 */
 	public Tally tally() {
-		return new Tally(source, forward.expandedNodes(), gentler == null ? 0 : gentler.expandedNodes(),
+		return new Tally(source, forward == null ? road.expanded() : forward.expandedNodes(), gentler == null ? 0 : gentler.expandedNodes(),
 			returnNodesSpent + (returnTrip == null ? 0 : returnTrip.expandedNodes()));
 	}
 
@@ -127,6 +139,14 @@ public final class RouteSearch {
 			left -= advance.applyAsInt(left);
 		}
 		return finished;
+	}
+
+	// ---- 開路 ----
+
+	private int advanceRoad(int left) {
+		road.step(left);
+		if (road.isDone()) finish(road.result(), Source.FORWARD);
+		return left;
 	}
 
 	// ---- 正向 ----
@@ -314,7 +334,7 @@ public final class RouteSearch {
 		SearchResult.SearchStats stats = new SearchResult.SearchStats(b.goalVersion(), b.startX(), b.startY(), b.startZ(),
 			b.expandedNodes(), b.phase1Expanded(), b.phase2Expanded(), b.budget(), b.maxFrontierPerCell(), b.frontierTruncated(),
 			b.rejectedProtected(), b.rejectedNoScaffold(), b.rejectedDanger(), b.rejectedBreath(), b.rejectedUnloaded(), b.rejectedFallLimit(),
-			b.rejectedMissingMaterial(), b.rejectedOneWay(), steps.size(), breaks, places);
+			b.rejectedMissingMaterial(), steps.size(), breaks, places);
 		return new SearchResult(status, base.phase(), base.phase1StopReason(), steps, cost, Set.of(), false, stats);
 	}
 }
