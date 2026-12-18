@@ -37,6 +37,52 @@ public final class ActionRules {
 		public int unloaded;
 		public int fallLimit;
 		public int missingMaterial;
+		/**
+		 * 排不下去時才開的明細：每個候選走法被哪一條規則、在哪一格擋下。平常是 null，不收集；開路排路在擋住的那一欄
+		 * 重跑一次展開時才給它一個清單({@code RoadPlanner})。
+		 */
+		public List<Why> why;
+		private MoveKind move;
+		private int toX;
+		private int toY;
+		private int toZ;
+		private boolean muted = true;
+
+		/** 接下來的擋下記在這個走法(終點 to)名下；{@code kind} 是 null 時記成和走法無關的前提(站不穩這類)。 */
+		void trying(MoveKind kind, int x, int y, int z) {
+			if (why == null) return;
+			move = kind;
+			toX = x;
+			toY = y;
+			toZ = z;
+			muted = false;
+		}
+
+		/** 接下來的擋下不記(和開路無關的走法：游泳、攀爬、墜落、墊高、搭橋)。 */
+		void mute() {
+			muted = true;
+		}
+
+		/** 記一筆：目前的走法被 {@code rule} 在 (x, y, z) 擋下。回 false，給判斷式直接回傳。 */
+		boolean no(String rule, int x, int y, int z) {
+			if (why != null && !muted) why.add(new Why(move, toX, toY, toZ, rule, x, y, z));
+			return false;
+		}
+	}
+
+	/** 明細裡 {@link Rejections#no} 的規則字頭：這個走法在這裡本來就不適用(例如沒有要挖的，交給一般的走)，不是被擋下。 */
+	public static final String NOT_APPLICABLE = "n/a: ";
+
+	/** 一個候選走法(終點 to)被哪一條規則、在哪一格擋下；{@code move} 是 null 時是和走法無關的前提。 */
+	public record Why(MoveKind move, int toX, int toY, int toZ, String rule, int x, int y, int z) {
+		public boolean notApplicable() {
+			return rule.startsWith(NOT_APPLICABLE);
+		}
+
+		@Override
+		public String toString() {
+			return (move == null ? "start" : move.name()) + " to " + toX + "," + toY + "," + toZ + ": " + rule + " at " + x + "," + y + "," + z;
+		}
 	}
 
 	private ActionRules() {
@@ -73,6 +119,7 @@ public final class ActionRules {
 				if (padGoal != null && reaches(padGoal, grid.cell(st.toX(), st.toY(), st.toZ()), st.toX(), st.toY(), st.toZ())) {
 					pads.add(new int[] {st.toX(), st.toY(), st.toZ()});
 				}
+				rej.trying(st.kind(), st.toX(), st.toY(), st.toZ());
 				PathStep wide = withRoadSides(grid, rules, st, pads, scaffoldUsed, availableScaffold, rej);
 				if (wide == null) out.remove(i);
 				else out.set(i, wide);
@@ -97,6 +144,10 @@ public final class ActionRules {
 		double startSurfaceY = standSurfaceY(grid, x, y, z);
 		boolean originallyStanding = !Double.isNaN(startSurfaceY);
 		boolean standingSolid = originallyStanding || arrivedOnSolid;
+		if (!standingSolid) {
+			rej.trying(null, x, y, z);
+			rej.no("not standing on solid ground", x, y - 1, z);
+		}
 		boolean inWater = feet.isWater() || (originallyStanding && head.isKnown() && head.isWater());
 
 		// 1. 攀爬(梯子/藤蔓)
@@ -357,13 +408,13 @@ public final class ActionRules {
 		Cell c = grid.cell(x, y, z);
 		if (!c.isKnown()) {
 			rej.unloaded++;
-			return false;
+			return rej.no("not loaded", x, y, z);
 		}
 		if (c.isHarmful() || c.isLava() || portalBlocked(c, rules)) {
 			rej.danger++;
-			return false;
+			return rej.no("harmful, lava or portal in the body cell", x, y, z);
 		}
-		return c.passable();
+		return c.passable() || rej.no("body cell is solid", x, y, z);
 	}
 
 	private static boolean canStandDestination(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej) {
@@ -372,20 +423,32 @@ public final class ActionRules {
 		Cell below = grid.cell(x, y - 1, z);
 		if (!feet.isKnown() || !head.isKnown() || !below.isKnown()) {
 			rej.unloaded++;
-			return false;
+			return rej.no("not loaded", x, y, z);
 		}
 		if (portalBlocked(feet, rules) || portalBlocked(head, rules)
 			|| feet.isHarmful() || head.isHarmful() || below.isHarmful()) {
 			rej.danger++;
-			return false;
+			return rej.no("harmful or portal at the feet, head or floor", x, y, z);
 		}
-		return !Double.isNaN(standSurfaceY(grid, x, y, z));
+		return !Double.isNaN(standSurfaceY(grid, x, y, z)) || rej.why != null && cannotStand(grid, x, y, z, rej);
+	}
+
+	/** 明細：(x, y, z) 為什麼站不住(照 {@link #standSurfaceY} 的檢查順序)。回 false。 */
+	private static boolean cannotStand(NavGrid grid, int x, int y, int z, Rejections rej) {
+		Cell feet = grid.cell(x, y, z);
+		Cell head = grid.cell(x, y + 1, z);
+		Cell below = grid.cell(x, y - 1, z);
+		if (feet.isWater() || head.isWater()) return rej.no("water at the feet or head", x, y, z);
+		if (feet.isLava() || head.isLava() || below.isLava()) return rej.no("lava at the feet, head or floor", x, y, z);
+		if (!feet.lowFloor() && !feet.passable() && !feet.isDoorLike()) return rej.no("feet cell is solid", x, y, z);
+		if (!feet.lowFloor() && !below.floorBelowFeet()) return rej.no("no floor to stand on", x, y - 1, z);
+		return rej.no("no headroom", x, y + 1, z);
 	}
 
 	private static boolean breathClear(NavGrid grid, int ax, int ay, int az, int bx, int by, int bz, Rejections rej) {
 		if (grid.breathBlocked(ax, ay, az, bx, by, bz)) {
 			rej.breath++;
-			return false;
+			return rej.no("dragon breath", bx, by, bz);
 		}
 		return true;
 	}
@@ -407,32 +470,32 @@ public final class ActionRules {
 		Cell c = grid.cell(x, y, z);
 		if (!c.isKnown()) {
 			rej.unloaded++;
-			return false;
+			return rej.no("not loaded", x, y, z);
 		}
 		if (!c.breakable() || !Double.isFinite(c.breakTicks())) {
 			rej.protectedBlock++;
-			return false;
+			return rej.no("unbreakable (bedrock-like, or too slow without the right tool)", x, y, z);
 		}
 		if (!grid.canBreak(x, y, z)) {
 			rej.protectedBlock++;
-			return false;
+			return rej.no("not allowed to break (protected or someone else's block)", x, y, z);
 		}
 		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)。
 		// 開路另外避開水：水流進來會把路淹成走不過去
 		for (int[] d : CARDINALS) {
 			if (!refilledAtOnce && floods(grid.cell(x + d[0], y, z + d[1]), rules)) {
 				rej.danger++;
-				return false;
+				return rej.no("digging it lets the liquid beside flow in", x + d[0], y, z + d[1]);
 			}
 		}
 		Cell above = grid.cell(x, y + 1, z);
 		if (floods(above, rules)) {
 			rej.danger++;
-			return false;
+			return rej.no("digging it lets the liquid above flow in", x, y + 1, z);
 		}
 		if (above.isDoorLike()) {
 			rej.protectedBlock++;
-			return false;
+			return rej.no("a door stands on it", x, y + 1, z);
 		}
 		return true;
 	}
@@ -468,11 +531,18 @@ public final class ActionRules {
 
 	private static void tryWalk(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 								int nx, int ny, int nz, double flatTick, Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.WALK, nx, ny, nz);
 		if (!canStandDestination(grid, rules, nx, ny, nz, rej)) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		double rise = destY - baseY;
-		if (rise > NavCosts.MAX_JUMP_HEIGHT) return;
-		if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT && !hasHeadroom(grid, x, y, z, baseY + rise, true)) return;
+		if (rise > NavCosts.MAX_JUMP_HEIGHT) {
+			rej.no("the floor ahead is too high to step onto", nx, ny - 1, nz);
+			return;
+		}
+		if (rise > NavCosts.MAX_AUTO_STEP_HEIGHT && !hasHeadroom(grid, x, y, z, baseY + rise, true)) {
+			rej.no("no headroom to jump", x, y + 2, z);
+			return;
+		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		double extra = rise > NavCosts.MAX_AUTO_STEP_HEIGHT ? NavCosts.JUMP_UP_EXTRA_TICKS
 			: (rise > 1e-3 ? NavCosts.AUTO_STEP_EXTRA_TICKS : 0.0);
@@ -484,6 +554,7 @@ public final class ActionRules {
 	private static boolean tryDoorStep(NavGrid grid, PathRules rules, Set<MoveKind> drivers,
 									   int x, int y, int z, int nx, int ny, int nz, int dx, int dz,
 									   double flatTick, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell srcFeet = grid.cell(x, y, z);
 		Cell destFeet = grid.cell(nx, ny, nz);
 		Cell destHead = grid.cell(nx, ny + 1, nz);
@@ -603,8 +674,8 @@ public final class ActionRules {
 		if (!canStandDestination(grid, rules, x, y, z, rej)) return false;
 		Cell feet = grid.cell(x, y, z);
 		Cell head = grid.cell(x, y + 1, z);
-		if (feet.isDoorLike() && (moveDir == null || isDoorEntryBlocked(feet, moveDir))) return false;
-		if (head.isDoorLike() && (moveDir == null || isDoorEntryBlocked(head, moveDir))) return false;
+		if (feet.isDoorLike() && (moveDir == null || isDoorEntryBlocked(feet, moveDir))) return rej.no("door in the way", x, y, z);
+		if (head.isDoorLike() && (moveDir == null || isDoorEntryBlocked(head, moveDir))) return rej.no("door in the way", x, y + 1, z);
 		return true;
 	}
 
@@ -620,11 +691,18 @@ public final class ActionRules {
 	private static void tryDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 									int nx, int ny, int nz, int dx, int dz, double flatTick,
 									Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.DIAGONAL, nx, ny, nz);
 		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, null, rej)) return;
-		if (grid.cell(x, y, z).isDoorLike() || grid.cell(x, y + 1, z).isDoorLike()) return;
+		if (grid.cell(x, y, z).isDoorLike() || grid.cell(x, y + 1, z).isDoorLike()) {
+			rej.no("standing in a door", x, y, z);
+			return;
+		}
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		// 斜走限平地或自動跨台階高度內，避免擦角跳躍
-		if (Math.abs(destY - baseY) > NavCosts.MAX_AUTO_STEP_HEIGHT) return;
+		if (Math.abs(destY - baseY) > NavCosts.MAX_AUTO_STEP_HEIGHT) {
+			rej.no("the floor ahead differs by more than a half step", nx, ny - 1, nz);
+			return;
+		}
 
 		// 兩個轉角格都必須完全暢通且符合不擠縫餘裕(排除斜角穿門與擦牆縫)
 		if (!isDiagonalCornerClear(grid, rules, x + dx, y, z, baseY, rej)) return;
@@ -644,15 +722,15 @@ public final class ActionRules {
 		Cell head = grid.cell(cx, cy + 1, cz);
 		if (!feet.isKnown() || !head.isKnown()) {
 			rej.unloaded++;
-			return false;
+			return rej.no("corner not loaded", cx, cy, cz);
 		}
 		if (feet.isHarmful() || head.isHarmful() || feet.isLava() || head.isLava()
 			|| portalBlocked(feet, rules) || portalBlocked(head, rules)) {
 			rej.danger++;
-			return false;
+			return rej.no("harmful, lava or portal in the corner", cx, cy, cz);
 		}
-		if (feet.isDoorLike() || head.isDoorLike()) return false;
-		if (feet.isWater() || head.isWater()) return false;
+		if (feet.isDoorLike() || head.isDoorLike()) return rej.no("door in the corner", cx, cy, cz);
+		if (feet.isWater() || head.isWater()) return rej.no("water in the corner", cx, cy, cz);
 		double hw = NavCosts.PLAYER_HALF_WIDTH + NavCosts.SQUEEZE_MARGIN;
 		double ax0 = cx + 0.5 - hw, ax1 = cx + 0.5 + hw;
 		double az0 = cz + 0.5 - hw, az1 = cz + 0.5 + hw;
@@ -662,10 +740,10 @@ public final class ActionRules {
 		for (int yy = cy; yy <= cy + 1; yy++) {
 			Cell c = yy == cy ? feet : head;
 			for (Box3 box : c.boxes()) {
-				if (box.intersectsShifted(cx, yy, cz, ax0, ay0, az0, ax1, ay1, az1)) return false;
+				if (box.intersectsShifted(cx, yy, cz, ax0, ay0, az0, ax1, ay1, az1)) return rej.no("corner is blocked (solid)", cx, yy, cz);
 				// 任何佔據 > 0.1 高度的低矮障礙(非薄地毯/裝飾)若擋在轉角腳下也排除
 				if (yy == cy && box.maxY() > 0.1 && box.intersectsShifted(cx, yy, cz, ax0, baseY + 0.1, az0, ax1, ay1, az1)) {
-					return false;
+					return rej.no("low obstacle in the corner", cx, yy, cz);
 				}
 			}
 		}
@@ -674,11 +752,11 @@ public final class ActionRules {
 		Cell below = grid.cell(cx, cy - 1, cz);
 		if (below.isKnown() && below.isLava() && !rules.builds()) {
 			rej.danger++;
-			return false;
+			return rej.no("lava under the corner", cx, cy - 1, cz);
 		}
 		if (rules.builds() && hotCornerFloor(grid, cx, cy - 1, cz)) {
 			rej.danger++;
-			return false;
+			return rej.no("magma under the corner", cx, cy - 1, cz);
 		}
 		return true;
 	}
@@ -686,17 +764,28 @@ public final class ActionRules {
 	private static void tryStepUp(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 								  boolean dugStart, int nx, int ny, int nz, double flatTick,
 								  Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.STEP_UP, nx, ny, nz);
 		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
-		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
+		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) {
+			rej.no("door at the start", x, y, z);
+			return;
+		}
 		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, moveDir, rej)) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
 		double rise = destY - baseY;
-		if (rise <= 0.0 || rise > NavCosts.MAX_JUMP_HEIGHT) return;
+		if (rise <= 0.0 || rise > NavCosts.MAX_JUMP_HEIGHT) {
+			rej.no("the floor ahead is not a step up", nx, ny - 1, nz);
+			return;
+		}
 		// 起跳頭頂淨空：起點上方需要容納起跳後高度(若剛挖進起點，起點腳/頭已清空，只需驗 y+2)
 		if (dugStart) {
 			Cell aboveHead = grid.cell(x, y + 2, z);
-			if (!aboveHead.isKnown() || !aboveHead.passable() || aboveHead.isHarmful() || aboveHead.isLava()) return;
+			if (!aboveHead.isKnown() || !aboveHead.passable() || aboveHead.isHarmful() || aboveHead.isLava()) {
+				rej.no("no headroom to jump", x, y + 2, z);
+				return;
+			}
 		} else if (!hasHeadroom(grid, x, y, z, destY, true)) {
+			rej.no("no headroom to jump", x, y + 2, z);
 			return;
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
@@ -710,13 +799,20 @@ public final class ActionRules {
 
 	private static void tryStepDown(NavGrid grid, PathRules rules, int x, int y, int z, double baseY,
 									int nx, int ny, int nz, double flatTick, Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.STEP_DOWN, nx, ny, nz);
 		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
-		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
+		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) {
+			rej.no("door at the start", x, y, z);
+			return;
+		}
 		// 跨出去那一格(nx, y, nz)與頭(nx, y+1, nz)必須暢通
 		if (!canEnterCell(grid, rules, nx, y, nz, rej) || !canEnterCell(grid, rules, nx, y + 1, nz, rej)) return;
 		if (!canEnterNonDoorStep(grid, rules, nx, ny, nz, moveDir, rej)) return;
 		double destY = standSurfaceY(grid, nx, ny, nz);
-		if (baseY - destY > NavCosts.DEFAULT_MAX_FALL) return;
+		if (baseY - destY > NavCosts.DEFAULT_MAX_FALL) {
+			rej.no("drop too far", nx, ny - 1, nz);
+			return;
+		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 
 		double cost = applyCostModifiers(grid, nx, ny, nz, flatTick + NavCosts.STEP_DOWN_EXTRA_TICKS);
@@ -726,6 +822,7 @@ public final class ActionRules {
 
 	private static void tryFall(NavGrid grid, PathRules rules, int x, int y, int z, int nx, int nz,
 								int maxFall, double flatTick, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		if (maxFall < 2) return;
 		DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(nx - x, nz - z);
 		if (!canExitNonDoorStep(grid, x, y, z, moveDir)) return;
@@ -792,6 +889,7 @@ public final class ActionRules {
 	}
 
 	private static void trySwim(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		for (int[] d : CARDINALS) {
 			trySwimTo(grid, rules, x, y, z, x + d[0], y, z + d[1], NavCosts.SWIM_ONE_BLOCK_TICKS, rej, out);
 		}
@@ -803,6 +901,7 @@ public final class ActionRules {
 
 	private static void trySwimTo(NavGrid grid, PathRules rules, int x, int y, int z,
 								  int nx, int ny, int nz, double baseTicks, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
 		if (!nf.isKnown() || !nh.isKnown()) {
@@ -825,6 +924,7 @@ public final class ActionRules {
 
 	private static void tryEnterWater(NavGrid grid, PathRules rules, int x, int y, int z,
 									  int nx, int ny, int nz, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
 		if (!nf.isKnown() || !nh.isKnown()) return;
@@ -841,6 +941,7 @@ public final class ActionRules {
 	}
 
 	private static void tryExitWater(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell head = grid.cell(x, y + 1, z);
 		if (!head.isKnown() || head.hasCollision()) return;
 		for (int[] d : CARDINALS) {
@@ -866,6 +967,7 @@ public final class ActionRules {
 	}
 
 	private static void tryClimbUp(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell upFeet = grid.cell(x, y + 1, z);
 		Cell upHead = grid.cell(x, y + 2, z);
 		if (!upFeet.isKnown() || !upHead.isKnown()) {
@@ -885,6 +987,7 @@ public final class ActionRules {
 	}
 
 	private static void tryClimbDown(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell downFeet = grid.cell(x, y - 1, z);
 		if (!downFeet.isKnown()) {
 			rej.unloaded++;
@@ -906,6 +1009,7 @@ public final class ActionRules {
 	private static void tryEnterClimb(NavGrid grid, PathRules rules, Set<MoveKind> drivers,
 									  int x, int y, int z, int nx, int nz, double flatTick,
 									  Rejections rej, List<PathStep> out) {
+		rej.mute();
 		// 1. 水平踏入沒有地板的梯子/藤蔓(有地板的已由 tryWalk 展開)
 		Cell nf = grid.cell(nx, y, nz);
 		Cell nh = grid.cell(nx, y + 1, nz);
@@ -955,6 +1059,7 @@ public final class ActionRules {
 										int x, int y, int z, double baseY, int nx, int nz,
 										double flatTick, Rejections rej, List<PathStep> out) {
 		// 樣板 1A：平走但目標格只有腳或頭其中一格被單塊擋住(目標地板已是既有實心)
+		rej.trying(MoveKind.SHAVE_AND_STEP, nx, y, nz);
 		Cell floor = grid.cell(nx, y - 1, nz);
 		Cell nf = grid.cell(nx, y, nz);
 		Cell nh = grid.cell(nx, y + 1, nz);
@@ -981,6 +1086,7 @@ public final class ActionRules {
 
 		// 樣板 1B：上台階至 (nx, y+1, nz)，目標地板 (nx, y, nz) 已是既有實心、目標腳 (nx, y+1, nz) 已空，
 		// 僅頭頂 (x, y+2, z) 或目標頭 (nx, y+2, nz) 其中一格被單塊突出擋住
+		rej.trying(MoveKind.SHAVE_AND_STEP, nx, y + 1, nz);
 		Cell stepFloor = grid.cell(nx, y, nz);
 		Cell stepFeet = grid.cell(nx, y + 1, nz);
 		Cell stepHead = grid.cell(nx, y + 2, nz);
@@ -1017,6 +1123,7 @@ public final class ActionRules {
 											 int x, int y, int z, int nx, int nz,
 											 int scaffoldUsed, int availableScaffold, double flatTick,
 											 Rejections rej, List<PathStep> out) {
+		rej.mute();
 		// 終點必須是原本就站得住的 2 格高地(未改過的地板 (nx, y+1, nz))
 		if (!canEnterNonDoorStep(grid, rules, nx, y + 2, nz, null, rej)) return;
 		// 墊高一步時起點頭頂 (x, y+2, z) 必須暢通(起跳上升到 y+1 後頭在 y+2，並從 y+1 跨到 y+2 需 y+3 淨空)
@@ -1038,6 +1145,7 @@ public final class ActionRules {
 										   int x, int y, int z, int dx, int dz,
 										   int scaffoldUsed, int availableScaffold, double flatTick,
 										   Rejections rej, List<PathStep> out) {
+		rej.mute();
 		int gx = x + dx, gz = z + dz;
 		int lx = x + 2 * dx, lz = z + 2 * dz;
 		Cell gapFloor = grid.cell(gx, y - 1, gz);
@@ -1068,21 +1176,33 @@ public final class ActionRules {
 	private static void tryDigHorizontal(NavGrid grid, PathRules rules, int x, int y, int z,
 										 int nx, int ny, int nz, double flatTick,
 										 Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.DIG_HORIZONTAL, nx, ny, nz);
 		Cell floor = grid.cell(nx, ny - 1, nz);
 		if (!floor.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny - 1, nz);
 			return;
 		}
-		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) {
+			rej.no(NOT_APPLICABLE + "no floor to stand on, or the floor hurts (PAVE)", nx, ny - 1, nz);
+			return;
+		}
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
 		if (!nf.isKnown() || !nh.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny, nz);
 			return;
 		}
 		if (nf.isWater() || nh.isWater() || nf.door() == Cell.DoorKind.IRON_DOOR || nh.door() == Cell.DoorKind.IRON_DOOR
-			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
-		if (nf.passable() && nh.passable()) return; // 不需挖，交給 WALK
+			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) {
+			rej.no("water, iron door or portal in the body cells", nx, ny, nz);
+			return;
+		}
+		if (nf.passable() && nh.passable()) {
+			rej.no(NOT_APPLICABLE + "nothing to dig (WALK)", nx, ny, nz);
+			return;
+		}
 
 		List<PathStep.BlockChange> breaks = new ArrayList<>(2);
 		double rawBreakTicks = 0.0;
@@ -1120,15 +1240,21 @@ public final class ActionRules {
 	private static void tryDigDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz, double flatTick,
 									   Rejections rej, List<PathStep> out) {
 		int nx = x + dx, ny = y + dy, nz = z + dz;
+		rej.trying(dy > 0 ? MoveKind.DIG_ASCEND : dy < 0 ? MoveKind.DIG_DESCEND : MoveKind.DIG_HORIZONTAL, nx, ny, nz);
 		Cell floor = grid.cell(nx, ny - 1, nz);
 		if (!floor.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny - 1, nz);
 			return;
 		}
-		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) {
+			rej.no(NOT_APPLICABLE + "no floor to stand on, or the floor hurts (PAVE)", nx, ny - 1, nz);
+			return;
+		}
 		int cornerFloor = Math.min(y, ny) - 1;
 		if (hotCornerFloor(grid, x + dx, cornerFloor, z) || hotCornerFloor(grid, x, cornerFloor, z + dz)) {
 			rej.danger++;
+			rej.no("magma under a corner", x + dx, cornerFloor, z);
 			return;
 		}
 		// 每一欄要清空的高度範圍 {x, z, 最低, 最高}
@@ -1147,9 +1273,13 @@ public final class ActionRules {
 				Cell body = grid.cell(c[0], by, c[1]);
 				if (!body.isKnown()) {
 					rej.unloaded++;
+					rej.no("not loaded", c[0], by, c[1]);
 					return;
 				}
-				if (body.isLava() || body.isWater() || body.isDoorLike() || portalBlocked(body, rules)) return;
+				if (body.isLava() || body.isWater() || body.isDoorLike() || portalBlocked(body, rules)) {
+					rej.no("lava, water, door or portal in a cell to clear", c[0], by, c[1]);
+					return;
+				}
 				if (body.passable()) continue;
 				if (!canBreakSafely(grid, rules, c[0], by, c[1], rej)) return;
 				breaks.add(PathStep.BlockChange.breakBlock(c[0], by, c[1]));
@@ -1158,7 +1288,10 @@ public final class ActionRules {
 			}
 		}
 		// 平的斜走已經挖開就是一般的斜走；斜著上下一階沒有一般的走法，已經挖開(之前開過的路)照樣走這一步，回程才走得上開好的斜台階
-		if (breaks.isEmpty() && dy == 0) return;
+		if (breaks.isEmpty() && dy == 0) {
+			rej.no(NOT_APPLICABLE + "nothing to dig (DIAGONAL)", nx, ny, nz);
+			return;
+		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
 		MoveKind kind = dy > 0 ? MoveKind.DIG_ASCEND : dy < 0 ? MoveKind.DIG_DESCEND : MoveKind.DIG_HORIZONTAL;
 		double climb = dy > 0 ? NavCosts.JUMP_UP_EXTRA_TICKS : dy < 0 ? NavCosts.STEP_DOWN_EXTRA_TICKS : 0.0;
@@ -1169,19 +1302,30 @@ public final class ActionRules {
 	private static void tryDigAscend(NavGrid grid, PathRules rules, int x, int y, int z,
 									 int nx, int ny, int nz, double flatTick,
 									 Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.DIG_ASCEND, nx, ny, nz);
 		Cell floor = grid.cell(nx, ny - 1, nz);
-		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) {
+			rej.no(NOT_APPLICABLE + "no floor to stand on, or the floor hurts", nx, ny - 1, nz);
+			return;
+		}
 		Cell jumpHead = grid.cell(x, y + 2, z);
 		Cell nf = grid.cell(nx, ny, nz);
 		Cell nh = grid.cell(nx, ny + 1, nz);
 		if (!jumpHead.isKnown() || !nf.isKnown() || !nh.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny, nz);
 			return;
 		}
 		if (jumpHead.isWater() || nf.isWater() || nh.isWater()
 			|| jumpHead.door() == Cell.DoorKind.IRON_DOOR || nf.door() == Cell.DoorKind.IRON_DOOR || nh.door() == Cell.DoorKind.IRON_DOOR
-			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
-		if (jumpHead.passable() && nf.passable() && nh.passable()) return; // 交給 STEP_UP
+			|| portalBlocked(nf, rules) || portalBlocked(nh, rules)) {
+			rej.no("water, iron door or portal in a cell to clear", nx, ny, nz);
+			return;
+		}
+		if (jumpHead.passable() && nf.passable() && nh.passable()) {
+			rej.no(NOT_APPLICABLE + "nothing to dig (STEP_UP)", nx, ny, nz);
+			return;
+		}
 		// 開路的階梯頭上多留一格(見 stairHeadroom)：起點那一欄跳起來的頭上再一格
 		Cell headroom = rules.builds() ? stairHeadroom(grid, x, y + 3, z, rej) : Cell.AIR;
 		if (headroom == null) return;
@@ -1227,27 +1371,43 @@ public final class ActionRules {
 		Cell c = grid.cell(x, y, z);
 		if (!c.isKnown()) {
 			rej.unloaded++;
+			rej.no("stair headroom not loaded", x, y, z);
 			return null;
 		}
-		return c.isWater() || c.isLava() ? null : c;
+		if (c.isWater() || c.isLava()) {
+			rej.no("water or lava in the stair headroom", x, y, z);
+			return null;
+		}
+		return c;
 	}
 
 	private static void tryDigDescend(NavGrid grid, PathRules rules, int x, int y, int z,
 									  int nx, int ny, int nz, double flatTick,
 									  Rejections rej, List<PathStep> out) {
+		rej.trying(MoveKind.DIG_DESCEND, nx, ny, nz);
 		Cell floor = grid.cell(nx, ny - 1, nz);
-		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) return;
+		if (!floor.isKnown() || !floor.floorBelowFeet() || floor.isHarmful() || floor.isLava()) {
+			rej.no(NOT_APPLICABLE + "no floor to stand on, or the floor hurts (PAVE)", nx, ny - 1, nz);
+			return;
+		}
 		Cell top = grid.cell(nx, y + 1, nz);
 		Cell mid = grid.cell(nx, y, nz);
 		Cell bot = grid.cell(nx, ny, nz);
 		if (!top.isKnown() || !mid.isKnown() || !bot.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny, nz);
 			return;
 		}
 		if (top.isWater() || mid.isWater() || bot.isWater()
 			|| top.door() == Cell.DoorKind.IRON_DOOR || mid.door() == Cell.DoorKind.IRON_DOOR || bot.door() == Cell.DoorKind.IRON_DOOR
-			|| portalBlocked(mid, rules) || portalBlocked(bot, rules)) return;
-		if (top.passable() && mid.passable() && bot.passable()) return; // 交給 STEP_DOWN
+			|| portalBlocked(mid, rules) || portalBlocked(bot, rules)) {
+			rej.no("water, iron door or portal in a cell to clear", nx, ny, nz);
+			return;
+		}
+		if (top.passable() && mid.passable() && bot.passable()) {
+			rej.no(NOT_APPLICABLE + "nothing to dig (STEP_DOWN)", nx, ny, nz);
+			return;
+		}
 		// 開路的階梯頭上多留一格(見 stairHeadroom)：下一階那一欄共 4 格高
 		Cell headroom = rules.builds() ? stairHeadroom(grid, nx, y + 2, nz, rej) : Cell.AIR;
 		if (headroom == null) return;
@@ -1291,6 +1451,7 @@ public final class ActionRules {
 	 */
 	private static void tryDigDown(NavGrid grid, PathRules rules, int x, int y, int z,
 								   int maxFall, Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell floor = grid.cell(x, y - 1, z);
 		// 站在低地板上時，挖掉下面那格人不會往下
 		if (!floor.isKnown() || !floor.floorBelowFeet() || grid.cell(x, y, z).lowFloor()) return;
@@ -1347,6 +1508,7 @@ public final class ActionRules {
 	private static void tryPillarUp(NavGrid grid, PathRules rules, int x, int y, int z,
 									int scaffoldUsed, int availableScaffold,
 									Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell aboveHead = grid.cell(x, y + 2, z);
 		if (!aboveHead.isKnown()) {
 			rej.unloaded++;
@@ -1375,6 +1537,7 @@ public final class ActionRules {
 	private static void tryBridge(NavGrid grid, PathRules rules, int x, int y, int z,
 								  int nx, int ny, int nz, int scaffoldUsed, int availableScaffold,
 								  Rejections rej, List<PathStep> out) {
+		rej.mute();
 		Cell floor = grid.cell(nx, ny - 1, nz);
 		if (!floor.isKnown()) {
 			rej.unloaded++;
@@ -1404,16 +1567,21 @@ public final class ActionRules {
 	private static void tryPave(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz,
 								int scaffoldUsed, int availableScaffold, Rejections rej, List<PathStep> out) {
 		int nx = x + dx, nz = z + dz, ny = y + dy;
+		rej.trying(MoveKind.PAVE, nx, ny, nz);
 		boolean diagonal = dx != 0 && dz != 0;
 		Cell floor = grid.cell(nx, ny - 1, nz);
 		if (!floor.isKnown()) {
 			rej.unloaded++;
+			rej.no("not loaded", nx, ny - 1, nz);
 			return;
 		}
 		boolean lava = floor.isLava();
 		boolean hurts = !diagonal && !lava && floor.isHarmful() && floor.hasCollision();
 		boolean open = !lava && floor.replaceable() && !floor.isWater() && !floor.solidSupport();
-		if (!lava && !hurts && !open) return;
+		if (!lava && !hurts && !open) {
+			rej.no(NOT_APPLICABLE + "the floor is already there (or is water, or magma on a diagonal)", nx, ny - 1, nz);
+			return;
+		}
 
 		List<PathStep.BlockChange> changes = new ArrayList<>(6);
 		double rawBreakTicks = 0.0;
@@ -1421,6 +1589,7 @@ public final class ActionRules {
 		if (diagonal) {
 			if (hotCornerFloor(grid, x + dx, y - 1, z) || hotCornerFloor(grid, x, y - 1, z + dz)) {
 				rej.danger++;
+				rej.no("magma under a corner", x + dx, y - 1, z);
 				return;
 			}
 			// 斜著鋪：身體掃過的兩個轉角與終點都要是空的，不挖
@@ -1429,9 +1598,13 @@ public final class ActionRules {
 					Cell body = grid.cell(c[0], by, c[1]);
 					if (!body.isKnown()) {
 						rej.unloaded++;
+						rej.no("not loaded", c[0], by, c[1]);
 						return;
 					}
-					if (!body.passable() || body.isLava() || body.isWater() || body.isHarmful() || body.isDoorLike() || portalBlocked(body, rules)) return;
+					if (!body.passable() || body.isLava() || body.isWater() || body.isHarmful() || body.isDoorLike() || portalBlocked(body, rules)) {
+						rej.no(body.passable() ? "lava, water, harmful, door or portal in a body cell" : "solid body cell (paving diagonally does not dig)", c[0], by, c[1]);
+						return;
+					}
 				}
 			}
 		} else {
@@ -1450,9 +1623,13 @@ public final class ActionRules {
 				Cell c = grid.cell(nx, by, nz);
 				if (!c.isKnown()) {
 					rej.unloaded++;
+					rej.no("not loaded", nx, by, nz);
 					return;
 				}
-				if (c.isLava() || c.isWater() || c.isDoorLike() || portalBlocked(c, rules)) return;
+				if (c.isLava() || c.isWater() || c.isDoorLike() || portalBlocked(c, rules)) {
+					rej.no("lava, water, door or portal in a body cell", nx, by, nz);
+					return;
+				}
 				if (c.passable()) continue;
 				if (!rules.breaks() || !canBreakSafely(grid, rules, nx, by, nz, rej)) return;
 				changes.add(PathStep.BlockChange.breakBlock(nx, by, nz));
@@ -1468,6 +1645,7 @@ public final class ActionRules {
 		}
 		if (!grid.canPlace(nx, ny - 1, nz)) {
 			rej.noScaffold++;
+			rej.no("not allowed to place the floor", nx, ny - 1, nz);
 			return;
 		}
 		// 支撐面在 withRoadSides 照放的先後重排
@@ -1478,16 +1656,21 @@ public final class ActionRules {
 			Cell under = grid.cell(x, y - 2, z);
 			if (!under.isKnown()) {
 				rej.unloaded++;
+				rej.no("not loaded", x, y - 2, z);
 				return;
 			}
 			if (!under.solidSupport()) {
-				if (!under.replaceable() || under.isWater() || !grid.canPlace(x, y - 2, z)) return;
+				if (!under.replaceable() || under.isWater() || !grid.canPlace(x, y - 2, z)) {
+					rej.no("cannot place the block under the step for the next floor to attach to", x, y - 2, z);
+					return;
+				}
 				changes.add(PathStep.BlockChange.placeBlock(x, y - 2, z, x, y - 1, z));
 				places++;
 			}
 		}
 		if (scaffoldUsed + places > availableScaffold) {
 			rej.missingMaterial++;
+			rej.no("not enough fill", nx, ny - 1, nz);
 			return;
 		}
 		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
@@ -1526,6 +1709,7 @@ public final class ActionRules {
 		if (!floorSolid) return st;
 		if (!places.contains(floorKey) && hotBesideLowFloor(grid, tx, fy, tz, breaks)) {
 			rej.danger++;
+			rej.no("low floor beside magma", tx, fy, tz);
 			return null;
 		}
 		boolean keepWide = suspended(grid, tx, fy, tz) && suspended(grid, st.fromX(), st.fromY() - 1, st.fromZ())
@@ -1537,11 +1721,12 @@ public final class ActionRules {
 			if (!dangerousEdge(grid, rules, sx, fy, sz) && !(keepWide && open(grid, sx, fy, sz))) continue;
 			if (!placeable(grid, sx, fy, sz)) {
 				rej.noScaffold++;
+				rej.no("cannot place a guard rail where stepping off would hurt", sx, fy, sz);
 				return null;
 			}
 			sides.add(new int[] {sx, fy, sz});
 		}
-		List<int[]> seals = lavaToSeal(grid, st, sides);
+		List<int[]> seals = lavaToSeal(grid, st, sides, rej);
 		if (seals == null) {
 			rej.noScaffold++;
 			return null;
@@ -1560,10 +1745,15 @@ public final class ActionRules {
 		// 鋪路的放置一律重排(斜著鋪、往下鋪的落腳面要貼著這一步先放的方塊)
 		if (sides.isEmpty() && seals.isEmpty() && st.kind() != MoveKind.PAVE) return st;
 		// 自己就要放方塊的動作(墊高、搭橋、補缺口)不補兩側：那裡掉下去會出事，交給鋪路
-		if (st.kind() != MoveKind.PAVE && !places.isEmpty()) return null;
+		if (st.kind() != MoveKind.PAVE && !places.isEmpty()) {
+			rej.no("a step that places its own blocks also needs guard rails", tx, fy, tz);
+			return null;
+		}
 		int used = st.scaffoldUsed() + sides.size() + seals.size();
 		if (scaffoldUsed + used > availableScaffold) {
 			rej.missingMaterial++;
+			int[] first = sides.isEmpty() ? new int[] {tx, fy, tz} : sides.getFirst();
+			rej.no("not enough fill for the guard rails and lava seals", first[0], first[1], first[2]);
 			return null;
 		}
 		List<PathStep.BlockChange> changes = new ArrayList<>(st.changes().size() + sides.size());
@@ -1574,7 +1764,7 @@ public final class ActionRules {
 		}
 		toPlace.addAll(sides);
 		toPlace.addAll(seals);
-		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, breaks);
+		List<PathStep.BlockChange> ordered = orderPlacements(grid, toPlace, breaks, rej);
 		if (ordered == null) {
 			rej.noScaffold++;
 			return null;
@@ -1594,7 +1784,7 @@ public final class ActionRules {
 	 * 遊戲測試：地獄回程把旁邊流下來的岩漿堵在腳與頭那兩層，上一層的岩漿往旁邊流、掉進人的頭那一格)。
 	 * 有一格不准放就回 null(這一步不走)。
 	 */
-	private static List<int[]> lavaToSeal(NavGrid grid, PathStep st, List<int[]> sides) {
+	private static List<int[]> lavaToSeal(NavGrid grid, PathStep st, List<int[]> sides, Rejections rej) {
 		int tx = st.toX(), ty = st.toY(), tz = st.toZ();
 		List<int[]> seals = new ArrayList<>();
 		Set<Long> places = new HashSet<>(), breaks = new HashSet<>();
@@ -1623,7 +1813,10 @@ public final class ActionRules {
 			}
 		}
 		for (int[] c : seals) {
-			if (!grid.canPlace(c[0], c[1], c[2])) return null;
+			if (!grid.canPlace(c[0], c[1], c[2])) {
+				rej.no("not allowed to place a block sealing lava", c[0], c[1], c[2]);
+				return null;
+			}
 		}
 		return seals;
 	}
@@ -1732,7 +1925,7 @@ public final class ActionRules {
 	 * 排出 {@code cells} 的放置先後與各自貼的方塊：每一格貼著下面或東南西北已經是實心(而且這一步沒挖掉)、或先放好的方塊，
 	 * 照清單的順序能放就放，放不了的等前面的放好再試。有一格怎麼排都沒地方貼就回 null。
 	 */
-	private static List<PathStep.BlockChange> orderPlacements(NavGrid grid, List<int[]> cells, Set<Long> breaks) {
+	private static List<PathStep.BlockChange> orderPlacements(NavGrid grid, List<int[]> cells, Set<Long> breaks, Rejections rej) {
 		List<PathStep.BlockChange> ordered = new ArrayList<>(cells.size());
 		Set<Long> placed = new HashSet<>();
 		List<int[]> pending = new ArrayList<>(cells);
@@ -1748,7 +1941,11 @@ public final class ActionRules {
 				progress = true;
 				break;
 			}
-			if (!progress) return null;
+			if (!progress) {
+				int[] p = pending.getFirst();
+				rej.no("a block to place has nothing to attach to", p[0], p[1], p[2]);
+				return null;
+			}
 		}
 		return ordered;
 	}

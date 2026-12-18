@@ -49,7 +49,7 @@ class FortressRoadReplayTest {
 		System.out.printf("FORTRESS-ROAD %d straight=%d %s exposed=%d suspended=%s%n", road, straight, r, r.exposed(g).size(), widths);
 
 		if (r.status() != SearchResult.Status.REACHED) {
-			assertEquals(null, r.notWalled(g, from, to), "停下只能是直線真的被不准挖的方塊整面擋住：" + r);
+			assertEquals(null, r.notWalled(g, from, to), "停下只能是直線真的被不准挖的方塊整面擋住：" + r + "\n" + String.join("\n", r.stopDetail(g, from, to)));
 		}
 		if (r.status() == SearchResult.Status.REACHED) assertEquals(straight, r.columns(), "路長是直線的欄數：" + r);
 		assertTrue(r.exposed(g).isEmpty(), "路上每一格四邊都沒有會出事的邊：" + r.exposed(g));

@@ -236,6 +236,31 @@ final class RoadReplay {
 			}
 		}
 
+		/**
+		 * 停下的那一段照同一個起點重排一次，開著明細({@link RoadPlanner#plan(NavGrid, int, int, int, Goal.Road, PathRules, SearchConfig, List)})：
+		 * 排不下去的那一欄每個狀態往下一欄的候選走法各被什麼擋下，一筆一行。開到目的地是空的。
+		 */
+		List<String> stopDetail(CapturedTerrain g, int[] from, int[] to) {
+			List<String> detail = new ArrayList<>();
+			if (status == SearchResult.Status.REACHED) return detail;
+			int x = last() == null ? from[0] : last().toX(), y = last() == null ? from[1] : last().toY(), z = last() == null ? from[2] : last().toZ();
+			Goal.Road road = new Goal.Road(from[0], from[1], from[2], to[0], to[1], to[2]);
+			RoadPlanner.plan(g, x, y, z, road, g.rules.padsStart(steps.isEmpty()), SearchConfig.defaults(), detail);
+			List<String> out = new ArrayList<>();
+			for (String d : detail) out.add(d + " [" + describe(g, d.substring(d.lastIndexOf(" at ") + 4)) + "]");
+			return out;
+		}
+
+		/** 明細最後那一格在擷取的地形裡是什麼(實心與否、准不准挖、液體、危險)。 */
+		private static String describe(CapturedTerrain g, String xyz) {
+			String[] p = xyz.split(",");
+			int x = Integer.parseInt(p[0]), y = Integer.parseInt(p[1]), z = Integer.parseInt(p[2]);
+			Cell c = g.cell(x, y, z);
+			String what = c.passable() ? "open" : c.solidSupport() ? "solid" : "blocking";
+			return what + (c.isLava() ? " lava" : c.isWater() ? " water" : "") + (c.isHarmful() ? " harmful" : "") + (g.canBreak(x, y, z) ? " breakable" : " protected")
+				+ (g.edits.containsKey(Goal.key(x, y, z)) ? " road-edit" : "");
+		}
+
 		private static boolean protectedSolid(CapturedTerrain g, int x, int y, int z) {
 			return !g.edits.containsKey(Goal.key(x, y, z)) && !g.cell(x, y, z).passable() && !g.canBreak(x, y, z);
 		}

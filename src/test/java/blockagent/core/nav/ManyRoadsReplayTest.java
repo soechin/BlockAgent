@@ -249,10 +249,13 @@ class ManyRoadsReplayTest {
 				rows.add(String.format("MANYROW%s t=%d %d,%d,%d>%d,%d,%d line=%d cols=%d ms=%d dug=%d placed=%d ups=%d downs=%d %s stop=%s | back %s | goto %s | %s",
 					fortress ? "_FORTRESS" : "", terrain, from[0], from[1], from[2], to[0], to[1], to[2], line, r.columns(), r.millis(), r.breaks(), r.places(), r.ups(), r.downs(),
 					r.status(), r.stop() + (notWalled == null ? "" : " (" + notWalled + ")"), back, gotoBack, bad.isEmpty() ? "OK" : String.join("+", bad)));
+				if (notWalled != null) {
+					for (String w : r.stopDetail(g, from, to)) rows.add(String.format("MANYWHY t=%d %d,%d,%d>%d,%d,%d %s", terrain, from[0], from[1], from[2], to[0], to[1], to[2], w));
+				}
 			});
 		}
 		rows.stream().sorted().forEach(System.out::println);
-		System.out.println("MANYSUMMARY roads=" + rows.size() + " reached=" + sums[0] + " columns=" + sums[1] + " dug=" + sums[2] + " placed=" + sums[3]
+		System.out.println("MANYSUMMARY roads=" + rows.stream().filter(row -> row.startsWith("MANYROW")).count() + " reached=" + sums[0] + " columns=" + sums[1] + " dug=" + sums[2] + " placed=" + sums[3]
 			+ " ups=" + sums[4] + " downs=" + sums[5] + " max_ms=" + sums[6] + " stops=" + new TreeMap<>(stops) + " fails=" + new TreeMap<>(fails));
 
 		assertEquals(Map.of(), new TreeMap<>(fails), "每條路都照直線開到或說出停下的原因，路上沒有不合規格的地方：\n" + String.join("\n", rows));

@@ -57,6 +57,13 @@ public final class RoadPlanner {
 
 	/** 從 (sx, sy, sz) 照 {@code road} 的直線排到目的地(或排得到的地方)。 */
 	public static SearchResult plan(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config) {
+		return plan(grid, sx, sy, sz, road, rules, config, null);
+	}
+
+	/**
+	 * 同上；{@code detail} 不是 null 時，排不下去的那一欄每個狀態往下一欄的候選走法各被什麼擋下，一筆一行加進去(離線查停下原因用)。
+	 */
+	static SearchResult plan(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config, List<String> detail) {
 		RoadLine line = new RoadLine(road);
 		ActionRules.Rejections rej = new ActionRules.Rejections();
 		int last = line.size() - 1;
@@ -94,7 +101,7 @@ public final class RoadPlanner {
 					if (st.toX() != nx || st.toZ() != nz || Math.abs(st.toY() - s.y()) > 1) continue;
 					int ny = st.toY();
 					if (!withinSlope(line, road, next, ny, last)) continue;
-					if (oneWay(built, rules, config, s, st)) {
+					if (oneWay(built, rules, config, s, st) != null) {
 						oneWay++;
 						continue;
 					}
@@ -109,7 +116,17 @@ public final class RoadPlanner {
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
 				List<PathStep> steps = chain(best);
-				String why = blocked(unloadedAhead(grid, line, road, next, layer, last) ? "unloaded" : "blocked", nx, best.y(), nz, stepRej) + " one_way=" + oneWay;
+				List<ActionRules.Why> whys = explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, best);
+				if (detail != null) {
+					for (State s : layer.values()) {
+						for (ActionRules.Why w : s == best ? whys : explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, s)) {
+							int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
+							detail.add("from " + cx + "," + s.y() + "," + cz + (s == best ? " (stop) " : " ") + w);
+						}
+					}
+				}
+				String kind = unloadedAhead(grid, line, road, next, layer, last) ? "unloaded" : "blocked";
+				String why = kind + " at " + nx + "," + best.y() + "," + nz + ": " + main(whys, best.y()) + ";" + counts(stepRej) + " one_way=" + oneWay;
 				if (steps.isEmpty()) {
 					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
 					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
@@ -184,28 +201,106 @@ public final class RoadPlanner {
 		return steps;
 	}
 
+	private static final String ONE_WAY_BACK = "one way: cannot walk back to the start of the step within two steps";
+
 	/**
 	 * 這一步做完是單向的：疊上這條路最近幾步與這一步的挖放之後，從終點只用走的(摔落照同一份上限)兩步內回不到起點，
 	 * 或者挖掉了這條路先前站過的某一格的地板(那一段就再也走不回去)。要助跑跳過的缺口、往下超過一格、墊高後原地被方塊佔住，
 	 * 都是這樣排掉的；斜著上下一階把方塊補進自己的轉角也是({@link #fillsOwnCorner})。斜著上下一階沒有一步走回去的走法，回程經過挖開的轉角，走兩步(先橫一格、再上下一階)。
-	 * 不挖不放的平走與斜走一定走得回去，不必問。
+	 * 不挖不放的平走與斜走一定走得回去，不必問。回傳是哪一種單向(停下原因的明細用)，走得回去是 null。
 	 */
-	private static boolean oneWay(NavGrid here, PathRules rules, SearchConfig config, State s, PathStep st) {
-		if (digsEarlierFloor(s, st) || fillsOwnCorner(st)) return true;
-		if (st.changes().isEmpty() && st.fromY() == st.toY() && (st.kind() == MoveKind.WALK || st.kind() == MoveKind.DIAGONAL)) return false;
+	private static String oneWay(NavGrid here, PathRules rules, SearchConfig config, State s, PathStep st) {
+		if (digsEarlierFloor(s, st)) return "one way: digs the floor of an earlier step";
+		if (fillsOwnCorner(st)) return "one way: fills its own stair corner";
+		if (st.changes().isEmpty() && st.fromY() == st.toY() && (st.kind() == MoveKind.WALK || st.kind() == MoveKind.DIAGONAL)) return null;
 		OverlayGrid built = new OverlayGrid(here);
 		built.apply(st);
 		List<PathStep> first = walks(built, rules, config, st.toX(), st.toY(), st.toZ());
 		for (PathStep b : first) {
-			if (b.toX() == st.fromX() && b.toY() == st.fromY() && b.toZ() == st.fromZ()) return false;
+			if (b.toX() == st.fromX() && b.toY() == st.fromY() && b.toZ() == st.fromZ()) return null;
 		}
 		for (PathStep b : first) {
 			if (Math.max(Math.abs(b.toX() - st.fromX()), Math.abs(b.toZ() - st.fromZ())) > 1) continue;
 			for (PathStep c : walks(built, rules, config, b.toX(), b.toY(), b.toZ())) {
-				if (c.toX() == st.fromX() && c.toY() == st.fromY() && c.toZ() == st.fromZ()) return false;
+				if (c.toX() == st.fromX() && c.toY() == st.fromY() && c.toZ() == st.fromZ()) return null;
 			}
 		}
-		return true;
+		return ONE_WAY_BACK;
+	}
+
+	/**
+	 * 排不下去的那一欄，狀態 {@code s} 往下一欄的候選走法各被什麼擋下：開著明細({@link ActionRules.Rejections#why})重跑一次展開，
+	 * 只留落點是下一欄的與和走法無關的前提(站不穩)；展開得出來、被排路自己排掉的(上下超過一格、離斜線太遠、單向)也記一筆。
+	 * 只在排不下去時跑，平常的排路與 goto 不收集。
+	 */
+	private static List<ActionRules.Why> explain(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int i,
+												 int sx, int sz, Goal padGoal, int last, State s) {
+		int next = i + 1;
+		int nx = line.x(next), nz = line.z(next);
+		int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
+		ActionRules.Rejections rej = new ActionRules.Rejections();
+		rej.why = new ArrayList<>();
+		List<PathStep> out = new ArrayList<>();
+		NavGrid built = overlay(grid, s);
+		ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
+			config.enabledDrivers(), rules.padsStart() && s.parent() == null, padGoal, rej, out);
+		List<ActionRules.Why> whys = new ArrayList<>();
+		for (ActionRules.Why w : rej.why) {
+			if (w.move() == null || w.toX() == nx && w.toZ() == nz) whys.add(w);
+		}
+		for (PathStep st : out) {
+			if (st.toX() != nx || st.toZ() != nz) continue;
+			int ny = st.toY();
+			String rule = null;
+			if (Math.abs(ny - s.y()) > 1) rule = "planner: more than 1 block up or down";
+			else if (Math.abs(ny - line.baseY(next)) > OFF_SLOPE_LIMIT) rule = "planner: more than " + OFF_SLOPE_LIMIT + " blocks off the slope (" + line.baseY(next) + ")";
+			else if (!withinSlope(line, road, next, ny, last)) rule = "planner: too steep to reach the destination height from there";
+			else rule = oneWay(built, rules, config, s, st);
+			if (rule != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, rule, nx, ny, nz));
+			if (rule != null && rule.startsWith(ONE_WAY_BACK)) whys.addAll(whyNotBack(built, rules, config, st));
+		}
+		return whys;
+	}
+
+	/** 單向的那一步：做完之後從終點一步走回起點的走法各被什麼擋下(記在這一步的走法名下，規則前面加 {@code back by})。 */
+	private static List<ActionRules.Why> whyNotBack(NavGrid here, PathRules rules, SearchConfig config, PathStep st) {
+		OverlayGrid built = new OverlayGrid(here);
+		built.apply(st);
+		ActionRules.Rejections rej = new ActionRules.Rejections();
+		rej.why = new ArrayList<>();
+		ActionRules.expand(built, rules.walkOnly(), config, st.toX(), st.toY(), st.toZ(), 0, 0, false, false, config.enabledDrivers(), rej, new ArrayList<>());
+		List<ActionRules.Why> back = new ArrayList<>();
+		for (ActionRules.Why w : rej.why) {
+			if (w.notApplicable() || w.move() != null && (w.toX() != st.fromX() || w.toZ() != st.fromZ())) continue;
+			back.add(new ActionRules.Why(st.kind(), st.toX(), st.toY(), st.toZ(),
+				"one way, back by " + (w.move() == null ? "any move" : w.move().name()) + " to y=" + w.toY() + ": " + w.rule(), w.x(), w.y(), w.z()));
+		}
+		return back;
+	}
+
+	/**
+	 * 明細裡最主要的一條：不算「本來就不適用」的，先看平的、再上一階、再下一階；同一個高度先看會動工的走法(鋪、挖)，再看一般的走。
+	 * 和走法無關的前提(站不穩)排在最前面。沒有就說沒有任何走法到得了下一欄。
+	 */
+	private static String main(List<ActionRules.Why> whys, int y) {
+		ActionRules.Why best = null;
+		int bestRank = Integer.MAX_VALUE;
+		for (ActionRules.Why w : whys) {
+			if (w.notApplicable()) continue;
+			int rank = w.move() == null ? -1 : rank(w, y);
+			if (rank < bestRank) {
+				best = w;
+				bestRank = rank;
+			}
+		}
+		return best == null ? "no move reaches the next column" : best.toString();
+	}
+
+	private static int rank(ActionRules.Why w, int y) {
+		int dy = w.toY() - y;
+		int height = dy == 0 ? 0 : dy == 1 ? 1 : dy == -1 ? 2 : 3;
+		boolean builds = w.move().category() == MoveKind.Category.NEW_PASSAGE;
+		return height * 2 + (builds ? 0 : 1);
 	}
 
 	/**
@@ -252,8 +347,13 @@ public final class RoadPlanner {
 
 	/** 停下的原因：{@code kind} 加上擋住的那一欄(第一個排不出步驟的位置)與擋下的次數。 */
 	private static String blocked(String kind, int x, Integer y, int z, ActionRules.Rejections r) {
-		return kind + " at " + x + "," + (y == null ? "?" : y) + "," + z + " protected=" + r.protectedBlock + " danger=" + r.danger
-			+ " no_scaffold=" + r.noScaffold + " unloaded=" + r.unloaded + " fall_limit=" + r.fallLimit;
+		return kind + " at " + x + "," + (y == null ? "?" : y) + "," + z + counts(r);
+	}
+
+	/** 展開時往八個方向擋下的次數(附註：不是往下一欄為什麼走不了，那是停下原因前面那一條)。 */
+	private static String counts(ActionRules.Rejections r) {
+		return " protected=" + r.protectedBlock + " danger=" + r.danger + " no_scaffold=" + r.noScaffold + " unloaded=" + r.unloaded
+			+ " fall_limit=" + r.fallLimit;
 	}
 
 	private static void add(ActionRules.Rejections to, ActionRules.Rejections from) {
