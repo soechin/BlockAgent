@@ -18,9 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * 在擷取的地獄地形(堡壘那三塊，{@link FortressRoadReplayTest})上，照固定的種子隨機取很多條路，逐條照同一把尺檢查開路：
  * 開到目的地，或停在直線真的被不准挖的方塊整面擋住的地方(不經過排路、直接看地形，{@link RoadReplay.Road#notWalled})；開到時路長就是直線的欄數、沒有垂直轉彎(斜向改走兩步正向經過的轉角不算，見 {@link RoadReplay.Road#corners})、台階頭上 4 格高、四邊沒有會出事的邊、
- * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板、沒有挖掉規則不准挖的方塊；開好之後從終點再開一次回起點，不再挖放。
- * 每條路印一行(排路花的毫秒、挖放、上下台階、goto 走回起點的挖放)，最後印總表。goto 回程的數字只記錄，不當門檻
- * (goto 自己的找路規則，見 docs/KNOWN_ISSUES.md R178)。
+ * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板、沒有挖掉規則不准挖的方塊；開好之後從終點再開一次回起點，不再挖放；
+ * goto 照一般設定從終點走回起點，走得到而且不挖不放(goto 不沿開好的長路走的已知問題見 docs/KNOWN_ISSUES.md R178)。
+ * 每條路印一行(排路花的毫秒、挖放、上下台階、goto 走回起點的挖放)，最後印總表。
  * <p>
  * 三塊地形各 {@link #PER_TERRAIN} 條，平行跑。取樣避開直線穿過堡壘的路(斜線上不准挖的實心格超過 {@link #PROTECTED_ON_LINE} 格就換一組：
  * 碰到堡壘停下是規格)；另外每塊留一條穿過堡壘、而且直線上有一欄排路准用的每個高度都被不准挖的方塊佔住的路({@link #walled}：
@@ -233,6 +233,7 @@ class ManyRoadsReplayTest {
 					if (again.status() != SearchResult.Status.REACHED || again.breaks() + again.places() > 0) bad.add("return_road_works");
 					int[] walk = gotoBack(g, to, from);
 					gotoBack = (walk[2] == 1 ? "reached" : "not_reached") + " dug=" + walk[0] + " placed=" + walk[1];
+					if (walk[2] != 1 || walk[0] + walk[1] > 0) bad.add("goto_back_works");
 				}
 				for (String f : bad) fails.merge(f, 1, Integer::sum);
 				synchronized (sums) {
