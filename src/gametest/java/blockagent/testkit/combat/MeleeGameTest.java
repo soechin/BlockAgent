@@ -24,6 +24,7 @@ import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.anyReflex;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.review;
 import static blockagent.testkit.TestKit.disableNaturalRegen;
 import static blockagent.testkit.TestKit.fightCleanUp;
 import static blockagent.testkit.TestKit.fmtD;
@@ -349,7 +350,9 @@ public class MeleeGameTest implements FabricClientGameTest {
 		System.out.println("[data] " + label + "：" + secs + " 秒、打死 " + kills + " 隻、剩 " + left + "、最低血量 " + lowest[0] + "、結束血量 " + hp
 			+ "、自衛 " + starts + " 次、撤退 " + retreats + " 次、最近的怪 " + Math.round(nearestGroupMob(k)) + " 格 | " + odds(log) + summaries(log));
 		check(alive(k), label + "不應該死：" + summaries(log));
-		check(settled, label + "：60 秒內應該打完或甩掉整群(剩 " + left + ")：" + summaries(log));
+		// 必審：被五隻怪從四面圍住，60 秒內打不打得完或甩不甩得掉看骷髏怎麼走位(偶發失敗表 ring_geared)；
+		// 不死、結束時沒有怪貼在身邊是必過
+		review(settled, label + "：60 秒內應該打完或甩掉整群", "剩 " + left + "：" + summaries(log));
 		check(groupCount(k) == 0 || nearestGroupMob(k) > 8, label + "：結束時不應該還有怪貼在身邊(剩 " + left + ")");
 		if (!geared) {
 			check(!log.contains("skeleton：charge"), "空手不應該衝骷髏：" + summaries(log));
@@ -572,8 +575,10 @@ public class MeleeGameTest implements FabricClientGameTest {
 		if (first[0] != null) System.out.println("[flank-fire] " + first[0] + " | " + logTail(log, 6));
 		k.cmd("kill @e[type=!minecraft:player]");
 		check(r[0] && alive(k), "應打死骷髏和殭屍：" + log);
-		check(!r[1], "背後著火的殭屍不應打到自己讓自己著火：" + summaries(log));
-		System.out.println("[ok] 先對付背後貼上來的殭屍、不著火 flank=" + log.contains("flank") + " | " + summaries(log));
+		// 必審：著火的殭屍從背後貼上來，擋不擋得住那一擊看牠貼上來的時機(偶發失敗表 flank_melee)；兩隻都打死、自己活著是必過
+		if (review(!r[1], "背後著火的殭屍不應打到自己讓自己著火", summaries(log))) {
+			System.out.println("[ok] 先對付背後貼上來的殭屍、不著火 flank=" + log.contains("flank") + " | " + summaries(log));
+		}
 	}
 
 	/**

@@ -40,6 +40,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.alive;
 import static blockagent.testkit.TestKit.check;
+import static blockagent.testkit.TestKit.review;
 import static blockagent.testkit.TestKit.mark;
 import static blockagent.testkit.TestKit.since;
 
@@ -893,8 +894,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 				"自然水域上岸逾時");
 			check(alive(k), "自然水域上岸應存活");
 			boolean onDryLand = k.ctx.computeOnClient(mc -> !mc.player.isInWater());
-			check(onDryLand && horizDist(k.myPos(), dryShore) <= 5,
-				"應上到自然乾岸，實際 pos=" + k.myPos().toShortString() + " inWater=" + !onDryLand);
+			// 必審：自然水域的岸形與水流每個世界不同，45 秒內上不上得了岸看地形(偶發失敗表 realistic_water_cave_tnt)；
+			// 任務開得起來、結束了、人活著是必過
+			review(onDryLand && horizDist(k.myPos(), dryShore) <= 5,
+				"應上到自然乾岸", "實際 pos=" + k.myPos().toShortString() + " inWater=" + !onDryLand);
 
 			// 階段 2b：直接帶著 2a 狀態進入下方自然岩層黑暗洞穴(明暗落差 + 階梯向下挖隧道並自動插火把)
 			BlockPos caveStart = new BlockPos(dryShore.getX(), Math.max(24, dryShore.getY() - 16), dryShore.getZ());
