@@ -101,16 +101,10 @@
   - **驗收**　堡壘第 1 條重放開回起點時開得到，且走的是去程的橋或只多動工幾格；或寫明開路遇到要往上爬的懸空段時怎麼做。
 
 - [ ] **R180. `make_path` 開出來的路保留零碎的起伏**
-  - 開路只把水平長度算成很多趟(`Pathfinder.ROAD_TRIPS`)，上下台階的時間只算一次，路上凹下去又上來、凸起來又下去的地方不會削平填平。離線重放堡壘第 2 條(直線 349 格)：路長 351 欄，上 27 次、下 30 次。
-  - 試過把上下台階的額外時間也乘上趟數：堡壘第 2 條降到上 4 下 7、多挖 82 格，但帶來兩個副作用。
-    - 地獄那條線開好後從終點開回起點整條重開(挖 4 放 16 變成挖 123 放 80)：每一段只算自己這段裡的上下，去程把下坡留到終點前一口氣降 12 層，回程每一段都把爬坡往後推，在低處平著挖隧道。在估計值裡加上到目的地高度還欠的層數可以擋住，但那是第二個補丁。
-    - 目的地沒有高度時，從高台出發改成停在高台的高度搭懸空的橋，不切下去走地面(`MakePathTaskFlowTest.fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging` 失敗)。
-  - 現在每條路的輸出都有上下台階的次數(離線重放的 `ups`、`downs`，遊戲情境 `nether_fortress_roads` 每條路的摘要)。
-  - 不改計價也會回程重開：遊戲情境 `make_path_nether` 的去程在 1068→1100 先爬到 y=41、終點前才降到 32(和離線重放自己開的去程不同)，從終點開回起點時在低處另開一條，挖 72 放 55。
-    - 離線重現：存的地形套上遊戲那次去程的挖放(`src/test/resources/blockagent/nav/nether-road/game-outbound-changes.txt`，取自情境動作紀錄的 `nav_step`)，從終點開回起點挖 75 放 64(`NetherRoadReplayTest.afterTheGamesOutboundRoadTheWayBackBuildsAnotherOne`，現在驗的是這個現況)。離線重放自己開的去程，回程只挖 4 放 16。
-    - 情境 `make_path_nether` 回程現在只驗開得回去，挖放照樣印出來；這一條修好時恢復「回程幾乎不再動工」的斷言。
-    - 下次先查的疑點：路已經在那裡、走它不用動工、水平長度也差不多，回程卻選擇挖，照計價說不通。懷疑是分段的目標把既有的路排除在外：去程在 1068→1100 走在 y=41，回程的斜線在那一帶約 y=32 上下，超出 `RoadLegs.HEIGHT_SLACK` = 6，每段的目標落不到既有的路上，只能在低處另開。若是這樣，要修的是分段目標，不是計價。放寬過一次高度範圍(斜線到目的地高度之間都算到)，但那是在上下乘趟數的計價、離線自己開的去程上試的，數字不變；原本的計價配遊戲這條去程還沒試過。
-  - **驗收**　堡壘第 2 條的上下台階次數明顯下降，而且地獄那條線回程不重開(含上面遊戲去程的離線重現：回程挖放不超過 `NetherRoadReplayTest.BACK_WORK`)、高台出發那題照過；情境 `make_path_nether` 恢復回程的斷言並通過。
+  - 路照直線一欄一欄排，每一欄的腳高照 `RoadPlanner.OFF_SLOPE_TICKS` 往斜線靠，路上凹下去又上來、凸起來又下去的地方不一定削平填平。每條路的輸出都有上下台階的次數(離線重放的 `ups`、`downs`，遊戲情境 `nether_fortress_roads` 每條路的摘要)。
+  - 回程重開：原本的驗收用的遊戲去程(`nether-road/game-outbound-changes.txt`，情境 `make_path_nether` 那次去程的挖放)是舊的找路做法開的，那時路會繞、分段排，回程的目標落不到去程的路上；這份紀錄與它的離線重現已經刪除。直線版去程與回程走同一串欄，「套上遊戲去程的挖放後，回程挖放不超過 `NetherRoadReplayTest.BACK_WORK`」這條驗收不再適用；離線重放自己開的去程，回程照樣驗 `BACK_WORK`。
+  - 情境 `make_path_nether` 回程現在只驗開得回去，挖放照樣印出來。
+  - **驗收**　堡壘第 2 條的上下台階次數明顯下降，`MakePathTaskFlowTest.fromAHighPlateauTheRoadCutsDownToTheGroundInsteadOfBridging` 照過；情境 `make_path_nether` 用直線版重跑，恢復「回程幾乎不再動工」的斷言並通過。
 
 - [ ] **R166. 採礦會挖掉自己腳下的目標方塊**
   - `MineTask.diggable` 只看搆不搆得到、看不看得到，站在目標方塊上時不必走位就直接挖。要走位時，`buildStandGoal` 排除站在目標格裡與目標在頭部那一格的站位；「腳下那格就是目標」只有砍樹才排除(`isApproachStandable` 的 `treeTarget && isMineTarget(belowSt)`)。`MineTaskFlowTest` 沒有站在目標上或薄地面的案例。
