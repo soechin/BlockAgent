@@ -7,10 +7,11 @@
 只列可能把驗收改鬆的改動，新增的斷言與測試不列。依檔案分組，每條附行號與原文：
   刪除      斷言、測試(連同裡面幾條斷言)、遊戲情境的登記、題庫的項目不見了
   修改      同一個方法裡讀起來相近的斷言前後各一行；改了名的測試
+  降級      必過斷言(check 等)改成必審斷言(TestKit.review)
   加深      斷言原文不變，但縮排變深(可能被包進條件或迴圈)
   新增停用  @Disabled、assume…、@unittest.skip 這類讓測試不跑的標記
 原文不變、只搬位置(含搬到別的檔案)或改排版的只計數。
-行號：「刪除」「修改」「加深」的第一個是起點那一版的行號，「→」後面與「新增」是終點那一版的行號。
+行號：「刪除」「修改」「降級」「加深」的第一個是起點那一版的行號，「→」後面與「新增」是終點那一版的行號。
 斷言吃的值在別處改掉(等待上限、場地佈置、算出條件的輔助方法)不會列出來，那要看完整的 diff。
 """
 import argparse
@@ -28,10 +29,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ROOTS = ("src/test", "src/gametest")
 SUFFIXES = (".java", ".py")
 ASSERTION, TEST, CASE, ENTRY, DISABLED = "斷言", "測試", "情境", "題庫項目", "停用"
-DELETED, MODIFIED, DEEPER, ADDED = "刪除", "修改", "加深", "新增"
+DELETED, MODIFIED, DEMOTED, DEEPER, ADDED = "刪除", "修改", "降級", "加深", "新增"
 
 # A call that fails the test when its condition does not hold; `expected…` computes a value and is not one.
-JAVA_ASSERT = re.compile(r"(?<![\w$])(?:check|assert\w*|expect(?!ed)\w*|fail)\s*\(|\bthrow\s+new\s+AssertionError\s*\(")
+JAVA_ASSERT = re.compile(r"(?<![\w$])(?:check|review|assert\w*|expect(?!ed)\w*|fail)\s*\(|\bthrow\s+new\s+AssertionError\s*\(")
 PY_ASSERT = re.compile(r"(?<![\w$])(?:assert\w*|fail)\s*\(|^[ \t]*assert\b", re.M)
 # Words that can stand right before a call; any other word there is the return type of a declaration.
 BEFORE_CALL = {"return", "else", "do", "yield", "throw", "and", "or", "not", "if", "in", "with", "await", "lambda"}
@@ -43,6 +44,8 @@ PY_DEF = re.compile(r"^([ \t]*)def\s+(\w+)\s*\(", re.M)
 JAVA_DISABLED = re.compile(r"@Disabled\w*|@Ignore\b|@Enabled\w+|(?<![\w$])assum\w+\s*\(")
 PY_DISABLED = re.compile(r"@(?:unittest\.)?skip\w*|\bskipTest\s*\(|\bSkipTest\b")
 ENTRY_NAME = re.compile(r'"(@?\w+)"')
+# TestKit.review marks a must-review assertion: it does not fail its case (docs/DEV_RULES.md §4).
+MUST_REVIEW = re.compile(r"review\s*\(")
 # How alike two assertions of one method must read to be one assertion edited, and two test names to be a rename.
 # Design choices: lower pairs unrelated ones, higher reports an edit as a deletion (which still lists it).
 ALIKE = 0.5
@@ -56,6 +59,7 @@ class Item:
         self.kind, self.line, self.end, self.text, self.key, self.indent = kind, line, end, text, key, indent
         # The method the assertion stands in; None outside any.
         self.owner = owner
+        self.review = kind == ASSERTION and bool(MUST_REVIEW.match(key))
 
 
 class Finding:
@@ -324,11 +328,12 @@ class Change:
                 if new.owner == target:
                     pairs.append((SequenceMatcher(None, old.key, new.key, autojunk=False).ratio(), old, new))
         taken = set()
-        for ratio, old, new in sorted(pairs, key=lambda p: (-p[0], p[1].line, p[2].line)):
+        # A must-pass assertion that became a must-review one is paired first, so the demotion shows as one.
+        for ratio, old, new in sorted(pairs, key=lambda p: (not (p[2].review and not p[1].review), -p[0], p[1].line, p[2].line)):
             if ratio < ALIKE or id(old) in taken or id(new) in taken:
                 continue
             taken.update((id(old), id(new)))
-            self.findings.append(Finding(MODIFIED, ASSERTION, old, new))
+            self.findings.append(Finding(DEMOTED if new.review and not old.review else MODIFIED, ASSERTION, old, new))
         for old in self.removed:
             if id(old) in taken:
                 continue
@@ -428,7 +433,7 @@ def render(changes, full=False):
             out.append("  (未逐條列出：" + "；".join(notes) + ")")
     if not totals:
         return "\n".join(out + ["沒有刪除或修改的斷言、測試與情境，也沒有新增的停用標記"])
-    order = [DELETED, MODIFIED, DEEPER, ADDED]
+    order = [DELETED, MODIFIED, DEMOTED, DEEPER, ADDED]
     summary = [f"{action}{kind} {count}" for (action, kind), count in sorted(totals.items(), key=lambda t: (order.index(t[0][0]), t[0][1]))]
     return "\n".join(out + ["合計：" + "、".join(summary)])
 

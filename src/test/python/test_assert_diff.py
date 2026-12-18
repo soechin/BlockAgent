@@ -104,6 +104,17 @@ class AssertDiffTest(unittest.TestCase):
                           '          → L15  check(settled, "600 秒內應該打完(剩 " + left + ")");', "合計：修改斷言 1"],
                          report((GAME, RING, after)))
 
+    def test_a_must_pass_assertion_made_must_review_is_a_demotion(self):
+        after = edit(RING, 'check(settled,\n\t\t\t"60 秒內應該打完(剩 " + left + ")");',
+                     'check(settled || fled, "應該打完或甩掉");\n\t\tif (review(settled, "60 秒內應該打完", "剩 " + left)) done();')
+        self.assertEqual([GAME, '  降級 斷言 L15  check(settled, "60 秒內應該打完(剩 " + left + ")");',
+                          '          → L16  if (review(settled, "60 秒內應該打完", "剩 " + left)) done();', "合計：降級斷言 1"],
+                         report((GAME, RING, after)))
+        loosened = edit(after, 'review(settled, "60 秒內應該打完"', 'review(settled || fled, "60 秒內應該打完"')
+        self.assertEqual("  修改 斷言 L16  if (review(settled, \"60 秒內應該打完\", \"剩 \" + left)) done();", report((GAME, after, loosened))[1])
+        self.assertEqual('  刪除 斷言 L16  if (review(settled, "60 秒內應該打完", "剩 " + left)) done();',
+                         report((GAME, after, edit(after, '\t\tif (review(settled, "60 秒內應該打完", "剩 " + left)) done();', "")))[1])
+
     def test_a_deleted_test_takes_its_assertions_with_it_in_one_line(self):
         after = edit(FOO, '\t@Test\n\tvoid keepsWidth() {\n\t\tassertEquals(1, width(), "寬度");\n\t\tassertFalse(wide());\n\t}\n\n', "")
         self.assertEqual([UNIT, "  刪除 測試 L12  void keepsWidth() {  (連同裡面 2 條斷言)", "合計：刪除斷言 2、刪除測試 1"],
