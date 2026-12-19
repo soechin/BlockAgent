@@ -643,7 +643,7 @@ class MineCavityBenchmarkTest {
 		Rig r = new Rig(b, start, List.of(Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE),
 			Set.of(Blocks.COAL_ORE, Blocks.COPPER_ORE, Blocks.GOLD_ORE,
 				Blocks.DEEPSLATE_COAL_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.DEEPSLATE_GOLD_ORE));
-		// 封住擷取區塊底面，避免洞穴底部邊界外的空氣讓掉落物掉進虛空
+		// 封住 NBT 擷取範圍底面以避免邊界外假虛空；真實深裂谷掉落無法撿取由 MineScenariosTest.undergroundChasmUncollectableDrops 另行驗證
 		r.fill(b.x1, b.y1 - 1, b.z1, b.x2, b.y1 - 1, b.z2, Blocks.BEDROCK);
 		List<BlockPos> ores = new ArrayList<>();
 		for (var e : map.blocks().entrySet()) {

@@ -698,4 +698,143 @@ class MineTaskFlowTest {
 		long spent = s.h.tick - brokenAt[0];
 		assertTrue(spent >= 300 && spent <= 300 + 20, "挖掉後在地面撿了 " + spent + " tick");
 	}
+
+	private static ItemStack enchanted(Site s, net.minecraft.world.item.Item item,
+									   net.minecraft.resources.ResourceKey<net.minecraft.world.item.enchantment.Enchantment> key,
+									   int level) {
+		ItemStack stack = new ItemStack(item);
+		var reg = s.c.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+		stack.enchant(reg.getOrThrow(key), level);
+		return stack;
+	}
+
+	/** 背包無空格且只有鐵礦石方塊未滿，但使用普通鐵鎬(實際掉粗鐵)：預檢即以 INVENTORY_FULL 拒絕，不誤判為可容納。 */
+	@Test
+	void fullInventoryWithMismatchedBlockStackFailsInventoryFull() {
+		Site s = new Site();
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.c.give(0, Items.IRON_PICKAXE, 1);
+		s.c.give(1, Items.IRON_ORE, 10);
+		s.start(1);
+
+		Event failed = s.finish(100);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=INVENTORY_FULL block=iron_ore collected=0/1 mined=0 "), failed.text());
+		assertEquals(0, s.h.nav.started, "不符預期掉落物時不應開始移動");
+		assertTrue(s.c.sent.isEmpty(), "不應開挖：" + s.c.sent);
+	}
+
+	/** 背包無空格但已有未滿鐵礦石方塊，且指定絲綢之觸鐵鎬(實際掉鐵礦石方塊)：應可正常開採並疊進該格。 */
+	@Test
+	void fullInventoryWithSilkTouchMatchesOreBlockStack() {
+		Site s = new Site();
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.c.give(0, enchanted(s, Items.IRON_PICKAXE, net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH, 1));
+		s.c.give(1, Items.IRON_ORE, 10);
+		s.c.drops(Blocks.IRON_ORE, Items.IRON_ORE, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.IRON_ORE), "iron_ore", 1, 16, false, ItemMatcher.parse("silk_touch"));
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
+		assertEquals(11, s.c.count(Items.IRON_ORE));
+	}
+
+	/** 背包無空格但只有未滿粗鐵堆疊，且指定絲綢之觸鐵鎬(實際掉鐵礦石方塊)：應回報 INVENTORY_FULL。 */
+	@Test
+	void fullInventoryWithSilkTouchRejectsRawOreStack() {
+		Site s = new Site();
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.c.give(0, enchanted(s, Items.IRON_PICKAXE, net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH, 1));
+		s.c.give(1, Items.RAW_IRON, 10);
+		s.c.drops(Blocks.IRON_ORE, Items.IRON_ORE, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.IRON_ORE), "iron_ore", 1, 16, false, ItemMatcher.parse("silk_touch"));
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event failed = s.finish(100);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=INVENTORY_FULL block=iron_ore collected=0/1 mined=0 "), failed.text());
+		assertTrue(s.c.sent.isEmpty(), "不應開挖：" + s.c.sent);
+	}
+
+	/** 時運 III 採青金石礦(單格掉 6 個)：正確計數、回報 inv_change 且不超挖其餘兩格。 */
+	@Test
+	void fortuneLapisMultiDropCountsAndReportsAccurately() {
+		Site s = new Site();
+		BlockPos second = new BlockPos(6, 64, 2);
+		BlockPos third = new BlockPos(6, 64, -2);
+		s.c.block(ORE, Blocks.LAPIS_ORE);
+		s.c.block(second, Blocks.LAPIS_ORE);
+		s.c.block(third, Blocks.LAPIS_ORE);
+		s.c.drops(Blocks.LAPIS_ORE, Items.LAPIS_LAZULI, 6);
+		s.c.give(0, enchanted(s, Items.DIAMOND_PICKAXE, net.minecraft.world.item.enchantment.Enchantments.FORTUNE, 3));
+		s.task = new MineTask(s.h.kit, List.of(Blocks.LAPIS_ORE), "lapis_ore", 6, 16, false, ItemMatcher.parse("fortune"));
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=lapis_ore collected=6/6 mined=1 extra_dug=0 "), done.text());
+		assertTrue(done.text().contains("inv_change=lapis_lazuli:+6"), done.text());
+		assertEquals(6, s.c.count(Items.LAPIS_LAZULI));
+		assertTrue(s.c.serverBlock(second).is(Blocks.LAPIS_ORE));
+		assertTrue(s.c.serverBlock(third).is(Blocks.LAPIS_ORE));
+	}
+
+	/** 普通鐵鎬採石頭(掉圓石)：背包無空格且只有未滿原石(stone)堆疊時回報 INVENTORY_FULL；有未滿圓石堆疊時成功。 */
+	@Test
+	void stoneDropMatchesCobblestoneNotStoneWithPlainPickaxe() {
+		Site sFail = new Site();
+		sFail.c.floor(-8, -8, 12, 8, 63, Blocks.DIRT);
+		sFail.c.block(ORE, Blocks.STONE);
+		sFail.c.drops(Blocks.STONE, Items.COBBLESTONE, 1);
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) sFail.c.give(slot, Items.DIRT, 64);
+		sFail.c.give(0, Items.IRON_PICKAXE, 1);
+		sFail.c.give(1, Items.STONE, 10);
+		sFail.task = new MineTask(sFail.h.kit, List.of(Blocks.STONE), "stone", 1, 16, false);
+		assertTrue(sFail.h.start(sFail.task).isOk());
+		Event failed = sFail.finish(100);
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=INVENTORY_FULL block=stone collected=0/1 mined=0 "), failed.text());
+		FakeClient.release();
+
+		Site sOk = new Site();
+		sOk.c.floor(-8, -8, 12, 8, 63, Blocks.DIRT);
+		sOk.c.block(ORE, Blocks.STONE);
+		sOk.c.drops(Blocks.STONE, Items.COBBLESTONE, 1);
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) sOk.c.give(slot, Items.DIRT, 64);
+		sOk.c.give(0, Items.IRON_PICKAXE, 1);
+		sOk.c.give(1, Items.COBBLESTONE, 10);
+		sOk.task = new MineTask(sOk.h.kit, List.of(Blocks.STONE), "stone", 1, 16, false);
+		assertTrue(sOk.h.start(sOk.task).isOk());
+		Event done = sOk.finish(200);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=stone collected=1/1 mined=1 "), done.text());
+		assertEquals(11, sOk.c.count(Items.COBBLESTONE));
+	}
+
+	/** 驗證 expectedDropItems 在非絲綢之觸與絲綢之觸下的常見礦物與方塊映射。 */
+	@Test
+	void expectedDropItemsMatchesVanillaAndSilkTouchMapping() {
+		assertEquals(java.util.Set.of(Items.RAW_IRON), MineTask.expectedDropItems(List.of(Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE), false));
+		assertEquals(java.util.Set.of(Items.IRON_ORE, Items.DEEPSLATE_IRON_ORE),
+			MineTask.expectedDropItems(List.of(Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE), true));
+		assertEquals(java.util.Set.of(Items.RAW_COPPER), MineTask.expectedDropItems(List.of(Blocks.COPPER_ORE), false));
+		assertEquals(java.util.Set.of(Items.RAW_GOLD), MineTask.expectedDropItems(List.of(Blocks.GOLD_ORE), false));
+		assertEquals(java.util.Set.of(Items.DIAMOND), MineTask.expectedDropItems(List.of(Blocks.DIAMOND_ORE), false));
+		assertEquals(java.util.Set.of(Items.LAPIS_LAZULI), MineTask.expectedDropItems(List.of(Blocks.LAPIS_ORE), false));
+		assertEquals(java.util.Set.of(Items.REDSTONE), MineTask.expectedDropItems(List.of(Blocks.REDSTONE_ORE), false));
+		assertEquals(java.util.Set.of(Items.COAL), MineTask.expectedDropItems(List.of(Blocks.COAL_ORE), false));
+		assertEquals(java.util.Set.of(Items.COBBLESTONE), MineTask.expectedDropItems(List.of(Blocks.STONE), false));
+		assertEquals(java.util.Set.of(Items.COBBLED_DEEPSLATE), MineTask.expectedDropItems(List.of(Blocks.DEEPSLATE), false));
+		assertEquals(java.util.Set.of(Items.FLINT, Items.GRAVEL), MineTask.expectedDropItems(List.of(Blocks.GRAVEL), false));
+		assertEquals(java.util.Set.of(Items.GOLD_NUGGET, Items.GILDED_BLACKSTONE),
+			MineTask.expectedDropItems(List.of(Blocks.GILDED_BLACKSTONE), false));
+		assertEquals(java.util.Set.of(Items.OAK_LOG), MineTask.expectedDropItems(List.of(Blocks.OAK_LOG), false));
+		assertEquals(java.util.Set.of(Items.OAK_LOG), MineTask.expectedDropItems(List.of(Blocks.OAK_LOG), true));
+	}
 }

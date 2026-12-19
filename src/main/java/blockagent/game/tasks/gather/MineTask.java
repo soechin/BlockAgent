@@ -249,12 +249,15 @@ public final class MineTask extends Task {
 		return blockSet.contains(state.getBlock());
 	}
 
-	/** 收集目標方塊的預期物品集合(方塊本身支援絲綢之觸，加上原版非絲綢之觸掉落)，同時作為實收計數與尋路墊腳保護集合(R168)。 */
-	public static Set<Item> targetYieldItems(List<Block> targets) {
+	/** 依是否使用絲綢之觸回傳目標方塊實際預期的掉落物品集合(僅使用 registry 路徑查表以符合靜態規則)。 */
+	public static Set<Item> expectedDropItems(List<Block> targets, boolean silkTouch) {
 		Set<Item> out = new LinkedHashSet<>();
 		for (Block b : targets) {
-			Item item = b.asItem();
-			if (!new ItemStack(item).isEmpty()) out.add(item);
+			Item blockItem = b.asItem();
+			if (silkTouch) {
+				if (!new ItemStack(blockItem).isEmpty()) out.add(blockItem);
+				continue;
+			}
 			String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
 			String dropPath = switch (path) {
 				case "iron_ore", "deepslate_iron_ore" -> "raw_iron";
@@ -280,14 +283,37 @@ public final class MineTask extends Task {
 			};
 			if (dropPath != null) {
 				BuiltInRegistries.ITEM.getOptional(Identifier.withDefaultNamespace(dropPath)).ifPresent(out::add);
+				// 鍍金黑石與礫石在非絲綢之觸下仍可能直接掉落原方塊本身
+				if (("gilded_blackstone".equals(path) || "gravel".equals(path)) && !new ItemStack(blockItem).isEmpty()) {
+					out.add(blockItem);
+				}
+			} else if (!new ItemStack(blockItem).isEmpty()) {
+				out.add(blockItem);
 			}
 		}
 		return Set.copyOf(out);
 	}
 
-	/** 背包是否還有空格，或能將目標方塊的預期物品疊進既有未滿堆疊。 */
-	public static boolean canReceiveAnyTarget(LocalPlayer player, List<Block> targets) {
-		return canReceiveAny(player, targetYieldItems(targets));
+	/** 收集目標方塊的預期物品聯集(絲綢之觸與非絲綢之觸)，作為實收計數與尋路墊腳保護集合(R168)。 */
+	public static Set<Item> targetYieldItems(List<Block> targets) {
+		Set<Item> out = new LinkedHashSet<>(expectedDropItems(targets, false));
+		out.addAll(expectedDropItems(targets, true));
+		return Set.copyOf(out);
+	}
+
+	/** 依目前背包與 {@code toolMatcher} 判斷採掘 {@code sampleState} 時實際會不會使用絲綢之觸工具。 */
+	static boolean willUseSilkTouch(LocalPlayer player, BlockState sampleState, ItemMatcher toolMatcher) {
+		int slot = toolMatcher != null && !toolMatcher.isAny()
+			? Inv.findBestMiningTool(player, sampleState, toolMatcher, true)
+			: Inv.findDefaultMiningTool(player, sampleState, Inv.MAIN_SIZE);
+		if (slot < 0) return false;
+		return Inv.infoOf(Inv.stackAt(player, slot)).enchants().getOrDefault("silk_touch", 0) > 0;
+	}
+
+	/** 背包是否還有空格，或能將目前工具實際會產出的目標掉落物疊進既有未滿堆疊。 */
+	public static boolean canReceiveAnyTarget(LocalPlayer player, List<Block> targets, ItemMatcher toolMatcher) {
+		boolean silk = !targets.isEmpty() && willUseSilkTouch(player, targets.getFirst().defaultBlockState(), toolMatcher);
+		return canReceiveAny(player, expectedDropItems(targets, silk));
 	}
 
 	private static boolean canReceiveAny(LocalPlayer player, Set<Item> yieldItems) {
@@ -302,7 +328,7 @@ public final class MineTask extends Task {
 	}
 
 	boolean canReceiveTarget(LocalPlayer player) {
-		return canReceiveAny(player, targetYieldItems);
+		return canReceiveAnyTarget(player, blocks, toolMatcher);
 	}
 
 	boolean isTargetYieldItem(Item item) {

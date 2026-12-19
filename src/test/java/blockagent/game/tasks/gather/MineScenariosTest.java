@@ -612,4 +612,33 @@ class MineScenariosTest {
 		assertEquals(0, s.dropsLeftCount());
 		assertTrue(s.endEvent().text().contains("inv_change="), s.endEvent().text());
 	}
+
+	/** 真實地底深裂谷情境：礦脈懸在 16 格深裂谷邊緣(底部為基岩)，驗證不會因封底而掩蓋掉落物無法撿取的問題。 */
+	@Test
+	void undergroundChasmUncollectableDrops() {
+		Box b = new Box(-3, 47, -4, 8, 68, 4);
+		Rig r = new Rig(b, new BlockPos(0, 64, 0), Blocks.IRON_ORE, Set.of());
+		r.fill(-4, 47, -5, 9, 69, 5, Blocks.STONE);
+		// 基岩底板(y=47)上方開 16 格深地下裂谷(x=3..7, y=48..66, z=-3..3)
+		r.fill(3, 47, -3, 7, 47, 3, Blocks.BEDROCK);
+		r.fill(3, 48, -3, 7, 66, 3, Blocks.AIR);
+		// 裂谷西側洞穴站台(x=-2..2, y=64..66, z=-2..2)
+		r.fill(-2, 64, -2, 2, 66, 2, Blocks.AIR);
+		// 8 格鐵礦懸在裂谷上方 y=64，下方直通 y=48 基岩
+		r.fill(3, 64, -1, 4, 64, 2, Blocks.IRON_ORE);
+		r.c.give(0, Items.IRON_PICKAXE, 1);
+
+		OutcomeStats s = r.runMine("undergroundChasmUncollectableDrops", "iron_ore", 8, 16,
+			List.of(Items.RAW_IRON, Items.COBBLESTONE), 64, null,
+			new int[]{64}, 0);
+		assertFalse(s.fellBelowFloor(), "不得掉下裂谷");
+		assertEquals(0f, s.hpLost(), "不得受傷");
+		assertEquals("task_failed", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("code=PATH_BLOCKED"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=0/8"), s.endEvent().text());
+		assertTrue(s.diff().targetDug() <= MineTask.DRY_BREAK_LIMIT,
+			"連續無實收應於 DRY_BREAK_LIMIT 內停手，實際 targetDug=" + s.diff().targetDug());
+		assertTrue(s.endEvent().text().contains("drops_left=" + s.diff().targetDug()),
+			"墜入地底裂谷的掉落物應誠實回報：" + s.endEvent().text());
+	}
 }
