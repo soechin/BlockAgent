@@ -82,7 +82,150 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("nether_path_scan", (k, _) -> netherPathScan(k));
 			arena.test("nether_terrain_capture", (k, _) -> netherTerrainCapture(k));
 		}
+		// 每次重建原版世界，重跑用 -PtestSeed=紀錄的數字。
+		String seed = System.getProperty("blockagent.test.seed", "1");
+		try (var arena = suite.arena(TestKit.vanillaWorld(seed, true), k -> {
+			k.difficulty("normal");
+			k.cmd("gamerule spawn_mobs true");
+			k.cmd("gamerule spawn_monsters true");
+			k.cmd("gamerule advance_time true");
+			k.start();
+			return k.myPos();
+		}).freshOnRepeat()) {
+			arena.test("nether_road_sample", (k, _) -> sampleRoad(k));
+		}
 		suite.finish();
+	}
+
+	private void sampleRoad(TestKit k) {
+		giveNetherKit(k);
+		var endpoints = k.server.computeOnServer(s -> {
+			ServerLevel level = s.getLevel(net.minecraft.world.level.Level.NETHER);
+			long seed = level.getSeed();
+			System.out.println("[data] sample version=" + net.minecraft.SharedConstants.getCurrentVersion().name()
+				+ " seed=" + seed + " difficulty=" + level.getDifficulty() + " setup=tp,netherKit");
+			// 奇偶種子分成短軸向與長斜向。從固定基準附近選柱，只查腳底與頭部，不以能不能走通篩選。
+			var random = new java.util.Random(seed);
+			boolean diagonal = (seed & 1) == 0;
+			int run = (diagonal ? 24 : 12) + random.nextInt(6);
+			int side = diagonal ? run / 2 : 0;
+			for (int i = 0; i < 8; i++) {
+				BlockPos anchor = NETHER_FROM.south(random.nextInt(33) - 16);
+				BlockPos from = sampleFeet(level, anchor);
+				BlockPos to = sampleFeet(level, anchor.offset(run, 0, side));
+				if (from == null || to == null) {
+					System.out.println("[data] invalid anchor=" + anchor + " dx=" + run + " dz=" + side
+						+ " noStand=" + (from == null ? "start" : "goal"));
+					continue;
+				}
+				var line = new blockagent.core.nav.RoadLine(new blockagent.core.nav.Goal.Road(
+					from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ()));
+				StringBuilder terrain = new StringBuilder();
+				for (int col = 0; col < line.size(); col++) {
+					var at = new BlockPos(line.x(col), (int) Math.round(line.baseY(col)), line.z(col));
+					terrain.append(level.getFluidState(at.below()).is(net.minecraft.tags.FluidTags.LAVA) ? 'L'
+						: solid(level, at.getX(), at.getY(), at.getZ()) ? '#'
+						: standable(level, at.getX(), at.getY(), at.getZ()) ? '.' : '?');
+				}
+				System.out.println("[data] candidate from=" + from.toShortString() + " to=" + to.toShortString()
+					+ " profile=" + terrain + " independentWalk=" + walkReach(level, from, to));
+				return List.of(from, to);
+			}
+			return List.<BlockPos>of();
+		});
+		check(!endpoints.isEmpty(), "沒有合法起訖，這次沒有測到路線");
+		BlockPos from = endpoints.getFirst(), to = endpoints.getLast();
+		k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(from));
+		check(k.waitUntil(400, mc -> mc.level.dimension().equals(net.minecraft.world.level.Level.NETHER)
+			&& mc.level.isLoaded(to) && mc.player.blockPosition().equals(from)), "起點或終點未就緒");
+		k.onServer(s -> {
+			var p = k.me(s);
+			System.out.println("[data] initial hp=" + p.getHealth() + " food=" + p.getFoodData().getFoodLevel()
+				+ " inventory=" + p.getInventory().getNonEquipmentItems());
+		});
+		int mark = TestKit.mark(k);
+		int[] before = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
+		try {
+			var outward = new java.util.LinkedHashSet<BlockPos>();
+			if (!sampleLeg(k, "make_path", to, outward)) return;
+			var back = new java.util.LinkedHashSet<BlockPos>();
+			boolean arrived = sampleLeg(k, "goto", from, back);
+			long shared = back.stream().filter(outward::contains).count();
+			System.out.println("[data] return arrived=" + arrived + " sharedFeet=" + shared + "/" + back.size()
+				+ " outwardFeet=" + outward.size() + " walkAfter=" + k.server.computeOnServer(s ->
+					walkReach(s.getLevel(net.minecraft.world.level.Level.NETHER), from, to)));
+		} finally {
+			String log = TestKit.since(k, mark);
+			for (String row : log.lines().toList()) {
+				if (row.contains("\"nav_search\"") || row.contains("\"nav_step\"") || row.contains("\"nav_replan\"")
+					|| row.contains("\"task_failed\"") || row.contains("\"source\":\"reflex\"")) System.out.println("[road-event] " + row);
+			}
+			int[] after = k.server.computeOnServer(s -> hurtAndDeaths(k.me(s)));
+			System.out.println("[data] damageTenths=" + (after[0] - before[0]) + " deaths=" + (after[1] - before[1]));
+			check(after[1] == before[1], "地獄試走死亡");
+			TestKit.review(after[0] == before[0], "地獄試走未受傷", "傷害 " + (after[0] - before[0]) / 10.0);
+		}
+	}
+
+	/** 從熔岩海上方到比基準高 32 格的洞穴，先選接近基準高度的合法站位。 */
+	private static BlockPos sampleFeet(ServerLevel level, BlockPos anchor) {
+		for (int offset = 0; offset <= 32; offset++) {
+			for (int y : new int[]{anchor.getY() + offset, anchor.getY() - offset}) {
+				if (y < 32 || !standable(level, anchor.getX(), y, anchor.getZ())) continue;
+				var feet = new BlockPos(anchor.getX(), y, anchor.getZ());
+				if (level.getBlockState(feet.below()).isFaceSturdy(level, feet.below(), Direction.UP)
+					&& !level.getBlockState(feet.below()).is(Blocks.MAGMA_BLOCK) && level.getBlockState(feet).isAir()) return feet;
+			}
+		}
+		return null;
+	}
+
+	/** 一趟只下令一次。逐 tick 觀測站位，沒有下一段傳送、補給或重試。 */
+	private static boolean sampleLeg(TestKit k, String action, BlockPos goal, java.util.Set<BlockPos> feet) {
+		boolean build = action.equals("make_path");
+		int mark = TestKit.mark(k);
+		var command = args("x", goal.getX(), "y", goal.getY(), "z", goal.getZ(), "wait_sec", 0);
+		if (!build) command.addProperty("range", 0);
+		System.out.println("[data] command=" + action + " " + command);
+		var result = k.ai.call(k.ctx, action, command);
+		check(result.ok(), action + " 啟動失敗 " + result.text());
+		int still = 0, longest = 0;
+		boolean reached = false;
+		BlockPos last = null;
+		// 採樣上限沿用既有地獄開路與回程預算。只數站在地上的格子，跳過的欄位不推定經過。
+		int limit = (build ? NETHER_MAKE_SECONDS : NETHER_WALK_SECONDS) * 20;
+		for (int t = 0; t < limit && k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask()); t++) {
+			BlockPos pos = k.ctx.computeOnClient(mc -> mc.player.onGround() ? k.agent().nav.feet().immutable() : null);
+			if (pos != null) feet.add(pos);
+			// 等到 MCP 事件送達才查位置，玩家可能已滑出終點格。同步觀察伺服器是否實際進過該格。
+			if (!reached) reached = k.server.computeOnServer(s -> k.me(s).blockPosition().equals(goal));
+			still = pos != null && pos.equals(last) ? still + 1 : 0;
+			longest = Math.max(longest, still);
+			last = pos;
+			k.ctx.waitTick();
+		}
+		boolean entered = reached || k.server.computeOnServer(s -> k.me(s).blockPosition().equals(goal));
+		String end = TestKit.untilEnds(k, result.text(), NETHER_WALK_SECONDS);
+		String log = TestKit.since(k, mark);
+		boolean success = end.contains("task_done: task=" + action) && (!build || end.contains("arrived=true"));
+		System.out.println("[data] leg=" + action + " goal=" + goal.toShortString() + " longestStillTicks=" + longest
+			+ " serverEntered=" + entered + " feet=" + feet.stream().map(BlockPos::toShortString).toList() + " result=" + end.replace('\n', ' '));
+		k.onServer(s -> {
+			var p = k.me(s);
+			var level = s.getLevel(net.minecraft.world.level.Level.NETHER);
+			long unsupported = feet.stream().filter(at -> !solid(level, at.getX(), at.getY() - 1, at.getZ())).count();
+			long dark = feet.stream().filter(at -> level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at) == 0).count();
+			System.out.println("[data] leg=" + action + " server=" + p.blockPosition() + " noFloorSamples=" + unsupported
+				+ " zeroBlockLight=" + dark + " food=" + p.getFoodData().getFoodLevel() + " hp=" + p.getHealth()
+				+ " cobble=" + p.getInventory().countItem(Items.COBBLESTONE) + " torches=" + p.getInventory().countItem(Items.TORCH));
+			if (success) {
+				check(entered || p.blockPosition().equals(goal), "回報抵達但伺服器未進入終點 " + goal);
+				System.out.println("[data] settledOnGoal=" + p.blockPosition().equals(goal) + " goal=" + goal);
+			}
+		});
+		check(!log.contains("partial_segment_loop"), "自然地形出現分段循環，須核對同趟搜尋 " + end);
+		if (!build) check(!end.contains("placed=") && !end.contains("dug=") && !log.contains("\"nav_step\""), "回程額外施工 " + end);
+		return TestKit.review(success && !feet.isEmpty(), build ? "自然地獄開路抵達且有站位" : "自然地獄單次回程抵達且有站位", end);
 	}
 
 	private static BlockPos netherSetup(TestKit k) {
@@ -1595,14 +1738,42 @@ public class BuildGameTest implements FabricClientGameTest {
 		int mark = TestKit.mark(k);
 		try {
 			long t0 = System.nanoTime();
-			String made = untilDone(k, k.ai.call(k.ctx, "make_path", args("x", NETHER_TO.getX(), "y", NETHER_TO.getY(), "z", NETHER_TO.getZ(),
-				"wait_sec", 1)), NETHER_MAKE_SECONDS);
+			var start = k.ai.call(k.ctx, "make_path", args("x", NETHER_TO.getX(), "y", NETHER_TO.getY(), "z", NETHER_TO.getZ(),
+				"wait_sec", 0));
+			var records = new java.util.ArrayList<String>();
+			var pending = new java.util.HashMap<BlockPos, BlockState>();
+			var confirmed = new java.util.HashSet<BlockPos>();
+			var placed = new java.util.HashSet<BlockPos>();
+			k.ctx.runOnClient(mc -> {
+				check(k.agent().tasks.hasActiveTask(), "開路任務應已啟動");
+				var events = k.agent().tasks.events();
+				events.whenSelfPlaced((pos, _) -> placed.add(pos.immutable()));
+				events.whenSelfBroke((pos, state) -> {
+					var stack = mc.player.getMainHandItem();
+					String held = stack.isEmpty() ? "hand" : Inv.id(stack);
+					String pair = blockagent.game.world.RuleGuard.shortId(state) + " " + held;
+					records.add(pair);
+					// 拆掉本趟剛鋪的方塊也要驗工具，但 dug 只計原有地形。
+					if (!placed.contains(pos)) pending.put(pos.immutable(), state);
+					else System.out.println("[nether-dig] removed own placement=" + pos);
+					System.out.println("[nether-dig] tick=" + k.agent().tick() + " pos=" + pos.toShortString() + " " + pair);
+				});
+				events.whenServerBlock((_, pos, state) -> {
+					BlockState was = pending.remove(pos);
+					if (was == null) return;
+					if (!state.is(was.getBlock())) confirmed.add(pos.immutable());
+					else System.out.println("[nether-dig] unchanged=" + pos);
+				});
+			});
+			String made = untilDone(k, start, NETHER_MAKE_SECONDS);
 			long t1 = System.nanoTime();
 			System.out.println("[nether] make_path " + (t1 - t0) / 1_000_000_000 + " s：" + made.replace('\n', ' '));
-			String digs = digReport(TestKit.since(k, mark));
-			System.out.println("[nether] 每次挖的方塊、手持物、tick：" + digs);
+			String digs = digReport(records);
+			System.out.println("[nether] 每次挖的方塊、手持物：" + digs);
 			System.out.println("[nether] " + searchReport(TestKit.since(k, mark)));
 			check(made.contains("task_done: task=make_path") && made.contains("arrived=true"), "make_path 應開到終點：" + made);
+			System.out.println("[nether-dig] attempts=" + records.size() + " confirmed=" + confirmed.size() + " pending=" + pending.keySet());
+			check(!confirmed.isEmpty() && confirmed.size() == count(made, "dug"), "伺服器確認與回報不符 " + confirmed.size() + " " + made);
 			check(!digs.contains("工具不對"), "整趟都應拿對的工具挖：" + digs);
 			// 只靠走要繞 124 格；路要走很多趟，直著開(鑿山壁、鋪過岩漿)比較划算
 			check(count(made, "dug") + count(made, "placed") >= NETHER_MIN_WORK, "這條線應真的動工：" + made);
@@ -1655,7 +1826,9 @@ public class BuildGameTest implements FabricClientGameTest {
 			searches++;
 			total += expanded;
 			max = Math.max(max, expanded);
-			if (expanded >= Integer.parseInt(m.group(2))) exhausted++;
+			// 直線排路不使用展開額度，budget=0 不能算耗盡。
+			int budget = Integer.parseInt(m.group(2));
+			if (budget > 0 && expanded >= budget) exhausted++;
 		}
 		java.util.regex.Matcher plan = java.util.regex.Pattern.compile("\"nav_search\"[^}]*? plan_ms=(\\d+)").matcher(log);
 		long planTotal = 0, planMax = 0;
@@ -1723,23 +1896,14 @@ public class BuildGameTest implements FabricClientGameTest {
 	/** 地獄情境帶的工具。 */
 	private static final List<String> NETHER_TOOLS = List.of("diamond_pickaxe", "iron_shovel", "iron_axe");
 
-	/**
-	 * make_path 每次挖({@code path_dig} 紀錄)按「方塊、手持物」統計次數與平均 tick。帶的工具裡有比空手快的，手上卻不是最快的那把，
-	 * 那一行標「工具不對」。
-	 */
-	private static String digReport(String log) {
-		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"path_dig\"[^}]*?\"result\":\"\\S+ (\\S+) held=(\\S+) ticks=(\\d+)").matcher(log);
-		java.util.Map<String, int[]> stats = new java.util.TreeMap<>();
-		while (m.find()) {
-			int[] st = stats.computeIfAbsent(m.group(1) + " " + m.group(2), _ -> new int[2]);
-			st[0]++;
-			st[1] += Integer.parseInt(m.group(3));
-		}
+	/** 核對每次預測破壞的手持物，含伺服器未確認的嘗試。 */
+	private static String digReport(List<String> records) {
+		java.util.Map<String, Integer> stats = new java.util.TreeMap<>();
+		for (String pair : records) stats.merge(pair, 1, Integer::sum);
 		StringBuilder out = new StringBuilder();
 		for (var e : stats.entrySet()) {
 			String[] bh = e.getKey().split(" ");
-			out.append("\n  ").append(bh[0]).append(" 用 ").append(bh[1]).append("：").append(e.getValue()[0]).append(" 次，平均 ")
-				.append(e.getValue()[1] / e.getValue()[0]).append(" tick");
+			out.append("\n  ").append(bh[0]).append(" 用 ").append(bh[1]).append("：").append(e.getValue()).append(" 次");
 			if (!rightTool(bh[0], bh[1])) out.append("　工具不對");
 		}
 		return out.toString();
