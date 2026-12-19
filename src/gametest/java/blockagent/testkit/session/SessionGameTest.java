@@ -48,6 +48,7 @@ public class SessionGameTest implements FabricClientGameTest {
 			k.flatArena(c, 20);
 			return c;
 		}).afterEach(SessionGameTest::cleanUp)) {
+			arena.test("walk_contact", this::walkContact);
 			arena.test("keys_no_conflict", (k, c) -> keysNoConflict(k));
 			arena.test("mouse_and_cursor", (k, c) -> mouseAndCursor(k, c));
 			arena.test("pause_stops", this::pauseStops);
@@ -81,6 +82,46 @@ public class SessionGameTest implements FabricClientGameTest {
 	}
 
 	/** 每個情境結束後收拾方塊、實體、背包與玩家狀態(不動工作階段的 READY/PAUSED/RUNNING 切換)。 */
+	/** 只比較按鍵能通過的高度。直道尾端設牆，消除輸入起訖相差一 tick 的影響。 */
+	private void walkContact(TestKit k, BlockPos c) {
+		boolean auto = k.ctx.computeOnClient(mc -> mc.options.autoJump().get());
+		try {
+			k.ctx.runOnClient(mc -> mc.options.autoJump().set(false));
+			for (String mode : new String[]{"flat", "slab", "wall", "jump"}) {
+				String surface = switch (mode) {
+					case "flat" -> "air";
+					case "slab" -> "stone_slab[type=bottom]";
+					default -> "stone";
+				};
+				k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+				k.cmd("fill " + TestKit.pos(c.south()) + " " + TestKit.pos(c.south(5)) + " " + surface);
+				k.cmd("fill " + TestKit.pos(c.south(6)) + " " + TestKit.pos(c.south(6).above(3)) + " stone");
+				k.ctx.waitTicks(5);
+				var input = k.ctx.getInput();
+				if (mode.equals("jump")) input.holdKey(o -> o.keyJump);
+				try {
+					// 兩秒前進足以走到五格外。放開一秒後應已落地。
+					input.holdKeyFor(o -> o.keyUp, 40);
+				} finally {
+					input.releaseKey(o -> o.keyJump);
+				}
+				k.ctx.waitTicks(20);
+				var server = k.server.computeOnServer(s -> k.me(s).position());
+				var client = k.ctx.computeOnClient(mc -> mc.player.position());
+				double rise = mode.equals("slab") ? 0.5 : mode.equals("jump") ? 1 : 0;
+				int end = mode.equals("wall") ? 0 : 5;
+				System.out.println("[data] walk_contact " + mode + " server=" + server + " client=" + client + " start=" + c);
+				for (var at : java.util.List.of(server, client)) {
+					check(BlockPos.containing(at).getZ() - c.getZ() == end && at.y == c.getY() + rise, mode + " 停點 " + at);
+				}
+				check(k.ctx.computeOnClient(mc -> mc.player.onGround() && !mc.options.keyUp.isDown()
+					&& !mc.options.keyJump.isDown()), mode + " 未落地或未放開按鍵");
+			}
+		} finally {
+			k.ctx.runOnClient(mc -> mc.options.autoJump().set(auto));
+		}
+	}
+
 	private static void cleanUp(TestKit k, BlockPos c) {
 		if (k.agent().session.state() == blockagent.core.Session.State.ENDED) return;
 		if (k.agent().session.isRunning()) k.ai.call(k.ctx, "stop");
