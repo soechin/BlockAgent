@@ -49,6 +49,8 @@ public class SessionGameTest implements FabricClientGameTest {
 			return c;
 		}).afterEach(SessionGameTest::cleanUp)) {
 			arena.test("walk_contact", this::walkContact);
+			arena.test("edge_landing", this::edgeLanding);
+			arena.test("edge_switch", this::edgeSwitch);
 			arena.test("keys_no_conflict", (k, c) -> keysNoConflict(k));
 			arena.test("mouse_and_cursor", (k, c) -> mouseAndCursor(k, c));
 			arena.test("pause_stops", this::pauseStops);
@@ -119,6 +121,56 @@ public class SessionGameTest implements FabricClientGameTest {
 			}
 		} finally {
 			k.ctx.runOnClient(mc -> mc.options.autoJump().set(auto));
+		}
+	}
+
+	/** 已載入區塊的交界，左側固定一格落點。岩漿只查接觸，不比火傷。 */
+	private void edgeLanding(TestKit k, BlockPos c) {
+		BlockPos edge = new BlockPos(c.getX() & ~15, c.getY(), c.getZ());
+		BlockPos pit = edge.west();
+		for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) k.setBlock(pit.relative(side), Blocks.STONE.defaultBlockState());
+		// 飢餓低於自然回血門檻，避免等待同步時回血。
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(16));
+		for (Block fluid : List.of(Blocks.WATER, Blocks.AIR, Blocks.LAVA)) {
+			k.cmd("tp @p " + TestKit.pos(edge.above()));
+			k.setBlock(pit, fluid.defaultBlockState());
+			k.ctx.waitTicks(5);
+			k.cmd("tp @p " + TestKit.pos(fluid == Blocks.LAVA ? pit : pit.above(4)));
+			k.ctx.waitTicks(30); // 四格落地後留出同步時間
+			int contact = k.server.computeOnServer(s -> k.me(s).isInLava() ? 2 : k.me(s).isInWater() ? 1 : 0);
+			float hp = k.server.computeOnServer(s -> k.me(s).getHealth());
+			System.out.println("[data] edge_landing pit=" + pit + " fluid=" + fluid + " contact=" + contact + " hp=" + hp);
+			check(contact == (fluid == Blocks.LAVA ? 2 : fluid == Blocks.WATER ? 1 : 0), "伺服器流體接觸不符");
+			check(k.ctx.computeOnClient(mc -> mc.level.isLoaded(edge) && mc.level.isLoaded(pit) && mc.level.getBlockState(edge).is(Blocks.STONE)
+				&& mc.level.getBlockState(pit).is(fluid) && mc.player.isInLava() == (fluid == Blocks.LAVA)
+				&& mc.player.isInWater() == (fluid == Blocks.WATER)), "交界方塊或客戶端流體接觸不符");
+			if (fluid != Blocks.LAVA) check(hp == (fluid == Blocks.WATER ? 20 : 19), "落地血量 " + hp);
+		}
+	}
+
+	/** 跨已載入的區塊邊界，直接拉下地面拉桿，不經任務與導航。 */
+	private void edgeSwitch(TestKit k, BlockPos c) {
+		BlockPos lever = new BlockPos(c.getX() & ~15, c.getY(), c.getZ());
+		BlockPos door = lever.west();
+		k.cmd("tp @p " + TestKit.pos(lever.north(2)) + " 0 0");
+		k.clearInventory();
+		k.onServer(s -> {
+			var lower = Blocks.IRON_DOOR.defaultBlockState();
+			s.overworld().setBlock(door, lower, Block.UPDATE_CLIENTS);
+			s.overworld().setBlock(door.above(), lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+				net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
+		});
+		k.cmd("setblock " + TestKit.pos(lever) + " lever[face=floor]");
+		k.ctx.waitTicks(5);
+		for (boolean open : new boolean[]{true, false}) {
+			k.ctx.runOnClient(mc -> check(blockagent.game.act.Moves.useOn(mc, lever, net.minecraft.core.Direction.UP).consumesAction(), "拉桿被拒"));
+			for (BlockPos pos : List.of(door, door.above())) {
+				check(TestKit.waitFor(k, 20, () -> k.server.computeOnServer(s ->
+					s.overworld().getBlockState(pos).getValue(net.minecraft.world.level.block.DoorBlock.OPEN) == open)
+					&& k.ctx.computeOnClient(mc -> mc.level.getBlockState(pos).getValue(net.minecraft.world.level.block.DoorBlock.OPEN) == open)),
+					"拉桿未在一秒內切換門 " + pos);
+			}
+			System.out.println("[data] edge_switch bothOpen=" + open);
 		}
 	}
 
