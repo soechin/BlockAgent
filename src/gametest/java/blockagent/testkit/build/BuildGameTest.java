@@ -109,10 +109,22 @@ public class BuildGameTest implements FabricClientGameTest {
 			boolean diagonal = (seed & 1) == 0;
 			int run = (diagonal ? 24 : 12) + random.nextInt(6);
 			int side = diagonal ? run / 2 : 0;
+			String replay = System.getenv("BLOCKAGENT_TEST_ROAD");
 			for (int i = 0; i < 8; i++) {
 				BlockPos anchor = NETHER_FROM.south(random.nextInt(33) - 16);
-				BlockPos from = sampleFeet(level, anchor);
-				BlockPos to = sampleFeet(level, anchor.offset(run, 0, side));
+				BlockPos from, to;
+				if (replay == null) {
+					from = sampleFeet(level, anchor);
+					to = sampleFeet(level, anchor.offset(run, 0, side));
+				} else {
+					// 重播只接受紀錄的兩格。原場地失效時不能悄悄換下一條。
+					int[] xyz = java.util.Arrays.stream(replay.split(",")).mapToInt(Integer::parseInt).toArray();
+					check(xyz.length == 6, "BLOCKAGENT_TEST_ROAD 需要起訖六個座標");
+					from = new BlockPos(xyz[0], xyz[1], xyz[2]);
+					to = new BlockPos(xyz[3], xyz[4], xyz[5]);
+					check(standable(level, xyz[0], xyz[1], xyz[2]) && standable(level, xyz[3], xyz[4], xyz[5]),
+						"原路線的起點或終點無法站立 " + replay);
+				}
 				if (from == null || to == null) {
 					System.out.println("[data] invalid anchor=" + anchor + " dx=" + run + " dz=" + side
 						+ " noStand=" + (from == null ? "start" : "goal"));
@@ -135,6 +147,9 @@ public class BuildGameTest implements FabricClientGameTest {
 		});
 		check(!endpoints.isEmpty(), "沒有合法起訖，這次沒有測到路線");
 		BlockPos from = endpoints.getFirst(), to = endpoints.getLast();
+		System.out.println("[data] replay ORG_GRADLE_PROJECT_testSeed=" + k.server.computeOnServer(s -> s.overworld().getSeed())
+			+ " BLOCKAGENT_TEST_ROAD=" + (from.toShortString() + "," + to.toShortString()).replace(" ", "")
+			+ " bin/verify cases nether_road_sample");
 		k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(from));
 		check(k.waitUntil(400, mc -> mc.level.dimension().equals(net.minecraft.world.level.Level.NETHER)
 			&& mc.level.isLoaded(to) && mc.player.blockPosition().equals(from)), "起點或終點未就緒");
