@@ -23,7 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 真正的 {@link MineTask} 不進遊戲從開工跑到結案：石頭平地上露著一塊鐵礦，玩家拿著石鎬站在幾格外。
- * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
+ * 任務、動作與所有權追蹤走正式程式，導航使用 {@link TaskHarness} 預設的 FakeNav。
+ * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供。要驗正式 OwnNav 整合見 {@link MineScenariosTest}。
  * <p>
  * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊，
  * 以及一格挖太久就放手、連續幾個目標走不到以受困結案、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、

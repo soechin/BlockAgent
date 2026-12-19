@@ -5,6 +5,8 @@ import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
 import blockagent.core.StuckPolicy;
 import blockagent.game.Inv;
+import blockagent.game.act.Confirm;
+import blockagent.game.act.Moves;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
@@ -15,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -46,6 +49,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("blueprint_places_door", this::blueprintPlacesDoor);
 			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
+			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
 			arena.test("light_area_skips_others_build", this::lightAreaSkipsOthersBuild);
@@ -78,6 +82,47 @@ public class BuildGameTest implements FabricClientGameTest {
 		k.cmd("difficulty peaceful");
 		k.start();
 		return k.myPos();
+	}
+
+	/** FakeClient 校準。只驗平地正面空手開門，不經導航、任務或取消。 */
+	private void gatePrediction(TestKit k, BlockPos c) {
+		BlockPos gate = c.south(2);
+		var feet = net.minecraft.world.phys.Vec3.atBottomCenterOf(c);
+		var closed = Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.SOUTH);
+		var open = closed.setValue(FenceGateBlock.OPEN, true);
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+		k.setBlock(gate, closed);
+		int budget = Confirm.BLOCK_USED.ticks();
+		check(TestKit.waitFor(k, budget, () -> k.ctx.computeOnClient(mc -> mc.player.position().equals(feet)
+			&& mc.player.getDirection() == Direction.SOUTH && mc.player.getInventory().isEmpty()
+			&& mc.level.getBlockState(c.below()).is(Blocks.STONE) && mc.level.getBlockState(gate).equals(closed))),
+			"開門前客戶端場地與玩家未就緒");
+		check(k.server.computeOnServer(s -> k.me(s).position().equals(feet) && k.me(s).getInventory().isEmpty()
+			&& k.me(s).getDirection() == Direction.SOUTH && s.overworld().getBlockState(gate).equals(closed)), "開門前伺服器未就緒");
+
+		// 同一客戶端回呼內讀預測，避免讀到已套用的伺服器更新。
+		var pending = k.ctx.computeOnClient(mc -> {
+			check(Moves.useOn(mc, gate, Direction.NORTH).consumesAction(), "空手開門被拒絕");
+			var reply = k.agent().tracker.observeUse(mc.level, gate);
+			check(mc.level.getBlockState(gate).equals(open) && !reply.isDone(), "未觀察到確認前的開門預測");
+			return reply;
+		});
+		check(TestKit.waitFor(k, budget, pending::isDone), "未收到開門回覆");
+		var ack = pending.join();
+		boolean accepted = k.server.computeOnServer(s -> s.overworld().getBlockState(gate).equals(open));
+		boolean confirmed = open.equals(ack.state());
+		boolean settled = k.ctx.computeOnClient(mc -> mc.level.getBlockState(gate).equals(open));
+		boolean unchanged = k.server.computeOnServer(s -> k.me(s).position().equals(feet) && k.me(s).getInventory().isEmpty())
+			&& k.ctx.computeOnClient(mc -> mc.player.position().equals(feet) && mc.player.getInventory().isEmpty());
+		System.out.println("[data] gate_prediction " + net.minecraft.SharedConstants.getCurrentVersion().name()
+			+ " south=" + (gate.getZ() - c.getZ()) + " closed=true predicted=true pending=true server=" + accepted
+			+ " reply=" + confirmed + " settled=" + settled + " stationaryEmpty=" + unchanged
+			+ " ticks=" + (ack.receivedTick() - ack.sentTick()));
+		check(accepted, "伺服器沒有開門");
+		check(confirmed, "回覆不是開門狀態 " + ack);
+		check(settled, "確認後客戶端不是開門狀態");
+		check(unchanged, "位置或背包改變");
 	}
 
 	/**
