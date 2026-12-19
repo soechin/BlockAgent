@@ -54,6 +54,8 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("placement_contact", this::placementContact);
 			arena.test("chest_balance", this::chestBalance);
 			arena.test("craft_balance", this::craftBalance);
+			arena.test("lead_contact", this::leadContact);
+			arena.test("rod_contact", this::rodContact);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -269,6 +271,47 @@ public class BuildGameTest implements FabricClientGameTest {
 				check(inv.countItem(Items.OAK_PLANKS) == 0 && sticks == (table ? 0 : 8) && picks == (table ? 1 : 0), "材料與產物不符");
 				check(p.inventoryMenu == p.containerMenu && p.containerMenu.getCarried().isEmpty(), "合成後仍占用畫面或游標");
 			});
+		}
+	}
+
+	/** 固定一隻沒有 AI 的羊。只驗拴繩歸屬及耗用，不驗羊自行跟隨。 */
+	private void leadContact(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+		k.give("lead", 1);
+		int id = k.server.computeOnServer(s -> {
+			var sheep = net.minecraft.world.entity.EntityTypes.SHEEP.create(s.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+			sheep.setNoAi(true);
+			sheep.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 2.5);
+			check(s.overworld().addFreshEntity(sheep), "生成羊失敗");
+			return sheep.getId();
+		});
+		check(TestKit.waitFor(k, Confirm.MENU_OPENED.ticks(), () -> k.ctx.computeOnClient(mc -> mc.level.getEntity(id) != null)), "羊尚未載入");
+		k.ctx.runOnClient(mc -> {
+			var sheep = mc.level.getEntity(id);
+			var hit = new net.minecraft.world.phys.EntityHitResult(sheep, sheep.getBoundingBox().getCenter());
+			check(mc.gameMode.interact(mc.player, sheep, hit, net.minecraft.world.InteractionHand.MAIN_HAND).consumesAction(), "牽羊未送出");
+		});
+		check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.server.computeOnServer(s ->
+			s.overworld().getEntity(id) instanceof net.minecraft.world.entity.Leashable sheep && sheep.getLeashHolder() == k.me(s)
+				&& k.me(s).getInventory().countItem(Items.LEAD) == 0)), "伺服器牽繩狀態或數量錯誤");
+		check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
+			mc.level.getEntity(id) instanceof net.minecraft.world.entity.Leashable sheep && sheep.getLeashHolder() == mc.player
+				&& mc.player.getInventory().countItem(Items.LEAD) == 0)), "客戶端牽繩未同步");
+		System.out.println("[data] lead_contact holder=player leads=0");
+	}
+
+	/** 在空中收回，避開咬鉤與隨機掉落。 */
+	private void rodContact(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c) + " 0 -45");
+		k.give("fishing_rod", 1);
+		k.ctx.waitTicks(5);
+		for (boolean out : new boolean[]{true, false}) {
+			k.ctx.runOnClient(mc -> check(mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND).consumesAction(), "釣竿操作被拒"));
+			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.server.computeOnServer(s -> (k.me(s).fishing != null) == out)
+				&& k.ctx.computeOnClient(mc -> (mc.player.fishing != null) == out)), "浮標狀態未同步 " + out);
+			System.out.println("[data] rod_contact bobber=" + out);
 		}
 	}
 
