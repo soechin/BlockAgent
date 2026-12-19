@@ -49,6 +49,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("blueprint_places_door", this::blueprintPlacesDoor);
 			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
+			arena.test("pickup_capacity", this::pickupCapacity);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -82,6 +83,41 @@ public class BuildGameTest implements FabricClientGameTest {
 		k.cmd("difficulty peaceful");
 		k.start();
 		return k.myPos();
+	}
+
+	/** 固定初速與容量，直接觀察原版撿取，排除尋路與掉落表。 */
+	private void pickupCapacity(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		for (int space : new int[]{2, 1, 0}) {
+			k.onServer(s -> {
+				var inv = k.me(s).getInventory();
+				for (int i = 0; i < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; i++) {
+					inv.setItem(i, i == 0 ? new ItemStack(Items.STONE, 64 - space) : new ItemStack(Items.DIRT, 64));
+				}
+			});
+			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
+				mc.player.getInventory().countItem(Items.STONE) == 64 - space)), "初始背包未同步");
+			var drop = k.server.computeOnServer(s -> {
+				var item = new net.minecraft.world.entity.item.ItemEntity(s.overworld(), c.getX() + 0.5, c.getY(), c.getZ() + 0.5,
+					new ItemStack(Items.STONE, 2));
+				item.setDeltaMovement(0, 0, 0);
+				item.setDefaultPickUpDelay();
+				check(s.overworld().addFreshEntity(item), "未生成掉落物");
+				return item;
+			});
+			// 原版預設十 tick 禁撿，另留一段同長時間讓玩家碰到物品。
+			k.ctx.waitTicks(20);
+			k.onServer(s -> {
+				int left = drop.isRemoved() ? 0 : drop.getItem().getCount();
+				int gained = k.me(s).getInventory().countItem(Items.STONE) - (64 - space);
+				System.out.println("[data] pickup_capacity space=" + space + " gained=" + gained + " left=" + left);
+				check(drop.tickCount >= 10 && gained == space && left == 2 - space, "拾取或地面餘量不符，容量 " + space);
+				if (!drop.isRemoved()) drop.discard();
+			});
+			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
+				mc.player.getInventory().countItem(Items.STONE) == 64)), "拾取後背包未同步");
+		}
 	}
 
 	/** FakeClient 校準。只驗平地正面空手開門，不經導航、任務或取消。 */

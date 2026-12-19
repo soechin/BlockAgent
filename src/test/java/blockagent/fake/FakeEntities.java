@@ -513,10 +513,24 @@ final class FakeEntities {
 			}
 			if (c.harness.tick < due) continue;
 			taken.remove(drop);
-			c.harness.kit.tracker.onTakeItem(drop.getId(), c.player.getId(), drop.stack.getCount());
+			// 26.3 ItemEntity.playerTouch 先讓 Inventory.add 扣掉裝得下的部分。
+			// 通知帶原疊數，實收要看背包差額。這裡在回覆到達時才判容量，不模擬途中換裝。
+			ItemStack left = drop.stack.copy();
+			int[] before = new int[c.inventory.getContainerSize()];
+			for (int i = 0; i < before.length; i++) before[i] = c.inventory.getItem(i).getCount();
+			// 背包只能裝一部分時，add 最後一輪沒再裝入，會回 false 但已改變餘量。
+			boolean notify = c.inventory.add(left);
+			if (left.getCount() == drop.stack.getCount()) continue;
+			for (int i = 0; i < before.length; i++) {
+				if (before[i] != c.inventory.getItem(i).getCount()) c.chests.gave(i);
+			}
+			if (notify) c.harness.kit.tracker.onTakeItem(drop.getId(), c.player.getId(), drop.stack.getCount());
+			if (!left.isEmpty()) {
+				drop.stack = left;
+				continue;
+			}
 			all.remove(drop);
 			set(Entity.class, drop, "removalReason", Entity.RemovalReason.DISCARDED);
-			c.receive(drop.stack.getItem(), drop.stack.getCount());
 		}
 	}
 
