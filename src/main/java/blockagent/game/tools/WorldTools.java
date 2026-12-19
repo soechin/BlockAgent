@@ -101,8 +101,8 @@ final class WorldTools {
 	}
 
 	private static ToolDef mineTool(ToolHost a) {
-		return ToolDef.task("mine", "Find blocks, walk there, mine and pick them up until count is reached. Checks tool and inventory "
-				+ "space first. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
+		return ToolDef.task("mine", "Find blocks, walk there, mine and pick them up until count target items are collected (in creative mode, until count "
+				+ "blocks are broken). Checks tool and inventory space first. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
 			Hints.DESTRUCTIVE, Schema.object().string("block", "Block id or group: log, stone, coal_ore, iron_ore (incl. deepslate)...", true)
 				.integer("count", null, true).range(1, 640).integer("radius", null, false).range(8, 96).def(48)
 				.bool("search", "If not enough are loaded, explore outward (up to 5 min)", false).def(false)
@@ -133,9 +133,10 @@ final class WorldTools {
 								"no suitable tool in inventory", "craft " + need + " first");
 						}
 					}
-					if (Inv.freeSlots(mc.player) == 0 && !creative) {
-						return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
-							"store items with deposit (sorts them into your chests), or drop junk");
+					if (!creative && !MineTask.canReceiveAnyTarget(mc.player, blocks)) {
+						return ToolResult.error(ErrorCode.INVENTORY_FULL, Kv.of().put("free_slots", Inv.freeSlots(mc.player)),
+							"inventory is full (no space for " + label + " drops)",
+							ErrorCode.INVENTORY_FULL.hint());
 					}
 					List<BlockPos> found = BlockScan.scan(mc, blocks, r, count, p -> a.kit.guard.canBreak(mc.level, p).allowed());
 					if (found.isEmpty() && !search) return notFoundBlocks(label, r, blocks);

@@ -110,6 +110,11 @@ public final class MineTask extends Task {
 	private static final double SUPPORT_BOX_EPS = 1e-4;
 	/** 地下採集空間判定：檢查頭頂幾格內是否有實心天花板(設計取捨：區分地下洞穴與露天平台/地表單礦)。 */
 	private static final int CAVITY_CEILING_CHECK = 4;
+	/**
+	 * 連續這麼多個目標挖掉後都沒有實收目標物品(掉落物掉下虛空、被水流沖走或卡死)，就停下回報 {@code PATH_BLOCKED}
+	 * (設計取捨：避免在懸空平台或岩漿邊把整片礦都挖掉卻顆粒無收)。
+	 */
+	static final int DRY_BREAK_LIMIT = 6;
 	/** 沒有站位可走，也搭不了鷹架上去。 */
 	static final Outcome NO_STAND = Outcome.changed(ErrorCode.PATH_BLOCKED, "no place to stand");
 	/** 導航試過了走不到。 */
@@ -138,6 +143,7 @@ public final class MineTask extends Task {
 
 	private final List<Block> blocks;
 	private final Set<Block> blockSet;
+	private final Set<Item> targetYieldItems;
 	private final Set<Item> protectedTargetItems;
 	private final String label;
 	private final int count;
@@ -150,6 +156,12 @@ public final class MineTask extends Task {
 
 	private volatile BlockPos origin;
 	private Map<String, Integer> invBefore = Map.of();
+	private boolean creativeMode;
+	private int targetCountBefore;
+	private int collected;
+	private int batchStartMined;
+	private int batchStartCollected;
+	private int dryBreaks;
 	private int mined;
 	private String failSummary = "";
 	/**
@@ -215,7 +227,8 @@ public final class MineTask extends Task {
 		events.whenServerBlock((_, pos, state) -> onServerBlock(pos, state));
 		this.blocks = blocks;
 		this.blockSet = Set.copyOf(blocks);
-		this.protectedTargetItems = collectProtectedItems(blocks);
+		this.targetYieldItems = targetYieldItems(blocks);
+		this.protectedTargetItems = this.targetYieldItems;
 		this.label = label;
 		this.count = count;
 		this.radius = radius;
@@ -236,16 +249,33 @@ public final class MineTask extends Task {
 		return blockSet.contains(state.getBlock());
 	}
 
-	/** 收集本次採集應保護、不可當作尋路墊腳消耗的物品集合(目標方塊本身，以及石頭/深板岩對應的圓石類掉落)。 */
-	private static Set<Item> collectProtectedItems(List<Block> targets) {
+	/** 收集目標方塊的預期物品集合(方塊本身支援絲綢之觸，加上原版非絲綢之觸掉落)，同時作為實收計數與尋路墊腳保護集合(R168)。 */
+	public static Set<Item> targetYieldItems(List<Block> targets) {
 		Set<Item> out = new LinkedHashSet<>();
 		for (Block b : targets) {
 			Item item = b.asItem();
 			if (!new ItemStack(item).isEmpty()) out.add(item);
 			String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
 			String dropPath = switch (path) {
+				case "iron_ore", "deepslate_iron_ore" -> "raw_iron";
+				case "copper_ore", "deepslate_copper_ore" -> "raw_copper";
+				case "gold_ore", "deepslate_gold_ore" -> "raw_gold";
+				case "nether_gold_ore", "gilded_blackstone" -> "gold_nugget";
+				case "coal_ore", "deepslate_coal_ore" -> "coal";
+				case "diamond_ore", "deepslate_diamond_ore" -> "diamond";
+				case "emerald_ore", "deepslate_emerald_ore" -> "emerald";
+				case "lapis_ore", "deepslate_lapis_ore" -> "lapis_lazuli";
+				case "redstone_ore", "deepslate_redstone_ore" -> "redstone";
+				case "nether_quartz_ore" -> "quartz";
 				case "stone" -> "cobblestone";
 				case "deepslate" -> "cobbled_deepslate";
+				case "glowstone" -> "glowstone_dust";
+				case "clay" -> "clay_ball";
+				case "snow", "snow_block" -> "snowball";
+				case "gravel" -> "flint";
+				case "amethyst_cluster" -> "amethyst_shard";
+				case "sea_lantern" -> "prismarine_crystals";
+				case "melon" -> "melon_slice";
 				default -> null;
 			};
 			if (dropPath != null) {
@@ -253,6 +283,45 @@ public final class MineTask extends Task {
 			}
 		}
 		return Set.copyOf(out);
+	}
+
+	/** 背包是否還有空格，或能將目標方塊的預期物品疊進既有未滿堆疊。 */
+	public static boolean canReceiveAnyTarget(LocalPlayer player, List<Block> targets) {
+		return canReceiveAny(player, targetYieldItems(targets));
+	}
+
+	private static boolean canReceiveAny(LocalPlayer player, Set<Item> yieldItems) {
+		if (Inv.freeSlots(player) > 0) return true;
+		for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+			ItemStack stack = player.getInventory().getItem(i);
+			if (!stack.isEmpty() && yieldItems.contains(stack.getItem()) && stack.getCount() < stack.getMaxStackSize()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	boolean canReceiveTarget(LocalPlayer player) {
+		return canReceiveAny(player, targetYieldItems);
+	}
+
+	boolean isTargetYieldItem(Item item) {
+		return targetYieldItems.contains(item);
+	}
+
+	boolean canPickUpDrop(LocalPlayer player, ItemStack drop) {
+		if (Inv.freeSlots(player) > 0) return true;
+		return isTargetYieldItem(drop.getItem()) && Inv.canFit(player, drop);
+	}
+
+	private int countTargetItems(LocalPlayer player) {
+		return Inv.count(player, stack -> targetYieldItems.contains(stack.getItem()));
+	}
+
+	private void refreshCollected(Minecraft mc) {
+		if (mc != null && mc.player != null) {
+			collected = Math.max(0, countTargetItems(mc.player) - targetCountBefore);
+		}
 	}
 
 	/** 這次要挖的方塊尋路可以順手開採；目標物排除在尋路墊腳外；指定的工具留在快捷列。 */
@@ -275,12 +344,14 @@ public final class MineTask extends Task {
 
 	@Override
 	public Progress hudProgress() {
-		return new Progress(mined, count);
+		return creativeMode ? new Progress(mined, count) : new Progress(collected, count);
 	}
 
 	@Override
 	public String progress() {
-		String base = "block=" + label + " mined=" + mined + "/" + count;
+		String base = creativeMode
+			? "block=" + label + " mined=" + mined + "/" + count + " extra_dug=" + extraDugPositions.size()
+			: "block=" + label + " collected=" + collected + "/" + count + " mined=" + mined + " extra_dug=" + extraDugPositions.size();
 		return status == Status.FAILED && !failSummary.isEmpty() ? base + " " + failSummary : base;
 	}
 
@@ -294,6 +365,12 @@ public final class MineTask extends Task {
 	protected void start(Minecraft mc) {
 		origin = mc.player.blockPosition().immutable();
 		invBefore = Inv.summary(mc.player);
+		creativeMode = Creative.isCreative(mc);
+		targetCountBefore = countTargetItems(mc.player);
+		collected = 0;
+		batchStartMined = 0;
+		batchStartCollected = 0;
+		dryBreaks = 0;
 	}
 
 	private void onSelfBroke(BlockPos pos, BlockState before) {
@@ -350,6 +427,7 @@ public final class MineTask extends Task {
 
 	@Override
 	protected String result(Minecraft mc) {
+		refreshCollected(mc);
 		String change = Inv.diff(invBefore, Inv.summary(mc.player));
 		int dropsLeft = finish.dropsLeftCount(mc);
 		return Kv.of()
@@ -383,8 +461,26 @@ public final class MineTask extends Task {
 	private Step nextRound() {
 		Minecraft mc = Minecraft.getInstance();
 		settleBreaks(mc);
+		refreshCollected(mc);
 		// 數量夠了還要等最後幾格的回送：被放回來的不算
-		if (mined >= count) return unsettled.isEmpty() ? null : nextTick();
+		if (creativeMode) {
+			if (mined >= count) return unsettled.isEmpty() ? null : nextTick();
+		} else {
+			if (collected >= count) return unsettled.isEmpty() ? null : nextTick();
+			if (!canReceiveTarget(mc.player)) return Steps.result(inventoryFullOutcome());
+			if (mined > batchStartMined) {
+				int batchMined = mined - batchStartMined;
+				int batchCap = Inv.freeSlots(mc.player) == 0 ? 1 : Math.min(Math.max(1, count - collected), DRY_BREAK_LIMIT);
+				boolean shouldPickup = treeTarget
+					? batchMined >= Math.max(1, count - collected)
+					: (collected + finish.nearbyTargetDropsCount(mc) >= count || batchMined >= batchCap);
+				if (shouldPickup) {
+					if (!unsettled.isEmpty()) return nextTick();
+					Step collect = treeTarget ? finish.steps() : finish.pickupAvailable();
+					return Steps.seq(collect, Steps.defer(this::afterBatchPickup));
+				}
+			}
+		}
 		if (roundAt == kit.tick()) return nextTick();
 		roundAt = kit.tick();
 		exploring = false;
@@ -402,6 +498,10 @@ public final class MineTask extends Task {
 			if (search && (exploreGoal != null || !exploreInitialized || !exploreQueue.isEmpty())) return explore();
 			// 剛挖掉的還沒結算就先等：被伺服器放回來的要退掉，才知道到底挖了幾個、為什麼沒得挖
 			if (!unsettled.isEmpty()) return nextTick();
+			if (!creativeMode && mined > batchStartMined) {
+				Step collect = treeTarget ? finish.steps() : finish.pickupAvailable();
+				return Steps.seq(collect, Steps.defer(() -> afterExhaustedPickup(mc)));
+			}
 			Outcome end = exhausted(mc);
 			return end.ok() ? null : Steps.result(end);
 		}
@@ -439,11 +539,54 @@ public final class MineTask extends Task {
 			}
 			return o;
 		});
-		// 走到一半目標沒了(別人挖走、導航順手挖掉)或數量夠了，這一輪就到這裡
+		// 走到一半目標沒了(別人挖走、導航順手挖掉)、背包滿了或數量夠了，這一輪就到這裡
 		return Steps.until(m -> {
 			settleBreaks(m);
-			return mined >= count || !isStillValidTarget(m, t);
+			refreshCollected(m);
+			boolean goalReached = creativeMode ? mined >= count : (collected >= count || !canReceiveTarget(m.player));
+			return goalReached || !isStillValidTarget(m, t);
 		}, handled);
+	}
+
+	private Step afterBatchPickup() {
+		Minecraft mc = Minecraft.getInstance();
+		refreshCollected(mc);
+		if (collected >= count) return null;
+		if (!canReceiveTarget(mc.player)) return Steps.result(inventoryFullOutcome());
+		int batchMined = mined - batchStartMined;
+		int gained = collected - batchStartCollected;
+		batchStartMined = mined;
+		batchStartCollected = collected;
+		if (gained > 0) {
+			dryBreaks = 0;
+			return null;
+		}
+		dryBreaks += batchMined;
+		if (dryBreaks >= DRY_BREAK_LIMIT || (treeTarget && finish.targetDropsLeftCount(mc) > 0)) {
+			return Steps.result(unreachableDropsOutcome(mc));
+		}
+		return null;
+	}
+
+	private Step afterExhaustedPickup(Minecraft mc) {
+		refreshCollected(mc);
+		batchStartMined = mined;
+		batchStartCollected = collected;
+		if (collected >= count) return null;
+		Outcome end = exhausted(mc);
+		return end.ok() ? null : Steps.result(end);
+	}
+
+	private Outcome inventoryFullOutcome() {
+		return Outcome.unmet(ErrorCode.INVENTORY_FULL, "inventory is full (no space for " + label + " drops)")
+			.hint(ErrorCode.INVENTORY_FULL.hint());
+	}
+
+	private Outcome unreachableDropsOutcome(Minecraft mc) {
+		int left = finish.targetDropsLeftCount(mc);
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, "mined " + mined + " " + label + " but collected " + collected + "/" + count
+			+ " (" + left + " target drops unreachable)")
+			.hint("check the terrain below or clear obstacles before retrying");
 	}
 
 	private void onServerBlock(BlockPos pos, BlockState state) {
@@ -1107,8 +1250,16 @@ public final class MineTask extends Task {
 		return origin;
 	}
 
+	int minedCount() {
+		return mined;
+	}
+
 	boolean isTreeTarget() {
 		return treeTarget;
+	}
+
+	boolean isGoalMet() {
+		return creativeMode ? mined >= count : collected >= count;
 	}
 
 	void clearUsingScaffold() {
@@ -1180,6 +1331,9 @@ public final class MineTask extends Task {
 		BlockPos center = search || origin == null ? mc.player.blockPosition() : origin;
 		var nearby = BlockScan.scan(mc, center, blocks, scanR, 1, this::inTargetRange);
 		if (nearby.isEmpty()) {
+			if (!creativeMode && mined > 0 && finish.targetDropsLeftCount(mc) > 0) {
+				return unreachableDropsOutcome(mc);
+			}
 			boolean ore = TaggedBlocks.hasOre(blocks);
 			String reason = ore
 				? "no more " + label + (search ? " found" : " within radius " + radius)

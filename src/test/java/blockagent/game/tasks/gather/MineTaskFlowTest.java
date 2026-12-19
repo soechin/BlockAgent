@@ -80,7 +80,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(200);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 extra_dug=0 "), done.text());
 		// 石鎬挖鐵礦每 tick 4 / 3 / 30，第 23 下挖掉
 		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0"), s.c.sent);
 		assertEquals(2, s.h.nav.started, "走近一次、走去撿一次");
@@ -109,7 +109,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
 		// 導航走到礦上方旁邊(5, 64)，往下挖穿腳下的地表石頭(5, 63；石鎬每 tick 4 / 1.5 / 30，第 12 下挖掉)掉下一格，站在 5, 62 上。
 		// 這時礦已在伸手距離內，任務停下導航，從上面先挖掉擋視線的 6, 63、6, 62 再挖礦(挖掉一格後原版停 5 tick，左鍵沒放開接著累積)。
 		// 礦掉在坑底，走過去撿會往下開一格台階(5, 62, 0)進坑
@@ -129,7 +129,7 @@ class MineTaskFlowTest {
 
 		// 礦在石頭裡，但要下去得先挖穿地表的磚(別人放的，規矩不准尋路拆)，導航找不到路就立即放棄
 		assertEquals("task_failed", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=0 "), done.text());
 		assertEquals(2, s.h.tick);
 		assertTrue(s.c.sent.isEmpty(), "別人的方塊不挖：" + s.c.sent);
 	}
@@ -147,7 +147,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=oak_log mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=oak_log collected=1/1 mined=1 "), done.text());
 		// 站在地上搆不到：導航每段最多墊兩格(在腳下放泥土)，墊兩段後伸手砍原木(鐵斧每 tick 6 / 2 / 30，第 10 下)；
 		// 收尾由上往下拆掉自己墊的四格(泥土每 tick 1 / 0.5 / 30，15 下，加上原版挖掉前一格後的 5 tick 冷卻)
 		assertEquals(List.of("t27 use dirt on 4, 63, 0 up", "t32 use dirt on 4, 64, 0 up", "t39 use dirt on 4, 65, 0 up", "t44 use dirt on 4, 66, 0 up",
@@ -204,7 +204,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(1200);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=obsidian mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=obsidian collected=1/1 mined=1 "), done.text());
 		assertEquals(List.of("t1 start_break 2, 63, 0", "t939 stop_break 2, 63, 0"), s.c.sent.subList(0, 2));
 		assertEquals(1, s.c.count(Items.OBSIDIAN));
 	}
@@ -218,7 +218,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=2/2 mined=2 extra_dug=0 "), done.text());
 		// 挖掉一格後原版停 5 tick 才累積下一格的進度
 		assertEquals(List.of("t8 start_break 6, 64, 0", "t31 stop_break 6, 64, 0", "t37 start_break 6, 64, 3", "t65 stop_break 6, 64, 3"), s.c.sent);
 		assertEquals(2, s.c.count(Items.RAW_IRON));
@@ -251,7 +251,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(20);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore collected=0/1 mined=0 "), failed.text());
 		assertTrue(s.c.sent.isEmpty());
 	}
 
@@ -264,7 +264,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(200);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("| the server put 1 broken iron_ore back"), failed.text());
 		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
 		assertEquals(2, s.c.sent.size(), "放回來的那一格不再挖：" + s.c.sent);
@@ -281,7 +281,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.clientBlock(ORE).is(Blocks.IRON_ORE));
 		assertTrue(s.c.clientBlock(other).isAir());
@@ -297,7 +297,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(300);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=TIMEOUT block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=TIMEOUT block=iron_ore collected=0/1 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("unconfirmed=1"), failed.text());
 		assertTrue(failed.text().contains("the server did not confirm 1 broken iron_ore"), failed.text());
 	}
@@ -322,7 +322,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(500);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=2/2 mined=2 "), done.text());
 		assertEquals(2, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.dropsOnGround().isEmpty());
 	}
@@ -341,7 +341,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(400);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.dropsOnGround().isEmpty(), "水池上的掉落物應被收尾撿乾淨");
 	}
@@ -360,7 +360,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(200);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=oak_log mined=0/1 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=oak_log collected=0/1 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("no place to stand near"), failed.text());
 		assertFalse(failed.text().contains("is unreachable"), failed.text());
 	}
@@ -376,7 +376,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(400);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/10 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/10 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("| the server put 1 broken iron_ore back"), failed.text());
 	}
 
@@ -427,7 +427,7 @@ class MineTaskFlowTest {
 
 		assertEquals("task_failed", failed.type(), failed.text());
 		assertTrue(failed.text().startsWith("task=mine code=TIMEOUT "), failed.text());
-		assertTrue(failed.text().contains(" mined=0/1 "), failed.text());
+		assertTrue(failed.text().contains(" collected=0/1 mined=0 "), failed.text());
 		// 回報挖太久與換工具的提示，不說成走不到
 		assertTrue(failed.text().contains("| iron_ore at 6,64,0 did not break within the dig deadline"), failed.text());
 		assertTrue(failed.text().contains("hint=use a faster tool"), failed.text());
@@ -457,7 +457,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(600);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/5 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/5 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("trapped with no path to iron_ore"), failed.text());
 		assertEquals(MineTask.STRANDED_TARGETS, s.h.nav.started, "每個目標試走一次");
 		assertTrue(s.c.sent.isEmpty());
@@ -500,7 +500,7 @@ class MineTaskFlowTest {
 		Event done = s.finish(300);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
 		assertTrue(s.c.clientBlock(other).isAir(), "挖的是另一塊");
 		assertTrue(s.c.sent.stream().noneMatch(x -> x.contains("11, 64, 0")), s.c.sent.toString());
 		assertTrue(farthest[0] < 5.5, "被挖走後就不再往那邊走：最遠到 x=" + farthest[0]);
@@ -529,25 +529,126 @@ class MineTaskFlowTest {
 		Event failed = s.finish(200);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore mined=1/2 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=MISSING_TOOL block=iron_ore collected=1/2 mined=1 "), failed.text());
 		assertTrue(failed.text().contains("matching name=lucky"), failed.text());
 		assertEquals(2, s.c.sent.size(), "第二塊不挖：" + s.c.sent);
 		assertTrue(s.c.serverBlock(second).is(Blocks.IRON_ORE));
 	}
 
-	/** 背包滿了：挖完不走去撿(撿不起來)，掉落物留在地上，馬上結案。 */
+	/** 背包滿了且無法疊進目標物：開挖前即回報 INVENTORY_FULL，不走過去也不白挖。 */
 	@Test
 	void aFullInventoryDoesNotWalkToTheDrop() {
 		Site s = new Site();
 		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
 		s.start(1);
 
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=INVENTORY_FULL block=iron_ore collected=0/1 mined=0 "), failed.text());
+		assertEquals(0, s.h.nav.started, "背包已滿不走去挖或撿");
+		assertTrue(s.c.sent.isEmpty(), "背包已滿不開挖：" + s.c.sent);
+		assertEquals(0, s.c.count(Items.RAW_IRON));
+		assertEquals(0, s.c.dropsOnGround().size());
+	}
+
+	/** 背包無空格但已有未滿的粗鐵堆疊：仍可繼續採集並疊進該格。 */
+	@Test
+	void partialTargetStackCanBePickedUpWhenNoFreeSlots() {
+		Site s = new Site();
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.c.give(1, Items.RAW_IRON, 1);
+		s.start(1);
+
 		Event done = s.finish(200);
 
 		assertEquals("task_done", done.type(), done.text());
-		assertEquals(1, s.h.nav.started, "只走近礦，不走去撿");
-		assertEquals(0, s.c.count(Items.RAW_IRON));
-		assertEquals(1, s.c.dropsOnGround().size());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
+		assertEquals(2, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.dropsOnGround().isEmpty());
+	}
+
+	/** 多重掉落(例如銅礦或時運)：挖 1 格就掉 4 個目標物時，達到 count=4 立刻收手撿齊，不多挖旁邊的礦。 */
+	@Test
+	void multiDropStopsWithoutOvermining() {
+		Site s = new Site();
+		s.c.block(ORE, Blocks.COPPER_ORE);
+		s.c.block(new BlockPos(6, 64, 2), Blocks.COPPER_ORE);
+		s.c.block(new BlockPos(6, 64, -2), Blocks.COPPER_ORE);
+		s.c.drops(Blocks.COPPER_ORE, Items.RAW_COPPER, 4);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.COPPER_ORE), "copper_ore", 4, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=copper_ore collected=4/4 mined=1 "), done.text());
+		assertEquals(4, s.c.count(Items.RAW_COPPER));
+		assertTrue(s.c.serverBlock(new BlockPos(6, 64, 2)).is(Blocks.COPPER_ORE), "不應多挖第二格");
+		assertTrue(s.c.serverBlock(new BlockPos(6, 64, -2)).is(Blocks.COPPER_ORE), "不應多挖第三格");
+	}
+
+	/** 絲綢之觸掉落方塊本身(iron_ore)：也計入實收目標數量並正常完成。 */
+	@Test
+	void silkTouchBlockDropCountsAsCollected() {
+		Site s = new Site();
+		s.c.drops(Blocks.IRON_ORE, Items.IRON_ORE, 1);
+		s.start(1);
+
+		Event done = s.finish(200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
+		assertEquals(1, s.c.count(Items.IRON_ORE));
+	}
+
+	/** 採集途中部分掉落物遺失(例如被沖走)：即使 mined 已達 count，只要仍有進展且附近還有礦，應繼續挖直到實收達標。 */
+	@Test
+	void partialLostDropContinuesPastMinedCount() {
+		Site s = new Site();
+		BlockPos second = new BlockPos(6, 64, 2);
+		BlockPos third = new BlockPos(6, 64, 4);
+		s.c.block(second, Blocks.IRON_ORE);
+		s.c.block(third, Blocks.IRON_ORE);
+		boolean[] removedFirst = {false};
+		s.c.eachTick(() -> {
+			if (!removedFirst[0] && s.c.sent.stream().anyMatch(x -> x.contains("stop_break 6, 64, 0"))) {
+				for (ItemEntity drop : s.c.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(-8, 60, -8, 12, 70, 8))) {
+					if (drop.getItem().is(Items.RAW_IRON) && Math.abs(drop.getZ() - 0.5) < 0.8) {
+						s.c.move(drop, 50.5, 64, 50.5);
+						removedFirst[0] = true;
+					}
+				}
+			}
+		});
+		s.start(2);
+
+		Event done = s.finish(600);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=2/2 mined=3 "), done.text());
+		assertEquals(2, s.c.count(Items.RAW_IRON));
+	}
+
+	/** 採集中途背包被塞滿且目標堆疊已滿：應以 INVENTORY_FULL 停下，不繼續挖剩下的礦。 */
+	@Test
+	void midMineFullInventoryStopsWithInventoryFull() {
+		Site s = new Site();
+		BlockPos second = new BlockPos(6, 64, 2);
+		BlockPos third = new BlockPos(6, 64, 4);
+		s.c.block(second, Blocks.IRON_ORE);
+		s.c.block(third, Blocks.IRON_ORE);
+		for (int slot = 1; slot < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; slot++) s.c.give(slot, Items.COBBLESTONE, 64);
+		s.c.give(1, Items.RAW_IRON, 63);
+		s.start(3);
+
+		Event failed = s.finish(400);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=INVENTORY_FULL block=iron_ore collected=1/3 mined=1 "), failed.text());
+		assertEquals(64, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.serverBlock(second).is(Blocks.IRON_ORE), "背包滿了應停手不挖第二格");
+		assertTrue(s.c.serverBlock(third).is(Blocks.IRON_ORE), "背包滿了應停手不挖第三格");
 	}
 
 	/** R166：地面下緊接著實心地板時，站在上面的唯一目標格仍須視為腳下支撐而跳過不挖，並明確回報原因。 */
@@ -565,7 +666,7 @@ class MineTaskFlowTest {
 		Event failed = s.finish(200);
 
 		assertEquals("task_failed", failed.type(), failed.text());
-		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("skipped for safety (underfoot near 0,63,0)"), failed.text());
 		assertTrue(s.c.serverBlock(under).is(Blocks.IRON_ORE), "腳下支撐目標格不應被挖掉");
 		assertEquals(64.0, s.c.player.getY(), 0.01, "玩家不應往下掉");
@@ -573,7 +674,7 @@ class MineTaskFlowTest {
 
 	/**
 	 * 掉落物一直撿不到(玩家走近就被移到另一邊，像被水流或別的玩家撥走)：地面撿東西最多 {@code PICKUP_TICKS}(300 tick)，
-	 * 時間到就收工，不算失敗，東西留在地上。
+	 * 時間到就停下並回報 {@code PATH_BLOCKED} 與 {@code drops_left=1}。
 	 */
 	@Test
 	void aDropThatKeepsGettingAwayIsLeftAfterThePickupDeadline() {
@@ -587,9 +688,11 @@ class MineTaskFlowTest {
 		});
 		s.start(1);
 
-		Event done = s.finish(800);
+		Event failed = s.finish(800);
 
-		assertEquals("task_done", done.type(), done.text());
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=1 "), failed.text());
+		assertTrue(failed.text().contains("drops_left=1"), failed.text());
 		assertEquals(0, s.c.count(Items.RAW_IRON));
 		assertEquals(1, s.c.dropsOnGround().size());
 		long spent = s.h.tick - brokenAt[0];

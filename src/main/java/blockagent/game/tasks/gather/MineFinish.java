@@ -9,7 +9,6 @@ import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
-import blockagent.game.Inv;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Sense;
@@ -76,6 +75,8 @@ final class MineFinish {
 	private final Set<BlockPos> stuckLeaves = new HashSet<>();
 	/** 走過去了還是撿不到的掉落物(用實體 id 記)，留著不撿。 */
 	private final Set<Integer> leftDrops = new HashSet<>();
+	private int pickupRanAtMined = -1;
+	private boolean pickupTimedOut;
 
 	MineFinish(Kit kit, MineTask owner) {
 		this.kit = kit;
@@ -105,7 +106,21 @@ final class MineFinish {
 	Step steps() {
 		collecting = false;
 		if (Creative.isCreative(Minecraft.getInstance())) return null;
-		return Steps.seq(Steps.defer(this::freeHighDrops), Steps.defer(this::cleanup), Steps.defer(this::pickupGround));
+		return Steps.seq(Steps.defer(this::freeHighDrops), Steps.defer(this::cleanup), Steps.defer(this::finalPickup));
+	}
+
+	/** 採礦途中順手撿取目前已落地且可撿的掉落物，不拆鷹架。 */
+	Step pickupAvailable() {
+		collecting = false;
+		if (Creative.isCreative(Minecraft.getInstance())) return null;
+		return Steps.defer(this::pickupGround);
+	}
+
+	private Step finalPickup() {
+		Minecraft mc = Minecraft.getInstance();
+		if (pickupTimedOut && pickupRanAtMined == owner.minedCount()) return null;
+		if (owner.isGoalMet() && pickupRanAtMined == owner.minedCount() && findMinedDrops(mc, false).isEmpty()) return null;
+		return pickupGround();
 	}
 
 	/** 採礦途中順手撿起玩家周圍 {@code radius} 格內已挖出的掉落物(背包滿了或找不到就不撿)。 */
@@ -113,9 +128,25 @@ final class MineFinish {
 		if (Creative.isCreative(mc) || full(mc)) return false;
 		double rSq = radius * radius;
 		for (ItemEntity e : findMinedDrops(mc)) {
-			if (e.distanceToSqr(mc.player) <= rSq && !leftDrops.contains(e.getId())) return true;
+			if (e.distanceToSqr(mc.player) <= rSq && !leftDrops.contains(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem())) return true;
 		}
 		return false;
+	}
+
+	/** 附近尚未放棄的目標掉落物數量(不含遠處墜落至下方的掉落物)。 */
+	int nearbyTargetDropsCount(Minecraft mc) {
+		if (Creative.isCreative(mc)) return 0;
+		return findMinedDrops(mc, false).stream()
+			.filter(e -> !leftDrops.contains(e.getId()) && owner.isTargetYieldItem(e.getItem().getItem()))
+			.mapToInt(e -> e.getItem().getCount()).sum();
+	}
+
+	/** 結案或判斷實收失敗時，還留在地上沒撿起的目標掉落物數量(含從懸空平台或深井墜落至下方的掉落物)。 */
+	int targetDropsLeftCount(Minecraft mc) {
+		if (Creative.isCreative(mc)) return 0;
+		return findMinedDrops(mc, true).stream()
+			.filter(e -> owner.isTargetYieldItem(e.getItem().getItem()))
+			.mapToInt(e -> e.getItem().getCount()).sum();
 	}
 
 	/** 結案時還留在地上沒撿起的採礦掉落物數量(含從懸空平台或深井墜落至下方世界的掉落物)。 */
@@ -124,8 +155,8 @@ final class MineFinish {
 		return findMinedDrops(mc, true).stream().mapToInt(e -> e.getItem().getCount()).sum();
 	}
 
-	private static boolean full(Minecraft mc) {
-		return Inv.freeSlots(mc.player) == 0;
+	private boolean full(Minecraft mc) {
+		return !owner.canReceiveTarget(mc.player);
 	}
 
 	/** 最後一格剛挖掉，掉落物可能還沒出現：等一下。 */
@@ -142,7 +173,7 @@ final class MineFinish {
 		waitedForFall = false;
 		stuckLeaves.clear();
 		Step free = Steps.seq(dropsAppear(), Steps.loop(this::nextTrappedDrop));
-		return Steps.within(PICKUP_HIGH_TICKS, Steps.until(MineFinish::full, free), _ -> Outcome.OK);
+		return Steps.within(PICKUP_HIGH_TICKS, Steps.until(this::full, free), _ -> Outcome.OK);
 	}
 
 	private Step nextTrappedDrop() {
@@ -200,16 +231,24 @@ final class MineFinish {
 
 	/** 一個一個走去撿，最多 {@link #PICKUP_TICKS}；背包滿了就不撿。 */
 	private Step pickupGround() {
-		leftDrops.clear();
+		if (pickupRanAtMined != owner.minedCount()) {
+			leftDrops.clear();
+		}
+		pickupRanAtMined = owner.minedCount();
+		pickupTimedOut = false;
 		Step collect = Steps.seq(dropsAppear(), Steps.loop(this::nextGroundDrop));
 		return Steps.seq(Steps.run(_ -> collecting = true),
-			Steps.within(PICKUP_TICKS, Steps.until(MineFinish::full, collect), _ -> Outcome.OK),
+			Steps.within(PICKUP_TICKS, Steps.until(this::full, collect), _ -> {
+				pickupTimedOut = true;
+				return Outcome.OK;
+			}),
 			Steps.run(_ -> collecting = false));
 	}
 
 	private Step nextGroundDrop() {
 		Minecraft mc = Minecraft.getInstance();
-		ItemEntity closest = findMinedDrops(mc).stream().filter(e -> !leftDrops.contains(e.getId()))
+		ItemEntity closest = findMinedDrops(mc).stream()
+			.filter(e -> !leftDrops.contains(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem()))
 			.min(Comparator.comparingDouble(e -> e.distanceToSqr(mc.player))).orElse(null);
 		if (closest == null) return null;
 		ItemEntity drop = closest;

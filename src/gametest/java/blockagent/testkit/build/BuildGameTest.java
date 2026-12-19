@@ -710,7 +710,8 @@ public class BuildGameTest implements FabricClientGameTest {
 		check(brkRack.contains("broken"), "預設挖地獄岩應成功：" + brkRack);
 		String mineRack = untilDone(k, k.ai.call(k.ctx, "mine",
 			args("block", "netherrack", "count", 2, "radius", 16)), 25);
-		check(mineRack.contains("mined=2/2"), "預設 mine 地獄岩應成功：" + mineRack);
+		check(mineRack.contains("task_done: task=mine") && mineRack.contains("collected=") && mineRack.contains("mined=2 "),
+			"預設 mine 地獄岩應成功：" + mineRack);
 		String picks = k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			StringBuilder found = new StringBuilder();

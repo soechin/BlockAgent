@@ -381,7 +381,7 @@ class MineScenariosTest {
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 55, r.origin,
 			new int[]{58, 57}, 0);
 		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=8/8"), s.endEvent().text());
 		assertEquals(8, s.invGain().get(Items.RAW_IRON));
 		assertEquals(0, s.dropsLeftCount());
 		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
@@ -403,7 +403,7 @@ class MineScenariosTest {
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 64, r.origin,
 			new int[]{70, 71}, 0);
 		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=8/8"), s.endEvent().text());
 		assertEquals(8, s.invGain().get(Items.RAW_IRON));
 		assertEquals(0, s.dropsLeftCount());
 	}
@@ -426,7 +426,7 @@ class MineScenariosTest {
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
 		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=12/12"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=12/12"), s.endEvent().text());
 		assertEquals(12, s.invGain().get(Items.RAW_IRON));
 		assertEquals(0, s.dropsLeftCount());
 		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
@@ -461,7 +461,7 @@ class MineScenariosTest {
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
 		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=8/8"), s.endEvent().text());
 		assertEquals(8, s.invGain().get(Items.RAW_IRON));
 		assertEquals(0, s.dropsLeftCount());
 		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
@@ -494,7 +494,7 @@ class MineScenariosTest {
 			List.of(Items.RAW_IRON, Items.COAL, Items.RAW_COPPER, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
 		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=6/6"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=6/6"), s.endEvent().text());
 		assertEquals(6, s.invGain().get(Items.RAW_IRON));
 		assertTrue(s.endEvent().text().contains("inv_change="), s.endEvent().text());
 	}
@@ -539,8 +539,13 @@ class MineScenariosTest {
 			new int[]{63}, 0);
 		assertFalse(s.fellBelowFloor(), "不得挖掉腳下唯一支撐掉下去");
 		assertEquals(0f, s.hpLost(), "不得受傷");
-		assertTrue(s.endEvent().text().contains("mined=20/20"), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("drops_left=20"), "從 1 格厚懸空平台掉落下去的 20 個掉落物應誠實回報：" + s.endEvent().text());
+		assertEquals("task_failed", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("code=PATH_BLOCKED"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=0/20"), s.endEvent().text());
+		assertTrue(s.diff().targetDug() <= MineTask.DRY_BREAK_LIMIT,
+			"連續無實收應於 DRY_BREAK_LIMIT 內停手，實際 targetDug=" + s.diff().targetDug());
+		assertTrue(s.endEvent().text().contains("drops_left=" + s.diff().targetDug()),
+			"從 1 格厚懸空平台掉落下去的掉落物應誠實回報：" + s.endEvent().text());
 	}
 
 	/** 情境 7：採集後需要墊高離開(R168，不消耗採集成果；對照有泥土、只有目標物與基岩封死坑)。 */
@@ -601,7 +606,8 @@ class MineScenariosTest {
 			new int[]{64, 65}, 0);
 		assertEquals("task_failed", s.endEvent().type(), s.endEvent().text());
 		assertTrue(s.endEvent().text().contains("NOT_FOUND"), s.endEvent().text());
-		assertTrue(s.endEvent().text().contains("mined=4/10"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("collected=4/10"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=4"), s.endEvent().text());
 		assertEquals(4, s.invGain().get(Items.RAW_IRON));
 		assertEquals(0, s.dropsLeftCount());
 		assertTrue(s.endEvent().text().contains("inv_change="), s.endEvent().text());

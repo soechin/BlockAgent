@@ -45,7 +45,104 @@ public class MineGameTest implements FabricClientGameTest {
 			arena.test("mine_thin_platform_and_lava_safety", this::mineThinPlatformAndLavaSafety);
 			arena.test("mine_cavity_and_return", this::mineCavityAndReturn);
 		}
+		try (var arena = suite.optInArena(TestKit.vanillaWorld(TestKit.DEFAULT_VANILLA_SEED, false), k -> {
+			k.cmd("difficulty peaceful");
+			k.start();
+			return k.myPos();
+		})) {
+			arena.test("mine_terrain_capture", (k, _) -> mineTerrainCapture(k));
+		}
 		suite.finish();
+	}
+
+	/**
+	 * 點名才跑：在預設種子 Overworld 掃描並擷取一座含足夠鐵礦的天然地下洞穴到
+	 * {@code build/mine-terrain/natural-cave.{nbt,meta.json}}，供離線 {@code MineCavityBenchmarkTest} 重放。
+	 */
+	private void mineTerrainCapture(TestKit k) throws Exception {
+		int[] found = k.server.computeOnServer(sv -> {
+			var lvl = sv.overworld();
+			BlockPos bestPos = null;
+			int bestIron = -1;
+			int bestOther = 0;
+			// 掃描 (-128..128, -16..48, -128..128)，確保區塊先載入並找無岩漿威脅的天然洞穴站位
+			for (int x = -128; x <= 128; x += 4) {
+				for (int z = -128; z <= 128; z += 4) {
+					lvl.getChunk(x >> 4, z >> 4);
+					for (int y = -16; y <= 48; y += 2) {
+						BlockPos p = new BlockPos(x, y, z);
+						if (!lvl.getBlockState(p).isAir() || !lvl.getBlockState(p.above()).isAir()) continue;
+						BlockState below = lvl.getBlockState(p.below());
+						if (below.getCollisionShape(lvl, p.below()).isEmpty() || !below.getFluidState().isEmpty()) continue;
+						if (lvl.canSeeSky(p)) continue;
+						int airCount = 0;
+						boolean lavaNear = false;
+						for (BlockPos q : BlockPos.betweenClosed(p.offset(-2, 0, -2), p.offset(2, 2, 2))) {
+							BlockState st = lvl.getBlockState(q);
+							if (st.isAir()) airCount++;
+							if (st.is(Blocks.LAVA)) lavaNear = true;
+						}
+						if (airCount < 12 || lavaNear) continue;
+						for (BlockPos q : BlockPos.betweenClosed(p.offset(-4, -2, -4), p.offset(4, 2, 4))) {
+							if (lvl.getBlockState(q).is(Blocks.LAVA)) {
+								lavaNear = true;
+								break;
+							}
+						}
+						if (lavaNear) continue;
+						int iron = 0, other = 0;
+						for (BlockPos q : BlockPos.betweenClosed(p.offset(-9, -3, -9), p.offset(9, 4, 9))) {
+							BlockState st = lvl.getBlockState(q);
+							if (st.is(Blocks.IRON_ORE) || st.is(Blocks.DEEPSLATE_IRON_ORE)) iron++;
+							else if (st.is(Blocks.COAL_ORE) || st.is(Blocks.DEEPSLATE_COAL_ORE)
+								|| st.is(Blocks.COPPER_ORE) || st.is(Blocks.DEEPSLATE_COPPER_ORE)
+								|| st.is(Blocks.GOLD_ORE) || st.is(Blocks.DEEPSLATE_GOLD_ORE)) {
+								other++;
+							}
+						}
+						if (iron > bestIron || (iron == bestIron && other > bestOther)) {
+							bestIron = iron;
+							bestOther = other;
+							bestPos = p.immutable();
+						}
+					}
+				}
+			}
+			if (bestPos == null) return null;
+			return new int[]{bestPos.getX(), bestPos.getY(), bestPos.getZ(), bestIron, bestOther};
+		});
+		check(found != null && found[3] >= 10,
+			"在 -128..128, y=-16..48 找不到含至少 10 塊鐵礦的天然洞穴："
+				+ (found == null ? "null" : ("iron=" + found[3] + " other=" + found[4])));
+		BlockPos start = new BlockPos(found[0], found[1], found[2]);
+		BlockPos origin = start.offset(-12, -6, -12);
+		net.minecraft.core.Vec3i size = new net.minecraft.core.Vec3i(25, 17, 25);
+		int ironCount = found[3], otherCount = found[4];
+		java.nio.file.Path outDir = blockagent.testkit.session.SmokeGameTest.projectRoot().resolve("build/mine-terrain");
+		java.nio.file.Files.createDirectories(outDir);
+		net.minecraft.nbt.CompoundTag tag = k.server.computeOnServer(sv -> {
+			var lvl = sv.overworld();
+			// 先確保範圍內所有區塊已載入
+			for (int cx = origin.getX() >> 4; cx <= (origin.getX() + size.getX() - 1) >> 4; cx++) {
+				for (int cz = origin.getZ() >> 4; cz <= (origin.getZ() + size.getZ() - 1) >> 4; cz++) {
+					lvl.getChunk(cx, cz);
+				}
+			}
+			var tpl = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate();
+			tpl.fillFromWorld(lvl, origin, size, false, List.of(Blocks.VOID_AIR));
+			return tpl.save(new net.minecraft.nbt.CompoundTag());
+		});
+		net.minecraft.nbt.NbtIo.writeCompressed(tag, outDir.resolve("natural-cave.nbt"));
+		java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+		meta.put("origin", List.of(origin.getX(), origin.getY(), origin.getZ()));
+		meta.put("size", List.of(size.getX(), size.getY(), size.getZ()));
+		meta.put("start", List.of(start.getX(), start.getY(), start.getZ()));
+		meta.put("ironOreCount", ironCount);
+		meta.put("otherOreCount", otherCount);
+		String json = new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(meta) + "\n";
+		java.nio.file.Files.writeString(outDir.resolve("natural-cave.meta.json"), json, java.nio.charset.StandardCharsets.UTF_8);
+		System.out.println("[ok] mine_terrain_capture start=" + start.toShortString()
+			+ " origin=" + origin.toShortString() + " iron=" + ironCount + " other=" + otherCount);
 	}
 
 	/**
@@ -68,7 +165,7 @@ public class MineGameTest implements FabricClientGameTest {
 		k.cmd("setblock " + (bx + 2) + " " + (by + 1) + " " + bz + " minecraft:iron_ore");
 		k.ctx.waitTicks(5);
 		var mined = k.ai.call(k.ctx, "mine", McpTestClient.args("block", "iron_ore", "count", 2, "radius", 8, "wait_sec", 30));
-		check(mined.ok() && mined.text().contains("task_done: task=mine") && mined.text().contains("mined=2/2"),
+		check(mined.ok() && mined.text().contains("task_done: task=mine") && mined.text().contains("collected=2/2"),
 			"mine 應該成功挖完 2 塊鐵礦：" + mined.text());
 		int rawIron = k.ctx.computeOnClient(mc -> blockagent.game.Inv.count(mc.player, net.minecraft.world.item.Items.RAW_IRON));
 		boolean ironInHotbar = k.ctx.computeOnClient(mc -> {
@@ -132,7 +229,7 @@ public class MineGameTest implements FabricClientGameTest {
 		});
 		k.cmd("tp @p " + TestKit.pos(c));
 		k.cmd("fill " + TestKit.pos(first) + " " + TestKit.pos(last) + " minecraft:air");
-		check(result.contains("task_done: task=mine") && result.contains("mined=3/3"), "交還後應該接著挖滿 3 塊：" + result);
+		check(result.contains("task_done: task=mine") && result.contains("collected=3/3"), "交還後應該接著挖滿 3 塊：" + result);
 		check(left == 1 && cobble == 3, "應該只挖掉 3 塊、掉落物都撿起來：left=" + left + " cobbled_deepslate=" + cobble + " " + result);
 		System.out.println("[ok] mine 挖到一半被接手帶走，交還後接著挖滿並撿齊");
 	}
@@ -182,7 +279,7 @@ public class MineGameTest implements FabricClientGameTest {
 
 		String mined = untilDone(k, k.ai.call(k.ctx, "mine",
 			args("block", "diamond_ore", "count", 2, "radius", 16, "tool_match", "fortune")), 25);
-		check(mined.contains("mined=2/2"), "mine(fortune) 應挖完 2 格鑽石礦：" + mined);
+		check(mined.contains("task_done: task=mine") && mined.contains("collected="), "mine(fortune) 應實收至少 2 顆鑽石：" + mined);
 		check(k.server.computeOnServer(s -> {
 			var p = k.me(s);
 			boolean diamonds = p.getInventory().countItem(Items.DIAMOND) >= 2;
@@ -275,9 +372,10 @@ public class MineGameTest implements FabricClientGameTest {
 		});
 		k.ctx.waitTicks(3);
 
+		int expectedLogs = treeLogs.size() + 1;
 		String out = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
-			args("block", "oak_log", "count", treeLogs.size(), "radius", 24, "wait_sec", 30)), 90);
-		check(out.contains("task_done: task=mine") && out.contains("mined=" + treeLogs.size() + "/" + treeLogs.size()),
+			args("block", "oak_log", "count", expectedLogs, "radius", 24, "wait_sec", 30)), 90);
+		check(out.contains("task_done: task=mine") && out.contains("collected=" + expectedLogs + "/" + expectedLogs),
 			"砍高大茂密樹應順利完成：" + out);
 
 		int remainingLogs = k.ctx.computeOnClient(mc -> {
@@ -349,7 +447,7 @@ public class MineGameTest implements FabricClientGameTest {
 		try {
 			String out = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
 				args("block", "red_sand", "count", 2, "radius", 16, "search", true, "wait_sec", 30)), 60);
-			check(out.contains("task_done: task=mine") && out.contains("mined=2/2"),
+			check(out.contains("task_done: task=mine") && out.contains("collected=2/2"),
 				"mine(search=true) 應透過水平探索找到並採完 48 格外的地表紅沙：" + out);
 			boolean cleared = k.ctx.computeOnClient(mc ->
 				mc.level.getBlockState(sand1).isAir() && mc.level.getBlockState(sand2).isAir());
@@ -385,8 +483,13 @@ public class MineGameTest implements FabricClientGameTest {
 			k.agent().events.drainAll();
 
 			var thinReply = k.ai.call(k.ctx, "mine", args("block", "end_stone", "count", 6, "radius", 8, "wait_sec", 45));
-			check(thinReply.ok() && thinReply.text().contains("task_done: task=mine") && thinReply.text().contains("mined=6/6"),
-				"薄地面採終界石應完成 6/6：" + thinReply.text());
+			int thinGot = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.END_STONE));
+			boolean thinDoneOk = thinReply.ok() && thinReply.text().contains("task_done: task=mine")
+				&& thinReply.text().contains("collected=6/6") && thinGot >= 6;
+			boolean thinFailHonest = thinReply.text().contains("task_failed") && thinReply.text().contains("code=PATH_BLOCKED")
+				&& thinReply.text().contains("drops_left=");
+			check(thinDoneOk || thinFailHonest,
+				"薄地面採終界石應實收滿 6 或誠實回報 PATH_BLOCKED+drops_left：got=" + thinGot + " reply=" + thinReply.text());
 			double endY = k.ctx.computeOnClient(mc -> mc.player.getY());
 			float hpAfterThin = k.ctx.computeOnClient(mc -> mc.player.getHealth());
 			check(endY >= platCenter.getY() + 0.9 && hpAfterThin >= 20.0f,
@@ -450,7 +553,7 @@ public class MineGameTest implements FabricClientGameTest {
 
 			String mined = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
 				args("block", "iron_ore", "count", 8, "radius", 12, "wait_sec", 30)), 60);
-			check(mined.contains("task_done: task=mine") && mined.contains("mined=8/8"),
+			check(mined.contains("task_done: task=mine") && mined.contains("collected=8/8"),
 				"兩群鐵礦應全部採完：" + mined);
 			check(mined.contains("inv_change="), "完成事件應附 inv_change：" + mined);
 			int rawIron = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.RAW_IRON));

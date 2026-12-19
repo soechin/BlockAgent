@@ -6,6 +6,7 @@ package blockagent.core.result;
 public enum ErrorCode {
 	MISSING_MATERIALS("gather or craft the missing items first"),
 	MISSING_TOOL("craft or equip a suitable tool first"),
+	INVENTORY_FULL("store items with deposit (sorts them into your chests), or drop junk"),
 	NO_STATION(null),
 	NOT_FOUND(null),
 	PATH_BLOCKED("goto closer or pick another spot"),
