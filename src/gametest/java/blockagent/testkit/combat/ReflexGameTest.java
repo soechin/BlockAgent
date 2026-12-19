@@ -64,6 +64,7 @@ public class ReflexGameTest implements FabricClientGameTest {
 			arena.test("self_defense_picks_drops", this::selfDefenseCollectsNearbyDrops);
 			arena.test("lava_avoid_gives_up", this::lavaAvoidGivesUp);
 			arena.test("lava_avoid_no_path", this::lavaAvoidNoPath);
+			arena.test("lava_avoid_escapes_pool", this::lavaAvoidEscapesPool);
 			arena.test("extinguish_small_fire", this::extinguishSmallFire);
 		}
 		// 收拾時停不下來：用還在吃的進食反射模擬，下一個情境要換新世界
@@ -533,6 +534,44 @@ public class ReflexGameTest implements FabricClientGameTest {
 			}
 		}
 		System.out.println("[ok] 避岩漿反射在受困時迅速結束");
+	}
+
+	/**
+	 * 掉進 3×3 深 1 格的岩漿池(四周平坦石岸)：lava_avoid + OwnNav 能自己游出來並退到安全乾地。
+	 * 簡化：先給予抗火效果保留真實 isInLava() 與流體物理，避免實機 tick 抖動燒死造成偶發。
+	 */
+	private void lavaAvoidEscapesPool(TestKit k, BlockPos c) {
+		try {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					k.setBlock(c.offset(dx, -2, dz), Blocks.STONE.defaultBlockState());
+					k.setBlock(c.offset(dx, -1, dz), Blocks.LAVA.defaultBlockState());
+				}
+			}
+			k.cmd("effect give @p minecraft:fire_resistance 20 0 true");
+			k.ctx.waitTicks(4);
+			k.agent().events.drainAll();
+			k.cmd("tp @p " + (c.getX() + 0.5) + " " + (c.getY() - 1.0) + " " + (c.getZ() + 0.5));
+
+			String ev = k.eventsUntil("reflex=lava_avoid", 15);
+			check(ev.contains("reflex=lava_avoid") && !ev.contains("gave_up_after_30s") && !ev.contains("result=no_path"),
+				"掉進 3×3 岩漿池時 lava_avoid 應成功逃出：" + ev);
+			boolean inLava = k.ctx.computeOnClient(mc -> mc.player.isInLava());
+			BlockPos end = k.myPos();
+			int distFromPool = Math.max(Math.max(Math.abs(end.getX() - c.getX()) - 1, Math.abs(end.getZ() - c.getZ()) - 1), 0);
+			check(!inLava && distFromPool >= 3,
+				"逃出後不應還在岩漿裡且應拉開至少 3 格：inLava=" + inLava + " dist=" + distFromPool + " end=" + end.toShortString());
+			System.out.println("[ok] 避岩漿反射從 3×3 岩漿池成功逃回安全乾地");
+		} finally {
+			k.cmd("tp @p " + TestKit.pos(c.east(6)));
+			k.cmd("effect clear @p");
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					k.setBlock(c.offset(dx, -1, dz), Blocks.STONE.defaultBlockState());
+				}
+			}
+			k.ctx.waitTicks(4);
+		}
 	}
 
 	/**

@@ -42,6 +42,8 @@ public class MineGameTest implements FabricClientGameTest {
 			arena.test("fish_reachable_shore", this::fishReachableShore);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
+			arena.test("mine_thin_platform_and_lava_safety", this::mineThinPlatformAndLavaSafety);
+			arena.test("mine_cavity_and_return", this::mineCavityAndReturn);
 		}
 		suite.finish();
 	}
@@ -358,6 +360,110 @@ public class MineGameTest implements FabricClientGameTest {
 			k.setBlock(sand1, Blocks.AIR.defaultBlockState());
 			k.setBlock(sand2, Blocks.AIR.defaultBlockState());
 			k.cmd("tp @p " + TestKit.pos(c));
+			k.ctx.waitTicks(4);
+		}
+	}
+
+	/**
+	 * A(R166)：1 格厚懸空終界石平台上採終界石，不挖掉腳下支撐、不摔落受傷。
+	 * B：礦脈正下方緊貼岩漿時，只採安全那幾塊、不挖穿貼著岩漿的方塊並回報原因。
+	 */
+	private void mineThinPlatformAndLavaSafety(TestKit k, BlockPos c) {
+		BlockPos platCenter = c.offset(0, 6, 0);
+		BlockPos lavaPos = c.offset(3, -2, 0);
+		BlockPos unsafeOre = c.offset(3, -1, 0);
+		BlockPos safeOre1 = c.offset(3, 0, 0);
+		BlockPos safeOre2 = c.offset(3, 1, 0);
+		try {
+			// A) 5×5 一格厚懸空終界石平台(離地 6 格)
+			k.clearInventory();
+			k.give("minecraft:stone_pickaxe", 1);
+			k.cmd("effect give @p minecraft:instant_health 1 4 true");
+			k.cmd("fill " + TestKit.pos(platCenter.offset(-2, 0, -2)) + " " + TestKit.pos(platCenter.offset(2, 0, 2)) + " minecraft:end_stone");
+			k.cmd("tp @p " + TestKit.pos(platCenter.above()));
+			k.ctx.waitTicks(6);
+			k.agent().events.drainAll();
+
+			var thinReply = k.ai.call(k.ctx, "mine", args("block", "end_stone", "count", 6, "radius", 8, "wait_sec", 45));
+			check(thinReply.ok() && thinReply.text().contains("task_done: task=mine") && thinReply.text().contains("mined=6/6"),
+				"薄地面採終界石應完成 6/6：" + thinReply.text());
+			double endY = k.ctx.computeOnClient(mc -> mc.player.getY());
+			float hpAfterThin = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+			check(endY >= platCenter.getY() + 0.9 && hpAfterThin >= 20.0f,
+				"薄地面採集不得挖掉腳下掉落或受傷：endY=" + endY + " platY=" + platCenter.getY() + " hp=" + hpAfterThin);
+
+			// 清理 A 的懸空平台與掉落物
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.cmd("fill " + TestKit.pos(platCenter.offset(-2, 0, -2)) + " " + TestKit.pos(platCenter.offset(2, 0, 2)) + " minecraft:air");
+			k.cmd("kill @e[type=minecraft:item,distance=..18]");
+			k.ctx.waitTicks(5);
+
+			// B) 礦脈下方緊貼岩漿
+			k.clearInventory();
+			k.give("minecraft:iron_pickaxe", 1);
+			k.setBlock(lavaPos, Blocks.LAVA.defaultBlockState());
+			k.setBlock(unsafeOre, Blocks.IRON_ORE.defaultBlockState());
+			k.setBlock(safeOre1, Blocks.IRON_ORE.defaultBlockState());
+			k.setBlock(safeOre2, Blocks.IRON_ORE.defaultBlockState());
+			k.ctx.waitTicks(5);
+			k.agent().events.drainAll();
+
+			var lavaReply = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 3, "radius", 8, "wait_sec", 30));
+			int rawIron = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.RAW_IRON));
+			boolean unsafeIntact = k.server.computeOnServer(sv -> sv.overworld().getBlockState(unsafeOre).is(Blocks.IRON_ORE));
+			boolean inLava = k.ctx.computeOnClient(mc -> mc.player.isInLava());
+			float hpAfterLava = k.ctx.computeOnClient(mc -> mc.player.getHealth());
+			check(rawIron >= 2, "安全那兩塊鐵礦應採回背包：rawIron=" + rawIron + " reply=" + lavaReply.text());
+			check(unsafeIntact, "岩漿正上方那塊鐵礦不得被挖穿");
+			check(!inLava && hpAfterLava >= 20.0f, "不得掉進岩漿或受傷：inLava=" + inLava + " hp=" + hpAfterLava);
+			check(lavaReply.text().contains("lava"), "未採滿原因應提到岩漿：" + lavaReply.text());
+			System.out.println("[ok] mine 薄地面不挖腳下、岩漿上方鐵礦不挖穿且採回安全目標");
+		} finally {
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.cmd("fill " + TestKit.pos(platCenter.offset(-2, 0, -2)) + " " + TestKit.pos(platCenter.offset(2, 0, 2)) + " minecraft:air");
+			k.setBlock(safeOre1, Blocks.AIR.defaultBlockState());
+			k.setBlock(safeOre2, Blocks.AIR.defaultBlockState());
+			k.setBlock(unsafeOre, Blocks.STONE.defaultBlockState());
+			k.setBlock(lavaPos, Blocks.STONE.defaultBlockState());
+			k.cmd("kill @e[type=minecraft:item,distance=..18]");
+			k.ctx.waitTicks(4);
+		}
+	}
+
+	/**
+	 * 實心石塊區內兩群相鄰鐵礦(共 8 塊)：mine 採齊 8 塊並附 inv_change，接著 goto 能走回起點。
+	 */
+	private void mineCavityAndReturn(TestKit k, BlockPos c) {
+		BlockPos boxMin = c.offset(2, 0, -3);
+		BlockPos boxMax = c.offset(8, 3, 3);
+		try {
+			k.clearInventory();
+			k.give("minecraft:iron_pickaxe", 1);
+			k.give("minecraft:dirt", 16);
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.cmd("fill " + TestKit.pos(boxMin) + " " + TestKit.pos(boxMax) + " minecraft:stone");
+			k.cmd("fill " + TestKit.pos(c.offset(2, 0, -1)) + " " + TestKit.pos(c.offset(3, 2, 1)) + " minecraft:air");
+			k.cmd("fill " + TestKit.pos(c.offset(5, 0, -1)) + " " + TestKit.pos(c.offset(6, 1, -1)) + " minecraft:iron_ore");
+			k.cmd("fill " + TestKit.pos(c.offset(5, 0, 1)) + " " + TestKit.pos(c.offset(6, 1, 1)) + " minecraft:iron_ore");
+			k.ctx.waitTicks(5);
+			k.agent().events.drainAll();
+
+			String mined = TestKit.untilDone(k, k.ai.call(k.ctx, "mine",
+				args("block", "iron_ore", "count", 8, "radius", 12, "wait_sec", 30)), 60);
+			check(mined.contains("task_done: task=mine") && mined.contains("mined=8/8"),
+				"兩群鐵礦應全部採完：" + mined);
+			check(mined.contains("inv_change="), "完成事件應附 inv_change：" + mined);
+			int rawIron = k.ctx.computeOnClient(mc -> Inv.count(mc.player, Items.RAW_IRON));
+			check(rawIron >= 8, "應實收至少 8 個粗鐵：rawIron=" + rawIron);
+
+			var back = k.ai.call(k.ctx, "goto", args("x", c.getX(), "y", c.getY(), "z", c.getZ(), "wait_sec", 30));
+			check(back.ok() && back.text().contains("task_done: task=goto"),
+				"採礦後 goto 應能走回起點：" + back.text());
+			System.out.println("[ok] mine 兩群鐵礦採齊並附 inv_change，goto 成功回起點");
+		} finally {
+			k.cmd("tp @p " + TestKit.pos(c));
+			k.cmd("fill " + TestKit.pos(boxMin) + " " + TestKit.pos(boxMax) + " minecraft:air");
+			k.cmd("kill @e[type=minecraft:item,distance=..18]");
 			k.ctx.waitTicks(4);
 		}
 	}

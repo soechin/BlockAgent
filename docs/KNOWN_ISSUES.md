@@ -135,13 +135,6 @@
   - 離線重現：`MakePathTaskFlowTest.aCellThatCannotTakeATorchIsReportedMissingAndTheNextTorchIsBeyondItsReach`(第 1 欄的地板是 7 層雪，40 格暗路)：回報 `torches_placed=2 torch_missing=1`，火把在第 15、29 欄，第 0、1 欄離最近的火把超過 13 格。
   - **驗收**　上述佈置不留暗處(在附近能插的格子補插)，或回報沒照亮的範圍；案例照改。
 
-- [ ] **R166. 採礦會挖掉自己腳下的目標方塊**
-  - `MineTask.diggable` 只看搆不搆得到、看不看得到，站在目標方塊上時不必走位就直接挖。要走位時，`buildStandGoal` 排除站在目標格裡與目標在頭部那一格的站位；「腳下那格就是目標」只有砍樹才排除(`isApproachStandable` 的 `treeTarget && isMineTarget(belowSt)`)。`MineTaskFlowTest` 沒有站在目標上或薄地面的案例。
-  - 目標鋪滿地面時(終界石、地獄石、石頭)最近的目標常在腳下。下面有地板時只掉一格，一格厚的地面下是虛空、岩漿或深坑時會摔死。實玩在終界外島採終界石時四次掉進虛空，其中兩次墜落前後 X、Z 相同，事後四個位置整欄都是空氣。那一場用的是 Baritone，哪一格由誰挖掉沒有紀錄。
-  - 用 `OwnNav` 在基準的薄地面重現：離地 30 格的 9x9 終界石平台，`mine end_stone count=20` 開始 17 秒內摔死，進度 1/20，死亡位置在出生點正下方(`task_cancelled … mined=1/20 pos=0,-60,0 | died`)。
-  - 離線重現同一佈置：一格厚的終界石平台懸空，`mine end_stone count=2`，記下任務選的目標、導航挖的格子與玩家的落腳處。再決定規則放在哪一層：任務不選腳下支撐格當目標，或挖之前確認挖掉後的落點站得住。導航的局部修整已有不動腳下支撐的規則(`ActionRules`)，任務這一側要對齊，決定的規則寫進 [SPEC.md](SPEC.md)。貼著邊走是 R163，另一件事。
-  - **驗收**　上述佈置採完搆得到的終界石而不掉下去。地面下緊接著地板時，腳下的目標照決定採掉或跳過並回報。兩種佈置各有離線案例。
-
 - [ ] **R163. 尋路成本不算虛空邊緣**
   - [SPEC.md](SPEC.md) §7.1 的虛空邊緣扣分只用在走位與躲龍選位，尋路不算，所以省略 `y` 的 `goto` 在到達範圍內整欄沒有方塊時只能直接拒絕。把虛空邊緣加進每格既有的危險倍數(多一個來源，不另開欄位)。
   - 加了之後決定省略 `y` 的 `goto` 那一條拒絕還要不要留。
@@ -163,11 +156,6 @@
   - `BuildPreflight.inspect` 對只在舊版出現的格子，`isInWorldBounds` 或 `getWorldBorder().isWithinBounds` 不成立就 `continue`，不列為阻擋。世界邊界在建好之後縮小時，邊界外的自有方塊還在，`demolish` 拆完邊界內的就刪紀錄，續建也會把舊版本從紀錄拿掉(讀程式推得，沒有重現；替身的世界邊界是原版預設)。區塊沒載入與相符卻不是自己的方塊已經列為阻擋，這是另一個觸發。
   - 決定邊界外的格子怎麼算：列為阻擋(紀錄留著、回報哪幾格)，或回報後照樣當成處理完。
   - **驗收**　有離線案例(替身縮小世界邊界)，邊界外還有自有方塊時紀錄照決定處理並回報。
-
-- [ ] **R168. 導航墊腳時用掉任務剛採到的東西**
-  - 尋路墊腳與搭橋用的方塊照 `Nav.SCAFFOLD_ITEMS` 挑(`PlaceDrivers.isScaffold`)，不分那是不是玩家要的東西。基準薄地面：玩家要 20 個終界石，AI 採回來之後 `goto` 墊柱子回平台，導航拿背包裡的終界石當柱子(ActionLog：`path_place 1,-60,0 end_stone task=goto` 起一整欄)，AI 看到數量歸零才發現，再從柱頂往下拆回來。同一輪導航一共放了 19 格終界石與 43 格泥土。
-  - 決定墊腳材料的規則：挑的順序、任務的目標物與玩家點名要的東西要不要保留、沒有其他材料時是拒絕還是照用並回報。採礦的收尾走位與回程都會遇到。
-  - **驗收**　有決定並寫進 [SPEC.md](SPEC.md)。有離線案例：背包同時有目標物與其他可墊腳的方塊時不用目標物；只有目標物時照決定處理並回報。
 
 - [ ] **R174. `scaffold_left` 在兩個工具裡意思不同**
   - `goto` 的 `scaffold_left` 是結案時還留在世界上的墊腳位置清單(導航沿路放的方塊)；`build_blueprint` 施工中的 `scaffold_left` 是現在立著幾格鷹架的數量，結案拆掉時另寫 `scaffold_removed`。同一個欄位名一邊是位置、一邊是數量，一邊是留下的、一邊是暫時的。
@@ -203,11 +191,11 @@
   - `harvest_resumes_after_takeover` 現在等伺服器確認收下第一株才接手，碰不到退回的情況；驗收要另做一個在回送前接手、伺服器退回的佈置。
   - **驗收**　以 `harvest_resumes_after_takeover` 的挖掘後傳送情境驗證，退回的自有作物仍可收割。
 
-- [ ] **R153. 伺服器一直不回應時，放置與挖掘到期後照預測算成功**
-  - `BlueprintPlacer` 在 `PlaceBlock` 逾時時走 `default -> Outcome.OK`，`settle` 在回報沒有狀態時改讀客戶端世界，客戶端還留著預測就算放好；之後每一輪 `done()` 都讀客戶端世界，`BuildTask` 回報 `result=built`。`MineTask.settleBreaks` 在回送等到期限(`OwnershipLedger.CONFIRM_TICKS`)時「等不到回送就照預測算」，`mined` 照算。
-  - 離線重現：`BuildTaskFlowTest.aPlacementTheServerNeverAnswersIsNotOnTheServer`(`ignore` 支撐方塊)約 5 秒後回報 `result=built`，伺服器那格是空的；案例目前只驗伺服器那格。`MineTaskFlowTest.whenTheServerNeverAnswersTheBreakCountsAfterTheConfirmationWindow`(`ignore`)現在斷言 `task_done mined=1/1`，修的時候改成回報未確認。
+- [ ] **R153. 伺服器一直不回應時，放置到期後照預測算成功**
+  - `BlueprintPlacer` 在 `PlaceBlock` 逾時時走 `default -> Outcome.OK`，`settle` 在回報沒有狀態時改讀客戶端世界，客戶端還留著預測就算放好；之後每一輪 `done()` 都讀客戶端世界，`BuildTask` 回報 `result=built`。
+  - 離線重現：`BuildTaskFlowTest.aPlacementTheServerNeverAnswersIsNotOnTheServer`(`ignore` 支撐方塊)約 5 秒後回報 `result=built`，伺服器那格是空的；案例目前只驗伺服器那格。
   - SPEC §4：到期沒收到確認訊號就回報逾時或未確認，不算成功。
-  - **驗收**　上述兩個佈置不回報成功(回報逾時或標出未確認的格子)，案例照改。
+  - **驗收**　上述佈置不回報成功(回報逾時或標出未確認的格子)，案例照改。
 
 - [ ] **R154. 被反射打斷後回來，看到客戶端還留著的預測就當成已經確認**
   - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
@@ -285,10 +273,6 @@
   - **驗收**　三者各有離線案例，回報和伺服器一致；`EyeThrowTask` 被接手後只丟一顆。
 
 ### 採礦
-
-- [ ] **R103. 採礦離開範圍後漏找目標，收尾與失敗原因不完整**
-  - `MineTask.pickNextLocalTarget` 掃描須涵蓋開工位置。`MineFinish.nextGroundDrop` 應主動撿水面掉落物。決定採礦失敗或逾時時是否拆鷹架。
-  - **驗收**　被接管帶離 `radius` 後仍找得到原範圍內的礦，水面掉落物能撿回。`MineTask.exhausted` 分開回報走不到、沒有站位與挖不掉。
 
 - [ ] **R144. 挖掘期限沒有算進挖礦疲勞**
   - `BreakBlock.stancePace` 只照原版 `Player.getDestroySpeed` 換算頭在水裡與離地；同一個方法裡的挖礦疲勞(`MINING_FATIGUE`，乘 0.3 的「等級+1」次方，海底神殿的遠古守衛者給 III 級時約 0.0027 倍)沒有算進去，期限照站穩時計，挖一格多半到期放棄，回報挖太久並提示換工具，沒說是挖礦疲勞。

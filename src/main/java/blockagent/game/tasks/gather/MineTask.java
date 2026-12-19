@@ -869,6 +869,7 @@ public final class MineTask extends Task {
 		double reach = Math.max(1.0d, p.blockInteractionRange() - BlueprintPlanner.REACH_MARGIN);
 		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
 		List<StandCandidate> spots = new ArrayList<>();
+		List<StandCandidate> veiledSpots = new ArrayList<>();
 		for (BlockPos q : BlockPos.betweenClosed(targetPos.offset(-r, -5, -r), targetPos.offset(r, 2, r))) {
 			if (q.equals(p.blockPosition()) || q.equals(targetPos) || q.above().equals(targetPos) || q.below().equals(targetPos)) continue;
 			if (activeCluster.contains(q) || activeCluster.contains(q.above())) continue;
@@ -878,16 +879,31 @@ public final class MineTask extends Task {
 				continue;
 			}
 			Vec3 eye = Vec3.atBottomCenterOf(q).add(0.0d, p.getEyeHeight(), 0.0d);
-			if (!canReachFromEyeWithOptionalLeaves(mc, eye, targetPos)) continue;
+			boolean clear = canReachFromEyeWithOptionalLeaves(mc, eye, targetPos);
+			if (!clear && (treeTarget || !canReachThroughBreakableCover(mc, eye, q, targetPos))) continue;
 			boolean softTop = blockAt(level, q).is(BlockTags.LEAVES) || blockAt(level, q.above()).is(BlockTags.LEAVES);
 			double score = q.distToCenterSqr(p.position()) + (softTop ? 4.0d : 0.0d)
 				+ Math.abs(q.getY() - origin.getY()) * 0.5d;
-			spots.add(new StandCandidate(q.immutable(), score));
+			(clear ? spots : veiledSpots).add(new StandCandidate(q.immutable(), score));
 		}
-		if (spots.isEmpty()) return null;
-		spots.sort(Comparator.comparingDouble(StandCandidate::score));
-		Goal[] goals = spots.stream().limit(MAX_STAND_GOALS).map(c -> (Goal) Goals.at(c.pos())).toArray(Goal[]::new);
+		List<StandCandidate> chosen = !spots.isEmpty() ? spots : veiledSpots;
+		if (chosen.isEmpty()) return null;
+		chosen.sort(Comparator.comparingDouble(StandCandidate::score));
+		Goal[] goals = chosen.stream().limit(MAX_STAND_GOALS).map(c -> (Goal) Goals.at(c.pos())).toArray(Goal[]::new);
 		return goals.length == 1 ? goals[0] : Goals.anyOf(goals);
+	}
+
+	/**
+	 * 非樹類目標被牆面遮住時，允許走到「只需先安全挖掉一層可破天然方塊」的已開放站位，
+	 * 避免開放場地裡把 {@code Goals.beside(targetPos)} 交給 {@code OwnNav} 後因破塊懲罰過高耗盡搜尋預算。
+	 */
+	private boolean canReachThroughBreakableCover(Minecraft mc, Vec3 eye, BlockPos standPos, BlockPos targetPos) {
+		BlockPos obs = clipToPos(mc.level, mc.player, eye, Vec3.atCenterOf(targetPos), targetPos);
+		if (obs == null || obs.equals(standPos.below())) return false;
+		BlockState obsSt = blockAt(mc.level, obs);
+		return canBreakObstructor(mc, obs, obsSt)
+			&& isLavaSafeToBreak(mc.level, obs)
+			&& !NavWindow.holdsUpProtected(mc.level, (x, y, z, st) -> kit.guard.canPathBreak(x, y, z, st), obs);
 	}
 
 	/** 即將墊柱的那一行頭頂上、現在打得到的天然樹葉；沒有回 null。先打掉它，導航搭柱時就不必扛挖方塊的額外代價。 */

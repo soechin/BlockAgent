@@ -550,6 +550,27 @@ class MineTaskFlowTest {
 		assertEquals(1, s.c.dropsOnGround().size());
 	}
 
+	/** R166：地面下緊接著實心地板時，站在上面的唯一目標格仍須視為腳下支撐而跳過不挖，並明確回報原因。 */
+	@Test
+	void underfootTargetOverSolidFloorIsSkippedForSafety() {
+		Site s = new Site();
+		s.c.block(ORE, Blocks.STONE);
+		s.c.floor(-2, -2, 2, 2, 62, Blocks.STONE);
+		s.c.floor(-2, -2, 2, 2, 63, Blocks.STONE);
+		BlockPos under = new BlockPos(0, 63, 0);
+		s.c.block(under, Blocks.IRON_ORE);
+		s.c.standAt(0.5, 64.0, 0.5);
+		s.start(1);
+
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().contains("skipped for safety (underfoot near 0,63,0)"), failed.text());
+		assertTrue(s.c.serverBlock(under).is(Blocks.IRON_ORE), "腳下支撐目標格不應被挖掉");
+		assertEquals(64.0, s.c.player.getY(), 0.01, "玩家不應往下掉");
+	}
+
 	/**
 	 * 掉落物一直撿不到(玩家走近就被移到另一邊，像被水流或別的玩家撥走)：地面撿東西最多 {@code PICKUP_TICKS}(300 tick)，
 	 * 時間到就收工，不算失敗，東西留在地上。

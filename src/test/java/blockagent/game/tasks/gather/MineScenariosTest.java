@@ -444,6 +444,29 @@ class MineScenariosTest {
 		assertTrue(openWidth >= 3, "主採集腔體應打通至少 2 格寬(非 1 格通道)，實際 openWidth=" + openWidth);
 	}
 
+	/** 開放平地上石塊牆內埋藏兩群鐵礦：應先走到牆邊開闊站位再挖開石牆採齊，不在開放地形耗盡 15,000 節點搜尋預算。 */
+	@Test
+	void buriedOreBehindWallInOpenFlatWorld() {
+		Box b = new Box(-2, 62, -4, 9, 68, 4);
+		Rig r = new Rig(b, new BlockPos(0, 64, 0), Blocks.IRON_ORE, Set.of());
+		r.fill(-20, 63, -20, 20, 63, 20, Blocks.STONE);
+		r.fill(2, 64, -3, 8, 67, 3, Blocks.STONE);
+		r.fill(2, 64, -1, 3, 66, 1, Blocks.AIR);
+		r.fill(5, 64, -1, 6, 65, -1, Blocks.IRON_ORE);
+		r.fill(5, 64, 1, 6, 65, 1, Blocks.IRON_ORE);
+		r.c.give(0, Items.IRON_PICKAXE, 1);
+		r.c.give(1, Items.DIRT, 16);
+
+		OutcomeStats s = r.runMine("buriedOreBehindWallInOpenFlatWorld", "iron_ore", 8, 12,
+			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
+			new int[]{64, 65}, 0);
+		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertEquals(8, s.invGain().get(Items.RAW_IRON));
+		assertEquals(0, s.dropsLeftCount());
+		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
+	}
+
 	/** 情境 4：不同礦物混雜(指定資源與順帶採集)。 */
 	@Test
 	void mixedOresInSameArea() {

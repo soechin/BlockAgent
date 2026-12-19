@@ -280,7 +280,7 @@ flowchart TD
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
 | `FishTask` | 背包總數(伺服器同步) | — | — | — |
 | `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |
-| `MineTask` | 預測挖掉先記，`confirmBlockUpdate` 回送時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold`(同 `BuildTask`，沒拆掉的交給 `Carryover` 並回報 `scaffold_left`) | — | 等不到回送照預測算；拆鷹架到期算沒拆掉 | R153 |
+| `MineTask` | 預測挖掉先記，`events.whenServerBlock` 收到伺服器更新時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold`(同 `BuildTask`，沒拆掉的交給 `Carryover` 並回報 `scaffold_left`) | — | 到期沒收到回送退回並計入 `unconfirmed`，以 `TIMEOUT` 結案；拆鷹架到期算沒拆掉 | — |
 | `PlantTask` | `PlaceBlock` | 回來看到客戶端的作物或樹苗就算種下 | 照 `PlaceBlock` | R153、R154 |
 | `DismountTask` | `getVehicle()`(伺服器同步) | — | — | — |
 | `EatTask` | 手上的食物減少(客戶端)，再等 2 tick 讀效果 | — | 效果只等 2 tick | R150、R160 |
