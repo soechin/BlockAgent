@@ -72,6 +72,18 @@ class FillBoxesTest {
 	}
 
 	@Test
+	void volumeLimitIncludesTheLastCellAndExcludesTheNext() {
+		// SPEC §4 的單則上限等於一個區段的體積。沿單軸擴張，隔離分割順序的影響。
+		int limit = 16 * 16 * 16;
+		for (int length : new int[]{limit - 1, limit, limit + 1}) {
+			int expected = Math.min(length, limit);
+			assertEquals(expected, FillBoxes.grow(0, 0, 0, (x, y, z) -> x < length && y == 0 && z == 0, limit).volume());
+			assertEquals(expected, FillBoxes.grow(0, 0, 0, (x, y, z) -> y < length && x == 0 && z == 0, limit).volume());
+			assertEquals(expected, FillBoxes.grow(0, 0, 0, (x, y, z) -> z < length && x == 0 && y == 0, limit).volume());
+		}
+	}
+
+	@Test
 	void capOfOneGivesSingleCells() {
 		assertEquals(new FillBoxes.Size(1, 1, 1), FillBoxes.grow(0, 0, 0, (x, y, z) -> true, 1));
 	}

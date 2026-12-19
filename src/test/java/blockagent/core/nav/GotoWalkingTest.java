@@ -141,6 +141,10 @@ class GotoWalkingTest {
 			boolean pending = NOT_YET.contains(c.name());
 			System.out.printf(Locale.ROOT, "%-8s %-18s %-18s %4d %5d %5d %3d %3d  %s%n", c.situation(), c.name(), trip.status(),
 				trip.legs(), trip.rounds(), trip.steps(), trip.places(), trip.breaks(), ok ? "ok" : pending ? "not yet" : "FAIL");
+			// 已知缺口只接受預算耗盡且未施工，其他失敗或途中破壞都必須另查。
+			if (pending && !ok && (trip.status() != SearchResult.Status.BUDGET_EXHAUSTED || trip.breaks() != 0 || trip.places() != 0)) {
+				wrong.add(c.name() + " 已知缺口的停因或挖放改變：" + trip);
+			}
 			if (ok && pending) wrong.add(c.name() + " 已經達成，請從 NOT_YET 移除");
 			if (!ok && !pending) wrong.add(c.name() + " 期望 " + c.expect() + "，實際 " + trip);
 		}

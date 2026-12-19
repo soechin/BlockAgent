@@ -24,6 +24,10 @@ class DigRulesTest {
 	/** 箱子、床、熔爐這類別人的方塊：實心、搜尋不能挖。 */
 	private static final Cell FURNITURE = Cell.solid(Double.POSITIVE_INFINITY, false, false);
 	private static final int ONE_STACK = 64;
+	// 走門案例的保證範圍：近門一律走，昂貴的高牆則整段取樣都要走門。
+	private static final int NEAR_GATE = 10;
+	private static final int TALL_WALL = 4;
+	private static final int FARTHEST_GATE = 60;
 
 	/** 一趟的結果：最後一段的狀態、路線成本、挖掉與放下的格子({@link Goal#key})。 */
 	private record Trip(SearchResult.Status status, double cost, Set<Long> broke, Set<Long> placed) {
@@ -217,7 +221,7 @@ class DigRulesTest {
 				int farthest = -1;
 				String beyond = "";
 				List<String> dug = new ArrayList<>();
-				for (int at = 0; at <= 60; at++) {
+				for (int at = 0; at <= FARTHEST_GATE; at++) {
 					int gateAt = at;
 					Supplier<SyntheticGrid> wall = () -> {
 						SyntheticGrid g = new SyntheticGrid().ground(0, 0);
@@ -227,6 +231,10 @@ class DigRulesTest {
 					};
 					Trip trip = travel(wall, Set.of(), Set.of(), new int[]{0, 1, 0}, new Goal.Block(goalX, 1, 0), GotoWalkingTest.GOTO, ONE_STACK);
 					assertEquals(SearchResult.Status.REACHED, trip.status(), "height=" + height + " gate=" + at);
+					// 最遠走到的開口不能代表中間每一個開口都走得到。
+					if (height >= TALL_WALL || at <= NEAR_GATE) {
+						assertTrue(trip.placed().isEmpty(), "應走開口，不墊腳：height=" + height + " goal=" + goalX + " gate=" + at);
+					}
 					if (!trip.broke().isEmpty()) dug.add("gate=" + at);
 					if (trip.placed().isEmpty() && trip.broke().isEmpty()) {
 						farthest = at;
@@ -236,8 +244,8 @@ class DigRulesTest {
 				}
 				System.out.printf(Locale.ROOT, "GATE height=%d goal_x=%d farthest_gate=%d beyond=[%s]%n", height, goalX, farthest, beyond);
 				assertTrue(dug.isEmpty(), "不挖牆：height=" + height + " " + dug);
-				if (height >= 4) assertEquals(60, farthest, "4 格以上的牆 60 格內都走開口：height=" + height);
-				assertFalse(farthest < 10, "開口在 10 格內一定走開口：height=" + height + " farthest=" + farthest);
+				if (height >= TALL_WALL) assertEquals(FARTHEST_GATE, farthest, "4 格以上的牆 60 格內都走開口：height=" + height);
+				assertFalse(farthest < NEAR_GATE, "開口在 10 格內一定走開口：height=" + height + " farthest=" + farthest);
 			}
 		}
 	}

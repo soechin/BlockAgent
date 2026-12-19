@@ -8,6 +8,38 @@ class TotemWatchTest {
 	private static final TotemWatch.Step NOTHING = new TotemWatch.Step(false, false);
 
 	@Test
+	void activationCannotBridgeAnObservationGap() {
+		for (int previous : new int[]{1, 199}) {
+			TotemWatch w = new TotemWatch();
+			assertEquals(NOTHING, w.tick(previous, true, false, true));
+			w.activated(199);
+			assertEquals(previous == 199 ? new TotemWatch.Step(true, true) : NOTHING,
+				w.tick(200, false, true, true), "previous=" + previous);
+			w.reset();
+			assertEquals(NOTHING, w.tick(201, false, true, true));
+		}
+	}
+
+	@Test
+	void activationAndEmptyHandMustCoincideWithinTwoTicks() {
+		// TotemWatch 的兩個封包允許相差兩個 tick，兩種順序都要驗。
+		final int window = 2;
+		for (boolean eventFirst : new boolean[]{true, false}) {
+			for (int delay : new int[]{window, window + 1}) {
+				TotemWatch w = new TotemWatch();
+				w.tick(0, true, false, true);
+				for (int tick = 1; tick <= 1 + delay; tick++) {
+					boolean last = tick == 1 + delay;
+					if (eventFirst ? tick == 1 : last) w.activated(tick);
+					boolean empty = !eventFirst || last;
+					assertEquals(last && delay == window ? new TotemWatch.Step(true, true) : NOTHING,
+						w.tick(tick, !empty, empty, true), "eventFirst=" + eventFirst + " delay=" + delay + " tick=" + tick);
+				}
+			}
+		}
+	}
+
+	@Test
 	void usedTotemWithSpareRefills() {
 		TotemWatch w = new TotemWatch();
 		assertEquals(NOTHING, w.tick(1, true, false, true));

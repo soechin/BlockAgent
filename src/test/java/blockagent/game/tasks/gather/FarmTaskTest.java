@@ -80,27 +80,20 @@ class FarmTaskTest {
 	@Test
 	void eitherOrderRequiresBothUpdatesThroughoutTheWindow() {
 		int window = Confirm.BLOCK_USED.ticks();
+		assertTrue(window > 0, "確認時間窗必須包含至少一個 tick");
 		for (int tick = 1; tick <= window; tick++) {
-			for (boolean first : new boolean[]{false, true}) {
+			for (boolean predictionFirst : new boolean[]{false, true}) {
+				String scenario = (predictionFirst ? "先看到耕地" : "先收到伺服器回覆") + "，另一訊號於 tick=" + tick;
 				var echo = new CompletableFuture<Confirmation>();
-				boolean[] farmland = {first};
+				boolean[] farmland = {predictionFirst};
 				var till = FarmTask.tillConfirmed(_ -> farmland[0] ? Outcome.OK : Outcome.PENDING, echo);
-				if (!first) echo.complete(new Confirmation(null, 0, 0, "updated"));
-				for (int i = 0; i < tick; i++) assertTrue(till.tick(null).pending());
-				if (first) echo.complete(new Confirmation(null, 0, tick, "updated"));
+				if (!predictionFirst) echo.complete(new Confirmation(null, 0, 0, "updated"));
+				for (int i = 0; i < tick; i++) assertTrue(till.tick(null).pending(), scenario + "，提前結束於 tick=" + i);
+				if (predictionFirst) echo.complete(new Confirmation(null, 0, tick, "updated"));
 				else farmland[0] = true;
-				assertTrue(till.tick(null).ok());
+				assertTrue(till.tick(null).ok(), scenario);
 			}
 		}
-	}
-
-	@Test
-	void clientPredictionAloneIsNotConfirmation() {
-		var echo = new CompletableFuture<Confirmation>();
-		var till = FarmTask.tillConfirmed(_ -> Outcome.OK, echo);
-		for (int i = 0; i < Confirm.BLOCK_USED.ticks(); i++) assertTrue(till.tick(null).pending());
-		echo.complete(new Confirmation(null, 0, Confirm.BLOCK_USED.ticks(), "updated"));
-		assertTrue(till.tick(null).ok());
 	}
 
 	@Test

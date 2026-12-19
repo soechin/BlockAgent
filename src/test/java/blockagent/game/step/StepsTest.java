@@ -192,7 +192,10 @@ class StepsTest {
 		int[] left = {3};
 		Step s = Steps.loop(() -> left[0]-- > 0 ? new Counted(2, Outcome.OK) : null);
 		int ticks = 1;
-		while (s.tick(null).pending()) ticks++;
+		while (s.tick(null).pending()) {
+			ticks++;
+			assertTrue(ticks <= 4, "三輪各多等一次，第四個 tick 必須完成");
+		}
 		assertEquals(4, ticks, "三輪各等一個 tick，最後一輪做完的同一個 tick 就結束");
 	}
 
@@ -255,7 +258,12 @@ class StepsTest {
 		assertTrue(s.tick(null).pending());
 		assertSame(TIMED_OUT, s.tick(null));
 		assertEquals(1, slow.released);
-		assertTrue(Steps.within(3, new Counted(3, Outcome.OK), _ -> TIMED_OUT).tick(null).pending());
+		Counted exact = new Counted(3, Outcome.OK);
+		Step onTime = Steps.within(3, exact, _ -> TIMED_OUT);
+		assertTrue(onTime.tick(null).pending());
+		assertTrue(onTime.tick(null).pending());
+		assertTrue(onTime.tick(null).ok(), "期限當下完成優先於逾時");
+		assertEquals(0, exact.released);
 	}
 
 	@Test

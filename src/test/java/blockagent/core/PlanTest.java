@@ -43,6 +43,23 @@ class PlanTest {
 	}
 
 	@Test
+	void rejectedEditsPreserveProgressAndMetadata() {
+		Plan p = new Plan();
+		String goal = "目".repeat(Plan.MAX_GOAL);
+		String recommendation = "建".repeat(Plan.MAX_RECOMMENDATION);
+		var steps = java.util.Collections.nCopies(Plan.MAX_STEPS, "步".repeat(Plan.MAX_STEP));
+		assertNull(p.set(goal, recommendation, steps, "planner"));
+		assertEquals(1, p.done());
+		var before = p.toJson();
+		assertNotNull(p.set(goal + "外", "", steps, "ai"));
+		assertEquals(before, p.toJson());
+		assertNotNull(p.set("新", recommendation + "外", steps, "ai"));
+		assertEquals(before, p.toJson());
+		assertNotNull(p.set("新", "", List.of("可用", "步".repeat(Plan.MAX_STEP + 1)), "ai"));
+		assertEquals(before, p.toJson());
+	}
+
+	@Test
 	void jsonRoundTripKeepsProgress() {
 		Plan p = new Plan();
 		p.set("找村莊", "往北", List.of("備糧", "往北走", "標記座標"), "planner");
@@ -52,6 +69,9 @@ class PlanTest {
 		assertEquals(p.render(), q.render());
 		assertEquals("往北走", q.current());
 		var broken = p.toJson();
+		broken.addProperty("index", -1);
+		q.loadJson(broken);
+		assertEquals("備糧", q.current());
 		broken.addProperty("index", 99);
 		q.loadJson(broken);
 		assertTrue(q.finished(), "超出範圍的進度夾到最後");

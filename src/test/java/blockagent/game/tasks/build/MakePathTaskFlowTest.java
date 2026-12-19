@@ -2,6 +2,7 @@ package blockagent.game.tasks.build;
 
 import blockagent.core.Event;
 import blockagent.core.nav.NavCosts;
+import blockagent.core.world.Hazards;
 import blockagent.fake.FakeClient;
 import blockagent.game.ActionLog;
 import blockagent.game.nav.NavTrace;
@@ -9,6 +10,7 @@ import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.game.world.RuleGuard;
+import com.google.gson.JsonParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -53,6 +55,7 @@ class MakePathTaskFlowTest {
 		final TaskHarness h;
 		final FakeClient c;
 		private OwnNav nav;
+		Map<BlockPos, Double> burnCosts = Map.of();
 		/** 導航的紀錄(寫到暫存資料夾，數重算用)。 */
 		private ActionLog log;
 		MakePathTask task;
@@ -100,7 +103,7 @@ class MakePathTaskFlowTest {
 				}
 			};
 			return new PathPolicy(h.runner.runningPolicy().path().get(), (_, _, _) -> false, breaks,
-				List.of(), Map.of(), List.of(), false);
+				List.of(), burnCosts, List.of(), false);
 		}
 
 		void box(int x1, int y1, int z1, int x2, int y2, int z2, Block b) {
@@ -1094,6 +1097,73 @@ class MakePathTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=false") && done.text().contains("stopped=unloaded"), done.text());
 		assertTrue(s.task.route().getLast().getX() >= 46, "開到沒載入的區塊邊上：" + s.task.route().getLast());
+		s.assertWalkable();
+	}
+
+	// 在直線上先走幾步，再讓前方一格的危險成本升高。蕈柄在威脅後面，遠牆才是無法通過的障礙。
+	private static final int TRIGGER_X = 3;
+	private static final int STEM_X = TRIGGER_X + 5;
+	private static final int WALL_X = STEM_X + 8;
+	private static final int GOAL_X = WALL_X + 2;
+	private static final int FEET_Y = 64;
+	// 測試護欄：每欄給一秒，另留一倍給挖掘與重算，不用耗時判定進度。
+	private static final int ROAD_TICKS = GOAL_X * 20 * 2;
+
+	@Test
+	void partialRoadWithoutReplanReachesTheBarrier() throws IOException {
+		checkRoad(true, false);
+	}
+
+	@Test
+	void completeRoadWithReplanReachesTheGoal() throws IOException {
+		checkRoad(false, true);
+	}
+
+	@Test
+	void partialRoadWithProgressStillReachesTheBarrierAfterReplan() throws IOException {
+		checkRoad(true, true);
+	}
+
+	private static void checkRoad(boolean barrier, boolean replan) throws IOException {
+		Site s = new Site(GOAL_X + 2);
+		// 立柱高過能一步跨上的高度，牆上下封住所有可能的落腳高度。
+		s.box(STEM_X, FEET_Y, 0, STEM_X, FEET_Y + 5, 0, Blocks.CRIMSON_STEM);
+		if (barrier) s.box(WALL_X, FEET_Y - GOAL_X, 0, WALL_X, FEET_Y + GOAL_X, 0, Blocks.BEDROCK);
+		s.begin(null, GOAL_X, FEET_Y, 0);
+		while (s.h.tick < ROAD_TICKS && s.h.runner.hasActiveTask() && s.c.player.getX() < TRIGGER_X) s.h.tick();
+		assertTrue(s.h.runner.hasActiveTask() && s.c.player.getX() >= TRIGGER_X && s.c.player.getX() < STEM_X, s.task.progress());
+		assertEquals(1, s.nav.routesAdopted());
+		if (replan) s.burnCosts = Map.of(new BlockPos(TRIGGER_X + 2, FEET_Y, 0), Hazards.BURN_COST);
+		while (s.h.tick < ROAD_TICKS && s.h.runner.hasActiveTask()) s.h.tick();
+		Event end = s.ended(ROAD_TICKS);
+		List<String> trace = Files.readAllLines(s.log.file()).stream()
+			.map(line -> JsonParser.parseString(line).getAsJsonObject())
+			.filter(row -> row.get("action").getAsString().startsWith("nav_"))
+			.map(row -> row.get("result").getAsString()).toList();
+		// 只比同一趟的前兩次排路，走到牆邊後會另算一次確認受阻。
+		List<String> plans = trace.stream().filter(row -> row.contains("goal=\"road ")).toList();
+		String status = barrier ? "status=partial" : "status=reached";
+		assertTrue(!plans.isEmpty() && plans.getFirst().contains(status), trace.toString());
+		assertTrue(end.text().contains("from=0," + FEET_Y + ",0") && end.text().contains("to=" + GOAL_X + "," + FEET_Y + ",0"), end.text());
+		if (replan) {
+			assertTrue(plans.size() >= 2 && plans.get(1).contains(status), trace.toString());
+			String trip = plans.getFirst().split(" ")[0];
+			assertTrue(trip.startsWith("trip=") && plans.get(1).startsWith(trip + " "), trace.toString());
+			assertTrue(trace.stream().anyMatch(row -> row.startsWith(trip + " reason=hazard_cost_increased ")), trace.toString());
+		} else {
+			assertTrue(s.replans().isEmpty(), trace.toString());
+		}
+		if (barrier) {
+			assertEquals("task_failed", end.type(), end.text());
+			assertTrue(s.at(new BlockPos(WALL_X, FEET_Y, 0)).is(Blocks.BEDROCK));
+			assertFalse(end.text().contains("partial_segment_loop"), end.text());
+			assertEquals(WALL_X - 1, s.task.route().getLast().getX(), end.text());
+			assertTrue(end.text().contains("PATH_BLOCKED") && end.text().contains("blocked at " + WALL_X + ","), end.text());
+		} else {
+			assertEquals("task_done", end.type(), end.text());
+			assertTrue(end.text().contains("arrived=true"), end.text());
+		}
+		assertTrue(s.at(new BlockPos(STEM_X, FEET_Y, 0)).isAir(), end.text());
 		s.assertWalkable();
 	}
 }

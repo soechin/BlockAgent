@@ -130,12 +130,13 @@ class PathfinderTest {
 		assertEquals(0, partial.breakCount());
 		PathStep last = partial.steps().get(partial.steps().size() - 1);
 
-		// SegmentTracker：邊界如期載入後可繼續；若始終未載入且重複終點，第二次應停止
+		// 已到段尾後又選中同一個終點，沒有新地形與進展時要停止。
 		SegmentTracker tracker = new SegmentTracker();
-		tracker.recordChunk(0, 0);
-		assertTrue(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), true));
+		boolean fresh = tracker.recordChunk(last.toX() >> 4, last.toZ() >> 4);
+		assertTrue(fresh);
+		assertTrue(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), fresh));
 		// 未載入新區塊、同一個分段終點重訪 -> 應停止
-		assertFalse(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), false));
+		assertFalse(tracker.acceptSegment(last.toX(), last.toY(), last.toZ(), goal.distance(last.toX(), last.toY(), last.toZ()), tracker.recordChunk(last.toX() >> 4, last.toZ() >> 4)));
 
 		// 模擬邊界載入後重搜 -> 成功抵達
 		for (int z = -10; z <= 10; z++) {
@@ -145,6 +146,30 @@ class PathfinderTest {
 		}
 		SearchResult afterLoad = Pathfinder.find(g, last.toX(), last.toY(), last.toZ(), goal, walkOnly, 0, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.REACHED, afterLoad.status());
+	}
+
+	@Test
+	void repeatedEndpointNeedsNewTerrainOrProgressBeyondHalfABlock() {
+		SegmentTracker tracker = new SegmentTracker();
+		// 固定終點，分開改變呼叫端回報的地形與距離。0.5 是追蹤器現有的嚴格改善邊界。
+		assertTrue(tracker.acceptSegment(4, 1, 0, 8, false));
+		assertFalse(tracker.acceptSegment(4, 1, 0, 7.5, false));
+		assertTrue(tracker.acceptSegment(4, 1, 0, 7, false));
+		assertFalse(tracker.acceptSegment(4, 1, 0, 7, false));
+		assertTrue(tracker.acceptSegment(4, 1, 0, 7, true));
+	}
+
+	@Test
+	void returningToAnEarlierEndpointDoesNotUndoTheBestProgress() {
+		SegmentTracker tracker = new SegmentTracker();
+		// A → B → A → B，後兩次都沒有比第一次到 B 更近。換趟後同一個 B 才是新終點。
+		assertTrue(tracker.acceptSegment(1, 1, 0, 9, tracker.recordChunk(0, 0)));
+		assertTrue(tracker.acceptSegment(2, 1, 0, 8, tracker.recordChunk(0, 0)));
+		assertFalse(tracker.acceptSegment(1, 1, 0, 9, tracker.recordChunk(0, 0)));
+		assertFalse(tracker.acceptSegment(2, 1, 0, 8, tracker.recordChunk(0, 0)));
+		tracker.reset();
+		assertTrue(tracker.recordChunk(0, 0));
+		assertTrue(tracker.acceptSegment(2, 1, 0, 8, false));
 	}
 
 	// ---- 反例 5：材料感知與 Pareto 候選取捨 ----

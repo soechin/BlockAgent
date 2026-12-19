@@ -66,7 +66,9 @@ class CoreLogicTest {
 		EventQueue q = new EventQueue(c);
 		q.add("task_done", Event.Level.PROMPT, "mine 完成");
 		assertFalse(q.ready());
-		c.advance(EventQueue.PROMPT_DELAY_MS);
+		c.advance(EventQueue.PROMPT_DELAY_MS - 1);
+		assertFalse(q.ready());
+		c.advance(1);
 		assertTrue(q.ready());
 	}
 
@@ -411,11 +413,14 @@ class CoreLogicTest {
 	@Test
 	void placementConfirmationIncludesTenElevenAndLastTick() {
 		OwnershipLedger ledger = new OwnershipLedger();
-		int[] delays = {10, 11, OwnershipLedger.CONFIRM_TICKS, OwnershipLedger.CONFIRM_TICKS + 1};
+		// SPEC §2.2 的固定驗收樣本，避免測資跟著實作期限一起漂移。
+		final int lastAllowedDelay = 100;
+		assertEquals(lastAllowedDelay, OwnershipLedger.CONFIRM_TICKS);
+		int[] delays = {10, 11, lastAllowedDelay, lastAllowedDelay + 1};
 		for (int delay : delays) {
 			long pos = OwnershipLedger.pack(delay, 64, 1);
 			ledger.expectPlacement(OW, pos, "minecraft:torch", 100);
-			boolean timely = delay <= OwnershipLedger.CONFIRM_TICKS;
+			boolean timely = delay <= lastAllowedDelay;
 			assertEquals(timely, ledger.onBlockUpdate(OW, pos, "minecraft:torch", false, 100 + delay, true));
 			assertEquals(timely, ledger.isOwned(OW, pos));
 		}

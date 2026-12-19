@@ -87,10 +87,11 @@ class CellSnapshotTest {
 			}
 
 			String rendered = GSON.toJson(current) + "\n";
-			if (!Files.exists(SNAPSHOT) || Boolean.getBoolean("blockagent.updateCellSnapshot")) {
+			if (Boolean.getBoolean("blockagent.updateCellSnapshot")) {
 				Files.createDirectories(SNAPSHOT.getParent());
 				Files.writeString(SNAPSHOT, rendered, StandardCharsets.UTF_8);
 			}
+			assertTrue(Files.isRegularFile(SNAPSHOT), "缺少方塊分類基準：" + SNAPSHOT);
 			String expected = Files.readString(SNAPSHOT, StandardCharsets.UTF_8);
 			assertEquals(expected, rendered, "方塊分類快照與版控不一致(升版調整分類後可加 -Dblockagent.updateCellSnapshot=true 更新)");
 		} finally {

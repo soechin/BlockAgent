@@ -65,6 +65,16 @@ class GazeTest {
 	}
 
 	@Test
+	void pitchUsesTheSmallestWholeDegreeAndRespectsTheLimit() {
+		// SPEC §8。正前方同高時以夾角直接反算，獨立於 stares 的向量運算。
+		double distance = 20;
+		double cone = Math.toDegrees(Math.acos(1 - 2 * Gaze.VANILLA_TOLERANCE / distance));
+		assertEquals(Math.ceil(cone), Math.abs(Gaze.safePitch(0, 0, List.of(ahead(distance, 0)))));
+		// 距離 0.3 格時錐角約 33.6°，超出可偏移的 30°，應保留原視角。
+		assertEquals(0f, Gaze.safePitch(0, 0, List.of(ahead(0.3, 0))));
+	}
+
+	@Test
 	void safePitchAvoidsSeveralEndermenAtOnce() {
 		Gaze.Eye near = ahead(3, 0.93);
 		Gaze.Eye below = ahead(30, -2.5);

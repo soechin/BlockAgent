@@ -3,7 +3,6 @@ package blockagent.core.nav;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -212,7 +211,7 @@ class ManyRoadsReplayTest {
 		 * 遊戲裡同一次 make_path 自己放的方塊是可以清掉的格子(MakePathTask 的 clearing)。
 		 */
 		REPLAY_OWN_BLOCK,
-		/** 已知問題：開到，但 goto 從終點走回起點沒走到或挖放了方塊(這次是離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)。 */
+		/** 已知問題：開到，但 goto 從終點走回起點挖放了方塊(這次是離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)。 */
 		GOTO_BACK_PILLARS
 	}
 
@@ -316,7 +315,8 @@ class ManyRoadsReplayTest {
 		List<String> rows = Collections.synchronizedList(new ArrayList<>());
 		for (int t = 1; t <= 3; t++) {
 			String dir = DIR + t + "/";
-			Sample sample = sample(new CapturedTerrain(dir), t);
+			CapturedTerrain original = new CapturedTerrain(dir);
+			Sample sample = sample(original, t);
 			List<int[][]> pairs = new ArrayList<>(sample.roads());
 			pairs.add(sample.fortress());
 			int fortressIndex = pairs.size() - 1;
@@ -325,12 +325,7 @@ class ManyRoadsReplayTest {
 				int[] from = pairs.get(i)[0], to = pairs.get(i)[1];
 				String key = terrain + " " + from[0] + "," + from[1] + "," + from[2] + ">" + to[0] + "," + to[1] + "," + to[2];
 				seen.add(key);
-				CapturedTerrain g;
-				try {
-					g = new CapturedTerrain(dir);
-				} catch (IOException e) {
-					throw new UncheckedIOException(e);
-				}
+				CapturedTerrain g = new CapturedTerrain(original);
 				int line = new RoadLine(new Goal.Road(from[0], from[1], from[2], to[0], to[1], to[2])).size() - 1;
 				RoadReplay.Road r = RoadReplay.open(g, from, to);
 				List<String> bad = new ArrayList<>();
@@ -359,7 +354,8 @@ class ManyRoadsReplayTest {
 					if (again.status() != SearchResult.Status.REACHED || again.breaks() + again.places() > 0) bad.add("return_road_works");
 					int[] walk = gotoBack(g, to, from);
 					gotoBack = (walk[2] == 1 ? "reached" : "not_reached") + " dug=" + walk[0] + " placed=" + walk[1];
-					got = Expect.arrive(walk[2] == 1 && walk[0] + walk[1] == 0 ? Gap.NONE : Gap.GOTO_BACK_PILLARS);
+					if (walk[2] != 1) bad.add("goto_back_unreachable");
+					got = Expect.arrive(walk[0] + walk[1] == 0 ? Gap.NONE : Gap.GOTO_BACK_PILLARS);
 				} else if (!detailed) {
 					got = null;
 				} else {
@@ -392,10 +388,16 @@ class ManyRoadsReplayTest {
 		System.out.println("MANYSUMMARY roads=" + seen.size() + " reached=" + sums[0] + " columns=" + sums[1] + " dug=" + sums[2] + " placed=" + sums[3]
 			+ " ups=" + sums[4] + " downs=" + sums[5] + " max_ms=" + sums[6] + " stops=" + new TreeMap<>(stops) + " gaps=" + new TreeMap<>(gaps) + " fails=" + new TreeMap<>(fails));
 
-		assertEquals(Map.of(), new TreeMap<>(fails), "每條路都必須做到的規格：\n" + String.join("\n", rows));
 		for (String key : EXPECTED.keySet()) {
 			if (!seen.contains(key)) mismatches.put(key, "預期表裡有、這次沒取樣到(取樣變了，請更新預期)");
 		}
+		// 快照符合與玩法達標分開報。未分類的路另見 fails。
+		int clean = gaps.getOrDefault(Gap.NONE, 0);
+		int walled = gaps.getOrDefault(Gap.WALLED, 0);
+		int deviations = gaps.values().stream().mapToInt(Integer::intValue).sum() - clean - walled;
+		System.out.println("MANYCHECK clean_round_trips=" + clean + " walled=" + walled + " gaps=" + deviations
+			+ " safety_or_route_failures=" + fails + " snapshot_differences=" + mismatches.size());
+		assertEquals(Map.of(), new TreeMap<>(fails), "每條路都必須做到的規格：\n" + String.join("\n", rows));
 		assertEquals(Map.of(), new TreeMap<>(mismatches), "逐條結果與預期表不符：\n" + String.join("\n", rows));
 	}
 }

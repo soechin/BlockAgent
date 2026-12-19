@@ -45,6 +45,18 @@ class StuckPolicyTest {
 	}
 
 	@Test
+	void confinementAndLoopingUseStrictThresholds() {
+		double span = StuckPolicy.CONFINED_SPAN;
+		assertTrue(StuckPolicy.isConfinedOrLooping(Math.nextDown(span), span));
+		assertFalse(StuckPolicy.isConfinedOrLooping(span, span));
+		// 路長取二的冪，乘除後比例能精確回到門檻，且跨度超過侷限範圍。
+		double path = 16;
+		double boundary = path * StuckPolicy.LOOP_SPAN_RATIO;
+		assertTrue(StuckPolicy.isConfinedOrLooping(Math.nextDown(boundary), path));
+		assertFalse(StuckPolicy.isConfinedOrLooping(boundary, path));
+	}
+
+	@Test
 	void detectsOscillationAndPacingBackAndForth() {
 		// 在 1.6 格區間內反覆來回走動(即使 10 秒前後端點相距 1.6 格 >= 0.5，仍須觸發脫困)
 		var smallOsc = new StuckPolicy.PositionHistory();

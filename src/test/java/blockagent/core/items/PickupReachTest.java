@@ -60,14 +60,10 @@ class PickupReachTest {
 	void horizontalLimitKeepsTheMarginForWhereThePlayerStops() {
 		// 格中心到極限：0.3 + 1 + 0.125 - 0.5 = 0.925 格
 		assertTrue(PickupReach.reaches(FEET, 0.5 + 0.9, 64, 0.5));
-		assertFalse(PickupReach.reaches(FEET, 0.5 + 0.95, 64, 0.5));
-		assertFalse(PickupReach.reaches(FEET, 2.5, 64, 0.5));
-	}
-
-	@Test
-	void anItemTwoCellsAwayIsNotCountedAsReachable() {
-		// 站在 x=0 那格，x=1 是柵欄，掉落物在圍欄內 x=2 那格：貼著柵欄或許撿得到，但站在格內任何位置都撿得到才算
-		assertFalse(PickupReach.reaches(FEET, 2.1, 64, 0.5));
+		// 超過安全餘裕、隔著柵欄落在下一格近端或中央，都無法保證站在格內任一處能撿到。
+		for (double x : new double[]{0.5 + 0.95, 2.1, 2.5}) {
+			assertFalse(PickupReach.reaches(FEET, x, 64, 0.5), "掉落物 x=" + x);
+		}
 	}
 
 	@Test
@@ -76,6 +72,27 @@ class PickupReachTest {
 		assertFalse(PickupReach.reaches(FEET, 0.5, 63.2, 0.5));
 		assertTrue(PickupReach.reaches(FEET, 0.5, 66.2, 0.5));
 		assertFalse(PickupReach.reaches(FEET, 0.5, 66.3, 0.5));
+	}
+
+	@Test
+	void touchingAnEdgeWithoutOverlapIsNotEnough() {
+		// AABB.intersects 以嚴格不等式判斷。格內最遠的停點在另一側格邊。
+		double edge = PickupReach.PLAYER_WIDTH / 2 + PickupReach.REACH_XZ + PickupReach.ITEM_SIZE / 2;
+		for (int sign : new int[]{1, -1}) {
+			Cell feet = sign == 1 ? FEET : new Cell(-1, FEET.y(), -1);
+			double center = sign * 0.5;
+			double tangent = sign * edge;
+			double inside = Math.nextAfter(tangent, center);
+			assertFalse(PickupReach.reaches(feet, tangent, feet.y(), center));
+			assertFalse(PickupReach.reaches(feet, center, feet.y(), tangent));
+			assertTrue(PickupReach.reaches(feet, inside, feet.y(), inside));
+		}
+		double bottom = FEET.y() - PickupReach.REACH_Y - PickupReach.ITEM_SIZE;
+		double top = FEET.y() + PickupReach.PLAYER_HEIGHT + PickupReach.REACH_Y;
+		assertFalse(PickupReach.reaches(FEET, 0.5, bottom, 0.5));
+		assertTrue(PickupReach.reaches(FEET, 0.5, Math.nextUp(bottom), 0.5));
+		assertFalse(PickupReach.reaches(FEET, 0.5, top, 0.5));
+		assertTrue(PickupReach.reaches(FEET, 0.5, Math.nextDown(top), 0.5));
 	}
 
 	@Test

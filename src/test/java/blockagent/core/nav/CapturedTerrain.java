@@ -19,9 +19,9 @@ import java.util.zip.GZIPInputStream;
  */
 final class CapturedTerrain implements NavGrid {
 	final int minX, minY, minZ, sizeX, sizeY, sizeZ, worldMinY, worldMaxY;
-	final short[] ids;
-	final SearchDump.RecordedGrid.CellEntry[] palette;
-	final boolean[] plate, stopAllowed;
+	private final short[] ids;
+	private final SearchDump.RecordedGrid.CellEntry[] palette;
+	private final boolean[] plate, stopAllowed;
 	final PathRules rules;
 	final Map<Long, Cell> edits = new HashMap<>();
 	final Set<Long> kept = new HashSet<>();
@@ -50,6 +50,23 @@ final class CapturedTerrain implements NavGrid {
 			plate[i] = flags.get(i).getAsJsonArray().get(0).getAsBoolean();
 			stopAllowed[i] = flags.get(i).getAsJsonArray().get(1).getAsBoolean();
 		}
+	}
+
+	/** 同一塊擷取地形只解壓一次。陣列建好後唯讀，每條路各自有空的 edits、kept。 */
+	CapturedTerrain(CapturedTerrain source) {
+		minX = source.minX;
+		minY = source.minY;
+		minZ = source.minZ;
+		sizeX = source.sizeX;
+		sizeY = source.sizeY;
+		sizeZ = source.sizeZ;
+		worldMinY = source.worldMinY;
+		worldMaxY = source.worldMaxY;
+		ids = source.ids;
+		palette = source.palette;
+		plate = source.plate;
+		stopAllowed = source.stopAllowed;
+		rules = source.rules;
 	}
 
 	private int id(int x, int y, int z) {

@@ -2,6 +2,7 @@ package blockagent.game.reflex;
 
 import blockagent.core.body.Channel;
 import blockagent.core.nav.PathRules;
+import blockagent.core.world.Hazards;
 import blockagent.fake.FakeClient;
 import blockagent.game.act.Moves;
 import blockagent.game.nav.Goals;
@@ -104,6 +105,8 @@ class LavaEscapeTest {
 		assertFalse(r.fc.player.isInLava(), "結案時不應還在岩漿裡");
 		BlockPos end = r.fc.player.blockPosition();
 		int distFromPool = Math.max(Math.max(Math.abs(end.getX()) - 1, Math.abs(end.getZ()) - 1), 0);
+		assertEquals("done", done, "開闊平台應正常離開危險範圍");
+		assertTrue(distFromPool > Hazards.BURN_CLEAR, "安全範圍內不可有岩漿：" + end);
 		assertTrue(distFromPool >= 3, "應退到離岩漿池至少 3 格的安全乾地，實際 pos=" + end.toShortString());
 	}
 
@@ -131,6 +134,7 @@ class LavaEscapeTest {
 			r.h.kit.claims.taskTurn(false);
 		}
 
+		assertTrue(r.nav.state().active(), "導航必須已接手");
 		boolean enteredLava = false;
 		for (int i = 0; i < 80; i++) {
 			r.stepOneTick();
@@ -139,6 +143,8 @@ class LavaEscapeTest {
 			}
 			if (!r.nav.state().active()) break;
 		}
+		var outcome = r.nav.state().outcome();
+		assertTrue(outcome != null && outcome.isFailure() && outcome.expandedNodes() > 0, r.nav.state().toString());
 		assertFalse(enteredLava, "一般乾地尋路絕不能走進岩漿");
 		assertTrue(r.fc.player.getX() < 2.0, "應停在岩漿壕溝乾地側，實際 x=" + r.fc.player.getX());
 	}

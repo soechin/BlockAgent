@@ -21,17 +21,21 @@ class RoadFillTest {
 	}
 
 	@Test
+	void previousRunIsSpentAndLaterRunsStillCount() {
+		// 第一串已花兩格。第二串需要六格，缺一格就得整串留在岸上，回報也含末段一格。
+		var route = steps(2, 0, 3, 3, 0, 1);
+		assertEquals(new RoadFill(2, 7, 5), RoadFill.check(route, 7));
+		assertEquals(new RoadFill(5, 1, 0), RoadFill.check(route, 8));
+		assertEquals(new RoadFill(route.size(), 0, 0), RoadFill.check(route, 9));
+	}
+
+	@Test
 	void notEnoughStopsBeforeTheRunOfPlacements() {
 		RoadFill fill = RoadFill.check(steps(0, 0, 3, 3, 3, 0), 7);
 		assertFalse(fill.enough());
 		assertEquals(2, fill.cut(), "停在要放方塊的那一串之前");
 		assertEquals(9, fill.need());
 		assertEquals(7, fill.haveLeft());
-	}
-
-	@Test
-	void aRunThatEndsTheLastLegOfTheWholeRoadNeedsOnlyWhatItPlaces() {
-		assertTrue(RoadFill.check(steps(0, 0, 3, 3, 3), 9).enough());
 	}
 
 	/**

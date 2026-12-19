@@ -869,7 +869,11 @@ public final class OwnNav implements Nav {
 		// 分段路徑循環偵測
 		if (partial) {
 			PathStep last = steps.get(steps.size() - 1);
-			double dist = activeGoal.distance(last.toX(), last.toY(), last.toZ());
+			// 開路沿直線前進，轉角也會縮短水平曼哈頓距離。以人這次出發的位置量進度，
+			// 才能區分走到一半重排到同一堵牆、與原地反覆重排。上坡或下坡不影響判斷。
+			double dist = activeGoal instanceof Goal.Road road
+				? Math.abs(road.toX() - searchStartX) + Math.abs(road.toZ() - searchStartZ)
+				: activeGoal.distance(last.toX(), last.toY(), last.toZ());
 			boolean newChunk = segments.recordChunk(last.toX() >> 4, last.toZ() >> 4);
 			boolean accepted = segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
 			if (!accepted) {

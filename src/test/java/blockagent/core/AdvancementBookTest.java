@@ -46,6 +46,7 @@ class AdvancementBookTest {
 		assertTrue(out.contains("- story/mine_stone desc=\"do story/mine_stone\""), "單一條件不列 progress：" + out);
 		assertTrue(out.contains("- adventure/adventuring_time type=challenge progress=1/2 missing=desert desc=\"Discover every biome\""), out);
 		assertFalse(out.contains("done_ids"), "open 不列已完成 ID：" + out);
+		assertTrue(out.contains("[story]") && out.contains("[adventure]"), out);
 		assertTrue(out.indexOf("[story]") < out.indexOf("[adventure]"), "分頁依原版順序：" + out);
 	}
 
@@ -56,6 +57,9 @@ class AdvancementBookTest {
 		var e = new Entry("adventure/x", "adventure", "challenge", "d", req, Set.of(), false);
 		String out = AdvancementBook.render(List.of(e), null, Status.OPEN, NO_LIMIT, 0);
 		assertTrue(out.contains("progress=0/" + req.size()) && out.contains(" more=3 "), out);
+		List<String> shown = new ArrayList<>();
+		for (int i = 0; i < AdvancementBook.MISSING_LIMIT; i++) shown.add("b" + i);
+		assertTrue(out.contains(" missing=" + String.join(",", shown) + " "), out);
 		assertFalse(out.contains("b" + AdvancementBook.MISSING_LIMIT + ","), out);
 	}
 

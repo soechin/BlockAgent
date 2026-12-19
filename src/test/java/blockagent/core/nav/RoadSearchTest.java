@@ -344,6 +344,8 @@ class RoadSearchTest {
 			if (Math.abs(z) > 2) g.fill(5, 1, z, 5, 3, z, Cell.solid(Double.POSITIVE_INFINITY, false, true));
 		}
 		SearchResult roadResult = road(g, 0, 1, 0, new Goal.Column(10, 0));
+		assertEquals(SearchResult.Status.REACHED, roadResult.status(), "可降一層安全穿過牆下");
+		assertTrue(roadResult.breakCount() > 0, "確實有挖掘才驗得到防水限制");
 		for (PathStep s : roadResult.steps()) {
 			for (PathStep.BlockChange ch : s.changes()) {
 				if (ch.kind() != PathStep.BlockChange.ChangeKind.BREAK) continue;
@@ -353,6 +355,25 @@ class RoadSearchTest {
 		}
 		SearchResult gotoResult = Pathfinder.find(g, 0, 1, 0, new Goal.Column(10, 0), PathRules.FREE, 64, SearchConfig.defaults());
 		assertEquals(SearchResult.Status.REACHED, gotoResult.status(), gotoResult.toString());
+	}
+
+	@Test
+	void onlyRoadRefusesTheOnlyTunnelBesideWater() {
+		// 基岩牆只開一條可挖通道，側面一格水，水的另一端仍是基岩。
+		Cell fixed = Cell.solid(Double.POSITIVE_INFINITY, false, true);
+		SyntheticGrid g = new SyntheticGrid().defaultCell(fixed).fill(0, 1, 0, 10, 3, 0, Cell.AIR);
+		// 不論平挖或往上挖階梯都要打掉頭部這一格。
+		g.stone(5, 1, 0).stone(5, 2, 0).water(5, 2, 1);
+		SearchResult ordinary = Pathfinder.find(g, 0, 1, 0, new Goal.Block(10, 1, 0), PathRules.FREE, 0, SearchConfig.defaults());
+		assertEquals(SearchResult.Status.REACHED, ordinary.status());
+		assertTrue(ordinary.steps().stream().flatMap(s -> s.changes().stream())
+			.anyMatch(c -> c.kind() == PathStep.BlockChange.ChangeKind.BREAK && c.x() == 5 && c.y() == 2 && c.z() == 0), ordinary.toString());
+		SearchResult blocked = road(g, 0, 1, 0, new Goal.Column(10, 0));
+		assertEquals(SearchResult.Status.PARTIAL, blocked.status(), blocked.toString());
+		assertEquals(4, blocked.steps().getLast().toX());
+		assertTrue(blocked.phase1StopReason().startsWith("blocked at 5,"), blocked.phase1StopReason());
+		g.stone(5, 2, 1);
+		assertEquals(SearchResult.Status.REACHED, road(g, 0, 1, 0, new Goal.Column(10, 0)).status(), "移除水後通道可挖");
 	}
 
 	/**
@@ -644,8 +665,20 @@ class RoadSearchTest {
 			}
 		}
 		assertTrue(g.canPlace(5, 0, 0), "岩漿格准許放置(和遊戲端同一個語意)");
+		checkLavaCrossing(g, false);
+		// 同一片湖留一條石路，確保兩種目標都實際產生跨湖步驟。
+		g.floor(3, 2, 8, 2, 0);
+		checkLavaCrossing(g, true);
+	}
+
+	private static void checkLavaCrossing(SyntheticGrid g, boolean hasCauseway) {
 		for (Goal goal : List.of(new Goal.Column(12, 0), new Goal.Block(12, 1, 0))) {
 			SearchResult r = Pathfinder.find(g, 0, 1, 0, goal, PathRules.FREE, 256, SearchConfig.defaults().withBudget(60_000, 60_000));
+			assertTrue(r.stats().expandedNodes() > 0, goal.toString());
+			if (hasCauseway) {
+				assertEquals(SearchResult.Status.REACHED, r.status(), goal.toString());
+				assertTrue(r.steps().stream().anyMatch(s -> s.toX() == 5 && s.toZ() == 2), "應從石路通過湖中央");
+			}
 			for (PathStep st : r.steps()) {
 				for (PathStep.BlockChange ch : st.changes()) {
 					if (ch.kind() == PathStep.BlockChange.ChangeKind.PLACE) {

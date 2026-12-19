@@ -391,12 +391,18 @@ class NavExperimentsTest {
 
 	@Test
 	void pairedScenariosPreserveNormalPassagesAndShapeAppropriately() {
-		// 1. 基地入口有門(走門多 30 格，牆是天然石頭且守門員放行) -> 走門、0 挖 0 放
+		checkDoorRoute(15);
+		checkDoorRoute(16);
+		checkIslandBridge();
+	}
+
+	private static void checkDoorRoute(int doorZ) {
+		// 1. 基地入口有門(走門多走一段，牆是天然石頭且守門員放行) -> 走門、0 挖 0 放
 		TaskHarness h1 = new TaskHarness();
 		FakeClient fc1 = new FakeClient(h1);
 		try {
 			fc1.floor(-2, -2, 20, 20, 63, Blocks.STONE);
-			// 天然石牆隔開起點 (0,64,0) 與目標 (4,64,0)，牆高 3 格，z=16 有木門
+			// 天然石牆隔開起點 (0,64,0) 與目標 (4,64,0)，牆高 3 格，木門在區塊邊界的任一側
 			for (int z = -2; z <= 18; z++) {
 				for (int y = 64; y <= 66; y++) {
 					fc1.block(new BlockPos(2, y, z), Blocks.STONE);
@@ -408,8 +414,8 @@ class NavExperimentsTest {
 			}
 			BlockState doorLower = Blocks.OAK_DOOR.defaultBlockState()
 				.setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
-			fc1.block(new BlockPos(2, 64, 15), doorLower);
-			fc1.block(new BlockPos(2, 65, 15), doorLower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			fc1.block(new BlockPos(2, 64, doorZ), doorLower);
+			fc1.block(new BlockPos(2, 65, doorZ), doorLower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
 
 			fc1.give(0, Items.IRON_PICKAXE, 1);
 			PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
@@ -418,6 +424,7 @@ class NavExperimentsTest {
 			SearchResult res = RouteSearch.find(win, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
 			assertEquals(SearchResult.Status.REACHED, res.status());
 			assertEquals(0, res.breakCount(), "基地有門時不得挖天然石牆");
+			assertTrue(res.steps().stream().anyMatch(s -> s.toX() == 2 && s.toZ() == doorZ), "應通過木門");
 			assertEquals(0, res.placeCount(), "基地有門時不得墊腳");
 
 			// 同一座基地縮小預算或卸載門口區塊 -> 絕不改挖牆：預算不夠時回報預算用完
@@ -429,12 +436,22 @@ class NavExperimentsTest {
 
 			fc1.unload(new BlockPos(2, 64, 16));
 			NavWindow winUnloaded = new NavWindow(fc1.level, policy, null, CellClassifier.snapshotTools(fc1.player), Map.of());
+			assertTrue(winUnloaded.cell(0, 64, 0).isKnown() && winUnloaded.cell(4, 64, 0).isKnown());
+			assertEquals(doorZ == 16 ? Cell.StateKind.UNLOADED : Cell.StateKind.KNOWN, winUnloaded.cell(2, 64, doorZ).state());
 			SearchResult unloaded = RouteSearch.find(winUnloaded, 0, 64, 0, new Goal.Block(4, 64, 0), PathRules.FREE, 16, SearchConfig.defaults());
-			assertEquals(0, unloaded.breakCount(), "門口區塊未載入時不得改挖牆");
+			if (doorZ == 16) {
+				assertTrue(unloaded.stats().rejectedUnloaded() > 0);
+				assertTrue(unloaded.steps().stream().noneMatch(s -> s.toX() == 2 && s.toZ() == doorZ));
+			} else {
+				assertEquals(SearchResult.Status.REACHED, unloaded.status());
+			}
+			assertEquals(0, unloaded.breakCount(), "卸載後不得改挖牆，doorZ=" + doorZ + " " + unloaded.status());
 		} finally {
 			FakeClient.release();
 		}
+	}
 
+	private static void checkIslandBridge() {
 		// 2. 終界兩島之間無通道：材料夠才搭橋，材料不夠報 MISSING_MATERIALS 且 0 動作
 		TaskHarness h2 = new TaskHarness();
 		FakeClient fc2 = new FakeClient(h2);

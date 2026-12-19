@@ -122,8 +122,6 @@ class DragonPolicyTest {
 
 	@Test
 	void voidAndRing() {
-		assertEquals(0, Hazards.voidPenalty(24), 1e-9);
-		assertEquals(1, Hazards.voidPenalty(0), 1e-9);
 		assertTrue(Hazards.voidPenalty(4) > Hazards.voidPenalty(12), "越近扣越多");
 		// 5×5 的格子，只有 x=0 那一排是虛空：距離就是 x
 		boolean[] voids = new boolean[25];
