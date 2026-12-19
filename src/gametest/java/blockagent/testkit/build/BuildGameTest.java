@@ -53,6 +53,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("dig_restart", this::digRestart);
 			arena.test("placement_contact", this::placementContact);
 			arena.test("chest_balance", this::chestBalance);
+			arena.test("craft_balance", this::craftBalance);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -242,6 +243,32 @@ public class BuildGameTest implements FabricClientGameTest {
 			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
 				mc.player.containerMenu == mc.player.inventoryMenu && mc.player.containerMenu.getCarried().isEmpty()
 					&& mc.player.getInventory().countItem(Items.STONE) == kept)), "客戶端關箱後未同步");
+		}
+	}
+
+	/** 對照 CraftTaskFlowTest 的兩個既有輸入。確認產物與餘料，不把替身點擊 tick 當成規格。 */
+	private void craftBalance(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		for (boolean table : new boolean[]{false, true}) {
+			k.clearInventory();
+			k.give("oak_planks", table ? 3 : 4);
+			if (table) {
+				k.setBlock(c.east(3), Blocks.CRAFTING_TABLE.defaultBlockState());
+				k.give("stick", 2);
+			}
+			String item = table ? "wooden_pickaxe" : "stick";
+			int wanted = table ? 1 : 8;
+			var result = untilDone(k, k.ai.call(k.ctx, "craft", args("item", item, "count", wanted)), 30);
+			check(result.contains("task_done: task=craft") && result.contains("made=" + wanted + "/" + wanted), result);
+			k.onServer(s -> {
+				var p = k.me(s);
+				var inv = p.getInventory();
+				int sticks = inv.countItem(Items.STICK);
+				int picks = inv.countItem(Items.WOODEN_PICKAXE);
+				System.out.println("[data] craft_balance table=" + table + " sticks=" + sticks + " picks=" + picks);
+				check(inv.countItem(Items.OAK_PLANKS) == 0 && sticks == (table ? 0 : 8) && picks == (table ? 1 : 0), "材料與產物不符");
+				check(p.inventoryMenu == p.containerMenu && p.containerMenu.getCarried().isEmpty(), "合成後仍占用畫面或游標");
+			});
 		}
 	}
 

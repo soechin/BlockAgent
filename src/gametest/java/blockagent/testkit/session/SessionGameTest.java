@@ -51,6 +51,7 @@ public class SessionGameTest implements FabricClientGameTest {
 			arena.test("walk_contact", this::walkContact);
 			arena.test("edge_landing", this::edgeLanding);
 			arena.test("edge_switch", this::edgeSwitch);
+			arena.test("shield_contact", this::shieldContact);
 			arena.test("keys_no_conflict", (k, c) -> keysNoConflict(k));
 			arena.test("mouse_and_cursor", (k, c) -> mouseAndCursor(k, c));
 			arena.test("pause_stops", this::pauseStops);
@@ -171,6 +172,42 @@ public class SessionGameTest implements FabricClientGameTest {
 					"拉桿未在一秒內切換門 " + pos);
 			}
 			System.out.println("[data] edge_switch bothOpen=" + open);
+		}
+	}
+
+	/** 固定傷害源，不啟動生物 AI。盾牌已舉穩後，依次由前、後方各打一記。 */
+	private void shieldContact(TestKit k, BlockPos c) {
+		k.clearInventory();
+		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+		k.cmd("item replace entity @p weapon.offhand with shield");
+		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(16));
+		var original = k.difficulty();
+		k.cmd("difficulty normal");
+		k.ctx.waitTicks(20);
+		var input = k.ctx.getInput();
+		input.holdKey(o -> o.keyUse);
+		try {
+			for (int side : new int[]{1, -1}) {
+				k.ctx.waitTicks(20); // 超過盾牌預熱及前一次傷害冷卻
+				k.onServer(s -> {
+					var p = k.me(s);
+					check(p.getItemBlockingWith() != null, "盾牌未就緒");
+					var attacker = net.minecraft.world.entity.EntityTypes.ZOMBIE.create(s.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+					attacker.setPos(p.getX(), p.getY(), p.getZ() + side * 2);
+					var source = p.damageSources().mobAttack(attacker);
+					p.hurtServer(s.overworld(), source, 4);
+					float first = p.getHealth();
+					p.hurtServer(s.overworld(), source, 3);
+					float weaker = p.getHealth();
+					p.hurtServer(s.overworld(), source, 6);
+					System.out.println("[data] shield_contact side=" + side + " hp=" + first + "," + weaker + "," + p.getHealth());
+					check(first == (side == 1 ? 20 : 16) && weaker == first && p.getHealth() == (side == 1 ? 20 : 14),
+						"盾向或冷卻扣血不符");
+				});
+			}
+		} finally {
+			input.releaseKey(o -> o.keyUse);
+			k.cmd("difficulty " + original.getSerializedName());
 		}
 	}
 
