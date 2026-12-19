@@ -28,6 +28,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -859,31 +860,98 @@ class MakePathTaskFlowTest {
 		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
 	}
 
-	/**
-	 * 平地上的暗路(替身沒有光照，每一格都暗)，第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕
-	 * (點在第 1 欄的地板上)。任務回來時看到客戶端預測的火把就算插好({@code placeTorch} 的 {@code settle})，是 docs/KNOWN_ISSUES.md R154；
-	 * 這裡不驗回報與後面的路，只驗那一支只點一次、第一格在兩邊最後都沒有火把。
-	 */
-	@Test
-	void aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer() {
+	/** 平地上的暗路(替身沒有光照，每一格都暗)，伺服器 8 tick 才回；第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還。 */
+	private static Site takeoverAsTheFirstTorchIsPlaced() {
 		Site s = new Site(44);
 		s.c.give(3, Items.TORCH, 16);
 		s.c.serverDelay = 8;
-		BlockPos first = new BlockPos(1, 64, 0);
-		s.c.refuse(first.below());
 		long[] lit = {-1};
 		s.c.eachTick(() -> {
 			if (lit[0] < 0 && s.c.sent.stream().anyMatch(op -> op.contains("use torch"))) lit[0] = s.h.tick;
 			if (lit[0] >= 0 && s.h.tick == lit[0] + 1) s.h.reflexBegins(blockagent.core.body.Channel.ALL);
 			if (lit[0] >= 0 && s.h.tick == lit[0] + 2) s.h.reflexEnds();
 		});
+		return s;
+	}
+
+	private static long torchClicks(Site s) {
+		return s.c.sent.stream().filter(op -> op.contains("use torch")).count();
+	}
+
+	/**
+	 * 第一支火把送出後被反射接手、交還時伺服器還沒回：回來先接回那一下等伺服器回報(人站的那一格還在等回送時，導航把它當成不知道的格子，
+	 * 從那裡排路會以 {@code stopped=unloaded} 停在原地)，再接著開到終點。伺服器收下那一支：算插好、不再點，照常在第 15、29 欄插。
+	 */
+	@Test
+	void aTakeoverRightAfterATorchIsSentStillFinishesTheRoad() {
+		Site s = takeoverAsTheFirstTorchIsPlaced();
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("torches_placed=3"), done.text());
+		assertEquals(3, torchClicks(s), s.c.sent.toString());
+		for (int x : new int[] {1, 15, 29}) assertTrue(s.at(s.at(x)).is(Blocks.TORCH), "第 " + x + " 欄插了火把：" + s.at(x));
+		s.assertWalkable(true);
+	}
+
+	/**
+	 * 同上，但伺服器拒絕第一支(點在第 1 欄的地板上)：回來接回那一下，等到伺服器的回報才結算，不把客戶端的預測算成插好；
+	 * 那一格記成插不了(回報 {@code torch_missing=1})，離它照得夠亮的距離內不再插，第 15、29 欄照常插，路開到終點。
+	 * 第一格在兩邊最後都沒有火把，那一支只點一次。
+	 */
+	@Test
+	void aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer() {
+		Site s = takeoverAsTheFirstTorchIsPlaced();
+		BlockPos first = new BlockPos(1, 64, 0);
+		s.c.refuse(first.below());
 
 		Event done = s.run(40, null, 0, 20 * 60 * 20);
 		s.h.ticks(s.c.serverDelay);
 
-		assertEquals(1, s.c.sent.stream().filter(op -> op.contains("use torch on 1, 63, 0")).count(), done.text() + " " + s.c.sent);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("torches_placed=2") && done.text().contains("torch_missing=1"),
+			done.text());
+		assertEquals(1, s.c.sent.stream().filter(op -> op.contains("use torch on 1, 63, 0")).count(), s.c.sent.toString());
+		assertEquals(3, torchClicks(s), s.c.sent.toString());
 		assertTrue(s.c.serverBlock(first).isAir());
 		assertTrue(s.c.clientBlock(first).isAir());
+		for (int x : new int[] {15, 29}) assertTrue(s.at(s.at(x)).is(Blocks.TORCH), "第 " + x + " 欄插了火把：" + s.at(x));
+	}
+
+	/**
+	 * 開路途中(走路、挖牆、填溝的時候，不是插火把時)被反射暫停 2 tick 再交還：接著開到終點，走過的每一格都走得回去。
+	 * 每隔 37 tick 接手一次(這條路共 5 次)，落在挖牆、填溝與走路各段。
+	 * 最後的路(走過的每一格與世界的方塊)應和一次開完的相同，現在不同，是已知缺陷 R184，先鎖定現況。
+	 */
+	@Test
+	void aRoadPausedByReflexesMidwayFinishesTheSameRoad() {
+		Site once = wallAndDitch();
+		Event whole = once.run(40, null, 0, 20 * 60 * 20);
+		assertEquals("task_done", whole.type(), whole.text());
+		List<String> built = world(once);
+		List<BlockPos> route = once.task.route();
+		FakeClient.release();
+
+		Site s = wallAndDitch();
+		int[] takeovers = {0};
+		s.c.eachTick(() -> {
+			if (s.h.tick % 37 == 0 && s.h.tick > 0) {
+				s.h.reflexBegins(blockagent.core.body.Channel.ALL);
+				takeovers[0]++;
+			}
+			if (s.h.tick % 37 == 2 && s.h.tick > 2) s.h.reflexEnds();
+		});
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+
+		assertTrue(takeovers[0] >= 3, "途中接手了幾次：" + takeovers[0]);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		s.assertWalkable();
+		// 已知缺陷 docs/KNOWN_ISSUES.md R184：暫停過的路和一次開完的不同(第 6 欄踩在牆的第一層上、第 20–21 欄走進溝裡)。修好時改成 assertEquals
+		assertNotEquals(route, s.task.route(), "R184 修好了：改成斷言走過的格子相同");
+		assertNotEquals(built, world(s), "R184 修好了：改成斷言開出來的路相同");
 	}
 
 	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */

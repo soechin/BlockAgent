@@ -46,18 +46,29 @@ final class Torches {
 		return missed;
 	}
 
+	/** 送出、伺服器還沒回報的那一支(被反射打斷，{@link #place} 沒等到回報)；沒有是 null。 */
+	BlockPos unconfirmed() {
+		return sentAt;
+	}
+
 	/**
-	 * 先結算上一次送出的：送出的就是 {@code at} 而那一格已經有火把，算插好了，回 true。
-	 * 其餘情形忘掉送出的那一支(它在別處，或沒插成)，回 false。
+	 * 先結算上一次送出的：送出的就是 {@code at}，伺服器回報過了、那一格有火把，算插好了，回 true。
+	 * 還在等回報時不結算、回 false(接著用 {@link #place} 接回去等)；其餘情形忘掉送出的那一支(它在別處，或沒插成)，回 false。
 	 */
 	boolean settle(Level level, BlockPos at) {
 		boolean sentHere = at.equals(sentAt);
+		if (sentHere && kit.tracker.pendingPlacement(at) != null) return false;
 		sentAt = null;
-		if (sentHere && torchAt(level, at)) {
+		if (sentHere && confirmedTorchAt(level, at)) {
 			placedOne();
 			return true;
 		}
 		return false;
+	}
+
+	/** {@code at} 有火把，而且不是還在等伺服器回報(或等不到回報)的預測。 */
+	boolean confirmedTorchAt(Level level, BlockPos at) {
+		return torchAt(level, at) && kit.tracker.pendingPlacement(at) == null && !kit.tracker.placementUnanswered(at);
 	}
 
 	/** {@code at} 已經有火把(立著或貼牆的)。 */
@@ -72,17 +83,19 @@ final class Torches {
 
 	/**
 	 * 在 {@code at}(人站的那一格)插一支。格子不是空的、地板頂面撐不住火把、規矩不准放，就記成插不了、回 null。
+	 * 先前送出的那一支還在等伺服器回報時不再檢查(格子裡是它的預測)，{@link PlaceBlock} 接回去等那一下的回報。
 	 * 送出後伺服器沒收也記成插不了；沒火把時的結果({@code MISSING_MATERIALS}，訊息 {@code outOfTorches})與其他失敗交給 {@code onFail} 改寫。
 	 */
 	Step place(Level level, BlockPos at, String outOfTorches, UnaryOperator<Outcome> onFail) {
 		BlockState cur = read(level, at);
 		BlockPos floor = at.below();
-		if (!cur.isAir() && !cur.canBeReplaced() || !read(level, floor).isFaceSturdy(level, floor, Direction.UP)
-			|| !kit.guard.canPlaceInto(level, at).allowed()) {
+		boolean waitingHere = kit.tracker.pendingPlacement(at) != null;
+		if (!waitingHere && (!cur.isAir() && !cur.canBeReplaced() || !read(level, floor).isFaceSturdy(level, floor, Direction.UP)
+			|| !kit.guard.canPlaceInto(level, at).allowed())) {
 			missed.add(at);
 			return null;
 		}
-		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(TORCH)).offhandToo()
+		PlaceBlock torch = new PlaceBlock(kit.guard, kit.tracker, kit.hands, at, s -> s.is(TORCH)).offhandToo().unlessAlready(Torches::isTorch)
 			.failing(ErrorCode.MISSING_MATERIALS, outOfTorches, "could not place a torch at " + Fmt.pos(at));
 		Step step = Steps.seq(Steps.run(_ -> sentAt = at), Steps.perform(torch), Steps.run(_ -> {
 			sentAt = null;

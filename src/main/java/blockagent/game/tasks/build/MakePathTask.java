@@ -203,7 +203,7 @@ public final class MakePathTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
-		return Steps.seq(Steps.defer(this::toOrigin), Steps.loop(this::nextLeg));
+		return Steps.seq(Steps.defer(this::toOrigin), Steps.defer(this::resumeTorch), Steps.loop(this::nextLeg));
 	}
 
 	/** 從 {@code feet} 開始排路：記成路線的第一格，地板記成不准挖。 */
@@ -318,11 +318,25 @@ public final class MakePathTask extends Task {
 		torchDue = null;
 		Minecraft mc = Minecraft.getInstance();
 		if (at == null || !kit.nav.feet().equals(at)) return null;
-		if (torches.settle(mc.level, at) || Torches.torchAt(mc.level, at)) return null;
+		if (torches.settle(mc.level, at) || torches.confirmedTorchAt(mc.level, at)) return null;
+		return torchAt(mc, at);
+	}
+
+	private Step torchAt(Minecraft mc, BlockPos at) {
 		return torches.place(mc.level, at, "out of torches at " + Fmt.pos(at), o -> {
 			if (o.kind() == Outcome.Kind.UNMET) unlit.add(at);
 			return Outcome.OK;
 		});
+	}
+
+	/**
+	 * 被反射打斷時剛送出一支火把、伺服器還沒回報：先接回去等那一下的回報，照回報結算(伺服器沒收就記成插不了)，再接著排路。
+	 * 那一格就是人站的格子，還在等回送時導航把它當成不知道的格子，從那裡排路會以「沒載入」停下。
+	 */
+	private Step resumeTorch() {
+		BlockPos at = torches.unconfirmed();
+		if (at == null || kit.tracker.pendingPlacement(at) == null) return null;
+		return torchAt(Minecraft.getInstance(), at);
 	}
 
 	/** 沿直線開到目的地(導航走不下去時回來，照原因結案)；到了或停下時回 null。 */

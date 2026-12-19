@@ -276,7 +276,7 @@ flowchart TD
 | `CommandBuildTask` | `Fill` 伺服器逐格回報；門用 `DoorPlacer` | 門同 `BuildTask` | — | R154 |
 | `LightAreaTask` | `PlaceBlock` 放火把 | 回來讀送出那一格的亮度就算(預測的火把也算亮) | 照 `PlaceBlock` | R154 |
 | `PlaceTask` | `PlaceBlock` | 回來看到客戶端那一格對了就結案 | 等滿期限照預測算 | R153、R154 |
-| `MakePathTask` | 挖放由導航做，`PathChanges.road` 等那一格的伺服器回送才計入 `dug`、`placed`(打滅火不算挖掉)；走到導航排過的新的一個落腳格才算進 `length`(3 格寬的路上腳下跨到兩側那幾格不算)；火把：`PlaceBlock` | 照當下的世界重排；反射接手期間的挖放不算；火把：回來看到預測的火把就算插好 | 到結案還沒回送的不計入；火把照 `PlaceBlock` | R154 |
+| `MakePathTask` | 挖放由導航做，`PathChanges.road` 等那一格的伺服器回送才計入 `dug`、`placed`(打滅火不算挖掉)；走到導航排過的新的一個落腳格才算進 `length`(3 格寬的路上腳下跨到兩側那幾格不算)；火把：`PlaceBlock` | 照當下的世界重排；反射接手期間的挖放不算；火把：送出後被接手，回來先接回那一下等伺服器回報(`PlaceBlock` 接回 `pendingPlacement`)再往前排 | 到結案還沒回送的不計入；火把照 `PlaceBlock` | — |
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
 | `FishTask` | 背包總數(伺服器同步) | — | — | — |
 | `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |

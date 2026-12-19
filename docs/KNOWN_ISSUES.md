@@ -122,10 +122,9 @@
     - **排路分次推進**：`RoadPlanner` 的逐欄排路改成可以每個 tick 排一部分(和一般搜尋的 `step(quota)` 一樣)。總計算量不變，單次卡住的時間變短；排路期間人站著等，排路超過 `Walk.REPATH_TICKS` 時會開始符合「沿用路線」的條件。
   - **驗收**　選一種做完，`make_path_nether` 的 `plan_ms` 合計或最久一次明顯下降，`nav_search` 照常記下。
 
-- [ ] **R183. 插火把時被反射接手，開路在原地以 `stopped=unloaded` 結案**
-  - 離線重現：`MakePathTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer` 的佈置(平地 40 格暗路，第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還)，伺服器收不收那支火把都一樣：回報 `length=1 arrived=false stopped=unloaded blocks_left=39`(替身沒有呼叫 `unload`)。同一條路在第 30 tick(走路途中)接手再交還則開到終點。
-  - `afterLeg` 收到導航的 `UNLOADED_CHUNK` 才這樣結案；`OwnNav` 只在分段路徑循環偵測(`partial_segment_loop`)回這個原因，是不是這一處還沒查。
-  - **驗收**　上述佈置開到終點，案例斷言 `arrived=true`。
+- [ ] **R184. 開路途中被反射暫停再交還，開出來的路和一次開完的不同**
+  - 離線重現：`MakePathTaskFlowTest.aRoadPausedByReflexesMidwayFinishesTheSameRoad`(一道 3 格高的石牆與一條淺溝，每隔 37 tick 反射接手 2 tick，共 5 次)：照樣開到終點、每一格走得回去，但第 6 欄踩在牆的第一層上(y=65，一次開完是挖穿走 y=64)，第 20–21 欄走進溝裡(y=63，一次開完是填平)，還在溝裡來回走了一趟；世界的方塊也不同。原因還沒查。
+  - **驗收**　上述案例的路(走過的格子與世界的方塊)和一次開完的相同，案例改成 `assertEquals`。
 
 - [ ] **R166. 採礦會挖掉自己腳下的目標方塊**
   - `MineTask.diggable` 只看搆不搆得到、看不看得到，站在目標方塊上時不必走位就直接挖。要走位時，`buildStandGoal` 排除站在目標格裡與目標在頭部那一格的站位；「腳下那格就是目標」只有砍樹才排除(`isApproachStandable` 的 `treeTarget && isMineTarget(belowSt)`)。`MineTaskFlowTest` 沒有站在目標上或薄地面的案例。
@@ -202,11 +201,10 @@
   - **驗收**　上述兩個佈置不回報成功(回報逾時或標出未確認的格子)，案例照改。
 
 - [ ] **R154. 被反射打斷後回來，看到客戶端還留著的預測就當成已經確認**
-  - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`MakePathTask.placeTorch` 的 `torches.settle(…) || Torches.torchAt(…)`、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
+  - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
   - 離線重現(都是點下去的下一個 tick 接手、再下一個 tick 交還，伺服器 8 tick 後拒絕)，案例目前只驗伺服器那邊的實況，不驗回報：
     - `BuildTaskFlowTest.aTakeoverBeforeTheServerRefusesThePlacementLeavesTheSpotEmpty`(`PlaceTask`)回報 `task_done state=cobblestone`；`aBlueprintCellTheServerRefusesDuringATakeoverIsNotOnTheServer`(`BlueprintPlacer.done`)回報 `blocks=1/1 result=built`；`aDoorTheServerRefusesDuringATakeoverIsNotOnTheServer`(`DoorPlacer.nextDoor`)回報 `doors=1 result=built`。三格在兩邊最後都是空的、各只點一次。替身放方塊只放預設狀態(門朝北、不放上半、不照視角算朝向)，門的案例因此設計成朝北的門。
     - `PlantTaskFlowTest.aTakeoverBeforeTheServerRefusesTheSaplingLeavesTheCellEmpty` 回報 `planted=1/1`，那格在兩邊都是空的。
-    - `MakePathTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer`(`placeTorch`)：第 1 欄的火把被拒，那一格在兩邊最後都是空的、只點一次；回報沒有 `torch_missing`，那一格沒記成插不了。這個佈置下路在第 1 欄就結案(R183)，看不到之後會不會補插。
     - `HarvestTaskFlowTest.aTakeoverBeforeTheServerRefusesTheHarvestLeavesTheWheatStanding`(`sent && tookEffect`)回報 `harvested=1/1 crops=wheat:1`，小麥在兩邊都還在；不接手時同樣照預測算(R155)，這處要和 R155 一起改。右鍵採(甜莓叢)替身沒有做，測不到。
     - `FarmTaskFlowTest.aTakeoverBeforeTheServerRefusesTheTillingSowsOnThePrediction`(`till`)：回來看到預測的耕地就在伺服器回答前播種，拒絕到了以後把泥土當成乾掉退回、又鋤一次，回報 `not_planted` 而不是 `untillable`(讀程式推得，案例沒有斷言回報)；伺服器回泥土時會再鋤一次(`retillOnce`)，出手順序是鋤、播種、鋤、鋤，多出來的鋤地違反 SPEC §4「沒等到確認就重做有副作用的操作」。
     - `HerdTaskFlowTest.aGateCloseTheServerRefusesDuringATakeoverLetsASheepOut`(`PenDoor.shut`)：羊進欄後從裡面關門被拒，回來看到預測的「已關」就往下做，門開著的期間一隻羊走出欄外(案例的劇本讓離門最近的羊往外走)，任務多帶一輪；最後兩隻都在欄裡、門關著。替身用 `refuse` 加 `allow` 只拒絕這一下。
