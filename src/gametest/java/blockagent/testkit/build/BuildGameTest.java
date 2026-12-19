@@ -269,6 +269,21 @@ public class BuildGameTest implements FabricClientGameTest {
 		}
 	}
 
+	/** 共用場地清背包不會重設快捷欄。把指定數量放到當前主手，等兩端都就緒再操作。 */
+	private static void prepareHand(TestKit k, net.minecraft.world.item.Item item, int amount) {
+		k.cmd("item replace entity @p weapon.mainhand with minecraft:" + Inv.id(item) + " " + amount);
+		check(k.waitUntil(Confirm.BLOCK_USED.ticks(), mc -> {
+			var held = mc.player.getMainHandItem();
+			return held.is(item) && held.getCount() == amount;
+		}), "客戶端主手未同步 " + item);
+		k.onServer(s -> {
+			var p = k.me(s);
+			var held = p.getMainHandItem();
+			System.out.println("[data] selected=" + p.getInventory().getSelectedSlot() + " hand=" + held);
+			check(held.is(item) && held.getCount() == amount, "伺服器主手不符 " + item);
+		});
+	}
+
 	/** 挖石頭途中放手，靜候一秒後交給正式任務重挖。先空手，避免上一輪產物混入。 */
 	private void digRestart(TestKit k, BlockPos c) {
 		BlockPos at = c.south(3);
@@ -276,7 +291,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			k.clearInventory();
 			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
 			k.setBlock(at, Blocks.STONE.defaultBlockState());
-			if (pick) k.give("stone_pickaxe", 1);
+			if (pick) prepareHand(k, Items.STONE_PICKAXE, 1);
 			k.ctx.waitTicks(5);
 			k.ctx.runOnClient(mc -> {
 				check(mc.player.getMainHandItem().is(Items.STONE_PICKAXE) == pick, "主手未就緒");
@@ -320,7 +335,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			k.clearInventory();
 			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
 			k.setBlock(at, before);
-			if (!gate) k.give(stairs ? "oak_stairs" : "dirt", 2);
+			if (!gate) prepareHand(k, item, 2);
 			k.ctx.waitTicks(5);
 			var pending = k.ctx.computeOnClient(mc -> {
 				check(mc.level.getBlockState(at).equals(before), mode + " 起始格錯誤");
@@ -421,7 +436,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	private void leadContact(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
-		k.give("lead", 1);
+		prepareHand(k, Items.LEAD, 1);
 		int id = k.server.computeOnServer(s -> {
 			var sheep = net.minecraft.world.entity.EntityTypes.SHEEP.create(s.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
 			sheep.setNoAi(true);
@@ -448,7 +463,7 @@ public class BuildGameTest implements FabricClientGameTest {
 	private void rodContact(TestKit k, BlockPos c) {
 		k.clearInventory();
 		k.cmd("tp @p " + TestKit.pos(c) + " 0 -45");
-		k.give("fishing_rod", 1);
+		prepareHand(k, Items.FISHING_ROD, 1);
 		k.ctx.waitTicks(5);
 		for (boolean out : new boolean[]{true, false}) {
 			k.ctx.runOnClient(mc -> check(mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND).consumesAction(), "釣竿操作被拒"));

@@ -379,6 +379,9 @@ public class ObserveGameTest implements FabricClientGameTest {
 		check(k.waitUntil(40, mc -> mc.getConnection().getAdvancements().get(smeltIron) != null),
 			"先確認客戶端曾收到 story/smelt_iron");
 		k.cmd("advancement revoke @p everything");
+		// 重用世界時 plains 可能早就有進度。先等剛才可見的節點消失，確認已收到撤銷。
+		check(k.waitUntil(40, mc -> mc.getConnection().getAdvancements().get(smeltIron) == null),
+			"客戶端沒有收到 story/smelt_iron 的撤銷");
 		k.cmd("advancement grant @p only minecraft:story/root");
 		k.cmd("advancement grant @p only minecraft:adventure/root");
 		k.cmd("advancement grant @p only minecraft:adventure/adventuring_time minecraft:plains");
