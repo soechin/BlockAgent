@@ -149,6 +149,7 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertIn("ENABLE_TOOL_SEARCH=false", res.stdout)
             settings = json.loads((home / "claude" / "settings.json").read_text(encoding="utf-8"))
             self.assertEqual("Traditional Chinese", settings["language"])
+            self.assertEqual("default", settings["viewMode"])
             session_hooks = settings["hooks"]["SessionStart"]
             self.assertEqual("compact", session_hooks[0]["matcher"])
             self.assertIn("compact-hook", session_hooks[0]["hooks"][0]["command"])

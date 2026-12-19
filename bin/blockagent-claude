@@ -75,10 +75,13 @@ ALLOWED="mcp__blockagent"
 [ -n "$planner_model" ] && ALLOWED="mcp__blockagent,mcp__planner__request_plan"
 
 # 第二道防線：就算 --tools "" 的行為改了，這些內建工具也會被拒絕。
+# viewMode=default：工具結果收成一行(ctrl+o 展開)。--setting-sources "" 擋不到 ~/.claude.json 舊版留下的
+# "verbose": true，不設的話每次工具回報都整段印出來洗版；viewMode 會蓋過 verbose。
 # Hook 路徑可能有空白或引號：用 Python 先做 shell 引號再做 JSON 跳脫(L3)
 python3 -I -c 'import json, shlex, sys
 print(json.dumps({
   "language": "Traditional Chinese",
+  "viewMode": "default",
   "permissions": {
     "allow": sys.argv[3].split(","),
     "deny": ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
