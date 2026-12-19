@@ -50,6 +50,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("blueprint_pitched_roof_high_cleanup", this::blueprintPitchedRoofHighCleanup);
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
 			arena.test("pickup_capacity", this::pickupCapacity);
+			arena.test("dig_restart", this::digRestart);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -117,6 +118,41 @@ public class BuildGameTest implements FabricClientGameTest {
 			});
 			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
 				mc.player.getInventory().countItem(Items.STONE) == 64)), "拾取後背包未同步");
+		}
+	}
+
+	/** 挖石頭途中放手，靜候一秒後交給正式任務重挖。先空手，避免上一輪產物混入。 */
+	private void digRestart(TestKit k, BlockPos c) {
+		BlockPos at = c.south(3);
+		for (boolean pick : new boolean[]{false, true}) {
+			k.clearInventory();
+			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+			k.setBlock(at, Blocks.STONE.defaultBlockState());
+			if (pick) k.give("stone_pickaxe", 1);
+			k.ctx.waitTicks(5);
+			k.ctx.runOnClient(mc -> {
+				check(mc.player.getMainHandItem().is(Items.STONE_PICKAXE) == pick, "主手未就緒");
+				check(mc.gameMode.startDestroyBlock(at, Direction.NORTH), "開始挖掘被拒");
+				check(mc.gameMode.continueDestroyBlock(at, Direction.NORTH), "續挖被拒");
+				mc.gameMode.stopDestroyBlock();
+			});
+			k.ctx.waitTicks(20);
+			check(k.server.computeOnServer(s -> s.overworld().getBlockState(at).is(Blocks.STONE)
+				&& k.me(s).getMainHandItem().getDamageValue() == 0), "放手後仍拆除或耗損工具");
+			String result = untilDone(k, k.ai.call(k.ctx, "break_block",
+				args("x", at.getX(), "y", at.getY(), "z", at.getZ())), 25);
+			check(result.contains("state=broken"), result);
+			k.onServer(s -> {
+				int damage = k.me(s).getMainHandItem().getDamageValue();
+				int loot = k.me(s).getInventory().countItem(Items.COBBLESTONE)
+					+ s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+						new net.minecraft.world.phys.AABB(at).inflate(4)).stream().filter(e -> e.getItem().is(Items.COBBLESTONE))
+						.mapToInt(e -> e.getItem().getCount()).sum();
+				System.out.println("[data] dig_restart pick=" + pick + " damage=" + damage + " cobble=" + loot);
+				check(s.overworld().getBlockState(at).isAir(), "伺服器還有石頭");
+				check(damage == (pick ? 1 : 0) && loot == (pick ? 1 : 0), "工具耗損或產物錯誤");
+			});
+			check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(at).isAir()), "客戶端還有石頭");
 		}
 	}
 
