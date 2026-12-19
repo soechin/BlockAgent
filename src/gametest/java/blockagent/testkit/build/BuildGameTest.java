@@ -52,6 +52,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("pickup_capacity", this::pickupCapacity);
 			arena.test("dig_restart", this::digRestart);
 			arena.test("placement_contact", this::placementContact);
+			arena.test("chest_balance", this::chestBalance);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -195,6 +196,52 @@ public class BuildGameTest implements FabricClientGameTest {
 			});
 			check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(at).equals(expected)
 				&& mc.player.getInventory().countItem(item) == kept), mode + " 結算錯誤");
+		}
+	}
+
+	/** 原版箱子點擊與關閉。普通點取時游標帶物關閉，快速移動時只留一件容量。 */
+	private void chestBalance(TestKit k, BlockPos c) {
+		BlockPos at = c.south(2);
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.setBlock(at, Blocks.CHEST.defaultBlockState());
+		for (boolean quick : new boolean[]{false, true}) {
+			k.clearInventory();
+			k.onServer(s -> {
+				var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity) s.overworld().getBlockEntity(at);
+				chest.setItem(0, new ItemStack(Items.STONE, 2));
+				if (quick) {
+					var inv = k.me(s).getInventory();
+					for (int i = 0; i < Inv.MAIN_SIZE; i++) {
+						inv.setItem(i, i == 0 ? new ItemStack(Items.STONE, 63) : new ItemStack(Items.DIRT, 64));
+					}
+				}
+			});
+			k.ctx.waitTicks(5);
+			k.ctx.runOnClient(mc -> Moves.useOn(mc, at, Direction.NORTH));
+			check(TestKit.waitFor(k, Confirm.MENU_OPENED.ticks(), () -> k.ctx.computeOnClient(mc ->
+				mc.player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu
+					&& menu.getSlot(0).getItem().getCount() == 2)), "箱子未同步");
+			k.ctx.runOnClient(mc -> {
+				var menu = mc.player.containerMenu;
+				Inv.click(mc, menu, 0, 0, quick ? net.minecraft.world.inventory.ContainerInput.QUICK_MOVE
+					: net.minecraft.world.inventory.ContainerInput.PICKUP);
+				check(menu.getSlot(0).getItem().getCount() == (quick ? 1 : 0), "箱格預測錯誤");
+				check(menu.getCarried().getCount() == (quick ? 0 : 2), "游標預測錯誤");
+				mc.player.closeContainer();
+			});
+			int kept = quick ? 64 : 2;
+			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.server.computeOnServer(s ->
+				k.me(s).containerMenu == k.me(s).inventoryMenu && k.me(s).getInventory().countItem(Items.STONE) == kept)),
+				"伺服器關箱後背包不符");
+			k.onServer(s -> {
+				var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity) s.overworld().getBlockEntity(at);
+				int left = chest.countItem(Items.STONE);
+				System.out.println("[data] chest_balance quick=" + quick + " kept=" + kept + " left=" + left);
+				check(left == (quick ? 1 : 0) && k.me(s).inventoryMenu.getCarried().isEmpty(), "關箱後箱內或游標不符");
+			});
+			check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), () -> k.ctx.computeOnClient(mc ->
+				mc.player.containerMenu == mc.player.inventoryMenu && mc.player.containerMenu.getCarried().isEmpty()
+					&& mc.player.getInventory().countItem(Items.STONE) == kept)), "客戶端關箱後未同步");
 		}
 	}
 
