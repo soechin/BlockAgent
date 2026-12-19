@@ -51,6 +51,7 @@ public class BuildGameTest implements FabricClientGameTest {
 			arena.test("blueprint_high_fail_fast_and_resume_cleanup", this::blueprintHighFailFastAndResumeCleanup);
 			arena.test("pickup_capacity", this::pickupCapacity);
 			arena.test("dig_restart", this::digRestart);
+			arena.test("placement_contact", this::placementContact);
 			arena.test("gate_prediction", this::gatePrediction);
 			arena.test("place_facing", this::placeFacing);
 			arena.test("place_half_sneak", this::testPlaceHalfSneakAndGuard);
@@ -153,6 +154,47 @@ public class BuildGameTest implements FabricClientGameTest {
 				check(damage == (pick ? 1 : 0) && loot == (pick ? 1 : 0), "工具耗損或產物錯誤");
 			});
 			check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(at).isAir()), "客戶端還有石頭");
+		}
+	}
+
+	/** 固定面南，從上方放置，及從門背面開門。占用格檢查無耗材，不當成伺服器拒絕注入。 */
+	private void placementContact(TestKit k, BlockPos c) {
+		BlockPos at = c.south(2);
+		for (String mode : new String[]{"dirt", "stairs", "occupied", "reverse"}) {
+			boolean gate = mode.equals("reverse");
+			boolean occupied = mode.equals("occupied");
+			boolean stairs = mode.equals("stairs");
+			var item = stairs ? Items.OAK_STAIRS : Items.DIRT;
+			var before = gate ? Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.NORTH)
+				: occupied ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+			var expected = gate ? before.setValue(FenceGateBlock.OPEN, true).setValue(FenceGateBlock.FACING, Direction.SOUTH)
+				: occupied ? before : stairs ? Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH)
+				: Blocks.DIRT.defaultBlockState();
+			k.clearInventory();
+			k.cmd("tp @p " + TestKit.pos(c) + " 0 0");
+			k.setBlock(at, before);
+			if (!gate) k.give(stairs ? "oak_stairs" : "dirt", 2);
+			k.ctx.waitTicks(5);
+			var pending = k.ctx.computeOnClient(mc -> {
+				check(mc.level.getBlockState(at).equals(before), mode + " 起始格錯誤");
+				var result = Moves.useOn(mc, gate ? at : at.below(), gate ? Direction.NORTH : Direction.UP);
+				check(result.consumesAction() != occupied, mode + " 點擊結果 " + result);
+				check(mc.level.getBlockState(at).equals(expected), mode + " 預測錯誤 " + mc.level.getBlockState(at));
+				return occupied ? null : k.agent().tracker.observeUse(mc.level, at);
+			});
+			if (!occupied) {
+				check(TestKit.waitFor(k, Confirm.BLOCK_USED.ticks(), pending::isDone) && expected.equals(pending.join().state()),
+					mode + " 回覆不符");
+			} else k.ctx.waitTicks(20); // 不成功的點擊沒有預測要等，觀察一秒
+			int kept = gate ? 0 : occupied ? 2 : 1;
+			k.onServer(s -> {
+				int count = k.me(s).getInventory().countItem(item);
+				var actual = s.overworld().getBlockState(at);
+				System.out.println("[data] placement_contact " + mode + " state=" + actual + " kept=" + count);
+				check(actual.equals(expected) && count == kept, mode + " 伺服器方塊或耗材不符");
+			});
+			check(k.ctx.computeOnClient(mc -> mc.level.getBlockState(at).equals(expected)
+				&& mc.player.getInventory().countItem(item) == kept), mode + " 結算錯誤");
 		}
 	}
 
