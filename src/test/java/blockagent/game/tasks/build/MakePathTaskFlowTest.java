@@ -859,6 +859,33 @@ class MakePathTaskFlowTest {
 		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
 	}
 
+	/**
+	 * 平地上的暗路(替身沒有光照，每一格都暗)，第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕
+	 * (點在第 1 欄的地板上)。任務回來時看到客戶端預測的火把就算插好({@code placeTorch} 的 {@code settle})，是 docs/KNOWN_ISSUES.md R154；
+	 * 這裡不驗回報與後面的路，只驗那一支只點一次、第一格在兩邊最後都沒有火把。
+	 */
+	@Test
+	void aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer() {
+		Site s = new Site(44);
+		s.c.give(3, Items.TORCH, 16);
+		s.c.serverDelay = 8;
+		BlockPos first = new BlockPos(1, 64, 0);
+		s.c.refuse(first.below());
+		long[] lit = {-1};
+		s.c.eachTick(() -> {
+			if (lit[0] < 0 && s.c.sent.stream().anyMatch(op -> op.contains("use torch"))) lit[0] = s.h.tick;
+			if (lit[0] >= 0 && s.h.tick == lit[0] + 1) s.h.reflexBegins(blockagent.core.body.Channel.ALL);
+			if (lit[0] >= 0 && s.h.tick == lit[0] + 2) s.h.reflexEnds();
+		});
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+		s.h.ticks(s.c.serverDelay);
+
+		assertEquals(1, s.c.sent.stream().filter(op -> op.contains("use torch on 1, 63, 0")).count(), done.text() + " " + s.c.sent);
+		assertTrue(s.c.serverBlock(first).isAir());
+		assertTrue(s.c.clientBlock(first).isAir());
+	}
+
 	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */
 	@Test
 	void aDarkRoadWithoutTorchesIsStillMadeAndReportedUnlit() {

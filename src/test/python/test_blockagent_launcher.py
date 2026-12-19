@@ -217,7 +217,7 @@ class LauncherConfigTest(unittest.TestCase):
         sigs = dev[dev.index("## 工具速查"):]
         self.assertEqual(len(snapshot), sigs.count("\n- "))
         self.assertIn("- goto(x:int, y?:int, z:int, ", sigs)
-        self.assertIn("mode:stairs_down|stairs_up|flat", sigs)
+        self.assertIn("action:list|put|take", sigs)
         self.assertNotIn("ALL_TOOLS.map", dev)
         self.assertNotIn("mcp__planner__request_plan", dev)
         self.assertIn("工具速查", conf["compact_prompt"])

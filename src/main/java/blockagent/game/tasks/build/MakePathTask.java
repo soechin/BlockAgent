@@ -16,7 +16,6 @@ import blockagent.core.world.SpawnLight;
 import blockagent.game.Inv;
 import blockagent.game.nav.NavWindow;
 import blockagent.game.scan.LightScan;
-import blockagent.game.tasks.Torches;
 import blockagent.game.step.Kit;
 import blockagent.game.step.PathChanges;
 import blockagent.game.step.Step;

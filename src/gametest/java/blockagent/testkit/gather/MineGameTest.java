@@ -3,7 +3,6 @@ package blockagent.testkit.gather;
 import blockagent.testkit.McpTestClient;
 import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
-import blockagent.core.world.TunnelPlanner;
 import blockagent.game.Inv;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -20,13 +19,10 @@ import java.util.List;
 
 import static blockagent.testkit.McpTestClient.args;
 import static blockagent.testkit.TestKit.check;
-import static blockagent.testkit.TestKit.fmtD;
-import static blockagent.testkit.TestKit.mark;
-import static blockagent.testkit.TestKit.since;
 import static blockagent.testkit.TestKit.untilDone;
 
 /**
- * 採集類工作：mine(帶工具到快捷列、高大樹木、往地表搜尋)、dig_tunnel，以及走到可以釣魚的岸邊。
+ * 採集類工作：mine(帶工具到快捷列、高大樹木、往地表搜尋)，以及走到可以釣魚的岸邊。
  */
 @SuppressWarnings("UnstableApiUsage")
 public class MineGameTest implements FabricClientGameTest {
@@ -43,13 +39,7 @@ public class MineGameTest implements FabricClientGameTest {
 			arena.test("mine_resumes_after_takeover", this::mineResumesAfterTakeover);
 			arena.test("mine_log_without_axe", this::mineLogWithoutAxe);
 			arena.test("tool_match_mine", this::toolMatchMine);
-			arena.test("dig_tunnel_guards", this::digTunnelGuards);
-			arena.test("dig_tunnel_flat", this::digTunnelFlat);
 			arena.test("fish_reachable_shore", this::fishReachableShore);
-			arena.test("tunnel_missed_torch", this::tunnelMissedTorch);
-			arena.test("dig_tunnel_stairs", this::digTunnelStairs);
-			arena.test("dig_tunnel_refill_and_takeover", this::digTunnelRefillAndTakeover);
-			arena.test("dig_tunnel_gravel_after_planning", this::digTunnelGravelAfterPlanning);
 			arena.test("mine_tall_dense_tree", this::mineTallDenseTreeAndLeafDrops);
 			arena.test("mine_search_explores_surface", this::mineSearchExploresSurface);
 		}
@@ -213,211 +203,6 @@ public class MineGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * dig_tunnel 護欄：缺火把回 MISSING_MATERIALS(提示木炭)、無火把超過上限回 INVALID_ARGUMENT。
-	 * 簡化：只給鑽石鎬、不放地形，檢查前置拒絕條件。
-	 */
-	private void digTunnelGuards(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
-		k.give("minecraft:diamond_pickaxe", 1);
-		var noTorch = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 4, "torch_every", 8));
-		k.expectError(noTorch, "MISSING_MATERIALS", "torch_every=8 無火把應回 MISSING_MATERIALS");
-		check(noTorch.text().contains("charcoal"), "缺火把提示應提及木炭：" + noTorch.text());
-
-		var tooLongUnlit = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", TunnelPlanner.MAX_UNLIT_LENGTH + 1, "torch_every", 0));
-		k.expectError(tooLongUnlit, "INVALID_ARGUMENT", "torch_every=0 超過無火把上限(" + TunnelPlanner.MAX_UNLIT_LENGTH + " 格)應回 INVALID_ARGUMENT");
-		System.out.println("[ok] dig_tunnel 火把與長度護欄");
-	}
-
-	/**
-	 * dig_tunnel 水平礦道：短距無火把回報沿途礦脈、自動插火把、遇 stop_on 礦脈/岩漿/他人方塊停下。
-	 * 簡化：山是在平地上用石頭堆出來的長方體；礦、岩漿、別人的木板放在隧道正前方的固定格數，別人的木板是伺服器直接放的。
-	 */
-	private void digTunnelFlat(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
-		k.give("minecraft:diamond_pickaxe", 1);
-
-		// 在平坦場地上方建造封閉石頭山體(超平坦地面為 y=-60，往上抬高避免撞到基岩 y=-64)
-		BlockPos base = c.offset(0, 4, -10);
-		k.onServer(s -> {
-			var lvl = s.overworld();
-			for (int dx = -1; dx <= 14; dx++) {
-				for (int dy = -3; dy <= 4; dy++) {
-					for (int dz = -2; dz <= 2; dz++) {
-						lvl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
-					}
-				}
-			}
-			lvl.setBlockAndUpdate(base, Blocks.AIR.defaultBlockState());
-			lvl.setBlockAndUpdate(base.above(), Blocks.AIR.defaultBlockState());
-			// 第 2 格北牆放鐵礦(測 ores=)、第 6 格放鑽石礦(第 4 格插火把後遇鑽石停下)、第 8 格放岩漿、第 10 格放他人木板
-			lvl.setBlockAndUpdate(base.offset(2, 0, -1), Blocks.IRON_ORE.defaultBlockState());
-			lvl.setBlockAndUpdate(base.offset(6, 0, 0), Blocks.DIAMOND_ORE.defaultBlockState());
-			lvl.setBlockAndUpdate(base.offset(8, 0, 0), Blocks.LAVA.defaultBlockState());
-			lvl.setBlockAndUpdate(base.offset(10, 0, 0), Blocks.OAK_PLANKS.defaultBlockState());
-		});
-		k.cmd("tp @p " + base.getX() + " " + base.getY() + " " + base.getZ());
-		k.ctx.waitTicks(6);
-
-		String unlit = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 3, "torch_every", 0)), 25);
-		check(unlit.contains("dug=3/3") && unlit.contains("unlit=") && unlit.contains("iron_ore"),
-			"無火把短距 3 格應回報 dug=3/3、unlit= 與 iron_ore：" + unlit);
-
-		k.give("minecraft:torch", 8);
-		k.ctx.waitTicks(4);
-		String stopOre = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 1, "stop_on", "diamond_ore")), 25);
-		check(stopOre.contains("stopped=ore") && stopOre.contains("diamond_ore"),
-			"stop_on=diamond_ore 應在動鎬前停下：" + stopOre);
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(6, 0, 0)).is(Blocks.DIAMOND_ORE)),
-			"鑽石礦應完整保留未被盲挖");
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(4, 0, 0)).is(Blocks.TORCH)),
-			"封閉暗礦道應在第 4 格自動插下火把：" + stopOre);
-
-		k.setBlock(base.offset(6, 0, 0), Blocks.STONE.defaultBlockState());
-		k.ctx.waitTicks(4);
-		String stopLava = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4)), 25);
-		check(stopLava.contains("stopped=hazard") && stopLava.contains("hazard=lava"),
-			"遇岩漿應事前安全停下：" + stopLava);
-
-		k.setBlock(base.offset(8, 0, 0), Blocks.STONE.defaultBlockState());
-		k.ctx.waitTicks(4);
-		var hitPlanks = k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "flat", "direction", "east", "length", 6, "torch_every", 4));
-		String plankText = TestKit.untilEnds(k, hitPlanks.text(), 20);
-		check(plankText.contains("RULE_PROTECTED_BLOCK"),
-			"遇他人方塊應以 RULE_PROTECTED_BLOCK 停下：" + plankText);
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(base.offset(10, 0, 0)).is(Blocks.OAK_PLANKS)),
-			"他人橡木板應保持完整");
-
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(14, 4, 2)) + " minecraft:air");
-		System.out.println("[ok] dig_tunnel 水平礦道與遇礦/岩漿/保護方塊停下");
-	}
-
-	/**
-	 * dig_tunnel 遇到礫石回填會再挖；挖到一半被接手、人被帶回起點，交還後走回隧道位置接著挖完。
-	 * 簡化：石頭山體用指令堆出，礫石是疊在第 2 格頭頂上方的 3 格；接手用暫停任務、傳送回起點來模擬。
-	 */
-	private void digTunnelRefillAndTakeover(TestKit k, BlockPos c) {
-		k.clearInventory();
-		k.give("minecraft:diamond_pickaxe", 1);
-		BlockPos base = c.offset(0, 4, -10);
-		BlockPos gravelCell = base.offset(2, 0, 0);
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(8, 6, 2)) + " minecraft:stone");
-		k.cmd("fill " + TestKit.pos(base) + " " + TestKit.pos(base.above()) + " minecraft:air");
-		k.cmd("fill " + TestKit.pos(gravelCell.above(2)) + " " + TestKit.pos(gravelCell.above(4)) + " minecraft:gravel");
-		k.cmd("tp @p " + TestKit.pos(base));
-		k.ctx.waitTicks(6);
-		k.agent().events.drainAll();
-
-		var dig = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 5, "torch_every", 0, "wait_sec", 0));
-		check(dig.ok(), "dig_tunnel 沒能開始：" + dig.text());
-		check(k.waitUntil(400, mc -> mc.player.getX() > base.getX() + 3 && k.agent().tasks.suspend()), "應該在挖過礫石那一格之後被接手");
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(gravelCell).isAir() && s.overworld().getBlockState(gravelCell.above()).isAir()),
-			"掉下來的礫石應該都挖掉了才往前走");
-		k.cmd("tp @p " + TestKit.pos(base));
-		k.ctx.waitTicks(10);
-		k.ctx.runOnClient(mc -> k.agent().tasks.resume());
-		String result = TestKit.untilEnds(k, dig.text(), 30);
-		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(8, 6, 2)) + " minecraft:air");
-		check(result.contains("task_done: task=dig_tunnel") && result.contains("dug=5/5"), "交還後應該走回隧道位置挖完 5 格：" + result);
-		check(Math.abs(endX - (base.getX() + 5.5)) < 0.5, "挖完應該站在第 5 格：x=" + fmtD(endX));
-		System.out.println("[ok] dig_tunnel 礫石回填會再挖，被接手帶走後走回來接著挖完");
-	}
-
-	/**
-	 * dig_tunnel 規劃後才落進下一格的礫石：直接往前頂進不去，改交給真的導航挖開走進去，接著照常挖完下一步。
-	 * <p>只有「障礙」走得到改用導航這條路：下一步要挖的格子在規劃時就記下，規劃時是空的、之後才有東西掉進來的格子任務自己不挖。
-	 * 「落差」走不到：落腳處底下空了在規劃時就停下回報 {@code gap_at}、{@code drop_at}，不會走進去；下半磚的地板算已經到了。
-	 * <p>簡化：第 1 步的兩格事先挖空；礫石是用指令生成、先不受重力的落下方塊，放在第 1 步腳下那格，任務開始後才讓它掉下來，
-	 * 規劃時那一格是空的，走進去前任務等它落定。第 2 步是石頭，照常直接挖。導航有沒有接手從 Baritone 有沒有在跑看。
-	 */
-	private void digTunnelGravelAfterPlanning(TestKit k, BlockPos c) {
-		k.clearInventory();
-		k.give("minecraft:diamond_pickaxe", 1);
-		BlockPos base = c.offset(0, 4, 10);
-		BlockPos first = base.east();
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(5, 5, 2)) + " minecraft:stone");
-		k.cmd("fill " + TestKit.pos(base) + " " + TestKit.pos(first.above()) + " minecraft:air");
-		k.cmd("tp @p " + TestKit.pos(base));
-		k.ctx.waitTicks(6);
-		k.cmd(String.format(java.util.Locale.ROOT, "summon minecraft:falling_block %.1f %.1f %.1f {BlockState:\"minecraft:gravel\",Time:1,NoGravity:1b,Tags:[\"tunnel_gravel\"]}",
-			first.getX() + 0.5, first.getY() + 0.6, first.getZ() + 0.5));
-		k.ctx.waitTicks(2);
-		k.agent().events.drainAll();
-		int mark = mark(k);
-
-		var dig = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 2, "torch_every", 0, "wait_sec", 0));
-		check(dig.ok(), "dig_tunnel 沒能開始：" + dig.text());
-		k.cmd("data merge entity @e[type=minecraft:falling_block,tag=tunnel_gravel,limit=1] {NoGravity:0b}");
-		boolean navUsed = false;
-		boolean ended = false;
-		for (int t = 0; t < 400 && !ended; t++) {
-			navUsed |= k.ctx.computeOnClient(mc -> k.agent().nav.state().active());
-			ended = !k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask());
-			k.ctx.waitTick();
-		}
-		String result = TestKit.untilEnds(k, dig.text(), 5);
-		double endX = k.ctx.computeOnClient(mc -> mc.player.getX());
-		boolean cleared = k.server.computeOnServer(s -> s.overworld().getBlockState(first).isAir());
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.cmd("fill " + TestKit.pos(base.offset(-1, -3, -2)) + " " + TestKit.pos(base.offset(5, 5, 2)) + " minecraft:air");
-		boolean done = ended && result.contains("task_done: task=dig_tunnel") && result.contains("dug=2/2");
-		// 失敗時印出當次行動記錄
-		if (!done || !navUsed || !cleared) System.out.println(since(k, mark));
-		check(done, "應該挖完 2 步：" + result);
-		check(navUsed, "礫石擋住第 1 步時應該改交給導航：" + result);
-		check(cleared, "落下的礫石應該被挖開");
-		check(Math.abs(endX - (base.getX() + 2.5)) < 0.5, "挖完應該站在第 2 步：x=" + fmtD(endX));
-		System.out.println("[ok] dig_tunnel 規劃後落下的礫石交給導航挖開走進去，接著挖完");
-	}
-
-	/**
-	 * dig_tunnel 階梯下挖至 target_y：精準挖 3 步後停在目標座標。
-	 * 簡化：石頭山體在平地上方用指令堆出，保留離基岩的安全距離。
-	 */
-	private void digTunnelStairs(TestKit k, BlockPos c) {
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.clearInventory();
-		k.give("minecraft:diamond_pickaxe", 1);
-		k.give("minecraft:torch", 8);
-
-		BlockPos stairStart = c.offset(-10, 6, -10);
-		k.onServer(s -> {
-			var lvl = s.overworld();
-			for (int dx = -1; dx <= 6; dx++) {
-				for (int dy = -5; dy <= 3; dy++) {
-					for (int dz = -2; dz <= 2; dz++) {
-						lvl.setBlockAndUpdate(stairStart.offset(dx, dy, dz), Blocks.STONE.defaultBlockState());
-					}
-				}
-			}
-			lvl.setBlockAndUpdate(stairStart, Blocks.AIR.defaultBlockState());
-			lvl.setBlockAndUpdate(stairStart.above(), Blocks.AIR.defaultBlockState());
-		});
-		k.cmd("tp @p " + stairStart.getX() + " " + stairStart.getY() + " " + stairStart.getZ());
-		k.ctx.waitTicks(6);
-
-		int targetY = stairStart.getY() - 3;
-		String stairs = untilDone(k, k.ai.call(k.ctx, "dig_tunnel",
-			args("mode", "stairs_down", "direction", "east", "length", 10, "target_y", targetY, "torch_every", 2)), 25);
-		check(stairs.contains("dug=3/3") && stairs.contains("stopped=completed"),
-			"階梯下挖應精準挖 3 步到達 target_y：" + stairs);
-		check(!stairs.contains("torch_missing"), "階梯上插下的火把都應確認為自己的：" + stairs);
-		check(k.server.computeOnServer(s -> k.me(s).blockPosition().equals(stairStart.offset(3, -3, 0))),
-			"玩家應位於階梯終點座標");
-
-		k.cmd("tp @p " + TestKit.pos(c));
-		k.cmd("fill " + TestKit.pos(stairStart.offset(-1, -5, -2)) + " " + TestKit.pos(stairStart.offset(6, 3, 2)) + " minecraft:air");
-		System.out.println("[ok] dig_tunnel 階梯下挖");
-	}
-	/**
 	 * 平地上的定距水池；近池架高、下池與地面相接。拋竿和咬鉤皆使用原版。
 	 * 只走到拋得到的岸邊另由離線的 {@code FishTaskFlowTest} 驗；這裡守原版的浮標落點、咬鉤與漁獲飛回背包。
 	 */
@@ -444,23 +229,6 @@ public class MineGameTest implements FabricClientGameTest {
 		String result = TestKit.untilEnds(k, reply.text(), 70);
 		check(result.contains("task_done") && result.contains("caught=1/1") && result.contains("inv_change="),
 			"應等到原版的魚咬鉤、收竿，漁獲進背包：" + result);
-	}
-
-	/** 雪層提供可站立的地板但頂面無完整支撐。首個缺位保留回報，後一步補插成功。 */
-	private void tunnelMissedTorch(TestKit k, BlockPos c) {
-		BlockPos unlit = c.east(), next = c.east(2);
-		k.give("diamond_pickaxe", 1);
-		k.give("torch", 4);
-		var snow = Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 7);
-		k.setBlock(unlit.below(2), Blocks.STONE.defaultBlockState());
-		k.setBlock(unlit.below(), snow);
-		k.ctx.waitTicks(6);
-		var start = k.ai.call(k.ctx, "dig_tunnel", args("mode", "flat", "direction", "east", "length", 2, "torch_every", 1, "wait_sec", 0));
-		check(start.ok() && start.text().contains("torch_est_dark=2"), "開工應回報全暗火把估算：" + start.text());
-		String result = TestKit.untilEnds(k, start.text(), 15);
-		check(result.contains("torch_missing=" + blockagent.game.Fmt.pos(unlit)) && result.contains("torches_placed=1"),
-			"首個未插位置應可查，後一步應補插：" + result);
-		check(k.server.computeOnServer(s -> s.overworld().getBlockState(next).is(Blocks.TORCH)), "後一步應有火把");
 	}
 
 	/**

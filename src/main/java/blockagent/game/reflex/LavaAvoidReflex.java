@@ -113,7 +113,7 @@ final class LavaAvoidReflex implements Reflex {
 		Ending ending = Ending.resume("move_away_from_lava");
 		if (!how.equals("no_path") && !how.startsWith("gave_up")) return ending;
 		lavaQuietUntil = clock.getAsLong() + LavaAvoidPolicy.QUIET_TICKS;
-		return ending.note(" | hint=no path far from lava; move away with goto/dig_tunnel or place a block over the lava");
+		return ending.note(" | hint=no path far from lava; move away with goto/make_path or place a block over the lava");
 	}
 
 	@Override

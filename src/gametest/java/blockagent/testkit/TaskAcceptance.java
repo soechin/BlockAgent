@@ -30,15 +30,13 @@ final class TaskAcceptance {
 		"make_path_road");
 
 	/**
-	 * 採礦({@code mine}、{@code dig_tunnel})。
+	 * 採礦({@code mine})。
 	 * <ul>
 	 * <li>伺服器放回或不回應挖掉的方塊、挖到一半被接管或取消、缺工具、連挖兩格的間隔、不挖別人放的方塊、
 	 *     單格挖太久、連續走不到就結案、目標被別人挖走、{@code tool_match} 的工具中途壞掉、收尾背包滿不撿與撿東西的時限，
 	 *     由離線的 {@code MineTaskFlowTest} 驗；它的導航往下挖與墊高靠替身的挖墊代價且不受重力，走到的 tick 只代表替身。</li>
 	 * <li>這裡守離線驗不到的：工具層的開工前檢查與提醒、真的工具耐久與附魔、原版的樹與掉落物(卡在樹葉上)、
 	 *     真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵。</li>
-	 * <li>{@code dig_tunnel} 的挖掘順序、交給導航的時機與頂完時人在半空先等落地由離線的 {@code DigTunnelTaskFlowTest} 驗；這裡只收真的導航接手那一條，
-	 *     其餘挖隧道情境由 {@code bin/verify} 的採集範圍點名。</li>
 	 * </ul>
 	 */
 	static final List<String> MINE = List.of(
@@ -51,9 +49,7 @@ final class TaskAcceptance {
 		// 被反射打斷：回來後數量保留，重新挑目標接著挖
 		"mine_resumes_after_takeover",
 		// 使用者按暫停鍵或接手：任務取消，不再送出操作
-		"pause_stops",
-		// 挖隧道時規劃後才落進下一格的礫石：直接走不進去就交給真的導航挖開走進去，接著挖完
-		"dig_tunnel_gravel_after_planning");
+		"pause_stops");
 
 	/**
 	 * 趕牲畜({@code herd})。

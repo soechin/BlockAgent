@@ -67,7 +67,7 @@
   - **驗收**　程式未改動時，完整回歸連續數輪：實機必過全過、必審的失敗全部審完([DEV_RULES.md §4](DEV_RULES.md))。
 
 - [ ] **R145. 遊戲情境失敗時一律印出當次行動記錄**
-  - 現在由各情境自己判斷何時印(`System.out.println(since(k, mark))`)，條件常比下面的驗收少：`herd_resumes_after_takeover`、`herd_sheep_through_gate` 與 `herd_waits_for_stragglers` 在柵欄門沒關、人沒出欄、關門後羊又跑出來時不印；`dig_tunnel_gravel_after_planning` 在最後站位不對時不印。
+  - 現在由各情境自己判斷何時印(`System.out.println(since(k, mark))`)，條件常比下面的驗收少：`herd_resumes_after_takeover`、`herd_sheep_through_gate` 與 `herd_waits_for_stragglers` 在柵欄門沒關、人沒出欄、關門後羊又跑出來時不印。
   - 改由共用的測試框架處理：情境的任何一條 `check` 沒過時印出從情境開始到當下的行動記錄，各情境不再自己寫條件。這是遊戲測試的共用底座，收尾要完整回歸。
   - **驗收**　任何一條驗收沒過都有行動記錄，情境裡沒有自己判斷要不要印的程式。
 
@@ -122,6 +122,11 @@
     - **排路分次推進**：`RoadPlanner` 的逐欄排路改成可以每個 tick 排一部分(和一般搜尋的 `step(quota)` 一樣)。總計算量不變，單次卡住的時間變短；排路期間人站著等，排路超過 `Walk.REPATH_TICKS` 時會開始符合「沿用路線」的條件。
   - **驗收**　選一種做完，`make_path_nether` 的 `plan_ms` 合計或最久一次明顯下降，`nav_search` 照常記下。
 
+- [ ] **R183. 插火把時被反射接手，開路在原地以 `stopped=unloaded` 結案**
+  - 離線重現：`MakePathTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer` 的佈置(平地 40 格暗路，第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還)，伺服器收不收那支火把都一樣：回報 `length=1 arrived=false stopped=unloaded blocks_left=39`(替身沒有呼叫 `unload`)。同一條路在第 30 tick(走路途中)接手再交還則開到終點。
+  - `afterLeg` 收到導航的 `UNLOADED_CHUNK` 才這樣結案；`OwnNav` 只在分段路徑循環偵測(`partial_segment_loop`)回這個原因，是不是這一處還沒查。
+  - **驗收**　上述佈置開到終點，案例斷言 `arrived=true`。
+
 - [ ] **R166. 採礦會挖掉自己腳下的目標方塊**
   - `MineTask.diggable` 只看搆不搆得到、看不看得到，站在目標方塊上時不必走位就直接挖。要走位時，`buildStandGoal` 排除站在目標格裡與目標在頭部那一格的站位；「腳下那格就是目標」只有砍樹才排除(`isApproachStandable` 的 `treeTarget && isMineTarget(belowSt)`)。`MineTaskFlowTest` 沒有站在目標上或薄地面的案例。
   - 目標鋪滿地面時(終界石、地獄石、石頭)最近的目標常在腳下。下面有地板時只掉一格，一格厚的地面下是虛空、岩漿或深坑時會摔死。實玩在終界外島採終界石時四次掉進虛空，其中兩次墜落前後 X、Z 相同，事後四個位置整欄都是空氣。那一場用的是 Baritone，哪一格由誰挖掉沒有紀錄。
@@ -173,7 +178,7 @@
     - 有確認訊號：`BLOCK_PLACED`(102)、`BLOCK_USED`(100)、`COMMAND_CHANGE`(100)、`MOUNTED`(100)、`MENU_OPENED`(20)、`SERVER_RESULT`(25)、`TEXT_SAVED`(40)、`SLEEP_STARTED`(40)、`PORTAL_LIT`(40)、`EYE_THROWN`(20)、`BOBBER_CAST`(20)、`BOBBER_REELED`(20)、`GOLD_TAKEN`(20；javap 26.3 `Piglin.mobInteract` 在客戶端不扣金錠，背包少一個也是伺服器同步的)、`LOVE_HEARTS`(20)、`LEASHED`(20)、`LEASH_MOVED`(40)。期限都不短於預算，只缺註解寫明類別。
     - 有確認訊號但對不上：`MENU_CONTENT`(40)到期後照畫面上現有的內容做(`OpenMenu.open` 的 `Wait` 沒有 `orFail`)，不是回報未確認；`RESULT_SLOT`(5)短於預算(R138)；`BUCKET_FILLED`(100)等的條件是背包多一個水桶，但 javap 26.3 `BucketItem.use` 在客戶端也呼叫 `pickupBlock` 與 `ItemUtils.createFilledResult`，那是預測(`FarmTaskFlowTest.aFillTheServerRefusesLeavesOnlyAPredictedBucketAndThePourFailsToo` 已經看得到)。
     - 容器點擊：`CLICK_ROUND_TRIP` 已照預算 + 1 改成 11，但數值是直接寫的，沒有從預算常數算；`MENU_QUIET`(20)與 `QUICK_MOVE`(40)長於 11(不會算錯，只是多等)；`DOOR_CLOSED`(12)與 `ITEM_PICKED_UP`(12)的註解已寫明「預算 10 + 伺服器 1 + 客戶端 1」，但數值是直接寫的，沒有從預算常數算；`RESULT_TAKEN`(12)等的是客戶端預測的結果格變空，點下去當下就成立，實際只等 1 tick(R157)。`MenuSettle.QUIET_TICKS`(2)也不是一個來回。
-    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BreakTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R155、R156 還沒有)。
+    - 機制要時間：`BLOCK_BROKEN`(600)是挖掘時間的上限，沒有加上預算，而且等的條件是客戶端預測挖掉(呼叫端要另外等伺服器：`MineTask`、`BreakTask`、`BuildTask` 的清場與 `RemoveScaffold` 等那一格的回送，R155 還沒有)。
     - 不屬於三類、以客戶端接受或預測為準：`ENTITY_ACCEPTED`(1，R136、R159)、`PEARL_THROWN`(1，客戶端丟出當下就開始冷卻；`GatewayTask` 之後等真的被傳送走才算成，沒有誤報)。要歸到上面某一類或寫明為什麼例外。
   - **`Confirm` 以外的期限**(`Confirm` 說全專案的確認期限都列在那裡，這些沒有)：`OwnershipLedger.CONFIRM_TICKS`(100，`BLOCK_PLACED`、`BLOCK_USED` 跟著它)、`ClearAreaTask.CONFIRM_TICKS`(100)、`AttackConfirm.ATTACK_CONFIRM_TICKS`(10，只寫行動記錄，等於預算但沒加 1 tick)。讀伺服器結果前的最短等待短於 11 tick：`GrindstoneTask.RESULT_MIN_TICKS`(2)、`AnvilTask`、`SmithingTask`、`StonecutTask`、`TradeTask` 的 `RESULT_MIN_TICKS`(3)、`TradeTask.TAKE_GAP_TICKS`(3)、`EnchantTask.OFFERS_MIN_TICKS`(2)、`CraftTask.TAKE_MIN_TICKS`(3)、`EatTask.EFFECT_SYNC_TICKS`(2，吃完只等 2 tick 就讀狀態效果)、`CrystalTask.SETTLE_TICKS`(5，讀扣了多少血)。砂輪與鐵砧的產物在客戶端就算得出來，最短等待一過就取產物，這時伺服器可能還沒處理放料。`Task` 最後一步做完只晚 1 tick 就回報並關畫面，不是一個來回(R157 的共同原因)。`PenGate.CONFIRM_TICKS`(20)是開門確認之後再點一次前的間隔、`ShootTask.IMPACT_SYNC_TICKS`(3)是等兩個伺服器封包的先後，都不是確認期限。
   - 改 `game/act` 的共用底層，收尾跑全部題庫。
@@ -197,11 +202,11 @@
   - **驗收**　上述兩個佈置不回報成功(回報逾時或標出未確認的格子)，案例照改。
 
 - [ ] **R154. 被反射打斷後回來，看到客戶端還留著的預測就當成已經確認**
-  - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`DigTunnelTask.torchIfDue` 的 `sentHere && torchHere`、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
+  - 送出後、伺服器回應前被接手，回來時客戶端世界裡的方塊可能只是先前那一下的預測。下列地方讀客戶端世界就算成，沒有接回 `PlaceBlock` 還在等的那一下(`OwnershipTracker.pendingPlacement`、`placementUnanswered`)：`PlaceTask.flow` 的 `clicked && at(pos)…`、`PlantTask.nextCell` 的 `sentIdx == idx && ALREADY_PLANTED`、`DoorPlacer.nextDoor`、`BlueprintPlacer.done`、`LightAreaTask` 的 `sent` 那格亮度、`MakePathTask.placeTorch` 的 `torches.settle(…) || Torches.torchAt(…)`、`HarvestTask` 的 `sent && tookEffect`、`FarmTask.till` 看預測出來的耕地就跳過鋤地、`PenDoor` 關門後回來看到預測的「已關」。
   - 離線重現(都是點下去的下一個 tick 接手、再下一個 tick 交還，伺服器 8 tick 後拒絕)，案例目前只驗伺服器那邊的實況，不驗回報：
     - `BuildTaskFlowTest.aTakeoverBeforeTheServerRefusesThePlacementLeavesTheSpotEmpty`(`PlaceTask`)回報 `task_done state=cobblestone`；`aBlueprintCellTheServerRefusesDuringATakeoverIsNotOnTheServer`(`BlueprintPlacer.done`)回報 `blocks=1/1 result=built`；`aDoorTheServerRefusesDuringATakeoverIsNotOnTheServer`(`DoorPlacer.nextDoor`)回報 `doors=1 result=built`。三格在兩邊最後都是空的、各只點一次。替身放方塊只放預設狀態(門朝北、不放上半、不照視角算朝向)，門的案例因此設計成朝北的門。
     - `PlantTaskFlowTest.aTakeoverBeforeTheServerRefusesTheSaplingLeavesTheCellEmpty` 回報 `planted=1/1`，那格在兩邊都是空的。
-    - `DigTunnelTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer`(`torchIfDue`，每一步插一支)回報 `torches_placed=2`，伺服器上只有第二支。
+    - `MakePathTaskFlowTest.aTorchTheServerRefusesDuringATakeoverIsNotOnTheServer`(`placeTorch`)：第 1 欄的火把被拒，那一格在兩邊最後都是空的、只點一次；回報沒有 `torch_missing`，那一格沒記成插不了。這個佈置下路在第 1 欄就結案(R183)，看不到之後會不會補插。
     - `HarvestTaskFlowTest.aTakeoverBeforeTheServerRefusesTheHarvestLeavesTheWheatStanding`(`sent && tookEffect`)回報 `harvested=1/1 crops=wheat:1`，小麥在兩邊都還在；不接手時同樣照預測算(R155)，這處要和 R155 一起改。右鍵採(甜莓叢)替身沒有做，測不到。
     - `FarmTaskFlowTest.aTakeoverBeforeTheServerRefusesTheTillingSowsOnThePrediction`(`till`)：回來看到預測的耕地就在伺服器回答前播種，拒絕到了以後把泥土當成乾掉退回、又鋤一次，回報 `not_planted` 而不是 `untillable`(讀程式推得，案例沒有斷言回報)；伺服器回泥土時會再鋤一次(`retillOnce`)，出手順序是鋤、播種、鋤、鋤，多出來的鋤地違反 SPEC §4「沒等到確認就重做有副作用的操作」。
     - `HerdTaskFlowTest.aGateCloseTheServerRefusesDuringATakeoverLetsASheepOut`(`PenDoor.shut`)：羊進欄後從裡面關門被拒，回來看到預測的「已關」就往下做，門開著的期間一隻羊走出欄外(案例的劇本讓離門最近的羊往外走)，任務多帶一輪；最後兩隻都在欄裡、門關著。替身用 `refuse` 加 `allow` 只拒絕這一下。
@@ -215,11 +220,9 @@
   - 改成等伺服器回送才算收成，伺服器放回的照實回報。
   - **驗收**　上述案例不回報收成並加上斷言；COLUMN(甘蔗、竹子)被放回也有案例。
 
-- [ ] **R156. 挖隧道把伺服器放回的一步算成挖好**
-  - `DigTunnelTask` 挖格子只看 `BreakBlock` 的 OK，`dugSteps` 在人走進下一格時加一，沒有等伺服器回送。伺服器回得比人走到慢時，被放回的那一步照樣算數。回得快時又會一直重挖，最後以「falling blocks keep refilling」結案(原因不對)。
-  - 離線重現：`DigTunnelTaskFlowTest.aStepTheServerPutsBackAfterThePlayerWalkedInIsStillStone`(`serverDelay` 8、`refuse` 腳那一格)回報 `dug=1/1`，那一格在兩邊都是石頭；案例目前只驗那一格。
-  - 改成等回送再算一步，伺服器放回時照實回報(不讓挖、不是礫石掉下來)。
-  - **驗收**　上述案例不回報挖好並加上斷言；`serverDelay` 0 的同一佈置回報伺服器不讓挖。
+- [ ] **R156. 開路被伺服器放回的格子要照實回報**
+  - `make_path` 的挖放由導航做，`PathChanges.road` 等那一格的伺服器回送才計入 `dug`；伺服器放回的不算。這段計數和 `goto` 共用，離線由 `GotoPathChangesFlowTest.reportsWhatItBrokeWhenItGivesUp`(`serverDelay`、`refuse` 第二層牆)驗 `goto` 那一條；`make_path` 沒有伺服器不讓挖的離線案例。
+  - **驗收**　`MakePathTaskFlowTest` 加上伺服器不讓挖的佈置(`serverDelay` 8 與 0 各一)：不回報挖好，結案說得出伺服器不讓挖。
 
 - [ ] **R157. 容器任務最後一下點擊後只隔 1 tick 就照預測結算並關畫面**
   - 下列任務最後一下點擊後只看客戶端的畫面與背包(或結果格清空的 `RESULT_TAKEN`)，下一個 tick 回報並關畫面(`Task` 晚 1 tick 結案)，沒有等 `CLICK_ROUND_TRIP` 再照實際內容結算；伺服器的更正晚於關畫面就因畫面編號對不上被丟掉，客戶端背包停在預測：`StationTask`(箱子 put/take 的 `moved`、`contents`)、`BrewTask`(取瓶的 `took`、釀完取出的 `note`)、`GrindstoneTask`、`SmithingTask`(取產物)、`StonecutTask`(這一批只切一個時)。鐵砧與熔爐已修(`AnvilTask`、`SmeltTask`)。

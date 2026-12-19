@@ -25,7 +25,7 @@ import java.util.HashSet;
 public final class ShoreExit {
 	public static final int MAX_STEPS = 8;
 	public static final String NO_ROUTE_REASON = "stuck in water (no walkable route to shore found)";
-	public static final String NO_ROUTE_HINT = "use dig_tunnel(mode=stairs_up) from solid footing with a suitable tool, "
+	public static final String NO_ROUTE_HINT = "from solid footing use make_path to dry land at least as far away horizontally as it is higher, "
 		+ "or use place_block to make a foothold if you have blocks and a reachable support face";
 
 	public enum Result {WALKING, ARRIVED, FAILED}

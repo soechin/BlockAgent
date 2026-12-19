@@ -29,8 +29,7 @@
 		"replace": "\tpublic boolean canPathBreak(WorkSite site, int x, int y, int z, BlockState state) {\n\t\tif (true) return true;",
 		"expect": [
 			"OwnNavPlaceTest",
-			"MineTaskFlowTest",
-			"DigTunnelTaskFlowTest"
+			"MineTaskFlowTest"
 		]
 	},
 	{

@@ -410,7 +410,7 @@ public final class Tools {
 
 	static ToolResult notFoundBlocks(String type, int radius, java.util.Collection<Block> blocks) {
 		String hint = TaggedBlocks.hasOre(blocks)
-			? "use dig_tunnel with stop_on to dig downward or horizontal branches for ores"
+			? "dig a mining tunnel with make_path to a point at the ore's depth (downward: a point underground at least as far away horizontally as it is deep; level: a far point at the same height), then mine again there"
 			: "explore elsewhere, or mine with search=true";
 		return ToolResult.error(ErrorCode.NOT_FOUND, Kv.of().put("type", type).put("radius", radius), "none found in loaded chunks", hint);
 	}

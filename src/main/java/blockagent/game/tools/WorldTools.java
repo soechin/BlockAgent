@@ -18,15 +18,12 @@ import blockagent.game.world.Creative;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.items.Recipes;
-import blockagent.core.world.TunnelPlanner;
 import blockagent.core.items.WorkstationPolicy;
 import blockagent.game.tasks.build.MakePathTask;
-import blockagent.game.tasks.Torches;
 import blockagent.game.tasks.build.BuildTask;
 import blockagent.game.tasks.build.ClearAreaTask;
 import blockagent.game.tasks.build.CommandBuildTask;
 import blockagent.game.tasks.station.CraftTask;
-import blockagent.game.tasks.gather.DigTunnelTask;
 import blockagent.game.tasks.build.LightAreaTask;
 import blockagent.game.tasks.gather.FarmTask;
 import blockagent.game.tasks.gather.HarvestTask;
@@ -54,7 +51,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BedBlock;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -75,7 +71,6 @@ final class WorldTools {
 		return List.of(
 			clearAreaTool(a),
 			mineTool(a),
-			digTunnelTool(a),
 			makePathTool(a),
 			craftTool(a),
 			smeltTool(a),
@@ -234,38 +229,6 @@ final class WorldTools {
 				"make the road in parts: aim at a point on the way at most " + MAX_ROAD_DISTANCE + " blocks away, then call again from there");
 		}
 		return null;
-	}
-
-	private static ToolDef digTunnelTool(ToolHost a) {
-		return ToolDef.task("dig_tunnel", "Dig a stepped 1x3 downward staircase (stairs_down), 1x3 upward staircase (stairs_up), or 1x2 flat "
-				+ "tunnel (flat) step by step. Checks ahead for lava, water, drops, protected blocks and optional stop_on ores before "
-				+ "swinging, places torches every torch_every steps (torch_every=0 is limited to 12 steps), and reports all ores exposed along the tunnel. "
-				+ "For a walkable road that connects two places, use make_path instead.",
-			Hints.DESTRUCTIVE, Schema.object()
-				.enumString("mode", "stairs_down (descend 1x3), stairs_up (ascend 1x3), or flat (level 1x2)", true, "stairs_down", "stairs_up", "flat")
-				.enumString("direction", null, true, "north", "south", "east", "west")
-				.integer("length", "Max steps (1-64; max 12 when torch_every=0)", false).range(1, TunnelPlanner.MAX_LENGTH).def(TunnelPlanner.DEFAULT_LENGTH)
-				.integer("target_y", "Stop at this y (stairs_down or stairs_up only)", false).range(-64, 320)
-				.integer("torch_every", "Auto-place torch every N steps in darkness (0=unlit, max 12 steps)", false).range(0, TunnelPlanner.MAX_TORCH_EVERY).def(TunnelPlanner.DEFAULT_TORCH_EVERY)
-				.string("stop_on", "Comma-separated ore ids/groups to stop before breaking (e.g. diamond_ore, any_ore)", false)
-				.string("tool_match", "Optional tool filter for digging the tunnel", false),
-			args -> {
-				Args g = new Args(args);
-				TunnelPlanner.Mode mode = TunnelPlanner.Mode.parse(g.str("mode"));
-				TunnelPlanner.Dir dir = TunnelPlanner.Dir.parse(g.str("direction"));
-				if (mode == null) throw new Args.BadArgument("mode must be stairs_down, stairs_up or flat");
-				if (dir == null) throw new Args.BadArgument("direction must be north, south, east or west");
-				int length = g.integer("length", TunnelPlanner.DEFAULT_LENGTH, 1, TunnelPlanner.MAX_LENGTH);
-				Integer targetY = g.has("target_y") ? g.integer("target_y", 0, -64, 320) : null;
-				int torchEvery = g.integer("torch_every", TunnelPlanner.DEFAULT_TORCH_EVERY, 0, TunnelPlanner.MAX_TORCH_EVERY);
-				Set<Block> stopOn = new java.util.LinkedHashSet<>();
-				if (g.has("stop_on")) {
-					for (String type : parseTypeList(g.str("stop_on"), "stop_on")) stopOn.addAll(parseBlockGroup(type));
-				}
-				ItemMatcher toolMatcher = parseNamedMatch(g, "tool_match");
-				boolean replace = g.bool("replace", false);
-				return act(a, mc -> digTunnel(a, mc, mode, dir, length, targetY, torchEvery, stopOn, toolMatcher, replace));
-			});
 	}
 
 	private static ToolDef craftTool(ToolHost a) {
@@ -876,55 +839,5 @@ final class WorldTools {
 		}
 		if (Inv.countWithOffhand(mc.player, s -> s.is(item)) == 0) return missingItem(item, 0, 1);
 		return a.tasks.start(new LightAreaTask(a.kit, mc.level, region.min(), region.max(), item, estimate), replace, summary.toString());
-	}
-
-
-	private static ToolResult digTunnel(ToolHost a, Minecraft mc, TunnelPlanner.Mode mode, TunnelPlanner.Dir dir,
-										int length, Integer targetY, int torchEvery, Set<Block> stopOn,
-										ItemMatcher toolMatcher, boolean replace) {
-		int startY = TunnelPlanner.standY(mc.player.getY());
-		String err = TunnelPlanner.validate(mode, length, targetY, startY, torchEvery);
-		if (err != null) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT,
-				Kv.of().put("mode", mode.wireName()).put("length", length).put("torch_every", torchEvery),
-				err, torchEvery == 0 ? "pass length<=12 or bring torches with torch_every=8" : null);
-		}
-		int steps = TunnelPlanner.targetSteps(mode, length, targetY, startY);
-		if (steps <= 0) {
-			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("y", startY), "nothing to dig");
-		}
-		boolean creative = Creative.isCreative(mc);
-		int torchEstimate = TunnelPlanner.darkTorchEstimate(steps, torchEvery);
-		int torches = Inv.countWithOffhand(mc.player, Torches.TORCH);
-		if (!creative) {
-			if (torchEvery > 0 && torches == 0) {
-				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", "torch:1").put("torch_est_dark", torchEstimate),
-					"no torches in inventory",
-					"craft torches (coal or charcoal from smelting logs), or pass torch_every=0 for a short tunnel (max 12)");
-			}
-			if (Inv.freeSlots(mc.player) == 0) {
-				return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("free_slots", 0), "inventory is full",
-					"store items with deposit (sorts them into your chests), or drop junk");
-			}
-			BlockState stone = Blocks.STONE.defaultBlockState();
-			if (!toolMatcher.isAny()) {
-				if (Inv.findBestMiningTool(mc.player, stone, toolMatcher, true) < 0) {
-					return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("tool_match", toolMatcher.raw()),
-						"no suitable tool matching " + toolMatcher.raw() + " in inventory",
-						"craft or equip a matching pickaxe, or omit tool_match");
-				}
-			} else if (Inv.findBestMiningTool(mc.player, stone, ItemMatcher.ANY, true) < 0) {
-				return ToolResult.error(ErrorCode.MISSING_TOOL, Kv.of().put("need", "wooden_pickaxe+"),
-					"no pickaxe in inventory", "craft a pickaxe first");
-			}
-		}
-		Kv pre = Kv.of()
-			.put("mode", mode.wireName())
-			.put("direction", dir.name().toLowerCase(java.util.Locale.ROOT))
-			.put("steps", steps)
-			.put("torch_every", torchEvery)
-			.put("torch_est_dark", torchEstimate)
-			.putIf(!creative && torchEvery > 0, "torch_have", torches);
-		return a.tasks.start(new DigTunnelTask(a.kit, mode, dir, steps, torchEvery, stopOn, toolMatcher), replace, pre.toString());
 	}
 }

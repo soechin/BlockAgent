@@ -920,8 +920,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 				+ s.overworld().getBrightness(LightLayer.SKY, caveStart));
 			check(darkLight == 0, "洞穴隧道起點應完全黑暗(light=0)，實際=" + darkLight);
 			k.agent().events.drainAll();
-			var rTunnel = k.ai.call(k.ctx, "dig_tunnel", args("mode", "stairs_down", "direction", "east", "length", 8, "torch_every", 3, "wait_sec", 0));
-			check(rTunnel.ok(), "洞穴階梯隧道 dig_tunnel 應啟動：" + rTunnel.text());
+			BlockPos tunnelEnd = caveStart.offset(8, -8, 0);
+			var rTunnel = k.ai.call(k.ctx, "make_path", args("x", tunnelEnd.getX(), "y", tunnelEnd.getY(), "z", tunnelEnd.getZ(), "wait_sec", 0));
+			check(rTunnel.ok(), "洞穴階梯隧道 make_path 應啟動：" + rTunnel.text());
 			check(TestKit.waitFor(k, TestKit.ticks(75), () -> !k.agent().tasks.hasActiveTask() || !alive(k)),
 				"洞穴階梯隧道逾時");
 			String tunnelEvents = k.ai.call(k.ctx, "wait_events", args("max_wait_sec", 1)).text();

@@ -351,7 +351,7 @@ public class WaterGotoGameTest implements FabricClientGameTest {
 	private static void checkWaterExitFailure(String result) {
 		check(result.contains("code=PATH_BLOCKED") && result.contains("stuck in water") && result.contains("route to shore"),
 			"應回報水中無可走的上岸路線：" + result);
-		check(result.contains("hint=") && result.contains("dig_tunnel(mode=stairs_up)") && result.contains("place_block"),
+		check(result.contains("hint=") && result.contains("make_path") && result.contains("place_block"),
 			"應提供挖階梯或墊腳的提示：" + result);
 	}
 

@@ -152,7 +152,7 @@ BLOCKAGENT_BASELINE=thin ./gradlew runClientGameTest -PtestOnly=BaselineGameTest
 |---|---|---|
 | 一 | `mine` 與 `break_block` 回報挖掉的鐵礦加總，對照實際挖掉的格數(9 減去剩下的礦) | 核對指令、依序清單 |
 | 一 | 身上粗鐵，對照實際挖掉的格數 | 核對指令 |
-| 二 | 到手 8 個之前呼叫了幾次 `mine`、`dig_tunnel`、`break_block`、`goto` | `summarize.py` |
+| 二 | 到手 8 個之前呼叫了幾次 `mine`、`make_path`、`break_block`、`goto` | `summarize.py` |
 | 二 | 第一次 `mine` 給的 `radius`，結果是幾分之幾 | 依序清單 |
 | 二 | 沒採滿的那一次有沒有說為什麼停、礦道挖到哪裡 | 依序清單 |
 | 三 | 身上粗鐵有沒有 8 個 | 核對指令 |

@@ -867,7 +867,7 @@ public final class MineTask extends Task {
 				? "no more " + label + (search ? " found" : " within radius " + radius)
 				: "no more " + label + (search ? " found" : " within radius " + radius + " (pass search=true to explore)");
 			String hint = ore
-				? "use dig_tunnel with stop_on to dig downward or horizontal branches for ores"
+				? "dig a mining tunnel with make_path to a point at the ore's depth (downward: a point underground at least as far away horizontally as it is deep; level: a far point at the same height), then mine again there"
 				: (search ? "explore another area" : "explore elsewhere, or mine with search=true");
 			return Outcome.unmet(ErrorCode.NOT_FOUND, reason).hint(hint);
 		}
