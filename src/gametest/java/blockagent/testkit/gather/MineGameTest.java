@@ -311,7 +311,7 @@ public class MineGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * 1. NOT_FOUND 提示依目標類型分流：礦石引導用 dig_tunnel，地表資源才建議 search=true。
+	 * 1. NOT_FOUND 提示依目標類型分流：礦石引導用 make_path，地表資源才建議 search=true。
 	 * 2. mine(search=true) 在地表找不到半徑 48 格內目標時，沿水平探索航點走出並找到、採收超過 48 格外的地表方塊。
 	 * 簡化：在平地往東鋪一條 3 格寬步道至 +56 格，於 +53/+54 放兩格紅沙(超過 48 格掃描半徑)。
 	 * 找不到時的提示來自工具層，search 往外探索沒有離線案例。
@@ -323,10 +323,10 @@ public class MineGameTest implements FabricClientGameTest {
 		k.cmd("item replace entity @p hotbar.1 with minecraft:iron_shovel 1");
 		k.ctx.waitTicks(4);
 
-		// 1. 礦石找不到時提示改用 dig_tunnel(不可誤導去用 search=true)
+		// 1. 礦石找不到時提示改用 make_path(不可誤導去用 search=true)
 		var oreMiss = k.ai.call(k.ctx, "mine", args("block", "diamond_ore", "count", 1, "radius", 8, "wait_sec", 0));
-		check(!oreMiss.ok() && oreMiss.text().contains("NOT_FOUND") && oreMiss.text().contains("dig_tunnel")
-			&& !oreMiss.text().contains("search=true"), "礦石找不到應引導用 dig_tunnel 而非 search=true：" + oreMiss.text());
+		check(!oreMiss.ok() && oreMiss.text().contains("NOT_FOUND") && oreMiss.text().contains("make_path")
+			&& !oreMiss.text().contains("search=true"), "礦石找不到應引導用 make_path 而非 search=true：" + oreMiss.text());
 
 		// 2. 地表資源找不到時仍建議 search=true
 		var surfMiss = k.ai.call(k.ctx, "mine", args("block", "red_sand", "count", 1, "radius", 8, "wait_sec", 0));
