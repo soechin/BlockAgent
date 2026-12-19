@@ -3,6 +3,7 @@ package blockagent.game.nav;
 import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.MoveKind;
 import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathStep;
@@ -304,7 +305,7 @@ public final class NavWindow implements NavGrid {
 	 * 或上面那一格是會掉下來的方塊(26.3 {@code Fallable}：沙、礫石、混凝土粉末、鐵砧，這一類不走 {@code canSurvive})。
 	 * 照即時的世界算：搜尋時問一次，實際開挖前與挖掘途中再問({@code DigDrivers.checkBreakAllowed})。
 	 */
-	static boolean holdsUpProtected(Level level, PathPolicy.BreakRule breaks, BlockPos pos) {
+	public static boolean holdsUpProtected(Level level, PathPolicy.BreakRule breaks, BlockPos pos) {
 		for (Direction side : Direction.values()) {
 			BlockPos near = pos.relative(side);
 			BlockState state = level.getBlockState(near);
@@ -684,6 +685,12 @@ public final class NavWindow implements NavGrid {
 		Cell feetNow = liveCell(level, toFeet);
 		Cell headNow = liveCell(level, toHead);
 		Cell belowNow = liveCell(level, toBelow);
+		// 規劃當下即為岩漿內保命逃生的 SWIM 步：仍需在岩漿且無碰撞障礙，不能被誤判成新增岩漿而觸發無限重算
+		boolean plannedLavaSwim = step.kind() == MoveKind.SWIM
+			&& planWindow != null && planWindow.cell(step.toX(), step.toY(), step.toZ()).isLava();
+		if (plannedLavaSwim) {
+			return feetNow.isLava() && !feetNow.hasCollision() && !headNow.hasCollision();
+		}
 		if (feetNow.isHarmful() || feetNow.isLava() || headNow.isHarmful() || headNow.isLava()
 			|| belowNow.isHarmful() || belowNow.isLava()) {
 			return false;

@@ -53,7 +53,13 @@ final class MineFinish {
 	private static final int PICKUP_SPAWN_WAIT_TICKS = 6;
 	/** 打掉樹葉後等掉落物落下，一次最多 2 秒。 */
 	private static final int HIGH_FALL_WAIT_TICKS = 40;
+	/** 掉落物比玩家腳高超過這麼多格時視為卡在高處，若走不過去可清掉下方可挖的天然支撐讓它掉下(幾何推導：站立頭高約 1.8，1.5 以上即需抬頭找)。 */
+	private static final double HIGH_DROP_DELTA_Y = 1.5;
 	private static final int MAX_DROP_AGE_TICKS = 20 * 120;
+
+	private static BlockState blockAt(Level level, BlockPos pos) {
+		return level.getBlockState(pos);
+	}
 
 	private final Kit kit;
 	private final MineTask owner;
@@ -100,6 +106,22 @@ final class MineFinish {
 		collecting = false;
 		if (Creative.isCreative(Minecraft.getInstance())) return null;
 		return Steps.seq(Steps.defer(this::freeHighDrops), Steps.defer(this::cleanup), Steps.defer(this::pickupGround));
+	}
+
+	/** 採礦途中順手撿起玩家周圍 {@code radius} 格內已挖出的掉落物(背包滿了或找不到就不撿)。 */
+	boolean hasNearbyDrop(Minecraft mc, double radius) {
+		if (Creative.isCreative(mc) || full(mc)) return false;
+		double rSq = radius * radius;
+		for (ItemEntity e : findMinedDrops(mc)) {
+			if (e.distanceToSqr(mc.player) <= rSq && !leftDrops.contains(e.getId())) return true;
+		}
+		return false;
+	}
+
+	/** 結案時還留在地上沒撿起的採礦掉落物數量(含從懸空平台或深井墜落至下方世界的掉落物)。 */
+	int dropsLeftCount(Minecraft mc) {
+		if (Creative.isCreative(mc)) return 0;
+		return findMinedDrops(mc, true).stream().mapToInt(e -> e.getItem().getCount()).sum();
 	}
 
 	private static boolean full(Minecraft mc) {
@@ -203,6 +225,18 @@ final class MineFinish {
 			return WalkTo.toward(owner, near != null ? near : Goals.beside(leaf), leaf, m -> owner.diggable(m, leaf) != null, _ -> leave(drop));
 		}
 		BlockPos at = drop.blockPosition();
+		// 高處非樹葉卡住的掉落物(例如向上採掘時卡在岩架或洞頂)：先清掉底下安全的天然方塊讓它掉回地面再撿
+		if (!owner.isTreeTarget() && drop.getY() > mc.player.getY() + HIGH_DROP_DELTA_Y) {
+			Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
+			BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
+			if (!hasNonLeafPickupSpot(mc.level, drop) && owner.canClearDropSupport(mc, support)) {
+				BlockPos now = owner.diggable(mc, support);
+				if (now != null) return Steps.mapFailure(owner.dig(now, false), _ -> leave(drop));
+				Goal near = buildLeafBreakGoal(mc, support);
+				return WalkTo.toward(owner, near != null ? near : Goals.beside(support), support,
+					m -> owner.diggable(m, support) != null, _ -> leave(drop));
+			}
+		}
 		// 掉落物滾到別格就重新算要站哪裡
 		Step walk = Steps.until(_ -> !drop.blockPosition().equals(at), Pickup.walk(owner, Goals.pickup(mc.level, drop), drop, _ -> leave(drop)));
 		return Steps.seq(walk, Steps.run(_ -> {
@@ -216,22 +250,25 @@ final class MineFinish {
 	}
 
 	private static boolean isDropMidAir(Level level, ItemEntity drop) {
-		if (!drop.onGround()) return true;
-		// 剛敲破支撐樹葉的頭幾 tick，client 端 ItemEntity.onGround() 還沒同步成 false；若腳下已無碰撞箱就當作正在下墜
+		// 浮在水面或液體中的掉落物(含停在水面正上方一格)不是正在下墜，直接交給 Goals.pickup 游過去撿(R103)
+		if (!level.getFluidState(drop.blockPosition()).isEmpty()) return false;
 		Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
 		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
-		return level.getBlockState(support).getCollisionShape(level, support).isEmpty();
+		if (!level.getFluidState(support).isEmpty()) return false;
+		if (!drop.onGround()) return true;
+		// 剛敲破支撐樹葉的頭幾 tick，client 端 ItemEntity.onGround() 還沒同步成 false；若腳下已無碰撞箱就當作正在下墜
+		return blockAt(level, support).getCollisionShape(level, support).isEmpty();
 	}
 
 	private BlockPos findSupportingLeaf(Minecraft mc, ItemEntity drop) {
 		Coord supCoord = MinePlanner.dropSupportPos(drop.getX(), drop.getY(), drop.getZ());
 		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
-		BlockState st = mc.level.getBlockState(support);
+		BlockState st = blockAt(mc.level, support);
 		if (st.is(BlockTags.LEAVES) && kit.guard.isNatural(st) && kit.guard.canBreak(mc.level, support).allowed()) {
 			return support;
 		}
 		BlockPos inCell = drop.blockPosition();
-		BlockState cellSt = mc.level.getBlockState(inCell);
+		BlockState cellSt = blockAt(mc.level, inCell);
 		if (cellSt.is(BlockTags.LEAVES) && kit.guard.isNatural(cellSt) && kit.guard.canBreak(mc.level, inCell).allowed()) {
 			return inCell;
 		}
@@ -243,9 +280,10 @@ final class MineFinish {
 		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
 			BlockPos below = q.below();
 			// 臨時鷹架稍後會被拆掉，不可當作永久可站撿物點，否則收尾提早拆柱會把掉落物重新困在高處樹葉上
-			if (level.getBlockState(below).is(BlockTags.LEAVES) || owner.scaffolds().contains(below)) continue;
+			if (blockAt(level, below).is(BlockTags.LEAVES) || owner.scaffolds().contains(below)) continue;
 			var cell = new PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (PickupReach.reachesNearMiddle(cell, drop.getX(), drop.getY(), drop.getZ()) && HazardScan.standable(level, q)) {
+			if (PickupReach.reachesNearMiddle(cell, drop.getX(), drop.getY(), drop.getZ())
+				&& (HazardScan.standable(level, q) || HazardScan.waterSurface(level, q))) {
 				return true;
 			}
 		}
@@ -258,7 +296,7 @@ final class MineFinish {
 		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
 		for (BlockPos q : BlockPos.betweenClosed(leaf.offset(-r, -5, -r), leaf.offset(r, 1, r))) {
 			if (q.equals(mc.player.blockPosition())) continue;
-			BlockState belowSt = mc.level.getBlockState(q.below());
+			BlockState belowSt = blockAt(mc.level, q.below());
 			if (belowSt.is(BlockTags.LEAVES) || owner.isMineTarget(belowSt)) continue;
 			if (HazardScan.standable(mc.level, q) && BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(),
 				leaf.getX(), leaf.getY(), leaf.getZ(), BlueprintPlanner.EYE_HEIGHT_STANDING, reach)) {
@@ -270,8 +308,13 @@ final class MineFinish {
 	}
 
 	private List<ItemEntity> findMinedDrops(Minecraft mc) {
+		return findMinedDrops(mc, false);
+	}
+
+	private List<ItemEntity> findMinedDrops(Minecraft mc, boolean includeFallen) {
 		Set<BlockPos> minedPositions = owner.minedPositions();
-		if (minedPositions.isEmpty()) return List.of();
+		Set<BlockPos> extraPositions = owner.extraDugPositions();
+		if (minedPositions.isEmpty() && extraPositions.isEmpty()) return List.of();
 		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 		for (BlockPos p : minedPositions) {
@@ -282,8 +325,19 @@ final class MineFinish {
 			if (p.getY() > maxY) maxY = p.getY();
 			if (p.getZ() > maxZ) maxZ = p.getZ();
 		}
+		if (!owner.isTreeTarget()) {
+			for (BlockPos p : extraPositions) {
+				if (p.getX() < minX) minX = p.getX();
+				if (p.getY() < minY) minY = p.getY();
+				if (p.getZ() < minZ) minZ = p.getZ();
+				if (p.getX() > maxX) maxX = p.getX();
+				if (p.getY() > maxY) maxY = p.getY();
+				if (p.getZ() > maxZ) maxZ = p.getZ();
+			}
+		}
 		BlockPos origin = owner.origin();
-		int floorY = origin != null ? Math.min(origin.getY() - 8, minY - 6) : minY - 6;
+		int floorY = includeFallen ? mc.level.getMinY()
+			: (origin != null ? Math.min(origin.getY() - 8, minY - 6) : minY - 6);
 		AABB box = new AABB(minX - 4, floorY, minZ - 4, maxX + 5, maxY + 4, maxZ + 5);
 		return Sense.now(mc).in(ItemEntity.class, box, e -> {
 			if (!e.isAlive() || e.tickCount >= MAX_DROP_AGE_TICKS) return false;
@@ -292,13 +346,18 @@ final class MineFinish {
 				return e.getItem().getItem() instanceof BlockItem bi && owner.isMineTarget(bi.getBlock().defaultBlockState());
 			}
 			for (BlockPos mp : minedPositions) {
-				if (Math.abs(e.getX() - (mp.getX() + 0.5d)) <= 4.0d
-					&& Math.abs(e.getZ() - (mp.getZ() + 0.5d)) <= 4.0d
-					&& e.getY() <= mp.getY() + 1.5d) {
-					return true;
-				}
+				if (nearDrop(e, mp)) return true;
+			}
+			for (BlockPos ep : extraPositions) {
+				if (nearDrop(e, ep)) return true;
 			}
 			return false;
 		});
+	}
+
+	private static boolean nearDrop(ItemEntity e, BlockPos pos) {
+		return Math.abs(e.getX() - (pos.getX() + 0.5d)) <= 4.0d
+			&& Math.abs(e.getZ() - (pos.getZ() + 0.5d)) <= 4.0d
+			&& e.getY() <= pos.getY() + 1.5d;
 	}
 }

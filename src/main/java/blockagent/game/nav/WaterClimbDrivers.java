@@ -90,16 +90,19 @@ final class WaterClimbDrivers {
 			}
 
 			WalkDrivers.steerHorizontal(ctx, tx, tz, false);
-			if (p.isInWater()) {
+			boolean inWater = p.isInWater();
+			boolean inLava = p.isInLava();
+			if (inWater || inLava) {
 				if (dy > 0) {
 					ctx.body().press(Body.Key.JUMP);
-				} else if (dy < 0) {
+				} else if (dy < 0 && inWater) {
 					if (p.getY() > step.toY() + DIVE_ABOVE) ctx.body().press(Body.Key.SNEAK);
 				} else {
-					// 水平游動：深水(未踩地)下沉或眼睛浸水時輕按 JUMP 維持浮力；1 格淺水踩地走時不亂跳
-					if (p.isEyeInFluid(FluidTags.WATER) || (!p.onGround() && p.getY() < step.toY() + FLOAT_BELOW)) {
+					// 水平游動：深水/岩漿(未踩地)下沉或眼睛浸液體時按 JUMP 維持浮力；1 格淺水踩地走時不亂跳
+					boolean eyeInFluid = p.isEyeInFluid(FluidTags.WATER) || p.isEyeInFluid(FluidTags.LAVA);
+					if (eyeInFluid || (!p.onGround() && p.getY() < step.toY() + FLOAT_BELOW)) {
 						ctx.body().press(Body.Key.JUMP);
-					} else if (!p.onGround() && p.getY() > step.toY() + SINK_ABOVE) {
+					} else if (inWater && !p.onGround() && p.getY() > step.toY() + SINK_ABOVE) {
 						ctx.body().press(Body.Key.SNEAK);
 					}
 				}
@@ -130,7 +133,8 @@ final class WaterClimbDrivers {
 			double destY = WalkDrivers.expectedDestY(ctx, step);
 			double hDist = Math.hypot(tx - p.getX(), tz - p.getZ());
 
-			if (hDist <= EXIT_ARRIVAL && p.getY() >= destY - EXIT_Y_SLACK && p.onGround() && !p.isInWater()) {
+			boolean inFluid = p.isInWater() || p.isInLava();
+			if (hDist <= EXIT_ARRIVAL && p.getY() >= destY - EXIT_Y_SLACK && p.onGround() && !inFluid) {
 				return StepOutcome.DONE;
 			}
 
@@ -138,10 +142,10 @@ final class WaterClimbDrivers {
 			boolean climbingBank = step.toY() > step.fromY();
 			if (climbingBank) {
 				// 往高一格岸邊游並持續按 JUMP：撞到岸邊時原版 jumpOutOfFluid 會給予 0.3 上跳速度上岸
-				if (p.isInWater() || p.getY() < destY - EXIT_JUMP_BELOW) {
+				if (inFluid || p.getY() < destY - EXIT_JUMP_BELOW) {
 					ctx.body().press(Body.Key.JUMP);
 				}
-			} else if (p.isInWater() && (p.getY() < destY - EXIT_JUMP_BELOW || p.horizontalCollision)) {
+			} else if (inFluid && (p.getY() < destY - EXIT_JUMP_BELOW || p.horizontalCollision)) {
 				ctx.body().press(Body.Key.JUMP);
 			}
 			return StepOutcome.RUNNING;

@@ -3,6 +3,7 @@ package blockagent.game.world;
 import blockagent.core.items.SmeltBatches;
 import blockagent.core.portal.EyeTrack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Item;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -18,6 +19,8 @@ public final class Carryover {
 	public EyeTrack.Throw lastEyeThrow;
 	/** 任務結束時沒拆完的鷹架，依維度記住，下一個建造任務一併拆除。 */
 	private final Map<String, Set<BlockPos>> scaffolds = new HashMap<>();
+	/** 最近一次採集任務取得的目標物品：緊接著的尋路墊腳預設排除，避免把剛採的成果消耗掉(R168)。 */
+	private Set<Item> recentHarvest = Set.of();
 
 	public void rememberScaffolds(String dim, Collection<BlockPos> cells) {
 		if (dim == null || cells.isEmpty()) return;
@@ -30,9 +33,22 @@ public final class Carryover {
 		return saved == null ? Set.of() : saved;
 	}
 
+	public void rememberHarvest(Collection<Item> items) {
+		this.recentHarvest = items == null || items.isEmpty() ? Set.of() : Set.copyOf(items);
+	}
+
+	public Set<Item> recentHarvest() {
+		return recentHarvest;
+	}
+
+	public void clearHarvest() {
+		this.recentHarvest = Set.of();
+	}
+
 	public void clear() {
 		smelting.clear();
 		lastEyeThrow = null;
 		scaffolds.clear();
+		recentHarvest = Set.of();
 	}
 }

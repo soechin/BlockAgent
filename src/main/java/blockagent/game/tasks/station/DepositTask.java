@@ -332,6 +332,12 @@ public final class DepositTask extends Task {
 			return Outcome.unmet(ErrorCode.NO_STATION, "stored nothing; " + summaryText)
 				.hint("the chests are full or could not be opened: place another chest nearby, or drop junk");
 		}
+		if (!stored.isEmpty()) {
+			var recent = kit.carry.recentHarvest();
+			if (!recent.isEmpty() && recent.stream().anyMatch(i -> stored.containsKey(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).getPath()))) {
+				kit.carry.clearHarvest();
+			}
+		}
 		return Outcome.OK;
 	}
 

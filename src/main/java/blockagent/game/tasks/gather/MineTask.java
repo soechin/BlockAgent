@@ -3,6 +3,7 @@ package blockagent.game.tasks.gather;
 import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
 import blockagent.game.world.WorkSite;
+import blockagent.core.OwnershipLedger;
 import blockagent.core.StuckPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.nav.Goal;
@@ -20,6 +21,7 @@ import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;
+import blockagent.game.nav.NavWindow;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
@@ -30,7 +32,6 @@ import blockagent.game.step.Wait;
 import blockagent.game.step.WalkTo;
 import blockagent.game.tasks.Task;
 import blockagent.game.world.Creative;
-import blockagent.game.world.OwnershipTracker;
 import blockagent.game.world.RuleGuard;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -43,14 +44,16 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -101,6 +104,12 @@ public final class MineTask extends Task {
 	 * 未驗證：沒有量過這個值；放大會在真的困住時多試幾個目標才結束)。
 	 */
 	public static final int STRANDED_TARGETS = 5;
+	/** 腳下支撐檢查的垂直偏移(格；玩家站在方塊頂面時 {@code getY() - 0.05} 落在所踩方塊格內)。 */
+	private static final double SUPPORT_Y_EPS = 0.05;
+	/** 腳下支撐投影水平邊界縮減(格；避免僅擦到相鄰方塊邊線的浮點誤差誤判為正在踩著)。 */
+	private static final double SUPPORT_BOX_EPS = 1e-4;
+	/** 地下採集空間判定：檢查頭頂幾格內是否有實心天花板(設計取捨：區分地下洞穴與露天平台/地表單礦)。 */
+	private static final int CAVITY_CEILING_CHECK = 4;
 	/** 沒有站位可走，也搭不了鷹架上去。 */
 	static final Outcome NO_STAND = Outcome.changed(ErrorCode.PATH_BLOCKED, "no place to stand");
 	/** 導航試過了走不到。 */
@@ -109,6 +118,12 @@ public final class MineTask extends Task {
 	static final Outcome DIG_TOO_SLOW = Outcome.changed(ErrorCode.TIMEOUT, "took too long to break");
 	/** 這一格被規矩擋下。 */
 	static final Outcome DIG_REFUSED = Outcome.changed(ErrorCode.RULE_PROTECTED_BLOCK, "may not break");
+	/** 這一格挖下去不安全(腳下支撐、貼著岩漿或撐著受保護方塊)。 */
+	static final Outcome DIG_UNSAFE = Outcome.changed(ErrorCode.PATH_BLOCKED, "unsafe to break");
+
+	private static BlockState blockAt(Level level, BlockPos pos) {
+		return level.getBlockState(pos);
+	}
 
 	/** 走去搆某一格(目標，或卡住掉落物的樹葉)走到哪了：走了幾段、站位走不到是不是該改搭鷹架。 */
 	static final class Approach {
@@ -123,6 +138,7 @@ public final class MineTask extends Task {
 
 	private final List<Block> blocks;
 	private final Set<Block> blockSet;
+	private final Set<Item> protectedTargetItems;
 	private final String label;
 	private final int count;
 	private final int radius;
@@ -133,23 +149,32 @@ public final class MineTask extends Task {
 	private final MineFinish finish;
 
 	private volatile BlockPos origin;
+	private Map<String, Integer> invBefore = Map.of();
 	private int mined;
+	private String failSummary = "";
 	/**
 	 * 客戶端預測挖掉、伺服器還沒回送的目標。伺服器不接受時會把那一格放回來
-	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handlePlayerAction} 回送那一格)，所以預測的那一刻先算進 {@link #mined}，回送是原來的方塊再退掉。
+	 * (javap 26.3 {@code ServerGamePacketListenerImpl.handlePlayerAction} 回送那一格)，所以預測的那一刻先算進 {@link #mined}，回送是原來的方塊再退掉；
+	 * 期限內沒有收到回送則退掉並記進 {@link #unconfirmed}(R153)。
 	 */
-	private final Map<BlockPos, CompletableFuture<OwnershipTracker.Confirmation>> unsettled = new HashMap<>();
+	private final Map<BlockPos, Long> unsettled = new HashMap<>();
 	/** 被伺服器放回來的目標：這次任務不再挑。 */
 	private final Set<BlockPos> putBack = new HashSet<>();
+	/** 超過確認期限仍沒收到伺服器回送的目標：不照預測計入 {@link #mined}，這次任務不再挑(R153)。 */
+	private final Set<BlockPos> unconfirmed = new LinkedHashSet<>();
 
-	// 局部挖掘與整棵樹砍伐狀態
+	// 局部挖掘、礦脈群集擴孔與整棵樹砍伐狀態
 	private final Set<BlockPos> activeCluster = new LinkedHashSet<>();
-	private final List<BlockPos> unreachableTargets = new ArrayList<>();
+	private final List<BlockPos> noPathTargets = new ArrayList<>();
+	private final List<BlockPos> noStandTargets = new ArrayList<>();
 	private final Set<BlockPos> unreachableSet = new HashSet<>();
+	private final Map<BlockPos, String> unsafeTargets = new LinkedHashMap<>();
 	/** 挖不掉的格子(目標或擋在前面的)與原因({@link #DIG_TOO_SLOW}、{@link #DIG_REFUSED})：結案時照原因回報，不說成走不到。 */
 	private final Map<BlockPos, Outcome> digFailures = new LinkedHashMap<>();
 	private final Set<BlockPos> minedPositions = new LinkedHashSet<>();
+	private final Set<BlockPos> extraDugPositions = new LinkedHashSet<>();
 	private final Set<BlockPos> scaffold = new LinkedHashSet<>();
+	private int widenedCount;
 
 	/** 現在要挖的目標；挖掉、失效或被反射接手後清掉，下一輪重新挑。 */
 	private BlockPos target;
@@ -187,8 +212,10 @@ public final class MineTask extends Task {
 		super(kit, "mine");
 		events.whenSelfBroke(this::onSelfBroke);
 		events.whenSelfPlaced(this::onSelfPlaced);
+		events.whenServerBlock((_, pos, state) -> onServerBlock(pos, state));
 		this.blocks = blocks;
 		this.blockSet = Set.copyOf(blocks);
+		this.protectedTargetItems = collectProtectedItems(blocks);
 		this.label = label;
 		this.count = count;
 		this.radius = radius;
@@ -209,10 +236,31 @@ public final class MineTask extends Task {
 		return blockSet.contains(state.getBlock());
 	}
 
-	/** 這次要挖的方塊尋路可以順手開採；指定的工具留在快捷列。 */
+	/** 收集本次採集應保護、不可當作尋路墊腳消耗的物品集合(目標方塊本身，以及石頭/深板岩對應的圓石類掉落)。 */
+	private static Set<Item> collectProtectedItems(List<Block> targets) {
+		Set<Item> out = new LinkedHashSet<>();
+		for (Block b : targets) {
+			Item item = b.asItem();
+			if (!new ItemStack(item).isEmpty()) out.add(item);
+			String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
+			String dropPath = switch (path) {
+				case "stone" -> "cobblestone";
+				case "deepslate" -> "cobbled_deepslate";
+				default -> null;
+			};
+			if (dropPath != null) {
+				BuiltInRegistries.ITEM.getOptional(Identifier.withDefaultNamespace(dropPath)).ifPresent(out::add);
+			}
+		}
+		return Set.copyOf(out);
+	}
+
+	/** 這次要挖的方塊尋路可以順手開採；目標物排除在尋路墊腳外；指定的工具留在快捷列。 */
 	@Override
 	protected TaskPolicy.Builder declare() {
-		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules).site(WorkSite.breakingOnPath(blockSet)).breaks(this::isMineTarget).hotbarKeep(this::hotbarKeep);
+		return super.declare().stuck(StuckPolicy.Category.WORK).onFoot().path(this::pathRules)
+			.site(WorkSite.breakingOnPath(blockSet, protectedTargetItems))
+			.breaks(this::isMineTarget).hotbarKeep(this::hotbarKeep);
 	}
 
 	@Override
@@ -232,7 +280,8 @@ public final class MineTask extends Task {
 
 	@Override
 	public String progress() {
-		return "block=" + label + " mined=" + mined + "/" + count;
+		String base = "block=" + label + " mined=" + mined + "/" + count;
+		return status == Status.FAILED && !failSummary.isEmpty() ? base + " " + failSummary : base;
 	}
 
 	private PathRules pathRules() {
@@ -244,11 +293,15 @@ public final class MineTask extends Task {
 	@Override
 	protected void start(Minecraft mc) {
 		origin = mc.player.blockPosition().immutable();
+		invBefore = Inv.summary(mc.player);
 	}
 
 	private void onSelfBroke(BlockPos pos, BlockState before) {
-		if (!blockSet.contains(before.getBlock())) return;
 		BlockPos imm = pos.immutable();
+		if (!blockSet.contains(before.getBlock())) {
+			extraDugPositions.add(imm);
+			return;
+		}
 		if (unsettled.remove(imm) != null) {
 			// 上一次挖它還沒結算又挖到同一格：上一次是被伺服器放回來的，退掉，這一次也不算
 			mined--;
@@ -256,15 +309,15 @@ public final class MineTask extends Task {
 			giveUpOn(imm);
 			return;
 		}
-		if (putBack.contains(imm)) return;
+		if (putBack.contains(imm) || unconfirmed.contains(imm)) return;
 		mined++;
 		minedPositions.add(imm);
-		Minecraft mc = Minecraft.getInstance();
-		if (mc.level != null) unsettled.put(imm, kit.tracker.confirmBlockUpdate(mc.level, imm));
+		unsettled.put(imm, kit.tick());
 		activeCluster.remove(imm);
-		// 每挖掉一格目標可能打開新視線或站上新高度，清空先前暫時走不到的高處清單以重新評估
+		// 每挖掉一格目標可能打開新視線或站上新高度，清空先前暫時走不到的清單以重新評估
 		unreachableSet.clear();
-		unreachableTargets.clear();
+		noPathTargets.clear();
+		noStandTargets.clear();
 		toTarget.reset();
 		if (imm.equals(target)) target = null;
 		markProgress();
@@ -278,25 +331,50 @@ public final class MineTask extends Task {
 
 	@Override
 	protected Step flow(Minecraft mc) {
+		Outcome[] workOutcome = {Outcome.OK};
 		// 被反射接手時人可能被帶到別處：放掉手上的目標，回來重新挑最近的
 		Step work = Steps.onRelease(Steps.loop(this::nextRound), _ -> {
 			target = null;
 			stranded = 0;
 		});
-		return Steps.seq(work, Steps.defer(finish::steps));
+		// 無論挖滿或因資源不足/走不到/缺工具提早結束，只要挖過方塊或搭過鷹架都先完成收尾(拆鷹架與撿掉落物)再回報原結果
+		Step recorded = Steps.mapFailure(work, o -> {
+			workOutcome[0] = o;
+			return Outcome.OK;
+		});
+		Step cleanup = Steps.defer(() -> (!minedPositions.isEmpty() || !scaffold.isEmpty() || !extraDugPositions.isEmpty())
+			? finish.steps() : null);
+		Step tail = Steps.defer(() -> workOutcome[0].failed() ? Steps.result(workOutcome[0]) : null);
+		return Steps.seq(recorded, cleanup, tail);
 	}
 
 	@Override
 	protected String result(Minecraft mc) {
-		return Kv.of().raw(finish.scaffoldNote()).raw(Creative.noDropsNote(mc)).toString();
+		String change = Inv.diff(invBefore, Inv.summary(mc.player));
+		int dropsLeft = finish.dropsLeftCount(mc);
+		return Kv.of()
+			.putIf(!change.isEmpty(), "inv_change", change)
+			.putIf(dropsLeft > 0, "drops_left", dropsLeft)
+			.putIf(!unconfirmed.isEmpty(), "unconfirmed", unconfirmed.size())
+			.raw(finish.scaffoldNote())
+			.raw(Creative.noDropsNote(mc))
+			.toString();
 	}
 
-	/** 任務結束時還沒拆完的鷹架記給下一個建造任務一併拆掉；只是被反射暫停時不記，回來自己接著拆。 */
+	/** 任務結束時還沒拆完的鷹架記給下一個建造任務一併拆掉，並記下最近採集目標物供後續離開尋路避開消耗(R168)；只是被反射暫停時不記。 */
 	@Override
 	protected void tidy(Minecraft mc) {
 		super.tidy(mc);
-		if (!running() && !scaffold.isEmpty() && mc.level != null) {
-			kit.carry.rememberScaffolds(mc.level.dimension().identifier().toString(), scaffold);
+		if (!running()) {
+			if (status == Status.FAILED && mc != null && mc.player != null) {
+				failSummary = result(mc);
+			}
+			if (!minedPositions.isEmpty() && !protectedTargetItems.isEmpty()) {
+				kit.carry.rememberHarvest(protectedTargetItems);
+			}
+			if (!scaffold.isEmpty() && mc.level != null) {
+				kit.carry.rememberScaffolds(mc.level.dimension().identifier().toString(), scaffold);
+			}
 		}
 	}
 
@@ -312,7 +390,7 @@ public final class MineTask extends Task {
 		exploring = false;
 		Outcome tool = ensureTool(mc);
 		if (tool.failed()) return Steps.result(tool);
-		if (target != null && !isStillValidTarget(mc, target)) {
+		if (target != null && (!isStillValidTarget(mc, target) || !isLavaSafeToBreak(mc.level, target))) {
 			activeCluster.remove(target);
 			target = null;
 		}
@@ -328,20 +406,35 @@ public final class MineTask extends Task {
 			return end.ok() ? null : Steps.result(end);
 		}
 		BlockPos t = target;
+		// 地下多礦群腔體中，若前沿有夾牆或 1 格寬通道側壁且未超過擴孔配額，先安全清開再繼續採掘
+		if (!treeTarget) {
+			BlockPos widen = pickWidenBlock(mc, t);
+			if (widen != null) {
+				return Steps.mapFailure(dig(widen, false), o -> {
+					if (o.equals(DIG_UNSAFE) || o.equals(DIG_TOO_SLOW) || o.equals(DIG_REFUSED)) return Outcome.OK;
+					return o;
+				});
+			}
+		}
 		BlockPos now = diggable(mc, t);
 		Step act = now != null ? dig(now, now.equals(t)) : approach(mc, t, toTarget, () -> standGoal(mc, t), m -> diggable(m, t) != null);
 		Step handled = Steps.mapFailure(act, o -> {
 			if (o.equals(DIG_TOO_SLOW) || o.equals(DIG_REFUSED)) {
 				digFailures.put(now.immutable(), o);
-				markUnreachable(t);
+				markUnreachable(t, false);
+				return Outcome.OK;
+			}
+			if (o.equals(DIG_UNSAFE)) {
+				unsafeTargets.put(t.immutable(), unsafeReason(mc, now));
+				markUnreachable(t, false);
 				return Outcome.OK;
 			}
 			if (o.equals(NO_STAND)) {
-				markUnreachable(t);
+				markNoStand(t);
 				return Outcome.OK;
 			}
 			if (o.equals(NO_PATH)) {
-				markUnreachable(t);
+				markUnreachable(t, true);
 				return noPath(Minecraft.getInstance());
 			}
 			return o;
@@ -353,22 +446,40 @@ public final class MineTask extends Task {
 		}, handled);
 	}
 
+	private void onServerBlock(BlockPos pos, BlockState state) {
+		BlockPos imm = pos.immutable();
+		if (unsettled.remove(imm) == null) return;
+		if (isMineTarget(state)) {
+			mined--;
+			minedPositions.remove(imm);
+			giveUpOn(imm);
+		}
+	}
+
 	/**
-	 * 還沒結算的那幾格：那一格又是目標方塊就是被伺服器放回來了，退掉並且不再挑它；收到別的回送或等不到回送就照預測算。
-	 * 看那一格現在的樣子而不只看回送的內容：伺服器回得快時，回送可能比登記等待還早到。
+	 * 還沒結算的那幾格：那一格又是目標方塊就是被伺服器放回來了，退掉並且不再挑它；
+	 * 超過期限沒有伺服器回送的退掉並記進 {@link #unconfirmed}，絕不照預測算成功(R153)。
 	 */
 	private void settleBreaks(Minecraft mc) {
 		var it = unsettled.entrySet().iterator();
 		while (it.hasNext()) {
 			var entry = it.next();
 			BlockPos pos = entry.getKey();
-			boolean back = targetAt(mc, pos);
-			if (!back && !entry.getValue().isDone()) continue;
-			it.remove();
-			if (!back) continue;
-			mined--;
-			minedPositions.remove(pos);
-			giveUpOn(pos);
+			if (targetAt(mc, pos)) {
+				it.remove();
+				mined--;
+				minedPositions.remove(pos);
+				giveUpOn(pos);
+				continue;
+			}
+			if (!OwnershipLedger.withinConfirmationWindow(entry.getValue(), kit.tick())) {
+				it.remove();
+				mined--;
+				minedPositions.remove(pos);
+				unconfirmed.add(pos);
+				activeCluster.remove(pos);
+				if (pos.equals(target)) target = null;
+			}
 		}
 	}
 
@@ -384,28 +495,82 @@ public final class MineTask extends Task {
 	}
 
 	/**
-	 * 現在動得了手的那一格：看得到 {@code pos} 就是它自己，被可清的天然方塊擋住視線就是擋住的那一格；
-	 * 搆不到或兩者都看不到回 null。
+	 * 這一格是不是玩家碰撞箱此刻正在踩著的腳下支撐格(R166)。
+	 * 供 {@code config/break-checks.json} 直接改壞驗證。
+	 */
+	boolean isUnderfootSupport(Minecraft mc, BlockPos pos) {
+		LocalPlayer p = mc.player;
+		if (pos.equals(p.blockPosition().below())) return true;
+		int supportY = (int) Math.floor(p.getY() - SUPPORT_Y_EPS);
+		if (pos.getY() != supportY) return false;
+		var bb = p.getBoundingBox();
+		int x0 = (int) Math.floor(bb.minX + SUPPORT_BOX_EPS);
+		int x1 = (int) Math.floor(bb.maxX - SUPPORT_BOX_EPS);
+		int z0 = (int) Math.floor(bb.minZ + SUPPORT_BOX_EPS);
+		int z1 = (int) Math.floor(bb.maxZ - SUPPORT_BOX_EPS);
+		return pos.getX() >= x0 && pos.getX() <= x1 && pos.getZ() >= z0 && pos.getZ() <= z1;
+	}
+
+	/**
+	 * 挖掉 {@code pos} 是否安全不碰岩漿：六個共面鄰格(四水平、正上方、正下方)皆不得為岩漿。
+	 * 供 {@code config/break-checks.json} 直接改壞驗證。
+	 */
+	boolean isLavaSafeToBreak(Level level, BlockPos pos) {
+		for (Direction d : Direction.values()) {
+			if (HazardScan.isLava(blockAt(level, pos.relative(d)))) return false;
+		}
+		return true;
+	}
+
+	/** 統一的採礦挖掘安全判斷：不挖腳下支撐格、不挖穿緊貼岩漿的格子、不抽掉受保護方塊的支撐。 */
+	boolean isSafeToDig(Minecraft mc, BlockPos pos) {
+		if (isUnderfootSupport(mc, pos)) return false;
+		if (!isLavaSafeToBreak(mc.level, pos)) return false;
+		return !NavWindow.holdsUpProtected(mc.level, (x, y, z, st) -> kit.guard.canPathBreak(x, y, z, st), pos);
+	}
+
+	private String unsafeReason(Minecraft mc, BlockPos pos) {
+		if (isUnderfootSupport(mc, pos)) return "underfoot";
+		if (!isLavaSafeToBreak(mc.level, pos)) return "lava";
+		return "support";
+	}
+
+	/** 供 {@link MineFinish} 確認高處掉落物下方的天然支撐方塊是否安全可清。 */
+	boolean canClearDropSupport(Minecraft mc, BlockPos pos) {
+		BlockState st = blockAt(mc.level, pos);
+		if (st.isAir() || st.getCollisionShape(mc.level, pos).isEmpty()) return false;
+		if (!kit.guard.isNatural(st) || !kit.guard.canPathBreak(pos.getX(), pos.getY(), pos.getZ(), st)) return false;
+		if (!kit.guard.canBreak(mc.level, pos).allowed()) return false;
+		return isSafeToDig(mc, pos);
+	}
+
+	/**
+	 * 現在動得了手且安全的那一格：看得到 {@code pos} 且安全就是它自己，被可清的安全天然方塊擋住視線就是擋住的那一格；
+	 * 搆不到、不安全或兩者都看不到回 null。
 	 */
 	BlockPos diggable(Minecraft mc, BlockPos pos) {
 		LocalPlayer p = mc.player;
 		if (!Reach.canReach(p, pos)) return null;
-		if (Reach.sightLine(mc.level, p, p.getEyePosition(), pos) != null) return pos;
+		if (Reach.sightLine(mc.level, p, p.getEyePosition(), pos) != null) {
+			return isSafeToDig(mc, pos) ? pos : null;
+		}
 		BlockPos obstructor = findObstructor(mc, pos);
-		return obstructor != null && Reach.sightLine(mc.level, p, p.getEyePosition(), obstructor) != null ? obstructor : null;
+		return obstructor != null && Reach.sightLine(mc.level, p, p.getEyePosition(), obstructor) != null
+			&& isSafeToDig(mc, obstructor) ? obstructor : null;
 	}
 
 	/**
-	 * 挖掉現在看得到的一格。目標用指定的工具，其餘(擋視線的、卡住掉落物的)用最順手的。
-	 * 視線被擋住或被推開搆不到不算失敗，下一輪照當下的狀況重來；會失敗的只有指定的工具沒了、
-	 * 挖到期限還沒掉({@link #DIG_TOO_SLOW})與被規矩擋下({@link #DIG_REFUSED})。
+	 * 挖掉現在看得到且安全的一格。目標用指定的工具，其餘(擋視線的、擴孔的、卡住掉落物的)用最順手的。
+	 * 挖掘途中每個 tick 都重查 {@link #isSafeToDig}，一旦腳下或岩漿風險出現立刻放手。
 	 */
 	Step dig(BlockPos pos, boolean isTarget) {
 		BreakBlock swing = new BreakBlock(kit.hands, pos).inSight();
 		if (isTarget) swing.tool(toolMatcher);
-		Step timed = Steps.within(MAX_DIG_TICKS, BreakBlock::stancePace, Steps.perform(swing), _ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
+		Step guarded = Steps.guard(m -> isSafeToDig(m, pos) ? Outcome.OK : DIG_UNSAFE, Steps.perform(swing));
+		Step timed = Steps.within(MAX_DIG_TICKS, BreakBlock::stancePace, guarded, _ -> Outcome.timeout(ErrorCode.TIMEOUT, "took too long to break"));
 		Step broken = Steps.mapFailure(timed, o -> {
 			if (o.code() == ErrorCode.MISSING_TOOL) return noMatchingTool();
+			if (o.equals(DIG_UNSAFE)) return DIG_UNSAFE;
 			if (o.kind() == Outcome.Kind.TIMEOUT) return DIG_TOO_SLOW;
 			return o.kind() == Outcome.Kind.REFUSED ? DIG_REFUSED : Outcome.OK;
 		});
@@ -524,16 +689,120 @@ public final class MineTask extends Task {
 		if (treeTarget) return pickNextTreeTarget(mc);
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
 		List<BlockPos> candidates = findLocalAllowed(mc, scanR, LOCAL_SCAN_CAP);
-		if (candidates.isEmpty()) return null;
+		// 先篩掉貼著岩漿的目標(記為 unsafeTargets 以便結案如實說明，不再走過去白試)
+		List<BlockPos> safe = new ArrayList<>(candidates.size());
+		for (BlockPos c : candidates) {
+			if (!isLavaSafeToBreak(mc.level, c)) {
+				unsafeTargets.putIfAbsent(c.immutable(), "lava");
+				continue;
+			}
+			safe.add(c);
+		}
+		if (safe.isEmpty()) return null;
+		// 優先從非腳下支撐格裡挑；若僅剩腳下最後一格，記為 underfoot 並略過(不挖掉自己站著的地板)
+		List<BlockPos> nonUnderfoot = new ArrayList<>(safe.size());
+		for (BlockPos c : safe) {
+			if (!isUnderfootSupport(mc, c)) nonUnderfoot.add(c);
+		}
+		if (nonUnderfoot.isEmpty()) {
+			unsafeTargets.putIfAbsent(safe.getFirst().immutable(), "underfoot");
+			return null;
+		}
+		pruneActiveCluster(mc);
+		activeCluster.removeIf(p -> !isLavaSafeToBreak(mc.level, p));
+		if (activeCluster.isEmpty()) {
+			Set<Coord> coords = new LinkedHashSet<>(nonUnderfoot.size());
+			for (BlockPos p : nonUnderfoot) coords.add(coord(p));
+			Coord feet = coord(mc.player.blockPosition());
+			Set<Coord> vein = MinePlanner.selectVeinCluster(coords, feet, c -> isExposedToOpen(mc.level, new BlockPos(c.x(), c.y(), c.z())));
+			for (Coord c : vein) activeCluster.add(new BlockPos(c.x(), c.y(), c.z()));
+		}
+		List<Coord> pool = new ArrayList<>(activeCluster.size());
+		for (BlockPos p : activeCluster) {
+			if (!isUnderfootSupport(mc, p)) pool.add(coord(p));
+		}
+		if (pool.isEmpty()) {
+			for (BlockPos p : nonUnderfoot) pool.add(coord(p));
+		}
 		LocalPlayer p = mc.player;
 		Vec3 eye = p.getEyePosition();
-		// 先挑現在伸手就挖得到(含隔著可清天然掩體)的最近目標
-		for (BlockPos c : candidates) {
-			if (Reach.canReach(p, c) && (Reach.sightLine(mc.level, p, eye, c) != null || findObstructor(mc, c) != null)) {
-				return c;
-			}
+		Coord next = MinePlanner.pickNextVeinTarget(pool, coord(p.blockPosition()),
+			c -> {
+				BlockPos bp = new BlockPos(c.x(), c.y(), c.z());
+				return Reach.canReach(p, bp) && isSafeToDig(mc, bp)
+					&& (Reach.sightLine(mc.level, p, eye, bp) != null || findObstructor(mc, bp) != null);
+			},
+			c -> isExposedToOpen(mc.level, new BlockPos(c.x(), c.y(), c.z())));
+		return next == null ? nonUnderfoot.getFirst() : new BlockPos(next.x(), next.y(), next.z());
+	}
+
+	/** 此方塊六個共面鄰格是否有至少一格為空氣(貼著既有開放空間)。 */
+	private static boolean isExposedToOpen(Level level, BlockPos pos) {
+		for (Direction d : Direction.values()) {
+			if (blockAt(level, pos.relative(d)).isAir()) return true;
 		}
-		return candidates.getFirst();
+		return false;
+	}
+
+	/** 玩家或起點上方 {@link #CAVITY_CEILING_CHECK} 格內是否有實心方塊(判斷是否在地下洞穴而非露天平地/懸空平台)。 */
+	private boolean isUndergroundCavity(Minecraft mc) {
+		BlockPos p = mc.player.blockPosition();
+		for (int dy = 2; dy <= CAVITY_CEILING_CHECK + 1; dy++) {
+			if (!blockAt(mc.level, p.above(dy)).getCollisionShape(mc.level, p.above(dy)).isEmpty()) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * 在地下多礦群腔體中挑選下一格要順手擴孔的普通方塊：
+	 * 限定在起點、已挖格與目前已知目標的水平包圍盒內，且不超過每格目標 {@link MinePlanner#MAX_WIDEN_PER_TARGET} 的擴孔配額。
+	 */
+	private BlockPos pickWidenBlock(Minecraft mc, BlockPos currentTarget) {
+		if (!isUndergroundCavity(mc)) return null;
+		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
+		List<BlockPos> remaining = findLocalAllowed(mc, scanR, LOCAL_SCAN_CAP);
+		int totalTargets = minedPositions.size() + remaining.size();
+		if (totalTargets < 2) return null;
+		int budget = (minedPositions.size() + Math.max(1, remaining.size())) * MinePlanner.MAX_WIDEN_PER_TARGET;
+		if (widenedCount >= budget) return null;
+
+		BlockPos o = origin != null ? origin : mc.player.blockPosition();
+		int minX = o.getX(), maxX = o.getX(), minZ = o.getZ(), maxZ = o.getZ();
+		for (BlockPos p : minedPositions) {
+			minX = Math.min(minX, p.getX());
+			maxX = Math.max(maxX, p.getX());
+			minZ = Math.min(minZ, p.getZ());
+			maxZ = Math.max(maxZ, p.getZ());
+		}
+		for (BlockPos p : remaining) {
+			minX = Math.min(minX, p.getX());
+			maxX = Math.max(maxX, p.getX());
+			minZ = Math.min(minZ, p.getZ());
+			maxZ = Math.max(maxZ, p.getZ());
+		}
+		LocalPlayer player = mc.player;
+		Vec3 eye = player.getEyePosition();
+		int py = player.blockPosition().getY();
+		Coord chosen = MinePlanner.pickCavityWidenCell(
+			coord(player.blockPosition()),
+			coord(currentTarget),
+			coord(o),
+			c -> blockAt(mc.level, new BlockPos(c.x(), c.y(), c.z())).isAir(),
+			c -> {
+				BlockPos bp = new BlockPos(c.x(), c.y(), c.z());
+				BlockPos floorBelow = new BlockPos(c.x(), py - 1, c.z());
+				if (blockAt(mc.level, floorBelow).getCollisionShape(mc.level, floorBelow).isEmpty()) return false;
+				BlockState st = blockAt(mc.level, bp);
+				if (st.isAir() || isMineTarget(st)) return false;
+				if (!kit.guard.isNatural(st) || !kit.guard.canPathBreak(bp.getX(), bp.getY(), bp.getZ(), st)) return false;
+				if (!kit.guard.canBreak(mc.level, bp).allowed()) return false;
+				if (!Reach.canReach(player, bp) || Reach.sightLine(mc.level, player, eye, bp) == null) return false;
+				return isSafeToDig(mc, bp);
+			},
+			minX, maxX, minZ, maxZ);
+		if (chosen == null) return null;
+		widenedCount++;
+		return new BlockPos(chosen.x(), chosen.y(), chosen.z());
 	}
 
 	private BlockPos pickNextTreeTarget(Minecraft mc) {
@@ -601,7 +870,7 @@ public final class MineTask extends Task {
 		int r = BlueprintPlanner.MAX_STAND_SEARCH_RADIUS;
 		List<StandCandidate> spots = new ArrayList<>();
 		for (BlockPos q : BlockPos.betweenClosed(targetPos.offset(-r, -5, -r), targetPos.offset(r, 2, r))) {
-			if (q.equals(p.blockPosition()) || q.equals(targetPos) || q.above().equals(targetPos)) continue;
+			if (q.equals(p.blockPosition()) || q.equals(targetPos) || q.above().equals(targetPos) || q.below().equals(targetPos)) continue;
 			if (activeCluster.contains(q) || activeCluster.contains(q.above())) continue;
 			if (!isApproachStandable(level, q)) continue;
 			if (!BlueprintPlanner.withinReach(q.getX(), q.getY(), q.getZ(),
@@ -610,7 +879,7 @@ public final class MineTask extends Task {
 			}
 			Vec3 eye = Vec3.atBottomCenterOf(q).add(0.0d, p.getEyeHeight(), 0.0d);
 			if (!canReachFromEyeWithOptionalLeaves(mc, eye, targetPos)) continue;
-			boolean softTop = level.getBlockState(q).is(BlockTags.LEAVES) || level.getBlockState(q.above()).is(BlockTags.LEAVES);
+			boolean softTop = blockAt(level, q).is(BlockTags.LEAVES) || blockAt(level, q.above()).is(BlockTags.LEAVES);
 			double score = q.distToCenterSqr(p.position()) + (softTop ? 4.0d : 0.0d)
 				+ Math.abs(q.getY() - origin.getY()) * 0.5d;
 			spots.add(new StandCandidate(q.immutable(), score));
@@ -634,7 +903,7 @@ public final class MineTask extends Task {
 		Vec3 eye = p.getEyePosition();
 		for (int y = baseFootY; y <= stepTopY + 1; y++) {
 			BlockPos leafPos = new BlockPos(sx, y, sz);
-			BlockState st = mc.level.getBlockState(leafPos);
+			BlockState st = blockAt(mc.level, leafPos);
 			if (!st.is(BlockTags.LEAVES) || !canBreakObstructor(mc, leafPos, st) || !Reach.canReach(p, leafPos)) continue;
 			if (Reach.sightLine(mc.level, p, eye, leafPos) != null) return leafPos;
 		}
@@ -664,14 +933,14 @@ public final class MineTask extends Task {
 			@Override
 			public boolean isForbiddenOrTarget(int x, int y, int z) {
 				BlockPos bp = new BlockPos(x, y, z);
-				return activeCluster.contains(bp) || isMineTarget(level.getBlockState(bp));
+				return activeCluster.contains(bp) || isMineTarget(blockAt(level, bp));
 			}
 
 			@Override
 			public boolean canPlaceScaffoldInto(int x, int y, int z) {
 				BlockPos bp = new BlockPos(x, y, z);
 				if (!level.isInWorldBounds(bp)) return false;
-				BlockState st = level.getBlockState(bp);
+				BlockState st = blockAt(level, bp);
 				return st.isAir() || st.canBeReplaced()
 					|| (st.is(BlockTags.LEAVES) && canBreakObstructor(mc, bp, st));
 			}
@@ -680,7 +949,7 @@ public final class MineTask extends Task {
 			public boolean isHeadroomClear(int x, int y, int z) {
 				BlockPos bp = new BlockPos(x, y, z);
 				if (!level.isInWorldBounds(bp)) return false;
-				BlockState st = level.getBlockState(bp);
+				BlockState st = blockAt(level, bp);
 				if (st.getCollisionShape(level, bp).isEmpty() && st.getFluidState().isEmpty()) return true;
 				return st.is(BlockTags.LEAVES) && canBreakObstructor(mc, bp, st);
 			}
@@ -689,7 +958,7 @@ public final class MineTask extends Task {
 			public boolean isSturdyBase(int x, int y, int z) {
 				BlockPos bp = new BlockPos(x, y, z);
 				if (!level.isInWorldBounds(bp)) return false;
-				BlockState st = level.getBlockState(bp);
+				BlockState st = blockAt(level, bp);
 				return !st.isAir() && !st.canBeReplaced() && st.getFluidState().isEmpty()
 					&& !st.is(BlockTags.LEAVES) && !isMineTarget(st)
 					&& st.isFaceSturdy(level, bp, Direction.UP);
@@ -718,7 +987,12 @@ public final class MineTask extends Task {
 	private boolean ensureScaffoldReady(Minecraft mc) {
 		usingScaffold = true;
 		if (Creative.isCreative(mc)) return Creative.stageScaffold(mc, Nav.SCAFFOLD_ITEMS);
-		if (Inv.hotbarOrOffhand(mc.player, Nav.SCAFFOLD_ITEMS) != null) return true;
+		List<Item> allowed = Nav.SCAFFOLD_ITEMS.stream().filter(i -> !protectedTargetItems.contains(i)).toList();
+		if (allowed.isEmpty()) {
+			usingScaffold = false;
+			return false;
+		}
+		if (Inv.hotbarOrOffhand(mc.player, allowed) != null) return true;
 		boolean staged = kit.hands.stageScaffold(mc, _ -> false);
 		if (!staged) {
 			usingScaffold = false;
@@ -728,7 +1002,7 @@ public final class MineTask extends Task {
 
 	private boolean isApproachStandable(Level level, BlockPos feet) {
 		BlockPos below = feet.below();
-		BlockState belowSt = level.getBlockState(below);
+		BlockState belowSt = blockAt(level, below);
 		if (treeTarget && (belowSt.is(BlockTags.LEAVES) || isMineTarget(belowSt))) return false;
 		if (HazardScan.standable(level, feet)) return true;
 		if (!treeTarget) return false;
@@ -740,7 +1014,7 @@ public final class MineTask extends Task {
 	}
 
 	private boolean isTreePassableCell(Level level, BlockPos pos) {
-		BlockState st = level.getBlockState(pos);
+		BlockState st = blockAt(level, pos);
 		if (st.getCollisionShape(level, pos).isEmpty() && st.getFluidState().isEmpty()) return true;
 		return st.is(BlockTags.LEAVES) && kit.guard.isNatural(st) && kit.guard.canBreak(level, pos).allowed();
 	}
@@ -751,14 +1025,14 @@ public final class MineTask extends Task {
 		// 若視線只是被可破壞的天然樹葉擋住，走到該處後能立刻打破樹葉再砍原木
 		BlockPos obs = clipToPos(mc.level, mc.player, eye, Vec3.atCenterOf(targetPos), targetPos);
 		if (obs == null) return false;
-		BlockState st = mc.level.getBlockState(obs);
+		BlockState st = blockAt(mc.level, obs);
 		return st.is(BlockTags.LEAVES) && canBreakObstructor(mc, obs, st);
 	}
 
 	BlockPos findObstructor(Minecraft mc, BlockPos targetPos) {
 		LocalPlayer p = mc.player;
 		Vec3 eye = p.getEyePosition();
-		BlockState st = mc.level.getBlockState(targetPos);
+		BlockState st = blockAt(mc.level, targetPos);
 		var shape = st.getShape(mc.level, targetPos);
 		double minX = targetPos.getX(), minY = targetPos.getY(), minZ = targetPos.getZ();
 		double maxX = minX + 1.0, maxY = minY + 1.0, maxZ = minZ + 1.0;
@@ -774,8 +1048,8 @@ public final class MineTask extends Task {
 		for (double[] pt : Reach.samplePoints(minX, minY, minZ, maxX, maxY, maxZ)) {
 			BlockPos hitPos = clipToPos(mc.level, p, eye, new Vec3(pt[0], pt[1], pt[2]), targetPos);
 			if (hitPos == null || !Reach.canReach(p, hitPos)) continue;
-			BlockState obsSt = mc.level.getBlockState(hitPos);
-			if (canBreakObstructor(mc, hitPos, obsSt)) return hitPos;
+			BlockState obsSt = blockAt(mc.level, hitPos);
+			if (canBreakObstructor(mc, hitPos, obsSt) && isSafeToDig(mc, hitPos)) return hitPos;
 		}
 		return null;
 	}
@@ -809,6 +1083,10 @@ public final class MineTask extends Task {
 		return minedPositions;
 	}
 
+	Set<BlockPos> extraDugPositions() {
+		return extraDugPositions;
+	}
+
 	BlockPos origin() {
 		return origin;
 	}
@@ -824,43 +1102,67 @@ public final class MineTask extends Task {
 	// ---- 共用輔助 ----
 
 	private List<BlockPos> findLocalAllowed(Minecraft mc, int scanRadius, int cap) {
-		return BlockScan.scan(mc, blocks, scanRadius, cap,
+		BlockPos center = search || origin == null ? mc.player.blockPosition() : origin;
+		return BlockScan.scan(mc, center, blocks, scanRadius, cap,
 			p -> inTargetRange(p) && !unreachableSet.contains(p) && kit.guard.canBreak(mc.level, p).allowed());
 	}
 
 	private boolean inTargetRange(BlockPos p) {
 		BlockPos o = origin;
-		if (putBack.contains(p)) return false;
+		if (putBack.contains(p) || unconfirmed.contains(p)) return false;
 		return search || o == null || withinRadius(o.getX(), o.getY(), o.getZ(), p.getX(), p.getY(), p.getZ(), radius);
 	}
 
 	private boolean isStillValidTarget(Minecraft mc, BlockPos pos) {
-		return targetAt(mc, pos) && !putBack.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
+		return targetAt(mc, pos) && !putBack.contains(pos) && !unconfirmed.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
 	}
 
 	/** 那一格現在是不是要挖的方塊。 */
 	private boolean targetAt(Minecraft mc, BlockPos pos) {
-		return isMineTarget(mc.level.getBlockState(pos));
+		return isMineTarget(blockAt(mc.level, pos));
 	}
 
-	private void markUnreachable(BlockPos pos) {
+	private void markUnreachable(BlockPos pos, boolean trackNoPath) {
 		BlockPos imm = pos.immutable();
-		if (unreachableSet.add(imm)) unreachableTargets.add(imm);
+		if (unreachableSet.add(imm) && trackNoPath) noPathTargets.add(imm);
 		activeCluster.remove(imm);
 		if (imm.equals(target)) target = null;
 	}
 
-	/** 附近再也挑不出目標時的結果：有走不到的回報走不到，一個都沒有回報找不到，被規矩擋下照規矩的原因；都不是就以目前的數量收工。 */
+	private void markNoStand(BlockPos pos) {
+		BlockPos imm = pos.immutable();
+		if (unreachableSet.add(imm)) noStandTargets.add(imm);
+		activeCluster.remove(imm);
+		if (imm.equals(target)) target = null;
+	}
+
+	/**
+	 * 附近再也挑不出目標時的結果：分開回報伺服器退回、未確認(R153)、挖不掉、走不到、無站位、
+	 * 安全風險(岩漿/腳下/支撐)、找不到與規矩擋下(R103)。
+	 */
 	private Outcome exhausted(Minecraft mc) {
 		if (!putBack.isEmpty()) {
 			return Outcome.rejected(ErrorCode.PATH_BLOCKED, "the server put " + putBack.size() + " broken " + label + " back; it does not allow breaking here")
 				.hint("mine somewhere else (this area may be protected)");
 		}
+		if (!unconfirmed.isEmpty()) {
+			return Outcome.timeout(ErrorCode.TIMEOUT, "the server did not confirm " + unconfirmed.size() + " broken " + label + " within "
+				+ blockagent.core.OwnershipLedger.CONFIRM_TICKS / 20 + " s")
+				.hint("check the blocks before retrying");
+		}
 		Outcome digFailed = digFailed(mc);
 		if (digFailed != null) return digFailed;
-		if (!unreachableTargets.isEmpty()) return unreachable(mc, unreachableTargets.getFirst());
+		if (!noPathTargets.isEmpty()) return unreachable(mc, noPathTargets.getFirst(), "unreachable");
+		if (!noStandTargets.isEmpty()) return unreachable(mc, noStandTargets.getFirst(), "no place to stand near");
+		if (!unsafeTargets.isEmpty()) {
+			var first = unsafeTargets.entrySet().iterator().next();
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, "remaining " + label + " (" + unsafeTargets.size()
+				+ ") skipped for safety (" + first.getValue() + " near " + Fmt.pos(first.getKey()) + ")")
+				.hint("secure the lava or footing first, or mine elsewhere");
+		}
 		int scanR = search ? SEARCH_SCAN_RADIUS : radius;
-		var nearby = BlockScan.scan(mc, blocks, scanR, 1, this::inTargetRange);
+		BlockPos center = search || origin == null ? mc.player.blockPosition() : origin;
+		var nearby = BlockScan.scan(mc, center, blocks, scanR, 1, this::inTargetRange);
 		if (nearby.isEmpty()) {
 			boolean ore = TaggedBlocks.hasOre(blocks);
 			String reason = ore
@@ -906,7 +1208,7 @@ public final class MineTask extends Task {
 		String slow = null;
 		String refused = null;
 		for (var e : digFailures.entrySet()) {
-			BlockState st = mc.level.getBlockState(e.getKey());
+			BlockState st = blockAt(mc.level, e.getKey());
 			if (st.isAir()) continue;
 			String at = RuleGuard.shortId(st) + " at " + Fmt.pos(e.getKey());
 			if (slow == null && e.getValue().equals(DIG_TOO_SLOW)) slow = at;
@@ -922,12 +1224,12 @@ public final class MineTask extends Task {
 		return null;
 	}
 
-	private Outcome unreachable(Minecraft mc, BlockPos nearest) {
+	private Outcome unreachable(Minecraft mc, BlockPos nearest, String labelReason) {
 		boolean exposed = false;
 		int protectedSides = 0;
 		for (Direction d : Direction.values()) {
 			BlockPos side = nearest.relative(d);
-			BlockState state = mc.level.getBlockState(side);
+			BlockState state = blockAt(mc.level, side);
 			if (state.getCollisionShape(mc.level, side).isEmpty()) exposed = true;
 			else if (!kit.guard.canPathBreak(side.getX(), side.getY(), side.getZ(), state)) protectedSides++;
 		}
@@ -935,7 +1237,7 @@ public final class MineTask extends Task {
 			: protectedSides == 0 ? "use inspect_area and break_block to expose the vein through nearby natural blocks"
 			: protectedSides == Direction.values().length ? "the vein is surrounded by protected blocks; choose another deposit"
 			: "use inspect_area and approach the vein from a side without protected blocks";
-		return Outcome.unmet(ErrorCode.PATH_BLOCKED, label + " is unreachable; nearest=" + Fmt.pos(nearest)
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, label + " is " + labelReason + "; nearest=" + Fmt.pos(nearest)
 			+ " exposed=" + exposed + " protected_sides=" + protectedSides + "; " + miningPosition(mc)).hint(hint);
 	}
 
@@ -948,7 +1250,7 @@ public final class MineTask extends Task {
 	private String blockersAround(Minecraft mc, BlockPos here) {
 		Set<String> out = new LinkedHashSet<>();
 		for (BlockPos p : BlockPos.betweenClosed(here.offset(-1, 0, -1), here.offset(1, 2, 1))) {
-			BlockState st = mc.level.getBlockState(p);
+			BlockState st = blockAt(mc.level, p);
 			if (st.isAir() || kit.guard.canPathBreak(p.getX(), p.getY(), p.getZ(), st)) continue;
 			out.add(RuleGuard.shortId(st) + "(" + kit.observation.ownerLabel(p, st) + ")");
 			if (out.size() >= 4) break;

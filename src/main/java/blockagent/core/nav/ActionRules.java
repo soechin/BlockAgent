@@ -152,6 +152,7 @@ public final class ActionRules {
 			rej.no("not standing on solid ground", x, y - 1, z);
 		}
 		boolean inWater = feet.isWater() || (originallyStanding && head.isKnown() && head.isWater());
+		boolean inLava = feet.isLava();
 
 		// 1. 攀爬(梯子/藤蔓)
 		if (onClimb) {
@@ -170,6 +171,16 @@ public final class ActionRules {
 			}
 			if (drivers.contains(MoveKind.EXIT_WATER)) {
 				tryExitWater(grid, rules, x, y, z, rej, out);
+			}
+		}
+
+		// 2b. 身處岩漿中時的保命逃生：僅當當前節點已在岩漿裡才展開岩漿內游動與上岸(絕不從乾地或水裡踏進岩漿)
+		if (inLava) {
+			if (drivers.contains(MoveKind.SWIM)) {
+				trySwimInLava(grid, rules, x, y, z, rej, out);
+			}
+			if (drivers.contains(MoveKind.EXIT_WATER)) {
+				tryExitLava(grid, rules, x, y, z, rej, out);
 			}
 		}
 
@@ -963,6 +974,62 @@ public final class ActionRules {
 				&& standSurfaceY(grid, nx, y + 1, nz) <= y + 1.0 + 1e-6
 				&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
 				double cost = applyCostModifiers(grid, nx, y + 1, nz, NavCosts.EXIT_WATER_TICKS + NavCosts.EXIT_WATER_JUMP_EXTRA_TICKS);
+				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y + 1, nz, List.of(), 0, cost,
+					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
+			}
+		}
+	}
+
+	/**
+	 * 身處岩漿裡時的逃生游動(四水平方向與上浮一格)。
+	 * 僅在起點節點已在岩漿中時呼叫，確保尋路仍絕不會從乾地或水中主動走進岩漿。
+	 */
+	private static void trySwimInLava(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
+		for (int[] d : CARDINALS) {
+			trySwimLavaTo(grid, rules, x, y, z, x + d[0], y, z + d[1], rej, out);
+		}
+		trySwimLavaTo(grid, rules, x, y, z, x, y + 1, z, rej, out);
+	}
+
+	private static void trySwimLavaTo(NavGrid grid, PathRules rules, int x, int y, int z,
+									  int nx, int ny, int nz, Rejections rej, List<PathStep> out) {
+		Cell nf = grid.cell(nx, ny, nz);
+		Cell nh = grid.cell(nx, ny + 1, nz);
+		if (!nf.isKnown() || !nh.isKnown()) {
+			rej.unloaded++;
+			return;
+		}
+		if (!nf.isLava() || nf.hasCollision() || nh.hasCollision()) return;
+		if (portalBlocked(nf, rules) || portalBlocked(nh, rules)) return;
+		if (!breathClear(grid, x, y, z, nx, ny, nz, rej)) return;
+		double cost = NavCosts.LAVA_SWIM_TICKS + Math.max(0.0, grid.transientPenalty(nx, ny, nz));
+		out.add(new PathStep(MoveKind.SWIM, x, y, z, nx, ny, nz, List.of(), 0, cost,
+			MoveKind.SWIM.defaultTimeoutTicks(), false, true));
+	}
+
+	/**
+	 * 從岩漿裡爬上相鄰同高或高一格的安全乾地岸邊。
+	 * 與 {@link #tryExitWater} 相同，但起點本身在岩漿中且終點必須是安全乾地站位。
+	 */
+	private static void tryExitLava(NavGrid grid, PathRules rules, int x, int y, int z, Rejections rej, List<PathStep> out) {
+		rej.mute();
+		Cell head = grid.cell(x, y + 1, z);
+		if (!head.isKnown() || head.hasCollision()) return;
+		for (int[] d : CARDINALS) {
+			int nx = x + d[0], nz = z + d[1];
+			DoorwayPolicy.Dir moveDir = DoorwayPolicy.Dir.fromStep(d[0], d[1]);
+			if (canEnterNonDoorStep(grid, rules, nx, y, nz, moveDir, rej) && breathClear(grid, x, y, z, nx, y, nz, rej)) {
+				double cost = NavCosts.EXIT_WATER_TICKS + Math.max(0.0, grid.transientPenalty(nx, y, nz));
+				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y, nz, List.of(), 0, cost,
+					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
+			}
+			Cell aboveHead = grid.cell(x, y + 2, z);
+			if (aboveHead.isKnown() && aboveHead.passable() && !aboveHead.isLava()
+				&& canEnterNonDoorStep(grid, rules, nx, y + 1, nz, moveDir, rej)
+				&& standSurfaceY(grid, nx, y + 1, nz) <= y + 1.0 + 1e-6
+				&& breathClear(grid, x, y, z, nx, y + 1, nz, rej)) {
+				double cost = NavCosts.EXIT_WATER_TICKS + NavCosts.EXIT_WATER_JUMP_EXTRA_TICKS + Math.max(0.0, grid.transientPenalty(nx, y + 1, nz));
 				out.add(new PathStep(MoveKind.EXIT_WATER, x, y, z, nx, y + 1, nz, List.of(), 0, cost,
 					MoveKind.EXIT_WATER.defaultTimeoutTicks(), false, false));
 			}

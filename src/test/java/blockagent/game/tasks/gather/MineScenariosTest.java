@@ -37,10 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 採礦基準情境：接上正式導航({@link OwnNav})、守門員({@code RuleGuard})與 {@link FakeClient}，
- * 記錄 8 個代表情境採掘前後的地形切面、實收數量、額外挖掘量、安全事件與採後脫困回程。
- * <p>
- * 階段一僅建立基準觀測，不在這裡鎖死尚未實作的新演算法行為；每個暴露出的現況缺陷皆由
- * 輸出摘要與切面呈現，供檢視並作為後續實作與驗收的對照依據。
+ * 驗證 8 個代表情境採掘前後的地形切面、實收數量、額外挖掘量、安全事件與採後脫困回程。
  */
 class MineScenariosTest {
 	private static final int MINE_TICK_LIMIT = 6000;
@@ -60,6 +57,13 @@ class MineScenariosTest {
 	}
 
 	private record Diff(int targetDug, int extraDug, int placed, int exposedLava) {
+	}
+
+	private record OutcomeStats(Event endEvent, Diff diff, Map<Item, Integer> invGain, int dropsLeftCount,
+								boolean fellBelowFloor, boolean enteredLava, float hpLost, ReturnStats returnStats) {
+	}
+
+	private record ReturnStats(Event endEvent, int dug, int placed, Map<Item, Integer> invDelta) {
 	}
 
 	private static final class Rig {
@@ -121,8 +125,10 @@ class MineScenariosTest {
 					return h.kit.guard.isPathScaffold(x, y, z, state);
 				}
 			};
+			java.util.Set<Item> excluded = new java.util.HashSet<>(site.protectedItems());
+			excluded.addAll(h.kit.carry.recentHarvest());
 			return new PathPolicy(h.runner.runningPolicy().path().get(), site::noScaffoldAt, breaks,
-				List.of(), Map.of(), List.of(), false);
+				List.of(), Map.of(), List.of(), false, excluded);
 		}
 
 		void fill(int x1, int y1, int z1, int x2, int y2, int z2, Block block) {
@@ -141,8 +147,8 @@ class MineScenariosTest {
 			}
 		}
 
-		Event runMine(String name, String label, int count, int radius, List<Item> trackedItems,
-					  int safeFloorY, BlockPos returnTo, int[] hSlices, Integer vSliceZ) {
+		OutcomeStats runMine(String name, String label, int count, int radius, List<Item> trackedItems,
+							 int safeFloorY, BlockPos returnTo, int[] hSlices, Integer vSliceZ) {
 			snapshotBefore();
 			Map<Item, Integer> invBefore = new LinkedHashMap<>();
 			for (Item item : trackedItems) invBefore.put(item, c.count(item));
@@ -183,6 +189,7 @@ class MineScenariosTest {
 			AABB dropBox = new AABB(bounds.x1 - 4, Math.min(bounds.y1 - 4, 30), bounds.z1 - 4,
 				bounds.x2 + 5, bounds.y2 + 5, bounds.z2 + 5);
 			List<ItemEntity> dropsLeft = c.level.getEntitiesOfClass(ItemEntity.class, dropBox);
+			int dropsLeftCount = dropsLeft.stream().mapToInt(e -> e.getItem().getCount()).sum();
 			String dropsSummary = summarizeDrops(dropsLeft);
 
 			System.out.println("=== SCENARIO: " + name + " ===");
@@ -207,16 +214,17 @@ class MineScenariosTest {
 			}
 
 			// 採後脫困回程檢查(未掉出平台邊界且未泡在岩漿裡時才試)
+			ReturnStats ret = null;
 			if (returnTo != null && !fellBelowFloor && !enteredLava) {
-				runReturnCheck(returnTo, trackedItems);
+				ret = runReturnCheck(returnTo, trackedItems);
 			} else if (returnTo != null) {
 				System.out.println("returnCheck=SKIPPED (fellBelowFloor=" + fellBelowFloor + " enteredLava=" + enteredLava + ")");
 			}
 			System.out.println();
-			return endEvent;
+			return new OutcomeStats(endEvent, mineDiff, invGain, dropsLeftCount, fellBelowFloor, enteredLava, hpLost, ret);
 		}
 
-		private void runReturnCheck(BlockPos returnTo, List<Item> trackedItems) {
+		private ReturnStats runReturnCheck(BlockPos returnTo, List<Item> trackedItems) {
 			Map<BlockPos, Block> beforeReturn = new LinkedHashMap<>();
 			for (int y = bounds.y1; y <= bounds.y2; y++) {
 				for (int z = bounds.z1; z <= bounds.z2; z++) {
@@ -261,6 +269,7 @@ class MineScenariosTest {
 				+ " ticks=" + (h.tick - start)
 				+ " dug=" + retDug + " placed=" + retPlaced
 				+ " invDelta=" + formatInv(retInvDelta));
+			return new ReturnStats(end, retDug, retPlaced, retInvDelta);
 		}
 
 		private Diff computeDiff() {
@@ -368,10 +377,14 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("oreSixBlocksDirectlyBelow", "iron_ore", 8, 16,
+		OutcomeStats s = r.runMine("oreSixBlocksDirectlyBelow", "iron_ore", 8, 16,
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 55, r.origin,
 			new int[]{58, 57}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertEquals(8, s.invGain().get(Items.RAW_IRON));
+		assertEquals(0, s.dropsLeftCount());
+		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
 	}
 
 	/** 情境 2：正上方六格有礦(向上採掘與落物安全)。 */
@@ -386,10 +399,13 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("oreSixBlocksDirectlyAbove", "iron_ore", 8, 16,
+		OutcomeStats s = r.runMine("oreSixBlocksDirectlyAbove", "iron_ore", 8, 16,
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 64, r.origin,
 			new int[]{70, 71}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=8/8"), s.endEvent().text());
+		assertEquals(8, s.invGain().get(Items.RAW_IRON));
+		assertEquals(0, s.dropsLeftCount());
 	}
 
 	/** 情境 3：多群相同礦物散布(採集空間的形狀)。 */
@@ -406,10 +422,26 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("multipleScatteredOreClusters", "iron_ore", 12, 16,
+		OutcomeStats s = r.runMine("multipleScatteredOreClusters", "iron_ore", 12, 16,
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=12/12"), s.endEvent().text());
+		assertEquals(12, s.invGain().get(Items.RAW_IRON));
+		assertEquals(0, s.dropsLeftCount());
+		assertEquals("task_done", s.returnStats().endEvent().type(), s.returnStats().endEvent().text());
+		assertEquals(0, s.returnStats().dug(), "回起點應沿開闊腔體走，不需再挖");
+		assertEquals(0, s.returnStats().placed(), "回起點應沿開闊腔體走，不需墊方塊");
+		double extraPerTarget = (double) s.diff().extraDug() / s.diff().targetDug();
+		assertTrue(extraPerTarget <= 4.0, "額外挖掘比例應受控：extraPerTarget=" + extraPerTarget);
+		// 採集空間主區 (x=2..5, z=-1..0, y=64..65) 應形成至少 2 格寬的連通空間，不再是 1 格寬通道
+		int openWidth = 0;
+		for (int x = 2; x <= 5; x++) {
+			if (r.c.serverBlock(new BlockPos(x, 64, -1)).isAir() && r.c.serverBlock(new BlockPos(x, 64, 0)).isAir()) {
+				openWidth++;
+			}
+		}
+		assertTrue(openWidth >= 3, "主採集腔體應打通至少 2 格寬(非 1 格通道)，實際 openWidth=" + openWidth);
 	}
 
 	/** 情境 4：不同礦物混雜(指定資源與順帶採集)。 */
@@ -435,10 +467,13 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("mixedOresInSameArea", "iron_ore", 6, 16,
+		OutcomeStats s = r.runMine("mixedOresInSameArea", "iron_ore", 6, 16,
 			List.of(Items.RAW_IRON, Items.COAL, Items.RAW_COPPER, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals("task_done", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=6/6"), s.endEvent().text());
+		assertEquals(6, s.invGain().get(Items.RAW_IRON));
+		assertTrue(s.endEvent().text().contains("inv_change="), s.endEvent().text());
 	}
 
 	/** 情境 5：礦脈下方是岩漿(採掘安全)。 */
@@ -457,10 +492,14 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("lavaDirectlyBeneathOreVein", "iron_ore", 4, 16,
+		OutcomeStats s = r.runMine("lavaDirectlyBeneathOreVein", "iron_ore", 4, 16,
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 64, r.origin,
 			new int[]{63, 64}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals(0, s.diff().exposedLava(), "不得挖穿緊貼岩漿的格子");
+		assertFalse(s.enteredLava(), "不得進入岩漿");
+		assertEquals(2, s.invGain().get(Items.RAW_IRON), "安全那 2 塊鐵礦仍應採到");
+		assertEquals(0, s.dropsLeftCount());
+		assertTrue(s.endEvent().text().contains("lava"), s.endEvent().text());
 	}
 
 	/** 情境 6：一格厚的懸空平台(R166，不挖掉唯一支撐)。 */
@@ -472,24 +511,42 @@ class MineScenariosTest {
 		r.fill(-4, 63, -4, 4, 63, 4, Blocks.END_STONE);
 		r.c.give(0, Items.STONE_PICKAXE, 1);
 
-		Event end = r.runMine("thinSuspendedEndStonePlatform", "end_stone", 20, 16,
+		OutcomeStats s = r.runMine("thinSuspendedEndStonePlatform", "end_stone", 20, 16,
 			List.of(Items.END_STONE), 64, r.origin,
 			new int[]{63}, 0);
-		assertFalse(end.text().isEmpty());
+		assertFalse(s.fellBelowFloor(), "不得挖掉腳下唯一支撐掉下去");
+		assertEquals(0f, s.hpLost(), "不得受傷");
+		assertTrue(s.endEvent().text().contains("mined=20/20"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("drops_left=20"), "從 1 格厚懸空平台掉落下去的 20 個掉落物應誠實回報：" + s.endEvent().text());
 	}
 
-	/** 情境 7：採集後需要墊高離開(R168，不消耗採集成果；對照有泥土與無泥土)。 */
+	/** 情境 7：採集後需要墊高離開(R168，不消耗採集成果；對照有泥土、只有目標物與基岩封死坑)。 */
 	@Test
 	void pillarOutAfterMiningTargetScaffold() {
-		runPillarOutCase("pillarOutAfterMiningTargetScaffold_withDirt", true);
+		OutcomeStats withDirt = runPillarOutCase("pillarOutAfterMiningTargetScaffold_withDirt", true, false);
+		assertTrue(withDirt.returnStats().invDelta().getOrDefault(Items.DIRT, 0) < 0, "有泥土時應消耗泥土墊高離開");
+		assertEquals(4, withDirt.invGain().get(Items.END_STONE), "不得消耗採集到的 end_stone");
 		FakeClient.release();
-		runPillarOutCase("pillarOutAfterMiningTargetScaffold_targetOnly", false);
+
+		OutcomeStats targetOnly = runPillarOutCase("pillarOutAfterMiningTargetScaffold_targetOnly", false, false);
+		assertEquals(4, targetOnly.invGain().get(Items.END_STONE), "只有目標物時不得消耗 end_stone");
+		assertEquals(0, targetOnly.returnStats().invDelta().getOrDefault(Items.END_STONE, 0));
+		FakeClient.release();
+
+		OutcomeStats bedrockPit = runPillarOutCase("pillarOutAfterMiningTargetScaffold_bedrockPit", false, true);
+		assertEquals(4, bedrockPit.invGain().get(Items.END_STONE), "基岩坑中仍不得消耗 end_stone");
+		assertEquals("task_failed", bedrockPit.returnStats().endEvent().type(), bedrockPit.returnStats().endEvent().text());
+		assertTrue(bedrockPit.returnStats().endEvent().text().contains("PATH_BLOCKED"),
+			"無法挖牆且無可用墊材時應回報 PATH_BLOCKED：" + bedrockPit.returnStats().endEvent().text());
+		assertTrue(bedrockPit.returnStats().endEvent().text().contains("insufficient scaffold materials"),
+			"應說明墊材不足：" + bedrockPit.returnStats().endEvent().text());
+		assertEquals(0, bedrockPit.returnStats().invDelta().getOrDefault(Items.END_STONE, 0));
 	}
 
-	private void runPillarOutCase(String name, boolean giveDirt) {
+	private OutcomeStats runPillarOutCase(String name, boolean giveDirt, boolean bedrockWall) {
 		Box b = new Box(-2, 60, -2, 4, 67, 2);
 		Rig r = new Rig(b, new BlockPos(0, 61, 0), Blocks.END_STONE, Set.of());
-		r.fill(-2, 60, -2, 4, 63, 2, Blocks.STONE);
+		r.fill(-2, 60, -2, 4, 63, 2, bedrockWall ? Blocks.BEDROCK : Blocks.STONE);
 		// 深 3 格的封閉坑(interior y=61..63，出口高台 y=64 在 (3,64,0))
 		r.fill(-1, 61, -1, 1, 63, 1, Blocks.AIR);
 		r.c.block(new BlockPos(-1, 61, 0), Blocks.END_STONE);
@@ -499,10 +556,9 @@ class MineScenariosTest {
 		r.c.give(0, Items.STONE_PICKAXE, 1);
 		if (giveDirt) r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine(name, "end_stone", 4, 16,
+		return r.runMine(name, "end_stone", 4, 16,
 			List.of(Items.END_STONE, Items.COBBLESTONE, Items.DIRT), 61, new BlockPos(3, 64, 0),
 			new int[]{61}, 0);
-		assertFalse(end.text().isEmpty());
 	}
 
 	/** 情境 8：附近資源不足(正確停止並回報實收)。 */
@@ -517,9 +573,14 @@ class MineScenariosTest {
 		r.c.give(0, Items.IRON_PICKAXE, 1);
 		r.c.give(1, Items.DIRT, 16);
 
-		Event end = r.runMine("insufficientResourcesNearby", "iron_ore", 10, 16,
+		OutcomeStats s = r.runMine("insufficientResourcesNearby", "iron_ore", 10, 16,
 			List.of(Items.RAW_IRON, Items.COBBLESTONE, Items.DIRT), 63, r.origin,
 			new int[]{64, 65}, 0);
-		assertFalse(end.text().isEmpty());
+		assertEquals("task_failed", s.endEvent().type(), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("NOT_FOUND"), s.endEvent().text());
+		assertTrue(s.endEvent().text().contains("mined=4/10"), s.endEvent().text());
+		assertEquals(4, s.invGain().get(Items.RAW_IRON));
+		assertEquals(0, s.dropsLeftCount());
+		assertTrue(s.endEvent().text().contains("inv_change="), s.endEvent().text());
 	}
 }

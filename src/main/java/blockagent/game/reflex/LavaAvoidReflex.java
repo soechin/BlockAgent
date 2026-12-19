@@ -78,8 +78,8 @@ final class LavaAvoidReflex implements Reflex {
 	public String act(Minecraft mc, int ticks) {
 		LocalPlayer p = mc.player;
 		boolean inLava = p.isInLava();
-		body.press(Body.Key.JUMP, inLava);
 		boolean busy = walk.active();
+		body.press(Body.Key.JUMP, inLava && !busy);
 		if (busy) {
 			lavaIdleTicks = 0;
 			if (lavaProgressPos == null || p.position().distanceToSqr(lavaProgressPos) > 0.25) {

@@ -262,6 +262,11 @@ public final class HazardScan {
 		return Hazards.standable(terrain(level), feet.getX(), feet.getY(), feet.getZ());
 	}
 
+	/** 腳在 feet 能不能浮在水面({@link Hazards#waterSurface})。 */
+	public static boolean waterSurface(Level level, BlockPos feet) {
+		return Hazards.waterSurface(terrain(level), feet.getX(), feet.getY(), feet.getZ());
+	}
+
 	/** 腳在 feet 會不會被岩漿或火燒到(在裡面或相鄰 1 格，含斜角)。 */
 	public static boolean burnTouches(Level level, BlockPos feet) {
 		return Hazards.burnTouches(burning(level), feet.getX(), feet.getY(), feet.getZ());

@@ -287,16 +287,82 @@ class MineTaskFlowTest {
 		assertTrue(s.c.clientBlock(other).isAir());
 	}
 
+	/** R153：伺服器對挖除一直不回應時，超過確認期限必須退掉預測次數、記進 unconfirmed，不得照預測算成功。 */
 	@Test
-	void whenTheServerNeverAnswersTheBreakCountsAfterTheConfirmationWindow() {
+	void whenTheServerNeverAnswersTheBreakItIsUnconfirmedAfterTheWindow() {
 		Site s = new Site();
 		s.c.ignore(ORE);
 		s.start(1);
 
-		Event done = s.finish(300);
+		Event failed = s.finish(300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=TIMEOUT block=iron_ore mined=0/1 "), failed.text());
+		assertTrue(failed.text().contains("unconfirmed=1"), failed.text());
+		assertTrue(failed.text().contains("the server did not confirm 1 broken iron_ore"), failed.text());
+	}
+
+	/** R103：採集途中被外力帶離超過 radius，回到下一輪時仍以 origin ± radius 掃描並完成剩餘目標。 */
+	@Test
+	void afterBeingTakenAwayBeyondRadiusItStillMinesTheRemainingOreNearOrigin() {
+		Site s = new Site();
+		s.c.floor(-20, -8, 12, 8, 63, Blocks.STONE);
+		BlockPos second = new BlockPos(6, 64, 3);
+		s.c.block(second, Blocks.IRON_ORE);
+		boolean[] moved = {false};
+		s.c.eachTick(() -> {
+			if (!moved[0] && s.c.sent.stream().anyMatch(x -> x.contains("stop_break 6, 64, 0"))) {
+				moved[0] = true;
+				s.c.standAt(-15.5, 64, 0.5);
+			}
+		});
+		s.task = new MineTask(s.h.kit, List.of(Blocks.IRON_ORE), "iron_ore", 2, 12, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(500);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=2/2 "), done.text());
+		assertEquals(2, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.dropsOnGround().isEmpty());
+	}
+
+	/** R103：浮在水面上的掉落物不算「還在半空下墜」，收尾會直接游過去撿起。 */
+	@Test
+	void dropFloatingOnWaterSurfaceIsPickedUp() {
+		Site s = new Site();
+		s.c.block(ORE, Blocks.STONE);
+		// 在 (5..7, 63, -1..1) 挖出 1 格深水池，鐵礦放在 (6, 64, 0) 水面上方一格
+		s.c.floor(5, -1, 7, 1, 62, Blocks.STONE);
+		s.c.floor(5, -1, 7, 1, 63, Blocks.WATER);
+		s.c.block(new BlockPos(6, 64, 0), Blocks.IRON_ORE);
+		s.start(1);
+
+		Event done = s.finish(400);
 
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().startsWith("task=mine block=iron_ore mined=1/1 "), done.text());
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.dropsOnGround().isEmpty(), "水池上的掉落物應被收尾撿乾淨");
+	}
+
+	/** R103：懸空孤立、沒有墊腳方塊可搭上去的目標，回報應明確區分為 no place to stand near 而非 unreachable。 */
+	@Test
+	void exhaustedDistinguishesNoPlaceToStandFromUnreachable() {
+		Site s = new Site();
+		s.c.block(ORE, Blocks.STONE);
+		// 在空中 (6, 74, 0) 放一塊懸空原木，給鐵斧但不給墊腳方塊(砍樹模式找不到站位也不退回 Goals.beside)
+		s.c.block(new BlockPos(6, 74, 0), Blocks.OAK_LOG);
+		s.c.give(0, Items.IRON_AXE, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.OAK_LOG), "oak_log", 1, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event failed = s.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=oak_log mined=0/1 "), failed.text());
+		assertTrue(failed.text().contains("no place to stand near"), failed.text());
+		assertFalse(failed.text().contains("is unreachable"), failed.text());
 	}
 
 	@ParameterizedTest

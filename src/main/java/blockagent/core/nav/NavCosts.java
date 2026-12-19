@@ -52,6 +52,12 @@ public final class NavCosts {
 
 	/** 水中水平移動基礎成本(原版水中涉水/游泳速度約 2.2 格/秒 → 9.1 tick/格，保守估算)。 */
 	public static final double SWIM_ONE_BLOCK_TICKS = 9.1;
+	/**
+	 * 岩漿內逃生移動基礎成本(僅在人已身處岩漿格時展開)。
+	 * 依據：26.3 javap {@code LivingEntity.travelInLava} 推動 0.02、深岩漿阻力 0.5(比水 0.8 強許多)，
+	 * 且每 tick 燒傷扣血；設計取捨：取水中的兩倍以上(20 tick/格)，促使尋路以最短距離離開岩漿上岸。
+	 */
+	public static final double LAVA_SWIM_TICKS = 20.0;
 	/** 從水裡跳上岸邊格的成本(物理推導：{@code jumpOutOfFluid} 垂直速度 0.3 需對準上岸，約 11 tick)。 */
 	public static final double EXIT_WATER_TICKS = 11.0;
 	/** 落進水裡多算的時間(未驗證的估計：入水後減速、浮回水面再開始游)。 */

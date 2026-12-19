@@ -551,7 +551,7 @@ public final class OwnNav implements Nav {
 		NavWindow fresh = createWindow(mc, next);
 		List<PathStep> remaining = route.subList(stepIndex, route.size());
 		int badIdx = PathValidator.firstInvalidStep(fresh, remaining, next.rules(),
-			searchConfig != null ? searchConfig : buildConfig(), availableScaffold(mc));
+			searchConfig != null ? searchConfig : buildConfig(), availableScaffold(mc, next.excludedScaffolds()));
 		if (badIdx >= 0) {
 			requestReplan(mc, "rules_invalidated_at_" + badIdx);
 		}
@@ -588,7 +588,7 @@ public final class OwnNav implements Nav {
 			&& !hasUnconfirmedStepChange()
 			&& !hasStepPlacementLeft(mc)
 			&& !isCenteringFinalGoal(mc)
-			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater())) {
+			&& (!hasRoute() || canReroute() || mc.player.onGround() || mc.player.isInWater() || mc.player.isInLava())) {
 			if (closeDueDoor(mc, true)) return false;
 			recordFinalStep(mc);
 			conclude(mc, NavOutcome.arrived(activeVersion, lastExpandedNodes, lastSearchPhase), false);
@@ -695,7 +695,7 @@ public final class OwnNav implements Nav {
 				f.toShortString(), p.onGround(), startCell.boxes()));
 		}
 		searchRules = pol.rules();
-		searchScaffold = availableScaffold(mc);
+		searchScaffold = availableScaffold(mc, pol.excludedScaffolds());
 		searchConfig = buildConfig();
 		searchWindow = window;
 		searchBeganClock = clock.getAsLong();
@@ -723,7 +723,7 @@ public final class OwnNav implements Nav {
 		if (standsOnFeet(window, f)) return f;
 		boolean inClosedGate = window.cell(f.getX(), f.getY(), f.getZ()).closedGate();
 		LocalPlayer p = mc.player;
-		if (!p.onGround() && !p.isInWater() && !p.onClimbable()) {
+		if (!p.onGround() && !p.isInWater() && !p.isInLava() && !p.onClimbable()) {
 			// 受重力往下落(含創造飛行剛要關閉落地)的人會落地；滑翔、漂浮、騎乘時不會，照現在的位置算
 			boolean willLand = !p.isFallFlying() && !p.isPassenger() && !p.hasEffect(MobEffects.LEVITATION);
 			return willLand ? null : f;
@@ -731,6 +731,7 @@ public final class OwnNav implements Nav {
 		BlockPos best = underBox(p, f, window);
 		if (best != null) return best;
 		if (inClosedGate) return f;
+		if (p.isInLava()) return window.cell(f.getX(), f.getY() - 1, f.getZ()).isLava() ? f.below() : f;
 		if (p.isInWater()) return window.cell(f.getX(), f.getY() - 1, f.getZ()).isWater() ? f.below() : f;
 		if (p.onClimbable()) return f;
 		// 記著站在地上，腳下與碰撞箱底下卻都沒有站得住的格子(堡壘驗收第 2 條走下台階時)：從這格算，起點底下沒有落腳面，
@@ -758,7 +759,7 @@ public final class OwnNav implements Nav {
 		int x = f.getX(), y = f.getY(), z = f.getZ();
 		Cell c = grid.cell(x, y, z);
 		if (c.closedGate()) return false;
-		return c.isWater() || c.isClimbable() || !Double.isNaN(ActionRules.standSurfaceY(grid, x, y, z));
+		return c.isWater() || c.isLava() || c.isClimbable() || !Double.isNaN(ActionRules.standSurfaceY(grid, x, y, z));
 	}
 
 	private SearchConfig buildConfig() {
@@ -779,14 +780,15 @@ public final class OwnNav implements Nav {
 		return new NavWindow(mc.level, pol, tracker, estimator, transientPenalties);
 	}
 
-	private int availableScaffold(Minecraft mc) {
+	private int availableScaffold(Minecraft mc, java.util.Set<net.minecraft.world.item.Item> excluded) {
 		if (mc == null || mc.player == null) return 0;
 		var inv = mc.player.getInventory();
 		int total = 0;
 		int limit = Math.min(Inv.MAIN_SIZE, inv.getContainerSize());
 		for (int i = 0; i < limit; i++) {
 			ItemStack stack = inv.getItem(i);
-			if (!stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem())) {
+			if (!stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem())
+				&& !excluded.contains(stack.getItem())) {
 				total += stack.getCount();
 			}
 		}
@@ -826,7 +828,7 @@ public final class OwnNav implements Nav {
 		boolean partial = res.status() == SearchResult.Status.PARTIAL;
 		if (searchRules.builds()) {
 			// 開路照有料選的路：身上的填料不夠時停在要放方塊的那一串動作之前，回報這一段還缺多少
-			RoadFill fill = RoadFill.check(steps, availableScaffold(mc));
+			RoadFill fill = RoadFill.check(steps, availableScaffold(mc, activePolicy.excludedScaffolds()));
 			if (!fill.enough()) {
 				if (fill.cut() == 0) {
 					PathStep first = steps.get(0);
@@ -845,7 +847,7 @@ public final class OwnNav implements Nav {
 		// 採用前沿選定路徑依序重查每一步的前提、規則與材料(以即時視窗驗證)
 		NavWindow verifyWin = createWindow(mc, activePolicy);
 		int badIdx = PathValidator.firstInvalidStep(verifyWin, steps,
-			activePolicy.rules(), searchConfig, availableScaffold(mc));
+			activePolicy.rules(), searchConfig, availableScaffold(mc, activePolicy.excludedScaffolds()));
 		if (badIdx >= 0) {
 			PathStep bad = steps.get(Math.min(badIdx, steps.size() - 1));
 			// 算路途中世界變了就重搜一次；重搜出來還是卡在同一步，表示不是世界變了，再搜也一樣

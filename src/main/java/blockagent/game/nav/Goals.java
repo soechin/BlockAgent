@@ -88,7 +88,8 @@ public final class Goals {
 		// 水平只有相鄰格撿得到(見 PickupReach)；上下：身高 1.8 加放大 0.5，腳最多比掉落物那格低 2 格、高 1 格
 		for (BlockPos q : BlockPos.betweenClosed(at.offset(-1, -2, -1), at.offset(1, 1, 1))) {
 			var cell = new PickupReach.Cell(q.getX(), q.getY(), q.getZ());
-			if (!allowed.test(q) || !PickupReach.reachesNearMiddle(cell, item.getX(), item.getY(), item.getZ()) || !HazardScan.standable(level, q)) continue;
+			if (!allowed.test(q) || !PickupReach.reachesNearMiddle(cell, item.getX(), item.getY(), item.getZ())
+				|| (!HazardScan.standable(level, q) && !HazardScan.waterSurface(level, q))) continue;
 			loose.add(at(q));
 			if (PickupReach.reaches(cell, item.getX(), item.getY(), item.getZ())) sure.add(at(q));
 		}

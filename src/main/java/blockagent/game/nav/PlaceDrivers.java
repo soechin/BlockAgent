@@ -67,17 +67,19 @@ final class PlaceDrivers {
 		return !stack.isEmpty() && Nav.SCAFFOLD_ITEMS.contains(stack.getItem());
 	}
 
-	/** 這一次要拿哪一種方塊來放：照 {@link Nav#SCAFFOLD_ITEMS} 的先後，主背包裡有的第一種。 */
-	static Predicate<ItemStack> scaffoldToUse(Player player) {
+	/** 這一次要拿哪一種方塊來放：照 {@link Nav#SCAFFOLD_ITEMS} 的先後，跳過 {@code excluded}，取主背包裡有的第一種。 */
+	static Predicate<ItemStack> scaffoldToUse(Player player, Set<Item> excluded) {
 		for (Item item : Nav.SCAFFOLD_ITEMS) {
+			if (excluded.contains(item)) continue;
 			if (Inv.count(player, item) > 0) return s -> s.is(item);
 		}
-		return PlaceDrivers::isScaffold;
+		return s -> isScaffold(s) && !excluded.contains(s.getItem());
 	}
 
 	/** 開路({@code PathRules.builds})放的是路面，記成正式放置；其餘是順手墊腳，之後尋路可以再拆。藍圖預計要蓋的格子一律不記成墊腳。 */
 	static PlaceBlock newScaffoldPlace(StepDriver.Context ctx, BlockPos spot, BlockPos support, Direction face) {
-		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot, scaffoldToUse(ctx.mc().player))
+		PlaceBlock pb = new PlaceBlock(ctx.guard(), ctx.tracker(), ctx.hands(), spot,
+			scaffoldToUse(ctx.mc().player, ctx.policy().excludedScaffolds()))
 			.against(support, face)
 			.unlessAlready(st -> NavWindow.liveCell(ctx.mc().level, spot).solidSupport());
 		return ctx.isPlannedCell(spot) || ctx.policy().rules().builds() ? pb : pb.asPathScaffold();
@@ -240,7 +242,7 @@ final class PlaceDrivers {
 					WalkDrivers.steerHorizontal(ctx, cx, cz, false);
 					return StepOutcome.running("pillar_center");
 				}
-				if (!ctx.hands().hold(mc, scaffoldToUse(p))) {
+				if (!ctx.hands().hold(mc, scaffoldToUse(p, ctx.policy().excludedScaffolds()))) {
 					return StepOutcome.replan("missing_scaffold");
 				}
 				ctx.body().standStill();
@@ -398,7 +400,7 @@ final class PlaceDrivers {
 				return StepOutcome.running("bridge_edge");
 			}
 
-			if (!ctx.hands().hold(mc, scaffoldToUse(p))) {
+			if (!ctx.hands().hold(mc, scaffoldToUse(p, ctx.policy().excludedScaffolds()))) {
 				ctx.body().standStill();
 				return StepOutcome.replan("missing_scaffold");
 			}

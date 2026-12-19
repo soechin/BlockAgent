@@ -371,12 +371,16 @@ final class FakeWalking {
 		if (forward <= 0 || sneaking) player.setSprinting(false);
 		else if (keys.keySprint.isDown() && (use == null || use.canSprint())) player.setSprinting(true);
 		boolean water = touchWater();
+		boolean lava = touchLava();
+		boolean inFluid = water || lava;
 		boolean grounded = player.onGround();
-		if (water && sneaking) player.setDeltaMovement(player.getDeltaMovement().add(0, -WATER_PADDLE, 0));
+		if (inFluid && sneaking) player.setDeltaMovement(player.getDeltaMovement().add(0, -WATER_PADDLE, 0));
 		if (jumpWait > 0) jumpWait--;
 		if (!jumping) {
 			jumpWait = 0;
 		} else if (water && (!grounded || player.getFluidHeight(FluidTags.WATER) > FLUID_JUMP_THRESHOLD)) {
+			player.setDeltaMovement(player.getDeltaMovement().add(0, WATER_PADDLE, 0));
+		} else if (lava && (!grounded || player.getFluidHeight(FluidTags.LAVA) > FLUID_JUMP_THRESHOLD)) {
 			player.setDeltaMovement(player.getDeltaMovement().add(0, WATER_PADDLE, 0));
 		} else if (grounded && jumpWait == 0) {
 			jump();
@@ -393,11 +397,11 @@ final class FakeWalking {
 		if (input.lengthSqr() > 1) input = input.normalize();
 		double speed = player.getAttributeValue(Attributes.MOVEMENT_SPEED);
 		float slip = grounded ? c.blocks.clientBlock(BlockPos.containing(player.getX(), player.getY() - 0.5, player.getZ())).getBlock().getFriction() : 1;
-		double push = water ? WATER_PUSH : grounded ? speed * (0.216 / (slip * slip * slip)) : player.isSprinting() ? 0.026 : 0.02;
+		double push = inFluid ? WATER_PUSH : grounded ? speed * (0.216 / (slip * slip * slip)) : player.isSprinting() ? 0.026 : 0.02;
 		double yaw = Math.toRadians(player.getYRot());
 		input = input.scale(push);
 		Vec3 v = player.getDeltaMovement().add(input.x * Math.cos(yaw) - input.z * Math.sin(yaw), 0, input.z * Math.cos(yaw) + input.x * Math.sin(yaw));
-		boolean climbing = !water && player.onClimbable();
+		boolean climbing = !inFluid && player.onClimbable();
 		if (climbing) {
 			player.fallDistance = 0;
 			double down = Math.max(v.y, -CLIMB_SPEED);
@@ -435,6 +439,17 @@ final class FakeWalking {
 			}
 			return;
 		}
+		if (lava) {
+			// 26.3 javap LivingEntity.travelInLava：淺岩漿阻力 (0.5, 0.8, 0.5)，深岩漿全軸 0.5，重力減 0.08/4 = 0.02，撞牆跳出 0.3
+			boolean shallow = player.getFluidHeight(FluidTags.LAVA) <= FLUID_JUMP_THRESHOLD;
+			after = shallow ? after.multiply(0.5, 0.8, 0.5) : after.scale(0.5);
+			after = after.add(0, -GRAVITY / 4.0, 0);
+			player.setDeltaMovement(after);
+			if (player.horizontalCollision && player.isFree(after.x, after.y + 0.6 - player.getY() + fromY, after.z)) {
+				player.setDeltaMovement(after.x, WATER_HOP, after.z);
+			}
+			return;
+		}
 		if ((player.horizontalCollision || jumping) && player.onClimbable()) after = new Vec3(after.x, CLIMB_UP, after.z);
 		double drag = grounded ? slip * 0.91 : 0.91;
 		player.setDeltaMovement(after.x * drag, (after.y - GRAVITY) * 0.98, after.z * drag);
@@ -449,5 +464,11 @@ final class FakeWalking {
 		boolean water = fluids.isInFluid(FluidTags.WATER);
 		set(Entity.class, player, "wasTouchingWater", water);
 		return water;
+	}
+
+	/** 讀取剛更新過的 {@code EntityFluidInteraction}，回傳玩家是否在岩漿裡。 */
+	private boolean touchLava() {
+		var fluids = (net.minecraft.world.entity.EntityFluidInteraction) Blank.get(Entity.class, c.player, "fluidInteraction");
+		return fluids.isInFluid(FluidTags.LAVA);
 	}
 }

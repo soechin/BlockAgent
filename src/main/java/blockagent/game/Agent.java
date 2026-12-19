@@ -588,8 +588,10 @@ public final class Agent {
 				return guard.isPathScaffold(x, y, z, state);
 			}
 		};
+		java.util.Set<net.minecraft.world.item.Item> excluded = new java.util.HashSet<>(site.protectedItems());
+		excluded.addAll(carry.recentHarvest());
 		return new PathPolicy(pathRules(), site::noScaffoldAt, breaks, threats,
-			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID);
+			burnEdges.costs(), burnEdges.clouds(), reflex == Reflexes.Kind.BREATH_AVOID, excluded);
 	}
 
 	/** 現在走路的一方對導航的要求：執行中的任務宣告的，加上自衛、撤退期間只用走的(docs/ARCHITECTURE.md §4.7)。 */

@@ -73,5 +73,25 @@
 			"RoadSearchTest",
 			"NetherRoadReplayTest"
 		]
+	},
+	{
+		"name": "mine_underfoot_support",
+		"guarantee": "採礦不挖掉腳下支撐格(R166)",
+		"file": "src/main/java/blockagent/game/tasks/gather/MineTask.java",
+		"find": "\tboolean isUnderfootSupport(Minecraft mc, BlockPos pos) {",
+		"replace": "\tboolean isUnderfootSupport(Minecraft mc, BlockPos pos) {\n\t\tif (true) return false;",
+		"expect": [
+			"MineScenariosTest"
+		]
+	},
+	{
+		"name": "mine_lava_adjacent",
+		"guarantee": "採礦不挖穿緊貼岩漿的方塊",
+		"file": "src/main/java/blockagent/game/tasks/gather/MineTask.java",
+		"find": "\tboolean isLavaSafeToBreak(Level level, BlockPos pos) {",
+		"replace": "\tboolean isLavaSafeToBreak(Level level, BlockPos pos) {\n\t\tif (true) return true;",
+		"expect": [
+			"MineScenariosTest"
+		]
 	}
 ]

@@ -162,7 +162,7 @@ final class RoadDriver implements StepDriver {
 	private StepOutcome startPlace(Context ctx, PathStep.BlockChange ch) {
 		Minecraft mc = ctx.mc();
 		ctx.body().standStill();
-		if (!ctx.hands().hold(mc, PlaceDrivers.scaffoldToUse(mc.player))) return StepOutcome.replan("missing_scaffold");
+		if (!ctx.hands().hold(mc, PlaceDrivers.scaffoldToUse(mc.player, ctx.policy().excludedScaffolds()))) return StepOutcome.replan("missing_scaffold");
 		BlockPos spot = new BlockPos(ch.x(), ch.y(), ch.z());
 		BlockPos support = new BlockPos(ch.supportX(), ch.supportY(), ch.supportZ());
 		placing = PlaceDrivers.newScaffoldPlace(ctx, spot, support, PlaceDrivers.placementFace(ch));

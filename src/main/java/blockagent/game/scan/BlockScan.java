@@ -41,11 +41,23 @@ public final class BlockScan {
 		return scan(mc, blocks, radius, max, Integer.MIN_VALUE, Integer.MAX_VALUE, filter);
 	}
 
+	/** 以指定球心 {@code center} 掃描半徑 {@code radius} 內最多 {@code max} 格目標(結果依離玩家當下位置由近到遠排序)。 */
+	public static List<BlockPos> scan(Minecraft mc, BlockPos center, List<Block> blocks, int radius, int max, Predicate<BlockPos> filter) {
+		if (center == null || mc.player == null) return scan(mc, blocks, radius, max, filter);
+		return scan(mc, center, blocks, radius, max, Integer.MIN_VALUE, Integer.MAX_VALUE, filter);
+	}
+
 	public static List<BlockPos> scan(Minecraft mc, List<Block> blocks, int radius, int max, int lowY, int highY, Predicate<BlockPos> filter) {
-		if (blocks.isEmpty() || max <= 0 || mc.level == null || mc.player == null) return List.of();
+		if (mc.player == null) return List.of();
+		return scan(mc, mc.player.blockPosition(), blocks, radius, max, lowY, highY, filter);
+	}
+
+	private static List<BlockPos> scan(Minecraft mc, BlockPos center, List<Block> blocks, int radius, int max, int lowY, int highY, Predicate<BlockPos> filter) {
+		if (blocks.isEmpty() || max <= 0 || mc.level == null || mc.player == null || center == null) return List.of();
 		int cap = clampScanQuota(max, MAX_SCAN);
 		BlockPos me = mc.player.blockPosition();
-		int mx = me.getX(), my = me.getY(), mz = me.getZ();
+		int mx = center.getX(), my = center.getY(), mz = center.getZ();
+		int px = me.getX(), py = me.getY(), pz = me.getZ();
 		int minX = mx - radius, maxX = mx + radius;
 		int minY = Math.max(lowY, Math.max(mc.level.getMinY(), my - radius));
 		int maxY = Math.min(highY, Math.min(mc.level.getMaxY() - 1, my + radius));
@@ -68,13 +80,13 @@ public final class BlockScan {
 		}
 		chunks.sort(Comparator.comparingInt(c -> c[2]));
 
-		PriorityQueue<BlockPos> best = new PriorityQueue<>(Comparator.<BlockPos>comparingLong(b -> distSq(b, mx, my, mz)).reversed());
-		long worstDistSq = rSq;
+		PriorityQueue<BlockPos> best = new PriorityQueue<>(Comparator.<BlockPos>comparingLong(b -> distSq(b, px, py, pz)).reversed());
+		long worstDistSq = Long.MAX_VALUE;
 		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 		var chunkSource = mc.level.getChunkSource();
 
 		for (int[] c : chunks) {
-			if (best.size() >= cap && c[2] > worstDistSq) break;
+			if (best.size() >= cap && c[2] > worstDistSq && mx == px && mz == pz) break;
 			int cx = c[0], cz = c[1];
 			LevelChunk chunk = chunkSource.getChunkNow(cx, cz);
 			if (chunk == null) continue;
@@ -93,24 +105,25 @@ public final class BlockScan {
 				for (int ly = ly0; ly <= ly1; ly++) {
 					int wy = baseY + ly;
 					long dySq = (long) (wy - my) * (wy - my);
-					if (dySq > worstDistSq) continue;
+					if (dySq > rSq) continue;
 					for (int lz = lz0; lz <= lz1; lz++) {
 						int wz = baseZ + lz;
 						long dyzSq = dySq + (long) (wz - mz) * (wz - mz);
-						if (dyzSq > worstDistSq) continue;
+						if (dyzSq > rSq) continue;
 						for (int lx = lx0; lx <= lx1; lx++) {
 							int wx = baseX + lx;
-							long dSq = dyzSq + (long) (wx - mx) * (wx - mx);
-							if (dSq > worstDistSq) continue;
+							if (dyzSq + (long) (wx - mx) * (wx - mx) > rSq) continue;
+							long pDistSq = (long) (wx - px) * (wx - px) + (long) (wy - py) * (wy - py) + (long) (wz - pz) * (wz - pz);
+							if (best.size() >= cap && pDistSq >= worstDistSq) continue;
 							if (!wanted.contains(sec.getBlockState(lx, ly, lz).getBlock())) continue;
 							cursor.set(wx, wy, wz);
 							if (filter != null && !filter.test(cursor)) continue;
 							best.add(cursor.immutable());
 							if (best.size() > cap) {
 								best.poll();
-								worstDistSq = distSq(best.peek(), mx, my, mz);
+								worstDistSq = distSq(best.peek(), px, py, pz);
 							} else if (best.size() == cap) {
-								worstDistSq = distSq(best.peek(), mx, my, mz);
+								worstDistSq = distSq(best.peek(), px, py, pz);
 							}
 						}
 					}
@@ -119,7 +132,7 @@ public final class BlockScan {
 		}
 
 		List<BlockPos> out = new ArrayList<>(best);
-		out.sort(Comparator.comparingLong(b -> distSq(b, mx, my, mz)));
+		out.sort(Comparator.comparingLong(b -> distSq(b, px, py, pz)));
 		return out;
 	}
 
