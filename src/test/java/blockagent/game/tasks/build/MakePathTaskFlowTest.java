@@ -954,6 +954,117 @@ class MakePathTaskFlowTest {
 		assertNotEquals(built, world(s), "R184 修好了：改成斷言開出來的路相同");
 	}
 
+	/** 替身沒有方塊落下：每個 tick 讓 {@code x} 那一欄伺服器世界裡懸空的礫石往下掉一格(原版落下的方塊落地後放回同一種方塊)。 */
+	private static void gravelFalls(Site s, int x, int z) {
+		s.c.eachTick(() -> {
+			for (int y = 58; y < 80; y++) {
+				BlockPos at = new BlockPos(x, y, z);
+				if (s.c.serverBlock(at).isAir() && s.c.serverBlock(at.above()).is(Blocks.GRAVEL)) {
+					s.c.serverSets(at, Blocks.GRAVEL.defaultBlockState());
+					s.c.serverSets(at.above(), Blocks.AIR.defaultBlockState());
+				}
+			}
+		});
+	}
+
+	/**
+	 * 一道 13 格高的石牆(x=5–9，翻過去離斜線太遠，只能挖穿)，x=7 那一欄頭頂上方 3 格是礫石(y=66–68)：挖開那一欄後礫石一格一格落下回填，
+	 * 要再挖開才往前；開到終點，那一欄從路面到原本的礫石都是空的，走過的每一格都走得回去。
+	 */
+	@Test
+	void gravelAboveATunnelThatFallsInIsDugAgainUntilTheWayIsClear() {
+		Site s = new Site(20);
+		s.box(5, 64, -14, 9, 76, 14, Blocks.STONE);
+		s.box(7, 66, 0, 7, 68, 0, Blocks.GRAVEL);
+		gravelFalls(s, 7, 0);
+
+		Event done = s.run(14, 64, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (int y = 64; y <= 68; y++) assertTrue(s.at(new BlockPos(7, y, 0)).isAir(), "x=7 y=" + y + "：" + s.at(new BlockPos(7, y, 0)));
+		long digs = s.c.sent.stream().filter(op -> op.contains("start_break 7, 6")).count();
+		assertTrue(digs >= 4, "回填的礫石又挖了(兩格石頭之外)：" + s.c.sent);
+		s.assertWalkable();
+	}
+
+	/**
+	 * 排好路之後(人走到第 3 欄時)，第 8 欄的路上落下兩格礫石(腳那格與頭那格)：照樣開到終點、每一格走得回去。
+	 * 應該把兩格都挖開、路面照原本的高度(y=64)走過去；現在只挖頭那一格、踩上腳那格的礫石走過去(第 8 欄 y=65)，礫石留在路上，
+	 * 是已知缺陷 docs/KNOWN_ISSUES.md R185，先鎖定現況，修好時改成斷言兩格都挖開。
+	 */
+	@Test
+	void gravelThatFallsOntoThePlannedRoadIsCrossed() {
+		Site s = new Site(20);
+		BlockPos feet = new BlockPos(8, 64, 0), head = feet.above();
+		boolean[] fell = {false};
+		s.c.eachTick(() -> {
+			if (!fell[0] && !s.task.route().isEmpty() && s.task.route().getLast().getX() == 3) {
+				s.c.serverSets(feet, Blocks.GRAVEL.defaultBlockState());
+				s.c.serverSets(head, Blocks.GRAVEL.defaultBlockState());
+				fell[0] = true;
+			}
+		});
+
+		Event done = s.run(14, 64, 0, 20 * 60 * 20);
+
+		assertTrue(fell[0]);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertTrue(s.at(head).isAir(), "頭那一格挖開了");
+		s.assertWalkable();
+		// R185 的現況：腳那格的礫石留著，路踩上去
+		assertTrue(s.at(feet).is(Blocks.GRAVEL), "R185 修好了：改成斷言腳那格也挖開");
+		assertTrue(s.task.route().contains(head), "R185 修好了：改成斷言第 8 欄走 y=64");
+	}
+
+	/**
+	 * 往下開階梯到地底的座標(東 12 格、往下 12 格，每往前一格下一格)：停在目的地那一格，每一階都走得回去；
+	 * 暗處沿路插火把(第 1 欄與第 8 欄)，走過的每一格離一支火把都不超過它照得夠亮的距離(主世界 13 格，曼哈頓距離)。
+	 */
+	@Test
+	void aStairDownToAnUndergroundPointEndsThereLitAndWalkableBack() {
+		Site s = new Site(20);
+		s.box(-3, 40, -14, 20, 57, 14, Blocks.STONE);
+		s.c.give(3, Items.TORCH, 16);
+		BlockPos target = new BlockPos(12, 52, 0);
+
+		Event done = s.run(target.getX(), target.getY(), target.getZ(), 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		assertFalse(done.text().contains("unlit"), done.text());
+		assertEquals(target, s.c.player.blockPosition());
+		assertEquals(target, s.task.route().getLast());
+		List<BlockPos> torches = new ArrayList<>();
+		for (BlockPos p : BlockPos.betweenClosed(-1, 50, -2, 14, 66, 2)) if (s.at(p.immutable()).is(Blocks.TORCH)) torches.add(p.immutable());
+		assertEquals(List.of(new BlockPos(8, 56, 0), new BlockPos(1, 63, 0)), torches);
+		for (BlockPos p : s.task.route()) assertTrue(torches.stream().anyMatch(t -> t.distManhattan(p) <= 13), "照得到：" + p);
+		s.assertWalkable(true);
+	}
+
+	/**
+	 * 第 1 欄的地板是 7 層雪(頂面撐不住火把)：那一格插不了，記成插不了(回報 {@code torch_missing=1})，照樣開到終點；
+	 * 插不了的那一格在照得夠亮的距離(13 格)內算處理過，下一支插在第 15 欄，之後第 29 欄。
+	 * 結果第 0、1 欄離最近的火把(第 15 欄)超過 13 格、留著暗，回報也沒有 {@code unlit}，是已知缺陷 docs/KNOWN_ISSUES.md R186，先鎖定現況。
+	 */
+	@Test
+	void aCellThatCannotTakeATorchIsReportedMissingAndTheNextTorchIsBeyondItsReach() {
+		Site s = new Site(44);
+		s.c.give(3, Items.TORCH, 16);
+		s.c.block(new BlockPos(1, 63, 0), Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 7));
+
+		Event done = s.run(40, null, 0, 20 * 60 * 20);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true") && done.text().contains("torches_placed=2") && done.text().contains("torch_missing=1"),
+			done.text());
+		assertFalse(done.text().contains("unlit"), "R186 修好了：改成斷言回報沒照亮的範圍或補插：" + done.text());
+		List<BlockPos> torches = new ArrayList<>();
+		for (BlockPos p : BlockPos.betweenClosed(-1, 60, -2, 42, 66, 2)) if (s.at(p.immutable()).is(Blocks.TORCH)) torches.add(p.immutable());
+		assertEquals(List.of(new BlockPos(15, 64, 0), new BlockPos(29, 64, 0)), torches);
+	}
+
 	/** 暗處開路、身上沒有火把：照樣開到終點，回報路上有幾處該插卻沒照亮、從哪到哪。 */
 	@Test
 	void aDarkRoadWithoutTorchesIsStillMadeAndReportedUnlit() {

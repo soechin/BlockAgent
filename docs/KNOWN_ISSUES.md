@@ -126,6 +126,15 @@
   - 離線重現：`MakePathTaskFlowTest.aRoadPausedByReflexesMidwayFinishesTheSameRoad`(一道 3 格高的石牆與一條淺溝，每隔 37 tick 反射接手 2 tick，共 5 次)：照樣開到終點、每一格走得回去，但第 6 欄踩在牆的第一層上(y=65，一次開完是挖穿走 y=64)，第 20–21 欄走進溝裡(y=63，一次開完是填平)，還在溝裡來回走了一趟；世界的方塊也不同。原因還沒查。
   - **驗收**　上述案例的路(走過的格子與世界的方塊)和一次開完的相同，案例改成 `assertEquals`。
 
+- [ ] **R185. 排好路之後才落到路上的礫石，開路踩上去而不挖開**
+  - 離線重現：`MakePathTaskFlowTest.gravelThatFallsOntoThePlannedRoadIsCrossed`(平地，人走到第 3 欄時第 8 欄路上的腳與頭兩格落下礫石)：開到終點、走得回去，但只挖掉頭那一格，路在第 8 欄踩上腳那格的礫石(y=65)，礫石留在路上。原因還沒查。
+  - **驗收**　上述案例兩格都挖開、第 8 欄走 y=64，案例改成斷言挖開。
+
+- [ ] **R186. 插不了火把的落腳格算成照亮了，附近留著暗、回報也不說**
+  - `MakePathTask.lit` 把插不了的格子(`Torches.missed`)在照得夠亮的距離內當成處理過，下一支插在那個距離之外；插不了的那一格和它前面幾格因此離每一支火把都太遠。回報只有 `torch_missing` 的格數，沒有 `unlit` 範圍。
+  - 離線重現：`MakePathTaskFlowTest.aCellThatCannotTakeATorchIsReportedMissingAndTheNextTorchIsBeyondItsReach`(第 1 欄的地板是 7 層雪，40 格暗路)：回報 `torches_placed=2 torch_missing=1`，火把在第 15、29 欄，第 0、1 欄離最近的火把超過 13 格。
+  - **驗收**　上述佈置不留暗處(在附近能插的格子補插)，或回報沒照亮的範圍；案例照改。
+
 - [ ] **R166. 採礦會挖掉自己腳下的目標方塊**
   - `MineTask.diggable` 只看搆不搆得到、看不看得到，站在目標方塊上時不必走位就直接挖。要走位時，`buildStandGoal` 排除站在目標格裡與目標在頭部那一格的站位；「腳下那格就是目標」只有砍樹才排除(`isApproachStandable` 的 `treeTarget && isMineTarget(belowSt)`)。`MineTaskFlowTest` 沒有站在目標上或薄地面的案例。
   - 目標鋪滿地面時(終界石、地獄石、石頭)最近的目標常在腳下。下面有地板時只掉一格，一格厚的地面下是虛空、岩漿或深坑時會摔死。實玩在終界外島採終界石時四次掉進虛空，其中兩次墜落前後 X、Z 相同，事後四個位置整欄都是空氣。那一場用的是 Baritone，哪一格由誰挖掉沒有紀錄。
