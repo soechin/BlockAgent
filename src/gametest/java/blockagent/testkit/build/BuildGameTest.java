@@ -544,6 +544,8 @@ public class BuildGameTest implements FabricClientGameTest {
 		k.cmd("setblock " + (bx - 2) + " " + by + " " + (bz + 2) + " minecraft:snow[layers=1]");
 		k.cmd("setblock " + (bx - 1) + " " + by + " " + (bz + 2) + " minecraft:snow[layers=1]");
 		k.ctx.waitTicks(5);
+		BlockPos outside = base.offset(-2, 0, 3);
+		k.setBlock(outside, Blocks.SNOW.defaultBlockState());
 		var cleared = k.ai.call(k.ctx, "clear_area", McpTestClient.args(
 			"block", "snow",
 			"from", (bx - 2) + "," + by + "," + (bz + 2),
@@ -551,6 +553,12 @@ public class BuildGameTest implements FabricClientGameTest {
 			"wait_sec", 30));
 		check(cleared.ok() && cleared.text().contains("cleared=2") && cleared.text().contains("unreachable=0"),
 			"clear_area 應該清掉兩格一層雪：" + cleared.text());
+		k.onServer(s -> {
+			var level = s.overworld();
+			check(level.getBlockState(outside.north()).isAir() && level.getBlockState(outside.north().east()).isAir(),
+				"伺服器上仍有指定薄雪");
+			check(level.getBlockState(outside).equals(Blocks.SNOW.defaultBlockState()), "不應清掉界外同種薄雪");
+		});
 
 	}
 

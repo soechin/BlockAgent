@@ -491,7 +491,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		recordRun(k, seed, scenario, biome, true, arrived, fights > 0 || countAction(log, "self_defense_start") > 0,
+		boolean engaged = fights > 0 || countAction(log, "self_defense_start") > 0;
+		System.out.println("[data] trek=" + scenario + " engaged=" + engaged + " deaths=" + deaths + " closest=" + bestDist);
+		review(deaths == 0 && arrived, "自然夜行應存活並抵達觀察範圍", label + " deaths=" + deaths + " closest=" + bestDist);
+		recordRun(k, seed, scenario, biome, true, arrived, engaged,
 			arrived, t0, minHp, log, initial);
 		System.out.println("[natural-result] " + label + " 存活=" + (deaths == 0) + " 最低HP=" + minHp + " 結束HP=" + endHp);
 	}

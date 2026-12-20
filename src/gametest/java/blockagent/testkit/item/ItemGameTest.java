@@ -175,6 +175,13 @@ public class ItemGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(4);
 		var dropRes = k.ai.call(k.ctx, "drop", args("item", "dirt", "count", 1));
 		check(dropRes.ok() && dropRes.text().contains("count=1"), "副手材料 drop 應成功：" + dropRes.text());
+		check(waitFor(k, TestKit.ticks(2), () -> k.server.computeOnServer(s -> {
+			var p = k.me(s);
+			int ground = s.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+				p.getBoundingBox().inflate(5), e -> e.getItem().is(Items.DIRT)).stream().mapToInt(e -> e.getItem().getCount()).sum();
+			return ground == 1 && p.getOffhandItem().is(Items.DIRT) && p.getOffhandItem().getCount() == 1
+				&& blockagent.game.Inv.count(p, Items.DIRT) == 0;
+		})), "丟棄兩塊副手泥土中的一塊後，伺服器應地上和身上各一塊");
 		BlockPos placePos = c.west(2);
 		var placeRes = k.ai.call(k.ctx, "place_block", args("item", "dirt", "x", placePos.getX(), "y", placePos.getY(), "z", placePos.getZ()));
 		check(placeRes.ok() && placeRes.text().contains("OK placed"), "副手材料 place_block 應成功：" + placeRes.text());

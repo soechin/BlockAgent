@@ -320,6 +320,7 @@ public class MineGameTest implements FabricClientGameTest {
 			}
 		});
 		k.ctx.waitTicks(10);
+		var before = k.server.computeOnServer(s -> Inv.summary(k.me(s)));
 		var reply = k.ai.call(k.ctx, "fish", args("count", 1, "max_sec", 60, "wait_sec", 0));
 		check(reply.ok(), "應開始尋找可達岸位：" + reply.text());
 		check(k.waitUntil(240, mc -> mc.player.fishing != null
@@ -328,6 +329,10 @@ public class MineGameTest implements FabricClientGameTest {
 		String result = TestKit.untilEnds(k, reply.text(), 70);
 		check(result.contains("task_done") && result.contains("caught=1/1") && result.contains("inv_change="),
 			"應等到原版的魚咬鉤、收竿，漁獲進背包：" + result);
+		var after = k.server.computeOnServer(s -> Inv.summary(k.me(s)));
+		String delta = Inv.diff(before, after);
+		check(after.entrySet().stream().anyMatch(e -> e.getValue() > before.getOrDefault(e.getKey(), 0))
+			&& java.util.Arrays.asList(result.split("\\s+")).contains("inv_change=" + delta), "漁獲應與伺服器實收相符 " + delta + " " + result);
 	}
 
 	/**

@@ -261,6 +261,14 @@ public class VillageWalkGameTest implements FabricClientGameTest {
 			}
 		}
 		row.put("outcome", outcome);
+		int range = trip.kind().equals("village") ? 1 : 2;
+		int dx = navFeet.getX() - trip.to().getX(), dz = navFeet.getZ() - trip.to().getZ();
+		int dy = trip.exactY() ? navFeet.getY() - trip.to().getY() : 0;
+		boolean reached = dx * dx + dy * dy + dz * dz <= range * range;
+		row.put("reached", reached);
+		row.put("unassisted", !teleported && reached && !timedOut && outcome.startsWith("task_done"));
+		TestKit.review(go.ok() && !timedOut && reached && outcome.startsWith("task_done"), "村莊與野外每趟應抵達指定範圍",
+			trip.name() + " feet=" + navFeet + " goal=" + trip.to() + " timeout=" + timedOut + " " + outcome);
 		row.put("route_climb_blocks", climbs);
 		row.put("route_one_way_drops", drops);
 		if (!outcome.startsWith("task_done")) row.put("surface_to_target", k.server.computeOnServer(s -> surfaceProfile(s.overworld(), end, trip.to())));
