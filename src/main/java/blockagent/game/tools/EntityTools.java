@@ -24,6 +24,7 @@ import blockagent.game.tasks.combat.EyeThrowTask;
 import blockagent.game.tasks.combat.ShootTask;
 import blockagent.game.tasks.entity.LivestockTask;
 import blockagent.game.tasks.move.MountTask;
+import blockagent.game.act.BucketAim;
 import blockagent.game.act.Moves;
 import blockagent.game.tasks.entity.BarterTask;
 import blockagent.game.tasks.entity.TradeTask;
@@ -833,12 +834,11 @@ final class EntityTools {
 
 	private static BlockHitResult aimBucket(Minecraft mc, BlockPos pos, BucketItem bucket) {
 		LocalPlayer player = mc.player;
-		// 滿桶優先瞄露出的面。空桶瞄源頭中央，避免射線擦過低於方塊上緣的液面。
-		if (bucket.getContent() != Fluids.EMPTY) {
-			Moves.lookAt(player, Reach.hit(pos, Reach.exposedFaceToward(mc, pos)).getLocation());
-			BlockHitResult hit = BucketUse.hit(mc.level, player, bucket);
-			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
-		}
+		// 空桶照共用的瞄法舀源頭。滿桶優先瞄露出的面，打不中再瞄方塊中央。
+		if (bucket.getContent() == Fluids.EMPTY) return BucketAim.source(mc.level, player, pos);
+		Moves.lookAt(player, Reach.hit(pos, Reach.exposedFaceToward(mc, pos)).getLocation());
+		BlockHitResult hit = BucketUse.hit(mc.level, player, bucket);
+		if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
 		Moves.lookAt(player, Vec3.atCenterOf(pos));
 		return BucketUse.hit(mc.level, player, bucket);
 	}

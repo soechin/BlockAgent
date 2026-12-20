@@ -13,6 +13,7 @@ import blockagent.core.world.PlantLayout;
 import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Confirm;
+import blockagent.game.act.BucketAim;
 import blockagent.game.act.Moves;
 import blockagent.game.act.PlaceBlock;
 import blockagent.game.act.UseBlock;
@@ -109,8 +110,6 @@ public final class FarmTask extends Task {
 	private static final double POUR_DISTANCE = 1.5;
 	/** 看洞壁時瞄面中央往上 0.3 格：越靠洞口越不會被站的那格擋住，又離上緣留 0.2 格容差(幾何推導)。 */
 	private static final double WALL_AIM_RAISE = 0.3;
-	/** 瞄水源水面的高度：原版水源的流體高度 8/9≈0.89 格，往下留一點才不會擦過水面邊緣(幾何推導)。 */
-	private static final double SOURCE_SURFACE_AIM = 0.85;
 	/**
 	 * 收尾撿掉落物的範圍：田外再 2 格。掉落物生成時水平初速每 tick 最多 0.1 格(javap 26.3 {@code ItemEntity} 建構式)，
 	 * 落地前飄不到 1 格；取 2 格是設計取捨，再遠的不撿。
@@ -505,7 +504,7 @@ public final class FarmTask extends Task {
 	private boolean aimBucketAt(Minecraft mc, BlockPos source) {
 		if (!Reach.canReach(mc.player, source)) return false;
 		if (!kit.hands.hold(mc, FarmTask::singleBucket) && !kit.hands.hold(mc, FarmTask::emptyBucket)) return false;
-		if (aimAtSource(mc, source) == null) return false;
+		if (!BucketAim.onSource(BucketAim.source(mc.level, mc.player, source), source)) return false;
 		bucketsBefore = Inv.count(mc.player, Items.WATER_BUCKET);
 		return true;
 	}
@@ -629,20 +628,6 @@ public final class FarmTask extends Task {
 
 	private static boolean singleBucket(net.minecraft.world.item.ItemStack stack) {
 		return emptyBucket(stack) && stack.getCount() == 1;
-	}
-
-	/**
-	 * 空桶的射線只停在水源上。先瞄水面(嵌在地裡的池塘水面比岸低，瞄中央時視線會先擦到岸邊)，
-	 * 再瞄水源中央(水面高出岸時瞄水面會擦過上緣)。
-	 */
-	private static BlockHitResult aimAtSource(Minecraft mc, BlockPos source) {
-		BucketItem bucket = (BucketItem) Items.BUCKET;
-		for (Vec3 at : List.of(Vec3.atBottomCenterOf(source).add(0, SOURCE_SURFACE_AIM, 0), Vec3.atCenterOf(source))) {
-			Moves.lookAt(mc.player, at);
-			BlockHitResult hit = BucketUse.hit(mc.level, mc.player, bucket);
-			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(source)) return hit;
-		}
-		return null;
 	}
 
 	// ---- 鋤地播種 ----

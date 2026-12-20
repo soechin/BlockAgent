@@ -181,6 +181,7 @@ flowchart TD
 表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`HarvestTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`、`goto` 與 `make_path` 回報導航沿路挖放的 `PathChanges`)；回送的是挖之前的方塊時，`OwnershipTracker` 先等伺服器可能的延後挖再結算與通知(期限與依據在 `OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS`)，呼叫端不自己再等。掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒有結論的格子(還沒回，或回了原本的方塊、還在等延後挖)，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
 
 任務要從背包放一座工作站時用 `PlaceBlock.findSpot` 挑格子，放下去會不會把路堵住由 `core/world/Passage` 判斷(規則見 [SPEC.md](SPEC.md) §4)。
+拿空桶瞄液體源頭(依序試幾個瞄點)只在 `BucketAim`，`farm` 舀水與 `use_item` 拿空桶共用。
 
 任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
 
