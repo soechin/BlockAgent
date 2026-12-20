@@ -5,6 +5,7 @@ import java.util.function.Predicate;
 import blockagent.game.Inv;
 import blockagent.core.combat.DragonPolicy;
 import blockagent.core.world.Hazards;
+import blockagent.core.world.Passage;
 import blockagent.core.Survival;
 import blockagent.game.combat.DragonFight;
 import net.minecraft.client.Minecraft;
@@ -12,6 +13,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -178,18 +180,30 @@ public final class HazardScan {
 	}
 
 	public static Hazards.Burning burning(Level level) {
-		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		return (x, y, z) -> burns(level.getBlockState(m.set(x, y, z)));
+		return cells(level, HazardScan::burns)::at;
 	}
 
 	public static Hazards.Burning lava(Level level) {
-		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		return (x, y, z) -> isLava(level.getBlockState(m.set(x, y, z)));
+		return cells(level, HazardScan::isLava)::at;
 	}
 
 	public static Hazards.Burning fire(Level level) {
+		return cells(level, HazardScan::isFire)::at;
+	}
+
+	/** 門或柵欄門：關著有碰撞，人照樣開了走過去({@link Passage.Doorways})。 */
+	public static Passage.Doorways doorways(Level level) {
+		return cells(level, s -> s.is(BlockTags.DOORS) || s.is(BlockTags.FENCE_GATES))::at;
+	}
+
+	/** 查世界裡一格的方塊符不符合 {@code test}。 */
+	private interface Cells {
+		boolean at(int x, int y, int z);
+	}
+
+	private static Cells cells(Level level, Predicate<BlockState> test) {
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		return (x, y, z) -> isFire(level.getBlockState(m.set(x, y, z)));
+		return (x, y, z) -> test.test(level.getBlockState(m.set(x, y, z)));
 	}
 
 	/** 腳在 {@code feet} 附近 1 格(腳下、腳、頭三層)的所有火方塊，依距離由近到遠排序(腳下/腳上最優先)。 */

@@ -137,7 +137,7 @@ public final class BrewTask extends Task {
 		if (stand != null && (!placedOwn || Stations.is(mc.level.getBlockState(stand), Station.BREWING_STAND))) return null;
 		String hint = "craft brewing_stand (blaze_rod + 3 cobblestone)";
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
-		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand").hint(hint));
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the brewing stand" + PlaceBlock.NO_SPOT).hint(PlaceBlock.NO_SPOT_HINT));
 		stand = spot;
 		placedOwn = true;
 		return Steps.mapFailure(Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.BREWING_STAND)))

@@ -104,6 +104,7 @@
 | `barter` | 全程不攻擊豬布林；剛穿上金甲的 2 秒內自衛反射不對沒打過自己的豬布林出手 |
 | `trade` | 空手開交易畫面，結束、失敗或被反射打斷都關畫面 |
 
+- **自動放的工作站**：`craft`、`smelt`、`brew`、`smithing`、`stonecut` 附近沒有能用的工作站而從背包放一座時，只放在不會把路堵住的格子：放下去之後，人周圍原本走得到的落腳格都還走得到(門與柵欄門當成走得過去；一格寬的礦道、剛開好的路、窄道上的格子、門裡外只靠它相連的門前那一格都不放)。沒有這樣的格子就不放，回 `NO_STATION`。放下的工作站留在原地(`placed_table`、`placed_furnace`)，不自動收回。
 - **圍起來的田與畜欄**：`till_and_plant`、`harvest`、`herd`、`livestock` 遇到有柵欄門的圍欄時從門進出、穿過後關門，期間不准尋路挖或放方塊。人在畜欄外、畜欄有能進出的柵欄門時，`hunt` 非敵對動物與 `use_on_entity` 剪羊或餵繁殖食物一律回 `PATH_BLOCKED` 並附上對應的 `livestock` 參數，隔著柵欄搆得到也一樣。
 - **創造模式**：AI **不飛**(開始移動前落地並記錄 `stop_flying`)；`creative_take` 僅限創造物品欄物品(排除管理員方塊)；有伺服器指令權限時，建造、`clear_area` 與單格置拆自動使用帶狀態篩選的 `/fill … replace <原狀態>`，目標與原狀態相同的格子合併成長方體，一則最多 4096 格(排除管理員方塊，也不蓋掉有方塊實體的格子；以伺服器方塊更新確認進度與所有權，每批 100 tick 未確認即中止)。單人世界與 OP 每 tick 最多送 8 則、合計 4096 格；其他情況每秒 1 則，不觸發原版指令洗頻踢人。
 - **依世界存檔**(`.minecraft/blockagent/worlds/<worldKey>/`)：單人 `sp-<資料夾名[-雜湊]>`、多人 `mp-<正規化位址雜湊>`、LAN `lan-<正規化位址與 MOTD 的雜湊>`(位址、連接埠或 MOTD 改變會使用另一份資料；舊版僅用 MOTD 的資料夾保留供手動辨認)，分別存放 `memory.json`(只能寫入 `user_prefs`、`places`/`places_<區域>`、`blueprints`、`agreements`、`world_rules`，其他 key 回 `INVALID_ARGUMENT`，白名單外的舊 key 仍可讀、可刪；單值 ≤ 500 字、總計 ≤ 16 KB)、`ownership.json`、`plan.json`、`blueprints/`。

@@ -103,7 +103,7 @@ public final class SmithingTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (table != null && (!placedOwn || Stations.is(mc.level.getBlockState(table), Station.SMITHING_TABLE))) return null;
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
-		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table"));
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the smithing table" + PlaceBlock.NO_SPOT).hint(PlaceBlock.NO_SPOT_HINT));
 		table = spot;
 		placedOwn = true;
 		return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.SMITHING_TABLE)))

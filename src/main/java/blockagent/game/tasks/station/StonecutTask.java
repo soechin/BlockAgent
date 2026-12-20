@@ -98,7 +98,7 @@ public final class StonecutTask extends Task {
 		Minecraft mc = Minecraft.getInstance();
 		if (cutter != null && (!placedOwn || Stations.is(mc.level.getBlockState(cutter), Station.STONECUTTER))) return null;
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
-		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter"));
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place the stonecutter" + PlaceBlock.NO_SPOT).hint(PlaceBlock.NO_SPOT_HINT));
 		cutter = spot;
 		placedOwn = true;
 		return Steps.perform(new PlaceBlock(kit.guard, kit.tracker, kit.hands, spot, s -> s.is(Stations.item(Station.STONECUTTER)))

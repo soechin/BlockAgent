@@ -217,7 +217,7 @@ public final class CraftTask extends Task {
 		boolean sheltered = avoidWalkingForTable(kit, mc) && !mc.level.canSeeSky(mc.player.blockPosition().above());
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed()
 			&& (!sheltered || !mc.level.canSeeSky(p.above()) && localPlacementVisible(mc, p)));
-		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table"));
+		if (spot == null) return Steps.result(Outcome.unmet(ErrorCode.NO_STATION, "no free spot to place a crafting table" + PlaceBlock.NO_SPOT).hint(PlaceBlock.NO_SPOT_HINT));
 		// 送出前就記下位置：放到一半被打斷時，恢復後看得到那裡已經有工作台，不會再放第二個
 		tablePos = spot;
 		ownTableUsed = true;

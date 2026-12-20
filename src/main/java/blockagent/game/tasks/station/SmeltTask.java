@@ -88,6 +88,8 @@ public final class SmeltTask extends Task {
 	private int used;
 	private long longestReady;
 	private final List<String> perFurnace = new ArrayList<>();
+	/** 背包有熔爐但附近沒有能放的格子(見 {@link PlaceBlock#findSpot})。 */
+	private static final String NO_PLACE_SPOT = "from_inventory no_place_spot";
 	private final List<String> skipped = new ArrayList<>();
 	private final Map<String, Integer> collected = new LinkedHashMap<>();
 	private final List<BlockPos> placedFurnaces = new ArrayList<>();
@@ -286,7 +288,7 @@ public final class SmeltTask extends Task {
 		if (placeFailed || !supported.contains(FurnaceKind.FURNACE) || Inv.count(mc.player, Stations.item(Station.FURNACE)) <= 0) return false;
 		BlockPos spot = PlaceBlock.findSpot(mc, p -> kit.guard.canPlaceInto(mc.level, p).allowed());
 		if (spot == null) {
-			skipped.add("from_inventory no_place_spot");
+			skipped.add(NO_PLACE_SPOT);
 			placeFailed = true;
 			return false;
 		}
@@ -327,7 +329,7 @@ public final class SmeltTask extends Task {
 			return Outcome.unmet(ErrorCode.NO_STATION, targets.isEmpty() && placedFurnaces.isEmpty()
 					? "no usable furnace within " + SEARCH_RADIUS + " blocks or in inventory" + busyNote
 					: "nearby furnaces are busy" + busyNote + " and none could be placed from inventory")
-				.hint("collect with smelt action=take, or place another furnace");
+				.hint(skipped.contains(NO_PLACE_SPOT) ? PlaceBlock.NO_SPOT_HINT : "collect with smelt action=take, or place another furnace");
 		}
 		smeltText = smeltSummary().put("hint", "come back with smelt action=take (no x,y,z) after ready_in").toString();
 		return Outcome.OK;

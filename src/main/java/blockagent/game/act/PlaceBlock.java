@@ -5,6 +5,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.phys.BlockHitResult;
+import blockagent.core.world.Passage;
+import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
 import blockagent.game.scan.Sense;
 import net.minecraft.client.player.LocalPlayer;
@@ -30,6 +32,11 @@ import java.util.function.Predicate;
  * 伺服器一直沒回報({@code TIMEOUT})。
  */
 public final class PlaceBlock extends Action {
+	/** {@link #findSpot} 找不到格子時，接在「沒有地方放」後面的說明。 */
+	public static final String NO_SPOT = " (spots that would cut off a passage or block a doorway are skipped)";
+	/** {@link #findSpot} 找不到格子時給 AI 的下一步。 */
+	public static final String NO_SPOT_HINT = "move to a wider spot or dig a side niche next to the passage, or place_block the station where you want it";
+
 	private final RuleGuard guard;
 	private final OwnershipTracker tracker;
 	private final Hands hands;
@@ -63,12 +70,14 @@ public final class PlaceBlock extends Action {
 	}
 
 	/**
-	 * 找一個可以放下工作台/熔爐的位置：玩家旁邊、空氣、下面是實心方塊、不擋住自己。
-	 * 回傳要放的位置；放的時候對它下面那格的上方按右鍵。
+	 * 找一個可以放下工作台/熔爐的位置：玩家旁邊、空氣、下面是實心方塊、不擋住自己，也不把路堵住：
+	 * 放下去會讓原本走得到的落腳格走不到的({@link Passage}，例如一格寬的礦道、剛開好的路、門裡外只靠它相連的門前那一格)都不放。
+	 * 回傳要放的位置(沒有就是 null)；放的時候對它下面那格的上方按右鍵。
 	 */
 	public static BlockPos findSpot(Minecraft mc, Predicate<BlockPos> allowed) {
 		LocalPlayer p = mc.player;
 		BlockPos feet = p.blockPosition();
+		Passage passage = Passage.around(HazardScan.terrain(mc.level), HazardScan.doorways(mc.level), feet.getX(), feet.getY(), feet.getZ());
 		BlockPos best = null;
 		double bestD = Double.MAX_VALUE;
 		for (int dx = -2; dx <= 2; dx++) {
@@ -84,6 +93,7 @@ public final class PlaceBlock extends Action {
 					if (RuleGuard.isInteractive(mc.level, below, pos.below())) continue;
 					if (!Sense.now(mc).in(Entity.class, new AABB(pos), e -> e.isAlive() && e.blocksBuilding).isEmpty()) continue;
 					if (!Reach.canReach(p, pos.below()) || (allowed != null && !allowed.test(pos))) continue;
+					if (passage.blockedBy(pos.getX(), pos.getY(), pos.getZ())) continue;
 					double d = pos.distSqr(feet);
 					if (d < bestD) {
 						bestD = d;
