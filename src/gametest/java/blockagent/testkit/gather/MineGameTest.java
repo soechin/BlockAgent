@@ -51,8 +51,55 @@ public class MineGameTest implements FabricClientGameTest {
 			return k.myPos();
 		})) {
 			arena.test("mine_terrain_capture", (k, _) -> mineTerrainCapture(k));
+			arena.test("mine_natural_return", (k, _) -> mineNaturalReturn(k));
 		}
 		suite.finish();
+	}
+
+	/** 預設種子 natural-cave.meta.json 的站位。只傳送到洞內一次，滿包與空出四格共用同一礦脈。 */
+	private void mineNaturalReturn(TestKit k) {
+		BlockPos start = new BlockPos(84, 18, 88);
+		k.cmd("tp @p " + TestKit.pos(start));
+		k.clearInventory();
+		k.onServer(s -> {
+			var inv = k.me(s).getInventory();
+			for (int i = 0; i < Inv.MAIN_SIZE; i++) inv.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+			inv.setItem(0, new ItemStack(Items.IRON_PICKAXE));
+			inv.setItem(1, new ItemStack(Items.IRON_ORE, 10));
+		});
+		check(k.waitUntil(200, mc -> mc.player.blockPosition().equals(start) && Inv.count(mc.player, Items.IRON_ORE) == 10
+			&& Inv.count(mc.player, Items.COBBLESTONE) == (Inv.MAIN_SIZE - 2) * 64), "天然洞穴滿包準備失敗");
+		var ores = k.server.computeOnServer(s -> {
+			var found = new java.util.HashSet<BlockPos>();
+			for (var pos : BlockPos.betweenClosed(start.offset(-12, -12, -12), start.offset(12, 12, 12))) {
+				if (s.overworld().getBlockState(pos).is(Blocks.IRON_ORE)) found.add(pos.immutable());
+			}
+			return found;
+		});
+		check(ores.size() >= 8 && ores.stream().map(BlockPos::getY).distinct().count() > 1, "天然鐵礦數量或高低差不足");
+		var refused = k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 1, "radius", 12, "wait_sec", 0));
+		check(!refused.ok() && "INVENTORY_FULL".equals(refused.code()) && refused.text().contains("free_slots=0")
+			&& k.ctx.computeOnClient(mc -> !k.agent().tasks.hasActiveTask()), "剩餘礦石堆疊不能裝粗鐵 " + refused.text());
+		k.onServer(s -> {
+			check(ores.stream().allMatch(p -> s.overworld().getBlockState(p).is(Blocks.IRON_ORE))
+				&& Inv.count(k.me(s), Items.RAW_IRON) == 0 && k.me(s).blockPosition().equals(start), "滿包不應移動或開挖");
+			for (int i = 2; i < 6; i++) k.me(s).getInventory().setItem(i, ItemStack.EMPTY);
+		});
+		check(k.waitUntil(40, mc -> Inv.count(mc.player, Items.COBBLESTONE) == (Inv.MAIN_SIZE - 6) * 64), "空出四格未同步");
+		String mined = untilDone(k, k.ai.call(k.ctx, "mine", args("block", "iron_ore", "count", 8, "radius", 12, "wait_sec", 0)), 120);
+		check(mined.contains("task_done: task=mine") && mined.contains("collected=8/8"), "天然礦脈應收齊 " + mined);
+		k.onServer(s -> {
+			var removed = ores.stream().filter(p -> !s.overworld().getBlockState(p).is(Blocks.IRON_ORE)).toList();
+			int got = Inv.count(k.me(s), Items.RAW_IRON);
+			System.out.println("[data] natural iron seed=" + s.overworld().getSeed() + " start=" + start + " removed=" + removed
+				+ " received=" + got + " returnFrom=" + k.me(s).blockPosition());
+			check(got == 8 && removed.size() == 8 && Inv.count(k.me(s), Items.IRON_ORE) == 10, "原有鐵礦、實挖與粗鐵不符");
+			check(!k.me(s).blockPosition().equals(start), "未離開起點，無法驗回程");
+		});
+		String back = untilDone(k, k.ai.call(k.ctx, "goto", args("x", start.getX(), "y", start.getY(), "z", start.getZ(),
+			"range", 0, "wait_sec", 0)), 60);
+		check(back.contains("task_done: task=goto") && k.server.computeOnServer(s -> k.me(s).blockPosition().equals(start)
+			&& Inv.count(k.me(s), Items.RAW_IRON) == 8), "應帶粗鐵回洞穴起點 " + back);
 	}
 
 	/**

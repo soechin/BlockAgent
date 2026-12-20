@@ -622,6 +622,11 @@ public class FarmGameTest implements FabricClientGameTest {
 			return true;
 		}), "三格都應該補種回去：" + cells + "\n" + result);
 		check(held(k, Items.NETHER_WART) > 0, "收下的地獄疙瘩應該撿回來：" + result);
+		// 原版 26.3 loot_table/blocks/nether_wart，成熟未附魔每株 2–4 個，各補種 1 個。
+		int stored = k.server.computeOnServer(s -> Inv.count(k.me(s), Items.NETHER_WART));
+		check(stored >= 3 && stored <= 9 && held(k, Items.NETHER_WART) == stored,
+			"收三株再補種後應兩端都留下 3–9 個，伺服器=" + stored);
+		System.out.println("[data] replanted=3 stored=" + stored);
 		k.cmd("fill " + TestKit.pos(first.below()) + " " + TestKit.pos(last) + " minecraft:air");
 		System.out.println("[ok] harvest 收到一半被接手帶走，交還後走回來收完並補種");
 	}

@@ -41,6 +41,7 @@ public class AnimalGameTest implements FabricClientGameTest {
 			arena.test("herd_lead_into_pen", this::herdLeadIntoPen);
 			arena.test("herd_lead_tie_skips_pet", this::herdLeadTieSkipsPet);
 			arena.test("livestock_shear_5x5", this::livestockShearFiveByFive);
+			arena.test("livestock_escape_partial", this::livestockEscapePartial);
 			arena.test("livestock_cull_keeps_breeders", this::livestockCullKeepsBreeders);
 			arena.test("livestock_breed_5x5", this::livestockBreedFiveByFive);
 			arena.test("livestock_enter_cow_in_lane", this::livestockEnterCowInLane);
@@ -219,6 +220,43 @@ public class AnimalGameTest implements FabricClientGameTest {
 			out + " 隻跑出去，應回報 escaped、escaped_animals 與 herd 的提示：" + text);
 		System.out.println("[escaped] " + out + " 隻跑出去，已回報：" + text);
 		return true;
+	}
+
+	/** 任務盤點完後將一隻羊移出欄，固定驗外逃分支及其餘兩隻的產出。不拿來估算自然逃逸率。 */
+	private void livestockEscapePartial(TestKit k, BlockPos c) {
+		fivePen(k, c, true);
+		k.cmd("tp @p " + TestKit.pos(c.offset(1, 0, -4)));
+		k.clearInventory();
+		k.give("shears", 1);
+		int[] ids = k.server.computeOnServer(s -> {
+			int[] sheep = new int[3];
+			for (int i = 0; i < sheep.length; i++) {
+				var animal = net.minecraft.world.entity.EntityTypes.SHEEP.spawn(s.overworld(), c.offset(7, 0, i - 1),
+					net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+				animal.setNoAi(true);
+				sheep[i] = animal.getId();
+			}
+			return sheep;
+		});
+		check(k.waitUntil(40, mc -> java.util.Arrays.stream(ids).allMatch(id -> mc.level.getEntity(id) != null)), "羊未全部載入");
+		var start = k.ai.call(k.ctx, "livestock", args("action", "shear", "from", blockagent.game.Fmt.pos(c.offset(5, 0, -2)),
+			"to", blockagent.game.Fmt.pos(c.offset(9, 0, 2)), "wait_sec", 0));
+		check(start.ok() && k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask()), "剪毛必須先開工 " + start.text());
+		BlockPos outside = c.east(13);
+		k.onServer(s -> s.overworld().getEntity(ids[2]).snapTo(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5));
+		String end = TestKit.untilEnds(k, start.text(), 120);
+		check(checkEscapes(k, end, ids, e -> inFivePen(e, c)), "應觸發外逃回報");
+		check(end.contains("task_done: task=livestock") && end.contains("sheared=2") && end.contains("requested=3")
+			&& end.contains("escaped_animals=sheep@" + blockagent.game.Fmt.pos(outside)), "應回報兩隻已剪及外逃位置 " + end);
+		k.onServer(s -> {
+			for (int i = 0; i < ids.length; i++) {
+				check(s.overworld().getEntity(ids[i]) instanceof net.minecraft.world.entity.animal.sheep.Sheep sh
+					&& sh.isAlive() && sh.isSheared() == (i != 2) && inFivePen(sh, c) == (i != 2), "個體位置或剪毛狀態不符 " + ids[i]);
+			}
+			check(Inv.count(k.me(s), st -> st.is(net.minecraft.tags.ItemTags.WOOL)) >= 2, "兩隻已剪的羊應有羊毛入庫");
+			check(!s.overworld().getBlockState(c.east(4)).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)
+				&& !inFivePen(k.me(s), c), "結案應出欄關門");
+		});
 	}
 
 	/**
