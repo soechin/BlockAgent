@@ -43,6 +43,13 @@ public final class Posture {
 	/** 困難難度回血中：18 格內有怪看得到自己，或 10 格內有怪，就重新開跑。 */
 	public static final double HARD_RUN_SEEN_RANGE = 18;
 	public static final double HARD_RUN_NEAR_RANGE = 10;
+	/**
+	 * 普通難度以下，射手這麼久(3 秒)沒看到自己、也沒有東西飛過來，才停下來回血或交回任務。依據是原版骷髏的
+	 * {@code RangedBowAttackGoal.tick}(javap 26.3，位元碼 417 與 507 的 {@code bipush -60})：失去視線後 {@code seeTime} 從 0 往下數，
+	 * 60 tick 內弓照樣拉著、沒拉的也會開始拉，同時往玩家走({@code seeTime < 20} 時 {@code moveTo})，一重新看到、拉滿 20 tick 就放；
+	 * 超過 60 tick 才收弓，再看到時要重新拉 20 tick，回血中的人來得及在那之前開跑。
+	 */
+	public static final int SHOOTER_CLEAR_TICKS = 60;
 	/** 停下來這麼久(10 秒)還回不了血就放棄撤退。 */
 	public static final int CANNOT_HEAL_TICKS = 10 * 20;
 	/** 飢餓度到這裡才會自然回血(原版 {@code FoodData.tick}：{@code foodLevel >= 18})。 */
@@ -168,6 +175,15 @@ public final class Posture {
 		/** 剛挨打，或有東西正飛過來。 */
 		boolean underFire();
 
+		/**
+		 * 已經連續幾 tick 沒有射手({@link #REST_SHOOTER_RANGE} 內的遠程怪)看得到自己、也沒有東西飛過來({@link #shotAt})。
+		 * 撤退開始時附近沒有射手就算已經滿了。
+		 */
+		int shooterClearTicks();
+
+		/** 有東西正飛過來。 */
+		boolean projectileIncoming();
+
 		/** 困難難度：已經連續幾 tick 沒有暴露({@link #exposed})。 */
 		int clearTicks();
 
@@ -233,11 +249,12 @@ public final class Posture {
 	 *   <li>跑到一半才發現跑不掉 → 不再背對牠跑，交給自衛({@code cannot_outrun})。</li>
 	 *   <li>其餘看安不安全：安全就停下來回血，不安全就跑({@link #rests})。</li>
 	 * </ul>
-	 * 困難難度前兩條要先停穩(已經停下來、而且沒有暴露)才算數：邊跑邊回到回來線不交回，免得一回頭又被追上。
+	 * 前兩條要先停穩才算數：困難難度要已經停下來、而且沒有暴露({@link #exposed})，邊跑邊回到回來線不交回，免得一回頭又被追上；
+	 * 其他難度要射手 {@link #SHOOTER_CLEAR_TICKS} 沒看到自己，免得射手只是暫時被擋住(看不到自己時不算進停手線，回來線跟著變低)就交回。
 	 */
 	public static Next retreating(Stance was, Withdrawal f) {
 		boolean resting = was == Stance.RECOVER;
-		boolean settled = !f.hardDifficulty() || resting && !exposed(true, f);
+		boolean settled = f.hardDifficulty() ? resting && !exposed(true, f) : f.shooterClearTicks() >= SHOOTER_CLEAR_TICKS;
 		if (settled && !Survival.resting(true, f.hp(), f.stopHp())) return new Next(Stance.CALM, "recovered");
 		boolean canHeal = f.usingItem() || f.food() >= REGEN_FOOD || f.hasFood();
 		if (settled && resting && f.restingTicks() > CANNOT_HEAL_TICKS && !canHeal) return new Next(Stance.CALM, "cannot_heal");
@@ -245,12 +262,18 @@ public final class Posture {
 		return new Next(rests(resting, f) ? Stance.RECOVER : Stance.RETREAT, null);
 	}
 
-	/** 現在安全到可以停下來(或繼續停著)回血。 */
+	/** 現在安全到可以停下來(或繼續停著)回血；普通難度以下開始停之前，射手要已經 {@link #SHOOTER_CLEAR_TICKS} 沒看到自己。 */
 	private static boolean rests(boolean resting, Withdrawal f) {
 		if (f.hardDifficulty()) return resting ? !exposed(true, f) : f.clearTicks() >= HARD_REST_CLEAR_TICKS;
 		return resting
 			? f.seenBy(RUN_SEEN_RANGE) == 0 && f.shootersSeeing(RUN_SHOOTER_RANGE) == 0 && f.within(RUN_NEAR_RANGE) == 0
-			: f.seenBy(REST_SEEN_RANGE) == 0 && f.shootersSeeing(REST_SHOOTER_RANGE) == 0 && f.within(REST_NEAR_RANGE) == 0;
+			: f.seenBy(REST_SEEN_RANGE) == 0 && f.shootersSeeing(REST_SHOOTER_RANGE) == 0 && f.within(REST_NEAR_RANGE) == 0
+				&& f.shooterClearTicks() >= SHOOTER_CLEAR_TICKS;
+	}
+
+	/** 射手的威脅還在：{@link #REST_SHOOTER_RANGE} 內有遠程怪看得到自己，或有東西正飛過來({@link Withdrawal#shooterClearTicks} 歸零)。 */
+	public static boolean shotAt(Withdrawal f) {
+		return f.shootersSeeing(REST_SHOOTER_RANGE) > 0 || f.projectileIncoming();
 	}
 
 	/**

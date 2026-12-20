@@ -1,6 +1,7 @@
 package blockagent.game.reflex;
 
 import blockagent.game.step.Kit;
+import blockagent.game.step.Streak;
 import blockagent.game.nav.Walk;
 import blockagent.core.combat.Posture;
 import blockagent.game.act.Bite;
@@ -66,6 +67,10 @@ final class RetreatReflex implements Reflex {
 	/** 這個 tick 態勢說該跑還是該停({@link #finished} 問的，{@link #act} 照做)。 */
 	private Posture.Stance wanted;
 	private int clearTicks;
+	/** 這次撤退有射手在附近(開始時附近有遠程怪，或之後有射手看到自己、有東西飛過來)：要等 {@link #unseen} 數滿才停。 */
+	private boolean shooterAround;
+	/** 射手連續幾 tick 沒看到自己、也沒有東西飛過來({@link Posture#shotAt})。 */
+	private final Streak unseen = new Streak();
 	private int recoverSince;
 	/** 這個任務撤退了幾次(第二次回血後就取消任務)。 */
 	private long retreatTask;
@@ -111,6 +116,9 @@ final class RetreatReflex implements Reflex {
 		stance = Posture.Stance.RETREAT;
 		wanted = Posture.Stance.RETREAT;
 		clearTicks = 0;
+		// 撤退前射手何時看過自己查不到：附近有射手(看不看得到都算)就從頭數，沒有就不用等
+		shooterAround = rangedNear(mc, Posture.REST_SHOOTER_RANGE);
+		unseen.reset();
 		guard.reset();
 		if (taskId != 0 && taskId == retreatTask) {
 			retreatCount++;
@@ -128,6 +136,9 @@ final class RetreatReflex implements Reflex {
 	public String finished(Minecraft mc, int activeTicks) {
 		Withdrawing facts = new Withdrawing(mc, activeTicks);
 		if (facts.hardDifficulty()) clearTicks = Posture.exposed(stance == Posture.Stance.RECOVER, facts) ? 0 : clearTicks + 1;
+		boolean shot = Posture.shotAt(facts);
+		shooterAround |= shot;
+		unseen.count(!shot);
 		Posture.Next next = Posture.retreating(stance, facts);
 		wanted = next.stance();
 		return next.ended();
@@ -186,7 +197,17 @@ final class RetreatReflex implements Reflex {
 
 		@Override
 		public boolean underFire() {
-			return p.hurtTime > 0 || ShieldGuard.incomingProjectile(mc);
+			return p.hurtTime > 0 || projectileIncoming();
+		}
+
+		@Override
+		public int shooterClearTicks() {
+			return shooterAround ? unseen.length() : Posture.SHOOTER_CLEAR_TICKS;
+		}
+
+		@Override
+		public boolean projectileIncoming() {
+			return ShieldGuard.incomingProjectile(mc);
 		}
 
 		@Override
@@ -447,6 +468,14 @@ final class RetreatReflex implements Reflex {
 			if (d > Combat.TRIGGER_RANGE && d <= Threats.attackRange(e) && (e == attacker || Threats.angry(e)) && p.hasLineOfSight(e)) out.add(e);
 		}
 		return out;
+	}
+
+	/** 這麼多格內有遠程威脅，看不看得到自己都算。 */
+	private static boolean rangedNear(Minecraft mc, double r) {
+		for (Sighting sighting : Sense.now(mc).threats(r)) {
+			if (sighting.distance() <= r && sighting.kind() == ThreatKind.RANGED) return true;
+		}
+		return false;
 	}
 
 	/** 這麼多格內看得到自己的遠程威脅數量(骷髏在 13–16 格就能射，撤退觸發不能漏掉)。 */

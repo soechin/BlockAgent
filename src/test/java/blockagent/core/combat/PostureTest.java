@@ -326,7 +326,7 @@ class PostureTest {
 
 	// ---- 撤退接手之後(retreating) ----
 
-	/** 撤退中的局面；預設是普通難度、血 5(停手線 8、回來線 14)、四下無人、吃得飽。 */
+	/** 撤退中的局面；預設是普通難度、血 5(停手線 8、回來線 14)、四下無人(射手早就沒看到自己)、吃得飽。 */
 	private static final class Flight implements Posture.Withdrawal {
 		private double hp = 5;
 		private boolean cannotOutrun;
@@ -337,6 +337,8 @@ class PostureTest {
 		/** 最近的怪離幾格(不論看不看得到)。 */
 		private double nearestAt = Double.MAX_VALUE;
 		private boolean underFire;
+		private boolean projectileIncoming;
+		private int shooterClearTicks = Posture.SHOOTER_CLEAR_TICKS;
 		private int clearTicks;
 		private int restingTicks;
 		private boolean usingItem;
@@ -386,6 +388,16 @@ class PostureTest {
 		@Override
 		public boolean underFire() {
 			return underFire;
+		}
+
+		@Override
+		public int shooterClearTicks() {
+			return shooterClearTicks;
+		}
+
+		@Override
+		public boolean projectileIncoming() {
+			return projectileIncoming;
 		}
 
 		@Override
@@ -481,5 +493,31 @@ class PostureTest {
 		assertEquals(true, Posture.exposed(false, flight().with(hard).with(f -> f.nearestAt = 20)), "還在跑：20 格內有怪就算暴露");
 		assertEquals(false, Posture.exposed(false, flight().with(hard).with(f -> f.nearestAt = 21)), "20 格外沒有怪 → 不算");
 		assertEquals(false, Posture.exposed(true, flight().with(hard).with(f -> f.nearestAt = 20)), "停下來之後：隔牆 10 格外的不算(遲滯)");
+	}
+
+	@Test
+	void normalDifficultyWaitsForShootersToLoseTrack() {
+		expect(Stance.RETREAT, null, Stance.RETREAT, flight().with(f -> f.shooterClearTicks = 59),
+			"底線：射手剛被擋住(還拉著弓、往自己走)→ 繼續跑，不停下來吃");
+		expect(Stance.RECOVER, null, Stance.RETREAT, flight().with(f -> f.shooterClearTicks = 60), "射手 3 秒沒看到自己(原版骷髏收弓)→ 停下來回血");
+		expect(Stance.RETREAT, null, Stance.RETREAT, flight().with(f -> {
+			f.hp = 14;
+			f.shooterClearTicks = 59;
+		}), "底線：射手剛被擋住、回來線跟著變低 → 邊跑邊回到回來線也不交回");
+		expect(Stance.RECOVER, null, Stance.RECOVER, flight().with(f -> {
+			f.hp = 14;
+			f.shooterClearTicks = 0;
+			f.shooterAt = 16;
+		}), "回血中射程外的射手看到自己 → 繼續回血，但還不交回");
+		expect(Stance.RECOVER, null, Stance.RECOVER, flight().with(f -> {
+			f.restingTicks = 201;
+			f.food = 17;
+			f.hasFood = false;
+			f.shooterClearTicks = 0;
+		}), "射手還盯著 → 不因回不了血就交回");
+		assertEquals(true, Posture.shotAt(flight().with(f -> f.shooterAt = 18)), "18 格內有射手看得到自己 → 射手的威脅還在");
+		assertEquals(false, Posture.shotAt(flight().with(f -> f.shooterAt = 19)), "18 格外的射手不算");
+		assertEquals(true, Posture.shotAt(flight().with(f -> f.projectileIncoming = true)), "看不到射手、但有箭飛過來 → 還在");
+		assertEquals(false, Posture.shotAt(flight().with(f -> f.seenAt = 5)), "近戰怪看得到自己不算射手的威脅");
 	}
 }
