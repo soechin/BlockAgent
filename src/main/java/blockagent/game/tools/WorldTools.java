@@ -761,7 +761,7 @@ final class WorldTools {
 			// 創造非指令模式只需要 1 個材料，不能用 fill - missing 反推持有量
 			int have = Inv.count(mc.player, design.material());
 			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("missing", Inv.id(design.material()) + ":" + missing)
-				.put("fill", count).put("have", have).raw(skipped), "not enough materials");
+				.put("fill", count).put("have", have).raw(check.fromClearingNote()).raw(skipped), "not enough materials");
 		}
 		if (count == 0) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().raw(skipped),

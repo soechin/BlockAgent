@@ -4,6 +4,7 @@ import blockagent.game.act.FillCommands;
 import blockagent.game.scan.BuildTarget;
 
 
+import blockagent.game.scan.BlockDrops;
 import blockagent.game.scan.BuildSite;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -18,7 +19,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -95,10 +98,11 @@ public final class BuildPreflight {
 	 * @param doors   最後用一般放置裝上的門(下半格)。
 	 * @param scaffoldKept 已經和設計相符、帳本還記成自己尋路墊腳的格子：開工後改記成正式放置({@link #keepScaffold})。
 	 */
+	/** @param fromClearing 清場挖下來一定掉、這次要用的料，已經從 {@code missing} 扣掉(見 {@code clearingDrops}) */
 	public record Check(boolean commands, Map<BlockPos, BuildTarget> targets, Map<BlockPos, BlockState> previous,
 				 List<BlockPos> plants, List<Cell> blockers, Map<Integer, EnumMap<State, Integer>> layers,
-				 int existing, Map<Item, Integer> missing, Map<BlockPos, BlockState> digs, Set<BlockPos> demolish,
-				 Map<BlockPos, BuildTarget> doors, Set<BlockPos> scaffoldKept) {
+				 int existing, Map<Item, Integer> missing, Map<Item, Integer> fromClearing, Map<BlockPos, BlockState> digs,
+				 Set<BlockPos> demolish, Map<BlockPos, BuildTarget> doors, Set<BlockPos> scaffoldKept) {
 		/** 開工後把和設計相符的自家墊腳改記成正式放置，之後尋路不會把蓋好的格子當墊腳拆掉。 */
 		public void keepScaffold(blockagent.game.world.OwnershipTracker tracker) {
 			for (BlockPos pos : scaffoldKept) tracker.keepAsFormal(pos);
@@ -106,8 +110,17 @@ public final class BuildPreflight {
 
 		/** 缺料清單 {@code id:數量,...}。 */
 		public String missingList() {
+			return counts(missing);
+		}
+
+		/** 算進來的清場掉落 {@code from_clearing=id:數量,...}；沒有時是空字串。 */
+		public String fromClearingNote() {
+			return fromClearing.isEmpty() ? "" : "from_clearing=" + counts(fromClearing);
+		}
+
+		private static String counts(Map<Item, Integer> items) {
 			Map<String, Integer> m = new LinkedHashMap<>();
-			missing.forEach((item, amount) -> m.put(Inv.id(item), amount));
+			items.forEach((item, amount) -> m.put(Inv.id(item), amount));
 			return Kv.counts(m);
 		}
 
@@ -174,6 +187,7 @@ public final class BuildPreflight {
 				text.append("\n").append(kv);
 			}
 			text.append("\nmissing=").append(missingList());
+			if (!fromClearing.isEmpty()) text.append(" ").append(fromClearingNote());
 			int end = Math.min(offset + AreaInspection.PAGE_SIZE, blockers.size());
 			for (int i = offset; i < end; i++) text.append("\n- ").append(blockers.get(i).description());
 			if (end < blockers.size()) text.append("\nnext_offset=").append(end);
@@ -419,6 +433,7 @@ public final class BuildPreflight {
 		var blockers = positions.stream().filter(issues::containsKey).map(issues::get).toList();
 		blockers.forEach(cell -> count(layers, cell.pos(), cell.state()));
 		Map<Item, Integer> missing = new LinkedHashMap<>();
+		Map<Item, Integer> fromClearing = new LinkedHashMap<>();
 		if (!commands) {
 			Map<Item, Integer> required = new LinkedHashMap<>();
 			for (BuildTarget target : targets.values()) {
@@ -427,14 +442,33 @@ public final class BuildPreflight {
 				required.merge(item, 1, Integer::sum);
 			}
 			for (BuildTarget door : doors.values()) required.merge(door.state().getBlock().asItem(), 1, Integer::sum);
-			// 創造模式放方塊不會用掉，每種有 1 個就夠(牆、房子、藍圖都一樣)
+			// 創造模式放方塊不會用掉，每種有 1 個就夠(牆、房子、藍圖都一樣)；挖了也不掉東西
 			boolean onePerType = Creative.isCreative(mc);
+			Map<Item, Integer> drops = onePerType ? Map.of() : clearingDrops(mc.player, digs);
 			required.forEach((item, amount) -> {
-				int shortage = (onePerType ? 1 : amount) - Inv.count(mc.player, item);
-				if (shortage > 0) missing.put(item, shortage);
+				int need = (onePerType ? 1 : amount) - Inv.count(mc.player, item);
+				int dug = Math.min(Math.max(need, 0), drops.getOrDefault(item, 0));
+				if (dug > 0) fromClearing.put(item, dug);
+				if (need - dug > 0) missing.put(item, need - dug);
 			});
 		}
-		return new Check(commands, targets, previous, plants, blockers, layers, existing, missing, digs, demolish, doors, scaffoldKept);
+		return new Check(commands, targets, previous, plants, blockers, layers, existing, missing, fromClearing, digs, demolish, doors,
+			scaffoldKept);
+	}
+
+	/**
+	 * 清場(挖天然方塊、拆舊版本與墊腳)一定掉的物品：每格用 {@code BuildTask} 清場時會拿的工具
+	 * ({@code BreakBlock.equipBestTool} 挑的 {@link Inv#findDefaultMiningTool}，沒有就空手)，照原版掉落表的保底數量({@link BlockDrops#guaranteed})。
+	 * 清場後 {@code BuildTask} 先撿掉落物再開始放，所以這些可以算進材料；看運氣才掉的不算。
+	 */
+	private static Map<Item, Integer> clearingDrops(Player player, Map<BlockPos, BlockState> digs) {
+		Map<Item, Integer> out = new LinkedHashMap<>();
+		for (BlockState state : digs.values()) {
+			int slot = Inv.findDefaultMiningTool(player, state, Inv.MAIN_SIZE);
+			ItemStack tool = slot < 0 ? ItemStack.EMPTY : Inv.stackAt(player, slot);
+			BlockDrops.guaranteed(state, tool).forEach((item, n) -> out.merge(item, n, Integer::sum));
+		}
+		return out;
 	}
 
 	private static void count(Map<Integer, EnumMap<State, Integer>> layers, BlockPos pos, State state) {

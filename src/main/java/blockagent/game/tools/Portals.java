@@ -118,7 +118,7 @@ public final class Portals {
 				"pick another spot with x,y,z on flat ground, or clear those cells");
 		}
 		if (!check.missing().isEmpty()) {
-			return ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", check.missingList()), "not enough materials",
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, at.put("missing", check.missingList()).raw(check.fromClearingNote()), "not enough materials",
 				"a portal needs " + PortalPlanner.OBSIDIAN + " obsidian (mine with a diamond pickaxe, or pour water on lava sources)");
 		}
 		Task frame = null;

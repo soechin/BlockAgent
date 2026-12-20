@@ -510,7 +510,7 @@ public final class Blueprints {
 			return ToolResult.ok(Kv.of("OK done").put("task", tool).put("note", "site already matches the blueprint").raw(summary));
 		}
 		if (!check.missing().isEmpty()) {
-			return error(blueprint, ErrorCode.MISSING_MATERIALS, Kv.of().raw(summary).put("missing", check.missingList()), "not enough materials",
+			return error(blueprint, ErrorCode.MISSING_MATERIALS, Kv.of().raw(summary).put("missing", check.missingList()).raw(check.fromClearingNote()), "not enough materials",
 				"gather them, then build_blueprint action=resume id=" + blueprint.id());
 		}
 		Runnable done = check.blockers().isEmpty() ? applied : () -> {

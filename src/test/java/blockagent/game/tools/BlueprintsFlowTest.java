@@ -440,4 +440,57 @@ class BlueprintsFlowTest {
 		assertEquals(BuildPreflight.OTHERS, reasons.get(others), reasons.toString());
 		assertEquals(BuildPreflight.OWN_BUILD + " want=oak_planks", reasons.get(mine), reasons.toString());
 	}
+
+	/**
+	 * 改版後新設計要一塊木板，舊版本多出來的那塊自己的木板要拆：背包沒有木板也開工，拆下來的那塊就夠蓋
+	 * (2026-12-19 的 build_blueprint update 背包 0、拆除會回收的料沒算，回報缺料)。
+	 * 舊的那格就在腳邊，掉落物不用走過去就撿得到(這個骨架的導航不會走)。
+	 */
+	@Test
+	void theBlockDemolishedFromTheOldVersionPaysForTheNewOne() throws IOException {
+		site();
+		BlockPos a = new BlockPos(2, 64, 0), old = new BlockPos(1, 64, 0);
+		own(old);
+		save(a, 1, "[{\"origin\":\"1,64,0\",\"parts\":[{\"from\":\"0,0,0\",\"block\":\"oak_planks\"}]}]");
+
+		ToolResult started = call("resume");
+		assertTrue(started.isOk(), started.text());
+		Event done = finish(3000);
+
+		assertTrue(done.text().contains("result=built"), done.text());
+		assertTrue(c.serverBlock(a).is(Blocks.OAK_PLANKS) && c.serverBlock(old).isAir(), done.text());
+	}
+
+	/** 拆下來的不夠：缺料只算差的那些，並寫出已經算進拆除回收的數量。 */
+	@Test
+	void stillShortAfterTheDemolitionSaysWhatTheClearingCovers() throws IOException {
+		site();
+		BlockPos a = new BlockPos(2, 64, 0), old = new BlockPos(1, 64, 0);
+		own(old);
+		save(a, 2, "[{\"origin\":\"1,64,0\",\"parts\":[{\"from\":\"0,0,0\",\"block\":\"oak_planks\"}]}]");
+
+		ToolResult result = call("resume");
+
+		assertEquals("MISSING_MATERIALS", result.code(), result.text());
+		assertTrue(result.text().contains("missing=oak_planks:1 from_clearing=oak_planks:1"), result.text());
+	}
+
+	/** 設計要圓石的格子上是天然石頭：有鎬子挖下來就是圓石(26.3 {@code loot_table/blocks/stone.json})，不算缺料；沒有鎬子石頭什麼都不掉，照樣缺。 */
+	@Test
+	void naturalStoneDugWithAPickaxePaysForTheCobblestoneOnlyWithAPickaxe() {
+		site();
+		BlockPos at = new BlockPos(2, 64, 0);
+		c.block(at, Blocks.STONE);
+		var cells = new LinkedHashMap<BlockPos, BuildTarget>();
+		cells.put(at, new BuildTarget(Blocks.COBBLESTONE.defaultBlockState(), Set.of()));
+		var design = new BuildPreflight.Design(cells, AreaInspection.Region.between(at, at), null, Set.of());
+
+		var bare = BuildPreflight.inspect(h.kit.guard, c.mc, design);
+		assertEquals(java.util.Map.of(Items.COBBLESTONE, 1), bare.missing(), "沒有鎬子挖石頭不掉東西");
+
+		c.give(0, Items.STONE_PICKAXE, 1);
+		var withPickaxe = BuildPreflight.inspect(h.kit.guard, c.mc, design);
+		assertEquals(java.util.Map.of(), withPickaxe.missing(), withPickaxe.missingList());
+		assertEquals(1, withPickaxe.digs().size());
+	}
 }
