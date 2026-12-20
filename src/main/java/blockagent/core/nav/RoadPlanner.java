@@ -5,21 +5,26 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 開路({@code make_path})排路：水平固定在 {@link RoadLine} 的直線上，每一步往前一欄；只決定每一欄的高度與那一步怎麼施工。
  * <p>
  * 狀態是「第幾欄 × 腳的高度」，一欄一欄往前推(動態規劃，不用 A*、不用估計值)。一個狀態往下一欄的走法照開路的規則展開
  * ({@link ActionRules#expand}：擋住的挖掉、沒地的補上、危險邊補成 3 格寬、岩漿堵住、岩漿塊換掉)，只留落在下一欄、
- * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})，而且不切斷原本走得通的地方({@link PassageGuard})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
+ * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
  * 加上離斜線的格數乘 {@link #OFF_SLOPE_TICKS}：坡平均好走，一格高的小丘照樣走上去，不必挖一排。
  * <p>
  * 結果照 {@link SearchResult} 回報：開到目的地是 {@code REACHED}；下一欄沒載入時排到載入範圍為止，回報 {@code PARTIAL}，
  * 走到再接著排；下一欄任何高度都排不出步驟時，排到擋住之前那一欄，回報 {@code PARTIAL}，人站在擋住之前再排一次，
  * 回報 {@code NO_PATH}，{@code phase1StopReason} 寫著停在哪、被什麼擋住(搜尋擋下的次數照 {@link ActionRules.Rejections} 附上)。
  * 不繞路。
+ * <p>
+ * 排完再看整條路開完的世界有沒有切斷原本走得通的地方({@link PassageGuard})：有就把牽涉的改動格列為不准動、重排
+ * (最多 {@link #PASSAGE_ROUNDS} 次)，排出不切斷的路，或停在切斷之前({@link #plan})。
  */
 public final class RoadPlanner {
 	/**
@@ -45,6 +50,13 @@ public final class RoadPlanner {
 	/** 停下原因的開頭：目的地的高度差比剩下的水平距離大，每欄上下一格排不下。 */
 	public static final String TOO_STEEP = "too_steep";
 
+	/**
+	 * 排出來的路切斷了原本走得通的地方時，最多排幾次(含第一次)。每一次都把上一次切斷處的改動格列為不准動，同一處不會再用同一批格子；
+	 * 一欄最多看 2 × {@link #OFF_SLOPE_LIMIT} + 1 個高度，一處交叉每換一個高度至少用掉一次，這個次數夠一處交叉把每個高度都試過
+	 * (離線實測：{@code ManyRoadsReplayTest} 的路最多用到 5 次，地獄堡壘第 3 條 680 欄用到 7 次)。
+	 */
+	static final int PASSAGE_ROUNDS = 2 * OFF_SLOPE_LIMIT + 1;
+
 	/** 排路時當作填料用不完(缺料不進價錢，採用前照身上的量截斷，見 {@code RoadFill})。 */
 	private static final int PLANNING_SCAFFOLD = 1_000_000;
 
@@ -65,7 +77,86 @@ public final class RoadPlanner {
 	 */
 	static SearchResult plan(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config, List<String> detail) {
 		RoadLine line = new RoadLine(road);
-		ActionRules.Rejections rej = new ActionRules.Rejections();
+		Set<Long> forbidden = new HashSet<>();
+		boolean deferTail = true;
+		int expanded = 0;
+		for (int round = 1; ; round++) {
+			if (detail != null) detail.clear();
+			Tally tally = new Tally();
+			SearchResult r = layout(grid, sx, sy, sz, road, rules, config, detail, forbidden, expanded, tally);
+			expanded = r.stats().expandedNodes();
+			if (!r.hasPath()) return r;
+			List<PassageGuard.Cut> cuts = PassageGuard.check(grid, r.steps(), rules, config);
+			if (cuts.isEmpty()) return r;
+			List<PassageGuard.Cut> now = new ArrayList<>();
+			List<PassageGuard.Cut> later = new ArrayList<>();
+			boolean tailOpen = deferTail && r.status() == SearchResult.Status.PARTIAL;
+			for (PassageGuard.Cut c : cuts) (tailOpen && nearTail(line, r.steps().getLast(), c) ? later : now).add(c);
+			if (now.isEmpty()) {
+				int k = first(later).step();
+				if (k > 0) return truncated(r, k, r.status(), r.phase1StopReason(), expanded, sx, sy, sz, tally.rej, config);
+				// 切斷前面一步都沒有：從這裡再排還是同一個尾端，沒有下一段會接回去，當成開完的世界判斷
+				deferTail = false;
+				now = later;
+			}
+			if (round == PASSAGE_ROUNDS) {
+				PassageGuard.Cut c = first(now);
+				PathStep st = r.steps().get(c.step());
+				String why = "blocked at " + st.toX() + "," + st.toY() + "," + st.toZ() + ": "
+					+ new ActionRules.Why(st.kind(), st.toX(), st.toY(), st.toZ(), RULE_CUTS_PASSAGE, c.cell()[0], c.cell()[1], c.cell()[2])
+					+ " (" + PASSAGE_ROUNDS + " plans tried, each kept off the cells the one before would cut with);" + counts(tally.rej)
+					+ " one_way=" + tally.oneWay + " " + CUTS + "=" + tally.cuts;
+				return truncated(r, c.step(), c.step() > 0 ? SearchResult.Status.PARTIAL : SearchResult.Status.NO_PATH, why, expanded, sx, sy, sz,
+					tally.rej, config);
+			}
+			for (PassageGuard.Cut c : now) forbidden.addAll(c.cells());
+		}
+	}
+
+	/** 排一次路(不看切斷)時順便數的：展開擋下的次數、判成單向的步數、碰到不准動的格子而排掉的步數。 */
+	private static final class Tally {
+		private final ActionRules.Rejections rej = new ActionRules.Rejections();
+		private int oneWay;
+		private int cuts;
+	}
+
+	/** 最前面那一處切斷。 */
+	private static PassageGuard.Cut first(List<PassageGuard.Cut> cuts) {
+		PassageGuard.Cut best = cuts.getFirst();
+		for (PassageGuard.Cut c : cuts) {
+			if (c.step() < best.step()) best = c;
+		}
+		return best;
+	}
+
+	/**
+	 * 這處切斷的範圍碰得到下一段排路會改動的格子：下一段的第一步從計畫的最後一欄出發(挖那一欄的頭頂)，落在線上的下一欄，
+	 * 兩側補路邊離這兩欄不超過一欄；範圍外擴一欄後含這兩欄之一，就是下一段可能把它接回去。
+	 */
+	private static boolean nearTail(RoadLine line, PathStep end, PassageGuard.Cut c) {
+		if (c.near(end.toX(), end.toZ(), 1)) return true;
+		int i = line.indexOf(end.toX(), end.toZ());
+		return i >= 0 && i + 1 < line.size() && c.near(line.x(i + 1), line.z(i + 1), 1);
+	}
+
+	/** {@code r} 的計畫只留前 {@code k} 步(停在第 k 步之前)，狀態與原因換成 {@code status}、{@code why}。 */
+	private static SearchResult truncated(SearchResult r, int k, SearchResult.Status status, String why, int expanded, int sx, int sy, int sz,
+										  ActionRules.Rejections rej, SearchConfig config) {
+		List<PathStep> kept = List.copyOf(r.steps().subList(0, k));
+		double cost = 0;
+		for (PathStep st : kept) cost += st.costTicks();
+		return result(kept.isEmpty() && status == SearchResult.Status.PARTIAL ? SearchResult.Status.NO_PATH : status, why, kept, cost, expanded,
+			sx, sy, sz, rej, config);
+	}
+
+	/**
+	 * 照直線排一次路：不准動 {@code forbidden} 裡的格子({@link Goal#key})，不看整條路開完有沒有切斷({@link #plan} 排完再看)。
+	 * {@code expandedBefore} 是前幾次排路展開的狀態數(加進結果)。
+	 */
+	private static SearchResult layout(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config, List<String> detail,
+									   Set<Long> forbidden, int expandedBefore, Tally tally) {
+		RoadLine line = new RoadLine(road);
+		ActionRules.Rejections rej = tally.rej;
 		int last = line.size() - 1;
 		if (road.reached(sx, sy, sz)) return result(SearchResult.Status.REACHED, null, List.of(), 0, 0, sx, sy, sz, rej, config);
 		int here = line.indexOf(sx, sz);
@@ -83,7 +174,7 @@ public final class RoadPlanner {
 		Map<Integer, State> layer = new HashMap<>();
 		State start = new State(here >= 0 ? here : first - 1, sy, 0, null, null, false);
 		layer.put(sy, start);
-		int expanded = 0;
+		int expanded = expandedBefore;
 		int oneWay = 0;
 		int cuts = 0;
 		List<PathStep> scratch = new ArrayList<>();
@@ -92,7 +183,7 @@ public final class RoadPlanner {
 			int nx = line.x(next), nz = line.z(next);
 			ActionRules.Rejections stepRej = new ActionRules.Rejections();
 			Map<Integer, State> reached = new HashMap<>();
-			Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, stepRej, scratch);
+			Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, stepRej, scratch, forbidden);
 			for (State s : layer.values()) {
 				int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
 				oneWay += leg.step(s, cx, cz, nx, nz, next, next, s.y() - 1, s.y() + 1, reached);
@@ -111,14 +202,16 @@ public final class RoadPlanner {
 			}
 			expanded += leg.expanded;
 			cuts += leg.cuts;
+			tally.oneWay = oneWay;
+			tally.cuts = cuts;
 			add(rej, stepRej);
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
 				List<PathStep> steps = chain(best);
-				List<ActionRules.Why> whys = explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, best);
+				List<ActionRules.Why> whys = explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, best, forbidden);
 				if (detail != null) {
 					for (State s : layer.values()) {
-						for (ActionRules.Why w : s == best ? whys : explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, s)) {
+						for (ActionRules.Why w : s == best ? whys : explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, s, forbidden)) {
 							int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
 							detail.add("from " + cx + "," + s.y() + "," + cz + (s == best ? " (stop) " : " ") + w);
 						}
@@ -155,12 +248,14 @@ public final class RoadPlanner {
 		private final Goal padGoal;
 		private final ActionRules.Rejections rej;
 		private final List<PathStep> scratch;
+		/** 不准動的格子(前一次排出的路在這些格子切斷了原本走得通的地方，{@link #plan})。 */
+		private final Set<Long> forbidden;
 		private int expanded;
-		/** 會切斷原本走得通的地方而排掉的步數({@link PassageGuard})。 */
+		/** 要動不准動的格子而排掉的步數。 */
 		private int cuts;
 
 		Leg(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int last, Goal padGoal,
-			ActionRules.Rejections rej, List<PathStep> scratch) {
+			ActionRules.Rejections rej, List<PathStep> scratch, Set<Long> forbidden) {
 			this.grid = grid;
 			this.rules = rules;
 			this.config = config;
@@ -170,6 +265,7 @@ public final class RoadPlanner {
 			this.padGoal = padGoal;
 			this.rej = rej;
 			this.scratch = scratch;
+			this.forbidden = forbidden;
 		}
 
 		/**
@@ -196,7 +292,7 @@ public final class RoadPlanner {
 				double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(slopeAt));
 				State old = into.get(ny);
 				if (old != null && old.cost() <= cost) continue;
-				if (PassageGuard.cut(grid, built, rules, config, st) != null) {
+				if (forbiddenCell(st, forbidden) != null) {
 					cuts++;
 					continue;
 				}
@@ -337,26 +433,26 @@ public final class RoadPlanner {
 	 * 只在排不下去時跑，平常的排路與 goto 不收集。
 	 */
 	private static List<ActionRules.Why> explain(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int i,
-												 int sx, int sz, Goal padGoal, int last, State s) {
+												 int sx, int sz, Goal padGoal, int last, State s, Set<Long> forbidden) {
 		int next = i + 1;
 		int nx = line.x(next), nz = line.z(next);
 		int cx = s.parent() == null ? sx : line.x(i), cz = s.parent() == null ? sz : line.z(i);
-		List<ActionRules.Why> whys = explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, nx, nz, next);
+		List<ActionRules.Why> whys = explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, nx, nz, next, forbidden);
 		if (cx == nx || cz == nz) return whys;
 		// 斜向：兩步正向經過的轉角，第一步各被什麼擋下；走得到轉角的，第二步各被什麼擋下
-		Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, new ActionRules.Rejections(), new ArrayList<>());
+		Leg leg = new Leg(grid, rules, config, line, road, last, padGoal, new ActionRules.Rejections(), new ArrayList<>(), forbidden);
 		for (int[] c : new int[][] {{nx, cz}, {cx, nz}}) {
-			whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, c[0], c[1], i));
+			whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, s, cx, cz, c[0], c[1], i, forbidden));
 			Map<Integer, State> mids = new HashMap<>();
 			leg.step(s, cx, cz, c[0], c[1], i, i, s.y() - 1, s.y() + 1, mids);
-			for (State mid : mids.values()) whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, mid, c[0], c[1], nx, nz, next));
+			for (State mid : mids.values()) whys.addAll(explainStep(grid, rules, config, line, road, last, padGoal, mid, c[0], c[1], nx, nz, next, forbidden));
 		}
 		return whys;
 	}
 
 	/** {@link #explain} 的一步：狀態 {@code s}(人站在 (cx, s.y(), cz))往 (tx, tz) 那一欄(照第 {@code slopeAt} 欄的斜線)。 */
 	private static List<ActionRules.Why> explainStep(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int last,
-													 Goal padGoal, State s, int cx, int cz, int tx, int tz, int slopeAt) {
+													 Goal padGoal, State s, int cx, int cz, int tx, int tz, int slopeAt, Set<Long> forbidden) {
 		int next = slopeAt;
 		int nx = tx, nz = tz;
 		ActionRules.Rejections rej = new ActionRules.Rejections();
@@ -379,7 +475,7 @@ public final class RoadPlanner {
 			else rule = oneWay(built, rules, config, s, st);
 			if (rule != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, rule, nx, ny, nz));
 			if (rule != null && rule.startsWith(ONE_WAY_BACK)) whys.addAll(whyNotBack(built, rules, config, st));
-			int[] cut = rule == null ? PassageGuard.cut(grid, built, rules, config, st) : null;
+			int[] cut = rule == null ? forbiddenCell(st, forbidden) : null;
 			if (cut != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, RULE_CUTS_PASSAGE, cut[0], cut[1], cut[2]));
 		}
 		return whys;
@@ -458,6 +554,15 @@ public final class RoadPlanner {
 			if (corner) return true;
 		}
 		return false;
+	}
+
+	/** {@code st} 要動的第一個不准動的格子 {x, y, z}；沒有回 null。 */
+	private static int[] forbiddenCell(PathStep st, Set<Long> forbidden) {
+		if (forbidden.isEmpty()) return null;
+		for (PathStep.BlockChange ch : st.changes()) {
+			if (forbidden.contains(Goal.key(ch.x(), ch.y(), ch.z()))) return new int[] {ch.x(), ch.y(), ch.z()};
+		}
+		return null;
 	}
 
 	/** 從 (x, y, z) 只用走的一步到得了哪裡。 */

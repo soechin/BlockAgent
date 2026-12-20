@@ -53,7 +53,6 @@ class RoadPassageTest {
 		g.fill(0, 64, 21, 0, 65, 22, Cell.AIR);
 
 		SearchResult r = road(g, 0, 64, 22, 1, 52, 35);
-		System.out.println("X-CROSS " + r);
 
 		assertTrue(walkableBothWays(built(g, r), oldTop, oldBottom), "開完新路之後舊礦道兩端仍走得通：" + r.steps());
 		// 目的地太陡，排不出同高接上或上下錯開的高度：停在交叉之前，停下原因說出會切斷既有通道
@@ -74,7 +73,6 @@ class RoadPassageTest {
 			g.fill(-6, roadY, -6, -6, roadY + 1, -6, Cell.AIR);
 
 			SearchResult r = road(g, -6, roadY, -6, 6, roadY, 6);
-			System.out.println("DIAG-TUNNEL y=" + roadY + " " + r);
 
 			assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 			assertTrue(walkableBothWays(built(g, r), west, east), "通道兩端仍走得通(路高 " + roadY + ")：" + r.steps());
@@ -93,7 +91,6 @@ class RoadPassageTest {
 		g.fill(-6, 18, -6, -6, 19, -6, Cell.AIR);
 
 		SearchResult r = road(g, -6, 18, -6, 6, 6, 6);
-		System.out.println("STEEP-DIAG " + r);
 
 		assertTrue(walkableBothWays(built(g, r), west, east), "通道兩端仍走得通：" + r.steps());
 	}
@@ -103,13 +100,11 @@ class RoadPassageTest {
 	void roadsIntoAndOutOfTheGroundFromTheSurfaceStillDig() {
 		SyntheticGrid down = new SyntheticGrid().ground(0, -30);
 		SearchResult r = road(down, 0, 1, 0, 20, -8, 3);
-		System.out.println("SURFACE-DOWN " + r);
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(r.stats().breaksInPath() > 0, "挖了：" + r);
 
 		SyntheticGrid up = new SyntheticGrid().ground(0, -30).fill(0, -8, 0, 0, -7, 0, Cell.AIR);
 		r = road(up, 0, -8, 0, 20, 1, -3);
-		System.out.println("SURFACE-UP " + r);
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 	}
 
@@ -119,13 +114,12 @@ class RoadPassageTest {
 		SyntheticGrid g = new SyntheticGrid().ground(0, -30);
 		g.fill(4, 1, -3, 6, 1, 3, ROCK).fill(10, 0, -3, 12, 0, 3, Cell.AIR).fill(15, 1, -3, 15, 2, 3, ROCK);
 		SearchResult r = road(g, 0, 1, 0, 20, 1, 0);
-		System.out.println("SURFACE-BUMPY " + r);
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 	}
 
 	/**
 	 * 大洞穴(15 × 15、6 格高)被路從洞壁的半高處橫穿：開完之後洞穴兩邊(路的南北兩側的洞底)仍只用走的互相走得到；
-	 * 路和洞底接不接得上印出來看(規則不要求接上)。
+	 * 路下到洞底走過去，兩端都和洞底接得上(規則不要求接上，這是現在排出來的樣子)。
 	 */
 	@Test
 	void aLargeCaveCrossedByARoadStaysConnectedAcrossIt() {
@@ -136,15 +130,18 @@ class RoadPassageTest {
 
 		SearchResult r = road(g, -16, 3, 0, 16, 3, 0);
 		OverlayGrid built = built(g, r);
-		System.out.println("CAVE " + r);
-		System.out.println("CAVE road-start<->cave-floor north=" + walkableBothWays(built, new int[] {-16, 3, 0}, north)
-			+ " road-end<->cave-floor south=" + (r.steps().isEmpty() ? "-" : walkableBothWays(built,
-			new int[] {r.steps().getLast().toX(), r.steps().getLast().toY(), r.steps().getLast().toZ()}, south)));
 
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(walkableBothWays(built, north, south), "洞穴兩邊仍走得通：" + r.steps());
+		// 路下到洞底走過去：路的兩端都和洞底接得上
+		assertTrue(walkableBothWays(built, new int[] {-16, 3, 0}, north), "路的起點走得到洞底：" + r.steps());
+		assertTrue(walkableBothWays(built, new int[] {16, 3, 0}, south), "路的終點走得到洞底：" + r.steps());
 	}
 
-	/** 很深的大洞穴(洞底在路下面 8 格)被路從高處架過：洞穴兩邊經由橋下仍互相走得到。 */
+	/**
+	 * 很深的大洞穴(洞底在路下面 8 格)被路從高處架過：洞穴兩邊經由橋下仍互相走得到。
+	 * 路是 3 格寬的橋，和洞底接不上(規則不要求接上：洞底原本就到不了路的高度)。
+	 */
 	@Test
 	void aDeepCaveBridgedHighAboveStaysConnectedUnderTheBridge() {
 		SyntheticGrid g = new SyntheticGrid().fill(-20, -12, -14, 20, 16, 14, ROCK);
@@ -154,8 +151,6 @@ class RoadPassageTest {
 
 		SearchResult r = road(g, -16, 3, 0, 16, 3, 0);
 		OverlayGrid built = built(g, r);
-		System.out.println("DEEP-CAVE " + r);
-		System.out.println("DEEP-CAVE road-start<->cave-floor north=" + walkableBothWays(built, new int[] {-16, 3, 0}, north));
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(walkableBothWays(built, north, south), "洞穴兩邊仍走得通：" + r.steps());
