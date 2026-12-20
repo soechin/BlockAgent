@@ -838,4 +838,38 @@ class MineTaskFlowTest {
 		assertEquals(java.util.Set.of(Items.OAK_LOG), MineTask.expectedDropItems(List.of(Blocks.OAK_LOG), false));
 		assertEquals(java.util.Set.of(Items.OAK_LOG), MineTask.expectedDropItems(List.of(Blocks.OAK_LOG), true));
 	}
+
+	/**
+	 * 草方塊不用絲綢之觸只掉泥土(26.3 {@code loot_table/blocks/grass_block.json})：挖到的泥土算收到。
+	 * 2026-12-19 那次把泥土當成沒收到，挖了 6 格就以掉落物撿不到(PATH_BLOCKED)結案。
+	 */
+	@Test
+	void grassBlockCountsTheDirtItDrops() {
+		Site s = new Site();
+		for (int z = -4; z <= 4; z++) s.c.block(new BlockPos(6, 64, z), Blocks.GRASS_BLOCK);
+		s.c.drops(Blocks.GRASS_BLOCK, Items.DIRT, 1);
+		s.c.give(0, Items.IRON_SHOVEL, 1);
+		s.task = new MineTask(s.h.kit, List.of(Blocks.GRASS_BLOCK), "grass_block", 8, 16, false);
+		assertTrue(s.h.start(s.task).isOk());
+
+		Event done = s.finish(2000);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=grass_block collected=8/8 mined=8 "), done.text());
+		assertEquals(8, s.c.count(Items.DIRT));
+	}
+
+	/** 掉落照原版方塊掉落表：會掉別的東西、只有剪刀或絲綢之觸才掉自己、看運氣才掉的都列進來。 */
+	@Test
+	void expectedDropItemsFollowTheVanillaLootTables() {
+		assertEquals(java.util.Set.of(Items.DIRT), MineTask.expectedDropItems(List.of(Blocks.GRASS_BLOCK), false));
+		assertEquals(java.util.Set.of(Items.GRASS_BLOCK), MineTask.expectedDropItems(List.of(Blocks.GRASS_BLOCK), true));
+		// 剪刀掉草本身，其他工具 1/8 掉小麥種子
+		assertEquals(java.util.Set.of(Items.SHORT_GRASS, Items.WHEAT_SEEDS), MineTask.expectedDropItems(List.of(Blocks.SHORT_GRASS), false));
+		assertEquals(java.util.Set.of(Items.DIRT), MineTask.expectedDropItems(List.of(Blocks.MYCELIUM, Blocks.PODZOL, Blocks.DIRT_PATH), false));
+		assertEquals(java.util.Set.of(Items.NETHERRACK), MineTask.expectedDropItems(List.of(Blocks.CRIMSON_NYLIUM), false));
+		assertEquals(java.util.Set.of(), MineTask.expectedDropItems(List.of(Blocks.GLASS), false));
+		assertEquals(java.util.Set.of(Items.GLASS), MineTask.expectedDropItems(List.of(Blocks.GLASS), true));
+		assertEquals(java.util.Set.of(Items.STRING, Items.COBWEB), MineTask.expectedDropItems(List.of(Blocks.COBWEB), false));
+	}
 }

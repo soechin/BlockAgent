@@ -22,6 +22,7 @@ import blockagent.game.act.BreakBlock;
 import blockagent.game.nav.Goals;
 import blockagent.game.nav.Nav;
 import blockagent.game.nav.NavWindow;
+import blockagent.game.scan.BlockDrops;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Reach;
@@ -50,8 +51,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -249,48 +248,10 @@ public final class MineTask extends Task {
 		return blockSet.contains(state.getBlock());
 	}
 
-	/** 依是否使用絲綢之觸回傳目標方塊實際預期的掉落物品集合(僅使用 registry 路徑查表以符合靜態規則)。 */
+	/** 依是否使用絲綢之觸回傳目標方塊可能掉的物品集合(照原版方塊掉落表，見 {@link BlockDrops#possible})。 */
 	public static Set<Item> expectedDropItems(List<Block> targets, boolean silkTouch) {
 		Set<Item> out = new LinkedHashSet<>();
-		for (Block b : targets) {
-			Item blockItem = b.asItem();
-			if (silkTouch) {
-				if (!new ItemStack(blockItem).isEmpty()) out.add(blockItem);
-				continue;
-			}
-			String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
-			String dropPath = switch (path) {
-				case "iron_ore", "deepslate_iron_ore" -> "raw_iron";
-				case "copper_ore", "deepslate_copper_ore" -> "raw_copper";
-				case "gold_ore", "deepslate_gold_ore" -> "raw_gold";
-				case "nether_gold_ore", "gilded_blackstone" -> "gold_nugget";
-				case "coal_ore", "deepslate_coal_ore" -> "coal";
-				case "diamond_ore", "deepslate_diamond_ore" -> "diamond";
-				case "emerald_ore", "deepslate_emerald_ore" -> "emerald";
-				case "lapis_ore", "deepslate_lapis_ore" -> "lapis_lazuli";
-				case "redstone_ore", "deepslate_redstone_ore" -> "redstone";
-				case "nether_quartz_ore" -> "quartz";
-				case "stone" -> "cobblestone";
-				case "deepslate" -> "cobbled_deepslate";
-				case "glowstone" -> "glowstone_dust";
-				case "clay" -> "clay_ball";
-				case "snow", "snow_block" -> "snowball";
-				case "gravel" -> "flint";
-				case "amethyst_cluster" -> "amethyst_shard";
-				case "sea_lantern" -> "prismarine_crystals";
-				case "melon" -> "melon_slice";
-				default -> null;
-			};
-			if (dropPath != null) {
-				BuiltInRegistries.ITEM.getOptional(Identifier.withDefaultNamespace(dropPath)).ifPresent(out::add);
-				// 鍍金黑石與礫石在非絲綢之觸下仍可能直接掉落原方塊本身
-				if (("gilded_blackstone".equals(path) || "gravel".equals(path)) && !new ItemStack(blockItem).isEmpty()) {
-					out.add(blockItem);
-				}
-			} else if (!new ItemStack(blockItem).isEmpty()) {
-				out.add(blockItem);
-			}
-		}
+		for (Block b : targets) out.addAll(BlockDrops.possible(b, silkTouch));
 		return Set.copyOf(out);
 	}
 

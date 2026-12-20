@@ -1,6 +1,7 @@
 package blockagent.core;
 
 
+import blockagent.core.items.BlockLoot;
 import blockagent.core.items.Recipes;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -22,11 +23,13 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 從 Minecraft jar 讀原版的配方與物品 tag(26.3 客戶端 jar 內建 2,042 個配方)。
+ * 從 Minecraft jar 讀原版的配方、物品 tag 與方塊掉落表(26.3 客戶端 jar 內建 2,042 個配方、1,201 個方塊掉落表)。
  */
 public final class VanillaData {
 	private static final String RECIPE_DIR = "data/minecraft/recipe/";
 	private static final String ITEM_TAG_DIR = "data/minecraft/tags/item/";
+	private static final String BLOCK_LOOT_DIR = "data/minecraft/loot_table/blocks/";
+	private static final String PREDICATE_DIR = "data/minecraft/predicate/";
 
 	private final Map<String, String> files = new HashMap<>();
 	private final Map<String, Set<String>> tagCache = new HashMap<>();
@@ -36,6 +39,17 @@ public final class VanillaData {
 
 	/** 用類別載入器找出含有原版資料的 jar(不載入任何遊戲類別，單元測試裡也能用)。 */
 	public static VanillaData fromClasspath(ClassLoader loader) throws IOException {
+		return fromJar(jarOf(loader));
+	}
+
+	/** 只讀方塊掉落表要用的檔(掉落表、具名判斷、物品 tag)。 */
+	public static BlockLoot blockLootFromClasspath(ClassLoader loader) throws IOException {
+		VanillaData d = read(jarOf(loader), n -> n.startsWith(BLOCK_LOOT_DIR) || n.startsWith(PREDICATE_DIR) || n.startsWith(ITEM_TAG_DIR));
+		if (d.files.keySet().stream().noneMatch(k -> k.startsWith(BLOCK_LOOT_DIR))) throw new IOException("jar 裡沒有方塊掉落表");
+		return d.blockLoot();
+	}
+
+	private static Path jarOf(ClassLoader loader) throws IOException {
 		java.net.URL url = loader.getResource(RECIPE_DIR + "stone_pickaxe.json");
 		if (url == null) throw new IOException("類別路徑上找不到原版配方資料");
 		Path jar;
@@ -49,26 +63,33 @@ public final class VanillaData {
 		} catch (URISyntaxException e) {
 			throw new IOException("找不到 Minecraft jar：" + url, e);
 		}
-		return fromJar(jar);
+		return jar;
 	}
 
 	public static VanillaData fromJar(Path jar) throws IOException {
+		VanillaData d = read(jar, n -> n.startsWith(RECIPE_DIR) || n.startsWith(ITEM_TAG_DIR));
+		if (d.files.keySet().stream().noneMatch(k -> k.startsWith(RECIPE_DIR))) throw new IOException("jar 裡沒有配方資料：" + jar);
+		return d;
+	}
+
+	private static VanillaData read(Path jar, java.util.function.Predicate<String> wanted) throws IOException {
 		VanillaData d = new VanillaData();
 		try (ZipFile z = new ZipFile(jar.toFile())) {
 			var en = z.entries();
 			while (en.hasMoreElements()) {
 				ZipEntry e = en.nextElement();
 				String n = e.getName();
-				if (!n.endsWith(".json")) continue;
-				if (n.startsWith(RECIPE_DIR) || n.startsWith(ITEM_TAG_DIR)) {
-					try (InputStream in = z.getInputStream(e)) {
-						d.files.put(n, new String(in.readAllBytes(), StandardCharsets.UTF_8));
-					}
+				if (!n.endsWith(".json") || !wanted.test(n)) continue;
+				try (InputStream in = z.getInputStream(e)) {
+					d.files.put(n, new String(in.readAllBytes(), StandardCharsets.UTF_8));
 				}
 			}
 		}
-		if (d.files.keySet().stream().noneMatch(k -> k.startsWith(RECIPE_DIR))) throw new IOException("jar 裡沒有配方資料：" + jar);
 		return d;
+	}
+
+	private BlockLoot blockLoot() {
+		return new BlockLoot(files::get, this::itemTag);
 	}
 
 	public int recipeCount() {

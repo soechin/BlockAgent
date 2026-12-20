@@ -127,6 +127,7 @@ flowchart TD
 | 食物安不安全 | `core/Survival` | `SurvivalScan` |
 | 存箱時隨身保留哪些類別 | `core/items/StashPlan` | — |
 | 打倒或剪下之後，哪些新出現的物品算這一下掉的 | `core/entity/Loot` | — |
+| 挖掉一格方塊可能掉什麼、一定掉幾個(照原版方塊掉落表與手上的工具) | `core/items/BlockLoot` | `BlockDrops` |
 
 - 要加一種特性就在表上加欄位或改那一列，附依據([DEV_RULES.md](DEV_RULES.md) §9)。任務、反射、戰鬥與工具不用 `instanceof` 或比對方塊、物品種類來判斷；只有讀當下狀態(膨脹、蓄力、施法)才直接問實體。
 - 「箱子類」「熔爐類」這種集合用 `Station.sortedStorage()`、`Station.furnaces()`，不另抄一份方塊清單。
