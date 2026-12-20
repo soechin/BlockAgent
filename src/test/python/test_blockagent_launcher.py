@@ -147,9 +147,12 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertIn("player=claude:claude-haiku-5-5 planner=codex:gpt-6.2-sol", res.stdout)
             self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=8", res.stdout)
             self.assertIn("ENABLE_TOOL_SEARCH=false", res.stdout)
+            self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", res.stdout)
+            self.assertIn("CLAUDE_CODE_AUTO_CONNECT_IDE=false", res.stdout)
             settings = json.loads((home / "claude" / "settings.json").read_text(encoding="utf-8"))
             self.assertEqual("Traditional Chinese", settings["language"])
             self.assertEqual("default", settings["viewMode"])
+            self.assertIs(False, settings["autoMemoryEnabled"])
             session_hooks = settings["hooks"]["SessionStart"]
             self.assertEqual("compact", session_hooks[0]["matcher"])
             self.assertIn("compact-hook", session_hooks[0]["hooks"][0]["command"])
@@ -163,13 +166,17 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertEqual("b" * 64, planner_cfg["env"]["BLOCKAGENT_PLAN_TOKEN"])
             self.assertNotIn("BLOCKAGENT_HOME", planner_cfg["env"])
 
-            # --planner none 覆蓋個人設定檔，並可覆寫自動壓縮百分比
+            # --planner none 覆蓋個人設定檔，並可覆寫自動壓縮百分比；記憶與 IDE 的開關不吃使用者環境裡的值
             res_none = subprocess.run([str(ROOT / "bin/blockagent"), "--planner", "none", "--dry-run"],
                                       capture_output=True, text=True,
-                                      env=dict(env, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="12"))
+                                      env=dict(env, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="12",
+                                               CLAUDE_CODE_DISABLE_AUTO_MEMORY="0",
+                                               CLAUDE_CODE_AUTO_CONNECT_IDE="true"))
             self.assertEqual(0, res_none.returncode, res_none.stderr + res_none.stdout)
             self.assertIn("player=claude:claude-haiku-5-5 planner=none", res_none.stdout)
             self.assertIn("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=12", res_none.stdout)
+            self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", res_none.stdout)
+            self.assertIn("CLAUDE_CODE_AUTO_CONNECT_IDE=false", res_none.stdout)
             mcp_none = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
             self.assertNotIn("planner", mcp_none["mcpServers"])
 

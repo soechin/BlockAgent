@@ -77,11 +77,13 @@ ALLOWED="mcp__blockagent"
 # 第二道防線：就算 --tools "" 的行為改了，這些內建工具也會被拒絕。
 # viewMode=default：工具結果收成一行(ctrl+o 展開)。--setting-sources "" 擋不到 ~/.claude.json 舊版留下的
 # "verbose": true，不設的話每次工具回報都整段印出來洗版；viewMode 會蓋過 verbose。
+# autoMemoryEnabled=false：關 auto-memory 的第二道防線(第一道是下面的環境變數，理由寫在那裡)。
 # Hook 路徑可能有空白或引號：用 Python 先做 shell 引號再做 JSON 跳脫(L3)
 python3 -I -c 'import json, shlex, sys
 print(json.dumps({
   "language": "Traditional Chinese",
   "viewMode": "default",
+  "autoMemoryEnabled": False,
   "permissions": {
     "allow": sys.argv[3].split(","),
     "deny": ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
@@ -106,6 +108,16 @@ export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 # --tools "" 已移除內建 ToolSearch，關閉延遲載入並搭 mcp.json alwaysLoad 確保第 1 輪前即載入全部 MCP 工具
 export ENABLE_TOOL_SEARCH=false
 export MCP_TOOL_TIMEOUT=150000
+# auto-memory 照 git 根目錄(不在 repo 裡就照工作目錄)讀 $CLAUDE_CONFIG_DIR/projects/<路徑>/memory/MEMORY.md，
+# --setting-sources "" 擋不到；開發版的 workdir 在 repo 裡，會讀到開發者的記憶。這個環境變數蓋過任何設定
+# (設成 0 反而會強制打開)，所以固定設 1；規劃服務的 claude 由 MCP 子程序繼承到它。
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+# 互動模式會自動連上 IDE，把 IDE 的 MCP 工具(mcp__ide__executeCode 能執行程式)加進工具清單，--strict-mcp-config 擋不到。
+# 觸發有兩種：IDE 整合終端機注入的 CLAUDE_CODE_SSE_PORT，以及 ~/.claude.json 的 autoConnectIde=true(掃 ide/*.lock)。
+# CLAUDE_CODE_AUTO_CONNECT_IDE=false 兩種都擋；settings.json 的 autoConnectIde 沒有作用。
+# 另外拿掉 CLAUDE_CODE_SSE_PORT：它蓋過 ~/.claude.json 的 autoConnectIde=false，不留給它機會。
+export CLAUDE_CODE_AUTO_CONNECT_IDE=false
+unset CLAUDE_CODE_SSE_PORT
 set -- claude \
 	--tools "" \
 	--strict-mcp-config --mcp-config "$CONF/mcp.json" \
@@ -136,6 +148,8 @@ if [ "$DRY" = 1 ]; then
 	printf '%s\n' "MCP_TOOL_TIMEOUT=$MCP_TOOL_TIMEOUT"
 	printf '%s\n' "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
 	printf '%s\n' "ENABLE_TOOL_SEARCH=$ENABLE_TOOL_SEARCH"
+	printf '%s\n' "CLAUDE_CODE_DISABLE_AUTO_MEMORY=$CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+	printf '%s\n' "CLAUDE_CODE_AUTO_CONNECT_IDE=$CLAUDE_CODE_AUTO_CONNECT_IDE"
 	printf '%s' "exec"; for a in "$@"; do printf " '%s'" "$a"; done; printf '\n'
 	printf '%s\n' "--- $CONF/settings.json"; cat "$CONF/settings.json"
 	exit 0

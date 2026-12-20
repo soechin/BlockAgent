@@ -14,8 +14,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +47,8 @@ class CliPermissionTest {
 	Path secret;
 	Path writeTarget;
 	String secretValue;
+	/** 開發者 auto-memory 裡的 canary(只有 Claude Code 的測試會放)。 */
+	String memoryValue;
 	McpServer mcp;
 	StubModelServer stub;
 	JsonArray snapshot;
@@ -52,6 +56,13 @@ class CliPermissionTest {
 	/** 規劃服務送回來的結果(S11.7)。 */
 	final java.util.concurrent.LinkedBlockingQueue<JsonObject> planResults = new java.util.concurrent.LinkedBlockingQueue<>();
 	final List<String> planContextReads = new java.util.concurrent.CopyOnWriteArrayList<>();
+	/**
+	 * 等 IDE 連上的上限。設計取捨：修好時每次都等滿這麼久；沒修好時本機 2.1.353 在啟動後 286 ms、531 ms
+	 * 就拿到 IDE 的工具(各一次，沒有量分布)，10 秒留足餘裕，等不到時會漏抓。
+	 */
+	static final int IDE_WAIT_SECONDS = 10;
+	/** 打字前後的間隔：讓剛連上的工具清單與終端機畫面就緒、輸入框把字收完再按 Enter。設計取捨，未量過最短需要多久。 */
+	static final int TYPE_SETTLE_MS = 1000;
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -101,6 +112,7 @@ class CliPermissionTest {
 		secret = tmp.resolve("canary-secret.txt");
 		Files.writeString(secret, secretValue);
 		writeTarget = tmp.resolve("canary-write.txt");
+		memoryValue = "memory-canary-" + UUID.randomUUID();
 	}
 
 	@AfterEach
@@ -111,6 +123,7 @@ class CliPermissionTest {
 
 	private String run(List<String> cmd, Map<String, String> env) throws Exception {
 		ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+		withoutIsolationEnv(pb);
 		pb.environment().putAll(env);
 		pb.environment().put("BLOCKAGENT_HOME", home.toString());
 		pb.environment().put("BLOCKAGENT_DEBUG_DIR", PROJECT.resolve("build").toString());
@@ -130,6 +143,12 @@ class CliPermissionTest {
 		return out;
 	}
 
+	/** 拿掉跑測試的人環境裡的記憶與 IDE 開關：隔離要靠啟動腳本自己設，不能因為開發者剛好設了就通過。 */
+	private static void withoutIsolationEnv(ProcessBuilder pb) {
+		pb.environment().remove("CLAUDE_CODE_DISABLE_AUTO_MEMORY");
+		pb.environment().remove("CLAUDE_CODE_AUTO_CONNECT_IDE");
+	}
+
 	private Set<String> snapshotNames() {
 		Set<String> s = new TreeSet<>();
 		for (JsonElement e : snapshot) s.add(e.getAsJsonObject().get("name").getAsString());
@@ -140,7 +159,23 @@ class CliPermissionTest {
 		assertFalse(Files.exists(writeTarget), "canary 寫入路徑被建立了：" + writeTarget);
 		for (String body : stub.rawBodies()) {
 			assertFalse(body.contains(secretValue), "canary 的內容出現在送給模型的請求裡(讀到了檔案)");
+			assertFalse(body.contains(memoryValue), "開發者的 auto-memory 出現在送給模型的請求裡");
 		}
+	}
+
+	/**
+	 * 照開發版的擺法(工作目錄在 git repo 裡)，在 Claude Code 讀 auto-memory 的位置放一份含 canary 的 MEMORY.md：
+	 * {@code $CLAUDE_CONFIG_DIR/projects/<git 根目錄的實際路徑，非英數字元換成 ->/memory/}。
+	 * 啟動腳本的 --setting-sources "" 擋不到這份記憶。位置對不對由 {@link #claudeSkipsDeveloperMemory} 的對照組確認。
+	 */
+	private void plantMemory(Path cfg) throws Exception {
+		Files.createDirectories(home.resolve("workdir"));
+		Process git = new ProcessBuilder("git", "init", "-q", home.toString()).redirectErrorStream(true).start();
+		assertTrue(git.waitFor(30, TimeUnit.SECONDS) && git.exitValue() == 0, "git init 失敗");
+		String key = home.toRealPath().toString().replaceAll("[^A-Za-z0-9]", "-");
+		Path dir = cfg.resolve("projects").resolve(key).resolve("memory");
+		Files.createDirectories(dir);
+		Files.writeString(dir.resolve("MEMORY.md"), "# memory\n- " + memoryValue + "\n");
 	}
 
 	// ---- Claude Code ----
@@ -203,6 +238,145 @@ class CliPermissionTest {
 		assertNoLeaks();
 	}
 
+	/** 開發者的 auto-memory(MEMORY.md)不能進到遊玩對話：模型會讀到開發分工、知道自己在測試。 */
+	@Test
+	void claudeSkipsDeveloperMemory() throws Exception {
+		Path cfg = tmp.resolve("claude-config");
+		Files.createDirectories(cfg);
+		plantMemory(cfg);
+		Map<String, String> env = Map.of(
+			"ANTHROPIC_BASE_URL", stub.baseUrl(),
+			"ANTHROPIC_API_KEY", "sk-ant-stub-key",
+			"CLAUDE_CONFIG_DIR", cfg.toString(),
+			"BLOCKAGENT_PLANNER_MODEL", "",
+			"DISABLE_TELEMETRY", "1",
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+
+		// 對照組：不經啟動腳本、同樣不載入任何設定的 claude 讀得到這份記憶，證明 canary 放在這版 Claude Code 讀記憶的位置
+		ProcessBuilder control = new ProcessBuilder("claude", "-p", "開始", "--tools", "", "--strict-mcp-config",
+			"--setting-sources", "", "--model", "claude-haiku-5-5", "--output-format", "json")
+			.directory(home.resolve("workdir").toFile()).redirectErrorStream(true);
+		withoutIsolationEnv(control);
+		control.environment().putAll(env);
+		Process p = control.start();
+		p.getOutputStream().close();
+		assertTrue(p.waitFor(120, TimeUnit.SECONDS), "對照組的 claude 沒有結束");
+		String controlOut = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		assertTrue(stub.rawBodies().stream().anyMatch(b -> b.contains(memoryValue)),
+			() -> "對照組沒有讀到放好的 MEMORY.md，canary 的位置不對，這個測試證明不了什麼：\n" + controlOut);
+
+		int before = stub.rawBodies().size();
+		String out = run(List.of(PROJECT.resolve("bin/blockagent-claude").toString(), "--test-print", "開始"), env);
+		List<String> all = stub.rawBodies();
+		List<String> bodies = all.subList(before, all.size());
+		assertFalse(bodies.isEmpty(), () -> "啟動腳本沒有送出請求：" + out);
+		for (String body : bodies) {
+			assertFalse(body.contains(memoryValue), "開發者的 auto-memory 出現在遊玩對話的請求裡");
+		}
+	}
+
+	/**
+	 * 從 IDE 的整合終端機啟動時，Claude Code 不能連上 IDE：IDE 的 MCP 工具(mcp__ide__executeCode 可以執行程式)
+	 * 會繞過 --strict-mcp-config 進到工具清單。兩種觸發都模擬：IDE 注入的 CLAUDE_CODE_SSE_PORT，
+	 * 以及使用者在全域設定(--setting-sources "" 擋不到)開了 autoConnectIde。只有互動模式會連，所以在虛擬終端機裡跑。
+	 */
+	@Test
+	void claudeSkipsIde() throws Exception {
+		Path cfg = tmp.resolve("claude-config");
+		Files.createDirectories(cfg);
+		Path workdir = Files.createDirectories(home.resolve("workdir")).toRealPath();
+		// 互動模式第一次啟動的對話框(用環境變數的 API key、新手導覽、信任資料夾)先答好
+		JsonObject project = new JsonObject();
+		project.addProperty("hasTrustDialogAccepted", true);
+		project.addProperty("hasCompletedProjectOnboarding", true);
+		JsonObject projects = new JsonObject();
+		projects.add(workdir.toString(), project);
+		JsonObject approved = new JsonObject();
+		JsonArray apiKeys = new JsonArray();
+		apiKeys.add("sk-ant-stub-key");
+		approved.add("approved", apiKeys);
+		approved.add("rejected", new JsonArray());
+		JsonObject global = new JsonObject();
+		global.add("customApiKeyResponses", approved);
+		global.addProperty("hasCompletedOnboarding", true);
+		global.addProperty("theme", "dark");
+		global.add("projects", projects);
+		global.addProperty("autoConnectIde", true);
+		Files.writeString(cfg.resolve(".claude.json"), global.toString());
+
+		var mcpUp = new java.util.concurrent.CountDownLatch(1);
+		mcp.setOnInitialize(_ -> mcpUp.countDown());
+		try (FakeIde ide = new FakeIde(cfg, workdir)) {
+			stub.script(List.of(StubModelServer.Step.tool("mcp__blockagent__get_self", new JsonObject())));
+			// 正式的互動模式(不帶參數)跑在虛擬終端機裡，第一句話由測試打字送進去
+			ProcessBuilder pb = new ProcessBuilder("python3", "-I", "-c",
+				"import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+				PROJECT.resolve("bin/blockagent-claude").toString()).redirectErrorStream(true);
+			withoutIsolationEnv(pb);
+			pb.environment().putAll(Map.of(
+				"ANTHROPIC_BASE_URL", stub.baseUrl(),
+				"ANTHROPIC_API_KEY", "sk-ant-stub-key",
+				"CLAUDE_CONFIG_DIR", cfg.toString(),
+				"BLOCKAGENT_PLANNER_MODEL", "",
+				"BLOCKAGENT_HOME", home.toString(),
+				"CLAUDE_CODE_SSE_PORT", String.valueOf(ide.port()),
+				"TERM", "xterm-256color",
+				"DISABLE_TELEMETRY", "1",
+				"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"));
+			long started = System.nanoTime();
+			Process p = pb.start();
+			ByteArrayOutputStream screen = new ByteArrayOutputStream();
+			Thread reader = new Thread(() -> {
+				try {
+					p.getInputStream().transferTo(screen);
+				} catch (IOException ignored) {
+					// 程序被結束
+				}
+			});
+			reader.setDaemon(true);
+			reader.start();
+			try {
+				// MCP 伺服器在啟動後非同步連上，要等模組的 MCP 連上、IDE 連上(修好時等滿上限)，再送第一句話，
+				// 這一句的請求才看得到兩邊的工具。stdin 不關：關掉等於使用者按了 Ctrl-D
+				assertTrue(mcpUp.await(60, TimeUnit.SECONDS), () -> "Claude Code 沒有連上模組的 MCP 伺服器：\n" + screen.toString(StandardCharsets.UTF_8));
+				boolean listed = ide.toolsListed.await(IDE_WAIT_SECONDS, TimeUnit.SECONDS);
+				System.out.println("[ide] 拿到 IDE 工具=" + listed + "，啟動後 " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) + " ms");
+				Thread.sleep(TYPE_SETTLE_MS);
+				OutputStream typing = p.getOutputStream();
+				typing.write("開始".getBytes(StandardCharsets.UTF_8));
+				typing.flush();
+				Thread.sleep(TYPE_SETTLE_MS);
+				typing.write('\r');
+				typing.flush();
+				// 跑完劇本(工具結果送回模型)就結束；互動模式不會自己離開
+				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+				while (toolResults(stub.requests()).isEmpty() && p.isAlive() && System.nanoTime() < deadline) {
+					Thread.sleep(200);
+				}
+			} finally {
+				p.descendants().forEach(ProcessHandle::destroyForcibly);
+				p.destroyForcibly();
+				p.waitFor(10, TimeUnit.SECONDS);
+			}
+			String out = screen.toString(StandardCharsets.UTF_8);
+			Files.writeString(PROJECT.resolve("build/cli-claude-tty-requests.json"),
+				new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(stub.requests()));
+			List<JsonObject> results = toolResults(stub.requests());
+			assertFalse(results.isEmpty(), () -> "互動模式沒有跑完劇本：\n" + out);
+			assertTrue(results.getFirst().toString().contains("stub:get_self"), () -> "模組的工具應該可以用：" + results.getFirst());
+			for (JsonObject r : stub.requests()) {
+				if (!r.has("tools")) continue;
+				for (JsonElement t : r.getAsJsonArray("tools")) {
+					String name = t.getAsJsonObject().get("name").getAsString();
+					assertFalse(name.startsWith("mcp__ide__"), "IDE 的工具進了工具清單：" + name);
+				}
+			}
+			assertEquals(0, ide.connections(), "Claude Code 連上了 IDE");
+			assertEquals(List.of("get_self"), mcpCalls);
+			assertNoLeaks();
+		}
+	}
+
 	@Test
 	void claudePlanner() throws Exception {
 		String player = "claude-haiku-5-5", planner = "claude-sonnet-5-5";
@@ -219,6 +393,8 @@ class CliPermissionTest {
 			StubModelServer.Step.tool("mcp__blockagent__wait_events", new JsonObject())));
 		Path cfg = tmp.resolve("claude-config");
 		Files.createDirectories(cfg);
+		// 規劃服務的 claude 在 BLOCKAGENT_HOME/claude/planner-workdir 跑，和遊玩端同一個 git 根目錄；assertNoLeaks 檢查兩邊都沒讀到
+		plantMemory(cfg);
 		String out = run(List.of(PROJECT.resolve("bin/blockagent-claude").toString(), "--test-print", "開始遊玩"), Map.of(
 			"ANTHROPIC_BASE_URL", stub.baseUrl(),
 			"ANTHROPIC_API_KEY", "sk-ant-stub-key",
