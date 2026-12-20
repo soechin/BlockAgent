@@ -257,7 +257,8 @@ class ManyRoadsReplayTest {
 		Map.entry("2 241,42,3>329,84,-21", Expect.stop(258, -2, Gap.CLIMB_OVER_AIR)),
 		Map.entry("2 332,91,-27>279,65,-28", Expect.arrive()),
 		Map.entry("2 337,86,-7>279,73,2", Expect.arrive()),
-		Map.entry("2 346,58,-27>208,89,16", Expect.stop(229, 9, Gap.WALLED)),
+		// 一次只往前排 RoadPlanner.HORIZON 欄：空中離斜線超過上限的死路排到時看不到，停得比不設上限早(停在 229,9 被堡壘整面擋住)，見 HORIZON 的代價
+		Map.entry("2 346,58,-27>208,89,16", Expect.stop(288, -9, Gap.CLIMB_OVER_AIR)),
 		Map.entry("2 53,87,2>155,69,-30", Expect.arrive()),
 		Map.entry("2 77,44,-3>43,38,20", Expect.arrive()),
 		Map.entry("2 91,86,9>36,42,8", Expect.arrive()),

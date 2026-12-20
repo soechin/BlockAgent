@@ -411,7 +411,7 @@ public final class MakePathTask extends Task {
 		}
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,
-					"not enough fill blocks for the stretch ahead (counted for the part in sight, not the whole way): "
+					"not enough fill blocks for the stretch ahead (counted for the next stretch planned, not the whole way): "
 						+ why.detail() + "; " + where)
 				.hint("bring several stacks of netherrack, dirt or cobblestone (a long road needs much more than this stretch) and call "
 					+ "make_path again with the same from and x,y,z (both in this report); the part already made is kept"));

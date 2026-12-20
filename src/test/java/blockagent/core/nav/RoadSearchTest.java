@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,6 +29,29 @@ class RoadSearchTest {
 			default -> throw new IllegalArgumentException(goal.toString());
 		};
 		return RouteSearch.find(g, sx, sy, sz, road, rules, 0, SearchConfig.defaults());
+	}
+
+	/**
+	 * 照 make_path 的做法開到底：排到一段(排滿 {@link RoadPlanner#HORIZON} 欄只留前 {@link RoadPlanner#KEEP} 欄)就疊上那一段的挖放、
+	 * 從盡頭接著排，直到不再是 {@code PARTIAL}。回傳最後一次的狀態與停下原因，路線是每一段接起來的。
+	 */
+	private static SearchResult open(SyntheticGrid g, int sx, int sy, int sz, Goal.Block goal, PathRules rules) {
+		Goal.Road road = new Goal.Road(sx, sy, sz, goal.x(), goal.y(), goal.z());
+		OverlayGrid built = new OverlayGrid(g);
+		List<PathStep> all = new ArrayList<>();
+		int x = sx, y = sy, z = sz;
+		SearchResult r;
+		do {
+			r = RouteSearch.find(built, x, y, z, road, all.isEmpty() ? rules : rules.padsStart(false), 0, SearchConfig.defaults());
+			for (PathStep st : r.steps()) built.apply(st);
+			all.addAll(r.steps());
+			if (!r.steps().isEmpty()) {
+				x = r.steps().getLast().toX();
+				y = r.steps().getLast().toY();
+				z = r.steps().getLast().toZ();
+			}
+		} while (r.status() == SearchResult.Status.PARTIAL && !r.steps().isEmpty());
+		return r.withSteps(r.status(), r.phase1StopReason(), all);
 	}
 
 	/** 這一步做完之後(疊上整條路的挖放)，能不能從終點只用走的回到起點(斜著上下一階經過轉角，走兩步)。 */
@@ -109,6 +133,88 @@ class RoadSearchTest {
 
 		assertEquals(SearchResult.Status.CHUNK_UNLOADED, r.status(), r.toString());
 		assertTrue(r.phase1StopReason().startsWith("unloaded at 5,"), r.phase1StopReason());
+	}
+
+	/**
+	 * 長的路一次只往前排 {@link RoadPlanner#HORIZON} 欄、只留前 {@link RoadPlanner#KEEP} 欄(停下原因 {@code horizon}，不算失敗)，
+	 * 從留下的盡頭接著排，一段一段開到目的地；剩下不到 {@link RoadPlanner#HORIZON} 欄時一次排到。
+	 */
+	@Test
+	void aLongRoadIsPlannedAStretchAtATime() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+		int far = 2 * RoadPlanner.HORIZON + 10;
+		Goal.Road road = new Goal.Road(0, 1, 0, far, null, 0);
+		int x = 0, plans = 0;
+		SearchResult r;
+		do {
+			r = RouteSearch.find(g, x, 1, 0, road, ROAD, 0, SearchConfig.defaults());
+			plans++;
+			if (r.status() == SearchResult.Status.PARTIAL) {
+				assertTrue(r.phase1StopReason().startsWith(RoadPlanner.HORIZON_STOP + " at " + (x + RoadPlanner.KEEP) + ",1,0:"), r.phase1StopReason());
+				assertEquals(x + RoadPlanner.KEEP, r.steps().getLast().toX(), r.toString());
+			}
+			x = r.steps().getLast().toX();
+		} while (r.status() == SearchResult.Status.PARTIAL);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertEquals(far, x);
+		assertEquals((far - RoadPlanner.HORIZON + RoadPlanner.KEEP - 1) / RoadPlanner.KEEP + 1, plans, "排滿的每一段走 KEEP 欄");
+	}
+
+	/** 下一欄沒載入、而且比 {@link RoadPlanner#KEEP} 遠：排到那裡停下，也只留前 {@link RoadPlanner#KEEP} 欄，走到再接著排(載入的範圍到時候也往前了)。 */
+	@Test
+	void anUnloadedColumnFartherThanTheKeptStretchKeepsOnlyThatStretch() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+		int edge = RoadPlanner.KEEP + 10;
+		g.unloadColumn(edge, 0, -10, 12);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Column(edge + 10, 0));
+
+		assertEquals(SearchResult.Status.PARTIAL, r.status(), r.toString());
+		assertEquals(RoadPlanner.KEEP, r.steps().getLast().toX(), r.toString());
+		assertTrue(r.phase1StopReason().startsWith(RoadPlanner.HORIZON_STOP + " at " + RoadPlanner.KEEP + ",1,0:")
+			&& r.phase1StopReason().contains("(unloaded there)"), r.phase1StopReason());
+	}
+
+	/**
+	 * 留下的前段單獨開完會切斷通道、整段計畫沒有(後面的步驟挖出繞路接回去)：截在切斷那一步之前，不留下切斷的通道等下一段。
+	 * 岩石裡沿 z=0 有一條 2 格高的通道(路走在裡面)，x=10 有一條南北向的通道和它交叉；計畫第 10 欄那一步把 (10,1,1) 填實，
+	 * 北段只剩那個口，第 {@code detourAt} + 1 欄那一步在 x=11..12 挖出繞路接回北段。
+	 */
+	@Test
+	void aKeptStretchThatWouldLeaveAPassageCutStopsBeforeTheCut() {
+		SyntheticGrid g = new SyntheticGrid().ground(0, -10).fill(-5, 1, -8, 70, 4, 8, Cell.solid(15.0, true, true));
+		for (int x = -5; x <= 70; x++) g.air(x, 1, 0).air(x, 2, 0);
+		for (int z = -6; z <= 6; z++) g.air(10, 1, z).air(10, 2, z);
+		RoadLine line = new RoadLine(new Goal.Road(0, 1, 0, 60, 1, 0));
+
+		int beyondKept = RoadPlanner.KEEP + 5;
+		SearchResult cut = RoadPlanner.near(g, line, plan(g, beyondKept), ROAD, SearchConfig.defaults());
+		assertEquals(9, cut.steps().size(), "停在把通道口填實的那一步之前：" + cut);
+		assertTrue(cut.phase1StopReason().startsWith(RoadPlanner.HORIZON_STOP + " at 9,1,0:"), cut.phase1StopReason());
+
+		SearchResult kept = RoadPlanner.near(g, line, plan(g, RoadPlanner.KEEP - 5), ROAD, SearchConfig.defaults());
+		assertEquals(RoadPlanner.KEEP, kept.steps().size(), "繞路也在留下的那一段裡：照常留 KEEP 欄：" + kept);
+	}
+
+	/** {@link #aKeptStretchThatWouldLeaveAPassageCutStopsBeforeTheCut} 的計畫：沿 z=0 走到 x=60，排滿而停下。 */
+	private static SearchResult plan(SyntheticGrid g, int detourAt) {
+		List<PathStep> steps = new ArrayList<>();
+		for (int i = 0; i < 60; i++) {
+			List<PathStep.BlockChange> changes = new ArrayList<>();
+			if (i == 9) changes.add(PathStep.BlockChange.placeBlock(10, 1, 1, 10, 0, 1));
+			if (i == detourAt) {
+				for (int[] c : new int[][] {{12, 1}, {12, 2}, {12, 3}, {11, 3}}) {
+					changes.add(PathStep.BlockChange.breakBlock(c[0], 1, c[1]));
+					changes.add(PathStep.BlockChange.breakBlock(c[0], 2, c[1]));
+				}
+			}
+			steps.add(new PathStep(MoveKind.WALK, i, 1, 0, i + 1, 1, 0, changes, i == 9 ? 1 : 0, 5.0, 40, false, true));
+		}
+		assertTrue(PassageGuard.check(g, steps, ROAD, SearchConfig.defaults()).isEmpty(), "整段計畫沒有切斷");
+		assertFalse(PassageGuard.check(g, steps.subList(0, 10), ROAD, SearchConfig.defaults()).isEmpty(), "只開到填實那一步會切斷");
+		SearchResult.SearchStats stats = new SearchResult.SearchStats(0, 0, 1, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0, 0, steps.size(), 8, 1);
+		return new SearchResult(SearchResult.Status.PARTIAL, 2, RoadPlanner.HORIZON_STOP + " at 60,1,0: plans at most " + RoadPlanner.HORIZON
+			+ " columns at a time; one_way=0 cuts_passage=0", steps, 0, Set.of(), false, stats);
 	}
 
 	/** 從 3 格高的高台往下：不跳下去(單向)，在高台裡一格一格往下挖成台階。 */
@@ -746,12 +852,13 @@ class RoadSearchTest {
 	/**
 	 * 45 度斜著越過 60 格寬的岩漿湖，起點在高 12 格的平台上、終點在對岸的地面。斜著鋪只有平的，沒有斜著往下一階：
 	 * 斜向的那一步排不出來的欄，改走兩步正向經過轉角(往東南西北可以往下鋪一階)，一路照斜線往下開到對岸。
+	 * 路比一次排路的欄數長，照 make_path 一段一段排({@link #open})。
 	 */
 	@Test
 	void aDiagonalRoadOverALavaLakeDownToALowerBankGoesDownThroughCorners() {
 		SyntheticGrid g = lavaLake(1, 1, 60, 60);
 		g.fill(-15, 1, -15, 0, 12, 0, Cell.solid(15.0, true, true));
-		SearchResult r = road(g, 0, 13, 0, new Goal.Block(61, 1, 61), ROAD.padsStart(true));
+		SearchResult r = open(g, 0, 13, 0, new Goal.Block(61, 1, 61), ROAD.padsStart(true));
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(r.steps().stream().anyMatch(s -> s.toX() != s.fromX() && s.toZ() == s.fromZ() && s.toY() < s.fromY()), "經過轉角往下鋪：" + r.steps());

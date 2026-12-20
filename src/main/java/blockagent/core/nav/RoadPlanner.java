@@ -20,9 +20,9 @@ import java.util.Set;
  * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
  * 加上離斜線的格數乘 {@link #OFF_SLOPE_TICKS}：坡平均好走，一格高的小丘照樣走上去，不必挖一排。
  * <p>
- * 結果照 {@link SearchResult} 回報：開到目的地是 {@code REACHED}；下一欄沒載入時排到載入範圍為止，回報 {@code PARTIAL}，
- * 走到再接著排；下一欄任何高度都排不出步驟時，排到擋住之前那一欄，回報 {@code PARTIAL}，人站在擋住之前再排一次，
- * 回報 {@code NO_PATH}，{@code phase1StopReason} 寫著停在哪、被什麼擋住(搜尋擋下的次數照 {@link ActionRules.Rejections} 附上)。
+ * 結果照 {@link SearchResult} 回報：開到目的地是 {@code REACHED}；一次最多往前排 {@link #HORIZON} 欄，排滿了或下一欄沒載入時
+ * 停在那裡，只留前 {@link #KEEP} 欄回報 {@code PARTIAL}，走到再接著排({@link #near})；下一欄任何高度都排不出步驟時，
+ * 排到擋住之前那一欄，回報 {@code PARTIAL}，人站在擋住之前再排一次，回報 {@code NO_PATH}，{@code phase1StopReason} 寫著停在哪、被什麼擋住(搜尋擋下的次數照 {@link ActionRules.Rejections} 附上)。
  * 不繞路。
  * <p>
  * 排完再看整條路開完的世界有沒有切斷原本走得通的地方({@link PassageGuard})：有就把牽涉的改動格列為不准動、重排
@@ -51,6 +51,36 @@ public final class RoadPlanner {
 	public static final String OFF_LINE = "off_line";
 	/** 停下原因的開頭：目的地的高度差比剩下的水平距離大，每欄上下一格排不下。 */
 	public static final String TOO_STEEP = "too_steep";
+	/** 停下原因的開頭：這一次排滿了 {@link #HORIZON} 欄，只留前 {@link #KEEP} 欄，走到再接著排(和 {@code unloaded} 一樣不算失敗)。 */
+	public static final String HORIZON_STOP = "horizon";
+
+	/**
+	 * 一次排路最多往前排幾欄(從人站的那一欄起算，經過轉角的兩步算一欄)。排滿了就停在那一欄，只留前 {@link #KEEP} 欄、走到再接著排，
+	 * 不再一路排到載入範圍的邊上：排路在遊戲主執行緒上同步算，排多遠原本跟著視距走(視距 5 區塊約 60 欄、16 區塊約 250 欄)，
+	 * 每次卻只走二十幾欄就重排(停下來插火把)。開路水平固定在直線上，斜線與到不到得了終點的高度不靠往前看，要往前看的是近處的地形。
+	 * <p>
+	 * 實測調校(離線重放 {@code ManyRoadsReplayTest} 的 33 條與 {@code FortressRoadReplayTest} 的 3 條，同一台機器連續跑，熱身後每次排路取
+	 * 3 次裡最短的時間；對照是不設上限、整條一次排完，36 條開到 25 條)：
+	 * <ul>
+	 * <li>只設上限、排到的整段照走：排滿那一欄沒有往後看，常選到幾欄後走不下去的高度。上限 16 / 24 / 32 / 48 / 64 欄開到
+	 * 19 / 22 / 23 / 22 / 25 條，停下或開到的結果和對照不同的 9 / 7 / 4 / 5 / 2 條。所以排到的只留前 {@link #KEEP} 欄。</li>
+	 * <li>留前 24 欄：上限 40 到 160 欄都開到 25 條，開到的路挖放沒有變多(上限 48 欄：挖少 2.5%、放少 1.9%)。單次最長 / 九成 / 中位數是 40 欄 219 / 96 / 47 ms、
+	 * <b>48 欄 204 / 123 / 54 ms</b>、64 欄 381 / 173 / 83 ms、96 欄 350 / 254 / 113 ms；照遊戲原本的做法(排到載入邊上、走 24 欄重排)，
+	 * 視距 5 區塊(排到 60 欄)是 348 / 168 / 75 ms，16 區塊(250 欄)是 836 / 701 / 195 ms。48 欄以下最長的那幾次都是同一處直線穿過通道、
+	 * 切斷後重排十幾次({@link #PASSAGE_ROUNDS})，再縮短也不會更短；取 48，比 40 多往後看 8 欄。</li>
+	 * <li>代價：{@code 2 346,58,-27>208,89,16} 在空中要往上爬，路照最便宜的走法平鋪、離斜線越來越遠，離斜線超過上限的死路要上限 96 欄
+	 * 以上才看得到，48 欄時停在 288,-9(空中要往上)；不設上限時看得到、停在 229,9 被堡壘的方塊整面擋住的地方。兩者都開不到目的地。
+	 * 照上面模擬的遊戲原本做法，視距 5 區塊時也停在空中(283,-7)。</li>
+	 * </ul>
+	 */
+	static final int HORIZON = 48;
+
+	/**
+	 * 排到看不到的地方(排滿 {@link #HORIZON} 欄或下一欄沒載入)而停下的計畫只留前幾欄({@link #near})，後面 {@link #HORIZON} − KEEP 欄
+	 * 是用來往前看的(設計取捨：和遊戲裡停下來插火把前大約走的欄數相當，堡壘第 3 條 691 欄排了 29 次，所以重排次數不因此變多；
+	 * 留得越少重排越多。量測方法見 {@link #HORIZON}：上限 32 欄留 16 欄、48 欄留 32 欄，結果和 48 欄留 24 欄一樣，單次最長 223、206 ms)。
+	 */
+	static final int KEEP = 24;
 
 	/**
 	 * 排出來的路切斷了原本走得通的地方時，最多排幾次(含第一次)。每一次都把上一次切斷處的改動格列為不准動，同一處不會再用同一批格子；
@@ -90,14 +120,14 @@ public final class RoadPlanner {
 			expanded = r.stats().expandedNodes();
 			if (!r.hasPath()) return r;
 			List<PassageGuard.Cut> cuts = PassageGuard.check(grid, r.steps(), rules, config);
-			if (cuts.isEmpty()) return r;
+			if (cuts.isEmpty()) return near(grid, line, r, rules, config);
 			List<PassageGuard.Cut> now = new ArrayList<>();
 			List<PassageGuard.Cut> later = new ArrayList<>();
 			boolean tailOpen = deferTail && r.status() == SearchResult.Status.PARTIAL;
 			for (PassageGuard.Cut c : cuts) (tailOpen && nearTail(line, r.steps().getLast(), c) ? later : now).add(c);
 			if (now.isEmpty()) {
 				int k = first(later).step();
-				if (k > 0) return truncated(r, k, r.status(), r.phase1StopReason(), expanded, sx, sy, sz, tally.rej, config);
+				if (k > 0) return near(grid, line, truncated(r, k, r.status(), r.phase1StopReason()), rules, config);
 				// 切斷前面一步都沒有：從這裡再排還是同一個尾端，沒有下一段會接回去，當成開完的世界判斷
 				deferTail = false;
 				now = later;
@@ -109,8 +139,7 @@ public final class RoadPlanner {
 					+ new ActionRules.Why(st.kind(), st.toX(), st.toY(), st.toZ(), RULE_CUTS_PASSAGE, c.cell()[0], c.cell()[1], c.cell()[2])
 					+ " " + c.apart() + " (" + PASSAGE_ROUNDS + " plans tried, each kept off the cells the one before would cut with);" + counts(tally.rej)
 					+ " one_way=" + tally.oneWay + " " + CUTS + "=" + tally.cuts;
-				return truncated(r, c.step(), c.step() > 0 ? SearchResult.Status.PARTIAL : SearchResult.Status.NO_PATH, why, expanded, sx, sy, sz,
-					tally.rej, config);
+				return truncated(r, c.step(), c.step() > 0 ? SearchResult.Status.PARTIAL : SearchResult.Status.NO_PATH, why);
 			}
 			Set<Long> added = new HashSet<>();
 			for (PassageGuard.Cut c : now) {
@@ -126,6 +155,40 @@ public final class RoadPlanner {
 			run.prevResult = r;
 			run.prevDetail = detail == null ? null : new ArrayList<>(detail);
 		}
+	}
+
+	/**
+	 * 排到看不到的地方({@link #HORIZON_STOP}、{@code unloaded})而停下的計畫只留前 {@link #KEEP} 欄：後面那幾欄是留來看前面的，
+	 * 走到第 {@link #KEEP} 欄再從那裡往前排，每一欄採用時都看過後面至少 {@link #HORIZON} − {@link #KEEP} 欄(看得到的範圍內)。
+	 * 留下的這一段單獨開完也不能切斷原本走得通的地方：整段計畫沒有切斷，是後面的步驟把前面暫時切開的地方接回去，
+	 * 只走前段就會留下切斷，所以截在那處切斷之前(同 {@link #plan} 對計畫尾端的處理)；截到一步都不剩就整段照走。
+	 * 擋住而停下的計畫(停下那一欄就是要回報的地方)與開到的計畫照原樣。
+	 */
+	static SearchResult near(NavGrid grid, RoadLine line, SearchResult r, PathRules rules, SearchConfig config) {
+		String why = r.phase1StopReason();
+		if (r.status() != SearchResult.Status.PARTIAL || why == null || !(why.startsWith(HORIZON_STOP + " ") || why.startsWith("unloaded "))) return r;
+		List<PathStep> steps = r.steps();
+		int k = steps.size();
+		int columns = 0;
+		for (int i = 0; i < steps.size(); i++) {
+			PathStep st = steps.get(i);
+			boolean forward = st.toX() != st.fromX() || st.toZ() != st.fromZ();
+			// 經過轉角的兩步，第一步落在轉角上、不在線上，第二步才算到下一欄
+			if (forward && line.indexOf(st.toX(), st.toZ()) >= 0 && ++columns == KEEP) {
+				k = i + 1;
+				break;
+			}
+		}
+		if (k == steps.size()) return r;
+		for (List<PassageGuard.Cut> cuts = PassageGuard.check(grid, steps.subList(0, k), rules, config); !cuts.isEmpty();
+			 cuts = PassageGuard.check(grid, steps.subList(0, k), rules, config)) {
+			k = first(cuts).step();
+			if (k == 0) return r;
+		}
+		PathStep end = steps.get(k - 1);
+		String kept = HORIZON_STOP + " at " + end.toX() + "," + end.toY() + "," + end.toZ() + ": keeps " + KEEP + " columns of a plan looking up to " + HORIZON
+			+ " ahead (" + why.substring(0, why.indexOf(' ')) + " there);" + why.substring(why.indexOf(';') + 1);
+		return truncated(r, k, SearchResult.Status.PARTIAL, kept);
 	}
 
 	/**
@@ -329,13 +392,9 @@ public final class RoadPlanner {
 	}
 
 	/** {@code r} 的計畫只留前 {@code k} 步(停在第 k 步之前)，狀態與原因換成 {@code status}、{@code why}。 */
-	private static SearchResult truncated(SearchResult r, int k, SearchResult.Status status, String why, int expanded, int sx, int sy, int sz,
-										  ActionRules.Rejections rej, SearchConfig config) {
-		List<PathStep> kept = List.copyOf(r.steps().subList(0, k));
-		double cost = 0;
-		for (PathStep st : kept) cost += st.costTicks();
-		return result(kept.isEmpty() && status == SearchResult.Status.PARTIAL ? SearchResult.Status.NO_PATH : status, why, kept, cost, expanded,
-			sx, sy, sz, rej, config);
+	private static SearchResult truncated(SearchResult r, int k, SearchResult.Status status, String why) {
+		List<PathStep> kept = r.steps().subList(0, k);
+		return r.withSteps(kept.isEmpty() && status == SearchResult.Status.PARTIAL ? SearchResult.Status.NO_PATH : status, why, kept);
 	}
 
 	/**
@@ -368,15 +427,17 @@ public final class RoadPlanner {
 		int oneWay = 0;
 		int cuts = 0;
 		List<PathStep> scratch = new ArrayList<>();
-		for (int i = start.index(); i < last; i++) {
+		// 一次最多排到第 end 欄(同一次 plan 裡幾次重排的起點一樣，排滿的欄也一樣)
+		int end = Math.min(last, start.index() + HORIZON);
+		for (int i = start.index(); i < end; i++) {
 			// 重排：這一欄和上一次一樣，到下一個會讀到新不准動格子的欄之前都照上一次排的沿用
 			if (run.dirty != null && !run.dirty[i] && converged(run, layer, i)) {
 				graft(run, layer, i, oneWay, cuts, rej);
 				int n = i;
-				while (n < last && !run.dirty[n]) n++;
+				while (n < end && !run.dirty[n]) n++;
 				Snapshot jump = memo.get(n);
-				// 上一次在第 n 欄之前就排完了(到了或停下)：結果就是上一次的
-				if (n == last || jump == null) return spliced(run, road, expanded, sx, sy, sz, config, tally, detail);
+				// 上一次在第 n 欄之前就排完了(到了、停下或排滿)：結果就是上一次的
+				if (n == end || jump == null) return spliced(run, road, expanded, sx, sy, sz, config, tally, detail);
 				i = n;
 				layer = jump.layer();
 				oneWay = jump.oneWay();
@@ -437,15 +498,23 @@ public final class RoadPlanner {
 			}
 			layer = reached;
 		}
-		State end = road.toY() == null ? cheapest(layer) : layer.get(road.toY());
-		if (end == null) {
+		if (end < last) {
+			// 排滿了：停在這一欄最便宜的高度，走到再接著排(和沒載入一樣)
+			State best = cheapest(layer);
+			tally.end = best;
+			String why = HORIZON_STOP + " at " + line.x(end) + "," + best.y() + "," + line.z(end) + ": plans at most " + HORIZON + " columns at a time;"
+				+ " one_way=" + oneWay + " " + CUTS + "=" + cuts;
+			return result(SearchResult.Status.PARTIAL, why, chain(run, best), cost(run, best), expanded, sx, sy, sz, rej, config);
+		}
+		State arrive = road.toY() == null ? cheapest(layer) : layer.get(road.toY());
+		if (arrive == null) {
 			State best = cheapest(layer);
 			tally.end = best;
 			return result(SearchResult.Status.NO_PATH, blocked(TOO_STEEP, road.toX(), road.toY(), road.toZ(), rej), chain(run, best), cost(run, best), expanded,
 				sx, sy, sz, rej, config);
 		}
-		tally.end = end;
-		return result(SearchResult.Status.REACHED, null, chain(run, end), cost(run, end), expanded, sx, sy, sz, rej, config);
+		tally.end = arrive;
+		return result(SearchResult.Status.REACHED, null, chain(run, arrive), cost(run, arrive), expanded, sx, sy, sz, rej, config);
 	}
 
 	/** 排一步要用的東西，與往一欄展開一步、留下合格落點的做法。 */
@@ -805,7 +874,8 @@ public final class RoadPlanner {
 
 	/** {@code reason} 是排路停下的原因({@link SearchResult#phase1StopReason})。 */
 	public static boolean isStop(String reason) {
-		return reason.startsWith("blocked ") || reason.startsWith(TOO_STEEP + " ") || reason.startsWith(OFF_LINE + " ") || reason.startsWith("unloaded ");
+		return reason.startsWith("blocked ") || reason.startsWith(TOO_STEEP + " ") || reason.startsWith(OFF_LINE + " ") || reason.startsWith("unloaded ")
+			|| reason.startsWith(HORIZON_STOP + " ");
 	}
 
 	/**

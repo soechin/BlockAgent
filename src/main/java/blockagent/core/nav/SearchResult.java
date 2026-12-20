@@ -53,6 +53,23 @@ public record SearchResult(
 		return status == Status.REACHED;
 	}
 
+	/** 統計沿用這一次的(展開數、擋下次數)，換上 {@code path} 這條路線(長度、挖放數與價錢重算)、狀態與停下原因。 */
+	public SearchResult withSteps(Status newStatus, String reason, List<PathStep> path) {
+		double cost = 0.0;
+		int breaks = 0, places = 0;
+		for (PathStep s : path) {
+			cost += s.costTicks();
+			breaks += s.breakCount();
+			places += s.placeCount();
+		}
+		SearchStats b = stats;
+		SearchStats with = new SearchStats(b.goalVersion(), b.startX(), b.startY(), b.startZ(),
+			b.expandedNodes(), b.phase1Expanded(), b.phase2Expanded(), b.budget(), b.maxFrontierPerCell(), b.frontierTruncated(),
+			b.rejectedProtected(), b.rejectedNoScaffold(), b.rejectedDanger(), b.rejectedBreath(), b.rejectedUnloaded(), b.rejectedFallLimit(),
+			b.rejectedMissingMaterial(), b.rejectedMissingTool(), path.size(), breaks, places);
+		return new SearchResult(newStatus, phase, reason, path, cost, Set.of(), false, with);
+	}
+
 	public int breakCount() {
 		int total = 0;
 		for (PathStep s : steps) total += s.breakCount();

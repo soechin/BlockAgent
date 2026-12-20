@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * 在存下來的地形上離線照 make_path 的做法開一條路：沿起點到目的地的直線排路({@link RoadPlanner}，和遊戲同一個入口 {@link RouteSearch})，
- * 排到一部分(沒載入、擋住)就把挖放套回地形、從終點接著排，直到開到或停下。
+ * 排到一部分(排到看不到的地方只留前 {@link RoadPlanner#KEEP} 欄、擋住)就把挖放套回地形、從終點接著排，直到開到或停下。
  * <p>
  * 這次自己放下的方塊和遊戲一樣同一次開路准挖、走過的地板不准挖({@link CapturedTerrain#clearing}、{@link CapturedTerrain#kept})。
  * <p>
@@ -15,8 +15,10 @@ import java.util.List;
 final class RoadReplay {
 	/** 身上的填料(排路本身當作用不完，這個數只是傳給同一個入口)。 */
 	static final int PLENTY = 1_000_000;
-	/** 一條路最多排幾次(設計取捨：沒載入或擋住才會分次；超過就是卡住了)。 */
-	private static final int MAX_PLANS = 50;
+	/**
+	 * 一條路除了每次只留 {@link RoadPlanner#KEEP} 欄而分的次數，最多再排幾次(設計取捨：擋住、切斷通道截短才會多分次；超過就是卡住了)。
+	 */
+	private static final int EXTRA_PLANS = 50;
 	static final Cell PLACED = Cell.solid(15.0, true, true);
 	/** 頭上往上看幾格有沒有會流下來的岩漿(同 {@code ActionRules.LAVA_FALL_LOOKUP})。 */
 	private static final int LAVA_LOOKUP = 8;
@@ -346,7 +348,8 @@ final class RoadReplay {
 		SearchResult.Status status = SearchResult.Status.PARTIAL;
 		String stop = null;
 		long t0 = System.nanoTime();
-		while (nodes.size() < MAX_PLANS) {
+		int maxPlans = new RoadLine(road).size() / RoadPlanner.KEEP + EXTRA_PLANS;
+		while (nodes.size() < maxPlans) {
 			SearchResult leg = RouteSearch.find(g, x, y, z, road, rules, PLENTY, config);
 			rules = rules.padsStart(false);
 			nodes.add(leg.stats().expandedNodes());

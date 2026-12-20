@@ -2,7 +2,6 @@ package blockagent.core.nav;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.function.IntUnaryOperator;
 
 /**
@@ -316,18 +315,6 @@ public final class RouteSearch {
 
 	/** 以 {@code base} 的統計為底、換上 {@code steps} 這條路線的結果。 */
 	private static SearchResult withPath(SearchResult base, SearchResult.Status status, List<PathStep> steps) {
-		double cost = 0.0;
-		int breaks = 0, places = 0;
-		for (PathStep s : steps) {
-			cost += s.costTicks();
-			breaks += s.breakCount();
-			places += s.placeCount();
-		}
-		SearchResult.SearchStats b = base.stats();
-		SearchResult.SearchStats stats = new SearchResult.SearchStats(b.goalVersion(), b.startX(), b.startY(), b.startZ(),
-			b.expandedNodes(), b.phase1Expanded(), b.phase2Expanded(), b.budget(), b.maxFrontierPerCell(), b.frontierTruncated(),
-			b.rejectedProtected(), b.rejectedNoScaffold(), b.rejectedDanger(), b.rejectedBreath(), b.rejectedUnloaded(), b.rejectedFallLimit(),
-			b.rejectedMissingMaterial(), b.rejectedMissingTool(), steps.size(), breaks, places);
-		return new SearchResult(status, base.phase(), base.phase1StopReason(), steps, cost, Set.of(), false, stats);
+		return base.withSteps(status, base.phase1StopReason(), steps);
 	}
 }
