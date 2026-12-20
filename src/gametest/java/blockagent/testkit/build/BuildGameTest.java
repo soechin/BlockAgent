@@ -110,8 +110,19 @@ public class BuildGameTest implements FabricClientGameTest {
 			int run = (diagonal ? 24 : 12) + random.nextInt(6);
 			int side = diagonal ? run / 2 : 0;
 			String replay = System.getenv("BLOCKAGENT_TEST_ROAD");
+			String offset = System.getenv("BLOCKAGENT_TEST_OFFSET");
+			if (offset != null) {
+				check(replay == null, "指定重播時不可同時指定探索方向");
+				String[] pair = offset.split(",", -1);
+				check(pair.length == 2, "BLOCKAGENT_TEST_OFFSET 需要 dx,dz");
+				run = Integer.parseInt(pair[0]);
+				side = Integer.parseInt(pair[1]);
+				check(run != 0 || side != 0, "起訖不能在同一欄");
+			}
 			for (int i = 0; i < 8; i++) {
 				BlockPos anchor = NETHER_FROM.south(random.nextInt(33) - 16);
+				// 明確指定方向時，每次變換兩個區塊，避免八次都在同一面岩壁找起點。
+				if (offset != null) anchor = anchor.east(32 * i);
 				BlockPos from, to;
 				if (replay == null) {
 					from = sampleFeet(level, anchor);
@@ -151,8 +162,12 @@ public class BuildGameTest implements FabricClientGameTest {
 			+ " BLOCKAGENT_TEST_ROAD=" + (from.toShortString() + "," + to.toShortString()).replace(" ", "")
 			+ " bin/verify cases nether_road_sample");
 		k.cmd("execute in minecraft:the_nether run tp @p " + TestKit.pos(from));
+		// 保留原短題的雙端載入。超出原取樣範圍時由導航實際推進載入，地形讀取只發生在伺服器。
+		boolean extended = Math.max(Math.abs(to.getX() - from.getX()), Math.abs(to.getZ() - from.getZ())) > 29;
 		check(k.waitUntil(400, mc -> mc.level.dimension().equals(net.minecraft.world.level.Level.NETHER)
-			&& mc.level.isLoaded(to) && mc.player.blockPosition().equals(from)), "起點或終點未就緒");
+			&& mc.level.isLoaded(from) && (extended || mc.level.isLoaded(to)) && mc.player.blockPosition().equals(from)), "起點或終點未就緒");
+		System.out.println("[data] horizontal=" + Math.hypot(to.getX() - from.getX(), to.getZ() - from.getZ())
+			+ " targetLoadedAtStart=" + k.ctx.computeOnClient(mc -> mc.level.isLoaded(to)));
 		k.onServer(s -> {
 			var p = k.me(s);
 			System.out.println("[data] initial hp=" + p.getHealth() + " food=" + p.getFoodData().getFoodLevel()
@@ -171,6 +186,10 @@ public class BuildGameTest implements FabricClientGameTest {
 					walkReach(s.getLevel(net.minecraft.world.level.Level.NETHER), from, to)));
 		} finally {
 			String log = TestKit.since(k, mark);
+			var searches = log.lines().filter(row -> row.contains("\"nav_search\"") && row.contains("road ")).toList();
+			System.out.println("[data] roadSearches=" + searches.size()
+				+ " partial=" + searches.stream().filter(row -> row.contains("status=partial")).count()
+				+ " hazardReplans=" + log.lines().filter(row -> row.contains("\"nav_replan\"") && row.contains("hazard_cost_increased")).count());
 			for (String row : log.lines().toList()) {
 				if (row.contains("\"nav_search\"") || row.contains("\"nav_step\"") || row.contains("\"nav_replan\"")
 					|| row.contains("\"task_failed\"") || row.contains("\"source\":\"reflex\"")) System.out.println("[road-event] " + row);
@@ -229,9 +248,11 @@ public class BuildGameTest implements FabricClientGameTest {
 			var p = k.me(s);
 			var level = s.getLevel(net.minecraft.world.level.Level.NETHER);
 			long unsupported = feet.stream().filter(at -> !solid(level, at.getX(), at.getY() - 1, at.getZ())).count();
-			long dark = feet.stream().filter(at -> level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at) == 0).count();
+			var dark = feet.stream().filter(at -> level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at) == 0).toList();
+			System.out.println("[data] leg=" + action + " darkFeet=" + dark.stream().map(BlockPos::toShortString).toList()
+				+ " missingTorch=" + end.contains("torch_missing=") + " unlit=" + end.contains("unlit="));
 			System.out.println("[data] leg=" + action + " server=" + p.blockPosition() + " noFloorSamples=" + unsupported
-				+ " zeroBlockLight=" + dark + " food=" + p.getFoodData().getFoodLevel() + " hp=" + p.getHealth()
+				+ " zeroBlockLight=" + dark.size() + " food=" + p.getFoodData().getFoodLevel() + " hp=" + p.getHealth()
 				+ " cobble=" + p.getInventory().countItem(Items.COBBLESTONE) + " torches=" + p.getInventory().countItem(Items.TORCH));
 			if (success) {
 				check(entered || p.blockPosition().equals(goal), "回報抵達但伺服器未進入終點 " + goal);

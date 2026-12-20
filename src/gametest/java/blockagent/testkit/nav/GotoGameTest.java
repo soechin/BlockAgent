@@ -63,6 +63,8 @@ public class GotoGameTest implements FabricClientGameTest {
 			arena.test("goto_continues_after_takeover", this::gotoContinuesAfterTakeover);
 			arena.test("goto_arrives_on_dirt_path", this::gotoArrivesOnDirtPath);
 			arena.test("follow_unreachable_floor", this::followUnreachableFloor);
+			arena.test("follow_turn_and_stop", this::followTurnAndStop);
+			arena.test("goto_block_and_look", this::gotoBlockAndLook);
 			arena.test("goto_ladder_and_vine", this::gotoLadderAndVine);
 			arena.test("goto_door_pressure_plate", this::gotoDoorWithPressurePlates);
 			arena.test("goto_closes_gate_behind", this::gotoClosesGateBehind);
@@ -382,6 +384,54 @@ public class GotoGameTest implements FabricClientGameTest {
 		k.cmd("tp @p " + TestKit.pos(c));
 		check(result.contains("task_done: task=goto") && result.contains("arrived="), "交還後應該接著走到目的地：" + result);
 		System.out.println("[ok] goto 走到一半被接手時停下，交還後走到目的地");
+	}
+
+	/** 只移動假朋友，玩家自行追上兩段，停止後不再跟著走。 */
+	private void followTurnAndStop(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		var friend = k.spawnFriend("Lin", c.east(9));
+		var start = k.ai.call(k.ctx, "follow", args("player", friend.name, "distance", 2, "max_sec", 40, "wait_sec", 0));
+		check(start.ok(), "應開始跟隨 " + start.text());
+		for (BlockPos end : new BlockPos[]{c.east(9), c.east(9).south(9)}) {
+			friend.moveTo(end.getX() + 0.5, end.getY(), end.getZ() + 0.5);
+			// 跟隨距離 2 格，計入方塊取整後允許落在相鄰一格。
+			check(TestKit.waitFor(k, TestKit.ticks(15), () -> k.ctx.computeOnClient(mc -> mc.player.blockPosition().distSqr(end) <= 9
+				&& k.agent().tasks.hasActiveTask()) && k.server.computeOnServer(s -> k.me(s).distanceTo(friend.player) <= 3.5)),
+				"未跟到轉折點 " + end + " server=" + k.server.computeOnServer(s -> k.me(s).blockPosition()));
+			System.out.println("[data] follow target=" + end + " serverDistance=" + k.server.computeOnServer(s -> k.me(s).distanceTo(friend.player)));
+		}
+		check(k.ai.call(k.ctx, "stop", args()).ok(), "停止跟隨失敗");
+		k.ctx.waitTicks(20);
+		var stopped = k.myPos();
+		friend.moveTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+		k.ctx.waitTicks(40);
+		check(!k.agent().tasks.hasActiveTask() && k.myPos().equals(stopped), "停跟後不應重啟追蹤");
+	}
+
+	/** 兩個同型目標，近處拉桿前有牆。先驗朝向，避免後續 use_block 自動轉向掩蓋錯誤。 */
+	private void gotoBlockAndLook(TestKit k, BlockPos c) {
+		k.cmd("tp @p " + TestKit.pos(c));
+		k.clearInventory();
+		BlockPos near = c.east(6), far = c.west(10);
+		for (BlockPos p : new BlockPos[]{near, far}) k.cmd("setblock " + TestKit.pos(p) + " minecraft:lever[face=floor]");
+		k.cmd("fill " + TestKit.pos(c.east(3).north()) + " " + TestKit.pos(c.east(3).south().above(2)) + " minecraft:bedrock");
+		check(k.waitUntil(40, mc -> mc.level.getBlockState(near).is(Blocks.LEVER) && mc.level.getBlockState(far).is(Blocks.LEVER)),
+			"兩個拉桿都應載入");
+		String result = untilDone(k, k.ai.call(k.ctx, "goto_block", args("type", "lever", "radius", 14, "wait_sec", 0)), 20);
+		check(result.contains("task_done: task=goto_block") && k.server.computeOnServer(s -> k.me(s).blockPosition().distManhattan(near) <= 1),
+			"應繞牆靠近較近的拉桿 " + result);
+		var target = args("x", near.getX(), "y", near.getY(), "z", near.getZ());
+		check(k.ai.call(k.ctx, "look_at", target).ok(), "轉向失敗");
+		check(k.ctx.computeOnClient(mc -> {
+			var direction = net.minecraft.world.phys.Vec3.atCenterOf(near).subtract(mc.player.getEyePosition()).normalize();
+			return mc.player.getViewVector(1).dot(direction) >= Math.cos(Math.toRadians(1));
+		}), "視線與拉桿中心夾角應在一度內");
+		check(k.ai.call(k.ctx, "use_block", target).ok(), "應能操作該拉桿");
+		k.onServer(s -> {
+			var powered = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
+			check(s.overworld().getBlockState(near).getValue(powered) && !s.overworld().getBlockState(far).getValue(powered),
+				"只應打開較近的拉桿");
+		});
 	}
 
 	/**
