@@ -434,8 +434,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		float minHp = 20f;
 		int minY = start.getY(), maxY = start.getY();
 		double bestDist = horizDist(start, dest);
-		boolean arrived = false;
+		boolean approached = false;
 		boolean taskStopped = false;
+		double serverBest = Double.POSITIVE_INFINITY;
 
 		for (int i = 0; i < maxSecs * SAMPLES_PER_SEC; i++) {
 			k.ctx.waitTicks(SAMPLE_TICKS);
@@ -446,10 +447,9 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			maxY = Math.max(maxY, pos.getY());
 			double dist = horizDist(pos, dest);
 			bestDist = Math.min(bestDist, dist);
-			if (dist <= 6) {
-				arrived = true;
-				break;
-			}
+			// 原本六格內的觀察仍保留，真正抵達要符合這次 goto 的四格範圍及結案。
+			if (dist <= 6) approached = true;
+			serverBest = Math.min(serverBest, k.server.computeOnServer(s -> horizDist(k.me(s).blockPosition(), dest)));
 			if (!k.agent().tasks.hasActiveTask() && k.agent().reflexes.active() == null) {
 				taskStopped = true;
 				break;
@@ -476,9 +476,13 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 		int totalBlocks = TestKit.sumFightMetric(log, "shield_blocks=");
 		int totalHits = TestKit.sumFightMetric(log, "hits_taken=");
 		double moved = horizDist(start, endPos);
+		boolean done = log.lines().anyMatch(row -> row.contains("\"action\":\"task_done\"") && row.contains("task=goto"));
+		boolean arrived = done && serverBest <= 4;
+		System.out.println("[data] seed=" + seed + " biome=" + biome + " approach=" + approached
+			+ " serverClosest=" + serverBest + " gotoDone=" + done + " goal=" + dest);
 
 		System.out.println("[natural-data] " + label + "："
-			+ "耗時=" + secs + "s 抵達=" + arrived + " 任務提前結束=" + taskStopped
+			+ "耗時=" + secs + "s 抵達=" + arrived + " 任務已結束=" + taskStopped
 			+ " 位移=" + Math.round(moved) + "格(最近距終點" + Math.round(bestDist) + "格)"
 			+ " 海拔=" + minY + ".." + maxY + "(落差" + (maxY - minY) + ")"
 			+ " 最低HP=" + String.format("%.1f", minHp) + " 結束HP=" + String.format("%.1f", endHp)
@@ -493,7 +497,8 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 
 		boolean engaged = fights > 0 || countAction(log, "self_defense_start") > 0;
 		System.out.println("[data] trek=" + scenario + " engaged=" + engaged + " deaths=" + deaths + " closest=" + bestDist);
-		review(deaths == 0 && arrived, "自然夜行應存活並抵達觀察範圍", label + " deaths=" + deaths + " closest=" + bestDist);
+		review(deaths == 0 && approached, "自然夜行應存活並抵達觀察範圍", label + " deaths=" + deaths + " closest=" + bestDist);
+		review(arrived, "夜行應完成導航且伺服器位置進入四格內", label + " gotoDone=" + done + " serverClosest=" + serverBest);
 		recordRun(k, seed, scenario, biome, true, arrived, engaged,
 			arrived, t0, minHp, log, initial);
 		System.out.println("[natural-result] " + label + " 存活=" + (deaths == 0) + " 最低HP=" + minHp + " 結束HP=" + endHp);
@@ -553,7 +558,12 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			System.out.println("  [fight] " + line);
 		}
 
-		recordRun(k, seed, scenario, biome, false, false, engaged || fights > 0, left16 == 0, t0, minHp, log, initial);
+		boolean encountered = engaged || fights > 0 || countAction(log, "self_defense_start") > 0;
+		System.out.println("[data] seed=" + seed + " ambush=" + scenario + " biome=" + biome
+			+ " engaged=" + encountered + " deaths=" + deaths + " left16=" + left16);
+		if (expectFight) review(encountered, "預設伏擊應實際觸發交戰", label);
+		review(deaths == 0, "自然伏擊應存活", label + " deaths=" + deaths);
+		recordRun(k, seed, scenario, biome, false, false, encountered, left16 == 0, t0, minHp, log, initial);
 		System.out.println("[natural-result] " + label + " 存活=" + (deaths == 0) + " 最低HP=" + minHp + " 結束HP=" + endHp);
 	}
 
@@ -857,6 +867,10 @@ public class NaturalCombatGameTest implements FabricClientGameTest {
 			check(r3.ok(), "階段 3 回程 goto 應啟動：" + r3.text());
 			TestKit.waitFor(k, TestKit.ticks(45), () -> !k.agent().tasks.hasActiveTask() || !alive(k));
 			check(alive(k), "階段 3 帶著損耗回程應存活");
+			double remaining = k.server.computeOnServer(s -> Math.sqrt(k.me(s).blockPosition().distSqr(back)));
+			review(!k.agent().tasks.hasActiveTask() && remaining <= 3
+				&& TestKit.untilEnds(k, r3.text(), 5).contains("task_done: task=goto"),
+				"黃昏遭遇後應完成回程", "target=" + back + " remaining=" + remaining);
 			String log = since(k, mark);
 			System.out.println("[realistic_overworld_dusk] dayTime=" + afterDusk
 				+ " reflexStarts=" + countOccurrences(log, "_start\"")

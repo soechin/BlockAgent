@@ -630,6 +630,10 @@ public class SessionGameTest implements FabricClientGameTest {
 			TestKit k = new TestKit(ctx, sp);
 			k.start();
 			ai = k.ai;
+			check(ai.call(ctx, "memory_write", args("key", "places_proof", "value", "camp 2,70,2")).ok(), "應能記下營地");
+			check(ai.call(ctx, "memory_read").text().contains("camp 2,70,2"), "應能讀取本世界營地");
+			check(ai.call(ctx, "plan", args("action", "set", "goal", "camp-proof", "steps", "visit camp")).ok()
+				&& ai.call(ctx, "plan").text().contains("camp-proof"), "應能讀取本世界計畫");
 			wait = ai.callAsync("wait_events", args("max_wait_sec", 60));
 			ctx.waitTicks(5);
 		} // 離開世界
@@ -640,6 +644,19 @@ public class SessionGameTest implements FabricClientGameTest {
 		var r = ai.call(ctx, "goto", args("x", 0, "y", 0, "z", 0));
 		check(!r.ok() && "SESSION_ENDED".equals(r.code()), "離開後不接受動作：" + r.text());
 		System.out.println("[ok] 離開世界：" + text.strip());
+		// 同一個遊戲程序進另一個測試世界，舊世界的計畫與座標不應外洩。
+		try (TestSingleplayerContext next = ctx.worldBuilder().create()) {
+			TestKit k = new TestKit(ctx, next);
+			k.start();
+			var memory = k.ai.call(ctx, "memory_read");
+			var plan = k.ai.call(ctx, "plan");
+			check(memory.ok() && !memory.text().contains("places_proof") && plan.ok() && !plan.text().contains("camp-proof"),
+				"新世界不應沿用舊世界的營地或計畫 " + memory.text() + " " + plan.text());
+			check(k.ai.call(ctx, "memory_write", args("key", "places_proof", "value", "new camp")).ok()
+				&& k.ai.call(ctx, "memory_delete", args("key", "places_proof")).ok(), "新世界應能獨立寫入和刪除");
+			var after = k.ai.call(ctx, "memory_read");
+			check(after.ok() && !after.text().contains("places_proof"), "刪除後不應再出現營地");
+		}
 	}
 	/** 以正常 goto 結案，再用佇列滿載逼出可補查的結案。 */
 	private void instantActionsBusy(TestKit k, BlockPos c) {

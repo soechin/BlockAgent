@@ -312,6 +312,11 @@ public class NetherEndGameTest implements FabricClientGameTest {
 		check(k.waitUntil(160, mc -> mc.level.dimension().equals(Level.OVERWORLD)), "未返回主世界");
 		String events = TestKit.untilEnds(k, r.text(), 8);
 		check(events.contains("another dimension"), "跨維度應結束任務：" + events);
+		check(events.contains("task_failed: task=goto") && events.contains("code=INTERRUPTED"), "舊目標應回報中斷 " + events);
+		k.ctx.waitTicks(20);
+		check(k.ctx.computeOnClient(mc -> !k.agent().tasks.hasActiveTask() && !mc.options.keyUp.isDown()
+			&& !mc.options.keyAttack.isDown() && !mc.options.keyUse.isDown()), "切換後不應繼續控制移動或互動");
+		check(k.server.computeOnServer(s -> k.me(s).blockPosition().equals(c)), "切換後不能繼續走向上一維度的目標");
 		k.clearInventory();
 		System.out.println("[ok] 跨維度結束任務");
 	}

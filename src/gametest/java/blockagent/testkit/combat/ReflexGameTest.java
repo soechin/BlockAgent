@@ -133,9 +133,20 @@ public class ReflexGameTest implements FabricClientGameTest {
 		k.ctx.waitTicks(5);
 		var logFile = k.agent().log.file();
 		long before = Files.readAllLines(logFile).stream().filter(l -> l.contains("eat_start")).count();
+		check(k.ai.call(k.ctx, "set_reflex", args("name", "eat", "enabled", false)).ok(), "應可關閉進食反射");
 		k.onServer(s -> k.me(s).getFoodData().setFoodLevel(10));
 		// 先等客戶端看到飢餓度掉下來，不然一開始就以為吃飽了
 		check(k.waitUntil(40, mc -> mc.player.getFoodData().getFoodLevel() <= 10), "客戶端沒收到飢餓度變化");
+		try {
+			check(k.ai.call(k.ctx, "list_reflexes").text().contains("eat=off"), "應回讀到關閉狀態");
+			k.ctx.waitTicks(TestKit.ticks(3));
+			check(k.server.computeOnServer(s -> blockagent.game.Inv.count(k.me(s), net.minecraft.world.item.Items.CARROT) == 10)
+				&& Files.readAllLines(logFile).stream().filter(l -> l.contains("eat_start")).count() == before,
+				"關閉時不可發起進食或消耗食物");
+		} finally {
+			check(k.ai.call(k.ctx, "set_reflex", args("name", "eat", "enabled", true)).ok(), "應能重新啟用進食");
+		}
+		check(k.ai.call(k.ctx, "list_reflexes").text().contains("eat=on"), "應回讀到啟用狀態");
 		check(k.waitUntil(300, mc -> mc.player.getFoodData().getFoodLevel() >= 15), "進食反射沒有把飢餓度吃回來");
 		k.ctx.waitTicks(10);
 		long starts = Files.readAllLines(logFile).stream().filter(l -> l.contains("eat_start")).count() - before;
