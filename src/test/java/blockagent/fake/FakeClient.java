@@ -101,6 +101,7 @@ import static blockagent.fake.Blank.set;
  * <li>區塊掃描({@code BlockScan})讀得到佈置的方塊。</li>
  * <li>區塊載入：預設每個區塊都載入了；{@link #unload} 讓客戶端那一柱照原版的空區塊讀成 {@code VOID_AIR}、{@code isLoaded} 為 false，伺服器的世界不變。</li>
  * <li>亮度：沒有光照引擎，方塊光與天空光一律 0(見 {@code FakeWorld.getBrightness})。</li>
+ * <li>遊戲規則：只有 keepInventory，由 {@link #keepInventory} 給(單人世界的整合伺服器)；沒給時讀不到，跟連到別人的伺服器一樣。</li>
  * </ul>
  * 其他物品、上面沒列的容器與工作站都沒有；沒覆寫到的原版方法讀的是沒初始化的欄位(null、0、false)，結果不能信。
  *
@@ -291,6 +292,19 @@ public final class FakeClient {
 		before = null;
 	}
 	// ---- 佈置 ----
+
+	/**
+	 * 這是單人世界(整合伺服器)，遊戲規則 keepInventory 照 {@code keep}：客戶端讀得到的只有 {@code mc.getSingleplayerServer()} 的
+	 * {@code getGameRules()}(javap 26.3：{@code ServerLevel.getGameRules} 讀的也是它)。伺服器本身不運作，只帶這一條規則；
+	 * 沒呼叫時沒有整合伺服器，跟連到別人的伺服器一樣讀不到規則。
+	 */
+	public void keepInventory(boolean keep) {
+		var rules = new net.minecraft.world.level.gamerules.GameRules(List.of(net.minecraft.world.level.gamerules.GameRules.KEEP_INVENTORY));
+		rules.set(net.minecraft.world.level.gamerules.GameRules.KEEP_INVENTORY, keep, null);
+		var server = blank(net.minecraft.client.server.IntegratedServer.class);
+		set(net.minecraft.server.MinecraftServer.class, server, "gameRules", rules);
+		set(Minecraft.class, mc, "singleplayerServer", server);
+	}
 
 	/** 開場的地形：客戶端與伺服器都有。 */
 	public void block(BlockPos pos, Block block) {

@@ -9,11 +9,13 @@ import blockagent.core.Event;
 import blockagent.core.OwnershipLedger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.gamerules.GameRules;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -87,6 +89,8 @@ public final class OwnershipTracker {
 	/** 死掉的那一 tick；等死亡訊息最多 10 tick 再送 died 事件。 */
 	private long deathTick = -1;
 	private BlockPos deathPos;
+	/** 死的那一 tick 讀到的 keepInventory；讀不到(連線到別人的伺服器)是 null。 */
+	private Boolean deathKeptInventory;
 	private volatile String deathMessage;
 
 	/**
@@ -358,6 +362,7 @@ public final class OwnershipTracker {
 		wasDead = false;
 		deathTick = -1;
 		deathPos = null;
+		deathKeptInventory = null;
 		deathMessage = null;
 	}
 
@@ -384,15 +389,35 @@ public final class OwnershipTracker {
 		if (dead && !wasDead) {
 			deathTick = t;
 			deathPos = mc.player.blockPosition();
+			deathKeptInventory = keepsInventory(mc);
 		}
 		wasDead = dead;
 		if (deathTick >= 0 && (deathMessage != null || t - deathTick >= 10)) {
 			var kv = blockagent.core.result.Kv.of().put("pos", Fmt.pos(deathPos));
 			if (deathMessage != null && !deathMessage.isBlank()) kv.quoted("cause", deathMessage);
-			events.add("died", Event.Level.URGENT, kv + " | items were dropped there");
+			events.add("died", Event.Level.URGENT, kv + " | " + droppedNote(deathKeptInventory));
 			deathTick = -1;
+			deathKeptInventory = null;
 			deathMessage = null;
 		}
+	}
+
+	/**
+	 * 這個世界死了會不會掉東西：只有整合伺服器(單人、自己開的區網)讀得到遊戲規則，連到別人的伺服器時客戶端拿不到，回傳 null。
+	 * 原版(javap 26.3)：{@code Player.dropEquipment} 在 {@code GameRules.KEEP_INVENTORY} 關著時才 {@code inventory.dropAll()}，
+	 * {@code getBaseExperienceReward} 開著時不掉經驗，{@code ServerPlayer.restoreFrom} 開著時把背包與經驗帶到重生後的玩家；
+	 * {@code ServerLevel.getGameRules} 讀的是 {@code MinecraftServer.getGameRules}。規則表歸伺服器執行緒，這裡在 client thread 讀一個值：
+	 * 只有剛好同時被 {@code /gamerule} 改掉時會讀到舊值，代價是這一則事件說錯。
+	 */
+	private static Boolean keepsInventory(Minecraft mc) {
+		IntegratedServer server = mc.getSingleplayerServer();
+		return server == null ? null : server.getGameRules().get(GameRules.KEEP_INVENTORY);
+	}
+
+	/** died 事件說東西在哪：照 keepInventory 說掉在死亡地點或留在身上，不知道時照實說。 */
+	private static String droppedNote(Boolean keptInventory) {
+		if (keptInventory == null) return "items dropped there unless the server keeps inventory (keepInventory unknown); check inventory after respawn";
+		return keptInventory ? "inventory and xp kept (keepInventory on); nothing dropped" : "items were dropped there";
 	}
 
 	private static void expire(Map<BlockPos, Placement> pending, ClientLevel level, long t) {
