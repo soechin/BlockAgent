@@ -2,7 +2,6 @@ package blockagent.game.scan;
 
 
 import blockagent.game.Fmt;
-import blockagent.game.Inv;
 import blockagent.game.world.RuleGuard;
 import blockagent.core.world.PlantLayout;
 import blockagent.core.world.SpawnLight;
@@ -138,12 +137,12 @@ public final class LightScan {
 
 	/**
 	 * 掃描摘要：{@code spawnable/always/night/lightable} 計數、估計光源數，以及最近的暗處座標與不能補光的原因。
-	 * {@code from} 是玩家腳下，座標由近到遠列。
+	 * {@code from} 是玩家腳下，座標由近到遠列。估計用的是哪種光源由呼叫端自己寫({@code item})，各寫一次。
 	 */
-	public static Kv summary(ClientLevel level, Result r, BlockPos from, Item light, int estimate) {
+	public static Kv summary(ClientLevel level, Result r, BlockPos from, int estimate) {
 		Kv kv = Kv.of().put("spawnable", r.spots().size()).put("always", r.count(SpawnLight.Exposure.ALWAYS))
 			.put("night", r.count(SpawnLight.Exposure.NIGHT)).put("lightable", r.lightable().size())
-			.put("item", Inv.id(light)).put("lights_est", estimate)
+			.put("lights_est", estimate)
 			.putIf(r.unloaded() > 0, "unloaded", r.unloaded())
 			.putIf(level.getDifficulty() == Difficulty.PEACEFUL, "peaceful", true);
 		putSpots(kv, "always_at", r, SpawnLight.Exposure.ALWAYS, from);

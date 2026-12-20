@@ -4,7 +4,7 @@
   "game/build -\u003e game/tools": 2,
   "game/build -\u003e mcp": 2,
   "game/reflex -\u003e game/combat": 8,
-  "game/scan -\u003e game(根)": 9,
+  "game/scan -\u003e game(根)": 8,
   "game/scan -\u003e game/combat": 5,
   "game/scan -\u003e game/world": 4,
   "game/scan -\u003e mcp": 1,

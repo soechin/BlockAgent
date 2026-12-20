@@ -837,15 +837,15 @@ final class WorldTools {
 		var scan = LightScan.scan(a.kit.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		return ToolResult.ok(Kv.of().put("from", Fmt.pos(region.min())).put("to", Fmt.pos(region.max()))
-			.put("dim", mc.level.dimension().identifier().getPath())
-			.add(LightScan.summary(mc.level, scan, from, item, LightScan.estimate(scan, from, item))));
+			.put("dim", mc.level.dimension().identifier().getPath()).put("item", Inv.id(item))
+			.add(LightScan.summary(mc.level, scan, from, LightScan.estimate(scan, from, item))));
 	}
 
 	static ToolResult lightArea(ToolHost a, Minecraft mc, AreaInspection.Region region, Item item, boolean replace) {
 		var scan = LightScan.scan(a.kit.guard, mc.level, region.min(), region.max(), LightScan.block(item));
 		BlockPos from = mc.player.blockPosition();
 		int estimate = LightScan.estimate(scan, from, item);
-		Kv summary = LightScan.summary(mc.level, scan, from, item, estimate);
+		Kv summary = Kv.of().put("item", Inv.id(item)).add(LightScan.summary(mc.level, scan, from, estimate));
 		if (scan.spots().isEmpty()) return ToolResult.ok(summary);
 		if (scan.lightable().isEmpty()) {
 			return ToolResult.error(ErrorCode.INVALID_ARGUMENT, summary, "no dark spot here can take a light",

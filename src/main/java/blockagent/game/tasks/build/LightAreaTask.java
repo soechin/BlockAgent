@@ -112,13 +112,13 @@ public final class LightAreaTask extends Task {
 			Steps.loop(this::nextLight));
 	}
 
-	/** 回報放了幾盞，以及重新掃描後還剩哪些生怪點、為什麼沒補。 */
+	/** 回報為什麼停，以及重新掃描後還剩哪些生怪點、為什麼沒補；光源與放了幾盞在 {@link #progress} 裡。 */
 	@Override
 	protected String result(Minecraft mc) {
 		LightScan.Result left = LightScan.scan(kit.guard, level, min, max, block);
 		BlockPos from = mc.player.blockPosition();
-		Kv kv = Kv.of().put("placed", placed).putIf(stopped != null, "stopped", stopped)
-			.add(LightScan.summary(level, left, from, item, LightScan.estimate(left, from, item)));
+		Kv kv = Kv.of().putIf(stopped != null, "stopped", stopped)
+			.add(LightScan.summary(level, left, from, LightScan.estimate(left, from, item)));
 		PlantLayout.reasons(skipped).forEach(kv::put);
 		return kv.toString();
 	}
