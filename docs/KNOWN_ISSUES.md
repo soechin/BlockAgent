@@ -33,8 +33,9 @@
 
 - [ ] **R93. 自寫尋路器還沒收尾的部分**
   - **搜尋沒有結論或等得久的佈置**　算路的入口是 `RouteSearch`，做法與各項額度在程式裡(位置見 [ARCHITECTURE.md §4.7](ARCHITECTURE.md))。算路是單一的正向搜尋，走、挖、墊照成本一起比，總預算 15,000 個節點(`SearchConfig.DEFAULT_TOTAL_BUDGET`)。
-    - 要挖、要墊才到得了的目標在遊戲內實際等多久還沒量(`@nav` 題庫 `nav_search` 的 `wait`；離線的 tick 數見 `RouteSearchTest` 的輸出)。
-    - 預算內找不到、不說成無路也不挖放的佈置(`RouteSearchTest`)：門在一百格外或根本沒有門(`house_door_100`、`house_door_150`、`wall3_gate_100`、`wall3_gate_-100`、`castle6x4_gate_100`)、未載入擋住來路(`gate_unloaded`、`house_unloaded`)、大洞穴(`cave_large`)、封死的房子(`house_sealed`、`sealed_hut`)，以及大迷宮。繞不完的大台地(`plateau_large`)與材料只夠一階的梯田(`terraces_mat_1`)現在沒有單獨的斷言。
+    - 要挖、要墊才到得了的目標在遊戲內實際等多久還沒量(`@nav` 題庫 `nav_search` 的 `wait`；離線的 tick 數見 `RouteSearchTest` 的輸出)。埋在地下、凹槽裡、樹冠下的目標靠挖掘下界場(`DigField`)在 4–17 tick 內找到(`RouteSearchTest.digsToBuriedTargetsWithinBudget`)；封死的小屋(`sealed_hut`)挖開牆進去，但它的地面只有一層、底下是空的，場的值被底下的空處拉低成挖一格的成本，等滿 30 tick 才找到；實玩預算用完的傾印裡，trip 1276、1313、1263 仍用完預算(1263 先走一段)，1258、1270 的目標旁邊不挖就走得到一大片地方(場到處是 0，幫不上)，還沒查各自卡在哪裡。
+    - 預算內找不到、不說成無路也不挖放的佈置(`RouteSearchTest`)：門在一百格外或根本沒有門(`house_door_100`、`house_door_150`、`wall3_gate_100`、`wall3_gate_-100`、`castle6x4_gate_100`)、未載入擋住來路(`gate_unloaded`、`house_unloaded`)、大洞穴(`cave_large`)、封死的長屋(`house_sealed`：屋裡的走道比 `DigField.OPEN_CELLS` 大，場當成開闊地不建)，以及大迷宮。繞不完的大台地(`plateau_large`)與材料只夠一階的梯田(`terraces_mat_1`)現在沒有單獨的斷言。
+    - 要挖的路找到後再找最便宜的路最多 5,000 個節點(`Pathfinder.DIG_SECOND_PASS_NODES`)：地下房間與深礦(`room_h3`、`room_h4`、`room_h6`、`room_h3_corner`、`dig_soft_top`，共等 13–17 tick)與樹冠正下方的目標(`under_canopy`，17 tick)這一輪用完也沒證明先找到的最便宜，多等 10 tick。
     - 河谷中央、和兩岸同高的懸空目標(離谷底 6 格、離岸 10 格)：`RouteSearchTest.valleyWithAndWithoutHeight` 接受找到與預算用完兩種結果，還沒有結論。
     - 離地 30 格的懸空平台往正下方的地面：基準薄地面的 `goto` 兩次用完 15,000 個節點，回 `PATH_BLOCKED`(`nav_trip_failed phase=2 reason=budget_exhausted`，停在平台上)，AI 之後改墊柱子下去。這是改成單一正向搜尋之前跑的，現版還沒重跑，也沒有離線佈置。
     - 局部坍塌的礦道：施工估計先照下界版展開 1,000 個節點(`Pathfinder.PHASE_TWO_EXACT_NODES`)才換上，落石短的接得回礦道；落石更長、1,000 個節點內接不回時仍可能鑿穿上方儲藏室的地板。要比較「檢查局部替代通道」與「密集挖放累進加價」兩種做法，並量追蹤挖放歷史的成本。
