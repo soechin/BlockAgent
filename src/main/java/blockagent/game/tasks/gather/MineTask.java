@@ -589,12 +589,14 @@ public final class MineTask extends Task {
 	/**
 	 * 還沒結算的那幾格：那一格又是目標方塊就是被伺服器放回來了，退掉並且不再挑它；
 	 * 超過期限沒有伺服器回送的退掉並記進 {@link #unconfirmed}，絕不照預測算成功(R153)。
+	 * 伺服器回了原本的方塊、所有權追蹤還在等它延後挖掉的格子先不結算(客戶端這時看得到礦，結果由之後的回送決定)。
 	 */
 	private void settleBreaks(Minecraft mc) {
 		var it = unsettled.entrySet().iterator();
 		while (it.hasNext()) {
 			var entry = it.next();
 			BlockPos pos = entry.getKey();
+			if (kit.tracker.breakDelayed(pos)) continue;
 			if (targetAt(mc, pos)) {
 				it.remove();
 				mined--;
@@ -1261,14 +1263,16 @@ public final class MineTask extends Task {
 			p -> inTargetRange(p) && !unreachableSet.contains(p) && kit.guard.canBreak(mc.level, p).allowed());
 	}
 
+	/** 挖過、還沒結算(含伺服器回了原本的方塊、還在等它延後挖掉)、被放回或沒確認的格子不再挑。 */
 	private boolean inTargetRange(BlockPos p) {
 		BlockPos o = origin;
-		if (putBack.contains(p) || unconfirmed.contains(p)) return false;
+		if (putBack.contains(p) || unconfirmed.contains(p) || unsettled.containsKey(p)) return false;
 		return search || o == null || withinRadius(o.getX(), o.getY(), o.getZ(), p.getX(), p.getY(), p.getZ(), radius);
 	}
 
 	private boolean isStillValidTarget(Minecraft mc, BlockPos pos) {
-		return targetAt(mc, pos) && !putBack.contains(pos) && !unconfirmed.contains(pos) && kit.guard.canBreak(mc.level, pos).allowed();
+		return targetAt(mc, pos) && !putBack.contains(pos) && !unconfirmed.contains(pos) && !unsettled.containsKey(pos)
+			&& kit.guard.canBreak(mc.level, pos).allowed();
 	}
 
 	/** 那一格現在是不是要挖的方塊。 */

@@ -271,6 +271,21 @@ class MineTaskFlowTest {
 		assertEquals(2, s.c.sent.size(), "放回來的那一格不再挖：" + s.c.sent);
 	}
 
+	/** 伺服器落後：ack 時礦還在，幾個 tick 後才挖掉、掉出粗鐵(原版的延後挖)。不當成放回來，照樣算挖到、撿起來。 */
+	@Test
+	void anOreTheServerBreaksAFewTicksLateIsCounted() {
+		Site s = new Site();
+		s.c.delaysDestroy(ORE, 6);
+		s.start(1);
+
+		Event done = s.finish(300);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertEquals(2, s.c.sent.size(), "只挖一次：" + s.c.sent);
+	}
+
 	@Test
 	void anOreTheServerPutsBackIsSkippedForTheNextOne() {
 		Site s = new Site();

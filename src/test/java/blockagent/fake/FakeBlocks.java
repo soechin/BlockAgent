@@ -371,11 +371,10 @@ final class FakeBlocks {
 		c.harness.kit.tracker.onBlockChangedAck(c.level, upTo);
 	}
 
-	/** 套用伺服器的狀態，照 {@code ClientLevelMixin} 先通知所有權追蹤、再通知執行中任務的世界事件。 */
+	/** 套用伺服器的狀態，照 {@code ClientLevelMixin} 通知所有權追蹤(由它通知執行中任務的世界事件)。 */
 	void apply(BlockPos pos, BlockState state) {
 		client.put(pos, state);
 		c.harness.kit.tracker.onServerBlockState(c.level, pos, state);
-		c.harness.runner.events().serverBlock(c.level, pos, state);
 	}
 
 	/**

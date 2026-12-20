@@ -5,6 +5,7 @@ import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.fake.FakeClient;
+import blockagent.game.world.OwnershipTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.Items;
@@ -425,6 +426,79 @@ class OwnNavDigTest {
 			assertNotNull(out);
 			assertEquals(NavOutcome.Reason.EXECUTION_BLOCKED, out.reason(), "伺服器不回應挖掘時不得當成成功：" + out);
 			assertTrue(r.fc.player.getX() < 1.0, "未收到伺服器確認前不得往前踏出");
+		}
+	}
+
+	/** 東側兩格高的牆、其餘三面與屋頂是基岩：只能挖穿牆走到 (3,64,0)。 */
+	private static void walledIn(NavRig r, net.minecraft.world.level.block.Block wall) {
+		r.fc.floor(-2, -2, 6, 2, 63, Blocks.STONE);
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				r.fc.block(new BlockPos(dx, 66, dz), Blocks.BEDROCK);
+				if (dx == 0 && dz == 0) continue;
+				var block = dx == 1 && dz == 0 ? wall : Blocks.BEDROCK;
+				r.fc.block(new BlockPos(dx, 64, dz), block);
+				r.fc.block(new BlockPos(dx, 65, dz), block);
+			}
+		}
+		r.policyRef.set(digPolicy((x, y, z, st) -> r.h.kit.guard.isNatural(st)));
+		r.fc.standAt(0.5, 64.0, 0.5);
+	}
+
+	/**
+	 * 伺服器落後：停手那一下到伺服器時它數的進度不到 0.7，先回 ack、方塊留著，幾個 tick 後才挖掉(原版的延後挖)。
+	 * ack 時客戶端看到牆又回來，不能當成伺服器拒絕；等到空氣回來就接著走到。
+	 */
+	@Test
+	void digWaitsOutTheServersDelayedDestroyInsteadOfCallingItRefused() {
+		try (NavRig r = new NavRig()) {
+			walledIn(r, Blocks.NETHERRACK);
+			r.fc.delaysDestroy(new BlockPos(1, 64, 0), 6);
+			r.fc.delaysDestroy(new BlockPos(1, 65, 0), 6);
+			r.fc.give(0, Items.IRON_PICKAXE, 1);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			int ticks = r.runUntilDone(200);
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-delayed] ticks=%d out=%s sent=%s%n", ticks, out, r.fc.sent);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.ARRIVED, out.reason(), "伺服器晚幾個 tick 才挖掉不是拒絕：" + out);
+			assertEquals(new BlockPos(3, 64, 0), r.nav.feet());
+			assertTrue(r.fc.serverBlock(new BlockPos(1, 64, 0)).isAir() && r.fc.serverBlock(new BlockPos(1, 65, 0)).isAir());
+			assertEquals(2, r.fc.sent.stream().filter(op -> op.contains("start_break")).count(), "每格只挖一次：" + r.fc.sent);
+		}
+	}
+
+	/**
+	 * 伺服器真的不讓挖：ack 回來方塊還在，先等過延後挖的時間(這一格用手上的工具完整挖一次的 tick 數)，
+	 * 還在才判成拒絕；結果和立刻判拒絕一樣，不踏進去、不重挖。
+	 */
+	@Test
+	void digCallsARefusalOnlyAfterTheDelayedDestroyCouldHaveHappened() {
+		try (NavRig r = new NavRig()) {
+			walledIn(r, Blocks.STONE);
+			BlockPos refused = new BlockPos(1, 65, 0);
+			r.fc.refuse(refused);
+			r.fc.give(0, Items.STONE_PICKAXE, 1);
+
+			Walk walk = r.walks.open();
+			r.startAsTask(walk, new Goal.Block(3, 64, 0));
+			r.runUntilDone(400);
+			long concluded = r.h.tick;
+			NavOutcome out = walk.outcome();
+			System.out.printf(Locale.ROOT, "[dig-refused-wait] tick=%d out=%s sent=%s%n", concluded, out, r.fc.sent);
+			assertNotNull(out);
+			assertEquals(NavOutcome.Reason.EXECUTION_BLOCKED, out.reason(), out.toString());
+			assertTrue(out.detail().contains("break_refused_by_server"), out.toString());
+			assertTrue(r.fc.player.getX() < 1.0, "伺服器退回的方塊前不應往前踏出");
+			assertEquals(1, r.fc.sent.stream().filter(op -> op.contains("start_break " + refused.toShortString())).count(), "不重挖：" + r.fc.sent);
+			long stop = r.fc.sent.stream().filter(op -> op.contains("stop_break " + refused.toShortString()))
+				.mapToLong(op -> Long.parseLong(op.substring(1, op.indexOf(' ')))).findFirst().orElseThrow();
+			long acked = stop + r.fc.serverDelay;
+			int digTicks = (int) Math.ceil(1 / Blocks.STONE.defaultBlockState().getDestroyProgress(r.fc.player, r.fc.level, refused));
+			int waited = digTicks + OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS;
+			assertTrue(concluded - acked >= waited, "ack 後至少等 " + waited + " tick 才判拒絕：ack=" + acked + " 結案=" + concluded);
 		}
 	}
 

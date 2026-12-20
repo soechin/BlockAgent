@@ -88,14 +88,18 @@ public final class BreakTask extends Task {
 		});
 	}
 
-	/** 等自己那一下的伺服器回送(所有權追蹤到期會以沒有狀態結算)，照回送結案。 */
+	/**
+	 * 等自己那一下的伺服器回送(所有權追蹤到期會以沒有狀態結算)，照回送結案。伺服器回了原本的方塊、所有權追蹤還在等它延後挖掉時
+	 * 不算時間(到期一定會結算，見 {@code OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS})。
+	 */
 	private Step settle() {
 		if (reply == null) {
 			// 挖掉的那一下沒有經過自己(一碰就碎以外的情況不會這樣)：照客戶端世界
 			broken = true;
 			return null;
 		}
-		return Steps.seq(Wait.until(_ -> reply.isDone()).atMost(OwnershipLedger.CONFIRM_TICKS + 1), Steps.defer(() -> {
+		Wait answered = Wait.until(_ -> reply.isDone()).atMost(OwnershipLedger.CONFIRM_TICKS + 1).pausedWhile(_ -> kit.tracker.breakDelayed(pos));
+		return Steps.seq(answered, Steps.defer(() -> {
 			// 期限內沒有回送，或回送被之後在同一格的動作蓋掉(那一下的結果不知道)：都不說挖掉了
 			Confirmation c = reply.getNow(null);
 			if (c == null || c.state() == null) {

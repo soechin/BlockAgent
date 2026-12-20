@@ -415,6 +415,25 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
+	 * 鋪路面要先挖掉一排岩漿塊地板，伺服器落後：每一格都在 ack 之後幾個 tick 才挖掉(原版的延後挖)。
+	 * ack 時岩漿塊回來不是伺服器拒絕，等到空氣回來就換成實心方塊接著鋪，不重算。
+	 */
+	@Test
+	void aMagmaFloorTheServerBreaksAFewTicksLateIsStillReplaced() {
+		Site s = new Site(20);
+		s.box(9, 63, -14, 9, 63, 14, Blocks.MAGMA_BLOCK);
+		for (int z = -14; z <= 14; z++) s.c.delaysDestroy(new BlockPos(9, 63, z), 6);
+
+		Event done = s.run(16, null, 0, 20 * 60 * 10);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("arrived=true"), done.text());
+		for (BlockPos b : s.task.route()) assertFalse(s.at(b.below()).is(Blocks.MAGMA_BLOCK), "沒有站在岩漿塊上：" + b.below());
+		assertEquals(List.of(), s.replans(), "晚幾個 tick 才挖掉不用重算");
+		s.assertWalkable();
+	}
+
+	/**
 	 * 一整片岩漿塊當地板、下面是岩漿、兩側是基岩牆繞不過去，起點的地板與整片天花板是基岩(往下開不了階梯：挖出來的階梯頭上要 4 格高)：
 	 * 只能在同一個高度把岩漿塊挖掉換成實心方塊鋪過去。正式的 {@code NavWindow} 不能把還沒挖掉的岩漿塊當成不能放(曾經整段 PATH_BLOCKED、
 	 * 完全不動工)。不站在岩漿塊上。

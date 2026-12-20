@@ -115,7 +115,7 @@ import static blockagent.fake.Blank.set;
  *     ({@code ServerGamePacketListenerImpl.handleUseItemOn})，再送這一下的 ack(同一個 tick 的方塊更新之後)。</li>
  * <li>客戶端收到方塊更新：有預測的格子只記下伺服器的狀態、不套用，等 ack 才結算成最後收到的狀態(沒收到就是預測前的樣子)；
  *     沒有預測的格子立刻套用({@code ClientLevel.setServerVerifiedBlockState}、{@code handleBlockChangedAck})。
- *     兩種都在套用時經 {@code OwnershipTracker.onServerBlockState} 與執行中任務的 {@code WorldEvents.serverBlock} 通知，與 {@code ClientLevelMixin} 相同。</li>
+ *     兩種都在套用時經 {@code OwnershipTracker.onServerBlockState} 通知(由它通知執行中任務的 {@code WorldEvents.serverBlock})，與 {@code ClientLevelMixin} 相同。</li>
  * <li>背包只在容器畫面裡同步(見 {@link FakeChests})：其他預測消耗的東西被伺服器拒絕後要不要回來，由測試用 {@link #give} 安排。</li>
  * <li>挖方塊照 {@code MultiPlayerGameMode}：進度每 tick 加 {@code BlockState.getDestroyProgress}(原版算的，含工具與是否站在地上)，
  *     滿 1 那一下客戶端預測方塊消失並送出停手，之後停 5 tick 才累積下一格；開挖當下進度就滿 1 的立刻挖掉。換格子或放開左鍵送出中止。

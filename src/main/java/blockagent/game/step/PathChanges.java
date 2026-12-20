@@ -18,7 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * {@code goto} 與 {@code make_path} 的導航沿路改了世界什麼：墊腳與搭橋放了幾格、挖掉幾格原本就在的方塊、放的還留著哪幾格。
  * <p>
- * 放下與挖掉都只是客戶端的預測，等那一格的伺服器回送({@code events.whenServerBlock}，有預測的格子在 ack 時才以最後的伺服器狀態通知)
+ * 放下與挖掉都只是客戶端的預測，等那一格的伺服器回送({@code events.whenServerBlock}，有預測的格子在 ack 時才以最後的伺服器狀態通知；挖掉後回送原本方塊的，所有權追蹤等過延後挖才通知)
  * 才算數：放的回送是放下的那種方塊才算放了，挖的回送不再是原本的方塊才算挖了；被伺服器放回、或到結案都沒有回送的不算。
  * 只旁聽回送、不用 {@code OwnershipTracker.confirmBlockUpdate}：導航的驅動自己在等同一格的回送，這裡再登記一次會把它的等待蓋掉。
  * 只記任務自己在跑的時候(反射接手期間的挖放不算任務的)。{@code goto} 放下的只記尋路墊腳({@code OwnershipTracker.isPlacingPathScaffold})；

@@ -41,11 +41,10 @@ public abstract class ClientLevelMixin {
 		a.tracker.onBlockChangedAck((ClientLevel) (Object) this, sequence);
 	}
 
+	/** 所有權追蹤記下伺服器的狀態，再由它通知執行中任務的世界事件(自己挖掉的格子可能先不通知，見 {@code OwnershipTracker})。 */
 	private void blockagent$verified(BlockPos pos, BlockState state) {
 		Agent a = Agent.get();
 		if (a == null) return;
-		ClientLevel level = (ClientLevel) (Object) this;
-		a.tracker.onServerBlockState(level, pos.immutable(), state);
-		a.tasks.events().serverBlock(level, pos, state);
+		a.tracker.onServerBlockState((ClientLevel) (Object) this, pos.immutable(), state);
 	}
 }

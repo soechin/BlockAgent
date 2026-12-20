@@ -32,6 +32,27 @@ import java.util.function.Predicate;
  * 掉落物撿到就是自己的，這裡只把物品事件轉給狩獵任務。
  */
 public final class OwnershipTracker {
+	/**
+	 * 自己挖掉一格、伺服器回送的還是原本的方塊時，先不當成伺服器拒絕：原版伺服器落後時會延後挖(javap 26.3
+	 * {@code ServerPlayerGameMode.handleBlockBreakAction}：停手的那一下用伺服器自己數的 {@code gameTicks - destroyProgressStart}
+	 * 算進度，不到 0.7 就記下 {@code hasDelayedDestroy}、照樣送 ack；之後每個伺服器 tick 在 {@code tick()} 重算，滿 1 才
+	 * {@code destroyBlock}，那一格先變空氣就取消)。ack 只結算客戶端的預測，所以客戶端先看到方塊回來，晚一點才收到空氣。
+	 * 這一格最晚等到「回送到的 tick + 這一格用挖下去那一刻的工具完整挖一次的 tick 數({@code ceil(1 / getDestroyProgress)})
+	 * + 這個常數」，等到更新的狀態就照它結算，到期還是原本的方塊才照它結算(呼叫端照舊判成伺服器放回來了)。
+	 * 等的期間 {@link #breakUnanswered} 仍是 true、{@link #confirmBlockUpdate} 不結案、任務的世界事件不通知。
+	 * <p>
+	 * 完整挖一次的 tick 數是伺服器的 tick；客戶端看不到伺服器走了幾 tick：客戶端的遊戲時間每個客戶端 tick 自己加一
+	 * ({@code ClientLevel.tickTime})，伺服器只每 20 個伺服器 tick 送一次 {@code ClientboundSetTimePacket} 校正
+	 * ({@code MinecraftServer.tickChildren})，所以用客戶端 tick 計時。這個常數照 docs/SPEC.md §4「機制本身要時間的」那一類：
+	 * 伺服器延遲預算 10 tick 加伺服器處理 1 tick(挖掉的那一格下一個伺服器 tick 才送出)、客戶端套用 1 tick，
+	 * 同 {@code Confirm.DOOR_CLOSED}。伺服器比客戶端慢到超出這個預算時仍會判成拒絕，這是 SPEC 接受的限制。
+	 * <p>
+	 * 26.3 的 {@code tick()} 重算延後挖時傳給 {@code incrementDestroyProgress} 的是 {@code delayedTickStart}(開挖時的
+	 * {@code gameTicks})本身而不是經過的 tick 數，玩家上線(或重生)夠久時下一個伺服器 tick 就挖掉；完整挖一次的 tick 數是照
+	 * 「每 tick 重算經過的進度」算的上限，兩種讀法都涵蓋。
+	 */
+	public static final int DELAYED_DESTROY_SLACK_TICKS = 12;
+
 	/** 方塊放置或切換的伺服器確認結果，保留發送與收到 tick 供事後重建延遲或覆蓋。 */
 	public record Confirmation(BlockState state, long sentTick, long receivedTick, String outcome) {
 		public String logNote(String overrideOutcome, BlockState expected) {
@@ -59,6 +80,14 @@ public final class OwnershipTracker {
 	private record AckWait(ClientLevel level, int sequence, long sentTick, CompletableFuture<Boolean> result) {
 	}
 
+	/** 自己挖掉的一格：挖之前的方塊，與用挖下去那一刻的工具和姿勢完整挖一次要幾個 tick。 */
+	private record Broke(Block before, int digTicks) {
+	}
+
+	/** 伺服器回送原本的方塊、先不結算的一格(見 {@link #DELAYED_DESTROY_SLACK_TICKS})：回送的狀態與最晚等到哪個 tick。 */
+	private record Held(ClientLevel level, BlockState state, long deadline) {
+	}
+
 	/** 帳本的鍵：維度加位置(C2)。 */
 	private record Key(String dim, long pos) {
 	}
@@ -76,9 +105,11 @@ public final class OwnershipTracker {
 	private final Map<BlockPos, Placement> placements = new HashMap<>();
 	// 放置等到期限伺服器都沒回報的格子：客戶端的預測還留在畫面上，收到這一格的伺服器狀態才知道真假
 	private final Set<BlockPos> unanswered = new HashSet<>();
-	// 自己挖掉(客戶端預測)、還沒收到這一格伺服器狀態的格子：客戶端看到的是預測，原版的預測也一直留到伺服器的 ack 才結算。
-	// 跨任務都留著(只在這裡記)，給之後的預檢分辨預測與實況；收到伺服器狀態或換世界才移除
-	private final Set<BlockPos> unansweredBreaks = new HashSet<>();
+	// 自己挖掉(客戶端預測)、伺服器還沒有結論的格子：客戶端看到的是預測，原版的預測也一直留到伺服器的 ack 才結算。
+	// 跨任務都留著(只在這裡記)，給之後的預檢分辨預測與實況；伺服器的狀態結算了(含 held 到期)或換世界才移除
+	private final Map<BlockPos, Broke> unansweredBreaks = new HashMap<>();
+	// 自己挖掉後伺服器回送的還是原本的方塊、可能是延後挖還沒做的格子：先不結算，等更新的狀態或到期(見 DELAYED_DESTROY_SLACK_TICKS)
+	private final Map<BlockPos, Held> held = new HashMap<>();
 	// 旁聽點擊格的第一筆更新，不佔用放置確認，也不影響所有權。
 	private final Map<BlockPos, Placement> uses = new HashMap<>();
 	private Attempt lastAttempt;
@@ -180,9 +211,17 @@ public final class OwnershipTracker {
 		return unanswered.contains(pos);
 	}
 
-	/** 這一格先前自己挖掉(客戶端預測)，伺服器到現在都還沒回這一格：客戶端看到的空氣不一定是真的。 */
+	/**
+	 * 這一格先前自己挖掉(客戶端預測)，伺服器到現在都還沒有結論：還沒回這一格，或回了原本的方塊、還在等它延後挖掉
+	 * ({@link #breakDelayed})。客戶端看到的空氣(或方塊)不一定是真的。
+	 */
 	public boolean breakUnanswered(BlockPos pos) {
-		return unansweredBreaks.contains(pos);
+		return unansweredBreaks.containsKey(pos);
+	}
+
+	/** 這一格自己挖掉後伺服器回送了原本的方塊，還在等它延後挖掉(見 {@link #DELAYED_DESTROY_SLACK_TICKS})。 */
+	public boolean breakDelayed(BlockPos pos) {
+		return held.containsKey(pos);
 	}
 
 	/** 一般放置同樣等伺服器回報目標格，再將實際結果與確認時序送回工具呼叫。 */
@@ -255,11 +294,22 @@ public final class OwnershipTracker {
 		commandChanges.put(pos, new CommandChange(level, matches, deadline, confirmed));
 	}
 
-	/** 收到伺服器確認的方塊狀態。 */
+	/**
+	 * 收到伺服器確認的方塊狀態，並通知執行中任務的世界事件。自己挖掉的格子收到原本的方塊時先不結算、不通知
+	 * (見 {@link #DELAYED_DESTROY_SLACK_TICKS})。
+	 */
 	public void onServerBlockState(ClientLevel level, BlockPos pos, BlockState state) {
-		if (level != Minecraft.getInstance().level) return;
+		if (record(level, pos, state)) taskEvents.get().serverBlock(level, pos, state);
+	}
+
+	/** 記下伺服器的狀態；這一格要等延後挖、先不結算時回 false。 */
+	private boolean record(ClientLevel level, BlockPos pos, BlockState state) {
+		if (level != Minecraft.getInstance().level) return true;
 		unanswered.remove(pos);
-		unansweredBreaks.remove(pos);
+		Held was = held.remove(pos);
+		Broke broke = unansweredBreaks.get(pos);
+		boolean delayed = broke != null && !state.isAir() && state.is(broke.before());
+		if (!delayed) unansweredBreaks.remove(pos);
 		String dim = RuleGuard.dim(level);
 		Placement use = uses.remove(pos);
 		if (use != null) {
@@ -269,10 +319,11 @@ public final class OwnershipTracker {
 		CommandChange command = commandChanges.get(pos);
 		if (command != null && command.level() == level && now() <= command.deadline() && command.matches().test(state)) {
 			commandChanges.remove(pos);
+			unansweredBreaks.remove(pos);
 			if (state.isAir()) ledger.onSelfBroke(dim, pos.asLong());
 			else markOwned(pos, state);
 			command.confirmed().accept(pos);
-			return;
+			return true;
 		}
 		long p = pos.asLong();
 		Long t = selfCaused.get(new Key(dim, p));
@@ -282,18 +333,32 @@ public final class OwnershipTracker {
 		boolean grew = blockagent.core.world.CropTable.samePlant(ledger.ownedBlockId(dim, p), blockId);
 		boolean confirmed = ledger.onBlockUpdate(dim, p, blockId, state.isAir(), now(), self || grew);
 		if (!confirmed && !self && !grew && !state.isAir()) otherPlaced.accept(pos);
-		Placement placement = placements.get(pos);
-		if (placement != null && placement.level() == level) {
-			if (!OwnershipLedger.withinConfirmationWindow(placement.sentTick(), now())) {
-				finishPending(pos, "timeout");
-			} else {
-				placements.remove(pos);
-				boolean matching = placement.expected() == null || state.is(placement.expected());
-				boolean accepted = matching && (placement.expected() == null || confirmed);
-				placement.result().complete(new Confirmation(matching && !accepted ? null : state,
-					placement.sentTick(), now(), accepted ? "updated" : "mismatch"));
-			}
+		if (delayed) {
+			// 同一格再收到原本的方塊(例如伺服器重送腳下的支撐格)不延長期限
+			long deadline = was != null ? was.deadline() : now() + broke.digTicks() + DELAYED_DESTROY_SLACK_TICKS;
+			held.put(pos.immutable(), new Held(level, state, deadline));
+			return false;
 		}
+		settlePlacement(level, pos, state, confirmed, was != null);
+		return true;
+	}
+
+	/**
+	 * 等這一格的放置或回送照伺服器的狀態結案。{@code owned}：帳本確認這是自己放的(放置要對上才算數)；
+	 * {@code arrivedInTime}：回送早就到了、只是先不結算(延後挖)，不再看確認期限。
+	 */
+	private void settlePlacement(ClientLevel level, BlockPos pos, BlockState state, boolean owned, boolean arrivedInTime) {
+		Placement placement = placements.get(pos);
+		if (placement == null || placement.level() != level) return;
+		if (!arrivedInTime && !OwnershipLedger.withinConfirmationWindow(placement.sentTick(), now())) {
+			finishPending(pos, "timeout");
+			return;
+		}
+		placements.remove(pos);
+		boolean matching = placement.expected() == null || state.is(placement.expected());
+		boolean accepted = matching && (placement.expected() == null || owned);
+		placement.result().complete(new Confirmation(matching && !accepted ? null : state,
+			placement.sentTick(), now(), accepted ? "updated" : "mismatch"));
 	}
 
 	/** 自己挖掉一格(客戶端預測成功)。 */
@@ -301,10 +366,23 @@ public final class OwnershipTracker {
 		String dim = RuleGuard.currentDim();
 		long p = pos.asLong();
 		finishPending(pos, "overwritten");
-		unansweredBreaks.add(pos.immutable());
+		held.remove(pos);
+		unansweredBreaks.put(pos.immutable(), new Broke(before.getBlock(), fullDigTicks(pos, before)));
 		selfCaused.put(new Key(dim, p), now());
 		ledger.onSelfBroke(dim, p);
 		taskEvents.get().selfBroke(pos, before);
+	}
+
+	/**
+	 * 用現在手上的工具與姿勢完整挖一次 {@code state} 要幾個 tick：原版 {@code BlockState.getDestroyProgress} 是每 tick 的進度
+	 * (javap 26.3 {@code BlockBehaviour.getDestroyProgress}：玩家的挖掘速度 ÷ 硬度 ÷ 30，沒有對的工具 ÷ 100，硬度 -1 是 0)，
+	 * 伺服器延後挖也照它乘經過的 tick 數。挖不動(進度 0)時回 0。
+	 */
+	private static int fullDigTicks(BlockPos pos, BlockState state) {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.player == null || mc.level == null) return 0;
+		float progress = state.getDestroyProgress(mc.player, mc.level, pos);
+		return progress > 0 ? (int) Math.ceil(1 / progress) : 0;
 	}
 
 	/** 這一格自己的尋路墊腳要留下來當正式放置(見 {@link OwnershipLedger#keepAsFormal})；不是墊腳回 false。 */
@@ -351,6 +429,7 @@ public final class OwnershipTracker {
 		long t = now();
 		unanswered.clear();
 		unansweredBreaks.clear();
+		held.clear();
 		selfCaused.clear();
 		placements.values().forEach(p -> p.result().complete(new Confirmation(null, p.sentTick(), t, "reset")));
 		placements.clear();
@@ -370,11 +449,13 @@ public final class OwnershipTracker {
 		long t = now();
 		ledger.expireTick(t);
 		selfCaused.values().removeIf(v -> t - v > 40);
+		settleHeld(mc, t);
 		placements.forEach((pos, p) -> {
 			if (p.level() == mc.level && p.expected() != null && !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) unanswered.add(pos);
 		});
-		expire(placements, mc.level, t);
-		expire(uses, mc.level, t);
+		// 先不結算的格子回送早就到了，等的是延後挖：不照確認期限逾時
+		expire(placements, mc.level, t, held.keySet());
+		expire(uses, mc.level, t, Set.of());
 		var ackIt = ackWaits.iterator();
 		while (ackIt.hasNext()) {
 			AckWait w = ackIt.next();
@@ -420,10 +501,29 @@ public final class OwnershipTracker {
 		return keptInventory ? "inventory and xp kept (keepInventory on); nothing dropped" : "items were dropped there";
 	}
 
-	private static void expire(Map<BlockPos, Placement> pending, ClientLevel level, long t) {
-		var it = pending.values().iterator();
+	/**
+	 * 先不結算的格子(延後挖)到期還沒收到更新的狀態：照回送的原本方塊結算並通知任務。期間收到的更新由 {@link #onServerBlockState} 當場結算
+	 * (伺服器改方塊經 {@code ClientLevel.setServerVerifiedBlockState} 到這裡；整個區塊重送不經過，那時照到期結算)。
+	 */
+	private void settleHeld(Minecraft mc, long t) {
+		for (var entry : List.copyOf(held.entrySet())) {
+			BlockPos pos = entry.getKey();
+			Held h = entry.getValue();
+			if (h.level() == mc.level && t < h.deadline()) continue;
+			held.remove(pos);
+			if (h.level() != mc.level) continue;
+			unansweredBreaks.remove(pos);
+			settlePlacement(h.level(), pos, h.state(), false, true);
+			taskEvents.get().serverBlock(h.level(), pos, h.state());
+		}
+	}
+
+	private static void expire(Map<BlockPos, Placement> pending, ClientLevel level, long t, Set<BlockPos> waiting) {
+		var it = pending.entrySet().iterator();
 		while (it.hasNext()) {
-			Placement p = it.next();
+			var entry = it.next();
+			Placement p = entry.getValue();
+			if (p.level() == level && waiting.contains(entry.getKey())) continue;
 			if (p.level() != level || !OwnershipLedger.withinConfirmationWindow(p.sentTick(), t)) {
 				it.remove();
 				p.result().complete(new Confirmation(null, p.sentTick(), t, p.level() == level ? "timeout" : "reset"));

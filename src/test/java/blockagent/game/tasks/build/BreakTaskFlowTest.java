@@ -66,6 +66,22 @@ class BreakTaskFlowTest {
 		assertTrue(c.serverBlock(SPOT).isAir());
 	}
 
+	/** 伺服器落後：ack 時石頭還在，幾個 tick 後才挖掉(原版的延後挖)。照晚到的空氣算挖掉，不說伺服器放回來了，也不再挖一次。 */
+	@Test
+	void aBreakTheServerFinishesAFewTicksLateIsReportedBroken() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = site(h);
+		c.delaysDestroy(SPOT, 6);
+		assertTrue(h.start(new BreakTask(h.kit, SPOT)).isOk());
+
+		Event done = finish(h, c, 200);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains(" state=broken"), done.text());
+		assertEquals(1, c.sent.stream().filter(op -> op.contains("start_break")).count(), c.sent.toString());
+		assertTrue(c.serverBlock(SPOT).isAir());
+	}
+
 	/** 伺服器不讓挖(領地插件)：客戶端預測挖掉，ack 到了才放回。照回送以失敗結案，石頭在兩邊都還在、只挖了一次。 */
 	@Test
 	void aBreakTheServerPutsBackLeavesTheStoneOnBothSides() {

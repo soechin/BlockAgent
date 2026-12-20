@@ -116,6 +116,29 @@ class GotoPathChangesFlowTest {
 		}
 	}
 
+	/**
+	 * 伺服器落後：牆的兩格都在 ack 之後幾個 tick 才挖掉(原版的延後挖)。不當成伺服器拒絕，照樣走到，
+	 * 晚到的空氣也算挖掉(dug=2)。
+	 */
+	@Test
+	void aWallTheServerBreaksAFewTicksLateIsStillDugThrough() {
+		try (GotoRig r = new GotoRig()) {
+			r.fc.serverDelay = SERVER_DELAY;
+			corridorWithDirtWall(r, 2, 2);
+			r.fc.delaysDestroy(new BlockPos(2, FEET, 0), 6);
+			r.fc.delaysDestroy(new BlockPos(2, FEET + 1, 0), 6);
+			r.breaks = (x, y, z, st) -> r.h.kit.guard.canPathBreak(x, y, z, st);
+			r.fc.standAt(0.5, FEET, 0.5);
+			BlockPos target = new BlockPos(5, FEET, 0);
+			ToolResult started = r.h.start(new GotoTask(r.h.kit, "goto", Goals.near(target, 1), Fmt.pos(target), target));
+			assertTrue(started.isOk(), started.text());
+			String end = r.runToEnd(1200);
+
+			assertTrue(end.startsWith("task_done") && end.contains("arrived=5,64,0"), end);
+			assertEquals(2, count(end, "dug"), end);
+		}
+	}
+
 	/** 兩層泥土牆，伺服器不准挖第二層：走不到而失敗，第一層已經挖掉的照樣回報，被放回的第二層不算。 */
 	@Test
 	void reportsWhatItBrokeWhenItGivesUp() {
