@@ -80,10 +80,12 @@ public record NavOutcome(
 
 	/**
 	 * 次數的意思寫在回報裡，用得到的工具(goto、make_path、mine…)都看得到：每次試一步被擋就加 1，同一格可以被試很多次，
-	 * 所以會遠大於搜尋的節點數。{@code danger} 也包含要墊方塊的格子已經被佔住(不可替換)，不只是岩漿與傷害方塊。
+	 * 所以會遠大於搜尋的節點數。{@code danger} 也包含要墊方塊的格子已經被佔住(不可替換)，不只是岩漿與傷害方塊；
+	 * {@code missing_tool} 是擋路的方塊要有身上沒有的工具才挖得動。
 	 */
 	static final String REJECTED_MOVES_MEANING = "(how often the search turned a candidate step down, by reason; counts tries, "
-		+ "not blocks; danger also counts spots already filled where a block would be placed)";
+		+ "not blocks; missing_tool means a block in the way needs a tool you do not carry; danger also counts spots already "
+		+ "filled where a block would be placed)";
 
 	/**
 	 * 算不出路時附上搜尋擋下了哪些移動、各幾次(沒有就不附)。只列次數、不說是哪一種害的：被擋下的方向不一定在唯一的路上，

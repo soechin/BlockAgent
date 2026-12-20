@@ -173,6 +173,8 @@ final class WorldTools {
 				+ "When the straight line cannot go on it stops where it got to and says why (PATH_BLOCKED): blocks it may not break "
 				+ "(protected or someone else's blocks, a nether portal frame), water or lava that would flow in, or too steep "
 				+ "(the destination is higher or lower than it is far away: start or aim farther away horizontally, the report says how far). "
+				+ "When a block in the way needs a tool you do not carry (e.g. your pickaxe broke) it stops with MISSING_TOOL instead: "
+				+ "get the tool and call it again with the same from and x,y,z. "
 				+ "Over lava or a deep gap it can only pave level or 1 block down (not along a diagonal), so a road that must climb there, "
 				+ "or descend along a diagonal, stops where it would drift more than 8 blocks from the slope. "
 				+ "It never changes the route for lack of fill blocks: when the stretch ahead needs more than you carry it stops before that "
