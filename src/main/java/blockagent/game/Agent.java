@@ -592,6 +592,11 @@ public final class Agent {
 			public boolean ownRoad(int x, int y, int z) {
 				return site.ownRoadAt(x, y, z);
 			}
+
+			@Override
+			public String denial(int x, int y, int z, BlockState state) {
+				return guard.pathBreakDenial(site, x, y, z, state);
+			}
 		};
 		java.util.Set<net.minecraft.world.item.Item> excluded = new java.util.HashSet<>(site.protectedItems());
 		excluded.addAll(carry.recentHarvest());

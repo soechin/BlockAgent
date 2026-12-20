@@ -89,4 +89,17 @@ final class OverlayGrid implements NavGrid {
 	public boolean hasPressurePlate(int x, int y, int z) {
 		return base.hasPressurePlate(x, y, z);
 	}
+
+	@Override
+	public String breakDenial(int x, int y, int z) {
+		return overrides.containsKey(Goal.key(x, y, z)) ? null : base.breakDenial(x, y, z);
+	}
+
+	/** 疊上的格子是這條路前面幾步挖開或放下的，照那樣說；其餘照底層世界。 */
+	@Override
+	public String describe(int x, int y, int z) {
+		Cell ov = overrides.get(Goal.key(x, y, z));
+		if (ov == null) return base.describe(x, y, z);
+		return ov.passable() ? "air (dug by an earlier step of this road)" : "fill block (placed by an earlier step of this road)";
+	}
 }

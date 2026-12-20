@@ -291,7 +291,8 @@ final class RoadReplay {
 			Goal.Road road = new Goal.Road(from[0], from[1], from[2], to[0], to[1], to[2]);
 			RoadPlanner.plan(g, x, y, z, road, g.rules.padsStart(steps.isEmpty()), SearchConfig.defaults(), detail);
 			List<String> out = new ArrayList<>();
-			for (String d : detail) out.add(d + " [" + describe(g, d.substring(d.lastIndexOf(" at ") + 4)) + "]");
+			// 明細一行的最後是「at x,y,z = 方塊」：取座標
+			for (String d : detail) out.add(d + " [" + describe(g, d.substring(d.lastIndexOf(" at ") + 4).split(" ")[0]) + "]");
 			return out;
 		}
 

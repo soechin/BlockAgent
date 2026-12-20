@@ -1,6 +1,7 @@
 package blockagent.testkit.build;
 
 import blockagent.core.nav.ActionRules;
+import blockagent.core.nav.Cell;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PassageGuard;
@@ -28,6 +29,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -130,7 +132,13 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static final Pattern STOPPED_AT = Pattern.compile("stopped at (-?\\d+),(-?\\d+),(-?\\d+)");
 	private static final Pattern CODE = Pattern.compile("code=(\\w+)");
 	/** {@code PATH_BLOCKED} 回報裡擋住的那一欄最主要的擋法：哪個走法、哪一條規則、在哪一格(RoadPlanner 的停下原因)。 */
-	private static final Pattern BLOCKED = Pattern.compile("blocked at -?\\d+,-?\\d+,-?\\d+: \\w+ to -?\\d+,-?\\d+,-?\\d+: (.+?) at (-?\\d+),(-?\\d+),(-?\\d+)");
+	private static final Pattern BLOCKED = Pattern.compile("blocked at -?\\d+,-?\\d+,-?\\d+: \\w+ to -?\\d+,-?\\d+,-?\\d+: (.+?) at (-?\\d+),(-?\\d+),(-?\\d+)( = (?:air|fill block) \\((?:dug|placed) by an earlier step of this road\\)| = not loaded| = a block change not yet confirmed by the server| = outside the world height| = ([a-z0-9_]+))?");
+	/** 堵岩漿的那一格說的那一欄流下來的岩漿(ActionRules.lavaColumn)：哪一欄、岩漿從多高到多高。 */
+	private static final Pattern LAVA_COLUMN = Pattern.compile("lava coming down the column (-?\\d+),(-?\\d+) \\(lava from y=(-?\\d+) up to y=(-?\\d+)");
+	/** 挖了會讓受保護的方塊掉下來(NavWindow.breakDenial)：那一格與它的方塊。 */
+	private static final Pattern HELD_UP = Pattern.compile("would drop the protected ([a-z0-9_]+).*? resting on it, on (-?\\d+),(-?\\d+),(-?\\d+)");
+	/** 挖開會讓液體流進來(ActionRules.canBreakSafely)：流進來的是什麼。 */
+	private static final Pattern FLOODS = Pattern.compile("would let (lava|water) (?:above|beside) it flow in");
 	/** {@code PATH_BLOCKED} 回報裡的太陡(MakePathTask.tooSteep)。 */
 	private static final Pattern TOO_STEEP = Pattern.compile("too steep: the destination is (\\d+) blocks (?:higher|lower) but only (\\d+) blocks away");
 
@@ -543,7 +551,7 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			for (int dx = -LAVA_FLOW; dx <= LAVA_FLOW; dx++) {
 				for (int dz = -LAVA_FLOW + Math.abs(dx); dz <= LAVA_FLOW - Math.abs(dx); dz++) {
 					BlockPos at = feet.offset(dx, dy, dz);
-					if (nether.getFluidState(at).is(net.minecraft.tags.FluidTags.LAVA)) return at;
+					if (nether.getFluidState(at).is(FluidTags.LAVA)) return at;
 				}
 			}
 		}
@@ -689,9 +697,17 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		String rule = b.group(1);
 		BlockPos cell = new BlockPos(Integer.parseInt(b.group(2)), Integer.parseInt(b.group(3)), Integer.parseInt(b.group(4)));
 		if (rule.equals(RoadPlanner.RULE_CUTS_PASSAGE)) return cutsPassage(k, road, cell);
+		if (b.group(5) == null) return new StopCheck(false, "回報沒寫擋下那一格是什麼方塊：" + firstLine(road.stopText));
+		String reported = b.group(6);
+		String now = k.server.computeOnServer(s -> NavWindow.blockText(s.getLevel(Level.NETHER), cell));
+		// 回報的方塊要和伺服器那一格的一樣(液體的流動狀態會變，只比方塊名稱)；這條路前面幾步預計挖放的格子、沒載入的照那樣說，不比
+		if (reported != null && !now.split(" ")[0].equals(reported)) {
+			return new StopCheck(false, rule + " at " + cell.toShortString() + "：回報的方塊是 " + reported + "，伺服器上是 " + now);
+		}
 		BlockState state = k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getBlockState(cell));
 		boolean natural = k.ctx.computeOnClient(mc -> k.agent().guard.isNatural(state));
-		return k.server.computeOnServer(s -> blockedMatchesWorld(s.getLevel(Level.NETHER), road, rule, cell, state, natural));
+		boolean owned = k.ctx.computeOnClient(mc -> k.agent().guard.isOwned(cell));
+		return k.server.computeOnServer(s -> blockedMatchesWorld(s.getLevel(Level.NETHER), road, rule, cell, state, natural, owned));
 	}
 
 	/** {@link #verifyStop} 的切斷通道那一段：回報說改動 {@code cell} 會切斷通道，世界上是不是這樣。 */
@@ -706,41 +722,84 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		return new StopCheck(holds, what + " " + apart + (holds ? "(世界上兩個站位現在互相走得到，做了這些改動之後走不到)" : "(世界上不成立)"));
 	}
 
-	/** {@link #verifyStop} 的方塊那一段：回報說 {@code cell} 被 {@code rule} 擋下，世界裡那一格是不是這樣。 */
-	private static StopCheck blockedMatchesWorld(ServerLevel nether, Road road, String rule, BlockPos cell, BlockState state, boolean natural) {
-		String what = rule + " at " + cell.toShortString() + " = " + describe(nether, cell);
-		if (rule.equals(ActionRules.RULE_NOT_ALLOWED_TO_BREAK)) {
-			boolean frame = RuleGuard.isPortalFrame(nether, cell.getX(), cell.getY(), cell.getZ(), state);
-			boolean ownFloor = road.placedCells.contains(cell) || road.route.contains(cell.above());
-			return new StopCheck(!state.isAir() && (!natural || frame || ownFloor),
-				what + (frame ? "(傳送門框)" : ownFloor ? "(這條路自己的地板)" : natural ? "(天然方塊)" : "(白名單以外)"));
+	/**
+	 * {@link #verifyStop} 的方塊那一段：回報說 {@code cell} 被 {@code rule} 擋下，世界裡那一格是不是這樣。每一種規則各自核對
+	 * (規則的寫法照 {@code ActionRules}、{@code RuleGuard}、{@code NavWindow.breakDenial} 的常數與格式)：
+	 * <ul>
+	 * <li>不准拆({@link ActionRules#RULE_NOT_ALLOWED_TO_BREAK} 後面接哪一種)：別人的(那一格有方塊、不在天然白名單、不是自己的)、
+	 * 傳送門框({@link RuleGuard#isPortalFrame})、任務標的(這條路自己的地板)、自己正式放的(帳本裡是自己的)、
+	 * 挖了會讓受保護的方塊掉下來(回報的那一格是回報的方塊)。只寫不准拆、沒寫哪一種的算對不上；</li>
+	 * <li>挖不動({@link ActionRules#RULE_UNBREAKABLE})：硬度是負的(基岩這類)或是鐵門；</li>
+	 * <li>沒有地方貼({@link ActionRules#RULE_NOTHING_TO_ATTACH})：六個鄰格都沒有碰撞箱；說是堵流下來的岩漿的，那一欄回報的高度範圍裡都是岩漿；</li>
+	 * <li>挖開會流進液體：回報的那一格有那種液體；</li>
+	 * <li>一格裡的東西(岩漿、水、火、傳送門、門、鐵門、柵欄門、會傷人或纏住人的方塊、實心方塊)：那一格是那樣；</li>
+	 * <li>站不上去(沒有地板)：那一格沒有站得住的地板；門立在要挖的格子上：那一格是門。</li>
+	 * </ul>
+	 * 其他規則(排路本身的：單向、離斜線太遠、太陡)沒有世界核對，算對不上，要人看過。
+	 */
+	private static StopCheck blockedMatchesWorld(ServerLevel nether, Road road, String rule, BlockPos cell, BlockState state, boolean natural, boolean owned) {
+		String what = rule + " at " + cell.toShortString() + " = " + NavWindow.blockText(nether, cell);
+		if (rule.startsWith(ActionRules.RULE_NOT_ALLOWED_TO_BREAK)) {
+			String kind = rule.length() > ActionRules.RULE_NOT_ALLOWED_TO_BREAK.length() + 2 ? rule.substring(ActionRules.RULE_NOT_ALLOWED_TO_BREAK.length() + 2) : "";
+			if (kind.equals(RuleGuard.PATH_BREAK_OTHERS)) return new StopCheck(!state.isAir() && !natural && !owned, what);
+			if (kind.equals(RuleGuard.PATH_BREAK_PORTAL_FRAME)) return new StopCheck(RuleGuard.isPortalFrame(nether, cell.getX(), cell.getY(), cell.getZ(), state), what);
+			if (kind.startsWith(RuleGuard.PATH_BREAK_TASK_KEPT)) {
+				return new StopCheck(!state.isAir() && (road.placedCells.contains(cell) || road.route.contains(cell.above())), what + "(這條路自己的地板)");
+			}
+			if (kind.equals(RuleGuard.PATH_BREAK_OWN) || kind.equals(RuleGuard.PATH_BREAK_OWN_PENDING)) return new StopCheck(!state.isAir() && owned, what);
+			Matcher held = HELD_UP.matcher(kind);
+			if (held.find()) {
+				BlockPos p = new BlockPos(Integer.parseInt(held.group(2)), Integer.parseInt(held.group(3)), Integer.parseInt(held.group(4)));
+				return new StopCheck(p.distManhattan(cell) == 1 && NavWindow.blockText(nether, p).split(" ")[0].equals(held.group(1)),
+					what + "，掉下來的 " + p.toShortString() + " = " + NavWindow.blockText(nether, p));
+			}
+			return new StopCheck(false, "不准拆但沒說是哪一種保護：" + what);
 		}
-		if (rule.contains("nothing to attach to")) {
+		if (rule.endsWith(ActionRules.RULE_NOTHING_TO_ATTACH)) {
 			List<String> around = new ArrayList<>();
 			boolean face = false;
 			for (Direction d : Direction.values()) {
 				BlockPos n = cell.relative(d);
 				face |= solid(nether, n);
-				around.add(d.getName() + "=" + describe(nether, n));
+				around.add(d.getName() + "=" + NavWindow.blockText(nether, n));
 			}
-			return new StopCheck(!face, what + " 六個鄰格 " + around);
+			Matcher col = LAVA_COLUMN.matcher(rule);
+			boolean column = true;
+			if (col.find()) {
+				int x = Integer.parseInt(col.group(1)), z = Integer.parseInt(col.group(2));
+				for (int y = Integer.parseInt(col.group(3)); y <= Integer.parseInt(col.group(4)); y++) {
+					column &= nether.getFluidState(new BlockPos(x, y, z)).is(FluidTags.LAVA);
+				}
+			}
+			return new StopCheck(!face && column, what + " 六個鄰格 " + around + (column ? "" : "(回報的那一欄不全是岩漿)"));
 		}
-		if (rule.startsWith("unbreakable")) return new StopCheck(state.getDestroySpeed(nether, cell) < 0 || state.is(Blocks.IRON_DOOR), what);
-		if (Stream.of("water", "lava", "portal", "door", "harmful", "liquid", "magma").anyMatch(rule::contains)) {
-			boolean hazard = !state.getFluidState().isEmpty() || state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.MAGMA_BLOCK)
-				|| state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock || state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
-				|| NavWindow.liveGrid(nether).cell(cell.getX(), cell.getY(), cell.getZ()).isHarmful();
-			return new StopCheck(hazard, what);
+		if (rule.equals(ActionRules.RULE_UNBREAKABLE)) return new StopCheck(state.getDestroySpeed(nether, cell) < 0 || state.is(Blocks.IRON_DOOR), what);
+		Matcher flood = FLOODS.matcher(rule);
+		if (flood.find()) {
+			boolean lava = flood.group(1).equals("lava");
+			return new StopCheck(nether.getFluidState(cell).is(lava ? FluidTags.LAVA : FluidTags.WATER), what);
 		}
+		if (rule.equals("a door stands on it")) return new StopCheck(NavWindow.liveGrid(nether).cell(cell.getX(), cell.getY(), cell.getZ()).isDoorLike(), what);
+		if (rule.startsWith("no floor to stand on")) {
+			return new StopCheck(!NavWindow.liveGrid(nether).cell(cell.getX(), cell.getY(), cell.getZ()).floorBelowFeet(), what);
+		}
+		var c = NavWindow.liveGrid(nether).cell(cell.getX(), cell.getY(), cell.getZ());
+		Boolean thing = rule.startsWith("lava ") ? c.isLava()
+			: rule.startsWith("water ") ? c.isWater()
+			: rule.startsWith("fire ") ? c.hazard() == Cell.HazardKind.FIRE
+			: rule.startsWith("a portal ") ? c.hazard() == Cell.HazardKind.PORTAL
+			: rule.startsWith("a block that hurts on contact ") ? c.hazard() == Cell.HazardKind.CONTACT_DAMAGE
+			: rule.startsWith("a block that traps you ") ? c.hazard() == Cell.HazardKind.SNARE
+			: rule.startsWith("an iron door ") ? c.door() == Cell.DoorKind.IRON_DOOR
+			: rule.startsWith("a door ") ? c.door() == Cell.DoorKind.WOOD_DOOR
+			: rule.startsWith("a fence gate ") ? c.door() == Cell.DoorKind.FENCE_GATE
+			: rule.startsWith("magma under") ? c.hazard() == Cell.HazardKind.CONTACT_DAMAGE
+			: rule.startsWith("door ") || rule.equals("standing in a door") ? c.isDoorLike()
+			: rule.startsWith("a solid block ") || rule.endsWith("cell is solid") || rule.startsWith("no headroom") || rule.equals("corner is blocked (solid)")
+				? solid(nether, cell)
+			: null;
+		if (thing != null) return new StopCheck(thing, what);
 		return new StopCheck(false, "這條規則還沒有對應的世界核對：" + what);
-	}
-
-	/** 一格的方塊名稱，有液體時連液體一起寫(例：{@code air}、{@code lava level=8})。 */
-	private static String describe(ServerLevel level, BlockPos pos) {
-		BlockState st = level.getBlockState(pos);
-		String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
-		var fluid = st.getFluidState();
-		return fluid.isEmpty() ? name : name + " level=" + fluid.getAmount();
 	}
 
 	/**
@@ -858,7 +917,7 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 					if (dug && !open && !exempt) {
 						dugRight++;
 						dugAt.add(compact(a) + " " + compass(prev) + "→" + compass(dir) + " (" + compact(before) + " → " + compact(a) + " → " + compact(b)
-							+ ", corner " + compact(blocking) + "=" + describe(level, blocking) + ")");
+							+ ", corner " + compact(blocking) + "=" + NavWindow.blockText(level, blocking) + ")");
 					}
 				}
 			}

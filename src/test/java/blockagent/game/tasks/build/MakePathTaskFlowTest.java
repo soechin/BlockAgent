@@ -1,6 +1,7 @@
 package blockagent.game.tasks.build;
 
 import blockagent.core.Event;
+import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.NavOutcome;
 import blockagent.core.world.Hazards;
@@ -11,6 +12,7 @@ import blockagent.game.nav.OwnNav;
 import blockagent.game.nav.PathPolicy;
 import blockagent.game.tasks.TaskHarness;
 import blockagent.game.world.RuleGuard;
+import blockagent.game.world.WorkSite;
 import com.google.gson.JsonParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
@@ -34,6 +36,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -116,6 +119,11 @@ class MakePathTaskFlowTest {
 				public boolean ownRoad(int x, int y, int z) {
 					return h.runner.policy().site().get().ownRoadAt(x, y, z);
 				}
+
+				@Override
+				public String denial(int x, int y, int z, BlockState state) {
+					return h.kit.guard.pathBreakDenial(h.runner.policy().site().get(), x, y, z, state);
+				}
 			};
 			return new PathPolicy(h.runner.runningPolicy().path().get(), (_, _, _) -> false, breaks,
 				List.of(), burnCosts, List.of(), false);
@@ -180,6 +188,18 @@ class MakePathTaskFlowTest {
 		List<String> replans() {
 			try {
 				return Files.readAllLines(log.file()).stream().filter(l -> l.contains("\"nav_replan\"")).toList();
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
+
+		/** 導航紀錄({@code nav_} 開頭的動作)的結果，依序。 */
+		List<String> navRows() {
+			try {
+				return Files.readAllLines(log.file()).stream()
+					.map(line -> JsonParser.parseString(line).getAsJsonObject())
+					.filter(row -> row.get("action").getAsString().startsWith("nav_"))
+					.map(row -> row.get("result").getAsString()).toList();
 			} catch (IOException e) {
 				throw new UncheckedIOException(e);
 			}
@@ -330,8 +350,94 @@ class MakePathTaskFlowTest {
 		Event done = s.run(8, null, 0, 20 * 60);
 
 		assertEquals("task_failed", done.type(), done.text());
-		assertTrue(done.text().contains("start to 0,64,0: water at the feet or head at 0,64,0"), "指著腳那一格的水：" + done.text());
+		assertTrue(done.text().contains("start to 0,64,0: water at the feet at 0,64,0 = water (flowing, level 5)"), "指著腳那一格的水：" + done.text());
 		assertFalse(done.text().contains("at 0,63,0"), "不指腳下的石頭：" + done.text());
+	}
+
+	/**
+	 * 直線上整面別人的磚牆(上下夠高、左右擋滿)：停在牆前，回報說是不准拆、哪一種保護(不是天然方塊也不是自己放的)、哪一格、什麼方塊，
+	 * 不混成「受保護或別人的」；給 AI 的回報不附擋下的次數。
+	 */
+	@Test
+	void someoneElsesWallSaysItIsNotNaturalAndNotOurs() {
+		Site s = new Site(20);
+		s.box(6, 58, -14, 6, 90, 14, Blocks.BRICKS);
+
+		Event done = s.run(12, null, 0, 20 * 60 * 5);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=PATH_BLOCKED"), done.text());
+		assertTrue(done.text().contains(": " + ActionRules.RULE_NOT_ALLOWED_TO_BREAK + ": " + RuleGuard.PATH_BREAK_OTHERS + " at 6,6"),
+			"說是別人的、在牆上那一格：" + done.text());
+		assertTrue(done.text().matches("(?s).* at 6,6[45],0 = bricks.*"), "擋下那一格是磚：" + done.text());
+		assertFalse(done.text().contains(" protected="), "次數不寫進給 AI 的回報：" + done.text());
+		assertEquals(5, s.task.route().getLast().getX(), "停在牆前：" + done.text());
+	}
+
+	/**
+	 * 實機(2026-12-20 堡壘開路第 1 條，原本只說「要放的方塊沒有地方貼」)的佈置：路旁 z=1 那一欄(第 6 欄)岩漿從 y=75 一路往下流到 y=66(人頭上一格起)，底下是空的、地面挖不下去：頭上一層要封的那一格本身是往下流的岩漿，
+	 * 六個鄰格是空氣或岩漿，沒有面可貼。回報說得出擋路的是流下來的岩漿、哪一欄、從多高到多高，擋下那一格是往下流的岩漿。
+	 */
+	@Test
+	void aLavaFallBesideTheRoadIsNamedWithItsColumn() {
+		Site s = new Site(20);
+		// 地面頂層換成基岩：路鑽不下去，只能從岩漿旁邊平著過
+		s.box(-3, 63, -14, 20, 63, 14, Blocks.BEDROCK);
+		for (int y = 66; y <= 75; y++) s.c.block(new BlockPos(6, y, 1), Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 8));
+
+		Event done = s.run(12, null, 0, 20 * 60 * 5);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=PATH_BLOCKED"), done.text());
+		assertTrue(done.text().contains("the seal over head height against lava coming down the column 6,1 (lava from y=66 up to y=75) "
+			+ ActionRules.RULE_NOTHING_TO_ATTACH + " at 6,66,1 = lava (falling)"), "說是流下來的岩漿與它那一欄：" + done.text());
+	}
+
+	/**
+	 * 尋路不准拆時說得出是哪一種({@link RuleGuard#pathBreakDenial})：別人的(不在天然清單、不是自己放的)、傳送門框、任務標了不准拆的
+	 * (接任務寫的原因)、自己正式放的、自己剛放還沒確認的；准拆的(天然方塊、自己墊腳的)沒有原因。
+	 */
+	@Test
+	void eachKindOfPathBreakRefusalIsNamed() {
+		Site s = new Site(20);
+		RuleGuard guard = s.h.kit.guard;
+		String dim = RuleGuard.currentDim();
+		BlockPos bricks = new BlockPos(3, 64, 3);
+		s.c.block(bricks, Blocks.BRICKS);
+		assertEquals(RuleGuard.PATH_BREAK_OTHERS, guard.pathBreakDenial(WorkSite.NONE, 3, 64, 3, s.at(bricks)));
+
+		List<BlockPos> frame = new ArrayList<>();
+		for (int y = 64; y <= 66; y++) {
+			frame.add(new BlockPos(8, y, -2));
+			frame.add(new BlockPos(8, y, 1));
+		}
+		for (int z = -1; z <= 0; z++) {
+			frame.add(new BlockPos(8, 63, z));
+			frame.add(new BlockPos(8, 67, z));
+		}
+		for (BlockPos p : frame) s.c.block(p, Blocks.OBSIDIAN);
+		assertEquals(RuleGuard.PATH_BREAK_PORTAL_FRAME, guard.pathBreakDenial(WorkSite.NONE, 8, 64, -2, s.at(new BlockPos(8, 64, -2))));
+
+		BlockPos stone = new BlockPos(0, 63, 5);
+		WorkSite keeping = WorkSite.keeping(java.util.Set.of(stone), "floor of the path this make_path already made");
+		assertEquals(RuleGuard.PATH_BREAK_TASK_KEPT + "floor of the path this make_path already made", guard.pathBreakDenial(keeping, 0, 63, 5, s.at(stone)));
+		assertNull(guard.pathBreakDenial(WorkSite.NONE, 0, 63, 5, s.at(stone)), "天然石頭准拆");
+
+		BlockPos own = new BlockPos(5, 64, 5);
+		s.c.block(own, Blocks.COBBLESTONE);
+		String id = RuleGuard.blockId(Blocks.COBBLESTONE.defaultBlockState());
+		s.h.ledger.expectPlacement(dim, own.asLong(), id, s.h.tick, false);
+		s.h.ledger.onBlockUpdate(dim, own.asLong(), id, false, s.h.tick, true);
+		assertEquals(RuleGuard.PATH_BREAK_OWN, guard.pathBreakDenial(WorkSite.NONE, 5, 64, 5, s.at(own)));
+
+		BlockPos pending = new BlockPos(6, 64, 5);
+		s.c.block(pending, Blocks.COBBLESTONE);
+		s.h.ledger.expectPlacement(dim, pending.asLong(), id, s.h.tick, false);
+		assertEquals(RuleGuard.PATH_BREAK_OWN_PENDING, guard.pathBreakDenial(WorkSite.NONE, 6, 64, 5, s.at(pending)));
+
+		BlockPos scaffold = new BlockPos(7, 64, 5);
+		s.pathScaffold(scaffold);
+		assertNull(guard.pathBreakDenial(WorkSite.NONE, 7, 64, 5, s.at(scaffold)), "自己墊腳的准拆");
 	}
 
 	/**
@@ -350,7 +456,11 @@ class MakePathTaskFlowTest {
 		assertEquals("task_failed", done.type(), done.text());
 		assertTrue(done.text().contains("code=MISSING_TOOL"), "缺工具：" + done.text());
 		assertFalse(done.text().contains("bedrock"), "不說成基岩那種挖不動的方塊：" + done.text());
-		assertTrue(done.text().contains(" protected=0 "), "沒工具不算受保護：" + done.text());
+		assertTrue(done.text().contains(": " + ActionRules.RULE_NEEDS_TOOL + " at 4,6"), "擋下的是缺工具：" + done.text());
+		assertFalse(done.text().contains(ActionRules.RULE_NOT_ALLOWED_TO_BREAK), "沒工具不算受保護：" + done.text());
+		// 擋下的次數不寫進給 AI 的回報，留在導航紀錄：停下那一次的排路，缺工具不記進 protected
+		List<String> stops = s.navRows().stream().filter(row -> row.contains(ActionRules.RULE_NEEDS_TOOL)).toList();
+		assertTrue(!stops.isEmpty() && stops.stream().allMatch(row -> row.contains(" protected=0 missing_tool=")), "沒工具不算受保護：" + stops);
 		assertFalse(done.text().contains("rejected_moves " + NavOutcome.REJECTED_MOVES_MEANING + " protected="), "沒工具不算受保護：" + done.text());
 		assertEquals(3, s.task.route().getLast().getX(), "開到牆前：" + s.task.route().getLast() + " " + done.text());
 		assertTrue(done.text().contains("dug=0"), "牆沒被徒手挖：" + done.text());

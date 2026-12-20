@@ -182,19 +182,21 @@ class ManyRoadsReplayTest {
 	/** 停下的原因裡擋下最多次的那一項(例如 {@code blocked:protected})；沒有原因是 {@code none}。 */
 	private static String cause(String stop) {
 		if (stop == null) return "none";
-		String[] parts = stop.split(" ");
+		// 只數停下原因後面附註的次數(從 protected= 起)；前面的規則與方塊欄(例 "lava from y=69")不算
+		int counts = stop.indexOf(" protected=");
+		String[] parts = (counts < 0 ? "" : stop.substring(counts + 1)).split(" ");
 		String best = null;
 		int most = 0;
 		for (String p : parts) {
 			int eq = p.indexOf('=');
-			if (eq < 0) continue;
+			if (eq <= 0 || !p.substring(eq + 1).matches("\\d+")) continue;
 			int n = Integer.parseInt(p.substring(eq + 1));
 			if (n > most) {
 				most = n;
 				best = p.substring(0, eq);
 			}
 		}
-		return parts[0] + (best == null ? "" : ":" + best);
+		return stop.split(" ")[0] + (best == null ? "" : ":" + best);
 	}
 
 	/** 這條路的結果屬於哪一類：開到而且全部合規格({@link #NONE})，或哪一種已知的缺口。 */

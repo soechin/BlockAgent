@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -689,8 +690,8 @@ public final class RoadPlanner {
 
 	/** 停下原因明細裡的規則：做完這一步走不回去({@link #oneWay}，後面接哪一種)。 */
 	static final String RULE_ONE_WAY = "one way";
-	/** 停下原因明細裡的規則：落點離斜線超過 {@link #OFF_SLOPE_LIMIT}(後面接那一欄的斜線高度)。 */
-	static final String RULE_OFF_SLOPE = "planner: more than " + OFF_SLOPE_LIMIT + " blocks off the slope";
+	/** 停下原因明細裡的規則：落點比起點到目的地的斜線高或低超過 {@link #OFF_SLOPE_LIMIT}(後面括號接那一欄的斜線高度)。 */
+	static final String RULE_OFF_SLOPE = "planner: more than " + OFF_SLOPE_LIMIT + " blocks above or below the straight slope from the start to the destination";
 	/** 停下原因明細裡的規則：從落點到目的地的高度差比剩下的欄數大。 */
 	static final String RULE_TOO_STEEP = "planner: too steep to reach the destination height from there";
 	/** 停下原因明細裡的規則：這一步會切斷原本走得通的地方({@link PassageGuard})。 */
@@ -752,10 +753,10 @@ public final class RoadPlanner {
 													 Goal padGoal, State s, int cx, int cz, int tx, int tz, int slopeAt, Map<Long, PassageGuard.Cut> forbidden) {
 		int next = slopeAt;
 		int nx = tx, nz = tz;
-		ActionRules.Rejections rej = new ActionRules.Rejections();
-		rej.why = new ArrayList<>();
-		List<PathStep> out = new ArrayList<>();
 		NavGrid built = overlay(grid, s);
+		ActionRules.Rejections rej = new ActionRules.Rejections();
+		rej.detail(built);
+		List<PathStep> out = new ArrayList<>();
 		ActionRules.expand(built, rules, config, cx, s.y(), cz, 0, PLANNING_SCAFFOLD, true, s.arrivedOnSolid(),
 			config.enabledDrivers(), rules.padsStart() && s.parent() == null, padGoal, rej, out);
 		List<ActionRules.Why> whys = new ArrayList<>();
@@ -767,13 +768,13 @@ public final class RoadPlanner {
 			int ny = st.toY();
 			String rule = null;
 			if (Math.abs(ny - s.y()) > 1) rule = "planner: more than 1 block up or down";
-			else if (Math.abs(ny - line.baseY(next)) > OFF_SLOPE_LIMIT) rule = RULE_OFF_SLOPE + " (" + line.baseY(next) + ")";
+			else if (Math.abs(ny - line.baseY(next)) > OFF_SLOPE_LIMIT) rule = RULE_OFF_SLOPE + " (the slope is at y=" + String.format(Locale.ROOT, "%.1f", line.baseY(next)) + " there)";
 			else if (!withinSlope(line, road, next, ny, last)) rule = RULE_TOO_STEEP;
 			else rule = oneWay(built, rules, config, s, st);
 			if (rule != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, rule, nx, ny, nz));
 			if (rule != null && rule.startsWith(ONE_WAY_BACK)) whys.addAll(whyNotBack(built, rules, config, st));
 			int[] cut = rule == null ? forbiddenCell(st, forbidden) : null;
-			if (cut != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, RULE_CUTS_PASSAGE, cut[0], cut[1], cut[2]));
+			if (cut != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, RULE_CUTS_PASSAGE, cut[0], cut[1], cut[2], built.describe(cut[0], cut[1], cut[2])));
 		}
 		return whys;
 	}
@@ -783,13 +784,13 @@ public final class RoadPlanner {
 		OverlayGrid built = new OverlayGrid(here);
 		built.apply(st);
 		ActionRules.Rejections rej = new ActionRules.Rejections();
-		rej.why = new ArrayList<>();
+		rej.detail(built);
 		ActionRules.expand(built, rules.walkOnly(), config, st.toX(), st.toY(), st.toZ(), 0, 0, false, false, config.enabledDrivers(), rej, new ArrayList<>());
 		List<ActionRules.Why> back = new ArrayList<>();
 		for (ActionRules.Why w : rej.why) {
 			if (w.notApplicable() || w.move() != null && (w.toX() != st.fromX() || w.toZ() != st.fromZ())) continue;
 			back.add(new ActionRules.Why(st.kind(), st.toX(), st.toY(), st.toZ(),
-				RULE_ONE_WAY + ", back by " + (w.move() == null ? "any move" : w.move().name()) + " to y=" + w.toY() + ": " + w.rule(), w.x(), w.y(), w.z()));
+				RULE_ONE_WAY + ", back by " + (w.move() == null ? "any move" : w.move().name()) + " to y=" + w.toY() + ": " + w.rule(), w.x(), w.y(), w.z(), w.block()));
 		}
 		return back;
 	}
@@ -911,6 +912,25 @@ public final class RoadPlanner {
 		return reason.startsWith("blocked ") && reason.contains(": " + RULE_CUTS_PASSAGE + " at ");
 	}
 
+	/** 給 AI 看的停下原因的寫法(工具回報寫在原因前面)。 */
+	public static final String STOP_FORMAT = "blocked at <the column it could not reach>: <the move tried> to <its feet cell>: <what stopped it> at <cell> = <block there>";
+
+	/** 停下原因後面附註的次數從這裡開始({@link #counts})。 */
+	private static final String COUNTS_START = " protected=";
+
+	/**
+	 * 停下原因({@link #isStop})只留給 AI 看的那一條：擋在哪、哪個走法、被什麼在哪一格擋下、那一格是什麼方塊，與切斷通道的那一對站位。
+	 * 後面附註的次數(展開時往八個方向各種擋下的總數，與這一欄為什麼過不去無關)與導航附上的 {@code rejected_moves} 拿掉，留在動作紀錄。
+	 */
+	public static String stopReason(String reason) {
+		int cut = reason.length();
+		for (String tail : new String[] {";" + COUNTS_START, COUNTS_START, "; one_way=", "; rejected_moves "}) {
+			int i = reason.indexOf(tail);
+			if (i >= 0 && i < cut) cut = i;
+		}
+		return reason.substring(0, cut);
+	}
+
 	/** 停下的原因：{@code kind} 加上擋住的那一欄(第一個排不出步驟的位置)與擋下的次數。 */
 	private static String blocked(String kind, int x, Integer y, int z, ActionRules.Rejections r) {
 		return kind + " at " + x + "," + (y == null ? "?" : y) + "," + z + counts(r);
@@ -918,7 +938,7 @@ public final class RoadPlanner {
 
 	/** 展開時往八個方向擋下的次數(附註：不是往下一欄為什麼走不了，那是停下原因前面那一條)。 */
 	private static String counts(ActionRules.Rejections r) {
-		return " protected=" + r.protectedBlock + " missing_tool=" + r.missingTool + " danger=" + r.danger + " no_scaffold=" + r.noScaffold
+		return COUNTS_START + r.protectedBlock + " missing_tool=" + r.missingTool + " danger=" + r.danger + " no_scaffold=" + r.noScaffold
 			+ " unloaded=" + r.unloaded + " fall_limit=" + r.fallLimit;
 	}
 

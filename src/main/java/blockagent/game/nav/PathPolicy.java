@@ -60,5 +60,13 @@ public record PathPolicy(PathRules rules, Goal.Region noScaffold, BreakRule brea
 		default boolean ownRoad(int x, int y, int z) {
 			return false;
 		}
+
+		/**
+		 * {@link #allows} 不准時是哪一種保護(回報用，只在說明停下原因時問)：照守門員的分類，例如別人的方塊、傳送門框、
+		 * 任務標的格子(開路走過的地板)。准拆或答不出回 null；沒有守門員的替身一律答不出。
+		 */
+		default String denial(int x, int y, int z, BlockState state) {
+			return null;
+		}
 	}
 }

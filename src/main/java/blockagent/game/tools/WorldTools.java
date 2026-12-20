@@ -1,6 +1,7 @@
 package blockagent.game.tools;
 
 
+import blockagent.core.nav.RoadPlanner;
 import blockagent.game.scan.BlockScan;
 import blockagent.game.scan.Stations;
 import blockagent.core.world.CropFacts;
@@ -171,11 +172,22 @@ final class WorldTools {
 				+ "mid-air). Lava beside or above the road is sealed off. "
 				+ "Where it is dark even by day (caves, underground, the Nether) it places a torch every so often; with no torches it still "
 				+ "builds and reports unlit, unlit_from, unlit_to. "
-				+ "When the straight line cannot go on it stops where it got to and says why (PATH_BLOCKED): blocks it may not break "
-				+ "(protected or someone else's blocks, a nether portal frame), water or lava that would flow in, a passage it would cut off "
-				+ "(it does not cut off places that were walkable: the report names two spots, by where the feet stand, that can walk to each "
-				+ "other now and could not after the block changes it lists), or too steep "
-				+ "(the destination is higher or lower than it is far away: start or aim farther away horizontally, the report says how far). "
+				+ "When the straight line cannot go on it stops where it got to (PATH_BLOCKED) and gives one reason: \"" + RoadPlanner.STOP_FORMAT
+				+ "\" (liquids say "
+				+ "source, falling, or flowing and how high). What stopped it is one of: \"cannot be broken at all\" (bedrock and the like); "
+				+ "\"not allowed to break: \" and which protection: not a natural block and not placed by this agent (owner=other: someone "
+				+ "else's build or a generated structure such as a fortress, the block name tells which), part of a nether portal frame, "
+				+ "a block this agent placed as part of a build or just placed, the current task keeps it (e.g. the floor of this road), "
+				+ "or breaking it would drop a protected block resting on it (named with its cell); \"digging x,y,z would let lava or "
+				+ "water above it or beside it flow in\" (the cell given is the liquid); \"<a block it must place> has nothing to attach "
+				+ "to\" (no solid face next to it; for lava coming down beside the road it names the column x,z and the heights the lava "
+				+ "spans); \"the task forbids placing a block here\"; lava, water, fire, a portal, a door or a harmful block in the named "
+				+ "cell; a passage it would cut off (it does not cut off places that were walkable: the report names two spots, by where "
+				+ "the feet stand, that can walk to each other now and could not after the block changes it lists); or a limit of the "
+				+ "straight road itself: too steep (the destination is higher or lower than it is far away: start or aim farther away "
+				+ "horizontally, the report says how far), more than 8 blocks above or below the straight slope, or a step it could not "
+				+ "walk back (one way). It does not look for a way around: look at the named cell and choose a destination whose "
+				+ "straight line avoids it, or clear it. A step that fails while building says which move, which cell and the block there. "
 				+ "When a block in the way needs a tool you do not carry (e.g. your pickaxe broke) it stops with MISSING_TOOL instead: "
 				+ "get the tool and call it again with the same from and x,y,z. "
 				+ "Over lava or a deep gap it can only pave level or 1 block down (not along a diagonal), so a road that must climb there, "

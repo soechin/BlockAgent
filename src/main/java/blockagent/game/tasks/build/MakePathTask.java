@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.Blocks;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -397,7 +398,7 @@ public final class MakePathTask extends Task {
 		}
 		if (reason == NavOutcome.Reason.NO_PATH && why != null && RoadPlanner.stoppedForWantOfTool(why.detail())) {
 			return Steps.result(Outcome.unmet(ErrorCode.MISSING_TOOL,
-					"no tool for the block in the way, and digging it by hand is too slow: " + why.detail() + "; " + where)
+					"no tool for the block in the way, and digging it by hand is too slow: " + RoadPlanner.stopReason(why.detail()) + "; " + where)
 				.hint("craft or equip a tool for that block (a pickaxe for stone, deepslate and ores) and call make_path again with the same from "
 					+ "and x,y,z (both in this report); the part already made is kept"));
 		}
@@ -405,9 +406,21 @@ public final class MakePathTask extends Task {
 			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
 					"the straight line crosses an existing tunnel or cave here, and the ways forward left would block that passage "
 						+ "(make_path does not cut off places that were walkable; the [walkable spots cut apart] part names two spots, by where "
-						+ "the feet stand, that can walk to each other now and could not after the block changes it lists): " + why.detail() + "; " + where)
+						+ "the feet stand, that can walk to each other now and could not after the block changes it lists): "
+						+ RoadPlanner.stopReason(why.detail()) + "; " + where)
 				.hint("walk through the existing passage (goto), or pick a destination whose straight line meets the passage at its "
 					+ "floor height or passes well above or below it; the part already made is kept"));
+		}
+		if (reason == NavOutcome.Reason.NO_PATH && why != null && RoadPlanner.isStop(why.detail())) {
+			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
+					"the straight line is blocked: " + RoadPlanner.stopReason(why.detail()) + "; " + where)
+				.hint("make_path goes straight and does not detour: pick a destination whose straight line avoids the obstacle, or clear it"));
+		}
+		if (why != null && reason == NavOutcome.Reason.EXECUTION_BLOCKED && why.failedMove() != null) {
+			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
+					"a step of the road could not be carried out (" + why.failedMove() + " to " + why.failedX() + "," + why.failedY() + "," + why.failedZ()
+						+ "): " + why.detail() + "; " + where)
+				.hint("look at the named cell; call make_path again with the same from and x,y,z (both in this report) to plan again from here"));
 		}
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,
@@ -420,10 +433,8 @@ public final class MakePathTask extends Task {
 				yield null;
 			}
 			default -> Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
-					"no way forward along the straight line (protected or others' blocks, liquid, unbreakable, an existing passage it would block, "
-						+ "or too steep for steps): "
-						+ (why == null ? "no path" : why.detail()) + "; " + where)
-				.hint("make_path goes straight and does not detour: pick a destination whose straight line avoids the obstacle, or clear it"));
+					"the road stopped (" + reason.name().toLowerCase(Locale.ROOT) + "): " + (why == null ? "no path" : why.detail()) + "; " + where)
+				.hint("call make_path again with the same from and x,y,z (both in this report) to plan again from here"));
 		};
 	}
 
@@ -460,7 +471,7 @@ public final class MakePathTask extends Task {
 		return Outcome.unmet(ErrorCode.PATH_BLOCKED,
 				"too steep: the destination is " + rise + " blocks " + dir + " but only " + across + " blocks away horizontally, and the road "
 					+ "rises or drops at most 1 block per block forward, so it must start at least " + rise + " blocks away horizontally ("
-					+ detail + "); stopped at " + Fmt.pos(feet))
+					+ RoadPlanner.stopReason(detail) + "); stopped at " + Fmt.pos(feet))
 			.hint("start or aim at least " + rise + " blocks away horizontally from the destination (for example a destination farther along "
 				+ "the same direction, then a second make_path back), or leave out y");
 	}

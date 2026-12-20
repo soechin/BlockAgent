@@ -12,6 +12,19 @@ public interface NavGrid {
 	boolean canBreak(int x, int y, int z);
 
 	/**
+	 * 回報用：{@link #canBreak} 是 false 的格子是哪一種保護(例：別人的方塊、傳送門框、這條路走過的地板、挖了會讓受保護的方塊掉下來)。
+	 * 只在排路停下、要說明原因時問；答不出(或其實准挖)回 null。
+	 */
+	default String breakDenial(int x, int y, int z) {
+		return null;
+	}
+
+	/** 回報用：(x, y, z) 是什麼方塊(例：{@code nether_bricks}、{@code lava (falling)})。預設照格子的分類說個大概。 */
+	default String describe(int x, int y, int z) {
+		return ActionRules.describeCell(cell(x, y, z));
+	}
+
+	/**
 	 * 禁墊腳規則是否允許尋路在這一格放方塊。只回答規則，不看那一格現在是什麼：能不能直接放上去(可替換的方塊、岩漿)由各動作看
 	 * {@link #cell}，同一步先挖掉再放的照樣准。
 	 */

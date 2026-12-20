@@ -8,6 +8,7 @@ import blockagent.core.nav.NavCosts;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.result.Outcome;
+import blockagent.game.Fmt;
 import blockagent.game.act.Body;
 import blockagent.game.act.BreakBlock;
 import blockagent.game.act.Moves;
@@ -450,13 +451,13 @@ final class DigDrivers {
 			}
 			// 伺服器把原本那塊放回來(或沒讓挖)：拒絕，絕不重挖也不往前走
 			if (orig != null && serverBlock == orig && !live.fallingBlock()) {
-				return StepOutcome.failed("break_refused_by_server");
+				return StepOutcome.failed("break_refused_by_server at " + Fmt.pos(pos) + " = " + NavWindow.blockText(ctx.mc().level, pos));
 			}
 			// 上方沙子/礫石掉下來補滿同一格：計數後重挖
 			if (live.fallingBlock() && ++refillCount <= MAX_FALLING_REFILLS) {
 				return StepOutcome.running("dig_refilled_falling_block");
 			}
-			return StepOutcome.failed("break_not_cleared:" + serverBlock);
+			return StepOutcome.failed("break_not_cleared at " + Fmt.pos(pos) + " = " + NavWindow.blockText(ctx.mc().level, pos));
 		}
 
 		private void abortBreak() {

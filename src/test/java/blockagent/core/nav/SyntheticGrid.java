@@ -13,6 +13,8 @@ import java.util.function.Predicate;
 final class SyntheticGrid implements NavGrid {
 	private final Map<Long, Cell> cells = new HashMap<>();
 	private final Set<Long> protectedBlocks = new HashSet<>();
+	/** 不准挖的格子答得出的原因(哪一種保護，{@link NavGrid#breakDenial})；沒寫的答不出。 */
+	private final Map<Long, String> denials = new HashMap<>();
 	private final Set<Long> noScaffold = new HashSet<>();
 	private final Map<Long, Double> dangerMult = new HashMap<>();
 	private final Map<Long, Double> transientPen = new HashMap<>();
@@ -152,6 +154,12 @@ final class SyntheticGrid implements NavGrid {
 		return this;
 	}
 
+	/** 不准挖，答得出是哪一種保護({@link NavGrid#breakDenial})。 */
+	SyntheticGrid protect(int x, int y, int z, String denial) {
+		denials.put(Goal.key(x, y, z), denial);
+		return protect(x, y, z);
+	}
+
 	SyntheticGrid protectBox(int x0, int y0, int z0, int x1, int y1, int z1) {
 		for (int x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) {
 			for (int y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) {
@@ -213,6 +221,11 @@ final class SyntheticGrid implements NavGrid {
 	@Override
 	public boolean canBreak(int x, int y, int z) {
 		return !protectedBlocks.contains(Goal.key(x, y, z));
+	}
+
+	@Override
+	public String breakDenial(int x, int y, int z) {
+		return denials.get(Goal.key(x, y, z));
 	}
 
 	@Override

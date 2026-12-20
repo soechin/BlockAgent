@@ -10,6 +10,7 @@ import blockagent.core.nav.PathStep;
 import blockagent.core.nav.SearchDump;
 import blockagent.core.world.DoorwayPolicy;
 import blockagent.core.world.Hazards;
+import blockagent.game.Fmt;
 import blockagent.game.scan.DangerZones;
 import blockagent.game.scan.Reach;
 import blockagent.game.world.OwnershipTracker;
@@ -17,6 +18,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -29,6 +31,7 @@ import net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.properties.AttachFace;
@@ -36,6 +39,8 @@ import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.FlowingFluid;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -309,6 +314,11 @@ public final class NavWindow implements NavGrid {
 	 * 照即時的世界算：搜尋時問一次，實際開挖前與挖掘途中再問({@code DigDrivers.checkBreakAllowed})。
 	 */
 	public static boolean holdsUpProtected(Level level, PathPolicy.BreakRule breaks, BlockPos pos) {
+		return protectedHeldUp(level, breaks, pos) != null;
+	}
+
+	/** {@link #holdsUpProtected} 成立時，挖掉 {@code pos} 會掉下來的那一格受保護的方塊(第一個找到的)；不會回 null。 */
+	static BlockPos protectedHeldUp(Level level, PathPolicy.BreakRule breaks, BlockPos pos) {
 		for (Direction side : Direction.values()) {
 			BlockPos near = pos.relative(side);
 			BlockState state = level.getBlockState(near);
@@ -317,14 +327,55 @@ public final class NavWindow implements NavGrid {
 			// 完整的方塊不靠鄰格撐著：先用這個便宜的條件篩掉地形裡絕大多數的鄰格，再問守門員
 			if (!falls && state.isCollisionShapeFullBlock(level, near)) continue;
 			if (breaks.allows(near.getX(), near.getY(), near.getZ(), state)) continue;
-			if (falls || SupportCheck.restsOn(level, near, state, pos)) return true;
+			if (falls || SupportCheck.restsOn(level, near, state, pos)) return near;
 		}
-		return false;
+		return null;
 	}
 
 	@Override
 	public boolean canPlace(int x, int y, int z) {
 		return entry(x, y, z).canPlace;
+	}
+
+	/**
+	 * 不准挖的格子是哪一種保護：守門員不准拆的照它的分類({@link PathPolicy.BreakRule#denial})；守門員准、但挖了會讓緊貼它的受保護方塊掉下來的
+	 * ({@link #holdsUpProtected})說是哪一格、什麼方塊。根本挖不動的(基岩、鐵門)與准挖的回 null。
+	 */
+	@Override
+	public String breakDenial(int x, int y, int z) {
+		Entry e = entry(x, y, z);
+		if (policy == null || !e.cell.isKnown() || !e.cell.breakable()) return null;
+		BlockPos pos = new BlockPos(x, y, z);
+		if (!e.canBreak) return policy.breaks().denial(x, y, z, level.getBlockState(pos));
+		if (Double.isFinite(digPenalty(x, y, z))) return null;
+		BlockPos held = protectedHeldUp(level, policy.breaks(), pos);
+		return held == null ? null : "breaking it would drop the protected " + blockText(level, held) + " resting on it, on " + Fmt.pos(held);
+	}
+
+	/** 這一格現在是什麼方塊({@link #blockText})；沒載入、等伺服器確認的照那樣說。 */
+	@Override
+	public String describe(int x, int y, int z) {
+		Entry e = entry(x, y, z);
+		if (e == Entry.UNLOADED) return "not loaded";
+		if (e == Entry.UNCONFIRMED) return "a block change not yet confirmed by the server";
+		if (e == Entry.OUTSIDE_WORLD) return "outside the world height";
+		return blockText(level, new BlockPos(x, y, z));
+	}
+
+	/**
+	 * 回報用的方塊名稱：註冊名稱去掉 {@code minecraft:}；液體方塊說是源頭、往下流還是平流與它的高度
+	 * (26.3 javap：{@code FlowingFluid.FALLING}、{@code FluidState.isSource}、{@code getAmount})；含水的方塊加 {@code waterlogged}。
+	 * 例：{@code nether_bricks}、{@code lava (falling)}、{@code lava (source)}、{@code water (flowing, level 5)}。
+	 */
+	public static String blockText(Level level, BlockPos pos) {
+		BlockState st = level.getBlockState(pos);
+		String name = BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+		FluidState fluid = st.getFluidState();
+		if (fluid.isEmpty()) return name;
+		if (!(st.getBlock() instanceof LiquidBlock)) return name + " (waterlogged)";
+		if (fluid.isSource()) return name + " (source)";
+		if (fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING)) return name + " (falling)";
+		return name + " (flowing, level " + fluid.getAmount() + ")";
 	}
 
 	@Override

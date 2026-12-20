@@ -248,17 +248,46 @@ public final class RuleGuard {
 	 * 所以任務的資料只從 {@code site} 讀，其餘只讀執行緒安全的資料。
 	 */
 	public boolean canPathBreak(WorkSite site, int x, int y, int z, BlockState state) {
-		if (state.isAir()) return true;
+		return pathBreakDenial(site, x, y, z, state) == null;
+	}
+
+	/** 尋路不准拆：任務標了這一格不准拆，後面接任務寫的原因(例如開路走過的地板)。 */
+	public static final String PATH_BREAK_TASK_KEPT = "the current task keeps it: ";
+	/** 尋路不准拆：傳送門的黑曜石框(自己放的也不拆，回程的門要留著)。 */
+	public static final String PATH_BREAK_PORTAL_FRAME = "part of a nether portal frame";
+	/**
+	 * 尋路不准拆：不在天然方塊清單裡、也不是自己放的(所有權 owner=other)。別人蓋的、結構生成的(堡壘、遺跡)都是這一種，
+	 * 守門員分不出來；是哪一種方塊看回報的方塊欄。
+	 */
+	public static final String PATH_BREAK_OTHERS = "not a natural block and not placed by this agent (owner=other)";
+	/** 尋路不准拆：自己正式放的方塊(建築、開路的路面)；尋路只拆自己墊腳放的。 */
+	public static final String PATH_BREAK_OWN = "a block this agent placed as part of a build (only its own path scaffold may be broken)";
+	/** 尋路不准拆：自己剛正式放下、伺服器還沒確認的方塊。 */
+	public static final String PATH_BREAK_OWN_PENDING = "a block this agent just placed, not yet confirmed by the server";
+
+	/**
+	 * {@link #canPathBreak} 不准時是哪一種(上面幾個常數之一；任務標的格子接任務寫的原因)；准拆回 null。
+	 * 判斷只在這裡：{@code canPathBreak} 就是它回 null。尋路執行緒會呼叫，只讀不改。
+	 */
+	public String pathBreakDenial(WorkSite site, int x, int y, int z, BlockState state) {
+		if (state.isAir()) return null;
 		String dim = currentDim();
-		if (!canBreak(site, dim, x, y, z, state).allowed()) return false;
-		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return false;
-		boolean buildClearing = site.clearingAt(x, y, z);
 		long pos = OwnershipLedger.pack(x, y, z);
+		if (!canBreak(site, dim, x, y, z, state).allowed()) {
+			String kept = site.keptAt(x, y, z);
+			if (kept != null) return PATH_BREAK_TASK_KEPT + kept;
+			if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return PATH_BREAK_PORTAL_FRAME;
+			// 自己剛放、還沒進帳本的非天然方塊，canBreak 當成別人的；照實說是自己剛放的
+			return ledger.isPendingFormal(dim, pos, blockId(state), tick.getAsLong()) ? PATH_BREAK_OWN_PENDING : PATH_BREAK_OTHERS;
+		}
+		if (isPortalFrame(Minecraft.getInstance().level, x, y, z, state)) return PATH_BREAK_PORTAL_FRAME;
+		boolean buildClearing = site.clearingAt(x, y, z);
 		boolean owned = isOwned(dim, pos, state);
-		boolean pathScaffold = owned && ledger.isPathScaffold(dim, pos);
 		boolean pendingFormal = !owned && ledger.isPendingFormal(dim, pos, blockId(state), tick.getAsLong());
+		boolean pathScaffold = owned && ledger.isPathScaffold(dim, pos);
 		boolean mineTarget = site.breaksOnPath(state);
-		return allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state));
+		if (allowPathBreak(buildClearing, owned, pathScaffold, pendingFormal, mineTarget, isNatural(state))) return null;
+		return owned ? PATH_BREAK_OWN : pendingFormal ? PATH_BREAK_OWN_PENDING : PATH_BREAK_OTHERS;
 	}
 
 	/** (x,y,z) 是不是走路時自己墊腳放、帳本還記著的方塊。只讀執行緒安全的資料。 */
