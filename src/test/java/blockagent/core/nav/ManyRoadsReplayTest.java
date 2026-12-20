@@ -252,12 +252,12 @@ class ManyRoadsReplayTest {
 		Map.entry("1 14,91,78>-53,85,135", Expect.arrive()),
 		Map.entry("1 -86,58,122>-36,81,-14", Expect.stop(-86, 121, Gap.WALLED)),
 		Map.entry("2 140,82,-37>78,38,-32", Expect.arrive()),
-		Map.entry("2 143,83,-43>257,82,-25", Expect.stop(254, -25, Gap.REPLAY_OWN_BLOCK)),
+		Map.entry("2 143,83,-43>257,82,-25", Expect.stop(254, -25, Gap.STEEP_AT_END)),
 		Map.entry("2 168,64,-18>281,75,-2", Expect.stop(240, -8, Gap.CLIMB_OVER_AIR)),
 		Map.entry("2 241,42,3>329,84,-21", Expect.stop(258, -2, Gap.CLIMB_OVER_AIR)),
 		Map.entry("2 332,91,-27>279,65,-28", Expect.arrive()),
 		Map.entry("2 337,86,-7>279,73,2", Expect.arrive()),
-		Map.entry("2 346,58,-27>208,89,16", Expect.stop(261, -1, Gap.CLIMB_OVER_AIR)),
+		Map.entry("2 346,58,-27>208,89,16", Expect.stop(229, 9, Gap.WALLED)),
 		Map.entry("2 53,87,2>155,69,-30", Expect.arrive()),
 		Map.entry("2 77,44,-3>43,38,20", Expect.arrive()),
 		Map.entry("2 91,86,9>36,42,8", Expect.arrive()),
@@ -270,7 +270,7 @@ class ManyRoadsReplayTest {
 		Map.entry("3 -437,45,-119>-486,63,-55", Expect.arrive()),
 		Map.entry("3 -482,42,-133>-569,34,-104", Expect.arrive()),
 		Map.entry("3 -488,84,-145>-548,46,-30", Expect.arrive()),
-		Map.entry("3 -514,62,-3>-475,86,-81", Expect.stop(-496, -39, Gap.REPLAY_OWN_BLOCK)),
+		Map.entry("3 -514,62,-3>-475,86,-81", Expect.stop(-496, -39, Gap.CLIMB_OVER_AIR)),
 		Map.entry("3 -626,83,-29>-623,88,13", Expect.arrive()),
 		Map.entry("3 -630,57,-86>-700,46,-134", Expect.stop(-699, -133, Gap.STEEP_AT_END)));
 

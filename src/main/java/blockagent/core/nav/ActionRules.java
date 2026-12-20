@@ -1319,7 +1319,8 @@ public final class ActionRules {
 	 *   <li>往下一階：兩個轉角與終點，從下一階的腳到上面第 4 格(階梯頭上多留一格，見 {@link #stairHeadroom})。</li>
 	 *   <li>往上一階：起點跳起來的頭上與再上一格，兩個轉角從起點的腳到上面第 4 格(和往下一階一樣)，終點的腳與頭。</li>
 	 * </ul>
-	 * 每一欄先挖上面再挖下面；終點腳下要是站得住的地板，轉角下方會出事的由 {@link #withRoadSides} 補上。
+	 * 每一欄先挖上面再挖下面；終點腳下要是站得住的地板(平的而腳下是空的，由斜著鋪照同樣的挖法挖開再放，見 {@link #tryPave})，
+	 * 轉角下方會出事的由 {@link #withRoadSides} 補上。
 	 * 平的沒有要挖的不走這一步(交給斜走或斜著鋪)；上下一階都挖開了照樣走這一步(之前開好的斜台階)。價錢是斜走一格(上下一階另加跳或下的時間)加上挖的時間：石頭硬只是這段比較貴。
 	 */
 	private static void tryDigDiagonal(NavGrid grid, PathRules rules, int x, int y, int z, int dx, int dy, int dz, double flatTick,
@@ -1643,8 +1644,9 @@ public final class ActionRules {
 	/**
 	 * 鋪路面({@link MoveKind#PAVE}，開路專用)：走到 (x+dx, y+dy, z+dz)，往東南西北或斜著走一格，往東南西北時也可以往下一階
 	 * ({@code dy} = -1：空中的路沒有地可以走下去，只能一階一階鋪下去)。落腳面是岩漿就放實心方塊；是站上去會受傷、挖得掉的方塊(岩漿塊)
-	 * 就先挖掉再放；落腳面是空的也放(站在路上把前面那格放好再走過去，不像搭橋要蹲到邊上)。往東南西北鋪時身體經過的格子擋路就照平挖一樣挖開；
-	 * 斜著鋪不挖，身體經過的格子都要是空的。落腳那一格四邊掉下去會出事的格子由 {@link #withRoadSides} 補上，放的先後也在那裡排好：
+	 * 就先挖掉再放；落腳面是空的也放(站在路上把前面那格放好再走過去，不像搭橋要蹲到邊上)。身體經過的格子擋路就挖開：
+	 * 往東南西北照平挖，斜著鋪照斜著平挖({@link #tryDigDiagonal})挖開兩個轉角與終點的腳與頭，人沿對角線走過去，岩石裡腳下是空的那一欄
+	 * 不會因為斜著挖要有地板、斜著鋪又不挖而改走兩步正向繞過轉角。落腳那一格四邊掉下去會出事的格子由 {@link #withRoadSides} 補上，放的先後也在那裡排好：
 	 * 人站在起點，把前面一整排放好再走上去(往下鋪時先貼著腳下那一格的底面在它下面放一格，下一階的路面才有地方貼)。
 	 * 價錢只算時間：走一格、挖的時間、每放一格 {@link NavCosts#placeTicks}。危險倍數照站上去之後還貼著的危險算：
 	 * 腳與頭那兩層周圍還有岩漿或火才乘(腳下那一層的岩漿這一步會填掉)。
@@ -1677,19 +1679,28 @@ public final class ActionRules {
 				rej.no("magma under a corner", x + dx, y - 1, z);
 				return;
 			}
-			// 斜著鋪：身體掃過的兩個轉角與終點都要是空的，不挖
-			for (int[] c : new int[][] {{nx, nz}, {x + dx, z}, {x, z + dz}}) {
-				for (int by = y; by <= y + 1; by++) {
+			// 斜著鋪：身體掃過的兩個轉角與終點，擋路的照斜著平挖一樣挖開，每一欄先挖上面再挖下面
+			for (int[] c : new int[][] {{x + dx, z}, {x, z + dz}, {nx, nz}}) {
+				for (int by = y + 1; by >= y; by--) {
 					Cell body = grid.cell(c[0], by, c[1]);
 					if (!body.isKnown()) {
 						rej.unloaded++;
 						rej.no("not loaded", c[0], by, c[1]);
 						return;
 					}
-					if (!body.passable() || body.isLava() || body.isWater() || body.isHarmful() || body.isDoorLike() || portalBlocked(body, rules)) {
-						rej.no(body.passable() ? "lava, water, harmful, door or portal in a body cell" : "solid body cell (paving diagonally does not dig)", c[0], by, c[1]);
+					if (body.isLava() || body.isWater() || body.isDoorLike() || portalBlocked(body, rules) || body.passable() && body.isHarmful()) {
+						rej.no("lava, water, harmful, door or portal in a body cell", c[0], by, c[1]);
 						return;
 					}
+					if (body.passable()) continue;
+					if (!rules.breaks()) {
+						rej.no("solid body cell, and digging is not allowed", c[0], by, c[1]);
+						return;
+					}
+					if (!canBreakSafely(grid, rules, c[0], by, c[1], rej)) return;
+					changes.add(PathStep.BlockChange.breakBlock(c[0], by, c[1]));
+					rawBreakTicks += body.breakTicks();
+					breakTicks += body.breakTicks() + NavCosts.breakPenalty(rules, grid.breakPenaltyTicks(c[0], by, c[1]));
 				}
 			}
 		} else {

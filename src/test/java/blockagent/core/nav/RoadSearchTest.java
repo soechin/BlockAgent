@@ -202,6 +202,31 @@ class RoadSearchTest {
 	}
 
 	/**
+	 * 頭頂是岩石、腳下一路空到底(地獄堡壘第 3 條在 -656,49,-140 那一段：路貼著岩石頂鋪在空中；起點站在一根柱子上，第一步把落腳處補好)：
+	 * 斜向的一步要挖開兩個轉角與終點的頭，
+	 * 再鋪上終點的路面。斜著鋪照斜著平挖一樣挖開，沿對角線直走；不因為斜著挖要有地板、斜著鋪又不挖，就改走兩步正向經過轉角
+	 * (那樣在岩石裡是東一格、北一格的鋸齒)。開好之後只用走的來回都走得通。
+	 */
+	@Test
+	void underARockCeilingOverAVoidTheDiagonalIsDugAndPavedStraight() {
+		Cell rock = Cell.solid(15.0, true, true);
+		SyntheticGrid g = new SyntheticGrid().ground(0, -20).fill(-4, -19, -4, 14, 0, 14, Cell.AIR).fill(-4, 2, -4, 14, 6, 14, rock).set(0, 0, 0, rock)
+			.set(0, 2, 0, Cell.AIR);
+		SearchResult r = road(g, 0, 1, 0, new Goal.Block(10, 1, 10), ROAD.padsStart(true));
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertTrue(r.steps().stream().allMatch(s -> s.toX() - s.fromX() == 1 && s.toZ() - s.fromZ() == 1 && s.toY() == 1),
+			"每一步都沿對角線斜著走：" + r.steps());
+		OverlayGrid built = built(g, r.steps());
+		for (PathStep s : r.steps()) {
+			assertTrue(built.cell(s.toX(), 2, s.fromZ()).passable() && built.cell(s.fromX(), 2, s.toZ()).passable(), "兩個轉角的頭挖開：" + s);
+			assertTrue(built.cell(s.toX(), 0, s.toZ()).solidSupport(), "終點鋪上路面：" + s);
+		}
+		assertWalkableBothWays(g, r.steps());
+		assertNoDangerousEdge(g, r.steps());
+	}
+
+	/**
 	 * 岩石裡斜著往下、以及不是 45 度的斜線：每一步往前一欄，落在起點到目的地那條直線上，一次最多轉 45 度(直走與斜走交替)，
 	 * 不開東一格、南一格的鋸齒。
 	 */
@@ -803,16 +828,16 @@ class RoadSearchTest {
 	}
 
 	/**
-	 * 斜著往前那一欄是 11 格深的坑、兩個轉角都是岩石：斜著鋪不挖轉角、斜著挖要落腳處有地板，斜向排不出來，改走兩步正向，
-	 * 先挖進座標較小的那個轉角(0,1)，再往前鋪過坑。回程沿同一條線開回來經過同一個轉角，不挖不放；人站在轉角上重排，
-	 * 算在線上，下一步正向走到下一欄。
+	 * 岩石裡斜著往前那一欄是 11 格深的坑，兩個轉角腳下都是岩漿塊：斜走時人寬 0.6 格擦過轉角，原版把轉角腳下的岩漿塊當成踩著的方塊，
+	 * 斜向的每一種走法都不走(往下一階又沒有地板)，改走兩步正向：先把座標較小的那個轉角(0,1)挖開、腳下的岩漿塊換成路面，
+	 * 再往前鋪過坑。回程沿同一條線開回來經過同一個轉角，不挖不放；人站在轉角上重排，算在線上，下一步正向走到下一欄。
 	 */
 	@Test
 	void aDiagonalThatCannotBeBuiltGoesThroughTheLowerCornerBothWays() {
-		SyntheticGrid g = new SyntheticGrid().ground(0, -20);
-		g.fill(1, -10, 1, 1, 0, 1, Cell.AIR);
-		g.fill(1, 1, 0, 1, 2, 0, Cell.solid(15.0, true, true));
-		g.fill(0, 1, 1, 0, 2, 1, Cell.solid(15.0, true, true));
+		Cell magma = new Cell(Cell.StateKind.KNOWN, 0.0, 1.0, List.of(Box3.FULL), false, false, false, Cell.FluidKind.NONE,
+			Cell.ClimbKind.NONE, Cell.DoorKind.NONE, null, false, false, false, Cell.HazardKind.CONTACT_DAMAGE, false, true, true, 10.0);
+		SyntheticGrid g = new SyntheticGrid().fill(-4, -20, -4, 10, 12, 10, Cell.solid(15.0, true, true)).fill(0, 1, 0, 0, 2, 0, Cell.AIR);
+		g.fill(1, -10, 1, 1, 2, 1, Cell.AIR).set(1, 0, 0, magma).set(0, 0, 1, magma);
 		SearchResult there = road(g, 0, 1, 0, new Goal.Block(6, 1, 6));
 
 		assertEquals(SearchResult.Status.REACHED, there.status(), there.toString());
