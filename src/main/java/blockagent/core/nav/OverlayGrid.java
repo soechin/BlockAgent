@@ -5,7 +5,8 @@ import java.util.Map;
 
 /**
  * 帶預期挖放的唯讀網格檢視：疊上路徑前面幾步會改的方塊(挖掉變空氣，放下變實心)，其餘照底層世界，不改動底層。
- * 採用前重查({@link PathValidator})與開路每一步的回程檢查({@link Pathfinder})共用。
+ * 搜尋展開每個節點({@link Pathfinder})、採用前重查({@link PathValidator})與開路排路({@link RoadPlanner})共用，
+ * 所以搜尋排出的路和重查看到的是同一個世界。
  */
 final class OverlayGrid implements NavGrid {
 	private final NavGrid base;
@@ -27,6 +28,14 @@ final class OverlayGrid implements NavGrid {
 
 	void apply(PathStep step) {
 		for (PathStep.BlockChange ch : step.changes()) apply(ch);
+	}
+
+	/**
+	 * 這一格還沒疊過才疊上。從最新的一步往回疊時用：同一格以最後一次挖放為準，和照順序疊的結果一樣
+	 * (挖掉與放下都只沿用底層那一格的露天與否)。
+	 */
+	void applyIfUnchanged(PathStep.BlockChange change) {
+		if (!overrides.containsKey(Goal.key(change.x(), change.y(), change.z()))) apply(change);
 	}
 
 	@Override

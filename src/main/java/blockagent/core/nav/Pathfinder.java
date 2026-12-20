@@ -18,6 +18,9 @@ import java.util.Set;
  *   <li>未載入邊界：碰過邊界後，open 清空、預算用完，或目標整個在未載入範圍而剩下的節點都不可能比邊界候選好時，
  *       回傳走到邊界候選的部分路徑。</li>
  *   <li>狀態為 {@code (x, y, z, scaffoldUsed)}，同一格依 Pareto 支配保留不輸彼此的候選。</li>
+ *   <li>每個節點看到的世界是原始世界疊上走到它的這條路自己挖放過的方塊({@link Session#viewAt})：後面的步驟站得上前面挖開、墊好的格子，
+ *       也不會站上前面挖掉的地板，排出的路和採用前重查({@link PathValidator})看到的是同一個世界。去重仍只看位置：
+ *       同一格只留走到那裡最便宜的路，另一條路挖開的格子不會因此在這裡看得到。</li>
  *   <li>支援每次呼叫推進固定節點數({@link Session#step(int)})，也可一口氣跑到結束({@link Session#runToCompletion()})。</li>
  * </ul>
  * 任務的算路走 {@link RouteSearch}：它在這個搜尋之外另做先安全靠近與回程的確認。
@@ -45,10 +48,16 @@ public final class Pathfinder {
 
 	/**
 	 * 開放挖放的搜尋先照下界版的估計值展開幾個節點，還沒找到才換成施工估計(實測調校：{@code NavExperimentsTest} 的坍塌礦道，
-	 * 落石 1、2、4 格時下界版不到 350 個節點就找到「只清落石、接回礦道」的最便宜路線，
-	 * 直接用施工估計則會鑿穿正上方儲藏室的地板；取 1,000 個留餘裕，代價是純垂直施工多等 2 tick)。
+	 * 儲藏室有箱子時落石 1、2、4 格下界版不到 300 個節點就找到「只清落石、接回礦道」的最便宜路線；
+	 * 取 1,000 個留餘裕，代價是純垂直施工多等 2 tick)。
 	 */
 	static final int PHASE_TWO_EXACT_NODES = 1_000;
+	/**
+	 * 展開一個節點時疊上離它水平(東南西北各自)幾欄內的挖放(幾何推導：不開路的動作讀到的格子最遠在兩欄外：補缺口走到對岸，
+	 * 以及挖隔壁那一格時看它再隔壁有沒有岩漿；上下不限，墜落與往下挖會一路往下看)。更遠的挖放這次展開讀不到，不疊，
+	 * 附近沒有挖放時直接讀原始世界。開路({@link PathRules#builds})補路邊、封岩漿看得更遠，整條路的挖放都疊。
+	 */
+	static final int OVERLAY_REACH = 2;
 
 
 	/** 主搜尋之外接著跑的附屬搜尋種類。 */
@@ -73,7 +82,10 @@ public final class Pathfinder {
 		EXACT,
 		/** 開放開闢新通道，估計值乘 {@link #SECOND_PASS_WEIGHT}。 */
 		SECOND_PASS,
-		/** 開放開闢新通道，估計值是下界：找到的就是最便宜的路。 */
+		/**
+		 * 開放開闢新通道，估計值照下界版(走路的下界加挖掘下界場)：多半找到的就是最便宜的路；剩下的路要經過自己先前挖開的格子時
+		 * 挖掘下界場會多算({@link DigField})，這時不保證。
+		 */
 		CHEAPEST
 	}
 
@@ -131,11 +143,12 @@ public final class Pathfinder {
 		final long seq;
 		final Node parent;
 		final PathStep via;
-		final boolean arrivedOnSolid;
 		/** 走到這裡的路上有沒有挖放或超過一格的墜落：有的話走過去不一定回得來。 */
 		final boolean committed;
+		/** 走到這裡的路上最後一個有挖放的步驟走到的節點(可能是自己)；沒有挖放是 null。往前接著問它的父節點，串起整條路的挖放。 */
+		final Node lastChange;
 		Node(int x, int y, int z, int scaffoldUsed, double g, double h, long seq,
-			 Node parent, PathStep via, boolean arrivedOnSolid) {
+			 Node parent, PathStep via) {
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -146,8 +159,8 @@ public final class Pathfinder {
 			this.seq = seq;
 			this.parent = parent;
 			this.via = via;
-			this.arrivedOnSolid = arrivedOnSolid;
 			this.committed = parent != null && (parent.committed || !via.changes().isEmpty() || via.fromY() - via.toY() > 1);
+			this.lastChange = via != null && !via.changes().isEmpty() ? this : parent == null ? null : parent.lastChange;
 		}
 	}
 
@@ -184,7 +197,10 @@ public final class Pathfinder {
 		private boolean buildingField;
 		/** 已經做過「下界版展開夠多還沒找到」的切換。 */
 		private boolean lateSwitched;
-		/** 只找比這更便宜的路(再找一次最便宜的路時是先找到的那條的成本)：估計值是下界，f 不比它小的節點不必展開。 */
+		/**
+		 * 只找比這更便宜的路(再找一次最便宜的路時是先找到的那條的成本)：f 不比它小的節點不展開(估計值照下界版，
+		 * 只在剩下的路要經過自己先前挖開的格子時多算，見 {@link DigField})。
+		 */
 		private final double costBound;
 		/** 起點到目標的估計值(下界版)。 */
 		private final double startH;
@@ -228,7 +244,7 @@ public final class Pathfinder {
 			this.mode = mode;
 			this.costBound = costBound;
 			this.digField = field;
-			// 找最便宜的路一開始就用主搜尋建好的場(它是下界，找到的仍是最便宜的)
+			// 找最便宜的路一開始就用主搜尋建好的場(照下界版算，見 Mode.CHEAPEST)
 			this.digFieldOn = mode == Mode.CHEAPEST && field != null && field.done() && !field.trivial();
 			this.grid = grid;
 			this.startX = startX;
@@ -274,7 +290,7 @@ public final class Pathfinder {
 			bestBoundaryNode = null;
 			bestBudgetNode = null;
 			phaseStartH = evalH(startX, startY, startZ);
-			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null, false);
+			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null);
 			insertFrontier(Goal.key(startX, startY, startZ), 0, 0.0);
 			open.add(root);
 		}
@@ -354,7 +370,8 @@ public final class Pathfinder {
 					continue;
 				}
 
-				if (ActionRules.reaches(goal, grid.cell(cur.x, cur.y, cur.z), cur.x, cur.y, cur.z)) {
+				NavGrid view = viewAt(cur);
+				if (ActionRules.reaches(goal, view.cell(cur.x, cur.y, cur.z), cur.x, cur.y, cur.z)) {
 					List<PathStep> path = reconstruct(cur);
 					SearchResult found = buildResult(SearchResult.Status.REACHED, phase, phase1StopReason, path, cur.g, Set.of());
 					if (!beginSecondPass(found)) finished = found;
@@ -384,20 +401,21 @@ public final class Pathfinder {
 				int unloadedBefore = rej.unloaded;
 				scratch.clear();
 				boolean allowNew = phase == 2;
-				ActionRules.expand(grid, rules, config, cur.x, cur.y, cur.z,
-					cur.scaffoldUsed, availableScaffold, allowNew, cur.arrivedOnSolid,
+				// 站不站得住照這一格在 view 裡的樣子判斷(挖放出來的地板 view 裡看得到)，和採用前重查、從這裡重搜一樣
+				ActionRules.expand(view, rules, config, cur.x, cur.y, cur.z,
+					cur.scaffoldUsed, availableScaffold, allowNew, false,
 					config.enabledDrivers(), rej, scratch);
 
 				boolean hitUnloadedHere = rej.unloaded > unloadedBefore;
 				if (hitUnloadedHere) {
 					touchedUnloadedInPhase = true;
-					considerBoundaryCandidate(cur);
+					considerBoundaryCandidate(cur, view);
 				}
 				if (config.allowBudgetPartial()) {
-					considerBudgetCandidate(cur);
+					considerBudgetCandidate(cur, view);
 				}
 				if (rules.approach() && mode == Mode.SEARCH) {
-					considerApproachCandidate(cur);
+					considerApproachCandidate(cur, view);
 				}
 
 				for (int i = 0; i < scratch.size(); i++) {
@@ -421,9 +439,7 @@ public final class Pathfinder {
 					}
 					if (!insertFrontier(nKey, nextUsed, ng)) continue;
 
-					// 挖放類動作的終點靠這一步改出來的地形支撐；落進水裡的終點照水裡的規則展開
-					boolean solidLand = landsOnSolid(st.kind()) && !grid.cell(st.toX(), st.toY(), st.toZ()).isWater();
-					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st, solidLand));
+					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st));
 				}
 			}
 			return finished;
@@ -524,7 +540,8 @@ public final class Pathfinder {
 		 * 施工估計找到路之後再找一次：施工估計找得快，但不是下界，找到的不一定最便宜。回傳有沒有開始找。
 		 * <ul>
 		 *   <li>路上要挖：動手前照下界版找最便宜的路(挖一格的代價遠高於多等一秒)，最多 {@link #DIG_SECOND_PASS_NODES} 個節點；
-		 *       只找比先找到的更便宜的路，估計值也加上主搜尋建好的挖掘下界場，所以多半很快就證明先找到的就是最便宜的。</li>
+		 *       只找比先找到的更便宜的路，估計值也加上主搜尋建好的挖掘下界場，所以多半很快就排除掉其他的路(場在剩下的路要經過
+		 *       自己先前挖開的格子時會多算，這種路可能被排除掉，見 {@link DigField})。</li>
 		 *   <li>只是往上蓋(會沿著目標那一柱直直墊上去)：換成原估計值乘 {@link #SECOND_PASS_WEIGHT}、
 		 *       在剩餘預算內最多 {@link #SECOND_PASS_NODES} 個節點。</li>
 		 * </ul>
@@ -605,27 +622,27 @@ public final class Pathfinder {
 			afterDriverDiagnostic();
 		}
 
-		private void considerBoundaryCandidate(Node node) {
+		private void considerBoundaryCandidate(Node node, NavGrid view) {
 			if (node.parent == null) return;
-			if (!isValidPartialStop(node)) return;
+			if (!isValidPartialStop(node, view)) return;
 			if (bestBoundaryNode == null || betterPartial(node, bestBoundaryNode)) {
 				bestBoundaryNode = node;
 			}
 		}
 
-		private void considerBudgetCandidate(Node node) {
+		private void considerBudgetCandidate(Node node, NavGrid view) {
 			if (node.parent == null) return;
-			if (!isValidPartialStop(node)) return;
+			if (!isValidPartialStop(node, view)) return;
 			if (bestBudgetNode == null || betterPartial(node, bestBudgetNode)) {
 				bestBudgetNode = node;
 			}
 		}
 
-		private void considerApproachCandidate(Node node) {
+		private void considerApproachCandidate(Node node, NavGrid view) {
 			if (node.parent == null || node.committed || approachH(node) >= startH - EPS) return;
 			Node best = bestApproachNode;
 			if (best != null && (approachH(node) > approachH(best) || (approachH(node) == approachH(best) && node.g >= best.g))) return;
-			if (!isValidPartialStop(node)) return;
+			if (!isValidPartialStop(node, view)) return;
 			bestApproachNode = node;
 		}
 
@@ -637,13 +654,32 @@ public final class Pathfinder {
 			return digFieldOn ? heuristic.estimate(node.x, node.y, node.z) : node.h;
 		}
 
-		private boolean isValidPartialStop(Node node) {
+		private boolean isValidPartialStop(Node node, NavGrid view) {
 			// 必須站得住(或可浮水/攀爬)且符合上層(如反射)的安全條件
-			Cell feet = grid.cell(node.x, node.y, node.z);
-			boolean stable = !Double.isNaN(ActionRules.standSurfaceY(grid, node.x, node.y, node.z))
-				|| feet.isWater() || feet.isClimbable() || node.arrivedOnSolid;
+			Cell feet = view.cell(node.x, node.y, node.z);
+			boolean stable = !Double.isNaN(ActionRules.standSurfaceY(view, node.x, node.y, node.z))
+				|| feet.isWater() || feet.isClimbable();
 			if (!stable) return false;
-			return grid.partialStopAllowed(node.x, node.y, node.z);
+			return view.partialStopAllowed(node.x, node.y, node.z);
+		}
+
+		/**
+		 * 節點 {@code n} 看到的世界：原始世界疊上走到它的這條路上、離它水平 {@link #OVERLAY_REACH} 欄內的挖放(開路是整條路的)，
+		 * 同一格以最後一次為準；附近沒有挖放時就是原始世界。
+		 */
+		private NavGrid viewAt(Node n) {
+			int reach = rules.builds() ? Integer.MAX_VALUE : OVERLAY_REACH;
+			OverlayGrid view = null;
+			for (Node c = n.lastChange; c != null; c = c.parent.lastChange) {
+				List<PathStep.BlockChange> changes = c.via.changes();
+				for (int i = changes.size() - 1; i >= 0; i--) {
+					PathStep.BlockChange b = changes.get(i);
+					if (Math.abs(b.x() - n.x) > reach || Math.abs(b.z() - n.z) > reach) continue;
+					if (view == null) view = new OverlayGrid(grid);
+					view.applyIfUnchanged(b);
+				}
+			}
+			return view == null ? grid : view;
 		}
 
 		/** 部分路徑候選排序：先比「已走成本加估計值」(f)最小，再比估計值(h)最小，最後比展開序號(固定順序)。 */

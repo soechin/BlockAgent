@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>M2：{@code NavBaseline} 擷取的 10 份專案測試地圖(.nbt)離線搜尋驗證與材料計算。</li>
  *   <li>D16 實驗 1：只用既有通道時的繞路上限掃描(礦坑→正上方儲藏室 vs 開闊地隔壁洞穴採礦 vs 基地走廊延長)。</li>
  *   <li>D16 實驗 2：局部修整是否限於露天(露天山坡、橋下山坡、天然洞穴、室內矮牆)。</li>
- *   <li>D16 實驗 3：坍塌的礦道(暢通 vs 1/2/4 格坍塌，記錄清阻塞回礦道或直挖儲藏室地板)。</li>
+ *   <li>D16 實驗 3：坍塌的礦道(暢通 vs 1/2/4 格坍塌，儲藏室有沒有箱子，清阻塞回礦道或直挖儲藏室地板)。</li>
  *   <li>全部 成對場景驗收。</li>
  * </ul>
  */
@@ -422,33 +422,48 @@ class NavExperimentsTest {
 
 	// ---- D16 實驗 3：坍塌的礦道 ----
 
+	/**
+	 * 礦坑在 (0,60,0)，正上方隔 3 格天然石頭是儲藏室，礦道往東繞上去接回儲藏室；礦道中段有 0、1、2、4 格落石。
+	 * 儲藏室裡放著別人的箱子時，不挖穿儲藏室的地板，只清落石接回礦道；房間是空的時往上挖穿是合理的走法(省下繞回去的路)。
+	 * 尋路能拆的只有天然的石頭與礫石(遊戲裡守門員照天然方塊判斷)，箱子、門、樓梯都是別人的方塊。
+	 */
 	@Test
 	void experiment3CollapsedMineTunnel() {
 		int[] collapseSizes = {0, 1, 2, 4}; // 0=暢通, 1=1格落石, 2=2格高封死, 4=2深x2高封死
-		for (int collapsed : collapseSizes) {
-			TaskHarness h = new TaskHarness();
-			FakeClient fc = new FakeClient(h);
-			try {
-				buildMineAndStorage(fc, 60, collapsed);
-				fc.give(0, Items.IRON_PICKAXE, 1);
-				fc.give(1, Items.IRON_SHOVEL, 1);
-				PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
-					(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
-				NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
-				SearchResult res = RouteSearch.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, SearchConfig.defaults());
-				boolean dugStorageFloor = res.steps().stream()
-					.flatMap(s -> s.changes().stream())
-					.anyMatch(c -> c.kind() == PathStep.BlockChange.ChangeKind.BREAK
-						&& c.x() >= -2 && c.x() <= 2 && c.z() >= -2 && c.z() <= 2 && c.y() >= 62 && c.y() <= 64);
-				System.out.printf(Locale.ROOT,
-					"[exp3-collapse] collapsed=%d status=%s phase=%d p1stop=%-16s exp=%-5d len=%-3d brk=%d plc=%d dugStorageFloor=%s%n",
-					collapsed, res.status(), res.phase(), String.valueOf(res.phase1StopReason()),
-					res.stats().expandedNodes(), res.steps().size(), res.breakCount(), res.placeCount(), dugStorageFloor);
-				assertEquals(SearchResult.Status.REACHED, res.status());
-				assertEquals(false, dugStorageFloor, "局部坍塌不應直接挖穿儲藏室地板(collapsed=" + collapsed + ")");
-				assertEquals(collapsed, res.breakCount(), "只應清掉坍塌格數並接回原礦道");
-			} finally {
-				FakeClient.release();
+		for (boolean stocked : new boolean[]{true, false}) {
+			for (int collapsed : collapseSizes) {
+				TaskHarness h = new TaskHarness();
+				FakeClient fc = new FakeClient(h);
+				try {
+					buildMineAndStorage(fc, 60, collapsed);
+					if (stocked) {
+						for (int x = -1; x <= 1; x++) fc.block(new BlockPos(x, 65, -1), Blocks.CHEST);
+					}
+					fc.give(0, Items.IRON_PICKAXE, 1);
+					fc.give(1, Items.IRON_SHOVEL, 1);
+					PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
+						(x, y, z, st) -> st.isAir() || st.is(Blocks.STONE) || st.is(Blocks.GRAVEL), List.of(), Map.of(), List.of(), false);
+					NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
+					SearchResult res = RouteSearch.find(win, 0, 60, 0, new Goal.Block(0, 65, 0), PathRules.FREE, 16, SearchConfig.defaults());
+					boolean dugStorageFloor = res.steps().stream()
+						.flatMap(s -> s.changes().stream())
+						.anyMatch(c -> c.kind() == PathStep.BlockChange.ChangeKind.BREAK
+							&& c.x() >= -2 && c.x() <= 2 && c.z() >= -2 && c.z() <= 2 && c.y() >= 62 && c.y() <= 64);
+					System.out.printf(Locale.ROOT,
+						"[exp3-collapse] stocked=%s collapsed=%d status=%s phase=%d p1stop=%-16s exp=%-5d len=%-3d brk=%d plc=%d cost=%.1f dugStorageFloor=%s%n",
+						stocked, collapsed, res.status(), res.phase(), String.valueOf(res.phase1StopReason()),
+						res.stats().expandedNodes(), res.steps().size(), res.breakCount(), res.placeCount(), res.totalCost(), dugStorageFloor);
+					assertEquals(SearchResult.Status.REACHED, res.status());
+					if (stocked) {
+						assertEquals(false, dugStorageFloor, "儲藏室裡有箱子，不挖穿它的地板(collapsed=" + collapsed + ")");
+						assertEquals(collapsed, res.breakCount(), "只清掉落石並接回原礦道");
+					} else {
+						// 空房間照價錢選：清 4 格落石再繞 60 格回去，比挖穿 3 格地板、在挖開的豎井裡墊上去貴；落石少時清落石便宜
+						assertEquals(collapsed == 4, dugStorageFloor, "空房間：往上挖穿只在比繞回去便宜時選(collapsed=" + collapsed + ")");
+					}
+				} finally {
+					FakeClient.release();
+				}
 			}
 		}
 	}

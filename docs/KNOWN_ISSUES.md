@@ -193,13 +193,6 @@
   - `goto` 的 `scaffold_left` 是結案時還留在世界上的墊腳位置清單(導航沿路放的方塊)；`build_blueprint` 施工中的 `scaffold_left` 是現在立著幾格鷹架的數量，結案拆掉時另寫 `scaffold_removed`。同一個欄位名一邊是位置、一邊是數量，一邊是留下的、一邊是暫時的。
   - **驗收**　統一成一種意思(位置清單或數量擇一，並寫清楚是「結案時留下的」)，另一種改名；工具說明與快照一併改。
 
-- [ ] **R187. 搜尋排出的路線裡，前面的步驟挖掉後面步驟要踩的地板，採用前重查擋下後又重搜出同一條路**
-  - 不開路的搜尋看的是動工前的世界([ARCHITECTURE.md §4.7](ARCHITECTURE.md))，每一步只帶自己要挖放的方塊；`OwnNav` 採用路線前的重查(`PathValidator.firstInvalidStep`)會把前幾步的挖放疊上去再驗，所以擋下。重搜一次得到同一條路，以 `PATH_INVALIDATED`「`adoption_recheck_repeated_at_<步>`」結案；呼叫端換目標再叫一次也一樣。
-  - 12-20 `mine_natural_return`(run 目錄 `build/verify/1797743811673483000`，在 #13 修正分支的 worktree 裡)：撿掉落物時從 85,14,93 走回上層，第 0 步 `DIG_ASCEND` 挖掉 85,15,92，第 2 步 `STEP_UP` 要站上 85,16,92，它的地板就是 85,15,92。trip 135–141 每次都這樣，掉落物留在原地(`drops_left=3`)。
-  - 重現：同一個 run 目錄的 `nav-dumps-200/20261220-131709-0002-trip-135-path_invalidated.search.json`、`20261220-131709-0003-trip-136-path_invalidated.search.json`、`20261220-131709-0004-trip-140-path_invalidated.search.json`，`SearchDump.fromJson` 讀進來後 `Snapshot.replay()` 得到上面那條路，`PathValidator.firstInvalidStep(snapshot.grid(), 路線, snapshot.rules(), snapshot.config(), snapshot.availableScaffold())` 回 2。
-  - 12-19 實玩的 mine#266 也出現過 `path_invalidated adoption_recheck_repeated`，是不是同一種還沒對過傾印。
-  - **驗收**　上面三份傾印的離線案例 `firstInvalidStep == -1`(搜尋排出的路自己前後一致)；或寫明重查擋下後怎麼不再重搜出同一條路，案例改驗重搜得到另一條可採用的路，或照實回報走不到。
-
 ### 確認伺服器結果
 
 - [ ] **R194. 耕種完成回報與伺服器剩餘作物數量不同**
