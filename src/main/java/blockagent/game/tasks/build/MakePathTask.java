@@ -401,6 +401,13 @@ public final class MakePathTask extends Task {
 				.hint("craft or equip a tool for that block (a pickaxe for stone, deepslate and ores) and call make_path again with the same from "
 					+ "and x,y,z (both in this report); the part already made is kept"));
 		}
+		if (reason == NavOutcome.Reason.NO_PATH && why != null && RoadPlanner.stoppedToKeepPassage(why.detail())) {
+			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
+					"the straight line crosses an existing tunnel or cave here, and the ways forward left would block that passage "
+						+ "(make_path does not cut off places that were walkable): " + why.detail() + "; " + where)
+				.hint("walk through the existing passage (goto), or pick a destination whose straight line meets the passage at its "
+					+ "floor height or passes well above or below it; the part already made is kept"));
+		}
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,
 					"not enough fill blocks for the stretch ahead (counted for the part in sight, not the whole way): "
@@ -412,7 +419,8 @@ public final class MakePathTask extends Task {
 				yield null;
 			}
 			default -> Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
-					"no way forward along the straight line (protected or others' blocks, liquid, unbreakable, or too steep for steps): "
+					"no way forward along the straight line (protected or others' blocks, liquid, unbreakable, an existing passage it would block, "
+						+ "or too steep for steps): "
 						+ (why == null ? "no path" : why.detail()) + "; " + where)
 				.hint("make_path goes straight and does not detour: pick a destination whose straight line avoids the obstacle, or clear it"));
 		};

@@ -666,7 +666,8 @@ class MakePathTaskFlowTest {
 	/**
 	 * 從岩壁裡的小洞往下開一階，下一階的落腳格是岩石、底下是空的：一步要挖兩格再補路面的鋪路(往下一階)。
 	 * 挖完上面那一格之後，下面那一格要接著挖完，不能每個 tick 從頭挖起(遊戲測試：地獄開路在終點附近每一步都挖到逾時才重算)。
-	 * 頭頂除了下一階那一欄都是基岩(那一欄留 4 格高，開路挖的台階要這麼高)，只能從這裡往下鋪；岩層底下是深谷，走到對岸。
+	 * 頭頂除了下一階那一欄都是基岩(那一欄留 4 格高，開路挖的台階要這麼高；只留那一欄：整排留空就是一條 1 格寬的通道，
+	 * 往下一階會挖斷它的地板，開路不准，見 {@code PassageGuard})，只能從這裡往下鋪；岩層底下是深谷，走到對岸。
 	 */
 	@Test
 	void aPavingStepThatDigsTwoBlocksFinishesBoth() {
@@ -677,7 +678,7 @@ class MakePathTaskFlowTest {
 		s.box(1, 58, -14, 11, 64, 14, Blocks.AIR);
 		s.box(1, 65, -14, 11, 66, 14, Blocks.NETHERRACK);
 		s.box(1, 67, -14, 11, 80, 14, Blocks.BEDROCK);
-		s.box(1, 67, -14, 1, 68, 14, Blocks.AIR);
+		s.box(1, 67, 0, 1, 68, 0, Blocks.AIR);
 		s.box(12, 58, -14, 20, 64, 14, Blocks.STONE);
 		s.c.standAt(-0.5, 66, 0.5);
 

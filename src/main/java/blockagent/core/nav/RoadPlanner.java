@@ -13,7 +13,7 @@ import java.util.Map;
  * <p>
  * 狀態是「第幾欄 × 腳的高度」，一欄一欄往前推(動態規劃，不用 A*、不用估計值)。一個狀態往下一欄的走法照開路的規則展開
  * ({@link ActionRules#expand}：擋住的挖掉、沒地的補上、危險邊補成 3 格寬、岩漿堵住、岩漿塊換掉)，只留落在下一欄、
- * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
+ * 高低差不超過一格、做完走得回去的那幾步({@link #oneWay})，而且不切斷原本走得通的地方({@link PassageGuard})。斜向的一步排不出來時改走兩步正向，經過兩欄之間的轉角({@link #viaCorner})。展開時疊上這條路最近幾步的挖放({@link #OVERLAY_STEPS})。價錢是那一步的時間(走、挖、放)
  * 加上離斜線的格數乘 {@link #OFF_SLOPE_TICKS}：坡平均好走，一格高的小丘照樣走上去，不必挖一排。
  * <p>
  * 結果照 {@link SearchResult} 回報：開到目的地是 {@code REACHED}；下一欄沒載入時排到載入範圍為止，回報 {@code PARTIAL}，
@@ -85,6 +85,7 @@ public final class RoadPlanner {
 		layer.put(sy, start);
 		int expanded = 0;
 		int oneWay = 0;
+		int cuts = 0;
 		List<PathStep> scratch = new ArrayList<>();
 		for (int i = start.index(); i < last; i++) {
 			int next = i + 1;
@@ -109,6 +110,7 @@ public final class RoadPlanner {
 				}
 			}
 			expanded += leg.expanded;
+			cuts += leg.cuts;
 			add(rej, stepRej);
 			if (reached.isEmpty()) {
 				State best = cheapest(layer);
@@ -123,8 +125,8 @@ public final class RoadPlanner {
 					}
 				}
 				String kind = unloadedAhead(grid, line, road, next, layer, last) ? "unloaded" : "blocked";
-				String why = kind + " at " + nx + "," + best.y() + "," + nz + ": " + main(whys, best.y()) + (cornersTried ? " (two straight steps via a corner failed too)" : "")
-					+ ";" + counts(stepRej) + " one_way=" + oneWay;
+				String why = kind + " at " + nx + "," + best.y() + "," + nz + ": " + main(whys, best.y()) + cutNote(whys, best.y()) + (cornersTried ? " (two straight steps via a corner failed too)" : "")
+					+ ";" + counts(stepRej) + " one_way=" + oneWay + " " + CUTS + "=" + cuts;
 				if (steps.isEmpty()) {
 					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
 					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
@@ -154,6 +156,8 @@ public final class RoadPlanner {
 		private final ActionRules.Rejections rej;
 		private final List<PathStep> scratch;
 		private int expanded;
+		/** 會切斷原本走得通的地方而排掉的步數({@link PassageGuard})。 */
+		private int cuts;
 
 		Leg(NavGrid grid, PathRules rules, SearchConfig config, RoadLine line, Goal.Road road, int last, Goal padGoal,
 			ActionRules.Rejections rej, List<PathStep> scratch) {
@@ -192,6 +196,10 @@ public final class RoadPlanner {
 				double cost = s.cost() + st.costTicks() + OFF_SLOPE_TICKS * Math.abs(ny - line.baseY(slopeAt));
 				State old = into.get(ny);
 				if (old != null && old.cost() <= cost) continue;
+				if (PassageGuard.cut(grid, built, rules, config, st) != null) {
+					cuts++;
+					continue;
+				}
 				boolean solidLand = Pathfinder.Session.landsOnSolid(st.kind()) && !grid.cell(tx, ny, tz).isWater();
 				into.put(ny, new State(index, ny, cost, s, st, solidLand));
 			}
@@ -292,6 +300,10 @@ public final class RoadPlanner {
 	static final String RULE_OFF_SLOPE = "planner: more than " + OFF_SLOPE_LIMIT + " blocks off the slope";
 	/** 停下原因明細裡的規則：從落點到目的地的高度差比剩下的欄數大。 */
 	static final String RULE_TOO_STEEP = "planner: too steep to reach the destination height from there";
+	/** 停下原因明細裡的規則：這一步會切斷原本走得通的地方({@link PassageGuard})。 */
+	public static final String RULE_CUTS_PASSAGE = "planner: " + PassageGuard.RULE;
+	/** 停下原因裡附註的次數：會切斷原本走得通的地方而排掉的步數。 */
+	private static final String CUTS = "cuts_passage";
 	private static final String ONE_WAY_BACK = RULE_ONE_WAY + ": cannot walk back to the start of the step within two steps";
 
 	/**
@@ -367,6 +379,8 @@ public final class RoadPlanner {
 			else rule = oneWay(built, rules, config, s, st);
 			if (rule != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, rule, nx, ny, nz));
 			if (rule != null && rule.startsWith(ONE_WAY_BACK)) whys.addAll(whyNotBack(built, rules, config, st));
+			int[] cut = rule == null ? PassageGuard.cut(grid, built, rules, config, st) : null;
+			if (cut != null) whys.add(new ActionRules.Why(st.kind(), nx, ny, nz, RULE_CUTS_PASSAGE, cut[0], cut[1], cut[2]));
 		}
 		return whys;
 	}
@@ -392,17 +406,34 @@ public final class RoadPlanner {
 	 * 和走法無關的前提(站不穩)排在最前面。沒有就說沒有任何走法到得了下一欄。
 	 */
 	private static String main(List<ActionRules.Why> whys, int y) {
+		ActionRules.Why best = top(whys, y, false);
+		return best == null ? "no move reaches the next column" : best.toString();
+	}
+
+	/**
+	 * 最主要的一條不是切斷通道、但另有走法是因為會切斷通道({@link PassageGuard})排掉的：附上其中最主要的一條。
+	 * 例如平著走太陡到不了目的地、往下一階又會堵住底下的礦道，兩件事都讓 AI 看到。沒有回空字串。
+	 */
+	private static String cutNote(List<ActionRules.Why> whys, int y) {
+		ActionRules.Why best = top(whys, y, false);
+		if (best == null || best.rule().equals(RULE_CUTS_PASSAGE)) return "";
+		ActionRules.Why cut = top(whys, y, true);
+		return cut == null ? "" : " (another way forward " + cut + ")";
+	}
+
+	/** {@link #main} 的排序挑出的第一條；{@code cutsOnly} 時只看會切斷通道的。 */
+	private static ActionRules.Why top(List<ActionRules.Why> whys, int y, boolean cutsOnly) {
 		ActionRules.Why best = null;
 		int bestRank = Integer.MAX_VALUE;
 		for (ActionRules.Why w : whys) {
-			if (w.notApplicable()) continue;
+			if (w.notApplicable() || cutsOnly && !w.rule().equals(RULE_CUTS_PASSAGE)) continue;
 			int rank = w.move() == null ? -1 : rank(w, y);
 			if (rank < bestRank) {
 				best = w;
 				bestRank = rank;
 			}
 		}
-		return best == null ? "no move reaches the next column" : best.toString();
+		return best;
 	}
 
 	private static int rank(ActionRules.Why w, int y) {
@@ -460,6 +491,14 @@ public final class RoadPlanner {
 	 */
 	public static boolean stoppedForWantOfTool(String reason) {
 		return reason.startsWith("blocked ") && reason.contains(": " + ActionRules.RULE_NEEDS_TOOL + " at ");
+	}
+
+	/**
+	 * 排路停下的原因({@link #isStop})裡有走法是因為會切斷原本走得通的地方({@link #RULE_CUTS_PASSAGE})排掉的
+	 * (最主要的那一條，或附註的另一條，見 {@link #cutNote})：直線在這裡穿過既有的通道或洞穴。
+	 */
+	public static boolean stoppedToKeepPassage(String reason) {
+		return reason.startsWith("blocked ") && reason.contains(": " + RULE_CUTS_PASSAGE + " at ");
 	}
 
 	/** 停下的原因：{@code kind} 加上擋住的那一欄(第一個排不出步驟的位置)與擋下的次數。 */
