@@ -52,19 +52,24 @@ def catalog():
             case, *names = keys.split()
             goals.append(dict(case=case, tools=names, goal=label, location=cases.get(case)))
     safety = json.loads((ROOT / "config/break-checks.json").read_text())
-    return dict(cases=cases, groups=suites(), tools=tools, goals=goals,
+    return dict(cases=cases, groups=suites(), risks=RISKS, tools=tools, goals=goals,
                 safety={x["guarantee"]: x["expect"] for x in safety}, regressions=REGRESSIONS)
 
 
 def offline_results(folder):
     """Collect JUnit outcomes only after a successful Gradle verification, before any further run."""
-    result = {}
+    result, totals = {}, {}
     for file in folder.glob("TEST-*.xml"):
         for case in ET.parse(file).iter("testcase"):
             key = case.get("classname").split(".")[-1] + "." + case.get("name").removesuffix("()")
             status = next((s for s in ("failure", "error", "skipped") if case.find(s) is not None), "pass")
+            # Parameterized methods can have the same display name. Count every invocation,
+            # but keep the individual mapping ambiguous instead of choosing one of them.
+            counts = totals.setdefault(key.split(".", 1)[0], {"passed": 0, "total": 0})
+            counts["total"] += 1
+            counts["passed"] += status == "pass"
             result[key] = status if key not in result else "ambiguous"
-    return result
+    return result, totals
 
 
 # These entries require explicit selection, or report an error setting up the server.
@@ -124,10 +129,14 @@ def samples(path):
         yield current
 
 
-# A condition must be observed and have a corresponding review on the same attempt.
+# None denotes a mandatory check in the case itself. Review labels identify individual optional outcomes.
 ROAD = "自然地獄開路抵達且有站位"
 TREK = "夜行應完成導航且伺服器位置進入四格內"
 RISKS = [
+    ("天然鐵礦採集與返回", "mine_natural_return", r"natural iron seed=", None),
+    ("接手後重種與實收", "harvest_resumes_after_takeover", r"replanted=\d+ stored=", None),
+    ("跟隨轉彎與停止", "follow_turn_and_stop", r"follow target=.*serverDistance=", None),
+    ("村莊與野外往返", "village_and_wild_round_trips", r"village-trip ", "村莊與野外每趟應抵達指定範圍"),
     ("開路時終點未載入", "nether_road_sample", r"targetLoadedAtStart=false", ROAD),
     ("部分路徑", "nether_road_sample", r"\bpartial=[1-9]", ROAD),
     ("危險重算", "nether_road_sample", r"\bhazardReplans=[1-9]", ROAD),
@@ -145,7 +154,12 @@ def risk_result(sample, pattern, assertion):
         return "證據不足"
     if not any(re.search(pattern, x) for x in sample["data"]):
         return "未觀察到"
+    if assertion is None:
+        return "達成" if sample["outcome"] == "通過" else "觸發未核對"
     outcomes = [status for label, status, _ in sample["reviews"] if label == assertion]
+    if sample["case"] == "village_and_wild_round_trips" and len(outcomes) != sum(
+            s.startswith("village-trip ") for s in sample["data"]):
+        return "觸發未核對"
     if not outcomes:
         return "觸發未核對"
     return "未達" if "fail" in outcomes else "達成"
@@ -160,7 +174,7 @@ def observe(runs):
                 gaps.append("缺紀錄 " + log)
                 continue
             result = Results(path)
-            if not result.complete or result.errors and result.started:
+            if not result.complete or (result.errors and result.started):
                 gaps.append("紀錄不完整 " + log)
             for sample in samples(path):
                 row = dict(sample, log=log, rate=run["rate"])
@@ -183,7 +197,7 @@ def capture(entry, data):
         gaps.extend(run["errors"])
     for run in entry["runs"]:
         for name in run["failed"]:
-            if not any(x["case"] == name for x in retry):
+            if not any(x["case"] == name and x["outcome"] != "未完成" for x in retry):
                 gaps.append("缺少重跑 " + name)
     entry.update(expected=planned, attempts=rows, retries=retry, gaps=gaps)
 
@@ -210,6 +224,11 @@ def summary(history, accepted, verdict):
                       "", *["- " + gap for gap in gaps], "", "### 選題依據", "",
                       *["- " + why for why in entry["reasons"]], "", "應跑清單 " + ("、".join(sorted(scope)) or "無")])
         if number == 1:
+            totals = first.get("offline_totals", {})
+            if totals:
+                runs = sum(c["total"] for c in totals.values())
+                held = sum(c["passed"] for c in totals.values())
+                lines.append(f"\nJUnit 執行 {runs} 次，通過 {held} 次。重名的參數化案例逐次計入，單例對照標為 ambiguous。")
             lines.extend(["", "### 功能代表結果(首次)", ""])
             mapped = {t for g in data["goals"] if g["location"] for t in g["tools"]}
             lines.append(f"工具入口 {len(data['tools'])} 個，有對應情境 {len(mapped)} 個。"
@@ -232,19 +251,20 @@ def summary(history, accepted, verdict):
             for goal, classes in data["safety"].items():
                 counts = []
                 for cls in classes:
-                    hits = [s for key, s in offline.items() if key.startswith(cls + ".")]
-                    counts.append(f"{cls} 通過 {hits.count('pass')}/{len(hits)}" if hits else cls + " 無紀錄")
+                    hits = totals.get(cls)
+                    counts.append(f"{cls} 通過 {hits['passed']}/{hits['total']}" if hits else cls + " 無紀錄")
                 lines.append(f"- {goal}　" + ("、".join(counts) or "未指定測試類別"))
             for goal, key in data["regressions"].items():
                 lines.append(f"- {goal}　{key}　{offline.get(key, '無紀錄')}")
         lines.extend(["", "### 情境與樣本", "", "依同一次執行的觀察與核對統計，缺資料時不推定條件成立。"])
         checked = 0
-        for label, case, pattern, assertion in RISKS:
+        risks = data.get("risks", RISKS)
+        for label, case, pattern, assertion in risks:
             outcomes = [risk_result(row, pattern, assertion) for row in rows + retries if row["case"] == case]
             count = outcomes.count("達成") + outcomes.count("未達")
             checked += count > 0
             lines.append(f"- {label}　樣本 {len(outcomes)}，命中且核對 {count}，" + ("、".join(outcomes) or "未執行"))
-        lines.append(f"\n列管 {len(RISKS)} 種條件，命中且核對 {checked} 種。")
+        lines.append(f"\n列管 {len(risks)} 種條件，命中且核對 {checked} 種。")
         lines.extend(["", "### 逐次執行與核對", ""])
         for stage, attempts in (("執行", rows), ("診斷重跑", retries)):
             for row in attempts:
@@ -254,7 +274,8 @@ def summary(history, accepted, verdict):
                     lines.append(f"  - L{line} {status} {check}")
                 for detail in row["data"]:
                     if detail.startswith(("seed=", "sample version=", "trek=", "replay ", "command=", "return ",
-                                          "horizontal=", "roadSearches=", "damageTenths=", "village-trip ")):
+                                          "horizontal=", "roadSearches=", "damageTenths=", "village-trip ",
+                                          "natural iron seed=", "follow target=", "replanted=")):
                         lines.append("  - " + detail)
         lines.extend(costs(rows, retries))
     return "\n".join(lines) + "\n"

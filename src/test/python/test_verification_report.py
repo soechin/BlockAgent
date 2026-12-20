@@ -25,7 +25,9 @@ class EvidenceTest(unittest.TestCase):
             (folder / "TEST-a.xml").write_text('<testsuite><testcase classname="a.T" name="ok()"/>'
                 '<testcase classname="a.T" name="b"><skipped/></testcase>'
                 '<testcase classname="a.T" name="x"/><testcase classname="b.T" name="x"/></testsuite>')
-            self.assertEqual({"T.ok": "pass", "T.b": "skipped", "T.x": "ambiguous"}, report.offline_results(folder))
+            methods, totals = report.offline_results(folder)
+            self.assertEqual({"T.ok": "pass", "T.b": "skipped", "T.x": "ambiguous"}, methods)
+            self.assertEqual({"passed": 3, "total": 4}, totals["T"])
 
     def test_a_retry_cannot_supply_an_earlier_missing_assertion(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,8 +47,8 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual("未完成", rows[0]["outcome"])
 
     def test_combination_requires_one_trip_and_an_outcome(self):
-        _, _, pattern, label = report.RISKS[3]
-        row = dict(data=["partial=1 hazardReplans=0", "partial=0 hazardReplans=1"],
+        _, _, pattern, label = next(r for r in report.RISKS if "同趟" in r[0])
+        row = dict(case="nether_road_sample", data=["partial=1 hazardReplans=0", "partial=0 hazardReplans=1"],
                    reviews=[(label, "fail", 2)], outcome="通過")
         self.assertEqual("未觀察到", report.risk_result(row, pattern, label))
         row["data"] = ["partial=15 hazardReplans=3"]
@@ -69,3 +71,10 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual("|a|200|2|1|2|4.00|", table[-3])
         self.assertIn("|a|20|1|0|1|2.00|", table)
         self.assertIn("|b|20|1|0|0|未知|", table)
+
+    def test_village_reviews_must_account_for_each_trip(self):
+        _, case, pattern, label = next(r for r in report.RISKS if r[1] == "village_and_wild_round_trips")
+        row = dict(case=case, data=["village-trip a", "village-trip b"], reviews=[(label, "ok", 1)], outcome="通過")
+        self.assertEqual("觸發未核對", report.risk_result(row, pattern, label))
+        row["reviews"].append((label, "fail", 2))
+        self.assertEqual("未達", report.risk_result(row, pattern, label))

@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import sys
@@ -446,3 +447,54 @@ class VerifyTest(unittest.TestCase):
     def test_staged_untracked_and_deleted(self):
         with patch("subprocess.check_output", side_effect=[b"deleted\0staged\0", b"new\0"]):
             self.assertEqual({"deleted", "staged", "new"}, verify["changed"]("HEAD"))
+
+    def test_offline_runs_replace_stale_reports_even_on_failure(self):
+        main = verify["main"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(main.__globals__, {"OUT": Path(tmp)}), \
+                patch.object(sys, "argv", ["verify", "changed"]), \
+                patch.dict(main.__globals__, {"changed": lambda base: {"docs/DEV_RULES.md"}}), \
+                patch("subprocess.check_output", return_value="abc"), patch("subprocess.run") as run:
+            for code in (0, 1):
+                run.return_value.returncode = code
+                self.assertEqual(code, main())
+                history = json.loads((Path(tmp) / "latest.json").read_text())
+                self.assertEqual(not code, verify["judge"](history)[0])
+                self.assertEqual([], history[0]["attempts"])
+                self.assertIn("僅離線" if not code else "離線必過失敗", (Path(tmp) / "latest.md").read_text())
+
+    def test_real_changes_select_registered_new_cases_and_explain_shared_impact(self):
+        select = verify["select"]
+        tasks = "src/main/java/blockagent/game/tasks/"
+        cases, reasons = select([tasks + "move/FollowTask.java", tasks + "gather/MineTask.java"])
+        data = verify["report"].catalog()
+        planned = verify["report"].expected(cases, data)
+        self.assertIn("follow_turn_and_stop", planned)
+        self.assertIn("mine_natural_return", planned)
+        self.assertTrue(any("@mine" in line for line in reasons))
+        self.assertTrue(any("@nav" in line for line in reasons))
+        common, _ = select([tasks + "TaskRunner.java"])
+        self.assertTrue(data["groups"].keys() <= set(common))
+
+    def test_missing_execution_blocks_acceptance_even_after_successful_rerun(self):
+        entry = dict(runs=[], offline=True, gaps=["漏跑 a"])
+        self.assertFalse(verify["judge"]([entry, dict(runs=[], offline=None)])[0])
+
+    def test_trace_from_selected_change_through_retry_and_review(self):
+        report = verify["report"]
+        data = report.catalog()
+        cases, reasons = verify["select"](["src/test/resources/blockagent/tools-snapshot.json"])
+        with tempfile.TemporaryDirectory() as tmp:
+            retry = Path(tmp) / "retry"
+            retry.mkdir()
+            history = self.reviewed(
+                [self.game(tmp, "[case] loads", "[FAIL] loads：missing", "[time] loads", "[complete] failures=1")],
+                [self.game(retry, "[case] loads", "[pass] loads", "[time] loads", "[complete] failures=0")])
+            entry = history[0]
+            entry.update(cases=cases, reasons=reasons, catalog=data, version="test", command="verify", seconds=1)
+            report.capture(entry, data)
+            self.assertFalse(verify["judge"](history)[0])
+            self.assertIsNone(verify["record_review"](history, 1, "環境", "synthetic missing", "test"))
+            verify["save"](history, Path(tmp) / "latest.json")
+            text = (Path(tmp) / "report.md").read_text()
+            for token in ("tools-snapshot.json", "執行 loads　失敗", "診斷重跑 loads　通過", "synthetic missing", "可以驗收"):
+                self.assertIn(token, text)

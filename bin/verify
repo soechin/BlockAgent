@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Select verification by what changed, list every in-game failure for review and judge acceptance (docs/DEV_RULES.md §4)."""
 import argparse
+import hashlib
+import os
+import shlex
 import json
 from pathlib import Path
 import re
@@ -12,6 +15,7 @@ import time
 from game_results import Results
 import gametest_diff
 import review_ledger
+import verification_report as report
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "verify"
@@ -116,7 +120,8 @@ def select(paths, tree=None):
         picked, why = pick(path, tree, sources)
         full = full or picked is None
         cases |= picked or set()
-        reasons.append(f"{path}：{why}" + ("(完整回歸)" if picked is None else ""))
+        scope = "(完整回歸)" if picked is None else (" → " + "、".join(sorted(picked)) if picked else "")
+        reasons.append(f"{path}：{why}" + scope)
     return None if full else sorted(cases), reasons
 
 
@@ -185,7 +190,7 @@ def keep_records(shard, directory, stem):
 
 def rounds(cases, directory, clients=1):
     """Fast run, then the wall-time cases at normal speed."""
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     runs = []
     if cases and set(cases) <= SENSITIVE:
         delayed = cases
@@ -338,7 +343,8 @@ def judge(history):
     """(accepted, lines): the four conditions of DEV_RULES §4 over one verification and the reruns of its failures."""
     last = history[-1]
     items = [item for entry in history for item in entry.get("pending", [])]
-    broken = any(r["errors"] or r["exit"] and not r["failed"] for r in last["runs"] + last.get("retry", []))
+    gaps = [gap for entry in history for gap in entry.get("gaps", [])]
+    broken = gaps or any(r["errors"] or r["exit"] and not r["failed"] for r in last["runs"] + last.get("retry", []))
     still = sorted(n for n, v in last.get("verdicts", {}).items() if v["kind"] == "failed")
     offline = next((entry["offline"] for entry in reversed(history) if entry.get("offline") is not None), None)
     waiting = [item["id"] for item in items if item["verdict"] in (None, "不明")]
@@ -351,6 +357,11 @@ def judge(history):
         (not refused, "沒有還沒處理的退步" if not refused else f"退步或違反紅線，不能驗收：{refused}"),
     ]
     lines = [("✓ " if ok else "✗ ") + text for ok, text in conditions]
+    if last.get("cases") == [] and not broken:
+        lines[1] = "－ 實機未選題(僅離線)"
+    if last.get("offline") is False:
+        lines[0:2] = ["✗ 離線必過失敗或未完成", "－ 未開遊戲"]
+    lines.extend("✗ " + gap for gap in gaps)
     lines += [pending_line(item) for item in items]
     return all(ok for ok, _ in conditions), lines
 
@@ -381,12 +392,36 @@ def number_pending(history):
 
 
 def save(history, latest):
-    report = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
-    latest.write_text(report)
-    directory = Path(history[-1]["runs"][0]["log"]).parent if history[-1]["runs"] else None
+    text = json.dumps(history, ensure_ascii=False, indent=2) + "\n"
+    last = history[-1]
+    directory = Path(last["directory"]) if "directory" in last else (
+        Path(last["runs"][0]["log"]).parent if last["runs"] else None)
+    markdown = report.summary(history, *judge(history))
+    latest.write_text(text)
+    latest.with_suffix(".md").write_text(markdown)
     if directory and directory.is_dir():
-        (directory / "report.json").write_text(report)
-    return report
+        (directory / "report.json").write_text(text)
+        (directory / "report.md").write_text(markdown)
+
+
+def workspace():
+    """Identify local inputs too. The date table is stamped by verify itself."""
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    paths = sorted(changed("HEAD"))
+    digest = hashlib.sha256()
+    for path in paths:
+        if ROOT / path == FLAKY_TABLE:
+            continue
+        file = ROOT / path
+        digest.update(path.encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest() if file.is_file() else b"deleted")
+    return commit, paths, digest.hexdigest()
+
+
+def invocation():
+    keys = ("ORG_GRADLE_PROJECT_testSeed", "BLOCKAGENT_TEST_ROAD", "BLOCKAGENT_TEST_OFFSET")
+    env = [f"{key}={shlex.quote(os.environ[key])}" for key in keys if key in os.environ]
+    return " ".join([*env, shlex.join(["bin/verify", *sys.argv[1:]])])
 
 
 def reviewer():
@@ -423,6 +458,7 @@ def main():
     latest = OUT / "latest.json"
     history = []
     cases = None
+    reasons = [dict(full="指定完整回歸", cases="手動選題", failed="重跑仍失敗的情境").get(args.mode, "")]
     if args.mode in ("review", "accept"):
         if not latest.exists():
             parser.error("找不到上次驗證報告")
@@ -445,7 +481,7 @@ def main():
         if not latest.exists():
             parser.error("找不到上次驗證報告")
         history = json.loads(latest.read_text())
-        if any(r["errors"] for r in history[-1]["runs"]):
+        if "catalog" not in history[0] or history[-1].get("gaps") or any(r["errors"] for r in history[-1]["runs"]):
             parser.error("前次驗證未完成，請重跑原題庫")
         last = history[-1]
         cases = sorted(n for n, v in last["verdicts"].items() if v["kind"] == "failed") if "verdicts" in last \
@@ -463,12 +499,36 @@ def main():
     if args.dry_run:
         return PASSED
     started = time.monotonic()
-    if args.mode != "failed" and subprocess.run(["./gradlew", *CHECKS], cwd=ROOT).returncode:
-        print("離線必過沒有全過，沒有開遊戲")
-        return FAILED
-    if cases == []:
-        return PASSED
+    commit, paths, digest = workspace()
+    if history and history[0]["workspace"] != [commit, digest]:
+        parser.error("程式版本或工作區已變更，請重新驗證原範圍，避免沿用舊離線結果")
     directory = OUT / str(time.time_ns())
+    directory.mkdir(parents=True)
+    version = f"{commit}　工作區改動 {len(paths)} 個檔案"
+    if args.mode == "changed":
+        base = subprocess.check_output(["git", "rev-parse", args.base], cwd=ROOT, text=True).strip()
+        version += f"　比較起點 {base}"
+    entry = dict(cases=cases, seconds=0, offline=None if history else False, runs=[], retry=[], verdicts={},
+                 pending=[], directory=str(directory), command=invocation(), version=version, reasons=reasons,
+                 workspace=[commit, digest], paths=paths, gaps=["驗證尚未完成"], attempts=[], retries=[])
+    if not history:
+        entry["catalog"] = report.catalog()
+    history.append(entry)
+    data = history[0]["catalog"]
+    entry["expected"] = report.expected(cases, data)
+    save(history, latest)
+    if args.mode != "failed":
+        entry["offline"] = not subprocess.run(["./gradlew", *CHECKS], cwd=ROOT).returncode
+        if entry["offline"]:
+            entry["offline_tests"], entry["offline_totals"] = report.offline_results(ROOT / "build/test-results/test")
+        if not entry["offline"] or cases == []:
+            entry["seconds"] = round(time.monotonic() - started, 1)
+            report.capture(entry, data)
+            if workspace()[::2] != (commit, digest):
+                entry["gaps"].append("驗證途中版本或工作區變更，請重跑")
+            save(history, latest)
+            print("報告", directory / "report.md")
+            return PASSED if judge(history)[0] else FAILED
     runs = rounds(cases, directory, max(1, args.clients))
     stuck = any(r["errors"] or r["exit"] and not r["failed"] for r in runs)
     failed = sorted({n for r in runs for n in r["failed"]})
@@ -482,17 +542,20 @@ def main():
     if items:
         table = FLAKY_TABLE.read_text(encoding="utf-8")
         FLAKY_TABLE.write_text(stamp_last_failed(table, failure_messages(found, items), time.strftime("%Y-%m-%d")), encoding="utf-8")
-    history.append(dict(cases=cases, seconds=round(time.monotonic() - started, 1), offline=None if args.mode == "failed" else True,
-                        runs=runs, retry=retry, verdicts=found, pending=items))
+    entry.update(seconds=round(time.monotonic() - started, 1), runs=runs, retry=retry, verdicts=found, pending=items)
+    report.capture(entry, data)
+    if workspace()[::2] != (commit, digest):
+        entry["gaps"].append("驗證途中版本或工作區變更，請重跑")
     number_pending(history)
-    print(save(history, latest))
+    save(history, latest)
+    print("報告", directory / "report.md")
     for name, v in found.items():
         print(verdict_line(name, v))
     if stuck:
         print("測試沒有正常跑完，沒有重跑；看上面的 errors 與記錄檔")
     accepted, lines = judge(history)
     print("\n".join(lines))
-    if stuck or any(v["kind"] == "failed" for v in found.values()):
+    if stuck or entry["gaps"] or any(v["kind"] == "failed" for v in found.values()):
         print("結論：實機必過沒有全過")
         return FAILED
     if not accepted:
