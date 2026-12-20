@@ -14,6 +14,7 @@ import blockagent.game.scan.DangerZones;
 import blockagent.game.scan.Reach;
 import blockagent.game.world.OwnershipTracker;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
@@ -518,6 +519,11 @@ public final class NavWindow implements NavGrid {
 	/** 即時世界裡 {@code pos} 這一格的分類(不看露天、挖掘時間用空手估)。 */
 	static Cell liveCell(Level level, BlockPos pos) {
 		return CellClassifier.classify(level, pos, level.getBlockState(pos), false, CellClassifier::handBreakTicks);
+	}
+
+	/** 紀錄用：即時世界裡這一格的方塊狀態，連同屬性(例如水的 {@code level}、含不含水)。 */
+	static String stateText(Level level, BlockPos pos) {
+		return BlockStateParser.serialize(level.getBlockState(pos));
 	}
 
 	/** 站在 {@code floor} 這格地板上時，導航是不是認定腳就在地板這格(半磚、地毯這類低地板)。 */

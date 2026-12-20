@@ -37,6 +37,7 @@ import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Leashable;
@@ -55,6 +56,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -994,8 +996,11 @@ public final class OwnNav implements Nav {
 	private String lastDriverNote;
 
 	private boolean handleStepTimeout(Minecraft mc, PathStep step) {
+		logStepTimeout(mc, step);
 		if (entityBlockCount < MAX_ENTITY_RETRIES) {
 			entityBlockCount++;
+			// 重算之後走得下去也要查得到這一步為什麼走不完：先傾印這一趟的逐 tick 軌跡(位置、速度、碰撞、按著的鍵)
+			captureExecFailure("step_timeout_retry");
 			addTransientPenalty(step.toX(), step.toY(), step.toZ());
 			// 逾時的是哪一步、驅動最後停在什麼狀態(重算紀錄裡看得到)
 			triggerReplan(mc, "step_timeout_retry_" + entityBlockCount + " step=" + step.kind() + "@" + step.toX() + "," + step.toY() + "," + step.toZ()
@@ -1007,6 +1012,46 @@ public final class OwnNav implements Nav {
 		captureExecFailure("step_timeout");
 		conclude(mc, out, true);
 		return false;
+	}
+
+	/**
+	 * 一步逾時的現場({@code nav_step_timeout})：那一步從哪到哪、走了幾 tick、人的精確位置與速度、碰撞、在不在水裡與剩多少氣、
+	 * 這一 tick 的移動照哪些鍵算、腳下與終點附近的方塊狀態、驅動最後的說明。逐 tick 的經過看同一趟的傾印。
+	 */
+	private void logStepTimeout(Minecraft mc, PathStep step) {
+		if (log == null || mc.player == null || mc.level == null) return;
+		LocalPlayer p = mc.player;
+		var v = p.getDeltaMovement();
+		BlockPos to = new BlockPos(step.toX(), step.toY(), step.toZ());
+		Kv kv = Kv.of().put("trip", currentTripId)
+			.put("step", step.kind() + "@" + step.fromX() + "," + step.fromY() + "," + step.fromZ() + ">" + Fmt.pos(to))
+			.put("ticks", stepAge).put("timeout", step.timeoutTicks()).put("retries", entityBlockCount)
+			.put("pos", String.format(Locale.ROOT, "%.3f,%.3f,%.3f", p.getX(), p.getY(), p.getZ()))
+			.put("vel", String.format(Locale.ROOT, "%.3f,%.3f,%.3f", v.x, v.y, v.z))
+			.put("on_ground", p.onGround()).put("h_collision", p.horizontalCollision).put("v_collision", p.verticalCollision)
+			.put("in_water", p.isInWater()).put("eye_in_water", p.isEyeInFluid(FluidTags.WATER)).put("air", p.getAirSupply())
+			.put("keys", heldKeys(mc))
+			.quoted("feet", NavWindow.stateText(mc.level, p.blockPosition()))
+			.quoted("to", NavWindow.stateText(mc.level, to))
+			.quoted("below_to", NavWindow.stateText(mc.level, to.below()))
+			.quoted("above_to", NavWindow.stateText(mc.level, to.above()))
+			.quoted("last", lastDriverNote == null ? "" : lastDriverNote);
+		log.log(ActionLog.Source.system, "nav_step_timeout", kv.toString());
+	}
+
+	/** 這一刻按著的移動鍵：上一個 tick 結尾送出的，這一 tick 的移動照它算。 */
+	private static String heldKeys(Minecraft mc) {
+		var o = mc.options;
+		if (o == null) return "-";
+		StringJoiner keys = new StringJoiner("+");
+		if (o.keyUp.isDown()) keys.add("forward");
+		if (o.keyDown.isDown()) keys.add("back");
+		if (o.keyLeft.isDown()) keys.add("left");
+		if (o.keyRight.isDown()) keys.add("right");
+		if (o.keyJump.isDown()) keys.add("jump");
+		if (o.keyShift.isDown()) keys.add("sneak");
+		if (o.keySprint.isDown()) keys.add("sprint");
+		return keys.length() == 0 ? "-" : keys.toString();
 	}
 
 	private void handleEntityBlocked(Minecraft mc, PathStep step, String note) {
@@ -1453,7 +1498,7 @@ public final class OwnNav implements Nav {
 		LocalPlayer p = mc.player;
 		var v = p.getDeltaMovement();
 		trace.recordTick(clock.getAsLong(), currentTripId, stepIndex, kind,
-			p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.horizontalCollision, action, note);
+			p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.horizontalCollision, heldKeys(mc), action, note);
 	}
 
 	/** 搜尋沒有給出能走的路：連同這次搜尋讀過的格子一起傾印，離線可以重跑同一次搜尋。 */

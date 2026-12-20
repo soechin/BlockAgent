@@ -56,6 +56,8 @@ public final class NavTrace {
 		double vz,
 		boolean onGround,
 		boolean horizontalCollision,
+		/** 這一 tick 的移動照哪些移動鍵算(上一個 tick 結尾按著的)。 */
+		String keys,
 		String action,
 		String note
 	) {
@@ -93,13 +95,13 @@ public final class NavTrace {
 		this.writer = writer;
 	}
 
-	/** 記錄這一 tick 的位置、速度、碰撞與動作狀態(僅記憶體環狀緩衝)。 */
+	/** 記錄這一 tick 的位置、速度、碰撞、按著的移動鍵與動作狀態(僅記憶體環狀緩衝)。 */
 	public void recordTick(long tick, long tripId, int stepIndex, MoveKind kind,
 						   double x, double y, double z, double vx, double vy, double vz,
-						   boolean onGround, boolean horizontalCollision, String action, String note) {
+						   boolean onGround, boolean horizontalCollision, String keys, String action, String note) {
 		ring[ringHead] = new TickEntry(tick, tripId, stepIndex, kind == null ? "-" : kind.name(),
 			round3(x), round3(y), round3(z), round3(vx), round3(vy), round3(vz),
-			onGround, horizontalCollision, action, note);
+			onGround, horizontalCollision, keys, action, note);
 		ringHead = (ringHead + 1) % RING_CAPACITY;
 		if (ringSize < RING_CAPACITY) ringSize++;
 	}

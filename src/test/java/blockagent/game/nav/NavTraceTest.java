@@ -25,13 +25,13 @@ class NavTraceTest {
 	@Test
 	void repeatedSameFailureWritesOneDumpAndTheNextDumpSaysHowManyWereSkipped(@TempDir Path dir) throws IOException {
 		NavTrace trace = new NavTrace(dir, Runnable::run);
-		trace.recordTick(100, 7, 0, null, 0.5, 64, 0.5, 0, 0, 0, true, false, "searching", "in_progress");
+		trace.recordTick(100, 7, 0, null, 0.5, 64, 0.5, 0, 0, 0, true, false, "", "searching", "in_progress");
 		trace.captureFailure(7, "no_path", "no_path|0,64,0|a", null);
 		trace.captureFailure(8, "no_path", "no_path|0,64,0|a", null);
 		trace.captureFailure(9, "no_path", "no_path|0,64,0|a", null);
 		assertEquals(1, names(dir).size(), "原地重試一再出現的同一種失敗只留第一份");
 
-		trace.recordTick(160, 10, 0, null, 0.5, 64, 0.5, 0, 0, 0, true, false, "searching", "in_progress");
+		trace.recordTick(160, 10, 0, null, 0.5, 64, 0.5, 0, 0, 0, true, false, "", "searching", "in_progress");
 		trace.captureFailure(10, "no_path", "no_path|5,64,0|a", null);
 		List<String> files = names(dir);
 		assertEquals(2, files.size());
