@@ -40,6 +40,8 @@ final class TaskAcceptance {
 	 * </ul>
 	 */
 	static final List<String> MINE = List.of(
+		// 滿包不動天然礦層，清出空位後能採集並返回
+		"mine_natural_return",
 		// 用合用的工具，必要時從背包換上快捷列；不耗珍貴的附魔工具；tool_match 指定的工具只用在目標上
 		"mine_brings_tool_to_hotbar", "precious_tool_protection", "tool_match_mine",
 		// 砍樹：整棵砍完、鷹架拆乾淨、卡在樹冠上的掉落物撿回
@@ -84,6 +86,8 @@ final class TaskAcceptance {
 	 * </ul>
 	 */
 	static final List<String> LIVESTOCK = List.of(
+		// 回報逃逸的羊和仍完成的剪毛成果
+		"livestock_escape_partial",
 		// 進出都走門、進去後與出來後門都關著、動物不逃出欄
 		"livestock_shear_5x5", "livestock_breed_5x5", "livestock_l_shaped_pen",
 		// 宰殺留下指定數量的成年動物與所有幼崽，留下的不受傷
@@ -137,6 +141,8 @@ final class TaskAcceptance {
 	 * </ul>
 	 */
 	static final List<String> INVENTORY = List.of(
+		// 取出切石成品後被接管，恢復時不重領
+		"stonecut_suspend_after_take",
 		// 依物品屬性從箱子精準取物；換護甲時舊的回背包
 		"chest_take_by_attr", "equip_armor_swap",
 		// 材料在副手也照常存放、丟棄、放置與熔煉
@@ -165,12 +171,12 @@ final class TaskAcceptance {
 		"@farm", FARM,
 		"@combat", List.of("crit", "shield", "mixed", "group_cover", "bow_duel", "bow_cancel_shield", "ranged_enderman",
 			"creeper", "evoker", "blaze_combat_fire", "breath", "perch", "hunt_keeps_target", "defense_no_scaffold"),
-		"@reflex", List.of("eat_while_walking", "eat_pauses_digging_walk", "fall_keeps_task", "totem_refill",
+		"@reflex", List.of("eat_picks_food", "eat_while_walking", "eat_pauses_digging_walk", "fall_keeps_task", "totem_refill",
 			"lava_avoid_no_path", "extinguish_small_fire", "retreat", "resume_home", "paused_no_reflex", "movement_handoff_releases_keys"),
 		"@inventory", INVENTORY,
 		"@ownership", List.of("protect_others_blocks", "own_block_lifecycle", "stale_ownership", "placement_confirmation_window",
 			"stale_update_before_ack", "path_keeps_own_wall", "path_keeps_own_natural_wall", "mine_respects_friend_wall"),
-		"@session", List.of("loads", "pause_stops", "pause_cancels_bow", "end_session_handback", "task_result_overflow",
+		"@session", List.of("dimension_change_ends_task", "loads", "pause_stops", "pause_cancels_bow", "end_session_handback", "task_result_overflow",
 			"left_world", "disconnected_by_kick", "server_survival_latency"));
 
 	private TaskAcceptance() {

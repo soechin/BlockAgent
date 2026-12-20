@@ -11,6 +11,8 @@ final class NavAcceptance {
 	static final String GROUP = "@nav";
 
 	static final List<String> CASES = List.of(
+		// 跟隨轉彎後能停止，遮擋時找到可用的拉桿並準確對準
+		"follow_turn_and_stop", "goto_block_and_look",
 		// 到得了：挖開擋路的牆、墊腳翻過去、走木門、走有開關的鐵門、走柵欄門進圍欄
 		"goto_breaks_wall_with_tool", "goto_brings_scaffold_to_hotbar", "goto_door_pressure_plate", "goto_iron_door_switches",
 		"farm_fenced_field_through_gate",
