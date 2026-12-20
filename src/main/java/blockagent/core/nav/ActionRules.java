@@ -147,9 +147,10 @@ public final class ActionRules {
 		double startSurfaceY = standSurfaceY(grid, x, y, z);
 		boolean originallyStanding = !Double.isNaN(startSurfaceY);
 		boolean standingSolid = originallyStanding || arrivedOnSolid;
-		if (!standingSolid) {
+		// 明細：起點站不住時記下是哪一格的什麼(腳那一格的水、腳下沒有地板…)，只在收集明細時查
+		if (!standingSolid && rej.why != null) {
 			rej.trying(null, x, y, z);
-			rej.no("not standing on solid ground", x, y - 1, z);
+			cannotStand(grid, x, y, z, rej);
 		}
 		boolean inWater = feet.isWater() || (originallyStanding && head.isKnown() && head.isWater());
 		boolean inLava = feet.isLava();
@@ -452,8 +453,10 @@ public final class ActionRules {
 		Cell feet = grid.cell(x, y, z);
 		Cell head = grid.cell(x, y + 1, z);
 		Cell below = grid.cell(x, y - 1, z);
+		if (!feet.isKnown() || !head.isKnown() || !below.isKnown()) return rej.no("not loaded", x, y, z);
 		if (feet.isWater() || head.isWater()) return rej.no("water at the feet or head", x, y, z);
 		if (feet.isLava() || head.isLava() || below.isLava()) return rej.no("lava at the feet, head or floor", x, y, z);
+		if (feet.isHarmful() || head.isHarmful() || below.isHarmful()) return rej.no("harmful at the feet, head or floor", x, y, z);
 		if (!feet.lowFloor() && !feet.passable() && !feet.isDoorLike()) return rej.no("feet cell is solid", x, y, z);
 		if (!feet.lowFloor() && !below.floorBelowFeet()) return rej.no("no floor to stand on", x, y - 1, z);
 		return rej.no("no headroom", x, y + 1, z);

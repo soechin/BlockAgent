@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -299,6 +300,24 @@ class MakePathTaskFlowTest {
 		assertEquals(35, s.task.route().getLast().getX(), "開到盒子的牆邊：" + s.task.route().getLast() + " " + done.text());
 		assertTrue(done.text().contains("dug=0 placed=0"), "沒有在盒子外面挖放：" + done.text());
 		s.assertWalkable();
+	}
+
+	/**
+	 * 人站在淺淺的流水裡(腳那一格是水，腳下是石頭)，前面一欄是 2 格高的石牆：水裡游不過去也跳不上岸，要挖開才過得去，
+	 * 但站不住的地方排不出挖的那一步。停下的原因要指著腳那一格的水，不說腳下那塊石頭不是實地
+	 * (實玩：人站在流水裡、前面是砂礫，回報卻說腳下的深板岩不是實心地面)。
+	 */
+	@Test
+	void startingInShallowWaterBlamesTheWaterAtTheFeetNotTheFloor() {
+		Site s = new Site(20);
+		s.c.block(new BlockPos(0, 64, 0), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 3));
+		s.box(1, 64, -14, 1, 65, 14, Blocks.STONE);
+
+		Event done = s.run(8, null, 0, 20 * 60);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("start to 0,64,0: water at the feet or head at 0,64,0"), "指著腳那一格的水：" + done.text());
+		assertFalse(done.text().contains("at 0,63,0"), "不指腳下的石頭：" + done.text());
 	}
 
 	/**
