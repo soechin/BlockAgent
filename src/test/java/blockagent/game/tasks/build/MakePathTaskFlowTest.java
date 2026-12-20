@@ -29,6 +29,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +45,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (回頭跳得上去)，往上走時較低那格頭頂多空 1 格。真的放置與尋路另由遊戲情境 {@code make_path_road}、{@code make_path_nether} 守。
  */
 class MakePathTaskFlowTest {
+	/** {@link #unlitTunnelsKeepTheirShape} 平的隧道走過的每一格 {@code x:y}：x=0–42 都在 y=64。 */
+	private static final String FLAT_TUNNEL = IntStream.rangeClosed(0, 42).mapToObj(x -> x + ":64").collect(Collectors.joining(" "));
+	/** {@link #unlitTunnelsKeepTheirShape} 往下的隧道走過的每一格 {@code x:y}：每 3 欄左右降一格的樓梯。 */
+	private static final String DOWN_TUNNEL = "0:64 1:64 2:63 3:63 4:63 5:62 6:62 7:62 8:61 9:61 10:60 11:60 12:60 13:59 14:59 15:59 "
+		+ "16:58 17:58 18:58 19:57 20:57 21:57 22:56 23:56 24:56 25:55 26:55 27:55 28:54 29:54 30:53 31:53 32:53 "
+		+ "33:52 34:52 35:52 36:51 37:51 38:51 39:50 40:50";
+
 	@BeforeAll
 	static void boot() {
 		blockagent.Vanilla.boot();
@@ -922,6 +931,71 @@ class MakePathTaskFlowTest {
 		assertTrue(back.text().contains("arrived=true") && back.text().contains(" dug=0 placed=0 "), back.text());
 		assertFalse(back.text().contains("torches_placed=") || back.text().contains("unlit"), "反方向不再插火把：" + back.text());
 		assertEquals(torches, s.c.player.getInventory().countItem(Items.TORCH), "火把數不變");
+	}
+
+	/** 平的隧道：x=3–40 整片 17 格高的石頭，從 y=64 挖到同高的 (42,64,0)。 */
+	private static Site flatTunnel(boolean torches) {
+		Site s = new Site(44);
+		s.box(3, 64, -14, 40, 80, 14, Blocks.STONE);
+		if (torches) s.c.give(3, Items.TORCH, 16);
+		return s;
+	}
+
+	/** 往下的隧道：y=40–63 整片石頭，上面再壓著和 {@link #flatTunnel} 一樣的石頭，從 y=64 挖到低 14 格的 (40,50,0)。 */
+	private static Site downTunnel(boolean torches) {
+		Site s = new Site(44);
+		for (int y = 40; y <= 57; y++) s.box(-3, y, -14, 44, y, 14, Blocks.STONE);
+		s.box(3, 64, -14, 40, 80, 14, Blocks.STONE);
+		if (torches) s.c.give(3, Items.TORCH, 16);
+		return s;
+	}
+
+	/** 路線每一格的 {@code x:y}(都在 z=0 上)。 */
+	private static String profile(List<BlockPos> route) {
+		for (BlockPos b : route) assertEquals(0, b.getZ(), "路線在 z=0 上：" + route);
+		return String.join(" ", route.stream().map(b -> b.getX() + ":" + b.getY()).toList());
+	}
+
+	/**
+	 * 每段插火把都會停下來重新規劃，這時腳下已經走過的路面不准拆。挖它旁邊的格子不因此加價，重排後的第一步就不會為了避開它
+	 * 先往上挖一格(曾經平的隧道挖成 64→65→66→65→64 的起伏)。
+	 */
+	@Test
+	void aLitFlatTunnelStaysLevel() {
+		Site s = flatTunnel(true);
+		Event done = s.run(42, 64, 0, 20 * 60 * 20);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("torches_placed="), "中途停下來插過火把：" + done.text());
+		for (BlockPos b : s.task.route()) assertEquals(64, b.getY(), "每一格一樣高：" + profile(s.task.route()));
+	}
+
+	/** 往下的隧道插火把重排後也一路往下，不先往上挖一格再下來(曾經在每支火把之後鼓起一格)。 */
+	@Test
+	void aLitDownwardTunnelNeverClimbs() {
+		Site s = downTunnel(true);
+		Event done = s.run(40, 50, 0, 20 * 60 * 20);
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().contains("torches_placed="), "中途停下來插過火把：" + done.text());
+		List<BlockPos> route = s.task.route();
+		for (int i = 1; i < route.size(); i++) {
+			assertTrue(route.get(i).getY() <= route.get(i - 1).getY(), "不往上：" + route.get(i) + " " + profile(route));
+		}
+	}
+
+	/** 不插火把(中途不重排)的兩條隧道形狀固定：路面不算鄰格加價的例外只影響重排，不改一口氣排完的路線。 */
+	@Test
+	void unlitTunnelsKeepTheirShape() {
+		Site flat = flatTunnel(false);
+		Event flatDone = flat.run(42, 64, 0, 20 * 60 * 20);
+		assertEquals("task_done", flatDone.type(), flatDone.text());
+		assertEquals(FLAT_TUNNEL, profile(flat.task.route()), flatDone.text());
+		assertTrue(flatDone.text().contains(" dug=76 "), flatDone.text());
+
+		Site down = downTunnel(false);
+		Event downDone = down.run(40, 50, 0, 20 * 60 * 20);
+		assertEquals("task_done", downDone.type(), downDone.text());
+		assertEquals(DOWN_TUNNEL, profile(down.task.route()), downDone.text());
+		assertTrue(downDone.text().contains(" dug=103 "), downDone.text());
 	}
 
 	/** 平地上的暗路(替身沒有光照，每一格都暗)，伺服器 8 tick 才回；第一支火把點下去的下一個 tick 反射接手、再下一個 tick 交還。 */
