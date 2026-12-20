@@ -672,6 +672,23 @@ class RouteSearchTest {
 		return new SyntheticGrid().ground(0, 0);
 	}
 
+	/**
+	 * 12-19 實玩預算用完的兩趟，地形照存檔補齊(傾印只記到搜尋讀過的格子；存檔裡這一趟之後的挖放撤銷掉)，再記下搜尋讀到的格子：
+	 * trip 1263 在 -29,64,22 要到 -29,52,23 一格內，原本 15,000 個節點用完只交出一段游進深水的路，其實走一段再挖 3 格就到；
+	 * trip 1276 原本就找得到(挖 6 格)，留著防退步。兩趟都要在預算內找到，交出來的路要通過重查。
+	 */
+	@Test
+	void findsRealTerrainTripsThatRanOutOfBudget() throws IOException {
+		for (String trip : new String[]{"1263", "1276"}) {
+			SearchDump.Snapshot d = SearchDump.fromJson(readDump("budget-trip-" + trip));
+			Run r = run(d.grid(), d.startX(), d.startY(), d.startZ(), d.goal(), d.rules(), d.availableScaffold(), d.config(), ROUND);
+			System.out.printf(Locale.ROOT, "[real-terrain] trip=%s status=%s fwd=%d rounds=%d cost=%.1f brk=%d plc=%d%n", trip, r.status(),
+				r.tally().forward(), r.rounds(), r.result().totalCost(), r.result().breakCount(), r.result().placeCount());
+			assertEquals(SearchResult.Status.REACHED, r.status(), "trip " + trip);
+			assertTrue(PathValidator.isValid(d.grid(), r.result().steps(), d.rules(), d.config(), d.availableScaffold()), "trip " + trip);
+		}
+	}
+
 	/** 平地下面再鋪 {@code depth} 層可挖的地層。 */
 	private static SyntheticGrid thickGround(int depth) {
 		return new SyntheticGrid().ground(0, -depth);

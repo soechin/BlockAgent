@@ -59,6 +59,15 @@ public final class Pathfinder {
 	 */
 	static final int OVERLAY_REACH = 2;
 
+	/**
+	 * 換成施工估計之後，每展開幾個節點有一個改從下界版的佇列拿(多佇列 A*，兩個佇列共用前緣)。施工估計照垂直施工估，不是下界：
+	 * 實際地形比它估的好走時(trip 1263：走一段再挖 3 格就到)，只照它排會把整個預算花在別處；下界版的佇列照走路與挖掘的下界往外擴，
+	 * 輪流拿就不會整個預算押在一邊。
+	 * 實測調校(離線全套、12-19 trip 1263 與 1276 的實際地形)：每 2 個拿 1 個時 1263 用 10,201 個節點找到路，但走路情境
+	 * {@code road_to_far_gate} 等待輪數加倍、路線變長；每 3 個拿 1 個時 1263 用 13,152 個(原本 15,000 個用完沒找到)，
+	 * 其他情境的路線都沒變，全套展開總數少 0.7%，最多的 {@code rolling_slope} 多 33%；每 4 個拿 1 個時 1263 要用滿 15,000 個。
+	 */
+	static final int LOWER_BOUND_TURN = 3;
 
 	/** 主搜尋之外接著跑的附屬搜尋種類。 */
 	private enum Side {
@@ -140,6 +149,10 @@ public final class Pathfinder {
 		final double g;
 		final double h;
 		final double f;
+		/** 下界版的估計值(走路的下界加挖掘下界場，不含施工估計)；換成施工估計之後，另一個佇列照 g 加它排。 */
+		final double hLow;
+		/** 已經展開過(同一個節點同時在兩個佇列裡，從其中一個拿出來展開後，另一個裡的跳過)。 */
+		boolean expanded;
 		final long seq;
 		final Node parent;
 		final PathStep via;
@@ -147,7 +160,7 @@ public final class Pathfinder {
 		final boolean committed;
 		/** 走到這裡的路上最後一個有挖放的步驟走到的節點(可能是自己)；沒有挖放是 null。往前接著問它的父節點，串起整條路的挖放。 */
 		final Node lastChange;
-		Node(int x, int y, int z, int scaffoldUsed, double g, double h, long seq,
+		Node(int x, int y, int z, int scaffoldUsed, double g, double h, double hLow, long seq,
 			 Node parent, PathStep via) {
 			this.x = x;
 			this.y = y;
@@ -156,6 +169,7 @@ public final class Pathfinder {
 			this.g = g;
 			this.h = h;
 			this.f = g + h;
+			this.hLow = hLow;
 			this.seq = seq;
 			this.parent = parent;
 			this.via = via;
@@ -168,6 +182,14 @@ public final class Pathfinder {
 		int c = Double.compare(a.f, b.f);
 		if (c != 0) return c;
 		c = Double.compare(a.h, b.h);
+		if (c != 0) return c;
+		return Long.compare(a.seq, b.seq);
+	};
+
+	private static final Comparator<Node> LOWER_BOUND_ORDER = (a, b) -> {
+		int c = Double.compare(a.g + a.hLow, b.g + b.hLow);
+		if (c != 0) return c;
+		c = Double.compare(a.hLow, b.hLow);
 		if (c != 0) return c;
 		return Long.compare(a.seq, b.seq);
 	};
@@ -211,6 +233,10 @@ public final class Pathfinder {
 		private final ActionRules.Rejections rej = new ActionRules.Rejections();
 		private final List<PathStep> scratch = new ArrayList<>(32);
 		private final PriorityQueue<Node> open = new PriorityQueue<>(NODE_ORDER);
+		/** 換成施工估計之後的第二個佇列：照下界版的估計值排，和 {@link #open} 輪流展開，共用前緣(同一格的成本)。 */
+		private final PriorityQueue<Node> lowerOpen = new PriorityQueue<>(LOWER_BOUND_ORDER);
+		/** 換成施工估計之後從佇列拿過幾次(決定下一個從哪個佇列拿)。 */
+		private int pops;
 		/** 每個狀態(位置)的 Pareto 前緣：用掉的材料與成本。 */
 		private final Map<Long, List<FrontierEntry>> frontier = new HashMap<>();
 
@@ -285,14 +311,15 @@ public final class Pathfinder {
 		/** 從起點(重新)展開：一開始，以及換成施工估計的時候。 */
 		private void restart() {
 			open.clear();
+			lowerOpen.clear();
 			frontier.clear();
 			touchedUnloadedInPhase = false;
 			bestBoundaryNode = null;
 			bestBudgetNode = null;
 			phaseStartH = evalH(startX, startY, startZ);
-			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, nextSeq(), null, null);
+			Node root = new Node(startX, startY, startZ, 0, 0.0, phaseStartH, lowerBoundH(startX, startY, startZ), nextSeq(), null, null);
 			insertFrontier(Goal.key(startX, startY, startZ), 0, 0.0);
-			open.add(root);
+			push(root);
 		}
 
 		public boolean isDone() {
@@ -349,7 +376,9 @@ public final class Pathfinder {
 					}
 					continue;
 				}
-				Node cur = open.poll();
+				boolean fromLower = twoQueues() && ++pops % LOWER_BOUND_TURN == 0;
+				Node cur = poll(fromLower ? lowerOpen : open);
+				if (cur == null) cur = poll(fromLower ? open : lowerOpen);
 				if (cur == null) {
 					handlePhaseExhausted();
 					continue;
@@ -357,7 +386,7 @@ public final class Pathfinder {
 				if (isStale(cur)) continue;
 
 				// 目標整個在未載入範圍：優先佇列按 f 遞增，輪到的節點已經比邊界候選差，候選不會再被換掉
-				if (goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
+				if (!fromLower && goalBeyondLoaded && bestBoundaryNode != null && cur.f > bestBoundaryNode.f + EPS) {
 					finished = boundaryPartial();
 					break;
 				}
@@ -386,13 +415,14 @@ public final class Pathfinder {
 					}
 					if (digField != null && !digField.done()) {
 						// 建好之後才決定要不要重來：沒有改變任何估計值時這個節點照常展開
-						open.add(cur);
+						push(cur);
 						buildingField = true;
 						continue;
 					}
 					if (switchLate()) continue;
 				}
 
+				cur.expanded = true;
 				totalExpanded++;
 				doneThisStep++;
 				if (phase == 1) phase1Expanded++;
@@ -439,7 +469,8 @@ public final class Pathfinder {
 					}
 					if (!insertFrontier(nKey, nextUsed, ng)) continue;
 
-					open.add(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nextSeq(), cur, st));
+					double nLow = twoQueues() ? lowerBoundH(st.toX(), st.toY(), st.toZ()) : nh;
+					push(new Node(st.toX(), st.toY(), st.toZ(), nextUsed, ng, nh, nLow, nextSeq(), cur, st));
 				}
 			}
 			return finished;
@@ -712,6 +743,30 @@ public final class Pathfinder {
 				case SHAVE_AND_STEP, DIG_HORIZONTAL, DIG_ASCEND, DIG_DESCEND, DIG_DOWN, PILLAR_UP, BRIDGE, PAVE -> true;
 				default -> false;
 			};
+		}
+
+		/** 換成施工估計之後兩個佇列輪流展開(見 {@link #LOWER_BOUND_TURN})。 */
+		private boolean twoQueues() {
+			return constructionActive;
+		}
+
+		private void push(Node n) {
+			open.add(n);
+			if (twoQueues()) lowerOpen.add(n);
+		}
+
+		private static Node poll(PriorityQueue<Node> q) {
+			for (Node n = q.poll(); n != null; n = q.poll()) {
+				if (!n.expanded) return n;
+			}
+			return null;
+		}
+
+		/** 下界版的估計值：走路的下界加挖掘下界場(建好時)。 */
+		private double lowerBoundH(int x, int y, int z) {
+			if (zeroHeuristic) return 0.0;
+			double base = heuristic.estimate(x, y, z);
+			return digFieldOn ? base + digField.at(x, y, z) : base;
 		}
 
 		private double evalH(int x, int y, int z) {

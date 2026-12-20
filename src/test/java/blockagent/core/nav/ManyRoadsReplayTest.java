@@ -212,7 +212,7 @@ class ManyRoadsReplayTest {
 		 * 遊戲裡同一次 make_path 自己放的方塊是可以清掉的格子(MakePathTask 的 clearing)。
 		 */
 		REPLAY_OWN_BLOCK,
-		/** 已知問題：開到，但 goto 從終點走回起點挖放了方塊(這次是離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)。 */
+		/** 開到，但 goto 從終點走回起點挖放了方塊(離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)；現在表裡沒有這一類，出現就是退步。 */
 		GOTO_BACK_PILLARS
 	}
 
@@ -267,7 +267,7 @@ class ManyRoadsReplayTest {
 		Map.entry("3 -177,41,-101>-94,42,-142", Expect.arrive()),
 		Map.entry("3 -270,87,-45>-398,32,-17", Expect.arrive()),
 		Map.entry("3 -287,79,-50>-152,44,-11", Expect.arrive()),
-		Map.entry("3 -37,81,-23>-139,37,-73", Expect.arrive(Gap.GOTO_BACK_PILLARS)),
+		Map.entry("3 -37,81,-23>-139,37,-73", Expect.arrive()),
 		Map.entry("3 -437,45,-119>-486,63,-55", Expect.arrive()),
 		Map.entry("3 -482,42,-133>-569,34,-104", Expect.arrive()),
 		Map.entry("3 -488,84,-145>-548,46,-30", Expect.arrive()),
