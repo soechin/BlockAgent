@@ -3,6 +3,7 @@
 # 只給模組的 MCP 工具：沒有任何內建工具(--tools "")，不載入使用者的設定、外掛、其他 MCP 伺服器。
 #   blockagent-claude            以互動模式啟動(A1.3)
 #   blockagent-claude --dry-run  只印出要執行的指令和產生的設定檔
+#   blockagent-claude --tester   邊玩邊測試：在「怎麼玩」之後附加 prompts/tester.md(可和其他參數並用)
 # 環境變數：
 #   BLOCKAGENT_CLAUDE_MODEL=…          遊玩模型(預設見 bin/models.default.json)
 #   BLOCKAGENT_PLANNER_MODEL=…         規劃模型(預設不開；支援同 CLI 模型名、簡稱或 codex:<模型> 跨 CLI，S11.7)
@@ -11,12 +12,17 @@
 
 DRY=0
 TEST_PROMPT=""
-case "${1:-}" in
-	--dry-run) DRY=1 ;;
-	# CLI 測試(T8、T9)用：參數和設定跟正式啟動完全一樣，只改成非互動模式。
-	# 模型網址由呼叫端的 ANTHROPIC_BASE_URL 決定(指向本機的 stub 模型伺服器)。
-	--test-print) TEST_PROMPT="${2:?}" ;;
-esac
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--dry-run) DRY=1 ;;
+		--tester) use_tester_prompt ;;
+		# CLI 測試(T8、T9)用：參數和設定跟正式啟動完全一樣，只改成非互動模式。
+		# 模型網址由呼叫端的 ANTHROPIC_BASE_URL 決定(指向本機的 stub 模型伺服器)。
+		--test-print) TEST_PROMPT="${2:?}"; shift ;;
+		*) die "不認識的參數：$1" ;;
+	esac
+	shift
+done
 
 claude_model="$(python3 -I "$BA_BIN/blockagent" --resolve-player claude "${BLOCKAGENT_CLAUDE_MODEL:-}")" || exit 1
 planner_spec="$(python3 -I "$BA_BIN/blockagent" --resolve-planner claude "${BLOCKAGENT_PLANNER_MODEL:-}")" || exit 1
@@ -129,6 +135,9 @@ set -- claude \
 	--no-chrome \
 	--system-prompt-file "$PROMPT_FILE" \
 	--model "$claude_model"
+if [ -n "$TESTER_PROMPT_FILE" ]; then
+	set -- "$@" --append-system-prompt-file "$TESTER_PROMPT_FILE"
+fi
 
 if [ -n "$TEST_PROMPT" ]; then
 	# BLOCKAGENT_TEST_STREAM=1：逐步輸出(stream-json)，看得到每一步的想法

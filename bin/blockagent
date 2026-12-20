@@ -167,7 +167,7 @@ def resolve_planner_for_cli(default_cli, spec, models):
 
 
 def parse_args(argv):
-    opts = {"player": None, "planner": None, "dry_run": False, "login": None, "help": False, "resolve": None}
+    opts = {"player": None, "planner": None, "dry_run": False, "tester": False, "login": None, "help": False, "resolve": None}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -176,6 +176,9 @@ def parse_args(argv):
             i += 1
         elif arg == "--dry-run":
             opts["dry_run"] = True
+            i += 1
+        elif arg == "--tester":
+            opts["tester"] = True
             i += 1
         elif arg in ("-p", "--player"):
             if i + 1 >= len(argv):
@@ -253,6 +256,7 @@ def format_help(models):
         "選項：",
         "  --player, -p <規格>   指定遊玩模型(例如 haiku、terra、claude:<模型>、codex:<模型>)",
         "  --planner <規格>      指定規劃模型(例如 sol、sonnet、codex:<模型>、claude:<模型>、none 關閉)",
+        "  --tester              邊玩邊測試：在玩法說明之後附加 prompts/tester.md，照常遊玩並在回覆裡記下【測試紀錄】",
         "  --login [codex]       登入 BlockAgent 專用的 Codex 設定目錄",
         "  --dry-run             印出解析後的模型組合與實際啟動指令，不啟動",
         "  -h, --help            顯示這段說明",
@@ -305,9 +309,12 @@ def main(argv=None):
 
     script = str(BIN_DIR / f"blockagent-{player_cli}")
     cmd = [script]
+    if opts["tester"]:
+        cmd.append("--tester")
     if opts["dry_run"]:
         planner_text = f"{planner_cli}:{planner_model}" if planner_model else "none"
-        print(f"player={player_cli}:{player_model} planner={planner_text}", flush=True)
+        tester_text = " tester=on" if opts["tester"] else ""
+        print(f"player={player_cli}:{player_model} planner={planner_text}{tester_text}", flush=True)
         cmd.append("--dry-run")
     os.execve(script, cmd, child_env)
 

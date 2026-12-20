@@ -14,6 +14,13 @@ die() { printf '%s\n' "blockagent: $*" >&2; exit 1; }
 PROMPT_FILE="$BA_BIN/../prompts/how-to-play.md"
 [ -f "$PROMPT_FILE" ] || die "找不到提示詞檔案：$PROMPT_FILE"
 export PROMPT_FILE
+# 邊玩邊測試(--tester)時接在「怎麼玩」之後的段落；use_tester_prompt 呼叫後才有值，bin/codex-config 看它決定要不要附加
+TESTER_PROMPT_FILE=""
+export TESTER_PROMPT_FILE
+use_tester_prompt() {
+	TESTER_PROMPT_FILE="$BA_BIN/../prompts/tester.md"
+	[ -f "$TESTER_PROMPT_FILE" ] || die "找不到提示詞檔案：$TESTER_PROMPT_FILE"
+}
 
 json_get() { # json_get <file> <key>
 	python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"

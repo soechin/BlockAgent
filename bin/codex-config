@@ -82,13 +82,20 @@ compact_prompt = '''
 TOML
 # 「怎麼玩」提示詞(需求 6.2)：用 developer_instructions 帶入，Codex 會把它當成 developer 訊息(和 Claude 的 system prompt 同一層級)。
 # 用 TOML 的多行字面字串('''…''')，內容不跳脫；檔案裡不能有連續三個單引號。
+# 邊玩邊測試(TESTER_PROMPT_FILE，bin/lib.sh 的 use_tester_prompt)時把它接在「怎麼玩」之後。
 if [ -n "${PROMPT_FILE:-}" ]; then
-	if grep -q "'''" "$PROMPT_FILE"; then
-		printf '%s\n' "codex-config: 提示詞檔案不能有連續三個單引號：$PROMPT_FILE" >&2
-		exit 1
-	fi
+	for f in "$PROMPT_FILE" ${TESTER_PROMPT_FILE:+"$TESTER_PROMPT_FILE"}; do
+		if grep -q "'''" "$f"; then
+			printf '%s\n' "codex-config: 提示詞檔案不能有連續三個單引號：$f" >&2
+			exit 1
+		fi
+	done
 	printf "developer_instructions = '''\n"
 	cat "$PROMPT_FILE"
+	if [ -n "${TESTER_PROMPT_FILE:-}" ]; then
+		printf '\n'
+		cat "$TESTER_PROMPT_FILE"
+	fi
 	printf '\n## Codex 工具呼叫注意\n\n'
 	if [ -n "$tool_sigs" ]; then
 		cat <<'CODEX_HINTS'

@@ -4,6 +4,7 @@
 #   blockagent-codex            以互動模式啟動(A1.3)
 #   blockagent-codex --login    第一次使用時登入(在專用的 CODEX_HOME 下)
 #   blockagent-codex --dry-run  只印出要執行的指令和產生的設定檔
+#   blockagent-codex --tester   邊玩邊測試：在「怎麼玩」之後附加 prompts/tester.md(可和其他參數並用)
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 export CODEX_HOME="$BA_HOME/codex-home"
@@ -15,12 +16,17 @@ if [ "${1:-}" = "--login" ]; then
 fi
 DRY=0
 TEST_PROMPT=""
-case "${1:-}" in
-	--dry-run) DRY=1 ;;
-	# CLI 測試(T8、T9)用：設定跟正式啟動完全一樣，另外加上 BLOCKAGENT_TEST_PROVIDER_TOML(指向 stub 模型伺服器)，
-	# 並改用非互動的 codex exec。
-	--test-exec) TEST_PROMPT="${2:?}" ;;
-esac
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--dry-run) DRY=1 ;;
+		--tester) use_tester_prompt ;;
+		# CLI 測試(T8、T9)用：設定跟正式啟動完全一樣，另外加上 BLOCKAGENT_TEST_PROVIDER_TOML(指向 stub 模型伺服器)，
+		# 並改用非互動的 codex exec。
+		--test-exec) TEST_PROMPT="${2:?}"; shift ;;
+		*) die "不認識的參數：$1" ;;
+	esac
+	shift
+done
 
 planner_spec="$(python3 -I "$BA_BIN/blockagent" --resolve-planner codex "${BLOCKAGENT_PLANNER_MODEL:-}")" || exit 1
 planner_cli=""

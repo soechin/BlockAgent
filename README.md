@@ -46,6 +46,12 @@ bin/blockagent --player haiku --planner sol
 bin/blockagent --player terra --planner none
 ```
 
+想讓 AI 邊玩邊找模組的問題時加上 `--tester`(兩個 CLI 都支援，可和其他參數並用)：它照常遊玩，另外依 [prompts/tester.md](prompts/tester.md)(接在 `how-to-play.md` 之後)把查證過的問題寫成回覆裡以 `【測試紀錄】` 開頭的一行，事後從對話記錄整理：
+
+```bash
+bin/blockagent --tester
+```
+
 腳本會自動尋找執行中的遊戲：正式版連線資訊在 `~/.blockagent/runtime.json`，開發版(`./gradlew runClient`)在專案的 `build/blockagent-home/runtime.json`。
 
 ### 模型設定與背景規劃

@@ -204,6 +204,10 @@ class CliPermissionTest {
 
 		JsonObject main = stub.firstMainRequest();
 		assertNotNull(main, "Claude Code 沒有送出帶工具的請求");
+		// 預設模式的系統提示詞只有「怎麼玩」，沒有邊玩邊測試的附加段落
+		String system = main.get("system").toString();
+		assertTrue(system.contains(heading("how-to-play.md")), "系統提示詞裡沒有「怎麼玩」：" + system);
+		assertFalse(system.contains(heading("tester.md")), "沒帶 --tester 卻有邊玩邊測試的提示詞：" + system);
 		// T8：工具清單=模組的工具(名稱與 schema)，沒有任何內建工具(T9)
 		Map<String, JsonObject> seen = new TreeMap<>();
 		for (JsonElement e : main.getAsJsonArray("tools")) {
@@ -236,6 +240,42 @@ class CliPermissionTest {
 		assertTrue(results.get(7).toString().contains("stub:get_self"), "模組的工具應該可以用：" + results.get(7));
 		assertEquals(List.of("get_self"), mcpCalls);
 		assertNoLeaks();
+	}
+
+	/** --tester 在「怎麼玩」之後附加 prompts/tester.md，工具與權限照舊。 */
+	@Test
+	void claudeTester() throws Exception {
+		stub.script(List.of(StubModelServer.Step.tool("mcp__blockagent__get_self", new JsonObject())));
+		Path cfg = tmp.resolve("claude-config");
+		Files.createDirectories(cfg);
+		String out = run(List.of(PROJECT.resolve("bin/blockagent-claude").toString(), "--test-print", "開始", "--tester"), Map.of(
+			"ANTHROPIC_BASE_URL", stub.baseUrl(),
+			"ANTHROPIC_API_KEY", "sk-ant-stub-key",
+			"CLAUDE_CONFIG_DIR", cfg.toString(),
+			"BLOCKAGENT_PLANNER_MODEL", "",
+			"DISABLE_TELEMETRY", "1",
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"));
+
+		JsonObject main = stub.firstMainRequest();
+		assertNotNull(main, () -> "Claude Code 沒有送出帶工具的請求：" + out);
+		String system = main.get("system").toString();
+		int howToPlay = system.indexOf(heading("how-to-play.md"));
+		int tester = system.indexOf(heading("tester.md"));
+		assertTrue(howToPlay >= 0, "系統提示詞裡沒有「怎麼玩」：" + system);
+		assertTrue(tester > howToPlay, "邊玩邊測試的提示詞應該附加在「怎麼玩」之後：" + system);
+		Set<String> tools = new TreeSet<>();
+		for (JsonElement e : main.getAsJsonArray("tools")) tools.add(e.getAsJsonObject().get("name").getAsString());
+		tools.remove("DeferredToolPlaceholder");
+		Set<String> expected = new TreeSet<>();
+		for (String n : snapshotNames()) expected.add("mcp__blockagent__" + n);
+		assertEquals(expected, tools, "Claude Code 看到的工具應該只有模組的工具");
+		assertEquals(List.of("get_self"), mcpCalls);
+		assertNoLeaks();
+	}
+
+	/** prompts/ 底下提示詞檔案第一行的標題文字(不含 #)。 */
+	private static String heading(String file) throws IOException {
+		return Files.readAllLines(PROJECT.resolve("prompts").resolve(file)).getFirst().replaceFirst("^#+\\s*", "");
 	}
 
 	/** 開發者的 auto-memory(MEMORY.md)不能進到遊玩對話：模型會讀到開發分工、知道自己在測試。 */

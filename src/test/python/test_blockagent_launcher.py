@@ -180,6 +180,49 @@ class LauncherConfigTest(unittest.TestCase):
             mcp_none = json.loads((home / "claude" / "mcp.json").read_text(encoding="utf-8"))
             self.assertNotIn("planner", mcp_none["mcpServers"])
 
+    def test_dry_run_tester_appends_prompt(self):
+        tester = "'--append-system-prompt-file' '" + str(ROOT / "bin/../prompts/tester.md") + "'"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp, "ba-home")
+            home.mkdir()
+            (home / "runtime.json").write_text(
+                json.dumps({"port": 48800, "token": "a" * 64, "plan_token": "b" * 64, "pid": os.getpid()}),
+                encoding="utf-8",
+            )
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": tmp,
+                "BLOCKAGENT_HOME": str(home),
+                "BLOCKAGENT_CLI_CONFIG": str(Path(tmp, "missing.json")),
+            }
+            base = [str(ROOT / "bin/blockagent"), "--player", "haiku", "--planner", "none"]
+            res = subprocess.run(base + ["--dry-run"], capture_output=True, text=True, env=env)
+            self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+            self.assertIn("player=claude:claude-haiku-5-5 planner=none\n", res.stdout)
+            self.assertNotIn("--append-system-prompt-file", res.stdout)
+
+            res_tester = subprocess.run(base + ["--tester", "--dry-run"], capture_output=True, text=True, env=env)
+            self.assertEqual(0, res_tester.returncode, res_tester.stderr + res_tester.stdout)
+            self.assertIn("player=claude:claude-haiku-5-5 planner=none tester=on", res_tester.stdout)
+            exec_line = next(line for line in res_tester.stdout.splitlines() if line.startswith("exec "))
+            self.assertIn("'--system-prompt-file' '" + str(ROOT / "bin/../prompts/how-to-play.md") + "'", exec_line)
+            self.assertIn(tester, exec_line)
+            # 附加提示詞不改隔離設定
+            for arg in ("'--tools' ''", "'--strict-mcp-config'", "'--setting-sources' ''", "'--permission-mode' 'dontAsk'"):
+                self.assertIn(arg, exec_line)
+            self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", res_tester.stdout)
+            self.assertIn("CLAUDE_CODE_AUTO_CONNECT_IDE=false", res_tester.stdout)
+
+    def test_launch_scripts_reject_unknown_args(self):
+        for script in ("blockagent-claude", "blockagent-codex"):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "BLOCKAGENT_HOME": tmp}
+                # 沒擋下時腳本會等遊戲的 runtime.json(最久 10 分鐘)，所以設逾時
+                res = subprocess.run([str(ROOT / "bin" / script), "--teser", "--dry-run"], capture_output=True, text=True,
+                                     env=env, timeout=30)
+                self.assertEqual(1, res.returncode, res.stderr + res.stdout)
+                self.assertIn("不認識的參數：--teser", res.stderr)
+
     def test_compact_hook_outputs_valid_session_start_json(self):
         res = subprocess.run([str(ROOT / "bin/compact-hook")], capture_output=True, text=True)
         self.assertEqual(0, res.returncode, res.stderr)
@@ -207,12 +250,14 @@ class LauncherConfigTest(unittest.TestCase):
             self.assertIn('env_vars = ["BLOCKAGENT_HOME", "BLOCKAGENT_PLAN_TOKEN"]', res.stdout)
             self.assertIn("mcp__planner__request_plan", res.stdout)
 
-    def run_codex_config(self, bin_dir, tmp):
+    def run_codex_config(self, bin_dir, tmp, tester=False):
         env = {
             "PATH": os.environ.get("PATH", ""),
             "BLOCKAGENT_HOME": tmp,
             "PROMPT_FILE": str(ROOT / "prompts/how-to-play.md"),
         }
+        if tester:
+            env["TESTER_PROMPT_FILE"] = str(ROOT / "prompts/tester.md")
         res = subprocess.run([str(bin_dir / "codex-config"), "48800"], capture_output=True, text=True, env=env)
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)
         return tomllib.loads(res.stdout)
@@ -229,6 +274,18 @@ class LauncherConfigTest(unittest.TestCase):
         self.assertNotIn("ALL_TOOLS.map", dev)
         self.assertNotIn("mcp__planner__request_plan", dev)
         self.assertIn("工具速查", conf["compact_prompt"])
+
+    def test_codex_config_appends_tester_prompt_after_how_to_play(self):
+        how_to_play = (ROOT / "prompts/how-to-play.md").read_text(encoding="utf-8")
+        tester = (ROOT / "prompts/tester.md").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = self.run_codex_config(ROOT / "bin", tmp)["developer_instructions"]
+            with_tester = self.run_codex_config(ROOT / "bin", tmp, tester=True)["developer_instructions"]
+        self.assertTrue(plain.startswith(how_to_play), plain[:200])
+        self.assertNotIn(tester.strip(), plain)
+        self.assertTrue(with_tester.startswith(how_to_play), with_tester[:200])
+        self.assertIn(tester.strip(), with_tester)
+        self.assertLess(with_tester.index(tester.strip()), with_tester.index("## Codex 工具呼叫注意"))
 
     def test_codex_config_without_snapshot_keeps_all_tools_lookup(self):
         with tempfile.TemporaryDirectory() as tmp:
