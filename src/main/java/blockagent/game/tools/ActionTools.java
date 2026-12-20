@@ -556,6 +556,11 @@ final class ActionTools {
 				return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p)),
 					"position is blocked by your body or another entity", "step back one block and retry"));
 			}
+			// 原版照放的人面向的水平方向決定床頭朝哪(BlockPlaceContext.getHorizontalDirection)；剛才那一下就是看著這個方向點的
+			BlockState def = bi.getBlock().defaultBlockState();
+			Direction dir = def.hasProperty(BlockStateProperties.HORIZONTAL_FACING) ? mc.player.getDirection() : null;
+			ToolResult otherHalf = otherHalfBlocked(Kv.of().put("pos", Fmt.pos(p)), def, dir, p, mc.level::getBlockState, null);
+			if (otherHalf != null) return CompletableFuture.completedFuture(otherHalf);
 			return CompletableFuture.completedFuture(ToolResult.error(ErrorCode.INVALID_ARGUMENT, Kv.of().put("pos", Fmt.pos(p))
 				.put("against", Fmt.pos(against)), "could not place (that face does not accept it)"));
 		}
@@ -638,12 +643,35 @@ final class ActionTools {
 				Kv.of().put("against", Fmt.pos(f.plan().hit().getBlockPos())).put("click", f.plan().hit().getDirection().getSerializedName()).toString());
 			case Facing.NoFacing _ -> noFacing(at, def);
 			case Facing.NoHalf _ -> noHalf(at, def);
-			case Facing.NoWay w -> ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.putIf(!w.possible().isEmpty(), "possible", w.possible()),
-				facing != null || half != null ? "no adjacent face here can give that placement state"
-					: "no adjacent block face here can accept this block",
-				sneak ? "place a supporting block on the needed side, or pick another state"
-					: "use sneak=true for interactive neighbors, or place a supporting block first");
+			case Facing.NoWay w -> {
+				ToolResult otherHalf = facing == null ? null : otherHalfBlocked(at, def, facing, p, mc.level::getBlockState, w.possible());
+				yield otherHalf != null ? otherHalf : ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.putIf(!w.possible().isEmpty(), "possible", w.possible()),
+					facing != null || half != null ? "no adjacent face here can give that placement state"
+						: "no adjacent block face here can accept this block",
+					sneak ? "place a supporting block on the needed side, or pick another state"
+						: "use sneak=true for interactive neighbors, or place a supporting block first");
+			}
 		};
+	}
+
+	/**
+	 * 床、門這類雙格方塊朝 {@code facing} 放時另一半那格被佔住：原版 {@code getStateForPlacement} 直接回 null
+	 * (26.3 javap：{@code AbstractBedBlock} 看 {@code clickedPos.relative(水平朝向)}、{@code DoorBlock} 看 {@code above()}，
+	 * 都要 {@code canBeReplaced})，從哪一面點都放不下。回傳說出是哪一格的錯誤；不是這個原因回 null。
+	 * {@code facing} 為 null 表示照方塊預設狀態。
+	 */
+	static ToolResult otherHalfBlocked(Kv at, BlockState def, Direction facing, BlockPos p,
+									   java.util.function.Function<BlockPos, BlockState> world, String possible) {
+		BlockState want = facing == null ? def : Facing.apply(def, facing);
+		BlockPos other = want == null ? null : RuleGuard.companionCell(want, p);
+		if (other == null) return null;
+		BlockState there = world.apply(other);
+		if (there.isAir() || there.canBeReplaced()) return null;
+		boolean alternatives = possible != null && !possible.isEmpty();
+		return ToolResult.error(ErrorCode.INVALID_ARGUMENT, at.put("other_half", Fmt.pos(other)).put("occupied_by", RuleGuard.shortId(there))
+				.putIf(alternatives, "possible", possible),
+			"the other half of this block would go at " + Fmt.pos(other) + ", which is occupied",
+			alternatives ? "pick one of possible, or clear that cell first" : "clear that cell first, or place it facing another way");
 	}
 
 	private static ToolResult noFacing(Kv at, BlockState st) {
