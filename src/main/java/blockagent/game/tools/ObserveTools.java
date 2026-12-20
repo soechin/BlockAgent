@@ -362,7 +362,10 @@ final class ObserveTools {
 	}
 
 	private static ToolDef setReflexTool(ToolHost a) {
-		return ToolDef.of("set_reflex", "Turn one reflex on or off (all reset to on in a new session).", Hints.IDEMPOTENT,
+		return ToolDef.of("set_reflex", "Turn one reflex on or off (all reset to on in a new session). eat eats whenever food is at "
+				+ blockagent.core.combat.Posture.HUNGRY_FOOD + " or below (also on low health or poison) and no hostile is close, "
+				+ "picking the most nourishing safe food you carry, raw meat included; turn it off to keep raw food for cooking.",
+			Hints.IDEMPOTENT,
 			Schema.object().enumString("name", null, true,
 					java.util.Arrays.stream(Reflexes.Kind.values()).map(Reflexes.Kind::id).toArray(String[]::new))
 				.bool("enabled", null, true).build(),

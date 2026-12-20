@@ -388,7 +388,7 @@
   },
   {
     "name": "set_reflex",
-    "description": "Turn one reflex on or off (all reset to on in a new session).",
+    "description": "Turn one reflex on or off (all reset to on in a new session). eat eats whenever food is at 14 or below (also on low health or poison) and no hostile is close, picking the most nourishing safe food you carry, raw meat included; turn it off to keep raw food for cooking.",
     "inputSchema": {
       "type": "object",
       "properties": {
