@@ -178,7 +178,7 @@ flowchart TD
 | 丟投擲物、射上好弦的弩 | `Hands.useOnce` | — |
 | 創造模式用 `/fill` 改方塊 | `Fill` | 伺服器逐格回報；送出與限速在 `FillCommands` |
 
-表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`、`goto` 與 `make_path` 回報導航沿路挖放的 `PathChanges`)；回送的是挖之前的方塊時，`OwnershipTracker` 先等伺服器可能的延後挖再結算與通知(期限與依據在 `OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS`)，呼叫端不自己再等。掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒有結論的格子(還沒回，或回了原本的方塊、還在等延後挖)，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
+表上標「預測」的結果只代表客戶端這一下做了，伺服器可能不接受。要拿它計數、回報或結案的呼叫端另外等伺服器：挖掉的格子用 `OwnershipTracker.confirmBlockUpdate` 或 `events.whenServerBlock` 等那一格的回送(`MineTask`、`HarvestTask`、`BuildTask` 的清場、`RemoveScaffold`、`ClearAreaTask`、`goto` 與 `make_path` 回報導航沿路挖放的 `PathChanges`)；回送的是挖之前的方塊時，`OwnershipTracker` 先等伺服器可能的延後挖再結算與通知(期限與依據在 `OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS`)，呼叫端不自己再等。掉落物用撿起事件。容器裡的點擊同樣是客戶端先套用，伺服器接受時不回應：點完等 `Confirm.CLICK_ROUND_TRIP` 再照畫面與背包的實際內容結算(`SmeltTask`、`DepositTask`)，結果格清空(`Confirm.RESULT_TAKEN`)不能當成伺服器收下了。被反射打斷後回來時，客戶端世界裡的方塊也可能只是先前那一下的預測：放方塊交給 `PlaceBlock`(它會接回還沒回報的那一下)，不自己讀那一格就算放好。跨任務也一樣：自己挖掉、伺服器到現在還沒有結論的格子(還沒回，或回了原本的方塊、還在等延後挖)，`OwnershipTracker.breakUnanswered` 答得出來，客戶端看到的空氣不能當成拆掉了(藍圖的拆除與續建在預檢時把它列為阻擋，紀錄留著)。期限怎麼訂見 [SPEC.md](SPEC.md) §4 的伺服器延遲預算。
 
 任務不直接呼叫 `mc.gameMode`、`OwnershipTracker.confirmPlacement` 或 `FillCommands`。工具的 `place_block`、`use_block`、`use_item` 還是自己送出、自己等，由 `LegacyPrimitivesTest` 的「直接出手」計數。
 
@@ -280,7 +280,7 @@ flowchart TD
 | `MakePathTask` | 挖放由導航做，`PathChanges.road` 等那一格的伺服器回送才計入 `dug`、`placed`(打滅火不算挖掉)；走到導航排過的新的一個落腳格才算進 `length`(3 格寬的路上腳下跨到兩側那幾格不算)；火把：`PlaceBlock` | 照當下的世界重排；反射接手期間的挖放不算；火把：送出後被接手，回來先接回那一下等伺服器回報(`PlaceBlock` 接回 `pendingPlacement`)再往前排 | 到結案還沒回送的不計入；火把照 `PlaceBlock` | — |
 | `FarmTask` | 播種 `PlaceBlock`、鋤地 `UseBlock.serverConfirmed`、倒水 `UseItemAt`；清作物看預測 | 鋤地：回來看到預測的耕地就不等回答，提前播種；進出圍欄同 `PenDoor` | 鋤地期限到以 `untillable` 略過 | R154 |
 | `FishTask` | 背包總數(伺服器同步) | — | — | — |
-| `HarvestTask` | 挖：`BreakBlock` 的預測；右鍵採：`UseBlock` 看客戶端 | 回來看到預測的空氣或退齡就算收到；進出圍欄同 `PenDoor` | 伺服器放回也算收成 | R154、R155 |
+| `HarvestTask` | 挖：自己挖掉後 `confirmBlockUpdate` 回送那一格換掉了作物才算(放回的記 `server_refused`)；右鍵採：`UseBlock.serverConfirmed` | 挖：接著等還沒回送的那一下；右鍵採：回來看到退齡就算收到(客戶端不預測採甜莓)；進出圍欄同 `PenDoor` | 挖到期記成 `unconfirmed`、右鍵採到期記成 `not_picked`，都不算收成 | R154 |
 | `MineTask` | 生存模式以背包實收目標物品(`collected/count`，涵蓋絲綢之觸與非絲綢之觸掉落)為完成條件，創造模式以破塊數計；預檢與途中依目前工具的預期掉落(`expectedDropItems`)檢查背包空間(`INVENTORY_FULL`)；採批次撿取，有實收進展時持續採集，連續 `DRY_BREAK_LIMIT` 格零實收或無目標且地上仍有目標掉落物時回 `PATH_BLOCKED`。預測挖掉先記，`events.whenServerBlock` 收到伺服器更新時結算(被拒扣回)；收尾拆鷹架用 `RemoveScaffold`(同 `BuildTask`，沒拆掉的交給 `Carryover` 並回報 `scaffold_left`) | — | 到期沒收到回送退回並計入 `unconfirmed`，以 `TIMEOUT` 結案；拆鷹架到期算沒拆掉 | — |
 | `PlantTask` | `PlaceBlock` | 回來看到客戶端的作物或樹苗就算種下 | 照 `PlaceBlock` | R153、R154 |
 | `DismountTask` | `getVehicle()`(伺服器同步) | — | — | — |

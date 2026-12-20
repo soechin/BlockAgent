@@ -12,6 +12,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -36,10 +38,7 @@ class HarvestTaskFlowTest {
 		FakeClient.release();
 	}
 
-	/**
-	 * 伺服器不讓收(領地插件)：小麥在兩邊都還在，背包沒有收成。任務現在照預測回報 {@code harvested=1/1 crops=wheat:1}，
-	 * 是 docs/KNOWN_ISSUES.md R155，這裡不驗回報。
-	 */
+	/** 伺服器不讓收(領地插件)：小麥在兩邊都還在，背包沒有收成；照回送回報沒收到、那一格是伺服器放回的，不補種。 */
 	@Test
 	void aHarvestTheServerPutsBackLeavesTheWheatStanding() {
 		TaskHarness h = new TaskHarness();
@@ -63,15 +62,15 @@ class HarvestTaskFlowTest {
 		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
 		List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
 		assertEquals(1, ended.size(), "結案只回報一次");
+		assertNotHarvested(task, ended.get(0));
 		assertEquals(ripe, c.serverBlock(CROP));
 		assertEquals(ripe, c.clientBlock(CROP));
 		assertEquals(0, c.count(Items.WHEAT));
 	}
 
 	/**
-	 * 挖下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時 {@code sent} 還在、客戶端那格是預測的空氣，
-	 * 就當成收到了，現在回報 {@code harvested=1/1 crops=wheat:1}(docs/KNOWN_ISSUES.md R154；不接手時同樣照預測算，是 R155)。
-	 * 這裡不驗回報，只驗只挖了一下、小麥在兩邊都還在、背包沒有收成。
+	 * 挖下去的下一個 tick 反射接手、再下一個 tick 交還，伺服器 8 tick 後拒絕：任務回來時客戶端那格是預測的空氣，
+	 * 接著等先前那一下的回送，照回送回報沒收到。只挖了一下、小麥在兩邊都還在、背包沒有收成。
 	 */
 	@Test
 	void aTakeoverBeforeTheServerRefusesTheHarvestLeavesTheWheatStanding() {
@@ -103,9 +102,98 @@ class HarvestTaskFlowTest {
 		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
 		List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
 		assertEquals(1, ended.size(), "結案只回報一次");
+		assertNotHarvested(task, ended.get(0));
 		assertEquals(1, c.sent.stream().filter(op -> op.contains("start_break")).count(), c.sent.toString());
 		assertEquals(ripe, c.serverBlock(CROP));
 		assertEquals(ripe, c.clientBlock(CROP));
 		assertEquals(0, c.count(Items.WHEAT));
+	}
+
+	/**
+	 * 伺服器不讓收自己的甘蔗或竹子(領地插件)：底格上面那段在兩邊都還在，背包沒有收成；照回送回報沒收到、那一格是伺服器放回的。
+	 * 竹子硬度 1，空手要挖 30 tick，伺服器放回後所有權追蹤先等它可能的延後挖才結算。
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = {"sugar_cane", "bamboo"})
+	void aColumnTheServerPutsBackStaysWhole(String crop) {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-4, -4, 6, 4, 63, Blocks.DIRT);
+		boolean cane = crop.equals("sugar_cane");
+		BlockState plant = (cane ? Blocks.SUGAR_CANE : Blocks.BAMBOO).defaultBlockState();
+		if (cane) {
+			c.block(CROP.below(), Blocks.SAND);
+			c.block(CROP.below().west(), Blocks.WATER);
+		}
+		for (int dy = 0; dy < 3; dy++) c.block(CROP.above(dy), plant);
+		c.standAt(0.5, 64, 1.5);
+		h.kit.tracker.markOwned(CROP, plant);
+		BlockPos cut = CROP.above();
+		c.refuse(cut);
+		HarvestTask task = start(h, c, cut);
+
+		for (int i = 0; i < 400 && h.runner.hasActiveTask(); i++) h.tick();
+		h.ticks(c.serverDelay);
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+		assertEquals(1, ended.size(), "結案只回報一次");
+		assertEquals("harvested=0/1", task.progress(), ended.get(0).text());
+		assertTrue(ended.get(0).text().contains("server_refused=2,65,0"), ended.get(0).text());
+		assertFalse(ended.get(0).text().contains(crop + ":"), ended.get(0).text());
+		assertEquals(1, c.sent.stream().filter(op -> op.contains("start_break")).count(), c.sent.toString());
+		for (int dy = 0; dy < 3; dy++) {
+			assertEquals(plant, c.serverBlock(CROP.above(dy)), "dy=" + dy);
+			assertEquals(plant, c.clientBlock(CROP.above(dy)), "dy=" + dy);
+		}
+		assertEquals(0, c.count(plant.getBlock().asItem()));
+	}
+
+	/**
+	 * 伺服器落後：挖竹子的停手那一下到伺服器時它自己數的進度還不夠，ack 時竹子回來、幾個 tick 後才挖掉(原版的延後挖)。
+	 * 等那一格晚到的空氣才算收到，不說伺服器放回來了，也不再挖一次；底格留著。
+	 */
+	@Test
+	void aBambooTheServerCutsAFewTicksLateCountsAsHarvested() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = new FakeClient(h);
+		c.floor(-4, -4, 6, 4, 63, Blocks.DIRT);
+		BlockState bamboo = Blocks.BAMBOO.defaultBlockState();
+		c.block(CROP, bamboo);
+		c.block(CROP.above(), bamboo);
+		c.standAt(0.5, 64, 1.5);
+		h.kit.tracker.markOwned(CROP, bamboo);
+		BlockPos cut = CROP.above();
+		c.delaysDestroy(cut, 6);
+		HarvestTask task = start(h, c, cut);
+
+		for (int i = 0; i < 400 && h.runner.hasActiveTask(); i++) h.tick();
+		h.ticks(c.serverDelay);
+
+		assertFalse(h.runner.hasActiveTask(), task.progress() + " sent=" + c.sent);
+		List<Event> ended = h.drain().stream().filter(e -> e.type().startsWith("task_") && !e.type().equals("task_progress")).toList();
+		assertEquals(1, ended.size(), "結案只回報一次");
+		assertEquals("harvested=1/1", task.progress(), ended.get(0).text());
+		assertTrue(ended.get(0).text().contains("crops=bamboo:1"), ended.get(0).text());
+		assertFalse(ended.get(0).text().contains("server_refused"), ended.get(0).text());
+		assertEquals(1, c.sent.stream().filter(op -> op.contains("start_break")).count(), c.sent.toString());
+		assertTrue(c.serverBlock(cut).isAir());
+		assertEquals(bamboo, c.serverBlock(CROP));
+	}
+
+	private static HarvestTask start(TaskHarness h, FakeClient c, BlockPos at) {
+		var survey = HarvestTask.survey(h.kit, c.level, List.of(at));
+		assertEquals(1, survey.targets().size(), survey.toString());
+		HarvestTask task = new HarvestTask(h.kit, c.level, survey.targets(), true,
+			HarvestTask.fences(c.level, survey.targets(), c.player.blockPosition()));
+		assertTrue(h.start(task).isOk());
+		return task;
+	}
+
+	/** 小麥沒收成：進度與回報都不算這一株，那一格記成伺服器放回的。 */
+	private static void assertNotHarvested(HarvestTask task, Event ended) {
+		assertEquals("harvested=0/1", task.progress(), ended.text());
+		assertTrue(ended.text().contains("server_refused=2,64,0"), ended.text());
+		assertFalse(ended.text().contains("wheat:"), ended.text());
 	}
 }

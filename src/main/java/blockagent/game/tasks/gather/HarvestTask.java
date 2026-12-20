@@ -4,6 +4,7 @@ import blockagent.game.tasks.Pickup;
 
 import blockagent.game.step.Kit;
 import blockagent.game.world.TaskPolicy;
+import blockagent.core.OwnershipLedger;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
@@ -24,6 +25,7 @@ import blockagent.game.step.Steps;
 import blockagent.game.step.Wait;
 import blockagent.game.tasks.Task;
 import blockagent.game.tasks.FenceRoute;
+import blockagent.game.world.OwnershipTracker.Confirmation;
 import blockagent.game.world.RuleGuard;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -41,12 +43,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
 /**
  * harvest：收自己種的作物。耕地作物與地獄疙瘩成熟才挖、收完補種；西瓜/南瓜只採果實留藤蔓；
  * 甘蔗、竹子、仙人掌只挖底格上面那格(上面整段跟著斷)，留底格再長；甜莓叢右鍵採收，植株留著。
  * 所有權照帳本(docs/SPEC.md §2.2)：直立作物看自己種的底格，果實看相連的藤蔓，其他看那一格本身。
+ * 挖的那一下只是客戶端的預測：等那一格的伺服器回送換掉了作物才算收到，伺服器放回或沒在期限內回送的略過並照實回報。
  * 田被柵欄圍起來時從柵欄門進出、隨手關門({@link FenceRoute})。
  */
 public final class HarvestTask extends Task {
@@ -71,6 +75,8 @@ public final class HarvestTask extends Task {
 	static final String CHANGED = "changed";
 	static final String NOT_BROKEN = "not_broken";
 	static final String NOT_PICKED = "not_picked";
+	static final String SERVER_REFUSED = "server_refused";
+	static final String UNCONFIRMED = "unconfirmed";
 	static final String NO_SEED = "no_seed";
 	static final String CANNOT_REPLANT = "cannot_replant";
 
@@ -145,8 +151,10 @@ public final class HarvestTask extends Task {
 	private int doneCount;
 	private int replanted;
 	// 這一株做到哪了；被反射打斷後回來，從這裡接著做
-	/** 已經動手收了，還沒等到結果；回來時那一格已經是收過的樣子，就是那一下收成了。 */
+	/** 已經右鍵採了，還沒等到結果；回來時甜莓叢已經是採過的樣子，就是那一下收成了(客戶端不預測採甜莓，看到的是伺服器的狀態)。 */
 	private boolean sent;
+	/** 自己挖掉這一株(客戶端預測)後那一格的伺服器回送；被打斷後回來接著等同一下。 */
+	private CompletableFuture<Confirmation> reply;
 	/** 收下來了，掉落物還沒撿完。 */
 	private boolean taken;
 	/** 撿完也記過帳了，只剩補種。 */
@@ -162,6 +170,13 @@ public final class HarvestTask extends Task {
 		this.targets = List.copyOf(targets);
 		this.replant = replant;
 		this.route = new FenceRoute(this, level, fences);
+		events().whenSelfBroke((at, _) -> onSelfBroke(at));
+	}
+
+	/** 自己挖掉正在收的那一格(客戶端預測)：等那一格的伺服器回送。 */
+	private void onSelfBroke(BlockPos at) {
+		if (idx >= targets.size() || target().way() == Way.PICK || !at.equals(cur())) return;
+		reply = kit.tracker.confirmBlockUpdate(level, cur());
 	}
 
 	/** 要找的圍欄：每株作物所在的那格(腳的高度)。 */
@@ -244,7 +259,7 @@ public final class HarvestTask extends Task {
 	/** 一株：走到搆得到 → 收 → 撿掉落物 → 補種。收不了的略過並記下原因；柵欄門過不去才整個失敗。 */
 	private Step nextPlant() {
 		if (idx >= targets.size()) return null;
-		if (sent && tookEffect(level.getBlockState(cur()))) taken = true;
+		if (sent && Crops.justPicked(level.getBlockState(cur()))) taken = true;
 		sent = false;
 		Step plant = Steps.seq(
 			Steps.defer(() -> route.walk(Goals.near(cur(), 2), cur(), m -> Reach.canReach(m.player, cur()), _ -> skip(UNREACHABLE))),
@@ -257,11 +272,6 @@ public final class HarvestTask extends Task {
 		});
 	}
 
-	/** 動手收的那一下成了沒：挖的那一格空了、右鍵採的年齡退回去了。伺服器沒收而把作物退回來的不算。 */
-	private boolean tookEffect(BlockState now) {
-		return target().way() == Way.PICK ? Crops.justPicked(now) : now.isAir();
-	}
-
 	/** 這一株不收了：{@code reason} 是回報給 AI 的略過原因。 */
 	private static Outcome skip(String reason) {
 		return Outcome.changed(ErrorCode.INVALID_ARGUMENT, reason);
@@ -270,36 +280,60 @@ public final class HarvestTask extends Task {
 	private void next() {
 		idx++;
 		sent = false;
+		reply = null;
 		taken = false;
 		counted = false;
 	}
 
-	/** 收這一株：右鍵採的等年齡退回去，其他的挖掉。走路或收別格的時候世界可能變了，動手前再問一次能不能收。 */
+	/**
+	 * 收這一株：右鍵採的等伺服器回送年齡退回去，其他的挖掉再等那一格的回送({@link #settle})。走路或收別格的時候世界可能變了，
+	 * 動手前再問一次能不能收；挖過了還沒等到回送(被打斷後回來)就接著等那一下。
+	 */
 	private Step take() {
 		if (taken) return null;
+		if (reply != null) return settle();
 		BlockPos cur = cur();
 		BlockState st = level.getBlockState(cur);
 		if (Crops.status(kit.guard::isOwned, level, cur, st) != Crops.Status.RIPE) return Steps.result(skip(CHANGED));
 		harvestedCrop = st.getBlock();
 		wasFarmland = Crops.farmlandAt(level, cur.below());
 		columnHeight = 1;
-		Step act;
 		if (target().way() == Way.PICK) {
 			// 甜莓叢還沒長滿時拿骨粉右鍵會施肥而不是採收(javap 26.3 SweetBerryBushBlock.useItemOn)；
 			// 優先拿空手或不是方塊的東西，免得守門員把它當成放置來檢查
-			UseBlock pick = new UseBlock(kit.guard, kit.tracker, kit.hands, cur, Crops::justPicked)
+			UseBlock pick = new UseBlock(kit.guard, kit.tracker, kit.hands, cur, Crops::justPicked).serverConfirmed()
 				.holding(s -> s.isEmpty() || !s.is(Items.BONE_MEAL) && !(s.getItem() instanceof BlockItem), s -> !s.is(Items.BONE_MEAL));
-			act = Steps.mapFailure(Steps.perform(pick), o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PICKED));
-		} else {
-			if (target().way() == Way.COLUMN) {
-				while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
-			}
-			Step dig = Steps.within(BREAK_GIVE_UP_TICKS, BreakBlock::stancePace, Steps.perform(new BreakBlock(kit.hands, cur)), _ -> skip(NOT_BROKEN));
-			act = Steps.mapFailure(dig, o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_BROKEN));
+			Step act = Steps.mapFailure(Steps.perform(pick), o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_PICKED));
+			return Steps.seq(Steps.run(_ -> sent = true), act, Steps.run(_ -> {
+				sent = false;
+				taken = true;
+			}));
 		}
-		return Steps.seq(Steps.run(_ -> sent = true), act, Steps.run(_ -> {
-			sent = false;
+		if (target().way() == Way.COLUMN) {
+			while (level.getBlockState(cur.above(columnHeight)).is(harvestedCrop)) columnHeight++;
+		}
+		// 挖掉的那一下有了就不再交給 BreakBlock：伺服器很快放回時它看到作物還在會接著挖，回送才是結果
+		Step dig = Steps.within(BREAK_GIVE_UP_TICKS, BreakBlock::stancePace,
+			Steps.until(_ -> reply != null, Steps.perform(new BreakBlock(kit.hands, cur))), _ -> skip(NOT_BROKEN));
+		return Steps.seq(Steps.mapFailure(dig, o -> skip(o.kind() == Outcome.Kind.REFUSED ? PROTECTED : NOT_BROKEN)), Steps.defer(this::settle));
+	}
+
+	/**
+	 * 等自己挖的那一下的伺服器回送(所有權追蹤到期會以沒有狀態結算)：那一格換掉了作物才算收到；回送的還是那種作物是伺服器放回來了，
+	 * 期限內沒有回送(或被之後在同一格的動作蓋掉)不知道結果，兩種都略過這一株。伺服器回了原本的作物、所有權追蹤還在等它延後挖掉時
+	 * 不算時間(到期一定會結算，見 {@code OwnershipTracker.DELAYED_DESTROY_SLACK_TICKS})。
+	 */
+	private Step settle() {
+		if (reply == null) return Steps.result(skip(CHANGED)); // 挖完了卻不是自己挖掉的：作物是別的原因沒了
+		BlockPos cur = cur();
+		Wait answered = Wait.until(_ -> reply.isDone()).atMost(OwnershipLedger.CONFIRM_TICKS + 1).pausedWhile(_ -> kit.tracker.breakDelayed(cur));
+		return Steps.seq(answered, Steps.defer(() -> {
+			Confirmation c = reply.getNow(null);
+			reply = null;
+			if (c == null || c.state() == null) return Steps.result(skip(UNCONFIRMED));
+			if (c.state().is(harvestedCrop)) return Steps.result(skip(SERVER_REFUSED));
 			taken = true;
+			return null;
 		}));
 	}
 
