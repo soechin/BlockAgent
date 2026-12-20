@@ -73,6 +73,12 @@ public final class ItemMatcher {
 	}
 
 	public static final ItemMatcher ANY = new ItemMatcher("", List.of(), DurPref.NONE);
+	/**
+	 * 挑工具的篩選(tool_match)比對不到時，錯誤訊息附上它比對什麼：純值只比附魔、藥水與自訂名稱(見 {@link ShorthandRule})，
+	 * 不比材質或物品 id，{@code diamond} 這種寫法什麼都比不到；工具種類本來就自動挑。
+	 */
+	public static final String TOOL_MATCH_SCOPE = "tool_match checks enchantments and custom names (best_dur/low_dur pick by durability), "
+		+ "not the tool's material or item id; the right tool type is picked automatically";
 
 	private final String raw;
 	private final List<Rule> rules;

@@ -1395,7 +1395,8 @@ public final class MineTask extends Task {
 	}
 
 	private Outcome noMatchingTool() {
-		return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool matching " + toolMatcher.raw() + " left for " + label)
+		return Outcome.unmet(ErrorCode.MISSING_TOOL, "no suitable tool matching " + toolMatcher.raw() + " left for " + label
+			+ " (" + ItemMatcher.TOOL_MATCH_SCOPE + ")")
 			.hint("craft or equip a matching tool first");
 	}
 

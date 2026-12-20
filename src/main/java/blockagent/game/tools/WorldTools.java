@@ -109,7 +109,8 @@ final class WorldTools {
 			Hints.DESTRUCTIVE, Schema.object().string("block", "Block id or group: log, stone, coal_ore, iron_ore (incl. deepslate)...", true)
 				.integer("count", null, true).range(1, 640).integer("radius", null, false).range(8, 96).def(48)
 				.bool("search", "If not enough are loaded, explore outward (up to 5 min)", false).def(false)
-				.string("tool_match", "Optional tool filter for target blocks: fortune, silk_touch, best_dur...", false),
+				.string("tool_match", "Optional tool filter for target blocks by enchantment or custom name, not material: fortune, "
+					+ "silk_touch, best_dur...", false),
 			args -> {
 				Args g = new Args(args);
 				List<Block> blocks = parseBlockGroup(g.str("block"));
@@ -125,7 +126,7 @@ final class WorldTools {
 						if (Inv.findBestMiningTool(mc.player, st, toolMatcher, true) < 0) {
 							return ToolResult.error(ErrorCode.MISSING_TOOL,
 								Kv.of().put("block", label).put("tool_match", toolMatcher.raw()),
-								"no suitable tool matching " + toolMatcher.raw() + " in inventory",
+								"no suitable tool matching " + toolMatcher.raw() + " in inventory (" + ItemMatcher.TOOL_MATCH_SCOPE + ")",
 								"craft or enchant a matching tool, or omit tool_match");
 						}
 					} else if (st.requiresCorrectToolForDrops() && !creative) {

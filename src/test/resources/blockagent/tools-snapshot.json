@@ -595,7 +595,7 @@
         },
         "tool_match": {
           "type": "string",
-          "description": "Optional tool filter: silk_touch, fortune, efficiency:3, best_dur..."
+          "description": "Optional tool filter by enchantment or custom name, not material: silk_touch, fortune, efficiency:3, best_dur..."
         },
         "replace": {
           "type": "boolean",
@@ -1001,7 +1001,7 @@
         },
         "tool_match": {
           "type": "string",
-          "description": "Optional tool filter for target blocks: fortune, silk_touch, best_dur..."
+          "description": "Optional tool filter for target blocks by enchantment or custom name, not material: fortune, silk_touch, best_dur..."
         },
         "replace": {
           "type": "boolean",

@@ -188,7 +188,8 @@ final class ActionTools {
 				+ "only what lands within pickup reach is collected, the rest stays on the ground (goto there to collect it, or use mine). "
 				+ "Optional tool_match selects a specific tool by enchantment/durability (e.g. silk_touch, fortune).",
 			Hints.DESTRUCTIVE, xyz(Schema.object())
-				.string("tool_match", "Optional tool filter: silk_touch, fortune, efficiency:3, best_dur...", false),
+				.string("tool_match", "Optional tool filter by enchantment or custom name, not material: silk_touch, fortune, "
+					+ "efficiency:3, best_dur...", false),
 			args -> {
 				Args g = new Args(args);
 				BlockPos p = pos(g, "");
@@ -209,7 +210,7 @@ final class ActionTools {
 						&& Inv.findBestMiningTool(mc.player, before, toolMatcher, true) < 0) {
 						return ToolResult.error(ErrorCode.MISSING_TOOL,
 							Kv.of().put("block", RuleGuard.shortId(before)).put("tool_match", toolMatcher.raw()),
-							"no suitable tool matching " + toolMatcher.raw() + " in inventory",
+							"no suitable tool matching " + toolMatcher.raw() + " in inventory (" + ItemMatcher.TOOL_MATCH_SCOPE + ")",
 							"equip or craft a matching tool, or omit tool_match");
 					}
 					return a.tasks.start(new BreakTask(a.kit, p, toolMatcher), replace, null);
