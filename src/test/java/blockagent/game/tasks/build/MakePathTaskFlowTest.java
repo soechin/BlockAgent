@@ -2,6 +2,7 @@ package blockagent.game.tasks.build;
 
 import blockagent.core.Event;
 import blockagent.core.nav.NavCosts;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.world.Hazards;
 import blockagent.fake.FakeClient;
 import blockagent.game.ActionLog;
@@ -337,7 +338,7 @@ class MakePathTaskFlowTest {
 		assertTrue(done.text().contains("code=MISSING_TOOL"), "缺工具：" + done.text());
 		assertFalse(done.text().contains("bedrock"), "不說成基岩那種挖不動的方塊：" + done.text());
 		assertTrue(done.text().contains(" protected=0 "), "沒工具不算受保護：" + done.text());
-		assertFalse(done.text().contains("rejected_moves protected="), "沒工具不算受保護：" + done.text());
+		assertFalse(done.text().contains("rejected_moves " + NavOutcome.REJECTED_MOVES_MEANING + " protected="), "沒工具不算受保護：" + done.text());
 		assertEquals(3, s.task.route().getLast().getX(), "開到牆前：" + s.task.route().getLast() + " " + done.text());
 		assertTrue(done.text().contains("dug=0"), "牆沒被徒手挖：" + done.text());
 	}

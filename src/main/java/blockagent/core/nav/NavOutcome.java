@@ -83,7 +83,7 @@ public record NavOutcome(
 	 * 所以會遠大於搜尋的節點數。{@code danger} 也包含要墊方塊的格子已經被佔住(不可替換)，不只是岩漿與傷害方塊；
 	 * {@code missing_tool} 是擋路的方塊要有身上沒有的工具才挖得動。
 	 */
-	static final String REJECTED_MOVES_MEANING = "(how often the search turned a candidate step down, by reason; counts tries, "
+	public static final String REJECTED_MOVES_MEANING = "(how often the search turned a candidate step down, by reason; counts tries, "
 		+ "not blocks; missing_tool means a block in the way needs a tool you do not carry; danger also counts spots already "
 		+ "filled where a block would be placed)";
 
