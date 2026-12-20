@@ -17,6 +17,7 @@ import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.BlueprintPlanner.PillarWorld;
 import blockagent.core.world.BlueprintPlanner.ScaffoldGoal;
 import blockagent.core.world.MinePlanner;
+import blockagent.game.ActionLog;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.act.BreakBlock;
@@ -378,6 +379,7 @@ public final class MineTask extends Task {
 			// 上一次挖它還沒結算又挖到同一格：上一次是被伺服器放回來的，退掉，這一次也不算
 			mined--;
 			minedPositions.remove(imm);
+			finish.noDrops(imm);
 			giveUpOn(imm);
 			return;
 		}
@@ -385,6 +387,7 @@ public final class MineTask extends Task {
 		mined++;
 		minedPositions.add(imm);
 		unsettled.put(imm, kit.tick());
+		finish.expectDrops(imm);
 		activeCluster.remove(imm);
 		// 每挖掉一格目標可能打開新視線或站上新高度，清空先前暫時走不到的清單以重新評估
 		unreachableSet.clear();
@@ -464,17 +467,10 @@ public final class MineTask extends Task {
 		} else {
 			if (collected >= count) return unsettled.isEmpty() ? null : nextTick();
 			if (!canReceiveTarget(mc.player)) return Steps.result(inventoryFullOutcome());
-			if (mined > batchStartMined) {
-				int batchMined = mined - batchStartMined;
-				int batchCap = Inv.freeSlots(mc.player) == 0 ? 1 : Math.min(Math.max(1, count - collected), DRY_BREAK_LIMIT);
-				boolean shouldPickup = treeTarget
-					? batchMined >= Math.max(1, count - collected)
-					: (collected + finish.nearbyTargetDropsCount(mc) >= count || batchMined >= batchCap);
-				if (shouldPickup) {
-					if (!unsettled.isEmpty()) return nextTick();
-					Step collect = treeTarget ? finish.steps() : finish.pickupAvailable();
-					return Steps.seq(collect, Steps.defer(this::afterBatchPickup));
-				}
+			if (pickupFirst(mc)) {
+				if (!unsettled.isEmpty()) return nextTick();
+				Step collect = treeTarget ? finish.steps() : finish.pickupAvailable();
+				return Steps.seq(collect, Steps.defer(this::afterBatchPickup));
 			}
 		}
 		if (roundAt == kit.tick()) return nextTick();
@@ -489,6 +485,7 @@ public final class MineTask extends Task {
 		if (target == null) {
 			target = pickNextLocalTarget(mc);
 			toTarget.reset();
+			if (target != null && !creativeMode) logTarget(mc, target);
 		}
 		if (target == null) {
 			if (search && (exploreGoal != null || !exploreInitialized || !exploreQueue.isEmpty())) return explore();
@@ -548,6 +545,29 @@ public final class MineTask extends Task {
 		}, handled);
 	}
 
+	/**
+	 * 挑下一個目標之前要不要先撿(生存模式)。砍樹照這一批砍了幾根。其他的照地上的夠不夠(R188)：
+	 * 實收加上附近撿得起來的掉落物、加上剛挖掉還在等掉落物出現的格子(每格至少一個)已經夠了；
+	 * 或是加上試過沒撿到的才夠，而上一次撿取之後又挖過(撿取時會再試它們)；或是這一批挖滿了。
+	 * 只有這些都不成立，也就是確定撿不回來的不算、還是不夠時，才挖新的補數量。
+	 */
+	private boolean pickupFirst(Minecraft mc) {
+		int batchMined = mined - batchStartMined;
+		if (treeTarget) return batchMined > 0 && batchMined >= Math.max(1, count - collected);
+		int expected = collected + finish.nearbyTargetDropsCount(mc) + finish.awaitedDrops(mc);
+		if (expected >= count) return true;
+		if (finish.minedSincePickup() && expected + finish.leftTargetDropsCount(mc) >= count) return true;
+		int batchCap = Inv.freeSlots(mc.player) == 0 ? 1 : Math.min(Math.max(1, count - collected), DRY_BREAK_LIMIT);
+		return batchMined > 0 && batchMined >= batchCap;
+	}
+
+	/** 挑了新目標：寫進動作紀錄({@code mine_target})，連同當下實收、挖了幾格與地上的掉落物，查多挖用。 */
+	private void logTarget(Minecraft mc, BlockPos t) {
+		kit.log.log(ActionLog.Source.ai, "mine_target", "pos=" + Fmt.pos(t) + " collected=" + collected + " mined=" + mined
+			+ " drops_nearby=" + finish.nearbyTargetDropsCount(mc) + " drops_awaited=" + finish.awaitedDrops(mc)
+			+ " drops_left=" + finish.leftTargetDropsCount(mc));
+	}
+
 	private Step afterBatchPickup() {
 		Minecraft mc = Minecraft.getInstance();
 		refreshCollected(mc);
@@ -595,7 +615,10 @@ public final class MineTask extends Task {
 		if (isMineTarget(state)) {
 			mined--;
 			minedPositions.remove(imm);
+			finish.noDrops(imm);
 			giveUpOn(imm);
+		} else {
+			finish.breakConfirmed(imm, kit.tick());
 		}
 	}
 
@@ -614,6 +637,7 @@ public final class MineTask extends Task {
 				it.remove();
 				mined--;
 				minedPositions.remove(pos);
+				finish.noDrops(pos);
 				giveUpOn(pos);
 				continue;
 			}
@@ -621,6 +645,7 @@ public final class MineTask extends Task {
 				it.remove();
 				mined--;
 				minedPositions.remove(pos);
+				finish.noDrops(pos);
 				unconfirmed.add(pos);
 				activeCluster.remove(pos);
 				if (pos.equals(target)) target = null;

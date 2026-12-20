@@ -10,6 +10,7 @@ import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
+import blockagent.game.ActionLog;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
 import blockagent.game.nav.Goals;
@@ -51,8 +52,9 @@ final class MineFinish {
 	/** 高處樹葉卡掉落物時可能需分段搭柱並逐層打破樹葉，收尾上限放寬至 30 秒。 */
 	private static final int PICKUP_HIGH_TICKS = 30 * 20;
 	/**
-	 * 最後一格挖掉後最多等 6 tick 讓掉落物出現，看到就不等。伺服器在挖掉方塊的同一次處理裡生成掉落物
-	 * (javap 26.3 {@code ServerPlayerGameMode.destroyBlock} → {@code Block.playerDestroy} → {@code dropResources})，客戶端晚一個來回看到。
+	 * 伺服器確認挖掉一格後，最多等 6 tick 讓那一格的掉落物出現，看到就不等。伺服器在挖掉方塊的同一次處理裡生成掉落物
+	 * (javap 26.3 {@code ServerPlayerGameMode.destroyBlock} → {@code Block.playerDestroy} → {@code dropResources})，客戶端晚一個來回看到；
+	 * 方塊回送與掉落物出現誰先到客戶端沒有核對過，所以從確認那一刻起算。
 	 * 設計取捨：6 tick 涵蓋 300 ms 的來回延遲，更慢的連線會漏撿最後一格的掉落物。
 	 */
 	private static final int PICKUP_SPAWN_WAIT_TICKS = 6;
@@ -61,6 +63,12 @@ final class MineFinish {
 	/** 掉落物比玩家腳高超過這麼多格時視為卡在高處，若走不過去可清掉下方可挖的天然支撐讓它掉下(幾何推導：站立頭高約 1.8，1.5 以上即需抬頭找)。 */
 	private static final double HIGH_DROP_DELTA_Y = 1.5;
 	private static final int MAX_DROP_AGE_TICKS = 20 * 120;
+	/**
+	 * 新出現的掉落物離一格中心水平多遠以內算是那一格的：原版從格子中心水平各偏 ±0.25 生成({@code Block.popResource}，
+	 * javap 26.3 {@code Mth.nextDouble(random, -0.25, 0.25)})，{@code ItemEntity} 的建構式再給水平各 ±0.1 格/tick 的初速，會滑出一點；
+	 * 取 1 格是設計取捨，滑多遠未驗證。
+	 */
+	private static final double DROP_FROM_CELL = 1.0;
 	/** 回報最多列幾個沒撿到的掉落物：同 {@code LivestockTask} 的 drops_left 列 5 個，讓結果維持一行，多的只算數量。 */
 	private static final int MAX_LISTED_MISSED = 5;
 
@@ -85,6 +93,10 @@ final class MineFinish {
 	private final Map<Integer, String> leftDrops = new LinkedHashMap<>();
 	private int pickupRanAtMined = -1;
 	private boolean pickupTimedOut;
+	/** 挖掉了、還沒看到掉落物的目標格 → 等到第幾 tick(伺服器還沒確認時是 {@link Long#MAX_VALUE})。 */
+	private final Map<BlockPos, Long> awaiting = new LinkedHashMap<>();
+	/** 已經看過、對過是哪一格掉的掉落物(實體 id)。 */
+	private final Set<Integer> seenDrops = new HashSet<>();
 
 	MineFinish(Kit kit, MineTask owner) {
 		this.kit = kit;
@@ -141,12 +153,74 @@ final class MineFinish {
 		return false;
 	}
 
-	/** 附近尚未放棄的目標掉落物數量(不含遠處墜落至下方的掉落物)。 */
+	/** 附近還沒放棄、撿得起來的目標掉落物數量(不含遠處墜落至下方的掉落物)；撿取時挑的也是這些({@link #candidate})。 */
 	int nearbyTargetDropsCount(Minecraft mc) {
 		if (Creative.isCreative(mc)) return 0;
 		return findMinedDrops(mc, false).stream()
-			.filter(e -> !leftDrops.containsKey(e.getId()) && owner.isTargetYieldItem(e.getItem().getItem()))
+			.filter(e -> candidate(mc, e) && owner.isTargetYieldItem(e.getItem().getItem()))
 			.mapToInt(e -> e.getItem().getCount()).sum();
+	}
+
+	/** 試過沒撿到、還在附近地上的目標掉落物數量。 */
+	int leftTargetDropsCount(Minecraft mc) {
+		if (Creative.isCreative(mc) || leftDrops.isEmpty()) return 0;
+		return findMinedDrops(mc, false).stream()
+			.filter(e -> leftDrops.containsKey(e.getId()) && owner.isTargetYieldItem(e.getItem().getItem()))
+			.mapToInt(e -> e.getItem().getCount()).sum();
+	}
+
+	/** 上一次撿取之後又挖過目標：撿取時會把試過沒撿到的再試一次(挖掉的格子可能讓路通了)。 */
+	boolean minedSincePickup() {
+		return pickupRanAtMined != owner.minedCount();
+	}
+
+	/** 撿取時挑得到的掉落物：還沒放棄、背包放得下。 */
+	private boolean candidate(Minecraft mc, ItemEntity e) {
+		return !leftDrops.containsKey(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem());
+	}
+
+	// ---- 掉落物還沒出現的格子 ----
+
+	/** 剛挖掉一格目標(伺服器還沒確認)：開始等它的掉落物。 */
+	void expectDrops(BlockPos cell) {
+		awaiting.put(cell, Long.MAX_VALUE);
+	}
+
+	/** 伺服器確認挖掉了：從這一 tick 起最多再等 {@link #PICKUP_SPAWN_WAIT_TICKS}。 */
+	void breakConfirmed(BlockPos cell, long tick) {
+		awaiting.computeIfPresent(cell, (_, _) -> tick + PICKUP_SPAWN_WAIT_TICKS);
+	}
+
+	/** 這一格沒挖成(被放回來或沒確認)：不等它的掉落物。 */
+	void noDrops(BlockPos cell) {
+		awaiting.remove(cell);
+	}
+
+	/**
+	 * 挖掉了、掉落物還沒出現也還沒等到期限的格子數。新出現的目標掉落物算在水平 {@link #DROP_FROM_CELL} 格內、
+	 * 不比它低的最近那一格；之前就看過的掉落物不算新出現。
+	 */
+	int awaitedDrops(Minecraft mc) {
+		if (Creative.isCreative(mc)) return 0;
+		long now = kit.tick();
+		awaiting.values().removeIf(until -> until < now);
+		for (ItemEntity e : findMinedDrops(mc, false)) {
+			if (!seenDrops.add(e.getId()) || !owner.isTargetYieldItem(e.getItem().getItem())) continue;
+			BlockPos from = null;
+			double best = Double.MAX_VALUE;
+			for (BlockPos cell : awaiting.keySet()) {
+				double dx = Math.abs(e.getX() - (cell.getX() + 0.5d));
+				double dz = Math.abs(e.getZ() - (cell.getZ() + 0.5d));
+				if (dx > DROP_FROM_CELL || dz > DROP_FROM_CELL || e.getY() > cell.getY() + 1.0d) continue;
+				double d = dx * dx + dz * dz;
+				if (d < best) {
+					best = d;
+					from = cell;
+				}
+			}
+			if (from != null) awaiting.remove(from);
+		}
+		return awaiting.size();
 	}
 
 	/** 結案或判斷實收失敗時，還留在地上沒撿起的目標掉落物數量(含從懸空平台或深井墜落至下方的掉落物)。 */
@@ -167,9 +241,9 @@ final class MineFinish {
 		return !owner.canReceiveTarget(mc.player);
 	}
 
-	/** 最後一格剛挖掉，掉落物可能還沒出現：等一下。 */
+	/** 最近挖掉的幾格，掉落物可能還沒出現：等到每一格的都出現，或過了各自的期限。 */
 	private Step dropsAppear() {
-		return Wait.until(m -> !findMinedDrops(m).isEmpty()).atMost(PICKUP_SPAWN_WAIT_TICKS);
+		return Wait.until(m -> awaitedDrops(m) == 0).atMost(PICKUP_SPAWN_WAIT_TICKS);
 	}
 
 	// ---- 1) 高處：打掉撐著掉落物的樹葉 ----
@@ -246,8 +320,12 @@ final class MineFinish {
 		pickupTimedOut = false;
 		Step collect = Steps.seq(dropsAppear(), Steps.loop(this::nextGroundDrop));
 		return Steps.seq(Steps.run(_ -> collecting = true),
-			Steps.within(PICKUP_TICKS, Steps.until(this::full, collect), _ -> {
+			Steps.within(PICKUP_TICKS, Steps.until(this::full, collect), m -> {
 				pickupTimedOut = true;
+				// 這一趟沒輪到或沒撿完的不再等：下一趟撿取(又挖過目標之後)再試
+				for (ItemEntity e : findMinedDrops(m)) {
+					if (candidate(m, e)) leave(e, "pickup_timeout");
+				}
 				return Outcome.OK;
 			}),
 			Steps.run(_ -> collecting = false));
@@ -256,7 +334,7 @@ final class MineFinish {
 	private Step nextGroundDrop() {
 		Minecraft mc = Minecraft.getInstance();
 		ItemEntity closest = findMinedDrops(mc).stream()
-			.filter(e -> !leftDrops.containsKey(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem()))
+			.filter(e -> candidate(mc, e))
 			.min(Comparator.comparingDouble(e -> e.distanceToSqr(mc.player))).orElse(null);
 		if (closest == null) return null;
 		ItemEntity drop = closest;
@@ -285,10 +363,14 @@ final class MineFinish {
 			}
 		}
 		// 掉落物滾到別格就重新算要站哪裡
+		int had = mc.player.getInventory().countItem(drop.getItem().getItem());
 		Step walk = Steps.until(_ -> !drop.blockPosition().equals(at),
 			Pickup.walk(owner, Goals.pickup(mc.level, drop), drop, (_, why) -> leave(drop, why == null ? "not_picked_up" : walkReason(why))));
-		return Steps.seq(walk, Steps.run(_ -> {
-			if (!drop.isAlive()) owner.markProgress();
+		return Steps.seq(walk, Steps.run(m -> {
+			if (drop.isAlive()) return;
+			owner.markProgress();
+			// 不見了但背包沒多：別人撿走、合併進旁邊的掉落物或消失
+			logPickup(drop, m.player.getInventory().countItem(drop.getItem().getItem()) > had ? "picked_up" : "gone");
 		}));
 	}
 
@@ -306,7 +388,14 @@ final class MineFinish {
 
 	private Outcome leave(ItemEntity drop, String reason) {
 		leftDrops.put(drop.getId(), reason);
+		logPickup(drop, reason);
 		return Outcome.OK;
+	}
+
+	/** 一次撿取的結果寫進動作紀錄({@code mine_pickup})：哪個掉落物、在哪裡、撿到或為什麼沒撿到。 */
+	private void logPickup(ItemEntity drop, String result) {
+		kit.log.log(ActionLog.Source.ai, "mine_pickup", "drop=" + Inv.id(drop.getItem()) + " count=" + drop.getItem().getCount()
+			+ " at=" + Fmt.exact(drop.position()) + " result=" + result);
 	}
 
 	/**

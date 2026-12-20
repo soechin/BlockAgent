@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊，
  * 以及一格挖太久就放手、連續幾個目標走不到以受困結案(搜尋預算用完的不算)、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、
- * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下、走不到的掉落物列出位置與原因。
+ * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下、走不到的掉落物列出位置與原因、先前沒撿到的掉落物在挖新目標之前再撿一次。
  * 導航往下挖與墊高靠替身自訂的挖墊代價，而且不受重力，走到的 tick 只代表替身；工具層的開工前檢查與提醒、真的工具耐久與附魔、
  * 原版的樹與掉落物、真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵由驗收題庫 {@code @mine} 守。
  */
@@ -734,6 +734,7 @@ class MineTaskFlowTest {
 		assertEquals("task_failed", failed.type(), failed.text());
 		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=1 "), failed.text());
 		assertTrue(failed.text().contains("drops_left=1"), failed.text());
+		assertTrue(failed.text().contains(":pickup_timeout"), failed.text());
 		assertEquals(0, s.c.count(Items.RAW_IRON));
 		assertEquals(1, s.c.dropsOnGround().size());
 		long spent = s.h.tick - brokenAt[0];
@@ -767,6 +768,65 @@ class MineTaskFlowTest {
 		assertTrue(failed.text().contains("drops_left=1"), failed.text());
 		assertTrue(failed.text().contains("drops_missed=raw_iron@10,64,0:budget_exhausted"), failed.text());
 		assertEquals(1, s.c.dropsOnGround().size());
+	}
+
+	/**
+	 * R188：8 格鐵礦疊成 2×2×2 的一群，遠一點另有 2 格。最先挖的 2 格，掉落物彈進礦群旁一格深的坑；
+	 * 第一次走去坑裡撿時搜尋額度用完(之後再挖一格就找得到路)。任務先把礦群挖完，
+	 * 再回去撿坑裡那 2 個湊滿 8 個，不挖外圍那 2 格；動作紀錄有挑目標與每次撿取的結果。
+	 */
+	@Test
+	void dropsLeftEarlierAreFetchedBeforeMiningPastTheCluster(@org.junit.jupiter.api.io.TempDir java.nio.file.Path logs) throws java.io.IOException {
+		Site s = new Site();
+		List<BlockPos> cluster = new java.util.ArrayList<>();
+		for (int x = 6; x <= 7; x++) {
+			for (int y = 64; y <= 65; y++) {
+				for (int z = 0; z <= 1; z++) cluster.add(new BlockPos(x, y, z));
+			}
+		}
+		cluster.forEach(p -> s.c.block(p, Blocks.IRON_ORE));
+		List<BlockPos> outer = List.of(new BlockPos(-7, 64, -7), new BlockPos(-7, 64, -6));
+		outer.forEach(p -> s.c.block(p, Blocks.IRON_ORE));
+		BlockPos pit = new BlockPos(9, 63, 3);
+		s.c.block(pit, Blocks.AIR);
+		s.c.block(pit.below(), Blocks.STONE);
+		java.util.Set<Integer> seen = new java.util.HashSet<>();
+		int[] intoPit = {0};
+		// 擋住坑的那一刻已經送出幾次 stop_break；-1 是還沒擋過
+		int[] blockedAtBreaks = {-1};
+		s.c.eachTick(() -> {
+			for (ItemEntity drop : s.c.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(-8, 60, -8, 12, 70, 8))) {
+				if (seen.add(drop.getId()) && intoPit[0] < 2) {
+					s.c.move(drop, pit.getX() + 0.5, pit.getY(), pit.getZ() + 0.5);
+					intoPit[0]++;
+				}
+			}
+			long breaks = s.c.sent.stream().filter(x -> x.contains("stop_break")).count();
+			boolean toPit = s.h.nav.busy && s.h.nav.goal != null && s.h.nav.goal.reached(pit.getX(), pit.getY(), pit.getZ());
+			if (toPit && blockedAtBreaks[0] < 0) blockedAtBreaks[0] = (int) breaks;
+			s.c.noPath = toPit && blockedAtBreaks[0] == breaks;
+			s.c.noPathBecause = NavOutcome.Reason.BUDGET_EXHAUSTED;
+		});
+		s.h.kit.log.open(logs);
+		s.start(8);
+
+		Event done = s.finish(4000);
+
+		assertTrue(blockedAtBreaks[0] >= 0, "第一次走去坑裡撿時被擋過");
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=8/8 mined=8 "), done.text());
+		for (BlockPos p : outer) assertTrue(s.c.serverBlock(p).is(Blocks.IRON_ORE), "不挖外圍的 " + p.toShortString());
+		assertEquals(8, s.c.count(Items.RAW_IRON));
+		List<String> log = java.nio.file.Files.readAllLines(s.h.kit.log.file()).stream()
+			.map(line -> com.google.gson.JsonParser.parseString(line).getAsJsonObject())
+			.filter(o -> o.get("action").getAsString().startsWith("mine_"))
+			.map(o -> o.get("action").getAsString() + " " + o.get("result").getAsString()).toList();
+		// 第一次撿完：4 個到手、坑裡 2 個沒撿到，還不夠，接著挖礦群剩下的
+		assertTrue(log.stream().anyMatch(l -> l.startsWith("mine_target ") && l.endsWith(" collected=4 mined=6 drops_nearby=0 drops_awaited=0 drops_left=2")),
+			String.join("\n", log));
+		assertEquals(2, log.stream().filter(l -> l.equals("mine_pickup drop=raw_iron count=1 at=9.50,63.00,3.50 result=budget_exhausted")).count(),
+			String.join("\n", log));
+		assertTrue(log.contains("mine_pickup drop=raw_iron count=1 at=9.50,63.00,3.50 result=picked_up"), String.join("\n", log));
 	}
 
 	private static ItemStack enchanted(Site s, net.minecraft.world.item.Item item,
