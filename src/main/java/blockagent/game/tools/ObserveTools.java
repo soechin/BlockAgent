@@ -67,7 +67,8 @@ final class ObserveTools {
 	private static ToolDef getSurroundingsTool(ToolHost a) {
 		return ToolDef.of("get_surroundings", "Nearby summary: ground, light, terrain, biome directions, time, weather, notable blocks "
 				+ "with owner (incl. written signs), item frames, mobs per species (nearest id; villager jobs), vehicles, dropped items.",
-			Hints.READ, Schema.object().integer("radius", null, false).range(4, 48).def(16)
+			Hints.READ, Schema.object().integer("radius", "Blocks within this distance; mobs, items, vehicles and frames within a box "
+					+ "reaching this far along each axis, so a corner one's dist can be up to 1.7x radius", false).range(4, 48).def(16)
 				.bool("detail", "List more entries", false).def(false).build(),
 			args -> {
 				Args g = new Args(args);

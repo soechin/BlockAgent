@@ -20,6 +20,7 @@
       "properties": {
         "radius": {
           "type": "integer",
+          "description": "Blocks within this distance; mobs, items, vehicles and frames within a box reaching this far along each axis, so a corner one\u0027s dist can be up to 1.7x radius",
           "minimum": 4,
           "maximum": 48,
           "default": 16
@@ -464,7 +465,7 @@
   },
   {
     "name": "goto",
-    "description": "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); give y for another level. Refused when every column within range is void. If the route put down or broke blocks, the result (also on failure) has placed\u003dN (blocks put down as steps or bridges), dug\u003dN (existing blocks broken) and scaffold_left (placed blocks still there); none of these means nothing was placed or broken.",
+    "description": "Walk to a position. Omit y to follow the terrain (good for rough terrain): near the target it only accepts existing spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); give y for another level. Refused when every column within range is void. If the route put down or broke blocks, the result (also on failure) has placed\u003dN (blocks put down as steps or bridges), dug\u003dN (existing blocks broken) and scaffold_left (placed blocks still there); none of these means nothing was placed or broken. If the destination is within 16 blocks of a ranged hostile or 8 of a melee one (those within 64 blocks of you, plus ones you recently fled), a destination_hostile event lists them; without y only horizontal distance counts, so mobs in caves far below or above are included.",
     "inputSchema": {
       "type": "object",
       "properties": {

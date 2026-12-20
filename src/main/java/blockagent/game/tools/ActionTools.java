@@ -8,6 +8,7 @@ import blockagent.core.nav.Goal;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Hands;
 import blockagent.game.scan.BlockScan;
+import blockagent.game.scan.DangerZones;
 import blockagent.game.scan.Reach;
 import blockagent.game.Fmt;
 import blockagent.game.Inv;
@@ -120,7 +121,11 @@ final class ActionTools {
 			+ "spots to stand on (or float on water) within range, on the layer closest to your height (reported as layer_y); "
 			+ "give y for another level. Refused when every column within range is void. "
 			+ "If the route put down or broke blocks, the result (also on failure) has placed=N (blocks put down as steps or bridges), "
-			+ "dug=N (existing blocks broken) and scaffold_left (placed blocks still there); none of these means nothing was placed or broken.",
+			+ "dug=N (existing blocks broken) and scaffold_left (placed blocks still there); none of these means nothing was placed or broken. "
+			+ "If the destination is within " + DangerZones.AVOID_RANGED_RADIUS + " blocks of a ranged hostile or "
+			+ DangerZones.AVOID_MELEE_RADIUS + " of a melee one (those within " + DangerZones.LIVE_RANGE + " blocks of you, plus ones you "
+			+ "recently fled), a destination_hostile event lists them; without y only horizontal distance counts, so mobs in caves "
+			+ "far below or above are included.",
 			Hints.ACTION, Schema.object().integer("x", null, true).integer("y", null, false).integer("z", null, true)
 				.integer("range", "Arrival distance", false).range(0, 32).def(1),
 			args -> {

@@ -30,7 +30,8 @@ public final class DangerZones {
 	public static final double AVOID_COEFFICIENT = 4.0;
 	/** 脫身時記住的怪物位置要避開多久(tick)。 */
 	public static final int DANGER_MEMORY_TICKS = 60 * 20;
-	private static final double LIVE_RANGE = 64;
+	/** 看當下威脅的範圍(離自己的格數)；goto 的說明引用它。 */
+	public static final int LIVE_RANGE = 64;
 	private static final int MAX_REMEMBERED = 24;
 	private final List<Zone> remembered = new ArrayList<>();
 	/** 主執行緒每 10 tick 更新的快照：Baritone 在背景執行緒算路線，不能在那裡讀遊戲世界的生物。 */
