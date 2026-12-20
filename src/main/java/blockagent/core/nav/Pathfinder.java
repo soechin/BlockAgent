@@ -642,8 +642,24 @@ public final class Pathfinder {
 			if (node.parent == null || node.committed || approachH(node) >= startH - EPS) return;
 			Node best = bestApproachNode;
 			if (best != null && (approachH(node) > approachH(best) || (approachH(node) == approachH(best) && node.g >= best.g))) return;
-			if (!isValidPartialStop(node, view)) return;
+			if (!canWaitAt(view, node.x, node.y, node.z) || !view.partialStopAllowed(node.x, node.y, node.z)) return;
 			bestApproachNode = node;
+		}
+
+		/**
+		 * 先安全靠近停下來的地方要待得住：站在地上、攀在梯子上，或是一格深的淺水(腳在水裡、頭上是空氣、腳下有地板；
+		 * 和遊戲層 {@code ShoreExit} 的淺水、{@code WaterFloat.hasShallowFooting} 同一個意思)。深水裡停不住，只能一直游，
+		 * 走不到目標時人就泡在水裡結案。邊界與預算用完的部分路徑走完會接著找路，不受這條限制(跨大片水域時停點就在水上)。
+		 */
+		static boolean canWaitAt(NavGrid view, int x, int y, int z) {
+			if (!Double.isNaN(ActionRules.standSurfaceY(view, x, y, z))) return true;
+			Cell feet = view.cell(x, y, z);
+			if (feet.isClimbable()) return true;
+			if (!feet.isWater()) return false;
+			Cell head = view.cell(x, y + 1, z);
+			Cell below = view.cell(x, y - 1, z);
+			return head.isKnown() && head.passable() && !head.isWater() && !head.isHarmful()
+				&& below.isKnown() && below.floorBelowFeet() && !below.isHarmful();
 		}
 
 		/**

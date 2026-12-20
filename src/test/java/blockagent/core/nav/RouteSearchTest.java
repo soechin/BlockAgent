@@ -597,6 +597,41 @@ class RouteSearchTest {
 		assertTrue(plain.result().steps().isEmpty());
 	}
 
+	/**
+	 * 目標在深水湖中央一根石柱的頂上，不挖不放上不去：先安全靠近停在岸上，不停在石柱旁邊的深水裡(深水裡停不住，結案時人泡在水裡)。
+	 * 湖有一格淺灘時可以停在淺灘上(腳在水裡、頭在空氣裡、腳下有地板)。
+	 */
+	@Test
+	void approachStopsOnGroundOrShallowsNotDeepWater() {
+		PathRules walker = PathRules.FREE.walkOnly().approach(true);
+		Goal top = new Goal.Block(12, 5, 0);
+		for (boolean shallows : new boolean[]{false, true}) {
+			SyntheticGrid g = field();
+			for (int x = 4; x <= 20; x++) {
+				for (int z = -8; z <= 8; z++) {
+					for (int y = -3; y <= 0; y++) g.water(x, y, z);
+				}
+			}
+			if (shallows) {
+				for (int z = -8; z <= 8; z++) g.stone(10, -1, z).stone(10, -2, z).stone(10, -3, z);
+			}
+			g.fill(12, -3, 0, 12, 4, 0, Cell.solid(15.0, true, true));
+			Run r = run(g, 0, 1, 0, top, walker, 0, SearchConfig.defaults(), ROUND);
+			List<PathStep> steps = r.result().steps();
+			assertEquals(SearchResult.Status.PARTIAL, r.status(), "shallows=" + shallows);
+			assertEquals(RouteSearch.Source.APPROACH, r.source(), "shallows=" + shallows);
+			PathStep last = steps.get(steps.size() - 1);
+			String stop = last.toX() + "," + last.toY() + "," + last.toZ();
+			System.out.printf(Locale.ROOT, "[approach-water] shallows=%s stop=%s steps=%d%n", shallows, stop, steps.size());
+			Cell feet = g.cell(last.toX(), last.toY(), last.toZ());
+			if (shallows) {
+				assertEquals(10, last.toX(), "淺灘比岸邊靠近石柱，停在淺灘上：" + stop);
+			} else {
+				assertFalse(feet.isWater(), "沒有淺灘時停在岸上：" + stop);
+			}
+		}
+	}
+
 	/** 回程額度用完之後：只走已經逐步驗證過、反過來走得回去的那幾步。 */
 	@Test
 	void withoutReturnBudgetOnlyTakesVerifiedSteps() {

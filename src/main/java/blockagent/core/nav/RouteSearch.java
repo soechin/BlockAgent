@@ -279,7 +279,8 @@ public final class RouteSearch {
 	}
 
 	/**
-	 * 回程沒有確認時退到哪裡：已經逐步驗證過的那幾步裡，最後一個准許停下、而且比出發時更靠近目標的站位。
+	 * 回程沒有確認時退到哪裡：已經逐步驗證過的那幾步裡，最後一個准許停下、而且比出發時更靠近目標的站位
+	 * (先安全靠近的停點另外要待得住，見 {@link Pathfinder.Session#canWaitAt})。
 	 * 回傳要走幾步；0 表示沒有這種站位。
 	 */
 	private int verifiedStop() {
@@ -287,6 +288,7 @@ public final class RouteSearch {
 		for (int n = steppedBack; n > 0; n--) {
 			PathStep s = approach.get(n - 1);
 			if (grid.partialStopAllowed(s.toX(), s.toY(), s.toZ())
+				&& (approachSource != Source.APPROACH || Pathfinder.Session.canWaitAt(grid, s.toX(), s.toY(), s.toZ()))
 				&& Heuristic.estimate(goal, s.toX(), s.toY(), s.toZ(), rules.sprints()) < startEstimate) {
 				return n;
 			}
