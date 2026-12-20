@@ -1,0 +1,56 @@
+# 每列指定一項能從對應 GameTest 追查的代表結果。多工具只在同一結果確實需要它們時並列。
+creative_take get_self creative_take | 創造模式與取物
+end_crystal_summary get_surroundings | 終界水晶摘要
+read_signs_frames inspect_area | 告示牌與展示框
+nether_scan_height find_blocks | 地獄高度搜尋
+friend_sleeping_event get_players | 同伴睡眠狀態
+advancements_open_and_done get_advancements | 進度開放與完成
+chat_from_friends get_chat | 同伴訊息
+task_result_overflow get_task | 任務結果溢位
+daybreak_event wait_events | 天亮通知
+ai_chat_guard say | 聊天限制
+left_world memory_read memory_write memory_delete plan | 記憶操作與計畫跨世界隔離
+eat_picks_food list_reflexes set_reflex | 進食反射開關與實際效果
+follow_turn_and_stop follow stop | 轉彎跟隨後停止
+hud_status set_status | 畫面狀態
+make_path_road goto make_path | 施工後通行
+goto_block_and_look goto_block look_at | 遮擋下選擇並對準拉桿
+tool_match_break break_block | 挖掘工具匹配
+place_facing place_block | 放置朝向
+use_door_lever use_block | 門與拉桿互動
+equip_armor_swap equip | 交換裝備
+drink_and_eat eat | 飲食消耗
+protected_targets attack | 保護目標免受攻擊
+hunt_keeps_target hunt | 維持狩獵目標
+offhand_materials drop | 副手物品落地
+clear_thin_snow clear_area | 清除薄雪並保留鄰格
+mine_natural_return mine | 滿包拒絕後採集與回程
+craft_in_batches craft | 分批製作
+smelt_station_list_take smelt | 熔爐取物
+build_wall_refill_hotbar build_wall | 補充快捷列繼續砌牆
+build_house_small build_house | 小屋
+blueprint_places_door build_blueprint | 藍圖安裝門
+till_reports_refused_tilling till_and_plant | 耕地拒絕後重試
+plant_repairs_2x2 plant | 補種方陣
+light_area_skips_others_build light_area | 照明避開他人建物
+harvest_resumes_after_takeover harvest | 接手後收成重種
+sleep_at_night sleep | 夜間睡眠
+shear_collects_wool use_on_entity | 剪羊毛並收取
+herd_sheep_through_gate herd | 趕羊過門
+livestock_escape_partial livestock | 逃逸與部分成果
+mount_and_dismount_boat mount dismount | 上下船
+trade_full_result trade | 交易成品與容量
+barter_piglin barter | 豬布林交換
+enter_portal portal | 通過傳送門
+use_item_potion_splash use_item | 投擲藥水
+write_sign_and_book write_sign write_book | 寫入告示牌與書
+bow_button shoot | 射中按鈕
+fish_reachable_shore fish | 岸邊釣魚與實收
+chest_take_by_attr chest | 依屬性取物
+deposit_sorts_into_own_chests deposit | 分類存入自有箱子
+enchant enchant | 附魔
+anvil anvil | 鐵砧
+grindstone grindstone | 砂輪
+smithing_trim smithing | 鍛造紋飾
+stonecut_suspend_after_take stonecut | 切石取物後恢復
+brew brew | 釀造
