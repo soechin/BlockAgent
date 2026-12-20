@@ -20,6 +20,7 @@ import blockagent.core.combat.Tactics;
 import blockagent.core.combat.Busy;
 import blockagent.game.act.Occupancy;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.game.nav.Goals;
 import blockagent.game.act.Body;
 import blockagent.game.scan.Sense;
@@ -130,6 +131,8 @@ public final class Combat {
 	private final String logPrefix;
 	/** 這場戰鬥自己的走路(接近、拉開、找站位)。 */
 	private final Walk walk;
+	/** {@link #walk} 最近一次下的目標是不是走向目標({@link #approach})，而不是拉開或找站位。 */
+	private boolean walkApproaches;
 	/** true：hunt 主動去打；false：自衛反射。 */
 	private final Posture.Terms terms;
 	private final ShieldGuard guard;
@@ -1781,6 +1784,7 @@ public final class Combat {
 	}
 
 	void forcePath(Goal goal, BlockPos key) {
+		walkApproaches = false;
 		walk.to(goal, key);
 	}
 
@@ -1847,17 +1851,42 @@ public final class Combat {
 				raiseShield(mc);
 				return;
 			}
-			goTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) BLAZE_UNDER), at.atY(0));
+			approachTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) BLAZE_UNDER), at.atY(0));
 			return;
 		}
 		// 旋風人跳在空中：腳下 1 格內全是空氣，三維的接近目標走不到(目標預檢判定不可能)；只縮短水平距離，等牠落地。
 		// 要看得到牠：牠可能在試煉密室的另一層，只比水平座標會停在錯的樓層。烈焰使者那套等待與站位不照搬：旋風人會一直跳、換位置
 		if (visible && Threats.leaps(target) && !target.onGround() && !target.isInWater()) {
 			tactic("approach_under_leaper");
-			goTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) LEAPER_UNDER), at.atY(0));
+			approachTo(new Goal.NearColumn(at.getX(), at.getZ(), (int) LEAPER_UNDER), at.atY(0));
 			return;
 		}
-		goTo(Goals.near(at, visible ? 1 : 0), at);
+		// 看不看得到都走到牠旁邊一格就好：牠那一格常要挖才站得進去(頭上的樹葉、矮縫)，
+		// 旁邊的格子跟牠那一格共用一面，從那裡看牠中間沒有別的格子擋
+		approachTo(Goals.near(at, 1), at);
+	}
+
+	/** 走向目標；之後 {@link #approachFailure} 問得到這一趟為什麼沒到。 */
+	private void approachTo(Goal goal, BlockPos key) {
+		if (walk.toward(goal, key, SAME_GOAL_REPATH_TICKS)) {
+			walkApproaches = true;
+			evasion.releaseWaterKeys();
+		}
+	}
+
+	/**
+	 * 最近一趟走向目標的導航沒到就停下了：回傳導航交代的結果(搜尋預算用完、沒有路、先靠近的分段繞回原地…)；
+	 * 還在走、已經到了、最近一次下的目標不是走向目標，或導航沒交代原因時回 null。
+	 */
+	public NavOutcome approachFailure() {
+		if (!walkApproaches) return null;
+		NavOutcome out = walk.outcome();
+		return out != null && out.isFailure() ? out : null;
+	}
+
+	/** 最近一次下給導航的目標是走向目標(不是拉開或找站位)。 */
+	public boolean approachingTarget() {
+		return walkApproaches;
 	}
 
 	void flee(Entity from, double distance) {
@@ -1867,7 +1896,10 @@ public final class Combat {
 
 	/** 走去這個目的地；重新規劃有節流({@link Walk#toward(Goal, BlockPos, int)})。 */
 	void goTo(Goal goal, BlockPos key) {
-		if (walk.toward(goal, key, SAME_GOAL_REPATH_TICKS)) evasion.releaseWaterKeys();
+		if (walk.toward(goal, key, SAME_GOAL_REPATH_TICKS)) {
+			walkApproaches = false;
+			evasion.releaseWaterKeys();
+		}
 	}
 
 	boolean isApproaching() {

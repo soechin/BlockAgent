@@ -2,6 +2,8 @@ package blockagent.game.tasks.combat;
 
 import blockagent.core.Event;
 import blockagent.core.combat.Posture;
+import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -32,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 殭屍沒有原版的 AI：追人、打人由 {@link FakeClient#chases} 照給的速度與距離做，被打中會照原版的力道擊退。世界、玩家與伺服器的回應由 {@link FakeClient} 提供，其餘都是正式程式。
  * <p>
  * 這裡驗走近與出劍的節奏、撿掉落物、被追時先出手、背後的第二隻只在撿東西時打到、困難難度撤退後甩開才結案、
- * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法，
+ * 在深水裡游去打水面上的羊、驚慌亂跑的羊追上去補刀、目標在途中不見、牆與半磚擋路時的走法、看不到目標時走到牠旁邊一格、
+ * 導航一趟趟沒到就停下時照有沒有走近決定繼續或結案，
  * 以及只收目標身旁、倒下後生成期限內的掉落物，看到掉落物卻一個都沒撿到、撿不到時到期結案。殭屍與羊沒有原版 AI，
  * 挖牆的代價是替身自訂的，tick 只代表替身。原版的怪、跳劈暴擊、岩漿與深水旁的地形、只打指定的目標由遊戲情境守
  * ({@code MeleeGameTest}、{@code MobCombatGameTest}、驗收題庫 {@code @combat})。
@@ -280,6 +283,79 @@ class HuntTaskFlowTest {
 		// 第二下是追上亂跑的羊之後才打到的
 		assertEquals(2, hitAt.size(), c.sent.toString());
 		assertTrue(hitAt.get(1).distanceTo(hitAt.get(0)) > 1, hitAt.toString());
+	}
+
+	/** 在 {@code x} 砌一道兩格高、整片場地寬的石牆。 */
+	private static void wallAt(Field f, int x) {
+		for (int z = -8; z <= 8; z++) {
+			f.c.block(new BlockPos(x, 64, z), Blocks.STONE);
+			f.c.block(new BlockPos(x, 65, z), Blocks.STONE);
+		}
+	}
+
+	/** 看不到目標(中間隔著牆)時走到牠旁邊那一格就好，不要求站進牠那一格：那一格頭上常有樹葉，要挖才進得去。 */
+	@Test
+	void aHiddenTargetIsApproachedToTheCellBesideIt() {
+		Field f = new Field();
+		wallAt(f, 3);
+		f.c.ticksPerBlock = -1;
+		f.c.noPath = true;
+		f.start();
+
+		f.h.ticks(3);
+
+		assertEquals(new Goal.Near(6, 64, 0, 1), f.h.nav.goal);
+	}
+
+	/**
+	 * 目標在牆後看不到，導航每一趟都是搜尋預算用完、人沒有走近：連續 {@link HuntTask#MAX_STALLED_TRIPS} 趟沒有走近
+	 * {@link HuntTask#MIN_TRIP_GAIN} 格就結案，回報導航交代的原因，不再每隔一下原地重算。
+	 */
+	@Test
+	void walksThatNeverGetCloserEndTheHuntWithTheReason() {
+		Field f = new Field();
+		wallAt(f, 3);
+		f.c.ticksPerBlock = -1;
+		f.c.noPath = true;
+		f.c.noPathBecause = NavOutcome.Reason.BUDGET_EXHAUSTED;
+		f.start();
+
+		Event failed = f.finish(200);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=hunt code=PATH_BLOCKED target=Zombie "), failed.text());
+		assertTrue(failed.text().contains("cannot get closer to Zombie at 6,64,0"), failed.text());
+		assertTrue(failed.text().contains("budget_exhausted"), failed.text());
+		assertEquals(HuntTask.MAX_STALLED_TRIPS, f.h.nav.started, "每一趟都沒走近");
+		assertTrue(f.c.sent.isEmpty(), f.c.sent.toString());
+	}
+
+	/**
+	 * 目標在牆後看不到，每一趟都用完預算，但前三趟各走近 2.5 格(像先安全靠近的部分路徑)：走近的那幾趟不算數，
+	 * 之後原地不動的兩趟才結案。
+	 */
+	@Test
+	void walksThatGetCloserKeepTheHuntGoing() {
+		Field f = new Field();
+		f.c.move(f.zombie, 13.5, 64, 0.5);
+		wallAt(f, 12);
+		f.c.ticksPerBlock = -1;
+		f.c.noPath = true;
+		f.c.noPathBecause = NavOutcome.Reason.BUDGET_EXHAUSTED;
+		int[] seen = {0};
+		f.c.eachTick(() -> {
+			if (f.h.nav.started == seen[0]) return;
+			seen[0] = f.h.nav.started;
+			if (seen[0] <= 3) f.c.standAt(f.c.player.getX() + 2.5, 64, 0.5);
+		});
+		f.start();
+
+		Event failed = f.finish(300);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().contains("cannot get closer to Zombie at 13,64,0"), failed.text());
+		assertEquals(3 + HuntTask.MAX_STALLED_TRIPS, f.h.nav.started, "走近的三趟加上沒走近的兩趟");
+		assertTrue(f.c.sent.isEmpty(), f.c.sent.toString());
 	}
 
 	/** 走過去的途中目標從世界消失：回報目標不見了，沒有出手。 */
