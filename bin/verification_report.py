@@ -256,4 +256,27 @@ def summary(history, accepted, verdict):
                     if detail.startswith(("seed=", "sample version=", "trek=", "replay ", "command=", "return ",
                                           "horizontal=", "roadSearches=", "damageTenths=", "village-trip ")):
                         lines.append("  - " + detail)
+        lines.extend(costs(rows, retries))
     return "\n".join(lines) + "\n"
+
+
+def costs(rows, retries):
+    """Sum measured test bodies, not concurrent wall time. Rank the largest contributors first."""
+    totals = {}
+    for retry, samples_ in ((False, rows), (True, retries)):
+        for row in samples_:
+            item = totals.setdefault((row["case"], row["rate"]), [0, 0, 0, 0.0])
+            item[0] += 1
+            item[1] += retry
+            if "seconds" in row:
+                item[2] += 1
+                item[3] += row["seconds"]
+    if not totals:
+        return []
+    lines = ["", "### 執行成本", "",
+             "依情境本體累計秒數排序。排除未取得的計時，不含建世界、收拾與啟動。分片可同時執行，合計非等候時間。",
+             "", "|情境|設定 tick/s|樣本|含診斷重跑|有計時|累計秒|", "|---|---:|---:|---:|---:|---:|"]
+    for (name, rate), (n, retried, timed, total) in sorted(totals.items(), key=lambda x: -x[1][3]):
+        elapsed = f"{total:.2f}" if timed else "未知"
+        lines.append(f"|{name}|{rate}|{n}|{retried}|{timed}|{elapsed}|")
+    return lines

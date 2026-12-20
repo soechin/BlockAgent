@@ -62,3 +62,10 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn("未執行　follow stop", text)
         self.assertIn("首次整題通過 0 項", text)
         self.assertIn("無法判斷", report.summary([{}], True, []))
+
+    def test_missing_timing_and_different_rates_stay_separate(self):
+        a = dict(case="a", rate=200, seconds=2)
+        table = report.costs([a, dict(case="b", rate=20), dict(a, rate=20)], [a])
+        self.assertEqual("|a|200|2|1|2|4.00|", table[-3])
+        self.assertIn("|a|20|1|0|1|2.00|", table)
+        self.assertIn("|b|20|1|0|0|未知|", table)
