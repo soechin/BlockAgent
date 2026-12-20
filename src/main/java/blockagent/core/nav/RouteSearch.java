@@ -325,7 +325,7 @@ public final class RouteSearch {
 		SearchResult.SearchStats stats = new SearchResult.SearchStats(b.goalVersion(), b.startX(), b.startY(), b.startZ(),
 			b.expandedNodes(), b.phase1Expanded(), b.phase2Expanded(), b.budget(), b.maxFrontierPerCell(), b.frontierTruncated(),
 			b.rejectedProtected(), b.rejectedNoScaffold(), b.rejectedDanger(), b.rejectedBreath(), b.rejectedUnloaded(), b.rejectedFallLimit(),
-			b.rejectedMissingMaterial(), steps.size(), breaks, places);
+			b.rejectedMissingMaterial(), b.rejectedMissingTool(), steps.size(), breaks, places);
 		return new SearchResult(status, base.phase(), base.phase1StopReason(), steps, cost, Set.of(), false, stats);
 	}
 }

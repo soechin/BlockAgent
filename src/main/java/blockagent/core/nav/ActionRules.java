@@ -38,6 +38,11 @@ public final class ActionRules {
 		public int fallLimit;
 		public int missingMaterial;
 		/**
+		 * 挖得動、但身上沒有對的工具而徒手太慢的方塊({@code CellClassifier} 把挖掘時間記成無限大)：缺工具，
+		 * 分開記，不算進 {@link #protectedBlock}(那是規則不准挖、或根本挖不動的方塊)。
+		 */
+		public int missingTool;
+		/**
 		 * 排不下去時才開的明細：每個候選走法被哪一條規則、在哪一格擋下。平常是 null，不收集；開路排路在擋住的那一欄
 		 * 重跑一次展開時才給它一個清單({@code RoadPlanner})。
 		 */
@@ -69,6 +74,9 @@ public final class ActionRules {
 			return false;
 		}
 	}
+
+	/** 明細裡的規則：這一格挖得動，但身上沒有對的工具、徒手挖太慢({@link Rejections#missingTool})。 */
+	public static final String RULE_NEEDS_TOOL = "needs a tool you do not have (too slow by hand)";
 
 	/** 明細裡的規則：規則不准挖這一格({@link NavGrid#canBreak} 是 false：受保護、別人的方塊、這條路走過的地板)。 */
 	public static final String RULE_NOT_ALLOWED_TO_BREAK = "not allowed to break (protected or someone else's block)";
@@ -489,9 +497,13 @@ public final class ActionRules {
 			rej.unloaded++;
 			return rej.no("not loaded", x, y, z);
 		}
-		if (!c.breakable() || !Double.isFinite(c.breakTicks())) {
+		if (!c.breakable()) {
 			rej.protectedBlock++;
-			return rej.no("unbreakable (bedrock-like, or too slow without the right tool)", x, y, z);
+			return rej.no("unbreakable (bedrock-like, or an iron door)", x, y, z);
+		}
+		if (!Double.isFinite(c.breakTicks())) {
+			rej.missingTool++;
+			return rej.no(RULE_NEEDS_TOOL, x, y, z);
 		}
 		if (!grid.canBreak(x, y, z)) {
 			rej.protectedBlock++;

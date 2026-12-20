@@ -82,6 +82,8 @@ public record SearchResult(
 		int rejectedUnloaded,
 		int rejectedFallLimit,
 		int rejectedMissingMaterial,
+		/** 身上沒有對的工具、徒手挖太慢而沒挖的次數({@link ActionRules.Rejections#missingTool})。 */
+		int rejectedMissingTool,
 		int pathLength,
 		int breaksInPath,
 		int placesInPath

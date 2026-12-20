@@ -85,6 +85,7 @@ public record NavOutcome(
 	static String rejectedNote(SearchResult.SearchStats st) {
 		Kv kv = Kv.of();
 		if (st.rejectedProtected() > 0) kv.put("protected", st.rejectedProtected());
+		if (st.rejectedMissingTool() > 0) kv.put("missing_tool", st.rejectedMissingTool());
 		if (st.rejectedNoScaffold() > 0) kv.put("no_scaffold", st.rejectedNoScaffold());
 		if (st.rejectedMissingMaterial() > 0) kv.put("missing_material", st.rejectedMissingMaterial());
 		if (st.rejectedDanger() > 0) kv.put("danger", st.rejectedDanger());

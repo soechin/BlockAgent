@@ -321,6 +321,28 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
+	 * 身上沒有鎬子，直線上擋著一道 5 格寬、2 格高的天然石牆：石頭徒手挖太久，尋路不挖(牆旁邊走得過去，人沒被關住，
+	 * 不放行徒手慢挖)，開路又不繞。開到牆前停下，以缺工具回報(要先做或拿一把對的工具)，不說成挖不動、受保護的方塊，
+	 * 挖不動的次數也不記進 protected(實玩：鎬子在半路挖壞，回報說普通石頭是 unbreakable (bedrock-like)、protected=106、PATH_BLOCKED)。
+	 */
+	@Test
+	void withoutAPickaxeAStoneWallIsAMissingToolNotAProtectedBlock() {
+		Site s = new Site(20);
+		s.c.give(0, ItemStack.EMPTY);
+		s.box(4, 64, -2, 4, 65, 2, Blocks.STONE);
+
+		Event done = s.run(10, null, 0, 20 * 60 * 5);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=MISSING_TOOL"), "缺工具：" + done.text());
+		assertFalse(done.text().contains("bedrock"), "不說成基岩那種挖不動的方塊：" + done.text());
+		assertTrue(done.text().contains(" protected=0 "), "沒工具不算受保護：" + done.text());
+		assertFalse(done.text().contains("rejected_moves protected="), "沒工具不算受保護：" + done.text());
+		assertEquals(3, s.task.route().getLast().getX(), "開到牆前：" + s.task.route().getLast() + " " + done.text());
+		assertTrue(done.text().contains("dug=0"), "牆沒被徒手挖：" + done.text());
+	}
+
+	/**
 	 * 路線穿過一座沒點燃的傳送門框(黑曜石，內部 2 寬 3 高)，身上有鑽石鎬：黑曜石在天然方塊清單裡、挖得動，
 	 * 但門框四邊的一塊都不挖(守門員認得沒點燃的框)，路從框裡穿過或繞開。
 	 */

@@ -37,7 +37,8 @@ import java.util.Set;
 /**
  * 開一條通往目的地的路({@code make_path})：沿這次開路的起點到目的地的直線開，不繞路({@link Goal.Road}，導航照
  * {@link blockagent.core.nav.RoadPlanner} 排：每一步往前一欄，每一欄平走、上一階或下一階，擋住的挖掉、沒地的補上)。
- * 直線上過不去(挖不動、不准動的方塊、處理不了的危險、高低差排不下台階)就停在開到的地方，回報停在哪、被什麼擋住。
+ * 直線上過不去(挖不動、不准動的方塊、處理不了的危險、高低差排不下台階)就停在開到的地方，回報停在哪、被什麼擋住；
+ * 擋住的方塊只是身上沒有對的工具、徒手挖太慢時，以缺工具停下。
  * 地形還沒載入的部分走到再接著排。放下的方塊是路面(正式放置)；腳下是岩漿時鋪成三格寬，站上去會受傷的地板(岩漿塊)換掉。
  * 白天也暗的地方沿路插火把({@link Torches})，沒有火把照樣開，結案時回報沒照亮的範圍。被推離直線時走回線上接著開。
  *
@@ -393,6 +394,12 @@ public final class MakePathTask extends Task {
 		if (reason == NavOutcome.Reason.NO_PATH && why != null && why.detail().startsWith(RoadPlanner.TOO_STEEP) && ty != null
 			&& Math.abs(ty - feet.getY()) > Math.max(Math.abs(tx - feet.getX()), Math.abs(tz - feet.getZ()))) {
 			return Steps.result(tooSteep(feet, why.detail()));
+		}
+		if (reason == NavOutcome.Reason.NO_PATH && why != null && RoadPlanner.stoppedForWantOfTool(why.detail())) {
+			return Steps.result(Outcome.unmet(ErrorCode.MISSING_TOOL,
+					"no tool for the block in the way, and digging it by hand is too slow: " + why.detail() + "; " + where)
+				.hint("craft or equip a tool for that block (a pickaxe for stone, deepslate and ores) and call make_path again with the same from "
+					+ "and x,y,z (both in this report); the part already made is kept"));
 		}
 		return switch (reason) {
 			case MISSING_MATERIALS -> Steps.result(Outcome.unmet(ErrorCode.MISSING_MATERIALS,

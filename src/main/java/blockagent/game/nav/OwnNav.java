@@ -1500,6 +1500,7 @@ public final class OwnNav implements Nav {
 		if (lastTally.gentlerRoute() > 0) kv.put("gentler_nodes", lastTally.gentlerRoute());
 		if (lastTally.returnTrip() > 0) kv.put("return_nodes", lastTally.returnTrip());
 		if (st.rejectedProtected() > 0) kv.put("rej_protected", st.rejectedProtected());
+		if (st.rejectedMissingTool() > 0) kv.put("rej_missing_tool", st.rejectedMissingTool());
 		if (st.rejectedNoScaffold() > 0) kv.put("rej_no_scaffold", st.rejectedNoScaffold());
 		if (st.rejectedDanger() > 0) kv.put("rej_danger", st.rejectedDanger());
 		if (st.rejectedBreath() > 0) kv.put("rej_breath", st.rejectedBreath());

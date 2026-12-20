@@ -672,7 +672,7 @@ public final class Pathfinder {
 				totalExpanded, phase1Expanded, phase2Expanded, config.totalNodeBudget(),
 				maxFrontierPerCell, frontierTruncated,
 				rej.protectedBlock, rej.noScaffold, rej.danger, rej.breath, rej.unloaded,
-				rej.fallLimit, rej.missingMaterial,
+				rej.fallLimit, rej.missingMaterial, rej.missingTool,
 				steps.size(), breaks, places);
 			return new SearchResult(status, endedPhase, p1Reason, steps, cost, missing,
 				undiagnosed && status == SearchResult.Status.NO_PATH, stats);

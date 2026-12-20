@@ -454,6 +454,14 @@ public final class RoadPlanner {
 		return reason.startsWith("blocked ") || reason.startsWith(TOO_STEEP + " ") || reason.startsWith(OFF_LINE + " ") || reason.startsWith("unloaded ");
 	}
 
+	/**
+	 * 排路停下的原因({@link #isStop})裡最主要的那一條擋法是缺工具({@link ActionRules#RULE_NEEDS_TOOL})：擋住的方塊挖得動，
+	 * 只是身上沒有對的工具、徒手挖太慢。
+	 */
+	public static boolean stoppedForWantOfTool(String reason) {
+		return reason.startsWith("blocked ") && reason.contains(": " + ActionRules.RULE_NEEDS_TOOL + " at ");
+	}
+
 	/** 停下的原因：{@code kind} 加上擋住的那一欄(第一個排不出步驟的位置)與擋下的次數。 */
 	private static String blocked(String kind, int x, Integer y, int z, ActionRules.Rejections r) {
 		return kind + " at " + x + "," + (y == null ? "?" : y) + "," + z + counts(r);
@@ -461,8 +469,8 @@ public final class RoadPlanner {
 
 	/** 展開時往八個方向擋下的次數(附註：不是往下一欄為什麼走不了，那是停下原因前面那一條)。 */
 	private static String counts(ActionRules.Rejections r) {
-		return " protected=" + r.protectedBlock + " danger=" + r.danger + " no_scaffold=" + r.noScaffold + " unloaded=" + r.unloaded
-			+ " fall_limit=" + r.fallLimit;
+		return " protected=" + r.protectedBlock + " missing_tool=" + r.missingTool + " danger=" + r.danger + " no_scaffold=" + r.noScaffold
+			+ " unloaded=" + r.unloaded + " fall_limit=" + r.fallLimit;
 	}
 
 	private static void add(ActionRules.Rejections to, ActionRules.Rejections from) {
@@ -473,6 +481,7 @@ public final class RoadPlanner {
 		to.unloaded += from.unloaded;
 		to.fallLimit += from.fallLimit;
 		to.missingMaterial += from.missingMaterial;
+		to.missingTool += from.missingTool;
 	}
 
 	private static SearchResult result(SearchResult.Status status, String why, List<PathStep> steps, double cost, int expanded, int sx, int sy, int sz,
@@ -483,7 +492,7 @@ public final class RoadPlanner {
 			places += s.placeCount();
 		}
 		SearchResult.SearchStats stats = new SearchResult.SearchStats(config.goalVersion(), sx, sy, sz, expanded, 0, expanded, 0, 0, false,
-			r.protectedBlock, r.noScaffold, r.danger, r.breath, r.unloaded, r.fallLimit, r.missingMaterial, steps.size(), breaks, places);
+			r.protectedBlock, r.noScaffold, r.danger, r.breath, r.unloaded, r.fallLimit, r.missingMaterial, r.missingTool, steps.size(), breaks, places);
 		return new SearchResult(status, 2, why, steps, cost, null, false, stats);
 	}
 }
