@@ -33,7 +33,8 @@ class FortressRoadReplayTest {
 
 	/**
 	 * 沿直線開：三條都開到目的地，路長就是直線的欄數，路上每一格四邊都沒有會出事的邊，
-	 * 懸空段沒有 1 格寬夾在 3 格寬中間，挖出來的每一階頭上 4 格高，沒有垂直轉彎(經過轉角的兩步不算，見 {@link RoadReplay.Road#corners})。
+	 * 懸空段沒有 1 格寬夾在 3 格寬中間，挖出來的每一階頭上 4 格高，沒有垂直轉彎(經過轉角的兩步不算，見 {@link RoadReplay.Road#corners})，
+	 * 岩石裡連經過轉角的兩步也沒有(見 {@link RoadReplay.Road#turns})。
 	 */
 	@ParameterizedTest
 	@ValueSource(ints = {1, 2, 3})
@@ -56,5 +57,6 @@ class FortressRoadReplayTest {
 		assertTrue(r.lowStairs(g).isEmpty(), "挖出來的每一階頭上 4 格高：" + r.lowStairs(g));
 		assertTrue(r.hotCorners(g).isEmpty(), "斜走的轉角腳下沒有岩漿塊：" + r.hotCorners(g));
 		assertEquals(0, r.turns(g)[0], "沒有垂直轉彎：" + r);
+		assertEquals(0, r.turns(g)[1], "岩石裡沒有垂直轉彎(經過轉角的兩步也算)：" + r);
 	}
 }

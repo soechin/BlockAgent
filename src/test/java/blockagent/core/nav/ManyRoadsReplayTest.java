@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * 在擷取的地獄地形(堡壘那三塊，{@link FortressRoadReplayTest})上，照固定的種子隨機取很多條路，逐條檢查開路。
  * <p>
- * 每條路都必須做到的：沒有垂直轉彎(斜向改走兩步正向經過的轉角不算，見 {@link RoadReplay.Road#corners})、台階頭上 4 格高、四邊沒有會出事的邊、
+ * 每條路都必須做到的：沒有垂直轉彎(斜向改走兩步正向經過的轉角不算，見 {@link RoadReplay.Road#corners})、岩石裡連經過轉角的兩步也沒有
+ * (見 {@link RoadReplay.Road#turns})、台階頭上 4 格高、四邊沒有會出事的邊、
  * 頭上沒有會流下來的岩漿、沒有挖掉走過的地板、沒有挖掉規則不准挖的方塊；開到時路長就是直線的欄數、從終點再開一次回起點開得到而且不挖不放；
  * 停下時原因帶明細(哪個走法、哪一格、哪條規則)。
  * <p>
@@ -335,6 +336,7 @@ class ManyRoadsReplayTest {
 				if (!reached) stops.merge((fortress ? "fortress " : "") + cause(r.stop()), 1, Integer::sum);
 				if (reached && r.columns() != line) bad.add("not_line_length");
 				if (r.turns(g)[0] > 0) bad.add("perpendicular_turn");
+				if (r.turns(g)[1] > 0) bad.add("turn_in_rock");
 				if (!r.exposed(g).isEmpty()) bad.add("dangerous_edge");
 				if (!r.dugFloors().isEmpty()) bad.add("dug_own_floor");
 				if (!protectedDug(g, r).isEmpty()) bad.add("dug_protected");

@@ -73,9 +73,11 @@ final class RoadReplay {
 
 		/**
 		 * 開完之後轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}：相鄰兩個有水平移動的步，方向夾 90 度(含以上)或 45 度。
-		 * 經過轉角的兩步(見 {@link #corners})中間那個 90 度不算。
-		 * 岩石裡的是兩步都有挖、而且規則不放行(轉彎內側的另一個轉角不是空的，也沒有岩漿、水或挖不動的方塊，見 {@link #cornerExempt}；
-		 * 開路的規格：必須是 0)；沒給地形時不算這一項。
+		 * 垂直轉彎不算經過轉角的兩步(見 {@link #corners})中間那個 90 度。
+		 * 岩石裡的垂直轉彎連經過轉角的兩步也算(和遊戲情境 {@code nether_fortress_roads} 的 {@code turns} 同一個判斷)：兩步都有挖、
+		 * 而且規則不放行(轉彎內側的另一個轉角不是空的，也沒有岩漿、水或挖不動、不准挖的方塊，見 {@link #cornerExempt})。
+		 * 岩石裡斜向一步排得出來(兩個轉角一起挖開，腳下是空的就斜著鋪)，經過轉角只在另一個轉角照規則挖不了時才會發生；
+		 * 開路的規格：必須是 0。沒給地形時不算這一項。
 		 */
 		int[] turns(CapturedTerrain g) {
 			int[] n = new int[3];
@@ -85,11 +87,11 @@ final class RoadReplay {
 				if (prev != null) {
 					int ax = Integer.signum(prev.toX() - prev.fromX()), az = Integer.signum(prev.toZ() - prev.fromZ());
 					int bx = Integer.signum(s.toX() - s.fromX()), bz = Integer.signum(s.toZ() - s.fromZ());
-					if ((ax != bx || az != bz) && !viaCorner(prev, s)) {
+					if (ax != bx || az != bz) {
 						if (ax * bx + az * bz > 0) {
 							n[2]++;
 						} else {
-							n[0]++;
+							if (!viaCorner(prev, s)) n[0]++;
 							if (g != null && prev.breakCount() > 0 && s.breakCount() > 0 && !cornerExempt(g, prev, bx, bz, s.toY())) n[1]++;
 						}
 					}
@@ -101,7 +103,7 @@ final class RoadReplay {
 
 		/**
 		 * 轉彎內側的另一個轉角(上一步的起點往這一步的方向一格，從兩步較低的腳到較高的頭)照規則放行：都是空的，或有一格是岩漿、水、
-		 * 挖不動的方塊(同 {@code Pathfinder} 的 {@code zigzagInRock})。
+		 * 挖不動或不准挖的方塊(斜著挖要把它挖開，挖不了只能經過轉角)。
 		 */
 		private static boolean cornerExempt(CapturedTerrain g, PathStep prev, int bx, int bz, int toY) {
 			int x = prev.fromX() + bx, z = prev.fromZ() + bz;
