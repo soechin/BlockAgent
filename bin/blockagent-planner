@@ -227,7 +227,10 @@ CLAUDE_DENY = ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
 def claude_plan(model, request, usage):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("BLOCKAGENT_") and key not in {"PROMPT_FILE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}}
-    settings = json.dumps({"permissions": {"deny": CLAUDE_DENY, "defaultMode": "dontAsk"}})
+    # 開發者的 auto-memory(--setting-sources "" 擋不到)：規劃程序自己關，不靠遊玩端傳下來(Codex 遊玩只傳白名單)。
+    # 環境變數蓋過任何設定(設成 0 會強制打開)，所以固定設 1；settings 的 autoMemoryEnabled=false 是第二道防線
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    settings = json.dumps({"permissions": {"deny": CLAUDE_DENY, "defaultMode": "dontAsk"}, "autoMemoryEnabled": False})
     argv = ["claude", "-p", "--output-format", "json", "--json-schema", json.dumps(PLAN_SCHEMA),
             "--model", model, "--effort", "low", "--system-prompt", load_instructions(),
             "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',

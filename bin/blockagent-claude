@@ -110,7 +110,7 @@ export ENABLE_TOOL_SEARCH=false
 export MCP_TOOL_TIMEOUT=150000
 # auto-memory 照 git 根目錄(不在 repo 裡就照工作目錄)讀 $CLAUDE_CONFIG_DIR/projects/<路徑>/memory/MEMORY.md，
 # --setting-sources "" 擋不到；開發版的 workdir 在 repo 裡，會讀到開發者的記憶。這個環境變數蓋過任何設定
-# (設成 0 反而會強制打開)，所以固定設 1；規劃服務的 claude 由 MCP 子程序繼承到它。
+# (設成 0 反而會強制打開)，所以固定設 1。規劃服務的 claude 由 bin/blockagent-planner 自己關。
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 # 互動模式會自動連上 IDE，把 IDE 的 MCP 工具(mcp__ide__executeCode 能執行程式)加進工具清單，--strict-mcp-config 擋不到。
 # 觸發有兩種：IDE 整合終端機注入的 CLAUDE_CODE_SSE_PORT，以及 ~/.claude.json 的 autoConnectIde=true(掃 ide/*.lock)。

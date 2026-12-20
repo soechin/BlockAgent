@@ -212,7 +212,8 @@ class PlannerTest(unittest.TestCase):
         usage = {}
         with tempfile.TemporaryDirectory() as home:
             with patch.object(planner, "PLANNER_HOME", home), \
-                    patch.dict(os.environ, {"BLOCKAGENT_TOKEN": "canary", "CLAUDECODE": "1"}):
+                    patch.dict(os.environ, {"BLOCKAGENT_TOKEN": "canary", "CLAUDECODE": "1",
+                                            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0"}):
                 with patch.object(planner.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, json.dumps(output), "")) as run:
                     self.assertEqual(PLAN, planner.claude_plan("claude-sonnet-5-5", REQUEST, usage))
@@ -225,8 +226,12 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual("", argv[argv.index("--setting-sources") + 1])
         self.assertTrue({"--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"} <= set(argv))
         self.assertEqual(planner.PLAN_SCHEMA, json.loads(argv[argv.index("--json-schema") + 1]))
-        self.assertIn("Bash", json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"])
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertIn("Bash", settings["permissions"]["deny"])
         self.assertFalse(any(key.startswith("BLOCKAGENT_") or key == "CLAUDECODE" for key in options["env"]))
+        # 開發者的 auto-memory 由規劃程序自己關掉，不靠遊玩端傳下來(Codex 遊玩只傳白名單裡的環境變數)
+        self.assertEqual("1", options["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"])
+        self.assertIs(False, settings["autoMemoryEnabled"])
         self.assertEqual(REQUEST, json.loads(options["input"]))
 
     def test_claude_failures_have_safe_messages(self):
