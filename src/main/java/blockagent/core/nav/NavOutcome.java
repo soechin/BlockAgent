@@ -79,6 +79,13 @@ public record NavOutcome(
 	public static final int BREATH_CLOUD_SECONDS = 30;
 
 	/**
+	 * 次數的意思寫在回報裡，用得到的工具(goto、make_path、mine…)都看得到：每次試一步被擋就加 1，同一格可以被試很多次，
+	 * 所以會遠大於搜尋的節點數。{@code danger} 也包含要墊方塊的格子已經被佔住(不可替換)，不只是岩漿與傷害方塊。
+	 */
+	static final String REJECTED_MOVES_MEANING = "(how often the search turned a candidate step down, by reason; counts tries, "
+		+ "not blocks; danger also counts spots already filled where a block would be placed)";
+
+	/**
 	 * 算不出路時附上搜尋擋下了哪些移動、各幾次(沒有就不附)。只列次數、不說是哪一種害的：被擋下的方向不一定在唯一的路上，
 	 * 遠處無關的一團龍息也會擋到搜尋試的方向。龍息會自己散掉，附上多久，由走路的一方決定要不要等一下再算。
 	 */
@@ -94,7 +101,7 @@ public record NavOutcome(
 		if (st.rejectedUnloaded() > 0) kv.put("unloaded", st.rejectedUnloaded());
 		String counts = kv.toString();
 		if (counts.isEmpty()) return "";
-		String note = "; rejected_moves " + counts;
+		String note = "; rejected_moves " + REJECTED_MOVES_MEANING + " " + counts;
 		return st.rejectedBreath() > 0 ? note + " (dragon breath fades within " + BREATH_CLOUD_SECONDS + "s: wait somewhere safe and retry)" : note;
 	}
 
