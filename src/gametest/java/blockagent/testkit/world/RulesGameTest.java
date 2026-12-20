@@ -990,6 +990,20 @@ public class RulesGameTest implements FabricClientGameTest {
 				check(k.waitUntil(30, mc -> !k.agent().guard.isOwned(mc.level, at)), "他人替換後應清掉所有權");
 			}
 		}
+		// 同一個座標先回別種方塊，再出現原本期望的方塊。過去的預測不能替別人取得所有權。
+		BlockPos rejected = c.offset(4, 1, 3);
+		var refused = k.ctx.computeOnClient(mc -> {
+			k.agent().tracker.onPlaceAttempt(rejected, model);
+			return k.agent().tracker.confirmPlacement(mc.level, rejected, model.getBlock());
+		});
+		k.setBlock(rejected, Blocks.STONE.defaultBlockState());
+		check(k.waitUntil(30, mc -> refused.isDone() && mc.level.getBlockState(rejected).is(Blocks.STONE)), "應收到伺服器覆寫");
+		check(refused.join().state() != null && refused.join().state().is(Blocks.STONE)
+			&& refused.join().outcome().equals("mismatch"), "不能將其他方塊當成放置成功 " + refused.join());
+		k.setBlock(rejected, model);
+		check(k.waitUntil(30, mc -> mc.level.getBlockState(rejected).equals(model)), "應收到後續同材質方塊");
+		check(k.ctx.computeOnClient(mc -> !k.agent().guard.isOwned(mc.level, rejected)
+			&& !k.agent().tracker.placementPending(rejected)), "已拒絕的放置不能在後續回送復活");
 	}
 
 	/**

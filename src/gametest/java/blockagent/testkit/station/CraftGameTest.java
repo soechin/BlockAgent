@@ -620,8 +620,13 @@ public class CraftGameTest implements FabricClientGameTest {
 					&& k.agent().tasks.suspend();
 			}), "應在拿到半磚後、切石計數更新前暫停");
 			k.ctx.waitTicks(5);
+			check(serverCount(k, Items.STONE_BRICK_SLAB) == 8, "暫停期間伺服器應已交付本批成品");
 			k.ctx.runOnClient(mc -> k.agent().tasks.resume());
 			String output = TestKit.untilEnds(k, started.text(), 30);
+			check(output.contains("task_done: task=stonecut"), "恢復後必須正常結案 " + output);
+			check(k.waitUntil(TestKit.ticks(2), mc -> Inv.count(mc.player, Items.STONE) == 4
+				&& Inv.count(mc.player, Items.STONE_BRICK_SLAB) == 8 && mc.player.containerMenu.getCarried().isEmpty()),
+				"交還後石材與半磚應同步且游標清空");
 			check(output.contains("result=stone_brick_slab:8") && output.contains("consumed=stone:4"), "恢復應計入暫停前的成品：" + output);
 			k.ctx.waitTicks(5);
 			check(serverCount(k, Items.STONE) == 4 && serverCount(k, Items.STONE_BRICK_SLAB) == 8, "伺服器不得再多切 4 次");

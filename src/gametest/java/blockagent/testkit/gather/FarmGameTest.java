@@ -253,6 +253,15 @@ public class FarmGameTest implements FabricClientGameTest {
 				&& Inv.count(k.me(s), Items.WHEAT_SEEDS) == 4), "地面仍是泥土、種子不少：" + text);
 			check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(cell).is(Blocks.DIRT)), "客戶端的預測應結算回泥土");
 		}
+		// 不換地點、不補物資，解除拒絕後只允許一次播種。
+		String accepted = untilDone(k, k.ai.call(k.ctx, "till_and_plant",
+			args("from", blockagent.game.Fmt.pos(cell), "to", blockagent.game.Fmt.pos(cell), "seed", "wheat_seeds")), 30);
+		check(accepted.contains("task_done: task=till_and_plant") && accepted.contains("planted=1/1"), "同格重試應種成 " + accepted);
+		check(k.server.computeOnServer(s -> s.overworld().getBlockState(cell).is(Blocks.FARMLAND)
+			&& s.overworld().getBlockState(cell.above()).is(Blocks.WHEAT) && Inv.count(k.me(s), Items.WHEAT_SEEDS) == 3),
+			"解除拒絕後只應扣一顆種子");
+		check(k.waitUntil(TestKit.ticks(2), mc -> mc.level.getBlockState(cell.above()).is(Blocks.WHEAT)
+			&& Inv.count(mc.player, Items.WHEAT_SEEDS) == 3), "同格重試後客戶端應同步");
 		System.out.println("[ok] till_and_plant 伺服器拒絕鋤地時以 untillable 略過");
 	}
 
