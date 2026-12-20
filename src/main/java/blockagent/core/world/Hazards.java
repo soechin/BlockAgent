@@ -49,6 +49,21 @@ public final class Hazards {
 			&& !t.solid(x, y + 1, z) && !t.fluid(x, y + 1, z);
 	}
 
+	/** 腳在 (x,y,z) 踩在淺水裡：浮在水面的條件({@link #waterSurface})，加上腳下那格有碰撞(踩得到底，頭在水面上)。 */
+	public static boolean shallowWater(Terrain t, int x, int y, int z) {
+		return waterSurface(t, x, y, z) && t.solid(x, y - 1, z);
+	}
+
+	/** 站位：站得住的乾地({@link #standable})或淺水({@link #shallowWater})，人停在這裡不用游。 */
+	public static boolean foothold(Terrain t, int x, int y, int z) {
+		return standable(t, x, y, z) || shallowWater(t, x, y, z);
+	}
+
+	/** 腳在 (x,y,z) 是深水：腳那格是沒有碰撞的水、區塊已載入，而且不是淺水(踩不到底，或頭也在水裡)。 */
+	public static boolean deepWater(Terrain t, int x, int y, int z) {
+		return t.loaded(x, y, z) && !t.solid(x, y, z) && t.water(x, y, z) && !shallowWater(t, x, y, z);
+	}
+
 	// ---- 龍息雲 ----
 
 	/**

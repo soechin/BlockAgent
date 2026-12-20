@@ -226,7 +226,8 @@ public final class GotoTask extends Task {
 	/**
 	 * 一段一段走到目標：每段交給導航走，同時監看路線(前方新出現會燒到的格子、剛脫身後追兵移到路線上就重算)。
 	 * 省略 y 的目標走近後換成只接受現有落腳格的目標再走一段，避免尋路挖洞或爬上牆頂交差。
-	 * 導航走不下去時：人在室外淺水裡就先沿水面走回岸邊；目標在頭頂高處就改用便宜的墊方塊成本再算一次；都不行才失敗。
+	 * 導航走不下去時：人在水裡就先上岸({@link ShoreExit}：淺水沿水面走回岸邊，深水游到最近的站位)；
+	 * 目標在頭頂高處就改用便宜的墊方塊成本再算一次；都不行才失敗。
 	 */
 	@Override
 	protected Step flow(Minecraft mc) {
@@ -297,9 +298,9 @@ public final class GotoTask extends Task {
 		return Steps.result(why != null && why.reason() == NavOutcome.Reason.PARTIAL_LOOP ? blocked.hint(LOOP_HINT) : blocked);
 	}
 
-	/** 走不到又困在水裡、找不到走得上去的岸：導航停下的原因放前面(上岸失敗不是走不到的原因)，再說上不了岸。 */
+	/** 走不到又困在水裡、上不了岸：導航停下的原因放前面(上岸失敗不是走不到的原因)，再說為什麼上不了岸。 */
 	private Outcome stuckInWater(Minecraft mc) {
-		return Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc) + "; " + ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT);
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc) + "; " + shore.failure()).hint(ShoreExit.NO_ROUTE_HINT);
 	}
 
 	/** 走不到的說明：導航有交代原因時附上原因、停在哪裡、離目的地還有幾格(先靠近了一段也不算抵達)。 */
@@ -392,7 +393,7 @@ public final class GotoTask extends Task {
 		return false;
 	}
 
-	/** 只有正常尋路失敗、腳底有支撐的淺水(地底也算)，才嘗試沿水面走回最近的乾地。 */
+	/** 只有正常尋路失敗、人在水裡(地底也算)，才嘗試上岸：淺水沿水面走回最近的乾地，深水游到最近的站位。 */
 	private boolean startShoreExit(Minecraft mc) {
 		if (shoreExits.spent()) return false;
 		BlockPos start = mc.player.blockPosition();
@@ -406,7 +407,7 @@ public final class GotoTask extends Task {
 		return true;
 	}
 
-	/** 沿水面走回岸邊；上岸後回去接著走。 */
+	/** 上岸；站得住了就回去接著走。 */
 	private Step shoreWalk() {
 		return new Step() {
 			@Override

@@ -229,6 +229,8 @@ flowchart TD
 
 戰鬥、龍戰和上岸各自決定單步方向與站位，用的是同一套地形危險規則。
 
+從水裡回到站位只有 `game/step/ShoreExit` 一處，`goto` 的補救與脫困反射都用它：淺水沿水面走上乾地；深水把範圍內深水一步到得了的站位(`Hazards.foothold`：乾地或淺水)交給導航游過去，游法、換氣照導航與溺水反射既有的規則。上不了岸的原因由它交代(`ShoreExit.failure`)。
+
 ### 4.9 戰鬥與受威脅時的應對
 
 純規則在 `core/combat`，讀世界與出手在 `game/combat`。主動狩獵(`hunt`)與自衛反射共用 `Combat`。

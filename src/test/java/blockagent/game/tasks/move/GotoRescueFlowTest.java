@@ -125,4 +125,64 @@ class GotoRescueFlowTest {
 		assertTrue(end.text().contains("step_timeout:SWIM"), "回報導航停下的真正原因：" + end.text());
 		assertTrue(end.text().contains(ShoreExit.NO_ROUTE_REASON) && end.text().contains("hint=" + ShoreExit.NO_ROUTE_HINT), end.text());
 	}
+
+	/** 深水池：實心台地中間挖出 {@code half} 格半徑、4 格深的方形水池，人浮在正中央的水面上。 */
+	private static FakeClient deepPool(TaskHarness h, int half) {
+		FakeClient c = new FakeClient(h);
+		int edge = half + 4;
+		for (int y = FEET - 5; y < FEET; y++) c.floor(-edge, -edge, edge, edge, y, Blocks.STONE);
+		for (int y = FEET - 4; y < FEET; y++) c.floor(-half, -half, half, half, y, Blocks.WATER);
+		c.standAt(0.5, FEET - 1, 0.5);
+		return c;
+	}
+
+	/** 開始走；往目的地的每一趟導航走一個 tick 就以 {@code why} 停下，上岸那一趟交給替身沿正式尋路器的路線游。跑到結案，回傳唯一的結案事件。 */
+	private static Event onlyGotoLegsStop(TaskHarness h, NavOutcome why) {
+		var gotoGoal = Goals.near(TARGET, 0);
+		ToolResult started = h.start(new GotoTask(h.kit, "goto", gotoGoal, "40,64,0", TARGET));
+		assertTrue(started.isOk(), started.text());
+		int answered = 0;
+		for (int i = 0; i < 1200 && h.runner.hasActiveTask(); i++) {
+			h.tick();
+			if (h.nav.busy && h.nav.started > answered && gotoGoal.equals(h.nav.goal)) {
+				answered = h.nav.started;
+				h.nav.outcome = new NavOutcome(h.nav.version, why.reason(), why.decidedBy(), why.expandedNodes(), why.phase(),
+					why.missingDriver(), why.failedMove(), why.failedX(), why.failedY(), why.failedZ(), why.detail());
+				h.nav.busy = false;
+			}
+		}
+		List<Event> ended = h.drain().stream().filter(e -> e.type().equals("task_done") || e.type().equals("task_failed")).toList();
+		assertEquals(1, ended.size(), "結案只回報一次：" + ended);
+		return ended.getFirst();
+	}
+
+	/** 浮在深水池中央、岸在 5 格外：交給導航游到最近的站位，上了岸再走；還是走不到時回報導航停下的真正原因。 */
+	@Test
+	void deepWaterSwimsToTheNearestFootholdThenReportsTheRealCause() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = deepPool(h, 4);
+		c.ticksPerBlock = 4;
+
+		Event end = onlyGotoLegsStop(h, SWIM_TIMEOUT);
+
+		assertEquals("task_failed", end.type(), end.text());
+		assertTrue(end.text().contains("step_timeout:SWIM"), "回報導航停下的真正原因：" + end.text());
+		assertTrue(ShoreExit.standing(c.mc) && !ShoreExit.inWater(c.mc), "應已游上岸：" + c.player.position() + " " + end.text());
+		assertTrue(h.nav.started >= 3, "游上岸之後再走一次：started=" + h.nav.started + " " + end.text());
+	}
+
+	/** 四周到範圍外都是深水：回報導航停下的真正原因，也說範圍內沒有站位。 */
+	@Test
+	void deepWaterWithNoFootholdInRangeReportsIt() {
+		TaskHarness h = new TaskHarness();
+		FakeClient c = deepPool(h, ShoreExit.FOOTHOLD_RADIUS + 2);
+		c.ticksPerBlock = 4;
+
+		Event end = onlyGotoLegsStop(h, SWIM_TIMEOUT);
+
+		assertEquals("task_failed", end.type(), end.text());
+		assertTrue(end.text().contains("step_timeout:SWIM"), "回報導航停下的真正原因：" + end.text());
+		assertTrue(end.text().contains(ShoreExit.NO_FOOTHOLD_REASON) && end.text().contains("hint=" + ShoreExit.NO_ROUTE_HINT), end.text());
+		assertEquals(1, h.nav.started, "沒有站位就不叫導航游：" + end.text());
+	}
 }

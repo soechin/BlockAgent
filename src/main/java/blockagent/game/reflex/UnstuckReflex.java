@@ -21,10 +21,10 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * 脫困({@code UNSTUCK})：移動中的任務沒有進展、軌跡又困在小範圍時接手；任務只是暫停，脫困後接著做。
- * 維護任務位置軌跡、累計脫困次數，以及水中淺水上岸/陸地跳躍破塊退離的狀態機。
+ * 維護任務位置軌跡、累計脫困次數，以及水中上岸({@link ShoreExit}：淺水走上岸、深水游到站位)/陸地跳躍破塊退離的狀態機。
  */
 final class UnstuckReflex implements Reflex {
-	/** 短程淺水上岸最多 8 步，給水流中的走位與跳上岸 5 秒。 */
+	/** 短程淺水上岸最多 8 步，給水流中的走位與跳上岸 5 秒(深水游到站位不受這個限制，由導航自己結案)。 */
 	private static final int SHORE_TIMEOUT_TICKS = 100;
 	static final String NO_SHORE_ROUTE = "no_shore_route";
 
@@ -130,7 +130,7 @@ final class UnstuckReflex implements Reflex {
 
 	/**
 	 * 脫困步驟：
-	 * - 水中先走淺水上岸(不受樹冠遮蔽限制)，仍在水裡且無可走路線時結束原任務。
+	 * - 水中先上岸(淺水沿水面走上乾地，深水交給導航游到最近的站位；不受樹冠遮蔽限制)，仍在水裡且上不了岸時結束原任務。
 	 * - 陸地 0–9 tick 跳；第 10 tick 起挖頭前擋路的天然方塊(最多 {@code UNSTUCK_DIG_LIMIT_TICKS})，
 	 *   挖通、挖不動或超時後再給 {@code UNSTUCK_ESCAPE_TICKS}(3 秒)走離起點。
 	 * 回傳非 null 表示就以那個原因結束。
@@ -197,12 +197,13 @@ final class UnstuckReflex implements Reflex {
 	/** 累計失敗到上限或水裡確定上不了岸，任務以走不通結束。 */
 	@Override
 	public Ending end(Minecraft mc, String how) {
+		String stuckInWater = shore.failure();
 		stopDigging();
 		releaseControls();
 		Ending ending = Ending.resume("jump_dig_or_back_off");
 		if (NO_SHORE_ROUTE.equals(how)) {
 			resetAttempts();
-			ending = ending.fail(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON, ShoreExit.NO_ROUTE_HINT)
+			ending = ending.fail(ErrorCode.PATH_BLOCKED, stuckInWater, ShoreExit.NO_ROUTE_HINT)
 				.note(" task_failed=true | hint=" + ShoreExit.NO_ROUTE_HINT);
 		} else if (StuckPolicy.shouldCancelAfterUnstuck(how, attempts)) {
 			resetAttempts();

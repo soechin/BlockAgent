@@ -84,6 +84,24 @@ class HazardsTest {
 		assertFalse(Hazards.waterSurface(terrain(solid, fluid), 0, 63, 0));
 	}
 
+	/** 淺水踩得到底、頭在水面上；深水踩不到底或頭在水裡；站位是乾地或淺水。 */
+	@Test
+	void shallowAndDeepWater() {
+		Set<List<Integer>> solid = new HashSet<>(Set.of(List.of(0, 62, 0), List.of(1, 61, 0), List.of(2, 62, 0)));
+		Set<List<Integer>> fluid = new HashSet<>(Set.of(List.of(0, 63, 0), List.of(1, 62, 0), List.of(1, 63, 0)));
+		Hazards.Terrain t = terrain(solid, fluid);
+		assertTrue(Hazards.shallowWater(t, 0, 63, 0), "一格深、底下是實心");
+		assertFalse(Hazards.deepWater(t, 0, 63, 0));
+		assertTrue(Hazards.foothold(t, 0, 63, 0));
+		assertFalse(Hazards.shallowWater(t, 1, 63, 0), "兩格深：最上層的水底下還是水");
+		assertTrue(Hazards.deepWater(t, 1, 63, 0));
+		assertTrue(Hazards.deepWater(t, 1, 62, 0), "沉在水底、頭也在水裡");
+		assertFalse(Hazards.foothold(t, 1, 63, 0));
+		assertTrue(Hazards.foothold(t, 2, 63, 0), "站得住的乾地");
+		assertFalse(Hazards.deepWater(t, 2, 63, 0), "空氣不是水");
+		assertFalse(Hazards.deepWater(t, 100, 63, 0), "區塊沒載入");
+	}
+
 	// ---- 龍息雲 ----
 
 	@Test
