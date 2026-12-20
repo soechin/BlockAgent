@@ -26,6 +26,7 @@
 | `GotoGameTest/follow_unreachable_floor` | 跟隨不可達樓層的玩家時回 `NOT_FOUND`「player not nearby」，不是帶高度差的 `PATH_BLOCKED`(12-16 1 次、重跑通過) | 再失敗時看朋友假玩家的位置與客戶端看不看得到他 | 2026-12-16 | `不可達的樓層應回報高度差` |
 | `NetherEndGameTest/eye_bearing` | 丟終界之眼的回報沒有方向與 `side`，只有 `OK started task=use_item`(12-17 1 次，重跑也失敗；同一輪專用伺服器情境逾時、另一個客戶端沒跑完，之後兩次都通過) | 再失敗時確認同一輪有沒有別的情境拖慢機器，再看丟出後到眼睛被看到的 tick 數 | 2026-12-17 | `應有方向與 side` |
 | `AnimalGameTest/livestock_breed_5x5` | 做完要出欄時以 `PATH_BLOCKED`「cannot walk back to the gate」、`phase=exit` 結案，人留在欄裡(12-17 改成貼門板出欄之前出現過 1 次，當時沒有記錄；之後約 390 次沒再出現) | 再發時看 `gate_blocked`(人在不在欄內、在不在門格、門開著沒有、門口與貼著人的動物) | 2026-12-17 | `cannot walk back to the gate` |
+| `MineGameTest/mine_natural_return` | 要 8 個卻挖了 10 格鐵礦，2 個粗鐵留在原地(12-20 #13 驗證 10 倍速 1 次、重跑通過；本機找得到的 6 次紀錄只有這 1 次) | 多挖見[已知問題](KNOWN_ISSUES.md) R188，結尾撿不回來見 R187；再失敗時看 R188 補的挑目標與撿取紀錄 | 2026-12-20 | `原有鐵礦、實挖與粗鐵不符` |
 
 ## 不屬於單一情境的
 

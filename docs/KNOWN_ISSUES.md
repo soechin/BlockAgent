@@ -161,6 +161,13 @@
   - `goto` 的 `scaffold_left` 是結案時還留在世界上的墊腳位置清單(導航沿路放的方塊)；`build_blueprint` 施工中的 `scaffold_left` 是現在立著幾格鷹架的數量，結案拆掉時另寫 `scaffold_removed`。同一個欄位名一邊是位置、一邊是數量，一邊是留下的、一邊是暫時的。
   - **驗收**　統一成一種意思(位置清單或數量擇一，並寫清楚是「結案時留下的」)，另一種改名；工具說明與快照一併改。
 
+- [ ] **R187. 搜尋排出的路線裡，前面的步驟挖掉後面步驟要踩的地板，採用前重查擋下後又重搜出同一條路**
+  - 不開路的搜尋看的是動工前的世界([ARCHITECTURE.md §4.7](ARCHITECTURE.md))，每一步只帶自己要挖放的方塊；`OwnNav` 採用路線前的重查(`PathValidator.firstInvalidStep`)會把前幾步的挖放疊上去再驗，所以擋下。重搜一次得到同一條路，以 `PATH_INVALIDATED`「`adoption_recheck_repeated_at_<步>`」結案；呼叫端換目標再叫一次也一樣。
+  - 12-20 `mine_natural_return`(run 目錄 `build/verify/1797743811673483000`，在 #13 修正分支的 worktree 裡)：撿掉落物時從 85,14,93 走回上層，第 0 步 `DIG_ASCEND` 挖掉 85,15,92，第 2 步 `STEP_UP` 要站上 85,16,92，它的地板就是 85,15,92。trip 135–141 每次都這樣，掉落物留在原地(`drops_left=3`)。
+  - 重現：同一個 run 目錄的 `nav-dumps-200/20261220-131709-0002-trip-135-path_invalidated.search.json`、`20261220-131709-0003-trip-136-path_invalidated.search.json`、`20261220-131709-0004-trip-140-path_invalidated.search.json`，`SearchDump.fromJson` 讀進來後 `Snapshot.replay()` 得到上面那條路，`PathValidator.firstInvalidStep(snapshot.grid(), 路線, snapshot.rules(), snapshot.config(), snapshot.availableScaffold())` 回 2。
+  - 12-19 實玩的 mine#266 也出現過 `path_invalidated adoption_recheck_repeated`，是不是同一種還沒對過傾印。
+  - **驗收**　上面三份傾印的離線案例 `firstInvalidStep == -1`(搜尋排出的路自己前後一致)；或寫明重查擋下後怎麼不再重搜出同一條路，案例改驗重搜得到另一條可採用的路，或照實回報走不到。
+
 ### 確認伺服器結果
 
 送出後以伺服器實際結果為準，不照客戶端預測回報(第二階段)。
@@ -272,6 +279,15 @@
   - 替身的玩家可以直接 `addEffect` 挖礦疲勞(見 `MineTaskFlowTest.aBlockThatTakesTooLongIsLetGoAtTheDigDeadline`)。
   - 決定疲勞時要不要放寬期限：放寬就挖得完但可能拖很久；不放寬就到期時回報是因為挖礦疲勞並提示先解掉(牛奶、離開守衛者範圍)。
   - **驗收**　照決定改，並有挖礦疲勞下的離線案例。
+
+- [ ] **R188. `mine` 還有自己挖出的掉落物沒收，就去挖新的目標**
+  - 12-20 `mine_natural_return`(run 目錄同 R187，第一次失敗、重跑通過)：要 8 個，上層礦群的 8 格挖完時背包推算只有 6 個粗鐵，任務往下挑 85,14,93 再挖 85,14,93、85,14,94 兩格，收到 8 個就結案；上層剩下的 2 個粗鐵留在原地(結尾回去撿時碰到 R187)，回報 `collected=8/8 mined=10 drops_left=3`。
+  - 任務以背包實收(`collected`)為準，`mined` 沒有上限。程式裡的缺口：
+    - `MineTask.nextRound` 判斷「實收加附近掉落物夠不夠」只在 `mined > batchStartMined` 時做(`MineTask.java` 約 458 行)。
+    - `afterBatchPickup` 撿完一批就把 `batchStartMined` 設成 `mined`(約 545 行)，有撿到就進下一輪；下一輪因此跳過上一條的判斷直接挑新目標，撿完一批後地上還留著的掉落物擋不住它。
+    - `MineFinish.dropsAppear` 看到任何一個已挖格的掉落物就不等，不是等最近挖的那幾格，最多等 `PICKUP_SPAWN_WAIT_TICKS`(6 tick)。
+  - 這次那 2 個掉落物為什麼在礦群旁邊時沒撿起來，證據不足：動作紀錄只有導航，沒有任務自己的挖掘與撿取；05:18:45–05:18:49 站在礦群時沒有任何 `nav_search`，看不出當時客戶端有沒有看到它們、有沒有去撿過(`Pickup.settle` 等到期限被放棄不寫紀錄)。原版掉落物出現與方塊回送的先後還沒用 `javap` 核對，不當成原因。先補動作紀錄：挑目標時的 `collected`、`mined` 與附近掉落物數，每次撿取的結果(掉落物位置，撿到、到期或走不到)。
+  - **驗收**　`MineTaskFlowTest` 有離線案例：8 格目標的礦群，旁邊遠一點另有 2 格，其中 2 個掉落物第一次撿取時撿不到、之後撿得到(用原版做得到的方式，例如彈進要繞路的坑；替身要加開關時先照 [DEV_RULES.md §2](DEV_RULES.md) 核對原版)；任務不挖外圍那 2 格、收齊 8 個。動作紀錄有挑目標與撿取結果。
 
 ### 畜牧
 
