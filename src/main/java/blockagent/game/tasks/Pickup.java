@@ -2,6 +2,7 @@ package blockagent.game.tasks;
 
 import blockagent.core.items.PickupReach;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.result.Outcome;
 import blockagent.game.act.Confirm;
 import blockagent.game.nav.Goals;
@@ -15,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -32,14 +34,23 @@ public final class Pickup {
 
 	/** 走到 {@code goal}(由 {@code Goals.pickup} 挑的)撿 {@code drop}：掉落物不見就是做完；走不到、到了期限內沒撿到回 {@code missed}。 */
 	public static Step walk(Task task, Goal goal, ItemEntity drop, Function<Minecraft, Outcome> missed) {
+		return walk(task, goal, drop, (m, _) -> missed.apply(m));
+	}
+
+	/**
+	 * 同 {@link #walk(Task, Goal, ItemEntity, Function)}，{@code missed} 另外拿到導航交代的走不到的原因
+	 * ({@link WalkTo#failure})；到了期限內沒撿到、或導航停下沒交代原因時是 null。
+	 */
+	public static Step walk(Task task, Goal goal, ItemEntity drop, BiFunction<Minecraft, NavOutcome, Outcome> missed) {
 		// 只有停在撿的格子裡才對正、等撿起；走不到時 missed 可能回 OK(呼叫端接著撿別的)，不能接著在別的格子裡對正
 		boolean[] there = {false};
-		Step walk = WalkTo.toward(task, goal, drop.blockPosition(), _ -> !drop.isAlive(), m -> {
-			if (!Goals.reached(goal, m.player.blockPosition())) return missed.apply(m);
+		WalkTo[] leg = {null};
+		leg[0] = WalkTo.toward(task, goal, drop.blockPosition(), _ -> !drop.isAlive(), m -> {
+			if (!Goals.reached(goal, m.player.blockPosition())) return missed.apply(m, leg[0].failure());
 			there[0] = true;
 			return Outcome.OK;
 		});
-		return Steps.seq(walk, Steps.defer(() -> there[0] ? settle(task, drop, missed) : null));
+		return Steps.seq(leg[0], Steps.defer(() -> there[0] ? settle(task, drop, m -> missed.apply(m, null)) : null));
 	}
 
 	/** 已經站在撿的格子裡：對正中央再等伺服器撿起。掉落物不見就是做完，期限內沒撿到回 {@code missed}。 */

@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊，
  * 以及一格挖太久就放手、連續幾個目標走不到以受困結案(搜尋預算用完的不算)、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、
- * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下。
+ * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下、走不到的掉落物列出位置與原因。
  * 導航往下挖與墊高靠替身自訂的挖墊代價，而且不受重力，走到的 tick 只代表替身；工具層的開工前檢查與提醒、真的工具耐久與附魔、
  * 原版的樹與掉落物、真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵由驗收題庫 {@code @mine} 守。
  */
@@ -738,6 +738,35 @@ class MineTaskFlowTest {
 		assertEquals(1, s.c.dropsOnGround().size());
 		long spent = s.h.tick - brokenAt[0];
 		assertTrue(spent >= 300 && spent <= 300 + 20, "挖掉後在地面撿了 " + spent + " tick");
+	}
+
+	/**
+	 * 挖掉後掉落物滾到另一邊，導航去撿時搜尋預算用完：這一個留著不撿，回報除了 {@code drops_left} 的數量，
+	 * 另外列出它在哪裡、為什麼沒撿到({@code drops_missed})。
+	 */
+	@Test
+	void aDropTheSearchCannotReachIsListedWithItsPositionAndReason() {
+		Site s = new Site();
+		boolean[] moved = {false};
+		s.c.eachTick(() -> {
+			if (moved[0] || s.c.sent.stream().noneMatch(x -> x.contains("stop_break"))) return;
+			for (ItemEntity drop : s.c.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(-8, 60, -8, 12, 70, 8))) {
+				s.c.move(drop, 10.5, 64, 0.5);
+				moved[0] = true;
+				s.c.noPath = true;
+				s.c.noPathBecause = NavOutcome.Reason.BUDGET_EXHAUSTED;
+			}
+		});
+		s.start(1);
+
+		Event failed = s.finish(800);
+
+		assertTrue(moved[0], "掉落物出現後才把它移走");
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/1 mined=1 "), failed.text());
+		assertTrue(failed.text().contains("drops_left=1"), failed.text());
+		assertTrue(failed.text().contains("drops_missed=raw_iron@10,64,0:budget_exhausted"), failed.text());
+		assertEquals(1, s.c.dropsOnGround().size());
 	}
 
 	private static ItemStack enchanted(Site s, net.minecraft.world.item.Item item,

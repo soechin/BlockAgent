@@ -975,7 +975,7 @@
   },
   {
     "name": "mine",
-    "description": "Find blocks, walk there, mine and pick them up until count target items are collected (in creative mode, until count blocks are broken). Checks tool and inventory space for the expected drop first; stops with INVENTORY_FULL if no slot fits, or PATH_BLOCKED if targets or drops are unreachable. Reports collected, mined, extra_dug, drops_left, and inv_change. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
+    "description": "Find blocks, walk there, mine and pick them up until count target items are collected (in creative mode, until count blocks are broken). Checks tool and inventory space for the expected drop first; stops with INVENTORY_FULL if no slot fits, or PATH_BLOCKED if targets or drops are unreachable. Reports collected, mined, extra_dug, drops_left, drops_missed (item@x,y,z:reason for drops it went for but could not reach or pick up, e.g. budget_exhausted when the path search gave up), and inv_change. Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
     "inputSchema": {
       "type": "object",
       "properties": {

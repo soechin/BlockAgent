@@ -428,6 +428,7 @@ public final class MineTask extends Task {
 		return Kv.of()
 			.putIf(!change.isEmpty(), "inv_change", change)
 			.putIf(dropsLeft > 0, "drops_left", dropsLeft)
+			.raw(finish.missedNote(mc))
 			.putIf(!unconfirmed.isEmpty(), "unconfirmed", unconfirmed.size())
 			.raw(finish.scaffoldNote())
 			.raw(Creative.noDropsNote(mc))

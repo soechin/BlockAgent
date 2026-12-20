@@ -4,11 +4,14 @@ import blockagent.game.tasks.Pickup;
 import blockagent.game.step.Kit;
 import blockagent.core.items.PickupReach;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.Outcome;
 import blockagent.core.world.BlueprintPlanner;
 import blockagent.core.world.BlueprintPlanner.Coord;
 import blockagent.core.world.MinePlanner;
+import blockagent.game.Fmt;
+import blockagent.game.Inv;
 import blockagent.game.nav.Goals;
 import blockagent.game.scan.HazardScan;
 import blockagent.game.scan.Sense;
@@ -21,7 +24,10 @@ import blockagent.game.world.Creative;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -55,6 +61,8 @@ final class MineFinish {
 	/** 掉落物比玩家腳高超過這麼多格時視為卡在高處，若走不過去可清掉下方可挖的天然支撐讓它掉下(幾何推導：站立頭高約 1.8，1.5 以上即需抬頭找)。 */
 	private static final double HIGH_DROP_DELTA_Y = 1.5;
 	private static final int MAX_DROP_AGE_TICKS = 20 * 120;
+	/** 回報最多列幾個沒撿到的掉落物：同 {@code LivestockTask} 的 drops_left 列 5 個，讓結果維持一行，多的只算數量。 */
+	private static final int MAX_LISTED_MISSED = 5;
 
 	private static BlockState blockAt(Level level, BlockPos pos) {
 		return level.getBlockState(pos);
@@ -73,8 +81,8 @@ final class MineFinish {
 	private boolean waitedForFall;
 	/** 打不到也走不到的樹葉，不再試。 */
 	private final Set<BlockPos> stuckLeaves = new HashSet<>();
-	/** 走過去了還是撿不到的掉落物(用實體 id 記)，留著不撿。 */
-	private final Set<Integer> leftDrops = new HashSet<>();
+	/** 走過去了還是撿不到的掉落物(用實體 id 記)與原因，留著不撿；結案時還在地上的列進回報({@link #missedNote})。 */
+	private final Map<Integer, String> leftDrops = new LinkedHashMap<>();
 	private int pickupRanAtMined = -1;
 	private boolean pickupTimedOut;
 
@@ -128,7 +136,7 @@ final class MineFinish {
 		if (Creative.isCreative(mc) || full(mc)) return false;
 		double rSq = radius * radius;
 		for (ItemEntity e : findMinedDrops(mc)) {
-			if (e.distanceToSqr(mc.player) <= rSq && !leftDrops.contains(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem())) return true;
+			if (e.distanceToSqr(mc.player) <= rSq && !leftDrops.containsKey(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem())) return true;
 		}
 		return false;
 	}
@@ -137,7 +145,7 @@ final class MineFinish {
 	int nearbyTargetDropsCount(Minecraft mc) {
 		if (Creative.isCreative(mc)) return 0;
 		return findMinedDrops(mc, false).stream()
-			.filter(e -> !leftDrops.contains(e.getId()) && owner.isTargetYieldItem(e.getItem().getItem()))
+			.filter(e -> !leftDrops.containsKey(e.getId()) && owner.isTargetYieldItem(e.getItem().getItem()))
 			.mapToInt(e -> e.getItem().getCount()).sum();
 	}
 
@@ -248,7 +256,7 @@ final class MineFinish {
 	private Step nextGroundDrop() {
 		Minecraft mc = Minecraft.getInstance();
 		ItemEntity closest = findMinedDrops(mc).stream()
-			.filter(e -> !leftDrops.contains(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem()))
+			.filter(e -> !leftDrops.containsKey(e.getId()) && owner.canPickUpDrop(mc.player, e.getItem()))
 			.min(Comparator.comparingDouble(e -> e.distanceToSqr(mc.player))).orElse(null);
 		if (closest == null) return null;
 		ItemEntity drop = closest;
@@ -258,10 +266,10 @@ final class MineFinish {
 		BlockPos leaf = findSupportingLeaf(mc, drop);
 		if (MinePlanner.shouldBreakLeafForDrop(leaf != null, hasNonLeafPickupSpot(mc.level, drop))) {
 			BlockPos now = owner.diggable(mc, leaf);
-			if (now != null) return Steps.mapFailure(owner.dig(now, false), _ -> leave(drop));
+			if (now != null) return Steps.mapFailure(owner.dig(now, false), _ -> leave(drop, "leaf_not_broken"));
 			// 樹葉支撐點超出距離或被遮住：走近樹葉再打破它
 			Goal near = buildLeafBreakGoal(mc, leaf);
-			return WalkTo.toward(owner, near != null ? near : Goals.beside(leaf), leaf, m -> owner.diggable(m, leaf) != null, _ -> leave(drop));
+			return walkThenLeave(near != null ? near : Goals.beside(leaf), leaf, m -> owner.diggable(m, leaf) != null, drop, "leaf_");
 		}
 		BlockPos at = drop.blockPosition();
 		// 高處非樹葉卡住的掉落物(例如向上採掘時卡在岩架或洞頂)：先清掉底下安全的天然方塊讓它掉回地面再撿
@@ -270,22 +278,52 @@ final class MineFinish {
 			BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
 			if (!hasNonLeafPickupSpot(mc.level, drop) && owner.canClearDropSupport(mc, support)) {
 				BlockPos now = owner.diggable(mc, support);
-				if (now != null) return Steps.mapFailure(owner.dig(now, false), _ -> leave(drop));
+				if (now != null) return Steps.mapFailure(owner.dig(now, false), _ -> leave(drop, "support_not_broken"));
 				Goal near = buildLeafBreakGoal(mc, support);
-				return WalkTo.toward(owner, near != null ? near : Goals.beside(support), support,
-					m -> owner.diggable(m, support) != null, _ -> leave(drop));
+				return walkThenLeave(near != null ? near : Goals.beside(support), support,
+					m -> owner.diggable(m, support) != null, drop, "support_");
 			}
 		}
 		// 掉落物滾到別格就重新算要站哪裡
-		Step walk = Steps.until(_ -> !drop.blockPosition().equals(at), Pickup.walk(owner, Goals.pickup(mc.level, drop), drop, _ -> leave(drop)));
+		Step walk = Steps.until(_ -> !drop.blockPosition().equals(at),
+			Pickup.walk(owner, Goals.pickup(mc.level, drop), drop, (_, why) -> leave(drop, why == null ? "not_picked_up" : walkReason(why))));
 		return Steps.seq(walk, Steps.run(_ -> {
 			if (!drop.isAlive()) owner.markProgress();
 		}));
 	}
 
-	private Outcome leave(ItemEntity drop) {
-		leftDrops.add(drop.getId());
+	/** 走去打掉 {@code block}(卡著掉落物的樹葉或支撐)；走不到就不撿這個掉落物，原因前面加上 {@code what}。 */
+	private Step walkThenLeave(Goal goal, BlockPos block, java.util.function.Predicate<Minecraft> ready, ItemEntity drop, String what) {
+		WalkTo[] leg = {null};
+		leg[0] = WalkTo.toward(owner, goal, block, ready, _ -> leave(drop, what + walkReason(leg[0].failure())));
+		return leg[0];
+	}
+
+	/** 導航交代的走不到的原因(例如 {@code budget_exhausted}、{@code no_path})；沒交代時是 {@code unreachable}。 */
+	private static String walkReason(NavOutcome why) {
+		return why == null ? "unreachable" : why.reason().name().toLowerCase(Locale.ROOT);
+	}
+
+	private Outcome leave(ItemEntity drop, String reason) {
+		leftDrops.put(drop.getId(), reason);
 		return Outcome.OK;
+	}
+
+	/**
+	 * 試過卻沒撿到、結案時還在地上的掉落物：{@code 物品@x,y,z:原因}，最多列 {@link #MAX_LISTED_MISSED} 個，多的只算數量；
+	 * 沒有時回空字串。
+	 */
+	String missedNote(Minecraft mc) {
+		if (Creative.isCreative(mc) || leftDrops.isEmpty()) return "";
+		List<String> listed = new ArrayList<>();
+		int total = 0;
+		for (var e : leftDrops.entrySet()) {
+			if (!(mc.level.getEntity(e.getKey()) instanceof ItemEntity drop) || !drop.isAlive()) continue;
+			total++;
+			if (listed.size() < MAX_LISTED_MISSED) listed.add(Inv.id(drop.getItem()) + "@" + Fmt.pos(drop.blockPosition()) + ":" + e.getValue());
+		}
+		if (total == 0) return "";
+		return "drops_missed=" + String.join(";", listed) + (total > listed.size() ? ";+" + (total - listed.size()) : "");
 	}
 
 	private static boolean isDropMidAir(Level level, ItemEntity drop) {

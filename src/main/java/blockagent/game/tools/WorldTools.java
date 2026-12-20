@@ -104,7 +104,8 @@ final class WorldTools {
 	private static ToolDef mineTool(ToolHost a) {
 		return ToolDef.task("mine", "Find blocks, walk there, mine and pick them up until count target items are collected (in creative mode, until count "
 				+ "blocks are broken). Checks tool and inventory space for the expected drop first; stops with INVENTORY_FULL if no slot fits, "
-				+ "or PATH_BLOCKED if targets or drops are unreachable. Reports collected, mined, extra_dug, drops_left, and inv_change. "
+				+ "or PATH_BLOCKED if targets or drops are unreachable. Reports collected, mined, extra_dug, drops_left, drops_missed (item@x,y,z:reason for drops it went for but could not reach "
+				+ "or pick up, e.g. budget_exhausted when the path search gave up), and inv_change. "
 				+ "Optional tool_match enforces a matching tool on target blocks only (normal tools for clearing stone).",
 			Hints.DESTRUCTIVE, Schema.object().string("block", "Block id or group: log, stone, coal_ore, iron_ore (incl. deepslate)...", true)
 				.integer("count", null, true).range(1, 640).integer("radius", null, false).range(8, 96).def(48)
