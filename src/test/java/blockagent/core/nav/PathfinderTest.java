@@ -358,6 +358,29 @@ class PathfinderTest {
 		assertTrue(withUnknown.stats().expandedNodes() > 0, "目標旁有未知格時預檢不得誤排除");
 	}
 
+	/**
+	 * 12-19 trip 1313：目標那一格的頭被石頭佔著，石頭旁邊貼著岩漿。挖它會讓岩漿流進來，搜尋不挖(ActionRules.canBreakSafely)，
+	 * 所以目標永遠站不進去：預檢照同一個規則直接判定無路，不把 15,000 個節點的預算用完才說。旁邊沒有岩漿時照挖。
+	 */
+	@Test
+	void goalPrecheckRefusesAHeadCellThatWouldLetLavaIn() {
+		for (boolean lava : new boolean[]{true, false}) {
+			SyntheticGrid g = new SyntheticGrid().ground(0, -10);
+			g.fill(-5, 1, -5, 5, 4, 5, Cell.solid(15.0, true, false));
+			g.air(1, 1, 0).air(1, 2, 0).air(0, 1, 0);
+			if (lava) g.lava(-1, 2, 0);
+			SearchResult r = Pathfinder.find(g, 1, 1, 0, new Goal.Near(0, 1, 0, 0), PathRules.FREE, 64, SearchConfig.defaults());
+			if (lava) {
+				assertEquals(SearchResult.Status.NO_PATH, r.status());
+				assertEquals(0, r.stats().expandedNodes(), "目標的頭那一格挖不得，預檢直接判定");
+				assertEquals("goal_precheck", r.phase1StopReason());
+			} else {
+				assertEquals(SearchResult.Status.REACHED, r.status());
+				assertEquals(1, r.breakCount(), "挖掉目標頭上那一格走進去");
+			}
+		}
+	}
+
 	// ---- 傾印與重播 ----
 
 	@Test

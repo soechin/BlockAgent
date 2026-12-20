@@ -976,7 +976,10 @@ public final class Pathfinder {
 				}
 				return false;
 			}
-			return rules.breaks() && c.breakable() && Double.isFinite(c.breakTicks()) && grid.canBreak(x, y, z);
+			if (!rules.breaks() || !c.breakable() || !Double.isFinite(c.breakTicks()) || !grid.canBreak(x, y, z)) return false;
+			// 挖了會讓岩漿流進來的格子搜尋不會挖(ActionRules.canBreakSafely)，岩漿搜尋也移不走，所以永遠過不去。
+			// 開路會把岩漿地面換成路面、也避開水，旁邊的液體可能被它改掉，交給搜尋
+			return rules.builds() || ActionRules.floodSource(grid, rules, x, y, z, false) == null;
 		}
 	}
 }

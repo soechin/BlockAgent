@@ -511,22 +511,31 @@ public final class ActionRules {
 		}
 		// 避免挖開直接相鄰岩漿的方塊導致岩漿灌入，也絕不挖掉門的正下方支撐(26.3 DoorBlock.canSurvive 會讓門整扇掉落)。
 		// 開路另外避開水：水流進來會把路淹成走不過去
-		for (int[] d : CARDINALS) {
-			if (!refilledAtOnce && floods(grid.cell(x + d[0], y, z + d[1]), rules)) {
-				rej.danger++;
-				return rej.no("digging it lets the liquid beside flow in", x + d[0], y, z + d[1]);
-			}
+		int[] source = floodSource(grid, rules, x, y, z, refilledAtOnce);
+		if (source != null) {
+			rej.danger++;
+			return rej.no(source[1] > y ? "digging it lets the liquid above flow in" : "digging it lets the liquid beside flow in",
+				source[0], source[1], source[2]);
 		}
 		Cell above = grid.cell(x, y + 1, z);
-		if (floods(above, rules)) {
-			rej.danger++;
-			return rej.no("digging it lets the liquid above flow in", x, y + 1, z);
-		}
 		if (above.isDoorLike()) {
 			rej.protectedBlock++;
 			return rej.no("a door stands on it", x, y + 1, z);
 		}
 		return true;
+	}
+
+	/**
+	 * 挖掉 (x, y, z) 時會流進來的液體在哪一格：先看東南西北四格，再看上面一格；沒有是 null。{@code refilledAtOnce} 時只看上面
+	 * (見 {@link #canBreakSafely(NavGrid, PathRules, int, int, int, boolean, Rejections)})。搜尋展開時與目標預檢都照它判斷。
+	 */
+	static int[] floodSource(NavGrid grid, PathRules rules, int x, int y, int z, boolean refilledAtOnce) {
+		if (!refilledAtOnce) {
+			for (int[] d : CARDINALS) {
+				if (floods(grid.cell(x + d[0], y, z + d[1]), rules)) return new int[]{x + d[0], y, z + d[1]};
+			}
+		}
+		return floods(grid.cell(x, y + 1, z), rules) ? new int[]{x, y + 1, z} : null;
 	}
 
 	/** 挖開旁邊那一格時這一格的液體會流進來：岩漿一律算，水只在開路時算。 */
