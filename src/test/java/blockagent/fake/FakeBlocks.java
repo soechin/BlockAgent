@@ -41,6 +41,11 @@ final class FakeBlocks {
 	/** 伺服器不接受拿著這種東西對方塊按右鍵(桶子另有開關)。 */
 	private java.util.function.Predicate<ItemStack> refusedHeld = _ -> false;
 	private final Set<BlockPos> ignored = new HashSet<>();
+	/** 伺服器落後時挖的格子與晚幾個 tick 才挖掉(見 {@link #delaysDestroy})。 */
+	private final Map<BlockPos, Integer> lagging = new HashMap<>();
+	/** 停手那一下已經 ack、伺服器還沒挖掉的格子：哪一格、挖的時候手上拿什麼、哪個 tick 挖掉。 */
+	private record Delayed(BlockPos pos, ItemStack held, long due) {}
+	private final List<Delayed> delayed = new ArrayList<>();
 	private final Map<BlockPos, Long> plateHoldUntil = new HashMap<>();
 	private final List<Use> inFlight = new ArrayList<>();
 	private final List<long[]> acks = new ArrayList<>();
@@ -99,6 +104,11 @@ final class FakeBlocks {
 		ignored.add(clicked.immutable());
 	}
 
+	/** 挖這一格時伺服器落後：停手那一下照樣 ack、方塊先留著，{@code ticks} 個 tick 後才挖掉並回送。 */
+	public void delaysDestroy(BlockPos clicked, int ticks) {
+		lagging.put(clicked.immutable(), ticks);
+	}
+
 	/** 伺服器拒絕之後拿著這種東西對方塊按的右鍵：自己的世界不改，照樣回送那兩格與 ack。 */
 	public void refuseUsing(java.util.function.Predicate<ItemStack> held) {
 		refusedHeld = held;
@@ -125,7 +135,9 @@ final class FakeBlocks {
 			inFlight.remove(use);
 			if (ignored.contains(use.clicked())) continue;
 			if (use.breaking()) {
-				if (!refused.contains(use.clicked())) serverBreaks(use.clicked(), use.held());
+				Integer lag = lagging.get(use.clicked());
+				if (!refused.contains(use.clicked()) && lag != null) delayed.add(new Delayed(use.clicked(), use.held(), c.harness.tick + lag));
+				else if (!refused.contains(use.clicked())) serverBreaks(use.clicked(), use.held());
 				receive(use.clicked());
 				acks.add(new long[]{c.harness.tick + c.ackDelay, use.sequence()});
 				continue;
@@ -173,6 +185,12 @@ final class FakeBlocks {
 			if (ack[0] > c.harness.tick) continue;
 			acks.remove(ack);
 			settle((int) ack[1]);
+		}
+		for (Delayed d : List.copyOf(delayed)) {
+			if (d.due() > c.harness.tick) continue;
+			delayed.remove(d);
+			serverBreaks(d.pos(), d.held());
+			receive(d.pos());
 		}
 		tickPressurePlates();
 	}

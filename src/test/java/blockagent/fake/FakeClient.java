@@ -120,7 +120,8 @@ import static blockagent.fake.Blank.set;
  * <li>挖方塊照 {@code MultiPlayerGameMode}：進度每 tick 加 {@code BlockState.getDestroyProgress}(原版算的，含工具與是否站在地上)，
  *     滿 1 那一下客戶端預測方塊消失並送出停手，之後停 5 tick 才累積下一格；開挖當下進度就滿 1 的立刻挖掉。換格子或放開左鍵送出中止。
  *     出手前的規矩檢查與挖掉後通知所有權追蹤照 {@code MultiPlayerGameModeMixin}。停手那一下到伺服器時方塊才真的消失、
- *     生成掉落物(要正確工具才掉的方塊沒拿對就不掉)，再回送那一格與 ack；伺服器不驗挖得夠不夠久。</li>
+ *     生成掉落物(要正確工具才掉的方塊沒拿對就不掉)，再回送那一格與 ack；伺服器不驗挖得夠不夠久，
+ *     要模擬伺服器落後、晚幾個 tick 才挖掉時用 {@link #delaysDestroy}。</li>
  * <li>掉落物：出現時通知所有權追蹤({@code onEntityLoad})；出現 10 tick 後({@code ItemEntity.setDefaultPickUpDelay})玩家的包圍盒往外
  *     水平 1 格、上下 0.5 格碰到就進背包({@code Player.aiStep})，並通知 {@code onTakeItem}。掉落物直接落在正下方的地面，不會彈也不會滾；
  *     腳下的方塊被挖掉才照原版的重力往下掉(碰到水就停在那裡)。</li>
@@ -417,6 +418,16 @@ public final class FakeClient {
 	/** 伺服器對點在這一格上的操作什麼都不回，也沒有 ack(伺服器卡住)。 */
 	public void ignore(BlockPos clicked) {
 		blocks.ignore(clicked);
+	}
+
+	/**
+	 * 挖這一格時伺服器落後(客戶端走的 tick 比伺服器多)：停手那一下到伺服器時，伺服器自己數的挖掘進度還不到 0.7，
+	 * 照原版不拒絕也不挖，照樣送 ack，{@code ticks} 個 tick 後才在自己的 tick 裡挖掉、回送那一格(javap 26.3
+	 * {@code ServerPlayerGameMode.handleBlockBreakAction} 的 STOP_DESTROY_BLOCK 記下 {@code hasDelayedDestroy}、{@code tick} 再挖)。
+	 * 客戶端在 ack 時把預測結算回原本的方塊，晚一點才收到空氣。
+	 */
+	public void delaysDestroy(BlockPos clicked, int ticks) {
+		blocks.delaysDestroy(clicked, ticks);
 	}
 
 	/**
