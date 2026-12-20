@@ -289,7 +289,9 @@ final class WorldTools {
 	private static ToolDef smeltTool(ToolHost a) {
 		return ToolDef.task("smelt", "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; "
 				+ "large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports "
-				+ "ready_in. Others' furnaces are used only when empty and unlit. action=list shows your loaded furnaces, "
+				+ "ready_in. One call burns one fuel type: fuel, or else the one you carry that burns longest in total; fuels are not "
+				+ "mixed, so when no single type is enough, smelt fewer at a time with different fuels. "
+				+ "Others' furnaces are used only when empty and unlit. action=list shows your loaded furnaces, "
 				+ "action=take walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
 			Hints.ACTION, Schema.object()
 				.enumString("action", "smelt (default), list (loaded furnaces, or one at x,y,z), or take (collect output)", false,
@@ -665,7 +667,10 @@ final class WorldTools {
 		}
 		int need = SmeltTask.fuelNeeded(fuel, count);
 		int haveFuel = Inv.countWithOffhand(mc.player, fuel) - (fuel == input ? count : 0);
-		if (haveFuel < need) return missingItem(fuel, haveFuel, need);
+		if (haveFuel < need) {
+			return ToolResult.error(ErrorCode.MISSING_MATERIALS, Kv.of().put("item", Inv.id(fuel)).put("have", haveFuel).put("need", need),
+				"not enough of this fuel (one smelt call burns a single fuel type)", "smelt fewer, or pass another fuel");
+		}
 		String inputId = BuiltInRegistries.ITEM.getKey(input).toString();
 		List<Recipes.FurnaceKind> supported = a.recipes.supportedFurnaces(inputId);
 		List<BlockPos> furnaces = SmeltTask.findFurnaces(a.kit, mc, supported);

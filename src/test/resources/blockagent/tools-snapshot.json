@@ -1111,7 +1111,7 @@
   },
   {
     "name": "smelt",
-    "description": "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports ready_in. Others\u0027 furnaces are used only when empty and unlit. action\u003dlist shows your loaded furnaces, action\u003dtake walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
+    "description": "Load input and fuel into furnaces, blast_furnaces or smokers within 32 blocks (fast ones first; large counts split over up to 8 idle furnaces, or places one from inventory) and finish without waiting; reports ready_in. One call burns one fuel type: fuel, or else the one you carry that burns longest in total; fuels are not mixed, so when no single type is enough, smelt fewer at a time with different fuels. Others\u0027 furnaces are used only when empty and unlit. action\u003dlist shows your loaded furnaces, action\u003dtake walks back and collects output and XP; give x,y,z to inspect or collect one furnace.",
     "inputSchema": {
       "type": "object",
       "properties": {
