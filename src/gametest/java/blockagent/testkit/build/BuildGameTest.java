@@ -1186,6 +1186,10 @@ public class BuildGameTest implements FabricClientGameTest {
 		String brkRack = untilDone(k, k.ai.call(k.ctx, "break_block",
 			args("x", rack0.getX(), "y", rack0.getY(), "z", rack0.getZ())), 25);
 		check(brkRack.contains("broken"), "預設挖地獄岩應成功：" + brkRack);
+		// break_block 不撿掉落物：留在地上的那塊地獄岩滾進撿取範圍時，接著的 mine 撿到它就湊滿 2 塊、只挖 1 塊。這裡驗工具保護，先清掉
+		k.cmd("kill @e[type=minecraft:item,x=" + rack0.getX() + ",y=" + rack0.getY() + ",z=" + rack0.getZ() + ",distance=..6]");
+		check(k.waitUntil(20, mc -> mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+			new net.minecraft.world.phys.AABB(rack0).inflate(6)).isEmpty()), "break_block 留下的掉落物應已清掉");
 		String mineRack = untilDone(k, k.ai.call(k.ctx, "mine",
 			args("block", "netherrack", "count", 2, "radius", 16)), 25);
 		check(mineRack.contains("task_done: task=mine") && mineRack.contains("collected=") && mineRack.contains("mined=2 "),
