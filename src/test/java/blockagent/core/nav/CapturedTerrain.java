@@ -15,7 +15,8 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * 遊戲裡擷取下來的一塊地形(遊戲端的 {@code TerrainCapture} 寫的 {@code terrain.bin.gz}、{@code palette.json}、{@code palette-flags.json})，
- * 給離線重跑搜尋用；範圍外當成沒載入。挖放的改動記在 {@link #edits}，每趟重跑前清掉；不准挖的格子記在 {@link #kept}(遊戲裡任務標的保護)。
+ * 給離線重跑搜尋用；範圍外當成沒載入。挖放的改動記在 {@link #edits}，每趟重跑前清掉；不准挖的格子記在 {@link #kept}(遊戲裡任務標的保護)，
+ * 准挖的這次自己放的方塊記在 {@link #clearing}。
  */
 final class CapturedTerrain implements NavGrid {
 	final int minX, minY, minZ, sizeX, sizeY, sizeZ, worldMinY, worldMaxY;
@@ -25,6 +26,11 @@ final class CapturedTerrain implements NavGrid {
 	final PathRules rules;
 	final Map<Long, Cell> edits = new HashMap<>();
 	final Set<Long> kept = new HashSet<>();
+	/**
+	 * 這一次開路自己放下的方塊(遊戲裡 {@code MakePathTask} 標成可以清掉的格子 {@code clearing})：同一次開路准挖，記在 {@link #kept} 的地板除外。
+	 * 原始地形照擷取的規則判，放下的方塊在擷取裡是空氣，不記在這裡就一律判成不准挖，比遊戲嚴。
+	 */
+	final Set<Long> clearing = new HashSet<>();
 
 	CapturedTerrain(String dir) throws IOException {
 		try (DataInputStream in = new DataInputStream(new GZIPInputStream(open(dir + "terrain.bin.gz")))) {
@@ -86,7 +92,9 @@ final class CapturedTerrain implements NavGrid {
 
 	@Override
 	public boolean canBreak(int x, int y, int z) {
-		if (kept.contains(Goal.key(x, y, z))) return false;
+		long key = Goal.key(x, y, z);
+		if (kept.contains(key)) return false;
+		if (clearing.contains(key)) return true;
 		int id = id(x, y, z);
 		return id >= 0 && palette[id].canBreak();
 	}

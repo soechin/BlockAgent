@@ -7,6 +7,8 @@ import java.util.List;
  * 在存下來的地形上離線照 make_path 的做法開一條路：沿起點到目的地的直線排路({@link RoadPlanner}，和遊戲同一個入口 {@link RouteSearch})，
  * 排到一部分(沒載入、擋住)就把挖放套回地形、從終點接著排，直到開到或停下。
  * <p>
+ * 這次自己放下的方塊和遊戲一樣同一次開路准挖、走過的地板不准挖({@link CapturedTerrain#clearing}、{@link CapturedTerrain#kept})。
+ * <p>
  * 和遊戲的差別：只算路、不走(遊戲裡走完排好的路才接著排，途中可能因為地形變了重排)；放下的方塊一律當成實心的填料；
  * 礫石掉落、撿拾、受傷與伺服器回送都沒有。
  */
@@ -80,6 +82,18 @@ final class RoadReplay {
 		 * 開路的規格：必須是 0。沒給地形時不算這一項。
 		 */
 		int[] turns(CapturedTerrain g) {
+			if (g == null) return turnCounts(null);
+			// 轉角照規則挖不挖得了看擷取的地形本身：這條路自己放的方塊(同一次開路准挖)不算
+			java.util.Set<Long> clearing = new java.util.HashSet<>(g.clearing);
+			g.clearing.clear();
+			try {
+				return turnCounts(g);
+			} finally {
+				g.clearing.addAll(clearing);
+			}
+		}
+
+		private int[] turnCounts(CapturedTerrain g) {
 			int[] n = new int[3];
 			PathStep prev = null;
 			for (PathStep s : steps) {
@@ -324,6 +338,7 @@ final class RoadReplay {
 		List<Integer> nodes = new ArrayList<>();
 		int breaks = 0, places = 0, paves = 0;
 		g.kept.clear();
+		g.clearing.clear();
 		java.util.Set<Long> walked = new java.util.HashSet<>();
 		List<String> dugFloors = new ArrayList<>();
 		walked.add(Goal.key(x, y - 1, z));
@@ -341,7 +356,11 @@ final class RoadReplay {
 				for (PathStep.BlockChange c : step.changes()) {
 					boolean place = c.kind() == PathStep.BlockChange.ChangeKind.PLACE;
 					if (!place && walked.contains(Goal.key(c.x(), c.y(), c.z()))) dugFloors.add(c.x() + "," + c.y() + "," + c.z());
-					g.edits.put(Goal.key(c.x(), c.y(), c.z()), place ? PLACED : Cell.AIR);
+					long key = Goal.key(c.x(), c.y(), c.z());
+					g.edits.put(key, place ? PLACED : Cell.AIR);
+					// 和遊戲一樣：這次自己放下的方塊同一次開路准挖(走過的地板另記在 kept，不准挖)
+					if (place) g.clearing.add(key);
+					else g.clearing.remove(key);
 					if (place) places++;
 					else breaks++;
 				}

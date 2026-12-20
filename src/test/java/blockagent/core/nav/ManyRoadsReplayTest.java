@@ -137,6 +137,8 @@ class ManyRoadsReplayTest {
 	/** goto 照一般設定從 {@code from} 走到 {@code to}：{挖, 放, 到了沒(1/0)}。 */
 	private static int[] gotoBack(CapturedTerrain g, int[] from, int[] to) {
 		g.kept.clear();
+		// 開路結束了：這條路放下的方塊是正式方塊，goto 照規則不拆
+		g.clearing.clear();
 		PathRules rules = PathRules.FREE.cheapScaffold(false).approach(true);
 		Goal goal = new Goal.Block(to[0], to[1], to[2]);
 		int x = from[0], y = from[1], z = from[2], b = 0, p = 0;
@@ -207,11 +209,6 @@ class ManyRoadsReplayTest {
 		WALK_BACK_NEEDS_WIDTH,
 		/** 已知做不到：終點前坡太陡，上下挖又碰到不准挖的方塊(主要原因是 {@link RoadPlanner#RULE_TOO_STEEP})。 */
 		STEEP_AT_END,
-		/**
-		 * 重放比遊戲嚴：候選走法要挖這條路自己放的方塊，{@link CapturedTerrain#canBreak} 照原始地形(空氣)判不准挖；
-		 * 遊戲裡同一次 make_path 自己放的方塊是可以清掉的格子(MakePathTask 的 clearing)。
-		 */
-		REPLAY_OWN_BLOCK,
 		/** 開到，但 goto 從終點走回起點挖放了方塊(離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)；現在表裡沒有這一類，出現就是退步。 */
 		GOTO_BACK_PILLARS,
 		/** 照規格停下：路要穿過原本走得通的通道，排得到的走法都會把通道兩頭切斷(主要原因是 {@link RoadPlanner#RULE_CUTS_PASSAGE})。 */
@@ -280,17 +277,13 @@ class ManyRoadsReplayTest {
 	/** 停下原因：開頭、停在哪一格，接著是哪個走法、到哪一格、被哪條規則在哪一格擋下(見 {@code RoadPlanner})。 */
 	private static final Pattern STOP = Pattern.compile("^(?:blocked|unloaded) at (-?\\d+),-?\\d+,(-?\\d+): [A-Z_]+ to -?\\d+,-?\\d+,-?\\d+: (.+?) at -?\\d+,-?\\d+,-?\\d+");
 
-	/**
-	 * 停下而不是被牆擋住的路屬於哪一類：先看主要原因的規則，都不是再看明細裡有沒有候選走法要挖這條路自己放的方塊
-	 * (明細最後的地形註記，見 {@link RoadReplay.Road#stopDetail})。都不是回 null(新的、沒分類的停下)。
-	 */
-	private static Gap stopGap(String rule, List<String> detail) {
+	/** 停下而不是被牆擋住的路屬於哪一類：看主要原因的規則。都不是回 null(新的、沒分類的停下)。 */
+	private static Gap stopGap(String rule) {
 		if (rule.startsWith(RoadPlanner.RULE_OFF_SLOPE)) return Gap.CLIMB_OVER_AIR;
 		if (rule.startsWith(RoadPlanner.RULE_ONE_WAY)) return Gap.WALK_BACK_NEEDS_WIDTH;
 		if (rule.startsWith(RoadPlanner.RULE_TOO_STEEP)) return Gap.STEEP_AT_END;
 		if (rule.startsWith(RoadPlanner.RULE_CUTS_PASSAGE)) return Gap.KEEPS_PASSAGE;
-		boolean ownBlock = detail.stream().anyMatch(d -> d.contains(ActionRules.RULE_NOT_ALLOWED_TO_BREAK) && d.contains(" " + RoadReplay.ROAD_EDIT + "]"));
-		return ownBlock ? Gap.REPLAY_OWN_BLOCK : null;
+		return null;
 	}
 
 	/** 實際結果與預期不符的說明；相符回 null。 */
@@ -364,7 +357,7 @@ class ManyRoadsReplayTest {
 				} else if (!detailed) {
 					got = null;
 				} else {
-					Gap gap = notWalled == null ? Gap.WALLED : stopGap(m.group(3), detail);
+					Gap gap = notWalled == null ? Gap.WALLED : stopGap(m.group(3));
 					got = gap == null ? null : Expect.stop(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), gap);
 				}
 				if (got == null && !reached) bad.add("stop_not_classified");
