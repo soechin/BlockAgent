@@ -75,8 +75,14 @@ class ObservationTest {
 	@Test
 	void sleepEventsAdaptWhenOtherPlayersAreOnline() {
 		// 只給事實，不教玩法(ARCHITECTURE §2)
-		assertEquals("time=night", Observation.canSleepEventText("time=night", 0));
-		assertEquals("time=night other_players=2", Observation.canSleepEventText("time=night", 2));
+		assertEquals("time=night weather=clear", Observation.canSleepEventText("time=night", "clear", 0));
+		assertEquals("time=night weather=clear other_players=2", Observation.canSleepEventText("time=night", "clear", 2));
+	}
+
+	@Test
+	void canSleepByDayNamesTheThunderstorm() {
+		// 雷雨的白天也能睡：事件要帶天氣，AI 才看得出白天為什麼能睡
+		assertEquals("time=day dusk_in=4min weather=thunder", Observation.canSleepEventText("time=day dusk_in=4min", "thunder", 0));
 	}
 
 	@Test

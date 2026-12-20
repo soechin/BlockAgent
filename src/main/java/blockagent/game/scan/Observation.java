@@ -353,9 +353,13 @@ public final class Observation {
 		return mc.level == null ? 0 : Math.max(0, mc.level.players().size() - 1);
 	}
 
-	/** 事件只給事實，不教玩法(ARCHITECTURE §2)：有別人在線時附上人數，睡不睡由 AI 自己決定。 */
-	static String canSleepEventText(String timeText, int otherPlayers) {
-		return otherPlayers > 0 ? timeText + " other_players=" + otherPlayers : timeText;
+	/**
+	 * 事件只給事實，不教玩法(ARCHITECTURE §2)：附上天氣(雷雨的白天也能睡，看得出是為什麼)，有別人在線時附上人數，
+	 * 睡不睡由 AI 自己決定。
+	 */
+	static String canSleepEventText(String timeText, String weather, int otherPlayers) {
+		String text = timeText + " weather=" + weather;
+		return otherPlayers > 0 ? text + " other_players=" + otherPlayers : text;
 	}
 
 	// ---- get_surroundings ----
@@ -909,7 +913,7 @@ public final class Observation {
 			}
 			if (sleepable && !sleepReadyReported) {
 				sleepReadyReported = true;
-				events.add("can_sleep", Event.Level.PROMPT, canSleepEventText(DayClock.describe(clock), others));
+				events.add("can_sleep", Event.Level.PROMPT, canSleepEventText(DayClock.describe(clock), weather(mc), others));
 			} else if (!sleepable) {
 				sleepReadyReported = false;
 			}
