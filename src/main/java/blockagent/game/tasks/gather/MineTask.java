@@ -7,6 +7,7 @@ import blockagent.core.OwnershipLedger;
 import blockagent.core.StuckPolicy;
 import blockagent.core.items.ItemMatcher;
 import blockagent.core.nav.Goal;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.result.ErrorCode;
 import blockagent.core.result.Kv;
@@ -118,6 +119,11 @@ public final class MineTask extends Task {
 	static final Outcome NO_STAND = Outcome.changed(ErrorCode.PATH_BLOCKED, "no place to stand");
 	/** 導航試過了走不到。 */
 	static final Outcome NO_PATH = Outcome.changed(ErrorCode.PATH_BLOCKED, "no path");
+	/**
+	 * 導航算到搜尋預算用完還沒有結論(要挖太多或太遠)：沒有證明無路，人也不一定被困住，
+	 * 所以不算進 {@link #STRANDED_TARGETS}，結案時分開回報。
+	 */
+	static final Outcome SEARCH_GAVE_UP = Outcome.changed(ErrorCode.PATH_BLOCKED, "path search ran out of budget");
 	/** 這一格挖到期限還沒掉。 */
 	static final Outcome DIG_TOO_SLOW = Outcome.changed(ErrorCode.TIMEOUT, "took too long to break");
 	/** 這一格被規矩擋下。 */
@@ -178,6 +184,8 @@ public final class MineTask extends Task {
 	private final Set<BlockPos> activeCluster = new LinkedHashSet<>();
 	private final List<BlockPos> noPathTargets = new ArrayList<>();
 	private final List<BlockPos> noStandTargets = new ArrayList<>();
+	/** 導航搜尋預算用完、沒有結論的目標({@link #SEARCH_GAVE_UP})。 */
+	private final List<BlockPos> tooFarTargets = new ArrayList<>();
 	private final Set<BlockPos> unreachableSet = new HashSet<>();
 	private final Map<BlockPos, String> unsafeTargets = new LinkedHashMap<>();
 	/** 挖不掉的格子(目標或擋在前面的)與原因({@link #DIG_TOO_SLOW}、{@link #DIG_REFUSED})：結案時照原因回報，不說成走不到。 */
@@ -524,6 +532,10 @@ public final class MineTask extends Task {
 				markUnreachable(t, true);
 				return noPath(Minecraft.getInstance());
 			}
+			if (o.equals(SEARCH_GAVE_UP)) {
+				markTooFar(t);
+				return Outcome.OK;
+			}
 			return o;
 		});
 		// 走到一半目標沒了(別人挖走、導航順手挖掉)、背包滿了或數量夠了，這一輪就到這裡
@@ -717,7 +729,7 @@ public final class MineTask extends Task {
 	 * 往搆得到 {@code pos} 的地方走一段：先走 {@code stand} 給的站位；沒有站位或走不到時，砍樹改成搭鷹架上去
 	 * (先打掉柱子頭頂的樹葉，一次最多墊 {@link #MAX_SCAFFOLD_STEP_HEIGHT} 格，墊完重算)。
 	 * 這一段走完還動不了手：人有移動就算有進展、下一輪再走一段(最多 {@link #MAX_APPROACH_STEPS} 段)，
-	 * 否則以 {@link #NO_PATH} 失敗；一開始就沒地方可走以 {@link #NO_STAND} 失敗。
+	 * 否則以 {@link #NO_PATH} 失敗，導航是搜尋預算用完才停的以 {@link #SEARCH_GAVE_UP} 失敗；一開始就沒地方可走以 {@link #NO_STAND} 失敗。
 	 */
 	Step approach(Minecraft mc, BlockPos pos, Approach state, Supplier<Goal> stand, Predicate<Minecraft> ready) {
 		Goal planned = state.pillar ? null : stand.get();
@@ -732,7 +744,7 @@ public final class MineTask extends Task {
 		Goal goal = planned;
 		BlockPos from = mc.player.blockPosition().immutable();
 		// 腳踏實地了才看到了沒：導航跳起來墊鷹架的半空中也會剛好搆得到、剛好在站位那一格，那時叫停柱子就疊不上去
-		Step walk = WalkTo.toward(this, goal, pos,
+		WalkTo walk = WalkTo.toward(this, goal, pos,
 			m -> settled(m.player) && (ready.test(m) || Goals.reached(goal, m.player.blockPosition())), _ -> Outcome.OK);
 		return Steps.seq(walk, Steps.defer(() -> {
 			Minecraft m = Minecraft.getInstance();
@@ -747,7 +759,8 @@ public final class MineTask extends Task {
 				state.pillar = true;
 				return null;
 			}
-			return Steps.result(NO_PATH);
+			NavOutcome why = walk.failure();
+			return Steps.result(why != null && why.reason() == NavOutcome.Reason.BUDGET_EXHAUSTED ? SEARCH_GAVE_UP : NO_PATH);
 		}));
 	}
 
@@ -1287,6 +1300,13 @@ public final class MineTask extends Task {
 		if (imm.equals(target)) target = null;
 	}
 
+	private void markTooFar(BlockPos pos) {
+		BlockPos imm = pos.immutable();
+		if (unreachableSet.add(imm)) tooFarTargets.add(imm);
+		activeCluster.remove(imm);
+		if (imm.equals(target)) target = null;
+	}
+
 	private void markNoStand(BlockPos pos) {
 		BlockPos imm = pos.immutable();
 		if (unreachableSet.add(imm)) noStandTargets.add(imm);
@@ -1295,7 +1315,7 @@ public final class MineTask extends Task {
 	}
 
 	/**
-	 * 附近再也挑不出目標時的結果：分開回報伺服器退回、未確認(R153)、挖不掉、走不到、無站位、
+	 * 附近再也挑不出目標時的結果：分開回報伺服器退回、未確認(R153)、挖不掉、走不到、要挖太多或太遠、無站位、
 	 * 安全風險(岩漿/腳下/支撐)、找不到與規矩擋下(R103)。
 	 */
 	private Outcome exhausted(Minecraft mc) {
@@ -1311,6 +1331,11 @@ public final class MineTask extends Task {
 		Outcome digFailed = digFailed(mc);
 		if (digFailed != null) return digFailed;
 		if (!noPathTargets.isEmpty()) return unreachable(mc, noPathTargets.getFirst(), "unreachable");
+		if (!tooFarTargets.isEmpty()) {
+			return Outcome.unmet(ErrorCode.PATH_BLOCKED, label + " needs too much digging or is too far for the path search; nearest="
+				+ Fmt.pos(tooFarTargets.getFirst()) + " tried=" + tooFarTargets.size() + "; " + miningPosition(mc))
+				.hint("goto closer to it first (or dig toward it with make_path), then mine again");
+		}
 		if (!noStandTargets.isEmpty()) return unreachable(mc, noStandTargets.getFirst(), "no place to stand near");
 		if (!unsafeTargets.isEmpty()) {
 			var first = unsafeTargets.entrySet().iterator().next();

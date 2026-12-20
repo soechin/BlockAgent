@@ -1,6 +1,7 @@
 package blockagent.fake;
 
 import blockagent.core.nav.MoveKind;
+import blockagent.core.nav.NavOutcome;
 import blockagent.core.nav.PathRules;
 import blockagent.core.nav.PathStep;
 import blockagent.core.nav.RouteSearch;
@@ -116,6 +117,10 @@ final class FakeWalking {
 		}
 		if (c.noPath) {
 			c.harness.nav.busy = false;
+			if (c.noPathBecause != null && c.harness.nav.outcome == null) {
+				c.harness.nav.outcome = new NavOutcome(c.harness.nav.version, c.noPathBecause, "fake", 0, 2, null, null, 0, 0, 0,
+					c.noPathBecause.name().toLowerCase(java.util.Locale.ROOT));
+			}
 		} else if (walkTo != null) {
 			if (c.harness.tick - navStartedAt < walkTicks) return;
 			c.standAt(walkTo.x, walkTo.y, walkTo.z);

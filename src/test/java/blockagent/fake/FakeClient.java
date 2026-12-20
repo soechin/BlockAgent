@@ -71,7 +71,7 @@ import static blockagent.fake.Blank.set;
  *     (會上一格台階、往下跳最多 3 格，一路腳下要有東西踩，遇到關著、手開得了的門或柵欄門先開，正式的導航也會；鐵門當成牆)。
  *     走到一半地板被挖掉就照重力掉下去，落地後重新找路。不挖不墊就走不到時，照任務的路徑規則與規矩挖穿擋路的方塊
  *     (換上最快的工具、照原版的進度挖)、用快捷列的墊腳方塊原地墊高({@code Nav.SCAFFOLD_ITEMS})；還是沒有達標格就跟找不到路一樣，導航馬上停下(以正式尋路器 {@code RouteSearch} 算路)。
- *     找不到路({@link #noPath})與一直走卻到不了(都沒設定)也可由測試指定。</li>
+ *     找不到路({@link #noPath}，原因用 {@link #noPathBecause})與一直走卻到不了(都沒設定)也可由測試指定。</li>
  * <li>箱子({@link #chest})與熔爐({@link #furnace})：按右鍵後伺服器開畫面(原版的 {@code ChestMenu}、{@code FurnaceMenu})。客戶端與伺服器各一份畫面，
  *     伺服器另有一份背包：點格子照原版在客戶端先套用，狀態編號過期的點擊到了伺服器整包重送，伺服器可以不接受({@link #bounceClicks})；
  *     {@code closeContainer} 關畫面，游標上的東西與材料格由伺服器放回背包(見 {@link FakeChests})。熔爐不會自己燒，燃燒與進度由測試設定；伺服器給的經驗球沒有。
@@ -172,6 +172,8 @@ public final class FakeClient {
 	public int ticksPerBlock = -1;
 	/** 導航找不到路：收到目標的下一個 tick 就停下來，玩家不動。沒設這個也沒設走法時，導航一直在走卻到不了(中途卡住)。 */
 	public boolean noPath;
+	/** {@link #noPath} 時導航交代的原因(正式導航的 {@code NavOutcome})；null 是停下來不交代原因。 */
+	public blockagent.core.nav.NavOutcome.Reason noPathBecause;
 	public final Minecraft mc;
 	public final ClientLevel level;
 	public final LocalPlayer player;

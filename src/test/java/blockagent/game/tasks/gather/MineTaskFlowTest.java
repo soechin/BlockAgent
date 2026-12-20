@@ -1,6 +1,7 @@
 package blockagent.game.tasks.gather;
 
 import blockagent.core.Event;
+import blockagent.core.nav.NavOutcome;
 import blockagent.fake.FakeClient;
 import blockagent.game.tasks.TaskHarness;
 import net.minecraft.core.BlockPos;
@@ -27,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 世界、玩家、掉落物與伺服器的回應由 {@link FakeClient} 提供。要驗正式 OwnNav 整合見 {@link MineScenariosTest}。
  * <p>
  * 這裡驗走近、挖、撿的順序、連挖兩格的間隔、被接管時放開左鍵並重挖、取消時放開左鍵後不再出手、缺工具、伺服器放回或不回應挖掉的方塊、不挖別人放的方塊，
- * 以及一格挖太久就放手、連續幾個目標走不到以受困結案、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、
+ * 以及一格挖太久就放手、連續幾個目標走不到以受困結案(搜尋預算用完的不算)、走到一半目標被別人挖走就換下一個、{@code tool_match} 指定的工具挖完一塊就壞掉、
  * 收尾時背包滿了不去撿、撿不到的掉落物到時限就留下。
  * 導航往下挖與墊高靠替身自訂的挖墊代價，而且不受重力，走到的 tick 只代表替身；工具層的開工前檢查與提醒、真的工具耐久與附魔、
  * 原版的樹與掉落物、真的導航被別人的牆擋住、被傳送走後走回來、暫停鍵由驗收題庫 {@code @mine} 守。
@@ -475,6 +476,30 @@ class MineTaskFlowTest {
 		assertEquals("task_failed", failed.type(), failed.text());
 		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/5 mined=0 "), failed.text());
 		assertTrue(failed.text().contains("trapped with no path to iron_ore"), failed.text());
+		assertEquals(MineTask.STRANDED_TARGETS, s.h.nav.started, "每個目標試走一次");
+		assertTrue(s.c.sent.isEmpty());
+	}
+
+	/**
+	 * 附近五塊鐵礦都算不出路，但每一次都是搜尋預算用完(要挖太多或太遠)，不是證明沒有路：不算受困、不叫 AI 先去出口，
+	 * 試完五塊後回報要挖太多或太遠、最近的是哪一塊(對照上一個案例)。
+	 */
+	@Test
+	void fiveTargetsWhoseSearchRanOutOfBudgetAreNotReportedAsTrapped() {
+		Site s = new Site();
+		for (int z = 1; z < MineTask.STRANDED_TARGETS; z++) s.c.block(new BlockPos(6, 64, 2 * z), Blocks.IRON_ORE);
+		s.c.ticksPerBlock = -1;
+		s.c.noPath = true;
+		s.c.noPathBecause = NavOutcome.Reason.BUDGET_EXHAUSTED;
+		s.start(MineTask.STRANDED_TARGETS);
+
+		Event failed = s.finish(600);
+
+		assertEquals("task_failed", failed.type(), failed.text());
+		assertTrue(failed.text().startsWith("task=mine code=PATH_BLOCKED block=iron_ore collected=0/5 mined=0 "), failed.text());
+		assertFalse(failed.text().contains("trapped"), failed.text());
+		assertFalse(failed.text().contains("open exit"), failed.text());
+		assertTrue(failed.text().contains("iron_ore needs too much digging or is too far for the path search; nearest=6,64,0"), failed.text());
 		assertEquals(MineTask.STRANDED_TARGETS, s.h.nav.started, "每個目標試走一次");
 		assertTrue(s.c.sent.isEmpty());
 	}
