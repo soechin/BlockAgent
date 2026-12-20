@@ -57,8 +57,8 @@ public final class MakePathTask extends Task {
 	private static final int HANDS_FREE_STEPS = 10;
 	/** 每個 tick 記下導航接下來幾步的落腳格(正在走的這一步與下一步：一步走完的那個 tick 導航可能已經換到下一步)。 */
 	private static final int PLANNED_LOOKAHEAD = 2;
-	/** 開路的尋路規則(起點落腳處另外照人站在哪裡開關)。 */
-	private static final PathRules ROAD_RULES = PathRules.FREE.builds(true).fallAtMost(1);
+	/** 開路的尋路規則(起點落腳處另外照人站在哪裡開關)；遊戲測試核對停下原因時照同一份重新判斷。 */
+	public static final PathRules ROAD_RULES = PathRules.FREE.builds(true).fallAtMost(1);
 	/** 被推離直線時走回線上的尋路規則：一般的走路導航(和 {@code goto} 同一套預設，不照直線)。 */
 	private static final PathRules RETURN_RULES = PathRules.FREE;
 	/**
@@ -404,7 +404,8 @@ public final class MakePathTask extends Task {
 		if (reason == NavOutcome.Reason.NO_PATH && why != null && RoadPlanner.stoppedToKeepPassage(why.detail())) {
 			return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED,
 					"the straight line crosses an existing tunnel or cave here, and the ways forward left would block that passage "
-						+ "(make_path does not cut off places that were walkable): " + why.detail() + "; " + where)
+						+ "(make_path does not cut off places that were walkable; the [walkable spots cut apart] part names two spots, by where "
+						+ "the feet stand, that can walk to each other now and could not after the block changes it lists): " + why.detail() + "; " + where)
 				.hint("walk through the existing passage (goto), or pick a destination whose straight line meets the passage at its "
 					+ "floor height or passes well above or below it; the part already made is kept"));
 		}

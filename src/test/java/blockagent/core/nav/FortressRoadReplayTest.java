@@ -1,5 +1,6 @@
 package blockagent.core.nav;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -7,6 +8,7 @@ import java.io.IOException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -58,5 +60,35 @@ class FortressRoadReplayTest {
 		assertTrue(r.hotCorners(g).isEmpty(), "斜走的轉角腳下沒有岩漿塊：" + r.hotCorners(g));
 		assertEquals(0, r.turns(g)[0], "沒有垂直轉彎：" + r);
 		assertEquals(0, r.turns(g)[1], "岩石裡沒有垂直轉彎(經過轉角的兩步也算)：" + r);
+	}
+
+	/**
+	 * 第 2 條照遊戲情境現在的目的地(347,67,-41；{@code road.txt} 存的是改目的地之前的 347,67,-22)：直線在 188..190,-22 經過一道
+	 * 1 格深的溝(腳在 y=60)，溝的東頭往下一格接到岩漿池邊的一條窄邊(腳在 y=59)，是西邊(腳在 186,59,-24 那一帶)和岩漿池邊之間只用走的
+	 * 通過的地方。路走到那裡時腳在 y=61，已經比斜線低 7 格多，下到溝裡會離斜線超過 8 格，平著鋪過去要把溝填平，溝填平之後
+	 * 岩漿池邊比路面低 2 格、走不上來(離線量過：填平後兩邊在 32 格內互相走不到)。開路不能把這條通道切斷：開完之後兩頭仍只用走的互相走得到；
+	 * 因此停下時，停下原因寫的兩個站位與改動在開好那一段的世界上重新判斷也成立(遊戲測試核對停下原因用同一份判斷)。
+	 */
+	@Test
+	void theSecondRoadDoesNotFillTheGrooveBesideTheLavaPool() throws IOException {
+		CapturedTerrain g = new CapturedTerrain(DIR + "2/");
+		int[] west = {186, 59, -24}, ledge = {190, 59, -20};
+		assertTrue(walks(g, west, ledge) && walks(g, ledge, west), "開路前溝的兩頭只用走的互相走得到");
+
+		RoadReplay.Road r = RoadReplay.open(g, new int[] {-1, 70, 1}, new int[] {347, 67, -41});
+		System.out.println("FORTRESS-ROAD 2 to 347,67,-41 " + r);
+
+		assertTrue(walks(g, west, ledge) && walks(g, ledge, west), "開完之後溝的兩頭仍只用走的互相走得到：" + r);
+		if (r.stop() != null && RoadPlanner.stoppedToKeepPassage(r.stop())) {
+			PassageGuard.Apart apart = PassageGuard.Apart.find(r.stop());
+			assertNotNull(apart, "停下原因寫出被切開的兩個站位：" + r.stop());
+			assertTrue(apart.holds(g, PathRules.FREE.builds(true).fallAtMost(1), SearchConfig.defaults()),
+				"停下時兩個站位互相走得到、做了列出的改動之後走不到：" + apart);
+		}
+	}
+
+	private static boolean walks(NavGrid g, int[] a, int[] b) {
+		SearchResult r = RouteSearch.find(g, a[0], a[1], a[2], new Goal.Block(b[0], b[1], b[2]), PathRules.FREE.walkOnly(), 0, SearchConfig.defaults());
+		return r.status() == SearchResult.Status.REACHED;
 	}
 }

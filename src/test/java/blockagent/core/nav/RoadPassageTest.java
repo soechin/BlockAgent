@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -59,6 +60,10 @@ class RoadPassageTest {
 		// 目的地太陡，排不出同高接上或上下錯開的高度：停在交叉之前，停下原因說出會切斷既有通道
 		assertEquals(SearchResult.Status.PARTIAL, r.status(), r.toString());
 		assertTrue(RoadPlanner.stoppedToKeepPassage(r.phase1StopReason()), r.phase1StopReason());
+		// 停下原因寫出被切開的兩個站位與做到切開的改動，停下時(開好的那一段已經做了)在世界上重新判斷也成立
+		PassageGuard.Apart apart = PassageGuard.Apart.find(r.phase1StopReason());
+		assertNotNull(apart, r.phase1StopReason());
+		assertTrue(apart.holds(built(g, r), ROAD, SearchConfig.defaults()), "停下時兩個站位互相走得到、做了列出的改動之後走不到：" + apart);
 	}
 
 	/**

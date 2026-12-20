@@ -3,9 +3,14 @@ package blockagent.testkit.build;
 import blockagent.core.nav.ActionRules;
 import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavGrid;
+import blockagent.core.nav.PassageGuard;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.PathStep;
 import blockagent.core.nav.RoadLine;
+import blockagent.core.nav.RoadPlanner;
+import blockagent.core.nav.SearchConfig;
 import blockagent.game.nav.NavWindow;
+import blockagent.game.tasks.build.MakePathTask;
 import blockagent.game.world.RuleGuard;
 import blockagent.testkit.Screenshots;
 import blockagent.testkit.Suite;
@@ -653,6 +658,9 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	 * <li>挖不動：那一格的硬度是負的(基岩這類)或是鐵門；</li>
 	 * <li>提到水、岩漿、傳送門、門、會傷人的方塊或液體的規則：那一格有液體、傳送門、門或柵欄門、岩漿塊，或尋路判成會傷人；</li>
 	 * <li>太陡：停下的地方離目的地的高度差比水平距離大。</li>
+	 * <li>會切斷通道({@link RoadPlanner#RULE_CUTS_PASSAGE})：回報寫了被切開的兩個站位與做到切開的改動({@link PassageGuard.Apart})，
+	 * 改動裡有回報的那一格，而且照 {@code src/main} 同一份判斷({@link PassageGuard.Apart#holds}，開路同一份走法規則)在伺服器的世界上成立：
+	 * 兩個站位現在只用走的互相走得到，做了那些改動之後走不到。</li>
 	 * </ul>
 	 * 另外停下的地方要站得住(和導航同一個站位定義)、腳與頭沒有岩漿，人實際就在那裡(差一格以內)。其他結案碼、其他規則都算對不上：
 	 * 對不上的那一條要人看過，能用世界核對的再補進來。
@@ -680,9 +688,22 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		if (!b.find()) return new StopCheck(false, "回報裡找不到擋住的那一格：" + firstLine(road.stopText));
 		String rule = b.group(1);
 		BlockPos cell = new BlockPos(Integer.parseInt(b.group(2)), Integer.parseInt(b.group(3)), Integer.parseInt(b.group(4)));
+		if (rule.equals(RoadPlanner.RULE_CUTS_PASSAGE)) return cutsPassage(k, road, cell);
 		BlockState state = k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getBlockState(cell));
 		boolean natural = k.ctx.computeOnClient(mc -> k.agent().guard.isNatural(state));
 		return k.server.computeOnServer(s -> blockedMatchesWorld(s.getLevel(Level.NETHER), road, rule, cell, state, natural));
+	}
+
+	/** {@link #verifyStop} 的切斷通道那一段：回報說改動 {@code cell} 會切斷通道，世界上是不是這樣。 */
+	private static StopCheck cutsPassage(TestKit k, Road road, BlockPos cell) {
+		PassageGuard.Apart apart = PassageGuard.Apart.find(road.stopText);
+		String what = "會切斷通道 at " + cell.toShortString();
+		if (apart == null) return new StopCheck(false, what + "，回報裡沒有被切開的兩個站位");
+		boolean listed = false;
+		for (PathStep.BlockChange ch : apart.changes()) listed |= ch.x() == cell.getX() && ch.y() == cell.getY() && ch.z() == cell.getZ();
+		if (!listed) return new StopCheck(false, what + "，改動裡沒有這一格：" + apart);
+		boolean holds = k.server.computeOnServer(s -> apart.holds(NavWindow.liveGrid(s.getLevel(Level.NETHER)), MakePathTask.ROAD_RULES, SearchConfig.defaults()));
+		return new StopCheck(holds, what + " " + apart + (holds ? "(世界上兩個站位現在互相走得到，做了這些改動之後走不到)" : "(世界上不成立)"));
 	}
 
 	/** {@link #verifyStop} 的方塊那一段：回報說 {@code cell} 被 {@code rule} 擋下，世界裡那一格是不是這樣。 */
