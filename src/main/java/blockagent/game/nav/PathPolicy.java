@@ -52,5 +52,13 @@ public record PathPolicy(PathRules rules, Goal.Region noScaffold, BreakRule brea
 		default boolean ownScaffold(int x, int y, int z, BlockState state) {
 			return false;
 		}
+
+		/**
+		 * (x,y,z) 是不是開路自己走過的路面：{@link #allows} 照樣不准拆，但挖它旁邊的格子不因它照受保護的方塊加價
+		 * (docs/ARCHITECTURE.md §4.7)。沒有任務標記的替身一律不是。
+		 */
+		default boolean ownRoad(int x, int y, int z) {
+			return false;
+		}
 	}
 }

@@ -63,5 +63,18 @@ class WorkSiteTest {
 		WorkSite portal = WorkSite.keeping(Set.of(new BlockPos(0, 64, 0)), "kept by the portal being lit");
 		assertEquals("kept by the portal being lit", portal.keptAt(0, 64, 0));
 		assertFalse(portal.noScaffoldAt(0, 64, 0));
+		assertFalse(portal.ownRoadAt(0, 64, 0), "保留的格子預設不是開路的路面");
+	}
+
+	/** 開路的路面是保留格子的一部分：一樣不准拆，另外標成路面；不在保留格子裡的路面不收。 */
+	@Test
+	void ownRoadIsPartOfKept() {
+		BlockPos floor = new BlockPos(0, 63, 0);
+		WorkSite road = new WorkSite(Set.of(floor), "floor", Set.of(), Set.of(), Set.of(), Set.of(), Set.of(floor));
+		assertEquals("floor", road.keptAt(0, 63, 0));
+		assertTrue(road.ownRoadAt(0, 63, 0));
+		assertFalse(road.ownRoadAt(1, 63, 0));
+		assertThrows(IllegalArgumentException.class,
+			() -> new WorkSite(Set.of(), "floor", Set.of(), Set.of(), Set.of(), Set.of(), Set.of(floor)));
 	}
 }

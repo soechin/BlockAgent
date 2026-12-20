@@ -279,7 +279,8 @@ public final class NavWindow implements NavGrid {
 
 	/**
 	 * 照 (x,y,z) 周圍一圈 26 格裡有沒有尋路不能拆的方塊(別人的建材與傢俱、自己正式放的方塊)決定挖它的加價：
-	 * 直接貼著的最貴，只在斜角碰到的次之，都沒有就是一般的。基岩這類本來就敲不掉的不算。
+	 * 直接貼著的最貴，只在斜角碰到的次之，都沒有就是一般的。基岩這類本來就敲不掉的不算，開路自己走過的路面也不算
+	 * ({@link PathPolicy.BreakRule#ownRoad})。
 	 */
 	private double penaltyNearProtected(int x, int y, int z) {
 		double penalty = NavCosts.BREAK_PENALTY_TICKS;
@@ -292,6 +293,7 @@ public final class NavWindow implements NavGrid {
 					BlockPos at = new BlockPos(x + dx, y + dy, z + dz);
 					BlockState state = level.getBlockState(at);
 					if (state.isAir() || state.getDestroySpeed(level, at) < 0.0f) continue;
+					if (policy.breaks().ownRoad(x + dx, y + dy, z + dz)) continue;
 					if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) == 1) return NavCosts.TOUCHING_PROTECTED_BREAK_PENALTY_TICKS;
 					penalty = NavCosts.BESIDE_PROTECTED_BREAK_PENALTY_TICKS;
 				}

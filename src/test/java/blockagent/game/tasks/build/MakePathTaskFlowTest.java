@@ -34,7 +34,6 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -111,6 +110,11 @@ class MakePathTaskFlowTest {
 				@Override
 				public boolean ownScaffold(int x, int y, int z, BlockState state) {
 					return h.kit.guard.isPathScaffold(x, y, z, state);
+				}
+
+				@Override
+				public boolean ownRoad(int x, int y, int z) {
+					return h.runner.policy().site().get().ownRoadAt(x, y, z);
 				}
 			};
 			return new PathPolicy(h.runner.runningPolicy().path().get(), (_, _, _) -> false, breaks,
@@ -1060,7 +1064,8 @@ class MakePathTaskFlowTest {
 	/**
 	 * 開路途中(走路、挖牆、填溝的時候，不是插火把時)被反射暫停 2 tick 再交還：接著開到終點，走過的每一格都走得回去。
 	 * 每隔 37 tick 接手一次(這條路共 5 次)，落在挖牆、填溝與走路各段。
-	 * 最後的路(走過的每一格與世界的方塊)應和一次開完的相同，現在不同，是已知缺陷 R184，先鎖定現況。
+	 * 最後的路(走過的每一格與世界的方塊)和一次開完的相同：交還後從站的地方重排，腳下走過的路面不准拆，但不讓旁邊的格子加價，
+	 * 重排的第一步不會為了離它遠一點踩上牆的第一層。
 	 */
 	@Test
 	void aRoadPausedByReflexesMidwayFinishesTheSameRoad() {
@@ -1087,9 +1092,8 @@ class MakePathTaskFlowTest {
 		assertEquals("task_done", done.type(), done.text());
 		assertTrue(done.text().contains("arrived=true"), done.text());
 		s.assertWalkable();
-		// 已知缺陷 docs/KNOWN_ISSUES.md R184：暫停過的路和一次開完的不同(第 6 欄踩在牆的第一層上、第 20–21 欄走進溝裡)。修好時改成 assertEquals
-		assertNotEquals(route, s.task.route(), "R184 修好了：改成斷言走過的格子相同");
-		assertNotEquals(built, world(s), "R184 修好了：改成斷言開出來的路相同");
+		assertEquals(route, s.task.route(), "走過的格子和一次開完的相同");
+		assertEquals(built, world(s), "開出來的路和一次開完的相同");
 	}
 
 	/** 替身沒有方塊落下：每個 tick 讓 {@code x} 那一欄伺服器世界裡懸空的礫石往下掉一格(原版落下的方塊落地後放回同一種方塊)。 */

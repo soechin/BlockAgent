@@ -375,7 +375,7 @@ public final class MakePathTask extends Task {
 	private void updateSite() {
 		Set<BlockPos> clearing = new HashSet<>(ownPlaced);
 		clearing.removeAll(floors);
-		site = new WorkSite(floors, "floor of the path this make_path already made", clearing, Set.of(), Set.of());
+		site = new WorkSite(floors, "floor of the path this make_path already made", clearing, Set.of(), Set.of(), Set.of(), floors);
 	}
 
 	/** 腳在 {@code feet} 這一格站得住(落腳面在；往下一階時人還在落，不等落地)。 */

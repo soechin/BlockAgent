@@ -49,6 +49,7 @@ class NavWindowDigPenaltyTest {
 				return !at.equals(ROAD_FLOOR) && !at.equals(FURNITURE);
 			}
 
+			@Override
 			public boolean ownRoad(int x, int y, int z) {
 				return ROAD_FLOOR.equals(new BlockPos(x, y, z));
 			}
