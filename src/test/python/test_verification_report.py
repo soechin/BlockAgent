@@ -26,3 +26,29 @@ class EvidenceTest(unittest.TestCase):
                 '<testcase classname="a.T" name="b"><skipped/></testcase>'
                 '<testcase classname="a.T" name="x"/><testcase classname="b.T" name="x"/></testsuite>')
             self.assertEqual({"T.ok": "pass", "T.b": "skipped", "T.x": "ambiguous"}, report.offline_results(folder))
+
+    def test_a_retry_cannot_supply_an_earlier_missing_assertion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "200.log"
+            log.write_text("".join("[STDOUT]: " + row + "\n" for row in [
+                "[case] a#1/2", "[data] partial=2", "[pass] a#1/2", "[time] a#1/2 body=1s",
+                "[case] a#2/2", "[data] partial=0", "[review] a#2/2 ok reached",
+                "[pass] a#2/2", "[time] a#2/2 body=2s", "[complete] failures=0"]))
+            rows, errors = report.observe([dict(log=str(log), rate=200)])
+            self.assertFalse(errors)
+            self.assertEqual(["觸發未核對", "未觀察到"],
+                             [report.risk_result(x, r"partial=[1-9]", "reached") for x in rows])
+            self.assertEqual([1, 2], [x["seconds"] for x in rows])
+            log.write_text("[STDOUT]: [case] a\n[STDOUT]: [pass] a\n")
+            rows, errors = report.observe([dict(log=str(log), rate=200)])
+            self.assertTrue(errors)
+            self.assertEqual("未完成", rows[0]["outcome"])
+
+    def test_combination_requires_one_trip_and_an_outcome(self):
+        _, _, pattern, label = report.RISKS[3]
+        row = dict(data=["partial=1 hazardReplans=0", "partial=0 hazardReplans=1"],
+                   reviews=[(label, "fail", 2)], outcome="通過")
+        self.assertEqual("未觀察到", report.risk_result(row, pattern, label))
+        row["data"] = ["partial=15 hazardReplans=3"]
+        self.assertEqual("未達", report.risk_result(row, pattern, label))
+        self.assertEqual(["a", "b"], report.expected(["@x", "a"], {"groups": {"@x": ["a", "b"]}}))
