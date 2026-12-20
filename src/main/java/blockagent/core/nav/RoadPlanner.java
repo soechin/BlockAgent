@@ -6,8 +6,10 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -53,7 +55,7 @@ public final class RoadPlanner {
 	/**
 	 * 排出來的路切斷了原本走得通的地方時，最多排幾次(含第一次)。每一次都把上一次切斷處的改動格列為不准動，同一處不會再用同一批格子；
 	 * 一欄最多看 2 × {@link #OFF_SLOPE_LIMIT} + 1 個高度，一處交叉每換一個高度至少用掉一次，這個次數夠一處交叉把每個高度都試過
-	 * (離線實測：{@code ManyRoadsReplayTest} 的路最多用到 5 次，地獄堡壘第 3 條 680 欄用到 7 次)。
+	 * (離線實測：{@code ManyRoadsReplayTest} 的路最多用到 5 次，地獄堡壘第 3 條 680 欄用到 4 次)。
 	 */
 	static final int PASSAGE_ROUNDS = 2 * OFF_SLOPE_LIMIT + 1;
 
@@ -78,12 +80,13 @@ public final class RoadPlanner {
 	static SearchResult plan(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config, List<String> detail) {
 		RoadLine line = new RoadLine(road);
 		Set<Long> forbidden = new HashSet<>();
+		Run run = new Run();
 		boolean deferTail = true;
 		int expanded = 0;
 		for (int round = 1; ; round++) {
 			if (detail != null) detail.clear();
 			Tally tally = new Tally();
-			SearchResult r = layout(grid, sx, sy, sz, road, rules, config, detail, forbidden, expanded, tally);
+			SearchResult r = layout(grid, sx, sy, sz, road, rules, config, detail, forbidden, expanded, tally, run);
 			expanded = r.stats().expandedNodes();
 			if (!r.hasPath()) return r;
 			List<PassageGuard.Cut> cuts = PassageGuard.check(grid, r.steps(), rules, config);
@@ -109,8 +112,190 @@ public final class RoadPlanner {
 				return truncated(r, c.step(), c.step() > 0 ? SearchResult.Status.PARTIAL : SearchResult.Status.NO_PATH, why, expanded, sx, sy, sz,
 					tally.rej, config);
 			}
-			for (PassageGuard.Cut c : now) forbidden.addAll(c.cells());
+			Set<Long> added = new HashSet<>();
+			for (PassageGuard.Cut c : now) added.addAll(c.cells());
+			added.removeAll(forbidden);
+			forbidden.addAll(added);
+			run.dirty = affected(line, added);
+			run.prevEnd = tally.end;
+			run.prevOneWay = tally.oneWay;
+			run.prevCuts = tally.cuts;
+			set(run.prevRej, tally.rej);
+			run.prevResult = r;
+			run.prevDetail = detail == null ? null : new ArrayList<>(detail);
 		}
+	}
+
+	/**
+	 * 第 i 欄往第 i+1 欄展開的走法，挖放離這兩欄水平最多幾欄：一步的挖放(出發那格的頭頂、落腳那格、斜走的轉角、落腳兩側的路邊、
+	 * 旁邊的岩漿與頭上的封口)離這一步的起點或終點不超過一欄；起點或終點本身不在這兩欄上時(經過轉角的兩步、人不在線上時的第一步)
+	 * 離其中一欄一欄，合計兩欄(離線實測：{@code ManyRoadsReplayTest} 與地獄堡壘三條路每個候選走法的最大值也是 2)。
+	 */
+	private static final int STEP_REACH = 2;
+
+	/**
+	 * 哪幾欄往下一欄的展開會讀到 {@code cells}：第 k 欄往第 k+1 欄的走法只動得到離這兩欄 {@link #STEP_REACH} 內的格子，
+	 * 所以第 k 欄或第 k+1 欄離某格不超過 {@link #STEP_REACH} 時，第 k 欄的展開可能和上一次不同；其餘各欄的展開讀的格子一樣。
+	 */
+	private static boolean[] affected(RoadLine line, Set<Long> cells) {
+		boolean[] near = new boolean[line.size() + 1];
+		for (long k : cells) {
+			int x = (int) (k >> 38), z = (int) (k << 26 >> 38);
+			for (int j = 0; j < line.size(); j++) {
+				if (Math.max(Math.abs(line.x(j) - x), Math.abs(line.z(j) - z)) <= STEP_REACH) near[j] = true;
+			}
+		}
+		boolean[] dirty = new boolean[line.size()];
+		for (int j = 0; j < line.size(); j++) dirty[j] = near[j] || near[j + 1];
+		return dirty;
+	}
+
+	/** 排路排到第 i 欄(還沒往下一欄展開)時的狀態與數字，重排時從這裡接著排。 */
+	private record Snapshot(Map<Integer, State> layer, int oneWay, int cuts, ActionRules.Rejections rej) {
+	}
+
+	/**
+	 * 同一次 {@link #plan} 裡幾次排路之間沿用的東西：上一次排到各欄時的狀態({@link #memo})、這一次新列為不准動的格子會影響哪幾欄的展開
+	 * ({@link #dirty})、上一次排出的結果，與接回時換掉的狀態({@link #grafts})。
+	 *
+	 * <p>重排不整條重排，依據：排路一欄一欄往前推，第 k 欄往第 k+1 欄的展開只讀第 k 欄的狀態({@link #converged} 列的那幾樣)
+	 * 與離這兩欄 {@link #STEP_REACH} 內的格子。這一次和上一次只差新列為不准動的格子，所以某一欄的狀態和上一次一樣、
+	 * 而它到下一個讀得到新格子的欄({@link #affected})之間的欄，展開出來都和上一次一樣，直接沿用上一次那幾欄的狀態，
+	 * 從讀得到新格子的那一欄接著排；第一欄的狀態一定一樣，所以第一個讀得到新格子的欄之前都不重排。排到某一欄又和上一次一樣、
+	 * 後面再也沒有讀得到新格子的欄，結果就是上一次的結果。
+	 */
+	private static final class Run {
+		private final Map<Integer, Snapshot> memo = new HashMap<>();
+		/** 接回上一次結果時，上一次那一欄的狀態換成這一次的(後面各欄的狀態還連著上一次的，走回頭時照這裡換過去)。 */
+		private final Map<State, State> grafts = new IdentityHashMap<>();
+		/** 第一次排路是 null(沒有上一次可沿用)。 */
+		private boolean[] dirty;
+		private State prevEnd;
+		private int prevOneWay;
+		private int prevCuts;
+		private final ActionRules.Rejections prevRej = new ActionRules.Rejections();
+		private SearchResult prevResult;
+		private List<String> prevDetail;
+	}
+
+	/**
+	 * 第 {@code i} 欄這一次的狀態和上一次的一樣：同一組高度、落地與否一樣、最近 {@link #CONVERGE_BACK} 欄的步驟一樣，每個高度的價錢差同一個數。
+	 * 一欄往下一欄的展開只讀這些(落點、價錢的相對大小、疊上最近 {@link #OVERLAY_STEPS} 步的挖放、挖不挖到走過的地板，
+	 * 挖得到的地板都在最近幾欄，見 {@link #CONVERGE_BACK})與這一欄附近的格子，所以附近沒有新列為不准動的格子({@link Run#dirty})時，
+	 * 展開出的下一欄也和上一次的一樣。
+	 */
+	private static boolean converged(Run run, Map<Integer, State> layer, int i) {
+		Snapshot old = run.memo.get(i);
+		if (old == null || !old.layer().keySet().equals(layer.keySet())) return false;
+		Double delta = null;
+		for (Map.Entry<Integer, State> e : layer.entrySet()) {
+			State a = e.getValue(), b = old.layer().get(e.getKey());
+			if (a.arrivedOnSolid() != b.arrivedOnSolid() || !sameRecent(run, a, b, i - CONVERGE_BACK)) return false;
+			double d = a.cost() - b.cost();
+			if (delta == null) delta = d;
+			else if (d != delta) return false;
+		}
+		return true;
+	}
+
+	/**
+	 * 第 {@code i} 欄和上一次的一樣({@link #converged})：上一次第 i 欄的狀態換成這一次的({@link Run#grafts})，上一次第 i 欄以後
+	 * 各欄的計數換成這一次第 i 欄的起算。之後上一次第 i 欄以後排過的欄都當成這一次排的沿用。
+	 */
+	private static void graft(Run run, Map<Integer, State> layer, int i, int oneWay, int cuts, ActionRules.Rejections rej) {
+		Snapshot old = run.memo.get(i);
+		int dOneWay = oneWay - old.oneWay(), dCuts = cuts - old.cuts();
+		ActionRules.Rejections dRej = copy(rej);
+		subtract(dRej, old.rej());
+		for (Map.Entry<Integer, Snapshot> e : run.memo.entrySet()) {
+			if (e.getKey() <= i) continue;
+			Snapshot o = e.getValue();
+			ActionRules.Rejections r = copy(o.rej());
+			add(r, dRej);
+			e.setValue(new Snapshot(o.layer(), o.oneWay() + dOneWay, o.cuts() + dCuts, r));
+		}
+		for (Map.Entry<Integer, State> e : layer.entrySet()) run.grafts.put(old.layer().get(e.getKey()), e.getValue());
+		run.memo.put(i, new Snapshot(layer, oneWay, cuts, copy(rej)));
+		run.prevOneWay += dOneWay;
+		run.prevCuts += dCuts;
+		add(run.prevRej, dRej);
+	}
+
+	/** 第 i 欄以後到上一次排完都沒有新列為不准動的格子：上一次的結果就是這一次的，路線照接回過的狀態走回頭。 */
+	private static SearchResult spliced(Run run, Goal.Road road, int expanded, int sx, int sy, int sz, SearchConfig config, Tally tally, List<String> detail) {
+		// 停下那一欄在接回那一欄之後，各狀態被什麼擋下也和上一次一樣
+		if (detail != null && run.prevDetail != null) detail.addAll(run.prevDetail);
+		State end = latest(run, run.prevEnd);
+		tally.end = end;
+		tally.oneWay = run.prevOneWay;
+		tally.cuts = run.prevCuts;
+		add(tally.rej, run.prevRej);
+		String why = run.prevResult.phase1StopReason();
+		if (why != null && why.startsWith(TOO_STEEP + " ")) why = blocked(TOO_STEEP, road.toX(), road.toY(), road.toZ(), tally.rej);
+		else if (why != null) why = why.replaceFirst(" one_way=-?\\d+ " + CUTS + "=-?\\d+$", " one_way=" + tally.oneWay + " " + CUTS + "=" + tally.cuts);
+		return result(run.prevResult.status(), why, chain(run, end), cost(run, end), expanded, sx, sy, sz, tally.rej, config);
+	}
+
+	/**
+	 * 比對兩個狀態時往回比幾欄的步驟。展開時讀的走過的路有兩樣：疊上最近 {@link #OVERLAY_STEPS} 步的挖放，與挖不挖到走過的地板
+	 * ({@code digsEarlierFloor})。第 k 欄展開的挖放離第 k 欄不超過 {@link #STEP_REACH} + 1 欄，走到第 j 欄那一步的地板離第 j 欄不超過一欄(轉角)，
+	 * 直線上第 j 欄離第 k 欄 k - j 欄，挖得到的只有 j ≥ k - {@link #STEP_REACH} - 2 的地板；從第 i 欄起接著展開(k ≥ i)時，
+	 * 往回比到第 i - 4 欄就涵蓋兩樣。
+	 */
+	private static final int CONVERGE_BACK = Math.max(OVERLAY_STEPS, STEP_REACH + 2);
+
+	/** {@code a}、{@code b} 往回到第 {@code from} 欄為止的步驟一樣。 */
+	private static boolean sameRecent(Run run, State a, State b, int from) {
+		while (a != null && b != null && (a.index() >= from || b.index() >= from)) {
+			if (a.index() != b.index() || a.y() != b.y() || !Objects.equals(a.step(), b.step())) return false;
+			a = back(run, a);
+			b = back(run, b);
+		}
+		return a == null == (b == null);
+	}
+
+	/** 往回一步(接回過的狀態照 {@link Run#grafts} 換成這一次的)。 */
+	private static State back(Run run, State s) {
+		return s.parent() == null ? null : latest(run, s.parent());
+	}
+
+	/** 接回過的狀態換成最新的(同一欄可能在幾次重排各接回一次)。 */
+	private static State latest(Run run, State s) {
+		for (State g = run.grafts.get(s); g != null; g = run.grafts.get(s)) s = g;
+		return s;
+	}
+
+	private static ActionRules.Rejections copy(ActionRules.Rejections from) {
+		ActionRules.Rejections r = new ActionRules.Rejections();
+		add(r, from);
+		return r;
+	}
+
+	private static void set(ActionRules.Rejections to, ActionRules.Rejections from) {
+		subtract(to, copy(to));
+		add(to, from);
+	}
+
+	private static void subtract(ActionRules.Rejections to, ActionRules.Rejections from) {
+		to.protectedBlock -= from.protectedBlock;
+		to.noScaffold -= from.noScaffold;
+		to.danger -= from.danger;
+		to.breath -= from.breath;
+		to.unloaded -= from.unloaded;
+		to.fallLimit -= from.fallLimit;
+		to.missingMaterial -= from.missingMaterial;
+		to.missingTool -= from.missingTool;
+	}
+
+	/**
+	 * 走到 {@code s} 的價錢。沿用上一次排的欄時，狀態的價錢是照上一次的起算(和這一次差一個數，見 {@link #converged})，
+	 * 所以照每一步加上的價錢(狀態和它真正的上一個狀態相減)一路加回來。
+	 */
+	private static double cost(Run run, State s) {
+		if (run.grafts.isEmpty()) return s.cost();
+		double cost = 0;
+		for (State c = s; c != null && c.parent() != null; c = back(run, c)) cost += c.cost() - c.parent().cost();
+		return cost;
 	}
 
 	/** 排一次路(不看切斷)時順便數的：展開擋下的次數、判成單向的步數、碰到不准動的格子而排掉的步數。 */
@@ -118,6 +303,8 @@ public final class RoadPlanner {
 		private final ActionRules.Rejections rej = new ActionRules.Rejections();
 		private int oneWay;
 		private int cuts;
+		/** 排出的路線最後那個狀態(沒有路線是 null)。 */
+		private State end;
 	}
 
 	/** 最前面那一處切斷。 */
@@ -154,7 +341,8 @@ public final class RoadPlanner {
 	 * {@code expandedBefore} 是前幾次排路展開的狀態數(加進結果)。
 	 */
 	private static SearchResult layout(NavGrid grid, int sx, int sy, int sz, Goal.Road road, PathRules rules, SearchConfig config, List<String> detail,
-									   Set<Long> forbidden, int expandedBefore, Tally tally) {
+									   Set<Long> forbidden, int expandedBefore, Tally tally, Run run) {
+		Map<Integer, Snapshot> memo = run.memo;
 		RoadLine line = new RoadLine(road);
 		ActionRules.Rejections rej = tally.rej;
 		int last = line.size() - 1;
@@ -179,6 +367,21 @@ public final class RoadPlanner {
 		int cuts = 0;
 		List<PathStep> scratch = new ArrayList<>();
 		for (int i = start.index(); i < last; i++) {
+			// 重排：這一欄和上一次一樣，到下一個會讀到新不准動格子的欄之前都照上一次排的沿用
+			if (run.dirty != null && !run.dirty[i] && converged(run, layer, i)) {
+				graft(run, layer, i, oneWay, cuts, rej);
+				int n = i;
+				while (n < last && !run.dirty[n]) n++;
+				Snapshot jump = memo.get(n);
+				// 上一次在第 n 欄之前就排完了(到了或停下)：結果就是上一次的
+				if (n == last || jump == null) return spliced(run, road, expanded, sx, sy, sz, config, tally, detail);
+				i = n;
+				layer = jump.layer();
+				oneWay = jump.oneWay();
+				cuts = jump.cuts();
+				set(rej, jump.rej());
+			}
+			memo.put(i, new Snapshot(layer, oneWay, cuts, copy(rej)));
 			int next = i + 1;
 			int nx = line.x(next), nz = line.z(next);
 			ActionRules.Rejections stepRej = new ActionRules.Rejections();
@@ -206,8 +409,12 @@ public final class RoadPlanner {
 			tally.cuts = cuts;
 			add(rej, stepRej);
 			if (reached.isEmpty()) {
+				// 上一次排得比這一次遠的欄不能再沿用
+				int stop = i;
+				memo.keySet().removeIf(k -> k > stop);
 				State best = cheapest(layer);
-				List<PathStep> steps = chain(best);
+				List<PathStep> steps = chain(run, best);
+				tally.end = steps.isEmpty() ? null : best;
 				List<ActionRules.Why> whys = explain(grid, rules, config, line, road, i, sx, sz, padGoal, last, best, forbidden);
 				if (detail != null) {
 					for (State s : layer.values()) {
@@ -224,17 +431,19 @@ public final class RoadPlanner {
 					SearchResult.Status status = "unloaded".equals(why.split(" ")[0]) ? SearchResult.Status.CHUNK_UNLOADED : SearchResult.Status.NO_PATH;
 					return result(status, why, steps, 0, expanded, sx, sy, sz, rej, config);
 				}
-				return result(SearchResult.Status.PARTIAL, why, steps, best.cost(), expanded, sx, sy, sz, rej, config);
+				return result(SearchResult.Status.PARTIAL, why, steps, cost(run, best), expanded, sx, sy, sz, rej, config);
 			}
 			layer = reached;
 		}
 		State end = road.toY() == null ? cheapest(layer) : layer.get(road.toY());
 		if (end == null) {
 			State best = cheapest(layer);
-			return result(SearchResult.Status.NO_PATH, blocked(TOO_STEEP, road.toX(), road.toY(), road.toZ(), rej), chain(best), best.cost(), expanded,
+			tally.end = best;
+			return result(SearchResult.Status.NO_PATH, blocked(TOO_STEEP, road.toX(), road.toY(), road.toZ(), rej), chain(run, best), cost(run, best), expanded,
 				sx, sy, sz, rej, config);
 		}
-		return result(SearchResult.Status.REACHED, null, chain(end), end.cost(), expanded, sx, sy, sz, rej, config);
+		tally.end = end;
+		return result(SearchResult.Status.REACHED, null, chain(run, end), cost(run, end), expanded, sx, sy, sz, rej, config);
 	}
 
 	/** 排一步要用的東西，與往一欄展開一步、留下合格落點的做法。 */
@@ -383,9 +592,9 @@ public final class RoadPlanner {
 		return best;
 	}
 
-	private static List<PathStep> chain(State end) {
+	private static List<PathStep> chain(Run run, State end) {
 		List<PathStep> steps = new ArrayList<>();
-		for (State s = end; s != null && s.step() != null; s = s.parent()) steps.add(s.step());
+		for (State s = end; s != null && s.step() != null; s = back(run, s)) steps.add(s.step());
 		Collections.reverse(steps);
 		return steps;
 	}

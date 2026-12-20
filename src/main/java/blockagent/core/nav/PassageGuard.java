@@ -14,8 +14,10 @@ import java.util.Set;
  * 開路不能把原本走得通的地方切斷。不分洞穴、礦道或誰挖的，只看「站得住的位置」與只用走的連不連得起來。
  * <p>
  * 看的是整條計畫開完的世界，不是施工中的世界：把計畫每一步的挖放全部疊上去，找出碰到站位的改動
- * (放方塊進動工前站得住的位置的腳或頭、或挖掉它的地板)。範圍是這些改動格各自外擴水平 {@link #REACH} 欄、上下 {@link #REACH} 格的聯集；
- * 在範圍裡比較動工前的世界與開完的世界：動工前只用走的互相走得到、開完也都還站得住的站位，開完要仍在範圍裡互相走得到。
+ * (放方塊進動工前站得住的位置的腳或頭、或挖掉它的地板)。範圍 B 是這些改動格各自外擴水平 {@link #REACH} 欄、上下 {@link #REACH} 格的聯集。
+ * 保護的是「穿越」：只看範圍<b>邊界上</b>的站位(只用走的一步走得到範圍外的站位，人從外面走進、走出這塊區域的地方)。
+ * 動工前在範圍裡互相走得到、開完也都還站得住的邊界站位，開完要仍互相走得到；開完找繞路的範圍是 B 再外擴 {@link #DETOUR} 格。
+ * 完全在範圍內部、碰不到邊界的一小塊(孤立的小平台、凹洞)被切掉不算切斷：原本就沒有人從那裡穿過去。
  * 新路同高接上既有通道、在路上走得過去，都算連通；施工中途暫時挖出的坑、後面幾步才接回去的，不算切斷。
  * 新路自己挖開的空間在動工前不是站位，不算要保護的通道。
  * 「走得到」照導航只用走的展開({@link PathRules#walkOnly}：平走、斜走、上下一格，不帶開路補路邊)，只留上下不超過一格、落在範圍裡的一步；
@@ -29,6 +31,12 @@ final class PassageGuard {
 	 * 各留 2 格夠繞過一步的改動；超出範圍才繞得過去就當成切斷，偏保守，代價是路改走別的高度或停下)。
 	 */
 	static final int REACH = 2;
+
+	/**
+	 * 開完找繞路時，範圍再外擴幾格(水平與上下)：「繞一下」是在改動處旁邊多偏兩欄就過得去；坡一欄升一格時，
+	 * 多偏兩欄高度也多變兩格，所以上下也外擴 2 格。動工前的連通仍只看 {@link #REACH} 的範圍。
+	 */
+	static final int DETOUR = 2;
 
 	/** 停下原因明細裡的規則：這一步會切斷原本走得通的地方。 */
 	static final String RULE = "would cut off an existing passage (walkable spots nearby that could reach each other on foot no longer could)";
@@ -55,39 +63,38 @@ final class PassageGuard {
 	static List<Cut> check(NavGrid world, List<PathStep> steps, PathRules rules, SearchConfig config) {
 		OverlayGrid done = new OverlayGrid(world);
 		for (PathStep st : steps) done.apply(st);
-		// 碰到站位的改動格(格子 → 第一個動它的步)與範圍
+		// 碰到站位的改動格(格子 → 第一個動它的步)、範圍 B 與繞路範圍(B 外擴 DETOUR)
 		Map<Long, Integer> touched = new LinkedHashMap<>();
 		Map<Long, int[]> where = new HashMap<>();
 		Set<Long> region = new HashSet<>();
+		Set<Long> wide = new HashSet<>();
 		for (int k = 0; k < steps.size(); k++) {
 			for (PathStep.BlockChange ch : steps.get(k).changes()) {
 				long key = Goal.key(ch.x(), ch.y(), ch.z());
 				if (touched.containsKey(key) || !touchesStand(world, ch)) continue;
 				touched.put(key, k);
 				where.put(key, new int[] {ch.x(), ch.y(), ch.z()});
-				for (int x = ch.x() - REACH; x <= ch.x() + REACH; x++) {
-					for (int y = ch.y() - REACH; y <= ch.y() + REACH; y++) {
-						for (int z = ch.z() - REACH; z <= ch.z() + REACH; z++) region.add(Goal.key(x, y, z));
-					}
-				}
+				around(ch.x(), ch.y(), ch.z(), REACH, region);
+				around(ch.x(), ch.y(), ch.z(), REACH + DETOUR, wide);
 			}
 		}
 		if (touched.isEmpty()) return List.of();
 		PathRules walk = rules.walkOnly().builds(false);
 		Graph was = new Graph(world, walk, config, region);
-		Graph now = new Graph(done, walk, config, region);
+		Graph now = new Graph(done, walk, config, wide);
 		Map<Long, Integer> wasPart = was.components(), nowPart = now.components();
-		// 動工前同一群(強連通分量)裡開完還站得住的站位，開完各在哪一塊
+		// 動工前同一群(強連通分量)裡的邊界站位，開完還站得住的各在哪一塊
 		Map<Integer, Set<Integer>> pieces = new HashMap<>();
-		for (Map.Entry<Long, Integer> e : wasPart.entrySet()) {
-			Integer piece = nowPart.get(e.getKey());
-			if (piece != null) pieces.computeIfAbsent(e.getValue(), c -> new HashSet<>()).add(piece);
+		for (long k : was.boundary) {
+			Integer piece = nowPart.get(k);
+			if (piece != null) pieces.computeIfAbsent(wasPart.get(k), c -> new HashSet<>()).add(piece);
 		}
 		List<Cut> cuts = new ArrayList<>();
 		for (Map.Entry<Integer, Set<Integer>> broken : pieces.entrySet()) {
-			if (broken.getValue().size() < 2) continue;
+			Set<Integer> ends = broken.getValue();
+			if (ends.size() < 2) continue;
 			int group = broken.getKey();
-			// 夾在兩塊之間的改動格：外擴範圍裡碰得到這一群開完的兩塊以上；一格都沒有(整段被填掉)時改用碰得到這一群的
+			// 夾在兩塊之間的改動格：外擴 REACH 裡碰得到這一群、開完屬於邊界站位所在的兩塊以上；一格都沒有(整段被填掉)時改用碰得到這一群的
 			Set<Long> between = new LinkedHashSet<>(), near = new LinkedHashSet<>();
 			for (Map.Entry<Long, int[]> t : where.entrySet()) {
 				int[] c = t.getValue();
@@ -101,7 +108,7 @@ final class PassageGuard {
 							if (g == null || g != group) continue;
 							any = true;
 							Integer piece = nowPart.get(k);
-							if (piece != null) seen.add(piece);
+							if (piece != null && ends.contains(piece)) seen.add(piece);
 						}
 					}
 				}
@@ -132,6 +139,15 @@ final class PassageGuard {
 		return cuts;
 	}
 
+	/** 把 (x, y, z) 外擴 {@code r} 格的方塊加進 {@code into}。 */
+	private static void around(int cx, int cy, int cz, int r, Set<Long> into) {
+		for (int x = cx - r; x <= cx + r; x++) {
+			for (int y = cy - r; y <= cy + r; y++) {
+				for (int z = cz - r; z <= cz + r; z++) into.add(Goal.key(x, y, z));
+			}
+		}
+	}
+
 	/** 這個改動碰到動工前站得住的位置：放進它的腳或頭那一格，或挖掉它的地板。 */
 	private static boolean touchesStand(NavGrid world, PathStep.BlockChange ch) {
 		int x = ch.x(), y = ch.y(), z = ch.z();
@@ -150,6 +166,8 @@ final class PassageGuard {
 	/** 範圍裡的站位與只用走的一步(上下不超過一格、終點也在範圍裡的站位)。 */
 	private static final class Graph {
 		private final Map<Long, List<Long>> next = new HashMap<>();
+		/** 邊界站位：只用走的一步走得到範圍外的站位(人從外面走進、走出這塊區域的地方)。 */
+		private final Set<Long> boundary = new HashSet<>();
 
 		Graph(NavGrid grid, PathRules walk, SearchConfig config, Set<Long> region) {
 			Map<Long, int[]> pos = new HashMap<>();
@@ -168,6 +186,7 @@ final class PassageGuard {
 					if (Math.abs(s.toY() - p[1]) > 1) continue;
 					long to = Goal.key(s.toX(), s.toY(), s.toZ());
 					if (next.containsKey(to)) e.getValue().add(to);
+					else if (!region.contains(to) && stands(grid, s.toX(), s.toY(), s.toZ())) boundary.add(e.getKey());
 				}
 			}
 		}

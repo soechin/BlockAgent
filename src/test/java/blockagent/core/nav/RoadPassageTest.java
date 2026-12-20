@@ -3,6 +3,7 @@ package blockagent.core.nav;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -154,5 +155,24 @@ class RoadPassageTest {
 
 		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
 		assertTrue(walkableBothWays(built, north, south), "洞穴兩邊仍走得通：" + r.steps());
+	}
+
+	/**
+	 * 封在岩石裡的一小塊平台(三格站位、沒有路通到外面)，路從它正下方直直穿過、挖掉中間那格的地板：平台兩頭從此走不到對方，
+	 * 但它不通到開路影響範圍外面，不是通道(規則只保護有人從外面走進走出的地方)，路照直線開過去，不繞也不停。
+	 */
+	@Test
+	void aSealedLittleLedgeCutByTheRoadDoesNotStopIt() {
+		SyntheticGrid g = new SyntheticGrid().fill(-12, 0, -12, 12, 24, 12, ROCK);
+		g.fill(-1, 12, 0, 1, 13, 0, Cell.AIR);
+		int[] west = {-1, 12, 0}, east = {1, 12, 0};
+		g.fill(0, 10, -6, 0, 11, -6, Cell.AIR);
+		assertTrue(walkableBothWays(g, west, east), "開路前平台兩頭走得通");
+
+		SearchResult r = road(g, 0, 10, -6, 0, 10, 6);
+
+		assertEquals(SearchResult.Status.REACHED, r.status(), r.toString());
+		assertTrue(r.steps().stream().allMatch(s -> s.toY() == 10 && s.toX() == 0), "路照直線同高開過去：" + r.steps());
+		assertFalse(walkableBothWays(built(g, r), west, east), "路挖掉了平台中間的地板(這一題要的情況)：" + r.steps());
 	}
 }

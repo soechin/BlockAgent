@@ -213,7 +213,9 @@ class ManyRoadsReplayTest {
 		 */
 		REPLAY_OWN_BLOCK,
 		/** 開到，但 goto 從終點走回起點挖放了方塊(離開開好的路、墊了方塊，docs/KNOWN_ISSUES.md R178)；現在表裡沒有這一類，出現就是退步。 */
-		GOTO_BACK_PILLARS
+		GOTO_BACK_PILLARS,
+		/** 照規格停下：路要穿過原本走得通的通道，排得到的走法都會把通道兩頭切斷(主要原因是 {@link RoadPlanner#RULE_CUTS_PASSAGE})。 */
+		KEEPS_PASSAGE
 	}
 
 	/** 一條路的預期：開到({@code stopX}、{@code stopZ} 不用)，或停在哪一欄；與屬於哪一類。 */
@@ -286,6 +288,7 @@ class ManyRoadsReplayTest {
 		if (rule.startsWith(RoadPlanner.RULE_OFF_SLOPE)) return Gap.CLIMB_OVER_AIR;
 		if (rule.startsWith(RoadPlanner.RULE_ONE_WAY)) return Gap.WALK_BACK_NEEDS_WIDTH;
 		if (rule.startsWith(RoadPlanner.RULE_TOO_STEEP)) return Gap.STEEP_AT_END;
+		if (rule.startsWith(RoadPlanner.RULE_CUTS_PASSAGE)) return Gap.KEEPS_PASSAGE;
 		boolean ownBlock = detail.stream().anyMatch(d -> d.contains(ActionRules.RULE_NOT_ALLOWED_TO_BREAK) && d.contains(" " + RoadReplay.ROAD_EDIT + "]"));
 		return ownBlock ? Gap.REPLAY_OWN_BLOCK : null;
 	}
