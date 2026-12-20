@@ -42,6 +42,12 @@ public final class GotoTask extends Task {
 	public static final int REPLAN_LOOKAHEAD = 12;
 	private static final int BURN_REPLAN_INTERVAL = 10;
 	/**
+	 * 分段循環停下時的提示：先靠近只走不挖不放走得到的地方，再過去要挖或要搭的路一次搜尋算不完
+	 * (挖一格的加價見 {@code NavCosts.BREAK_PENALTY_TICKS})，清掉附近的障礙或換個近一點的點都沒有用。
+	 */
+	static final String LOOP_HINT = "the rest of the way needs digging or building that one search cannot cover: "
+		+ "make_path toward the destination from here, or goto a point you know is reachable along the way";
+	/**
 	 * 省略 y 時，離目標水平距離在到達範圍外這麼多格內才算落腳格。取捨：要大於 0，才能在水平目標判定到達前換掉；
 	 * 越遠換，玩家當下的高度越不代表目標附近的地形，參考層容易挑到地底洞穴。取一個區塊寬(16 格)折衷。
 	 */
@@ -279,15 +285,16 @@ public final class GotoTask extends Task {
 		if (!stranded) return null;
 		stranded = false;
 		NavOutcome why = leg == null ? null : leg.failure();
-		// 導航自己已因搜尋預算用完或區塊未載入停在可撤回的水流格，不退回岸邊重來避免來回進出水流
-		boolean navReachedLimit = why != null
-			&& (why.reason() == NavOutcome.Reason.BUDGET_EXHAUSTED || why.reason() == NavOutcome.Reason.UNLOADED_CHUNK);
+		// 導航自己已因搜尋預算用完(含分段循環)或區塊未載入停在可撤回的水流格，不退回岸邊重來避免來回進出水流
+		boolean navReachedLimit = why != null && (why.reason() == NavOutcome.Reason.BUDGET_EXHAUSTED
+			|| why.reason() == NavOutcome.Reason.PARTIAL_LOOP || why.reason() == NavOutcome.Reason.UNLOADED_CHUNK);
 		if (!navReachedLimit) {
 			if (startShoreExit(mc)) return shoreWalk();
 			if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
 		}
 		if (retryTallClimb(mc)) return null;
-		return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc)));
+		Outcome blocked = Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc));
+		return Steps.result(why != null && why.reason() == NavOutcome.Reason.PARTIAL_LOOP ? blocked.hint(LOOP_HINT) : blocked);
 	}
 
 	/** 走不到的說明：導航有交代原因時附上原因、停在哪裡、離目的地還有幾格(先靠近了一段也不算抵達)。 */

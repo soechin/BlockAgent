@@ -875,17 +875,21 @@ public final class OwnNav implements Nav {
 				? Math.abs(road.toX() - searchStartX) + Math.abs(road.toZ() - searchStartZ)
 				: activeGoal.distance(last.toX(), last.toY(), last.toZ());
 			boolean newChunk = segments.recordChunk(last.toX() >> 4, last.toZ() >> 4);
-			boolean accepted = segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
+			// 走到一半重算(前方出現危險、一步逾時)又選回還沒走到的同一個停點：接著走，不算繞圈
+			boolean accepted = segments.stillHeadingTo(last.toX(), last.toY(), last.toZ())
+				|| segments.acceptSegment(last.toX(), last.toY(), last.toZ(), dist, newChunk);
 			if (!accepted) {
 				NavOutcome.Reason reason = res.stats().rejectedUnloaded() > 0
-					? NavOutcome.Reason.UNLOADED_CHUNK : NavOutcome.Reason.BUDGET_EXHAUSTED;
+					? NavOutcome.Reason.UNLOADED_CHUNK : NavOutcome.Reason.PARTIAL_LOOP;
 				NavOutcome out = new NavOutcome(activeVersion, reason, "pathfinder",
 					res.stats().expandedNodes(), res.phase(), null, null,
-					last.toX(), last.toY(), last.toZ(), "partial_segment_loop");
+					last.toX(), last.toY(), last.toZ(), NavOutcome.partialLoopDetail(res.stats()));
 				captureSearchFailure("partial_loop", res);
 				conclude(mc, out, true);
 				return false;
 			}
+		} else {
+			segments.leaveSegment();
 		}
 
 		route = steps;
@@ -1050,6 +1054,7 @@ public final class OwnNav implements Nav {
 		route = List.of();
 		routeWindow = null;
 		stepIndex = 0;
+		segments.leaveSegment();
 		if (activeGoal != null && atGoal(mc, activeGoal)) {
 			// 還記著剛點開的門：下一 tick 由 tick() 的到達判斷先看要不要關再結案
 			if (!openedDoors.isEmpty()) return;

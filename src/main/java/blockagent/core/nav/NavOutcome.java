@@ -24,6 +24,8 @@ public record NavOutcome(
 		ARRIVED,
 		NO_PATH,
 		BUDGET_EXHAUSTED,
+		/** 搜尋算不完、先靠近的部分路徑又回到選過的停點，而且沒有更接近目的地、也沒看到新地形(見 {@link SegmentTracker})。 */
+		PARTIAL_LOOP,
 		UNLOADED_CHUNK,
 		MISSING_MATERIALS,
 		MISSING_DRIVER,
@@ -105,6 +107,12 @@ public record NavOutcome(
 		if (counts.isEmpty()) return "";
 		String note = "; rejected_moves " + REJECTED_MOVES_MEANING + " " + counts;
 		return st.rejectedBreath() > 0 ? note + " (dragon breath fades within " + BREATH_CLOUD_SECONDS + "s: wait somewhere safe and retry)" : note;
+	}
+
+	/** 分段循環停下時的說明：部分路徑回到選過的停點、沒有更接近；附上這次搜尋展開了多少與擋下的移動。 */
+	public static String partialLoopDetail(SearchResult.SearchStats st) {
+		return "partial_segment_loop: the partial routes came back to a stop already tried without getting closer (search budget "
+			+ st.expandedNodes() + "/" + st.budget() + ")" + rejectedNote(st);
 	}
 
 	public static NavOutcome executionBlocked(long goalVersion, MoveKind move, int x, int y, int z, String detail) {
