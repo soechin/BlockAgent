@@ -52,3 +52,13 @@ class EvidenceTest(unittest.TestCase):
         row["data"] = ["partial=15 hazardReplans=3"]
         self.assertEqual("未達", report.risk_result(row, pattern, label))
         self.assertEqual(["a", "b"], report.expected(["@x", "a"], {"groups": {"@x": ["a", "b"]}}))
+
+    def test_missing_selected_case_cannot_look_verified(self):
+        entry = dict(cases=["@nav"], offline=True, runs=[], retry=[], seconds=0, version="abc",
+                     command="bin/verify cases @nav", reasons=["example"], catalog=report.catalog())
+        report.capture(entry, entry["catalog"])
+        self.assertIn("follow_turn_and_stop", entry["gaps"][0])
+        text = report.summary([entry], False, ["拒絕"])
+        self.assertIn("未執行　follow stop", text)
+        self.assertIn("首次整題通過 0 項", text)
+        self.assertIn("無法判斷", report.summary([{}], True, []))

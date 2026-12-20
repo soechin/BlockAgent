@@ -88,6 +88,9 @@ def samples(path):
     """One record per occurrence. Do not attribute data after teardown to the next case."""
     current = None
     for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if current and "[STDOUT]: [village-trip] " in line:
+            current["data"].append("village-trip " + line.split("[village-trip] ", 1)[1])
+            continue
         if "[STDOUT]: [data] " in line and current:
             current["data"].append(line.split("[STDOUT]: [data] ", 1)[1])
             continue
@@ -165,3 +168,92 @@ def observe(runs):
                     gaps.append("缺少結束證據 " + sample["case"])
                 rows.append(row)
     return rows, gaps
+
+
+def capture(entry, data):
+    """Freeze the test scope at execution time. Later reviews must not use newer source or JUnit XML."""
+    rows, gaps = observe(entry["runs"])
+    retry, retry_gaps = observe(entry["retry"])
+    gaps.extend(retry_gaps)
+    planned = expected(entry["cases"], data)
+    absent = set(planned) - {r["case"] for r in rows}
+    if absent and entry["offline"] is not False:
+        gaps.append("漏跑 " + "、".join(sorted(absent)))
+    for run in entry["runs"] + entry["retry"]:
+        gaps.extend(run["errors"])
+    for run in entry["runs"]:
+        for name in run["failed"]:
+            if not any(x["case"] == name for x in retry):
+                gaps.append("缺少重跑 " + name)
+    entry.update(expected=planned, attempts=rows, retries=retry, gaps=gaps)
+
+
+def summary(history, accepted, verdict):
+    """Generate from the recorded snapshot. Unknown formats cannot borrow current evidence."""
+    first = history[0]
+    if "catalog" not in first:
+        return "# 歷史驗證\n\n缺少當時的版本或題庫快照，無法判斷本版覆蓋。\n"
+    data = first["catalog"]
+    lines = ["# 驗收報告", "", "## 驗收結論", "", "可以驗收" if accepted else "還不能驗收",
+             "", "程式碼覆蓋率未量測。Baseline AI 未執行。代表結果不涵蓋工具所有參數或所有玩法。",
+             "", "~~~text", *verdict, "~~~"]
+    offline = first.get("offline_tests", {})
+    for number, entry in enumerate(history, 1):
+        rows, retries = entry["attempts"], entry["retries"]
+        observed = {x["case"] for x in rows}
+        scope = set(entry["expected"])
+        gaps = entry["gaps"]
+        lines.extend(["", f"## 第 {number} 輪", "", entry["version"], "", entry["command"],
+                      "", f"應跑 {len(scope)} 題，首次開始 {len(observed)} 題，診斷重跑 {len(retries)} 次。"
+                      f"本輪耗時 {entry['seconds']} 秒。", "",
+                      "未選 " + ("、".join(sorted(data["cases"].keys() - scope)) or "無"),
+                      "", *["- " + gap for gap in gaps], "", "### 選題依據", "",
+                      *["- " + why for why in entry["reasons"]], "", "應跑清單 " + ("、".join(sorted(scope)) or "無")])
+        if number == 1:
+            lines.extend(["", "### 功能代表結果(首次)", ""])
+            mapped = {t for g in data["goals"] if g["location"] for t in g["tools"]}
+            lines.append(f"工具入口 {len(data['tools'])} 個，有對應情境 {len(mapped)} 個。"
+                         "只顯示整題結果，分支命中另查斷言。")
+            passed = 0
+            for goal in data["goals"]:
+                name = goal["case"]
+                matching = [r for r in rows if r["case"] == name]
+                status = "缺測" if not goal["location"] else "未執行"
+                if matching and goal["location"]:
+                    status = "證據不足" if gaps else "通過"
+                    if any(x["outcome"] != "通過" for x in matching):
+                        status = "失敗或未完成"
+                    elif any(s == "fail" for x in matching for _, s, _ in x["reviews"]):
+                        status = "必審未達"
+                passed += status == "通過"
+                lines.append(f"- {status}　{' '.join(goal['tools'])}　{goal['goal']}　{name}　{goal['location']}")
+            lines.extend(["", f"共 {len(data['goals'])} 項代表結果，首次整題通過 {passed} 項。",
+                          "", "### 安全與缺陷", "", "離線紀錄按 JUnit 類別列出，未執行改壞檢查時不推定攔截能力。"])
+            for goal, classes in data["safety"].items():
+                counts = []
+                for cls in classes:
+                    hits = [s for key, s in offline.items() if key.startswith(cls + ".")]
+                    counts.append(f"{cls} 通過 {hits.count('pass')}/{len(hits)}" if hits else cls + " 無紀錄")
+                lines.append(f"- {goal}　" + ("、".join(counts) or "未指定測試類別"))
+            for goal, key in data["regressions"].items():
+                lines.append(f"- {goal}　{key}　{offline.get(key, '無紀錄')}")
+        lines.extend(["", "### 情境與樣本", "", "依同一次執行的觀察與核對統計，缺資料時不推定條件成立。"])
+        checked = 0
+        for label, case, pattern, assertion in RISKS:
+            outcomes = [risk_result(row, pattern, assertion) for row in rows + retries if row["case"] == case]
+            count = outcomes.count("達成") + outcomes.count("未達")
+            checked += count > 0
+            lines.append(f"- {label}　樣本 {len(outcomes)}，命中且核對 {count}，" + ("、".join(outcomes) or "未執行"))
+        lines.append(f"\n列管 {len(RISKS)} 種條件，命中且核對 {checked} 種。")
+        lines.extend(["", "### 逐次執行與核對", ""])
+        for stage, attempts in (("執行", rows), ("診斷重跑", retries)):
+            for row in attempts:
+                lines.append(f"- {stage} {row['key']}　{row['outcome']}　{row['rate']} tick/s　"
+                             f"{row['log']}:{row['line']}")
+                for check, status, line in row["reviews"]:
+                    lines.append(f"  - L{line} {status} {check}")
+                for detail in row["data"]:
+                    if detail.startswith(("seed=", "sample version=", "trek=", "replay ", "command=", "return ",
+                                          "horizontal=", "roadSearches=", "damageTenths=", "village-trip ")):
+                        lines.append("  - " + detail)
+    return "\n".join(lines) + "\n"
