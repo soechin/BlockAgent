@@ -232,7 +232,7 @@
   },
   {
     "name": "wait_events",
-    "description": "Wait for game events (long poll). task_only\u003dtrue returns as soon as the current task ends; progress events do not wake it.",
+    "description": "Wait for game events (long poll). task_only\u003dtrue returns as soon as the current task ends; progress events do not wake it. With no task or reflex running it waits at most 10s whatever max_wait_sec asks (a shortened wait shows max_wait_sec\u003d10).",
     "inputSchema": {
       "type": "object",
       "properties": {

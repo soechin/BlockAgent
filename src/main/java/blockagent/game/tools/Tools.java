@@ -61,6 +61,12 @@ public final class Tools {
 		return requestedSec;
 	}
 
+	/** wait_events 閒置時被 {@link #effectiveWaitSec} 截短、又沒等到事件：回傳要看得出不是等滿了要求的秒數。 */
+	static String idleCapped(String reply, int sec, int requestedSec) {
+		if (sec >= requestedSec || !reply.startsWith("OK no_events")) return reply;
+		return reply + " max_wait_sec=" + sec + " | hint=idle (no task running); check status or act";
+	}
+
 	// ---- 共用 ----
 
 	static ToolResult notInWorld() {

@@ -190,7 +190,8 @@ final class ObserveTools {
 	// ===== 叫醒 =====
 	private static ToolDef waitEventsTool(ToolHost a) {
 		return ToolDef.of("wait_events", "Wait for game events (long poll). task_only=true returns as soon as the current task ends; "
-				+ "progress events do not wake it.",
+				+ "progress events do not wake it. With no task or reflex running it waits at most " + IDLE_MAX_WAIT_SEC
+				+ "s whatever max_wait_sec asks (a shortened wait shows max_wait_sec=" + IDLE_MAX_WAIT_SEC + ").",
 			Hints.READ, Schema.object().integer("max_wait_sec", null, false).range(1, 120).def(30)
 				.bool("task_only", null, false).def(false).build(),
 			args -> {
@@ -204,11 +205,7 @@ final class ObserveTools {
 				boolean hasTask = a.tasks.current() != null;
 				boolean hasReflex = a.reflexes.active() != null;
 				int sec = effectiveWaitSec(requested, running, hasTask, hasReflex);
-				String res = awaitTask(a, "wait_events", "wait_events", sec, taskOnly, 0);
-				if (sec < requested && res.startsWith("OK no_events")) {
-					res += " | hint=idle (no task running); check status or act";
-				}
-				return ToolResult.ok(res);
+				return ToolResult.ok(idleCapped(awaitTask(a, "wait_events", "wait_events", sec, taskOnly, 0), sec, requested));
 			});
 	}
 

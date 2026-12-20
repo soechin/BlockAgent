@@ -138,4 +138,16 @@ class WaitEventsTest {
 		assertEquals(60, Tools.effectiveWaitSec(60, true, false, true));
 		assertEquals(60, Tools.effectiveWaitSec(60, false, false, false));
 	}
+
+	@Test
+	void idleCapIsShownWhenTheWaitWasShortened() {
+		int cap = Tools.IDLE_MAX_WAIT_SEC;
+		// 要 30 秒、閒置只等了 10 秒就沒事件回來：標出實際上限，AI 才分得出不是等滿 30 秒
+		String capped = Tools.idleCapped("OK no_events waited=" + cap + "s", cap, 30);
+		assertTrue(capped.startsWith("OK no_events waited=" + cap + "s max_wait_sec=" + cap + " "), capped);
+		assertTrue(capped.contains("hint=idle (no task running)"), capped);
+		// 沒被截短、或等到了事件：原樣回傳
+		assertEquals("OK no_events waited=5s", Tools.idleCapped("OK no_events waited=5s", 5, 5));
+		assertEquals("[EVENTS]\n[PROMPT] chat: hi", Tools.idleCapped("[EVENTS]\n[PROMPT] chat: hi", cap, 30));
+	}
 }
