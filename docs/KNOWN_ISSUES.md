@@ -15,6 +15,18 @@
   - **產生的指令沒有自動的語法檢查**　`gen.py` 改壞了要到遊戲裡載入才看得出來。可以在 `src/test` 用 26.3 的指令解析器(`Commands`、`CommandFunction.fromLines`)逐一解析產生的函式；原版註冊表凍結後建得出解析器，不需要開世界。
   - **驗收**　只改 `bin/baseline/` 時 `bin/verify changed --dry-run` 顯示不需開遊戲，`test_verify.py` 有這個案例。產生的函式有一行語法錯誤時 `./gradlew test` 會失敗，或寫明不做的理由。
 
+- [ ] **R189. 改撤退與回血時，`bin/verify changed` 選不到戰鬥場地的撤退情境**
+  - `bin/verify` 的 `GROUPS` 把 `core/combat`、`game/reflex` 對應到 `@combat @reflex`。`@reflex`(`TaskAcceptance.GROUPS`)只點名 `ReflexGameTest` 戰鬥場地(`Suite.optInFightArena`)的 `retreat` 與 `resume_home`；同一個場地的 `difficulty_safety`、`resume_home_pursuit`、`resume_home_moved`、`retreat_wall`、`terrain_high`、`cover_route`、`retreat_corner`、`lit_tnt`、`ghast_far_retreat` 要點名或完整回歸才跑。
+  - 實例：2026-12-20 改 `Posture` 的射手緩衝(普通難度要等射手 60 tick 沒看到自己才回血)時只跑了選出的題庫，`difficulty_safety` 等回血的時間沒跟著改，合進 main 後到完整回歸才失敗(重跑仍失敗)。
+  - 做法二選一：把這些情境加進 `@reflex`；或在 `FILES` 讓 `core/combat/Posture.java`、`game/reflex/RetreatReflex.java` 另外選這些情境。先量這些情境加總要跑多久再決定。
+  - **驗收**　只改 `Posture.java` 或 `RetreatReflex.java` 時，`bin/verify changed --dry-run` 選到上面全部的撤退情境；`test_verify.py` 有這個案例。
+
+- [ ] **R190. `bin/verify accept` 只看最近一次驗證，較寬那一輪的待審項目會被蓋掉**
+  - `changed`、`cases`、`full` 每次都從空的紀錄開始並覆寫 `build/verify/latest.json`，只有 `failed` 接在同一份報告後面；`review` 與 `accept` 只讀這一份(`bin/verify` 的 `judge`)。先跑完整回歸或 `changed` 留下待審項目，接著用 `cases` 只重跑其中幾個情境，`accept` 就只照這次重跑判定，前一輪沒登記的待審項目不再出現。
+  - 實例：2026-12-20 收割那批先跑 `bin/verify changed`，留下 `precious_tool_protection` 待審；修好測試後單跑 `bin/verify cases precious_tool_protection`，`accept` 就全部打勾，前一輪那一項沒有用 `review` 登記。同一天另一批的完整回歸也有 6 項待審，被點名重跑那一輪蓋掉。
+  - 做法：讓點名重跑能接在同一份報告後面(像 `failed`)；或 `accept` 發現同一個 HEAD 或同一個 `--base` 先前還有沒審完的待審項目時不准驗收。
+  - **驗收**　前一輪有沒審完的待審項目時，只重跑其中部分情境，`bin/verify accept` 仍回非 0 並列出那些項目；`test_verify.py` 有這個案例。
+
 ## 架構重構
 
 保留工具快照、提示詞、事件、錯誤碼、反射名稱與 [SPEC.md](SPEC.md) 的安全規則和共用數值。改決策先確認情境表，再以單元測試、遊戲測試及基準對照驗收。新功能只加在已完成重構的領域，缺陷另案處理。
@@ -85,6 +97,12 @@
   - `DragonFight.meleeSpot` 漏掉噴泉凹槽。停棲時先找龍身中心水平 2.5 格內、往下 4 格的柱腳站位，排除啟動的終界傳送門。
   - `HANDLE_HAZARD` 區分預測與生效中的龍息。來得及在噴火前進入安全區就直走，否則沿雲外繞行。讓 `step` 能跳上一格台階。
   - **驗收**　`perch_podium` 重複 10 次全過後納入每輪測試。`end_dragon_fight` 連續 10 場都在 120 秒內打死龍。
+
+- [ ] **R191. 尋路的效能基準在機器忙時讓離線必過失敗，擋住實機驗證**
+  - `NavExperimentsTest.projectMapsAndThroughputBenchmark` 用牆鐘時間斷言每 tick 節點配額的 P95 低於 15ms。它在 `./gradlew test` 裡，`bin/verify` 把它當離線必過：沒過就「離線必過沒有全過，沒有開遊戲」，結束碼 1。
+  - 實例：2026-12-20 同一台機器同時有別的 worktree 在跑 Gradle 與遊戲測試時，量到 P95=15.65ms，那一輪實機驗證沒開遊戲；那次的改動只動走路的轉向，不動搜尋。同一天另一次全部單元測試也只有這一項因負載失敗，單獨跑時通過。
+  - 做法：把吞吐量基準移出預設的 `test`，改成另外點名的量測(和 [DEV_RULES.md](DEV_RULES.md) §4「效能變動不當成一般遊戲測試的硬斷言」一致)；或改成和同一次執行裡的對照量測比相對值。改導航搜尋時用什麼指令量效能，寫進 DEV_RULES §4。
+  - **驗收**　機器有其他 Gradle 或遊戲在跑時，`./gradlew test` 不會因這個基準失敗；搜尋變慢一倍時，指定的量測指令仍會失敗。
 
 ## 已知缺陷
 
