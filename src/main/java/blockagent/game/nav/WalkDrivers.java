@@ -79,6 +79,15 @@ final class WalkDrivers {
 	static final double FALL_Y_SLACK = 0.25;
 	/** 落地處比預期的站面低這麼多(格)以上，表示原本的地板不見了，要重算。 */
 	static final double FELL_PAST_DEPTH = 0.8;
+	/**
+	 * 目標在身後多近(格)以內退過去、不轉頭({@link #backsUp})。設計取捨：要涵蓋衝過頭的距離
+	 * (實玩的導航傾印({@code nav-dumps})裡，下台階、上台階與游泳在半空中衝過中心的 24 次，離中心最遠 0.24 格)，
+	 * 又不能大到新的一步從身後起算(相鄰格心相距 1 格，各步最寬的到達半徑 {@link #FALL_ARRIVAL} 0.35 格，新的一步起點離目標至少約 0.65 格)。
+	 * 代價：這段距離內移動方向只有 {@link Body#walk} 的八個方向，靠每個 tick 重新瞄準收斂。
+	 */
+	static final double BACKSTEP_RADIUS = 0.5;
+	/** 目標和視角差超過這麼多(度)算在身後；不到的照常轉頭，路線上 90 度的直角轉彎照轉。 */
+	private static final float BEHIND_DEGREES = 90f;
 
 	private WalkDrivers() {
 	}
@@ -103,6 +112,15 @@ final class WalkDrivers {
 
 	private static float yawToward(double dx, double dz) {
 		return (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90f;
+	}
+
+	/**
+	 * 目標在身後(和視角差超過 90 度)而且不到 {@link #BACKSTEP_RADIUS} 時，退過去而不轉頭。
+	 * 這種情形是衝過頭一點點：下台階、上台階與游泳要落地或到位才算到，人常在半空中就過了那一格的中心，
+	 * 每個 tick 對準中心會把視角整個翻過來，落地後下一步又翻回去。
+	 */
+	static boolean backsUp(float facingYaw, double dx, double dz, double dist) {
+		return dist < BACKSTEP_RADIUS && Math.abs(Mth.wrapDegrees(yawToward(dx, dz) - facingYaw)) > BEHIND_DEGREES;
 	}
 
 	static boolean isStraightContinuation(StepDriver.Context ctx, PathStep step) {
@@ -150,6 +168,10 @@ final class WalkDrivers {
 		return !blockers.isEmpty();
 	}
 
+	/**
+	 * 朝目標走：通常先把視角轉向目標再按前進；目標在身後而且很近時({@link #backsUp})不轉頭，
+	 * 照現在的視角按後退與左右鍵退過去(原版後退與左右移動和前進一樣快，見 {@link Body#walk})。
+	 */
 	static void steerHorizontal(StepDriver.Context ctx, double targetX, double targetZ, boolean sprint) {
 		LocalPlayer p = ctx.mc().player;
 		double dx = targetX - p.getX();
@@ -157,7 +179,8 @@ final class WalkDrivers {
 		double dist = Math.hypot(dx, dz);
 		if (dist < 1e-4) return;
 		if (!ctx.userLooking()) {
-			ctx.navLookYaw(yawToward(dx, dz), 0f);
+			float yaw = backsUp(p.getYRot(), dx, dz, dist) ? p.getYRot() : yawToward(dx, dz);
+			ctx.navLookYaw(yaw, 0f);
 		}
 		Vec3 dir = new Vec3(dx / dist, 0.0, dz / dist);
 		boolean forward = ctx.body().walk(p, dir);
